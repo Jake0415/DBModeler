@@ -9,14 +9,20 @@ import { useLocation, useNavigate } from 'react-router';
 import { Icon, type IconName } from './icons';
 
 export type ToastType = 'success' | 'info' | 'danger';
+/** 토스트 안 단추(목업 toast의 actions — [실행 취소] · [다시 시도] · [새로고침]). 누르면 토스트를 닫고 동작한다 */
+export interface ToastAction {
+  label: string;
+  fn: () => void;
+}
 interface ToastItem {
   id: number;
   text: string;
   type: ToastType;
+  actions?: ToastAction[];
 }
-type Show = (text: string, type?: ToastType) => void;
+type Show = (text: string, type?: ToastType, actions?: ToastAction[]) => void;
 /** 셸 안에서 쓰는 띄우기 — 띄운 토스트 번호를 돌려준다(flash 토스트를 화면을 떠날 때 닫으려고) */
-type ShowId = (text: string, type?: ToastType) => number;
+type ShowId = (text: string, type?: ToastType, actions?: ToastAction[]) => number;
 
 const ShowContext = createContext<ShowId>(() => 0);
 const ListContext = createContext<{ items: ToastItem[]; dismiss: (id: number) => void }>({ items: [], dismiss: () => {} });
@@ -27,10 +33,10 @@ export const useToast = (): Show => useContext(ShowContext);
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const seq = useRef(0);
-  const show = useCallback<ShowId>((text, type = 'success') => {
+  const show = useCallback<ShowId>((text, type = 'success', actions) => {
     seq.current += 1;
     const id = seq.current;
-    setItems((xs) => [...xs, { id, text, type }]);
+    setItems((xs) => [...xs, actions?.length ? { id, text, type, actions } : { id, text, type }]);
     return id;
   }, []);
   const dismiss = useCallback((id: number) => setItems((xs) => xs.filter((x) => x.id !== id)), []);
@@ -126,6 +132,19 @@ function ToastView({ item, onClose }: { item: ToastItem; onClose: () => void }) 
         <Icon name={m.icon} />
       </span>
       <div className="tx">{item.text}</div>
+      {item.actions?.map((a) => (
+        <button
+          key={a.label}
+          type="button"
+          className="btn sm"
+          onClick={() => {
+            onClose();
+            a.fn();
+          }}
+        >
+          {a.label}
+        </button>
+      ))}
       {!auto && (
         <button type="button" className="tclose" aria-label="닫기" onClick={onClose}>
           ×

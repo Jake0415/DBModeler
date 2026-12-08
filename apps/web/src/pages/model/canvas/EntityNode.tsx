@@ -1,0 +1,217 @@
+/**
+ * 엔터티 노드 — 목업 nodeHTML 568 ~ 597줄. 배치 세 가지는 prop layout(L 논리 · P 물리 · A 통합 — 전환 UI는 406c).
+ * - 논리: 논리명 · 물리명, PK 구역(줄 앞 작은 고정폭 ‘PK’ — ‘#’ 금지) + 일반 속성, FK는 ‘(FK)’, 오른쪽 물리명. 상태 점은 판정 값이 있을 때만(504).
+ * - 물리(테이블 ERD 6칸 — 588줄): PK/FK │ 컬럼명 │ 타입 │ 길이 │ 소수점 │ 속성명 — 값은 hooks.physOf(기본 = 속성 자기 칸, 406c가 명명 · 매핑으로 채움).
+ * - 통합: 논리명 │ 물리명 │ 타입.
+ * 글자는 React 글자로만(BH-model-497 — dangerouslySetInnerHTML 금지). 머리(.nh)를 끌면 엔터티 이동, 몸통을 끌면 화면 이동.
+ */
+import { memo, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import type { DictSearchItem } from '@neodb/api-client';
+import { Handle, Position, type NodeProps } from '@xyflow/react';
+import type { AttrSnap } from '@neodb/model-doc';
+import { hooks } from '../registry';
+import { NameAssist } from './NameAssist';
+import { useNodeActions } from './nodeCtx';
+import type { EntityNodeData } from './toFlow';
+
+/**
+ * 엔터티 이름 입력 + 엔터티 용어 제안(BH-model-149 · 157 — 목업 #ent-terms 목록). 입력하면 사전 엔터티 용어를 찾아(0.12초 뒤) 이름 · 약어를 보여 주고,
+ * 고르면 이름과 물리명(약어)을 채워 확정한다 — 새 엔터티는 이어서 식별자 입력 행. ↑↓ 이동 · Enter 고름/확정 · Esc 취소, 한글 조합 중 Enter · Esc는 입력기에만.
+ */
+function Title({ id, name }: { id: string; name: string }) {
+  const act = useNodeActions();
+  const lid = useId();
+  const [v, setV] = useState(name);
+  const [list, setList] = useState<DictSearchItem[]>([]);
+  const [on, setOn] = useState(-1);
+  const done = useRef(false);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
+  useEffect(() => {
+    const q = v.trim();
+    setOn(-1);
+    // 입력이 바뀌면 이전 후보는 바로 비운다 — 지금 입력에 대한 응답만 목록으로(TP2406R1-01)
+    setList([]);
+    if (!q || q === name) return;
+    let live = true;
+    const t = setTimeout(() => void act.searchEntity(q).then((r) => live && setList(r.slice(0, 20))), 120);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [v, name, act]);
+  const commit = (term: DictSearchItem | null) => {
+    if (done.current) return;
+    done.current = true;
+    act.renameCommit(id, term ? term.name : v, term);
+  };
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    e.stopPropagation();
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && list.length) {
+      e.preventDefault();
+      setOn((i) => (e.key === 'ArrowDown' ? (i + 1) % list.length : (i - 1 + list.length) % list.length));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      commit(on >= 0 ? (list[on] ?? null) : (list.find((t) => t.name === v.trim()) ?? null));
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      done.current = true;
+      act.renameCancel(id);
+    }
+  };
+  return (
+    <span className="attr-wrap">
+      <input
+        ref={ref}
+        className="ren-in nopan nodrag"
+        value={v}
+        aria-label="엔터티 이름"
+        placeholder="엔터티 이름 · 예: 산출물검수기본"
+        autoComplete="off"
+        role="combobox"
+        aria-expanded={list.length > 0}
+        aria-controls={`${lid}-l`}
+        aria-activedescendant={on >= 0 ? `${lid}-${on}` : undefined}
+        onChange={(e) => setV(e.target.value)}
+        onKeyDown={onKey}
+        onBlur={() => commit(null)}
+      />
+      {list.length > 0 && (
+        <div className="acl attr-acl nopan nodrag nowheel" role="listbox" id={`${lid}-l`} aria-label="엔터티 용어 제안">
+          {list.map((t, i) => (
+            <div
+              key={t.id}
+              id={`${lid}-${i}`}
+              role="option"
+              aria-selected={i === on}
+              className={`o${i === on ? ' on' : ''}`}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                commit(t);
+              }}
+            >
+              <span>{t.name}</span>
+              <span className="m">{t.abbr}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </span>
+  );
+}
+
+function EntityNodeView({ data }: NodeProps) {
+  const d = data as EntityNodeData;
+  const act = useNodeActions();
+  const e = d.entity;
+  const fk = new Set(d.fk ? d.fk.split(',') : []);
+  const fresh = new Set(d.fresh ? d.fresh.split(',') : []);
+  const P = d.layout === 'P', A = d.layout === 'A';
+  const isNew = !!d.attrEdit?.startsWith('+');
+  const row = (a: AttrSnap) => {
+    const isFk = fk.has(a.id);
+    const cls = `ar${a.pk ? ' pkr' : ''}${isFk ? ' fk' : ''}${fresh.has(a.id) ? ' new' : ''}`;
+    if (d.attrEdit === a.id)
+      return (
+        <div className="ar" key={a.id}>
+          <NameAssist eid={e.id} aid={a.id} initial={a.name} />
+        </div>
+      );
+    const kc = <span className="kc">{a.pk ? 'PK' : P && isFk ? 'FK' : ''}</span>;
+    const dbl = () => act.attrStart(e.id, a.id);
+    if (P) {
+      const p = hooks.physOf(a, e);
+      return (
+        <div className={cls} key={a.id} data-a={a.id} onDoubleClick={dbl}>
+          {kc}
+          <span className="n" title={p.name}>
+            {p.name}
+            {isFk ? ' (FK)' : ''}
+          </span>
+          <span className="c3" title="타입">{p.type}</span>
+          <span className="c4" title="길이">{p.len}</span>
+          <span className="c5" title="소수점">{p.scale}</span>
+          <span className="c6" title={`속성명 ${a.name}`}>
+            <span className="ln">{a.name}</span>
+          </span>
+        </div>
+      );
+    }
+    const typeTxt = `${a.type ?? ''}${a.len !== null ? `(${a.len}${a.scale !== null ? `,${a.scale}` : ''})` : ''}`;
+    return (
+      <div className={cls} key={a.id} data-a={a.id} onDoubleClick={dbl}>
+        {kc}
+        <span className="n">
+          {a.name}
+          {isFk ? ' (FK)' : ''}
+        </span>
+        {A && (
+          <span className={`pp${a.phys ? '' : ' um'}`} title={a.phys || '물리명 없음'}>
+            {a.phys || '— 미매핑'}
+          </span>
+        )}
+        <span className="p">{A ? typeTxt || <span className="um">— 타입 미정</span> : a.phys}</span>
+      </div>
+    );
+  };
+  const pk = e.attrs.filter((a) => a.pk), rest = e.attrs.filter((a) => !a.pk);
+  const label = `${e.name || '새 엔터티'}, 속성 ${e.attrs.length}개${d.sel ? ', 선택됨' : ''}`;
+  return (
+    <div
+      className={`node${d.sel ? ' sel' : ''}${d.remote ? ' remote' : ''}${e.ref ? ' ref' : ''}${P ? ' tbl' : ''}${A ? ' int' : ''}`}
+      id={`n-${e.id}`}
+      data-id={e.id}
+      tabIndex={d.tab ? 0 : -1}
+      role="group"
+      aria-label={label}
+      style={d.remote ? { boxShadow: `0 0 0 2px ${d.remote.color}` } : undefined}
+      onFocus={(ev) => ev.target === ev.currentTarget && act.focusEntity(e.id)}
+      onClick={() => act.clickEntity(e.id)}
+    >
+      <Handle type="target" position={Position.Left} isConnectable={false} />
+      <Handle type="source" position={Position.Right} isConnectable={false} />
+      {d.remote && (
+        <span className="rtag" style={{ background: d.remote.color }}>
+          {d.remote.name} 편집 중
+        </span>
+      )}
+      <div className="nh nopan" data-drag={e.id} onPointerDown={(ev) => act.headDown(e.id, ev)}>
+        {d.rename ? (
+          <Title id={e.id} name={e.name} />
+        ) : (
+          <span className="title" onDoubleClick={() => act.renameStart(e.id)}>
+            {P ? e.phys || e.name : e.name}
+          </span>
+        )}
+        {!P && e.phys && <span className="sub">{e.phys}</span>}
+      </div>
+      <div className="pk">
+        {pk.map(row)}
+        {isNew && d.attrPk && (
+          <div className="ar pkr">
+            <NameAssist key={d.attrEdit} eid={e.id} aid={null} initial="" placeholder="식별자 입력 · Enter" />
+          </div>
+        )}
+      </div>
+      {rest.map(row)}
+      {isNew && !d.attrPk && (
+        <div className="ar">
+          <NameAssist key={d.attrEdit} eid={e.id} aid={null} initial="" />
+        </div>
+      )}
+      <div className="more">+ {rest.length}개 속성</div>
+    </div>
+  );
+}
+
+const same = (a: NodeProps, b: NodeProps) => {
+  const x = a.data as EntityNodeData, y = b.data as EntityNodeData;
+  return (
+    x.entity === y.entity && x.layout === y.layout && x.fk === y.fk && x.sel === y.sel && x.remote === y.remote && x.rename === y.rename && x.attrEdit === y.attrEdit && x.attrPk === y.attrPk && x.tab === y.tab && x.fresh === y.fresh
+  );
+};
+export const EntityNode = memo(EntityNodeView, same);

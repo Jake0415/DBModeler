@@ -1,5 +1,5 @@
 // 화면 시험 도우미 — 실제 App을 메모리 데이터 라우터(createMemoryRouter — main.tsx의 createBrowserRouter와 같은 형태)로 그린다. API는 가짜 서버(fetch 함수)로 응답만 정한다.
-import { useEffect } from 'react';
+import { StrictMode, useEffect } from 'react';
 import { act, render } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 import { createApiClient, type ApiClient } from '@neodb/api-client';
@@ -34,7 +34,14 @@ function NavProbe({ handle }: { handle: { go: NavigateFunction | null } }) {
 }
 
 /** path = 주소 또는 위치(상태 포함 — 새로 고침은 같은 history 항목의 상태를 그대로 다시 읽는다). wrapApi = 실제 api-client를 감싸 바꿔 끼운다(예: call이 예상 못 한 예외를 던지는 경우) */
-export function renderApp(path: string | { pathname: string; search?: string; hash?: string; state?: unknown }, responder: Responder, today = '2026-12-03', wrapApi: (api: ApiClient) => ApiClient = (a) => a) {
+export function renderApp(
+  path: string | { pathname: string; search?: string; hash?: string; state?: unknown },
+  responder: Responder,
+  today = '2026-12-03',
+  wrapApi: (api: ApiClient) => ApiClient = (a) => a,
+  /** strict = main.tsx처럼 StrictMode로 감싼다(effect 두 번 실행 확인) */
+  opts: { strict?: boolean } = {},
+) {
   const calls: Array<{ url: string; method: string }> = [];
   const fetchFn: typeof fetch = async (input, init = {}) => {
     const url = String(input);
@@ -61,11 +68,12 @@ export function renderApp(path: string | { pathname: string; search?: string; ha
     ],
     { initialEntries: [path] },
   );
-  const view = render(
+  const tree = (
     <AppProviders api={api} queryClient={queryClient} today={() => today}>
       <RouterProvider router={router} />
-    </AppProviders>,
+    </AppProviders>
   );
+  const view = render(opts.strict ? <StrictMode>{tree}</StrictMode> : tree);
   /** 주소를 열거나(문자열) 뒤로 · 앞으로 가기(숫자) — 앱 안 이동(새로 읽기 아님, 캐시가 남는다) */
   const go = (to: string | number) =>
     act(() => {
