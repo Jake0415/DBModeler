@@ -15,6 +15,7 @@ import {
   editAccess,
   failedText,
   fileProblem,
+  fkCandLeft,
   footOf,
   issueBadge,
   navOf,
@@ -184,5 +185,45 @@ describe('업로드 포트(F-435 — api-client FormData 통과 전)', () => {
     };
     const r3 = await uploadModelImport({ system: 'ERP', file, target: 'new_area', areaName: 'x', idempotencyKey: 'k3' }, net);
     expect(r3.ok ? 0 : r3.status).toBe(0);
+  });
+});
+
+describe('fkCandLeft — 관계 없는 FK 후보 컬럼 수(목업 import-excel build cand 602줄)', () => {
+  const withCand = (p: ReturnType<typeof planOf>, cands: Record<string, Record<string, { table: string; column: string | null }>>) => {
+    for (const t of p.draft.tables) for (const c of t.columns) c.fkCand = cands[t.phys]?.[c.phys] ?? null;
+    return p;
+  };
+  it('[BH-import-excel-073] 가져온 테이블(추가 · 되살림)의 참조 열 중 만들 관계(new · take)가 덮지 않은 것만 센다', () => {
+    const p = withCand(
+      planOf({
+        tables: [ptable({ phys: 'EMP_M' }), ptable({ phys: 'DEPT_M', action: 'revive' }), ptable({ phys: 'OLD_M', action: 'skip' })],
+        relations: [{ child: 'EMP_M', columns: [{ col: 'NM', parentCol: 'DEPT_M_ID' }], parentAreaId: null, parentEntityId: null, parentKind: 'file', parentPhys: 'DEPT_M', status: 'new', take: true }],
+      }),
+      {
+        EMP_M: { NM: { table: 'DEPT_M', column: 'DEPT_M_ID' }, EMP_M_ID: { table: 'CUST_M', column: null } },
+        DEPT_M: { NM: { table: 'X_M', column: 'X_ID' } },
+        OLD_M: { NM: { table: 'EMP_M', column: 'EMP_M_ID' } },
+      },
+    );
+    // OLD_M(건너뜀)의 후보 · EMP_M.NM(관계로 덮임)은 빼고 EMP_M.EMP_M_ID · DEPT_M.NM = 2
+    expect(fkCandLeft(p)).toBe(2);
+  });
+  it('[BH-import-excel-073] 관계가 다른 영역 참조로 안 잡히면(take false) · 건너뜀(skip)이면 여전히 후보 — 대소문자는 가리지 않음', () => {
+    const p = withCand(
+      planOf({
+        tables: [ptable({ phys: 'EMP_M' })],
+        relations: [
+          { child: 'emp_m', columns: [{ col: 'nm', parentCol: 'X' }], parentAreaId: 'z', parentEntityId: 'e', parentKind: 'other', parentPhys: 'X_M', status: 'new', take: false },
+          { child: 'EMP_M', columns: [{ col: 'EMP_M_ID', parentCol: 'X' }], parentAreaId: null, parentEntityId: null, parentKind: 'file', parentPhys: 'X_M', status: 'skip', take: true },
+        ],
+      }),
+      { EMP_M: { NM: { table: 'X_M', column: 'X' }, EMP_M_ID: { table: 'X_M', column: 'X' } } },
+    );
+    expect(fkCandLeft(p)).toBe(2);
+    p.plan.relations[0]!.take = true;
+    expect(fkCandLeft(p)).toBe(1);
+  });
+  it('[BH-import-excel-073] 참조 열이 없으면 0', () => {
+    expect(fkCandLeft(planOf())).toBe(0);
   });
 });

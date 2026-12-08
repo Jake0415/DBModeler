@@ -61,6 +61,8 @@ export interface HostInput {
   demo: boolean;
   onFocus(entityId: string, attrId?: string): void;
   onOpenPanel(name: ConfirmPanelName): void;
+  /** ‘처음 표준화’ 진행 띠에 주 버튼이 보이는 중 — 머리 [확정 신청]은 보조(BH-model-498 · TP705f-02). 없으면 false */
+  flowbandPrimary?: boolean;
 }
 
 export function confirmHostOf(i: HostInput): ModelConfirmHost {
@@ -78,7 +80,7 @@ export function confirmHostOf(i: HostInput): ModelConfirmHost {
     snap: snapOf(i.search),
     onFocus: i.onFocus,
     onOpenPanel: i.onOpenPanel,
-    flowbandPrimary: false,
+    flowbandPrimary: i.flowbandPrimary ?? false,
     demo: i.demo,
   };
 }
