@@ -33,38 +33,60 @@ export async function startCollab(timeoutMs = 90_000): Promise<CollabHandle> {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let errTail = '';
-  const port = await new Promise<number>((ok, bad) => {
-    const t = setTimeout(() => bad(new Error(`collab이 ${timeoutMs / 1000}초 안에 듣기 시작하지 않았습니다 — ${errTail.slice(-300)}`)), timeoutMs);
-    let out = '';
-    proc.stdout!.on('data', (b: Buffer) => {
-      out += b.toString();
-      const m = /COLLAB_LISTENING (\d+)/.exec(out);
-      if (m) {
+  let port: number;
+  try {
+    port = await new Promise<number>((ok, bad) => {
+      const t = setTimeout(() => bad(new Error(`collab이 ${timeoutMs / 1000}초 안에 듣기 시작하지 않았습니다 — ${errTail.slice(-300)}`)), timeoutMs);
+      let out = '';
+      proc.stdout!.on('data', (b: Buffer) => {
+        out += b.toString();
+        const m = /COLLAB_LISTENING (\d+)/.exec(out);
+        if (m) {
+          clearTimeout(t);
+          ok(Number(m[1]));
+        }
+      });
+      proc.stderr!.on('data', (b: Buffer) => (errTail = (errTail + b.toString()).slice(-2000)));
+      proc.on('exit', (code) => {
         clearTimeout(t);
-        ok(Number(m[1]));
-      }
+        bad(new Error(`collab이 끝났습니다(종료 코드 ${code}) — ${errTail.slice(-300)}`));
+      });
     });
-    proc.stderr!.on('data', (b: Buffer) => (errTail = (errTail + b.toString()).slice(-2000)));
-    proc.on('exit', (code) => {
-      clearTimeout(t);
-      bad(new Error(`collab이 끝났습니다(종료 코드 ${code}) — ${errTail.slice(-300)}`));
-    });
-  });
+  } catch (e) {
+    // 시작 실패(시간 초과 · 조기 종료) — 핸들이 호출부로 가지 않으므로 여기서 자식 프로세스 · 임시 비밀 파일을 정리하고 던진다(TP2407-01)
+    await stopCollab({ proc, port: 0, url: '', secretFile });
+    throw e;
+  }
   return { proc, port, url: `ws://127.0.0.1:${port}`, secretFile };
 }
 
-/** collab을 끈다 — Windows는 프로세스 트리째(taskkill /T /F). 비밀 파일도 지운다 */
-export function stopCollab(h: CollabHandle | null | undefined): void {
+/**
+ * collab을 끄고 프로세스가 끝날 때까지 기다린다 — Windows는 프로세스 트리째(taskkill /T /F). 비밀 파일도 지운다.
+ * 시나리오 파일은 이 함수를 DB 복원(resetScenarioBeforeAll의 afterAll)보다 먼저 돌게 등록한다(afterAll은 등록 순서대로 돈다) — TP2407-01
+ */
+export async function stopCollab(h: CollabHandle | null | undefined, waitMs = 15_000): Promise<void> {
   if (!h) return;
-  if (h.proc.pid && h.proc.exitCode === null) {
-    try {
-      if (process.platform === 'win32') execFileSync('taskkill', ['/pid', String(h.proc.pid), '/T', '/F'], { stdio: 'ignore' });
-      else h.proc.kill('SIGTERM');
-    } catch {
-      // 이미 끝남
+  try {
+    if (h.proc.pid && h.proc.exitCode === null && h.proc.signalCode === null) {
+      const exited = new Promise<void>((ok) => {
+        const t = setTimeout(ok, waitMs);
+        h.proc.once('exit', () => {
+          clearTimeout(t);
+          ok();
+        });
+      });
+      try {
+        if (process.platform === 'win32') execFileSync('taskkill', ['/pid', String(h.proc.pid), '/T', '/F'], { stdio: 'ignore' });
+        else h.proc.kill('SIGTERM');
+      } catch {
+        // 이미 끝남
+      }
+      await exited;
+      if (h.proc.exitCode === null && h.proc.signalCode === null) throw new Error(`collab(pid ${h.proc.pid})이 ${waitMs / 1000}초 안에 끝나지 않았습니다`);
     }
+  } finally {
+    rmSync(h.secretFile, { force: true });
   }
-  rmSync(h.secretFile, { force: true });
 }
 
 export async function waitUntil(pred: () => boolean, ms = 15_000, what = '조건'): Promise<void> {

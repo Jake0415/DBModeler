@@ -7,7 +7,7 @@
 // - 권한표 packages/rules PERMS: model.edit(37줄, modeler · biz, 담당 시스템) · model.view(36줄, '*').
 // - 계정 packages/domain test-accounts: tmod(modeler · 외주 · ERP) · tmodin(modeler · 내부 · ERP) · tview(역할 없음 · 내부) · tadm(준비).
 // 준비: tadm이 API로 시스템 ERP · 영역 ‘인사관리’를 만든다(D-043 — DB 직접 삽입 없음). 쓰기는 @neodb/model-doc 원자 연산(transactAtomic)만 — 서버 쓰기 검증을 거친다.
-// 알려진 열린 결함: F-457(버전 API 미구현 — GET /areas/{id}/versions/{ver}/snapshot 포함, T-P2-602) — 스냅숏 API 칸은 404면 관찰로만, 서버본은 새 연결로 다시 읽어 판정.
+// 내구 저장: 편집본(edit)은 스냅숏 API가 계약상 404(model-versions.openapi.json 562줄)라, collab을 다시 띄워 DB에서 적재한 문서로 판정한다(TP2407-05).
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
@@ -19,6 +19,15 @@ import { testPassword } from './support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 test.describe.configure({ mode: 'serial' });
+
+// afterAll은 등록 순서대로 돈다 — collab 종료(끝날 때까지 기다림)를 DB 복원 · 잠금 해제보다 먼저 등록한다(TP2407-01)
+test.afterAll('collab 끄기 · 컨텍스트 닫기', async () => {
+  for (const c of clients) c.destroy();
+  const h = collab;
+  collab = null;
+  await stopCollab(h);
+  for (const c of Object.values(C)) await c.close().catch(() => undefined);
+});
 
 resetScenarioBeforeAll();
 
@@ -40,11 +49,14 @@ const json = async <T>(r: APIResponse, status = 200): Promise<T> => {
   expect(r.status(), `${r.url()} — ${await r.text()}`).toBe(status);
   return (await r.json()) as T;
 };
-const notes: string[] = [];
-const note = (s: string) => {
-  notes.push(s);
-  test.info().annotations.push({ type: '관찰', description: s });
-};
+/** collab을 끝내고(프로세스 종료까지 기다림) 다시 띄운다 — 문서는 DB에서 새로 적재된다 */
+async function restartCollab(): Promise<void> {
+  for (const c of clients.splice(0)) c.destroy();
+  const h = collab;
+  collab = null;
+  await stopCollab(h);
+  collab = await startCollab();
+}
 
 async function ws(id: Id): Promise<CollabClient> {
   const r = await CollabClient.tryOpen({ url: collab!.url, name: `model:${areaId}:${ver}`, sid: await sidOf(C[id]) });
@@ -76,13 +88,6 @@ test.beforeAll('시스템 ERP · 영역 인사관리(API) · 계정 컨텍스트
   collab = await startCollab();
 });
 
-test.afterAll('collab 끄기 · 컨텍스트 닫기', async () => {
-  for (const c of clients) c.destroy();
-  stopCollab(collab);
-  collab = null;
-  for (const c of Object.values(C)) await c.close().catch(() => undefined);
-  if (notes.length) console.info(`[S-05 관찰]\n${notes.join('\n')}`);
-});
 
 test('[S-05][F-391] ⑨ 프로토콜 — tmod · tmodin 같은 문서에 서로 다른 엔터티 동시 쓰기 = 둘 다 ACK · 다시 읽으면 둘 다(유실 · 중복 0) · tview 쓰기 read-only 거부 · 서버본 그대로', async () => {
   test.setTimeout(120_000);
@@ -102,15 +107,10 @@ test('[S-05][F-391] ⑨ 프로토콜 — tmod · tmodin 같은 문서에 서로 
   expect.soft(liveItems(b.doc).entities.map((e) => e.name).sort(), 'tmodin 문서').toEqual(['S05내부', 'S05외주']);
   a.destroy();
   b.destroy();
-  // 다시 연결해 읽은 서버본 = 둘 다, 한 번씩
-  expect.soft(await serverNames('tmodin'), '다시 읽기(서버본)').toEqual(['S05내부', 'S05외주']);
-  const snap = await api('tmod').get(`/api/v1/areas/${areaId}/versions/${ver}/snapshot`);
-  if (snap.status() === 404) note(`modelVersionsGetSnapshot 404 — F-457 열림(T-P2-602, 미구현) · 서버본은 새 연결로 다시 읽어 판정`);
-  else {
-    const body = await snap.text();
-    expect.soft(snap.status(), `스냅숏 API — ${body.slice(0, 160)}`).toBe(200);
-    for (const n of ['S05내부', 'S05외주']) expect.soft(body.split(n).length - 1, `스냅숏에 ${n} 한 번`).toBe(1);
-  }
+  // 내구 저장(TP2407-05): 같은 서버에 다시 붙으면 메모리 문서를 읽을 수 있다 — collab 프로세스를 끝내고(트리째 강제 종료) 다시 띄운 뒤
+  // DB에서 적재한 문서에 두 엔터티가 정확히 한 번씩 있어야 한다(ACK = 커밋 뒤, protocol.ts 37줄). 편집본(edit)의 스냅숏 API 404는 계약상 정상이라 쓰지 않는다
+  await restartCollab();
+  expect.soft(await serverNames('tmodin'), '재시작 뒤 서버본(DB 적재) = 둘 다 한 번씩').toEqual(['S05내부', 'S05외주']);
   // tview(역할 없음 · 내부): 연결은 되지만 조회 전용 — 쓰기 reject read-only, ACK 없음, 서버본 그대로
   const v = await ws('tview');
   expect.soft(v.readOnly, 'tview state.readOnly').toBe(true);
@@ -119,5 +119,6 @@ test('[S-05][F-391] ⑨ 프로토콜 — tmod · tmodin 같은 문서에 서로 
   expect.soft(v.of('reject').map((r) => r.reason), 'tview 쓰기 거부 사유').toContain('read-only');
   expect.soft(v.acked, 'tview ACK 없음').toBe(0);
   v.destroy();
-  expect.soft(await serverNames('tmod'), 'tview 거부 뒤 서버본 그대로').toEqual(['S05내부', 'S05외주']);
+  await restartCollab();
+  expect.soft(await serverNames('tmod'), 'tview 거부 뒤 재시작 — 서버본 그대로').toEqual(['S05내부', 'S05외주']);
 });

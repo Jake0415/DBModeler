@@ -264,6 +264,11 @@ export async function noteGap(gaps: string[], label: string, check: () => Promis
   }
 }
 
+/** gapExpect가 돌려주는 단언 — expect의 같은 이름 단언을 부르고, 맞으면 true · 다르면 gaps에 넣고 false */
+type GapMatcher = (...args: unknown[]) => Promise<boolean>;
+type GapMatcherName = 'toBe' | 'toEqual' | 'toContain' | 'toBeNull' | 'toBeGreaterThan' | 'toHaveText' | 'toContainText' | 'toHaveAttribute' | 'toHaveCount' | 'toHaveURL' | 'toBeVisible' | 'toBeDisabled' | 'toBeEnabled';
+export type GapMatchers = Record<GapMatcherName, GapMatcher> & { not: Record<GapMatcherName, GapMatcher> };
+
 /**
  * expect와 같은 꼴로 쓰는 ‘차이 모으기’(T-P2-407) — serial 파일에서 목업 · 권한표와 다른 점 하나가 뒤 단계를 멈추지 않게,
  * 실패하면 그 자리에서 던지지 않고 ‘label — Expected / Received’를 gaps에 넣는다(파일 끝 시험이 gaps가 비었는지 판정 — noteGap과 같은 방식).
@@ -290,6 +295,6 @@ export function gapExpect(gaps: string[]) {
           };
         },
       });
-    return run(false) as Record<string, (...args: unknown[]) => Promise<boolean>> & { not: Record<string, (...args: unknown[]) => Promise<boolean>> };
+    return run(false) as unknown as GapMatchers;
   };
 }

@@ -21,14 +21,25 @@ import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import { expect, test, type APIRequestContext, type APIResponse, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
+import { PERMS } from '../../packages/rules/src/perms';
 import { addEntity, entitiesMap, liveItems, transactAtomic } from '../../packages/model-doc/src/index';
 import { XLSX_MIME, defXlsx, okRows } from '../fixtures/model-def-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { CollabClient, sidOf, startCollab, stopCollab, waitUntil, type CollabHandle } from './collab-server';
-import { gapExpect, loginWith, roleLine, testPassword } from './support';
+import { ROLE_NAME, gapExpect, loginWith, roleLine, testPassword } from './support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 test.describe.configure({ mode: 'serial' });
+
+// afterAll은 등록 순서대로 돈다 — collab 종료(프로세스가 끝날 때까지 기다림)를 DB 복원 · 잠금 해제(resetScenarioBeforeAll)보다 먼저 등록한다(TP2407-01)
+test.afterAll('collab 끄기 · 컨텍스트 닫기', async () => {
+  for (const c of clients) c.destroy();
+  const h = collab;
+  collab = null;
+  await stopCollab(h);
+  for (const c of contexts) await c.close().catch(() => undefined);
+  if (notes.length) console.info(`[S-07 관찰]\n${notes.join('\n')}`);
+});
 
 resetScenarioBeforeAll();
 
@@ -46,8 +57,9 @@ const UNKNOWN = '00000000-0000-4000-8000-0000000000aa';
 const NEED_MODEL = '이 시스템 조회 범위(내 담당 시스템)';
 const NEED_VIEW = '이 시스템 조회 범위';
 const NEED_SHELL = '이 시스템 조회 범위 — 외주 · 감리는 담당 시스템만';
-/** 목업 model.html 2874줄 */
-const roTip = (roles: readonly string[]) => `조회 전용 — 모델 편집은 모델러 역할만 할 수 있습니다 · 지금 역할: ${roleLine(roles)}`;
+/** 조회 전용 툴팁 — D-052 ②(D4): 편집 역할은 PERMS model.edit(modeler · biz) 그대로 ‘모델러 · 업무 담당자’(목업 model.html 2874줄 ‘모델러’와의 차이는 F-541) */
+const EDIT_ROLES = (PERMS.find((p) => p.id === 'model.edit')?.roles ?? []).map((r) => ROLE_NAME[r]).join(' · ');
+const roTip = (roles: readonly string[]) => `조회 전용 — 모델 편집은 ${EDIT_ROLES} 역할만 할 수 있습니다 · 지금 역할: ${roleLine(roles)}`;
 
 type Id = 'tadm' | 'tmod' | 'taud' | 'tda2' | 'tmodin';
 const acct = (id: Id) => {
@@ -106,8 +118,12 @@ async function screen403(id: Id, label: string, what: string, need: string, what
   await sx(box.getByRole('heading', { level: 1 }), `${label} 제목`).toHaveText('이 화면을 볼 권한이 없습니다');
   await sx(q.get('need'), `${label} need(필요한 것)`).toBe(need);
   const gotWhat = q.get('what');
-  if (whatAlt !== undefined && gotWhat === whatAlt) note(`${label}: what = ‘${whatAlt}’(목업 ‘${what}’ — 범위 밖 영역은 시스템 이름을 모름, s08과 같이 받음)`);
-  else await sx(gotWhat, `${label} what(대상)`).toBe(what);
+  if (whatAlt !== undefined && gotWhat === whatAlt) {
+    note(`${label}: what = ‘${whatAlt}’(목업 ‘${what}’ — 범위 밖 시스템 이름은 존재 숨김으로 모름, 조정자 채택 · s08과 같이 받음)`);
+    // 이름 없는 형을 받을 때는 범위 밖 시스템 이름 · 코드가 403 화면 어디에도 나오지 않아야 한다(존재 숨김)
+    await sx(box, `${label} 범위 밖 시스템 이름 숨김`).not.toContainText(SCM.name);
+    await sx(box, `${label} 범위 밖 시스템 코드 숨김`).not.toContainText(SCM.code);
+  } else await sx(gotWhat, `${label} what(대상)`).toBe(what);
   const josa = (w: string) => {
     const c = w.charCodeAt(w.length - 1);
     return w + (c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 > 0 ? '은' : '는');
@@ -159,13 +175,6 @@ test.beforeAll('시스템 3 · 영역 3(API) · 역할별 컨텍스트 · collab
   collab = await startCollab();
 });
 
-test.afterAll('collab 끄기 · 컨텍스트 닫기', async () => {
-  for (const c of clients) c.destroy();
-  stopCollab(collab);
-  collab = null;
-  for (const c of contexts) await c.close().catch(() => undefined);
-  if (notes.length) console.info(`[S-07 관찰]\n${notes.join('\n')}`);
-});
 
 test('[S-07] ① 준비 — tadm: 시스템 ERP · SCM · RQMS, 영역 ERP 인사관리 · SCM 구매 · RQMS 요구사항(API 201)', async () => {
   for (const s of [ERP, SCM, RQMS]) {
@@ -182,7 +191,7 @@ test('[S-07] ① 준비 — tadm: 시스템 ERP · SCM · RQMS, 영역 ERP 인�
 
 test('[S-07][BH-_shell-080] ② tmod: 주소 직접 입력 /system?system=SCM → 403 화면(app.js 990줄)', async () => {
   await P.tmod.goto(`/system?system=${SCM.code}`);
-  await screen403('tmod', '② tmod /system SCM', SCM.name, NEED_SHELL);
+  await screen403('tmod', '② tmod /system SCM', SCM.name, NEED_SHELL, '이 시스템');
   await shot('tmod', '02-system-scm');
 });
 
@@ -193,15 +202,16 @@ test('[S-07][BH-model-002][R-11] ③ tmod: /model?area=<SCM 구매> → 403 ‘�
 });
 
 test('[S-07][BH-ddl-001][BH-outputs-001] ④ tmod: /ddl · /outputs · /import-excel ?area=<SCM> → 403 화면', async () => {
+  test.setTimeout(120_000);
   const p = P.tmod;
   await p.goto(`/ddl?area=${AREA.scm}`);
   await screen403('tmod', '④ tmod /ddl SCM', `${SCM.name} DDL`, NEED_VIEW, 'DDL');
   await p.goto(`/outputs?area=${AREA.scm}`);
   await screen403('tmod', '④ tmod /outputs SCM', `${SCM.name} 산출물`, NEED_VIEW, '산출물');
   await p.goto(`/import-excel?area=${AREA.scm}`);
-  await screen403('tmod', '④ tmod /import-excel ?area=SCM', SCM.name, NEED_SHELL);
+  await screen403('tmod', '④ tmod /import-excel ?area=SCM', SCM.name, NEED_SHELL, '이 시스템');
   await p.goto(`/import-excel?system=${SCM.code}`);
-  await screen403('tmod', '④ tmod /import-excel ?system=SCM', SCM.name, NEED_SHELL);
+  await screen403('tmod', '④ tmod /import-excel ?system=SCM', SCM.name, NEED_SHELL, '이 시스템');
   await shot('tmod', '04-import-scm');
 });
 
@@ -231,7 +241,8 @@ test('[S-07][F-469] ⑤ tmod: API 직접 — 영역 · 버전 · DDL · 산출�
   await sx(areas.items.map((x) => x.name), '⑤ SCM 영역은 구매 하나 그대로').toEqual(['구매']);
 });
 
-test('[S-07][BH-_shell-080] ⑥ tmod: 볼 수 있는 시스템 = ERP만(시스템 목록 API · 영역 고르기 · 시스템 홈)', async () => {
+test('[S-07][BH-_shell-080] ⑥ tmod: 볼 수 있는 시스템 = ERP만(시스템 목록 API · 영역 고르기 · 시스템 홈 · [시스템 바꾸기] 메뉴)', async () => {
+  test.setTimeout(120_000);
   const p = P.tmod;
   const sys = await json<{ items: Array<{ code: string }> }>(await api('tmod').get('/api/v1/systems'));
   await sx(sys.items.map((s) => s.code).sort(), '⑥ 시스템 목록').toEqual([ERP.code]);
@@ -242,24 +253,40 @@ test('[S-07][BH-_shell-080] ⑥ tmod: 볼 수 있는 시스템 = ERP만(시스�
   await shot('tmod', '06-model-picker');
   await p.goto('/system');
   await sx(p.locator('#sys-name'), '⑥ 시스템 홈 = 통합ERP').toHaveText(ERP.name);
-  note('⑥ 목업 BH-_shell-080 [시스템 바꾸기] 목록은 화면에 없음(구현 안 됨) — API · 영역 고르기 · 시스템 홈으로 대신 판정');
+  // BH-_shell-080 · 목업 app.js 3132줄: 모델 트리 머리 button[aria-label=시스템 바꾸기] → #mn-sys 메뉴(볼 수 있는 시스템만, 고르면 system?system=<코드>)
+  const sw = p.getByRole('button', { name: '시스템 바꾸기', exact: true });
+  if (await sx(sw, '⑥ [시스템 바꾸기] 버튼 있음(BH-_shell-080)').toBeVisible({ timeout: 10_000 })) {
+    await sw.click();
+    const items = p.locator('#mn-sys a, #mn-sys [role="menuitem"]');
+    if (await sx(items.first(), '⑥ [시스템 바꾸기] 메뉴 열림').toBeVisible({ timeout: 5_000 })) {
+      await sx(items, '⑥ 메뉴 = 통합ERP만(SCM · RQMS 없음)').toHaveCount(1);
+      await sx(items.first(), '⑥ 메뉴 항목 = 통합ERP').toContainText(ERP.name);
+      await shot('tmod', '06-system-switch');
+    }
+  }
 });
 
 test('[S-07][BH-model-002][BH-ddl-001][BH-outputs-001] ⑦ taud(감리 · ERP): ② ~ ⑤를 SCM에 — tmod와 같이 403', async () => {
+  test.setTimeout(120_000);
   const p = P.taud;
   await p.goto(`/system?system=${SCM.code}`);
-  await screen403('taud', '⑦ taud /system SCM', SCM.name, NEED_SHELL);
+  await screen403('taud', '⑦ taud /system SCM', SCM.name, NEED_SHELL, '이 시스템');
   await p.goto(`/model?area=${AREA.scm}`);
   await screen403('taud', '⑦ taud /model SCM', `${SCM.name} 모델`, NEED_MODEL, '이 시스템 모델');
   await p.goto(`/ddl?area=${AREA.scm}`);
   await screen403('taud', '⑦ taud /ddl SCM', `${SCM.name} DDL`, NEED_VIEW, 'DDL');
   await p.goto(`/outputs?area=${AREA.scm}`);
   await screen403('taud', '⑦ taud /outputs SCM', `${SCM.name} 산출물`, NEED_VIEW, '산출물');
+  await p.goto(`/import-excel?area=${AREA.scm}`);
+  await screen403('taud', '⑦ taud /import-excel ?area=SCM', SCM.name, NEED_SHELL, '이 시스템');
+  await p.goto(`/import-excel?system=${SCM.code}`);
+  await screen403('taud', '⑦ taud /import-excel ?system=SCM', SCM.name, NEED_SHELL, '이 시스템');
   await shot('taud', '07-outputs-scm');
   await scopeApis('taud', '⑦');
 });
 
 test('[S-07][BH-model-037][BH-import-excel-021] ⑧ taud: ERP 인사관리 — 모델 조회 전용 + 툴팁 · 도구 숨김 · 엑셀 영역 (편집 권한 없음) · 쓰기 API 403 FORBIDDEN', async () => {
+  test.setTimeout(120_000);
   const p = P.taud;
   await p.goto(`/model?area=${AREA.erp}`);
   await sx(p.locator('h1'), '제목(영역 이름)').toHaveText('인사관리', { timeout: 15_000 });
@@ -269,12 +296,11 @@ test('[S-07][BH-model-037][BH-import-excel-021] ⑧ taud: ERP 인사관리 — �
   await sx(p.locator('.cv-toolbar .tb[data-edit]:visible, button.tb[data-edit]:visible'), '⑧ 편집 도구 숨김').toHaveCount(0);
   await shot('taud', '08-model-erp');
   await p.goto(`/import-excel?system=${ERP.code}`);
+  // BH-import-excel-021: 영역 목록에 ‘인사관리 · v1 (편집 권한 없음)’ 흐리게 — 로딩 끝까지 기다려 단언하고, 없으면 미충족(TP2407-03)
   const opt = p.locator('select#xi-area option', { hasText: '인사관리' });
-  if (await opt.count()) {
+  if (await sx(opt, '⑧ 엑셀 영역 목록에 인사관리(BH-import-excel-021)').toHaveCount(1, { timeout: 15_000 })) {
     await sx(opt, '⑧ 엑셀 영역 목록 (편집 권한 없음)').toContainText('(편집 권한 없음)');
     await sx(opt, '⑧ 흐리게(disabled)').toBeDisabled();
-  } else {
-    note('⑧ taud /import-excel: 영역 목록(select#xi-area)이 없음 — 편집 역할 없음이라 숨김(BH-import-excel-060 tview와 같은 처리)으로 봄, BH-021 칸은 확인 못 함');
   }
   await shot('taud', '08-import-erp');
   await softErr('⑧ taud 엑셀 올리기(ERP 인사관리)', await upload('taud', ERP.code, { target: 'existing_area', areaId: AREA.erp }, 'S07AUD'), 403, 'FORBIDDEN');
