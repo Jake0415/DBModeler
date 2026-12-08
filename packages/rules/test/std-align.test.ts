@@ -1,0 +1,254 @@
+import { describe, expect, it } from 'vitest';
+import { defaultCheckPolicy, judgeIdKey, judgeNameKey, type CheckDictEntry, type StdAlignChange, type StdAlignPick } from '@neodb/domain';
+import {
+  alignActions, alignChanges, alignItemNow, alignStale, alignStaleFields, judgeCounts, judgeRefs, stdJudge,
+  type ModelCheckAttr, type ModelCheckModel, type StdAlignDict, type StdJudgeRow,
+} from '@neodb/rules';
+
+/**
+ * T-P2-501 표준 맞추기 순수 계산(브라우저 · 서버 공통 — 설계 §13.8). 목업 standardize.html procOpts 253줄 · wcF 218줄 · wcDiff 226줄 ·
+ * model.html dbm-apply 2770 ~ 2785줄(처리마다 쓰는 칸) · app.js flowCounts 1860줄 · staleFields 2472줄(안정 id · 그 행이 쓰는 필드만).
+ */
+const W = (name: string, abbr: string, o: Partial<CheckDictEntry> = {}): CheckDictEntry => ({ id: `w-${name}`, kind: 'word', name, abbr, ver: 1, status: 'active', ...o });
+const T = (name: string, abbr: string, o: Partial<CheckDictEntry> = {}): CheckDictEntry => ({ id: `t-${name}`, kind: 'term', name, abbr, ver: 1, status: 'active', ...o });
+const entries: CheckDictEntry[] = [
+  W('고객', 'CUST'), W('번호', 'NO'), W('명', 'NM'), W('등급', 'GRD'), W('코드', 'CD'), W('일', 'DAY'), W('주문', 'ORD'), W('기본', 'M'), W('Cust', 'CUSTX'),
+  T('고객번호', 'CUST_NO'), T('고객명', 'CUST_NM', { status: 'archived' }), T('주문번호', 'ORD_NO'), T('고객성명', 'CUST_FNM'),
+  { id: 'et-주문기본', kind: 'entity-term', name: '주문기본', abbr: 'ORD_M', ver: 1, status: 'active' },
+];
+const A = (id: string, name: string, o: Partial<ModelCheckAttr> = {}): ModelCheckAttr => ({ id, name, phys: id.toUpperCase(), type: 'V', len: 10, scale: null, pk: false, nn: false, desc: '충분히 긴 설명', ...o });
+
+function model(): ModelCheckModel {
+  return {
+    entities: [
+      {
+        id: 'e1', name: '고객기본', phys: 'TB_CUST_M', desc: '고객 기본 정보', ref: null,
+        attrs: [
+          A('a1', '고객번호', { pk: true, nn: true }), // 사전에 있음 T-HAVE
+          A('a2', '고객명'), // 표시 ok + 삭제 보관 용어 → T-GONE
+          A('a3', '고객등급코드'), // 조합 가능 T-COMB
+          A('a4', '고객수령자명'), // W-PEND
+          A('a5', '배송지'), // W-CAND
+          A('a6', '알수없음'), // W-UNREG
+          A('a9', '고객일'), // T-SUS
+          A('b1', '등록일시', { phys: 'REG_DT' }), // X-NA-RULE
+          A('b2', '예외속성'), // X-EX
+          A('b6', '진행중용어'), // 저장된 req + 문서 진행 중 → T-WAIT(신청 중 맞춤 아님)
+          A('b7', '규칙위반', { phys: 'bad col' }), // P-RULE
+          A('b8', '주문번호코드'), // 열린 용어 신청 → T-WAIT(신청 중 용어로 맞춤 가능)
+          A('b9', '고객등급', { del: { at: 't', by: 'u', grp: 'g' } }), // 지운 항목
+        ],
+      },
+      { id: 'e2', name: '주문기본', phys: '', desc: '주문 기본', ref: null, attrs: [] }, // 엔터티 T-HAVE
+      { id: 'e3', name: '배송기본', phys: '', desc: '배송 기본', ref: null, attrs: [] }, // 엔터티 열린 신청 T-WAIT
+      { id: 'e5', name: '청구기본', phys: '', desc: '청구 기본', ref: null, attrs: [] }, // E-NAME
+    ],
+    relations: [],
+    extra: {
+      attrs: { a2: { s: 'ok', term: 't-고객명', domain: 'D-NM' }, b2: { s: 'ex', exReason: '외부 연계' }, b6: { s: 'req', reqDoc: 'D3' }, b7: { s: 'ok' }, a5: { cand: true } },
+    },
+  };
+}
+const jdict = {
+  entries,
+  open: [
+    { doc: 'D9', item: { kind: 'word' as const, name: '수령자', abbr: 'RCPNT' } },
+    { doc: 'D8', item: { kind: 'term' as const, name: '주문번호코드', abbr: 'ORD_NO_CD' } },
+    { doc: null, item: { kind: 'entity-term' as const, name: '배송기본', abbr: 'DLV_M' } },
+  ],
+  cands: ['배송지'],
+};
+const opts = { policy: defaultCheckPolicy(), docs: { D3: { step: 'da' } } };
+const adict: StdAlignDict = {
+  terms: [
+    { id: 't-고객번호', kind: 'term', name: '고객번호', abbr: 'CUST_NO', domainId: 'D-NO', codeId: null, ver: 1, status: 'active' },
+    { id: 't-고객성명', kind: 'term', name: '고객성명', abbr: 'CUST_FNM', domainId: 'D-NM', codeId: 'C-1', ver: 1, status: 'active' },
+    { id: 't-고객명', kind: 'term', name: '고객명', abbr: 'CUST_NM', domainId: 'D-NM', codeId: null, ver: 1, status: 'archived' },
+    { id: 'et-주문기본', kind: 'entity-term', name: '주문기본', abbr: 'ORD_M', domainId: null, ver: 1, status: 'active' },
+  ],
+  domainTypes: { 'D-NO': { t: 'N', len: 10, scale: null }, 'D-NM': { t: 'V', len: 100, scale: null }, 'D-CD': { t: 'C', len: 2, scale: null } },
+};
+const rows = (): StdJudgeRow[] => stdJudge(model(), jdict, opts);
+const row = (rs: StdJudgeRow[], id: string) => rs.find((r) => (r.entRow ? r.e === id : r.ai === id))!;
+const pick = (itemId: string, action: StdAlignPick['action'], o: Partial<StdAlignPick> = {}): StdAlignPick => ({ itemId, kind: itemId.startsWith('e') ? 'entity' : 'attr', action, ...o });
+const one = (p: StdAlignPick, m = model()): StdAlignChange => alignChanges(stdJudge(m, jdict, opts), m, adict, [p])[0]!;
+
+describe('alignActions — 행마다 고를 수 있는 처리(목업 procOpts + 일괄 줄 예외 · 비대상)', () => {
+  it('[ARCH-13.3] 상태 · 코드별 처리 방법 — 사전에 있음 = 용어 적용, 연결 끊김 = 다시 연결 · 신청 · 예외, 저장된 신청 중 · 표준 · 예외는 고를 것 없음', () => {
+    const rs = rows();
+    const m = model();
+    expect(alignActions(row(rs, 'a1'), m)).toEqual(['apply_term', 'keep_ex', 'mark_na']);
+    expect(alignActions(row(rs, 'a2'), m)).toEqual(['relink', 'request_term', 'keep_ex', 'mark_na']);
+    expect(alignActions(row(rs, 'a3'), m)).toEqual(['request_term', 'keep_ex', 'mark_na']);
+    expect(alignActions(row(rs, 'a9'), m)).toEqual(['decompose_request', 'keep_ex', 'mark_na']);
+    expect(alignActions(row(rs, 'a4'), m)).toEqual(['wait_prior', 'keep_ex', 'mark_na']);
+    expect(alignActions(row(rs, 'a5'), m)).toEqual(['cand_register', 'keep_ex', 'mark_na']);
+    expect(alignActions(row(rs, 'b7'), m)).toEqual(['keep_ex', 'mark_na']);
+    expect(alignActions(row(rs, 'b8'), m)).toEqual(['wait_term', 'keep_ex', 'mark_na']);
+    expect(alignActions(row(rs, 'b6'), m)).toEqual([]); // 이미 연결된 신청 진행 중
+    expect(alignActions(row(rs, 'b2'), m)).toEqual([]);
+    expect(alignActions(row(rs, 'b1'), m)).toEqual([]);
+    // 엔터티(테이블명) 행 — 비대상은 없다(목업 dbm-apply na는 속성만)
+    expect(alignActions(row(rs, 'e2'), m)).toEqual(['apply_term', 'keep_ex']);
+    expect(alignActions(row(rs, 'e3'), m)).toEqual(['wait_term', 'keep_ex']);
+    expect(alignActions(row(rs, 'e5'), m)).toEqual(['request_term', 'keep_ex']);
+  });
+});
+
+describe('alignChanges — 고른 처리 → 바꿀 필드 전후', () => {
+  it('[ARCH-13.3] 용어 적용 — 용어의 이름 · 물리명 · 도메인 → 시스템 타입 매핑 타입 · 용어 id · 표준', () => {
+    const c = one(pick('a1', 'apply_term'));
+    expect(c).toMatchObject({ itemId: 'a1', kind: 'attr', entityId: 'e1', action: 'apply_term' });
+    expect(c.skip).toBeUndefined();
+    expect(c.fields).toEqual({
+      phys: { before: 'A1', after: 'CUST_NO' }, t: { before: 'V', after: 'N' }, domain: { before: null, after: 'D-NO' }, term: { before: null, after: 't-고객번호' }, s: { before: null, after: 'ok' },
+    });
+    // 이름 · 길이는 이미 같아 바뀌지 않음 → fields에 없음, 비교 필드(was)에는 이름 · 표준 상태 포함
+    expect(c.was).toEqual({ name: '고객번호', phys: 'A1', t: 'V', len: 10, scale: null, domain: null, term: null, s: null, doc: null, cand: null });
+  });
+
+  it('[ARCH-13.3] 용어 적용 — 고른 용어(termId)를 쓰고, 없는 · 삭제 보관 용어면 계산하지 않음(no_term)', () => {
+    expect(one(pick('a1', 'apply_term', { termId: 't-고객성명' })).fields.name).toEqual({ before: '고객번호', after: '고객성명' });
+    expect(one(pick('a1', 'apply_term', { termId: 't-고객명' })).skip).toBe('no_term');
+    expect(one(pick('a1', 'apply_term', { termId: 'nope' })).skip).toBe('no_term');
+  });
+
+  it('[ARCH-13.3] 다른 용어로 연결(사라진 용어) — 고른 유효 용어로 이름 · 물리명 · 도메인 · 타입 · 용어, 표준 상태는 그대로', () => {
+    const c = one(pick('a2', 'relink', { termId: 't-고객성명' }));
+    expect(Object.keys(c.fields)).toEqual(['name', 'phys', 'len', 'term']);
+    expect(c.fields.term).toEqual({ before: 't-고객명', after: 't-고객성명' });
+    expect(c.fields.len).toEqual({ before: 10, after: 100 });
+    expect(one(pick('a2', 'relink')).skip).toBe('no_term');
+  });
+
+  it('[ARCH-13.3] 신청 중 용어로 맞춤 — 신청 문서 · 제안 이름 · 물리명 · 신청 중, 문서 없으면 no_doc', () => {
+    const c = one(pick('b8', 'wait_term', { docId: 'D8', proposal: { name: '주문번호코드', phys: 'ORD_NO_CD', domainId: 'D-CD' } }));
+    expect(c.fields).toEqual({
+      phys: { before: 'B8', after: 'ORD_NO_CD' }, t: { before: 'V', after: 'C' }, len: { before: 10, after: 2 }, domain: { before: null, after: 'D-CD' }, s: { before: null, after: 'req' }, doc: { before: null, after: 'D8' },
+    });
+    expect(one(pick('b8', 'wait_term')).skip).toBe('no_doc');
+    // 엔터티 행 — 테이블명 · 신청 문서만
+    const e = one(pick('e3', 'wait_term', { docId: 'D7', proposal: { name: '배송기본', phys: 'DLV_M' } }));
+    expect(e.fields).toEqual({ phys: { before: null, after: 'DLV_M' }, doc: { before: null, after: 'D7' } });
+    expect(e.was).toEqual({ name: '배송기본', phys: null, doc: null });
+  });
+
+  it('[ARCH-13.3] 예외로 유지 · 비대상 지정 — 표준 상태 · 사유(후보 연결은 예외에서 지움), 사유 없으면 no_why', () => {
+    expect(one(pick('a5', 'keep_ex', { why: '외부 연계' })).fields).toEqual({ s: { before: null, after: 'ex' }, cand: { before: true, after: null }, why: { before: null, after: '외부 연계' } });
+    expect(one(pick('a3', 'mark_na', { why: '임시 칸' })).fields).toEqual({ s: { before: null, after: 'na' }, why: { before: null, after: '임시 칸' } });
+    expect(one(pick('a3', 'keep_ex', { why: '  ' })).skip).toBe('no_why');
+    expect(one(pick('e5', 'keep_ex', { why: '외부 표' })).fields).toEqual({ s: { before: null, after: 'ex' }, why: { before: null, after: '외부 표' } });
+  });
+
+  it('[ARCH-13.3] 엔터티 용어 적용 — 엔터티 용어 물리명이 테이블명 · 엔터티 용어 id', () => {
+    expect(one(pick('e2', 'apply_term')).fields).toEqual({ phys: { before: null, after: 'ORD_M' }, term: { before: null, after: 'et-주문기본' } });
+  });
+
+  it('[ARCH-13.3] 모델을 안 바꾸는 처리(용어 신청 · 분해 확인 · 후보 등록 · 선행 승인 대기)는 변경 0 · 비교 필드는 이름 · 표준 상태', () => {
+    for (const [id, a] of [['a3', 'request_term'], ['a9', 'decompose_request'], ['a5', 'cand_register'], ['a4', 'wait_prior']] as const) {
+      const c = one(pick(id, a));
+      expect(c.skip, `${id} ${a}`).toBeUndefined();
+      expect(c.fields, `${id} ${a}`).toEqual({});
+      expect(Object.keys(c.was)).toEqual(['name', 's']);
+    }
+  });
+
+  it('[ARCH-13.3] 그 행에 없는 처리는 not_allowed · 없는 · 지운 항목은 gone(이름으로 찾지 않음)', () => {
+    expect(one(pick('a3', 'apply_term')).skip).toBe('not_allowed');
+    expect(one(pick('b2', 'keep_ex', { why: 'x' })).skip).toBe('not_allowed');
+    expect(one(pick('e2', 'mark_na', { why: 'x' })).skip).toBe('not_allowed');
+    expect(one(pick('b9', 'keep_ex', { why: 'x' })).skip).toBe('gone');
+    expect(one(pick('zz', 'keep_ex', { why: 'x' })).skip).toBe('gone');
+    expect(one(pick('e9', 'keep_ex', { why: 'x' })).skip).toBe('gone');
+  });
+});
+
+describe('alignStale — 동료 편집 보호(그 행이 쓰는 필드만 비교)', () => {
+  it('[ARCH-13.3] 비교 필드가 그대로면 ok — 다른 필드(설명 · 다른 칸)가 바뀌어도 · seq가 달라도', () => {
+    const c = one(pick('a3', 'mark_na', { why: '임시' }));
+    const m = model();
+    m.entities[0]!.attrs[2]!.desc = '다른 사람이 바꾼 설명';
+    m.entities[0]!.attrs[2]!.phys = 'CHANGED'; // 비대상 지정은 물리명을 쓰지 않는다
+    expect(alignStale(c, alignItemNow(m, 'attr', 'a3'))).toBe('ok');
+  });
+
+  it('[ARCH-13.3] 비교 필드가 바뀌면 changed(바뀐 필드와 전후) · 항목이 지워지면 gone', () => {
+    const c = one(pick('a1', 'apply_term'));
+    const m = model();
+    m.entities[0]!.attrs[0]!.phys = 'CUST_NUM';
+    expect(alignStale(c, alignItemNow(m, 'attr', 'a1'))).toBe('changed');
+    expect(alignStaleFields(c.was, alignItemNow(m, 'attr', 'a1'))).toEqual({ phys: { before: 'A1', after: 'CUST_NUM' } });
+    m.entities[0]!.attrs[0]!.del = { at: 't', by: 'u', grp: 'g' };
+    expect(alignItemNow(m, 'attr', 'a1')).toBeNull();
+    expect(alignStale(c, alignItemNow(m, 'attr', 'a1'))).toBe('gone');
+    // 지운 엔터티 아래 속성도 gone
+    const m2 = model();
+    m2.entities[0]!.del = { at: 't', by: 'u', grp: 'g' };
+    expect(alignItemNow(m2, 'attr', 'a3')).toBeNull();
+  });
+
+  it('[ARCH-13.3] 같은 이름으로 새로 만든 항목은 다른 대상 — 안정 id로만 찾는다', () => {
+    const c = one(pick('a3', 'mark_na', { why: '임시' }));
+    const m = model();
+    m.entities[0]!.attrs[2] = A('a3-new', '고객등급코드');
+    expect(alignStale(c, alignItemNow(m, 'attr', 'a3'))).toBe('gone');
+  });
+
+  it('[ARCH-13.3] 빈 문자열 · null · 없음은 같은 값, was가 비면(미리보기 생략) 비교할 것이 없어 ok', () => {
+    const now = alignItemNow(model(), 'attr', 'a3')!;
+    expect(alignStale({ was: { why: '', doc: null } }, now)).toBe('ok');
+    expect(alignStale({}, now)).toBe('ok');
+  });
+});
+
+describe('judgeCounts — 진행 띠 · 칩 수(목업 flowCounts)', () => {
+  it('[ARCH-13.3] 상태별 수 · left = 미등록 + 조합 가능 + 기준 위반(신청 중 제외) · todo = + 사전에 있음 · done = T-DONE', () => {
+    const c = judgeCounts(rows());
+    expect(c).toEqual({ ok: 0, okapply: 2, comb: 4, req: 3, unreg: 3, rule: 1, ex: 1, na: 1, total: 15, done: 0, todo: 10, left: 8 });
+    expect(judgeCounts([])).toMatchObject({ total: 0, left: 0, todo: 0 });
+  });
+});
+
+describe('judgeRefs — 역참조 색인 키(단어 → 용어 → 속성 · 도메인 → 용어 → 속성)', () => {
+  const refs = judgeRefs(rows(), model(), jdict, adict.terms);
+  const of = (id: string) => refs.filter((r) => r.itemId === id).map((r) => `${r.refKind} ${r.refKey}`).sort();
+
+  it('[ARCH-13.3] 속성 — 이름 용어 키 · 구성 단어 이름 · id 키 · 연결 용어 id · 도메인 id(용어의 도메인 포함) · 코드', () => {
+    expect(of('a1')).toEqual([
+      `domain ${judgeIdKey('D-NO')}`, `term ${judgeIdKey('t-고객번호')}`, `term ${judgeNameKey('고객번호')}`,
+      `word ${judgeIdKey('w-고객')}`, `word ${judgeIdKey('w-번호')}`, `word ${judgeNameKey('고객')}`, `word ${judgeNameKey('번호')}`,
+    ].sort());
+    // 연결 용어(extra term) · 도메인(extra domain)
+    expect(of('a2')).toEqual(expect.arrayContaining([`term ${judgeIdKey('t-고객명')}`, `domain ${judgeIdKey('D-NM')}`]));
+  });
+
+  it('[ARCH-13.3] 미등록 단어는 이름 키로만 걸린다(나중에 등록되면 그 이름으로 영향 범위를 찾음)', () => {
+    expect(of('a6')).toEqual([`term ${judgeNameKey('알수없음')}`, `word ${judgeNameKey('알수없음')}`].sort());
+    expect(of('a4')).toEqual(expect.arrayContaining([`word ${judgeNameKey('수령자')}`]));
+    expect(of('a4')).not.toContain(`word ${judgeIdKey('수령자')}`);
+  });
+
+  it('[ARCH-13.3] 엔터티 행 — 엔터티 용어 이름 · id 키 · 구성 단어, 행이 없는 엔터티(테이블명 있음)는 키 없음 · 키는 중복 없음', () => {
+    expect(of('e2')).toEqual(expect.arrayContaining([`entity_term ${judgeNameKey('주문기본')}`, `entity_term ${judgeIdKey('et-주문기본')}`, `word ${judgeIdKey('w-주문')}`]));
+    expect(of('e1')).toEqual([]);
+    const keys = refs.map((r) => `${r.itemId}|${r.refKind}|${r.refKey}`);
+    expect(new Set(keys).size).toBe(keys.length);
+    // 판정하지 않는(지운) 항목은 키 없음
+    expect(of('b9')).toEqual([]);
+  });
+
+  it('[ARCH-13.3] 이름 키는 NFC · 라틴 소문자 — 모델 이름이 대문자여도 사전 키와 같다', () => {
+    const m = model();
+    m.entities[0]!.attrs.push(A('c9', 'Cust번호'));
+    const r = judgeRefs(stdJudge(m, jdict, opts), m, jdict, adict.terms).filter((x) => x.itemId === 'c9').map((x) => x.refKey);
+    expect(r).toContain('name:cust번호');
+    expect(r).toContain(judgeIdKey('w-Cust'));
+  });
+
+  it('[ARCH-13.3] 코드 — 연결 용어의 코드 id 키', () => {
+    const m = model();
+    (m.extra!.attrs as Record<string, object>).a3 = { term: 't-고객성명' };
+    const r = judgeRefs(stdJudge(m, jdict, opts), m, jdict, adict.terms).filter((x) => x.itemId === 'a3').map((x) => `${x.refKind} ${x.refKey}`);
+    expect(r).toEqual(expect.arrayContaining([`code ${judgeIdKey('C-1')}`, `domain ${judgeIdKey('D-NM')}`]));
+  });
+});

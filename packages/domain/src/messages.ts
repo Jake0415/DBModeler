@@ -129,6 +129,8 @@ export const MESSAGES = {
   // 모델 확정 신청(T-P2-601)
   'error.model.frozen': { kind: 'failure', text: '확정 신청하지 않았습니다. 이 버전의 다른 확정 신청이 처리 중입니다. 잠시 뒤 결재함에서 확인하세요' },
   'error.model.checkBlocked': { kind: 'failure', text: '확정 신청하지 않았습니다. 모델 검증에 막는 항목 {count}건이 있습니다. 막는 항목을 고친 뒤 다시 신청하세요' },
+  // 표준 맞추기 적용(T-P2-501) — 미리보기 뒤 판정 기준이 바뀜
+  'error.align.basisChanged': { kind: 'failure', text: '적용하지 않았습니다. 미리보기 뒤에 사전 · 타입 · 검수 기준이 바뀌었습니다. 다시 미리보기한 뒤 적용하세요' },
   // 잠금(고정 중)
   'error.lock.held': {
     kind: 'notice',
