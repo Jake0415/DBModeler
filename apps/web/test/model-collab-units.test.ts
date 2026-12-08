@@ -5,7 +5,7 @@ import * as Y from 'yjs';
 import * as encoding from 'lib0/encoding';
 import { applyFkPlan, createDoc, docName, entitiesMap, fromSnapshot, liveItems, validateUpdate } from '@neodb/model-doc';
 import { canUser } from '@neodb/rules';
-import { createSession, writeKind, heldSince, coveredBy, confirmSaveOf, BACKOFF, RO } from '../src/pages/model/collab/session';
+import { createSession, writeKind, heldSince, confirmSaveOf, BACKOFF, RO } from '../src/pages/model/collab/session';
 import { createActivity, ACTIVITY_GAP } from '../src/pages/model/collab/activity';
 import { LOCAL, REMOTE, memoryPort, sessionName, type SessionEvent, type TouchResult } from '../src/pages/model/collabPort';
 import { editAccessOf } from '../src/pages/model/modelRules';
@@ -279,15 +279,18 @@ describe('쓰기 거부 · 저장 실패(BH-model-030 · 031 · ARCH-13.1 · TP2
     expect(t.conn().connects).toBe(1);
     t.srv.accept();
     const d = t.conn().delivered;
-    expect(d.map((a) => a.kind)).toEqual(['step2', 'update', 'update']);
-    // 첫 갱신 = 떼어 둔 것(거부된 편집)만, 둘째 = 대기 중 편집
+    // R1-03: 재시도 = 거부 때 떼어 둔 갱신 한 번뿐 — 대기 중 편집은 보내지 않고 보관
+    expect(d.map((a) => a.kind)).toEqual(['step2', 'update']);
     const firstClock = Y.parseUpdateMeta(held).from.get(t.ui.clientID)!;
     expect(carries(d[1]!.payload, t.ui.clientID, firstClock)).toBe(true);
     expect(Y.parseUpdateMeta(d[1]!.payload).to.get(t.ui.clientID)).toBe(Y.parseUpdateMeta(held).to.get(t.ui.clientID));
-    expect(Y.parseUpdateMeta(d[2]!.payload).from.get(t.ui.clientID)).toBe(Y.parseUpdateMeta(held).to.get(t.ui.clientID));
-    expect(t.srvDesc()).toBe('대기 중 편집');
-    expect(t.st().save.kind).toBe('ok');
-    expect(t.st().readOnly).toBeNull();
+    expect(t.srvDesc()).toBe('늦춰진 편집');
+    const waitClock = Y.parseUpdateMeta(held).to.get(t.ui.clientID)!;
+    expect(carries(t.st().held!, t.ui.clientID, waitClock)).toBe(true); // 대기 중 편집 = 보관
+    expect(carries(t.st().held!, t.ui.clientID, firstClock)).toBe(false); // 재시도로 저장된 것은 빠짐
+    expect(t.st().readOnly).toBe(RO.rejected);
+    vi.advanceTimersByTime(60_000);
+    expect(t.conn().delivered).toHaveLength(2);
   });
   it('[BH-model-030][TP2406w-05] 재시도 갱신도 rate-limited면 일반 거부', () => {
     const t = setup();
@@ -345,7 +348,7 @@ describe('쓰기 거부 · 저장 실패(BH-model-030 · 031 · ARCH-13.1 · TP2
     expect(t.events).toEqual([{ t: 'saved' }]);
     expect(t.st().save.kind).toBe('ok');
   });
-  it('[BH-model-031][TP2406w-06][TP2406w-03] save-failed 뒤 서버가 재시작해 편집을 잃음 → 다시 연결해도 보내지 않음 · 보관(held) · 편집 막음', () => {
+  it('[BH-model-031][TP2406w-06][TP2406w-03] save-failed 뒤 서버가 재시작해 편집을 잃음 → 자동 재연결은 보내지 않고 보관 · [다시 시도](사용자 요청)에서만 2단계로 다시 보내 그 ACK로 저장', () => {
     const t = setup();
     t.srv.accept();
     t.srv.failing = true;
@@ -353,14 +356,21 @@ describe('쓰기 거부 · 저장 실패(BH-model-030 · 031 · ARCH-13.1 · TP2
     const mine = Y.decodeStateVector(Y.encodeStateVector(t.ui)).get(t.ui.clientID)! - 1;
     t.srv.fail();
     t.srv.restart();
-    t.session.retry();
+    t.srv.close(t.conn(), '');
+    vi.advanceTimersByTime(1000);
     const before = t.conn().delivered.length;
     t.srv.accept();
     expect(t.conn().delivered.slice(before).some((a) => carries(a.payload, t.ui.clientID, mine))).toBe(false);
-    expect(t.st().readOnly).toBe(RO.rejected);
+    expect(t.st().readOnly).toBe(RO.saveFailed);
     expect(carries(t.st().held!, t.ui.clientID, mine)).toBe(true);
     expect(t.srvDesc()).not.toBe('잃을 편집');
-    expect(t.events).toEqual([]);
+    expect(t.events).toEqual([{ t: 'reconnected', n: 1, ok: false, why: '서버 저장 실패' }]);
+    t.session.retry();
+    t.srv.accept();
+    expect(t.conn().delivered.at(-1)!.kind).toBe('step2');
+    expect(carries(t.conn().delivered.at(-1)!.payload, t.ui.clientID, mine)).toBe(true);
+    expect(t.srvDesc()).toBe('잃을 편집');
+    expect(t.events.at(-1)).toEqual({ t: 'saved' });
   });
   it('[TP2406w-03] 잠금(review) 뒤 끊겨 다시 붙어도 — 잠금 알림이 2단계보다 먼저 오면 2단계를 보내지 않음 · 잠긴 편집이 송신 바이트에 없음', () => {
     const t = setup();
@@ -369,7 +379,7 @@ describe('쓰기 거부 · 저장 실패(BH-model-030 · 031 · ARCH-13.1 · TP2
     t.edit('잠길 편집');
     const mine = Y.decodeStateVector(Y.encodeStateVector(t.ui)).get(t.ui.clientID)! - 1;
     t.srv.setState('review');
-    t.srv.deferred = []; // 커밋 전에 잠김 — ACK 없음
+    t.srv.pending = []; // 커밋 전에 잠김 — ACK 없음
     expect(t.st().lock).toEqual({ reason: 'review' });
     t.srv.close(t.conn(), '');
     vi.advanceTimersByTime(1000);
@@ -417,13 +427,145 @@ describe('쓰기 거부 · 저장 실패(BH-model-030 · 031 · ARCH-13.1 · TP2
       expect((entitiesMap(copy).get('e-cust') as Y.Map<unknown>).get('desc')).toBe('둘째 편집');
     });
   }
-  it('[ARCH-13.1] coveredBy — 상태 벡터 안의 갱신만 들어 있다고 본다', () => {
-    const d = new Y.Doc();
-    const sv0 = Y.encodeStateVector(d);
-    d.getMap('m').set('a', 1);
-    const u = Y.encodeStateAsUpdate(d, sv0);
-    expect(coveredBy(Y.decodeStateVector(Y.encodeStateVector(d)), u)).toBe(true);
-    expect(coveredBy(new Map(), u)).toBe(false);
+});
+
+describe('수정 2 — 영구 저장을 증명할 수 없는 편집은 보관(TP2406w-R1-01 ~ 05)', () => {
+  /** ds에 이 (client, clock)이 지워진 것으로 들어 있나 */
+  const dsHas = (u: Uint8Array, client: number, clock: number) => (Y.decodeUpdate(u).ds.clients.get(client) ?? []).some((r) => r.clock <= clock && clock < r.clock + r.len);
+  const itemOf = (d: Y.Doc, ent: string, key: string) => {
+    const m = entitiesMap(d).get(ent) as Y.Map<unknown>;
+    const it = (m as unknown as { _map: Map<string, { id: { client: number; clock: number } }> })._map.get(key)!;
+    return it.id;
+  };
+  for (const ro of [true, false]) {
+    it(`[TP2406w-R1-01] state가 동기화 뒤에 오는 순서(${ro ? '조회 전용' : '쓰기 가능'}) — state 전에는 2단계 포함 쓰기를 내보내지 않음${ro ? ' · 끝까지 송신 0' : ' · state 뒤 2단계 한 번'}`, () => {
+      const t = setup({ ro });
+      t.srv.accept(t.conn(), { stateLate: true });
+      const writes = t.conn().attempts;
+      expect(writes[0]).toMatchObject({ kind: 'step2', dropped: true });
+      if (ro) {
+        expect(t.conn().delivered).toEqual([]);
+        expect(t.st().pending).toBe(0);
+        expect(t.st().save.kind).toBe('ok');
+      } else {
+        expect(t.conn().delivered.map((a) => a.kind)).toEqual(['step2']);
+        expect(t.st().save.kind).toBe('ok');
+        t.edit('뒤 편집');
+        expect(t.srvDesc()).toBe('뒤 편집');
+      }
+    });
+  }
+  it('[TP2406w-R1-02] held의 삭제 집합 — 부분 ACK로 확인된 삭제 · 원격 삭제는 빼고 미확인 편집만', () => {
+    const t = setup();
+    t.srv.accept();
+    t.srv.deferAcks = true;
+    const myDel = itemOf(t.ui, 'e-cust', 'desc');
+    t.ui.transact(() => (entitiesMap(t.ui).get('e-cust') as Y.Map<unknown>).delete('desc'), LOCAL); // 첫 편집 = 삭제
+    t.ui.transact(() => (entitiesMap(t.ui).get('e-cust') as Y.Map<unknown>).set('note', '둘째'), LOCAL); // 둘째 = 새 키(삭제 없음)
+    t.srv.flush(1); // 첫 편집(삭제)만 ACK
+    const remoteDel = itemOf(t.srv.doc, 'e-ord', 'desc');
+    t.srv.remote((d) => (entitiesMap(d).get('e-ord') as Y.Map<unknown>).delete('desc')); // 원격 삭제
+    t.srv.setState('review');
+    const held = t.st().held!;
+    expect(dsHas(Y.encodeStateAsUpdate(t.ui, Y.encodeStateVector(t.srv.doc)), myDel.client, myDel.clock)).toBe(true); // 그냥 인코딩하면 들어 있다
+    expect(dsHas(held, myDel.client, myDel.clock)).toBe(false);
+    expect(dsHas(held, remoteDel.client, remoteDel.clock)).toBe(false);
+    expect(Y.decodeUpdate(held).ds.clients.size).toBe(0);
+    const copy = new Y.Doc();
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(t.srv.doc));
+    Y.applyUpdate(copy, held);
+    expect((entitiesMap(copy).get('e-cust') as Y.Map<unknown>).get('note')).toBe('둘째');
+  });
+  it('[TP2406w-R1-02] held의 삭제 집합 — 미확인 삭제는 들어 있다', () => {
+    const t = setup();
+    t.srv.accept();
+    t.srv.deferAcks = true;
+    const myDel = itemOf(t.ui, 'e-cust', 'desc');
+    t.ui.transact(() => (entitiesMap(t.ui).get('e-cust') as Y.Map<unknown>).delete('desc'), LOCAL);
+    t.srv.setState('review');
+    expect(dsHas(t.st().held!, myDel.client, myDel.clock)).toBe(true);
+  });
+  it('[TP2406w-R1-04] 삭제만 담긴 미확인 갱신 + 서버 재시작(잃음) → 재연결: 상태 벡터로 저장됨 처리하지 않고, 삭제를 실은 2단계의 ACK로만 — 다시 열어도 되살아나지 않음', () => {
+    const t = setup();
+    t.srv.accept();
+    t.srv.deferAcks = true;
+    const myDel = itemOf(t.ui, 'e-cust', 'desc');
+    t.ui.transact(() => (entitiesMap(t.ui).get('e-cust') as Y.Map<unknown>).delete('desc'), LOCAL);
+    t.srv.restart(); // 커밋 전 재시작 — 삭제를 잃음
+    t.srv.close(t.conn(), '');
+    vi.advanceTimersByTime(1000);
+    t.srv.deferAcks = true;
+    t.srv.accept();
+    expect(t.st().save.kind).toBe('run'); // 상태 벡터만으로 저장됨 아님
+    const step2 = t.conn().delivered.at(-1)!;
+    expect(step2.kind).toBe('step2');
+    expect(dsHas(step2.payload, myDel.client, myDel.clock)).toBe(true);
+    t.srv.flush();
+    expect(t.st().save.kind).toBe('ok');
+    // 다시 열기 = 영구 저장본에서 — 삭제가 남아 있다
+    const reopened = new Y.Doc();
+    Y.applyUpdate(reopened, Y.encodeStateAsUpdate(t.srv.persisted));
+    expect((entitiesMap(reopened).get('e-cust') as Y.Map<unknown>).has('desc')).toBe(false);
+  });
+  it('[TP2406w-R1-04] 저장 실패 뒤 재시작으로 잃은 삭제 — 자동 재연결은 보내지 않고 보관(held에 삭제) · 저장 실패 안내 유지 · [다시 시도]로만 다시 보냄', () => {
+    const t = setup();
+    t.srv.accept();
+    t.srv.failing = true;
+    const myDel = itemOf(t.ui, 'e-cust', 'desc');
+    t.ui.transact(() => (entitiesMap(t.ui).get('e-cust') as Y.Map<unknown>).delete('desc'), LOCAL);
+    t.srv.fail();
+    t.srv.restart();
+    t.srv.close(t.conn(), '');
+    vi.advanceTimersByTime(1000);
+    const before = t.conn().delivered.length;
+    t.srv.accept();
+    expect(t.conn().delivered.length).toBe(before);
+    expect(dsHas(t.st().held!, myDel.client, myDel.clock)).toBe(true);
+    expect(t.st().save).toMatchObject({ kind: 'err', why: '서버 저장 실패', retry: true });
+    expect(t.events).toEqual([{ t: 'reconnected', n: 1, ok: false, why: '서버 저장 실패' }]);
+    t.session.retry();
+    t.srv.accept();
+    expect(t.events.at(-1)).toEqual({ t: 'saved' });
+    const reopened = new Y.Doc();
+    Y.applyUpdate(reopened, Y.encodeStateAsUpdate(t.srv.persisted));
+    expect((entitiesMap(reopened).get('e-cust') as Y.Map<unknown>).has('desc')).toBe(false);
+  });
+  it('[TP2406w-R1-05] 저장 실패 → [다시 시도] 새 연결 → 첫 배치만 커밋(조회 전용 해제가 ACK보다 먼저) → 나머지 배치 커밋 전 재시작 — 저장됨 아님 · 나머지 보관', () => {
+    const t = setup();
+    t.srv.accept();
+    t.srv.failing = true;
+    t.edit('배치1');
+    const c1 = Y.decodeStateVector(Y.encodeStateVector(t.ui)).get(t.ui.clientID)! - 1;
+    t.edit('배치2');
+    const c2 = c1 + 1;
+    t.srv.fail();
+    t.session.retry();
+    t.srv.accept();
+    t.srv.recover(1); // 첫 배치만 — 조회 전용 해제가 먼저 오고, 옛 연결의 ACK는 버려짐
+    expect(t.events).toEqual([]);
+    expect(t.st().save.kind).not.toBe('ok');
+    t.srv.restart(); // 둘째 배치 커밋 전
+    t.srv.close(t.conn(), '');
+    expect(carries(t.st().held!, t.ui.clientID, c2)).toBe(true);
+    expect(t.st().save.kind).not.toBe('ok');
+  });
+  it('[TP2406w-R1-05] 저장 실패 → [다시 시도] → 서버가 모든 배치 커밋 = 새 연결의 2단계 ACK(대기열 뒤)로 저장됨', () => {
+    const t = setup();
+    t.srv.accept();
+    t.srv.failing = true;
+    t.edit('배치1');
+    t.edit('배치2');
+    t.srv.fail();
+    t.session.retry();
+    t.srv.accept();
+    t.srv.recover(1);
+    expect(t.events).toEqual([]);
+    t.srv.flush();
+    expect(t.events).toEqual([{ t: 'saved' }]);
+    expect(t.st().save.kind).toBe('ok');
+    const reopened = new Y.Doc();
+    Y.applyUpdate(reopened, Y.encodeStateAsUpdate(t.srv.persisted));
+    expect((entitiesMap(reopened).get('e-cust') as Y.Map<unknown>).get('desc')).toBe('배치2');
   });
 });
 
@@ -822,10 +964,11 @@ describe('provider 연결부(providerLink) — 실제 @hocuspocus/provider + 가
     const server = fromSnapshot(sampleSnapshot({ meta: META }));
     ws.recv(frame(NAME, 2, (e) => (encoding.writeVarUint(e, 2), encoding.writeVarString(e, 'read-write'))));
     ws.recv(frame(NAME, 0, (e) => sync.writeSyncStep2(e, server)));
-    ws.recv(frame(NAME, 0, (e) => sync.writeSyncStep1(e, server))); // 서버 1단계 → 클라이언트 2단계 응답(쓰기)
-    expect(writes(ws)).toBe(1);
+    ws.recv(frame(NAME, 0, (e) => sync.writeSyncStep1(e, server))); // 서버 1단계 → provider 2단계 응답은 state 전이라 막힘(R1-01)
+    expect(writes(ws)).toBe(0);
     expect(s.getState().conn).toBe('connecting');
     ws.recv(frame(NAME, 5, (e) => encoding.writeVarString(e, JSON.stringify({ t: 'state', state: 'edit', readOnly: false }))));
+    expect(writes(ws)).toBe(1); // state(쓰기 허용) 뒤 세션이 2단계를 직접 보냄
     expect(s.getState().conn).toBe('online');
     expect(liveItems(s.doc).entities.map((x) => x.id)).toContain('e-cust');
     ws.recv(frame(NAME, 5, (e) => encoding.writeVarString(e, JSON.stringify({ t: 'ack', seq: 2, n: 1 }))));

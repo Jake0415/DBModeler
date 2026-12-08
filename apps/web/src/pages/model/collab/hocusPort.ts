@@ -142,6 +142,7 @@ export const providerLink: LinkFactory = ({ url, name, feed, me, WebSocket: WS }
         aw.setLocalStateField('selected', l.selected);
         aw.setLocalStateField('editing', l.editing);
       },
+      sendRaw: (raw) => socket.send(raw),
     },
     isRemote: (origin) => origin === provider,
     setMode: (mode) => aw?.setLocalStateField('mode', mode),
@@ -156,6 +157,7 @@ const deadLink: LinkFactory = ({ feed }) => ({
     disconnect: () => {},
     destroy: () => {},
     setLocal: () => {},
+    sendRaw: () => {},
   },
   isRemote: () => false,
 });
