@@ -62,6 +62,11 @@ export interface SessionState {
    * 406w는 메모리에만 둔다 — T-P2-406r이 이것을 복구 사본 저장소(IndexedDB)로 옮기고 kept를 true로 바꾼다.
    */
   held?: Uint8Array | null;
+  /**
+   * 결재 중 열람 범위 밖(collab 닫기 사유 review-hidden — T-P2-604f). 일반 잠금과 다른 사건:
+   * 화면은 제출본을 즉시 내리고(빈 캔버스) 사본 · 결재 상세 캐시를 비우며, 복구 저장소는 이 문서의 사본을 지운다.
+   */
+  hidden?: boolean;
 }
 export interface ReconnectResult {
   /** 끊긴 동안 내 편집 수 */

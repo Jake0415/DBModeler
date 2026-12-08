@@ -641,3 +641,11 @@
 | F-633 | 낮음 · [속도] | T-P2-G6E 수정 1 보고 — e2e/scenarios/collab-server.ts(407 startCollab)의 임시 비밀 파일이 .txt 이름이라 Vite 개발 서버 /@fs로 읽힐 여지(실행마다 무작위 · 시험 전용). .key 이름으로 | 열림 · 처리 시점 = P6 |
 | F-634 | 중간 · [속도] | 불안정 시험 — apps/web/test/dict-history-page.test.ts [BH-dict-history-015](칩 × · 모두 지우기 · 포커스 · Esc, 약 3.5초)가 G4 전체 실행 3번 중 2번 · 단독 실행에서도 가끔 실패(시점 의존). waitFor/findBy 보강 · 시간 여유 | 열림 · 처리 시점 = P2 G6 전 FE 묶음 |
 | F-635 | 낮음 · [속도] | 계약 StdAlignImport · 쿼리 importId 설명이 아직 ‘change_batches 묶음’ — 동작은 model_imports(가져오기) id(T-P2-505b). 목업 standardize.html 121줄 ‘경고 n’ 칸도 계약에 없음 | 열림 · 처리 시점 = P2 계약 작은 작업 묶음(F-601 · F-608 · F-610과 함께) |
+| F-636 | 중간 · [속도] | std-align 목록 W-UNREG 행에 미등록 단어(cand = rules stdJudge의 w)가 없어 화면이 이름 전체를 보임(목업은 미등록 단어만) — rules stdJudge가 W-UNREG에도 cand를 채우고 JUDGE_RULES_VER 올림(T-P2-505w 요청) | 열림 · 처리 시점 = P2 계약 작은 작업 묶음 |
+| F-637 | 낮음 · [속도] | std-align 목록 행 진단 문구용 값 — ② T-WAIT · W-PEND · T-ENDED · T-DONE 연결 문서 id ③ W-CAND 후보 상태 ④ P-RULE 규칙 문구 · X-NA-RULE 규칙 이름 ⑤ 진행 띠 ④단계 모델 검증 막음 · 경고 수(T-P2-505w 요청, 화면은 자리만) | 열림 · 처리 시점 = P3 |
+| F-638 | 낮음 · [속도] | 루트 `npm run typecheck`(tsc -b)에 apps/web이 없다 — 작업자는 `npx tsc -p apps/web/tsconfig.json --noEmit`을 따로 돌려야 함(G4는 build가 web tsc를 포함해 덮음). typecheck에 web 추가 또는 지시서 G1 문구 보강 | 열림 · 처리 시점 = P2 계약 작은 작업 묶음 |
+| F-639 | 낮음 · [속도] · UX | 되돌리기 동기화 중 흐리게 이유 ‘동기화 중이라 되돌릴 수 없습니다’ — 목업 model.html cpCompare(2533)에 없는 문구(T-P2-406r3) | 열림 · 처리 시점 = P2 UX 작업(F-614 · F-615와 함께) |
+| F-640 | 중간 · [속도] | 604f 시험 model-confirm-hidden.test.ts:293 — 캐시 우회 머리글 단언이 요청 전체 집계라, 해제 판정 요청에서 빠져도 통과할 수 있음. 해제를 일으킨 edit 응답의 요청 머리글을 직접 확인(TP2604f-R4-01) | 열림 · 처리 시점 = G6 전(P2) FE 시험 묶음(F-634 · F-620과 함께) |
+| F-641 | 중간 · [속도] | 표준 맞추기 — 모델 맥락(e · a 쿼리)으로 들어온 뒤 진행 띠 필터 링크를 누르면 e · a가 남아 맥락 배너가 숨겨진 행을 표시했다고 안내할 수 있음. 띠 링크 목적지 쿼리로 이동 + 칩 동기화(TP2505w-R1-01, 목업 app.js 1878) | 열림 · 처리 시점 = G6 전(P2) FE 묶음 |
+| F-642 | 높음 · [속도] | 화면 사건 감사 API 없음 — [버리고 이동](BH-model-504, 목업 model.html 2237 pushAudit) 감사 행이 남지 않음. 계약 · BE · FE로 ‘클라이언트 사건 감사’ operation(허용 act 목록 · 권한 · 횟수 제한) 설계 · 구현 뒤 S-19 단언 복원(D-067) | 열림 · 처리 시점 = P3 |
+| F-643 | 낮음 · [속도] | 시스템 전체 ERD(/model?sys=1)에 영역 상자(.sys-area)가 0개로 보임(T-P2-706 관찰 · 목업 대조 안 함) — 목업 BH 확인 필요 | 열림 · 처리 시점 = G6 전(P2) 확인 |

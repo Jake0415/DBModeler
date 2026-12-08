@@ -76,6 +76,32 @@ describe('복구 사본 보관 · 이동 가로채기', () => {
     expect(L[0]!.base.entities.find((e) => e.id === 'e-cust')!.desc).toBe('고객 기본');
   });
 
+  it('[BH-model-129][T-P2-706f] 끊긴 직후(편집 전) 띠 = 목업 107줄 문구(복구 사본으로 보관합니다) · [다시 연결]', async () => {
+    const { control } = await open('/model?area=a1');
+    act(() => control.setConn('offline'));
+    const t = $('#ban-off')!.textContent ?? '';
+    expect(t).toContain(
+      '연결 끊김 — 서버에 저장되지 않은 편집은 이 브라우저에 복구 사본으로 보관합니다(마이페이지 › 복구 사본). 다시 연결되면 서버본이 그대로일 때 바로 저장하고, 그 사이 바뀌었으면 비교해서 고르게 합니다.',
+    );
+    expect(t).not.toContain('이 화면에만 있습니다');
+    expect(within($('#ban-off')!).getByRole('button', { name: '다시 연결' })).toBeTruthy();
+  });
+
+  it('[BH-model-503][T-P2-706f] 이동 뒤 토스트 [복구 사본 보기] → 마이페이지 › 복구 사본(/mypage#recovery)', async () => {
+    const { control, view, doc } = await open('/model?area=a1');
+    act(() => control.setConn('offline'));
+    edit(doc(), '하나');
+    await waitFor(() => expect($('#savest')!.textContent).toBe('브라우저에 보관됨 · 연결 끊김'));
+    await view.go('/');
+    await waitFor(() => expect(loc()).toBe('/'));
+    await waitFor(() => expect(toasts()).toContain('서버에 저장되지 않은 편집 1건을 이 브라우저에 보관했습니다 — 보관 위치: 마이페이지 › 복구 사본(인사관리 · v3)'));
+    const b = within($('#toasts')!).getByRole('button', { name: '복구 사본 보기' });
+    fireEvent.click(b);
+    await waitFor(() => expect(loc()).toBe('/mypage'));
+    expect(screen.getByTestId('location-hash').textContent).toBe('#recovery');
+    expect(within($('#toasts')!).queryByRole('button', { name: '복구 사본 보기' })).toBeNull();
+  });
+
   it('[BH-model-504] 보관도 실패 → 이동 안 함 · 확인 창 · [머무르기] 초점 복귀 · [다시 시도] 안내 · [버리고 이동]', async () => {
     const { control, view, kv, doc } = await open('/model?area=a1');
     kv.fail = true;

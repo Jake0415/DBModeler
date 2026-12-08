@@ -49,7 +49,20 @@ describe('[F-449][ARCH-13.2] 사본에 연결된 결재 문서 고르기', () =>
     const done = doc({ step: 'done', at: '2026-12-02T00:00:00Z' });
     const live = doc({ step: 'da', at: '2026-12-03T00:00:00Z' });
     const rej = doc({ step: 'rejected', at: '2026-12-04T00:00:00Z' });
-    expect(snapshotAccess(ctx, me('tview'), 'confirmed', [done])).toEqual({ docId: null });
+    // D-063 · TP2604f-04(수정 2): 확정본 docId = 확정을 만든 문서 — 순서로 추측하지 않음. ① done 하나뿐이면 그것(누가 보든 같음)
+    expect(snapshotAccess(ctx, me('tview'), 'confirmed', [done, rej])).toEqual({ docId: done.row.id });
+    // ② done 여럿 — 마지막 단계 승인 이력이 하나로 정해질 때만(볼 수 있는 문서 · 끝난 순서와 무관)
+    const done2 = doc({ step: 'done', at: '2026-12-01T00:00:00Z', req: 'tmod2', cc: ['tview'] });
+    expect(visibleDocOf(ctx, me('tview'), [done, done2])?.id).toBe(done2.row.id);
+    expect(snapshotAccess(ctx, me('tview'), 'confirmed', [done2, done, rej])).toEqual({ docId: null });
+    const finalOk = (d: DocWithHist): DocWithHist => ({ ...d, hist: [...d.hist, { ...d.hist[0]!, step: 'final', act: 'approve', at: new Date('2026-12-06T00:00:00Z') }] });
+    const daOnly = (d: DocWithHist): DocWithHist => ({ ...d, hist: [...d.hist, { ...d.hist[0]!, step: 'da', act: 'approve' }] });
+    expect(snapshotAccess(ctx, me('tview'), 'confirmed', [daOnly(done2), finalOk(done), rej])).toEqual({ docId: done.row.id });
+    expect(snapshotAccess(ctx, me('tda'), 'confirmed', [finalOk(done2), daOnly(done)])).toEqual({ docId: done2.row.id });
+    // ③ 하나로 못 정하면(둘 다 마지막 승인 이력 · done 없음) null — 링크 없음
+    expect(snapshotAccess(ctx, me('tda'), 'confirmed', [finalOk(done), finalOk(done2)])).toEqual({ docId: null });
+    expect(snapshotAccess(ctx, me('tda'), 'confirmed', [rej])).toEqual({ docId: null });
+    expect(snapshotAccess(ctx, me('tview'), 'confirmed', [])).toEqual({ docId: null });
     expect(snapshotAccess(ctx, me('tmod'), 'confirmed', [done])).toEqual({ docId: done.row.id });
     expect(snapshotAccess(ctx, me('tview'), 'review', [live])).toBeNull();
     expect(snapshotAccess(ctx, me('tview'), 'ended', [rej])).toBeNull();

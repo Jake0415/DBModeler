@@ -58,24 +58,29 @@ const MARK: Record<ToastType, { icon: IconName; color: string }> = {
 const AUTO_MS = 4000;
 
 /** more = 토스트 안 [label] 단추가 여는 전체 글(저절로 닫지 않는 토스트) — 알림은 짧게 두고 전부는 눌러서 본다 */
-type Flash = { text: string; type: ToastType; more?: { label: string; text: string } };
+/** go = 토스트 안 [label] 단추가 여는 앱 안 화면(목업 flash의 { label, fn: navGo } — 예: [복구 사본 보기] → /mypage#recovery, BH-model-503) */
+type FlashGo = { label: string; to: string };
+type Flash = { text: string; type: ToastType; more?: { label: string; text: string }; go?: FlashGo };
 
 /**
  * 이동 뒤에 띄울 토스트(목업 flash — login.html 106줄) — 셸 밖(로그인 화면)에서 셸 화면으로 갈 때 이동 상태(navigation state)에 싣는다.
  * 셸이 그 화면을 그린 뒤 한 번 띄우고 상태에서 지운다(새로 고침 · 뒤로 가기에서 다시 뜨지 않게).
  * 도착한 화면(경로)을 떠나면 그 토스트를 닫는다(TP113F-04 — 목업은 도착 화면에서 한 번, 다른 화면으로 새지 않게).
  */
-export function flashState(text: string, type: ToastType = 'success', more?: { label: string; text: string }): { flash: Flash } {
-  return { flash: { text, type, ...(more ? { more } : {}) } };
+export function flashState(text: string, type: ToastType = 'success', more?: { label: string; text: string }, go?: FlashGo): { flash: Flash } {
+  return { flash: { text, type, ...(more ? { more } : {}), ...(go ? { go } : {}) } };
 }
 
 function flashOf(state: unknown): Flash | null {
   if (typeof state !== 'object' || state === null) return null;
   const f = (state as { flash?: unknown }).flash;
   if (typeof f !== 'object' || f === null) return null;
-  const { text, type, more } = f as Partial<Flash>;
+  const { text, type, more, go } = f as Partial<Flash>;
   if (typeof text !== 'string' || !(type === 'success' || type === 'info' || type === 'danger')) return null;
-  return more && typeof more.label === 'string' && typeof more.text === 'string' ? { text, type, more: { label: more.label, text: more.text } } : { text, type };
+  const okMore = !!more && typeof more.label === 'string' && typeof more.text === 'string';
+  // 앱 안 경로(/로 시작, //는 아님)만 — 이동 상태는 앱이 싣지만 밖으로 나가는 주소는 받지 않는다
+  const okGo = !!go && typeof go.label === 'string' && typeof go.to === 'string' && go.to.startsWith('/') && !go.to.startsWith('//');
+  return { text, type, ...(okMore ? { more: { label: more!.label, text: more!.text } } : {}), ...(okGo ? { go: { label: go!.label, to: go!.to } } : {}) };
 }
 
 /** 이동 상태의 flash를 한 번 띄운다 — 셸의 ToastProvider 안에 하나 */
@@ -98,9 +103,13 @@ export function FlashFromNav() {
     const f = flashOf(loc.state);
     if (!f || done.current === loc.key) return;
     done.current = loc.key;
-    const more = f.more;
+    const { more, go } = f;
     shown.current = {
-      id: more ? show(f.text, f.type, [{ label: more.label, fn: () => void show(more.text, 'info', undefined, { sticky: true }) }], { sticky: true }) : show(f.text, f.type),
+      id: more
+        ? show(f.text, f.type, [{ label: more.label, fn: () => void show(more.text, 'info', undefined, { sticky: true }) }], { sticky: true })
+        : go
+          ? show(f.text, f.type, [{ label: go.label, fn: () => void nav(go.to) }])
+          : show(f.text, f.type),
       path: loc.pathname,
     };
     const { flash: _flash, ...rest } = loc.state as { flash: unknown } & Record<string, unknown>;

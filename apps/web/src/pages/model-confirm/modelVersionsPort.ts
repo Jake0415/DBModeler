@@ -11,9 +11,15 @@ export type { ModelFreeze, ModelSnapshot, ModelVersionList, ModelVersionSummary,
 /** 포트 결과 — ApiResult와 같되 etag는 선택(시험 · 부르는 쪽이 etag를 쓰지 않음) */
 export type PortResult<T> = { ok: true; status: number; data: T; etag?: string | null } | Extract<ApiResult<T>, { ok: false }>;
 
-/** modelVersionsList — GET /api/v1/areas/{areaId}/versions(model.view) */
-export function listVersions(api: ApiClient, areaId: string): Promise<PortResult<ModelVersionList>> {
-  return api.call('modelVersionsList', { path: { areaId } });
+/**
+ * 브라우저 HTTP 캐시를 쓰지 않는 요청 머리글 — api-client가 fetch의 cache 옵션을 넘기지 않아 같은 효과의 요청 지시로(RFC 9111 §5.2.1:
+ * no-cache = 저장된 응답을 원 서버 확인 없이 쓰지 않음 · no-store = 저장하지 않음 · Pragma = HTTP/1.0 캐시)
+ */
+export const NO_HTTP_CACHE: Record<string, string> = { 'Cache-Control': 'no-cache, no-store', Pragma: 'no-cache' };
+
+/** modelVersionsList — GET /api/v1/areas/{areaId}/versions(model.view). fresh = 브라우저 HTTP 캐시를 거치지 않음(막힘 해제 판정 — TP2604f-R2-01) */
+export function listVersions(api: ApiClient, areaId: string, o: { fresh?: boolean } = {}): Promise<PortResult<ModelVersionList>> {
+  return api.call('modelVersionsList', o.fresh ? { path: { areaId }, headers: NO_HTTP_CACHE } : { path: { areaId } });
 }
 
 /** modelVersionsSubmit — POST …/versions/{ver}/submit(model.submit · Idempotency-Key) → 201 ModelSubmitResult */
