@@ -31,6 +31,8 @@ import { canUser, lookupDenyCode } from '@neodb/rules';
 
 const IC = schema.itemChanges, CP = schema.ydocCheckpoints, YU = schema.ydocUpdates, AUD = schema.auditEvents;
 const stale = () => fail('CONFLICT_STALE_REVISION');
+/** 행 잠금 뒤 rev 불일치(409 stale)인가 — 결과 불명 뒤 다시 보낸 요청이 원래 요청의 늦은 커밋과 엇갈린 경우를 가린다(TP2403b-07) */
+const isStale = (e: unknown): boolean => e instanceof AppError && (e.getResponse() as { code?: string }).code === 'CONFLICT_STALE_REVISION';
 const stateErr = (action: string, reason: string) => fail('CONFLICT_STATE', { action }, { detail: { reason } });
 
 /** 저장 초안(draft jsonb) — ModelDefDraft + 시트별 머리글 연결(sheets, 저장 전용 — 응답 draft에서는 뺀다) */
@@ -284,6 +286,8 @@ export class ModelImportsService {
         return { kind: 'done', result: await this.applyNewArea(tx, actor, origin, b, d, r.plan, r.ctx) };
       });
     } catch (e) {
+      // 처음 읽을 때는 ready였는데 그사이 원래 RPC가 커밋했으면(잠근 행 = applied · rev + 1) 최신 상태로 최초 성공 응답(TP2403b-07)
+      if (isStale(e)) { const done = await this.appliedResult(actor, origin, b0.id, rev, planSeq); if (done) return done; }
       if (e instanceof AppError) throw e;
       if (uniqueViolation(e) !== null) throw fail('CONFLICT_DUPLICATE', { label: '업무 영역 이름' }, { field: 'areaName' });
       throw e;
@@ -427,7 +431,8 @@ export class ModelImportsService {
     if (!p.dryRun && b0.status === 'undone') { const done = await this.undoneResult(actor, origin, b0.id, rev); if (done) return done; }
     type Res = UndoRes;
     // 취소는 model.edit만(새 영역이라도 area.create는 묻지 않는다 — 26 §8-1)
-    const out = await this.writeTx<{ kind: 'done'; result: Res } | { kind: 'send'; result: Res; areaId: string; ver: number; req: BatchRequest }>(actor, origin, b0, rev, 'existing_area', async (tx, b) => {
+    type Out = { kind: 'done'; result: Res } | { kind: 'send'; result: Res; areaId: string; ver: number; req: BatchRequest };
+    const out = await this.writeTx<Out>(actor, origin, b0, rev, 'existing_area', async (tx, b) => {
       if (b.status !== 'applied' || !b.changeBatchId || !b.areaId) throw stateErr('취소하', b.status);
       const [cb] = await tx.select().from(CB).where(eq(CB.id, b.changeBatchId));
       if (!cb) throw stateErr('취소하', 'no_change_batch');
@@ -454,7 +459,8 @@ export class ModelImportsService {
         for (const e of edits) if (liveIds.has(e.itemKey) && (!lastEdit.has(e.itemKey) || lastEdit.get(e.itemKey)!.seq < e.seq)) lastEdit.set(e.itemKey, { by: e.userId ?? '', seq: e.seq, at: e.at });
         return { live, lastEdit, fin: undoRemoveSet({ created, live, edited: new Set(lastEdit.keys()), alsoRemove: p.alsoRemove }) };
       };
-      const { live, lastEdit, fin } = await removal(cur?.doc ?? null, null);
+      // 문서와 편집 이력을 같은 순번(seq)으로 제한한다 — 문서를 읽은 뒤 동료가 저장한 N+1 편집이 집합을 줄이지 않게(TP2403b-04 · 26 §8-1)
+      const { live, lastEdit, fin } = await removal(cur?.doc ?? null, seq);
       const names = new Map<string, string>(live.entities.flatMap((e) => [[e.id, e.name], ...e.attrs.map((a) => [a.id, `${e.name}.${a.name}`] as [string, string])]));
       const byIds = [...new Set([...lastEdit.values()].map((x) => x.by).filter(Boolean))];
       const userNames = new Map((byIds.length ? await tx.select({ id: schema.users.id, name: schema.users.name }).from(schema.users).where(sql`${schema.users.id} = any(${sql.param(byIds)}::text[])`) : []).map((u) => [u.id, u.name]));
@@ -508,6 +514,11 @@ export class ModelImportsService {
         why: `${b.fileName} · 새 업무 영역째 삭제됨(30일 보관 — 영역 id는 다시 쓰지 않음)`, before: { deletedAt: null }, after: { areaDeleted: true },
       }, '취소하');
       return { kind: 'done', result: { ...result, areaDeleted: true } };
+    }).catch(async (e: unknown): Promise<Out> => {
+      // 처음 읽을 때는 applied였는데 그사이 원래 RPC가 취소를 커밋했으면 잠금 뒤 최신 상태로 그 취소의 결과(TP2403b-07)
+      const done = !p.dryRun && isStale(e) ? await this.undoneResult(actor, origin, b0.id, rev) : null;
+      if (done) return { kind: 'done', result: done };
+      throw e;
     });
     if (out.kind === 'done') return out.result;
     const o = await this.applyPort!.send(out.areaId, out.ver, out.req);

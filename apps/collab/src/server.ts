@@ -22,6 +22,7 @@ import { hasPending } from './complete.js';
 import { DocCtl, connId, type Conn, type Ctx } from './doc-ctl.js';
 import { Store } from './store.js';
 import { batchRoute } from './batch/route.js';
+import { stopBatches } from './batch/shutdown.js';
 import { defaultBatchKinds } from './batch/kinds/index.js';
 import type { BatchKindHandler } from './batch/types.js';
 import { startRpc, type RpcServer } from './rpc/server.js';
@@ -476,11 +477,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     // 종료 기한 안에 끝나지 않으면 취소 신호로 되돌리고, 되돌림(또는 커밋 · 반영)이 확인될 때까지 기다린 뒤에만 문서 · 풀을 정리한다.
     // 취소 뒤 남는 일은 묶음 기한(문장마다 statement_timeout = 남은 시간) · 적재 기한 안에서 끝난다 — 그 합에 여유를 더한 만큼만 기다린다(멈춤 방지).
     rpc.stopAccepting();
-    if (!(await rpc.drain(left()))) {
-      log(`[collab] 종료 — 진행 중인 서버 묶음 ${rpc.inflight}건을 취소하고 되돌림을 기다린다`);
-      batchAbort.abort();
-      if (!(await rpc.drain(cfg.batchTimeoutMs + cfg.loadTimeoutMs + 5_000))) log(`[collab] 종료 — 서버 묶음 ${rpc.inflight}건이 기한 안에 끝나지 않음(DB 문장 기한으로 되돌려진다)`);
-    }
+    await stopBatches(rpc, () => batchAbort.abort(), left(), log, cfg.batchTimeoutMs + cfg.loadTimeoutMs + 5_000);
     await rpc.close(0);
     const today = todayStr();
     for (const ctl of ctls.values()) { ctl.shuttingDown = true; ctl.sweep(today); }

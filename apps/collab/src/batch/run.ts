@@ -42,6 +42,25 @@ function dropIfBehind(deps: BatchDeps, name: string, reply: BatchReply, tag: str
   ctl.invalidate(`재응답한 묶음 순번 ${reply.seqTo} > 문서 순번 ${ctl.lastSeq}`);
 }
 
+/** 그 문서에 진행 중인 묶음이 있으면 쓰기 문이 열릴 때까지(기한 · 종료 취소까지) 기다린다 — 열렸거나 없으면 true */
+async function gateOpened(deps: BatchDeps, name: string, deadline: number): Promise<boolean> {
+  const now = deps.now ?? Date.now;
+  for (;;) {
+    const gate = deps.ctls.get(name)?.writeGate;
+    if (!gate) return true;
+    const left = deadline - now();
+    if (left <= 0 || deps.signal?.aborted) return false;
+    let timer: NodeJS.Timeout | undefined;
+    let onAbort: (() => void) | undefined;
+    try {
+      await Promise.race([gate, new Promise<void>((r) => { const wake = (): void => r(); timer = setTimeout(wake, left); onAbort = wake; deps.signal?.addEventListener('abort', wake, { once: true }); })]);
+    } finally {
+      clearTimeout(timer);
+      if (onAbort) deps.signal?.removeEventListener('abort', onAbort);
+    }
+  }
+}
+
 const fail = (code: BatchErrorCode, extra: Omit<BatchFailure, 'code'> = {}): RpcReply => ({ status: BATCH_HTTP[code], body: { code, ...extra } });
 const ok = (r: BatchReply): RpcReply => ({ status: 200, body: r });
 
@@ -64,7 +83,13 @@ export async function runBatch(deps: BatchDeps, areaId: string, ver: number, bod
       return r;
     });
     const name = docName(areaId, ver);
-    if (replay) { dropIfBehind(deps, name, replay, tag); return ok(replay); }
+    if (replay) {
+      // 최초 요청이 DB 커밋 뒤 아직 문서에 반영하기 전일 수 있다(§13.1 — 커밋 → 반영 → 쓰기 문 열기). 진행 중인 묶음이 쓰기 문을 놓은 뒤에만
+      // 순번을 본다(TP2403b-R1-01). 기한 안에 안 열리면 그 묶음이 스스로 반영 · 무효화를 끝내므로 문서는 건드리지 않는다
+      if (await gateOpened(deps, name, now() + deps.cfg.batchTimeoutMs)) dropIfBehind(deps, name, replay, tag);
+      else deps.log(`${tag} — 재응답: 진행 중인 묶음이 기한 안에 끝나지 않아 문서 순번 확인을 그 묶음에 맡김`);
+      return ok(replay);
+    }
     if (target.state === 'confirmed') return fail('confirmed');
     if (target.state !== 'edit') return fail('locked');
     if (deps.signal?.aborted) return fail('unavailable', { message: 'collab 종료 중' });

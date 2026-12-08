@@ -20,6 +20,7 @@ import {
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { runReadModelDef } from '../../../worker/src/intake/read-model-def.js';
 import { loadDoc } from '../../src/model-imports/plan-context.js';
+import { ModelImportsService } from '../../src/model-imports/model-imports.service.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -379,5 +380,84 @@ describe('통합: 가져오기 적용 · 취소 — collab 묶음 끝점 이음�
     expect(u2.body).toMatchObject({ dryRun: false, remove: dry.body.remove, relations: dry.body.relations, areaDeleted: false, changeBatchId: late.changeBatchId });
     expect((u2.body.edited as Array<{ itemId: string; removed: boolean }>).map((e) => [e.itemId, e.removed])).toEqual([[emp.attrs[0]!.id, true]]);
     expect(calls.length).toBe(n0);
+  });
+
+  /** 묶음 행을 처음 읽은 뒤 · 쓰기 트랜잭션(행 잠금) 전에 한 번 끼어든다 — 원래 RPC가 그 사이에 커밋한 경합(TP2403b-07) */
+  function beforeWriteTxOnce(fn: () => Promise<unknown>): () => void {
+    const proto = ModelImportsService.prototype as unknown as { writeTx: (...a: unknown[]) => Promise<unknown> };
+    const orig = proto.writeTx;
+    let pending: (() => Promise<unknown>) | null = fn;
+    proto.writeTx = async function (this: unknown, ...a: unknown[]) {
+      const f = pending; pending = null;
+      if (f) await f();
+      return orig.apply(this, a);
+    };
+    return () => { proto.writeTx = orig; };
+  }
+
+  it('[TP2403b-07][F-422] 다시 보낸 적용이 처음 상태(ready)를 읽은 직후 원래 RPC가 커밋 — 행 잠금 뒤 최신 상태로 최초 성공 응답(409 stale 아님) · collab을 다시 부르지 않음', async () => {
+    const areaId = await existingArea('잠금 뒤 늦은 커밋');
+    const u = await uploadReady(areaId);
+    mode = 'unavailable';
+    const c1 = await req('POST', `/model-imports/${u.id}/commit`, { body: { planSeq: 0 }, ifMatch: u.rev, idem: `c-${u.id}` });
+    mode = 'apply';
+    expect(c1.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'collab_unavailable' } });
+    let late: Awaited<ReturnType<typeof emulate>> | null = null;
+    const first = calls.at(-1)!.body;
+    const restore = beforeWriteTxOnce(async () => { late = await emulate(areaId, 1, first); });
+    try {
+      const n0 = calls.length;
+      const c2 = await req('POST', `/model-imports/${u.id}/commit`, { body: { planSeq: 0 }, ifMatch: u.rev, idem: `c-${u.id}` });
+      // 고치기 전: 잠근 행의 rev가 If-Match + 1이라 409 CONFLICT_STALE_REVISION — 커밋된 결과를 돌려주지 못했다
+      expect(c2.status, JSON.stringify(c2.body)).toBe(200);
+      expect(c2.body).toMatchObject({ areaId, ver: 1, changeBatchId: late!.changeBatchId, created: { area: false } });
+      expect(calls.length).toBe(n0);
+    } finally { restore(); }
+  });
+
+  it('[TP2403b-07][F-427] 취소도 — 다시 보낸 취소가 applied를 읽은 직후 원래 RPC가 커밋하면 잠금 뒤 그 취소의 결과로 답한다', async () => {
+    const areaId = await existingArea('잠금 뒤 늦은 취소');
+    const { id, rev } = await uploadReady(areaId);
+    expect((await req('POST', `/model-imports/${id}/commit`, { body: { planSeq: 0 }, ifMatch: rev, idem: `c-${id}` })).status).toBe(200);
+    const r2 = (await req('GET', `/model-imports/${id}`)).body.batch as { rev: number };
+    const dry = await req('POST', `/model-imports/${id}/undo`, { body: { dryRun: true, alsoRemove: [] }, ifMatch: r2.rev, idem: `d-${id}` });
+    const body = { dryRun: false, alsoRemove: [], seq: dry.body.seq };
+    mode = 'unavailable';
+    const u1 = await req('POST', `/model-imports/${id}/undo`, { body, ifMatch: r2.rev, idem: `u-${id}` });
+    mode = 'apply';
+    expect(u1.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'collab_unavailable' } });
+    let late: Awaited<ReturnType<typeof emulate>> | null = null;
+    const first = calls.at(-1)!.body;
+    const restore = beforeWriteTxOnce(async () => { late = await emulate(areaId, 1, first); });
+    try {
+      const n0 = calls.length;
+      const u2 = await req('POST', `/model-imports/${id}/undo`, { body, ifMatch: r2.rev, idem: `u-${id}` });
+      expect(u2.status, JSON.stringify(u2.body)).toBe(200);
+      expect(u2.body).toMatchObject({ dryRun: false, remove: dry.body.remove, areaDeleted: false, changeBatchId: late!.changeBatchId });
+      expect(calls.length).toBe(n0);
+    } finally { restore(); }
+  });
+
+  it('[TP2403b-04][F-427] 작업본을 순번 N에서 읽은 뒤 동료의 N+1 편집 기록이 보여도 — 삭제 집합은 N까지의 문서 · 편집으로(미리 보기와 같은 집합을 collab에 넘김)', async () => {
+    const areaId = await existingArea('같은 순번 집합');
+    const { id, rev, t } = await uploadReady(areaId);
+    expect((await req('POST', `/model-imports/${id}/commit`, { body: { planSeq: 0 }, ifMatch: rev, idem: `c-${id}` })).status).toBe(200);
+    const r2 = (await req('GET', `/model-imports/${id}`)).body.batch as { rev: number };
+    const dry = await req('POST', `/model-imports/${id}/undo`, { body: { dryRun: true, alsoRemove: [] }, ifMatch: r2.rev, idem: `d-${id}` });
+    expect(dry.status, JSON.stringify(dry.body)).toBe(200);
+    const cur = (await loadDoc(pg.db, areaId, 1))!;
+    expect(cur.seq).toBe(dry.body.seq);
+    const emp = liveItems(cur.doc).entities.find((e) => e.phys === t)!;
+    // 동료의 뒤 순번 저장 — 문서를 읽은(순번 N) 뒤 편집 이력을 읽기 전에 커밋된 경합을, 이력 행만 보이는 상태로 만든다
+    // (N+2 — 가짜 collab이 취소 묶음을 N+1에 쓰므로 같은 (항목, 순번) 행과 겹치지 않게. 상한 없는 조회는 N+1과 같이 집합을 줄인다)
+    await pg.db.insert(schema.itemChanges).values({ areaId, ver: 1, itemKey: emp.attrs[0]!.id, seq: cur.seq + 2, userId: 'tmod' });
+    const n0 = calls.length;
+    const run = await req('POST', `/model-imports/${id}/undo`, { body: { dryRun: false, alsoRemove: [], seq: dry.body.seq }, ifMatch: r2.rev, idem: `u-${id}` });
+    expect(run.status, JSON.stringify(run.body)).toBe(200);
+    const p = calls[n0]!.body.payload as RestorePayload;
+    // 고치기 전: 상한 없는 이력 조회가 N+1 편집을 넣어 그 속성 · 엔터티를 남겼다(미리 보기보다 작은 집합) — 순번이 같아 비교도 건너뛰었다
+    expect(p.removeIds.length).toBe(dry.body.remove);
+    expect(p.removeIds).toEqual(expect.arrayContaining([emp.id, emp.attrs[0]!.id]));
+    expect(run.body).toMatchObject({ remove: dry.body.remove, seq: dry.body.seq });
   });
 });
