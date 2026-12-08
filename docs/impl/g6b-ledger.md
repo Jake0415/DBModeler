@@ -36,11 +36,12 @@
 | G6B10 | BH-approvals-027 | FE · 계약 — 처리 이력 있는 사람의 빈 대기함 문구 ‘처리할 결재를 모두 마쳤습니다’ + 내 신청 보기(목업 273) | 미정 |
 | G6B10 | BH-approvals-043 | FE — 막다른 곳 박스 바꾼 뒤 첫 문서 자동 열기(onBox autoPick) | 미정 |
 | G6B10 | BH-approvals-046 · 047 | FE — 문서 요약 줄 ‘검사 통과/실패 n건’(목업 640 · 644, dictCheck null) | 미정 |
-| G6B10 | BH-approvals-053 | BE 계약 · FE — 사전 문서 ‘영향’ 탭(사용처 칸) | 미정 |
+| G6B10 | BH-approvals-053 · 058 | BE 계약 · FE — 사전 문서 ‘영향’ 탭(사용처 칸) | 미정 |
 | G6B10 | BH-approvals-056 | FE — 용어 카드 도메인(after.dom vs after.domain) | 미정 |
 | G6B10 | BH-approvals-057 | BE · FE — 반려 항목 카드 반려자 · 단계(목업 447 rejBy · rejStep) | 미정 |
 | G6B10 | BH-approvals-066 | FE — 사유 칸 Esc 뒤 [이 항목 반려]로 포커스 | 미정 |
 | G6B10 | BH-approvals-071 | FE — 다른 결재자가 처리한 뒤 반려 Enter 시 옛 actions로 판단 → 알림 · 변경 없음 | 미정 |
+| G6B10 | BH-approvals-076 | FE — 내용 해시 숨김(목업 520 hidden) · 비교 줄 ‘v<ver-1> 대비 변경’(목업 518) | 미정 |
 | G6B01 | BH-model-026 | FE — 사본(?snap=)에서 DDL · 산출물 링크에 &snap= (ModelHead AreaNav snap={null}) | 미정 |
 | G6B01 | BH-model-001 | FE — 모르는 · 범위 밖 영역 → 첫 영역 + 토스트(D-070 3) | 미정 |
 | G6B01 | BH-model-013 | FE — 첫 열기 다이어그램 왼쪽 위 맞춤(DG-R03) | 미정 |
@@ -58,7 +59,7 @@
 | G6B10 | BH-approvals-005 | P3(집계 박스 — 01-task-list 188 MD-37) | 작업 보고 |
 | G6B10 | BH-approvals-049 · 075 | P3(엑셀 일괄 문서 — excel-import P3, S-23) | 작업 보고 |
 | G6B10 | BH-approvals-055 | 제외(항목 없는 사전 문서는 만들 수 없음 — POST items [] → 400) | 작업 보고 |
-| G6B10 | BH-approvals-017 · 052(모델 쪽) · 076 | 판정 없음(메모리 부족 중단) — G6에서 판정 | 작업 보고 |
+| G6B10 | BH-approvals-032 일부(DA 승인자 + appr.final · 대리 승인) | 준비 불가 — Q-6 높은 역할 확인(D-017 · P4) · 위임 P4 | 수정 1 보고 |
 | G6B01 | BH-model-003 · 035 | P6(영역 사용 중지 · 삭제) | D-070 |
 | G6B01 | BH-model-017 · 067 · 078 | P3(후보 큐 SC-14) | D-070 |
 | G6B01 | BH-model-042 · 046 ~ 053 | P3(ERD 이미지 내보내기) | D-070 |
