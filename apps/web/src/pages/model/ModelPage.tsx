@@ -1051,8 +1051,10 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
       };
   const nameOf = (id: string) => state.others.find((o) => o.id === id)?.name;
   // 603 확정 신청 부품(T-P2-603w — 꽂는 자리 계약 model-confirm/types.ts)
+  // TP705f-02: 진행 띠에 주 버튼이 보이는 중(ModelFlowBand가 알림) — 머리 [확정 신청]은 보조로(BH-model-498)
+  const [bandPrimary, setBandPrimary] = useState(false);
   const onConfirmPanel = useCallback((n: string | null) => n && setPanel((p) => ({ ...p, open: true })), []);
-  const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, search: loc.search, demo: perf, onFocus: (eid, aid) => (select(eid), aid && setSelAttr(aid)), onOpenPanel: onConfirmPanel }));
+  const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, search: loc.search, demo: perf, onFocus: (eid, aid) => (select(eid), aid && setSelAttr(aid)), onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary }));
   // BH-model-474: 다른 화면에서 model?area&check=1로 오면 모델 검증 패널을 연다 — 주소는 그대로(목업 1491줄), 같은 이동(location.key)마다 한 번
   const checkQ = new URLSearchParams(loc.search).get('check') === '1';
   const checkSeen = useRef<string | null>(null);
@@ -1072,6 +1074,13 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const bandTarget = { system: system.code, area: area.id };
   const bandNoRole = !canUser(bandCtx, bandActor, 'model.edit', bandTarget);
   const own = items.entities.filter((e) => !e.ref);
+  // TP705f-01: 판정(std-align)에 쓰이는 문서 값 — 바뀌면 띠가 판정 머리를 다시 읽는다
+  const bandSig = useMemo(
+    () => JSON.stringify(items.entities.filter((e) => !e.ref).map((e) => [e.id, e.name, e.phys, e.attrs.map((a) => [a.id, a.name, a.phys, a.dom, a.type, a.len, a.scale])])),
+    [items.entities],
+  );
+  // TP705f-03: 열람 판정이 끝났고 공동 편집 작업본을 그리는 중일 때만 띠 — 사본 · 결재 중 제출본 열람 제한(reviewHidden) · 판정 대기(loading)는 아님
+  const bandLive = snapRO === null && (confirm.view.kind === 'work' || confirm.view.kind === 'review' || confirm.view.kind === 'confirmed');
   const ck = confirm.items ? checkCounts(confirm.items) : { block: 0, warn: 0 };
   const verState = confirm.cur && confirm.cur.ver === area.version.ver ? confirm.cur.state : area.version.state;
   const ctx: ModelCtx ={ me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions, g: G.g, confirm };
@@ -1097,7 +1106,10 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
       <ModelFlowBand
         area={area}
         state={verState}
-        snap={snapRO !== null}
+        live={bandLive}
+        sig={bandSig}
+        unsaved={state.unsaved}
+        onPrimary={setBandPrimary}
         ents={own.length}
         attrs={own.reduce((k, e) => k + e.attrs.length, 0)}
         block={ck.block}

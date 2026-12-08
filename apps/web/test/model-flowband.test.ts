@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // 모델 화면 ‘처음 표준화’ 진행 띠(BH-model-472 · 474 · 492 — T-P2-705f). 목업 app.js flowBand(here = 'model') 1875 ~ 1897줄 · model.html 485 · 1490 · 1491줄.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { StdJudgeCounts } from '@neodb/domain';
 import { renderApp } from './render';
 import { area, fakeCatalog, sys } from './catalogServer';
@@ -92,22 +92,37 @@ const ERP = sys({ code: 'ERP', name: '통합ERP' });
 const NEW = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: null, rev: 1 } });
 const OLD = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1 } });
 
-function open(path: string, who = 'tmod', o: { areas?: ReturnType<typeof area>[]; std?: StdJudgeCounts; stdState?: string } = {}) {
-  const mp = useMemoryPort({ seed: sampleSnapshot() });
+type VerRow = { ver: number; state: 'edit' | 'review' | 'confirmed'; baseVer: number | null; rev: number; freeze: null; snapshot: null; docId: null };
+const vrow = (o: Partial<VerRow> = {}): VerRow => ({ ver: 3, state: 'edit', baseVer: null, rev: 1, freeze: null, snapshot: null, docId: null, ...o });
+
+function open(
+  path: string,
+  who = 'tmod',
+  o: { areas?: ReturnType<typeof area>[]; std?: StdJudgeCounts; stdState?: string; stale?: boolean; versions?: { items: VerRow[]; latestConfirmed: number | null }; versionsHold?: Promise<void>; seed?: ReturnType<typeof sampleSnapshot> } = {},
+) {
+  const mp = useMemoryPort({ seed: o.seed ?? sampleSnapshot() });
   restores.push(mp.restore);
   const f = fakeCatalog(meOf(who), [ERP], o.areas ?? [NEW]);
   const stdCalls: string[] = [];
+  /** 판정 머리 — 시험이 바꾸면 다음 조회부터 */
+  const std = { state: o.stdState ?? 'fresh', counts: o.std ?? counts({ okapply: 2 }), stale: o.stale ?? false };
   const responder: typeof f.responder = async (url, init) => {
     const u = new URL(url, 'http://x');
     if (/^\/api\/v1\/areas\/[^/]+\/versions\/\d+\/std-align$/.test(u.pathname)) {
       stdCalls.push(u.pathname + u.search);
-      const head = { state: o.stdState ?? 'fresh', basis: null, counts: o.std ?? counts({ okapply: 2 }), builtAt: '2026-12-08T00:00:00Z', stale: false };
+      const head = { state: std.state, basis: null, counts: std.counts, builtAt: '2026-12-08T00:00:00Z', stale: std.stale };
       return { status: 200, body: { head, items: [], nextCursor: null, import: null } };
     }
+    // 버전 목록(열람 판정 — useSnapView) — 기본: 확정한 적 없는 v3 작업 중
+    if (/^\/api\/v1\/areas\/[^/]+\/versions$/.test(u.pathname)) {
+      if (o.versionsHold) await o.versionsHold;
+      return { status: 200, body: o.versions ?? { items: [vrow()], latestConfirmed: null } };
+    }
+    if (/^\/api\/v1\/areas\/[^/]+\/versions\/\d+\/snapshot$/.test(u.pathname)) return { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
     return f.responder(url, init);
   };
   renderApp(path, responder);
-  return { stdCalls };
+  return { stdCalls, std, control: mp.control };
 }
 const band = () => waitFor(() => {
   const el = document.querySelector<HTMLElement>('.flowband');
@@ -168,6 +183,68 @@ describe('모델 화면 진행 띠', () => {
     await waitFor(() => expect(document.querySelector('#cv')).toBeTruthy());
     await new Promise((r) => setTimeout(r, 50));
     expect(document.querySelector('.flowband')).toBeNull();
+  });
+});
+
+describe('수정 1 — 리뷰 TP705f-01 · 02 · 03', () => {
+  const renameAttr = (control: ReturnType<typeof open>['control'], name: string) =>
+    act(() =>
+      control.remote((d) => {
+        const attrs = (d.getMap('entities').get('e-cust') as import('yjs').Map<unknown>).get('attrs') as import('yjs').Map<import('yjs').Map<unknown>>;
+        attrs.get('a-amt')!.set('name', name);
+      }),
+    );
+  it('[TP705f-01][BH-model-472] 판정이 끝난 뒤 이름을 바꾸면(서버 반영) 판정 머리를 다시 읽어 ② · ③ 건수와 지금 단계를 바꾼다', async () => {
+    const { std, control, stdCalls } = open('/model?area=a1');
+    const b = await band();
+    await waitFor(() => expect(b.textContent).toContain('사전에 있음 2'));
+    const n = stdCalls.length;
+    std.counts = counts({ comb: 1 });
+    renameAttr(control, '누적합계금액');
+    await waitFor(() => expect(document.querySelector('.flowband')!.textContent).toContain('조합 가능 1'), { timeout: 3000 });
+    expect([...document.querySelectorAll('.flowband ol > li')].map((li) => li.className)).toEqual(['done', 'done', 'cur', 'todo']);
+    expect(stdCalls.length).toBe(n + 1);
+  });
+  it('[TP705f-01][BH-model-472] 첫 응답이 stale이면 다시 읽어 새 수로 바꾼다(표준 맞추기 목록과 같은 규칙)', async () => {
+    const { std } = open('/model?area=a1', 'tmod', { stale: true });
+    const b = await band();
+    await waitFor(() => expect(b.textContent).toContain('사전에 있음 2'));
+    std.counts = counts({ ok: 5 });
+    std.stale = false;
+    await waitFor(() => expect(document.querySelector('.flowband')!.textContent).toContain('사전에 있음 0'), { timeout: 5000 });
+  }, 10000);
+  it('[TP705f-02][BH-model-498] 띠에 주 버튼이 보이면 머리 [확정 신청]은 보조 — 띠를 닫으면 주 버튼으로 돌아온다', async () => {
+    open('/model?area=a1');
+    const b = await band();
+    await within(b).findByRole('link', { name: '표준 맞추기' });
+    await waitFor(() => expect(document.querySelector('#confirm-btn')).toBeTruthy());
+    await waitFor(() => expect(document.querySelector('#confirm-btn')!.className).not.toContain('primary'));
+    fireEvent.click(within(b).getByRole('button', { name: '닫기' }));
+    await waitFor(() => expect(document.querySelector('#confirm-btn')!.className).toContain('primary'));
+  });
+  it('[TP705f-02][BH-model-498] 조회 전용(띠에 주 버튼 없음)이면 띠가 머리 버튼을 바꾸지 않는다 — 띠 버튼이 주 버튼일 때만', async () => {
+    open('/model?area=a1', 'tmod', { std: counts({ ok: 5 }) });
+    const b = await band();
+    const go = await within(b).findByRole('link', { name: /^모델 검증/ });
+    expect(go.className).toContain('primary');
+    await waitFor(() => expect(document.querySelector('#confirm-btn')!.className).not.toContain('primary'));
+  });
+  it('[TP705f-03] 첫 결재 중 제출본을 볼 수 없어 빈 문서로 열리면(reviewHidden · 확정본 없음) 띠를 그리지 않는다', async () => {
+    const RV = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'review', baseVer: null, rev: 1 } });
+    open('/model?area=a1', 'tmod', { areas: [RV], versions: { items: [vrow({ state: 'review' })], latestConfirmed: null } });
+    await waitFor(() => expect(document.querySelector('#cv-start') ?? document.querySelector('#world')).toBeTruthy());
+    await new Promise((r) => setTimeout(r, 150));
+    expect(document.querySelector('.flowband')).toBeNull();
+  });
+  it('[TP705f-03] 열람 판정(버전 목록)을 기다리는 동안은 띠가 없고, 판정이 끝나면(작업본) 나온다', async () => {
+    let go!: () => void;
+    const hold = new Promise<void>((r) => (go = r));
+    open('/model?area=a1', 'tmod', { versionsHold: hold });
+    await waitFor(() => expect(document.querySelector('#cv')).toBeTruthy());
+    await new Promise((r) => setTimeout(r, 100));
+    expect(document.querySelector('.flowband')).toBeNull();
+    go();
+    await band();
   });
 });
 
