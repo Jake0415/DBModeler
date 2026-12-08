@@ -104,17 +104,26 @@ export function estimateDomain(name: string, model: ModelCheckModel, byName: Rea
 /** 추정에 쓰는 분류어 표의 도메인 이름 전부(사전 id 조회용) */
 export const DOM_BY_LAST_NAMES: readonly string[] = [...new Set(DOM_BY_LAST.map(([, d]) => d))];
 
-/** 제안(목록 · 이름 판정 행 아랫줄) — 연결 용어 · 같은 이름의 유효 용어면 그 용어, 아니면 분해 약어 + 추정 도메인(domainOf — U-14) */
+/** 제안 없음(목업 standardize.html 181줄 미등록 행 pr = { term: '', phys: '', dom: '' }) */
+const NO_PROPOSAL = { termId: null, name: '', phys: '', domainId: null } as const;
+
+/**
+ * 제안(목록 · 이름 판정 행 아랫줄) — 연결 용어 · 같은 이름의 유효 용어면 그 용어, 아니면 분해 약어 + 추정 도메인(domainOf — U-14).
+ * 미등록 단어 행(st unreg — W-UNREG · W-PEND · W-CAND)이거나 분해 조각 가운데 약어가 없는 것(사전에 없는 단어)이 있으면 제안 없음(빈 값) —
+ * 사전에 없는 글자를 그대로 이어 ‘빙글_CD’ 같은 한글 물리명을 만들지 않는다(T-P2-505b · S-16 버그 3).
+ */
 export function proposalOf(
-  row: { kind: StdAlignItemKind; name: string; termId: string | null }, terms: readonly StdAlignTerm[], ctx: CheckCtxInput, domainOf: (name: string) => string | null = () => null,
+  row: { kind: StdAlignItemKind; name: string; termId: string | null; st?: StdJudgeState | null }, terms: readonly StdAlignTerm[], ctx: CheckCtxInput, domainOf: (name: string) => string | null = () => null,
 ): { termId: string | null; name: string; phys: string; domainId: string | null } | null {
+  if (row.st === 'unreg') return { ...NO_PROPOSAL };
   const tk = row.kind === 'entity' ? 'entity-term' : 'term';
   const live = (t: StdAlignTerm) => t.kind === tk && t.ver > 0 && t.status === 'active';
   const t = (row.termId ? terms.find((x) => x.id === row.termId && live(x)) : undefined) ?? terms.find((x) => live(x) && x.name === row.name);
   if (t) return { termId: t.id, name: t.name, phys: t.abbr, domainId: t.domainId };
   if (!row.name) return null;
   const parts = decomposeName(row.name, ctx, []).parts;
-  return { termId: null, name: row.name, phys: parts.map((p) => p.abbr ?? p.w).join('_'), domainId: row.kind === 'attr' ? domainOf(row.name) : null };
+  if (parts.some((p) => !p.abbr)) return { ...NO_PROPOSAL };
+  return { termId: null, name: row.name, phys: parts.map((p) => p.abbr).join('_'), domainId: row.kind === 'attr' ? domainOf(row.name) : null };
 }
 
 /** 바꿀 값(after)을 메모리 모델에 반영 — 요약 left(적용 뒤 다시 판정)용. 원본 모델은 바꾸지 않는다 */
