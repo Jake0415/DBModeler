@@ -8,7 +8,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { PoolClient } from 'pg';
 import * as Y from 'yjs';
 import { insertAudit, readJudgeGens, schema, writeJudgeRows, type JudgeAttrRow, type JudgeEntityRow } from '@neodb/db';
-import { COLLAB_RPC_PREFIX, COLLAB_RPC_SECRET_HEADER, type Role } from '@neodb/domain';
+import { COLLAB_RPC_PREFIX, COLLAB_RPC_SECRET_HEADER, JUDGE_RULES_VER, type Role } from '@neodb/domain';
 import { BATCH_HTTP, addEntity, attrsOf, initDoc, parseBatchPath, parseBatchRequest, setAttrStd, setEntityStd, type BatchErrorCode, type BatchRequest } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import type { BulkAlignPayload } from '../../src/std-align/bulk-payload.js';
@@ -227,7 +227,7 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
       { itemId: 'e2', systemCode: code, name: '주문', phys: 'TB_ORD', termId: null, st: null, code: null, reason: null },
     ];
     const attrs = [at('a1', 'e1', '고객번호', 'X1', 'ok', 'OK', 'ok'), at('a2', 'e1', '번호고객', 'X2', 'comb', 'T-COMB', 'comb'), at('a3', 'e1', '회원번호', 'X3', 'unreg', 'W-UNREG', 'unreg'), at('b1', 'e2', '번호고객', 'Y1', 'comb', 'T-COMB', 'comb')];
-    return pg.owner.db.transaction((tx) => writeJudgeRows(tx, { areaId: area, ver: 1, srcKind: 'work', srcSeq: seq, snapHash: null, gens, rulesVer: 1, counts: { ok: 1, comb: 3, unreg: 1, total: 5, todo: 4, left: 4 } }, { attrs, entities: ents }, [], 'full'));
+    return pg.owner.db.transaction((tx) => writeJudgeRows(tx, { areaId: area, ver: 1, srcKind: 'work', srcSeq: seq, snapHash: null, gens, rulesVer: JUDGE_RULES_VER, counts: { ok: 1, comb: 3, unreg: 1, total: 5, todo: 4, left: 4 } }, { attrs, entities: ents }, [], 'full'));
   }
   const list = (who: string, area: string, q = '') => req('GET', `/areas/${area}/versions/1/std-align${q}`, { who });
   const ids = (r: Reply) => (r.body.items as Array<{ itemId: string }>).map((x) => x.itemId);
@@ -288,7 +288,7 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     const r = await preview('tmod', eHr, [...PICKS, { itemId: 'zz', kind: 'attr', action: 'keep_ex', why: '없는 항목' }]);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const gens = await readJudgeGens(pg.db);
-    expect(r.body.basis).toEqual({ srcSeq: await maxSeq(eHr), dictGen: gens.dict, typeGen: gens.type, policyGen: gens.policy, rulesVer: 1 });
+    expect(r.body.basis).toEqual({ srcSeq: await maxSeq(eHr), dictGen: gens.dict, typeGen: gens.type, policyGen: gens.policy, rulesVer: JUDGE_RULES_VER });
     const changes = r.body.changes as Array<Record<string, unknown>>;
     // 투영은 a1을 표준(ok)이라 했지만 원본은 사전에 있음(okapply) — 원본 결과로 용어 적용을 계산한다
     expect(changes.find((c) => c.itemId === 'a1')).toMatchObject({
@@ -467,7 +467,7 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
       { entityId: 'e1', name: '번호고객', st: 'comb', code: 'T-COMB', reason: 'term_missing', cand: null, proposal: { termId: null, name: '번호고객', phys: 'NO_CUST', domainId: null } },
       { name: '회원번호', st: 'unreg', code: 'W-UNREG', reason: 'term_missing', cand: null, proposal: { termId: null, name: '회원번호', phys: '회원_NO', domainId: 'D-1' } },
     ]);
-    expect(r.body.basis).toMatchObject({ rulesVer: 1 });
+    expect(r.body.basis).toMatchObject({ rulesVer: JUDGE_RULES_VER });
     expect(await auditCount()).toBe(a0);
   });
 
@@ -544,7 +544,7 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     const at = (itemId: string, name: string, phys: string, st: JudgeAttrRow['st'], code: JudgeAttrRow['code'], s2: JudgeAttrRow['s']): JudgeAttrRow =>
       ({ itemId, entId: 'f1', name, phys, t: 'V', len: 10, scale: null, domainId: null, termId: null, st, code, reason: null, cand: null, s: s2, gone: false, xt: null });
     const ent = (itemId: string, name: string): JudgeEntityRow => ({ itemId, systemCode: 'ERP', name, phys: '', termId: null, st: 'req', code: 'T-WAIT', reason: null });
-    await pg.owner.db.transaction((tx) => writeJudgeRows(tx, { areaId: eStd, ver: 1, srcKind: 'work', srcSeq: seq, snapHash: null, gens, rulesVer: 1, counts: { req: 4, total: 5 } }, {
+    await pg.owner.db.transaction((tx) => writeJudgeRows(tx, { areaId: eStd, ver: 1, srcKind: 'work', srcSeq: seq, snapHash: null, gens, rulesVer: JUDGE_RULES_VER, counts: { req: 4, total: 5 } }, {
       // 투영의 s는 신청 연결 여부를 모른다 — a0(연결 전)도 m5(연결 뒤)도 s req
       attrs: [at('z9', '거래처명', 'Z9', 'unreg', 'W-UNREG', 'unreg'), at('a0', '주문고객', 'A0', 'req', 'T-WAIT', 'req'), at('m5', '배송고객', 'M5', 'req', 'T-WAIT', 'req')],
       entities: [{ itemId: 'f1', systemCode: 'ERP', name: '거래', phys: 'TB_TR', termId: null, st: null, code: null, reason: null }, ent('g1', '거래처'), ent('g2', '거래처2')],

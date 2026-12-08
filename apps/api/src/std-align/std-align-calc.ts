@@ -193,7 +193,8 @@ export function mergeReview(api: readonly StdAlignReviewItem[], collab: readonly
   const out = [...api];
   const seen = new Set(api.map((r) => `${r.kind}:${r.itemId}`));
   for (const r of collab) {
-    if (r.kind === 'relation' || (r.why !== 'changed' && r.why !== 'gone')) continue;
+    // 표준 맞추기 대상은 엔터티 · 속성만(503 공통 설계 — bulk payload items.kind = entity | attr). 관계 · 메모 · 보기(406kc)는 bulk가 바꾸지 않으므로 버린다
+    if ((r.kind !== 'entity' && r.kind !== 'attr') || (r.why !== 'changed' && r.why !== 'gone')) continue;
     const k = `${r.kind}:${r.id}`;
     if (seen.has(k)) continue;
     seen.add(k);
