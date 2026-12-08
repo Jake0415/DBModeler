@@ -210,7 +210,7 @@
 | T-P2-602 | 확정 신청 BE — 고정 → 검증 → 커밋 · F-449 · 사본 선택 | P2 | BE | L4 | 대기(601b · 602a · 605 뒤, 제출 통합은 602c 뒤) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-602.md) |
 | T-P2-603w | 603 포트 → 602 생성물 타입 · 실제 연결 확인 | P2 | FE | L1 | 대기(602 뒤, 604 전) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-603.md) |
 | T-P2-606 | 시나리오 S-25 업무 검토 결재 | P2 | 역할 시나리오 QA | L2 | 대기(602 뒤) | 지시서 specs/T-P2-606.md(2026-12-08) — 확정 신청이 602에 걸려 602 병합 뒤 시작 · F-486 · F-487 · F-492 이어받음 |
-| T-P2-704 | 시나리오 S-08 DDL · 게이트 B | P2 | 역할 시나리오 QA | L2 | 수정 중 | 구현 1b3b7c4 · 549356d — S-08 E2E 9/10 · vitest 100 통과, F-489 · F-490 · F-491 · F-496 처리 · F-488 보고(목업에 없는 문구 2건 — UX 확인 몫). 실패 1 = BH-ddl-001 403 화면 what 시스템 이름 → 수정 1(opus medium, 2026-12-08) |
+| T-P2-704 | 시나리오 S-08 DDL · 게이트 B | P2 | 역할 시나리오 QA | L2 | 리뷰 중 | 구현 1b3b7c4 · 549356d + 수정 1 0ad6aaf(사례 4 — 계약 없음 → F-502) — S-08 E2E 10/10 · vitest 통과, F-489 · F-490 · F-491 · F-496 처리 · F-488 보고 → sol medium 리뷰 중(2026-12-08) |
 | T-P2-601 | 스냅샷 · 해시 · 버전 상태 스키마 + API 계약(0009 · exports 포함 — D-040) | P2 | 계약 | L3 | 병합됨 | 4bc4b48 + 생성 파일 수정 병합 · G4 build · tc · lint · 통합 499 · api:check, 실패했던 openapi.test 재실행 통과(13파일 220) | claude-opus-5-5 · medium | [지시서](specs/T-P2-601.md) |
 | T-P2-701 | 산출물 · 표준 검사 계약(STD_STATUSES · CONFLICT_GATE_BLOCKED · F-010) | P2 | 계약 | L3 | 병합됨 | 수정 3 · 재리뷰 3 통과 · G4 통과(생성물 갱신 443f54b) | claude-opus-5-5 · medium | [지시서](specs/T-P2-701.md) |
 | T-P2-403a | apps/collab 앱 틀 · 의존성(@hocuspocus/server 4.9.0 · yjs) · 잠금 파일 | P2 | 계약 | L1 | 병합 | 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-403a.md) · worktree t-p2-403a · 403 시작 조건(조정자 추가 2026-12-08) · 구현 fa23039 · 조정자 확인 · 병합 1f331f0(G4 build · typecheck · lint · vitest 3215 통과, main npm install) |

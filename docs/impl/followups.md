@@ -506,5 +506,6 @@
 | F-499 | T-P2-403b 작업자 제안 ①⑤ | 2026-12-08 | 낮음 | packages/domain · 루트 tsconfig | domain COLLAB_RPC_PATHS에 batches 경로 추가(지금은 model-doc batchPath가 접두사로 만듦) · worktree typecheck가 main 빌드본을 읽는 한계(F-397과 같은 뿌리) | 다음 계약 작업에서 경로 상수 추가 | P6 | 열림 |
 | F-500 | T-P2-403b 작업자 제안 ②⑥ | 2026-12-08 | 중간 | apps/collab auth · apps/api recheckActor | 재검사 판정(collab judgeBatchActor ↔ api recheckActor) · lowName 중복을 공용 패키지로 — 지금은 시험 표로 같은 답 고정. 중지 · 기한 지남 판정이 rev 같을 때 api는 FORBIDDEN_STALE_PERMISSION으로 답할 수 있음 | rules로 한 곳에 모으기 | 503 | 열림 |
 | F-501 | T-P2-403b 작업자 제안 ③④ | 2026-12-08 | 중간 | apps/collab/src/batch/kinds | revive(deleted)가 목업 WR-06 FK 표식 · 함께 돌아온 관계 유지(keepBack)를 옮기지 않음 · restore 재검토 why 'new-relation'이 기존 관계 수정도 같은 이유로 보임 | 목업 대조 후 보강 · 이유 구분 | 707 | 열림 |
+| F-502 | T-P2-704 수정 1(BH-ddl-001) | 2026-12-08 | 낮음 | apps/web/src/pages/ddl/DdlPage.tsx:77 · outputs/OutputsPage.tsx:32 · areasGet 계약 | 범위 밖 영역 403 화면 what이 ‘DDL’ · ‘산출물’ 고정 — 목업은 ‘<시스템> DDL’. 범위 오류 detail에 시스템 이름이 없음(계약이 범위 밖 존재를 숨김). 목업(이름 표시) vs 보안(존재 숨김) 결정 필요 — 표시하려면 FORBIDDEN_SCOPE detail.sysName 계약 | 조정자 결정 후 계약 · FE 또는 목업 문구 조정(UX) | P6 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
