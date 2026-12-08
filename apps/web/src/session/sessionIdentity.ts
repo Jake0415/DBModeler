@@ -1,0 +1,42 @@
+/**
+ * 계정 정체 바뀜(D-056) — /auth/me 응답의 정체(사용자 id + 역할 · 조회 범위 서명)를 직전에 확인한 나와 비교하는 한 곳.
+ * - 바뀌었을 때만 나(me) 밖의 queryClient 캐시를 모두 처음 상태로 되돌리고(열린 화면은 로딩으로 그리고 새 계정으로 다시 묻는다) 정체 epoch를 올린다.
+ * - 같은 정체로 다시 확인한 것(경로 이동 · DDL 권한 재확인)은 아무것도 지우지 않는다 — 진행 중인 조회를 취소하지 않음(TP2407f-R2-01).
+ * - 직전 나가 없으면(첫 확인 · 로그인 · 로그아웃이 캐시를 이미 비움) 비교하지 않는다.
+ * 조회 범위 서명 = 역할 · 담당 시스템 · 구분(/auth/me에 있는 값 — viewScope 자체는 응답에 없다).
+ */
+import { useSyncExternalStore } from 'react';
+import type { QueryClient, QueryKey } from '@tanstack/react-query';
+import type { Me } from '@neodb/api-client';
+
+export const ME_QUERY_KEY = ['auth', 'me'] as const;
+
+const isMeKey = (k: QueryKey): boolean => k[0] === ME_QUERY_KEY[0] && k[1] === ME_QUERY_KEY[1];
+
+/** 정체 서명 — 사용자 · 역할 · 담당 시스템 · 구분 */
+export const identityOf = (m: Me): string => JSON.stringify([m.id, [...m.roles].sort(), [...m.systems].sort(), m.kind]);
+
+let epoch = 0;
+const subs = new Set<() => void>();
+const subscribe = (f: () => void) => {
+  subs.add(f);
+  return () => {
+    subs.delete(f);
+  };
+};
+
+/** 정체 epoch — 계정 정체가 바뀔 때마다 하나 오른다(시스템 바꾸기 메뉴가 키에 넣어 새로 묻는다) */
+export const useIdentityEpoch = (): number => useSyncExternalStore(subscribe, () => epoch);
+
+/**
+ * 나 응답(next)을 캐시에 쓰기 전에 부른다. 직전 나와 정체가 다르면 me 밖 캐시를 되돌리고 epoch를 올린 뒤 true.
+ * resetQueries = 데이터를 비우고(열린 화면에 이전 계정 값이 남지 않음 — removeQueries는 열린 관찰자에 알리지 않는다) 열린 조회는 새로 묻는다.
+ */
+export function applyIdentity(qc: QueryClient, next: Me): boolean {
+  const prev = qc.getQueryData<Me>(ME_QUERY_KEY);
+  if (!prev || identityOf(prev) === identityOf(next)) return false;
+  void qc.resetQueries({ predicate: (q) => !isMeKey(q.queryKey) });
+  epoch += 1;
+  subs.forEach((f) => f());
+  return true;
+}

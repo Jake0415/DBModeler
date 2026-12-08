@@ -61,9 +61,11 @@ export function ImportExcelPage() {
   // 두 값의 판정을 모두 마친 뒤 연다 — 어느 쪽이든 범위 밖이면 공통 403이 먼저(영역 일반 오류가 시스템 범위 밖을 가리지 않음).
   // 진행 중(isFetching — 마운트 때 캐시를 다시 묻는 중 포함)이면 열지 않고, 이 주소에서 둘 다 끝난 뒤에야 연 주소로 적는다(렌더 중 맞춤)
   const addr = JSON.stringify([sysCode, areaParam]);
-  const [decided, setDecided] = useState<string | null>(null);
-  if (decided !== addr && !ar.isFetching && !req.isFetching) setDecided(addr);
-  const deciding = decided !== addr;
+  // 주소가 바뀌면 판정 완료를 처음부터(A 판정 → B 조회 중 → A로 돌아와도 A를 다시 묻는 동안은 열지 않음 — TP2407f-01)
+  const [judged, setJudged] = useState<{ addr: string; done: boolean }>({ addr, done: false });
+  if (judged.addr !== addr) setJudged({ addr, done: false });
+  else if (!judged.done && !ar.isFetching && !req.isFetching) setJudged({ addr, done: true });
+  const deciding = !(judged.addr === addr && judged.done);
   const code = ar.data?.systemCode ?? sysCode;
   const list = useSystems(!code && !deciding);
   const one = useSystem(code);

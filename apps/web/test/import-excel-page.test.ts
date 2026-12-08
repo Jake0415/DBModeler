@@ -816,6 +816,37 @@ describe('조회 범위 밖 주소(app.js 990 공통 판정 — T-P2-407f)', () 
     expect(opened).toBe(false);
     expect(query().get('need')).toBe(NEED);
   });
+  it('[TP2407f-01] 판정을 마친 A → 조회 중인 B → A로 돌아옴 — A를 다시 묻는 동안 가져오기 화면을 열지 않음(주소가 바뀌면 판정 완료를 처음부터)', async () => {
+    const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'RQMS', name: '요구사항관리' }), sys({ code: 'ERP', name: '통합ERP' })], AREAS);
+    const gates = new Map<string, Promise<void>>();
+    const releases = new Map<string, () => void>();
+    const arm = (path: string) => gates.set(path, new Promise<void>((r) => releases.set(path, r)));
+    const view = renderApp('/import-excel?system=RQMS', (url, init) => {
+      const g = gates.get(new URL(url, 'http://x').pathname);
+      return g ? g.then(() => cat.responder(url, init)) : cat.responder(url, init);
+    });
+    const crumb = await findEl<HTMLAnchorElement>('#xi-crumb'); // A 판정 · 열림
+    await waitFor(() => expect(crumb.textContent).toBe('요구사항관리'));
+    arm('/api/v1/systems/ERP');
+    view.go('/import-excel?system=ERP'); // B — 조회 중
+    await waitFor(() => expect(cat.sent.length).toBeGreaterThan(0));
+    await waitFor(() => expect($('#xi-crumb')).toBeNull());
+    arm('/api/v1/systems/RQMS');
+    let opened = false;
+    const mo = new MutationObserver(() => {
+      if (document.querySelector('#xi-crumb')) opened = true;
+    });
+    mo.observe(document.body, { subtree: true, childList: true });
+    view.go('/import-excel?system=RQMS'); // A로 돌아옴 — 캐시된 A를 다시 묻는 중
+    await new Promise((r) => setTimeout(r, 80));
+    mo.disconnect();
+    expect(opened).toBe(false);
+    expect($('#xi-crumb')).toBeNull();
+    releases.get('/api/v1/systems/RQMS')!();
+    releases.get('/api/v1/systems/ERP')!();
+    const back = await findEl<HTMLAnchorElement>('#xi-crumb');
+    await waitFor(() => expect(back.textContent).toBe('요구사항관리'));
+  });
   it('[TP2407f-02] ?area= 조회의 다른 오류 — 500은 실패 문구 + [다시 시도](가져오기 화면을 열지 않음) · 401은 로그인으로 · 404는 무시', async () => {
     const mk = () => fakeCatalog(meOf('tmod'), [sys({ code: 'ERP', name: '통합ERP' })], AREAS);
     let cat = mk();

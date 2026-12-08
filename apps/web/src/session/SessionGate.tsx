@@ -25,9 +25,10 @@ import { isPwChangeOnly } from './authError';
 import { requestIdOf } from './requestId';
 import { safeReturnTo } from './returnTo';
 import { SessionCheckContext } from './sessionCheck';
+import { applyIdentity, ME_QUERY_KEY } from './sessionIdentity';
 import { exitState } from './sessionExit';
 
-export const ME_QUERY_KEY = ['auth', 'me'] as const;
+export { ME_QUERY_KEY };
 
 export class SessionError extends Error {
   constructor(
@@ -49,12 +50,15 @@ export class SessionError extends Error {
  */
 export function useMe(gate?: { onStart: () => void }) {
   const api = useApi();
+  const qc = useQueryClient();
   return useQuery<Me, SessionError>({
     queryKey: ME_QUERY_KEY,
     queryFn: async ({ signal }) => {
       gate?.onStart();
       const r = await api.call('authGetMe', { signal });
       if (!r.ok) throw new SessionError(r.status, r.error.code, r.error.message, requestIdOf(r.error));
+      // 계정 정체가 바뀐 응답에서만 me 밖 캐시를 비운다 — 같은 정체면 아무것도 지우지 않음(D-056 · sessionIdentity)
+      applyIdentity(qc, r.data);
       return r.data;
     },
     retry: false,
