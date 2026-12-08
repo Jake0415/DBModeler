@@ -524,5 +524,6 @@
 | F-517 | T-P2-406c 수정 1 보고 | 2026-12-08 | 낮음 | apps/web/src/pages/model/system · relations | 시스템 전체 미니맵 끌기 · 화살표 이동(목업 32 B) 없음 · 해소 창 중 쓰기 막음 토스트 ‘중복 속성 확인 중입니다 — 창에서 확정하거나 취소한 뒤 하세요’는 목업에 없는 새 문구 | UX 확인 · 미니맵 끌기 보강 | 407 또는 P6 | 열림 |
 | F-518 | T-P2-403b 수정 1 보고 | 2026-12-08 | 낮음 | apps/collab/src/batch/kinds/import-excel.ts · F-443 | import_excel guard가 같은 시스템 다른 영역 문서를 재생해 동명 테이블을 검사(비용) — 502 투영이 생기면 투영 조회로 바꿈 · 동료가 더한 속성이 취소 미리보기 edited[]에 안 보임(F-443 화면 몫과 함께) | 투영으로 교체 · edited 보강 | 502 · F-443 | 열림 |
 | F-519 | T-P2-602a2 G4 수정 보고 | 2026-12-08 | 중간 | apps/api/src/approvals · ApprovalDetailDto | 앱 문서 ApprovalDetail은 평평한 모양으로 맞췄지만 서비스는 새 모델 문서 칸(ver ~ diffCount · stepApprovers)을 아직 채우지 않음(모두 선택 칸이라 스키마 위반 아님) — 처리 시점 602 · 603w(실제 연결 확인) |
+| F-520 | T-P2-406c 병합 충돌 풀기 보고 | 2026-12-08 | 낮음 | apps/web/src/pages/model/ModelPage.tsx | 물리 배치 중 보기 선택 상자 value='phys'에 맞는 항목이 없어 첫 항목 ‘전체’로 보임 · 논리 ↔ 통합 전환 때 고른 보기 유지(406c는 전체로 강제)는 조정자 채택 — 처리 시점 P2 G6 UX 확인 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
