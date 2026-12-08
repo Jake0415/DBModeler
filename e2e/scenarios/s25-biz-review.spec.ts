@@ -116,29 +116,37 @@ async function denied(r: Awaited<ReturnType<APIRequestContext['post']>>, statuse
   return `${r.status()} ${body.code}`;
 }
 
-/** 모델 화면 머리 [확정 신청] → PN-38 → 사유 → [확정 신청] → 201 · 문서 번호 */
-async function submitInModel(page: Page, area: string, why: string): Promise<string> {
-  await page.goto(`/model?area=${area}`);
-  const btn = page.locator('#confirm-btn');
-  await expect(btn).toHaveText(/^확정 신청/, { timeout: 30_000 });
-  await expect(btn).not.toHaveAttribute('aria-disabled', 'true', { timeout: 30_000 });
-  await btn.click();
-  const pn = page.locator('#pn-confirm');
-  await expect(pn).toBeVisible();
-  await expect(page.locator('#cf-go'), '사유가 비면 신청 막힘').toBeDisabled();
-  await page.locator('#cf-why').fill(why);
-  const [res] = await Promise.all([
-    page.waitForResponse((r) => /\/api\/v1\/areas\/[^/]+\/versions\/\d+\/submit$/.test(new URL(r.url()).pathname) && r.request().method() === 'POST'),
-    page.locator('#cf-go').click(),
-  ]);
-  expect(res.status(), `확정 신청 — ${await res.text()}`).toBe(201);
-  return ((await res.json()) as { docId: string }).docId;
+/** 머리 [확정 신청] 상태(보고용 — 글 · 흐리게 · 이유) */
+async function confirmBtnState(page: Page): Promise<string> {
+  return JSON.stringify(
+    await page.locator('#confirm-btn').evaluate((b) => ({ text: b.textContent, dim: b.getAttribute('aria-disabled'), tip: b.getAttribute('data-tip') })),
+  );
 }
 
 /**
- * 확정 신청(신청자 tmod의 API) — main에는 모델 화면 머리 [확정 신청](603 ConfirmButton)이 아직 꽂혀 있지 않다(ModelHead.tsx 78줄 #confirm-slot — T-P2-603w 대기).
- * 결재 흐름을 이어 보려고 문서는 같은 operation(modelVersionsSubmit)을 신청자 세션으로 불러 만든다. 화면 경로(PN-38)는 파일 끝 시험이 따로 판정한다(지금은 실패).
- * 빈 모델이라 검증 막음 0건(작업본 저장 순번 0).
+ * 빈 작업본이면 화면으로 엔터티 하나를 그린다 — 목업 model.html 497줄: 엔터티가 없으면 [확정 신청]은 흐리게 ‘엔터티가 없어 확정 신청할 수 없습니다’.
+ * 시작 안내 [직접 그리기] → 캔버스 클릭 → 이름 입력 → Enter(식별자 행은 Esc) → 저장 확인(서버).
+ */
+async function drawEntity(page: Page, name: string): Promise<void> {
+  const draw = page.locator('#cv-start-draw');
+  if (!(await draw.isVisible().catch(() => false))) return;
+  await draw.click();
+  const cv = page.locator('#cv');
+  const box = (await cv.boundingBox())!;
+  await cv.click({ position: { x: Math.round(box.width / 3), y: Math.round(box.height / 3) } });
+  const input = page.getByLabel('엔터티 이름', { exact: true });
+  await expect(input).toBeVisible();
+  await input.fill(name);
+  await input.press('Enter');
+  await expect(page.locator('.toast').last()).toContainText(name);
+  await page.keyboard.press('Escape');
+  await expect(page.getByText(/저장됨\(서버\)/).first()).toBeVisible({ timeout: 30_000 });
+}
+
+/**
+ * 확정 신청(신청자 tmod의 API) — 화면 [확정 신청]은 빈 작업본이면 흐리게(목업 model.html 497)이고, 화면으로 그린 엔터티는 표준(사전 용어 · 정의 · PK)을
+ * 다 갖추기 전에는 서버 재검사가 막는다(422). 결재 흐름을 이어 보려고 문서는 같은 operation(modelVersionsSubmit)을 신청자 세션으로 불러 만든다(빈 작업본 — 서버 막음 0건 ·
+ * 저장 순번 0). 화면 경로(머리 버튼 · PN-38 · 422)는 파일 끝 시험이 따로 판정한다.
  */
 async function submitApi(page: Page, area: string, why: string): Promise<string> {
   const v = (await versions(page, area)).find((x) => x.state === 'edit');
@@ -444,13 +452,42 @@ test.describe.serial('S-25 업무 검토 결재(FB-7) — 신청 → DA → 업�
     expect((await versions(biz, eHr)).find((x) => x.ver === v.ver)?.state, '버전 그대로 edit').toBe('edit');
   });
 
-  test('[S-25][FB-7] ① 화면 경로 — tmod 모델 화면 머리 [확정 신청] → PN-38(사유 필수 · 결재선) → 신청 201(목업 model.html 45 · 162 ~ 184줄)', async () => {
-    // 지금 main에는 머리 버튼이 꽂혀 있지 않다(ModelHead #confirm-slot — T-P2-603w 대기). 기대는 목업 그대로 두고 차이로 모아 끝 판정에서 실패시킨다.
-    await noteDiff(diffs, '[① 화면] 목업 model.html 45 · 162 ~ 184 — 머리 [확정 신청] → PN-38 → 신청 201', async () => {
-      const id = await submitInModel(mod, eHr, 'S-25 인사관리 v2 확정 신청(화면)');
-      expect((await getDoc(mod, id)).doc!.line.steps).toEqual(['da', 'biz', 'final']);
+  test('[S-25][FB-7] ① 화면 경로 — tmod 모델 머리 [확정 신청]: 빈 작업본은 흐리게 · 엔터티를 그리면 막음 수 표시 → 모델 검증, 서버 재검사 422(목업 model.html 486 ~ 497줄)', async () => {
+    await mod.goto(`/model?area=${eHr}`);
+    const btn = mod.locator('#confirm-btn');
+    await expect(btn).toHaveText(/^확정 신청/, { timeout: 30_000 });
+    // 목업 497줄: 엔터티가 없으면 흐리게 + 이유
+    await expect(btn).toHaveAttribute('aria-disabled', 'true');
+    await expect(btn).toHaveAttribute('data-tip', '엔터티가 없어 확정 신청할 수 없습니다 — 먼저 모델을 등록하세요');
+    await drawEntity(mod, '사원'); // 사전에 없는 이름 · 정의 · PK 없음 → 막음 3건(서버 modelCheck 기준)
+    await expect(btn).not.toHaveAttribute('aria-disabled', 'true', { timeout: 30_000 });
+    test.info().annotations.push({ type: '머리 #confirm-btn(엔터티 그린 뒤)', description: await confirmBtnState(mod) });
+    // 목업 486 ~ 488 · 493: 막음이 남으면 ‘확정 신청 <n>’ + 누르면 모델 검증(PN-38 아님)
+    await noteDiff(diffs, '[① 화면] 목업 model.html 486 ~ 493 — 막음이 남으면 [확정 신청 <n>] · 누르면 모델 검증 패널', async () => {
+      await expect(btn.locator('.cb-n')).toHaveText(/^\d+$/, { timeout: 5_000 });
+      await btn.click();
+      await expect(mod.locator('#pn-check')).toBeVisible({ timeout: 5_000 });
     });
-    await shot(mod, 's25-1-tmod-pn38');
+    await shot(mod, 's25-1-tmod-confirm-head');
+    // 서버 재검사(602) — 화면이 PN-38을 열면 신청까지 가서 422 VALIDATION_MODEL_CHECK여야 한다(작업본은 그대로 edit)
+    const pnCf = mod.locator('#pn-confirm');
+    if (!(await pnCf.isVisible()) && !(await mod.locator('#pn-check').isVisible())) await btn.click();
+    const pnOpen = await pnCf.waitFor({ state: 'visible', timeout: 3_000 }).then(() => true, () => false);
+    if (pnOpen) {
+      await expect(mod.locator('#cf-go'), '사유가 비면 신청 막힘').toBeDisabled();
+      await mod.locator('#cf-why').fill('S-25 화면 확정 신청 — 막음 남음');
+      const [res] = await Promise.all([
+        mod.waitForResponse((r) => /\/api\/v1\/areas\/[^/]+\/versions\/\d+\/submit$/.test(new URL(r.url()).pathname) && r.request().method() === 'POST'),
+        mod.locator('#cf-go').click(),
+      ]);
+      const body = (await res.json()) as { code?: string; detail?: { block?: number } };
+      test.info().annotations.push({ type: '① 화면 신청 응답', description: `${res.status()} ${body.code} 막음 ${body.detail?.block}` });
+      expect(res.status()).toBe(422);
+      expect(body.code).toBe('VALIDATION_MODEL_CHECK');
+      expect(body.detail?.block, '막음 건수').toBeGreaterThan(0);
+      await shot(mod, 's25-1-tmod-pn38-422');
+    }
+    expect((await versions(mod, eHr)).find((x) => x.ver === 2)?.state, '막음 — 작업본 그대로 edit').toBe('edit');
   });
 
   test('[S-25][BH-approvals-168][BH-approvals-169][BH-approvals-170][FB-7] 판정 — 앞 단계에서 모은 목업 차이가 없어야 한다(F-486 제외)', async () => {
