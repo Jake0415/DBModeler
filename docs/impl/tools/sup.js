@@ -7,19 +7,34 @@
 //   E3 멈춤(Claude)    — 화면이 STALL_MIN(기본 20)분 동안 그대로인데 끝 보고 없음
 //   E4 리뷰어 끝남/멈춤 — Codex 작업자 화면이 REVIEW_IDLE_MIN(기본 6)분 그대로이고 입력 대기 상태(보고를 썼거나 멈춤)
 //   E5 감시 오류       — orca 명령 자체가 3번 연속 실패
+//   E6 작업자 부족     — 작업 중인 worktree가 MIN_WORKERS(기본 4 — 속도 규칙 4) 미만인 채 SHORT_MIN(기본 15)분. 30분에 한 번만. 일부러 줄였으면 MIN_WORKERS=0
+//   E7 한도 · 인증     — 화면 끝에 사용량 한도 · 로그인 만료 · 폴더 신뢰 확인이 떠 있음(작업자가 스스로 못 넘어감)
+// Run ID: 환경 변수 NEODB_RUN → docs/impl/tools/RUN 파일 → 기본값 순서. Run을 새로 만들면 RUN 파일 한 줄만 바꾼다.
+// 시작할 때 $TEMP/neodb-coordinator.json(조정자 터미널)을 쓰고 $TEMP/neodb-sup.unguarded(Stop 훅이 남긴 ‘무방비’ 표시)를 지운다 — 외부 감시(ext-watch.js)가 읽는다.
 const { execFileSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
-const RUN = process.env.NEODB_RUN || 'run_aa83e9a41350';
+const path = require('path');
+const os = require('os');
+const RUN = process.env.NEODB_RUN || (() => { try { const r = fs.readFileSync(path.join(__dirname, 'RUN'), 'utf8').trim(); return /^run_[0-9a-z]+$/.test(r) ? r : ''; } catch { return ''; } })() || 'run_aa83e9a41350';
 const MAXMIN = Number(process.argv[2] || 30);
 const STALL_MIN = Number(process.env.STALL_MIN || 20);
 const REVIEW_IDLE_MIN = Number(process.env.REVIEW_IDLE_MIN || 6);
+const MIN_WORKERS = process.env.MIN_WORKERS === undefined ? 4 : Number(process.env.MIN_WORKERS) || 0; // MIN_WORKERS=0 이면 E6 끔
+const SHORT_MIN = Number(process.env.SHORT_MIN || 15);
 const env = { ...process.env, RTK_DISABLED: '1' };
 const orca = (args) => execFileSync('orca', args, { env, encoding: 'utf8', shell: true, timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
-const INPUT_RE = /Do you want to|❯ 1\. Yes|1\. Yes, |\(y\/n\)|Allow (once|always)|Press Enter to|권한을 허용|승인하시겠|approve this|Waiting for approval/i;
+const INPUT_RE = /Do you want to|❯ 1\. Yes|1\. Yes, |\(y\/n\)|\[y\/N\]|Allow (once|always)|Press Enter to|권한을 허용|승인하시겠|approve this|Waiting for approval/i;
+// 화면 끝 25줄에서만 찾는다(코드 · 시험 출력에 같은 낱말이 나오는 오탐을 줄임)
+const LIMIT_RE = /usage limit reached|hit your (session |weekly |usage )?limit|limit will reset|Please run \/login|OAuth token (has )?expired|Invalid API key|Do you trust the files|Yes, I trust this folder|Yes, proceed/i;
 const CODEX_IDLE_RE = /Ask Codex to do anything/;
 const CODEX_BUSY_RE = /Working \(|esc to interrupt/;
-const ALIVE = require('path').join(require('os').tmpdir(), 'neodb-sup.alive'); // Stop 훅(stop-guard.sh)이 이 파일의 시각으로 감독이 살아 있는지 본다
+const T = os.tmpdir();
+const ALIVE = path.join(T, 'neodb-sup.alive'); // Stop 훅(stop-guard.sh)이 이 파일의 시각으로 감독이 살아 있는지 본다
+const E6_MARK = path.join(T, 'neodb-sup.e6'); // E6을 마지막으로 낸 시각 — 감독을 다시 띄워도 30분에 한 번만
+if (process.env.ORCA_TERMINAL_HANDLE) try { fs.writeFileSync(path.join(T, 'neodb-coordinator.json'), JSON.stringify({ terminal: process.env.ORCA_TERMINAL_HANDLE || '', run: RUN, at: Date.now() })); } catch {}
+try { fs.unlinkSync(path.join(T, 'neodb-sup.unguarded')); } catch {}
+let shortSince = 0;
 const seen = new Map(); // terminal → { hash, since }
 let fails = 0;
 const t0 = Date.now();
@@ -48,10 +63,21 @@ function tick() {
     const idleMin = (Date.now() - seen.get(w.terminal).since) / 60000;
     const codex = /codex/.test(w.agent || '');
     const tag = `${wt} ${codex ? '리뷰어' : '작업자'} ${w.terminal} task=${w.taskId} dispatch=${w.dispatchId}`;
-    if (INPUT_RE.test(body)) ev.push(`E2 입력 대기 — ${tag}`);
+    const tail = body.split('\n').filter((l) => l.trim()).slice(-25).join('\n');
+    if (LIMIT_RE.test(tail)) ev.push(`E7 한도 · 인증 — ${tag} : ${(tail.match(LIMIT_RE) || [''])[0]}`);
+    else if (INPUT_RE.test(body)) ev.push(`E2 입력 대기 — ${tag}`);
     else if (codex && CODEX_IDLE_RE.test(body) && !CODEX_BUSY_RE.test(body) && idleMin >= REVIEW_IDLE_MIN) ev.push(`E4 리뷰어 끝남/멈춤(${idleMin.toFixed(0)}분 그대로) — ${tag} → node docs/impl/tools/rvx.js "$TEMP" <작업> 로 보고 확인`);
     else if (!codex && idleMin >= STALL_MIN) ev.push(`E3 멈춤(${idleMin.toFixed(0)}분 화면 그대로) — ${tag}`);
   }
+  const busy = new Set(ws.map((w) => w.workspace)).size;
+  if (MIN_WORKERS && busy > 0 && busy < MIN_WORKERS) {
+    if (!shortSince) shortSince = Date.now();
+    let last = 0; try { last = Number(fs.readFileSync(E6_MARK, 'utf8')) || 0; } catch {}
+    if ((Date.now() - shortSince) / 60000 >= SHORT_MIN && Date.now() - last > 30 * 60000) {
+      ev.push(`E6 작업자 부족 — 작업 중인 worktree ${busy}개가 ${SHORT_MIN}분째(기준 ${MIN_WORKERS} — 속도 규칙 4). 파일이 겹치지 않는 다음 작업을 더 배정한다. 일부러 줄였으면 MIN_WORKERS=0 으로 띄운다`);
+      try { fs.writeFileSync(E6_MARK, String(Date.now())); } catch {}
+    }
+  } else shortSince = 0;
   return { ev, ws };
 }
 (function loop() {

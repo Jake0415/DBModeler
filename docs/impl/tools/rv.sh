@@ -9,9 +9,10 @@ START=$(node -e "console.log(Date.now())")
 RTK_DISABLED=1 orca terminal create --worktree "path:C:/Users/ysh/orca/workspaces/DBModeler/$1" --title "$2" --command "codex -s read-only -a never -c windows.sandbox=unelevated -m gpt-6.2-sol -c model_reasoning_effort=$E" --json > $S/tc_$1.json
 H=$(node -e "console.log(JSON.parse(require('fs').readFileSync('$S/tc_$1.json','utf8')).result.terminal.handle)")
 RTK_DISABLED=1 orca terminal wait --terminal $H --for tui-idle --timeout-ms 60000 --json >/dev/null 2>&1
-RTK_DISABLED=1 orca orchestration task-create --run run_aa83e9a41350 --spec-file "$3" --json > $S/t_$1.json
+RUN=${NEODB_RUN:-$(cat "$(dirname "$0")/RUN" 2>/dev/null | tr -d '\r\n ')}; RUN=${RUN:-run_aa83e9a41350}
+RTK_DISABLED=1 orca orchestration task-create --run $RUN --spec-file "$3" --json > $S/t_$1.json
 T=$(node -e "const r=JSON.parse(require('fs').readFileSync('$S/t_$1.json','utf8'));const x=r.result||r;console.log(x.id||x.taskId||(x.task||{}).id)")
-D=$(RTK_DISABLED=1 orca orchestration worker-start --run run_aa83e9a41350 --task $T --terminal $H --json 2>&1 | grep -o '"dispatchId":"[^"]*"' | cut -d'"' -f4)
+D=$(RTK_DISABLED=1 orca orchestration worker-start --run $RUN --task $T --terminal $H --json 2>&1 | grep -o '"dispatchId":"[^"]*"' | cut -d'"' -f4)
 echo "$1 tag=$TAG H=$H T=$T D=$D"
 if [ -z "$H" ] || [ -z "$T" ] || [ -z "$D" ]; then echo "시작 실패 — H=$H T=$T D=$D (조용히 기다리지 않고 바로 끝냄)"; [ -n "$H" ] && RTK_DISABLED=1 orca terminal close --terminal $H >/dev/null 2>&1; exit 4; fi
 RTK_DISABLED=1 orca terminal wait --terminal $H --for tui-idle --timeout-ms 120000 --json >/dev/null 2>&1
