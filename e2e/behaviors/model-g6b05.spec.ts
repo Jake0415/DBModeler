@@ -6,11 +6,13 @@
 //   describe마다 고유 이름의 영역을 따로 만든다. 확정 신청 · 회수 · 결재는 화면으로, 준비(용어 신청 · 회수)만 API.
 // collab: 이 파일이 고정 포트로 collab을 띄운다(e2e/scenarios/support.ts startFixedCollab — 실행 환경 변수 COLLAB_PORT · COLLAB_RPC_URL · COLLAB_RPC_SECRET_FILE).
 // 구현이 기대와 다르면 시험은 실패로 둔다(skip · fixme · 기대 완화 없음).
+import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Browser, type Locator, type Page } from '@playwright/test';
 import type * as Y from 'yjs';
 import { addEntity, addMemo, addRelation, addView, transactAtomic, viewsMap } from '../../packages/model-doc/src/index';
 import { apiAs } from '../fixtures/dict-changes-data';
+import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
 import { collabEnvProblem, openAs, startFixedCollab, testPassword } from '../scenarios/support';
@@ -22,6 +24,7 @@ const SYS = 'ERP';
 const RUN = randomUUID().slice(0, 6).toUpperCase();
 let collab: CollabHandle | null = null;
 let adm: APIRequestContext | null = null;
+let worker: ChildProcess | null = null;
 const pages: Page[] = [];
 
 // afterAll은 등록 순서대로 — collab 종료 · 컨텍스트 닫기를 DB 복원(resetScenarioBeforeAll의 afterAll)보다 먼저 등록한다
@@ -31,6 +34,8 @@ test.afterAll('collab 끄기 · 컨텍스트 닫기', async () => {
     await adm?.dispose();
     adm = null;
   } finally {
+    stopImportWorker(worker);
+    worker = null;
     const h = collab;
     collab = null;
     await stopCollab(h);
@@ -43,6 +48,8 @@ test.beforeAll('준비 — collab · tadm API', async () => {
   const problem = collabEnvProblem();
   expect(problem, problem ?? '').toBeNull();
   collab = await startFixedCollab();
+  // 표준 판정(judge · 투영)은 worker가 만든다 — Playwright webServer에는 worker가 없어 이 파일이 띄운다(B01과 같은 방식)
+  worker = await startImportWorker();
   adm = await apiAs(BASE, 'tadm');
   await ensureSystem(adm, SYS, '통합ERP', 'Oracle');
 });
@@ -104,17 +111,18 @@ async function openModel(p: Page, area: string, q = ''): Promise<void> {
   await p.waitForLoadState('networkidle');
 }
 const toast = (p: Page): Locator => p.locator('.toast').last();
-/** 캔버스에서 엔터티 선택(머리 클릭) */
+/** 캔버스에서 엔터티 선택 — React Flow 판이 포인터를 가로채는 자리가 있어 노드에 초점 + click 이벤트(s05 · B01과 같음) */
 async function selectEntity(p: Page, id: string): Promise<void> {
-  const head = p.locator(`[data-drag="${id}"]`);
-  await expect(head, `엔터티 ${id} 그려짐`).toBeVisible({ timeout: 20_000 });
-  await head.click();
+  const n = p.locator(`#n-${id}`);
+  await expect(n, `엔터티 ${id} 그려짐`).toBeVisible({ timeout: 20_000 });
+  await n.focus();
+  await n.dispatchEvent('click');
 }
 /** 엔터티 패널 › 관계 탭에서 관계를 골라 관계 패널을 연다 */
 async function openRel(p: Page, entityId: string, relId: string): Promise<Locator> {
   await selectEntity(p, entityId);
   await p.getByRole('tab', { name: /관계/ }).click();
-  await p.locator(`[data-rel="${relId}"]`).click();
+  await p.locator(`#rel-list [data-rel="${relId}"]`).click();
   const rp = p.locator('#rp');
   await expect(rp.locator('#rel-name')).toBeVisible();
   return rp;
@@ -692,6 +700,7 @@ test.describe('확정 신청 패널', () => {
     const r = await adm!.patch('/api/v1/users/tmodin', { headers: { 'idempotency-key': randomUUID() }, data: { systems: ['RQMS'] } });
     expect(r.status(), `역할 회수 — ${await r.text()}`).toBe(200);
     try {
+      await expect(cf.locator('#cf-go'), '역할이 바뀐 뒤에도 [확정 신청]을 누를 수 있고, 누르면 이유 토스트').toBeEnabled();
       await cf.locator('#cf-go').click();
       await expect(toast(pg)).toContainText('확정 신청 권한이 없습니다 — 담당 시스템의 모델러만 신청합니다');
       expect((await versions(adm!, a)).find((x) => x.ver === 1)?.state, '신청하지 않음').toBe('edit');
