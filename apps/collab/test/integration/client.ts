@@ -46,6 +46,11 @@ export class TestClient {
     this.provider.attach();
   }
 
+  /** 접속만 시작한다(기다리지 않음) — 인증 중에 소켓을 닫는 시험용 */
+  static start(o: ClientOptions): TestClient {
+    return new TestClient(o);
+  }
+
   /** 접속 + 첫 동기화. 거부되면 { denied } */
   static async tryOpen(o: ClientOptions, ms = 10_000): Promise<{ client: TestClient; denied: string | null }> {
     const c = new TestClient(o);

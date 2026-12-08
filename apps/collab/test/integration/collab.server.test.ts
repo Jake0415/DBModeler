@@ -456,6 +456,83 @@ describe('수정 3 — 재판정 한 스냅샷 · 재판정 중 문서 유지(TP
   });
 });
 
+describe('수정 4 — 끝나지 않는 재판정 조회(TP2403R3-01)', () => {
+  type Q = (text: unknown, params?: unknown[]) => Promise<unknown>;
+  const sha = (t: string) => createHash('sha256').update(t).digest('hex');
+  /** 이 세션의 재판정 조회를 문을 열 때까지 붙든다(DB에 보내기 전 — 클라이언트 쪽에서 끝나지 않는 조회) */
+  function holdVerify(target: CollabServer, sid: string) {
+    const pool = target.store.pool as unknown as { query: Q };
+    const orig = pool.query;
+    let open!: () => void;
+    const gate = new Promise<void>((r) => { open = r; });
+    const st = { armed: false, reached: false };
+    pool.query = async function (this: unknown, text: unknown, params?: unknown[]) {
+      if (st.armed && typeof text === 'string' && /iam\.sessions/i.test(text) && JSON.stringify(params ?? []).includes(sid)) {
+        st.armed = false;
+        st.reached = true;
+        await gate;
+      }
+      return orig.call(this, text, params);
+    } as Q;
+    return { st, open: () => open(), restore: () => { pool.query = orig; } };
+  }
+  async function lockCheckpoints() {
+    const lock = await w.pg.owner.pool.connect();
+    await lock.query('begin');
+    await lock.query('lock table model.ydoc_checkpoints in access exclusive mode');
+    let released = false;
+    return async () => { if (!released) { released = true; await lock.query('commit'); lock.release(); } };
+  }
+
+  async function scenario(env: Record<string, string>, act: (c: TestClient) => Promise<void>, check: (c: TestClient) => void) {
+    const logs: string[] = [];
+    const own = await startCollab(w.cfg({ COLLAB_UNLOAD_IDLE_MS: '0', ...env }), (m) => logs.push(m));
+    const area = await w.newArea('HR', `재판정멈춤${Object.keys(env).length}`);
+    const name = docName(area, 1);
+    const tok = await w.newSession('mod2');
+    const h = holdVerify(own, sha(tok));
+    const release = await lockCheckpoints();
+    let c: TestClient | undefined;
+    try {
+      c = TestClient.start({ url: own.url, name, cookie: tok, origin: `http://127.0.0.1:${own.port}` });
+      await new Promise((r) => setTimeout(r, 300)); // 첫 판정은 끝나고 적재(잠금)에서 기다리는 중
+      h.st.armed = true;
+      await release();
+      await waitFor(() => h.st.reached, 5000, '재판정 조회에서 멈춤');
+      expect(own.ctls.has(name)).toBe(true); // 적재는 됐다
+      await act(c);
+      // 재판정 중 수가 풀려 문서를 내린다(유휴 0)
+      await waitFor(() => !own.ctls.has(name), 5000, '문서 내림');
+      // 늦게 도착한 재판정 결과 — 등록 · 다시 적재 없음
+      h.open();
+      await new Promise((r) => setTimeout(r, 500));
+      expect(own.ctls.has(name)).toBe(false);
+      expect(logs.filter((l) => l.includes(`적재 ${name} `)).length).toBe(1);
+      check(c);
+    } finally {
+      h.open();
+      h.restore();
+      await release();
+      c?.destroy();
+      await own.shutdown();
+    }
+  }
+
+  it('[RP-R02][ARCH-13.1] 재판정 조회가 끝나지 않는 중 인증 소켓이 닫히면 재판정 중 수가 풀려 문서를 내린다(COLLAB_UNLOAD_IDLE_MS=0) — 늦은 결과로 등록 안 됨', async () => {
+    await scenario({}, async (c) => { c.destroy(); }, (c) => { expect(c.synced).toBe(false); });
+  });
+
+  it('[RP-R02][ARCH-13.1] 재판정 조회가 기한(COLLAB_AUTH_VERIFY_TIMEOUT_MS)을 넘기면 session-invalid로 거부하고 문서를 내린다 — 늦은 결과로 등록 안 됨', async () => {
+    await scenario({ COLLAB_AUTH_VERIFY_TIMEOUT_MS: '300' }, async (c) => {
+      await waitFor(() => c.authFailure !== null, 5000, '기한 거부');
+    }, (c) => {
+      expect(c.authFailure).toBe('session-invalid');
+      expect(c.synced).toBe(false);
+      expect(c.of('hello')).toHaveLength(0);
+    });
+  });
+});
+
 describe('회수 · 역할 변경(권한 영향 ④ · §13.6)', () => {
   it('[RP-R02][ARCH-13.1] iam_sess_rev 알림 → 열린 연결을 session-revoked로 닫는다', async () => {
     const tok = await w.newSession('mod3');

@@ -4,6 +4,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
+import { createDb } from '@neodb/db';
 import { addAttr, addEntity, canonicalize, createDoc, docName, entitiesMap, toSnapshot } from '@neodb/model-doc';
 import { startCollab, type CollabServer } from '../../src/server.js';
 import { TestClient, waitFor } from './client.js';
@@ -299,5 +300,89 @@ describe('상한 · 내리기', () => {
     await new Promise((r) => setTimeout(r, 150));
     expect(s.ctls.has(name)).toBe(true); // 연결이 없어도 붙들고 있다
     await waitFor(() => !s.ctls.has(name), 5000, '내림');
+  });
+});
+
+describe('수정 4 — DB 작업 실행 기한(TP2403R3-02)', () => {
+  /**
+   * 표를 잠가 collab의 조회 · 넣기를 끝나지 않게 만든 채 holdMs 동안 pg_stat_activity를 본다.
+   * 실행 기한(statement_timeout)이 있으면 서버가 그 작업을 취소하므로 한 작업이 기한보다 오래 남지 않고, 다시 시도해도 동시에 1개 이하다.
+   */
+  async function watchWhileLocked(table: string, holdMs: number, during: () => Promise<void>) {
+    const lock = await w.pg.owner.pool.connect();
+    await lock.query('begin');
+    await lock.query(`lock table model.${table} in access exclusive mode`);
+    const lockPid = Number((await lock.query('select pg_backend_pid() as p')).rows[0].p);
+    let maxAgeMs = 0, maxVerify = 0, maxCp = 0, sawVerify = false, sawCp = false;
+    let stop = false;
+    // 앱 계정의 작업은 슈퍼유저만 볼 수 있다(소유 계정에는 query · state가 가려진다)
+    const su = createDb(w.pg.container.getConnectionUri(), 1);
+    const sampler = (async () => {
+      while (!stop) {
+        const rows = (await su.pool.query(
+          `select query, extract(epoch from (clock_timestamp() - query_start)) * 1000 as age from pg_stat_activity where state = 'active' and pid <> $1 and pid <> pg_backend_pid() and query ilike '%ydoc_%'`, [lockPid])).rows as { query: string; age: string }[];
+        const verify = rows.filter((r) => /select seq, update from model\.ydoc_updates/i.test(r.query)).length;
+        const cp = rows.filter((r) => /insert into "model"\."ydoc_checkpoints"/i.test(r.query)).length;
+        if (verify > 0) sawVerify = true;
+        if (cp > 0) sawCp = true;
+        maxVerify = Math.max(maxVerify, verify);
+        maxCp = Math.max(maxCp, cp);
+        for (const r of rows) maxAgeMs = Math.max(maxAgeMs, Number(r.age));
+        await new Promise((r) => setTimeout(r, 40));
+      }
+    })();
+    try {
+      await during();
+      await new Promise((r) => setTimeout(r, holdMs));
+    } finally {
+      stop = true;
+      await sampler;
+      await su.pool.end();
+      await lock.query('commit');
+      lock.release();
+    }
+    return { maxAgeMs, maxVerify, maxCp, sawVerify, sawCp };
+  }
+  const env = {
+    COLLAB_DB_STATEMENT_TIMEOUT_MS: '300', COLLAB_SAVE_OP_TIMEOUT_MS: '100', COLLAB_RETRY_BASE_MS: '20', COLLAB_RETRY_MAX_MS: '50', COLLAB_SAVE_FAIL_MS: '60000',
+  };
+
+  it('[RP-R02][ARCH-13.1] 저장 · 확인 조회가 끝나지 않으면 실행 기한(COLLAB_DB_STATEMENT_TIMEOUT_MS)에 서버가 취소 → 같은 순번으로 다시 시도, 풀리면 저장 · ACK 재개(동시 확인 조회 1 이하)', async () => {
+    const srv = await startCollab(w.cfg(env), () => undefined);
+    extra.push(srv);
+    const area = await w.newArea('HR', '확인조회기한');
+    const c = await client(srv, 'mod', docName(area, 1));
+    addEntity(c.doc, { id: 'e-1', name: '먼저' });
+    await waitFor(() => c.acked >= 2, 5000, '첫 저장');
+    const before = c.acked;
+    const r = await watchWhileLocked('ydoc_updates', 1500, async () => { addEntity(c.doc, { id: 'e-2', name: '잠금 중' }); });
+    expect(r.maxAgeMs).toBeLessThan(1000); // 기한 없으면 잠금 내내(1.5초) 남는다
+    expect(r.sawVerify).toBe(true);
+    expect(r.maxVerify).toBeLessThanOrEqual(1);
+    await waitFor(() => c.acked > before, 5000, '잠금 뒤 저장 ACK');
+    const seqs = (await q<{ seq: string }>('select seq from model.ydoc_updates where area_id = $1 order by seq', [area])).map((x) => Number(x.seq));
+    expect(seqs).toEqual(seqs.map((_, i) => i + 1)); // 빈틈 없음
+  });
+
+  it('[RP-R02][ARCH-13.1] 체크포인트 넣기가 끝나지 않으면 실행 기한에 취소 → 다시 넣기, 풀리면 체크포인트 · 뒤 갱신 저장 · ACK 재개', async () => {
+    const srv = await startCollab(w.cfg(env), () => undefined);
+    extra.push(srv);
+    const area = await w.newArea('HR', '체크포인트기한');
+    const name = docName(area, 1);
+    const c = await client(srv, 'mod', name);
+    addEntity(c.doc, { id: 'e-1', name: '먼저' });
+    await waitFor(() => c.acked >= 2, 5000, '첫 저장');
+    const before = c.acked;
+    let cp: Promise<number> | undefined;
+    const r = await watchWhileLocked('ydoc_checkpoints', 1500, async () => {
+      cp = srv.ctls.get(name)!.checkpoint('before_import', { label: '기한', by: 'mod' });
+      addEntity(c.doc, { id: 'e-2', name: '체크포인트 뒤' }); // 대기열에서 체크포인트 뒤
+    });
+    expect(r.maxAgeMs).toBeLessThan(1000);
+    expect(r.sawCp).toBe(true);
+    expect(r.maxCp).toBeLessThanOrEqual(1);
+    await expect(cp).resolves.toBeGreaterThan(0);
+    await waitFor(() => c.acked > before, 5000, '체크포인트 뒤 저장 ACK');
+    expect((await q('select 1 from model.ydoc_checkpoints where area_id = $1 and kind = $2', [area, 'before_import'])).length).toBe(1);
   });
 });
