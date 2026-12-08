@@ -110,7 +110,7 @@ describe('스냅샷 · 고정 · 산출물 기록(0009)', () => {
     const uq = await su.pool.query<{ n: number }>("select count(*)::int n from pg_constraint where conname = 'snapshots_area_ver_hash_uq'");
     expect(uq.rows[0]!.n).toBe(0);
     // [TP2601-04] 비교 기준 = 제출 버전의 직전 확정본(base_ver · base_hash 둘 다 또는 둘 다 없음, base_ver < ver)
-    const ins = (base: [number | null, string | null], ver = 1) => app.pool.query("insert into model.snapshots (area_id, ver, hash, body, seq, by, base_ver, base_hash) values ($1, $2, $3, '{}', 1, 'x', $4, $5)", [area, ver, hashOf(String(Math.random())), base[0], base[1]]);
+    const ins = (base: [number | null, string | null], ver = 1) => app.pool.query("insert into model.snapshots (area_id, ver, hash, body, seq, by, base_ver, base_hash, check_ver) values ($1, $2, $3, '{}', 1, 'x', $4, $5, 3)", [area, ver, hashOf(String(Math.random())), base[0], base[1]]);
     expect(await pgErr(ins([null, hashOf('b')]))).toBe('23514 snapshots_base_ck');
     expect(await pgErr(ins([1, hashOf('b')]))).toBe('23514 snapshots_base_ck');
     expect(await pgErr(ins([null, null]))).toBe('ok');
@@ -118,8 +118,8 @@ describe('스냅샷 · 고정 · 산출물 기록(0009)', () => {
     expect(await pgErr(insertSnapshot(app.pool, { areaId: area, hash: 'sha256:abc' }))).toBe('23514 snapshots_hash_ck');
     expect(await pgErr(insertSnapshot(app.pool, { areaId: area, ver: 9 }))).toBe('23503 snapshots_version_fk');
     expect(await pgErr(insertSnapshot(app.pool, { areaId: area, seq: -1 }))).toBe('23514 snapshots_seq_ck');
-    expect(await pgErr(app.pool.query("insert into model.snapshots (area_id, ver, hash, body, seq, by, naming_template_id) values ($1, 1, $2, '{}', 1, 'x', 'default')", [area, hashOf('n')]))).toBe('23514 snapshots_naming_ck');
-    expect(await pgErr(app.pool.query("insert into model.snapshots (area_id, ver, hash, body, seq, by, naming_template_id, naming_template_ver) values ($1, 1, $2, '{}', 1, 'x', 'default', 1)", [area, hashOf('n2')]))).toBe('ok');
+    expect(await pgErr(app.pool.query("insert into model.snapshots (area_id, ver, hash, body, seq, by, naming_template_id, check_ver) values ($1, 1, $2, '{}', 1, 'x', 'default', 3)", [area, hashOf('n')]))).toBe('23514 snapshots_naming_ck');
+    expect(await pgErr(app.pool.query("insert into model.snapshots (area_id, ver, hash, body, seq, by, naming_template_id, naming_template_ver, check_ver) values ($1, 1, $2, '{}', 1, 'x', 'default', 1, 3)", [area, hashOf('n2')]))).toBe('ok');
     expect(await pgErr(app.pool.query("insert into model.snapshots (area_id, ver, hash, body, seq, by) values ($1, 1, $2, '[]', 1, 'x')", [area, hashOf('arr')]))).toBe('23514 snapshots_body_ck');
   });
 

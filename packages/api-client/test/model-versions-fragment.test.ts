@@ -254,3 +254,34 @@ describe('model-versions 계약 조각 — operation · x-perm · x-errors', () 
     expect(code).toBe(0);
   });
 });
+
+describe('T-P2-602a 재검사 계약 칸', () => {
+  it('[ARCH-13.3] 422 detail 스키마 — ModelCheckBlockedDetail(stdJudged · syncBasis) · ModelCheckItem(grp · lvl = domain 상수, rel · sync 선택)', () => {
+    const D = S.ModelCheckBlockedDetail!;
+    expect(D.required).toEqual(['block', 'warn', 'items']);
+    expect(D.properties!.items!.items!.$ref).toBe('#/components/schemas/ModelCheckItem');
+    expect(D.properties!.stdJudged!.type).toBe('boolean');
+    expect(D.properties!.syncBasis!.enum).toEqual(['phys', 'none']);
+    const I = S.ModelCheckItem!;
+    expect(I.properties!.grp!.enum).toEqual([...MODEL_CHECK_GROUPS]);
+    expect(I.properties!.lvl!.enum).toEqual([...MODEL_CHECK_LEVELS]);
+    expect(I.required).not.toContain('rel');
+    expect(Object.keys(I.properties!)).toEqual(expect.arrayContaining(['sync', 'rel']));
+  });
+
+  it('[ARCH-13.3] 422 예시 detail이 스키마 칸만 · stdJudged · syncBasis를 싣는다', () => {
+    const v = op('modelVersionsSubmit').responses['422']!.content!['application/json']!.examples!.VALIDATION_MODEL_CHECK!.value as { detail: Record<string, unknown> & { items: Array<Record<string, unknown>> } };
+    expect(Object.keys(v.detail).every((k) => k in S.ModelCheckBlockedDetail!.properties!)).toBe(true);
+    expect(v.detail).toMatchObject({ stdJudged: true, syncBasis: 'phys' });
+    for (const it2 of v.detail.items) expect(Object.keys(it2).every((k) => k in S.ModelCheckItem!.properties!)).toBe(true);
+  });
+
+  it('[ARCH-13.3] 신청 설명 — 재검사 = modelCheck(검수 기준 v{check_ver} · stdJudge · phys · editing false) · 스냅샷 메타 checkVer', () => {
+    const d = op('modelVersionsSubmit').description!;
+    for (const w of ['modelCheck', 'check_ver', 'stdJudge', 'editing: false', 'syncBasis', '/internal/v1/freeze']) expect(d).toContain(w);
+    const c = S.ModelSnapshotMeta!.properties!.checkVer!;
+    expect(c.type).toEqual(['integer', 'null']);
+    expect(c.minimum).toBe(1);
+    expect(S.ModelSnapshotMeta!.required).not.toContain('checkVer');
+  });
+});

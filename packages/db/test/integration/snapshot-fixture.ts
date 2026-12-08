@@ -16,11 +16,12 @@ export async function ensureArea(db: Q, o: { system?: string; area?: string } = 
 }
 
 /** 스냅샷 한 행(앱 계정으로 넣는다 — 권한도 함께 확인) */
-export async function insertSnapshot(db: Q, o: { areaId: string; ver?: number; hash?: string; seq?: number; by?: string }): Promise<{ id: string; hash: string }> {
+export async function insertSnapshot(db: Q, o: { areaId: string; ver?: number; hash?: string; seq?: number; by?: string; checkVer?: number }): Promise<{ id: string; hash: string }> {
   const hash = o.hash ?? hashOf(randomUUID());
   const r = await db.query<{ id: string }>(
-    `insert into model.snapshots (area_id, ver, hash, body, seq, by) values ($1, $2, $3, $4, $5, $6) returning id`,
-    [o.areaId, o.ver ?? 1, hash, JSON.stringify({ schemaVer: 1, entities: [], relations: [], views: [], memos: [] }), o.seq ?? 1, o.by ?? 'tmod'],
+    // check_ver = 신청 때 검수 기준 판(0011 — submit이면 필수)
+    `insert into model.snapshots (area_id, ver, hash, body, seq, by, check_ver) values ($1, $2, $3, $4, $5, $6, $7) returning id`,
+    [o.areaId, o.ver ?? 1, hash, JSON.stringify({ schemaVer: 1, entities: [], relations: [], views: [], memos: [] }), o.seq ?? 1, o.by ?? 'tmod', o.checkVer ?? 3],
   );
   return { id: r.rows[0]!.id, hash };
 }

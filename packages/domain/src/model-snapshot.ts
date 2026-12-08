@@ -126,7 +126,7 @@ export interface ModelVersionStateNotice {
 /** ISO 8601 날짜-시각(UTC Z 또는 ±hh:mm)이고 실제로 있는 시각인지 */
 const ISO_TIME_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d{1,9})?(Z|[+-](\d{2}):(\d{2}))$/;
 /** 형식 + 실제 있는 시각 — Date.parse가 보정하는 2월 30일 · 24시 같은 값은 거른다(적힌 칸을 UTC로 다시 만들어 같은지 비교, TP2601-10) */
-const isIsoTime = (s: string): boolean => {
+export const isIsoTime = (s: string): boolean => {
   const m = ISO_TIME_RE.exec(s);
   if (!m) return false;
   const [y, mo, d, h, mi, se] = m.slice(1, 7).map(Number) as [number, number, number, number, number, number];
@@ -203,9 +203,19 @@ export interface ModelCheckItem {
   msg: string;
   /** sync 항목: 미동기화 키(목업 d.key) */
   sync?: string;
+  /** 관계 항목(fkMiss · fkType · mn): 관계 id(목업 rel = 관계 순번 — 서버는 안정 id, T-P2-602a) */
+  rel?: string;
 }
-/** 422 VALIDATION_MODEL_CHECK의 detail */
-export interface ModelCheckBlockedDetail { block: number; warn: number; items: ModelCheckItem[] }
+/**
+ * 동기화 묶음의 기준 — phys = 마지막 [물리에 반영] 물리 모델과 비교함, none = 기준이 없어 sync 항목을 만들지 않음(model-doc에 물리 기준이 아직 없음 — 602a 조정자 결정 ②).
+ */
+export const MODEL_CHECK_SYNC_BASES = ['phys', 'none'] as const;
+export type ModelCheckSyncBasis = (typeof MODEL_CHECK_SYNC_BASES)[number];
+/**
+ * 422 VALIDATION_MODEL_CHECK의 detail — rules.modelCheck 결과에서 block · warn · items. stdJudged = 표준 판정(std 묶음)을 했는가(false면 std 항목 0건 —
+ * 호출자가 막을지 정한다), syncBasis = 동기화 묶음 기준(T-P2-602a — 둘 다 선택 칸, 601 응답과 호환).
+ */
+export interface ModelCheckBlockedDetail { block: number; warn: number; items: ModelCheckItem[]; stdJudged?: boolean; syncBasis?: ModelCheckSyncBasis }
 
 /* ---------- 공개 API 모양(contract/fragments/model-versions.openapi.json과 같은 이름) ---------- */
 
@@ -242,6 +252,12 @@ export interface ModelSnapshotMeta {
   baseVer: number | null;
   baseHash: string | null;
   origin: ModelSnapshotOrigin;
+  /**
+   * 재검사에 쓴 검수 기준 판(CheckPolicy.ver — T-P2-602a, 0011 check_ver). origin = submit이면 1 이상 필수, legacy는 null.
+   * 승인 재검사(§13.3)는 이 판의 검수 기준으로 다시 계산한다(신청 때 판 고정 — 작업 목록 162행).
+   * 선택 칸 — 602 서버는 늘 채운다(0011 이전 응답 · 화면 시험 자료와 호환하려고 생략 가능).
+   */
+  checkVer?: number | null;
   by: string;
   at: string;
 }

@@ -44,6 +44,11 @@ export const snapshots = modelNs.table(
     baseVer: integer('base_ver'),
     baseHash: text('base_hash'),
     origin: text('origin', { enum: SNAPSHOT_ORIGINS_DB }).notNull().default('submit'),
+    /**
+     * 재검사에 쓴 검수 기준 판(CheckPolicy.ver — T-P2-602a · 0011). 확정 신청 재검사가 신청 때 판으로 고정하고(작업 목록 162행),
+     * 승인 재검사(§13.3)는 이 판의 검수 기준으로 다시 계산한다. submit이면 1 이상 필수, legacy(0009 이전 판)는 null.
+     */
+    checkVer: integer('check_ver'),
     by: text('by').notNull(),
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -62,6 +67,7 @@ export const snapshots = modelNs.table(
     check('snapshots_body_ck', sql`jsonb_typeof(${t.body}) = 'object'`),
     check('snapshots_base_ck', sql`(${t.baseVer} is null and ${t.baseHash} is null) or (${t.baseVer} is not null and ${t.baseHash} is not null and ${t.baseVer} < ${t.ver} and ${t.baseHash} ~ '^[0-9a-f]{64}$')`),
     check('snapshots_origin_ck', sql`${t.origin} in ('submit', 'legacy')`),
+    check('snapshots_check_ver_ck', sql`(${t.checkVer} is null or ${t.checkVer} >= 1) and (${t.origin} <> 'submit' or ${t.checkVer} is not null)`),
     check('snapshots_by_ck', sql`length(btrim(${t.by})) > 0`),
   ],
 );
