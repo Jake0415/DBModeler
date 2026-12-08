@@ -96,10 +96,50 @@ describe('복구 사본 보관 · 이동 가로채기', () => {
     await waitFor(() => expect(loc()).toBe('/'));
     await waitFor(() => expect(toasts()).toContain('서버에 저장되지 않은 편집 1건을 이 브라우저에 보관했습니다 — 보관 위치: 마이페이지 › 복구 사본(인사관리 · v3)'));
     const b = within($('#toasts')!).getByRole('button', { name: '복구 사본 보기' });
+    // 키보드 — 초점을 두고 Enter(네이티브 <button>은 Enter가 click을 낸다. jsdom은 그 기본 동작이 없어 click으로 이어 준다)
+    act(() => b.focus());
+    expect(document.activeElement).toBe(b);
+    fireEvent.keyDown(b, { key: 'Enter' });
     fireEvent.click(b);
     await waitFor(() => expect(loc()).toBe('/mypage'));
     expect(screen.getByTestId('location-hash').textContent).toBe('#recovery');
     expect(within($('#toasts')!).queryByRole('button', { name: '복구 사본 보기' })).toBeNull();
+    // TP2706f-04: 마이페이지 › 복구 사본 탭이 선택되고 그 패널(사본 목록)이 보인다
+    await waitFor(() => expect(screen.getByRole('tab', { name: /^복구 사본/ }).getAttribute('aria-selected')).toBe('true'));
+    const panel = screen.getByRole('tabpanel');
+    expect(panel.hidden).toBe(false);
+    await waitFor(() => expect(within(panel).getByText(/인사관리/)).toBeTruthy());
+  });
+
+  it('[BH-model-129][TP2706f-01] 끊긴 채 편집 · 브라우저 보관이 아직 진행 중 = 목업 기본 문구 그대로(‘이 화면에만’ 아님)', async () => {
+    const { control, kv, doc } = await open('/model?area=a1');
+    const put = kv.put.bind(kv);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    kv.put = async (k: string, v: unknown) => {
+      await gate;
+      return put(k, v);
+    };
+    act(() => control.setConn('offline'));
+    edit(doc(), '하나');
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect($('#savest')!.textContent).toBe('저장 안 됨 · 연결 끊김');
+    expect($('#ban-off')!.textContent).toContain('이 브라우저에 복구 사본으로 보관합니다(마이페이지 › 복구 사본)');
+    expect($('#ban-off')!.textContent).not.toContain('이 화면에만 있습니다');
+    await act(async () => release());
+    await waitFor(() => expect($('#savest')!.textContent).toBe('브라우저에 보관됨 · 연결 끊김'));
+    expect($('#ban-off')!.textContent).toContain('이 브라우저에 복구 사본으로 보관합니다');
+  });
+
+  it('[BH-model-129][TP2706f-01] 끊긴 채 편집 · 브라우저 보관 실패로 확인 = 예외 문구 ‘이 화면에만 있습니다’', async () => {
+    const { control, kv, doc } = await open('/model?area=a1');
+    kv.fail = true;
+    act(() => control.setConn('offline'));
+    edit(doc(), '하나');
+    await waitFor(() => expect($('#ban-off')!.textContent).toContain('서버에 저장되지 않은 편집은 이 화면에만 있습니다'));
+    expect($('#ban-off')!.textContent).not.toContain('복구 사본으로 보관합니다');
   });
 
   it('[BH-model-504] 보관도 실패 → 이동 안 함 · 확인 창 · [머무르기] 초점 복귀 · [다시 시도] 안내 · [버리고 이동]', async () => {

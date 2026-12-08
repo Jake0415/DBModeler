@@ -153,6 +153,34 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
   });
 });
 
+describe('브라우저 보관 실패 표지(TP2706f-01)', () => {
+  it('[BH-model-129][TP2706f-01] keepFailed = 실패로 확인(markKept(false, true))일 때만 · 낡음(markKept(false))은 표지 유지 · 성공이나 서버 확인이면 풀림', () => {
+    const t = setup();
+    t.srv.accept();
+    t.srv.close(t.conn(), '');
+    expect(t.st().keepFailed).toBe(false);
+    t.edit('하나');
+    // 보관 진행 중 — 아직 실패가 아니다
+    expect(t.st().keepFailed).toBe(false);
+    t.session.markKept!(false);
+    expect(t.st().keepFailed).toBe(false);
+    t.session.markKept!(false, true);
+    expect(t.st().keepFailed).toBe(true);
+    t.session.markKept!(false);
+    expect(t.st().keepFailed).toBe(true);
+    t.session.markKept!(true);
+    expect(t.st()).toMatchObject({ kept: true, keepFailed: false });
+    t.session.markKept!(false, true);
+    expect(t.st().keepFailed).toBe(true);
+    // 다시 연결 → 서버가 확인하면(미확인 0) 풀린다
+    vi.advanceTimersByTime(1000);
+    t.srv.accept();
+    vi.advanceTimersByTime(5000);
+    expect(t.st().unsaved).toBe(0);
+    expect(t.st().keepFailed).toBe(false);
+  });
+});
+
 describe('끊김 · 재연결(BH-model-129 · 130 · TP2406w-02)', () => {
   it('[BH-model-129][BH-model-130][TP2406w-02] 네트워크에서 잃은 송신 + 끊긴 동안 그 엔터티를 고침 → 재연결 = 2단계 응답(잃은 것) 다음 갱신 하나(끊긴 동안 것) · incomplete 없음 · 재연결 사건 n 2', () => {
     const t = setup();

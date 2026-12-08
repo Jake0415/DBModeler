@@ -49,6 +49,11 @@ export interface SessionState {
   lock: { reason: LockReason; ver?: number } | null;
   /** 서버가 확인하지 않은 편집이 이 브라우저에 보관됐나(복구 사본 — 406w는 늘 false, 406r이 저장소를 붙이면 true) */
   kept: boolean;
+  /**
+   * 브라우저 보관이 실패로 확인됐나(TP2706f-01) — 보관 진행 중(쓰기 대기)은 false. 끊김 띠의 ‘이 화면에만’ 문구는 이것이 참일 때만.
+   * 보관에 성공하거나 미확인 편집이 없어지면 풀린다.
+   */
+  keepFailed?: boolean;
   /** 서버가 아직 확인하지 않은 내 편집 수 */
   unsaved: number;
   /** 나를 뺀 접속자 */
@@ -118,8 +123,11 @@ export interface ModelSession {
   onEvent(fn: (e: SessionEvent) => void): () => void;
   /** 복구 사본 손잡이(T-P2-406r) — 서버가 확인하지 않은 편집(없으면 null): 기준 서버본 + 떼어 둔 Yjs 갱신 */
   keepSource?(): { base: Snapshot; update: Uint8Array } | null;
-  /** 복구 사본 저장소에 보관했다(true) · 못 했다(false) — 저장 상태 ‘브라우저에 보관됨’ · kept */
-  markKept?(kept: boolean): void;
+  /**
+   * 복구 사본 저장소에 보관했다(true) · 보관됨이 아니다(false) — 저장 상태 ‘브라우저에 보관됨’ · kept.
+   * failed = 쓰기가 실패로 확인됨(keepFailed). false만 오고 failed가 없으면(새 편집으로 보관본이 낡음 — 다시 쓰는 중) 실패 표지는 그대로 둔다.
+   */
+  markKept?(kept: boolean, failed?: boolean): void;
   close(): void;
 }
 export interface CollabPort {
@@ -266,7 +274,7 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
         control.saves += 1;
         toBase();
         keptOn = false;
-        set({ unsaved: 0, kept: false, save: { kind: 'ok', at: new Date(), why: null, retry: false } });
+        set({ unsaved: 0, kept: false, keepFailed: false, save: { kind: 'ok', at: new Date(), why: null, retry: false } });
       };
       const save = () => {
         if (opts.perf || closed) return;
@@ -330,10 +338,10 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
           if (closed || !state.unsaved) return null;
           return { base: toSnapshot(base), update: Y.encodeStateAsUpdate(doc, Y.encodeStateVector(base)) };
         },
-        markKept(kept) {
+        markKept(kept, failed) {
           keptOn = kept && state.unsaved > 0;
           const k = state.save.kind;
-          set({ kept: keptOn, save: keptOn && k === 'err' ? { ...state.save, kind: 'kept' } : !keptOn && k === 'kept' ? { ...state.save, kind: 'err' } : state.save });
+          set({ kept: keptOn, keepFailed: !kept && state.unsaved > 0 && (failed === true || !!state.keepFailed), save: keptOn && k === 'err' ? { ...state.save, kind: 'kept' } : !keptOn && k === 'kept' ? { ...state.save, kind: 'err' } : state.save });
         },
         close() {
           if (closed) return;

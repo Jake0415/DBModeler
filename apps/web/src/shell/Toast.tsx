@@ -21,10 +21,13 @@ interface ToastItem {
   actions?: ToastAction[];
   /** 저절로 닫지 않음([닫기]로만) — 읽을 글이 긴 목록 토스트(T-P2-504 빠진 행 전부) */
   sticky?: boolean;
+  /** 12초 표시 + [닫기](목업 app.js 3728 ~ 3735 — 단추 있는 토스트). 지금은 이동 단추 토스트(flash go)만 */
+  hold?: boolean;
 }
+const HOLD_MS = 12000;
 type Show = (text: string, type?: ToastType, actions?: ToastAction[]) => void;
 /** 셸 안에서 쓰는 띄우기 — 띄운 토스트 번호를 돌려준다(flash 토스트를 화면을 떠날 때 닫으려고) */
-type ShowId = (text: string, type?: ToastType, actions?: ToastAction[], opts?: { sticky?: boolean }) => number;
+type ShowId = (text: string, type?: ToastType, actions?: ToastAction[], opts?: { sticky?: boolean; hold?: boolean }) => number;
 
 const ShowContext = createContext<ShowId>(() => 0);
 const ListContext = createContext<{ items: ToastItem[]; dismiss: (id: number) => void }>({ items: [], dismiss: () => {} });
@@ -38,7 +41,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const show = useCallback<ShowId>((text, type = 'success', actions, opts) => {
     seq.current += 1;
     const id = seq.current;
-    setItems((xs) => [...xs, { id, text, type, ...(actions?.length ? { actions } : {}), ...(opts?.sticky ? { sticky: true } : {}) }]);
+    setItems((xs) => [...xs, { id, text, type, ...(actions?.length ? { actions } : {}), ...(opts?.sticky ? { sticky: true } : {}), ...(opts?.hold ? { hold: true } : {}) }]);
     return id;
   }, []);
   const dismiss = useCallback((id: number) => setItems((xs) => xs.filter((x) => x.id !== id)), []);
@@ -108,7 +111,7 @@ export function FlashFromNav() {
       id: more
         ? show(f.text, f.type, [{ label: more.label, fn: () => void show(more.text, 'info', undefined, { sticky: true }) }], { sticky: true })
         : go
-          ? show(f.text, f.type, [{ label: go.label, fn: () => void nav(go.to) }])
+          ? show(f.text, f.type, [{ label: go.label, fn: () => void nav(go.to) }], { hold: true })
           : show(f.text, f.type),
       path: loc.pathname,
     };
@@ -119,7 +122,8 @@ export function FlashFromNav() {
 }
 
 function ToastView({ item, onClose }: { item: ToastItem; onClose: () => void }) {
-  const left = useRef(AUTO_MS);
+  const ms = item.hold ? HOLD_MS : AUTO_MS;
+  const left = useRef(ms);
   const at = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const auto = item.type !== 'danger' && !item.sticky;
@@ -137,11 +141,11 @@ function ToastView({ item, onClose }: { item: ToastItem; onClose: () => void }) 
   useEffect(() => {
     if (!auto) return;
     at.current = Date.now();
-    timer.current = setTimeout(onClose, AUTO_MS);
+    timer.current = setTimeout(onClose, ms);
     return () => {
       if (timer.current) clearTimeout(timer.current);
     };
-  }, [auto, onClose]);
+  }, [auto, onClose, ms]);
   const m = MARK[item.type];
   return (
     <div className="toast" role={item.type === 'danger' ? 'alert' : 'status'} onMouseEnter={pause} onMouseLeave={resume} onFocus={pause} onBlur={resume}>
@@ -162,7 +166,7 @@ function ToastView({ item, onClose }: { item: ToastItem; onClose: () => void }) 
           {a.label}
         </button>
       ))}
-      {!auto && (
+      {(!auto || item.hold) && (
         <button type="button" className="tclose" aria-label="닫기" onClick={onClose}>
           ×
         </button>

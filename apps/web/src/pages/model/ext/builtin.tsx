@@ -112,8 +112,8 @@ export function registerBuiltin() {
         <div className="banner danger" id="ban-off" style={{ display: 'flex' }}>
           <div className="grow">
             <b>연결 끊김</b> —{' '}
-            {/* 목업 model.html 107줄 문구가 기본(끊긴 직후 · 편집 전 포함 — T-P2-706f). 미저장 편집을 보관하지 못한 때만 ‘이 화면에만’(ERD-10 · TP2406r-05) */}
-            {ctx.state.unsaved > 0 && !ctx.state.kept
+            {/* 목업 model.html 107 · 382줄 문구가 기본(끊긴 직후 · 편집 전 · 보관 진행 중 포함 — T-P2-706f · TP2706f-01). 보관이 실패로 확인된 때만 ‘이 화면에만’(ERD-10 · TP2406r-05) */}
+            {ctx.state.keepFailed && !ctx.state.kept
               ? '서버에 저장되지 않은 편집은 이 화면에만 있습니다. 다시 연결되면 서버본이 그대로일 때 바로 저장합니다.'
               : '서버에 저장되지 않은 편집은 이 브라우저에 복구 사본으로 보관합니다(마이페이지 › 복구 사본). 다시 연결되면 서버본이 그대로일 때 바로 저장하고, 그 사이 바뀌었으면 비교해서 고르게 합니다.'}
           </div>

@@ -329,10 +329,14 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
 
   /** 복구 사본 저장소에 보관됨(T-P2-406r markKept) — 서버가 확인하지 않은 편집이 없어지면 저절로 풀린다 */
   let keptOn = false;
+  /** 브라우저 보관이 실패로 확인됨(TP2706f-01 keepFailed) — 보관 성공 · 미확인 편집 없음이면 풀린다 */
+  let keepFail = false;
   const set = (p: Partial<SessionState>) => {
     if (closed) return;
     state = { ...state, ...p, unsaved, pending: queue.length };
     if (keptOn && unsaved === 0 && !state.held) keptOn = false;
+    if (keepFail && unsaved === 0 && !state.held) keepFail = false;
+    state = { ...state, keepFailed: keepFail };
     // 보관됨이면 ‘저장 안 됨’ 대신 ‘브라우저에 보관됨 · <이유>’(02-flows 422 · BH-model-030 · 032 ~ 035의 보관 갈래)
     // 보관이 풀리면(쓰기 실패 · 서버 확인) ‘보관됨’도 ‘저장 안 됨’으로 되돌린다(TP2406r-05)
     const k = state.save.kind;
@@ -798,8 +802,9 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       if (closed || hiddenNow || unsaved === 0) return null;
       return { base: toSnapshot(base), update: state.held ?? heldNow() };
     },
-    markKept(kept) {
+    markKept(kept, failed) {
       keptOn = kept && unsaved > 0;
+      keepFail = !kept && (unsaved > 0 || !!state.held) && (failed === true || keepFail);
       set({});
     },
     close() {
