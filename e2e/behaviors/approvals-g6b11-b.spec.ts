@@ -34,6 +34,10 @@ interface State {
   t2?: string; // 용어 신청(부서구분코드) — v2 연결
   v2edit?: boolean; // v2 변경을 저장함
   m2?: string; // v2 확정 신청
+  areaC?: string; // 영역 C — 신청 뒤 판정이 달라지는 문서(086 · 114 최종 단계)
+  t3?: string; // 용어 신청(부서구분코드) — C 연결, DA 승인 뒤 반려
+  mC?: string; // C v1 확정 신청
+  cRejected?: boolean; // t3 반려함
 }
 const RUN = process.ppid; // 같은 실행의 작업자는 부모(러너)가 같다
 let S: State = { run: RUN };
@@ -142,8 +146,8 @@ async function submit(p: Page, area: string, why: string): Promise<string> {
   expect(r.status(), `확정 신청 — ${await r.text()}`).toBe(201);
   return ((await r.json()) as { docId: string }).docId;
 }
-async function ws(ver: number): Promise<CollabClient> {
-  const r = await CollabClient.tryOpen({ url: collab!.url, name: `model:${S.area}:${ver}`, sid: await sidOf(P.tmod.context()) });
+async function ws(ver: number, area = S.area): Promise<CollabClient> {
+  const r = await CollabClient.tryOpen({ url: collab!.url, name: `model:${area}:${ver}`, sid: await sidOf(P.tmod.context()) });
   expect(r.denied, 'tmod collab 연결').toBeNull();
   clients.push(r.client);
   return r.client;
@@ -195,7 +199,9 @@ async function ensureV1(): Promise<void> {
     attrs: [STD.deptNo(), STD.deptNm(), A('부서코드', 'DEPT_CD', 'CHAR', 2, { dom: '코드C2', s: 'req', reqDoc: S.t1 }), STD.deptExpln()],
   } as never);
   const code = addEntity(c.doc, { name: `${TAG}코드`, phys: 'G6B11_CODE', desc: '코드 기본', attrs: [STD.cdNm()] } as never);
-  const tmp = addEntity(c.doc, { name: `${TAG}임시`, phys: 'G6B11_TMPX', desc: '지울 임시', attrs: [STD.cdCn()] } as never);
+  // 지울 임시 엔터티 — 일부러 막음(PK 없음 · 정의 없음 · 설명 없음 · 표준 미연결)과 경고(관계 없음)가 생기게 만든다.
+  // 지운 항목이 판정에 들어가면 신청이 막히고 경고 수가 3이 된다(165 — 지운 항목은 막음 · 경고 · 동기화 집계에서 빠짐).
+  const tmp = addEntity(c.doc, { name: `${TAG}임시`, phys: 'G6B11_TMPX', desc: '', attrs: [A('임시값', 'TMP_VL', 'VARCHAR2', 10, { desc: '' })] } as never);
   await saved(c, n0);
   const n1 = c.acked;
   expect(deleteEntity(c.doc, tmp, { by: 'tmod' }).ok, '임시 엔터티 지움').toBe(true);
@@ -260,6 +266,49 @@ async function ensureV2(): Promise<void> {
   S.m2 = await submit(P.tmod, S.area!, 'v2 확정 신청');
   saveState();
 }
+/**
+ * 영역 C — 신청 시점과 지금 판정이 달라지는 문서: 연결 용어 신청(t3, 진행 중)에 기댄 속성으로 신청 → DA 승인 → t3 반려.
+ * 신청 시점 막음 0건 · 지금은 연결 신청이 반려돼 막음이 생기고 ‘연결된 용어 신청’ 행이 ‘반려·회수 1건’(086), 최종 승인 재검사가 막아야 한다(114).
+ * t3 이름(부서구분코드)은 v2의 t2와 같아 반려로 먼저 풀어 둔다(v2 준비보다 앞 시험에서 부름).
+ */
+async function ensureC(): Promise<void> {
+  await ensureV1();
+  if (!S.areaC) {
+    const ar = await P.tadm.request.post('/api/v1/systems/ERP/areas', { headers: idem(), data: { name: `${TAG}모델C-${RUN}-${Date.now() % 100000}` } });
+    expect(ar.status(), `영역 C — ${await ar.text()}`).toBe(201);
+    S.areaC = ((await ar.json()) as { id: string }).id;
+    saveState();
+  }
+  if (!S.t3) {
+    S.t3 = await requestTerm(P.tmod, '부서구분코드', 'DEPT_SE_CD', '코드C2', 'C 연결 용어 — 부서구분코드');
+    saveState();
+  }
+  if (!S.mC) {
+    const c = await ws(1, S.areaC);
+    const n0 = c.acked;
+    addEntity(c.doc, { name: `${TAG}부서C`, phys: 'G6B11_DEPT', desc: '부서 C', attrs: [STD.deptNo(), A('부서구분코드', 'DEPT_SE_CD', 'CHAR', 2, { dom: '코드C2', s: 'req', reqDoc: S.t3 })] } as never);
+    await saved(c, n0);
+    S.mC = await submit(P.tmod, S.areaC, 'C v1 확정 신청');
+    saveState();
+  }
+  if ((await step(P.tda, S.mC)) === 'da') expect(await approveApi(P.tda, S.mC, `${TAG} C DA 승인(준비 — 연결 신청 진행 중)`)).toBe(200);
+  if (!S.cRejected) {
+    if ((await step(P.tda, S.t3)) === 'da') {
+      const d = (await getDoc(P.tda, S.t3)).doc!;
+      const r = await P.tda.request.post(`/api/v1/approvals/${S.t3}/reject`, { headers: { 'If-Match': String(d.rev) }, data: { why: `${TAG} C 연결 용어 반려(준비)` } });
+      expect(r.status(), await r.text()).toBe(200);
+    }
+    S.cRejected = true;
+    saveState();
+  }
+  expect(await step(P.tda, S.t3!), '연결 용어 신청 반려됨').toBe('rejected');
+}
+/** 표의 한 행(첫 칸 글자로 찾음)의 칸 글자들 */
+async function rowCells(scope: Locator, first: string | RegExp): Promise<string[]> {
+  const row = scope.locator('tbody tr').filter({ has: scope.page().locator('td:first-child', { hasText: first }) }).first();
+  await expect(row, `행 ‘${String(first)}’`).toBeVisible();
+  return (await row.locator('td').allTextContents()).map((s) => s.replace(/\s+/g, ' ').trim());
+}
 
 test('[BH-approvals-077] 항목 탭 · 모델 — ‘연결된 용어 신청 n’ 표(속성 · 신청 링크 · 단계) · DA 단계(최종 있음) 안내', async () => {
   await ensureV1();
@@ -279,16 +328,26 @@ test('[BH-approvals-167] 모델 확정 신청 상세 · 결재 중 — ‘결재
   await expect(panelOf(P.tda)).toContainText('결재 중에는 이 업무 영역의 편집 · 가져오기 취소 · 작업본 되돌리기가 막힙니다. 회수 · 반려되면 다시 할 수 있습니다.');
 });
 
-test('[BH-approvals-086] 검사 결과 탭 · 모델 — 검수 기준 줄 · ‘검사 · 신청 시점 (vA) · 제출 모델 재검사 (현재 vB)’ 표 · 모델 검증 막음 행', async () => {
-  await ensureV1();
-  await openDoc(P.tda, S.m1!);
+test('[BH-approvals-086] 검사 결과 탭 · 모델 — 신청 시점(문서에 고정한 check) · 제출 모델 재검사(오늘 판정) 두 열 실제 값 · 경고 · 묶음별 막음 · 연결 신청 행', async () => {
+  // 신청 시점: 막음 0 · 경고 1(관계 없음). 지금: 연결 용어 신청이 반려돼 표준 막음 1 · ‘연결된 용어 신청’ 반려·회수 1건
+  await ensureC();
+  await openDoc(P.tda, S.mC!);
   const pane = await tab(P.tda, '검사 결과');
-  await expect(pane).toContainText(/검수 기준: 신청 시점 v\d+ · 현재 v\d+/);
+  // 검수 기준 판은 P2에서 바꿀 수 없어(검수 기준 화면 SC-43은 P3) 같은 판 갈래 — 두 값이 같고 ‘바뀌어’ 안내 없음
+  await expect(pane).toContainText(/검수 기준: 신청 시점 v(\d+) · 현재 v\1/);
+  await expect(pane).not.toContainText('신청 뒤 기준이 바뀌어');
   const head = pane.locator('thead').first();
-  await expect(head).toContainText('검사');
-  await expect(head).toContainText(/신청 시점 \(v\d+\)/);
-  await expect(head).toContainText(/제출 모델 재검사 \(현재 v\d+\)/);
-  await expect(pane.locator('tbody tr', { hasText: '모델 검증 막음' })).toBeVisible();
+  await expect(head).toHaveText(/검사\s*신청 시점 \(v\d+\)\s*제출 모델 재검사 \(현재 v\d+\)/);
+  expect((await rowCells(pane, '모델 검증 막음')).slice(1), '막음 — 신청 시점 0건 · 재검사 1건').toEqual(['0건', '1건']);
+  expect((await rowCells(pane, '모델 검증 경고')).slice(1), '경고 — 두 열 모두 1건(관계 없음)').toEqual(['1건', '1건']);
+  expect((await rowCells(pane, '· 구조 막음')).slice(1), '구조 막음').toEqual(['0건', '통과']);
+  expect((await rowCells(pane, '· 표준 막음')).slice(1), '표준 막음 — 지금 연결 신청 반려로 1건').toEqual(['0건', '1건']);
+  expect((await rowCells(pane, '· 정의 막음')).slice(1), '정의 막음').toEqual(['0건', '통과']);
+  expect((await rowCells(pane, '· 논리 · 물리 동기화 막음'))[2], '동기화 막음 재검사').toBe('통과');
+  const linked = await rowCells(pane, '연결된 용어 신청');
+  expect(linked[1]).toBe('—');
+  expect(linked[2]).toContain('반려·회수 1건');
+  expect(linked[2]).toContain(S.t3!);
 });
 
 /** v1 문서의 제출 사본 항목 탭 */
@@ -310,7 +369,16 @@ test('[BH-approvals-165] 제출 사본 · 항목 표는 지운 항목(지운 엔
   await expect(pane).not.toContainText('G6B11_TMPX');
   await expect(pane).not.toContainText(`${TAG}임시`);
   await expect(await tab(P.tda, /^항목/)).not.toContainText(`${TAG}임시`);
-  await expect(await tab(P.tda, '검사 결과')).not.toContainText(`${TAG}임시`);
+  // 지운 임시 엔터티는 막음 4건(PK · 정의 · 설명 · 표준)과 경고 1건(관계 없음)을 만들 내용이다 — 집계에서 빠져야 막음 0 · 경고 2(살아 있는 두 엔터티의 관계 없음)
+  // (행 이름 ‘모델 검증 막음’ 문구 자체는 086이 본다 — 여기서는 지운 항목 제외만 보도록 ‘막음/차단’ 둘 다로 찾는다)
+  const ck = await tab(P.tda, '검사 결과');
+  await expect(ck).not.toContainText(`${TAG}임시`);
+  const block = await rowCells(ck, /^모델 검증 (막음|차단)/);
+  expect.soft(block[1], '막음 — 신청 시점').toBe('0건');
+  expect.soft(block[2], '막음 — 제출 사본 재검사').toMatch(/^(통과|0건)$/);
+  expect.soft((await rowCells(ck, '모델 검증 경고')).slice(1), '경고 — 지운 엔터티의 관계 없음은 빠짐').toEqual(['2건', '2건']);
+  const sync = await rowCells(ck, /동기화/);
+  expect.soft(sync[2], '동기화 막음 재검사').toMatch(/^(통과|0건)$/);
 });
 
 test('[BH-approvals-161] 제출 사본 항목 탭 · 거르기 — 물리명으로 줄 거름 · 포커스 유지 · 개수 줄 ‘· 보이는 행 n · 검색: …’ · Esc 지움 · 없음 문구 · 직전 확정본 없으면 변경분만 흐림 + 툴팁', async () => {
@@ -389,10 +457,16 @@ test('[BH-approvals-102][BH-approvals-103] 승인 창 · 진행 중 연결 용�
   await dlg.getByRole('button', { name: '승인', exact: true }).click();
   await expect(toastOf(P.tda, '진행 중인 연결 용어 신청을')).toContainText('진행 중인 연결 용어 신청을 확인했다고 표시해야 승인할 수 있습니다');
   expect(await step(P.tda, S.m1!), '승인 안 됨').toBe('da');
-  // 102 — 다시 열면 해제된 채
+  // 102 — 체크한 뒤 창을 닫았다가 다시 열면 해제된 채(열 때마다 해제 — 목업 755)
+  await ack.check();
+  await expect(ack).toBeChecked();
   await P.tda.keyboard.press('Escape');
+  await expect(dlg).toBeHidden();
   await panelOf(P.tda).locator('#btn-apr').click();
+  await expect(dlg).toBeVisible();
   await expect(dlg.getByRole('checkbox', { name: /진행 중인 용어 신청 1건/ })).not.toBeChecked();
+  await P.tda.keyboard.press('Escape');
+  expect(await step(P.tda, S.m1!), '승인 안 됨').toBe('da');
 });
 
 test('[BH-approvals-095][BH-approvals-113] 확정 단계 · 연결 용어 신청 진행 중 — 바닥 빨간 글 · 반려 · 흐린 승인(툴팁) · 승인 실행하면 오류 + ‘REQ 열기’', async () => {
@@ -510,7 +584,34 @@ test('[BH-approvals-133] 변경 비교 창 — 링크 ‘v1 대비 변경’ →
   await expect(dlg).toContainText('DEPT_EXPLN');
 });
 
-test('[BH-approvals-114] 승인 실행 · 모델 — 반려된 연결 신청이 있는 제출 사본 재검사 실패 → 이력 ‘재검사 실패. 승인 취소’ + 오류', async () => {
+/** 승인 재검사 실패 단언 — 알림과 이력이 같은 나눔(미준수 · 논리 · 물리 미동기화, 없는 쪽은 뺌). P2에는 물리 반영본이 없어 미동기화 0 → ‘미준수 n건’만 */
+async function expectRecheckFail(p: Page, id: string, wantStep: string): Promise<void> {
+  await p.locator('.toast').first().waitFor({ timeout: 10_000 }).catch(() => undefined);
+  const seen = (await p.locator('.toast').allTextContents()).join(' | ');
+  const t = toastOf(p, '재검사 실패');
+  await expect(t, `본 알림: ${seen} · 문서 단계: ${await step(p, id)}`).toContainText(/^재검사 실패\. 제출된 모델에 미준수 (\d+)건이 있어 승인하지 않았습니다\. 이력에 남겼습니다/);
+  await expect(t, '미동기화 0건은 나눔에서 뺀다').not.toContainText('미동기화');
+  const n = /미준수 (\d+)건/.exec((await t.textContent()) ?? '')![1];
+  expect(await step(p, id), '승인 안 됨').toBe(wantStep);
+  await openDoc(p, id);
+  const hist = await tab(p, '처리 이력');
+  const line = hist.getByText('재검사 실패. 승인 취소').first().locator('..');
+  await expect(line).toContainText(`제출 모델 미준수 ${n}건`);
+  await expect(line, '이력도 알림과 같은 나눔').not.toContainText('미동기화');
+}
+
+test('[BH-approvals-114] 승인 실행 · 모델 · 최종 단계 — DA 승인 뒤 연결 신청이 반려된 제출 사본을 최종 승인에서도 재검사 → 실패 알림 · 이력(같은 나눔)', async () => {
+  await ensureC();
+  expect(await step(P.town, S.mC!), 'C 최종 승인 단계').toBe('final');
+  await openDoc(P.town, S.mC!);
+  await panelOf(P.town).locator('#btn-apr').click();
+  const dlg = P.town.locator('#mo-apr');
+  await expect(dlg).toBeVisible();
+  await Promise.all([P.town.waitForResponse(isAct(S.mC!, 'approve')), dlg.getByRole('button', { name: '승인', exact: true }).click()]);
+  await expectRecheckFail(P.town, S.mC!, 'final');
+});
+
+test('[BH-approvals-114] 승인 실행 · 모델 · DA 단계 — 반려된 연결 신청이 있는 제출 사본 재검사 실패 → 이력 ‘재검사 실패. 승인 취소’ + 오류(같은 나눔)', async () => {
   await ensureV2();
   if ((await step(P.tda, S.t2!)) === 'da') {
     const d = (await getDoc(P.tda, S.t2!)).doc!;
@@ -522,15 +623,7 @@ test('[BH-approvals-114] 승인 실행 · 모델 — 반려된 연결 신청이 
   await panelOf(P.tda).locator('#btn-apr').click();
   const dlg = P.tda.locator('#mo-apr');
   await expect(dlg).toBeVisible();
-  const ack = dlg.getByRole('checkbox');
-  if (await ack.count()) await ack.first().check();
+  // 연결 신청(t2)은 반려돼 진행 중이 아니므로 확인 체크는 없다
   await Promise.all([P.tda.waitForResponse(isAct(S.m2!, 'approve')), dlg.getByRole('button', { name: '승인', exact: true }).click()]);
-  await P.tda.locator('.toast').first().waitFor({ timeout: 10_000 }).catch(() => undefined);
-  const seen = (await P.tda.locator('.toast').allTextContents()).join(' | ');
-  await expect(toastOf(P.tda, '재검사 실패'), `본 알림: ${seen} · 문서 단계: ${await step(P.tda, S.m2!)}`).toContainText(/재검사 실패\. 제출된 모델에 미준수 \d+건.*이 있어 승인하지 않았습니다\. 이력에 남겼습니다/);
-  expect(await step(P.tda, S.m2!), '승인 안 됨').toBe('da');
-  await openDoc(P.tda, S.m2!);
-  const hist = await tab(P.tda, '처리 이력');
-  await expect(hist).toContainText('재검사 실패. 승인 취소');
-  await expect(hist).toContainText(/제출 모델 미준수 \d+건/);
+  await expectRecheckFail(P.tda, S.m2!, 'da');
 });

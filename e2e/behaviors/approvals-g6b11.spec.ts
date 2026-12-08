@@ -88,13 +88,20 @@ async function submitDoc(page: Page, why: string): Promise<string> {
     const before = (await go.textContent()) ?? '';
     await go.click();
     // 응답이 오거나 · 다시 눌러야 하는 상태가 될 때까지
-    await expect.poll(async () => !!res || (await needsClick(before)), { timeout: 30_000 }).toBe(true);
+    // 응답 · 결재함 이동(신청 성공 뒤 ?new=1&doc=) · 다시 눌러야 하는 상태 중 하나가 될 때까지
+    await expect.poll(async () => !!res || /\/approvals\?/.test(page.url()) || (await needsClick(before)), { timeout: 30_000 }).toBe(true);
+    if (/\/approvals\?/.test(page.url())) break;
   }
-  await created;
-  expect(res!.status(), `신청 POST — ${await res!.text()}`).toBe(201);
-  const id = ((await res!.json()) as { id: string }).id;
-  await expect(page).toHaveURL(/\/approvals\?/);
-  return id;
+  // 신청 뒤 결재함 주소 — ?new=1&doc=ID(화면이 곧 ?sel=ID로 바꿔 끼움)
+  await expect(page).toHaveURL(/\/approvals\?.*(doc|sel)=REQ-/);
+  const q = new URL(page.url()).searchParams;
+  const fromUrl = q.get('doc') ?? q.get('sel') ?? '';
+  if (res) {
+    expect((res as import('@playwright/test').Response).status(), '신청 POST').toBe(201);
+    return ((await (res as import('@playwright/test').Response).json()) as { id: string }).id;
+  }
+  void created.catch(() => undefined);
+  return fromUrl;
 }
 const panelOf = (p: Page) => p.getByRole('complementary', { name: '결재 문서' });
 const foot = (p: Page) => panelOf(p).locator('.rp-foot');
@@ -154,16 +161,59 @@ async function basketText(p: Page): Promise<string> {
   await expect(panel).toBeVisible();
   return (await p.locator('#q-body').textContent()) ?? '';
 }
-/** 같은 약어 두 단어 — 먼저 것(tmodin)을 반영해 뒤 문서(tmod)가 현재 사전 기준 실패하게 */
-async function failingDoc(P: Record<Id, Page>): Promise<{ id: string; name: string; abbr: string }> {
+/** 같은 약어 두 단어 — 먼저 것(tmodin)을 반영해 뒤 문서(tmod)가 현재 사전 기준 실패하게. extra = 뒤 문서에 같이 담는 정상 단어(거르기 시험용) */
+async function failingDoc(P: Record<Id, Page>, extra: Array<NewWord & { fmt?: boolean }> = []): Promise<{ id: string; name: string; abbr: string }> {
   await policy(P.tadm, { finalDict: true });
   const first = W('약어가');
   const second = { ...W('약어나'), abbr: first.abbr, eng: `${first.abbr} Two` };
   const d5 = await request(P.tmodin, [first], '먼저 반영');
-  const d6 = await request(P.tmod, [second], '뒤에 실패');
+  const d6 = await request(P.tmod, [second, ...extra], '뒤에 실패');
   expect(await approveApi(P.tda, d5, `${TAG} 먼저 DA`)).toBe(200);
   expect(await approveApi(P.town, d5, `${TAG} 먼저 최종`)).toBe(200);
   return { id: d6, name: second.name, abbr: first.abbr };
+}
+/** 기관 단어 하나를 사전에 반영(tmodin 신청 → DA → 최종, 준비라 API 승인) — id */
+async function orgWord(P: Record<Id, Page>, n: string): Promise<NewWord & { id: string }> {
+  await policy(P.tadm, { finalDict: true });
+  const w = W(n);
+  const d = await request(P.tmodin, [w], `기관 항목 준비 ${n}`);
+  expect(await approveApi(P.tda, d, `${TAG} 준비 DA`)).toBe(200);
+  expect(await approveApi(P.town, d, `${TAG} 준비 최종`)).toBe(200);
+  const r = await P.tda.request.get(`/api/v1/dictionary/search?q=${encodeURIComponent(w.name)}&limit=20`);
+  const it = ((await r.json()) as { items: Array<{ id: string; name: string }> }).items.find((x) => x.name === w.name);
+  expect(it, `반영된 기관 단어 ${w.name}`).toBeTruthy();
+  return { ...w, id: it!.id };
+}
+/** 사전 화면 — 항목 상세 [변경 담기] → 영문약어명 바꿈 → 바구니에 반영(신청은 하지 않음) */
+async function basketChange(p: Page, w: NewWord, newAbbr: string): Promise<void> {
+  await p.goto('/dictionary');
+  await p.locator('#q').fill(w.name);
+  await p.getByRole('row', { name: new RegExp(w.name) }).first().click();
+  await p.locator('#chg-req').click();
+  await p.locator('.chgrow[data-l="영문약어명"]').locator('input').fill(newAbbr);
+  await p.locator('#cf-ok').click();
+}
+/** 사전 항목의 ‘진행 중’(결재 중 신청) 문서 번호 — 없으면 null */
+async function pendingOf(p: Page, id: string): Promise<string | null> {
+  const r = await p.request.get(`/api/v1/dictionary/word/${encodeURIComponent(id)}`);
+  expect(r.status(), `사전 항목 ${id} 조회`).toBe(200);
+  // pending = 진행 중 신청 목록(DictPending[] — visible · docId · step)
+  const list = ((await r.json()) as { pending: Array<{ docId: string | null }> }).pending ?? [];
+  return list.find((x) => x.docId)?.docId ?? null;
+}
+/** 바구니에 용어를 담는다(용어 폼 — 자동 분석이 아직 없어 약어 직접 입력) */
+async function basketTerm(p: Page, name: string, abbr: string, dom: string): Promise<void> {
+  const panel = p.getByRole('complementary', { name: '바구니 · 신청하기' });
+  if (!(await panel.isVisible())) await p.locator('#b-req').click();
+  const chip = panel.locator('[data-rq="term"].chip');
+  if ((await chip.getAttribute('aria-pressed')) !== 'true') await chip.click();
+  await p.locator('#tm-name').fill(name);
+  await p.locator('#tm-abbr').fill(abbr);
+  await p.locator('#tm-dom').selectOption(dom);
+  const rows = p.locator('#q-body tr[data-key]');
+  const before = await rows.count();
+  await p.locator('#add-term').click();
+  await expect(rows, `${name} 바구니에 담김`).toHaveCount(before + 1);
 }
 
 // ── 바닥(내 차례 아님 · 완료 · 끝난 문서 · 신청자) ──
@@ -229,25 +279,40 @@ test('[BH-approvals-079] 검사 결과 탭 — 항목 · 구분 · 현재 사전
 
 test('[BH-approvals-079][BH-approvals-080][BH-approvals-083] 검사 결과 탭 · 실패 — ‘n건 + 문제’ · 실패 안내 · 이름 버튼 → 항목 탭 · [이 항목 반려] 포커스', async ({ browser, baseURL }) => {
   const P = await as(browser, baseURL, ['tadm', 'tmod', 'tmodin', 'tda', 'town']);
-  const f = await failingDoc(P);
+  const ok = W('함께');
+  const f = await failingDoc(P, [ok]);
   await openDoc(P.tda, f.id);
+  // 080 준비 — 항목 탭에서 거르기(검색)로 실패 행을 숨긴다
+  await tab(P.tda, /^항목/);
+  const failKey = await itemKey(P.tda, f.id, f.name);
+  const failRow = panelOf(P.tda).locator('.it-row', { has: P.tda.locator(`[data-rej="${failKey}"]`) });
+  await panelOf(P.tda).locator('#itf-q').fill(ok.name);
+  await expect(failRow, '거르기로 실패 행이 숨음').toBeHidden();
   const pane = await tab(P.tda, '검사 결과');
   const row = pane.locator('tbody tr', { hasText: f.name });
   await expect(row).toContainText('1건');
   await expect(row).toContainText(f.abbr);
   await expect(pane).toContainText('1건 실패. DA 승인과 최종 승인 모두 이 검사를 다시 하며, 실패가 있으면 승인하지 않고 이력에 남깁니다. 반려해 보완을 요청하세요.');
+  // 080 — 이름 버튼: 항목 탭 · 거르기 풀림 · 행 보임 + 강조(목업 goItem flash) · [이 항목 반려] 포커스
   await row.getByRole('button', { name: new RegExp(f.name) }).click();
   await expect(panelOf(P.tda).getByRole('tab', { name: /^항목/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(panelOf(P.tda).locator('#itf-q'), '거르기 풀림').toHaveValue('');
+  await expect(failRow).toBeVisible();
+  await expect(failRow, '강조').toHaveClass(/flash/);
+  await expect(failRow).toBeInViewport();
   await expect(panelOf(P.tda).getByRole('button', { name: new RegExp(`${f.name} 항목 반려`) })).toBeFocused();
 });
 
-test('[BH-approvals-081] 검사 결과 탭 — ‘검수 기준: 신청 시점 vA · 현재 vB’ · [기준 보기] 링크', async ({ browser, baseURL }) => {
+test('[BH-approvals-081] 검사 결과 탭 — ‘검수 기준: 신청 시점 vA · 현재 vB’(같은 판이면 두 값 같고 ‘바뀌어’ 안내 · 비교 링크 없음) · [기준 보기] 링크', async ({ browser, baseURL }) => {
+  // 기준이 바뀐 갈래(두 판 다름 · ‘신청 뒤 기준이 바뀌어 …’ · rules?from=vA)는 검수 기준 판을 바꾸는 화면 · API가 P3(SC-43)라 만들 수 없다 — 보고에 ‘준비 불가’
   const P = await as(browser, baseURL, ['tmod', 'tda']);
   const d = await request(P.tmod, [W('기준')], '검수 기준');
   await openDoc(P.tda, d);
   const pane = await tab(P.tda, '검사 결과');
-  await expect(pane).toContainText(/검수 기준: 신청 시점 v\d+ · 현재 v\d+/);
-  await expect(pane.getByRole('link', { name: '기준 보기' })).toBeVisible();
+  await expect(pane).toContainText(/검수 기준: 신청 시점 v(\d+) · 현재 v\1/);
+  await expect(pane).not.toContainText('신청 뒤 기준이 바뀌어');
+  await expect(pane.getByRole('link', { name: '무엇이 바뀌었나' })).toHaveCount(0);
+  await expect(pane.getByRole('link', { name: '기준 보기' })).toHaveAttribute('href', /\/rules(\?|$)/);
 });
 
 test('[BH-approvals-082] 검사 결과 탭 — 경고 수준 문제(형식단어 분류 없음)가 있는 행 끝 ‘경고 n · 내용’(노랑)', async ({ browser, baseURL }) => {
@@ -277,6 +342,10 @@ test('[BH-approvals-084] 검사 결과 탭 · 완료 문서 — 다시 검사하
   await expect(pane).toContainText('최종 승인 때 검사를 통과해 반영했습니다. 반영 1건');
   await expect(pane).toContainText('반영 뒤 바뀐 내용은 표준 사전 변경 내역에서 확인하세요.');
   await expect(pane.getByRole('link', { name: /변경 내역/ })).toBeVisible();
+  // 완료 문서는 오늘 사전으로 다시 검사하지 않는다 — 현재 기준 재검사 표 · 실패 안내가 없어야 함(목업 468 ~ 469)
+  await expect(pane.locator('table'), '재검사 표 없음').toHaveCount(0);
+  await expect(pane).not.toContainText('현재 사전 기준');
+  await expect(pane).not.toContainText('승인할 때마다');
 });
 
 test('[BH-approvals-085] 검사 결과 탭 — 모든 항목을 반려 표시하면 ‘검사할 항목이 없습니다.’', async ({ browser, baseURL }) => {
@@ -289,13 +358,22 @@ test('[BH-approvals-085] 검사 결과 탭 — 모든 항목을 반려 표시하
 });
 
 // ── 영향 탭 ──
-test('[BH-approvals-087] 영향 탭(사전) — 합계 줄 · 신규 항목은 ‘신규 — 사용하는 모델 컬럼 0곳’', async ({ browser, baseURL }) => {
+test('[BH-approvals-087] 영향 탭(사전) — 합계 줄 ‘모델 컬럼 · 기대는 항목 · 주의’ · 신규 ‘사용하는 모델 컬럼 0곳’ · 단어를 쓰는 용어 n건과 이름', async ({ browser, baseURL }) => {
+  // 새 단어 + 그 단어로 된 새 용어를 한 문서로 — 단어 행은 ‘이 단어를 쓰는 용어 1건 — <용어> (이 신청)’, 합계 0 · 1 · 0(목업 impactOf · impact)
   const P = await as(browser, baseURL, ['tmod', 'tda']);
-  const d = await request(P.tmod, [W('영향')], '영향 탭');
+  const w = W('영향');
+  const term = `${w.name}코드`;
+  // 단어를 먼저 담고(용어가 기대는 단어) 그 다음 용어
+  await P.tmod.goto('/dictionary');
+  await basketWords(P.tmod, [w]);
+  await basketTerm(P.tmod, term, `${w.abbr}_CD`, '코드C2');
+  const d = await submitDoc(P.tmod, `${TAG} 영향 탭`);
   await openDoc(P.tda, d);
   const pane = await tab(P.tda, '영향');
-  await expect(pane).toContainText('모델 컬럼');
-  await expect(pane).toContainText('신규 — 사용하는 모델 컬럼 0곳');
+  await expect(pane.locator('.mline').first(), '합계 줄').toHaveText(/^\s*0\s*모델 컬럼\s*1\s*기대는 항목\s*0\s*주의\s*$/);
+  const wordRow = pane.locator('.it-row', { hasText: w.name }).filter({ hasText: '이 단어를 쓰는 용어' });
+  await expect(wordRow).toContainText('신규 — 사용하는 모델 컬럼 0곳');
+  await expect(wordRow).toContainText(`이 단어를 쓰는 용어 1건 — ${term} (이 신청)`);
 });
 
 test('[BH-approvals-088] 영향 탭(사전) — 기존 항목의 약어가 바뀌는 변경 신청이면 ‘이름·약어·규격이 바뀜 — 사용처 다시 판정 필요’ 경고', async ({ browser, baseURL }) => {
@@ -375,9 +453,13 @@ test('[BH-approvals-128] 회수 창 — ‘회수 · ID’ · 안내 · 사유 �
 });
 
 // ── 실행 결과 ──
-test('[BH-approvals-129] 회수 실행 — 회수됨 · 이력 ‘회수’ · ‘회수했습니다 …’ + [보완해서 다시 신청]', async ({ browser, baseURL }) => {
-  const P = await as(browser, baseURL, ['tmod']);
+test('[BH-approvals-129] 회수 실행 — 회수됨 · 이력 ‘회수’ · 사전 항목 ‘진행 중’ 해제 · ‘회수했습니다 · 사전 항목 n건의 ‘진행 중’을 풀었습니다’ + [보완해서 다시 신청]', async ({ browser, baseURL }) => {
+  const P = await as(browser, baseURL, ['tadm', 'tmod', 'tmodin', 'tda', 'town']);
+  // 기존 기관 단어의 변경을 담은 문서 — 신청하면 그 항목이 ‘진행 중’(결재 중)이 된다
+  const o = await orgWord(P, '회수기존');
+  await basketChange(P.tmod, o, `${o.abbr}W`);
   const d = await request(P.tmod, [W('회수')], '회수 실행');
+  expect(await pendingOf(P.tmod, o.id), '신청 뒤 기존 항목 진행 중').toBe(d);
   await openDoc(P.tmod, d);
   await panelOf(P.tmod).locator('#btn-wd').click();
   const dlg = P.tmod.locator('#mo-wd');
@@ -387,6 +469,8 @@ test('[BH-approvals-129] 회수 실행 — 회수됨 · 이력 ‘회수’ · �
   expect((await getDoc(P.tmod, d)).doc!.step).toBe('withdrawn');
   const t = toastOf(P.tmod, '회수했습니다');
   await expect(t).toBeVisible();
+  expect(await pendingOf(P.tmod, o.id), '회수 뒤 기존 항목 ‘진행 중’ 해제').toBeNull();
+  await expect.soft(t).toContainText('회수했습니다 · 사전 항목 1건의 ‘진행 중’을 풀었습니다');
   await expect.soft(t.getByRole('button', { name: '보완해서 다시 신청' })).toBeVisible();
   await openDoc(P.tmod, d);
   // 이력 ‘회수’ 줄(사유 포함) — 신청 사유와 섞이지 않게 회수 사유로 찾는다
@@ -404,15 +488,21 @@ test('[BH-approvals-130] 신청자가 아닌 사람의 회수 — 버튼 없음 
   expect(((await r.json()) as { message?: string }).message ?? '').toContain('신청자만 회수할 수 있습니다');
 });
 
-test('[BH-approvals-127] 반려 실행 — 반려됨 · 이력 ‘반려’ · 항목 전부 신청자 바구니로 · ‘반려했습니다. 신청자에게 의견과 함께 알렸습니다 · 항목 n건을 신청자 바구니로 돌려보냄’', async ({ browser, baseURL }) => {
-  const P = await as(browser, baseURL, ['tmod', 'tda']);
+test('[BH-approvals-127] 반려 실행 — 반려됨 · 이력 ‘반려’ · 사전 항목 ‘진행 중’ 해제 · 항목 전부 신청자 바구니로 · ‘반려했습니다 … · 항목 n건을 신청자 바구니로 돌려보냄 · 사전 항목 n건의 ‘진행 중’을 풀었습니다’', async ({ browser, baseURL }) => {
+  const P = await as(browser, baseURL, ['tadm', 'tmod', 'tmodin', 'tda', 'town']);
+  // 새 단어 + 기존 기관 단어 변경 — 기존 항목은 신청 동안 ‘진행 중’
+  const o = await orgWord(P, '반려기존');
+  await basketChange(P.tmod, o, `${o.abbr}R`);
   const w = W('반려');
   const d = await request(P.tmod, [w], '반려 문서');
+  expect(await pendingOf(P.tda, o.id), '신청 뒤 기존 항목 진행 중').toBe(d);
   await openDoc(P.tda, d);
   expect(await rejectUi(P.tda, d, `${TAG} 문서 반려 의견`)).toBe(200);
   const t = toastOf(P.tda, '반려했습니다');
   await expect(t).toContainText('반려했습니다. 신청자에게 의견과 함께 알렸습니다');
-  await expect.soft(t, '바구니로 돌려보낸 수').toContainText('항목 1건을 신청자 바구니로 돌려보냄');
+  expect(await pendingOf(P.tda, o.id), '반려 뒤 기존 항목 ‘진행 중’ 해제').toBeNull();
+  await expect.soft(t, '바구니로 돌려보낸 수').toContainText('항목 2건을 신청자 바구니로 돌려보냄');
+  await expect.soft(t, '진행 중 해제 수').toContainText('사전 항목 1건의 ‘진행 중’을 풀었습니다');
   expect((await getDoc(P.tda, d)).doc!.step).toBe('rejected');
   await openDoc(P.tda, d);
   await expect.soft((await tab(P.tda, '처리 이력')).getByText(`${TAG} 문서 반려 의견`).locator('..')).toContainText('반려');
@@ -430,13 +520,19 @@ test('[BH-approvals-117] DA 승인(최종 있는 결재선) — 최종 승인 �
 });
 
 test('[BH-approvals-123] 반려 표시가 있는 채 승인 — 항목 반려 기록(사유) · 이력 ‘항목 n건 반려’ · 신청자 바구니로 · 결과 알림 ‘· 항목 n건 반려(신청자 바구니로 n건 돌려보냄)’', async ({ browser, baseURL }) => {
-  const P = await as(browser, baseURL, ['tadm', 'tmod', 'tda']);
+  const P = await as(browser, baseURL, ['tadm', 'tmod', 'tmodin', 'tda', 'town']);
   await policy(P.tadm, { finalDict: true });
-  const rej = W('반려표시'), keep = W('남김');
-  const d = await request(P.tmod, [rej, keep], '항목 반려 후 승인');
+  // 반려 표시할 항목 = 기존 기관 단어의 변경(신청 동안 ‘진행 중’) · 남길 항목 = 새 단어
+  const o = await orgWord(P, '표시기존');
+  await basketChange(P.tmod, o, `${o.abbr}M`);
+  const keep = W('남김');
+  const d = await request(P.tmod, [keep], '항목 반려 후 승인');
+  const rej = { name: o.name };
+  expect(await pendingOf(P.tda, o.id), '신청 뒤 기존 항목 진행 중').toBe(d);
   await openDoc(P.tda, d);
   await markReject(P.tda, await itemKey(P.tda, d, rej.name), `${TAG} 항목 반려 사유`);
   expect(await approveUi(P.tda, d)).toBe(200);
+  expect(await pendingOf(P.tda, o.id), '반려된 기존 항목 ‘진행 중’ 해제').toBeNull();
   await expect.soft(toastOf(P.tda, 'DA 승인')).toContainText('항목 1건 반려(신청자 바구니로 1건 돌려보냄)');
   const it = (await getDoc(P.tda, d)).doc!.items.find((x) => x.name === rej.name)!;
   expect(it.status).toMatch(/rej/);
@@ -579,6 +675,42 @@ test('[BH-approvals-132] 대기함 알림의 ‘실행 취소’ — 그 결정 
   await t.getByRole('button', { name: '실행 취소' }).click();
   await expect.poll(async () => (await getDoc(da, a)).doc!.step, { message: 'DA 단계로 되돌림' }).toBe('da');
   await expect(panelOf(da)).toContainText(a);
+});
+
+test('[BH-approvals-132] 실행 취소 거부 · 이후에 다른 결재를 처리함 — ‘이후에 다른 결재를 처리해 이 결정은 되돌릴 수 없습니다’ · 앞 결정 그대로', async ({ browser, baseURL }) => {
+  const P = await as(browser, baseURL, ['tadm', 'tmod', 'tmodin', 'tda']);
+  await policy(P.tadm, { finalDict: true });
+  const a = await request(P.tmod, [W('후속가')], '실행 취소 후속 가');
+  const b = await request(P.tmodin, [W('후속나')], '실행 취소 후속 나');
+  const da = P.tda;
+  await da.goto(`/approvals?box=queue&doc=${a}`);
+  expect(await approveUi(da, a)).toBe(200);
+  const first = toastOf(da, 'DA 승인').first();
+  await expect(first).toBeVisible();
+  // 이어서 다른 결재(b)를 처리
+  await da.goto(`/approvals?box=queue&doc=${b}`);
+  expect(await approveUi(da, b)).toBe(200);
+  // 앞 결정(a)의 알림 [실행 취소]
+  await da.locator('.toast', { hasText: 'DA 승인' }).first().getByRole('button', { name: '실행 취소' }).click();
+  await expect(toastOf(da, '되돌릴 수 없습니다')).toContainText('이후에 다른 결재를 처리해 이 결정은 되돌릴 수 없습니다');
+  expect((await getDoc(da, a)).doc!.step, '앞 결정 그대로').toBe('final');
+  expect((await getDoc(da, b)).doc!.step, '뒤 결정 그대로').toBe('final');
+});
+
+test('[BH-approvals-132] 실행 취소 거부 · 그사이 다른 화면에서 같은 데이터가 바뀜 — ‘그사이 다른 화면에서 바뀐 내용이 있어 되돌리지 않았습니다’ · 최신 상태 그대로', async ({ browser, baseURL }) => {
+  const P = await as(browser, baseURL, ['tadm', 'tmod', 'tda', 'town']);
+  await policy(P.tadm, { finalDict: true });
+  const a = await request(P.tmod, [W('그사이')], '실행 취소 그사이');
+  const da = P.tda;
+  await da.goto(`/approvals?box=queue&doc=${a}`);
+  expect(await approveUi(da, a)).toBe(200);
+  const t = toastOf(da, 'DA 승인');
+  await expect(t).toBeVisible();
+  // 다른 화면(기관 담당자)이 같은 문서를 최종 승인
+  expect(await approveApi(P.town, a, `${TAG} 그사이 최종 승인`)).toBe(200);
+  await t.getByRole('button', { name: '실행 취소' }).click();
+  await expect(toastOf(da, '되돌리지 않았습니다')).toContainText('그사이 다른 화면에서 바뀐 내용이 있어 되돌리지 않았습니다');
+  expect((await getDoc(da, a)).doc!.step, '최신 상태(완료) 그대로').toBe('done');
 });
 
 // ── 자기 승인 ──
