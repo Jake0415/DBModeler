@@ -146,7 +146,7 @@ const ex = (model: ModelCheckModel) => model.extra?.attrs ?? {};
  * exList = 표준 예외(extra.attrs[id].s = ex) 위치 · 항목 · 사유, linkedReqs = 신청 중(판정 st = req) 행, diffCount = 비교 기준 확정본 대비(없으면 null).
  */
 export function submitMetaOf(model: ModelCheckModel, run: ModelCheckRun, base: ModelCheckModel | null, dbms: Dbms): ApprovalModelSubmitMeta {
-  const judge: Record<string, ComplianceJudge> = {};
+  const judge: Record<string, ComplianceJudge> = Object.create(null); // 속성 id가 __proto__여도 보통 키로(TP2602s-R2-01)
   for (const [id, j] of Object.entries(stdJudgeMap(run.rows).attrs)) judge[id] = { s: j.s, ...(j.gone ? { gone: true } : {}) };
   const p = run.policy;
   const comp = complianceOf(model, judge, { ver: p.ver, dbms, fields: p.fields, naming: p.naming as unknown as Record<string, unknown>, model: p.model as never });

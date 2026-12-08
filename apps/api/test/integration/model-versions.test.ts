@@ -888,5 +888,27 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect(r.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { recheck: [{ key: '고객정보.고객알수없음' }] } });
       expect(await verRow(a)).toMatchObject({ state: 'review' });
     });
+
+    it('[TP2602s-R2-01] 엔터티 id __proto__ · constructor · toString(같은 속성 id d1) → 앞 엔터티 attrStd 막음 유지 · 신청 422 · 서버 Object.prototype 그대로', async () => {
+      const a = await mkArea('상속속성id');
+      const ents = [
+        { id: '__proto__', name: '고객정보', phys: 'TB_CUST', desc: '고객의 기본 정보를 담는 엔터티', attrs: [
+          { id: 'z0', name: '등록일시', phys: 'REG_DT', type: 'D' as const, pk: true, nn: true, desc: '행을 등록한 일시' },
+          { id: 'd1', name: '고객알수없음', phys: 'CUST_UNK', type: 'V' as const, len: 10, desc: '알 수 없는 고객 칸' },
+        ] },
+        ...['constructor', 'toString'].map((id, i) => ({ id, name: i ? '부서정보' : '주문정보', phys: i ? 'TB_DEPT' : 'TB_ORD', desc: '기본 정보를 담는 엔터티입니다', attrs: [
+          { id: `z${i + 1}`, name: '등록일시', phys: 'REG_DT', type: 'D' as const, pk: true, nn: true, desc: '행을 등록한 일시' },
+          { id: 'd1', name: '수정일시', phys: 'MDFCN_DT', type: 'D' as const, desc: '행을 수정한 일시' },
+        ] })),
+      ];
+      await edit(a, 1, (doc) => {
+        goodModel(a, 1)(doc);
+        for (const e of ents) addEntity(doc, e);
+      });
+      const no = await submit('tmod', a, 1, await body(a));
+      expect(Object.getOwnPropertyNames(Object.prototype).filter((k) => ['d1', 'z0', 'z1', 'z2', 'req'].includes(k))).toEqual([]);
+      expect(no.status, JSON.stringify(no.body)).toBe(422);
+      expect((no.body.detail as { items: Array<{ code: string; lvl: string; e: string; ai?: string }> }).items.filter((i) => i.lvl === 'block').map((i) => [i.e, i.ai, i.code])).toEqual([['__proto__', 'd1', 'attrStd']]);
+    });
   });
 });

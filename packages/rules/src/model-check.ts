@@ -6,6 +6,7 @@ import {
 import { fkOf, type DdlAttr, type DdlEntity, type DdlExtra, type DdlModel, type DdlRelation } from './ddl.js';
 import { attrRuleProblems, descJudge, entityRuleProblems, firstBlock, josaAlt, noPhys, typeParts, typeStr } from './model-rules.js';
 import { STD_NA_RULES, stdNaMatch } from './std-judge.js';
+import { ownGet } from './own-keys.js';
 
 /**
  * 모델 검증(T-P2-602a) — 목업 app.js modelCheck 2023줄. 모델 화면 검증 패널(M-6) · 확정 신청 재검사(§13.1 ②) · 승인 재검사(§13.3)가 같은 함수.
@@ -101,7 +102,7 @@ export function modelCheck(model: ModelCheckModel, opts: ModelCheckOptions): Mod
   for (const e of E) {
     if (e.ref) continue;
     if (judge) {
-      if (noPhys(e.phys)) add('std', 'entPhys', 'block', e, null, judge.entities[e.id]?.req ? '엔터티 용어 신청 중' : '엔터티 용어 미정');
+      if (noPhys(e.phys)) add('std', 'entPhys', 'block', e, null, ownGet(judge.entities, e.id)?.req ? '엔터티 용어 신청 중' : '엔터티 용어 미정');
       else { const rp = firstBlock(entityRuleProblems(e, pol, dbms)); if (rp) add('std', 'entRule', 'block', e, null, rp.msg); }
     }
     const ed = defOf(e.desc, e.name);
@@ -111,7 +112,8 @@ export function modelCheck(model: ModelCheckModel, opts: ModelCheckOptions): Mod
     if (!linked.has(e.id)) add('struct', 'noRel', 'warn', e, null, '다른 엔터티와 관계 없음');
 
     for (const a of e.attrs) {
-      const j = judge ? (judge.byEnt ? judge.byEnt[e.id]?.[a.id] : judge.attrs[a.id]) : undefined;
+      // 자기 키만 읽는다 — 상속 속성(constructor · toString …)을 판정으로 쓰지 않는다(TP2602s-R2-01)
+      const j = judge ? (judge.byEnt ? ownGet(ownGet(judge.byEnt, e.id), a.id) : ownGet(judge.attrs, a.id)) : undefined;
       const s = j?.s;
       const naR = s === 'comb' || s === 'unreg' ? stdNaMatch(a, NR) : null;
       if (judge) {

@@ -2,6 +2,7 @@ import type { CheckDictEntry, CheckOpenItem, CheckPolicy, Dbms, StdJudgeCode, St
 import { decomposeName } from './dict-check.js';
 import type { ModelCheckModel, StdAttrJudge, StdJudgeMap } from './model-check.js';
 import { attrRuleProblems, firstBlock, noPhys } from './model-rules.js';
+import { ownDict, ownGet } from './own-keys.js';
 
 /**
  * 표준 판정(T-P2-602a) — 목업 app.js stdJudge 1843줄. 엔터티(테이블명이 없을 때) · 속성마다 한 행:
@@ -167,19 +168,20 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
  * xt = 표준 외 타입 표시(속성 id → 문구 — 타입 규칙 판정은 이 함수 밖, 있으면 xtype 경고).
  */
 export function stdJudgeMap(rows: readonly StdJudgeRow[], o: { xt?: Readonly<Record<string, string>> } = {}): StdJudgeMap {
-  const attrs: Record<string, StdAttrJudge> = {};
-  const byEnt: Record<string, Record<string, StdAttrJudge>> = {};
-  const entities: Record<string, { req: boolean }> = {};
+  // 프로토타입 없는 사전 · 자기 키만 — 엔터티 · 속성 id가 __proto__ · constructor여도 섞임 · 오염 없음(TP2602s-R2-01)
+  const attrs = ownDict<StdAttrJudge>();
+  const byEnt = ownDict<Record<string, StdAttrJudge>>();
+  const entities = ownDict<{ req: boolean }>();
   for (const r of rows) {
     if (r.entRow) { entities[r.e] = { req: r.st === 'req' }; continue; }
     if (r.ai === null) continue;
     const j: StdAttrJudge = { s: r.s };
     if (r.gone) j.gone = true;
     if (r.cand) j.cand = r.cand;
-    const xt = o.xt?.[r.ai];
+    const xt = ownGet(o.xt, r.ai);
     if (xt) j.xt = xt;
     attrs[r.ai] = j;
-    (byEnt[r.e] ??= {})[r.ai] = j;
+    (ownGet(byEnt, r.e) ?? (byEnt[r.e] = ownDict<StdAttrJudge>()))[r.ai] = j;
   }
   return { attrs, entities, byEnt };
 }

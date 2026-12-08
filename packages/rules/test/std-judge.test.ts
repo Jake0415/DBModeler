@@ -242,6 +242,51 @@ describe('rules.stdJudge — 재리뷰 1(T-P2-602s 수정 2)', () => {
     expect(r.items.filter((x) => x.grp === 'std' && x.ai === 'x1').map((x) => [x.e, x.code, x.lvl])).toEqual([['e1', 'attrStd', 'block']]);
   });
 
+  describe('[TP2602s-R2-01] 객체 상속 속성명과 겹치는 id — 판정 맵은 자기 키만(프로토타입 오염 · 엔터티 간 섞임 없음)', () => {
+    const own = (o: object, k: string) => Object.hasOwn(o, k);
+    const ents = (ids: readonly string[], ai: string): ModelCheckModel => ({
+      entities: ids.map((id, i) => ({
+        id, name: i === 0 ? '고객기본' : i === 1 ? '주문기본' : '사원기본', phys: i === 0 ? 'TB_CUST_M' : i === 1 ? 'TB_ORD_M' : 'TB_EMP_M', desc: '충분히 긴 정의', ref: null,
+        // 첫 엔터티만 미등록(막음), 나머지는 비대상(등록일시)
+        attrs: [i === 0 ? A(ai, '알수없음', { phys: 'UNK', pk: true, nn: true }) : A(ai, '등록일시', { phys: 'REG_DT', pk: true, nn: true })],
+      })),
+      relations: [],
+    });
+    const pristine = () => {
+      expect(Object.getOwnPropertyNames(Object.prototype).filter((k) => k === 'x1' || k === 'req' || k === 's')).toEqual([]);
+      expect(own(Object, 'x1') || own(Object.prototype.toString, 'x1')).toBe(false);
+      expect(({} as Record<string, unknown>).x1).toBeUndefined();
+    };
+
+    it.each([
+      [['__proto__', 'constructor', 'toString']],
+      [['constructor', '__proto__', 'toString']],
+      [['toString', 'constructor', '__proto__']],
+    ])('엔터티 id %j — byEnt가 엔터티마다 자기 판정 · Object.prototype 그대로 · 앞 엔터티만 막음', (ids) => {
+      const m = ents(ids, 'x1');
+      const map = stdJudgeMap(stdJudge(m, { entries }, { policy: defaultCheckPolicy(), docs: {} }));
+      pristine();
+      const byEnt = map.byEnt!;
+      for (const id of ids) expect(own(byEnt, id), id).toBe(true);
+      expect(ids.map((id) => [id, byEnt[id]!.x1?.s])).toEqual([[ids[0], 'unreg'], [ids[1], 'na'], [ids[2], 'na']]);
+      const r = modelCheck(m, { policy: defaultCheckPolicy(), judge: map });
+      pristine();
+      expect(r.items.filter((x) => x.grp === 'std' && x.ai === 'x1').map((x) => [x.e, x.code, x.lvl])).toEqual([[ids[0], 'attrStd', 'block']]);
+    });
+
+    it('속성 id __proto__ — 엔터티별로 자기 칸(프로토타입 바꿈 아님) · 엔터티 id __proto__와 겹쳐도 던지지 않음', () => {
+      for (const ids of [['e1', 'e2'], ['__proto__', 'e2'], ['e1', '__proto__']]) {
+        const m = ents(ids, '__proto__');
+        const map = stdJudgeMap(stdJudge(m, { entries }, { policy: defaultCheckPolicy(), docs: {} }));
+        pristine();
+        expect(own(map.attrs, '__proto__')).toBe(true);
+        expect(ids.map((id) => [id, own(map.byEnt![id]!, '__proto__'), map.byEnt![id]!['__proto__']?.s])).toEqual([[ids[0], true, 'unreg'], [ids[1], true, 'na']]);
+        const r = modelCheck(m, { policy: defaultCheckPolicy(), judge: map });
+        expect(r.items.filter((x) => x.grp === 'std' && x.ai === '__proto__').map((x) => [x.e, x.code, x.lvl])).toEqual([[ids[0], 'attrStd', 'block']]);
+      }
+    });
+  });
+
   it('[TP2602s-R1-02] 같은 속성 id의 표시(본문 extra 병합으로 들어온 것 포함)는 어느 속성 것인지 몰라 판정에 쓰지 않는다', () => {
     const m: ModelCheckModel = {
       entities: [

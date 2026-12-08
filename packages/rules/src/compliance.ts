@@ -1,6 +1,7 @@
 import type { Dbms, StdStatus } from '@neodb/domain';
 import type { DdlModel, DdlPolicy } from './ddl.js';
 import { modelRuleProblems } from './dict-check.js';
+import { ownGet } from './own-keys.js';
 
 /**
  * 준수율(T-P2-701) — 목업 app.js compOf(1789줄)와 같은 식 하나(모델 · ERD · 산출물 공용).
@@ -45,7 +46,7 @@ export function complianceOf(model: DdlModel, judge: Readonly<Record<string, Com
     else if (RB('entity', e.name, e.phys)) { r.bad++; r.rule++; } else ok++;
     for (const a of e.attrs) {
       if (a.del) continue;
-      const j = judge[a.id];
+      const j = ownGet(judge, a.id);
       const s = j?.s;
       if (s === 'na') { r.na++; continue; }
       r.tot++;
