@@ -626,3 +626,5 @@
 | F-618 | 낮음 · [속도] | apps/web/test/standardize BH-standardize-050 — open() 직후 waitFor 없이 칩 확인 → 부하 시 ‘신청 중 1’/‘전체 8’ 불일치(커버리지 동시 실행에서 1회, 단독 통과). 시험에 waitFor 보강 | 열림 · 처리 시점 = P2 G6 전 FE 묶음 |
 | F-619 | 높음 · [속도] | T-P2-504 재리뷰 5 R5-01 ~ 04(D-064) — 요청 도는 사이 목록 갱신 경합 3건(wait_term docId 짝 · 신청 전 proposal 대조 · 최종 적용 applyPicks) + building 빈 목록을 삭제로 봄(수정 5 회귀) | 열림 · T-P2-504r · 처리 시점 = P2 G6 전 |
 | F-620 | 낮음 · [속도] | apps/web/test/model-recover-page.test.ts [TP2406r-01][BH-model-503] ACK 대기 중 다른 영역 이동 — 전체 vitest 부하에서 1회 실패 · 단독 통과(504 병합 G4) | 열림 · 처리 시점 = 406r2 수정 회차 또는 G6 전 |
+| F-621 | 높음 · [속도] | T-P2-406r2 리뷰 TP2406r2-06 — 기본 E2E 실행에 collab 환경 변수 3개(COLLAB_PORT · COLLAB_RPC_URL · COLLAB_RPC_SECRET_FILE 절대 경로)가 없어 model-history · s25 · s06처럼 collab이 필요한 E2E가 준비 단계에서 실패. playwright.config 또는 시험 계획 G6 명령에 collab 준비를 넣는다(F-616과 함께) | 열림 · 처리 시점 = P2 G6 전(계약 · 도구 소작업) |
+| F-622 | 중간 · [속도] | T-P2-406r2 리뷰 TP2406r2-07 — apiCheckpointPort.ts:51 CONFLICT_FROZEN(일시 고정)에 ‘결재 신청 회수’ 문구 · CONFLICT_STATE collab_apply_pending을 확정본으로 표시. 코드 · detail.reason별 문구(고정 중 = 잠시 후 재시도) | 열림 · 처리 시점 = P2 G6 전 FE 묶음 |
