@@ -47,8 +47,10 @@ const flagOrNull = (it: BulkAlignItem, k: string, v: BulkAlignValue): boolean | 
 /**
  * 속성 한 항목 쓰기 — 필드 ↔ 칸: name · phys · t(→ type) · len · scale · domain(→ dom) = 속성 맵 칸, term · s · doc(→ reqDoc) · cand · why = setAttrStd
  * (why는 쓴 뒤 표준 상태가 na면 naReason, 아니면 exReason — rules alignItemNow가 읽는 자리와 같다).
+ * TP2503c-04: 사유를 가진 상태(ex · na)로 바뀌며 사유 칸이 달라지는데 why가 없으면(rules alignChanges는 전후 문자열이 같으면 why를 뺀다)
+ * 지금 사유(nowWhy — 옛 칸 값)를 새 칸에 쓴다(목업 model.html 2784 · 2785 — 상태와 사유를 함께 저장). 옛 칸은 그대로 둔다(목업도 지우지 않음).
  */
-function writeAttr(doc: Y.Doc, it: BulkAlignItem, a: Y.Map<unknown>, nowS: unknown): void {
+function writeAttr(doc: Y.Doc, it: BulkAlignItem, a: Y.Map<unknown>, nowS: unknown, nowWhy: unknown): void {
   const s = it.set;
   const base: Array<[string, unknown]> = [];
   if (has(s, 'name')) base.push(['name', strOf(it, 'name', s.name!)]);
@@ -62,10 +64,10 @@ function writeAttr(doc: Y.Doc, it: BulkAlignItem, a: Y.Map<unknown>, nowS: unkno
   if (has(s, 's')) marks.s = strOrNull(it, 's', s.s!) as DocStdStatus | null;
   if (has(s, 'doc')) marks.reqDoc = strOrNull(it, 'doc', s.doc!);
   if (has(s, 'cand')) marks.cand = flagOrNull(it, 'cand', s.cand!);
-  if (has(s, 'why')) {
-    const why = strOrNull(it, 'why', s.why!);
-    if ((has(s, 's') ? s.s : nowS) === 'na') marks.naReason = why; else marks.exReason = why;
-  }
+  const nextS = has(s, 's') ? s.s : nowS;
+  const slot = (st: unknown): 'naReason' | 'exReason' => (st === 'na' ? 'naReason' : 'exReason');
+  if (has(s, 'why')) marks[slot(nextS)] = strOrNull(it, 'why', s.why!);
+  else if (has(s, 's') && (nextS === 'ex' || nextS === 'na') && slot(nextS) !== slot(nowS) && typeof nowWhy === 'string' && nowWhy !== '') marks[slot(nextS)] = nowWhy;
   for (const [k, v] of base) if (a.get(k) !== v) a.set(k, v);
   if (Object.keys(marks).length) setAttrStd(doc, it.entityId, it.itemId, marks);
 }
@@ -118,27 +120,43 @@ export const bulkKind: BatchKindHandler = {
 
   build(doc, req) {
     const p = payloadOf(req);
-    const model = modelOfSnapshot(toSnapshot(doc));
+    const snap = toSnapshot(doc);
+    const model = modelOfSnapshot(snap);
+    // TP2503c-03: 속성은 보낸 엔터티 아래에서만 읽는다(비교 · 쓰기 대상 = (entityId, itemId)) — 엔터티 하나만 담은 모델이라 다른 엔터티의
+    // 같은 속성 id와 섞이지 않고, 그 엔터티 안에서는 id가 고유하므로 표준 표시(toDdlExtra D-057 생략)도 그대로 읽힌다
+    const byEntity = new Map<string, ReturnType<typeof modelOfSnapshot> | null>();
+    const entityModel = (entityId: string) => {
+      if (!byEntity.has(entityId)) {
+        const e = snap.entities.find((x) => x.id === entityId);
+        byEntity.set(entityId, e && !e.ref ? modelOfSnapshot({ entities: [e], relations: [] }) : null);
+      }
+      return byEntity.get(entityId)!;
+    };
+    const nowOf = (it: BulkAlignItem) => {
+      if (it.kind === 'entity') return alignItemNow(model, 'entity', it.itemId);
+      const m = entityModel(it.entityId);
+      return m ? alignItemNow(m, 'attr', it.itemId) : null;
+    };
     const skipped = new Map<string, BatchReviewItem>();
-    const todo: Array<{ it: BulkAlignItem; target: Y.Map<unknown>; nowS: unknown }> = [];
+    const todo: Array<{ it: BulkAlignItem; target: Y.Map<unknown>; nowS: unknown; nowWhy: unknown }> = [];
     for (const it of p.items) {
       // 그 처리가 쓰지 않는 필드는 받지 않는다(rules alignChanges는 alignWrites 안에서만 set을 만든다)
       const writes = new Set<string>(alignWrites(it.kind, it.action));
       for (const k of Object.keys(it.set)) if (!writes.has(k)) throw new Error(`${it.kind} ${it.itemId}: ${it.action}가 쓰지 않는 필드입니다 — ${k}`);
-      const now = alignItemNow(model, it.kind, it.itemId);
+      const now = nowOf(it);
       const target = now ? targetOf(doc, it) : null;
       const verdict = target ? alignStale({ kind: it.kind, action: it.action, was: it.was }, now) : 'gone';
       if (verdict !== 'ok') {
         if (!skipped.has(it.itemId)) skipped.set(it.itemId, { id: it.itemId, kind: it.kind, why: verdict });
         continue;
       }
-      todo.push({ it, target: target!, nowS: now!.s ?? null });
+      todo.push({ it, target: target!, nowS: now!.s ?? null, nowWhy: now!.why ?? null });
     }
     if (todo.length) {
       doc.transact(() => {
         for (const t of todo) {
           if (t.it.kind === 'entity') writeEntity(doc, t.it, t.target);
-          else writeAttr(doc, t.it, t.target, t.nowS);
+          else writeAttr(doc, t.it, t.target, t.nowS, t.nowWhy);
         }
       });
     }

@@ -187,6 +187,33 @@ describe('통합: 표준 맞추기 적용 묶음 bulk(T-P2-503c)', () => {
     expect(await rowsOfArea(areaId)).toEqual(n);
   });
 
+  it('[ARCH-13.1] TP2503c-02 같은 requestKey 두 요청이 겹쳐도 — 둘 다 200 · 같은 changeBatchId · applied · review, 한쪽만 replayed · 묶음 행 1', async () => {
+    const areaId = await area('맞추기-겹침');
+    const a = await open('mod', areaId), peer = await open('mod2', areaId);
+    const items = [item(a.doc, 'attr', 'a-tel', 'e-cust', 'mark_na', { s: 'na', why: 'x' }), item(a.doc, 'attr', 'a-nm', 'e-cust', 'keep_ex', { s: 'ex', cand: null, why: 'y' })];
+    attrsOf(peer.doc, 'e-cust')!.get('a-nm')!.set('name', '성명');
+    await waitFor(() => peer.lastAckSeq >= 1, 10_000, '동료 저장');
+    const req = await bulkReq(areaId, items, { idem: 'idem-race' });
+    const n0 = await rowsOfArea(areaId);
+    const [r1, r2] = await Promise.all([post(areaId, req), post(areaId, req)]);
+    expect([r1.status, r2.status], JSON.stringify([r1.body, r2.body])).toEqual([200, 200]);
+    expect(r1.body!.changeBatchId).toBe(r2.body!.changeBatchId);
+    for (const r of [r1, r2]) expect(r.body).toMatchObject({ applied: 1, review: [{ id: 'a-nm', kind: 'attr', why: 'changed' }] });
+    expect([r1.body!.replayed, r2.body!.replayed].sort()).toEqual([false, true]);
+    expect(await rowsOfArea(areaId)).toEqual([n0[0]! + 1, n0[1]! + 1, n0[2]! + 1, n0[3]! + 1]);
+  });
+
+  it('[MD-52] TP2503c-04 예외 → 비대상, 요청 사유 = 기존 예외 사유(set에 why 없음) — 최종 스냅샷 naReason에 그 사유', async () => {
+    const areaId = await area('맞추기-사유');
+    const a = await open('mod', areaId);
+    attrsOf(a.doc, 'e-cust')!.get('a-tel')!.doc!.transact(() => { const m = attrsOf(a.doc, 'e-cust')!.get('a-tel')!; m.set('s', 'ex'); m.set('exReason', '감사 열'); });
+    await waitFor(() => a.lastAckSeq >= 1, 10_000, '표시 저장');
+    const r = await post(areaId, await bulkReq(areaId, [item(a.doc, 'attr', 'a-tel', 'e-cust', 'mark_na', { s: 'na' })]));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    await waitFor(() => attr(a.doc, 'e-cust', 'a-tel')?.s === 'na', 10_000, '적용');
+    expect(attr(a.doc, 'e-cust', 'a-tel')).toMatchObject({ s: 'na', naReason: '감사 열' });
+  });
+
   it('[MD-52] 사전 세대가 그사이 오름 · 규칙 판 다름 — 409 stale · 문서 · DB 변화 없음', async () => {
     const areaId = await area('맞추기-세대');
     const a = await open('mod', areaId);
