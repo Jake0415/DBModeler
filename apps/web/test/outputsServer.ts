@@ -1,18 +1,18 @@
 // outputs(DDL · 게이트 B · 내려받기 · 준수율 · 산출물) + 인증 · catalog(영역 · 시스템) 가짜 서버 — 화면 시험용(catalogServer.ts · dictServer.ts 방식).
-// 모양은 계약 조각(outputs.openapi.json)의 스키마 그대로. 응답 SQL · 점검은 이 안에서 @neodb/rules ddl()로 만든다(지시서 ‘API 없음 처리 ②’).
-// 계약 밖 선택 칸(테이블 목록 · 줄별 엔터티 · 물리 미반영 건수 — D-041 ②)은 extras가 켜져 있을 때만 채운다.
-// 파일 내려받기는 화면이 같은 출처 fetch를 쓰므로 installFetch로 전역 fetch를 이 서버로 돌린다.
+// 응답 꼴 · 오류 · 검사 순서는 T-P2-702 실제 서버(apps/api/src/outputs) 그대로(F-442) — 타입은 api-client 생성물.
+// 응답 SQL · 점검은 이 안에서 @neodb/rules ddl()로 만든다. 파일 내려받기는 화면이 같은 출처 fetch를 쓰므로 installFetch로 전역 fetch를 이 서버로 돌린다.
 import { vi } from 'vitest';
-import type { Area, Me, System } from '@neodb/api-client';
+import type { Area, DdlBasis, DdlView, Export, Me, System } from '@neodb/api-client';
 import { DDL_ENDED_STEP_NAME, DEFAULT_LOGICAL_TYPES, DEFAULT_NAMING_TEMPLATE, ddlFileName, type DdlBasisKind, type DdlPreset, type DdlScope } from '@neodb/domain';
-import { complianceOf, ddl, type DdlModel } from '@neodb/rules';
-import type { DdlBasis, ExportItem } from '../src/pages/ddl/outputsPort';
+import { canUser, complianceOf, ddl, type DdlModel } from '@neodb/rules';
+import { meToActor, rulesCtxFor } from '../src/session/access';
 import type { Responder } from './render';
 import { area, sys } from './catalogServer';
+import { TODAY } from './fixtures';
 
 export type Canned = { status: number; body?: unknown; headers?: Record<string, string> } | 'network';
 
-/** 고정 모델 — 사원 · 부서(관계 하나), 사원명은 예외(사유 있음) → 경고 하나 */
+/** 고정 모델 — 사원 · 부서(관계 하나), 판정은 extra(실제 judgeOf와 같이 — 판정 없는 속성은 미준수). 사원명은 예외(사유 있음) → 경고 하나 */
 export const MODEL_OK: DdlModel = {
   entities: [
     {
@@ -29,7 +29,7 @@ export const MODEL_OK: DdlModel = {
     },
   ],
   relations: [{ id: 'r1', from: 'e2', to: 'e1', kind: '1:N', onDelete: 'none', fk: [{ child: 'a13', parent: 'a21' }] }],
-  extra: { attrs: { a12: { s: 'ex', exReason: '기관 고유 용어' } } },
+  extra: { attrs: { a11: { s: 'ok' }, a12: { s: 'ex', exReason: '기관 고유 용어' }, a13: { s: 'ok' }, a21: { s: 'ok' } } },
 };
 
 /** 차단이 있는 모델 — 테이블 물리명 없음(GB-TBL-PHYS) */
@@ -42,11 +42,11 @@ export const MODEL_BLOCK: DdlModel = {
   extra: MODEL_OK.extra,
 };
 
-/** 영역 하나의 사본 — key: 'conf' · 'work' · 'snap:<문서>' */
+/** 영역 하나의 사본 — key: 'conf' · 'work' · 'ver:<n>' · 'snap:<문서>' */
 export interface FakeCopy {
   basis: DdlBasis;
   model: DdlModel;
-  /** 그 사본을 볼 수 없으면 403 FORBIDDEN(결재 중 · 반려 · 회수 사본 — BH-ddl-005 · 038). detail.step을 실을 수 있다 */
+  /** 그 사본을 볼 수 없으면 403 FORBIDDEN detail { reason: 'snapshot', step? }(결재 중 · 반려 · 회수 사본, 결재 중 작업 버전의 작업본 — BH-ddl-005 · 038) */
   hidden?: { step?: 'rejected' | 'withdrawn' };
 }
 
@@ -56,38 +56,78 @@ export interface FakeOutputs {
   system: System;
   area: Area;
   copies: Record<string, FakeCopy>;
-  /** 계약 밖 선택 칸을 채우나(D-041 ②) */
+  /** 계약의 선택 칸(tables · lineEntity)을 채우나 — 실제 서버는 늘 채운다. 끄면 화면이 그 부분을 숨기는지 본다 */
   extras: boolean;
+  /** 물리 미반영 건수 — 실제 서버는 보내지 않는다(0 = 칸 없음). 계약의 선택 칸이라 화면 띠 시험에만 켠다 */
   syncPending: number;
-  exports: ExportItem[];
+  /** 적용한 타입 매핑 판(type_maps.rev — 시스템을 만들면 1) */
+  typeRulesVer: number;
+  exports: Export[];
   /** 만들기 응답은 queued로 주고 저장은 done으로(다음 진행 조회에서 끝남) */
   autoDone: boolean;
-  /** 개인정보 컬럼이 들어 있어 사유(reason)가 필요한가 — 없으면 400 VALIDATION_REQUIRED_INPUT(field reason) */
-  piiReason: boolean;
+  /** 개인정보 컬럼(속성 id — 실제는 사전 도메인의 개인정보 여부). 범위 안에 있는데 reason이 없으면 400 VALIDATION_REQUIRED_INPUT(field reason · detail.piiCount) */
+  piiAttrs: string[];
   /** 요청별 차례 응답 — 키: area · system · ddl · gate · download · compliance · createExport · exports · export · file */
   queue: Partial<Record<string, Canned[]>>;
   sent: Array<{ url: string; method: string; body: unknown; headers: Headers }>;
 }
 
+type Reply = { status: number; body: unknown };
 const json = (init: RequestInit): unknown => (typeof init.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined);
-const err = (status: number, code: string, message: string, detail?: unknown) => ({ status, body: detail === undefined ? { code, message } : { code, message, detail } });
+const err = (status: number, code: string, message: string, extra: { field?: string; detail?: unknown } = {}): Reply => ({ status, body: { code, message, ...extra } });
 const notFound = err(404, 'NOT_FOUND', '요청을 처리하지 않았습니다. 찾는 대상이 없습니다. 주소를 확인하세요');
+const badFormat = (field: string) => err(400, 'VALIDATION_FORMAT', '저장하지 않았습니다. 입력 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요', { field });
+const malformed = (field?: string) => err(400, 'VALIDATION_MALFORMED', '요청을 처리하지 않았습니다. 요청 형식이 올바르지 않습니다. 화면을 새로 고친 뒤 다시 하세요', field ? { field } : {});
+const forbiddenCopy = (step?: 'rejected' | 'withdrawn') => err(403, 'FORBIDDEN', '신청자 · 결재 담당자만 이 제출 사본을 열람할 수 있습니다', { detail: { reason: 'snapshot', ...(step ? { step } : {}) } });
+const isReply = (x: unknown): x is Reply => !!x && typeof x === 'object' && 'status' in x;
+
+/** 늘 sha256: + 64자(702 — 짧은 꼴 없음) */
+export const hash64 = (seed: string): string => `sha256:${seed.repeat(Math.ceil(64 / seed.length)).slice(0, 64)}`;
+const HASH_RE = /^sha256:[0-9a-f]{64}$/;
+/** 산출물 id — UUID 꼴 */
+export const uuidOf = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** 배지(머리 주석) — 목업 label과 같은 꼴 */
 const badgeOf = (b: DdlBasis): string =>
   b.kind === 'confirmed' ? `v${b.ver} 확정본${b.docId ? ` · ${b.docId}` : ''}` : b.kind === 'work' ? `v${b.ver} 작업본` : b.kind === 'review' ? `v${b.ver} 제출 사본 · ${b.docId} — 검토용` : `v${b.ver} 제출 사본 · ${b.docId}`;
 
-export const CONF: DdlBasis = { kind: 'confirmed', ver: 3, docId: 'AP-2026-0012', snapshotHash: 'sha256:9f2c41d0', official: true };
+export const CONF: DdlBasis = { kind: 'confirmed', ver: 3, docId: 'AP-2026-0012', snapshotHash: hash64('9f2c41d0'), official: true };
 export const WORK: DdlBasis = { kind: 'work', ver: 4, docId: null, snapshotHash: null, official: false };
-export const REVIEW: DdlBasis = { kind: 'review', ver: 4, docId: 'REQ-2026-0011', snapshotHash: 'sha256:77aa01', official: false };
-export const ENDED: DdlBasis = { kind: 'ended', ver: 4, docId: 'REQ-2026-0009', snapshotHash: 'sha256:55bb02', official: false, step: 'withdrawn' };
+export const REVIEW: DdlBasis = { kind: 'review', ver: 4, docId: 'REQ-2026-0011', snapshotHash: hash64('77aa0102'), official: false };
+export const ENDED: DdlBasis = { kind: 'ended', ver: 4, docId: 'REQ-2026-0009', snapshotHash: hash64('55bb0203'), official: false, step: 'withdrawn' };
 
 export const ERP = sys({ code: 'ERP', name: '통합ERP', schema: 'ERP', dbms: 'Oracle', dbmsVersion: '19c' });
 
-export const exportItem = (o: Partial<ExportItem> & { id: string }): ExportItem => ({
-  kind: 'table_def', systemCode: 'ERP', areaId: 'a1', ver: 3, basisKind: 'confirmed', docId: 'AP-2026-0012', snapshotHash: 'sha256:9f2c41d0',
-  fileName: 'ERP_a1_v3_테이블정의서.xlsx', by: 'tmodin', at: '2026-12-08T09:00:00Z', status: 'done', ...o,
+/** 파일 이름 조각 — 경로 · 예약 글자 · 제어 글자는 _ 로(702 safeFilePart) */
+const BAD_FILE_CHARS = String.fromCharCode(92) + '/:*?"<>|';
+export const safeFilePart = (s: string): string =>
+  [...s.normalize('NFC')].map((c) => (c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f || BAD_FILE_CHARS.includes(c) ? '_' : c)).join('').replace(/_+/g, '_').trim() || '_';
+/** 테이블 정의서 파일 이름(702) — `<영역>_테이블 정의서_v<n>(_검토용).xlsx` */
+export const tableDefName = (areaName: string, ver: number, kind: DdlBasisKind): string => `${safeFilePart(areaName)}_테이블 정의서_v${ver}${kind === 'review' ? '_검토용' : ''}.xlsx`;
+/** Content-Disposition(702) — ASCII 대체 filename + UTF-8 filename* */
+export function contentDisposition(name: string): string {
+  const ascii = [...name].map((c) => (c.charCodeAt(0) < 0x20 || c.charCodeAt(0) > 0x7e || c === '"' || c.charCodeAt(0) === 92 ? '_' : c)).join('');
+  const enc = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${enc}`;
+}
+
+/** 산출물 행 — 생성물 Export의 필수 칸을 모두 채운다(F-442) */
+export const exportItem = (o: Partial<Export> & { id: string }): Export => ({
+  kind: 'table_def', systemCode: 'ERP', areaId: 'a1', ver: 3, basisKind: 'confirmed', docId: 'AP-2026-0012', snapshotHash: CONF.snapshotHash!,
+  fileName: tableDefName('인사관리', o.ver ?? 3, o.basisKind ?? 'confirmed'), by: 'tmodin', byName: '김모델', at: '2026-12-08T09:00:00.000000Z', status: 'done',
+  dbms: 'Oracle', preset: null, options: {}, namingTemplate: { id: 'default', ver: 1 }, typeRulesVer: 1, rendererVer: 1,
+  fileSha256: o.status && o.status !== 'done' ? null : 'a'.repeat(64), bytes: o.status && o.status !== 'done' ? null : 4, lineCount: null, piiCols: 0, reason: null, ...o,
 });
+
+/** 물리명 순(없는 것 뒤 · 논리명 순) — 702 byPhysThenName */
+const byPhysThenName = (a: { phys: string; name: string; id: string }, b: { phys: string; name: string; id: string }) => {
+  if (!!a.phys !== !!b.phys) return a.phys ? -1 : 1;
+  return (a.phys || a.name).localeCompare(b.phys || b.name) || a.id.localeCompare(b.id);
+};
+const live = (m: DdlModel) => m.entities.filter((e) => !e.ref && !e.del);
+const scoped = (m: DdlModel, scope: DdlScope, tables: readonly string[]) => live(m).filter((e) => scope !== 'pick' || tables.includes(e.id));
+const KINDS: readonly string[] = ['confirmed', 'review', 'work', 'ended'];
 
 export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy>; area?: Partial<Area> } = {}): FakeOutputs {
   const f: FakeOutputs = {
@@ -97,9 +137,10 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
     copies: o.copies ?? { conf: { basis: CONF, model: MODEL_OK }, work: { basis: WORK, model: MODEL_OK } },
     extras: true,
     syncPending: 0,
+    typeRulesVer: 1,
     exports: [],
     autoDone: true,
-    piiReason: false,
+    piiAttrs: [],
     queue: {},
     sent: [],
     responder: (url, init) => {
@@ -116,25 +157,30 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
         if (r && r.headers) return new Response(r.body === undefined ? null : typeof r.body === 'string' ? r.body : JSON.stringify(r.body), { status: r.status, headers: r.headers });
         return r;
       };
-      /** 기준 고르기 — snap · basis/ver · 기본(최신 확정본, 없으면 작업본) */
-      const pick = (b: { basis?: string | null; ver?: number | null; snap?: string | null }): FakeCopy | { status: number; body: unknown } => {
-        if (b.snap) {
-          const c = f.copies[`snap:${b.snap}`];
-          if (!c) return notFound;
-          if (c.hidden) return err(403, 'FORBIDDEN', '결재 중인 제출본은 신청자와 결재 담당자만 볼 수 있습니다', c.hidden.step ? { step: c.hidden.step } : undefined);
-          return c;
-        }
-        if (b.basis === 'work') return f.copies.work ?? notFound;
+      const reviewCopy = () => Object.entries(f.copies).find(([k, c]) => k.startsWith('snap:') && c.basis.kind === 'review')?.[1];
+      /** 702 resolveBasis — ① snap ② basis=confirmed&ver ③ basis=work ④ basis=review(결재 중 제출 사본) · ended(snap 필요) ⑤ 기본(최신 확정본 → 볼 수 있는 제출 사본 → 작업본) */
+      const pick = (b: { basis?: string | null; ver?: number | null; snap?: string | null }): FakeCopy | Reply => {
+        const hide = (c: FakeCopy | undefined): FakeCopy | Reply => (!c ? notFound : c.hidden ? forbiddenCopy(c.hidden.step) : c);
+        if (b.snap) return hide(f.copies[`snap:${b.snap}`]);
         if (b.basis === 'confirmed') {
-          if (!b.ver) return err(400, 'VALIDATION_FORMAT', '저장하지 않았습니다. 입력 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요');
-          const c = f.copies[`ver:${b.ver}`] ?? (f.copies.conf?.basis.ver === b.ver ? f.copies.conf : undefined);
-          return c ?? notFound;
+          if (!b.ver) return badFormat('ver');
+          return f.copies[`ver:${b.ver}`] ?? (f.copies.conf?.basis.ver === b.ver ? f.copies.conf! : notFound);
         }
-        const d = f.copies.conf ?? f.copies.work ?? Object.values(f.copies).find((c) => !c.hidden);
-        if (!d) return err(403, 'FORBIDDEN', '결재 중인 제출본은 신청자와 결재 담당자만 볼 수 있습니다');
-        return d;
+        if (b.basis === 'work') return hide(f.copies.work);
+        if (b.basis === 'ended') return badFormat('snap');
+        if (b.basis === 'review') return hide(reviewCopy());
+        if (f.copies.conf) return f.copies.conf;
+        const r = reviewCopy();
+        if (r && !r.hidden) return r;
+        return f.copies.work ? hide(f.copies.work) : forbiddenCopy();
       };
-      const isCopy = (x: unknown): x is FakeCopy => !!x && typeof x === 'object' && 'model' in x;
+      const basisOfQuery = (): { basis: string | null; ver: number | null; snap: string | null } | Reply => {
+        const basis = q.get('basis');
+        if (basis !== null && !KINDS.includes(basis)) return badFormat('basis');
+        const v = q.get('ver');
+        if (v !== null && !/^[1-9]\d*$/.test(v)) return badFormat('ver');
+        return { basis, ver: v ? Number(v) : null, snap: q.get('snap') };
+      };
       const build = (c: FakeCopy, o2: { preset: DdlPreset; scope: DdlScope; tables: string[]; comments: boolean; fk: boolean }) =>
         ddl({
           model: c.model,
@@ -152,7 +198,19 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
         comments: q.get('comments') !== 'false',
         fk: q.get('fk') !== 'false',
       });
-      const basisOfQuery = () => ({ basis: q.get('basis'), ver: q.get('ver') ? Number(q.get('ver')) : null, snap: q.get('snap') });
+      const piiOf = (c: FakeCopy, scope: DdlScope, tables: readonly string[]) => scoped(c.model, scope, tables).flatMap((e) => e.attrs.filter((a) => !a.del && f.piiAttrs.includes(a.id))).length;
+      const fileName = (c: FakeCopy, preset: DdlPreset) => ddlFileName({ schema: safeFilePart(f.system.schema), area: safeFilePart(f.area.name), ver: c.basis.ver, basis: c.basis.kind, preset });
+      /** out.export(가드) — 모델러는 담당 시스템만. 못 하면 403 FORBIDDEN */
+      const canExport = () => {
+        if (!f.me) return false;
+        const a = meToActor(f.me);
+        return canUser(rulesCtxFor(a, TODAY), a, 'out.export', { system: f.system.code });
+      };
+      /** 내려받기 · 만들기 기준 — 확정본 · 결재 중 제출 사본만(M-7). 작업본 · 반려 · 회수는 409 CONFLICT_STATE detail { reason, step? } */
+      const notDownloadable = (c: FakeCopy, action: string): Reply | null =>
+        c.basis.kind === 'work' || c.basis.kind === 'ended'
+          ? err(409, 'CONFLICT_STATE', `${action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요`, { detail: { reason: c.basis.kind, ...(c.basis.kind === 'ended' && c.basis.step ? { step: c.basis.step } : {}) } })
+          : null;
 
       if (path === '/api/v1/auth/me') return f.me ? { status: 200, body: f.me } : err(401, 'AUTH_REQUIRED', 'x');
       if (path === `/api/v1/areas/${f.area.id}` && method === 'GET') return take('area') ?? { status: 200, body: f.area };
@@ -160,81 +218,134 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
       if (path === `/api/v1/areas/${f.area.id}/ddl` && method === 'GET') {
         const r = take('ddl');
         if (r) return r;
-        const c = pick(basisOfQuery());
-        if (!isCopy(c)) return c;
+        const bq = basisOfQuery();
+        if (isReply(bq)) return bq;
+        const c = pick(bq);
+        if (isReply(c)) return c;
         const o2 = optsOfQuery();
         const d = build(c, o2);
-        const view: Record<string, unknown> = {
+        const view: DdlView = {
           basis: c.basis,
           sql: d.text,
-          lineCount: d.lineCount,
+          lineCount: d.text.split('\n').length,
           gate: d.gate,
-          provenance: { snapshotHash: c.basis.snapshotHash, typeRulesVer: 4, namingTemplate: { id: 'default', ver: 1 }, rendererVer: 1 },
-          fileName: ddlFileName({ schema: f.system.schema, area: f.area.id, ver: c.basis.ver, basis: c.basis.kind, preset: o2.preset }),
+          provenance: { snapshotHash: c.basis.snapshotHash, typeRulesVer: f.typeRulesVer, namingTemplate: { id: 'default', ver: 1 }, rendererVer: 1 },
+          fileName: fileName(c, o2.preset),
+          piiCount: piiOf(c, o2.scope, o2.tables),
         };
         if (f.extras) {
-          view.tables = c.model.entities.map((e) => ({ id: e.id, phys: e.phys || null, name: e.name }));
-          view.lineEntity = d.lines.map((l) => l.entityId ?? null);
-          view.syncPending = c.basis.kind === 'work' ? f.syncPending : 0;
+          view.tables = live(c.model)
+            .map((e) => ({ id: e.id, phys: e.phys, name: e.name }))
+            .sort(byPhysThenName)
+            .map((e) => ({ id: e.id, phys: e.phys || null, name: e.name }));
+          view.lineEntity = d.lines.flatMap((l) => l.text.split('\n').map(() => l.entityId ?? null));
         }
+        if (f.syncPending > 0 && c.basis.kind === 'work') view.syncPending = f.syncPending;
         return { status: 200, body: view };
       }
       if (path === `/api/v1/areas/${f.area.id}/ddl/gate` && method === 'GET') {
         const r = take('gate');
         if (r) return r;
-        const c = pick(basisOfQuery());
-        if (!isCopy(c)) return c;
+        const bq = basisOfQuery();
+        if (isReply(bq)) return bq;
+        const c = pick(bq);
+        if (isReply(c)) return c;
         return { status: 200, body: { basis: c.basis, gate: build(c, optsOfQuery()).gate } };
       }
       if (path === `/api/v1/areas/${f.area.id}/ddl/download` && method === 'POST') {
         const r = take('download');
         if (r) return r;
-        if (f.piiReason && !(body as { reason?: string }).reason) return { status: 400, body: { code: 'VALIDATION_REQUIRED_INPUT', message: '사유를 입력하세요', field: 'reason' } };
-        const b = body as { basis?: DdlBasisKind; ver?: number; snap?: string; preset: DdlPreset; scope: DdlScope; tables?: string[]; comments?: boolean; fk?: boolean; expectedHash: string };
+        // ① 본문 형식
+        const b = body as { basis?: DdlBasisKind; ver?: number; snap?: string; preset: DdlPreset; scope: DdlScope; tables?: string[]; comments?: boolean; fk?: boolean; expectedHash: string; reason?: string };
+        if (!b || typeof b !== 'object' || typeof b.expectedHash !== 'string' || !b.preset || !b.scope) return malformed();
+        if (!HASH_RE.test(b.expectedHash)) return badFormat('expectedHash');
+        if (b.basis !== undefined && !KINDS.includes(b.basis)) return badFormat('basis');
+        // ② out.export · 사본 열람 ③ 없음
+        if (!canExport()) return err(403, 'FORBIDDEN', '모델러 · DA · 기관 담당자 · 감리만 DDL을 내려받기할 수 있습니다');
         const c = pick({ basis: b.basis ?? null, ver: b.ver ?? null, snap: b.snap ?? null });
-        if (!isCopy(c)) return c;
-        if (c.basis.kind === 'work' || c.basis.kind === 'ended') return err(409, 'CONFLICT_STATE', 'DDL을 내려받기하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요');
-        if (b.expectedHash !== c.basis.snapshotHash) return err(409, 'CONFLICT_STALE_REVISION', '저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요');
-        const d = build(c, { preset: b.preset, scope: b.scope, tables: b.tables ?? [], comments: b.comments ?? true, fk: b.fk ?? true });
-        if (d.gate.block.length) return err(409, 'CONFLICT_GATE_BLOCKED', '내려받지 않았습니다. 출력 전 점검에 차단 항목이 있습니다. 차단 항목을 고친 뒤 다시 하세요', { block: d.gate.block.length });
-        const name = ddlFileName({ schema: f.system.schema, area: f.area.id, ver: c.basis.ver, basis: c.basis.kind, preset: b.preset });
-        return new Response(String.fromCharCode(0xfeff) + d.text, { status: 200, headers: { 'content-type': 'application/sql; charset=utf-8', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}` } });
+        if (isReply(c)) return c;
+        // ④ 기준 work · ended
+        const st = notDownloadable(c, 'DDL을 내려받기');
+        if (st) return st;
+        // ⑤ 해시 · 기준 종류가 본 것과 다름
+        if (b.expectedHash !== c.basis.snapshotHash || (b.basis && b.basis !== c.basis.kind)) {
+          return err(409, 'CONFLICT_STALE_REVISION', '저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요', { detail: { kind: c.basis.kind, snapshotHash: c.basis.snapshotHash } });
+        }
+        // ⑥ 게이트 B 차단
+        const opts = { preset: b.preset, scope: b.scope, tables: b.tables ?? [], comments: b.comments ?? true, fk: b.fk ?? true };
+        const d = build(c, opts);
+        if (d.gate.block.length) return err(409, 'CONFLICT_GATE_BLOCKED', '내려받지 않았습니다. 출력 전 점검에 차단 항목이 있습니다. 차단 항목을 고친 뒤 다시 하세요', { detail: { block: d.gate.block.length } });
+        // ⑦ 개인정보 사유
+        const pii = piiOf(c, opts.scope, opts.tables);
+        if (pii && !b.reason) return err(400, 'VALIDATION_REQUIRED_INPUT', '저장하지 않았습니다. 사유을(를) 입력하지 않았습니다. 사유을(를) 입력하세요', { field: 'reason', detail: { piiCount: pii } });
+        // ⑧ 산출물 행(done) · 응답
+        const name = fileName(c, b.preset);
+        const id = uuidOf(f.exports.length + 1);
+        f.exports.unshift(exportItem({ id, kind: 'ddl', ver: c.basis.ver, basisKind: c.basis.kind as 'confirmed' | 'review', docId: c.basis.docId, snapshotHash: c.basis.snapshotHash!, fileName: name, preset: b.preset, piiCols: pii, reason: b.reason ?? null }));
+        return new Response(String.fromCharCode(0xfeff) + d.text, { status: 200, headers: { 'content-type': 'application/sql; charset=utf-8', 'content-disposition': contentDisposition(name), 'x-export-id': id } });
       }
       if (path === `/api/v1/areas/${f.area.id}/compliance` && method === 'GET') {
         const r = take('compliance');
         if (r) return r;
-        const c = pick(basisOfQuery());
-        if (!isCopy(c)) return c;
-        const judge = Object.fromEntries(c.model.entities.flatMap((e) => e.attrs.map((a) => [a.id, { s: c.model.extra?.attrs?.[a.id]?.s ?? 'ok' }])));
-        return { status: 200, body: { basis: c.basis, ...complianceOf(c.model, judge) } };
+        const bq = basisOfQuery();
+        if (isReply(bq)) return bq;
+        const c = pick(bq);
+        if (isReply(c)) return c;
+        // 판정은 extra에서만(702 judgeOf) — 없는 속성은 미준수
+        const judge = Object.fromEntries(Object.entries(c.model.extra?.attrs ?? {}).flatMap(([id, x]) => (x?.s ? [[id, { s: x.s }]] : [])));
+        const entities = live(c.model).map((e) => {
+          const one = complianceOf({ entities: [{ ...e, attrs: e.attrs.filter((a) => !a.del) }], relations: [] }, judge);
+          const own = e.phys ? 0 : 1;
+          return { entityId: e.id, name: e.name, phys: e.phys || null, tot: one.tot - 1, bad: one.bad - own, violations: e.attrs.filter((a) => !a.del && !['ok', 'ex', 'req', 'na'].includes(judge[a.id]?.s ?? '')).map((a) => ({ entityId: e.id, attrId: a.id })) };
+        });
+        return { status: 200, body: { basis: c.basis, ...complianceOf(c.model, judge), entities } };
       }
       if (path === `/api/v1/areas/${f.area.id}/exports` && method === 'POST') {
         const r = take('createExport');
         if (r) return r;
-        if (f.piiReason && !(body as { reason?: string }).reason) return { status: 400, body: { code: 'VALIDATION_REQUIRED_INPUT', message: '사유를 입력하세요', field: 'reason' } };
-        const b = body as { kind: 'table_def'; basis?: DdlBasisKind; ver?: number; snap?: string };
+        const b = body as { kind: 'table_def'; basis?: DdlBasisKind; ver?: number; snap?: string; reason?: string };
+        if (!b || b.kind !== 'table_def') return malformed();
+        if (!canExport()) return err(403, 'FORBIDDEN', '모델러 · DA · 기관 담당자 · 감리만 산출물을 만들기할 수 있습니다');
         const c = pick({ basis: b.basis ?? null, ver: b.ver ?? null, snap: b.snap ?? null });
-        if (!isCopy(c)) return c;
-        if (c.basis.kind === 'work' || c.basis.kind === 'ended') return err(409, 'CONFLICT_STATE', '산출물을 만들지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요');
-        const x = exportItem({ id: `x${f.exports.length + 1}`, ver: c.basis.ver, basisKind: c.basis.kind as 'confirmed' | 'review', docId: c.basis.docId, status: 'queued', fileName: `ERP_a1_v${c.basis.ver}_테이블정의서.xlsx` });
-        f.exports.unshift(f.autoDone ? { ...x, status: 'done' } : x);
+        if (isReply(c)) return c;
+        const st = notDownloadable(c, '산출물을 만들기');
+        if (st) return st;
+        const pii = piiOf(c, 'area', []);
+        if (pii && !b.reason) return err(400, 'VALIDATION_REQUIRED_INPUT', '저장하지 않았습니다. 사유을(를) 입력하지 않았습니다. 사유을(를) 입력하세요', { field: 'reason', detail: { piiCount: pii } });
+        const x = exportItem({ id: uuidOf(f.exports.length + 1), ver: c.basis.ver, basisKind: c.basis.kind as 'confirmed' | 'review', docId: c.basis.docId, snapshotHash: c.basis.snapshotHash!, status: 'queued', fileName: tableDefName(f.area.name, c.basis.ver, c.basis.kind), piiCols: pii, reason: b.reason ?? null });
+        f.exports.unshift(f.autoDone ? { ...x, status: 'done', fileSha256: 'b'.repeat(64), bytes: 4 } : x);
         return { status: 202, body: x };
       }
-      if (path === `/api/v1/areas/${f.area.id}/exports` && method === 'GET') return take('exports') ?? { status: 200, body: { items: f.exports, nextCursor: null } };
+      if (path === `/api/v1/areas/${f.area.id}/exports` && method === 'GET') {
+        const r = take('exports');
+        if (r) return r;
+        const cur = q.get('cursor');
+        if (cur !== null && !/^[1-9]\d{3}-\d{2}-\d{2}T[^|]+\|[0-9a-f-]{36}$/i.test(cur)) return malformed('cursor');
+        return { status: 200, body: { items: f.exports, nextCursor: null } };
+      }
       let m = /^\/api\/v1\/exports\/([^/]+)$/.exec(path);
       if (m && method === 'GET') {
         const r = take('export');
         if (r) return r;
-        const x = f.exports.find((e) => e.id === decodeURIComponent(m![1]!));
+        const id = decodeURIComponent(m[1]!);
+        if (!UUID_RE.test(id)) return malformed('id');
+        const x = f.exports.find((e) => e.id === id);
         return x ? { status: 200, body: x } : notFound;
       }
       m = /^\/api\/v1\/exports\/([^/]+)\/file$/.exec(path);
       if (m && method === 'GET') {
         const r = take('file');
         if (r) return r;
-        const x = f.exports.find((e) => e.id === decodeURIComponent(m![1]!));
+        const id = decodeURIComponent(m[1]!);
+        if (!UUID_RE.test(id)) return malformed('id');
+        const x = f.exports.find((e) => e.id === id);
         if (!x) return notFound;
-        return new Response(new Uint8Array([0x50, 0x4b, 3, 4]), { status: 200, headers: { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(x.fileName)}` } });
+        if (!canExport()) return err(403, 'FORBIDDEN', '모델러 · DA · 기관 담당자 · 감리만 산출물을 내려받기할 수 있습니다');
+        // 끝나지 않음 · 실패 → 409 detail { status }, 검토용 행인데 그 문서가 반려 · 회수됨 → 409 detail { reason: 'ended', step }
+        if (x.status !== 'done') return err(409, 'CONFLICT_STATE', '산출물을 내려받기하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요', { detail: { status: x.status } });
+        const doc = x.basisKind === 'review' && x.docId ? f.copies[`snap:${x.docId}`] : undefined;
+        if (doc && doc.basis.kind === 'ended') return err(409, 'CONFLICT_STATE', '산출물을 내려받기하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요', { detail: { reason: 'ended', ...(doc.basis.step ? { step: doc.basis.step } : {}) } });
+        return new Response(new Uint8Array([0x50, 0x4b, 3, 4]), { status: 200, headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'content-disposition': contentDisposition(x.fileName) } });
       }
       return notFound;
     },

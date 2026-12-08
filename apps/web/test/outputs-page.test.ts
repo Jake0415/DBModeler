@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderApp } from './render';
 import { complianceOf } from '@neodb/rules';
-import { MODEL_OK, REVIEW, exportItem, fakeOutputs, installFetch, queryOf, sentOf, type FakeOutputs } from './outputsServer';
+import { CONF, MODEL_OK, REVIEW, exportItem, uuidOf, fakeOutputs, installFetch, queryOf, sentOf, type FakeOutputs } from './outputsServer';
 import { sys } from './catalogServer';
 import { meOf } from './fixtures';
 
@@ -97,9 +97,9 @@ describe('만들기 · 최근 산출물', () => {
     const s = sentOf(f, 'POST', EXPORTS)[0]!;
     expect(s.body).toEqual({ kind: 'table_def', basis: 'confirmed', ver: 3 });
     expect(s.headers.get('idempotency-key')).toBeTruthy();
-    expect(await screen.findByText('ERP_a1_v3_테이블정의서.xlsx을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요')).toBeTruthy();
+    expect(await screen.findByText('인사관리_테이블 정의서_v3.xlsx을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요')).toBeTruthy();
     await waitFor(() => expect($('#recent').textContent).toContain('테이블 정의서'));
-    expect(sentOf(f, 'GET', '/api/v1/exports/x1').length).toBeGreaterThan(0);
+    expect(sentOf(f, 'GET', `/api/v1/exports/${uuidOf(1)}`).length).toBeGreaterThan(0);
   });
   it('[F-318][SC-38] 결과가 불명확(네트워크)하면 다시 눌러도 같은 키 · 409는 알리고 다시 읽음', async () => {
     const f = await open('/outputs?area=a1');
@@ -122,22 +122,22 @@ describe('만들기 · 최근 산출물', () => {
   });
   it('[ST-R08] 최근 만든 산출물 — 행 · 다시 받기(파일 이름 = Content-Disposition) · 만드는 중 표시', async () => {
     await open('/outputs?area=a1', 'tmodin', (f) => {
-      f.exports = [exportItem({ id: 'x9', fileName: 'ERP_a1_v3_테이블정의서.xlsx' }), exportItem({ id: 'x8', status: 'running', kind: 'ddl', basisKind: 'review', ver: 4 })];
+      f.exports = [exportItem({ id: uuidOf(9), fileName: '인사관리_테이블 정의서_v3.xlsx' }), exportItem({ id: uuidOf(8), status: 'running', kind: 'ddl', basisKind: 'review', ver: 4 })];
     });
     await waitFor(() => expect(document.querySelectorAll('#recent tr')).toHaveLength(2));
     const rows = [...document.querySelectorAll('#recent tr')];
-    expect(rows[0]!.textContent).toContain('테이블 정의서인사관리 · v3 확정본tmodin');
+    expect(rows[0]!.textContent).toContain('테이블 정의서인사관리 · v3 확정본김모델');
     expect(rows[1]!.textContent).toContain('DDL 스크립트 (검토용)인사관리 · v4 제출 사본 — 검토용');
     expect(rows[1]!.textContent).toContain('만드는 중');
     fireEvent.click(screen.getByRole('button', { name: '내려받기' }));
-    await waitFor(() => expect(clicks).toEqual(['ERP_a1_v3_테이블정의서.xlsx']));
+    await waitFor(() => expect(clicks).toEqual(['인사관리_테이블 정의서_v3.xlsx']));
   });
 });
 
 describe('권한', () => {
   it('[SC-38] 조회 전용 · 담당 밖 모델러 — 만들기 흐리게 + 이유(산출물 문구), 다시 받기도 흐리게', async () => {
     await open('/outputs?area=a1', 'tview', (f) => {
-      f.exports = [exportItem({ id: 'x9' })];
+      f.exports = [exportItem({ id: uuidOf(9) })];
     });
     expect($('#o-go').title).toBe('조회 전용 — 내려받기는 모델러 · DA · 기관 담당자 · 감리');
     await waitFor(() => expect(screen.getByRole('button', { name: '내려받기' }).getAttribute('aria-disabled')).toBe('true'));
@@ -190,7 +190,7 @@ describe('수정 1(TP2703)', () => {
   });
   it('[TP2703-04] 테이블 정의서 만들기 — 사유를 요구하면 사유 창, 넣어 다시 요청', async () => {
     const f = await open('/outputs?area=a1', 'tmodin', (g) => {
-      g.piiReason = true;
+      g.piiAttrs = ['a12'];
     });
     fireEvent.click($('#o-go'));
     await screen.findByRole('dialog', { name: '개인정보 컬럼이 든 테이블 정의서 만들기' });
@@ -206,9 +206,9 @@ describe('수정 1(TP2703)', () => {
     fireEvent.click($('#o-go'));
     expect(await screen.findByText('이 산출물을 볼 수 없습니다')).toBeTruthy();
     await waitFor(() => expect($('#o-go').getAttribute('aria-busy')).toBeNull());
-    const n = sentOf(f, 'GET', '/api/v1/exports/x1').length;
+    const n = sentOf(f, 'GET', `/api/v1/exports/${uuidOf(1)}`).length;
     await new Promise((r) => setTimeout(r, 1300));
-    expect(sentOf(f, 'GET', '/api/v1/exports/x1').length).toBe(n);
+    expect(sentOf(f, 'GET', `/api/v1/exports/${uuidOf(1)}`).length).toBe(n);
     cleanup();
     vi.unstubAllGlobals();
     const g = await open('/outputs?area=a1');
@@ -282,7 +282,7 @@ describe('수정 2(TP2703-R1)', () => {
   });
   it('[TP2703-R1-04][F-318] 사유를 넣은 만들기가 불명확(네트워크)하면 다시 눌러도 같은 본문(사유 포함) · 같은 키', async () => {
     const f = await open('/outputs?area=a1', 'tmodin', (g) => {
-      g.piiReason = true;
+      g.piiAttrs = ['a12'];
     });
     fireEvent.click($('#o-go'));
     await screen.findByRole('dialog', { name: '개인정보 컬럼이 든 테이블 정의서 만들기' });
@@ -330,5 +330,27 @@ describe('703b(F-446 · 702 실제 계약)', () => {
     expect(screen.getByRole('link', { name: 'DDL 화면' }).getAttribute('href')).toBe('/ddl?area=a1&ver=3');
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
     await waitFor(() => expect($<HTMLSelectElement>('#o-ver').value).toBe('snap:REQ-2026-0011'));
+  });
+});
+
+describe('703b — 702 실제 응답 · 오류(F-442)', () => {
+  it('[F-442][ST-R08] 다시 받기 — 그 검토용 문서가 반려 · 회수됐으면 409 CONFLICT_STATE(서버 문구) · 받지 않고 목록 다시 읽음', async () => {
+    const f = await open('/outputs?area=a1', 'tmodin', (g) => {
+      g.copies['snap:REQ-2026-0009'] = { basis: { ...REVIEW, docId: 'REQ-2026-0009', kind: 'ended', step: 'rejected' }, model: MODEL_OK };
+      g.exports = [exportItem({ id: uuidOf(5), basisKind: 'review', ver: 4, docId: 'REQ-2026-0009' })];
+    });
+    await waitFor(() => expect(document.querySelectorAll('#recent tr')).toHaveLength(1));
+    const before = sentOf(f, 'GET', EXPORTS).length;
+    fireEvent.click(screen.getByRole('button', { name: '내려받기' }));
+    expect(await screen.findByText('산출물을 내려받기하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요')).toBeTruthy();
+    await waitFor(() => expect(sentOf(f, 'GET', EXPORTS).length).toBeGreaterThan(before));
+    expect(clicks).toEqual([]);
+  });
+  it('[F-442][SC-38] 만들기 응답은 생성물 Export 꼴(UUID · 필수 칸) — 진행 조회도 그 id로', async () => {
+    const f = await open('/outputs?area=a1');
+    fireEvent.click($('#o-go'));
+    await waitFor(() => expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(1));
+    await waitFor(() => expect(sentOf(f, 'GET', `/api/v1/exports/${uuidOf(1)}`).length).toBeGreaterThan(0));
+    expect(f.exports[0]).toMatchObject({ id: uuidOf(1), dbms: 'Oracle', typeRulesVer: 1, namingTemplate: { id: 'default', ver: 1 }, piiCols: 0, snapshotHash: CONF.snapshotHash });
   });
 });

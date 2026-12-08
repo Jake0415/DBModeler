@@ -20,9 +20,10 @@ import {
   sqlLinesOf,
   srcBannerOf,
 } from '../src/pages/ddl/ddlRules';
-import { ddlQuery, fileNameOf } from '../src/pages/ddl/outputsPort';
+import { ddlQuery, fileNameOf, piiCountOf, snapshotDenied, staleOf, stateConflictOf } from '../src/pages/ddl/outputsPort';
+import { reasonHintOf } from '../src/pages/ddl/ReasonDialog';
 import { complianceSummaryOf, ddlCardHref, exportBasisOf, goWhyOf, noteOf, recentRowOf, verOptionsOf } from '../src/pages/outputs/outputsRules';
-import { CONF, ENDED, REVIEW, WORK, exportItem } from './outputsServer';
+import { CONF, ENDED, REVIEW, WORK, exportItem, uuidOf } from './outputsServer';
 import { meOf } from './fixtures';
 import { TEST_ACCOUNTS } from '@neodb/domain';
 
@@ -160,7 +161,7 @@ describe('복사 · 내려받기', () => {
     expect(sqlLinesOf('a\nb\n')).toEqual(['a', 'b']);
     expect(sqlLinesOf('')).toEqual([]);
     expect(copyToastOf(7)).toBe('SQL 7줄을 클립보드에 복사했습니다');
-    expect(downloadToastOf('ERP_a1_v3.sql', 7)).toBe('ERP_a1_v3.sql을(를) 내려받았습니다 — 7줄 · UTF-8 · 감사 로그에 기록');
+    expect(downloadToastOf('ERP_인사관리_v3.sql', 7)).toBe('ERP_인사관리_v3.sql을(를) 내려받았습니다 — 7줄 · UTF-8 · 감사 로그에 기록');
   });
   it('[BH-ddl-023] Content-Disposition 이름 · 쿼리(FK는 CREATE에서만 · 테이블은 선택한 테이블일 때만)', () => {
     expect(fileNameOf("attachment; filename*=UTF-8''ERP_%EC%9D%B8%EC%82%AC_v3.sql", 'x.sql')).toBe('ERP_인사_v3.sql');
@@ -173,8 +174,12 @@ describe('복사 · 내려받기', () => {
   });
   it('[BH-ddl-039] 실패 — 409 세 가지 · 403 · 네트워크: 문구와 다시 읽기', () => {
     const e = (code: string, detail?: unknown) => ({ code, message: '요청을 처리하지 않았습니다. 원인입니다. 다시 하세요', ...(detail ? { detail } : {}) }) as Parameters<typeof downloadFailOf>[1];
-    expect(downloadFailOf(409, e('CONFLICT_STALE_REVISION', { step: 'withdrawn' }), REVIEW)).toEqual({ text: 'REQ-2026-0011의 상태가 바뀌어(회수됨) 내려받지 않았습니다 — 지금 상태로 다시 열었습니다', reload: true });
-    expect(downloadFailOf(409, e('CONFLICT_STATE', { step: 'done' }), REVIEW).text).toBe('REQ-2026-0011의 상태가 바뀌어(완료) 내려받지 않았습니다 — 지금 상태로 다시 열었습니다');
+    // 702 실제 detail — STALE { kind, snapshotHash }(종류가 바뀌었을 때만 괄호), STATE { reason, step? }
+    expect(downloadFailOf(409, e('CONFLICT_STALE_REVISION', { kind: 'confirmed', snapshotHash: CONF.snapshotHash }), REVIEW)).toEqual({ text: 'REQ-2026-0011의 상태가 바뀌어(확정됨) 내려받지 않았습니다 — 지금 상태로 다시 열었습니다', reload: true });
+    expect(downloadFailOf(409, e('CONFLICT_STALE_REVISION', { kind: 'review', snapshotHash: REVIEW.snapshotHash }), REVIEW).text).toBe('REQ-2026-0011의 상태가 바뀌어 내려받지 않았습니다 — 지금 상태로 다시 열었습니다');
+    expect(downloadFailOf(409, e('CONFLICT_STATE', { reason: 'ended', step: 'withdrawn' }), REVIEW).text).toBe('REQ-2026-0011의 상태가 바뀌어(회수됨) 내려받지 않았습니다 — 지금 상태로 다시 열었습니다');
+    expect(downloadFailOf(409, e('CONFLICT_STATE', { reason: 'ended' }), REVIEW).text).toBe('REQ-2026-0011의 상태가 바뀌어(반려 · 회수됨) 내려받지 않았습니다 — 지금 상태로 다시 열었습니다');
+    expect(downloadFailOf(409, e('CONFLICT_STALE_REVISION', { kind: 'ended', snapshotHash: null }), REVIEW).text).toBe('REQ-2026-0011의 상태가 바뀌어(반려 · 회수됨) 내려받지 않았습니다 — 지금 상태로 다시 열었습니다');
     expect(downloadFailOf(409, e('CONFLICT_STATE'), REVIEW).text).toBe('REQ-2026-0011의 상태가 바뀌어 내려받지 않았습니다 — 지금 상태로 다시 열었습니다');
     expect(downloadFailOf(409, e('CONFLICT_STALE_REVISION'), { ...CONF, docId: null })).toEqual({ text: 'v3 확정본이 바뀌어 내려받지 않았습니다 — 지금 상태로 다시 열었습니다', reload: true });
     const gb = downloadFailOf(409, { code: 'CONFLICT_GATE_BLOCKED', message: '내려받지 않았습니다. 출력 전 점검에 차단 항목이 있습니다. 고치세요' }, CONF);
@@ -222,7 +227,37 @@ describe('산출물(SC-38 최소분)', () => {
     expect(goWhyOf('cmp', 'confirmed', 'ok')).toBe('이 산출물은 아직 만들 수 없습니다 — 지금은 테이블 정의서만 만듭니다');
   });
   it('[ST-R08] 최근 만든 산출물 행 — 일시 · 이름 · 기준 · 만든 사람', () => {
-    expect(recentRowOf(exportItem({ id: 'x1', at: '2026-12-08T09:05:00Z' }), '인사관리')).toEqual({ when: localWhen('2026-12-08T09:05:00Z'), what: '테이블 정의서', basis: '인사관리 · v3 확정본', by: 'tmodin' });
-    expect(recentRowOf(exportItem({ id: 'x2', kind: 'ddl', basisKind: 'review', ver: 4 }), '인사관리')).toMatchObject({ what: 'DDL 스크립트 (검토용)', basis: '인사관리 · v4 제출 사본 — 검토용' });
+    expect(recentRowOf(exportItem({ id: uuidOf(1), at: '2026-12-08T09:05:00Z' }), '인사관리')).toEqual({ when: localWhen('2026-12-08T09:05:00Z'), what: '테이블 정의서', basis: '인사관리 · v3 확정본', by: '김모델' });
+    expect(recentRowOf(exportItem({ id: uuidOf(3), byName: undefined }), '인사관리').by).toBe('tmodin');
+    expect(recentRowOf(exportItem({ id: uuidOf(2), kind: 'ddl', basisKind: 'review', ver: 4 }), '인사관리')).toMatchObject({ what: 'DDL 스크립트 (검토용)', basis: '인사관리 · v4 제출 사본 — 검토용' });
+  });
+});
+
+describe('702 오류 detail 좁히기(F-433)', () => {
+  it('[F-433][BH-ddl-005] 403 FORBIDDEN detail.reason snapshot만 사본 열람 거절 · step은 반려 · 회수만', () => {
+    expect(snapshotDenied(403, { code: 'FORBIDDEN', detail: { reason: 'snapshot' } })).toEqual({});
+    expect(snapshotDenied(403, { code: 'FORBIDDEN', detail: { reason: 'snapshot', step: 'rejected' } })).toEqual({ step: 'rejected' });
+    expect(snapshotDenied(403, { code: 'FORBIDDEN', detail: { reason: 'snapshot', step: 'done' } })).toEqual({});
+    expect(snapshotDenied(403, { code: 'FORBIDDEN' })).toBeNull();
+    expect(snapshotDenied(403, { code: 'FORBIDDEN_SCOPE', detail: { reason: 'snapshot' } })).toBeNull();
+    expect(snapshotDenied(409, { code: 'FORBIDDEN', detail: { reason: 'snapshot' } })).toBeNull();
+  });
+  it('[F-433][BH-ddl-039] 409 CONFLICT_STATE { reason, step? } | { status } · CONFLICT_STALE_REVISION { kind, snapshotHash }', () => {
+    expect(stateConflictOf({ code: 'CONFLICT_STATE', detail: { reason: 'ended', step: 'withdrawn' } })).toEqual({ reason: 'ended', step: 'withdrawn' });
+    expect(stateConflictOf({ code: 'CONFLICT_STATE', detail: { reason: 'work' } })).toEqual({ reason: 'work' });
+    expect(stateConflictOf({ code: 'CONFLICT_STATE', detail: { status: 'running' } })).toEqual({ status: 'running' });
+    expect(stateConflictOf({ code: 'CONFLICT_STATE', detail: [1] })).toEqual({});
+    expect(stateConflictOf({ code: 'CONFLICT_STALE_REVISION' })).toBeNull();
+    expect(staleOf({ code: 'CONFLICT_STALE_REVISION', detail: { kind: 'confirmed', snapshotHash: CONF.snapshotHash } })).toEqual({ kind: 'confirmed', snapshotHash: CONF.snapshotHash });
+    expect(staleOf({ code: 'CONFLICT_STALE_REVISION', detail: { kind: 'x', snapshotHash: null } })).toEqual({ snapshotHash: null });
+    expect(staleOf({ code: 'CONFLICT_STATE' })).toBeNull();
+  });
+  it('[F-433][BH-ddl-023] 400 사유 요구의 detail.piiCount · 사유 창 안내', () => {
+    expect(piiCountOf({ code: 'VALIDATION_REQUIRED_INPUT', field: 'reason', detail: { piiCount: 2 } })).toBe(2);
+    expect(piiCountOf({ code: 'VALIDATION_REQUIRED_INPUT', field: 'reason' })).toBeNull();
+    expect(piiCountOf({ code: 'VALIDATION_REQUIRED_INPUT', detail: { piiCount: -1 } })).toBeNull();
+    expect(reasonHintOf(2)).toBe('개인정보 컬럼 2개가 들어 있습니다 — 내려받기 기록과 함께 감사 로그에 남습니다');
+    expect(reasonHintOf(null)).toBe('내려받기 기록과 함께 감사 로그에 남습니다');
+    expect(reasonHintOf(0)).toBe('내려받기 기록과 함께 감사 로그에 남습니다');
   });
 });

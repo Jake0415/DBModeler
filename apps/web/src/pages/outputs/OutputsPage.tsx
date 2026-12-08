@@ -20,7 +20,8 @@ import { AreaCrumbs, AreaFail, AreaNav, NEED_VIEW, useAreaSystem } from '../ddl/
 import { OutputsError } from '../ddl/DdlPage';
 import { confirmedVerOf, exportAccessOf, hiddenOf } from '../ddl/ddlRules';
 import { ReasonDialog, isReasonRequired } from '../ddl/ReasonDialog';
-import { createExport, downloadExportFile, getCompliance, getExport, listExports, saveBlob, type Compliance, type ExportItem } from '../ddl/outputsPort';
+import { createExport, downloadExportFile, getCompliance, getExport, listExports, piiCountOf, saveBlob, snapshotDenied, type Compliance, type ExportItem } from '../ddl/outputsPort';
+import type { ExportCreate } from '@neodb/api-client';
 import { OUT_CARDS, cardKeyOf, complianceSummaryOf, ddlCardHref, exportBasisOf, goWhyOf, noteOf, recentRowOf, verOptionsOf, type CardKey } from './outputsRules';
 
 export function OutputsPage() {
@@ -33,7 +34,7 @@ export function OutputsPage() {
   return <OutputsScreen key={area.id} areaId={area.id} />;
 }
 
-type ExportBody = { kind: 'table_def'; basis?: DdlBasisKind; ver?: number; snap?: string; reason?: string };
+type ExportBody = ExportCreate;
 
 const kindOfValue = (v: string): DdlBasisKind => (v === 'conf' ? 'confirmed' : v.startsWith('snap:') ? 'review' : 'work');
 
@@ -71,7 +72,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const [ver, setVer] = useState<string>(() => verOptionsOf(area!.version, null)[0]?.[0] ?? '');
   const [making, setMaking] = useState<{ id: string; label: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [ask, setAsk] = useState(false);
+  const [ask, setAsk] = useState<{ piiCount: number | null } | null>(null);
   /** 결과가 불명확했던 만들기 요청 — 본문(사유 포함)과 키를 함께 보관해 다시 누르면 그대로 보낸다(F-318 · R1-04) */
   const [unclear, setUnclear] = useState<{ body: ExportBody; key: string } | null>(null);
   useDocTitle('산출물');
@@ -92,15 +93,16 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const verNow = isSnap || !ver.startsWith('snap:') ? ver : 'conf';
   const basisQ = exportBasisOf(verNow, confVer);
   const snapErr = snapQ.error instanceof OutputsError ? snapQ.error : null;
-  const snapRefused = !!snapErr && ((snapErr.status === 403 && snapErr.error.code === 'FORBIDDEN') || snapErr.status === 404);
+  /** 열람 거절(403 FORBIDDEN detail.reason 'snapshot') · 없음(404) — 다시 묻지 않는다 */
+  const snapDenied = snapErr ? snapshotDenied(snapErr.status, snapErr.error) : null;
+  const snapRefused = !!snapErr && (!!snapDenied || snapErr.status === 404);
   /** 복구할 수 있는 확인 실패(네트워크 · 5xx 등) — 안내 + [다시 시도], 그동안 확정본은 쓸 수 있다(R1-03) */
   const snapFailed = !!snapQ.error && !snapRefused && !(snapErr && (snapErr.status === 401 || snapErr.status === 403));
   useEffect(() => {
     if (!snapRefused || !snap || deniedSnap === snap) return;
-    const st = (snapErr!.error.detail as { step?: unknown } | undefined)?.step;
     setDeniedSnap(snap);
-    toast(snapErr!.status === 404 ? snapErr!.error.message : hiddenOf(snap, st === 'rejected' || st === 'withdrawn' ? st : undefined, area!.version.ver).toast, 'info');
-  }, [snapRefused, deniedSnap, snapErr, snap, area, toast]);
+    toast(snapErr!.status === 404 ? snapErr!.error.message : hiddenOf(snap, snapDenied?.step, area!.version.ver).toast, 'info');
+  }, [snapRefused, snapDenied, deniedSnap, snapErr, snap, area, toast]);
   const snapPending = !!snap && deniedSnap !== snap && !snapQ.data && !snapQ.error;
   const kind: DdlBasisKind = isSnap ? (snapQ.data?.basis.kind ?? 'review') : kindOfValue(ver.startsWith('snap:') ? 'conf' : ver);
   const access = exportAccessOf(me, today, system!.code);
@@ -196,7 +198,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
         return;
       }
       if (isReasonRequired(r.status, r.error)) {
-        setAsk(true);
+        setAsk({ piiCount: piiCountOf(r.error) });
         return;
       }
       const known = r.status > 0 && r.status < 500;
@@ -409,9 +411,10 @@ function OutputsScreen({ areaId }: { areaId: string }) {
             {ask ? (
               <ReasonDialog
                 title="개인정보 컬럼이 든 테이블 정의서 만들기"
-                onCancel={() => setAsk(false)}
+                piiCount={ask.piiCount}
+                onCancel={() => setAsk(null)}
                 onOk={(v) => {
-                  setAsk(false);
+                  setAsk(null);
                   void onGo(v);
                 }}
               />

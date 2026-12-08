@@ -90,6 +90,6 @@ export function recentRowOf(x: ExportItem, areaName: string): { when: string; wh
     when: Number.isNaN(d.getTime()) ? x.at : `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`,
     what: `${KIND_NAME[x.kind]}${review ? ' (검토용)' : ''}`,
     basis: `${areaName} · ${review ? `v${x.ver} 제출 사본 — 검토용` : `v${x.ver} 확정본`}`,
-    by: x.by,
+    by: x.byName ?? x.by,
   };
 }

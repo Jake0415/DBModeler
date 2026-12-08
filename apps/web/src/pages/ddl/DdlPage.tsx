@@ -42,7 +42,7 @@ import {
   srcBannerOf,
   type ViewState,
 } from './ddlRules';
-import { downloadDdl, getDdl, getDdlGate, saveBlob, type BasisQuery, type DdlBasis, type DdlOptions, type DdlView, type GateBFinding } from './outputsPort';
+import { downloadDdl, getDdl, getDdlGate, piiCountOf, saveBlob, snapshotDenied, type BasisQuery, type DdlBasis, type DdlOptions, type DdlView, type GateBFinding } from './outputsPort';
 
 export class OutputsError extends Error {
   constructor(
@@ -96,7 +96,8 @@ function DdlScreen({ areaId }: { areaId: string }) {
   const [comments, setComments] = useState(true);
   const [fk, setFk] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [ask, setAsk] = useState(false);
+  /** 개인정보 사유 창 — piiCount = 개인정보 컬럼 수(미리보기 piiCount 또는 400 detail.piiCount, 모르면 null) */
+  const [ask, setAsk] = useState<{ piiCount: number | null } | null>(null);
   const basisRef = useRef<HTMLSelectElement>(null);
   const focusTold = useRef<string | null>(null);
   const hiddenTold = useRef<string | null>(null);
@@ -128,9 +129,9 @@ function DdlScreen({ areaId }: { areaId: string }) {
   const sysCount = useQuery(countQ('sys'));
 
   const err = ddlQ.error instanceof OutputsError ? ddlQ.error : null;
-  const hiddenByServer = !!err && err.status === 403 && err.error.code === 'FORBIDDEN' && (!!search.snap || area!.version.state === 'review');
-  const hiddenStep = hiddenByServer ? ((err!.error.detail as { step?: unknown } | undefined)?.step as 'rejected' | 'withdrawn' | undefined) : undefined;
-  const hidden = hiddenByServer ? hiddenOf(search.snap, hiddenStep === 'rejected' || hiddenStep === 'withdrawn' ? hiddenStep : undefined, area!.version.ver) : null;
+  /** 사본 열람 거절(403 FORBIDDEN detail.reason 'snapshot') — 결재 중 · 반려 · 회수 사본, 결재 중 작업 버전의 작업본 · 기본 기준(702) */
+  const denied = err ? snapshotDenied(err.status, err.error) : null;
+  const hidden = denied ? hiddenOf(search.snap, denied.step, area!.version.ver) : null;
   const shown = hidden ? undefined : ddlQ.data;
   const view = shown?.view;
   /** 옵션을 바꾼 뒤 새 응답을 기다리는 동안 — 보이는 것은 이전 조건(또는 캐시)의 미리보기 · 점검 */
@@ -208,6 +209,11 @@ function DdlScreen({ areaId }: { areaId: string }) {
       return;
     }
     if (blocked || stale) return;
+    // 미리보기가 개인정보 컬럼을 알려 주면 사유를 먼저 묻는다 — 서버도 범위 · 열람 · 409 검사 뒤 같은 사유를 요구한다(702 ⑦)
+    if (!reason && (view.piiCount ?? 0) > 0) {
+      setAsk({ piiCount: view.piiCount ?? null });
+      return;
+    }
     setBusy(true);
     const o = shown.opts;
     const body = {
@@ -233,7 +239,7 @@ function DdlScreen({ areaId }: { areaId: string }) {
         return;
       }
       if (isReasonRequired(r.status, r.error)) {
-        setAsk(true);
+        setAsk({ piiCount: piiCountOf(r.error) });
         return;
       }
       if (r.status === 403 && r.error.code === 'FORBIDDEN_SCOPE') {
@@ -414,9 +420,10 @@ function DdlScreen({ areaId }: { areaId: string }) {
             {ask ? (
               <ReasonDialog
                 title="개인정보 컬럼이 든 DDL 내려받기"
-                onCancel={() => setAsk(false)}
+                piiCount={ask.piiCount}
+                onCancel={() => setAsk(null)}
                 onOk={(v) => {
-                  setAsk(false);
+                  setAsk(null);
                   void onDownload(v);
                 }}
               />
