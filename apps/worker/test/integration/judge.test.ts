@@ -409,6 +409,24 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     expect(api).toEqual(Object.fromEntries(['m1', 'm2', 'm3'].map((id) => [id, [r[id]!.st, r[id]!.code, x[id]!.reason]])));
   });
 
+  it('[TP2602s-R1-01] 연결 항목 이름은 openItemOf와 같게(after.name 우선 · trim, 탭 포함) · 반려는 그 항목의 상태로 — api와 같은 판정', async () => {
+    const TAB = String.fromCharCode(9);
+    await app.pool.query("insert into appr.documents (id, type, step, line, req, key, why, done_at) values ('D-T6S1', 'dict', 'done', '{da}', 'tmod', 'dict:D-T6S1', '사전', now()), ('D-T6S2', 'dict', 'da', '{da}', 'tmod', 'dict:D-T6S2', '사전', null)");
+    await app.pool.query("insert into appr.doc_items (doc_id, key, seq, kind, op, name, abbr, after) values ('D-T6S1', 'k1', 1, 'term', 'add', '옛이름', 'OLD', $1)", [JSON.stringify({ name: TAB + '예치기간' + TAB })]);
+    await app.pool.query("insert into appr.doc_items (doc_id, key, seq, kind, op, name, abbr, after, status, reject_why, rejected_by, rejected_at) values ('D-T6S2', 'k1', 1, 'term', 'add', '옛이름', 'OLD', '{\"name\": \"예치금액\"}', 'rejected', '반려', 'tda', now())");
+    const a = await ensureArea(app.pool, { system: 'JT6' });
+    const w = new Work(a, 'JT6').entity('e1', '예치', 'TB_DPS2', [at('r1', '예치기간'), at('r2', '예치금액')]);
+    setAttrStd(w.doc, 'e1', 'r1', { s: 'req', reqDoc: 'D-T6S1' });
+    setAttrStd(w.doc, 'e1', 'r2', { s: 'req', reqDoc: 'D-T6S2' });
+    await w.save();
+    await scan();
+    const r = await attrRows(a);
+    expect([r.r1!.st, r.r1!.code]).toEqual(['ok', 'T-DONE']);
+    expect([r.r2!.st, r.r2!.code]).toEqual(['comb', 'T-ENDED']);
+    const run = await runModelCheck(app.db, checkModelOf(toSnapshot(w.doc) as unknown as Record<string, unknown>), defaultCheckPolicy());
+    expect(Object.fromEntries(run.rows.filter((v) => v.ai).map((v) => [v.ai!, v.code]))).toEqual({ r1: 'T-DONE', r2: 'T-ENDED' });
+  });
+
   describe('[ARCH-13.3] 사전 신청 전이 → appr.notify outbox → 영향 머리 stale → full → fresh(TP2502-01)', () => {
     const wakes: string[] = [];
     const sender: JobSender = { send: async (name) => { wakes.push(name); return 'id'; } };

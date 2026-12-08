@@ -181,7 +181,7 @@ describe('rules.stdJudge — F-483 연결 용어 삭제 + 속성 이름 규칙 �
 });
 
 describe('rules.stdJudge — 문서 표시 확인(T-P2-602s 수정 1 · D-057)', () => {
-  const one = (attrs: ModelCheckAttr[], extra: ModelCheckModel['extra'], o: { entName?: string; entries?: CheckDictEntry[]; docs?: Record<string, { step: string; items?: Array<{ kind: string; name: string }>; rejected?: string[] }> } = {}) =>
+  const one = (attrs: ModelCheckAttr[], extra: ModelCheckModel['extra'], o: { entName?: string; entries?: CheckDictEntry[]; docs?: Record<string, { step: string; items?: Array<{ kind: string; name: string; rejected?: boolean }> }> } = {}) =>
     stdJudge({ entities: [{ id: 'e1', name: o.entName ?? '고객기본', phys: o.entName ? '' : 'TB_CUST_M', desc: '고객 기본', ref: null, attrs }], relations: [], extra }, { entries: o.entries ?? entries }, { policy: defaultCheckPolicy(), docs: o.docs ?? {} });
   it('[TP2602s-01][F-572] req 연결은 사전 신청 문서에 같은 이름 · 종류 항목이 있을 때만 — 문서 없음 · 항목 없음 · 다른 종류면 일반 판정', () => {
     const m = (reqDoc: string) => ({ attrs: { x1: { s: 'req' as const, reqDoc } } });
@@ -212,5 +212,46 @@ describe('rules.stdJudge — 문서 표시 확인(T-P2-602s 수정 1 · D-057)',
     expect(r('고객번호', undefined, entries.map((x) => (x.name === '고객번호' && x.kind === 'term' ? { ...x, ver: 0 } : x)))).toMatchObject({ code: 'T-COMB' }); // 반영 전
     expect(r('고객번호', undefined, entries.map((x) => (x.name === '고객번호' && x.kind === 'term' ? { ...x, kind: 'entity-term' as const } : x)))).toMatchObject({ code: 'T-COMB' }); // 다른 종류
     expect(r('고객명')).toMatchObject({ st: 'comb', code: 'T-GONE', gone: true });
+  });
+});
+
+describe('rules.stdJudge — 재리뷰 1(T-P2-602s 수정 2)', () => {
+  it('[TP2602s-R1-01] 연결 항목의 반려는 종류 · 이름이 맞은 그 항목의 상태로 — 맞은 항목이 모두 반려면 T-ENDED, 하나라도 살아 있으면 문서 단계', () => {
+    const r = (items: Array<{ kind: string; name: string; rejected?: boolean }>, step = 'da') =>
+      stdJudge({ entities: [{ id: 'e1', name: '고객기본', phys: 'TB_CUST_M', desc: '고객 기본', ref: null, attrs: [A('x1', '고객등급코드')] }], relations: [], extra: { attrs: { x1: { s: 'req', reqDoc: 'D1' } } } },
+        { entries }, { policy: defaultCheckPolicy(), docs: { D1: { step, items } } })[0]!;
+    expect(r([{ kind: 'term', name: '고객등급코드', rejected: true }])).toMatchObject({ st: 'comb', code: 'T-ENDED' });
+    expect(r([{ kind: 'term', name: '고객등급코드', rejected: true }], 'done')).toMatchObject({ code: 'T-ENDED' });
+    expect(r([{ kind: 'term', name: '고객등급코드' }, { kind: 'term', name: '다른용어', rejected: true }], 'done')).toMatchObject({ st: 'ok', code: 'T-DONE' });
+    expect(r([{ kind: 'term', name: '고객등급코드', rejected: true }, { kind: 'term', name: '고객등급코드' }])).toMatchObject({ code: 'T-WAIT' });
+  });
+
+  it('[TP2602s-R1-02][F-594] 같은 속성 id가 두 엔터티에 — 판정은 (엔터티 id, 속성 id)로: 앞 미등록 속성의 attrStd 막음이 뒤 비대상 판정에 덮이지 않음', () => {
+    const m: ModelCheckModel = {
+      entities: [
+        { id: 'e1', name: '고객기본', phys: 'TB_CUST_M', desc: '고객 기본', ref: null, attrs: [A('x1', '알수없음', { pk: true, nn: true })] },
+        { id: 'e2', name: '주문기본', phys: 'TB_ORD_M', desc: '주문 기본', ref: null, attrs: [A('x1', '등록일시', { phys: 'REG_DT', pk: true, nn: true })] },
+      ],
+      relations: [],
+    };
+    const rows = stdJudge(m, { entries }, { policy: defaultCheckPolicy(), docs: {} });
+    expect(rows.filter((r) => !r.entRow).map((r) => [r.e, r.code])).toEqual([['e1', 'W-UNREG'], ['e2', 'X-NA-RULE']]);
+    const map = stdJudgeMap(rows);
+    expect(map.byEnt).toEqual({ e1: { x1: { s: 'unreg' } }, e2: { x1: { s: 'na' } } });
+    const r = modelCheck(m, { policy: defaultCheckPolicy(), judge: map });
+    expect(r.items.filter((x) => x.grp === 'std' && x.ai === 'x1').map((x) => [x.e, x.code, x.lvl])).toEqual([['e1', 'attrStd', 'block']]);
+  });
+
+  it('[TP2602s-R1-02] 같은 속성 id의 표시(본문 extra 병합으로 들어온 것 포함)는 어느 속성 것인지 몰라 판정에 쓰지 않는다', () => {
+    const m: ModelCheckModel = {
+      entities: [
+        { id: 'e1', name: '고객기본', phys: 'TB_CUST_M', desc: '고객 기본', ref: null, attrs: [A('x1', '알수없음'), A('y1', '예외속성')] },
+        { id: 'e2', name: '주문기본', phys: 'TB_ORD_M', desc: '주문 기본', ref: null, attrs: [A('x1', '주문번호')] },
+      ],
+      relations: [],
+      extra: { attrs: { x1: { s: 'ex', exReason: '외부' }, y1: { s: 'ex', exReason: '외부' } } },
+    };
+    const rows = stdJudge(m, { entries }, { policy: defaultCheckPolicy(), docs: {} });
+    expect(rows.filter((r) => !r.entRow).map((r) => [r.e, r.ai, r.code])).toEqual([['e1', 'x1', 'W-UNREG'], ['e1', 'y1', 'X-EX'], ['e2', 'x1', 'T-HAVE']]);
   });
 });

@@ -45,10 +45,11 @@ export interface StdJudgeDict {
 
 /**
  * 연결 신청 문서(사전 신청 문서만 — 부르는 쪽이 type = 'dict'로 읽는다) — step = 결재 단계(done · rejected · withdrawn · 그 밖은 진행 중),
- * items = 추가 신청 항목(종류 · 이름 — 반려된 항목 포함), rejected = 항목별 반려된 이름.
+ * items = 추가 신청 항목(종류 · 이름 — 부르는 쪽이 사전 항목 변환(toCheckItem · openItemOf)과 같은 이름으로, 반려된 항목은 rejected: true).
  * 연결은 같은 이름 · 종류(속성 = term, 엔터티 행 = entity-term) 항목이 items에 있을 때만 인정한다(TP2602s-01 · D-057) — 없으면 연결 없음(일반 판정).
+ * 반려는 그 맞은 항목의 상태로 본다(TP2602s-R1-01) — 맞은 항목이 모두 반려면 끝남(T-ENDED).
  */
-export interface StdJudgeDoc { step: string; items?: ReadonlyArray<{ kind: string; name: string }>; rejected?: readonly string[] }
+export interface StdJudgeDoc { step: string; items?: ReadonlyArray<{ kind: string; name: string; rejected?: boolean }> }
 
 export interface StdJudgeOptions {
   /** 검수 기준(P-RULE — 속성 이름 규칙) */
@@ -97,8 +98,9 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
   const gone = new Set([...dict.entries.filter((x) => x.kind === 'term' && x.status === 'archived').map((x) => x.name), ...(dict.purged ?? [])].filter((n) => !liveTerms.has(n)));
   const linkState = (docId: string | undefined, name: string, kind: 'term' | 'entity-term'): Link => {
     const d = docId ? docs[docId] : undefined;
-    if (!d || !d.items?.some((x) => x.kind === kind && x.name === name)) return { s: 'none' };
-    if (d.rejected?.includes(name)) return { s: 'ended' };
+    const hit = d?.items?.filter((x) => x.kind === kind && x.name === name) ?? [];
+    if (!d || !hit.length) return { s: 'none' };
+    if (hit.every((x) => x.rejected)) return { s: 'ended' };
     return { s: d.step === 'done' ? 'done' : d.step === 'rejected' || d.step === 'withdrawn' ? 'ended' : 'live' };
   };
   const linked = (L: Link): Pick<StdJudgeRow, 'st' | 'code' | 's'> =>
@@ -106,6 +108,9 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
   const ctx = { dict: dict.entries, open };
   const rows: StdJudgeRow[] = [];
   const ex = model.extra ?? {};
+  // 같은 속성 id가 두 엔터티 이상에 있으면 extra.attrs[id]가 어느 속성 것인지 모른다 — 그 표시는 쓰지 않는다(TP2602s-04 · R1-02, 본문 extra 병합 경로 포함)
+  const seenA = new Set<string>(), dupA = new Set<string>();
+  for (const e of model.entities) for (const a of e.attrs) (seenA.has(a.id) ? dupA : seenA).add(a.id);
 
   for (const e of model.entities) {
     if (e.del != null || e.ref) continue;
@@ -121,7 +126,7 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
 
     for (const a of e.attrs) {
       if (a.del != null) continue;
-      const mark = ex.attrs?.[a.id];
+      const mark = dupA.has(a.id) ? undefined : ex.attrs?.[a.id];
       // 문서 표시는 확인될 때만 인정한다(D-057 — §13.3 ‘원본(사전 · 신청)에서 다시 계산’). 아니면 표시 없음으로 보고 일반 판정:
       //  ok = 같은 이름의 살아 있는 용어(문서 term이 있으면 그 id) 또는 사라진 용어(T-GONE) · ex = 공백을 뺀 사유 · req = 같은 이름 · 종류 항목을 품은 사전 신청 문서
       const okTerm = dict.entries.some((x) => x.kind === 'term' && x.name === a.name && live(x) && (!mark?.term || x.id === mark.term));
@@ -158,10 +163,12 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
 
 /**
  * 판정 행 → modelCheck judge(StdJudgeMap). attrs = 속성 id → { s, gone?, cand?, xt? }(complianceOf judge로도 그대로), entities = 엔터티 id → { req }.
+ * byEnt = 엔터티 id → 속성 id → 판정 — 같은 속성 id가 여러 엔터티에 있어도 각 속성 판정이 그 속성에만(modelCheck가 이것으로 찾는다, TP2602s-R1-02 · F-594).
  * xt = 표준 외 타입 표시(속성 id → 문구 — 타입 규칙 판정은 이 함수 밖, 있으면 xtype 경고).
  */
 export function stdJudgeMap(rows: readonly StdJudgeRow[], o: { xt?: Readonly<Record<string, string>> } = {}): StdJudgeMap {
   const attrs: Record<string, StdAttrJudge> = {};
+  const byEnt: Record<string, Record<string, StdAttrJudge>> = {};
   const entities: Record<string, { req: boolean }> = {};
   for (const r of rows) {
     if (r.entRow) { entities[r.e] = { req: r.st === 'req' }; continue; }
@@ -172,6 +179,7 @@ export function stdJudgeMap(rows: readonly StdJudgeRow[], o: { xt?: Readonly<Rec
     const xt = o.xt?.[r.ai];
     if (xt) j.xt = xt;
     attrs[r.ai] = j;
+    (byEnt[r.e] ??= {})[r.ai] = j;
   }
-  return { attrs, entities };
+  return { attrs, entities, byEnt };
 }

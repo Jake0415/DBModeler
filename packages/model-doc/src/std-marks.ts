@@ -77,7 +77,8 @@ export function setRelationMarks(doc: Y.Doc, relationIds: string | readonly stri
  * attrs[속성 id] = { def(← defaultValue) · s · exReason · reqDoc · term } · entities[엔터티 id] = { uks · reqDoc · term } · relations[관계 id] = { noFk }.
  * 값이 하나도 없는 항목 · 묶음은 생략한다.
  * 속성 id는 엔터티 안에서만 고유하다(문서 검증) — 두 엔터티 이상에 같은 속성 id가 있으면 attrs[id]가 어느 속성 것인지 알 수 없으므로
- * 그 id의 칸은 넣지 않는다(TP2602s-04 · D-057 — 다른 엔터티 표시가 섞이지 않게, 표시 없이 이름으로 판정).
+ * 그 id의 표준 표시(s · exReason · reqDoc · term)는 넣지 않는다(TP2602s-04 · D-057 — 다른 엔터티 표시가 섞이지 않게, 표시 없이 이름으로 판정).
+ * 기본값(def)은 그대로 넣는다(TP2602s-R1-03 — DDL DEFAULT 보존, 이전과 같은 동작).
  */
 export interface DocDdlExtra {
   attrs?: Record<string, { def?: string; s?: DocStdStatus; exReason?: string; reqDoc?: string; term?: string }>;
@@ -104,8 +105,8 @@ export function toDdlExtra(snap: { entities: readonly EntitySnap[]; relations: r
     const em = pick({ uks: e.uks?.map((g) => [...g]), reqDoc: e.reqDoc, term: e.term });
     if (em) entities[e.id] = em;
     for (const a of e.attrs) {
-      const am = pick({ def: a.defaultValue, s: a.s, exReason: a.exReason, reqDoc: a.reqDoc, term: a.term });
-      if (am && !dup.has(a.id)) attrs[a.id] = am;
+      const am = dup.has(a.id) ? pick({ def: a.defaultValue }) : pick({ def: a.defaultValue, s: a.s, exReason: a.exReason, reqDoc: a.reqDoc, term: a.term });
+      if (am) attrs[a.id] = am;
     }
   }
   for (const r of snap.relations) {

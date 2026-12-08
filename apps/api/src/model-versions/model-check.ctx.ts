@@ -102,13 +102,14 @@ export async function loadStdJudgeInput(db: Q, model: ModelCheckModel): Promise<
   const open: CheckOpenItem[] = openRows.map((r) => ({ doc: null, item: toCheckItem({ key: r.key, kind: r.kind, op: r.op, itemId: r.item_id, name: r.name, abbr: r.abbr, after: r.after }) }));
   const docs: Record<string, StdJudgeDoc> = {};
   if (n.docs.length) {
-    // 사전 신청 문서만(type = 'dict') · 용어 · 엔터티 용어 추가 항목(반려 포함 — 이름은 openItemOf · toCheckItem처럼 after 이름 우선) — 연결 확인은 rules stdJudge(TP2602s-01)
-    const ds = rowsOf<{ id: string; step: string; rejected: string[]; items: Array<{ kind: string; name: string }> }>(await db.execute(sql`select d.id, d.step,
-      coalesce((select array_agg(i.name) from appr.doc_items i where i.doc_id = d.id and i.status = 'rejected'), '{}') as rejected,
-      coalesce((select json_agg(json_build_object('kind', i.kind, 'name', coalesce(nullif(btrim(i.after->>'name'), ''), i.name)) order by i.seq) from appr.doc_items i
-        where i.doc_id = d.id and i.op = 'add' and i.kind in ('term', 'entity-term')), '[]'::json) as items
+    // 사전 신청 문서만(type = 'dict') · 용어 · 엔터티 용어 추가 항목(반려 포함) — 연결 확인은 rules stdJudge(TP2602s-01).
+    // 이름은 사전 항목 변환(toCheckItem)을 그대로 거친다(after.name 우선 · JS trim — TP2602s-R1-01), 반려는 그 항목의 상태로
+    type DocItemRow = { key: string; kind: CheckKind; op: DictItemOp; item_id: string | null; name: string; abbr: string | null; after: Record<string, unknown> | null; status: string };
+    const ds = rowsOf<{ id: string; step: string; items: DocItemRow[] }>(await db.execute(sql`select d.id, d.step,
+      coalesce((select json_agg(json_build_object('key', i.key, 'kind', i.kind, 'op', i.op, 'item_id', i.item_id, 'name', i.name, 'abbr', i.abbr, 'after', i.after, 'status', i.status) order by i.seq)
+        from appr.doc_items i where i.doc_id = d.id and i.op = 'add' and i.kind in ('term', 'entity-term')), '[]'::json) as items
       from appr.documents d where d.id = any(${tarr(n.docs)}) and d.type = 'dict'`));
-    for (const d of ds) docs[d.id] = { step: d.step, items: d.items, rejected: d.rejected };
+    for (const d of ds) docs[d.id] = { step: d.step, items: d.items.map((r) => ({ kind: r.kind, name: toCheckItem({ key: r.key, kind: r.kind, op: r.op, itemId: r.item_id, name: r.name, abbr: r.abbr ?? '', after: r.after }).name, ...(r.status === 'rejected' ? { rejected: true } : {}) })) };
   }
   return { dict: { entries, open }, docs };
 }
