@@ -51,6 +51,8 @@ export interface FakeCopy {
    * 완료 문서 snap은 막지 않고 docId만 바꾼다(702 basis.ts docBasis). 작업본(work)에는 쓰지 않는다 — 영역 버전이 review면 결재 중 제출 사본의 hidden으로 판정(702 workBasis).
    */
   hidden?: { step?: 'rejected' | 'withdrawn' };
+  /** 결재 문서 만든 때(702 approval_docs.created_at) — 같은 사본 문서 중 '가장 최근'을 고를 때(at · docId 내림차순). 없으면 '' */
+  at?: string;
 }
 
 export interface FakeOutputs {
@@ -72,6 +74,8 @@ export interface FakeOutputs {
   piiAttrs: string[];
   /** 요청별 차례 응답 — 키: area · system · ddl · gate · download · compliance · createExport · exports · export · file */
   queue: Partial<Record<string, Canned[]>>;
+  /** 열린 버전에 연결된 사본 해시(702 model_versions.snapshot_id) — 비우면 열린 버전(ver)과 같은 결재 중 사본 중 첫 번째의 해시 */
+  openSnap: string | null;
   sent: Array<{ url: string; method: string; body: unknown; headers: Headers }>;
 }
 
@@ -145,6 +149,7 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
     autoDone: true,
     piiAttrs: [],
     queue: {},
+    openSnap: null,
     sent: [],
     responder: (url, init) => {
       const method = init.method ?? 'GET';
@@ -160,16 +165,25 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
         if (r && r.headers) return new Response(r.body === undefined ? null : typeof r.body === 'string' ? r.body : JSON.stringify(r.body), { status: r.status, headers: r.headers });
         return r;
       };
-      const reviewCopy = () => Object.entries(f.copies).find(([k, c]) => k.startsWith('snap:') && c.basis.kind === 'review')?.[1];
+      const snaps = () => Object.entries(f.copies).filter(([k]) => k.startsWith('snap:')).map(([, c]) => c);
+      /** 가장 최근 먼저(702 orderBy createdAt desc, id desc) */
+      const newest = (a: FakeCopy, b: FakeCopy) => (b.at ?? '').localeCompare(a.at ?? '') || (b.basis.docId ?? '').localeCompare(a.basis.docId ?? '');
+      /** 702 reviewDocOf — 열린 버전에 연결된 사본을 가리키는 결재 중 문서 중 가장 최근 */
+      const reviewCopy = () => {
+        const reviews = snaps().filter((c) => c.basis.kind === 'review');
+        const linked = f.openSnap ?? (reviews.find((c) => c.basis.ver === f.area.version.ver) ?? reviews[0])?.basis.snapshotHash;
+        return reviews.filter((c) => c.basis.snapshotHash === linked).sort(newest)[0];
+      };
       /** 702 resolveBasis — ① snap ② basis=confirmed&ver ③ basis=work ④ basis=review(결재 중 제출 사본) · ended(snap 필요) ⑤ 기본(최신 확정본 → 볼 수 있는 제출 사본 → 작업본) */
       const pick = (b: { basis?: string | null; ver?: number | null; snap?: string | null }): FakeCopy | Reply => {
         const hide = (c: FakeCopy | undefined): FakeCopy | Reply => (!c ? notFound : c.hidden ? forbiddenCopy(c.hidden.step) : c);
         /** 702 docBasis(TP2702-03) — 완료 문서는 확정본 규칙: 그 문서 열람과 상관없이 열고, docId = 같은 사본을 가리키는 볼 수 있는 완료 문서(없으면 null) */
         const confirmedSnap = (c: FakeCopy): FakeCopy => {
-          if (!c.hidden) return c;
-          const other = Object.entries(f.copies).find(([k, x]) => k.startsWith('snap:') && x.basis.kind === 'confirmed' && !x.hidden && x.basis.snapshotHash === c.basis.snapshotHash)?.[1];
-          return { ...c, basis: { ...c.basis, docId: other?.basis.docId ?? null } };
+          const shown = snaps().filter((x) => x.basis.kind === 'confirmed' && x.basis.snapshotHash === c.basis.snapshotHash).sort(newest).find((x) => !x.hidden);
+          return { ...c, basis: { ...c.basis, docId: shown?.basis.docId ?? null } };
         };
+        /** 702 confirmedBasis — 확정 버전 사본도 같은 규칙(그 사본의 완료 문서를 넣은 시험에서만 — 없으면 넣은 docId 그대로) */
+        const confirmedVer = (c: FakeCopy): FakeCopy => (snaps().some((x) => x.basis.kind === 'confirmed' && x.basis.snapshotHash === c.basis.snapshotHash) ? confirmedSnap(c) : c);
         /** 702 workBasis — 열린 버전이 결재 중이면 그 결재 문서(제출 사본)를 볼 수 있는 사람만, 아니면 403 snapshot */
         const work = (): FakeCopy | Reply => {
           if (!f.copies.work) return notFound;
@@ -185,12 +199,13 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
         }
         if (b.basis === 'confirmed') {
           if (!b.ver) return badFormat('ver');
-          return f.copies[`ver:${b.ver}`] ?? (f.copies.conf?.basis.ver === b.ver ? f.copies.conf! : notFound);
+          const c = f.copies[`ver:${b.ver}`] ?? (f.copies.conf?.basis.ver === b.ver ? f.copies.conf : undefined);
+          return c ? confirmedVer(c) : notFound;
         }
         if (b.basis === 'work') return work();
         if (b.basis === 'ended') return badFormat('snap');
         if (b.basis === 'review') return hide(reviewCopy());
-        if (f.copies.conf) return f.copies.conf;
+        if (f.copies.conf) return confirmedVer(f.copies.conf);
         const r = reviewCopy();
         if (r && !r.hidden) return r;
         return f.copies.work ? work() : forbiddenCopy();
@@ -199,8 +214,25 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
         const basis = q.get('basis');
         if (basis !== null && !KINDS.includes(basis)) return badFormat('basis');
         const v = q.get('ver');
-        if (v !== null && !/^[1-9]\d*$/.test(v)) return badFormat('ver');
-        return { basis, ver: v ? Number(v) : null, snap: q.get('snap') };
+        if (v !== null && !/^[1-9][0-9]{0,8}$/.test(v)) return badFormat('ver');
+        const snap = q.get('snap');
+        if (snap !== null && snap.length > 64) return badFormat('snap');
+        return { basis, ver: v ? Number(v) : null, snap: snap || null };
+      };
+      /** 702 parseDdlQuery — tables 길이 → 기준(basis · ver · snap) → preset · scope · comments · fk 값(모두 권한 검사 전) */
+      const ddlQuery = (): ReturnType<typeof basisOfQuery> => {
+        if ((q.get('tables') ?? '').length > 20000) return badFormat('tables');
+        const bq = basisOfQuery();
+        if (isReply(bq)) return bq;
+        const pr = q.get('preset');
+        if (pr !== null && !(DDL_PRESETS as readonly string[]).includes(pr)) return badFormat('preset');
+        const sc = q.get('scope');
+        if (sc !== null && !(DDL_SCOPES as readonly string[]).includes(sc)) return badFormat('scope');
+        for (const k of ['comments', 'fk']) {
+          const x = q.get(k);
+          if (x !== null && x !== 'true' && x !== 'false') return badFormat(k);
+        }
+        return bq;
       };
       const build = (c: FakeCopy, o2: { preset: DdlPreset; scope: DdlScope; tables: string[]; comments: boolean; fk: boolean }) =>
         ddl({
@@ -215,7 +247,7 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
       const optsOfQuery = () => ({
         preset: (q.get('preset') ?? 'create') as DdlPreset,
         scope: (q.get('scope') ?? 'area') as DdlScope,
-        tables: (q.get('tables') ?? '').split(',').filter(Boolean),
+        tables: (q.get('tables') ?? '').split(',').map((x) => x.trim()).filter(Boolean),
         comments: q.get('comments') !== 'false',
         fk: q.get('fk') !== 'false',
       });
@@ -242,9 +274,11 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
         if (v.basis !== undefined && typeof v.basis !== 'string') return malformed('basis');
         if (v.basis !== undefined && !KINDS.includes(v.basis as string)) return badFormat('basis');
         if (v.ver !== undefined && (typeof v.ver !== 'number' || !Number.isInteger(v.ver) || v.ver < 1)) return badFormat('ver');
-        if (v.tables !== undefined && (!Array.isArray(v.tables) || v.tables.some((t) => typeof t !== 'string'))) return malformed('tables');
+        if (v.tables !== undefined && (!Array.isArray(v.tables) || v.tables.length > 2000 || v.tables.some((t) => typeof t !== 'string'))) return malformed('tables');
         for (const k of ['comments', 'fk']) if (v[k] !== undefined && typeof v[k] !== 'boolean') return malformed(k);
         if (v.reason !== undefined && v.reason !== null && (typeof v.reason !== 'string' || v.reason.length > 500)) return badFormat('reason');
+        // 702 snapOf — 빈 값 · null은 없음, 문자열 아님 · 64자 초과는 FORMAT(preset · scope 값보다 먼저)
+        if (v.snap !== undefined && v.snap !== null && v.snap !== '' && (typeof v.snap !== 'string' || v.snap.length > 64)) return badFormat('snap');
         if (!(DDL_PRESETS as readonly string[]).includes(v.preset as string)) return badFormat('preset');
         if (!(DDL_SCOPES as readonly string[]).includes(v.scope as string)) return badFormat('scope');
         return {
@@ -277,7 +311,7 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
       if (path === `/api/v1/areas/${f.area.id}/ddl` && method === 'GET') {
         const r = take('ddl');
         if (r) return r;
-        const bq = basisOfQuery();
+        const bq = ddlQuery();
         if (isReply(bq)) return bq;
         const no = denied('DDL을 조회', false);
         if (no) return no;
@@ -307,7 +341,7 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
       if (path === `/api/v1/areas/${f.area.id}/ddl/gate` && method === 'GET') {
         const r = take('gate');
         if (r) return r;
-        const bq = basisOfQuery();
+        const bq = ddlQuery();
         if (isReply(bq)) return bq;
         const no = denied('DDL을 조회', false);
         if (no) return no;

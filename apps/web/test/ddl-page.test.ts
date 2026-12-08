@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { provenanceLine } from '@neodb/rules';
 import { renderApp } from './render';
-import { CONF, ENDED, MODEL_BLOCK, MODEL_OK, REVIEW, WORK, fakeOutputs, installFetch, queryOf, sentOf, type FakeOutputs } from './outputsServer';
+import { CONF, ENDED, MODEL_BLOCK, MODEL_OK, REVIEW, WORK, fakeOutputs, hash64 as hashOf, installFetch, queryOf, sentOf, type FakeOutputs } from './outputsServer';
 import { sys } from './catalogServer';
 import { meOf } from './fixtures';
 
@@ -604,5 +604,62 @@ describe('703b — 702 실제 응답 · 오류(F-442)', () => {
     const { f } = await open('/ddl?area=a1&src=work');
     expect(sentOf(f, 'GET', DDL).length).toBeGreaterThan(0);
     expect($('#sync-banner').hidden).toBe(true);
+  });
+});
+
+describe('703b 수정 2 — 가짜 서버 판정 · 본문 검사를 702 실제와 맞춤(TP2703b-02 · 03)', () => {
+  const call = async (f: FakeOutputs, url: string, init: RequestInit = {}) => (await f.responder(url, init)) as { status: number; body: { code?: string; field?: string; basis?: { docId: string | null } } };
+  const post = (f: FakeOutputs, body: unknown) => call(f, `${DDL}/download`, { method: 'POST', body: JSON.stringify(body) });
+  const H = hashOf('c0ffee12');
+  const done = (docId: string, at: string, hidden?: boolean) => ({ basis: { ...CONF, docId, snapshotHash: H }, model: MODEL_OK, at, ...(hidden ? { hidden: {} } : {}) });
+
+  it('[TP2703b-02] 같은 사본 완료 문서 2개 — 최근 것이 숨겨지면 볼 수 있는 이전 것, 둘 다 보이면 최근 것(요청 문서와 상관없이 at 내림차순)', async () => {
+    const f = fakeOutputs(meOf('tmodin'));
+    f.copies['snap:AP-OLD'] = done('AP-OLD', '2026-11-01T00:00:00Z');
+    f.copies['snap:AP-NEW'] = done('AP-NEW', '2026-12-01T00:00:00Z', true);
+    expect((await call(f, `${DDL}?snap=AP-NEW`)).body.basis?.docId).toBe('AP-OLD');
+    f.copies['snap:AP-NEW'] = done('AP-NEW', '2026-12-01T00:00:00Z');
+    expect((await call(f, `${DDL}?snap=AP-OLD`)).body.basis?.docId).toBe('AP-NEW');
+    f.copies['snap:AP-OLD'] = done('AP-OLD', '2026-11-01T00:00:00Z', true);
+    f.copies['snap:AP-NEW'] = done('AP-NEW', '2026-12-01T00:00:00Z', true);
+    expect((await call(f, `${DDL}?snap=AP-OLD`)).body.basis?.docId).toBeNull();
+  });
+  it('[TP2703b-02] 결재 중 사본이 여럿 — 작업본 열람은 열린 버전에 연결된 문서로 판정', async () => {
+    const f = fakeOutputs(meOf('tmodin'), { area: { version: { ver: 4, state: 'review', baseVer: 3, rev: 1 } } });
+    const OTHER = hashOf('0dd0dd00');
+    f.copies['snap:REQ-STALE'] = { basis: { ...REVIEW, docId: 'REQ-STALE', snapshotHash: OTHER }, model: MODEL_OK, hidden: {} };
+    f.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_OK };
+    f.openSnap = REVIEW.snapshotHash;
+    expect((await call(f, `${DDL}?basis=work`)).status).toBe(200);
+    f.copies['snap:REQ-STALE'] = { basis: { ...REVIEW, docId: 'REQ-STALE', snapshotHash: OTHER }, model: MODEL_OK };
+    f.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_OK, hidden: {} };
+    const r = await call(f, `${DDL}?basis=work`);
+    expect([r.status, r.body.code]).toEqual([403, 'FORBIDDEN']);
+  });
+  it('[TP2703b-03] 내려받기 본문 — 숫자 snap 400 VALIDATION_FORMAT · tables 2,000개 초과 400 VALIDATION_MALFORMED, 권한 없는 계정도 400이 먼저', async () => {
+    const base = { preset: 'create', scope: 'area', expectedHash: CONF.snapshotHash };
+    for (const who of ['tmodin', 'tview']) {
+      const f = fakeOutputs(meOf(who));
+      const a = await post(f, { ...base, snap: 12 });
+      expect([a.status, a.body.code, a.body.field]).toEqual([400, 'VALIDATION_FORMAT', 'snap']);
+      const b = await post(f, { ...base, snap: 'x'.repeat(65) });
+      expect([b.status, b.body.code, b.body.field]).toEqual([400, 'VALIDATION_FORMAT', 'snap']);
+      const c = await post(f, { ...base, scope: 'pick', tables: Array.from({ length: 2001 }, (_, i) => `e${i}`) });
+      expect([c.status, c.body.code, c.body.field]).toEqual([400, 'VALIDATION_MALFORMED', 'tables']);
+      // 순서 — snap 꼴이 preset 값보다 먼저(702 parseDownload)
+      const d = await post(f, { ...base, preset: 'nope', snap: 1 });
+      expect(d.body.field).toBe('snap');
+    }
+    const g = await post(fakeOutputs(meOf('tview')), { ...base });
+    expect(g.status).toBe(403);
+  });
+  it('[TP2703b-03] DDL · 게이트 쿼리 — preset · scope · comments · fk 값 · ver 자릿수 · tables 길이를 권한 검사 전에 400 VALIDATION_FORMAT', async () => {
+    const f = fakeOutputs(null);
+    for (const [qs, field] of [['preset=x', 'preset'], ['scope=x', 'scope'], ['comments=1', 'comments'], ['fk=no', 'fk'], ['ver=1234567890', 'ver'], [`tables=${'e'.repeat(20001)}`, 'tables']] as const) {
+      for (const p of [DDL, `${DDL}/gate`]) {
+        const r = await call(f, `${p}?${qs}`);
+        expect([r.status, r.body.code, r.body.field]).toEqual([400, 'VALIDATION_FORMAT', field]);
+      }
+    }
   });
 });
