@@ -221,18 +221,23 @@ export class StdAlignService {
     return alignFailureError(status, f);
   }
 
-  /** 결과 불명 뒤 커밋 확인 — 같은 requestKey의 감사 행(after: changeBatchId · seqFrom · seqTo, 503c면 applied · review) */
+  /**
+   * 결과 불명 뒤 커밋 확인 — 멱등 근거 model.change_batches.request_key(406k 0015 · collab tx.ts가 씀)가 먼저, 그 행이 없으면 같은 requestKey의 감사 행
+   * (collab 묶음 트랜잭션이 같이 커밋 — after: changeBatchId · seqFrom · seqTo). applied · review는 감사 after(503c — D-055 ⑥)에서. 둘 다 없으면 null(커밋 안 됨).
+   */
   async committed(requestKey: string): Promise<Committed | null> {
+    const [cb] = await this.db.select({ id: CB.id, seqFrom: CB.seqFrom, seqTo: CB.seqTo }).from(CB).where(eq(CB.requestKey, requestKey));
     const [a] = await this.db.select({ after: AE.after }).from(AE)
       .where(and(eq(AE.act, ALIGN_AUDIT_ACT), sql`${AE.after}->>'requestKey' = ${requestKey}`)).orderBy(desc(AE.at)).limit(1);
-    const after = (a?.after ?? null) as Record<string, unknown> | null;
-    if (!after || typeof after.changeBatchId !== 'string') return null;
+    const after = (a?.after ?? {}) as Record<string, unknown>;
+    if (!cb && typeof after.changeBatchId !== 'string') return null;
     const num = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) ? v : null);
     const review = Array.isArray(after.review) ? (after.review as Array<Record<string, unknown>>).flatMap((r): BatchReviewItem[] => {
       const id = typeof r.id === 'string' ? r.id : typeof r.itemId === 'string' ? r.itemId : null;
       return id && (r.kind === 'entity' || r.kind === 'attr') && (r.why === 'changed' || r.why === 'gone') ? [{ id, kind: r.kind, why: r.why }] : [];
     }) : [];
-    return { changeBatchId: after.changeBatchId, seqFrom: num(after.seqFrom), seqTo: num(after.seqTo), applied: num(after.applied), review };
+    if (cb) return { changeBatchId: cb.id, seqFrom: cb.seqFrom, seqTo: cb.seqTo, applied: num(after.applied), review };
+    return { changeBatchId: after.changeBatchId as string, seqFrom: num(after.seqFrom), seqTo: num(after.seqTo), applied: num(after.applied), review };
   }
 
   /** 적용 뒤 다시 판정한 상태별 수 — 새로 읽은 작업본(투영 아님) */

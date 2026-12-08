@@ -8,8 +8,8 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { PoolClient } from 'pg';
 import * as Y from 'yjs';
 import { insertAudit, readJudgeGens, schema, writeJudgeRows, type JudgeAttrRow, type JudgeEntityRow } from '@neodb/db';
-import { COLLAB_RPC_SECRET_HEADER, type Role } from '@neodb/domain';
-import { BATCH_HTTP, addEntity, attrsOf, initDoc, parseBatchRequest, type BatchErrorCode, type BatchRequest } from '@neodb/model-doc';
+import { COLLAB_RPC_PREFIX, COLLAB_RPC_SECRET_HEADER, type Role } from '@neodb/domain';
+import { BATCH_HTTP, addEntity, attrsOf, initDoc, parseBatchPath, parseBatchRequest, type BatchErrorCode, type BatchRequest } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import type { BulkAlignPayload } from '../../src/std-align/bulk-payload.js';
 import { MODEL_APPLY_PORT, type ModelApplyPort } from '../../src/model-imports/apply.js';
@@ -36,7 +36,7 @@ const ACCOUNTS: Record<string, MkUser> = {
   taud: { roles: ['auditor'], systems: ['ERP'], kind: 'aud' },
 };
 const SECRET = 'rpc-secret-503b';
-type Mode = { kind: 'ok' } | { kind: 'review'; ids: string[] } | { kind: 'unknownCommitted' } | { kind: 'unknownNone' } | { kind: 'fail'; code: BatchErrorCode };
+type Mode = { kind: 'ok' } | { kind: 'review'; ids: string[] } | { kind: 'unknownCommitted' } | { kind: 'unknownNone' } | { kind: 'unknownCbOnly' } | { kind: 'fail'; code: BatchErrorCode };
 
 describe('통합: 표준 맞추기(T-P2-503b)', () => {
   let pg: TestPg;
@@ -133,6 +133,12 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
             actor: { id: r.actor.id, name: r.actor.name }, ip: null, kind: 'work', act: r.audit.act, target: r.audit.target, why: r.audit.why, sysCode: r.audit.sysCode,
             before: null, after: { ...(r.audit.after ?? {}), changeBatchId: id, seqFrom: 101, seqTo: 101 } as never,
           }));
+          return send(503, { code: 'unavailable' });
+        }
+        if (mode.kind === 'unknownCbOnly') {
+          // 406kc 뒤 collab — 멱등 근거 change_batches.request_key를 남기고 응답을 잃음(감사 after에 결과 칸 없음)
+          const at = parseBatchPath(COLLAB_RPC_PREFIX, rq.url!)!;
+          await pg.owner.db.insert(schema.changeBatches).values({ id, areaId: at.areaId, ver: at.ver, kind: 'bulk', by: r.actor.id, seqFrom: 102, seqTo: 102, requestKey: r.requestKey } as never);
           return send(503, { code: 'unavailable' });
         }
         if (mode.kind === 'unknownNone') return send(503, { code: 'unavailable' });
@@ -356,12 +362,19 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect(calls.length).toBe(n0);
   });
 
-  it('[MD-52] 결과 불명 — 커밋됐으면(같은 requestKey 감사 행) 성공 응답, 아니면 409 CONFLICT_STATE(collab_unavailable — 다시 시도)', async () => {
+  it('[MD-52] 결과 불명 — 커밋됐으면(change_batches.request_key 또는 같은 requestKey 감사 행) 성공 응답, 아니면 409 CONFLICT_STATE(collab_unavailable — 다시 시도)', async () => {
     let p = await preview('tmod', eHr, [PICKS[0]]);
     mode = { kind: 'unknownCommitted' };
     const ok = await apply('tmod', eHr, applyBody(p, [PICKS[0]!]));
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(ok.body).toMatchObject({ changeBatchId: expect.any(String), seqFrom: 101, seqTo: 101, applied: 1 });
+    p = await preview('tmod', eHr, [PICKS[0]]);
+    mode = { kind: 'unknownCbOnly' };
+    const cbOk = await apply('tmod', eHr, applyBody(p, [PICKS[0]!]));
+    expect(cbOk.status, JSON.stringify(cbOk.body)).toBe(200);
+    expect(cbOk.body).toMatchObject({ seqFrom: 102, seqTo: 102, applied: 1 });
+    const [cbRow] = await pg.db.select({ id: schema.changeBatches.id }).from(schema.changeBatches).where(eq(schema.changeBatches.requestKey, calls[calls.length - 1]!.requestKey));
+    expect(cbOk.body.changeBatchId).toBe(cbRow!.id);
     p = await preview('tmod', eHr, [PICKS[0]]);
     mode = { kind: 'unknownNone' };
     expect(await apply('tmod', eHr, applyBody(p, [PICKS[0]!]))).toMatchObject({ status: 409, body: { code: 'CONFLICT_STATE', detail: { reason: 'collab_unavailable' } } });

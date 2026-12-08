@@ -5,6 +5,16 @@ export type ClientOptions = {
     baseUrl: string;
 };
 
+export type AlignBasisChangedError = {
+    code: 'ALIGN_BASIS_CHANGED';
+    detail: {
+        basis: JudgeBasis;
+        changed: Array<'dict' | 'type' | 'policy' | 'rules'>;
+    };
+    message: string;
+    requestId?: string;
+};
+
 export type ApiError = {
     /**
      * packages/domain ERROR_CODES 중 하나
@@ -1400,6 +1410,39 @@ export type ImportSummary = {
  */
 export type ImportTarget = 'new_area' | 'existing_area';
 
+/**
+ * 판정 기준(@neodb/domain JudgeBasis) — 작업본 순번(확정본이면 null) · 사전 · 타입 · 정책 세대(model.judge_gens) · 판정 규칙 판(JUDGE_RULES_VER)
+ */
+export type JudgeBasis = {
+    dictGen: number;
+    policyGen: number;
+    rulesVer: number;
+    srcSeq: number | null;
+    typeGen: number;
+};
+
+/**
+ * @neodb/domain JUDGE_HEAD_STATES — building 처음 만드는 중 · fresh 최신 · stale 세대가 올라 다시 판정 대기 · failed 계산 실패
+ */
+export type JudgeHeadState = 'building' | 'fresh' | 'stale' | 'failed';
+
+export type JudgeRebuildAccepted = {
+    /**
+     * stale로 표시한 투영 머리 수(없는 머리는 502가 만들며 building)
+     */
+    heads: number;
+    requestedAt: string;
+    scope: 'all' | 'area' | 'version';
+};
+
+/**
+ * 비우면 전체(모든 영역 · 버전), areaId만 주면 그 영역의 모든 버전, ver까지 주면 그 버전만
+ */
+export type JudgeRebuildRequest = {
+    areaId?: string;
+    ver?: number;
+};
+
 export type LogicalType = {
     ab: string;
     arg: 'n' | 'p,s' | 'f' | '';
@@ -2071,6 +2114,316 @@ export type SourceAt = {
     row: number;
     sheet: string;
 };
+
+/**
+ * @neodb/domain STD_ALIGN_ACTIONS — 목업 문구는 STD_ALIGN_ACTION_LABEL(용어 적용 · 신청 중 용어로 맞춤 · 다른 용어로 연결 · 예외로 유지 · 비대상 지정 · 용어 신청 묶음 · 분해 확인 후 용어 신청 · 후보 등록 · 선행 승인 대기)
+ */
+export type StdAlignAction = 'apply_term' | 'wait_term' | 'relink' | 'keep_ex' | 'mark_na' | 'request_term' | 'decompose_request' | 'cand_register' | 'wait_prior';
+
+/**
+ * 409 — 기준 바뀜 · 멱등 키 충돌 · 상태(결재 중 LOCK_HELD · 확정본 · collab 불가 CONFLICT_STATE · 고정 중 CONFLICT_FROZEN)
+ */
+export type StdAlignApplyConflict = AlignBasisChangedError | IdempotencyKeyConflict | StdAlignStateConflict;
+
+/**
+ * StdAlignPick + was 필수 — 미리보기 응답 change.was 그대로(§13.1 316줄 ‘미리보기 당시 값’). was는 항목 종류 · 처리 방법별 비교 필드(@neodb/domain alignWatch) **전체**를 담아야 한다(값 null 허용 · 키 누락 = 400 VALIDATION_REQUIRED_INPUT, field picks[i].was — domain alignWasMissing). 빈 객체 · 일부 필드만이면 동료 편집을 견줄 수 없다(TP2501-07)
+ */
+export type StdAlignApplyPick = unknown & {
+    action: StdAlignAction;
+    docId?: string;
+    itemId: string;
+    kind: StdAlignItemKind;
+    proposal?: StdAlignPickProposal;
+    termId?: string;
+    was: StdAlignValues;
+    why?: string;
+};
+
+export type StdAlignApplyRequest = {
+    basis: JudgeBasis;
+    picks: Array<StdAlignApplyPick>;
+};
+
+/**
+ * @neodb/rules alignChanges 한 항목 — fields = 실제로 바뀌는 필드 전후(빈 객체 = 모델 변경 없음), was = 비교 필드의 지금 값(적용 요청에 그대로), skip = 계산하지 못한 까닭(적용 안 함)
+ */
+export type StdAlignChange = {
+    action: StdAlignAction;
+    entityId: string;
+    fields: StdAlignFieldChanges;
+    itemId: string;
+    kind: StdAlignItemKind;
+    skip?: 'gone' | 'not_allowed' | 'no_term' | 'no_doc' | 'no_why';
+    was: StdAlignValues;
+};
+
+export type StdAlignFieldChange = {
+    after: StdAlignValue;
+    before: StdAlignValue;
+};
+
+/**
+ * 필드 → 전후(바뀌는 필드만)
+ */
+export type StdAlignFieldChanges = {
+    cand?: StdAlignFieldChange;
+    doc?: StdAlignFieldChange;
+    domain?: StdAlignFieldChange;
+    len?: StdAlignFieldChange;
+    name?: StdAlignFieldChange;
+    phys?: StdAlignFieldChange;
+    s?: StdAlignFieldChange;
+    scale?: StdAlignFieldChange;
+    t?: StdAlignFieldChange;
+    term?: StdAlignFieldChange;
+    why?: StdAlignFieldChange;
+};
+
+/**
+ * 투영 머리(model.judge_heads). 투영이 아직 없으면 state building · basis null · counts 0 · stale true(화면 ‘판정 갱신 중’). stale = state가 building · stale이거나 머리 세대 < 지금 세대
+ */
+export type StdAlignHead = {
+    basis: JudgeBasis | null;
+    builtAt: string | null;
+    counts: StdJudgeCounts;
+    stale: boolean;
+    state: JudgeHeadState;
+};
+
+/**
+ * 가져오기 묶음(model.change_batches import_excel · import_ddl) 요약 — 목업 standardize.html 118 ~ 123줄 진입 문구(&from=import&imp=<id>). 행을 거르지는 않는다
+ */
+export type StdAlignImport = {
+    at: string;
+    cols: number;
+    id: string;
+    src: 'excel' | 'ddl';
+    tables: number;
+};
+
+/**
+ * entity = 엔터티(테이블명) 행 · attr = 속성 행
+ */
+export type StdAlignItemKind = 'entity' | 'attr';
+
+export type StdAlignJudgeName = {
+    /**
+     * 엔터티 행 판정(테이블명)이면 그 엔터티, 속성 이름이면 소속 엔터티(제안 키)
+     */
+    entityId?: string;
+    name: string;
+    phys?: string;
+};
+
+export type StdAlignJudgeRequest = {
+    items: Array<StdAlignJudgeName>;
+};
+
+export type StdAlignJudgeResult = {
+    basis: JudgeBasis;
+    items: Array<StdAlignJudgeRow>;
+};
+
+export type StdAlignJudgeRow = {
+    cand: string | null;
+    code: StdJudgeCode;
+    entityId?: string;
+    name: string;
+    proposal: StdAlignProposal | null;
+    reason: StdReason | null;
+    st: StdJudgeState;
+};
+
+export type StdAlignList = {
+    head: StdAlignHead;
+    import: StdAlignImport | null;
+    items: Array<StdAlignRow>;
+    nextCursor: string | null;
+};
+
+/**
+ * 고른 행(@neodb/domain StdAlignPick) — 대상은 안정 id로만 찾는다(이름으로 찾지 않음). termId = 용어 적용 · 다른 용어로 연결(relink 필수), docId = 신청 중 용어로 맞춤(필수 — approvalsCreate 결과 · 진행 중 문서), why = 예외로 유지 · 비대상 지정(필수)
+ */
+export type StdAlignPick = {
+    action: StdAlignAction;
+    docId?: string;
+    itemId: string;
+    kind: StdAlignItemKind;
+    proposal?: StdAlignPickProposal;
+    termId?: string;
+    was?: StdAlignValues;
+    why?: string;
+};
+
+export type StdAlignPickProposal = {
+    domainId?: string;
+    name: string;
+    phys?: string;
+};
+
+export type StdAlignPreview = {
+    basis: JudgeBasis;
+    changes: Array<StdAlignChange>;
+    review: Array<StdAlignReviewItem>;
+    summary: StdAlignSummary;
+};
+
+export type StdAlignPreviewRequest = {
+    picks: Array<StdAlignPick>;
+};
+
+/**
+ * 제안(목업 행 아랫줄) — 사전에 있는 용어면 termId와 그 이름 · 약어 · 도메인, 신청할 용어면 termId null과 분해 약어 · 추정 도메인
+ */
+export type StdAlignProposal = {
+    domainId: string | null;
+    name: string;
+    phys: string;
+    termId: string | null;
+};
+
+/**
+ * @neodb/domain StdAlignResult — 적용 0건이면 changeBatchId · seqFrom · seqTo null. counts = 적용 뒤 다시 판정한 상태별 수. 화면 문구(목업 463줄) ‘표준 맞추기 — 적용 n건 · 재검토로 남김 m건’
+ */
+export type StdAlignResult = {
+    applied: number;
+    changeBatchId: string | null;
+    counts: StdJudgeCounts;
+    review: Array<StdAlignReviewItem>;
+    seqFrom: number | null;
+    seqTo: number | null;
+};
+
+/**
+ * 재검토로 남긴 대상(목업 drawRev) — changed 그사이 비교 필드가 바뀜(fields = 미리보기 → 지금) · gone 지워짐. why 값은 403b BatchReviewItem과 같은 이름
+ */
+export type StdAlignReviewItem = {
+    fields?: StdAlignFieldChanges;
+    itemId: string;
+    kind: StdAlignItemKind;
+    why: 'changed' | 'gone';
+};
+
+/**
+ * 목록 한 행 = 투영 칸(attr_idx · entity_idx) + 고를 수 있는 처리(@neodb/rules alignActions — 목업 procOpts + 일괄 줄) + 제안. 목업 표 머리 51줄(상태 · 테이블 · 이름(현재/제안) · 물리명(현재 → 제안) · 도메인 · 처리 · 진단)
+ */
+export type StdAlignRow = {
+    /**
+     * 이 행에서 고를 수 있는 처리 — 빈 배열이면 고를 수 없는 행(표준 · 예외 · 비대상 · 연결된 신청 중)
+     */
+    actions: Array<StdAlignAction>;
+    /**
+     * 승인 대기 · 후보 단어(W-PEND · W-CAND)
+     */
+    cand: string | null;
+    code: StdJudgeCode;
+    domainId: string | null;
+    entityId: string;
+    entityName: string;
+    /**
+     * 연결 용어가 사전에서 사라짐(T-GONE)
+     */
+    gone: boolean;
+    /**
+     * model-doc 안정 id(속성 · 엔터티)
+     */
+    itemId: string;
+    kind: StdAlignItemKind;
+    len: number | null;
+    name: string;
+    phys: string;
+    proposal: StdAlignProposal | null;
+    reason: StdReason | null;
+    s: StdStatus;
+    scale: number | null;
+    st: StdJudgeState;
+    t: string | null;
+    termId: string | null;
+    /**
+     * 표준 외 타입 문구(F-482 — 602 몫, 그 전엔 null)
+     */
+    xt: string | null;
+};
+
+export type StdAlignStateConflict = {
+    code: 'LOCK_HELD' | 'CONFLICT_STATE' | 'CONFLICT_FROZEN';
+    detail?: {
+        state?: string;
+    };
+    message: string;
+    requestId?: string;
+};
+
+/**
+ * 목업 352줄 미리보기 줄 · 417 ~ 431줄 적용 요약 — 모델 변경 n · 결재 신청(용어 수 — 문서는 1건) · 후보 등록 · 남는 미준수 · 물리명 변경(운영 DB 경고 — 목업 84줄)
+ */
+export type StdAlignSummary = {
+    candidates: number;
+    dictRequests: number;
+    left: number;
+    modelChanges: number;
+    physChanges: number;
+};
+
+/**
+ * 필드 값 — 문자열 · 수 · 참거짓(cand) · null(없음 — 빈 문자열과 같게 본다)
+ */
+export type StdAlignValue = string | number | boolean | null;
+
+/**
+ * 필드(@neodb/domain STD_ALIGN_FIELDS) → 값
+ */
+export type StdAlignValues = {
+    cand?: StdAlignValue;
+    doc?: StdAlignValue;
+    domain?: StdAlignValue;
+    len?: StdAlignValue;
+    name?: StdAlignValue;
+    phys?: StdAlignValue;
+    s?: StdAlignValue;
+    scale?: StdAlignValue;
+    t?: StdAlignValue;
+    term?: StdAlignValue;
+    why?: StdAlignValue;
+};
+
+/**
+ * @neodb/domain STD_JUDGE_CODES(목업 code)
+ */
+export type StdJudgeCode = 'OK' | 'T-HAVE' | 'T-WAIT' | 'T-DONE' | 'T-ENDED' | 'T-GONE' | 'T-COMB' | 'T-SUS' | 'E-NAME' | 'W-PEND' | 'W-CAND' | 'W-UNREG' | 'P-RULE' | 'X-EX' | 'X-NA' | 'X-NA-RULE';
+
+/**
+ * 상태별 수(@neodb/domain StdJudgeCounts · @neodb/rules judgeCounts — 목업 flowCounts): left = unreg + comb + rule(신청 중 제외) · todo = + okapply(SC-34 ‘할 일’) · done = T-DONE 행
+ */
+export type StdJudgeCounts = {
+    comb: number;
+    done: number;
+    ex: number;
+    left: number;
+    na: number;
+    ok: number;
+    okapply: number;
+    req: number;
+    rule: number;
+    todo: number;
+    total: number;
+    unreg: number;
+};
+
+/**
+ * @neodb/domain STD_JUDGE_STATES(목업 st — 02-flows 327줄 이름 순서)
+ */
+export type StdJudgeState = 'ok' | 'okapply' | 'comb' | 'req' | 'unreg' | 'rule' | 'ex' | 'na';
+
+/**
+ * @neodb/domain STD_REASONS — MD-53 컬럼 사유 12 + MD-54 엔터티 사유 3(보조 칸 — 화면 상태 · 숫자는 st · code). 이름표 = STD_REASON_LABEL
+ */
+export type StdReason = 'name_missing' | 'term_unset' | 'term_missing' | 'term_link_error' | 'link_basis_changed' | 'term_abbr_mismatch' | 'term_unapproved' | 'col_name_ne_term' | 'domain_missing' | 'domain_changed' | 'db_type_ne_domain' | 'code_group_mismatch' | 'entity_term_unset' | 'table_ne_entity_term' | 'class_suffix_mismatch';
+
+/**
+ * @neodb/domain STD_STATUSES — 판정을 표준 상태로 옮긴 값
+ */
+export type StdStatus = 'ok' | 'ex' | 'req' | 'comb' | 'unreg' | 'na';
 
 export type StopUserRequest = {
     /**
@@ -3544,6 +3897,264 @@ export type ModelVersionsGetSnapshotResponses = {
 
 export type ModelVersionsGetSnapshotResponse = ModelVersionsGetSnapshotResponses[keyof ModelVersionsGetSnapshotResponses];
 
+export type StdAlignListData = {
+    body?: never;
+    path: {
+        areaId: string;
+        /**
+         * model.model_versions.ver
+         */
+        ver: number;
+    };
+    query?: {
+        limit?: number;
+        /**
+         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         */
+        cursor?: string;
+        q?: string;
+        /**
+         * 가져오기 묶음 id(&imp=<id>) — 응답 import에 요약
+         */
+        importId?: string;
+        entityId?: string;
+        /**
+         * 칩 — 판정 상태 하나 또는 todo(할 일)
+         */
+        st?: 'ok' | 'okapply' | 'comb' | 'req' | 'unreg' | 'rule' | 'ex' | 'na' | 'todo';
+    };
+    url: '/api/v1/areas/{areaId}/versions/{ver}/std-align';
+};
+
+export type StdAlignListErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+    /**
+     * 오류 — SERVER_UNAVAILABLE
+     */
+    503: ApiError;
+};
+
+export type StdAlignListError = StdAlignListErrors[keyof StdAlignListErrors];
+
+export type StdAlignListResponses = {
+    /**
+     * 목록 — 투영이 없으면 building · 빈 목록
+     */
+    200: StdAlignList;
+};
+
+export type StdAlignListResponse = StdAlignListResponses[keyof StdAlignListResponses];
+
+export type StdAlignApplyData = {
+    body: StdAlignApplyRequest;
+    headers: {
+        /**
+         * 같은 적용 재시도를 한 번만 처리하는 키(0006)
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        areaId: string;
+        /**
+         * model.model_versions.ver
+         */
+        ver: number;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/versions/{ver}/std-align/apply';
+};
+
+export type StdAlignApplyErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_DUPLICATE · CONFLICT_STATE · CONFLICT_FROZEN · ALIGN_BASIS_CHANGED · LOCK_HELD
+     */
+    409: StdAlignApplyConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+    /**
+     * 오류 — SERVER_UNAVAILABLE
+     */
+    503: ApiError;
+};
+
+export type StdAlignApplyError = StdAlignApplyErrors[keyof StdAlignApplyErrors];
+
+export type StdAlignApplyResponses = {
+    /**
+     * 적용됨(0건이어도 200)
+     */
+    200: StdAlignResult;
+};
+
+export type StdAlignApplyResponse = StdAlignApplyResponses[keyof StdAlignApplyResponses];
+
+export type StdAlignJudgeNamesData = {
+    body: StdAlignJudgeRequest;
+    path: {
+        areaId: string;
+        /**
+         * model.model_versions.ver
+         */
+        ver: number;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/versions/{ver}/std-align/judge';
+};
+
+export type StdAlignJudgeNamesErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+    /**
+     * 오류 — SERVER_UNAVAILABLE
+     */
+    503: ApiError;
+};
+
+export type StdAlignJudgeNamesError = StdAlignJudgeNamesErrors[keyof StdAlignJudgeNamesErrors];
+
+export type StdAlignJudgeNamesResponses = {
+    /**
+     * 판정 행 + 제안
+     */
+    200: StdAlignJudgeResult;
+};
+
+export type StdAlignJudgeNamesResponse = StdAlignJudgeNamesResponses[keyof StdAlignJudgeNamesResponses];
+
+export type StdAlignPreviewData = {
+    body: StdAlignPreviewRequest;
+    path: {
+        areaId: string;
+        /**
+         * model.model_versions.ver
+         */
+        ver: number;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/versions/{ver}/std-align/preview';
+};
+
+export type StdAlignPreviewErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STATE · LOCK_HELD
+     */
+    409: StdAlignStateConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+    /**
+     * 오류 — SERVER_UNAVAILABLE
+     */
+    503: ApiError;
+};
+
+export type StdAlignPreviewError = StdAlignPreviewErrors[keyof StdAlignPreviewErrors];
+
+export type StdAlignPreviewResponses = {
+    /**
+     * 미리보기(쓰기 없음)
+     */
+    200: StdAlignPreview;
+};
+
+export type StdAlignPreviewResponse = StdAlignPreviewResponses[keyof StdAlignPreviewResponses];
+
 export type ModelVersionsSubmitData = {
     body: ModelSubmitRequest;
     headers: {
@@ -4179,6 +4790,55 @@ export type ExportsDownloadFileResponses = {
 };
 
 export type ExportsDownloadFileResponse = ExportsDownloadFileResponses[keyof ExportsDownloadFileResponses];
+
+export type JudgeProjectionRebuildData = {
+    body?: JudgeRebuildRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/judge-projection/rebuild';
+};
+
+export type JudgeProjectionRebuildErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type JudgeProjectionRebuildError = JudgeProjectionRebuildErrors[keyof JudgeProjectionRebuildErrors];
+
+export type JudgeProjectionRebuildResponses = {
+    /**
+     * 접수됨 — 처리는 502
+     */
+    202: JudgeRebuildAccepted;
+};
+
+export type JudgeProjectionRebuildResponse = JudgeProjectionRebuildResponses[keyof JudgeProjectionRebuildResponses];
 
 export type ModelImportsGetData = {
     body?: never;
