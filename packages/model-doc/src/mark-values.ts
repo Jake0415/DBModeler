@@ -20,6 +20,13 @@ export function strValue(v: string | null | undefined, what: string): string | u
   return v;
 }
 
+/** 참 표시 칸(cand · ex — T-P2-503c) 쓰기 값 — true만 칸을 쓴다. false · null · undefined = 칸 없음, 그 밖 형식은 던짐 */
+export function flagValue(v: boolean | null | undefined, what: string): true | undefined {
+  if (v === undefined || v === null || v === false) return undefined;
+  if (v !== true) throw new Error(`${what}는 참 · 거짓이어야 합니다`);
+  return true;
+}
+
 export function stdValue(v: DocStdStatus | null | undefined): DocStdStatus | undefined {
   if (isEmpty(v)) return undefined;
   if (!isDocStdStatus(v)) throw new Error(`모르는 표준 상태입니다: ${String(v)}`);

@@ -2,19 +2,25 @@
 // - 실행: npm run e2e(고정 판 @playwright/test). trace:test 는 `npx playwright test --forbid-only` + PLAYWRIGHT_JSON_OUTPUT_NAME · NEODB_ALLURE_RESULTS 로 돈다(scripts/trace-runner.mjs playwrightRun).
 // - 포트: 루트 .env 의 WEB_PORT(없으면 5173) · API_PORT(없으면 4310 — apps/api main.ts 기본값). 이미 환경에 있는 값이 .env 보다 우선
 //   (process.loadEnvFile 은 있는 값을 덮지 않는다). worktree 는 scripts/worktree-env.ps1 이 .env 에 포트를 배정한다.
+// - collab: COLLAB_PORT · COLLAB_RPC_PORT(.env, 없으면 API_PORT + 2000 · + 3000) · COLLAB_RPC_URL · COLLAB_RPC_SECRET_FILE(test-results/collab-rpc-secret.key 절대 경로)을
+//   없을 때만 채워 api · web 서버와 시험에 넘긴다(scripts/playwright-reporters.mjs applyCollabEnv). collab 서버는 시험 파일이 띄운다.
 // - 서버: 다른 worktree · 다른 서버를 시험하지 않게 기존 서버를 재사용하지 않는다. E2E_REUSE_SERVER=1 일 때만 재사용.
 // - 불안정은 감추지 않는다(retries 0 — 계획 §5). 실패 때만 스크린샷 · trace 를 남긴다(계획 §6-1).
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 // 보고기: list + json, NEODB_ALLURE_RESULTS 가 있을 때만(trace:test) allure-playwright 를 더한다(T-P1-11c — 단위 시험은 scripts/test/trace-playwright.test.ts)
-import { ciServerEnv, playwrightReporters } from './scripts/playwright-reporters.mjs';
+import { applyCollabEnv, playwrightReporters, serverEnv } from './scripts/playwright-reporters.mjs';
 // 관문 실행 막기(TP113-08): 확인용 강제 실패 변수(NEODB_E2E_FAIL_AT)가 CI · ci:e2e · trace:test · test:record 실행에 있으면 시작 전에 거부
 import { gateRunProblems } from './e2e/fixtures/e2e-guard';
 
 // 루트 package.json 에 type: module 이 없어 Playwright 가 이 파일을 CommonJS 로 읽는다 — import.meta 대신 __dirname
 const envFile = join(__dirname, '.env');
 if (typeof process.loadEnvFile === 'function' && existsSync(envFile)) process.loadEnvFile(envFile);
+
+// collab 변수(T-P2-G6E — F-574 · F-621 · F-616): 값이 없을 때만 채운다(실행 명령 · .env 값 우선). 시험 프로세스 · webServer(api · web)가 같은 값을 받는다.
+// 작업자 프로세스도 이 설정을 다시 읽어 같은 값(이미 env 에 있음)을 쓰고, 비워진 test-results 의 비밀 파일만 다시 만든다.
+applyCollabEnv(process.env, __dirname);
 
 const gateProblems = gateRunProblems(process.env);
 if (gateProblems.length) throw new Error(`Playwright 시작 거부 — ${gateProblems.join(' / ')}`);
@@ -59,8 +65,8 @@ export default defineConfig({
   ],
   webServer: [
     // ci:e2e(NEODB_CI_RUN)면 서버마다 고유 DB 접속 이름(PGAPPNAME) — ci:e2e 가 실제 접속 DB 를 확인한다(TP101B-04)
-    { name: 'api', command: 'npm run dev:api', env: ciServerEnv(process.env, 'api'), url: `http://localhost:${apiPort}/healthz`, reuseExistingServer, timeout: serverTimeout, stdout: 'ignore', stderr: 'pipe' },
+    { name: 'api', command: 'npm run dev:api', env: serverEnv(process.env, 'api'), url: `http://localhost:${apiPort}/healthz`, reuseExistingServer, timeout: serverTimeout, stdout: 'ignore', stderr: 'pipe' },
     // 웹은 @neodb/api-client 의 빌드 산출물(dist)을 import 한다 — 깨끗한 worktree 에서도 뜨게 먼저 빌드(tsc -b 는 증분)
-    { name: 'web', command: 'npx tsc -b packages/api-client && npm run dev:web', env: ciServerEnv(process.env, 'web'), url: `http://localhost:${webPort}`, reuseExistingServer, timeout: serverTimeout, stdout: 'ignore', stderr: 'pipe' },
+    { name: 'web', command: 'npx tsc -b packages/api-client && npm run dev:web', env: serverEnv(process.env, 'web'), url: `http://localhost:${webPort}`, reuseExistingServer, timeout: serverTimeout, stdout: 'ignore', stderr: 'pipe' },
   ],
 });

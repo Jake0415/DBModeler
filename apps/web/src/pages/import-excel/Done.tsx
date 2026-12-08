@@ -110,7 +110,7 @@ export function DoneCard(props: { batchId: string; areaName: string; isNew: bool
         <div className="flex u-gap-8 u-mt-16">
           {gone ? null : (
             <>
-              {/* 표준 맞추기 화면 연결은 T-P2-504 몫 — 주소(imp=)만 넘긴다 */}
+              {/* 표준 맞추기(SC-34) — 가져오기 묶음 id(imp=)로 진입 띠(요약)를 띄운다 */}
               <a className="btn primary" href={`/standardize?area=${area}&from=import&imp=${encodeURIComponent(props.batchId)}`}>
                 표준 맞추기
               </a>

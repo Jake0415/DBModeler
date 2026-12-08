@@ -3,12 +3,14 @@
 // 칸 규칙: 객체에 키가 없으면 그 칸은 그대로, 키가 있고 값이 null · undefined · 빈 문자열 · 빈 목록이면 칸을 지운다(스냅샷에서 빠짐).
 import * as Y from 'yjs';
 import { entitiesMap, relationsMap, type YMap } from './doc.js';
-import { ixValue, stdValue, strValue, uksValue } from './mark-values.js';
+import { flagValue, ixValue, stdValue, strValue, uksValue } from './mark-values.js';
 import { isLive } from './snapshot.js';
 import type { DocStdStatus, EntitySnap, IndexSnap, RelationSnap } from './schema.js';
 
-export interface AttrStdMarks { s?: DocStdStatus | null; reqDoc?: string | null; exReason?: string | null; term?: string | null }
-export interface EntityStdMarks { reqDoc?: string | null; term?: string | null }
+/** cand 후보 연결 · naReason 비대상 사유(T-P2-503c) — cand는 true만 칸을 쓰고 false · null이면 지운다 */
+export interface AttrStdMarks { s?: DocStdStatus | null; reqDoc?: string | null; exReason?: string | null; term?: string | null; cand?: boolean | null; naReason?: string | null }
+/** ex 엔터티 표준 예외 · exReason 예외 사유(T-P2-503c) — ex는 true만 칸을 쓰고 false · null이면 지운다 */
+export interface EntityStdMarks { reqDoc?: string | null; term?: string | null; ex?: boolean | null; exReason?: string | null }
 export interface EntityKeyMarks { ix?: readonly IndexSnap[] | null; uks?: ReadonlyArray<readonly string[]> | null }
 export interface RelationMarks { xg?: string | null; noFk?: string | null }
 
@@ -31,22 +33,24 @@ function write(doc: Y.Doc, targets: readonly YMap[], vals: ReadonlyArray<[string
   });
 }
 
-/** 속성 표준 표시 — s 표준 상태 · reqDoc 연결한 용어 신청 문서 · exReason 예외 사유 · term 표준 용어 id */
+/** 속성 표준 표시 — s 표준 상태 · reqDoc 연결한 용어 신청 문서 · exReason 예외 사유 · term 표준 용어 id · cand 후보 연결 · naReason 비대상 사유 */
 export function setAttrStd(doc: Y.Doc, entityId: string, attrId: string, marks: AttrStdMarks): void {
   const attrs = liveEntity(doc, entityId).get('attrs');
   const a = attrs instanceof Y.Map ? (attrs as Y.Map<unknown>).get(attrId) : undefined;
   if (!isLive(a)) throw new Error(`속성 ${attrId}가 엔터티 ${entityId}에 없거나 지웠습니다`);
   const vals: [string, unknown][] = [];
   if (has(marks, 's')) vals.push(['s', stdValue(marks.s)]);
-  for (const k of ['reqDoc', 'exReason', 'term'] as const) if (has(marks, k)) vals.push([k, strValue(marks[k], k)]);
+  for (const k of ['reqDoc', 'exReason', 'term', 'naReason'] as const) if (has(marks, k)) vals.push([k, strValue(marks[k], k)]);
+  if (has(marks, 'cand')) vals.push(['cand', flagValue(marks.cand, 'cand')]);
   write(doc, [a], vals);
 }
 
-/** 엔터티 표준 표시 — reqDoc 연결한 엔터티 용어 신청 문서 · term 엔터티 용어 id */
+/** 엔터티 표준 표시 — reqDoc 연결한 엔터티 용어 신청 문서 · term 엔터티 용어 id · ex 표준 예외 · exReason 예외 사유 */
 export function setEntityStd(doc: Y.Doc, entityId: string, marks: EntityStdMarks): void {
   const e = liveEntity(doc, entityId);
   const vals: [string, unknown][] = [];
-  for (const k of ['reqDoc', 'term'] as const) if (has(marks, k)) vals.push([k, strValue(marks[k], k)]);
+  for (const k of ['reqDoc', 'term', 'exReason'] as const) if (has(marks, k)) vals.push([k, strValue(marks[k], k)]);
+  if (has(marks, 'ex')) vals.push(['ex', flagValue(marks.ex, 'ex')]);
   write(doc, [e], vals);
 }
 
@@ -74,15 +78,16 @@ export function setRelationMarks(doc: Y.Doc, relationIds: string | readonly stri
 
 /**
  * 판정 입력 — @neodb/rules DdlExtra와 구조가 같은 모양(rules 타입을 가져오지 않는다 — model-doc은 @neodb/*에 의존하지 않음).
- * attrs[속성 id] = { def(← defaultValue) · s · exReason · reqDoc · term } · entities[엔터티 id] = { uks · reqDoc · term } · relations[관계 id] = { noFk }.
+ * attrs[속성 id] = { def(← defaultValue) · s · exReason · reqDoc · term · domain(← dom) · cand · naReason } · entities[엔터티 id] = { uks · reqDoc · term · ex · exReason } · relations[관계 id] = { noFk }.
+ * domain · cand · naReason · ex · exReason(T-P2-503c)은 rules alignItemNow(표준 맞추기 비교 · 503 bulk)가 extra에서 읽는다.
  * 값이 하나도 없는 항목 · 묶음은 생략한다.
  * 속성 id는 엔터티 안에서만 고유하다(문서 검증) — 두 엔터티 이상에 같은 속성 id가 있으면 attrs[id]가 어느 속성 것인지 알 수 없으므로
- * 그 id의 표준 표시(s · exReason · reqDoc · term)는 넣지 않는다(TP2602s-04 · D-057 — 다른 엔터티 표시가 섞이지 않게, 표시 없이 이름으로 판정).
+ * 그 id의 표준 표시(s · exReason · reqDoc · term · domain · cand · naReason)는 넣지 않는다(TP2602s-04 · D-057 — 다른 엔터티 표시가 섞이지 않게, 표시 없이 이름으로 판정).
  * 기본값(def)은 그대로 넣는다(TP2602s-R1-03 — DDL DEFAULT 보존, 이전과 같은 동작).
  */
 export interface DocDdlExtra {
-  attrs?: Record<string, { def?: string; s?: DocStdStatus; exReason?: string; reqDoc?: string; term?: string }>;
-  entities?: Record<string, { uks?: string[][]; reqDoc?: string; term?: string }>;
+  attrs?: Record<string, { def?: string; s?: DocStdStatus; exReason?: string; reqDoc?: string; term?: string; domain?: string; cand?: true; naReason?: string }>;
+  entities?: Record<string, { uks?: string[][]; reqDoc?: string; term?: string; ex?: true; exReason?: string }>;
   relations?: Record<string, { noFk?: string }>;
 }
 
@@ -102,10 +107,10 @@ export function toDdlExtra(snap: { entities: readonly EntitySnap[]; relations: r
   const seen = new Set<string>(), dup = new Set<string>();
   for (const e of snap.entities) for (const a of e.attrs) (seen.has(a.id) ? dup : seen).add(a.id);
   for (const e of snap.entities) {
-    const em = pick({ uks: e.uks?.map((g) => [...g]), reqDoc: e.reqDoc, term: e.term });
+    const em = pick({ uks: e.uks?.map((g) => [...g]), reqDoc: e.reqDoc, term: e.term, ex: e.ex, exReason: e.exReason });
     if (em) entities[e.id] = em;
     for (const a of e.attrs) {
-      const am = dup.has(a.id) ? pick({ def: a.defaultValue }) : pick({ def: a.defaultValue, s: a.s, exReason: a.exReason, reqDoc: a.reqDoc, term: a.term });
+      const am = dup.has(a.id) ? pick({ def: a.defaultValue }) : pick({ def: a.defaultValue, s: a.s, exReason: a.exReason, reqDoc: a.reqDoc, term: a.term, domain: a.dom ?? undefined, cand: a.cand, naReason: a.naReason });
       if (am) attrs[a.id] = am;
     }
   }

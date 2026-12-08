@@ -242,8 +242,9 @@ describe('묶음 적용 RPC 계약(batch-protocol)', () => {
     expect(parseBatchRequest({ ...res, payload: { ...(res.payload as object), removeIds: [1] } })).toBeNull();
     expect(parseBatchReply({ seqFrom: 1 })).toBeNull();
     expect(parseBatchFailure({ code: 'nope' })).toBeNull();
-    // bulk(503 자리) — 이 계약은 키 형식을 묶지 않는다
-    expect(parseBatchRequest({ ...req, kind: 'bulk', requestKey: 'bulk:x', expect: { importBatchId: null, importBatchRev: null }, payload: {} })).not.toBeNull();
+    // bulk(T-P2-503c) — 접두사 'bulk:' · payload 형(BulkAlignPayload)을 본다(자세한 표는 std-align-503c.test.ts)
+    expect(parseBatchRequest({ ...req, kind: 'bulk', requestKey: 'bulk:x', expect: { importBatchId: null, importBatchRev: null }, payload: {} })).toBeNull();
+    expect(parseBatchRequest({ ...req, kind: 'bulk', requestKey: 'bulk:x', expect: { importBatchId: null, importBatchRev: null }, payload: { label: 'l', basis: { srcSeq: 1, dictGen: 1, typeGen: 1, policyGen: 1, rulesVer: 2 }, items: [] } })).not.toBeNull();
   });
 
   it('[F-422] batch 알림 — 서버 묶음이 반영됐음을 연결에 알린다(parseNotice가 받는다)', () => {

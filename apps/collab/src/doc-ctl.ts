@@ -111,6 +111,8 @@ export type TrialResult =
 export class DocCtl implements VersionGate {
   state: DocState;
   lastSeq = 0;
+  /** 첫 동기화 응답 뒤 반영 순번 알림을 받은 연결 — announceSeq는 이 연결에만(TP2406s-01) */
+  private readonly seqReady = new WeakSet<Conn>();
   checkpointSeq = 0;
   lastCheckpointAt = Date.now();
   /** 마지막 daily_first를 찍은 날(서버 시간대 YYYY-MM-DD) */
@@ -517,6 +519,26 @@ export class DocCtl implements VersionGate {
     return { bad, grp };
   }
 
+  /**
+   * 반영 순번 알림 방송(T-P2-406s) — 쌓인 Y 갱신 방송(flushDelay 묶음)을 먼저 내보낸 뒤 seq 알림. 같은 WS 순서라 받는 쪽은 ‘Y 갱신 → seq’로 받는다.
+   * 내용 알림처럼 보내는 문을 지난다(asContent) — 닫은 연결 · 문서에서 떨어진 연결은 버리고, 열람 판정 중이면 앞의 내용과 함께 순서대로 붙든다.
+   * 첫 동기화 응답(SyncStep2)이 송신 큐에 들어간 연결에만(TP2406s-01) — 등록 뒤 첫 동기화 전 연결은 등록 전 방송분을 아직 못 받았다. 그 연결의 첫 seq는 sendSeq.
+   */
+  announceSeq(): void {
+    this.document.flush();
+    const n = notice({ t: 'seq', seq: this.lastSeq });
+    for (const c of this.connections()) if (this.seqReady.has(c) && this.closedReason(c) === null) asContent(() => c.sendStateless(n));
+  }
+
+  /** 반영 순번 알림을 그 연결에만(첫 동기화 응답 직후) — 이 뒤로 그 연결은 announceSeq를 받는다. 서버가 닫은 연결(review-hidden 등)에는 보내지 않는다 */
+  sendSeq(c: Conn): void {
+    if (this.closedReason(c) !== null) return;
+    this.seqReady.add(c);
+    this.document.flush();
+    const n = notice({ t: 'seq', seq: this.lastSeq });
+    asContent(() => c.sendStateless(n));
+  }
+
   /** 내용 없는 알림 방송(save-failed · batch 등) — 문서 내용을 담는 알림은 broadcastContent로(F-553) */
   broadcast(n: Exclude<ServerNotice, ContentNotice>): void {
     this.document.broadcastStateless(notice(n));
@@ -652,6 +674,7 @@ export class DocCtl implements VersionGate {
           this.attempt = { first, n, rows, phase: 'retry', p: null, err: null, at: this.now(), v: null };
         }
       }
+      const committed = this.attempt !== null;
       if (this.attempt) {
         const rowsN = this.attempt.rows.length;
         const r = await this.commitAttempt();
@@ -670,6 +693,7 @@ export class DocCtl implements VersionGate {
         this.stats.acks += k;
         if (this.document.hasConnection(conn)) conn.sendStateless(notice({ t: 'ack', seq: this.lastSeq, n: k }));
       }
+      if (committed) this.announceSeq(); // 반영 순번 — 저장이 끝난 순번만(T-P2-406s)
     }
     this.maybePeriodic();
   }
@@ -891,7 +915,9 @@ export class DocCtl implements VersionGate {
     this.checkpointSeq = checkpointSeq;
     this.lastCheckpointAt = this.now();
     this.stats.stored += 1;
+    this.document.flush(); // 묶음 Y 갱신을 batch · seq 알림보다 먼저(T-P2-406s)
     this.broadcast(notice);
+    this.announceSeq();
   }
 
   // ── 유휴 내리기 재예약(F-395) ────────────────────────────────────────────────

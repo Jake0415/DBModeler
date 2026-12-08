@@ -9,7 +9,8 @@
 //   requestKey = batchRequestKey(kind, 가져오기 묶음 id, 보낼 때의 묶음 rev) — import_excel `import_excel:{id}:{rev}` · restore `restore:{id}:undo:{rev}`.
 //   근거는 DB다(메모리 캐시 아님): import_excel = 묶음 행 status = applied · rev = 보낸 rev + 1 · change_batch_id → 그 change_batches 행,
 //   restore = 묶음 행 status = undone · rev = 보낸 rev + 1 · 원래 묶음의 undone_by → 그 change_batches 행. rev가 다르면 409 stale.
-//   bulk(T-P2-503)는 자기 근거를 정한다 — 이 계약은 키 형식을 묶지 않는다.
+//   bulk(T-P2-503c — 표준 맞추기 적용)는 키를 api가 `bulk:<areaId>:<ver>:<sha256(actorId:Idempotency-Key) 앞 32자>`로 만든다(접두사 'bulk:' · 300자만 검사) ·
+//   근거 = model.change_batches.request_key + 그 묶음 감사 after의 { applied, review }(재응답이 같은 값을 돌려준다). 가져오기 묶음 칸은 api가 null로 보낸다(403b 규칙 — null 또는 UUID).
 //   checkpoint_restore(T-P2-406kc — 작업본 시점으로 되돌리기)는 키를 api가 @neodb/rules checkpointRestoreRequestKey로 만든다(접두사 'checkpoint_restore:'만 검사) ·
 //   근거 = model.change_batches.request_key(0015 — 부분 고유 색인). 가져오기 묶음 칸(expect.importBatchId · importBatchRev)은 null.
 // 결과 불명(시간 초과 · 연결 끊김 · 503): api는 묶음 행을 다시 읽어 applied · undone이면 DB에서 성공 응답을 만들고, 아니면 다시 시도할 수 있는 오류로 답한다.
@@ -67,6 +68,39 @@ export interface CheckpointRestorePayload {
 }
 export const CHECKPOINT_REQUEST_KEY_PREFIX = 'checkpoint_restore:';
 
+/**
+ * 표준 맞추기 적용 묶음(T-P2-503c · 지시서 T-P2-503 ‘공통 설계’) — @neodb/domain과 구조가 같은 형(model-doc은 @neodb/*에 의존하지 않으므로 복제 — collab 시험이 같음을 확인).
+ * BULK_ALIGN_ACTIONS = domain STD_ALIGN_MODEL_ACTIONS(모델을 바꾸는 처리) · BULK_ALIGN_FIELDS = domain STD_ALIGN_FIELDS · basis = domain JudgeBasis.
+ */
+export const BULK_ALIGN_ACTIONS = ['apply_term', 'wait_term', 'relink', 'keep_ex', 'mark_na'] as const;
+export type BulkAlignAction = (typeof BULK_ALIGN_ACTIONS)[number];
+export const BULK_ALIGN_FIELDS = ['name', 'phys', 't', 'len', 'scale', 'domain', 'term', 's', 'doc', 'cand', 'why'] as const;
+export type BulkAlignField = (typeof BULK_ALIGN_FIELDS)[number];
+/** 필드 값 — 문자열 · 수 · 참 · null(거짓은 null로 보낸다 — rules norm이 같은 값으로 본다) */
+export type BulkAlignValue = string | number | boolean | null;
+export type BulkAlignValues = Partial<Record<BulkAlignField, BulkAlignValue>>;
+/** 한 묶음 최대 항목 수(작업자 제안 — CHECKPOINT_RESTORE_KEYS_MAX와 같은 크기. 본문 상한 BATCH_MAX_BYTES_DEFAULT 안) */
+export const BULK_ALIGN_MAX_ITEMS = 20000;
+export const BULK_REQUEST_KEY_PREFIX = 'bulk:';
+export interface BulkAlignItem {
+  itemId: string;
+  kind: 'entity' | 'attr';
+  /** 엔터티 id(속성이면 소속 엔터티 — 기록용, collab은 itemId로만 찾는다) */
+  entityId: string;
+  action: BulkAlignAction;
+  /** 미리보기 당시 비교 필드 값(rules alignWatch 키 전부) — collab build가 최신 문서로 다시 견준다 */
+  was: BulkAlignValues;
+  /** 쓸 값(rules alignChanges fields의 after만) */
+  set: BulkAlignValues;
+}
+export interface BulkAlignPayload {
+  /** before_bulk 시점 이름 — ‘표준 맞추기 적용 직전 · n건’ */
+  label: string;
+  /** 미리보기 기준 — collab check가 model.judge_gens 세 세대 · 규칙 판과 견준다(다르면 stale). srcSeq는 기록용(작업본은 수 · 확정본 null) */
+  basis: { srcSeq: number | null; dictGen: number; typeGen: number; policyGen: number; rulesVer: number };
+  items: BulkAlignItem[];
+}
+
 export interface BatchRequest<P = unknown> {
   kind: BatchKind;
   requestKey: string;
@@ -79,8 +113,11 @@ export interface BatchRequest<P = unknown> {
   payload: P;
 }
 
-/** applied(선택 — checkpoint_restore) = 적용한 비교 행 수(재응답이면 첫 결과의 값 · 알 수 없으면 없음) */
-export interface BatchReply { seqFrom: number; seqTo: number; changeBatchId: string; createdIds: string[]; linkedRelIds: string[]; replayed: boolean; applied?: number }
+/**
+ * applied(선택 — checkpoint_restore = 적용한 비교 행 수 · bulk = 실제로 쓴 항목 수. 재응답이면 첫 결과의 값 · 알 수 없으면 없음).
+ * review(선택 — bulk) = 최신 문서에서 다시 본 바뀜(changed) · 사라짐(gone) — 적용하지 않고 남긴 항목(묶음은 나머지로 성공). seqFrom · seqTo · changeBatchId = 이번 묶음(before_bulk 시점 순번 = seqFrom - 1).
+ */
+export interface BatchReply { seqFrom: number; seqTo: number; changeBatchId: string; createdIds: string[]; linkedRelIds: string[]; replayed: boolean; applied?: number; review?: BatchReviewItem[] }
 
 /** kind memo · view = checkpoint_restore(메모 · 보기 · 배치 행) */
 export type BatchReviewItem = { id: string; kind: 'entity' | 'attr' | 'relation' | 'memo' | 'view'; why: 'changed' | 'gone' | 'same-name' | 'new-relation' };
@@ -131,10 +168,27 @@ const strList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) =
 const objMap = (v: unknown): v is Record<string, unknown> => obj(v) !== null && Object.values(v as O).every((x) => obj(x) !== null);
 const optObj = (v: unknown) => v === undefined || v === null || obj(v) !== null;
 
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+/** bulk 필드 값 묶음 — 알려진 필드 키만 · 값은 문자열 · 수 · 참 · null */
+const alignValues = (v: unknown): boolean => {
+  const o = obj(v);
+  return !!o && Object.entries(o).every(([k, x]) => (BULK_ALIGN_FIELDS as readonly string[]).includes(k) && (x === null || x === true || typeof x === 'string' || isNum(x)));
+};
+function bulkOk(o: O): boolean {
+  const b = obj(o.basis);
+  if (!isStr(o.label, 200) || !b || !(b.srcSeq === null || seq(b.srcSeq)) || !seq(b.dictGen) || !seq(b.typeGen) || !seq(b.policyGen) || !seq(b.rulesVer)) return false;
+  if (!Array.isArray(o.items) || o.items.length > BULK_ALIGN_MAX_ITEMS) return false;
+  return o.items.every((it) => {
+    const x = obj(it);
+    return !!x && isStr(x.itemId, 200) && isStr(x.entityId, 200) && (x.kind === 'entity' || x.kind === 'attr')
+      && (BULK_ALIGN_ACTIONS as readonly unknown[]).includes(x.action) && alignValues(x.was) && alignValues(x.set);
+  });
+}
+
 function payloadOk(kind: BatchKind, p: unknown): boolean {
   const o = obj(p);
   if (!o) return false;
-  if (kind === 'bulk') return true;
+  if (kind === 'bulk') return bulkOk(o);
   if (kind === 'checkpoint_restore') {
     const src = obj(o.source);
     const srcOk = !!src && (
@@ -161,6 +215,7 @@ export function parseBatchRequest(v: unknown): BatchRequest | null {
   if (kind === 'checkpoint_restore') {
     if (importBatchId !== null || importBatchRev !== null || !(o.requestKey as string).startsWith(CHECKPOINT_REQUEST_KEY_PREFIX)) return null;
   } else if (kind === 'bulk') {
+    if (!(o.requestKey as string).startsWith(BULK_REQUEST_KEY_PREFIX)) return null;
     if (!(importBatchId === null || (isStr(importBatchId) && UUID.test(importBatchId))) || !(importBatchRev === null || posInt(importBatchRev))) return null;
   } else {
     if (!isStr(importBatchId) || !UUID.test(importBatchId) || !posInt(importBatchRev)) return null;
@@ -186,22 +241,32 @@ export function parseBatchReply(v: unknown): BatchReply | null {
   if (!o || !posInt(o.seqFrom) || !posInt(o.seqTo) || (o.seqTo as number) < (o.seqFrom as number) || !isStr(o.changeBatchId) || !UUID.test(o.changeBatchId)) return null;
   if (!Array.isArray(o.createdIds) || !o.createdIds.every((x) => typeof x === 'string') || !Array.isArray(o.linkedRelIds) || !o.linkedRelIds.every((x) => typeof x === 'string') || typeof o.replayed !== 'boolean') return null;
   if (o.applied !== undefined && !seq(o.applied)) return null;
+  const review = o.review === undefined ? undefined : reviewList(o.review);
+  if (review === null) return null;
   return {
     seqFrom: o.seqFrom as number, seqTo: o.seqTo as number, changeBatchId: o.changeBatchId, createdIds: o.createdIds as string[], linkedRelIds: o.linkedRelIds as string[], replayed: o.replayed,
     ...(o.applied !== undefined ? { applied: o.applied as number } : {}),
+    ...(review ? { review } : {}),
   };
 }
 
 const REVIEW_KINDS = ['entity', 'attr', 'relation', 'memo', 'view'];
 const REVIEW_WHY = ['changed', 'gone', 'same-name', 'new-relation'];
 
+/** 재검토 목록 — 형식이 틀리면 null */
+function reviewList(v: unknown): BatchReviewItem[] | null {
+  if (!Array.isArray(v) || !v.every((r) => { const x = obj(r); return !!x && isStr(x.id) && REVIEW_KINDS.includes(x.kind as string) && REVIEW_WHY.includes(x.why as string); })) return null;
+  return (v as O[]).map((r) => ({ id: r.id as string, kind: r.kind as BatchReviewItem['kind'], why: r.why as BatchReviewItem['why'] }));
+}
+
 export function parseBatchFailure(v: unknown): BatchFailure | null {
   const o = obj(v);
   if (!o || !(BATCH_ERROR_CODES as readonly unknown[]).includes(o.code)) return null;
   const out: BatchFailure = { code: o.code as BatchErrorCode };
   if (o.review !== undefined) {
-    if (!Array.isArray(o.review) || !o.review.every((r) => { const x = obj(r); return !!x && isStr(x.id) && REVIEW_KINDS.includes(x.kind as string) && REVIEW_WHY.includes(x.why as string); })) return null;
-    out.review = (o.review as O[]).map((r) => ({ id: r.id as string, kind: r.kind as BatchReviewItem['kind'], why: r.why as BatchReviewItem['why'] }));
+    const review = reviewList(o.review);
+    if (!review) return null;
+    out.review = review;
   }
   if (o.issues !== undefined) {
     if (!Array.isArray(o.issues) || !o.issues.every((r) => { const x = obj(r); return !!x && typeof x.code === 'string' && typeof x.path === 'string'; })) return null;

@@ -60,6 +60,8 @@ const isRef = (v: unknown) => v === null || (!!v && typeof v === 'object' && isS
   && ((v as { ver?: unknown }).ver === undefined || isRefVer((v as { ver?: unknown }).ver)));
 /** T-P2-602m 선택 칸 형식(null은 칸 없음으로 읽는다) */
 const isStdOrNull = (v: unknown) => v === null || isDocStdStatus(v);
+/** 참 표시 칸(cand · ex — T-P2-503c) — 참 · 거짓 · null(읽을 때 true만 칸으로 본다) */
+const isFlagOrNull = (v: unknown) => v === null || typeof v === 'boolean';
 const isIxOrNull = (v: unknown) => v === null || isIndexList(v);
 const isUksOrNull = (v: unknown) => v === null || isUkList(v);
 /** F-417 선택 칸 형식 */
@@ -116,7 +118,8 @@ export function checkStructure(doc: Y.Doc): Issue[] {
       c.opt(v, 'desc', isStr, p);
       c.opt(v, 'ref', isRef, p);
       c.opt(v, 'xDiff', isXDiff, p);
-      for (const k of ['reqDoc', 'term']) c.opt(v, k, isStrOrNull, p);
+      for (const k of ['reqDoc', 'term', 'exReason']) c.opt(v, k, isStrOrNull, p);
+      c.opt(v, 'ex', isFlagOrNull, p);
       c.opt(v, 'ix', isIxOrNull, p);
       c.opt(v, 'uks', isUksOrNull, p);
       const attrIds = new Set<string>();
@@ -142,7 +145,8 @@ export function checkStructure(doc: Y.Doc): Issue[] {
         c.opt(a, 'dom', isStrOrNull, ap);
         c.opt(a, 'desc', isStr, ap);
         c.opt(a, 's', isStdOrNull, ap);
-        for (const k of ['reqDoc', 'exReason', 'term']) c.opt(a, k, isStrOrNull, ap);
+        for (const k of ['reqDoc', 'exReason', 'term', 'naReason']) c.opt(a, k, isStrOrNull, ap);
+        c.opt(a, 'cand', isFlagOrNull, ap);
       }
     }
   }

@@ -595,6 +595,31 @@ describe('확정본 · 제출 사본 보기(?snap=)', () => {
     const q = sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions/3/snapshot`);
     expect(new URL(q[0]!.url, 'http://x').searchParams.get('snapshotId')).toBe(meta({ ver: 3 }).id);
   });
+  it('[BH-model-007][D-063][T-P2-604f] 승인된 확정본 — 결재 문서를 못 봐도(approvalsGet 404) 모델 조회 범위로 사본을 열고 결재 링크만 숨김', async () => {
+    const f = fakeVersions(meOf('taud'), { docs: [{ doc: modelDoc({ id: 'AP-2026-0012', step: 'done' }), visible: false }] });
+    await open('taud', f, { path: `/model?area=${AREA}&snap=AP-2026-0012` });
+    await waitFor(() => expect($('#ver')!.textContent).toBe('v3 확정본'));
+    expect($('#ban-lock')!.textContent).toBe('AP-2026-0012 · v3 확정본 — 신청 시점에 저장된 사본 그대로 조회 전용으로 보여 줍니다. 지금 작업 버전은 v4입니다.');
+    expect($('#ban-lock a')).toBeNull();
+    const q = sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions/3/snapshot`);
+    expect(new URL(q[0]!.url, 'http://x').searchParams.get('snapshotId')).toBe(meta({ ver: 3 }).id);
+    // 지금 버전이 확정본(snap 없음)이어도 결재 문서를 못 보면 ‘결재 이력’ 링크를 숨긴다
+    cleanup();
+    const g = fakeVersions(meOf('taud'), { versions: [ver({ ver: 3, state: 'confirmed', snapshot: meta({ ver: 3 }), docId: 'AP-2026-0012' })], docs: [{ doc: modelDoc({ id: 'AP-2026-0012', step: 'done' }), visible: false }] });
+    await open('taud', g);
+    await waitFor(() => expect($('#ver')!.textContent).toBe('확정 v3'));
+    await waitFor(() => expect($('#ban-lock')!.textContent).toBe('v3 확정본 · AP-2026-0012 — 확정된 모델은 고칠 수 없습니다. 이어서 작업하려면 다음 작업 버전을 여세요.'));
+    expect($('#ban-lock a')).toBeNull();
+  });
+  it('[BH-model-007][D-061][T-P2-604f] 결재 중 문서(목록에 확정 버전으로 이어지지 않음)는 approvalsGet 404면 그대로 ‘열 수 없음’ — 사본을 읽지 않음', async () => {
+    const f = fakeVersions(meOf('taud'), {
+      versions: [ver({ ver: 4, state: 'review', docId: null, snapshot: null }), ver({ ver: 3, state: 'confirmed', snapshot: meta({ ver: 3 }), docId: 'AP-2026-0012' })],
+      docs: [{ doc: modelDoc({ id: 'AP-2026-0031', step: 'da' }), visible: false }],
+    });
+    await open('taud', f, { path: `/model?area=${AREA}&snap=AP-2026-0031` });
+    await waitFor(() => expect($('#ver')!.textContent).toBe('열 수 없음'));
+    expect(sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions/4/snapshot`)).toHaveLength(0);
+  });
   it('[BH-model-008][BH-model-499] 검토 중 영역을 신청자 · 결재선이 아닌 사람이 열기 — 마지막 확정본 / 없으면 열람 제한', async () => {
     let f = fakeVersions(meOf('tmulti'), { versions: [ver({ ver: 4, state: 'review', docId: null, snapshot: null }), ver({ ver: 3, state: 'confirmed', snapshot: meta({ ver: 3 }), docId: 'AP-2026-0012' })] });
     await open('tmulti', f);
@@ -608,7 +633,7 @@ describe('확정본 · 제출 사본 보기(?snap=)', () => {
     await waitFor(() => expect($('#ver')!.textContent).toBe('열람 제한'));
   });
   it('[BH-model-124][BH-model-060][BH-model-045][F-449] 확정본 — 띠 · [v4 작업 시작] 흐리게 ‘준비 중’ · ⋯ ‘v3 확정본 보기’', async () => {
-    const f = fakeVersions(meOf('tmod'), { versions: [ver({ ver: 3, state: 'confirmed', snapshot: meta({ ver: 3 }), docId: 'AP-2026-0012' })] });
+    const f = fakeVersions(meOf('tmod'), { versions: [ver({ ver: 3, state: 'confirmed', snapshot: meta({ ver: 3 }), docId: 'AP-2026-0012' })], docs: [{ doc: modelDoc({ id: 'AP-2026-0012', step: 'done' }), visible: true }] });
     await open('tmod', f);
     await waitFor(() => expect($('#ver')!.textContent).toBe('확정 v3'));
     expect($('#ban-lock')!.textContent).toBe('v3 확정본 · AP-2026-0012 — 확정된 모델은 고칠 수 없습니다. 이어서 작업하려면 다음 작업 버전을 여세요.결재 이력');

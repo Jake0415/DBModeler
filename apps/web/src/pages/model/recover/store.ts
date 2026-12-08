@@ -7,7 +7,7 @@
  * - 의존을 늘리지 않는다(확인 필요 7): 원시 IndexedDB를 얇게 감싼 어댑터 + 시험용 메모리 어댑터.
  */
 import type { Snapshot } from '@neodb/model-doc';
-import { countChanged, docItems } from './items';
+import { countChanged, docItems, keptCount } from './items';
 import type { LiveItems } from '@neodb/model-doc';
 
 export const RECOVER_DAYS = 30;
@@ -16,6 +16,9 @@ const DAY = 864e5;
 
 export const recoveryKey = (user: string, area: string, ver: number, loadId: string): string => `${RECOVER_PREFIX}${user}:${area}:v${ver}:${loadId}`;
 const userPrefix = (user: string) => `${RECOVER_PREFIX}${user}:`;
+/** 열람 거부 표식(D-066) — 사본 키 접두와 겹치지 않는 별도 접두(목록 · 만료 정리에 섞이지 않음) */
+export const RECOVER_BLOCK_PREFIX = 'dbm-recover-block:';
+const blockKey = (user: string, area: string, ver: number) => `${RECOVER_BLOCK_PREFIX}${user}:${area}:v${ver}`;
 
 /** 보관본 값 — base = 보관 시작 때 서버본 · copy = 보관본(base + 떼어 둔 편집) · update = 떼어 둔 Yjs 갱신 바이트(기록용 — 자동 재전송 없음, D-040 ②) */
 export interface RecoverCopy {
@@ -34,6 +37,8 @@ export interface RecoverCopy {
   base: Snapshot;
   copy: Snapshot;
   update: Uint8Array;
+  /** 미확인 편집이 잡은 항목 키 — 기준본과 값이 같아도 비교에 보인다(TP2406r2-01). 예전 사본은 없음 */
+  touched?: string[];
 }
 export interface SaveInput {
   user: string;
@@ -44,6 +49,8 @@ export interface SaveInput {
   base: Snapshot;
   copy: Snapshot;
   update: Uint8Array;
+  /** 미확인 편집이 잡은 항목 키(TP2406r2-01) */
+  touched?: string[];
   /** 같은 탭이 이미 만든 키(덮어쓰기) — 없으면 이 탭의 열기 id로 */
   key?: string;
 }
@@ -55,6 +62,11 @@ export interface KvAdapter {
   put(key: string, value: unknown): Promise<void>;
   del(key: string): Promise<void>;
   keys(prefix: string): Promise<string[]>;
+  /**
+   * 조회 → when(값) → 참이면 삭제를 한 번에(IndexedDB = readwrite 트랜잭션 하나 — 그 사이 다른 탭의 쓰기가 끼지 않음). 결과 = 지웠나.
+   * 공유 막힘 표식 해제용(TP2604f-R3-01): 비교와 삭제가 따로면 그 사이 다른 탭이 쓴 새 표식까지 지운다.
+   */
+  delIf(key: string, when: (value: unknown) => boolean): Promise<boolean>;
 }
 
 /** 시험 · IndexedDB가 없을 때의 메모리 어댑터 — fail = 다음 쓰기부터 실패(쿼터 흉내) */
@@ -76,6 +88,13 @@ export function memoryKv(): KvAdapter & { fail: boolean; data: Map<string, unkno
     },
     async keys(prefix: string) {
       return [...data.keys()].filter((k) => k.startsWith(prefix));
+    },
+    /** 조회 · 판정 · 삭제가 await 없이 이어져 다른 쓰기가 끼지 않는다 */
+    async delIf(k: string, when: (value: unknown) => boolean) {
+      if (kv.fail) throw new Error('quota');
+      if (!when(data.get(k))) return false;
+      data.delete(k);
+      return true;
     },
   };
   return kv;
@@ -112,6 +131,25 @@ export function idbKv(idb: IDBFactory | undefined = typeof indexedDB === 'undefi
     put: (k, v) => run('readwrite', (s) => s.put(v, k)).then(() => undefined),
     del: (k) => run('readwrite', (s) => s.delete(k)).then(() => undefined),
     keys: (prefix) => run('readonly', (s) => s.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}￿`))).then((ks) => ks.map(String)),
+    // 한 readwrite 트랜잭션 안에서 get → 판정 → delete(조회 결과 콜백에서 같은 트랜잭션에 삭제 요청을 붙인다 — 트랜잭션이 끝나기 전).
+    // 같은 저장소의 다른 readwrite 트랜잭션(다른 탭의 표식 쓰기)은 이 트랜잭션 앞이나 뒤에만 실행된다
+    delIf: (k, when) =>
+      open().then(
+        (db) =>
+          new Promise<boolean>((res, rej) => {
+            const tx = db.transaction(OS, 'readwrite');
+            const s = tx.objectStore(OS);
+            let gone = false;
+            const q = s.get(k);
+            q.onsuccess = () => {
+              if (!when(q.result)) return;
+              s.delete(k);
+              gone = true;
+            };
+            tx.oncomplete = () => res(gone);
+            tx.onerror = tx.onabort = () => rej(tx.error ?? new Error('indexedDB 쓰기 실패'));
+          }),
+      ),
   };
 }
 
@@ -156,12 +194,39 @@ export interface RecoverStore {
   rebase(user: string, key: string, left: number): Promise<number>;
   /** 이 사용자 · 이 영역의 만료 사본을 지운 수(511) */
   purge(user: string, area: string, versionOf: (c: RecoverCopy) => VersionInfo | null): Promise<number>;
+  /**
+   * 열람 거부(review-hidden · D-066): 이 영역 · 버전 사본의 읽기(get · list)를 막는다 — 사본은 지우지 않는다(Q-S2 보관 그대로).
+   * 이 탭은 부르는 즉시(동기) 막히고, 표식을 저장소에도 써서 다른 탭 · 새로 연 화면도 같은 판정. 결과 = 표식을 썼나
+   */
+  block(user: string, area: string, ver: number): Promise<boolean>;
+  /** 이 영역 · 버전이 막힌 시각(이 탭 · 저장소 표식 중 늦은 것) — 막힘 없음 · 표식을 못 읽음 = null */
+  blockedAt(user: string, area: string, ver: number): Promise<number | null>;
+  /**
+   * 편집 가능으로 돌아옴(반려 · 회수) — since(그 판정 근거인 서버 요청을 보낸 시각)보다 먼저 생긴 막힘만 푼다.
+   * 그 요청 도중 · 뒤에 다시 막혔으면(재제출 뒤 거부) 그대로 둔다. 공유 표식은 조회 · 비교 · 삭제를 트랜잭션 하나로(kv.delIf — 다른 탭의 새 표식을 지우지 않음).
+   * 직접 부르지 않는다 — 판정은 hiddenGate.releaseIfServerEdit 한 곳.
+   */
+  unblock(user: string, area: string, ver: number, since: number): Promise<void>;
 }
 
 export function createRecoverStore(kv: KvAdapter, opts: { now?: () => number; loadId?: string } = {}): RecoverStore {
   const now = opts.now ?? Date.now;
   const loadId = opts.loadId ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  const get = async (user: string, key: string): Promise<RecoverCopy | null> => {
+  /** 이 탭에서 막은 것(동기 판정) · 막은 시각 — 저장소 표식이 늦거나 실패해도 이 탭은 막힌다 */
+  const blockedHere = new Map<string, number>();
+  /** 저장소 표식이 생긴 시각 — 시각 없는 표식은 0(어떤 서버 응답보다 앞섬) · 표식 없음 undefined */
+  const markAt = (m: unknown): number | undefined => (m === undefined ? undefined : typeof (m as { at?: unknown } | null)?.at === 'number' ? (m as { at: number }).at : 0);
+  const isBlocked = async (c: RecoverCopy): Promise<boolean> => {
+    const k = blockKey(c.user, c.area, c.ver);
+    if (blockedHere.has(k)) return true;
+    try {
+      return (await kv.get(k)) !== undefined;
+    } catch {
+      return false;
+    }
+  };
+  /** 저장소의 사본 그대로(막힘 판정 없음) — 만료 정리(purge)용 */
+  const rawGet = async (user: string, key: string): Promise<RecoverCopy | null> => {
     if (!key.startsWith(userPrefix(user))) return null;
     try {
       const v = await kv.get(key);
@@ -169,6 +234,10 @@ export function createRecoverStore(kv: KvAdapter, opts: { now?: () => number; lo
     } catch {
       return null;
     }
+  };
+  const get = async (user: string, key: string): Promise<RecoverCopy | null> => {
+    const v = await rawGet(user, key);
+    return v && !(await isBlocked(v)) ? v : null;
   };
   const del = async (user: string, key: string): Promise<boolean> => {
     if (!key.startsWith(userPrefix(user))) return false;
@@ -181,7 +250,7 @@ export function createRecoverStore(kv: KvAdapter, opts: { now?: () => number; lo
       return false;
     }
   };
-  const list = async (user: string, area?: string): Promise<RecoverCopy[]> => {
+  const list = async (user: string, area?: string, raw = false): Promise<RecoverCopy[]> => {
     let keys: string[] = [];
     try {
       keys = await kv.keys(area ? `${userPrefix(user)}${area}:` : userPrefix(user));
@@ -190,7 +259,7 @@ export function createRecoverStore(kv: KvAdapter, opts: { now?: () => number; lo
     }
     const out: RecoverCopy[] = [];
     for (const k of keys) {
-      const v = await get(user, k);
+      const v = raw ? await rawGet(user, k) : await get(user, k);
       if (v) out.push(v);
     }
     return out.sort((a, b) => b.at - a.at);
@@ -207,11 +276,11 @@ export function createRecoverStore(kv: KvAdapter, opts: { now?: () => number; lo
         },
       )),
     async save(i) {
-      const n = countChanged(docItems(i.base), docItems(i.copy));
+      const n = keptCount(docItems(i.base), docItems(i.copy), i.touched);
       if (!n) return { ok: false, why: 'empty' };
       const key = i.key ?? recoveryKey(i.user, i.area, i.ver, loadId);
       if (!key.startsWith(userPrefix(i.user))) return { ok: false, why: 'fail' };
-      const v: RecoverCopy = { v: 1, key, user: i.user, area: i.area, areaName: i.areaName, ver: i.ver, at: now(), why: i.why, n, base: i.base, copy: i.copy, update: i.update };
+      const v: RecoverCopy = { v: 1, key, user: i.user, area: i.area, areaName: i.areaName, ver: i.ver, at: now(), why: i.why, n, base: i.base, copy: i.copy, update: i.update, ...(i.touched?.length ? { touched: i.touched } : {}) };
       try {
         await kv.put(key, v);
         return (await kv.get(key)) === undefined ? { ok: false, why: 'fail' } : { ok: true, key, n };
@@ -220,7 +289,7 @@ export function createRecoverStore(kv: KvAdapter, opts: { now?: () => number; lo
       }
     },
     get,
-    list,
+    list: (user, area) => list(user, area),
     del,
     async rebase(user, key, left) {
       if (left <= 0) return (await del(user, key)) ? 0 : -1;
@@ -235,8 +304,45 @@ export function createRecoverStore(kv: KvAdapter, opts: { now?: () => number; lo
     },
     async purge(user, area, versionOf) {
       let n = 0;
-      for (const c of await list(user, area)) if (recoverState(c, { now: now(), version: versionOf(c) }) === 'expired' && (await del(user, c.key))) n += 1;
+      for (const c of await list(user, area, true)) if (recoverState(c, { now: now(), version: versionOf(c) }) === 'expired' && (await del(user, c.key))) n += 1;
       return n;
+    },
+    async block(user, area, ver) {
+      const k = blockKey(user, area, ver);
+      const at = now();
+      blockedHere.set(k, at);
+      try {
+        await kv.put(k, { at });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    async blockedAt(user, area, ver) {
+      const k = blockKey(user, area, ver);
+      const here = blockedHere.get(k);
+      let shared: number | undefined;
+      try {
+        shared = markAt(await kv.get(k));
+      } catch {
+        shared = undefined;
+      }
+      if (here === undefined && shared === undefined) return null;
+      return Math.max(here ?? 0, shared ?? 0);
+    },
+    async unblock(user, area, ver, since) {
+      const k = blockKey(user, area, ver);
+      const here = blockedHere.get(k);
+      if (here !== undefined && here < since) blockedHere.delete(k);
+      try {
+        // 조회 · 시각 비교 · 삭제를 트랜잭션 하나로(TP2604f-R3-01) — 표식 시각 < 요청을 보낸 시각일 때만. 같은 ms는 지우지 않는다(보수적)
+        await kv.delIf(k, (m) => {
+          const at = markAt(m);
+          return at !== undefined && at < since;
+        });
+      } catch {
+        /* 표식이 남으면 다음 서버 응답 때 다시 판정한다 */
+      }
     },
   };
 }

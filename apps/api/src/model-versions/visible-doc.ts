@@ -32,12 +32,30 @@ export function snapshotKindOf(o: { snapshotId: string; version: { state: string
 }
 
 /**
- * 열람 판정(F-449): 확정본은 모델 열람(호출 쪽이 영역 범위를 이미 봄)으로 허용 — docId는 볼 수 있는 문서가 있을 때만. 결재 중 · 반려 · 회수 사본은 볼 수 있는 문서가 있어야(없으면 null → 404).
+ * 확정을 만든 문서(TP2604f-04 · D-063 보완) — 순서로 추측하지 않는다.
+ * ① 그 사본의 done 문서가 하나뿐이면 그것(확정은 review 버전의 마지막 승인 한 번으로만 일어난다 — model-effects confirm).
+ * ② 여럿이면(0009 이전 자료처럼 같은 버전 문서들이 한 사본에 이어진 경우) 이력에 마지막 단계 승인(act=approve · step=결재선 마지막 단계 — 확정 전이를 만든 승인)을
+ *    남긴 문서가 하나로 정해질 때만 그것. ③ 그래도 하나로 못 정하면(또는 done이 없으면) null — 링크 없음.
+ */
+export function confirmingDocOf(docs: readonly DocWithHist[]): DocRow | null {
+  const done = docs.filter((d) => d.row.step === 'done');
+  if (done.length === 1) return done[0]!.row;
+  const marked = done.filter((d) => {
+    const last = d.row.line[d.row.line.length - 1];
+    return !!last && d.hist.some((h) => h.act === 'approve' && h.step === last);
+  });
+  return marked.length === 1 ? marked[0]!.row : null;
+}
+
+/**
+ * 열람 판정(F-449): 확정본은 모델 열람(호출 쪽이 영역 범위를 이미 봄)으로 허용 — docId는 그 확정을 만든 문서(confirmingDocOf, D-063 · TP2604f-04)로,
+ * 호출자가 그 문서를 볼 수 있든 없든 같다(문서 내용은 approvalsGet이 따로 판정 — 못 보면 404). 확정을 만든 문서를 하나로 정할 수 없으면 null(링크 없음).
+ * 결재 중 · 반려 · 회수 사본은 볼 수 있는 문서가 있어야(없으면 null → 404).
  */
 export function snapshotAccess(ctx: RulesCtx, me: Actor | undefined, kind: ModelSnapshotKind, docs: readonly DocWithHist[]): { docId: string | null } | null {
+  if (kind === 'confirmed') return { docId: confirmingDocOf(docs)?.id ?? null };
   const seen = visibleDocOf(ctx, me, docs);
-  if (seen) return { docId: seen.id };
-  return kind === 'confirmed' ? { docId: null } : null;
+  return seen ? { docId: seen.id } : null;
 }
 
 /**
