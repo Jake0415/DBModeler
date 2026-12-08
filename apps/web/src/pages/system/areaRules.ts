@@ -34,6 +34,13 @@ export function josa(word: string, pair: keyof typeof PAIRS): string {
   return word + ((c - 0xac00) % 28 ? withB : without);
 }
 
+/** 목업 josa(app.js 118줄) — 마지막 글자에 받침이 있으면 앞, 없으면(한글이 아니어도) 뒤: ‘통합ERP가’(system.html 135 · model.html 2876) */
+export function josaM(word: string, pair: keyof typeof PAIRS): string {
+  const [withB, without] = PAIRS[pair];
+  const c = word.charCodeAt(word.length - 1);
+  return word + (c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? withB : without);
+}
+
 /* ---------- 머리 · 요약 ---------- */
 export interface SysHead {
   name?: string;
@@ -113,7 +120,7 @@ export function addAreaAccess(me: Me, sys: { code: string; name: string }, today
   if (canUser(ctx, now, 'area.create', { system: sys.code })) return { state: 'show' };
   const base = accessFor(me, 'area.create', today);
   if (base.state !== 'show') return base;
-  return { state: 'dim', reason: `내 담당 시스템에 ${josa(sys.name, '이/가')} 없어 업무 영역을 만들 수 없습니다` };
+  return { state: 'dim', reason: `내 담당 시스템에 ${josaM(sys.name, '이/가')} 없어 업무 영역을 만들 수 없습니다` };
 }
 
 /** ⋯ ‘영역 정보 수정’ — area.info 역할 없으면 숨김(⋯ 자체가 없음, W1 메뉴는 이 항목뿐), 담당 시스템 밖 흐리게 + 이유(BH-system-023 · 024) */

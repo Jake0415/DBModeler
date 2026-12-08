@@ -114,7 +114,7 @@ describe('링크 · 권한', () => {
   it('[BH-system-006] 담당 밖(DA2 · 통합ERP) — 흐리게 + 이유(툴팁 · aria-describedby), 누르면 같은 문구 토스트 · 창 없음', async () => {
     await open('tda2');
     const b = document.querySelector<HTMLButtonElement>('#add-area')!;
-    const why = '내 담당 시스템에 통합ERP이(가) 없어 업무 영역을 만들 수 없습니다';
+    const why = '내 담당 시스템에 통합ERP가 없어 업무 영역을 만들 수 없습니다';
     expect(b.getAttribute('aria-disabled')).toBe('true');
     expect(b.title).toBe(why);
     expect(document.getElementById(b.getAttribute('aria-describedby')!)!.textContent).toBe(why);
@@ -146,11 +146,14 @@ describe('링크 · 권한', () => {
     await waitFor(() => expect(document.activeElement).toBe(btn));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
-  it('조회 범위 밖 시스템 주소(403 FORBIDDEN_SCOPE) → 403 화면 · 없는 시스템(404) → 404 화면', async () => {
+  it('[T-P2-407f D1][R-11] 조회 범위 밖 시스템 주소(403 FORBIDDEN_SCOPE) → 403 화면(need · what — app.js 990, 이름은 존재 숨김으로 ‘이 시스템’) · 없는 시스템(404) → 404 화면', async () => {
     const f = fakeCatalog(meOf('tmod'), [ERP]);
     f.queue.system = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: '열지 않았습니다. 조회 범위 밖입니다. 담당자에게 요청하세요' } }];
     renderApp('/system?system=RQMS', f.responder);
     await waitFor(() => expect(loc()).toMatch(/^\/error\?code=403/));
+    const q = new URLSearchParams(loc()!.split('?')[1]);
+    expect(q.get('need')).toBe('이 시스템 조회 범위 — 외주 · 감리는 담당 시스템만');
+    expect(q.get('what')).toBe('이 시스템');
     cleanup();
     renderApp('/system?system=NONE', fakeCatalog(meOf('tmod'), [ERP]).responder);
     await waitFor(() => expect(loc()).toBe('/error?code=404'));
@@ -414,5 +417,310 @@ describe('수정 1 — 리뷰 지적(TP2405-01 · 02 · 05)', () => {
     } finally {
       st.remove();
     }
+  });
+});
+
+describe('모델 트리 머리 · 시스템 바꾸기(D-054)', () => {
+  const sw = () => screen.getByRole('button', { name: '시스템 바꾸기' });
+  const items = () => [...document.querySelectorAll<HTMLAnchorElement>('.tsys .menu.open a.mi')];
+  it('[BH-_shell-080][D-054] [시스템 바꾸기] → 받은 시스템 목록(model.view 범위 — API가 거른 그대로)이 열리고, 고르면 /system?system=<코드>', async () => {
+    await open('tmod');
+    fireEvent.click(sw());
+    await waitFor(() => expect(items().map((a) => a.querySelector('span')!.textContent)).toEqual(['통합ERP', '요구사항관리']));
+    const cur = items().find((a) => a.getAttribute('aria-current') === 'true');
+    expect(cur?.textContent).toContain('통합ERP');
+    expect(items()[1]!.getAttribute('href')).toBe('/system?system=RQMS');
+    expect(sw().getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(items()[1]!);
+    await waitFor(() => expect(loc()).toBe('/system?system=RQMS'));
+  });
+  it('[BH-_shell-080][D-054][R-11] 외주(목록이 담당 시스템만) → 메뉴에 그 시스템만 — 범위 밖 이름 없음', async () => {
+    const f = fakeCatalog(meOf('tmod'), [ERP], AREAS);
+    renderApp('/system?system=ERP', f.responder);
+    await screen.findByRole('heading', { level: 1, name: '통합ERP' });
+    fireEvent.click(sw());
+    await waitFor(() => expect(items().map((a) => a.querySelector('span')!.textContent)).toEqual(['통합ERP']));
+    expect(document.querySelector('.tsys .menu')!.textContent).not.toContain('요구사항관리');
+  });
+});
+
+describe('시스템 바꾸기 — 재리뷰 1(R1-01 ~ 03)', () => {
+  const sw = () => screen.getByRole('button', { name: '시스템 바꾸기' });
+  const items = () => [...document.querySelectorAll<HTMLAnchorElement>('.tsys .menu.open a.mi')];
+  const names = () => items().map((a) => a.querySelector('span')!.textContent);
+  /** 시스템 목록 답을 잡아 두는 응답기 — hold.on이면 release()까지 기다린다 */
+  const holding = (f: ReturnType<typeof fakeCatalog>) => {
+    const hold = { on: false, release: () => {} };
+    let gate = Promise.resolve();
+    const arm = () => {
+      gate = new Promise<void>((r) => (hold.release = r));
+      hold.on = true;
+    };
+    const responder: typeof f.responder = (url, init) => {
+      const p = new URL(url, 'http://x').pathname;
+      return p === '/api/v1/systems' && hold.on ? gate.then(() => f.responder(url, init)) : f.responder(url, init);
+    };
+    return { hold, arm, responder };
+  };
+  it('[TP2407f-R1-01][D-054] 다른 계정으로 바뀌면 앞 계정의 시스템 목록 캐시를 보이지 않음 — 새 목록이 올 때까지 이름 없음', async () => {
+    const f = fakeCatalog(meOf('tmod'), [ERP, RQMS], AREAS);
+    const h = holding(f);
+    renderApp('/system?system=ERP', h.responder);
+    await screen.findByRole('heading', { level: 1, name: '통합ERP' });
+    fireEvent.click(sw());
+    await waitFor(() => expect(names()).toEqual(['통합ERP', '요구사항관리']));
+    fireEvent.click(sw());
+    f.me = meOf('taud');
+    f.systems = [ERP];
+    h.arm();
+    fireEvent.click(document.querySelector<HTMLAnchorElement>('a[href="/"]')!);
+    await waitFor(() => expect(loc()).toBe('/'));
+    await waitFor(() => expect(f.sent.filter((s) => s.url.endsWith('/auth/me')).length).toBeGreaterThanOrEqual(2));
+    await new Promise((r) => setTimeout(r, 50));
+    fireEvent.click(sw());
+    expect(document.querySelector('.tsys .menu')!.textContent).not.toContain('요구사항관리');
+    h.hold.release();
+    await waitFor(() => expect(names()).toEqual(['통합ERP']));
+  });
+  it('[TP2407f-R1-02][D-054] 캐시가 빈 채 ↓로 열면 목록이 온 뒤 첫 항목에 초점 · ↓ ↑ Home End로 이동 · 팝업 역할 menu', async () => {
+    const f = fakeCatalog(meOf('tmod'), [ERP, RQMS, sys({ code: 'SCM', name: '공급망' })], AREAS);
+    const h = holding(f);
+    h.arm();
+    renderApp('/system?system=ERP', h.responder);
+    await screen.findByRole('heading', { level: 1, name: '통합ERP' });
+    const b = sw();
+    b.focus();
+    fireEvent.keyDown(b, { key: 'ArrowDown' });
+    await waitFor(() => expect(b.getAttribute('aria-expanded')).toBe('true'));
+    expect(items()).toHaveLength(0);
+    h.hold.on = false;
+    h.hold.release();
+    await waitFor(() => expect(document.activeElement).toBe(items()[0]));
+    const menu = document.getElementById(b.getAttribute('aria-controls')!)!;
+    expect(menu.getAttribute('role')).toBe('menu');
+    expect(b.getAttribute('aria-haspopup')).toMatch(/^(true|menu)$/);
+    expect(items().every((a) => a.getAttribute('role') === 'menuitem')).toBe(true);
+    const key = (k: string) => fireEvent.keyDown(document.activeElement!, { key: k });
+    key('ArrowDown');
+    expect(document.activeElement).toBe(items()[1]);
+    key('End');
+    expect(document.activeElement).toBe(items()[2]);
+    key('Home');
+    expect(document.activeElement).toBe(items()[0]);
+    key('ArrowUp');
+    expect(document.activeElement).toBe(items()[2]);
+  });
+  it('[TP2407f-R1-03][D-054] 주소에 시스템이 없는 기본 시스템 홈 — 화면이 연 시스템(목록 첫 시스템)이 지금 시스템', async () => {
+    await open('tmod', '/system');
+    fireEvent.click(sw());
+    await waitFor(() => expect(names()).toEqual(['통합ERP', '요구사항관리']));
+    const cur = items().filter((a) => a.getAttribute('aria-current') === 'true');
+    expect(cur.map((a) => a.querySelector('span')!.textContent)).toEqual(['통합ERP']);
+    expect(cur[0]!.className).toContain('on');
+  });
+});
+
+describe('시스템 바꾸기 — 수정 3(R1-01 방식 바꿈: 메뉴는 열 때마다 지금 세션으로 새로 받고 공유 캐시를 그리지 않음)', () => {
+  const sw = () => screen.getByRole('button', { name: '시스템 바꾸기' });
+  const items = () => [...document.querySelectorAll<HTMLAnchorElement>('.tsys .menu.open a.mi')];
+  const names = () => items().map((a) => a.querySelector('span')!.textContent);
+  const menuText = () => document.querySelector('.tsys .menu')?.textContent ?? '';
+
+  /** 지켜보는 동안 모델 트리 머리(.tsys)에 그 이름이 한 번이라도 그려졌는지 — DOM이 바뀔 때마다 본다 */
+  const watch = (name: string) => {
+    const seen = { hit: menuText().includes(name) };
+    const mo = new MutationObserver(() => {
+      if ((document.querySelector('.tsys')?.textContent ?? '').includes(name)) seen.hit = true;
+    });
+    mo.observe(document.body, { subtree: true, childList: true, characterData: true });
+    return { seen, stop: () => mo.disconnect() };
+  };
+  /** 길(pathname)마다 답을 잡아 두는 응답기 — arm(길)이면 release(길)까지 기다린다 */
+  const holding = (f: ReturnType<typeof fakeCatalog>) => {
+    const hits: string[] = [];
+    const gates = new Map<string, { p: Promise<void>; release: () => void }>();
+    const arm = (path: string) => {
+      let release = () => {};
+      const p = new Promise<void>((r) => (release = r));
+      gates.set(path, { p, release });
+    };
+    const release = (path: string) => {
+      const g = gates.get(path);
+      gates.delete(path);
+      g?.release();
+    };
+    const responder: typeof f.responder = (url, init) => {
+      const path = new URL(url, 'http://x').pathname;
+      hits.push(path);
+      const g = gates.get(path);
+      return g ? g.p.then(() => f.responder(url, init)) : f.responder(url, init);
+    };
+    return { arm, release, responder, sent: (path: string) => hits.filter((p) => p === path).length };
+  };
+  const firstOpen = async () => {
+    const f = fakeCatalog(meOf('tmod'), [ERP, RQMS], AREAS);
+    const h = holding(f);
+    renderApp('/system?system=ERP', h.responder);
+    await screen.findByRole('heading', { level: 1, name: '통합ERP' });
+    fireEvent.click(sw());
+    await waitFor(() => expect(names()).toEqual(['통합ERP', '요구사항관리']));
+    fireEvent.click(sw()); // 닫음 — 앞 목록이 어딘가에 남아 있는 상태
+    await waitFor(() => expect(sw().getAttribute('aria-expanded')).toBe('false'));
+    return { f, h };
+  };
+  it('[TP2407f-R1-01][D-054] 이전 목록이 남은 채 같은 탭의 계정이 바뀜(나 다시 묻기 없음) — 다시 열면 새로 받고, 앞 계정 이름은 한 번도 그리지 않음', async () => {
+    const { f, h } = await firstOpen();
+    f.me = meOf('taud');
+    f.systems = [ERP];
+    h.arm('/api/v1/systems');
+    const before = h.sent('/api/v1/systems');
+    const w = watch('요구사항관리');
+    fireEvent.click(sw());
+    expect(menuText()).toContain('불러오는 중');
+    await waitFor(() => expect(h.sent('/api/v1/systems')).toBe(before + 1));
+    h.release('/api/v1/systems');
+    await waitFor(() => expect(names()).toEqual(['통합ERP']));
+    w.stop();
+    expect(w.seen.hit).toBe(false);
+  });
+  it('[TP2407f-R1-01][D-054][R-11] 같은 계정의 조회 범위(viewScope)만 좁아짐 — 나 응답은 그대로여도 다시 열면 새 범위 목록만, 앞 범위 이름은 한 번도 그리지 않음', async () => {
+    const { f, h } = await firstOpen();
+    f.systems = [ERP]; // 기관 전체 → 담당 시스템(/auth/me에는 없는 값)
+    h.arm('/api/v1/systems');
+    const w = watch('요구사항관리');
+    fireEvent.click(sw());
+    expect(menuText()).toContain('불러오는 중');
+    h.release('/api/v1/systems');
+    await waitFor(() => expect(names()).toEqual(['통합ERP']));
+    w.stop();
+    expect(w.seen.hit).toBe(false);
+  });
+  it('[TP2407f-R1-01][D-054] 세션 확인 중 메뉴를 열면 ‘불러오는 중’만 — 목록 요청은 확인이 끝난 뒤 새 세션으로, 앞 계정 이름은 한 번도 그리지 않음', async () => {
+    const { f, h } = await firstOpen();
+    f.me = meOf('taud');
+    f.systems = [ERP];
+    h.arm('/api/v1/auth/me');
+    const meSent = () => h.sent('/api/v1/auth/me');
+    const me0 = meSent();
+    const w = watch('요구사항관리');
+    fireEvent.click(document.querySelector<HTMLAnchorElement>('a[href="/"]')!);
+    await waitFor(() => expect(loc()).toBe('/'));
+    await waitFor(() => expect(meSent()).toBe(me0 + 1)); // 확인 중(답을 잡아 둠)
+    const before = h.sent('/api/v1/systems');
+    fireEvent.click(sw());
+    expect(sw().getAttribute('aria-expanded')).toBe('true');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(menuText()).toContain('불러오는 중');
+    expect(h.sent('/api/v1/systems')).toBe(before); // 확인 중에는 목록을 묻지 않음
+    h.release('/api/v1/auth/me');
+    await waitFor(() => expect(names()).toEqual(['통합ERP']));
+    w.stop();
+    expect(w.seen.hit).toBe(false);
+  });
+});
+
+describe('시스템 바꾸기 · 시스템 홈 — 수정 4(D-056: 계정 정체가 바뀐 /auth/me에서만 캐시를 비움)', () => {
+  const ME_KEY = ['auth', 'me'] as const;
+  const sw = () => screen.getByRole('button', { name: '시스템 바꾸기' });
+  const items = () => [...document.querySelectorAll<HTMLAnchorElement>('.tsys .menu.open a.mi')];
+  const names = () => items().map((a) => a.querySelector('span')!.textContent);
+  const menuText = () => document.querySelector('.tsys .menu')?.textContent ?? '';
+  /** 지켜보는 동안 sel 안에 그 이름이 한 번이라도 그려졌는지 */
+  const watch = (sel: string, name: string) => {
+    const seen = { hit: (document.querySelector(sel)?.textContent ?? '').includes(name) };
+    const mo = new MutationObserver(() => {
+      if ((document.querySelector(sel)?.textContent ?? '').includes(name)) seen.hit = true;
+    });
+    mo.observe(document.body, { subtree: true, childList: true, characterData: true });
+    return { seen, stop: () => mo.disconnect() };
+  };
+  /** 길(pathname)마다 답을 잡아 두는 응답기 + 받은 요청(신호 포함) */
+  const holding = (f: ReturnType<typeof fakeCatalog>) => {
+    const hits: Array<{ path: string; signal: AbortSignal | null | undefined }> = [];
+    const gates = new Map<string, { p: Promise<void>; release: () => void }>();
+    const arm = (path: string) => {
+      let release = () => {};
+      const p = new Promise<void>((r) => (release = r));
+      gates.set(path, { p, release });
+    };
+    const release = (path: string) => {
+      const g = gates.get(path);
+      gates.delete(path);
+      g?.release();
+    };
+    const responder: typeof f.responder = (url, init) => {
+      const path = new URL(url, 'http://x').pathname;
+      hits.push({ path, signal: init.signal });
+      const g = gates.get(path);
+      return g ? g.p.then(() => f.responder(url, init)) : f.responder(url, init);
+    };
+    return { arm, release, responder, hits, sent: (path: string) => hits.filter((h) => h.path === path).length };
+  };
+  it('[TP2407f-R3-01][D-056] 메뉴가 열린 채 같은 경로에서 나를 다시 확인(DDL 권한 재확인과 같은 무효화) — 확인 중에는 목록을 가리고, 계정이 바뀌었으면 새 목록만', async () => {
+    const f = fakeCatalog(meOf('tmod'), [ERP, RQMS], AREAS);
+    const h = holding(f);
+    const view = renderApp('/system?system=ERP', h.responder);
+    await screen.findByRole('heading', { level: 1, name: '통합ERP' });
+    fireEvent.click(sw());
+    await waitFor(() => expect(names()).toEqual(['통합ERP', '요구사항관리']));
+    f.me = meOf('taud');
+    f.systems = [ERP];
+    h.arm('/api/v1/auth/me');
+    const me0 = h.sent('/api/v1/auth/me');
+    void view.queryClient.invalidateQueries({ queryKey: ME_KEY });
+    await waitFor(() => expect(h.sent('/api/v1/auth/me')).toBe(me0 + 1));
+    await waitFor(() => expect(menuText()).not.toContain('요구사항관리'));
+    expect(menuText()).toContain('불러오는 중');
+    const w = watch('.tsys', '요구사항관리');
+    h.arm('/api/v1/systems');
+    h.release('/api/v1/auth/me');
+    await waitFor(() => expect(h.sent('/api/v1/systems')).toBeGreaterThanOrEqual(2));
+    h.release('/api/v1/systems');
+    await waitFor(() => expect(names()).toEqual(['통합ERP']));
+    w.stop();
+    expect(w.seen.hit).toBe(false);
+  });
+  it('[TP2407f-R3-02][D-056][R-11] 계정이 바뀐 뒤 기본 시스템 홈 — 새 계정의 목록이 올 때까지 기다려 고르고, 앞 계정의 첫 시스템 이름은 한 번도 그리지 않음', async () => {
+    const f = fakeCatalog(meOf('tmod'), [RQMS, ERP], AREAS);
+    const h = holding(f);
+    const view = renderApp('/system', h.responder);
+    await screen.findByRole('heading', { level: 1, name: '요구사항관리' }); // 앞 계정의 기본 = 첫 시스템(목록 캐시에 남음)
+    view.go('/');
+    await waitFor(() => expect(loc()).toBe('/'));
+    f.me = meOf('taud');
+    f.systems = [ERP];
+    h.arm('/api/v1/systems');
+    const w = watch('#content', '요구사항관리');
+    view.go('/system');
+    await waitFor(() => expect(h.sent('/api/v1/auth/me')).toBeGreaterThanOrEqual(3));
+    await new Promise((r) => setTimeout(r, 80));
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    h.release('/api/v1/systems');
+    await screen.findByRole('heading', { level: 1, name: '통합ERP' });
+    w.stop();
+    expect(w.seen.hit).toBe(false);
+  });
+  it('[TP2407f-R2-01][D-056] 같은 계정으로 나를 다시 확인하면 아무것도 지우지 않음 — 진행 중인 영역 재조회를 취소하지 않고, 화면 · 메뉴 목록 그대로', async () => {
+    const f = fakeCatalog(meOf('tmod'), [ERP, RQMS], AREAS);
+    const h = holding(f);
+    const view = renderApp('/system?system=ERP', h.responder);
+    await screen.findByRole('heading', { level: 1, name: '통합ERP' });
+    await waitFor(() => expect(document.querySelector('#areas tr')).not.toBeNull());
+    const AREAS_PATH = '/api/v1/systems/ERP/areas';
+    h.arm(AREAS_PATH);
+    const a0 = h.sent(AREAS_PATH);
+    void view.queryClient.invalidateQueries({ queryKey: ['catalog', 'areas', 'ERP'] });
+    await waitFor(() => expect(h.sent(AREAS_PATH)).toBe(a0 + 1));
+    const inflight = h.hits.filter((x) => x.path === AREAS_PATH).at(-1)!;
+    const me0 = h.sent('/api/v1/auth/me');
+    await view.queryClient.invalidateQueries({ queryKey: ME_KEY });
+    expect(h.sent('/api/v1/auth/me')).toBe(me0 + 1);
+    expect(inflight.signal?.aborted ?? false).toBe(false);
+    expect(h.sent(AREAS_PATH)).toBe(a0 + 1);
+    expect(view.queryClient.getQueryData(['catalog', 'systems'])).toBeUndefined(); // /system?system=은 목록을 쓰지 않음 — 그대로
+    expect(view.queryClient.getQueryData(['catalog', 'system', 'ERP'])).toBeTruthy(); // 지우지 않음
+    h.release(AREAS_PATH);
+    await waitFor(() => expect(document.querySelector('#areas tr')).not.toBeNull());
+    expect(screen.getByRole('heading', { level: 1, name: '통합ERP' })).toBeTruthy();
   });
 });

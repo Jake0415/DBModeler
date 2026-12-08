@@ -33,7 +33,7 @@ import { createDocView, type DocView } from './docView';
 import * as ed from './edits';
 import { registerModelExtensions } from './ext';
 import { ModelHead } from './ModelHead';
-import { editAccessOf, lockToast, parseModelSearch, runtimeBlock } from './modelRules';
+import { NEED_MODEL, editAccessOf, lockToast, parseModelSearch, runtimeBlock } from './modelRules';
 import { makePerfSnapshot } from './perfModel';
 import { RightPanel } from './panel/RightPanel';
 import { bannerItems, holdNow, waitHold, hooks, keyHandlers, overlays, toolbarItems, type ModelActions, type ModelCtx, type Tool } from './registry';
@@ -63,7 +63,7 @@ export function ModelPage() {
   const { area, system, error, retry } = useAreaSystem(search.area);
   const unknown = !search.area || (error instanceof CatalogError && error.status === 404);
   if (unknown) return <AreaPicker />;
-  if (error) return <AreaFail error={error} onRetry={retry} what={`${system?.name ?? area?.systemCode ?? '이 시스템'} 모델`} />;
+  if (error) return <AreaFail error={error} onRetry={retry} need={NEED_MODEL} what={`${system?.name ?? area?.systemCode ?? '이 시스템'} 모델`} />;
   if (!area || !system) return <div className="page" id="content" aria-busy="true" />;
   return <ModelScreen key={area.id} area={area} system={system} />;
 }
@@ -184,6 +184,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const toast = useToast();
   const nav = useNavigate();
   const { session, view, um } = open;
+  const sysList = useSystems().data;
+  const sysNames = useMemo(() => new Map((sysList ?? []).map((s) => [s.code, s.name] as const)), [sysList]);
   const doc = session.doc;
   const items = useStore(view.subscribe, view.get);
   const state = useStore(session.subscribe, session.getState);
@@ -198,7 +200,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     };
   }, [um]);
 
-  const accessOf = (st: typeof state) => editAccessOf({ me, today, system, area, readOnly: st.readOnly ?? (st.lock ? LOCK_RO : null), lock: st.lock });
+  const accessOf = (st: typeof state) => editAccessOf({ me, today, system, area, sysNames, readOnly: st.readOnly ?? (st.lock ? LOCK_RO : null), lock: st.lock });
   const access = accessOf(state);
   const canEdit = access.state === 'show';
 
