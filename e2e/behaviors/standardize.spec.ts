@@ -190,6 +190,13 @@ test.describe('처음 표준화 진행 띠', () => {
     // 예외만 남기기 — 용어 신청 행을 빼고 미등록 행(처리 = 예외로 유지)
     await rowOf('부서고객금액').locator('input[type=checkbox]').uncheck();
     await rowOf('빙글코드').locator('input[type=checkbox]').check();
+    // BH-060 후보 등록 경로: 미등록 행의 [후보 등록]은 흐리게 + 이유(후보 큐 API = P3 — D-055 ③). 고를 수 없어 후보 등록 선택 시 보조화는
+    // 단위 시험(band.test.ts applyPrimary cand)으로 덮는다
+    const cand = rowOf('빙글코드').locator('select.sd-proc option[value="cand_register"]');
+    await expect(cand).toBeDisabled();
+    await expect(cand).toHaveAttribute('title', '후보 등록은 준비 중입니다');
+    await expect(cand).toHaveText('후보 등록 — 후보 등록은 준비 중입니다');
+    await expect(rowOf('빙글코드').locator('select.sd-proc')).toHaveValue('keep_ex');
     await rowOf('빙글코드').locator('select.sd-proc').selectOption('keep_ex');
     await expect(page.locator('#sd-n')).toHaveText('1건 선택');
     await expect(apply).toHaveClass(/\bprimary\b/);

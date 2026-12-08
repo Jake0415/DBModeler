@@ -26,6 +26,8 @@ function sameClick(href: string, onSame: (f: ChipKey) => void) {
   return f === null
     ? undefined
     : (e: React.MouseEvent) => {
+        // R1-02: 보조 키 · 가운데 버튼은 브라우저 기본 동작(새 탭 · 새 창)에 맡긴다
+        if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
         onSame(f);
       };

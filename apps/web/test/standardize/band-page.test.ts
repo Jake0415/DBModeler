@@ -13,6 +13,8 @@ const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySele
 const trOf = (id: string) => $(`#rows tr[data-id="${id}"]`)!;
 /** 확정한 적 없는 ERP 영역(tmodin이 편집할 수 있음) */
 const NEW = area({ id: 'a3', name: '신규영역', systemCode: 'ERP', version: { ver: 1, state: 'edit', baseVer: null, rev: 1 } });
+/** 과거 판 보기용 — 지금 판 v2(확정한 적 없음으로 둬 ?ver 차이만 띠를 가르게) */
+const OLD = area({ id: 'a5', name: '판영역', systemCode: 'ERP', version: { ver: 2, state: 'edit', baseVer: null, rev: 1 } });
 const REVIEW = area({ id: 'a4', name: '결재영역', systemCode: 'ERP', version: { ver: 1, state: 'review', baseVer: null, rev: 1 } });
 
 afterEach(() => {
@@ -22,7 +24,7 @@ afterEach(() => {
 });
 
 async function open(path: string, who = 'tmodin', rows?: StdAlignRow[], setup?: (f: FakeStd) => void) {
-  const f = fakeStd(meOf(who), { areas: [A1, A2, NEW, REVIEW], ...(rows ? { rows } : {}) });
+  const f = fakeStd(meOf(who), { areas: [A1, A2, NEW, REVIEW, OLD], ...(rows ? { rows } : {}) });
   setup?.(f);
   renderApp(path, f.responder);
   await waitFor(() => expect($('#chips')).not.toBeNull());
@@ -123,6 +125,42 @@ describe('처음 표준화 진행 띠', () => {
     fireEvent.click($('#flow-slot a[data-flow-act="rule"]')!);
     await waitFor(() => expect($('#chips .chip.on')!.dataset.filter).toBe('rule'));
     expect([...document.querySelectorAll<HTMLElement>('#rows tr[data-id]')].map((t) => t.dataset.id)).toEqual(['at4']);
+  });
+  it('[BH-standardize-054] 같은 화면 링크를 보조 키(Ctrl · Shift · Cmd)나 가운데 버튼으로 누르면 가로채지 않는다(R1-02)', async () => {
+    const rows = ROWS.filter((r) => ['rule', 'ok', 'ex'].includes(r.st));
+    await open('/standardize?area=a3', 'tmodin', rows);
+    const link = $('#flow-slot a[data-flow-act="rule"]')!;
+    for (const o of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { button: 1 }]) {
+      const ev = new MouseEvent('click', { bubbles: true, cancelable: true, ...o });
+      link.dispatchEvent(ev);
+      // 브라우저 기본 동작(새 탭 · 새 창)을 막지 않고 칩도 그대로
+      expect(ev.defaultPrevented).toBe(false);
+      await new Promise((r) => setTimeout(r, 20));
+      expect($('#chips .chip.on')!.dataset.filter).toBe('');
+    }
+  });
+  it('[BH-standardize-054] 판정 만드는 중 · 판정 실패 · 과거 판 보기 — 진행 띠 없음(TP2505w-04)', async () => {
+    // 만드는 중(head.state building — 목록이 비고 숫자가 0이라 ① 단계로 잘못 보이지 않게)
+    let f = fakeStd(meOf('tmodin'), { areas: [A1, A2, NEW, REVIEW, OLD] });
+    f.state = 'building';
+    renderApp('/standardize?area=a3', f.responder);
+    await waitFor(() => expect($('#head-stale')).not.toBeNull());
+    expect($('#flow-slot')).toBeNull();
+    cleanup();
+    // 실패(head.state failed)
+    f = fakeStd(meOf('tmodin'), { areas: [A1, A2, NEW, REVIEW, OLD] });
+    f.state = 'failed';
+    renderApp('/standardize?area=a3', f.responder);
+    await waitFor(() => expect(document.querySelector('.banner.danger[role=alert]')).not.toBeNull());
+    expect($('#flow-slot')).toBeNull();
+    cleanup();
+    // 과거 판(?ver= 이 지금 판과 다름) — 같은 영역 지금 판을 열면 띠가 보이는 것과 대조
+    await open('/standardize?area=a5');
+    expect($('#flow-slot .flowband')).not.toBeNull();
+    cleanup();
+    await open('/standardize?area=a5&ver=1');
+    expect($('#ro-band')).not.toBeNull();
+    expect($('#flow-slot')).toBeNull();
   });
   it('[BH-standardize-054] 같은 화면 링크 [표준 맞추기에서 반영] — 할 일 칩으로(TP2505w-01)', async () => {
     const rows = [...ROWS.filter((r) => r.st !== 'okapply' && r.st !== 'req'), row({ itemId: 'd1', st: 'ok', code: 'T-DONE', actions: ['apply_term'] })];
