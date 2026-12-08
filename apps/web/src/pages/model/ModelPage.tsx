@@ -372,7 +372,6 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const select = (id: string | null) => {
     setSelected(id);
     setSelAttr(null);
-    session.setLocal({ selected: id, editing: null });
     if (narrow) setPanel((p) => (id ? { ...p, open: true } : p.pinned ? p : { ...p, open: false }));
   };
   const setTool = (t: Tool) => {
@@ -489,6 +488,11 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
       c.ctl.abort();
     }
   }, [viewId, layout]);
+
+  /* ----- 내 선택 · 편집 중을 다른 접속자에게(BH-model-145 · 216) — 목업: 편집할 수 있는 사람의 선택 = 편집 중, 조회 전용의 선택은 편집 중 아님 ----- */
+  useEffect(() => {
+    session.setLocal({ selected, editing: canEdit ? selected : null });
+  }, [session, selected, canEdit]);
 
   /* ----- 문서 갱신 따라가기: 다른 사람이 더한 속성(BH-model-146) ----- */
   useEffect(() => {

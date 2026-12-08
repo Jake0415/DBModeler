@@ -486,7 +486,7 @@ export class ModelImportsService {
       const otherVers = await tx.select({ ver: MV.ver }).from(MV).where(and(eq(MV.areaId, cb.areaId), ne(MV.ver, cb.ver)));
       const referenced = b.target === 'new_area' ? await this.referencedElsewhere(tx, b.systemCode, cb.areaId) : true;
       const wholeArea = b.target === 'new_area' && seq === (cb.seqTo ?? -1) && area?.rev === 1 && v.rev === 1 && !otherVers.length && !referenced;
-      const result: Res = { dryRun: p.dryRun, seq, remove: remove.length, relations: fin.relations, areaDeleted: false, changeBatchId: null, edited };
+      const result: Res = { dryRun: p.dryRun, seq, remove: fin.entities, relations: fin.relations, areaDeleted: false, changeBatchId: null, edited };
       if (p.dryRun) return { kind: 'done', result: { ...result, areaDeleted: wholeArea } };
       // 미리 보기에서 확인한 삭제 범위가 그사이 바뀌었는가(TP2403b-04) — 미리 보기 순번의 문서 · 편집으로 같은 계산을 다시 해 지금 집합과 비교.
       // 미리 보기 뒤 동료가 지울 항목을 고치거나(→ 남김) 지웠거나 가져온 엔터티에 속성을 더했으면 다르다 → 새 목록과 함께 IMPORT_PLAN_CHANGED(사용자가 다시 확인)
@@ -497,7 +497,7 @@ export class ModelImportsService {
           const moved = [...new Set([...then, ...fin.remove])].filter((id) => then.has(id) !== fin.remove.has(id)).sort();
           if (moved.length) {
             throw fail('IMPORT_PLAN_CHANGED', undefined, { detail: {
-              basis: [], remove: remove.length, relations: fin.relations, edited,
+              basis: [], remove: fin.entities, relations: fin.relations, edited,
               changes: moved.map((id) => ({ table: names.get(id) ?? id, before: then.has(id) ? '지움' : '남김', after: fin.remove.has(id) ? '지움' : '남김', why: '확인 창을 연 뒤 동료가 고쳐 지울 범위가 바뀌었습니다' })),
             } });
           }
@@ -515,7 +515,7 @@ export class ModelImportsService {
           actor: { id: actor.id, name: actor.name, sessRev: origin.rev ?? 0 },
           origin: { ip: origin.ip, ua: origin.ua ?? null, requestId: origin.requestId ?? null },
           // after.result = 이 요청의 응답 본문 — 결과 불명 뒤 다시 온 요청에 실제로 커밋한 요청 기준으로 돌려준다(TP2403b-07)
-          audit: { act: UNDO_ACT, kind: 'work', target: `${b.fileName} (${b.id})`, sysCode: b.systemCode, why: `항목 ${remove.length} · 관계 ${fin.relations} 지움`, after: { batchId: b.id, alsoRemove: p.alsoRemove.length, result: { seq, remove: remove.length, relations: fin.relations, edited } } },
+          audit: { act: UNDO_ACT, kind: 'work', target: `${b.fileName} (${b.id})`, sysCode: b.systemCode, why: `엔터티 ${fin.entities} · 관계 ${fin.relations} 지움`, after: { batchId: b.id, alsoRemove: p.alsoRemove.length, result: { seq, remove: fin.entities, relations: fin.relations, edited } } },
           payload: { changeBatchId: cb.id, alsoRemove: p.alsoRemove, removeIds: remove } satisfies RestorePayload,
         };
         return { kind: 'send', result, areaId: cb.areaId, ver: cb.ver, req };
@@ -599,13 +599,13 @@ export class ModelImportsService {
 /** 가져오기 취소의 최종 삭제 집합(TP2302-07 · R1-03) — 미리 보기 · 실행이 이 함수 하나를 쓴다.
  * 남김 = 가져온 뒤 고친 항목 중 함께 지우기를 고르지 않은 것 + 남는 속성의 (가져온) 엔터티 + 가져오기 밖에서 더한 속성이 살아 있는 (가져온) 엔터티(TP2403b-05)
  *   + 남는 엔터티의 (가져온) 속성 중 함께 지우기를 고르지 않은 것.
- * 지움 = 가져온 것 중 아직 있는 것 − 남김. 관계 = 지우는 엔터티에 이어진, 가져오지 않은 관계 수. */
+ * 지움 = 가져온 것 중 아직 있는 것 − 남김. 요약(F-648): entities = 지울 엔터티 수, relations = 양 끝 중 지우는 엔터티가 있는 관계 수(가져온 것 포함). */
 export function undoRemoveSet(o: {
   created: ReadonlySet<string>;
   live: { entities: ReadonlyArray<{ id: string; attrs: ReadonlyArray<{ id: string }> }>; relations: ReadonlyArray<{ id: string; from: string; to: string }> };
   edited: ReadonlySet<string>;
   alsoRemove: readonly string[];
-}): { remove: Set<string>; relations: number; removed: (id: string) => boolean } {
+}): { remove: Set<string>; entities: number; relations: number; removed: (id: string) => boolean } {
   const chosen = new Set(o.alsoRemove);
   const entOfAttr = new Map(o.live.entities.flatMap((e) => e.attrs.map((a) => [a.id, e.id] as [string, string])));
   const keep = new Set([...o.edited].filter((id) => !chosen.has(id)));
@@ -615,8 +615,11 @@ export function undoRemoveSet(o: {
   for (const e of o.live.entities) if (keep.has(e.id)) for (const a of e.attrs) if (o.created.has(a.id) && !chosen.has(a.id)) keep.add(a.id);
   const liveIds = new Set<string>([...o.live.entities.flatMap((e) => [e.id, ...e.attrs.map((a) => a.id)]), ...o.live.relations.map((r) => r.id)]);
   const remove = new Set([...o.created].filter((id) => liveIds.has(id) && !keep.has(id)));
-  const relations = o.live.relations.filter((r) => !o.created.has(r.id) && (remove.has(r.from) || remove.has(r.to))).length;
-  return { remove, relations, removed: (id) => remove.has(id) };
+  // 확인 창 요약 단위(F-648 · 목업 import-excel 727 · 733줄 pick.size · goes) — 지울 것 = 지울 엔터티 수, 함께 지워지는 관계 = 양 끝 중 지울 엔터티가 있는 관계(가져온 것 포함).
+  // 양 끝이 모두 남는 가져온 관계는 삭제 집합(remove)에 있어도 요약에서 세지 않는다(TP707g-01)
+  const entities = o.live.entities.filter((e) => remove.has(e.id)).length;
+  const relations = o.live.relations.filter((r) => remove.has(r.from) || remove.has(r.to)).length;
+  return { remove, entities, relations, removed: (id) => remove.has(id) };
 }
 
 type CommitChanged = { basis: (keyof ImportBasis)[]; changes: ReturnType<typeof planChanges> };

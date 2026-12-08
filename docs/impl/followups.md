@@ -653,7 +653,7 @@
 | F-645 | 중간 · [속도] | 토스트 이동 단추 주소 검사가 문자열 접두사뿐 — 정규화 뒤 외부 주소 변형 · 프로토콜 상대 주소를 렌더링 전에 같은 출처 앱 경로로 파싱해 거르기(T-P2-706f 리뷰 TP2706f-03, 목업 app.js 3929). 지금 호출부는 고정 경로 | 열림 · 처리 시점 P2 FE 묶음(G6 전) |
 | F-646 | 낮음 · [속도] | 단추가 있는 다른 토스트(실행 취소 등)도 목업 app.js 3728 · 3733대로 12초 + [닫기] — 지금은 이동 단추 토스트만(T-P2-706f 수정 1 보고) | 열림 · 처리 시점 P2 FE 묶음(G6 전) |
 | F-647 | 중간 · [속도] | scripts/worktree-env.ps1 COLLAB_PORT = API_PORT+2000이 Fetch 금지 포트(6665 ~ 6669 등)에 걸리면 시험의 Node WebSocket(undici)이 접속 거부 — 금지 포트를 건너뛰게(T-P2-604 재실행 보고, API_PORT 4665 ~ 4669 worktree) | 열림 · 처리 시점 P2 도구 작업(G6 전) |
-| F-648 | 높음 · [속도] | 가져오기 취소 확인 요약 숫자 — 기대 ‘지울 것 2(테이블) · 고친 0 · 함께 지워지는 관계 2’(26 §8-1 186줄 · 목업 import-excel 733줄 pick.size · goes), 실제 dryRun remove 9 · relations 0 → ‘지울 것 9 · 관계 0’(T-P2-707 ③). BE model-imports undo dryRun 셈(+ Done.tsx · ImportUndo.tsx 표시 확인) | 열림 · 처리 시점 CB1 병합 뒤 BE 작업(T-P2-707g, G6 전) |
+| F-648 | 높음 · [속도] | 가져오기 취소 확인 요약 숫자 — 기대 ‘지울 것 2(테이블) · 고친 0 · 함께 지워지는 관계 2’(26 §8-1 186줄 · 목업 import-excel 733줄 pick.size · goes), 실제 dryRun remove 9 · relations 0 → ‘지울 것 9 · 관계 0’(T-P2-707 ③). BE model-imports undo dryRun 셈(+ Done.tsx · ImportUndo.tsx 표시 확인) | 진행 — T-P2-707g |
 | F-649 | 낮음 · [속도] | collab restore 재검토 why 'new-relation'이 기존 관계를 고친 경우에도 같은 이유로 보임(F-501 ④ 남김) — whyOf가 기준 순번 앞 존재를 알려면 item_changes 조회 필요(tx.ts · types.ts). 확정본 되살리기(source=confirmed) 관계 id를 확정본 관계 id로 잇기도 함께 | 열림 · 처리 시점 P3 |
 | F-650 | 낮음 · [속도] | 시드 멱등성 — worktree-env.ps1 -Seed를 이미 시드된 worktree DB에 다시 돌리면 공통 판(2025.11) 중복 키로 실패(-TestAccounts는 통과, T-P2-TL1 보고). 금지 포트 worktree 3개(t-p2-604 · 706 · 103b)는 다음 실행 때 다시 배정됨 | 열림 · 처리 시점 P6 |
 | F-651 | 낮음 · [속도] | S-06 시나리오 ① 기대(역할 없는 tview에 #ban-view 띠)가 목업과 다름 — 목업 model.css 106 · model.html 2869 ~ 2872는 조회 역할에 띠 없음(머리에서 한 번). ④ ‘v1는’은 목업 josa 출력(T-P2-FB1 보고). s06 시험 기대를 목업대로 고치고 다시 판정 | 열림 · 처리 시점 G6 전(시나리오 QA 소작업) |
@@ -661,3 +661,9 @@
 | F-653 | 중간 · [속도] | 토스트 포인터 · 초점이 겹칠 때 하나만 벗어나도 타이머 재개 · 중복 등록 가능 — 둘 다 벗어났을 때 타이머 하나만(TPFB1-03, app.js 3732 E7) | FE | P2 G6 전 FE 묶음 다음 회 |
 | F-654 | 중간 · [속도] | F-620 시험이 이동 뒤 사본 생성을 기다려 “저장 전 이동” 회귀를 못 잡음 — 쓰기 대기 중 원래 영역 유지 단언 필요(TPFB1-04, BH-model-503) | FE | P3 |
 | F-655 | 낮음 · [속도] | S-05 시나리오 ⑧ 기대가 낡은 목업을 따름 — 툴팁은 PERMS 문구(‘모델러 · 업무 담당자’ · 지금 역할 ‘없음’), 역할 없는 tview는 편집 도구 숨김이 맞다(15-rbac:25 · 29-rbac-r2:78 · test-accounts tview). e2e/scenarios/s05-co-edit.spec.ts ⑧ 기대 고침 + F-541 목업 수정과 함께 | 역할 시나리오 QA | P2 G6 전 시나리오 작은 묶음(F-651과 함께) |
+| F-656 | 낮음 · [속도] | T-P2-UX1 목업 문구 따라가기(FE) — DocPanel ‘없거나 삭제됐습니다’ → ‘없거나 볼 수 없습니다’ · confirmRules snapBanner bad ‘아니거나 없는 문서입니다’ → ‘아니거나, 없거나 볼 수 없는 문서입니다’(F-615 · D-061) | FE | 진행 — T-P2-FC1 항목 6 |
+| F-657 | 낮음 · [속도] | T-P2-UX1 뒤 approvals · model 목업 기준 스크린샷(e2e/baseline/mockups) · trace:extract 다시 만들기 | 조정자 | G6 준비 |
+| F-658 | 중간 · [속도] | model-imports.collab 통합 시험이 removeIds 전체 길이 대신 엔터티 수만 단언 — 기존 엔터티 속성 id가 잘못 들어가도 통과. removeIds를 픽스처의 실제 삭제 id 전체와 비교(TP707g-02, 시험 계획 §1 T4) | BE | P3 |
+| F-659 | 높음 | S-18 결함 1 — 표준 맞추기 용어 신청 묶음이 늘 400(화면이 dom에 도메인 id를 넣음 · 규칙은 도메인 이름 기대, standardize/rules.ts:161 ↔ dict-check.ts:360). W1 흐름 막음 | FE | 진행 — T-P2-FC1 항목 8 |
+| F-660 | 중간 · [속도] | S-18 결함 2 · 3 · 5 — 모델 화면 ‘처음 표준화’ 진행 띠 없음(BH-model-472 · 492) · model?check=1이 검증 패널을 안 엶(BH-model-474) · 가져오기 완료 상자 FK 후보 안내 없음(BH-import-excel-073) | FE | P2 G6 전 — T-P2-705f(407g 병합 뒤) |
+| F-661 | 중간 · [속도] | S-18 결함 4 — 모델 검증 일괄 처리 없음(BH-model-481 · 482 · 485 · 02-flows 442 ~ 451) — D-068로 P3 | FE | P3 |
