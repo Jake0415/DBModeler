@@ -247,7 +247,7 @@ describe('통합: 서버 묶음 적용 끝점(T-P2-403b)', () => {
     const c = await open('mod', areaId);
     const bulk = (who: string, rev: number): BatchRequest => ({
       ...fixture, kind: 'bulk', requestKey: `bulk:${randomUUID()}`, baseSeq: 0, expect: { importBatchId: null, importBatchRev: null },
-      actor: { id: who, name: who, sessRev: rev }, audit: { act: '시험 묶음', kind: 'work', target: 't', why: 'w', sysCode: 'HR' }, payload: {},
+      actor: { id: who, name: who, sessRev: rev }, audit: { act: '시험 묶음', kind: 'work', target: 't', why: 'w', sysCode: 'HR' }, payload: { label: 'l', basis: { srcSeq: 0, dictGen: 1, typeGen: 1, policyGen: 1, rulesVer: 2 }, items: [] },
     } as BatchRequest);
     testMode = 'dangling';
     const rej = await post(areaId, bulk('mod', await sessRev('mod')));
@@ -274,7 +274,7 @@ describe('통합: 서버 묶음 적용 끝점(T-P2-403b)', () => {
     const c = await open('mod', areaId);
     const before = canonicalize(liveItems(c.doc));
     testMode = 'slow';
-    const r = await post(areaId, { ...fixture, kind: 'bulk', requestKey: 'bulk:slow', baseSeq: 0, expect: { importBatchId: null, importBatchRev: null }, actor: { id: 'mod', name: 'mod', sessRev: await sessRev('mod') }, payload: {} });
+    const r = await post(areaId, { ...fixture, kind: 'bulk', requestKey: 'bulk:slow', baseSeq: 0, expect: { importBatchId: null, importBatchRev: null }, actor: { id: 'mod', name: 'mod', sessRev: await sessRev('mod') }, payload: { label: 'l', basis: { srcSeq: 0, dictGen: 1, typeGen: 1, policyGen: 1, rulesVer: 2 }, items: [] } });
     testMode = 'ok';
     expect(r).toMatchObject({ status: 503, body: { code: 'unavailable' } });
     expect(await count('model.change_batches', 'area_id = $1', [areaId])).toBe(0);

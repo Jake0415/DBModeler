@@ -30,7 +30,7 @@ function makeCtl() {
 }
 const req: BatchRequest = {
   kind: 'bulk', requestKey: `bulk:${BATCH}:1`, baseSeq: 0, expect: { importBatchId: BATCH, importBatchRev: 1 },
-  actor: { id: 'u', name: '시험', sessRev: 1 }, origin: { ip: null, ua: null, requestId: null }, audit: { act: 'a', kind: 'work', target: 't', why: 'w', sysCode: 'HR' }, payload: {},
+  actor: { id: 'u', name: '시험', sessRev: 1 }, origin: { ip: null, ua: null, requestId: null }, audit: { act: 'a', kind: 'work', target: 't', why: 'w', sysCode: 'HR' }, payload: { label: 'l', basis: { srcSeq: 0, dictGen: 1, typeGen: 1, policyGen: 1, rulesVer: 2 }, items: [] },
 };
 const replayKind = (reply: BatchReply): BatchKindHandler => ({
   kind: 'bulk', checkpointKind: 'before_bulk', batchKind: 'bulk',

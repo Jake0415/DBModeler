@@ -4,7 +4,7 @@ import {
   SCHEMA_VER, newId,
   type AttrInput, type DocMeta, type EntityInput, type MemoInput, type RelationInput, type ViewInput,
 } from './schema.js';
-import { ixValue, refValue, stdValue, strValue, uksValue } from './mark-values.js';
+import { flagValue, ixValue, refValue, stdValue, strValue, uksValue } from './mark-values.js';
 
 export type YMap = Y.Map<unknown>;
 
@@ -70,6 +70,7 @@ export function makeAttr(input: AttrInput, ord: number): [string, YMap] {
     defaultValue: input.defaultValue ? input.defaultValue : undefined,
     fkCand: input.fkCand ? { table: input.fkCand.table, column: input.fkCand.column ?? null } : undefined,
     s: stdValue(input.s), reqDoc: strValue(input.reqDoc, 'reqDoc'), exReason: strValue(input.exReason, 'exReason'), term: strValue(input.term, 'term'),
+    cand: flagValue(input.cand, 'cand'), naReason: strValue(input.naReason, 'naReason'),
   })];
 }
 
@@ -86,6 +87,7 @@ export function addEntity(doc: Y.Doc, input: EntityInput): string {
       id, name: input.name, phys: input.phys ?? '', desc: input.desc ?? '', ref, imp: input.imp ?? null, del: input.del,
       xDiff: xDiffValue(input.xDiff),
       reqDoc: strValue(input.reqDoc, 'reqDoc'), term: strValue(input.term, 'term'), ix, uks,
+      ex: flagValue(input.ex, 'ex'), exReason: strValue(input.exReason, 'exReason'),
     });
     e.set('attrs', attrs);
     entitiesMap(doc).set(id, e);
