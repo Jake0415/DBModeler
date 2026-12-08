@@ -61,15 +61,98 @@ export type ApprovalCreate = {
     why: string;
 };
 
-export type ApprovalDetail = ApprovalSummary & {
+/**
+ * 결재 문서 상세 — ApprovalSummary의 칸 전부 + 상세 칸(why · cc · items · history · actions) + 모델 문서 칸(ver ~ diffCount) + stepApprovers를 한 객체에 평평하게 둔다(TP2602a2-02: allOf로 ApprovalSummary(additionalProperties false)를 합치면 상세 칸이 거부돼 평평한 한 스키마로 바꿈 — 요약 칸을 바꾸면 여기도 같이 바꾼다, 계약 시험이 두 칸 목록을 대조).
+ */
+export type ApprovalDetail = {
     actions: ApprovalActions;
+    area: string | null;
+    /**
+     * 모델 문서: 신청 시점 미준수 수 — 기록 없으면 null
+     */
+    bad?: number | null;
     cc: Array<string>;
+    /**
+     * 모델 문서: 신청 시점 모델 검증 — 기록 없으면 null(화면 ‘신청 시점 기록 없음’)
+     */
+    check?: ApprovalModelCheckAt | null;
+    createdAt: string;
+    /**
+     * 모델 문서: vN-1 확정본 대비 변경 수(BH-approvals-076 ‘vN-1 대비 변경’) — 첫 버전 · 기록 없으면 null
+     */
+    diffCount?: ModelDiffCount | null;
+    doneAt: string | null;
+    /**
+     * 모델 문서: 신청 시점 표준 예외 목록 — 기록 없으면 null
+     */
+    exList?: Array<ApprovalExItem> | null;
     history: Array<ApprovalHistoryEntry>;
+    /**
+     * 신청번호
+     */
+    id: string;
     items: Array<ApprovalItem>;
+    line: ApprovalLine;
+    /**
+     * 모델 문서: 연결 용어 신청 — docId · step은 이 열람자가 그 사전 문서를 볼 수 있을 때만(canUserSeeDoc), 못 보거나 없으면 둘 다 null. step = 읽을 때 지금 단계. 기록 없으면 null
+     */
+    linkedReqs?: Array<ApprovalLinkedReq> | null;
+    /**
+     * 지금 단계를 내가 처리할 수 있음(canUserAct)
+     */
+    myTurn: boolean;
+    /**
+     * 모델 문서: 신청 시점 준수율(%) — 기록 없으면 null
+     */
+    rate?: number | null;
+    req: string;
+    reqName?: string;
+    rev: number;
+    /**
+     * 모델 문서: 제출 사본 해시 — sha256: 접두 꼴(API 꼴, DB는 64자). R2-15 d.hash · 결재함 · DDL · 산출물이 같은 값
+     */
+    snapshotHash?: string;
+    /**
+     * 모델 문서: 제출 사본 id(model.snapshots) — 이전 판(snapshotLegacy) 문서는 null
+     */
+    snapshotId?: string | null;
+    /**
+     * 모델 문서: 0009 이전 문서 — 제출 사본 없이 해시만(화면 ‘제출 사본 없음’ — approvals.html 560 · 592줄)
+     */
+    snapshotLegacy?: boolean;
+    step: ApprovalStep;
+    /**
+     * 지금 단계를 처리할 수 있는 사람 수(목업 approversFor(d, d.step).length — 승인 토스트 ‘업무 담당자 N명에게 알렸습니다’ · ‘최종 승인 담당자 N명’ · 0이면 멈춤 문구, approvals.html 912 · 917줄). 끝난 문서는 null. 사전 · 모델 문서 모두
+     */
+    stepApprovers?: number | null;
+    title: string;
+    type: ApprovalDocType;
+    /**
+     * 모델 문서: 신청 버전(appr.documents.model_ver). 사전 문서에는 이 칸부터 diffCount까지 없다
+     */
+    ver?: number;
     why: string;
 };
 
 export type ApprovalDocType = 'dict' | 'model';
+
+/**
+ * 표준 예외 한 행(approvals.html 523줄 — 위치 · 항목 · 사유)
+ */
+export type ApprovalExItem = {
+    /**
+     * 위치(테이블 물리명, 없으면 엔터티 이름)
+     */
+    at: string;
+    /**
+     * 항목(컬럼 물리명, 없으면 속성 이름)
+     */
+    item: string;
+    /**
+     * 예외 사유(없으면 —)
+     */
+    why: string;
+};
 
 export type ApprovalHistoryEntry = {
     /**
@@ -141,6 +224,35 @@ export type ApprovalLine = {
 };
 
 export type ApprovalLineStep = 'da' | 'biz' | 'final';
+
+/**
+ * 연결 용어 신청(model.html 505 ~ 515줄) — 신청 시점에 신청 중이던 항목. docId · step은 열람자가 그 사전 신청 문서를 볼 수 있을 때만(canUserSeeDoc — §13.2): step = **읽을 때** 지금 단계(047 ‘확정 차단 n건’ · 086 ‘반려 · 회수 n건’). 볼 수 없거나 문서가 없거나 연결이 없으면 docId · step 둘 다 null(존재 · 진행 상태 비공개 — TP2602a2-01)
+ */
+export type ApprovalLinkedReq = {
+    attrId: string | null;
+    /**
+     * 연결된 사전 신청 문서 id — 열람자가 볼 수 없거나 없으면 null
+     */
+    docId: string | null;
+    entityId: string;
+    /**
+     * 엔터티.속성(엔터티 용어면 엔터티 이름)
+     */
+    item: string;
+    /**
+     * 그 문서의 지금 단계 — docId가 null이면 null
+     */
+    step: ApprovalStep | null;
+};
+
+/**
+ * 신청 시점 모델 검증(R2-10 · approvals.html 463 ~ 467줄 d.check) — rulesVer = 그 신청 사본의 검수 기준 판(model.snapshots.check_ver)
+ */
+export type ApprovalModelCheckAt = {
+    block: number;
+    rulesVer: number;
+    warn: number;
+};
 
 export type ApprovalPage = {
     items: Array<ApprovalSummary>;
@@ -1337,6 +1449,22 @@ export type ModelDefPlanView = {
     };
     tables: Array<PlanTable>;
     target: ImportTarget;
+};
+
+/**
+ * 비교 수(@neodb/domain ModelDiffCount · rules modelDiffCount — 목업 docDiffCount). total = 아홉 칸의 합. 문구는 rules modelDiffText
+ */
+export type ModelDiffCount = {
+    addA: number;
+    addE: number;
+    addR: number;
+    chgA: number;
+    chgE: number;
+    chgR: number;
+    delA: number;
+    delE: number;
+    delR: number;
+    total: number;
 };
 
 /**
