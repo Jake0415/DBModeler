@@ -10,6 +10,7 @@ import { sql } from 'drizzle-orm';
 import { errText, type Logger } from '../log.js';
 import { defineJob, type JobDefinition } from '../jobs/registry.js';
 import { loadJudgeInput, readJudgeSource, type JudgeInput, type JudgeSource } from './context.js';
+import { lockJudgeDictShared } from './lock.js';
 import { headDirty, needsFull, type JudgeBuildMode, type ScanHead } from './plan.js';
 import { projectRows, type ProjectedRows } from './rows.js';
 
@@ -121,7 +122,8 @@ export interface JudgeWriteOutcome { mode: JudgeBuildMode; written: number; skip
  * full: writeJudgeRows full(머리 fresh · counts · 행 · 색인 · 묘비 갈아 끼움). 더 새 결과가 있거나 유효 원본이 아니면 skipped.
  * items: 영향 항목만 넘기고, 모델에 더는 없는 항목은 removeItemIds → 다 쓴 뒤 markJudgeHead(fresh · 전체 행 counts · built).
  * 사전 신청 전이 확인(TP2502-R1-01): 머리를 쓴 뒤(머리 행 FOR UPDATE를 쥔 채) 워터마크를 다시 읽어 읽기 때보다 크면 같은 기준으로 markJudgeHead(stale) —
- * 결과는 남기되 fresh로 두지 않는다. 확인 뒤 커밋 전에 들어온 전이는 appr.notify 처리기가 머리 잠금을 기다렸다가 fresh를 보고 stale로 표시한다(notify.ts).
+ * 결과는 남기되 fresh로 두지 않는다. 확인 뒤 커밋 전에 들어온 전이는 appr.notify 처리기가 잡는다 — 트랜잭션 첫 문장의 공유 권고 잠금(lock.ts)을
+ * 커밋까지 쥐므로, 알림은 배타 잠금에서 이 커밋을 기다린 뒤 새 역참조 · 머리(첫 구축 포함)를 보고 stale로 표시한다(TP2502-R2-01 · notify.ts).
  */
 /** 시험 갈고리(주입) — 워터마크 재조회 직후 · 커밋 전에 부른다(경합 순서를 sleep 없이 고정하는 시험용 — 제품 경로는 넘기지 않음) */
 export interface JudgeWriteHooks { afterApprCheck?: () => Promise<void> }
@@ -130,6 +132,8 @@ export async function writeJudge(db: Db, r: JudgeRead, c: JudgeComputed, hooks: 
   const basis = basisOf(r.source, r.gens, r.rulesVer);
   const head = { ...basis, areaId: r.source.areaId, ver: r.source.ver, counts: c.counts };
   return db.transaction(async (tx) => {
+    // 잠금 순서: 권고 잠금(공유) → 버전 FOR SHARE → 머리 FOR UPDATE(writeJudgeRows · markJudgeHead) — 알림과 같은 순서
+    await lockJudgeDictShared(tx);
     if (r.mode === 'full') {
       // 첫 묶음 = full(머리 fresh · 그 영역 · 버전 행 · 색인 · 묘비 갈아 끼움), 나머지 묶음 = 같은 트랜잭션 · 같은 기준의 items(새 항목 id — 비교할 행 없음 → 씀).
       // full이 건너뛰어졌으면(오래된 작업) 나머지도 쓰지 않는다.

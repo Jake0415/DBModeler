@@ -499,7 +499,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     const codeIn = async (area: string, item: string) => (await attrRows(area))[item]!.code;
 
     it('[ARCH-13.3] ⑤ 기존 머리 + 재구축이 처음 넣는 이름의 사전 신청 — 워터마크 재조회 뒤 · 커밋 전 회수 + 알림 → 머리 stale · 훑기 깨움 → 다음 훑기 full → fresh · T-WAIT 사라짐(TP2502-R1-01 · R2-01)', async () => {
-      await word('W-R1', '등급', 'GRD');
+      await word('W-QR1', '등급', 'GRD');
       const ar = await ensureArea(app.pool, { system: 'JR' });
       const w = await new Work(ar, 'JR').entity('e1', '적립', 'TB_SAV2', [at('r1', '적립한도')]).save();
       await scan();
@@ -523,7 +523,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     });
 
     it('[ARCH-13.3] ⑥ 첫 구축(머리 없음) 도중 — 워터마크 재조회 뒤 · 커밋 전 회수 + 알림 → 머리 stale · 훑기 깨움 → 다음 훑기 full → fresh · T-WAIT 사라짐(TP2502-R1-01 · R2-01)', async () => {
-      await word('W-S1', '단계', 'STP');
+      await word('W-QS1', '단계', 'STP');
       await doc('D-S1', [['k1', 'term', '적립단계']]);
       const as = await ensureArea(app.pool, { system: 'JS' });
       await new Work(as, 'JS').entity('e1', '적립', 'TB_SAV3', [at('s1', '적립단계')]).save();
