@@ -490,5 +490,7 @@
 | F-483 | T-P2-602a 리뷰 TP2602a-02 | 2026-12-08 | 중간 | packages/rules/src/std-judge.ts:122 | 연결 용어 삭제 + 속성 이름 규칙 위반이면 P-RULE 분기에서 gone 누락 → 422에 attrGone 문구 · 막음 건수 빠짐(목업 app.js:2046은 attrGone · attrRule 둘 다) | P-RULE 행에도 삭제 상태 전달, stdJudge→stdJudgeMap→modelCheck 경로 순서 시험 | 602a2 | 열림 |
 | F-484 | T-P2-602a 리뷰 TP2602a-03 | 2026-12-08 | 중간 | packages/domain/src/collab-rpc.ts:103 | RPC 파서가 129~200자 멱등 키 · int4 범위 밖 버전 · 안전 정수 밖 응답 순번을 받음(0009 키 상한 128) | 멱등 키 규칙 공용화 · 버전 · 순번 경곗값 검사 | 602a2 | 열림 |
 | F-485 | T-P2-602a 리뷰 TP2602a-04 | 2026-12-08 | 중간 | packages/api-client/contract/fragments/model-versions.openapi.json:473 | 422 응답 detail이 자유 형식 ApiError — ModelCheckBlockedDetail이 응답 스키마에 연결 안 됨 | 422 detail을 ModelCheckBlockedDetail로 연결 · 참조 시험 | 602a2 | 열림 |
+| F-486 | T-P2-605 리뷰 TP2605-04 | 2026-12-08 | 중간 | apps/web/src/pages/approvals/apprRules.ts:331 | 업무 검토에서 반려 · 회수하면 결재함 미니 스테퍼가 DA 승인까지 ‘진행 안 함’ · 중단 단계 낭독 생략(목업 app.js:2662 docSteps는 앞 단계 완료 · 멈춘 위치 · ‘4단계 중 3단계’) | 목록 요약에 완료 · 중단 단계 정보 추가(계약) 후 기대값 목업대로 | 602a2(계약 칸) · 606 | 열림 |
+| F-487 | T-P2-605 리뷰 TP2605-05 | 2026-12-08 | 중간 | scripts/e2e-seed-user-areas.mjs:27 | 쉼표만 넣은 --area도 빈 목록 → 모든 할당 삭제, 중복 플래그는 마지막 값으로 덮음 | 명시적 빈 문자열만 전체 해제 허용, 빈 CSV 항목 · 중복 플래그 거부 | 606 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
