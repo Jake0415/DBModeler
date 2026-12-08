@@ -636,3 +636,5 @@
 | F-628 | 중간 · [속도] | T-P2-406r2 재리뷰 1 TP2406r2-R1-05 — keep.ts:243 부분 ACK로 확인된 항목도 다른 편집 ACK가 남으면 touched에 남아, 동료가 그 항목을 고치면 복구 비교에 되돌릴 후보로 보일 수 있음. ACK 이후 미확인 편집 키만 | 열림 · 처리 시점 = 406r2 수정 2(자연 정리 시 닫음) 또는 G6 전 |
 | F-629 | 중간 · [속도] | T-P2-406s 리뷰 TP2406s-02 — checkpoint.restore 통합 시험이 같은 seq 재알림 때 첫 알림 시점 상태를 덮어써(at.set) 빠진 저장분을 놓칠 수 있음 · 늦게 접속한 C는 순번 값만 확인. 수정 1에서 함께 고칠 수 있으면 닫음 | 열림 · 처리 시점 = 406s 수정 1 또는 P2 G6 전 |
 | F-630 | 중간 · [속도] | T-P2-G6E 리뷰 TP2G6E-02 — scripts/playwright-reporters.mjs 71 기존 빈 비밀 파일을 채울 때 읽기 권한이 그대로 남음(writeFileSync mode는 새 파일만 · Windows는 ACL 아님). 기록 전 소유 계정으로 제한 | 열림 · 처리 시점 = P6 |
+| F-631 | 낮음 · [속도] | T-P2-406r2 재리뷰 3 TP2406r2-R3-01 — checkpointPort.ts 197 W: 덮기 행 서명이 보관값 원문(JSON.stringify)이라 유니코드 표현만 바뀌어도 이전 선택이 풀림(allItems는 canonicalize NFC). 같은 정규화 적용 | 열림 · 처리 시점 = T-P2-406r3 또는 P6 |
+| F-632 | 낮음 · [속도] | T-P2-505 보고 — npm run typecheck · lint가 e2e/ 를 보지 않음(시나리오 파일 형 오류 · 린트가 G1 · G4에서 안 잡힘). e2e용 tsconfig · lint 범위 추가 | 열림 · 처리 시점 = P6 |
