@@ -606,5 +606,6 @@
 | F-600 | 중간 · [속도] | T-P2-406r 수정 3 보고 — 모델 화면 안내 띠 순서: 연결 끊김 띠가 있을 때 구현 [lock(5) · view(30) · off(40) · rec · imp …] ↔ 목업 model.html 2634 BAN [off · rec · lock · view · sync · gate · left · imp · big]. registry order(builtin.tsx)를 목업 순서로 맞춤(603w · 406 공동). 재리뷰 2 R2-04(잠금 > 복구)는 목업과 반대라 기각 | 열림 · 처리 시점 = P2 G6 전 |
 | F-601 | 중간 · [속도] | T-P2-503b 수정 2 보고 — 미리보기 · 적용은 rules alignChanges가 원본 모델 s로 처리 허용을 봐서 s req · reqDoc 없음 속성의 wait_term이 not_allowed(목록만 정리됨). rules alignActions가 reqDoc을 보게 하는 계약 작업 | 열림 · 처리 시점 = P2 G6 전 |
 | F-602 | 중간 · [속도] | T-P2-406kc 수정 3 보고 — apps/collab/src/batch/run.ts 101줄 차례 얻기 전 빠른 재응답 조회에 묶음 기한이 없음. replayWithin으로 바꿈 | 열림 · 처리 시점 = P2 G6 전 |
+| F-603 | 낮음 · [속도] | 불안정 시험 — apps/collab/test/integration/collab.durability.test.ts 118줄 ‘ACK 뒤 SIGKILL’ periodic 체크포인트 수 ≥ 2가 G4 전체 통합(부하)에서 1로 실패, 단독 재실행 12/12 통과(406kb 병합 G4). 주기 체크포인트를 시간 대신 조건 대기로 | 열림 · 처리 시점 = P2 G6 전 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
