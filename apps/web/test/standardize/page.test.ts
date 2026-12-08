@@ -1031,4 +1031,27 @@ describe('수정 5(요청은 최신 행에서 — TP2504-01 · R4-01)', () => {
     expect(document.querySelector('#mo-apply')).not.toBeNull();
     expect(stdSentOf(f, 'preview')).toHaveLength(2);
   });
+
+  it('[TP2504r-01][TP2504-04][ST-R07] 적용 응답을 잃은 뒤 목록 갱신으로 같은 행 칸(길이)이 바뀌어도 [다시 시도]는 행 대조 전에 같은 본문 · 같은 키로 재전송', async () => {
+    const { f } = await open('/standardize?area=a1&back=%2Fmypage');
+    fireEvent.click($('#sd-clear'));
+    fireEvent.click(box('at1'));
+    fireEvent.click($('#sd-apply'));
+    await waitFor(() => expect(document.querySelector('#mo-apply')).not.toBeNull());
+    f.stdQueue.apply = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: '요청을 처리하지 못했습니다' } }];
+    fireEvent.click($('#ap-go'));
+    const retry = await screen.findByRole('button', { name: '다시 시도' });
+    expect(stdSentOf(f, 'apply')).toHaveLength(1);
+    f.rows.find((r) => r.itemId === 'at1')!.len = 40;
+    await relist(f);
+    expect(document.querySelector('#mo-apply')).not.toBeNull();
+    fireEvent.click(retry);
+    await waitFor(() => expect(stdSentOf(f, 'apply')).toHaveLength(2));
+    const sent = stdSentOf(f, 'apply');
+    expect(sent[1]!.headers.get('Idempotency-Key')).toBe(sent[0]!.headers.get('Idempotency-Key'));
+    expect(sent[1]!.body).toEqual(sent[0]!.body);
+    expect(stdSentOf(f, 'preview')).toHaveLength(2);
+    expect(screen.queryByText(/처리 선택이 그사이 바뀐 행/)).toBeNull();
+    await waitFor(() => expect(loc()).toBe('/mypage'));
+  });
 });

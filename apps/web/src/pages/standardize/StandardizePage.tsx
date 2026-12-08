@@ -469,7 +469,8 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     if (!preview || !set || busy) return;
     const st = flowRef.current;
     // 창을 연 미리보기의 고정 사본과 대조 — 다르면 보내지 않고 창을 닫고 다시 고르기. ‘예외로 유지’ 공통 사유(ap-exwhy)는 이 창에서 받는 입력이라 아직 보지 않는다
-    if (stopped(set, set.pin, st, true)) return;
+    // TP2504-04 예외(TP2504r-01): 결과 불명 시도가 남아 있으면 행 대조보다 먼저 보관한 본문 · 키 그대로 재전송한다(runApply의 pending 분기 — 대조하지 않음)
+    if (!st.pending && stopped(set, set.pin, st, true)) return;
     bump((x) => x + 1);
     setBusy(true);
     // 공통 사유를 사본에 고정 — 이 적용 흐름의 본문은 모두 이 사본에서, 보내기 직전마다 이 사본으로 대조(flow deps.check)
