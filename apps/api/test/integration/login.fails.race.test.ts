@@ -63,6 +63,16 @@ describe('통합: 로그인 실패 기록 — 원자적 증가와 끼어드는 �
     }
   });
 
+  it('[F-479] DB 시계가 API보다 앞서도 남은 분은 잠금 시간(10분)을 넘지 않는다 — lock_until은 DB 시계 · 남은 분은 API 시계', async () => {
+    const id = await addUser(pg.db, { id: 'race-skew', status: 'locked' });
+    // DB 시계가 5초 앞선 경우와 같은 값 — 방금 잠긴 행의 lock_until이 API 시계로는 10분 5초 뒤
+    await pg.db.update(schema.users).set({ fails: 5, lockUntil: new Date(Date.now() + 10 * 60 * 1000 + 5000) }).where(eq(schema.users.id, id));
+    const r = await api.login(id, PW);
+    expect(r.status).toBe(401);
+    expect(r.body).toEqual(apiError('AUTH_ACCOUNT_LOCKED', { minutes: 10 }, { detail: { minutes: 10 } }));
+    expect(await sessionCount(pg.db, id)).toBe(0);
+  });
+
   it('[TP105-06] 실패 요청이 행을 읽은 뒤 비밀번호 초기화가 먼저 커밋되면 — 0행 갱신 · 실패 감사 없음 · 응답은 그대로 401', async () => {
     const id = await addUser(pg.db, { id: 'race-reset' });
     await pg.db.update(schema.users).set({ fails: 4 }).where(eq(schema.users.id, id));
