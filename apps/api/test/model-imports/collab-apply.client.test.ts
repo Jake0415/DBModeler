@@ -23,6 +23,18 @@ function client(respond: (url: string, init: RequestInit) => Promise<Response> |
 const json = (status: number, body: unknown) => new Response(body === undefined ? '' : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 describe('collab 묶음 어댑터(CollabApplyClient)', () => {
+  it('[TP2406kb-R1-02][F-422] 실패 상태 헤더 뒤 기한 전에 연결이 끊기면 받은 상태 그대로 failed(결과 불명 아님)', async () => {
+    for (const status of [423, 409, 400]) {
+      const { c } = client(() => new Response(new ReadableStream<Uint8Array>({ start(ctl) { ctl.enqueue(new TextEncoder().encode('{"co')); setTimeout(() => ctl.error(new TypeError('terminated')), 10); } }), { status, headers: { 'content-type': 'application/json' } }), 2000);
+      expect(await c.send(AREA, 1, req), String(status)).toEqual({ kind: 'failed', status, failure: null });
+    }
+    // 200 · 503 헤더 뒤 끊김은 전처럼 결과 불명(malformed · unavailable)
+    for (const [status, why] of [[200, 'malformed'], [503, 'unavailable']] as const) {
+      const { c } = client(() => new Response(new ReadableStream<Uint8Array>({ start(ctl) { setTimeout(() => ctl.error(new TypeError('terminated')), 10); } }), { status }), 2000);
+      expect(await c.send(AREA, 1, req), String(status)).toEqual({ kind: 'unknown', why });
+    }
+  });
+
   it('[TP2406kb-02][W-5] 헤더 뒤 본문이 기한 안에 끝나지 않으면 결과 불명(timeout) — 기한은 본문을 다 읽을 때까지', async () => {
     // 헤더(200)는 바로 오고 본문 스트림은 끝나지 않는다 — 신호가 끊기면(기한) 스트림을 오류로 닫는다(실제 fetch와 같은 동작)
     const { c } = client((_u, init) => {

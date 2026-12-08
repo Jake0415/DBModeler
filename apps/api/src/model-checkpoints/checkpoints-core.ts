@@ -129,12 +129,12 @@ export function restoreWhy(src: CheckpointRestoreSource, at: Date): string {
 }
 
 /**
- * 되돌리기 요청 지문(TP2406kb-01) — 시점 id(정규형) · 검사된 본문(mode · keys · baseSeq)의 SHA-256 16진 64자.
+ * 되돌리기 요청 지문(TP2406kb-01) — 시점 id(정규형) · 검사된 본문(mode · keys · baseSeq)의 SHA-256 16진 64자. keys는 중복 제거 + 정렬(순서 · 중복만 다른 재시도 = 같은 요청 — R1-01).
  * 묶음 감사 after.fp에 함께 커밋되고, 공용 멱등 기록 없이 같은 요청 키 묶음을 찾았을 때 같은 요청인지 대조한다(다르면 409 CONFLICT_DUPLICATE).
  */
 export function restoreFingerprint(ref: CheckpointRef, body: CheckpointRestoreBody): string {
   const cp = ref.kind === 'confirmed' ? 'confirmed' : `${ref.seq}-${ref.cpKind}`;
-  return createHash('sha256').update(JSON.stringify({ cp, mode: body.mode, keys: body.mode === 'all' ? [] : body.keys, baseSeq: body.baseSeq })).digest('hex');
+  return createHash('sha256').update(JSON.stringify({ cp, mode: body.mode, keys: body.mode === 'all' ? [] : [...new Set(body.keys)].sort(), baseSeq: body.baseSeq })).digest('hex');
 }
 
 /** 같은 Idempotency-Key로 다른 요청(공용 인터셉터와 같은 오류 모양 — 조각 IdempotencyKeyConflict) */

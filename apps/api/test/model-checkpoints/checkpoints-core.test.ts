@@ -78,7 +78,7 @@ describe('[W-5] 되돌리기 본문 검사 표(domain checkCheckpointRestoreBody
 describe('[W-5][ARCH-13.1] 묶음 요청 만들기(checkpoint_restore)', () => {
   const base = {
     areaId: AREA, areaName: '인사관리', ver: 2, sysCode: 'ERP', actor: { id: 'tmod', name: '모델러', sessRev: 3 }, origin: { ip: '10.0.0.1', ua: 'ua', requestId: 'rq-1' },
-    idempotencyKey: 'k-1', cpId: '412-before_import', at: new Date('2026-12-08T00:30:00Z'),
+    idempotencyKey: 'k-1', cpId: '412-before_import', at: new Date('2026-12-08T00:30:00Z'), fingerprint: 'f'.repeat(64),
   };
   it('[W-5] pick — 키 · 감사 act · target · why · label · payload source', () => {
     const r = buildRestoreRequest({ ...base, body: { mode: 'pick', keys: ['e1', 'a1'], baseSeq: 430 }, source: { kind: 'checkpoint', seq: 412, cpKind: 'before_import' } });
@@ -89,6 +89,7 @@ describe('[W-5][ARCH-13.1] 묶음 요청 만들기(checkpoint_restore)', () => {
     expect(r.actor).toEqual({ id: 'tmod', name: '모델러', sessRev: 3 });
     expect(r.origin).toEqual({ ip: '10.0.0.1', ua: 'ua', requestId: 'rq-1' });
     expect(r.audit).toMatchObject({ act: '작업본 되돌리기', kind: 'work', target: '인사관리 v2', why: '가져오기 직전 2026-12-08 09:30 시점으로', sysCode: 'ERP' });
+    expect(r.audit.after).toEqual({ cpId: '412-before_import', mode: 'pick', keys: 2, baseSeq: 430, fp: 'f'.repeat(64) });
     expect(r.payload).toEqual({ source: { kind: 'checkpoint', seq: 412, cpKind: 'before_import' }, mode: 'pick', keys: ['e1', 'a1'], label: '작업본 되돌리기 전' });
   });
   it('[W-5] all — act ‘작업본 전체 되돌리기’(BH-522) · keys 비움 · confirmed source', () => {
@@ -177,5 +178,9 @@ describe('[TP2406kb-01] 요청 지문', () => {
     expect(restoreFingerprint(cp, { ...b, keys: ['e1'] })).toBe(f);
     for (const g of [restoreFingerprint({ ...cp, seq: 0 }, { ...b, keys: ['e1'] }), restoreFingerprint({ kind: 'confirmed' }, { ...b, keys: ['e1'] }), restoreFingerprint(cp, { ...b, keys: ['a1'] }), restoreFingerprint(cp, { ...b, keys: ['e1'], baseSeq: 4 }), restoreFingerprint(cp, { mode: 'all', keys: [], baseSeq: 3 })]) expect(g).not.toBe(f);
     expect(restoreFingerprint(cp, { mode: 'all', keys: ['x'], baseSeq: 3 })).toBe(restoreFingerprint(cp, { mode: 'all', keys: [], baseSeq: 3 }));
+    // TP2406kb-R1-01 — 키 순서 · 중복은 지문에 영향 없음(중복 제거 + 정렬), 다른 집합은 다름
+    const two = restoreFingerprint(cp, { ...b, keys: ['e1', 'a1'] });
+    expect(restoreFingerprint(cp, { ...b, keys: ['a1', 'e1', 'e1'] })).toBe(two);
+    expect(restoreFingerprint(cp, { ...b, keys: ['a1', 'e2'] })).not.toBe(two);
   });
 });

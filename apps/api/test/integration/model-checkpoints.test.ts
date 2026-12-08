@@ -347,7 +347,7 @@ describe('통합: 작업본 시점 · 되돌리기(T-P2-406kb)', () => {
     it('[TP2406kb-01][W-5] 공용 멱등 기록이 없을 때 — 같은 키 · 같은 요청은 묶음으로 200 replayed(collab 다시 안 부름), 시점 · 본문이 다르면 409 CONFLICT_DUPLICATE', async () => {
       mode = 'ok';
       const idem = `r-${randomUUID()}`;
-      const body = { mode: 'pick', keys: ['e1'], baseSeq: 1 };
+      const body = { mode: 'pick', keys: ['e1', 'a1'], baseSeq: 1 };
       const first = await restore('1-daily_first', body, { idem });
       expect(first.status, JSON.stringify(first.body)).toBe(200);
       const key = checkpointRestoreRequestKey(area, 1, 'tmod', idem);
@@ -362,6 +362,11 @@ describe('통합: 작업본 시점 · 되돌리기(T-P2-406kb)', () => {
       const same = await restore('1-daily_first', body, { idem });
       expect(same.status, JSON.stringify(same.body)).toBe(200);
       expect(same.body).toEqual({ ...first.body, replayed: true });
+      // 선택 키의 순서 · 중복만 다른 재시도도 같은 요청(TP2406kb-R1-01 — 지문은 중복 제거 + 정렬한 키로)
+      await pg.owner.db.delete(IDEM).where(eq(IDEM.key, idem));
+      const reordered = await restore('1-daily_first', { ...body, keys: ['a1', 'e1', 'e1'] }, { idem });
+      expect(reordered.status, JSON.stringify(reordered.body)).toBe(200);
+      expect(reordered.body).toEqual({ ...first.body, replayed: true });
       for (const [cp, b] of [['0-before_import', body], ['1-daily_first', { ...body, keys: ['a1'] }], ['1-daily_first', { ...body, mode: 'all', keys: [] }], ['1-daily_first', { ...body, baseSeq: 2 }]] as const) {
         await pg.owner.db.delete(IDEM).where(eq(IDEM.key, idem));
         const d = await restore(cp, b, { idem });
