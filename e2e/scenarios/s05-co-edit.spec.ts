@@ -2,7 +2,7 @@
 // 화면 단계 ①~⑧(T-P2-407b — 406w로 웹 모델 화면이 실제 collab에 붙은 뒤): 두 브라우저 컨텍스트 tmod ‖ tmodin(+ ⑧ tview)이 같은 영역을 연다.
 // - 기대 근거(목업 = 사양): docs/ux/mockups/model.html 19줄 · 1724 ~ 1728줄 drawParticipants(접속자 ‘<n>명 접속 · <m>명 편집’ · 아바타 툴팁 ‘<이름> · 편집 중|조회’ · 조회 = 흐린 원) ·
 //   1206 ~ 1207줄(영역 요약 ‘접속자’ 목록) · 589줄(‘<이름> 편집 중’ 태그) · 1225줄(우측 패널 ‘…가 이 엔터티를 편집 중입니다. 같이 고칠 수 있고, 같은 칸을 동시에 고치면 마지막 입력이 남습니다.’) ·
-//   1762줄(‘…가 ‘<엔터티>’에 ‘<속성>’을 추가했습니다’) · 552줄(되돌리기 토스트) · 1786 ~ 1795줄(삭제 확인 창 · 편집 중 경고 · 초점 [삭제]) · 2870 ~ 2874줄(조회 전용 · 툴팁 · 편집 도구 흐리게 + 이유).
+//   1762줄(‘…가 ‘<엔터티>’에 ‘<속성>’을 추가했습니다’) · 552줄(되돌리기 토스트) · 1786 ~ 1795줄(삭제 확인 창 · 편집 중 경고 · 초점 [삭제]) · 295 · 2876 ~ 2878줄 + assets/model.css 280줄(조회 전용 · PERMS 문구 툴팁 · 역할 없으면 편집 도구 숨김 — F-541 · F-655, 15-rbac 25 · 29-rbac-r2 78).
 //   docs/impl/trace/behaviors/model.json BH-model-029 · 037 · 038 · 118 · 145 · 146 · 216 · 243.
 // - collab: 웹은 vite 프록시(/collab → COLLAB_PORT)로 붙으므로 화면 단계는 고정 포트 collab을 따로 띄운다(s19 startFixedCollab과 같은 꼴). ⑨는 지금처럼 빈 포트 collab(startCollab)을 쓴다 —
 //   두 서버는 서로 다른 영역 문서만 연다(⑨ = tadm이 만든 ‘인사관리’, 화면 = tmod가 엑셀 정의서로 가져온 ‘인사기록’ — 같은 이름은 영역 이름 중복이라 다른 이름).
@@ -512,7 +512,7 @@ test('[S-05][BH-model-216] ⑦ tmodin: tmod가 편집 중인 A 삭제 시도 →
   await sx(nodes(P.tmod), '⑦ [취소] 뒤 엔터티 수 2').toHaveCount(2);
 });
 
-test('[S-05][BH-model-037][BH-model-038] ⑧ tview 같은 영역 열기 → ‘조회 전용’ + 툴팁 · 편집 도구 흐리게 + 이유 · tmod 접속자 ‘3명 접속 · 2명 편집’(조회 = 흐린 원)', async () => {
+test('[S-05][BH-model-037][BH-model-038] ⑧ tview 같은 영역 열기 → ‘조회 전용’ + 툴팁 · 편집 도구 숨김(역할 없음) · tmod 접속자 ‘3명 접속 · 2명 편집’(조회 = 흐린 원)', async () => {
   test.setTimeout(120_000);
   for (const id of ['tmod', 'tmodin'] as const) {
     await P[id].locator('#cv').focus();
@@ -522,9 +522,11 @@ test('[S-05][BH-model-037][BH-model-038] ⑧ tview 같은 영역 열기 → ‘�
   await p.goto(`/model?area=${hrId}`);
   await expect(p.locator('#cv')).toBeVisible();
   await expect(byId(p, idA), '⑧ tview — 모델이 열림(model.view 내부 = 기관 전체)').toBeVisible({ timeout: 30_000 });
-  await sx(savest(p), '⑧ tview 저장 표시 ‘조회 전용’(BH-037 · 목업 2874줄)').toHaveText('조회 전용');
-  await sx(savest(p), '⑧ tview 툴팁(BH-037 · 목업 2874줄)').toHaveAttribute('title', '조회 전용 — 모델 편집은 모델러 역할만 할 수 있습니다 · 지금 역할: 조회만');
-  // 편집 도구: 목업 2873줄 — .cv-toolbar의 편집 도구(엔터티 · 관계 · 메모 · 자동 배치)는 흐리게(aria-disabled) + title에 이유 ‘모델 편집은 모델러 역할만’
+  await sx(savest(p), '⑧ tview 저장 표시 ‘조회 전용’(BH-037 · 목업 2878줄)').toHaveText('조회 전용');
+  // F-655 · F-541: 목업 295줄 NO_EDIT_ROLE(PERMS model.edit 역할 이름 ‘모델러 · 업무 담당자’) + 2878줄 ‘· 지금 역할: <역할 · 역할>’(없으면 ‘없음’)
+  await sx(savest(p), '⑧ tview 툴팁(BH-037 · 목업 295 · 2878줄)').toHaveAttribute('title', '조회 전용 — 모델 편집은 모델러 · 업무 담당자 역할만 할 수 있습니다 · 지금 역할: 없음');
+  // 편집 도구: 목업 2876줄(noEditRole → body.norole) + model.css 280줄 — 편집 역할(PERMS model.edit)이 없으면 .cv-toolbar 편집 도구(data-edit:
+  // 엔터티 · 관계 · 메모 · 자동 배치 · 되돌리기 · 다시 실행)를 **숨긴다**(흐리게 아님 — 15-rbac 25 · 29-rbac-r2 78 R-17)
   const tools = await p.locator('.cv-toolbar button').evaluateAll((bs) =>
     bs.map((b) => ({
       t: (b.textContent ?? '').replace(/\s+/g, ' ').trim(),
@@ -538,10 +540,13 @@ test('[S-05][BH-model-037][BH-model-038] ⑧ tview 같은 영역 열기 → ‘�
     ['관계', (x) => x.title.startsWith('관계') || x.t.includes('비식별') || x.t.startsWith('관계')],
     ['메모', (x) => x.t.startsWith('메모')],
     ['자동 배치', (x) => x.t.startsWith('자동 배치')],
+    ['되돌리기', (x) => x.title.includes('되돌리기') || x.t.includes('되돌리기')],
+    ['다시 실행', (x) => x.title.includes('다시 실행') || x.t.includes('다시 실행')],
   ];
   for (const [name, f] of want) {
-    const b = tools.find(f);
-    await sx(b ? `${b.vis ? '보임' : '숨김'} · ${b.dis ? '흐림' : '누를 수 있음'} · 이유 ${b.title.includes('모델 편집은 모델러 역할만') ? '있음' : '없음'}` : '없음', `⑧ tview 편집 도구 [${name}] 흐리게 + 이유(BH-037 · 목업 2873줄)`).toBe('보임 · 흐림 · 이유 있음');
+    // DOM에 없거나(렌더하지 않음) 보이지 않으면 숨김 — 둘 다 목업의 display:none과 같다
+    const b = tools.filter(f).find((x) => x.vis);
+    await sx(b ? `보임 · ${b.dis ? '흐림' : '누를 수 있음'}` : '숨김', `⑧ tview 편집 도구 [${name}] 숨김(BH-037 · 목업 2876줄 · model.css 280줄)`).toBe('숨김');
   }
   // 편집 단축키도 쓸 수 없다 — 삭제 확인 창이 열리지 않는다(쓰기는 collab read-only 거부 — ⑨ 프로토콜)
   await selectEnt(p, idA);
@@ -585,10 +590,12 @@ test('[S-05] F-503 · F-504 · F-517 확인만(고치지 않음) — 트리 Shif
   await p.locator('nav.mtree a.tl', { hasText: '시스템 전체 ERD' }).click();
   await expect(p).toHaveURL(/\/model\?sys=1/, { timeout: 15_000 });
   const mm = p.locator('[class*="minimap"], [aria-label*="미니맵"]').first();
-  if (await mm.isVisible({ timeout: 10_000 }).catch(() => false)) {
+  // 확인만(기록) — 보였다가 다시 그려지며 boundingBox가 null이면 끊지 않고 기록만 한다(뒤의 ⑨ · 판정이 돌게)
+  const mmBox = (await mm.isVisible({ timeout: 10_000 }).catch(() => false)) ? await mm.boundingBox().catch(() => null) : null;
+  if (mmBox) {
     // 미니맵 안 ‘보이는 범위’ 테두리의 위치가 끌기로 바뀌는지(미니맵 내용 전후 비교)
     const t1 = await mm.innerHTML({ timeout: 3_000 }).catch(() => '');
-    const box = (await mm.boundingBox())!;
+    const box = mmBox;
     await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await p.mouse.down();
     await p.mouse.move(box.x + box.width / 2 + 30, box.y + box.height / 2 + 20, { steps: 5 });
