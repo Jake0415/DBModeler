@@ -6,7 +6,7 @@
  * - 아래 조작부(확대 막대 · 범례 · 미니맵)는 React Flow 자식 = 캔버스 창 안에 고정(BH-model-238)
  */
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from 'react';
-import { MiniMap, ReactFlow, useReactFlow, type Edge, type Node, type NodeTypes, type EdgeTypes, type Viewport as RfViewport } from '@xyflow/react';
+import { MiniMap, ReactFlow, useReactFlow, type Edge, type Node, type NodeChange, type NodeTypes, type EdgeTypes, type Viewport as RfViewport } from '@xyflow/react';
 import { EntityNode } from './EntityNode';
 import { MemoNode } from './MemoNode';
 import { RelationEdge } from './RelationEdge';
@@ -21,6 +21,7 @@ export const VISIBLE_ONLY_OVER = 60;
 const DEF_W = 240, DEF_H = 160;
 /** 도구 막대 높이(목업 #world margin-top 41px) */
 const TOP = 41;
+const noop = (): void => undefined;
 
 export interface CanvasHandle {
   zoomBy(dir: 1 | -1): void;
@@ -71,6 +72,16 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
   const told = useRef(false);
   const lgBtn = useRef<HTMLButtonElement>(null);
   const t0 = useRef(performance.now());
+  // 잰 크기(dimensions 변경)를 다음 노드에 실어 보낸다 — 없으면 새 노드 객체마다 React Flow가 크기를 잊고 visibility:hidden으로
+  // 다시 잴 때까지 숨겨, 누름(선택 → 다시 그림)과 뗌 사이에 노드가 사라져 클릭이 빈 곳으로 간다(BH-model-137).
+  const sizes = useRef(new Map<string, { width: number; height: number }>());
+  const nodes = useMemo(() => p.nodes.map((n) => {
+    const m = sizes.current.get(n.id);
+    return m ? { ...n, measured: m } : n;
+  }), [p.nodes]);
+  const onNodesChange = (chs: NodeChange[]) => {
+    for (const c of chs) if (c.type === 'dimensions' && c.dimensions) sizes.current.set(c.id, c.dimensions);
+  };
   const entityCount = useMemo(() => p.nodes.filter((n) => n.type === 'entity').length, [p.nodes]);
 
   // 표시 단계 — 확대가 멈춘 뒤 0.15초
@@ -174,7 +185,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
         id="world"
         className={lod === 'full' ? '' : `lod-${lod}`}
         style={{ top: TOP + p.bannerH }}
-        nodes={p.nodes}
+        nodes={nodes}
+        onNodesChange={onNodesChange}
         edges={p.edges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
@@ -197,6 +209,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
         proOptions={{ hideAttribution: true }}
         onInit={() => p.perf?.(performance.now() - t0.current)}
         onMove={(_e, v) => setZoom(v.zoom)}
+        // 선택 · 끌기를 React Flow가 하지 않아도 노드 · 선이 포인터를 받게(없으면 pointer-events:none · .inactive — BH-model-137 · 162 · 189).
+        // 클릭 처리는 노드 · 선 안(EntityNode · MemoNode · RelationEdge path.hit)이 한다.
+        onNodeClick={noop}
+        onEdgeClick={noop}
         onPaneClick={(e) => p.onPaneClick(rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }))}
         onDoubleClick={(e) => {
           // 노드 · 선은 패인 안에 있다 — 빈 곳만
