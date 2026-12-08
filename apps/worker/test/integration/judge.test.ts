@@ -474,6 +474,71 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
       expect(await code('q4')).toBe('T-COMB');
     });
 
+    /**
+     * 짓기(full)를 워터마크 재조회 직후 · 커밋 전에 갈고리로 멈추고, 그 사이 회수(단계 · rev + 1)를 커밋한 뒤 알림을 돌린다.
+     * 알림이 끝나거나(잠금 없음) 권고 잠금을 기다리기 시작하면(pg_locks — 시간 sleep 아님) 짓기를 풀어 준다 → 짓기 결과를 돌려준다.
+     */
+    const withdrawDuringWrite = async (areaId: string, docId: string) => {
+      const r = await readJudge(app.db, { areaId, ver: 1, mode: 'full' });
+      let reached!: () => void;
+      const atCheck = new Promise<void>((res) => { reached = res; });
+      let release!: () => void;
+      const gate = new Promise<void>((res) => { release = res; });
+      const write = writeJudge(app.db, r!, computeJudge(r!), { afterApprCheck: async () => { reached(); await gate; } });
+      await Promise.race([atCheck, write.then(() => { throw new Error('짓기가 워터마크 재조회 갈고리에 오지 않았습니다'); })]);
+      await app.pool.query("update appr.documents set step = 'withdrawn', done_at = now(), rev = rev + 1 where id = $1", [docId]);
+      wakes.length = 0;
+      let done = false;
+      const n = notify(docId, 'withdraw').finally(() => { done = true; });
+      const lockWaiters = async () => Number((await q<{ n: string }>("select count(*) n from pg_locks where locktype = 'advisory' and not granted"))[0]!.n);
+      await until(async () => done || (await lockWaiters()) > 0);
+      release();
+      const [w] = await Promise.all([write, n]);
+      return w;
+    };
+    const codeIn = async (area: string, item: string) => (await attrRows(area))[item]!.code;
+
+    it('[ARCH-13.3] ⑤ 기존 머리 + 재구축이 처음 넣는 이름의 사전 신청 — 워터마크 재조회 뒤 · 커밋 전 회수 + 알림 → 머리 stale · 훑기 깨움 → 다음 훑기 full → fresh · T-WAIT 사라짐(TP2502-R1-01 · R2-01)', async () => {
+      await word('W-R1', '등급', 'GRD');
+      const ar = await ensureArea(app.pool, { system: 'JR' });
+      const w = await new Work(ar, 'JR').entity('e1', '적립', 'TB_SAV2', [at('r1', '적립한도')]).save();
+      await scan();
+      expect((await head(ar))!.state).toBe('fresh');
+      // 새 이름 ‘적립등급’의 용어 신청 — 아직 어떤 머리도 이 이름을 참조하지 않는다(등록 알림은 영향 머리 없음)
+      await doc('D-R1', [['k1', 'term', '적립등급']]);
+      await notify('D-R1', 'submit');
+      expect((await head(ar))!.state).toBe('fresh');
+      // 모델에 그 이름을 넣고 저장 → 재구축(full)이 처음으로 그 이름의 역참조를 넣는다
+      w.entity('e2', '적립등급', 'TB_GRD', [at('r2', '적립등급')]);
+      await w.save();
+      const out = await withdrawDuringWrite(ar, 'D-R1');
+      expect(out).toMatchObject({ mode: 'full', headMoved: true, staleAfter: false });
+      expect(await codeIn(ar, 'r2')).toBe('T-WAIT');
+      expect((await head(ar))!.state).toBe('stale');
+      expect(wakes).toEqual(['judge.scan']);
+      const s = await scan();
+      expect(s.of(ar)).toMatchObject({ asked: 'full', out: { mode: 'full', headMoved: true, staleAfter: false } });
+      expect((await head(ar))!.state).toBe('fresh');
+      expect(await codeIn(ar, 'r2')).toBe('T-COMB');
+    });
+
+    it('[ARCH-13.3] ⑥ 첫 구축(머리 없음) 도중 — 워터마크 재조회 뒤 · 커밋 전 회수 + 알림 → 머리 stale · 훑기 깨움 → 다음 훑기 full → fresh · T-WAIT 사라짐(TP2502-R1-01 · R2-01)', async () => {
+      await word('W-S1', '단계', 'STP');
+      await doc('D-S1', [['k1', 'term', '적립단계']]);
+      const as = await ensureArea(app.pool, { system: 'JS' });
+      await new Work(as, 'JS').entity('e1', '적립', 'TB_SAV3', [at('s1', '적립단계')]).save();
+      expect(await head(as)).toBeUndefined();
+      const out = await withdrawDuringWrite(as, 'D-S1');
+      expect(out).toMatchObject({ mode: 'full', headMoved: true, staleAfter: false });
+      expect(await codeIn(as, 's1')).toBe('T-WAIT');
+      expect((await head(as))!.state).toBe('stale');
+      expect(wakes).toEqual(['judge.scan']);
+      const s = await scan();
+      expect(s.of(as)).toMatchObject({ asked: 'full', out: { mode: 'full', headMoved: true, staleAfter: false } });
+      expect((await head(as))!.state).toBe('fresh');
+      expect(await codeIn(as, 's1')).toBe('T-COMB');
+    });
+
     it('[ARCH-13.3] 영향 없는 신청 · 모델 문서 · 없는 문서 → 머리를 건드리지 않는다', async () => {
       await doc('D-Q4', [['k1', 'term', '관계없는용어']]);
       await notify('D-Q4', 'submit');
