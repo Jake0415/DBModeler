@@ -410,6 +410,15 @@ describe('처리 — 승인 · 자기 승인 · 반려 · 회수', () => {
     await screen.findByText('최종 승인. 사전에 2건 반영 · 항목 버전이 올라갔습니다(제정차수는 DA 공표 때만) · 대기함을 모두 처리했습니다');
     expect(f.docs[0]!.doc.step).toBe('done');
   });
+  it('[BH-approvals-101][S-25] 대기함 승인 — 알린 사람 n명 / 0명이면 멈춤 문구가 danger(role=alert)로 대기함 꼬리와 함께(목업 917 · 953줄)', async () => {
+    const D = (id: string, n: number) => doc({ id, step: 'da', myTurn: true, actions: { approve: true, reject: true, rejectItems: true, withdraw: false }, stepApprovers: n });
+    await open('/approvals', 'tda', [{ doc: D('REQ-Z', 0), boxes: ['queue'] }]);
+    await waitFor(() => expect($('#btn-apr')).not.toBeNull());
+    fireEvent.click($('#btn-apr')!);
+    fireEvent.click(within($('#mo-apr')!).getByRole('button', { name: '승인' }));
+    const t = await screen.findByText('DA 승인. 이 시스템을 맡은 최종 승인자가 없어 결재가 멈춰 있습니다 — Admin에게 담당 지정을 요청하세요 · 대기함을 모두 처리했습니다');
+    expect(t.closest('.toast')?.getAttribute('role')).toBe('alert');
+  });
   it('[BH-approvals-093][BH-approvals-105][BH-approvals-106][BH-approvals-107][MD-25][R-02] 자기 승인 — 창 · 사유 필수 · 최종 승인 단계가 붙음', async () => {
     const S = doc({ id: 'REQ-S', req: 'tmulti', reqName: '시험 겸임', myTurn: true, line: { policyVer: 1, steps: ['da'], systemCode: null }, actions: { approve: true, reject: true, rejectItems: true, withdraw: true } });
     const { f } = await open('/approvals?box=mine&sel=REQ-S', 'tmulti', [{ doc: S, boxes: ['queue', 'mine'] }], { selfAppr: true });

@@ -8,6 +8,7 @@ import { MODEL_IMPORTS_SCHEMAS } from '../model-imports/model-imports-contract.j
 import { OUTPUTS_SCHEMAS } from '../outputs/outputs-contract.js';
 import { MODEL_VERSIONS_SCHEMAS } from '../model-versions/model-versions-contract.js';
 import { STD_ALIGN_SCHEMAS } from '../std-align/std-align-contract.js';
+import { MODEL_CHECKPOINTS_SCHEMAS } from '../model-checkpoints/model-checkpoints-contract.js';
 
 /**
  * OpenAPI components/schemas — 요청 · 응답 본문 모양(05 §1: PascalCase 이름 · camelCase 속성 · 없을 수 있는 값은 null 형식).
@@ -194,6 +195,8 @@ export const SCHEMAS = {
   ...MODEL_VERSIONS_SCHEMAS,
   // ---- 표준 맞추기(T-P2-503b) — 계약 조각 std-align.openapi.json 그대로(IdempotencyKeyConflict는 model-versions 것)
   ...STD_ALIGN_SCHEMAS,
+  // ---- 작업본 시점 목록 · 조회 · 되돌리기(T-P2-406kb) — 계약 조각 model-checkpoints.openapi.json 그대로(공유 IdempotencyKeyConflict · ModelVersionState는 model-versions 것)
+  ...MODEL_CHECKPOINTS_SCHEMAS,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMAS;

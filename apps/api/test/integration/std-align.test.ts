@@ -428,7 +428,8 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     const p = await preview('tmod', eHr, [PICKS[0], PICKS[3]]);
     mode = { kind: 'review', ids: ['a3'] };
     // 지금 어댑터(@neodb/model-doc parseBatchReply)는 확장 칸을 버린다 — 503c가 BatchReply에 review · applied를 더하기 전까지는 포트 응답을 그 모양으로 감싸 서비스 합치기를 본다
-    const port = api.app.select(StdAlignModule).get<ModelApplyPort>(MODEL_APPLY_PORT);
+    // 같은 토큰을 다른 모듈(model-checkpoints · model-imports)도 제공한다 — 이 모듈 인스턴스로 고정(strict)
+    const port = api.app.select(StdAlignModule).get<ModelApplyPort>(MODEL_APPLY_PORT, { strict: true });
     const send = port.send.bind(port);
     port.send = async (a, v, rq) => {
       const o = await send(a, v, rq);

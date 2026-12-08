@@ -586,5 +586,30 @@
 | F-579 | 낮음 | 406k 계약 시험이 applied · recovered 예시의 replayed 값(false · true)을 단언하지 않음(TP2406k-R1-01) | 계약 | 열림 |
 | F-580 | 낮음 | 606 s25가 407 startCollab(포트 0 · 임의 비밀)을 못 써 고정 포트판 startFixedCollab을 따로 둠 → collab-server.ts startCollab에 포트 · 비밀 파일 옵션(F-574와 함께) | QA | 열림 |
 | F-581 | 중간 | 502 통합 시험 ⑤ · ⑥에서 회수 SQL · 잠금 대기 확인이 실패하면 갈고리가 풀리지 않아 짓기 트랜잭션이 열린 채 남음 → finally에서 풀고 짓기 · 알림 끝까지 기다림(TP2502-R3-01) | BE | 열림 |
+| F-582 | 중간 · 406 후속 | /model?snap= 에서 띠 · 배지 · 머리는 사본 기준이지만 캔버스는 아직 작업본을 그림(사본 body 조회 전용 그리기 · fromSnapshot 미구현) — 603w 보고 | FE | 열림 |
+| F-583 | 중간 | 603w 권한 숨김 시험이 버전 목록 로드 전 50ms만 기다림 · 저장 대기 시험이 변환 함수에 그침(TP2603w-03) | FE | 열림 |
+| F-584 | 중간 | 603w 업무 검토 승인 뒤 최종 승인자 0명 토스트 첫 문장이 목업(approvals.html 917 ‘DA 승인.’)과 다름 + 0명 사례 시험 없음(TP2603w-04) | FE | 열림 |
+| F-585 | 중간 | 406r 보관 성공 토스트에 복구 사본 목록 열기 동작 없음 — 목업 2222(TP2406r-10) | FE | 열림 |
+| F-586 | 중간 | 406kb HTTP 통합 시험이 묶음 · item_changes · 감사 행을 직접 단언하지 않음(같은 키 재요청 때 한 번만 기록 확인 없음) — TP2406kb-03, 실제 collab 통합 회차에서 단언 | BE | 열림 |
+| F-587 | 중간 | 406kc 요청 뒤 base_ver가 null로 바뀌면 409 stale 대신 404(prepare에도 같은 분기) — TP2406kc-08 | 공동 편집 | 열림 |
+| F-588 | 중간 | 406kc 재검토 행이 사라진 속성 · 관계 키도 kind entity로, 남은 행은 정렬 첫 id(속성 id일 수 있음)를 씀 — TP2406kc-09, 수정 1에서 같이 고칠 수 있음 | 공동 편집 | 열림 |
+| F-589 | 중간 | 406w 실제 세션이 첫 잠금 뒤 state 알림으로 잠금 사유 · 버전을 갱신하지 않음(session.ts 627 !state.lock 조건 · lockNow 버전 없음) — 603w lockKey 재조회가 메모리 포트 시험에서만 확인됨. TP2603w-R2-01 | FE | 열림 |
+| F-590 | 높음 | 406r 가져오기 취소 화면(BH-model-517 · 518) 숨김 — model-imports 이력(ModelImportHistoryEntry)에 버전 칸 · 현재 버전 취소 가능 판정이 없음. 계약(이력 행 ver 또는 undoableHere) + BE 보강 뒤 406r undoableInVersion이 그대로 켜짐 — TP2406r-08, 처리 시점 G6 전(P2) | 계약 · BE | 열림 |
+| F-591 | 중간 | 406r 시험 kv.fail이 새 사본 쓰기와 기존 사본 삭제를 함께 실패시켜 잘못된 삭제 시도를 못 잡음(model-recover-page.test.ts 560) — TP2406r-R1-05 | FE | 열림 |
+| F-592 | 중간 | 503b 생성 OpenAPI에서 std-align 5 operation의 성공 응답 예시가 빠짐 · 계약 시험이 예시를 비교하지 않음 — TP2503b-07 | BE | 열림 |
+| F-593 | 중간 | 503b 적용 성공 통합 시험이 멱등 DB 행(지문 · 완료 · 저장 응답)과 적용 뒤 판정 수치를 직접 단언하지 않음 — TP2503b-08 | BE | 열림 |
+| F-594 | 중간 | rules stdJudgeMap.attrs가 속성 id 키라 같은 id가 두 엔터티에 있으면 modelCheck 판정 맵이 섞일 수 있음(602a부터) — 602s 수정 1 보고, toDdlExtra는 전역 고유 검사로 막음 | 계약 | 열림 |
+| F-596 | 중간 | 화면 모델 검증(603x)이 표준 판정(entPhys · attrStd) 없이 구조 · 이름만 계산 — 판정 사전이 화면에 없음. 표준 차단 수는 신청 때 서버 422로만 보임. 서버 검증 미리보기 API(가칭 modelVersionCheck) 검토 — 처리 시점 P3 전 | 계약 · BE · FE | 열림 |
+| F-597 | 중간 · [속도] | T-P2-503b 재리뷰 1 TP2503b-R1-01 — 늦은 커밋을 성공으로 복구하는 경로(std-align.service.ts 207)가 pg_notify(neodb_judge_wake)를 건너뛰어 판정 투영 갱신이 다음 주기 스캔까지 밀림. 복구 경로에도 알림 + 통합 시험 | 열림 · 처리 시점 = P2 G6 전(503c와 함께) |
+| F-598 | 중간 · [속도] | T-P2-603x 리뷰 TP2603x-03 — model-confirm-wire.test.ts 111 최초 검증 패널이 ‘사원’ · 건수 2만 단언. entDef(정의가 비어 있음) · noPk(PK 지정 필요) 행을 각각 단언 | 열림 · 처리 시점 = P2 G6 전 |
+| F-599 | 중간 · [속도] | T-P2-602s 수정 2 보고 — complianceOf · API ComplianceJudge(준수율 입력)가 속성 id 키라 두 엔터티에 같은 속성 id가 있으면 준수율 수가 섞임(막음 판정과는 무관). byEnt 키로 | 열림 · 처리 시점 = P2 G6 전 |
+| F-600 | 중간 · [속도] | T-P2-406r 수정 3 보고 — 모델 화면 안내 띠 순서: 연결 끊김 띠가 있을 때 구현 [lock(5) · view(30) · off(40) · rec · imp …] ↔ 목업 model.html 2634 BAN [off · rec · lock · view · sync · gate · left · imp · big]. registry order(builtin.tsx)를 목업 순서로 맞춤(603w · 406 공동). 재리뷰 2 R2-04(잠금 > 복구)는 목업과 반대라 기각 | 열림 · 처리 시점 = P2 G6 전 |
+| F-601 | 중간 · [속도] | T-P2-503b 수정 2 보고 — 미리보기 · 적용은 rules alignChanges가 원본 모델 s로 처리 허용을 봐서 s req · reqDoc 없음 속성의 wait_term이 not_allowed(목록만 정리됨). rules alignActions가 reqDoc을 보게 하는 계약 작업 | 열림 · 처리 시점 = P2 G6 전 |
+| F-602 | 중간 · [속도] | T-P2-406kc 수정 3 보고 — apps/collab/src/batch/run.ts 101줄 차례 얻기 전 빠른 재응답 조회에 묶음 기한이 없음. replayWithin으로 바꿈 | 열림 · 처리 시점 = P2 G6 전 |
+| F-603 | 낮음 · [속도] | 불안정 시험 — apps/collab/test/integration/collab.durability.test.ts 118줄 ‘ACK 뒤 SIGKILL’ periodic 체크포인트 수 ≥ 2가 G4 전체 통합(부하)에서 1로 실패, 단독 재실행 12/12 통과(406kb 병합 G4). 주기 체크포인트를 시간 대신 조건 대기로 | 열림 · 처리 시점 = P2 G6 전 |
+| F-604 | 중간 · [속도] | T-P2-504 리뷰 TP2504-09 — SC-34 sbulk · cv · sd-more 제품 스타일 없음(일괄 막대 배치 · 현재값/제안값 두 줄 · 더 보기 메뉴 위치가 목업 standardize.html 12 ~ 20과 다름) | 열림 · 처리 시점 = P2 G6 전 |
+| F-605 | 중간 · [속도] | T-P2-504 리뷰 TP2504-10 — e2e standardize.spec.ts 53 503b 미병합 skip이 403 · 500도 건너뜀 · 엑셀 연결 시험이 완료 화면 버튼 대신 주소 직접 진입. 503b 병합 뒤 skip 제거 · 버튼 진입 | 열림 · 처리 시점 = 503b 병합 뒤 504 연결 회차 |
+| F-606 | 중간 · [속도] | T-P2-504 리뷰 TP2504-11 — page.test.ts 268 폴링 시험이 실제 3초 타이머 · 4.5초 제한(불안정 후보) · 최대 10회 중단 미확인. 가짜 타이머로 | 열림 · 처리 시점 = P2 G6 전 |
+| F-607 | 중간 · [속도] | T-P2-503b 재리뷰 2 TP2503b-R2-01 — std-align-calc.ts 306 목록 행마다 모델 전체 속성 표시를 순회 · 복사(페이지 최대 500행). 요청당 한 번만 정리 | 열림 · 처리 시점 = P6 성능 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).

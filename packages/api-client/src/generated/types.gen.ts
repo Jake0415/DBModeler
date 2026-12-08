@@ -454,6 +454,89 @@ export type ChangePasswordRequest = {
     next: string;
 };
 
+export type CheckpointChangeUser = {
+    id: string;
+    /**
+     * 지운 사용자 = null
+     */
+    name: string | null;
+};
+
+/**
+ * `<seq>-<kind>`(@neodb/domain checkpointIdOf)
+ */
+export type CheckpointId = string;
+
+export type CheckpointItemChange = {
+    /**
+     * item_changes.item_key(model-doc 안정 id)
+     */
+    itemKey: string;
+    /**
+     * 마지막 변경 갱신(ydoc_updates.at)
+     */
+    lastAt: string;
+    lastSeq: number;
+    /**
+     * 그 시점 뒤 그 항목을 바꾼 사람(collab 보정 = user_id null은 빼고, 처음 바꾼 순서)
+     */
+    users: Array<CheckpointChangeUser>;
+};
+
+/**
+ * @neodb/domain MODEL_CHECKPOINT_LISTED — periodic · submit은 목록에 없다
+ */
+export type CheckpointListedKind = 'before_import' | 'before_bulk' | 'before_restore' | 'daily_first' | 'manual';
+
+/**
+ * @neodb/domain CheckpointRestoreBody
+ */
+export type CheckpointRestoreBody = {
+    /**
+     * 비교할 때 본 작업본 순번 — 그 뒤 남이 바꾼 항목이 keys와 겹치면 409 RESTORE_PLAN_CHANGED
+     */
+    baseSeq: number;
+    /**
+     * 406kc 비교 행 키(형식은 406kc checkpointDiff). 하한은 모드별이라 스키마는 0 — all은 keys를 무시하고 빈 목록 허용, pick은 빈 목록이면 400 VALIDATION_REQUIRED_SELECT(서버 판정 = @neodb/domain checkCheckpointRestoreBody). 상한 20000(CHECKPOINT_RESTORE_MAX_KEYS)은 두 모드 모두
+     */
+    keys: Array<string>;
+    /**
+     * pick = 선택 되돌리기(기본) · all = 전체 되돌리기(화면이 두 번 확인)
+     */
+    mode: 'pick' | 'all';
+};
+
+/**
+ * 409 — 저장본 바뀜(다시 비교) · 멱등 키 충돌 · 상태(결재 중 LOCK_HELD · 확정본 CONFLICT_STATE · 고정 중 CONFLICT_FROZEN)
+ */
+export type CheckpointRestoreConflict = RestorePlanChangedError | IdempotencyKeyConflict | RestoreStateConflict;
+
+/**
+ * @neodb/domain CheckpointRestoreResult
+ */
+export type CheckpointRestoreResult = {
+    /**
+     * 바뀐 항목 수
+     */
+    applied: number;
+    changeBatchId: string;
+    /**
+     * true = 이번 요청이 새로 쓰지 않고 change_batches.request_key로 이미 커밋된 묶음을 DB에서 찾아 돌려줌(collab 묶음 RPC 결과 불명 · 재시도 뒤 복구). 같은 Idempotency-Key 재요청을 공용 멱등 인터셉터가 처리하면 첫 응답 본문 그대로라 이 값도 첫 응답과 같다(보통 false)
+     */
+    replayed: boolean;
+    seqFrom: number;
+    seqTo: number;
+};
+
+/**
+ * @neodb/domain CheckpointStats — 지운 항목 제외(liveItems)
+ */
+export type CheckpointStats = {
+    attrs: number;
+    entities: number;
+    relations: number;
+};
+
 export type CommonEdition = {
     baseDate: string;
     codes: number;
@@ -1548,6 +1631,88 @@ export type ModelCheckItem = {
     sync?: string;
 };
 
+export type ModelCheckpointChanges = {
+    /**
+     * 조회 시작 순번(이 값보다 큰 seq) — 시점 = 그 seq, confirmed = 0(확정본 사본 seq는 이전 버전 순번이라 쓰지 않는다 — @neodb/domain checkpointChangesFromSeq)
+     */
+    fromSeq: number;
+    items: Array<CheckpointItemChange>;
+    /**
+     * 지금 작업본 순번
+     */
+    toSeq: number;
+};
+
+export type ModelCheckpointConfirmed = {
+    /**
+     * 확정본 사본을 만든 때(model.snapshots.at)
+     */
+    at: string;
+    baseVer: number;
+    id: 'confirmed';
+    stats: NullableCheckpointStats;
+};
+
+export type ModelCheckpointDetail = {
+    at: string;
+    by: string | null;
+    byName: string | null;
+    /**
+     * `<seq>-<kind>` 또는 confirmed
+     */
+    id: string;
+    kind: CheckpointListedKind | 'confirmed';
+    label: string | null;
+    /**
+     * 시점 상태를 만든 문서 스키마 버전(ydoc_checkpoints.schema_ver · 확정본은 body.schemaVer)
+     */
+    schemaVer: number;
+    /**
+     * confirmed = null
+     */
+    seq: number | null;
+    /**
+     * model-doc Snapshot(toSnapshot 결과 — schemaVer · meta · entities · relations · views · memos, 지운 항목 없음). model-versions 조각 ModelSnapshot.body와 같은 형식
+     */
+    snapshot: {
+        [key: string]: unknown;
+    };
+    stats: NullableCheckpointStats;
+};
+
+export type ModelCheckpointItem = {
+    at: string;
+    /**
+     * 시점을 만든 사람 id(null = 서버)
+     */
+    by: string | null;
+    /**
+     * 그 사람 이름(지운 사용자 · 서버 = null)
+     */
+    byName: string | null;
+    id: CheckpointId;
+    kind: CheckpointListedKind;
+    /**
+     * ydoc_checkpoints.label(가져오기 파일명 · 되돌린 시점 이름 등). null이면 화면이 종류 이름을 쓴다
+     */
+    label: string | null;
+    seq: number;
+    stats: NullableCheckpointStats;
+};
+
+export type ModelCheckpointList = {
+    /**
+     * 마지막 확정본(목록 끝 ‘v<n> 확정본 — 마지막 확정본으로’). base_ver가 없으면 null. 첫 페이지에만 채우고 다음 페이지는 null
+     */
+    confirmed: ModelCheckpointConfirmed | null;
+    /**
+     * 새 것부터(seq · kind 내림차순)
+     */
+    items: Array<ModelCheckpointItem>;
+    nextCursor: string | null;
+    versionState: ModelVersionState;
+};
+
 /**
  * domain ModelDefDraft — 파일 중립 모양
  */
@@ -1968,6 +2133,11 @@ export type NamingTemplateRef = {
     ver: number;
 };
 
+/**
+ * null = 0015 전에 쓴 시점(collab이 stats를 채우기 전)
+ */
+export type NullableCheckpointStats = CheckpointStats | null;
+
 export type Ok = {
     ok: true;
 };
@@ -2051,6 +2221,42 @@ export type PlanTable = {
      * 되살리기 후보가 있을 때 선택(revive = 원래 엔터티로 · new = 새로 추가), 후보 없으면 null
      */
     reviveChoice: 'revive' | 'new' | null;
+};
+
+export type RestorePlanChangedError = {
+    code: 'RESTORE_PLAN_CHANGED';
+    /**
+     * @neodb/domain RestorePlanChangedDetail
+     */
+    detail: {
+        review: Array<{
+            id: string;
+            /**
+             * 항목 종류(entity · attr · rel · memo · view)
+             */
+            kind: string;
+            /**
+             * 다시 볼 이유(406kc — 예 changed_by_other · forced · dropped)
+             */
+            why: string;
+        }>;
+        /**
+         * 서버가 본 지금 순번 — 다시 비교할 때 새 baseSeq
+         */
+        seq: number;
+    };
+    message: string;
+    requestId?: string;
+};
+
+export type RestoreStateConflict = {
+    code: 'LOCK_HELD' | 'CONFLICT_STATE' | 'CONFLICT_FROZEN';
+    detail?: {
+        reason?: string;
+        state?: string;
+    };
+    message: string;
+    requestId?: string;
 };
 
 export type SheetMapping = {
@@ -3771,6 +3977,234 @@ export type ModelVersionsListResponses = {
 };
 
 export type ModelVersionsListResponse = ModelVersionsListResponses[keyof ModelVersionsListResponses];
+
+export type ModelCheckpointsListData = {
+    body?: never;
+    path: {
+        areaId: string;
+        /**
+         * model.model_versions.ver
+         */
+        ver: number;
+    };
+    query?: {
+        limit?: number;
+        /**
+         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         */
+        cursor?: string;
+    };
+    url: '/api/v1/areas/{areaId}/versions/{ver}/checkpoints';
+};
+
+export type ModelCheckpointsListErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelCheckpointsListError = ModelCheckpointsListErrors[keyof ModelCheckpointsListErrors];
+
+export type ModelCheckpointsListResponses = {
+    /**
+     * 성공
+     */
+    200: ModelCheckpointList;
+};
+
+export type ModelCheckpointsListResponse = ModelCheckpointsListResponses[keyof ModelCheckpointsListResponses];
+
+export type ModelCheckpointGetData = {
+    body?: never;
+    path: {
+        areaId: string;
+        /**
+         * model.model_versions.ver
+         */
+        ver: number;
+        /**
+         * 시점 id — `<seq>-<kind>`(목록 종류만 — periodic · submit은 404) 또는 `confirmed`(마지막 확정본, 없으면 404)
+         */
+        cpId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/versions/{ver}/checkpoints/{cpId}';
+};
+
+export type ModelCheckpointGetErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelCheckpointGetError = ModelCheckpointGetErrors[keyof ModelCheckpointGetErrors];
+
+export type ModelCheckpointGetResponses = {
+    /**
+     * 성공
+     */
+    200: ModelCheckpointDetail;
+};
+
+export type ModelCheckpointGetResponse = ModelCheckpointGetResponses[keyof ModelCheckpointGetResponses];
+
+export type ModelCheckpointChangesData = {
+    body?: never;
+    path: {
+        areaId: string;
+        /**
+         * model.model_versions.ver
+         */
+        ver: number;
+        /**
+         * 시점 id — `<seq>-<kind>`(목록 종류만 — periodic · submit은 404) 또는 `confirmed`(마지막 확정본, 없으면 404)
+         */
+        cpId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/versions/{ver}/checkpoints/{cpId}/changes';
+};
+
+export type ModelCheckpointChangesErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelCheckpointChangesError = ModelCheckpointChangesErrors[keyof ModelCheckpointChangesErrors];
+
+export type ModelCheckpointChangesResponses = {
+    /**
+     * 성공
+     */
+    200: ModelCheckpointChanges;
+};
+
+export type ModelCheckpointChangesResponse = ModelCheckpointChangesResponses[keyof ModelCheckpointChangesResponses];
+
+export type ModelCheckpointRestoreData = {
+    body: CheckpointRestoreBody;
+    headers: {
+        /**
+         * 같은 되돌리기 재시도를 한 번만 처리하는 키(0006 공용 멱등 + change_batches.request_key = @neodb/rules checkpointRestoreRequestKey)
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        areaId: string;
+        /**
+         * model.model_versions.ver
+         */
+        ver: number;
+        /**
+         * 시점 id — `<seq>-<kind>`(목록 종류만 — periodic · submit은 404) 또는 `confirmed`(마지막 확정본, 없으면 404)
+         */
+        cpId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/versions/{ver}/checkpoints/{cpId}/restore';
+};
+
+export type ModelCheckpointRestoreErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_SELECT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_DUPLICATE · CONFLICT_STATE · CONFLICT_FROZEN · RESTORE_PLAN_CHANGED · LOCK_HELD
+     */
+    409: CheckpointRestoreConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+    /**
+     * 오류 — SERVER_UNAVAILABLE
+     */
+    503: ApiError;
+};
+
+export type ModelCheckpointRestoreError = ModelCheckpointRestoreErrors[keyof ModelCheckpointRestoreErrors];
+
+export type ModelCheckpointRestoreResponses = {
+    /**
+     * 되돌림(recovered = request_key로 이미 커밋된 묶음을 찾아 돌려줌 — replayed true)
+     */
+    200: CheckpointRestoreResult;
+};
+
+export type ModelCheckpointRestoreResponse = ModelCheckpointRestoreResponses[keyof ModelCheckpointRestoreResponses];
 
 export type ModelVersionsStartNextData = {
     body?: never;

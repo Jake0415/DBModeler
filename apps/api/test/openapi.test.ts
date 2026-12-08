@@ -67,6 +67,9 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/areas/{areaId}/exports exportsList',
       'GET /api/v1/areas/{areaId}/model-imports modelImportsListByArea',
       'GET /api/v1/areas/{areaId}/versions modelVersionsList',
+      'GET /api/v1/areas/{areaId}/versions/{ver}/checkpoints modelCheckpointsList',
+      'GET /api/v1/areas/{areaId}/versions/{ver}/checkpoints/{cpId} modelCheckpointGet',
+      'GET /api/v1/areas/{areaId}/versions/{ver}/checkpoints/{cpId}/changes modelCheckpointChanges',
       'GET /api/v1/areas/{areaId}/versions/{ver}/snapshot modelVersionsGetSnapshot',
       'GET /api/v1/areas/{areaId}/versions/{ver}/std-align stdAlignList',
       'GET /api/v1/audit/events auditLogListEvents',
@@ -96,6 +99,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/approvals/{id}/withdraw approvalsWithdraw',
       'POST /api/v1/areas/{areaId}/ddl/download outputsDownloadDdl',
       'POST /api/v1/areas/{areaId}/exports exportsCreate',
+      'POST /api/v1/areas/{areaId}/versions/{ver}/checkpoints/{cpId}/restore modelCheckpointRestore',
       'POST /api/v1/areas/{areaId}/versions/{ver}/next modelVersionsStartNext',
       'POST /api/v1/areas/{areaId}/versions/{ver}/std-align/apply stdAlignApply',
       'POST /api/v1/areas/{areaId}/versions/{ver}/std-align/judge stdAlignJudgeNames',
@@ -204,7 +208,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(66);
+    expect(routes.filter((r) => !r.excluded).length).toBe(70);
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -265,6 +269,10 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'GET /api/v1/approvals/{docId}/snapshot/items': 'model.view',
       'POST /api/v1/areas/{areaId}/versions/{ver}/next': 'model.edit',
       'GET /api/v1/areas/{areaId}/cc-candidates': 'model.submit',
+      'GET /api/v1/areas/{areaId}/versions/{ver}/checkpoints': 'model.view',
+      'GET /api/v1/areas/{areaId}/versions/{ver}/checkpoints/{cpId}': 'model.view',
+      'GET /api/v1/areas/{areaId}/versions/{ver}/checkpoints/{cpId}/changes': 'model.view',
+      'POST /api/v1/areas/{areaId}/versions/{ver}/checkpoints/{cpId}/restore': 'model.edit',
       'GET /api/v1/users': 'users',
       'POST /api/v1/users': 'users',
       'GET /api/v1/users/{id}': 'users',
@@ -357,7 +365,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(66);
+      expect(await writeOpenApiDocument(file)).toBe(70);
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

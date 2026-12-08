@@ -40,6 +40,10 @@ import { makePerfSnapshot } from './perfModel';
 import { RightPanel } from './panel/RightPanel';
 import { bannerItems, holdNow, waitHold, hooks, keyHandlers, overlays, toolbarItems, type ModelActions, type ModelCtx, type Tool } from './registry';
 import { ConfirmDialog } from '../../shell/ConfirmDialog';
+import { CheckPanel } from '../model-confirm/CheckPanel';
+import { ConfirmPanel } from '../model-confirm/ConfirmPanel';
+import { SNAP_RO, confirmHostOf, snapOf } from '../model-confirm/host';
+import { useConfirmCtl } from '../model-confirm/useConfirmCtl';
 import { useModelG, useViewState } from './views/useModelG';
 import { itemsInView } from './views/viewModel';
 import { liveItems } from '@neodb/model-doc';
@@ -187,6 +191,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const api = useApi();
   const toast = useToast();
   const nav = useNavigate();
+  const loc = useLocation();
   const { session, view, um } = open;
   const sysList = useSystems().data;
   const sysNames = useMemo(() => new Map((sysList ?? []).map((s) => [s.code, s.name] as const)), [sysList]);
@@ -204,7 +209,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     };
   }, [um]);
 
-  const accessOf = (st: typeof state) => editAccessOf({ me, today, system, area, sysNames, readOnly: st.readOnly ?? (st.lock ? LOCK_RO : null), lock: st.lock });
+  // TP2603w-02: 사본 보기(?snap=) 주소는 진입 즉시 조회 전용 — 406w 읽기 전용 경로 그대로(도구 흐리게 · 쓰기 직전 확인 writeBlock)
+  const snapRO = snapOf(loc.search) !== null ? SNAP_RO : null;
+  const accessOf = (st: typeof state) => editAccessOf({ me, today, system, area, sysNames, readOnly: snapRO ?? st.readOnly ?? (st.lock ? LOCK_RO : null), lock: st.lock });
   const access = accessOf(state);
   const canEdit = access.state === 'show';
 
@@ -909,7 +916,10 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     renameAttr: (eid, aid) => nodeActions.attrStart(eid, aid),
     askDelete,
   });
-  const ctx: ModelCtx = { me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions, g: G.g };
+  // 603 확정 신청 부품(T-P2-603w — 꽂는 자리 계약 model-confirm/types.ts)
+  const onConfirmPanel = useCallback((n: string | null) => n && setPanel((p) => ({ ...p, open: true })), []);
+  const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, search: loc.search, demo: perf, onFocus: (eid, aid) => (select(eid), aid && setSelAttr(aid)), onOpenPanel: onConfirmPanel }));
+  const ctx: ModelCtx = { me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions, g: G.g, confirm };
   const banners = bannerItems.map((b) => ({ id: b.id, el: b.render(ctx) })).filter((b) => b.el);
   const shownBanners = banners.length > 1 && !banOpen ? banners.slice(0, 1) : banners;
   const selEnt = items.entities.find((e) => e.id === selected);
@@ -919,7 +929,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
 
   return (
     <div id="content" className={`page model-page${access.state !== 'show' ? ' viewonly' : ''}`}>
-      <ModelHead me={me} area={area} system={system} state={state} access={access} onRetry={retrySave} />
+      <ModelHead me={me} area={area} system={system} state={state} access={access} onRetry={retrySave} confirm={confirm} />
       <div className="compbar">
         <span className="grow" />
         <span className="caption faint" id="sel-info">
@@ -1030,7 +1040,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
             {live}
           </div>
         </div>
-        {panel.open && <RightPanel ctx={ctx} wide={panel.wide} onWide={() => setPanel((p) => ({ ...p, wide: !p.wide }))} onClose={() => setPanel((p) => ({ ...p, open: false, pinned: false }))} />}
+        {confirm.panel === 'check' ? <CheckPanel ctl={confirm} /> : confirm.panel === 'confirm' ? <ConfirmPanel ctl={confirm} /> : panel.open && <RightPanel ctx={ctx} wide={panel.wide} onWide={() => setPanel((p) => ({ ...p, wide: !p.wide }))} onClose={() => setPanel((p) => ({ ...p, open: false, pinned: false }))} />}
       </div>
       {G.portal}
       {delEnt && (
