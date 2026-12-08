@@ -1,8 +1,9 @@
 // collab 통합 시험 준비 — Testcontainers Postgres(마이그레이션 0000 ~ 0007, api 시험 도구 재사용 · 읽기만) + 시스템 · 영역 · 계정 · 세션.
 // 세션은 api와 같은 모양(토큰 원문의 sha256 = sessions.id)으로 소유 계정이 직접 넣는다. 한 시험은 실제 api 로그인 쿠키로도 확인한다.
 import { createHash, randomBytes } from 'node:crypto';
-import type { Role } from '@neodb/domain';
+import { defaultCheckPolicy, type Role } from '@neodb/domain';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
+import { insertSnapshot } from '../../../../packages/db/test/integration/snapshot-fixture.js';
 import { addUser, appUrl } from '../../../api/test/integration/api.js';
 import { startMigratedPg, type TestPg } from '../../../api/test/integration/pg.js';
 import { loadConfig, type CollabConfig } from '../../src/config.js';
@@ -51,7 +52,9 @@ export async function startWorld(): Promise<World> {
     gone: await newArea('HR', '지운영역'), review: await newArea('HR', '검토중'),
   };
   await sql(`update catalog.areas set deleted_at = now(), purge_at = now() + interval '30 days' where id = $1`, [areas.gone]);
-  await sql(`update model.model_versions set state = 'review' where area_id = $1`, [areas.review]);
+  // 0009 model_versions_snapshot_ck(edit ⇔ snapshot_id 없음) · 0011(submit 사본 check_ver 필수) — review 버전은 신청 사본을 함께 가진다
+  const reviewSnap = await insertSnapshot(pg.owner.pool, { areaId: areas.review, ver: 1, by: 'mod', checkVer: defaultCheckPolicy().ver });
+  await sql(`update model.model_versions set state = 'review', snapshot_id = $2 where area_id = $1`, [areas.review, reviewSnap.id]);
 
   const newSession: World['newSession'] = async (user, o = {}) => {
     const token = randomBytes(24).toString('base64url');
