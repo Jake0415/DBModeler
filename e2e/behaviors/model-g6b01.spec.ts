@@ -210,6 +210,57 @@ async function addMemo(p: Page, text: string): Promise<void> {
   await ta.press('Escape');
   await expect.poll(vals).toContain(text);
 }
+/** 엔터티가 있는 캔버스에 도구 [엔터티]로 하나 더 — 캔버스 비율 위치(fx · fy)에 놓고 이름 → Enter → 저장(서버). 엔터티 id */
+async function drawEntityAt(p: Page, name: string, fx: number, fy: number): Promise<string> {
+  const before = new Set(await nodes(p).evaluateAll((xs) => xs.map((x) => x.id)));
+  await p.locator(`${TOOLS} button[data-edit][title^="엔터티"]`).click();
+  const cv = p.locator('#cv');
+  const box = (await cv.boundingBox())!;
+  await cv.click({ position: { x: Math.round(box.width * fx), y: Math.round(box.height * fy) } });
+  const input = p.getByLabel('엔터티 이름', { exact: true });
+  await expect(input).toBeVisible();
+  await input.fill(name);
+  await input.press('Enter');
+  await expect(toasts(p).last()).toContainText(name);
+  await p.keyboard.press('Escape');
+  await waitSaved(p);
+  await expect.poll(async () => (await nodes(p).evaluateAll((xs) => xs.map((x) => x.id))).filter((id) => !before.has(id)).length).toBe(1);
+  return (await nodes(p).evaluateAll((xs) => xs.map((x) => x.id))).find((id) => !before.has(id))!.slice(2);
+}
+/** 사전 칸에서 용어(검색 첫 항목)를 엔터티 위에 끌어 놓는다 — 같은 DataTransfer로 dragstart → dragover → drop. 놓은 용어 이름 · 약어 */
+async function dropTerm(p: Page, q: string, eid: string): Promise<{ name: string; abbr: string }> {
+  await openDict(p);
+  await p.locator('#dict-q').fill(q);
+  const it = p.locator('#dict .dict-item').first();
+  await expect(it).toBeVisible({ timeout: 15_000 });
+  const name = ((await it.locator('.l1 b').textContent()) ?? '').trim();
+  const abbr = ((await it.locator('.l2').textContent()) ?? '').split(' · ')[0]!.trim();
+  const dt = await p.evaluateHandle(() => new DataTransfer());
+  await it.dispatchEvent('dragstart', { dataTransfer: dt });
+  await node(p, eid).dispatchEvent('dragover', { dataTransfer: dt });
+  await node(p, eid).dispatchEvent('drop', { dataTransfer: dt });
+  await expect(node(p, eid).locator('[data-a]', { hasText: name }).first()).toBeVisible({ timeout: 15_000 });
+  await waitSaved(p);
+  return { name, abbr };
+}
+interface DomFields { dataType: string; length: number | null; security: { personal: boolean } }
+/** 사전 API로 본 용어 — 약어 · 출처 · 도메인 이름 · 도메인 타입 길이 · 개인정보(시험 기대의 근거 = 사전 자체) */
+async function termInfo(api: APIRequestContext, name: string): Promise<{ abbr: string; src: string; domainName: string | null; length: number | null; personal: boolean }> {
+  const find = async (q: string, kind: string) => {
+    const r = await api.get(`/api/v1/dictionary/search?q=${encodeURIComponent(q)}&kind=${kind}&limit=50`);
+    expect(r.status(), `사전 검색 ${kind} ${q}`).toBe(200);
+    const it = ((await r.json()) as { items: Array<{ id: string; name: string; abbr: string; src: string; domainName: string | null }> }).items.find((x) => x.name === q);
+    expect(it, `사전에 ${kind} ‘${q}’`).toBeTruthy();
+    return it!;
+  };
+  const t = await find(name, 'term');
+  let dom = ((await (await api.get(`/api/v1/dictionary/term/${t.id}`)).json()) as { domain: DomFields | null }).domain;
+  if (!dom && t.domainName) {
+    const d = await find(t.domainName, 'domain');
+    dom = ((await (await api.get(`/api/v1/dictionary/domain/${d.id}`)).json()) as { domain: DomFields | null }).domain;
+  }
+  return { abbr: t.abbr, src: t.src, domainName: t.domainName, length: dom?.length ?? null, personal: !!dom?.security.personal };
+}
 async function openMore(p: Page): Promise<Locator> {
   await p.getByRole('button', { name: '더 보기' }).click();
   const menu = p.getByRole('menu', { name: '더 보기' });
@@ -219,9 +270,10 @@ async function openMore(p: Page): Promise<Locator> {
 /** 왼쪽 열 [사전] 탭 — 왼쪽 칸이 접혀 있으면(아이콘만) 먼저 펼친다(Ctrl+B와 같은 [접기] 단추) */
 async function openDict(p: Page): Promise<void> {
   await expect(p.locator('#lt-d')).toBeAttached({ timeout: 30_000 });
-  const col = p.locator('#tr-col');
-  if ((await col.getAttribute('aria-expanded')) === 'false') await col.click();
-  await openDict(p);
+  // 접힌 상태에서는 [«](#tr-col)가 숨고 아이콘 줄의 [»](#tr-exp — 목업 3165줄)가 펼친다
+  if ((await p.locator('#tr-col').getAttribute('aria-expanded')) === 'false') await p.locator('#tr-exp').click();
+  await expect(p.locator('#lt-d')).toBeVisible();
+  await p.locator('#lt-d').click();
 }
 const areaOf = (p: Page) => new URL(p.url()).searchParams.get('area');
 
@@ -243,19 +295,51 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
     await addAttr(mod, E, '비고둘째');
   });
 
-  test('[BH-model-001] area=<영역>이면 그 영역 · area가 없거나 모르는 값이면 내가 편집할 수 있는 첫 영역으로 열린다', async () => {
+  /** 볼 수 있는 시스템 · 영역을 목록 순서대로 — 목업 app.js 261줄 defArea(편집할 수 있는 첫 영역, 없으면 첫 영역)의 ‘첫’ 기준 */
+  async function areasInOrder(api: APIRequestContext): Promise<Array<{ id: string; sys: string; off: boolean; state: string }>> {
+    const out: Array<{ id: string; sys: string; off: boolean; state: string }> = [];
+    const sy = (await (await api.get('/api/v1/systems')).json()) as { items: Array<{ code: string }> };
+    for (const s of sy.items) {
+      const r = await api.get(`/api/v1/systems/${s.code}/areas?limit=200`);
+      if (!r.ok()) continue; // 조회 범위 밖 시스템
+      for (const a of ((await r.json()) as { items: Array<{ id: string; systemCode: string; off: boolean; version: { state: string } }> }).items)
+        out.push({ id: a.id, sys: a.systemCode, off: a.off, state: a.version.state });
+    }
+    return out;
+  }
+
+  test('[BH-model-001] area=<영역>이면 그 영역 · area가 없거나 모르는(없는 · 범위 밖) 값이면 편집할 수 있는 첫 영역(없으면 첫 영역) + 안내', async ({ browser }) => {
+    test.setTimeout(240_000);
+    // 후보 둘 이상 — 목록 앞쪽에 편집할 수 없는(검토 중) 영역과 편집할 수 있는 영역을 더 만든다
+    const front = await mkArea('ERP', 'G6B01 0 검토 중 영역');
+    await mkArea('ERP', 'G6B01 1 작업 영역');
+    await openModel(mod, `area=${front}`);
+    await addMemo(mod, 'G6B 001 메모');
+    await waitSaved(mod);
+    await submitApi(mod.request, front, 'G6B01 001 — 검토 중으로');
+    const outside = await mkArea('RQMS', 'G6B01 tmod 범위 밖 영역');
+    const all = await areasInOrder(mod.request);
+    const editable = all.filter((a) => a.sys === 'ERP' && !a.off && a.state === 'edit'); // tmod = 외주 모델러 · 담당 ERP
+    expect(editable.length, '편집할 수 있는 후보 둘 이상').toBeGreaterThanOrEqual(2);
+    const want = editable[0]!.id;
+    expect(all.find((a) => a.id === front)?.state, '목록에 편집할 수 없는(검토 중) 영역도 있다').toBe('review');
+    // area=<영역>
     await openModel(mod, `area=${W}`);
     await expect(mod.locator('h1.crumb')).toHaveText(W_NAME);
-    for (const q of ['', 'area=g6b01-unknown-area']) {
+    // area 없음 · 없는 영역 · 범위 밖 영역(D-070 3 — 존재를 구분해 보이지 않게 같은 처리)
+    for (const [q, guide] of [['', false], ['area=00000000-0000-4000-8000-000000000b01', true], [`area=${outside}`, true]] as const) {
       await mod.goto(`/model${q ? `?${q}` : ''}`);
-      await expect(mod.locator('#ver'), `‘${q || '(area 없음)'}’ → 모델 화면이 열림(403 · 오류 화면 아님)`).toBeVisible({ timeout: 30_000 });
-      const picked = areaOf(mod);
-      expect(picked, `‘${q || '(area 없음)'}’ → 주소에 고른 영역`).toBeTruthy();
-      expect(picked).not.toBe('g6b01-unknown-area');
-      const a = (await (await mod.request.get(`/api/v1/areas/${picked}`)).json()) as { systemCode: string; off: boolean; version: { state: string } };
-      // tmod = 외주 모델러 · 담당 ERP → 편집할 수 있는 영역 = ERP · 사용 중 · 작업 중
-      expect({ sys: a.systemCode, off: a.off, state: a.version.state }, `‘${q || '(area 없음)'}’ → 편집할 수 있는 첫 영역`).toEqual({ sys: 'ERP', off: false, state: 'edit' });
+      await expect(mod.locator('#ver'), `‘${q || '(area 없음)'}’ → 모델 화면(403 · 오류 화면 아님)`).toBeVisible({ timeout: 30_000 });
+      expect(areaOf(mod), `‘${q || '(area 없음)'}’ → 편집할 수 있는 첫 영역`).toBe(want);
+      if (guide) await expect(toasts(mod).last(), `‘${q}’ → 첫 영역으로 옮겼다는 안내`).toBeVisible();
     }
+    // 편집할 수 있는 영역이 없는 계정(tda — DA) → 볼 수 있는 첫 영역
+    const p = await openCtx(browser, 'tda');
+    const first = (await areasInOrder(p.request))[0]!.id;
+    await p.goto('/model');
+    await expect(p.locator('#ver')).toBeVisible({ timeout: 30_000 });
+    expect(areaOf(p), '편집할 수 있는 영역이 없으면 첫 영역').toBe(first);
+    await p.context().close();
   });
 
   test('[BH-model-009] ?focus=<엔터티>&attr=1 — 그 엔터티 선택 · 캔버스 가운데 · 우측 패널 · 속성 행 강조', async () => {
@@ -337,7 +421,12 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
     expect(nb.y - top, '위 여백(도구 막대 · 안내 띠 바로 아래)').toBeLessThan(80);
   });
 
-  test('[BH-model-018] 닫힌 탭이 남긴 입력 중 속성 — 다시 열면 새로 입력하던 행은 모델에 남지 않는다', async ({ browser }) => {
+  test('[BH-model-018] 닫힌 탭이 남긴 입력 중 속성 — 새로 입력하던 행은 버리고, 이름을 고치던 행은 원래 값으로', async ({ browser }) => {
+    await openModel(mod, `area=${W}`);
+    await waitSaved(mod);
+    const rows0 = await node(mod, E).locator('[data-a]').allTextContents();
+    expect(rows0.some((t) => t.includes('비고둘째')), '고칠 속성 ‘비고둘째’가 있다').toBe(true);
+    // ① 새 행 입력 중에 탭 닫기
     const p = await openCtx(browser, 'tmod');
     await openModel(p, `area=${W}`);
     await waitSaved(p);
@@ -348,11 +437,26 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
     await inp.pressSequentially('G6B입력중', { delay: 30 });
     await p.waitForTimeout(1500);
     await p.close();
+    // ② 기존 속성 이름을 고치는 중에 탭 닫기
+    const q = await openCtx(browser, 'tmod');
+    await openModel(q, `area=${W}`);
+    await waitSaved(q);
+    await node(q, E).locator('[data-a]', { hasText: '비고둘째' }).dispatchEvent('dblclick');
+    const ren = q.locator('input.attr-in');
+    await expect(ren).toBeVisible();
+    await expect(ren).toHaveValue('비고둘째');
+    await ren.fill('');
+    await ren.pressSequentially('G6B고치는중', { delay: 30 });
+    await q.waitForTimeout(1500);
+    await q.close();
+    // 다시 열기 — 원래 이름 · 행 수 그대로, 입력 중이던 값은 어디에도 없음
     await openModel(mod, `area=${W}`);
     await waitSaved(mod);
-    await expect(node(mod, E).locator('[data-a]', { hasText: '비고첫째' })).toHaveCount(1);
-    await expect(node(mod, E).locator('[data-a]', { hasText: 'G6B입력중' })).toHaveCount(0);
+    const rows = node(mod, E).locator('[data-a]');
+    await expect(rows, '행 수 그대로').toHaveCount(rows0.length);
+    await expect(rows.filter({ hasText: '비고둘째' }), '고치던 행은 원래 이름').toHaveCount(1);
     await expect(mod.locator('body')).not.toContainText('G6B입력중');
+    await expect(mod.locator('body')).not.toContainText('G6B고치는중');
   });
 
   test('[BH-model-024] 경로 ‘<시스템>’ 링크 → 시스템 홈', async () => {
@@ -380,17 +484,27 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
     }
   });
 
-  test('[BH-model-027] 편집할 때마다 ‘표준 맞추기’ 메뉴 숫자 배지 = 준수율 막대의 미준수 수(0이면 숨김)', async () => {
+  test('[BH-model-027] 편집할 때마다 ‘표준 맞추기’ 메뉴 숫자 배지(.anav-n) = 준수율 막대의 미준수 수 · 0이면 숨김', async ({ browser }) => {
+    // 배지 = 목업 app.js 1821 ~ 1822줄 .anav-n(영역 메뉴 ‘표준 맞추기’ 링크 안)
+    const badgeOf = (p: Page, name: string) => p.getByRole('navigation', { name: `${name} 화면` }).getByRole('link', { name: /표준 맞추기/ }).locator('.anav-n');
     await openModel(mod, `area=${W}`);
     const bar = mod.getByText(/미준수 \d+/).first();
     await expect(bar, '준수율 막대의 ‘미준수 <n>’').toBeVisible({ timeout: 10_000 });
     const n = Number(/미준수 (\d+)/.exec((await bar.textContent()) ?? '')![1]);
-    const badge = mod.getByRole('navigation', { name: `${W_NAME} 화면` }).getByRole('link', { name: /표준 맞추기/ });
-    if (n) await expect(badge).toContainText(String(n));
-    // 미준수 속성 하나를 더하면 바로 바뀐다
+    expect(n, '미준수 속성(비고첫째 · 비고둘째)이 있어 양수').toBeGreaterThan(0);
+    await expect(badgeOf(mod, W_NAME)).toHaveText(String(n));
+    // 미준수 속성 하나를 더하면 바로 바뀐다(새로고침 없이)
     await addAttr(mod, E, '비고셋째');
-    await expect(mod.getByText(new RegExp(`미준수 ${n + 1}`)).first()).toBeVisible();
-    await expect(badge).toContainText(String(n + 1));
+    await expect(mod.getByText(new RegExp(`미준수 ${n + 1}(?!\\d)`)).first()).toBeVisible();
+    await expect(badgeOf(mod, W_NAME)).toHaveText(String(n + 1));
+    // 미준수 0 — 배지 숨김(엔터티 · 속성이 없는 영역)
+    const zeroName = 'G6B01 미준수 0 영역';
+    const zero = await mkArea('ERP', zeroName);
+    const p = await openCtx(browser, 'tmod');
+    await openModel(p, `area=${zero}`);
+    await expect(p.getByRole('navigation', { name: `${zeroName} 화면` }).getByRole('link', { name: /표준 맞추기/ })).toBeVisible();
+    await expect(badgeOf(p, zeroName), '미준수 0 → 배지 숨김').toHaveCount(0);
+    await p.context().close();
   });
 
   test('[BH-model-028] 버전 배지 — 첫 작업 버전 ‘v1 작업 중’ · 툴팁 ‘확정본 없음 — 첫 작업 버전’', async () => {
@@ -421,10 +535,16 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
     await expect(mod).toHaveURL((u) => u.pathname === '/import-excel' && u.searchParams.get('area') === W);
   });
 
-  test('[BH-model-041] ⋯ ‘DDL 가져오기’ → import?area=<영역>', async () => {
+  test('[BH-model-041] ⋯ ‘DDL 가져오기’ → import?area=<영역> · ‘기존 업무 영역에 추가’가 이 영역 · [취소]는 이 모델로', async () => {
     await openModel(mod, `area=${W}`);
     await (await openMore(mod)).getByRole('menuitem', { name: 'DDL 가져오기' }).click();
     await expect(mod).toHaveURL((u) => u.pathname === '/import' && u.searchParams.get('area') === W);
+    // 목업 import.html 48줄(dst 라디오 · #dst-area) · 72 ~ 74줄(?area= → [취소] 주소)
+    await expect(mod.getByRole('radio', { name: '기존 업무 영역에 추가' })).toBeChecked({ timeout: 30_000 });
+    await expect(mod.getByLabel('기존 업무 영역', { exact: true })).toHaveValue(W);
+    await mod.getByRole('link', { name: '취소', exact: true }).click();
+    await expect(mod).toHaveURL((u) => u.pathname === '/model' && u.searchParams.get('area') === W);
+    await expect(mod.locator('h1.crumb')).toHaveText(W_NAME);
   });
 
   test('[BH-model-044] 확정본이 없는 영역 — ⋯ 메뉴에 ‘확정본과 비교’ 항목이 없다', async () => {
@@ -467,24 +587,60 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
     await p.context().close();
   });
 
-  test('[BH-model-064] 준수율 막대 — 준수율 % · 미준수 · 예외 · 비대상 수, 엔터티 없는 영역은 ‘미산정’ 배지', async ({ browser }) => {
-    await openModel(mod, `area=${W}`);
-    await expect(mod.getByText(/준수율\s*\d+%/).first(), '준수율 <n>%').toBeVisible({ timeout: 10_000 });
-    for (const k of ['미준수', '예외', '비대상']) await expect(mod.getByText(new RegExp(`${k} \\d+`)).first(), `‘${k} <n>’`).toBeVisible();
-    const empty = await mkArea('ERP', 'G6B01 빈 영역');
+  test('[BH-model-064] 준수율 막대 — (표준 + 예외 + 신청 중) ÷ (엔터티 + 비대상 아닌 속성) 내림 % · 미준수 · 예외 · 비대상이 편집마다 바뀜, 빈 영역은 ‘미산정’', async ({ browser }) => {
+    test.setTimeout(240_000);
+    // 목업 model.html 463 ~ 466줄(compOf와 같은 식): 물리명 없는 엔터티 = 미준수, 사전 용어로 넣은 속성 = 표준, 이름만 친 속성 = 미준수
+    const M = await mkArea('ERP', 'G6B01 준수율 영역');
     const p = await openCtx(browser, 'tmod');
-    await openModel(p, `area=${empty}`);
-    const na = p.getByText('미산정', { exact: true }).first();
+    await openModel(p, `area=${M}`);
+    const e = await drawFirstEntity(p, 'G6B준수');
+    await addAttr(p, e, '비고하나');
+    await dropTerm(p, '고객명', e);
+    const bar = async (rate: number, bad: number) => {
+      await expect(p.getByText(new RegExp(`준수율\\s*${rate}%`)).first(), `준수율 ${rate}%`).toBeVisible({ timeout: 10_000 });
+      await expect(p.getByText(new RegExp(`^미준수 ${bad}$`)).first(), `미준수 ${bad}`).toBeVisible();
+      await expect(p.getByText(/^예외 0$/).first(), '예외 0').toBeVisible();
+      await expect(p.getByText(/^비대상 0$/).first(), '비대상 0').toBeVisible();
+    };
+    await bar(33, 2); // 표준 1 ÷ (엔터티 1 + 속성 2) = 33.3 → 33
+    await dropTerm(p, '주문번호', e);
+    await bar(50, 2); // 2 ÷ 4
+    await addAttr(p, e, '비고둘');
+    await bar(40, 3); // 2 ÷ 5
+    await p.context().close();
+    const empty = await mkArea('ERP', 'G6B01 빈 영역');
+    const q = await openCtx(browser, 'tmod');
+    await openModel(q, `area=${empty}`);
+    const na = q.getByText('미산정', { exact: true }).first();
     await expect(na, '엔터티 없는 영역 = ‘미산정’').toBeVisible({ timeout: 10_000 });
     await expect(na).toHaveAttribute('title', '엔터티 · 속성이 없어 준수율을 계산하지 않았습니다');
-    await p.context().close();
+    await q.context().close();
   });
 
-  test('[BH-model-065] ‘미준수 <n>’ 클릭 — 미준수 속성이 있는 첫 엔터티로 이동 · 선택 · 토스트', async () => {
-    await openModel(mod, `area=${W}`);
-    await mod.getByText(/미준수 \d+/).first().click({ timeout: 10_000 });
-    await expect(node(mod, E)).toHaveClass(/\bsel\b/);
-    await expect(toasts(mod).last()).toContainText(`미준수 속성이 있는 ‘${ENT}’`);
+  test('[BH-model-065] ‘미준수 <n>’ 클릭 — 미준수 속성이 있는 첫 엔터티로 이동(캔버스 가운데) · 선택 · 토스트', async ({ browser }) => {
+    test.setTimeout(240_000);
+    // 미준수 엔터티 둘 — 모델 순서(그린 순서)의 첫째 = 가엔터티. 목업 model.html 2186줄 E.find(bad) → focusEnt
+    const F = await mkArea('ERP', 'G6B01 미준수 이동 영역');
+    const p = await openCtx(browser, 'tmod');
+    await openModel(p, `area=${F}`);
+    const a = await drawFirstEntity(p, 'G6B가엔터티');
+    await addAttr(p, a, '비고가');
+    const b = await drawEntityAt(p, 'G6B나엔터티', 0.85, 0.8);
+    await addAttr(p, b, '비고나');
+    // 나엔터티를 고른 상태에서 시작(첫 엔터티로 ‘옮겨 가는지’ 보기 위해)
+    await openModel(p, `area=${F}&focus=${b}`);
+    await expect(node(p, b)).toHaveClass(/\bsel\b/);
+    await p.getByText(/^미준수 \d+$/).first().click({ timeout: 10_000 });
+    await expect(node(p, a)).toHaveClass(/\bsel\b/);
+    await expect(node(p, b)).not.toHaveClass(/\bsel\b/);
+    await expect(toasts(p).last()).toContainText('미준수 속성이 있는 ‘G6B가엔터티’으로 이동했습니다');
+    await expect
+      .poll(async () => {
+        const cb = (await p.locator('#cv').boundingBox())!, nb = (await node(p, a).boundingBox())!;
+        return Math.abs(nb.x + nb.width / 2 - (cb.x + cb.width / 2)) / cb.width < 0.2 && Math.abs(nb.y + nb.height / 2 - (cb.y + cb.height / 2)) / cb.height < 0.2;
+      }, { message: '첫 미준수 엔터티가 캔버스 가운데로 옴' })
+      .toBe(true);
+    await p.context().close();
   });
 
   test('[BH-model-066] ‘예외 <n>’ · ‘비대상 <n>’ 클릭 → standardize?f=ex|na&area=<영역>', async () => {
@@ -550,15 +706,17 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
     await expect(mod.locator('#dict .dict-item')).toHaveCount(0);
   });
 
-  test('[BH-model-073] 사전 목록 항목 — 용어명 · 출처 배지, 둘째 줄 ‘약어 · 도메인’', async () => {
+  test('[BH-model-073] 사전 목록 항목 — 용어명 · 출처 배지 · 개인정보 배지, 둘째 줄 ‘약어 · 도메인’(사전 값 그대로)', async () => {
     await openModel(mod, `area=${W}`);
+    const t = await termInfo(mod.request, '고객명');
     await openDict(mod);
     await mod.locator('#dict-q').fill('고객명');
-    const it = mod.locator('#dict .dict-item').first();
+    const it = mod.locator('#dict .dict-item').filter({ has: mod.locator('.l1 b', { hasText: /^고객명$/ }) }).first();
     await expect(it).toBeVisible({ timeout: 15_000 });
-    await expect(it.locator('.l1 b')).toHaveText(/고객명/);
-    await expect(it.locator('.l1 .badge').first()).toHaveText(/^(공통|기관|신청 중 · .+)$/);
-    await expect(it.locator('.l2')).toHaveText(/^[A-Z0-9_]+ · \S.*$/);
+    await expect(it.locator('.l1 .badge').first()).toHaveText(t.src === 'common' ? '공통' : t.src === 'org' ? '기관' : /^신청 중 · .+$/);
+    await expect(it.locator('.l2')).toHaveText(`${t.abbr} · ${t.domainName ?? '—'}`);
+    // 개인정보 배지 = 그 용어(도메인)의 개인정보 지정 그대로. 시드 공통표준은 모두 지정 없음(packages/db/src/dict-seed.ts 175줄) — 지정된 용어는 보고 참고
+    await expect(it.locator('.badge', { hasText: '개인정보' })).toHaveCount(t.personal ? 1 : 0);
   });
 
   test('[BH-model-074] 사전 ‘용어 · 단어 · 도메인’ 칩 — 누른 칩 하나만 켜짐', async () => {
@@ -602,9 +760,22 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
     await n.dispatchEvent('drop', { dataTransfer: dt });
     await expect(toasts(mod).last()).toContainText(`‘${name}’`);
     await expect(toasts(mod).last()).toContainText(`${ENT}에 속성으로 추가했습니다 · ${abbr}`);
-    await expect(n.locator('[data-a]', { hasText: name })).toHaveCount(1);
+    const row = n.locator('[data-a]', { hasText: name });
+    await expect(row).toHaveCount(1);
     await expect(mod.locator('#rp-title'), '선택 · 우측 패널').toHaveText(ENT);
     await waitSaved(mod);
+    // 상속값 — 사전(API)의 약어 · 도메인 · 타입 · 개인정보와 같아야 한다(목업 model.html 1997 ~ 1999줄)
+    const t = await termInfo(mod.request, name);
+    if (t.personal) await expect(toasts(mod).last(), '개인정보 상속 안내').toContainText('개인정보 상속');
+    await expect(row.locator('.p'), '물리명 = 용어 약어').toHaveText(t.abbr);
+    const aid = (await row.getAttribute('data-a'))!;
+    await expect(mod.locator(`#rp-body tr[data-a="${aid}"]`), '도메인 = 용어의 도메인').toContainText(t.domainName ?? '');
+    await mod.locator('#lp button[data-v="A"]').click();
+    const rowA = node(mod, E).locator(`[data-a="${aid}"]`);
+    await expect(rowA.locator('.pp'), '통합 보기 물리명').toHaveText(t.abbr);
+    await expect(rowA.locator('.p'), '통합 보기 타입(도메인 길이)').toContainText(t.length ? `(${t.length}` : '');
+    await expect(rowA.locator('.p')).not.toContainText('타입 미정');
+    await mod.locator('#lp button[data-v="L"]').click();
   });
 
   test('[BH-model-077] 용어를 엔터티가 아닌 곳에 놓기 — 추가하지 않고 ‘엔터티 위에 놓으세요’', async () => {
@@ -715,13 +886,21 @@ test.describe('확정 · 검토 · 사본', () => {
     expect((await versions(da.request, C)).map((v) => `${v.ver}:${v.state}`), '다음 버전이 생기지 않음').toEqual(['1:confirmed']);
   });
 
-  test('[BH-model-043] ⋯ ‘v1 확정본과 비교’ — 확정본 대비 바뀐 수 토스트', async () => {
+  test('[BH-model-043] ⋯ ‘v1 확정본과 비교’ — 바뀐 곳 없음 · 엔터티 1 · 속성 1을 더한 뒤 정확한 건수(목업 model.html 2811줄 · app.js 2191줄 형식)', async () => {
+    const compare = async () => {
+      const menu = await openMore(mod);
+      const it = menu.getByRole('menuitem', { name: 'v1 확정본과 비교' });
+      await expect(it).toBeVisible();
+      await it.click();
+      return toasts(mod).last();
+    };
     await openModel(mod, `area=${D}`);
-    const menu = await openMore(mod);
-    const it = menu.getByRole('menuitem', { name: 'v1 확정본과 비교' });
-    await expect(it).toBeVisible();
-    await it.click();
-    await expect(toasts(mod).last()).toContainText(/v1 확정본 대비: 엔터티 \+\d+ −\d+, 속성 \+\d+ −\d+, 변경 \d+|v1 확정본과 같습니다 — 바뀐 곳이 없습니다/);
+    await waitSaved(mod);
+    // v2 = v1 확정본을 이어받은 그대로(메모만 — 비교 대상 엔터티 · 속성 · 관계 없음)
+    await expect(await compare()).toHaveText(/^v1 확정본과 같습니다 — 바뀐 곳이 없습니다/);
+    const e = await drawFirstEntity(mod, 'G6B비교엔터티');
+    await addAttr(mod, e, '비교속성');
+    await expect(await compare()).toHaveText(/^v1 확정본 대비: 엔터티 \+1 · 속성 \+1 · 관계 0 · 변경 0/);
   });
 
   test('[BH-model-045] ⋯ ‘v1 확정본 보기’ → model?area=<영역>&snap=<확정 문서> 조회 전용', async () => {
@@ -732,8 +911,24 @@ test.describe('확정 · 검토 · 사본', () => {
     await expect(mod.locator('#ban-lock'), '조회 전용 배너').toContainText('조회 전용');
   });
 
-  test('[BH-model-004] ?snap=<이 영역 확정 문서> — 사본 조회 전용 · 배지 ‘v1 확정본’ · 잠금 배너(작업 버전이 다르면 ‘지금 작업 버전은 v2입니다.’)', async () => {
+  test('[BH-model-004] ?snap=<이 영역 확정 문서> — 신청 시점 사본(작업본과 갈라진 뒤에도) 조회 전용 · 배지 ‘v1 확정본’ · 잠금 배너(‘지금 작업 버전은 v2입니다.’)', async () => {
+    // v2 작업본의 메모를 바꿔 사본과 작업본을 갈라 놓는다
+    await openModel(mod, `area=${D}`);
+    await waitSaved(mod);
+    const wta = mod.locator('.memo textarea').first();
+    await expect(wta).toHaveValue('G6B 다음 메모', { timeout: 30_000 });
+    await wta.fill('G6B 바뀐 메모');
+    await wta.press('Escape');
+    await waitSaved(mod);
+    await openModel(mod, `area=${D}`);
+    await expect(mod.locator('.memo textarea').first(), '작업본(v2)은 바뀐 값').toHaveValue('G6B 바뀐 메모', { timeout: 30_000 });
+    // 사본 — 신청 당시 값 · 편집 불가
     await openModel(mod, `area=${D}&snap=${docD1}`);
+    const sta = mod.locator('.memo textarea').first();
+    await expect(sta, '사본 = 신청 당시 값').toHaveValue('G6B 다음 메모', { timeout: 30_000 });
+    await expect(mod.locator('body')).not.toContainText('G6B 바뀐 메모');
+    await expect(sta, '사본은 고칠 수 없음').not.toBeEditable();
+    await expect(mod.locator(`${TOOLS} button[data-edit]:not([aria-disabled="true"])`), '편집 도구가 켜져 있지 않음').toHaveCount(0);
     await expect(mod.locator('#ver')).toHaveText('v1 확정본');
     const ban = mod.locator('#ban-lock');
     await expect(ban).toContainText(`${docD1} · v1`);
@@ -821,11 +1016,22 @@ test.describe('저장 상태', () => {
     await addMemo(p, 'G6B 보류된 메모');
     // 다른 탭(같은 사용자 세션 API) — 확정 신청
     await submitApi(p.request, S, 'G6B01 다른 탭 신청');
+    // 붙잡아 둔 이 탭의 쓰기를 이제 서버에 보낸다 — 잠긴 버전의 편집을 저장하지 않는지는 제품(서버 · 화면)이 판정한다
+    expect(hold.buf.length, '보류한 쓰기 메시지가 있다').toBeGreaterThan(0);
+    hold.on = false;
+    for (const m of hold.buf.splice(0)) for (const s of hold.srv) s.send(m);
     const t = toasts(p).filter({ hasText: '다른 탭에서' }).last();
     await expect(t).toContainText('v1은 다른 탭에서 확정 신청됐습니다 — 이 탭의 편집은 저장하지 않았습니다', { timeout: 30_000 });
     await expect(t.getByRole('button', { name: '새로고침' })).toBeVisible();
-    hold.on = false;
+    await p.waitForTimeout(2000);
     await p.context().close();
+    // 서버에서 다시 읽기 — 이 브라우저 보관본이 없는 새 컨텍스트(신청자 tmod)로 연다: 신청 전 메모만 있고 보류한 메모는 없다
+    const q = await openCtx(browser, 'tmod');
+    expect((await versions(q.request, S)).find((v) => v.ver === 1)?.state, 'v1 검토 중').toBe('review');
+    await openModel(q, `area=${S}`);
+    const vals = () => q.locator('.memo textarea').evaluateAll((xs) => xs.map((x) => (x as HTMLTextAreaElement).value));
+    await expect.poll(vals, { timeout: 30_000, message: '서버본 = 신청 전 메모만' }).toEqual(['G6B 저장된 메모']);
+    await q.context().close();
   });
 });
 
@@ -847,19 +1053,50 @@ test.describe('표준 맞추기 반영 도착', () => {
     const p = await openCtx(browser, 'tmod');
     await openModel(p, `area=${A}`);
     const e = await drawFirstEntity(p, 'G6B주문');
-    // 사전에 있는 용어 이름을 고르지 않고 입력 → ‘사전에 있음’(적용 가능) 행
+    // 사전에 있는 용어 이름을 고르지 않고 입력 → ‘사전에 있음’(적용 가능) 행 둘
     await addAttr(p, e, '고객명');
+    await addAttr(p, e, '주문번호');
+    interface SRow { itemId: string; kind: string; name: string; phys: string; st: string; proposal: { phys?: string } | null }
+    const list = async (): Promise<SRow[]> => {
+      let rows: SRow[] = [];
+      await expect
+        .poll(async () => {
+          const r = await p.request.get(`/api/v1/areas/${A}/versions/1/std-align`);
+          if (!r.ok()) return false;
+          const b = (await r.json()) as { head: { state: string; stale: boolean }; items: SRow[] };
+          rows = b.items;
+          return b.head.state === 'fresh' && !b.head.stale;
+        }, { timeout: 60_000, message: '표준 맞추기 판정 최신' })
+        .toBe(true);
+      return rows;
+    };
+    const row = (l: SRow[], name: string) => l.find((x) => x.kind === 'attr' && x.name === name)!;
+    const before = await list();
+    for (const nm of ['고객명', '주문번호']) expect(row(before, nm)?.st, `${nm} = 사전에 있음(적용 가능)`).toBe('okapply');
+    const pick = row(before, '고객명'), keep = row(before, '주문번호');
+    expect(pick.proposal?.phys, '고객명 제안 물리명').toBeTruthy();
     await p.goto(`/standardize?area=${A}`);
-    await expect(p.locator('#rows tr[data-id]').first()).toBeVisible({ timeout: 60_000 });
-    const n = Number(/(\d+)건 선택/.exec((await p.locator('#sd-n').textContent()) ?? '')?.[1] ?? '0');
-    expect(n, '기본 선택(사전에 있음) 행 수').toBeGreaterThan(0);
+    await expect(p.locator(`#rows tr[data-id="${pick.itemId}"]`)).toBeVisible({ timeout: 60_000 });
+    // 둘 중 고객명만 고른다
+    await p.locator(`#rows tr[data-id="${keep.itemId}"]`).getByRole('checkbox').uncheck();
+    await expect(p.locator(`#rows tr[data-id="${pick.itemId}"]`).getByRole('checkbox')).toBeChecked();
+    await expect(p.locator('#sd-n')).toHaveText('1건 선택');
     await p.locator('#sd-apply').click();
     const dlg = p.locator('#mo-apply');
     await expect(dlg).toBeVisible();
     await dlg.locator('#ap-go').click();
     await expect(p).toHaveURL((u) => u.pathname === '/model' && u.searchParams.get('area') === A, { timeout: 60_000 });
     const t = toasts(p).filter({ hasText: '표준 맞추기' }).first();
-    await expect(t).toContainText(`표준 맞추기 반영 — 모델 변경 ${n}건`, { timeout: 30_000 });
+    await expect(t).toContainText('표준 맞추기 반영 — 모델 변경 1건', { timeout: 30_000 });
     await expect(t.getByRole('button', { name: '실행 취소' })).toBeVisible();
+    // 적용 뒤 모델 값 — 고른 행만 바뀌고 고르지 않은 행은 그대로(서버 판정 · 화면)
+    await expect.poll(async () => row(await list(), '고객명').st, { timeout: 60_000, message: '고객명 = 표준' }).toBe('ok');
+    const after = await list();
+    expect(row(after, '고객명').phys, '고객명 물리명 = 제안값').toBe(pick.proposal!.phys);
+    expect({ st: row(after, '주문번호').st, phys: row(after, '주문번호').phys }, '주문번호는 그대로').toEqual({ st: 'okapply', phys: keep.phys });
+    await p.locator('#lp button[data-v="A"]').click();
+    await expect(node(p, e).locator('[data-a]', { hasText: '고객명' }).locator('.pp')).toHaveText(pick.proposal!.phys!);
+    await expect(node(p, e).locator('[data-a]', { hasText: '주문번호' }).locator('.pp')).toHaveText(keep.phys || '— 미매핑');
+    await p.context().close();
   });
 });
