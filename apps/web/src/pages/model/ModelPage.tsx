@@ -17,6 +17,7 @@ import { meToActor, rulesCtxFor } from '../../session/access';
 import { useToast, type ToastAction } from '../../shell/Toast';
 import { viewportWidth } from '../../shell/treeMin';
 import { useDocTitle } from '../useDocTitle';
+import { useStdReturnNote } from '../standardize/pn33';
 import { AreaFail, NEED_VIEW, useAreaSystem } from '../ddl/AreaHead';
 import { authRedirect, forbiddenPath } from '../../session/authRedirect';
 import { exitState } from '../../session/sessionExit';
@@ -164,6 +165,7 @@ function ModelScreen({ area, system }: { area: Area; system: System }) {
     // 영역 · 버전 · 측정 모드가 바뀔 때만 다시 연다
   }, [area.id, area.version.ver, perf]);
   useDocTitle(`모델 · ${area.name} · NeoDB`);
+  useStdReturnNote(area.id); // 표준 맞추기에서 돌아오면 남은 할 일 · 다음 단계 안내(T-P2-504 · 목업 2788 ~ 2795줄)
   if (!open) return <div className="page" id="content" aria-busy="true" />;
   return (
     <ReactFlowProvider>

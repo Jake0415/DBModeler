@@ -7,6 +7,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { DictSearchItem } from '@neodb/api-client';
 import { useNodeActions } from './nodeCtx';
+import { JudgeLine, useNameJudge } from '../../standardize/pn33';
 
 type Row = { k: 'term'; t: DictSearchItem } | { k: 'similar'; n: number } | { k: 'back' } | { k: 'cand' } | { k: 'raw' };
 
@@ -47,6 +48,8 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
     };
   }, [v, act]);
   const q = v.trim();
+  // PN-33 — 입력이 멈춘 뒤 한 번 서버 판정(편집할 수 있을 때만)
+  const judged = useNameJudge(eid, q, act.canEdit());
   const list = similar ?? terms;
   const exact = terms.some((t) => t.name === q);
   const rows: Row[] = list.map((t) => ({ k: 'term', t }));
@@ -111,6 +114,7 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
           }
         }}
       />
+      {judged && <JudgeLine row={judged} />}
       {rows.length > 0 && (
         <div className="acl attr-acl nopan nodrag nowheel" role="listbox" id={`${id}-l`} aria-label="용어 제안">
           {rows.map((r, i) => (
