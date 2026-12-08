@@ -79,7 +79,15 @@ describe('model-checkpoints 계약 조각 — operation · x-perm · x-errors', 
     expect(S.CheckpointRestoreBody!.required).toEqual(['mode', 'keys', 'baseSeq']);
     expect(S.CheckpointRestoreBody!.properties!.mode!.enum).toEqual([...CHECKPOINT_RESTORE_MODES]);
     expect(S.CheckpointRestoreBody!.properties!.keys!.maxItems).toBe(CHECKPOINT_RESTORE_MAX_KEYS);
-    expect(S.CheckpointRestoreBody!.properties!.keys!.minItems).toBe(1);
+    // TP2406k-01 — 하한은 모드별: 스키마는 0(all 빈 목록 허용), pick 빈 목록은 서버가 400 VALIDATION_REQUIRED_SELECT(domain checkCheckpointRestoreBody)
+    expect(S.CheckpointRestoreBody!.properties!.keys!.minItems).toBe(0);
+    for (const w of ['all', 'pick', 'VALIDATION_REQUIRED_SELECT', 'checkCheckpointRestoreBody']) expect(S.CheckpointRestoreBody!.properties!.keys!.description).toContain(w);
+    expect(r.requestBody!.content['application/json']!.examples!.allEmpty!.value).toEqual({ mode: 'all', keys: [], baseSeq: 431 });
+    // TP2406k-03 — replayed: 공용 멱등 재생은 첫 응답 본문 그대로(replayed도 첫 값), true는 request_key로 DB에서 찾은 결과만
+    const rp = S.CheckpointRestoreResult!.properties!.replayed as { description?: string };
+    for (const w of ['첫 응답 본문 그대로', 'request_key', '결과 불명']) expect(rp.description).toContain(w);
+    for (const w of ['첫 응답 본문 그대로', 'replayed true', 'request_key']) expect(r.description).toContain(w);
+    expect(Object.keys(r.responses['200']!.content!['application/json']!.examples!)).toEqual(['applied', 'recovered']);
     expect(S.CheckpointRestoreResult!.required).toEqual(['changeBatchId', 'seqFrom', 'seqTo', 'applied', 'replayed']);
     expect(r['x-errors']).toEqual(expect.arrayContaining(['RESTORE_PLAN_CHANGED', 'LOCK_HELD', 'CONFLICT_STATE', 'CONFLICT_FROZEN', 'CONFLICT_DUPLICATE', 'VALIDATION_REQUIRED_SELECT', 'SERVER_AUDIT_FAILED']));
     expect(httpStatusOf('RESTORE_PLAN_CHANGED')).toBe(409);
@@ -115,7 +123,15 @@ describe('model-checkpoints 계약 조각 — operation · x-perm · x-errors', 
     expect(S.ModelCheckpointDetail!.required).toEqual(['id', 'seq', 'kind', 'label', 'by', 'byName', 'at', 'schemaVer', 'stats', 'snapshot']);
     expect(S.ModelCheckpointChanges!.required).toEqual(['fromSeq', 'toSeq', 'items']);
     expect(S.CheckpointItemChange!.required).toEqual(['itemKey', 'users', 'lastSeq', 'lastAt']);
-    expect(op('modelCheckpointChanges').description).toMatch(/item_changes/);
+    const ch = op('modelCheckpointChanges');
+    expect(ch.description).toMatch(/item_changes/);
+    // TP2406k-02 — confirmed 기준 fromSeq = 0(이전 버전 확정본 순번 400이 지금 작업본 순번 20보다 커도 지금 버전 변경자를 모두 본다)
+    expect(ch.description).toContain('confirmed = 0');
+    const cex = ch.responses['200']!.content!['application/json']!.examples!.confirmed!.value as { fromSeq: number; toSeq: number; items: unknown[] };
+    expect(cex.fromSeq).toBe(0);
+    expect(cex.toSeq).toBeLessThan(400);
+    expect(cex.items.length).toBeGreaterThan(0);
+    expect((S.ModelCheckpointChanges!.properties!.fromSeq as { description?: string }).description).toContain('confirmed = 0');
   });
 
   it('[ARCH-13.1] 모든 operation에 응답 예시가 있고, 요청 · 응답 예시가 스키마에 맞는다(ajv) — 틀린 값은 거부', () => {
@@ -133,7 +149,9 @@ describe('model-checkpoints 계약 조각 — operation · x-perm · x-errors', 
     const body = validate({ $ref: '#/components/schemas/CheckpointRestoreBody' });
     expect(body({ mode: 'pick', keys: ['e:1'], baseSeq: 10 })).toBe(true);
     expect(body({ mode: 'some', keys: ['e:1'], baseSeq: 10 })).toBe(false);
-    expect(body({ mode: 'pick', keys: [], baseSeq: 10 })).toBe(false);
+    expect(body({ mode: 'all', keys: [], baseSeq: 10 })).toBe(true);
+    expect(body({ mode: 'pick', keys: Array.from({ length: CHECKPOINT_RESTORE_MAX_KEYS }, (_, i) => 'k' + i), baseSeq: 10 })).toBe(true);
+    expect(body({ mode: 'pick', keys: Array.from({ length: CHECKPOINT_RESTORE_MAX_KEYS + 1 }, (_, i) => 'k' + i), baseSeq: 10 })).toBe(false);
     expect(body({ mode: 'pick', keys: ['e:1'], baseSeq: -1 })).toBe(false);
     expect(body({ mode: 'pick', keys: ['e:1'] })).toBe(false);
     const item = validate({ $ref: '#/components/schemas/ModelCheckpointItem' });

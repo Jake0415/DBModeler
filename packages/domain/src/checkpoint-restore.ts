@@ -54,7 +54,11 @@ export type CheckpointRestoreSource =
 /** collab 묶음(403b 내부 RPC) 종류 checkpoint_restore의 payload — 406kc가 model-doc BatchRequest payload로 import. label = 감사 · 알림 문구용 시점 이름 */
 export type CheckpointRestorePayload = { source: CheckpointRestoreSource; mode: CheckpointRestoreMode; keys: string[]; label: string };
 
-/** 200 응답 — replayed = 같은 Idempotency-Key 재요청이라 앞 결과를 다시 돌려줌(request_key 근거) */
+/**
+ * 200 응답(TP2406k-03). replayed = 이번 요청이 새로 쓰지 않고 change_batches.request_key로 **이미 커밋된 묶음을 DB에서 찾아** 돌려줌
+ * (collab 묶음 RPC 결과 불명 · 재시도 뒤 복구 — request_key = checkpointRestoreRequestKey(같은 사람 · 같은 Idempotency-Key)).
+ * 같은 Idempotency-Key 재요청을 공용 멱등 인터셉터(0006)가 처리하면 첫 응답 본문 그대로라 replayed도 첫 값과 같다(보통 false).
+ */
 export type CheckpointRestoreResult = { changeBatchId: string; seqFrom: number; seqTo: number; applied: number; replayed: boolean };
 
 /** RESTORE_PLAN_CHANGED(409) detail — review = 다시 비교해 보여 줄 항목, seq = 서버가 본 지금 순번(새 baseSeq) */
@@ -65,4 +69,40 @@ export const CHECKPOINT_AUDIT_ACTS = { pick: '작업본 되돌리기', all: '작
 
 export function checkpointAuditAct(mode: CheckpointRestoreMode): string {
   return CHECKPOINT_AUDIT_ACTS[mode];
+}
+
+/** 비교 행 키 하나의 최대 길이(조각 CheckpointRestoreBody.keys.items.maxLength와 같음) */
+export const CHECKPOINT_RESTORE_KEY_MAX = 200;
+
+export type CheckpointRestoreBodyCheck =
+  | { ok: true; body: CheckpointRestoreBody }
+  | { ok: false; code: 'VALIDATION_REQUIRED_SELECT' | 'VALIDATION_FORMAT'; field: 'mode' | 'keys' | 'baseSeq' }
+  | { ok: false; code: 'VALIDATION_MALFORMED' };
+
+/**
+ * 되돌리기 본문 검사(TP2406k-01 — 지시서 406kb 할 일 5). 하한은 모드별: all = keys를 무시하고 빈 목록 허용(결과 body.keys = []),
+ * pick = 빈 keys면 400 VALIDATION_REQUIRED_SELECT(‘되돌릴 항목을 고르세요’). 두 모드 모두 상한 CHECKPOINT_RESTORE_MAX_KEYS · 키 1 ~ 200자 · baseSeq 0 이상 정수.
+ * 조각 스키마는 모드별 하한을 나타내지 않으므로(minItems 0) 서버는 이 함수로 판정한다.
+ */
+export function checkCheckpointRestoreBody(v: unknown): CheckpointRestoreBodyCheck {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return { ok: false, code: 'VALIDATION_MALFORMED' };
+  const o = v as Record<string, unknown>;
+  if (!(CHECKPOINT_RESTORE_MODES as readonly unknown[]).includes(o.mode)) return { ok: false, code: 'VALIDATION_FORMAT', field: 'mode' };
+  const mode = o.mode as CheckpointRestoreMode;
+  const keys = o.keys;
+  if (!Array.isArray(keys) || keys.length > CHECKPOINT_RESTORE_MAX_KEYS
+    || !keys.every((k) => typeof k === 'string' && k.length >= 1 && k.length <= CHECKPOINT_RESTORE_KEY_MAX)) {
+    return { ok: false, code: 'VALIDATION_FORMAT', field: 'keys' };
+  }
+  if (typeof o.baseSeq !== 'number' || !Number.isSafeInteger(o.baseSeq) || o.baseSeq < 0) return { ok: false, code: 'VALIDATION_FORMAT', field: 'baseSeq' };
+  if (mode === 'pick' && keys.length === 0) return { ok: false, code: 'VALIDATION_REQUIRED_SELECT', field: 'keys' };
+  return { ok: true, body: { mode, keys: mode === 'all' ? [] : (keys as string[]), baseSeq: o.baseSeq } };
+}
+
+/**
+ * 변경자 조회(item_changes seq > fromSeq) 시작 순번(TP2406k-02 — 지시서 406kb 할 일 4). confirmed = 0:
+ * 확정본 사본의 seq는 **이전 버전**의 순번이라 지금 버전 순번과 비교할 수 없다(예: v2 확정 seq 400, v3 작업본 1 ~ 20 → 400을 쓰면 v3 변경자를 모두 놓친다).
+ */
+export function checkpointChangesFromSeq(ref: CheckpointRef): number {
+  return ref.kind === 'confirmed' ? 0 : ref.seq;
 }

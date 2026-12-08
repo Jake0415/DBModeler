@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CHECKPOINT_AUDIT_ACTS, CHECKPOINT_CONFIRMED_ID, CHECKPOINT_RESTORE_MAX_KEYS, CHECKPOINT_RESTORE_MODES,
-  checkpointIdOf, checkpointAuditAct, parseCheckpointId,
+  checkCheckpointRestoreBody, checkpointChangesFromSeq, checkpointIdOf, checkpointAuditAct, parseCheckpointId,
 } from '../src/checkpoint-restore.js';
 import { MODEL_CHECKPOINT_LISTED } from '../src/model-store.js';
 import { ERROR_CODES, ERRORS, apiError, httpStatusOf } from '../src/index.js';
@@ -60,5 +60,30 @@ describe('되돌리기 본문 · 감사', () => {
     expect(code).toBe('RESTORE_PLAN_CHANGED');
     expect(checkMessageForm(message, 'failure')).toEqual([]);
     expect(message).toBe('되돌리지 않았습니다. 그사이 저장본이 바뀌었습니다. 다시 비교한 뒤 되돌리세요');
+  });
+});
+
+describe('되돌리기 본문 검사(수정 1 — TP2406k-01)', () => {
+  it('[ARCH-13.1][W-5] all은 빈 keys 허용(keys 무시) · pick은 빈 keys = VALIDATION_REQUIRED_SELECT · 20000 넘음 · 형식 틀림 = VALIDATION_FORMAT', () => {
+    expect(checkCheckpointRestoreBody({ mode: 'all', keys: [], baseSeq: 0 })).toEqual({ ok: true, body: { mode: 'all', keys: [], baseSeq: 0 } });
+    expect(checkCheckpointRestoreBody({ mode: 'all', keys: ['a', 'b'], baseSeq: 3 })).toEqual({ ok: true, body: { mode: 'all', keys: [], baseSeq: 3 } });
+    expect(checkCheckpointRestoreBody({ mode: 'pick', keys: [], baseSeq: 3 })).toEqual({ ok: false, code: 'VALIDATION_REQUIRED_SELECT', field: 'keys' });
+    expect(checkCheckpointRestoreBody({ mode: 'pick', keys: ['a'], baseSeq: 3 })).toEqual({ ok: true, body: { mode: 'pick', keys: ['a'], baseSeq: 3 } });
+    const max = Array.from({ length: CHECKPOINT_RESTORE_MAX_KEYS }, (_, i) => `k${i}`);
+    expect(checkCheckpointRestoreBody({ mode: 'pick', keys: max, baseSeq: 1 }).ok).toBe(true);
+    expect(checkCheckpointRestoreBody({ mode: 'pick', keys: [...max, 'x'], baseSeq: 1 })).toEqual({ ok: false, code: 'VALIDATION_FORMAT', field: 'keys' });
+    expect(checkCheckpointRestoreBody({ mode: 'all', keys: [...max, 'x'], baseSeq: 1 })).toEqual({ ok: false, code: 'VALIDATION_FORMAT', field: 'keys' });
+    expect(checkCheckpointRestoreBody({ mode: 'some', keys: ['a'], baseSeq: 1 })).toEqual({ ok: false, code: 'VALIDATION_FORMAT', field: 'mode' });
+    expect(checkCheckpointRestoreBody({ mode: 'pick', keys: ['a'], baseSeq: -1 })).toEqual({ ok: false, code: 'VALIDATION_FORMAT', field: 'baseSeq' });
+    expect(checkCheckpointRestoreBody({ mode: 'pick', keys: ['a'], baseSeq: 1.5 })).toEqual({ ok: false, code: 'VALIDATION_FORMAT', field: 'baseSeq' });
+    expect(checkCheckpointRestoreBody({ mode: 'pick', keys: [''], baseSeq: 1 })).toEqual({ ok: false, code: 'VALIDATION_FORMAT', field: 'keys' });
+    expect(checkCheckpointRestoreBody({ mode: 'pick', keys: ['k'.repeat(201)], baseSeq: 1 })).toEqual({ ok: false, code: 'VALIDATION_FORMAT', field: 'keys' });
+    expect(checkCheckpointRestoreBody({ mode: 'pick', keys: 'a', baseSeq: 1 })).toEqual({ ok: false, code: 'VALIDATION_FORMAT', field: 'keys' });
+    expect(checkCheckpointRestoreBody(null)).toEqual({ ok: false, code: 'VALIDATION_MALFORMED' });
+  });
+
+  it('[ARCH-13.1][W-4] 변경자 조회 시작 순번 — confirmed = 0(이전 버전 확정본 순번을 쓰지 않음), 시점 = 그 seq (TP2406k-02)', () => {
+    expect(checkpointChangesFromSeq({ kind: 'confirmed' })).toBe(0);
+    expect(checkpointChangesFromSeq({ kind: 'checkpoint', seq: 412, cpKind: 'before_import' })).toBe(412);
   });
 });

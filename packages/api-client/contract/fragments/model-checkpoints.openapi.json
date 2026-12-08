@@ -500,7 +500,7 @@
           "model-checkpoints"
         ],
         "summary": "그 시점 뒤 항목별 변경자(남이 바꿈 · 이름 — BH-model-520)",
-        "description": "권한: model.view(모든 역할 — 내부는 기관 전체, 외주 · 감리는 담당 시스템만 · 범위 밖 403 FORBIDDEN_SCOPE · 역할 없음 403 FORBIDDEN). 화면 숨김 · 흐리게는 406r. model.item_changes에서 seq > 시점 seq(confirmed = 확정본 사본 seq)인 행을 항목 키별로 묶고 사용자 이름을 붙인다(user_id null = collab 보정은 뺀다). 화면은 지금 사용자가 아닌 사람이 있는 항목을 ‘남이 바꿈 · 이름’으로 보이고 기본 해제한다(§13.1 309 ~ 313줄). F-530(사용자 이름 일반 조회)과 달리 이 시점 뒤 변경자 이름만 준다.",
+        "description": "권한: model.view(모든 역할 — 내부는 기관 전체, 외주 · 감리는 담당 시스템만 · 범위 밖 403 FORBIDDEN_SCOPE · 역할 없음 403 FORBIDDEN). 화면 숨김 · 흐리게는 406r. model.item_changes에서 seq > fromSeq(시점 = 그 seq, confirmed = 0 — 확정본 사본 seq는 이전 버전 순번이라 지금 버전 순번과 비교하지 않는다, @neodb/domain checkpointChangesFromSeq)인 행을 항목 키별로 묶고 사용자 이름을 붙인다(user_id null = collab 보정은 뺀다). 화면은 지금 사용자가 아닌 사람이 있는 항목을 ‘남이 바꿈 · 이름’으로 보이고 기본 해제한다(§13.1 309 ~ 313줄). F-530(사용자 이름 일반 조회)과 달리 이 시점 뒤 변경자 이름만 준다.",
         "x-perm": "model.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -573,6 +573,25 @@
                       "fromSeq": 431,
                       "toSeq": 431,
                       "items": []
+                    }
+                  },
+                  "confirmed": {
+                    "value": {
+                      "fromSeq": 0,
+                      "toSeq": 20,
+                      "items": [
+                        {
+                          "itemKey": "2d8e4c30-8f3b-4b5c-9c73-4b9f3e1f6d32",
+                          "users": [
+                            {
+                              "id": "tbiz",
+                              "name": "박업무"
+                            }
+                          ],
+                          "lastSeq": 18,
+                          "lastAt": "2026-12-08T10:01:00Z"
+                        }
+                      ]
                     }
                   }
                 }
@@ -710,7 +729,7 @@
           "model-checkpoints"
         ],
         "summary": "시점으로 되돌리기(선택 · 전체) — 앞으로 가는 변경 한 묶음",
-        "description": "권한: model.edit(modeler · biz — scope sys: 담당 시스템 안 업무 영역, 범위 밖 403 FORBIDDEN_SCOPE · 역할 없음 403 FORBIDDEN · 세션 중 권한 바뀜 403 FORBIDDEN_STALE_PERMISSION). Idempotency-Key 필수. 설계 §13.1 309 ~ 316줄: 되돌리기는 과거로 지우는 것이 아니라 앞으로 가는 변경(새 갱신 · 새 묶음)이다. ① 권한 · 버전 상태 재확인(결재 중 409 LOCK_HELD · 확정본 409 CONFLICT_STATE reason confirmed · 고정 중 409 CONFLICT_FROZEN) ② keys가 비면 400 VALIDATION_REQUIRED_SELECT(‘되돌릴 항목을 고르세요’) ③ collab 내부 RPC 묶음(403b POST /internal/v1/areas/{areaId}/versions/{ver}/batches) 종류 checkpoint_restore, payload = @neodb/domain CheckpointRestorePayload(source = 시점 식별자 — collab이 상태를 DB에서 직접 읽는다) ④ collab이 문서 쓰기 잠금 → 재검사 → before_restore 체크포인트 → 한 Y 트랜잭션으로 고른 항목만 적용(406kc 종속 규칙) → item_changes · change_batches(kind restore, request_key = @neodb/rules checkpointRestoreRequestKey) → 감사(작업본 되돌리기 · 작업본 전체 되돌리기 — @neodb/domain CHECKPOINT_AUDIT_ACTS) → 커밋 → 접속자 모두에게 묶음 알림(전체는 mode all). 동료 편집 보호(§13.1 316줄): baseSeq 뒤 남이 바꾼 항목이 겹치거나 서버가 다시 맞춘 종속 규칙 결과가 keys와 다르면 409 RESTORE_PLAN_CHANGED(detail review · seq — 다시 비교). 같은 키 같은 본문 재요청 = 200 replayed true(같은 키 다른 본문 409 CONFLICT_DUPLICATE). 적용 0건(비교 결과 같음)은 화면이 막는다. 412는 쓰지 않는다.",
+        "description": "권한: model.edit(modeler · biz — scope sys: 담당 시스템 안 업무 영역, 범위 밖 403 FORBIDDEN_SCOPE · 역할 없음 403 FORBIDDEN · 세션 중 권한 바뀜 403 FORBIDDEN_STALE_PERMISSION). Idempotency-Key 필수. 설계 §13.1 309 ~ 316줄: 되돌리기는 과거로 지우는 것이 아니라 앞으로 가는 변경(새 갱신 · 새 묶음)이다. ① 권한 · 버전 상태 재확인(결재 중 409 LOCK_HELD · 확정본 409 CONFLICT_STATE reason confirmed · 고정 중 409 CONFLICT_FROZEN) ② 본문 검사(@neodb/domain checkCheckpointRestoreBody) — pick인데 keys가 비면 400 VALIDATION_REQUIRED_SELECT(‘되돌릴 항목을 고르세요’), all은 keys를 무시하고 빈 목록 허용, 두 모드 상한 20000 ③ collab 내부 RPC 묶음(403b POST /internal/v1/areas/{areaId}/versions/{ver}/batches) 종류 checkpoint_restore, payload = @neodb/domain CheckpointRestorePayload(source = 시점 식별자 — collab이 상태를 DB에서 직접 읽는다) ④ collab이 문서 쓰기 잠금 → 재검사 → before_restore 체크포인트 → 한 Y 트랜잭션으로 고른 항목만 적용(406kc 종속 규칙) → item_changes · change_batches(kind restore, request_key = @neodb/rules checkpointRestoreRequestKey) → 감사(작업본 되돌리기 · 작업본 전체 되돌리기 — @neodb/domain CHECKPOINT_AUDIT_ACTS) → 커밋 → 접속자 모두에게 묶음 알림(전체는 mode all). 동료 편집 보호(§13.1 316줄): baseSeq 뒤 남이 바꾼 항목이 겹치거나 서버가 다시 맞춘 종속 규칙 결과가 keys와 다르면 409 RESTORE_PLAN_CHANGED(detail review · seq — 다시 비교). 멱등 두 경로: 같은 Idempotency-Key 재요청은 공용 멱등 인터셉터(0006)가 첫 응답 본문 그대로 돌려준다(replayed도 첫 값 그대로 · 같은 키 다른 본문 409 CONFLICT_DUPLICATE). 공용 멱등 기록이 없는데 같은 request_key 묶음이 이미 커밋돼 있으면(collab 결과 불명 · 재시도) 새로 쓰지 않고 그 묶음으로 200 replayed true. 적용 0건(비교 결과 같음)은 화면이 막는다. 412는 쓰지 않는다.",
         "x-perm": "model.edit",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -756,6 +775,13 @@
                 "$ref": "#/components/schemas/CheckpointRestoreBody"
               },
               "examples": {
+                "allEmpty": {
+                  "value": {
+                    "mode": "all",
+                    "keys": [],
+                    "baseSeq": 431
+                  }
+                },
                 "pick": {
                   "value": {
                     "mode": "pick",
@@ -783,7 +809,7 @@
         },
         "responses": {
           "200": {
-            "description": "되돌림(또는 같은 키 재요청 — replayed)",
+            "description": "되돌림(recovered = request_key로 이미 커밋된 묶음을 찾아 돌려줌 — replayed true)",
             "content": {
               "application/json": {
                 "schema": {
@@ -799,7 +825,7 @@
                       "replayed": false
                     }
                   },
-                  "replayed": {
+                  "recovered": {
                     "value": {
                       "changeBatchId": "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
                       "seqFrom": 432,
@@ -1487,7 +1513,7 @@
           "fromSeq": {
             "type": "integer",
             "minimum": 0,
-            "description": "시점 seq(confirmed = 확정본 사본 seq)"
+            "description": "조회 시작 순번(이 값보다 큰 seq) — 시점 = 그 seq, confirmed = 0(확정본 사본 seq는 이전 버전 순번이라 쓰지 않는다 — @neodb/domain checkpointChangesFromSeq)"
           },
           "toSeq": {
             "type": "integer",
@@ -1522,14 +1548,14 @@
           },
           "keys": {
             "type": "array",
-            "minItems": 1,
+            "minItems": 0,
             "maxItems": 20000,
             "items": {
               "type": "string",
               "minLength": 1,
               "maxLength": 200
             },
-            "description": "406kc 비교 행 키(형식은 406kc checkpointDiff). 비면 400 VALIDATION_REQUIRED_SELECT"
+            "description": "406kc 비교 행 키(형식은 406kc checkpointDiff). 하한은 모드별이라 스키마는 0 — all은 keys를 무시하고 빈 목록 허용, pick은 빈 목록이면 400 VALIDATION_REQUIRED_SELECT(서버 판정 = @neodb/domain checkCheckpointRestoreBody). 상한 20000(CHECKPOINT_RESTORE_MAX_KEYS)은 두 모드 모두"
           },
           "baseSeq": {
             "type": "integer",
@@ -1569,7 +1595,7 @@
           },
           "replayed": {
             "type": "boolean",
-            "description": "같은 Idempotency-Key 재요청 — 앞 결과를 다시 돌려줌(새 쓰기 없음)"
+            "description": "true = 이번 요청이 새로 쓰지 않고 change_batches.request_key로 이미 커밋된 묶음을 DB에서 찾아 돌려줌(collab 묶음 RPC 결과 불명 · 재시도 뒤 복구). 같은 Idempotency-Key 재요청을 공용 멱등 인터셉터가 처리하면 첫 응답 본문 그대로라 이 값도 첫 응답과 같다(보통 false)"
           }
         }
       },
