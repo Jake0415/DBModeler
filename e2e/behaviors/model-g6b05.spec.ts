@@ -352,7 +352,9 @@ test.describe('관계 패널', () => {
     await expect(toast(p)).toContainText('남긴 컬럼 1개를 지웠습니다');
     await expect(toast(p).getByRole('button', { name: '실행 취소' })).toBeVisible();
     await expect(p.locator(`#n-${E.pt} [data-a="${A.ptCust}"]`)).toHaveCount(0);
-    expect(await readAttr(p, area, E.pt, A.ptCust), '서버 문서에서도 지워짐').toBeNull();
+    // 서버 문서에서도 지워짐 — 제자리 지움 표시(del, 설계 §13.1) 또는 없음
+    const gone = await readAttr(p, area, E.pt, A.ptCust);
+    expect(gone === null || !!gone.del, '서버 문서에서도 지워짐(del 표시)').toBe(true);
   });
 
   test('[BH-model-323] [이 컬럼도 지우기] — 누르는 순간 다시 확인해 그사이 PK가 된 남긴 컬럼은 지우지 않음', async () => {
@@ -369,7 +371,7 @@ test.describe('관계 패널', () => {
     await t.getByRole('button', { name: '이 컬럼도 지우기' }).click();
     // PK가 된 컬럼은 남는다(화면 · 서버 문서)
     await expect(p.locator(`#n-${E.cp} [data-a="${A.cpCust}"]`)).toHaveCount(1);
-    await expect.poll(async () => (await readAttr(p, area, E.cp, A.cpCust))?.pk ?? null, { timeout: 10_000 }).toBe(true);
+    await expect.poll(async () => { const a = await readAttr(p, area, E.cp, A.cpCust); return a && { pk: a.pk, deleted: !!a.del }; }, { timeout: 10_000 }).toEqual({ pk: true, deleted: false });
   });
 });
 
@@ -867,7 +869,7 @@ test.describe('확정 신청 패널', () => {
     await expect(other.getByText(/검토 중|조회 전용/).first()).toBeVisible({ timeout: 20_000 });
     // 358: 진행 중인데 두 번째 탭에서 [확정 신청] — 새 문서를 만들지 않고 알림
     await cf2.locator('#cf-go').click();
-    await expect(toast(stale)).toContainText(`이미 진행 중인 확정 신청 ${docId}이 있습니다`);
+    await expect.soft(toast(stale)).toContainText(`이미 진행 중인 확정 신청 ${docId}이 있습니다`);
     // 새 문서를 만들지 않음 — 같은 영역 · 버전의 모델 신청 문서는 1건
     const lr = await pg.request.get('/api/v1/approvals?box=mine&limit=100');
     expect(lr.status()).toBe(200);
@@ -996,7 +998,10 @@ test.describe('표 보기', () => {
   test('[BH-model-369][BH-model-370] [표] · Ctrl+F — ‘속성 표 보기’가 열리고(사전 패널 접힘 · 확대 막대 숨김) 찾기 칸 포커스 · Esc · [다이어그램으로 (Esc)] · [다이어그램]으로 닫으면 포커스 복귀', async () => {
     await openModel(p, area);
     const side = p.locator('#side'), zoom = p.locator('.cv-zoom').first(), band = p.locator('#cv-banner');
-    // 열기 전: 사전 패널 · 확대 막대가 보이는 상태(안내 띠는 있으면 보임)
+    // 열기 전: 왼쪽 열 [사전] 탭을 연다(접혀 있으면 펼침 — B01 openDict와 같은 방식)
+    await expect(p.locator('#lt-d')).toBeAttached({ timeout: 30_000 });
+    if ((await p.locator('#tr-col').getAttribute('aria-expanded')) === 'false') await p.locator('#tr-exp').click();
+    await p.locator('#lt-d').click();
     await expect(side, '사전 패널이 열린 상태에서 시작').toBeVisible();
     await expect(zoom).toBeVisible();
     const bandShown = await band.isVisible();
