@@ -209,3 +209,36 @@ describe('권한 영향 — 역할별 기대(시험 계정 전체)', () => {
     for (const id of ['approvalsGetPolicy', 'approvalsUpdatePolicy']) expect(table((u) => guard(ctx, u, op(id)['x-perm'])), id).toEqual({ ...all(F), tadm: null });
   });
 });
+
+describe('T-P2-602a2 결재 문서 모델 칸(F-455)', () => {
+  const S2 = doc.components.schemas as Record<string, { allOf?: Array<{ $ref?: string; properties?: Record<string, { $ref?: string; type?: unknown; items?: unknown; description?: string }>; required?: string[] }> } & Record<string, unknown>>;
+  const extra = () => S2.ApprovalDetail!.allOf![1]!;
+  it('[F-455][BH-approvals-076][BH-approvals-086] ApprovalDetail — 603 포트 이름 그대로 평평한 선택 칸 · required에 없음(사전 문서는 없음)', () => {
+    const p = extra().properties!;
+    for (const k of ['ver', 'snapshotId', 'snapshotHash', 'snapshotLegacy', 'check', 'rate', 'bad', 'exList', 'linkedReqs', 'diffCount', 'stepApprovers']) expect(Object.keys(p)).toContain(k);
+    for (const k of ['ver', 'snapshotId', 'snapshotHash', 'snapshotLegacy', 'check', 'rate', 'bad', 'exList', 'linkedReqs', 'diffCount']) expect(extra().required).not.toContain(k);
+    expect(p.check!.type ?? null).toBeNull();
+    expect(JSON.stringify(p.check)).toContain('ApprovalModelCheckAt');
+    expect(JSON.stringify(p.linkedReqs)).toContain('ApprovalLinkedReq');
+    expect(JSON.stringify(p.diffCount)).toContain('ModelDiffCount');
+    expect(p.snapshotHash!.description).toMatch(/sha256:/);
+  });
+  it('[F-455][BH-approvals-047][BH-approvals-086] 연결 용어 신청 step은 읽을 때 지금 단계 · 신청 시점 기록은 표시용(승인은 재검사) · 기록 없으면 null', () => {
+    const L = S2.ApprovalLinkedReq as unknown as { required: string[]; properties: Record<string, { type?: unknown }> };
+    expect(L.required).toEqual(['item', 'entityId', 'attrId', 'docId', 'step']);
+    const C = S2.ApprovalModelCheckAt as unknown as { required: string[] };
+    expect(C.required).toEqual(['block', 'warn', 'rulesVer']);
+    const D = S2.ModelDiffCount as unknown as { required: string[] };
+    expect(D.required).toEqual(['addE', 'delE', 'chgE', 'addA', 'delA', 'chgA', 'addR', 'delR', 'chgR', 'total']);
+    const g = doc.paths['/api/v1/approvals/{id}']!.get!.description!;
+    for (const w of ['submit_meta', '표시용', '재검사', 'approvalModelFields', '신청 시점 기록 없음', 'stepApprovers']) expect(g).toContain(w);
+  });
+  it('[F-455] 상세 예시 — 모델 문서 칸 · legacy(사본 id 없음 · 기록 없음) · 사전 문서(칸 없음)', () => {
+    const ex = doc.paths['/api/v1/approvals/{id}']!.get!.responses['200']!.content!['application/json']!.examples! as Record<string, { value: Record<string, unknown> }>;
+    expect(ex.model!.value).toMatchObject({ type: 'model', ver: 3, snapshotLegacy: false });
+    expect(String(ex.model!.value.snapshotHash)).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(ex.legacy!.value).toMatchObject({ snapshotId: null, snapshotLegacy: true, check: null, exList: null });
+    expect(ex.dict!.value.type).toBe('dict');
+    expect('ver' in ex.dict!.value).toBe(false);
+  });
+});
