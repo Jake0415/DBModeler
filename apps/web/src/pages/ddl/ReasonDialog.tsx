@@ -17,7 +17,10 @@ export function reasonError(v: string): string | null {
 
 export const isReasonRequired = (status: number, e: { code: string; field?: string }): boolean => status === 400 && e.code === 'VALIDATION_REQUIRED_INPUT' && e.field === 'reason';
 
-export function ReasonDialog({ title, onCancel, onOk }: { title: string; onCancel: () => void; onOk: (reason: string) => void }) {
+/** 안내 — 개인정보 컬럼 수를 알면(400 detail.piiCount · 미리보기 piiCount) 앞에 붙인다 */
+export const reasonHintOf = (piiCount?: number | null): string => `${piiCount ? `개인정보 컬럼 ${piiCount}개가 들어 있습니다 — ` : ''}내려받기 기록과 함께 감사 로그에 남습니다`;
+
+export function ReasonDialog({ title, piiCount, onCancel, onOk }: { title: string; piiCount?: number | null; onCancel: () => void; onOk: (reason: string) => void }) {
   const [v, setV] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const ok = () => {
@@ -46,7 +49,7 @@ export function ReasonDialog({ title, onCancel, onOk }: { title: string; onCance
         </>
       }
     >
-      <p className="caption muted u-mt-0">내려받기 기록과 함께 감사 로그에 남습니다</p>
+      <p className="caption muted u-mt-0">{reasonHintOf(piiCount)}</p>
       <label htmlFor="rsn-in">
         사유 <b>*</b>
       </label>

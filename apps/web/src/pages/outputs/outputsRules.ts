@@ -82,6 +82,11 @@ export function complianceSummaryOf(c: Compliance): string {
 const KIND_NAME: Record<ExportItem['kind'], string> = { ddl: 'DDL 스크립트', table_def: '테이블 정의서' };
 
 /** 최근 만든 산출물 한 행 — 일시는 이 브라우저 시각(MM/DD HH:mm) */
+/** DDL 내려받기 기록 — 702는 .sql 파일을 보관하지 않아(fileKey 없음) 다시 받기가 409. 그 행은 흐리게 + 이유(TP2703b-01) */
+export const DDL_FILE_WHY = 'DDL은 파일을 보관하지 않습니다 — DDL 화면에서 다시 내려받으세요';
+/** 그 행의 다시 받기를 막는 이유 — 권한 이유가 먼저, 그다음 파일 없는 종류(DDL) */
+export const fileWhyOf = (x: Pick<ExportItem, 'kind'>, accessWhy: string): string => accessWhy || (x.kind === 'ddl' ? DDL_FILE_WHY : '');
+
 export function recentRowOf(x: ExportItem, areaName: string): { when: string; what: string; basis: string; by: string } {
   const d = new Date(x.at);
   const p = (n: number) => String(n).padStart(2, '0');
@@ -90,6 +95,6 @@ export function recentRowOf(x: ExportItem, areaName: string): { when: string; wh
     when: Number.isNaN(d.getTime()) ? x.at : `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`,
     what: `${KIND_NAME[x.kind]}${review ? ' (검토용)' : ''}`,
     basis: `${areaName} · ${review ? `v${x.ver} 제출 사본 — 검토용` : `v${x.ver} 확정본`}`,
-    by: x.by,
+    by: x.byName ?? x.by,
   };
 }

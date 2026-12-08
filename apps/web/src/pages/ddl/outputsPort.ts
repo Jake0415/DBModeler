@@ -1,106 +1,30 @@
-// 702 생성물 대기 — F-433
 /**
- * outputs API 포트 — DDL 미리보기 · 출력 전 점검(게이트 B) · 내려받기 · 준수율 · 산출물 만들기 · 최근 산출물(조각 outputs.openapi.json 8개 operation).
- * T-P2-702(outputs BE)가 아직 없어 main 생성물(src/generated)에 outputs operation이 0개다 — 조정자 결정 D-041 ①:
- * 응답 형은 조각 스키마 이름 그대로 최소로 손으로 두고(임시 예외), 702 병합 뒤 생성물 타입 · api.call(operationId)로 바꾼다(F-433, 704 전).
- * 계약에 없는 세 칸(테이블 목록 · 줄별 엔터티 · 물리 미반영 건수)은 선택 칸 — 있으면 화면이 쓰고 없으면 그 부분을 숨긴다(D-041 ② · F-434).
- * 호출은 api-client의 request(같은 오류 좁히기 · 같은 헤더)로만, 파일 내려받기는 응답 헤더(Content-Disposition)와 이진 본문이 필요해 같은 출처 fetch로.
+ * outputs API 포트 — DDL 미리보기 · 출력 전 점검(게이트 B) · 내려받기 · 준수율 · 산출물 만들기 · 최근 산출물(operation 8개).
+ * 응답 형은 api-client 생성물(T-P2-702가 내보낸 OpenAPI) 그대로, JSON 호출은 api.call(operationId)로만(F-433).
+ * 파일 내려받기(outputsDownloadDdl · exportsDownloadFile)는 응답 헤더(Content-Disposition)와 이진 본문이 필요해 같은 출처 fetch로 —
+ * 실패 본문은 api-client와 같은 오류 좁히기(toApiError).
+ * 오류 detail은 계약이 unknown이라 여기서 좁힌다(702 실제 꼴): 403 FORBIDDEN { reason: 'snapshot', step? } · 409 CONFLICT_STATE { reason, step? } |
+ * { status } · 409 CONFLICT_STALE_REVISION { kind, snapshotHash } · 409 CONFLICT_GATE_BLOCKED { block } · 400 VALIDATION_REQUIRED_INPUT(field reason) { piiCount }.
  */
-import { toApiError, type ApiClient, type ClientError } from '@neodb/api-client';
-import { apiError, type DdlBasisKind, type DdlPreset, type DdlScope, type ExportStatus, type GateBFix, type GateBLevel, type GateBRuleId } from '@neodb/domain';
+import {
+  toApiError,
+  type ApiClient,
+  type ApiResult,
+  type ClientError,
+  type Compliance,
+  type DdlDownloadRequest,
+  type DdlGateView,
+  type DdlView,
+  type Export,
+  type ExportCreate,
+  type ExportPage,
+  type OutputsGetDdlData,
+} from '@neodb/api-client';
+import { apiError, type ApiError, type DdlBasisKind, type DdlPreset, type DdlScope } from '@neodb/domain';
 
-export interface DdlBasis {
-  kind: DdlBasisKind;
-  ver: number;
-  docId: string | null;
-  snapshotHash: string | null;
-  official: boolean;
-  /** 계약 밖(선택) — 반려 · 회수 사본의 단계(배지 · 띠의 ‘반려됨 · 회수됨’). 없으면 ‘반려 · 회수’로 쓴다 */
-  step?: 'rejected' | 'withdrawn';
-}
-
-export interface GateBFinding {
-  id: GateBRuleId;
-  lvl: GateBLevel;
-  msg: string;
-  entityId?: string;
-  attrId?: string;
-  relId?: string;
-  fix: GateBFix;
-}
-
-export interface GateB {
-  block: GateBFinding[];
-  warn: GateBFinding[];
-  counts: { tables: number; relations: number; block: number; warn: number };
-}
-
-export interface DdlProvenance {
-  snapshotHash: string | null;
-  typeRulesVer: number;
-  namingTemplate: { id: string; ver: number };
-  rendererVer: number;
-}
-
-/** DDL 범위 고르기 상자의 테이블 — 계약 밖(선택, F-434) */
-export interface DdlTable {
-  id: string;
-  phys: string | null;
-  name: string;
-}
-
-export interface DdlView {
-  basis: DdlBasis;
-  sql: string;
-  lineCount: number;
-  gate: GateB;
-  provenance: DdlProvenance;
-  fileName: string;
-  /** 계약 밖(선택, F-434) — 이 영역의 테이블(선택한 테이블 고르기, BH-ddl-007) */
-  tables?: DdlTable[];
-  /** 계약 밖(선택, F-434) — sql 줄마다 그 줄이 여는 테이블의 엔터티 id(없으면 null — ?focus= 강조, BH-ddl-026) */
-  lineEntity?: Array<string | null>;
-  /** 계약 밖(선택, F-434) — 물리에 반영하지 않은 논리 변경 건수(작업본, BH-ddl-042) */
-  syncPending?: number;
-}
-
-export interface DdlGateView {
-  basis: DdlBasis;
-  gate: GateB;
-}
-
-export interface Compliance {
-  basis: DdlBasis;
-  rate: number | null;
-  bad: number;
-  ex: number;
-  na: number;
-  req: number;
-  tot: number;
-  rule: number;
-  gone: number;
-  off: number;
-}
-
-export interface ExportItem {
-  id: string;
-  kind: 'ddl' | 'table_def';
-  systemCode: string;
-  areaId: string;
-  ver: number;
-  basisKind: 'confirmed' | 'review';
-  docId: string | null;
-  snapshotHash: string;
-  fileName: string;
-  by: string;
-  at: string;
-  status: ExportStatus;
-}
-
-export interface ExportPage {
-  items: ExportItem[];
-  nextCursor: string | null;
-}
+export type { Compliance, ComplianceEntity, DdlBasis, DdlGateView, DdlProvenance, DdlTable, DdlView, Export, ExportPage, GateB, GateBFinding } from '@neodb/api-client';
+/** 최근 산출물 한 행 — 생성물 Export */
+export type ExportItem = Export;
 
 /** 기준 고르기 — 비우면 서버가 최신 확정본(BH-ddl-032) */
 export interface BasisQuery {
@@ -125,7 +49,7 @@ export type FileResult = { ok: true; status: number; blob: Blob; fileName: strin
 const enc = encodeURIComponent;
 
 /** DDL 쿼리 — 경로 기준 + 범위 · 옵션. tables는 선택한 테이블일 때만 쉼표로 */
-export function ddlQuery(b: BasisQuery, o: DdlOptions): Record<string, string | number | boolean | undefined> {
+export function ddlQuery(b: BasisQuery, o: DdlOptions): NonNullable<OutputsGetDdlData['query']> {
   return {
     basis: b.basis,
     ver: b.ver,
@@ -138,30 +62,71 @@ export function ddlQuery(b: BasisQuery, o: DdlOptions): Record<string, string | 
   };
 }
 
-const wrap = <T>(r: Awaited<ReturnType<ApiClient['request']>>): PortResult<T> => (r.ok ? { ok: true, status: r.status, data: r.data as T } : r);
+const wrap = <T>(r: ApiResult<T>): PortResult<T> => (r.ok ? { ok: true, status: r.status, data: r.data } : r);
+const sig = (signal?: AbortSignal) => (signal ? { signal } : {});
 
 export async function getDdl(api: ApiClient, areaId: string, b: BasisQuery, o: DdlOptions, signal?: AbortSignal): Promise<PortResult<DdlView>> {
-  return wrap<DdlView>(await api.request('GET', '/api/v1/areas/{areaId}/ddl', { path: { areaId }, query: ddlQuery(b, o), ...(signal ? { signal } : {}) }));
+  return wrap(await api.call('outputsGetDdl', { path: { areaId }, query: ddlQuery(b, o), ...sig(signal) }));
 }
 
 export async function getDdlGate(api: ApiClient, areaId: string, b: BasisQuery, o: DdlOptions, signal?: AbortSignal): Promise<PortResult<DdlGateView>> {
-  return wrap<DdlGateView>(await api.request('GET', '/api/v1/areas/{areaId}/ddl/gate', { path: { areaId }, query: ddlQuery(b, o), ...(signal ? { signal } : {}) }));
+  return wrap(await api.call('outputsGetDdlGate', { path: { areaId }, query: ddlQuery(b, o), ...sig(signal) }));
 }
 
 export async function getCompliance(api: ApiClient, areaId: string, b: BasisQuery, signal?: AbortSignal): Promise<PortResult<Compliance>> {
-  return wrap<Compliance>(await api.request('GET', '/api/v1/areas/{areaId}/compliance', { path: { areaId }, query: { basis: b.basis, ver: b.ver, snap: b.snap }, ...(signal ? { signal } : {}) }));
+  return wrap(await api.call('outputsGetCompliance', { path: { areaId }, query: { basis: b.basis, ver: b.ver, snap: b.snap }, ...sig(signal) }));
 }
 
-export async function createExport(api: ApiClient, areaId: string, body: { kind: 'table_def' } & BasisQuery, idempotencyKey: string): Promise<PortResult<ExportItem>> {
-  return wrap<ExportItem>(await api.request('POST', '/api/v1/areas/{areaId}/exports', { path: { areaId }, body, idempotencyKey }));
+export async function createExport(api: ApiClient, areaId: string, body: ExportCreate, idempotencyKey: string): Promise<PortResult<Export>> {
+  return wrap(await api.call('exportsCreate', { path: { areaId }, body, headers: { 'Idempotency-Key': idempotencyKey } }));
 }
 
 export async function listExports(api: ApiClient, areaId: string, signal?: AbortSignal): Promise<PortResult<ExportPage>> {
-  return wrap<ExportPage>(await api.request('GET', '/api/v1/areas/{areaId}/exports', { path: { areaId }, query: { limit: 20 }, ...(signal ? { signal } : {}) }));
+  return wrap(await api.call('exportsList', { path: { areaId }, query: { limit: 20 }, ...sig(signal) }));
 }
 
-export async function getExport(api: ApiClient, id: string, signal?: AbortSignal): Promise<PortResult<ExportItem>> {
-  return wrap<ExportItem>(await api.request('GET', '/api/v1/exports/{id}', { path: { id }, ...(signal ? { signal } : {}) }));
+export async function getExport(api: ApiClient, id: string, signal?: AbortSignal): Promise<PortResult<Export>> {
+  return wrap(await api.call('exportsGet', { path: { id }, ...sig(signal) }));
+}
+
+/* ---------- 오류 detail 좁히기(702 실제 꼴) ---------- */
+
+type ErrLike = Pick<ApiError, 'code' | 'detail'> & { field?: string };
+const rec = (d: unknown): Record<string, unknown> | null => (d && typeof d === 'object' && !Array.isArray(d) ? (d as Record<string, unknown>) : null);
+const endedStepOf = (v: unknown): 'rejected' | 'withdrawn' | undefined => (v === 'rejected' || v === 'withdrawn' ? v : undefined);
+const KINDS: readonly string[] = ['confirmed', 'review', 'work', 'ended'];
+
+/** 사본 열람 거절(403 FORBIDDEN detail.reason 'snapshot') — 아니면 null. step = 반려 · 회수 사본의 단계 */
+export function snapshotDenied(status: number, e: ErrLike): { step?: 'rejected' | 'withdrawn' } | null {
+  const d = rec(e.detail);
+  if (status !== 403 || e.code !== 'FORBIDDEN' || d?.reason !== 'snapshot') return null;
+  const step = endedStepOf(d.step);
+  return step ? { step } : {};
+}
+
+/** 409 CONFLICT_STATE의 detail — 기준(work · ended + step) 또는 산출물 상태(status). 다른 코드면 null */
+export function stateConflictOf(e: ErrLike): { reason?: 'work' | 'ended'; step?: 'rejected' | 'withdrawn'; status?: string } | null {
+  if (e.code !== 'CONFLICT_STATE') return null;
+  const d = rec(e.detail) ?? {};
+  const reason = d.reason === 'work' || d.reason === 'ended' ? d.reason : undefined;
+  const step = endedStepOf(d.step);
+  return { ...(reason ? { reason } : {}), ...(step ? { step } : {}), ...(typeof d.status === 'string' ? { status: d.status } : {}) };
+}
+
+/** 409 CONFLICT_STALE_REVISION의 detail — 지금 사본 종류 · 해시. 다른 코드면 null */
+export function staleOf(e: ErrLike): { kind?: DdlBasisKind; snapshotHash?: string | null } | null {
+  if (e.code !== 'CONFLICT_STALE_REVISION') return null;
+  const d = rec(e.detail) ?? {};
+  return {
+    ...(typeof d.kind === 'string' && KINDS.includes(d.kind) ? { kind: d.kind as DdlBasisKind } : {}),
+    ...(typeof d.snapshotHash === 'string' || d.snapshotHash === null ? { snapshotHash: d.snapshotHash } : {}),
+  };
+}
+
+/** 개인정보 사유 요구(400 VALIDATION_REQUIRED_INPUT · field reason)의 개인정보 컬럼 수 — 없으면 null */
+export function piiCountOf(e: ErrLike): number | null {
+  const n = rec(e.detail)?.piiCount;
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : null;
 }
 
 /** Content-Disposition의 파일 이름 — filename*=UTF-8''… 먼저, 없으면 filename="…", 둘 다 없으면 fallback */
@@ -200,15 +165,8 @@ async function fetchFile(url: string, init: RequestInit, fallback: string): Prom
   return { ok: true, status: res.status, blob: await res.blob(), fileName: fileNameOf(res.headers.get('content-disposition'), fallback) };
 }
 
-/** DDL 내려받기 본문(조각 DdlDownloadRequest) — expectedHash = 미리 본 사본의 snapshotHash(BH-ddl-039) */
-export interface DdlDownloadBody extends BasisQuery {
-  preset: DdlPreset;
-  scope: DdlScope;
-  tables?: string[];
-  comments: boolean;
-  fk: boolean;
-  expectedHash: string;
-}
+/** DDL 내려받기 본문(생성물 DdlDownloadRequest) — expectedHash = 미리 본 사본의 snapshotHash(BH-ddl-039, 늘 sha256: + 64자) */
+export type DdlDownloadBody = DdlDownloadRequest;
 
 export function downloadDdl(areaId: string, body: DdlDownloadBody, fallback: string): Promise<FileResult> {
   return fetchFile(`/api/v1/areas/${enc(areaId)}/ddl/download`, { method: 'POST', headers: { accept: 'application/sql, application/json', 'content-type': 'application/json' }, body: JSON.stringify(body) }, fallback);

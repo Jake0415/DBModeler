@@ -5,9 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderApp } from './render';
 import { complianceOf } from '@neodb/rules';
-import { MODEL_OK, REVIEW, exportItem, fakeOutputs, installFetch, queryOf, sentOf, type FakeOutputs } from './outputsServer';
+import { CONF, MODEL_OK, REVIEW, exportItem, uuidOf, fakeOutputs, installFetch, queryOf, sentOf, type FakeOutputs } from './outputsServer';
 import { sys } from './catalogServer';
 import { meOf } from './fixtures';
+import { DDL_FILE_WHY } from '../src/pages/outputs/outputsRules';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const loc = () => screen.getByTestId('location').textContent;
@@ -97,9 +98,9 @@ describe('만들기 · 최근 산출물', () => {
     const s = sentOf(f, 'POST', EXPORTS)[0]!;
     expect(s.body).toEqual({ kind: 'table_def', basis: 'confirmed', ver: 3 });
     expect(s.headers.get('idempotency-key')).toBeTruthy();
-    expect(await screen.findByText('ERP_a1_v3_테이블정의서.xlsx을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요')).toBeTruthy();
+    expect(await screen.findByText('인사관리_테이블 정의서_v3.xlsx을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요')).toBeTruthy();
     await waitFor(() => expect($('#recent').textContent).toContain('테이블 정의서'));
-    expect(sentOf(f, 'GET', '/api/v1/exports/x1').length).toBeGreaterThan(0);
+    expect(sentOf(f, 'GET', `/api/v1/exports/${uuidOf(1)}`).length).toBeGreaterThan(0);
   });
   it('[F-318][SC-38] 결과가 불명확(네트워크)하면 다시 눌러도 같은 키 · 409는 알리고 다시 읽음', async () => {
     const f = await open('/outputs?area=a1');
@@ -122,22 +123,22 @@ describe('만들기 · 최근 산출물', () => {
   });
   it('[ST-R08] 최근 만든 산출물 — 행 · 다시 받기(파일 이름 = Content-Disposition) · 만드는 중 표시', async () => {
     await open('/outputs?area=a1', 'tmodin', (f) => {
-      f.exports = [exportItem({ id: 'x9', fileName: 'ERP_a1_v3_테이블정의서.xlsx' }), exportItem({ id: 'x8', status: 'running', kind: 'ddl', basisKind: 'review', ver: 4 })];
+      f.exports = [exportItem({ id: uuidOf(9), fileName: '인사관리_테이블 정의서_v3.xlsx' }), exportItem({ id: uuidOf(8), status: 'running', kind: 'ddl', basisKind: 'review', ver: 4 })];
     });
     await waitFor(() => expect(document.querySelectorAll('#recent tr')).toHaveLength(2));
     const rows = [...document.querySelectorAll('#recent tr')];
-    expect(rows[0]!.textContent).toContain('테이블 정의서인사관리 · v3 확정본tmodin');
+    expect(rows[0]!.textContent).toContain('테이블 정의서인사관리 · v3 확정본김모델');
     expect(rows[1]!.textContent).toContain('DDL 스크립트 (검토용)인사관리 · v4 제출 사본 — 검토용');
     expect(rows[1]!.textContent).toContain('만드는 중');
     fireEvent.click(screen.getByRole('button', { name: '내려받기' }));
-    await waitFor(() => expect(clicks).toEqual(['ERP_a1_v3_테이블정의서.xlsx']));
+    await waitFor(() => expect(clicks).toEqual(['인사관리_테이블 정의서_v3.xlsx']));
   });
 });
 
 describe('권한', () => {
   it('[SC-38] 조회 전용 · 담당 밖 모델러 — 만들기 흐리게 + 이유(산출물 문구), 다시 받기도 흐리게', async () => {
     await open('/outputs?area=a1', 'tview', (f) => {
-      f.exports = [exportItem({ id: 'x9' })];
+      f.exports = [exportItem({ id: uuidOf(9) })];
     });
     expect($('#o-go').title).toBe('조회 전용 — 내려받기는 모델러 · DA · 기관 담당자 · 감리');
     await waitFor(() => expect(screen.getByRole('button', { name: '내려받기' }).getAttribute('aria-disabled')).toBe('true'));
@@ -190,7 +191,7 @@ describe('수정 1(TP2703)', () => {
   });
   it('[TP2703-04] 테이블 정의서 만들기 — 사유를 요구하면 사유 창, 넣어 다시 요청', async () => {
     const f = await open('/outputs?area=a1', 'tmodin', (g) => {
-      g.piiReason = true;
+      g.piiAttrs = ['a12'];
     });
     fireEvent.click($('#o-go'));
     await screen.findByRole('dialog', { name: '개인정보 컬럼이 든 테이블 정의서 만들기' });
@@ -206,9 +207,9 @@ describe('수정 1(TP2703)', () => {
     fireEvent.click($('#o-go'));
     expect(await screen.findByText('이 산출물을 볼 수 없습니다')).toBeTruthy();
     await waitFor(() => expect($('#o-go').getAttribute('aria-busy')).toBeNull());
-    const n = sentOf(f, 'GET', '/api/v1/exports/x1').length;
+    const n = sentOf(f, 'GET', `/api/v1/exports/${uuidOf(1)}`).length;
     await new Promise((r) => setTimeout(r, 1300));
-    expect(sentOf(f, 'GET', '/api/v1/exports/x1').length).toBe(n);
+    expect(sentOf(f, 'GET', `/api/v1/exports/${uuidOf(1)}`).length).toBe(n);
     cleanup();
     vi.unstubAllGlobals();
     const g = await open('/outputs?area=a1');
@@ -282,7 +283,7 @@ describe('수정 2(TP2703-R1)', () => {
   });
   it('[TP2703-R1-04][F-318] 사유를 넣은 만들기가 불명확(네트워크)하면 다시 눌러도 같은 본문(사유 포함) · 같은 키', async () => {
     const f = await open('/outputs?area=a1', 'tmodin', (g) => {
-      g.piiReason = true;
+      g.piiAttrs = ['a12'];
     });
     fireEvent.click($('#o-go'));
     await screen.findByRole('dialog', { name: '개인정보 컬럼이 든 테이블 정의서 만들기' });
@@ -297,5 +298,140 @@ describe('수정 2(TP2703-R1)', () => {
     expect(c!.body).toEqual({ kind: 'table_def', basis: 'confirmed', ver: 3, reason: '정기 보고' });
     expect(c!.headers.get('idempotency-key')).toBe(b!.headers.get('idempotency-key'));
     expect(await screen.findByText(/을\(를\) 만들었습니다/)).toBeTruthy();
+  });
+});
+
+describe('703b(F-446 · 702 실제 계약)', () => {
+  it('[F-446][SC-38] 사본 A → 주소 B(확인 실패) → A로 돌아오면 다시 사본 A가 기준', async () => {
+    const f = fakeOutputs(meOf('tmodin'));
+    f.copies['snap:REQ-A'] = { basis: { ...REVIEW, docId: 'REQ-A' }, model: MODEL_OK };
+    f.copies['snap:REQ-B'] = { basis: { ...REVIEW, docId: 'REQ-B' }, model: MODEL_OK };
+    installFetch(f);
+    const view = renderApp('/outputs?area=a1&snap=REQ-A', f.responder);
+    await waitFor(() => expect($<HTMLSelectElement>('#o-ver')?.value).toBe('snap:REQ-A'));
+    f.queue.compliance = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }];
+    view.go('/outputs?area=a1&snap=REQ-B');
+    expect(await screen.findByText(/^사본 열람을 확인하지 못했습니다\. /)).toBeTruthy();
+    expect($<HTMLSelectElement>('#o-ver').value).toBe('conf');
+    view.go('/outputs?area=a1&snap=REQ-A');
+    await waitFor(() => expect($<HTMLSelectElement>('#o-ver').value).toBe('snap:REQ-A'));
+    expect(screen.getByRole('link', { name: 'DDL 화면' }).getAttribute('href')).toBe('/ddl?area=a1&snap=REQ-A');
+  });
+  it('[F-446][SC-38] 이미 고른 사본의 재확인이 500이면 사본을 기준 · DDL 링크에서 빼고 확정본 + [다시 시도]', async () => {
+    const f = await open('/outputs?area=a1&snap=REQ-2026-0011', 'tmodin', (g) => {
+      g.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_OK };
+    });
+    await waitFor(() => expect($<HTMLSelectElement>('#o-ver').value).toBe('snap:REQ-2026-0011'));
+    f.queue.createExport = [{ status: 409, body: { code: 'CONFLICT_STATE', message: '산출물을 만들지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요', detail: { reason: 'ended' } } }];
+    f.queue.compliance = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }];
+    fireEvent.click($('#o-go'));
+    expect(await screen.findByText(/^사본 열람을 확인하지 못했습니다\. /)).toBeTruthy();
+    await waitFor(() => expect($<HTMLSelectElement>('#o-ver').value).toBe('conf'));
+    expect([...$<HTMLSelectElement>('#o-ver').options].map((o) => o.value)).toEqual(['conf', 'work']);
+    expect(screen.getByRole('link', { name: 'DDL 화면' }).getAttribute('href')).toBe('/ddl?area=a1&ver=3');
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect($<HTMLSelectElement>('#o-ver').value).toBe('snap:REQ-2026-0011'));
+  });
+});
+
+describe('703b — 702 실제 응답 · 오류(F-442)', () => {
+  it('[F-442][ST-R08] 다시 받기 — 그 검토용 문서가 반려 · 회수됐으면 409 CONFLICT_STATE(서버 문구) · 받지 않고 목록 다시 읽음', async () => {
+    const f = await open('/outputs?area=a1', 'tmodin', (g) => {
+      g.copies['snap:REQ-2026-0009'] = { basis: { ...REVIEW, docId: 'REQ-2026-0009', kind: 'ended', step: 'rejected' }, model: MODEL_OK };
+      g.exports = [exportItem({ id: uuidOf(5), basisKind: 'review', ver: 4, docId: 'REQ-2026-0009' })];
+    });
+    await waitFor(() => expect(document.querySelectorAll('#recent tr')).toHaveLength(1));
+    const before = sentOf(f, 'GET', EXPORTS).length;
+    fireEvent.click(screen.getByRole('button', { name: '내려받기' }));
+    expect(await screen.findByText('산출물을 내려받기하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요')).toBeTruthy();
+    await waitFor(() => expect(sentOf(f, 'GET', EXPORTS).length).toBeGreaterThan(before));
+    expect(clicks).toEqual([]);
+  });
+  it('[F-442][SC-38] 만들기 응답은 생성물 Export 꼴(UUID · 필수 칸) — 진행 조회도 그 id로', async () => {
+    const f = await open('/outputs?area=a1');
+    fireEvent.click($('#o-go'));
+    await waitFor(() => expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(1));
+    await waitFor(() => expect(sentOf(f, 'GET', `/api/v1/exports/${uuidOf(1)}`).length).toBeGreaterThan(0));
+    expect(f.exports[0]).toMatchObject({ id: uuidOf(1), dbms: 'Oracle', typeRulesVer: 1, namingTemplate: { id: 'default', ver: 1 }, piiCols: 0, snapshotHash: CONF.snapshotHash });
+  });
+});
+
+/** 가짜 서버를 직접 부른다 — 702 실제 판정 · 순서와 같은지(화면 없이) */
+async function call(f: FakeOutputs, method: string, url: string, body?: unknown): Promise<{ status: number; body: { code?: string; field?: string; detail?: Record<string, unknown>; basis?: { docId: string | null } } }> {
+  const r = await f.responder(url, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }), headers: { 'content-type': 'application/json' } });
+  if (r instanceof Response) return { status: r.status, body: {} };
+  return r as { status: number; body: never };
+}
+const DL = '/api/v1/areas/a1/ddl/download';
+const dlBody = (o: Record<string, unknown> = {}) => ({ preset: 'create', scope: 'area', expectedHash: CONF.snapshotHash, ...o });
+
+describe('수정 1(TP2703b)', () => {
+  it('[TP2703b-01] DDL 내려받기 기록(파일 보관 없음) — 가짜 서버도 실제처럼 409 detail.status done, 화면은 내려받기 흐리게 + 이유 · 요청 안 함', async () => {
+    const f = await open('/outputs?area=a1', 'tmodin', (g) => {
+      g.exports = [exportItem({ id: uuidOf(7), kind: 'ddl', preset: 'create', fileName: 'ERP_인사관리_v3.sql' })];
+    });
+    const r = await call(f, 'GET', `/api/v1/exports/${uuidOf(7)}/file`);
+    expect(r).toMatchObject({ status: 409, body: { code: 'CONFLICT_STATE', detail: { status: 'done' } } });
+    const before = sentOf(f, 'GET', `/api/v1/exports/${uuidOf(7)}/file`).length;
+    const btn = await screen.findByRole('button', { name: '내려받기' });
+    expect(btn.getAttribute('aria-disabled')).toBe('true');
+    expect(btn.title).toBe(DDL_FILE_WHY);
+    fireEvent.click(btn);
+    expect(await screen.findByText(DDL_FILE_WHY)).toBeTruthy();
+    expect(sentOf(f, 'GET', `/api/v1/exports/${uuidOf(7)}/file`).length).toBe(before);
+    expect(clicks).toEqual([]);
+  });
+  it('[TP2703b-02] 완료 문서 snap — 그 문서를 못 봐도 확정본 규칙으로 열고 docId = 볼 수 있는 완료 문서 또는 null', async () => {
+    const f = fakeOutputs(meOf('tmodin'));
+    f.copies['snap:AP-2026-0012'] = { basis: CONF, model: MODEL_OK, hidden: {} };
+    const a = await call(f, 'GET', '/api/v1/areas/a1/ddl?snap=AP-2026-0012');
+    expect(a.status).toBe(200);
+    expect(a.body.basis!.docId).toBeNull();
+    f.copies['snap:AP-2026-0013'] = { basis: { ...CONF, docId: 'AP-2026-0013' }, model: MODEL_OK };
+    const b = await call(f, 'GET', '/api/v1/areas/a1/ddl?snap=AP-2026-0012');
+    expect(b.status).toBe(200);
+    expect(b.body.basis!.docId).toBe('AP-2026-0013');
+  });
+  it('[TP2703b-02] 결재 중 버전의 작업본 — 그 결재 문서를 못 보면 403 snapshot(작업본 사본에 hidden 없이도), 볼 수 있으면 열림', async () => {
+    const f = fakeOutputs(meOf('tmodin'), { area: { version: { ver: 4, state: 'review', baseVer: 3, rev: 1 } } });
+    f.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_OK, hidden: {} };
+    const a = await call(f, 'GET', '/api/v1/areas/a1/ddl?basis=work');
+    expect(a).toMatchObject({ status: 403, body: { code: 'FORBIDDEN', detail: { reason: 'snapshot' } } });
+    delete f.copies['snap:REQ-2026-0011']!.hidden;
+    expect((await call(f, 'GET', '/api/v1/areas/a1/ddl?basis=work')).status).toBe(200);
+  });
+  it('[TP2703b-03] 내려받기 · 만들기 — 본문 형식 오류 · 사유 정규화가 기준 선택 · 사유 요구보다 먼저', async () => {
+    const f = fakeOutputs(meOf('tmodin'));
+    f.piiAttrs = ['a12'];
+    expect(await call(f, 'POST', DL, dlBody({ extra: 1 }))).toMatchObject({ status: 400, body: { code: 'VALIDATION_MALFORMED', field: 'extra' } });
+    expect(await call(f, 'POST', DL, dlBody({ preset: 'drop' }))).toMatchObject({ status: 400, body: { code: 'VALIDATION_FORMAT', field: 'preset' } });
+    expect(await call(f, 'POST', DL, dlBody({ reason: 'x'.repeat(501) }))).toMatchObject({ status: 400, body: { code: 'VALIDATION_FORMAT', field: 'reason' } });
+    expect(await call(f, 'POST', DL, dlBody({ snap: 'NONE', ver: 0 }))).toMatchObject({ status: 400, body: { code: 'VALIDATION_FORMAT', field: 'ver' } });
+    expect(await call(f, 'POST', DL, dlBody({ reason: '   ' }))).toMatchObject({ status: 400, body: { code: 'VALIDATION_REQUIRED_INPUT', field: 'reason' } });
+    expect(await call(f, 'POST', EXPORTS, { kind: 'table_def', ver: 0 })).toMatchObject({ status: 400, body: { code: 'VALIDATION_FORMAT', field: 'ver' } });
+    expect(await call(f, 'POST', EXPORTS, { kind: 'table_def', reason: '  ' })).toMatchObject({ status: 400, body: { code: 'VALIDATION_REQUIRED_INPUT', field: 'reason' } });
+    expect(await call(f, 'POST', EXPORTS, { kind: 'xlsx' })).toMatchObject({ status: 400, body: { code: 'VALIDATION_FORMAT', field: 'kind' } });
+  });
+  it('[TP2703b-03] 조회 범위 밖 — 사유 요구보다 먼저 403 FORBIDDEN_SCOPE(out.export 거절 FORBIDDEN과 구분)', async () => {
+    // 외주 모델러(조회 범위 = 담당 ERP) — 다른 시스템(RQMS) 영역
+    const f = fakeOutputs(meOf('tmod'));
+    f.system = { ...f.system, code: 'RQMS' };
+    f.piiAttrs = ['a12'];
+    expect(await call(f, 'POST', DL, dlBody())).toMatchObject({ status: 403, body: { code: 'FORBIDDEN_SCOPE' } });
+    expect(await call(f, 'POST', EXPORTS, { kind: 'table_def' })).toMatchObject({ status: 403, body: { code: 'FORBIDDEN_SCOPE' } });
+    const v = fakeOutputs(meOf('tview'));
+    v.piiAttrs = ['a12'];
+    expect(await call(v, 'POST', DL, dlBody())).toMatchObject({ status: 403, body: { code: 'FORBIDDEN' } });
+    expect(await call(v, 'POST', EXPORTS, { kind: 'table_def' })).toMatchObject({ status: 403, body: { code: 'FORBIDDEN' } });
+  });
+  it('[TP2703b-03] 만들기가 403 FORBIDDEN_SCOPE면 사유 창 없이 알리고 다시 읽어 범위 오류 화면으로', async () => {
+    const f = await open('/outputs?area=a1');
+    // 그사이 조회 범위가 바뀜(외주 모델러 · 영역 시스템이 담당 밖)
+    f.piiAttrs = ['a12'];
+    f.me = meOf('tmod');
+    f.system = { ...f.system, code: 'RQMS' };
+    fireEvent.click($('#o-go'));
+    await waitFor(() => expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(1));
+    await waitFor(() => expect(loc()).toBe(`/error?code=403&need=${encodeURIComponent('이 시스템 조회 범위').replace(/%20/g, '+')}&what=${encodeURIComponent('통합ERP 산출물').replace(/%20/g, '+')}`));
   });
 });

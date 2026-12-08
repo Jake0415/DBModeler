@@ -8,7 +8,7 @@ import { DDL_ENDED_STEP_NAME, type ApiError, type DdlBasisKind } from '@neodb/do
 import { canUser } from '@neodb/rules';
 import { meToActor, rulesCtxFor } from '../../session/access';
 import { failureSentence } from '../../session/failure';
-import type { BasisQuery, DdlBasis, GateB, GateBFinding } from './outputsPort';
+import { staleOf, stateConflictOf, type BasisQuery, type DdlBasis, type GateB, type GateBFinding } from './outputsPort';
 
 export interface DdlSearch {
   area: string | null;
@@ -184,16 +184,20 @@ export function sqlLinesOf(sql: string): string[] {
 export const copyToastOf = (n: number): string => `SQL ${n}줄을 클립보드에 복사했습니다`;
 export const downloadToastOf = (fileName: string, n: number): string => `${fileName}을(를) 내려받았습니다 — ${n}줄 · UTF-8 · 감사 로그에 기록`;
 
-const STEP_NOW: Record<string, string> = { rejected: '반려됨', withdrawn: '회수됨', done: '완료' };
+const STEP_NOW: Record<string, string> = { rejected: '반려됨', withdrawn: '회수됨' };
+/** 409 CONFLICT_STALE_REVISION detail.kind — 지금 사본 종류가 본 것과 다르면 */
+const KIND_NOW: Record<string, string> = { confirmed: '확정됨', ended: '반려 · 회수됨', work: '작업본으로 돌아감' };
 
 /**
  * 내려받기 실패(BH-ddl-039) — 상태 · 권한이 바뀐 것이면 지금 상태로 다시 읽는다(reload). 그 밖(네트워크 · 서버 오류 · 입력)은 그대로 두고 알린다.
- * 409 detail.step(지금 단계)은 계약 밖 — 있으면 괄호로 붙인다.
+ * 지금 상태(702 실제 detail)를 괄호로 붙인다 — 409 CONFLICT_STATE { reason: work · ended, step? } · 409 CONFLICT_STALE_REVISION { kind, snapshotHash }(kind가 본 것과 다를 때).
  */
 export function downloadFailOf(status: number, e: Pick<ApiError, 'code' | 'message' | 'detail'>, b: DdlBasis): { text: string; reload: boolean } {
-  if (e.code === 'CONFLICT_STATE' || e.code === 'CONFLICT_STALE_REVISION') {
-    const d = e.detail as { step?: unknown } | undefined;
-    const now = d && typeof d.step === 'string' && STEP_NOW[d.step] ? `(${STEP_NOW[d.step]})` : '';
+  const st = stateConflictOf(e);
+  const sr = staleOf(e);
+  if (st || sr) {
+    const label = st ? (st.step ? STEP_NOW[st.step] : st.reason === 'ended' ? '반려 · 회수됨' : undefined) : sr!.kind && sr!.kind !== b.kind ? KIND_NOW[sr!.kind] : undefined;
+    const now = label ? `(${label})` : '';
     return { text: b.docId ? `${b.docId}의 상태가 바뀌어${now} 내려받지 않았습니다 — 지금 상태로 다시 열었습니다` : `v${b.ver} 확정본이 바뀌어 내려받지 않았습니다 — 지금 상태로 다시 열었습니다`, reload: true };
   }
   if (e.code === 'CONFLICT_GATE_BLOCKED') return { text: e.message, reload: true };
