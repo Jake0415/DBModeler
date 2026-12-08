@@ -113,3 +113,32 @@ export function workTouch(prev: WorkState | null | undefined, lock: ModelVersion
   if (lock !== 'edit' || own(prev, ctx.ver)) return null;
   return nextWork(prev, 'doing', ctx);
 }
+
+/** PUT …/work 판정 입력 — 버전 상태 + 영역의 보관(off) · 삭제(deleted_at) */
+export interface WorkSetTarget {
+  state: ModelVersionState;
+  archived: boolean;
+  deleted: boolean;
+}
+
+/**
+ * PUT …/work 한 번의 결과 — BE는 버전 행을 잠근 뒤 이 함수 하나로 판정한다.
+ * - deny: 잠김 · 보관 · 삭제(canSetWork) — review는 409 LOCK_HELD, confirmed · archived는 409 CONFLICT_STATE, deleted는 404
+ * - stale: expectRev가 지금과 다름 — 409 CONFLICT_STALE_REVISION detail.work = 지금 기록
+ * - same: 이미 그 상태(두 번 누름 · 재시도) — 200 지금 기록 그대로, rev · 감사 · 알림 없음
+ * - set: 기록한다(nextWork) — 같은 트랜잭션에 감사(WORK_AUDIT_ACTS)
+ */
+export type WorkSetPlan =
+  | { kind: 'deny'; reason: WorkSetDenyReason }
+  | { kind: 'stale'; work: WorkState | null }
+  | { kind: 'same'; work: WorkState }
+  | { kind: 'set'; work: WorkState };
+
+export function planWorkSet(prev: WorkState | null | undefined, target: WorkSetTarget, req: { st: WorkSetSt; expectRev: number }, ctx: WorkSetCtx): WorkSetPlan {
+  const can = canSetWork(target.state, target.archived, target.deleted);
+  if (!can.ok) return { kind: 'deny', reason: can.reason };
+  const cur = own(prev, ctx.ver);
+  if (isWorkStale(prev, ctx.ver, req.expectRev)) return { kind: 'stale', work: cur };
+  if (cur && cur.st === req.st) return { kind: 'same', work: cur };
+  return { kind: 'set', work: nextWork(prev, req.st, ctx) };
+}

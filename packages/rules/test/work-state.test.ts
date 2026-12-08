@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkState } from '@neodb/domain';
-import { canSetWork, isWorkStale, nextWork, workLabel, workRevOf, workStateOf, workTouch } from '@neodb/rules';
+import { canSetWork, isWorkStale, nextWork, planWorkSet, workLabel, workRevOf, workStateOf, workTouch } from '@neodb/rules';
 
 // T-P2-G6F12 작성 상태(FB-3) 판정 — 목업 app.js 703 ~ 719(workState · workLabel · workSet · workTouch). FE(배지 · 칩) · BE(PUT work)가 함께 쓴다.
 const T1 = '2026-12-01T00:00:00.000Z';
@@ -122,5 +122,35 @@ describe('rev 비교 · 저장 때 자동 기록', () => {
     expect(workTouch(done, 'edit', { ver: 3, now: T2, by: 'tmod' })).toBeNull();
     expect(workTouch(null, 'review', { ver: 3, now: T2, by: 'tmod' })).toBeNull();
     expect(workTouch(null, 'confirmed', { ver: 3, now: T2, by: 'tmod' })).toBeNull();
+  });
+});
+
+describe('planWorkSet — PUT …/work 한 번의 판정(거부 → rev 다름 → 그대로 → 기록)', () => {
+  const ctx = { ver: 3, now: T2, by: 'tmod' };
+  const live = { state: 'edit', archived: false, deleted: false } as const;
+
+  it('[BH-model-532] 잠김 · 보관 · 삭제가 먼저 — rev가 달라도 거부 이유를 돌려준다', () => {
+    expect(planWorkSet(doing, { ...live, state: 'review' }, { st: 'done', expectRev: 99 }, ctx)).toEqual({ kind: 'deny', reason: 'review' });
+    expect(planWorkSet(doing, { ...live, state: 'confirmed' }, { st: 'done', expectRev: 1 }, ctx)).toEqual({ kind: 'deny', reason: 'confirmed' });
+    expect(planWorkSet(doing, { ...live, archived: true }, { st: 'done', expectRev: 1 }, ctx)).toEqual({ kind: 'deny', reason: 'archived' });
+    expect(planWorkSet(doing, { ...live, deleted: true }, { st: 'done', expectRev: 1 }, ctx)).toEqual({ kind: 'deny', reason: 'deleted' });
+  });
+
+  it('[BH-model-533] 화면이 본 rev와 다르면 stale — 지금 기록을 함께 돌려준다(화면이 새로 맞춘다)', () => {
+    expect(planWorkSet(done, live, { st: 'doing', expectRev: 1 }, ctx)).toEqual({ kind: 'stale', work: done });
+    expect(planWorkSet(null, live, { st: 'done', expectRev: 3 }, ctx)).toEqual({ kind: 'stale', work: null });
+    expect(planWorkSet({ ...done, ver: 2 }, live, { st: 'done', expectRev: 2 }, ctx)).toEqual({ kind: 'stale', work: null });
+  });
+
+  it('[BH-model-530][BH-model-531] 기록 — 작업 완료 표시 · 풀기(rev + 1)', () => {
+    expect(planWorkSet(doing, live, { st: 'done', expectRev: 1 }, ctx)).toEqual({ kind: 'set', work: { ver: 3, st: 'done', rev: 2, startAt: T1, doneAt: T2, by: 'tmod' } });
+    expect(planWorkSet(done, live, { st: 'doing', expectRev: 2 }, ctx)).toEqual({ kind: 'set', work: { ver: 3, st: 'doing', rev: 3, startAt: T1 } });
+    expect(planWorkSet(null, live, { st: 'done', expectRev: 0 }, ctx)).toEqual({ kind: 'set', work: { ver: 3, st: 'done', rev: 1, startAt: T2, doneAt: T2, by: 'tmod' } });
+    expect(planWorkSet(null, live, { st: 'doing', expectRev: 0 }, ctx)).toEqual({ kind: 'set', work: { ver: 3, st: 'doing', rev: 1, startAt: T2 } });
+  });
+
+  it('[BH-model-533] 이미 같은 상태면 same — rev · 감사 없이 지금 기록 그대로(두 번 누름)', () => {
+    expect(planWorkSet(done, live, { st: 'done', expectRev: 2 }, ctx)).toEqual({ kind: 'same', work: done });
+    expect(planWorkSet(doing, live, { st: 'doing', expectRev: 1 }, ctx)).toEqual({ kind: 'same', work: doing });
   });
 });
