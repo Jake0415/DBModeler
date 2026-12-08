@@ -32,16 +32,29 @@ export function snapshotKindOf(o: { snapshotId: string; version: { state: string
 }
 
 /**
- * 열람 판정(F-449): 확정본은 모델 열람(호출 쪽이 영역 범위를 이미 봄)으로 허용 — docId는 볼 수 있는 문서, 없으면 승인(done) 문서 id(D-063). 결재 중 · 반려 · 회수 사본은 볼 수 있는 문서가 있어야(없으면 null → 404).
+ * 확정을 만든 문서(TP2604f-04 · D-063 보완) — 확정은 review 버전에서 마지막 승인 한 번으로만 일어난다(model-effects confirm: review → confirmed, 같은 트랜잭션에서
+ * 그 문서가 step=done). 확정된 버전에는 확정 신청(state=edit 필요)도 다시 할 수 없으므로 같은 버전 사본에 done 문서가 생기는 길은 그 하나뿐이다.
+ * 그래서 사본의 done 문서 중 가장 먼저 끝난 것(done_at → 신청 시각 → 번호 오름차순)이 확정을 만든 문서다. 반려 · 회수 문서는 고르지 않는다. 없으면(이전 판 자료) null.
+ */
+export function confirmingDocOf(docs: readonly DocWithHist[]): DocRow | null {
+  const at = (r: DocRow) => new Date(r.doneAt ?? r.createdAt).getTime();
+  const done = docs.map((d) => d.row).filter((r) => r.step === 'done');
+  done.sort((x, y) => at(x) - at(y) || new Date(x.createdAt).getTime() - new Date(y.createdAt).getTime() || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
+  return done[0] ?? null;
+}
+
+/**
+ * 열람 판정(F-449): 확정본은 모델 열람(호출 쪽이 영역 범위를 이미 봄)으로 허용 — docId는 그 확정을 만든 문서(confirmingDocOf, D-063 · TP2604f-04)로,
+ * 호출자가 그 문서를 볼 수 있든 없든 같다(문서 내용은 approvalsGet이 따로 판정 — 못 보면 404). 확정을 만든 문서가 없으면(이전 판 자료) 볼 수 있는 문서, 그것도 없으면 null.
+ * 결재 중 · 반려 · 회수 사본은 볼 수 있는 문서가 있어야(없으면 null → 404).
  */
 export function snapshotAccess(ctx: RulesCtx, me: Actor | undefined, kind: ModelSnapshotKind, docs: readonly DocWithHist[]): { docId: string | null } | null {
+  if (kind === 'confirmed') {
+    const made = confirmingDocOf(docs);
+    return { docId: made ? made.id : (visibleDocOf(ctx, me, docs)?.id ?? null) };
+  }
   const seen = visibleDocOf(ctx, me, docs);
-  if (seen) return { docId: seen.id };
-  if (kind !== 'confirmed') return null;
-  // D-063(T-P2-604f): 확정본은 모델 열람 범위로 공개 — 볼 수 있는 문서가 없어도 그 사본을 승인한(step=done) 가장 최근 문서 id만 준다.
-  // 화면이 ?snap=<완료 문서>를 그 확정 버전 사본으로 이을 수 있게(BH-model-007). 문서 내용은 여전히 approvalsGet 404
-  const done = docs.filter((d) => d.row.step === 'done').sort((x, y) => newer(x.row, y.row))[0];
-  return { docId: done ? done.row.id : null };
+  return seen ? { docId: seen.id } : null;
 }
 
 /**

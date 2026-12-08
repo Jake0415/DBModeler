@@ -308,7 +308,7 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect((await req('GET', `/approvals/${docId}`, { who: 'tview' })).status).toBe(404);
     });
 
-    it('[F-449][D-063] 확정본에 문서 2개(볼 수 있는 것 1 · 0) — tview 200, docId = 볼 수 있는 최근 것 / 볼 수 있는 것이 없으면 승인(done) 문서 id', async () => {
+    it('[F-449][D-063][TP2604f-04] 확정본에 나중 done 문서 2개(볼 수 있는 것 1 · 0)가 더 이어져도 — docId = 확정을 만든 승인 문서(누가 보든 같음) · 그 문서는 tview에게 404', async () => {
       const r0 = await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who: 'tview' });
       expect(r0.status, JSON.stringify(r0.body)).toBe(200);
       expect(r0.body).toMatchObject({ kind: 'confirmed', docId, meta: { id: snapId } });
@@ -319,13 +319,14 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       await mk('REQ-2099-0001', '2099-01-01T00:00:00Z', ['tview']);
       await mk('REQ-2099-0002', '2099-02-01T00:00:00Z', []);
       const r = await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who: 'tview' });
-      expect(r.body).toMatchObject({ kind: 'confirmed', docId: 'REQ-2099-0001' });
-      // 결재 역할(DA)은 끝난 문서를 모두 본다 — 가장 최근
-      expect((await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who: 'tda' })).body).toMatchObject({ docId: 'REQ-2099-0002' });
-      expect((await req('GET', `/areas/${eHr}/versions`, { who: 'tview' })).body).toMatchObject({ items: [{ ver: 2 }, { ver: 1, docId: 'REQ-2099-0001' }] });
+      expect(r.body).toMatchObject({ kind: 'confirmed', docId });
+      expect((await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who: 'tda' })).body).toMatchObject({ docId });
+      expect((await req('GET', `/areas/${eHr}/versions`, { who: 'tview' })).body).toMatchObject({ items: [{ ver: 2 }, { ver: 1, docId }] });
+      // tview는 확정을 만든 문서 상세를 못 본다(404) — 화면은 목록 docId로 사본을 열고 결재 링크만 숨긴다
+      expect((await req('GET', `/approvals/${docId}`, { who: 'tview' })).status).toBe(404);
     });
 
-    it('[TP2602-05] 확정본에 끝난 상태가 다른 연결 문서(승인 · 회수) — 목록 docId = 사본 조회 docId(열람할 수 있는 가장 최근 문서)', async () => {
+    it('[TP2602-05][TP2604f-04] 확정본에 끝난 상태가 다른 연결 문서(승인 · 회수) — 목록 docId = 사본 조회 docId = 확정을 만든 승인 문서', async () => {
       await pg.owner.db.insert(D).values({
         id: 'REQ-2099-0003', type: 'model', step: 'withdrawn', line: ['da', 'final'], systemCode: 'ERP', req: 'tmod2', cc: ['tview'], key: `model:${eHr}`, area: eHr, modelVer: 1,
         title: '회수한 문서', why: '같은 사본', snapshotId: snapId, snapshotHash: snapHash, createdAt: new Date('2099-03-01T00:00:00Z'), doneAt: new Date('2099-03-01T00:00:00Z'),
@@ -336,8 +337,8 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
         const item = (list.body.items as Array<{ ver: number; docId: string | null }>).find((x) => x.ver === 1)!;
         expect(item.docId, who).toBe(snap.body.docId);
       }
-      // DA는 끝난 문서를 모두 본다 — 회수 문서가 가장 최근
-      expect((await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who: 'tda' })).body).toMatchObject({ docId: 'REQ-2099-0003' });
+      // 회수 문서가 가장 최근이고 볼 수 있어도 확정본 docId는 확정을 만든 문서
+      for (const who of ['tda', 'tview']) expect((await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who })).body, who).toMatchObject({ docId });
     });
 
     it('[ARCH-13.1] 다음 작업 버전 — 이미 열린 v2 200 created false · 확정 전 v2에서 409 not_confirmed · 없는 v9 404(F-505) · 행이 없으면 201', async () => {

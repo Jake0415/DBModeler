@@ -79,6 +79,8 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
   /** 저장소를 쓸 수 있나 — 확인 전 null */
   let usable: boolean | null = null;
   let dead = false;
+  /** 열람 거부(review-hidden)로 걷어 냄 — 쓰기를 더 하지 않는다(TP2604f-02) */
+  let purged = false;
   let pendT: ReturnType<typeof setTimeout> | null = null;
   let clearP: Promise<boolean> | null = null;
   /** 큐에 든(끝나지 않은) 쓰기 수 · ACK 정리를 이미 큐에 넣었나 */
@@ -137,6 +139,7 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
     writing += 1;
     return enqueue(async () => {
       try {
+        if (purged) return null;
         const r = await ctx.store.save({ user: ctx.user, area: ctx.area, areaName: ctx.areaName, ver: ctx.ver, why, base: c.base, copy: c.copy, update: c.update, key });
         if (r.ok) {
           held = { base: c.base, baseSig: sigOf(c.base), sig: c.sig };
@@ -242,7 +245,30 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
   };
   session.doc.on('update', onDocUpdate);
   let lastSig = '';
+  /**
+   * 열람 거부(review-hidden — TP2604f-02): 제출본 기준본이 이 브라우저에 남지 않게 — 예약을 멈추고, 진행 중인 쓰기가 끝난 차례(큐)에
+   * 이 사용자의 이 문서(영역 · 버전) 사본을 모두 지운다. 열람 거부는 신청자 · 결재선이 아닌 사람에게만 오므로 그 제출본의 편집자가 아니다.
+   */
+  const purge = (): Promise<void> => {
+    purged = true;
+    dead = true;
+    if (pendT) clearTimeout(pendT);
+    pendT = null;
+    off();
+    session.doc.off('update', onDocUpdate);
+    held = null;
+    return enqueue(async () => {
+      if (usable === false) return;
+      await ctx.store.del(ctx.user, key);
+      for (const c of await ctx.store.list(ctx.user, ctx.area)) if (c.ver === ctx.ver) await ctx.store.del(ctx.user, c.key);
+    }).catch(() => undefined);
+  };
+  let purgeP: Promise<void> | null = null;
   const onState = (s: SessionState) => {
+    if (s.hidden && !purged) {
+      purgeP = purge();
+      return;
+    }
     if (dead || !session.keepSource || !usable) return;
     if (stuck(s)) {
       // 같은 상태 · 같은 화면이면 다시 쓰지 않는다(markKept가 부르는 갱신 포함)
@@ -272,7 +298,7 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
       const s = session.getState();
       return keepLatest(why ?? (s.save.why ? s.save.why : '이동 전 보관'), LEAVE_WAIT_MS);
     },
-    settle: () => queue.then(
+    settle: () => (purgeP ?? Promise.resolve()).then(() => queue).then(
       () => undefined,
       () => undefined,
     ),
@@ -283,6 +309,10 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
     },
     destroy() {
       if (dead) return;
+      if (session.getState().hidden) {
+        purgeP ??= purge();
+        return;
+      }
       // 세션이 닫히기 전 — (서버 기준본, 화면)을 지금 떠 두고, 덮이지 않았으면 큐(예약된 삭제 뒤)에 쓰기로 넣는다(R4-02)
       if (usable !== false && !confirmedAll() && !covered()) {
         const c = capture();

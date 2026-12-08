@@ -46,6 +46,7 @@ import { ConfirmPanel } from '../model-confirm/ConfirmPanel';
 import { SNAP_RO, confirmHostOf, snapOf } from '../model-confirm/host';
 import { useConfirmCtl } from '../model-confirm/useConfirmCtl';
 import { sourceKey, useDocSource } from '../model-confirm/docSource';
+import { markHidden } from '../model-confirm/hiddenGate';
 import { useModelG, useViewState } from './views/useModelG';
 import { itemsInView } from './views/viewModel';
 import { liveItems } from '@neodb/model-doc';
@@ -137,6 +138,7 @@ function ModelScreen({ area, system }: { area: Area; system: System }) {
   const search = useMemo(() => parseModelSearch(loc.search), [loc.search]);
   const me = useMeData();
   const api = useApi();
+  const qc = useQueryClient();
   const [open, setOpen] = useState<OpenDoc | null>(null);
   const perf = search.perf;
   // T-P2-604f: 사본 · 결재 중 숨김이면 공동 편집 문서 대신 사본 본문(없으면 빈 문서)을 조회 전용으로 연다 — 열린 공동 편집 문서는 닫는다(BH-model-008)
@@ -172,7 +174,16 @@ function ModelScreen({ area, system }: { area: Area; system: System }) {
     const keeper = perf ? null : attachKeep(s, { store: recoverStore(), user: me.id, area: area.id, areaName: area.name, ver: area.version.ver, onFail: () => keepFail.fn?.() });
     const o: OpenDoc = { session: s, view: createDocView(s.doc), um, rg: ed.remoteGuard(s.doc, um), closed: false, beforeClose: new Set(), keeper, keepFail };
     setOpen(o);
+    // TP2604f-01 · 03: 열람 거부(review-hidden)는 일반 잠금과 다른 사건 — 받는 즉시 이 영역의 사본 · 결재 상세 캐시를 비우고 목록을 다시 읽는다.
+    // 판정(useDocSource)은 그 목록이 올 때까지 빈 캔버스 → 이 effect가 정리되며 세션을 닫는다(복구 사본은 keep.ts가 이미 걷어 냄)
+    let hid = false;
+    const offHidden = s.subscribe((st) => {
+      if (!st.hidden || hid) return;
+      hid = true;
+      markHidden(qc, area.id);
+    });
     return () => {
+      offHidden();
       // 닫기 전에 — 기다리던 확정 입력을 지금 반영(TP2406R2-01)
       for (const fn of [...o.beforeClose]) fn();
       o.beforeClose.clear();

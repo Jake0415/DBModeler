@@ -15,6 +15,7 @@ import { useApi } from '../../context';
 import { isLive } from '../approvals/apprRules';
 import type { SnapView } from './confirmRules';
 import { getSnapshot, type ModelVersionList } from './modelVersionsPort';
+import { listAfterHidden, snapKeyPrefix, useHiddenAt } from './hiddenGate';
 
 export type SnapPlan = SnapView | { kind: 'redirect'; to: string };
 
@@ -88,11 +89,19 @@ async function confirmedCopy(api: ApiClient, areaId: string, snap: string, list:
 export function useSnapView(areaId: string, snap: string | null, list: ModelVersionList | null, listAt: number): SnapView {
   const api = useApi();
   const nav = useNavigate();
+  // TP2604f-03: 열람 거부(review-hidden) 뒤에는 거부 뒤에 받은 목록으로만 다시 판정한다 — 그 전 목록으로 제출본 사본이 캐시에 다시 들어오지 않게
+  const hiddenAt = useHiddenAt(areaId);
   const q = useQuery({
-    queryKey: ['model-snap', areaId, snap, listAt],
+    queryKey: [...snapKeyPrefix(areaId), snap, listAt],
     queryFn: () => loadSnapView(api, areaId, snap, list!),
-    enabled: !!list,
+    enabled: !!list && listAfterHidden(listAt, hiddenAt),
     staleTime: Infinity,
+    // 목록을 다시 읽는 동안(새 listAt 키) 같은 주소의 앞 판정을 유지 — 띠 · 버튼이 깜박여 사라지지 않게.
+    // 단 열람 거부 전에 받은 목록의 판정(제출본을 보던 것)은 이어 쓰지 않는다(TP2604f-03)
+    placeholderData: (prev, prevQuery) => {
+      const k = prevQuery?.queryKey as readonly unknown[] | undefined;
+      return k && k[2] === snap && listAfterHidden(Number(k[3]), hiddenAt) && listAfterHidden(listAt, hiddenAt) ? prev : undefined;
+    },
   });
   const plan = q.data;
   useEffect(() => {
