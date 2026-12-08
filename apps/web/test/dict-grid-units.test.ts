@@ -46,6 +46,7 @@ import {
   stateOf,
   sugDom,
   tabOfParam,
+  whyNot,
   withChanges,
   withSel,
   type Built,
@@ -370,10 +371,20 @@ describe('직접 등록 표 — 고칠 행', () => {
     expect(editRowOf(detailOf('term', { id: 'T-1' })).dom).toBe('번호V20');
   });
   it('[SC-11][BH-dict-grid-064] 고칠 수 있는 항목 — 기관 · 승인된 판 · 이 화면 종류', () => {
-    expect(editable({ src: 'org', ver: 1, kind: 'word' })).toBe(true);
-    expect(editable({ src: 'common', ver: 1, kind: 'word' })).toBe(false);
-    expect(editable({ src: 'org', ver: 0, kind: 'word' })).toBe(false);
-    expect(editable({ src: 'org', ver: 1, kind: 'code' })).toBe(false);
+    const P = [{ docId: 'REQ-2026-0009' }];
+    expect(editable({ src: 'org', ver: 1, kind: 'word', pending: [] })).toBe(true);
+    expect(editable({ src: 'common', ver: 1, kind: 'word', pending: [] })).toBe(false);
+    expect(editable({ src: 'org', ver: 0, kind: 'word', pending: [] })).toBe(false);
+    expect(editable({ src: 'org', ver: 1, kind: 'code', pending: [] })).toBe(false);
+    expect(editable({ src: 'org', ver: 1, kind: 'word', pending: P })).toBe(false);
+    // [TPG6F04-07] 뺀 사유(목업 addEditIds why)
+    expect(whyNot(null, '원문')).toBe('없음');
+    expect(whyNot({ src: 'org', ver: 1, kind: 'word', pending: P }, '원문')).toBe('REQ-2026-0009 신청 중');
+    expect(whyNot({ src: 'org', ver: 1, kind: 'word', pending: [{}] }, '원문')).toBe('신청 중');
+    expect(whyNot({ src: 'common', ver: 1, kind: 'code', pending: [] }, '원문')).toBe('원문');
+    expect(whyNot({ src: 'common', ver: 1, kind: 'word', pending: [] }, '원문')).toBe('공통 표준');
+    expect(whyNot({ src: 'org', ver: 0, kind: 'word', pending: [] }, '원문')).toBe('승인 전');
+    expect(whyNot({ src: 'org', ver: 1, kind: 'code', pending: [] }, '원문')).toBe('이 화면에서 고치지 않는 종류');
   });
   it('[SC-11][BH-dict-grid-071] 바꾼 칸의 지적만 — 자기 이름 · 자기 동의어 겹침은 빼고, 이름을 바꾸면 과거 이름 경고', () => {
     const r = word();
@@ -420,7 +431,8 @@ describe('직접 등록 표 — 바구니 표', () => {
     expect(rowFromItem(items[0]!)).toMatchObject({ bkey: 'a', v: { cls: '코드', ty: 'C', len: '3', allow: 'A, B', sec: '개인정보', scope: '공통' } });
     expect(rowFromItem(items[0]!)!.v.name).toBeUndefined();
     expect(rowFromItem(items[1]!)!.v).toMatchObject({ name: '제출', abbr: 'SBMT', fmt: 'Y', scope: 'HR', eng: 'Submit' });
-    expect(rowFromItem(items[4]!)).toMatchObject({ an: '제출일자', v: { dom: '연월일C8' } });
+    // [TPG6F04-03] 바구니에 적힌 용어 약어는 자동 채움이 덮지 않는다
+    expect(rowFromItem(items[4]!)).toMatchObject({ an: '제출일자', abbrT: true, v: { dom: '연월일C8' } });
     expect(rowFromItem({ key: 'h', kind: 'domain', op: 'add', name: '자유이름', abbr: '' })!.v.cls).toBe('자유이름');
     expect(rowFromItem({ key: 'i', kind: 'domain', op: 'add', name: '', abbr: '', vals: { cls: '금액', dataType: 'N', len: '15', scale: '2' } })!.v).toMatchObject({ cls: '금액', ty: 'N', len: '15', sc: '2' });
     expect(rowFromItem(items[2]!)).toBeNull();

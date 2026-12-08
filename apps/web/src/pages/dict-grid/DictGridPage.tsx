@@ -61,6 +61,8 @@ import {
   pastedValue,
   reflectBasket,
   resolveOpt,
+  rowSig,
+  whyNot,
   stateOf,
   sugDom,
   tabOfParam,
@@ -146,7 +148,16 @@ interface PasteInfo {
   warn: boolean;
 }
 
+/**
+ * 계정이 바뀌면 화면을 새로 만든다(TPG6F04-02 · D-056) — 같은 경로에서 /auth/me가 다른 사용자를 주어도 SessionGate는 이 화면을 다시
+ * 마운트하지 않는다(MeContext 값만 바뀜). key로 갈아 끼워 새 계정 저장본으로 시작하고, 이전 계정 화면의 상태 · 비동기 결과 · 실행 취소는 버려진다.
+ */
 export function DictGridPage() {
+  const me = useMeData();
+  return <DictGridInner key={me.id} />;
+}
+
+function DictGridInner() {
   useDocTitle('직접 등록 · NeoDB');
   const api = useApi();
   const me = useMeData();
@@ -187,6 +198,19 @@ export function DictGridPage() {
   const tabAnchor = useRef<{ r: number; c: number } | null>(null);
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const details = useRef(new Map<string, DictItemDetail>());
+  /** 화면이 살아 있는가 — 떠난 뒤 온 응답은 알림도 띄우지 않는다 */
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  /** 편집 세대 — 작성 방식을 바꾸거나 칸에 값을 넣으면 올린다. 그 전에 시작한 요청의 늦은 응답은 지금 화면을 바꾸지 않는다(TPG6F04-04) */
+  const gen = useRef(0);
+  const touch = () => {
+    gen.current++;
+  };
 
   /** 상태 고침 — 판(복사본)을 고쳐 넣는다 */
   const mutate = (fn: (s: GridState) => void) =>
@@ -221,6 +245,8 @@ export function DictGridPage() {
   }, []);
 
   const isBk = S.mode === 'basket' && !!S.bk;
+  /** 바구니를 읽는 중 — 그동안 보이는 표(작성 행)는 잠근다 */
+  const bkLoading = S.mode === 'basket' && !S.bk;
   const D: { rows: Record<GridKind, GridRow[]>; edit: EditRow[] } = isBk ? S.bk! : S;
   const isEdit = S.mode === 'edit' || (isBk && S.bk!.view === 'edit');
   const lk: Lookup = useMemo(
@@ -313,7 +339,8 @@ export function DictGridPage() {
   }, [D, lk, isBk, basket.items]);
   const sigOf = (it: unknown) => JSON.stringify(it);
   useEffect(() => {
-    if (!checkList.length) return;
+    // 권한이 없으면 서버 검사를 보내지 않는다(403 — TPG6F04-05)
+    if (!checkList.length || RO) return;
     let live = true;
     const h = setTimeout(() => {
       void api.call('dictionaryCheckItems', { body: { items: checkList.map((x) => x.it) as never } }).then((r) => {
@@ -331,13 +358,13 @@ export function DictGridPage() {
   }, [checkList]);
 
   /* ---- 행 판정(목업 compute) ---- */
-  const PROBS = useMemo(() => {
+  const buildProbs = (sv: ReadonlyMap<string, SrvRes>) => {
     const P = new Map<string, Prob[]>();
     const items = new Map(checkList.map((x) => [x.rid, x]));
     const base = (rid: string): Prob[] => {
       const x = items.get(rid);
       if (!x) return [];
-      const s = srv.get(rid);
+      const s = sv.get(rid);
       if (s && s.sig === sigOf(x.it)) return s.ps.map((p) => ({ f: p.f, lvl: p.lvl, msg: p.msg, ...(p.rule ? { rule: p.rule } : {}) }));
       // 서버 결과 전 — 정책 칸 규칙 + 같은 표 이름 겹침
       const ps: Prob[] = DEFAULT_CHECK.check(x.row, []).map((p) => ({ f: p.f, lvl: p.lvl, msg: p.msg }));
@@ -361,7 +388,31 @@ export function DictGridPage() {
     }
     for (const r of D.edit) P.set(r.rid, withSel(editColsOf(r.k, cctx), r, true, editProbs(r, base(r.rid)), focus));
     return P;
-  }, [checkList, srv, D, focus, lk]);
+  };
+  const PROBS = useMemo(() => buildProbs(srv), [checkList, srv, D, focus, lk]);
+  /**
+   * 담기 · 반영에 쓸 판정(TPG6F04-06 — 목업은 실행할 때 다시 검사한다): 지금 입력에 대한 서버 판정이 이미 와 있으면 그것, 아니면 지금 받아 온다.
+   * 검사하지 못했거나 기다리는 사이 입력이 바뀌었으면 null(실행하지 않음).
+   */
+  const verdict = async (): Promise<ReadonlyMap<string, Prob[]> | null> => {
+    if (checkList.every((x) => srv.get(x.rid)?.sig === sigOf(x.it))) return PROBS;
+    const g = gen.current;
+    const r = await api.call('dictionaryCheckItems', { body: { items: checkList.map((x) => x.it) as never } });
+    if (!alive.current) return null;
+    if (!r.ok) {
+      toast('사전 검사를 하지 못했습니다 — 다시 시도하세요', 'danger');
+      return null;
+    }
+    if (g !== gen.current) {
+      toast('검사하는 동안 입력이 바뀌었습니다 — 다시 누르세요', 'info');
+      return null;
+    }
+    const m = new Map<string, SrvRes>();
+    const byKey = new Map(r.data.results.map((x) => [x.key, x.problems as Prob[]]));
+    for (const x of checkList) m.set(x.rid, { sig: sigOf(x.it), ps: byKey.get(x.rid) ?? [] });
+    setSrv(m);
+    return buildProbs(m);
+  };
   const probsOf = (rid: string) => PROBS.get(rid) ?? [];
   const stOf = (r: GridRow | EditRow, k: GridKind, edit: boolean): RowState => stateOf(r, k, edit, probsOf(r.rid));
   const counts = (k: GridKind, edit: boolean) => countOf((edit ? D.edit.filter((r) => r.k === k) : D.rows[k]).map((r) => stOf(r, k, edit)));
@@ -379,13 +430,12 @@ export function DictGridPage() {
     }
     return null;
   };
-  const why = (d: DictItemDetail | null) => (!d ? '없음' : d.kind === 'code' && d.src === 'common' ? COMMON_RO : d.src !== 'org' ? '공통 표준' : d.ver <= 0 ? '승인 전' : '이 화면에서 고치지 않는 종류');
   const loadEdits = async (L: ReadonlyArray<{ id: string; kind?: DictKind }>): Promise<{ added: EditRow[]; bad: string[] }> => {
     const added: EditRow[] = [];
     const bad: string[] = [];
     for (const x of L) {
       const d = await detailOf(x.id, x.kind);
-      if (!d || !editable(d)) bad.push(`${x.id}(${why(d)})`);
+      if (!d || !editable(d)) bad.push(`${x.id}(${whyNot(d, COMMON_RO)})`);
       else added.push(editRowOf(d));
     }
     return { added, bad };
@@ -393,6 +443,7 @@ export function DictGridPage() {
   useEffect(() => {
     const ids = qs0.get('ids');
     if (!ids) return;
+    const g0 = gen.current;
     void loadEdits(
       ids
         .split(',')
@@ -400,14 +451,17 @@ export function DictGridPage() {
         .filter(Boolean)
         .map((id) => ({ id })),
     ).then(({ added, bad }) => {
+      if (!alive.current) return;
+      // 요청을 시작한 뒤 작성 방식을 바꿨거나 값을 넣었으면 고칠 목록에만 넣는다(TPG6F04-04). 주소에 명시한 탭 · 방식이 우선(TPG6F04-08 — 목업 986 ~ 989)
+      const same = g0 === gen.current;
+      const tb = tabOfParam(qs0.get('tab'));
+      const first = added[0];
       mutate((s) => {
-        s.mode = 'edit';
         const fresh = added.filter((r) => !s.edit.some((e) => e.id === r.id));
         s.edit.push(...fresh);
-        const first = added[0] ?? s.edit[s.edit.length - 1];
-        if (first) s.tab = first.k;
+        if (same && !tb && first) s.tab = first.k;
       });
-      if (added[0]) setQk(added[0].k === 'entity-term' ? 'entity' : added[0].k);
+      if (same && !tb && first) setQk(first.k === 'entity-term' ? 'entity' : first.k);
       if (bad.length) toast(`고칠 수 없는 항목은 넣지 않았습니다: ${bad.join(', ')}`, 'info');
     });
   }, []);
@@ -428,7 +482,10 @@ export function DictGridPage() {
       });
       return then?.();
     }
+    const g = gen.current;
     void loadBk(cur?.view).then((B) => {
+      // 읽는 사이 작성 방식을 바꿨거나 값을 넣었으면 늦은 답은 버린다(TPG6F04-04)
+      if (!alive.current || g !== gen.current) return;
       mutate((s) => {
         s.bk = B;
         s.mode = 'basket';
@@ -456,7 +513,12 @@ export function DictGridPage() {
         if (!r) return setFound({ L: [], total: 0 });
         const L = r.items.filter((d) => (d.src === 'org' && d.ver > 0 && isGridKind(d.kind)) || (d.kind === 'code' && d.src === 'common' && (qk === 'code' || !!qq)));
         L.sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }));
-        setFound({ L, total: Math.max(r.total, L.length) });
+        // 진행 중 신청이 있는 항목은 뺀다 — ?ids= 와 같은 자격 함수(TPG6F04-07). 상세를 읽지 못한 항목은 두고, 넣을 때 다시 가린다
+        void Promise.all(L.map((d) => (d.src === 'org' ? detailOf(d.id, d.kind) : null))).then((dd) => {
+          if (!live) return;
+          const out = L.filter((_, i) => !dd[i] || editable(dd[i]!));
+          setFound({ L: out, total: Math.max(r.total - (r.items.length - out.length), out.length) });
+        });
       });
     }, 150);
     return () => {
@@ -508,6 +570,7 @@ export function DictGridPage() {
 
   /** 칸 값 넣기(목업 setCell + afterSet) */
   const setCell = (rid: string, c: GridCol, val: string, typed: boolean) => {
+    touch();
     mutate((s) => {
       if (isEdit) {
         const r = editList(s).find((x) => x.rid === rid);
@@ -698,6 +761,7 @@ export function DictGridPage() {
     const body = (e.clipboardData.getData('text/plain') || e.clipboardData.getData('text') || '').replace(/\r/g, '').replace(/\n+$/, '');
     if (!/[\t\n]/.test(body)) return;
     e.preventDefault();
+    touch();
     const s = clone(SR.current);
     const Dx = s.mode === 'basket' && s.bk ? s.bk : s;
     const snap = JSON.stringify({ rows: Dx.rows, edit: Dx.edit });
@@ -878,13 +942,17 @@ export function DictGridPage() {
 
   /* ---- 담기 · 반영 · 지우기 ---- */
   const openBasket = { label: '바구니 열기', fn: () => void nav('/dictionary?basket=1') };
-  const reflect = () => {
+  type St = (r: GridRow | EditRow, k: GridKind, edit: boolean) => RowState;
+  const reflect = (stOf: St) => {
     const B = S.bk!;
+    // 불러올 때 값 그대로인 행은 바구니의 지금 값을 둔다 — 다른 탭에서 고친 내용을 덮지 않는다(TPG6F04-03)
+    const same = (r: GridRow | EditRow) => !!r.bkey && B.base?.[r.bkey] === rowSig(r);
     const built = new Map<string, Built>();
     const adds: BasketRow[] = [];
     let errN = 0;
     for (const kk of KINDS)
       B.rows[kk].forEach((r) => {
+        if (same(r)) return void built.set(r.bkey!, 'keep');
         const s = stOf(r, kk, false);
         if (s === 'empty') return r.bkey ? void built.set(r.bkey, null) : undefined;
         if (s === 'err') {
@@ -897,6 +965,10 @@ export function DictGridPage() {
         else adds.push(it);
       });
     for (const r of B.edit) {
+      if (same(r)) {
+        built.set(r.bkey!, 'keep');
+        continue;
+      }
       const s = stOf(r, r.k, true);
       if (s === 'none') {
         if (r.bkey) built.set(r.bkey, null);
@@ -924,10 +996,19 @@ export function DictGridPage() {
     );
     toast(`바구니에 반영했습니다 — 고침 ${res.upd} · 새로 ${res.add} · 뺌 ${res.rm}${res.dup ? ` · 이미 있는 ${res.dup}건 건너뜀` : ''}${errN ? ` · 오류 ${errN}행은 바구니의 원래 내용 유지` : ''}`, 'success', [openBasket]);
   };
-  const send = () => {
+  const sending = useRef(false);
+  const send = async () => {
     if (RO) return deny();
+    if (sending.current) return;
     hidePaste();
-    if (isBk) return reflect();
+    // 최신 입력에 대한 서버 판정이 끝난 결과로 실행한다(TPG6F04-06)
+    sending.current = true;
+    const P = await verdict().finally(() => {
+      sending.current = false;
+    });
+    if (!P) return;
+    const stOf: St = (r, kk, edit) => stateOf(r, kk, edit, P.get(r.rid) ?? []);
+    if (isBk) return reflect(stOf);
     const list: Array<{ rid: string; row: BasketRow }> = [];
     let errN = 0;
     if (isEdit)
@@ -979,7 +1060,9 @@ export function DictGridPage() {
 
   /* ---- 방식 · 탭 · 찾기 ---- */
   const setMode = (m: Mode) => {
-    if (m === S.mode) return;
+    touch();
+    // 바구니를 읽다 만 상태(늦은 답을 버림)에서는 다시 누르면 다시 읽는다
+    if (m === S.mode && !(m === 'basket' && !S.bk)) return;
     hidePaste();
     if (m === 'basket') return enterBasket(false);
     mutate((s) => {
@@ -1016,12 +1099,20 @@ export function DictGridPage() {
     if (!picked.size) return toast('찾기 결과에서 고칠 항목을 고르세요', 'info');
     const L = [...picked].map((id) => ({ id, kind: found?.L.find((x) => x.id === id)?.kind }));
     setPicked(new Set());
-    const { added } = await loadEdits(L);
-    const fresh = added.filter((r) => !editList(SR.current).some((e) => e.id === r.id));
-    if (!fresh.length) return;
+    // 넣을 목록은 누른 때의 것(바구니 표 / 고치기) — 응답이 늦어도 그 목록에 넣는다(TPG6F04-04 · 목업 955 ~ 966)
+    const toBk = isBk;
+    const g = gen.current;
+    const { added, bad } = await loadEdits(L);
+    if (!alive.current) return;
+    if (bad.length) toast(`고칠 수 없는 항목은 넣지 않았습니다: ${bad.join(', ')}`, 'info');
+    const target = (s: GridState) => (toBk ? s.bk?.edit : s.edit);
+    const fresh = added.filter((r) => !(target(SR.current) ?? []).some((e) => e.id === r.id));
+    if (!fresh.length || !target(SR.current)) return;
     mutate((s) => {
-      editList(s).push(...fresh);
-      if (!fresh.some((r) => r.k === s.tab)) s.tab = fresh[0]!.k;
+      const E = target(s);
+      if (!E) return;
+      E.push(...fresh.filter((r) => !E.some((e) => e.id === r.id)));
+      if (g === gen.current && !fresh.some((r) => r.k === s.tab)) s.tab = fresh[0]!.k;
     });
     toast(`${fresh.length}건을 고칠 행으로 넣었습니다 — 바꾼 칸만 변경 신청이 됩니다${isBk ? ' · [바구니에 반영]하면 바구니에 더해집니다' : ''}`, 'success');
   };
@@ -1064,7 +1155,7 @@ export function DictGridPage() {
       );
     }
     const val = valOf(r, col);
-    const dis = RO || !!r.sent || (!isEdit && !!col.dis?.(r as GridRow));
+    const dis = RO || bkLoading || !!r.sent || (!isEdit && !!col.dis?.(r as GridRow));
     const common = { className: col.mono ? 'gi mono' : 'gi', 'data-r': i, 'data-c': ci, 'aria-label': `${col.l} ${i + 1}행`, 'aria-invalid': bl, disabled: dis };
     let inner: ReactNode;
     if (col.cb) {
@@ -1268,7 +1359,7 @@ export function DictGridPage() {
                 <div className="grow" id="restore-t">
                   이전에 쓰던 {restored}행을 불러왔습니다 — 자동 저장(이 브라우저 · {me.name})
                 </div>
-                <button className="btn sm" type="button" id="b-restore-clear" onClick={restoreClear}>
+                <button className="btn sm" type="button" id="b-restore-clear" {...dimProps(RO, restoreClear)}>
                   비우기
                 </button>
               </div>
@@ -1632,7 +1723,7 @@ export function DictGridPage() {
                 모두 지우기
               </button>
             ) : null}
-            <button className="btn primary" type="button" id="b-send" {...dimProps(sendDim, send, RO ? deny : send)}>
+            <button className="btn primary" type="button" id="b-send" {...dimProps(sendDim, () => void send(), RO ? deny : () => void send())}>
               <Icon name="basket" />
               <span id="b-send-t">{isBk ? `바구니에 반영 (${nSend})` : `${isEdit ? '변경 행' : '정상 행'} 바구니에 담기 (${nSend})`}</span>
             </button>

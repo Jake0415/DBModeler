@@ -72,6 +72,8 @@ export interface BkSet {
   at: string;
   view: 'new' | 'edit';
   skip: number;
+  /** 불러올 때 행 값 서명(원래 바구니 행 키 → rowSig) — 표에서 실제로 고친 행만 바구니에 쓴다(TPG6F04-03) */
+  base?: Record<string, string>;
 }
 
 export interface GridState {
@@ -519,8 +521,19 @@ export function pastedValue(col: GridCol, r: GridRow | EditRow, raw: string, fal
 
 const NAME_L: Readonly<Record<GridKind, string>> = { word: '단어명', term: '용어명', 'entity-term': '엔터티명', domain: '도메인명' };
 export const isGridKind = (k: string): k is GridKind => GRID_KINDS.some(([x]) => x === k);
-/** 고칠 수 있는 항목 — 기관 · 승인된 판 · 삭제 보관 아님 · 이 화면 종류 */
-export const editable = (d: Pick<DictItemDetail, 'src' | 'ver' | 'kind'>) => d.src === 'org' && d.ver > 0 && isGridKind(d.kind);
+/**
+ * 고칠 수 있는 항목(목업 editable 366) — 기관 · 승인된 판 · 진행 중 신청 없음 · 이 화면 종류. 검색 결과와 ?ids= 가 같이 쓴다.
+ * 삭제 보관은 계약 상태(active · retired)에 없다 — 삭제가 적용된 항목은 사전 조회에 나오지 않는다.
+ */
+export const editable = (d: Pick<DictItemDetail, 'src' | 'ver' | 'kind' | 'pending'>) => d.src === 'org' && d.ver > 0 && !d.pending.length && isGridKind(d.kind);
+/** 고칠 수 없는 사유(목업 addEditIds why) */
+export function whyNot(d: Pick<DictItemDetail, 'src' | 'ver' | 'kind' | 'pending'> | null, commonRo: string): string {
+  if (!d) return '없음';
+  if (d.pending.length) return `${String(d.pending[0]!.docId ?? '')} 신청 중`.trim();
+  if (d.kind === 'code' && d.src === 'common') return commonRo;
+  if (d.src !== 'org') return '공통 표준';
+  return d.ver <= 0 ? '승인 전' : '이 화면에서 고치지 않는 종류';
+}
 export function editRowOf(d: DictItemDetail): EditRow {
   const k = d.kind as GridKind;
   const have = Object.fromEntries(chgFields(d).map((f) => [f.l, f.cur]));
@@ -615,25 +628,33 @@ export function rowFromItem(x: BasketRow): GridRow | null {
   }
   const r: GridRow = { rid: newRid(), bkey: x.key, v };
   if (k === 'term' || k === 'entity-term') r.an = v.name;
+  // 바구니에 적힌 용어 약어는 그대로 둔다 — 자동 채움이 덮으면 손대지 않은 행이 고친 행이 된다(TPG6F04-03)
+  if (k === 'term' && v.abbr) r.abbrT = true;
   return r;
 }
+/** 행 값 서명 — 신규 행은 칸 값, 고칠 행은 지금 값 */
+export const rowSig = (r: GridRow | EditRow): string => JSON.stringify('cur' in r ? r.cur : r.v);
 /** 바구니 → 표(추가 행 = 신규 표, 변경 행 = 고칠 행 — 상세는 부르는 쪽이 읽어 details로 준다) */
 export function bkSetOf(items: readonly BasketRow[], at: string, view: 'new' | 'edit' | undefined, details: ReadonlyMap<string, DictItemDetail>): BkSet {
-  const B: BkSet = { rows: emptyRows(), edit: [], keys: [], at, view: view ?? 'new', skip: 0 };
+  const base: Record<string, string> = {};
+  const B: BkSet = { rows: emptyRows(), edit: [], keys: [], at, view: view ?? 'new', skip: 0, base };
   for (const x of items) {
     if (x.op === 'add') {
       const r = rowFromItem(x);
       if (r) {
         B.rows[x.kind as GridKind].push(r);
         B.keys.push(x.key);
+        base[x.key] = rowSig(r);
         continue;
       }
     }
     if (x.op === 'change' && x.id) {
       const d = details.get(x.id);
       if (d && editable(d) && Object.keys(x.chg ?? {}).every((l) => EDIT_FIELDS[d.kind as GridKind].includes(l))) {
-        B.edit.push({ ...withChanges(editRowOf(d), x.chg), bkey: x.key });
+        const er: EditRow = { ...withChanges(editRowOf(d), x.chg), bkey: x.key };
+        B.edit.push(er);
         B.keys.push(x.key);
+        base[x.key] = rowSig(er);
         continue;
       }
     }

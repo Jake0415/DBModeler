@@ -75,7 +75,7 @@ describe('[R1-01] 바구니 쓰기는 최신 바구니 위에', () => {
     expect(bk().dupWhy).toBe('새 중복 사유');
   });
   it('[TP2204-01][SC-11] 직접 등록 신규 담기 — 그리기 시점 바구니로 덮지 않는다', async () => {
-    page('/dict-grid');
+    page('/dict-grid', { check: (b) => ({ status: 200, body: { results: b.items.map((it) => ({ key: it.key, problems: [] })) } }) });
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
     fireEvent.paste(screen.getByLabelText('단어명 1행'), { clipboardData: { getData: () => '제출\tSBMT\n' } });
     await waitFor(() => expect($('#b-send-t')!.textContent).toBe('정상 행 바구니에 담기 (1)'));
@@ -84,7 +84,7 @@ describe('[R1-01] 바구니 쓰기는 최신 바구니 위에', () => {
     await waitFor(() => expect(names()).toEqual(['엑스', '제출']));
   });
   it('[TP2204-01][SC-11] 직접 등록 변경 담기 — 그리기 시점 바구니로 덮지 않는다', async () => {
-    page('/dict-grid?mode=edit');
+    page('/dict-grid?mode=edit', { check: (b) => ({ status: 200, body: { results: b.items.map((it) => ({ key: it.key, problems: [] })) } }) });
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
     fireEvent.change(screen.getByLabelText('고칠 항목 찾기 — 이름, 영문약어명, 초성'), { target: { value: '고객' } });
     fireEvent.click(await screen.findByLabelText('고객 선택'));

@@ -209,7 +209,7 @@ describe('[TP2204-09] 바구니 표 편집', () => {
       },
       new Date(),
     );
-    page('/dict-grid?mode=basket');
+    page('/dict-grid?mode=basket', { check: (b) => ({ status: 200, body: { results: b.items.map((it) => ({ key: it.key, problems: [] })) } }) });
     await screen.findByText(/바구니 3건을 표로 열었습니다/);
     fireEvent.click(screen.getAllByRole('button', { name: '행 삭제' })[1]!);
     fireEvent.click(screen.getByRole('button', { name: '변경 항목 1' }));
@@ -220,7 +220,7 @@ describe('[TP2204-09] 바구니 표 편집', () => {
   });
   it('[TP2204-09][SC-11][BH-dict-grid-084] 변경 행의 바꾼 값을 원래대로 돌리면 바구니에서 빠진다', async () => {
     writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [{ key: 'k3', kind: 'word', op: 'change', id: 'W-1', ver: 2, name: '고객', abbr: 'CUST', chg: { 설명: ['사람', '손님'] } }] }, new Date());
-    page('/dict-grid?mode=basket');
+    page('/dict-grid?mode=basket', { check: (b) => ({ status: 200, body: { results: b.items.map((it) => ({ key: it.key, problems: [] })) } }) });
     await screen.findByText(/바구니 1건을 표로 열었습니다/);
     expect($('#bview [data-v="edit"]')!.getAttribute('aria-pressed')).toBe('true');
     fireEvent.change(await screen.findByLabelText('설명 1행'), { target: { value: ORIG_DESC } });

@@ -39,6 +39,12 @@ function server(id = 'tmod', opts: { meAfter?: string } = {}) {
   const r = fakeRequest(d.responder);
   return { d, r, responder: r.responder };
 }
+/** 직접 등록 화면용 — 서버 미리 검사가 통과로 답한다(담기 · 반영은 서버 판정이 끝난 결과로 실행 — TPG6F04-06) */
+function gridServer() {
+  const s = server();
+  s.r.check = (b) => ({ status: 200, body: { results: b.items.map((it) => ({ key: it.key, problems: [] })) } });
+  return s;
+}
 const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector<T>(s);
 const loc = () => screen.getByTestId('location').textContent ?? '';
 const rowsReady = () => waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(3));
@@ -402,7 +408,7 @@ describe('신청 제출(approvalsCreate — 목업 686 ~ 710줄)', () => {
 
 describe('직접 등록(SC-11)', () => {
   it('[SC-11][BH-dict-grid-049][BH-dict-grid-077][BH-dict-grid-078][BH-dict-grid-002] 붙여넣기 → 행 채움 · 결과 알림 · 정상 행 바구니에 담기', async () => {
-    renderApp('/dict-grid', server().responder);
+    renderApp('/dict-grid', gridServer().responder);
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
     const cell = screen.getByLabelText('단어명 1행');
     fireEvent.paste(cell, { clipboardData: { getData: () => '제출\tSBMT\n일자\tDT\n' } });
@@ -430,7 +436,7 @@ describe('직접 등록(SC-11)', () => {
     await waitFor(() => expect(toastText()).toContain('담을 행이 없습니다 — 오류 1행을 먼저 고치세요'));
   });
   it('[SC-11][BH-dict-grid-010][BH-dict-grid-039][BH-dict-grid-041][BH-dict-grid-045] 키보드 — Enter 다음 행(마지막이면 새 행) · 빈 행 Delete 삭제', async () => {
-    renderApp('/dict-grid', server().responder);
+    renderApp('/dict-grid', gridServer().responder);
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
     fireEvent.keyDown(await screen.findByLabelText('단어명 3행'), { key: 'Enter' });
     await waitFor(() => expect(screen.getByLabelText('단어명 4행')).toBeTruthy());
@@ -443,7 +449,7 @@ describe('직접 등록(SC-11)', () => {
   });
   it('[SC-11][MD-13][BH-dict-grid-081][BH-dict-grid-084] ?mode=basket — 바구니의 추가 행을 표로 열고 고쳐 반영', async () => {
     writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [{ key: 'k1', kind: 'word', op: 'add', name: '제출', abbr: 'SB' }] }, new Date());
-    renderApp('/dict-grid?mode=basket', server().responder);
+    renderApp('/dict-grid?mode=basket', gridServer().responder);
     await screen.findByText(/바구니 1건을 표로 열었습니다/);
     expect($('#crumb')!.textContent).toBe('기관 사전 · 바구니 표 편집');
     expect($('#b-clear')).toBeNull();
@@ -517,7 +523,7 @@ describe('보강 — 바구니 줄 고치기 · 초안 합치기 · 고치기 �
     expect(qRows()).toHaveLength(0);
   });
   it('[SC-11][BH-dict-grid-064][BH-dict-grid-068][BH-dict-grid-077] 기존 항목 고치기 — 찾아 추가 · 칸 고침 · 변경 행 담기', async () => {
-    renderApp('/dict-grid?mode=edit', server().responder);
+    renderApp('/dict-grid?mode=edit', gridServer().responder);
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
     fireEvent.change(screen.getByLabelText('고칠 항목 찾기 — 이름, 영문약어명, 초성'), { target: { value: '고객' } });
     expect($('#b-pick')!.getAttribute('aria-disabled')).toBe('true');
@@ -534,7 +540,7 @@ describe('보강 — 바구니 줄 고치기 · 초안 합치기 · 고치기 �
     await screen.findByText(/위에서 검색해 고칠 단어를 고르고 \[고칠 항목 추가\]를 누르세요/);
   });
   it('[SC-11][BH-dict-grid-011][BH-dict-grid-055][BH-dict-grid-040][BH-dict-grid-008] 5행 추가 · 붙여넣기 되돌리기 · Ctrl+Enter · 종류 탭', async () => {
-    renderApp('/dict-grid', server().responder);
+    renderApp('/dict-grid', gridServer().responder);
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
     fireEvent.click($('#b-add5')!);
     await waitFor(() => expect(screen.getByLabelText('단어명 8행')).toBeTruthy());
