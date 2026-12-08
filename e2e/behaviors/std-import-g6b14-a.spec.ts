@@ -552,20 +552,6 @@ test.describe('목록 · 필터 · 기록', () => {
     await expect(page.locator('#sd-apply')).toBeFocused();
   });
 
-  test('[BH-standardize-015] 처리 방법이 둘 이상인 행 — ‘처리 방법’ 선택 상자, 고른 값이 일괄 줄 미리보기 · 적용 결과(창 요약)에 반영', async ({ page, accountAuth }) => {
-    await open(page, accountAuth, 'tmod', `/standardize?area=${area}`);
-    await ready(page);
-    const sel = rowOf(page, '부서코드').getByRole('combobox', { name: /처리 방법/ });
-    await expect(sel).toBeVisible();
-    await sel.selectOption('request_term');
-    await expect(page.locator('#sd-prev')).toContainText('1결재 신청 (용어 1)');
-    await sel.selectOption('keep_ex');
-    await expect(page.locator('#sd-prev')).toContainText('0결재 신청');
-    await sel.selectOption('request_term');
-    await page.locator('#sd-apply').click();
-    await expect(page.locator('#mo-apply #ap-sum')).toContainText('결재 신청 1건(용어 1)');
-  });
-
   test('[BH-standardize-040] 적용 창 — 용어 신청 행이 있으면 ‘용어 신청 사유 *’, 비면 [적용] 흐리게 + 문구, 용어 신청 행이 없으면 칸 숨김', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tmod', `/standardize?area=${area}`);
     await ready(page);
@@ -614,19 +600,22 @@ test.describe('목록 · 필터 · 기록', () => {
     await page.locator('#na-why').fill('잠시 비대상');
     await page.locator('#na-go').click();
     await expect(rowOf(page, '사원번호').locator('.badge').first()).toHaveText('비대상');
-    // 진행 중 표시(aria-busy · data-busy · disabled 중 하나)가 켜졌는지 기록
-    await page.evaluate(() => {
-      const b = document.getElementById('reanalyze')!;
+    // 진행 중 표시 = aria-busy="true" 또는 loading 클래스(목업 app.js 2628 ~ 2629 — standardize.html 33줄 data-busy="800"은 시간 설정이라 표시로 치지 않음)
+    const re = page.locator('#reanalyze');
+    const busyNow = () => re.evaluate((b) => b.getAttribute('aria-busy') === 'true' || b.classList.contains('loading'));
+    expect(await busyNow(), '클릭 전 — 진행 표시 없음').toBe(false);
+    await re.evaluate((b) => {
       const w = window as unknown as { __busy: boolean };
       w.__busy = false;
       new MutationObserver(() => {
-        if (b.getAttribute('aria-busy') === 'true' || b.hasAttribute('data-busy') || (b as HTMLButtonElement).disabled) w.__busy = true;
-      }).observe(b, { attributes: true });
+        if (b.getAttribute('aria-busy') === 'true' || b.classList.contains('loading')) w.__busy = true;
+      }).observe(b, { attributes: true, attributeFilter: ['aria-busy', 'class'] });
     });
     const refetch = page.waitForResponse((r) => new URL(r.url()).pathname === stdPath(area) && r.request().method() === 'GET');
-    await page.locator('#reanalyze').click();
+    await re.click();
     await refetch;
-    await expect.poll(() => page.evaluate(() => (window as unknown as { __busy: boolean }).__busy), { message: '[다시 분석] 진행 중 표시' }).toBe(true);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __busy: boolean }).__busy), { message: '[다시 분석] 진행 중 표시가 나타남' }).toBe(true);
+    await expect.poll(busyNow, { message: '[다시 분석] 진행 표시 해제', timeout: 10_000 }).toBe(false);
     await expect(rowOf(page, '빙글코드').locator('.badge').first()).toHaveText('미등록 단어');
     await expect(rowOf(page, '빙글코드')).not.toContainText('사유: 잠시 기록');
     await expect(rowOf(page, '사원번호').locator('.badge').first()).toHaveText('미등록 단어');
@@ -664,6 +653,83 @@ test.describe('목록 · 필터 · 기록', () => {
   });
 });
 
+// ───────────────────────── ①-2 실제 적용 — 처리 방법 선택 · 숨긴 선택 제외(시험마다 자기 영역 — 적용이 모델을 바꾼다) ─────────────────────────
+test.describe('적용 반영', () => {
+  const rows = (p: string): DefRow[] => [
+    col(`${p}_CUST_M`, `${p}고객`, 'CUST_NAME', '고객명', 'VARCHAR2', { length: '100', pk_yn: 'Y', required: 'Y' }),
+    col(`${p}_CUST_M`, `${p}고객`, 'DEPT_CD', '부서코드', 'VARCHAR2', { length: '10' }),
+    col(`${p}_CUST_M`, `${p}고객`, 'BG_CD', '빙글코드', 'VARCHAR2', { length: '10' }),
+  ];
+  /** 이 페이지에서 결재 문서 만들기(POST /approvals)가 몇 번 나갔는지 */
+  const countApprovals = (page: Page) => {
+    const box = { n: 0 };
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/v1/approvals') box.n++;
+    });
+    return box;
+  };
+
+  test('[BH-standardize-015] 처리 방법이 둘 이상인 행 — 선택 상자, 고른 값이 일괄 줄 미리보기 · 적용 결과에 반영(신청 → 예외로 바꿔 적용하면 예외로 저장 · 결재 문서 없음)', async ({ page, accountAuth }) => {
+    test.setTimeout(240_000);
+    const area = await importArea('G14처리', rows('G14P1'));
+    await open(page, accountAuth, 'tmod', `/standardize?area=${area}`);
+    await ready(page);
+    const posts = countApprovals(page);
+    const sel = rowOf(page, '부서코드').getByRole('combobox', { name: /처리 방법/ });
+    await expect(sel).toBeVisible();
+    await sel.selectOption('request_term');
+    await expect(page.locator('#sd-prev')).toContainText('1결재 신청 (용어 1)');
+    await sel.selectOption('keep_ex');
+    await expect(page.locator('#sd-prev')).toContainText('0결재 신청');
+    await page.locator('#sd-apply').click();
+    const dlg = page.locator('#mo-apply');
+    await expect(dlg.locator('#ap-sum')).toContainText('결재 신청 0건');
+    await expect(dlg.locator('#ap-why')).toHaveCount(0);
+    await dlg.locator('#ap-exwhy').fill('처리 방법 바꿔 예외');
+    await dlg.locator('#ap-go').click();
+    await expect(page).toHaveURL((u) => u.pathname === '/model', { timeout: 60_000 });
+    // 최종 선택(예외로 유지)대로 저장 — 결재 문서는 만들지 않음
+    const l = await freshList(page.request, area, (x) => attrOf(x, '부서코드').st !== 'comb');
+    expect(attrOf(l, '부서코드').st, '부서코드 = 예외').toBe('ex');
+    expect(posts.n, '용어 신청 문서 없음').toBe(0);
+  });
+
+  test('[BH-standardize-026] 가려진 선택은 비대상 지정 · 적용 대상에서도 빠진다 — ‘숨긴 선택 N건 제외’, 저장되는 것은 보이는 행뿐', async ({ page, accountAuth }) => {
+    test.setTimeout(240_000);
+    const area = await importArea('G14숨김', rows('G14P2'));
+    await open(page, accountAuth, 'tmod', `/standardize?area=${area}`);
+    await ready(page);
+    const posts = countApprovals(page);
+    // 부서코드(조합 가능) 선택 → 미등록 칩으로 가림 → 빙글코드 선택
+    await rowOf(page, '부서코드').locator('input[type=checkbox]').check();
+    await page.locator('#chips .chip[data-filter="unreg"]').click();
+    await rowOf(page, '빙글코드').locator('input[type=checkbox]').check();
+    await expect(page.locator('#sd-prev span', { hasText: '숨긴 선택 1건 제외' })).toBeVisible();
+    // 비대상 지정 — 보이는 빙글코드만
+    await page.locator('#sd-more').click();
+    await page.getByRole('menuitem', { name: '비대상으로 지정' }).click();
+    const na = page.locator('#mo-na');
+    await expect(na.getByRole('heading').first()).toHaveText('비대상으로 지정 (선택 1건)');
+    await expect(na).not.toContainText('.부서코드');
+    await na.locator('#na-why').fill('외부 소유 컬럼');
+    await na.locator('#na-go').click();
+    // 기록된 행은 ‘비대상’이 되어 미등록 칩에서 빠진다 — 토스트로 1건만 기록됐는지 확인
+    await expect(page.locator('#toasts .toast', { hasText: '1건을 비대상으로 지정했습니다' })).toBeVisible();
+    // 적용 — 부서코드는 여전히 선택돼 있지만 가려져 있다
+    await page.locator('#sd-apply').click();
+    const dlg = page.locator('#mo-apply');
+    await expect(dlg).toBeVisible();
+    await expect(dlg.locator('#ap-why'), '가려진 부서코드(용어 신청)는 적용 대상 아님').toHaveCount(0);
+    await expect(dlg).not.toContainText('부서코드');
+    await dlg.locator('#ap-go').click();
+    await expect(page).toHaveURL((u) => u.pathname === '/model', { timeout: 60_000 });
+    const l = await freshList(page.request, area, (x) => attrOf(x, '빙글코드').st !== 'unreg');
+    expect(attrOf(l, '빙글코드').st, '보이는 행 = 비대상 저장').toBe('na');
+    expect(attrOf(l, '부서코드').st, '가려진 행 = 그대로').toBe('comb');
+    expect(posts.n, '가려진 행의 용어 신청 없음').toBe(0);
+  });
+});
+
 // ───────────────────────── ② 용어 신청 겹침(다른 사용자 · 같은 용어 — 경합) ─────────────────────────
 test.describe('용어 신청 겹침', () => {
   let areaA = '';
@@ -696,12 +762,23 @@ test.describe('용어 신청 겹침', () => {
     expect((await made).status(), '영역 A 용어 신청 문서').toBe(201);
     await expect(page).toHaveURL((u) => u.pathname === '/model', { timeout: 60_000 });
     // 영역 B [적용] — 겹침
+    // 두 번째 적용 전후 비교 — tmodin의 결재 문서 목록 · 영역 B 작업본(수정 번호 · 판정)
+    const docs = async () => ((await (await b.ctx.request.get('/api/v1/approvals?box=mine&limit=100')).json()) as { items: Array<{ id: string }> }).items.map((d) => d.id).sort();
+    const revB = async () => ((await (await b.ctx.request.get(`/api/v1/areas/${areaB}/versions`)).json()) as { items: Array<{ ver: number; rev: number }> }).items.find((v) => v.ver === VER)!.rev;
     const before = await freshList(b.ctx.request, areaB);
+    const docs0 = await docs();
+    const rev0 = await revB();
+    const sent = pb.waitForResponse((r) => r.request().method() === 'POST' && ['/api/v1/approvals', stdPath(areaB, '/apply')].includes(new URL(r.url()).pathname), { timeout: 30_000 }).catch(() => null);
     await pb.locator('#mo-apply #ap-go').click();
+    await sent;
+    await pb.waitForTimeout(3000);
+    // 문서 · 모델 변경 없음 — 토스트 단언보다 먼저(토스트가 없어도 저장 여부는 판정)
+    expect(await docs(), '결재 문서 목록 그대로').toEqual(docs0);
+    expect(await revB(), '작업본 수정 번호 그대로').toBe(rev0);
+    const after = await freshList(b.ctx.request, areaB);
+    expect(attrOf(after, '부서고객금액').phys, '물리명 그대로').toBe(attrOf(before, '부서고객금액').phys);
     await expect.poll(() => toastsText(pb), { timeout: 30_000, message: '겹침 토스트' }).toContain('이미 진행 중인 신청과 겹칩니다 — 부서고객금액. 그 행은 선택에서 빼고 다시 적용하세요');
     await expect(pb.locator('#mo-apply')).toHaveCount(0);
-    const after = await freshList(b.ctx.request, areaB);
-    expect(attrOf(after, '부서고객금액').phys, '모델 변경 없음').toBe(attrOf(before, '부서고객금액').phys);
     await b.ctx.close();
   });
 });

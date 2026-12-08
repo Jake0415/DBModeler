@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 import type { ChildProcess } from 'node:child_process';
 import { expect, request, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import JSZip from 'jszip';
-import { attrsOf, deleteEntity, transactAtomic } from '../../packages/model-doc/src/index';
+import { attrsOf, deleteEntity, entitiesMap, transactAtomic } from '../../packages/model-doc/src/index';
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import { test } from '../fixtures/account-auth';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
@@ -71,8 +71,8 @@ async function importApi(ctx: APIRequestContext, target: { areaName: string } | 
   b = ((await (await ctx.get(`/api/v1/model-imports/${id}`)).json()) as { batch: typeof b }).batch;
   return b.areaId ?? ('areaId' in target ? target.areaId : '');
 }
-/** 표준 맞추기 목록으로 엔터티 · 속성 id 찾기(판정이 최신이 될 때까지) */
-async function itemsOf(ctx: APIRequestContext, area: string): Promise<Row[]> {
+/** 표준 맞추기 목록으로 엔터티 · 속성 id 찾기(판정이 최신이고 until을 만족할 때까지) */
+async function itemsOf(ctx: APIRequestContext, area: string, until: (items: Row[]) => boolean = () => true): Promise<Row[]> {
   let items: Row[] = [];
   await expect
     .poll(async () => {
@@ -80,7 +80,7 @@ async function itemsOf(ctx: APIRequestContext, area: string): Promise<Row[]> {
       if (r.status() !== 200) return false;
       const l = (await r.json()) as { head: { state: string; stale: boolean }; items: Row[] };
       items = l.items;
-      return l.head.state === 'fresh' && !l.head.stale && items.length > 0;
+      return l.head.state === 'fresh' && !l.head.stale && items.length > 0 && until(items);
     }, { timeout: 90_000 })
     .toBe(true);
   return items;
@@ -282,25 +282,45 @@ test.describe('파일 · 읽기', () => {
   });
 
   test('[BH-import-excel-011] 읽는 중 — ‘‘<파일>’ 읽는 중…’, 읽는 사이 다른 파일을 고르면 늦게 끝난 앞 파일 결과는 버린다', async ({ page, accountAuth }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(150_000);
     await open(page, accountAuth, 'tmod');
+    // 첫 파일의 읽기 결과(묶음 상태 응답)를 늦춘다 — 실제 서버 응답을 받아 두었다가 두 번째 결과가 보인 뒤에 그대로 넘긴다(응답을 꾸미지 않고 지연만)
+    let firstId = '';
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    await page.route(`**/api/v1/systems/${SYS.code}/model-imports`, async (route) => {
+      const resp = await route.fetch();
+      if (!firstId && resp.status() === 202) firstId = ((await resp.json()) as { id: string }).id;
+      await route.fulfill({ response: resp });
+    });
+    await page.route(/\/api\/v1\/model-imports\/[^/?]+(\?.*)?$/, async (route) => {
+      if (!firstId || !route.request().url().includes(firstId)) return route.continue();
+      const resp = await route.fetch();
+      await released;
+      await route.fulfill({ response: resp }).catch(() => undefined);
+    });
     await put(page, 'G14먼저.xlsx', await defXlsx(one('G14S_A_M', '먼저')));
     await page.locator('#xi-new').fill('G14먼저');
-    const saw = page.locator('#xi-foot', { hasText: '‘G14먼저.xlsx’ 읽는 중…' }).waitFor({ timeout: 30_000 });
     await page.locator('#xi-next').click();
-    await saw;
-    // 읽는 사이 다른 파일 — ①로 돌아가 고른다
+    await expect.poll(() => firstId, { message: '첫 파일 올림' }).not.toBe('');
+    // 읽는 사이 다른 파일 — ①로 돌아가면 파일 올리기 영역에 ‘‘<파일>’ 읽는 중…’
     await page.locator('#xi-back').click();
     if ((await step(page).textContent())?.includes('가져올 위치')) await page.locator('#xi-back').click();
     await expect(step(page)).toContainText('파일');
+    await expect(page.locator('#xi-drop #xi-reading')).toContainText('‘G14먼저.xlsx’ 읽는 중…');
     await put(page, 'G14나중.xlsx', await defXlsx(one('G14T_A_M', '나중')));
     await page.locator('#xi-new').fill('G14나중');
     await page.locator('#xi-next').click();
     await expect(step(page)).toContainText('검사 · 미리보기', { timeout: 60_000 });
     await expect(page.locator('#xi-dst-line')).toHaveText('G14나중.xlsx → 새 업무 영역 ‘G14나중’');
-    await page.waitForTimeout(3000);
+    // 이제 첫 파일의 늦은 결과가 도착 — 버려져야 한다
+    release();
+    await page.waitForTimeout(4000);
+    await expect(step(page)).toContainText('검사 · 미리보기');
     await expect(page.locator('#xi-dst-line')).toHaveText('G14나중.xlsx → 새 업무 영역 ‘G14나중’');
+    await expect(page.locator('#xi-tbl')).toContainText('G14T_A_M');
     await expect(page.locator('#xi-tbl')).not.toContainText('G14S_A_M');
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 
   test('[BH-import-excel-012] 엑셀로 해석할 수 없는 파일 — 오류 배너 ‘‘<파일>’은(는) 엑셀 파일로 읽을 수 없습니다 — .xlsx로 다시 저장해 올리세요’', async ({ page, accountAuth }) => {
@@ -360,15 +380,21 @@ test.describe('미리보기', () => {
     await toPreviewNew(page, 'G14자식2.xlsx', childRows, 'G14자식2');
     await page.locator('#xt-rel').click();
     const box = page.locator('#xi-rel').getByRole('checkbox', { name: /참조로 가져오기/ });
-    const was = await box.isChecked();
-    const relBefore = (await card(page, '만들 관계').textContent())?.trim();
+    // 목업 393줄 — 부모가 있는 다른 영역 참조는 기본 ‘참조로 가져오기’(만들 관계 1)
+    await expect(box).toBeChecked();
+    await expect(card(page, '만들 관계')).toHaveText('1');
+    const warnBefore = Number((await card(page, '경고').textContent())?.trim());
     const choices = page.waitForResponse((r) => /\/model-imports\/[^/]+\/choices$/.test(new URL(r.url()).pathname) && r.request().method() === 'PUT', { timeout: 30_000 });
-    await box.setChecked(!was);
+    await box.uncheck();
     expect((await choices).status(), '선택 저장 · 다시 검사').toBe(200);
-    await expect(card(page, '만들 관계')).not.toHaveText(relBefore ?? '');
+    // 다시 검사: 만들 관계 1 → 0, 경고 +1(목업 395줄 ‘… 참조로 가져오지 않습니다’)
+    await expect(card(page, '만들 관계')).toHaveText('0');
+    await expect(card(page, '경고')).toHaveText(String(warnBefore + 1));
+    await expect(page.locator('#xi-iss')).toContainText('G14부모 › G14P_DEPT_M을(를) 참조로 가져오지 않습니다');
+    // 관계 탭에 머물고 초점 유지
     await expect(page.locator('#xt-rel')).toHaveAttribute('aria-selected', 'true');
     await expect(box).toBeFocused();
-    await expect(box).toBeChecked({ checked: !was });
+    await expect(box).not.toBeChecked();
   });
 
   test('[BH-import-excel-066] ③ [다른 파일 올리기] — 읽은 내용 · 검사 결과를 비우고 ①로, 올리기 영역에 초점', async ({ page, accountAuth }) => {
@@ -468,31 +494,47 @@ test.describe('기존 영역', () => {
     await expect(toastOf(page, '같은 파일을 지금 모델 기준으로 다시 검사했습니다')).toBeVisible({ timeout: 30_000 });
     await expect(page.locator('#xt-tbl')).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('#xi-tbl tr', { hasText: 'G14E_A_M' })).not.toContainText('이미 있음');
-    // 띠가 없어지면 제목, 남으면 [다시 검사]에 초점
-    if (await page.locator('#xi-recheck').count()) await expect(page.locator('#xi-recheck')).toBeFocused();
-    else await expect(page.locator('#xi-h3')).toBeFocused();
+    // 유일한 ‘이미 있음’이 없어졌으니 띠가 숨고 초점은 제목(목업 495 ~ 501 — $('xi-recheck') || $('xi-h3'))
+    await expect(page.locator('#xi-exist')).toBeHidden();
+    await expect(page.locator('#xi-recheck')).toBeHidden();
+    await expect(page.locator('#xi-h3')).toBeFocused();
   });
 
-  test('[BH-import-excel-070][BH-import-excel-004] 기존 영역 [가져오기] — 그사이 바뀌면 추가 계획 탭 · 초점 · 토스트로 멈춤, 다시 누르면 새 테이블만 추가(수정 번호 +1) → ④ · 감사 로그 ‘추가만 · 테이블 N · 추가 안 함 n · 관계 n’, ④에서 고정 줄 버튼 숨김', async ({ page, accountAuth }) => {
+  test('[BH-import-excel-070][BH-import-excel-004] 기존 영역 [가져오기] — 개수는 같고 추가 · 제외 대상만 바뀌면 추가 계획 탭 · 초점 · 토스트로 멈춤(저장 없음), 다시 누르면 새 테이블만 추가(수정 번호 +1) → ④ · 감사 로그, ④에서 고정 줄 버튼 숨김', async ({ page, accountAuth }) => {
     test.setTimeout(180_000);
     await open(page, accountAuth, 'tmod');
+    // 미리보기: 추가 2(N2 · N3) · 건너뜀 1(B — 이미 있음)
     await toPreviewCur(page, 'G14추가.xlsx', [...one('G14E_B_M', '기존나'), ...one('G14E_N2_M', '새둘'), ...one('G14E_N3_M', '새셋')], LABEL);
-    // 그사이 다른 가져오기(API)가 G14E_N2_M을 먼저 추가
+    await expect(page.locator('#xi-foot')).toContainText('이미 있는 테이블 1개는 건너뛰고 2개를 추가합니다');
+    // 그사이 다른 연결: 기존 B의 물리명을 바꾸고(collab) N2를 먼저 가져온다(API) → 추가 2(B · N3) · 건너뜀 1(N2) — 개수는 같고 대상만 다름
+    const b = (await itemsOf(page.request, area)).find((r) => r.entityName === '기존나');
+    expect(b, '엔터티 기존나').toBeTruthy();
+    await collabEdit(page, area, (w) => {
+      entitiesMap(w).get(b!.entityId)!.set('phys', 'G14E_B9_M');
+    });
     const other = await apiAs('tmodin');
     await importApi(other, { areaId: area }, one('G14E_N2_M', '새둘'));
     await other.dispose();
+    const ents = async () => [...new Set((await itemsOf(page.request, area)).map((r) => r.entityId))].sort();
+    const rev0 = (await versionOf(page.request, area)).rev;
+    const ents0 = await ents();
+    // 첫 클릭 — 멈춤, 저장 없음
     await page.locator('#xi-next').click();
     await expect(toastOf(page, '그사이 모델이 바뀌어')).toContainText('그사이 모델이 바뀌어 추가 · 제외 · 되살릴 대상이나 부모 연결이 달라졌습니다 — 바뀐 추가 계획을 확인한 뒤 다시 누르세요', { timeout: 30_000 }); // 목업 import-excel.html 문구(동작 문장은 ‘되살릴’을 줄여 씀)
     await expect(page.locator('#xt-plan')).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('#xt-plan')).toBeFocused();
     await expect(step(page)).toContainText('검사 · 미리보기');
-    const revBefore = (await versionOf(page.request, area)).rev;
+    expect((await versionOf(page.request, area)).rev, '첫 클릭 — 수정 번호 그대로').toBe(rev0);
+    expect(await ents(), '첫 클릭 — 엔터티 그대로').toEqual(ents0);
+    // 다시 누르면 추가
     await page.locator('#xi-next').click();
     await expect(step(page)).toContainText('완료', { timeout: 60_000 });
-    expect((await versionOf(page.request, area)).rev, '수정 번호 +1').toBe(revBefore + 1);
+    expect((await versionOf(page.request, area)).rev, '수정 번호 +1').toBe(rev0 + 1);
+    const ents1 = await ents();
+    expect(ents1.length, '새 테이블 2개(B · N3)만 추가').toBe(ents0.length + 2);
     const names = (await itemsOf(page.request, area)).map((r) => r.entityName);
     expect(names).toContain('새셋');
-    expect(names.filter((x) => x === '새둘').length, '새둘은 한 번만').toBe(1);
+    expect([...new Set((await itemsOf(page.request, area)).filter((r) => r.entityName === '새둘').map((r) => r.entityId))].length, '새둘은 한 번만').toBe(1);
     // BH-004 — ④ 완료에서는 [취소] · [이전] · [다음] 숨김
     await expect(page.locator('#xi-cancel')).toBeHidden();
     await expect(page.locator('#xi-back')).toBeHidden();
@@ -501,22 +543,26 @@ test.describe('기존 영역', () => {
     const adm = await apiAs('tadm');
     const ev = ((await (await adm.get('/api/v1/audit/events?limit=100&kind=model')).json()) as { items: unknown[] }).items;
     await adm.dispose();
-    expect(JSON.stringify(ev)).toMatch(/추가만 · 테이블 1 · 추가 안 함 2 · 관계 0/);
+    expect(JSON.stringify(ev)).toMatch(/추가만 · 테이블 2 · 추가 안 함 1 · 관계 0/);
   });
 
-  test('[BH-import-excel-078] ④ [가져오기 취소] — 가져온 뒤 다른 편집이 있었으면 흐리게 + ‘가져온 뒤 다른 편집이 있어 되돌릴 수 없습니다 — 모델에서 직접 고치세요.’', async ({ page, accountAuth }) => {
+  test('[BH-import-excel-078] ④ [가져오기 취소] — 가져온 항목을 그 뒤에 고쳤으면 취소 창에 ‘가져온 뒤 고친 항목 1(기본 남김)’ · 그 항목은 기본으로 남김(목업 기본 경로 IH.open)', async ({ page, accountAuth }) => {
     test.setTimeout(150_000);
     await open(page, accountAuth, 'tmod');
     await toPreviewCur(page, 'G14취소막힘.xlsx', one('G14E_N4_M', '새넷'), LABEL);
     await page.locator('#xi-next').click();
     await expect(step(page)).toContainText('완료', { timeout: 60_000 });
-    // 가져온 뒤 다른 편집(다른 연결)
-    const it = (await itemsOf(page.request, area)).find((r) => r.entityName === '기존나' && r.kind === 'attr');
-    expect(it, '기존나 속성').toBeTruthy();
-    await collabEdit(page, area, (w) => attrsOf(w, it!.entityId)!.get(it!.itemId)!.set('desc', '가져온 뒤 편집'));
+    // 이번에 가져온 항목(새넷)을 다른 연결에서 고친다
+    const isNew = (r: Row) => r.entityName === '새넷' && r.kind === 'attr';
+    const it = (await itemsOf(page.request, area, (xs) => xs.some(isNew))).find(isNew);
+    expect(it, '새넷 속성').toBeTruthy();
+    await collabEdit(page, area, (w) => attrsOf(w, it!.entityId)!.get(it!.itemId)!.set('desc', '가져온 뒤 편집한 설명입니다'));
     await page.locator('#xi-undo').click();
-    await expect(page.locator('#xi-undo-t')).toContainText('가져온 뒤 다른 편집이 있어 되돌릴 수 없습니다 — 모델에서 직접 고치세요.', { timeout: 30_000 });
-    expect(await dimmed(page.locator('#xi-undo')), '[가져오기 취소] 흐리게').toBe(true);
+    // 목업 import-excel.html 733줄 — ‘가져온 뒤 고친 항목 1(기본 남김)’, 고친 엔터티는 ‘가져온 뒤 고침’ · 지우기 체크 해제가 기본
+    await expect(page.locator('body')).toContainText('가져온 뒤 고친 항목 1(기본 남김)', { timeout: 30_000 });
+    const row = page.locator('tr', { has: page.getByRole('checkbox', { name: '새넷 지우기' }) });
+    await expect(row).toContainText('가져온 뒤 고침');
+    await expect(page.getByRole('checkbox', { name: '새넷 지우기' })).not.toBeChecked();
   });
 });
 
@@ -589,8 +635,24 @@ test.describe('대상 시스템', () => {
     await expect(page.locator('body')).toContainText(`요청한 시스템(${SCM.name})은`, { timeout: 30_000 });
     await expect(page.locator('body')).toContainText('가져올 수 없습니다');
     await expect(page.locator('body')).toContainText(`지금 시스템은 ${SYS.name}입니다`);
-    // 가져오기를 막는다 — 올리기 영역이 없거나 흐리게
+    // 가져오기를 막는다 — 올리기 영역은 있고 흐리게(tmod는 ERP 모델러라 영역이 그려져야 한다)
     const drop = page.locator('#xi-drop');
-    if (await drop.count()) expect(await dimmed(drop), '올리기 영역 흐리게').toBe(true);
+    await expect(drop).toHaveCount(1);
+    expect(await dimmed(drop), '올리기 영역 흐리게').toBe(true);
+    const adm = await apiAs('tadm');
+    const sysAreas = async (code: string) => ((await (await adm.get(`/api/v1/systems/${code}/areas`)).json()) as { items: unknown[] }).items.length;
+    const before = { erp: await sysAreas(SYS.code), scm: await sysAreas(SCM.code) };
+    // 지원되는 진입 동작(파일 고르기)을 실제로 시도 — 막는 이유가 다시 보이고 단계는 그대로(목업 772줄 loadSheets → toast(SYS_OFF))
+    await put(page, 'G14대상.xlsx', await defXlsx(one('G14V_A_M', '대상')));
+    await expect.poll(async () => (await page.locator('#toasts .toast').allTextContents()).join(' | ') + (await page.locator('#xi-ferr').textContent()), { timeout: 15_000, message: '막는 이유' }).toContain(`요청한 시스템(${SCM.name})은`);
+    await expect(step(page)).toContainText('파일');
+    // 모델 상태 유지 — 이 영역 가져오기 기록 없음 · 새 영역 없음
+    const imps = ((await (await page.request.get(`/api/v1/areas/${erpArea}/model-imports`)).json()) as { items: unknown[] }).items;
+    expect(imps.length, '가져오기 기록 없음').toBe(0);
+    expect({ erp: await sysAreas(SYS.code), scm: await sysAreas(SCM.code) }, '영역 수 그대로').toEqual(before);
+    await adm.dispose();
+    // 취소 경로 — model?area=<영역>
+    await page.locator('#xi-cancel').click();
+    await expect(page).toHaveURL((u) => u.pathname === '/model' && u.searchParams.get('area') === erpArea);
   });
 });
