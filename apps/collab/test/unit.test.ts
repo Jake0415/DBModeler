@@ -17,6 +17,7 @@ describe('설정(환경 변수)', () => {
     expect(c).toMatchObject({
       port: 4320, maxUpdateBytes: 1 << 20, maxPayload: 4 << 20, ratePerSec: 50, rateBurst: 200, rateStrikes: 3, rateStrikeWindowMs: 10_000,
       checkpointEvery: 500, checkpointIntervalMs: 600_000, unloadIdleMs: 60_000, saveFailMs: 30_000, shutdownMs: 10_000, sessionIdleMin: 30,
+      dbStatementTimeoutMs: 15_000, authVerifyTimeoutMs: 10_000,
     });
   });
   it('[RP-R02] 환경 변수로 조정하고, 숫자가 아니거나 0 이하이면 이유를 보이며 멈춘다 · DATABASE_URL 없으면 멈춘다', () => {

@@ -516,7 +516,8 @@ export class DocCtl implements VersionGate {
    *  · pending → 성공이면 커밋됨. 오류면 커밋 여부가 불명확할 수 있으므로(커밋 뒤 연결 끊김 · 늦게 커밋된 앞 시도) verify
    *  · verify → 같은 순번 범위를 다시 읽는다(수정 2 TP2403-R1-04: 이 조회에도 기한). 같은 바이트가 모두 있으면 커밋됨 · 다른 내용이 있으면 다른 쓰기 주인 ·
    *    아무것도 없으면 커밋 안 됨 → retry. 조회가 실패 · 멈추면 verify에 머문다(묶음을 버리지 않는다 — 그래야 늦게 확인된 커밋을 경합으로 잘못 보지 않는다).
-   *    멈춘 조회는 다시 열지 않고 끝날 때까지 같은 조회를 기다린다(수정 3 TP2403R2-02 — 공유 풀 점유 1 이하)
+   *    멈춘 조회는 다시 열지 않고 끝날 때까지 같은 조회를 기다린다(수정 3 TP2403R2-02 — 공유 풀 점유 1 이하).
+   *    끝나지 않는 조회는 없다 — 풀 연결마다 statement_timeout(COLLAB_DB_STATEMENT_TIMEOUT_MS)이 있어 서버가 취소하고 오류로 끝난다 → 비우고 같은 범위로 다시(수정 4 TP2403R3-02)
    */
   private async commitAttempt(): Promise<'ok' | 'conflict' | Error> {
     const a = this.attempt!;

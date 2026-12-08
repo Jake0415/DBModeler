@@ -46,6 +46,10 @@ export interface CollabServer {
 
 export async function startCollab(cfg: CollabConfig, log: (msg: string) => void = (m) => console.info(m)): Promise<CollabServer> {
   const { db, pool } = createDb(cfg.databaseUrl, 8);
+  // DB 작업 실행 기한(수정 4 TP2403R3-02) — 연결마다 statement_timeout. 기한을 넘긴 문장은 서버가 취소하고(57014) 그 약속은 오류로 끝난다 →
+  // 저장 흐름은 멈춘 확인 조회 · 체크포인트 넣기를 비우고 같은 순번 범위 · 같은 체크포인트로 다시 시도한다(동시 확인 조회 1 이하는 그대로).
+  // 연결이 처음 쓰이기 전에 같은 연결의 대기열 맨 앞에서 실행된다(pg는 한 연결의 문장을 차례로 보낸다)
+  pool.on('connect', (client) => { client.query(`set statement_timeout = ${cfg.dbStatementTimeoutMs}`).catch(() => undefined); });
   const store = new Store(db, pool);
   const ctls = new Map<string, DocCtl>();
   /** 회수 알림으로 다시 읽은 사용자 상태(메시지마다 재검사에 쓴다) */
@@ -208,21 +212,30 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
         areaId: name.areaId, ver: name.ver, systemCode: target.systemCode, state: target.state,
       };
       // 문서를 먼저 적재한다(등록은 아직) — 적재에 걸리는 시간 동안 온 회수 · 로그아웃 · 역할 변경을 아래 재판정이 본다.
-      // 재판정 중에는 이 문서를 쓰는 중으로 센다(수정 3 TP2403R2-01 — 다른 연결이 거부돼도 내리지 않는다)
+      // 재판정 중에는 이 문서를 쓰는 중으로 센다(수정 3 TP2403R2-01 — 다른 연결이 거부돼도 내리지 않는다).
+      // 수정 4(TP2403R3-01): 센 수는 한 번만 푼다 — 재판정 반환 · 예외 · 인증 소켓 종료 · 재판정 기한 중 먼저 오는 것. 그 뒤 도착한 결과로는 등록하지 않는다
       holdVerify(documentName);
       let doc: Document | undefined;
+      let released = false;
+      let unwatch = (): void => undefined;
+      const release = (): void => {
+        if (!released) { released = true; dropVerify(documentName); unwatch(); }
+        if (doc) unloadIfUnused(doc); // 이 연결 때문에 적재한 문서 — 쓰는 연결도 재판정 중인 연결도 없으면 내린다(등록됐으면 아무 일 없음)
+      };
+      unwatch = onSocketClose(request, release);
       try {
         doc = await instance.createDocument(documentName, request, socketId, connectionConfig, ctx);
-        connectionConfig.readOnly = (await verifyFresh(ctx, documentName, doc)).readOnly;
+        if (released) throw deny('session-invalid', 4401); // 적재 중에 소켓이 닫혔다
+        const v = await deadline(verifyFresh(ctx, documentName, doc), cfg.authVerifyTimeoutMs);
+        if (v === TIMED_OUT || released) throw deny('session-invalid', 4401); // 기한 넘김 · 그사이 소켓 종료 — 늦은 결과는 버린다(fail closed)
+        connectionConfig.readOnly = v.readOnly;
       } catch (e) {
-        dropVerify(documentName);
-        if (doc) unloadIfUnused(doc); // 이 연결 때문에 적재한 문서 — 쓰는 연결도 재판정 중인 연결도 없으면 내린다
+        release();
         throw e;
       }
       ctx.doc = doc;
-      // 등록(인증 응답 → 같은 인스턴스 돌려받기 → 연결 추가)은 마이크로태스크로 끝난다 — 그 뒤에 놓는다. 등록되지 못했으면 내린다
-      const verified = doc;
-      setImmediate(() => { dropVerify(documentName); unloadIfUnused(verified); });
+      // 등록(인증 응답 → 같은 인스턴스 돌려받기 → 연결 추가)은 마이크로태스크로 끝난다 — 그 뒤에 푼다. 등록되지 못했으면 내린다
+      setImmediate(release);
       return ctx;
     },
 
@@ -385,6 +398,32 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     },
   });
   const hocuspocus = server.hocuspocus;
+
+  // ── 인증 소켓 종료 알림(수정 4 TP2403R3-01) ──
+  // 등록 전 연결은 Hocuspocus 훅(onDisconnect)이 없다 — 공개 API handleConnection이 만든 연결의 handleClose(소켓 close 때 서버 통합이 부른다)를 감싸
+  // 그 연결 요청(onAuthenticate의 request와 같은 객체)에 걸린 함수를 부른다. 인증 시간 초과(terminate)도 소켓을 닫으므로 handleClose로 온다.
+  const closeWatch = new WeakMap<object, Set<() => void>>();
+  const closedRequests = new WeakSet<object>();
+  const handleConnection = hocuspocus.handleConnection.bind(hocuspocus);
+  hocuspocus.handleConnection = (incoming, request, defaultContext) => {
+    const cc = handleConnection(incoming, request, defaultContext);
+    const handleClose = cc.handleClose.bind(cc);
+    cc.handleClose = (event) => {
+      closedRequests.add(request);
+      const fns = closeWatch.get(request);
+      closeWatch.delete(request);
+      try { handleClose(event); } finally { for (const f of fns ?? []) f(); }
+    };
+    return cc;
+  };
+  function onSocketClose(request: object, fn: () => void): () => void {
+    if (closedRequests.has(request)) { queueMicrotask(fn); return () => undefined; }
+    let fns = closeWatch.get(request);
+    if (!fns) closeWatch.set(request, (fns = new Set()));
+    const set = fns;
+    set.add(fn);
+    return () => { set.delete(fn); };
+  }
   await server.listen();
   const port = server.address.port;
   log(`[collab] 듣는 중 ${cfg.host}:${port}`);
@@ -411,6 +450,18 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
   }
 
   return { port, url: `ws://127.0.0.1:${port}`, hocuspocus, store, revocation, ctls, health, shutdown };
+}
+
+const TIMED_OUT = Symbol('timed-out');
+/** 정한 시간 안에 끝나면 그 값, 넘기면 TIMED_OUT(늦게 끝난 결과 · 오류는 버린다). 오류는 그대로 던진다 */
+async function deadline<T>(p: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
+  let timer: NodeJS.Timeout | undefined;
+  p.catch(() => undefined); // 기한 뒤의 거부가 처리되지 않은 거부로 남지 않게
+  try {
+    return await Promise.race([p, new Promise<typeof TIMED_OUT>((r) => { timer = setTimeout(() => r(TIMED_OUT), ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** 정한 시간 안에 끝나면 true(실패해도 끝난 것) */

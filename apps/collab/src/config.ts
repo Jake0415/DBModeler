@@ -26,6 +26,13 @@ export interface CollabConfig {
   retryMaxMs: number;
   /** 저장 시도 하나를 기다리는 시간 — 넘으면 실패로 세고 같은 시도를 계속 기다린다(멈춘 저장도 saveFailMs에 든다) */
   saveOpTimeoutMs: number;
+  /**
+   * DB 작업 실행 기한(수정 4 TP2403R3-02) — collab 풀 연결마다 statement_timeout. 넘긴 문장은 서버가 취소(57014)하므로
+   * 확인 조회 · 체크포인트 넣기 · 재판정 조회가 끝나지 않은 채 남지 않는다(저장 흐름은 취소를 오류로 받아 다시 시도)
+   */
+  dbStatementTimeoutMs: number;
+  /** 등록 전 재판정의 기한(수정 4 TP2403R3-01) — 넘기면 session-invalid로 거부(fail closed), 늦은 결과는 등록하지 않는다 */
+  authVerifyTimeoutMs: number;
   /** 세션 행 확인 주기 — 로그아웃 · 토큰 교체(세션 행 삭제)를 열린 연결에 반영. 쓰기 메시지는 매번 확인 */
   sessionCheckMs: number;
   /** 정상 종료에 쓰는 최대 시간 */
@@ -66,6 +73,8 @@ export function loadConfig(env: Env = process.env): CollabConfig {
     retryMaxMs: num(env, 'COLLAB_RETRY_MAX_MS', 5_000, 1),
     saveOpTimeoutMs: num(env, 'COLLAB_SAVE_OP_TIMEOUT_MS', 10_000, 1),
     sessionCheckMs: num(env, 'COLLAB_SESSION_CHECK_MS', 2_000, 1),
+    dbStatementTimeoutMs: num(env, 'COLLAB_DB_STATEMENT_TIMEOUT_MS', 15_000, 1),
+    authVerifyTimeoutMs: num(env, 'COLLAB_AUTH_VERIFY_TIMEOUT_MS', 10_000, 1),
     shutdownMs: num(env, 'COLLAB_SHUTDOWN_MS', 10_000, 1),
     sessionIdleMin: num(env, 'SESSION_IDLE_MIN', 30, 1),
   };
