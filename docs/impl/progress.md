@@ -219,6 +219,8 @@
 | T-P2-407b | 시나리오 S-05 화면 단계 ① ~ ⑧ | P2 | 역할 시나리오 QA | L3 | 대기(406w 뒤) | D-049 |
 | T-P2-706 | 시나리오 S-19 저장 실패 → 이동 → 복귀 → 복구 | P2 | 역할 시나리오 QA | L3 | 대기(406w · 406r · 407 뒤) | D-049 |
 | T-P2-707 | 시나리오 S-20 가져오기 → 취소 → 다시 가져오기 → 원복(API · collab 경로) | P2 | 역할 시나리오 QA | L3 | 대기(407 뒤) | D-049 |
+| T-P2-F479 | G6 전 BE 소작업 — F-479 동시 로그인 시험 원인 · F-477 산출물 작성 중 단절 | P2 | BE | L2 | 구현 중 | opus medium |
+| T-P2-F447 | G6 전 불안정 시험(dict-page · dict-history-page) 원인 수정 | P2 | FE | L1 | 대기(작업자 5명 — 빈자리 나면) | worktree 준비됨 |
 | T-P2-704 | 시나리오 S-08 DDL · 게이트 B | P2 | 역할 시나리오 QA | L2 | 병합됨 | 구현 549356d · 수정 1 0ad6aaf(BH-ddl-001 → F-502) · sol medium 리뷰 치명 0 · 높음 1(F-496 가짜 서버 해시 식별) · 중간 5(→ F-510 ~ 514) → 수정 2(opus medium, 2026-12-08) · 수정 2 · 재리뷰 1 통과 · 병합 0852960(G4 통과, dict-history 불안정 1건 단독 재실행 통과) |
 | T-P2-601 | 스냅샷 · 해시 · 버전 상태 스키마 + API 계약(0009 · exports 포함 — D-040) | P2 | 계약 | L3 | 병합됨 | 4bc4b48 + 생성 파일 수정 병합 · G4 build · tc · lint · 통합 499 · api:check, 실패했던 openapi.test 재실행 통과(13파일 220) | claude-opus-5-5 · medium | [지시서](specs/T-P2-601.md) |
 | T-P2-701 | 산출물 · 표준 검사 계약(STD_STATUSES · CONFLICT_GATE_BLOCKED · F-010) | P2 | 계약 | L3 | 병합됨 | 수정 3 · 재리뷰 3 통과 · G4 통과(생성물 갱신 443f54b) | claude-opus-5-5 · medium | [지시서](specs/T-P2-701.md) |
