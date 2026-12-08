@@ -11,7 +11,8 @@ import { afterOf } from './values';
 /** 사유 — 앞뒤 공백 제외 1 ~ 1,000자. 통과면 null */
 export function checkReason(s: string): string | null {
   const n = s.trim().length;
-  if (n < APPR_REASON_MIN) return '신청 사유를 입력해야 올릴 수 있습니다';
+  // 목업 rq-go data-needs-msg(193줄) — 사유 칸 안내는 한 문구
+  if (n < APPR_REASON_MIN) return '신청 사유·중복 사유를 입력해야 올릴 수 있습니다';
   if (n > APPR_REASON_MAX) return `신청 사유는 ${APPR_REASON_MAX.toLocaleString('en-US')}자까지 입력할 수 있습니다`;
   return null;
 }
@@ -59,7 +60,8 @@ export function requestBody(rows: readonly BasketRow[], why: string, dupWhy: str
     if (r.op === 'add') {
       if (r.dom) o.dom = r.dom;
       if (r.parts?.length) o.parts = r.parts;
-      if (dup && r.kind === 'word' && (!dupKeys || dupKeys.has(r.key))) o.dupReason = dup;
+      // 목업 itemsOut: 비슷한 약어 항목의 사유는 ‘약어 중복 허용 — {사유}’(BH-dictionary-182)
+      if (dup && r.kind === 'word' && (!dupKeys || dupKeys.has(r.key))) o.dupReason = `약어 중복 허용 — ${dup}`;
     }
     const a = afterOf(r);
     if (a) o.after = a as DictRequestItem['after'];

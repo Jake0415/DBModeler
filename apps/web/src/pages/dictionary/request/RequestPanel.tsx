@@ -5,10 +5,10 @@
  * - 규칙 검사는 포트(check.ts — D-036). 제출 실패는 submitFailure로 항목별 표시
  * - Idempotency-Key(F-318): 결과가 불명확한 재시도는 같은 키 · 같은 본문(바구니 ID가 본문에 있어 같은 바구니 = 같은 본문)
  */
-import { useEffect, useId, useMemo, useRef, useState, type FocusEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type FocusEvent, type ReactNode } from 'react';
 import { useNavigate, useLocation } from 'react-router';
 import type { DictItemDetail } from '@neodb/api-client';
-import { DICT_KIND_NAME } from '@neodb/domain';
+import { DICT_KIND_NAME, defaultCheckPolicy } from '@neodb/domain';
 import { useApi } from '../../../context';
 import { useIdempotency } from '../../../lib/idempotency';
 import { authRedirect } from '../../../session/authRedirect';
@@ -21,10 +21,13 @@ import { eulReul } from '../fail';
 import { addRows, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, type Basket, type BasketRow } from './basket';
 import { basketSnapshot, updateBasketNow, useBasket } from './basketStore';
 import { chgFields, chgOf, opRow, SEC_OPTIONS, valuesOfRow } from './change';
-import { blocking, CHECK_READ_FAIL, checkBody, checkSig, DEFAULT_CHECK, problemsByKey, readCheckResult, warnings, type CheckProblem, type DictCheckPort } from './check';
-import { addDraft, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
+import { josa, ruleCharsText } from '@neodb/rules';
+import { blocking, CHECK_READ_FAIL, checkBody, checkSig, DEFAULT_CHECK, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
+import { chgNote, wordCascade } from './cascade';
+import { abbrOwner, ensureDictCtx, invalidateDictCtx, similarWord, srcName, useDictCtx } from './ctx';
+import { addDraft, nowStr, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
 import type { RedoBanner } from './redo';
-import { domainName, domainRow, domGuess, DOMAIN_TYPES, entityRow, termRow, TERM_DOMAINS, wordRow, type FormResult } from './forms';
+import { domainName, domainPhys, domainRow, domGuess, DOMAIN_TYPES, entityRow, groupsOf, termRow, TERM_DOMAINS, typeLabel, typeSpec, wordRow, type FormResult } from './forms';
 import { basketRequest, bodySig, checkReason, FORBIDDEN_TEXT, requestSig, submitFailure, type SubmitSnap } from './submit';
 
 export type FormKind = 'word' | 'domain' | 'term' | 'entity-term';
@@ -46,6 +49,8 @@ export interface PanelOpen {
   name?: string;
   /** ?redo= 다시 신청 띠(목업 dictionary.html 832줄) */
   redo?: RedoBanner;
+  /** 바구니 먼저 보기(목업 basketFirst — ?basket=1 · [바구니 · 신청]): 바구니에 항목이 있으면 폼 · 종류 칩을 접고 [＋ 새 항목 쓰기] */
+  first?: boolean;
   nonce: number;
 }
 
@@ -75,7 +80,7 @@ export function DimButton(props: { id?: string; className: string; reason: strin
 }
 
 const W0 = { name: '', abbr: '', eng: '', fmt: 'N', syn: '', forbid: '', desc: '' };
-const D0 = { group: '', cls: '', type: 'C', len: '3', scale: '', allow: '', sec: '없음', desc: '' };
+const D0 = { group: '코드', cls: '코드', type: 'C', len: '3', scale: '', allow: '', sec: '없음', desc: '' };
 const T0 = { name: '', abbr: '', dom: '', desc: '' };
 const E0 = { name: '', abbr: '', desc: '' };
 
@@ -84,9 +89,12 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   const toast = useToast();
   const nav = useNavigate();
   const loc = useLocation();
-  const check = props.check ?? DEFAULT_CHECK;
+  // 사전 문맥(ctx.ts — 202b)이 오면 rules 전체 판정 · 분해, 오기 전 · 못 읽으면 정책 칸 규칙만(DEFAULT_CHECK)
+  const dctx = useDictCtx();
+  const check = useMemo(() => props.check ?? (dctx ? rulesCheckPort(dctx) : DEFAULT_CHECK), [props.check, dctx]);
   const [b, , update] = useBasket(props.uid);
-  const [kind, setKind] = useState<FormKind>(props.open.kind);
+  // 변경 폼은 종류 폼을 바꾸지 않는다 — 닫으면 이전에 보던 종류 폼(처음 = 용어 · 목업 lastKind)
+  const [kind, setKind] = useState<FormKind>(props.open.chg ? 'term' : props.open.kind);
   const [chg, setChg] = useState<DictItemDetail | null>(props.open.chg ?? null);
   const [cv, setCv] = useState<Record<string, string>>({});
   const [w, setW] = useState(W0);
@@ -107,9 +115,24 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
 
   // 여는 쪽이 바꾼 것(폼 종류 · 변경 대상 · 복사 값) 적용 — 복사는 이름 칸을 골라 둔다(DG-R05 · 목업 copyNew)
   const { nonce } = props.open;
+  // 바구니 먼저 보기(목업 841 ~ 844줄)
+  const [first, setFirst] = useState(false);
+  // 새 항목 적용 범위(목업 rq-scope · SCOPES) — 기관 공통 + 시스템 목록
+  const [scope, setScope] = useState('');
+  const [systems, setSystems] = useState<Array<{ code: string; name: string }>>([]);
+  useEffect(() => {
+    let live = true;
+    void api.call('catalogListSystems', { query: { limit: 100 } }).then((r) => {
+      if (live && r.ok) setSystems(r.data.items.map((s) => ({ code: s.code, name: s.name })));
+    });
+    return () => {
+      live = false;
+    };
+  }, [api]);
   useEffect(() => {
     const o = props.open;
-    setKind(o.kind);
+    setFirst(!!o.first && !o.chg && !o.copy && basketSnapshot(props.uid).items.length > 0);
+    if (!o.chg) setKind(o.kind);
     setChg(o.chg ?? null);
     // 이미 담긴 같은 항목의 변경 행이 있으면 그 값으로(TP2204-06)
     setCv(o.chg ? valuesOfRow(basketSnapshot(props.uid).items.find((x) => x.id === o.chg!.id && x.op === 'change')) : {});
@@ -182,28 +205,57 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     else toast(a.text, 'danger');
     return true;
   };
+  /** 담기 실패 — 알림 + 칸 오류 표시 · 포커스(목업 add fail) */
+  const fail = (text: string, field = '') => {
+    setErr({ field, text });
+    setErrW(w);
+    toast(text, 'danger');
+    if (field) document.getElementById(field)?.focus();
+  };
+  /** 사전에 이미 있는 같은 이름(목업 add — 종류가 같거나, 엔터티 용어는 용어도) — 검색 API 정확 일치 */
+  const dictSame = async (row: BasketRow) => {
+    const r = await api.call('dictionarySearchItems', { query: { q: row.name, limit: 20 } });
+    if (!r.ok) return null;
+    return r.data.items.find((x) => x.name === row.name && x.ver > 0 && (x.kind === row.kind || (row.kind === 'entity-term' && x.kind === 'term'))) ?? null;
+  };
   const add = async (r: FormResult, reset: () => void) => {
     if ('error' in r) {
-      setErr({ field: r.field, text: r.error });
-      setErrW(w);
-      toast(r.error, 'danger');
-      document.getElementById(r.field)?.focus();
+      fail(r.error, r.field);
       return;
     }
-    const probs = check.check(r.row, b.items).filter((p) => p.lvl === 'block');
+    const sysPick = systems.find((s) => s.code === scope);
+    const row: BasketRow = sysPick ? { ...r.row, scope: { code: sysPick.code, name: sysPick.name } } : r.row;
+    const nameField = ({ word: 'wd-name', term: 'tm-name', 'entity-term': 'en-name', domain: 'dm-len' } as Record<string, string>)[row.kind] ?? '';
+    // 같은 종류 · 이름이 이미 바구니에(목업 add — 막는 검사보다 먼저, 알림만)
+    if (b.items.some((q) => q.name === row.name && q.kind === row.kind)) {
+      toast(`‘${row.name}’${eunNeun(row.name)} 이미 바구니에 있습니다`, 'info');
+      return;
+    }
+    // 문맥을 아직 읽는 중이면 기다린다 — 읽기 전에 누른 담기도 같은 판정 · 같은 문구(못 읽으면 서버 검사가 막는다)
+    const cx = props.check ? null : (dctx ?? (await ensureDictCtx(api)));
+    const ck = props.check ?? (cx ? rulesCheckPort(cx) : check);
+    // 다른 단어가 쓰는 약어(목업 add — 사전 단어)
+    if (row.kind === 'word') {
+      const own = abbrOwner(cx, row.name, row.abbr ?? '');
+      if (own) return fail(`영문약어명 ${row.abbr}는 다른 단어(${own.name})가 씁니다 — 다른 약어를 쓰세요`, 'wd-abbr');
+    }
+    // 같은 이름이 공통 · 기관 사전에(목업 add — ‘이미 {출처} 사전에 있습니다({ID})’)
+    const ex = await dictSame(row);
+    if (ex) {
+      const src = ex.src === 'org' ? '기관' : '공통';
+      return fail(`‘${row.name}’${eunNeun(row.name)} 이미 ${src} 사전에 있습니다(${ex.id}) — ${src === '기관' ? '[변경 담기]를 쓰세요' : '공통 표준을 쓰세요'}`, nameField);
+    }
+    const probs = ck.check(row, b.items).filter((p) => p.lvl === 'block');
     if (probs.length) {
-      setErr({ field: '', text: probs[0]!.msg });
-      toast(probs[0]!.msg, 'danger');
+      fail(probs[0]!.msg, probs[0]!.f === 'abbr' && row.kind === 'word' ? 'wd-abbr' : nameField);
       return;
     }
     // 담을 때 서버 검사(사전 · 열린 신청까지) — 답하지 못하면 담고 신청 때 서버 재검사에 맡긴다
-    const row = r.row;
     const sv = await serverCheck([...b.items, row]);
     if (stopped(sv)) return;
     const sb = blocking(sv && 'probs' in sv ? (sv.probs[row.key] ?? []) : []);
     if (sb.length) {
-      setErr({ field: '', text: sb[0]!.msg });
-      toast(sb[0]!.msg, 'danger');
+      fail(sb[0]!.msg, nameField);
       return;
     }
     // 응답 시점의 바구니에 이 행만 더한다 — 기다리는 사이 다른 탭 · 화면이 담고 뺀 것은 그대로(TP2204-01)
@@ -220,12 +272,36 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     setErr(null);
     setDirty(false);
     reset();
-    toast(`‘${row.name}’${eulReul(row.name)} 바구니에 담았습니다`, 'success');
+    toast(`‘${row.name}’${eulReul(row.name)} 바구니에 담았습니다${row.scope ? ` · 적용 범위 ${row.scope.name}` : ''}`, 'success');
     setTimeout(() => bodyRef.current?.querySelector<HTMLInputElement>('.rq-form:not([hidden]) input:not([readonly])')?.focus(), 0);
   };
 
-  const analysis = kind === 'term' && tm.name.trim() ? check.analyze(tm.name.trim(), 'term', b.items) : null;
-  const enAnalysis = kind === 'entity-term' && en.name.trim() ? check.analyze(en.name.trim(), 'entity-term', b.items) : null;
+  // 용어 분석(목업 analyse — 입력이 0.5초 멈춘 뒤, 그 사이는 ‘분석 중…’ · 약어 빈칸). 끝나면 끝 단어로 도메인 추천(setTmDom(domGuess))
+  const [tmDone, setTmDone] = useState('');
+  const tmName = tm.name.trim();
+  useEffect(() => {
+    if (!tmName) {
+      setTmDone('');
+      return;
+    }
+    const t = setTimeout(() => {
+      setTmDone(tmName);
+      setTm((x) => (x.name.trim() === tmName ? { ...x, dom: domGuess(tmName) } : x));
+    }, 500);
+    return () => clearTimeout(t);
+  }, [tmName]);
+  const tmBusy = !!tmName && tmDone !== tmName;
+  const analysis = !tmBusy && tmName ? check.analyze(tmName, 'term', b.items) : null;
+  // 엔터티 용어 분석(목업 anEntity — 0.4초)
+  const [enDone, setEnDone] = useState('');
+  const enName = en.name.trim();
+  useEffect(() => {
+    const t = setTimeout(() => setEnDone(enName), enName ? 400 : 0);
+    return () => clearTimeout(t);
+  }, [enName]);
+  const enAnalysis = enName && enDone === enName ? check.analyze(enName, 'entity-term', b.items) : null;
+  // 비슷한 표준(목업 wd-sim)
+  const sim = kind === 'word' ? similarWord(dctx, w.abbr) : null;
   // 단어 폼 칸 오류는 그때 값 그대로일 때만(F-382 — 고치면 사라진다)
   const wdErr = err && err.field.startsWith('wd-') && errW === w ? err : null;
   const inv = (id: string) => ((id.startsWith('wd-') ? wdErr : err)?.field === id ? true : undefined);
@@ -234,7 +310,11 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     const name = w.name.trim();
     const abbr = w.abbr.trim();
     if (!name && !abbr) return [] as CheckProblem[];
-    return check.check({ key: '_live', kind: 'word', op: 'add', name: name || '_', abbr, vals: { eng: w.eng.trim(), desc: w.desc.trim() } }, b.items).filter((p) => p.f !== 'name' || !!name);
+    // 목업 819줄: 단어명이 있을 때만, 막는 규칙만(비슷한 약어 같은 경고는 wd-sim 띠)
+    if (!name) return [] as CheckProblem[];
+    const r = wordRow(w);
+    const vals = 'row' in r ? (r.row.vals ?? {}) : { eng: w.eng.trim(), desc: w.desc.trim() };
+    return check.check({ key: '_live', kind: 'word', op: 'add', name, abbr, vals }, b.items).filter((p) => p.lvl === 'block');
   }, [w, b.items, check]);
 
   // 변경 폼
@@ -253,12 +333,29 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
       return;
     }
     const nrow = opRow({ ...chg, domainName: chg.relations.domain?.name ?? null }, 'change', changed);
+    // 단어 이름 · 약어 변경 → 쓰는 용어 변경 행 자동(목업 wordCascade · syncCascade — ‘변경 · 자동’)
+    const d0 = chg;
+    const casc = d0.kind === 'word' ? wordCascade(d0, d0.relations.terms.items, changed['단어명']?.[1] ?? d0.name, changed['영문약어명']?.[1] ?? d0.abbr) : [];
     upd((now) => {
-      const cur = now.items.find((x) => x.id === chg.id && x.op === 'change');
-      const items = cur ? now.items.map((x) => (x === cur ? { ...x, chg: changed } : x)) : [...now.items, nrow];
+      const cur = now.items.find((x) => x.id === d0.id && x.op === 'change');
+      let items = cur ? now.items.map((x) => (x === cur ? { ...x, chg: changed } : x)) : [...now.items, nrow];
+      // 이 단어가 만든 자동 행은 새 계산으로 바꾼다(손으로 고친 행 — auto 없음 — 은 그대로)
+      items = items.filter((x) => x.auto !== d0.id || casc.some((c) => c.ref.id === x.id));
+      for (const c of casc) {
+        const ex = items.find((x) => x.id === c.ref.id);
+        const row: BasketRow = { key: ex?.key ?? newRowKey(), kind: c.ref.kind, op: 'change', id: c.ref.id, name: c.ref.name, abbr: c.ref.abbr, chg: c.chg, auto: d0.id, from: `단어 ‘${d0.name}’ 변경에 따름` };
+        if (ex?.ver !== undefined) row.ver = ex.ver;
+        if (!ex) items.push(row);
+        else if (ex.auto === d0.id) items = items.map((x) => (x === ex ? { ...row, ...(ex.ver !== undefined ? { ver: ex.ver } : {}) } : x));
+      }
       return { ...now, id: now.id ?? newRowKey(), items };
     });
-    toast(`‘${chg.name}’ 변경 — 칸 ${nChanged}개를 바구니에 반영했습니다`, 'success');
+    // 자동 행의 읽을 때 버전 — 용어 상세에서(신청 itemVer)
+    for (const c of casc)
+      void api.call('dictionaryGetItem', { path: { kind: c.ref.kind, id: c.ref.id } }).then((r) => {
+        if (r.ok) update((now) => ({ ...now, items: now.items.map((x) => (x.id === c.ref.id && x.auto === d0.id ? { ...x, ver: r.data.ver } : x)) }));
+      });
+    toast(`‘${d0.name}’ 변경 — 칸 ${nChanged}개를 바구니에 반영했습니다${casc.length ? ` · 이 단어를 쓰는 용어 ${casc.length}건도 함께 담김` : ''}`, 'success');
     setChg(null);
     setDirty(false);
   };
@@ -402,7 +499,8 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     // BH-dictionary-012: 다른 탭에서 사용자가 바뀌었으면(같은 세션 쿠키) 처리하지 않는다
     const who = await api.call('authGetMe', {});
     if (who.ok && who.data.id !== props.uid) {
-      toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger');
+      // 목업 app.js 사용자 바뀜 알림 — [새로고침] 단추(BH-dictionary-012)
+      toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
       return;
     }
     // 모든 대기가 끝난 뒤 본문을 만들기 직전에 최신 바구니로 다시 비교 — 바뀌었으면 올리지 않고 새 누름을 기다린다(R1-02 · BH-dictionary-195)
@@ -415,6 +513,8 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     }
     const r = await api.call('approvalsCreate', { body, headers: { 'Idempotency-Key': idem.key(JSON.stringify(body)) } });
     idem.settle(r);
+    // 신청이 끝났거나 사전 · 다른 신청과 부딪혔으면 문맥을 다음에 다시 읽는다(세션 동안 한 번만 읽는 캐시)
+    if (r.ok || r.status === 409) invalidateDictCtx();
     if (r.ok) {
       // 최신 바구니에서 실제로 올린 행 키만 뺀다 — 기다리는 사이 담은 행 · 고친 사유 칸은 남는다(TP2204-01 · R1-01)
       const sent = new Set(body.items.map((x) => x.key));
@@ -440,34 +540,100 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   };
 
   // 초안(MD-18)
+  // [초안으로 보관] → ‘초안 이름’ 상자(목업 dr-box 727 ~ 734줄) — 기본 이름 ‘{첫 항목} 외 {n}건 · {시각}’ 선택
+  const [drBox, setDrBox] = useState<string | null>(null);
+  const drNameRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (drBox !== null) drNameRef.current?.select();
+    // 상자를 열 때 한 번만
+  }, [drBox !== null]);
+  const saveList = (L: Draft[]) => {
+    writeDrafts(localStorage, props.uid, L);
+    setDrafts(L);
+  };
   const drSave = () => {
     if (!b.items.length) {
-      toast('바구니가 비어 있습니다', 'info');
+      toast('바구니가 비어 있어 보관할 것이 없습니다', 'info');
       return;
     }
-    const L = addDraft(drafts, '', b, new Date(), newRowKey());
-    writeDrafts(localStorage, props.uid, L);
-    setDrafts(L);
+    setDrBox(`${b.items[0]!.name} 외 ${b.items.length - 1}건 · ${nowStr(new Date())}`);
+  };
+  const drOk = () => {
+    const now = basketSnapshot(props.uid);
+    saveList(addDraft(readDrafts(localStorage, props.uid), (drBox ?? '').trim() || '이름 없는 초안', now, new Date(), newRowKey()));
     upd(() => ({ ...EMPTY_BASKET }));
-    toast(`초안 ‘${L[0]!.name}’(으)로 보관했습니다 — 바구니를 비웠습니다`, 'success');
+    setDrBox(null);
+    toast('초안으로 보관했습니다 — [초안]에서 다시 불러옵니다', 'success');
   };
   const drLoad = (d: Draft, merge: boolean) => {
-    upd((cur) => (merge ? addRows(cur, d.items).basket : { ...EMPTY_BASKET, items: d.items, reason: d.reason }));
     setDrOpen(false);
-    toast(merge ? `초안 ‘${d.name}’을(를) 바구니에 합쳤습니다` : `초안 ‘${d.name}’을(를) 불러왔습니다`, 'success');
+    if (merge) {
+      let n = 0;
+      let s = 0;
+      upd((cur) => {
+        const res = addRows(cur, d.items);
+        n = res.added + res.merged;
+        s = res.skipped;
+        return res.basket;
+      });
+      toast(`초안 ‘${d.name}’에서 ${n}건을 합쳤습니다${s ? ` · 중복 ${s}건 제외` : ''}`, 'info');
+      return;
+    }
+    // 불러오기: 지금 바구니는 ‘자동 보관 · {시각}’ 초안으로, 고른 초안은 목록에서 뺀다(목업 dr-load)
+    const cur = basketSnapshot(props.uid);
+    const had = cur.items.length > 0;
+    let L = removeDraft(readDrafts(localStorage, props.uid), d.id);
+    if (had) L = addDraft(L, `자동 보관 · ${nowStr(new Date())}`, cur, new Date(), newRowKey());
+    saveList(L);
+    upd(() => ({ ...EMPTY_BASKET, items: d.items, reason: d.reason }));
+    toast(`초안 ‘${d.name}’${eulReul(d.name)} 불러왔습니다${had ? ' — 지금 바구니는 초안으로 보관했습니다' : ''}`, 'info');
   };
   const drDel = (d: Draft) => {
-    const L = removeDraft(drafts, d.id);
-    writeDrafts(localStorage, props.uid, L);
-    setDrafts(L);
+    saveList(removeDraft(readDrafts(localStorage, props.uid), d.id));
+    toast('초안을 지웠습니다', 'info');
   };
+  // [초안] 메뉴는 바깥을 누르면 닫힌다(목업 document click)
+  useEffect(() => {
+    if (!drOpen) return;
+    const h = (e: MouseEvent) => {
+      const t = e.target as Element | null;
+      if (!t?.closest('#dr-menu, #dr-open')) setDrOpen(false);
+    };
+    document.addEventListener('click', h);
+    return () => document.removeEventListener('click', h);
+  }, [drOpen]);
 
   const showForm = (k: FormKind) => !chg && kind === k;
-  const dmName = domainName(dm);
+  const gc = groupsOf(dctx);
+  const clsOf = (gname: string) => {
+    const g = gc.groups.find((x) => x.name === gname);
+    return g ? gc.classes.filter((c) => c.group === g.id) : [];
+  };
+  const tspec = typeSpec(dm.type);
+  const dmName = domainName({ ...dm, len: tspec.lenOn ? dm.len : '', scale: tspec.scOn ? dm.scale : '' });
   const onForm = () => setDirty(true);
+  // 배너의 항목 이름 링크(목업 rq-warn data-goq 683줄) — 그 바구니 줄로 스크롤 · 1.8초 강조 · [고치기](없으면 사유 칸)에 포커스
+  const [flash, setFlash] = useState('');
+  const goRow = (name: string) => {
+    const r = rows.find((x) => x.name === name);
+    const tr = r ? [...document.querySelectorAll<HTMLElement>('#q-body tr[data-key]')].find((x) => x.dataset.key === r.key) : null;
+    if (!r || !tr) return;
+    tr.scrollIntoView({ block: 'center' });
+    setFlash(r.key);
+    setTimeout(() => setFlash((k) => (k === r.key ? '' : k)), 1800);
+    tr.querySelector<HTMLElement>('[data-edit], input')?.focus();
+  };
+  // 도메인 입력 중 검사(목업 chkDom 806 ~ 810줄) — 막는 문제만, 문맥이 있을 때만. 배지: 통과 · 이미 있음 · 규칙 확인
+  const dmLive = useMemo(() => {
+    if (!check.ready || kind !== 'domain') return null;
+    const n = domainName({ ...dm, len: typeSpec(dm.type).lenOn ? dm.len : '', scale: typeSpec(dm.type).scOn ? dm.scale : '' });
+    if (n === '—') return null;
+    return check.check({ key: '_live', kind: 'domain', op: 'add', name: n, abbr: '', vals: { group: dm.group } }, b.items).filter((p) => p.lvl === 'block');
+  }, [check, kind, dm, b.items]);
+  const dmDup = !!dmLive?.some((p) => /사전에 있음|신청 중/.test(p.msg));
 
   return (
-    <aside className="rpanel wide open" id="pn-request" aria-label="바구니 · 신청하기">
+    <aside className={first ? 'rpanel wide open bk-first' : 'rpanel wide open'} id="pn-request" aria-label="바구니 · 신청하기">
       <div className="rp-head">
         <div className="t">
           <h2>바구니 · 신청하기</h2>
@@ -493,7 +659,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
                   <div className="u-w-full">
                     <b>{d.name}</b>
                     <div className="caption muted">
-                      {d.items.length}건 · {d.at.slice(0, 16).replace('T', ' ')}
+                      {d.items.length}건 · {nowStr(new Date(d.at))}
                     </div>
                   </div>
                   <div className="flex u-w-full u-gap-4 u-mb-8">
@@ -532,8 +698,64 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
             </button>
           ))}
         </div>
+        <div className="u-mt-8 u-flex u-gap-8 u-ai-c rq-kinds">
+          <label htmlFor="rq-scope" className="caption">
+            새 항목 적용 범위
+          </label>
+          <select className="input u-w-200" id="rq-scope" value={scope} onChange={(e) => setScope(e.target.value)}>
+            <option value="">기관 공통</option>
+            {systems.map((s) => (
+              <option key={s.code} value={s.code}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          <span className="caption muted">기관 사전은 하나 — 시스템 전용 항목도 이름 · 약어는 기관 전체에서 겹칠 수 없습니다</span>
+        </div>
       </div>
       <div className="rp-body" ref={bodyRef}>
+        {drBox !== null ? (
+          <div className="banner info u-mb-12" id="dr-box">
+            <Icon name="info" size={14} />
+            <div className="grow">
+              <label htmlFor="dr-name" className="caption">
+                초안 이름
+              </label>
+              <input
+                className="input u-mt-4"
+                id="dr-name"
+                ref={drNameRef}
+                value={drBox}
+                onChange={(e) => setDrBox(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') drOk();
+                }}
+              />
+              <div className="flex u-mt-8">
+                <span className="caption muted">보관하면 바구니는 비워집니다</span>
+                <span className="grow" />
+                <button className="btn ghost sm" type="button" id="dr-x" onClick={() => setDrBox(null)}>
+                  취소
+                </button>
+                <button className="btn sm primary" type="button" id="dr-ok" onClick={drOk}>
+                  보관
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+        <button
+          className="btn sm u-w-full u-mb-12"
+          type="button"
+          id="bk-newform"
+          hidden={!first}
+          onClick={() => {
+            setFirst(false);
+            setTimeout(() => bodyRef.current?.querySelector<HTMLElement>('.rq-form:not([hidden]) input:not([readonly]), .rq-form:not([hidden]) textarea')?.focus(), 0);
+          }}
+        >
+          <Icon name="plus" size={14} />새 항목 쓰기 (단어 · 도메인 · 용어 · 엔터티 용어 · 코드)
+        </button>
         {props.open.redo ? (
           <div className="banner warning u-mb-12" id="rq-redo">
             <Icon name="warn" size={14} />
@@ -585,6 +807,15 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
                       <input className={/영문약어명|도메인명/.test(f.l) ? 'input mono' : 'input'} id={`cf-${i}`} value={v} onFocus={selAll} onChange={(e) => on(e.target.value)} />
                     )}
                     <div className="cur">지금: {f.cur || '(빈 값)'}</div>
+                    <div className="cur u-warning" data-msg={i}>
+                      {mod
+                        ? chgNote(chg, f.l, v.trim(), {
+                            clash: !!dctx?.dict.some((x) => x.id !== chg.id && x.kind === chg.kind && x.name === v.trim() && x.ver > 0),
+                            terms: chg.relations.terms.items,
+                            eunNeun,
+                          })
+                        : ''}
+                    </div>
                   </div>
                 );
               })}
@@ -612,21 +843,36 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
           <div className="card u-bg2 u-mb-12">
             <div className="caption muted">분석 결과</div>
             <div id="en-res" className="u-mt-4">
-              {enAnalysis ? enAnalysis.parts.map((p) => p.w).join(' + ') : '—'}
+              {enAnalysis ? <EntityRes a={enAnalysis} /> : '—'}
             </div>
           </div>
-          <div className="field">
-            <label htmlFor="en-abbr">영문약어명 *</label>
-            <input className="input mono" id="en-abbr" aria-invalid={inv('en-abbr')} value={enAnalysis?.abbr ?? en.abbr} readOnly={!!enAnalysis} onFocus={selAll} onChange={(e) => setEn({ ...en, abbr: e.target.value })} />
-            {!check.ready ? <span className="help">자동 분석 준비 중 — 영문약어명을 직접 쓰세요(신청 때 서버가 검사합니다)</span> : null}
-          </div>
+          {!check.ready ? (
+            <div className="field">
+              <label htmlFor="en-abbr">영문약어명 *</label>
+              <input className="input mono" id="en-abbr" aria-invalid={inv('en-abbr')} value={en.abbr} onFocus={selAll} onChange={(e) => setEn({ ...en, abbr: e.target.value })} />
+              <span className="help">자동 분석 준비 중 — 영문약어명을 직접 쓰세요(신청 때 서버가 검사합니다)</span>
+            </div>
+          ) : null}
           <div className="field">
             <label htmlFor="en-desc">설명</label>
             <textarea className="input" id="en-desc" rows={2} value={en.desc} onChange={(e) => setEn({ ...en, desc: e.target.value })} />
           </div>
           <div className="flex">
             <span className="grow" />
-            <button className="btn" type="button" id="add-entity" onClick={() => void add(entityRow({ ...en, abbr: enAnalysis?.abbr ?? en.abbr, ...(enAnalysis ? { parts: enAnalysis.parts.map((p) => p.w) } : {}) }), () => setEn(E0))}>
+            <button
+              className="btn"
+              type="button"
+              id="add-entity"
+              onClick={() => {
+                // 목업 add-entity: 모르는 단어가 있으면 담지 않는다
+                const a = check.ready && enName ? check.analyze(enName, 'entity-term', b.items) : null;
+                if (a && a.unknown.length) {
+                  toast('모르는 단어가 있습니다 — 단어를 먼저 바구니에 담으세요', 'danger');
+                  return;
+                }
+                void add(entityRow({ ...en, abbr: a ? a.abbr : en.abbr, ...(a ? { parts: a.parts.map((p) => p.w) } : {}) }), () => setEn(E0));
+              }}
+            >
               바구니에 담기
             </button>
           </div>
@@ -635,13 +881,29 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
           <div className="field-row">
             <div className="field">
               <label htmlFor="dm-grp">도메인 그룹 *</label>
-              <input className="input" id="dm-grp" aria-invalid={inv('dm-grp')} value={dm.group} onFocus={selAll} onChange={(e) => setDm({ ...dm, group: e.target.value })} />
+              <select className="input" id="dm-grp" aria-invalid={inv('dm-grp')} value={dm.group} onChange={(e) => setDm({ ...dm, group: e.target.value, cls: clsOf(e.target.value)[0]?.name ?? '' })}>
+                {gc.groups.map((g) => (
+                  <option key={g.id} value={g.name}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
             </div>
             <div className="field">
               <label htmlFor="dm-fw">
                 도메인분류 * <span className="faint">도메인 이름의 앞부분 · 연결 형식단어</span>
               </label>
-              <input className="input" id="dm-fw" aria-invalid={inv('dm-fw')} value={dm.cls} onFocus={selAll} onChange={(e) => setDm({ ...dm, cls: e.target.value })} />
+              <select className="input" id="dm-fw" aria-invalid={inv('dm-fw')} value={dm.cls} onChange={(e) => setDm({ ...dm, cls: e.target.value })}>
+                {clsOf(dm.group).length ? (
+                  clsOf(dm.group).map((c) => (
+                    <option key={c.name} value={c.name}>
+                      {c.name} · 형식단어 {c.fw}
+                    </option>
+                  ))
+                ) : (
+                  <option value="">(이 그룹에 분류 없음)</option>
+                )}
+              </select>
             </div>
           </div>
           <div className="field-row">
@@ -650,20 +912,25 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
               <select className="input" id="dm-type" value={dm.type} onChange={(e) => setDm({ ...dm, type: e.target.value })}>
                 {DOMAIN_TYPES.map((t) => (
                   <option key={t.ab} value={t.ab}>
-                    {t.ab} · {t.name}
+                    {typeLabel(t)}
                   </option>
                 ))}
               </select>
+              <span className="help" id="dm-type-h">
+                {tspec.help}
+              </span>
             </div>
             <div className="field">
-              <label htmlFor="dm-len">길이 *</label>
-              <input className="input mono" id="dm-len" aria-invalid={inv('dm-len')} value={dm.len} onFocus={selAll} onChange={(e) => setDm({ ...dm, len: e.target.value })} />
+              <label htmlFor="dm-len" id="dm-len-l">
+                {tspec.lenLabel}
+              </label>
+              <input className="input mono" id="dm-len" aria-invalid={inv('dm-len')} disabled={!tspec.lenOn} value={tspec.lenOn ? dm.len : ''} onFocus={selAll} onChange={(e) => setDm({ ...dm, len: e.target.value })} />
             </div>
             <div className="field">
               <label htmlFor="dm-sc">
                 소수점 <span className="faint">정밀도 타입만</span>
               </label>
-              <input className="input mono" id="dm-sc" placeholder="—" value={dm.scale} onFocus={selAll} onChange={(e) => setDm({ ...dm, scale: e.target.value })} />
+              <input className="input mono" id="dm-sc" placeholder="—" disabled={!tspec.scOn} value={tspec.scOn ? dm.scale : ''} onFocus={selAll} onChange={(e) => setDm({ ...dm, scale: e.target.value })} />
             </div>
           </div>
           <div className="card u-bg2 u-mb-12">
@@ -672,6 +939,12 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
               <b className="mono" id="dm-name" style={{ fontSize: 15 }}>
                 {dmName}
               </b>
+              <span className="grow" />
+              {dmLive ? (
+                <span className={`badge ${dmLive.length ? (dmDup ? 'b-warning' : 'b-danger') : 'b-success'}`} id="dm-dup">
+                  {dmLive.length ? (dmDup ? '이미 있음 · 기존 도메인 사용' : '규칙 확인') : '중복 없음 · 규칙 통과'}
+                </span>
+              ) : null}
             </div>
           </div>
           <div className="field-row">
@@ -694,11 +967,11 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
             <textarea className="input" id="dm-desc" rows={2} value={dm.desc} onChange={(e) => setDm({ ...dm, desc: e.target.value })} />
           </div>
           <div className="caption u-danger u-mb-8" id="dm-err">
-            {err && err.field.startsWith('dm-') ? err.text : ''}
+            {dmLive?.length ? dmLive.map((p) => p.msg).join(' · ') : err && err.field.startsWith('dm-') ? err.text : ''}
           </div>
           <div className="flex">
             <span className="grow" />
-            <button className="btn" type="button" id="add-domain" onClick={() => void add(domainRow(dm), () => setDm(D0))}>
+            <button className="btn" type="button" id="add-domain" onClick={() => void add(domainRow({ ...dm, len: tspec.lenOn ? dm.len : '', scale: tspec.scOn ? dm.scale : '' }), () => setDm(D0))}>
               바구니에 담기
             </button>
           </div>
@@ -710,7 +983,9 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
               <input className="input" id="wd-name" aria-invalid={inv('wd-name')} value={w.name} onFocus={selAll} onChange={(e) => setW({ ...w, name: e.target.value })} />
             </div>
             <div className="field">
-              <label htmlFor="wd-abbr">영문약어명 *</label>
+              <label htmlFor="wd-abbr">
+                영문약어명 * <span className="faint" id="wd-lim">{wordAbbrLimit()}</span>
+              </label>
               <input className="input mono" id="wd-abbr" aria-invalid={inv('wd-abbr')} value={w.abbr} onFocus={selAll} onChange={(e) => setW({ ...w, abbr: e.target.value })} />
             </div>
           </div>
@@ -727,6 +1002,21 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
               </select>
             </div>
           </div>
+          {w.fmt === 'Y' ? (
+            <div className="caption muted" id="wd-cls-f">
+              형식단어를 도메인분류에 잇는 일은{' '}
+              <a
+                href="/domain-groups"
+                onClick={(e) => {
+                  e.preventDefault();
+                  void nav('/domain-groups');
+                }}
+              >
+                도메인 그룹 · 분류
+              </a>
+              에서 분류의 ‘연결 형식단어’로 합니다(같은 신청에 함께 담으면 순서대로 반영)
+            </div>
+          ) : null}
           <div className="field-row">
             <div className="field">
               <label htmlFor="wd-syn">
@@ -749,6 +1039,18 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
             {/* 실시간 칸 규칙이 먼저, 없을 때만 담기 때의 필수 입력 오류(F-382) */}
             {wordLive.length ? wordLive.map((p) => p.msg).join(' · ') : (wdErr?.text ?? '')}
           </div>
+          {sim ? (
+            <div className="banner warning" id="wd-sim">
+              <Icon name="warn" size={14} />
+              <div id="wd-sim-t">
+                비슷한 표준이 있습니다:{' '}
+                <b>
+                  {sim.name} {sim.abbr}
+                </b>
+                ({srcName(sim)}). 같은 뜻이면 기존 단어를 쓰세요. 다르면 바구니에서 중복 허용 사유를 적습니다.
+              </div>
+            </div>
+          ) : null}
           <div className="flex u-mt-8">
             <span className="grow" />
             <button className="btn" type="button" id="add-word" onClick={() => void add(wordRow(w), () => setW(W0))}>
@@ -766,20 +1068,34 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
               aria-invalid={inv('tm-name')}
               value={tm.name}
               onFocus={selAll}
-              onChange={(e) => setTm({ ...tm, name: e.target.value, dom: tm.dom && tm.dom !== domGuess(tm.name) ? tm.dom : domGuess(e.target.value) })}
+              onChange={(e) => setTm({ ...tm, name: e.target.value })}
             />
             <span className="help">입력을 멈추면 자동으로 분석합니다</span>
           </div>
           <div className="section-t">
-            분석 결과 <span className="badge" id="tm-n">{analysis ? (analysis.ok ? '후보 1' : '확인 필요') : '—'}</span>
+            분석 결과 <span className="badge" id="tm-n">{!tmName ? '—' : tmBusy ? '분석 중…' : analysis ? (analysis.ok ? '후보 1' : '확인 필요') : '—'}</span>
           </div>
-          <div id="tm-cands">{analysis ? <div className="cand on">{analysis.parts.map((p) => (p.unknown ? `${p.w}?` : p.w)).join(' + ')}</div> : null}</div>
+          <div id="tm-cands">{analysis ? <TermCand a={analysis} /> : null}</div>
           <div className="field-row u-mt-12">
             <div className="field">
-              <label htmlFor="tm-abbr">용어 영문약어명 *</label>
-              <input className="input mono" id="tm-abbr" aria-invalid={inv('tm-abbr')} value={analysis?.ok ? analysis.abbr : tm.abbr} readOnly={!!analysis?.ok} onFocus={selAll} onChange={(e) => setTm({ ...tm, abbr: e.target.value })} />
+              <label htmlFor="tm-abbr">용어 영문약어명{check.ready ? '' : ' *'}</label>
+              <input
+                className="input mono"
+                id="tm-abbr"
+                aria-invalid={inv('tm-abbr')}
+                value={check.ready ? (analysis?.ok ? analysis.abbr : '') : tm.abbr}
+                readOnly={check.ready}
+                onFocus={selAll}
+                onChange={(e) => setTm({ ...tm, abbr: e.target.value })}
+              />
               <span className="help" id="tm-abbr-h">
-                {check.ready ? '구성 단어 약어를 _로 결합' : '자동 분석 준비 중 — 영문약어명을 직접 쓰세요(신청 때 서버가 검사합니다)'}
+                {!check.ready
+                  ? '자동 분석 준비 중 — 영문약어명을 직접 쓰세요(신청 때 서버가 검사합니다)'
+                  : analysis
+                    ? analysis.ok
+                      ? `구성 단어 약어를 _로 결합 · ${analysis.abbr.length}/30자`
+                      : '분석이 끝나야 정해집니다'
+                    : '구성 단어 약어를 _로 결합'}
               </span>
             </div>
             <div className="field">
@@ -804,16 +1120,21 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
               className="btn"
               type="button"
               id="add-term"
-              onClick={() =>
+              onClick={() => {
+                // 분석이 끝나지 않았거나 분해할 수 없으면 담지 않는다(목업 add-term) — 문맥이 없을 때는 직접 쓴 약어로
+                if (tmName && check.ready && (tmBusy || !analysis?.ok)) {
+                  toast('용어명을 바꾼 뒤 분석이 끝나지 않았거나 분해할 수 없습니다 — 분석 결과를 확인하세요', 'danger');
+                  return;
+                }
                 void add(
                   termRow({
                     ...tm,
-                    abbr: analysis?.ok ? analysis.abbr : tm.abbr,
+                    abbr: check.ready ? (analysis?.ok ? analysis.abbr : '') : tm.abbr,
                     ...(analysis ? { parts: analysis.parts.map((p) => p.w), from: `분해: ${analysis.parts.map((p) => p.w).join(' + ')}` } : {}),
                   }),
                   () => setTm(T0),
-                )
-              }
+                );
+              }}
             >
               바구니에 담기
             </button>
@@ -848,7 +1169,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
           </thead>
           <tbody id="q-body">
             {rows.length ? (
-              rows.map((r) => <QueueRow key={r.key} r={r} mark={marks[r.key]} problems={probs[r.key] ?? []} onDel={() => upd((cur) => removeRow(cur, r.key))} onEdit={() => void editRow(r)} onWhy={(v) => setWhy(r.key, v)} />)
+              rows.map((r) => <QueueRow key={r.key} r={r} mark={marks[r.key]} flash={flash === r.key} problems={probs[r.key] ?? []} onDel={() => upd((cur) => ({ ...removeRow(cur, r.key), items: cur.items.filter((x) => x.key !== r.key && (!r.id || x.auto !== r.id)) }))} onEdit={() => void editRow(r)} onWhy={(v) => setWhy(r.key, v)} />)
             ) : (
               <tr className="er">
                 <td colSpan={3} className="caption muted u-tc u-p-16">
@@ -885,7 +1206,17 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
               <ul className="ag-imp">
                 {warn.lines.map(([n, m]) => (
                   <li key={n}>
-                    {n}: {m.join(' · ')}
+                    <a
+                      href="#"
+                      data-goq={n}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        goRow(n);
+                      }}
+                    >
+                      {n}
+                    </a>
+                    : {m.join(' · ')}
                   </li>
                 ))}
               </ul>
@@ -957,10 +1288,11 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   );
 }
 
-function QueueRow({ r, mark, problems, onDel, onEdit, onWhy }: { r: BasketRow; mark?: string; problems: CheckProblem[]; onDel: () => void; onEdit: () => void; onWhy: (v: string) => void }) {
+function QueueRow({ r, mark, flash, problems, onDel, onEdit, onWhy }: { r: BasketRow; mark?: string; flash?: boolean; problems: CheckProblem[]; onDel: () => void; onEdit: () => void; onWhy: (v: string) => void }) {
   const bad = blocking(problems);
   const ws = warnings(problems);
-  const tag = `${OP_LABEL[r.op]} · ${DICT_KIND_NAME[r.kind]}`;
+  const auto = r.op === 'change' && !!r.auto;
+  const tag = auto ? '변경 · 자동' : `${OP_LABEL[r.op]} · ${DICT_KIND_NAME[r.kind]}`;
   const ks = Object.keys(r.chg ?? {});
   let sub: ReactNode;
   let st: ReactNode;
@@ -978,17 +1310,27 @@ function QueueRow({ r, mark, problems, onDel, onEdit, onWhy }: { r: BasketRow; m
       <span className="caption u-warning">바꾼 칸이 없습니다 — [고치기]</span>
     );
     st = ks.length ? <span className="badge b-success">칸 {ks.length}</span> : <span className="badge b-warning">확인</span>;
+    if (auto) {
+      sub = (
+        <>
+          <div className="caption muted">{r.from || '단어 변경에 따름'}</div>
+          {sub}
+        </>
+      );
+      st = <span className="badge b-info">함께 반영</span>;
+    }
   } else {
     sub = (
       <>
         <div className="caption">
           <span className="mono">{r.abbr ?? ''}</span>
-          {r.dom ? (
+          {r.dom || (r.kind === 'domain' && domainPhys(r.vals)) ? (
             <>
               {' '}
-              · <span className="mono">{r.dom}</span>
+              · <span className="mono">{r.dom || domainPhys(r.vals)}</span>
             </>
           ) : null}
+          {r.scope ? ` · ${r.scope.name} 전용` : null}
         </div>
         {r.dep?.length ? <div className="caption muted">함께 올린 {r.dep.join(' · ')} 다음에 판정</div> : null}
         {r.from ? <div className="caption faint">{r.from}</div> : null}
@@ -996,17 +1338,22 @@ function QueueRow({ r, mark, problems, onDel, onEdit, onWhy }: { r: BasketRow; m
     );
     st = <span className="caption muted">통과</span>;
   }
-  if (bad.length || ws.length) {
+  // 비슷한 약어 경고가 있는 새 항목은 ‘약어 중복 사유’(목업 drawQueue similar — 아래 중복 허용 사유 칸으로 답한다)
+  const dupOnly = r.op === 'add' && !bad.length && ws.some((p) => p.f === 'abbr' && /비슷한 약어/.test(p.msg));
+  if (dupOnly) st = <span className="badge b-warning">약어 중복 사유</span>;
+  else if (bad.length || ws.length) {
     st = bad.length ? <span className="badge b-danger">막힘</span> : <span className="badge b-warning">경고</span>;
   }
+  const back = r.back ? <div className="caption u-danger">반려되어 돌아옴 · {r.back}</div> : null;
   return (
-    <tr data-key={r.key} className={mark ? 'sel' : undefined}>
+    <tr data-key={r.key} className={mark || flash ? 'sel' : undefined}>
       <td className="qitem">
         <div className="qline">
           <span className="badge">{tag}</span>
           <b>{r.name}</b>
         </div>
         {sub}
+        {back}
         {bad.map((p, i) => (
           <div className="caption u-danger" key={`b${i}`}>
             {p.msg}
@@ -1021,7 +1368,12 @@ function QueueRow({ r, mark, problems, onDel, onEdit, onWhy }: { r: BasketRow; m
       </td>
       <td className="qst">{mark ? <span className="badge b-danger">{mark === '다른 신청이 진행 중' ? '진행 중' : '확인'}</span> : st}</td>
       <td className="qact">
-        {r.op === 'change' ? (
+        {auto ? (
+          <span className="caption muted" title="단어 행을 빼면 함께 빠집니다">
+            자동
+          </span>
+        ) : null}
+        {auto ? null : r.op === 'change' ? (
           <button className="iconbtn sm" type="button" data-edit={r.key} aria-label={`${r.name} 고치기`} title="고치기" onClick={onEdit}>
             <Icon name="edit" size={14} />
           </button>
@@ -1037,4 +1389,95 @@ function QueueRow({ r, mark, problems, onDel, onEdit, onWhy }: { r: BasketRow; m
       </td>
     </tr>
   );
+}
+
+const eunNeun = (w: string) => josa(w, '은/는').slice(w.length);
+
+/** 분해 조각(목업 analyse · anEntity): 미등록 빨강 ‘{w}?’ · 바구니 ‘{w}(바구니)’ · 승인 전 ‘{w}(승인 전 · 문서)’ */
+function Parts({ parts }: { parts: Analysis['parts'] }) {
+  return (
+    <>
+      {parts.map((p, i) => (
+        <Fragment key={i}>
+          {i ? ' + ' : ''}
+          {p.unknown ? (
+            <b className="u-danger">{p.w}?</b>
+          ) : p.basket ? (
+            <span className="u-accent">{p.w}(바구니)</span>
+          ) : p.ok !== false ? (
+            p.w
+          ) : (
+            <span className="u-warning">
+              {p.w}(승인 전{p.doc ? ` · ${p.doc}` : ''})
+            </span>
+          )}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+/** 용어 분석 후보(목업 analyse 643 ~ 652줄) */
+function TermCand({ a }: { a: Analysis }) {
+  const un = a.unknown.join(', ');
+  return (
+    <>
+      <div className="cand on">
+        <input type="radio" checked readOnly aria-label="분해 결과" />
+        <div className="grow">
+          <Parts parts={a.parts} />
+        </div>
+        <span className="mono">{a.ok ? a.abbr : '—'}</span>
+        {a.ok ? (
+          a.sus ? (
+            <span className="badge b-warning">? 의심 · 1음절</span>
+          ) : (
+            <i data-ic="check">
+              <Icon name="check" size={14} />
+            </i>
+          )
+        ) : a.unknown.length ? (
+          <span className="badge b-danger">미등록 단어</span>
+        ) : (
+          <span className="badge b-warning">구성 단어 승인 전</span>
+        )}
+      </div>
+      {!a.ok ? (
+        <div className="caption u-mt-4">
+          {a.unknown.length ? `‘${un}’${eunNeun(un)} 사전에 없는 단어입니다 — 단어부터 신청하세요.` : `‘${a.pending.join(', ')}’ 단어가 아직 승인 전입니다 — 승인 뒤 다시 분석됩니다.`}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/** 엔터티 용어 분석(목업 anEntity) — 분류어 · 물리명 · 미등록 안내 */
+function EntityRes({ a }: { a: Analysis }) {
+  const un = a.unknown.join(', ');
+  return (
+    <>
+      <Parts parts={a.parts} />
+      {a.sfx ? (
+        <>
+          {' + '}
+          <b>{a.sfx.w}</b> <span className="caption muted">엔터티 분류어 → _{a.sfx.a}</span>
+        </>
+      ) : (
+        <>
+          {' '}
+          <span className="badge b-warning">엔터티 분류어로 끝나지 않음</span>
+        </>
+      )}
+      <div className="u-mt-4">
+        물리명 <b className="mono">{a.abbr}</b> · 도메인 없음(엔터티 용어)
+      </div>
+      {a.unknown.length ? <div className="caption u-danger u-mt-4">‘{un}’{eunNeun(un)} 사전에 없는 단어 — 단어를 같은 바구니에 먼저 담으면 함께 판정합니다</div> : null}
+    </>
+  );
+}
+
+/** 단어 약어 칸 제한 안내(목업 wd-lim 837줄 — 검수 기준 칸 규칙) */
+function wordAbbrLimit(): string {
+  const r = defaultCheckPolicy().fields.word.abbr;
+  return `${r.max ? `${r.max}자 이내` : '길이 제한 없음'} · ${ruleCharsText(r)}`;
 }

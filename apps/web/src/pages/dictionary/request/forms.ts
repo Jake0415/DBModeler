@@ -3,6 +3,7 @@
  * 같은 이름 · 금칙어 · 약어 겹침 · 분해 미등록 단어 같은 규칙 검사는 rules checkItem(T-P2-201b) 몫 — 포트 check.ts(D-036)로 받는다.
  */
 import { DEFAULT_LOGICAL_TYPES } from '@neodb/domain';
+import { physType } from '@neodb/rules';
 import { newRowKey, type BasketRow } from './basket';
 
 export type FormResult = { row: BasketRow } | { error: string; field: string };
@@ -26,8 +27,79 @@ export function wordRow(f: WordForm): FormResult {
   return { row: { key: newRowKey(), kind: 'word', op: 'add', name: t(f.name), abbr: t(f.abbr), vals: valsOf({ eng: t(f.eng), fmt: f.fmt, syn: t(f.syn), forbid: t(f.forbid), desc: t(f.desc) }) } };
 }
 
-/** 도메인 논리 타입(문자 · 숫자 · 날짜 …) — domain DEFAULT_LOGICAL_TYPES의 표준 타입 */
-export const DOMAIN_TYPES = DEFAULT_LOGICAL_TYPES.filter((x) => x.kind === 'std' && x.status === '사용');
+/** 도메인 논리 타입(문자 · 숫자 · 날짜 …) — domain DEFAULT_LOGICAL_TYPES의 사용 중 타입(표준 · 추가 · DBMS 전용 — 목업 dm-type 786줄) */
+export const DOMAIN_TYPES = DEFAULT_LOGICAL_TYPES.filter((x) => x.status === '사용');
+const TYPE_KIND: Readonly<Record<string, string>> = { std: '표준', add: '추가', dbms: 'DBMS 전용' };
+/** 논리 타입 선택지 글자(목업 786줄: ‘{이름} · {축약명}’, 표준이 아니면 ‘ ({종류})’) */
+export function typeLabel(t: (typeof DOMAIN_TYPES)[number]): string {
+  return `${t.name} · ${t.ab}${t.kind !== 'std' ? ` (${TYPE_KIND[t.kind] ?? t.kind})` : ''}`;
+}
+/** 논리 타입별 길이 칸(목업 801 ~ 805줄) — 라벨 · 길이/소수점 쓸 수 있나 · 도움말 */
+export function typeSpec(ab: string): { lenLabel: string; lenOn: boolean; scOn: boolean; help: string } {
+  const t = DOMAIN_TYPES.find((x) => x.ab === ab);
+  const arg = t?.arg ?? 'n';
+  const dbms = t?.kind === 'dbms' ? String(t.dbms ?? 'Oracle').split(' ')[0] : '';
+  return {
+    lenLabel: arg === 'f' ? '초 아래 자릿수 (0~9)' : arg === 'p,s' ? '정밀도 *' : arg === '' ? '길이 — 쓰지 않음' : '길이 *',
+    lenOn: arg !== '',
+    scOn: arg === 'p,s',
+    help: arg === 'f' ? '0이면 초 단위(이름에 숫자 안 붙음) · 1~9면 밀리초 등' : dbms ? `${dbms} 전용 — 다른 DBMS 시스템에서는 변환 불가` : '',
+  };
+}
+
+/**
+ * 도메인 그룹 · 분류(목업 app.js GROUPS0 — 도메인 그룹 · 분류 화면이 P3 자리표시라 기본 목록).
+ * 사전 문맥(check-context — G6F14)이 그룹 · 분류를 주면 그것을 쓴다(groupsOf).
+ */
+export interface DomainGroupOpt {
+  id: string;
+  name: string;
+}
+export interface DomainClassOpt {
+  name: string;
+  group: string;
+  fw: string;
+}
+export const DEFAULT_GROUPS: readonly DomainGroupOpt[] = [
+  { id: 'G1', name: '날짜/시간' },
+  { id: 'G2', name: '번호' },
+  { id: 'G3', name: '명칭' },
+  { id: 'G4', name: '코드' },
+  { id: 'G5', name: '금액' },
+  { id: 'G6', name: '수량' },
+];
+export const DEFAULT_CLASSES: readonly DomainClassOpt[] = [
+  { name: '연월일', group: 'G1', fw: '일자' },
+  { name: '일시', group: 'G1', fw: '일시' },
+  { name: 'ID', group: 'G2', fw: 'ID' },
+  { name: '번호', group: 'G2', fw: '번호' },
+  { name: '일련번호', group: 'G2', fw: '순번' },
+  { name: '명', group: 'G3', fw: '명' },
+  { name: '내용', group: 'G3', fw: '내용' },
+  { name: '코드', group: 'G4', fw: '코드' },
+  { name: '여부', group: 'G4', fw: '여부' },
+  { name: '구분', group: 'G4', fw: '구분' },
+  { name: '금액', group: 'G5', fw: '금액' },
+  { name: '수량', group: 'G6', fw: '수량' },
+];
+/** 문맥의 그룹 · 분류(사용 중만) — 없으면 기본 목록 */
+export function groupsOf(ctx: { groups?: ReadonlyArray<{ id: string; name: string; active: boolean }>; classes?: ReadonlyArray<{ name: string; group: string; fw: string; active: boolean }> } | null): {
+  groups: readonly DomainGroupOpt[];
+  classes: readonly DomainClassOpt[];
+} {
+  if (ctx?.groups?.length) return { groups: ctx.groups.filter((g) => g.active), classes: (ctx.classes ?? []).filter((c) => c.active) };
+  return { groups: DEFAULT_GROUPS, classes: DEFAULT_CLASSES };
+}
+
+/**
+ * 새 도메인 바구니 줄의 물리 타입(목업 drawQueue — 도메인 줄 ‘· {물리 타입}’, domItem 797줄).
+ * 사전 화면에는 ‘이 시스템’이 없어 PostgreSQL 기본 규칙으로 보인다(목업 dm-pg). 매핑이 없으면 ‘(매핑 없음)’
+ */
+export function domainPhys(vals: Readonly<Record<string, string>> | undefined): string {
+  const ty = DOMAIN_TYPES.find((x) => x.ab === vals?.dataType);
+  if (!ty) return '';
+  return physType(ty, vals?.len ?? '', vals?.scale ?? '', 'PostgreSQL').type || '(매핑 없음)';
+}
 
 /** 도메인 이름 — 도메인분류 + 타입 축약 + 길이(,소수)(목업 dm-name). 길이가 틀리면 ‘—’ */
 export function domainName(f: { cls: string; type: string; len: string; scale: string }): string {

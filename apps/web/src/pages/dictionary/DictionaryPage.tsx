@@ -65,7 +65,7 @@ function reqOf(search: string, nonce: number): PanelOpen | null {
   const p = new URLSearchParams(search);
   const r = p.get('req');
   if (r && REQ_PARAM[r]) return { kind: REQ_PARAM[r], nonce };
-  return p.get('basket') === '1' ? { kind: 'term', nonce } : null;
+  return p.get('basket') === '1' ? { kind: 'term', nonce, first: true } : null;
 }
 /** 자동 보관 초안 이름의 시각 — 목업 nowStr(YYYY-MM-DD HH:mm) */
 const stamp = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -204,7 +204,7 @@ export function DictionaryPage() {
           if (!writeDrafts(localStorage, me.id, L)) return toast('지금 바구니를 초안으로 보관하지 못해 보완 신청을 열지 않았습니다 — 저장 공간이 부족합니다. 초안을 정리한 뒤 다시 여세요', 'danger');
           toast('보완 신청을 열면서 지금 바구니는 초안으로 보관했습니다', 'info');
         }
-        saveBasketNow(me.id, { ...EMPTY_BASKET, items: redoRows(d.items), reason: d.why });
+        saveBasketNow(me.id, { ...EMPTY_BASKET, items: redoRows(d.items, redoBanner(d).why), reason: d.why });
         setRq({ kind: 'term', redo: redoBanner(d), nonce: Date.now() });
       } finally {
         clearRedo();
@@ -438,7 +438,7 @@ export function DictionaryPage() {
 
   // 바구니 · 신청(PN-12 · MD-13 · MD-16)
   const cols = COLS + (canRequest ? 1 : 0);
-  const openReq = (kind: FormKind = 'term') => setRq({ kind, nonce: Date.now() });
+  const openReq = (kind: FormKind = 'term', first = false) => setRq({ kind, nonce: Date.now(), ...(first ? { first } : {}) });
   const closeReq = () => {
     setRq(null);
     const p = new URLSearchParams(loc.search);
@@ -754,7 +754,7 @@ export function DictionaryPage() {
         </span>
         {canRequest ? (
           <div className="actions">
-            <button className="btn primary" type="button" id="b-req" aria-expanded={!!rq} onClick={() => openReq()}>
+            <button className="btn primary" type="button" id="b-req" aria-expanded={!!rq} onClick={() => openReq('term', true)}>
               <Icon name="basket" />
               바구니 · 신청
               {basket.items.length ? (
