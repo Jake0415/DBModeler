@@ -124,6 +124,48 @@ describe('수정 1 — 보관 증명 · 만료 근거 · 이동 판정(TP2406r-0
     expect(s.getState().save.kind).toBe('err');
   });
 
+  it('[TP2406r-R1-01][BH-model-503] 쓰는 동안 지운 항목을 되살려도(상태 벡터 그대로) 사본에 들어간 뒤에야 flush가 끝난다', async () => {
+    const g = gatedKv();
+    const store = createRecoverStore(g.kv, { loadId: 'K' });
+    const port = memoryPort({ seed: sampleSnapshot(), conn: 'offline' });
+    const s = port.open('model:a1:3', { systemCode: 'ERP', area: 'a1', ver: 3 }, null);
+    const k = attachKeep(s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+    await tick();
+    s.doc.transact(() => (s.doc.getMap('entities').get('e-cust') as Y.Map<unknown>).set('desc', '다른 편집'));
+    deleteEntity(s.doc, 'e-prod', { by: 'u1', grp: 'g1' });
+    await k.settle();
+    expect((await store.list('u1'))[0]!.copy.entities.map((e) => e.id)).not.toContain('e-prod');
+    g.hold();
+    const p = k.flush('이동 전 보관');
+    await tick();
+    restoreTrash(s.doc, 'g1'); // del 표식 제거 — 새 구조가 없어 상태 벡터가 그대로
+    g.release();
+    expect(await p).toBeGreaterThan(0);
+    const L = await store.list('u1');
+    expect(L[0]!.copy.entities.map((e) => e.id)).toContain('e-prod');
+    k.destroy();
+  });
+
+  it('[TP2406r-R1-01][ERD-C] 이미 보관됨 + 새 편집 = 그 쓰기가 끝날 때까지 보관됨이 아니다', async () => {
+    const g = gatedKv();
+    const store = createRecoverStore(g.kv, { loadId: 'K' });
+    const { s, edit } = offlineSession();
+    const k = attachKeep(s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+    await tick();
+    edit('하나');
+    await k.settle();
+    expect(s.getState().kept).toBe(true);
+    g.hold();
+    edit('둘');
+    await tick();
+    expect(s.getState().kept).toBe(false);
+    expect(s.getState().save.kind).toBe('err');
+    g.release();
+    await k.settle();
+    expect(s.getState().kept).toBe(true);
+    k.destroy();
+  });
+
   it('[TP2406r-02][BH-model-503] 쓰는 동안 생긴 편집도 사본에 들어간 뒤에야 flush가 끝난다', async () => {
     const g = gatedKv();
     const store = createRecoverStore(g.kv, { loadId: 'K' });

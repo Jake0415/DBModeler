@@ -39,6 +39,8 @@ export interface Row {
   group: string | null;
   /** 엔터티 지움 행 — 보관 뒤 서버에 새로 생겨 함께 지워질 관계 이름(TP2406r-07 — 있으면 양쪽 다 바뀜으로 기본 해제, 직접 골라야 적용) */
   guard: string[];
+  /** guard 관계의 id(정렬) — 적용 직전 대조용(TP2406r-R1-04) */
+  guardIds: string[];
   /** 바뀐 칸 이름(서버 값 ↔ 보관본 값) */
   fields: string[];
   base: string | null;
@@ -98,13 +100,15 @@ export function compareRows(base: LiveItems, copy: LiveItems, server: LiveItems)
     const both = (S[key] ?? null) !== (B[key] ?? null);
     const showName = rowName(key, to ?? now ?? B[key] ?? null, n);
     const nowNm = both && now ? rowName(key, now, n) : null;
-    rows.push({ key, kind, op, name: showName, nowName: nowNm && nowNm !== showName ? nowNm : null, both, dead: false, of: [], need: [], group: null, guard: [], fields: diffFields(now, to), base: B[key] ?? null, to, now });
+    rows.push({ key, kind, op, name: showName, nowName: nowNm && nowNm !== showName ? nowNm : null, both, dead: false, of: [], need: [], group: null, guard: [], guardIds: [], fields: diffFields(now, to), base: B[key] ?? null, to, now });
   }
   // TP2406r-07: 사본이 지우는 엔터티에 서버가 새로 이은 관계 — 엔터티를 지우면 함께 지워지므로 삭제 영향에 넣고, 확인(직접 고름) 전에는 적용하지 않는다
   for (const r of rows) {
     if (r.kind !== 'E' || r.op !== 'del') continue;
     const id = idOf(r.key);
-    r.guard = server.relations.filter((x) => (x.from === id || x.to === id) && B[`R:${x.id}`] == null).map((x) => x.name || `${n.eName(x.from)} → ${n.eName(x.to)}`);
+    const fresh = server.relations.filter((x) => (x.from === id || x.to === id) && B[`R:${x.id}`] == null);
+    r.guard = fresh.map((x) => x.name || `${n.eName(x.from)} → ${n.eName(x.to)}`);
+    r.guardIds = fresh.map((x) => x.id).sort();
     if (r.guard.length) r.both = true;
   }
   const by = new Map(rows.map((r) => [r.key, r]));

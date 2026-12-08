@@ -1158,7 +1158,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
       {G.portal}
       {rec.dialog}
       {undoOf && <ImportUndoDialog areaId={area.id} batch={undoOf} canRun={guard} onClose={() => setUndoOf(null)} />}
-      {!perf && <LeaveGuard session={session} keeper={open.keeper ?? null} place={`${area.name} · v${area.version.ver}`} areaName={(id) => (id === area.id ? area.name : undefined)} beforeLeave={() => [...open.beforeClose].forEach((fn) => fn())} />}
+      {!perf && <LeaveGuard session={session} keeper={open.keeper ?? null} place={`${area.name} · v${area.version.ver}`} areaName={(id) => (id === area.id ? area.name : undefined)} beforeLeave={() => [...open.beforeClose].forEach((fn) => fn())} pendingInput={() => attrQ.pending() > 0} />}
       {delEnt && (
         <DeleteEntityDialog
           entity={delEnt}

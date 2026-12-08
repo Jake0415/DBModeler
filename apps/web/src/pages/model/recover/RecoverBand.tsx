@@ -11,7 +11,7 @@ import { liveItems, type LiveItems } from '@neodb/model-doc';
 import type { Area } from '@neodb/api-client';
 import type { ToastAction, ToastType } from '../../../shell/Toast';
 import { LOCAL, type ModelSession, type SessionState } from '../collabPort';
-import { applyRows, compareRows, type Row } from './compare';
+import { applyRows, compareRows, pickRows, type Row } from './compare';
 import { CompareDialog } from './CompareDialog';
 import { confirmedServer, serverPending } from './keep';
 import { recoverState, type RecoverCopy, type RecoverStateName, type RecoverStore } from './store';
@@ -77,6 +77,8 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
   const [shown, setShown] = useState<Row[]>([]);
   const [dlg, setDlg] = useState(0);
   const [note, setNote] = useState('');
+  /** 창을 다시 그릴 때 이어 갈 선택(null = 기본 선택) */
+  const [picked, setPicked] = useState<string[] | null>(null);
   const [tick, setTick] = useState(0);
   const ready = p.state.conn === 'online';
   const purged = useRef(false);
@@ -101,7 +103,8 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
         const sure = confirmedServer(p.session);
         const rows = compareRows(c.base, c.copy, sure);
         if (!rows.length) {
-          if (!serverPending(p.session.getState())) await p.store.del(p.me, c.key); // 서버에 이미 다 있음 — 옮길 것 없음
+          // 서버에 이미 다 있음 — 옮길 것 없음. 단 사본 버전 = 지금 서버본 버전일 때만 지운다(TP2406r-R1-02 — 다른 버전 사본은 우연히 같아도 보존)
+          if (c.ver === p.area.version.ver && !serverPending(p.session.getState())) await p.store.del(p.me, c.key);
           continue;
         }
         live.push({ c, rows, state: recoverState(c, { now, version: versionOf(c), server: sure }), more: 0 });
@@ -129,9 +132,10 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
 
   const applyOk = (f: Found) => p.editable && f.state === 'ok';
   /** 비교 창 열기 — 지금 서버본과 다시 비교한 행으로 */
-  function openCmp(x: RecoverCopy, msg = '') {
+  function openCmp(x: RecoverCopy, msg = '', keep: string[] | null = null) {
     setShown(compareRows(x.base, x.copy, server()));
     setNote(msg);
+    setPicked(keep);
     setDlg((d) => d + 1);
     setCmp(true);
   }
@@ -154,9 +158,16 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
     // 실행 직전 대조(TP2406r-06) — 창에 보인 뒤 서버에서 바뀐(새로 충돌한) 고른 행은 선택을 풀고 다시 확인받는다
     const was = new Map(seen.map((r) => [r.key, r]));
     const now = new Map(cur.map((r) => [r.key, r]));
-    const moved = keys.filter((k) => { const a = was.get(k), b = now.get(k); return !a || !b || a.now !== b.now || a.both !== b.both || a.dead !== b.dead; });
+    // 삭제 영향에 든 관계 id 집합도 대조한다(TP2406r-R1-04 — 이미 충돌 표시가 붙은 엔터티에 관계가 더 붙은 경우)
+    const moved = keys.filter((k) => {
+      const a = was.get(k), b = now.get(k);
+      return !a || !b || a.now !== b.now || a.both !== b.both || a.dead !== b.dead || a.guardIds.join(',') !== b.guardIds.join(',');
+    });
     if (moved.length) {
-      openCmp(c, `그사이 서버에서 바뀐 항목 ${moved.length}개의 선택을 풀었습니다 — 다시 확인한 뒤 누르세요`);
+      // 사용자의 기존 선택은 그대로 두고 바뀐 행만 푼다(TP2406r-R1-03) — 안내의 n = 종속 규칙까지 반영해 실제로 풀린 수
+      const left = pickRows(cur, keys.filter((k) => !moved.includes(k)), { lone }).keys;
+      const released = keys.filter((k) => !left.includes(k)).length;
+      openCmp(c, `그사이 서버에서 바뀐 항목 ${released}개의 선택을 풀었습니다 — 다시 확인한 뒤 누르세요`, left);
       return null;
     }
     const r = applyRows(p.session.doc, cur, keys, { by: p.me, origin: LOCAL, lone });
@@ -237,6 +248,7 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
           }
           key={dlg}
           note={note}
+          initial={picked}
           rows={shown}
           mode="recover"
           editable={p.editable && state !== 'locked'}

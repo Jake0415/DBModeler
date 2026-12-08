@@ -533,6 +533,9 @@ describe('수정 1 — 저장 증명 전에는 지우지도 놓지도 보관됐�
     const L = await store.list('tmod', 'a1');
     expect(L).toHaveLength(1);
     expect(L[0]!.copy.entities.find((e) => e.id === 'e-cust')!.desc).toBe('ACK 대기');
+    // 503 다음 화면 토스트는 여기서 단언하지 않는다: 이 시험의 카탈로그에 a2가 없어 /model?area=a2는 영역 고르기 화면(AreaPicker)이 되고,
+    // 그 화면이 고를 영역으로 다시 이동하면서 FlashFromNav가 경로 변경으로 토스트를 닫는다(시험 자료 때문 — 제품 동작 아님).
+    // 같은 flash 경로의 토스트 문구는 ‘[BH-model-503][ERD-C] 끊김 중 편집 2건 → 이동’ 시험이 /mypage 이동으로 확인한다.
   });
 
   it('[TP2406r-01][BH-model-503] 뒤로 가기도 가로챈다', async () => {
@@ -557,13 +560,22 @@ describe('수정 1 — 저장 증명 전에는 지우지도 놓지도 보관됐�
     const { store, kv, control } = await openCopy('/model?area=a1', mine());
     await waitFor(() => expect($('#rec-apply')).toBeTruthy());
     act(() => control.failNextSave());
-    kv.fail = true;
+    // 쓰기만 실패시키고(새 보관 실패) 삭제 호출은 기록한다 — 원래 사본을 지우려는 시도 자체가 없어야 한다(F-591 · R1-05)
+    const dels: string[] = [];
+    const del = kv.del.bind(kv);
+    kv.del = async (k) => {
+      dels.push(k);
+      return del(k);
+    };
+    kv.put = async () => {
+      throw new Error('quota');
+    };
     fireEvent.click($('#rec-apply')!);
     await waitFor(() => expect(toasts()).toContain('보관본에서 1개 항목을 옮겼지만 아직 서버에 저장하지 못했습니다 — 보관본은 그대로 둡니다'));
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20));
     });
-    kv.fail = false;
+    expect(dels.filter((k) => k.endsWith(':OTHER'))).toEqual([]);
     const L = await store.list('tmod');
     expect(L.filter((c) => c.key.endsWith(':OTHER'))).toHaveLength(1);
   });
@@ -589,6 +601,74 @@ describe('수정 1 — 저장 증명 전에는 지우지도 놓지도 보관됐�
     expect($('tr[data-key="E:e-cust"] input')!.matches(':checked')).toBe(false);
     expect($('tr[data-key="E:e-cust"]')!.textContent).toContain('양쪽 다 바뀜');
     expect(liveItems(doc()).entities.find((e) => e.id === 'e-cust')!.desc).toBe('동료 설명');
+  });
+
+  it('[TP2406r-R1-03][BH-model-506] 재대조 뒤에도 사용자 선택은 그대로 · 바뀐 행만 풀고 안내의 n = 실제 해제 수', async () => {
+    const copy = mine();
+    copy.entities[2]!.name = '상품(내 것)';
+    copy.memos[0]!.text = '메모(내 것)';
+    const { control } = await openCopy('/model?area=a1', copy);
+    await waitFor(() => expect($('#rec-cmp')).toBeTruthy());
+    fireEvent.click($('#rec-cmp')!);
+    fireEvent.click($('tr[data-key="E:e-cust"] input')!); // 사용자가 해제
+    expect($('tr[data-key="E:e-cust"] input')!.matches(':checked')).toBe(false);
+    act(() => control.remote((d) => (d.getMap('entities').get('e-prod') as Y.Map<unknown>).set('name', '상품(동료)')));
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect($('#rc-msg')!.textContent).toBe('그사이 서버에서 바뀐 항목 1개의 선택을 풀었습니다 — 다시 확인한 뒤 누르세요'));
+    expect($('tr[data-key="E:e-cust"] input')!.matches(':checked')).toBe(false);
+    expect($('tr[data-key="E:e-prod"] input')!.matches(':checked')).toBe(false);
+    expect($('tr[data-key="M:m-1"] input')!.matches(':checked')).toBe(true);
+  });
+
+  it('[TP2406r-R1-04][BH-model-506] 삭제 영향 표시가 붙은 엔터티를 고른 뒤 동료가 관계를 더하면 선택을 풀고 안내', async () => {
+    const copy = clone(base);
+    copy.entities = copy.entities.filter((e) => e.id !== 'e-prod');
+    const server = clone(base);
+    server.relations.push({ id: 'r-new', from: 'e-cust', to: 'e-prod', kind: 'nonid', name: '구매하다', card: '0n', opt: 'must', onDelete: 'none', imp: null, fk: [] });
+    const kv = memoryKv();
+    const store = createRecoverStore(kv, { loadId: 'T' });
+    await createRecoverStore(kv, { loadId: 'OTHER' }).save({ user: 'tmod', area: 'a1', areaName: '인사관리', ver: 3, why: '연결 끊김', base, copy, update: new Uint8Array([1]) });
+    restores.push(installRecoverStore(store));
+    const mp = useMemoryPort({ seed: server });
+    restores.push(mp.restore);
+    renderApp('/model?area=a1', fakeCatalog(meOf('tmod'), [ERP], [A1()]).responder);
+    await waitFor(() => expect($('#rec-cmp')).toBeTruthy());
+    fireEvent.click($('#rec-cmp')!);
+    const row = () => $('tr[data-key="E:e-prod"]')!;
+    expect(row().textContent).toContain('구매하다');
+    fireEvent.click(row().querySelector('input')!); // 사용자가 확인하고 고름
+    expect(row().querySelector<HTMLInputElement>('input')!.checked).toBe(true);
+    act(() =>
+      mp.control.remote((d) => {
+        const r = new Y.Map<unknown>();
+        Object.entries({ id: 'r-new2', from: 'e-ord', to: 'e-prod', kind: 'nonid', name: '담다', card: '0n', opt: 'must', onDelete: 'none', imp: null }).forEach(([k, v]) => r.set(k, v));
+        r.set('fk', new Y.Map());
+        d.getMap('relations').set('r-new2', r);
+      }),
+    );
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect($('#rc-msg')!.textContent).toBe('그사이 서버에서 바뀐 항목 1개의 선택을 풀었습니다 — 다시 확인한 뒤 누르세요'));
+    expect(row().querySelector<HTMLInputElement>('input')!.checked).toBe(false);
+    expect(row().textContent).toContain('담다');
+    expect(liveItems(mp.control.session!.doc).entities.map((e) => e.id)).toContain('e-prod');
+  });
+
+  it('[TP2406r-R1-02][BH-model-511] v4 사본의 변경값이 v3 서버본과 같아도 v3 탭은 지우지 않는다', async () => {
+    const copy = mine();
+    const server = clone(base);
+    server.entities[0]!.desc = '보관본 설명'; // 우연히 같은 값
+    const kv = memoryKv();
+    const store = createRecoverStore(kv, { loadId: 'T' });
+    await createRecoverStore(kv, { loadId: 'V4' }).save({ user: 'tmod', area: 'a1', areaName: '인사관리', ver: 4, why: '연결 끊김', base, copy, update: new Uint8Array([1]) });
+    restores.push(installRecoverStore(store));
+    const mp = useMemoryPort({ seed: server });
+    restores.push(mp.restore);
+    renderApp('/model?area=a1', fakeCatalog(meOf('tmod'), [ERP], [A1()]).responder);
+    await waitFor(() => expect($('#world .react-flow__node')).toBeTruthy());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect((await store.list('tmod')).map((c) => c.ver)).toEqual([4]);
   });
 
   it('[TP2406r-05] 보관 쓰기 실패 = 저장 안 됨 그대로 · 실패 안내', async () => {

@@ -52,13 +52,15 @@ export interface LeaveGuardProps {
   areaName(id: string): string | undefined;
   /** 보관 전에 대기 중 입력을 확정(ModelPage beforeClose) */
   beforeLeave?(): void;
+  /** 아직 문서에 들어가지 않은 대기 입력이 있나(TP2406r-R1-01 — 이것만 있어도 가로챈다) */
+  pendingInput?(): boolean;
 }
 
 /** 이동 가로채기 — 확인 창(필요할 때만)을 그린다 */
-export function LeaveGuard({ session, keeper, place, areaName, beforeLeave }: LeaveGuardProps) {
+export function LeaveGuard({ session, keeper, place, areaName, beforeLeave, pendingInput }: LeaveGuardProps) {
   const nav = useNavigate();
   const leaving = useRef(false);
-  const blocker = useBlocker((args) => !leaving.current && !!keeper && leaveBlocks(serverPending(session.getState()), args));
+  const blocker = useBlocker((args) => !leaving.current && !!keeper && leaveBlocks(serverPending(session.getState()) || !!pendingInput?.(), args));
   const [ask, setAsk] = useState<{ to: Location; n: number; why: string } | null>(null);
   const busy = useRef(false);
 
@@ -70,6 +72,11 @@ export function LeaveGuard({ session, keeper, place, areaName, beforeLeave }: Le
   const attempt = async (to: Location): Promise<boolean> => {
     beforeLeave?.();
     const s = session.getState();
+    // 대기 입력을 확정했더니 서버가 바로 확인했으면(미저장 없음) 보관할 것 없이 이동
+    if (!serverPending(s)) {
+      go(to, null);
+      return true;
+    }
     const n = await keeper!.flush(s.save.why ?? '이동 전 보관');
     if (n === null) return false;
     go(to, n ? Math.max(s.unsaved, 1) : null);

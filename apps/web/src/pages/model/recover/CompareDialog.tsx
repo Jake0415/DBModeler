@@ -37,10 +37,12 @@ export interface CompareDialogProps {
   extra?: ReactNode;
   /** 처음 보일 안내(다시 대조해 선택을 풀었을 때 등) */
   note?: string;
+  /** 처음 선택(다시 대조해 그린 창 — 사용자의 기존 선택 유지, TP2406r-R1-03). 없으면 기본 선택 */
+  initial?: string[] | null;
 }
 
 export function CompareDialog(p: CompareDialogProps) {
-  const ok0 = useMemo(() => defaultKeys(p.rows), [p.rows]);
+  const ok0 = useMemo(() => (p.initial ? pickRows(p.rows, p.initial).keys : defaultKeys(p.rows)), [p.rows]);
   const [keys, setKeys] = useState<string[]>(ok0);
   const [lone, setLone] = useState<string[]>([]);
   const [msg, setMsg] = useState(p.note ?? '');
