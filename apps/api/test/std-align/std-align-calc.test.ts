@@ -5,7 +5,7 @@ import { alignChanges, alignActions, judgeCounts, lookupDenyCode, stdJudge, type
 import { AppError } from '../../src/common/errors.js';
 import { rulesCtx } from '../../src/model-imports/plan-context.js';
 import {
-  ALIGN_AUDIT_ACT, JUDGE_WAKE_CHANNEL, alignFailureError, alignRequestKey, applyChanges, basisChangedError, bulkRequest, countsOf, domainModelType, headOf,
+  ALIGN_AUDIT_ACT, JUDGE_WAKE_CHANNEL, alignFailureError, alignFingerprint, estimateDomain, alignRequestKey, applyChanges, basisChangedError, bulkRequest, countsOf, domainModelType, headOf,
   judgeRowOf, listRowOf, mergeReview, modelChangesOf, modelOfSnapshot, proposalOf, summaryOf, wakePayload, zeroCounts, type ProjRow,
 } from '../../src/std-align/std-align-calc.js';
 import { encodeCursor, parseApply, parseBasis, parseJudgeNames, parseListQuery, parsePreview, parseRebuild, parseVer, PICKS_MAX } from '../../src/std-align/std-align-input.js';
@@ -166,6 +166,7 @@ describe('[MD-52] bulk 요청 만들기', () => {
   const req = bulkRequest({
     areaId: 'aaaaaaaa-0000-4000-8000-000000000001', ver: 2, areaName: '인사관리', sysCode: 'ERP', idemKey: 'k-1', actor: { id: 'tmod', name: '시험 모델러' },
     origin: { ip: '10.0.0.1', rev: 3, ua: 'vitest', requestId: 'rq1' }, basis: BASIS, changes, wasOf: (c) => ({ ...c.was, marker: c.itemId } as never),
+    fp: 'f'.repeat(64), review: [{ itemId: 'b1', kind: 'attr', why: 'gone' }],
   });
 
   it('[MD-52] 키 = bulk:<영역>:<버전>:<sha256(실행자:키) 앞 32자> · 같은 사람 같은 키면 같고 다른 사람이면 다르다 · 300자 이내', () => {
@@ -179,7 +180,9 @@ describe('[MD-52] bulk 요청 만들기', () => {
     expect(req).toMatchObject({
       kind: 'bulk', baseSeq: 7, expect: { importBatchId: null, importBatchRev: null }, actor: { id: 'tmod', name: '시험 모델러', sessRev: 3 },
       origin: { ip: '10.0.0.1', ua: 'vitest', requestId: 'rq1' },
-      audit: { act: ALIGN_AUDIT_ACT, kind: 'work', target: '인사관리 v2', why: '모델 변경 2건', sysCode: 'ERP', after: { requestKey: req.requestKey } },
+      audit: { act: ALIGN_AUDIT_ACT, kind: 'work', target: '인사관리 v2', why: '모델 변경 2건', sysCode: 'ERP',
+        // TP2503b-02 — 지문 · 보낸 수 · API 재검토를 감사 after에(결과 불명 뒤 재응답 근거)
+        after: { requestKey: req.requestKey, fp: 'f'.repeat(64), n: 2, apiReview: [{ itemId: 'b1', kind: 'attr', why: 'gone' }] } },
     });
     expect(req.payload.label).toBe('표준 맞추기 적용 직전 · 2건');
     expect(req.payload.basis).toEqual(BASIS);
@@ -278,7 +281,7 @@ describe('[MD-52] 투영 · 문서 → 계산 입력', () => {
 
   it('[MD-52] 행 → 고를 수 있는 처리(rules alignActions) — 사전에 있음 · 신청 중(연결됨 = 없음) · 엔터티 신청 대기', () => {
     expect(listRowOf(P({}), null).actions).toEqual(['apply_term', 'keep_ex', 'mark_na']);
-    expect(listRowOf(P({ st: 'req', code: 'T-WAIT', s: 'req' }), null).actions).toEqual([]);
+    expect(listRowOf(P({ st: 'req', code: 'T-WAIT', s: 'req' }), null, { attrs: { a1: { s: 'req', reqDoc: 'D-1' } } }).actions).toEqual([]);
     expect(listRowOf(P({ st: 'req', code: 'T-WAIT', s: 'comb' }), null).actions).toEqual(['wait_term', 'keep_ex', 'mark_na']);
     const ent = listRowOf(P({ kind: 'entity', itemId: 'e1', name: '고객', st: 'req', code: 'T-WAIT', s: null, t: null, len: null }), null);
     expect(ent).toMatchObject({ kind: 'entity', s: 'req', actions: ['wait_term', 'keep_ex'] });
@@ -316,5 +319,45 @@ describe('[MD-52] 투영 · 문서 → 계산 입력', () => {
     expect(m.extra?.attrs?.a1).toMatchObject({ s: 'ok', term: 'T1', domain: 'D1' });
     expect(m.extra?.entities?.e1).toMatchObject({ term: 'ET1' });
     expect(alignActions(judge(m)[0]!, m)).toEqual([]);
+  });
+});
+
+describe('[MD-52] 수정 1 — 실제 신청 연결 · 도메인 추정 · 요청 지문', () => {
+  const P = (o: Partial<ProjRow>): ProjRow => ({
+    kind: 'attr', itemId: 'a1', entityId: 'e1', entityName: '고객', name: '고객번호', phys: 'X1', t: 'V', len: 10, scale: null, domainId: null, termId: null,
+    st: 'req', code: 'T-WAIT', reason: null, cand: null, s: 'req', gone: false, xt: null, ...o,
+  });
+  const X = (attrs: Record<string, Record<string, unknown>> = {}, entities: Record<string, Record<string, unknown>> = {}) => ({ attrs, entities }) as never;
+
+  it('[MD-52] TP2503b-03 처리 목록은 투영 s가 아니라 문서 표시(신청 연결)로 — 속성 연결 전 wait_term · 연결 뒤 없음 · 엔터티 연결 전 wait_term · 연결 뒤 없음', () => {
+    expect(listRowOf(P({}), null, X()).actions).toEqual(['wait_term', 'keep_ex', 'mark_na']);
+    expect(listRowOf(P({}), null, X({ a1: { s: 'req', reqDoc: 'D-9' } })).actions).toEqual([]);
+    const ent = P({ kind: 'entity', itemId: 'e1', name: '고객', s: null, t: null, len: null });
+    expect(listRowOf(ent, null, X()).actions).toEqual(['wait_term', 'keep_ex']);
+    expect(listRowOf(ent, null, X({}, { e1: { reqDoc: 'D-9' } })).actions).toEqual([]);
+  });
+
+  it('[MD-52] TP2503b-06 사전에 없는 용어의 도메인 — 분류어 표(U-14) → 지금 사전 id · 영역 관례(표준 속성의 같은 분류어 도메인 최빈) 우선 · 분류어 없으면 null', () => {
+    const byName = new Map([['번호V20', 'D-1'], ['금액N15', 'D-2']]);
+    const empty = { entities: [], relations: [] } as unknown as ModelCheckModel;
+    expect(estimateDomain('회원번호', empty, byName)).toBe('D-1');
+    expect(estimateDomain('주문금액', empty, byName)).toBe('D-2');
+    expect(estimateDomain('회원고객', empty, byName)).toBeNull();
+    expect(estimateDomain('회원일자', empty, byName)).toBeNull();
+    const conv = { entities: [{ id: 'e', name: 'E', phys: 'E', desc: '', attrs: [at('x1', '주문번호', 'A'), at('x2', '고객번호', 'B'), at('x3', '사원번호', 'C')] }], relations: [],
+      extra: { attrs: { x1: { s: 'ok', domain: 'D-7' }, x2: { s: 'ok', domain: 'D-7' }, x3: { s: 'comb', domain: 'D-1' } } } } as unknown as ModelCheckModel;
+    expect(estimateDomain('회원번호', conv, byName)).toBe('D-7');
+    expect(proposalOf({ kind: 'attr', name: '번호고객', termId: null }, ALIGN.terms, { dict: ENTRIES, open: [] }, () => 'D-5')).toMatchObject({ termId: null, domainId: 'D-5' });
+    expect(proposalOf({ kind: 'attr', name: '고객번호', termId: null }, ALIGN.terms, { dict: ENTRIES, open: [] }, () => 'D-5')).toMatchObject({ termId: 'T1', domainId: 'D1' });
+  });
+
+  it('[MD-52] TP2503b-02 요청 지문 — 같은 본문(키 순서만 다름) = 같음 · 다른 고름 · 다른 기준 = 다름', () => {
+    const was = { name: 'n', s: null, cand: null, why: null };
+    const a = alignFingerprint(BASIS, [{ itemId: 'a1', kind: 'attr', action: 'keep_ex', why: 'w', was }]);
+    const b = alignFingerprint({ rulesVer: 1, policyGen: 1, typeGen: 2, dictGen: 3, srcSeq: 7 }, [{ why: 'w', was: { why: null, cand: null, s: null, name: 'n' }, action: 'keep_ex', kind: 'attr', itemId: 'a1' } as never]);
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+    expect(b).toBe(a);
+    expect(alignFingerprint(BASIS, [{ itemId: 'a1', kind: 'attr', action: 'keep_ex', why: 'w2', was }])).not.toBe(a);
+    expect(alignFingerprint({ ...BASIS, dictGen: 4 }, [{ itemId: 'a1', kind: 'attr', action: 'keep_ex', why: 'w', was }])).not.toBe(a);
   });
 });

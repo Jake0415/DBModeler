@@ -5,9 +5,9 @@
  */
 import { and, eq, sql } from 'drizzle-orm';
 import { readJudgeGens, schema, type DbTx } from '@neodb/db';
-import { JUDGE_RULES_VER, type JudgeBasis, type StdAlignPick } from '@neodb/domain';
+import { APPR_REVIEW_STEPS, JUDGE_RULES_VER, type JudgeBasis, type StdAlignPick } from '@neodb/domain';
 import { toSnapshot } from '@neodb/model-doc';
-import type { CheckCtxInput, ModelCheckModel, StdAlignDict, StdAlignTerm, StdJudgeDict, StdJudgeDoc } from '@neodb/rules';
+import { alignItemNow, type CheckCtxInput, type ModelCheckModel, type StdAlignDict, type StdAlignTerm, type StdJudgeDict, type StdJudgeDoc } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { loadDoc, systemTypeMap } from '../model-imports/plan-context.js';
 import { loadStdJudgeInput } from '../model-versions/model-check.ctx.js';
@@ -18,10 +18,10 @@ const MV = schema.modelVersions, SYS = schema.systems;
 const rowsOf = <T>(r: { rows: unknown[] }) => r.rows as T[];
 const tarr = (xs: readonly string[]) => sql`${sql.param([...xs])}::text[]`;
 
-export interface VersionRow { state: 'edit' | 'review' | 'confirmed'; frozenSeq: number | null; freezeExpiresAt: Date | null }
+export interface VersionRow { state: 'edit' | 'review' | 'confirmed'; frozenSeq: number | null; freezeExpiresAt: Date | null; snapshotId: string | null }
 
 export async function versionRow(db: Q, areaId: string, ver: number): Promise<VersionRow | null> {
-  const [v] = await db.select({ state: MV.state, frozenSeq: MV.frozenSeq, freezeExpiresAt: MV.freezeExpiresAt }).from(MV).where(and(eq(MV.areaId, areaId), eq(MV.ver, ver)));
+  const [v] = await db.select({ state: MV.state, frozenSeq: MV.frozenSeq, freezeExpiresAt: MV.freezeExpiresAt, snapshotId: MV.snapshotId }).from(MV).where(and(eq(MV.areaId, areaId), eq(MV.ver, ver)));
   return v ?? null;
 }
 
@@ -94,3 +94,33 @@ export async function basisNow(db: Q, srcSeq: number | null): Promise<JudgeBasis
 export interface JudgeInput { dict: StdJudgeDict; docs: Record<string, StdJudgeDoc> }
 export const judgeInput = (db: Q, model: ModelCheckModel): Promise<JudgeInput> => loadStdJudgeInput(db, model);
 export const ctxOf = (j: JudgeInput): CheckCtxInput => ({ dict: j.dict.entries, open: j.dict.open ?? [] });
+
+/**
+ * 신청 중 용어로 맞춤(wait_term)의 docId 확인(TP2503b-04 · D-055 ⑧) — 진행 중(APPR_REVIEW_STEPS) 사전 신청 문서이고, 대상 종류(속성 = term · 엔터티 = entity-term)의
+ * 같은 이름(제안 이름, 없으면 대상의 지금 이름) 추가 항목을 반려되지 않은 채 품을 때만 인정한다. 아니면 그 고름의 docId를 빼서 rules alignChanges가 skip no_doc을 낸다.
+ * 판정 기준은 602s 수정 1(D-057 ① — rules std-judge 연결 신청 확인)과 같다. 602s가 병합되면 그 공용 함수로 바꾼다(TODO 602s: rules 연결 신청 판정 함수).
+ */
+export async function checkWaitDocs<P extends StdAlignPick>(db: Q, model: ModelCheckModel, picks: readonly P[]): Promise<P[]> {
+  const ids = [...new Set(picks.filter((p) => p.action === 'wait_term' && p.docId).map((p) => p.docId!))];
+  if (!ids.length) return [...picks];
+  const rows = rowsOf<{ doc_id: string; kind: string; name: string }>(await db.execute(sql`
+    select i.doc_id, i.kind, i.name from appr.doc_items i join appr.documents d on d.id = i.doc_id
+    where d.id = any(${tarr(ids)}) and d.type = 'dict' and d.step = any(${tarr(APPR_REVIEW_STEPS)}) and i.op = 'add' and i.status <> 'rejected' and i.kind in ('term', 'entity-term')`));
+  const ok = new Set(rows.map((r) => JSON.stringify([r.doc_id, r.kind, r.name])));
+  return picks.map((p) => {
+    if (p.action !== 'wait_term' || !p.docId) return p;
+    const name = p.proposal?.name ?? String(alignItemNow(model, p.kind, p.itemId)?.name ?? '');
+    if (ok.has(JSON.stringify([p.docId, p.kind === 'entity' ? 'entity-term' : 'term', name]))) return p;
+    const { docId: _skip, ...rest } = p;
+    return rest as P;
+  });
+}
+
+/** 도메인 이름 → 지금 사전 id(도메인 추정 표 이름 — U-14) */
+export async function domainIdsByName(db: Q, names: readonly string[]): Promise<Map<string, string>> {
+  if (!names.length) return new Map();
+  const rows = rowsOf<{ id: string; name: string }>(await db.execute(sql`select id, name from dict.domains where name = any(${tarr(names)}) and status = 'active' order by id`));
+  const out = new Map<string, string>();
+  for (const r of rows) if (!out.has(r.name)) out.set(r.name, r.id);
+  return out;
+}

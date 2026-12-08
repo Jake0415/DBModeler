@@ -25,9 +25,12 @@ import { areaGate, deny, notFound, recheckActor, type WriteOrigin } from '../mod
 import { loadActorRow, rulesCtx } from '../model-imports/plan-context.js';
 import { policyForCheckVer } from '../model-versions/model-check.ctx.js';
 import type { BulkReply } from './bulk-payload.js';
-import { alignTerms, basisNow, ctxOf, judgeInput, loadAlignDict, loadWorkModel, systemDbms, versionRow, type VersionRow } from './context.js';
+import { loadRulesCtx } from '../approvals/approvals.sql.js';
+import { docsOfSnapshots } from '../model-versions/model-versions.sql.js';
+import { snapshotDocAccess } from '../model-versions/visible-doc.js';
+import { alignTerms, basisNow, checkWaitDocs, ctxOf, domainIdsByName, judgeInput, loadAlignDict, loadWorkModel, systemDbms, versionRow, type VersionRow } from './context.js';
 import {
-  ALIGN_AUDIT_ACT, JUDGE_WAKE_CHANNEL, alignFailureError, applyChanges, basisChangedError, bulkRequest, headOf, listRowOf, mergeReview, modelChangesOf,
+  ALIGN_AUDIT_ACT, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, alignFingerprint, alignRequestKey, applyChanges, estimateDomain, basisChangedError, bulkRequest, headOf, listRowOf, mergeReview, modelChangesOf,
   proposalOf, summaryOf, wakePayload, type HeadRow, type ProjRow,
 } from './std-align-calc.js';
 import { areaIdOf, encodeCursor, parseApply, parseJudgeNames, parseListQuery, parsePreview, parseRebuild, parseVer } from './std-align-input.js';
@@ -57,10 +60,26 @@ export class StdAlignService {
     await this.gate(actor, rawAreaId, pid, '표준 맞추기 적용');
   }
 
-  private async version(db: Db | DbTx, areaId: string, ver: number): Promise<VersionRow> {
+  /**
+   * 버전 + 열람 판정(TP2503b-01 · §13.2 · standardize.html 144 ~ 145줄) — 결재 중 버전은 그 제출 사본의 진행 중 결재 문서를 볼 수 있는 사람(신청자 · 결재선)만.
+   * 602 modelVersionsList · getSnapshot과 같은 함수(visible-doc snapshotDocAccess · 지금 DB의 계정). 숨길 버전은 404 — 투영 · 가져오기 요약 · 원본을 읽기 전에 부른다.
+   */
+  private async version(db: Db | DbTx, actor: Actor, areaId: string, ver: number): Promise<VersionRow> {
     const v = await versionRow(db, areaId, ver);
     if (!v) throw notFound();
+    if (v.state === 'review') {
+      if (!v.snapshotId) throw notFound();
+      const { ctx, users } = await loadRulesCtx(db);
+      const docs = await docsOfSnapshots(db, [v.snapshotId]);
+      if (!snapshotDocAccess(ctx, users.get(actor.id), { snapshotId: v.snapshotId, version: v, docs: docs.get(v.snapshotId) ?? [] })) throw notFound();
+    }
     return v;
+  }
+
+  /** 도메인 추정기(U-14) — 그 모델의 영역 관례 + 분류어 표 도메인의 지금 사전 id */
+  private async domainOf(db: Db | DbTx, model: ModelCheckModel): Promise<(name: string) => string | null> {
+    const byName = await domainIdsByName(db, DOM_BY_LAST_NAMES);
+    return (name) => estimateDomain(name, model, byName);
   }
 
   /** 쓰기 · 결정 가능한 상태 — 결재 중 409 LOCK_HELD · 확정본 409 CONFLICT_STATE · (적용) 고정 중 409 CONFLICT_FROZEN */
@@ -80,13 +99,15 @@ export class StdAlignService {
     const area = await this.gate(actor, rawAreaId, 'model.view', '표준 맞추기 목록 조회');
     const ver = parseVer(rawVer);
     const q = parseListQuery(raw);
-    await this.version(this.db, area.id, ver);
+    await this.version(this.db, actor, area.id, ver);
     const [h] = await this.db.select().from(JH).where(and(eq(JH.areaId, area.id), eq(JH.ver, ver)));
     const now = await basisNow(this.db, null);
     const head = headOf((h as HeadRow | undefined) ?? null, { dict: now.dictGen, type: now.typeGen, policy: now.policyGen }, JUDGE_RULES_VER);
     const imp = q.importId ? await this.importSummary(area.id, ver, q.importId) : null;
     if (!h) return { head, items: [], nextCursor: null, import: imp };
-    const rows = await this.projection(area.id, ver, q);
+    // 원본 스냅샷 — 속성 순서(ord · TP2503b-05) · 신청 연결 표시(TP2503b-03) · 도메인 영역 관례(TP2503b-06)의 근거
+    const { model } = await loadWorkModel(this.db, area.id, ver);
+    const rows = await this.projection(area.id, ver, q, model.entities.flatMap((e) => e.attrs.map((a) => a.id)));
     const more = rows.length > q.limit;
     const page = rows.slice(0, q.limit);
     // 제안 — 그 쪽 이름 · 연결 용어만 사전에서 읽는다(단어 전부 · 같은 이름 용어 = loadStdJudgeInput 범위)
@@ -94,11 +115,15 @@ export class StdAlignService {
     const ji = await judgeInput(this.db, { entities: [{ id: '_', name: '', phys: '', desc: '', attrs: names.map((n, i) => ({ id: `_${i}`, name: n, phys: '', type: null, len: null, scale: null, pk: false, nn: false, desc: '' })) }], relations: [] } as unknown as ModelCheckModel);
     const terms = await alignTerms(this.db, names, [...new Set(page.map((r) => r.termId).filter((x): x is string => !!x))]);
     const ctx = ctxOf(ji);
-    return { head, items: page.map((r) => listRowOf(r, proposalOf(r, terms, ctx))), nextCursor: more ? encodeCursor(q.offset + q.limit) : null, import: imp };
+    const domainOf = await this.domainOf(this.db, model);
+    return { head, items: page.map((r) => listRowOf(r, proposalOf(r, terms, ctx, domainOf), model.extra)), nextCursor: more ? encodeCursor(q.offset + q.limit) : null, import: imp };
   }
 
-  /** 투영 행 — 엔터티 행(판정 있는 것) + 속성 행. 정렬 = 엔터티 이름 · 엔터티 행 먼저 · 속성 순서(투영에 순서 칸이 없어 안정 id 순 — 보고) */
-  private async projection(areaId: string, ver: number, q: ReturnType<typeof parseListQuery>): Promise<ProjRow[]> {
+  /**
+   * 투영 행 — 엔터티 행(판정 있는 것) + 속성 행. 정렬 = 엔터티 이름 · 엔터티 행 먼저 · 속성 순서(TP2503b-05 — 투영에 순서 칸이 없어 원본 스냅샷의 속성 순서 attrOrder로,
+   * 페이지를 자르기 전에 DB에서). 원본에 없는 속성(투영이 늦은 경우)은 그 엔터티 끝에 안정 id 순.
+   */
+  private async projection(areaId: string, ver: number, q: ReturnType<typeof parseListQuery>, attrOrder: readonly string[]): Promise<ProjRow[]> {
     const conds = [sql`true`];
     if (q.st === 'todo') conds.push(sql`x.st = any(${sql.param([...STD_JUDGE_TODO])}::text[])`);
     else if (q.st) conds.push(sql`x.st = ${q.st}`);
@@ -117,7 +142,7 @@ export class StdAlignService {
         from model.attr_idx a left join model.entity_idx e on e.area_id = a.area_id and e.ver = a.ver and e.item_id = a.ent_id
         where a.area_id = ${areaId} and a.ver = ${ver}
       ) x where ${sql.join(conds, sql` and `)}
-      order by x.ent_name, x.ent_id, x.ord, x.item_id
+      order by x.ent_name, x.ent_id, x.ord, coalesce(array_position(${sql.param([...attrOrder])}::text[], x.item_id), 2147483647), x.item_id
       limit ${q.limit + 1} offset ${q.offset}`);
     return rowsOf<Record<string, unknown>>(r).map((x) => ({
       kind: x.kind as ProjRow['kind'], itemId: String(x.item_id), entityId: String(x.ent_id), entityName: String(x.ent_name ?? ''), name: String(x.name ?? ''), phys: String(x.phys ?? ''),
@@ -155,11 +180,12 @@ export class StdAlignService {
     const dbms = dbmsKey(await systemDbms(this.db, area.systemCode));
     return this.db.transaction(async (tx) => {
       await recheckActor(tx, actor, origin, [{ pid: 'model.edit', system: area.systemCode }]);
-      this.stateGate(await this.version(tx, area.id, ver), '미리보기', false);
+      this.stateGate(await this.version(tx, actor, area.id, ver), '미리보기', false);
       const { model, seq } = await loadWorkModel(tx, area.id, ver);
       const basis = await basisNow(tx, seq);
       const rows = this.judge(model, await judgeInput(tx, model), dbms);
-      const changes = alignChanges(rows, model, await loadAlignDict(tx, model, picks, area.systemCode, dbms), picks);
+      const checked = await checkWaitDocs(tx, model, picks);
+      const changes = alignChanges(rows, model, await loadAlignDict(tx, model, checked, area.systemCode, dbms), checked);
       const after = applyChanges(model, changes);
       const left = judgeCounts(this.judge(after, await judgeInput(tx, after), dbms)).left;
       const review: StdAlignReviewItem[] = changes.filter((c) => c.skip === 'gone').map((c) => ({ itemId: c.itemId, kind: c.kind, why: 'gone' as const }));
@@ -172,21 +198,30 @@ export class StdAlignService {
     const ver = parseVer(rawVer);
     const { basis: was, picks } = parseApply(body);
     const dbms = dbmsKey(await systemDbms(this.db, area.systemCode));
+    // TP2503b-02 — 공용 멱등 기록이 없는 재시도(결과 불명 뒤 409로 키가 풀림)도 원본을 다시 계산하기 전에 기존 커밋 · 지문을 견준다
+    const fp = alignFingerprint(was, picks);
+    const prior = await this.committed(alignRequestKey(area.id, ver, actor.id, idemKey));
+    if (prior) {
+      await this.version(this.db, actor, area.id, ver);
+      if (prior.fp !== fp) throw fail('CONFLICT_DUPLICATE', { label: '요청' }, { field: 'Idempotency-Key', detail: { reason: 'idempotency_key_reused' } });
+      return this.resultOf(prior, prior.apiReview, prior.n, area, ver, dbms);
+    }
     type Out = { kind: 'done'; result: StdAlignResult } | { kind: 'send'; review: StdAlignReviewItem[]; n: number; req: ReturnType<typeof bulkRequest> };
     // 트랜잭션 A — 재검사 · 기준 비교 · 항목별 재검토 · 바꿀 항목 계산. 커밋한 뒤 collab을 부른다(F-422)
     const out = await this.db.transaction(async (tx): Promise<Out> => {
       await recheckActor(tx, actor, origin, [{ pid: 'model.edit', system: area.systemCode }]);
-      this.stateGate(await this.version(tx, area.id, ver), '적용', true);
+      this.stateGate(await this.version(tx, actor, area.id, ver), '적용', true);
       const { model, seq } = await loadWorkModel(tx, area.id, ver);
       const now = await basisNow(tx, seq);
       const changed = alignBasisChanged(was, now);
       if (changed.length) throw basisChangedError(changed, now);
-      const { review, keep } = reviewPicks(model, picks);
+      const { review, keep: kept } = reviewPicks(model, picks);
+      const keep = await checkWaitDocs(tx, model, kept);
       const rows = this.judge(model, await judgeInput(tx, model), dbms);
       const mc = modelChangesOf(alignChanges(rows, model, await loadAlignDict(tx, model, keep, area.systemCode, dbms), keep));
       if (!mc.length) return { kind: 'done', result: { changeBatchId: null, seqFrom: null, seqTo: null, applied: 0, review, counts: judgeCounts(rows) } };
       const wasBy = new Map(keep.map((p) => [`${p.kind}:${p.itemId}`, p.was]));
-      const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => wasBy.get(`${c.kind}:${c.itemId}`) ?? {} });
+      const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => wasBy.get(`${c.kind}:${c.itemId}`) ?? {}, fp, review });
       return { kind: 'send', review, n: mc.length, req };
     }, RR);
     if (out.kind === 'done') return out.result;
@@ -195,7 +230,7 @@ export class StdAlignService {
     let res: Committed;
     if (o.kind === 'ok') {
       const r = o.reply as BulkReply;
-      res = { changeBatchId: r.changeBatchId, seqFrom: r.seqFrom, seqTo: r.seqTo, applied: r.applied ?? null, review: r.review ?? [] };
+      res = { changeBatchId: r.changeBatchId, seqFrom: r.seqFrom, seqTo: r.seqTo, applied: r.applied ?? null, review: r.review ?? [], fp, apiReview: out.review, n: out.n };
     } else if (o.kind === 'unknown') {
       // 결과 불명(시간 초과 · 연결 끊김 · 503) — 그 요청의 감사 행(collab 묶음 트랜잭션이 같이 커밋)이 있으면 커밋된 것
       const done = await this.committed(out.req.requestKey);
@@ -204,9 +239,14 @@ export class StdAlignService {
     } else {
       throw await this.failure(o.status, o.failure, was, area.id, ver);
     }
-    const review = mergeReview(out.review, res.review);
-    const applied = res.applied ?? Math.max(0, out.n - (review.length - out.review.length));
     await this.db.execute(sql`select pg_notify(${JUDGE_WAKE_CHANNEL}, ${wakePayload(area.id, ver)})`);
+    return this.resultOf(res, out.review, out.n, area, ver, dbms);
+  }
+
+  /** 적용 응답 — API 재검토 + collab 재검토 · 적용 수(collab 값, 없으면 보낸 수 - collab 재검토) · 다시 판정한 counts */
+  private async resultOf(res: Committed, apiReview: readonly StdAlignReviewItem[], n: number, area: AreaRow, ver: number, dbms: Dbms): Promise<StdAlignResult> {
+    const review = mergeReview(apiReview, res.review);
+    const applied = res.applied ?? Math.max(0, n - (review.length - apiReview.length));
     return { changeBatchId: res.changeBatchId, seqFrom: res.seqFrom, seqTo: res.seqTo, applied, review, counts: await this.countsNow(area, ver, dbms) };
   }
 
@@ -236,8 +276,11 @@ export class StdAlignService {
       const id = typeof r.id === 'string' ? r.id : typeof r.itemId === 'string' ? r.itemId : null;
       return id && (r.kind === 'entity' || r.kind === 'attr') && (r.why === 'changed' || r.why === 'gone') ? [{ id, kind: r.kind, why: r.why }] : [];
     }) : [];
-    if (cb) return { changeBatchId: cb.id, seqFrom: cb.seqFrom, seqTo: cb.seqTo, applied: num(after.applied), review };
-    return { changeBatchId: after.changeBatchId as string, seqFrom: num(after.seqFrom), seqTo: num(after.seqTo), applied: num(after.applied), review };
+    // API가 남긴 지문 · 재검토 · 보낸 수(감사 after — collab이 그대로 합쳐 씀)
+    const apiReview = Array.isArray(after.apiReview) ? (after.apiReview as StdAlignReviewItem[]).filter((r) => typeof r?.itemId === 'string') : [];
+    const extra = { fp: typeof after.fp === 'string' ? after.fp : null, apiReview, n: num(after.n) ?? 0 };
+    if (cb) return { changeBatchId: cb.id, seqFrom: cb.seqFrom, seqTo: cb.seqTo, applied: num(after.applied), review, ...extra };
+    return { changeBatchId: after.changeBatchId as string, seqFrom: num(after.seqFrom), seqTo: num(after.seqTo), applied: num(after.applied), review, ...extra };
   }
 
   /** 적용 뒤 다시 판정한 상태별 수 — 새로 읽은 작업본(투영 아님) */
@@ -257,8 +300,9 @@ export class StdAlignService {
     const dbms = dbmsKey(await systemDbms(this.db, area.systemCode));
     return this.db.transaction(async (tx) => {
       await recheckActor(tx, actor, origin, [{ pid: 'model.edit', system: area.systemCode }]);
-      await this.version(tx, area.id, ver);
+      await this.version(tx, actor, area.id, ver);
       const { model: cur } = await loadWorkModel(tx, area.id, ver);
+      const domainOf = await this.domainOf(tx, cur);
       const entName = (id: string | undefined) => (id ? (cur.entities.find((e) => e.id === id)?.name ?? '') : '');
       // 이름마다 속성 하나 — 엔터티(제안 키 `엔터티명.속성명`)는 entityId의 지금 이름. 엔터티 행이 생기지 않게 물리명을 둔다
       const model = {
@@ -276,7 +320,7 @@ export class StdAlignService {
           const r = rows.find((y) => y.ai === `_a${i}`)!;
           return {
             ...(x.entityId ? { entityId: x.entityId } : {}), name: x.name, st: r.st, code: r.code, reason: stdReasonOfRow(r),
-            cand: r.cand ?? null, proposal: proposalOf({ kind: 'attr', name: x.name, termId: null }, terms, ctx),
+            cand: r.cand ?? null, proposal: proposalOf({ kind: 'attr', name: x.name, termId: null }, terms, ctx, domainOf),
           };
         }),
       };
@@ -338,7 +382,11 @@ export function reviewPicks(model: ModelCheckModel, picks: readonly StdAlignAppl
 }
 
 /** collab 묶음 결과(응답 또는 결과 불명 뒤 감사 행) — review는 collab 모양(BatchReviewItem) */
-interface Committed { changeBatchId: string; seqFrom: number | null; seqTo: number | null; applied: number | null; review: BatchReviewItem[] }
+interface Committed {
+  changeBatchId: string; seqFrom: number | null; seqTo: number | null; applied: number | null; review: BatchReviewItem[];
+  /** 그 요청의 지문(감사 after.fp — 감사 행이 없거나 옛 행이면 null = 견줄 수 없음 → 다른 본문으로 봄) · API 재검토 · 보낸 수 */
+  fp: string | null; apiReview: StdAlignReviewItem[]; n: number;
+}
 
 /** 판정 행 보조 사유(@neodb/domain stdReasonOf) */
 const stdReasonOfRow = (r: { code: Parameters<typeof stdReasonOf>[0]; entRow?: true }) => stdReasonOf(r.code, r.entRow === true);

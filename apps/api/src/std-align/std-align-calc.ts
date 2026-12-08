@@ -76,9 +76,37 @@ export function domainModelType(d: { name: string; dataType: string; length: num
   return { t: ab, len: d.length ?? nLen, scale: d.scale ?? nScale };
 }
 
-/** 제안(목록 · 이름 판정 행 아랫줄) — 연결 용어 · 같은 이름의 유효 용어면 그 용어, 아니면 분해 약어(추정 도메인은 null — 보고) */
+/**
+ * 도메인 추정(U-14 — 목업 standardize.html 136 ~ 141줄 domFor, 용어 마법사와 같은 분류어 표 · 영역 관례). @neodb/rules에 같은 함수가 없어(parseDomName만 있음) 여기 둔다.
+ * 이름 끝 분류어가 표에 없으면 null. 영역 관례 = 그 모델에서 표준(s ok) · 도메인이 있는 속성 중 같은 분류어로 끝나는 것의 도메인 최빈(같으면 먼저 나온 것) — 이미 사전 id.
+ * 관례가 없으면 표의 도메인 이름을 지금 사전 id로(byName — 없으면 null).
+ */
+export const DOM_BY_LAST: ReadonlyArray<readonly [string, string]> = [
+  ['전화번호', '전화번호V20'], ['일자', '연월일C8'], ['일시', '일시T'], ['년월', '연월C6'], ['명', '명V100'], ['ID', 'ID V10'], ['코드', '코드C2'], ['금액', '금액N15'], ['내용', '내용V1000'],
+  ['순번', '일련번호N10'], ['여부', '여부C1'], ['번호', '번호V20'], ['수량', '수량N15'], ['시간', '시간N7'], ['일수', '일수N5'], ['주소', '주소V200'], ['이메일', '이메일V100'], ['율', '율N5'],
+  ['단가', '금액N18'], ['액', '금액N15'],
+];
+const lastOf = (name: string) => DOM_BY_LAST.find(([x]) => name.endsWith(x));
+export function estimateDomain(name: string, model: ModelCheckModel, byName: ReadonlyMap<string, string>): string | null {
+  const hit = lastOf(name);
+  if (!hit) return null;
+  const conv = new Map<string, number>();
+  const ex = model.extra?.attrs ?? {};
+  for (const e of model.entities) for (const a of e.attrs) {
+    const x = ex[a.id];
+    if (x?.s !== 'ok' || !x.domain || lastOf(a.name)?.[0] !== hit[0]) continue;
+    conv.set(x.domain, (conv.get(x.domain) ?? 0) + 1);
+  }
+  let best: string | null = null, n = 0;
+  for (const [d, c] of conv) if (c > n) { best = d; n = c; }
+  return best ?? byName.get(hit[1]) ?? null;
+}
+/** 추정에 쓰는 분류어 표의 도메인 이름 전부(사전 id 조회용) */
+export const DOM_BY_LAST_NAMES: readonly string[] = [...new Set(DOM_BY_LAST.map(([, d]) => d))];
+
+/** 제안(목록 · 이름 판정 행 아랫줄) — 연결 용어 · 같은 이름의 유효 용어면 그 용어, 아니면 분해 약어 + 추정 도메인(domainOf — U-14) */
 export function proposalOf(
-  row: { kind: StdAlignItemKind; name: string; termId: string | null }, terms: readonly StdAlignTerm[], ctx: CheckCtxInput,
+  row: { kind: StdAlignItemKind; name: string; termId: string | null }, terms: readonly StdAlignTerm[], ctx: CheckCtxInput, domainOf: (name: string) => string | null = () => null,
 ): { termId: string | null; name: string; phys: string; domainId: string | null } | null {
   const tk = row.kind === 'entity' ? 'entity-term' : 'term';
   const live = (t: StdAlignTerm) => t.kind === tk && t.ver > 0 && t.status === 'active';
@@ -86,7 +114,7 @@ export function proposalOf(
   if (t) return { termId: t.id, name: t.name, phys: t.abbr, domainId: t.domainId };
   if (!row.name) return null;
   const parts = decomposeName(row.name, ctx, []).parts;
-  return { termId: null, name: row.name, phys: parts.map((p) => p.abbr ?? p.w).join('_'), domainId: null };
+  return { termId: null, name: row.name, phys: parts.map((p) => p.abbr ?? p.w).join('_'), domainId: row.kind === 'attr' ? domainOf(row.name) : null };
 }
 
 /** 바꿀 값(after)을 메모리 모델에 반영 — 요약 left(적용 뒤 다시 판정)용. 원본 모델은 바꾸지 않는다 */
@@ -179,6 +207,17 @@ export function alignRequestKey(areaId: string, ver: number, actorId: string, id
   return `bulk:${areaId}:${ver}:${createHash('sha256').update(`${actorId}:${idemKey}`).digest('hex').slice(0, 32)}`;
 }
 
+/** 정렬한 JSON(객체 키 순서 무관) */
+const stable = (v: unknown): string => Array.isArray(v) ? `[${v.map(stable).join(',')}]` : v && typeof v === 'object'
+  ? `{${Object.keys(v as object).sort().map((k) => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(',')}}` : JSON.stringify(v ?? null);
+/**
+ * 요청 지문(TP2503b-02 — 406kb 수정 1의 감사 after.fp와 같은 방식) — SHA-256(기준 + 고른 행, 객체 키 순서 무관). 묶음 감사 after.fp로 같은 트랜잭션에 남고,
+ * 공용 멱등 기록이 없을 때(결과 불명 뒤 409로 키가 풀린 재시도) 기존 커밋과 견준다: 같으면 같은 결과 · 다르면 409 CONFLICT_DUPLICATE.
+ */
+export function alignFingerprint(basis: JudgeBasis, picks: readonly StdAlignPick[]): string {
+  return createHash('sha256').update(stable({ basis, picks })).digest('hex');
+}
+
 /** bulk payload — 바꿀 항목마다 was(pick 그대로) · set(after만) */
 export function bulkPayload(basis: JudgeBasis, changes: readonly StdAlignChange[], wasOf: (c: StdAlignChange) => StdAlignValues): BulkAlignPayload {
   const items: BulkAlignItem[] = changes.map((c) => ({
@@ -192,6 +231,8 @@ export interface BulkRequestInput {
   areaId: string; ver: number; areaName: string; sysCode: string; idemKey: string;
   actor: { id: string; name: string }; origin: { ip: string | null; rev: number | null; ua?: string | null; requestId?: string | null };
   basis: JudgeBasis; changes: readonly StdAlignChange[]; wasOf: (c: StdAlignChange) => StdAlignValues;
+  /** 요청 지문 · API 재검토 — 감사 after에 함께 남겨 결과 불명 뒤 재응답(지문 대조 · 같은 review)에 쓴다 */
+  fp: string; review: readonly StdAlignReviewItem[];
 }
 
 /** collab 묶음 요청(kind bulk) — 기준 순번 = 미리보기 기준 순번, 업무 상태 기대값 없음, 감사 문구 · requestKey는 API가 만든다 */
@@ -203,7 +244,7 @@ export function bulkRequest(o: BulkRequestInput): BatchRequest<BulkAlignPayload>
     expect: { importBatchId: null, importBatchRev: null },
     actor: { id: o.actor.id, name: o.actor.name, sessRev: o.origin.rev ?? 0 },
     origin: { ip: o.origin.ip, ua: o.origin.ua ?? null, requestId: o.origin.requestId ?? null },
-    audit: { act: ALIGN_AUDIT_ACT, kind: 'work', target: `${o.areaName} v${o.ver}`, why: `모델 변경 ${payload.items.length}건`, sysCode: o.sysCode, after: { requestKey } },
+    audit: { act: ALIGN_AUDIT_ACT, kind: 'work', target: `${o.areaName} v${o.ver}`, why: `모델 변경 ${payload.items.length}건`, sysCode: o.sysCode, after: { requestKey, fp: o.fp, n: payload.items.length, apiReview: o.review.map((r) => ({ ...r })) } as Record<string, unknown> },
     payload,
   };
 }
@@ -252,21 +293,21 @@ export interface ProjRow {
 const entityStatus = (st: StdJudgeState): StdStatus => (st === 'ok' ? 'ok' : st === 'req' ? 'req' : st === 'ex' ? 'ex' : st === 'na' ? 'na' : 'comb');
 
 /**
- * 투영 행 → 판정 행 + 최소 모델(alignActions 입력). 속성 행은 투영 s로 extra.attrs.s(신청 연결 여부)를, 엔터티 행은 신청 문서 칸이 투영에 없어
- * ‘연결 없음’으로 본다(열린 엔터티 용어 신청을 기다리는 행 = wait_term 선택 가능 — 보고한 차이).
+ * 투영 행 → 판정 행 + 최소 모델(alignActions 입력). extra = 원본 스냅샷의 표준 표시(속성 s · 엔터티 reqDoc) — 신청 연결 여부(TP2503b-03).
  */
-export function judgeRowOf(r: ProjRow): { row: StdJudgeRow; model: ModelCheckModel } {
+export function judgeRowOf(r: ProjRow, extra?: ModelCheckModel['extra']): { row: StdJudgeRow; model: ModelCheckModel } {
   const s = r.kind === 'entity' ? entityStatus(r.st) : (r.s ?? entityStatus(r.st));
   const row: StdJudgeRow = {
     e: r.entityId, ent: r.entityName, key: `${r.entityName}.${r.name}`, a: r.name, ai: r.kind === 'entity' ? null : r.itemId,
     ...(r.kind === 'entity' ? { entRow: true as const } : {}), st: r.st, code: r.code, ...(r.cand ? { cand: r.cand } : {}), s, ...(r.gone || r.code === 'T-GONE' ? { gone: true as const } : {}),
   };
-  const model = { entities: [], relations: [], extra: r.kind === 'attr' ? { attrs: { [r.itemId]: { s } } } : {} } as unknown as ModelCheckModel;
+  // 신청 연결 여부는 문서 표시(원본 스냅샷 → toDdlExtra — 속성 s · 엔터티 reqDoc)로 본다(TP2503b-03). 투영 s는 판정 결과라 연결 여부를 모른다
+  const model = { entities: [], relations: [], extra: extra ?? {} } as unknown as ModelCheckModel;
   return { row, model };
 }
 
-export function listRowOf(r: ProjRow, proposal: ReturnType<typeof proposalOf>) {
-  const { row, model } = judgeRowOf(r);
+export function listRowOf(r: ProjRow, proposal: ReturnType<typeof proposalOf>, extra?: ModelCheckModel['extra']) {
+  const { row, model } = judgeRowOf(r, extra);
   return {
     itemId: r.itemId, kind: r.kind, entityId: r.entityId, entityName: r.entityName, name: r.name, phys: r.phys, t: r.t, len: r.len, scale: r.scale,
     domainId: r.domainId, termId: r.termId, st: r.st, code: r.code, reason: r.reason, cand: r.cand, s: row.s, gone: row.gone === true, xt: r.xt,
