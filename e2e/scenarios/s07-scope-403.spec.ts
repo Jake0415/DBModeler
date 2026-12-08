@@ -257,7 +257,8 @@ test('[S-07][BH-_shell-080] ⑥ tmod: 볼 수 있는 시스템 = ERP만(시스�
   const sw = p.getByRole('button', { name: '시스템 바꾸기', exact: true });
   if (await sx(sw, '⑥ [시스템 바꾸기] 버튼 있음(BH-_shell-080)').toBeVisible({ timeout: 10_000 })) {
     await sw.click();
-    const items = p.locator('#mn-sys a, #mn-sys [role="menuitem"]');
+    // 목업은 #mn-sys 안의 a.mi, 구현은 role=menu(이름 ‘시스템 바꾸기’) 안의 menuitem — 둘 다 같은 메뉴로 본다
+    const items = p.locator('#mn-sys a, [role="menu"][aria-label="시스템 바꾸기"] [role="menuitem"]');
     if (await sx(items.first(), '⑥ [시스템 바꾸기] 메뉴 열림').toBeVisible({ timeout: 5_000 })) {
       await sx(items, '⑥ 메뉴 = 통합ERP만(SCM · RQMS 없음)').toHaveCount(1);
       await sx(items.first(), '⑥ 메뉴 항목 = 통합ERP').toContainText(ERP.name);
