@@ -479,19 +479,21 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   }, [perf]);
 
   /* ----- 노드 동작(값이 바뀌지 않는 문맥) ----- */
-  const live$ = useRef({ items, canEdit, tool, guard, select, startAttr, edited, attrEdit, rename, pending, open, step });
-  live$.current = { items, canEdit, tool, guard, select, startAttr, edited, attrEdit, rename, pending, open, step };
+  const live$ = useRef({ items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step });
+  live$.current = { items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step };
   // 속성 쓰기 대기열 — 엔터티마다 한 줄: 같은 엔터티 안에서만 확정 순서를 지키고 다른 엔터티는 기다리지 않는다(TP2406R1-02 · R2-01)
   const attrQ = useMemo(createAttrQueue, []);
   /** 화면을 떠나며 — 조회 결과 없이 실제로 쓴 용어 속성 수 · 그 사이 다른 편집이 있어 건너뛴 속성 수(TP2406R3-02) */
-  const waited = useRef({ wrote: 0, skipped: 0 });
+  const waited = useRef({ wrote: 0, skipped: 0, blocked: 0, why: '' });
   // 화면을 떠날 때(영역 이동 · 닫기) — 기다리던 속성은 조회 결과 없이 반영하고 알린다(사용자가 확정한 입력이 말없이 사라지지 않게)
   useEffect(() => {
     const flush = () => {
       if (open.closed) return;
-      waited.current = { wrote: 0, skipped: 0 };
+      waited.current = { wrote: 0, skipped: 0, blocked: 0, why: '' };
       attrQ.flush();
-      const { wrote, skipped } = waited.current;
+      const { wrote, skipped, blocked, why } = waited.current;
+      // 잠김 · 권한 회수로 쓰지 못한 입력은 말없이 버리지 않고 알린다(TP2406c-R1-01)
+      if (blocked) toast(`${why} — 기다리던 속성 ${blocked}개를 반영하지 못했습니다`, 'danger');
       if (wrote) toast(`도메인을 기다리던 속성 ${wrote}개는 타입 · 길이 없이 반영했습니다 — 속성 상세에서 고르세요`, 'info');
       if (skipped) toast(`기다리는 사이 다른 편집이 있던 속성 ${skipped}개는 반영하지 않았습니다 — 다시 입력하세요`, 'info');
     };
@@ -619,32 +621,44 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
           else if (aid === null) toast('용어 없이 입력했습니다 — 미준수로 집계됩니다', 'info');
           return 'written';
         };
-        const job = (): AttrJob => ({
-          run: async (settled) => {
-            // 용어를 고르면 그 도메인의 타입 · 길이 · 소수점까지 한 번에(TP2406-07) — 용어가 없으면 기다리지 않고 그 자리에서 쓴다
-            const r = t ? await domainOfTerm(api, t) : { ok: true as const, dt: null };
-            if (settled()) return; // 기다리는 사이 화면을 떠나 이미 반영됨 — 닫힌 문서에 다시 쓰지 않는다(TP2406R2-01)
-            // 쓰기 멈춤(시스템 전체 · 해소 창) 동안은 확정한 입력을 버리지 않고, 풀린 뒤 아래에서 다시 검사(권한 · 잠김 · 지문)해 쓴다(TP2406c-R1-01)
-            while (holdNow()) {
-              await waitHold();
-              if (settled()) return;
-            }
-            if (!L().guard()) return; // 기다리는 사이 잠겼거나 권한이 회수됐으면 쓰지 않는다(TP2406-02)
-            if (!r.ok) {
-              // 조회 실패 — 속성은 그대로 두고 다시 시도할 수 있게(TP2406R1-03)
-              return toast(`‘${t!.name}’ 용어의 도메인을 읽지 못해 속성을 바꾸지 않았습니다 — 다시 시도하세요`, 'danger', [{ label: '다시 시도', fn: () => attrQ.push(eid, job()) }]);
-            }
-            write(r.dt, false);
-          },
-          // 화면을 떠날 때 — 조회 결과 없이 이름 · 물리명 · 도메인 이름 반영, 타입 · 길이 · 소수점은 비움(용어 없는 입력은 그대로 전부)
-          fallback: () => {
-            if (!L().guard()) return;
-            const res = write(t ? 'clear' : null, true);
-            // 실제로 쓴 용어 속성만 반영 수로 · 건너뛴 것은 따로(TP2406R3-02)
-            if (res === 'stale') waited.current.skipped += 1;
-            else if (t) waited.current.wrote += 1;
-          },
-        });
+        const job = (): AttrJob => {
+          /** 받은 도메인(쓰기 멈춤으로 아직 못 쓴 것) — 화면을 닫을 때 fallback이 그대로 쓴다(TP2406c-R1-01) */
+          let got: DomainType | null | undefined;
+          return {
+            run: async (settled) => {
+              // 용어를 고르면 그 도메인의 타입 · 길이 · 소수점까지 한 번에(TP2406-07) — 용어가 없으면 기다리지 않고 그 자리에서 쓴다
+              const r = t ? await domainOfTerm(api, t) : { ok: true as const, dt: null };
+              if (r.ok) got = r.dt;
+              if (settled()) return; // 기다리는 사이 화면을 떠나 이미 반영됨 — 닫힌 문서에 다시 쓰지 않는다(TP2406R2-01)
+              // 쓰기 멈춤(시스템 전체 · 해소 창) 동안은 확정한 입력을 버리지 않고, 풀린 뒤 아래에서 다시 검사(권한 · 잠김 · 지문)해 쓴다(TP2406c-R1-01)
+              while (holdNow()) {
+                await waitHold();
+                if (settled()) return;
+              }
+              if (!L().guard()) return; // 기다리는 사이 잠겼거나 권한이 회수됐으면 쓰지 않는다(TP2406-02)
+              if (!r.ok) {
+                // 조회 실패 — 속성은 그대로 두고 다시 시도할 수 있게(TP2406R1-03)
+                return toast(`‘${t!.name}’ 용어의 도메인을 읽지 못해 속성을 바꾸지 않았습니다 — 다시 시도하세요`, 'danger', [{ label: '다시 시도', fn: () => attrQ.push(eid, job()) }]);
+              }
+              write(r.dt, false);
+            },
+            // 화면을 떠날 때 — 조회 결과 없이 이름 · 물리명 · 도메인 이름 반영, 타입 · 길이 · 소수점은 비움(용어 없는 입력은 그대로 전부)
+            // 받은 도메인이 있으면(쓰기 멈춤 중이던 일) 그 타입 · 길이 · 소수점 그대로
+            fallback: () => {
+              // 쓰기 멈춤(시스템 전체 · 해소 창)은 닫히는 화면과 함께 풀린다 — 멈춤은 보지 않고 잠김 · 권한(여기) · 지문(write)만 다시 검사(TP2406c-R1-01)
+              const b = L().writeBlock();
+              if (b) {
+                waited.current.blocked += 1;
+                waited.current.why = b.msg;
+                return;
+              }
+              const res = write(got !== undefined ? got : t ? 'clear' : null, true);
+              // 실제로 쓴 용어 속성만 반영 수로 · 건너뛴 것은 따로(TP2406R3-02)
+              if (res === 'stale') waited.current.skipped += 1;
+              else if (t && got === undefined) waited.current.wrote += 1;
+            },
+          };
+        };
         attrQ.push(eid, job());
       },
       attrCancel: () => setAttrEdit(null),

@@ -14,6 +14,7 @@ import { meOf } from './fixtures';
 import { installFlowFakes, makePerfSnapshot, sampleSnapshot, useMemoryPort } from './modelFixtures';
 import { setLayoutEngineFactory, type LayoutEngine } from '../src/pages/model/canvas/layout';
 import { IeMarkers } from '../src/pages/model/canvas/markers';
+import { SYS_RO as SYS_RO_MSG } from '../src/pages/model/system/SystemView';
 import type { MemoryPortOptions } from '../src/pages/model/collabPort';
 
 beforeAll(() => installFlowFakes());
@@ -1164,6 +1165,61 @@ describe('수정 3 — 재리뷰 2 TP2406R2-01', () => {
     fireEvent.click($('#b-sys')!);
     await waitFor(() => expect($('#sysview')).toBeNull());
     await waitFor(() => expect(attrsOf(docOf(control), 'e-ord').find((a) => a.name === '고객등급')).toMatchObject({ phys: 'CUST_GRD', type: 'C', len: 2 }));
+  });
+  /** 시스템 전체를 연 채로 그 안에서 다른 영역(급여)을 연다 — 쓰기 멈춤이 풀리기 전에 화면이 닫히는 경로 */
+  const openFromSys = async (id: string, name: string) => {
+    const card = await waitFor(() => {
+      const c = document.querySelector<HTMLElement>(`#sysview .sys-area[data-area="${id}"]`);
+      expect(c).toBeTruthy();
+      return c!;
+    });
+    fireEvent.click(within(card).getByText('열기'));
+    await waitFor(() => expect($('h1')!.textContent).toBe(name));
+  };
+  it('[TP2406c-R1-01][BH-model-169] 조회 응답 뒤 시스템 전체(멈춤)에서 다른 영역을 열어도 확정한 입력은 받은 도메인 그대로 반영', async () => {
+    const slow = gateOf();
+    const a2 = area({ id: 'a2', name: '급여', systemCode: 'ERP' });
+    const { control } = await open('/model?area=a1', 'tmod', { areas: [A1, a2], domainDelay: (id) => (id === 'd-code2' ? slow.p : undefined) });
+    await ready();
+    const old = docOf(control);
+    await addAttr('e-ord', '고객등급', 'CUST_GRD');
+    fireEvent.click($('#b-sys')!);
+    await waitFor(() => expect($('#sysview')).toBeTruthy());
+    await act(async () => {
+      slow.release();
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(attrsOf(old, 'e-ord').map((a) => a.name)).not.toContain('고객등급');
+    await openFromSys('a2', '급여');
+    expect(attrsOf(old, 'e-ord').find((a) => a.name === '고객등급')).toMatchObject({ phys: 'CUST_GRD', dom: '코드C2', type: 'C', len: 2 });
+    expect(toasts()).not.toContain(SYS_RO_MSG);
+  });
+  it('[TP2406c-R1-01][BH-model-169] 조회를 기다리며 시스템 전체(멈춤)에서 다른 영역을 열어도 이름 · 물리명은 반영하고 안내', async () => {
+    const slow = gateOf();
+    const a2 = area({ id: 'a2', name: '급여', systemCode: 'ERP' });
+    const { control } = await open('/model?area=a1', 'tmod', { areas: [A1, a2], domainDelay: (id) => (id === 'd-code2' ? slow.p : undefined) });
+    await ready();
+    const old = docOf(control);
+    await addAttr('e-ord', '고객등급', 'CUST_GRD');
+    fireEvent.click($('#b-sys')!);
+    await waitFor(() => expect($('#sysview')).toBeTruthy());
+    await openFromSys('a2', '급여');
+    expect(attrsOf(old, 'e-ord').find((a) => a.name === '고객등급')).toMatchObject({ phys: 'CUST_GRD', dom: '코드C2', type: null, len: null });
+    expect(toasts()).toContain('도메인을 기다리던 속성 1개는 타입 · 길이 없이 반영했습니다 — 속성 상세에서 고르세요');
+  });
+  it('[TP2406c-R1-01][TP2406-02] 멈춘 동안 권한이 회수된 뒤 다른 영역을 열면 쓰지 않고 몇 개를 반영하지 못했는지 알린다', async () => {
+    const slow = gateOf();
+    const a2 = area({ id: 'a2', name: '급여', systemCode: 'ERP' });
+    const { control } = await open('/model?area=a1', 'tmod', { areas: [A1, a2], domainDelay: (id) => (id === 'd-code2' ? slow.p : undefined) });
+    await ready();
+    const old = docOf(control);
+    await addAttr('e-ord', '고객등급', 'CUST_GRD');
+    fireEvent.click($('#b-sys')!);
+    await waitFor(() => expect($('#sysview')).toBeTruthy());
+    act(() => control.lock('revoked'));
+    await openFromSys('a2', '급여');
+    expect(attrsOf(old, 'e-ord').map((a) => a.name)).not.toContain('고객등급');
+    expect(toasts()).toContain('편집 권한이 바뀌었습니다(다른 탭에서 역할 · 담당 시스템이 회수됨) — 새로고침하면 조회 전용으로 열립니다 — 기다리던 속성 1개를 반영하지 못했습니다');
   });
 });
 
