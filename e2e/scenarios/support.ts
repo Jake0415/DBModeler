@@ -1,8 +1,11 @@
 // 역할 시나리오 공용 도우미(T-P1-13) — 기대값은 목업(docs/ux/mockups) · 권한표(packages/rules PERMS)에서 옮긴 것이다. 구현에서 베끼지 않는다.
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import { expect, type APIResponse, type Browser, type Locator, type Page, type Response } from '@playwright/test';
+import { stopCollab, type CollabHandle } from './collab-server';
 
 /** 목업 assets/app.js 41줄 ROLE_NAME */
 export const ROLE_NAME: Record<string, string> = { modeler: '모델러', biz: '업무 담당자', da: 'DA', owner: '기관 담당자', admin: 'Admin', auditor: '감리' };
@@ -266,7 +269,7 @@ export async function noteGap(gaps: string[], label: string, check: () => Promis
 
 /** gapExpect가 돌려주는 단언 — expect의 같은 이름 단언을 부르고, 맞으면 true · 다르면 gaps에 넣고 false */
 type GapMatcher = (...args: unknown[]) => Promise<boolean>;
-type GapMatcherName = 'toBe' | 'toEqual' | 'toContain' | 'toBeNull' | 'toBeGreaterThan' | 'toHaveText' | 'toContainText' | 'toHaveAttribute' | 'toHaveCount' | 'toHaveURL' | 'toBeVisible' | 'toBeDisabled' | 'toBeEnabled';
+type GapMatcherName = 'toBe' | 'toEqual' | 'toContain' | 'toBeNull' | 'toBeGreaterThan' | 'toHaveText' | 'toContainText' | 'toHaveAttribute' | 'toHaveCount' | 'toHaveURL' | 'toBeVisible' | 'toBeDisabled' | 'toBeEnabled' | 'toBeChecked';
 export type GapMatchers = Record<GapMatcherName, GapMatcher> & { not: Record<GapMatcherName, GapMatcher> };
 
 /**
@@ -297,4 +300,58 @@ export function gapExpect(gaps: string[]) {
       });
     return run(false) as unknown as GapMatchers;
   };
+}
+
+// ── collab(고정 포트) 도우미(T-P2-505 S-16) — s25의 같은 이름 함수를 옮겨 둔 것(s25는 고치지 않음). 끄기 · 핸들은 collab-server.ts(407) 그대로 ──
+// API · 웹은 실행 환경 변수 COLLAB_PORT · COLLAB_RPC_URL · COLLAB_RPC_SECRET_FILE(test-results/ 아래)을 시작 때 받는다 — 시험 파일이 같은 값으로 collab을 띄운다.
+
+/** 실행 환경 변수 확인 — 없거나 틀리면 ‘환경: …’ 이유 문장, 맞으면 null */
+export function collabEnvProblem(): string | null {
+  const root = resolve(__dirname, '../..');
+  const url = process.env.COLLAB_RPC_URL, file = process.env.COLLAB_RPC_SECRET_FILE, ws = process.env.COLLAB_PORT;
+  if (!url || !file || !ws) return '환경: collab RPC 미설정 — COLLAB_PORT · COLLAB_RPC_URL · COLLAB_RPC_SECRET_FILE을 실행 명령에 주어야 합니다(API · 웹이 같은 값을 받아야 함)';
+  const u = new URL(url);
+  if (!['127.0.0.1', 'localhost'].includes(u.hostname) || !u.port) return `환경: COLLAB_RPC_URL은 이 컴퓨터의 고정 포트여야 합니다(${u.host})`;
+  const rel = relative(resolve(root, 'test-results'), resolve(file));
+  if (rel.startsWith('..') || resolve(file) === resolve(root, 'test-results')) return '환경: COLLAB_RPC_SECRET_FILE은 test-results/ 아래여야 합니다';
+  return null;
+}
+
+/** 환경 변수의 고정 포트 · 비밀 파일로 collab을 띄운다(비밀 값은 새로 만들어 파일에만 — 출력하지 않음). 끌 때는 collab-server.ts stopCollab */
+export async function startFixedCollab(): Promise<CollabHandle> {
+  const root = resolve(__dirname, '../..');
+  const win = process.platform === 'win32';
+  execFileSync(win ? 'npx.cmd' : 'npx', ['tsc', '-b', 'apps/collab'], { cwd: root, stdio: 'ignore', shell: win });
+  const secretFile = resolve(process.env.COLLAB_RPC_SECRET_FILE!);
+  mkdirSync(resolve(secretFile, '..'), { recursive: true });
+  writeFileSync(secretFile, `${randomBytes(24).toString('hex')}\n`, { mode: 0o600 });
+  const proc = spawn(process.execPath, ['--env-file-if-exists=.env', 'apps/collab/dist/main.js'], {
+    cwd: root,
+    env: { ...process.env, COLLAB_HOST: '127.0.0.1', COLLAB_RPC_PORT: new URL(process.env.COLLAB_RPC_URL!).port, COLLAB_RPC_SECRET_FILE: secretFile },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let err = '';
+  proc.stderr!.on('data', (b: Buffer) => (err = (err + b.toString()).slice(-2000)));
+  try {
+    await new Promise<void>((ok, bad) => {
+      const t = setTimeout(() => bad(new Error(`collab이 90초 안에 듣기 시작하지 않았습니다 — ${err.slice(-300)}`)), 90_000);
+      let out = '';
+      proc.stdout!.on('data', (b: Buffer) => {
+        out += b.toString();
+        if (/COLLAB_LISTENING \d+/.test(out)) {
+          clearTimeout(t);
+          ok();
+        }
+      });
+      proc.on('exit', (code) => {
+        clearTimeout(t);
+        bad(new Error(`collab이 끝났습니다(종료 코드 ${code}) — ${err.slice(-300)}`));
+      });
+    });
+  } catch (e) {
+    await stopCollab({ proc, port: 0, url: '', secretFile });
+    throw e;
+  }
+  const port = Number(process.env.COLLAB_PORT);
+  return { proc, port, url: `ws://127.0.0.1:${port}`, secretFile };
 }
