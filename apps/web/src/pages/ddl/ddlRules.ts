@@ -8,7 +8,7 @@ import { DDL_ENDED_STEP_NAME, type ApiError, type DdlBasisKind } from '@neodb/do
 import { canUser } from '@neodb/rules';
 import { meToActor, rulesCtxFor } from '../../session/access';
 import { failureSentence } from '../../session/failure';
-import { staleOf, stateConflictOf, type BasisQuery, type DdlBasis, type GateB, type GateBFinding } from './outputsPort';
+import { snapshotDenied, staleOf, stateConflictOf, type BasisQuery, type DdlBasis, type GateB, type GateBFinding } from './outputsPort';
 
 export interface DdlSearch {
   area: string | null;
@@ -202,7 +202,8 @@ export function downloadFailOf(status: number, e: Pick<ApiError, 'code' | 'messa
   }
   if (e.code === 'CONFLICT_GATE_BLOCKED') return { text: e.message, reload: true };
   if (status === 403) {
-    if (e.code === 'FORBIDDEN' && b.kind === 'review') return { text: '결재 중인 제출 사본은 신청자와 결재 담당자만 내려받을 수 있습니다 — 지금 권한으로 다시 열었습니다', reload: true };
+    // F-489: 사본 열람 거절(detail.reason snapshot)만 열람 제한 안내 — 일반 FORBIDDEN(out.export 거절 · detail.perm)은 아래 권한 변경 안내
+    if (snapshotDenied(status, e)) return { text: '결재 중인 제출 사본은 신청자와 결재 담당자만 내려받을 수 있습니다 — 지금 권한으로 다시 열었습니다', reload: true };
     return { text: '내려받기 권한이 바뀌어 내려받지 않았습니다 — 지금 권한으로 다시 열었습니다', reload: true };
   }
   return { text: failureSentence('내려받지 않았습니다', status > 0 && status < 500 ? e : undefined), reload: false };

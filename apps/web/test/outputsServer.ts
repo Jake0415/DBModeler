@@ -3,8 +3,8 @@
 // 응답 SQL · 점검은 이 안에서 @neodb/rules ddl()로 만든다. 파일 내려받기는 화면이 같은 출처 fetch를 쓰므로 installFetch로 전역 fetch를 이 서버로 돌린다.
 import { vi } from 'vitest';
 import type { Area, DdlBasis, DdlView, Export, Me, System } from '@neodb/api-client';
-import { DDL_ENDED_STEP_NAME, DDL_PRESETS, DDL_SCOPES, DEFAULT_LOGICAL_TYPES, DEFAULT_NAMING_TEMPLATE, ddlFileName, type DdlBasisKind, type DdlPreset, type DdlScope } from '@neodb/domain';
-import { complianceOf, ddl, denyCodeOf, type DdlModel } from '@neodb/rules';
+import { DDL_ENDED_STEP_NAME, DDL_PRESETS, DDL_SCOPES, DEFAULT_LOGICAL_TYPES, DEFAULT_NAMING_TEMPLATE, ddlFileName, defaultCheckPolicy, type DdlBasisKind, type DdlPreset, type DdlScope } from '@neodb/domain';
+import { complianceOf, ddl, denyCodeOf, type CompliancePolicy, type DdlModel } from '@neodb/rules';
 import { meToActor, rulesCtxFor } from '../src/session/access';
 import type { Responder } from './render';
 import { area, sys } from './catalogServer';
@@ -51,6 +51,11 @@ export interface FakeCopy {
    * 완료 문서 snap은 막지 않고 docId만 바꾼다(702 basis.ts docBasis). 작업본(work)에는 쓰지 않는다 — 영역 버전이 review면 결재 중 제출 사본의 hidden으로 판정(702 workBasis).
    */
   hidden?: { step?: 'rejected' | 'withdrawn' };
+  /**
+   * 사본 ID(702 snapshots.id — approval_docs.snapshot_id · model_versions.snapshot_id). 내용이 같으면 해시가 같아도 별개 사본일 수 있어 대조는 이 값으로 한다(TP2704-01).
+   * 없으면 basis.snapshotHash를 사본 ID로 쓴다(사본마다 해시가 다른 기존 시험용 기본값).
+   */
+  snapshotId?: string;
   /** 결재 문서 만든 때(702 approval_docs.created_at) — 같은 사본 문서 중 '가장 최근'을 고를 때(at · docId 내림차순). 없으면 '' */
   at?: string;
 }
@@ -74,7 +79,7 @@ export interface FakeOutputs {
   piiAttrs: string[];
   /** 요청별 차례 응답 — 키: area · system · ddl · gate · download · compliance · createExport · exports · export · file */
   queue: Partial<Record<string, Canned[]>>;
-  /** 열린 버전에 연결된 사본 해시(702 model_versions.snapshot_id) — 비우면 열린 버전(ver)과 같은 결재 중 사본 중 첫 번째의 해시 */
+  /** 열린 버전에 연결된 사본 ID(702 model_versions.snapshot_id — FakeCopy.snapshotId, 없으면 해시와 대조) — null이면 연결 없음(결재 중 사본을 고르지 않는다, F-496) */
   openSnap: string | null;
   sent: Array<{ url: string; method: string; body: unknown; headers: Headers }>;
 }
@@ -127,6 +132,32 @@ export const exportItem = (o: Partial<Export> & { id: string }): Export => ({
   fileSha256: o.status && o.status !== 'done' ? null : 'a'.repeat(64), bytes: o.status && o.status !== 'done' ? null : 4, lineCount: null, piiCols: 0, reason: null, ...o,
 });
 
+/** 702 compliancePolicy(outputs.service.ts) — 기본 검사 기준 + 시스템 DBMS(F-491) */
+export function compliancePolicyOf(dbms: System['dbms']): CompliancePolicy {
+  const p = defaultCheckPolicy();
+  return { ver: p.ver, dbms, fields: p.fields, naming: p.naming as unknown as Record<string, unknown>, model: p.model as unknown as CompliancePolicy['model'] };
+}
+
+/** 702 exports.service encodeCursor — [at(마이크로초 UTC 문자열), id] JSON 배열 → base64url(F-490) */
+const b64url = (s: string): string => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+export const encodeCursor = (at: string, id: string): string => b64url(JSON.stringify([at, id]));
+const CURSOR_AT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
+const CURSOR_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** 702 decodeCursor — 시각(마이크로초 UTC · 연도 0001 ~ 9999 · 실제 날짜) · 소문자 UUID가 아니면 null(→ 400 VALIDATION_MALFORMED field cursor) */
+export function decodeCursor(c: string): { at: string; id: string } | null {
+  try {
+    const bin = atob(c.replace(/-/g, '+').replace(/_/g, '/'));
+    const v = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (ch) => ch.charCodeAt(0)))) as unknown;
+    if (!Array.isArray(v) || v.length !== 2 || typeof v[0] !== 'string' || typeof v[1] !== 'string') return null;
+    const [at, id] = v as [string, string];
+    if (!CURSOR_AT_RE.test(at) || at.startsWith('0000') || !CURSOR_ID_RE.test(id)) return null;
+    const d = new Date(`${at.slice(0, 23)}Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 19) === at.slice(0, 19) ? { at, id } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** 물리명 순(없는 것 뒤 · 논리명 순) — 702 byPhysThenName */
 const byPhysThenName = (a: { phys: string; name: string; id: string }, b: { phys: string; name: string; id: string }) => {
   if (!!a.phys !== !!b.phys) return a.phys ? -1 : 1;
@@ -141,7 +172,8 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
     me,
     system: ERP,
     area: area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 4, state: 'edit', baseVer: 3, rev: 1 }, ...o.area }),
-    copies: o.copies ?? { conf: { basis: CONF, model: MODEL_OK }, work: { basis: WORK, model: MODEL_OK } },
+    // 확정본 v3의 완료 문서(AP-2026-0012)도 사본 목록에 둔다 — docId는 같은 사본을 가리키는 완료 문서로만 정한다(702 confirmedDoc, F-496)
+    copies: o.copies ?? { conf: { basis: CONF, model: MODEL_OK }, 'snap:AP-2026-0012': { basis: CONF, model: MODEL_OK }, work: { basis: WORK, model: MODEL_OK } },
     extras: true,
     syncPending: 0,
     typeRulesVer: 1,
@@ -165,25 +197,29 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
         if (r && r.headers) return new Response(r.body === undefined ? null : typeof r.body === 'string' ? r.body : JSON.stringify(r.body), { status: r.status, headers: r.headers });
         return r;
       };
+      /** 사본 ID(702 snapshot_id) — 해시가 아니라 이 값으로 같은 사본을 찾는다(TP2704-01) */
+      const sid = (c: FakeCopy): string | null => c.snapshotId ?? c.basis.snapshotHash;
       const snaps = () => Object.entries(f.copies).filter(([k]) => k.startsWith('snap:')).map(([, c]) => c);
       /** 가장 최근 먼저(702 orderBy createdAt desc, id desc) */
       const newest = (a: FakeCopy, b: FakeCopy) => (b.at ?? '').localeCompare(a.at ?? '') || (b.basis.docId ?? '').localeCompare(a.basis.docId ?? '');
-      /** 702 reviewDocOf — 열린 버전에 연결된 사본을 가리키는 결재 중 문서 중 가장 최근 */
-      const reviewCopy = () => {
-        const reviews = snaps().filter((c) => c.basis.kind === 'review');
-        const linked = f.openSnap ?? (reviews.find((c) => c.basis.ver === f.area.version.ver) ?? reviews[0])?.basis.snapshotHash;
-        return reviews.filter((c) => c.basis.snapshotHash === linked).sort(newest)[0];
+      /**
+       * 702 reviewDocOf — 열린 버전이 결재 중(review)일 때만, 그 버전에 실제로 연결된 사본(openSnap)을 가리키는 결재 중 문서 중 가장 최근(F-496).
+       * 열린 버전이 작업 중(edit)이거나 연결이 없으면 없음 — 다른 결재 중 사본으로 대신하지 않는다.
+       */
+      const reviewCopy = (): FakeCopy | undefined => {
+        if (f.area.version.state !== 'review' || !f.openSnap) return undefined;
+        return snaps().filter((c) => c.basis.kind === 'review' && sid(c) === f.openSnap).sort(newest)[0];
       };
       /** 702 resolveBasis — ① snap ② basis=confirmed&ver ③ basis=work ④ basis=review(결재 중 제출 사본) · ended(snap 필요) ⑤ 기본(최신 확정본 → 볼 수 있는 제출 사본 → 작업본) */
       const pick = (b: { basis?: string | null; ver?: number | null; snap?: string | null }): FakeCopy | Reply => {
         const hide = (c: FakeCopy | undefined): FakeCopy | Reply => (!c ? notFound : c.hidden ? forbiddenCopy(c.hidden.step) : c);
         /** 702 docBasis(TP2702-03) — 완료 문서는 확정본 규칙: 그 문서 열람과 상관없이 열고, docId = 같은 사본을 가리키는 볼 수 있는 완료 문서(없으면 null) */
         const confirmedSnap = (c: FakeCopy): FakeCopy => {
-          const shown = snaps().filter((x) => x.basis.kind === 'confirmed' && x.basis.snapshotHash === c.basis.snapshotHash).sort(newest).find((x) => !x.hidden);
+          const shown = snaps().filter((x) => x.basis.kind === 'confirmed' && sid(x) === sid(c)).sort(newest).find((x) => !x.hidden);
           return { ...c, basis: { ...c.basis, docId: shown?.basis.docId ?? null } };
         };
-        /** 702 confirmedBasis — 확정 버전 사본도 같은 규칙(그 사본의 완료 문서를 넣은 시험에서만 — 없으면 넣은 docId 그대로) */
-        const confirmedVer = (c: FakeCopy): FakeCopy => (snaps().some((x) => x.basis.kind === 'confirmed' && x.basis.snapshotHash === c.basis.snapshotHash) ? confirmedSnap(c) : c);
+        /** 702 confirmedBasis — 확정 버전 사본도 같은 규칙: 같은 사본을 가리키는 볼 수 있는 완료 문서가 없으면 docId null(넣은 docId를 쓰지 않는다, F-496) */
+        const confirmedVer = confirmedSnap;
         /** 702 workBasis — 열린 버전이 결재 중이면 그 결재 문서(제출 사본)를 볼 수 있는 사람만, 아니면 403 snapshot */
         const work = (): FakeCopy | Reply => {
           if (!f.copies.work) return notFound;
@@ -391,12 +427,20 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
         if (isReply(c)) return c;
         // 판정은 extra에서만(702 judgeOf) — 없는 속성은 미준수
         const judge = Object.fromEntries(Object.entries(c.model.extra?.attrs ?? {}).flatMap(([id, x]) => (x?.s ? [[id, { s: x.s }]] : [])));
-        const entities = live(c.model).map((e) => {
-          const one = complianceOf({ entities: [{ ...e, attrs: e.attrs.filter((a) => !a.del) }], relations: [] }, judge);
-          const own = e.phys ? 0 : 1;
-          return { entityId: e.id, name: e.name, phys: e.phys || null, tot: one.tot - 1, bad: one.bad - own, violations: e.attrs.filter((a) => !a.del && !['ok', 'ex', 'req', 'na'].includes(judge[a.id]?.s ?? '')).map((a) => ({ entityId: e.id, attrId: a.id })) };
-        });
-        return { status: 200, body: { basis: c.basis, ...complianceOf(c.model, judge), entities } };
+        // F-491: 702 compliancePolicy · complianceEntities와 같게 — 시스템 검사 정책(기본 검사 기준 + 시스템 DBMS)을 rules complianceOf에 그대로 넘긴다
+        const policy = compliancePolicyOf(f.system.dbms);
+        const extra = c.model.extra;
+        const of = (e: DdlModel['entities'][number], attrs: DdlModel['entities'][number]['attrs']) =>
+          complianceOf({ entities: [{ ...e, attrs: [...attrs] }], relations: [], ...(extra ? { extra } : {}) }, judge, policy);
+        const entities = live(c.model)
+          .map((e) => {
+            const none = of(e, []);
+            const all = of(e, e.attrs);
+            const violations = e.attrs.filter((a) => !a.del).filter((a) => of(e, [a]).bad > none.bad).map((a) => ({ entityId: e.id, attrId: a.id }));
+            return { entityId: e.id, name: e.name, phys: e.phys || null, tot: all.tot - none.tot, bad: all.bad - none.bad, violations };
+          })
+          .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.entityId < b.entityId ? -1 : 1));
+        return { status: 200, body: { basis: c.basis, ...complianceOf(c.model, judge, policy), entities } };
       }
       if (path === `/api/v1/areas/${f.area.id}/exports` && method === 'POST') {
         const r = take('createExport');
@@ -420,9 +464,19 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
         if (r) return r;
         const no = denied('산출물을 조회', false);
         if (no) return no;
+        // F-490: 702 list와 같게 — limit 1 ~ 200(기본 50) · cursor = [마이크로초 UTC 시각, UUID] JSON 배열 base64url · (at, id) 내림차순 · 다음 cursor = 쪽 끝 행
+        const limRaw = q.get('limit');
+        if (limRaw !== null && (!/^\d{1,3}$/.test(limRaw) || Number(limRaw) < 1 || Number(limRaw) > 200)) return malformed('limit');
+        const limit = limRaw === null ? 50 : Number(limRaw);
         const cur = q.get('cursor');
-        if (cur !== null && !/^[1-9]\d{3}-\d{2}-\d{2}T[^|]+\|[0-9a-f-]{36}$/i.test(cur)) return malformed('cursor');
-        return { status: 200, body: { items: f.exports, nextCursor: null } };
+        const after = cur === null ? null : decodeCursor(cur);
+        if (cur !== null && !after) return malformed('cursor');
+        const rest = [...f.exports]
+          .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+          .filter((x) => !after || x.at < after.at || (x.at === after.at && x.id < after.id));
+        const page = rest.slice(0, limit);
+        const last = page[page.length - 1];
+        return { status: 200, body: { items: page, nextCursor: rest.length > limit && last ? encodeCursor(last.at, last.id) : null } };
       }
       let m = /^\/api\/v1\/exports\/([^/]+)$/.exec(path);
       if (m && method === 'GET') {
