@@ -1,0 +1,79 @@
+// @vitest-environment jsdom
+/**
+ * 이동 뒤 토스트의 이동 단추(T-P2-706f 수정 1 — TP2706f-02 · BH-model-503 · 목업 assets/app.js 3728 ~ 3735).
+ * 이동 단추가 있는 토스트 = 12초 표시 + [닫기] 단추 · 초점이 안에 있는 동안 자동 닫기 멈춤. 단추 없는 토스트는 4초 그대로.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { createElement } from 'react';
+import { RouterProvider, createMemoryRouter, useLocation } from 'react-router';
+import { FlashFromNav, ToastProvider, Toasts, flashState } from '../src/shell/Toast';
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+function Where() {
+  const l = useLocation();
+  return createElement('output', { 'data-testid': 'where' }, l.pathname + l.hash);
+}
+function Shell() {
+  return createElement(ToastProvider, null, createElement(FlashFromNav), createElement(Where), createElement(Toasts));
+}
+function mount(state: unknown) {
+  const router = createMemoryRouter(
+    [
+      { path: '/', element: createElement(Shell) },
+      { path: '/mypage', element: createElement(Shell) },
+    ],
+    { initialEntries: [{ pathname: '/', state }] },
+  );
+  return render(createElement(RouterProvider, { router }));
+}
+const $ = (s: string) => document.querySelector<HTMLElement>(s);
+const tick = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+
+describe('이동 뒤 토스트 · 이동 단추(TP2706f-02)', () => {
+  it('[BH-model-503][TP2706f-02] 이동 단추 토스트 = [닫기] 단추 · 4초 뒤에도 남고 12초에 닫힘', () => {
+    vi.useFakeTimers();
+    mount(flashState('보관했습니다', 'info', undefined, { label: '복구 사본 보기', to: '/mypage#recovery' }));
+    expect($('#toasts .toast .tx')!.textContent).toBe('보관했습니다');
+    expect($('#toasts .toast .tclose')).toBeTruthy();
+    tick(4500);
+    expect($('#toasts .toast')).toBeTruthy();
+    tick(7600);
+    expect($('#toasts .toast')).toBeNull();
+  });
+
+  it('[BH-model-503][TP2706f-02] [닫기]를 누르면 바로 닫힌다', () => {
+    vi.useFakeTimers();
+    mount(flashState('보관했습니다', 'info', undefined, { label: '복구 사본 보기', to: '/mypage#recovery' }));
+    fireEvent.click($('#toasts .toast .tclose')!);
+    expect($('#toasts .toast')).toBeNull();
+  });
+
+  it('[BH-model-503][TP2706f-02] 초점이 토스트 안에 있는 동안 자동 닫기를 멈추고, 나가면 다시 센다', () => {
+    vi.useFakeTimers();
+    mount(flashState('보관했습니다', 'info', undefined, { label: '복구 사본 보기', to: '/mypage#recovery' }));
+    const b = [...document.querySelectorAll<HTMLButtonElement>('#toasts .toast button')].find((x) => x.textContent === '복구 사본 보기')!;
+    tick(1000);
+    act(() => b.focus());
+    tick(30000);
+    expect($('#toasts .toast')).toBeTruthy();
+    act(() => b.blur());
+    // 남은 11초를 이어서 센다(4초 토스트였다면 이미 닫혔다)
+    tick(10000);
+    expect($('#toasts .toast')).toBeTruthy();
+    tick(1500);
+    expect($('#toasts .toast')).toBeNull();
+  });
+
+  it('[TP2706f-02] 이동 단추 없는 토스트는 그대로 4초 · [닫기] 없음', () => {
+    vi.useFakeTimers();
+    mount(flashState('저장했습니다', 'success'));
+    expect($('#toasts .toast .tclose')).toBeNull();
+    tick(4100);
+    expect($('#toasts .toast')).toBeNull();
+  });
+});

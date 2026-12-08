@@ -35,6 +35,8 @@ export function destName(l: Pick<Location, 'pathname' | 'search'>, areaName: (id
 }
 /** 503 다음 화면 토스트 */
 export const keptFlash = (n: number, place: string) => `서버에 저장되지 않은 편집 ${n}건을 이 브라우저에 보관했습니다 — 보관 위치: 마이페이지 › 복구 사본(${place})`;
+/** 503 토스트 단추 [복구 사본 보기] → 마이페이지 › 복구 사본(목업 model.html 381 recLink · 2222 · 02-flows 424) */
+export const keptGo = { label: '복구 사본 보기', to: '/mypage#recovery' };
 
 type Loc = Pick<Location, 'pathname' | 'search'>;
 /** 문서 식별자 — 모델 화면이면 영역(버전은 영역의 지금 작업 버전), 아니면 경로 */
@@ -67,7 +69,7 @@ export function LeaveGuard({ session, keeper, place, areaName, beforeLeave, pend
   const go = (to: Location, n: number | null) => {
     leaving.current = true;
     const st = to.state && typeof to.state === 'object' ? (to.state as Record<string, unknown>) : {};
-    nav({ pathname: to.pathname, search: to.search, hash: to.hash }, { state: n ? { ...st, ...flashState(keptFlash(n, place), 'info') } : to.state });
+    nav({ pathname: to.pathname, search: to.search, hash: to.hash }, { state: n ? { ...st, ...flashState(keptFlash(n, place), 'info', undefined, keptGo) } : to.state });
   };
   const attempt = async (to: Location): Promise<boolean> => {
     beforeLeave?.();

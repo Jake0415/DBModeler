@@ -128,7 +128,7 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
     return { base: src.base, update: src.update, copy: toSnapshot(session.doc), sig: sigOf(live), touched, n: keptCount(docItems(src.base), docItems(live), touched) };
   };
   const failKeep = () => {
-    if (!dead) session.markKept?.(false);
+    if (!dead) session.markKept?.(false, true);
     if (usable !== false) {
       usable = false;
       if (!dead) ctx.onFail?.();
