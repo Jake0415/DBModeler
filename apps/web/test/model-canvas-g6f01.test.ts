@@ -72,3 +72,331 @@ describe('캔버스 노드 · 선이 포인터를 받는다(G6B02 137 · G6B03 1
     for (const n of $$('#world .react-flow__node')) expect(n.style.pointerEvents).toBe('all');
   });
 });
+
+/* ───────── 순수 함수 ───────── */
+import * as Y from 'yjs';
+import { fromSnapshot, liveItems, type RelationSnap } from '@neodb/model-doc';
+import { edgeFkOf, edgeFkText } from '../src/pages/model/canvas/edgeFk';
+import { along, xorArc } from '../src/pages/model/canvas/RelationEdge';
+import { isBad, miniLabel } from '../src/pages/model/canvas/Canvas';
+import { SPREAD, SPREAD_MOVE_MSG, spreadPos, tellSpreadMove, toFlow, unspreadPos, xorMates, type EntityNodeData, type RelEdgeData } from '../src/pages/model/canvas/toFlow';
+import { XOR_BAD, XOR_HINT, XOR_NEXT, XOR_OFF, canXor, groupXor, ungroupXor } from '../src/pages/model/relations/relEdits';
+
+const rel = (o: Partial<RelationSnap>): RelationSnap => ({ id: 'r', from: 'p', to: 'c', kind: 'nonid', name: '', card: '0n', opt: 'must', onDelete: 'none', imp: null, fk: [], ...o });
+const toasts = () => [...document.querySelectorAll('#toasts .toast .tx')].map((t) => t.textContent);
+/** 배타로 묶을 수 있는 본보기 — 고객 → 주문 · 고객 → 상품(같은 부모) + 주문 → 상품(다른 부모) */
+const xorSeed = (xg?: string) =>
+  sampleSnapshot({
+    relations: [
+      { id: 'r-co', from: 'e-cust', to: 'e-ord', kind: 'nonid', name: '주문하다', card: '0n', opt: 'must', onDelete: 'none', imp: null, fk: [{ child: 'a-ocno', parent: 'a-cno' }], ...(xg ? { xg } : {}) },
+      { id: 'r-cp', from: 'e-cust', to: 'e-prod', kind: 'nonid', name: '', card: '0n', opt: 'must', onDelete: 'none', imp: null, fk: [], ...(xg ? { xg } : {}) },
+      { id: 'r-op', from: 'e-ord', to: 'e-prod', kind: 'nonid', name: '', card: '0n', opt: 'must', onDelete: 'none', imp: null, fk: [] },
+    ],
+    views: [{ id: 'all', name: '전체', imp: null, pos: [{ entity: 'e-cust', x: 40, y: 40 }, { entity: 'e-ord', x: 400, y: 40 }, { entity: 'e-prod', x: 400, y: 320 }] }],
+  });
+
+describe('통합 보기 관계선 FK 글자(BH-model-188)', () => {
+  it('[BH-model-188] 판정 — 제외 사유 > 누락 이유 > 제약 이름, M:N은 없음', () => {
+    expect(edgeFkOf(rel({ kind: 'mn' }), null, 'FK_X')).toBeNull();
+    const ex = edgeFkOf(rel({ noFk: '이력 테이블' }), '부모 PK 없음', 'FK_X')!;
+    expect([ex.st, ex.why, edgeFkText(ex)]).toEqual(['ex', '이력 테이블', 'FK 제외']);
+    const miss = edgeFkOf(rel({}), '고객 PK 없음', null)!;
+    expect([miss.st, miss.why, edgeFkText(miss)]).toEqual(['miss', '고객 PK 없음', 'FK 누락']);
+    const ok = edgeFkOf(rel({}), null, 'FK_ORD_CUST')!;
+    expect([ok.st, edgeFkText(ok)]).toEqual(['ok', 'FK_ORD_CUST']);
+    expect(edgeFkOf(rel({}), null, null)!.st).toBe('miss');
+  });
+  it('[BH-model-188] 통합 보기에서만 선마다 FK 글자(.relfk) — 논리 보기에는 없음', async () => {
+    open('/model?area=a1');
+    await ready();
+    expect($('#world g[data-rel="r-co"] text.relfk')).toBeNull();
+    const seg = $<HTMLButtonElement>('#lp button[data-v="A"]')!;
+    await waitFor(() => expect(seg.disabled).toBe(false));
+    act(() => {
+      fireEvent.click(seg);
+    });
+    await waitFor(() => expect($('#world g[data-rel="r-co"] text.relfk')).toBeTruthy());
+    const t = $('#world g[data-rel="r-co"] text.relfk')!;
+    // 본보기 관계는 FK가 성립 — 제약 이름(누락 · 제외 글자가 아님)
+    expect(t.textContent).not.toMatch(/FK 누락|FK 제외/);
+    expect(t.classList.contains('miss')).toBe(false);
+  });
+});
+
+describe('배타 관계(BH-model-092 · 187 · 208 ~ 210 · 313)', () => {
+  it('[BH-model-209][BH-model-210] 묶을 수 있나 — 같은 부모 · 서로 다른 관계 · 재귀 아님', () => {
+    const a = rel({ id: 'a', from: 'p', to: 'c1' }), b = rel({ id: 'b', from: 'p', to: 'c2' });
+    expect(canXor(a, b)).toBe(true);
+    expect(canXor(a, a)).toBe(false);
+    expect(canXor(a, rel({ id: 'x', from: 'q', to: 'c2' }))).toBe(false);
+    expect(canXor(a, rel({ id: 'x', from: 'p', to: 'p' }))).toBe(false);
+    expect(canXor(a, undefined)).toBe(false);
+  });
+  it('[BH-model-209][BH-model-313] 묶기 = 두 관계에 같은 xg(갱신 한 번) · 해제 = 묶음 전체에서 xg 빠짐', () => {
+    const doc = fromSnapshot(xorSeed());
+    let updates = 0;
+    doc.on('update', () => updates++);
+    const g = groupXor(doc, 'r-co', 'r-cp');
+    expect(updates).toBe(1);
+    const by = (id: string) => liveItems(doc).relations.find((r) => r.id === id)!;
+    expect([by('r-co').xg, by('r-cp').xg, by('r-op').xg]).toEqual([g, g, undefined]);
+    expect(ungroupXor(doc, liveItems(doc), g)).toBe(2);
+    expect([by('r-co').xg, by('r-cp').xg]).toEqual([undefined, undefined]);
+    expect(ungroupXor(doc, liveItems(doc), g)).toBe(0);
+    expect(doc instanceof Y.Doc).toBe(true);
+  });
+  it('[BH-model-187] 배타 묶음의 짝 · 호 — 묶음마다 한 선에만 짝, 호는 부모 가운데에서 바깥으로', () => {
+    const m = xorMates([rel({ id: 'a', to: 'c1', xg: 'g1' }), rel({ id: 'b', to: 'c2', xg: 'g1' }), rel({ id: 'c', to: 'c3' }), rel({ id: 'd', to: 'c4', xg: 'g2' })]);
+    expect([...m]).toEqual([['a', { id: 'b', to: 'c2' }]]);
+    const parent = { x: 0, y: 0, w: 100, h: 100 };
+    const p1 = along(parent, { x: 300, y: 0, w: 100, h: 100 }), p2 = along(parent, { x: 0, y: 300, w: 100, h: 100 });
+    expect(p1).toEqual({ x: 122, y: 50 });
+    expect(p2).toEqual({ x: 50, y: 122 });
+    expect(along(parent, null)).toEqual({ x: 122, y: 30 });
+    const arc = xorArc(parent, p1, p2);
+    expect(arc.d.startsWith('M122,50 Q')).toBe(true);
+    // 꼭짓점이 두 점의 가운데(86, 86)보다 부모 가운데(50, 50)에서 멀다
+    expect(arc.lx - 4).toBeGreaterThan(86);
+    expect(arc.ly - 4).toBeGreaterThan(86);
+  });
+  it('[BH-model-187] 배타로 묶은 두 관계 — 캔버스에 보라색 호와 ‘배타’ 글자 하나', async () => {
+    open('/model?area=a1', 'tmod', { seed: xorSeed('x1') });
+    await ready();
+    await waitFor(() => expect($$('#world g.xor').length).toBe(1));
+    const g = $('#world g.xor')!;
+    expect(g.querySelector('path')!.getAttribute('stroke')).toBe('var(--violet)');
+    expect(g.querySelector('text')!.textContent).toBe('배타');
+  });
+  it('[BH-model-092][BH-model-208][BH-model-209][BH-model-210] 메뉴 ‘배타 관계 묶기’ → 안내 · 첫 선 고름 표시 · 다른 부모면 다시 고르기 · 같은 부모면 묶고 토스트', async () => {
+    open('/model?area=a1', 'tmod', { seed: xorSeed() });
+    await ready();
+    act(() => {
+      fireEvent.click($('#relbtn')!);
+    });
+    const item = $('#relmenu [data-rt="xor"]')!;
+    expect(item.textContent).toContain('배타 관계 묶기');
+    act(() => {
+      fireEvent.click(item);
+    });
+    expect($('#relmenu')).toBeNull();
+    expect($('#hint')!.textContent).toBe(XOR_HINT);
+    expect($('#relbtn')!.getAttribute('aria-pressed')).toBe('true');
+    const hit = (id: string) => $(`#world g[data-rel="${id}"] path.hit`)!;
+    // 208 — 첫 선
+    act(() => {
+      fireEvent.click(hit('r-co'));
+    });
+    expect(hit('r-co').classList.contains('pick')).toBe(true);
+    expect($('#hint')!.textContent).toBe(XOR_NEXT);
+    expect($('#rp-title')?.textContent ?? '').not.toContain('주문하다');
+    // 210 — 부모가 다른 선: 묶지 않고 다시 고르기
+    act(() => {
+      fireEvent.click(hit('r-op'));
+    });
+    expect(toasts()).toContain(XOR_BAD);
+    expect($$('#world path.hit.pick').length).toBe(0);
+    expect($('#hint')!.textContent).toBe(XOR_HINT);
+    expect($$('#world g.xor').length).toBe(0);
+    // 209 — 같은 부모의 두 선
+    act(() => {
+      fireEvent.click(hit('r-co'));
+    });
+    act(() => {
+      fireEvent.click(hit('r-cp'));
+    });
+    await waitFor(() => expect(toasts()).toContain('‘고객’에서 나가는 관계 2개를 배타 관계로 묶었습니다 — 한 행은 둘 중 하나와만 관계를 가집니다'));
+    await waitFor(() => expect($$('#world g.xor').length).toBe(1));
+    expect($('#relbtn')!.getAttribute('aria-pressed')).toBe('false');
+  });
+  it('[BH-model-313] 관계 패널 [배타 해제] → 묶음이 풀리고 토스트 · 버튼 사라짐, 조회 전용이면 누를 수 없음', async () => {
+    open('/model?area=a1', 'tmod', { seed: xorSeed('x1') });
+    await ready();
+    act(() => {
+      fireEvent.click($('#world g[data-rel="r-co"] path.hit')!);
+    });
+    await waitFor(() => expect($('#xor-off')).toBeTruthy());
+    expect($('#rel-xor')!.textContent).toContain('배타 관계 묶음 — 한 행은 둘 중 하나와만 관계를 가집니다');
+    act(() => {
+      fireEvent.click($('#xor-off')!);
+    });
+    await waitFor(() => expect(toasts()).toContain(XOR_OFF));
+    await waitFor(() => expect($('#xor-off')).toBeNull());
+    expect($$('#world g.xor').length).toBe(0);
+  });
+  it('[BH-model-313] 조회 전용 계정 — [배타 해제]는 비활성', async () => {
+    open('/model?area=a1', 'taud', { seed: xorSeed('x1') });
+    await ready();
+    act(() => {
+      fireEvent.click($('#world g[data-rel="r-co"] path.hit')!);
+    });
+    await waitFor(() => expect($('#xor-off')).toBeTruthy());
+    expect($<HTMLButtonElement>('#xor-off')!.disabled).toBe(true);
+  });
+});
+
+describe('통합 배치 · 메모 · 범례 · 미니맵', () => {
+  it('[BH-model-102] 통합 = 논리 배치를 가로 · 세로로 펼침, 저장은 논리 자리(8px 격자)', () => {
+    expect(spreadPos({ x: 400, y: 40 }, 'L')).toEqual({ x: 400, y: 40 });
+    expect(spreadPos({ x: 400, y: 40 }, 'P')).toEqual({ x: 400, y: 40 });
+    expect(spreadPos({ x: 400, y: 40 }, 'A')).toEqual({ x: Math.round(400 * SPREAD.x), y: Math.round(40 * SPREAD.y) });
+    expect(unspreadPos(spreadPos({ x: 400, y: 40 }, 'A'), 'A')).toEqual({ x: 400, y: 40 });
+    expect(unspreadPos({ x: 401, y: 41 }, 'L')).toEqual({ x: 401, y: 41 });
+    const items = liveItems(fromSnapshot(sampleSnapshot()));
+    const o = { viewId: 'all', selected: null, editing: new Map() };
+    const posOf = (layout: 'L' | 'A', id: string) => toFlow(items, { ...o, layout }).nodes.find((n) => n.id === id)!.position;
+    expect(posOf('A', 'e-ord').x - posOf('A', 'e-cust').x).toBeGreaterThan(posOf('L', 'e-ord').x - posOf('L', 'e-cust').x);
+    expect(posOf('A', 'memo:m-1').y).toBeGreaterThan(posOf('L', 'memo:m-1').y);
+    const edge = toFlow(items, { ...o, layout: 'A' }).edges[0]!.data as RelEdgeData;
+    expect([edge.layout, edge.mate]).toEqual(['A', null]);
+  });
+  it('[BH-model-141] 통합에서 처음 옮김 안내 — 사용자당 한 번', () => {
+    const told: string[] = [];
+    expect(tellSpreadMove('u1', (t) => told.push(t))).toBe(true);
+    expect(tellSpreadMove('u1', (t) => told.push(t))).toBe(false);
+    expect(tellSpreadMove('u2', (t) => told.push(t))).toBe(true);
+    expect(told).toEqual([SPREAD_MOVE_MSG, SPREAD_MOVE_MSG]);
+    expect(SPREAD_MOVE_MSG).toBe('통합에서 옮긴 위치는 논리 배치에도 반영됩니다 · 물리 배치는 그대로입니다');
+  });
+  it('[BH-model-215] 통합 보기의 논리 메모 = ‘논리’ 태그, 논리 보기에는 태그 없음', async () => {
+    open('/model?area=a1');
+    await ready();
+    expect($('#m-m-1 .mh .mtag')).toBeNull();
+    const seg = $<HTMLButtonElement>('#lp button[data-v="A"]')!;
+    await waitFor(() => expect(seg.disabled).toBe(false));
+    act(() => {
+      fireEvent.click(seg);
+    });
+    await waitFor(() => expect($('#m-m-1 .mh .mtag')?.textContent).toBe('논리'));
+  });
+  it('[BH-model-233] 범례 — 1줄 상태 점 다섯 · 미니맵 색 둘, 2줄 관계 끝 4종 + 식별 · 비식별 그림 · PK · (FK), 3줄 재귀 · 배타 / 통합에서는 통합 줄', async () => {
+    open('/model?area=a1');
+    await ready();
+    act(() => {
+      fireEvent.click($('#lg-open')!);
+    });
+    const rows = $$('#cv-legend .lg-row');
+    expect(rows.length).toBe(3);
+    for (const st of ['ok', 'comb', 'unreg', 'ex', 'na']) expect(rows[0]!.querySelectorAll(`.dot-i.s-${st}`).length, st).toBe(1);
+    for (const lab of ['표준', '조합 가능', '미등록 단어', '예외', '비대상', '미준수 있음', '함께 편집 중']) expect(rows[0]!.textContent).toContain(lab);
+    expect(rows[0]!.querySelectorAll('.lg-sw').length).toBe(2);
+    expect(rows[1]!.querySelectorAll('svg').length).toBe(6);
+    for (const lab of ['정확히 1', '0~1', '1 이상', '0 이상', '식별', '비식별', '키 구역', '(FK)']) expect(rows[1]!.textContent).toContain(lab);
+    const dashes = [...rows[1]!.querySelectorAll('svg path')].map((x) => x.getAttribute('stroke-dasharray'));
+    expect(dashes.slice(4)).toEqual([null, '4 3']);
+    expect(rows[1]!.querySelector('.mono')!.textContent).toBe('PK');
+    expect(rows[2]!.textContent).toContain('재귀');
+    expect(rows[2]!.textContent).toContain('배타');
+    const seg = $<HTMLButtonElement>('#lp button[data-v="A"]')!;
+    await waitFor(() => expect(seg.disabled).toBe(false));
+    act(() => {
+      fireEvent.click(seg);
+    });
+    await waitFor(() => expect($('#cv-legend #lg-int')?.textContent).toContain('통합 한 줄 = 논리명 │ 물리명 │ 타입'));
+  });
+  it('[BH-model-235] 미니맵 읽기 이름 · 툴팁 — ‘엔터티 n개 중 미준수 있음 n개(호박색) · 테두리 = 지금 보이는 범위’, 미준수 = 조합 가능 · 미등록 속성', async () => {
+    expect(miniLabel(7, 1, null)).toBe('미니맵 — 엔터티 7개 중 미준수 있음 1개(호박색) · 테두리 = 지금 보이는 범위');
+    expect(miniLabel(2, 0, '고객')).toBe('미니맵 — 엔터티 2개 중 미준수 있음 0개(호박색) · 고객 함께 편집 중 · 테두리 = 지금 보이는 범위');
+    const d = (s?: 'ok' | 'comb' | 'unreg') => ({ entity: { attrs: [{ s }] } }) as unknown as EntityNodeData;
+    expect([isBad(d('ok')), isBad(d('comb')), isBad(d('unreg')), isBad(d())]).toEqual([false, true, true, false]);
+    open('/model?area=a1');
+    await ready();
+    await waitFor(() => expect($('#cv-mini')?.getAttribute('title')).toBe('미니맵 — 엔터티 3개 중 미준수 있음 0개(호박색) · 테두리 = 지금 보이는 범위'));
+  });
+  it('[BH-model-116] 빈 보기 안내 — ‘다른 업무 영역의 엔터티를 끌어 놓으면 참조로 가져옵니다’', async () => {
+    const s = sampleSnapshot();
+    open('/model?area=a1&view=v-empty', 'tmod', { seed: { ...s, views: [...s.views, { id: 'v-empty', name: '빈보기', imp: null, pos: [] }] } });
+    await waitFor(() => expect($('#vempty')).toBeTruthy());
+    expect($('#vempty')!.textContent).toContain('‘빈보기’ 보기가 비어 있습니다');
+    expect($('#vempty')!.textContent).toContain('왼쪽 트리에서 엔터티를 이 캔버스로 끌어 놓으면 배치됩니다.');
+    expect($('#vempty .caption')!.textContent).toBe('다른 업무 영역의 엔터티를 끌어 놓으면 참조로 가져옵니다');
+  });
+});
+
+import { previewPath } from '../src/pages/model/relations/RelPreview';
+
+describe('관계 미리보기 점선 · 새 메모 포커스 · 참조 엔터티 이름', () => {
+  it('[BH-model-191] 미리보기 점선 경로 = 부모 상자 가운데 → 포인터(캔버스 안 좌표)', () => {
+    expect(previewPath({ left: 110, top: 220, width: 200, height: 100 }, { left: 10, top: 20 }, { x: 510, y: 420 })).toBe('M200,250 L500,400');
+  });
+  it('[BH-model-191] 관계 도구로 부모 클릭 → 포인터를 따라가는 점선(#preview), Esc = 사라짐', async () => {
+    open('/model?area=a1');
+    await ready();
+    act(() => {
+      fireEvent.click($('#relbtn')!);
+    });
+    act(() => {
+      fireEvent.click($('#relmenu [data-rt="nonid"]')!);
+    });
+    expect($('#preview')).toBeNull();
+    act(() => {
+      fireEvent.click($('#n-e-cust')!);
+    });
+    expect($('#hint')!.textContent).toBe('자식 엔터티를 클릭하세요 · 같은 엔터티를 누르면 재귀 관계 · Esc 취소');
+    act(() => {
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: 300, clientY: 200 }));
+    });
+    const pv = $('#preview')!;
+    expect(pv.getAttribute('stroke-dasharray')).toBe('4 3');
+    expect(pv.getAttribute('d')).toMatch(/ L300,200$/);
+    expect(pv.closest('g[data-rel]')).toBeNull();
+    act(() => {
+      fireEvent.keyDown($('#cv')!, { key: 'Escape' });
+    });
+    await waitFor(() => expect($('#preview')).toBeNull());
+  });
+  it('[BH-model-211] 메모 도구로 빈 곳 클릭 → 새 메모 본문에 포커스(노드가 보인 뒤에도)', async () => {
+    open('/model?area=a1');
+    await ready();
+    const n0 = $$('#world .memo').length;
+    act(() => {
+      fireEvent.keyDown($('#cv')!, { key: 'm' });
+    });
+    act(() => {
+      fireEvent.click($('#world .react-flow__pane')!, { clientX: 700, clientY: 500 });
+    });
+    await waitFor(() => expect($$('#world .memo').length).toBe(n0 + 1));
+    const ta = $$('#world .memo textarea').find((t) => !(t as HTMLTextAreaElement).value)!;
+    await waitFor(() => expect(document.activeElement).toBe(ta));
+  });
+  it('[BH-model-157] 참조 엔터티 제목 두 번 클릭 → 이름 칸이 열리지 않고 ‘…은(는) 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다’', async () => {
+    const s = sampleSnapshot();
+    open('/model?area=a1', 'tmod', { seed: { ...s, entities: s.entities.map((e) => (e.id === 'e-prod' ? { ...e, ref: { area: 'common', id: 'x-prod' } } : e)) } });
+    await ready();
+    act(() => {
+      fireEvent.doubleClick($('#n-e-prod .nh')!);
+    });
+    expect($('#n-e-prod .ren-in')).toBeNull();
+    expect(toasts()).toContain('‘상품’은(는) 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다');
+    // 참조가 아닌 엔터티는 머리 어디를 두 번 눌러도 이름 칸
+    act(() => {
+      fireEvent.doubleClick($('#n-e-cust .nh')!);
+    });
+    expect($('#n-e-cust .ren-in')).toBeTruthy();
+  });
+});
+
+import { pinCut } from '../src/pages/model/canvas/Canvas';
+
+describe('아래 조작부 고정 · 조회 전용 FK 짝', () => {
+  it('[BH-model-238] 캔버스가 창 밖으로 나간 만큼 조작부를 올림 · 당김(위쪽 160 · 왼쪽 220px은 남김), 창 안이면 0', () => {
+    expect(pinCut({ bottom: 900, right: 1900, width: 1500, height: 800 }, 560, 1920)).toEqual({ cut: 340, cutr: 0 });
+    expect(pinCut({ bottom: 500, right: 2100, width: 1500, height: 400 }, 560, 1920)).toEqual({ cut: 0, cutr: 180 });
+    expect(pinCut({ bottom: 2000, right: 4000, width: 1500, height: 800 }, 560, 1920)).toEqual({ cut: 640, cutr: 1280 });
+  });
+  it('[BH-model-238] 캔버스(#cv)에 --cv-cut · --cv-cutr를 넣는다', async () => {
+    open('/model?area=a1');
+    await ready();
+    await waitFor(() => expect($('#cv')!.style.getPropertyValue('--cv-cut')).toMatch(/^[0-9]+px$/));
+    expect($('#cv')!.style.getPropertyValue('--cv-cutr')).toMatch(/^[0-9]+px$/);
+  });
+  it('[BH-model-301] 조회 전용 — 관계 패널 FK 짝 목록이 비활성 select', async () => {
+    open('/model?area=a1', 'taud');
+    await ready();
+    act(() => {
+      fireEvent.click($('#world g[data-rel="r-co"] path.hit')!);
+    });
+    await waitFor(() => expect($('#rel-pairs select')).toBeTruthy());
+    expect($<HTMLSelectElement>('#rel-pairs select')!.disabled).toBe(true);
+    expect($<HTMLSelectElement>('#rel-pairs select')!.value).toBe('a-ocno');
+  });
+});

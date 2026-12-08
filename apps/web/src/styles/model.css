@@ -408,7 +408,14 @@ body:has(#cv.panning) { user-select:none; -webkit-user-select:none; }
 #world .react-flow__handle { opacity:0; pointer-events:none; width:1px; height:1px; min-width:0; min-height:0; border:0; }
 #world .react-flow__edge-path, #world .rel-path { fill:none; stroke:var(--fg-2); stroke-width:1.2; }
 #world .rel-path.dash { stroke-dasharray:5 4; }
+/* 목업 #edges(27 · 28줄) — 선 그룹은 포인터를 받지 않고 path.hit만 받는다(위에 그린 선 · 글자가 클릭을 가로채지 않게 — BH-model-189 · 300) */
+#world .react-flow__edge-rel { pointer-events:none; }
+#world .react-flow__edge-rel path.hit { stroke:transparent; stroke-width:16; fill:none; pointer-events:stroke; cursor:pointer; }
+#world .react-flow__edge-rel path.hit.pick { stroke:color-mix(in srgb, var(--info) 35%, transparent); }
 #world .relname { font-size:12px; fill:var(--fg-2); }
+/* 통합 보기 관계선의 FK 글자(목업 278 · 279줄 — #world .relname 보다 뒤에) · 배타 호 */
+#world .relname.relfk { font:400 12px var(--font-mono); fill:var(--fg-3); }
+#world .relname.relfk.miss { fill:var(--ds-amber-900); }
 #world .relname.warn { fill:var(--warning-deep); }
 #world .react-flow__attribution { display:none; }
 #world.lod-low .react-flow__node-memo { display:none; }

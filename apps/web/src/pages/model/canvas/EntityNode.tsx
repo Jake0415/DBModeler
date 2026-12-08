@@ -189,11 +189,19 @@ function EntityNodeView({ data }: NodeProps) {
           {d.remote.name} 편집 중
         </span>
       )}
-      <div className="nh nopan" data-drag={e.id} onPointerDown={(ev) => act.headDown(e.id, ev)}>
+      {/* 제목 두 번 클릭 = 이름 칸(목업 1895 .title) — 머리 빈 곳 · 물리명에서도 같게(머리가 좁은 손잡이라 놓치지 않게, 입력 칸 · 단추 제외) */}
+      <div
+        className="nh nopan"
+        data-drag={e.id}
+        onPointerDown={(ev) => act.headDown(e.id, ev)}
+        onDoubleClick={(ev) => {
+          if (!(ev.target as Element).closest('input,button')) act.renameStart(e.id);
+        }}
+      >
         {d.rename ? (
           <Title id={e.id} name={e.name} />
         ) : (
-          <span className="title" onDoubleClick={() => act.renameStart(e.id)}>
+          <span className="title">
             {P ? e.phys || e.name : e.name}
           </span>
         )}

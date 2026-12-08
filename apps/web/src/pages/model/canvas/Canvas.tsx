@@ -5,14 +5,14 @@
  * - 300 엔터티: onlyRenderVisibleElements(엔터티 60개 넘을 때) · 노드 memo · 끌기 중 문서 쓰기 없음
  * - 아래 조작부(확대 막대 · 범례 · 미니맵)는 React Flow 자식 = 캔버스 창 안에 고정(BH-model-238)
  */
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from 'react';
-import { MiniMap, ReactFlow, useReactFlow, type Edge, type Node, type NodeChange, type NodeTypes, type EdgeTypes, type Viewport as RfViewport } from '@xyflow/react';
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { MiniMap, ReactFlow, useReactFlow, type Edge, type Node, type NodeTypes, type OnNodesChange, type EdgeTypes, type Viewport as RfViewport } from '@xyflow/react';
 import { EntityNode } from './EntityNode';
 import { MemoNode } from './MemoNode';
 import { RelationEdge } from './RelationEdge';
 import { IeMarkers } from './markers';
 import { LOD_DELAY_MS, LOD_LABEL, SYS_HINT_BELOW, ZOOM_MAX, ZOOM_MIN, boundsOf, clampZoom, fitViewport, initialViewport, lodFor, zoomLabel, zoomStep, type Box, type LodSel } from './lod';
-import type { EntityNodeData } from './toFlow';
+import type { EntityNodeData, Layout } from './toFlow';
 
 const nodeTypes: NodeTypes = { entity: EntityNode, memo: MemoNode };
 const edgeTypes: EdgeTypes = { rel: RelationEdge };
@@ -22,6 +22,24 @@ const DEF_W = 240, DEF_H = 160;
 /** 도구 막대 높이(목업 #world margin-top 41px) */
 const TOP = 41;
 const noop = (): void => undefined;
+
+/** 미준수 엔터티(목업 bad 308줄) — 조합 가능 · 미등록 단어 속성이 하나라도 있음 */
+export const isBad = (d: EntityNodeData): boolean => d.entity.attrs.some((a) => a.s === 'comb' || a.s === 'unreg');
+/** 미니맵 읽기 이름 · 툴팁(목업 mini 768줄 — BH-model-235) */
+export function miniLabel(n: number, bad: number, editing: string | null): string {
+  return `미니맵 — 엔터티 ${n}개 중 미준수 있음 ${bad}개(호박색)${editing ? ` · ${editing} 함께 편집 중` : ''} · 테두리 = 지금 보이는 범위`;
+}
+/** 캔버스가 창 아래 · 오른쪽으로 나간 만큼(목업 pinCtl 2034줄 — 조작부가 캔버스 위쪽을 넘지 않게 160 · 220px은 남긴다) */
+export function pinCut(r: { bottom: number; right: number; width: number; height: number }, vh: number, vw: number): { cut: number; cutr: number } {
+  return { cut: Math.round(Math.max(0, Math.min(r.bottom - vh, r.height - 160))), cutr: Math.round(Math.max(0, Math.min(r.right - vw, r.width - 220))) };
+}
+/** 범례의 관계 끝 · 선 그림(목업 131줄) */
+const LgLine = ({ w = 30, d, dash, circle, violet }: { w?: number; d: string; dash?: boolean; circle?: number; violet?: boolean }) => (
+  <svg className="lg-ln" width={w} height={12} viewBox={`0 0 ${w} 12`} aria-hidden="true" fill="none" stroke="var(--fg-2)" strokeWidth={1.3} style={violet ? { stroke: 'var(--violet)' } : undefined}>
+    <path d={d} strokeDasharray={dash ? '4 3' : undefined} />
+    {circle !== undefined && <circle cx={circle} cy={6} r={3.5} />}
+  </svg>
+);
 
 export interface CanvasHandle {
   zoomBy(dir: 1 | -1): void;
@@ -79,10 +97,14 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
     const m = sizes.current.get(n.id);
     return m ? { ...n, measured: m } : n;
   }), [p.nodes]);
-  const onNodesChange = (chs: NodeChange[]) => {
+  const onNodesChange: OnNodesChange = (chs) => {
     for (const c of chs) if (c.type === 'dimensions' && c.dimensions) sizes.current.set(c.id, c.dimensions);
   };
-  const entityCount = useMemo(() => p.nodes.filter((n) => n.type === 'entity').length, [p.nodes]);
+  const ents = useMemo(() => p.nodes.filter((n) => n.type === 'entity').map((n) => n.data as EntityNodeData), [p.nodes]);
+  const entityCount = ents.length;
+  const layout: Layout = ents[0]?.layout ?? 'L';
+  const badCount = useMemo(() => ents.filter(isBad).length, [ents]);
+  const selId = ents.find((d) => d.sel)?.entity.id ?? null;
 
   // 표시 단계 — 확대가 멈춘 뒤 0.15초
   useEffect(() => {
@@ -103,6 +125,26 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
     const ro = new ResizeObserver((es) => setWidth(es[0]?.contentRect.width ?? 0));
     ro.observe(el);
     return () => ro.disconnect();
+  }, []);
+  // 아래 조작부(확대 막대 · 범례 · 미니맵)를 보이는 캔버스 안에 — 캔버스가 창 밖으로 나간 만큼 올리고 당긴다(목업 pinCtl 2033 ~ 2036줄, BH-model-238)
+  useEffect(() => {
+    const cv = wrap.current?.closest<HTMLElement>('#cv');
+    if (!cv) return;
+    const pin = () => {
+      const c = pinCut(cv.getBoundingClientRect(), window.innerHeight, document.documentElement.clientWidth);
+      cv.style.setProperty('--cv-cut', `${c.cut}px`);
+      cv.style.setProperty('--cv-cutr', `${c.cutr}px`);
+    };
+    pin();
+    window.addEventListener('resize', pin);
+    window.addEventListener('scroll', pin, true);
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(pin);
+    ro?.observe(cv);
+    return () => {
+      window.removeEventListener('resize', pin);
+      window.removeEventListener('scroll', pin, true);
+      ro?.disconnect();
+    };
   }, []);
   const narrow = width > 0 && width < 760;
   const miniOn = mini && !narrow;
@@ -170,9 +212,51 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
   useImperativeHandle(ref, () => h);
 
   // 처음 열림 = 100%로 다이어그램 왼쪽 위를 보이는 영역 왼쪽 위에(BH-model-013)
-  const initial = useMemo(() => initialViewport(boundsOf(p.nodes.map((n) => ({ x: n.position.x, y: n.position.y, w: DEF_W, h: DEF_H }))), { x: 0, y: 0, w: 1200, h: 800 }), []);
+  const startView = () => initialViewport(boundsOf(p.nodes.filter((n) => n.type === 'entity').map((n) => ({ x: n.position.x, y: n.position.y, w: DEF_W, h: DEF_H }))), { x: 0, y: 0, w: 1200, h: 800 });
+  const initial = useMemo(startView, []);
+  // 문서가 캔버스보다 늦게 오면(공동 편집 연결) 처음 엔터티가 그려질 때 한 번 맞춘다 — 그 전에 사용자가 화면을 움직였으면 그대로 둔다
+  const placed = useRef(entityCount > 0);
+  const touched = useRef(false);
+  useLayoutEffect(() => {
+    if (placed.current || !entityCount) return;
+    placed.current = true;
+    if (!touched.current) setVp(startView());
+  }, [entityCount]);
 
-  const minimapColor = (n: Node) => ((n.data as EntityNodeData).remote?.color ?? 'var(--ds-gray-400)');
+  // 논리 ↔ 통합 ↔ 물리 전환 — 선택한 엔터티가 화면 제자리에(목업 setMode 2188 · 2194줄, BH-model-099). 배치가 바뀌며 노드 폭도 바뀌므로 한 번 더 맞춘다
+  const selRect = useRef<{ id: string; layout: Layout; cx: number; cy: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = selId ? document.getElementById(`n-${selId}`) : null;
+    const now = () => {
+      const b = el!.getBoundingClientRect();
+      return { cx: b.left + b.width / 2, cy: b.top + b.height / 2 };
+    };
+    const was = selRect.current;
+    if (!el || !selId) {
+      selRect.current = null;
+      return;
+    }
+    if (!was || was.id !== selId || was.layout === layout) {
+      selRect.current = { id: selId, layout, ...now() };
+      return;
+    }
+    const fix = () => {
+      if (!el.isConnected) return;
+      const c = now();
+      if (c.cx !== was.cx || c.cy !== was.cy) h.panBy(was.cx - c.cx, was.cy - c.cy);
+    };
+    fix();
+    const t = setTimeout(fix, 30);
+    selRect.current = { id: selId, layout, cx: was.cx, cy: was.cy };
+    return () => clearTimeout(t);
+  });
+
+  // 미니맵 상자 색(목업 mini 765줄) — 함께 편집 중 > 미준수(호박색) > 보통
+  const minimapColor = (n: Node) => {
+    const d = n.data as EntityNodeData;
+    return d.remote?.color ?? (n.type === 'entity' && isBad(d) ? 'var(--warning)' : 'var(--ds-gray-400)');
+  };
+  const miniLbl = miniLabel(entityCount, badCount, ents.find((d) => d.remote)?.entity.name ?? null);
   const closeLegend = () => {
     setLegend(false);
     remember(`neodb-legend-${p.uid}`, false);
@@ -208,7 +292,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
         onlyRenderVisibleElements={entityCount > VISIBLE_ONLY_OVER}
         proOptions={{ hideAttribution: true }}
         onInit={() => p.perf?.(performance.now() - t0.current)}
-        onMove={(_e, v) => setZoom(v.zoom)}
+        onMove={(e, v) => {
+          if (e) touched.current = true;
+          setZoom(v.zoom);
+        }}
         // 선택 · 끌기를 React Flow가 하지 않아도 노드 · 선이 포인터를 받게(없으면 pointer-events:none · .inactive — BH-model-137 · 162 · 189).
         // 클릭 처리는 노드 · 선 안(EntityNode · MemoNode · RelationEdge path.hit)이 한다.
         onNodeClick={noop}
@@ -235,15 +322,38 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
             }
           }}
         >
-          <div className="lg-body">
-            <span className="lg-row">
-              <span className="lg-sw lg-w" /> 미준수 있음(미니맵) <span className="lg-sw lg-p" /> 함께 편집 중
+          {/* 목업 131줄 — 통합 · 물리 보기 줄(lg-int · lg-phys)은 그 보기에서만, 본문 = 상태 점 · 미니맵 색 / 관계 끝 · 선 · 키 / 재귀 · 배타 */}
+          {layout === 'A' && (
+            <span className="lg-row lg-introw" id="lg-int">
+              통합 한 줄 = 논리명 │ <span className="mono">물리명</span> │ 타입 <span className="lg-sep" aria-hidden="true" />
+              <i>— 미매핑</i> 물리 이름 없음 · <i>— 타입 미정</i> 도메인 없음
             </span>
-            <span className="lg-row">
-              관계 끝: 정확히 1 · 0 ~ 1 · 1 이상 · 0 이상 <span className="lg-sep" aria-hidden="true" /> 실선 식별 · 점선 비식별 <span className="lg-sep" aria-hidden="true" /> <span className="mono">PK</span> 키 구역 · (FK)
+          )}
+          {layout === 'P' && (
+            <span className="lg-row lg-physrow" id="lg-phys">
+              테이블 ERD 한 줄 = <span className="mono">PK/FK</span> │ <span className="mono">컬럼명</span> │ 타입 │ 길이 │ 소수점 │ 속성명 <span className="lg-sep" aria-hidden="true" />
+              표시 ‘키만’에서는 타입 ~ 속성명을 숨깁니다
             </span>
-            <span className="lg-row">재귀 = 고리 · 배타 = 보라 곡선</span>
-          </div>
+          )}
+          <span className="lg-body" id="lg-body">
+            <span className="lg-row">
+              상태 <span className="dot-i s-ok" />표준 <span className="dot-i s-comb" />조합 가능 <span className="dot-i s-unreg" />미등록 단어 <span className="dot-i s-ex" />예외 <span className="dot-i s-na" />비대상{' '}
+              <span className="lg-sep" aria-hidden="true" />미니맵 <span className="lg-sw lg-w" />미준수 있음 <span className="lg-sw lg-p" />함께 편집 중
+            </span>
+            <span className="lg-row lg-rel">
+              관계 끝 <LgLine d="M1 6H29M20 1V11M25 1V11" />정확히 1 <LgLine d="M1 6H13M21 6H29M25 1V11" circle={17} />0~1 <LgLine d="M1 6H29M29 1L19 6L29 11M16 1V11" />1 이상 <LgLine d="M1 6H9M17 6H29M29 1L17 6L29 11" circle={13} />0 이상{' '}
+              <span className="lg-sep" aria-hidden="true" />
+              <LgLine w={26} d="M1 6H25" />식별 <LgLine w={26} d="M1 6H25" dash />비식별 <span className="lg-sep" aria-hidden="true" />
+              <span className="lg-k mono">PK</span>키 구역 = 식별자 <span className="lg-fk">이름 (FK)</span>부모에서 받은 키
+            </span>
+            <span className="lg-row lg-rel2">
+              <svg className="lg-ln" width={26} height={12} viewBox="0 0 26 12" aria-hidden="true" fill="none" stroke="var(--fg-2)" strokeWidth={1.3}>
+                <rect x={1} y={5} width={10} height={6} rx={1} />
+                <path d="M11 7H17V1H6V5" />
+              </svg>
+              재귀 <LgLine w={26} d="M2 11Q13 -3 24 11" violet />배타
+            </span>
+          </span>
           <button type="button" className="iconbtn u-w-28 u-h-28" aria-label="범례 닫기" onClick={closeLegend}>
             ×
           </button>
@@ -277,7 +387,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
           aria-expanded={legend}
           aria-controls="cv-legend"
           aria-label="범례"
-          title="범례"
+          title="범례 — 상태 점 · 관계 끝 · 키 표시"
           onClick={() => {
             setLegend(!legend);
             remember(`neodb-legend-${p.uid}`, !legend);
@@ -287,8 +397,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
         </button>
       </div>
       {miniOn ? (
-        <div className="cv-mini" id="cv-mini">
-          <MiniMap ariaLabel={`미니맵 — 엔터티 ${entityCount}개 · 테두리 = 지금 보이는 범위`} nodeColor={minimapColor} bgColor="var(--surface)" maskColor="color-mix(in srgb, var(--fg) 8%, transparent)" pannable zoomable style={{ position: 'static', margin: 0 }} />
+        <div className="cv-mini" id="cv-mini" title={miniLbl}>
+          <MiniMap ariaLabel={`${miniLbl} · 테두리를 끌거나 눌러 이동`} nodeColor={minimapColor} bgColor="var(--surface)" maskColor="color-mix(in srgb, var(--fg) 8%, transparent)" pannable zoomable style={{ position: 'static', margin: 0 }} />
           <button
             type="button"
             className="iconbtn u-w-28 u-h-28 mini-x"
@@ -310,7 +420,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
           type="button"
           className="btn sm mini-open"
           id="mini-open"
-          style={{ display: 'inline-flex', position: 'absolute', right: 12, bottom: 12, zIndex: 10 }}
+          style={{ display: 'inline-flex', position: 'absolute', right: 'calc(12px + var(--cv-cutr, 0px))', bottom: 'calc(12px + var(--cv-cut, 0px))', zIndex: 10 }}
           aria-expanded="false"
           aria-controls="cv-mini"
           title={narrow ? '캔버스가 좁아 미니맵을 접었습니다 — 눌러서 펼치기' : '미니맵 펼치기'}

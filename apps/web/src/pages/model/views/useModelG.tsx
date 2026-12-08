@@ -24,6 +24,7 @@ import { activeTerm, domainOfTerm } from '../dictPort';
 import * as ed from '../edits';
 import type { EditAccess } from '../modelRules';
 import { hooks } from '../registry';
+import { relState } from '../relations/relStore';
 import { runTreeCmd, type TreeCmdDeps } from '../treeCmd';
 import { AttrGrid } from '../grid/AttrGrid';
 import { DictTab, TERM_MIME } from '../dict/DictTab';
@@ -351,6 +352,7 @@ export function useModelG(d: GDeps) {
   }, []);
 
   /* ----- 캔버스 놓기 ----- */
+  const SYS_DROP_RO = '시스템 전체 ERD는 조회 전용입니다';
   const isOurs = (ev: DragEvent) => {
     const ty = [...(ev.dataTransfer?.types ?? [])];
     return ty.includes(TERM_MIME) || ty.includes(ENT_MIME);
@@ -379,6 +381,8 @@ export function useModelG(d: GDeps) {
           return;
         }
         if (!t) return;
+        // 시스템 전체 ERD = 조회 전용(목업 1992줄 — 편집 키 문구와 다른 짧은 문구, BH-model-112)
+        if (relState().sys) return x.toast(SYS_DROP_RO, 'info');
         if (t.area !== x.area.id) return x.toast(REF_LATER, 'info');
         return placeHere(t.id, x.canvas.current?.toFlow(ev.clientX, ev.clientY) ?? { x: 40, y: 40 });
       }
@@ -408,6 +412,8 @@ export function useModelG(d: GDeps) {
           <b>‘{curName}’ 보기가 비어 있습니다</b>
           <br />
           왼쪽 트리에서 엔터티를 이 캔버스로 끌어 놓으면 배치됩니다.
+          <br />
+          <span className="caption muted">다른 업무 영역의 엔터티를 끌어 놓으면 참조로 가져옵니다</span>
         </div>
       )}
       {grid && <AttrGrid items={items} layout={d.layout} doc={d.doc} api={d.api} canEdit={canEdit} guard={() => L.current.guard()} toast={(t, ty) => L.current.toast(t, ty)} edited={(t) => L.current.edited(t)} onClose={closeGrid} />}

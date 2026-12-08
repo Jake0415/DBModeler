@@ -33,8 +33,11 @@ import { SYS_RO, SystemView } from '../system/SystemView';
 import { CHILD_HINT, ModeSeg, RelToolButton, startRelTool, SysButton } from '../toolbar/RelTool';
 import { PickerOverlay } from './ChildPicker';
 import { DupOverlay } from './DupDialog';
-import { enterMode, makeRel, setMode } from './flows';
+import { edgeFkOf, setEdgeFk } from '../canvas/edgeFk';
+import { fkNameOf, physFkMissing } from '../phys/physView';
+import { enterMode, makeRel, pickXor, setMode } from './flows';
 import { keyFlow } from './KeyBand';
+import { RelPreview } from './RelPreview';
 import { holdSource, live, relState, resetRel, setRel } from './relStore';
 
 const SYS_HOLD = { msg: SYS_RO };
@@ -48,6 +51,12 @@ function RelOverlay({ ctx }: { ctx: ModelCtx }) {
   pcLive.pc = pc;
   const physOf = useMemo(() => makePhysOf(pc), [pc]);
   useLayoutEffect(() => setPhysOf(physOf), [physOf]);
+  // 통합 보기 관계선의 FK 글자(BH-model-188) — 제약 탭 · 관계 패널과 같은 판정(physFkMissing · fkNameOf)
+  const items = ctx.items;
+  useLayoutEffect(() => {
+    setEdgeFk((r) => edgeFkOf(r, physFkMissing(items, r), fkNameOf(items, r, pc)));
+    return () => setEdgeFk(null);
+  }, [items, pc]);
   const [sp] = useSearchParams();
   const restored = useRef('');
   useEffect(() => {
@@ -91,10 +100,11 @@ function RelOverlay({ ctx }: { ctx: ModelCtx }) {
     if (relState().gate) setRel({ gate: null });
   }, [ctx.selected]);
   useEffect(() => {
-    if (ctx.tool !== 'rel') setRel({ parent: null, menu: false });
+    if (ctx.tool !== 'rel') setRel({ parent: null, menu: false, xor: null });
   }, [ctx.tool]);
   return (
     <>
+      <RelPreview />
       <DupOverlay ctx={ctx} />
       <PickerOverlay ctx={ctx} />
       <SystemView ctx={ctx} />
@@ -116,6 +126,8 @@ export function registerRelExt() {
   setOnRelationSelect((r) => {
     const ctx = live.ctx;
     if (!ctx || relState().sys) return;
+    // 배타 관계 묶기 도구 — 선 클릭은 고르기(BH-model-208 ~ 210)
+    if (ctx.tool === 'rel' && relState().xor) return pickXor(ctx, r.id);
     ctx.actions.select(r.id);
     ctx.actions.openPanel();
   });
@@ -123,6 +135,8 @@ export function registerRelExt() {
     const ctx = live.ctx;
     if (!ctx || ctx.tool !== 'rel') return false;
     const st = relState();
+    // 배타 도구에서는 엔터티 클릭이 관계를 만들지 않는다(선만 고른다)
+    if (st.xor) return true;
     if (!st.parent) {
       setRel({ parent: id, menu: false });
       ctx.actions.setHint(CHILD_HINT);
@@ -164,8 +178,8 @@ export function registerRelExt() {
         }
         return false;
       }
-      if (e.key === 'Escape' && (st.parent || st.menu)) {
-        setRel({ parent: null, menu: false });
+      if (e.key === 'Escape' && (st.parent || st.menu || st.xor)) {
+        setRel({ parent: null, menu: false, xor: null });
         return false;
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && ctx.items.relations.some((r) => r.id === ctx.selected)) {

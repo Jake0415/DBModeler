@@ -802,7 +802,8 @@ describe('자동 배치 · 표시 · 크기', () => {
     await ready();
     fireEvent.click($('#lg-open')!);
     const lg = screen.getByRole('region', { name: '범례' });
-    expect(lg.textContent).toContain('관계 끝: 정확히 1 · 0 ~ 1 · 1 이상 · 0 이상');
+    // 목업 131줄(T-P2-G6F01) — 관계 끝은 그림 + 라벨
+    for (const t of ['관계 끝', '정확히 1', '0~1', '1 이상', '0 이상']) expect(lg.textContent).toContain(t);
     fireEvent.keyDown(lg, { key: 'Escape' });
     expect(screen.queryByRole('region', { name: '범례' })).toBeNull();
     expect(document.activeElement).toBe($('#lg-open'));

@@ -27,7 +27,7 @@ import { josa } from '../system/areaRules';
 import { Canvas, type CanvasHandle } from './canvas/Canvas';
 import { CANCELLED, layoutEngine, runLayout, type LayoutEngine } from './canvas/layout';
 import { NodeActionsContext, type NodeActions } from './canvas/nodeCtx';
-import { PENDING, positionsOf, snap, toFlow, type Layout } from './canvas/toFlow';
+import { PENDING, positionsOf, snap, spreadPos, tellSpreadMove, toFlow, unspreadPos, type Layout } from './canvas/toFlow';
 import { readCvDensity, type LodSel } from './canvas/lod';
 import { LOCAL, collabPort, memoryPort, sessionName, type ModelSession, type Participant } from './collabPort';
 import { DeleteEntityDialog } from './DeleteEntityDialog';
@@ -642,8 +642,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   }, [perf]);
 
   /* ----- 노드 동작(값이 바뀌지 않는 문맥) ----- */
-  const live$ = useRef({ items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId });
-  live$.current = { items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId };
+  const live$ = useRef({ items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId, layout });
+  live$.current = { items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId, layout };
   // 속성 쓰기 대기열 — 엔터티마다 한 줄: 같은 엔터티 안에서만 확정 순서를 지키고 다른 엔터티는 기다리지 않는다(TP2406R1-02 · R2-01)
   const attrQ = useMemo(createAttrQueue, []);
   /** 화면을 떠나며 — 조회 결과 없이 실제로 쓴 용어 속성 수 · 그 사이 다른 편집이 있어 건너뛴 속성 수(TP2406R3-02) · 도메인 조회가 실패해 바꾸지 않은 용어(TP2406c-R3-01) */
@@ -709,15 +709,24 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         // 조회 전용은 엔터티 대신 화면이 움직인다(BH-model-139)
         if (!L().canEdit || L().tool !== 'select') return panFrom(ev);
         const vid = L().viewId;
-        const start = positionsOf(L().items, vid).get(id);
-        if (!start) return;
-        dragFrom(id, start, ev, (p) => ed.setPositions(doc, vid, new Map([[id, p]])));
+        const lay = L().layout;
+        const at = positionsOf(L().items, vid).get(id);
+        if (!at) return;
+        // 통합 = 논리 배치를 펼쳐 보인다 — 끄는 자리는 펼친 좌표, 저장은 논리 자리(목업 setPos 303 ~ 304줄 — BH-model-102 · 141)
+        dragFrom(id, spreadPos(at, lay), ev, (p) => {
+          ed.setPositions(doc, vid, new Map([[id, unspreadPos(p, lay)]]));
+          if (lay === 'A') tellSpreadMove(me.id, (t) => toast(t, 'info'));
+        });
       },
       memoDown: (id, ev) => {
         if (ev.button !== 0 || (ev.target as Element).closest('button')) return;
         const m = L().items.memos.find((x) => x.id === id);
         if (!m || !L().canEdit) return panFrom(ev);
-        dragFrom(`memo:${id}`, { x: m.x, y: m.y }, ev, (p) => ed.moveMemo(doc, id, p.x, p.y));
+        const lay = L().layout;
+        dragFrom(`memo:${id}`, spreadPos({ x: m.x, y: m.y }, lay), ev, (p) => {
+          const q = unspreadPos(p, lay);
+          ed.moveMemo(doc, id, q.x, q.y);
+        });
       },
       focusEntity: (id) => {
         if (id !== PENDING) L().select(id);
@@ -729,7 +738,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
       renameStart: (id) => {
         const e = entityOf(id);
         if (!e || !L().guard()) return;
-        if (e.ref) return toast(`‘${e.name}’${jr(e.name, '은/는')} 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다`, 'info');
+        // 목업 refGuard 529줄 문구 그대로(‘은(는)’ — BH-model-157)
+        if (e.ref) return toast(`‘${e.name}’은(는) 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다`, 'info');
         setRename(id);
       },
       renameCommit: (id, value, term) => {
@@ -859,7 +869,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
 
   /** 새 엔터티 이름 확정 — 사전 엔터티 용어면 물리명 채움(151) · 없으면 153, 이어 식별자 입력 행 */
   const createPending = async (value: string, picked: DictSearchItem | null) => {
-    const p = live$.current.pending;
+    // 통합에서 놓은 자리는 펼친 좌표 — 논리 자리로 저장(목업 setPos)
+    const p0 = live$.current.pending;
+    const p = p0 && unspreadPos(p0, live$.current.layout);
     const name = value.trim();
     setPending(null);
     setHint('');
@@ -1179,7 +1191,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
                 if (tool === 'entity') return placeEntity(p);
                 if (tool === 'memo') {
                   if (!guard()) return;
-                  ed.createMemo(doc, { text: '', x: snap(p.x), y: snap(p.y), view: viewId });
+                  // 통합에서 만든 메모 = 논리 메모(목업 1882줄 — 자리는 논리 좌표로, BH-model-211)
+                  const at = unspreadPos(p, layout);
+                  ed.createMemo(doc, { text: '', x: snap(at.x), y: snap(at.y), view: viewId });
                   setToolRaw('select');
                   setHint('');
                   return;

@@ -45,6 +45,38 @@ export function positionsOf(items: LiveItems, viewId: string): Map<string, { x: 
   return out;
 }
 
+/**
+ * 통합 보기 펼침(목업 SX · SY 299 ~ 301줄 — 통합 위치 = 논리 위치 × 배율, 저장은 논리 자리 그대로). 목업은 노드 폭을 재서 배율을 정하지만(600 ~ 608줄)
+ * 여기서는 고정 배율(한 줄이 ‘논리명 │ 물리명 │ 타입’으로 넓어지는 만큼)을 쓴다 — 위치가 다시 재는 동안 흔들리지 않게.
+ */
+export const SPREAD = { x: 1.5, y: 1.2 } as const;
+export const spreadPos = (p: { x: number; y: number }, layout: Layout): { x: number; y: number } => (layout === 'A' ? { x: Math.round(p.x * SPREAD.x), y: Math.round(p.y * SPREAD.y) } : p);
+/** 통합에서 끈 자리 → 저장할 논리 자리(8px 격자 — 목업 setPos 303줄) */
+export const unspreadPos = (p: { x: number; y: number }, layout: Layout): { x: number; y: number } => (layout === 'A' ? { x: snap(p.x / SPREAD.x), y: snap(p.y / SPREAD.y) } : p);
+
+/** 통합에서 처음 옮길 때 한 번 안내(사용자당 — 목업 302 ~ 304줄 dbm-amove, BH-model-141). 알렸으면 true */
+export const SPREAD_MOVE_MSG = '통합에서 옮긴 위치는 논리 배치에도 반영됩니다 · 물리 배치는 그대로입니다';
+export function tellSpreadMove(uid: string, tell: (text: string) => void): boolean {
+  const k = `neodb-amove-${uid}`;
+  try {
+    if (localStorage.getItem(k) === '1') return false;
+    localStorage.setItem(k, '1');
+  } catch {
+    /* 기억 못 하면 매번 알린다 */
+  }
+  tell(SPREAD_MOVE_MSG);
+  return true;
+}
+
+/** 배타 묶음(같은 xg · 같은 부모 · 재귀 아님 — 목업 drawEdges 725 ~ 731줄)의 짝 — 묶음의 첫 관계 id → 둘째 관계 */
+export function xorMates(rels: readonly RelationSnap[]): Map<string, { id: string; to: string }> {
+  const groups = new Map<string, RelationSnap[]>();
+  for (const r of rels) if (r.xg) groups.set(r.xg, [...(groups.get(r.xg) ?? []), r]);
+  const out = new Map<string, { id: string; to: string }>();
+  for (const g of groups.values()) if (g.length >= 2) out.set(g[0]!.id, { id: g[1]!.id, to: g[1]!.to });
+  return out;
+}
+
 /* ---------- 노드 · 선 ---------- */
 export interface EntityNodeData extends Record<string, unknown> {
   entity: EntitySnap;
@@ -66,10 +98,14 @@ export interface EntityNodeData extends Record<string, unknown> {
 }
 export interface MemoNodeData extends Record<string, unknown> {
   memo: MemoSnap;
+  layout: Layout;
 }
 export interface RelEdgeData extends Record<string, unknown> {
   rel: RelationSnap;
   ends: RelEnds;
+  layout: Layout;
+  /** 배타 묶음의 짝(같은 xg — 묶음마다 한 선에만 넣어 호를 한 번 그린다 — BH-model-187) */
+  mate: { id: string; to: string } | null;
 }
 
 export interface FlowOptions {
@@ -96,7 +132,8 @@ export function memosIn(items: LiveItems, viewId: string): MemoSnap[] {
 }
 
 export function toFlow(items: LiveItems, o: FlowOptions): { nodes: Node[]; edges: Edge[] } {
-  const pos = positionsOf(items, o.viewId);
+  const raw = positionsOf(items, o.viewId);
+  const pos = new Map([...raw].map(([k, v]) => [k, spreadPos(v, o.layout)]));
   const fkOf = new Map<string, string[]>();
   for (const r of items.relations) for (const p of r.fk) fkOf.set(r.to, [...(fkOf.get(r.to) ?? []), p.child]);
   const tabId = o.selected && pos.has(o.selected) ? o.selected : (items.entities[0]?.id ?? null);
@@ -114,14 +151,15 @@ export function toFlow(items: LiveItems, o: FlowOptions): { nodes: Node[]; edges
     nodes.push({ id: PENDING, type: 'entity', position: o.pending, data, draggable: false, selectable: false, focusable: false });
   }
   for (const m of memosIn(items, o.viewId)) {
-    const data: MemoNodeData = { memo: m };
-    nodes.push({ id: `memo:${m.id}`, type: 'memo', position: o.drag?.get(`memo:${m.id}`) ?? { x: m.x, y: m.y }, data, draggable: false, selectable: false, focusable: false });
+    const data: MemoNodeData = { memo: m, layout: o.layout };
+    nodes.push({ id: `memo:${m.id}`, type: 'memo', position: o.drag?.get(`memo:${m.id}`) ?? spreadPos({ x: m.x, y: m.y }, o.layout), data, draggable: false, selectable: false, focusable: false });
   }
   const live = new Set(items.entities.map((e) => e.id));
-  const edges: Edge[] = items.relations
-    .filter((r) => live.has(r.from) && live.has(r.to) && !o.hiddenRels?.has(r.id))
+  const drawn = items.relations.filter((r) => live.has(r.from) && live.has(r.to) && !o.hiddenRels?.has(r.id));
+  const mates = xorMates(drawn);
+  const edges: Edge[] = drawn
     .map((r) => {
-      const data: RelEdgeData = { rel: r, ends: relEnds(r) };
+      const data: RelEdgeData = { rel: r, ends: relEnds(r), layout: o.layout, mate: mates.get(r.id) ?? null };
       return { id: r.id, source: r.from, target: r.to, type: 'rel', data, selectable: false, focusable: false };
     });
   return { nodes, edges };
