@@ -1,0 +1,129 @@
+/**
+ * 모델 트리 ↔ 화면 다리(T-P2-406g) — 목업 app.js 3268 ~ 3380 · model.html 3359 ~ 3370.
+ * - 트리 객체 명령은 먼저 지금 화면에 건넨다(setTreeHandler로 등록한 화면 — 모델 화면). 받지 않으면 이 탭의 sessionStorage에
+ *   한 번 쓰는 표(사용자 · 영역 · 시각)로 남기고 모델 화면으로 간다 — 주소로는 넘기지 않는다(링크 · 북마크가 편집하지 않게).
+ *   모델 화면은 도착해서 15초 안 · 같은 사용자 · 같은 영역이면 한 번만 실행한다(BH-model-417).
+ * - 트리 자료(지금 연 영역의 엔터티 · 보기 · 선택)는 모델 화면이 publishTree로 올리고 트리가 구독한다.
+ * - 왼쪽 열 [모델 | 사전] 탭 상태 · 사전 탭 자리(포털 대상)도 여기서 나눈다.
+ */
+import { useSyncExternalStore } from 'react';
+import type { EntitySnap } from '@neodb/model-doc';
+
+export const TREE_CMD_KEY = 'neodb-tree-cmd';
+export const TREE_CMD_TTL = 15_000;
+
+/** 대상은 위치가 아니라 이름으로 다시 찾는다(akey = 속성 이름 · 물리명, rkey = 관계 두 끝) */
+export interface TreeCmd {
+  cmd: string;
+  area: string;
+  kind?: string;
+  id?: string | null;
+  akey?: { n: string; p: string } | null;
+  rkey?: { f: string; t: string } | null;
+  view?: string | null;
+}
+interface Stashed extends TreeCmd {
+  at: number;
+  user: string;
+}
+
+const session = (): Storage | null => {
+  try {
+    return typeof sessionStorage === 'undefined' ? null : sessionStorage;
+  } catch {
+    return null;
+  }
+};
+
+/** 다른 화면에서 고른 명령을 이 탭에 남긴다 */
+export function stashTreeCmd(cmd: TreeCmd, user: string, now = Date.now(), store: Storage | null = session()): void {
+  try {
+    store?.setItem(TREE_CMD_KEY, JSON.stringify({ ...cmd, at: now, user } satisfies Stashed));
+  } catch {
+    /* 남기지 못하면 명령은 버린다 — 모델 화면은 그냥 열린다 */
+  }
+}
+
+/** 도착 때 한 번 — 읽으면 바로 지운다. 15초 안 · 같은 사용자 · 같은 영역일 때만 돌려준다 */
+export function takeTreeCmd(o: { user: string; area: string; now?: number }, store: Storage | null = session()): TreeCmd | null {
+  let raw: string | null = null;
+  try {
+    raw = store?.getItem(TREE_CMD_KEY) ?? null;
+    store?.removeItem(TREE_CMD_KEY);
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+  let t: Stashed | null = null;
+  try {
+    t = JSON.parse(raw) as Stashed;
+  } catch {
+    return null;
+  }
+  const now = o.now ?? Date.now();
+  if (!t || t.user !== o.user || t.area !== o.area || typeof t.at !== 'number' || now - t.at >= TREE_CMD_TTL || now < t.at) return null;
+  const { at: _a, user: _u, ...cmd } = t;
+  return cmd;
+}
+
+/* ---------- 트리 → 화면 ---------- */
+export type TreeEvent =
+  | { type: 'select'; area: string; kind: 'entity' | 'attr' | 'view' | 'term' | 'dom'; id: string | null; aid?: string | null; view?: string | null; term?: string | null; fit?: boolean }
+  | { type: 'cmd'; cmd: TreeCmd }
+  | { type: 'highlight'; area: string; ents: string[]; msg: string }
+  | { type: 'drag'; on: boolean };
+/** 화면이 받았으면 true */
+type Handler = (ev: TreeEvent) => boolean;
+let handler: Handler | null = null;
+export function setTreeHandler(h: Handler | null): void {
+  handler = h;
+}
+export function sendTree(ev: TreeEvent): boolean {
+  return handler ? handler(ev) : false;
+}
+
+/* ---------- 화면 → 트리(자료 · 탭 · 사전 자리) ---------- */
+export interface TreeData {
+  area: string;
+  areaName: string;
+  entities: readonly EntitySnap[];
+  /** 관계 두 끝(사용처 강조) */
+  rels: readonly { from: string; to: string }[];
+  views: readonly { id: string; name: string; count: number }[];
+  viewId: string;
+  /** 엔터티 id → 들어 있는 보기 id */
+  inView: ReadonlySet<string>;
+  selected: string | null;
+  /** 편집 명령을 흐리게 하는 이유(null = 편집 가능 · 'hidden' = 역할 없음) */
+  editWhy: string | null | 'hidden';
+}
+interface BridgeState {
+  data: TreeData | null;
+  tab: 'm' | 'd';
+  /** 사전 탭 검색어 요청(번호가 바뀌면 화면이 받아 쓴다) */
+  dictQ: { q: string | null; focus: boolean; n: number };
+  dictHost: HTMLElement | null;
+  /** 트리를 펼쳐 달라는 요청 번호 */
+  expand: number;
+}
+let state: BridgeState = { data: null, tab: 'm', dictQ: { q: null, focus: false, n: 0 }, dictHost: null, expand: 0 };
+const subs = new Set<() => void>();
+const set = (p: Partial<BridgeState>) => {
+  state = { ...state, ...p };
+  subs.forEach((f) => f());
+};
+const subscribe = (f: () => void) => {
+  subs.add(f);
+  return () => void subs.delete(f);
+};
+export const useTreeBridge = (): BridgeState => useSyncExternalStore(subscribe, () => state, () => state);
+export const bridgeState = (): BridgeState => state;
+export const publishTree = (data: TreeData | null): void => set(data ? { data } : { data: null, tab: 'm' });
+export const setTreeTab = (tab: 'm' | 'd'): void => set({ tab });
+export const setDictHost = (el: HTMLElement | null): void => {
+  if (state.dictHost !== el) set({ dictHost: el });
+};
+/** 왼쪽 열 사전 탭을 열고(접혀 있으면 펼침) 검색어를 넣는다(BH-model-070 · 389) */
+export function openDictTab(q: string | null, focus: boolean): void {
+  set({ tab: 'd', dictQ: { q, focus, n: state.dictQ.n + 1 }, expand: state.expand + 1 });
+}

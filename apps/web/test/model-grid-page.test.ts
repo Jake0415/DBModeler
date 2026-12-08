@@ -1,0 +1,617 @@
+// @vitest-environment jsdom
+// T-P2-406g 모델 화면 — 표 보기(PN-31G) · 사전 탭(PN-32) · 다이어그램 보기(DG-R01) · 트리 연동 · 트리 명령 · Ctrl+F. 가짜 catalog + 메모리 포트.
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { liveItems, type Snapshot } from '@neodb/model-doc';
+import type { DictSearchItem } from '@neodb/api-client';
+import { renderApp } from './render';
+import { area, fakeCatalog, sys } from './catalogServer';
+import { meOf } from './fixtures';
+import { installFlowFakes, makePerfSnapshot, sampleSnapshot, useMemoryPort } from './modelFixtures';
+import type { MemoryPortOptions } from '../src/pages/model/collabPort';
+import { TREE_CMD_KEY, sendTree, stashTreeCmd } from '../src/shell/treeCmdBus';
+import { ENT_MIME } from '../src/shell/ModelObjTree';
+import { TERM_MIME } from '../src/pages/model/dict/DictTab';
+import { REF_LATER } from '../src/pages/model/views/useModelG';
+
+beforeAll(() => installFlowFakes());
+let restores: Array<() => void> = [];
+afterEach(() => {
+  cleanup();
+  restores.forEach((r) => r());
+  restores = [];
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
+const $$ = (s: string) => [...document.querySelectorAll<HTMLElement>(s)];
+const toasts = () => [...document.querySelectorAll('#toasts .toast .tx')].map((t) => t.textContent);
+const toastBtn = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('#toasts .toast button')].find((b) => b.textContent === label)!;
+const ERP = sys({ code: 'ERP', name: '통합ERP' });
+const RQ = sys({ code: 'RQMS', name: '요구사항관리' });
+const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1 } });
+const R1 = area({ id: 'r1', systemCode: 'RQMS', name: '요구사항', version: { ver: 1, state: 'edit', baseVer: null, rev: 1 } });
+const T = (id: string, name: string, abbr: string, dom: string | null, src: 'org' | 'common' = 'org'): DictSearchItem => ({ id, name, abbr, description: '', domainName: dom, kind: 'term', src, status: 'active', ver: 1 });
+const TERMS = [T('t1', '고객등급', 'CUST_GRD', '코드C2'), T('t2', '고객등급명', 'CUST_GRD_NM', '명V100', 'common'), T('t5', '제출일자', 'SBMT_DT', null)];
+const DOMS: DictSearchItem[] = [{ id: 'd-code2', name: '코드C2', abbr: '', description: '', domainName: null, kind: 'domain', src: 'org', status: 'active', ver: 1 }];
+
+/** 보기 v1(주문만) · v2(비어 있음) · 예약 보기 phys */
+const viewSnap = (): Snapshot =>
+  sampleSnapshot({
+    views: [
+      ...sampleSnapshot().views,
+      { id: 'v1', name: '주문 보기', imp: null, pos: [{ entity: 'e-ord', x: 40, y: 40 }] },
+      { id: 'v2', name: '빈 보기', imp: null, pos: [] },
+      { id: 'phys', name: '물리', imp: null, pos: [] },
+    ],
+  });
+
+async function open(path: string, who = 'tmod', o: { port?: MemoryPortOptions } = {}) {
+  const mp = useMemoryPort({ seed: viewSnap(), ...o.port });
+  restores.push(mp.restore);
+  const f = fakeCatalog(meOf(who), [ERP, RQ], [A1, R1]);
+  const base = f.responder;
+  const responder: typeof base = async (url, init) => {
+    const u = new URL(url, 'http://x');
+    if (u.pathname === '/api/v1/dictionary/search') {
+      const q = u.searchParams.get('q') ?? '';
+      const kind = u.searchParams.get('kind');
+      if (kind === 'domain') return { status: 200, body: { items: DOMS, mode: 'all', nextCursor: null, total: DOMS.length, totalCapped: false } };
+      if (q === '많음') {
+        const items = Array.from({ length: 80 }, (_, i) => T(`m${i}`, `많음${i}`, `MANY_${i}`, null));
+        return { status: 200, body: { items, mode: 'contains', nextCursor: 'c', total: 13000, totalCapped: false } };
+      }
+      const items = TERMS.filter((t) => !q || t.name.includes(q) || t.abbr.includes(q.toUpperCase()));
+      return { status: 200, body: { items, mode: 'contains', nextCursor: null, total: items.length, totalCapped: false } };
+    }
+    const seg = u.pathname.split('/');
+    if (seg.length === 6 && seg[3] === 'dictionary') {
+      const id = decodeURIComponent(seg[5]!);
+      if (seg[4] === 'term') return id === 't1' ? { status: 200, body: { id, kind: 'term', relations: { domain: { id: 'd-code2', name: '코드C2', abbr: '', kind: 'domain' } } } } : { status: 200, body: { id, kind: 'term', relations: { domain: null } } };
+      if (seg[4] === 'domain') return { status: 200, body: { id, kind: 'domain', domain: { dataType: 'C', length: 2, scale: null } } };
+    }
+    return base(url, init);
+  };
+  const view = renderApp(path, responder);
+  await waitFor(() => expect($('#world .react-flow__node') ?? $('#vempty') ?? $('#cv-start')).toBeTruthy());
+  return { view, control: mp.control };
+}
+const docOf = (c: { session: { doc: import('yjs').Doc } | null }) => c.session!.doc;
+const itemsOf = (c: Parameters<typeof docOf>[0]) => liveItems(docOf(c));
+const nodeIds = () => $$('#world .react-flow__node [id^="n-"]').map((n) => n.id.slice(2));
+const row = (k: string) => $(`#tr-obj [data-k="${k}"]`)!;
+const menuCmd = (k: string, cmd: string) => {
+  fireEvent.contextMenu(row(k));
+  return $(`#tr-ctx [data-cmd="${cmd}"]`)!;
+};
+const dt = (data: Record<string, string>) => ({ types: Object.keys(data), getData: (k: string) => data[k] ?? '', setData: () => {}, effectAllowed: 'all' });
+/** 한글 조합 — 조합 중 입력은 무시, 조합이 끝나면 거름 */
+function typeKo(el: HTMLInputElement, mid: string, done: string) {
+  fireEvent.compositionStart(el);
+  el.value = mid;
+  el.dispatchEvent(Object.assign(new Event('input', { bubbles: true }), { isComposing: true }));
+  return () => {
+    el.value = done;
+    fireEvent.compositionEnd(el);
+  };
+}
+
+describe('표 보기 열기 · 닫기(PN-31G)', () => {
+  it('[BH-model-098][BH-model-369][BH-model-370][PN-31G] [표] = 덮음 · 찾기 칸 초점 · 눌림 바뀜 · Esc = 닫고 [다이어그램]으로 초점', async () => {
+    await open('/model?area=a1');
+    const b = $('#b-grid')!;
+    b.focus();
+    fireEvent.click(b);
+    await waitFor(() => expect($('#grid')).toBeTruthy());
+    expect(document.activeElement).toBe($('#g-find'));
+    expect(document.body.classList.contains('gridmode')).toBe(true);
+    expect($('#b-grid')!.getAttribute('aria-pressed')).toBe('true');
+    expect($('#vw [data-v="erd"]')!.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.keyDown($('#g-find')!, { key: 'Escape' });
+    await waitFor(() => expect($('#grid')).toBeNull());
+    expect(document.body.classList.contains('gridmode')).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe($('#vw [data-v="erd"]')));
+  });
+  it('[BH-model-227][BH-model-369][BH-model-370] Ctrl+F = 표 보기 · [다이어그램으로 (Esc)] = 연 곳(캔버스)으로 초점 · 트리 안 Ctrl+F는 트리 몫', async () => {
+    await open('/model?area=a1');
+    fireEvent.keyDown(row('e:e-cust'), { key: 'f', ctrlKey: true });
+    expect($('#grid')).toBeNull();
+    $('#cv')!.focus();
+    fireEvent.keyDown($('#cv')!, { key: 'f', ctrlKey: true });
+    await waitFor(() => expect(document.activeElement).toBe($('#g-find')));
+    fireEvent.click(screen.getByRole('button', { name: '다이어그램으로 (Esc)' }));
+    await waitFor(() => expect(document.activeElement).toBe($('#cv')));
+  });
+  it('[BH-model-369][BH-model-370] 사전 탭이 열린 채 표를 열면 모델 탭(사전 칸 접힘) · 닫으면 사전 탭으로', async () => {
+    await open('/model?area=a1');
+    fireEvent.click($('#lt-d')!);
+    expect($('#tp-dict')!.hidden).toBe(false);
+    fireEvent.click($('#b-grid')!);
+    await waitFor(() => expect($('#tp-dict')!.hidden).toBe(true));
+    fireEvent.click($('#g-close')!);
+    await waitFor(() => expect($('#tp-dict')!.hidden).toBe(false));
+  });
+});
+
+describe('표 보기 — 열 · 찾기 · 거르기 · 300행', () => {
+  it('[BH-model-371][BH-model-457] 열 · PK 글자 · (FK) · 타입 세 열 · 상태/보안 ‘—’ · 개수', async () => {
+    await open('/model?area=a1');
+    fireEvent.click($('#b-grid')!);
+    await waitFor(() => expect($('#grid')).toBeTruthy());
+    expect($$('#grid thead th').map((t) => t.textContent)).toEqual(['', '상태', '엔터티', '속성명', '물리명', '타입', '길이', '소수점', '필수', '보안']);
+    expect($('#g-count')!.textContent).toBe('5개');
+    const cno = $('#grid tr[data-a="a-cno"]')!;
+    expect(within(cno).getByText('PK').className).toBe('kc');
+    expect($('#grid tr[data-a="a-ocno"]')!.textContent).toContain('(FK)');
+    const amt = [...$('#grid tr[data-a="a-amt"]')!.querySelectorAll('td')].map((t) => t.textContent);
+    expect(amt).toEqual(['', '—', '고객', '누적금액', 'ACC_AMT', 'N', '15', '2', '아니오', '—']);
+  });
+  it('[BH-model-373][BH-model-374][BH-model-372] 찾기(한글 조합 중 그리지 않음) · 강조 · 찾은 행 · 없음 + [거르기 해제] · 계약 없는 칩은 흐리게', async () => {
+    await open('/model?area=a1');
+    fireEvent.click($('#b-grid')!);
+    const f = await waitFor(() => $<HTMLInputElement>('#g-find')!);
+    const end = typeKo(f, '버', '번호');
+    expect($$('#grid tbody tr[data-a]').length).toBe(5);
+    end();
+    await waitFor(() => expect($$('#grid tbody tr[data-a]').length).toBe(3));
+    expect($('#g-hits')!.textContent).toBe('찾은 행 3건');
+    expect($$('#grid tbody mark').map((m) => m.textContent)).toEqual(['번호', '번호', '번호']);
+    expect(document.activeElement).toBe(f);
+    f.value = '없는말';
+    fireEvent.input(f);
+    await waitFor(() => expect($('#grid tr.none')!.textContent).toContain('조건에 맞는 속성이 없습니다.'));
+    fireEvent.click(screen.getByRole('button', { name: '거르기 해제' }));
+    await waitFor(() => expect($$('#grid tbody tr[data-a]').length).toBe(5));
+    const bad = $('#grid [data-gf="bad"]')!;
+    expect(bad.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(bad);
+    expect(toasts()).toContain('표준 판정 · 보안 · 비대상 칸이 아직 없어 거를 수 없습니다');
+    expect($$('#grid tbody tr[data-a]').length).toBe(5);
+  });
+  it('[BH-model-375][PN-31G] 300 엔터티 — 300행만 · [다음 300개 보기] · 남은 수 · 누르면 300행 더', async () => {
+    await openC('/model?area=a1', 'tmod', { port: { seed: makePerfSnapshot(300, 0, 'a1') } });
+    const t0 = performance.now();
+    fireEvent.click($('#b-grid')!);
+    await waitFor(() => expect($$('#grid tbody tr[data-a]').length).toBe(300));
+    const ms = performance.now() - t0;
+    const total = itemsOf(useLastControl()).entities.reduce((n, e) => n + e.attrs.length, 0);
+    expect($('#g-more')!.textContent).toBe(`다음 300개 보기`);
+    expect($('.g-more .caption')!.textContent).toBe(`남은 ${total - 300}개 · 찾기나 거르기로 좁히면 빠릅니다`);
+    fireEvent.click($('#g-more')!);
+    await waitFor(() => expect($$('#grid tbody tr[data-a]').length).toBe(600));
+    // 그리기 시간 기록(보고용 — jsdom 기준)
+    console.info(`[perf] 300 엔터티 표 보기 첫 300행: ${ms.toFixed(0)}ms (속성 ${total}개)`);
+  });
+});
+
+let lastControl: Parameters<typeof docOf>[0] | null = null;
+const useLastControl = () => lastControl!;
+async function openC(path: string, who = 'tmod', o: { port?: MemoryPortOptions } = {}) {
+  const r = await open(path, who, o);
+  lastControl = r.control as never;
+  return r;
+}
+
+describe('바꾸기 · 일괄 편집', () => {
+  it('[BH-model-376][BH-model-377] [바꾸기…] → 보이는 행 논리명 바꾸기 = 한 갱신 · 실행 취소 토스트', async () => {
+    const { control } = await openC('/model?area=a1');
+    fireEvent.click($('#b-grid')!);
+    const f = await waitFor(() => $<HTMLInputElement>('#g-find')!);
+    fireEvent.click(screen.getByRole('button', { name: '바꾸기…' }));
+    expect(($('#g-replace') as HTMLButtonElement).disabled).toBe(true);
+    f.value = '번호';
+    fireEvent.input(f);
+    fireEvent.change($('#g-rep')!, { target: { value: 'NO' } });
+    await waitFor(() => expect(($('#g-replace') as HTMLButtonElement).disabled).toBe(false));
+    let tx = 0;
+    docOf(control).on('afterTransaction', () => (tx += 1));
+    fireEvent.click($('#g-replace')!);
+    await waitFor(() => expect(toasts()).toContain('보이는 행 3건에서 ‘번호’ → ‘NO’로 바꿨습니다(숨긴 행은 그대로) — 표준 매칭을 다시 확인합니다'));
+    expect(tx).toBe(1);
+    expect(itemsOf(control).entities.flatMap((e) => e.attrs.map((a) => a.name))).toEqual(['고객NO', '고객명', '누적금액', '주문NO', '고객NO']);
+    fireEvent.click(toastBtn('실행 취소'));
+    await waitFor(() => expect(itemsOf(control).entities[0]!.attrs[0]!.name).toBe('고객번호'));
+  });
+  it('[BH-model-378][BH-model-379][BH-model-381][BH-model-383][BH-model-385] 선택 · 머리 중간 표시 · 일괄 줄 · 항목 없이 적용 · 필수 적용 · 선택 해제', async () => {
+    const { control } = await openC('/model?area=a1');
+    fireEvent.click($('#b-grid')!);
+    await waitFor(() => expect($('#grid')).toBeTruthy());
+    expect($('.gbulk')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: '고객.고객명 선택' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '주문.주문번호 선택' }));
+    expect(($('#g-all') as HTMLInputElement).indeterminate).toBe(true);
+    expect($('.gbulk .gscope')!.textContent).toBe('표시된 선택 2');
+    expect($('.gbulk .gscope')!.title).toBe('고객.고객명, 주문.주문번호');
+    expect($('.gbulk select#g-std')).toBeNull();
+    fireEvent.click($('#g-apply')!);
+    expect(toasts()).toContain('바꿀 항목을 고르세요');
+    fireEvent.change($('#g-nn')!, { target: { value: '1' } });
+    fireEvent.click($('#g-apply')!);
+    await waitFor(() => expect(toasts()).toContain('2개 속성에 일괄 적용했습니다(고객.고객명, 주문.주문번호)'));
+    const at = (id: string) => itemsOf(control).entities.flatMap((e) => e.attrs).find((a) => a.id === id)!;
+    expect(at('a-cnm').nn).toBe(true);
+    expect($('.gbulk')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: '보이는 행 모두 선택' }));
+    expect($('.gbulk .gscope')!.textContent).toBe('표시된 선택 5');
+    fireEvent.click($('#g-clear')!);
+    expect($('.gbulk')).toBeNull();
+  });
+  it('[BH-model-378][BH-model-383] 도메인 일괄 = 도메인 · 타입 · 길이 한 번에', async () => {
+    const { control } = await openC('/model?area=a1');
+    fireEvent.click($('#b-grid')!);
+    await waitFor(() => expect($('#grid')).toBeTruthy());
+    fireEvent.click(screen.getByRole('checkbox', { name: '고객.고객명 선택' }));
+    await waitFor(() => expect($$('#g-dom option').length).toBe(2));
+    fireEvent.change($('#g-dom')!, { target: { value: '코드C2' } });
+    fireEvent.click($('#g-apply')!);
+    await waitFor(() => expect(toasts()).toContain('1개 속성에 일괄 적용했습니다(고객.고객명)'));
+    expect(itemsOf(control).entities[0]!.attrs.find((a) => a.id === 'a-cnm')).toMatchObject({ dom: '코드C2', type: 'C', len: 2 });
+  });
+  it('[BH-model-378][BH-model-384] 선택은 속성을 따라감 · 숨겨진 선택 두 번 확인 · 그사이 값을 바꾸면 풀림', async () => {
+    const { control } = await openC('/model?area=a1');
+    fireEvent.click($('#b-grid')!);
+    const f = await waitFor(() => $<HTMLInputElement>('#g-find')!);
+    fireEvent.click(screen.getByRole('checkbox', { name: '고객.누적금액 선택' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '주문.주문번호 선택' }));
+    f.value = '번호';
+    fireEvent.input(f);
+    await waitFor(() => expect($('.gbulk .gscope')!.textContent).toBe('표시된 선택 1 · 숨겨진 선택 1'));
+    expect((screen.getByRole('checkbox', { name: '주문.주문번호 선택' }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole('checkbox', { name: '고객.고객번호 선택' }) as HTMLInputElement).checked).toBe(false);
+    fireEvent.change($('#g-nn')!, { target: { value: '1' } });
+    fireEvent.click($('#g-apply-all')!);
+    expect($('#g-apply-all')!.textContent).toBe('한 번 더 눌러 숨겨진 1개 포함 적용');
+    fireEvent.change($('#g-nn')!, { target: { value: '0' } });
+    expect($('#g-apply-all')!.textContent).toBe('숨겨진 1개 포함…');
+    fireEvent.click($('#g-apply-all')!);
+    fireEvent.click($('#g-apply-all')!);
+    await waitFor(() => expect(toasts()).toContain('2개 속성에 일괄 적용했습니다(고객.누적금액, 주문.주문번호)'));
+    expect(itemsOf(control).entities[1]!.attrs[0]!.nn).toBe(false);
+  });
+  it('[BH-model-386] 조회 전용 = 확인란 · 바꾸기 · 일괄 줄 없음 · 찾기는 됨', async () => {
+    await open('/model?area=a1', 'tview');
+    fireEvent.click($('#b-grid')!);
+    const f = await waitFor(() => $<HTMLInputElement>('#g-find')!);
+    expect($$('#grid input[type=checkbox]').length).toBe(0);
+    expect(screen.queryByRole('button', { name: '바꾸기…' })).toBeNull();
+    f.value = '고객';
+    fireEvent.input(f);
+    await waitFor(() => expect($$('#grid tbody tr[data-a]').length).toBe(3));
+  });
+});
+
+describe('사전 탭(PN-32)', () => {
+  it('[BH-model-070][BH-model-071][BH-model-072][BH-model-073][BH-model-074][PN-32] 탭 · 초점 · 80건 문구 · 없음 · 배지 · 칩 하나만', async () => {
+    await open('/model?area=a1');
+    fireEvent.click($('#lt-d')!);
+    await waitFor(() => expect($('#dict-q')).toBeTruthy());
+    expect($('#lt-d')!.getAttribute('aria-selected')).toBe('true');
+    const q = $<HTMLInputElement>('#dict-q')!;
+    fireEvent.change(q, { target: { value: '고객' } });
+    await waitFor(() => expect($$('#dict .dict-item').length).toBe(2));
+    const it2 = $$('#dict .dict-item')[1]!;
+    expect(it2.querySelector('.l1')!.textContent).toBe('고객등급명공통');
+    expect(it2.querySelector('.l2')!.textContent).toBe('CUST_GRD_NM · 명V100');
+    fireEvent.change(q, { target: { value: '많음' } });
+    await waitFor(() => expect($('.dict-more')!.textContent).toBe('13,000건 중 80건 — 이름이나 약어를 더 입력하세요'));
+    expect($$('#dict .dict-item').length).toBe(80);
+    fireEvent.change(q, { target: { value: '없는말' } });
+    await waitFor(() => expect($('#dict')!.textContent).toBe('‘없는말’에 맞는 표준 용어가 없습니다 — 아래 [후보 등록]으로 후보 큐에 올리세요.'));
+    fireEvent.click(screen.getByRole('button', { name: '단어' }));
+    expect(screen.getByRole('button', { name: '단어' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: '용어' }).getAttribute('aria-pressed')).toBe('false');
+  });
+  it('[BH-model-075][BH-model-076][BH-model-077][MD-50] 끌어 놓기 — 놓기 상태 · 엔터티 위 = 속성 추가(도메인 타입) · 밖 = 안내', async () => {
+    const { control } = await openC('/model?area=a1');
+    fireEvent.click($('#lt-d')!);
+    fireEvent.change($('#dict-q')!, { target: { value: '고객등급' } });
+    await waitFor(() => expect($$('#dict .dict-item').length).toBe(2));
+    fireEvent.dragStart($$('#dict .dict-item')[0]!, { dataTransfer: dt({}) });
+    expect($('#cv')!.classList.contains('dropping')).toBe(true);
+    const data = dt({ [TERM_MIME]: JSON.stringify(TERMS[0]) });
+    fireEvent.dragOver($('#n-e-prod')!, { dataTransfer: data });
+    expect($('#n-e-prod')!.classList.contains('drop')).toBe(true);
+    fireEvent.drop($('#n-e-prod')!, { dataTransfer: data });
+    await waitFor(() => expect(toasts()).toContain('‘고객등급’을 상품에 속성으로 추가했습니다 · CUST_GRD'));
+    expect(itemsOf(control).entities.find((e) => e.id === 'e-prod')!.attrs).toMatchObject([{ name: '고객등급', phys: 'CUST_GRD', dom: '코드C2', type: 'C', len: 2 }]);
+    expect($('#cv')!.classList.contains('dropping')).toBe(false);
+    expect($('#sel-info')!.textContent).toBe('선택: 상품');
+    fireEvent.drop($('#cv')!, { dataTransfer: data });
+    expect(toasts()).toContain('엔터티 위에 놓으세요');
+  });
+  it('[BH-model-076][PN-32] 키보드 대안 — 용어에서 Enter = 선택한 엔터티에 추가 · 선택 없으면 안내', async () => {
+    const { control } = await openC('/model?area=a1');
+    fireEvent.click($('#lt-d')!);
+    fireEvent.change($('#dict-q')!, { target: { value: '제출' } });
+    await waitFor(() => expect($$('#dict .dict-item').length).toBe(1));
+    fireEvent.keyDown($$('#dict .dict-item')[0]!, { key: 'Enter' });
+    expect(toasts()).toContain('속성을 추가할 엔터티를 먼저 고르세요 — 캔버스에서 엔터티를 고른 뒤 Enter');
+    fireEvent.click(row('e:e-ord'));
+    fireEvent.keyDown($$('#dict .dict-item')[0]!, { key: 'Enter' });
+    await waitFor(() => expect(itemsOf(control).entities.find((e) => e.id === 'e-ord')!.attrs.map((a) => a.name)).toContain('제출일자'));
+  });
+  it('[BH-model-081][BH-model-083][BH-model-084][BH-model-085][BH-model-086] 바구니 · 사전 엑셀 일괄 · 용어 자동분석', async () => {
+    await open('/model?area=a1');
+    fireEvent.click($('#lt-d')!);
+    await waitFor(() => expect($('#dict-bk')).toBeTruthy());
+    fireEvent.click($('#dict-bk')!);
+    expect(toasts()).toContain('담을 용어를 검색창에 입력하세요');
+    fireEvent.change($('#dict-q')!, { target: { value: '고객등급' } });
+    await waitFor(() => expect($$('#dict .dict-item').length).toBe(2));
+    fireEvent.click($('#dict-bk')!);
+    expect(toasts()).toContain('‘고객등급’은 이미 사전에 있습니다 — 끌어다 놓아 쓰세요');
+    fireEvent.change($('#dict-q')!, { target: { value: '배송일자' } });
+    await waitFor(() => expect($('#dict')!.textContent).toContain('배송일자'));
+    fireEvent.click($('#dict-bk')!);
+    await waitFor(() => expect(toasts()).toContain('‘배송일자’를 바구니에 담았습니다 · 바구니 1건'));
+    expect(JSON.parse(localStorage.getItem(`neodb-basket-${meOf('tmod').id}`)!).items[0]).toMatchObject({ kind: 'term', op: 'add', name: '배송일자', from: '모델 인사관리' });
+    fireEvent.click($('#dict-bk')!);
+    expect(toasts()).toContain('‘배송일자’은 이미 바구니에 있습니다');
+    expect(screen.getByRole('link', { name: '사전 엑셀 일괄' }).getAttribute('href')).toBe('/excel-import');
+    expect($('#dict-wiz')!.getAttribute('href')).toBe('/term-wizard?area=a1&from=model');
+    fireEvent.click(row('e:e-cust'));
+    expect($('#dict-wiz')!.getAttribute('href')).toBe('/term-wizard?area=a1&from=model&ents=e-cust');
+    expect($('#dict-cand')!.getAttribute('aria-disabled')).toBe('true');
+  });
+  it.each(['tview', 'town', 'taud', 'tadm'])('[BH-model-082] %s = dict.request 없음 → 바구니 막음 토스트', async (who) => {
+    await open('/model?area=a1', who);
+    fireEvent.click($('#lt-d')!);
+    fireEvent.change($('#dict-q')!, { target: { value: '배송일자' } });
+    await waitFor(() => expect($('#dict')!.textContent).toContain('배송일자'));
+    fireEvent.click($('#dict-bk')!);
+    expect(toasts()).toContain('사전 신청 권한이 없습니다 — [후보 등록]을 쓰세요');
+  });
+});
+
+describe('다이어그램 보기(DG-R01)', () => {
+  it('[BH-model-114][DG-R01] 목록 ‘이름 · 엔터티 수’ · 예약 보기 phys 거름 · 편집 가능하면 ‘＋ 새 보기…’ · 조회 전용은 없음', async () => {
+    await open('/model?area=a1');
+    expect($$('#viewsel option').map((o) => o.textContent)).toEqual(['전체 · 3', '주문 보기 · 1', '빈 보기 · 0', '＋ 새 보기…']);
+    cleanup();
+    await open('/model?area=a1', 'tview');
+    expect($$('#viewsel option').map((o) => o.textContent)).toEqual(['전체 · 3', '주문 보기 · 1', '빈 보기 · 0']);
+  });
+  it('[BH-model-115][BH-model-414] 고르면 그 보기 엔터티만 · 보기에 없는 선택 풀림 · 기억 · ‘보기 … 열림’', async () => {
+    await open('/model?area=a1');
+    fireEvent.click(row('e:e-cust'));
+    expect($('#sel-info')!.textContent).toBe('선택: 고객');
+    fireEvent.change($('#viewsel')!, { target: { value: 'v1' } });
+    await waitFor(() => expect(nodeIds()).toEqual(['e-ord']));
+    expect($('#sel-info')!.textContent).toBe('선택 없음');
+    expect(localStorage.getItem(`neodb-model-view-${meOf('tmod').id}-a1`)).toBe('v1');
+    expect($('#view-live')!.textContent).toBe('보기 주문 보기 열림');
+  });
+  it('[BH-model-011] ?view= 열기 · 기억한 보기 · 지운(없는) 보기는 전체', async () => {
+    await open('/model?area=a1&view=v1');
+    expect(nodeIds()).toEqual(['e-ord']);
+    cleanup();
+    localStorage.setItem(`neodb-model-view-${meOf('tmod').id}-a1`, 'v1');
+    await open('/model?area=a1');
+    expect(($('#viewsel') as HTMLSelectElement).value).toBe('v1');
+    cleanup();
+    await open('/model?area=a1&view=gone');
+    expect(($('#viewsel') as HTMLSelectElement).value).toBe('all');
+    expect(nodeIds().sort()).toEqual(['e-cust', 'e-ord', 'e-prod']);
+  });
+  it('[BH-model-116] 빈 보기 안내(참조 문장 없음 — 601 대기)', async () => {
+    await open('/model?area=a1&view=v2');
+    expect($('#vempty')!.textContent).toBe('‘빈 보기’ 보기가 비어 있습니다왼쪽 트리에서 엔터티를 이 캔버스로 끌어 놓으면 배치됩니다.');
+  });
+  it('[BH-model-117][BH-model-412] ‘＋ 새 보기…’ — 빈 이름 · 겹침 오류(aria-invalid) · 만들기 = 선택 엔터티로 보기 · 열기 · 실행 취소', async () => {
+    const { control } = await openC('/model?area=a1');
+    fireEvent.click(row('e:e-cust'));
+    fireEvent.change($('#viewsel')!, { target: { value: '__new' } });
+    const pop = await waitFor(() => screen.getByRole('dialog', { name: '새 보기' }));
+    const inp = within(pop).getByRole('textbox', { name: '보기 이름' }) as HTMLInputElement;
+    expect(inp.value).toBe('보기 3');
+    expect(document.activeElement).toBe(inp);
+    fireEvent.change(inp, { target: { value: ' ' } });
+    fireEvent.keyDown(inp, { key: 'Enter' });
+    expect(inp.getAttribute('aria-invalid')).toBe('true');
+    expect(toasts()).toContain('보기 이름을 입력하세요');
+    fireEvent.change(inp, { target: { value: '주문 보기' } });
+    fireEvent.click(within(pop).getByRole('button', { name: '만들기' }));
+    expect(toasts()).toContain('‘주문 보기’ 보기가 이미 있습니다');
+    fireEvent.change(inp, { target: { value: '고객 보기' } });
+    fireEvent.click(within(pop).getByRole('button', { name: '만들기' }));
+    await waitFor(() => expect(toasts()).toContain('‘고객 보기’ 보기를 만들었습니다 · 엔터티 1개'));
+    const v = itemsOf(control).views.find((x) => x.name === '고객 보기')!;
+    expect(v.pos.map((p) => p.entity)).toEqual(['e-cust']);
+    await waitFor(() => expect(($('#viewsel') as HTMLSelectElement).value).toBe(v.id));
+    expect(itemsOf(control).entities.length).toBe(3);
+  });
+  it('[BH-model-412][BH-model-413] 트리 보기 메뉴 — 복제 · 이름 바꾸기 · 보기 삭제(지금 보기면 전체로) · Esc 닫기', async () => {
+    const { control } = await openC('/model?area=a1&view=v1');
+    fireEvent.click(menuCmd('v:v1', 'vdup'));
+    let pop = await waitFor(() => screen.getByRole('dialog', { name: '‘주문 보기’ 복제' }));
+    expect((within(pop).getByRole('textbox') as HTMLInputElement).value).toBe('주문 보기 복사');
+    fireEvent.keyDown(within(pop).getByRole('textbox'), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(menuCmd('v:v1', 'vren'));
+    pop = await waitFor(() => screen.getByRole('dialog', { name: '보기 이름 바꾸기' }));
+    fireEvent.change(within(pop).getByRole('textbox'), { target: { value: '주문 그림' } });
+    fireEvent.keyDown(within(pop).getByRole('textbox'), { key: 'Enter' });
+    await waitFor(() => expect(toasts()).toContain('보기 이름을 ‘주문 그림’(으)로 바꿨습니다'));
+    fireEvent.click(menuCmd('v:v1', 'delete'));
+    pop = await waitFor(() => screen.getByRole('dialog', { name: '보기 삭제' }));
+    expect(pop.textContent).toContain('‘주문 그림’ 보기를 지울까요?엔터티와 관계는 그대로 남고, 이 보기의 배치(엔터티 1개 · 위치)만 사라집니다.');
+    fireEvent.click(within(pop).getByRole('button', { name: '보기 삭제' }));
+    await waitFor(() => expect(toasts()).toContain('‘주문 그림’ 보기를 지웠습니다 · 엔터티는 그대로입니다'));
+    expect(itemsOf(control).views.some((v) => v.id === 'v1')).toBe(false);
+    expect(($('#viewsel') as HTMLSelectElement).value).toBe('all');
+    expect(itemsOf(control).entities.length).toBe(3);
+    expect($('#tr-ctx [data-cmd="vren"]')).toBeNull();
+    fireEvent.click(menuCmd('v:all', 'vren'));
+    expect(toasts()).toContain('전체 보기는 이름을 바꿀 수 없습니다');
+  });
+  it('[BH-model-405][BH-model-406] 보기에 배치…(확인란 · 전체 제외) · 보기에서 빼기 · 전체 보기 막음', async () => {
+    const { control } = await openC('/model?area=a1');
+    fireEvent.click(menuCmd('e:e-cust', 'unplace'));
+    expect(toasts()).toContain('전체 보기에서는 뺄 수 없습니다 — 엔터티를 지우려면 [삭제]를 쓰세요');
+    fireEvent.click(menuCmd('e:e-cust', 'place'));
+    const pop = await waitFor(() => screen.getByRole('dialog', { name: '‘고객’ 배치할 보기' }));
+    expect(within(pop).getAllByRole('checkbox').map((c) => (c as HTMLInputElement).value)).toEqual(['v1', 'v2']);
+    expect(pop.textContent).toContain('전체 보기에는 늘 있습니다. 빼도 엔터티는 지워지지 않습니다.');
+    fireEvent.click(within(pop).getAllByRole('checkbox')[1]!);
+    fireEvent.click(within(pop).getByRole('button', { name: '적용' }));
+    await waitFor(() => expect(toasts()).toContain('‘고객’ — 보기 1곳에 배치'));
+    expect(itemsOf(control).views.find((v) => v.id === 'v2')!.pos.map((p) => p.entity)).toEqual(['e-cust']);
+    fireEvent.change($('#viewsel')!, { target: { value: 'v2' } });
+    await waitFor(() => expect(nodeIds()).toEqual(['e-cust']));
+    fireEvent.click(menuCmd('e:e-cust', 'unplace'));
+    await waitFor(() => expect(toasts()).toContain('‘고객’을 ‘빈 보기’ 보기에서 뺐습니다 · 엔터티와 관계는 그대로입니다'));
+    expect(itemsOf(control).entities.length).toBe(3);
+    fireEvent.click(menuCmd('e:e-cust', 'unplace'));
+    expect(toasts()).toContain('이 보기에 없습니다');
+  });
+});
+
+describe('모델 트리 연동 · 끌어 놓기', () => {
+  it('[BH-model-387][BH-model-391] 트리 엔터티 · 속성 행 = 캔버스 선택 · 패널 속성 행 강조 · 캔버스 선택 → 트리 표시', async () => {
+    await open('/model?area=a1');
+    fireEvent.click(row('e:e-ord'));
+    expect($('#sel-info')!.textContent).toBe('선택: 주문');
+    expect(row('e:e-ord').getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(within(row('e:e-cust')).getByRole('button', { name: '속성 펼치기' }));
+    fireEvent.click(row('a:a-cnm'));
+    await waitFor(() => expect($('.rpanel tr[data-a="a-cnm"]')?.className).toBe('hl'));
+    expect(row('a:a-cnm').getAttribute('aria-selected')).toBe('true');
+    fireEvent.click($('#n-e-prod')!);
+    await waitFor(() => expect(row('e:e-prod').getAttribute('aria-selected')).toBe('true'));
+  });
+  it('[BH-model-388][BH-model-389] 지금 보기에 없는 엔터티 = 패널 + 토스트 + [전체 보기에서 열기] · 보기 행 = 그 보기 열기', async () => {
+    await open('/model?area=a1&view=v1');
+    fireEvent.click(row('e:e-cust'));
+    expect(toasts()).toContain('‘고객’은 지금 보기(주문 보기)에 없습니다 — 트리에서 캔버스로 끌어 놓으면 배치됩니다');
+    expect($('#sel-info')!.textContent).toBe('선택: 고객');
+    fireEvent.click(toastBtn('전체 보기에서 열기'));
+    await waitFor(() => expect(($('#viewsel') as HTMLSelectElement).value).toBe('all'));
+    fireEvent.click(row('v:v2'));
+    await waitFor(() => expect(($('#viewsel') as HTMLSelectElement).value).toBe('v2'));
+  });
+  it('[BH-model-390] ‘사용처 (관계)’ = 2.4초 강조 · 토스트', async () => {
+    await open('/model?area=a1');
+    fireEvent.click(menuCmd('e:e-ord', 'used'));
+    expect(toasts()).toContain('‘주문’ — 부모 1: 고객 · 자식 0: 없음 — 캔버스에 강조했습니다');
+    expect($('#n-e-ord')!.classList.contains('thl')).toBe(true);
+    expect($('#n-e-cust')!.classList.contains('thl')).toBe(true);
+    await waitFor(() => expect($('#n-e-ord')!.classList.contains('thl')).toBe(false), { timeout: 3500 });
+  });
+  it('[BH-model-389] 트리 용어 · 도메인 행 = 사전 탭을 그 이름으로 검색', async () => {
+    await open('/model?area=a1');
+    act(() => void sendTree({ type: 'select', area: 'a1', kind: 'term', id: null, term: '고객등급' }));
+    await waitFor(() => expect(($('#dict-q') as HTMLInputElement).value).toBe('고객등급'));
+    expect($('#tp-dict')!.hidden).toBe(false);
+  });
+  it('[BH-model-392][BH-model-393][BH-model-394] 트리 엔터티 끌기 = 놓기 상태 · 다른 보기에 배치(8px 격자) · 전체 보기 · 이미 있음 · 다른 영역', async () => {
+    const { control } = await openC('/model?area=a1&view=v1');
+    fireEvent.dragStart(row('e:e-cust'), { dataTransfer: dt({}) });
+    expect($('#cv')!.classList.contains('dropping')).toBe(true);
+    const data = dt({ [ENT_MIME]: JSON.stringify({ area: 'a1', id: 'e-cust' }) });
+    fireEvent.drop($('#cv')!, { dataTransfer: data, clientX: 101, clientY: 203 });
+    await waitFor(() => expect(toasts()).toContain('‘고객’을 ‘주문 보기’ 보기에 배치했습니다 · 엔터티는 하나라 어느 보기에서 고쳐도 같이 바뀝니다'));
+    const p = itemsOf(control).views.find((v) => v.id === 'v1')!.pos.find((x) => x.entity === 'e-cust')!;
+    expect(p.x % 8).toBe(0);
+    expect(p.y % 8).toBe(0);
+    await waitFor(() => expect(nodeIds().sort()).toEqual(['e-cust', 'e-ord']));
+    fireEvent.drop($('#cv')!, { dataTransfer: data });
+    expect(toasts()).toContain('‘고객’은 이미 이 보기에 있습니다');
+    fireEvent.drop($('#cv')!, { dataTransfer: dt({ [ENT_MIME]: JSON.stringify({ area: 'r1', id: 'x' }) }) });
+    expect(toasts()).toContain(REF_LATER);
+    fireEvent.change($('#viewsel')!, { target: { value: 'all' } });
+    fireEvent.drop($('#cv')!, { dataTransfer: data });
+    expect(toasts()).toContain('전체 보기에는 모든 엔터티가 있습니다 — 다른 보기를 열고 끌어 놓으면 그 보기에 배치됩니다');
+  });
+});
+
+describe('트리 객체 명령 · 이어받기(R-17)', () => {
+  it('[BH-model-399] 새 엔터티 = 표 닫고 엔터티 도구 + 안내', async () => {
+    await open('/model?area=a1');
+    fireEvent.click($('#b-grid')!);
+    await waitFor(() => expect($('#grid')).toBeTruthy());
+    fireEvent.click(menuCmd('egrp', 'newent'));
+    await waitFor(() => expect($('#grid')).toBeNull());
+    expect($('#cv')!.className).toContain('tool-entity');
+    expect(toasts()).toContain('캔버스에서 엔터티를 놓을 곳을 클릭하세요 · Enter = 보이는 곳 가운데 · Esc 취소');
+  });
+  it('[BH-model-401][BH-model-402][BH-model-403] 이름 바꾸기(캔버스 입력 칸) · 속성 추가(새 입력 행) · 엔터티 삭제 확인 · 속성 삭제', async () => {
+    const { control } = await openC('/model?area=a1');
+    fireEvent.click(menuCmd('e:e-ord', 'rename'));
+    await waitFor(() => expect($('#n-e-ord input.ren-in')).toBeTruthy());
+    fireEvent.keyDown($('#n-e-ord input.ren-in')!, { key: 'Escape' });
+    fireEvent.click(menuCmd('e:e-ord', 'addattr'));
+    await waitFor(() => expect($('#n-e-ord .attr-in')).toBeTruthy());
+    fireEvent.keyDown($('#n-e-ord .attr-in')!, { key: 'Escape' });
+    fireEvent.click(menuCmd('e:e-prod', 'delete'));
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy());
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /취소/ }));
+    fireEvent.click(within(row('e:e-cust')).getByRole('button', { name: '속성 펼치기' }));
+    fireEvent.click(menuCmd('a:a-amt', 'delete'));
+    await waitFor(() => expect(toasts()).toContain('‘누적금액’을 삭제했습니다'));
+    expect(itemsOf(control).entities[0]!.attrs.map((a) => a.id)).toEqual(['a-cno', 'a-cnm']);
+    fireEvent.click(menuCmd('a:a-cno', 'delete'));
+    const dlg = await waitFor(() => screen.getByRole('dialog'));
+    expect(dlg.textContent).toContain('이 PK를 받은 자식 FK 1개가 있습니다 — 지우면 FK 짝이 풀립니다');
+  });
+  it('[BH-model-416][BH-model-418] 실행 순간 대상 없음 · 이 화면에서 처리하지 않는 명령', async () => {
+    await open('/model?area=a1');
+    act(() => void sendTree({ type: 'cmd', cmd: { cmd: 'rename', area: 'a1', id: 'gone' } }));
+    expect(toasts()).toContain('이 객체를 찾지 못했습니다 — 이름이 바뀌었거나 삭제됐습니다');
+    act(() => void sendTree({ type: 'cmd', cmd: { cmd: 'rename', area: 'a1', id: 'e-cust', akey: { n: '옛이름', p: 'OLD' } } }));
+    expect(toasts()).toContain('‘옛이름’ 속성을 찾지 못해 실행하지 않았습니다');
+    act(() => void sendTree({ type: 'cmd', cmd: { cmd: 'moveto', area: 'a1', id: 'e-cust' } }));
+    expect(toasts()).toContain('이 명령은 이 화면에서 실행할 수 없습니다');
+    expect(sendTree({ type: 'cmd', cmd: { cmd: 'rename', area: 'zz', id: 'e-cust' } })).toBe(false);
+  });
+  it('[BH-model-417][R-17] 다른 화면에서 고른 명령 — 15초 안 · 같은 사용자 · 같은 영역이면 도착 후 한 번', async () => {
+    stashTreeCmd({ cmd: 'addattr', area: 'a1', id: 'e-ord' }, meOf('tmod').id);
+    await open('/model?area=a1');
+    await waitFor(() => expect($('#n-e-ord .attr-in')).toBeTruthy());
+    expect(sessionStorage.getItem(TREE_CMD_KEY)).toBeNull();
+  });
+  it('[BH-model-417] 다른 사용자 · 다른 영역 · 15초 지남 = 실행 안 함 · 작업본에서 속성을 못 찾으면 문구', async () => {
+    stashTreeCmd({ cmd: 'addattr', area: 'a1', id: 'e-ord' }, 'someone-else');
+    await open('/model?area=a1');
+    await new Promise((r) => setTimeout(r, 350));
+    expect($('#n-e-ord .attr-in')).toBeNull();
+    cleanup();
+    stashTreeCmd({ cmd: 'addattr', area: 'a1', id: 'e-ord' }, meOf('tmod').id, Date.now() - 15_001);
+    await open('/model?area=a1');
+    await new Promise((r) => setTimeout(r, 350));
+    expect($('#n-e-ord .attr-in')).toBeNull();
+    cleanup();
+    stashTreeCmd({ cmd: 'rename', area: 'a1', id: 'e-cust', akey: { n: '옛이름', p: 'OLD' } }, meOf('tmod').id);
+    await open('/model?area=a1');
+    await waitFor(() => expect(toasts()).toContain('작업본에서 ‘옛이름’ 속성을 찾지 못해 실행하지 않았습니다'));
+  });
+});
+
+describe('권한 — 9계정(R-17 · 406과 같은 표)', () => {
+  it.each(['tmod', 'tbiz', 'tmulti'])('[BH-model-386][R-17] %s = 트리 편집 명령 켜짐 · 표 편집 줄 있음', async (who) => {
+    await open('/model?area=a1', who);
+    fireEvent.contextMenu(row('e:e-cust'));
+    expect($('#tr-ctx [data-cmd="rename"]')!.getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click($('#b-grid')!);
+    await waitFor(() => expect($('#g-all')).toBeTruthy());
+  });
+  it.each(['tda', 'town', 'taud', 'tview', 'tadm'])('[BH-model-386][R-17] %s = 트리 편집 명령 숨김 · 표 편집 줄 없음 · ‘＋ 새 보기…’ 없음', async (who) => {
+    await open('/model?area=a1', who);
+    fireEvent.contextMenu(row('e:e-cust'));
+    expect($('#tr-ctx [data-cmd="rename"]')).toBeNull();
+    expect($('#tr-ctx [data-cmd="fit"]')).toBeTruthy();
+    fireEvent.click($('#b-grid')!);
+    await waitFor(() => expect($('#grid')).toBeTruthy());
+    expect($('#g-all')).toBeNull();
+    expect($$('#viewsel option').some((o) => o.textContent === '＋ 새 보기…')).toBe(false);
+  });
+  it('[BH-model-386][R-17] tmodin 담당 밖 = 트리 편집 명령 흐리게 + 이유 · 눌러도 이유 토스트', async () => {
+    await open('/model?area=r1', 'tmodin');
+    fireEvent.contextMenu(row('e:e-cust'));
+    const b = $('#tr-ctx [data-cmd="rename"]')!;
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    expect(b.title).toBe('담당 시스템이 아니라 편집할 수 없습니다');
+    fireEvent.click(b);
+    expect(toasts()).toContain('담당 시스템이 아니라 편집할 수 없습니다');
+  });
+});

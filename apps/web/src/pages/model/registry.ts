@@ -11,6 +11,7 @@ import type { Area, Me, System } from '@neodb/api-client';
 import type { ModelSession, SessionState } from './collabPort';
 import type { EditAccess } from './modelRules';
 import type { Layout } from './canvas/toFlow';
+import type { GApi } from './views/gApi';
 
 export type Tool = 'select' | 'entity' | 'memo' | (string & {});
 
@@ -35,6 +36,8 @@ export interface ModelCtx {
   canUndo: boolean;
   canRedo: boolean;
   actions: ModelActions;
+  /** 표 보기 · 다이어그램 보기 · 작은 창(406g) */
+  g: GApi;
 }
 export interface ModelActions {
   setTool(t: Tool): void;

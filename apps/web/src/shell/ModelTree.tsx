@@ -2,11 +2,15 @@
  * 왼쪽 모델 트리 — 목업 drawTree(app.js 2967줄~)의 틀만: 시스템 줄 · [«] 접기 · 업무 영역 자리 · 아래 고정 링크 · 접힌 아이콘 칸.
  * 시스템 · 업무 영역 · 객체(엔터티 · 관계 …)는 모델 API가 생기는 뒤 작업이 채운다.
  * 접기: [«](3123줄 COLBTN) · [»](3165줄 tr-exp) · Ctrl+B(3479줄, 입력 칸 제외) — 상태 · 기본 접힘 · 저장은 treeMin.ts.
+ * [모델 | 사전] 탭(T-P2-406g · app.js 3482 ~ 3491): 모델 화면이 트리 자료를 올리면 탭이 생기고, 사전 탭은 모델 화면이 그 자리(#tp-dict)에 사전 칸을 그린다.
+ *   좌우 화살표로 탭을 바꾼다(목업 Alt+1 · 2는 논리/물리 단축키와 겹쳐 두지 않음). 모델 탭의 #tr-tree에는 그 영역의 보기 · 엔터티 · 속성 행(ModelObjTree).
  * 초점: [«]를 누르면 [»]로, [»]를 누르면 [«]로 옮긴다(3477 · 3478줄). Ctrl+B는 초점을 옮기지 않는다(목업에 규칙 없음).
  */
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router';
 import { Icon } from './icons';
+import { ModelObjTree } from './ModelObjTree';
+import { setDictHost, setTreeTab, useTreeBridge } from './treeCmdBus';
 
 const here = (pathname: string, to: string) => (pathname === to ? { className: 'on', 'aria-current': 'page' as const } : {});
 
@@ -24,9 +28,44 @@ export function ModelTree({ min, onToggle, pathname }: { min: boolean; onToggle:
     focusNext.current = other;
     onToggle();
   };
+  const br = useTreeBridge();
+  const tabs = !!br.data;
+  const tab = tabs ? br.tab : 'm';
+  // 사전 탭 요청(openDictTab)은 접힌 트리를 펼친다
+  const lastExpand = useRef(br.expand);
+  useEffect(() => {
+    if (br.expand === lastExpand.current) return;
+    lastExpand.current = br.expand;
+    if (min) onToggle();
+  }, [br.expand]);
+  const colBtn = (
+    <button ref={colRef} className="tcol" id="tr-col" type="button" aria-expanded={!min} aria-controls="tr-full" aria-label="왼쪽 칸 접기 (Ctrl+B)" title="왼쪽 칸 접기 — 아이콘만 (Ctrl+B)" onClick={() => toggleFrom(expRef.current)}>
+      <Icon name="pclose" />
+    </button>
+  );
   return (
     <nav className="mtree" aria-label="모델 트리">
-      <div className="tpanel" id="tp-model">
+      {tabs && (
+        <div className="ltop">
+          <div className="ltabs" role="tablist" aria-label="왼쪽 칸" onKeyDown={(e) => {
+            if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+            e.preventDefault();
+            const v = tab === 'm' ? 'd' : 'm';
+            setTreeTab(v);
+            (e.currentTarget.querySelector(`[data-lt="${v}"]`) as HTMLElement | null)?.focus();
+          }}>
+            <button type="button" role="tab" id="lt-m" aria-controls="tp-model" data-lt="m" aria-selected={tab === 'm'} tabIndex={tab === 'm' ? 0 : -1} onClick={() => setTreeTab('m')}>
+              모델
+            </button>
+            <button type="button" role="tab" id="lt-d" aria-controls="tp-dict" data-lt="d" aria-selected={tab === 'd'} tabIndex={tab === 'd' ? 0 : -1} onClick={() => setTreeTab('d')}>
+              사전
+            </button>
+          </div>
+          {colBtn}
+        </div>
+      )}
+      {tabs && <div className="tpanel" id="tp-dict" role="tabpanel" aria-labelledby="lt-d" hidden={tab !== 'd'} ref={setDictHost} />}
+      <div className="tpanel" id="tp-model" hidden={tab !== 'm'}>
         <div className="tfull" id="tr-full">
           <div className="thead" id="tr-head">
             <div className="tsys">
@@ -34,16 +73,16 @@ export function ModelTree({ min, onToggle, pathname }: { min: boolean; onToggle:
                 <Icon name="db" size={14} />
                 <b>시스템 홈</b>
               </Link>
-              <button ref={colRef} className="tcol" id="tr-col" type="button" aria-expanded={!min} aria-controls="tr-full" aria-label="왼쪽 칸 접기 (Ctrl+B)" title="왼쪽 칸 접기 — 아이콘만 (Ctrl+B)" onClick={() => toggleFrom(expRef.current)}>
-                <Icon name="pclose" />
-              </button>
+              {!tabs && colBtn}
             </div>
             <div className="tsec">
               <span>업무 영역</span>
             </div>
           </div>
           {/* 업무 영역 · 객체 트리 자리 — 모델 API 작업에서 채운다 */}
-          <div className="ttree" id="tr-tree" />
+          <div className="ttree" id="tr-tree">
+            {br.data && <ModelObjTree data={br.data} />}
+          </div>
           <div className="tsep" />
           <Link className={`tl${pathname === '/model' ? ' on' : ''}`} to="/model?sys=1">
             <Icon name="compare" />
