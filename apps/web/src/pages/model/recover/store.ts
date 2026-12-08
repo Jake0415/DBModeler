@@ -164,15 +164,22 @@ export interface RecoverStore {
    * 이 탭은 부르는 즉시(동기) 막히고, 표식을 저장소에도 써서 다른 탭 · 새로 연 화면도 같은 판정. 결과 = 표식을 썼나
    */
   block(user: string, area: string, ver: number): Promise<boolean>;
-  /** 편집 가능으로 돌아옴(반려 · 회수) — 막힘을 푼다 */
-  unblock(user: string, area: string, ver: number): Promise<void>;
+  /** 이 영역 · 버전이 막힌 시각(이 탭 · 저장소 표식 중 늦은 것) — 막힘 없음 · 표식을 못 읽음 = null */
+  blockedAt(user: string, area: string, ver: number): Promise<number | null>;
+  /**
+   * 편집 가능으로 돌아옴(반려 · 회수) — since(그 판정 근거인 서버 요청을 시작한 시각) 이전에 생긴 막힘만 푼다.
+   * 그 요청 도중 다시 막혔으면(재제출 뒤 거부) 그대로 둔다. 직접 부르지 않는다 — 판정은 hiddenGate.releaseIfServerEdit 한 곳.
+   */
+  unblock(user: string, area: string, ver: number, since: number): Promise<void>;
 }
 
 export function createRecoverStore(kv: KvAdapter, opts: { now?: () => number; loadId?: string } = {}): RecoverStore {
   const now = opts.now ?? Date.now;
   const loadId = opts.loadId ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  /** 이 탭에서 막은 것(동기 판정) — 저장소 표식이 늦거나 실패해도 이 탭은 막힌다 */
-  const blockedHere = new Set<string>();
+  /** 이 탭에서 막은 것(동기 판정) · 막은 시각 — 저장소 표식이 늦거나 실패해도 이 탭은 막힌다 */
+  const blockedHere = new Map<string, number>();
+  /** 저장소 표식이 생긴 시각 — 시각 없는 표식은 0(어떤 서버 응답보다 앞섬) · 표식 없음 undefined */
+  const markAt = (m: unknown): number | undefined => (m === undefined ? undefined : typeof (m as { at?: unknown } | null)?.at === 'number' ? (m as { at: number }).at : 0);
   const isBlocked = async (c: RecoverCopy): Promise<boolean> => {
     const k = blockKey(c.user, c.area, c.ver);
     if (blockedHere.has(k)) return true;
@@ -266,21 +273,36 @@ export function createRecoverStore(kv: KvAdapter, opts: { now?: () => number; lo
     },
     async block(user, area, ver) {
       const k = blockKey(user, area, ver);
-      blockedHere.add(k);
+      const at = now();
+      blockedHere.set(k, at);
       try {
-        await kv.put(k, { at: now() });
+        await kv.put(k, { at });
         return true;
       } catch {
         return false;
       }
     },
-    async unblock(user, area, ver) {
+    async blockedAt(user, area, ver) {
       const k = blockKey(user, area, ver);
-      blockedHere.delete(k);
+      const here = blockedHere.get(k);
+      let shared: number | undefined;
       try {
-        await kv.del(k);
+        shared = markAt(await kv.get(k));
       } catch {
-        /* 표식이 남으면 다음 열기에서 다시 푼다 */
+        shared = undefined;
+      }
+      if (here === undefined && shared === undefined) return null;
+      return Math.max(here ?? 0, shared ?? 0);
+    },
+    async unblock(user, area, ver, since) {
+      const k = blockKey(user, area, ver);
+      const here = blockedHere.get(k);
+      if (here !== undefined && here < since) blockedHere.delete(k);
+      try {
+        const at = markAt(await kv.get(k));
+        if (at !== undefined && at < since) await kv.del(k);
+      } catch {
+        /* 표식이 남으면 다음 서버 응답 때 다시 판정한다 */
       }
     },
   };

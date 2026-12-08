@@ -4,6 +4,8 @@
  * 거부 시각(hiddenAt) 뒤에 받은 버전 목록으로만 사본 · 결재 상세를 다시 조회한다 — 그 전의 목록(제출본을 보던 판정)으로 캐시가 다시 채워지지 않게.
  */
 import { useQuery, type QueryClient } from '@tanstack/react-query';
+import type { RecoverStore } from '../model/recover/store';
+import type { ModelVersionList } from './modelVersionsPort';
 
 /** 열람 거부 뒤 목록 · 확정본 사본을 못 읽었을 때 다시 읽는 간격(ms) */
 export const HIDDEN_RETRY_MS = 3000;
@@ -21,6 +23,30 @@ export function useHiddenAt(areaId: string): number {
 
 /** 거부 시각 뒤에 받은 목록인가(거부가 없었으면 언제나 참) — markHidden이 목록을 비우므로 남은 목록(listAt > 0)은 거부 뒤에 받은 것 */
 export const listAfterHidden = (listAt: number, hiddenAt: number): boolean => hiddenAt === 0 || (listAt > 0 && listAt >= hiddenAt);
+
+/**
+ * 복구 사본 막힘(D-066) 해제 판정 — 막힘을 푸는 곳은 여기 하나다(TP2604f-R2-01).
+ * 푸는 근거는 '막힘이 생긴 뒤에 시작해 서버에서 새로 받은 버전 목록'뿐이다. 캐시 · placeholder · 이전 판정
+ * (예: 다른 탭이 거부 전에 받아 둔 edit 목록, 이 화면이 열리기 전 응답)으로는 풀지 않는다 —
+ * 그 목록이 오래됐으면 공유 표식이 지워져, 메모리 막힘이 없는 탭의 get · list가 결재 중 사본을 다시 준다.
+ * 1) 이 영역 · 버전이 막혀 있지 않으면 아무것도 하지 않는다(요청 없음).
+ * 2) 목록을 지금 직접 새로 받아(캐시를 거치지 않음) 지금 버전이 같은 버전 · edit(반려 · 회수)일 때만,
+ * 3) 그 요청을 시작한 시각보다 앞서 생긴 막힘만 푼다 — 요청 도중 다시 막혔으면(재제출 뒤 거부) 그대로 둔다.
+ * 목록을 못 읽거나 review · 다른 버전이면 막힘을 그대로 둔다(다음 목록 응답 때 다시 판정). 결과 = 풀었나
+ */
+export async function releaseIfServerEdit(fetchList: () => Promise<ModelVersionList>, store: RecoverStore, user: string, area: string, ver: number, now: () => number = Date.now): Promise<boolean> {
+  if ((await store.blockedAt(user, area, ver)) === null) return false;
+  const since = now();
+  let cur: ModelVersionList['items'][number] | null;
+  try {
+    cur = (await fetchList()).items[0] ?? null;
+  } catch {
+    return false;
+  }
+  if (cur?.ver !== ver || cur.state !== 'edit') return false;
+  await store.unblock(user, area, ver, since);
+  return (await store.blockedAt(user, area, ver)) === null;
+}
 
 export function markHidden(qc: QueryClient, areaId: string, now = Date.now()): void {
   qc.setQueryData(hiddenKey(areaId), now);

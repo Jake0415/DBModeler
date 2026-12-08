@@ -13,7 +13,7 @@ import type { Snapshot } from '@neodb/model-doc';
 import { useApi } from '../../context';
 import type { SnapView } from './confirmRules';
 import { fetchVersions } from './useConfirmCtl';
-import { HIDDEN_RETRY_MS, listAfterHidden, useHiddenAt, versionsKey } from './hiddenGate';
+import { HIDDEN_RETRY_MS, listAfterHidden, releaseIfServerEdit, useHiddenAt, versionsKey } from './hiddenGate';
 
 export { HIDDEN_RETRY_MS };
 import { recoverStore } from '../model/recover/store';
@@ -66,12 +66,13 @@ export function useDocSource(o: { areaId: string; state: string; snap: string | 
   const vq = useQuery({ queryKey: versionsKey(o.areaId), queryFn: () => fetchVersions(api, o.areaId), enabled: !o.perf });
   const waiting = hiddenAt > 0 && !listAfterHidden(vq.dataUpdatedAt, hiddenAt);
   useQuery({ queryKey: versionsKey(o.areaId), queryFn: () => fetchVersions(api, o.areaId), enabled: !o.perf && waiting && vq.isError, refetchInterval: HIDDEN_RETRY_MS });
-  // D-066: 지금 버전이 편집 가능(edit — 반려 · 회수 뒤)이면 열람 거부로 막은 복구 사본 읽기를 푼다(다른 탭이 막은 표식 포함)
+  // D-066: 목록이 편집 가능(edit — 반려 · 회수 뒤)으로 보이면 막힘 해제를 '판정'만 부른다. 이 목록은 캐시일 수 있어(다른 탭의 오래된 edit 등)
+  // 그것만으로 풀지 않는다 — 서버에서 새로 받은 목록으로 확인하는 releaseIfServerEdit가 정한다(TP2604f-R2-01). 새 목록 응답마다 다시 판정
   const cur = vq.data?.items[0] ?? null;
   const editVer = !o.perf && o.user && cur?.state === 'edit' && listAfterHidden(vq.dataUpdatedAt, hiddenAt) ? cur.ver : null;
   useEffect(() => {
-    if (editVer !== null && o.user) void recoverStore().unblock(o.user, o.areaId, editVer);
-  }, [editVer, o.user, o.areaId]);
+    if (editVer !== null && o.user) void releaseIfServerEdit(() => fetchVersions(api, o.areaId), recoverStore(), o.user, o.areaId, editVer);
+  }, [editVer, o.user, o.areaId, vq.dataUpdatedAt, api]);
   const view = useSnapView(o.areaId, o.snap, o.perf ? null : (vq.data ?? null), vq.dataUpdatedAt);
   const last = useRef<{ area: string; snap: string | null; src: DocSource } | null>(null);
   if (o.perf) return LIVE;

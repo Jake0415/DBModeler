@@ -13,7 +13,9 @@ import { installFlowFakes, sampleSnapshot } from './modelFixtures';
 import { AREA, AREA2, body, fakeVersions, meta, modelDoc, sentOf, snapshot, ver, type FakeVersions } from './modelVersionsServer';
 import { installCollabPort } from '../src/pages/model/collabPort';
 import { hocusPort, type LinkFactory } from '../src/pages/model/collab/hocusPort';
-import { createRecoverStore, installRecoverStore, memoryKv, recoveryKey, type RecoverStore } from '../src/pages/model/recover/store';
+import { createRecoverStore, installRecoverStore, memoryKv, recoveryKey, RECOVER_BLOCK_PREFIX, type RecoverStore } from '../src/pages/model/recover/store';
+import { releaseIfServerEdit } from '../src/pages/model-confirm/hiddenGate';
+import type { ModelVersionList } from '../src/pages/model-confirm/modelVersionsPort';
 import { FakeServer } from './collabFake';
 
 beforeAll(() => installFlowFakes());
@@ -206,5 +208,119 @@ describe('열람 거부(review-hidden) → 화면(T-P2-604f 수정 1)', () => {
     });
     await waitFor(async () => expect((await t.store.list('tmod', AREA)).map((c) => c.key)).toEqual([k3]));
     expect((await other.list('tmod', AREA)).map((c) => c.key)).toEqual([k3]);
+  });
+});
+
+describe('막힘 해제는 서버에서 새로 받은 목록으로만(T-P2-604f 수정 3 · TP2604f-R2-01)', () => {
+  it('[TP2604f-R2-01][D-066] 다른 탭이 이전 edit 목록 캐시를 가진 채 다시 들어와도 서버 응답 전에는 풀지 않음 · 응답이 review면 계속 막힘 · edit(반려)이면 그때 풀림', async () => {
+    let srv: FakeServer | null = null;
+    const factory: LinkFactory = ({ name, feed }) => {
+      srv ??= new FakeServer(name, (d) => Y.applyUpdate(d, Y.encodeStateAsUpdate(fromSnapshot(subSnap()))));
+      return srv.makeLink(feed());
+    };
+    restores.push(installCollabPort(hocusPort({ link: factory, url: () => 'ws://x/collab' })));
+    const kv = memoryKv();
+    const tabA = createRecoverStore(kv, { loadId: 'TABA' });
+    const tabB = createRecoverStore(kv, { loadId: 'TABB' });
+    restores.push(installRecoverStore(tabB));
+    const base = subSnap();
+    const k3 = recoveryKey('tmod', AREA, 3, 'OLD1');
+    await tabB.save({ user: 'tmod', area: AREA, areaName: '인사관리', ver: 3, why: '연결 끊김', base, copy: { ...base, memos: [...base.memos, memo('m-old', '예전 보관')] }, update: new Uint8Array([1]), key: k3 });
+    const mark = `${RECOVER_BLOCK_PREFIX}tmod:${AREA}:v3`;
+    const fv = fakeVersions(meOf('tmod'), {
+      versions: [ver({ ver: 3, state: 'edit', snapshot: null, docId: null }), ver({ ver: 2, state: 'confirmed', snapshot: meta({ ver: 2 }), docId: DOC2 })],
+      latestConfirmed: 2,
+      snapshots: [{ snap: snapshot({ meta: meta({ ver: 2 }), kind: 'confirmed', docId: DOC2, body: { ...body(), memos: [memo('m-v2', V2)] } }) }],
+      docs: [{ doc: modelDoc({ id: DOC2, step: 'done' }), visible: true }],
+    });
+    const cat = fakeCatalog(meOf('tmod'), [ERP], [A1]);
+    let hold: ReturnType<typeof deferred> | null = null;
+    let listDone = 0;
+    const responder: Responder = async (url, init) => {
+      const p = new URL(url, 'http://x').pathname;
+      if (p === `/api/v1/areas/${AREA}/versions`) {
+        if (hold) await hold.promise;
+        const r = await fv.responder(url, init);
+        listDone += 1;
+        return r;
+      }
+      if (/^\/api\/v1\/areas\/[^/]+\/versions/.test(p) || p.startsWith('/api/v1/approvals')) return fv.responder(url, init);
+      return cat.responder(url, init);
+    };
+    // 탭 B: v3이 편집 중(edit)일 때 모델 화면을 열어 둠 — 버전 목록(edit)이 캐시에 남는다
+    const view = renderApp(`/model?area=${AREA}`, responder);
+    await waitFor(() => expect(srv?.last.connects).toBe(1));
+    act(() => srv!.accept());
+    await waitFor(() => expect($('#rec-cmp')).not.toBeNull());
+    view.go('/error');
+    // 그 사이 v3 제출(review) · 탭 A가 열람 거부를 받아 공유 표식을 씀
+    fv.versions[0] = ver({ ver: 3, state: 'review', snapshot: null, docId: null });
+    expect(await tabA.block('tmod', AREA, 3)).toBe(true);
+    const before = listDone;
+    hold = deferred();
+    // ① 탭 B가 이전 edit 캐시를 가진 채 모델 화면에 다시 들어옴 — 서버 응답 전: 표식 그대로 · get · list가 사본을 주지 않음
+    view.go(`/model?area=${AREA}`);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 80));
+    });
+    expect(kv.data.has(mark)).toBe(true);
+    expect(await tabB.list('tmod', AREA)).toEqual([]);
+    expect(await tabB.get('tmod', k3)).toBeNull();
+    expect(listDone).toBe(before);
+    // ② 서버 응답이 review — 계속 막힘
+    const held = hold;
+    hold = null;
+    await act(async () => {
+      held.open();
+      await new Promise((r) => setTimeout(r, 80));
+    });
+    expect(listDone).toBeGreaterThan(before);
+    expect(kv.data.has(mark)).toBe(true);
+    expect(await tabB.list('tmod', AREA)).toEqual([]);
+    expect($('#rec-cmp')).toBeNull();
+    // ③ 반려 — 서버 응답이 같은 버전 edit이면 그때 풀려 사본이 다시 읽힘(공유 표식도 지워져 새로 연 탭도 읽음)
+    fv.versions[0] = ver({ ver: 3, state: 'edit', snapshot: null, docId: null });
+    await act(async () => {
+      await view.queryClient.invalidateQueries({ queryKey: ['model-versions', AREA] });
+    });
+    await waitFor(async () => expect((await tabB.list('tmod', AREA)).map((c) => c.key)).toEqual([k3]));
+    expect(kv.data.has(mark)).toBe(false);
+    expect((await createRecoverStore(kv, { loadId: 'TABC' }).list('tmod', AREA)).map((c) => c.key)).toEqual([k3]);
+    // 탭 A의 메모리 막힘은 탭 A 화면이 스스로 서버 목록으로 확인할 때만 풀린다(다른 탭 판정으로 풀지 않음)
+    expect(await tabA.list('tmod', AREA)).toEqual([]);
+  });
+
+  it('[TP2604f-R2-01][D-066] 해제 판정 함수 — 막힘이 없으면 목록을 읽지 않음 · 목록 실패 · 다른 버전 · review면 유지 · 요청 도중 다시 막히면 유지', async () => {
+    const kv = memoryKv();
+    let t = 1000;
+    const st = createRecoverStore(kv, { loadId: 'U', now: () => t });
+    const mark = `${RECOVER_BLOCK_PREFIX}tmod:${AREA}:v3`;
+    const list = (state: 'edit' | 'review', v = 3) => ({ items: [ver({ ver: v, state, snapshot: null, docId: null })] }) as unknown as ModelVersionList;
+    let calls = 0;
+    const fetchOf = (r: () => Promise<ModelVersionList>) => () => {
+      calls += 1;
+      return r();
+    };
+    // 막힘 없음 — 요청하지 않음
+    expect(await releaseIfServerEdit(fetchOf(async () => list('edit')), st, 'tmod', AREA, 3, () => t)).toBe(false);
+    expect(calls).toBe(0);
+    await st.block('tmod', AREA, 3);
+    t = 2000;
+    for (const r of [async () => Promise.reject(new Error('503')), async () => list('review'), async () => list('edit', 4)]) {
+      expect(await releaseIfServerEdit(fetchOf(r), st, 'tmod', AREA, 3, () => t)).toBe(false);
+      expect(kv.data.has(mark)).toBe(true);
+    }
+    // 요청 도중 다시 막힘(재제출 뒤 거부) — 요청 시작보다 늦은 막힘은 풀지 않음
+    const again = fetchOf(async () => {
+      t = 3000;
+      await st.block('tmod', AREA, 3);
+      return list('edit');
+    });
+    expect(await releaseIfServerEdit(again, st, 'tmod', AREA, 3, () => 2500)).toBe(false);
+    expect(kv.data.has(mark)).toBe(true);
+    expect(await st.list('tmod', AREA)).toEqual([]);
+    // 서버가 같은 버전 edit — 풀림
+    expect(await releaseIfServerEdit(fetchOf(async () => list('edit')), st, 'tmod', AREA, 3, () => 4000)).toBe(true);
+    expect(kv.data.has(mark)).toBe(false);
   });
 });
