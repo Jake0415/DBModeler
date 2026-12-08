@@ -3,7 +3,8 @@
  * 조회 전용이면 체크 · 처리 칸을 숨긴다(BH-standardize-046 · 047 · 048). 글은 모두 React 글자(마크업 해석 없음 — BH-063).
  */
 import { Link } from 'react-router';
-import { STD_ALIGN_ACTION_LABEL, STD_JUDGE_LABEL, STD_REASON_LABEL, type StdAlignAction } from '@neodb/domain';
+import { STD_ALIGN_ACTION_LABEL, STD_JUDGE_LABEL, type StdAlignAction } from '@neodb/domain';
+import { dxText, unregWord } from './dx';
 import type { StdAlignRow } from './port';
 import { ST_LOOK, actionDim, firstAction, isTodo, type ChipKey } from './rules';
 
@@ -153,7 +154,7 @@ export function StdTable(p: StdTableProps) {
                 {entRow && <span className="muted"> · 테이블명</span>}
               </td>
               <td>
-                <Two cur={r.name} next={r.proposal?.name ?? null} {...(r.st === 'unreg' && r.cand ? { note: `‘${r.cand}’ 미등록` } : {})} />
+                <Two cur={r.name} next={r.proposal?.name ?? null} {...(unregWord(r) !== null ? { note: `‘${unregWord(r)}’ 미등록` } : {})} />
               </td>
               <td className="mono">
                 <Two cur={r.phys} next={r.proposal?.phys ?? null} />
@@ -178,7 +179,7 @@ export function StdTable(p: StdTableProps) {
                 </td>
               )}
               <td className="dx">
-                <b>{r.code}</b> {r.reason ? STD_REASON_LABEL[r.reason] : ''}
+                <b>{r.code}</b> {dxText(r)}
               </td>
             </tr>
           );
