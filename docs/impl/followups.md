@@ -586,5 +586,6 @@
 | F-579 | 낮음 | 406k 계약 시험이 applied · recovered 예시의 replayed 값(false · true)을 단언하지 않음(TP2406k-R1-01) | 계약 | 열림 |
 | F-580 | 낮음 | 606 s25가 407 startCollab(포트 0 · 임의 비밀)을 못 써 고정 포트판 startFixedCollab을 따로 둠 → collab-server.ts startCollab에 포트 · 비밀 파일 옵션(F-574와 함께) | QA | 열림 |
 | F-581 | 중간 | 502 통합 시험 ⑤ · ⑥에서 회수 SQL · 잠금 대기 확인이 실패하면 갈고리가 풀리지 않아 짓기 트랜잭션이 열린 채 남음 → finally에서 풀고 짓기 · 알림 끝까지 기다림(TP2502-R3-01) | BE | 열림 |
+| F-582 | 중간 · 406 후속 | /model?snap= 에서 띠 · 배지 · 머리는 사본 기준이지만 캔버스는 아직 작업본을 그림(사본 body 조회 전용 그리기 · fromSnapshot 미구현) — 603w 보고 | FE | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
