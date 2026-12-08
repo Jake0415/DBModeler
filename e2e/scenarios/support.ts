@@ -266,7 +266,7 @@ export async function noteGap(gaps: string[], label: string, check: () => Promis
 
 /** gapExpect가 돌려주는 단언 — expect의 같은 이름 단언을 부르고, 맞으면 true · 다르면 gaps에 넣고 false */
 type GapMatcher = (...args: unknown[]) => Promise<boolean>;
-type GapMatcherName = 'toBe' | 'toEqual' | 'toContain' | 'toBeNull' | 'toBeGreaterThan' | 'toHaveText' | 'toContainText' | 'toHaveAttribute' | 'toHaveCount' | 'toHaveURL' | 'toBeVisible' | 'toBeDisabled' | 'toBeEnabled';
+type GapMatcherName = 'toBe' | 'toEqual' | 'toContain' | 'toBeNull' | 'toBeGreaterThan' | 'toHaveText' | 'toContainText' | 'toHaveAttribute' | 'toHaveCount' | 'toHaveURL' | 'toBeVisible' | 'toBeDisabled' | 'toBeEnabled' | 'toBeFocused';
 export type GapMatchers = Record<GapMatcherName, GapMatcher> & { not: Record<GapMatcherName, GapMatcher> };
 
 /**
