@@ -25,6 +25,8 @@ import { applyStd, createTermRequest, findOpenTermDoc, listStdAll, previewStd, s
 import { CHIPS, HOLD_TEXT, applyFlash, barSummary, chipCount, defaultChecked, emptyText, excludedAll, firstAction, isRequest, parseStdSearch, rowMatches, stateFailure, termRequestItems, urlF, type ChipKey, type Sel } from './rules';
 import { StdTable, type Recorded } from './StdTable';
 import { ApplyDialog, ExDialog, NaDialog, type ApplyPickView } from './StdDialogs';
+import { applyPrimary, bandClosed, bandCur, bandEnts, bandShown, bandSteps, closeBand } from './band';
+import { FlowBand } from './FlowBand';
 
 export const STD_KEY = ['std-align'] as const;
 const POLL_MS = 3000;
@@ -216,6 +218,33 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   const ruleN = rows.filter((r) => r.st === 'rule').length;
   const noDictN = rows.filter((r) => r.st === 'comb' || r.st === 'unreg').length;
   const doneRows = rows.filter((r) => r.code === 'T-DONE' && r.actions.includes('apply_term'));
+
+  // ---- ‘처음 표준화’ 진행 띠(BH-054 · 060 — band.ts) ----
+  const [closedNow, setClosedNow] = useState<ReadonlySet<string>>(new Set());
+  const bandOn =
+    !!head && head.state !== 'building' && head.state !== 'failed' && ver === v.ver && bandShown(v, area!.off, closedNow.has(areaId) || bandClosed(me.id, areaId));
+  const bandCounts = head?.counts;
+  const bandBase = bandOn && bandCounts ? { ...bandEnts(rows), counts: bandCounts } : null;
+  const bandStepNo = bandBase ? bandCur({ ents: bandBase.ents, apply: bandBase.counts.okapply, left: bandBase.counts.left }) : null;
+  /** [선택 적용] 주 버튼 모양(BH-060) · 켜져 있어 보이는 중인가(띠 noPrimary — 목업 applyMain) */
+  const applyPri = applyPrimary(bandStepNo, bar);
+  const bandNoPrimary = (doneRows.length > 0 && !readOnly) || (!readOnly && anySelectable && applyPri && picksMap.size > 0);
+  const band = bandBase
+    ? bandSteps({
+        area: areaId,
+        state: v.state,
+        ...bandBase,
+        noRole: !canEditPerm,
+        noSubmit: !canEditPerm || !canUser(ctx, actor, 'model.submit', target),
+        noPrimary: bandNoPrimary,
+      })
+    : null;
+  const closeFlowBand = () => {
+    closeBand(me.id, areaId);
+    setClosedNow((s) => new Set([...s, areaId]));
+    toast('‘처음 표준화’ 진행 띠를 닫았습니다 — 이 영역에서는 다시 보이지 않습니다. 마이페이지 › 환경에서 다시 켤 수 있습니다', 'info');
+    setTimeout(() => document.querySelector<HTMLElement>('#chips .chip.on, #chips .chip')?.focus(), 0);
+  };
 
   // ---- 창 ----
   const [dlg, setDlg] = useState<null | 'ex' | 'na'>(null);
@@ -660,6 +689,11 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
           </div>
         </div>
       )}
+      {band && (
+        <div id="flow-slot">
+          <FlowBand steps={band.steps} cur={band.cur} why={band.why} noRole={!canEditPerm} onClose={closeFlowBand} onDim={(w) => toast(w, 'info')} />
+        </div>
+      )}
       {doneRows.length > 0 && !readOnly && (
         <div className="pad u-pb-0" id="done-band">
           <div className="banner success">
@@ -855,7 +889,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
                 )}
               </div>
               <span className="grow" />
-              <button className="btn sm primary" id="sd-apply" aria-disabled={!picksMap.size || undefined} aria-describedby={!picksMap.size ? 'sd-n' : undefined} onClick={() => void openApply()}>
+              <button className={`btn sm${applyPri ? ' primary' : ''}`} id="sd-apply" aria-disabled={!picksMap.size || undefined} aria-describedby={!picksMap.size ? 'sd-n' : undefined} onClick={() => void openApply()}>
                 {chosenVis.length ? '선택 적용' : `기록 ${recRows.length}건 적용`}
               </button>
               <button className="btn sm" id="sd-ex" disabled={!chosenVis.length} aria-describedby={!chosenVis.length ? 'sd-n' : undefined} onClick={() => setDlg('ex')}>
