@@ -58,6 +58,7 @@
 | [D-044](decisions/D-044-p2-605-assign-widen-test-seed.md) | 업무 담당 할당 넓히기는 409 유지(목업 gateHigh · D-017), 시험 할당은 시드 명령 e2e:seed:areas(개발 · e2e DB만) — D-043의 ‘605 API로 할당’ 대체 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 | [D-045](decisions/D-045-p2-602a-judge-failclosed-split.md) | 602a: 판정 없으면 신청 막음 503(fail closed), 603 계약 공백은 602a2로 분리, phys · xtype은 F-481 · 482, 602a2 다음 버전 시작은 멱등 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 | [D-046](decisions/D-046-p2-403-accept-after-fix4.md) | 403 수정 4 뒤 채택 — 적재 경로 statement_timeout 회귀(R4-01)는 F-495로 403b에서 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
+| [D-047](decisions/D-047-p2-703b-accept-fake-server-residual.md) | 703b 수정 2 뒤 채택 — 가짜 서버 기준 판정 남은 차이는 F-496으로 704에서 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 | 모델 화면 담당 모델 변경 | 처음 표준화 흐름 수정 2회차(L3) | Fable 5.2 사용 한도(11/29 07시 재설정)로 중단 → **Opus 5.5 · high로 이어 감** | 아니오 | 확인됨 | 확인 — Opus 5.5로 이어 가기 (사용자 2026-11-26) |
 | [고객 모델 요청 M-1 ~ M-9](../ux/review/model-requests/01-summary.md) | 중복 속성 해소 · 엑셀 최소 검증 · ‘추가만’ · PK 삭제 · 모델 검증 · 승인본 DDL · 표기 · 우선순위(LG-R07 · LG-R05 → W1) | 목업 동작 변경 + 26 §6-1 · 6-2 결정 변경 + 우선순위 변경 | 아니오 | 확인됨 | 확인 — 9개 모두 권장안대로, 목업 반영 지시 (사용자 2026-11-25) |
 
@@ -200,7 +201,7 @@
 | T-P2-302c | 엑셀 가져오기 새 영역 설명(BH-import-excel-068 — 304 발견) | P2 | BE | L1 | 병합됨 | 416af6a · G4 build · tc · lint · vitest 3862 · integ 499 · 리뷰 통과(F-465) | claude-opus-5-5 · medium | [지시서](specs/T-P2-302c.md) |
 | T-P2-304 | 시나리오 S-15 엑셀 정의서 가져오기(역할 시나리오) | P2 | 역할 시나리오 QA | L2 | 병합됨 | d220a96 · S-15 12/12 · G4 build · tc · lint · vitest(불안정 2건 F-447 — 단독 68/68) · F-457(602 뒤) | claude-opus-5-5 · medium | [지시서](specs/T-P2-304.md) |
 | T-P2-702 | outputs BE — DDL · 테이블 정의서(worker) · 준수율 · 내려받기 감사 | P2 | BE | L3 | 병합됨 | 25fbd65 + e8c67a4(G4 NamingTemplateRef 수정) · G4 통과(불안정 F-447 · F-111 단독 재실행 통과, F-479) | claude-opus-5-5 · medium | [지시서](specs/T-P2-702.md) |
-| T-P2-703b | 703 화면 임시 손 타입 · 가짜 서버를 실제 계약 타입으로(F-433 · F-442 · F-446) | P2 | FE | L1 | 리뷰 중 | 수정 2 05f2585(가짜 서버 docId · 본문 검사, 91 통과) · 재리뷰 2 sol medium | claude-opus-5-5 · medium | [지시서](specs/T-P2-703b.md) |
+| T-P2-703b | 703 화면 임시 손 타입 · 가짜 서버를 실제 계약 타입으로(F-433 · F-442 · F-446) | P2 | FE | L1 | 병합 대기 | 재리뷰 2: 03 고쳐짐 · 02 가짜 서버 남은 차이 → D-047 채택 · F-496(704) · 병합은 진행 중 G4 뒤 | claude-opus-5-5 · medium | [지시서](specs/T-P2-703b.md) |
 | T-P2-605a | 업무 검토 계약 — iam.user_areas · act attach_final · biz_unassigned(F-438) | P2 | 계약 | L2 | 병합됨 | 8af6fe7 · G4 통과(vitest 3959 · 통합 508 · api:check) | claude-opus-5-5 · medium | [지시서](specs/T-P2-605a.md) |
 | T-P2-605 | 업무 검토 단계 BE + FE · 모델 문서 부수 효과 포트 | P2 | BE + FE | L3 | 병합 중 | 재리뷰 1: 02 · 03 고쳐짐, 01 남은 잠금 순서(시험 도구) → F-492 [속도] · 1fafe85 병합 · G4는 602a 시험 맞춤과 함께 | claude-opus-5-5 · medium | [지시서](specs/T-P2-605.md) |
 | T-P2-602a | modelCheck · stdJudge · check_ver · F-379 · collab RPC 상수 + 603 계약 공백(F-455) | P2 | 계약 | L3 | 병합 중 | G4: build · tc · lint · vitest 4156 · api:check 통과 / 통합 702 outputs.test 1파일 실패(0011 check_ver CHECK) → 브랜치에서 시험 맞춤 중, push 보류 | claude-opus-5-5 · medium | [지시서](specs/T-P2-602a.md) |
