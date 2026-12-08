@@ -7,7 +7,7 @@ import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import * as Y from 'yjs';
 import { latestCheckpoint, schema, updatesAfter, type DbTx } from '@neodb/db';
 import {
-  buildImport, entitiesMap, importLowName, isLive, liveItems, type BatchRequest, type BatchReviewItem, type ImportExcelPayload,
+  buildImport, entitiesMap, importLowName, isLive, liveItems, relationsMap, type BatchRequest, type BatchReviewItem, type ImportExcelPayload,
 } from '@neodb/model-doc';
 import { BatchError, type BatchKindHandler, type ReviewKind } from '../types.js';
 import { replyOf, rowsOf } from './shared.js';
@@ -80,7 +80,10 @@ export const importExcelKind: BatchKindHandler = {
     }
     // 대상 문서의 이름 충돌(논리명 · 물리명 — TP2403b-03). 빌더의 물리명 판정과 합친다
     const clash: BatchReviewItem[] = importNameClashes(p, nameEntitiesOf(doc)).map((id) => ({ id, kind: 'entity', why: 'same-name' }));
+    const relsBefore = new Set(relationsMap(doc).keys());
     const built = buildImport(doc, { batchId: p.batchId, draft: p.draft, plan: p.plan, otherEntities: p.otherEntities, reviveEntities: p.reviveEntities, by: req.actor.id });
+    // 기존 id를 다시 쓴 관계(지운 관계 되살림 · 칸 덮어쓰기 — F-501)도 동료 편집 보호 대상(§13.1 · TP2707f-02)
+    for (const id of built.createdIds) if (relsBefore.has(id)) watch.set(id, 'relation');
     const review = new Map<string, BatchReviewItem>();
     for (const r of [...built.review, ...clash]) if (!review.has(r.id)) review.set(r.id, r);
     return {

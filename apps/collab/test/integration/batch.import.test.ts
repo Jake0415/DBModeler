@@ -327,6 +327,12 @@ describe('통합: 서버 묶음 적용 끝점(T-P2-403b)', () => {
       payload: { changeBatchId: cb, alsoRemove: [], removeIds },
     });
     const seqOf = async () => Number((await w.sql<{ s: string | null }>(`select max(seq_to) as s from model.change_batches where area_id = $1`, [areaId]))[0]!.s ?? 0);
+    const createdOf = async (cb: string) => (await w.sql<{ created_ids: string[] }>(`select created_ids from model.change_batches where id = $1`, [cb]))[0]!.created_ids;
+    // 취소 대상 = 저장된 묶음 항목(created_ids) 중 지금 살아 있는 것(api undoRemoveSet — 고친 항목 · 함께 지우기 없음일 때와 같음, TP2707f-04)
+    const removeOf = async (cb: string, doc: Y.Doc) => {
+      const l = liveItems(doc), ids = new Set([...l.entities.flatMap((e) => [e.id, ...e.attrs.map((a) => a.id)]), ...l.relations.map((x) => x.id)]);
+      return (await createdOf(cb)).filter((id) => ids.has(id));
+    };
     const b1 = await importBatch(areaId, ['RV_A']);
     const r1 = await post(areaId, await importReq(areaId, b1));
     expect(r1.status, JSON.stringify(r1.body)).toBe(200);
@@ -334,7 +340,7 @@ describe('통합: 서버 묶음 적용 끝점(T-P2-403b)', () => {
     const a1 = liveItems(c.doc).entities.find((e) => e.phys === 'RV_A')!;
     const rel1 = liveItems(c.doc).relations.find((x) => x.to === a1.id)!;
     expect(r1.body!.linkedRelIds).toEqual([rel1.id]);
-    const u1 = await post(areaId, await undoReq(b1, r1.body!.changeBatchId as string, [a1.id, ...a1.attrs.map((a) => a.id), rel1.id], await seqOf()));
+    const u1 = await post(areaId, await undoReq(b1, r1.body!.changeBatchId as string, await removeOf(r1.body!.changeBatchId as string, c.doc), await seqOf()));
     expect(u1.status, JSON.stringify(u1.body)).toBe(200);
     await waitFor(() => liveItems(c.doc).relations.length === 0, 10_000, '취소 반영');
 
@@ -347,12 +353,45 @@ describe('통합: 서버 묶음 적용 끝점(T-P2-403b)', () => {
     expect(live.entities.find((e) => e.phys === 'RV_A')!.attrs.map((a) => a.id)).toEqual(a1.attrs.map((a) => a.id));
     expect(live.relations[0]).toMatchObject({ id: rel1.id, from: rel1.from, to: a1.id, fk: rel1.fk });
     expect(relationsMap(c.doc).size).toBe(1); // 지운 채 남은 옛 관계 · 새 관계 중복 없음
+    // 되살린 관계는 두 번째 묶음 몫 — 저장된 created_ids · 문서 imp(TP2707f-04)
+    const cb2 = r2.body!.changeBatchId as string;
+    expect(await createdOf(cb2)).toContain(rel1.id);
+    expect(relationsMap(c.doc).get(rel1.id)!.get('imp')).toBe(b2.id);
 
-    const u2 = await post(areaId, await undoReq(b2, r2.body!.changeBatchId as string, [a1.id, ...a1.attrs.map((a) => a.id), rel1.id], await seqOf()));
+    const rm2 = await removeOf(cb2, c.doc);
+    expect(rm2).toContain(rel1.id);
+    const u2 = await post(areaId, await undoReq(b2, cb2, rm2, await seqOf()));
     expect(u2.status, JSON.stringify(u2.body)).toBe(200);
     await waitFor(() => liveItems(c.doc).relations.length === 0, 10_000, '다시 취소 반영');
     expect((relationsMap(c.doc).get(rel1.id)!.get('del') as { grp: string }).grp).toBe(u2.body!.changeBatchId);
     expect(relationsMap(c.doc).size).toBe(1);
+    expect(await w.sql(`select undone_by from model.change_batches where id = $1`, [cb2])).toEqual([{ undone_by: u2.body!.changeBatchId }]);
+    expect(await w.sql(`select status, rev from intake.batches where id = $1`, [b2.id])).toEqual([{ status: 'undone', rev: '3' }]);
+  });
+
+  it('[TP2707f-02][ARCH-13.1] 동료 편집 보호 — 기준 순번 뒤 되살릴 지운 관계만 고쳤으면 다시 가져오기는 409 plan_changed(review = 그 관계)', async () => {
+    const areaId = await existingArea('관계 보호');
+    const b1 = await importBatch(areaId, ['RW_A']);
+    const r1 = await post(areaId, await importReq(areaId, b1));
+    expect(r1.status, JSON.stringify(r1.body)).toBe(200);
+    const c = await open('mod2', areaId);
+    const a1 = liveItems(c.doc).entities.find((e) => e.phys === 'RW_A')!;
+    const relId = liveItems(c.doc).relations.find((x) => x.to === a1.id)!.id;
+    const undo = {
+      ...fixture, kind: 'restore', requestKey: batchRequestKey('restore', b1.id, 2), baseSeq: 1, expect: { importBatchId: b1.id, importBatchRev: 2 },
+      actor: { id: 'mod', name: '시험 mod', sessRev: await sessRev('mod') },
+      audit: { act: '모델 엑셀 가져오기 취소', kind: 'work', target: `정의서.xlsx (${b1.id})`, why: '항목', sysCode: 'HR' },
+      payload: { changeBatchId: r1.body!.changeBatchId, alsoRemove: [], removeIds: [a1.id, ...a1.attrs.map((a) => a.id), relId] },
+    };
+    expect((await post(areaId, undo)).status).toBe(200);
+    await waitFor(() => liveItems(c.doc).relations.length === 0, 10_000, '취소 반영');
+    // 미리 보기(기준 순번 2) 뒤 동료가 지운 관계 하나만 고친다
+    relationsMap(c.doc).get(relId)!.set('name', '동료 고침');
+    await waitFor(() => c.lastAckSeq === 3, 10_000, '관계 고침 저장');
+    const b2 = await importBatch(areaId, ['RW_A'], { revive: { RW_A: a1.id } });
+    const r2 = await post(areaId, await importReq(areaId, b2, { baseSeq: 2 }));
+    expect(r2).toMatchObject({ status: 409, body: { code: 'plan_changed', review: [{ id: relId, kind: 'relation', why: 'changed' }] } });
+    expect(await count('model.change_batches', 'area_id = $1 and kind = $2', [areaId, 'import_excel'])).toBe(1);
   });
 
   it('[RV-R02][ARCH-13.1] 연결 없는 문서도 적재해 적용 → 접속하면 보인다 · 재시작 뒤 적재에 묶음이 들어 있다', async () => {
