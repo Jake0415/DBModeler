@@ -9,10 +9,12 @@ import { area, fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
 import { installFlowFakes, makePerfSnapshot, sampleSnapshot, useMemoryPort } from './modelFixtures';
 import type { MemoryPortOptions } from '../src/pages/model/collabPort';
-import { TREE_CMD_KEY, sendTree, stashTreeCmd } from '../src/shell/treeCmdBus';
+import { TREE_CMD_KEY, publishTree, sendTree, stashTreeCmd } from '../src/shell/treeCmdBus';
 import { ENT_MIME } from '../src/shell/ModelObjTree';
 import { TERM_MIME } from '../src/pages/model/dict/DictTab';
 import { REF_LATER } from '../src/pages/model/views/useModelG';
+import ELK from 'elkjs/lib/elk.bundled.js';
+import { setLayoutEngineFactory, type LayoutEngine } from '../src/pages/model/canvas/layout';
 
 beforeAll(() => installFlowFakes());
 let restores: Array<() => void> = [];
@@ -22,6 +24,7 @@ afterEach(() => {
   restores = [];
   localStorage.clear();
   sessionStorage.clear();
+  publishTree(null);
 });
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
@@ -68,6 +71,7 @@ async function open(path: string, who = 'tmod', o: { port?: MemoryPortOptions } 
     const seg = u.pathname.split('/');
     if (seg.length === 6 && seg[3] === 'dictionary') {
       const id = decodeURIComponent(seg[5]!);
+      if (seg[4] === 'term' && id === 'tfail') return { status: 500, body: {} };
       if (seg[4] === 'term') return id === 't1' ? { status: 200, body: { id, kind: 'term', relations: { domain: { id: 'd-code2', name: '코드C2', abbr: '', kind: 'domain' } } } } : { status: 200, body: { id, kind: 'term', relations: { domain: null } } };
       if (seg[4] === 'domain') return { status: 200, body: { id, kind: 'domain', domain: { dataType: 'C', length: 2, scale: null } } };
     }
@@ -613,5 +617,92 @@ describe('권한 — 9계정(R-17 · 406과 같은 표)', () => {
     expect(b.title).toBe('담당 시스템이 아니라 편집할 수 없습니다');
     fireEvent.click(b);
     expect(toasts()).toContain('담당 시스템이 아니라 편집할 수 없습니다');
+  });
+});
+
+describe('수정 1 — 리뷰 지적(TP2406g-01 ~ 05)', () => {
+  const vpos = (c: Parameters<typeof itemsOf>[0], v: string) => itemsOf(c).views.find((x) => x.id === v)!.pos;
+  it('[BH-model-115][BH-model-393][DG-R01][TP2406g-01] 사용자 보기 자동 배치 = 그 보기 엔터티만 · Shift+방향키는 보기 밖 엔터티를 보기에 넣지 않음', async () => {
+    restores.push(setLayoutEngineFactory(async () => new ELK() as unknown as LayoutEngine));
+    const { control } = await open('/model?area=a1&view=v1');
+    fireEvent.click($('#b-layout')!);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '자동 배치 적용' }));
+    await waitFor(() => expect(toasts()).toContain('계층 자동 배치를 적용했습니다 · 모든 접속자에게 반영 · Ctrl+Z로 되돌리기'));
+    expect(toasts()).toContain('자동 배치 계산 중 — 엔터티 1개 · 별도 작업자에서 계산해 편집은 막지 않습니다');
+    expect(vpos(control, 'v1').map((p) => p.entity)).toEqual(['e-ord']);
+    expect(nodeIds()).toEqual(['e-ord']);
+    // 트리에서 보기 밖 엔터티를 고른 뒤 캔버스에서 Shift+방향키 — 보기 소속은 그대로
+    fireEvent.click(row('e:e-cust'));
+    expect($('#sel-info')!.textContent).toBe('선택: 고객');
+    fireEvent.keyDown($('#cv')!, { key: 'ArrowRight', shiftKey: true });
+    expect(vpos(control, 'v1').map((p) => p.entity)).toEqual(['e-ord']);
+    expect(nodeIds()).toEqual(['e-ord']);
+    // 보기 안 엔터티는 그대로 16px 이동
+    fireEvent.click(row('e:e-ord'));
+    const x0 = vpos(control, 'v1')[0]!.x;
+    fireEvent.keyDown($('#cv')!, { key: 'ArrowRight', shiftKey: true });
+    expect(vpos(control, 'v1')).toMatchObject([{ entity: 'e-ord', x: x0 + 16 }]);
+  });
+  it('[BH-model-403][TP2406g-02] 트리 속성 행 삭제 = 그 행의 속성(이름 · 물리명이 같은 첫 속성이 아님)', async () => {
+    const seed = viewSnap();
+    const cust = seed.entities.find((e) => e.id === 'e-cust')!;
+    cust.attrs.push({ ...cust.attrs.find((a) => a.id === 'a-cnm')!, id: 'a-dup' });
+    const { control } = await openC('/model?area=a1', 'tmod', { port: { seed } });
+    fireEvent.click(within(row('e:e-cust')).getByRole('button', { name: '속성 펼치기' }));
+    fireEvent.click(menuCmd('a:a-dup', 'delete'));
+    await waitFor(() => expect(toasts()).toContain('‘고객명’을 삭제했습니다'));
+    expect(itemsOf(control).entities.find((e) => e.id === 'e-cust')!.attrs.map((a) => a.id)).toEqual(['a-cno', 'a-cnm', 'a-amt']);
+  });
+  it('[BH-model-417][R-17][TP2406g-03] 다른 화면 트리에서 고른 명령 → 모델 화면 도착 후 실행(StrictMode)', async () => {
+    const mp = useMemoryPort({ seed: viewSnap() });
+    restores.push(mp.restore);
+    const f = fakeCatalog(meOf('tmod'), [ERP, RQ], [A1, R1]);
+    const v = renderApp('/model?area=a1', f.responder, undefined, undefined, { strict: true });
+    await waitFor(() => expect($('#world .react-flow__node')).toBeTruthy());
+    v.go('/system');
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/system'));
+    // 모델 화면을 떠나도 마지막 영역의 객체 행은 남는다(사전 탭은 모델 화면에서만)
+    await waitFor(() => expect(row('e:e-ord')).toBeTruthy());
+    expect($('#lt-d')).toBeNull();
+    fireEvent.click(menuCmd('e:e-ord', 'addattr'));
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/model?area=a1&focus=e-ord'));
+    await waitFor(() => expect($('#n-e-ord .attr-in')).toBeTruthy());
+    expect(sessionStorage.getItem(TREE_CMD_KEY)).toBeNull();
+  });
+  it('[BH-model-417][TP2406g-03] 남은 객체 행은 올린 사용자에게만', async () => {
+    await open('/model?area=a1');
+    cleanup();
+    const f = fakeCatalog(meOf('tview'), [ERP, RQ], [A1, R1]);
+    renderApp('/system', f.responder);
+    await waitFor(() => expect($('#tr-tree')).toBeTruthy());
+    expect($('#tr-obj')).toBeNull();
+  });
+  it('[MD-50][BH-model-076][TP2406g-04] 폐기 용어를 끌어 놓으면 약어 · 도메인 없이 이름만 · 도메인 조회 실패면 속성을 추가하지 않음', async () => {
+    const { control } = await openC('/model?area=a1');
+    const attrsOf = () => itemsOf(control).entities.find((e) => e.id === 'e-prod')!.attrs;
+    const retired: DictSearchItem = { ...T('t9', '폐기말', 'OLD_W', '코드C2'), status: 'retired' };
+    fireEvent.drop($('#n-e-prod')!, { dataTransfer: dt({ [TERM_MIME]: JSON.stringify(retired) }) });
+    await waitFor(() => expect(attrsOf()).toHaveLength(1));
+    expect(attrsOf()[0]).toMatchObject({ name: '폐기말', phys: '', dom: null, type: null });
+    expect(toasts()).toContain('‘폐기말’ 용어는 폐기돼 약어 · 도메인 없이 이름만 추가했습니다 — 미준수로 집계됩니다');
+    const fail = T('tfail', '실패말', 'FAIL_W', '코드C2');
+    fireEvent.drop($('#n-e-prod')!, { dataTransfer: dt({ [TERM_MIME]: JSON.stringify(fail) }) });
+    await waitFor(() => expect(toasts()).toContain('‘실패말’ 용어의 도메인을 읽지 못해 속성을 추가하지 않았습니다 — 다시 시도하세요'));
+    expect(attrsOf()).toHaveLength(1);
+    expect(toasts().some((t) => t?.startsWith('‘실패말’을 상품에 속성으로 추가했습니다'))).toBe(false);
+  });
+  it('[BH-model-369][BH-model-370][PN-31G][TP2406g-05] 표 모드 — [다이어그램]·[표]는 툴바 직계(숨김 규칙 밖) · 캔버스 본체 inert · 닫으면 [다이어그램]으로 초점', async () => {
+    await open('/model?area=a1');
+    fireEvent.click($('#b-grid')!);
+    await waitFor(() => expect($('#grid')).toBeTruthy());
+    // model.css: body.gridmode .cv-toolbar > :not(#vw) { display:none } — #vw가 툴바 직계여야 남는다
+    expect($('#vw')!.parentElement).toBe($('.cv-toolbar'));
+    expect($('#world')!.hasAttribute('inert')).toBe(true);
+    expect($('#cv')!.tabIndex).toBe(-1);
+    fireEvent.click($('#vw [data-v="erd"]')!);
+    await waitFor(() => expect($('#grid')).toBeNull());
+    expect($('#world')!.hasAttribute('inert')).toBe(false);
+    expect($('#cv')!.tabIndex).toBe(0);
+    await waitFor(() => expect(document.activeElement).toBe($('#vw [data-v="erd"]')));
   });
 });

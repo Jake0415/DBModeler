@@ -18,6 +18,8 @@ export interface TreeCmd {
   area: string;
   kind?: string;
   id?: string | null;
+  /** 트리 행의 속성 id(같은 작업본에서 대상을 정확히 고름 — TP2406g-02) */
+  aid?: string | null;
   akey?: { n: string; p: string } | null;
   rkey?: { f: string; t: string } | null;
   view?: string | null;
@@ -96,9 +98,14 @@ export interface TreeData {
   selected: string | null;
   /** 편집 명령을 흐리게 하는 이유(null = 편집 가능 · 'hidden' = 역할 없음) */
   editWhy: string | null | 'hidden';
+  /** 올린 사용자 — 모델 화면을 떠나도 남는 행은 이 사용자에게만 보인다 */
+  user: string;
 }
 interface BridgeState {
+  /** 마지막으로 연 영역의 트리 자료 — 모델 화면을 떠나도 남아 다른 화면 트리에서도 명령을 고를 수 있다(TP2406g-03) */
   data: TreeData | null;
+  /** 모델 화면이 지금 열려 있나(사전 탭 · 화면 연동은 열려 있을 때만) */
+  onPage: boolean;
   tab: 'm' | 'd';
   /** 사전 탭 검색어 요청(번호가 바뀌면 화면이 받아 쓴다) */
   dictQ: { q: string | null; focus: boolean; n: number };
@@ -106,7 +113,7 @@ interface BridgeState {
   /** 트리를 펼쳐 달라는 요청 번호 */
   expand: number;
 }
-let state: BridgeState = { data: null, tab: 'm', dictQ: { q: null, focus: false, n: 0 }, dictHost: null, expand: 0 };
+let state: BridgeState = { data: null, onPage: false, tab: 'm', dictQ: { q: null, focus: false, n: 0 }, dictHost: null, expand: 0 };
 const subs = new Set<() => void>();
 const set = (p: Partial<BridgeState>) => {
   state = { ...state, ...p };
@@ -118,7 +125,9 @@ const subscribe = (f: () => void) => {
 };
 export const useTreeBridge = (): BridgeState => useSyncExternalStore(subscribe, () => state, () => state);
 export const bridgeState = (): BridgeState => state;
-export const publishTree = (data: TreeData | null): void => set(data ? { data } : { data: null, tab: 'm' });
+export const publishTree = (data: TreeData | null): void => set(data ? { data, onPage: true } : { data: null, onPage: false, tab: 'm' });
+/** 모델 화면을 떠남 — 객체 행은 남기고 사전 탭만 닫는다 */
+export const leaveTree = (): void => set({ onPage: false, tab: 'm' });
 export const setTreeTab = (tab: 'm' | 'd'): void => set({ tab });
 export const setDictHost = (el: HTMLElement | null): void => {
   if (state.dictHost !== el) set({ dictHost: el });

@@ -194,4 +194,3 @@ function NameInput({ name, err, onChange }: { name: string; err: string | null; 
     </>
   );
 }
-

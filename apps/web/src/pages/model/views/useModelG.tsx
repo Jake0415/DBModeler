@@ -16,11 +16,11 @@ import { meToActor, rulesCtxFor } from '../../../session/access';
 import { ConfirmDialog } from '../../../shell/ConfirmDialog';
 import type { ToastAction } from '../../../shell/Toast';
 import { ENT_MIME } from '../../../shell/ModelObjTree';
-import { bridgeState, openDictTab, publishTree, setTreeHandler, setTreeTab, takeTreeCmd, useTreeBridge, type TreeEvent } from '../../../shell/treeCmdBus';
+import { bridgeState, leaveTree, openDictTab, publishTree, setTreeHandler, setTreeTab, takeTreeCmd, useTreeBridge, type TreeEvent } from '../../../shell/treeCmdBus';
 import { josa } from '../../system/areaRules';
 import type { CanvasHandle } from '../canvas/Canvas';
 import type { Layout } from '../canvas/toFlow';
-import { domainOfTerm } from '../dictPort';
+import { activeTerm, domainOfTerm } from '../dictPort';
 import * as ed from '../edits';
 import type { EditAccess } from '../modelRules';
 import { hooks } from '../registry';
@@ -170,7 +170,7 @@ export function useModelG(d: GDeps) {
   function closeGrid() {
     setGrid((g) => {
       if (!g) return g;
-      if (tabWas.current === 'd' && bridgeState().data) setTreeTab('d');
+      if (tabWas.current === 'd' && bridgeState().onPage) setTreeTab('d');
       const back = gridFrom.current;
       gridFrom.current = null;
       requestAnimationFrame(() => {
@@ -182,7 +182,13 @@ export function useModelG(d: GDeps) {
   }
   useEffect(() => {
     document.body.classList.toggle('gridmode', grid);
-    return () => document.body.classList.remove('gridmode');
+    // 표가 덮은 캔버스 본체(노드 · 선)는 탭 순서에서 뺀다(TP2406g-05)
+    const w = document.getElementById('world');
+    w?.toggleAttribute('inert', grid);
+    return () => {
+      document.body.classList.remove('gridmode');
+      w?.removeAttribute('inert');
+    };
   }, [grid]);
   // Ctrl+F — 왼쪽 열(트리 · 사전) 안에서는 그쪽이 키를 가진다(BH-model-227)
   useEffect(() => {
@@ -204,15 +210,20 @@ export function useModelG(d: GDeps) {
     const e = x.items.entities.find((y) => y.id === eid);
     if (!e || !x.guard()) return;
     if (e.ref) return x.toast(`‘${e.name}’${jr(e.name, '은/는')} 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다`, 'info');
-    const r = t.domainName ? await domainOfTerm(x.api, t) : ({ ok: true, dt: null } as const);
+    // 폐기 용어는 약어 · 도메인을 쓰지 않는다 — 406 속성 입력과 같은 규칙(activeTerm · TP2406g-04)
+    const at = activeTerm(t);
+    const r = at?.domainName ? await domainOfTerm(x.api, at) : ({ ok: true, dt: null } as const);
     const y = L.current;
     if (!y.guard()) return; // 기다리는 사이 잠겼거나 권한이 회수됐으면 쓰지 않는다
     if (!y.items.entities.some((z) => z.id === eid)) return y.toast('이 객체를 찾지 못했습니다 — 이름이 바뀌었거나 삭제됐습니다', 'danger');
-    const aid = ed.addAttribute(y.doc, eid, termAttrInput(t, r.ok ? r.dt : null));
+    // 도메인 조회 실패 — 타입 빈 속성을 만들지 않고 다시 시도할 수 있게(406 TP2406R1-03과 같은 처리)
+    if (!r.ok) return y.toast(`‘${t.name}’ 용어의 도메인을 읽지 못해 속성을 추가하지 않았습니다 — 다시 시도하세요`, 'danger', [{ label: '다시 시도', fn: () => void addTerm(t, eid) }]);
+    const aid = ed.addAttribute(y.doc, eid, at ? termAttrInput(at, r.dt) : { name: t.name, phys: '', dom: null, pk: false, nn: false });
     y.select(eid);
     y.openPanel();
     y.selectAttr(aid);
-    y.toast(`‘${t.name}’${jr(t.name, '을/를')} ${e.name}에 속성으로 추가했습니다 · ${t.abbr}`, 'success');
+    if (at) y.toast(`‘${t.name}’${jr(t.name, '을/를')} ${e.name}에 속성으로 추가했습니다 · ${t.abbr}`, 'success');
+    else y.toast(`‘${t.name}’ 용어는 폐기돼 약어 · 도메인 없이 이름만 추가했습니다 — 미준수로 집계됩니다`, 'info');
   };
 
   /* ----- 트리 연동 ----- */
@@ -324,14 +335,17 @@ export function useModelG(d: GDeps) {
       inView: ids,
       selected: d.selected,
       editWhy,
+      user: d.me.id,
     });
   }, [items, viewId, d.selected, editWhy, views]);
-  useEffect(() => () => publishTree(null), []);
-  // 다른 화면 트리에서 고른 명령 — 도착해서 한 번(417)
+  // 떠나도 객체 행은 남긴다 — 다른 화면 트리에서도 명령을 고를 수 있게(사전 탭만 닫힘 · TP2406g-03)
+  useEffect(() => () => leaveTree(), []);
+  // 다른 화면 트리에서 고른 명령 — 도착해서 한 번(417). 실행 순간에 꺼낸다 — StrictMode의 effect 두 번 실행에서 첫 정리가 명령을 잃지 않게(TP2406g-03)
   useEffect(() => {
-    const tk = takeTreeCmd({ user: d.me.id, area: d.area.id });
-    if (!tk) return;
-    const t = setTimeout(() => runTreeCmd(tk, cmdDeps(), { arrived: true }), 260);
+    const t = setTimeout(() => {
+      const tk = takeTreeCmd({ user: d.me.id, area: d.area.id });
+      if (tk) runTreeCmd(tk, cmdDeps(), { arrived: true });
+    }, 260);
     return () => clearTimeout(t);
   }, []);
 

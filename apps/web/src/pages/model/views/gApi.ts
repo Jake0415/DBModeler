@@ -14,4 +14,3 @@ export interface GApi {
   /** 작은 창 열기(새 보기 · 복제 · 이름 · 삭제 · 배치) — 편집 판정은 열 때와 확정할 때 */
   ask(a: ViewAsk): void;
 }
-

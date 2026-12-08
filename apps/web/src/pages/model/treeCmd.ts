@@ -30,14 +30,34 @@ export interface TreeCmdDeps {
   unplace(eid: string): void;
 }
 
-/** 이름 + 물리명 → 물리명(‘—’ 아님) → 이름 차례로(목업 3366줄) */
-export function findAttr(e: EntitySnap, k: { n: string; p: string }): AttrSnap | null {
+/**
+ * 이름 + 물리명 → 물리명(‘—’ 아님) → 이름 차례로(목업 3366줄). 처음 맞는 단계에서 후보가 둘 이상이면 'many' —
+ * 어느 것인지 알 수 없으니 고르지 않는다(TP2406g-02).
+ */
+export function matchAttr(e: EntitySnap, k: { n: string; p: string }): AttrSnap | 'many' | null {
   const tries: Array<(a: AttrSnap) => boolean> = [(a) => a.phys === k.p && a.name === k.n, (a) => k.p !== '—' && !!k.p && a.phys === k.p, (a) => a.name === k.n];
   for (const f of tries) {
-    const a = e.attrs.find(f);
-    if (a) return a;
+    const c = e.attrs.filter(f);
+    if (c.length > 1) return 'many';
+    if (c.length === 1) return c[0]!;
   }
   return null;
+}
+/** 하나로 정해질 때만 그 속성 */
+export function findAttr(e: EntitySnap, k: { n: string; p: string }): AttrSnap | null {
+  const r = matchAttr(e, k);
+  return r === 'many' ? null : r;
+}
+
+/**
+ * 명령 대상 속성 — 트리 행의 속성 id가 있으면 그것으로(같은 작업본). 그 id가 없을 때 이름으로 다시 찾는 것은
+ * 다른 화면에서 이어받은 명령(arrived)이거나 id 없이 온 명령뿐이고, 후보가 하나일 때만 고른다.
+ */
+function attrOf(e: EntitySnap, d: TreeCmd, arrived: boolean): AttrSnap | 'many' | null {
+  const byId = d.aid ? e.attrs.find((y) => y.id === d.aid) : undefined;
+  if (byId) return byId;
+  if (!d.akey || (d.aid && !arrived)) return null;
+  return matchAttr(e, d.akey);
 }
 
 export const NOT_HERE = '이 명령은 이 화면에서 실행할 수 없습니다';
@@ -74,8 +94,11 @@ export function runTreeCmd(d: TreeCmd, x: TreeCmdDeps, o: { arrived?: boolean } 
   }
   const e = d.id ? x.items.entities.find((y) => y.id === d.id) : undefined;
   if (d.id && !e) return x.toast('이 객체를 찾지 못했습니다 — 이름이 바뀌었거나 삭제됐습니다', 'danger');
-  const a = e && d.akey ? findAttr(e, d.akey) : null;
-  if (d.akey && !a) return x.toast(o.arrived ? `작업본에서 ‘${d.akey.n}’ 속성을 찾지 못해 실행하지 않았습니다` : `‘${d.akey.n}’ 속성을 찾지 못해 실행하지 않았습니다`, 'danger');
+  const hit = e && (d.aid || d.akey) ? attrOf(e, d, !!o.arrived) : null;
+  const an = d.akey?.n ?? '그';
+  if (hit === 'many') return x.toast(`${o.arrived ? '작업본에 ' : ''}‘${an}’ 속성이 둘 이상이라 실행하지 않았습니다 — 트리에서 다시 고르세요`, 'danger');
+  const a = hit;
+  if ((d.aid || d.akey) && !a) return x.toast(o.arrived ? `작업본에서 ‘${an}’ 속성을 찾지 못해 실행하지 않았습니다` : `‘${an}’ 속성을 찾지 못해 실행하지 않았습니다`, 'danger');
   if (!e) return x.toast(NOT_HERE, 'info');
   const go = () => {
     x.closeGrid();

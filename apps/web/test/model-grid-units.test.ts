@@ -289,4 +289,36 @@ describe('트리 명령 실행기(treeCmd)', () => {
     expect(findAttr(e, { n: '고객명', p: '—' })!.id).toBe('a-cnm');
     expect(findAttr(e, { n: '없음', p: '—' })).toBeNull();
   });
+  /** e-cust에 고객명(CUST_NM)과 이름 · 물리명이 같은 속성 a-dup를 하나 더 둔 자료 */
+  const dupItems = (): LiveItems => {
+    const it = itemsOf();
+    return { ...it, entities: it.entities.map((e) => (e.id === 'e-cust' ? { ...e, attrs: [...e.attrs, { ...e.attrs.find((a) => a.id === 'a-cnm')!, id: 'a-dup' }] } : e)) };
+  };
+  it('[BH-model-403][TP2406g-02] 같은 작업본 = 트리 행의 속성 id로 대상 — 이름 · 물리명이 같은 두 번째 속성을 지우면 두 번째가 지워짐', () => {
+    const d = deps({ items: dupItems() });
+    runTreeCmd({ cmd: 'delete', area: 'a1', id: 'e-cust', aid: 'a-dup', akey: { n: '고객명', p: 'CUST_NM' } }, d);
+    runTreeCmd({ cmd: 'rename', area: 'a1', id: 'e-cust', aid: 'a-dup', akey: { n: '고객명', p: 'CUST_NM' } }, d);
+    expect(d.calls).toEqual(['closeGrid', 'focusEnt:e-cust', 'deleteAttr:e-cust:a-dup', 'closeGrid', 'focusEnt:e-cust', 'renameAttr:e-cust:a-dup']);
+  });
+  it('[BH-model-416][TP2406g-02] 같은 작업본에서 그 속성 id가 없으면(삭제됨) 이름으로 다른 속성을 고르지 않음', () => {
+    const d = deps();
+    runTreeCmd({ cmd: 'delete', area: 'a1', id: 'e-cust', aid: 'a-gone', akey: { n: '고객명', p: 'CUST_NM' } }, d);
+    expect(d.calls).toEqual(['toast:‘고객명’ 속성을 찾지 못해 실행하지 않았습니다:danger']);
+  });
+  it('[BH-model-417][TP2406g-02] 이어받은 명령 — 속성 id가 맞으면 그것 · 이름으로 찾을 때 후보가 둘 이상이면 실행 안 함', () => {
+    const d = deps({ items: dupItems() });
+    runTreeCmd({ cmd: 'delete', area: 'a1', id: 'e-cust', aid: 'a-dup', akey: { n: '고객명', p: 'CUST_NM' } }, d, { arrived: true });
+    runTreeCmd({ cmd: 'delete', area: 'a1', id: 'e-cust', aid: 'a-other', akey: { n: '고객명', p: 'CUST_NM' } }, d, { arrived: true });
+    runTreeCmd({ cmd: 'delete', area: 'a1', id: 'e-cust', aid: 'a-other', akey: { n: '고객번호', p: 'CUST_NO' } }, d, { arrived: true });
+    expect(d.calls).toEqual([
+      'closeGrid', 'focusEnt:e-cust', 'deleteAttr:e-cust:a-dup',
+      'toast:작업본에 ‘고객명’ 속성이 둘 이상이라 실행하지 않았습니다 — 트리에서 다시 고르세요:danger',
+      'closeGrid', 'focusEnt:e-cust', 'deleteAttr:e-cust:a-cno',
+    ]);
+  });
+  it('[TP2406g-02] findAttr — 같은 단계에서 후보가 둘 이상이면 고르지 않음(null)', () => {
+    const e = dupItems().entities.find((x) => x.id === 'e-cust')!;
+    expect(findAttr(e, { n: '고객명', p: 'CUST_NM' })).toBeNull();
+    expect(findAttr(e, { n: '고객번호', p: 'CUST_NO' })!.id).toBe('a-cno');
+  });
 });

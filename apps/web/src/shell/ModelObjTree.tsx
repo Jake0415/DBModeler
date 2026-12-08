@@ -83,6 +83,8 @@ export function ModelObjTree({ data }: { data: TreeData }) {
     area: data.area,
     kind: r.kind,
     id: r.kind === 'entity' || r.kind === 'attr' ? r.e.id : null,
+    // 같은 작업본에서는 속성 id로, 다른 작업본(이어받기)에서만 이름 · 물리명으로 다시 찾는다(TP2406g-02)
+    aid: r.kind === 'attr' ? r.aid : null,
     akey: r.kind === 'attr' ? { n: r.label, p: r.phys } : null,
     view: r.kind === 'view' ? r.view : null,
   });
@@ -145,6 +147,8 @@ export function ModelObjTree({ data }: { data: TreeData }) {
     }
   };
 
+  // 다른 사용자가 올린 남은 행은 보이지 않는다(로그아웃 뒤 다른 계정 — TP2406g-03)
+  if (data.user !== me.id) return null;
   return (
     <div className="otree" id="tr-obj" ref={box} role="tree" aria-label={`${data.areaName} 객체`}>
       {rows.map((r, i) => {

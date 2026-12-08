@@ -29,7 +29,7 @@ export function ModelTree({ min, onToggle, pathname }: { min: boolean; onToggle:
     onToggle();
   };
   const br = useTreeBridge();
-  const tabs = !!br.data;
+  const tabs = !!br.data && br.onPage;
   const tab = tabs ? br.tab : 'm';
   // 사전 탭 요청(openDictTab)은 접힌 트리를 펼친다
   const lastExpand = useRef(br.expand);

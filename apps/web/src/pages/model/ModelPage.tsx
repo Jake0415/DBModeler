@@ -5,7 +5,7 @@
  * - 권한: canUser 하나(modelRules.editAccessOf) + 편집을 시작할 때마다 실행 시점 확인(guard — 426 ~ 433).
  * - ?perf=<n>&rels=<m>: 메모리 생성 모델 · ‘속도 측정 · 저장 안 함’ · window.__perf(첫 그림 · 프레임 시간).
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router';
 import { ReactFlowProvider } from '@xyflow/react';
 import { useQueries } from '@tanstack/react-query';
@@ -351,15 +351,17 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     const ctl = new AbortController();
     // 배치 요청은 지금 연 문서에 묶는다 — 화면을 떠나거나 영역이 바뀌면(open.closed) 늦게 온 결과는 버린다(TP2406-04)
     const target = open;
+    // 지금 보기에 배치된 엔터티만 — pos 키가 보기 소속이라 보기 밖 엔터티를 쓰면 그 보기에 나타난다(TP2406g-01)
+    const scope = shown;
     const req: LayoutReq = { ctl, why: 'user', engine: null };
     layoutCtl.current = req;
     setLayoutBusy(true);
-    toast(`자동 배치 계산 중 — 엔터티 ${items.entities.length}개 · 별도 작업자에서 계산해 편집은 막지 않습니다`, 'info', [{ label: '취소', fn: () => ctl.abort() }]);
+    toast(`자동 배치 계산 중 — 엔터티 ${scope.entities.length}개 · 별도 작업자에서 계산해 편집은 막지 않습니다`, 'info', [{ label: '취소', fn: () => ctl.abort() }]);
     try {
       const engine = await layoutEngine();
       req.engine = engine;
       if (ctl.signal.aborted || target.closed) throw new Error(CANCELLED);
-      const pos = await runLayout(engine, items, (id) => {
+      const pos = await runLayout(engine, scope, (id) => {
         const b = canvas.current?.boxOf(id);
         return b ? { w: b.w, h: b.h } : { w: 240, h: 160 };
       }, ctl.signal);
@@ -732,7 +734,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
       e.preventDefault();
       if (e.shiftKey) {
         if (!guard()) return;
-        const p = positionsOf(items, viewId).get(selected)!;
+        // 보기 밖 엔터티(트리에서 고른 것)는 옮기지 않는다 — 쓰면 그 보기에 들어간다(TP2406g-01)
+        const p = positionsOf(shown, viewId).get(selected);
+        if (!p) return;
         ed.setPositions(doc, viewId, new Map([[selected, { x: p.x + dir[0] * 16, y: p.y + dir[1] * 16 }]]));
         return;
       }
@@ -807,12 +811,12 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         </span>
       </div>
       <div className="page-body">
-        <div id="cv" ref={cvRef} tabIndex={0} className={`tool-${tool}${state.conn === 'offline' ? ' offline' : ''}${G.dropping ? ' dropping' : ''}`} onKeyDown={onKey} aria-label="모델 캔버스" {...G.cvDrop}>
+        <div id="cv" ref={cvRef} tabIndex={G.g.grid ? -1 : 0} className={`tool-${tool}${state.conn === 'offline' ? ' offline' : ''}${G.dropping ? ' dropping' : ''}`} onKeyDown={onKey} aria-label="모델 캔버스" {...G.cvDrop}>
           <div className="cv-toolbar" role="toolbar" aria-label="캔버스 도구">
             {toolbarItems.map((i) => (
-              <span key={i.id} style={{ display: 'contents' }}>
+              <Fragment key={i.id}>
                 {i.render(ctx)}
-              </span>
+              </Fragment>
             ))}
           </div>
           {hint && (
