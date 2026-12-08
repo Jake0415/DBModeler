@@ -556,5 +556,6 @@
 | F-549 | T-P2-501 재리뷰 3 TP2501-R3-01 | 2026-12-08 | 낮음 | packages/db/test/integration/judge.integration.ts:383 | 시험 제목의 ‘상태 생략’ 호출이 없음 — 상태 생략 호출 추가 · 보존 · 갱신 단언 | 열 |
 | F-550 | F479 병합 G4 | 2026-12-08 | 낮음 | apps/collab/test/integration/collab.server.test.ts | [TP2403R3-01] 재판정 조회 기한 시험이 전체 통합 실행 부하에서 한 번 실패 · 단독 22 통과 — 기한 시간 의존 불안정 | 열 |
 | F-551 | T-P2-407f 리뷰 TP2407f-03 | 2026-12-08 | 중간 | apps/web/test/import-excel-page.test.ts:743 | D3 정상 경로 시험이 시스템 이름만 단언 — 편집 가능 영역 둘 이상 · 주소 영역 · 기존 영역 라디오 선택 단언 | 열 |
+| F-552 | T-P2-602c 수정 3 | 2026-12-08 | 중간 | apps/collab/src/send-gate.ts | 보내는 순간 문을 Connection 인스턴스 send 바꿔 끼우기로 걸음 — Hocuspocus 4.9.0 내부 구조(생성자가 addConnection 뒤 send)에 기댐. 올릴 때 다시 확인 · 계약 시험으로 고정 | Hocuspocus 올릴 때 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
