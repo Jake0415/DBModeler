@@ -1047,7 +1047,7 @@ test.describe('표준 맞추기 반영 도착', () => {
     stopImportWorker(worker);
     worker = null;
   });
-  test('[BH-model-014] 표준 맞추기 [선택 적용] → 모델 도착 — 고른 행만 반영하고 ‘표준 맞추기 반영 — 모델 변경 <n>건’ + [실행 취소]', async ({ browser }) => {
+  test('[BH-model-014] 표준 맞추기 [선택 적용] → 모델 도착 — 고른 행만 반영하고 ‘표준 맞추기 — 적용 <n>건 · 재검토로 남김 <n>건’ + [실행 취소]', async ({ browser }) => {
     test.setTimeout(180_000);
     const A = await mkArea('ERP', 'G6B01 표준 반영 영역');
     const p = await openCtx(browser, 'tmod');
@@ -1087,7 +1087,8 @@ test.describe('표준 맞추기 반영 도착', () => {
     await dlg.locator('#ap-go').click();
     await expect(p).toHaveURL((u) => u.pathname === '/model' && u.searchParams.get('area') === A, { timeout: 60_000 });
     const t = toasts(p).filter({ hasText: '표준 맞추기' }).first();
-    await expect(t).toContainText('표준 맞추기 반영 — 모델 변경 1건', { timeout: 30_000 });
+    // 조정자 결정(장부): 실제 적용 화면 문구 standardize.html 463줄 기준 — model.html 2789줄은 sessionStorage 인계 구조라 쓰지 않음(D-070 015 · 016과 같은 구조 차이)
+    await expect(t).toContainText('표준 맞추기 — 적용 1건 · 재검토로 남김 0건', { timeout: 30_000 });
     await expect(t.getByRole('button', { name: '실행 취소' })).toBeVisible();
     // 적용 뒤 모델 값 — 고른 행만 바뀌고 고르지 않은 행은 그대로(서버 판정 · 화면)
     await expect.poll(async () => row(await list(), '고객명').st, { timeout: 60_000, message: '고객명 = 표준' }).toBe('ok');
