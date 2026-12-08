@@ -3458,7 +3458,7 @@ export type ModelVersionsStartNextErrors = {
     /**
      * 오류 — CONFLICT_DUPLICATE · CONFLICT_STATE
      */
-    409: ApiError;
+    409: ModelNextVersionConflict;
     /**
      * 오류 — VALIDATION_MALFORMED
      */
@@ -3595,7 +3595,7 @@ export type ModelVersionsSubmitErrors = {
     /**
      * 오류 — VALIDATION_MODEL_CHECK
      */
-    422: ApiError;
+    422: ModelCheckBlockedError;
     /**
      * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
      */

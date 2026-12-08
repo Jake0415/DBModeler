@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Headers, HttpCode, Param, Post, Query, Req, Res } from '@nestjs/common';
-import { ApiBody, ApiCreatedResponse, ApiHeader, ApiOkResponse, ApiOperation, ApiParam, ApiQuery } from '@nestjs/swagger';
+import { ApiBody, ApiCreatedResponse, ApiHeader, ApiOkResponse, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Actor } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
@@ -41,6 +41,7 @@ export class ModelVersionsController {
   @ApiHeader(p('modelVersionsSubmit')['Idempotency-Key'])
   @IdempotencyScope(({ moduleRef, req, actor }) => moduleRef.get(ModelVersionsService, { strict: false }).assertScope(actor, (req.params as { areaId: string }).areaId, 'model.submit'))
   @ApiBody({ required: true, schema: ref('ModelSubmitRequest') })
+  @ApiResponse({ status: 422, description: '모델 검증 막음', schema: ref('ModelCheckBlockedError') })
   @ApiCreatedResponse({ description: OPS.modelVersionsSubmit.ok.description, schema: ref('ModelSubmitResult'), headers: { Location: { description: '/api/v1/approvals/{docId}', schema: { type: 'string' } } } })
   @Post('areas/:areaId/versions/:ver/submit')
   async submit(
@@ -72,6 +73,7 @@ export class ModelVersionsController {
   @ApiParam(p('modelVersionsStartNext').ver)
   @ApiHeader(p('modelVersionsStartNext')['Idempotency-Key'])
   @IdempotencyScope(({ moduleRef, req, actor }) => moduleRef.get(ModelVersionsService, { strict: false }).assertScope(actor, (req.params as { areaId: string }).areaId, 'model.edit'))
+  @ApiResponse({ status: 409, description: '충돌', schema: ref('ModelNextVersionConflict') })
   @ApiOkResponse({ description: OPS.modelVersionsStartNext.ok.description, schema: ref('ModelNextVersionResult') })
   @ApiCreatedResponse({ description: '새 작업 버전을 만듦', schema: ref('ModelNextVersionResult') })
   @HttpCode(200)

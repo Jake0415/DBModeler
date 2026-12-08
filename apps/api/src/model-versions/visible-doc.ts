@@ -39,3 +39,15 @@ export function snapshotAccess(ctx: RulesCtx, me: Actor | undefined, kind: Model
   if (seen) return { docId: seen.id };
   return kind === 'confirmed' ? { docId: null } : null;
 }
+
+/**
+ * 사본 하나의 종류 · 열람 · docId(TP2602-05) — 목록(modelVersionsList)과 사본 조회(modelVersionsGetSnapshot)가 같이 쓰는 한 규칙.
+ * 결재 중 사본은 진행 중 문서만으로, 그 밖(확정 · 끝남)은 연결 문서 전부(승인 · 반려 · 회수)에서 볼 수 있는 가장 최근 것을 고른다.
+ */
+export function snapshotDocAccess(
+  ctx: RulesCtx, me: Actor | undefined, o: { snapshotId: string; version: { state: string; snapshotId: string | null } | null; docs: readonly DocWithHist[] },
+): { kind: ModelSnapshotKind; docId: string | null } | null {
+  const kind = snapshotKindOf({ snapshotId: o.snapshotId, version: o.version, docs: o.docs.map((d) => d.row) });
+  const access = snapshotAccess(ctx, me, kind, kind === 'review' ? o.docs.filter((d) => REVIEW_STEPS.includes(d.row.step)) : o.docs);
+  return access ? { kind, docId: access.docId } : null;
+}

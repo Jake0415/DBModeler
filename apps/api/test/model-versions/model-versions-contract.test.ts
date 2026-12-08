@@ -90,4 +90,20 @@ describe('[ARCH-13.1][R-14] model-versions 계약 조각 ↔ 앱 OpenAPI 문서'
       for (const n of reachable(fragment, [okContent(o.op), body(o.op)?.schema])) expect(comps(doc).schemas[n], n).toEqual(expectedSchema(n));
     }
   });
+
+  it('[TP2602-03] 오류 응답 상태 · 스키마(422 ModelCheckBlockedError · 409 ModelNextVersionConflict 포함)와 거기서 닿는 스키마 전부가 같다', () => {
+    const errContent = (op: Json) => Object.fromEntries(Object.entries(op.responses as Record<string, Json>).filter(([s]) => !s.startsWith('2'))
+      .map(([s, r]) => [s, ((r.content as Record<string, Json> | undefined)?.['application/json'])?.schema]));
+    for (const o of OPS) {
+      const id = String(o.op.operationId);
+      // 조각의 오류 상태마다 같은 스키마(앱이 더하는 413 · 415 — 본문 크기 · 종류 VALIDATION_MALFORMED, 판정 ④ — 는 조각에 없다)
+      const g = errContent(got(o)!);
+      for (const [st, sc] of Object.entries(errContent(o.op))) expect(g[st], `${id} ${st}`).toEqual(sc);
+      // ApiError는 공용 계약(core) 스키마 — 조각에는 줄인 사본이 있어 이름 대조만($ref 비교로 덮음)
+      for (const n of [...reachable(fragment, errContent(o.op))].filter((x) => x !== 'ApiError')) expect(comps(doc).schemas[n], `${id} ${n}`).toEqual(expectedSchema(n));
+    }
+    const at = (opId: string, st: string) => errContent(got(OPS.find((o) => o.op.operationId === opId)!)!)[st];
+    expect(at('modelVersionsSubmit', '422')).toEqual({ $ref: '#/components/schemas/ModelCheckBlockedError' });
+    expect(at('modelVersionsStartNext', '409')).toEqual({ $ref: '#/components/schemas/ModelNextVersionConflict' });
+  });
 });

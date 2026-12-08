@@ -102,6 +102,12 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
   const submit = (who: string, area: string, ver: number, body: Record<string, unknown>, key = `k-${randomUUID()}`) => req('POST', `/areas/${area}/versions/${ver}/submit`, { who, key, body });
   const body = async (area: string, ver = 1, extra: Record<string, unknown> = {}) => ({ expectedRev: Number((await verRow(area, ver)).rev), expectedSeq: await maxSeq(area, ver), title: '모델 확정', why: '1차 확정 신청', ...extra });
 
+  const mkArea = async (name: string, code = 'ERP') => {
+    const r = await req('POST', `/systems/${code}/areas`, { who: 'tadm', body: { name } });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return r.body.id as string;
+  };
+
   beforeAll(async () => {
     pg = await startMigratedPg();
     await seedCatalogDefaults(pg.owner.db);
@@ -161,14 +167,9 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect(r.status, id).toBe(200);
       ck[id] = r.cookie!;
     }
-    const mkArea = async (code: string, name: string) => {
-      const r = await req('POST', `/systems/${code}/areas`, { who: 'tadm', body: { name } });
-      expect(r.status, JSON.stringify(r.body)).toBe(201);
-      return r.body.id as string;
-    };
-    eHr = await mkArea('ERP', '인사관리');
-    ePay = await mkArea('ERP', '급여');
-    eRq = await mkArea('RQMS', '요구사항');
+    eHr = await mkArea('인사관리');
+    ePay = await mkArea('급여');
+    eRq = await mkArea('요구사항', 'RQMS');
     // 외주 모델러 — 조회 범위 = 담당 시스템만(범위 밖 403 시험)
     await pg.owner.db.update(schema.users).set({ kind: 'out', until: '2099-12-31' }).where(eq(schema.users.id, 'tother'));
     await pg.owner.db.insert(UA).values({ userId: 'tbiz', areaId: eHr, by: 'tadm' });
@@ -302,6 +303,21 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       // 결재 역할(DA)은 끝난 문서를 모두 본다 — 가장 최근
       expect((await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who: 'tda' })).body).toMatchObject({ docId: 'REQ-2099-0002' });
       expect((await req('GET', `/areas/${eHr}/versions`, { who: 'tview' })).body).toMatchObject({ items: [{ ver: 2 }, { ver: 1, docId: 'REQ-2099-0001' }] });
+    });
+
+    it('[TP2602-05] 확정본에 끝난 상태가 다른 연결 문서(승인 · 회수) — 목록 docId = 사본 조회 docId(열람할 수 있는 가장 최근 문서)', async () => {
+      await pg.owner.db.insert(D).values({
+        id: 'REQ-2099-0003', type: 'model', step: 'withdrawn', line: ['da', 'final'], systemCode: 'ERP', req: 'tmod2', cc: ['tview'], key: `model:${eHr}`, area: eHr, modelVer: 1,
+        title: '회수한 문서', why: '같은 사본', snapshotId: snapId, snapshotHash: snapHash, createdAt: new Date('2099-03-01T00:00:00Z'), doneAt: new Date('2099-03-01T00:00:00Z'),
+      } as never);
+      for (const who of ['tda', 'tview']) {
+        const snap = await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who });
+        const list = await req('GET', `/areas/${eHr}/versions`, { who });
+        const item = (list.body.items as Array<{ ver: number; docId: string | null }>).find((x) => x.ver === 1)!;
+        expect(item.docId, who).toBe(snap.body.docId);
+      }
+      // DA는 끝난 문서를 모두 본다 — 회수 문서가 가장 최근
+      expect((await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who: 'tda' })).body).toMatchObject({ docId: 'REQ-2099-0003' });
     });
 
     it('[ARCH-13.1] 다음 작업 버전 — 이미 열린 v2 200 created false · 확정 전 v2에서 409 not_confirmed · 없는 v9 404(F-505) · 행이 없으면 201', async () => {
@@ -503,6 +519,112 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect(r.body).toMatchObject({ items: [], total: 0, baseVer: null });
       expect((await req('GET', '/approvals/REQ-2099-0100/snapshot/items', { who: 'tda' })).status).toBe(404);
       expect((await req('GET', '/approvals/NOPE-1/snapshot/items', { who: 'tda' })).status).toBe(404);
+    });
+
+    it('[TP2602-04] 재검사 사전 조회 SQL 실패(권한 회수) → 최종 승인 409 detail.recheck std · 이력 recheck_fail · 감사 · 단계 · rev · 버전 그대로', async () => {
+      const a = await mkArea('수정1-재검사');
+      await edit(a, 1, goodModel(a, 1));
+      const s = await submit('tmod', a, 1, await body(a));
+      expect(s.status, JSON.stringify(s.body)).toBe(201);
+      const id = s.body.docId as string;
+      expect((await req('POST', `/approvals/${id}/approve`, { who: 'tda', ifMatch: 1, body: {} })).status).toBe(200);
+      const hook = api.interleave('before', /from dict\.words w left join dict\.domain_classes/i, () => pg.owner.pool.query('revoke select on dict.domain_classes from neodb_app'));
+      let no: Reply;
+      try {
+        no = await req('POST', `/approvals/${id}/approve`, { who: 'town', ifMatch: 2, body: {} });
+      } finally {
+        hook.off();
+        await pg.owner.pool.query('grant select on dict.domain_classes to neodb_app');
+      }
+      expect(hook.fired).toBe(true);
+      expect(no.status, JSON.stringify(no.body)).toBe(409);
+      expect(no.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { recheck: [{ key: 'std' }] } });
+      expect((await pg.db.select({ act: H.act }).from(H).where(eq(H.docId, id)).orderBy(H.id)).map((h) => h.act)).toEqual(['submit', 'approve', 'recheck_fail']);
+      expect((await pg.db.select({ act: AE.act }).from(AE).where(and(eq(AE.act, '재검사 실패'), sql`${AE.target} like ${`%(${id})`}`))).length).toBe(1);
+      expect((await pg.db.select({ step: D.step, rev: D.rev }).from(D).where(eq(D.id, id)))[0]).toMatchObject({ step: 'final', rev: 2 });
+      expect(await verRow(a)).toMatchObject({ state: 'review' });
+    });
+  });
+
+  describe('수정 1 — 고정 소유권 · 리비전 재검사 · 타입 규칙 판(TP2602-01 · 02 · 06)', () => {
+    it('[TP2602-01] 고정 기록 직전 다른 신청이 접수 · 회수됨(rev 바뀜) → 409 STALE · 사본 · 결재 0 · unfreeze cancelled', async () => {
+      const a = await mkArea('수정1-회수');
+      await edit(a, 1, goodModel(a, 1));
+      const b = await body(a);
+      const hook = api.interleave('before', /update "model"\."model_versions" set "frozen_seq"/i,
+        () => pg.owner.db.update(MV).set({ rev: sql`${MV.rev} + 2` }).where(and(eq(MV.areaId, a), eq(MV.ver, 1))));
+      const r = await submit('tmod', a, 1, b);
+      hook.off();
+      expect(hook.fired).toBe(true);
+      expect(r.status, JSON.stringify(r.body)).toBe(409);
+      expect(r.body).toMatchObject({ code: 'CONFLICT_STALE_REVISION' });
+      expect([await snapCount(a), await docCount(a)]).toEqual([0, 0]);
+      expect(unfreezes(a)).toEqual(['cancelled']);
+      expect(await verRow(a)).toMatchObject({ state: 'edit', frozenSeq: null, freezeKey: null });
+    });
+
+    it('[TP2602-01] 커밋 직전 고정 만료 · 리비전 바뀜 · 고정 순번 · 해시 바뀜 → 409 · 사본 · 결재 0 · 고정 풀림(commit_failed)', async () => {
+      const a = await mkArea('수정1-커밋');
+      await edit(a, 1, goodModel(a, 1));
+      const cases: Array<[string, Record<string, unknown>, string]> = [
+        ['만료', { frozenAt: new Date(Date.now() - 2_000), freezeExpiresAt: new Date(Date.now() - 1_000) }, 'CONFLICT_FROZEN'], // model_versions_freeze_ck — 만료 > 고정 시각
+        ['리비전', { rev: sql`${MV.rev} + 2` }, 'CONFLICT_STALE_REVISION'],
+        ['순번', { frozenSeq: sql`${MV.frozenSeq} - 1` }, 'CONFLICT_FROZEN'],
+        ['해시', { frozenHash: 'f'.repeat(64) }, 'CONFLICT_FROZEN'],
+      ];
+      for (const [name, set, code] of cases) {
+        const b = await body(a);
+        const hook = api.interleave('before', /from "model"\."model_versions".*for update/i, () => pg.owner.db.update(MV).set(set).where(and(eq(MV.areaId, a), eq(MV.ver, 1))));
+        const r = await submit('tmod', a, 1, b);
+        hook.off();
+        expect(hook.fired, name).toBe(true);
+        expect(r.status, `${name} ${JSON.stringify(r.body)}`).toBe(409);
+        expect(r.body, name).toMatchObject({ code });
+        expect([await snapCount(a), await docCount(a)], name).toEqual([0, 0]);
+        expect(await verRow(a), name).toMatchObject({ state: 'edit', frozenSeq: null, freezeKey: null });
+      }
+      expect(unfreezes(a)).toEqual(['commit_failed', 'commit_failed', 'commit_failed', 'commit_failed']);
+    });
+
+    it('[TP2602-02] 두 사용자가 같은 Idempotency-Key로 같은 버전에 동시 신청 — 한쪽(낡은 expectedSeq) 실패가 다른 쪽 고정을 풀지 않는다', async () => {
+      const a = await mkArea('수정1-같은키');
+      await edit(a, 1, goodModel(a, 1));
+      const key = `k-${randomUUID()}`;
+      const b1 = await body(a);
+      const b2 = { ...b1, expectedSeq: b1.expectedSeq - 1, title: '다른 사람 신청' };
+      let r2: Reply | undefined;
+      // tmod의 커밋 트랜잭션이 버전 행을 잠그기 직전에 tmod2가 같은 키로 신청한다
+      const hook = api.interleave('before', /from "model"\."model_versions".*for update/i, async () => { r2 = await submit('tmod2', a, 1, b2, key); });
+      const r1 = await submit('tmod', a, 1, b1, key);
+      hook.off();
+      expect(hook.fired).toBe(true);
+      expect(r2!.status, JSON.stringify(r2!.body)).toBe(409);
+      expect(r2!.body).toMatchObject({ code: 'CONFLICT_FROZEN' });
+      expect(r1.status, JSON.stringify(r1.body)).toBe(201);
+      expect(unfreezes(a)).toEqual([]);
+      expect(await snapCount(a)).toBe(1);
+      expect(await verRow(a)).toMatchObject({ state: 'review', freezeKey: null });
+      // 내부 고정 키는 HTTP 키 원문이 아니다(사용자 + 신청 시도)
+      const fz = calls.filter((c) => c.area === a && c.op === 'freeze');
+      expect(fz.length).toBe(1);
+      expect(fz[0]!.key).not.toBe(key);
+    });
+
+    it('[TP2602-06] 시스템 사용자 지정 타입 매핑(rev 4)으로 신청 → 사본 type_rules_ver = 4', async () => {
+      const TM = schema.typeMaps;
+      const [prev] = await pg.owner.db.select().from(TM).where(eq(TM.systemCode, 'ERP'));
+      await pg.owner.db.insert(TM).values({ systemCode: 'ERP', rules: {}, rev: 4 }).onConflictDoUpdate({ target: TM.systemCode, set: { rev: 4 } });
+      try {
+        const a = await mkArea('수정1-타입');
+        await edit(a, 1, goodModel(a, 1));
+        const r = await submit('tmod', a, 1, await body(a));
+        expect(r.status, JSON.stringify(r.body)).toBe(201);
+        const [s] = await pg.db.select({ typeRulesVer: SNAP.typeRulesVer }).from(SNAP).where(eq(SNAP.id, r.body.snapshotId as string));
+        expect(s!.typeRulesVer).toBe(4);
+      } finally {
+        if (prev) await pg.owner.db.update(TM).set({ rev: prev.rev, rules: prev.rules }).where(eq(TM.systemCode, 'ERP'));
+        else await pg.owner.db.delete(TM).where(eq(TM.systemCode, 'ERP'));
+      }
     });
   });
 });

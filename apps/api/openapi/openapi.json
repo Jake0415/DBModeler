@@ -11060,7 +11060,7 @@
                   }
                 },
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/ModelNextVersionConflict"
                 }
               }
             },
@@ -11575,7 +11575,7 @@
                   }
                 },
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/ModelCheckBlockedError"
                 }
               }
             },

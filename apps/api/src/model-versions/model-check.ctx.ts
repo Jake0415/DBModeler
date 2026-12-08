@@ -79,11 +79,12 @@ export interface ModelCheckRun { result: ModelCheckResult; rows: StdJudgeRow[]; 
  * 재검사 한 번 — 사전을 읽지 못하면(오류) 표준 판정 없이(judge null → stdJudged false) 결과를 돌려준다. 막을지는 부르는 쪽(신청: 503 · 승인: 재검사 실패).
  * editing false(신청 · 승인 — sync 항목은 block).
  */
-export async function runModelCheck(db: Q, model: ModelCheckModel, policy: CheckPolicy, dbms?: Dbms): Promise<ModelCheckRun> {
+export async function runModelCheck(db: Q, model: ModelCheckModel, policy: CheckPolicy, dbms?: Dbms, o: { savepoint?: boolean } = {}): Promise<ModelCheckRun> {
   let rows: StdJudgeRow[] = [];
   let judged = false;
   try {
-    const { dict, docs } = await loadStdJudgeInput(db, model);
+    // savepoint — 바깥 트랜잭션 안에서 부를 때(승인 재검사): 문장 오류가 트랜잭션 전체를 실패 상태로 두지 않게 세이브포인트로 되돌린다(TP2602-04)
+    const { dict, docs } = o.savepoint ? await (db as DbTx).transaction((sp) => loadStdJudgeInput(sp, model)) : await loadStdJudgeInput(db, model);
     rows = stdJudge(model, dict, { policy, ...(dbms ? { dbms } : {}), docs });
     judged = true;
   } catch {

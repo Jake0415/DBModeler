@@ -29,6 +29,8 @@ function errorExample(code: ErrorCode) {
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 
+const API_ERROR_REF = '#/components/schemas/ApiError';
+
 /** 키를 글자 순으로 — 데코레이터 · 등록 순서가 바뀌어도 같은 글자(배열 순서는 그대로) */
 function sortKeys(v: unknown): Json {
   if (Array.isArray(v)) return v.map(sortKeys);
@@ -67,9 +69,12 @@ export async function buildOpenApiDocument(module: object = AppModule): Promise<
     for (const [status, codes] of byStatus) {
       // 예시는 domain 상태가 이 칸인 code만 — 413 · 415의 VALIDATION_MALFORMED(판정 ④, domain 상태 400)는 설명 · 스키마로만 적는다(api-client 계약 검사가 예시 code의 상태를 domain 상태와 대조한다)
       const sampled = codes.filter((c) => ERRORS[c].status === status);
+      // 핸들러가 @ApiResponse로 이 상태의 오류 스키마를 명시했으면(계약 조각의 ApiError 확장 — 예: 422 ModelCheckBlockedError) 그 스키마를 지킨다(TP2602-03)
+      const prev = (responses[String(status)] as { content?: Record<string, { schema?: { $ref?: string } }> } | undefined)?.content?.['application/json']?.schema;
+      const schema = prev?.$ref && prev.$ref !== API_ERROR_REF ? prev : { $ref: API_ERROR_REF };
       responses[String(status)] = {
         description: `오류 — ${codes.join(' · ')}`,
-        content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiError' }, ...(sampled.length ? { examples: Object.fromEntries(sampled.map((c) => [c, errorExample(c)])) } : {}) } },
+        content: { 'application/json': { schema,...(sampled.length ? { examples: Object.fromEntries(sampled.map((c) => [c, errorExample(c)])) } : {}) } },
       };
     }
   }

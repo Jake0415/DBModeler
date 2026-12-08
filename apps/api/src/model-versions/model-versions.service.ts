@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { and, eq, sql } from 'drizzle-orm';
 import { insertAudit, isOpenDocKeyConflict, schema, writeOutbox, type DbTx } from '@neodb/db';
@@ -12,6 +13,7 @@ import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { loadDoc, loadHist, loadRulesCtx, nextApprDocId, toApprovalDoc } from '../approvals/approvals.sql.js';
 import { areaFor, modelOfBody, type AreaInfo, type SystemInfo } from '../outputs/basis.js';
+import { appliedTypeRulesVer } from '../outputs/outputs.service.js';
 import { COLLAB_RPC, type CollabRpc } from './collab-rpc.client.js';
 import { blockedDetailOf, runModelCheck, submitMetaOf, type ModelCheckRun } from './model-check.ctx.js';
 import { badFormat, encodeItemsCursor, parseItemsQuery, parseSnapshotQuery, parseSubmit, parseVer } from './model-versions-input.js';
@@ -20,12 +22,19 @@ import {
 } from './model-versions.sql.js';
 import { filterItemRows, snapshotItemRows, type SnapshotItemRow } from './snapshot-items.js';
 import { runSubmit } from './submit-flow.js';
-import { REVIEW_STEPS, snapshotAccess, snapshotKindOf, visibleDocOf } from './visible-doc.js';
+import { snapshotDocAccess } from './visible-doc.js';
 
 /** 쓰기 요청 출처 — 감사 IP · 세션 rev · 요청 id(collab RPC X-Request-Id) */
 export interface WriteOrigin { ip: string | null; rev: number | null; requestId: string }
 
-const MV = schema.modelVersions, SNAP = schema.snapshots, D = schema.documents, H = schema.docHistory, U = schema.users;
+const MV = schema.modelVersions, SNAP = schema.snapshots, D = schema.documents, H = schema.docHistory, U = schema.users, TM = schema.typeMaps;
+
+/**
+ * 내부 고정 키(TP2602-02) — collab 고정 · DB freeze_key의 소유자 = 사용자 + 신청 시도. HTTP Idempotency-Key는 사용자별 범위라 원문을 그대로 쓰면
+ * 두 사용자가 같은 키로 같은 고정을 나눠 갖고, 한쪽 실패가 다른 쪽 고정을 풀 수 있다. 사용자 · 키는 해시 앞 24자(추적용), 시도는 새 UUID(65자 — 계약 1 ~ 128자).
+ */
+export const freezeKeyOf = (userId: string, key: string, attempt: string = randomUUID()): string =>
+  `mv:${createHash('sha256').update(`${userId}\n${key}`).digest('hex').slice(0, 24)}:${attempt}`;
 
 export interface ModelVersionSummaryDto {
   ver: number; state: ModelVersionState; baseVer: number | null; rev: number;
@@ -50,7 +59,7 @@ const iso = (d: Date | string) => (d instanceof Date ? d : new Date(d)).toISOStr
 const STEP_NAME: Record<string, string> = { da: 'DA 승인', biz: '업무 검토', final: '최종 승인' };
 
 interface Pre {
-  expectedSeq: number; key: string; me: Actor; area: AreaInfo; system: SystemInfo; v: VersionRow;
+  expectedSeq: number; key: string; fkey: string; me: Actor; area: AreaInfo; system: SystemInfo; v: VersionRow;
   input: ReturnType<typeof parseSubmit>; origin: WriteOrigin;
 }
 interface Built { hash: string; body: Record<string, unknown>; model: ModelCheckModel }
@@ -114,15 +123,10 @@ export class ModelVersionsService {
       const base = { ver: v.ver, state: v.state, baseVer: v.baseVer, rev: Number(v.rev), freeze };
       const s = v.snapshotId ? byId.get(v.snapshotId) : undefined;
       if (!s) return { ...base, snapshot: null, docId: null };
-      const linked = docs.get(s.id) ?? [];
-      if (v.state === 'review') {
-        // §13.2 324 — 결재 중 제출 사본은 그 문서를 볼 수 있는 사람에게만(그 밖은 null — 화면은 마지막 확정본)
-        const seen = visibleDocOf(ctx, me, linked.filter((d) => REVIEW_STEPS.includes(d.row.step)));
-        return seen ? { ...base, snapshot: metaOf(s), docId: seen.id } : { ...base, snapshot: null, docId: null };
-      }
-      // 확정본 — 모델 열람 범위로 사본 메타, docId는 볼 수 있는 승인 문서만(F-449)
-      const seen = visibleDocOf(ctx, me, linked.filter((d) => d.row.step === 'done'));
-      return { ...base, snapshot: metaOf(s), docId: seen?.id ?? null };
+      // 사본 조회(getSnapshot)와 같은 규칙(TP2602-05 — snapshotDocAccess): 결재 중 제출 사본은 그 문서를 볼 수 있는 사람에게만(그 밖은 null — 화면은 마지막 확정본, §13.2 324),
+      // 확정본은 모델 열람 범위로 사본 메타 · docId는 연결 문서 중 볼 수 있는 가장 최근 것(F-449)
+      const access = snapshotDocAccess(ctx, me, { snapshotId: s.id, version: v, docs: docs.get(s.id) ?? [] });
+      return access ? { ...base, snapshot: metaOf(s), docId: access.docId } : { ...base, snapshot: null, docId: null };
     });
     const conf = vs.find((v) => v.state === 'confirmed');
     return { items, latestConfirmed: conf?.ver ?? null };
@@ -157,10 +161,8 @@ export class ModelVersionsService {
     const RANK: Record<ModelSnapshotKind, number> = { review: 0, confirmed: 1, ended: 2 };
     const ok = cands
       .map((s, i) => {
-        const linked = docs.get(s.id) ?? [];
-        const kind = snapshotKindOf({ snapshotId: s.id, version: v, docs: linked.map((d) => d.row) });
-        const access = snapshotAccess(ctx, me, kind, kind === 'review' ? linked.filter((d) => REVIEW_STEPS.includes(d.row.step)) : linked);
-        return access ? { s, kind, docId: access.docId, i } : null;
+        const access = snapshotDocAccess(ctx, me, { snapshotId: s.id, version: v, docs: docs.get(s.id) ?? [] });
+        return access ? { s, kind: access.kind, docId: access.docId, i } : null;
       })
       .filter((x): x is NonNullable<typeof x> => !!x)
       .sort((a, b) => RANK[a.kind] - RANK[b.kind] || a.i - b.i);
@@ -248,7 +250,7 @@ export class ModelVersionsService {
     const input = parseSubmit(raw);
     return runSubmit<Pre, Built, Checked>({
       pre: () => this.submitPre(actor, areaId, ver, key, input, origin),
-      freeze: (p) => this.rpc.freeze({ areaId: p.area.id, ver: p.v.ver, key: p.key, by: p.me.id }, p.origin.requestId),
+      freeze: (p) => this.rpc.freeze({ areaId: p.area.id, ver: p.v.ver, key: p.fkey, by: p.me.id }, p.origin.requestId),
       record: (p, f) => this.recordFreeze(p, f),
       build: (p, f) => this.buildAt(p, f),
       check: async (p, _f, b) => {
@@ -259,7 +261,7 @@ export class ModelVersionsService {
       release: (p, reason, err) => this.releaseFreeze(p, reason, err),
       unfreeze: async (p, reason) => {
         try {
-          await this.rpc.unfreeze({ areaId: p.area.id, ver: p.v.ver, key: p.key, reason }, p.origin.requestId);
+          await this.rpc.unfreeze({ areaId: p.area.id, ver: p.v.ver, key: p.fkey, reason }, p.origin.requestId);
         } catch (e) {
           // 해제 실패는 고정 만료(D-040 ③ — MODEL_FREEZE_TTL_SEC)가 마지막 방어 — 사용자 응답은 원래 오류 그대로
           this.log.warn(`unfreeze(${reason}) 실패 — ${p.area.id} v${p.v.ver}: ${(e as Error).message}`);
@@ -276,25 +278,27 @@ export class ModelVersionsService {
     if (!v) throw fail('NOT_FOUND');
     if (v.state !== 'edit') throw fail('CONFLICT_STATE', { action: '확정 신청' }, { detail: { reason: 'not_edit', state: v.state } });
     if (Number(v.rev) !== input.expectedRev) throw fail('CONFLICT_STALE_REVISION', undefined, { detail: { rev: Number(v.rev) } });
-    if (v.frozenSeq !== null && v.freezeKey !== key && freezeStateOf(v, new Date()) === 'frozen') throw fail('CONFLICT_FROZEN', undefined, { detail: { reason: 'frozen_other_key' } });
+    // 살아 있는 고정은 다른 신청 시도 것(내부 키는 시도마다 새로 — 같은 사용자 · 같은 HTTP 키라도 다른 시도)
+    if (v.frozenSeq !== null && freezeStateOf(v, new Date()) === 'frozen') throw fail('CONFLICT_FROZEN', undefined, { detail: { reason: 'frozen_other_key' } });
     // 참조자 — 후보 규칙(rules ccCandidatesOf)으로 다시 판정, 후보 밖이면 400(조용히 빼지 않음)
     const ok = new Set(ccCandidatesOf(ctx.users, me.id, area.systemCode).items.map((c) => c.id));
     const bad = input.cc.filter((c) => !ok.has(c));
     if (bad.length) throw badFormat('cc', `참조자로 고를 수 없는 사용자입니다 — ${bad.join(', ')}`);
-    return { expectedSeq: input.expectedSeq, key, me, area, system, v, input, origin };
+    return { expectedSeq: input.expectedSeq, key, fkey: freezeKeyOf(me.id, key), me, area, system, v, input, origin };
   }
 
-  /** ③ 고정 칸 기록 + NOTIFY frozen(짧은 트랜잭션 — 조건부: edit · 칸이 비었거나 같은 키 · 만료) */
+  /** ③ 고정 칸 기록 + NOTIFY frozen(짧은 트랜잭션 — 조건부: edit · rev = expectedRev(TP2602-01 — 그사이 신청 · 회수) · 칸이 비었거나 같은 시도 · 만료) */
   private async recordFreeze(p: Pre, f: ModelFreezeResult): Promise<void> {
     const at = new Date(f.at);
     await this.db.transaction(async (tx) => {
       const upd = await tx.update(MV).set({
-        frozenSeq: f.seq, frozenHash: f.hash, frozenAt: at, frozenBy: p.me.id, freezeKey: p.key, freezeExpiresAt: freezeExpiresAt(at, this.ttlSec),
-      }).where(and(eq(MV.areaId, p.area.id), eq(MV.ver, p.v.ver), eq(MV.state, 'edit'),
-        sql`(${MV.freezeKey} is null or ${MV.freezeKey} = ${p.key} or ${MV.freezeExpiresAt} <= now())`)).returning({ ver: MV.ver });
+        frozenSeq: f.seq, frozenHash: f.hash, frozenAt: at, frozenBy: p.me.id, freezeKey: p.fkey, freezeExpiresAt: freezeExpiresAt(at, this.ttlSec),
+      }).where(and(eq(MV.areaId, p.area.id), eq(MV.ver, p.v.ver), eq(MV.state, 'edit'), eq(MV.rev, p.input.expectedRev),
+        sql`(${MV.freezeKey} is null or ${MV.freezeKey} = ${p.fkey} or ${MV.freezeExpiresAt} <= now())`)).returning({ ver: MV.ver });
       if (!upd.length) {
         const cur = await versionRow(tx, p.area.id, p.v.ver);
         if (!cur || cur.state !== 'edit') throw fail('CONFLICT_STATE', { action: '확정 신청' }, { detail: { reason: 'not_edit', state: cur?.state ?? null } });
+        if (Number(cur.rev) !== p.input.expectedRev) throw fail('CONFLICT_STALE_REVISION', undefined, { detail: { rev: Number(cur.rev) } });
         throw fail('CONFLICT_FROZEN', undefined, { detail: { reason: 'frozen_other_key' } });
       }
       await notifyVersion(tx, { areaId: p.area.id, ver: p.v.ver, event: 'frozen', state: 'edit', seq: f.seq, hash: f.hash, docId: null });
@@ -303,7 +307,7 @@ export class ModelVersionsService {
 
   /** ④ 고정 순번 문서 → 제출 사본(toSnapshot — 지운 항목 없음) · 해시(rules snapshotHash) */
   private async buildAt(p: Pre, f: ModelFreezeResult): Promise<Built> {
-    const doc = await docAtSeq(this.db, p.area.id, p.v.ver, f.seq, p.key);
+    const doc = await docAtSeq(this.db, p.area.id, p.v.ver, f.seq, p.fkey);
     const snap = toSnapshot(doc);
     const body = JSON.parse(JSON.stringify(snap)) as Record<string, unknown>;
     return { hash: snapshotHash(snap), body, model: modelOfBody(body) as unknown as ModelCheckModel };
@@ -315,7 +319,7 @@ export class ModelVersionsService {
     try {
       await this.db.transaction(async (tx) => {
         const upd = await tx.update(MV).set({ frozenSeq: null, frozenHash: null, frozenAt: null, frozenBy: null, freezeKey: null, freezeExpiresAt: null })
-          .where(and(eq(MV.areaId, p.area.id), eq(MV.ver, p.v.ver), eq(MV.freezeKey, p.key))).returning({ ver: MV.ver });
+          .where(and(eq(MV.areaId, p.area.id), eq(MV.ver, p.v.ver), eq(MV.freezeKey, p.fkey))).returning({ ver: MV.ver });
         if (upd.length) await notifyVersion(tx, { areaId: p.area.id, ver: p.v.ver, event: 'unfrozen', state: 'edit', seq: null, hash: null, docId: null });
         await this.audit(tx, p.me, p.origin.ip, {
           act: SUBMIT_FAIL_ACT, target: `${p.area.name} v${p.v.ver}`, why: `${UNFREEZE_WHY[reason]} (${code})`, after: { reason, code },
@@ -330,10 +334,13 @@ export class ModelVersionsService {
   private async commitSubmit(p: Pre, f: ModelFreezeResult, b: Built, c: Checked): Promise<ModelSubmitResult> {
     try {
       return await this.db.transaction(async (tx) => {
-        // 업무 잠금 — 버전 행(고정이 이 키인지) → 신청번호
+        // 업무 잠금 — 버전 행(리비전 · 고정이 이 시도의 것인지 — 키 · 순번 · 해시 · 만료, TP2602-01) → 신청번호
         const v = await versionRow(tx, p.area.id, p.v.ver, 'update');
         if (!v || v.state !== 'edit') throw fail('CONFLICT_STATE', { action: '확정 신청' }, { detail: { reason: 'not_edit', state: v?.state ?? null } });
-        if (v.freezeKey !== p.key) throw fail('CONFLICT_FROZEN', undefined, { detail: { reason: 'frozen_other_key' } });
+        if (Number(v.rev) !== p.input.expectedRev) throw fail('CONFLICT_STALE_REVISION', undefined, { detail: { rev: Number(v.rev) } });
+        if (v.freezeKey !== p.fkey) throw fail('CONFLICT_FROZEN', undefined, { detail: { reason: 'frozen_other_key' } });
+        if (v.frozenSeq === null || Number(v.frozenSeq) !== f.seq || v.frozenHash !== f.hash) throw fail('CONFLICT_FROZEN', undefined, { detail: { reason: 'freeze_changed' } });
+        if (freezeStateOf(v, new Date()) !== 'frozen') throw fail('CONFLICT_FROZEN', undefined, { detail: { reason: 'freeze_expired' } });
         await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'appr:doc-id'}, 0))`);
         // 실행자 재검사(세션 rev · 권한 · 영역 범위 — 지금 DB)
         const me = await this.freshActor(tx, p.me, p.origin);
@@ -349,8 +356,10 @@ export class ModelVersionsService {
         // 비교 기준 = 직전 확정본(작업 버전의 base_ver) 사본 해시
         const baseV = v.baseVer !== null ? await versionRow(tx, p.area.id, v.baseVer) : null;
         const baseS = baseV?.state === 'confirmed' && baseV.snapshotId ? await snapRow(tx, baseV.snapshotId) : null;
+        // 적용한 타입 규칙 판(TP2602-06) = 지금 시스템 타입 매핑 rev(저장한 매핑이 없으면 기본 규칙 0) — outputs appliedTypeRulesVer와 같은 규칙
+        const [tm] = await tx.select({ rev: TM.rev }).from(TM).where(eq(TM.systemCode, p.area.systemCode));
         const [snap] = await tx.insert(SNAP).values({
-          areaId: p.area.id, ver: v.ver, hash: b.hash, body: b.body, seq: f.seq, typeRulesVer: 0,
+          areaId: p.area.id, ver: v.ver, hash: b.hash, body: b.body, seq: f.seq, typeRulesVer: appliedTypeRulesVer(tm ? Number(tm.rev) : null),
           namingTemplateId: p.system.namingTemplateId, namingTemplateVer: p.system.namingTemplateVer,
           baseVer: baseS ? baseS.ver : null, baseHash: baseS ? baseS.hash : null, origin: 'submit', checkVer: c.run.policy.ver, by: me.id,
         }).returning({ id: SNAP.id });

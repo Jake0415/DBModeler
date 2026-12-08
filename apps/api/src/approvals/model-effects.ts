@@ -68,7 +68,8 @@ export class ModelEffectsService implements ModelEffectsPort {
     const s = rows[0];
     if (!s) return { ok: false, problems: [{ key: 'snapshot', message: '제출 사본을 찾지 못했습니다' }] };
     const { policy } = policyForCheckVer(s.check_ver);
-    const run = await runModelCheck(tx, modelOfBody(s.body) as unknown as ModelCheckModel, policy, s.dbms ?? undefined);
+    // 사전 조회 SQL은 세이브포인트 안에서(TP2602-04) — 실패해도 트랜잭션이 살아 있어 부르는 쪽이 recheck_fail 이력 · 감사를 쓰고 409를 낸다
+    const run = await runModelCheck(tx, modelOfBody(s.body) as unknown as ModelCheckModel, policy, s.dbms ?? undefined, { savepoint: true });
     if (!run.result.stdJudged) return { ok: false, problems: [{ key: 'std', message: '사전을 읽지 못해 표준 판정을 하지 못했습니다' }] };
     if (run.result.block === 0) return { ok: true };
     return {

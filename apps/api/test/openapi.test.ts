@@ -120,6 +120,16 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
   });
 
   it('오류 응답은 ApiError 참조 · 예시 code는 domain 코드이고 그 상태 · x-errors와 맞다', () => {
+    type Sc = { $ref?: string; oneOf?: Sc[]; properties?: Record<string, unknown>; required?: string[] };
+    const comp = (r: string) => (built.components.schemas as Record<string, Sc>)[r.split('/').pop()!];
+    const errorShaped = (sc: Sc | undefined): boolean => {
+      if (!sc) return false;
+      if (sc.$ref === '#/components/schemas/ApiError') return true;
+      const t = sc.$ref ? comp(sc.$ref) : sc;
+      if (!t) return false;
+      if (t.oneOf) return t.oneOf.length > 0 && t.oneOf.every(errorShaped);
+      return !!t.properties?.code && !!t.properties?.message && ['code', 'message'].every((k) => t.required?.includes(k));
+    };
     expect(built.components.schemas!.ApiError).toBeDefined();
     for (const { method, op } of ops(built)) {
       const errs = op['x-errors']!;
@@ -134,7 +144,8 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       for (const c of errs) for (const st of statuses(c)) byStatus.set(String(st), [...(byStatus.get(String(st)) ?? []), c]);
       for (const [status, codes] of byStatus) {
         const media = op.responses[status]?.content?.['application/json'];
-        expect(media?.schema).toEqual({ $ref: '#/components/schemas/ApiError' });
+        // ApiError, 또는 핸들러가 명시한 ApiError 꼴 확장(계약 조각 — 422 ModelCheckBlockedError · 409 ModelNextVersionConflict, TP2602-03): code · message 필수
+        expect(errorShaped(media?.schema), `${method} ${status}`).toBe(true);
         expect(op.responses[status]!.description, status).toBe(`오류 — ${codes.join(' · ')}`);
         // 예시는 domain 상태가 이 칸인 code만(413 · 415의 VALIDATION_MALFORMED는 설명 · 스키마로만 — api-client 계약 검사 규칙)
         const sampled = codes.filter((c) => String(ERRORS[c as keyof typeof ERRORS].status) === status);
