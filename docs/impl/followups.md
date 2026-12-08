@@ -641,3 +641,5 @@
 | F-633 | 낮음 · [속도] | T-P2-G6E 수정 1 보고 — e2e/scenarios/collab-server.ts(407 startCollab)의 임시 비밀 파일이 .txt 이름이라 Vite 개발 서버 /@fs로 읽힐 여지(실행마다 무작위 · 시험 전용). .key 이름으로 | 열림 · 처리 시점 = P6 |
 | F-634 | 중간 · [속도] | 불안정 시험 — apps/web/test/dict-history-page.test.ts [BH-dict-history-015](칩 × · 모두 지우기 · 포커스 · Esc, 약 3.5초)가 G4 전체 실행 3번 중 2번 · 단독 실행에서도 가끔 실패(시점 의존). waitFor/findBy 보강 · 시간 여유 | 열림 · 처리 시점 = P2 G6 전 FE 묶음 |
 | F-635 | 낮음 · [속도] | 계약 StdAlignImport · 쿼리 importId 설명이 아직 ‘change_batches 묶음’ — 동작은 model_imports(가져오기) id(T-P2-505b). 목업 standardize.html 121줄 ‘경고 n’ 칸도 계약에 없음 | 열림 · 처리 시점 = P2 계약 작은 작업 묶음(F-601 · F-608 · F-610과 함께) |
+| F-636 | 중간 · [속도] | std-align 목록 W-UNREG 행에 미등록 단어(cand = rules stdJudge의 w)가 없어 화면이 이름 전체를 보임(목업은 미등록 단어만) — rules stdJudge가 W-UNREG에도 cand를 채우고 JUDGE_RULES_VER 올림(T-P2-505w 요청) | 열림 · 처리 시점 = P2 계약 작은 작업 묶음 |
+| F-637 | 낮음 · [속도] | std-align 목록 행 진단 문구용 값 — ② T-WAIT · W-PEND · T-ENDED · T-DONE 연결 문서 id ③ W-CAND 후보 상태 ④ P-RULE 규칙 문구 · X-NA-RULE 규칙 이름 ⑤ 진행 띠 ④단계 모델 검증 막음 · 경고 수(T-P2-505w 요청, 화면은 자리만) | 열림 · 처리 시점 = P3 |
