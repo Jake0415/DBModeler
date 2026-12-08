@@ -36,7 +36,7 @@ const ACCOUNTS: Record<string, MkUser> = {
   taud: { roles: ['auditor'], systems: ['ERP'], kind: 'aud' },
 };
 const SECRET = 'rpc-secret-503b';
-type Mode = { kind: 'ok' } | { kind: 'review'; ids: string[] } | { kind: 'unknownCommitted' } | { kind: 'unknownNone' } | { kind: 'unknownCbOnly' } | { kind: 'unknownCommitAs'; first: BatchRequest } | { kind: 'fail'; code: BatchErrorCode } | { kind: 'commit'; built?: boolean; cp?: boolean };
+type Mode = { kind: 'ok' } | { kind: 'review'; ids: string[] } | { kind: 'unknownCommitted' } | { kind: 'unknownNone' } | { kind: 'unknownCbOnly' } | { kind: 'unknownCommitAs'; first: BatchRequest } | { kind: 'fail'; code: BatchErrorCode } | { kind: 'commit'; built?: boolean; cp?: boolean; record?: boolean; allReview?: boolean };
 
 describe('통합: 표준 맞추기(T-P2-503b)', () => {
   let pg: TestPg;
@@ -133,11 +133,22 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
           const seq = await edit(at.areaId, (doc) => { attrsOf(doc, 'e2')!.get('b1')!.set('desc', `적용 ${id}`); }, at.ver);
           // F-608 — collab tx.ts처럼 묶음 직전 순번(seq - 1)에 before_bulk 시점(label = payload.label)을 남긴다
           if (mode.cp) {
-            await pg.owner.pool.query('insert into model.ydoc_checkpoints (area_id, ver, seq, kind, label, by, state, schema_ver) values ($1, $2, $3, $4, $5, $6, $7, $8)',
+            await pg.owner.pool.query('insert into model.ydoc_checkpoints (area_id, ver, seq, kind, label, by, state, schema_ver) values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict do nothing',
               [at.areaId, at.ver, seq - 1, 'before_bulk', p.label, r.actor.id, Buffer.from(before), SCHEMA_VER]);
           }
+          // allReview — collab 재검토가 모든 항목을 돌려줌(적용 0건 · 시점은 남김 — collab batch.bulk.test 377줄)
+          const review = mode.allReview ? p.items.map((x) => ({ id: x.itemId, kind: x.kind, why: 'changed' as const })) : [];
+          const applied = p.items.length - review.length;
+          // record — collab 묶음 트랜잭션이 남기는 멱등 근거(change_batches.request_key) · 감사 결과 칸(collab tx.ts 136 · 158줄 꼴)
+          if (mode.record) {
+            await pg.owner.db.transaction(async (tx) => {
+              await tx.insert(schema.changeBatches).values({ id, areaId: at.areaId, ver: at.ver, kind: 'bulk', by: r.actor.id, seqFrom: seq, seqTo: seq, requestKey: r.requestKey } as never);
+              await insertAudit(tx, { actor: { id: r.actor.id, name: r.actor.name }, ip: null, kind: 'work', act: r.audit.act, target: r.audit.target, why: r.audit.why, sysCode: r.audit.sysCode,
+                before: null, after: { ...(r.audit.after ?? {}), applied, review, changeBatchId: id, seqFrom: seq, seqTo: seq } as never });
+            });
+          }
           if (mode.built) await writeProjection(at.areaId);
-          return send(200, { seqFrom: seq, seqTo: seq, changeBatchId: id, createdIds: [], linkedRelIds: [], replayed: false });
+          return send(200, { seqFrom: seq, seqTo: seq, changeBatchId: id, createdIds: [], linkedRelIds: [], replayed: false, ...(mode.allReview ? { review, applied } : {}) });
         }
         if (mode.kind === 'review') {
           const ids = mode.ids;
@@ -396,7 +407,7 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     const rz = await apply('tmod', eHr, applyBody(pz, [PICKS[1]!]));
     expect(rz.body).toMatchObject({ changeBatchId: null, checkpointId: null });
     // collab이 묶음 직전 순번에 before_bulk 시점을 남김 → 그 시점 id
-    mode = { kind: 'commit', cp: true };
+    mode = { kind: 'commit', cp: true, record: true };
     const p = await preview('tmod', eHr, [PICKS[0]!]);
     const key = `k-${randomUUID()}`;
     const r = await apply('tmod', eHr, applyBody(p, [PICKS[0]!]), key);
@@ -407,8 +418,31 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect(l.status, JSON.stringify(l.body)).toBe(200);
     const cp = (l.body.items as Array<{ id: string; kind: string; label: string | null }>).find((x) => x.id === r.body.checkpointId);
     expect(cp).toMatchObject({ kind: 'before_bulk', label: '표준 맞추기 적용 직전 · 1건' });
-    // 같은 키 재요청(저장된 결과 재생) — 같은 시점 id
-    expect((await apply('tmod', eHr, applyBody(p, [PICKS[0]!]), key)).body.checkpointId).toBe(r.body.checkpointId);
+    // [TPCB1-03] 같은 키 재요청 — collab을 다시 부르지 않고(RPC 수 · 갱신 · 시점 행 수 그대로) 같은 결과 · 같은 시점 id(시험 계획 §1 T4)
+    const cpCount = async () => Number((await pg.owner.pool.query<{ n: string }>("select count(*) n from model.ydoc_checkpoints where area_id = $1 and kind = 'before_bulk'", [eHr])).rows[0]!.n);
+    const n0 = calls.length, u0 = await updCount(eHr), c0 = await cpCount();
+    const again = await apply('tmod', eHr, applyBody(p, [PICKS[0]!]), key);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body).toEqual(r.body);
+    expect([calls.length, await updCount(eHr), await cpCount()]).toEqual([n0, u0, c0]);
+    // 공용 멱등 기록이 없는 재시도(서비스의 커밋 재생 — change_batches.request_key · 감사 결과)도 collab을 부르지 않고 같은 시점 id
+    expect((await pg.owner.pool.query('delete from api.idempotency_keys where key = $1', [key])).rowCount).toBe(1);
+    const again2 = await apply('tmod', eHr, applyBody(p, [PICKS[0]!]), key);
+    expect(again2.status, JSON.stringify(again2.body)).toBe(200);
+    expect(again2.body).toMatchObject({ changeBatchId: r.body.changeBatchId, seqFrom, checkpointId: r.body.checkpointId });
+    expect([calls.length, await updCount(eHr), await cpCount()]).toEqual([n0, u0, c0]);
+  });
+
+  it('[TPCB1-02][F-608][MD-52] collab이 모든 항목을 재검토로 돌려 적용 0건이면 checkpointId null — before_bulk 시점 행이 남아도', async () => {
+    mode = { kind: 'commit', cp: true, allReview: true };
+    const p = await preview('tmod', eHr, [PICKS[0]!]);
+    const r = await apply('tmod', eHr, applyBody(p, [PICKS[0]!]));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ applied: 0, review: [{ itemId: 'a1', kind: 'attr', why: 'changed' }] });
+    const seqFrom = r.body.seqFrom as number;
+    // collab은 시점을 남겼다(되돌릴 변경이 없으니 화면 [실행 취소]는 없어야 한다)
+    expect((await pg.owner.pool.query("select 1 from model.ydoc_checkpoints where area_id = $1 and ver = 1 and seq = $2 and kind = 'before_bulk'", [eHr, seqFrom - 1])).rowCount).toBe(1);
+    expect(r.body.checkpointId).toBeNull();
   });
 
   it('[MD-52] T-P2-505b 버그 4 — 적용 200 직후 목록 머리는 stale(재판정 전 옛 수를 fresh로 주지 않음) · 재판정 뒤 fresh', async () => {
@@ -703,6 +737,15 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect(by('g1').doc).toBe('DOC-F610-G');
     // wait_term이 없는 행(연결된 신청 m5 · g2, 미등록 z9)에는 칸이 없다
     for (const id of ['m5', 'g2', 'z9']) expect(by(id)).not.toHaveProperty('doc');
+    // [TPCB1-01] 모델은 보지만 그 신청 문서를 볼 수 없는 계정(신청자 · 결재선 아님) — doc 칸이 없다(§13.2 존재 숨김)
+    const hidden = await list('tview', a);
+    expect(hidden.status, JSON.stringify(hidden.body)).toBe(200);
+    for (const id of ['a0', 'g1']) {
+      const row = rows(hidden).find((x) => x.itemId === id)!;
+      expect(row.actions).toContain('wait_term');
+      expect(row).not.toHaveProperty('doc');
+    }
+    expect((await req('GET', '/approvals/DOC-F610-D', { who: 'tview' })).status).toBe(404);
     // 받은 doc을 그대로 pick.docId로 — 미리보기가 받아들인다(no_doc 아님)
     const p = await preview('tmod', a, [{ itemId: 'a0', kind: 'attr', action: 'wait_term', docId: by('a0').doc }]);
     expect((p.body.changes as Array<Record<string, unknown>>)[0]!.skip).toBeUndefined();

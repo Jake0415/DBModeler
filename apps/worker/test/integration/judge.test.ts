@@ -661,6 +661,25 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
   });
 
+  it('[F-636][ARCH-13.3] 판 2 → 3 — 판 2 투영(W-UNREG cand null)을 기본 훑기가 전체 재구축해 attr_idx.cand = 분해에서 못 찾은 단어', async () => {
+    const a = await ensureArea(app.pool, { system: 'JV' });
+    await word('W-F636', '판셋', 'PS');
+    const w = new Work(a, 'JV').entity('e1', '판셋', 'TB_RV3', [at('u1', '판셋모를말')]);
+    await w.save();
+    await scan({ rulesVer: 2 });
+    expect([(await head(a))!.rules_ver, (await head(a))!.state]).toEqual([2, 'fresh']);
+    // 판 2 투영 — W-UNREG 행에 cand가 없던 판(판 3 규칙으로 지은 값을 판 2 모양으로 되돌린다)
+    await owner.pool.query("update model.attr_idx set cand = null where area_id = $1 and item_id = 'u1'", [a]);
+    const cand = async () => (await q<{ code: string; cand: string | null }>('select code, cand from model.attr_idx where area_id = $1 and item_id = $2', [a, 'u1']))[0]!;
+    expect(await cand()).toEqual({ code: 'W-UNREG', cand: null });
+    const s = await scan();
+    expect(s.of(a)).toMatchObject({ asked: 'full', out: { mode: 'full', headMoved: true } });
+    expect((await head(a))!.rules_ver).toBe(JUDGE_RULES_VER);
+    // ‘판셋모를말’ — 사전 단어 ‘판셋’ 뒤 분해하지 못한 부분이 미등록 단어
+    expect(await cand()).toEqual({ code: 'W-UNREG', cand: '모를말' });
+    await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
+  });
+
   it('[ARCH-13.3] 깨우기 채널 이름은 503b(apps/api)와 같은 문자열', () => {
     expect(JUDGE_WAKE_CHANNEL).toBe('neodb_judge_wake');
   });

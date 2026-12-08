@@ -3,11 +3,12 @@
  * 미리보기 · 적용은 이 모든 것을 **한 REPEATABLE READ 트랜잭션**에서 읽는다(502와 같은 이유 — 기준과 데이터가 어긋나지 않게, 설계 §13.3 ‘원본에서 다시 계산’).
  * 사전(stdJudge dict)은 602 loadStdJudgeInput을 그대로 쓴다(D-055 ③). 처리 계산 사전(rules StdAlignDict)은 여기서: 이름 · id로 고른 용어 · 엔터티 용어 + 도메인 → 모델 타입.
  */
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { readJudgeGens, schema, type DbTx } from '@neodb/db';
-import { APPR_REVIEW_STEPS, JUDGE_RULES_VER, type JudgeBasis, type StdAlignPick } from '@neodb/domain';
+import { APPR_REVIEW_STEPS, JUDGE_RULES_VER, type Actor, type JudgeBasis, type StdAlignPick } from '@neodb/domain';
 import { toSnapshot } from '@neodb/model-doc';
-import { alignItemNow, type CheckCtxInput, type ModelCheckModel, type StdAlignDict, type StdAlignTerm, type StdJudgeDict, type StdJudgeDoc } from '@neodb/rules';
+import { DOC_COLS, loadHist, loadRulesCtx, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
+import { alignItemNow, canUserSeeDoc, type CheckCtxInput, type ModelCheckModel, type StdAlignDict, type StdAlignTerm, type StdJudgeDict, type StdJudgeDoc } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { loadDoc, systemTypeMap } from '../model-imports/plan-context.js';
 import { loadStdJudgeInput } from '../model-versions/model-check.ctx.js';
@@ -123,19 +124,29 @@ export const openDocKey = (kind: 'term' | 'entity-term', name: string): string =
 
 /**
  * 진행 중 용어 신청 문서(F-610 — 목록 wait_term 행의 doc). checkWaitDocs와 같은 기준 — 진행 중(APPR_REVIEW_STEPS) 사전 신청 · 추가(op add) · 반려 안 된 항목 ·
- * 같은 종류 · 같은 이름. 여러 문서면 먼저 올린 것(created_at, id 순 — loadStdJudgeInput 열린 신청 순서와 같음). 키 = openDocKey
+ * 같은 종류 · 같은 이름. 호출자가 볼 수 있는 문서만(TPCB1-01 · 설계 §13.2 — 결재 상세 approvals.service get과 같은 canUserSeeDoc) 그중 먼저 올린 것
+ * (created_at, id 순 — loadStdJudgeInput 열린 신청 순서와 같음). 볼 수 있는 문서가 없으면 그 키는 비운다(존재 숨김). 키 = openDocKey
  */
-export async function openTermDocs(db: Q, keys: ReadonlyArray<{ kind: 'term' | 'entity-term'; name: string }>): Promise<Map<string, string>> {
+export async function openTermDocs(db: Q, actor: Actor, keys: ReadonlyArray<{ kind: 'term' | 'entity-term'; name: string }>): Promise<Map<string, string>> {
   const names = [...new Set(keys.map((k) => k.name).filter(Boolean))];
   if (!names.length) return new Map();
-  const rows = rowsOf<{ doc_id: string; kind: 'term' | 'entity-term'; name: string }>(await db.execute(sql`
-    select i.doc_id, i.kind, i.name from appr.doc_items i join appr.documents d on d.id = i.doc_id
-    where d.type = 'dict' and d.step = any(${tarr(APPR_REVIEW_STEPS)}) and i.op = 'add' and i.status <> 'rejected' and i.kind in ('term', 'entity-term') and i.name = any(${tarr(names)})
-    order by d.created_at, d.id`));
+  const D = schema.documents, I = schema.docItems;
+  const rows = (await db.select({ ...DOC_COLS, itemKind: I.kind, itemName: I.name }).from(I).innerJoin(D, eq(D.id, I.docId))
+    .where(and(eq(D.type, 'dict'), inArray(D.step, [...APPR_REVIEW_STEPS]), eq(I.op, 'add'), ne(I.status, 'rejected'), inArray(I.kind, ['term', 'entity-term']), inArray(I.name, names)))
+    .orderBy(D.createdAt, D.id)) as Array<DocRow & { itemKind: string; itemName: string }>;
+  if (!rows.length) return new Map();
+  const { ctx, users } = await loadRulesCtx(db);
+  const me = users.get(actor.id) ?? actor;
+  const hist = await loadHist(db, [...new Set(rows.map((r) => r.id))]);
+  const seen = new Map<string, boolean>();
+  const visible = (r: DocRow) => {
+    if (!seen.has(r.id)) seen.set(r.id, canUserSeeDoc(ctx, me, toApprovalDoc(r, hist.get(r.id) ?? [])));
+    return seen.get(r.id)!;
+  };
   const out = new Map<string, string>();
   for (const r of rows) {
-    const k = openDocKey(r.kind, r.name);
-    if (!out.has(k)) out.set(k, r.doc_id);
+    const k = openDocKey(r.itemKind as 'term' | 'entity-term', r.itemName);
+    if (!out.has(k) && visible(r)) out.set(k, r.id);
   }
   return out;
 }

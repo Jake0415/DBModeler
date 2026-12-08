@@ -126,7 +126,7 @@ export class StdAlignService {
     const waitKey = (i: (typeof items)[number]) => i.kind === 'entity'
       ? { kind: 'entity-term' as const, name: i.name } : { kind: 'term' as const, name: i.proposal?.name || i.name };
     const waits = items.filter((i) => i.actions.includes('wait_term'));
-    const docs = await openTermDocs(this.db, waits.map(waitKey));
+    const docs = await openTermDocs(this.db, actor, waits.map(waitKey));
     const withDoc = items.map((i) => {
       if (!i.actions.includes('wait_term')) return i;
       const k = waitKey(i);
@@ -296,8 +296,9 @@ export class StdAlignService {
     await this.markApplied(area.id, ver, res.seqTo);
     const review = mergeReview(apiReview, res.review);
     const applied = res.applied ?? Math.max(0, n - (review.length - apiReview.length));
+    // TPCB1-02 — 최종 적용 0건(collab이 모두 재검토로 돌림)이면 되돌릴 것이 없다: collab이 before_bulk를 남겨도 null(계약 StdAlignResult)
     return {
-      changeBatchId: res.changeBatchId, seqFrom: res.seqFrom, seqTo: res.seqTo, checkpointId: await this.checkpointOf(area.id, ver, res.seqFrom),
+      changeBatchId: res.changeBatchId, seqFrom: res.seqFrom, seqTo: res.seqTo, checkpointId: applied > 0 ? await this.checkpointOf(area.id, ver, res.seqFrom) : null,
       applied, review, counts: await this.countsNow(area, ver, dbms),
     };
   }
