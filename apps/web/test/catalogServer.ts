@@ -2,7 +2,9 @@
 // 목록은 커서로 나눠 주고, 쓰기 요청은 차례로 정한 응답(없으면 성공)을 준다. 성공한 쓰기는 목록에 반영하고 rev를 올린다(If-Match가 다르면 409). 보낸 요청을 남긴다.
 import type { Area, Me, NamingPreview, System, SystemTypeMap } from '@neodb/api-client';
 import { DEFAULT_NAMING_TEMPLATE } from '@neodb/domain';
-import { namingPreview } from '@neodb/rules';
+import { lookupDenyCode, namingPreview } from '@neodb/rules';
+import { meToActor, rulesCtxFor } from '../src/session/access';
+import { TODAY } from './fixtures';
 import type { Responder } from './render';
 
 export type Canned = { status: number; body?: unknown } | 'network';
@@ -135,7 +137,16 @@ export function fakeCatalog(me: Me | null, systems: System[], areas: Area[] = []
       if (m && method === 'GET') {
         const r = take('getArea');
         if (r) return r;
-        const a = f.areas.find((x) => x.id === decodeURIComponent(m![1]!));
+        const id = decodeURIComponent(m![1]!);
+        const a = f.areas.find((x) => x.id === id);
+        // F-469: 실제 areaGate(apps/api model-imports/access.ts · catalog)와 같은 판정 — lookupDenyCode(model.view, 영역).
+        // 범위 제한 계정(외주 · 감리)은 모르는 영역 · 범위 밖 영역 모두 403 FORBIDDEN_SCOPE, 기관 전체 조회 계정은 모르는 영역 404
+        if (f.me) {
+          const actor = meToActor(f.me);
+          const ctx = { ...rulesCtxFor(actor, TODAY), systemOfArea: (x: string) => (a && x === a.id ? a.systemCode : null) };
+          const d = lookupDenyCode(ctx, actor, 'model.view', { area: id }, !!a);
+          if (d === 'FORBIDDEN' || d === 'FORBIDDEN_SCOPE') return { status: 403, body: { code: d, message: '권한이 없습니다', detail: { perm: 'model.view' } } };
+        }
         return a ? { status: 200, body: a } : notFound;
       }
       if (m && method === 'PATCH') {

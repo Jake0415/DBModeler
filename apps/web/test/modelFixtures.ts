@@ -42,6 +42,16 @@ export function useMemoryPort(opts: MemoryPortOptions = {}) {
   return { port, control: port.control, restore };
 }
 
+/** 캔버스 잰 크기(ResizeObserver 가짜) — 시험이 바꾼다(F-470). 기본 1200 × 800 */
+const FLOW_DEFAULT = { width: 1200, height: 800 };
+let flowSize = { ...FLOW_DEFAULT };
+export function setFlowSize(s: { width: number; height: number }): void {
+  flowSize = { ...s };
+}
+export function resetFlowSize(): void {
+  flowSize = { ...FLOW_DEFAULT };
+}
+
 /** React Flow가 jsdom에서 그리려면 필요한 가짜 */
 export function installFlowFakes(): void {
   const g = globalThis as unknown as Record<string, unknown>;
@@ -49,7 +59,7 @@ export function installFlowFakes(): void {
   g.ResizeObserver = class {
     constructor(private cb: (e: unknown[]) => void) {}
     observe(el: Element) {
-      this.cb([{ target: el, contentRect: { width: 1200, height: 800 } }]);
+      this.cb([{ target: el, contentRect: { ...flowSize } }]);
     }
     unobserve() {}
     disconnect() {}

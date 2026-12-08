@@ -886,7 +886,8 @@ describe('조회 범위 밖 주소(app.js 990 공통 판정 — T-P2-407f)', () 
     renderApp('/import-excel?area=e_hr', cat.responder);
     await waitFor(() => expect(location()).toMatch(/^\/login/));
     cleanup();
-    renderApp('/import-excel?area=nope', mk().responder);
+    renderApp('/import-excel?area=nope', mk().responder); await waitFor(() => expect(location()).toMatch(/^\/error\?code=403/)); cleanup(); // F-469: 범위 제한 계정(tmod)의 모르는 영역 = 403(실제 areaGate)
+    renderApp('/import-excel?area=nope', fakeCatalog(meOf('tmodin'), [sys({ code: 'ERP', name: '통합ERP' })], AREAS).responder); // 기관 전체 조회 계정(tmodin) = 404 → 무시
     await waitFor(() => expect($('#xi-crumb')?.textContent).toBe('통합ERP'));
   });
 });
