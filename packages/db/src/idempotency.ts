@@ -26,7 +26,7 @@ export type IdempotencyDb = Db | DbTx;
 /** 보이는 ASCII(0x21 ~ 0x7E)와 빈칸 — 헤더 값으로 오갈 수 있는 글자 */
 const KEY_RE = /^[\x20-\x7e]+$/;
 
-/** 키 꼴 — 1 ~ 128자(계약 maxLength) · 보이는 ASCII · 빈칸만은 아님 */
+/** 키 꼴 — 1 ~ 128자(계약 maxLength) · 보이는 ASCII · 빈칸만은 아님. @neodb/domain isIdempotencyKey(collab 내부 RPC)와 같은 규칙 — 같음은 시험이 확인(F-484, worktree 접합 때문에 import 없이) */
 export function isValidIdempotencyKey(v: unknown): v is string {
   return typeof v === 'string' && v.length >= 1 && v.length <= IDEMPOTENCY_KEY_MAX && KEY_RE.test(v) && v.trim() !== '';
 }

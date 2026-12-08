@@ -38,3 +38,22 @@ export function nextModelVersion(cur: { ver: number; state: ModelVersionState })
   if (cur.state !== 'confirmed') return { ok: false, reason: 'NOT_CONFIRMED' };
   return { ok: true, ver: cur.ver + 1, state: 'edit', baseVer: cur.ver };
 }
+
+/**
+ * 다음 작업 버전 시작(T-P2-602a2 — modelVersionsStartNext · 목업 app.js startNextVersion 721 ~ 729줄 · CX9-04). latest = 영역의 가장 높은 ver 행, expectVer = 화면이 본 확정 버전.
+ * - create: 최신이 기대한 확정본 — nextModelVersion 그대로(ver + 1 · edit · baseVer). 내용 = 확정 스냅샷(지운 항목 없음)에서 새 Y.Doc(602c 몫).
+ * - open: 이미 열린 다음 버전(baseVer = expectVer) — 605 최종 승인이 확정 때 만든 행 · 다른 탭 · 두 번 누름. 그것을 돌려준다(멱등, 새 행 없음).
+ * - stale: 기대 버전이 낡음(그사이 더 확정됨 · 다른 기준의 작업 버전) — 409 CONFLICT_STATE detail { ver, state } → 화면이 그 버전을 연다.
+ * - not_confirmed: 기대 버전이 아직 작업 · 결재 중 — 409 CONFLICT_STATE(nextModelVersion NOT_CONFIRMED).
+ */
+export type StartNextVersionResult =
+  | { kind: 'create'; ver: number; state: 'edit'; baseVer: number }
+  | { kind: 'open'; ver: number; state: 'edit' | 'review'; baseVer: number }
+  | { kind: 'stale' | 'not_confirmed'; ver: number; state: ModelVersionState };
+
+export function startNextModelVersion(latest: { ver: number; state: ModelVersionState; baseVer: number | null }, expectVer: number): StartNextVersionResult {
+  if (latest.state !== 'confirmed' && latest.baseVer === expectVer && latest.ver === expectVer + 1) return { kind: 'open', ver: latest.ver, state: latest.state, baseVer: expectVer };
+  if (latest.ver !== expectVer) return latest.ver > expectVer ? { kind: 'stale', ver: latest.ver, state: latest.state } : { kind: 'not_confirmed', ver: latest.ver, state: latest.state };
+  const n = nextModelVersion(latest);
+  return n.ok ? { kind: 'create', ver: n.ver, state: n.state, baseVer: n.baseVer } : { kind: 'not_confirmed', ver: latest.ver, state: latest.state };
+}

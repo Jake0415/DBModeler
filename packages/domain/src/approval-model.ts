@@ -1,0 +1,152 @@
+/**
+ * 결재 문서 모델 칸 · 다음 작업 버전 · 참조자 후보 계약(T-P2-602a2 — F-455, 603 계약 공백).
+ * - ApprovalDetail(모델 문서)의 평평한 선택 칸 — 603 포트 ModelDocExtra 이름 그대로(ver · snapshotId · snapshotHash · snapshotLegacy · check · rate · bad · exList)
+ *   + linkedReqs(연결 용어 신청 — step은 읽을 때 지금 단계) · diffCount(vN-1 대비 변경 수). 사전 문서에는 이 칸이 없다.
+ * - 신청 시점 기록(appr.documents.submit_meta — 0012)은 **표시용**이다. 승인 판정(§13.3)은 이 기록이 아니라 제출 사본을 원본(사전 · 검수 기준)으로 다시 계산한다.
+ * 쓰는 쪽: 602(확정 신청 — 기록 쓰기 · 다음 버전 · 참조자 후보 구현) · 603w(PN-38 포트) · 605(결재 상세 응답).
+ */
+import type { Role, Step } from './index.js';
+import { snapHashLabel } from './model-snapshot.js';
+
+/* ---------- 비교 수(확정본 대비 — 목업 app.js docDiffCount) ---------- */
+
+/** 비교 수 칸 — 엔터티 · 속성 · 관계마다 추가 · 삭제 · 변경(목업 n = { addE … chgR }) */
+export const MODEL_DIFF_KEYS = ['addE', 'delE', 'chgE', 'addA', 'delA', 'chgA', 'addR', 'delR', 'chgR'] as const;
+export type ModelDiffKey = (typeof MODEL_DIFF_KEYS)[number];
+/** 비교 수 — total = 아홉 칸의 합(@neodb/rules modelDiffCount 결과, 문구는 modelDiffText) */
+export type ModelDiffCount = Record<ModelDiffKey, number> & { total: number };
+
+/* ---------- 신청 시점 기록(submit_meta) ---------- */
+
+/** 기록 꼴 판 — 꼴이 바뀌면 올리고 읽는 쪽이 판마다 푼다 */
+export const APPROVAL_SUBMIT_META_VER = 1;
+
+/** 신청 시점 모델 검증(R2-10 — approvals.html 463 ~ 467줄 d.check) — rulesVer = 그 신청 사본의 검수 기준 판(model.snapshots.check_ver) */
+export interface ApprovalModelCheckAt { block: number; warn: number; rulesVer: number }
+/** 표준 예외 한 행(approvals.html 523줄 표 — 위치 · 항목 · 사유) */
+export interface ApprovalExItem { at: string; item: string; why: string }
+/** 연결 용어 신청(model.html 505 ~ 515줄 — 신청 중 표시 a.s = req · a.reqDoc). item = `엔터티.속성`(엔터티 용어면 엔터티 이름), docId = 연결된 사전 신청(없으면 null) */
+export interface ApprovalLinkedReqAt { item: string; entityId: string; attrId: string | null; docId: string | null }
+/** 읽을 때 붙이는 지금 단계 — 047 ‘확정 차단 n건’ · 086 ‘반려 · 회수 n건’이 본다. 문서가 없거나 docId가 null이면 null */
+export interface ApprovalLinkedReq extends ApprovalLinkedReqAt { step: Step | null }
+
+/** appr.documents.submit_meta — 모델 문서만, 신청 때 한 번 쓰고 바꾸지 않는다(트리거 documents_submit_meta_guard) */
+export interface ApprovalModelSubmitMeta {
+  v: typeof APPROVAL_SUBMIT_META_VER;
+  check: ApprovalModelCheckAt;
+  /** 준수율(%) 0 ~ 100 · 미준수 수(model.html 465 ~ 466줄 lastComp) */
+  rate: number;
+  bad: number;
+  exList: ApprovalExItem[];
+  linkedReqs: ApprovalLinkedReqAt[];
+  /** vN-1 확정본 대비 변경 수(BH-approvals-076) — 첫 버전(기준 없음)이면 null */
+  diffCount: ModelDiffCount | null;
+}
+
+type O = Record<string, unknown>;
+const obj = (v: unknown): O | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as O) : null);
+const nat = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const text = (v: unknown, max = 500): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
+const strOrNull = (v: unknown): v is string | null => v === null || text(v);
+
+function diffOf(v: unknown): ModelDiffCount | null | undefined {
+  if (v === null) return null;
+  const o = obj(v);
+  if (!o || !nat(o.total)) return undefined;
+  let sum = 0;
+  const out = {} as ModelDiffCount;
+  for (const k of MODEL_DIFF_KEYS) {
+    if (!nat(o[k])) return undefined;
+    out[k] = o[k];
+    sum += o[k];
+  }
+  if (sum !== o.total) return undefined;
+  out.total = sum;
+  return out;
+}
+
+/** 저장된 기록 형 검사 — 틀리면 null(표시용이라 없는 것과 같게 보인다: ‘신청 시점 기록 없음’) */
+export function parseApprovalModelSubmitMeta(v: unknown): ApprovalModelSubmitMeta | null {
+  const o = obj(v);
+  if (!o || o.v !== APPROVAL_SUBMIT_META_VER) return null;
+  const c = obj(o.check);
+  if (!c || !nat(c.block) || !nat(c.warn) || !nat(c.rulesVer) || c.rulesVer < 1) return null;
+  if (typeof o.rate !== 'number' || !Number.isFinite(o.rate) || o.rate < 0 || o.rate > 100 || !nat(o.bad)) return null;
+  if (!Array.isArray(o.exList) || !Array.isArray(o.linkedReqs)) return null;
+  const exList: ApprovalExItem[] = [];
+  for (const x of o.exList) {
+    const e = obj(x);
+    if (!e || !text(e.at) || !text(e.item) || typeof e.why !== 'string') return null;
+    exList.push({ at: e.at, item: e.item, why: e.why });
+  }
+  const linkedReqs: ApprovalLinkedReqAt[] = [];
+  for (const x of o.linkedReqs) {
+    const l = obj(x);
+    if (!l || !text(l.item) || !text(l.entityId) || !strOrNull(l.attrId) || !strOrNull(l.docId)) return null;
+    linkedReqs.push({ item: l.item, entityId: l.entityId, attrId: l.attrId, docId: l.docId });
+  }
+  const diffCount = diffOf(o.diffCount);
+  if (diffCount === undefined) return null;
+  return { v: APPROVAL_SUBMIT_META_VER, check: { block: c.block, warn: c.warn, rulesVer: c.rulesVer }, rate: o.rate, bad: o.bad, exList, linkedReqs, diffCount };
+}
+
+/* ---------- ApprovalDetail 모델 칸 ---------- */
+
+/** 결재 상세(모델 문서)의 평평한 칸 — 사전 문서는 빈 객체. 기록 칸(check ~ diffCount)은 기록이 없으면 null */
+export interface ApprovalModelFields {
+  ver: number;
+  snapshotId: string | null;
+  /** sha256: 접두 꼴(API 꼴 — DB는 64자) */
+  snapshotHash: string;
+  /** 0009 이전 문서 — 제출 사본 없이 해시만 */
+  snapshotLegacy: boolean;
+  check: ApprovalModelCheckAt | null;
+  rate: number | null;
+  bad: number | null;
+  exList: ApprovalExItem[] | null;
+  linkedReqs: ApprovalLinkedReq[] | null;
+  diffCount: ModelDiffCount | null;
+}
+
+/** appr.documents 행에서 읽는 칸 */
+export interface ApprovalModelRow {
+  type: 'model' | 'dict';
+  modelVer: number | null;
+  snapshotId: string | null;
+  snapshotHash: string | null;
+  snapshotLegacy: boolean;
+  submitMeta: unknown;
+}
+
+/**
+ * 결재 상세 응답의 모델 칸(BE 605 · 602가 approvalsGet 응답에 펼쳐 싣는다). steps = 연결 용어 신청 문서 id → 지금 단계(볼 수 있는지와 무관하게 단계만 —
+ * 사전 신청 문서 제목 · 내용은 싣지 않는다). 사전 문서 · 모델 칸이 비정상인 행은 {}.
+ */
+export function approvalModelFields(row: ApprovalModelRow, steps: Readonly<Record<string, Step>>): ApprovalModelFields | Record<string, never> {
+  if (row.type !== 'model' || row.modelVer == null || !row.snapshotHash) return {};
+  const m = parseApprovalModelSubmitMeta(row.submitMeta);
+  return {
+    ver: row.modelVer,
+    snapshotId: row.snapshotId,
+    snapshotHash: snapHashLabel(row.snapshotHash),
+    snapshotLegacy: row.snapshotLegacy,
+    check: m ? m.check : null,
+    rate: m ? m.rate : null,
+    bad: m ? m.bad : null,
+    exList: m ? m.exList : null,
+    linkedReqs: m ? m.linkedReqs.map((l) => ({ ...l, step: l.docId ? steps[l.docId] ?? null : null })) : null,
+    diffCount: m ? m.diffCount : null,
+  };
+}
+
+/* ---------- 다음 작업 버전 · 참조자 후보 ---------- */
+
+/** modelVersionsStartNext 응답 — created = 이번 호출이 행을 만들었는가(false = 이미 열린 다음 버전을 돌려줌 — 605 확정이 만든 행 · 두 번째 탭) */
+export interface ModelNextVersionResult { ver: number; baseVer: number; state: 'edit' | 'review'; rev: number; created: boolean }
+
+/** 참조자 후보 한 명 — 최소 칸만(이메일 · 상태 · 소속 · 전화는 싣지 않는다) */
+export interface CcCandidate { id: string; name: string; roles: Role[] }
+/** modelVersionsListCcCandidates 응답 — defaultIds = 나를 뺀 기관 담당자 한 명(없으면 빈 배열 — 화면 ‘없음’) */
+export interface CcCandidateList { items: CcCandidate[]; defaultIds: string[] }
+/** 신청 본문 참조자 상한(ModelSubmitRequest.cc maxItems · ApprovalCreate.cc와 같음) */
+export const CC_MAX = 20;

@@ -89,3 +89,12 @@ describe('차지 판정(이미 행이 있을 때)', () => {
     expect(decideClaim(row({ expiresAt: at(-1), state: 'processing' }), opts)).toBe('takeover');
   });
 });
+
+describe('[F-484] 멱등 키 규칙 공용', () => {
+  it('[F-484] db 상한 · 검사는 @neodb/domain 공용 규칙과 같다(collab 내부 RPC 파서와 같은 1 ~ 128자)', async () => {
+    const d = await import('@neodb/domain');
+    const { isValidIdempotencyKey } = await import('../src/idempotency.js');
+    expect(IDEMPOTENCY_KEY_MAX).toBe(d.IDEMPOTENCY_KEY_MAX);
+    for (const v of ['k', 'k'.repeat(128), 'k'.repeat(129), '', '  ', '한글', 'a\tb']) expect(isValidIdempotencyKey(v), v.slice(0, 5)).toBe(d.isIdempotencyKey(v));
+  });
+});

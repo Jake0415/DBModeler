@@ -120,7 +120,8 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
       const mark = ex.attrs?.[a.id];
       const ms = mark?.s;
       const push = (o: Omit<StdJudgeRow, 'e' | 'ent' | 'key' | 'a' | 'ai'>) => rows.push({ e: e.id, ent: e.name, key: `${e.name}.${a.name}`, a: a.name, ai: a.id, ...o });
-      if ((ms === 'ok' || ms === 'req') && firstBlock(attrRuleProblems(a, opts.policy, opts.dbms ?? opts.policy.dbms))) { push({ st: 'rule', code: 'P-RULE', s: ms }); continue; }
+      // F-483: 연결 용어가 사라졌으면(ok) 규칙 위반이어도 gone을 함께 — 목업 app.js 2046줄처럼 modelCheck가 attrGone · attrRule을 순서대로 둘 다 낸다
+      if ((ms === 'ok' || ms === 'req') && firstBlock(attrRuleProblems(a, opts.policy, opts.dbms ?? opts.policy.dbms))) { push({ st: 'rule', code: 'P-RULE', s: ms, ...(ms === 'ok' && gone.has(a.name) ? { gone: true as const } : {}) }); continue; }
       if (ms === 'ok') { push(gone.has(a.name) ? { st: 'comb', code: 'T-GONE', s: 'ok', gone: true } : { st: 'ok', code: 'OK', s: 'ok' }); continue; }
       if (ms === 'ex') { push({ st: 'ex', code: 'X-EX', s: 'ex' }); continue; }
       if (ms === 'na') { push({ st: 'na', code: 'X-NA', s: 'na' }); continue; }
