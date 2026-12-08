@@ -23,7 +23,7 @@
  * - 타이머는 이 세션 하나가 갖는다(F-468).
  */
 import * as Y from 'yjs';
-import { transactAtomic, type DenyReason, type DocState, type RejectReason, type ServerNotice } from '@neodb/model-doc';
+import { toSnapshot, transactAtomic, type DenyReason, type DocState, type RejectReason, type ServerNotice } from '@neodb/model-doc';
 import type { ModelSaveState } from '../../model-confirm/types';
 import {
   LOCK_WHY,
@@ -220,12 +220,13 @@ export function step2Frame(name: string, payload: Uint8Array): Uint8Array {
 }
 
 /** 603 꽂는 자리(ModelConfirmHost.save) — ACK 기준 저장 상태(603 509 흐리게 이유의 근거) */
-export function confirmSaveOf(s: SessionState): ModelSaveState {
+export function confirmSaveOf(s: SessionState, copies = 0): ModelSaveState {
   const waiting = s.unsaved > 0 || (s.pending ?? 0) > 0;
   return {
     serverSeq: s.ackSeq ?? 0,
     unsaved: waiting ? (s.save.why ?? (s.save.kind === 'run' ? '저장 중' : '서버 미저장')) : null,
-    localCopies: s.kept ? 1 : 0,
+    // 이 탭의 보관본(kept) + 이 버전의 다른 브라우저 보관본(T-P2-406r 복구 띠 — 603 509 이유의 둘째 갈래)
+    localCopies: (s.kept ? 1 : 0) + copies,
     syncPending: null,
     offline: s.conn !== 'online',
   };
@@ -324,9 +325,16 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     },
   });
 
+  /** 복구 사본 저장소에 보관됨(T-P2-406r markKept) — 서버가 확인하지 않은 편집이 없어지면 저절로 풀린다 */
+  let keptOn = false;
   const set = (p: Partial<SessionState>) => {
     if (closed) return;
     state = { ...state, ...p, unsaved, pending: queue.length };
+    if (keptOn && unsaved === 0 && !state.held) keptOn = false;
+    // 보관됨이면 ‘저장 안 됨’ 대신 ‘브라우저에 보관됨 · <이유>’(02-flows 422 · BH-model-030 · 032 ~ 035의 보관 갈래)
+    // 보관이 풀리면(쓰기 실패 · 서버 확인) ‘보관됨’도 ‘저장 안 됨’으로 되돌린다(TP2406r-05)
+    const k = state.save.kind;
+    state = { ...state, kept: keptOn, save: keptOn && k === 'err' ? { ...state.save, kind: 'kept' } : !keptOn && k === 'kept' ? { ...state.save, kind: 'err' } : state.save };
     subs.forEach((f) => f(state));
   };
   const save = (kind: SaveState['kind'], why: string | null = null, retry = false, at: Date | null = state.save.at): SaveState => ({ kind, at, why, retry });
@@ -457,7 +465,7 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     if (saveFailed) return set({ save: save('err', '서버 저장 실패', true), readOnly: roText(), ...p });
     // rate-limited 재시도 중 — 다시 연결해 저장하는 중(끊김 아님)
     if (rateWait || rateHeld) return set({ save: save('run'), readOnly: roText(), ...p });
-    if (!online) return set(unsaved > 0 ? { save: save('err', state.save.kind === 'err' && state.save.why ? state.save.why : '연결 끊김', state.save.retry), ...p } : p);
+    if (!online) return set(unsaved > 0 ? { save: save('err', (state.save.kind === 'err' || state.save.kind === 'kept') && state.save.why ? state.save.why : '연결 끊김', state.save.retry), ...p } : p);
     if (rateWait || rateHeld || queue.length > 0 || unsaved > 0) return set({ save: save('run'), readOnly: roText(), ...p });
     // 모두 서버가 가짐
     const wasRun = state.save.kind !== 'ok';
@@ -773,6 +781,15 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       if (!closed) activity.poke();
     },
     onEvent: (fn) => events.on(fn),
+    keepSource() {
+      // 복구 사본 손잡이(T-P2-406r) — 영구 저장이 증명되지 않은 편집(ui − base)과 그 기준 서버본
+      if (closed || unsaved === 0) return null;
+      return { base: toSnapshot(base), update: state.held ?? heldNow() };
+    },
+    markKept(kept) {
+      keptOn = kept && unsaved > 0;
+      set({});
+    },
     close() {
       if (closed) return;
       closed = true;

@@ -1,0 +1,298 @@
+/**
+ * 작업본 기록 패널 #pn-work(T-P2-406r — BH-model-514 · 515 · 517 · 519 ~ 523 · W-2 · W-4 · W-5 · F-025 · F-035 · 목업 155 ~ 159 · openWork 2425 · drawWork 2427 ~ 2452).
+ * 탭 셋: 지운 항목(묶음 · [되살리기]) · 가져오기(취소할 수 있는 묶음 · [가져오기 취소…]) · 작업본 시점(포트가 있을 때만 — 계약 대기, D-051).
+ * - 편집 역할이 없으면 하는 버튼을 그리지 않는다(F-025) — 목록 · 비교는 볼 수 있다.
+ * - 지금 막혀 있으면(결재 중 · 확정본 · 담당 밖 · 사용 중지) 흐리게 + aria-disabled + #wk-whybox 이유(523), 누르면 이유 토스트.
+ * - [완전히 지우기…](516)는 계약이 없어 그리지 않는다(F-529).
+ */
+import { useEffect, useState, type ReactNode } from 'react';
+import type * as Y from 'yjs';
+import { liveItems } from '@neodb/model-doc';
+import type { ModelImportHistoryEntry } from '@neodb/api-client';
+import type { ToastAction, ToastType } from '../../../shell/Toast';
+import { ConfirmDialog } from '../../../shell/ConfirmDialog';
+import { LOCAL } from '../collabPort';
+import { CompareDialog } from '../recover/CompareDialog';
+import { checkpointRows, type CheckpointMeta, type CheckpointPort } from '../history/checkpointPort';
+import type { Row } from '../recover/compare';
+import { fmtAt } from '../recover/RecoverBand';
+import { impName } from '../imports/ImportUndo';
+import { countText, delGroups, restoreTrash } from '../trash/groups';
+
+export type WorkTab = 'trash' | 'imp' | 'cps';
+const KN: Record<string, string> = { E: '엔터티', A: '속성', R: '관계', M: '메모', V: '보기' };
+
+export interface WorkPanelProps {
+  tab: WorkTab;
+  setTab(t: WorkTab): void;
+  onClose(): void;
+  doc: Y.Doc;
+  /** 문서가 바뀔 때마다 바뀌는 값(다시 그리기) */
+  rev: unknown;
+  me: string;
+  area: string;
+  ver: number;
+  /** 편집 역할이 있나 — 없으면 하는 버튼 숨김(F-025) */
+  act: boolean;
+  /** 지금 못 하는 이유(523) — 있으면 흐리게 */
+  why: string | null;
+  canRun(): boolean;
+  names(id: string): string | undefined;
+  imports: ModelImportHistoryEntry[];
+  onUndoImport(b: ModelImportHistoryEntry): void;
+  /** 이 버전에서 취소할 수 있는 묶음인가(TP2406r-08 — 아니면 [가져오기 취소…]를 그리지 않음) */
+  canUndo(b: ModelImportHistoryEntry): boolean;
+  /** 작업본 시점 포트 — 없으면 탭을 그리지 않는다 */
+  cps: CheckpointPort | null;
+  /** 서버 묶음 사건(가져오기 · 가져오기 취소 · 작업본 되돌리기 checkpoint_restore)마다 오르는 번호 — 바뀌면 시점 목록을 다시 읽는다(406kc) */
+  reload?: number;
+  toast(text: string, type: ToastType, acts?: ToastAction[]): void;
+}
+
+export function WorkPanel(p: WorkPanelProps) {
+  const groups = delGroups(p.doc, { me: p.me, names: p.names });
+  const [cpList, setCpList] = useState<CheckpointMeta[] | null>(null);
+  const [cmp, setCmp] = useState<{ cp: CheckpointMeta; rows: Row[] } | null>(null);
+  const [full, setFull] = useState<0 | 1 | 2>(0);
+  useEffect(() => {
+    if (!p.cps) return;
+    let stop = false;
+    void p.cps.list(p.area, p.ver).then((L) => !stop && setCpList(L));
+    return () => {
+      stop = true;
+    };
+  }, [p.cps, p.area, p.ver, p.reload]);
+  const dim = !!p.why;
+  const dis = dim ? { 'aria-disabled': true as const, 'aria-describedby': 'wk-why' } : {};
+  const blocked = () => {
+    if (dim) {
+      p.toast(p.why!, 'info');
+      return true;
+    }
+    return !p.canRun();
+  };
+  const restore = (grp: string, label: string) => {
+    if (blocked()) return;
+    const r = restoreTrash(p.doc, grp, LOCAL);
+    if (!r.restored.length) return p.toast(`되살리지 못했습니다 — ${r.kept.length ? '끝 엔터티가 지워진 관계입니다' : '대상이 없습니다'}`, 'danger');
+    p.toast(`${label} — ${r.restored.length}개 항목을 같은 id로 되살렸습니다${r.kept.length ? ` · ${r.kept.length}개는 되살리지 못했습니다(끝 엔터티가 지워진 관계)` : ''}`, r.kept.length ? 'info' : 'success');
+  };
+  const openCp = async (c: CheckpointMeta) => {
+    const cp = await p.cps!.get(c.id);
+    if (!cp) return p.toast('그 시점을 찾지 못했습니다 — 보관 기간이 지났거나 지워졌습니다', 'info');
+    setCmp({ cp: c, rows: checkpointRows(liveItems(p.doc), cp.doc) });
+  };
+  const restoreCp = async (keys: string[] | 'all', lone: string[] = []): Promise<string | null> => {
+    if (!cmp || blocked()) return null;
+    const r = await p.cps!.restore(p.doc, cmp.rows, keys, { by: p.me, origin: LOCAL, lone });
+    if (!r.done.length) return '되돌릴 수 있는 항목이 없습니다 — 대상이 없어졌거나 함께 골라야 하는 항목이 빠졌습니다';
+    const label = cmp.cp.label;
+    setCmp(null);
+    setFull(0);
+    if (keys === 'all') p.toast(`전체 되돌리기 — ${r.done.length}개 항목을 ‘${label}’ 시점으로 되돌렸습니다 · 직전 상태는 작업본 기록에 있습니다`, 'success');
+    else p.toast(`시점으로 되돌리기 — ${r.done.length}개 항목을 ‘${label}’ 시점 값으로 고쳤습니다${cmp.rows.length - r.done.length > 0 ? ` · 고르지 않은 ${cmp.rows.length - r.done.length}개는 그대로` : ''}`, 'success');
+    return null;
+  };
+
+  const tabs: [WorkTab, string, number][] = [
+    ['trash', '지운 항목', groups.length],
+    ['imp', '가져오기', p.imports.length],
+    ...(p.cps ? [['cps', '작업본 시점', cpList?.length ?? 0] as [WorkTab, string, number]] : []),
+  ];
+  let body: ReactNode;
+  if (p.tab === 'trash')
+    body = (
+      <div className="pane on" id="wk-trash">
+        <div className="caption muted u-mb-8">
+          지운 엔터티 · 속성 · 관계 · 메모 · 보기 — 함께 지운 것은 한 묶음입니다. [되살리기]는 <b>같은 id</b>로 돌려놓고(관계 · 자식 FK · 보기 배치 함께), 표준 상태는 지금 사전 기준으로 다시 판정합니다.
+        </div>
+        {groups.length ? (
+          groups.map((g) => (
+            <div className="wk-row" data-grp={g.grp} key={g.grp}>
+              <div className="wk-h">
+                <b>{g.label}</b>
+              </div>
+              <div className="caption muted">
+                {countText(g.n)} · {fmtAt(g.at)}
+                {g.byName ? ` · ${g.byName}` : ''}
+              </div>
+              <details>
+                <summary className="caption">들어 있는 항목 {g.items.length}</summary>
+                <div className="caption">
+                  {g.items.slice(0, 40).map((it) => (
+                    <div key={`${it.kind}:${it.id}`}>
+                      {KN[it.kind]} · {it.name}
+                    </div>
+                  ))}
+                  {g.items.length > 40 ? `… 외 ${g.items.length - 40}` : null}
+                </div>
+              </details>
+              {p.act && (
+                <div className="flex u-mt-4 u-gap-4">
+                  <button type="button" className={`btn sm${dim ? ' disabled' : ''}`} data-wtr={g.grp} {...dis} onClick={() => restore(g.grp, g.label)}>
+                    되살리기
+                  </button>
+                </div>
+              )}
+            </div>
+          ))
+        ) : (
+          <div className="caption muted wk-empty">지운 항목이 없습니다 — 엔터티 · 속성 · 관계 · 메모 · 보기를 지우면 여기에 보관됩니다(이 버전을 확정할 때까지).</div>
+        )}
+      </div>
+    );
+  else if (p.tab === 'imp')
+    body = (
+      <div className="pane on" id="wk-imp">
+        <div className="caption muted u-mb-8">
+          이 버전에서 한 가져오기입니다. [가져오기 취소]는 그 가져오기가 <b>만든 엔터티만</b> 지운 항목으로 보내고, 그 뒤의 다른 편집은 그대로 둡니다. 가져온 뒤 고친 엔터티는 목록에 따로 보이고 기본으로 남깁니다.
+        </div>
+        {p.imports.length ? (
+          p.imports.map((b) => (
+            <div className="wk-row" key={b.id}>
+              <div className="wk-h">
+                <b>{impName(b)}</b>
+              </div>
+              <div className="caption muted">
+                {b.fileName ? `${b.fileName} · ` : ''}엔터티 {b.tables}개{b.excluded ? ` · 뺀 테이블 ${b.excluded}` : ''}
+                {b.byName ? ` · ${b.byName}` : ''}
+              </div>
+              {p.act && p.canUndo(b) && (
+                <div className="flex u-mt-4">
+                  <button type="button" className={`btn sm${dim ? ' disabled' : ''}`} data-wiu={b.id} {...dis} onClick={() => !blocked() && p.onUndoImport(b)}>
+                    가져오기 취소…
+                  </button>
+                </div>
+              )}
+            </div>
+          ))
+        ) : (
+          <div className="caption muted wk-empty">이 버전에서 한 가져오기가 없습니다 — 더 보기의 [모델 엑셀 가져오기] · [DDL 가져오기]로 가져오면 여기에 남습니다.</div>
+        )}
+      </div>
+    );
+  else
+    body = (
+      <div className="pane on" id="wk-cps">
+        <div className="caption muted u-mb-8">
+          가져오기 직전 · 일괄 적용 직전 · 되돌리기 직전 · 하루 첫 저장 때 자동으로 남는 시점입니다. [비교]에서 달라진 항목을 보고 <b>고른 항목만</b> 그 시점 값으로 되돌립니다(남이 바꾼 항목은 기본으로 고르지 않음).
+        </div>
+        {cpList?.length ? (
+          cpList.map((c) => (
+            <div className="wk-row" key={c.id}>
+              <div className="wk-h">
+                <span className={`badge${c.kind === 'confirmed' ? ' b-success' : ''}`}>{c.kindLabel}</span> <b>{c.label}</b>
+              </div>
+              <div className="caption muted">
+                {c.at ? `${fmtAt(c.at)} · ` : ''}
+                {c.byName ? `${c.byName} · ` : ''}엔터티 {c.n.E} · 속성 {c.n.A} · 관계 {c.n.R}
+              </div>
+              <div className="flex u-mt-4">
+                <button type="button" className="btn sm" data-wcp={c.id} onClick={() => void openCp(c)}>
+                  비교…
+                </button>
+              </div>
+            </div>
+          ))
+        ) : (
+          <div className="caption muted wk-empty">아직 남은 시점이 없습니다 — 가져오기 · 표준 맞추기 일괄 적용 · 되돌리기를 하거나 하루의 첫 저장 때 자동으로 남습니다.</div>
+        )}
+        {p.act && (
+          <div className="wk-row wk-w2">
+            <div className="flex u-gap-4">
+              <button type="button" className="btn sm disabled" id="wk-name" aria-disabled="true" aria-describedby="wk-w2" onClick={() => p.toast('이름 붙인 시점은 W2에 들어옵니다 — 지금은 자동 시점만 남습니다', 'info')}>
+                지금 시점에 이름 붙이기
+              </button>
+              <span className="badge">W2</span>
+            </div>
+            <div className="caption muted" id="wk-w2">
+              이름 붙인 시점은 W2에 들어옵니다 — 지금은 자동 시점만 남습니다.
+            </div>
+          </div>
+        )}
+      </div>
+    );
+
+  return (
+    <aside className="rpanel open wide" id="pn-work" aria-labelledby="wk-t">
+      <div className="rp-head">
+        <div className="t">
+          <h2 id="wk-t">작업본 기록</h2>
+          <span className="badge mono" id="wk-ver">
+            v{p.ver}
+          </span>
+          <span className="grow" />
+          <button type="button" className="iconbtn close u-w-28 u-h-28" id="wk-x" aria-label="닫기" onClick={p.onClose}>
+            ×
+          </button>
+        </div>
+        <div className="caption muted u-mt-4">
+          잘못 가져왔거나 지웠을 때 돌아가는 곳입니다. 모두 <b>이 버전을 확정할 때까지</b> 보관하고, 되돌리기는 문서를 통째로 바꾸지 않고 고른 항목만 고칩니다.
+        </div>
+        <div className="tabs wk-tabs" role="tablist">
+          {tabs.map(([t, label, n]) => (
+            <button key={t} type="button" role="tab" data-tab={t} id={`wk-tab-${t}`} className={p.tab === t ? 'on' : undefined} aria-selected={p.tab === t} onClick={() => p.setTab(t)}>
+              {label} <span className="n" id={`wk-n-${t}`}>{n}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="rp-body">
+        <div id="wk-whybox">
+          {p.why && p.act ? (
+            <div className="banner u-mb-8">
+              <div id="wk-why">{p.why} — 목록과 비교는 볼 수 있습니다.</div>
+            </div>
+          ) : null}
+        </div>
+        {body}
+      </div>
+      {cmp && (
+        <CompareDialog
+          title={`시점 비교 — ‘${cmp.cp.label}’ ↔ 지금 작업본 v${p.ver}`}
+          intro={<>그 시점으로 되돌리면 생길 변경입니다. 엔터티 행을 빼면 딸린 행(속성 · 관계 · 배치)도 함께 빠집니다.{p.act && !dim ? '' : <b> 지금은 되돌릴 수 없어 비교만 합니다.</b>}</>}
+          rows={cmp.rows}
+          mode="history"
+          editable={p.act && !dim}
+          okLabel="고른 항목 되돌리기"
+          emptyText="지금 작업본이 그 시점과 같습니다 — 되돌릴 것이 없습니다."
+          onApply={(keys, lone) => restoreCp(keys, lone)}
+          onClose={() => setCmp(null)}
+          extra={
+            p.act && !dim && cmp.rows.length ? (
+              <button type="button" className="btn" id="cp-all" onClick={() => setFull(1)}>
+                전체 되돌리기…
+              </button>
+            ) : null
+          }
+        />
+      )}
+      {cmp && full === 1 && (
+        <ConfirmDialog
+          title="전체 되돌리기"
+          ok="계속"
+          onCancel={() => setFull(0)}
+          onOk={() => setFull(2)}
+          body={
+            <p>
+              달라진 항목 <b>{cmp.rows.length}개를 모두</b> ‘{cmp.cp.label}’ 시점 값으로 되돌립니다. 보통은 [고른 항목 되돌리기]로 충분합니다.
+            </p>
+          }
+        />
+      )}
+      {cmp && full === 2 && (
+        <ConfirmDialog
+          title="한 번 더 확인"
+          ok="전체 되돌리기"
+          onCancel={() => setFull(0)}
+          onOk={() => void restoreCp('all')}
+          body={
+            <p>
+              공동 편집자에게 알림이 가고, 되돌리기 직전 상태는 작업본 기록에 남습니다. 이 작업본(v{p.ver})을 전체 되돌릴까요?
+            </p>
+          }
+        />
+      )}
+    </aside>
+  );
+}

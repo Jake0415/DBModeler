@@ -13,7 +13,14 @@ import { ConfirmButton, ConfirmMoreItems } from '../model-confirm/ConfirmButton'
 import { SnapBadge } from '../model-confirm/SnapBanner';
 import type { ConfirmCtl } from '../model-confirm/useConfirmCtl';
 
-export function ModelHead({ me, area, system, state, access, onRetry, confirm }: { me: Me; area: Area; system: System; state: SessionState; access: EditAccess; onRetry(): void; confirm?: ConfirmCtl }) {
+/** 더 보기의 작업본 기록 · 지운 항목 · 가져오기 취소(T-P2-406r — 목업 #mi-work · #mi-trash · #mi-impundo 31 ~ 33 · drawMore 2453). null = 숨김 */
+export interface WorkMenu {
+  work: (() => void) | null;
+  trash: { n: number; fn(): void } | null;
+  impundo: { label: string; why: string | null; fn(): void } | null;
+}
+
+export function ModelHead({ me, area, system, state, access, onRetry, confirm, work, copyTail }: { me: Me; area: Area; system: System; state: SessionState; access: EditAccess; onRetry(): void; confirm?: ConfirmCtl; work?: WorkMenu; copyTail?: boolean }) {
   // 서버 state 알림으로 검토 중 · 확정이 되면(BH-model-028 · 033 · 037) 배지 · 머리를 그 상태로 — 못 저장한 편집이 있으면 머리는 그 이유(저장 안 됨 · 버전 잠김)
   const lockedAs = state.lock?.reason === 'review' || state.lock?.reason === 'confirmed' ? state.lock.reason : null;
   const badge = verBadge(lockedAs ? { ...area.version, state: lockedAs } : area.version);
@@ -25,7 +32,9 @@ export function ModelHead({ me, area, system, state, access, onRetry, confirm }:
         : { ver: area.version.ver, state: area.version.state, tip: access.state === 'hidden' ? access.tip : access.reason };
   const hold = useHold();
   // 중복 속성 해소 창이 열린 동안 = 저장 대기(목업 dupFlow setSave('run', …) — TP2406c-07)
-  const save = hold?.save ? { text: hold.save, dot: 'run' as const, title: hold.save, retry: false } : saveLabel(state.save, ro);
+  const save0 = hold?.save ? { text: hold.save, dot: 'run' as const, title: hold.save, retry: false } : saveLabel(state.save, ro);
+  // 이 영역에 이 브라우저 보관본이 있으면 ‘저장됨’ 뒤에 ‘ · 보관본 있음’(BH-model-029 · 목업 drawRecover U-10)
+  const save = copyTail && save0.dot === 'ok' ? { ...save0, text: `${save0.text} · 보관본 있음`, title: `${save0.title} · 보관본 있음` } : save0;
   const locked = area.version.state !== 'edit' || lockedAs !== null;
   const myMode = access.state === 'show' ? 'edit' : 'view';
   const presence = presenceLabel(state.others, myMode, state.conn, locked);
@@ -75,7 +84,35 @@ export function ModelHead({ me, area, system, state, access, onRetry, confirm }:
                 DDL 가져오기
               </Link>
               {confirm && <ConfirmMoreItems ctl={confirm} />}
-              {/* 이미지 내보내기 · 확정본과 비교 · 작업본 기록 · 지운 항목 · 가져오기 취소는 이 작업 밖(자리만 — 603w · 후속). 확정본이 없으면 비교 항목은 없다(BH-model-044) */}
+              {/* 이미지 내보내기 · 확정본과 비교는 이 작업 밖(자리만 — 603w · 후속). 확정본이 없으면 비교 항목은 없다(BH-model-044) */}
+              {work && (work.work || work.trash || work.impundo) && <div className="msep" id="mi-work-sep" />}
+              {work?.work && (
+                <button type="button" className="mi" role="menuitem" id="mi-work" onClick={() => (close(), work.work!())}>
+                  작업본 기록
+                </button>
+              )}
+              {work?.trash && (
+                <button type="button" className="mi" role="menuitem" id="mi-trash" onClick={() => (close(), work.trash!.fn())}>
+                  지운 항목 <span className="faint" id="mi-trash-n">{work.trash.n ? `${work.trash.n}묶음` : '없음'}</span>
+                </button>
+              )}
+              {work?.impundo && (
+                <button
+                  type="button"
+                  className="mi"
+                  role="menuitem"
+                  id="mi-impundo"
+                  aria-disabled={work.impundo.why ? true : undefined}
+                  title={work.impundo.why ?? undefined}
+                  aria-describedby="mi-impundo-why"
+                  onClick={() => (close(), work.impundo!.fn())}
+                >
+                  <span id="mi-impundo-t">{work.impundo.label}</span>
+                  <span className="sr-only" id="mi-impundo-why">
+                    {work.impundo.why ? `, 사용할 수 없음: ${work.impundo.why}` : ''}
+                  </span>
+                </button>
+              )}
             </>
           )}
         </DropMenu>

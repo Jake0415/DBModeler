@@ -153,7 +153,9 @@ describe('[MD-52] 기준 비교 · 재검토(§13.1 316줄 — 필드 단위)', 
 
   it('[MD-52] 재검토 합치기 — API 것 먼저 · 같은 대상은 하나 · collab 관계 · 다른 까닭은 버림 · collab id → itemId', () => {
     const api = [{ itemId: 'a1', kind: 'attr' as const, why: 'changed' as const, fields: { name: { before: 'x', after: 'y' } } }];
-    const collab: BatchReviewItem[] = [{ id: 'a1', kind: 'attr', why: 'changed' }, { id: 'a2', kind: 'attr', why: 'gone' }, { id: 'r1', kind: 'relation', why: 'gone' }, { id: 'e1', kind: 'entity', why: 'same-name' }, { id: 'e2', kind: 'entity', why: 'changed' }];
+    const collab: BatchReviewItem[] = [{ id: 'a1', kind: 'attr', why: 'changed' }, { id: 'a2', kind: 'attr', why: 'gone' }, { id: 'r1', kind: 'relation', why: 'gone' }, { id: 'e1', kind: 'entity', why: 'same-name' }, { id: 'e2', kind: 'entity', why: 'changed' },
+      // 406kc 메모 · 보기 항목 — 표준 맞추기(bulk) 대상이 아니라 버린다
+      { id: 'm1', kind: 'memo', why: 'gone' }, { id: 'v1', kind: 'view', why: 'changed' }];
     expect(mergeReview(api, collab)).toEqual([api[0], { itemId: 'a2', kind: 'attr', why: 'gone' }, { itemId: 'e2', kind: 'entity', why: 'changed' }]);
     expect(mergeReview(api)).toEqual(api);
   });

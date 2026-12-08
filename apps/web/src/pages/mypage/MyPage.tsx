@@ -1,7 +1,7 @@
 /**
  * 마이페이지(SC-51) — 목업 mypage.html. 세션만 있으면 열린다(권한 id 없음).
  * - 머리(22 ~ 25 · 130줄): 아바타(이름 첫 글자) · 이름 · 역할 배지(Me.roleNames, 없으면 ‘조회만’)
- * - 탭(조정자 판정 ②): 프로필 · 보안만. 주소 #profile · #security로 바로 열기, 맞는 탭이 없으면 프로필
+ * - 탭(조정자 판정 ②): 프로필 · 보안 + 복구 사본(T-P2-406r — D-051 확인 필요 2, #recovery). 주소 #profile · #security로 바로 열기, 맞는 탭이 없으면 프로필
  * - 프로필(판정 ①): Me에 있는 값만 조회 전용 — 회사 · 부서 · 연락처 · 표시 이름 · 수정 요청 · 역할 변경 요청 · 결재 위임 · 조회 범위는 계약 후속(F-197)
  * - 보안: 인증 방식(목업 기본 local) · 비밀번호 변경(authChangePassword). 비밀번호 값은 입력 칸(DOM)에만 — 상태 · 캐시 · 저장소 · 주소에 넣지 않는다.
  *   실패하면 세 칸을 비운다(F-182와 같은 규칙). 접속 중인 세션 · 최근 로그인은 API가 없어 그리지 않는다.
@@ -20,10 +20,13 @@ import { TabList, TabPanel, useHashTab, type TabDef } from '../../shell/Tabs';
 import { useToast } from '../../shell/Toast';
 import { daysLeft } from '../settings/userRules';
 import { checkPwChange, type PwField } from './pwCheck';
+import { RecoveryTab } from './RecoveryTab';
+import { recoverStore } from '../model/recover/store';
 
 const TABS: readonly TabDef[] = [
   { id: 'profile', label: '프로필' },
   { id: 'security', label: '보안' },
+  { id: 'recovery', label: '복구 사본' },
 ];
 
 /** 권한표 열 — 목업 293줄 COLS */
@@ -306,6 +309,18 @@ function Security({ me }: { me: Me }) {
 export function MyPage() {
   const me = useMeData();
   const [tab, setTab] = useHashTab(TABS);
+  // 복구 사본 수(#rc-n — 목업 탭 배지를 탭 글자 끝 숫자로)
+  const [rcN, setRcN] = useState(0);
+  useEffect(() => {
+    let stop = false;
+    void recoverStore()
+      .list(me.id)
+      .then((L) => !stop && setRcN(L.length));
+    return () => {
+      stop = true;
+    };
+  }, [me.id]);
+  const tabs = TABS.map((t) => (t.id === 'recovery' && rcN ? { ...t, label: `${t.label} ${rcN}` } : t));
   return (
     <>
       <div className="page-header mp-head">
@@ -315,11 +330,11 @@ export function MyPage() {
         <h1 id="nm">{me.name}</h1>
         <RoleBadges me={me} id="rb" />
       </div>
-      <TabList scope="mp" label="마이페이지" tabs={TABS} current={tab} onSelect={setTab} />
+      <TabList scope="mp" label="마이페이지" tabs={tabs} current={tab} onSelect={setTab} />
       <div className="scroll">
         <div className="pad">
           <TabPanel scope="mp" id={tab} className="set-wrap">
-            {tab === 'security' ? <Security me={me} /> : <Profile me={me} />}
+            {tab === 'security' ? <Security me={me} /> : tab === 'recovery' ? <RecoveryTab onCount={setRcN} /> : <Profile me={me} />}
           </TabPanel>
         </div>
       </div>
