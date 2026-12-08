@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { APPR_DENY_ERROR, APPR_HIDDEN_ERROR, APPR_HIST_ACTS, TEST_ACCOUNTS, type Actor, type ErrorCode } from '@neodb/domain';
 import { actorOf, apprTransition, canUserSeeDoc, denyCodeOf, matrixCtx, type ApprActInput, type ApprFlowDoc, type PermId, type RulesCtx } from '@neodb/rules';
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import addFormatsMod from 'ajv-formats';
 import { main as checkMain } from '../src/cli/check.js';
 import { PACKAGE_ROOT } from '../src/cli/shared.js';
 
@@ -13,6 +15,7 @@ import { PACKAGE_ROOT } from '../src/cli/shared.js';
  */
 const FRAGMENT = resolve(PACKAGE_ROOT, 'contract/fragments/approvals.openapi.json');
 const EMPTY_OPEN = resolve(PACKAGE_ROOT, 'test/fixtures/empty.open-operations.json');
+const addFormats = addFormatsMod as unknown as (a: Ajv2020) => void;
 type Resp = { $ref?: string; description?: string; content?: Record<string, { examples?: Record<string, { value?: { code?: string; field?: string; message?: string } }> }> };
 type Op = { operationId: string; description?: string; 'x-perm': string | string[]; 'x-errors': string[]; parameters?: Array<{ $ref?: string }>; requestBody?: { required?: boolean }; responses: Record<string, Resp> };
 const doc = JSON.parse(readFileSync(FRAGMENT, 'utf8')) as {
@@ -211,8 +214,12 @@ describe('권한 영향 — 역할별 기대(시험 계정 전체)', () => {
 });
 
 describe('T-P2-602a2 결재 문서 모델 칸(F-455)', () => {
-  const S2 = doc.components.schemas as Record<string, { allOf?: Array<{ $ref?: string; properties?: Record<string, { $ref?: string; type?: unknown; items?: unknown; description?: string }>; required?: string[] }> } & Record<string, unknown>>;
-  const extra = () => S2.ApprovalDetail!.allOf![1]!;
+  const S2 = doc.components.schemas as Record<string, { properties?: Record<string, { $ref?: string; type?: unknown; items?: unknown; description?: string }>; required?: string[]; additionalProperties?: unknown } & Record<string, unknown>>;
+  const extra = () => S2.ApprovalDetail!;
+  const ajv = new Ajv2020({ strict: false, allErrors: true });
+  addFormats(ajv);
+  ajv.addSchema({ $id: 'approvals', components: doc.components });
+  const validator = (name: string) => ajv.getSchema(`approvals#/components/schemas/${name}`)!;
   it('[F-455][BH-approvals-076][BH-approvals-086] ApprovalDetail — 603 포트 이름 그대로 평평한 선택 칸 · required에 없음(사전 문서는 없음)', () => {
     const p = extra().properties!;
     for (const k of ['ver', 'snapshotId', 'snapshotHash', 'snapshotLegacy', 'check', 'rate', 'bad', 'exList', 'linkedReqs', 'diffCount', 'stepApprovers']) expect(Object.keys(p)).toContain(k);
@@ -240,5 +247,35 @@ describe('T-P2-602a2 결재 문서 모델 칸(F-455)', () => {
     expect(ex.legacy!.value).toMatchObject({ snapshotId: null, snapshotLegacy: true, check: null, exList: null });
     expect(ex.dict!.value.type).toBe('dict');
     expect('ver' in ex.dict!.value).toBe(false);
+  });
+  it('[TP2602a2-02] ApprovalDetail은 평평한 한 객체(allOf 없음) — 요약 칸 + 상세 칸 + 모델 칸 모두 허용 · 모르는 칸은 거부 · 세 예시를 전체 스키마로 검증', () => {
+    const D = S2.ApprovalDetail!;
+    expect(D.allOf).toBeUndefined();
+    expect(D.additionalProperties).toBe(false);
+    const sum = S2.ApprovalSummary!;
+    for (const k of Object.keys(sum.properties!)) expect(Object.keys(D.properties!), k).toContain(k);
+    expect(D.required).toEqual(expect.arrayContaining([...sum.required!, 'why', 'cc', 'items', 'history', 'actions']));
+    const v = validator('ApprovalDetail');
+    const ex = doc.paths['/api/v1/approvals/{id}']!.get!.responses['200']!.content!['application/json']!.examples! as Record<string, { value: Record<string, unknown> }>;
+    for (const k of ['model', 'legacy', 'dict']) expect(v(ex[k]!.value), `${k}: ${JSON.stringify(v.errors)}`).toBe(true);
+    expect(v({ ...ex.model!.value, unknownField: 1 })).toBe(false);
+    expect(v({ ...ex.model!.value, snapshotHash: 'a'.repeat(64) })).toBe(false);
+    // 다른 operation이 돌려주는 ApprovalDetail 예시도 같은 스키마
+    for (const o of ops) for (const r of Object.values(o.responses)) {
+      const m = r.content?.['application/json'] as { schema?: { $ref?: string }; examples?: Record<string, { value: unknown }>; example?: unknown } | undefined;
+      if (m?.schema?.$ref !== '#/components/schemas/ApprovalDetail') continue;
+      for (const [k, e] of Object.entries(m.examples ?? {})) expect(v(e.value), `${o.operationId} ${k}: ${JSON.stringify(v.errors)}`).toBe(true);
+      if (m.example !== undefined) expect(v(m.example), `${o.operationId}: ${JSON.stringify(v.errors)}`).toBe(true);
+    }
+  });
+  it('[TP2602a2-01][ARCH-13.2] 연결 사전 문서는 열람자가 볼 수 있을 때만 docId · step — 못 보거나 없으면 둘 다 null(존재 · 진행 상태 비공개)', () => {
+    const g = doc.paths['/api/v1/approvals/{id}']!.get!.description!;
+    expect(g).toMatch(/canUserSeeDoc/);
+    expect(g).not.toMatch(/볼 수 없는 사전 문서도 단계만/);
+    const L = S2.ApprovalLinkedReq as unknown as { description: string; properties: Record<string, { description?: string }> };
+    expect(L.description).toMatch(/볼 수 없/);
+    expect(L.properties.docId!.description).toMatch(/null/);
+    const v = validator('ApprovalLinkedReq');
+    expect(v({ item: '고객.비밀코드', entityId: 'e1', attrId: 'a9', docId: null, step: null })).toBe(true);
   });
 });

@@ -57,6 +57,14 @@ describe('ApprovalDetail 모델 칸(approvalModelFields)', () => {
     expect(approvalModelFields({ ...row, submitMeta: { v: 9 } }, {}).check).toBeNull();
   });
 
+  it('[TP2602a2-01][ARCH-13.2] 연결 사전 문서를 볼 수 없거나 없으면 docId · step 모두 null — 숨겨진 사전 결재의 존재 · 진행 상태를 싣지 않는다', () => {
+    const m2 = { ...meta, linkedReqs: [...meta.linkedReqs, { item: '고객.비밀코드', entityId: 'e1', attrId: 'a9', docId: 'AP-2026-0099' }] };
+    // 두 번째 인자 = 열람자가 볼 수 있는(canUserSeeDoc) 연결 문서만 → 지금 단계. AP-2026-0099는 못 보거나 없는 문서
+    const f = approvalModelFields({ ...row, submitMeta: m2 }, { 'AP-2026-0007': 'da' }) as { linkedReqs: Array<{ docId: string | null; step: string | null }> };
+    expect(f.linkedReqs.map((l) => [l.docId, l.step])).toEqual([['AP-2026-0007', 'da'], [null, null], [null, null]]);
+    expect(JSON.stringify(f)).not.toContain('AP-2026-0099');
+  });
+
   it('[F-455] 사전 문서 — 모델 칸 없음(빈 객체)', () => {
     expect(approvalModelFields({ type: 'dict', modelVer: null, snapshotId: null, snapshotHash: null, snapshotLegacy: false, submitMeta: null }, {})).toEqual({});
   });

@@ -27,7 +27,7 @@ export interface ApprovalModelCheckAt { block: number; warn: number; rulesVer: n
 export interface ApprovalExItem { at: string; item: string; why: string }
 /** 연결 용어 신청(model.html 505 ~ 515줄 — 신청 중 표시 a.s = req · a.reqDoc). item = `엔터티.속성`(엔터티 용어면 엔터티 이름), docId = 연결된 사전 신청(없으면 null) */
 export interface ApprovalLinkedReqAt { item: string; entityId: string; attrId: string | null; docId: string | null }
-/** 읽을 때 붙이는 지금 단계 — 047 ‘확정 차단 n건’ · 086 ‘반려 · 회수 n건’이 본다. 문서가 없거나 docId가 null이면 null */
+/** 읽을 때 붙이는 지금 단계 — 047 ‘확정 차단 n건’ · 086 ‘반려 · 회수 n건’이 본다. 연결 문서를 열람자가 볼 수 없거나(canUserSeeDoc 거짓) 없거나 docId가 null이면 docId · step 둘 다 null(TP2602a2-01) */
 export interface ApprovalLinkedReq extends ApprovalLinkedReqAt { step: Step | null }
 
 /** appr.documents.submit_meta — 모델 문서만, 신청 때 한 번 쓰고 바꾸지 않는다(트리거 documents_submit_meta_guard) */
@@ -108,6 +108,11 @@ export interface ApprovalModelFields {
   diffCount: ModelDiffCount | null;
 }
 
+const linkedOf = (l: ApprovalLinkedReqAt, visible: Readonly<Record<string, Step>>): ApprovalLinkedReq => {
+  const step = l.docId && Object.hasOwn(visible, l.docId) ? visible[l.docId]! : null;
+  return { ...l, docId: step ? l.docId : null, step };
+};
+
 /** appr.documents 행에서 읽는 칸 */
 export interface ApprovalModelRow {
   type: 'model' | 'dict';
@@ -119,10 +124,11 @@ export interface ApprovalModelRow {
 }
 
 /**
- * 결재 상세 응답의 모델 칸(BE 605 · 602가 approvalsGet 응답에 펼쳐 싣는다). steps = 연결 용어 신청 문서 id → 지금 단계(볼 수 있는지와 무관하게 단계만 —
- * 사전 신청 문서 제목 · 내용은 싣지 않는다). 사전 문서 · 모델 칸이 비정상인 행은 {}.
+ * 결재 상세 응답의 모델 칸(BE 605 · 602가 approvalsGet 응답에 펼쳐 싣는다). visibleSteps = 연결 용어 신청 문서 중 **이 열람자가 볼 수 있는**(@neodb/rules canUserSeeDoc —
+ * 설계 §13.2) 문서 id → 지금 단계. BE는 연결 문서마다 열람 판정을 하고 통과한 문서만 넣는다. 맵에 없는 문서(볼 수 없음 · 없음)는 docId · step 둘 다 null —
+ * 숨겨진 사전 결재의 존재 · 진행 상태를 드러내지 않는다(TP2602a2-01). 사전 신청 문서 제목 · 내용은 싣지 않는다. 사전 문서 · 모델 칸이 비정상인 행은 {}.
  */
-export function approvalModelFields(row: ApprovalModelRow, steps: Readonly<Record<string, Step>>): ApprovalModelFields | Record<string, never> {
+export function approvalModelFields(row: ApprovalModelRow, visibleSteps: Readonly<Record<string, Step>>): ApprovalModelFields | Record<string, never> {
   if (row.type !== 'model' || row.modelVer == null || !row.snapshotHash) return {};
   const m = parseApprovalModelSubmitMeta(row.submitMeta);
   return {
@@ -134,7 +140,7 @@ export function approvalModelFields(row: ApprovalModelRow, steps: Readonly<Recor
     rate: m ? m.rate : null,
     bad: m ? m.bad : null,
     exList: m ? m.exList : null,
-    linkedReqs: m ? m.linkedReqs.map((l) => ({ ...l, step: l.docId ? steps[l.docId] ?? null : null })) : null,
+    linkedReqs: m ? m.linkedReqs.map((l) => linkedOf(l, visibleSteps)) : null,
     diffCount: m ? m.diffCount : null,
   };
 }
@@ -148,5 +154,7 @@ export interface ModelNextVersionResult { ver: number; baseVer: number; state: '
 export interface CcCandidate { id: string; name: string; roles: Role[] }
 /** modelVersionsListCcCandidates 응답 — defaultIds = 나를 뺀 기관 담당자 한 명(없으면 빈 배열 — 화면 ‘없음’) */
 export interface CcCandidateList { items: CcCandidate[]; defaultIds: string[] }
+/** 참조자 후보 응답 상한(modelVersionsListCcCandidates — 범위로 거른 뒤 이름순 앞 500명) */
+export const CC_CANDIDATES_MAX = 500;
 /** 신청 본문 참조자 상한(ModelSubmitRequest.cc maxItems · ApprovalCreate.cc와 같음) */
 export const CC_MAX = 20;

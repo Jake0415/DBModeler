@@ -74,6 +74,35 @@ describe('modelDiffCount — 확정본 대비 비교 수', () => {
     expect(modelDiffCount(p, q).total).toBe(0);
   });
 
+  it('[TP2602a2-03] 한쪽에서만 참조 엔터티인 id는 양쪽 모두 제외(목업 refs = 두 문서 참조 id 합) · 관계는 센다 — 목업 골든', () => {
+    const cur = clone(base());
+    cur.entities[1] = { ...cur.entities[1]!, ref: { area: 'ar2', id: 'o1' }, attrs: [A('b9', '다른속성')] };
+    const mine = modelDiffCount(base(), cur);
+    expect(mine).toEqual({ ...zero, total: 0 });
+    const { text: _t, ...mock } = mockupDocDiffCount(base(), cur);
+    expect(mine).toEqual(mock);
+    // 관계 변경은 참조 엔터티와 이어져 있어도 센다
+    const c2 = clone(cur);
+    c2.relations = [{ ...c2.relations[0]!, onDelete: 'cascade' }];
+    expect(modelDiffCount(base(), c2)).toEqual({ ...zero, chgR: 1, total: 1 });
+  });
+
+  it('[TP2602a2-03] 속성 타입은 typeStr로 정규화 — V(10)과 V + 길이 10은 같다 · N(10,2)와 N + 10 · 2도 같다 — 목업 골든', () => {
+    const b = clone(base());
+    b.entities[0]!.attrs[1] = { ...b.entities[0]!.attrs[1]!, type: 'V(10)', len: null };
+    b.entities[1]!.attrs[1] = { ...b.entities[1]!.attrs[1]!, type: 'N', len: 10, scale: 2 };
+    const cur = clone(base());
+    cur.entities[1]!.attrs[1] = { ...cur.entities[1]!.attrs[1]!, type: 'N(10,2)', len: null, scale: null };
+    const mine = modelDiffCount(b, cur);
+    expect(mine).toEqual({ ...zero, total: 0 });
+    const { text: _t, ...mock } = mockupDocDiffCount(b, cur);
+    expect(mine).toEqual(mock);
+    // 실제로 다른 길이는 여전히 변경
+    const c2 = clone(cur);
+    c2.entities[0]!.attrs[1]!.len = 20;
+    expect(modelDiffCount(b, c2).chgA).toBe(1);
+  });
+
   it('[F-455] 목업 골든 — docDiffCount 원본과 같은 수 · 같은 문구', () => {
     const cur = clone(base());
     cur.entities[0]!.attrs[1]!.name = '고객성명';

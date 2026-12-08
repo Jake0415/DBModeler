@@ -1007,7 +1007,7 @@
           "model-versions"
         ],
         "summary": "다음 작업 버전 시작 — [v<n+1> 작업 시작](BH-model-060 ~ 062)",
-        "description": "확정본(경로 ver = 화면이 본 확정 버전)에서 다음 작업 버전을 연다(목업 app.js startNextVersion 721 ~ 729줄 · model.html nextBtn 2853 ~ 2862줄 · CX9-04). 판정 = @neodb/rules startNextModelVersion(영역의 최신 버전 행, ver) — 만들 때는 nextModelVersion 그대로(ver + 1 · state edit · base_ver = ver). ① 최신이 그 확정본이면 새 행(model.model_versions — 부분 고유 색인이 영역마다 확정 안 된 버전을 하나로 막는다) → 201 created true. ② 이미 열린 다음 버전(base_ver = ver, edit 또는 review)이 있으면 새 행 없이 그것을 돌려준다 → 200 created false. 605 최종 승인(apps/api approvals model-effects confirm)이 확정 때 다음 버전 행을 이미 만들므로 보통은 이 경우다 — 두 경로가 같은 rules 함수(nextModelVersion)로 같은 ver · baseVer · state를 낸다(조정자 결정 2026-12-08: 확정 때 만든 행을 이 operation이 돌려줌). 화면은 created false면 ‘이미 v<m> 작업 버전이 시작돼 있습니다 — 그 버전을 엽니다’. ③ 기대 버전이 낡음(그사이 더 확정됨 · 다른 기준의 작업 버전) → 409 CONFLICT_STATE detail { reason: stale, ver: 최신, state } — 화면이 그 버전을 연다. ④ 아직 확정 전(작업 · 결재 중) → 409 CONFLICT_STATE detail { reason: not_confirmed }. 내용: 새 버전은 확정 스냅샷(model_versions.snapshot_id — 지운 항목 없음)에서 새 Y.Doc으로 시작한다(설계 165 · 306줄, 목업 setModelData(ver + 1, { rev: 0, moves: [] })) — 문서 만들기는 602c(collab) 몫이며 이 operation은 행만 만들고 collab이 첫 열기 때 채운다(내부 RPC가 필요하면 collab-rpc.ts 경로 표에 더한다). 권한: model.edit + 그 시스템 담당(범위 밖 403 FORBIDDEN_SCOPE) — 조회 전용 역할은 버튼 자체가 없다(BH-model-061), 화면을 연 뒤 역할이 바뀌었으면 403 FORBIDDEN_STALE_PERMISSION(BH-model-062). 같은 Idempotency-Key 재시도는 같은 응답(0006), 같은 키 다른 경로 409 CONFLICT_DUPLICATE. 구현: 602(BE).",
+        "description": "확정본(경로 ver = 화면이 본 확정 버전)에서 다음 작업 버전을 연다(목업 app.js startNextVersion 721 ~ 729줄 · model.html nextBtn 2853 ~ 2862줄 · CX9-04). 판정 = @neodb/rules startNextModelVersion(영역의 최신 버전 행, ver) — 만들 때는 nextModelVersion 그대로(ver + 1 · state edit · base_ver = ver). ① 최신이 그 확정본이면 새 행(model.model_versions — 부분 고유 색인이 영역마다 확정 안 된 버전을 하나로 막는다) → 201 created true. ② 이미 열린 다음 버전(base_ver = ver, edit 또는 review)이 있으면 새 행 없이 그것을 돌려준다 → 200 created false. 605 최종 승인(apps/api approvals model-effects confirm)이 확정 때 다음 버전 행을 이미 만들므로 보통은 이 경우다 — 두 경로가 같은 rules 함수(nextModelVersion)로 같은 ver · baseVer · state를 낸다(조정자 결정 2026-12-08: 확정 때 만든 행을 이 operation이 돌려줌). 화면은 created false면 ‘이미 v<m> 작업 버전이 시작돼 있습니다 — 그 버전을 엽니다’. ③ 기대 버전이 낡음(그사이 더 확정됨 · 다른 기준의 작업 버전) → 409 CONFLICT_STATE detail { reason: stale, ver: 최신, state } — 화면이 그 버전을 연다. ④ 아직 확정 전(작업 · 결재 중) → 409 CONFLICT_STATE detail { reason: not_confirmed }. 내용: 새 버전은 확정 스냅샷(model_versions.snapshot_id — 지운 항목 없음)에서 새 Y.Doc으로 시작한다(설계 165 · 306줄, 목업 setModelData(ver + 1, { rev: 0, moves: [] })) — 문서 만들기는 602c(collab) 몫이며 이 operation은 행만 만들고 collab이 첫 열기 때 채운다(내부 RPC가 필요하면 collab-rpc.ts 경로 표에 더한다). 권한: model.edit + 그 시스템 담당(범위 밖 403 FORBIDDEN_SCOPE) — 조회 전용 역할은 버튼 자체가 없다(BH-model-061), 화면을 연 뒤 역할이 바뀌었으면 403 FORBIDDEN_STALE_PERMISSION(BH-model-062). 같은 Idempotency-Key 재시도는 같은 응답(0006), 같은 키 다른 요청 409 CONFLICT_DUPLICATE(detail.reason idempotency_key_reused), 같은 키 첫 요청이 처리 중이면 409 CONFLICT_DUPLICATE(idempotency_in_progress) — 409 스키마는 상태 충돌(ModelNextVersionStateConflict — ver · state 필수)과 키 충돌(IdempotencyKeyConflict)로 나뉜다. 구현: 602(BE).",
         "x-perm": "model.edit",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -1187,7 +1187,7 @@
             }
           },
           "409": {
-            "description": "충돌 — 기대 버전 낡음 · 확정 전 · 같은 키 다른 요청",
+            "description": "충돌 — 기대 버전 낡음 · 확정 전(CONFLICT_STATE) · 같은 키 다른 요청 · 같은 키 처리 중(CONFLICT_DUPLICATE)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1225,6 +1225,16 @@
                         "reason": "idempotency_key_reused"
                       }
                     }
+                  },
+                  "idempotency_in_progress": {
+                    "value": {
+                      "code": "CONFLICT_DUPLICATE",
+                      "message": "등록하지 않았습니다. 같은 요청이(가) 이미 있습니다. 다른 값을 입력하세요",
+                      "field": "Idempotency-Key",
+                      "detail": {
+                        "reason": "idempotency_in_progress"
+                      }
+                    }
                   }
                 }
               }
@@ -1258,7 +1268,7 @@
           "model-versions"
         ],
         "summary": "확정 신청 참조자 후보(PN-38 #cf-ccl · #cf-cc-add — BH-model-353 · 354)",
-        "description": "모델러가 확정 신청에서 참조자를 고르는 후보(model.html 1495 ~ 1502줄). 사용자 목록 iamListUsers(GET /api/v1/users)는 users 권한(Admin 전용)이라 모델러가 부를 수 없어 범위를 좁힌 조회를 둔다. 후보 = @neodb/rules ccCandidatesOf(사용자, 나) — 나를 뺀 사용자 중 사용 중지가 아닌 사람(잠김은 포함 — 로그인 잠금일 뿐), 기본값 = 그중 첫 기관 담당자(owner) 한 명(목업 ccList — 없으면 빈 배열). 칸은 id · name · roles만(최소 공개 — 이메일 · 전화 · 상태 · 담당 시스템 없음). 이름순 · 상한 500명(기관 사용자 수 범위 — 넘으면 앞 500명, 검색어는 두지 않는다: 목업이 고르기 목록 하나). 고를 사람이 없으면 items 빈 배열(화면 [참조자 추가] 흐리게). 신청 본문 cc는 서버가 같은 규칙으로 다시 판정한다(ModelSubmitRequest.cc — 후보 밖 400). 사전 신청(approvalsCreate)의 cc 후보가 필요해지면 같은 응답 꼴로 approvals 쪽에 둔다. 권한: model.submit + 그 영역 시스템 담당(범위 밖 403 FORBIDDEN_SCOPE). 구현: 602(BE).",
+        "description": "모델러가 확정 신청에서 참조자를 고르는 후보(model.html 1495 ~ 1502줄). 사용자 목록 iamListUsers(GET /api/v1/users)는 users 권한(Admin 전용)이라 모델러가 부를 수 없어 범위를 좁힌 조회를 둔다. 공개 범위(TP2602a2-05): 후보는 **그 영역의 시스템을 담당하는 사용자만**(@neodb/rules inScope — 담당 시스템에 그 시스템 코드 또는 ‘전체’)이다. 다른 영역 전용 계정은 id · 이름 · 역할도 싣지 않는다(요청 경로 영역의 FORBIDDEN_SCOPE 판정과 별개로 후보 자체를 거른다). 후보 = @neodb/rules ccCandidatesOf(사용자, 나, 영역 시스템 코드) — 범위로 먼저 거른 뒤 나 · 사용 중지 제외(잠김은 포함 — 로그인 잠금일 뿐) → 이름순(같으면 id순) → 앞 500명(@neodb/domain CC_CANDIDATES_MAX — 검색어는 두지 않는다: 목업이 고르기 목록 하나) → 기본값 = 그 안의 첫 기관 담당자(owner) 한 명(목업 ccList — 없으면 빈 배열). 칸은 id · name · roles만(최소 공개 — 이메일 · 전화 · 상태 · 담당 시스템 없음). 고를 사람이 없으면 items 빈 배열(화면 [참조자 추가] 흐리게). 신청 본문 cc는 서버가 같은 규칙으로 다시 판정한다(ModelSubmitRequest.cc — 후보 밖 400). 사전 신청(approvalsCreate)의 cc 후보가 필요해지면 같은 응답 꼴로 approvals 쪽에 둔다. 권한: model.submit + 그 영역 시스템 담당(범위 밖 403 FORBIDDEN_SCOPE). 구현: 602(BE).",
         "x-perm": "model.submit",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -1800,7 +1810,7 @@
               "maxLength": 64
             },
             "maxItems": 20,
-            "description": "참조자 사용자 id(최대 20 — @neodb/domain CC_MAX). 화면은 modelVersionsListCcCandidates(같은 영역)의 후보에서만 고른다. 서버(602)는 같은 규칙(rules ccCandidatesOf — 나 · 사용 중지 · 없는 사용자 제외)으로 다시 판정해 후보 밖 id가 하나라도 있으면 400 VALIDATION_FORMAT(field cc)로 거부한다(조용히 빼지 않음 — 신청자가 고른 사람이 알림을 못 받는 일이 없게). 중복 id는 하나로 합친다. 비우면 참조자 없음"
+            "description": "참조자 사용자 id(최대 20 — @neodb/domain CC_MAX). 화면은 modelVersionsListCcCandidates(같은 영역)의 후보에서만 고른다. 서버(602)는 같은 규칙(rules ccCandidatesOf — 그 영역 시스템 담당이 아닌 사람 · 나 · 사용 중지 · 없는 사용자 제외)으로 다시 판정해 후보 밖 id가 하나라도 있으면 400 VALIDATION_FORMAT(field cc)로 거부한다(조용히 빼지 않음 — 신청자가 고른 사람이 알림을 못 받는 일이 없게). 중복 id는 하나로 합친다. 비우면 참조자 없음"
           }
         }
       },
@@ -2162,54 +2172,15 @@
         }
       },
       "ModelNextVersionConflict": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "code",
-          "message",
-          "detail"
-        ],
-        "description": "409 응답 — CONFLICT_STATE면 detail = { reason, ver, state }(stale = 기대 버전이 낡음 → 화면이 detail.ver를 연다 · not_confirmed = 아직 확정 전), CONFLICT_DUPLICATE면 detail = { reason: idempotency_key_reused }",
-        "properties": {
-          "code": {
-            "type": "string",
-            "enum": [
-              "CONFLICT_STATE",
-              "CONFLICT_DUPLICATE"
-            ]
+        "description": "409 응답 — 상태 충돌과 키 충돌을 따로 검증한다(TP2602a2-04). CONFLICT_STATE = ModelNextVersionStateConflict(detail { reason: stale | not_confirmed, ver, state } 모두 필수 — stale이면 화면이 detail.ver를 연다), CONFLICT_DUPLICATE = IdempotencyKeyConflict(공용 멱등 인터셉터 — field Idempotency-Key, detail.reason = idempotency_key_reused(같은 키 다른 요청) | idempotency_in_progress(같은 키 첫 요청이 아직 처리 중))",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ModelNextVersionStateConflict"
           },
-          "message": {
-            "type": "string"
-          },
-          "field": {
-            "type": "string"
-          },
-          "detail": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "reason"
-            ],
-            "properties": {
-              "reason": {
-                "type": "string",
-                "enum": [
-                  "stale",
-                  "not_confirmed",
-                  "idempotency_key_reused"
-                ]
-              },
-              "ver": {
-                "type": "integer",
-                "minimum": 1,
-                "description": "지금 영역의 최신 버전"
-              },
-              "state": {
-                "$ref": "#/components/schemas/ModelVersionState"
-              }
-            }
+          {
+            "$ref": "#/components/schemas/IdempotencyKeyConflict"
           }
-        }
+        ]
       },
       "CcCandidate": {
         "type": "object",
@@ -2250,7 +2221,7 @@
           "items",
           "defaultIds"
         ],
-        "description": "@neodb/domain CcCandidateList — items = 이름순 후보, defaultIds = 기본 참조자(나를 뺀 기관 담당자 한 명 · 없으면 빈 배열 → 화면 ‘없음’)",
+        "description": "@neodb/domain CcCandidateList — items = 그 영역 시스템 담당 사용자 중 후보(이름순 · 최대 500), defaultIds = 기본 참조자(그 안의 나를 뺀 기관 담당자 한 명 · 없으면 빈 배열 → 화면 ‘없음’)",
         "properties": {
           "items": {
             "type": "array",
@@ -2265,6 +2236,97 @@
               "type": "string"
             },
             "maxItems": 1
+          }
+        }
+      },
+      "ModelNextVersionStateConflict": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "detail"
+        ],
+        "description": "다음 작업 버전 시작 상태 충돌 — rules startNextModelVersion 거부(stale = 기대 버전이 낡음, not_confirmed = 영역 최신 버전이 아직 확정 전). ver · state = 지금 영역의 최신 버전 · 상태",
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "CONFLICT_STATE"
+          },
+          "message": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reason",
+              "ver",
+              "state"
+            ],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "stale",
+                  "not_confirmed"
+                ]
+              },
+              "ver": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "지금 영역의 최신 버전"
+              },
+              "state": {
+                "$ref": "#/components/schemas/ModelVersionState"
+              }
+            }
+          },
+          "requestId": {
+            "type": "string"
+          }
+        }
+      },
+      "IdempotencyKeyConflict": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "field",
+          "detail"
+        ],
+        "description": "멱등 키 충돌(apps/api 공용 IdempotencyInterceptor) — idempotency_key_reused = 같은 키로 다른 요청(본문 · 경로가 다름), idempotency_in_progress = 같은 키의 첫 요청이 아직 처리 중(끝난 뒤 같은 키로 다시 보내면 첫 응답을 그대로 받는다)",
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "CONFLICT_DUPLICATE"
+          },
+          "message": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string",
+            "const": "Idempotency-Key"
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "idempotency_key_reused",
+                  "idempotency_in_progress"
+                ]
+              }
+            }
+          },
+          "requestId": {
+            "type": "string"
           }
         }
       }
