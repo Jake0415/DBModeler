@@ -495,6 +495,12 @@ function StdScreen() {
             </button>
           </span>
         )}
+        <span className="grow" />
+        {head?.builtAt && (
+          <span className="caption muted" id="analyzed">
+            분석 {new Date(head.builtAt).toLocaleString('ko-KR')} · 사전 기준 현재(승인 반영분)
+          </span>
+        )}
       </div>
       <div className="page-body">
         <div className="main">
@@ -508,7 +514,6 @@ function StdScreen() {
                 </button>
               </span>
             )}
-            {head?.builtAt && <span className="caption muted u-ml-8">분석 {new Date(head.builtAt).toLocaleString('ko-KR')} · 사전 기준 현재(승인 반영분)</span>}
             <span className="sr-only" role="status">
               {chip ? nVis : rows.length}건
             </span>
