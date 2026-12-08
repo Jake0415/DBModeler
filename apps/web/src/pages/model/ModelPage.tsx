@@ -1068,7 +1068,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     setTimeout(() => canvas.current?.center(eid), 0);
   };
   const confirmRel = (rid: string) => (setSelected(rid), setSelAttr(null), setPanel((p) => ({ ...p, open: true })));
-  const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, search: loc.search, demo: perf, onFocus: confirmFocus, onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary, edit: confirmEdit, onOpenRelation: confirmRel }));
+  const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, doc, search: loc.search, demo: perf, onFocus: confirmFocus, onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary, edit: confirmEdit, onOpenRelation: confirmRel }));
   // BH-model-474: 다른 화면에서 model?area&check=1로 오면 모델 검증 패널을 연다 — 주소는 그대로(목업 1491줄), 같은 이동(location.key)마다 한 번
   const checkQ = new URLSearchParams(loc.search).get('check') === '1';
   const checkSeen = useRef<string | null>(null);

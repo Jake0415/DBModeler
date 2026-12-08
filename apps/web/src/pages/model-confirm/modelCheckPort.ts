@@ -28,10 +28,31 @@ export type ModelCheckPort = (input: ModelCheckInput) => ModelCheckItem[] | null
 
 const POLICY = defaultCheckPolicy();
 
+/**
+ * 문서에만 있는 경고(G6F02 — 목업 app.js modelCheck 2040 · 2056줄): 엑셀 가져오기가 남긴 엔터티 xDiff(행마다 달랐던 논리명 · 설명)와
+ * 관계 없는 FK 후보 컬럼(fkCand). rules modelCheck는 이 둘을 만들지 않는다(model-check.ts 22줄 — 서버 모델에 출처 없음)
+ * — 화면은 문서 칸에서 바로 만든다. 둘 다 경고라 서버 제출 재검사(막음 기준)와 어긋나지 않는다.
+ */
+export function docOnlyItems(items: ModelCheckItems): ModelCheckItem[] {
+  const out: ModelCheckItem[] = [];
+  const fkChild = new Set<string>();
+  for (const r of items.relations) for (const p of r.fk ?? []) fkChild.add(`${r.to}|${p.child}`);
+  for (const e of items.entities) {
+    if (e.ref) continue;
+    const n = e.xDiff?.n ?? [], d = e.xDiff?.d ?? [];
+    if (n.length || d.length)
+      out.push({ grp: 'name', code: 'xDiff', lvl: 'warn', e: e.id, en: e.name, ai: null, a: null, msg: `${[n.length ? `엔터티명 ${n.join(' / ')}` : '', d.length ? `설명 ${d.length}가지` : ''].filter(Boolean).join(' · ')} — 엑셀 행마다 달랐음` });
+    for (const a of e.attrs)
+      if (a.fkCand && !fkChild.has(`${e.id}|${a.id}`))
+        out.push({ grp: 'struct', code: 'fkCand', lvl: 'warn', e: e.id, en: e.name, ai: a.id, a: a.name, msg: `참조 ${a.fkCand.table || '?'}.${a.fkCand.column || '?'} — 관계가 없어 FK가 아님` });
+  }
+  return out;
+}
+
 export const modelCheck: ModelCheckPort = (i) => {
   if (!i.items) return null;
   const model: ModelCheckModel = { entities: i.items.entities, relations: i.items.relations, extra: toDdlExtra(i.items) };
-  return rulesModelCheck(model, { policy: POLICY, judge: i.judge ?? null, phys: null, editing: true }).items;
+  return [...rulesModelCheck(model, { policy: POLICY, judge: i.judge ?? null, phys: null, editing: true }).items, ...docOnlyItems(i.items)];
 };
 
 /** 정의 · 설명 기준(목업 drawCheck 아래 안내 — 비어 있음 · 이름과 같음 · n자 미만의 등급) */

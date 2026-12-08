@@ -10,7 +10,9 @@ import { meOf } from './fixtures';
 import { installFlowFakes, sampleSnapshot, useMemoryPort } from './modelFixtures';
 import { fakeVersions, meta, modelDoc, sentOf, snapshot, ver } from './modelVersionsServer';
 import { SNAP_RO, confirmHostOf, saveStateOf, snapOf } from '../src/pages/model-confirm/host';
-import type { AttrSnap, EntitySnap } from '@neodb/model-doc';
+import * as Y from 'yjs';
+import { addEntity, transactAtomic, type AttrSnap, type EntitySnap } from '@neodb/model-doc';
+import { createDocView } from '../src/pages/model/docView';
 import { setAttr, setEntityDesc } from '../src/pages/model/edits';
 import type { SessionState } from '../src/pages/model/collabPort';
 
@@ -97,6 +99,28 @@ describe('꽂는 자리 값(host.ts)', () => {
     expect(h).toMatchObject({ areaId: 'a1', systemCode: 'ERP', systemName: '통합ERP', areaName: '인사관리', ver: 3, entityCount: 2, snap: 'AP-1', flowbandPrimary: false, demo: false });
     expect(snapOf('?area=a1')).toBeNull();
     expect(snapOf('?area=a1&snap=')).toBe('');
+  });
+  it('[BH-model-327][BH-model-338][BH-model-351] 검증 입력은 문서의 표준 표시(s · reqDoc · exReason)를 함께 넘긴다 — 화면 읽기(docView)에 없는 칸은 문서에서 보충 · 같은 항목이면 같은 객체', () => {
+    const d = new Y.Doc();
+    transactAtomic(d, (x) => {
+      addEntity(x, { id: 'e1', name: '고객', phys: 'TB_CUST', desc: '고객 정보', attrs: [
+        { id: 'a1', name: '고객가나', phys: 'CUST_GN', type: 'V', len: 10, desc: '설명', s: 'ex', exReason: '연계 컬럼' },
+        { id: 'a2', name: '고객지비', phys: 'CUST_ZB', type: 'V', len: 10, desc: '설명', s: 'req', reqDoc: 'REQ-2026-0001' },
+      ] });
+      addEntity(x, { id: 'e2', name: '가맹점', phys: '', desc: '가맹점 정보', reqDoc: 'D-ENT', attrs: [] });
+    });
+    const items = createDocView(d).get();
+    const input = { area: A1, system: ERP, state: base, entities: items.entities, items, search: '', demo: false, onFocus: () => {}, onOpenPanel: () => {} };
+    const h = confirmHostOf({ ...input, doc: d });
+    const e1 = h.items!.entities.find((e) => e.id === 'e1')!;
+    expect(e1.attrs.find((a) => a.id === 'a1')).toMatchObject({ s: 'ex', exReason: '연계 컬럼' });
+    expect(e1.attrs.find((a) => a.id === 'a2')).toMatchObject({ s: 'req', reqDoc: 'REQ-2026-0001' });
+    expect(h.items!.entities.find((e) => e.id === 'e2')).toMatchObject({ reqDoc: 'D-ENT' });
+    // 같은 화면 항목이면 같은 객체(검증 재계산 · 422 리비전 비교가 객체로 한다)
+    expect(confirmHostOf({ ...input, doc: d }).items).toBe(h.items);
+    // 문서를 주지 않으면 받은 항목 그대로
+    expect(confirmHostOf(input).items).toBe(items);
+    expect(confirmHostOf({ ...input, items: null, doc: d }).items).toBeNull();
   });
 });
 

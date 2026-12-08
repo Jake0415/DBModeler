@@ -276,6 +276,16 @@ describe('PN-38 확정 신청', () => {
     await submit('사유 4');
     await waitFor(() => expect(toastText()).toContain(formatMessage('error.permission.changed')));
   });
+  it('[BH-model-358] 그사이 같은 버전이 이미 신청됨(서버 CONFLICT_STATE · not_edit · review) — 버전 목록에서 문서를 찾아 ‘이미 진행 중인 확정 신청 <문서>이 있습니다’', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await openConfirm(f);
+    f.queue.submit = [err(409, 'CONFLICT_STATE', '확정 신청하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요', { reason: 'not_edit', state: 'review' })];
+    // 다른 탭의 신청으로 이 버전이 검토 중이 됨
+    f.versions[0] = { ...f.versions[0]!, state: 'review', docId: 'REQ-2026-0001' };
+    await submit();
+    await waitFor(() => expect(toastText()).toContain('이미 진행 중인 확정 신청 REQ-2026-0001이 있습니다'));
+    expect(toastText()).not.toContain('그사이 상태가 바뀌었습니다');
+  });
   it('[F-318][PN-38] 네트워크 실패 → 같은 본문이면 같은 Idempotency-Key로 다시 → 201', async () => {
     const f = fakeVersions(meOf('tmod'));
     await openConfirm(f);

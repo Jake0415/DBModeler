@@ -107,6 +107,35 @@ describe('표준 판정 입력 — 서버 판정 투영 → StdJudgeMap(G6F02 ·
   });
 });
 
+describe('문서에만 있는 항목 — 엑셀 불일치 · FK 후보(목업 modelCheck 2040 · 2056줄)', () => {
+  const docX = (): Y.Doc => {
+    const d = new Y.Doc();
+    transactAtomic(d, (w) => {
+      addEntity(w, { id: 'p', name: '고객', phys: 'CUST', desc: '고객 정보를 관리한다', attrs: [{ id: 'p1', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10, pk: true, nn: true, desc: '고객을 구별하는 번호' }] });
+      addEntity(w, { id: 'o', name: '주문', phys: 'ORD', desc: '주문 정보를 관리한다', xDiff: { n: ['주문서'], d: ['주문 정보 테이블'] }, attrs: [{ id: 'o1', name: '주문번호', phys: 'ORD_NO', type: 'V', len: 12, pk: true, nn: true, desc: '주문을 구별하는 번호' }] });
+      addEntity(w, {
+        id: 'w', name: '창고', phys: 'WH', desc: '창고 정보를 관리한다',
+        attrs: [
+          { id: 'w1', name: '창고번호', phys: 'WH_NO', type: 'V', len: 10, pk: true, nn: true, desc: '창고를 구별하는 번호' },
+          { id: 'w2', name: '관리고객번호', phys: 'CUST_NO', type: 'V', len: 10, desc: '관리하는 고객의 번호', fkCand: { table: 'CUST', column: 'CUST_NO' } },
+        ],
+      });
+    });
+    return d;
+  };
+  it('[BH-model-490] 엔터티 xDiff — 이름 · 설명 묶음 경고 ‘엔터티명 <다른 이름> · 설명 <n>가지 — 엑셀 행마다 달랐음’', () => {
+    const L = modelCheck({ areaId: AREA, ver: 4, items: liveItems(docX()) })!;
+    expect(L.filter((x) => x.code === 'xDiff')).toEqual([{ grp: 'name', code: 'xDiff', lvl: 'warn', e: 'o', en: '주문', ai: null, a: null, msg: '엔터티명 주문서 · 설명 1가지 — 엑셀 행마다 달랐음' }]);
+  });
+  it('[BH-model-451] 관계 없는 FK 후보 컬럼 — 구조 묶음 경고 ‘참조 <표>.<컬럼> — 관계가 없어 FK가 아님’ · 그 컬럼이 관계의 FK가 되면 사라짐', () => {
+    const d = docX();
+    const L = modelCheck({ areaId: AREA, ver: 4, items: liveItems(d) })!;
+    expect(L.filter((x) => x.code === 'fkCand')).toEqual([{ grp: 'struct', code: 'fkCand', lvl: 'warn', e: 'w', en: '창고', ai: 'w2', a: '관리고객번호', msg: '참조 CUST.CUST_NO — 관계가 없어 FK가 아님' }]);
+    transactAtomic(d, (w) => addRelation(w, { id: 'r', from: 'p', to: 'w', kind: 'nonid', name: '관리하다', card: '0n', opt: 'may', fk: [{ child: 'w2', parent: 'p1' }] }));
+    expect(modelCheck({ areaId: AREA, ver: 4, items: liveItems(d) })!.some((x) => x.code === 'fkCand')).toBe(false);
+  });
+});
+
 describe('검증 패널 그리기 판정(checkView — 목업 drawCheck)', () => {
   const items = (): ModelCheckItem[] => modelCheck({ areaId: AREA, ver: 4, items: liveItems(docOf()), judge: overlayDoc(judgeMapOf(ROWS), liveItems(docOf())) })!;
   it('[BH-model-451][BH-model-465] 코드 블록 — 막음 코드 먼저 · 고정 순서 · 등급 거르기 · 50행까지', () => {
@@ -328,6 +357,10 @@ describe('모델 검증 패널 — 표준 판정 · 코드별 제목 · 행 동�
     expect($('details[data-g="struct"] table[aria-label="관계의 FK 누락"]')).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '관계 열기' }));
     expect(onOpenRelation).toHaveBeenCalledWith('r1');
+    // 465: 검증 패널은 접히고 그 자리에 관계 패널(목업 1474줄 — sel = null · selRel = r · showRP)
+    expect($('#pn-check')).toBeNull();
+    fireEvent.click(screen.getByText('모델 검증 열기'));
+    await waitFor(() => expect($('#pn-check')).not.toBeNull());
     expect(screen.getByRole('link', { name: '맞추기' }).getAttribute('href')).toBe(`/standardize?area=${AREA}&f=todo&e=e1&a=a2`);
     fireEvent.click(screen.getByRole('button', { name: '엑셀로 내려받기' }));
     await waitFor(() => expect(toastText()).toContain('모델 검증 결과를 엑셀로 내려받았습니다 — 통합ERP_인사관리_모델검증_v4.xlsx'));

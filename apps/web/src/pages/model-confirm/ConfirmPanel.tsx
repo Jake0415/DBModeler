@@ -15,10 +15,10 @@ import { useApi } from '../../context';
 import { useIdempotency } from '../../lib/idempotency';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
-import { T, preSubmit, reqEnded, reqEndedText, reqLinks, submitOkText, submitOutcome, submitTarget } from './confirmRules';
+import { T, dupText, preSubmit, reqEnded, reqEndedText, reqLinks, reviewDupOf, submitOkText, submitOutcome, submitTarget } from './confirmRules';
 import { submitVersion } from './modelVersionsPort';
 import { useRequestToken } from './requestToken';
-import { versionsKey, type ConfirmCtl } from './useConfirmCtl';
+import { fetchVersions, versionsKey, type ConfirmCtl } from './useConfirmCtl';
 
 type Problem = { text: string; action: 'check' | 'reload' } | null;
 
@@ -135,6 +135,15 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
         toast(submitOkText(out.docId, n), 'info');
         ctl.setServerItems(null);
         ctl.open(null);
+        await ctl.refresh();
+        return;
+      }
+      // 358: 그사이 같은 버전이 이미 신청됨(다른 탭) — 서버 응답에 문서 번호가 없어 버전 목록에서 찾아 알린다
+      if (reviewDupOf(r)) {
+        idem.settle({ ok: true, status: 200 });
+        const list = await fetchVersions(api, t.areaId, { fresh: true }).catch(() => null);
+        const now = list?.items.find((v) => v.ver === t.ver);
+        toast(dupText(now?.state === 'review' ? now.docId : null), 'danger');
         await ctl.refresh();
         return;
       }

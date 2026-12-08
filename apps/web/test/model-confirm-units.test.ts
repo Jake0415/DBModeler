@@ -1,7 +1,7 @@
 // T-P2-603 확정 신청 순수 판정 — 9계정 권한(F-014 · R-17) · 보류 이유 · 머리 버튼 상태 기계 · [확정 신청 계속] · 제출 직전 검사 순서 · 신청 · 회수 결과 · 사본 배지 · 띠.
 import { describe, expect, it } from 'vitest';
 import { formatMessage } from '@neodb/domain';
-import { buttonView, checkGoView, holdReason, preSubmit, snapBadge, snapBanner, submitAccess, submitOutcome, submitTarget, withdrawOutcome, type ButtonInput, type SnapView } from '../src/pages/model-confirm/confirmRules';
+import { buttonView, checkGoView, holdReason, preSubmit, reviewDupOf, dupText, snapBadge, snapBanner, submitAccess, submitOutcome, submitTarget, withdrawOutcome, type ButtonInput, type SnapView } from '../src/pages/model-confirm/confirmRules';
 import { checkCounts } from '../src/pages/model-confirm/modelCheckPort';
 import { checkItemsOf } from '../src/pages/model-confirm/modelVersionsPort';
 import type { ModelSaveState } from '../src/pages/model-confirm/types';
@@ -163,6 +163,15 @@ describe('신청 · 회수 결과', () => {
     expect(submitOutcome(fail(409, 'CONFLICT_STATE', '확정 신청하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요', { state: 'review' }))).toMatchObject({ refetch: true, text: '확정 신청하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요' });
     expect(submitOutcome(fail(403, 'FORBIDDEN_SCOPE', 'x'))).toMatchObject({ text: '확정 신청 권한이 없습니다 — 담당 시스템의 모델러만 신청합니다' });
     expect(submitOutcome(fail(403, 'FORBIDDEN_STALE_PERMISSION', 'x'))).toMatchObject({ text: formatMessage('error.permission.changed'), refetch: true });
+  });
+  it('[BH-model-358] 서버가 검토 중(not_edit · review)으로 거절 — 같은 버전의 진행 중 신청으로 본다 · 문구 ‘이미 진행 중인 확정 신청 <문서>이 있습니다’', () => {
+    const r = fail(409, 'CONFLICT_STATE', '확정 신청하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요', { reason: 'not_edit', state: 'review' });
+    expect(reviewDupOf(r)).toBe(true);
+    expect(reviewDupOf(fail(409, 'CONFLICT_STATE', 'x', { reason: 'not_edit', state: 'confirmed' }))).toBe(false);
+    expect(reviewDupOf(fail(409, 'CONFLICT_STATE', 'x', { gaps: ['DA 승인'] }))).toBe(false);
+    expect(reviewDupOf(fail(409, 'CONFLICT_FROZEN', 'x', { reason: 'frozen_other_key' }))).toBe(false);
+    expect(dupText('REQ-2026-0001')).toBe('이미 진행 중인 확정 신청 REQ-2026-0001이 있습니다');
+    expect(dupText(null)).toBe('이미 진행 중인 확정 신청이 있습니다');
   });
   it('[F-318] 네트워크 · 5xx — 결과 모름(같은 키 재사용), 4xx는 확정', () => {
     const n = submitOutcome(fail(0, 'SERVER_INTERNAL', 'x', { reason: 'network' }));

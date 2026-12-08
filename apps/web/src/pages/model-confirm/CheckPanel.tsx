@@ -57,6 +57,11 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
     saveXlsx(name, '모델 검증', checkSheet(items ?? []));
     toast(`모델 검증 결과를 엑셀로 내려받았습니다 — ${name}`, 'info');
   };
+  // 465: [관계 열기] — 검증 패널을 접고 그 자리에 관계 패널(목업 1474줄 showRP). 접기를 먼저 불러 뒤따르는 패널 열기가 이긴다
+  const openRel = (rid: string) => {
+    ctl.open(null);
+    h.onOpenRelation?.(rid);
+  };
   const openEx = (x: ModelCheckItem) => {
     if (!edit?.guard() || !x.e || !x.a) return;
     setExOf({ entityId: x.e, entityName: x.en ?? '', attrName: x.a });
@@ -135,7 +140,7 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
               </button>
             )}
             {act.rel && (
-              <button type="button" className="btn sm" onClick={() => h.onOpenRelation?.(act.rel!)}>
+              <button type="button" className="btn sm" onClick={() => openRel(act.rel!)}>
                 관계 열기
               </button>
             )}

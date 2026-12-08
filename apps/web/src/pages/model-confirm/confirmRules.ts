@@ -300,6 +300,16 @@ export function reqEnded(links: readonly ReqLink[], stepOf: (docId: string) => s
 export const reqEndedText = (names: readonly string[]): string =>
   `용어 신청이 반려·회수된 속성 ${names.length}건이 있습니다(${names.join(', ')}) — 표준 맞추기에서 다시 맞춘 뒤 신청하세요`;
 
+/** 같은 버전 중복 신청 문구(목업 — BH-model-358) */
+export const dupText = (docId: string | null | undefined): string => (docId ? `이미 진행 중인 확정 신청 ${docId}이 있습니다` : '이미 진행 중인 확정 신청이 있습니다');
+
+/** 서버가 ‘이미 검토 중’(CONFLICT_STATE · not_edit · review)으로 거절했나 — 서버는 문서 번호를 주지 않아 화면이 버전 목록에서 찾는다(BH-model-358) */
+export function reviewDupOf(r: PortResult<unknown>): boolean {
+  if (r.ok || r.error.code !== 'CONFLICT_STATE') return false;
+  const d = r.error.detail as { reason?: unknown; state?: unknown } | undefined;
+  return d?.reason === 'not_edit' && d?.state === 'review';
+}
+
 export function submitOutcome(r: PortResult<ModelSubmitResult>, o: { systemName?: string } = {}): SubmitOutcome {
   if (r.ok) return { kind: 'ok', docId: r.data.docId, text: submitOkText(r.data.docId, null) };
   const e = r.error;
@@ -312,7 +322,7 @@ export function submitOutcome(r: PortResult<ModelSubmitResult>, o: { systemName?
   }
   if (e.code === 'CONFLICT_DUPLICATE') {
     const id = (e.detail as { docId?: unknown } | undefined)?.docId;
-    return toast(typeof id === 'string' ? `이미 진행 중인 확정 신청 ${id}이 있습니다` : '이미 진행 중인 확정 신청이 있습니다', { refetch: true });
+    return toast(dupText(typeof id === 'string' ? id : null), { refetch: true });
   }
   if (e.code === 'CONFLICT_STALE_REVISION') return toast(T.stale, { action: 'reload', refetch: true });
   const gaps = (e.detail as { gaps?: unknown } | undefined)?.gaps;

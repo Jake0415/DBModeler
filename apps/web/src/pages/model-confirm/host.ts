@@ -2,7 +2,9 @@
  * 꽂는 자리 값 만들기(T-P2-603w) — /model 화면(406 세션 상태 · 문서 항목)에서 ModelConfirmHost(types.ts)를 채운다.
  * 순수 함수 — ModelPage는 이 결과를 useConfirmCtl에 넘기기만 한다.
  */
+import type * as Y from 'yjs';
 import type { Area, System } from '@neodb/api-client';
+import { liveItems } from '@neodb/model-doc';
 import type { SessionState } from '../model/collabPort';
 import type { ModelCheckItems } from './modelCheckPort';
 import type { ConfirmEditHost, ConfirmPanelName, ModelConfirmHost, ModelSaveState } from './types';
@@ -48,6 +50,24 @@ export const lockKeyOf = (lock: SessionState['lock']): string | null => (lock ? 
 /** 주소의 ?snap= — 없으면 null, 빈 값이면 '' */
 export const snapOf = (search: string): string | null => new URLSearchParams(search).get('snap');
 
+/**
+ * 검증 입력 보충(G6F02) — 화면 읽기(model/docView)는 표준 표시(s · reqDoc · exReason) · fkCand · xDiff 같은 선택 칸을 읽지 않는다.
+ * 문서를 받으면 model-doc liveItems로 다시 읽어 넘긴다(BH-model-327 · 338 · 351). 화면 항목 객체마다 한 번만 읽고 같은 객체를 돌려준다
+ * (검증 재계산 · 422 리비전 비교가 객체로 한다 — useConfirmCtl).
+ */
+const FULL = new WeakMap<object, ModelCheckItems>();
+export function checkInputOf(doc: Y.Doc | null | undefined, items: ModelCheckItems | null | undefined): ModelCheckItems | null {
+  if (!items) return null;
+  if (!doc) return items;
+  let full = FULL.get(items);
+  if (!full) {
+    const l = liveItems(doc);
+    full = { entities: l.entities, relations: l.relations };
+    FULL.set(items, full);
+  }
+  return full;
+}
+
 export interface HostInput {
   area: Area;
   system: System;
@@ -63,6 +83,8 @@ export interface HostInput {
   onOpenPanel(name: ConfirmPanelName): void;
   /** ‘처음 표준화’ 진행 띠에 주 버튼이 보이는 중 — 머리 [확정 신청]은 보조(BH-model-498 · TP705f-02). 없으면 false */
   flowbandPrimary?: boolean;
+  /** 지금 그리는 문서 — 검증 입력에 표준 표시 칸을 보충(checkInputOf). 없으면 items 그대로 */
+  doc?: Y.Doc | null;
   /** 검증 패널 쓰기 손잡이(G6F02) — 편집할 수 없으면 null */
   edit?: ConfirmEditHost | null;
   /** [관계 열기] → 관계 패널(BH-model-465) */
@@ -76,7 +98,7 @@ export function confirmHostOf(i: HostInput): ModelConfirmHost {
     systemName: i.system.name,
     areaName: i.area.name,
     ver: i.area.version.ver,
-    items: i.items ?? null,
+    items: checkInputOf(i.doc, i.items),
     entityCount: i.entities.filter((e) => !e.ref).length,
     save: saveStateOf(i.state),
     lock: lockReasonOf(i.state.lock, i.area.version.ver),
