@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { defaultCheckPolicy, stdReasonOf, type CheckDictEntry } from '@neodb/domain';
 import { stdJudge, type ModelCheckModel, type StdAlignTerm } from '@neodb/rules';
 import { projectRows } from '../../src/judge/rows.js';
-import { modelOfSnapshot, openItemOf } from '../../src/judge/context.js';
+import { mergeExtra, modelOfSnapshot, openItemOf } from '../../src/judge/context.js';
+import { addEntity, createDoc, setAttrStd, setEntityStd, toDdlExtra, toSnapshot } from '@neodb/model-doc';
 
 const attr = (id: string, name: string, phys: string, o: Record<string, unknown> = {}) => ({ id, name, phys, type: 'V', len: 10, scale: null, pk: false, nn: false, desc: '', ...o });
 const MODEL = {
@@ -71,6 +72,20 @@ describe('modelOfSnapshot · 열린 신청 항목', () => {
     expect(modelOfSnapshot(null)).toEqual({ entities: [], relations: [] });
     expect(modelOfSnapshot({ schemaVer: 1, entities: [{ id: 'e' }], relations: [{ id: 'r' }], views: [], memos: [] })).toEqual({ entities: [{ id: 'e' }], relations: [{ id: 'r' }] });
     expect(modelOfSnapshot({ entities: 'x', extra: { attrs: {} } })).toEqual({ entities: [], relations: [], extra: { attrs: {} } });
+  });
+  it('[F-572] 작업본 문서 표준 표시 → toDdlExtra 결과가 extra로(api checkModelOf와 같은 변환) · 본문 extra 위에 항목 · 칸 단위로 덮음 · 깨진 엔터티도 던지지 않음', () => {
+    const doc = createDoc({ systemCode: 'J', area: 'a', ver: 1 });
+    addEntity(doc, { id: 'e1', name: '예치', phys: 'TB_DPS', attrs: [{ id: 'm1', name: '예치한도', phys: '', type: 'V', len: 10 }, { id: 'm2', name: '예치칸', phys: '', type: 'V', len: 10 }, { id: 'm3', name: '모름', phys: '', type: 'V', len: 10 }] });
+    setAttrStd(doc, 'e1', 'm1', { s: 'req', reqDoc: 'D-1' });
+    setAttrStd(doc, 'e1', 'm2', { s: 'ex', exReason: '외부' });
+    setEntityStd(doc, 'e1', { reqDoc: 'D-1' });
+    const snap = toSnapshot(doc);
+    expect(modelOfSnapshot(snap).extra).toEqual(toDdlExtra(snap));
+    expect(modelOfSnapshot(snap).extra!.attrs!.m3).toBeUndefined();
+    const merged = modelOfSnapshot({ ...snap, extra: { attrs: { m1: { s: 'ok', domain: 'D-9' }, m9: { s: 'na' } } } }).extra;
+    expect(merged).toEqual({ attrs: { m1: { s: 'req', reqDoc: 'D-1', domain: 'D-9' }, m2: { s: 'ex', exReason: '외부' }, m9: { s: 'na' } }, entities: { e1: { reqDoc: 'D-1' } } });
+    expect(modelOfSnapshot({ entities: [{ id: 'x' }, null] })).toEqual({ entities: [{ id: 'x' }, null], relations: [] });
+    expect(mergeExtra(undefined, {})).toBeUndefined();
   });
   it('[ARCH-13.3] 열린 신청 → 검사 항목(apps/api toCheckItem 규칙 — after의 이름 · 약어 우선 · 칸 이름 바꿈)', () => {
     expect(openItemOf({ key: 'k', kind: 'word', op: 'add', item_id: null, name: '고객', abbr: 'CUST', after: null })).toEqual({ key: 'k', kind: 'word', op: 'add', name: '고객', abbr: 'CUST' });

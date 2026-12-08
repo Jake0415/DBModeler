@@ -6,11 +6,12 @@ import {
 } from '@neodb/domain';
 import {
   complianceOf, modelCheck, modelDiffCount, stdJudge, stdJudgeMap,
-  type ComplianceJudge, type ModelCheckModel, type ModelCheckResult, type StdJudgeDict, type StdJudgeDoc, type StdJudgeRow,
+  type ComplianceJudge, type DdlExtra, type ModelCheckModel, type ModelCheckResult, type StdJudgeDict, type StdJudgeDoc, type StdJudgeRow,
 } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { toCheckItem } from '../dict/dict-check.ctx.js';
 import { modelOfBody } from '../outputs/basis.js';
+import { toDdlExtra } from '@neodb/model-doc';
 
 /**
  * 모델 검증 재검사 입력(T-P2-602 — 설계 §13.1 ② 신청 재검사 · §13.3 승인 재검사 ‘원본(스냅샷 · 사전)에서 다시 계산’). 판정은 @neodb/rules modelCheck · stdJudge 하나.
@@ -24,9 +25,32 @@ import { modelOfBody } from '../outputs/basis.js';
  */
 type Q = Db | DbTx;
 
-/** 스냅샷 본문 → 판정 모델(F-572 자리) */
+/**
+ * 스냅샷 본문 → 판정 모델(F-572 · T-P2-602s). 신청 검증 · 승인 재검사 · 신청 기록이 모두 이 함수로 모델을 만든다.
+ * 문서의 표준 표시(속성 s · reqDoc · exReason · term, 엔터티 reqDoc · term · uks, 관계 noFk)는 model-doc toDdlExtra로 extra에 넣는다
+ * (worker 판정 투영 modelOfSnapshot과 같은 변환 — 둘 다 toDdlExtra를 그대로 부른다).
+ * 본문에 이미 extra가 있으면(이전 판 · 직접 만든 사본) 그 위에 문서 표시를 항목 · 칸 단위로 덮는다 — 원본은 문서(§13).
+ * 표시가 없는 속성은 extra에 나오지 않아 지금처럼 이름으로 판정한다.
+ */
 export function checkModelOf(body: Record<string, unknown> | null | undefined): ModelCheckModel {
-  return modelOfBody(body) as unknown as ModelCheckModel;
+  const m = modelOfBody(body) as unknown as ModelCheckModel;
+  const entities = m.entities.filter((e) => e && typeof e === 'object').map((e) => ({ ...e, attrs: Array.isArray(e.attrs) ? e.attrs : [] }));
+  // DocDdlExtra → DdlExtra 대입 — 두 모양이 어긋나면 여기서 타입 오류(구조 고정)
+  const fromDoc: DdlExtra = toDdlExtra({ entities, relations: m.relations } as unknown as Parameters<typeof toDdlExtra>[0]);
+  const extra = mergeExtra(m.extra, fromDoc);
+  return { entities: m.entities, relations: m.relations, ...(extra ? { extra } : {}) };
+}
+
+/** 본문 extra 위에 문서 표시를 항목(id) · 칸 단위로 덮는다. 문서 표시가 없으면 본문 extra 그대로, 둘 다 비면 undefined */
+export function mergeExtra(base: DdlExtra | undefined, doc: DdlExtra): DdlExtra | undefined {
+  if (!Object.keys(doc).length) return base; // 문서 표시가 없으면 본문 extra 그대로(이전 판 본문 결과 불변)
+  const out: Record<string, Record<string, object>> = {};
+  for (const k of ['attrs', 'entities', 'relations'] as const) {
+    const sec: Record<string, object> = { ...((base?.[k] ?? {}) as Record<string, object>) };
+    for (const [id, v] of Object.entries((doc[k] ?? {}) as Record<string, object>)) sec[id] = { ...(sec[id] ?? {}), ...v };
+    if (Object.keys(sec).length) out[k] = sec;
+  }
+  return Object.keys(out).length ? (out as DdlExtra) : undefined;
 }
 const tarr = (xs: readonly string[]) => sql`array[${sql.join(xs.map((x) => sql`${x}`), sql`, `)}]::text[]`;
 const rowsOf = <T>(r: { rows: unknown[] }) => r.rows as T[];
