@@ -205,8 +205,9 @@ export interface JudgeHeadPatch {
   state?: HeadState;
   /** failed일 때 필수(검사 judge_heads_error_ck) — 다른 상태로 바꾸면 비운다 */
   errorCode?: string | null;
+  /** 반영 기준을 올리는 표시(state fresh · 생략)만 쓴다 — stale · failed · building에서는 무시(기존 집계 보존) */
   counts?: Record<string, number>;
-  /** fresh로 올릴 때 built_at을 지금으로 */
+  /** fresh로 올릴 때(state fresh · 생략) built_at을 지금으로 — 다른 상태에서는 무시(기존 구축 시각 보존) */
   built?: boolean;
 }
 
@@ -214,7 +215,7 @@ export interface JudgeHeadPatch {
  * 머리 고치기 — 버전 행을 FOR SHARE로 잡아 유효 원본을 확인한 뒤(같은 트랜잭션 · 트랜잭션 안이면 저장점) 한 UPDATE 문으로 조건부: 머리와 같은 원본(종류 · 스냅샷 해시) ·
  * 같은 규칙 판이고 작업 기준(세 세대 · 작업본이면 원본 seq)이 머리 기준보다 오래되지 않을 때만 상태 · 오류 · counts · built_at을 함께 고친다(TP2501-04).
  * 반영 기준(세대 · 원본 seq)은 state가 fresh이거나 없을 때(영향 항목을 다 쓴 뒤)만 작업 기준으로 올린다 — stale · failed · building 표시는 상태만 바꾸고
- * 기준은 그대로 두어, 같은 기준의 full 재구축이 건너뛰어지지 않는다(TP2501-R1-01).
+ * 기준은 그대로 두어, 같은 기준의 full 재구축이 건너뛰어지지 않는다(TP2501-R1-01). counts · built도 같은 분기에서만 쓰고 그 밖의 상태에서는 무시한다.
  * 고쳤으면 true, 머리 없음 · 오래된 작업 · 원본 다름이면 false(아무것도 바꾸지 않음).
  * items 모드로 영향 항목을 다 쓴 뒤 세대를 올리거나, 세대가 오른 것을 본 worker가 stale · failed로 표시할 때 쓴다(그 작업 기준으로).
  */
@@ -228,8 +229,10 @@ export async function markJudgeHead(tx: JudgeDb, areaId: string, ver: number, pa
     set.state = patch.state;
     set.errorCode = patch.state === 'failed' ? (patch.errorCode ?? 'SERVER_INTERNAL') : null;
   }
-  if (patch.counts) set.counts = patch.counts;
-  if (patch.built) set.builtAt = sql`now()`;
+  // 집계 · 구축 시각도 반영한 표시만 — stale · failed · building에 넘긴 counts · built는 무시한다(TP2501-R1-01 수정 3).
+  // 거부(오류)하지 않는 이유: 세대가 오른 것을 본 worker의 stale · failed 표시가 남은 인자 때문에 실패하면 머리가 fresh로 남아 더 나쁘다.
+  if (raise && patch.counts) set.counts = patch.counts;
+  if (raise && patch.built) set.builtAt = sql`now()`;
   const h = judgeHeads;
   const seqOk = b.srcKind === 'work' ? sql`${h.srcSeq} <= ${b.srcSeq ?? -1}` : sql`true`;
   // 버전 행을 FOR SHARE로 잡고 유효 원본을 본 뒤 같은 트랜잭션에서 조건부 갱신(TP2501-04 — 잠금 없는 EXISTS는 동시에 커밋된 제출을 놓친다). 트랜잭션 안이면 저장점

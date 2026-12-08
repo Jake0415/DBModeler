@@ -380,6 +380,28 @@ describe('판정 투영(0013)', () => {
     expect(await markJudgeHead(app.db, a, 1, { basis: Ha({ gens: g(4) }), state: 'stale' })).toBe(false);
   });
 
+  it('[ARCH-13.3] TP2501-R1-01 stale · failed · building 표시에 counts · built를 넘겨도 무시 — 집계 · 구축 시각은 반영 기준을 올리는 표시(fresh · 상태 생략)만 바꾼다', async () => {
+    const a = await ensureArea(app.pool, { system: 'JG' });
+    const Ha = (o: Partial<JudgeHeadInput>) => H({ areaId: a, ...o });
+    const hd = async () => (await app.pool.query<{ dict_gen: number; state: string; counts: unknown; built_at: string | null }>(
+      "select dict_gen::int, state, counts, to_char(built_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.US') built_at from model.judge_heads where area_id = $1", [a])).rows[0]!;
+    await tx((t) => writeJudgeRows(t, Ha({ gens: g(5) }), { attrs: [attr('c1')] }, [], 'full'));
+    expect(await markJudgeHead(app.db, a, 1, { basis: Ha({ gens: g(5) }), state: 'fresh', counts: { total: 1 }, built: true })).toBe(true);
+    const before = await hd();
+    expect(before).toMatchObject({ dict_gen: 5, state: 'fresh', counts: { total: 1 } });
+    expect(before.built_at).not.toBeNull();
+    await new Promise((r) => setTimeout(r, 20)); // now()가 달라지게(같은 시각이면 built_at 비교가 무의미)
+    for (const [state, extra] of [['stale', {}], ['failed', { errorCode: 'SERVER_INTERNAL' }], ['building', {}]] as const) {
+      expect(await markJudgeHead(app.db, a, 1, { basis: Ha({ gens: g(6) }), state, ...extra, counts: { total: 99 }, built: true })).toBe(true);
+      expect(await hd()).toEqual({ dict_gen: 5, state, counts: { total: 1 }, built_at: before.built_at });
+    }
+    // 반영 기준을 올리는 표시(fresh)는 집계 · 구축 시각을 함께 바꾼다
+    expect(await markJudgeHead(app.db, a, 1, { basis: Ha({ gens: g(6) }), state: 'fresh', counts: { total: 2 }, built: true })).toBe(true);
+    const after = await hd();
+    expect(after).toMatchObject({ dict_gen: 6, state: 'fresh', counts: { total: 2 } });
+    expect(after.built_at! > before.built_at!).toBe(true);
+  });
+
   it('[ARCH-13.3] TP2501-08 첫 구축 동시성 — 머리가 없는 (영역, 버전)에 두 full이 함께 와도 기본 키 충돌 없이 하나만 씀', async () => {
     const a = await ensureArea(app.pool, { system: 'JG' });
     const run = (name: string) => tx((t) => writeJudgeRows(t, H({ areaId: a, gens: g(5) }), { attrs: [attr('f1', { name })] }, [], 'full'));
