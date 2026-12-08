@@ -1,0 +1,7 @@
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+
+- **TP2406kb-R1-01 · 원래 01 고침.** 지문 계산 전에 선택 키를 중복 제거하고 정렬한다. 공용 멱등 기록을 지운 뒤 순서와 중복만 바꾼 요청은 `200 replayed: true`, 키 집합·시점·`mode`·`baseSeq`가 다른 요청은 `409 CONFLICT_DUPLICATE`인지 통합 시험에서 단언한다. [지문 계산](C:/Users/ysh/orca/workspaces/DBModeler/t-p2-406kb/apps/api/src/model-checkpoints/checkpoints-core.ts:135) · [통합 시험](C:/Users/ysh/orca/workspaces/DBModeler/t-p2-406kb/apps/api/test/integration/model-checkpoints.test.ts:347)
+- **TP2406kb-R1-02 · 원래 02 고침.** 본문 읽기까지 타이머를 유지하고, 기한으로 중단된 경우 `unknown(timeout)`을 반환한다. 기한 전 읽기 실패는 수신 상태에 따라 기존 분류를 적용한다. `423`은 `failed(423)`을 거쳐 가져오기에서 `500 SERVER_INTERNAL`과 `detail.collabStatus: 423`으로 매핑된다. 타이머는 헤더 수신 실패 시 또는 본문 처리의 `finally`에서 해제된다. [어댑터](C:/Users/ysh/orca/workspaces/DBModeler/t-p2-406kb/apps/api/src/model-imports/collab-apply.client.ts:47) · [회귀 시험](C:/Users/ysh/orca/workspaces/DBModeler/t-p2-406kb/apps/api/test/model-imports/collab-apply.client.test.ts:26)
+- **TP2406kb-R1-03 고침.** 공통 시험 입력에 `fingerprint`를 추가했고, `audit.after.fp`에 전달된 값을 단언한다. [단위 시험](C:/Users/ysh/orca/workspaces/DBModeler/t-p2-406kb/apps/api/test/model-checkpoints/checkpoints-core.test.ts:78)
+
+**결과 `succeeded`** · `ea3423a...a7635ea` 정적 재리뷰를 완료했고 `git diff --check`는 종료 코드 0이었다. 시험은 실행하지 않았다.

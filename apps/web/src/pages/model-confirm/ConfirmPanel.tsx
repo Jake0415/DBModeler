@@ -63,6 +63,8 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
       return;
     }
     const ticket = token.start();
+    // TP2603x-02: 422 항목을 묶을 제출 시점 문서 리비전
+    const rev = h.items;
     const body = { expectedRev: t.expectedRev, expectedSeq: t.expectedSeq, title: `${h.systemName} › ${h.areaName} v${t.ver} 확정`, why: why.trim() };
     setBusy(true);
     setProblem(null);
@@ -89,7 +91,7 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
       // 결과를 모르면(네트워크 · 5xx) 같은 키를 들고 있는다
       if (out.settled) idem.settle({ ok: true, status: 200 });
       toast(out.text, 'danger');
-      if (out.items) ctl.setServerItems(out.items);
+      if (out.items) ctl.setServerItems(out.items, rev);
       if (out.action) setProblem({ text: out.text, action: out.action });
       if (out.refetch) await ctl.refresh();
     } finally {

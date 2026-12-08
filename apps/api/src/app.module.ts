@@ -7,6 +7,8 @@ import { DictModule } from './dict/dict.module.js';
 import { ModelImportsModule } from './model-imports/model-imports.module.js';
 import { OutputsModule } from './outputs/outputs.module.js';
 import { ModelVersionsModule } from './model-versions/model-versions.module.js';
+import { StdAlignModule } from './std-align/std-align.module.js';
+import { ModelCheckpointsModule } from './model-checkpoints/model-checkpoints.module.js';
 import { AuthController } from './auth/auth.controller.js';
 import { AppGuard } from './auth/guards.js';
 import { SessionService } from './auth/session.service.js';
@@ -22,7 +24,7 @@ import { IamController } from './iam/iam.controller.js';
 import { UsersService } from './iam/users.service.js';
 
 @Module({
-  imports: [DbModule, AuditLogModule, DictModule, CatalogModule, ApprovalsModule, ModelImportsModule, OutputsModule, ModelVersionsModule],
+  imports: [DbModule, AuditLogModule, DictModule, CatalogModule, ApprovalsModule, ModelImportsModule, OutputsModule, ModelVersionsModule, StdAlignModule, ModelCheckpointsModule],
   // 설정 › 사용자(iam/ — T-P1-05)는 회수(SessionService) · 같은 트랜잭션 감사(AuditService)를 같은 인스턴스로 써야 해서 여기에 함께 둔다
   controllers: [HealthController, AuthController, IamController],
   providers: [SessRevListener, SessionService, SessionSweeper, IdempotencySweeper, IdempotencyInterceptor, AuditService, UsersService, { provide: APP_GUARD, useClass: AppGuard },

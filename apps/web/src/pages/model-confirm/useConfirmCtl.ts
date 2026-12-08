@@ -34,7 +34,8 @@ export interface ConfirmCtl {
   lock: string | null;
   panel: ConfirmPanelName;
   open(name: ConfirmPanelName): void;
-  setServerItems(items: ModelCheckItem[] | null): void;
+  /** 서버 422 항목 — rev = 제출한 문서 리비전(host.items, 기본 = 지금). 지금 리비전이 바뀌면 화면 검증으로 돌아간다(TP2603x-02) */
+  setServerItems(items: ModelCheckItem[] | null, rev?: unknown): void;
   /** [다시 검사] — 포트를 다시 돌려 서버 항목을 지운다 */
   recheck(): ModelCheckItem[] | null;
   /** 신청 · 회수 뒤 다시 읽기 */
@@ -82,10 +83,14 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
     enabled: !!host.systemCode,
   });
   const [panel, setPanel] = useState<ConfirmPanelName>(null);
-  const [serverItems, setServerItems] = useState<ModelCheckItem[] | null>(null);
+  const [server, setServer] = useState<{ items: ModelCheckItem[]; rev: unknown } | null>(null);
   const [nonce, setNonce] = useState(0);
-  const portItems = useMemo(() => (nonce >= 0 ? check({ areaId: host.areaId, ver: host.ver }) : null), [check, host.areaId, host.ver, nonce]);
+  // 603x: 문서가 바뀔 때만(host.items 객체가 바뀔 때) 다시 계산 — 같은 문서면 결과 재사용
+  const portItems = useMemo(() => (nonce >= 0 ? check({ areaId: host.areaId, ver: host.ver, items: host.items }) : null), [check, host.areaId, host.ver, host.items, nonce]);
+  // TP2603x-02: 422 항목은 제출한 리비전(host.items 객체)일 때만 — 편집으로 리비전이 바뀌면 최신 화면 검증
+  const serverItems = server && server.rev === host.items ? server.items : null;
   const items = serverItems ?? portItems;
+  const setServerItems = (list: ModelCheckItem[] | null, rev: unknown = host.items) => setServer(list ? { items: list, rev } : null);
   const access = useMemo(() => submitAccess(me, host.systemCode, today), [me, host.systemCode, today]);
   const { onOpenPanel } = host;
   const open = useCallback(
@@ -111,7 +116,7 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   const recheck = () => {
     setServerItems(null);
     setNonce((n) => n + 1);
-    return check({ areaId: host.areaId, ver: host.ver });
+    return check({ areaId: host.areaId, ver: host.ver, items: host.items });
   };
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: versionsKey(host.areaId) });
