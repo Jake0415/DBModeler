@@ -1,5 +1,6 @@
 // T-P2-403 통합 — 실제 collab 서버(포트 0) + @hocuspocus/provider 클라이언트 + Testcontainers Postgres(0000 ~ 0007).
 // 인증 거부 사유 · Origin · 존재 숨김 · 조회 전용 · 검증 거부(저장 · 방송 없음) · 보정 트랜잭션 · 회수 · 역할 변경 · /healthz · 정상 종료.
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
@@ -351,6 +352,107 @@ describe('수정 2 — 쓰기 경로 세션 확인 · 재판정 전 보류(TP240
     expect(await rows(area)).toBe(0);
     const a = (await connect('mod', name)).client;
     expect(entitiesMap(a.doc).has('e-held')).toBe(false);
+  });
+});
+
+describe('수정 3 — 재판정 한 스냅샷 · 재판정 중 문서 유지(TP2403-R1-02 · TP2403R2-01)', () => {
+  type Q = (text: unknown, params?: unknown[]) => Promise<unknown>;
+  /** 서버 풀의 query를 가로챈다 — 시험이 조회 사이에 끼어들 자리. 돌려준 함수로 되돌린다 */
+  function hookPool(target: CollabServer, before: (text: string, params: unknown[]) => Promise<void> | void): () => void {
+    const pool = target.store.pool as unknown as { query: Q };
+    const orig = pool.query;
+    pool.query = async function (this: unknown, text: unknown, params?: unknown[]) {
+      if (typeof text === 'string') await before(text, params ?? []);
+      return orig.call(this, text, params);
+    } as Q;
+    return () => { pool.query = orig; };
+  }
+  const sha = (t: string) => createHash('sha256').update(t).digest('hex');
+  async function lockCheckpoints() {
+    const lock = await w.pg.owner.pool.connect();
+    await lock.query('begin');
+    await lock.query('lock table model.ydoc_checkpoints in access exclusive mode');
+    let released = false;
+    return async () => { if (!released) { released = true; await lock.query('commit'); lock.release(); } };
+  }
+
+  it('[RP-R02][ARCH-13.1] 재판정에서 사용자를 읽기 직전에 로그아웃(세션 행 삭제 · rev 그대로)이 끝나면 거부 — 등록 · 초기 동기화 없음', async () => {
+    const area = await w.newArea('HR', '재판정스냅샷');
+    const name = docName(area, 1);
+    const tok = await w.newSession('mod3');
+    const sid = sha(tok);
+    const release = await lockCheckpoints();
+    let armed = false;
+    let fired = 0;
+    // 재판정이 사용자 행(iam.users)을 읽기 직전에 로그아웃을 끝낸다 — 세션 확인과 사용자 확인이 다른 조회이면 그 사이에 낀다
+    const unhook = hookPool(app, async (text) => {
+      if (!armed || !/from\s+iam\.users\s+u/i.test(text)) return;
+      armed = false;
+      fired++;
+      await w.sql('delete from iam.sessions where id = $1', [sid]);
+    });
+    try {
+      const pending = TestClient.tryOpen({ url: app.url, name, cookie: tok, origin: origin() }, 15_000);
+      await new Promise((r) => setTimeout(r, 300)); // 첫 판정은 끝나고 적재(잠금)에서 기다리는 중
+      armed = true;
+      await release();
+      const r = await pending;
+      open.push(r.client);
+      expect(fired).toBe(1);
+      // 등록 뒤 첫 쓰기 확인에서 닫히는 것이 아니라 인증 단계에서 거부 — 등록 · hello · 초기 동기화 응답이 없다
+      expect(r.client.authFailure).toBe('session-revoked');
+      expect(r.client.of('hello')).toHaveLength(0);
+      expect(r.client.synced).toBe(false);
+      expect(app.ctls.get(name)?.connections().length ?? 0).toBe(0);
+    } finally {
+      unhook();
+      await release();
+    }
+    w.tok.mod3 = await w.newSession('mod3');
+  });
+
+  it('[RP-R02][ARCH-13.1] 같은 문서 동시 허용 · 거부(COLLAB_UNLOAD_IDLE_MS=0) — 거부 연결이 문서를 내리지 않고, 허용 연결은 재판정한 그 인스턴스에 등록된다', async () => {
+    const logs: string[] = [];
+    const own = await startCollab(w.cfg({ COLLAB_UNLOAD_IDLE_MS: '0' }), (m) => logs.push(m));
+    const area = await w.newArea('HR', '동시허용거부');
+    const name = docName(area, 1);
+    const tokA = await w.newSession('mod2');
+    const tokR = await w.newSession('bizin');
+    const sidA = sha(tokA);
+    const release = await lockCheckpoints();
+    let armed = false;
+    // 허용 연결의 재판정 조회만 늦춘다 — 그동안 거부 연결의 재판정 · 내리기가 끝난다
+    const unhook = hookPool(own, async (text, params) => {
+      if (armed && /iam\.sessions/i.test(text) && JSON.stringify(params).includes(sidA)) await new Promise((r) => setTimeout(r, 600));
+    });
+    const opened: TestClient[] = [];
+    const ownOrigin = `http://127.0.0.1:${own.port}`;
+    try {
+      const pa = TestClient.tryOpen({ url: own.url, name, cookie: tokA, origin: ownOrigin }, 15_000);
+      const pr = TestClient.tryOpen({ url: own.url, name, cookie: tokR, origin: ownOrigin }, 15_000);
+      await new Promise((r) => setTimeout(r, 300)); // 둘 다 첫 판정을 마치고 적재(잠금)에서 기다리는 중
+      await w.sql(`update iam.users set sess_rev = sess_rev + 1 where id = 'bizin'`); // 거부될 연결 — 재판정에서 회수 rev
+      armed = true;
+      await release();
+      const [ra, rr] = await Promise.all([pa, pr]);
+      opened.push(ra.client, rr.client);
+      expect(rr.denied).toBe('session-revoked');
+      expect(ra.denied).toBeNull();
+      const loads = logs.filter((l) => l.includes(`적재 ${name} `)).length;
+      expect(loads).toBe(1); // 내렸다가 다시 적재하지 않았다
+      const ctl = own.ctls.get(name)!;
+      expect(ctl.connections().length).toBe(1);
+      expect(ctl.document.isDestroyed).toBe(false);
+      // 등록된 연결이 실제로 쓰고 저장된다(같은 인스턴스)
+      addEntity(ra.client.doc, { id: 'e-ok', name: '허용' });
+      await waitFor(() => ra.client.acked >= 2, 5000, '저장 ACK');
+    } finally {
+      unhook();
+      await release();
+      for (const c of opened) c.destroy();
+      await own.shutdown();
+      w.tok.bizin = await w.newSession('bizin');
+    }
   });
 });
 

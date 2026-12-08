@@ -17,7 +17,7 @@ function fakeStore(o: {
   read?: Record<number, 'fail' | 'hang'>;
 }) {
   const db: Row[] = [];
-  let saves = 0, reads = 0;
+  let saves = 0, reads = 0, inflight = 0, maxInflight = 0;
   const store = {
     async saveBatch(_a: string, _v: number, rows: readonly UpdateRow[]) {
       saves++;
@@ -31,12 +31,12 @@ function fakeStore(o: {
       reads++;
       const how = o.read?.[reads];
       if (how === 'fail') throw new Error('확인 조회 실패(흉내)');
-      if (how === 'hang') return new Promise<never>(() => undefined);
+      if (how === 'hang') { inflight++; maxInflight = Math.max(maxInflight, inflight); return new Promise<never>(() => undefined); }
       return db.filter((d) => d.seq >= from && d.seq <= to).sort((x, y) => x.seq - y.seq);
     },
     async insertCheckpoint() { /* 체크포인트는 이 시험에서 보지 않는다 */ },
   };
-  return { store: store as unknown as Store, db, counts: () => ({ saves, reads }) };
+  return { store: store as unknown as Store, db, counts: () => ({ saves, reads, inflight, maxInflight }) };
 }
 
 const ctls: DocCtl[] = [];
@@ -87,5 +87,18 @@ describe('수정 2 — 커밋 결과 확인(TP2403-R1-04 · 05)', () => {
     await waitFor(() => ctl.lastSeq === 2, 2000, '묶음 저장');
     await ctl.maybePeriodic(true);
     expect(cps).toBe(1);
+  });
+
+  it('[RP-R02][ARCH-13.1] 수정 3(TP2403R2-02) — 끝나지 않는 확인 조회 중 재시도는 새 조회를 열지 않는다(같은 조회를 기다림 · 동시 조회 1 이하)', async () => {
+    const hang: Record<number, 'hang'> = {};
+    for (let i = 1; i <= 50; i++) hang[i] = 'hang';
+    const f = fakeStore({ commitThenFail: [1], read: hang });
+    const { ctl, doc } = makeCtl(f.store, { COLLAB_SAVE_FAIL_MS: '150' });
+    doc.getMap('m').set('a', 1);
+    await waitFor(() => ctl.saveFailed, 3000, 'save-failed');
+    await new Promise((r) => setTimeout(r, 200)); // 재시도가 여러 번 돈다(대기 10 ~ 20ms · 기한 50ms)
+    expect(f.counts().reads).toBe(1);
+    expect(f.counts().maxInflight).toBeLessThanOrEqual(1);
+    expect(f.counts().saves).toBe(1);
   });
 });
