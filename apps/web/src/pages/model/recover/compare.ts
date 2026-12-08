@@ -97,12 +97,13 @@ export function compareRows(base: LiveItems, copy: LiveItems, server: LiveItems,
   const T = new Set(touched);
   const n = namer(copy, server, base);
   const rows: Row[] = [];
-  for (const key of new Set([...Object.keys(B), ...Object.keys(C)])) {
+  // 기준본 키 ∪ 화면 키 ∪ 잡은 키 — 추가 뒤 지워 두 쪽 어디에도 없는 항목도 서버에만 남았으면 ‘지움’ 행(TP2406r2-R1-01)
+  for (const key of new Set([...Object.keys(B), ...Object.keys(C), ...T])) {
     if ((C[key] === B[key] && !T.has(key)) || S[key] === C[key]) continue;
     const kind = kindOf(key);
     const eid = kind === 'P' ? subOf(key) : kind === 'A' ? idOf(key) : null;
     // 엔터티를 지우는 보관본 — 그 속성 · 배치는 엔터티 행에 포함(목업 recItemCount 2265)
-    if (eid && C[key] == null && C[`E:${eid}`] == null && B[`E:${eid}`] != null) continue;
+    if (eid && C[key] == null && C[`E:${eid}`] == null && (B[`E:${eid}`] != null || T.has(`E:${eid}`))) continue;
     const to = C[key] ?? null, now = S[key] ?? null;
     const op: RowOp = to == null ? 'del' : now == null ? 'add' : 'mod';
     const both = (S[key] ?? null) !== (B[key] ?? null);

@@ -5,7 +5,7 @@
  * - 지금 막혀 있으면(결재 중 · 확정본 · 담당 밖 · 사용 중지) 흐리게 + aria-disabled + #wk-whybox 이유(523), 누르면 이유 토스트.
  * - [완전히 지우기…](516)는 계약이 없어 그리지 않는다(F-529).
  */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type * as Y from 'yjs';
 import type { ModelImportHistoryEntry } from '@neodb/api-client';
 import type { ToastAction, ToastType } from '../../../shell/Toast';
@@ -53,7 +53,9 @@ export function WorkPanel(p: WorkPanelProps) {
   const groups = delGroups(p.doc, { me: p.me, names: p.names });
   const [cpList, setCpList] = useState<CheckpointMeta[] | null>(null);
   /** 시점 비교 창 — dlg는 다시 비교해 그릴 때마다 올라 창을 새로 연다 */
-  const [cmp, setCmp] = useState<{ cp: Checkpoint; h: HistoryCompare; initial: { keys: string[]; lone: string[] }; note?: string; dlg: number } | null>(null);
+  const [cmp, setCmp] = useState<{ cp: Checkpoint; h: HistoryCompare; initial: { keys: string[]; lone: string[] }; baseSeq: number; note?: string; dlg: number } | null>(null);
+  /** 비교 창의 지금 체크 상태 — 전체 되돌리기 409 재비교에도 넘긴다(TP2406r2-R1-03 · 목업 2569 D.picked()) */
+  const picked = useRef<{ keys: string[]; lone: string[] }>({ keys: [], lone: [] });
   const [full, setFull] = useState<0 | 1 | 2>(0);
   useEffect(() => {
     if (!p.cps) return;
@@ -102,15 +104,18 @@ export function WorkPanel(p: WorkPanelProps) {
     if (!cp) return setCmp(null);
     const h = historyCompare(cp, p.doc, p.me);
     const initial = prev ? carryPick(prev, h) : { keys: h.initial, lone: [] };
-    setCmp((was) => ({ cp, h, initial, note, dlg: (was?.dlg ?? 0) + 1 }));
+    picked.current = initial;
+    // baseSeq는 이 비교를 만들 때 정해 비교에 묶는다 — 보낼 때 ACK 순번을 다시 읽지 않는다(TP2406r2-R1-02 · D-065)
+    const baseSeq = restoreBaseSeq(cp.baseSeq, p.ackSeq);
+    setCmp((was) => ({ cp, h, initial, baseSeq, note, dlg: (was?.dlg ?? 0) + 1 }));
   };
   const restoreCp = async (keys: string[] | 'all', lone: string[] = []): Promise<string | null> => {
     if (!cmp || blocked()) return null;
     // 서버와 같은 종속 규칙으로 맞춘 키만 보낸다(서버가 다시 맞춰 다르면 409 — D-053 ③)
     const ks = keys === 'all' ? 'all' : cmp.h.pick(keys, lone).keys;
     if (ks !== 'all' && !ks.length) return '되돌릴 항목을 고르세요';
-    // baseSeq = 비교 문서(Y.Doc)가 반영했다고 확실한 순번 이하(TP2406r2-02 · D-065 — 406s 전 임시)
-    const baseSeq = restoreBaseSeq(cmp.cp.baseSeq, p.ackSeq);
+    // baseSeq = 이 비교를 만들 때 정한 값(비교 문서가 반영했다고 확실한 순번 이하 — TP2406r2-02 · R1-02 · D-065)
+    const baseSeq = cmp.baseSeq;
     const r = await p.cps!.restore({ area: p.area, ver: p.ver, cp: cmp.cp, baseSeq, keys: ks, doc: p.doc, by: p.me, origin: LOCAL });
     if (!r.ok) {
       setFull(0);
@@ -118,7 +123,8 @@ export function WorkPanel(p: WorkPanelProps) {
       if (r.again) {
         // 낮춘 baseSeq로 막혔으면 아직 받지 못한 동료 편집 때문일 수 있다
         const note = r.plan && baseSeq < cmp.cp.baseSeq ? PLAN_CHANGED_LAGGING : r.why;
-        await openCp(cmp.cp, note, keys === 'all' ? undefined : { rows: cmp.h.cpRows, keys, lone });
+        const sel = keys === 'all' ? picked.current : { keys, lone };
+        await openCp(cmp.cp, note, { sigs: cmp.h.sigs, keys: sel.keys, lone: sel.lone });
         return null;
       }
       if (keys === 'all') p.toast(r.why, 'danger');
@@ -295,6 +301,7 @@ export function WorkPanel(p: WorkPanelProps) {
           rows={cmp.h.rows}
           initial={cmp.initial}
           pick={cmp.h.pick}
+          onPick={(keys, lone) => (picked.current = { keys, lone })}
           note={cmp.note}
           mode="history"
           editable={p.act && !dim}

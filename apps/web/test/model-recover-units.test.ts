@@ -1,7 +1,7 @@
 // T-P2-406r 순수 부분 — 복구 사본 저장소(메모리 어댑터) · 항목 3자 비교 · 종속 규칙 · 적용 · 지운 묶음 · 작업본 시점 포트.
 import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
-import { deleteEntity, entitiesMap, fromSnapshot, liveItems, toSnapshot, type Snapshot } from '@neodb/model-doc';
+import { addEntity, deleteEntity, entitiesMap, fromSnapshot, liveItems, toSnapshot, type Snapshot } from '@neodb/model-doc';
 import { sampleSnapshot } from './modelFixtures';
 import { RECOVER_DAYS, createRecoverStore, idbKv, installRecoverStore, memoryKv, recoverState, recoverStore, recoveryKey } from '../src/pages/model/recover/store';
 import { confirmSaveOf } from '../src/pages/model/collab/session';
@@ -580,6 +580,27 @@ describe('수정 1 — 보관 증명 · 만료 근거 · 이동 판정(TP2406r-0
     expect(rows.map((r) => r.key)).toEqual(['E:e-cust']);
     expect(rows[0]!.to).toContain(`"desc":"${z}"`);
     expect(rows[0]!.now).toContain('"desc":"C"');
+  });
+
+  it('[TP2406r2-R1-01][ERD-C] 엔터티 추가 → ACK 전 삭제 → 닫기(기준본 · 화면 어디에도 없음) → 서버에 추가만 저장 → 복구 비교에 그 엔터티 ‘지움’ 행', async () => {
+    const store = createRecoverStore(memoryKv(), { loadId: 'K' });
+    const P = partialSession();
+    const k = attachKeep(P.s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+    await tick();
+    const id = addEntity(P.s.doc, { name: '임시', attrs: [{ name: '번호' }] as never });
+    deleteEntity(P.s.doc, id, { by: 'u1', grp: 'gtmp' });
+    expect(liveItems(P.s.doc).entities.some((e) => e.id === id)).toBe(false);
+    expect(P.s.getState().unsaved).toBe(2);
+    k.destroy();
+    await k.settle();
+    P.ackOne(); // 서버에 추가만
+    P.failRest(); // 삭제는 실패
+    expect(liveItems(fromSnapshot(P.base())).entities.some((e) => e.id === id)).toBe(true);
+    const L = await store.list('u1');
+    expect(L).toHaveLength(1);
+    expect(L[0]!.touched).toContain(`E:${id}`);
+    const rows = compareRows(L[0]!.base, L[0]!.copy, P.base(), L[0]!.touched);
+    expect(rows.map((r) => [r.key, r.op])).toEqual([[`E:${id}`, 'del']]); // 속성 행은 엔터티 지움 행에 포함
   });
 
   it('[TP2406r2-01][ERD-C] 미확인 편집이 모두 서버에 가면(서버 = 화면) 잡은 항목이 있어도 비교 행이 없다', async () => {

@@ -198,7 +198,7 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
       {
         label: '되살리기',
         fn: () => {
-          void p.store.save({ user: c.user, area: c.area, areaName: c.areaName, ver: c.ver, why: c.why, base: c.base, copy: c.copy, update: c.update, key: c.key }).then(() => setTick((n) => n + 1));
+          void p.store.save({ user: c.user, area: c.area, areaName: c.areaName, ver: c.ver, why: c.why, base: c.base, copy: c.copy, update: c.update, touched: c.touched, key: c.key }).then(() => setTick((n) => n + 1));
         },
       },
     ]);

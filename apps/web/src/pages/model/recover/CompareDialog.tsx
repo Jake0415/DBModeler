@@ -43,6 +43,8 @@ export interface CompareDialogProps {
   why?: string | null;
   /** 체크 맞추기 — 없으면 pickRows. 시점 비교는 서버와 같은 checkpointPick(T-P2-406r2 · D-053 ③) */
   pick?(keys: string[], lone: string[]): { keys: string[]; notes: Record<string, string> };
+  /** 체크 상태가 바뀔 때마다(처음 포함) — 시점 비교의 전체 되돌리기 재비교가 이전 체크를 잇는 데 쓴다 */
+  onPick?(keys: string[], lone: string[]): void;
 }
 
 /** 기본 해제 배지 — 시점 비교는 ‘남이 바꿈 · 이름’ · ‘보관된 값이 더 나중’, 복구 비교는 ‘양쪽 다 바뀜’ */
@@ -63,6 +65,9 @@ export function CompareDialog(p: CompareDialogProps) {
     };
   }, []);
   const on = new Set(keys);
+  useEffect(() => {
+    p.onPick?.(keys, lone);
+  }, [keys, lone]);
   const pickOf = (want: string[], ln: string[]) => (p.pick ? p.pick(want, ln) : pickRows(p.rows, want, { lone: ln }));
   const toggle = (r: Row, v: boolean) => {
     const want = v ? [...keys, r.key] : keys.filter((k) => k !== r.key);

@@ -10,9 +10,9 @@
  */
 import type * as Y from 'yjs';
 import { MODEL_CHECKPOINT_LISTED, type ModelCheckpointListed } from '@neodb/domain';
-import { allPick, checkpointApply, checkpointDiff, checkpointPick, defaultPick, newId, type CheckpointRow, type LiveItems, type Snapshot } from '@neodb/model-doc';
+import { allPick, checkpointApply, checkpointDiff, checkpointPick, defaultPick, liveItems, newId, type CheckpointRow, type LiveItems, type Snapshot } from '@neodb/model-doc';
 import type { Row } from '../recover/compare';
-import type { ItemKind } from '../recover/items';
+import { docItems, type ItemKind } from '../recover/items';
 
 export type CheckpointKind = ModelCheckpointListed | 'confirmed';
 export const CHECKPOINT_KIND_LABEL: Record<CheckpointKind, string> = {
@@ -107,6 +107,8 @@ export interface HistoryCompare {
   initial: string[];
   /** 체크 맞추기 — checkpointPick 그대로 */
   pick(keys: Iterable<string>, lone: readonly string[]): { keys: string[]; notes: Record<string, string> };
+  /** 행 키 → 비교 설명에 보이는 것의 서명(종류 · 이름 · 칸 · 그 시점 값 · 지금 값) — 다시 비교할 때 선택 이어받기 판정(TP2406r2-R1-03) */
+  sigs: ReadonlyMap<string, string>;
 }
 
 /** 시점 ↔ 지금 문서(지운 항목 포함) 비교 — me의 변경은 ‘남이 바꿈’이 아니다 */
@@ -142,6 +144,7 @@ export function historyCompare(cp: Checkpoint, doc: Y.Doc, me: string): HistoryC
   return {
     cpRows,
     rows,
+    sigs: rowSigs(cpRows, cp.doc, doc),
     initial: defaultPick(cpRows),
     pick: (keys, lone) => {
       const fx = checkpointPick(cpRows, [...keys], { lone });
@@ -154,11 +157,10 @@ export function historyCompare(cp: Checkpoint, doc: Y.Doc, me: string): HistoryC
  * 다시 비교한 창의 처음 선택(TP2406r2-04 · 목업 model.html cpCompare 2535 ~ 2537) — 비교 결과가 그대로인 행은 이전 선택(수동 해제 포함)을 잇고,
  * 달라진 행과 그 행에 딸린 행만 기본 선택부터 다시. 직접 고른 ‘관계만 지움’(lone)도 그대로인 행만 잇는다. 결과는 종속 규칙(checkpointPick)으로 맞춘다.
  */
-export function carryPick(prev: { rows: readonly CheckpointRow[]; keys: readonly string[]; lone: readonly string[] }, next: HistoryCompare): { keys: string[]; lone: string[] } {
-  const sig = (r: CheckpointRow) => [r.op, r.other ? 1 : 0, r.keep ? 1 : 0, r.dead ? 1 : 0, r.name, r.fields.join(',')].join('|');
-  const old = new Map(prev.rows.map((r) => [r.key, sig(r)]));
+export function carryPick(prev: { sigs: ReadonlyMap<string, string>; keys: readonly string[]; lone: readonly string[] }, next: HistoryCompare): { keys: string[]; lone: string[] } {
   const by = new Map(next.cpRows.map((r) => [r.key, r]));
-  const fresh = (r: CheckpointRow) => old.get(r.key) !== sig(r);
+  // 칸 이름이 같아도 보이는 값(그 시점 값 · 지금 값)이 달라졌으면 달라진 행(R1-03)
+  const fresh = (r: CheckpointRow) => prev.sigs.get(r.key) !== next.sigs.get(r.key);
   const moved = (r: CheckpointRow) => fresh(r) || r.of.some((k) => fresh(by.get(k) ?? r));
   const dflt = new Set(next.initial);
   const picked = new Set(prev.keys);
@@ -168,6 +170,17 @@ export function carryPick(prev: { rows: readonly CheckpointRow[]; keys: readonly
     return !!r && !moved(r);
   });
   return { keys: next.pick(want, lone).keys, lone };
+}
+
+/** 행 서명 — 종류 · 남이 바꿈 · 보관값 · 대상 없음 · 이름 · 칸 + 그 시점 값 · 지금 값(덮기 행은 안쪽 키의 값) */
+function rowSigs(rows: readonly CheckpointRow[], cp: Snapshot, doc: Y.Doc): Map<string, string> {
+  const C = docItems(cp), S = docItems(liveItems(doc));
+  return new Map(
+    rows.map((r) => {
+      const k = r.key.startsWith('W:') ? r.key.slice(2) : r.key;
+      return [r.key, [r.op, r.other ? 1 : 0, r.keep ? 1 : 0, r.dead ? 1 : 0, r.name, r.fields.join(','), C[k] ?? '', S[k] ?? ''].join('|')];
+    }),
+  );
 }
 
 /* ---------- 가짜 포트(단위 시험용) ---------- */

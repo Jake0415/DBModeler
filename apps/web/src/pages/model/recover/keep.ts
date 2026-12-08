@@ -19,7 +19,7 @@
 import type * as Y from 'yjs';
 import { itemKeysOfTransaction, liveItems, toSnapshot, type LiveItems, type Snapshot } from '@neodb/model-doc';
 import type { ModelSession, SessionState } from '../collabPort';
-import { docItems, keptCount, keysOfIds } from './items';
+import { docItems, docKeys, keptCount, keysOfIds } from './items';
 import { recoveryKey, type RecoverStore } from './store';
 
 export interface KeepCtx {
@@ -107,7 +107,8 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
     return touchedOf(src.base, liveItems(session.doc)).every((k) => h.touched.has(k));
   };
   /** 지금 미확인 편집이 잡은 항목 키(기준본 · 화면 어느 쪽에든 있는 키) */
-  const touchedOf = (base: LiveItems, live: LiveItems): string[] => (ids.size ? keysOfIds(ids, docItems(base), docItems(live)) : []);
+  // 지운 항목까지 문서의 모든 키에서 찾는다 — 추가 뒤 지워 기준본 · 화면에 없는 항목도 잡는다(TP2406r2-R1-01)
+  const touchedOf = (base: LiveItems, live: LiveItems): string[] => (ids.size ? keysOfIds(ids, docItems(base), docItems(live), docKeys(session.doc)) : []);
 
   /** 직렬 큐 — 쓰기 · 삭제 · ACK 정리를 들어온 차례대로 하나씩 */
   let queue: Promise<unknown> = Promise.resolve();

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 // T-P2-406r 화면 — 복구 사본 보관 · 이동 가로채기 · 복구 띠 · 보관본 비교 · 지운 항목 · 가져오기 취소 · 작업본 기록 · 권한(9계정 꼴).
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createElement } from 'react';
 import * as Y from 'yjs';
-import { deleteEntity, liveItems, type Snapshot } from '@neodb/model-doc';
+import { deleteEntity, fromSnapshot, liveItems, type Snapshot } from '@neodb/model-doc';
 import { renderApp } from './render';
 import { area, fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
@@ -11,7 +12,8 @@ import { installFlowFakes, resetFlowSize, sampleSnapshot, useMemoryPort } from '
 import { fakeImports, histEntry } from './modelImportServer';
 import type { MemoryPortOptions } from '../src/pages/model/collabPort';
 import { createRecoverStore, installRecoverStore, memoryKv, recoveryKey, type RecoverStore } from '../src/pages/model/recover/store';
-import { installCheckpointPort, memoryCheckpointPort } from '../src/pages/model/history/checkpointPort';
+import { installCheckpointPort, memoryCheckpointPort, type CheckpointPort, type RestoreReq } from '../src/pages/model/history/checkpointPort';
+import { WorkPanel } from '../src/pages/model/panel/WorkPanel';
 import { apiCheckpointPort } from '../src/pages/model/history/apiCheckpointPort';
 import type { ApiClient, ApiResult } from '@neodb/api-client';
 
@@ -149,18 +151,18 @@ describe('복구 띠 · 보관본 비교', () => {
     c.entities[0]!.desc = '보관본 설명';
     return c;
   };
-  const seed = (copy: Snapshot, o: { at?: number; why?: string; ver?: number } = {}) => async (st: RecoverStore) => {
+  const seed = (copy: Snapshot, o: { at?: number; why?: string; ver?: number; touched?: string[] } = {}) => async (st: RecoverStore) => {
     const s = createRecoverStore(kvOf(st), { loadId: 'OTHER', now: () => o.at ?? Date.now() });
-    await s.save({ user: 'tmod', area: 'a1', areaName: '인사관리', ver: o.ver ?? 3, why: o.why ?? '연결 끊김', base, copy, update: new Uint8Array([1]) });
+    await s.save({ user: 'tmod', area: 'a1', areaName: '인사관리', ver: o.ver ?? 3, why: o.why ?? '연결 끊김', base, copy, update: new Uint8Array([1]), touched: o.touched });
   };
   // 시험 저장소는 같은 메모리 어댑터를 쓴다 — open이 만든 저장소의 어댑터로 다른 탭의 사본을 넣는다
   const kvs = new WeakMap<RecoverStore, ReturnType<typeof memoryKv>>();
   const kvOf = (st: RecoverStore) => kvs.get(st)!;
-  async function openWith(path: string, copy: Snapshot | null, o: Opts & { at?: number; serverSeed?: Snapshot } = {}) {
+  async function openWith(path: string, copy: Snapshot | null, o: Opts & { at?: number; serverSeed?: Snapshot; touched?: string[] } = {}) {
     const kv = memoryKv();
     const store = createRecoverStore(kv, { loadId: 'T' });
     kvs.set(store, kv);
-    if (copy) await seed(copy, { at: o.at })(store);
+    if (copy) await seed(copy, { at: o.at, touched: o.touched })(store);
     restores.push(installRecoverStore(store));
     const mp = useMemoryPort({ seed: o.serverSeed ?? sampleSnapshot(), ...o.port });
     restores.push(mp.restore);
@@ -249,6 +251,20 @@ describe('복구 띠 · 보관본 비교', () => {
     expect(await store.list('tmod')).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: '되살리기' }));
     await waitFor(async () => expect(await store.list('tmod')).toHaveLength(1));
+  });
+
+  it('[TP2406r2-R1-04][BH-model-505] 순변경 0 사본(잡은 항목만) [버리기] → [되살리기] = 잡은 항목까지 되살아나 다시 비교에 나온다', async () => {
+    const server = clone(base);
+    server.entities[0]!.desc = '서버 C'; // 내 마지막 되돌림(기준값)은 서버에 못 감
+    const key = `E:${base.entities[0]!.id}`;
+    const { store } = await openWith('/model?area=a1', clone(base), { serverSeed: server, touched: [key] });
+    await waitFor(() => expect($('#ban-rec-t')!.textContent).toContain('바뀐 항목 1개'));
+    fireEvent.click($('#rec-del')!);
+    await waitFor(async () => expect(await store.list('tmod')).toEqual([]));
+    fireEvent.click(screen.getByRole('button', { name: '되살리기' }));
+    await waitFor(async () => expect(await store.list('tmod')).toHaveLength(1));
+    expect((await store.list('tmod'))[0]!.touched).toEqual([key]);
+    await waitFor(() => expect($('#ban-rec-t')!.textContent).toContain('바뀐 항목 1개'));
   });
 
   it('[BH-model-505] 다른 사용자의 보관본은 보이지 않는다', async () => {
@@ -551,6 +567,60 @@ describe('작업본 기록(실제 포트 — 406kb API 어댑터 · T-P2-406r2)'
     const second = A.calls.filter((c) => c.id === 'modelCheckpointRestore')[1]!.args.body as { keys: string[] };
     expect(second.keys).toContain('E:e-ord');
     expect(second.keys).not.toContain('E:e-prod');
+  });
+
+  it('[TP2406r2-R1-03][BH-model-521] 재비교 — 같은 칸이라도 보이는 값이 B → C로 바뀐 행은 수동 해제를 잇지 않고 다시 기본 선택', async () => {
+    const { doc } = await openCmp({ modelCheckpointRestore: fail(409, 'RESTORE_PLAN_CHANGED') });
+    const setOrd = (v: string) =>
+      act(() => {
+        const d = doc();
+        d.transact(() => (d.getMap('entities').get('e-ord') as Y.Map<unknown>).set('desc', v));
+      });
+    setOrd('B');
+    fireEvent.click($('#rc-no')!);
+    fireEvent.click($$('#wk-cps [data-wcp]')[0]!);
+    await waitFor(() => expect($('tr[data-key="E:e-ord"]')).toBeTruthy());
+    fireEvent.click($('tr[data-key="E:e-ord"] input')!); // 수동 해제(값 B를 보고)
+    setOrd('C'); // 확인하는 사이 값이 C로
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect($('#rc-msg')!.textContent).toBe('다른 사람 편집을 아직 받지 못했을 수 있습니다 — 잠시 뒤 다시 하세요'));
+    expect($<HTMLInputElement>('tr[data-key="E:e-ord"] input')!.checked).toBe(true); // 값이 바뀐 행 — 다시 기본
+    expect($<HTMLInputElement>('tr[data-key="E:e-prod"] input')!.checked).toBe(true); // 그대로인 행 — 이전 선택 그대로
+  });
+
+  it('[TP2406r2-R1-03][BH-model-522] 전체 되돌리기 409 재비교에도 이전 체크 상태를 넘긴다 — 그대로인 행의 수동 해제 유지', async () => {
+    await openCmp({ modelCheckpointRestore: fail(409, 'RESTORE_PLAN_CHANGED') });
+    fireEvent.click($('tr[data-key="E:e-prod"] input')!);
+    expect($<HTMLInputElement>('tr[data-key="E:e-prod"] input')!.checked).toBe(false);
+    fireEvent.click($('#cp-all')!);
+    fireEvent.click(screen.getByRole('button', { name: '계속' }));
+    fireEvent.click(screen.getByRole('button', { name: '전체 되돌리기' }));
+    await waitFor(() => expect($('#rc-msg')!.textContent).toBe('다른 사람 편집을 아직 받지 못했을 수 있습니다 — 잠시 뒤 다시 하세요'));
+    expect($<HTMLInputElement>('tr[data-key="E:e-prod"] input')!.checked).toBe(false);
+  });
+
+  it('[TP2406r2-R1-02][BH-model-522] baseSeq는 비교를 만들 때 정해 그 비교에 묶는다 — toSeq 42 · 비교 때 ACK 40 → 확인 중 ACK 42 도착 → 요청 baseSeq 40', async () => {
+    const cpDoc = sampleSnapshot();
+    const reqs: RestoreReq[] = [];
+    const port: CheckpointPort = {
+      list: async () => [{ id: 'c1', kind: 'daily_first', kindLabel: '하루 첫 저장', label: '하루 첫 저장', at: null, by: null, byName: null, n: null }],
+      get: async () => ({ id: 'c1', kind: 'daily_first', kindLabel: '하루 첫 저장', label: '하루 첫 저장', at: null, by: null, byName: null, n: null, doc: cpDoc, baseSeq: 42, changes: new Map() }),
+      restore: async (r) => (reqs.push(r), { ok: true, n: 1 }),
+    };
+    const d = fromSnapshot(cpDoc);
+    deleteEntity(d, 'e-prod', { by: 'tmod', grp: 'gx' });
+    const props = (ackSeq: number) => ({
+      tab: 'cps' as const, setTab: () => {}, onClose: () => {}, doc: d, rev: 0, me: 'tmod', area: 'a1', ver: 3, ackSeq, act: true, why: null, canRun: () => true,
+      names: () => undefined, imports: [], onUndoImport: () => {}, canUndo: () => false, cps: port, reload: 0, toast: () => {},
+    });
+    const v = render(createElement(WorkPanel, props(40)));
+    await waitFor(() => expect($('[data-wcp]')).toBeTruthy());
+    fireEvent.click($('[data-wcp]')!);
+    await waitFor(() => expect($('#rc-t')).toBeTruthy());
+    v.rerender(createElement(WorkPanel, props(42))); // 확인하는 사이 내 저장 ACK 42
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect(reqs).toHaveLength(1));
+    expect(reqs[0]!.baseSeq).toBe(40);
   });
 
   it('[BH-model-522] 전체 되돌리기 두 번 확인 → mode all · 403이면 목업 권한 문구 토스트', async () => {

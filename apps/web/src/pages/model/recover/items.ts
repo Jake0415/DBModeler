@@ -3,7 +3,8 @@
  * E:<엔터티> 값(속성 · 위치 제외) · A:<엔터티>:<속성> · R:<관계>(FK 짝 포함) · P:<보기>:<엔터티> 배치 · M:<메모> · V:<보기>(배치 제외).
  * 목업의 MV(이동 이력) · S:(물리 반영) 키는 이 문서 형식에 없어 쓰지 않는다(물리 반영은 406c 몫).
  */
-import type { AttrSnap, EntitySnap, LiveItems, MemoSnap, RelationSnap, ViewSnap } from '@neodb/model-doc';
+import * as Y from 'yjs';
+import { entitiesMap, memosMap, relationsMap, viewsMap, type AttrSnap, type EntitySnap, type LiveItems, type MemoSnap, type RelationSnap, type ViewSnap } from '@neodb/model-doc';
 
 export type Items = Record<string, string>;
 export type ItemKind = 'E' | 'A' | 'R' | 'P' | 'M' | 'V';
@@ -51,6 +52,26 @@ export function countChanged(a: Items, b: Items): number {
 
 /** 보관할 항목 수 — 바뀐 항목 수, 값이 모두 같으면 미확인 편집이 잡은 항목 수(되돌림 편집 — TP2406r2-01). 0 = 담을 것 없음 */
 export const keptCount = (a: Items, b: Items, touched: readonly string[] = []): number => countChanged(a, b) || touched.length;
+
+/**
+ * 문서의 모든 항목 키(지운 항목 포함 — 값은 비움). 미확인 편집이 추가 뒤 지운 항목처럼 기준본 · 화면 어디에도 없는 항목의 키를 찾는 데만 쓴다(TP2406r2-R1-01).
+ */
+export function docKeys(doc: Y.Doc): Items {
+  const out: Items = {};
+  entitiesMap(doc).forEach((e, id) => {
+    out[`E:${id}`] = '';
+    const attrs = e instanceof Y.Map ? e.get('attrs') : undefined;
+    if (attrs instanceof Y.Map) attrs.forEach((_a, aid) => (out[`A:${id}:${aid}`] = ''));
+  });
+  relationsMap(doc).forEach((_r, id) => (out[`R:${id}`] = ''));
+  viewsMap(doc).forEach((v, id) => {
+    out[`V:${id}`] = '';
+    const pos = v instanceof Y.Map ? v.get('pos') : undefined;
+    if (pos instanceof Y.Map) pos.forEach((_p, eid) => (out[`P:${id}:${eid}`] = ''));
+  });
+  memosMap(doc).forEach((_m, id) => (out[`M:${id}`] = ''));
+  return out;
+}
 
 /**
  * 안정 id(model-doc itemKeysOfTransaction — 엔터티 · 속성 · 관계 · 보기 · 메모 id) → 이 문서 형식의 항목 키.
