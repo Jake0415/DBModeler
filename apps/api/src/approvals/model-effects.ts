@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { DbTx } from '@neodb/db';
-import { MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice, type ModelVersionState, type ModelVersionStateEvent } from '@neodb/domain';
-import { nextModelVersion, versionTransition } from '@neodb/rules';
+import { MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice, type Dbms, type ModelVersionState, type ModelVersionStateEvent } from '@neodb/domain';
+import { nextModelVersion, versionTransition, type ModelCheckModel } from '@neodb/rules';
+import { policyForCheckVer, runModelCheck } from '../model-versions/model-check.ctx.js';
+import { modelOfBody } from '../outputs/basis.js';
 import { fail } from '../common/errors.js';
 import type { ApplyProblem } from './apply.port.js';
 
@@ -52,9 +54,28 @@ const conflict = (reason: string, detail: Record<string, unknown> = {}) => fail(
 
 @Injectable()
 export class ModelEffectsService implements ModelEffectsPort {
-  async recheckBeforeConfirm(_tx: DbTx, _doc: ModelEffectDoc): Promise<ModelRecheckResult> {
-    // 602가 rules.modelCheck로 묶음 — 모델 문서는 602(확정 신청) 전에는 만들어지지 않아 이 자리가 열려 있는 동안 실제 경로는 없다
-    return { ok: true };
+  /**
+   * 마지막 승인 직전 재검사(T-P2-602 — 설계 §13.3 ‘원본에서 다시 계산’): 문서의 제출 사본 본문 + 그 사본 check_ver의 검수 기준 + **지금 사전**으로
+   * rules stdJudge → modelCheck(editing false). 막음 > 0이거나 표준 판정을 못 하면(사전을 읽지 못함) 실패 — 부르는 쪽이 recheck_fail 이력 · 409(단계 · rev 그대로).
+   * 사본 행이 없는 이전 판 문서(snapshot_legacy)는 다시 계산할 원본이 없어 통과(0009 이전 — 새 문서에는 생기지 않는다).
+   */
+  async recheckBeforeConfirm(tx: DbTx, doc: ModelEffectDoc): Promise<ModelRecheckResult> {
+    if (!doc.snapshotId) return { ok: true };
+    const { rows } = await tx.execute<{ body: Record<string, unknown>; check_ver: number | null; dbms: Dbms | null }>(
+      sql`select s.body, s.check_ver, y.dbms from model.snapshots s left join catalog.areas a on a.id = s.area_id
+        left join catalog.systems y on y.code = a.system_code where s.id = ${doc.snapshotId}::uuid`,
+    );
+    const s = rows[0];
+    if (!s) return { ok: false, problems: [{ key: 'snapshot', message: '제출 사본을 찾지 못했습니다' }] };
+    const { policy } = policyForCheckVer(s.check_ver);
+    // 사전 조회 SQL은 세이브포인트 안에서(TP2602-04) — 실패해도 트랜잭션이 살아 있어 부르는 쪽이 recheck_fail 이력 · 감사를 쓰고 409를 낸다
+    const run = await runModelCheck(tx, modelOfBody(s.body) as unknown as ModelCheckModel, policy, s.dbms ?? undefined, { savepoint: true });
+    if (!run.result.stdJudged) return { ok: false, problems: [{ key: 'std', message: '사전을 읽지 못해 표준 판정을 하지 못했습니다' }] };
+    if (run.result.block === 0) return { ok: true };
+    return {
+      ok: false,
+      problems: run.result.items.filter((i) => i.lvl === 'block').map((i) => ({ key: [i.en, i.a].filter(Boolean).join('.') || i.grp, message: i.msg })),
+    };
   }
 
   async confirm(tx: DbTx, doc: ModelEffectDoc): Promise<{ ver: number; nextVer: number }> {

@@ -5,6 +5,7 @@ import { ApprovalsController } from './approvals.controller.js';
 import { ApprovalsService } from './approvals.service.js';
 import { APPR_ITEM_CHECK, RulesItemCheck } from './item-check.port.js';
 import { APPR_MODEL_EFFECTS, ModelEffectsService } from './model-effects.js';
+import { ModelVersionsModule } from '../model-versions/model-versions.module.js';
 
 /**
  * approvals(T-P2-202) — 결재 상태 머신(트랜잭션 주인, 설계 §13.5) · 결재함 · 결재 정책.
@@ -13,6 +14,7 @@ import { APPR_MODEL_EFFECTS, ModelEffectsService } from './model-effects.js';
  * 신청 검사 포트 APPR_ITEM_CHECK(D-036): rules checkItem(RulesItemCheck — T-P2-202b) 하나 — 신청(ApprovalsService)과 반영 직전 재검사(ApplyService, T-P2-203b · F-378)가 같이 쓴다.
  */
 @Module({
+  imports: [ModelVersionsModule],
   controllers: [ApprovalsController],
   providers: [ApprovalsService, { provide: APPR_APPLY, useClass: ApplyService }, { provide: APPR_ITEM_CHECK, useClass: RulesItemCheck }, { provide: APPR_MODEL_EFFECTS, useClass: ModelEffectsService }],
 })

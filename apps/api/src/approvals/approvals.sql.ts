@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { latestApprovalPolicy, schema, type DbTx } from '@neodb/db';
 import {
-  APPR_REVIEW_STEPS, apprActLabel, type Actor, type ApprHistAct, type ApprItemStatus, type ApprovalDoc, type ApprovalPolicy, type DictItemOp, type DictKind,
+  APPR_REVIEW_STEPS, apprActLabel, approvalModelFields, parseApprovalModelSubmitMeta, type Actor, type ApprovalModelFields, type ApprHistAct, type ApprItemStatus, type ApprovalDoc, type ApprovalPolicy, type DictItemOp, type DictKind,
   type DocHistoryEntry, type DocType, type LineStep, type Role, type Step,
 } from '@neodb/domain';
 import { canUserSeeDoc, orgPolicyOf, type DocVisibility, type RulesCtx, type VisClause } from '@neodb/rules';
@@ -184,4 +184,28 @@ export async function pendingForItem(db: Q, actor: Actor, kind: DictKind, itemId
       ? { visible, docId: r.id, step: r.step as Step, op: r.op as DictItemOp, req: r.req, reqName: users.get(r.req)?.name ?? null }
       : { visible, docId: null, step: null, op: null, req: null, reqName: null };
   });
+}
+
+/** 신청번호 REQ-<연도>-<4자리 이상> — 부르는 쪽이 'appr:doc-id' 권고 잠금을 먼저 잡는다(목업 nextDocId). 사전 신청 · 모델 확정 신청(602)이 같은 번호 줄을 쓴다 */
+export async function nextApprDocId(tx: DbTx): Promise<string> {
+  const y = new Date().getFullYear();
+  const { rows } = await tx.execute<{ n: number | null }>(sql`select max(substring(id from ${`^REQ-${y}-(\\d+)$`})::int) as n from appr.documents where id ~ ${`^REQ-${y}-\\d+$`}`);
+  return `REQ-${y}-${String(Number(rows[0]?.n ?? 0) + 1).padStart(4, '0')}`;
+}
+
+/**
+ * 결재 상세 모델 칸(F-519 — @neodb/domain approvalModelFields). 연결 용어 신청(submit_meta.linkedReqs)의 사전 문서는 **열람자가 볼 수 있는 것만**
+ * (canUserSeeDoc — 설계 §13.2) 지금 단계를 넘긴다 — 못 보거나 없으면 docId · step 둘 다 null(TP2602a2-01 — 숨겨진 사전 결재의 존재 · 진행을 드러내지 않음).
+ */
+export async function modelFieldsOf(db: Q, ctx: RulesCtx, me: Actor, d: DocRow): Promise<ApprovalModelFields | Record<string, never>> {
+  const [r] = await db.select({ snapshotLegacy: D.snapshotLegacy, submitMeta: D.submitMeta }).from(D).where(eq(D.id, d.id));
+  const meta = parseApprovalModelSubmitMeta(r?.submitMeta ?? null);
+  const ids = [...new Set((meta?.linkedReqs ?? []).map((l) => l.docId).filter((x): x is string => !!x))];
+  const visible: Record<string, Step> = {};
+  if (ids.length) {
+    const docs = (await db.select(DOC_COLS).from(D).where(inArray(D.id, ids))) as DocRow[];
+    const hist = await loadHist(db, docs.map((x) => x.id));
+    for (const x of docs) if (canUserSeeDoc(ctx, me, toApprovalDoc(x, hist.get(x.id) ?? []))) visible[x.id] = x.step;
+  }
+  return approvalModelFields({ type: d.type, modelVer: d.modelVer, snapshotId: d.snapshotId, snapshotHash: d.snapshotHash, snapshotLegacy: r?.snapshotLegacy ?? false, submitMeta: r?.submitMeta ?? null }, visible);
 }

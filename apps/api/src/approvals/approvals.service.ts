@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { insertAudit, insertReservations, isOpenDocKeyConflict, reservationConflict, reservationRow, schema, writeOutbox, type DbTx } from '@neodb/db';
 import {
-  APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, APPR_DONE_STEPS, APPR_REVIEW_STEPS, ERRORS, apprActLabel, apprDocKey, type Actor, type ApprAct, type ApprDenyReason, type AuditValues,
+  APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, type ApprovalModelFields, APPR_DONE_STEPS, APPR_REVIEW_STEPS, ERRORS, apprActLabel, apprDocKey, type Actor, type ApprAct, type ApprDenyReason, type AuditValues,
   type DictBasketItem, type ReservationKey, type Step,
 } from '@neodb/domain';
 import {
@@ -18,7 +18,7 @@ import {
   badFormat, docIdOrNull, encodeCursor, parseActBody, parseApprovalCreate, parseIfMatch, parseListQuery, parsePolicyUpdate, requiredSelect, type ApprListQuery,
 } from './approvals-input.js';
 import {
-  DOC_COLS, LIST_ORDER, afterCursor, loadDoc, loadHist, loadItems, loadPolicy, loadRulesCtx, toApprovalDoc, visibilitySql, type DocRow, type HistRow, type ItemRow, type PolicyRow,
+  DOC_COLS, LIST_ORDER, afterCursor, loadDoc, loadHist, loadItems, loadPolicy, loadRulesCtx, modelFieldsOf, nextApprDocId, toApprovalDoc, visibilitySql, type DocRow, type HistRow, type ItemRow, type PolicyRow,
 } from './approvals.sql.js';
 import { APPR_ITEM_CHECK, itemCheckFail, type ItemCheckPort } from './item-check.port.js';
 import { APPR_MODEL_EFFECTS, type ModelEffectDoc, type ModelEffectsPort } from './model-effects.js';
@@ -35,11 +35,13 @@ export interface ApprovalSummaryDto {
   id: string; type: 'dict' | 'model'; step: Step; title: string; req: string; reqName?: string;
   line: { steps: string[]; systemCode: string | null; policyVer: number }; area: string | null; createdAt: string; doneAt: string | null; rev: number; myTurn: boolean;
 }
-export interface ApprovalDetailDto extends ApprovalSummaryDto {
+export interface ApprovalDetailDto extends ApprovalSummaryDto, Partial<ApprovalModelFields> {
   why: string; cc: string[];
   items: Array<{ key: string; seq: number; kind: string; op: string; itemId: string | null; itemVer: number | null; name: string; abbr: string; before: Record<string, unknown> | null; after: Record<string, unknown> | null; dep: string[]; status: string; rejectWhy: string | null }>;
   history: Array<{ at: string; step: Step; act: string; label: string; who: string; whoName?: string; forId: string | null; self: boolean; why: string; items: string[] }>;
   actions: { approve: boolean; reject: boolean; rejectItems: boolean; withdraw: boolean };
+  /** 지금 단계를 처리할 수 있는 사람 수 — 끝난 문서는 null(사전 · 모델 모두) */
+  stepApprovers: number | null;
 }
 export interface ApprovalPolicyDto { ver: number; finalDict: boolean; selfAppr: boolean; updatedAt: string | null; updatedBy: string | null }
 
@@ -179,8 +181,13 @@ export class ApprovalsService {
 
   private async detail(q: Db | DbTx, ctx: RulesCtx, me: Actor, d: DocRow, names: Map<string, string>): Promise<ApprovalDetailDto> {
     const [hist, items] = await Promise.all([loadHist(q, [d.id]).then((m) => m.get(d.id) ?? []), loadItems(q, d.id)]);
+    // 지금 단계 처리 가능 인원(목업 approversFor(d, d.step).length — 끝난 문서는 null) · 모델 문서 칸(F-519 — 연결 사전 문서는 열람 판정을 통과한 것만, TP2602a2-01)
+    const stepApprovers = (APPR_REVIEW_STEPS as readonly Step[]).includes(d.step) ? approversFor(ctx, toApprovalDoc(d, hist), d.step).length : null;
+    const model = d.type === 'model' ? await modelFieldsOf(q, ctx, me, d) : {};
     return {
       ...this.summary(ctx, me, d, hist, names),
+      ...model,
+      stepApprovers,
       why: d.why, cc: [...d.cc],
       items: items.map((x) => ({ key: x.key, seq: x.seq, kind: x.kind, op: x.op, itemId: x.itemId, itemVer: x.itemVer, name: x.name, abbr: x.abbr, before: x.before, after: x.after, dep: [...x.dep], status: x.status, rejectWhy: x.rejectWhy })),
       history: hist.map((h) => {
@@ -315,9 +322,7 @@ export class ApprovalsService {
 
   /** 신청번호 REQ-<연도>-<4자리 이상> — 'appr:doc-id' 권고 잠금 안에서(목업 nextDocId) */
   private async nextDocId(tx: DbTx): Promise<string> {
-    const y = new Date().getFullYear();
-    const { rows } = await tx.execute<{ n: number | null }>(sql`select max(substring(id from ${`^REQ-${y}-(\\d+)$`})::int) as n from appr.documents where id ~ ${`^REQ-${y}-\\d+$`}`);
-    return `REQ-${y}-${String(Number(rows[0]?.n ?? 0) + 1).padStart(4, '0')}`;
+    return nextApprDocId(tx);
   }
 
   /* ---------- 목록 · 상세(R-07) ---------- */
