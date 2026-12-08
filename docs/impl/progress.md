@@ -1,3 +1,4 @@
+| [D-071](decisions/D-071-p2-g6-fix-waves.md) | G6 보강 실패 행 → 수정 작업 G6F01 ~ 13(화면 폴더 단위) · 합격 시험 = 보강 E2E(커밋 안 함) · 수정 → 보강 순 병합 · model 500 · 501 · 508 P3 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 # NeoDB 구현 진행 기록
 
 > 조정자가 갱신한다. 규칙: [00-orchestration-plan.md](00-orchestration-plan.md). 오케스트레이션이 멈추면 이 파일에서 이어 간다.
@@ -83,6 +84,7 @@
 | 모델 화면 담당 모델 변경 | 처음 표준화 흐름 수정 2회차(L3) | Fable 5.2 사용 한도(11/29 07시 재설정)로 중단 → **Opus 5.5 · high로 이어 감** | 아니오 | 확인됨 | 확인 — Opus 5.5로 이어 가기 (사용자 2026-11-26) |
 | [고객 모델 요청 M-1 ~ M-9](../ux/review/model-requests/01-summary.md) | 중복 속성 해소 · 엑셀 최소 검증 · ‘추가만’ · PK 삭제 · 모델 검증 · 승인본 DDL · 표기 · 우선순위(LG-R07 · LG-R05 → W1) | 목업 동작 변경 + 26 §6-1 · 6-2 결정 변경 + 우선순위 변경 | 아니오 | 확인됨 | 확인 — 9개 모두 권장안대로, 목업 반영 지시 (사용자 2026-11-25) |
 | 모델 화면 사양 차이 3건(G6 보강 B01) | 확정 뒤 다음 버전 자동 생성 → [v<n+1> 작업 시작] 명시(D-045 5번 바꿈) · 신청 역할 없는 계정 [확정 신청] 숨김 → 흐리게 + 이유(F-014) · 모르는 · 범위 밖 영역 주소 → 첫 영역(존재 숨김 유지) · 제외 4행 | 확인 필요(목업 동작 · 설계와 다른 구조) | 아니오 | 조정자 결정(위임 모드) | 사후 검토 — [D-070](decisions/D-070-p2-g6b01-model-spec.md) |
+| G6 보강 실패 행 수정 묶기(D-071) | 실패 행 → 수정 작업 G6F01 ~ 13(화면 폴더 단위) · 합격 시험 = 보강 E2E(커밋 안 함) · 수정 → 보강 순 병합 · model 500 · 501 · 508 P3 | 위임 모드 결정 | 아니오 | 사후 검토 대기 | [D-071](decisions/D-071-p2-g6-fix-waves.md) |
 
 ## 이어서 할 일 (2026-12-02 세션 정리)
 > 새 세션은 이 절부터 읽는다. 기준 커밋은 git log 맨 위.
@@ -295,6 +297,19 @@
 | T-P2-G6B15 | P2 끝 관문 보강 — DDL 출력 · 로그인 동작 · 목업 상태(MS) 활성화 동작 E2E(44행) | P2 | QA | L2 | 병합 대기 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B15.md) · task_49333b58da22 · ctx_29bd669a0b2f · worktree t-p2-g6b15(5280fbd) · 처음 끝 7934495 · DDL · 로그인 E2E 12 통과 · MS 27(통과 8 · 실패 19 대부분 시험 데이터) · 재검토 6 · 장부 반영 · F-679 · 리뷰 Sol medium: 높음 10 — 01 ~ 06 채택 · 07 ~ 10(MS 생성 파일) MS 준비 작업으로 이관 · 수정 1 배정 ctx_7a4c4cee3f75 · 수정 1 끝 1337463 · 01 ~ 06 고침 · ddl-ms 통과 10 · 실패 3(026 · 027 · login-018 구현 차이) · 장부 반영 · 조정자 diff 확인(재리뷰 없음) |
 | T-P2-G6B16 | P2 끝 관문 보강 — 요구 · 화면 · 패널 행(MD · PN · SC · ST · LG · R · PH · DG · MO · OUT · RP · UIR) 동작 E2E(80행) | P2 | QA | L2 | 진행 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B16.md) · task_60f417c8f61d · ctx_c7ce3c6a8d8a · worktree t-p2-g6b16(3c7859a) |
 | T-P2-G6B17 | P2 끝 관문 보강 — 공동 편집(collab) 면 권한 감사(F-391, 원래 심각도 높음) | P2 | 권한 감사 | L3 | 병합 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B17.md) · task_834ff91c041e · ctx_f71e36a938f9 · worktree t-p2-g6b17(815df0d) · worker_done 5a07a67 — collab-permissions 28/28 · permissions 29/29 · 불일치 0 · 미실행 0 → 리뷰 sol medium · 리뷰 sol medium 높음 6 → 01 ~ 05 채택 · 06 기각(승인된 e2e:db:reset) → 수정 1 ctx_75aee23fa49c · 수정 1 6d1d7ef 조정자 확인(serial 없음 · 고정 대기 없음 · 오류 코드 정확 단언) · collab 30/30 · permissions 29/29 · e2e만 → G4 없음 |
+| T-P2-G6F01 | P2 G6 수정 — 모델 캔버스 · 관계(노드 pointer-events · 배타 관계 · 관계선 · 보기 전환 · 메모 · 범례) | P2 | FE | L3 | 대기 | D-071 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F01.md) |
+| T-P2-G6F02 | P2 G6 수정 — 모델 검증 · 확정(표준 판정 연결 · ‘막음’ · 확정 신청 aria-disabled · 검증 패널) | P2 | FE | L3 | 대기 | D-071 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F02.md) |
+| T-P2-G6F03 | P2 G6 수정 — 사전(검사 문맥 202b · 바구니 · 초안 · 담기 문구 · 적용 범위) | P2 | FE | L3 | 대기 | D-071 | claude-opus-5-5 · medium | 지시서 작성 전 |
+| T-P2-G6F04 | P2 G6 수정 — 직접 등록(표 숨김 CSS · 키보드 · 열 · 검사 · 고치기 방식) | P2 | FE | L3 | 대기 | D-071 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F04.md) |
+| T-P2-G6F05 | P2 G6 수정 — 결재함(검사 결과 포트 · 의견 · 실행 취소 · 자기 승인 흐림 · 알림) | P2 | FE | L3 | 대기 | D-071 | claude-opus-5-5 · medium | 지시서 작성 전 |
+| T-P2-G6F06 | P2 G6 수정 — 표준 맞추기 · 엑셀 가져오기(G6B14 행) | P2 | FE | L3 | 대기 | D-071 | claude-opus-5-5 · medium | 지시서 작성 전 |
+| T-P2-G6F07 | P2 G6 수정 — 시스템 · DDL · 기본 영역/시스템(G6B12 · G6B15 FE 행) | P2 | FE | L2 | 대기 | D-071 | claude-opus-5-5 · medium | 지시서 작성 전 |
+| T-P2-G6F08 | P2 G6 수정 — 모델 속성 표 · 상세 · 표 보기 · 사전 탭 | P2 | FE | L3 | 대기 | D-071 | claude-opus-5-5 · medium | 지시서 작성 전 |
+| T-P2-G6F09 | P2 G6 수정 — 모델 트리 · 지운 항목 · 머리 · 띠 · 복구 비교 | P2 | FE | L3 | 대기 | D-071 | claude-opus-5-5 · medium | 지시서 작성 전 |
+| T-P2-G6F10 | P2 G6 수정 — BE 모델 버전 · 산출물(D-070 1 · 중복 신청 · 사본 check 칸 · 사본 DDL 스키마) | P2 | BE | L3 | 대기 | D-071 | claude-opus-5-5 · medium | 지시서 작성 전 |
+| T-P2-G6F11 | P2 G6 수정 — BE 사전 · 결재(usages · 영향 · 충돌 코드 · DA 재검사 · 반려 항목 바구니) | P2 | BE | L3 | 대기 | D-071 | claude-opus-5-5 · medium | 지시서 작성 전 |
+| T-P2-G6F12 | P2 G6 수정 — 작성 상태 FB-3(계약 → BE → FE) | P2 | 계약 | L3 | 대기 | D-071 | claude-opus-5-5 · medium | 지시서 작성 전 |
+| T-P2-G6F13 | P2 G6 수정 — MS 상태 시험 준비(목업 예시 데이터 · 생성기 · 단언 강도) | P2 | QA | L2 | 대기 | D-071 | claude-opus-5-5 · medium | 지시서 작성 전 |
 | T-P2-601 | 스냅샷 · 해시 · 버전 상태 스키마 + API 계약(0009 · exports 포함 — D-040) | P2 | 계약 | L3 | 병합됨 | 4bc4b48 + 생성 파일 수정 병합 · G4 build · tc · lint · 통합 499 · api:check, 실패했던 openapi.test 재실행 통과(13파일 220) | claude-opus-5-5 · medium | [지시서](specs/T-P2-601.md) |
 | T-P2-701 | 산출물 · 표준 검사 계약(STD_STATUSES · CONFLICT_GATE_BLOCKED · F-010) | P2 | 계약 | L3 | 병합됨 | 수정 3 · 재리뷰 3 통과 · G4 통과(생성물 갱신 443f54b) | claude-opus-5-5 · medium | [지시서](specs/T-P2-701.md) |
 | T-P2-403a | apps/collab 앱 틀 · 의존성(@hocuspocus/server 4.9.0 · yjs) · 잠금 파일 | P2 | 계약 | L1 | 병합 | 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-403a.md) · worktree t-p2-403a · 403 시작 조건(조정자 추가 2026-12-08) · 구현 fa23039 · 조정자 확인 · 병합 1f331f0(G4 build · typecheck · lint · vitest 3215 통과, main npm install) |
