@@ -542,5 +542,6 @@
 | F-535 | T-P2-F479 리뷰 TP2F479-04 | 2026-12-08 | 중간 | apps/worker/src/outputs/table-def.ts | rename 뒤 done 커밋 · 응답 전 단절 시 catch가 .xlsx 삭제 → done 행이 없는 파일을 가리킴 | P2 G6 전 |
 | F-536 | T-P2-602c 리뷰 TP2602c-06 | 2026-12-08 | 중간 | apps/collab/src/store.ts | 해제 뒤 편집 없이 새 key로 다시 고정하면 같은 순번 submit 체크포인트 충돌 · 삽입 무시 · RPC 성공 | 602 수정 회차 또는 604 |
 | F-537 | T-P2-602c 리뷰 TP2602c-07 | 2026-12-08 | 중간 | apps/collab/src/doc-ctl.ts | review 중 편집 거부 사유가 read-only — F-105는 frozen 요구(프로토콜 설명 · 시험 함께) | 406w 병합 전 |
+| F-538 | T-P2-602 수정 1 보고 | 2026-12-08 | 낮음 | packages/domain/src/collab-rpc.ts:48 | 주석 ‘같은 Idempotency-Key 재시도는 같은 고정을 돌려받는다’가 내부 고정 키(시도 UUID) 도입 뒤 맞지 않음 — 동작 영향 없음 | 다음 계약 작업(602m 등) |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
