@@ -12,7 +12,7 @@ import {
   COLLAB_RPC_PATHS, COLLAB_RPC_SECRET_HEADER, decodeModelVersionStateNotice, defaultCheckPolicy,
   type ModelUnfreezeReason, type ModelVersionStateNotice, type Role,
 } from '@neodb/domain';
-import { addEntity, entitiesMap, initDoc, toSnapshot } from '@neodb/model-doc';
+import { addEntity, entitiesMap, initDoc, setAttrStd, toSnapshot } from '@neodb/model-doc';
 import { snapshotHash } from '@neodb/rules';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { freezeKeyOf, freezeOwnerOf } from '../../src/model-versions/model-versions.service.js';
@@ -750,6 +750,49 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
         if (prev) await pg.owner.db.update(TM).set({ rev: prev.rev, rules: prev.rules }).where(eq(TM.systemCode, 'ERP'));
         else await pg.owner.db.delete(TM).where(eq(TM.systemCode, 'ERP'));
       }
+    });
+  });
+
+  describe('표준 표시 → 판정 입력(F-572 · T-P2-602s)', () => {
+    it('[F-572][ARCH-13.1][ARCH-13.3] 표시 없는 미준수 속성 → 422 · 같은 속성에 예외(ex) · 연결 신청(req) 표시 → 201 · 신청 기록 exList · linkedReqs · 승인 재검사 통과 → 확정', async () => {
+      const a = await mkArea('표준표시');
+      await pg.owner.db.insert(D).values({ id: 'REQ-2099-0300', type: 'dict', step: 'da', line: ['da', 'final'], req: 'tda', key: 'dict:b-300', title: '용어 신청', why: '용어' } as never);
+      await edit(a, 1, (doc) => {
+        goodModel(a, 1)(doc);
+        addEntity(doc, { id: 'e2', name: '고객정보', phys: 'TB_CUST', desc: '고객의 기본 정보를 담는 엔터티', attrs: [
+          { id: 'c1', name: '등록일시', phys: 'REG_DT', type: 'D', pk: true, nn: true, desc: '행을 등록한 일시' },
+          { id: 'c2', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10, desc: '고객을 구분하는 번호' },
+          { id: 'c3', name: '고객구분명', phys: 'CUST_SE_NM', type: 'V', len: 50, desc: '고객 구분의 이름' },
+        ] });
+      });
+      const no = await submit('tmod', a, 1, await body(a));
+      expect(no.status, JSON.stringify(no.body)).toBe(422);
+      const blocks = (no.body.detail as { items: Array<{ grp: string; code: string; lvl: string }> }).items.filter((i) => i.lvl === 'block');
+      expect(blocks.map((i) => [i.grp, i.code])).toEqual([['std', 'attrStd'], ['std', 'attrStd']]);
+      expect([await snapCount(a), await docCount(a)]).toEqual([0, 0]);
+      await edit(a, 1, (doc) => {
+        setAttrStd(doc, 'e2', 'c2', { s: 'ex', exReason: '외부 연계 칸' });
+        setAttrStd(doc, 'e2', 'c3', { s: 'req', reqDoc: 'REQ-2099-0300' });
+      });
+      const ok = await submit('tmod', a, 1, await body(a));
+      expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+      const docId = ok.body.docId as string;
+      const [d] = await pg.db.select().from(D).where(eq(D.id, docId));
+      expect(d!.submitMeta).toMatchObject({
+        check: { block: 0 }, exList: [{ at: '고객정보', item: '고객번호', why: '외부 연계 칸' }],
+        linkedReqs: [{ item: '고객정보.고객구분명', entityId: 'e2', attrId: 'c3', docId: 'REQ-2099-0300' }],
+      });
+      expect(await verRow(a)).toMatchObject({ state: 'review', snapshotId: ok.body.snapshotId });
+      // 승인 재검사(§13.3) — 제출 사본 본문의 표시로 다시 판정해 통과 → 확정
+      const who: Record<string, string> = { da: 'tda', biz: 'tbiz', final: 'town' };
+      for (let i = 0; i < 4; i++) {
+        const [cur] = await pg.db.select({ step: D.step, rev: D.rev }).from(D).where(eq(D.id, docId));
+        if (!(cur!.step in who)) break;
+        const r = await req('POST', `/approvals/${docId}/approve`, { who: who[cur!.step]!, ifMatch: Number(cur!.rev), body: {} });
+        expect(r.status, `${cur!.step} ${JSON.stringify(r.body)}`).toBe(200);
+      }
+      expect((await pg.db.select({ act: H.act }).from(H).where(eq(H.docId, docId))).map((h) => h.act)).not.toContain('recheck_fail');
+      expect(await verRow(a)).toMatchObject({ state: 'confirmed' });
     });
   });
 });

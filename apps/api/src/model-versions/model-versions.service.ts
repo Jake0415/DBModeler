@@ -12,10 +12,10 @@ import { canUser, canUserSeeDoc, ccCandidatesOf, lineFor, lineGaps, snapshotHash
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { loadDoc, loadHist, loadRulesCtx, nextApprDocId, toApprovalDoc } from '../approvals/approvals.sql.js';
-import { areaFor, modelOfBody, type AreaInfo, type SystemInfo } from '../outputs/basis.js';
+import { areaFor, type AreaInfo, type SystemInfo } from '../outputs/basis.js';
 import { appliedTypeRulesVer } from '../outputs/outputs.service.js';
 import { COLLAB_RPC, type CollabRpc } from './collab-rpc.client.js';
-import { blockedDetailOf, runModelCheck, submitMetaOf, type ModelCheckRun } from './model-check.ctx.js';
+import { blockedDetailOf, checkModelOf, runModelCheck, submitMetaOf, type ModelCheckRun } from './model-check.ctx.js';
 import { badFormat, encodeItemsCursor, parseItemsQuery, parseSnapshotQuery, parseSubmit, parseVer } from './model-versions-input.js';
 import {
   baseBody, docAtSeq, docsOfSnapshots, metaOf, notifyVersion, snapRow, snapRowsByHash, snapRowsByIds, versionRow, versionRows, type SnapRow, type VersionRow,
@@ -345,7 +345,7 @@ export class ModelVersionsService {
     const doc = await docAtSeq(this.db, p.area.id, p.v.ver, f.seq, p.fkey);
     const snap = toSnapshot(doc);
     const body = JSON.parse(JSON.stringify(snap)) as Record<string, unknown>;
-    return { hash: snapshotHash(snap), body, model: modelOfBody(body) as unknown as ModelCheckModel };
+    return { hash: snapshotHash(snap), body, model: checkModelOf(body) };
   }
 
   /** 고정 해제(DB) — 칸 비움 + NOTIFY unfrozen + 감사(이유별). 던지지 않는다 */
@@ -402,7 +402,7 @@ export class ModelVersionsService {
           namingTemplateId: p.system.namingTemplateId, namingTemplateVer: p.system.namingTemplateVer,
           baseVer: baseS ? baseS.ver : null, baseHash: baseS ? baseS.hash : null, origin: 'submit', checkVer: c.run.policy.ver, by: me.id,
         }).returning({ id: SNAP.id });
-        const baseModel = baseS ? (modelOfBody(baseS.body) as unknown as ModelCheckModel) : null;
+        const baseModel = baseS ? checkModelOf(baseS.body) : null;
         const meta = submitMetaOf(b.model, c.run, baseModel, p.system.dbms);
         const id = await nextApprDocId(tx);
         await tx.insert(D).values({

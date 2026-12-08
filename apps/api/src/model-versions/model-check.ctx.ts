@@ -10,6 +10,7 @@ import {
 } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { toCheckItem } from '../dict/dict-check.ctx.js';
+import { modelOfBody } from '../outputs/basis.js';
 
 /**
  * 모델 검증 재검사 입력(T-P2-602 — 설계 §13.1 ② 신청 재검사 · §13.3 승인 재검사 ‘원본(스냅샷 · 사전)에서 다시 계산’). 판정은 @neodb/rules modelCheck · stdJudge 하나.
@@ -22,6 +23,11 @@ import { toCheckItem } from '../dict/dict-check.ctx.js';
  *  - 물리 기준(phys)은 model-doc에 마지막 물리 반영본이 생기기 전까지 null(602a 결정 ② — sync 0건 · syncBasis none).
  */
 type Q = Db | DbTx;
+
+/** 스냅샷 본문 → 판정 모델(F-572 자리) */
+export function checkModelOf(body: Record<string, unknown> | null | undefined): ModelCheckModel {
+  return modelOfBody(body) as unknown as ModelCheckModel;
+}
 const tarr = (xs: readonly string[]) => sql`array[${sql.join(xs.map((x) => sql`${x}`), sql`, `)}]::text[]`;
 const rowsOf = <T>(r: { rows: unknown[] }) => r.rows as T[];
 
