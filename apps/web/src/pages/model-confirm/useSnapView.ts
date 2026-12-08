@@ -14,7 +14,7 @@ import type { ApiClient } from '@neodb/api-client';
 import { useApi } from '../../context';
 import { isLive } from '../approvals/apprRules';
 import type { SnapView } from './confirmRules';
-import { getSnapshot, modelDocExtra, type ModelVersionList } from './modelVersionsPort';
+import { getSnapshot, type ModelVersionList } from './modelVersionsPort';
 
 export type SnapPlan = SnapView | { kind: 'redirect'; to: string };
 
@@ -44,7 +44,7 @@ export async function loadSnapView(api: ApiClient, areaId: string, snap: string 
   const doc = d.data;
   if (doc.type !== 'model') return { kind: 'bad', value: snap };
   if (doc.area && doc.area !== areaId) return { kind: 'redirect', to: `/model?area=${encodeURIComponent(doc.area)}&snap=${encodeURIComponent(snap)}` };
-  const ex = modelDocExtra(doc);
+  const ex = doc;
   const item = list.items.find((x) => x.docId === snap);
   const ver = ex.ver ?? item?.ver;
   if (!ver) return { kind: 'unknown', docId: snap };

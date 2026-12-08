@@ -1,0 +1,80 @@
+/**
+ * 꽂는 자리 값 만들기(T-P2-603w) — /model 화면(406 세션 상태 · 문서 항목)에서 ModelConfirmHost(types.ts)를 채운다.
+ * 순수 함수 — ModelPage는 이 결과를 useConfirmCtl에 넘기기만 한다.
+ */
+import type { Area, System } from '@neodb/api-client';
+import type { SessionState } from '../model/collabPort';
+import type { ConfirmPanelName, ModelConfirmHost, ModelSaveState } from './types';
+
+/** 세션 저장 상태 → 신청 보류 판정 입력(목업 submitHold 2212줄) */
+export function saveStateOf(st: SessionState): ModelSaveState {
+  const waiting = st.unsaved > 0 || (st.pending ?? 0) > 0 || st.save.kind === 'run';
+  return {
+    serverSeq: st.ackSeq ?? 0,
+    // 저장 실패 = ‘저장 안 됨’, 보냈지만 ACK 전 = ''(holdReason이 ‘저장 대기’로 씀)
+    unsaved: st.save.kind === 'err' ? '저장 안 됨' : waiting ? '' : null,
+    // 406w는 보관본 수를 모른다 — 보관 여부(kept)만 있어 1개로 센다(406r이 저장소를 붙이면 수로 바꾼다)
+    localCopies: st.kept || st.save.kind === 'kept' ? 1 : 0,
+    syncPending: null,
+    offline: st.conn !== 'online',
+  };
+}
+
+/** 사본 보기(?snap=) 주소의 조회 전용 이유 — 406w 읽기 전용 경로(readOnly)로 편집 도구 · 쓰기를 막는다(TP2603w-02 · BH-model-004) */
+export const SNAP_RO = '확정본 · 제출 사본 보기는 조회 전용입니다 — 편집하려면 작업본을 여세요';
+
+/** 세션 실시간 잠금 → 확정 신청을 막는 이유(TP2603w-01) — 잠금이 없으면 null */
+export function lockReasonOf(lock: SessionState['lock'], ver: number): string | null {
+  if (!lock) return null;
+  switch (lock.reason) {
+    case 'review':
+      return `v${ver}은 확정 신청돼 결재 중입니다 — 이 탭에서는 확정 신청할 수 없습니다`;
+    case 'confirmed':
+    case 'next':
+      return `v${ver}은 확정됐습니다 — 이 탭에서는 확정 신청할 수 없습니다`;
+    case 'stale-tab':
+      return '다른 탭에서 이 버전을 먼저 저장했습니다 — 새로고침한 뒤 신청하세요';
+    case 'revoked':
+      return '편집 권한이 바뀌었습니다 — 새로고침한 뒤 확인하세요';
+    case 'area-gone':
+      return '이 업무 영역이 삭제되거나 사용 중지되었습니다 — 확정 신청할 수 없습니다';
+  }
+}
+
+/** 잠금 전환 감지 키 — 원본 사유 + 버전(안내 문구는 표시용, confirmed → next처럼 문구가 같아도 다른 키) */
+export const lockKeyOf = (lock: SessionState['lock']): string | null => (lock ? `${lock.reason}:${lock.ver ?? ''}` : null);
+
+/** 주소의 ?snap= — 없으면 null, 빈 값이면 '' */
+export const snapOf = (search: string): string | null => new URLSearchParams(search).get('snap');
+
+export interface HostInput {
+  area: Area;
+  system: System;
+  state: SessionState;
+  /** 문서 엔터티(참조 사본 포함 — 여기서 뺀다) */
+  entities: ReadonlyArray<{ ref: unknown }>;
+  search: string;
+  /** 속도 측정 등 예시 화면 — 저장 · 신청하지 않음 */
+  demo: boolean;
+  onFocus(entityId: string, attrId?: string): void;
+  onOpenPanel(name: ConfirmPanelName): void;
+}
+
+export function confirmHostOf(i: HostInput): ModelConfirmHost {
+  return {
+    areaId: i.area.id,
+    systemCode: i.system.code,
+    systemName: i.system.name,
+    areaName: i.area.name,
+    ver: i.area.version.ver,
+    entityCount: i.entities.filter((e) => !e.ref).length,
+    save: saveStateOf(i.state),
+    lock: lockReasonOf(i.state.lock, i.area.version.ver),
+    lockKey: lockKeyOf(i.state.lock),
+    snap: snapOf(i.search),
+    onFocus: i.onFocus,
+    onOpenPanel: i.onOpenPanel,
+    flowbandPrimary: false,
+    demo: i.demo,
+  };
+}

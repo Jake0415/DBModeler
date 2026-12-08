@@ -6,7 +6,7 @@
 import { useQuery } from '@tanstack/react-query';
 import type { ApprovalDetail } from '@neodb/api-client';
 import { useApi } from '../../../context';
-import { listSnapshotItems, modelDocExtra } from '../../model-confirm/modelVersionsPort';
+import { listSnapshotItems } from '../../model-confirm/modelVersionsPort';
 import { fetchVersions, versionsKey } from '../../model-confirm/useConfirmCtl';
 
 export interface ModelDocInfo {
@@ -38,7 +38,7 @@ export function useModelDocInfo(d: ApprovalDetail | null | undefined): ModelDocI
     enabled: !!model,
   });
   if (!model) return null;
-  const ex = modelDocExtra(model);
+  const ex = model;
   const item = vq.data?.items.find((x) => x.docId === model.id);
   const sm = item?.snapshot ?? null;
   const page = cq.data?.ok ? cq.data.page : null;

@@ -1,0 +1,192 @@
+// @vitest-environment jsdom
+// T-P2-603w — 603 부품을 /model 화면에 꽂은 결과(머리 #confirm-btn · PN-38 · 잠금 띠 #ban-lock · 버전 배지)와 꽂는 자리 값(host.ts).
+// 가짜 catalog(영역 · 시스템) + 가짜 모델 버전 서버(versions · snapshot · approvals) + 메모리 포트.
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import type { Responder } from './render';
+import { renderApp } from './render';
+import { area, fakeCatalog, sys } from './catalogServer';
+import { meOf } from './fixtures';
+import { installFlowFakes, sampleSnapshot, useMemoryPort } from './modelFixtures';
+import { fakeVersions, meta, modelDoc, sentOf, snapshot, ver } from './modelVersionsServer';
+import { SNAP_RO, confirmHostOf, saveStateOf, snapOf } from '../src/pages/model-confirm/host';
+import { liveItems } from '@neodb/model-doc';
+import type { SessionState } from '../src/pages/model/collabPort';
+
+beforeAll(() => installFlowFakes());
+let restores: Array<() => void> = [];
+afterEach(() => {
+  cleanup();
+  restores.forEach((r) => r());
+  restores = [];
+  localStorage.clear();
+});
+
+const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
+const ERP = sys({ code: 'ERP', name: '통합ERP' });
+const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1 } });
+const DOC2 = 'AP-2026-0012';
+
+function versionsFor(who: string) {
+  const f = fakeVersions(meOf(who), {
+    versions: [ver({ ver: 3, baseVer: 2 }), ver({ ver: 2, state: 'confirmed', snapshot: meta({ ver: 2, areaId: 'a1' }), docId: DOC2 })],
+    latestConfirmed: 2,
+    snapshots: [{ snap: snapshot({ meta: meta({ ver: 2, areaId: 'a1' }), kind: 'confirmed', docId: DOC2 }) }],
+    docs: [{ doc: modelDoc({ id: DOC2, area: 'a1', step: 'done', title: '통합ERP › 인사관리 v2 확정' }), visible: true }],
+    seq: 0,
+  });
+  f.areaId = 'a1';
+  return f;
+}
+
+async function open(path: string, who = 'tmod') {
+  const mp = useMemoryPort({ seed: sampleSnapshot() });
+  restores.push(mp.restore);
+  const cat = fakeCatalog(meOf(who), [ERP], [A1]);
+  const fv = versionsFor(who);
+  // 모델 버전 · 사본 · 결재 문서는 버전 서버, 그 밖(영역 · 시스템 · 사전)은 catalog
+  const responder: Responder = async (url, init) => {
+    const p = new URL(url, 'http://x').pathname;
+    if (/^\/api\/v1\/areas\/[^/]+\/versions/.test(p) || p.startsWith('/api/v1/approvals')) return fv.responder(url, init);
+    return cat.responder(url, init);
+  };
+  renderApp(path, responder);
+  await waitFor(() => expect($('#world .react-flow__node') ?? $('#cv-start')).toBeTruthy());
+  return Object.assign(fv, { control: mp.control });
+}
+const confirmReady = () =>
+  waitFor(() => {
+    const el = $('#confirm-btn');
+    expect(el?.textContent).toBe('확정 신청');
+    return el!;
+  });
+
+describe('꽂는 자리 값(host.ts)', () => {
+  const base: SessionState = { conn: 'online', save: { kind: 'ok', at: null, why: null, retry: false }, readOnly: null, lock: null, kept: false, unsaved: 0, others: [], ackSeq: 42 };
+  it('[BH-model-494][BH-model-509] 세션 상태 → 저장 상태(서버 순번 · 저장 대기 · 저장 안 됨 · 보관본 · 끊김)', () => {
+    expect(saveStateOf(base)).toEqual({ serverSeq: 42, unsaved: null, localCopies: 0, syncPending: null, offline: false });
+    expect(saveStateOf({ ...base, ackSeq: undefined }).serverSeq).toBe(0);
+    expect(saveStateOf({ ...base, unsaved: 2 }).unsaved).toBe('');
+    expect(saveStateOf({ ...base, pending: 1 }).unsaved).toBe('');
+    expect(saveStateOf({ ...base, save: { ...base.save, kind: 'run' } }).unsaved).toBe('');
+    expect(saveStateOf({ ...base, save: { ...base.save, kind: 'err' }, unsaved: 1 }).unsaved).toBe('저장 안 됨');
+    expect(saveStateOf({ ...base, kept: true }).localCopies).toBe(1);
+    expect(saveStateOf({ ...base, save: { ...base.save, kind: 'kept' } }).localCopies).toBe(1);
+    expect(saveStateOf({ ...base, conn: 'connecting' }).offline).toBe(true);
+  });
+  it('[BH-model-494][BH-model-004] 영역 · 시스템 · 엔터티 수(참조 사본 뺌) · ?snap=', () => {
+    const h = confirmHostOf({ area: A1, system: ERP, state: base, entities: [{ ref: null }, { ref: { sys: 'X' } }, { ref: null }], search: '?area=a1&snap=AP-1', demo: false, onFocus: () => {}, onOpenPanel: () => {} });
+    expect(h).toMatchObject({ areaId: 'a1', systemCode: 'ERP', systemName: '통합ERP', areaName: '인사관리', ver: 3, entityCount: 2, snap: 'AP-1', flowbandPrimary: false, demo: false });
+    expect(snapOf('?area=a1')).toBeNull();
+    expect(snapOf('?area=a1&snap=')).toBe('');
+  });
+});
+
+describe('/model 화면에 꽂음(S-25 ① ④)', () => {
+  it('[BH-model-054][BH-model-350][PN-38] 모델러 — 머리 #confirm-btn ‘확정 신청’ → PN-38 → 신청 201(expectedSeq = 서버 저장 순번)', async () => {
+    const fv = await open('/model?area=a1', 'tmod');
+    const b = await waitFor(() => {
+      const el = $('#confirm-btn');
+      expect(el?.textContent).toBe('확정 신청');
+      return el!;
+    });
+    expect(b.getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click(b);
+    await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
+    expect($('#rp')).toBeNull();
+    fireEvent.change($('#cf-why')!, { target: { value: '인사 테이블 추가에 따른 확정' } });
+    await act(async () => {
+      fireEvent.click($('#cf-go')!);
+    });
+    await waitFor(() => expect(sentOf(fv, 'POST', '/api/v1/areas/a1/versions/3/submit')).toHaveLength(1));
+    const s = sentOf(fv, 'POST', '/api/v1/areas/a1/versions/3/submit')[0]!;
+    expect(s.body).toMatchObject({ expectedRev: 3, expectedSeq: 0, why: '인사 테이블 추가에 따른 확정' });
+    expect(s.headers.get('idempotency-key')).toMatch(/.{8,}/);
+    await waitFor(() => expect($('#pn-confirm')).toBeNull());
+    await waitFor(() => expect($('#confirm-btn')?.textContent).toBe('회수'));
+    // 검토 중 — 잠금 띠
+    await waitFor(() => expect($('#ban-lock')?.textContent).toContain('확정 신청으로 이 업무 영역은 모든 접속자에게 조회 전용입니다'));
+  });
+  it('[BH-model-055][F-014][R-17] model.submit 역할이 없는 업무 담당자(tbiz) — #confirm-btn 없음(숨김)', async () => {
+    await open('/model?area=a1', 'tbiz');
+    await waitFor(() => expect($('#ver')?.textContent).toBe('v3 작업 중'));
+    // 버전 목록을 읽은 뒤에도 없다
+    await waitFor(() => expect(screen.queryByRole('button', { name: '더 보기' })).not.toBeNull());
+    await new Promise((r) => setTimeout(r, 50));
+    expect($('#confirm-btn')).toBeNull();
+  });
+  it('[BH-model-045] ⋯ 메뉴 — ‘v2 확정본 보기’ = /model?area=&snap=<확정 문서>', async () => {
+    await open('/model?area=a1', 'tmod');
+    await waitFor(() => expect($('#confirm-btn')).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '더 보기' }));
+    const mi = await screen.findByRole('menuitem', { name: 'v2 확정본 보기' });
+    expect(mi.getAttribute('href')).toBe(`/model?area=a1&snap=${DOC2}`);
+  });
+  it('[BH-model-004][BH-model-123][BH-model-499] /model?snap=<확정 문서> — 잠금 띠 #ban-lock ‘v2 확정본’ · 버전 배지', async () => {
+    await open(`/model?area=a1&snap=${DOC2}`, 'tmod');
+    await waitFor(() => expect($('#ban-lock')).not.toBeNull());
+    expect($('#ban-lock')!.textContent).toContain(`${DOC2} · v2 확정본`);
+    expect($('#ban-lock')!.textContent).toContain('지금 작업 버전은 v3입니다');
+    expect($('#ver')!.textContent).toBe('v2 확정본');
+  });
+  it('[TP2603w-01][BH-model-028] 저장 끝난 상태에서 실시간 잠금(검토 중) 수신 — [확정 신청] 흐리게 + 이유 · 열린 PN-38 제출 막음(요청 0건) · 버전 목록 다시 읽음', async () => {
+    const fv = await open('/model?area=a1', 'tmod');
+    fireEvent.click(await confirmReady());
+    await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
+    fireEvent.change($('#cf-why')!, { target: { value: '사유' } });
+    const lists = sentOf(fv, 'GET', '/api/v1/areas/a1/versions').length;
+    act(() => fv.control.lock('review'));
+    await waitFor(() => expect($('#confirm-btn')!.getAttribute('aria-disabled')).toBe('true'));
+    expect($('#confirm-btn')!.getAttribute('data-tip')).toBe('v3은 확정 신청돼 결재 중입니다 — 이 탭에서는 확정 신청할 수 없습니다');
+    await waitFor(() => expect(sentOf(fv, 'GET', '/api/v1/areas/a1/versions').length).toBeGreaterThan(lists));
+    expect($('#cf-lock')!.textContent).toBe('v3은 확정 신청돼 결재 중입니다 — 이 탭에서는 확정 신청할 수 없습니다');
+    expect($<HTMLButtonElement>('#cf-go')!.disabled).toBe(true);
+    await act(async () => {
+      fireEvent.click($('#cf-go')!);
+    });
+    expect(sentOf(fv, 'POST', '/api/v1/areas/a1/versions/3/submit')).toHaveLength(0);
+  });
+  it('[TP2603w-01] 잠금 전환 감지는 원본 사유 + 버전으로 — confirmed → next(같은 안내 문구) 재조회 1회 · 버전만 바뀌어도 재조회 · 그대로면 재조회 없음', async () => {
+    const fv = await open('/model?area=a1', 'tmod');
+    await confirmReady();
+    const n = () => sentOf(fv, 'GET', '/api/v1/areas/a1/versions').length;
+    const c0 = n();
+    act(() => fv.control.lock('confirmed'));
+    await waitFor(() => expect(n()).toBe(c0 + 1));
+    let c = n();
+    act(() => fv.control.lock('next', 4));
+    await waitFor(() => expect(n()).toBe(c + 1));
+    c = n();
+    act(() => fv.control.lock('next', 5));
+    await waitFor(() => expect(n()).toBe(c + 1));
+    c = n();
+    act(() => fv.control.lock('next', 5));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(n()).toBe(c);
+  });
+  it('[TP2603w-02][BH-model-004] 담당 모델러가 ?snap=<이전 확정본>을 열면 조회 전용 — 편집 도구 흐리게 · 키보드 지우기도 문서를 바꾸지 않음', async () => {
+    const fv = await open(`/model?area=a1&snap=${DOC2}`, 'tmod');
+    await waitFor(() => expect($('#ban-lock')).not.toBeNull());
+    expect($('#b-undo')!.getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByRole('button', { name: /엔터티/ }).getAttribute('aria-disabled')).toBe('true');
+    const before = liveItems(fv.control.session!.doc).entities.map((e) => e.id);
+    fireEvent.click($('#n-e-cust')!);
+    fireEvent.keyDown($('#cv')!, { key: 'Delete' });
+    await waitFor(() => expect([...document.querySelectorAll('#toasts .toast .tx')].map((t) => t.textContent)).toContain(SNAP_RO));
+    expect(liveItems(fv.control.session!.doc).entities.map((e) => e.id)).toEqual(before);
+  });
+  it('[TP2603w-02] 같은 영역에서 사본 주소로 옮기면 열린 PN-38을 닫는다', async () => {
+    await open('/model?area=a1', 'tmod');
+    fireEvent.click(await confirmReady());
+    await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '더 보기' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'v2 확정본 보기' }));
+    await waitFor(() => expect($('#ban-lock')?.textContent).toContain('v2 확정본'));
+    expect($('#pn-confirm')).toBeNull();
+  });
+  it('[BH-model-006] /model?snap=(빈 값) — 위험 띠 ‘열 수 없음’(작업본으로 대신하지 않음)', async () => {
+    await open('/model?area=a1&snap=', 'tmod');
+    await waitFor(() => expect($('#ban-lock')?.className).toContain('danger'));
+    expect($('#ban-lock')!.textContent).toContain('작업본을 대신 보여 주지 않습니다');
+  });
+});
