@@ -23,8 +23,28 @@ function liveMaps(map: Y.Map<YMap>): YMap[] {
   return out;
 }
 
+const strList = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? [...(v as string[])] : null);
+
+/** F-417 선택 칸 — 형식이 맞을 때만 읽는다(없거나 틀리면 칸 없음) */
+function attrExtra(a: YMap): Pick<AttrSnap, 'defaultValue' | 'fkCand'> {
+  const out: Pick<AttrSnap, 'defaultValue' | 'fkCand'> = {};
+  const dv = a.get('defaultValue');
+  if (typeof dv === 'string' && dv !== '') out.defaultValue = dv;
+  const fc = a.get('fkCand') as { table?: unknown; column?: unknown } | null | undefined;
+  if (fc && typeof fc === 'object' && typeof fc.table === 'string') out.fkCand = { table: fc.table, column: typeof fc.column === 'string' ? fc.column : null };
+  return out;
+}
+
+function xDiffOf(e: YMap): Pick<EntitySnap, 'xDiff'> {
+  const x = e.get('xDiff') as { n?: unknown; d?: unknown } | null | undefined;
+  if (!x || typeof x !== 'object') return {};
+  const n = strList(x.n), d = strList(x.d);
+  return n && d && (n.length || d.length) ? { xDiff: { n, d } } : {};
+}
+
 function attrSnap(a: YMap): AttrSnap & { ord: number } {
   return {
+    ...attrExtra(a),
     id: str(a.get('id')), name: str(a.get('name')), phys: str(a.get('phys')),
     type: strOrNull(a.get('type')), len: numOrNull(a.get('len')), scale: numOrNull(a.get('scale')),
     pk: a.get('pk') === true, nn: a.get('nn') === true, dom: strOrNull(a.get('dom')), desc: str(a.get('desc')), imp: strOrNull(a.get('imp')),
@@ -42,6 +62,7 @@ function entitySnap(e: YMap): EntitySnap {
     ref: ref && typeof ref === 'object' ? { area: str(ref.area), id: str(ref.id) } : null,
     imp: strOrNull(e.get('imp')),
     attrs: list.map(({ ord: _ord, ...rest }) => rest),
+    ...xDiffOf(e),
   };
 }
 
@@ -106,7 +127,7 @@ export function fromSnapshot(snap: Snapshot): Y.Doc {
     initDoc(doc, snap.meta);
     metaMap(doc).set('schemaVer', snap.schemaVer);
     for (const e of snap.entities) {
-      addEntity(doc, { id: e.id, name: e.name, phys: e.phys, desc: e.desc, ref: e.ref, imp: e.imp });
+      addEntity(doc, { id: e.id, name: e.name, phys: e.phys, desc: e.desc, ref: e.ref, imp: e.imp, xDiff: e.xDiff ?? null });
       e.attrs.forEach((a, i) => addAttr(doc, e.id, { ...a, ord: i + 1 }));
     }
     for (const r of snap.relations) addRelation(doc, r);

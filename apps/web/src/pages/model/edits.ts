@@ -119,6 +119,20 @@ export function setAttr(doc: Y.Doc, eid: string, aid: string, p: AttrPatch): boo
   return run(doc, (w) => patch(attrOf(w, eid, aid), p as Record<string, unknown>));
 }
 
+/** 여러 속성 칸 쓰기 — 한 transactAtomic(한 갱신 · 한 되돌리기 단위 — T-P2-406g 표 보기 바꾸기 · 일괄 편집). 없거나 지운 속성은 건너뛴다. 돌려준 값 = 바뀐 속성 수 */
+export function setAttrs(doc: Y.Doc, list: ReadonlyArray<{ eid: string; aid: string; patch: AttrPatch }>): number {
+  if (!list.length) return 0;
+  return run(doc, (w) => {
+    let n = 0;
+    for (const x of list) {
+      const a = attrsOf(w, x.eid)?.get(x.aid);
+      if (!(a instanceof Y.Map) || a.get('del') || entitiesMap(w).get(x.eid)?.get('del')) continue;
+      if (patch(a, x.patch as Record<string, unknown>)) n += 1;
+    }
+    return n;
+  });
+}
+
 /** 같은 묶음(식별자끼리 · 일반끼리) 안에서 한 칸 위/아래 — 순번을 맞바꾼다. 끝이면 'edge'(BH-model-266) */
 export function moveAttr(doc: Y.Doc, eid: string, aid: string, dir: -1 | 1): 'moved' | 'edge' {
   return run(doc, (w) => {

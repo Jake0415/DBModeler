@@ -45,7 +45,7 @@ async function seedCommonEditions(db: Db): Promise<void> {
 async function main() {
   const url = ownerDbUrl(); // 소유 계정 주소만 — 없으면 이유를 보이며 실패(T-P1-17)
   console.log(describeDbTarget(process.env, 'DATABASE_OWNER_URL'));
-  const { db, pool } = createDb(url, 1);
+  const { db, pool } = createDb(url, 1, { queryTimeoutMs: 0 }); // 관리 스크립트 — 긴 DDL · 적재가 질의 제한에 끊기지 않게(F-493)
   try {
     await ownerPreflight(pool);
     await seedAdmin(db);

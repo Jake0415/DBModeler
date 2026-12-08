@@ -315,7 +315,7 @@
           "approvals"
         ],
         "summary": "결재 문서 상세 — 결재선 스냅샷 · 항목(전후 값 · 항목별 반려) · 이력 · 내가 할 수 있는 행위",
-        "description": "볼 수 없는 문서(결재 중인데 신청자 · 결재선이 아님, 끝났는데 조회 범위 밖)는 없는 문서와 똑같이 404 NOT_FOUND — 문서 종류(사전 · 모델)마다 한 가지(설계 §13.2, @neodb/domain APPR_HIDDEN_ERROR). 403이면 ‘그 번호의 문서가 결재 중’이라는 사실이 드러나므로 쓰지 않는다. 볼 수는 있지만 처리할 수 없는 사람은 403 FORBIDDEN. actions는 apprTransition을 미리 돌린 결과(화면 버튼 — 서버는 실행 때 다시 판정).",
+        "description": "볼 수 없는 문서(결재 중인데 신청자 · 결재선이 아님, 끝났는데 조회 범위 밖)는 없는 문서와 똑같이 404 NOT_FOUND — 문서 종류(사전 · 모델)마다 한 가지(설계 §13.2, @neodb/domain APPR_HIDDEN_ERROR). 403이면 ‘그 번호의 문서가 결재 중’이라는 사실이 드러나므로 쓰지 않는다. 볼 수는 있지만 처리할 수 없는 사람은 403 FORBIDDEN. actions는 apprTransition을 미리 돌린 결과(화면 버튼 — 서버는 실행 때 다시 판정). 모델 문서 칸(T-P2-602a2 · F-455 — 603 포트 ModelDocExtra 이름 그대로 평평한 선택 칸, 사전 문서에는 없음): ver · snapshotId · snapshotHash(sha256: 꼴) · snapshotLegacy는 appr.documents에서, 신청 시점 기록 check · rate · bad · exList · linkedReqs · diffCount는 appr.documents.submit_meta(0012 — 602가 신청 때 한 번 씀, 트리거로 불변)에서 @neodb/domain approvalModelFields로 펼친다. 신청 시점 기록은 **표시용**이다 — 승인 판정(§13.3)은 이 기록이 아니라 제출 사본을 원본(사전 · 검수 기준)으로 다시 계산한 재검사. 0012 이전 모델 문서는 기록 칸이 null(화면 ‘신청 시점 기록 없음’ — 086). linkedReqs의 docId · step은 연결 사전 신청 문서마다 이 열람자의 열람 판정(@neodb/rules canUserSeeDoc — 설계 §13.2)을 통과할 때만 싣는다: 볼 수 있으면 docId + 읽을 때 지금 단계, 볼 수 없거나 문서가 없으면 docId · step 둘 다 null(item · entityId · attrId는 이 모델 문서의 내용이라 그대로) — 숨겨진 사전 결재의 존재 · 진행 상태를 모델 문서 열람자(참조자 등)에게 드러내지 않는다(TP2602a2-01). BE는 approvalModelFields(row, visibleSteps)의 visibleSteps에 통과한 문서만 넣는다. 그 문서의 제목 · 내용은 어느 경우에도 싣지 않는다. 해시 · 사본 id는 이 문서를 볼 수 있는 사람(위 열람 규칙 — 결재 중은 신청자 · 결재선, 끝나면 + 참조자 · 조회 범위)에게 모두 싣는다: 사본 내용 열람(modelVersionsGetSnapshot · approvalsListSnapshotItems)이 같은 canUserSeeDoc 판정이라 따로 가리지 않는다(601b F-449). stepApprovers = 지금 단계를 처리할 수 있는 사람 수(승인 뒤 토스트 ‘업무 담당자 N명에게 알렸습니다’ — 605). 구현: 605 · 602(BE).",
         "x-perm": [
           "dict.view",
           "model.view"
@@ -350,6 +350,167 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApprovalDetail"
+                },
+                "examples": {
+                  "model": {
+                    "value": {
+                      "title": "ERP › 회계 v3 확정",
+                      "req": "tmod",
+                      "reqName": "시험 모델러",
+                      "createdAt": "2026-12-08T01:00:00Z",
+                      "doneAt": null,
+                      "rev": 2,
+                      "myTurn": true,
+                      "why": "회계 모델 확정",
+                      "cc": [
+                        "town"
+                      ],
+                      "items": [],
+                      "history": [],
+                      "actions": {
+                        "approve": true,
+                        "reject": true,
+                        "rejectItems": false,
+                        "withdraw": false
+                      },
+                      "id": "AP-2026-0031",
+                      "type": "model",
+                      "step": "biz",
+                      "line": {
+                        "steps": [
+                          "da",
+                          "biz",
+                          "final"
+                        ],
+                        "systemCode": "ERP",
+                        "policyVer": 2
+                      },
+                      "area": "0b0e4c6e-8a0d-4c55-9a43-6a4d0ce3b2f1",
+                      "ver": 3,
+                      "snapshotId": "5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a",
+                      "snapshotHash": "sha256:7baf81d351d627c3165f70e65629e820ee6bd1a804e45e49dcdef6cb5dc2df06",
+                      "snapshotLegacy": false,
+                      "check": {
+                        "block": 0,
+                        "warn": 2,
+                        "rulesVer": 3
+                      },
+                      "rate": 96.5,
+                      "bad": 1,
+                      "exList": [
+                        {
+                          "at": "TB_CUST",
+                          "item": "CUST_TMP",
+                          "why": "외부 연계"
+                        }
+                      ],
+                      "linkedReqs": [
+                        {
+                          "item": "고객.고객등급코드",
+                          "entityId": "e1",
+                          "attrId": "a3",
+                          "docId": "AP-2026-0007",
+                          "step": "rejected"
+                        }
+                      ],
+                      "diffCount": {
+                        "addE": 1,
+                        "delE": 0,
+                        "chgE": 0,
+                        "addA": 2,
+                        "delA": 0,
+                        "chgA": 1,
+                        "addR": 0,
+                        "delR": 0,
+                        "chgR": 0,
+                        "total": 4
+                      },
+                      "stepApprovers": 2
+                    }
+                  },
+                  "legacy": {
+                    "value": {
+                      "title": "ERP › 회계 v3 확정",
+                      "req": "tmod",
+                      "reqName": "시험 모델러",
+                      "createdAt": "2026-12-08T01:00:00Z",
+                      "doneAt": "2025-11-02T09:00:00Z",
+                      "rev": 2,
+                      "myTurn": false,
+                      "why": "회계 모델 확정",
+                      "cc": [
+                        "town"
+                      ],
+                      "items": [],
+                      "history": [],
+                      "actions": {
+                        "approve": false,
+                        "reject": false,
+                        "rejectItems": false,
+                        "withdraw": false
+                      },
+                      "id": "AP-2025-0102",
+                      "type": "model",
+                      "step": "done",
+                      "line": {
+                        "steps": [
+                          "da",
+                          "biz",
+                          "final"
+                        ],
+                        "systemCode": "ERP",
+                        "policyVer": 2
+                      },
+                      "area": "0b0e4c6e-8a0d-4c55-9a43-6a4d0ce3b2f1",
+                      "ver": 3,
+                      "snapshotId": null,
+                      "snapshotHash": "sha256:7baf81d351d627c3165f70e65629e820ee6bd1a804e45e49dcdef6cb5dc2df06",
+                      "snapshotLegacy": true,
+                      "check": null,
+                      "rate": null,
+                      "bad": null,
+                      "exList": null,
+                      "linkedReqs": null,
+                      "diffCount": null,
+                      "stepApprovers": null
+                    }
+                  },
+                  "dict": {
+                    "value": {
+                      "title": "용어 신청",
+                      "req": "tmod",
+                      "reqName": "시험 모델러",
+                      "createdAt": "2026-12-08T01:00:00Z",
+                      "doneAt": null,
+                      "rev": 2,
+                      "myTurn": true,
+                      "why": "회계 모델 확정",
+                      "cc": [
+                        "town"
+                      ],
+                      "items": [],
+                      "history": [],
+                      "actions": {
+                        "approve": true,
+                        "reject": true,
+                        "rejectItems": false,
+                        "withdraw": false
+                      },
+                      "id": "AP-2026-0040",
+                      "type": "dict",
+                      "step": "da",
+                      "line": {
+                        "steps": [
+                          "da",
+                          "final"
+                        ],
+                        "systemCode": null,
+                        "policyVer": 2
+                      },
+                      "area": null,
+                      "stepApprovers": 3
+                    }
+                  }
                 }
               }
             }
@@ -1684,47 +1845,189 @@
         }
       },
       "ApprovalDetail": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/ApprovalSummary"
+        "type": "object",
+        "description": "결재 문서 상세 — ApprovalSummary의 칸 전부 + 상세 칸(why · cc · items · history · actions) + 모델 문서 칸(ver ~ diffCount) + stepApprovers를 한 객체에 평평하게 둔다(TP2602a2-02: allOf로 ApprovalSummary(additionalProperties false)를 합치면 상세 칸이 거부돼 평평한 한 스키마로 바꿈 — 요약 칸을 바꾸면 여기도 같이 바꾼다, 계약 시험이 두 칸 목록을 대조).",
+        "required": [
+          "id",
+          "type",
+          "step",
+          "title",
+          "req",
+          "line",
+          "area",
+          "createdAt",
+          "doneAt",
+          "rev",
+          "myTurn",
+          "why",
+          "cc",
+          "items",
+          "history",
+          "actions"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "신청번호"
           },
-          {
-            "type": "object",
-            "required": [
-              "why",
-              "cc",
-              "items",
-              "history",
-              "actions"
+          "type": {
+            "$ref": "#/components/schemas/ApprovalDocType"
+          },
+          "step": {
+            "$ref": "#/components/schemas/ApprovalStep"
+          },
+          "title": {
+            "type": "string"
+          },
+          "req": {
+            "type": "string"
+          },
+          "reqName": {
+            "type": "string"
+          },
+          "line": {
+            "$ref": "#/components/schemas/ApprovalLine"
+          },
+          "area": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "doneAt": {
+            "type": [
+              "string",
+              "null"
             ],
-            "properties": {
-              "why": {
-                "type": "string"
-              },
-              "cc": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "items": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/ApprovalItem"
-                }
-              },
-              "history": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/ApprovalHistoryEntry"
-                }
-              },
-              "actions": {
-                "$ref": "#/components/schemas/ApprovalActions"
-              }
+            "format": "date-time"
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "myTurn": {
+            "type": "boolean",
+            "description": "지금 단계를 내가 처리할 수 있음(canUserAct)"
+          },
+          "why": {
+            "type": "string"
+          },
+          "cc": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalItem"
+            }
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalHistoryEntry"
+            }
+          },
+          "actions": {
+            "$ref": "#/components/schemas/ApprovalActions"
+          },
+          "ver": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "모델 문서: 신청 버전(appr.documents.model_ver). 사전 문서에는 이 칸부터 diffCount까지 없다"
+          },
+          "snapshotId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "모델 문서: 제출 사본 id(model.snapshots) — 이전 판(snapshotLegacy) 문서는 null"
+          },
+          "snapshotHash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "description": "모델 문서: 제출 사본 해시 — sha256: 접두 꼴(API 꼴, DB는 64자). R2-15 d.hash · 결재함 · DDL · 산출물이 같은 값"
+          },
+          "snapshotLegacy": {
+            "type": "boolean",
+            "description": "모델 문서: 0009 이전 문서 — 제출 사본 없이 해시만(화면 ‘제출 사본 없음’ — approvals.html 560 · 592줄)"
+          },
+          "check": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalModelCheckAt"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "모델 문서: 신청 시점 모델 검증 — 기록 없으면 null(화면 ‘신청 시점 기록 없음’)"
+          },
+          "rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "모델 문서: 신청 시점 준수율(%) — 기록 없으면 null"
+          },
+          "bad": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "모델 문서: 신청 시점 미준수 수 — 기록 없으면 null"
+          },
+          "exList": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ApprovalExItem"
+            },
+            "description": "모델 문서: 신청 시점 표준 예외 목록 — 기록 없으면 null"
+          },
+          "linkedReqs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ApprovalLinkedReq"
+            },
+            "description": "모델 문서: 연결 용어 신청 — docId · step은 이 열람자가 그 사전 문서를 볼 수 있을 때만(canUserSeeDoc), 못 보거나 없으면 둘 다 null. step = 읽을 때 지금 단계. 기록 없으면 null"
+          },
+          "diffCount": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ModelDiffCount"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "모델 문서: vN-1 확정본 대비 변경 수(BH-approvals-076 ‘vN-1 대비 변경’) — 첫 버전 · 기록 없으면 null"
+          },
+          "stepApprovers": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "지금 단계를 처리할 수 있는 사람 수(목업 approversFor(d, d.step).length — 승인 토스트 ‘업무 담당자 N명에게 알렸습니다’ · ‘최종 승인 담당자 N명’ · 0이면 멈춤 문구, approvals.html 912 · 917줄). 끝난 문서는 null. 사전 · 모델 문서 모두"
           }
-        ]
+        }
       },
       "ApprovalPage": {
         "type": "object",
@@ -1995,6 +2298,158 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 1000
+          }
+        }
+      },
+      "ModelDiffCount": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "addE",
+          "delE",
+          "chgE",
+          "addA",
+          "delA",
+          "chgA",
+          "addR",
+          "delR",
+          "chgR",
+          "total"
+        ],
+        "description": "비교 수(@neodb/domain ModelDiffCount · rules modelDiffCount — 목업 docDiffCount). total = 아홉 칸의 합. 문구는 rules modelDiffText",
+        "properties": {
+          "addE": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "delE": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "chgE": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "addA": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "delA": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "chgA": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "addR": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "delR": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "chgR": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ApprovalModelCheckAt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "block",
+          "warn",
+          "rulesVer"
+        ],
+        "description": "신청 시점 모델 검증(R2-10 · approvals.html 463 ~ 467줄 d.check) — rulesVer = 그 신청 사본의 검수 기준 판(model.snapshots.check_ver)",
+        "properties": {
+          "block": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "warn": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rulesVer": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "ApprovalExItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "at",
+          "item",
+          "why"
+        ],
+        "description": "표준 예외 한 행(approvals.html 523줄 — 위치 · 항목 · 사유)",
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "위치(테이블 물리명, 없으면 엔터티 이름)"
+          },
+          "item": {
+            "type": "string",
+            "description": "항목(컬럼 물리명, 없으면 속성 이름)"
+          },
+          "why": {
+            "type": "string",
+            "description": "예외 사유(없으면 —)"
+          }
+        }
+      },
+      "ApprovalLinkedReq": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item",
+          "entityId",
+          "attrId",
+          "docId",
+          "step"
+        ],
+        "description": "연결 용어 신청(model.html 505 ~ 515줄) — 신청 시점에 신청 중이던 항목. docId · step은 열람자가 그 사전 신청 문서를 볼 수 있을 때만(canUserSeeDoc — §13.2): step = **읽을 때** 지금 단계(047 ‘확정 차단 n건’ · 086 ‘반려 · 회수 n건’). 볼 수 없거나 문서가 없거나 연결이 없으면 docId · step 둘 다 null(존재 · 진행 상태 비공개 — TP2602a2-01)",
+        "properties": {
+          "item": {
+            "type": "string",
+            "description": "엔터티.속성(엔터티 용어면 엔터티 이름)"
+          },
+          "entityId": {
+            "type": "string"
+          },
+          "attrId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "docId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "연결된 사전 신청 문서 id — 열람자가 볼 수 없거나 없으면 null"
+          },
+          "step": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalStep"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "그 문서의 지금 단계 — docId가 null이면 null"
           }
         }
       }

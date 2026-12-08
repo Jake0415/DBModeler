@@ -1,0 +1,14 @@
+[
+  { "status": 400, "body": { "code": "bad_request" } },
+  { "status": 403, "body": { "code": "revoked" } },
+  { "status": 403, "body": { "code": "forbidden" } },
+  { "status": 404, "body": { "code": "not_found" } },
+  { "status": 409, "body": { "code": "plan_changed", "review": [ { "id": "e-grd", "kind": "entity", "why": "changed" } ] } },
+  { "status": 409, "body": { "code": "stale" } },
+  { "status": 409, "body": { "code": "confirmed" } },
+  { "status": 413, "body": { "code": "too_large" } },
+  { "status": 422, "body": { "code": "rejected", "issues": [ { "code": "dangling-fk", "path": "relations.r1.fk.a1" } ] } },
+  { "status": 423, "body": { "code": "locked" } },
+  { "status": 500, "body": { "code": "audit_failed" } },
+  { "status": 503, "body": { "code": "unavailable" } }
+]

@@ -160,13 +160,51 @@ function safeDecode(s: string): string {
   try { return decodeURIComponent(s); } catch { return s; }
 }
 
+/** 풀 설정 환경 변수(F-493) — 질의 시간 제한(ms, 0 = 끔) · TCP keepAlive(on/off) · 첫 keepAlive 탐지까지(ms) */
+export type DbPoolEnv = { DB_QUERY_TIMEOUT_MS?: string; DB_KEEPALIVE?: string; DB_KEEPALIVE_DELAY_MS?: string };
+export const DB_QUERY_TIMEOUT_MS_DEFAULT = 300_000;
+export const DB_KEEPALIVE_DELAY_MS_DEFAULT = 10_000;
+export interface DbPoolOptions { query_timeout?: number; keepAlive: boolean; keepAliveInitialDelayMillis: number }
+
+const KEEPALIVE_ON = ['on', 'true', '1'];
+const KEEPALIVE_OFF = ['off', 'false', '0'];
+
+/**
+ * 풀 클라이언트 설정(F-493 — 403 수정 4 보고): 반만 열린 네트워크(상대가 사라졌는데 연결이 열린 채)에서 질의가 끝나지 않는 문제를 막는다.
+ * query_timeout = 클라이언트 쪽 질의 제한(서버 statement_timeout과 별개 — 응답이 오지 않아도 끝낸다) · keepAlive = 죽은 연결을 OS가 알아채게.
+ * api · worker · collab가 모두 쓰므로 기본값은 보수적으로(질의 5분 · keepAlive 켬 · 10초) — 반만 열린 연결은 keepAlive가 먼저 잡고, 질의 제한은 끝없이 매달리는 것만 끊는다.
+ * 30초로 두면 공통표준 적재(analyze · 대량 넣기)가 부하에서 끊겼다(통합 시험 ‘Query read timeout’). 틀린 값은 조용히 기본값으로 넘기지 않고 멈춘다.
+ */
+export function dbPoolOptions(env: DbPoolEnv = process.env): DbPoolOptions {
+  const ms = (key: keyof DbPoolEnv, def: number): number => {
+    const v = env[key]?.trim();
+    if (!v) return def;
+    if (!/^\d+$/.test(v) || !Number.isSafeInteger(Number(v))) throw new Error(`${key} 값이 틀렸습니다 — 0 이상의 정수(밀리초)로 적으세요`);
+    return Number(v);
+  };
+  const ka = env.DB_KEEPALIVE?.trim().toLowerCase();
+  if (ka && !KEEPALIVE_ON.includes(ka) && !KEEPALIVE_OFF.includes(ka)) throw new Error('DB_KEEPALIVE 값이 틀렸습니다 — on 또는 off로 적으세요');
+  const timeout = ms('DB_QUERY_TIMEOUT_MS', DB_QUERY_TIMEOUT_MS_DEFAULT);
+  return {
+    ...(timeout > 0 ? { query_timeout: timeout } : {}),
+    keepAlive: !ka || KEEPALIVE_ON.includes(ka),
+    keepAliveInitialDelayMillis: ms('DB_KEEPALIVE_DELAY_MS', DB_KEEPALIVE_DELAY_MS_DEFAULT),
+  };
+}
+
 /**
  * 연결 풀 하나 — API · worker · collab가 각자 하나씩 만든다 (풀 크기 상한은 운영에서 조정).
  * 주소를 주지 않으면 DATABASE_URL(앱 계정)만 — 없으면 풀을 만들지 않고 멈춘다(appDbUrl, 리뷰 TP117-01).
+ * 질의 시간 제한 · keepAlive는 dbPoolOptions(환경 변수 — F-493). o.queryTimeoutMs가 있으면 질의 제한만 그 값으로(0 = 끔 — migrate · seed 같은 관리 스크립트).
  */
-export function createDb(url: string = appDbUrl(), max = 10): { db: Db; pool: Pool } {
+export function createDb(url: string = appDbUrl(), max = 10, o: { queryTimeoutMs?: number } = {}): { db: Db; pool: Pool } {
   parseDbUrl(url); // 형식이 틀리면 원문 없이 여기서 멈춘다(pg가 나중에 원문을 담은 오류를 내지 않게)
-  const pool = new Pool({ connectionString: url, max });
+  const po = dbPoolOptions();
+  if (o.queryTimeoutMs !== undefined) {
+    delete po.query_timeout;
+    if (o.queryTimeoutMs > 0) po.query_timeout = o.queryTimeoutMs;
+  }
+  const pool = new Pool({ connectionString: url, max, ...po });
   return { db: drizzle(pool, { schema }), pool };
 }
 export * from './audit.js';

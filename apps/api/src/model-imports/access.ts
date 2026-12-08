@@ -17,7 +17,8 @@ export const B = schema.intakeBatches, I = schema.intakeBatchIssues, D = schema.
 export const SYS = schema.systems, AREA = schema.areas, MV = schema.modelVersions, U = schema.users, CB = schema.changeBatches;
 
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev */
-export interface WriteOrigin { ip: string | null; rev: number | null }
+/** 쓰기 요청의 출처 — 감사 IP · 이 요청 세션의 rev · (collab 묶음 요청에 싣는) 사용자 에이전트 · 요청 id */
+export interface WriteOrigin { ip: string | null; rev: number | null; ua?: string | null; requestId?: string | null }
 
 /** 업로드 파일 뿌리 — FILES_DIR(운영 /data/files), 없으면 저장소 infra/data/files(설계 222줄). worker read-model-def.ts와 같은 규칙 */
 export function filesDir(env: NodeJS.ProcessEnv = process.env): string {

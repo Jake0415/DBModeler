@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderApp } from './render';
 import { complianceOf } from '@neodb/rules';
-import { CONF, MODEL_OK, REVIEW, exportItem, uuidOf, fakeOutputs, installFetch, queryOf, sentOf, type FakeOutputs } from './outputsServer';
+import { CONF, MODEL_OK, REVIEW, compliancePolicyOf, decodeCursor, encodeCursor, exportItem, uuidOf, fakeOutputs, installFetch, queryOf, sentOf, type FakeOutputs } from './outputsServer';
+import type { DdlModel } from '@neodb/rules';
 import { sys } from './catalogServer';
 import { meOf } from './fixtures';
 import { DDL_FILE_WHY } from '../src/pages/outputs/outputsRules';
@@ -395,6 +396,7 @@ describe('수정 1(TP2703b)', () => {
   it('[TP2703b-02] 결재 중 버전의 작업본 — 그 결재 문서를 못 보면 403 snapshot(작업본 사본에 hidden 없이도), 볼 수 있으면 열림', async () => {
     const f = fakeOutputs(meOf('tmodin'), { area: { version: { ver: 4, state: 'review', baseVer: 3, rev: 1 } } });
     f.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_OK, hidden: {} };
+    f.openSnap = REVIEW.snapshotHash; // 열린 버전 v4에 연결된 사본(702 model_versions.snapshot_id — F-496)
     const a = await call(f, 'GET', '/api/v1/areas/a1/ddl?basis=work');
     expect(a).toMatchObject({ status: 403, body: { code: 'FORBIDDEN', detail: { reason: 'snapshot' } } });
     delete f.copies['snap:REQ-2026-0011']!.hidden;
@@ -433,5 +435,90 @@ describe('수정 1(TP2703b)', () => {
     fireEvent.click($('#o-go'));
     await waitFor(() => expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(1));
     await waitFor(() => expect(loc()).toBe(`/error?code=403&need=${encodeURIComponent('이 시스템 조회 범위').replace(/%20/g, '+')}&what=${encodeURIComponent('통합ERP 산출물').replace(/%20/g, '+')}`));
+  });
+});
+
+describe('704 — 가짜 서버 목록 cursor · 준수율 정책을 702 실제와 맞춤(F-490 · F-491)', () => {
+  const asciiB64url = (s: string) => btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const list = (f: FakeOutputs, qs = '') => call(f, 'GET', `${EXPORTS}${qs}`) as Promise<{ status: number; body: { code?: string; field?: string; items?: Array<{ id: string; at: string }>; nextCursor?: string | null } }>;
+
+  it('[F-490] 목록 cursor 왕복 — [마이크로초 UTC 시각, UUID] JSON 배열 base64url · (at, id) 내림차순 · 다음 쪽 · 마지막 쪽 nextCursor null', async () => {
+    const f = fakeOutputs(meOf('tmodin'));
+    f.exports = [
+      exportItem({ id: uuidOf(1), at: '2026-12-01T09:00:00.000001Z' }),
+      exportItem({ id: uuidOf(3), at: '2026-12-03T09:00:00.123456Z' }),
+      exportItem({ id: uuidOf(2), at: '2026-12-03T09:00:00.123456Z' }),
+    ];
+    const a = await list(f, '?limit=2');
+    expect(a.status).toBe(200);
+    expect(a.body.items!.map((x) => x.id)).toEqual([uuidOf(3), uuidOf(2)]);
+    expect(a.body.nextCursor).toBe(encodeCursor('2026-12-03T09:00:00.123456Z', uuidOf(2)));
+    expect(JSON.parse(atob(a.body.nextCursor!.replace(/-/g, '+').replace(/_/g, '/')))).toEqual(['2026-12-03T09:00:00.123456Z', uuidOf(2)]);
+    expect(decodeCursor(a.body.nextCursor!)).toEqual({ at: '2026-12-03T09:00:00.123456Z', id: uuidOf(2) });
+    const b = await list(f, `?limit=2&cursor=${a.body.nextCursor}`);
+    expect([b.status, b.body.items!.map((x) => x.id), b.body.nextCursor]).toEqual([200, [uuidOf(1)], null]);
+    // 기본 limit 50 — 한 쪽에 다 들어가면 nextCursor null
+    expect((await list(f)).body).toMatchObject({ nextCursor: null });
+  });
+
+  it('[F-490] 잘못된 cursor · limit은 400 VALIDATION_MALFORMED — 옛 ‘시각|UUID’ · 없는 날짜 · 연도 0000 · 밀리초 · 대문자 UUID · 빈 값 · limit 0 · 201', async () => {
+    const f = fakeOutputs(meOf('tmodin'));
+    const id = uuidOf(7);
+    const bad = [
+      `2026-12-08T09:00:00.000000Z|${id}`,
+      asciiB64url(JSON.stringify(['2026-02-30T09:00:00.000000Z', id])),
+      asciiB64url(JSON.stringify(['0000-01-01T00:00:00.000000Z', id])),
+      asciiB64url(JSON.stringify(['2026-12-08T09:00:00.000Z', id])),
+      asciiB64url(JSON.stringify(['2026-12-08T09:00:00.000000Z', 'ABCDEF00-0000-4000-8000-000000000007'])),
+      asciiB64url(JSON.stringify(['2026-12-08T09:00:00.000000Z'])),
+      asciiB64url('not json'),
+      '',
+    ];
+    for (const c of bad) expect(await list(f, `?cursor=${encodeURIComponent(c)}`), c).toMatchObject({ status: 400, body: { code: 'VALIDATION_MALFORMED', field: 'cursor' } });
+    for (const l of ['0', '201', 'x', '1000']) expect(await list(f, `?limit=${l}`), l).toMatchObject({ status: 400, body: { code: 'VALIDATION_MALFORMED', field: 'limit' } });
+    expect((await list(f, `?cursor=${encodeCursor('2026-12-08T09:00:00.000000Z', id)}`)).status).toBe(200);
+  });
+
+  /** 판정은 모두 ok(준수)인데 물리명 규칙(예약어)에 걸리는 모델 — 판정 상태와 규칙 결과가 엇갈린다 */
+  const MODEL_RULE: DdlModel = {
+    entities: [
+      {
+        id: 'e1', name: '주문', phys: 'ORDER_M', desc: '',
+        attrs: [
+          { id: 'a1', name: '주문번호', phys: 'ORDER_NO', type: 'N', len: 10, scale: null, pk: true, nn: true, desc: '' },
+          { id: 'a2', name: '사용자', phys: 'USER', type: 'V', len: 20, scale: null, pk: false, nn: false, desc: '' },
+        ],
+      },
+    ],
+    relations: [],
+    extra: { attrs: { a1: { s: 'ok' }, a2: { s: 'ok' } } },
+  };
+  const judge = { a1: { s: 'ok' as const }, a2: { s: 'ok' as const } };
+
+  it('[F-491][ST-R08] 준수율에 시스템 검사 정책 적용 — 판정 ok여도 예약어 물리명(USER)은 규칙 위반으로 미준수 · 엔터티 위반 목록에 그 속성', async () => {
+    const f = fakeOutputs(meOf('tmodin'));
+    f.copies.conf = { basis: CONF, model: MODEL_RULE };
+    const r = (await call(f, 'GET', '/api/v1/areas/a1/compliance')) as unknown as { status: number; body: Record<string, unknown> & { entities: Array<{ entityId: string; tot: number; bad: number; violations: unknown[] }> } };
+    expect(r.status).toBe(200);
+    const want = complianceOf(MODEL_RULE, judge, compliancePolicyOf('Oracle'));
+    expect(want).toMatchObject({ rule: 1, bad: 1, tot: 3 });
+    // 정책 없이 판정만 보면 모두 준수 — 엇갈리는 사례
+    expect(complianceOf(MODEL_RULE, judge)).toMatchObject({ rule: 0, bad: 0, rate: 100 });
+    expect(r.body).toMatchObject({ rate: want.rate, bad: 1, rule: 1, tot: 3, off: want.off });
+    expect(r.body.entities).toEqual([{ entityId: 'e1', name: '주문', phys: 'ORDER_M', tot: 2, bad: 1, violations: [{ entityId: 'e1', attrId: 'a2' }] }]);
+  });
+
+  it('[F-491] 정책의 DBMS는 시스템 DBMS — 같은 모델 · 판정이라도 DBMS마다 예약어 판정이 다르면 결과가 다르다', async () => {
+    const out: Record<string, unknown> = {};
+    for (const dbms of ['Oracle', 'MySQL'] as const) {
+      const f = fakeOutputs(meOf('tmodin'));
+      f.system = sys({ code: 'ERP', name: '통합ERP', schema: 'ERP', dbms, dbmsVersion: dbms === 'Oracle' ? '19c' : '8.0' });
+      f.copies.conf = { basis: CONF, model: MODEL_RULE };
+      const r = (await call(f, 'GET', '/api/v1/areas/a1/compliance')) as unknown as { status: number; body: { rule: number; bad: number } };
+      const want = complianceOf(MODEL_RULE, judge, compliancePolicyOf(dbms));
+      expect({ rule: r.body.rule, bad: r.body.bad }).toEqual({ rule: want.rule, bad: want.bad });
+      out[dbms] = want.rule;
+    }
+    expect(out.Oracle).not.toEqual(out.MySQL);
   });
 });

@@ -20,6 +20,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { useApi } from '../context';
 import { Icon, Mark } from '../shell/icons';
 import { flashState } from '../shell/Toast';
+import { clearTree } from '../shell/treeCmdBus';
 import { ME_QUERY_KEY } from '../session/SessionGate';
 import { STATE_CHANGED, changeFailure, loginFailure } from '../session/authError';
 import { AUTH_DEFAULTS, pwProblems, pwRuleText } from '../session/pwRules';
@@ -150,6 +151,7 @@ export function LoginPage() {
     if (r?.ok) {
       // 서버 세션이 이 계정으로 바뀌었다 — 갈래(변경 단계 · 이동)보다 먼저 이전 세션의 캐시를 비운다(TP108-01)
       qc.clear();
+      clearTree(); // 이전 세션의 모델 트리 자료 · 이어받을 명령도(TP2406g-R1-01)
       if (r.data.pwChangeRequired) {
         secret.set(pw);
         setWho(id);

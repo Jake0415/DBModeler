@@ -155,3 +155,23 @@ describe('rules.stdJudge', () => {
     expect(complianceOf(m, map.attrs).na).toBe(2);
   });
 });
+
+describe('rules.stdJudge — F-483 연결 용어 삭제 + 속성 이름 규칙 위반', () => {
+  it('[F-483][ARCH-13.3] P-RULE 분기에서도 gone을 잃지 않는다 — stdJudge → stdJudgeMap → modelCheck에 attrGone · attrRule이 순서대로 둘 다', () => {
+    const m = model();
+    // a2(고객명 — 삭제 보관 용어 · 표시 ok)에 검수 기준 위반 물리명을 더한다(목업 app.js 2046줄: attrGone 다음 attrRule)
+    const e1 = m.entities.find((e) => e.id === 'e1')!;
+    const m2: ModelCheckModel = { ...m, entities: m.entities.map((e) => (e === e1 ? { ...e, attrs: e.attrs.map((a) => (a.id === 'a2' ? { ...a, phys: 'bad col' } : a)) } : e)) };
+    const rows = stdJudge(m2, dict, { policy: defaultCheckPolicy(), docs });
+    const a2 = rows.find((r) => r.ai === 'a2')!;
+    expect(`${a2.st}/${a2.code}`).toBe('rule/P-RULE');
+    expect(a2.gone).toBe(true);
+    const map = stdJudgeMap(rows);
+    expect(map.attrs.a2).toEqual({ s: 'ok', gone: true });
+    const r = modelCheck(m2, { policy: defaultCheckPolicy(), judge: map });
+    expect(r.items.filter((x) => x.grp === 'std' && x.ai === 'a2').map((x) => x.code)).toEqual(['attrGone', 'attrRule']);
+    // req 표시(신청 중) + 규칙 위반은 gone이 아니다(사라진 용어는 ok 연결에만)
+    const m3: ModelCheckModel = { ...m2, extra: { ...m2.extra, attrs: { ...m2.extra!.attrs, a2: { s: 'req', reqDoc: 'D3' } } } };
+    expect(stdJudge(m3, dict, { policy: defaultCheckPolicy(), docs }).find((r) => r.ai === 'a2')!.gone).toBeUndefined();
+  });
+});

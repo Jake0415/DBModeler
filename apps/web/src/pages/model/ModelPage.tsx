@@ -5,7 +5,7 @@
  * - 권한: canUser 하나(modelRules.editAccessOf) + 편집을 시작할 때마다 실행 시점 확인(guard — 426 ~ 433).
  * - ?perf=<n>&rels=<m>: 메모리 생성 모델 · ‘속도 측정 · 저장 안 함’ · window.__perf(첫 그림 · 프레임 시간).
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router';
 import { ReactFlowProvider } from '@xyflow/react';
 import { useQueries } from '@tanstack/react-query';
@@ -38,6 +38,9 @@ import { makePerfSnapshot } from './perfModel';
 import { RightPanel } from './panel/RightPanel';
 import { bannerItems, holdNow, waitHold, hooks, keyHandlers, overlays, toolbarItems, type ModelActions, type ModelCtx, type Tool } from './registry';
 import { ConfirmDialog } from '../../shell/ConfirmDialog';
+import { useModelG, useViewState } from './views/useModelG';
+import { itemsInView } from './views/viewModel';
+import { liveItems } from '@neodb/model-doc';
 import '@xyflow/react/dist/base.css';
 import '../../styles/model.css';
 
@@ -216,7 +219,17 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const [panel, setPanel] = useState({ open: !narrow, pinned: false, wide: false });
   const [lodSel, setLodSel] = useState<LodSel>('auto');
   const [layout, setLayoutRaw] = useState<Layout>('L');
-  const [viewId, setViewId] = useState('all');
+  const { viewId: chosenView, setViewId: setChosenView } = useViewState(me.id, area.id, items);
+  // 물리 배치는 예약 보기 phys(조정자 결정 ⑥ — 406c). 406g 보기 상태(주소 · 기억)는 예약 보기를 전체로 돌리므로 따로 둔다
+  const [physView, setPhysView] = useState(false);
+  const viewId = physView ? 'phys' : chosenView;
+  /** 보기 고르기(406g) — 물리 배치 보기에서 벗어난다(406c에서도 보기를 고르면 그 보기로 바뀌었다) */
+  const setViewId = (id: string) => {
+    setPhysView(false);
+    setChosenView(id);
+  };
+  /** 지금 보기에 그릴 것(406g — 전체가 아니면 그 보기에 배치된 엔터티만, 물리 배치는 406c대로 모든 엔터티) */
+  const shown = useMemo(() => (viewId === 'phys' ? items : itemsInView(items, viewId)), [items, viewId]);
   const [delAsk, setDelAsk] = useState<string | null>(null);
   const [layoutAsk, setLayoutAsk] = useState(false);
   const [layoutBusy, setLayoutBusy] = useState(false);
@@ -353,20 +366,29 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     const ctl = new AbortController();
     // 배치 요청은 지금 연 문서에 묶는다 — 화면을 떠나거나 영역이 바뀌면(open.closed) 늦게 온 결과는 버린다(TP2406-04)
     const target = open;
+    // 지금 보기에 배치된 엔터티만 — pos 키가 보기 소속이라 보기 밖 엔터티를 쓰면 그 보기에 나타난다(TP2406g-01)
+    const scope = shown;
     const req: LayoutReq = { ctl, why: 'user', engine: null };
     layoutCtl.current = req;
     setLayoutBusy(true);
-    toast(`자동 배치 계산 중 — 엔터티 ${items.entities.length}개 · 별도 작업자에서 계산해 편집은 막지 않습니다`, 'info', [{ label: '취소', fn: () => ctl.abort() }]);
+    toast(`자동 배치 계산 중 — 엔터티 ${scope.entities.length}개 · 별도 작업자에서 계산해 편집은 막지 않습니다`, 'info', [{ label: '취소', fn: () => ctl.abort() }]);
     try {
       const engine = await layoutEngine();
       req.engine = engine;
       if (ctl.signal.aborted || target.closed) throw new Error(CANCELLED);
-      const pos = await runLayout(engine, items, (id) => {
+      const pos = await runLayout(engine, scope, (id) => {
         const b = canvas.current?.boxOf(id);
         return b ? { w: b.w, h: b.h } : { w: 240, h: 160 };
       }, ctl.signal);
       if (target.closed || target !== live$.current.open || !live$.current.guard()) return;
-      ed.setPositions(target.session.doc, viewId, pos);
+      // 기록 직전에 보기 소속을 다시 본다 — 계산 중 보기에서 뺀 엔터티를 다시 넣지 않게(TP2406g-01)
+      const still = new Set(itemsInView(liveItems(target.session.doc), viewId).entities.map((e) => e.id));
+      const fresh = new Map([...pos].filter(([id]) => still.has(id)));
+      if (!fresh.size) {
+        toast('배치할 엔터티가 이 보기에 남아 있지 않아 위치는 그대로입니다', 'info');
+        return;
+      }
+      ed.setPositions(target.session.doc, viewId, fresh);
       toast('계층 자동 배치를 적용했습니다 · 모든 접속자에게 반영 · Ctrl+Z로 되돌리기', 'success');
     } catch (err) {
       if (target.closed) return;
@@ -479,8 +501,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   }, [perf]);
 
   /* ----- 노드 동작(값이 바뀌지 않는 문맥) ----- */
-  const live$ = useRef({ items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step });
-  live$.current = { items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step };
+  const live$ = useRef({ items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId });
+  live$.current = { items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId };
   // 속성 쓰기 대기열 — 엔터티마다 한 줄: 같은 엔터티 안에서만 확정 순서를 지키고 다른 엔터티는 기다리지 않는다(TP2406R1-02 · R2-01)
   const attrQ = useMemo(createAttrQueue, []);
   /** 화면을 떠나며 — 조회 결과 없이 실제로 쓴 용어 속성 수 · 그 사이 다른 편집이 있어 건너뛴 속성 수(TP2406R3-02) · 도메인 조회가 실패해 바꾸지 않은 용어(TP2406c-R3-01) */
@@ -545,9 +567,10 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         if (ev.button !== 0 || id === PENDING || L().rename === id || (ev.target as Element).closest('input')) return;
         // 조회 전용은 엔터티 대신 화면이 움직인다(BH-model-139)
         if (!L().canEdit || L().tool !== 'select') return panFrom(ev);
-        const start = positionsOf(L().items, 'all').get(id);
+        const vid = L().viewId;
+        const start = positionsOf(L().items, vid).get(id);
         if (!start) return;
-        dragFrom(id, start, ev, (p) => ed.setPositions(doc, 'all', new Map([[id, p]])));
+        dragFrom(id, start, ev, (p) => ed.setPositions(doc, vid, new Map([[id, p]])));
       },
       memoDown: (id, ev) => {
         if (ev.button !== 0 || (ev.target as Element).closest('button')) return;
@@ -706,20 +729,20 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     const hit = picked ? activeTerm(picked) : (await searchDict(api, name, 'entity-term', 5)).find((t) => t.name === name && t.status === 'active');
     // 사전을 기다리는 사이 잠겼거나 권한이 회수됐으면 만들지 않는다(TP2406-02 · BH-model-156)
     if (!live$.current.guard()) return;
-    const id = ed.createEntity(doc, { name, phys: hit?.abbr ?? '', x: p.x, y: p.y });
+    const id = ed.createEntity(doc, { name, phys: hit?.abbr ?? '', x: p.x, y: p.y, view: live$.current.viewId });
     live$.current.select(id);
     setAttrEdit({ eid: id, aid: null, pk: true });
     toast(hit ? `엔터티 용어 ‘${name}’${jr(name, '을/를')} 적용했습니다 · ${hit.abbr} — 식별자를 입력하세요` : `‘${name}’ 엔터티를 만들었습니다 — 식별자를 입력하세요 · 엔터티 용어는 [표준 맞추기]에서 신청합니다`, 'success');
   };
 
   /* ----- Flow 노드 ----- */
-  const flow = useMemo(() => toFlow(items, { viewId, layout, selected, editing, rename, attrEdit, pending, fresh }), [items, viewId, layout, selected, editing, rename, attrEdit, pending, fresh]);
+  const flow = useMemo(() => toFlow(shown, { viewId, layout, selected, editing, rename, attrEdit, pending, fresh }), [shown, viewId, layout, selected, editing, rename, attrEdit, pending, fresh]);
   const nodes = useMemo(() => (drag.size ? flow.nodes.map((n) => (drag.has(n.id) ? { ...n, position: drag.get(n.id)! } : n)) : flow.nodes), [flow, drag]);
 
   /* ----- 키보드(캔버스 안에서만 — BH-model-229) ----- */
   const DIRS: Record<string, [number, number, string]> = { ArrowLeft: [-1, 0, '왼쪽'], ArrowRight: [1, 0, '오른쪽'], ArrowUp: [0, -1, '위'], ArrowDown: [0, 1, '아래'] };
   const nearest = (id: string, dx: number, dy: number): string | null => {
-    const pos = positionsOf(items, viewId);
+    const pos = positionsOf(shown, viewId);
     const o = pos.get(id);
     if (!o) return null;
     let best: string | null = null, bd = Infinity;
@@ -767,7 +790,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
       e.preventDefault();
       if (e.shiftKey) {
         if (!guard()) return;
-        const p = positionsOf(items, viewId).get(selected)!;
+        // 보기 밖 엔터티(트리에서 고른 것)는 옮기지 않는다 — 쓰면 그 보기에 들어간다(TP2406g-01)
+        const p = positionsOf(shown, viewId).get(selected);
+        if (!p) return;
         ed.setPositions(doc, viewId, new Map([[selected, { x: p.x + dir[0] * 16, y: p.y + dir[1] * 16 }]]));
         return;
       }
@@ -800,12 +825,12 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     setTool,
     select,
     guard,
-    // 물리 배치는 예약 보기 phys(조정자 결정 ⑥), 논리 · 통합은 전체 보기
+    // 물리 배치는 예약 보기 phys(조정자 결정 ⑥), 논리 · 통합은 고른 보기(406g — 처음은 전체)
     setLayout: (l) => {
       setLayoutRaw(l);
-      setViewId(l === 'P' ? 'phys' : 'all');
+      setPhysView(l === 'P');
     },
-    setView: setViewId,
+    setView: (id) => G.g.setView(id),
     toast: (t, type) => toast(t, type),
     toastActs: (t, type, acts) => toast(t, type, acts.filter((a): a is ToastAction => !!a)),
     editedActs: (t, acts) => edited(t, acts.filter((a): a is ToastAction => !!a)),
@@ -820,7 +845,20 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     selectAttr: setSelAttr,
     edited,
   };
-  const ctx: ModelCtx = { me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions };
+  // 406g — 다이어그램 보기 · 표 보기 · 사전 탭 · 트리 연동 · 끌어 놓기(views/useModelG)
+  const G = useModelG({
+    // 물리 배치(phys)는 모든 엔터티를 그리므로 보기 기능(트리 표시 · 빈 보기 · 배치/빼기)에는 전체 보기로 보인다
+    me, today, area, api, doc, items, layout, access, selected, viewId: physView ? ed.ALL_VIEW : chosenView, setViewId, canvas, guard, edited, select,
+    toast: (t, type, acts) => toast(t, type, acts),
+    selectAttr: setSelAttr,
+    openPanel: () => setPanel((p) => ({ ...p, open: true })),
+    setTool,
+    startAttr,
+    renameEnt: (id) => nodeActions.renameStart(id),
+    renameAttr: (eid, aid) => nodeActions.attrStart(eid, aid),
+    askDelete,
+  });
+  const ctx: ModelCtx = { me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions, g: G.g };
   const banners = bannerItems.map((b) => ({ id: b.id, el: b.render(ctx) })).filter((b) => b.el);
   const shownBanners = banners.length > 1 && !banOpen ? banners.slice(0, 1) : banners;
   const selEnt = items.entities.find((e) => e.id === selected);
@@ -838,12 +876,12 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         </span>
       </div>
       <div className="page-body">
-        <div id="cv" ref={cvRef} tabIndex={0} className={`tool-${tool}${state.conn === 'offline' ? ' offline' : ''}`} onKeyDown={onKey} aria-label="모델 캔버스">
+        <div id="cv" ref={cvRef} tabIndex={G.g.grid ? -1 : 0} className={`tool-${tool}${state.conn === 'offline' ? ' offline' : ''}${G.dropping ? ' dropping' : ''}`} onKeyDown={onKey} aria-label="모델 캔버스" {...G.cvDrop}>
           <div className="cv-toolbar" role="toolbar" aria-label="캔버스 도구">
             {toolbarItems.map((i) => (
-              <span key={i.id} style={{ display: 'contents' }}>
+              <Fragment key={i.id}>
                 {i.render(ctx)}
-              </span>
+              </Fragment>
             ))}
           </div>
           {hint && (
@@ -911,7 +949,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
             />
           </NodeActionsContext.Provider>
           {empty && (
-            <div className="vempty cv-start" id="cv-start">
+            // 표가 덮으면 시작 안내(가져오기 링크 · [직접 그리기])도 탭 순서에서 뺀다(TP2406g-05)
+            <div className="vempty cv-start" id="cv-start" inert={G.g.grid}>
               {canEdit ? (
                 <>
                   <b>아직 엔터티가 없습니다 — 어떻게 시작할까요?</b>
@@ -935,12 +974,14 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
           {overlays.map((o) => (
             <o.Component key={o.id} ctx={ctx} />
           ))}
+          {G.overlay}
           <div className="sr-only" aria-live="polite" id="cv-live">
             {live}
           </div>
         </div>
         {panel.open && <RightPanel ctx={ctx} wide={panel.wide} onWide={() => setPanel((p) => ({ ...p, wide: !p.wide }))} onClose={() => setPanel((p) => ({ ...p, open: false, pinned: false }))} />}
       </div>
+      {G.portal}
       {delEnt && (
         <DeleteEntityDialog
           entity={delEnt}

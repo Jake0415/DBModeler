@@ -11,7 +11,10 @@ import { MODEL_IMPORTS_OPS as OPS } from './model-imports-contract.js';
 import { ModelImportsService } from './model-imports.service.js';
 import { UploadReceiver, UploadService, uploadOf, type ReceivedUpload } from './upload.service.js';
 
-const origin = (req: FastifyRequest): WriteOrigin => ({ ip: req.ip ?? null, rev: req.session?.rev ?? null });
+const origin = (req: FastifyRequest): WriteOrigin => ({
+  ip: req.ip ?? null, rev: req.session?.rev ?? null,
+  ua: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 500) : null, requestId: typeof req.id === 'string' ? req.id : null,
+});
 const withEtag = async <T,>(reply: FastifyReply, p: Promise<T>, rev: (x: T) => number): Promise<T> => {
   const r = await p;
   void reply.header('ETag', String(rev(r)));

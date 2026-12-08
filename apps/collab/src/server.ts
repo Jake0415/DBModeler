@@ -17,10 +17,15 @@ import { canView, judgeAccess } from './access.js';
 import { originAllowed } from './auth/origin.js';
 import { RevocationListener, type UserState } from './auth/revocation.js';
 import { SESSION_COOKIE, judgeSession, loadSession, loadSessionById, parseCookie, toActor, todayStr, userRevoked, type SessionRow } from './auth/session.js';
-import type { CollabConfig } from './config.js';
+import { dbUrlWithTimeout, type CollabConfig } from './config.js';
 import { hasPending } from './complete.js';
 import { DocCtl, connId, type Conn, type Ctx } from './doc-ctl.js';
 import { Store } from './store.js';
+import { batchRoute } from './batch/route.js';
+import { stopBatches } from './batch/shutdown.js';
+import { defaultBatchKinds } from './batch/kinds/index.js';
+import type { BatchKindHandler } from './batch/types.js';
+import { startRpc, type RpcServer } from './rpc/server.js';
 import { SYNC_STEP1, SYNC_STEP2, SYNC_UPDATE, isWriteMessage } from './messages.js';
 
 export { isWriteMessage };
@@ -42,14 +47,21 @@ export interface CollabServer {
   health(): Promise<{ ok: boolean; db: boolean; listener: boolean; shuttingDown: boolean; docs: number }>;
   /** 정상 종료 — 새 연결 거부 · /healthz 503 → 조회 전용 → 대기열 저장 · 마지막 periodic → server-shutdown으로 닫기. 저장 못 한 갱신 수 */
   shutdown(): Promise<{ unsaved: number; ms: number }>;
+  /** 내부 RPC(api → collab) — 실제로 연 포트 · 주소(T-P2-403b 묶음 적용) */
+  rpc: RpcServer;
+  rpcUrl: string;
 }
 
-export async function startCollab(cfg: CollabConfig, log: (msg: string) => void = (m) => console.info(m)): Promise<CollabServer> {
-  const { db, pool } = createDb(cfg.databaseUrl, 8);
+export interface CollabOptions {
+  /** 묶음 종류 처리기를 더하거나 바꾼다(T-P2-503 bulk · 시험용 종류) */
+  kinds?: readonly BatchKindHandler[];
+}
+
+export async function startCollab(cfg: CollabConfig, log: (msg: string) => void = (m) => console.info(m), opts: CollabOptions = {}): Promise<CollabServer> {
   // DB 작업 실행 기한(수정 4 TP2403R3-02) — 연결마다 statement_timeout. 기한을 넘긴 문장은 서버가 취소하고(57014) 그 약속은 오류로 끝난다 →
   // 저장 흐름은 멈춘 확인 조회 · 체크포인트 넣기를 비우고 같은 순번 범위 · 같은 체크포인트로 다시 시도한다(동시 확인 조회 1 이하는 그대로).
-  // 연결이 처음 쓰이기 전에 같은 연결의 대기열 맨 앞에서 실행된다(pg는 한 연결의 문장을 차례로 보낸다)
-  pool.on('connect', (client) => { client.query(`set statement_timeout = ${cfg.dbStatementTimeoutMs}`).catch(() => undefined); });
+  // F-495: 연결 시작 매개변수로 싣는다 — 연결마다 SET을 보내고 실패를 삼키면 그 연결이 기한 없이 쓰였다. 이제 값이 틀리면 연결이 실패해 풀이 버린다
+  const { db, pool } = createDb(dbUrlWithTimeout(cfg.databaseUrl, cfg.dbStatementTimeoutMs), 8);
   const store = new Store(db, pool);
   const ctls = new Map<string, DocCtl>();
   /** 회수 알림으로 다시 읽은 사용자 상태(메시지마다 재검사에 쓴다) */
@@ -308,6 +320,9 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
         ctl.countReject('unsupported-sync-type');
         throw deny('unsupported-sync-type', 4400);
       }
+      // 서버 묶음 중이면 끝날 때까지 기다린다(T-P2-403b — 묶음 기한 안에 열린다). 기다린 뒤 문서가 내려갔으면 닫는다
+      for (let g = ctl.writeGate; g !== null; g = ctl.writeGate) await g;
+      if (ctl.dead) throw deny('owner-conflict', 4409);
       const entering = ctl.enter(c);
       const hold = entering instanceof Promise ? await entering : entering;
       try {
@@ -378,8 +393,16 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     async beforeUnloadDocument({ documentName, document }) {
       const ctl = ctls.get(documentName);
       if (!ctl || ctl.document !== document || ctl.dead) return;
-      // 대기열을 비운다 — 실패하면 던져서 문서를 메모리에 남긴다(다시 시도는 저장 흐름이)
-      await ctl.flush();
+      // 서버 묶음 중에는 내리지 않는다 — 묶음이 끝나면(직접 연결을 놓을 때) 다시 부른다
+      if (ctl.batchActive) throw {};
+      // 대기열을 비운다 — 실패하면 던져서 문서를 메모리에 남긴다(다시 시도는 저장 흐름이).
+      // F-395: 재시도가 성공해 대기열이 비면 그때 연결이 없고 재판정 중도 아니면 다시 내린다(연결이 다시 생겼으면 내리지 않음)
+      try {
+        await ctl.flush();
+      } catch (e) {
+        ctl.retryUnloadWhenSaved(() => { void hocuspocus.unloadDocument(document); }, () => !document.isDestroyed && document.getConnectionsCount() === 0 && !verifying.has(documentName));
+        throw e;
+      }
       await ctl.maybePeriodic(true);
       // 재판정 중인 연결이 있으면 내리지 않는다(수정 3 TP2403R2-01) — 기다린 뒤에 본다(Hocuspocus는 이 훅 다음에 기다림 없이 내린다). 재판정이 끝나면 unloadIfUnused가 다시 부른다
       if (verifying.has(documentName)) throw {};
@@ -428,15 +451,37 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
   const port = server.address.port;
   log(`[collab] 듣는 중 ${cfg.host}:${port}`);
 
+  // ── 내부 RPC(T-P2-403b 묶음 적용 · 602c freeze가 같은 서버에 경로를 더한다) ──
+  const kinds = defaultBatchKinds();
+  // 정상 종료 기한을 넘긴 묶음 취소(TP2403b-08) — 차례 · 쓰기 문 대기와 트랜잭션 단계 사이에서 되돌린다
+  const batchAbort = new AbortController();
+  for (const k of opts.kinds ?? []) kinds.set(k.kind, k);
+  const rpc = await startRpc({
+    host: cfg.rpcHost, port: cfg.rpcPort, secretFile: cfg.rpcSecretFile, log,
+    routes: [batchRoute({
+      store, cfg, ctls, kinds, log,
+      isShuttingDown: () => shuttingDown,
+      signal: batchAbort.signal,
+      openDoc: (name, ctx) => hocuspocus.openDirectConnection(name, ctx),
+    })],
+  });
+  log(`[collab] 내부 RPC 듣는 중 ${cfg.rpcHost}:${rpc.port}`);
+
   async function shutdown(): Promise<{ unsaved: number; ms: number }> {
     const t0 = Date.now();
     const deadline = t0 + cfg.shutdownMs;
     const left = () => Math.max(0, deadline - Date.now());
     shuttingDown = true;
     clearInterval(sessionTimer);
+    // 새 묶음은 503, 진행 중인 묶음은 끝내거나(커밋 · 반영) 되돌린 뒤 저장 흐름을 비운다(TP2403b-08).
+    // 종료 기한 안에 끝나지 않으면 취소 신호로 되돌리고, 되돌림(또는 커밋 · 반영)이 확인될 때까지 기다린 뒤에만 문서 · 풀을 정리한다.
+    // 취소 뒤 남는 일은 묶음 기한(문장마다 statement_timeout = 남은 시간) · 적재 기한 안에서 끝난다 — 그 합에 여유를 더한 만큼만 기다린다(멈춤 방지).
+    rpc.stopAccepting();
+    await stopBatches(rpc, () => batchAbort.abort(), left(), log, cfg.batchTimeoutMs + cfg.loadTimeoutMs + 5_000);
+    await rpc.close(0);
     const today = todayStr();
     for (const ctl of ctls.values()) { ctl.shuttingDown = true; ctl.sweep(today); }
-    const saved = await within(Promise.all([...ctls.values()].map(async (ctl) => { await ctl.flush(); await ctl.maybePeriodic(true); })), left());
+    const saved = await within(Promise.all([...ctls.values()].map(async (ctl) => { await ctl.flush(); await ctl.maybePeriodic(true); })), Math.max(left(), 1_000));
     const unsaved = [...ctls.values()].reduce((n, c) => n + c.pendingUpdates, 0);
     if (!saved || unsaved > 0) log(`[collab] 종료 — 저장하지 못한 갱신 ${unsaved}건(클라이언트가 ACK 없는 편집을 다시 보낸다)`);
     for (const ctl of ctls.values()) {
@@ -449,7 +494,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     return { unsaved, ms: Date.now() - t0 };
   }
 
-  return { port, url: `ws://127.0.0.1:${port}`, hocuspocus, store, revocation, ctls, health, shutdown };
+  return { port, url: `ws://127.0.0.1:${port}`, hocuspocus, store, revocation, ctls, health, shutdown, rpc, rpcUrl: `http://127.0.0.1:${rpc.port}` };
 }
 
 const TIMED_OUT = Symbol('timed-out');

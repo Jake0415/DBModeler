@@ -21,3 +21,5 @@ export * from './snapshot-hash.js';
 export * from './model-rules.js';
 export * from './std-judge.js';
 export * from './model-check.js';
+export * from './model-diff.js';
+export * from './cc-candidates.js';

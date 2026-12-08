@@ -95,6 +95,38 @@ orca worktree create --name try-be --no-parent --agent claude --model claude-opu
 | 지운 worktree의 DB가 남음 | main에서 `worktree-env.ps1 -Prune -Target <그 worktree 경로>`(지정한 하나만, 폴더가 이미 없을 때만) |
 | 보고 · 답장이 거부됨 | Windows에서는 `orca.exe orchestration send/reply`(`orca.cmd`는 거부) |
 
+
+## 7-1. 무한 대기 막기 (2026-12-08, 사용자 지시)
+> 근거: Codex 리뷰어(read-only 샌드박스)는 `orca orchestration brief` · `worker_done`이 `runtime_access_denied (EPERM)`으로 막혀 **끝나도 완료 알림이 오지 않는다**. 2026-12-08 리뷰 5건이 이미 끝났는데 조정자가 알림만 기다려 1시간 넘게 멈췄다.
+- **리뷰어는 감시 스크립트로만 띄운다**: `bash docs/impl/tools/rv.sh <worktree> "역할: reviewer" <spec> <effort>`를 **백그라운드로 실행**한다. 스크립트는 ① 지시 원문을 터미널로 직접 보내고 ② 1분마다 codex 세션 기록(`~/.codex/sessions/<오늘>/rollout-*.jsonl`)에서 첫 줄 ‘치명 n · 높음 n …’ 보고를 찾고(`rvx.js`) ③ 찾으면 보고를 `$TEMP/rvr_<작업>.md`로 저장 · 터미널 닫기 · 리뷰 작업 completed 후 끝난다 → 백그라운드 끝남 알림으로 조정자가 깨어난다. 90분(`RV_MAXMIN`) 넘거나 터미널이 보고 없이 끝나면 그 사실을 출력하고 끝난다(이때도 깨어남).
+- 리뷰어 첫 턴의 ‘Worker stopped without reporting … EPERM’ 알림은 정상(지시 원문을 받기 전 턴) — 무시한다. 리뷰어 터미널을 닫을 때 오는 같은 알림도 무시.
+- 보고 원문은 화면 읽기(`terminal read` · `worker-read`)로 뽑지 않는다 — 잘린다. 항상 `rvx.js` 결과 파일을 쓴다.
+- rv.sh 실패 코드: 4 = 핸들 · 작업 · 배정 중 하나라도 비어 시작 실패, 5 = 지시를 보내고 3분 안에 작업 시작이 안 보여 한 번 다시 보냈는데도 없음, 3 = 90분 넘음, 2 = 터미널이 보고 없이 끝남. **띄운 뒤 첫 출력(`tag= H= T= D=` · ‘전달 확인’)을 한 번 확인한다.**
+- 경로 주의: Git Bash에서 `$TEMP`(C:\…)를 node 문자열에 그대로 넣지 않는다(백슬래시가 사라진다) — `cygpath -m`으로 바꾼 뒤 쓴다. 2026-12-08 이 버그로 리뷰 5건이 시작부터 실패한 채 약 40분을 잃었다.
+
+### 7-2. 멈춤 막기 — 감독 · Stop 훅 (2026-12-08, 사용자 지시 ‘근본 방지책’)
+> 근거: 위 두 번의 멈춤은 뿌리가 같다 — **조정자가 ‘알림이 올 것’이라는 가정 하나에만 기대어 턴을 끝냈다.** 알림이 안 오는 경우(EPERM · 스크립트 시작 실패 · 작업자 입력 대기)는 계속 새로 생기므로, 알림과 무관하게 조정자를 깨우는 장치를 두 겹으로 둔다.
+1. **감독(상시 감시)** — `node docs/impl/tools/sup.js 30`을 **백그라운드로 항상 하나** 띄워 둔다. 1분마다 Run의 살아 있는 작업자와 터미널 화면을 보고, 사건이 생기면 바로 끝나 조정자를 깨운다.
+   - E1 작업자 0명(다음 배정 · 병합 차례) · E2 입력 대기(권한 확인 · 선택지 · 질문) · E3 Claude 작업자 화면 20분 그대로 · E4 Codex 리뷰어 6분 그대로 + 입력 대기(보고를 썼거나 멈춤) · E5 orca 명령 3번 연속 실패.
+   - 사건이 없으면 30분 뒤 상태 요약을 내고 끝난다(심장 박동 — 예전 `wd.sh 40`을 대신한다).
+   - **깨어나면 사건을 처리하고 감독을 다시 띄운다.** 매 분 `$TEMP/neodb-sup.alive`에 생존 시각을 쓴다.
+   - 2026-12-08 첫 가동에서 406g 작업자의 확인 요청(heredoc 명령)을 E2로 잡았다.
+2. **Stop 훅(강제)** — `.claude/settings.local.json`의 Stop 훅이 `bash docs/impl/tools/stop-guard.sh`를 실행한다. main 체크아웃(D:/project/DBModeler)에서 생존 파일이 3분보다 오래됐으면 **턴 끝내기를 막고** ‘감독을 띄우라’고 돌려보낸다(같은 턴 두 번째부터는 경고만). 모든 일을 마쳐 감시가 필요 없을 때만 `$TEMP/neodb-sup.off` 파일을 만들어 끈다.
+- 작업자 확인 요청 처리: 화면에서 명령 **전체**를 읽을 수 있고 위험하지 않을 때만 승인한다. 잘려서 다 볼 수 없으면 거절(`2`)하고, 파일은 Write/Edit 도구로 · 명령은 `cd` 없이 한 줄로 다시 하라고 터미널로 알려 준다.
+### 7-3. 멈춤 막기 보강 — 외부 감시 · 감독 사건 추가 (2026-12-08, 사용자 지시 ‘1 ~ 3번 적용’)
+> 근거: 감독 · Stop 훅은 **조정자 세션 안**에서만 돈다. 조정자 세션 자체가 멈추면(사용량 한도 · 감독 없이 턴 끝남 · 오류) 깨울 것이 없었다.
+1. **외부 감시(조정자 밖)** — Windows 작업 스케줄러 `NeoDB-ExtWatch`가 10분마다 `node docs/impl/tools/ext-watch.js`를 한 번 실행한다.
+   - 감독 생존 파일이 5분 안이면 아무것도 하지 않는다. 아니면 조정자 터미널(`$TEMP/neodb-coordinator.json` → 없으면 main 체크아웃의 가장 최근 터미널)의 마지막 출력 시각을 보고, 10분 넘게 조용하면 그 터미널에 ‘progress.md 이어서 할 일부터 계속 + 감독 다시 띄우기’를 보낸다(30분에 한 번만). **`[외부 감시 HH:MM]`으로 시작하는 입력은 이 스크립트가 보낸 것이다 — 지시대로 점검하고 이어 간다.**
+   - 사용량 한도로 멈춘 경우 30분마다 다시 보내므로 한도가 풀리면 저절로 이어 간다.
+   - 화면 끝이 선택지 · 권한 확인 · 로그인 대기이거나 claude가 꺼져 셸 프롬프트면 글을 보내지 않고 알림 창만 띄운다(사람이 봐야 함). Orca에 닿지 않을 때 · 조정자 터미널이 없을 때도 같다.
+   - 기록 `$TEMP/neodb-extwatch.log`(깨움 · 알림만) · 마지막 실행 한 줄 `$TEMP/neodb-extwatch.last`. 시험: `EXT_WATCH_DRY=1 node docs/impl/tools/ext-watch.js`(보내지 않고 판단만 출력).
+   - 등록: `schtasks /create /f /sc minute /mo 10 /tn NeoDB-ExtWatch /tr "conhost.exe --headless \"C:\Program Files\nodejs\node.exe\" D:\project\DBModeler\docs\impl\tools\ext-watch.js"` · 잠시 끄기: `$TEMP/neodb-sup.off` 파일(감독 · Stop 훅과 같이 꺼짐) 또는 `schtasks /change /tn NeoDB-ExtWatch /disable` · 지우기: `schtasks /delete /tn NeoDB-ExtWatch /f`. **구축을 다 마치면 지운다.**
+2. **Stop 훅 보강** — 조정자가 아닌 세션은 막지 않는다(Claude 데스크톱 앱 세션 · `NEODB_NO_GUARD=1`로 띄운 세션). 같은 턴 두 번째 시도라 그냥 보낼 때는 `$TEMP/neodb-sup.unguarded`를 남긴다 → 외부 감시가 10분이 아니라 2분만 보고 깨운다. 감독이 시작하면 이 표시를 지운다.
+3. **감독 보강** — 사건 두 가지 추가.
+   - E6 작업자 부족: 작업 중인 worktree가 `MIN_WORKERS`(기본 4 — 속도 규칙 4)보다 적은 채 15분(`SHORT_MIN`). 30분에 한 번만 낸다. 사용량 80% · 계약 잠금 등으로 **일부러 줄였으면 `MIN_WORKERS=0 node docs/impl/tools/sup.js 30`** 으로 띄운다.
+   - E7 한도 · 인증: 작업자 화면 끝 25줄에 사용량 한도 · 로그인 만료 · 폴더 신뢰 확인이 떠 있음.
+   - Run ID는 `docs/impl/tools/RUN` 파일 한 곳(환경 변수 `NEODB_RUN`이 있으면 그것이 우선) — `sup.js` · `wd.sh` · `rv.sh`가 같이 읽는다. **Run을 새로 만들면 이 파일만 바꾼다.**
+
 ## 8. 확인된 동작 (2026-11-25)
 - `orca worktree create --setup run`으로 만든 새 worktree: `node_modules`가 main과 접합 지점으로 공유, `.env` 복사, 설정 스크립트가 전용 DB 생성 · 마이그레이션 · 관리자 · 시험 계정 13개까지 성공.
 - `orca agent launch`가 `--model` · `--effort`를 그대로 넘김(Claude Opus 5.5 max · Fable 5.2 high, Codex GPT-6.2-Sol 확인).
