@@ -553,5 +553,6 @@
 | F-546 | T-P2-407 리뷰 TP2407-06 | 2026-12-08 | 중간 | e2e/scenarios/collab-server.ts | 자식 환경에 COLLAB_RPC_HOST=127.0.0.1도 지정(부모 .env 값이 새지 않게) | 열 |
 | F-547 | T-P2-407 리뷰 TP2407-07 | 2026-12-08 | 중간 | e2e/scenarios/s07-scope-403.spec.ts | 버전 목록 404를 모두 F-457로 처리 — 허용 계정 응답으로 미구현을 구분하고, 라우트가 있으면 범위 밖 403 FORBIDDEN_SCOPE 단언 | 열 |
 | F-548 | T-P2-602 재리뷰 2 TP2602-R2-01 (조정자가 높음→중간) | 2026-12-08 | 중간 | apps/api/src/model-versions/model-versions.service.ts:306 | 이어받기 중 DB 고정 칸을 비운 틈에 다른 키 요청이 사전 409 없이 freeze RPC를 부름 — collab 키 대조가 한쪽만 이기게 해 상태는 맞음(재시도가 경합에서 질 수 있을 뿐). 고칠 것: 비우지 말고 freeze_key 이전→새 키 원자 교체 · 끼워 넣기 시험 | 602 collab 연동 회차에서 함께 |
+| F-549 | T-P2-501 재리뷰 3 TP2501-R3-01 | 2026-12-08 | 낮음 | packages/db/test/integration/judge.integration.ts:383 | 시험 제목의 ‘상태 생략’ 호출이 없음 — 상태 생략 호출 추가 · 보존 · 갱신 단언 | 열 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
