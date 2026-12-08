@@ -304,9 +304,9 @@ describe('[MD-52] 투영 · 문서 → 계산 입력', () => {
     const empty = { termId: null, name: '', phys: '', domainId: null };
     // 판정이 unreg면 분해 결과와 상관없이 빈 제안(추정 도메인도 없음)
     expect(proposalOf({ kind: 'attr', name: '회원번호', termId: null, st: 'unreg' }, ALIGN.terms, ctx, () => 'D-5')).toEqual(empty);
-    // 판정을 모르는 호출(이름 판정 등)도 사전에 없는 조각(약어 없음)이 있으면 빈 제안 — ‘빙글_CD’ · ‘회원_NO’ 같은 한글 물리명 금지
-    expect(proposalOf({ kind: 'attr', name: '회원번호', termId: null }, ALIGN.terms, ctx)).toEqual(empty);
-    expect(proposalOf({ kind: 'entity', name: '빙글고객', termId: null }, ALIGN.terms, ctx)).toEqual(empty);
+    // TP2505b-02 — unreg가 아닌 행(엔터티 T-WAIT 등)은 제안 이름을 유지하고, 약어 없는 조각이 있으면 물리명만 비운다(‘빙글_CD’ · ‘회원_NO’ 같은 한글 물리명 금지)
+    expect(proposalOf({ kind: 'attr', name: '회원번호', termId: null }, ALIGN.terms, ctx, () => 'D-5')).toEqual({ termId: null, name: '회원번호', phys: '', domainId: 'D-5' });
+    expect(proposalOf({ kind: 'entity', name: '빙글고객', termId: null, st: 'req' }, ALIGN.terms, ctx)).toEqual({ termId: null, name: '빙글고객', phys: '', domainId: null });
     // 조합 가능(모든 조각 약어 있음)은 그대로 분해 약어
     expect(proposalOf({ kind: 'attr', name: '번호고객', termId: null, st: 'comb' }, ALIGN.terms, ctx)).toEqual({ termId: null, name: '번호고객', phys: 'NO_CUST', domainId: null });
   });

@@ -109,8 +109,8 @@ const NO_PROPOSAL = { termId: null, name: '', phys: '', domainId: null } as cons
 
 /**
  * 제안(목록 · 이름 판정 행 아랫줄) — 연결 용어 · 같은 이름의 유효 용어면 그 용어, 아니면 분해 약어 + 추정 도메인(domainOf — U-14).
- * 미등록 단어 행(st unreg — W-UNREG · W-PEND · W-CAND)이거나 분해 조각 가운데 약어가 없는 것(사전에 없는 단어)이 있으면 제안 없음(빈 값) —
- * 사전에 없는 글자를 그대로 이어 ‘빙글_CD’ 같은 한글 물리명을 만들지 않는다(T-P2-505b · S-16 버그 3).
+ * 미등록 단어 행(st unreg — W-UNREG · W-PEND · W-CAND)은 제안 없음(빈 값 — 목업 181줄). 그 밖의 행에서 분해 조각 가운데 약어가 없는 것(사전에 없는 단어)이 있으면
+ * 물리명만 빈 값 — 사전에 없는 글자를 그대로 이어 ‘빙글_CD’ 같은 한글 물리명을 만들지 않는다(T-P2-505b · S-16 버그 3 · TP2505b-02).
  */
 export function proposalOf(
   row: { kind: StdAlignItemKind; name: string; termId: string | null; st?: StdJudgeState | null }, terms: readonly StdAlignTerm[], ctx: CheckCtxInput, domainOf: (name: string) => string | null = () => null,
@@ -122,8 +122,9 @@ export function proposalOf(
   if (t) return { termId: t.id, name: t.name, phys: t.abbr, domainId: t.domainId };
   if (!row.name) return null;
   const parts = decomposeName(row.name, ctx, []).parts;
-  if (parts.some((p) => !p.abbr)) return { ...NO_PROPOSAL };
-  return { termId: null, name: row.name, phys: parts.map((p) => p.abbr).join('_'), domainId: row.kind === 'attr' ? domainOf(row.name) : null };
+  // TP2505b-02 — 약어 없는 조각이 있으면 물리명만 비운다(이름은 유지 — 엔터티 T-WAIT은 그 이름으로 진행 중 문서를 찾는다, 목업 156줄)
+  const phys = parts.some((p) => !p.abbr) ? '' : parts.map((p) => p.abbr).join('_');
+  return { termId: null, name: row.name, phys, domainId: row.kind === 'attr' ? domainOf(row.name) : null };
 }
 
 /** 바꿀 값(after)을 메모리 모델에 반영 — 요약 left(적용 뒤 다시 판정)용. 원본 모델은 바꾸지 않는다 */

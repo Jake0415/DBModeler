@@ -36,7 +36,7 @@ const ACCOUNTS: Record<string, MkUser> = {
   taud: { roles: ['auditor'], systems: ['ERP'], kind: 'aud' },
 };
 const SECRET = 'rpc-secret-503b';
-type Mode = { kind: 'ok' } | { kind: 'review'; ids: string[] } | { kind: 'unknownCommitted' } | { kind: 'unknownNone' } | { kind: 'unknownCbOnly' } | { kind: 'unknownCommitAs'; first: BatchRequest } | { kind: 'fail'; code: BatchErrorCode };
+type Mode = { kind: 'ok' } | { kind: 'review'; ids: string[] } | { kind: 'unknownCommitted' } | { kind: 'unknownNone' } | { kind: 'unknownCbOnly' } | { kind: 'unknownCommitAs'; first: BatchRequest } | { kind: 'fail'; code: BatchErrorCode } | { kind: 'commit'; built?: boolean };
 
 describe('통합: 표준 맞추기(T-P2-503b)', () => {
   let pg: TestPg;
@@ -126,6 +126,13 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
         const id = randomUUID();
         const p = r.payload as BulkAlignPayload;
         if (mode.kind === 'ok') return send(200, { seqFrom: 100, seqTo: 100, changeBatchId: id, createdIds: [], linkedRelIds: [], replayed: false });
+        if (mode.kind === 'commit') {
+          // TP2505b-04 — 실제 저장(ydoc_updates 한 행)한 순번을 돌려준다. built = 응답 전에 502가 그 순번으로 먼저 다시 지음
+          const at = parseBatchPath(COLLAB_RPC_PREFIX, rq.url!)!;
+          const seq = await edit(at.areaId, (doc) => { attrsOf(doc, 'e2')!.get('b1')!.set('desc', `적용 ${id}`); }, at.ver);
+          if (mode.built) await writeProjection(at.areaId);
+          return send(200, { seqFrom: seq, seqTo: seq, changeBatchId: id, createdIds: [], linkedRelIds: [], replayed: false });
+        }
         if (mode.kind === 'review') {
           const ids = mode.ids;
           return send(200, { seqFrom: 100, seqTo: 100, changeBatchId: id, createdIds: [], linkedRelIds: [], replayed: false, review: ids.map((x) => ({ id: x, kind: 'attr', why: 'changed' })), applied: p.items.length - ids.length });
@@ -371,11 +378,16 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     await writeProjection(eHr);
     const before = await list('tmod', eHr);
     expect(before.body.head).toMatchObject({ state: 'fresh', stale: false });
+    const src0 = (await pg.db.select({ s: JH.srcSeq }).from(JH).where(and(eq(JH.areaId, eHr), eq(JH.ver, 1))))[0]!.s!;
     const p = await preview('tmod', eHr);
+    mode = { kind: 'commit' };
     const r = await apply('tmod', eHr, applyBody(p));
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body.changeBatchId).toEqual(expect.any(String));
-    // 응답을 받은 바로 그때(502가 다시 짓기 전) — 같은 머리라도 stale
+    // TP2505b-04 — 실제로 저장된 적용 순번이 머리 src_seq보다 뒤
+    expect(r.body.seqTo).toBe(await maxSeq(eHr));
+    expect(r.body.seqTo as number).toBeGreaterThan(src0);
+    // 응답을 받은 바로 그때(502가 다시 짓기 전) — 그 순번보다 뒤처진 머리는 stale
     const after = await list('tmod', eHr);
     expect(after.body.head).toMatchObject({ state: 'stale', stale: true });
     expect((await pg.db.select({ state: JH.state }).from(JH).where(and(eq(JH.areaId, eHr), eq(JH.ver, 1))))[0]!.state).toBe('stale');
@@ -383,6 +395,17 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect(wakes).toContain(`${eHr}:1`);
     // 502가 다시 지으면(여기서는 투영 준비로 대신) fresh
     await writeProjection(eHr);
+    expect((await list('tmod', eHr)).body.head).toMatchObject({ state: 'fresh', stale: false });
+  });
+
+  it('[MD-52] TP2505b-04 응답 전에 502가 적용 순번을 이미 반영한 머리는 fresh 유지(다시 stale로 돌리지 않음)', async () => {
+    await writeProjection(eHr);
+    const p = await preview('tmod', eHr);
+    mode = { kind: 'commit', built: true };
+    const r = await apply('tmod', eHr, applyBody(p));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const [h] = await pg.db.select({ state: JH.state, s: JH.srcSeq }).from(JH).where(and(eq(JH.areaId, eHr), eq(JH.ver, 1)));
+    expect(h).toEqual({ state: 'fresh', s: r.body.seqTo });
     expect((await list('tmod', eHr)).body.head).toMatchObject({ state: 'fresh', stale: false });
   });
 
@@ -668,11 +691,17 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     });
     // 그사이 원본이 바뀌어도(동료 편집) 재계산하지 않고 커밋된 결과를 돌려준다
     await edit(eHr, (doc) => { attrsOf(doc, 'e1')!.get('a1')!.set('name', '고객번호9'); });
+    // TP2505b-01 — 502가 아직 늦은 커밋(110)을 반영하지 않은 fresh 머리
+    await writeProjection(eHr);
+    expect((await list('tmod', eHr)).body.head).toMatchObject({ state: 'fresh', stale: false });
     mode = { kind: 'ok' };
     const n0 = calls.length;
     const again = await apply('tmod', eHr, body, key);
     expect(again.status, JSON.stringify(again.body)).toBe(200);
     expect(again.body).toMatchObject({ changeBatchId: cbId, seqFrom: 110, seqTo: 110, applied: 2, review: [] });
+    // 늦은 커밋을 찾아 준 200도 같은 표시를 거친다 — 직후 목록 · DB 머리 stale
+    expect((await list('tmod', eHr)).body.head).toMatchObject({ state: 'stale', stale: true });
+    expect((await pg.db.select({ state: JH.state }).from(JH).where(and(eq(JH.areaId, eHr), eq(JH.ver, 1))))[0]!.state).toBe('stale');
     const other = await apply('tmod', eHr, { ...body, picks: body.picks.slice(0, 1) }, key);
     expect(other).toMatchObject({ status: 409, body: { code: 'CONFLICT_DUPLICATE', field: 'Idempotency-Key' } });
     expect(calls.length).toBe(n0);
@@ -759,5 +788,18 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect(ch[0]).toMatchObject({ action: 'wait_term', fields: { doc: { before: null, after: 'DOC-E1' } } });
     expect(ch[0]!.skip).toBeUndefined();
     expect(ch[1]!.skip).toBe('no_doc');
+    // TP2505b-02 — 엔터티 T-WAIT(사전에 없는 단어 ‘거래처’)는 제안 이름 유지 · 물리명만 빈 값(목업 156줄)
+    const g1 = rows(await list('tmod', a)).find((x) => x.itemId === 'g1')!;
+    expect(g1).toMatchObject({ st: 'req', code: 'T-WAIT', proposal: { termId: null, name: '거래처', phys: '' } });
+    // 화면이 그 제안을 그대로 보내도(물리명 빈 값) 미리보기 전체가 400이 되지 않고, 물리명은 지금 값 유지(바꾸지 않음)
+    const r2 = await preview('tmod', a, [
+      { itemId: 'g1', kind: 'entity', action: 'wait_term', docId: 'DOC-E1', proposal: { name: '거래처', phys: '' } },
+      { itemId: 'z9', kind: 'attr', action: 'keep_ex', why: '외부 연계' },
+    ]);
+    expect(r2.status, JSON.stringify(r2.body)).toBe(200);
+    const c2 = r2.body.changes as Array<{ itemId: string; fields: Record<string, unknown>; skip?: string }>;
+    expect(c2[0]).toMatchObject({ itemId: 'g1', fields: { doc: { before: null, after: 'DOC-E1' } } });
+    expect(c2[0]!.fields.phys).toBeUndefined();
+    expect(c2[1]).toMatchObject({ itemId: 'z9', fields: { s: { after: 'ex' } } });
   });
 });

@@ -109,7 +109,8 @@ function parsePick(v: unknown, i: number): StdAlignPick {
     if (typeof p.name !== 'string' || p.name.length > 200) throw fmt(`${at}.proposal.name`, '제안 이름');
     const phys = optStr(p, 'phys', 128, `${at}.proposal`);
     const domainId = optStr(p, 'domainId', 64, `${at}.proposal`);
-    pick.proposal = { name: p.name, ...(phys !== undefined ? { phys } : {}), ...(domainId !== undefined ? { domainId } : {}) };
+    // TP2505b-02 — 물리명 제안이 빈 값(약어 없는 단어)이면 생략 → rules afterOf가 지금 물리명을 유지한다
+    pick.proposal = { name: p.name, ...(phys ? { phys } : {}), ...(domainId !== undefined ? { domainId } : {}) };
   }
   if (o.was !== undefined) pick.was = parseWas(o.was, `${at}.was`);
   return pick;

@@ -249,7 +249,6 @@ export class StdAlignService {
     } else {
       throw await this.failure(o.status, o.failure, was, area.id, ver);
     }
-    await this.markApplied(area.id, ver, res.seqTo);
     return this.resultOf(res, out.review, out.n, area, ver, dbms);
   }
 
@@ -257,10 +256,13 @@ export class StdAlignService {
    * 적용 커밋 뒤 · 응답 전(T-P2-505b 버그 4 — 계약 StdAlignHead.stale) — 머리가 적용 전 원본(작업본 src_seq < 묶음 seqTo, seqTo를 모르면 그대로 적용 전으로 봄)이면
    * stale로 표시하고 502를 깨운다(한 트랜잭션 — 깨우기는 커밋 때 전달). 재판정이 끝나기 전 목록은 ‘판정 갱신 중’이 되고 적용 전 수를 fresh로 주지 않는다.
    * 머리 행을 FOR UPDATE로 잡아 그 사이 502가 이미 새 원본으로 다시 지은 머리(src_seq ≥ seqTo)는 건드리지 않는다. 표시는 머리 기준 그대로(markJudgeHead — 기준은 올리지 않음).
+   * 잠금 순서는 502와 같게 버전 FOR SHARE → 머리 FOR UPDATE(TP2505b-03 — 머리 → 버전이면 버전 삭제(머리 연쇄 삭제)와 교착할 수 있다 · worker notify.ts).
+   * 적용 성공 응답의 모든 경로(새 커밋 · 결과 불명 뒤 커밋 확인 · 같은 키 재시도가 찾은 늦은 커밋)가 resultOf → 이 함수를 지난다(TP2505b-01).
    */
   private async markApplied(areaId: string, ver: number, seqTo: number | null): Promise<void> {
     await this.db.transaction(async (tx) => {
-      const [h] = await tx.select().from(JH).where(and(eq(JH.areaId, areaId), eq(JH.ver, ver))).for('update');
+      const [v] = rowsOf<{ ok: number }>(await tx.execute(sql`select 1 as ok from model.model_versions where area_id = ${areaId} and ver = ${ver} for share`));
+      const [h] = !v ? [] : await tx.select().from(JH).where(and(eq(JH.areaId, areaId), eq(JH.ver, ver))).for('update');
       const behind = !!h && h.srcKind === 'work' && (seqTo === null || h.srcSeq === null || h.srcSeq < seqTo);
       if (h && behind && h.state !== 'stale' && h.state !== 'building') {
         await markJudgeHead(tx, areaId, ver, {
@@ -274,6 +276,7 @@ export class StdAlignService {
 
   /** 적용 응답 — API 재검토 + collab 재검토 · 적용 수(collab 값, 없으면 보낸 수 - collab 재검토) · 다시 판정한 counts */
   private async resultOf(res: Committed, apiReview: readonly StdAlignReviewItem[], n: number, area: AreaRow, ver: number, dbms: Dbms): Promise<StdAlignResult> {
+    await this.markApplied(area.id, ver, res.seqTo);
     const review = mergeReview(apiReview, res.review);
     const applied = res.applied ?? Math.max(0, n - (review.length - apiReview.length));
     return { changeBatchId: res.changeBatchId, seqFrom: res.seqFrom, seqTo: res.seqTo, applied, review, counts: await this.countsNow(area, ver, dbms) };
