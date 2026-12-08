@@ -1,4 +1,4 @@
-import { collabRpcErrorOf, type ModelCheckBlockedDetail, type ModelFreezeResult, type ModelSubmitResult, type ModelUnfreezeReason } from '@neodb/domain';
+import { ERRORS, collabRpcErrorOf, type ModelCheckBlockedDetail, type ModelFreezeResult, type ModelSubmitResult, type ModelUnfreezeReason } from '@neodb/domain';
 import { AppError, fail } from '../common/errors.js';
 import { CollabRpcError } from './collab-rpc.client.js';
 
@@ -37,14 +37,16 @@ export const hashMismatch = () => fail('SERVER_INTERNAL');
 /** 막음이 남음 — 422 detail = ModelCheckBlockedDetail 그대로(sync 항목 포함) */
 export const checkBlocked = (detail: ModelCheckBlockedDetail) => fail('VALIDATION_MODEL_CHECK', { count: detail.block }, { detail });
 /** 표준 판정을 못 함(사전을 읽지 못함) — 판정 없이 통과시키지 않는다(계약: 503) */
-export const stdUnjudged = () => fail('SERVER_UNAVAILABLE', undefined, { detail: { reason: 'std_unjudged' } });
+export const stdUnjudged = () => new AppError(ERRORS.SERVER_UNAVAILABLE.status, 'SERVER_UNAVAILABLE', '확정 신청하지 않았습니다. 사전을 읽지 못해 표준 판정을 하지 못했습니다. 잠시 후 다시 신청하세요', undefined, { reason: 'std_unjudged' });
+/** collab에 닿지 못함(시간 초과 · 연결 실패 · 비밀 · 응답 모양) — 503(domain 기본 문구는 ‘DB에 연결하지 못했습니다’라 원인을 바꿔 적는다) */
+export const collabUnavailable = () => new AppError(ERRORS.SERVER_UNAVAILABLE.status, 'SERVER_UNAVAILABLE', '확정 신청하지 않았습니다. 공동 편집 서버에 연결하지 못했습니다. 잠시 후 다시 신청하세요', undefined, { reason: 'collab_unavailable' });
 
 /** freeze RPC 실패 → API 오류(collabRpcErrorOf) */
 export function freezeError(e: CollabRpcError): AppError {
   const code = collabRpcErrorOf(e.outcome);
   if (code === 'CONFLICT_STATE') return fail(code, { action: '확정 신청' }, { detail: { reason: 'not_edit' } });
   if (code === 'CONFLICT_FROZEN') return fail(code, undefined, { detail: { reason: 'frozen_other_key' } });
-  return fail(code);
+  return code === 'SERVER_UNAVAILABLE' ? collabUnavailable() : fail(code);
 }
 
 export async function runSubmit<P extends SubmitPre, B extends SubmitBuilt, C extends SubmitCheck>(s: SubmitSteps<P, B, C>): Promise<ModelSubmitResult> {

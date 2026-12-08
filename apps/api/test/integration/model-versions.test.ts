@@ -1,0 +1,508 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHash, randomUUID } from 'node:crypto';
+import { createServer, type Server, type ServerResponse } from 'node:http';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { and, eq, sql } from 'drizzle-orm';
+import type { PoolClient } from 'pg';
+import * as Y from 'yjs';
+import { schema } from '@neodb/db';
+import {
+  COLLAB_RPC_PATHS, COLLAB_RPC_SECRET_HEADER, decodeModelVersionStateNotice, defaultCheckPolicy,
+  type ModelUnfreezeReason, type ModelVersionStateNotice, type Role,
+} from '@neodb/domain';
+import { addEntity, entitiesMap, initDoc, toSnapshot } from '@neodb/model-doc';
+import { snapshotHash } from '@neodb/rules';
+import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
+import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
+import { startMigratedPg, type TestPg } from './pg.js';
+
+/*
+ * T-P2-602 통합 — 확정 신청(고정 → 검증 → 커밋) · 사본 조회(열람 범위 · F-449) · 제출 사본 항목 · 승인 재검사(§13.3) · 다음 작업 버전 · 참조자 후보 · 결재 상세 모델 칸(F-519).
+ * collab은 **가짜 내부 RPC 서버**(이 파일 안 HTTP — @neodb/domain collab-rpc 경로 · 비밀 헤더 · 응답 형 그대로)가 대신한다: freeze는 DB의 마지막 갱신 순번을 고정 순번으로,
+ * 그 순번까지 다시 만든 문서의 rules snapshotHash를 해시로 돌려준다(602c와 같은 계약). 실제 collab 연동은 602c 병합 뒤 따로.
+ * 모델 내용은 model.ydoc_updates에 Y 갱신을 직접 넣어 만든다. 지금 model-doc 사본에는 표준 표시(s)가 없어 NA 규칙 이름(등록일시 · 수정일시)만 통과한다(보고).
+ */
+const D = schema.documents, H = schema.docHistory, O = schema.outboxEvents, AE = schema.auditEvents, MV = schema.modelVersions, SNAP = schema.snapshots, UA = schema.userAreas, UR = schema.userRoles;
+type Method = 'GET' | 'POST' | 'PATCH';
+interface MkUser { roles: Role[]; systems: string[] }
+const ACCOUNTS: Record<string, MkUser> = {
+  tda: { roles: ['da'], systems: ['ERP'] },
+  tmod: { roles: ['modeler'], systems: ['ERP'] },
+  tmod2: { roles: ['modeler'], systems: ['ERP'] },
+  town: { roles: ['owner'], systems: ['ERP'] },
+  tbiz: { roles: ['biz'], systems: ['ERP'] },
+  tbiz2: { roles: ['biz'], systems: ['ERP'] },
+  tview: { roles: [], systems: [] },
+  tother: { roles: ['modeler'], systems: ['RQMS'] },
+};
+const SECRET = 'rpc-secret-602';
+
+/* ---------- 가짜 collab RPC ---------- */
+type Mode = 'ok' | 'hang' | 'badHash';
+interface Call { op: 'freeze' | 'unfreeze'; key: string; area: string; ver: number; reason?: ModelUnfreezeReason; idleInTx: number }
+
+describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
+  let pg: TestPg;
+  let api: TestApi;
+  let listener: PoolClient;
+  let rpc: Server;
+  let mode: Mode = 'ok';
+  const calls: Call[] = [];
+  const frozen = new Map<string, { key: string; seq: number; at: string; hash: string }>();
+  const notes: ModelVersionStateNotice[] = [];
+  const ck: Record<string, string> = {};
+  let eHr = '', ePay = '', eRq = '';
+
+  async function req(method: Method, url: string, o: { who?: string; body?: unknown; key?: string; ifMatch?: number } = {}): Promise<Reply> {
+    const headers: Record<string, string> = {};
+    if (o.ifMatch !== undefined) headers['if-match'] = String(o.ifMatch);
+    if (o.key) headers['idempotency-key'] = o.key;
+    else if (method === 'POST' && url.startsWith('/systems')) headers['idempotency-key'] = `k-${randomUUID()}`;
+    const res = await api.app.inject({ method, url: `/api/v1${url}`, headers, ...(o.body !== undefined ? { payload: o.body as object } : {}), ...(o.who ? { cookies: { neodb_sid: ck[o.who]! } } : {}) });
+    let body: Record<string, unknown> = {};
+    try { body = res.json(); } catch { body = { raw: res.body }; }
+    return { status: res.statusCode, body, cookie: null, headers: res.headers as Record<string, unknown>, raw: res.body };
+  }
+
+  /** 그 버전 문서 — 갱신 전부 재생(체크포인트 없음) */
+  async function replay(area: string, ver: number, upTo = Number.MAX_SAFE_INTEGER): Promise<Y.Doc> {
+    const { rows } = await pg.owner.pool.query<{ update: Buffer }>('select update from model.ydoc_updates where area_id = $1 and ver = $2 and seq <= $3 order by seq', [area, ver, upTo]);
+    const doc = new Y.Doc();
+    if (rows.length) Y.applyUpdate(doc, Y.mergeUpdates(rows.map((r) => new Uint8Array(r.update))));
+    return doc;
+  }
+  async function maxSeq(area: string, ver: number): Promise<number> {
+    const { rows } = await pg.owner.pool.query<{ n: number }>('select coalesce(max(seq), 0)::int as n from model.ydoc_updates where area_id = $1 and ver = $2', [area, ver]);
+    return rows[0]!.n;
+  }
+  /** 작업본 편집 = 갱신 한 행(collab 내구 저장 흉내) — 새 순번 */
+  async function edit(area: string, ver: number, fn: (doc: Y.Doc) => void): Promise<number> {
+    const doc = await replay(area, ver);
+    const sv = Y.encodeStateVector(doc);
+    fn(doc);
+    const seq = (await maxSeq(area, ver)) + 1;
+    await pg.owner.pool.query('insert into model.ydoc_updates (area_id, ver, seq, update) values ($1, $2, $3, $4)', [area, ver, seq, Buffer.from(Y.encodeStateAsUpdate(doc, sv))]);
+    return seq;
+  }
+  /** 통과하는 모델(NA 규칙 이름 속성 · PK · 정의) */
+  const goodModel = (area: string, ver: number) => (doc: Y.Doc) => {
+    initDoc(doc, { systemCode: 'ERP', area, ver });
+    addEntity(doc, { id: 'e1', name: '사원정보', phys: 'TB_EMP', desc: '사원의 기본 정보를 담는 엔터티', attrs: [
+      { id: 'a1', name: '등록일시', phys: 'REG_DT', type: 'D', pk: true, nn: true, desc: '행을 등록한 일시' },
+      { id: 'a2', name: '수정일시', phys: 'MDFCN_DT', type: 'D', desc: '행을 수정한 일시' },
+    ] });
+  };
+  const verRow = async (area: string, ver = 1) => (await pg.db.select().from(MV).where(and(eq(MV.areaId, area), eq(MV.ver, ver))))[0]!;
+  const snapCount = async (area: string) => Number((await pg.db.select({ n: sql<number>`count(*)` }).from(SNAP).where(eq(SNAP.areaId, area)))[0]!.n);
+  const docCount = async (area: string) => Number((await pg.db.select({ n: sql<number>`count(*)` }).from(D).where(eq(D.area, area)))[0]!.n);
+  const unfreezes = (area: string) => calls.filter((c) => c.op === 'unfreeze' && c.area === area).map((c) => c.reason);
+  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 10)); };
+  const submit = (who: string, area: string, ver: number, body: Record<string, unknown>, key = `k-${randomUUID()}`) => req('POST', `/areas/${area}/versions/${ver}/submit`, { who, key, body });
+  const body = async (area: string, ver = 1, extra: Record<string, unknown> = {}) => ({ expectedRev: Number((await verRow(area, ver)).rev), expectedSeq: await maxSeq(area, ver), title: '모델 확정', why: '1차 확정 신청', ...extra });
+
+  beforeAll(async () => {
+    pg = await startMigratedPg();
+    await seedCatalogDefaults(pg.owner.db);
+    // 가짜 collab RPC 서버 — 공유 비밀 · 경로 · 응답 형은 domain collab-rpc 그대로
+    rpc = createServer((rq, rs: ServerResponse) => {
+      let raw = '';
+      rq.on('data', (c) => { raw += c; });
+      rq.on('end', async () => {
+        const send = (st: number, b?: unknown) => { rs.writeHead(st, { 'content-type': 'application/json' }); rs.end(b === undefined ? '' : JSON.stringify(b)); };
+        if (rq.headers[COLLAB_RPC_SECRET_HEADER.toLowerCase()] !== SECRET) return send(401);
+        const b = JSON.parse(raw) as { areaId: string; ver: number; key: string; reason?: ModelUnfreezeReason };
+        const { rows } = await pg.owner.pool.query<{ n: number }>("select count(*)::int as n from pg_stat_activity where datname = current_database() and state like 'idle in transaction%'");
+        const op = rq.url === COLLAB_RPC_PATHS.freeze ? 'freeze' : 'unfreeze';
+        calls.push({ op, key: b.key, area: b.areaId, ver: b.ver, ...(b.reason ? { reason: b.reason } : {}), idleInTx: rows[0]!.n });
+        const id = `${b.areaId}:${b.ver}`;
+        if (op === 'unfreeze') {
+          const f = frozen.get(id);
+          if (!f) return send(200, { ok: false, reason: 'not_frozen' });
+          if (f.key !== b.key) return send(200, { ok: false, reason: 'key_mismatch' });
+          frozen.delete(id);
+          return send(200, { ok: true, seq: f.seq, at: new Date().toISOString() });
+        }
+        if (mode === 'hang') return; // 응답하지 않음 — API 시간 제한(10초)
+        const v = await pg.owner.pool.query<{ state: string; freeze_key: string | null }>('select state, freeze_key from model.model_versions where area_id = $1 and ver = $2', [b.areaId, b.ver]);
+        if (!v.rows[0]) return send(200, { ok: false, reason: 'not_found' });
+        if (v.rows[0].state !== 'edit') return send(200, { ok: false, reason: 'not_edit' });
+        // 메모리 고정은 DB를 따른다(602c — 반려 · 회수 NOTIFY 뒤 해제): DB 칸이 비었고 상태가 edit이면 옛 고정은 풀린 것
+        if (frozen.get(id) && frozen.get(id)!.key !== b.key && v.rows[0].freeze_key === null) frozen.delete(id);
+        const cur = frozen.get(id);
+        if (cur && cur.key !== b.key) return send(200, { ok: false, reason: 'frozen_other_key' });
+        if (cur) return send(200, { ok: true, ...cur });
+        const seq = await maxSeq(b.areaId, b.ver);
+        const hash = mode === 'badHash' ? 'e'.repeat(64) : snapshotHash(toSnapshot(await replay(b.areaId, b.ver, seq)));
+        const f = { key: b.key, seq, at: new Date().toISOString(), hash };
+        frozen.set(id, f);
+        return send(200, { ok: true, seq, at: f.at, hash });
+      });
+    });
+    await new Promise<void>((r) => rpc.listen(0, '127.0.0.1', () => r()));
+    const addr = rpc.address();
+    const dir = mkdtempSync(join(tmpdir(), 'neodb-602-'));
+    writeFileSync(join(dir, 'secret'), `${SECRET}\n`);
+    process.env.COLLAB_RPC_URL = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
+    process.env.COLLAB_RPC_SECRET_FILE = join(dir, 'secret');
+    api = await startApi(appUrl(pg));
+    await addUser(pg.db, { id: 'tadm', roles: ['admin'] });
+    const r0 = await api.login('tadm', PW);
+    ck.tadm = r0.cookie!;
+    for (const [code, dbms] of [['ERP', 'Oracle'], ['RQMS', 'PostgreSQL']] as const) {
+      const r = await req('POST', '/systems', { who: 'tadm', body: { code, name: `${code} 시스템`, dbms, dbmsVersion: '1', schema: code.toLowerCase() } });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+    }
+    for (const [id, o] of Object.entries(ACCOUNTS)) {
+      await addUser(pg.db, { id, roles: o.roles });
+      for (const systemCode of o.systems) await pg.db.insert(schema.userSystems).values({ userId: id, systemCode });
+      const r = await api.login(id, PW);
+      expect(r.status, id).toBe(200);
+      ck[id] = r.cookie!;
+    }
+    const mkArea = async (code: string, name: string) => {
+      const r = await req('POST', `/systems/${code}/areas`, { who: 'tadm', body: { name } });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return r.body.id as string;
+    };
+    eHr = await mkArea('ERP', '인사관리');
+    ePay = await mkArea('ERP', '급여');
+    eRq = await mkArea('RQMS', '요구사항');
+    // 외주 모델러 — 조회 범위 = 담당 시스템만(범위 밖 403 시험)
+    await pg.owner.db.update(schema.users).set({ kind: 'out', until: '2099-12-31' }).where(eq(schema.users.id, 'tother'));
+    await pg.owner.db.insert(UA).values({ userId: 'tbiz', areaId: eHr, by: 'tadm' });
+    listener = await pg.pool.connect();
+    listener.on('notification', (m) => { const n = m.payload ? decodeModelVersionStateNotice(m.payload) : null; if (n) notes.push(n); });
+    await listener.query('listen model_version_state');
+  });
+
+  afterAll(async () => {
+    listener?.release();
+    await api?.close();
+    rpc?.closeAllConnections();
+    await new Promise((r) => rpc?.close(r));
+    await pg?.stop();
+    delete process.env.COLLAB_RPC_URL;
+    delete process.env.COLLAB_RPC_SECRET_FILE;
+  });
+
+  let docId = '', snapId = '', snapHash = '', firstKey = '';
+
+  describe('확정 신청(modelVersionsSubmit)', () => {
+    it('[ARCH-13.1] 정상 신청 → 201 · 사본 1행 · 결재 문서(type model · 결재선 da → biz → final) · 버전 review · 고정 칸 비움 · outbox · NOTIFY frozen · review · RPC 때 열린 트랜잭션 0', async () => {
+      await edit(eHr, 1, goodModel(eHr, 1));
+      const seq = await maxSeq(eHr, 1);
+      firstKey = `k-${randomUUID()}`;
+      const r = await submit('tmod', eHr, 1, await body(eHr), firstKey);
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      expect(r.body).toMatchObject({ frozenSeq: seq });
+      expect(r.body.snapshotHash).toMatch(/^sha256:[0-9a-f]{64}$/);
+      docId = r.body.docId as string; snapId = r.body.snapshotId as string; snapHash = (r.body.snapshotHash as string).slice(7);
+      expect(r.headers.location).toBe(`/api/v1/approvals/${docId}`);
+      expect(snapHash).toBe(snapshotHash(toSnapshot(await replay(eHr, 1, seq))));
+      const [s] = await pg.db.select().from(SNAP).where(eq(SNAP.id, snapId));
+      expect(s).toMatchObject({ areaId: eHr, ver: 1, hash: snapHash, seq, origin: 'submit', checkVer: defaultCheckPolicy().ver, baseVer: null, baseHash: null, by: 'tmod' });
+      const [d] = await pg.db.select().from(D).where(eq(D.id, docId));
+      expect(d).toMatchObject({ type: 'model', step: 'da', line: ['da', 'biz', 'final'], systemCode: 'ERP', area: eHr, modelVer: 1, req: 'tmod', snapshotId: snapId, snapshotHash: snapHash });
+      expect(d!.submitMeta).toMatchObject({ v: 1, check: { block: 0, rulesVer: defaultCheckPolicy().ver }, diffCount: null });
+      const v = await verRow(eHr);
+      expect(v).toMatchObject({ state: 'review', snapshotId: snapId, frozenSeq: null, freezeKey: null, frozenHash: null, freezeExpiresAt: null });
+      expect((await pg.db.select({ act: H.act }).from(H).where(eq(H.docId, docId))).map((h) => h.act)).toEqual(['submit']);
+      const ob = await pg.db.select({ payload: O.payload }).from(O).where(eq(O.bizKey, `appr:${docId}:1:notify`));
+      expect(ob[0]!.payload).toMatchObject({ docId, act: 'submit', to: 'da', req: 'tmod' });
+      expect((await pg.db.select({ act: AE.act }).from(AE).where(eq(AE.act, '확정 신청'))).length).toBe(1);
+      await settle();
+      expect(notes.filter((n) => n.areaId === eHr).map((n) => [n.event, n.state])).toEqual([['frozen', 'edit'], ['review', 'review']]);
+      expect(notes.find((n) => n.event === 'review')).toMatchObject({ seq, hash: snapHash, docId });
+      const fc = calls.filter((c) => c.area === eHr);
+      expect(fc.map((c) => c.op)).toEqual(['freeze']);
+      expect(fc[0]!.idleInTx).toBe(0);
+    });
+
+    it('[ARCH-13.1][TP2601-03] 같은 키 재시도 = 같은 201 본문(업무 다시 안 함) · 같은 키 다른 본문 = 409 CONFLICT_DUPLICATE', async () => {
+      const again = await submit('tmod', eHr, 1, { expectedRev: 1, expectedSeq: await maxSeq(eHr, 1), title: '모델 확정', why: '1차 확정 신청' }, firstKey);
+      expect(again.status, JSON.stringify(again.body)).toBe(201);
+      expect(again.body).toMatchObject({ docId, snapshotId: snapId });
+      expect(await snapCount(eHr)).toBe(1);
+      const other = await submit('tmod', eHr, 1, { expectedRev: 1, expectedSeq: 0, title: '다른 제목', why: '다른 사유' }, firstKey);
+      expect(other.status).toBe(409);
+      expect(other.body).toMatchObject({ code: 'CONFLICT_DUPLICATE', field: 'Idempotency-Key' });
+    });
+
+    it('[D-040] 결재 중(review) 버전 신청 → 409 CONFLICT_STATE · RPC 안 부름', async () => {
+      const n = calls.length;
+      const r = await submit('tmod', eHr, 1, await body(eHr));
+      expect(r.status).toBe(409);
+      expect(r.body).toMatchObject({ code: 'CONFLICT_STATE' });
+      expect(calls.length).toBe(n);
+    });
+
+    it('[ARCH-13.2] 사본 조회 — 결재 중 제출 사본: 신청자 · DA · 최종 · 할당 업무 담당자 200 / 조회만 · 비할당 업무 담당자 · 다른 모델러 404 · 범위 밖 403', async () => {
+      for (const who of ['tmod', 'tda', 'town', 'tbiz']) {
+        const r = await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who });
+        expect(r.status, `${who} ${JSON.stringify(r.body)}`).toBe(200);
+        expect(r.body).toMatchObject({ kind: 'review', docId, meta: { id: snapId, hash: `sha256:${snapHash}`, origin: 'submit' } });
+        expect((r.body.body as { entities: unknown[] }).entities).toHaveLength(1);
+      }
+      for (const who of ['tview', 'tbiz2', 'tmod2']) {
+        const r = await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who });
+        expect(r.status, who).toBe(404);
+        expect(r.body).toMatchObject({ code: 'NOT_FOUND' });
+      }
+      expect((await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who: 'tother' })).status).toBe(403);
+      // 목록 — review 사본은 볼 수 있는 사람에게만
+      const mine = await req('GET', `/areas/${eHr}/versions`, { who: 'tmod' });
+      expect(mine.status).toBe(200);
+      expect(mine.body).toMatchObject({ latestConfirmed: null, items: [{ ver: 1, state: 'review', docId, snapshot: { id: snapId } }] });
+      const view = await req('GET', `/areas/${eHr}/versions`, { who: 'tview' });
+      expect(view.body).toMatchObject({ items: [{ ver: 1, state: 'review', docId: null, snapshot: null, freeze: null }] });
+    });
+
+    it('[ARCH-13.2] 제출 사본 항목 — 첫 버전(비교 기준 없음)은 모두 add · 못 보는 사람 404', async () => {
+      const r = await req('GET', `/approvals/${docId}/snapshot/items`, { who: 'tda' });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toMatchObject({ total: 2, baseVer: null, baseHash: null, snapshotHash: `sha256:${snapHash}`, nextCursor: null });
+      expect((r.body.items as Array<{ attr: string; change: string }>).map((x) => [x.attr, x.change])).toEqual([['등록일시', 'add'], ['수정일시', 'add']]);
+      const page = await req('GET', `/approvals/${docId}/snapshot/items?limit=1`, { who: 'tda' });
+      expect((page.body.items as unknown[]).length).toBe(1);
+      expect(page.body.nextCursor).toEqual(expect.any(String));
+      expect((await req('GET', `/approvals/${docId}/snapshot/items`, { who: 'tview' })).status).toBe(404);
+    });
+
+    it('[F-519] 결재 상세 — 모델 칸(ver · snapshotId · snapshotHash · check …) · stepApprovers', async () => {
+      const r = await req('GET', `/approvals/${docId}`, { who: 'tda' });
+      expect(r.status).toBe(200);
+      expect(r.body).toMatchObject({ ver: 1, snapshotId: snapId, snapshotHash: `sha256:${snapHash}`, snapshotLegacy: false, check: { block: 0 }, rate: 100, bad: 0, exList: [], linkedReqs: [], diffCount: null, stepApprovers: 1 });
+    });
+
+    it('[ARCH-13.1][ARCH-13.4] 결재 → 확정(재검사 통과 · 605 다음 버전) → 확정본 조회 · 목록 latestConfirmed', async () => {
+      for (const [who, rev] of [['tda', 1], ['tbiz', 2], ['town', 3]] as const) {
+        const r = await req('POST', `/approvals/${docId}/approve`, { who, ifMatch: rev, body: {} });
+        expect(r.status, `${who} ${JSON.stringify(r.body)}`).toBe(200);
+      }
+      expect((await verRow(eHr)).state).toBe('confirmed');
+      expect((await verRow(eHr, 2))).toMatchObject({ state: 'edit', baseVer: 1 });
+      const list = await req('GET', `/areas/${eHr}/versions`, { who: 'tview' });
+      expect(list.body).toMatchObject({ latestConfirmed: 1, items: [{ ver: 2, state: 'edit', snapshot: null }, { ver: 1, state: 'confirmed', snapshot: { id: snapId }, docId: null }] });
+    });
+
+    it('[F-449] 확정본에 문서 2개(볼 수 있는 것 1 · 0) — tview 200, docId = 볼 수 있는 최근 것 / 볼 수 있는 것이 없으면 생략(null)', async () => {
+      const r0 = await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who: 'tview' });
+      expect(r0.status, JSON.stringify(r0.body)).toBe(200);
+      expect(r0.body).toMatchObject({ kind: 'confirmed', docId: null, meta: { id: snapId } });
+      const mk = async (id: string, at: string, cc: string[]) => pg.owner.db.insert(D).values({
+        id, type: 'model', step: 'done', line: ['da', 'final'], systemCode: 'ERP', req: 'tmod2', cc, key: `model:${eHr}`, area: eHr, modelVer: 1,
+        title: '추가 문서', why: '같은 사본', snapshotId: snapId, snapshotHash: snapHash, createdAt: new Date(at), doneAt: new Date(at),
+      } as never);
+      await mk('REQ-2099-0001', '2099-01-01T00:00:00Z', ['tview']);
+      await mk('REQ-2099-0002', '2099-02-01T00:00:00Z', []);
+      const r = await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who: 'tview' });
+      expect(r.body).toMatchObject({ kind: 'confirmed', docId: 'REQ-2099-0001' });
+      // 결재 역할(DA)은 끝난 문서를 모두 본다 — 가장 최근
+      expect((await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who: 'tda' })).body).toMatchObject({ docId: 'REQ-2099-0002' });
+      expect((await req('GET', `/areas/${eHr}/versions`, { who: 'tview' })).body).toMatchObject({ items: [{ ver: 2 }, { ver: 1, docId: 'REQ-2099-0001' }] });
+    });
+
+    it('[ARCH-13.1] 다음 작업 버전 — 이미 열린 v2 200 created false · 확정 전 v2에서 409 not_confirmed · 없는 v9 404(F-505) · 행이 없으면 201', async () => {
+      const open = await req('POST', `/areas/${eHr}/versions/1/next`, { who: 'tmod', key: `k-${randomUUID()}` });
+      expect(open.status, JSON.stringify(open.body)).toBe(200);
+      expect(open.body).toEqual({ ver: 2, baseVer: 1, state: 'edit', rev: 1, created: false });
+      const nc = await req('POST', `/areas/${eHr}/versions/2/next`, { who: 'tmod', key: `k-${randomUUID()}` });
+      expect(nc.status).toBe(409);
+      expect(nc.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'not_confirmed', ver: 2, state: 'edit' } });
+      expect((await req('POST', `/areas/${eHr}/versions/9/next`, { who: 'tmod', key: `k-${randomUUID()}` })).status).toBe(404);
+      expect((await req('POST', `/areas/${eHr}/versions/1/next`, { who: 'tview', key: `k-${randomUUID()}` })).status).toBe(403);
+    });
+
+    it('[ARCH-13.1][TP2601-04] v2 신청 — 비교 기준 v1 해시 · 신청 시점 diffCount · 항목 add · change · del', async () => {
+      await edit(eHr, 2, (doc) => {
+        initDoc(doc, { systemCode: 'ERP', area: eHr, ver: 2 });
+        addEntity(doc, { id: 'e1', name: '사원정보', phys: 'TB_EMP', desc: '사원의 기본 정보를 담는 엔터티', attrs: [
+          { id: 'a1', name: '등록일시', phys: 'REG_DT', type: 'D', pk: true, nn: true, desc: '행을 등록한 일시(변경)' },
+          { id: 'a3', name: '등록자ID', phys: 'REG_ID', type: 'V', len: 20, desc: '행을 등록한 사람' },
+        ] });
+      });
+      const r = await submit('tmod', eHr, 2, await body(eHr, 2));
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      const [s] = await pg.db.select().from(SNAP).where(eq(SNAP.id, r.body.snapshotId as string));
+      expect(s).toMatchObject({ ver: 2, baseVer: 1, baseHash: snapHash });
+      const [d] = await pg.db.select({ m: D.submitMeta }).from(D).where(eq(D.id, r.body.docId as string));
+      expect((d!.m as { diffCount: { total: number; chgA: number; addA: number; delA: number } }).diffCount).toMatchObject({ chgA: 1, addA: 1, delA: 1 });
+      const it2 = await req('GET', `/approvals/${r.body.docId as string}/snapshot/items`, { who: 'tda' });
+      expect(it2.body).toMatchObject({ baseVer: 1, baseHash: `sha256:${snapHash}` });
+      expect((it2.body.items as Array<{ attr: string; change: string }>).map((x) => [x.attr, x.change])).toEqual([['등록일시', 'change'], ['등록자ID', 'add'], ['수정일시', 'del']]);
+      const ch = await req('GET', `/approvals/${r.body.docId as string}/snapshot/items?changed=true&q=REG_ID`, { who: 'tda' });
+      expect((ch.body.items as Array<{ attr: string }>).map((x) => x.attr)).toEqual(['등록자ID']);
+      // 회수 → 같은 내용 두 번째 신청: 새 사본 행(해시 같음 · 순번 다름)
+      const w = await req('POST', `/approvals/${r.body.docId as string}/withdraw`, { who: 'tmod', ifMatch: 1, body: { why: '다시 신청' } });
+      expect(w.status, JSON.stringify(w.body)).toBe(200);
+      await edit(eHr, 2, (doc) => { addEntity(doc, { id: 'tmp', name: '임시', phys: 'TB_TMP', desc: '곧 지움' }); });
+      await edit(eHr, 2, (doc) => { entitiesMap(doc).get('tmp')!.set('del', { at: new Date().toISOString(), by: 'tmod', grp: 'g1' }); });
+      const r2 = await submit('tmod', eHr, 2, await body(eHr, 2));
+      expect(r2.status, JSON.stringify(r2.body)).toBe(201);
+      expect(r2.body.snapshotHash).toBe(r.body.snapshotHash);
+      expect(r2.body.snapshotId).not.toBe(r.body.snapshotId);
+      expect(r2.body.frozenSeq).toBeGreaterThan(r.body.frozenSeq as number);
+      // 해시만으로 조회 — 결재 중 사본(새 것)이 회수 사본보다 먼저
+      const byHash = await req('GET', `/areas/${eHr}/versions/2/snapshot?hash=${encodeURIComponent(r.body.snapshotHash as string)}`, { who: 'tmod' });
+      expect(byHash.body).toMatchObject({ kind: 'review', meta: { id: r2.body.snapshotId } });
+      const ended = await req('GET', `/areas/${eHr}/versions/2/snapshot?snapshotId=${r.body.snapshotId as string}`, { who: 'tmod' });
+      expect(ended.body).toMatchObject({ kind: 'ended', docId: r.body.docId });
+      expect((await req('GET', `/areas/${eHr}/versions/2/snapshot?snapshotId=${r.body.snapshotId as string}&hash=sha256:${'0'.repeat(64)}`, { who: 'tmod' })).status).toBe(404);
+      expect((await req('GET', `/areas/${eHr}/versions/2/snapshot?hash=${encodeURIComponent(r.body.snapshotHash as string)}`, { who: 'tview' })).status).toBe(404);
+    });
+
+    it('[M-6] 설명 누락 엔터티 · 미등록 단어 속성 · 컬럼 물리명 중복 → 422 detail(name · std · struct) · unfreeze check_failed · 버전 edit · 고정 칸 비움', async () => {
+      await edit(ePay, 1, (doc) => {
+        initDoc(doc, { systemCode: 'ERP', area: ePay, ver: 1 });
+        addEntity(doc, { id: 'p1', name: '급여정보', phys: 'TB_PAY', desc: '', attrs: [
+          { id: 'q1', name: '등록일시', phys: 'REG_DT', type: 'D', pk: true, nn: true, desc: '행을 등록한 일시' },
+          { id: 'q2', name: '수정일시', phys: 'REG_DT', type: 'D', desc: '행을 수정한 일시' },
+          { id: 'q3', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10, desc: '고객을 구분하는 번호' },
+        ] });
+      });
+      const r = await submit('tmod', ePay, 1, await body(ePay));
+      expect(r.status, JSON.stringify(r.body)).toBe(422);
+      expect(r.body).toMatchObject({ code: 'VALIDATION_MODEL_CHECK', detail: { block: 3, stdJudged: true, syncBasis: 'none' } });
+      const items = (r.body.detail as { items: Array<{ grp: string; code: string; lvl: string }> }).items.filter((i) => i.lvl === 'block');
+      expect(items.map((i) => [i.grp, i.code])).toEqual([['name', 'entDef'], ['std', 'attrStd'], ['struct', 'dupCol']]);
+      expect(unfreezes(ePay)).toEqual(['check_failed']);
+      expect(await verRow(ePay)).toMatchObject({ state: 'edit', frozenSeq: null, freezeKey: null });
+      expect([await snapCount(ePay), await docCount(ePay)]).toEqual([0, 0]);
+      expect((await pg.db.select({ why: AE.why }).from(AE).where(eq(AE.act, '확정 신청 실패 — 고정 해제'))).some((a) => a.why.includes('VALIDATION_MODEL_CHECK'))).toBe(true);
+    });
+
+    it('[D-040] 다른 키 고정 중 → 409 FROZEN(RPC 안 부름) · expectedRev 다름 → 409 STALE · 고정 순번 > expectedSeq → 409 STALE(detail.frozenSeq) + 고정 풀림', async () => {
+      // 급여 영역을 통과하는 모델로 바꾼다(엔터티 정의 · 물리명)
+      await edit(ePay, 1, (doc) => {
+        const e = entitiesMap(doc).get('p1')!;
+        e.set('desc', '직원 급여의 지급 정보를 담는 엔터티');
+        const attrs = e.get('attrs') as Y.Map<Y.Map<unknown>>;
+        attrs.get('q2')!.set('phys', 'MDFCN_DT');
+        attrs.get('q3')!.set('del', { at: new Date().toISOString(), by: 'tmod', grp: 'g2' });
+      });
+      const at = new Date();
+      await pg.owner.db.update(MV).set({ frozenSeq: 0, frozenHash: 'f'.repeat(64), frozenAt: at, frozenBy: 'tmod2', freezeKey: 'other-key', freezeExpiresAt: new Date(at.getTime() + 600_000) })
+        .where(and(eq(MV.areaId, ePay), eq(MV.ver, 1)));
+      const n = calls.length;
+      const fz = await submit('tmod', ePay, 1, await body(ePay));
+      expect(fz.status).toBe(409);
+      expect(fz.body).toMatchObject({ code: 'CONFLICT_FROZEN' });
+      expect(calls.length).toBe(n);
+      // 목록 — 고정 정보는 누구에게나
+      expect((await req('GET', `/areas/${ePay}/versions`, { who: 'tview' })).body).toMatchObject({ items: [{ ver: 1, freeze: { state: 'frozen', seq: 0, by: 'tmod2' } }] });
+      await pg.owner.db.update(MV).set({ frozenSeq: null, frozenHash: null, frozenAt: null, frozenBy: null, freezeKey: null, freezeExpiresAt: null }).where(and(eq(MV.areaId, ePay), eq(MV.ver, 1)));
+      const rev = await submit('tmod', ePay, 1, await body(ePay, 1, { expectedRev: 99 }));
+      expect(rev.status).toBe(409);
+      expect(rev.body).toMatchObject({ code: 'CONFLICT_STALE_REVISION' });
+      const seq = await maxSeq(ePay, 1);
+      const st = await submit('tmod', ePay, 1, await body(ePay, 1, { expectedSeq: seq - 1 }));
+      expect(st.status, JSON.stringify(st.body)).toBe(409);
+      expect(st.body).toMatchObject({ code: 'CONFLICT_STALE_REVISION', detail: { frozenSeq: seq } });
+      expect(unfreezes(ePay)).toEqual(['check_failed', 'cancelled']);
+      expect(await verRow(ePay)).toMatchObject({ state: 'edit', frozenSeq: null, freezeKey: null });
+    });
+
+    it('[ARCH-13.1] collab 응답 없음 → 503 · 해시 불일치 → 500 · 커밋 직전 권한 회수 → 403 STALE — 각각 unfreeze 1회 · 행 0', async () => {
+      const before = unfreezes(ePay).length;
+      mode = 'hang';
+      const t0 = Date.now();
+      const hang = await submit('tmod', ePay, 1, await body(ePay));
+      mode = 'ok';
+      expect(hang.status, JSON.stringify(hang.body)).toBe(503);
+      expect(hang.body).toMatchObject({ code: 'SERVER_UNAVAILABLE' });
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(9_000);
+      expect(unfreezes(ePay).slice(before)).toEqual(['cancelled']);
+      mode = 'badHash';
+      const bad = await submit('tmod', ePay, 1, await body(ePay));
+      mode = 'ok';
+      expect(bad.status, JSON.stringify(bad.body)).toBe(500);
+      expect(unfreezes(ePay).slice(before)).toEqual(['cancelled', 'commit_failed']);
+      expect(await verRow(ePay)).toMatchObject({ state: 'edit', frozenSeq: null });
+      // 커밋 트랜잭션의 사용자 재검사 직전에 역할을 뺀다(다른 연결 — 커밋됨)
+      const hook = api.interleave('before', /from "iam"\."users".*for share/i, () => pg.owner.db.delete(UR).where(and(eq(UR.userId, 'tmod'), eq(UR.role, 'modeler'))));
+      const lost = await submit('tmod', ePay, 1, await body(ePay));
+      hook.off();
+      await pg.owner.db.insert(UR).values({ userId: 'tmod', role: 'modeler' });
+      expect(hook.fired).toBe(true);
+      expect(lost.status, JSON.stringify(lost.body)).toBe(403);
+      expect(lost.body).toMatchObject({ code: 'FORBIDDEN_STALE_PERMISSION' });
+      expect(unfreezes(ePay).slice(before)).toEqual(['cancelled', 'commit_failed', 'commit_failed']);
+      expect([await snapCount(ePay), await docCount(ePay)]).toEqual([0, 0]);
+      expect(await verRow(ePay)).toMatchObject({ state: 'edit', frozenSeq: null, freezeKey: null });
+      expect(calls.filter((c) => c.area === ePay).every((c) => c.idleInTx === 0)).toBe(true);
+    }, 60_000);
+
+    it('[ARCH-13.1] 권한 · 범위 — 범위 밖 모델러 403 SCOPE · 조회만 403 · 참조자 후보 밖 400 · 결재 공백 409', async () => {
+      expect((await submit('tother', ePay, 1, await body(ePay))).body).toMatchObject({ code: 'FORBIDDEN_SCOPE' });
+      expect((await submit('tview', ePay, 1, await body(ePay))).status).toBe(403);
+      const cc = await submit('tmod', ePay, 1, await body(ePay, 1, { cc: ['tother'] }));
+      expect(cc.status).toBe(400);
+      expect(cc.body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'cc' });
+      // 참조자 후보 — 그 시스템 담당만 · 나 제외 · 기본 = 기관 담당자
+      const cand = await req('GET', `/areas/${ePay}/cc-candidates`, { who: 'tmod' });
+      expect(cand.status).toBe(200);
+      const ids = (cand.body.items as Array<{ id: string }>).map((x) => x.id);
+      expect(ids).toEqual(expect.arrayContaining(['tda', 'town', 'tbiz', 'tmod2']));
+      expect(ids).not.toContain('tmod');
+      expect(ids).not.toContain('tother');
+      expect(cand.body.defaultIds).toEqual(['town']);
+      expect((await req('GET', `/areas/${eRq}/cc-candidates`, { who: 'tmod' })).status).toBe(403);
+    });
+  });
+
+  describe('마지막 승인 직전 재검사(§13.3)', () => {
+    it('[ARCH-13.3] 신청 뒤 연결 용어 신청이 반려됨 → 최종 승인 409 detail.recheck · 이력 recheck_fail · 버전 review 그대로 / 다시 진행 중이면 승인 → 확정', async () => {
+      // RQMS 대신 ERP 급여 영역 v1을 문서째 DB로(연결 용어 신청 표시가 있는 사본 — model-doc 사본에는 아직 표시 칸이 없어 직접 만든다)
+      await pg.owner.db.insert(D).values({ id: 'REQ-2099-0100', type: 'dict', step: 'da', line: ['da', 'final'], req: 'tda', key: 'dict:b-100', title: '용어 신청', why: '용어' } as never);
+      const bodyJson = {
+        schemaVer: 1, meta: { systemCode: 'ERP', area: ePay, ver: 1 }, relations: [], views: [], memos: [],
+        entities: [{ id: 'p1', name: '급여정보', phys: 'TB_PAY', desc: '직원 급여의 지급 정보를 담는 엔터티', ref: null, attrs: [
+          { id: 'q1', name: '등록일시', phys: 'REG_DT', type: 'D', len: null, scale: null, pk: true, nn: true, dom: null, desc: '행을 등록한 일시' },
+          { id: 'q3', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10, scale: null, pk: false, nn: false, dom: null, desc: '고객을 구분하는 번호' },
+        ] }],
+        extra: { attrs: { q3: { s: 'req', reqDoc: 'REQ-2099-0100' } } },
+      };
+      const hash = createHash('sha256').update('recheck-602').digest('hex');
+      const [s] = await pg.owner.db.insert(SNAP).values({ areaId: ePay, ver: 1, hash, body: bodyJson, seq: 0, by: 'tmod', origin: 'submit', checkVer: defaultCheckPolicy().ver }).returning({ id: SNAP.id });
+      await pg.owner.db.update(MV).set({ state: 'review', snapshotId: s!.id }).where(and(eq(MV.areaId, ePay), eq(MV.ver, 1)));
+      const meta = { v: 1, check: { block: 0, warn: 0, rulesVer: 3 }, rate: 100, bad: 0, exList: [], linkedReqs: [{ item: '급여정보.고객번호', entityId: 'p1', attrId: 'q3', docId: 'REQ-2099-0100' }], diffCount: null };
+      await pg.owner.db.insert(D).values({
+        id: 'REQ-2099-0101', type: 'model', step: 'final', line: ['da', 'final'], systemCode: 'ERP', req: 'tmod', key: `model:${ePay}`, area: ePay, modelVer: 1,
+        title: '급여 확정', why: '확정 신청', snapshotId: s!.id, snapshotHash: hash, submitMeta: meta, rev: 2,
+      } as never);
+      await pg.owner.db.insert(H).values([{ docId: 'REQ-2099-0101', step: 'da', act: 'submit', who: 'tmod', why: '확정 신청' }, { docId: 'REQ-2099-0101', step: 'da', act: 'approve', who: 'tda', why: '' }]);
+      // F-519 — 연결 사전 문서는 열람 판정을 통과한 사람에게만 docId · step
+      const asMod = await req('GET', '/approvals/REQ-2099-0101', { who: 'tmod' });
+      expect(asMod.body).toMatchObject({ linkedReqs: [{ item: '급여정보.고객번호', docId: null, step: null }], stepApprovers: 1 });
+      expect((await req('GET', '/approvals/REQ-2099-0101', { who: 'tda' })).body).toMatchObject({ linkedReqs: [{ docId: 'REQ-2099-0100', step: 'da' }] });
+      // 연결 신청 반려 → 재검사 막음
+      await pg.owner.db.update(D).set({ step: 'rejected', doneAt: new Date() }).where(eq(D.id, 'REQ-2099-0100'));
+      const no = await req('POST', '/approvals/REQ-2099-0101/approve', { who: 'town', ifMatch: 2, body: {} });
+      expect(no.status, JSON.stringify(no.body)).toBe(409);
+      expect(no.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { recheck: [{ key: '급여정보.고객번호' }] } });
+      expect((await pg.db.select({ act: H.act }).from(H).where(eq(H.docId, 'REQ-2099-0101')).orderBy(H.id)).map((h) => h.act)).toEqual(['submit', 'approve', 'recheck_fail']);
+      expect(await verRow(ePay)).toMatchObject({ state: 'review' });
+      expect((await pg.db.select({ step: D.step, rev: D.rev }).from(D).where(eq(D.id, 'REQ-2099-0101')))[0]).toMatchObject({ step: 'final', rev: 2 });
+      // 다시 진행 중 → 통과
+      await pg.owner.db.update(D).set({ step: 'da', doneAt: null }).where(eq(D.id, 'REQ-2099-0100'));
+      const ok = await req('POST', '/approvals/REQ-2099-0101/approve', { who: 'town', ifMatch: 2, body: {} });
+      expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+      expect(await verRow(ePay)).toMatchObject({ state: 'confirmed' });
+    });
+
+    it('[ARCH-13.2] 제출 사본 항목 — 이전 판(legacy) 사본은 줄 없음 · 사전 문서 404', async () => {
+      const [s] = await pg.owner.db.insert(SNAP).values({ areaId: eRq, ver: 1, hash: 'd'.repeat(64), body: {}, seq: 0, by: 'tother', origin: 'legacy', checkVer: null }).returning({ id: SNAP.id });
+      await pg.owner.db.insert(D).values({
+        id: 'REQ-2099-0200', type: 'model', step: 'done', line: ['da', 'final'], systemCode: 'RQMS', req: 'tother', key: `model:${eRq}`, area: eRq, modelVer: 1,
+        title: '옛 문서', why: '이전 판', snapshotId: s!.id, snapshotHash: 'd'.repeat(64), doneAt: new Date(),
+      } as never);
+      const r = await req('GET', '/approvals/REQ-2099-0200/snapshot/items', { who: 'tother' });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toMatchObject({ items: [], total: 0, baseVer: null });
+      expect((await req('GET', '/approvals/REQ-2099-0100/snapshot/items', { who: 'tda' })).status).toBe(404);
+      expect((await req('GET', '/approvals/NOPE-1/snapshot/items', { who: 'tda' })).status).toBe(404);
+    });
+  });
+});
