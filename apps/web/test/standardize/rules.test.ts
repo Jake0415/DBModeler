@@ -11,7 +11,6 @@ import {
   rowMatches,
   safeBack,
   excludedAll,
-  staleInputs,
   stateFailure,
   termRequestItems,
   wasDiff,
@@ -144,32 +143,5 @@ describe('결과 문구 · 실패 해석', () => {
     expect(stateFailure(403, { code: 'FORBIDDEN_STALE_PERMISSION', message: 'm' })).toEqual({ text: '권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요', readOnly: true });
     expect(stateFailure(403, { code: 'FORBIDDEN', message: 'm' })?.readOnly).toBe(true);
     expect(stateFailure(500, { code: 'SERVER_INTERNAL', message: 'm' })).toBeNull();
-  });
-});
-
-describe('수정 4 — 요청은 보낼 때의 입력으로: 대조 입력 전부(staleInputs)', () => {
-  const g = { itemId: 'g1', action: 'relink' as const, termId: 'T-500' };
-  const x = { itemId: 'at4', action: 'keep_ex' as const, why: '외부 연계' };
-  const w = { itemId: 'at7', action: 'wait_term' as const, docId: 'REQ-7' };
-  it('[TP2504-01] 처리 방법 — relink → request_term이면 그 행', () => {
-    expect(staleInputs([g, x], [{ itemId: 'g1', action: 'request_term' }, x], false)).toEqual(['g1']);
-  });
-  it('[TP2504-01] 고른 용어 — termId가 다르면 그 행', () => {
-    expect(staleInputs([g], [{ ...g, termId: 'T-502' }], false)).toEqual(['g1']);
-  });
-  it('[TP2504-01] 사유 — why가 다르면 그 행', () => {
-    expect(staleInputs([x], [{ ...x, why: '외부 연계 2' }], false)).toEqual(['at4']);
-  });
-  it('[TP2504-01] 신청 문서 — docId가 다르면 그 행', () => {
-    expect(staleInputs([w], [{ ...w, docId: 'REQ-8' }], false)).toEqual(['at7']);
-  });
-  it('[TP2504-01] 고른 행 — exact면 새로 고른 행 · 뺀 행도 다름, exact 아니면(보낸 일부) 보낸 행만 봄', () => {
-    expect(staleInputs([g, x], [g], true)).toEqual(['at4']);
-    expect(staleInputs([g], [g, x], true)).toEqual(['at4']);
-    expect(staleInputs([g], [g, x], false)).toEqual([]);
-  });
-  it('[TP2504-01] 적용 순서가 신청 행을 wait_term(+ 접수 문서)으로 바꾼 것은 같은 입력 · 그대로면 빈 목록', () => {
-    expect(staleInputs([{ itemId: 'E2', action: 'wait_term', docId: 'REQ-9' }], [{ itemId: 'E2', action: 'request_term' }], false)).toEqual([]);
-    expect(staleInputs([g, x, w], [g, x, w], true)).toEqual([]);
   });
 });
