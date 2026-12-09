@@ -234,6 +234,7 @@
         "BH-model-245":  { "decision":  "Q-4" },
         "BH-model-462":  { "decision":  "Q-4" },
         "BH-model-476":  { "decision":  "Q-4" },
+        "BH-model-408":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강(F-756 · D-091)" ] },
         "BH-ops-status-005":  { "decision":  "Q-4" },
         "BH-outputs-026":  { "decision":  "Q-4" },
         "BH-rules-051":  { "decision":  "Q-4" },
