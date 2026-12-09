@@ -4,12 +4,13 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { Area, WorkState } from '@neodb/api-client';
+import * as Y from 'yjs';
 import { renderApp } from './render';
 import { area, fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
 import { emptySnapshot, installFlowFakes, resetFlowSize, sampleSnapshot, useMemoryPort } from './modelFixtures';
 import type { MemoryPortOptions } from '../src/pages/model/collabPort';
-import { WORK_FAIL, WORK_PENDING, WORK_STALE } from '../src/pages/model/workRules';
+import { WORK_CHECKED, WORK_FAIL, WORK_PENDING, WORK_STALE } from '../src/pages/model/workRules';
 
 beforeAll(() => installFlowFakes());
 let restores: Array<() => void> = [];
@@ -202,5 +203,75 @@ describe('권한(R-17)', () => {
     expect(toasts()).toContain(why);
     expect(dlg('작업 완료 표시')).toBeNull();
     expect(puts).toEqual([]);
+  });
+});
+
+describe('수정 1(T-P2-G6F12c 리뷰)', () => {
+  it('[BH-model-530] TPG6F12C-01 확인 창을 연 뒤 엔터티 수가 같은 편집(이름)이 저장되면 [확인]해도 PUT 0회 · 다시 확인 안내', async () => {
+    const { puts, control } = await open(A());
+    await waitFor(() => expect(btn()!.textContent).toBe('작업 완료 표시'));
+    fireEvent.click(btn()!);
+    const d = dlg('작업 완료 표시')!;
+    act(() => control.remote((doc) => (doc.getMap('entities').get('e-cust') as Y.Map<unknown>).set('name', '고객(수정)')));
+    fireEvent.click(within(d).getByRole('button', { name: '작업 완료 표시' }));
+    await waitFor(() => expect(toasts()).toContain('확인 창을 연 뒤 모델이나 작성 상태가 바뀌었습니다 — 최신 요약으로 다시 표시하세요'));
+    expect(puts).toEqual([]);
+    expect(ver().textContent).toBe('v3 · 작업 중');
+  });
+  it('[BH-model-532] TPG6F12C-02 다른 탭에서 완료로 바뀜 → 포커스 복귀 · 첫 편집 = 편집 시작 확인(영역을 다시 읽음)', async () => {
+    let srv: WorkState | null = W('doing', 1);
+    const s = await open(A({}, W('doing', 1)), { area: () => A({}, srv) });
+    await waitFor(() => expect(ver().textContent).toBe('v3 · 작업 중'));
+    srv = W('done', 2, { doneAt: '2026-12-08T00:00:00.000Z' });
+    const n0 = s.areaReads();
+    act(() => void window.dispatchEvent(new Event('focus')));
+    fireEvent.click($('#n-e-cust')!);
+    fireEvent.keyDown($('#cv')!, { key: 'ArrowDown', shiftKey: true });
+    await waitFor(() => expect(dlg('작업 완료를 풀까요?')).not.toBeNull());
+    expect(s.areaReads()).toBeGreaterThan(n0);
+    expect(dlg('작업 완료를 풀까요?')!.textContent).toContain('작업 완료로 표시돼 있습니다(2026-12-08)');
+    expect(s.puts).toEqual([]);
+  });
+  it('[BH-model-532] TPG6F12C-02 보이게 될 때도 다시 읽고, 서버가 그대로 작업 중이면 확인 한 번 뒤 편집은 막히지 않음', async () => {
+    const s = await open(A({}, W('doing', 1)), { area: () => A({}, W('doing', 1)) });
+    await waitFor(() => expect(ver().textContent).toBe('v3 · 작업 중'));
+    const n0 = s.areaReads();
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await waitFor(() => expect(s.areaReads()).toBeGreaterThan(n0));
+    const n1 = s.areaReads();
+    fireEvent.click($('#n-e-cust')!);
+    fireEvent.keyDown($('#cv')!, { key: 'ArrowDown', shiftKey: true });
+    fireEvent.keyDown($('#cv')!, { key: 'ArrowDown', shiftKey: true });
+    await waitFor(() => expect(s.control.saves).toBeGreaterThan(0));
+    expect(dlg('작업 완료를 풀까요?')).toBeNull();
+    expect(s.areaReads()).toBe(n1);
+  });
+  it('[BH-model-532] TPG6F12C-02 확인 중에 한 편집은 막고, 서버가 작업 중이면 ‘하려던 편집을 다시 하세요’ · 확인은 한 번만', async () => {
+    const s = await open(A({}, W('doing', 1)), { area: () => A({}, W('doing', 1)) });
+    await waitFor(() => expect(ver().textContent).toBe('v3 · 작업 중'));
+    const n0 = s.areaReads();
+    fireEvent.click($('#n-e-cust')!);
+    act(() => void window.dispatchEvent(new Event('focus')));
+    act(() => void window.dispatchEvent(new Event('focus')));
+    fireEvent.keyDown($('#cv')!, { key: 'ArrowDown', shiftKey: true });
+    fireEvent.keyDown($('#cv')!, { key: 'ArrowDown', shiftKey: true });
+    await waitFor(() => expect(toasts()).toContain(WORK_CHECKED));
+    expect(s.areaReads()).toBe(n0 + 1);
+    expect(dlg('작업 완료를 풀까요?')).toBeNull();
+    expect(s.control.saves).toBe(0);
+    fireEvent.keyDown($('#cv')!, { key: 'ArrowDown', shiftKey: true });
+    await waitFor(() => expect(s.control.saves).toBeGreaterThan(0));
+    expect(s.puts).toEqual([]);
+  });
+  it('[BH-model-530] TPG6F12C-03 세션 잠금(stale-tab · revoked · next · area-gone) 뒤 #work-done 없음', async () => {
+    for (const reason of ['stale-tab', 'revoked', 'next', 'area-gone'] as const) {
+      const { control } = await open(A());
+      await waitFor(() => expect(btn()).not.toBeNull());
+      act(() => control.lock(reason));
+      await waitFor(() => expect(btn(), reason).toBeNull());
+      cleanup();
+      restores.forEach((r) => r());
+      restores = [];
+    }
   });
 });

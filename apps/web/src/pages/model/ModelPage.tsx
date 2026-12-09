@@ -47,6 +47,8 @@ import {
   WORK_UNDO_FAIL,
   WORK_UNDONE,
   WORK_UNDONE_EDIT,
+  WORK_CHECKED,
+  docRevOf,
   isServerPending,
   isWorkDone,
   workAskBody,
@@ -380,7 +382,46 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   }, [workKey]); // workKey가 바뀔 때만(같은 값의 새 객체로 덮지 않음)
   const entsNow = () => view.get().entities.filter((e) => !e.ref).length;
   const [workAsk, setWorkAsk] = useState(false);
-  const [doneAsk, setDoneAsk] = useState<{ rev: number; ents: number } | null>(null);
+  const [doneAsk, setDoneAsk] = useState<{ rev: number; ents: number; doc: string } | null>(null);
+  /*
+   * TPG6F12C-02: 다른 탭 · 창에서 작성 상태가 바뀌어도 이 화면에는 알림이 오지 않는다(공동 편집 통로로 알리는 것은 F-716 — 서버 몫).
+   * 창에 포커스가 돌아오거나 보이게 되면 영역을 다시 읽어 서버 값으로 맞춘다. 그 확인이 진행 중일 때 편집이 오면 편집을 막고
+   * 확인이 끝난 뒤 작업 완료면 ‘작업 완료를 풀까요?’를 띄운다(확인은 진행 중 한 번만 — 편집마다 부르지 않는다).
+   */
+  const workCheck = useRef<Promise<void> | null>(null);
+  const workSync$ = useRef<() => Promise<void>>(async () => {});
+  workSync$.current = () => {
+    if (workCheck.current) return workCheck.current;
+    const key = [...CATALOG_KEY, 'area', area.id];
+    const ver = area.version.ver;
+    const p = qc
+      .invalidateQueries({ queryKey: key })
+      .then(() => {
+        const a = qc.getQueryData<Area>(key);
+        if (!a || a.version.ver !== ver) return;
+        const w = a.version.work;
+        // 이 화면이 방금 PUT으로 받은 값보다 오래된 값이면 덮지 않는다
+        if ((w?.rev ?? 0) >= workRevOf(work$.current, ver)) setWorkRec(w);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        workCheck.current = null;
+      });
+    workCheck.current = p;
+    return p;
+  };
+  useEffect(() => {
+    if (perf || snapRO !== null) return;
+    const on = () => {
+      if (document.visibilityState !== 'hidden') void workSync$.current();
+    };
+    window.addEventListener('focus', on);
+    document.addEventListener('visibilitychange', on);
+    return () => {
+      window.removeEventListener('focus', on);
+      document.removeEventListener('visibilitychange', on);
+    };
+  }, [perf, snapRO]);
   const workBusy = useRef(false);
   /** PUT …/work — 성공이면 true. 실패 갈래는 workFailure: 다른 곳에서 바뀜 = 서버 값으로 맞춤 · 잠김 = 영역(버전 상태)을 다시 읽음 · 그 밖 = 실패 알림 */
   const putWork = async (st: WorkSetSt, failText?: string): Promise<boolean> => {
@@ -409,8 +450,18 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   /** 작업 완료 버전에서 편집을 시작하면 — 하려던 편집은 막고 ‘작업 완료를 풀까요?’(목업 workAsk) */
   const guard = (): boolean => {
     if (!guardBase()) return false;
-    if (perf || snapRO !== null || !isWorkDone(area.version, work$.current, entsNow())) return true;
-    setWorkAsk(true);
+    if (perf || snapRO !== null) return true;
+    if (isWorkDone(area.version, work$.current, entsNow())) {
+      setWorkAsk(true);
+      return false;
+    }
+    const pending = workCheck.current;
+    if (!pending) return true;
+    // 서버 작성 상태 확인 중(포커스 복귀 직후) — 하려던 편집은 막고, 끝난 뒤 작업 완료면 확인을 띄운다(목업 workAsk처럼 편집은 다시 하게 한다)
+    void pending.then(() => {
+      if (isWorkDone(area.version, work$.current, entsNow())) setWorkAsk(true);
+      else toast(WORK_CHECKED, 'info');
+    });
     return false;
   };
   /** 되돌리기 · 다시 실행 — 쓰기 확인 + 그 뒤 다른 사람이 같은 항목을 고쳤으면 되돌리지 않음(TP2406-03) */
@@ -1197,7 +1248,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const bandLive = snapRO === null && (confirm.view.kind === 'work' || confirm.view.kind === 'review' || confirm.view.kind === 'confirmed');
   const ck = confirm.items ? checkCounts(confirm.items) : { block: 0, warn: 0 };
   // 작성 상태 머리(FB-3): 배지 ‘v<n> · <작성 상태>’ · #work-done — 사본 보기 · 성능 시험 화면은 잠금 배지 그대로(목업 drawWorkBar SNAP · DEMO)
-  const wbIn = { version: area.version, work: workRec, ents: own.length, access, off: area.off, snap: snapRO !== null || perf, locked: false };
+  const wbIn = { version: area.version, work: workRec, ents: own.length, access, off: area.off, snap: snapRO !== null || perf, locked: !!state.lock };
   const wb = workButton(wbIn);
   const onWorkBtn = () => {
     if (wb?.why) return toast(wb.why, 'info');
@@ -1207,7 +1258,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
       return;
     }
     if (isServerPending(session.getState())) return toast(WORK_PENDING, 'danger');
-    setDoneAsk({ rev: workRevOf(work$.current, area.version.ver), ents: entsNow() });
+    setDoneAsk({ rev: workRevOf(work$.current, area.version.ver), ents: entsNow(), doc: docRevOf(doc) });
   };
   const workHead: WorkHead = { badge: wbIn.snap ? null : workBadge(area.version, workRec, own.length), btn: wb ? { ...wb, onClick: onWorkBtn } : null };
   const verState = confirm.cur && confirm.cur.ver === area.version.ver ? confirm.cur.state : area.version.state;
@@ -1431,7 +1482,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
             if (!guardBase()) return;
             if (isServerPending(session.getState())) return toast(WORK_PENDING, 'danger');
             // 창을 연 뒤 모델 · 작성 상태가 바뀌었으면 실행하지 않음(목업 F3-06)
-            if (workRevOf(work$.current, area.version.ver) !== ask.rev || entsNow() !== ask.ents) return toast('확인 창을 연 뒤 모델이나 작성 상태가 바뀌었습니다 — 최신 요약으로 다시 표시하세요', 'info');
+            if (workRevOf(work$.current, area.version.ver) !== ask.rev || entsNow() !== ask.ents || docRevOf(doc) !== ask.doc) return toast('확인 창을 연 뒤 모델이나 작성 상태가 바뀌었습니다 — 최신 요약으로 다시 표시하세요', 'info');
             void putWork('done').then((ok) => ok && toast(workDoneToast(area.version.ver), 'success'));
           }}
           body={
