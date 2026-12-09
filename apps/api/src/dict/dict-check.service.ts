@@ -1,18 +1,33 @@
+import { createHash } from 'node:crypto';
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { apiError, type Actor, type DictChangeRow } from '@neodb/domain';
 import { listDictChanges } from '@neodb/db';
 import { canUser, dictChangeFields, dictChangeSince, hasBlocking, type PermId } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { DB, type Db } from '../common/db.provider.js';
-import { AppError } from '../common/errors.js';
+import { AppError, fail } from '../common/errors.js';
 import { loadRulesCtx } from '../approvals/approvals.sql.js';
-import { loadCheckEnv, runChecks } from './dict-check.ctx.js';
+import { loadCheckContext, loadCheckEnv, runChecks, type CheckContext } from './dict-check.ctx.js';
 import { parseChangesQuery, parseCheckRequest } from './dict-check.input.js';
 
 const forbidden = (code: 'FORBIDDEN' | 'FORBIDDEN_STALE_PERMISSION', perm: PermId, roles: string, action: string) => {
   const e = apiError(code, { roles, action });
   return new AppError(HttpStatus.FORBIDDEN, e.code, e.message, undefined, { perm });
 };
+
+/** system 쿼리 형식(조각 dictionaryGetCheckContext — 시스템 코드) */
+const SYSTEM_RE = /^[A-Z][A-Z0-9]{1,9}$/;
+
+/** 약한 ETag — 응답 본문(JSON)의 SHA-256. 본문은 정해진 순서로 조립하므로(사전 id 순 · 문서 신청 순) 같은 문맥이면 같은 값 */
+export function contextEtag(body: unknown): string {
+  return `W/"${createHash('sha256').update(JSON.stringify(body)).digest('base64url')}"`;
+}
+/** If-None-Match가 지금 ETag와 같은지 — 쉼표 목록 · '*' · 약한 비교(W/ 접두는 무시) */
+export function etagMatches(header: string | undefined, etag: string): boolean {
+  if (!header) return false;
+  const bare = (v: string) => v.trim().replace(/^W\//, '');
+  return header.split(',').some((v) => v.trim() === '*' || bare(v) === bare(etag));
+}
 
 /**
  * 사전 신청 미리 검사 · 변경 내역(T-P2-202b, D-036) — 계약 조각 dict-changes.openapi.json.
@@ -32,6 +47,30 @@ export class DictCheckService {
     const env = await loadCheckEnv(this.db, me, rctx, input.items, input.docId);
     const results = runChecks(input.items, env);
     return { policyVer: env.ctx.policy!.ver, blocking: results.some((r) => hasBlocking(r.problems)), results };
+  }
+
+  /**
+   * GET /dictionary/check-context — 화면이 입력 중 checkItem을 돌릴 검사 문맥(계약 조각 dict-check-context.openapi.json, T-P2-G6F14).
+   * 권한 dict.request(가드 + 지금 DB의 사용자로 재검사). system = 형식 400 → 범위 밖 · 없는 시스템은 구별 없이 403 FORBIDDEN_SCOPE(존재를 드러내지 않는다 — 조회 범위 model.view).
+   * 읽기만(문서 · 감사 없음). body null = If-None-Match가 같아 304.
+   */
+  async checkContext(actor: Actor, query: Record<string, unknown>, ifNoneMatch: string | undefined): Promise<{ etag: string; body: CheckContext | null }> {
+    if (!canUser(baseCtx(), actor, 'dict.request')) throw forbidden('FORBIDDEN', 'dict.request', '모델러 · 업무 담당자 · DA', '사전 신청');
+    const raw = query.system;
+    let system: string | undefined;
+    if (raw !== undefined && raw !== '') {
+      if (typeof raw !== 'string' || !SYSTEM_RE.test(raw)) throw fail('VALIDATION_FORMAT', { label: '시스템 코드' }, { field: 'system' });
+      system = raw;
+    }
+    const { ctx: rctx, users } = await loadRulesCtx(this.db);
+    const me = users.get(actor.id);
+    if (!me || !canUser(rctx, me, 'dict.request')) throw forbidden('FORBIDDEN_STALE_PERMISSION', 'dict.request', '모델러 · 업무 담당자 · DA', '사전 신청');
+    // 범위 판정이 먼저(범위 밖이면 있는지 보지 않는다) — 범위 안인데 없는 코드도 같은 403
+    if (system && !canUser(rctx, me, 'model.view', { system })) throw fail('FORBIDDEN_SCOPE', { action: '사전 검사 문맥 조회' });
+    const body = await loadCheckContext(this.db, me, rctx, system);
+    if (system && body.sysName[system] === undefined) throw fail('FORBIDDEN_SCOPE', { action: '사전 검사 문맥 조회' });
+    const etag = contextEtag(body);
+    return { etag, body: etagMatches(ifNoneMatch, etag) ? null : body };
   }
 
   /** GET /dictionary/changes — 반영된 사전 변경(원천 appr.doc_items · documents — @neodb/db listDictChanges), 칸별 전후는 dictChangeFields */

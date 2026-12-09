@@ -20,7 +20,7 @@ import {
 import {
   DOC_COLS, LIST_ORDER, afterCursor, loadDoc, loadHist, loadItems, loadPolicy, loadRulesCtx, modelFieldsOf, nextApprDocId, toApprovalDoc, visibilitySql, type DocRow, type HistRow, type ItemRow, type PolicyRow,
 } from './approvals.sql.js';
-import { APPR_ITEM_CHECK, itemCheckFail, type ItemCheckPort } from './item-check.port.js';
+import { APPR_ITEM_CHECK, isOpenClash, itemCheckFail, warnsOf, type ItemCheckPort } from './item-check.port.js';
 import { APPR_MODEL_EFFECTS, type ModelEffectDoc, type ModelEffectsPort } from './model-effects.js';
 
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(세션이 없으면 null) */
@@ -56,6 +56,34 @@ const STEP_NAME: Record<string, string> = { da: 'DA 승인', biz: '업무 검토
 export const SELF_NO_FINAL_MSG = '자기 승인은 신청자가 아닌 최종 승인자가 있을 때만 할 수 있습니다 — 다른 DA가 승인하거나 기관 담당자를 지정하세요';
 /** 자기 승인 비허용 정책에서 자기 문서 승인 — 목업 approvals.html 868줄 */
 export const SELF_OFF_MSG = '자기 승인이 비허용으로 바뀌었습니다 — 승인하지 않았습니다. 같은 단계의 다른 결재자가 승인합니다';
+
+/** 먼저 들어온 다른 신청과 겹침 — 목업 dictionary.html 702줄 문구 그대로. 409 CONFLICT_DUPLICATE(approvalsCreate x-errors 안 — 새 코드 없음), detail.items = 겹친 항목 키 */
+export function submitClash(names: readonly string[], keys: readonly string[]): AppError {
+  return new AppError(ERRORS.CONFLICT_DUPLICATE.status, 'CONFLICT_DUPLICATE', `다른 신청이 먼저 들어왔습니다 — ${names.join(', ')}. 그 항목을 바구니에서 빼고 다시 신청하세요`, 'items', { items: [...keys] });
+}
+/** 섞인 막음(400) 안에서 예약만 겹친 항목의 이유 — 409 문구(목업 dictionary.html 702줄)와 같은 말 */
+export const RESERVED_CLASH_MSG = '다른 신청이 먼저 들어왔습니다 — 이 항목을 바구니에서 빼고 다시 신청하세요';
+/** 자기 승인 감사 종류(목업 approvals.html 143줄 — ‘사유는 결재 이력과 감사 로그에 ‘자기 승인’으로 남습니다’) */
+export const SELF_APPROVE_AUDIT = '자기 승인';
+/** doc_items.after에만 두는 서버 칸 — 응답 after에는 싣지 않는다(닫힌 계약. 최상위 warnAtSubmit 노출은 계약 작업 G6F15 뒤) */
+export const AFTER_WARN_KEY = 'warnAtSubmit';
+/** 응답용 after — 서버 칸(warnAtSubmit)을 뺀다 */
+export function publicAfter(after: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (!after || !(AFTER_WARN_KEY in after)) return after;
+  const { [AFTER_WARN_KEY]: _warn, ...rest } = after;
+  return rest;
+}
+/**
+ * 신청 시점 경고 목록(목업 createDoc warnAtSubmit [{ name, problems }]) — 문서 항목에 저장한 값에서. 반려된 항목도 그대로(신청 당시 기록).
+ * 지금은 응답에 싣지 않는다 — ApprovalDetail.warnAtSubmit 칸이 계약(G6F15)에 생기면 detail()이 이 함수 결과를 싣는다.
+ */
+export function warnAtSubmitOf(items: ReadonlyArray<{ key: string; name: string; after: Record<string, unknown> | null }>): Array<{ key: string; name: string; problems: string[] }> {
+  return items.flatMap((x) => {
+    const w = x.after?.[AFTER_WARN_KEY];
+    const problems = Array.isArray(w) ? w.filter((m): m is string => typeof m === 'string') : [];
+    return problems.length ? [{ key: x.key, name: x.name, problems }] : [];
+  });
+}
 
 const iso = (d: Date | string | null): string | null => (d === null ? null : d instanceof Date ? d.toISOString() : new Date(d).toISOString());
 const notFound = () => fail('NOT_FOUND');
@@ -189,7 +217,7 @@ export class ApprovalsService {
       ...model,
       stepApprovers,
       why: d.why, cc: [...d.cc],
-      items: items.map((x) => ({ key: x.key, seq: x.seq, kind: x.kind, op: x.op, itemId: x.itemId, itemVer: x.itemVer, name: x.name, abbr: x.abbr, before: x.before, after: x.after, dep: [...x.dep], status: x.status, rejectWhy: x.rejectWhy })),
+      items: items.map((x) => ({ key: x.key, seq: x.seq, kind: x.kind, op: x.op, itemId: x.itemId, itemVer: x.itemVer, name: x.name, abbr: x.abbr, before: x.before, after: publicAfter(x.after), dep: [...x.dep], status: x.status, rejectWhy: x.rejectWhy })),
       history: hist.map((h) => {
         const whoName = names.get(h.who);
         return {
@@ -251,14 +279,31 @@ export class ApprovalsService {
         const [open] = await tx.select({ id: D.id }).from(D).where(and(eq(D.key, docKey), inArray(D.step, [...APPR_REVIEW_STEPS])));
         if (open) throw fail('CONFLICT_DUPLICATE', { label: '바구니 신청' }, { field: 'basket' });
         // ⑤ 다른 진행 중 신청이 예약한 항목 · 수정 항목 버전
+        //    예약 겹침은 바로 던지지 않는다 — ⑥의 형식 · 규칙 막음과 함께 판정한다(TPG6F11-04, 목업 dictionary.html 693 ~ 702줄: 막음이 먼저, 충돌은 그 다음)
         const dup = await this.reservedKeys(tx, keys);
-        if (dup.length) throw fail('CONFLICT_DUPLICATE', { label: '진행 중 신청 항목' }, { field: 'items', detail: { items: dup } });
         const { stale, before } = await this.editState(tx, keys.filter(({ k }) => k.res === 'edit').map(({ it, k }) => ({ key: it.key, k: k as Extract<ReservationKey, { res: 'edit' }> })));
-        if (stale.length) throw fail('CONFLICT_STALE_REVISION', undefined, { field: 'items', detail: { items: stale } });
+        if (stale.length && !dup.length) throw fail('CONFLICT_STALE_REVISION', undefined, { field: 'items', detail: { items: stale } });
         // ⑥ 신청 검사(D-036 · T-P2-202b — rules checkItem, 미리 검사와 같은 ctx · 같은 트랜잭션). 예약 겹침 · 버전(409, 계약 그대로) 뒤에 —
         //    막음이면 400 VALIDATION_FORMAT(field items, detail.items = 항목별 문제 — approvalsCreate x-errors 안, 새 코드 없음)
-        const blocked = await this.itemCheck.check(tx, me, ctx, input.items);
-        if (blocked.length) throw itemCheckFail(blocked);
+        //    단, 막음이 ‘다른 신청이 같은 이름을 먼저 올림’뿐인 항목은 형식 오류가 아니라 충돌 — 409 CONFLICT_DUPLICATE(BH-dictionary-198)
+        const checked = await this.itemCheck.checkAll(tx, me, ctx, input.items);
+        const blocked = checked.filter((r) => r.problems.some((p) => p.lvl === 'block'));
+        // 형식 · 규칙 막음(‘같은 항목 신청 중’이 아닌 막음)이 하나라도 있으면 400 — 예약 겹침이 함께 있어도(TPG6F11-04)
+        //   이때 예약만 겹친 항목(수정 대상 — 신청 검사에는 안 잡힌다)도 같은 400의 항목 목록에 ‘다른 신청이 먼저’ 이유로 싣는다(TPG6F11-R1-02 — 화면이 항목마다 이유를 보인다)
+        if (blocked.some((b) => b.problems.some((p) => p.lvl === 'block' && !isOpenClash(p)))) {
+          const byBlocked = new Map(blocked.map((b) => [b.key, b]));
+          throw itemCheckFail(input.items.flatMap((x) => {
+            const b = byBlocked.get(x.key);
+            if (b) return [b];
+            return dup.includes(x.key) ? [{ key: x.key, problems: [{ f: 'name', msg: RESERVED_CLASH_MSG, lvl: 'block' as const }] }] : [];
+          }));
+        }
+        // 남은 막음은 모두 ‘다른 신청이 먼저’ — 예약 겹침(같은 이름 · 약어 / 같은 수정 대상) + 같은 이름 신청 중. 항목 순서대로 한 번씩
+        const clashKeys = input.items.map((x) => x.key).filter((k) => dup.includes(k) || blocked.some((b) => b.key === k));
+        if (clashKeys.length) throw submitClash(clashKeys.map((k) => byKey.get(k)?.name ?? k), clashKeys);
+        if (stale.length) throw fail('CONFLICT_STALE_REVISION', undefined, { field: 'items', detail: { items: stale } });
+        // 신청 시점 경고(막음 없이 통과한 항목의 경고 — BH-dictionary-197). 문서 항목 after.warnAtSubmit에 남긴다(마이그레이션 없음 — dupReason과 같은 자리)
+        const warns = warnsOf(checked);
         // ⑦ 쓰기 — 문서 · 항목 · 예약 · 신청 이력 · 감사 · 알림 outbox(한 트랜잭션)
         const id = await this.nextDocId(tx);
         await tx.insert(D).values({ id, type: 'dict', step: 'da', line, systemCode: null, policyVer: policy.ver, req: me.id, cc: input.cc, key: docKey, area: null, title: input.title, why: input.why });
@@ -266,7 +311,8 @@ export class ApprovalsService {
           const src = byKey.get(it.key)!;
           return {
             docId: id, key: it.key, seq: i + 1, kind: it.kind, op: it.op, itemId: it.id ?? null, itemVer: it.ver ?? null, name: it.name, abbr: it.abbr ?? '',
-            after: { ...(src.after ?? {}), ...(src.dom ? { dom: src.dom } : {}), ...(src.parts ? { parts: src.parts } : {}), ...(src.dupReason ? { dupReason: src.dupReason } : {}) },
+            // 입력 after의 예약 칸(warnAtSubmit)은 버린다 — 신청 시점 경고는 서버 검사 결과로만(TPG6F11-08)
+            after: { ...(publicAfter(src.after ?? null) ?? {}), ...(src.dom ? { dom: src.dom } : {}), ...(src.parts ? { parts: src.parts } : {}), ...(src.dupReason ? { dupReason: src.dupReason } : {}), ...(warns.has(it.key) ? { [AFTER_WARN_KEY]: warns.get(it.key)! } : {}) },
             before: before.get(it.key) ?? null, dep: it.dep ?? [],
           };
         }));
@@ -407,30 +453,37 @@ export class ApprovalsService {
         const self = me.id === d.req;
         throw denyError(r.reason, { act, self, selfOff: ctx.org.selfAppr === false, selfHasFinal: self ? selfApprovalHasFinal(ctx, flow, me) : true, step: d.step, rev: Number(d.rev) });
       }
+      /** 재검사 실패 — 반영 · 전이 없이 이력(recheck_fail) · 감사만 남긴다(단계 · rev 그대로, 목업 ‘재검사 실패. 승인 취소’) */
+      const recheckFail = async (problems: ApplyProblem[]) => {
+        const why = problems.map((p) => `${p.key}: ${p.message}`).join(' · ').slice(0, 1000) || '재검사 실패';
+        await tx.insert(H).values({ docId: d.id, step: d.step, act: 'recheck_fail', who: me.id, forId: r.forId, self: r.self, why });
+        await this.audit(tx, me, origin, { act: '재검사 실패', target: `${d.title}(${d.id})`, why, forId: r.forId }, '재검사 기록');
+        return { recheck: problems };
+      };
+      const applyInput = () => ({
+        doc: { id: d.id, type: d.type, rev: Number(d.rev), req: d.req, policyVer: d.policyVer },
+        items: items.map((x) => ({ key: x.key, seq: x.seq, kind: x.kind, op: x.op, itemId: x.itemId, itemVer: x.itemVer, name: x.name, abbr: x.abbr, dep: [...x.dep], after: publicAfter(x.after), status: x.status })),
+        actor: me, ctx, forId: r.forId, ip: origin.ip, now: new Date(),
+      });
+      // ④-2 마지막이 아닌 승인(DA · 업무 검토)도 지금 기준으로 재검사(BH-approvals-114 · 115 — 목업 approvals.html 485줄 ‘승인할 때마다(DA·최종) 현재 사전 기준으로 다시’)
+      if (act === 'approve' && d.type === 'dict' && !r.effects.includes('dict.apply')) {
+        const problems = await this.apply.recheck(tx, applyInput());
+        if (problems.length) return recheckFail(problems);
+      }
+      if (act === 'approve' && d.type === 'model' && !r.effects.includes('model.confirm')) {
+        const chk = await this.model.recheckBeforeConfirm(tx, this.modelDoc(d));
+        if (!chk.ok) return recheckFail(chk.problems);
+      }
       // ⑤ 마지막 승인 — 반영 포트(같은 트랜잭션). 재검사 실패면 반영 없이 이력만(단계 · rev 그대로)
       if (r.effects.includes('dict.apply')) {
-        const res = await this.apply.applyFinal(tx, {
-          doc: { id: d.id, type: d.type, rev: Number(d.rev), req: d.req, policyVer: d.policyVer },
-          items: items.map((x) => ({ key: x.key, seq: x.seq, kind: x.kind, op: x.op, itemId: x.itemId, itemVer: x.itemVer, name: x.name, abbr: x.abbr, dep: [...x.dep], after: x.after, status: x.status })),
-          actor: me, ctx, forId: r.forId, ip: origin.ip, now: new Date(),
-        });
-        if (!res.ok) {
-          const why = res.problems.map((p) => `${p.key}: ${p.message}`).join(' · ').slice(0, 1000) || '재검사 실패';
-          await tx.insert(H).values({ docId: d.id, step: d.step, act: 'recheck_fail', who: me.id, forId: r.forId, self: r.self, why });
-          await this.audit(tx, me, origin, { act: '재검사 실패', target: `${d.title}(${d.id})`, why, forId: r.forId }, '재검사 기록');
-          return { recheck: res.problems };
-        }
+        const res = await this.apply.applyFinal(tx, applyInput());
+        if (!res.ok) return recheckFail(res.problems);
       }
       // ⑤-2 모델 문서 부수 효과 — 포트(같은 트랜잭션 · 문서 잠금 뒤, 던지면 전부 롤백). 마지막 승인은 재검사 자리를 먼저(실패면 사전과 같은 recheck_fail)
       if (r.effects.includes('model.confirm')) {
         const mdoc = this.modelDoc(d);
         const chk = await this.model.recheckBeforeConfirm(tx, mdoc);
-        if (!chk.ok) {
-          const why = chk.problems.map((p) => `${p.key}: ${p.message}`).join(' · ').slice(0, 1000) || '재검사 실패';
-          await tx.insert(H).values({ docId: d.id, step: d.step, act: 'recheck_fail', who: me.id, forId: r.forId, self: r.self, why });
-          await this.audit(tx, me, origin, { act: '재검사 실패', target: `${d.title}(${d.id})`, why, forId: r.forId }, '재검사 기록');
-          return { recheck: chk.problems };
-        }
+        if (!chk.ok) return recheckFail(chk.problems);
         await this.model.confirm(tx, mdoc);
       } else if (r.effects.includes('model.version_edit')) {
         await this.model.backToEdit(tx, this.modelDoc(d), act === 'withdraw' ? 'withdraw' : 'reject');
@@ -472,7 +525,8 @@ export class ApprovalsService {
       await tx.insert(H).values({ docId: d.id, step: 'da', act: 'attach_final', who: me.id, forId: r.forId, self: true, why: APPR_ATTACH_FINAL_WHY });
     }
     await this.audit(tx, me, origin, {
-      act: r.hist.act, target: `${d.title}(${d.id})`, why, forId: r.forId,
+      // 자기 승인은 감사 종류를 따로(BH-approvals-107 — 목업 143줄). 이력 act는 approve 그대로(self 표시)
+      act: r.act === 'approve' && r.self ? SELF_APPROVE_AUDIT : r.hist.act, target: `${d.title}(${d.id})`, why, forId: r.forId,
       before: { step: d.step, rev: Number(d.rev), line: d.line.join(' → ') },
       after: {
         step: r.to, rev: r.rev, line: r.line.join(' → '),
