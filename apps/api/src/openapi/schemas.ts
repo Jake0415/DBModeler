@@ -7,6 +7,7 @@ import { DICT_CHANGES_SCHEMAS } from '../dict/dict-changes-contract.js';
 import { MODEL_IMPORTS_SCHEMAS } from '../model-imports/model-imports-contract.js';
 import { OUTPUTS_SCHEMAS } from '../outputs/outputs-contract.js';
 import { MODEL_VERSIONS_SCHEMAS } from '../model-versions/model-versions-contract.js';
+import { MODEL_WORK_SCHEMAS } from '../model-versions/model-work-contract.js';
 import { STD_ALIGN_SCHEMAS } from '../std-align/std-align-contract.js';
 import { MODEL_CHECKPOINTS_SCHEMAS } from '../model-checkpoints/model-checkpoints-contract.js';
 

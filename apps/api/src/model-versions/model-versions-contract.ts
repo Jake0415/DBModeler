@@ -177,7 +177,8 @@ export const MODEL_VERSIONS_SCHEMAS = {
       "rev",
       "freeze",
       "snapshot",
-      "docId"
+      "docId",
+      "work"
     ],
     "properties": {
       "ver": {
@@ -225,6 +226,17 @@ export const MODEL_VERSIONS_SCHEMAS = {
           "null"
         ],
         "description": "review의 결재 문서 · confirmed의 승인 문서. 볼 수 없는 문서면 null"
+      },
+      "work": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/WorkState"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "작성 상태 기록 — 없으면 null(기록 없음)"
       }
     }
   },
