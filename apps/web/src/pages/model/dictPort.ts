@@ -28,14 +28,18 @@ export async function searchTermsForAttr(api: ApiClient, q: string, similar: boo
   if (!similar) return searchDict(api, q, 'term', AC_HIT_MAX, 'name');
   const chars = [...q];
   const grams = [...new Set(chars.slice(0, -1).map((c, i) => c + chars[i + 1]))];
-  if (!grams.length) return [];
-  const [hit, ...lists] = await Promise.all([searchDict(api, q, 'term', AC_HIT_MAX, 'name'), ...grams.map((g) => searchDict(api, g, 'term', AC_HIT_MAX + AC_SIMILAR_MAX, 'name'))]);
+  // 공백이 낀 조각('객 ')은 서버에 보내지 않는다 — 서버는 검색어 양끝 공백을 지워 '객' 한 글자로 찾는다(TPG6F24-R1-04).
+  // 목업 1662도 조각을 공백째 비교하므로 공백 없는 용어명과는 맞지 않는다 — 보내지 않아도 목업과 결과가 같다.
+  const sendGrams = grams.filter((g) => !/\s/.test(g));
+  if (!sendGrams.length) return [];
+  const [hit, ...lists] = await Promise.all([searchDict(api, q, 'term', AC_HIT_MAX, 'name'), ...sendGrams.map((g) => searchDict(api, g, 'term', AC_HIT_MAX + AC_SIMILAR_MAX, 'name'))]);
   const seen = new Set(hit!.map((t) => t.id));
   const out: DictSearchItem[] = [];
   for (let i = 0; out.length < AC_SIMILAR_MAX && lists.some((l) => i < l.length); i++) {
     for (const l of lists) {
       const t = l[i];
-      if (!t || seen.has(t.id)) continue;
+      // 서버 결과를 그대로 믿지 않고 원래 두 글자 조각을 이름에 그대로 포함하는지 다시 거른다(목업 1662 TERMS[i].n.includes(g))
+      if (!t || seen.has(t.id) || !grams.some((g) => t.name.includes(g))) continue;
       seen.add(t.id);
       out.push(t);
       if (out.length >= AC_SIMILAR_MAX) break;

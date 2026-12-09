@@ -60,6 +60,24 @@ describe('searchDict — match 매개변수(D-085)', () => {
     terms.push(...many);
     expect((await searchTermsForAttr(api, '제출자성명', true)).length).toBe(20);
   });
+  it('[TPG6F24-R1-04] 공백 낀 입력 — 공백이 든 조각은 조회하지 않고, 원래 두 글자 조각을 이름에 그대로 포함하는 후보만(목업 1662)', async () => {
+    // 서버는 검색어 양끝 공백을 지운다(dict-search) — '객 '을 보내면 '객'으로 찾아 한 글자만 겹치는 객체유형이 섞인다
+    const terms = [{ id: 'T-1', name: '객체유형' }, { id: 'T-2', name: '고객명' }, { id: 'T-3', name: '번호체계' }, { id: 'T-4', name: '고객 번호' }];
+    const calls: string[] = [];
+    const api = {
+      call: async (_op: string, init: { query: { q: string; limit: number } }) => {
+        const q = init.query.q.trim();
+        calls.push(init.query.q);
+        const items = terms.filter((t) => t.name.includes(q)).slice(0, init.query.limit);
+        return { ok: true, data: { items, total: items.length, totalCapped: false, nextCursor: null, mode: 'contains' } };
+      },
+    } as unknown as ApiClient;
+    const list = await searchTermsForAttr(api, '고객 번호', true);
+    expect(list.map((t) => t.name).sort()).toEqual(['고객명', '번호체계']); // 객체유형(한 글자 '객'만 겹침) 제외 · 고객 번호(정확 일치 목록) 제외
+    expect(calls).not.toContain('객 ');
+    expect(calls).not.toContain(' 번');
+    expect(calls).toEqual(expect.arrayContaining(['고객 번호', '고객', '번호']));
+  });
   it('서버 오류면 빈 목록', async () => {
     const api = { call: async () => { throw new Error('net'); } } as unknown as ApiClient;
     expect(await searchDict(api, '번호', 'term', 30, 'contains')).toEqual([]);
