@@ -736,3 +736,48 @@ describe('703b 수정 2 — 가짜 서버 판정 · 본문 검사를 702 실제�
     }
   });
 });
+
+describe('기본 영역 · 이전 확정본 · 물리 트리(T-P2-G6F07)', () => {
+  type Extra = (path: string) => { status: number; body: unknown } | undefined;
+  const openWith = async (path: string, extra: Extra, who = 'tmodin') => {
+    const f = fakeOutputs(meOf(who));
+    installFetch(f);
+    renderApp(path, (url, init) => extra(new URL(url, 'http://x').pathname) ?? f.responder(url, init));
+    return f;
+  };
+  const listOf = (items: unknown[]) => ({ status: 200, body: { items, nextCursor: null } });
+  it('[MS-ddl-1][BH-ddl-001] 주소에 area가 없으면 404가 아니라 기본 영역(편집할 수 있는 첫 영역)으로 연다 · 열 영역이 없으면 빈 상태', async () => {
+    const f = fakeOutputs(meOf('tmodin'));
+    await openWith('/ddl', (p) => (p === '/api/v1/systems' ? listOf([f.system]) : p === '/api/v1/systems/ERP/areas' ? listOf([{ ...f.area, id: 'off1', off: true }, f.area]) : undefined));
+    await waitFor(() => expect(loc()).toBe('/ddl?area=a1'));
+    await waitFor(() => expect(document.querySelectorAll('#sql .ln').length).toBeGreaterThan(0));
+    cleanup();
+    vi.unstubAllGlobals();
+    await openWith('/ddl', (p) => (p === '/api/v1/systems' ? listOf([f.system]) : p === '/api/v1/systems/ERP/areas' ? listOf([]) : undefined));
+    expect(await screen.findByText('열 수 있는 업무 영역이 없습니다')).toBeTruthy();
+    expect(loc()).toBe('/ddl');
+  });
+  it('[BH-ddl-027] 기준 선택에 이전 확정본 — ‘v2 확정본 (공식) · <문서>’ · 문서 없으면 ‘결재 문서 기록 없음’, 고르면 &snap= · &ver=', async () => {
+    const v = (ver: number, state: string, docId: string | null) => ({ ver, state, docId, baseVer: null, rev: 1, freeze: null, snapshot: null, work: null });
+    await openWith('/ddl?area=a1', (p) => (p === '/api/v1/areas/a1/versions' ? { status: 200, body: { items: [v(1, 'confirmed', null), v(2, 'confirmed', 'AP-2026-0005'), v(3, 'confirmed', 'AP-2026-0012'), v(4, 'edit', null)], latestConfirmed: 3 } } : undefined));
+    await waitFor(() => expect([...$<HTMLSelectElement>('#basis').options].map((o) => o.textContent)).toEqual(['v3 확정본 (공식)', 'v2 확정본 (공식) · AP-2026-0005', 'v1 확정본 (공식) · 결재 문서 기록 없음', 'v4 작업본 — 미리보기(승인 전)']));
+    fireEvent.change($('#basis'), { target: { value: 'snap:AP-2026-0005' } });
+    await waitFor(() => expect(loc()).toBe('/ddl?area=a1&snap=AP-2026-0005'));
+  });
+  it('[BH-ddl-026] 왼쪽 모델 트리 — 이 영역 테이블을 물리명 · 읽기 전용(편집 명령 없음)으로, 고르면 그 테이블 첫 줄 강조(?focus=)', async () => {
+    await openWith('/ddl?area=a1', () => undefined);
+    const tree = await waitFor(() => {
+      const t = document.querySelector<HTMLElement>('#tr-tree');
+      expect(t?.textContent).toContain('DEPT');
+      return t!;
+    });
+    const row = [...tree.querySelectorAll<HTMLElement>('.tn1')].find((x) => x.textContent === 'DEPT')!;
+    fireEvent.click(row);
+    await waitFor(() => expect(loc()).toContain('focus=e2'));
+    await waitFor(() => expect(document.querySelector('#sql .ln.thl')?.textContent).toContain('DEPT'));
+    // 읽기 전용 — 메뉴에 편집 명령(이름 바꾸기 · 속성 추가 …)이 없다
+    fireEvent.contextMenu(row);
+    await waitFor(() => expect(document.querySelectorAll('[role="menuitem"]').length).toBeGreaterThan(0));
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((m) => m.textContent ?? '').some((t) => /이름 바꾸기|속성 추가/.test(t))).toBe(false);
+  });
+});

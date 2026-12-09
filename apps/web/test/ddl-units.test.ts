@@ -5,6 +5,7 @@ import {
   badgeOf,
   basisChoiceOf,
   basisOptionsOf,
+  defaultAreaOf,
   basisQueryOf,
   confirmedVerOf,
   copyToastOf,
@@ -270,5 +271,34 @@ describe('702 오류 detail 좁히기(F-433)', () => {
     expect(reasonHintOf(2)).toBe('개인정보 컬럼 2개가 들어 있습니다 — 내려받기 기록과 함께 감사 로그에 남습니다');
     expect(reasonHintOf(null)).toBe('내려받기 기록과 함께 감사 로그에 남습니다');
     expect(reasonHintOf(0)).toBe('내려받기 기록과 함께 감사 로그에 남습니다');
+  });
+});
+
+describe('기준 선택 이전 확정본 · 기본 영역(T-P2-G6F07)', () => {
+  const sum = (ver: number, state: 'edit' | 'review' | 'confirmed', docId: string | null) => ({ ver, state, docId, baseVer: null, rev: 1, freeze: null, snapshot: null, work: null });
+  it('[BH-ddl-027] 이전 확정본 — 문서가 있으면 ‘v1 확정본 (공식) · <문서>’(snap:), 없으면 ver: · ‘결재 문서 기록 없음’(ddl.html 138)', () => {
+    const edit = { ver: 4, state: 'edit' as const, baseVer: 3, rev: 1, work: null };
+    const vers = [sum(1, 'confirmed', 'REQ-1'), sum(2, 'confirmed', null), sum(3, 'confirmed', 'REQ-3'), sum(4, 'edit', null)];
+    expect(basisOptionsOf(CONF, edit, vers)).toEqual([
+      ['conf', 'v3 확정본 (공식)'],
+      ['ver:2', 'v2 확정본 (공식) · 결재 문서 기록 없음'],
+      ['snap:REQ-1', 'v1 확정본 (공식) · REQ-1'],
+      ['work', 'v4 작업본 — 미리보기(승인 전)'],
+    ]);
+    // 이전 확정본 사본을 열면 그 선택지가 선택(따로 덧붙이지 않음)
+    const v1 = { ...CONF, ver: 1, docId: 'REQ-1' };
+    expect(basisChoiceOf(v1, 3)).toBe('snap:REQ-1');
+    expect(basisOptionsOf(v1, edit, vers).filter((o) => o[0] === 'snap:REQ-1')).toHaveLength(1);
+    // 목록을 아직 모르면 예전 그대로
+    expect(basisOptionsOf(CONF, edit, undefined)).toEqual([
+      ['conf', 'v3 확정본 (공식)'],
+      ['work', 'v4 작업본 — 미리보기(승인 전)'],
+    ]);
+  });
+  it('[MS-ddl-1][R-18] 주소에 area가 없으면 기본 영역 = 편집할 수 있는 첫 영역, 없으면 볼 수 있는 첫 영역(app.js defArea 261)', () => {
+    const a = (id: string, off = false) => ({ id, off });
+    expect(defaultAreaOf([{ code: 'RQ', areas: [a('r1')] }, { code: 'ERP', areas: [a('e1', true), a('e2')] }], (c) => c === 'ERP')).toBe('e2');
+    expect(defaultAreaOf([{ code: 'RQ', areas: [a('r1', true), a('r2')] }], () => false)).toBe('r2');
+    expect(defaultAreaOf([{ code: 'RQ', areas: [] }], () => true)).toBeNull();
   });
 });

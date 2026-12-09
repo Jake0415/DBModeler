@@ -724,3 +724,98 @@ describe('시스템 바꾸기 · 시스템 홈 — 수정 4(D-056: 계정 정체
     expect(screen.getByRole('heading', { level: 1, name: '통합ERP' })).toBeTruthy();
   });
 });
+
+describe('사용자 바뀜 · 담당 후보 · 무담당 경고(T-P2-G6F07)', () => {
+  type Extra = (path: string, method: string) => { status: number; body: unknown } | undefined;
+  /** 가짜 catalog 앞에 사용자 목록 · 참조자 후보 응답을 끼운다(catalogServer는 고치지 않음) */
+  const hits: string[] = [];
+  const openWith = async (who: string, extra: Extra, path = '/system?system=ERP') => {
+    hits.length = 0;
+    const f = fakeCatalog(meOf(who), [ERP, RQMS], AREAS);
+    renderApp(path, (url, init) => {
+      const p = new URL(url, 'http://x').pathname;
+      hits.push(p);
+      return extra(p, init.method ?? 'GET') ?? f.responder(url, init);
+    });
+    await screen.findByRole('heading', { level: 1, name: '통합ERP' });
+    await waitFor(() => expect(document.querySelector('#areas tr')).not.toBeNull());
+    return f;
+  };
+  const user = (id: string, name: string, roles: string[], systems: string[], org = '', status = 'active') => ({ id, name, org, roles, systems, status });
+  const users = (items: unknown[]): Extra => (p) => (p === '/api/v1/users' ? { status: 200, body: { items, nextCursor: null } } : undefined);
+  const newArea = async (nm: string) => {
+    fireEvent.click(document.querySelector('#add-area')!);
+    await screen.findByRole('dialog', { name: '새 업무 영역' });
+    fireEvent.change(document.querySelector('#ma-name')!, { target: { value: nm } });
+  };
+  const NO_EDITOR = '통합ERP을(를) 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다';
+
+  it('[BH-system-012] 다른 탭에서 다른 계정으로 로그인 → 만들지 않고 ‘다른 탭에서 사용자가 바뀌었습니다(지금 …)’ + [새로고침]', async () => {
+    const f = await openWith('tmod', () => undefined);
+    await newArea('산출물');
+    f.me = meOf('tda');
+    fireEvent.click(screen.getByRole('button', { name: '만들기' }));
+    expect(await screen.findByText('다른 탭에서 사용자가 바뀌었습니다(지금 시험 DA) — 새로고침한 뒤 다시 처리하세요', { selector: '.toast *' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '새로고침' })).toBeTruthy();
+    expect(sentOf(f, 'POST', '/api/v1/systems/ERP/areas')).toHaveLength(0);
+    expect(loc()).toBe('/system?system=ERP');
+  });
+  it('[BH-system-026] ⋯ ‘영역 정보 수정’ — 다른 탭에서 사용자가 바뀐 뒤: 창을 열지 않고 ‘권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요’ · ⋯로 초점', async () => {
+    const f = await openWith('tmod', () => undefined);
+    const btn = document.querySelector<HTMLElement>('#area-a1 [data-menu-btn]')!;
+    fireEvent.click(btn);
+    const item = await screen.findByRole('menuitem', { name: /영역 정보 수정/ });
+    f.me = meOf('tmodin');
+    fireEvent.click(item);
+    expect(await screen.findByText('권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요', { selector: '.toast *' })).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: '영역 정보 수정' })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(btn));
+  });
+  it('[BH-system-014] Admin — 이 시스템을 편집할 수 있는 사용자가 없으면 영역은 만들고 경고(사용 중지 · 다른 시스템 · 편집 역할 없음은 세지 않음)', async () => {
+    const f = await openWith('tadm', users([user('tadm', '시험 Admin', ['admin'], ['전체']), user('x1', '중지', ['modeler'], ['ERP'], '', 'stopped'), user('x2', '남', ['modeler'], ['RQMS']), user('x3', 'DA', ['da'], ['ERP'])]));
+    await newArea('무담당');
+    fireEvent.click(screen.getByRole('button', { name: '만들기' }));
+    await waitFor(() => expect(loc()).toBe('/model?area=a5'));
+    expect(await screen.findByText(NO_EDITOR, { selector: '.toast *' })).toBeTruthy();
+    expect(sentOf(f, 'POST', '/api/v1/systems/ERP/areas')).toHaveLength(1);
+  });
+  it('[BH-system-014] 편집할 수 있는 사용자가 있으면 경고 없음 · 판정할 수 없는 계정(DA — 목록 권한 없음)과 조회 실패(500)는 경고를 지어내지 않음', async () => {
+    const cases: Array<[string, Extra]> = [
+      ['tadm', users([user('m1', '모델러', ['modeler'], ['ERP'])])],
+      ['tda', () => undefined],
+      ['tadm', (p) => (p === '/api/v1/users' ? { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x. y. z' } } : undefined)],
+    ];
+    for (const [who, extra] of cases) {
+      const f = await openWith(who, extra);
+      await newArea(`영역-${who}`);
+      fireEvent.click(screen.getByRole('button', { name: '만들기' }));
+      await waitFor(() => expect(loc()).toBe('/model?area=a5'));
+      await screen.findByText(`업무 영역 ‘영역-${who}’을(를) 만들었습니다 — v1 작업 버전`);
+      expect(screen.queryByText(NO_EDITOR, { selector: '.toast *' }), who).toBeNull();
+      expect(hits.filter((h) => h === '/api/v1/users').length, `${who} 사용자 목록 조회`).toBe(who === 'tda' ? 0 : 1);
+      expect(sentOf(f, 'POST', '/api/v1/systems/ERP/areas')).toHaveLength(1);
+      cleanup();
+    }
+  });
+  it('[BH-system-027] 담당 후보 = 이 시스템을 편집할 수 있는 사용자 전체 — 모델러는 그 영역 참조자 후보 + 나, Admin은 사용자 목록', async () => {
+    const cc: Extra = (p) =>
+      p === '/api/v1/areas/a1/cc-candidates'
+        ? { status: 200, body: { items: [{ id: 'tmodin', name: '시험 모델러(내부)', roles: ['modeler'] }, { id: 'tbiz', name: '시험 업무 담당자', roles: ['biz'] }, { id: 'town', name: '시험 기관 담당자', roles: ['owner'] }], defaultIds: [] } }
+        : undefined;
+    await openWith('tmod', cc);
+    fireEvent.click(document.querySelector('#area-a1 [data-menu-btn]')!);
+    fireEvent.click(await screen.findByRole('menuitem', { name: /영역 정보 수정/ }));
+    const sel = await waitFor(() => {
+      const s = document.querySelector<HTMLSelectElement>('#ae-owner')!;
+      expect(s.options.length).toBe(4);
+      return s;
+    });
+    expect([...sel.options].map((o) => o.textContent)).toEqual(['(정하지 않음)', '시험 모델러(내부)', '시험 업무 담당자', '시험 모델러(외주) (나)']);
+    expect(sel.value).toBe('tmod');
+    cleanup();
+    await openWith('tadm', users([user('tmodin', '시험 모델러(내부)', ['modeler'], ['ERP'], '정보화팀'), user('tda', '시험 DA', ['da'], ['ERP']), user('tmodmix', '시험 겸임(모델러+DA)', ['modeler', 'da'], ['전체'])]));
+    fireEvent.click(document.querySelector('#area-a1 [data-menu-btn]')!);
+    fireEvent.click(await screen.findByRole('menuitem', { name: /영역 정보 수정/ }));
+    await waitFor(() => expect([...document.querySelector<HTMLSelectElement>('#ae-owner')!.options].map((o) => o.textContent)).toEqual(['(정하지 않음)', '시험 모델러(내부) · 정보화팀', '시험 겸임(모델러+DA)', 'tmod']));
+  });
+});

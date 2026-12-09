@@ -11,7 +11,7 @@
 import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate } from 'react-router';
-import type { Area, System } from '@neodb/api-client';
+import type { ApiClient, Area, Me, System, UserItem } from '@neodb/api-client';
 import { canUser } from '@neodb/rules';
 import { useApi, useMeData, useToday } from '../../context';
 import { canNow, meToActor, rulesCtxFor } from '../../session/access';
@@ -33,9 +33,11 @@ import {
   areaInfoAccess,
   canCreateName,
   createdText,
+  editorsOf,
   excelHref,
   filterByWs,
   infoPatch,
+  noEditorText,
   ownerLabel,
   ownerOptions,
   readAct,
@@ -61,6 +63,55 @@ const safeDecode = (v: string): string | null => {
     return null;
   }
 };
+
+/**
+ * 다른 탭에서 사용자가 바뀌었나(같은 세션 쿠키 — 목업 liveRoleChanged app.js 1424) — 실행 직전 나를 다시 묻는다.
+ * 바뀌었으면 지금 사용자, 아니면(같음 · 확인 실패) null — 확인 실패는 실행 요청의 서버 판정(401 · 403)에 맡긴다
+ */
+async function otherUser(api: ApiClient, me: Pick<Me, 'id'>): Promise<Me | null> {
+  try {
+    const r = await api.call('authGetMe', {});
+    return r.ok && r.data.id !== me.id ? r.data : null;
+  } catch {
+    return null;
+  }
+}
+/** 목업 staleRoleToast(app.js 1428) 문구 */
+const staleUserText = (now: Pick<Me, 'name'>) => `다른 탭에서 사용자가 바뀌었습니다(지금 ${now.name}) — 새로고침한 뒤 다시 처리하세요`;
+/** 영역 항목 실행 직전 사용자 바뀜(목업 areaActWhy 288) */
+const ROLE_CHANGED = '권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요';
+
+/**
+ * 이 시스템을 편집할 수 있는 사용자(목업 system.html 197 · 141) — 후보 목록 계약이 없어 읽을 수 있는 길로(조정자 답 — T-P2-G6F07 A안, 서버 칸은 F-728):
+ * users 권한(Admin) = 사용자 목록 전체, 모델러(model.submit) = 그 영역의 참조자 후보(그 시스템 담당 — 나 제외). 거른 뒤 canUser(model.edit).
+ * 판정할 길이 없거나(DA 등) 조회가 실패하면 null — 지어내지 않는다(편집자 없음으로 단정하지 않음)
+ */
+export async function loadEditors(api: ApiClient, me: Me, today: string, code: string, areaId: string, signal?: AbortSignal): Promise<Array<{ id: string; name: string; org?: string }> | null> {
+  const actor = meToActor(me);
+  const ctx = rulesCtxFor(actor, today);
+  try {
+    if (canUser(ctx, actor, 'users')) {
+      const all: UserItem[] = [];
+      let cursor: string | null = null;
+      for (let i = 0; i < 50; i++) {
+        const query: { limit: number; cursor?: string } = cursor ? { limit: 200, cursor } : { limit: 200 };
+        const r = await api.call('iamListUsers', { query, signal });
+        if (!r.ok) return null;
+        all.push(...r.data.items);
+        if (!r.data.nextCursor || r.data.nextCursor === cursor) return editorsOf(all, code, today);
+        cursor = r.data.nextCursor;
+      }
+      return null;
+    }
+    if (canUser(ctx, actor, 'model.submit', { system: code })) {
+      const r = await api.call('modelVersionsListCcCandidates', { path: { areaId }, signal });
+      return r.ok ? editorsOf(r.data.items, code, today) : null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 /** 응답 오류 → 세션이면 로그인 · 403 화면으로, 아니면 문구 */
 function useFailHandler() {
@@ -89,6 +140,14 @@ function NewAreaDialog({ system, onClose }: { system: System; onClose: () => voi
   const go = async () => {
     const nm = name.trim();
     if (!canCreateName(nm) || busy) return;
+    // 다른 탭에서 사용자가 바뀌었으면 만들지 않는다(BH-system-012 · 목업 141 liveRoleChanged → staleRoleToast)
+    setBusy(true);
+    const now = await otherUser(api, me);
+    setBusy(false);
+    if (now) {
+      toast(staleUserText(now), 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
+      return;
+    }
     // 실행 직전 다시 판정(NEW-02) — 막히면 만들지 않고 이유 토스트(BH-system-013)
     if (addAreaAccess(me, system, today).state !== 'show') {
       toast('이 시스템에 업무 영역을 만들 권한이 없습니다', 'danger');
@@ -99,6 +158,12 @@ function NewAreaDialog({ system, onClose }: { system: System; onClose: () => voi
     setBusy(false);
     idem.settle(r);
     if (r.ok) {
+      // 이 시스템을 편집할 수 있는 사람이 없으면 영역은 만들고 경고(BH-system-014 · 목업 141) — 판정할 수 없으면 띄우지 않는다
+      const actor = meToActor(me);
+      if (!canUser(rulesCtxFor(actor, today), actor, 'model.edit', { system: system.code })) {
+        const eds = await loadEditors(api, me, today, system.code, r.data.id);
+        if (eds && !eds.length) toast(noEditorText(system.name), 'danger');
+      }
       void nav(`/model?area=${encodeURIComponent(r.data.id)}`, { state: flashState(createdText(nm)) });
       return;
     }
@@ -177,7 +242,14 @@ function AreaInfoDialog({ area, system, onClose }: { area: Area; system: System;
   const [busy, setBusy] = useState(false);
   const actor = meToActor(me);
   const meCanEdit = canUser(rulesCtxFor(actor, today), actor, 'model.edit', { system: system.code });
-  const opts = ownerOptions(base.owner, me, meCanEdit);
+  // 담당 후보 = 이 시스템을 편집할 수 있는 사용자 전체(BH-system-027) — 모르면(null) 지금 담당 + 나
+  const eds = useQuery({
+    queryKey: ['catalog', 'editors', system.code, area.id, me.id],
+    retry: false,
+    staleTime: 30_000,
+    queryFn: ({ signal }) => loadEditors(api, me, today, system.code, area.id, signal),
+  });
+  const opts = ownerOptions(base.owner, me, meCanEdit, eds.data ?? null);
   /** 409 뒤 — 최신 영역을 읽어 비교 기준 · rev를 바꾸고, 사용자가 고친 칸만 남긴다(나머지 칸은 최신 값으로) */
   const rebase = async () => {
     const r = await api.call('areasGet', { path: { areaId: area.id } });
@@ -275,7 +347,7 @@ function AreaInfoDialog({ area, system, onClose }: { area: Area; system: System;
 }
 
 /* ---------- 행 끝 ⋯ ---------- */
-function AreaMenu({ area, onEdit }: { area: Area; onEdit: () => void }) {
+function AreaMenu({ area, onEdit }: { area: Area; onEdit: () => unknown }) {
   const me = useMeData();
   const today = useToday();
   const toast = useToast();
@@ -318,6 +390,7 @@ function AreaMenu({ area, onEdit }: { area: Area; onEdit: () => void }) {
 /* ---------- 시스템 홈 ---------- */
 function SystemHome({ system }: { system: System }) {
   useOpenedSystem(system.code);
+  const api = useApi();
   const me = useMeData();
   const today = useToday();
   const toast = useToast();
@@ -383,6 +456,15 @@ function SystemHome({ system }: { system: System }) {
     void nav(`/model?area=${encodeURIComponent(id)}`);
   };
   const editArea = dlg?.kind === 'edit' ? live.find((a) => a.id === dlg.id) : undefined;
+  /** 영역 항목 실행 — 다른 탭에서 사용자가 바뀌었으면 열지 않고 이유 토스트 · ⋯로 초점(BH-system-026 · 목업 areaActWhy 288) */
+  const startEdit = async (id: string) => {
+    if (await otherUser(api, me)) {
+      toast(ROLE_CHANGED, 'info');
+      document.querySelector<HTMLElement>(`#area-${CSS.escape(id)} [data-menu-btn]`)?.focus();
+      return;
+    }
+    setDlg({ kind: 'edit', id });
+  };
 
   return (
     <>
@@ -504,7 +586,7 @@ function SystemHome({ system }: { system: System }) {
                           {info.state === 'show' && (
                             <>
                               {' '}
-                              <button type="button" className="btn ghost sm" aria-label={`${a.name} 담당 지정`} onClick={() => setDlg({ kind: 'edit', id: a.id })}>
+                              <button type="button" className="btn ghost sm" aria-label={`${a.name} 담당 지정`} onClick={() => void startEdit(a.id)}>
                                 지정
                               </button>
                             </>
@@ -514,7 +596,7 @@ function SystemHome({ system }: { system: System }) {
                     </td>
                     <td className="mono">—</td>
                     <td className="u-tc">
-                      <AreaMenu area={a} onEdit={() => setDlg({ kind: 'edit', id: a.id })} />
+                      <AreaMenu area={a} onEdit={() => startEdit(a.id)} />
                     </td>
                   </tr>
                 );

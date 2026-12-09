@@ -6,7 +6,7 @@
  * - 응답 오류 문구는 목업 그대로(013 · 029 · 032), 그 밖은 domain 문구 · §11.2 실패 문구
  */
 import type { Me } from '@neodb/api-client';
-import { ERRORS, formatMessage, type ApiError, type ModelVersionState, type NamingTemplate } from '@neodb/domain';
+import { ERRORS, formatMessage, type Actor, type ApiError, type ModelVersionState, type NamingTemplate, type Role } from '@neodb/domain';
 import { canUser } from '@neodb/rules';
 import { accessFor, meToActor, rulesCtxFor, type Access } from '../../session/access';
 import { isPwChangeOnly, rawCodeOf, type Failed } from '../../session/authError';
@@ -137,14 +137,53 @@ export function areaInfoAccess(me: Me, area: { systemCode: string }, today: stri
 /** 담당 표시 — 계약은 사용자 id만 준다(이름 칸 없음). 나는 이름으로 */
 export const ownerLabel = (owner: string, me: Pick<Me, 'id' | 'name'>): string => (owner === me.id ? `${me.name} (나)` : owner);
 
+/** 편집자 판정에 쓰는 사용자 — iamListUsers(UserItem) 또는 cc 후보(CcCandidate — 담당 시스템 · 상태 칸 없음, 이미 그 시스템 범위로 거른 목록) */
+export interface EditorUser {
+  id: string;
+  name: string;
+  org?: string;
+  roles: Role[];
+  systems?: string[];
+  status?: string;
+  kind?: Actor['kind'];
+  until?: string | null;
+}
 /**
- * 담당 모델러 후보 — ‘(정하지 않음)’ + 지금 담당 + 나(그 시스템을 편집할 수 있을 때).
- * 목업은 ‘그 시스템을 편집할 수 있는 모든 사용자’지만 후보 목록 계약이 없다(조정자 답 — F-312).
+ * 이 시스템을 편집할 수 있는 사용자(목업 system.html 197 · 141 — status !== 'stopped' && canUser(model.edit, { system })).
+ * 담당 시스템 칸이 없는 후보는 이미 그 시스템 범위로 거른 목록이라 그 시스템 담당으로 본다(조정자 답 — T-P2-G6F07 A안).
  */
-export function ownerOptions(owner: string | null, me: Pick<Me, 'id' | 'name'>, meCanEdit: boolean): Array<{ value: string; label: string }> {
+export function editorsOf<U extends EditorUser>(users: readonly U[], code: string, today: string): U[] {
+  return users.filter((u) => {
+    if (u.status === 'stopped') return false;
+    const a: Actor = { id: u.id, name: u.name, roles: [...u.roles], systems: u.systems ? [...u.systems] : [code], status: u.status === 'locked' ? 'locked' : 'active' };
+    if (u.kind) a.kind = u.kind;
+    if (u.until) a.until = u.until;
+    return canUser(rulesCtxFor(a, today), a, 'model.edit', { system: code });
+  });
+}
+
+/** 무담당 경고(BH-system-014 · system.html 141) */
+export const noEditorText = (sysName: string): string => `${josa(sysName, '을/를')} 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다`;
+
+/**
+ * 담당 모델러 후보 — ‘(정하지 않음)’ + 그 시스템을 편집할 수 있는 사용자 전체(목업 system.html 197 — ‘이름 · 소속’).
+ * editors = 편집자 목록(모르면 null — 읽을 권한이 없거나 실패: 지금 담당 + 나만, F-312). 지금 담당이 목록 밖이면 값을 지키려 덧붙인다.
+ */
+export function ownerOptions(
+  owner: string | null,
+  me: Pick<Me, 'id' | 'name'>,
+  meCanEdit: boolean,
+  editors: ReadonlyArray<{ id: string; name: string; org?: string }> | null = null,
+): Array<{ value: string; label: string }> {
   const out = [{ value: '', label: '(정하지 않음)' }];
-  if (owner) out.push({ value: owner, label: ownerLabel(owner, me) });
-  if (meCanEdit && owner !== me.id) out.push({ value: me.id, label: ownerLabel(me.id, me) });
+  if (!editors) {
+    if (owner) out.push({ value: owner, label: ownerLabel(owner, me) });
+    if (meCanEdit && owner !== me.id) out.push({ value: me.id, label: ownerLabel(me.id, me) });
+    return out;
+  }
+  for (const u of editors) out.push({ value: u.id, label: u.id === me.id ? ownerLabel(me.id, me) : u.org ? `${u.name} · ${u.org}` : u.name });
+  if (meCanEdit && !out.some((o) => o.value === me.id)) out.push({ value: me.id, label: ownerLabel(me.id, me) });
+  if (owner && !out.some((o) => o.value === owner)) out.push({ value: owner, label: ownerLabel(owner, me) });
   return out;
 }
 
