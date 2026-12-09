@@ -7,7 +7,9 @@
  * - 일괄 편집의 ‘표준’(대상 · 비대상 + 사유 — 목업 1575 · 1613 · 1618)은 문서 표시 s · naReason에 쓴다. 보안 칸은 아직 문서에 없어 ‘—’.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { UndoManager, type Transaction } from 'yjs';
 import type * as Y from 'yjs';
+import { LOCAL } from '../collabPort';
 import type { LiveItems } from '@neodb/model-doc';
 import type { ApiClient, DictSearchItem } from '@neodb/api-client';
 import type { Layout } from '../canvas/toFlow';
@@ -16,7 +18,7 @@ import { logicalOf } from '../dictPort';
 import { useQuery } from '@tanstack/react-query';
 import { JUDGE_NAMES_MAX } from '@neodb/domain';
 import { judgeNames, listStdAll } from '../../standardize/port';
-import { GRID_PAGE, NA_WHY, applySig, bulkPlan, freshJudge, gridCount, trackStd, gridRows, marks, replacePlan, stdOf, type BulkValues, type GridFilter, type SaveSeq, type StdMarks, type StdOf } from './gridModel';
+import { GRID_PAGE, NA_WHY, applySig, bulkPlan, freshJudge, gridCount, trackStd, gridRows, marks, replacePlan, stdOf, waitSig, type BulkValues, type GridFilter, type JudgeData, type SaveSeq, type StdMarks, type StdOf } from './gridModel';
 
 export interface AttrGridProps {
   items: LiveItems;
@@ -58,17 +60,33 @@ export function AttrGrid(p: AttrGridProps) {
   // 서버 표준 판정(속성 행만) — 미준수 · 비대상 거르기와 ‘상태’ 열. 판정 목록이 아직 없으면(worker가 만드는 중) 이름 즉시 판정(50개씩)으로 —
   // 문서에 표준 표시(s)가 없는 속성만 이름으로 판정한다(표시가 있으면 그 표시가 먼저)
   const unmarked = useMemo(() => [...new Set(items.entities.filter((e) => !e.ref).flatMap((e) => e.attrs.filter((a) => !a.s).map((a) => a.name)))].sort(), [items]);
+  const canJudge = !!p.areaId && typeof p.ver === 'number';
+  // 시작한 판정 조회 수(JudgeData.no) · 이 탭 편집 수(origin LOCAL · 되돌리기/다시 실행 = UndoManager — 내 편집과 다른 편집자 변경을 가른다).
+  // 편집은 transactAtomic이 applyUpdate로 넣어 Yjs tr.local이 거짓이므로 origin으로 본다(edits.ts 46 · 289)
+  const fetchNo = useRef(0);
+  const localNo = useRef(0);
+  useEffect(() => {
+    const on = (tr: Transaction) => {
+      if (tr.origin === LOCAL || tr.origin instanceof UndoManager) localNo.current += 1;
+    };
+    p.doc.on('afterTransaction', on);
+    return () => p.doc.off('afterTransaction', on);
+  }, [p.doc]);
+  // 판정을 기다리는 행이 있으면(서명) 판정 worker가 따라올 때까지 3초마다 다시 조회(R2-03)
+  const [waiting, setWaiting] = useState('');
   const jq = useQuery({
     queryKey: ['std-align', 'grid', p.areaId ?? '', p.ver ?? 0, unmarked.join('|')],
-    enabled: !!p.areaId && typeof p.ver === 'number',
+    enabled: canJudge,
     staleTime: 10_000,
+    refetchInterval: waiting ? 3_000 : false,
     queryFn: async ({ signal }) => {
+      const no = (fetchNo.current += 1);
       const r = await listStdAll(p.api, p.areaId!, p.ver!, {}, signal);
       const listed = r.ok ? r.data.items.filter((x) => x.kind === 'attr') : [];
       if (listed.length) {
-        // 판정 기준 순번(head.basis.srcSeq) — 표를 연 뒤 표시가 바뀐 행은 이 순번이 그 변경에 닿아야 판정을 쓴다(TPG6F08-05 · R1-07)
+        // 판정 기준 순번(head.basis.srcSeq) · 조회 번호 — 표를 연 뒤 표시가 바뀐 행은 이 판정이 그 변경을 반영해야 쓴다(TPG6F08-05 · R2-01)
         const byId = new Map(listed.map((x) => [x.itemId, x.s] as const));
-        return { byId, src: r.ok ? (r.data.head.basis?.srcSeq ?? null) : null, byName: null };
+        return { byId, src: r.ok ? (r.data.head.basis?.srcSeq ?? null) : null, no, byName: null };
       }
       const byName = new Map<string, string>();
       for (let i = 0; i < unmarked.length && i < JUDGE_NAMES_MAX * 40; i += JUDGE_NAMES_MAX) {
@@ -76,21 +94,28 @@ export function AttrGrid(p: AttrGridProps) {
         if (!j.ok) break;
         for (const x of j.data.items) byName.set(x.name, JUDGE_TO_S[x.st] ?? x.st);
       }
-      return { byId: null, src: null, byName };
+      return { byId: null, src: null, no, byName };
     },
   });
-  // 표를 연 뒤 표준 표시가 바뀐 속성(저장 확인 순번 · 앞 판정 기준으로 갱신 하한) — 같은 입력이면 같은 결과
+  // 표를 연 뒤 표준 표시가 바뀐 속성(내 편집 = ACK 순번 하한 · 다른 편집자 변경 = 본 뒤 시작한 조회) — 같은 입력이면 같은 결과
   const marksRef = useRef<StdMarks | null>(null);
-  const lastSrc = jq.data?.src ?? null;
   const save = p.save ?? NO_SAVE;
+  const jd: JudgeData | null = jq.data?.byId ? { byId: jq.data.byId, src: jq.data.src, no: jq.data.no } : null;
   const stdMarks = useMemo(
-    () => (marksRef.current = trackStd(marksRef.current, items, { seq: save.seq, waiting: save.waiting }, lastSrc)),
-    [items, save.seq, save.waiting, lastSrc],
+    () => (marksRef.current = trackStd(marksRef.current, items, { save: { seq: save.seq, waiting: save.waiting }, jd, fetchNo: fetchNo.current, localNo: localNo.current })),
+    // jd는 jq.data에서 나온다 · 편집 수(localNo)는 편집이 바꾼 items와 함께 읽는다
+    [items, save.seq, save.waiting, jq.data],
   );
+  const sig = jd ? waitSig(stdMarks) : '';
+  useEffect(() => {
+    setWaiting(sig);
+    // 서명이 바뀔 때만 — 하한이 새로 걸리거나 바뀌면 곧바로 한 번 다시 조회
+    if (sig && canJudge) void jq.refetch();
+  }, [sig]);
   const judge: StdOf | undefined = useMemo(() => {
     const d = jq.data;
     if (!d) return undefined;
-    if (d.byId) return freshJudge(d.byId, d.src, stdMarks);
+    if (jd) return freshJudge(jd, stdMarks);
     const m = new Map<string, string>();
     for (const e of items.entities) for (const a of e.attrs) if (!a.s && d.byName?.has(a.name)) m.set(a.id, d.byName.get(a.name)!);
     return m;

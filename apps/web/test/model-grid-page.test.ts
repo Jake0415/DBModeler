@@ -52,7 +52,7 @@ const viewSnap = (): Snapshot =>
   });
 
 /** std = 서버 표준 판정(std-align) 속성 행 — 없으면 가짜 catalog 기본 응답 */
-type GridOpen = { port?: MemoryPortOptions; std?: Array<{ itemId: string; entityId: string; s: string }> };
+type GridOpen = { port?: MemoryPortOptions; std?: Array<{ itemId: string; entityId: string; s: string }>; stdCalls?: { n: number } };
 async function open(path: string, who = 'tmod', o: GridOpen = {}) {
   const mp = useMemoryPort({ seed: viewSnap(), ...o.port });
   restores.push(mp.restore);
@@ -71,7 +71,7 @@ async function open(path: string, who = 'tmod', o: GridOpen = {}) {
       const items = TERMS.filter((t) => !q || t.name.includes(q) || t.abbr.includes(q.toUpperCase()));
       return { status: 200, body: { items, mode: 'contains', nextCursor: null, total: items.length, totalCapped: false } };
     }
-    if (o.std && /^\/api\/v1\/areas\/[^/]+\/versions\/\d+\/std-align$/.test(u.pathname))
+    if (o.std && /^\/api\/v1\/areas\/[^/]+\/versions\/\d+\/std-align$/.test(u.pathname) && (o.stdCalls ? (o.stdCalls.n += 1) : 1))
       return { status: 200, body: { head: { state: 'fresh', basis: null, stale: false }, items: o.std.map((x) => ({ ...x, kind: 'attr', st: x.s, code: 'X', cand: null, gone: false, xt: null })), nextCursor: null } };
     const seg = u.pathname.split('/');
     if (seg.length === 6 && seg[3] === 'dictionary') {
@@ -263,6 +263,28 @@ describe('바꾸기 · 일괄 편집', () => {
     await waitFor(() => expect(dot()).toBe('비대상'));
     fireEvent.click($('[data-gf="na"]')!);
     expect($$('#grid tbody tr').map((r) => r.getAttribute('data-a'))).toEqual(['a-cnm']);
+  });
+  it('[TPG6F08-R2-03][BH-model-372] ⑥ 판정을 기다리는 행이 있으면 표준 표시 없는 이름 목록이 그대로여도 판정을 다시 조회한다', async () => {
+    const calls = { n: 0 };
+    const { control } = await openC('/model?area=a1', 'tmod', { std: [{ itemId: 'a-cnm', entityId: 'e-cust', s: 'comb' }], stdCalls: calls });
+    fireEvent.click($('#b-grid')!);
+    const dot = () => $('#grid tr[data-a="a-cnm"] .dot-i')?.getAttribute('title');
+    await waitFor(() => expect(dot()).toBe('조합 가능'));
+    const bulk = (std: 'na' | 'in') => {
+      fireEvent.click(screen.getByRole('checkbox', { name: '고객.고객명 선택' }));
+      fireEvent.change($('#g-std')!, { target: { value: std } });
+      if (std === 'na') fireEvent.change($('#g-why')!, { target: { value: '메모' } });
+      fireEvent.click($('#g-apply')!);
+    };
+    bulk('na');
+    await waitFor(() => expect(dot()).toBe('비대상'));
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    const n1 = calls.n;
+    // 비대상 → 대상(문서 표시 unreg) — 표시 없는 이름 목록은 그대로(고객명은 두 번 다 표시가 있음)
+    bulk('in');
+    await waitFor(() => expect(itemsOf(control).entities[0]!.attrs.find((a) => a.id === 'a-cnm')!.s).toBe('unreg'));
+    await waitFor(() => expect(calls.n).toBeGreaterThan(n1));
+    expect(dot()).toBe('미등록 단어');
   });
   it('[BH-model-378][BH-model-383] 도메인 일괄 = 도메인 · 타입 · 길이 한 번에', async () => {
     const { control } = await openC('/model?area=a1');

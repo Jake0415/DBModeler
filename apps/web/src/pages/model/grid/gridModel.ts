@@ -19,48 +19,87 @@ export interface SaveSeq {
   seq: number;
   waiting: boolean;
 }
+/** 받은 서버 판정 하나 — src = 판정 기준 순번(head.basis.srcSeq, 없으면 null) · no = 그 조회를 시작한 번호(표 안에서 1부터 늘어남) */
+export interface JudgeData {
+  byId: StdOf;
+  src: number | null;
+  no: number;
+}
 /**
- * 표를 연 뒤 표준 표시(s)가 바뀐 속성 — need = 서버 판정이 그 변경을 반영했다고 볼 판정 기준 순번(basis.srcSeq 하한), null = 저장 확인 전.
- * seen = 마지막으로 본 문서 표시.
+ * 판정을 기다리는 행 하나(TPG6F08-R2-01 · R2-02).
+ * - base = 마지막으로 받아들인 판정 때의 판정 입력 지문(fp)과 그 판정 값(val). 판정 입력이 다시 base.fp와 같아지면(실행 취소 · 다시 고침) base.val을 바로 쓴다.
+ * - need = 서버 판정을 다시 받아들일 조건 — 수 = 판정 기준 순번 하한(내 편집의 ACK 순번) · null = 내 편집 저장 확인 전 ·
+ *   { after } = 다른 편집자 변경 — 그 변경을 본 뒤 시작한 조회(no > after)의 판정.
  */
+export interface StdMark {
+  base: { fp: string | undefined; val: string | undefined };
+  need: number | null | { after: number };
+}
+/** 표준 표시 추적 상태 — seen = 마지막으로 본 판정 입력 지문 · marks = 판정을 기다리는 행 · jd = 마지막으로 본 판정 · localNo = 마지막으로 본 내 편집 수 */
 export interface StdMarks {
   seen: ReadonlyMap<string, string | undefined>;
-  need: ReadonlyMap<string, number | null>;
+  marks: ReadonlyMap<string, StdMark>;
+  jd: JudgeData | null;
+  localNo: number;
 }
+export interface StdInput {
+  save: SaveSeq;
+  /** 지금 가진 서버 판정(없으면 null) */
+  jd: JudgeData | null;
+  /** 지금까지 시작한 판정 조회 수 */
+  fetchNo: number;
+  /** 이 브라우저에서 일어난 편집(Yjs 로컬 트랜잭션) 수 — 앞 단계보다 늘었으면 이번 변경은 내 편집으로 본다 */
+  localNo: number;
+}
+/** 서버 판정이 판정 입력 지문으로 보는 문서 칸 — 문서의 표준 표시(s). 비대상 · 대상 되돌리기 · 바꾸기(comb)가 모두 이 칸을 바꾼다 */
+const fpOf = (a: AttrSnap): string | undefined => a.s;
+const fresh = (m: StdMark, jd: JudgeData): boolean =>
+  typeof m.need === 'number' ? jd.src !== null && jd.src >= m.need : m.need !== null && jd.no > m.need.after;
+
 /**
- * 표준 표시 변경 추적(TPG6F08-05 · R1-07) — 표시가 바뀐 속성은 저장 확인 전 null, 저장이 확인되면 max(ACK 순번, 앞 판정 기준 + 1)
- * (내 편집이면 ACK 순번 = 그 변경 순번, 다른 편집자 변경이면 앞 판정 다음 순번부터). 같은 입력이면 같은 결과(두 번 렌더에도 안전).
+ * 표준 표시 변경 추적(TPG6F08-05 · R1-07 · R2-01 · R2-02) — 도착 순서와 상관없이:
+ * - 내 편집: 저장 확인 전 하한 미정(null), 확인되면 하한 = ACK 순번(앞 판정 기준과 max 하지 않는다).
+ * - 다른 편집자 변경: 그 변경을 본 뒤 시작한 조회의 판정을 받아들인다(앞 판정 + 1로 고정하지 않는다).
+ * - 이미 받은 판정도 매번 다시 본다 — 판정이 ACK보다 먼저 왔으면 ACK 때 바로 받아들인다.
+ * - 받아들이면 그 행은 기다림에서 빠지고, 그 판정이 다음 변경의 base가 된다.
+ * 같은 입력이면 같은 결과(StrictMode 두 번 렌더에도 안전).
  */
-export function trackStd(prev: StdMarks | null, items: LiveItems, save: SaveSeq, lastSrc: number | null): StdMarks {
+export function trackStd(prev: StdMarks | null, items: LiveItems, inp: StdInput): StdMarks {
+  const { save, jd } = inp;
+  const mine = !!prev && inp.localNo !== prev.localNo;
   const seen = new Map<string, string | undefined>();
-  const need = new Map<string, number | null>(prev?.need ?? []);
+  const marks = new Map<string, StdMark>();
   for (const e of items.entities)
     for (const a of e.attrs) {
-      seen.set(a.id, a.s);
-      if (prev && prev.seen.has(a.id) && prev.seen.get(a.id) !== a.s) need.set(a.id, null);
+      const fp = fpOf(a);
+      seen.set(a.id, fp);
+      const old = prev?.marks.get(a.id);
+      if (prev && prev.seen.has(a.id) && prev.seen.get(a.id) !== fp) {
+        // base = 기다리던 행이면 그대로, 아니면 바로 앞 단계의 입력과 그때 쓰던 판정
+        const base = old?.base ?? { fp: prev.seen.get(a.id), val: prev.jd?.byId.get(a.id) };
+        marks.set(a.id, { base, need: mine || save.waiting ? null : { after: inp.fetchNo } });
+      } else if (old) marks.set(a.id, old);
     }
-  if (!save.waiting) {
-    const at = Math.max(save.seq, (lastSrc ?? 0) + 1);
-    for (const [id, n] of need) if (n === null) need.set(id, at);
+  for (const [id, was] of marks) {
+    const m = was.need === null && !save.waiting ? { ...was, need: save.seq } : was;
+    if (jd && fresh(m, jd)) marks.delete(id);
+    else if (m !== was) marks.set(id, m);
   }
-  return { seen, need };
+  return { seen, marks, jd, localNo: inp.localNo };
 }
 /**
- * 아직 유효한 서버 판정만 — 표를 연 뒤 표시가 바뀐 속성은 판정 기준 순번(basis.srcSeq)이 그 변경에 닿아야 서버 판정을 쓴다(값이 앞 판정과 같아도).
- * 그 전에는 문서 표시. 상태 열과 거르기가 같은 값을 보도록 둘 다 이 결과를 쓴다.
+ * 화면에 쓸 서버 판정 — 기다리는 행은 서버 판정을 쓰지 않고(문서 표시), 판정 입력이 base와 같으면 base 판정 값.
+ * 상태 열과 거르기가 같은 값을 보도록 둘 다 이 결과를 쓴다.
  */
-export function freshJudge(judge: StdOf, src: number | null, marks: StdMarks): Map<string, string> {
+export function freshJudge(jd: JudgeData, st: StdMarks): Map<string, string> {
   const out = new Map<string, string>();
-  for (const [id, j] of judge) {
-    if (!marks.need.has(id)) {
-      out.set(id, j);
-      continue;
-    }
-    const n = marks.need.get(id);
-    if (n != null && src != null && src >= n) out.set(id, j);
-  }
+  for (const [id, j] of jd.byId) if (!st.marks.has(id)) out.set(id, j);
+  for (const [id, m] of st.marks) if (m.base.val !== undefined && st.seen.get(id) === m.base.fp) out.set(id, m.base.val);
   return out;
 }
+/** 판정을 기다리는 행의 서명 — 바뀌면 판정을 다시 조회한다(R2-03). 기다리는 행이 없으면 '' */
+export const waitSig = (st: StdMarks): string =>
+  [...st.marks].map(([id, m]) => `${id}:${st.seen.get(id) ?? ''}:${m.need === null ? '-' : typeof m.need === 'number' ? m.need : `a${m.need.after}`}`).sort().join('|');
 /** 거르기 통과(목업 gpass 1542) */
 export function gridPass(a: AttrSnap, filter: GridFilter, judge?: StdOf): boolean {
   const s = stdOf(a, judge);
