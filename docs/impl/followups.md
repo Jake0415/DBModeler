@@ -770,3 +770,6 @@
 | F-762 | 중간 | G6F23 [TPG6F23-01] 가져오기 취소 시험이 편집된 관계 행에 entityId 키가 없는지 단언하지 않음(apps/api/test/integration/model-imports.test.ts 422) — 관계 행 사례 추가 | P3 |
 | F-763 | 중간 | G6F09 [TPG6F09-R1-07] 모델 검증 패널이 열린 채 트리 속성 명령이 #rp를 열어도 검증 패널이 우선해 속성 행에 키가 안 감(ModelPage.tsx) — 목업 showRP()는 다른 우측 패널을 닫음(기존 동작) | P3 |
 | F-764 | 중간 | G6F09 [TPG6F09-R1-08] 예시 화면 회수 시험이 버튼 상태만 봄 — 클릭 뒤 회수 창 없음 · approvalsWithdraw 미호출 단언 추가(apps/web/test/model-confirm-units.test.ts 107) | P3 |
+| F-765 | 중간 | G6F24 [TPG6F24-04] 사전 탭이 totalCapped를 버려 1,000건 넘으면 ‘1,000건 중 80건’으로 보임(DictTab.tsx 62) — 상한 도달을 문구에(목업 model.html 219) | P3 |
+| F-766 | 중간 | G6F24 [TPG6F24-05] match= 빈 값을 auto로 처리 — 생략만 기본값, 빈 값은 400 VALIDATION_FORMAT field match(rules dict-search.ts 273) | P3 |
+| F-767 | 중간 | G6F24 [TPG6F24-06] contains 순위가 ILIKE로 찾고 = · LIKE로 순위를 매겨 대소문자만 다른 정확 · 앞부분 일치가 포함 순위로 내려감(dict.sql.ts 75) | P3 |
