@@ -13,7 +13,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   RESULT_FILE, checkoutPorts, cleanupServers, dbStep, dbTargetProblems, judgeReport, lineMasker, listeningPids, maskJsonValue, maskText,
-  e2eChildEnv, mergedEnv, msPhasesOf, nodeCiDeps, publishResult, sameProcess, urlAppNameProblems, parseCiArgs, parseProcessTable, probePort, processOwner, runCiE2e, secretValues, shortSecretHits,
+  e2eChildEnv, mergedEnv, assignedPhasesOf, nodeCiDeps, publishResult, sameProcess, urlAppNameProblems, parseCiArgs, parseProcessTable, probePort, processOwner, runCiE2e, secretValues, shortSecretHits,
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
 } from '../ci-e2e-lib.mjs';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
@@ -180,33 +180,50 @@ describe('ci:e2e 판정 함수', () => {
   });
 
   it('TP101B-03: 미래 단계 MS fixme 만 → 통과 + 목록 / 현재 단계 MS · 태그 없는 fixme · skip → 실패', () => {
-    const ms = msPhasesOf({ rows: [{ id: 'MS-approvals-1', kind: 'MS', phase: 'P2', tasks: ['T-P2-01'] }, { id: 'MS-login-1', kind: 'MS', phase: 'P1', tasks: ['T-P1-03'] }, { id: 'BH-x-1', kind: 'BH', phase: 'P3', tasks: ['T-P3-01'] }] });
-    const future = judgeReport(pwReport([spec('a', [pass()]), spec('결재함 [MS-approvals-1]', [fixme()], 2)]), 0, { phase: 'P1', msPhases: ms });
+    const ms = assignedPhasesOf({ rows: [{ id: 'MS-approvals-1', kind: 'MS', phase: 'P2', tasks: ['T-P2-01'] }, { id: 'MS-login-1', kind: 'MS', phase: 'P1', tasks: ['T-P1-03'] }, { id: 'BH-x-1', kind: 'BH', phase: 'P3', tasks: ['T-P3-01'] }] });
+    const future = judgeReport(pwReport([spec('a', [pass()]), spec('결재함 [MS-approvals-1]', [fixme()], 2)]), 0, { phase: 'P1', rowPhases: ms });
     expect(future.ok).toBe(true);
     expect(future.counts).toMatchObject({ passed: 1, allowedFixme: 1, skipped: 0 });
     expect(future.allowedFixme).toEqual([{ file: 'smoke/a.spec.ts', line: 2, title: '결재함 [MS-approvals-1]', ids: ['MS-approvals-1'], phases: ['P2'] }]);
     // 같은 행이라도 그 단계 관문(P2)이면 막는다
-    expect(judgeReport(pwReport([spec('a', [pass()]), spec('결재함 [MS-approvals-1]', [fixme()], 2)]), 0, { phase: 'P2', msPhases: ms }).ok).toBe(false);
-    const cur = judgeReport(pwReport([spec('a', [pass()]), spec('로그인 [MS-login-1]', [fixme()], 2)]), 0, { phase: 'P1', msPhases: ms });
+    expect(judgeReport(pwReport([spec('a', [pass()]), spec('결재함 [MS-approvals-1]', [fixme()], 2)]), 0, { phase: 'P2', rowPhases: ms }).ok).toBe(false);
+    const cur = judgeReport(pwReport([spec('a', [pass()]), spec('로그인 [MS-login-1]', [fixme()], 2)]), 0, { phase: 'P1', rowPhases: ms });
     expect(cur.ok).toBe(false);
     expect(cur.reasons.join(' / ')).toMatch(/건너뜀/);
-    expect(judgeReport(pwReport([spec('a', [pass()]), spec('그냥 fixme', [fixme()], 2)]), 0, { phase: 'P1', msPhases: ms }).ok).toBe(false);
-    expect(judgeReport(pwReport([spec('a', [pass()]), spec('BH 행 [BH-x-1]', [fixme()], 2)]), 0, { phase: 'P1', msPhases: ms }).ok).toBe(false);
-    expect(judgeReport(pwReport([spec('a', [pass()]), spec('skip [MS-approvals-1]', [skipT()], 2)]), 0, { phase: 'P1', msPhases: ms }).ok).toBe(false);
+    expect(judgeReport(pwReport([spec('a', [pass()]), spec('그냥 fixme', [fixme()], 2)]), 0, { phase: 'P1', rowPhases: ms }).ok).toBe(false);
+    expect(judgeReport(pwReport([spec('a', [pass()]), spec('skip [MS-approvals-1]', [skipT()], 2)]), 0, { phase: 'P1', rowPhases: ms }).ok).toBe(false);
+  });
+
+  it('[TPG6F28-01] 뒤 단계에 배정된 행이면 종류(MD · RBAC · BH)와 상관없이 fixme 허용 — 지금 단계 · 미배정 · 섞임은 불허', () => {
+    const rows = assignedPhasesOf({ rows: [
+      { id: 'MD-07', kind: 'META', phase: 'P3', tasks: ['P3:용어 자동분석'] }, { id: 'R-20', kind: 'RBAC', phase: 'P6', tasks: ['P6:운영 준비'] },
+      { id: 'BH-x-1', kind: 'BH', phase: 'P3', tasks: ['T-P3-01'] }, { id: 'MD-36', kind: 'META', phase: 'P2', tasks: ['T-P2-01'] },
+      { id: 'MD-99', kind: 'META', phase: 'P3', tasks: [] },
+    ] });
+    const judge = (title) => judgeReport(pwReport([spec('a', [pass()]), spec(title, [fixme()], 2)]), 0, { phase: 'P2', rowPhases: rows });
+    const md = judge('[MD-07] P3: 복합어');
+    expect(md.ok).toBe(true);
+    expect(md.allowedFixme).toEqual([{ file: 'smoke/a.spec.ts', line: 2, title: '[MD-07] P3: 복합어', ids: ['MD-07'], phases: ['P3'] }]);
+    expect(judge('[R-20] P6: 영역 권한').ok).toBe(true);
+    expect(judge('BH 행 [BH-x-1]').ok).toBe(true);
+    expect(judge('[MD-36] 지금 단계').ok).toBe(false);
+    expect(judge('[MD-99] 미배정').ok).toBe(false);
+    expect(judge('[MD-07][MD-36] 섞임').ok).toBe(false);
+    expect(judge('[MD-07][ZZ-1] 추적표에 없는 행').ok).toBe(false);
   });
 
   it('[TP101B-08] 단계만 있고 배정(tasks)이 빈 MS 행 fixme 는 허용하지 않는다 — trace-check 미배정 판정과 같다', () => {
-    const ms = msPhasesOf({ rows: [
+    const ms = assignedPhasesOf({ rows: [
       { id: 'MS-a-1', kind: 'MS', phase: 'P2', tasks: [] }, { id: 'MS-b-1', kind: 'MS', phase: 'P2' },
       { id: 'MS-c-1', kind: 'MS', phase: 'P3', tasks: ['T-P3-01'] }, { id: 'MS-d-1', kind: 'MS', phase: 'P0x', tasks: ['T-P2-01'] },
     ] });
     expect([...ms.keys()]).toEqual(['MS-c-1']);
     for (const id of ['MS-a-1', 'MS-b-1', 'MS-d-1']) {
-      const v = judgeReport(pwReport([spec('a', [pass()]), spec(`미배정 [${id}]`, [fixme()], 2)]), 0, { phase: 'P1', msPhases: ms });
+      const v = judgeReport(pwReport([spec('a', [pass()]), spec(`미배정 [${id}]`, [fixme()], 2)]), 0, { phase: 'P1', rowPhases: ms });
       expect(v.ok).toBe(false);
       expect(v.reasons.join(' / ')).toMatch(/건너뜀/);
     }
-    expect(judgeReport(pwReport([spec('a', [pass()]), spec('배정 [MS-c-1]', [fixme()], 2)]), 0, { phase: 'P1', msPhases: ms }).ok).toBe(true);
+    expect(judgeReport(pwReport([spec('a', [pass()]), spec('배정 [MS-c-1]', [fixme()], 2)]), 0, { phase: 'P1', rowPhases: ms }).ok).toBe(true);
   });
 
   it('[TP101B-01] sameProcess: PID · 시작 시각 · 부모가 모두 같을 때만 같은 프로세스 — 못 읽으면 아니다', () => {
@@ -378,7 +395,7 @@ describe('ci:e2e 흐름(가짜 deps)', () => {
     expect(e2e.PLAYWRIGHT_JSON_OUTPUT_FILE?.startsWith(f.tmp)).toBe(true); // TP101B-05: 원본은 임시 경로
     expect(f.removedDirs).toEqual([f.tmp]);
     const out = f.logs.join('\n');
-    expect(out).toMatch(/시험 3\(통과 3 · 실패 0 · 예상된 실패 0 · 건너뜀 0 · 허용한 MS fixme 0\)/);
+    expect(out).toMatch(/시험 3\(통과 3 · 실패 0 · 예상된 실패 0 · 건너뜀 0 · 허용한 뒤 단계 fixme 0\)/);
     expect(out).toContain(`접속 DB(current_database): DATABASE_URL → ${WT_DB} · DATABASE_OWNER_URL → ${WT_DB}`);
     expect(out).toContain(`서버 접속 DB(/readyz 뒤 pg_stat_activity neodb-ci-e2e-test-api): ${WT_DB}`);
     expect(JSON.parse(f.files.get(f.resultPath) as string).suites).toHaveLength(1);

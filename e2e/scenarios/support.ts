@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
-import { expect, type APIResponse, type Browser, type Locator, type Page, type Response } from '@playwright/test';
+import { expect, type APIResponse, type Browser, type Locator, type Page, type Request, type Response } from '@playwright/test';
 import { stopCollab, type CollabHandle } from './collab-server';
 
 /** 목업 assets/app.js 41줄 ROLE_NAME */
@@ -126,16 +126,36 @@ export async function submitBasket(page: Page, why: string): Promise<string> {
   const emptyDup = async () => (await dup.isVisible().catch(() => false)) && !(await dup.inputValue().catch(() => 'x'));
   // 경고가 있으면 첫 누름은 신청을 보내지 않고 버튼이 ‘경고 확인 후 신청하기’로 바뀐다(목업 rq-go) · 중복 의심이면 사유 칸이 뜬다 — 그때만 다시 누른다
   const warned = async () => /경고 확인/.test((await go.textContent({ timeout: 1_000 }).catch(() => '')) ?? '');
-  for (let i = 0; i < 3 && !res; i++) {
-    if (await emptyDup()) await dup.fill('시험용 새 단어');
-    await expect(go).toBeEnabled({ timeout: 15_000 });
-    const before = await warned();
-    await go.click();
-    // 응답이 오거나 · 다시 눌러야 하는 상태(새로 뜬 경고 · 빈 중복 사유 칸)가 될 때까지 — 응답이 먼저면 다시 누르지 않는다
-    await expect
-      .poll(async () => !!res || (await emptyDup()) || (!before && (await warned())), { timeout: 30_000, message: '신청 응답 또는 경고 확인 상태' })
-      .toBe(true);
+  // 신청 POST 가 시작되었는가 — 시작되면 다시 누르지 않고 응답을 기다린다(TPG6F28-03)
+  let posted = false;
+  const onReq = (q: Request) => {
+    if (q.method() === 'POST' && new URL(q.url()).pathname === '/api/v1/approvals') posted = true;
+  };
+  page.on('request', onReq);
+  try {
+    for (let i = 0; i < 4 && !posted; i++) {
+      // 첫 클릭 전에도: 늦게 뜬 중복 사유 칸(서버 검사 결과)은 채우고, 제출 가능해질 때까지 함께 본다 — 빈 칸이 버튼을 막아도 시간 초과하지 않는다
+      await expect
+        .poll(
+          async () => {
+            if (await emptyDup()) await dup.fill('시험용 새 단어').catch(() => undefined);
+            return !posted && (await go.isEnabled().catch(() => false));
+          },
+          { timeout: 15_000, intervals: [100, 250, 500], message: '중복 사유 칸 채움 · 제출 가능' },
+        )
+        .toBe(true);
+      const before = await warned();
+      // 누르기 직전에 칸이 떠 버튼이 다시 흐려지면 누르지 못한다 — 그때는 위 대기로 돌아간다
+      if (!(await go.click({ timeout: 3_000 }).then(() => true, () => false))) continue;
+      // POST 가 시작되거나 · POST 없이 새 확인 상태(새로 뜬 경고 · 빈 중복 사유 칸)가 뜰 때까지 — 그 상태일 때만 다시 누른다
+      await expect
+        .poll(async () => posted || (await emptyDup()) || (!before && (await warned())), { timeout: 30_000, message: '신청 POST 시작 또는 새 확인 상태' })
+        .toBe(true);
+    }
+  } finally {
+    page.off('request', onReq);
   }
+  expect(posted, '신청 POST 가 시작됨').toBe(true);
   const r = (res ?? (await created)) as Response;
   expect(r.status(), `신청 POST — ${await r.text()}`).toBe(201);
   const id = ((await r.json()) as { id: string }).id;

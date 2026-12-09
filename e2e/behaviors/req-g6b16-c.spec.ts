@@ -677,6 +677,14 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
     // resolution-rbac-r2 R-18 · 29-rbac-r2 60: 세 진입점의 기본 영역 = 담당 시스템의 영역(경로 표시 = 그 시스템 이름)
     //   표준 맞추기 #crumb-sys(standardize.html) · DDL 가져오기 경로 첫 링크(import.html 29 · 73) · 엑셀로 가져오기 #xi-crumb(import-excel.html 45 · 124)
     //   기본 영역 값: 표준 맞추기 = 주소의 area · 엑셀로 가져오기 #xi-area(import-excel.html 89 · 420) · DDL 가져오기 #dst-area(import.html 48 · 123) — 모두 담당 시스템의 영역이어야 한다
+    // 준비(TPG6F28-04): 목록(이름순) 맨 앞에 편집할 수 없는 영역을 둔다 — 이름이 가장 앞인 새 영역을 만들고 확정 신청(작업 버전이 검토로 넘어가 state ≠ edit).
+    //   그래야 ‘무조건 첫 영역’을 고르는 구현과 ‘편집할 수 있는 첫 영역’을 고르는 구현이 갈린다
+    const adm = await apiAs('tadm');
+    const lr0 = await adm.post('/api/v1/systems/ERP/areas', { headers: key(), data: { name: `000 R18 잠긴영역 ${Date.now() % 100000}`, description: '' } });
+    expect(lr0.status(), await lr0.text()).toBe(201);
+    const locked = ((await lr0.json()) as { id: string }).id;
+    await adm.dispose();
+    await submitApi(locked, 'R-18 앞 영역 잠금');
     for (const [who, code, sys] of [['tmod', 'ERP', '통합ERP'], ['tda2', 'RQMS', '요구사항관리']] as const) {
       const p = await openAs(browser, BASE, who);
       const lr = await p.request.get(`/api/v1/systems/${code}/areas`);
@@ -688,7 +696,13 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
       // 29-rbac-r2 60 ‘담당 시스템 · 편집할 수 있는 첫 영역’(F-698 ④): 편집할 수 있는 영역 = 사용 중(off 아님) · 작업 버전(state edit).
       //   모델러(model.edit)는 목록 순서로 편집할 수 있는 첫 영역, DA(model.edit 없음 — tda2)는 볼 수 있는 첫 영역(요구사항관리의 영역은 하나)
       const editable = all.filter((x) => !x.off && x.version?.state === 'edit').map((x) => x.id);
-      if (who === 'tmod') expect(editable.length, `${sys} 편집할 수 있는 영역 수`).toBeGreaterThan(0);
+      if (who === 'tmod') {
+        expect(editable.length, `${sys} 편집할 수 있는 영역 수`).toBeGreaterThan(0);
+        // 전제: 목록 맨 앞 = 준비한 편집 불가 영역, 편집할 수 있는 첫 영역은 그 뒤
+        expect(mine[0], `${sys} 목록 맨 앞 = 준비한 잠긴 영역`).toBe(locked);
+        expect(editable, `${sys} 맨 앞 영역은 편집할 수 없음`).not.toContain(locked);
+        expect(editable[0], '편집할 수 있는 첫 영역 ≠ 목록 맨 앞').not.toBe(mine[0]);
+      }
       const want = who === 'tmod' ? editable[0]! : mine[0]!;
       await p.goto('/standardize');
       await expect(p.locator('#crumb-sys'), `${who} 표준 맞추기`).toHaveText(sys);
@@ -696,13 +710,12 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
       expect(new URL(p.url()).searchParams.get('area'), `${who} 표준 맞추기 기본 영역 = ${sys}의 편집할 수 있는 첫 영역`).toBe(want);
       await p.goto('/import-excel');
       await expect(p.locator('#xi-crumb'), `${who} 엑셀로 가져오기`).toHaveText(sys);
-      const xi = await p.locator('#xi-area option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
-      expect(xi.slice().sort(), `${who} 엑셀로 가져오기 영역 목록 = ${sys}의 영역`).toEqual(mine.slice().sort());
+      const opts = (sel: string) => () => p.locator(`${sel} option`).evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value).sort());
+      await expect.poll(opts('#xi-area'), { message: `${who} 엑셀로 가져오기 영역 목록 = ${sys}의 영역`, timeout: 15_000 }).toEqual(mine.slice().sort());
       await expect(p.locator('#xi-area'), `${who} 엑셀로 가져오기 기본 영역 = 편집할 수 있는 첫 영역`).toHaveValue(want);
       await p.goto('/import');
-      await expect(p.locator('nav.crumbs a'), `${who} DDL 가져오기`).toHaveText(sys);
-      const ds = await p.locator('#dst-area option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
-      expect(ds.slice().sort(), `${who} DDL 가져오기 영역 목록 = ${sys}의 영역`).toEqual(mine.slice().sort());
+      await expect(p.locator('nav.crumbs a'), `${who} DDL 가져오기`).toHaveText(sys, { timeout: 15_000 });
+      await expect.poll(opts('#dst-area'), { message: `${who} DDL 가져오기 영역 목록 = ${sys}의 영역`, timeout: 15_000 }).toEqual(mine.slice().sort());
       await expect(p.locator('#dst-area'), `${who} DDL 가져오기 기본 영역 = 편집할 수 있는 첫 영역`).toHaveValue(want);
       await p.context().close();
     }

@@ -31,17 +31,28 @@ async function listState(p: Page): Promise<{ count: number; first: string; last:
   const head = p.locator('#lh b').first();
   await expect(head).toHaveText(/^[\d,]+건$/, { timeout: 5_000 });
   const count = Number(((await head.textContent()) ?? '').replace(/[^\d]/g, ''));
-  const rows = p.locator('#rows tr');
+  // 데이터 행만 — 가상화 여백(tr.vpad) · 다음 페이지 감시 행(tr.more)은 data-id 가 없다(TPG6F28-02)
+  const rows = p.locator('#rows tr[data-id]');
   await expect(rows.first()).toBeVisible({ timeout: 5_000 });
-  const first = (await rows.first().innerText()).trim();
-  let last = '';
-  for (let i = 0; i < 80; i++) {
-    await rows.last().scrollIntoViewIfNeeded();
-    await p.waitForTimeout(80);
-    const t = (await rows.last().innerText()).trim();
-    if (t === last) break;
-    last = t;
-  }
+  const first = (await rows.first().getAttribute('data-id')) ?? '';
+  expect(first, '첫 행 id').not.toBe('');
+  // 스크롤 상자를 끝까지 내려 마지막 페이지까지 다 받는다 — 마지막 데이터 행의 순번(aria-rowindex − 1, 머리 줄 = 1)이 건수 표시와 같아질 때까지
+  await expect
+    .poll(
+      async () => {
+        await rows.last().evaluate((el) => {
+          let n: HTMLElement | null = el.parentElement;
+          while (n && n.scrollHeight <= n.clientHeight) n = n.parentElement;
+          if (n) n.scrollTop = n.scrollHeight;
+        });
+        return Number(await rows.last().getAttribute('aria-rowindex')) - 1;
+      },
+      { message: '끝까지 스크롤하면 마지막 데이터 행 순번 = 건수 표시', timeout: 60_000, intervals: [150] },
+    )
+    .toBe(count);
+  await expect(p.locator('#rows tr.more'), '마지막 페이지까지 받음 — 다음 페이지 감시 행 없음').toHaveCount(0);
+  const last = (await rows.last().getAttribute('data-id')) ?? '';
+  expect(last, '마지막 행 id').not.toBe('');
   await rows.first().evaluate((el) => {
     let n: HTMLElement | null = el.parentElement;
     while (n && n.scrollHeight <= n.clientHeight) n = n.parentElement;
@@ -509,16 +520,16 @@ test.describe('직접 등록 · 검색 · 사전 보기(SC-11 · MD-36 · ST-R01
   test('[MD-36] 검색 조건 보존 · 저장 — 검색어 · 종류가 주소에 남아 새로고침해도 같은 목록, [저장한 검색]에 이름을 붙여 저장하면 목록 맨 위', async ({ page }) => {
     await signIn(page, 'tmod');
     await page.goto('/dictionary');
-    await page.locator('#q').fill('고객번호');
+    await page.locator('#q').fill('시작일자');
     await page.locator('#q').press('Enter');
     await page.locator('#kind-chips').getByRole('button', { name: /^용어/ }).click();
-    await expect(page).toHaveURL(/q=%EA%B3%A0%EA%B0%9D%EB%B2%88%ED%98%B8/);
+    await expect(page).toHaveURL(/q=%EC%8B%9C%EC%9E%91%EC%9D%BC%EC%9E%90(&|$)/);
     await expect(page).toHaveURL(/kind=/);
     // 목록은 가상화라 그려진 DOM 행 수는 화면 높이에 따라 다르다(F-698 ③) — 건수 표시(목업 313 #lh ‘n건’) · 첫 행 · 끝까지 스크롤한 뒤 마지막 행으로 같은 목록인지 본다
     const n1 = await listState(page);
-    expect(n1.count, '검색 결과 건수').toBeGreaterThan(0);
+    expect(n1.count, '검색 결과가 한 페이지(200건)를 넘어 스크롤 · 다음 페이지가 필요').toBeGreaterThan(200);
     await page.reload();
-    await expect(page.locator('#q')).toHaveValue('고객번호');
+    await expect(page.locator('#q')).toHaveValue('시작일자');
     await expect(page.locator('#kind-chips button.on')).toContainText('용어');
     await expect.poll(() => listState(page), { message: '새로고침 뒤 같은 목록', timeout: 20_000 }).toEqual(n1);
     // 목업 766 · BH-dictionary-053 · 054: [저장한 검색] 메뉴 안의 이름 칸 + [저장] → 맨 위 · 알림
@@ -538,7 +549,7 @@ test.describe('직접 등록 · 검색 · 사전 보기(SC-11 · MD-36 · ST-R01
     await expect(first).toContainText(NAME);
     await expect(first).toContainText('2개 조건');
     await first.click();
-    await expect(page.locator('#q')).toHaveValue('고객번호');
+    await expect(page.locator('#q')).toHaveValue('시작일자');
     await expect(page.locator('#kind-chips button.on')).toContainText('용어');
     await expect.poll(() => listState(page), { message: '저장한 검색으로 같은 목록', timeout: 20_000 }).toEqual(n1);
   });

@@ -13,7 +13,7 @@
 //          소유를 확인 못 한 점유(남의 개발 서버 · PID 재사용)는 끄지 않고 실패로 보고한다(TP101B-01). 끄기 직전 핸들을 열고 시작 시각 · 부모를
 //          다시 읽어 기록과 같을 때만 끈다(다르거나 못 읽으면 끄지 않고 실패).
 //       ⑥ 판정(TP101B-03) — 시험마다(trace-lib playwrightStatus 재사용 — 끝 관문과 같은 규칙): 통과만 통과. test.fail(예상된 실패) · 실패 ·
-//          skip · fixme 는 실패, 예외는 배정 단계가 --phase 보다 뒤인 MS 행 fixme 뿐(목록을 보고). 시험 0건 · suites 빈 결과 · 설정의
+//          skip · fixme 는 실패, 예외는 배정 단계가 --phase 보다 뒤인 추적표 행(종류 무관) fixme 뿐(목록을 보고). 시험 0건 · suites 빈 결과 · 설정의
 //          필수 프로젝트 중 실행된 시험 0건 · 전역 오류 · 러너 종료 코드 ≠ 0 · 서버 실제 접속 DB 불일치 · 미확인 → 실패.
 // 비밀 값(TEST_PASSWORD · DB 주소 비밀번호 등 — .env 파일 값과 프로세스 값 모두, 길이 제한 없음)은 콘솔 · 결과 JSON 에서 가린다(TP101B-05).
 // 결과: Playwright 원본은 임시 폴더에 쓰고(JSON 출력 변수 _FILE · _DIR · _NAME 을 모두 임시 경로로 명시 — TP101B-05), 원본으로 판정한 뒤
@@ -41,7 +41,7 @@ export const USAGE = [
   '사용법: npm run ci:e2e [-- --phase Pn]   (빌드된 상태에서 — 먼저 npm run ci 또는 npm run build)',
   '  worktree   : e2e:db:reset(시드 뒤 npm run e2e:db:reset -- --snapshot 한 번 필요) → E2E',
   '  main 체크아웃: e2e:db:prepare(.env 두 주소가 neodb_gate 여야) → E2E',
-  `  --phase Pn : 지금 단계(기본 ${DEFAULT_PHASE}) — 배정 단계가 이보다 뒤인 MS 행 fixme 만 허용(목록을 보고)`,
+  `  --phase Pn : 지금 단계(기본 ${DEFAULT_PHASE}) — 배정 단계가 이보다 뒤인 추적표 행(종류 무관) fixme 만 허용(목록을 보고)`,
   `  결과 JSON: ${RESULT_FILE.split(path.sep).join('/')}`,
 ].join('\n');
 
@@ -209,27 +209,27 @@ export function publishResult(deps, p, report, values) {
   deps.writeFile(p, `${JSON.stringify(maskJsonValue(report, values), null, 2)}\n`);
 }
 
-/** 추적표(requirements.json)에서 배정된 MS 행의 단계 — Map(id → phase). 배정 = trace-lib isAssignedRow(끝 관문 미배정 판정과 같다, TP101B-08) */
-export function msPhasesOf(req) {
+/** 추적표(requirements.json)에서 배정된 행(종류 무관 — MS · META · RBAC · BH …)의 단계 — Map(id → phase). 배정 = trace-lib isAssignedRow(끝 관문 미배정 판정과 같다, TP101B-08) */
+export function assignedPhasesOf(req) {
   const m = new Map();
-  for (const r of req?.rows ?? []) if (r?.kind === 'MS' && typeof r.id === 'string' && isAssignedRow(r)) m.set(r.id, r.phase);
+  for (const r of req?.rows ?? []) if (typeof r.id === 'string' && isAssignedRow(r)) m.set(r.id, r.phase);
   return m;
 }
 
-/** 허용하는 fixme 인가 — 제목의 행 태그가 모두 MS 행이고 그 배정 단계가 모두 지금 단계보다 뒤. 허용이면 { ids, phases }, 아니면 null */
-function futureMsFixme(title, phase, msPhases) {
+/** 허용하는 fixme 인가 — 제목의 행 태그가 모두 추적표에 배정된 행(종류 무관, TPG6F28-01)이고 그 배정 단계가 모두 지금 단계보다 뒤. 허용이면 { ids, phases }, 아니면 null */
+function futureRowFixme(title, phase, rowPhases) {
   const ids = [...String(title).matchAll(TAG)].map((m) => m[1]);
-  if (!ids.length || !ids.every((id) => msPhases.has(id))) return null;
-  const phases = ids.map((id) => msPhases.get(id));
+  if (!ids.length || !ids.every((id) => rowPhases.has(id))) return null;
+  const phases = ids.map((id) => rowPhases.get(id));
   return phases.every((p) => pIdx(p) > pIdx(phase)) ? { ids, phases } : null;
 }
 
 /**
  * Playwright JSON 결과 판정(TP101B-03) — 시험마다 본다(stats 를 쓰지 않는다).
- * report = 읽어 푼 원본 객체(없거나 못 풀면 null), code = 러너 종료 코드, phase = 지금 단계, msPhases = msPhasesOf 결과.
- * 통과 = 러너 0 · 시험 > 0 · 설정 프로젝트마다 실행된 시험 > 0 · 실패 · 예상된 실패 · 건너뜀(허용 MS fixme 밖) · 불안정 · 전역 오류 0.
+ * report = 읽어 푼 원본 객체(없거나 못 풀면 null), code = 러너 종료 코드, phase = 지금 단계, rowPhases = assignedPhasesOf 결과.
+ * 통과 = 러너 0 · 시험 > 0 · 설정 프로젝트마다 실행된 시험 > 0 · 실패 · 예상된 실패 · 건너뜀(허용 뒤 단계 fixme 밖) · 불안정 · 전역 오류 0.
  */
-export function judgeReport(report, code, { phase = DEFAULT_PHASE, msPhases = new Map() } = {}) {
+export function judgeReport(report, code, { phase = DEFAULT_PHASE, rowPhases = new Map() } = {}) {
   const reasons = [];
   if (code !== 0) reasons.push(`Playwright 종료 코드 ${code}`);
   if (!report || typeof report !== 'object' || !Array.isArray(report.suites)) {
@@ -251,7 +251,7 @@ export function judgeReport(report, code, { phase = DEFAULT_PHASE, msPhases = ne
       if (st === null && t.status === 'flaky') st = 'flaky';
       if (st === null) { counts.passed++; continue; }
       if (st === 'fixme') {
-        const ok = futureMsFixme(sp.title, phase, msPhases);
+        const ok = futureRowFixme(sp.title, phase, rowPhases);
         if (ok) { counts.allowedFixme++; allowedFixme.push({ file, line: sp.line, title: sp.title, ...ok }); continue; }
       }
       if (st === 'expected-fail') counts.expectedFail++;
@@ -263,7 +263,7 @@ export function judgeReport(report, code, { phase = DEFAULT_PHASE, msPhases = ne
   if (counts.total === 0) reasons.push('시험 수 0 — 실행된 시험이 없다');
   if (counts.failed) reasons.push(`실패 ${counts.failed}`);
   if (counts.expectedFail) reasons.push(`예상된 실패(test.fail) ${counts.expectedFail} — 통과가 아니다`);
-  if (counts.skipped) reasons.push(`건너뜀(skip · fixme) ${counts.skipped} — 배정 단계가 ${phase} 보다 뒤인 MS fixme 말고는 통과가 아니다`);
+  if (counts.skipped) reasons.push(`건너뜀(skip · fixme) ${counts.skipped} — 배정 단계가 ${phase} 보다 뒤인 배정 행 fixme 말고는 통과가 아니다`);
   if (!required.length) reasons.push('결과에 Playwright 설정 프로젝트 목록(config.projects)이 없다 — 필수 프로젝트를 확인할 수 없다');
   for (const n of required) if (!projects[n]) reasons.push(`프로젝트 ${n} 에서 실행된 시험 0`);
   const errs = Array.isArray(report.errors) ? report.errors.length : 0;
@@ -543,8 +543,8 @@ export async function runCiE2e(argv, deps) {
   if (busy.length) return fail(`포트 ${busy.join(' · ')} 에 이미 서버가 떠 있다 — 다른 체크아웃 서버를 시험하지 않게 재사용하지 않는다. 그 서버를 끄고 다시`);
 
   // ④ E2E — 서버는 playwright.config.ts webServer 가 띄운다. 원본 결과는 임시 폴더에.
-  let msPhases = new Map();
-  try { msPhases = msPhasesOf(JSON.parse(deps.readFile(path.join(deps.cwd, REQUIREMENTS_FILE)))); } catch { /* 추적표 없음 — MS fixme 허용 없음 */ }
+  let rowPhases = new Map();
+  try { rowPhases = assignedPhasesOf(JSON.parse(deps.readFile(path.join(deps.cwd, REQUIREMENTS_FILE)))); } catch { /* 추적표 없음 — 뒤 단계 fixme 허용 없음 */ }
   const resultPath = path.join(deps.cwd, RESULT_FILE);
   deps.remove(resultPath); // 지난 결과를 이번 결과로 세지 않게
   const tmp = deps.tempDir();
@@ -597,7 +597,7 @@ export async function runCiE2e(argv, deps) {
     // ⑥ 판정 — 원본으로 판정한 뒤, 가린 결과만 게시
     let report = null;
     if (deps.exists(rawPath)) { try { report = JSON.parse(deps.readFile(rawPath)); } catch { report = null; } }
-    v = judgeReport(report, code, { phase: args.phase, msPhases });
+    v = judgeReport(report, code, { phase: args.phase, rowPhases });
     if (report) {
       publishResult(deps, resultPath, report, values);
       const short = shortSecretHits(report, values);
@@ -616,9 +616,9 @@ export async function runCiE2e(argv, deps) {
   else if (!apiConfirmed) v.reasons.push(`API 서버(${appName})의 실제 접속 DB 를 확인하지 못했다(/readyz 뒤 pg_stat_activity application_name=${appName}${sessionErr ? ` · 조회 오류: ${sessionErr}` : ''})`);
   const c = v.counts;
   say(`[ci:e2e] 서버 접속 DB(/readyz 뒤 pg_stat_activity ${appName}): ${serverDbs.size ? [...serverDbs].join(' · ') : '(확인 못함)'}`);
-  say(`[ci:e2e] ⑤ 서버 정리 ${cleanup.left.length || cleanup.foreign.length ? '실패' : '됨'} — ⑥ 결과 ${resultPath}${c ? ` · 시험 ${c.total}(통과 ${c.passed} · 실패 ${c.failed} · 예상된 실패 ${c.expectedFail} · 건너뜀 ${c.skipped} · 허용한 MS fixme ${c.allowedFixme})` : ''}`);
+  say(`[ci:e2e] ⑤ 서버 정리 ${cleanup.left.length || cleanup.foreign.length ? '실패' : '됨'} — ⑥ 결과 ${resultPath}${c ? ` · 시험 ${c.total}(통과 ${c.passed} · 실패 ${c.failed} · 예상된 실패 ${c.expectedFail} · 건너뜀 ${c.skipped} · 허용한 뒤 단계 fixme ${c.allowedFixme})` : ''}`);
   if (c) say(`[ci:e2e] 프로젝트별 실행: ${Object.entries(v.projects).map(([n, k]) => `${n} ${k}`).join(' · ') || '(없음)'}`);
-  for (const a of v.allowedFixme) say(`[ci:e2e] 허용한 MS fixme(배정 ${a.phases.join(' · ')} > ${args.phase}): ${a.file}:${a.line ?? '?'} ${a.title}`);
+  for (const a of v.allowedFixme) say(`[ci:e2e] 허용한 뒤 단계 fixme(배정 ${a.phases.join(' · ')} > ${args.phase}): ${a.file}:${a.line ?? '?'} ${a.title}`);
   for (const pr of v.problems.slice(0, 30)) say(`[ci:e2e] 통과 아님(${pr.status}): ${pr.file}:${pr.line ?? '?'} [${pr.project}] ${pr.title}`);
   if (v.reasons.length) return fail(v.reasons.join(' / '));
   say('[ci:e2e] 통과');
