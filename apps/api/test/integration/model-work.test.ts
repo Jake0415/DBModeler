@@ -298,7 +298,8 @@ describe('통합: 작성 상태(T-P2-G6F12b)', () => {
       expect((await verRow(aConf)).state).toBe('confirmed');
       const conf = await put('tmod', aConf, 1, { st: 'done', expectRev: 0 });
       expect([conf.status, conf.body.code, conf.body.detail]).toEqual([409, 'CONFLICT_STATE', { reason: 'confirmed', state: 'confirmed' }]);
-      // 다음 작업 버전(v2 — 확정 때 열림)에 엔터티를 하나 더 넣고 신청
+      // 다음 작업 버전(v2 — [v2 작업 시작]으로 엶, D-070 1)에 엔터티를 하나 더 넣고 신청
+      expect((await req('POST', `/areas/${aConf}/versions/1/next`, { who: 'tmod', key: `k-${randomUUID()}` })).status).toBe(201);
       const base = await replay(aConf, 1);
       await pg.owner.pool.query('insert into model.ydoc_updates (area_id, ver, seq, update) values ($1, 2, 1, $2)', [aConf, Buffer.from(Y.encodeStateAsUpdate(base))]);
       await edit(aConf, 2, (doc) => { addEntity(doc, entity('e2', '주문정보', 'TB_ORDR')); });
@@ -374,6 +375,8 @@ describe('통합: 작성 상태(T-P2-G6F12b)', () => {
       await edit(a, 1, (doc) => { initDoc(doc, { systemCode: 'ERP', area: a, ver: 1 }); addEntity(doc, entity('e1', '계약정보', 'TB_CNTR')); });
       const d = await submit('tmod', a, 1);
       for (const [who, rev] of [['tda', 1], ['town', 2]] as const) expect((await req('POST', `/approvals/${d}/approve`, { who, ifMatch: rev, body: {} })).status, who).toBe(200);
+      // D-070 1 — 확정은 다음 버전을 만들지 않는다. [v2 작업 시작]으로 연다
+      expect((await req('POST', `/areas/${a}/versions/1/next`, { who: 'tmod', key: `k-${randomUUID()}` })).status).toBe(201);
       expect(await verRow(a, 2)).toMatchObject({ state: 'edit', baseVer: 1 });
       expect(await maxSeq(a, 2)).toBe(0); // v2에는 체크포인트 · 갱신이 없다
       const before = [(await listed('tview', a)).tables, (await areaOf('tmod', a)).tables, (await areaOf('tview', a)).version];

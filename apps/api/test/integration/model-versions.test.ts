@@ -15,7 +15,7 @@ import {
 import { addEntity, entitiesMap, initDoc, setAttrStd, toSnapshot } from '@neodb/model-doc';
 import { snapshotHash } from '@neodb/rules';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
-import { freezeKeyOf, freezeOwnerOf } from '../../src/model-versions/model-versions.service.js';
+import { NEXT_VERSION_ACT, freezeKeyOf, freezeOwnerOf } from '../../src/model-versions/model-versions.service.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -249,12 +249,15 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect(other.body).toMatchObject({ code: 'CONFLICT_DUPLICATE', field: 'Idempotency-Key' });
     });
 
-    it('[D-040] 결재 중(review) 버전 신청 → 409 CONFLICT_STATE · RPC 안 부름', async () => {
+    it('[D-040][BH-model-358] 결재 중(review) 버전 신청 → 409 CONFLICT_DUPLICATE(진행 중 문서 번호 · ‘이미 진행 중인 확정 신청 <문서>이 있습니다’) · 낡은 rev여도 같음 · RPC 안 부름 · 문서 1건', async () => {
       const n = calls.length;
-      const r = await submit('tmod', eHr, 1, await body(eHr));
-      expect(r.status).toBe(409);
-      expect(r.body).toMatchObject({ code: 'CONFLICT_STATE' });
+      for (const extra of [{}, { expectedRev: Number((await verRow(eHr)).rev) + 5 }]) {
+        const r = await submit('tmod', eHr, 1, await body(eHr, 1, extra));
+        expect(r.status).toBe(409);
+        expect(r.body).toMatchObject({ code: 'CONFLICT_DUPLICATE', message: `이미 진행 중인 확정 신청 ${docId}이 있습니다`, detail: { reason: 'in_review', docId, state: 'review' } });
+      }
       expect(calls.length).toBe(n);
+      expect(await docCount(eHr)).toBe(1);
     });
 
     it('[ARCH-13.2] 사본 조회 — 결재 중 제출 사본: 신청자 · DA · 최종 · 할당 업무 담당자 200 / 조회만 · 비할당 업무 담당자 · 다른 모델러 404 · 범위 밖 403', async () => {
@@ -295,15 +298,17 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect(r.body).toMatchObject({ ver: 1, snapshotId: snapId, snapshotHash: `sha256:${snapHash}`, snapshotLegacy: false, check: { block: 0 }, rate: 100, bad: 0, exList: [], linkedReqs: [], diffCount: null, stepApprovers: 1 });
     });
 
-    it('[ARCH-13.1][ARCH-13.4] 결재 → 확정(재검사 통과 · 605 다음 버전) → 확정본 조회 · 목록 latestConfirmed', async () => {
+    it('[ARCH-13.1][ARCH-13.4][BH-model-060][BH-model-430] 결재 → 확정(재검사 통과) — 다음 작업 버전을 만들지 않는다(D-070 1) → 확정본 조회 · 목록 latestConfirmed', async () => {
       for (const [who, rev] of [['tda', 1], ['tbiz', 2], ['town', 3]] as const) {
         const r = await req('POST', `/approvals/${docId}/approve`, { who, ifMatch: rev, body: {} });
         expect(r.status, `${who} ${JSON.stringify(r.body)}`).toBe(200);
       }
       expect((await verRow(eHr)).state).toBe('confirmed');
-      expect((await verRow(eHr, 2))).toMatchObject({ state: 'edit', baseVer: 1 });
+      expect(await verRow(eHr, 2)).toBeUndefined();
+      expect((await pg.db.select({ act: AE.act }).from(AE).where(eq(AE.act, NEXT_VERSION_ACT))).length).toBe(0);
       const list = await req('GET', `/areas/${eHr}/versions`, { who: 'tview' });
-      expect(list.body).toMatchObject({ latestConfirmed: 1, items: [{ ver: 2, state: 'edit', snapshot: null }, { ver: 1, state: 'confirmed', snapshot: { id: snapId }, docId }] });
+      expect(list.body).toMatchObject({ latestConfirmed: 1, items: [{ ver: 1, state: 'confirmed', snapshot: { id: snapId }, docId }] });
+      expect((list.body.items as unknown[]).length).toBe(1);
       // D-063(T-P2-604f): 확정본은 볼 수 있는 문서가 없어도 승인 문서 id를 준다 — 문서 자체는 여전히 404(존재 숨김)
       expect((await req('GET', `/approvals/${docId}`, { who: 'tview' })).status).toBe(404);
     });
@@ -321,7 +326,7 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       const r = await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who: 'tview' });
       expect(r.body).toMatchObject({ kind: 'confirmed', docId });
       expect((await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who: 'tda' })).body).toMatchObject({ docId });
-      expect((await req('GET', `/areas/${eHr}/versions`, { who: 'tview' })).body).toMatchObject({ items: [{ ver: 2 }, { ver: 1, docId }] });
+      expect((await req('GET', `/areas/${eHr}/versions`, { who: 'tview' })).body).toMatchObject({ items: [{ ver: 1, docId }] });
       // tview는 확정을 만든 문서 상세를 못 본다(404) — 화면은 목록 docId로 사본을 열고 결재 링크만 숨긴다
       expect((await req('GET', `/approvals/${docId}`, { who: 'tview' })).status).toBe(404);
     });
@@ -341,7 +346,14 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       for (const who of ['tda', 'tview']) expect((await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who })).body, who).toMatchObject({ docId });
     });
 
-    it('[ARCH-13.1] 다음 작업 버전 — 이미 열린 v2 200 created false · 확정 전 v2에서 409 not_confirmed · 없는 v9 404(F-505) · 행이 없으면 201', async () => {
+    it('[ARCH-13.1][BH-model-061][BH-model-062] 다음 작업 버전 — 명시 시작만: 범위 밖 403 · 겹친 요청 둘이면 행 하나(201 + 200 created false) · 감사 1행 · 다시 200 · 확정 전 v2에서 409 not_confirmed · 없는 v9 404(F-505)', async () => {
+      expect((await req('POST', `/areas/${eHr}/versions/1/next`, { who: 'tview', key: `k-${randomUUID()}` })).status).toBe(403);
+      expect(await verRow(eHr, 2)).toBeUndefined();
+      const both = await Promise.all([1, 2].map(() => req('POST', `/areas/${eHr}/versions/1/next`, { who: 'tmod', key: `k-${randomUUID()}` })));
+      expect(both.map((r) => r.status).sort()).toEqual([200, 201]);
+      expect(both.find((r) => r.status === 201)!.body).toEqual({ ver: 2, baseVer: 1, state: 'edit', rev: 1, created: true });
+      expect((await pg.db.select().from(MV).where(eq(MV.areaId, eHr))).map((v) => v.ver).sort()).toEqual([1, 2]);
+      expect((await pg.db.select({ target: AE.target }).from(AE).where(eq(AE.act, NEXT_VERSION_ACT))).map((a) => a.target)).toEqual([expect.stringMatching(/ v2$/)]);
       const open = await req('POST', `/areas/${eHr}/versions/1/next`, { who: 'tmod', key: `k-${randomUUID()}` });
       expect(open.status, JSON.stringify(open.body)).toBe(200);
       expect(open.body).toEqual({ ver: 2, baseVer: 1, state: 'edit', rev: 1, created: false });
