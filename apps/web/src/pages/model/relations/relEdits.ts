@@ -70,7 +70,21 @@ export function canXor(a: RelationSnap | undefined, b: RelationSnap | undefined)
 /** 두 관계를 한 배타 묶음으로(같은 xg — 갱신 한 번 = 되돌리기 한 건). 묶음 id를 돌려준다 */
 export function groupXor(doc: Y.Doc, a: string, b: string): string {
   const g = `x${newId()}`;
-  transactAtomic(doc, (w) => setRelationMarks(w, [a, b], { xg: g }), LOCAL);
+  transactAtomic(
+    doc,
+    (w) => {
+      // 이미 묶여 있던 관계를 다른 짝과 다시 묶으면 옛 짝이 홀로 남는다 — 옛 묶음의 나머지에서도 xg를 뺀다(TPG6F01-01)
+      const rm = relationsMap(w);
+      const old = new Set([a, b].map((id) => rm.get(id)?.get('xg')).filter((x): x is string => typeof x === 'string' && !!x));
+      const left: string[] = [];
+      rm.forEach((r, id) => {
+        if (id !== a && id !== b && !r.get('del') && old.has(r.get('xg') as string)) left.push(id);
+      });
+      if (left.length) setRelationMarks(w, left, { xg: null });
+      setRelationMarks(w, [a, b], { xg: g });
+    },
+    LOCAL,
+  );
   return g;
 }
 /** [배타 해제] — 같은 묶음의 관계 모두에서 xg를 뺀다(목업 2154줄). 푼 관계 수 */

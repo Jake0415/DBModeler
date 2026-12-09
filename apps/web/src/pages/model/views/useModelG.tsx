@@ -19,7 +19,7 @@ import { ENT_MIME } from '../../../shell/ModelObjTree';
 import { bridgeState, leaveTree, openDictTab, publishTree, setTreeHandler, setTreeTab, takeTreeCmd, useTreeBridge, type TreeEvent } from '../../../shell/treeCmdBus';
 import { josa } from '../../system/areaRules';
 import type { CanvasHandle } from '../canvas/Canvas';
-import type { Layout } from '../canvas/toFlow';
+import { unspreadPos, type Layout } from '../canvas/toFlow';
 import { activeTerm, domainOfTerm } from '../dictPort';
 import * as ed from '../edits';
 import type { EditAccess } from '../modelRules';
@@ -141,7 +141,9 @@ export function useModelG(d: GDeps) {
       return x.toast(`‘${e.name}’${jr(e.name, '은/는')} 이미 이 보기에 있습니다`, 'info');
     }
     if (!x.guard()) return;
-    vo.placeAt(x.doc, x.viewId, eid, at.x, at.y);
+    // 통합은 논리 배치를 펼쳐 보인다 — 놓은 자리(펼친 좌표)를 논리 좌표로 저장(목업 299 ~ 305줄, BH-model-393 · TPG6F01-02)
+    const to = unspreadPos(at, x.layout);
+    vo.placeAt(x.doc, x.viewId, eid, to.x, to.y);
     x.select(eid);
     x.openPanel();
     x.edited(`‘${e.name}’${jr(e.name, '을/를')} ‘${viewList(x.items).find((v) => v.id === x.viewId)?.name ?? ''}’ 보기에 배치했습니다 · 엔터티는 하나라 어느 보기에서 고쳐도 같이 바뀝니다`);

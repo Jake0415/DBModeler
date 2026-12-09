@@ -68,10 +68,47 @@ export function tellSpreadMove(uid: string, tell: (text: string) => void): boole
   return true;
 }
 
+/**
+ * 유효한 배타 묶음 id — 같은 xg를 가진 관계가 둘 이상일 때만(목업 2137 ~ 2154줄: 두 관계가 한 묶음). 다시 묶기 · 공동 편집 병합으로
+ * 홀로 남은 xg는 묶음이 아니다 — 호(xorMates)와 관계 패널([배타 해제])이 이 기준 하나로 본다(TPG6F01-01).
+ */
+export function xorGroups(rels: readonly RelationSnap[]): Set<string> {
+  const n = new Map<string, number>();
+  for (const r of rels) if (r.xg) n.set(r.xg, (n.get(r.xg) ?? 0) + 1);
+  return new Set([...n].filter(([, c]) => c >= 2).map(([g]) => g));
+}
+/**
+ * 선택 없이 논리 ↔ 통합 전환 — 전환 직전 화면 중앙이 가리키던 논리 자리가 전환 뒤에도 중앙에(목업 setMode 2189 · 2195줄 lc, BH-model-099 · TPG6F01-04).
+ * 물리 배치는 좌표가 따로라 맞추지 않는다(null).
+ */
+export function keepCenter(
+  v: { x: number; y: number; zoom: number },
+  a: { w: number; h: number },
+  from: Layout,
+  to: Layout,
+  /** 다이어그램 왼쪽 위(논리 좌표) — 주면 그 끝이 전환 전에 화면 안에 보였던 축은 끝을 제자리에 둔다 */
+  min?: { x: number; y: number } | null,
+): { x: number; y: number; zoom: number } | null {
+  if (from === to || from === 'P' || to === 'P') return null;
+  const k0 = from === 'A' ? SPREAD : { x: 1, y: 1 }, k1 = to === 'A' ? SPREAD : { x: 1, y: 1 };
+  const cx = a.w / 2, cy = a.h / 2;
+  const lx = (cx - v.x) / v.zoom / k0.x, ly = (cy - v.y) / v.zoom / k0.y;
+  const out = { zoom: v.zoom, x: cx - lx * k1.x * v.zoom, y: cy - ly * k1.y * v.zoom };
+  if (min) {
+    // 다이어그램 시작(왼쪽 · 위 끝)이 보이던 화면에서 가운데만 맞추면 펼칠 때 시작 쪽 엔터티가 화면 밖으로 밀린다(작은 모델 · 첫 열기 화면) —
+    // 그 축은 시작 끝을 제자리에 둔다. 끝이 화면 밖(이미 옮겨 본 큰 모델)이면 목업대로 화면 중앙 기준.
+    const sx0 = min.x * k0.x * v.zoom + v.x, sy0 = min.y * k0.y * v.zoom + v.y;
+    if (sx0 >= 0 && sx0 <= a.w) out.x = sx0 - min.x * k1.x * v.zoom;
+    if (sy0 >= 0 && sy0 <= a.h) out.y = sy0 - min.y * k1.y * v.zoom;
+  }
+  return out;
+}
+
 /** 배타 묶음(같은 xg · 같은 부모 · 재귀 아님 — 목업 drawEdges 725 ~ 731줄)의 짝 — 묶음의 첫 관계 id → 둘째 관계 */
 export function xorMates(rels: readonly RelationSnap[]): Map<string, { id: string; to: string }> {
+  const valid = xorGroups(rels);
   const groups = new Map<string, RelationSnap[]>();
-  for (const r of rels) if (r.xg) groups.set(r.xg, [...(groups.get(r.xg) ?? []), r]);
+  for (const r of rels) if (r.xg && valid.has(r.xg)) groups.set(r.xg, [...(groups.get(r.xg) ?? []), r]);
   const out = new Map<string, { id: string; to: string }>();
   for (const g of groups.values()) if (g.length >= 2) out.set(g[0]!.id, { id: g[1]!.id, to: g[1]!.to });
   return out;

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // T-P2-G6F01 — 모델 캔버스 · 관계 보강 실패 행(노드 pointer-events · 배타 관계 · 관계선 글자 · 보기 · 메모 · 범례)
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { act, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, waitFor } from '@testing-library/react';
 import { renderApp } from './render';
 import { area, fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
@@ -398,5 +398,146 @@ describe('아래 조작부 고정 · 조회 전용 FK 짝', () => {
     await waitFor(() => expect($('#rel-pairs select')).toBeTruthy());
     expect($<HTMLSelectElement>('#rel-pairs select')!.disabled).toBe(true);
     expect($<HTMLSelectElement>('#rel-pairs select')!.value).toBe('a-ocno');
+  });
+});
+
+/* ───────── 수정 1(리뷰 TPG6F01-01 ~ 04) ───────── */
+import { ENT_MIME } from '../src/shell/ModelObjTree';
+import { emptySnapshot } from './modelFixtures';
+import { keepCenter, xorGroups } from '../src/pages/model/canvas/toFlow';
+
+const vpOf = () => {
+  const s = $('#world .react-flow__viewport')!.style.transform;
+  const m = /translate\(([-0-9.e]+)px(?:,\s*([-0-9.e]+)px)?\)\s*scale\(([-0-9.e]+)\)/.exec(s);
+  if (!m) throw new Error(`화면 변환을 읽지 못함: ${s}`);
+  return { x: Number(m[1]), y: Number(m[2] ?? 0), zoom: Number(m[3]) };
+};
+const nodeAt = (id: string) => {
+  const s = $(`#world .react-flow__node[data-id="${id}"]`)!.style.transform;
+  const m = /translate\(([-0-9.e]+)px(?:,\s*([-0-9.e]+)px)?\)/.exec(s);
+  if (!m) throw new Error(`노드 변환을 읽지 못함: ${s}`);
+  return { x: Number(m[1]), y: Number(m[2] ?? 0) };
+};
+const toA = async () => {
+  const seg = $<HTMLButtonElement>('#lp button[data-v="A"]')!;
+  await waitFor(() => expect(seg.disabled).toBe(false));
+  act(() => {
+    fireEvent.click(seg);
+  });
+  await waitFor(() => expect(seg.getAttribute('aria-pressed')).toBe('true'));
+};
+
+describe('수정 1 — 배타 묶음 정리 · 통합 좌표 · 첫 엔터티 자리 · 화면 중앙', () => {
+  it('[TPG6F01-01][BH-model-209] 이미 묶인 관계를 다른 짝과 다시 묶으면 옛 짝의 xg도 지운다(홀로 남지 않음)', () => {
+    const s = xorSeed('x1');
+    const doc = fromSnapshot({ ...s, relations: [...s.relations, { id: 'r-cq', from: 'e-cust', to: 'e-ord', kind: 'nonid', name: '', card: '0n', opt: 'must', onDelete: 'none', imp: null, fk: [] }] });
+    let updates = 0;
+    doc.on('update', () => updates++);
+    const g = groupXor(doc, 'r-co', 'r-cq');
+    expect(updates).toBe(1);
+    const by = (id: string) => liveItems(doc).relations.find((r) => r.id === id)!;
+    expect([by('r-co').xg, by('r-cq').xg, by('r-cp').xg]).toEqual([g, g, undefined]);
+  });
+  it('[TPG6F01-01][BH-model-187] 배타 = 같은 xg를 가진 관계가 둘 이상일 때만 — 홀로 남은 xg는 묶음이 아니다', () => {
+    expect([...xorGroups([rel({ id: 'a', xg: 'g1' }), rel({ id: 'b', xg: 'g1' }), rel({ id: 'c', xg: 'g2' }), rel({ id: 'd' })])]).toEqual(['g1']);
+    expect(xorMates([rel({ id: 'c', xg: 'g2' })]).size).toBe(0);
+  });
+  it('[TPG6F01-01][BH-model-313] 홀로 남은 xg(공동 편집 병합) — 호도 패널의 [배타 해제]도 없다', async () => {
+    const s = xorSeed();
+    open('/model?area=a1', 'tmod', { seed: { ...s, relations: s.relations.map((r) => (r.id === 'r-co' ? { ...r, xg: 'lone' } : r)) } });
+    await ready();
+    act(() => {
+      fireEvent.click($('#world g[data-rel="r-co"] path.hit')!);
+    });
+    await waitFor(() => expect($('#rel-name')).toBeTruthy());
+    expect($('#xor-off')).toBeNull();
+    expect($('#rel-xor')).toBeNull();
+    expect($$('#world g.xor').length).toBe(0);
+  });
+  it('[TPG6F01-02][BH-model-393] 통합의 사용자 보기에 트리 엔터티를 놓으면 놓은 자리에 그려진다(논리 좌표로 저장 — 두 번 펼치지 않음)', async () => {
+    const s = sampleSnapshot();
+    open('/model?area=a1&view=v1', 'tmod', { seed: { ...s, views: [...s.views, { id: 'v1', name: '주문 보기', imp: null, pos: [{ entity: 'e-ord', x: 40, y: 40 }] }] } });
+    await ready();
+    await toA();
+    const v = vpOf();
+    const want = { x: (400 - v.x) / v.zoom, y: (240 - v.y) / v.zoom };
+    // jsdom의 drop 이벤트는 좌표를 받지 않는다 — 이벤트에 직접 넣는다
+    const ev = createEvent.drop($('#cv')!, { dataTransfer: { types: [ENT_MIME], getData: (k: string) => (k === ENT_MIME ? JSON.stringify({ area: 'a1', id: 'e-cust' }) : ''), setData: () => {}, effectAllowed: 'all' } });
+    Object.defineProperty(ev, 'clientX', { value: 400 });
+    Object.defineProperty(ev, 'clientY', { value: 240 });
+    act(() => {
+      fireEvent($('#cv')!, ev);
+    });
+    await waitFor(() => expect($('#world .react-flow__node[data-id="e-cust"]')?.style.transform).toMatch(/translate/));
+    const at = nodeAt('e-cust');
+    // 8px 격자 × 배율(1.5 · 1.2) 안에서 같은 자리
+    expect(Math.abs(at.x - want.x)).toBeLessThanOrEqual(8);
+    expect(Math.abs(at.y - want.y)).toBeLessThanOrEqual(8);
+  });
+  it('[TPG6F01-03] 빈 캔버스에서 처음 놓는 엔터티 — 이름 입력 중인 임시 노드로 화면이 다시 맞춰지지 않는다(놓은 자리 그대로)', async () => {
+    open('/model?area=a1', 'tmod', { seed: emptySnapshot() });
+    await waitFor(() => expect($('#world .react-flow__viewport')?.style.transform).toMatch(/translate/));
+    const before = vpOf();
+    act(() => {
+      fireEvent.keyDown($('#cv')!, { key: 'e' });
+    });
+    act(() => {
+      fireEvent.click($('#world .react-flow__pane')!, { clientX: 640, clientY: 480 });
+    });
+    await waitFor(() => expect($('#world .ren-in')).toBeTruthy());
+    await waitFor(() => expect($('#world .react-flow__node[data-id="__new"]')?.style.transform).toMatch(/translate/));
+    expect(vpOf()).toEqual(before);
+    const at = nodeAt('__new');
+    expect(Math.abs(at.x - (640 - before.x))).toBeLessThanOrEqual(4);
+    expect(Math.abs(at.y - (480 - before.y))).toBeLessThanOrEqual(4);
+  });
+  it('[TPG6F01-04][BH-model-099] 선택 없이 논리 ↔ 통합 — 화면 중앙이 가리키던 논리 자리가 전환 뒤에도 중앙(순수 계산)', () => {
+    const area = { w: 1200, h: 800 };
+    const a = keepCenter({ x: 0, y: 0, zoom: 1 }, area, 'L', 'A')!;
+    expect(a).toEqual({ zoom: 1, x: 600 - 600 * SPREAD.x, y: 400 - 400 * SPREAD.y });
+    // 되돌아오면 처음 화면
+    expect(keepCenter(a, area, 'A', 'L')).toEqual({ zoom: 1, x: 0, y: 0 });
+    // 확대 · 이동이 있어도 중앙의 논리 자리는 같다
+    const v0 = { x: -120, y: 50, zoom: 2 };
+    const v1 = keepCenter(v0, area, 'L', 'A')!;
+    expect(((600 - v1.x) / v1.zoom) / SPREAD.x).toBeCloseTo((600 - v0.x) / v0.zoom);
+    expect(((400 - v1.y) / v1.zoom) / SPREAD.y).toBeCloseTo((400 - v0.y) / v0.zoom);
+    // 다이어그램 시작(왼쪽 위)이 화면 안에 보이던 축은 그 끝이 제자리 — 시작 쪽 엔터티가 화면 밖으로 밀리지 않는다(BH-model-099 · 141 준비 화면)
+    const pin = keepCenter({ x: -16, y: -16, zoom: 1 }, area, 'L', 'A', { x: 40, y: 40 })!;
+    expect([40 * SPREAD.x + pin.x, 40 * SPREAD.y + pin.y]).toEqual([24, 24]);
+    expect(keepCenter(pin, area, 'A', 'L', { x: 40, y: 40 })).toEqual({ zoom: 1, x: -16, y: -16 });
+    // 시작이 화면 밖(왼쪽으로 지나감)이면 화면 중앙 기준 그대로
+    expect(keepCenter({ x: -500, y: -16, zoom: 1 }, area, 'L', 'A', { x: 40, y: 40 })!.x).toBe(600 - 1100 * SPREAD.x);
+    // 물리 배치는 좌표가 따로라 맞추지 않는다
+    expect(keepCenter(v0, area, 'L', 'P')).toBeNull();
+    expect(keepCenter(v0, area, 'P', 'A')).toBeNull();
+    expect(keepCenter(v0, area, 'L', 'L')).toBeNull();
+  });
+  it('[TPG6F01-04][BH-model-099] 선택 없이 통합으로 바꾸면 화면이 그만큼 옮겨진다(엔터티가 화면 안 같은 곳)', async () => {
+    open('/model?area=a1');
+    await ready();
+    const v0 = vpOf();
+    const n0 = nodeAt('e-ord');
+    await toA();
+    await waitFor(() => expect(vpOf()).not.toEqual(v0));
+    const v1 = vpOf(), n1 = nodeAt('e-ord');
+    // 화면 중앙에서 본 엔터티의 가로 거리가 배율만큼만 늘어난다(화면 중앙의 논리 자리 유지)
+    const cx = (x: number, v: { x: number; zoom: number }) => x * v.zoom + v.x;
+    // 본보기는 다이어그램 시작(40, 40)이 화면 안 — 시작 끝이 제자리, 나머지는 오른쪽 · 아래로 펼쳐진다
+    const c0 = keepCenter(v0, { w: 1200, h: 744 }, 'L', 'A', { x: 40, y: 40 })!;
+    expect(v1.x).toBeCloseTo(c0.x, 0);
+    expect(v1.y).toBeCloseTo(c0.y, 0);
+    expect(cx(nodeAt('e-cust').x, v1)).toBeCloseTo(40 * v0.zoom + v0.x, 0);
+    expect(cx(n1.x, v1)).toBeGreaterThan(cx(n0.x, v0));
+  });
+});
+
+describe('수정 1 — 재귀 관계선 클릭 영역', () => {
+  it('[BH-model-300][BH-model-210] 관계선 클릭 영역(path.hit)은 모서리가 둥글다 — 꺾인 재귀 고리의 상자가 선 ± 8px(뾰족 모서리면 ± 32px라 상자 끝 클릭이 빈 곳으로 감)', async () => {
+    open('/model?area=a1');
+    await ready();
+    const hits = $$('#world g[data-rel] path.hit');
+    expect(hits.length).toBeGreaterThan(0);
+    for (const h of hits) expect(h.getAttribute('stroke-linejoin')).toBe('round');
   });
 });

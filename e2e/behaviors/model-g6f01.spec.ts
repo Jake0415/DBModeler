@@ -209,7 +209,17 @@ test.describe('배타 관계 묶기(tmod — model.edit, 작업 중 버전)', ()
       const n0 = await toast(p, BAD).count();
       // 재귀 고리는 상자 가운데가 선 위가 아니다 — 고리 위쪽 가로 선(상자 위 끝)을 누른다
       const hb = (await hit(p, second).boundingBox())!;
-      if (second === R.self) await p.mouse.click(hb.x + hb.width / 2, hb.y + 2);
+      if (second === R.self) {
+        // 누를 지점에 실제로 있는 요소(재귀 고리 클릭 확인 — 선의 클릭 영역이어야 한다)
+        const at = await p.evaluate(([x, y]) => {
+          const el = document.elementFromPoint(x!, y!);
+          const g = el?.closest('g[data-rel]');
+          return { tag: el?.tagName ?? '', cls: String((el as SVGElement | null)?.getAttribute?.('class') ?? ''), rel: g?.getAttribute('data-rel') ?? '', d: document.querySelector(`g[data-rel] path.hit`) ? [...document.querySelectorAll('g[data-rel] path.hit')].map((h) => h.getAttribute('d')).join(' | ') : '' };
+        }, [hb.x + hb.width / 2, hb.y + 2]);
+        console.log('[g6f01 재귀 클릭 지점]', JSON.stringify({ hb, at }));
+        expect(at.rel, `재귀 고리 위쪽 지점의 요소(${at.tag}.${at.cls})`).toBe(R.self);
+        await p.mouse.click(hb.x + hb.width / 2, hb.y + 2);
+      }
       else await hit(p, second).click({ force: true });
       await expect.poll(() => toast(p, BAD).count(), { message: `${what} — 토스트` }).toBeGreaterThan(n0);
       await expect(arcs(p), `${what} — 묶지 않음`).toHaveCount(0);

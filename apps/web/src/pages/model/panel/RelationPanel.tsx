@@ -5,6 +5,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { liveItems, newId, type RelationSnap } from '@neodb/model-doc';
+import { xorGroups } from '../canvas/toFlow';
 import type { ModelCtx } from '../registry';
 import { dropLeft, eul, focusRel, startDup, xorOff } from '../relations/flows';
 import * as re from '../relations/relEdits';
@@ -229,7 +230,7 @@ function RelBody({ ctx, r }: { ctx: ModelCtx; r: RelationSnap }) {
       </div>
       {why && <div className="caption muted u-mb-8" id="rel-ro">조회 전용 — {why}.</div>}
       {/* 배타 관계 묶음(목업 3018 · 2154줄 — BH-model-313) */}
-      {r.xg && (
+      {r.xg && xorGroups(items.relations).has(r.xg) && (
         <div className="flex u-mb-8" id="rel-xor">
           <span className="caption muted">배타 관계 묶음 — 한 행은 둘 중 하나와만 관계를 가집니다</span>
           <span className="grow" />

@@ -12,7 +12,7 @@ import { MemoNode } from './MemoNode';
 import { RelationEdge } from './RelationEdge';
 import { IeMarkers } from './markers';
 import { LOD_DELAY_MS, LOD_LABEL, SYS_HINT_BELOW, ZOOM_MAX, ZOOM_MIN, boundsOf, clampZoom, fitViewport, initialViewport, lodFor, zoomLabel, zoomStep, type Box, type LodSel } from './lod';
-import type { EntityNodeData, Layout } from './toFlow';
+import { PENDING, SPREAD, keepCenter, type EntityNodeData, type Layout } from './toFlow';
 
 const nodeTypes: NodeTypes = { entity: EntityNode, memo: MemoNode };
 const edgeTypes: EdgeTypes = { rel: RelationEdge };
@@ -33,6 +33,8 @@ export function miniLabel(n: number, bad: number, editing: string | null): strin
 export function pinCut(r: { bottom: number; right: number; width: number; height: number }, vh: number, vw: number): { cut: number; cutr: number } {
   return { cut: Math.round(Math.max(0, Math.min(r.bottom - vh, r.height - 160))), cutr: Math.round(Math.max(0, Math.min(r.right - vw, r.width - 220))) };
 }
+/** 그려진 좌표 → 논리 좌표(격자에 맞추지 않음) */
+const unspreadRaw = (q: { x: number; y: number }, layout: Layout) => (layout === 'A' ? { x: q.x / SPREAD.x, y: q.y / SPREAD.y } : q);
 /** 범례의 관계 끝 · 선 그림(목업 131줄) */
 const LgLine = ({ w = 30, d, dash, circle, violet }: { w?: number; d: string; dash?: boolean; circle?: number; violet?: boolean }) => (
   <svg className="lg-ln" width={w} height={12} viewBox={`0 0 ${w} 12`} aria-hidden="true" fill="none" stroke="var(--fg-2)" strokeWidth={1.3} style={violet ? { stroke: 'var(--violet)' } : undefined}>
@@ -212,20 +214,36 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
   useImperativeHandle(ref, () => h);
 
   // 처음 열림 = 100%로 다이어그램 왼쪽 위를 보이는 영역 왼쪽 위에(BH-model-013)
-  const startView = () => initialViewport(boundsOf(p.nodes.filter((n) => n.type === 'entity').map((n) => ({ x: n.position.x, y: n.position.y, w: DEF_W, h: DEF_H }))), { x: 0, y: 0, w: 1200, h: 800 });
+  // 이름 입력 중인 임시 노드(PENDING)는 문서 엔터티가 아니다 — 빈 캔버스에 처음 놓은 자리가 맞춤으로 튀지 않게 세지 않는다(목업 1858 ~ 1864줄, TPG6F01-03)
+  const docCount = ents.filter((d) => d.entity.id !== PENDING).length;
+  const startView = () => initialViewport(boundsOf(p.nodes.filter((n) => n.type === 'entity' && n.id !== PENDING).map((n) => ({ x: n.position.x, y: n.position.y, w: DEF_W, h: DEF_H }))), { x: 0, y: 0, w: 1200, h: 800 });
   const initial = useMemo(startView, []);
   // 문서가 캔버스보다 늦게 오면(공동 편집 연결) 처음 엔터티가 그려질 때 한 번 맞춘다 — 그 전에 사용자가 화면을 움직였으면 그대로 둔다
-  const placed = useRef(entityCount > 0);
+  const placed = useRef(docCount > 0);
   const touched = useRef(false);
   useLayoutEffect(() => {
-    if (placed.current || !entityCount) return;
+    if (placed.current) return;
+    // 사용자가 먼저 놓기 시작했으면(임시 노드) 그 뒤 생기는 첫 엔터티에도 맞추지 않는다
+    if (ents.length > docCount) touched.current = true;
+    if (!docCount) return;
     placed.current = true;
     if (!touched.current) setVp(startView());
-  }, [entityCount]);
+  }, [docCount, ents.length]);
 
   // 논리 ↔ 통합 ↔ 물리 전환 — 선택한 엔터티가 화면 제자리에(목업 setMode 2188 · 2194줄, BH-model-099). 배치가 바뀌며 노드 폭도 바뀌므로 한 번 더 맞춘다
   const selRect = useRef<{ id: string; layout: Layout; cx: number; cy: number } | null>(null);
+  const lastLayout = useRef(layout);
   useLayoutEffect(() => {
+    const from = lastLayout.current;
+    lastLayout.current = layout;
+    // 선택이 없으면 화면 중앙의 논리 자리를 그대로(목업 2195줄 — TPG6F01-04)
+    if (from !== layout && !(selId && document.getElementById(`n-${selId}`))) {
+      const a = area();
+      // 노드 자리는 이미 새 배치 좌표 — 논리 좌표의 왼쪽 위로 되돌려 넘긴다
+      const b = boundsOf(p.nodes.filter((n) => n.type === 'entity' && n.id !== PENDING).map((n) => ({ x: n.position.x, y: n.position.y, w: DEF_W, h: DEF_H })));
+      const v = keepCenter(rf.getViewport(), { w: a.w, h: a.h }, from, layout, b ? unspreadRaw({ x: b.x, y: b.y }, layout) : null);
+      if (v) setVp(v);
+    }
     const el = selId ? document.getElementById(`n-${selId}`) : null;
     const now = () => {
       const b = el!.getBoundingClientRect();

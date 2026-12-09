@@ -410,7 +410,9 @@ body:has(#cv.panning) { user-select:none; -webkit-user-select:none; }
 #world .rel-path.dash { stroke-dasharray:5 4; }
 /* 목업 #edges(27 · 28줄) — 선 그룹은 포인터를 받지 않고 path.hit만 받는다(위에 그린 선 · 글자가 클릭을 가로채지 않게 — BH-model-189 · 300) */
 #world .react-flow__edge-rel { pointer-events:none; }
-#world .react-flow__edge-rel path.hit { stroke:transparent; stroke-width:16; fill:none; pointer-events:stroke; cursor:pointer; }
+/* 꺾인 선(재귀 고리)의 클릭 영역 — 모서리를 둥글게: 뾰족 모서리(miter)는 브라우저가 상자 크기를 선 두께 절반 × miterlimit(8 × 4 = 32px)로 넉넉히 잡아
+   상자 끝(고리 위 끝)을 누르면 선에서 30px 떨어진 빈 곳이 눌린다(BH-model-300 · 210). 둥근 모서리는 상자 = 선 ± 8px */
+#world .react-flow__edge-rel path.hit { stroke:transparent; stroke-width:16; stroke-linejoin:round; fill:none; pointer-events:stroke; cursor:pointer; }
 #world .react-flow__edge-rel path.hit.pick { stroke:color-mix(in srgb, var(--info) 35%, transparent); }
 #world .relname { font-size:12px; fill:var(--fg-2); }
 /* 통합 보기 관계선의 FK 글자(목업 278 · 279줄 — #world .relname 보다 뒤에) · 배타 호 */

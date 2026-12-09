@@ -60,7 +60,7 @@ function RelationEdgeView({ id, source, target, data }: EdgeProps) {
   const arc = d.mate && mb && source !== target ? xorArc(a, along(a, b), along(a, mb)) : null;
   return (
     <g data-rel={id}>
-      <path className={`hit${pick ? ' pick' : ''}`} d={p.d} stroke="transparent" strokeWidth={16} fill="none" onClick={() => hooks.onRelationSelect?.(rel)} />
+      <path className={`hit${pick ? ' pick' : ''}`} d={p.d} stroke="transparent" strokeWidth={16} strokeLinejoin="round" fill="none" onClick={() => hooks.onRelationSelect?.(rel)} />
       <path className={`rel-path${ends.dashed ? ' dash' : ''}`} d={p.d} markerStart={`url(#${ends.start})`} markerEnd={`url(#${ends.end})`} data-start={ends.start} data-end={ends.end} />
       {rel.name && (
         <text className="relname" x={p.lx} y={p.ly}>
