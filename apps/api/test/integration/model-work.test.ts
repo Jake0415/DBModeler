@@ -313,8 +313,17 @@ describe('통합: 작성 상태(T-P2-G6F12b)', () => {
       const S = fragment('catalog').components.schemas;
       const items = (await req('GET', '/systems/ERP/areas?limit=100', { who: 'tview' })).body.items as Record<string, unknown>[];
       expect(items.length).toBeGreaterThan(5);
+      // 조건부 선택 칸(T-P2-G6F18) — 목록 응답에 늘 나가지 않으므로 ‘모든 칸’ 비교에서 뺀다.
+      //  · noEditor: 영역 만들기(areasCreate) 201 응답에만 실린다.
+      //  · reviewDocId: 진행 중 신청 문서를 볼 수 있을 때만 실린다 — 이 시험의 조회자(tview)는 앞 시험들이 올린 신청의 문서를 볼 수 없으므로 나가지 않는다.
+      const CONDITIONAL = ['noEditor', 'reviewDocId'];
+      const areaKeys = Object.keys(S.Area!.properties);
+      for (const k of CONDITIONAL) expect(areaKeys, `조각 Area에 ${k}가 있어야 한다`).toContain(k);
+      const expected = areaKeys.filter((k) => !CONDITIONAL.includes(k)).sort();
       for (const a of items) {
-        expect(Object.keys(a).sort(), String(a.name)).toEqual(Object.keys(S.Area!.properties).sort());
+        expect(Object.keys(a).sort(), String(a.name)).toEqual(expected);
+        expect(a, String(a.name)).not.toHaveProperty('noEditor');
+        expect(a, String(a.name)).not.toHaveProperty('reviewDocId');
         expect(Object.keys(a.version as object).sort(), String(a.name)).toEqual(Object.keys(S.ModelVersion!.properties).sort());
         expect(Number.isInteger(a.tables) && (a.tables as number) >= 0).toBe(true);
       }
