@@ -10,7 +10,7 @@ import { useNavigate, useLocation } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DictItemDetail } from '@neodb/api-client';
 import { DICT_KIND_NAME, defaultCheckPolicy } from '@neodb/domain';
-import { identityEpochNow } from '../../../session/sessionIdentity';
+import { lateGuard } from './late';
 import { useApi } from '../../../context';
 import { useIdempotency } from '../../../lib/idempotency';
 import { authRedirect } from '../../../session/authRedirect';
@@ -97,6 +97,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   /**
    * 이 패널이 화면에 살아 있나(TPG6F03-R2-01) — 사라질 때(바구니 닫기 · 다른 화면으로 이동 · 계정이 바뀌어 다시 그려짐) 내린다.
    * 기다리던 응답(담기 · 변경 반영 · 줄 고치기)은 반영 직전에 이것을 본다: 사라진 패널의 폼 서명은 더 갱신되지 않아 서명 비교만으로는 걸러지지 않는다.
+   * 버리는 조건(살아 있음 + 계정 epoch + 폼 서명)은 late.ts lateGuard 한 곳 — 세 길이 모두 그것을 쓴다(TPG6F03-R3-01).
    */
   const alive = useRef(true);
   useEffect(() => {
@@ -246,10 +247,8 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     }
   };
   const addRun = async (r: FormResult, reset: () => void) => {
-    const sig0 = formSig.current;
-    const ep0 = identityEpochNow();
-    /** 기다리는 사이 폼을 고쳤거나 계정이 바뀌었으면 false — 그 결과는 버린다(고친 입력을 지우지 않는다) */
-    const fresh = () => alive.current && formSig.current === sig0 && identityEpochNow() === ep0;
+    /** 기다리는 사이 패널이 사라졌거나 · 계정이 바뀌었거나 · 폼을 고쳤으면 false — 그 결과는 버린다(고친 입력을 지우지 않는다) */
+    const fresh = lateGuard(alive, () => formSig.current);
     if ('error' in r) {
       fail(r.error, r.field);
       return;
@@ -393,19 +392,16 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     let casc: CascadeRow[] = [];
     let manual: TermRef[] = [];
     const vers = new Map<string, number>();
-    const sig0 = chgSig.current;
-    const ep00 = identityEpochNow();
     /**
      * 응답을 반영해도 되나 — 패널이 살아 있고 · 계정이 같고 · 열린 폼의 대상 · 입력값이 요청 때와 같을 때만.
      * 폼을 닫는 길: 폼 [닫기](서명 '') · 다른 항목 [고치기] / 다른 변경 담기(서명 다름) · [바구니 닫기] / 다른 화면으로 이동(패널 사라짐) · 계정 바뀜(epoch).
      * 아니면 이전 응답을 버린다(바구니 · 지금 폼 · 입력은 그대로, 알림 없음).
      */
-    const fresh = () => alive.current && identityEpochNow() === ep00 && chgSig.current === sig0;
+    const fresh = lateGuard(alive, () => chgSig.current);
     // 따라 바뀔 용어가 있을 때만 기다린다 — 그 밖의 변경은 누른 그 자리에서 담긴다(뒤이은 동작과 순서가 뒤바뀌지 않게)
     if (d0.kind === 'word' && d0.relations.terms.items.length && (changed['단어명'] || changed['영문약어명'])) {
-      const ep0 = identityEpochNow();
       const cx = props.check ? null : (dctx ?? (await ensureDictCtx(qc, api)));
-      if (!fresh() || identityEpochNow() !== ep0) return;
+      if (!fresh()) return;
       const port = props.check ?? (cx ? rulesCheckPort(cx) : check);
       const cr = cascadeOf(d0, d0.relations.terms.items, changed['단어명']?.[1] ?? d0.name, changed['영문약어명']?.[1] ?? d0.abbr, {
         sep: defaultCheckPolicy().naming.sep,
@@ -415,7 +411,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
       manual = cr.manual;
       // 자동 행은 읽을 때 버전(신청 itemVer)을 확인한 뒤에만 담는다(TPG6F03-06) — 하나라도 못 읽으면 아무것도 담지 않는다
       const got = await Promise.all(casc.map((c) => api.call('dictionaryGetItem', { path: { kind: c.ref.kind, id: c.ref.id } })));
-      if (!fresh() || identityEpochNow() !== ep0) return;
+      if (!fresh()) return;
       const auth = got.find((r) => !r.ok && r.status === 401);
       if (auth && !auth.ok) return goLogin(auth.status, auth.error);
       const bad = got.filter((r) => !r.ok).length;
@@ -460,8 +456,10 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   const editRow = async (r: BasketRow) => {
     if (r.op === 'change' && r.id) {
       // 변경 행 [고치기] — 항목 상세를 읽어 변경 폼을 앞서 담은 값으로 연다(TP2204-06 · BH-dictionary-180)
+      // 기다리는 사이 패널이 사라졌거나 계정이 바뀌었으면 버린다 — 앞 계정이 담아 둔 변경값을 새 계정의 폼에 채우지 않는다(TPG6F03-R3-01 · D-056)
+      const fresh = lateGuard(alive);
       const d = await api.call('dictionaryGetItem', { path: { kind: r.kind, id: r.id } });
-      if (!alive.current) return;
+      if (!fresh()) return;
       if (!d.ok) {
         if (d.status === 401) goLogin(d.status, d.error);
         else toast(`‘${r.name}’을(를) 불러오지 못했습니다 — 다시 시도하세요`, 'danger');
