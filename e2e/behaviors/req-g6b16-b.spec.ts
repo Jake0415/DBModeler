@@ -349,7 +349,8 @@ test.describe('관계 · 보기 · 표 보기 · 사전 패널', () => {
     const item = p.locator('[role="treeitem"][draggable="true"]').filter({ hasText: '보기가' }).first();
     await expect(item).toBeVisible();
     await item.dragTo(p.locator('#cv'), { targetPosition: { x: 400, y: 300 } });
-    await expect(p.locator('.toast').last()).toContainText('‘보기가’을(를) ‘G16 업무 보기’ 보기에 배치했습니다 · 엔터티는 하나라 어느 보기에서 고쳐도 같이 바뀝니다');
+    // 조사는 이름 끝 글자에 맞춘다(목업 app.js 117 ~ 118 josa — ‘보기가’ = 받침 없음 → ‘를’)
+    await expect(p.locator('.toast').last()).toContainText('‘보기가’를 ‘G16 업무 보기’ 보기에 배치했습니다 · 엔터티는 하나라 어느 보기에서 고쳐도 같이 바뀝니다');
     await expect(p.locator('.node')).toHaveCount(1);
     await expect(sel.locator('option')).toHaveText([/^전체 · 2$/, /^G16 업무 보기 · 1$/, '＋ 새 보기…']);
     // 이 보기에서 이름 바꾸기 → 전체 보기에도 같은 엔터티 이름이 바뀌어 있다
@@ -438,7 +439,7 @@ test.describe('관계 · 보기 · 표 보기 · 사전 패널', () => {
     await expect(hit).toContainText('연월일C8');
     // 목업 1985 ~ 2000: 끌어 놓기 → ‘<용어>’을(를) <엔터티>에 속성으로 추가했습니다 · <약어>
     await hit.dragTo(node(p, '부서'));
-    await expect(p.locator('.toast').last()).toContainText('‘등록일자’을(를) 부서에 속성으로 추가했습니다 · REG_YMD');
+    await expect(p.locator('.toast').last()).toContainText('‘등록일자’를 부서에 속성으로 추가했습니다 · REG_YMD');
     await expect(node(p, '부서')).toContainText('등록일자');
     await saved(p);
     await p.context().close();

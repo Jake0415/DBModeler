@@ -111,8 +111,11 @@ async function applyDictRows(p: Page, area: string, attrs?: Array<[string, strin
   await expect(p.locator('#rows tr').first()).toBeVisible();
   if (attrs) {
     // 목업 standardize.html 288: ‘사전에 있음’ 행은 기본으로 체크돼 있다 — 먼저 모두 풀고 대상 행만 체크한다
+    //   기본 체크는 행이 그려진 조금 뒤에 들어온다 — ‘고를 수 있는 행이 모두 체크됨’이 될 때까지 기다린 다음에 푼다
     const on = p.locator('#rows input[type="checkbox"]:checked');
-    console.log(`[G6B16] 표준 맞추기(${area}) 사전에 있음 기본 체크 수 = ${await on.count()}`);
+    const can = p.locator('#rows input[type="checkbox"]:not([disabled])');
+    await expect.poll(async () => [await can.count() > 0, (await on.count()) === (await can.count())], { timeout: 15_000, message: '사전에 있음 행 기본 체크' }).toEqual([true, true]);
+    console.log(`[G6B16] 표준 맞추기(${area}) 사전에 있음 기본 체크 수 = ${await on.count()} / 고를 수 있는 행 ${await can.count()}`);
     for (let n = await on.count(); n > 0; n = await on.count()) await on.first().uncheck();
     await expect(on).toHaveCount(0);
     for (const [e, a] of attrs) await rowOf(p, e, a).locator('input[type="checkbox"]').check();
@@ -595,25 +598,27 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
     await expect(mrow.getByRole('menuitem', { name: '영역 정보 수정' })).toBeVisible();
     await expect(mrow.getByRole('menuitem', { name: /옮기기|복제/ })).toHaveCount(0);
     await expect(mrow.getByRole('menuitem', { name: /^(사용 중지…|삭제\(30일 보관\)…)$/ })).toHaveCount(0);
-    // 담당 변경(area.info — 이름 · 설명 · 담당): [영역 정보 수정] 창에서 담당 모델러를 tmodin으로 → 저장 → 다시 읽은 영역의 담당
+    // 담당 변경(area.info — 이름 · 설명 · 담당): [영역 정보 수정] 창에서 담당 모델러를 ‘정하지 않음’ → 시험 모델러(외주, tmod)로 → 저장 → 다시 읽은 영역의 담당
     const ownerOf = async (pg: Page) => ((await (await pg.request.get(`/api/v1/areas/${id}`)).json()) as { owner: string | null }).owner;
-    expect(await ownerOf(m), '담당 변경 전').not.toBe('tmodin');
+    expect(await ownerOf(m), '담당 변경 전').toBeNull();
     await mrow.getByRole('menuitem', { name: '영역 정보 수정' }).click();
     const ed = m.locator('#mo-aedit');
     await expect(ed).toBeVisible();
-    await ed.locator('#ae-owner').selectOption('tmodin');
+    const opt = ed.locator('#ae-owner option').filter({ hasText: '시험 모델러(외주)' });
+    await expect(opt).toHaveCount(1);
+    await ed.locator('#ae-owner').selectOption((await opt.getAttribute('value')) ?? '');
     const [sv] = await Promise.all([
       m.waitForResponse((r) => new URL(r.url()).pathname === `/api/v1/areas/${id}` && r.request().method() === 'PATCH'),
       ed.locator('#ae-go').click(),
     ]);
     expect(sv.status(), await sv.text()).toBe(200);
-    expect(await ownerOf(m), '담당 변경 뒤').toBe('tmodin');
-    await expect(m.locator('#areas tr').filter({ hasText: 'G16 권한 모델러' })).toContainText('시험 모델러(내부)');
+    expect(await ownerOf(m), '담당 변경 뒤').toBe('tmod');
+    await expect(m.locator('#areas tr').filter({ hasText: 'G16 권한 모델러' })).toContainText('시험 모델러(외주)');
     await m.context().close();
     // 담당 변경 거부: DA는 담당도 바꿀 수 없다(403) — 담당은 그대로
     const d2 = await openAs(browser, BASE, 'tda');
-    expect(await patch(d2, { owner: 'tmod' }), 'tda 담당 변경').toBe(403);
-    expect(await ownerOf(d2), 'DA 시도 뒤 담당').toBe('tmodin');
+    expect(await patch(d2, { owner: 'tmodin' }), 'tda 담당 변경').toBe(403);
+    expect(await ownerOf(d2), 'DA 시도 뒤 담당').toBe('tmod');
     await d2.context().close();
     // Admin: area.info 200 + area.manage — ⋯ 메뉴에 [다른 시스템으로 옮기기 · 복제] · [삭제(30일 보관)…](이력 없는 영역)
     const a = await openAs(browser, BASE, 'tadm');
