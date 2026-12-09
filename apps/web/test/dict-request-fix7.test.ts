@@ -298,16 +298,18 @@ describe('[TPG6F03-R3-01] 계정이 바뀌면 앞 계정이 열어 둔 폼 상�
 describe('[TPG6F03-R3-01] openForAccount — 여는 값에서 그것을 연 계정의 것을 뺀다', () => {
   const d = wordDetail(rel0);
   const redo = { id: 'REQ-2026-0001', stepName: '반려', why: '앞 계정이 받은 의견' };
+  // 수정 5(TPG6F03-R4-01): 소유자는 여는 값에 적힌 만든 계정(by) — 지금 계정 id를 넘겨 판정한다(소유 여부를 직접 넘기지 않는다)
+  const by = 'tmod';
   it('[TPG6F03-R3-01][BH-dictionary-105] 연 계정이면 그대로 — 변경 대상 · 복사 값 · 검색어 · 다시 신청 띠', () => {
-    for (const o of [{ kind: 'word' as const, chg: d, nonce: 1 }, { kind: 'word' as const, copy: d, nonce: 2 }, { kind: 'term' as const, name: '고객명', nonce: 3 }, { kind: 'term' as const, redo, nonce: 4 }]) expect(openForAccount(o, true)).toBe(o);
+    for (const o of [{ kind: 'word' as const, chg: d, nonce: 1, by }, { kind: 'word' as const, copy: d, nonce: 2, by }, { kind: 'term' as const, name: '고객명', nonce: 3, by }, { kind: 'term' as const, redo, nonce: 4, by }]) expect(openForAccount(o, 'tmod')).toBe(o);
   });
   it('[TPG6F03-R3-01][BH-dictionary-105] 다른 계정이면 변경 대상 · 복사 값 · 검색어 · 다시 신청 띠를 뺀 빈 열기(같은 nonce)', () => {
-    for (const o of [{ kind: 'word' as const, chg: d, nonce: 1 }, { kind: 'word' as const, copy: d, nonce: 2 }, { kind: 'term' as const, name: '고객명', nonce: 3 }, { kind: 'term' as const, redo, nonce: 4 }]) expect(openForAccount(o, false)).toEqual({ kind: 'term', nonce: o.nonce });
+    for (const o of [{ kind: 'word' as const, chg: d, nonce: 1, by }, { kind: 'word' as const, copy: d, nonce: 2, by }, { kind: 'term' as const, name: '고객명', nonce: 3, by }, { kind: 'term' as const, redo, nonce: 4, by }]) expect(openForAccount(o, 'tda')).toEqual({ kind: 'term', nonce: o.nonce, by });
   });
   it('[TPG6F03-R3-01][BH-dictionary-192] 주소가 정한 열기(폼 종류 · 바구니 먼저 보기)는 다른 계정에도 그대로', () => {
-    const byReq = { kind: 'domain' as const, nonce: 5 };
-    const byBasket = { kind: 'term' as const, first: true, nonce: 6 };
-    expect(openForAccount(byReq, false)).toBe(byReq);
-    expect(openForAccount(byBasket, false)).toBe(byBasket);
+    const byReq = { kind: 'domain' as const, nonce: 5, by };
+    const byBasket = { kind: 'term' as const, first: true, nonce: 6, by };
+    expect(openForAccount(byReq, 'tda')).toBe(byReq);
+    expect(openForAccount(byBasket, 'tda')).toBe(byBasket);
   });
 });

@@ -54,6 +54,8 @@ export interface PanelOpen {
   /** 바구니 먼저 보기(목업 basketFirst — ?basket=1 · [바구니 · 신청]): 바구니에 항목이 있으면 폼 · 종류 칩을 접고 [＋ 새 항목 쓰기] */
   first?: boolean;
   nonce: number;
+  /** 이 여는 값을 만든 계정 id — 여는 쪽이 만들 때 적는다. 패널은 이 값으로 소유자를 판정한다(TPG6F03-R4-01 · D-056) */
+  by: string;
 }
 
 const selAll = (e: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => e.currentTarget.select();
@@ -95,9 +97,10 @@ interface PanelProps {
 
 /**
  * 여는 값 가운데 그것을 연 계정의 것(변경 대상 · 복사 값 · 검색어 · 다시 신청 띠)을 다른 계정에는 넘기지 않는다(TPG6F03-R3-01 · D-056).
- * mine = 이 열기를 연 계정이 지금 계정인가. 주소가 정하는 열기(폼 종류 · 바구니 먼저 보기)는 계정과 상관없으므로 그대로 둔다.
+ * 소유자는 여는 값에 적힌 ‘만든 계정’(o.by)이다 — 패널이 그 값을 받은 때의 계정이 아니다(TPG6F03-R4-01: 앞 계정의 늦은 응답이 만든 값 · 상위 화면에 남은 값을 다음 계정이 자기 것으로 받던 길).
+ * uid = 지금 계정. 주소가 정하는 열기(폼 종류 · 바구니 먼저 보기)는 계정과 상관없으므로 그대로 둔다.
  */
-export const openForAccount = (o: PanelOpen, mine: boolean): PanelOpen => (mine || !(o.chg || o.copy || o.name || o.redo) ? o : { kind: 'term', nonce: o.nonce });
+export const openForAccount = (o: PanelOpen, uid: string): PanelOpen => (o.by === uid || !(o.chg || o.copy || o.name || o.redo) ? o : { kind: 'term', nonce: o.nonce, by: o.by });
 
 function PanelBody(props: PanelProps) {
   const api = useApi();
@@ -1417,13 +1420,11 @@ function PanelBody(props: PanelProps) {
 /**
  * 신청 패널 — 계정마다 새로 만든다(TPG6F03-R3-01 · D-056: 계정이 바뀌면 앞 계정의 상태를 쓰지 않는다).
  * 같은 주소에서 dict.request가 있는 다른 계정으로 바뀌면 이 자리는 그대로 남는다. key = 계정 id라 안쪽(폼 값 · 열린 변경 폼 · 초안 목록 · 기다리던 응답)은 버려지고 새 계정으로 다시 만들어진다.
- * 여는 값(open)은 여는 쪽 화면이 들고 있어 계정이 바뀌어도 남는다 — 그 열기(nonce)를 처음 받은 때의 계정을 적어 두고, 다른 계정에는 openForAccount로 그 계정의 것을 뺀다.
+ * 여는 값(open)은 여는 쪽 화면이 들고 있어 계정이 바뀌어도(패널이 내려갔다 다시 떠도) 남는다 — 값에 적힌 만든 계정(open.by)이 지금 계정이 아니면 openForAccount로 그 계정의 것을 뺀다(TPG6F03-R4-01).
  * 닫힘 · 열림은 바꾸지 않는다(여는 쪽이 정한다). uid는 세션 확인 뒤의 나(useMeData)라 비어 있는 때가 없다 — 로드 전후로 key가 달라져 입력이 사라지는 길이 없다.
  */
 export function RequestPanel(props: PanelProps) {
-  const owner = useRef({ nonce: props.open.nonce, uid: props.uid });
-  if (owner.current.nonce !== props.open.nonce) owner.current = { nonce: props.open.nonce, uid: props.uid };
-  return <PanelBody key={props.uid} {...props} open={openForAccount(props.open, owner.current.uid === props.uid)} />;
+  return <PanelBody key={props.uid} {...props} open={openForAccount(props.open, props.uid)} />;
 }
 
 /**

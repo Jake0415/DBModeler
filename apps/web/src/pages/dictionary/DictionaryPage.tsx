@@ -31,6 +31,7 @@ import { EMPTY_BASKET, addRows, newRowKey, type Basket } from './request/basket'
 import { basketSnapshot, saveBasketNow, useBasket } from './request/basketStore';
 import { addDraft, readDrafts, writeDrafts } from './request/drafts';
 import { canRedo, redoBanner, redoDenyText, redoMissingText, redoRows } from './request/redo';
+import { lateGuard } from './request/late';
 import { opRow, sameFields } from './request/change';
 import { DimButton, ReadOnlyBasket, REQ_PARAM, RequestPanel, type FormKind, type PanelOpen } from './request/RequestPanel';
 import { SameDialog } from './request/SameDialog';
@@ -60,12 +61,12 @@ const pickable = (it: DictSearchItem) => it.src === 'org';
 const pickWhy = (it: DictSearchItem) => (it.src === 'common' ? '공통 표준은 신청할 수 없습니다' : '고를 수 없는 상태');
 const formKind = (k: DictKind): FormKind => (k === 'code' ? 'term' : k);
 const gridHref = (L: ReadonlyArray<{ kind: DictKind; id: string }>) => `/dict-grid?mode=edit&ids=${L.map((d) => encodeURIComponent(d.id)).join(',')}`;
-/** 주소 → 패널: ?req=<종류>(screen-manifest) · ?basket=1(상단 바 바구니) */
-function reqOf(search: string, nonce: number): PanelOpen | null {
+/** 주소 → 패널: ?req=<종류>(screen-manifest) · ?basket=1(상단 바 바구니). by = 이 여는 값을 만든 계정(TPG6F03-R4-01) */
+function reqOf(search: string, nonce: number, by: string): PanelOpen | null {
   const p = new URLSearchParams(search);
   const r = p.get('req');
-  if (r && REQ_PARAM[r]) return { kind: REQ_PARAM[r], nonce };
-  return p.get('basket') === '1' ? { kind: 'term', nonce, first: true } : null;
+  if (r && REQ_PARAM[r]) return { kind: REQ_PARAM[r], nonce, by };
+  return p.get('basket') === '1' ? { kind: 'term', nonce, first: true, by } : null;
 }
 /** 머리 체크가 고르는 행 수(목업 CAP — 그린 앞 500행) */
 const HEAD_CAP = 500;
@@ -141,7 +142,8 @@ export function DictionaryPage() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const canRequest = canNow(me, 'dict.request', today);
   const [basket, , updateBasket] = useBasket(me.id);
-  const [rq, setRq] = useState<PanelOpen | null>(() => (canRequest ? reqOf(loc.search, 1) : null));
+  // 여는 값에는 만든 계정(by)을 함께 적는다 — 패널은 그 값으로 소유자를 판정해 다른 계정에는 변경 대상 · 복사 값 · 검색어 · 다시 신청 띠를 넘기지 않는다(TPG6F03-R4-01 · D-056)
+  const [rq, setRq] = useState<PanelOpen | null>(() => (canRequest ? reqOf(loc.search, 1, me.id) : null));
   // dict.request가 없는 사용자의 상단 바 바구니(?basket=1) — 조회 전용 패널(목업 779 ~ 783줄 · BH-dictionary-192)
   const [roBasket, setRoBasket] = useState(() => !canRequest && new URLSearchParams(loc.search).get('basket') === '1');
   /** 고른 항목 — 필터로 숨어도 일괄 대상이므로 항목 값까지 들고 있는다(TP2204-07) */
@@ -159,7 +161,7 @@ export function DictionaryPage() {
   useEffect(() => {
     if (loc.search === reqSeen.current) return;
     reqSeen.current = loc.search;
-    const r = canRequest ? reqOf(loc.search, Date.now()) : null;
+    const r = canRequest ? reqOf(loc.search, Date.now(), me.id) : null;
     if (r) setRq(r);
     if (!canRequest && new URLSearchParams(loc.search).get('basket') === '1') setRoBasket(true);
   }, [loc.search, canRequest]);
@@ -175,7 +177,9 @@ export function DictionaryPage() {
   useEffect(() => {
     if (!redoId) return;
     const ctl = new AbortController();
-    let live = true;
+    const on = { current: true };
+    // TPG6F03-R4-01: 조회를 시작한 때의 계정 epoch를 잡아 둔다 — 계정이 바뀐 뒤 온 응답은 버린다(앞 계정의 문서로 바구니 · 띠를 만들지 않는다 · D-056). 조건은 신청 패널과 같은 lateGuard 한 곳.
+    const fresh = lateGuard(on);
     const path0 = redoPath.current;
     /** 라우터의 지금 위치가 이 요청을 보낸 화면(경로)과 redo 문서 그대로인가 */
     const stillMine = () => {
@@ -193,10 +197,10 @@ export function DictionaryPage() {
     };
     void (async () => {
       const r = await api.call('approvalsGet', { path: { id: redoId }, signal: ctl.signal }).catch((e: unknown) => {
-        if (live) throw e;
+        if (on.current) throw e;
         return null; // 취소한 요청(redo가 바뀌었거나 화면을 떠남) — 조용히 끝낸다
       });
-      if (!live || !r || !stillMine()) return;
+      if (!fresh() || !r || !stillMine()) return;
       try {
         if (!r.ok) return toast(r.status === 404 || r.status === 403 ? redoMissingText(redoId) : failText(new ListError(r.status, r.error)), r.status === 404 || r.status === 403 ? 'info' : 'danger');
         const d = r.data;
@@ -210,13 +214,13 @@ export function DictionaryPage() {
           toast('보완 신청을 열면서 지금 바구니는 초안으로 보관했습니다', 'info');
         }
         saveBasketNow(me.id, { ...EMPTY_BASKET, items: redoRows(d.items, d.step === 'rejected' ? redoBanner(d).why : ''), reason: d.why });
-        setRq({ kind: 'term', redo: redoBanner(d), nonce: Date.now() });
+        setRq({ kind: 'term', redo: redoBanner(d), nonce: Date.now(), by: me.id });
       } finally {
         clearRedo();
       }
     })();
     return () => {
-      live = false;
+      on.current = false;
       ctl.abort();
     };
   }, [redoId]);
@@ -450,7 +454,7 @@ export function DictionaryPage() {
 
   // 바구니 · 신청(PN-12 · MD-13 · MD-16)
   const cols = COLS + (canRequest ? 1 : 0);
-  const openReq = (kind: FormKind = 'term', first = false) => setRq({ kind, nonce: Date.now(), ...(first ? { first } : {}) });
+  const openReq = (kind: FormKind = 'term', first = false) => setRq({ kind, nonce: Date.now(), by: me.id, ...(first ? { first } : {}) });
   const closeReq = () => {
     setRq(null);
     setRoBasket(false);
@@ -587,7 +591,7 @@ export function DictionaryPage() {
     const r = await api.call('dictionaryGetItem', { path: { kind: it.kind, id: it.id } });
     if (!r.ok) return toast(failText(new ListError(r.status, r.error)), 'danger');
     setPicked(new Map());
-    setRq({ kind: formKind(it.kind), chg: r.data, nonce: Date.now() });
+    setRq({ kind: formKind(it.kind), chg: r.data, nonce: Date.now(), by: me.id });
   };
   const applySame = (f: string, list: Array<{ it: DictSearchItem; cur: string; next: string }>) => {
     let n = 0;
@@ -685,7 +689,7 @@ export function DictionaryPage() {
               <div className="caption muted u-mb-8">필터를 지우고 다시 찾거나, 없으면 등록 신청하세요.</div>
               {canRequest ? (
                 <>
-                  <button className="btn sm primary" type="button" id="req-q" onClick={() => setRq({ kind: 'term', name: q, nonce: Date.now() })}>
+                  <button className="btn sm primary" type="button" id="req-q" onClick={() => setRq({ kind: 'term', name: q, nonce: Date.now(), by: me.id })}>
                     ‘{q}’ 등록 신청
                   </button>{' '}
                 </>
@@ -1014,8 +1018,8 @@ export function DictionaryPage() {
             onClose={() => setSel('')}
             onGo={(r) => open(r)}
             onAct={(d, op) => void basketAct([d], op, false)}
-            onChg={(d) => setRq({ kind: formKind(d.kind), chg: d, nonce: Date.now() })}
-            onCopy={(d) => setRq({ kind: formKind(d.kind), copy: d, nonce: Date.now() })}
+            onChg={(d) => setRq({ kind: formKind(d.kind), chg: d, nonce: Date.now(), by: me.id })}
+            onCopy={(d) => setRq({ kind: formKind(d.kind), copy: d, nonce: Date.now(), by: me.id })}
           />
         ) : null}
         {!canRequest && roBasket ? <ReadOnlyBasket uid={me.id} onClose={closeReq} /> : null}
