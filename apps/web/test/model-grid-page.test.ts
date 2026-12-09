@@ -399,9 +399,9 @@ describe('다이어그램 보기(DG-R01)', () => {
     expect(($('#viewsel') as HTMLSelectElement).value).toBe('all');
     expect(nodeIds().sort()).toEqual(['e-cust', 'e-ord', 'e-prod']);
   });
-  it('[BH-model-116] 빈 보기 안내(참조 문장 없음 — 601 대기)', async () => {
+  it('[BH-model-116] 빈 보기 안내(목업 3150줄 — 참조 문장 포함, T-P2-G6F01)', async () => {
     await open('/model?area=a1&view=v2');
-    expect($('#vempty')!.textContent).toBe('‘빈 보기’ 보기가 비어 있습니다왼쪽 트리에서 엔터티를 이 캔버스로 끌어 놓으면 배치됩니다.');
+    expect($('#vempty')!.textContent).toBe('‘빈 보기’ 보기가 비어 있습니다왼쪽 트리에서 엔터티를 이 캔버스로 끌어 놓으면 배치됩니다.다른 업무 영역의 엔터티를 끌어 놓으면 참조로 가져옵니다');
   });
   it('[BH-model-117][BH-model-412] ‘＋ 새 보기…’ — 빈 이름 · 겹침 오류(aria-invalid) · 만들기 = 선택 엔터티로 보기 · 열기 · 실행 취소', async () => {
     const { control } = await openC('/model?area=a1');

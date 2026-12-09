@@ -41,6 +41,8 @@ class FakeApply implements ApprApplyPort {
   calls: ApplyInput[] = [];
   next: ApplyResult = { ok: true, applied: [] };
   async applyFinal(_tx: unknown, input: ApplyInput): Promise<ApplyResult> { this.calls.push(input); return this.next; }
+  /** 마지막이 아닌 승인의 재검사(T-P2-G6F11) — 이 가짜는 늘 통과 */
+  async recheck(): Promise<[]> { return []; }
 }
 
 describe('통합: 결재 API(T-P2-202)', () => {

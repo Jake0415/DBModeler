@@ -1,12 +1,13 @@
 /**
  * 관계 패널(T-P2-406c) — 목업 relPanel 2990 ~ 3034 · relSetKind/relSetCard/relSetOpt/relSetDel/relMap 3037 ~ 3104 · relDelete/doRelDel 3105 ~ 3141 · relExtras 2151.
  * 모델(관계명 · 유형 · 카디널리티 · 선택성 · FK 짝) · M:N 해소 · DB 반영(ON DELETE · FK 제약 이름 · 1:1 보장 UK) · 모델에서 관계 삭제.
- * 조회 전용(편집 판정 · 참조 엔터티)이면 입력을 모두 막고 이유 한 줄(301). 배타 관계(계약 칸 없음)는 그리지 않는다.
+ * 조회 전용(편집 판정 · 참조 엔터티)이면 입력을 모두 막고 이유 한 줄(301). 배타 관계 묶음(xg)은 안내 한 줄 + [배타 해제](T-P2-G6F01).
  */
 import { useEffect, useRef, useState } from 'react';
 import { liveItems, newId, type RelationSnap } from '@neodb/model-doc';
+import { xorGroups } from '../canvas/toFlow';
 import type { ModelCtx } from '../registry';
-import { dropLeft, eul, focusRel, startDup } from '../relations/flows';
+import { dropLeft, eul, focusRel, startDup, xorOff } from '../relations/flows';
 import * as re from '../relations/relEdits';
 import { cascadeBlockers, cascadeChain, childRelsOf, DELS, fkMissing, idLoop, KCARD, KOPT, loopMsg, mnPlan, nullable, pkReach, relCols, relOf, ukOf, type PlanRow } from '../relations/relOps';
 import { setRel, useRel } from '../relations/relStore';
@@ -228,6 +229,16 @@ function RelBody({ ctx, r }: { ctx: ModelCtx; r: RelationSnap }) {
         <b>{c.name}</b>
       </div>
       {why && <div className="caption muted u-mb-8" id="rel-ro">조회 전용 — {why}.</div>}
+      {/* 배타 관계 묶음(목업 3018 · 2154줄 — BH-model-313) */}
+      {r.xg && xorGroups(items.relations).has(r.xg) && (
+        <div className="flex u-mb-8" id="rel-xor">
+          <span className="caption muted">배타 관계 묶음 — 한 행은 둘 중 하나와만 관계를 가집니다</span>
+          <span className="grow" />
+          <button type="button" className="btn sm" id="xor-off" disabled={D} onClick={() => !ro && xorOff(ctx, r.xg!)}>
+            배타 해제
+          </button>
+        </div>
+      )}
       <div className="section-t">모델</div>
       <div className="field">
         <label htmlFor="rel-name">관계명</label>
@@ -306,17 +317,9 @@ function RelBody({ ctx, r }: { ctx: ModelCtx; r: RelationSnap }) {
                         </td>
                         <td className="faint">→</td>
                         <td>
-                          {ro ? (
-                            x ? (
-                              <>
-                                <span className="mono">{x.phys}</span>
-                                <span className="sub2">{x.name}</span>
-                              </>
-                            ) : (
-                              <span className="u-warning">없음 · FK 누락</span>
-                            )
-                          ) : (
-                            <select className="input mono" data-rmap={k.id} aria-label={`${eul(k.name)} 받을 ${c.name} 컬럼`} value={x?.id ?? ''} onChange={(e) => onMap(k.id, e.target.value)}>
+                          {/* 조회 전용도 같은 목록을 비활성으로(목업 3013줄 — BH-model-301, T-P2-G6F01) */}
+                          {(
+                            <select className="input mono" data-rmap={k.id} aria-label={`${eul(k.name)} 받을 ${c.name} 컬럼`} value={x?.id ?? ''} disabled={D} onChange={(e) => !ro && onMap(k.id, e.target.value)}>
                               <option value="">(없음 — FK 누락)</option>
                               {c.attrs
                                 .filter((a) => !(self && a.id === k.id))

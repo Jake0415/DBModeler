@@ -1,19 +1,105 @@
 /**
  * 신청 항목 검사 포트(D-036) — 검사 결과 탭 · 요약 줄 ‘검사 실패 n건’ · 항목 거르기 ‘검사 실패’가 부르는 곳을 여기 하나로 모은다.
- * 검사 규칙(@neodb/rules checkItem)은 계약 작업 T-P2-201b가 만든다. 201b가 병합되면 `git merge origin/main` 뒤 dictCheck를 rules checkItem으로 붙인다.
- * 그 전에는 null(검사 규칙 없음) — 화면은 ‘검사 제외 · 검사 규칙 준비 중’으로 그리고, 승인 때 재검사는 서버(202 · 203)가 한다.
+ * 판정은 서버 미리 검사(dictionaryCheckItems — POST /dictionary/check, T-P2-202b)가 한다: 서버가 DB에서 사전 문맥을 채워 @neodb/rules checkItems로 돌린다(승인 때 재검사와 같은 판정 · 문구).
+ * 화면은 규칙을 다시 만들지 않는다 — 결과 읽기 · 막음/경고 가르기는 사전 신청 화면의 포트(dictionary/request/check)를 그대로 쓴다.
+ * - 요청: 문서 ID(docId — 이 문서 자신의 결재 중 항목은 겹침 판정에서 빠진다) + 반려되지 않은 항목(반려 · 반려 표시는 뺀다, 목업 withMarks)
+ * - 결과가 없으면(받는 중 · 실패 · 권한 없음) null — 요약 줄 검사 칸을 그리지 않고 표는 ‘검사 제외’ + 이유
  */
-import type { ApprovalDetail } from '@neodb/api-client';
+import { useQuery } from '@tanstack/react-query';
+import type { ApprovalDetail, ApprovalItem, DictCheckRequest, DictCheckResult } from '@neodb/api-client';
+import { useApi, useMeData } from '../../context';
+import { blocking, problemsByKey, readCheckResult, warnings } from '../dictionary/request/check';
+import { isLive, type Marks } from './apprRules';
 
 export interface ItemCheck {
   /** 막는 문제(있으면 실패) */
   problems: string[];
   /** 경고(노랑, BH-approvals-082) */
   warns: string[];
+  /** 검사를 요청했는데 응답에 이 항목이 없다 — 통과가 아니다(TPG6F05-06) */
+  missing: boolean;
+}
+type CheckIn = DictCheckRequest['items'][number];
+
+const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+const strs = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined);
+
+/** 문서 항목 → 검사 입력. 변경은 바뀐 뒤 값(after)으로 — 서버 toCheckItem(dict-check.ctx.ts)이 신청 after를 읽는 방식 그대로 */
+export function toCheckItem(it: ApprovalItem): CheckIn {
+  const a = it.after ?? {};
+  const o: CheckIn = { key: it.key, kind: it.kind as CheckIn['kind'], op: it.op, name: str(a.name)?.trim() || it.name };
+  if (it.itemId) o.id = it.itemId;
+  o.abbr = str(a.abbr)?.trim() || it.abbr;
+  const dom = str(a.dom);
+  if (dom) o.dom = dom;
+  const eng = str(a.eng);
+  if (eng !== undefined) o.eng = eng;
+  const desc = str(a.description);
+  if (desc !== undefined) o.desc = desc;
+  const syn = strs(a.synonyms);
+  if (syn) o.syn = syn;
+  const forbid = strs(a.forbidden);
+  if (forbid) o.forbid = forbid;
+  if (typeof a.isFormat === 'boolean') o.isFormat = a.isFormat;
+  if (it.kind === 'code') {
+    // 코드: 적용 범위 · 대상 시스템 · 코드값(저장과 같은 정규화 — 앞뒤 공백 정리). 빠지면 ‘코드값이 없음’ 같은 틀린 막음이 나온다(TPG6F05-05)
+    const scope = str(a.scope)?.trim();
+    if (scope === 'common' || scope === 'system') o.codeScope = scope;
+    const sys = str(a.targetSystem)?.trim();
+    if (sys) o.sys = sys;
+    if (Array.isArray(a.values)) {
+      o.vals = a.values
+        .filter((v): v is { value: string; meaning?: unknown } => !!v && typeof v === 'object' && typeof (v as { value?: unknown }).value === 'string')
+        .map((v) => ({ v: v.value.trim(), nm: typeof v.meaning === 'string' ? v.meaning.trim() : '' }));
+    }
+  }
+  return o;
 }
 
-/** 문서 항목마다 검사 결과(항목 순서 그대로) — null = 검사 규칙이 아직 없음 */
-export type DictCheckPort = (doc: ApprovalDetail, rejected: ReadonlySet<string>) => ItemCheck[] | null;
+/** 반려되지 않은 항목(rejected = 반려 · 반려 표시 key)만 검사한다 */
+export function checkBody(d: Pick<ApprovalDetail, 'id' | 'items'>, rejected: ReadonlySet<string>): DictCheckRequest {
+  return { docId: d.id, items: d.items.filter((it) => it.status !== 'rejected' && !rejected.has(it.key)).map(toCheckItem) };
+}
 
-// D-036: T-P2-201b 병합 뒤 rules checkItem으로 바꾼다
-export const dictCheck: DictCheckPort = () => null;
+/** 문서 항목마다 검사 결과(항목 순서 그대로) — null = 검사 결과 없음 */
+export function toItemChecks(d: Pick<ApprovalDetail, 'items'>, rejected: ReadonlySet<string>, res: DictCheckResult | null): ItemCheck[] | null {
+  if (!res) return null;
+  const by = problemsByKey(res);
+  return d.items.map((it) => {
+    const skip = it.status === 'rejected' || rejected.has(it.key);
+    const ps = skip ? [] : (by[it.key] ?? []);
+    return { problems: blocking(ps).map((p) => p.msg), warns: warnings(ps).map((p) => p.msg), missing: !skip && !(it.key in by) };
+  });
+}
+
+export interface DictCheckView {
+  /** 항목 순서 그대로 — null = 결과 없음 */
+  R: ItemCheck[] | null;
+  /** 판정에 쓴 검수 기준 판(현재) */
+  policyVer: number | null;
+  /** 받는 중 */
+  loading: boolean;
+}
+const NONE: DictCheckView = { R: null, policyVer: null, loading: false };
+
+/** 진행 중 사전 문서의 현재 사전 기준 검사 — 문서 rev · 반려 표시가 바뀌면 다시 받는다 */
+export function useDictCheck(d: ApprovalDetail | null | undefined, marks: Marks): DictCheckView {
+  const api = useApi();
+  const me = useMeData();
+  const on = !!d && d.type === 'dict' && isLive(d.step);
+  const rejected = new Set(on ? d.items.filter((it) => it.status === 'rejected' || marks[it.key] != null).map((it) => it.key) : []);
+  const body = on ? checkBody(d, rejected) : null;
+  const q = useQuery<DictCheckResult | null>({
+    queryKey: ['approvals', 'check', me.id, d?.id ?? '', d?.rev ?? 0, body ? body.items.map((x) => x.key).join('|') : ''],
+    enabled: !!body && body.items.length > 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) => {
+      const r = await api.call('dictionaryCheckItems', { body: body!, signal });
+      return r.ok ? readCheckResult(r.data) : null;
+    },
+  });
+  if (!on || !d) return NONE;
+  const res = q.data ?? null;
+  return { R: toItemChecks(d, rejected, res), policyVer: res ? res.policyVer : null, loading: q.isFetching && !res };
+}

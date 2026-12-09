@@ -104,8 +104,11 @@ function Title({ id, name }: { id: string; name: string }) {
   );
 }
 
-function EntityNodeView({ data }: NodeProps) {
-  const d = data as EntityNodeData;
+/**
+ * 엔터티 상자. measure = 크기를 재려고 캔버스 밖 숨은 자리에 그리는 사본(Canvas — 통합 배율 실측, 목업 spreadAfter 600 ~ 608줄):
+ * 같은 마크업 · 같은 CSS로 그리되 문서의 id(n-<id>) · 탭 순서 · React Flow 손잡이(Handle — 노드 밖에서는 쓸 수 없다) · 참조 꼬리표(상자 크기 밖)는 뺀다.
+ */
+export function EntityBody({ d, measure = false }: { d: EntityNodeData; measure?: boolean }) {
   const physOf = usePhysOf();
   const act = useNodeActions();
   const e = d.entity;
@@ -172,28 +175,37 @@ function EntityNodeView({ data }: NodeProps) {
   return (
     <div
       className={`node${d.sel ? ' sel' : ''}${d.remote ? ' remote' : ''}${e.ref ? ' ref' : ''}${P ? ' tbl' : ''}${A ? ' int' : ''}`}
-      id={`n-${e.id}`}
-      data-id={e.id}
-      tabIndex={d.tab ? 0 : -1}
-      role="group"
-      aria-label={label}
+      id={measure ? undefined : `n-${e.id}`}
+      data-id={measure ? undefined : e.id}
+      data-m={measure ? e.id : undefined}
+      tabIndex={!measure && d.tab ? 0 : -1}
+      role={measure ? undefined : 'group'}
+      aria-label={measure ? undefined : label}
       style={d.remote ? { boxShadow: `0 0 0 2px ${d.remote.color}` } : undefined}
       onFocus={(ev) => ev.target === ev.currentTarget && act.focusEntity(e.id)}
       onClick={() => act.clickEntity(e.id)}
     >
-      <Handle type="target" position={Position.Left} isConnectable={false} />
-      <Handle type="source" position={Position.Right} isConnectable={false} />
-      {e.ref && !d.remote && (hooks.refLabel ? <hooks.refLabel e={e} /> : <span className="rtag reft">참조</span>)}
+      {!measure && <Handle type="target" position={Position.Left} isConnectable={false} />}
+      {!measure && <Handle type="source" position={Position.Right} isConnectable={false} />}
+      {!measure && e.ref && !d.remote && (hooks.refLabel ? <hooks.refLabel e={e} /> : <span className="rtag reft">참조</span>)}
       {d.remote && (
         <span className="rtag" style={{ background: d.remote.color }}>
           {d.remote.name} 편집 중
         </span>
       )}
-      <div className="nh nopan" data-drag={e.id} onPointerDown={(ev) => act.headDown(e.id, ev)}>
+      {/* 제목 두 번 클릭 = 이름 칸(목업 1895 .title) — 머리 빈 곳 · 물리명에서도 같게(머리가 좁은 손잡이라 놓치지 않게, 입력 칸 · 단추 제외) */}
+      <div
+        className="nh nopan"
+        data-drag={e.id}
+        onPointerDown={(ev) => act.headDown(e.id, ev)}
+        onDoubleClick={(ev) => {
+          if (!(ev.target as Element).closest('input,button')) act.renameStart(e.id);
+        }}
+      >
         {d.rename ? (
           <Title id={e.id} name={e.name} />
         ) : (
-          <span className="title" onDoubleClick={() => act.renameStart(e.id)}>
+          <span className="title">
             {P ? e.phys || e.name : e.name}
           </span>
         )}
@@ -221,6 +233,10 @@ function EntityNodeView({ data }: NodeProps) {
       <div className="more">+ {rest.length}개 속성</div>
     </div>
   );
+}
+
+function EntityNodeView({ data }: NodeProps) {
+  return <EntityBody d={data as EntityNodeData} />;
 }
 
 const same = (a: NodeProps, b: NodeProps) => {

@@ -153,10 +153,11 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
     expect(String(((await auditOf(id))[0]!.after as J).impacts)).toBe('W-X0001 고객 → 고객번호');
     expect((await outboxOf(id))[0]!.payload).toMatchObject({ impacts: [{ key: 'c', kind: 'word', itemId: 'W-X0001', dependents: 1, names: ['고객번호'] }] });
     const d = await submit([{ key: 'x', kind: 'word', op: 'delete', itemId: 'W-X0001', itemVer: 2, name: '고객', abbr: 'WX0001' }]);
-    await act('tda', d.id, 1);
-    const r = await act('town', d.id, 2);
+    // DA 승인도 지금 사전 기준으로 재검사한다(T-P2-G6F11 · BH-approvals-115) — 최종까지 가지 않고 DA 단계에서 같은 문구로 막힌다
+    const r = await act('tda', d.id, 1);
     expect(r.status).toBe(409);
     expect(r.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { recheck: [{ key: 'x', message: '이 단어를 쓰는 항목 1개(고객번호)가 있어 삭제할 수 없음 — 사용 중지를 쓰세요' }] } });
+    expect(await docRow(d.id)).toMatchObject({ step: 'da', rev: 1 });
     expect((await owner(`select ver, status from dict.words where id = 'W-X0001'`)).rows[0]).toEqual({ ver: 2, status: 'active' });
   });
 
@@ -292,11 +293,12 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
 
   it('[TP2203-02] 같은 문서에서 도메인을 참조하는 용어를 추가하고 그 도메인을 사용 중지 → recheck_fail', async () => {
     await owner(`insert into dict.domains (id, src, name, abbr, chosung, data_type) values ('D-X101', 'org', '시험C11', '', '', 'CHAR')`);
-    const id = await approved([
+    const { id } = await submit([
       { key: 't', kind: 'term', op: 'add', name: '참조용어', abbr: 'REF_TERM', dom: '시험C11' },
       { key: 'd', kind: 'domain', op: 'retire', itemId: 'D-X101', itemVer: 1, name: '시험C11', abbr: '' },
     ]);
-    const r = await act('town', id, 2);
+    // 재검사는 DA 승인부터(T-P2-G6F11 · BH-approvals-115) — 같은 판정 · 같은 문구로 DA 단계에서 막힌다
+    const r = await act('tda', id, 1);
     expect(r.status).toBe(409);
     expect(r.body).toMatchObject({ detail: { recheck: [{ key: 'd', message: '같은 신청의 t가 이 도메인을 참조 — 사용 중지 · 삭제할 수 없음' }] } });
     expect((await owner(`select status from dict.domains where id = 'D-X101'`)).rows[0]).toEqual({ status: 'active' });
@@ -390,12 +392,14 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
 
   it('[R1-02] 동명 도메인 둘 중 새 용어가 참조하지 않는 쪽의 사용 중지는 통과', async () => {
     await owner(`insert into dict.domains (id, src, name, abbr, chosung, data_type) values ('D-X402', 'org', '시험C41', '', '', 'CHAR')`);
-    const id = await approved([
+    const { id } = await submit([
       { key: 't', kind: 'term', op: 'add', name: '동명참조용어', abbr: 'SN_REF_TERM', dom: '시험C41' },
       { key: 'd', kind: 'domain', op: 'retire', itemId: 'D-X402', itemVer: 1, name: '시험C41', abbr: '' },
     ]);
-    // 동명 행은 승인 뒤 생긴 상황으로(반영의 참조 선택을 본다). 사용 중지 · 삭제는 이름 · 약어 중복 규칙을 보지 않는다(TP2203b-01 — 신청 검사 · 반영 재검사 둘 다)
+    // 동명 행은 신청 뒤 생긴 상황으로(반영의 참조 선택을 본다) — DA 승인도 재검사하므로(T-P2-G6F11) DA 승인 전에 넣는다.
+    // 사용 중지 · 삭제는 이름 · 약어 중복 규칙을 보지 않는다(TP2203b-01 — 신청 검사 · 반영 재검사 둘 다)
     await owner(`insert into dict.domains (id, src, name, abbr, chosung, data_type) values ('D-X401', 'org', '시험C41', '', '', 'CHAR')`);
+    expect((await act('tda', id, 1)).status).toBe(200);
     const f = await act('town', id, 2);
     expect(f.status, JSON.stringify(f.body)).toBe(200);
     expect((await owner(`select domain_id from dict.terms where name = '동명참조용어'`)).rows[0]).toEqual({ domain_id: 'D-X401' });

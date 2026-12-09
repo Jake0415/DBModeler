@@ -4,6 +4,7 @@ import { APPROVALS_SCHEMAS } from '../approvals/approvals-contract.js';
 import { CATALOG_SCHEMAS } from '../catalog/catalog-contract.js';
 import { DICT_SCHEMAS } from '../dict/dict-schemas.js';
 import { DICT_CHANGES_SCHEMAS } from '../dict/dict-changes-contract.js';
+import { DICT_CHECK_CONTEXT_SCHEMAS } from '../dict/dict-check-context-contract.js';
 import { MODEL_IMPORTS_SCHEMAS } from '../model-imports/model-imports-contract.js';
 import { OUTPUTS_SCHEMAS } from '../outputs/outputs-contract.js';
 import { MODEL_VERSIONS_SCHEMAS } from '../model-versions/model-versions-contract.js';
@@ -185,6 +186,7 @@ export const SCHEMAS = {
   ...DICT_SCHEMAS,
   // ---- 사전 신청 미리 검사 · 변경 내역(T-P2-202b, D-036) — 계약 조각 dict-changes.openapi.json 그대로(DictKind는 dict 조각 것)
   ...DICT_CHANGES_SCHEMAS,
+  ...DICT_CHECK_CONTEXT_SCHEMAS,
   ...CATALOG_SCHEMAS,
   // ---- 결재(T-P2-202) — 계약 조각 approvals.openapi.json 그대로(DictKind는 dict 조각 것)
   ...APPROVALS_SCHEMAS,

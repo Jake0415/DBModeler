@@ -5,13 +5,13 @@
 import { createHash } from 'node:crypto';
 import {
   STD_ALIGN_MODEL_ACTIONS, STD_JUDGE_STATES,
-  type AlignBasisPart, type JudgeBasis, type JudgeGens, type JudgeHeadState, type StdAlignAction, type StdAlignChange, type StdAlignField, type StdAlignItemKind,
+  type AlignBasisPart, type CheckDictEntry, type JudgeBasis, type JudgeGens, type JudgeHeadState, type StdAlignAction, type StdAlignChange, type StdAlignField, type StdAlignItemKind,
   type StdAlignPick, type StdAlignReviewItem, type StdAlignSummary, type StdAlignValue, type StdAlignValues, type StdJudgeCode, type StdJudgeCounts, type StdJudgeState, type StdReason,
   type StdStatus,
 } from '@neodb/domain';
 import { toDdlExtra, type BatchFailure, type BatchRequest, type BatchReviewItem, type EntitySnap, type RelationSnap } from '@neodb/model-doc';
 import {
-  alignActions, decomposeName, type CheckCtxInput, type ModelCheckModel, type StdAlignTerm, type StdAlignType, type StdJudgeRow,
+  alignActions, decomposeName, judgeCounts, type CheckCtxInput, type ModelCheckModel, type StdAlignTerm, type StdAlignType, type StdJudgeRow,
 } from '@neodb/rules';
 import type { AppError } from '../common/errors.js';
 import { fail } from '../common/errors.js';
@@ -285,6 +285,32 @@ export function alignFailureError(status: number, f: BatchFailure | null): AppEr
 }
 
 /* ---------- 목록(투영) ---------- */
+
+/**
+ * 지금 판정의 상태별 수(미리보기 left · 적용 counts) — rules judgeCounts(판정 행) + **테이블명이 있는 엔터티의 판정**(MD-54, TPG6F11-05).
+ * 목록 · 머리 건수는 worker 투영(apps/worker judge/rows.ts entityReasonOf · countsWithEntities)이 만든다 — 여기는 같은 규칙을 원본(모델 · 사전)에서 다시 계산한다
+ * (두 앱이 같은 답인지는 test/std-align/entity-counts.test.ts가 worker 함수와 견준다. 규칙을 rules로 올리는 일은 계약 작업 몫):
+ *   살아 있는(지움 · 참조 아님) 엔터티 · 테이블명 있음 · 판정 행 없음 → 엔터티 용어(연결 id, 없으면 같은 이름의 살아 있는 것) 없음 = comb ·
+ *   용어 물리명과 다름 = rule(줄기 · 접미 어느 쪽이든) · 같음(대소문자 무시) = 세지 않음.
+ */
+export function judgeCountsNow(rows: readonly StdJudgeRow[], model: ModelCheckModel, entries: readonly CheckDictEntry[]): StdJudgeCounts {
+  const out = { ...judgeCounts(rows) } as Record<string, number>;
+  const judged = new Set(rows.filter((r) => r.entRow).map((r) => r.e));
+  const live = (x: CheckDictEntry) => x.kind === 'entity-term' && x.ver > 0 && x.status === 'active';
+  const up = (v: string) => v.trim().toUpperCase();
+  for (const e of model.entities) {
+    if (e.del != null || e.ref || judged.has(e.id) || !(e.phys ?? '').trim()) continue;
+    const tid = model.extra?.entities?.[e.id]?.term;
+    const t = entries.find((x) => live(x) && (tid !== undefined ? x.id === tid : x.name === e.name));
+    if (t && up(e.phys ?? '') === up(t.abbr ?? '')) continue;
+    const st = t ? 'rule' : 'comb';
+    out[st] = (out[st] ?? 0) + 1;
+    out.total = (out.total ?? 0) + 1;
+    out.todo = (out.todo ?? 0) + 1;
+    out.left = (out.left ?? 0) + 1;
+  }
+  return out as unknown as StdJudgeCounts;
+}
 
 export const zeroCounts = (): StdJudgeCounts => ({ ...Object.fromEntries(STD_JUDGE_STATES.map((s) => [s, 0])), total: 0, done: 0, todo: 0, left: 0 }) as StdJudgeCounts;
 /** 머리 counts(jsonb) → 계약 모양(빠진 칸 0 · 정수만) */

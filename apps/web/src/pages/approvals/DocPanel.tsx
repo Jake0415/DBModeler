@@ -16,6 +16,7 @@ import { useToast } from '../../shell/Toast';
 import {
   STEP_NAME,
   STEP_ROLE,
+  SELF_OFF_TIP,
   STEP_STATE,
   TYPE_NAME,
   allRejected,
@@ -33,7 +34,11 @@ import {
   type Keeps,
   type Marks,
 } from './apprRules';
-import { dictCheck } from './checkPort';
+import { useQuery } from '@tanstack/react-query';
+import { canUser } from '@neodb/rules';
+import { useApi } from '../../context';
+import { canNow, meToActor, rulesCtxFor } from '../../session/access';
+import { useDictCheck, type DictCheckView } from './checkPort';
 import { DiffDialog } from './model/DiffDialog';
 import { ModelChecksTab, ModelDoneLinks, ModelItemsTab, ModelLinkRow } from './model/ModelDocParts';
 import { SnapItemsTab } from './model/SnapItemsTab';
@@ -73,6 +78,8 @@ const IFS = [
   ['rjm', '반려 표시'],
 ] as const;
 type IfKey = (typeof IFS)[number][0];
+const NO_MARK = '지금 역할로는 이 문서의 항목을 반려할 수 없습니다';
+const MARK_FAIL = '문서 상태를 확인하지 못해 반려 표시하지 않았습니다. 잠시 뒤 다시 시도하세요';
 const show = (v: unknown): string => (v === null || v === undefined || v === '' ? '' : Array.isArray(v) ? v.map(show).join(', ') : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
 /* ---------- 막다른 곳 ---------- */
@@ -181,8 +188,10 @@ interface ItemsProps {
   onResume: () => void;
   onClear: () => void;
   focusKey: string | null;
+  /** 검사 결과 탭의 이름 버튼 — 그 항목으로(거르기 풀고 · 강조 · [이 항목 반려] 포커스, 목업 goItem 795줄). ‘key|순번’ */
+  goKey: string | null;
 }
-function ItemCard({ it, i, p, editing, setEditing }: { it: ApprovalItem; i: number; p: ItemsProps; editing: boolean; setEditing: (k: string | null) => void }) {
+function ItemCard({ it, i, p, editing, setEditing, flash, onCancel }: { it: ApprovalItem; i: number; p: ItemsProps; editing: boolean; setEditing: (k: string | null) => void; flash: boolean; onCancel: () => void }) {
   const toast = useToast();
   const [why, setWhy] = useState('');
   const inRef = useRef<HTMLInputElement>(null);
@@ -210,7 +219,7 @@ function ItemCard({ it, i, p, editing, setEditing }: { it: ApprovalItem; i: numb
     } else if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      setEditing(null);
+      cancel();
     }
   };
   const fields =
@@ -223,11 +232,18 @@ function ItemCard({ it, i, p, editing, setEditing }: { it: ApprovalItem; i: numb
             </div>
           ))
       : [];
-  const spec = [it.abbr, show(it.after?.domain), show(it.after?.eng)].filter(Boolean).join(' · ');
+  const spec = [it.abbr, show(it.after?.dom ?? it.after?.domain), show(it.after?.eng)].filter(Boolean).join(' · ');
+  // 반려자 · 단계 — 서버 칸을 따로 두지 않고 처리 이력의 항목 반려 행에서 만든다(목업 447 rejBy · rejStep, BH-approvals-057)
+  const rejH = rej ? [...p.d.history].reverse().find((h) => h.act === 'reject_items' && h.items.includes(it.key)) : undefined;
+  const rejBy = rejH ? `${rejH.whoName || rejH.who}${isLive(rejH.step) ? ` · ${STEP_ROLE[rejH.step]}` : ''}` : '';
+  const cancel = () => {
+    setEditing(null);
+    onCancel();
+  };
   const deps = marked && p.canMk ? depsOf(p.d, it.key, p.marks, p.keep) : [];
   const no = i + 1;
   return (
-    <div className={`it-row${rej || marked ? ' rej' : ''}`} role="listitem" data-i={i} data-key={it.key}>
+    <div className={`it-row${rej || marked ? ' rej' : ''}${flash ? ' flash' : ''}`} role="listitem" data-i={i} data-key={it.key}>
       <div className="it-l1">
         <span className="no mono">{no}</span>
         <span className={`badge ${OP_CLS[it.op]}`}>
@@ -257,6 +273,12 @@ function ItemCard({ it, i, p, editing, setEditing }: { it: ApprovalItem; i: numb
       {rej ? (
         <div className="it-l3 caption">
           <span className="badge b-danger">반려</span> <span className="rej-why">{it.rejectWhy ?? ''}</span>
+          {rejBy && (
+            <>
+              {' '}
+              <span className="faint">{rejBy}</span>
+            </>
+          )}
         </div>
       ) : marked ? (
         <div className="it-l3 caption">
@@ -268,7 +290,7 @@ function ItemCard({ it, i, p, editing, setEditing }: { it: ApprovalItem; i: numb
           <button type="button" className="btn sm danger" data-rej-ok={it.key} onClick={confirm}>
             반려
           </button>
-          <button type="button" className="btn sm ghost" data-rej-no={it.key} onClick={() => setEditing(null)}>
+          <button type="button" className="btn sm ghost" data-rej-no={it.key} onClick={cancel}>
             취소
           </button>
         </div>
@@ -297,12 +319,37 @@ function Items(p: ItemsProps) {
   const [q, setQ] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  // 사유 칸을 취소 · Esc로 닫으면 [이 항목 반려]로 포커스(BH-approvals-066) — 버튼이 다시 그려진 뒤에
+  const [back, setBack] = useState<string | null>(null);
+  const backSeq = useRef(0);
+  useEffect(() => {
+    if (!back) return;
+    listRef.current?.querySelector<HTMLElement>(`[data-rej="${CSS.escape(back.split('|')[0]!)}"]`)?.focus();
+  }, [back]);
   // 표시 · 취소 뒤 포커스(목업 repaint) — 반려 표시 → [반려 취소](의존이 있으면 [함께 반려]), 취소 → [이 항목 반려]
   useEffect(() => {
     if (!p.focusKey) return;
     const [k, what] = p.focusKey.split('|');
     listRef.current?.querySelector<HTMLElement>(`[${what}="${CSS.escape(k!)}"]`)?.focus();
   }, [p.focusKey]);
+  // 검사 결과 탭에서 온 항목 — 거르기를 풀어 행을 보이고 강조한다(2.4초), 포커스는 [이 항목 반려](없으면 행)
+  const [flash, setFlash] = useState<string | null>(null);
+  useEffect(() => {
+    if (!p.goKey) return;
+    const k = p.goKey.split('|')[0]!;
+    setF('all');
+    setQ('');
+    setFlash(k);
+    const t = setTimeout(() => setFlash(null), 2400);
+    return () => clearTimeout(t);
+  }, [p.goKey]);
+  useEffect(() => {
+    if (!flash) return;
+    const row = listRef.current?.querySelector<HTMLElement>(`.it-row[data-key="${CSS.escape(flash)}"]`);
+    if (!row) return;
+    row.scrollIntoView?.({ block: 'center' });
+    (row.querySelector<HTMLElement>('[data-rej]') ?? row).focus();
+  }, [flash]);
   if (!d.items.length)
     return (
       <div className="banner danger">
@@ -400,7 +447,7 @@ function Items(p: ItemsProps) {
       </div>
       <div className="itl" role="list" aria-label="신청 항목" ref={listRef}>
         {rows.map(([it, i]) => (
-          <ItemCard key={it.key} it={it} i={i} p={p} editing={editing === it.key} setEditing={setEditing} />
+          <ItemCard key={it.key} it={it} i={i} p={p} editing={editing === it.key} setEditing={setEditing} flash={flash === it.key} onCancel={() => setBack(`${it.key}|${(backSeq.current += 1)}`)} />
         ))}
         {!rows.length && (
           <div className="caption muted u-mt-8 u-tc" id="itf-empty">
@@ -415,8 +462,8 @@ function Items(p: ItemsProps) {
   );
 }
 
-/* ---------- 검사 결과(D-036 포트) ---------- */
-function Checks({ d, marks }: { d: ApprovalDetail; marks: Marks }) {
+/* ---------- 검사 결과(D-036 포트 — 목업 checks() 470 ~ 479줄) ---------- */
+function Checks({ d, marks, ck, onGoItem }: { d: ApprovalDetail; marks: Marks; ck: DictCheckView; onGoItem: (key: string) => void }) {
   if (d.step === 'done') {
     const applied = d.items.filter((it) => it.status === 'applied').length;
     return (
@@ -431,10 +478,28 @@ function Checks({ d, marks }: { d: ApprovalDetail; marks: Marks }) {
   const live = d.items.filter((it) => it.status !== 'rejected' && marks[it.key] == null);
   if (!live.length) return <div className="caption muted">검사할 항목이 없습니다.</div>;
   const rejected = new Set(d.items.filter((it) => !live.includes(it)).map((it) => it.key));
-  const R = dictCheck(d, rejected);
+  const R = ck.R;
   const n = R ? R.filter((r) => r.problems.length).length : 0;
+  // 신청 시점 검수 기준 판 — 사전 문서 계약에 칸이 아직 없다(모델 문서의 check.rulesVer와 같은 칸이 오면 보인다). 없으면 목업의 ‘기록 없음’
+  const atV = d.check?.rulesVer ?? null;
+  const curV = ck.policyVer;
   return (
     <>
+      <div className="caption muted u-mb-8">
+        검수 기준: 신청 시점 {atV ? `v${atV}` : '기록 없음'} · 현재 {curV ? `v${curV}` : '—'}
+        {atV && curV && atV !== curV ? (
+          <>
+            . <b className="u-warning">신청 뒤 기준이 바뀌어 현재 기준으로 다시 검사합니다</b>{' '}
+            <Link className="rule-ref" to={`/rules?from=${atV}`}>
+              무엇이 바뀌었나
+            </Link>
+          </>
+        ) : null}{' '}
+        ·{' '}
+        <Link className="rule-ref" to="/rules">
+          기준 보기
+        </Link>
+      </div>
       <table className="tbl">
         <thead>
           <tr>
@@ -448,24 +513,34 @@ function Checks({ d, marks }: { d: ApprovalDetail; marks: Marks }) {
             const r = R?.[i];
             return (
               <tr key={it.key}>
-                <td>{it.name}</td>
+                <td>
+                  {r && r.problems.length ? (
+                    <button type="button" className="sumlink err" data-goitem={i} aria-label={`${it.name} — 항목 탭에서 보기`} onClick={() => onGoItem(it.key)}>
+                      {it.name}
+                    </button>
+                  ) : (
+                    it.name
+                  )}
+                </td>
                 <td>{OP_NAME[it.op]}</td>
                 <td>
                   {rejected.has(it.key) ? (
                     <span className="caption muted">검사 제외 · 반려</span>
                   ) : !r ? (
-                    <span className="caption muted">검사 제외 · 검사 규칙 준비 중</span>
+                    <span className="caption muted">{ck.loading ? '검사하는 중' : '검사 제외 · 검사 결과를 불러오지 못했습니다 — 승인할 때 서버가 다시 검사합니다'}</span>
+                  ) : r.missing ? (
+                    <span className="caption muted">검사 결과 없음</span>
                   ) : r.problems.length ? (
-                    <span className="u-danger">
-                      실패 {r.problems.length}건 · {r.problems.join(' · ')}
-                    </span>
+                    <>
+                      <span className="badge b-danger">{r.problems.length}건</span> <span className="caption">{r.problems.join(' / ')}</span>
+                    </>
                   ) : (
-                    '통과'
+                    <span className="badge b-success">통과</span>
                   )}
                   {r && r.warns.length > 0 && (
-                    <span className="u-warning">
+                    <span className="caption u-warning">
                       {' '}
-                      경고 {r.warns.length} · {r.warns.join(' · ')}
+                      경고 {r.warns.length} · {r.warns.join(' / ')}
                     </span>
                   )}
                 </td>
@@ -474,7 +549,15 @@ function Checks({ d, marks }: { d: ApprovalDetail; marks: Marks }) {
           })}
         </tbody>
       </table>
-      <div className="caption muted u-mt-8">{n ? `${n}건 실패. DA 승인과 최종 승인 모두 이 검사를 다시 하며, 실패가 있으면 승인하지 않고 이력에 남깁니다. 반려해 보완을 요청하세요.` : '승인할 때마다(DA·최종) 현재 사전 기준으로 다시 검사합니다.'}</div>
+      <div className={`caption${n ? '' : ' muted'} u-mt-8`}>
+        {n ? (
+          <>
+            <b className="u-danger">{n}건 실패</b>. DA 승인과 최종 승인 모두 이 검사를 다시 하며, 실패가 있으면 승인하지 않고 이력에 남깁니다. 반려해 보완을 요청하세요.
+          </>
+        ) : (
+          '승인할 때마다(DA·최종) 현재 사전 기준으로 다시 검사합니다.'
+        )}
+      </div>
     </>
   );
 }
@@ -490,7 +573,7 @@ function History({ d }: { d: ApprovalDetail }) {
             <td className="mono u-nowrap">{fmtAt(h.at)}</td>
             <td>{h.whoName || h.who}</td>
             <td>
-              {h.act === 'submit' ? '신청' : h.label || apprActLabel(h.step, h.act)}
+              {h.act === 'submit' ? '신청' : h.act === 'reject_items' && h.items.length ? `항목 ${h.items.length}건 반려` : h.label || apprActLabel(h.step, h.act)}
               {h.self && <span className="muted"> (자기 승인)</span>}
             </td>
             <td className="caption">{h.why}</td>
@@ -501,7 +584,31 @@ function History({ d }: { d: ApprovalDetail }) {
   );
 }
 
+/**
+ * 문서의 업무 영역을 지금 편집할 수 있나(목업 679줄 can('model.edit', { area })) — 영역의 시스템을 읽어 canUser로 판정한다.
+ * 영역을 읽지 못하면(범위 밖 403 · 없음 · 통신) false — 띠의 동작을 보이지 않는다(TPG6F05-10).
+ */
+function useAreaEdit(d: ApprovalDetail | null | undefined, me: Me, today: string): boolean {
+  const api = useApi();
+  const areaId = d && d.type === 'dict' && d.step === 'done' && d.area && canNow(me, 'model.edit', today) ? d.area : null;
+  const q = useQuery({
+    queryKey: ['approvals', 'area', me.id, areaId ?? ''],
+    enabled: !!areaId,
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) => {
+      const r = await api.call('areasGet', { path: { areaId: areaId! }, signal });
+      return r.ok ? r.data.systemCode : null;
+    },
+  });
+  if (!areaId || !q.data) return false;
+  const actor = meToActor(me);
+  return canUser(rulesCtxFor(actor, today), actor, 'model.edit', { system: q.data });
+}
+
 /* ---------- 패널 ---------- */
+/** 반려 표시 직전 확인 결과 — ok 표시 가능 · no 지금은 반려할 수 없음 · fail 상세를 받지 못함(403 · 통신 · 5xx) · stale 그사이 다른 문서로 옮김 */
+export type MarkCheck = 'ok' | 'no' | 'fail' | 'stale';
 export type PanelAct = { kind: 'approve' | 'self' | 'reject' | 'withdraw'; prefill?: string };
 export interface DocPanelProps {
   id: string;
@@ -523,6 +630,10 @@ export interface DocPanelProps {
   onFind: (id: string) => Promise<boolean>;
   onBox: (b: Box) => void;
   onAct: (a: PanelAct) => void;
+  /** 반려 표시 직전 확인 — 서버 상세를 다시 받아 지금도 이 단계의 항목을 반려할 수 있는지(다른 결재자가 먼저 처리했으면 false, BH-approvals-071) */
+  verifyMark: (key: string) => Promise<MarkCheck>;
+  /** 지금(저장 시점) 표시 상태 — 늦게 온 확인 응답이 옛 표시로 덮지 않게 */
+  getMarks: () => { m: Marks; keep: Keeps };
   headRef: React.RefObject<HTMLHeadingElement | null>;
 }
 type TabKey = 'items' | 'snapitems' | 'check' | 'hist';
@@ -537,6 +648,14 @@ export function DocPanel(p: DocPanelProps) {
   }, [p.id]);
   // 모델 확정 문서(T-P2-603) — 사본 정보(버전 · 비교 기준 · 해시 · 변경 수). 사전 문서는 null
   const info = useModelDocInfo(p.doc);
+  // 현재 사전 기준 검사(D-036 포트) — 반려 표시한 항목은 뺀다. 진행 중 사전 문서가 아니면 결과 없음
+  const mkOn = !!p.doc && p.doc.type === 'dict' && p.doc.actions.rejectItems && p.doc.items.length > 0;
+  const ck = useDictCheck(p.doc, mkOn ? p.marks : {});
+  const [goKey, setGoKey] = useState<string | null>(null);
+  const goSeq = useRef(0);
+  const live = useRef(p);
+  live.current = p;
+  const areaEdit = useAreaEdit(p.doc, p.me, p.today);
   const d = p.doc;
   if (d === null) return <DeadEnd id={p.id} hq={p.hq} onClose={p.onClose} onFind={p.onFind} onBox={p.onBox} />;
   if (!d) {
@@ -557,14 +676,20 @@ export function DocPanel(p: DocPanelProps) {
   const m = canMk ? p.marks : {};
   const fv = footView(d, p.me, p.today, m, p.keep);
   const tag = stepTag(d);
-  const R = d.type === 'dict' && isLive(d.step) ? dictCheck(d, new Set(Object.keys(m))) : null;
+  const R = ck.R;
   const fails = new Set(R ? d.items.filter((_, i) => R[i]?.problems.length).map((it) => it.key) : []);
   const guard = (run: () => void) => () => {
     // 권한이 바뀐 뒤 들어온 조작(다른 탭 등) — 화면은 서버 actions로 다시 그려지지만 남은 버튼은 막는다(BH-approvals-071)
-    if (!canMk) return toast('지금 역할로는 이 문서의 항목을 반려할 수 없습니다', 'danger');
+    if (!canMk) return toast(NO_MARK, 'danger');
     run();
   };
-  const mark = (key: string, why: string) => p.setMarks({ ...p.marks, [key]: why }, p.keep, `${key}|${depsOf(d, key, { ...p.marks, [key]: why }, p.keep).length ? 'data-dep-rej' : 'data-unrej'}`);
+  // 확인 응답이 온 시점의 표시 상태에 합친다 — 연달아 표시해도 앞 표시를 덮지 않는다(TPG6F05-03). 저장 함수도 그때의 것
+  const mark = (key: string, why: string) => {
+    const c = live.current;
+    const cur = c.getMarks();
+    const nm = { ...cur.m, [key]: why };
+    c.setMarks(nm, cur.keep, `${key}|${depsOf(d, key, nm, cur.keep).length ? 'data-dep-rej' : 'data-unrej'}`);
+  };
   const unmark = (key: string) => {
     const nm = { ...p.marks };
     delete nm[key];
@@ -637,6 +762,9 @@ export function DocPanel(p: DocPanelProps) {
                   <button type="button" className="sumlink err" onClick={() => setTab('check')}>
                     검사 실패 {fails.size}건
                   </button>
+                ) : R.some((x) => x.missing) ? (
+                  // 응답에 빠진 항목이 있으면 통과라고 쓰지 않는다(TPG6F05-06)
+                  <span className="muted">검사 결과 없음</span>
                 ) : (
                   <span>검사 통과</span>
                 )}
@@ -655,6 +783,16 @@ export function DocPanel(p: DocPanelProps) {
         {info && <ModelLinkRow d={d} info={info} onDiff={() => setDiffOpen(true)} />}
       </div>
       <div className="rp-body">
+        {d.type === 'dict' && d.step === 'done' && d.area && areaEdit && (
+          // 업무 영역에서 낸 용어 신청이 끝남 — 다음 할 일(목업 nextStepHtml 679 ~ 681줄, BH-approvals-163)
+          <div className="banner success u-mb-12">
+            <Icon name="check" />
+            <div className="grow">승인된 용어를 모델에 반영하세요.</div>
+            <Link className="btn sm primary" to={`/standardize?area=${encodeURIComponent(d.area)}&f=todo`}>
+              표준 맞추기에서 반영
+            </Link>
+          </div>
+        )}
         <Line d={d} />
         <div className="section-t">신청 사유</div>
         <div>{d.why}</div>
@@ -676,16 +814,35 @@ export function DocPanel(p: DocPanelProps) {
               keep={p.keep}
               fails={fails}
               resume={canMk ? p.resume : null}
-              onMark={(k, w) => guard(() => mark(k, w))()}
+              onMark={(k, w) =>
+                guard(() => {
+                  void p.verifyMark(k).then((v) => {
+                    if (v === 'ok') mark(k, w);
+                    else if (v === 'no') toast(NO_MARK, 'danger');
+                    else if (v === 'fail') toast(MARK_FAIL, 'danger');
+                    // stale = 그사이 다른 문서로 옮김 — 옛 응답은 버린다
+                  });
+                })()
+              }
               onUnmark={(k) => guard(() => unmark(k))()}
               onDepRej={(k) => guard(() => depRej(k))()}
               onDepKeep={(k) => guard(() => depKeep(k))()}
               onResume={p.onResume}
               onClear={p.onClearStored}
               focusKey={p.focusKey}
+              goKey={goKey}
             />
           )}
-          {tab === 'check' && (info ? <ModelChecksTab d={d} /> : <Checks d={d} marks={m} />)}
+          {tab === 'check' && (info ? <ModelChecksTab d={d} /> : <Checks
+                d={d}
+                marks={m}
+                ck={ck}
+                onGoItem={(k) => {
+                  goSeq.current += 1;
+                  setGoKey(`${k}|${goSeq.current}`);
+                  setTab('items');
+                }}
+              />)}
           {tab === 'hist' && <History d={d} />}
         </div>
       </div>
@@ -730,6 +887,35 @@ export function DocPanel(p: DocPanelProps) {
                 {r.approve}
               </button>
             )}
+          </div>
+        ) : r.kind === 'blocked' ? (
+          <div className="foot-zone">
+            <span className="caption u-danger">
+              <Icon name="err" size={12} /> {r.text}
+            </span>
+            {r.reject && (
+              <button type="button" className="btn danger" data-open="mo-reject" onClick={() => p.onAct({ kind: 'reject' })}>
+                {r.reject}
+              </button>
+            )}
+            <button type="button" className="btn primary" disabled aria-disabled="true" title={r.tip}>
+              {r.approve}
+            </button>
+          </div>
+        ) : r.kind === 'selfoff' ? (
+          <div className="foot-zone">
+            <span className="zl">{r.zone}</span>
+            {r.reject && (
+              <button type="button" className="btn danger" data-open="mo-reject" onClick={() => p.onAct({ kind: 'reject' })}>
+                {r.reject}
+              </button>
+            )}
+            <button type="button" className="btn primary" aria-disabled="true" title={SELF_OFF_TIP} aria-describedby="self-off-t" onClick={() => toast(SELF_OFF_TIP, 'danger')}>
+              자기 승인
+            </button>
+            <span className="sr-only" id="self-off-t">
+              자기 승인 비허용 — 다른 결재자가 승인합니다
+            </span>
           </div>
         ) : r.kind === 'rejall' ? (
           <div className="foot-zone">

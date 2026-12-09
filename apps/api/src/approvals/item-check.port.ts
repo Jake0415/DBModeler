@@ -26,17 +26,38 @@ export interface ItemCheckPort {
    * me = 열람 판정할 실행자(재검사로 읽은 지금 DB 값) · ctx = 판정 입력 · excludeDocId = 다시 검사하는 문서 자신(반영 재검사)
    */
   check(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string): Promise<ItemCheckResult[]>;
+  /** 모든 항목의 문제 전부(막음 · 경고) — 신청이 경고를 문서에 남길 때 쓴다(T-P2-G6F11, 목업 dictionary.html 700줄 warnAtSubmit) */
+  checkAll(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string): Promise<ItemCheckResult[]>;
 }
 
 /** rules checkItem 구현 — 신청 · 반영 재검사 */
 @Injectable()
 export class RulesItemCheck implements ItemCheckPort {
   async check(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string): Promise<ItemCheckResult[]> {
+    return (await this.checkAll(tx, me, ctx, items, excludeDocId)).filter((r) => hasBlocking(r.problems));
+  }
+  async checkAll(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string): Promise<ItemCheckResult[]> {
     const checks = items.map((it) => toCheckItem({ ...it, itemId: it.itemId ?? null }));
     await fillCodeValues(tx, checks);
     const env = await loadCheckEnv(tx, me, ctx, checks, excludeDocId);
-    return runChecks(checks, env).filter((r) => hasBlocking(r.problems));
+    return runChecks(checks, env);
   }
+}
+
+/**
+ * ‘다른 신청이 같은 이름을 먼저 올림’ 막음(rules checkItem 332줄 — 볼 수 있으면 ‘REQ-…에서 같은 이름을 신청 중’, 못 보면 ‘같은 이름으로 다른 신청이 진행 중입니다’).
+ * 형식 오류가 아니라 다른 신청과의 충돌이다 — 신청은 이것을 409 CONFLICT_DUPLICATE로 낸다(BH-dictionary-198).
+ */
+export const isOpenClash = (p: CheckProblem): boolean => p.lvl === 'block' && p.f === 'name' && (/에서 같은 이름을 신청 중$/.test(p.msg) || p.msg === '같은 이름으로 다른 신청이 진행 중입니다');
+
+/** 신청 시점 경고(막음 없는 항목의 경고 문구 — 목업 warnAtSubmit [{ name, problems }]) — 항목 키 → 문구 목록 */
+export function warnsOf(results: readonly ItemCheckResult[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const r of results) {
+    const msgs = r.problems.filter((p) => p.lvl === 'warn').map((p) => p.msg);
+    if (msgs.length) out.set(r.key, msgs);
+  }
+  return out;
 }
 
 /**

@@ -5,7 +5,7 @@
 import { Link } from 'react-router';
 import type { ApprovalDetail } from '@neodb/api-client';
 import { Icon } from '../../../shell/icons';
-import { fmtAt, isLive } from '../apprRules';
+import { STEP_NAME, fmtAt, isLive, liveLinked } from '../apprRules';
 import { diffLabel, doneLinks, modelHref, modelLinks } from './modelDocRules';
 import type { ModelDocInfo } from './useModelDocInfo';
 
@@ -31,6 +31,59 @@ export function ModelLinkRow({ d, info, onDiff }: { d: ApprovalDetail; info: Mod
   );
 }
 
+/** 연결된 용어 신청 표(목업 linkedHtml 529줄 · BH-approvals-077) — 신청번호 · 단계는 볼 수 있는 문서만(서버 linkedReqs) */
+function LinkedReqs({ d }: { d: ApprovalDetail }) {
+  const L = d.linkedReqs ?? [];
+  if (!L.length) return null;
+  const live = liveLinked(d).n > 0;
+  return (
+    <>
+      <div className="section-t">
+        연결된 용어 신청 <span className="mono muted">{L.length}</span>
+      </div>
+      <table className="tbl" data-linked="">
+        <thead>
+          <tr>
+            <th>속성</th>
+            <th>용어 신청</th>
+            <th>단계</th>
+          </tr>
+        </thead>
+        <tbody>
+          {L.map((x, i) => (
+            <tr key={`${x.item}-${i}`}>
+              <td>{x.item}</td>
+              <td>
+                {x.docId ? (
+                  <Link className="mono" to={`/approvals?doc=${encodeURIComponent(x.docId)}`}>
+                    {x.docId}
+                  </Link>
+                ) : (
+                  <span className="faint">연결 없음</span>
+                )}
+              </td>
+              <td>{x.step ? <span className={`badge ${x.step === 'done' ? 'b-success' : x.step === 'rejected' ? 'b-danger' : x.step === 'withdrawn' ? 'b-end' : ''}`}>{STEP_NAME[x.step]}</span> : '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {live && (
+        <div className="caption u-mt-4">
+          진행 중인 용어 신청이 있습니다.{' '}
+          {d.step === 'da' && d.line.steps.includes('final') ? (
+            <>
+              DA 단계는 확인 표시 후 넘길 수 있지만, <b>최종 승인(확정)은 연결 신청이 모두 완료돼야</b> 합니다.
+            </>
+          ) : (
+            <b>연결 신청이 모두 완료돼야 확정할 수 있습니다.</b>
+          )}{' '}
+          반려·회수된 신청이 있으면 승인할 수 없습니다.
+        </div>
+      )}
+    </>
+  );
+}
+
 const dash = (v: number | undefined | null, suffix = '') => (v == null ? '—' : `${v}${suffix}`);
 
 export function ModelItemsTab({ d, info }: { d: ApprovalDetail; info: ModelDocInfo }) {
@@ -49,14 +102,15 @@ export function ModelItemsTab({ d, info }: { d: ApprovalDetail; info: ModelDocIn
         </span>
         <span>
           <b>{info.changed == null ? '—' : info.changed || '없음'}</b>
-          {diffLabel(info.base)}
+          v{(info.ver ?? d.ver ?? 1) - 1} 대비 변경
         </span>
       </div>
+      <LinkedReqs d={d} />
       <div className="caption muted" style={{ margin: '6px 0 8px' }}>
         승인은 제출 사본({fmtAt(info.at ?? d.createdAt)})으로 판정합니다.{' '}
         {info.legacy ? '제출 사본 없음(이전 판)' : <Link to={modelHref(d)}>제출 사본 보기</Link>}
         {info.hash && (
-          <span className="u-ml-8">
+          <span hidden>
             내용 해시{' '}
             <span className="mono" data-hash="">
               {info.hash}
@@ -121,7 +175,7 @@ export function ModelChecksTab({ d }: { d: ApprovalDetail }) {
         </thead>
         <tbody>
           <tr>
-            <td>모델 검증 차단</td>
+            <td>모델 검증 막음</td>
             <td>{ck ? `${ck.block}건` : '—'}</td>
             <td rowSpan={2} className="caption muted">
               검증 규칙 준비 중 — 승인 때 서버가 제출 사본을 다시 검사합니다
