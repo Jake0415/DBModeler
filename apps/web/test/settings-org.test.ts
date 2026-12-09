@@ -371,3 +371,22 @@ describe('[F-363] 409 복구가 끝난 뒤 늦게 실패한 일반 조회', () =
     expect($('#sb-msg')?.textContent).toContain('저장하지 않은 변경 1건');
   });
 });
+
+describe('기관 정보(T-P2-G6F07)', () => {
+  it('[SC-40] 설정 › 기관 맨 앞 ‘기관 정보’ 묶음 — 기관명(설치 때 정한 값) · 기관 사전 이름, 저장 계약이 없어 읽기 전용 + 이유', async () => {
+    await open();
+    const pane = await waitFor(() => {
+      const p = document.querySelector<HTMLElement>('#st-pane-org');
+      expect(p?.textContent).toContain('결재');
+      return p!;
+    });
+    const secs = [...pane.querySelectorAll('h3.set-sec')].map((h) => h.textContent);
+    expect(secs[0]).toBe('기관 정보');
+    expect(secs).toContain('결재');
+    const name = screen.getByLabelText('기관명') as HTMLInputElement;
+    expect(name.value).toBe('한국데이터진흥원');
+    expect(name.readOnly).toBe(true);
+    expect((screen.getByLabelText('기관 사전 이름') as HTMLInputElement).readOnly).toBe(true);
+    expect(document.getElementById(name.getAttribute('aria-describedby')!)?.textContent).toBe('기관명은 설치할 때 배포 설정으로 정합니다 — 이 화면에서는 바꿀 수 없습니다');
+  });
+});

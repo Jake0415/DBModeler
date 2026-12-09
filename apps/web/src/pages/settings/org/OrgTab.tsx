@@ -1,6 +1,6 @@
 /**
  * 설정 › 기관 탭 — 이 작업(T-P2-205)은 ‘결재’ 절 최소분만: 사전 신청 최종 승인(#fin-dict) · 자기 승인 허용/비허용(#self-on/#self-off) · 마지막 변경.
- * 목업 settings.html 57 ~ 84줄. 기관 정보 · 사업 · 결재선 템플릿 · 운영 목표 · 알림(P4)은 그리지 않는다.
+ * 목업 settings.html 57 ~ 84줄. 기관 정보는 읽기 전용(설치 때 정한 기관명 — 저장 계약 없음, T-P2-G6F07). 사업 · 결재선 템플릿 · 운영 목표 · 알림(P4)은 그리지 않는다.
  * - 저장 바: 저장하지 않은 변경 n건 · [되돌리기] · [저장] — 계약이 사유를 요구해 저장할 때 사유 창을 한 번 묻는다(목업 저장 바에는 사유 칸이 없음 — 보고)
  * - If-Match = 정책 판(ver). 409면 정책을 다시 받아 내가 고친 칸만 최신 판 위에 다시 얹는다(남이 바꾼 다른 칸은 되돌리지 않음).
  *   같은 칸을 남도 바꿨으면 그 칸은 최신 값으로 두고 다시 확인하라고 알린다(TP2205-01). 느슨해지는 변경(자기 승인 켜기 · 최종 승인 끄기)의 확인 요청(478 ~ 506줄)은 P4 — 바로 저장(202가 감사)
@@ -11,6 +11,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router';
 import type { ApprovalPolicy } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../../context';
+import { ORG_NAME } from '../../../lib/buildInfo';
 import { canNow } from '../../../session/access';
 import { authRedirect } from '../../../session/authRedirect';
 import { failureSentence } from '../../../session/failure';
@@ -23,6 +24,9 @@ import { useAllUsers } from '../useUsers';
 import { finText, lastChangeText, orgDirtyN, orgEdit, orgRebase, orgView, type OrgDraft, type OrgSync } from './orgRules';
 
 export const POLICY_KEY = ['approvals', 'policy'] as const;
+/** 기관 사전 이름 — 기관 사전은 하나(화면 전체가 ‘기관 사전’으로 부름) */
+export const ORG_DICT_NAME = '기관 사전';
+export const ORG_INFO_RO = '기관명은 설치할 때 배포 설정으로 정합니다 — 이 화면에서는 바꿀 수 없습니다';
 const hhmm = () => {
   const d = new Date();
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -198,7 +202,28 @@ export function OrgTab({
   };
   return (
     <div className="set-wrap">
-      <h3 className="set-sec first">결재</h3>
+      {/* 기관 정보(SC-40 · 목업 57 ~ 59줄) — 기관 정보 저장 계약이 없어 설치 때 정한 값(배포 설정)을 읽기 전용으로 보인다 */}
+      <h3 className="set-sec first">기관 정보</h3>
+      <div className="set-row">
+        <div className="l">
+          <b>기관</b>
+          <span>상단 바와 산출물에 표시</span>
+        </div>
+        <div className="field-row">
+          <div className="field">
+            <label htmlFor="org-name">기관명</label>
+            <input className="input" id="org-name" value={ORG_NAME} readOnly aria-describedby="org-ro" />
+          </div>
+          <div className="field">
+            <label htmlFor="org-dict">기관 사전 이름</label>
+            <input className="input" id="org-dict" value={ORG_DICT_NAME} readOnly aria-describedby="org-ro" />
+          </div>
+        </div>
+        <div className="aside">
+          <span id="org-ro">{ORG_INFO_RO}</span>
+        </div>
+      </div>
+      <h3 className="set-sec">결재</h3>
       <div className="set-row">
         <div className="l">
           <b>사전 신청 최종 승인</b>
