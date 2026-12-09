@@ -97,13 +97,14 @@ export function chgNote(
     const cr = cascadeOf(d, opts.terms, d.name, v, opts.cascade);
     const casc = cr.rows;
     const man = manualText(cr.manual);
-    if (man) return `${man}${cut}`;
-    return casc.length
+    // 자동으로 담기는 것 · 분해하지 못한 것 · 읽지 못한 것(잘림)은 서로 다른 사실 — 해당하는 것을 모두 보인다(TPG6F03-R2-02)
+    const auto = casc.length
       ? `이 단어를 쓰는 용어 ${casc.length}건의 영문약어명도 같은 신청에 함께 담깁니다 — 예: ${casc
           .slice(0, 2)
           .map((c) => (c.chg['영문약어명'] ? `${c.chg['영문약어명'][0]} → ${c.chg['영문약어명'][1]}` : c.ref.name))
-          .join(', ')}${cut}`
-      : cut.replace(/^ · /, '');
+          .join(', ')}`
+      : '';
+    return [auto, man, cut.slice(3)].filter(Boolean).join(' · ');
   }
   if (label === '형식단어') return v === 'Y' ? '형식단어가 되면 도메인분류와 연결할 수 있습니다(도메인 그룹 · 분류 화면)' : '형식단어를 해제하면 이 단어로 끝나는 용어는 ‘형식단어로 끝나지 않음’ 경고를 받습니다';
   return '';

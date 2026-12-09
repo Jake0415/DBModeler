@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // T-P2-G6F03 수정 1 — 리뷰 지적 TPG6F03-01 ~ 09(초안 저장 실패 · 문맥 캐시 · 검사 실패 때 담기 · 담기 한 번만 · 연쇄 용어 변경 · 자동 행 버전 · 머리 체크 · 조회 전용 바구니 · 바구니 먼저 보기에서 고치기).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, configure, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, screen, waitFor } from '@testing-library/react';
+import { applyIdentity } from '../src/session/sessionIdentity';
 import type { DictCheckRequest, DictItemDetail, DictSearchItem, DictSearchPage } from '@neodb/api-client';
 import { ROLE_NAME } from '@neodb/domain';
 import { permOf } from '@neodb/rules';
@@ -345,8 +346,125 @@ describe('수정 2 — 재리뷰 R1-05 · R1-08 · R1-10', () => {
     return { s, responder, release: () => release(), asks: () => asks };
   }
   const abbrBox = () => screen.getByLabelText('영문약어명', { selector: '#chg-body *' }) as HTMLInputElement;
+  let lastView: ReturnType<typeof renderApp>;
+  const settle = () => new Promise((r) => setTimeout(r, 80));
+
+  // ── 수정 3 R2-01: 패널이 사라진 뒤 도착한 응답은 버린다(폼을 닫는 길마다) ──
+  it('[TPG6F03-R2-01][BH-dictionary-114] 버전 조회를 기다리는 동안 [바구니 닫기]로 패널을 닫으면 — 응답이 와도 바구니 그대로 · 알림 없음', async () => {
+    const f = slowTerm();
+    await openWordChg(f);
+    fireEvent.click(screen.getByRole('button', { name: /^바구니 닫기/ }));
+    await waitFor(() => expect($('#pn-request')).toBeNull());
+    f.release();
+    await settle();
+    expect(readBasket(localStorage, 'tmod').items).toHaveLength(0);
+    expect(toastText()).not.toContain('반영했습니다');
+    expect(toastText()).not.toContain('확인하지 못해');
+  });
+  it('[TPG6F03-R2-01][BH-dictionary-114] 기다리는 동안 다른 화면으로 이동하면 — 응답이 와도 바구니 그대로 · 알림 없음', async () => {
+    const f = slowTerm();
+    await openWordChg(f);
+    await lastView.go('/dict-history');
+    await waitFor(() => expect($('#pn-request')).toBeNull());
+    f.release();
+    await settle();
+    expect(readBasket(localStorage, 'tmod').items).toHaveLength(0);
+    expect(toastText()).not.toContain('반영했습니다');
+  });
+  it('[TPG6F03-R2-01][BH-dictionary-114] 기다리는 동안 계정 정체가 바뀌면(D-056) — 응답이 와도 이전 계정 바구니에 담지 않는다', async () => {
+    const f = slowTerm();
+    await openWordChg(f);
+    act(() => {
+      applyIdentity(lastView.queryClient, meOf('tda'));
+    });
+    f.release();
+    await settle();
+    expect(readBasket(localStorage, 'tmod').items).toHaveLength(0);
+    expect(readBasket(localStorage, 'tda').items).toHaveLength(0);
+    expect(toastText()).not.toContain('반영했습니다');
+  });
+  it('[TPG6F03-R2-01][BH-dictionary-132] 새 항목 담기 — 서버 검사를 기다리는 동안 패널을 닫으면 응답이 와도 담지 않는다', async () => {
+    const s = await openPanel();
+    let release: (v: { status: number; body?: unknown }) => void = () => {};
+    let body: DictCheckRequest | null = null;
+    s.r.check = (b) => {
+      body = b;
+      return new Promise((res) => {
+        release = res;
+      });
+    };
+    fillWord('제출', 'SBMT');
+    fireEvent.click($('#add-word')!);
+    await waitFor(() => expect(s.r.checks.length).toBe(1));
+    fireEvent.click(screen.getByRole('button', { name: /^바구니 닫기/ }));
+    await waitFor(() => expect($('#pn-request')).toBeNull());
+    release(ok(body!));
+    await settle();
+    expect(readBasket(localStorage, 'tmod').items).toHaveLength(0);
+    expect(toastText()).not.toContain('바구니에 담았습니다');
+  });
+
+  // ── 수정 3 R2-02: 참조 잘림 안내와 분해 못 함 안내는 다른 사실 — 둘 다 해당하면 둘 다 ──
+  const CUT = '이 단어를 쓰는 용어 60건 중 읽은 1건만 확인했습니다 — 나머지 용어는 직접 변경을 담으세요';
+  const MAN1 = '분해하지 못한 용어 1건(고객번호)은 자동으로 바꾸지 않았습니다 — 직접 확인하세요';
+  async function applyAbbr(s: ReturnType<typeof server>) {
+    renderApp('/dictionary?sel=word%2FW-1', s.responder);
+    fireEvent.click(await screen.findByRole('button', { name: '변경 담기' }));
+    await screen.findByText('바구니에 반영');
+    fireEvent.change(abbrBox(), { target: { value: 'CSTM' } });
+    fireEvent.click($('#cf-ok')!);
+    await waitFor(() => expect(toastText()).toContain('바구니에 반영했습니다'));
+  }
+  it('[TPG6F03-R2-02][BH-dictionary-114] 참조 60 · 읽음 1 · 분해 못 함 1 → 반영 알림에 두 안내가 함께', async () => {
+    // 문맥을 읽지 못해 분해할 수 없다
+    await applyAbbr(server('tmod', { ctxFail: true, details: [detailOf('term', { id: 'T-1', ver: 3 }), wordDetail({ items: [termRef], total: 60 })] }));
+    expect(toastText()).toContain(MAN1);
+    expect(toastText()).toContain(CUT);
+    expect(toastText()).not.toContain('건도 함께 담김');
+    expect(readBasket(localStorage, 'tmod').items.map((x) => x.id)).toEqual(['W-1']);
+  });
+  it('[TPG6F03-R2-02][BH-dictionary-114] 참조 2 · 읽음 2 · 분해 못 함 2 → 분해 안내만', async () => {
+    const t2 = { id: 'T-2', kind: 'term' as const, name: '고객명', abbr: 'CUST_NM' };
+    await applyAbbr(server('tmod', { ctxFail: true, details: [detailOf('term', { id: 'T-1', ver: 3 }), wordDetail({ items: [termRef, t2], total: 2 })] }));
+    expect(toastText()).toContain('분해하지 못한 용어 2건(고객번호, 고객명)은 자동으로 바꾸지 않았습니다 — 직접 확인하세요');
+    expect(toastText()).not.toContain('건 중 읽은');
+  });
+  it('[TPG6F03-R2-02][BH-dictionary-114] 참조 60 · 읽음 1 · 분해됨 → 잘림 안내만', async () => {
+    await applyAbbr(server('tmod', { details: [detailOf('term', { id: 'T-1', ver: 3 }), wordDetail({ items: [termRef], total: 60 })] }));
+    expect(toastText()).toContain(CUT);
+    expect(toastText()).not.toContain('분해하지 못한');
+    expect(toastText()).not.toContain('건도 함께 담김');
+    expect(readBasket(localStorage, 'tmod').items.map((x) => x.id).sort()).toEqual(['T-1', 'W-1']);
+  });
+  it('[TPG6F03-R2-02][BH-dictionary-114] 칸 안내(chgNote)도 같다 — 둘 다 · 분해만 · 잘림만, 자동으로 담기는 것이 있으면 그것도', () => {
+    const d = { kind: 'word' as const, ...word };
+    const eunNeun = () => '은';
+    const t1 = T('T-1', '고객번호', 'CUST_NO');
+    const t2 = T('T-2', '고객명', 'CUST_NM');
+    const CUTN = '쓰는 용어 60건 중 1건만 읽었습니다 — 나머지는 함께 담기지 않으니 직접 확인하세요';
+    const MANN = '분해하지 못한 용어 1건(고객번호)은 자동으로 바꾸지 않습니다 — 직접 확인하세요';
+    for (const label of ['단어명', '영문약어명']) {
+      const v = label === '단어명' ? '손님' : 'CSTM';
+      const both = chgNote(d, label, v, { clash: false, terms: [t1], total: 60, eunNeun });
+      expect(both, label).toContain(MANN);
+      expect(both, label).toContain(CUTN);
+      const manOnly = chgNote(d, label, v, { clash: false, terms: [t1], total: 1, eunNeun });
+      expect(manOnly, label).toContain(MANN);
+      expect(manOnly, label).not.toContain('건만 읽었습니다');
+      const an = (n: string) => (n === '고객명' ? { parts: [{ w: '고객', abbr: 'CUST', ok: true }, { w: '명', abbr: 'NM', ok: true }], abbr: 'CUST_NM' } : null);
+      const cutOnly = chgNote(d, label, v, { clash: false, terms: [t2], total: 60, eunNeun, cascade: { analyze: an } });
+      expect(cutOnly, label).toContain(CUTN);
+      expect(cutOnly, label).not.toContain('분해하지 못한');
+      expect(cutOnly, label).toContain('함께 담깁니다');
+      // 분해된 것 1 + 분해 못 한 것 1 + 잘림 — 셋 다
+      const all = chgNote(d, label, v, { clash: false, terms: [t1, t2], total: 60, eunNeun, cascade: { analyze: an } });
+      expect(all, label).toContain(MANN);
+      expect(all, label).toContain('쓰는 용어 60건 중 2건만 읽었습니다');
+      expect(all, label).toContain('함께 담깁니다');
+    }
+  });
   async function openWordChg(f: ReturnType<typeof slowTerm>) {
-    renderApp('/dictionary?sel=word%2FW-1', f.responder);
+    lastView = renderApp('/dictionary?sel=word%2FW-1', f.responder);
     fireEvent.click(await screen.findByRole('button', { name: '변경 담기' }));
     await screen.findByText('바구니에 반영');
     fireEvent.change(abbrBox(), { target: { value: 'CSTM' } });

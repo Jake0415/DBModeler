@@ -94,6 +94,17 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   // 사전 문맥(ctx.ts — 202b)이 오면 rules 전체 판정 · 분해, 오기 전 · 못 읽으면 정책 칸 규칙만(DEFAULT_CHECK)
   const qc = useQueryClient();
   const dctx = useDictCtx();
+  /**
+   * 이 패널이 화면에 살아 있나(TPG6F03-R2-01) — 사라질 때(바구니 닫기 · 다른 화면으로 이동 · 계정이 바뀌어 다시 그려짐) 내린다.
+   * 기다리던 응답(담기 · 변경 반영 · 줄 고치기)은 반영 직전에 이것을 본다: 사라진 패널의 폼 서명은 더 갱신되지 않아 서명 비교만으로는 걸러지지 않는다.
+   */
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const check = useMemo(() => props.check ?? (dctx ? rulesCheckPort(dctx) : DEFAULT_CHECK), [props.check, dctx]);
   const [b, , update] = useBasket(props.uid);
   // 변경 폼은 종류 폼을 바꾸지 않는다 — 닫으면 이전에 보던 종류 폼(처음 = 용어 · 목업 lastKind)
@@ -238,7 +249,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     const sig0 = formSig.current;
     const ep0 = identityEpochNow();
     /** 기다리는 사이 폼을 고쳤거나 계정이 바뀌었으면 false — 그 결과는 버린다(고친 입력을 지우지 않는다) */
-    const fresh = () => formSig.current === sig0 && identityEpochNow() === ep0;
+    const fresh = () => alive.current && formSig.current === sig0 && identityEpochNow() === ep0;
     if ('error' in r) {
       fail(r.error, r.field);
       return;
@@ -383,8 +394,13 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     let manual: TermRef[] = [];
     const vers = new Map<string, number>();
     const sig0 = chgSig.current;
-    /** 기다리는 사이 값을 다시 고쳤거나 폼을 닫았거나 다른 항목의 폼을 열었으면 false — 이전 응답을 버린다(지금 폼 · 입력은 그대로) */
-    const fresh = () => chgSig.current === sig0;
+    const ep00 = identityEpochNow();
+    /**
+     * 응답을 반영해도 되나 — 패널이 살아 있고 · 계정이 같고 · 열린 폼의 대상 · 입력값이 요청 때와 같을 때만.
+     * 폼을 닫는 길: 폼 [닫기](서명 '') · 다른 항목 [고치기] / 다른 변경 담기(서명 다름) · [바구니 닫기] / 다른 화면으로 이동(패널 사라짐) · 계정 바뀜(epoch).
+     * 아니면 이전 응답을 버린다(바구니 · 지금 폼 · 입력은 그대로, 알림 없음).
+     */
+    const fresh = () => alive.current && identityEpochNow() === ep00 && chgSig.current === sig0;
     // 따라 바뀔 용어가 있을 때만 기다린다 — 그 밖의 변경은 누른 그 자리에서 담긴다(뒤이은 동작과 순서가 뒤바뀌지 않게)
     if (d0.kind === 'word' && d0.relations.terms.items.length && (changed['단어명'] || changed['영문약어명'])) {
       const ep0 = identityEpochNow();
@@ -411,6 +427,8 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
         if (r.ok) vers.set(casc[i]!.ref.id, r.data.ver);
       });
     }
+    // 반영 직전 한 번 더 — 기다림이 없던 길도 같은 판정(사라진 패널 · 바뀐 폼이면 담지 않는다)
+    if (!fresh()) return;
     upd((now) => {
       const cur = now.items.find((x) => x.id === d0.id && x.op === 'change');
       let items = cur ? now.items.map((x) => (x === cur ? { ...x, chg: changed } : x)) : [...now.items, nrow];
@@ -427,8 +445,11 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     // 참조 목록이 잘렸으면(상세는 앞 일부만 준다) 다 담았다고 알리지 않는다(TPG6F03-05)
     const refs = d0.relations.terms;
     const cut = d0.kind === 'word' && refs.total > refs.items.length;
+    // 분해하지 못한 용어 안내와 참조 잘림 안내는 서로 다른 사실 — 둘 다 해당하면 둘 다 알린다(TPG6F03-R2-02)
     const man = manualText(manual, '않았습니다');
-    if (man) toast(`‘${d0.name}’ 변경 — 칸 ${nChanged}개를 바구니에 반영했습니다 · ${man}`, 'info');
+    const cutText = cut ? `이 단어를 쓰는 용어 ${refs.total}건 중 읽은 ${refs.items.length}건만 확인했습니다 — 나머지 용어는 직접 변경을 담으세요` : '';
+    if (man)
+      toast(`‘${d0.name}’ 변경 — 칸 ${nChanged}개를 바구니에 반영했습니다${casc.length && !cut ? ` · 이 단어를 쓰는 용어 ${casc.length}건도 함께 담김` : ''} · ${man}${cutText ? ` · ${cutText}` : ''}`, 'info');
     else if (cut) toast(`‘${d0.name}’ 변경 — 칸 ${nChanged}개를 바구니에 반영했습니다 · 이 단어를 쓰는 용어 ${refs.total}건 중 읽은 ${refs.items.length}건만 확인했습니다 — 나머지 용어는 직접 변경을 담으세요`, 'info');
     else toast(`‘${d0.name}’ 변경 — 칸 ${nChanged}개를 바구니에 반영했습니다${casc.length ? ` · 이 단어를 쓰는 용어 ${casc.length}건도 함께 담김` : ''}`, 'success');
     setChg(null);
@@ -440,6 +461,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     if (r.op === 'change' && r.id) {
       // 변경 행 [고치기] — 항목 상세를 읽어 변경 폼을 앞서 담은 값으로 연다(TP2204-06 · BH-dictionary-180)
       const d = await api.call('dictionaryGetItem', { path: { kind: r.kind, id: r.id } });
+      if (!alive.current) return;
       if (!d.ok) {
         if (d.status === 401) goLogin(d.status, d.error);
         else toast(`‘${r.name}’을(를) 불러오지 못했습니다 — 다시 시도하세요`, 'danger');
