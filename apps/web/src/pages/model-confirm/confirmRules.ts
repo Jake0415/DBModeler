@@ -190,13 +190,14 @@ const HIDDEN: ButtonView = { kind: 'hidden' };
 const dimBtn = (label: string, reason: string, aria: string, title = ''): ButtonView => ({ kind: 'button', label, badge: null, primary: false, dim: reason, ariaLabel: aria, title, action: 'none' });
 /**
  * [v<n+1> 작업 시작](D-070 1 · BH-model-060 ~ 062 · 목업 model.html 2857 nextBtn) — 주 버튼, 누르면 modelVersionsStartNext(경로 ver = 보고 있는 확정 버전).
- * 권한은 model.edit(담당 범위): 역할 없음 = 숨김, 담당 밖 · 기한 · 임시 비밀번호 = 흐리게 + 이유. 예시 화면 · 세션 잠금도 흐리게 + 이유.
+ * 권한은 model.edit(담당 범위): 역할 없음 = 숨김, 담당 밖 · 기한 · 임시 비밀번호 = 흐리게 + 이유. 예시 화면도 흐리게 + 이유.
+ * 세션 잠금(i.lock)은 보지 않는다(TPG6F10-R1-01) — 그 잠금은 보고 있던 옛 버전의 편집 잠금(확정 · 결재 중 알림)이라 다음 버전 시작과 무관하다(D-070 1).
  */
 function nextBtn(n: number, i: ButtonInput): ButtonView {
   const a = i.edit ?? i.access;
   if (a.state === 'hidden') return HIDDEN;
   const label = `v${n + 1} 작업 시작`;
-  const why = i.demo ? T.nextDemo : i.lock ? i.lock : a.state === 'dim' ? a.reason : null;
+  const why = i.demo ? T.nextDemo : a.state === 'dim' ? a.reason : null;
   if (why) return { kind: 'button', label, badge: null, primary: true, dim: why, ariaLabel: `${label} (불가: ${why})`, title: why, action: 'none', ver: n };
   return { kind: 'button', label, badge: null, primary: true, dim: null, ariaLabel: label, title: '', action: 'next', ver: n };
 }
@@ -391,9 +392,10 @@ export function submitOutcome(r: PortResult<ModelSubmitResult>, o: { systemName?
 
 /**
  * [v<n+1> 작업 시작] 결과(목업 model.html 2863 flash) — 만듦 = 성공 ‘v<n> 작업 버전을 시작했습니다 …’, 이미 있음 = 안내 ‘이미 v<n> 작업 버전이 시작돼 있습니다 …’,
- * 둘 다 그 영역 작업본으로 옮긴다(go). 실패는 이유를 알리고 옮기지 않는다 — 결과를 모름(네트워크 · 5xx)이면 settled false(같은 키로 다시).
+ * 둘 다 그 영역 작업본으로 옮긴다(go). 409 stale(다른 탭에서 더 새 버전 — detail.ver = 최신)은 목업 startNextVersion { ok: false, ver }처럼 ‘이미 v<최신> …’ 안내 후 옮긴다(TPG6F10-R1-03).
+ * 그 밖의 실패는 이유를 알리고 옮기지 않는다 — 결과를 모름(네트워크 · 5xx)이면 settled false(같은 키로 다시).
  */
-export type NextOutcome = { ok: true; go: true; type: 'success' | 'info'; text: string } | { ok: false; go: false; type: 'danger' | 'info'; text: string; settled: boolean; refetch: boolean };
+export type NextOutcome = { ok: true; go: true; type: 'success' | 'info'; text: string } | { ok: false; go: boolean; type: 'danger' | 'info'; text: string; settled: boolean; refetch: boolean };
 export function nextOutcome(r: PortResult<ModelNextVersionResult>, from: number): NextOutcome {
   if (r.ok) {
     return r.data.created
@@ -407,6 +409,9 @@ export function nextOutcome(r: PortResult<ModelNextVersionResult>, from: number)
   if (e.code === 'CONFLICT_DUPLICATE' && reason === 'idempotency_in_progress') return no('작업 버전 시작을 처리하는 중입니다 — 잠시 뒤 다시 누르세요', { settled: false, type: 'info' });
   if (e.code === 'FORBIDDEN_STALE_PERMISSION') return no(formatMessage('error.permission.changed'), { refetch: true });
   if (r.status === 403) return no(e.code === 'FORBIDDEN_SCOPE' ? T.nextOutOfScope : T.nextNoPerm, { refetch: true });
+  const latest = (e.detail as { ver?: unknown } | undefined)?.ver;
+  if (e.code === 'CONFLICT_STATE' && reason === 'stale' && typeof latest === 'number')
+    return { ok: false, go: true, type: 'info', text: `이미 v${latest} 작업 버전이 시작돼 있습니다 — 그 버전을 엽니다`, settled: true, refetch: true };
   if (r.status === 404 || e.code === 'CONFLICT_STATE') return no(T.nextState, { refetch: true });
   return no(e.message.split(/\.\s+/).length >= 3 ? e.message : failureSentence('작업 버전을 시작하지 않았습니다', e));
 }

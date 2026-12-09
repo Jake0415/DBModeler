@@ -9,6 +9,10 @@ import { renderConfirm } from './modelConfirmHarness';
 import { AREA, err, fakeVersions, meta, modelDoc, sentOf, ver, type FakeVersions } from './modelVersionsServer';
 import type { Responder } from './render';
 import { buttonView, editAccess, nextOutcome, type ButtonInput } from '../src/pages/model-confirm/confirmRules';
+import { createElement } from 'react';
+import { useArea } from '../src/pages/ddl/AreaHead';
+import { sessionName } from '../src/pages/model/collabPort';
+import { area as areaOf } from './catalogServer';
 
 const TODAY = '2026-12-08';
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
@@ -30,6 +34,12 @@ function confirmedArea(reply: (n: number) => { status: number; body?: unknown } 
       if (r.status === 200 || r.status === 201) f.versions = [ver({ ver: 4, baseVer: 3 }), ...f.versions];
       return r;
     }
+    // 영역 조회(areasGet) — 화면(ModelPage)은 이 응답의 version.ver로 공동 편집 세션을 연다
+    if (path === `/api/v1/areas/${AREA}` && (init.method ?? 'GET') === 'GET') {
+      f.sent.push({ url, method: 'GET', body: undefined, headers: new Headers(init.headers) });
+      const v = f.versions[0]!;
+      return { status: 200, body: areaOf({ id: AREA, version: { ver: v.ver, state: v.state, baseVer: v.baseVer ?? null, rev: 1, work: null } }) };
+    }
     return { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
   };
   const f: FakeVersions = fakeVersions(
@@ -39,8 +49,14 @@ function confirmedArea(reply: (n: number) => { status: number; body?: unknown } 
   );
   return f;
 }
-const open = async (who: string, f: FakeVersions) => {
-  renderConfirm(meOf(who, TODAY), f.responder, { path: `/model?area=${AREA}&snap=AP-2026-0012` });
+/** ModelPage와 같은 영역 조회(useArea)로 열 세션 이름 — ModelPage 179줄 port.open(sessionName(area.id, area.version.ver)) */
+function SessionProbe() {
+  const a = useArea(AREA);
+  return createElement('output', { 'data-testid': 'session' }, a.data ? sessionName(a.data.id, a.data.version.ver) : '');
+}
+const session = () => screen.getByTestId('session').textContent ?? '';
+const open = async (who: string, f: FakeVersions, host?: NonNullable<Parameters<typeof renderConfirm>[2]>['host']) => {
+  renderConfirm(meOf(who, TODAY), f.responder, { path: `/model?area=${AREA}&snap=AP-2026-0012`, extra: createElement(SessionProbe), ...(host ? { host } : {}) });
   await waitFor(() => expect(sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions`).length).toBeGreaterThan(0));
   await settle();
 };
@@ -65,7 +81,8 @@ describe('순수 판정 — [v<n+1> 작업 시작] 버튼 · 결과 문구', () 
     expect(buttonView(base({ edit: { state: 'hidden' } })).kind).toBe('hidden');
     expect(buttonView(base({ edit: { state: 'dim', reason: '담당 밖' } }))).toMatchObject({ dim: '담당 밖', action: 'none', ariaLabel: 'v4 작업 시작 (불가: 담당 밖)' });
     expect(buttonView(base({ edit: { state: 'show' }, demo: true }))).toMatchObject({ dim: '예시 화면에서는 작업 버전을 시작할 수 없습니다', action: 'none' });
-    expect(buttonView(base({ edit: { state: 'show' }, lock: '권한이 바뀌었습니다' }))).toMatchObject({ dim: '권한이 바뀌었습니다', action: 'none' });
+    // TPG6F10-R1-01: 옛 버전의 세션 잠금(확정 · 결재 중 알림)은 다음 버전 시작을 막지 않는다 — 막는 것은 권한 · 예시 · 다음 버전 있음(D-070 1)
+    expect(buttonView(base({ edit: { state: 'show' }, lock: '확정된 버전은 편집할 수 없습니다' }))).toMatchObject({ dim: null, action: 'next', ver: 3 });
     // edit을 주지 않으면 access로 판정(옛 호출)
     expect(buttonView(base({ access: { state: 'hidden' } })).kind).toBe('hidden');
   });
@@ -78,6 +95,9 @@ describe('순수 판정 — [v<n+1> 작업 시작] 버튼 · 결과 문구', () 
     expect(bad(403, 'FORBIDDEN_STALE_PERMISSION')).toMatchObject({ text: formatMessage('error.permission.changed') });
     expect(bad(409, 'CONFLICT_STATE', { reason: 'not_confirmed' })).toMatchObject({ text: '작업 버전을 시작하지 않았습니다 — 그사이 버전 상태가 바뀌었습니다. 새로고침해서 최신 상태를 확인하세요', refetch: true });
     expect(bad(404, 'NOT_FOUND').text).toContain('그사이 버전 상태가 바뀌었습니다');
+    // TPG6F10-R1-03: stale(다른 탭에서 더 새 버전) = 목업 startNextVersion { ok: false, ver } → 안내 후 최신 버전으로(go)
+    expect(bad(409, 'CONFLICT_STATE', { reason: 'stale', ver: 5, state: 'edit' })).toMatchObject({ ok: false, go: true, type: 'info', text: '이미 v5 작업 버전이 시작돼 있습니다 — 그 버전을 엽니다', refetch: true, settled: true });
+    expect(bad(409, 'CONFLICT_STATE', { reason: 'stale' })).toMatchObject({ go: false, text: expect.stringContaining('그사이 버전 상태가 바뀌었습니다') });
     expect(bad(409, 'CONFLICT_DUPLICATE', { reason: 'idempotency_in_progress' })).toMatchObject({ type: 'info', settled: false });
     expect(bad(0, 'NETWORK')).toMatchObject({ settled: false, type: 'danger' });
     expect(bad(0, 'NETWORK').text.startsWith('작업 버전을 시작하지 않았습니다')).toBe(true);
@@ -137,6 +157,37 @@ describe('화면 — [v<n+1> 작업 시작] 누르기', () => {
     expect(keys[0]).not.toBe(keys[1]);
     expect(keys[2]).toBe(keys[3]);
     expect(loc()).toBe(start);
+  });
+  it('[BH-model-061] TPG6F10-R1-02 — 성공 뒤 영역 조회를 다시 읽어 새 버전(응답 ver) 세션을 연다(주소만이 아니라)', async () => {
+    const f = confirmedArea(() => OK(true));
+    await open('tmod', f);
+    await waitFor(() => expect(session()).toBe(sessionName(AREA, 3)));
+    await waitFor(() => expect(btn()?.textContent).toBe('v4 작업 시작'));
+    fireEvent.click(btn()!);
+    await waitFor(() => expect(loc()).toBe(`/model?area=${AREA}`));
+    await waitFor(() => expect(session()).toBe(sessionName(AREA, 4)));
+  });
+  it('[BH-model-060] TPG6F10-R1-01 — 확정 알림으로 잠긴 탭(옛 버전 세션 잠금)에서도 버튼 활성 · 누르면 호출 1회', async () => {
+    const f = confirmedArea(() => OK(true));
+    await open('tmod', f, { lock: '확정된 버전은 편집할 수 없습니다' });
+    await waitFor(() => expect(btn()?.textContent).toBe('v4 작업 시작'));
+    expect(btn()!.getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click(btn()!);
+    await waitFor(() => expect(toastText()).toContain('v4 작업 버전을 시작했습니다'));
+    expect(sentOf(f, 'POST', NEXT)).toHaveLength(1);
+  });
+  it('[BH-model-062] TPG6F10-R1-03 — 409 stale(다른 탭에서 더 새 버전) → 안내 후 최신 버전(응답 ver)을 연다', async () => {
+    const f = confirmedArea(() => {
+      f.versions = [ver({ ver: 5, baseVer: 4 }), ver({ ver: 4, state: 'confirmed', baseVer: 3 }), ...f.versions];
+      return err(409, 'CONFLICT_STATE', 'x', { reason: 'stale', ver: 5, state: 'edit' });
+    });
+    await open('tmod', f);
+    await waitFor(() => expect(btn()?.textContent).toBe('v4 작업 시작'));
+    fireEvent.click(btn()!);
+    await waitFor(() => expect(toastText()).toContain('이미 v5 작업 버전이 시작돼 있습니다 — 그 버전을 엽니다'));
+    await waitFor(() => expect(loc()).toBe(`/model?area=${AREA}`));
+    await waitFor(() => expect(session()).toBe(sessionName(AREA, 5)));
+    expect(sentOf(f, 'POST', NEXT)).toHaveLength(1);
   });
   it('[BH-model-060][R-17] 권한 — DA는 숨김 · 담당 밖 모델러는 흐리게 + 이유(누르면 같은 문구, 보내지 않음)', async () => {
     const f = confirmedArea(() => OK(true));

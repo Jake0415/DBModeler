@@ -3,14 +3,17 @@
  * 숨김(역할 없음 F-014 · 검토 중 남 · 열 수 없음) · 흐리게 + 이유(aria-disabled + 툴팁 + 누르면 같은 문구 토스트) · ‘확정 신청 <차단 n>’(검증 패널) ·
  * ‘확정 신청’(PN-38) · [회수](회수 창) · [v<n> 작업 버전 열기](작업본 주소) ·
  * [v<n+1> 작업 시작](D-070 1 — modelVersionsStartNext(Idempotency-Key) → 결과 알림 → 그 영역 작업본 주소로, 목업 model.html 2857 ~ 2865. 누르는 중에는 다시 보내지 않음).
+ *   옮기기 전에 그 영역 조회(areasGet) 캐시를 다시 읽는다 — 화면은 그 version.ver로 공동 편집 세션을 열기 때문(TPG6F10-R1-02). 409 stale도 최신 버전으로 옮긴다(R1-03).
  * ⋯ 메뉴의 ‘v<기준> 확정본 보기’(BH-model-045 — 확정 문서가 있고 docId가 보일 때만, F-449)는 ConfirmMoreItems.
  * ‘v<기준> 확정본과 비교’(043)는 비교 수 계산이 계약에 없어 그리지 않는다.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router';
 import { useApi, useToday } from '../../context';
 import { useIdempotency } from '../../lib/idempotency';
 import { useToast } from '../../shell/Toast';
+import { areaKey } from '../ddl/AreaHead';
 import { buttonView, editAccess, nextOutcome } from './confirmRules';
 import type { ConfirmCtl } from './useConfirmCtl';
 import { WithdrawDialog, type WithdrawTarget } from './WithdrawDialog';
@@ -24,6 +27,7 @@ export function ConfirmButton({ ctl }: { ctl: ConfirmCtl }) {
   const api = useApi();
   const today = useToday();
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const idem = useIdempotency();
   // 누르는 중(응답 전) 두 번째 클릭은 보내지 않는다 — 상태(다시 그리기 전)와 ref(같은 틱의 연속 클릭) 둘 다
   const sending = useRef(false);
@@ -62,7 +66,11 @@ export function ConfirmButton({ ctl }: { ctl: ConfirmCtl }) {
       idem.settle(out.ok || out.settled ? { ok: true, status: 200 } : { ok: false, status: 0 });
       toast(out.text, out.type);
       if (out.ok || out.refetch) await ctl.refresh();
-      if (out.go) navigate(`/model?area=${encodeURIComponent(areaId)}`);
+      if (out.go) {
+        // 영역 조회의 version(세션을 열 버전)을 새로 받은 뒤 옮긴다 — 옛 확정 버전 캐시로 세션을 열지 않게
+        await qc.invalidateQueries({ queryKey: areaKey(areaId) });
+        navigate(`/model?area=${encodeURIComponent(areaId)}`);
+      }
     } finally {
       sending.current = false;
       setBusy(false);

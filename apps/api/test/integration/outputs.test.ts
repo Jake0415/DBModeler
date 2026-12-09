@@ -239,12 +239,15 @@ describe('통합: outputs BE(T-P2-702)', () => {
       const v = await req('GET', url, { who: 'tmod' });
       expect(v.status, `${url} ${JSON.stringify(v.body)}`).toBe(200);
       expect(v.body.sql as string, url).toContain('OLD_SCH.EMP');
+      // TPG6F10-R1-05: 파일 이름도 본문과 같은 사본 스키마(목업 ddl.html 334 — 본문 · 파일 이름 같은 SCH)
+      expect(v.body.fileName as string, url).toMatch(/^OLD_SCH_/);
     }
     // 옛 사본(schema_name null — AP-A1)은 지금 시스템 스키마
     const old = await req('GET', `/areas/${A.a}/ddl?snap=AP-A1`, { who: 'tmod' });
     expect(old.status).toBe(200);
     expect(old.body.sql as string).not.toContain('OLD_SCH');
     expect(old.body.sql as string).toContain('ERP.EMP');
+    expect(old.body.fileName as string).toMatch(/^ERP_/);
   });
 
   it('[BH-ddl-005][BH-ddl-035] ⑥ 결재 중 제출 사본 — 신청자 · 결재선 200(파일 _REVIEW · 검토용 감사) · 다른 모델러 403 FORBIDDEN', async () => {
