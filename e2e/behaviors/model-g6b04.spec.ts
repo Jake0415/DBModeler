@@ -12,7 +12,9 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Browser, type Locator, type Page } from '@playwright/test';
 import { addAttr, addEntity, addRelation, addView, liveItems, transactAtomic, type EntityInput, type RelationInput } from '../../packages/model-doc/src/index';
+import type { ChildProcess } from 'node:child_process';
 import { apiAs } from '../fixtures/dict-changes-data';
+import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
 import { collabEnvProblem, getDoc, loginWith, startFixedCollab, testPassword } from '../scenarios/support';
@@ -28,7 +30,11 @@ const pages = new Map<Acc, Page>();
 let areaN = 0;
 const RUN = Date.now().toString(36).slice(-5);
 
-test.afterAll('collab 끄기 · 컨텍스트 닫기', async () => {
+// worker — 표준 판정 투영(std-align 머리)을 만든다. 없으면 머리가 building에 머물러 ‘처음 표준화’ 진행 띠가 그려지지 않는다(BH-model-232 — Playwright webServer에는 worker가 없음, s18과 같은 방식)
+let worker: ChildProcess | null = null;
+test.afterAll('collab · worker 끄기 · 컨텍스트 닫기', async () => {
+  stopImportWorker(worker);
+  worker = null;
   try {
     for (const p of pages.values()) await p.context().close().catch(() => undefined);
     await adm?.dispose();
@@ -45,6 +51,7 @@ test.beforeAll('준비 — collab · 시스템 ERP', async () => {
   const problem = collabEnvProblem();
   expect(problem, problem ?? '').toBeNull();
   collab = await startFixedCollab();
+  worker = await startImportWorker();
   adm = await apiAs(BASE, 'tadm');
   if (!(await adm.get('/api/v1/systems/ERP')).ok()) {
     const r = await adm.post('/api/v1/systems', { headers: { 'idempotency-key': randomUUID() }, data: { code: 'ERP', name: '통합ERP', dbms: 'Oracle', dbmsVersion: '19', schema: 'erp' } });
@@ -344,21 +351,8 @@ test.describe('확대 막대 · 범례 · 미니맵 · 아래쪽 조작부', () 
     await expect(p.locator('#cv-mini .react-flow__minimap')).toBeVisible();
   });
 
-  test('[BH-model-237] 캔버스 폭 760px 미만 = 미니맵이 저절로 접히고 [미니맵] 툴팁 ‘캔버스가 좁아 미니맵을 접었습니다 — 눌러서 펼치기’', async ({ browser }) => {
-    const m = await shared(browser);
-    const p = await freshPage(browser, 'tmod', { width: 1000, height: 900 });
-    try {
-      await open(p, m);
-      expect((await box(p.locator('#cv'))).width, '캔버스 폭').toBeLessThan(760);
-      await expect(p.locator('#cv-mini .react-flow__minimap')).toBeHidden();
-      const btn = p.getByRole('button', { name: /미니맵/ }).first();
-      await expect(btn).toHaveAttribute('title', '캔버스가 좁아 미니맵을 접었습니다 — 눌러서 펼치기');
-      await btn.click();
-      await expect(p.locator('#cv-mini .react-flow__minimap')).toBeVisible();
-    } finally {
-      await p.context().close();
-    }
-  });
+  // [BH-model-237] 캔버스 760px 미만 미니맵 저절로 접기는 E2E에서 만들 수 없다 — 제품 최소 폭 1600px(frame-fit)에서 패널을 다 열어도 캔버스 ≥ 840px.
+  // 판정은 단위 시험 apps/web/test/model-page.test.ts ‘[F-470][BH-model-237]’ 두 건이 덮는다(D-091 덧붙임 7 · UX 재판단 F-797).
 
   test('[BH-model-238] 창이 짧거나 스크롤되어 캔버스가 창 밖으로 나가도 범례 · 확대 막대 · 미니맵은 보이는 캔버스 아래쪽에 붙어 보임', async ({ browser }) => {
     const m = await shared(browser);
