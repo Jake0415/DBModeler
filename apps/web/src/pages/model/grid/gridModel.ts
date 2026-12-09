@@ -11,12 +11,18 @@ import type { AttrPatch } from '../edits';
 
 export const GRID_PAGE = 300;
 export type GridFilter = 'all' | 'bad' | 'sec' | 'na';
-/** 속성 id → 표준 상태(서버 판정) */
-export type StdOf = ReadonlyMap<string, string>;
-/** 행의 표준 상태 — 서버 판정 우선, 없으면 문서 표시 */
-export const stdOf = (a: AttrSnap, judge?: StdOf, eid?: string): string | undefined => (eid !== undefined ? judge?.get(gridKey(eid, a.id)) : undefined) ?? judge?.get(a.id) ?? a.s;
-/** (엔터티, 속성) 행 열쇠(TPG6F26-02) — 같은 속성 id가 두 엔터티 이상에 있을 때만 판정 지도에 이 열쇠로 둔다(scopeJudge) */
-export const gridKey = (eid: string, aid: string): string => `${eid}\u0001${aid}`;
+/**
+ * 화면 판정 — 엔터티 id → (속성 id → 표준 상태). 행은 늘 (엔터티 id, 속성 id) 두 단계로 찾는다(TPG6F26-R1-02) —
+ * 문자열을 이어 붙인 열쇠는 그 문자열을 id로 쓰는 다른 속성과 겹칠 수 있다(문서 구조 검사는 id 글자를 막지 않는다).
+ */
+export type StdOf = ReadonlyMap<string, ReadonlyMap<string, string>>;
+/** 행의 표준 상태 — 서버 판정 우선, 없으면 문서 표시. eid = 그 행의 엔터티 id(없으면 서버 판정을 보지 않는다) */
+export const stdOf = (a: AttrSnap, judge?: StdOf, eid?: string): string | undefined => (eid !== undefined ? judge?.get(eid)?.get(a.id) : undefined) ?? a.s;
+const put = (m: Map<string, Map<string, string>>, eid: string, aid: string, v: string): void => {
+  let r = m.get(eid);
+  if (!r) m.set(eid, (r = new Map()));
+  r.set(aid, v);
+};
 /** 속성 id → 그 id를 가진 첫(문서 순서) 엔터티 id · 여러 엔터티에 있는지 — 투영(worker projectRows)이 같은 id는 첫 엔터티 행만 저장하는 규칙과 같다(F-776) */
 export function attrOwners(items: LiveItems): Map<string, { eid: string; dup: boolean }> {
   const out = new Map<string, { eid: string; dup: boolean }>();
@@ -32,18 +38,25 @@ export function attrOwners(items: LiveItems): Map<string, { eid: string; dup: bo
 }
 /**
  * 서버 판정을 행에 맞춘다(TPG6F26-02) — 서버 행의 엔터티(ent: 속성 id → 목록 행 entityId)가 지금 문서의 첫 엔터티가 아니면 버리고,
- * 같은 속성 id가 여러 엔터티에 있으면 그 판정은 첫 엔터티 행 열쇠(gridKey)로만 둔다 — 둘째 이후 행은 서버 판정 없이 문서 표시.
- * ent가 없는 판정(이름 즉시 판정 등)은 그대로.
+ * 판정은 늘 그 속성 id를 가진 첫(문서 순서) 엔터티 행에만 둔다 — 같은 id의 둘째 이후 행 · 문서에 없는 속성은 서버 판정 없이 문서 표시.
+ * ent가 없는 판정(행 엔터티를 모르는 응답)은 첫 엔터티 행으로.
  */
-export function scopeJudge(judge: ReadonlyMap<string, string>, items: LiveItems, ent?: ReadonlyMap<string, string>): Map<string, string> {
+export function scopeJudge(judge: ReadonlyMap<string, string>, items: LiveItems, ent?: ReadonlyMap<string, string>): Map<string, Map<string, string>> {
   const own = attrOwners(items);
-  const out = new Map<string, string>();
+  const out = new Map<string, Map<string, string>>();
   for (const [id, v] of judge) {
     const o = own.get(id);
+    if (!o) continue;
     const at = ent?.get(id);
-    if (o && at !== undefined && at !== o.eid) continue;
-    out.set(o?.dup ? gridKey(o.eid, id) : id, v);
+    if (at !== undefined && at !== o.eid) continue;
+    put(out, o.eid, id, v);
   }
+  return out;
+}
+/** 이름 즉시 판정(표시 없는 속성 이름 → 상태)을 행마다 — 엔터티 id → 속성 id */
+export function nameJudge(items: LiveItems, byName: ReadonlyMap<string, string>): Map<string, Map<string, string>> {
+  const out = new Map<string, Map<string, string>>();
+  for (const e of items.entities) for (const a of e.attrs) if (!a.s && byName.has(a.name)) put(out, e.id, a.id, byName.get(a.name)!);
   return out;
 }
 /** 저장 상태 — seq = 서버가 확인한 이 탭의 마지막 순번(ACK), waiting = 아직 확인 안 된 편집이 있음 */
@@ -56,7 +69,7 @@ export interface SaveSeq {
  * sigs = 행의 판정 입력 지문(std-align 목록 행 sig — T-P2-G6F26, 칸이 없는 행은 빠짐)
  */
 export interface JudgeData {
-  byId: StdOf;
+  byId: ReadonlyMap<string, string>;
   src: number | null;
   no: number;
   sigs?: ReadonlyMap<string, string>;

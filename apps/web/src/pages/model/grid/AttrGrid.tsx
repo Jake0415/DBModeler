@@ -18,7 +18,7 @@ import { logicalOf } from '../dictPort';
 import { useQuery } from '@tanstack/react-query';
 import { JUDGE_NAMES_MAX } from '@neodb/domain';
 import { judgeNames, listStdAll } from '../../standardize/port';
-import { GRID_PAGE, JUDGE_POLL_MS, NA_WHY, applySig, bulkPlan, docSigs, freshJudge, scopeJudge, gridCount, trackStd, gridRows, marks, pollNext, polling, replacePlan, sigWait, stdOf, waitSig, type BulkValues, type GridFilter, type JudgeData, type Poll, type SaveSeq, type StdMarks, type StdOf } from './gridModel';
+import { GRID_PAGE, JUDGE_POLL_MS, NA_WHY, applySig, bulkPlan, docSigs, freshJudge, scopeJudge, nameJudge, gridCount, trackStd, gridRows, marks, pollNext, polling, replacePlan, sigWait, stdOf, waitSig, type BulkValues, type GridFilter, type JudgeData, type Poll, type SaveSeq, type StdMarks, type StdOf } from './gridModel';
 
 export interface AttrGridProps {
   items: LiveItems;
@@ -160,9 +160,7 @@ export function AttrGrid(p: AttrGridProps) {
     const d = jq.data;
     if (!d) return undefined;
     if (jd) return scopeJudge(freshJudge(jd, stdMarks, sigNow), items, d.ent ?? undefined);
-    const m = new Map<string, string>();
-    for (const e of items.entities) for (const a of e.attrs) if (!a.s && d.byName?.has(a.name)) m.set(a.id, d.byName.get(a.name)!);
-    return m;
+    return nameJudge(items, d.byName ?? new Map());
   }, [jq.data, items, stdMarks, sigNow]);
   const [arm, setArm] = useState<string | null>(null);
   const [doms, setDoms] = useState<DictSearchItem[]>([]);

@@ -245,7 +245,10 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
   /* ---------- 목록(투영) ---------- */
 
   /** 투영 준비(502 대신) — 원본과 다른 값(a1을 표준으로)을 일부러 넣어 미리보기가 투영을 쓰지 않음을 본다 */
-  async function writeProjection(area: string, code = 'ERP') {
+  /** 판정 입력 지문(새 형식 — SHA-256 앞 32자 16진수, rules attrJudgeSig · entityJudgeSig) */
+  const SIG_A1 = attrJudgeSig('고객', { name: '고객번호', phys: 'X1' }, { s: 'ok' });
+  const SIG_E1 = entityJudgeSig({ name: '고객', phys: 'TB_CUST' }, null);
+  async function writeProjection(area: string, code = 'ERP', sig: { a1: string; e1: string } = { a1: SIG_A1, e1: SIG_E1 }) {
     const seq = await maxSeq(area);
     const gens = await readJudgeGens(pg.owner.db);
     const at = (itemId: string, entId: string, name: string, phys: string, st: JudgeAttrRow['st'], code2: JudgeAttrRow['code'], s: JudgeAttrRow['s']): JudgeAttrRow =>
@@ -255,8 +258,8 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
       { itemId: 'e2', systemCode: code, name: '주문', phys: 'TB_ORD', termId: null, st: null, code: null, reason: null },
     ];
     const attrs = [at('a1', 'e1', '고객번호', 'X1', 'ok', 'OK', 'ok'), at('a2', 'e1', '번호고객', 'X2', 'comb', 'T-COMB', 'comb'), at('a3', 'e1', '회원번호', 'X3', 'unreg', 'W-UNREG', 'unreg'), at('b1', 'e2', '번호고객', 'Y1', 'comb', 'T-COMB', 'comb')];
-    attrs[0] = { ...attrs[0]!, sig: 'SIG-a1' }; // T-P2-G6F26 — 판정 입력 지문이 있는 행 하나(나머지는 칸이 생기기 전 행처럼 null)
-    ents[0] = { ...ents[0]!, sig: 'SIG-e1' };
+    attrs[0] = { ...attrs[0]!, sig: sig.a1 }; // T-P2-G6F26 — 판정 입력 지문이 있는 행 하나(나머지는 칸이 생기기 전 행처럼 null)
+    ents[0] = { ...ents[0]!, sig: sig.e1 };
     return pg.owner.db.transaction((tx) => writeJudgeRows(tx, { areaId: area, ver: 1, srcKind: 'work', srcSeq: seq, snapHash: null, gens, rulesVer: JUDGE_RULES_VER, counts: { ok: 1, comb: 3, unreg: 1, total: 5, todo: 4, left: 4 } }, { attrs, entities: ents }, [], 'full'));
   }
   /** 가져오기 행(model_imports = intake.batches) — changeBatchId = 그 가져오기를 적용한 변경 묶음(없으면 적용 전) */
@@ -308,10 +311,38 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     const r = await list('tmod', eHr);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const by = Object.fromEntries((r.body.items as Array<Record<string, unknown>>).map((x) => [x.itemId, x]));
-    expect(by.a1!.sig).toBe('SIG-a1');
-    expect(by.e1!.sig).toBe('SIG-e1');
+    expect(by.a1!.sig).toBe(SIG_A1);
+    expect(by.e1!.sig).toBe(SIG_E1);
     expect('sig' in by.a2!).toBe(false);
     expect('sig' in by.b1!).toBe(false);
+    expect(SIG_A1).toMatch(/^[0-9a-f]{32}$/);
+  });
+
+  it('[TPG6F26-R1-01][F-740] 옛 형식(be12fd58 — JSON 원문) sig가 투영에 남아 있으면 API는 그 칸을 빼고 내보낸다 — 응답 본문 어디에도 열람 불가 신청 문서 ID 없음', async () => {
+    // be12fd58 투영이 저장한 지문 = 판정 입력 JSON 원문(연결 신청 문서 ID가 그대로 들어 있음) — 판정 저장 경로(judge-store writeJudgeRows)로 넣는다
+    const HIDDEN = 'REQ-2026-9999';
+    const oldA = JSON.stringify(['a', '고객', '고객번호', 'X1', 'req', null, null, HIDDEN]);
+    const oldE = JSON.stringify(['e', '고객', 'TB_CUST', HIDDEN, null]);
+    // 앞 시험이 같은 원본으로 fresh 머리를 만들었으므로 다시 짓기 표시(stale) 뒤 전체 쓰기 — 실제로 옛 형식 행이 저장됐는지 확인
+    const rewrite = async (sig?: { a1: string; e1: string }) => {
+      await pg.owner.db.update(JH).set({ state: 'stale' } as never).where(and(eq(JH.areaId, eHr), eq(JH.ver, 1)));
+      expect((await writeProjection(eHr, 'ERP', sig)).written).toBeGreaterThan(0);
+    };
+    await rewrite({ a1: oldA, e1: oldE });
+    expect((await pg.owner.pool.query<{ sig: string }>('select sig from model.attr_idx where ver = 1 and area_id = $1 and item_id = $2', [eHr, 'a1'])).rows[0]!.sig).toContain(HIDDEN);
+    for (const who of ['tmod', 'tview']) {
+      const r = await list(who, eHr);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.raw).not.toContain(HIDDEN);
+      const by = Object.fromEntries((r.body.items as Array<Record<string, unknown>>).map((x) => [x.itemId, x]));
+      expect('sig' in by.a1!).toBe(false);
+      expect('sig' in by.e1!).toBe(false);
+    }
+    // 대문자 · 길이가 다른 값도 새 형식이 아니면 뺀다
+    await rewrite({ a1: SIG_A1.toUpperCase(), e1: `${SIG_E1}0` });
+    const by = Object.fromEntries(((await list('tmod', eHr)).body.items as Array<Record<string, unknown>>).map((x) => [x.itemId, x]));
+    expect(['sig' in by.a1!, 'sig' in by.e1!]).toEqual([false, false]);
+    await rewrite(); // 다음 시험을 위해 새 형식으로 되돌린다
   });
 
   it('[MD-52] 세대가 앞서면 head.stale true(행은 직전 값) · importId = 그 영역 · 버전 가져오기(model_imports id) 요약(행은 거르지 않음)', async () => {
