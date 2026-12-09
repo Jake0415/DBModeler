@@ -773,8 +773,8 @@
 | F-765 | 중간 | G6F24 [TPG6F24-04] 사전 탭이 totalCapped를 버려 1,000건 넘으면 ‘1,000건 중 80건’으로 보임(DictTab.tsx 62) — 상한 도달을 문구에(목업 model.html 219) | P3 |
 | F-766 | 중간 | G6F24 [TPG6F24-05] match= 빈 값을 auto로 처리 — 생략만 기본값, 빈 값은 400 VALIDATION_FORMAT field match(rules dict-search.ts 273) | P3 |
 | F-767 | 중간 | G6F24 [TPG6F24-06] contains 순위가 ILIKE로 찾고 = · LIKE로 순위를 매겨 대소문자만 다른 정확 · 앞부분 일치가 포함 순위로 내려감(dict.sql.ts 75) | P3 |
-| F-768 | [속도] 높음 | G6F08 재리뷰 3 [TPG6F08-R3-01] 원격 변경 뒤 옛 투영 판정을 받아들임 · [R3-02] s만 되돌리면 논리명 · 물리명이 바뀐 행에 옛 판정 복원 / 중간 판정 수용 뒤 실행 취소 복원 못 함(gridModel.ts 55 · 56 · 79) — D-086 판정 입력 지문으로 다시 설계 | G6F26 |
-| F-769 | 중간 | G6F08 재리뷰 3 [TPG6F08-R3-03] 재조회 종료 조건이 응답 형태에 좌우(srcSeq null이면 무한 · 행별 판정 비면 중단, AttrGrid.tsx 67 · 107) — 상한 있는 재조회 | G6F26 |
+| F-768 | [속도] 높음 | G6F08 재리뷰 3 [TPG6F08-R3-01] 원격 변경 뒤 옛 투영 판정을 받아들임 · [R3-02] s만 되돌리면 논리명 · 물리명이 바뀐 행에 옛 판정 복원 / 중간 판정 수용 뒤 실행 취소 복원 못 함(gridModel.ts 55 · 56 · 79) — D-086 판정 입력 지문으로 다시 설계 | G6F26 — 닫음 c6fd6cfc(G6F26) |
+| F-769 | 중간 | G6F08 재리뷰 3 [TPG6F08-R3-03] 재조회 종료 조건이 응답 형태에 좌우(srcSeq null이면 무한 · 행별 판정 비면 중단, AttrGrid.tsx 67 · 107) — 상한 있는 재조회 | G6F26 — 닫음 c6fd6cfc(G6F26) |
 | F-770 | 중간 | G6F24 재리뷰 1 [TPG6F24-R1-05] 비슷한 용어 조회가 조각 수만큼 병렬 요청 · 건수 표시와 목록 열기에서 같은 묶음 재조회 · 늦은 요청 취소 없음(NameAssist.tsx 35 · dictPort.ts 32) — 조회 묶음 캐시 · AbortSignal | P3 |
 | F-771 | [속도] 높음 | G6F24 재리뷰 2 [TPG6F24-R2-01] 공백 허용 정책에서 조각이 모두 공백을 포함하면 비슷한 용어가 0건(dictPort.ts 32, 목업 model.html 1662) — 뗀 글자로 조회 + 원래 조각으로 다시 거르기(D-087) | G6F24 충돌 해소 |
 | F-772 | 중간 | G6F25 [TPG6F25-03] 기준 사본 조회 실패 캐시가 was만 있는 행 · 비교 창까지 가림(SnapItemsTab.tsx 22 ~ 32 · 102, DiffDialog.tsx 73) — 기준 사본이 필요한 행에만 실패 반영 | P3 |
@@ -783,3 +783,4 @@
 | F-775 | 중간 | G6F26 리뷰 06 — 판정 규칙 판 4 → 5 재구축 실패 시 markJudgeHead 규칙 판 일치 조건 때문에 failed가 머리에 기록되지 않음(apps/worker/src/judge/build.ts 221 · packages/db/src/judge-store.ts 245). 이전 투영은 보존 · 다음 훑기 재예약 | T-P2-G6F26 | P3 |
 | F-776 | 중간 | G6F26 수정 1(D-086 덧붙임 3) — 판정 투영 기본 키 (area_id, ver, item_id)에 ent_id가 없어 여러 엔터티의 같은 속성 id는 첫 엔터티 행만 투영 · 나머지는 서버 판정 없음. 기본 키 (area_id, ver, ent_id, item_id) 변경 + judge-store gone · refs · 증분 키 변경 검토 | T-P2-G6F26 | P3 |
 | F-777 | 낮음 | G6F25 재리뷰 2 [TPG6F25-R2-02] ImportExcelPage.tsx 45 Done 인터페이스에 지운 entities 칸 설명 주석이 남음 | T-P2-G6F25 | P3 |
+| F-778 | 중간 | G6F26 재리뷰 2 [TPG6F26-R2-03] sig 없는 행의 신선도 추적이 속성 id만 씀 — 두 엔터티가 같은 속성 id를 쓸 때 둘째 행만 고쳐도 저장 확인 전 첫 행 서버 판정이 잠깐 빠짐(gridModel.ts 165 · 187). D-086 덧붙임 3 행 구분을 신선도 추적에도 | T-P2-G6F26 | P3(F-776과 함께) |
