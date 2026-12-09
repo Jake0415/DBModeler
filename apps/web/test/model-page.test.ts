@@ -17,7 +17,7 @@ import { IeMarkers } from '../src/pages/model/canvas/markers';
 import { SYS_RO as SYS_RO_MSG } from '../src/pages/model/system/SystemView';
 import type { MemoryPortOptions } from '../src/pages/model/collabPort';
 import { createRecoverStore, installRecoverStore, memoryKv } from '../src/pages/model/recover/store';
-import { AREA_MOVED } from '../src/pages/model/ModelPage';
+import { AREA_MOVED, AREA_MOVED_RO } from '../src/pages/model/ModelPage';
 
 beforeAll(() => installFlowFakes());
 let restores: Array<() => void> = [];
@@ -175,6 +175,13 @@ describe('없는 영역 판정(F-469 — 실제 areaGate와 같게)', () => {
     await open('/model?area=00000000-0000-4000-8000-000000000000', 'taud');
     await waitFor(() => expect(loc()).toMatch(/^\/model\?area=/));
     expect(loc()).not.toContain('/error');
+  });
+  it('[D-070][BH-model-001][TPG6F09-06] 편집할 수 있는 영역이 없는 계정(taud) — 볼 수 있는 첫 영역(a1)으로 · 조회 전용 · 안내는 조회 전용 문구', async () => {
+    await open('/model?area=00000000-0000-4000-8000-000000000000', 'taud', { areas: [A1, area({ id: 'r1', systemCode: 'RQMS', name: '요구사항' })] });
+    await waitFor(() => expect(loc()).toBe('/model?area=a1'));
+    await waitFor(() => expect(toasts()).toContain(AREA_MOVED_RO));
+    expect(toasts()).not.toContain(AREA_MOVED);
+    await waitFor(() => expect($('#savest')!.textContent).toBe('조회 전용'));
   });
   it('[F-469][BH-model-001] 기관 전체 조회 계정(tmodin 내부)이 모르는 영역 uuid를 열면 404 → 모르는 영역 = 편집할 수 있는 첫 영역 · 담당 밖 시스템 영역도 열림', async () => {
     const UNKNOWN = '00000000-0000-4000-8000-000000000000';
@@ -826,9 +833,9 @@ describe('자동 배치 · 표시 · 크기', () => {
     expect($('#ban-big')!.textContent).toBe('엔터티 301개 — 업무 영역 권장 상한 300개를 넘었습니다. 계속 편집할 수 있지만 화면이 느려질 수 있습니다. 영역을 나누는 것을 검토하세요.');
     act(() => control.setConn('offline'));
     expect($('#ban-off')).toBeTruthy();
-    expect($('#ban-big')!.closest('.ban-fold'), '접힌 띠는 숨김(목업 .fold)').toBeTruthy();
+    expect($('#ban-big')!.classList.contains('fold'), '접힌 띠는 숨김(목업 .fold)').toBe(true);
     fireEvent.click(screen.getByRole('button', { name: /^안내 2건 모두 펼치기 — 접힌 안내: 영역 크기/ }));
-    expect($('#ban-big')!.closest('.ban-fold')).toBeNull();
+    expect($('#ban-big')!.classList.contains('fold')).toBe(false);
     expect(screen.getByRole('button', { name: '안내 접기' })).toBeTruthy();
     expect(localStorage.getItem('neodb-ban-open-tmod')).toBe('1');
   });

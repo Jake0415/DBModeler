@@ -62,6 +62,8 @@ export function ModelObjTree({ data }: { data: TreeData }) {
     // 같은 작업본에서는 속성 id로, 다른 작업본(이어받기)에서만 이름 · 물리명으로 다시 찾는다(TP2406g-02)
     aid: r.kind === 'attr' ? r.aid : null,
     akey: r.kind === 'attr' ? { n: r.label, p: r.phys } : null,
+    // 관계는 id로(같은 두 엔터티를 잇는 관계가 여럿일 수 있다 — TPG6F09-01). 끝점은 이어받기에서만 다시 찾는 열쇠
+    rid: r.kind === 'rel' || r.kind === 'prel' ? (r.rel.id ?? null) : null,
     rkey: r.kind === 'rel' || r.kind === 'prel' ? { f: r.rel.from, t: r.rel.to } : null,
     view: r.kind === 'view' ? r.view : null,
   });

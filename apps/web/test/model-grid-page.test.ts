@@ -814,3 +814,49 @@ describe('수정 2 — 재리뷰 지적(TP2406g-01 · 05 · R1-01)', () => {
     expect(sessionStorage.getItem(TREE_CMD_KEY)).toBeNull();
   });
 });
+
+describe('G6F09 수정 1 — 리뷰 지적(TPG6F09-01 · 04)', () => {
+  /** 같은 두 엔터티(고객 → 주문)를 잇는 관계 둘 — 두 번째(r-co2)의 FK 컬럼은 ‘배송고객번호’ */
+  const twoRels = (): Snapshot => {
+    const s = viewSnap();
+    const ord = s.entities.find((e) => e.id === 'e-ord')!;
+    ord.attrs.push({ ...ord.attrs.find((a) => a.id === 'a-ocno')!, id: 'a-dcno', name: '배송고객번호', phys: 'DLV_CUST_NO' });
+    s.relations.push({ ...s.relations[0]!, id: 'r-co2', name: '배송하다', fk: [{ child: 'a-dcno', parent: 'a-cno' }] });
+    return s;
+  };
+  it('[BH-model-411][TPG6F09-01] 같은 끝점 관계 둘 — 두 번째 관계 행의 메뉴 · Delete 대상 = 두 번째 관계(끝점이 같은 첫 관계가 아님)', async () => {
+    await open('/model?area=a1', 'tmod', { port: { seed: twoRels() } });
+    fireEvent.click(menuCmd('r:r-co2', 'delrel'));
+    await waitFor(() => expect($('#rel-pend')).toBeTruthy());
+    expect($('#rel-pend')!.textContent).toContain('이 관계의 컬럼 1개 (배송고객번호)');
+    fireEvent.keyDown($('#rel-pend')!, { key: 'Escape' });
+    await waitFor(() => expect($('#rel-pend')).toBeNull());
+    fireEvent.keyDown(row('r:r-co2'), { key: 'Delete' });
+    await waitFor(() => expect($('#rel-pend')).toBeTruthy());
+    expect($('#rel-pend')!.textContent).toContain('이 관계의 컬럼 1개 (배송고객번호)');
+    fireEvent.keyDown($('#rel-pend')!, { key: 'Escape' });
+    await waitFor(() => expect($('#rel-pend')).toBeNull());
+    // 첫 관계 행은 첫 관계(FK 컬럼 1개)
+    fireEvent.click(menuCmd('r:r-co', 'delrel'));
+    await waitFor(() => expect($('#rel-pend')).toBeTruthy());
+    expect($('#rel-pend')!.textContent).toContain('이 관계의 컬럼 1개 (고객번호)');
+  });
+  it('[BH-model-404][TPG6F09-04] 지운 항목 패널이 열린 채 트리 속성 ‘위로’ = 패널을 닫고 속성 표의 같은 동작으로 실행', async () => {
+    const { control } = await openC('/model?area=a1');
+    act(() => void sendTree({ type: 'cmd', cmd: { cmd: 'trashopen', area: 'a1', kind: 'trash' } }));
+    await waitFor(() => expect($('#pn-work')).toBeTruthy());
+    fireEvent.click(within(row('e:e-cust')).getByRole('button', { name: '속성 펼치기' }));
+    fireEvent.click(menuCmd('a:a-amt', 'up'));
+    await waitFor(() => expect(itemsOf(control).entities.find((e) => e.id === 'e-cust')!.attrs.map((a) => a.id)).toEqual(['a-cno', 'a-amt', 'a-cnm']));
+    expect($('#pn-work')).toBeNull();
+    expect($('#rp')).toBeTruthy();
+  });
+  it('[BH-model-411][TPG6F09-04] 지금 보기에 없는 관계의 관계 삭제 = 전체 보기로 바꾼 뒤 그 관계 패널의 확인 띠', async () => {
+    await open('/model?area=a1&view=v1');
+    await waitFor(() => expect(nodeIds()).toEqual(['e-ord']));
+    fireEvent.click(menuCmd('r:r-co', 'delrel'));
+    await waitFor(() => expect($('#rel-pend')).toBeTruthy());
+    await waitFor(() => expect(nodeIds()).toContain('e-cust'));
+    expect(nodeIds()).toContain('e-ord');
+  });
+});

@@ -268,6 +268,25 @@ describe('트리 명령 실행기(treeCmd)', () => {
     runTreeCmd({ cmd: 'delrel', area: 'a1', rid: 'r-co' }, g);
     expect(g.calls).toEqual([]);
   });
+  it('[BH-model-411][BH-model-416][TPG6F09-01] 관계 id가 사라짐 = 끝점으로 대신 고르지 않음 · 끝점 후보가 둘 이상 = 실행 안 함 · 이어받기는 하나일 때만', () => {
+    const it2 = itemsOf();
+    const two = { ...it2, relations: [...it2.relations, { ...it2.relations[0]!, id: 'r-co2' }] };
+    const d = deps({ items: two });
+    runTreeCmd({ cmd: 'delrel', area: 'a1', rid: 'gone', rkey: { f: 'e-cust', t: 'e-ord' } }, d);
+    runTreeCmd({ cmd: 'delrel', area: 'a1', rkey: { f: 'e-cust', t: 'e-ord' } }, d);
+    runTreeCmd({ cmd: 'delrel', area: 'a1', rid: 'gone', rkey: { f: 'e-cust', t: 'e-ord' } }, d, { arrived: true });
+    runTreeCmd({ cmd: 'ident', area: 'a1', rid: 'r-co2', rkey: { f: 'e-cust', t: 'e-ord' } }, d);
+    expect(d.calls).toEqual([
+      'toast:그 관계를 찾지 못해 실행하지 않았습니다:danger',
+      'toast:같은 두 엔터티를 잇는 관계가 둘 이상이라 실행하지 않았습니다 — 트리에서 다시 고르세요:danger',
+      'toast:작업본에 같은 두 엔터티를 잇는 관계가 둘 이상이라 실행하지 않았습니다 — 트리에서 다시 고르세요:danger',
+      'closeGrid',
+      'relOp:r-co2:ident',
+    ]);
+    const one = deps();
+    runTreeCmd({ cmd: 'delrel', area: 'a1', rid: 'gone', rkey: { f: 'e-cust', t: 'e-ord' } }, one, { arrived: true });
+    expect(one.calls).toEqual(['closeGrid', 'relOp:r-co:delrel']);
+  });
   it('[BH-model-416] 대상 없음 = 실행 안 함 + 문구(엔터티 · 속성 · 관계)', () => {
     const d = deps();
     runTreeCmd({ cmd: 'rename', area: 'a1', id: 'gone' }, d);

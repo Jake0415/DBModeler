@@ -3,7 +3,7 @@
  * - 접힘(기본 · 사용자별 기억): 맨 위 안내 한 줄만(글이 넘치면 줄임표 — 툴팁에 전체 글). 2건 이상이면 [외 n건 · <접힌 안내 이름>],
  *   1건이라도 글이 잘리면 [자세히]. 펼침: 모두 보이고 [접기].
  */
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 /** 접힌 띠 이름(목업 BNAME 2638) — 띠 등록 id 기준 */
 const BNAME: Record<string, string> = { off: '연결 끊김', rec: '복구 사본', lock: '결재 · 확정', view: '조회 전용', sync: '물리 반영 대기', gate: '게이트 A', left: '단어 승인 대기', imp: '가져오기 취소', big: '영역 크기' };
@@ -33,11 +33,15 @@ export function BannerBox({ banners, open, setOpen }: { banners: ReadonlyArray<{
       else g.removeAttribute('title');
       setLongOne(!open && banners.length === 1 && g.scrollWidth > g.clientWidth + 1);
     };
+    // 접힌 띠(맨 위 다음부터) = .fold — 목업 arrange() 2649줄. 띠 자신의 class가 다시 그려져도(경고 → 성공 등) 다시 붙인다
+    const fold = () => [...b.children].filter((c) => c.classList.contains('banner')).forEach((c, i) => c.classList.toggle('fold', !open && i > 0));
+    fold();
     measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(b);
-    return () => ro.disconnect();
+    const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(fold);
+    mo?.observe(b, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    ro?.observe(b);
+    return () => (mo?.disconnect(), ro?.disconnect());
   });
   if (!banners.length) return null;
   const tg = bannerToggle(
@@ -47,11 +51,9 @@ export function BannerBox({ banners, open, setOpen }: { banners: ReadonlyArray<{
   );
   return (
     <div className={`cv-banner${open ? '' : ' min'}`} id="cv-banner" ref={box}>
-      {/* 접힌 띠는 숨겨 두기만 한다(목업 .fold — 글은 남아 있음) */}
-      {banners.map((b, i) => (
-        <span key={b.id} className={!open && i > 0 ? 'ban-fold' : undefined} style={{ display: !open && i > 0 ? 'none' : 'contents' }}>
-          {b.el}
-        </span>
+      {/* 띠는 상자의 직계 자식(.cv-banner.min > .banner > .grow — 목업 2649 insertBefore). 접힌 띠는 .fold로 숨겨 두기만 한다(글은 남아 있음) */}
+      {banners.map((b) => (
+        <Fragment key={b.id}>{b.el}</Fragment>
       ))}
       {tg && (
         <div className="ban-ctl">

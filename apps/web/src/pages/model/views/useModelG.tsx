@@ -293,6 +293,9 @@ export function useModelG(d: GDeps) {
       },
       relOp: (rid, op) => {
         const y = L.current;
+        // 지금 보기에 양 끝 엔터티가 다 있지 않으면 전체 보기로 바꾼 뒤(목업 3352 — curView !== 'all' && !inView → setView('all'))
+        const r = y.items.relations.find((z) => z.id === rid);
+        if (r && y.viewId !== ALL && (!inView(y.items, y.viewId, r.from) || !inView(y.items, y.viewId, r.to))) setView(ALL);
         y.select(rid);
         y.openPanel();
         // 관계 패널의 같은 확인 띠(관계 삭제 — relDel) · 유형 단추(식별 전환 미리보기)

@@ -16,7 +16,7 @@ export function SnapBanner({ ctl }: { ctl: ConfirmCtl }) {
   const b = snapBanner(ctl.view);
   if (!b) return null;
   return (
-    <div className={`banner ${b.tone}`} id="ban-lock">
+    <div className={`banner ${b.tone}`} id="ban-lock" style={{ display: 'flex' }}>
       <Icon name={b.tone === 'danger' ? 'err' : 'info'} />
       <div className="grow" id="ban-lock-t">
         <b>{b.head}</b>

@@ -12,6 +12,7 @@ import type { TreeData } from '../src/shell/treeCmdBus';
 import { CompBar, NA_TITLE, attrBad, compOf, firstBad } from '../src/pages/model/CompBar';
 import { BannerBox, bannerName, bannerToggle } from '../src/pages/model/BannerBox';
 import { DEMO_RO, demoOf } from '../src/pages/model/ModelHead';
+import { pristineOf } from '../src/pages/model/imports/ImportUndo';
 
 afterEach(cleanup);
 
@@ -202,14 +203,27 @@ describe('안내 띠 묶음(BannerBox) — 목업 2638 ~ 2653', () => {
     const setOpen = vi.fn();
     const { rerender } = render(createElement(BannerBox, { banners: [ban('view', '조회 전용 긴 글'), ban('big', '영역 큼')], open: false, setOpen }));
     expect(document.querySelector('#cv-banner')!.className).toBe('cv-banner min');
-    expect(document.querySelector('#ban-big')!.closest('.ban-fold')).toBeTruthy();
+    expect(document.querySelector('#ban-big')!.classList.contains('fold')).toBe(true);
     expect(document.querySelector('#ban-view .grow')!.getAttribute('title')).toBe('조회 전용 긴 글');
     fireEvent.click(screen.getByRole('button', { name: /^안내 2건 모두 펼치기/ }));
     expect(setOpen).toHaveBeenCalledWith(true);
     rerender(createElement(BannerBox, { banners: [ban('view', '조회 전용 긴 글'), ban('big', '영역 큼')], open: true, setOpen }));
-    expect(document.querySelector('#ban-big')!.closest('.ban-fold')).toBeNull();
+    expect(document.querySelector('#ban-big')!.classList.contains('fold')).toBe(false);
     expect(document.querySelector('#ban-view .grow')!.hasAttribute('title')).toBe(false);
     expect(screen.getByRole('button', { name: '안내 접기' }).textContent).toBe('접기');
+  });
+  it('[BH-model-121][TPG6F09-05] DOM = 목업 구조 — 띠는 #cv-banner 바로 아래(.cv-banner.min > .banner > .grow) · 접힌 띠만 .fold · 단추 칸은 끝', () => {
+    const { rerender } = render(createElement(BannerBox, { banners: [ban('view', '첫 안내 아주 긴 글'), ban('gate', '게이트'), ban('big', '영역 큼')], open: false, setOpen: () => undefined }));
+    const box = document.querySelector('#cv-banner')!;
+    // 목업 arrange(): box.insertBefore(b, ctl) — 띠가 상자의 직계 자식, 그 뒤에 .ban-ctl
+    expect([...box.children].map((c) => c.id || c.className)).toEqual(['ban-view', 'ban-gate', 'ban-big', 'ban-ctl']);
+    // 접힌 첫 띠의 글에 한 줄 규칙(model.css 111)이 걸리는 선택자
+    expect(box.querySelector('.cv-banner.min > .banner > .grow')).toBe(document.querySelector('#ban-view .grow'));
+    expect([...box.querySelectorAll(':scope > .banner.fold')].map((b) => b.id)).toEqual(['ban-gate', 'ban-big']);
+    rerender(createElement(BannerBox, { banners: [ban('view', '첫 안내 아주 긴 글'), ban('gate', '게이트'), ban('big', '영역 큼')], open: true, setOpen: () => undefined }));
+    expect(box.querySelectorAll(':scope > .banner.fold')).toHaveLength(0);
+    expect(box.querySelector('.cv-banner.min > .banner > .grow')).toBeNull();
+    expect(box.querySelectorAll(':scope > .banner > .grow')).toHaveLength(3);
   });
   it('[BH-model-122] 1건 — 잘리지 않으면 단추 없음 · 잘리면 [자세히](안내 자세히 보기) · 띠 없으면 아무것도 그리지 않음', () => {
     expect(bannerToggle(['view'], false, false)).toBeNull();
@@ -219,6 +233,23 @@ describe('안내 띠 묶음(BannerBox) — 목업 2638 ~ 2653', () => {
     cleanup();
     const { container } = render(createElement(BannerBox, { banners: [], open: false, setOpen: () => undefined }));
     expect(container.innerHTML).toBe('');
+  });
+});
+
+describe('가져오기 취소 — ‘가져온 그대로 · 지움’ 목록(pristineOf · 서버 undoRemoveSet과 같은 기준)', () => {
+  const at = (id: string, imp: string | null = 'b1') => ({ id, imp });
+  const ent = (id: string, name: string, attrs: Array<{ id: string; imp: string | null }>) => ({ id, name, attrs });
+  const E = (itemId: string, entityId?: string) => ({ itemId, name: itemId, by: 'u', byName: 'u', at: '2026-12-09T00:00:00Z', removed: false, ...(entityId ? { entityId } : {}) });
+  const imported = [ent('e1', '고객', [at('a11'), at('a12')]), ent('e2', '주문', [at('a21')]), ent('e3', '상품', [at('a31'), at('ax', null)]), ent('e4', '배송', [at('a41')])];
+  it('[BH-model-518][TPG6F09-03] 속성만 고친 엔터티 → 지움 목록에 없음(entityId 있음 · 없음 둘 다) · 엔터티를 고침 · 가져오기 밖 속성이 붙음도 남김', () => {
+    // 옛 응답(entityId 없음) — 속성 id로 엔터티를 찾는다
+    expect(pristineOf(imported, [E('a12')], 'b1').map((x) => x.id)).toEqual(['e2', 'e4']);
+    // G6F20 계약(entityId) — 그 값으로 묶는다
+    expect(pristineOf(imported, [E('a21', 'e2')], 'b1').map((x) => x.id)).toEqual(['e1', 'e4']);
+    // 엔터티 자체를 고침
+    expect(pristineOf(imported, [E('e4', 'e4')], 'b1').map((x) => x.id)).toEqual(['e1', 'e2']);
+    // 아무것도 안 고침 — e3은 가져오기 밖에서 더한 속성(ax)이 있어 서버가 남긴다(TP2403b-05)
+    expect(pristineOf(imported, [], 'b1').map((x) => x.id)).toEqual(['e1', 'e2', 'e4']);
   });
 });
 

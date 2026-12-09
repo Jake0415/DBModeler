@@ -23,6 +23,7 @@ export const T = {
   noRole: '확정 신청은 모델러 역할만 할 수 있습니다',
   empty: '엔터티가 없어 확정 신청할 수 없습니다 — 먼저 모델을 등록하세요',
   demo: '예시 화면에서는 확정 신청할 수 없습니다',
+  withdrawDemo: '예시 화면에서는 회수할 수 없습니다',
   frozen: '확정 신청 처리 중 — 잠시 뒤 결재함에서 확인하세요',
   /** [v<n+1> 작업 시작](D-070 1 · BH-model-060 ~ 062) — model.edit 담당 범위 · 예시 · 결과 문구 */
   nextOutOfScope: '담당 시스템이 아니라 작업 버전을 시작할 수 없습니다',
@@ -220,7 +221,8 @@ export function buttonView(i: ButtonInput): ButtonView {
     if (v.done && v.ver < v.workVer) return { kind: 'button', label: `v${v.workVer} 작업 버전 열기`, badge: null, primary: false, dim: null, ariaLabel: `v${v.workVer} 작업 버전 열기`, title: '', action: 'work', href: `/model?area=${v.snapshot.meta.areaId}` };
     return HIDDEN;
   }
-  if (v.kind === 'review') return i.reviewMine ? { kind: 'button', label: '회수', badge: null, primary: false, dim: null, ariaLabel: '회수', title: '', action: 'withdraw' } : HIDDEN;
+  // 예시 화면은 회수도 흐리게 + 이유 — 회수 창 · approvalsWithdraw로 가지 않는다(MS-model-4 · TPG6F09-02)
+  if (v.kind === 'review') return !i.reviewMine ? HIDDEN : i.demo ? dimBtn('회수', T.withdrawDemo, `회수 (불가: ${T.withdrawDemo})`) : { kind: 'button', label: '회수', badge: null, primary: false, dim: null, ariaLabel: '회수', title: '', action: 'withdraw' };
   if (v.kind === 'confirmed') return nextBtn(v.ver, i);
   if (v.kind !== 'work' || !i.cur || i.cur.state !== 'edit') return HIDDEN;
   // D-070 2: 신청 역할이 없어도 숨기지 않고 흐리게 + 이유(서버는 그대로 403) — 검증 패널 [확정 신청 계속]은 숨김 그대로(BH-model-453)

@@ -102,7 +102,11 @@ export function runTreeCmd(d: TreeCmd, x: TreeCmdDeps, o: { arrived?: boolean } 
   if (d.cmd === 'delete' && d.kind === 'view') return d.view ? x.deleteView(d.view) : undefined;
   if (d.rkey || REL_CMDS.has(d.cmd)) {
     const k = d.rkey;
-    const r = (d.rid ? x.items.relations.find((y) => y.id === d.rid) : undefined) ?? (k ? x.items.relations.find((y) => y.from === k.f && y.to === k.t) : undefined);
+    // 관계 id가 있으면 그것으로만(같은 작업본). 끝점으로 다시 찾는 것은 이어받은 명령 · id 없이 온 명령뿐이고 후보가 하나일 때만(TPG6F09-01)
+    const byId = d.rid ? x.items.relations.find((y) => y.id === d.rid) : undefined;
+    const cand = !byId && k && (!d.rid || o.arrived) ? x.items.relations.filter((y) => y.from === k.f && y.to === k.t) : [];
+    if (cand.length > 1) return x.toast(`${o.arrived ? '작업본에 ' : ''}같은 두 엔터티를 잇는 관계가 둘 이상이라 실행하지 않았습니다 — 트리에서 다시 고르세요`, 'danger');
+    const r = byId ?? cand[0];
     if (!r) return x.toast(o.arrived ? '작업본에서 그 관계를 찾지 못해 실행하지 않았습니다' : '그 관계를 찾지 못해 실행하지 않았습니다', 'danger');
     if (!REL_HERE.has(d.cmd)) return x.toast(NOT_HERE, 'info');
     if (!x.guard()) return;

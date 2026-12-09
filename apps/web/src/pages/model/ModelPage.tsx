@@ -121,11 +121,13 @@ export function ModelPage() {
  * 영역 목록을 못 읽은 시스템(조회 범위 밖 등)은 건너뛴다 — 모든 시스템이 실패하면 첫 오류를 보여 준다.
  */
 export const AREA_MOVED = '그 업무 영역을 열 수 없어 편집할 수 있는 첫 업무 영역을 열었습니다';
+/** 편집할 수 있는 영역이 없어 볼 수 있는 첫 영역으로 간 경우(TPG6F09-06) */
+export const AREA_MOVED_RO = '그 업무 영역을 열 수 없어 볼 수 있는 첫 업무 영역을 조회 전용으로 열었습니다';
 /** 첫 영역으로 옮겼다는 안내 — 옮긴 뒤에도 남게 화면 토스트로 한 번 */
-function MovedNote() {
+function MovedNote({ ro }: { ro: boolean }) {
   const toast = useToast();
   useEffect(() => {
-    toast(AREA_MOVED, 'info');
+    toast(ro ? AREA_MOVED_RO : AREA_MOVED, 'info');
   }, []);
   return null;
 }
@@ -161,6 +163,7 @@ function AreaPicker({ guide = false }: { guide?: boolean }) {
   const editable = (sy: System, a: Area) => !a.off && a.version.state === 'edit' && canUser(ctx, actor, 'model.edit', { system: sy.code });
   let pick: Area | null = null;
   for (let i = 0; i < list.length && !pick; i++) pick = (areaQs[i]!.data ?? []).find((a) => editable(list[i]!, a)) ?? null;
+  const ro = !pick;
   for (let i = 0; i < list.length && !pick; i++) pick = areaQs[i]!.data?.[0] ?? null;
   if (!pick) {
     const err = areaQs.length && areaQs.every((q) => q.error) ? areaQs[0]!.error : null;
@@ -172,7 +175,7 @@ function AreaPicker({ guide = false }: { guide?: boolean }) {
   q.set('area', pick.id);
   return (
     <>
-      {guide && <MovedNote />}
+      {guide && <MovedNote ro={ro} />}
       <Navigate to={`/model?${q.toString()}`} replace />
     </>
   );
@@ -1202,7 +1205,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     me, today, area, api, doc, items, layout, spread, access, selected, viewId: physView ? ed.ALL_VIEW : chosenView, setViewId, canvas, guard, edited, select,
     toast: (t, type, acts) => toast(t, type, acts),
     selectAttr: setSelAttr,
-    openPanel: () => setPanel((p) => ({ ...p, open: true })),
+    // 트리 명령이 쓰는 우측 패널 — 그 자리를 가리는 작업 패널(지운 항목 · 체크포인트)은 닫는다(목업 showRP · TPG6F09-04)
+    openPanel: () => (setWork(null), setPanel((p) => ({ ...p, open: true }))),
     setTool,
     startAttr,
     renameEnt: (id) => nodeActions.renameStart(id),
@@ -1236,7 +1240,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
       : state.lock
         ? runtimeBlock(access, state.lock)
         : null;
-  const rec = useRecoverBand({ session, state, store: recoverStore(), ownKey: open.keeper?.key ?? null, me: me.id, area, editable, canRun: guard, focus: q.get('recover') === '1', rkey: q.get('rkey'), toast, onView: () => void nav('/mypage#recovery'), onCount: setCopies });
+  const rec = useRecoverBand({ session, state, store: recoverStore(), ownKey: open.keeper?.key ?? null, me: me.id, area, editable, canRun: guard, focus: q.get('recover') === '1', rkey: q.get('rkey'), toast, onView: () => void nav('/mypage#recovery'), onCount: setCopies, off: !!demo });
   const imps = useImportBatches(area.id, !perf).data ?? [];
   // 이 버전에서 취소할 수 있는 묶음만(TP2406r-08) — 계약에 버전 칸이 없으면 비어 띠 · 메뉴 · 패널 버튼이 숨는다
   const undoImps = imps.filter((b) => undoableInVersion(b, area.version.ver));

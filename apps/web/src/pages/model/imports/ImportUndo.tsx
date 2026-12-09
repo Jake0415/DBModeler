@@ -91,8 +91,20 @@ const RECOUNT_FAIL = '고른 항목으로 다시 세지 못해 선택을 마지�
 const KEEP_LATER = '가져온 그대로인 엔터티는 함께 지웁니다 — 남기려면 취소한 뒤 지운 항목에서 되살리세요';
 const REPLAN ='그사이 모델이 바뀌어 목록을 다시 만들었습니다 — 바뀐 항목을 확인한 뒤 다시 누르세요';
 
+type ImportedEnt = { id: string; name: string; attrs?: ReadonlyArray<{ id: string; imp?: string | null }> };
+/**
+ * 이 가져오기가 만든 엔터티 중 ‘가져온 그대로 · 지움’(BH-model-518 · 목업 2499 ~ 2505) — 서버 undoRemoveSet과 같은 기준(TPG6F09-03):
+ * 엔터티나 그 속성이 가져온 뒤 고쳐졌으면(고친 항목의 entityId, 없으면 속성 id로 엔터티를 찾음) 남는 엔터티,
+ * 가져오기 밖에서 더한 속성이 붙어 있어도 남는다(TP2403b-05). 나머지만 그대로 지운다.
+ */
+export function pristineOf(imported: readonly ImportedEnt[], edited: ModelImportUndoResult['edited'], batchId: string): ImportedEnt[] {
+  const owner = new Map<string, string>(imported.flatMap((e) => [[e.id, e.id] as [string, string], ...(e.attrs ?? []).map((a) => [a.id, e.id] as [string, string])]));
+  const touched = new Set(edited.map((y) => y.entityId ?? owner.get(y.itemId) ?? y.itemId));
+  return imported.filter((e) => !touched.has(e.id) && !(e.attrs ?? []).some((a) => a.imp !== batchId));
+}
+
 /** 가져오기 취소 창 — dryRun 목록 → 두 번 눌러 실행 */
-export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryEntry; canRun(): boolean; onClose(): void; imported?: ReadonlyArray<{ id: string; name: string }> }) {
+export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryEntry; canRun(): boolean; onClose(): void; imported?: readonly ImportedEnt[] }) {
   const api = useApi();
   const toast = useToast();
   const idem = useIdempotency();
@@ -196,7 +208,7 @@ export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryE
   };
   const plan = armed?.plan;
   // 이 가져오기가 만든 엔터티 중 가져온 뒤 고치지 않은 것(BH-model-518 — 목록 줄)
-  const pristine = plan ? (p.imported ?? []).filter((x) => !plan.edited.some((y) => y.itemId === x.id)) : [];
+  const pristine = plan ? pristineOf(p.imported ?? [], plan.edited, p.batch.id) : [];
   return (
     <div className="overlay open" role="dialog" aria-modal="true" aria-labelledby="iu-t" onKeyDown={onKey}>
       <div className="modal wide">
