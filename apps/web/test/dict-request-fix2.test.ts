@@ -160,7 +160,7 @@ describe('[R1-04] 필터에 맞는 전체 고르기', () => {
   const rowsReady = (n: number) => waitFor(() => expect(loadedRows()).toBe(n));
   it('[TP2204-07][BH-dictionary-064] 다른 필터에서 고른 항목은 세지 않는다 — 버튼이 숨지 않는다', async () => {
     const terms = Array.from({ length: 10 }, (_, i) => searchItem({ id: `T-${100 + i}`, kind: 'term', name: `용어${i}`, abbr: `T${i}` }));
-    const words = Array.from({ length: 205 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));
+    const words = Array.from({ length: 505 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));
     page('/dictionary', { items: [...terms, ...words] });
     await rowsReady(200);
     fireEvent.click(screen.getByRole('button', { name: /^용어/ }));
@@ -169,7 +169,7 @@ describe('[R1-04] 필터에 맞는 전체 고르기', () => {
     fireEvent.click(screen.getByRole('button', { name: /^단어/ }));
     await rowsReady(200);
     fireEvent.click($('#ck-all')!);
-    await screen.findByRole('button', { name: '필터에 맞는 전체 205건 고르기' });
+    await screen.findByRole('button', { name: '필터에 맞는 전체 505건 고르기' });
   });
   it('[TP2204-07][BH-dictionary-064] 20쪽에서 멈추지 않고 10,000건 상한까지 — 상한이면 안내', async () => {
     const many = Array.from({ length: 10_050 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));

@@ -39,7 +39,7 @@ describe('바구니 패널 · rules 검사', () => {
   });
   it('[D-036][MD-01][BH-dictionary-182][BH-dictionary-185] 비슷한 약어 — 중복 허용 사유 칸이 생기고, 비면 신청 비활성 · 쓰면 경고가 답한 것으로 보고 제출', async () => {
     const f = mount([{ key: 'w', kind: 'word', op: 'add', name: '고객사', abbr: 'CUSTM' }], port);
-    expect($('[data-key="w"] .qst')!.textContent).toBe('경고');
+    expect($('[data-key="w"] .qst')!.textContent).toBe('약어 중복 사유');
     expect($('#dup-why')).not.toBeNull();
     expect(($('#rq-go') as HTMLButtonElement).disabled).toBe(true);
     expect($('.needs-msg')!.textContent).toBe('신청 사유·중복 사유를 입력해야 올릴 수 있습니다');
@@ -47,7 +47,7 @@ describe('바구니 패널 · rules 검사', () => {
     await waitFor(() => expect(($('#rq-go') as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click($('#rq-go')!);
     await waitFor(() => expect(f.sent).toHaveLength(1));
-    expect(f.sent[0]!.body.items[0]!.dupReason).toBe('다른 뜻');
+    expect(f.sent[0]!.body.items[0]!.dupReason).toBe('약어 중복 허용 — 다른 뜻');
   });
   it('[D-036][PN-12][BH-dictionary-187][BH-dictionary-195] 경고만 있으면 — 첫 누름은 경고 배너, 한 번 더 누르면 신청', async () => {
     const f = mount([{ key: 'x', kind: 'term', op: 'add', name: '번호고객', abbr: 'NO_CUST', dom: '번호V20' }], port);

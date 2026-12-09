@@ -44,4 +44,10 @@ export function addDraft(list: readonly Draft[], name: string, b: Basket, now: D
   return [{ id, name: nm, at: now.toISOString(), items: b.items, reason: b.reason }, ...list].slice(0, DRAFT_MAX);
 }
 
-export const removeDraft = (list: readonly Draft[], id: string): Draft[] => list.filter((d) => d.id !== id);
+/** 초안 시각 글자(목업 nowStr — YYYY-MM-DD HH:mm, 이 브라우저 시각) */
+export function nowStr(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+export const removeDraft =(list: readonly Draft[], id: string): Draft[] => list.filter((d) => d.id !== id);

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // T-P2-204 수정 1(Sol 리뷰) — 막는 실패 9건의 회귀 시험: 바구니 경합(01) · 제출 이중 누름(02) · 미리 검사 401/403(04) · 변경 행 다시 고치기(06) ·
 // 선택 건수와 일괄 대상(07) · 일괄 대상 제한(08) · 바구니 표 편집(09) · 입력 중 즉시 검사(10) · 같은 값 일괄 변경 검사(11)
+import { requestDenyText } from '../src/pages/dictionary/request/submit';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { DictCheckRequest, DictSearchItem } from '@neodb/api-client';
@@ -125,7 +126,7 @@ describe('[TP2204-04] 미리 검사 401 · 403', () => {
     const { r } = page('/dictionary?basket=1', { check: () => ({ status: 403, body: { code: 'FORBIDDEN', message: 'x. y. z' } }) });
     await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
     fireEvent.click($('#rq-go')!);
-    await waitFor(() => expect(toastText()).toContain('사전 신청 권한이 없습니다 — 모델러 · DA만 올릴 수 있습니다'));
+    await waitFor(() => expect(toastText()).toContain(requestDenyText()));
     expect(r.sent).toHaveLength(0);
   });
 });
@@ -171,14 +172,16 @@ describe('[TP2204-07] 선택 건수와 일괄 대상', () => {
     await waitFor(() => expect(names().sort()).toEqual(['고객', '고객번호']));
   });
   it('[TP2204-07][MD-16][BH-dictionary-064] 보이는 행을 모두 고르면 [필터에 맞는 전체 n건 고르기]', async () => {
-    const many = Array.from({ length: 205 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));
+    // 머리 체크는 이미 그려진 앞 500행만(목업 326 ~ 335줄 L-10) — 목록을 그릴 때 3쪽 600행까지 읽어 두고, 누른 뒤에는 읽지 않는다(TPG6F03-07)
+    const many = Array.from({ length: 705 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));
     page('/dictionary', { items: many });
-    await rowsReady(200);
+    await waitFor(() => expect(Number($('#rows')!.getAttribute('data-loaded'))).toBe(600));
     fireEvent.click($('#ck-all')!);
-    const all = await screen.findByRole('button', { name: '필터에 맞는 전체 205건 고르기' });
+    expect($('#bulk-n')!.textContent).toBe('500건 선택');
+    const all = await screen.findByRole('button', { name: '필터에 맞는 전체 705건 고르기' });
     fireEvent.click(all);
-    await waitFor(() => expect($('#bulk-n')!.textContent).toBe('205건 선택(필터로 숨은 5건 포함)'));
-    expect(toastText()).toContain('필터에 맞는 기관 항목 205건을 골랐습니다 — 화면에 그리지 않은 항목도 포함됩니다');
+    await waitFor(() => expect($('#bulk-n')!.textContent).toBe('705건 선택(필터로 숨은 105건 포함)'));
+    expect(toastText()).toContain('필터에 맞는 기관 항목 705건을 골랐습니다 — 화면에 그리지 않은 항목도 포함됩니다');
   });
 });
 
