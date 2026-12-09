@@ -282,3 +282,73 @@ describe('MO-26 비교 창 · 바닥 · 결과 문구', () => {
     await waitFor(() => expect(toastText()).toContain(msg));
   });
 });
+
+describe('사본 비교 전 값 — 서버 change.was(T-P2-G6F25 · F-748 · BH-model-468)', () => {
+  // a12: 직전 확정본(body) 값은 사원명 · V(50) — was는 서버가 준 ‘보이는 칸 중 다른 칸만’(시험에서는 body와 다르게 두어 was를 쓰는지 가른다)
+  const WAS_ROWS = ROWS.map((r) => (r.attrId === 'a12' ? { ...r, was: { attr: '성명', len: 30 } } : r));
+  const SNAP3 = `/api/v1/areas/${AREA}/versions/3/snapshot`;
+  it('[F-748][BH-model-468] 제출 사본 항목 — change 행에 was가 있으면 그 칸만 새 값 + 취소선 전 값(목업 approvals.html 588), 기준 사본은 읽지 않음', async () => {
+    const { f } = await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], { items: { 'AP-2026-0031': WAS_ROWS } });
+    fireEvent.click(tab('snapitems')!);
+    await waitFor(() => expect($('#pn-doc .si-chg')).not.toBeNull());
+    const chg = [...document.querySelectorAll('#pn-doc .si-chg')];
+    expect(chg.map((c) => c.textContent)).toEqual(['변경 사원이름성명 — v3 값', '10030 — v3 값']);
+    expect(chg.map((c) => c.querySelector('.diff-old')?.textContent)).toEqual(['성명', '30']);
+    expect(chg.map((c) => c.getAttribute('title'))).toEqual(['v3: 성명', 'v3: 30']);
+    // 다른 칸(컬럼 · 타입 · 설명)은 그대로
+    expect(document.querySelectorAll('#pn-doc tr[data-st="change"] .si-chg')).toHaveLength(2);
+    await settle();
+    expect(sentOf(f, 'GET', SNAP3)).toHaveLength(0);
+  });
+  it('[F-748] 제출 사본 항목 — was가 없는 change 행은 지금 표시 그대로(직전 확정본 사본과 견줌)', async () => {
+    const { f } = await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }]);
+    fireEvent.click(tab('snapitems')!);
+    await waitFor(() => expect($('#pn-doc .si-chg')).not.toBeNull());
+    expect([...document.querySelectorAll('#pn-doc .si-chg')].map((c) => c.textContent)).toEqual(['변경 사원이름사원명 — v3 값', '10050 — v3 값']);
+    expect(sentOf(f, 'GET', SNAP3).length).toBeGreaterThan(0);
+  });
+  it('[F-748][BH-approvals-133] MO-26 비교 창 — change 행에 was가 있으면 앞 값 = 새 값에 was 칸만 되돌린 값, 기준 사본은 읽지 않음', async () => {
+    const { f } = await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], { items: { 'AP-2026-0031': WAS_ROWS } });
+    await waitFor(() => expect($('#pn-doc .linkrow button')?.textContent).toBe('v3 대비 변경'));
+    fireEvent.click($('#pn-doc .linkrow button')!);
+    await waitFor(() => expect(document.querySelectorAll('#diff-body tbody tr').length).toBe(3));
+    expect([...document.querySelectorAll('#diff-body tbody tr')].map((t) => [...t.querySelectorAll('td')].map((c) => c.textContent))).toEqual([
+      ['변경', '사원.사원이름', '성명 · EMP_NM · V(30)', '사원이름 · EMP_NM · V(100)'],
+      ['추가', '사원.퇴사일', '—', '퇴사일 · RETIRE_DT · D'],
+      ['삭제', '부서.부서번호', '부서번호 · DEPT_NO · V(10)', '—'],
+    ]);
+    expect($('#diff-body tbody tr td.diff-old')!.textContent).toBe('성명 · EMP_NM · V(30)');
+    await settle();
+    expect(sentOf(f, 'GET', SNAP3)).toHaveLength(0);
+  });
+  // TPG6F25-01: 엔터티명 · 테이블명만(a11) · 설명만(a12) 바뀐 change 행
+  const NAME_ROWS = ROWS.map((r) =>
+    r.attrId === 'a11' ? { ...r, change: 'change' as const, was: { entity: '직원', table: 'TB_STAFF' } } : r.attrId === 'a12' ? { ...r, len: 10, desc: '새 설명', was: { desc: '옛 설명' } } : r,
+  );
+  it('[TPG6F25-01] 제출 사본 항목 — 엔터티명 · 테이블명 전 값은 묶음 머리에(목업 approvals.html 589), 설명만 바뀐 행은 설명 칸만', async () => {
+    const { f } = await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], { items: { 'AP-2026-0031': NAME_ROWS } });
+    fireEvent.click(tab('snapitems')!);
+    await waitFor(() => expect($('#pn-doc .si-chg')).not.toBeNull());
+    const head = $('#pn-doc tbody[data-si-g] .si-e')!;
+    expect(head.querySelector('.u-warning')?.textContent).toBe('엔터티명 · 테이블명 바뀜 (v3: 직원 · TB_STAFF)');
+    expect(document.querySelectorAll('#pn-doc tr[data-st="change"]')[0]!.querySelector('.si-chg')).toBeNull();
+    expect([...document.querySelectorAll('#pn-doc .si-chg')].map((c) => c.querySelector('.diff-old')?.textContent)).toEqual(['옛 설명']);
+    // 부서 묶음(이름 안 바뀜)에는 안내가 없다
+    expect(document.querySelectorAll('#pn-doc .si-e .u-warning')).toHaveLength(1);
+    await settle();
+    expect(sentOf(f, 'GET', SNAP3)).toHaveLength(0);
+  });
+  it('[TPG6F25-01] MO-26 비교 창 — 엔터티명 · 테이블명 · 설명만 바뀐 행은 바뀐 칸의 실제 전 · 후(목업 app.js 1772 ~ 1773)', async () => {
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], { items: { 'AP-2026-0031': NAME_ROWS } });
+    await waitFor(() => expect($('#pn-doc .linkrow button')?.textContent).toBe('v3 대비 변경'));
+    fireEvent.click($('#pn-doc .linkrow button')!);
+    await waitFor(() => expect(document.querySelectorAll('#diff-body tbody tr').length).toBe(5));
+    expect([...document.querySelectorAll('#diff-body tbody tr')].map((t) => [...t.querySelectorAll('td')].map((c) => c.textContent))).toEqual([
+      ['변경', '사원 (엔터티명)', '직원', '사원'],
+      ['변경', '사원 (물리명)', 'TB_STAFF', 'TB_EMP'],
+      ['변경', '사원.사원이름 (설명)', '옛 설명', '새 설명'],
+      ['추가', '사원.퇴사일', '—', '퇴사일 · RETIRE_DT · D'],
+      ['삭제', '부서.부서번호', '부서번호 · DEPT_NO · V(10)', '—'],
+    ]);
+  });
+});

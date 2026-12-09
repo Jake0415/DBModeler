@@ -2,7 +2,8 @@
 // 엑셀 정의서 가져오기 보강(T-P2-G6F06) — 담당 시스템 기본(R-18) · 사용자 바뀜 [새로고침] · ①로 돌아가도 읽는 중 · 다른 영역 참조 기본 체크 ·
 // 다시 검사 뒤 초점 · 가져오기 취소 고친 항목 목록(함께 지우기).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createElement } from 'react';
 import type { Area } from '@neodb/api-client';
 import { renderApp } from './render';
 import { meOf } from './fixtures';
@@ -196,6 +197,67 @@ describe('고친 항목 묶기', () => {
     const g = editedGroups([{ itemId: 'a1', name: '새넷.아이디' }, { itemId: 'e1', name: '기존' }, { itemId: 'e2', name: '새넷' }, { itemId: 'e3', name: '새넷' }, { itemId: 'a1', name: '새넷.아이디' }]);
     expect(g.map((x) => [x.key, x.entity, x.items.length])).toEqual([['a1', '새넷.아이디', 1], ['e1', '기존', 1], ['e2', '새넷', 1], ['e3', '새넷', 1]]);
     expect(editedGroups([])).toEqual([]);
+  });
+  it('[BH-import-excel-078][F-742] edited[].entityId(G6F23)가 오면 엔터티 하나 = 행 하나 — 속성 행은 그 엔터티 이름으로(목업 import-excel.html 734 ‘${r.name} 지우기’), 같은 이름 다른 엔터티는 따로', async () => {
+    const { editedGroups } = await import('../src/pages/import-excel/importRules');
+    const g = editedGroups([
+      { itemId: 'a1', entityId: 'e2', entityName: '새넷', name: '새넷.아이디' },
+      { itemId: 'e1', entityId: 'e1', name: '기존' },
+      { itemId: 'a2', entityId: 'e2', name: '새넷.설명' },
+      { itemId: 'a3', entityId: 'e3', entityName: '새넷', name: '새넷.코드' },
+      { itemId: 'a1', entityId: 'e2', name: '새넷.아이디' },
+    ]);
+    expect(g.map((x) => [x.key, x.entity, x.items.map((i) => i.itemId)])).toEqual([
+      ['e2', '새넷', ['a1', 'a2']],
+      ['e1', '기존', ['e1']],
+      ['e3', '새넷', ['a3']],
+    ]);
+    // 엔터티 행이 묶음에 있으면 그 이름(엔터티 이름에 ‘.’이 있어도)
+    expect(editedGroups([{ itemId: 'a9', entityId: 'e9', name: 'A.B.속성' }, { itemId: 'e9', entityId: 'e9', name: 'A.B' }])[0]!.entity).toBe('A.B');
+  });
+  it('[TPG6F25-02] 엔터티명에 마침표가 있고 속성만 응답에 있으면 첫 마침표에서 자르지 않는다 — 원래 이름 그대로(실제 ‘고객’ 엔터티와 구분)', async () => {
+    const { editedGroups } = await import('../src/pages/import-excel/importRules');
+    const g = editedGroups([
+      { itemId: 'a1', entityId: 'e-h', name: '고객.이력.주소' },
+      { itemId: 'e-c', entityId: 'e-c', name: '고객' },
+    ]);
+    expect(g.map((x) => [x.key, x.entity])).toEqual([['e-h', '고객.이력.주소'], ['e-c', '고객']]);
+    // 서버가 준 엔터티 이름(entityName — D-088)이 있으면 그 이름 — 이름 문자열 접두로 추측하지 않는다(TPG6F25-R1-02)
+    expect(editedGroups([{ itemId: 'a1', entityId: 'e-h', entityName: '고객.이력', name: '고객.이력.주소' }]).map((x) => x.entity)).toEqual(['고객.이력']);
+    // 같은 엔터티의 엔터티 행이 뒤에 오면 그 이름으로 바꾼다
+    expect(editedGroups([{ itemId: 'a1', entityId: 'e-h', name: '고객.이력.주소' }, { itemId: 'e-h', entityId: 'e-h', name: '고객.이력' }])[0]!.entity).toBe('고객.이력');
+  });
+  it('[TPG6F25-R1-02] 고객 · 고객.이력 둘 다 가져온 뒤 고객의 ‘이력.주소’만 고침 — 체크박스 이름과 보내는 id가 같은 엔터티(고객)', async () => {
+    const { editedGroups } = await import('../src/pages/import-excel/importRules');
+    const g = editedGroups([{ itemId: 'a-c-hist', entityId: 'e-c', entityName: '고객', name: '고객.이력.주소' }]);
+    expect(g.map((x) => [x.key, x.entity, x.items.map((i) => i.itemId)])).toEqual([['e-c', '고객', ['a-c-hist']]]);
+    // entityName이 없으면(옛 응답) 자르지 않은 원래 이름 그대로 — ‘고객.이력’으로 추측하지 않는다
+    expect(editedGroups([{ itemId: 'a-c-hist', entityId: 'e-c', name: '고객.이력.주소' }]).map((x) => [x.key, x.entity])).toEqual([['e-c', '고객.이력.주소']]);
+  });
+  it('[TPG6F25-R1-02] 완료 화면 취소 창 — 고객의 ‘이력.주소’만 고쳤으면 entityName이 오면 ‘고객 지우기’ · 없으면 원래 이름(‘고객.이력 지우기’ 아님) · 누르면 고객 속성 id', async () => {
+    const { EditedList } = await import('../src/pages/import-excel/Done');
+    const plan: ModelImportUndoResult = { areaDeleted: false, changeBatchId: null, dryRun: true, relations: 0, remove: 2, seq: 1, edited: [{ at: '2026-12-09T01:02:00Z', by: 'u', byName: 'u', itemId: 'a-c-hist', entityId: 'e-c', name: '고객.이력.주소', removed: false }] };
+    const onPick = vi.fn();
+    render(createElement(EditedList, { plan, also: [], busy: false, onPick }));
+    expect(screen.queryByRole('checkbox', { name: '고객.이력 지우기' })).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: '고객.이력.주소 지우기' }));
+    expect(onPick).toHaveBeenCalledWith(['a-c-hist'], true);
+    cleanup();
+    const named: ModelImportUndoResult = { ...plan, edited: plan.edited.map((x) => ({ ...x, entityName: '고객' })) };
+    const pick2 = vi.fn();
+    render(createElement(EditedList, { plan: named, also: [], busy: false, onPick: pick2 }));
+    expect(screen.queryByRole('checkbox', { name: '고객.이력 지우기' })).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: '고객 지우기' }));
+    expect(pick2).toHaveBeenCalledWith(['a-c-hist'], true);
+  });
+  it('[TPG6F25-04] 요약의 ‘가져온 뒤 고친 항목’ 수 = 표의 엔터티 행 수(같은 엔터티 속성 둘 = 1, 목업 import-excel.html 726 ~ 735)', async () => {
+    const { undoSummary } = await import('../src/pages/import-excel/Done');
+    const e = (itemId: string, entityId: string | undefined, removed = false) => ({ at: '2026-12-09T01:02:00Z', by: 'u', byName: 'u', itemId, entityId, name: `고객.${itemId}`, removed });
+    const p = (edited: ReturnType<typeof e>[]): ModelImportUndoResult => ({ areaDeleted: false, changeBatchId: null, dryRun: true, edited, relations: 1, remove: 2, seq: 1 });
+    expect(undoSummary(p([e('a1', 'e1'), e('a2', 'e1'), e('a3', 'e2')]))).toBe('지울 것 2 · 가져온 뒤 고친 항목 2(기본 남김) · 함께 지워지는 관계 1');
+    // 묶음 안 항목이 모두 지워짐(함께 지움)이면 세지 않는다 · 옛 응답(entityId 없음)은 항목 하나 = 행 하나
+    expect(undoSummary(p([e('a1', 'e1', true), e('a2', 'e1', true), e('a3', 'e2')]))).toBe('지울 것 2 · 가져온 뒤 고친 항목 1(기본 남김) · 함께 지워지는 관계 1');
+    expect(undoSummary(p([e('a1', undefined), e('a2', undefined)]))).toBe('지울 것 2 · 가져온 뒤 고친 항목 2(기본 남김) · 함께 지워지는 관계 1');
   });
 });
 

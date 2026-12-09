@@ -21,7 +21,9 @@ const REPLAN = '그사이 모델이 바뀌어 목록을 다시 만들었습니�
 export const RECOUNT = '고른 항목으로 다시 세는 중입니다 — 끝나면 다시 누르세요';
 /** 고른 대로 다시 세는 계획 조회가 실패함 — 옛 계획(옛 seq · alsoRemove)은 버리고 다시 시도로만 잇는다(TPG6F06-R1-02) */
 export const RECOUNT_FAIL = '고른 항목으로 다시 세지 못했습니다 — 아무것도 지우지 않았습니다. [다시 시도]를 누르세요';
-export const undoSummary = (p: ModelImportUndoResult) => `지울 것 ${p.remove} · 가져온 뒤 고친 항목 ${p.edited.filter((x) => !x.removed).length}(기본 남김) · 함께 지워지는 관계 ${p.relations}`;
+/** 요약 — ‘가져온 뒤 고친 항목’ 수는 표와 같은 묶음(엔터티 행) 중 아직 남기는 항목이 있는 행 수(TPG6F25-04 · 목업 import-excel.html 726 ~ 735) */
+export const undoSummary = (p: ModelImportUndoResult) =>
+  `지울 것 ${p.remove} · 가져온 뒤 고친 항목 ${editedGroups(p.edited).filter((g) => g.items.some((x) => !x.removed)).length}(기본 남김) · 함께 지워지는 관계 ${p.relations}`;
 
 /** 가져오기 취소 두 번 누름 — 상태 · 누름 처리 */
 function useUndo(id: string, onDone: (r: ModelImportUndoResult) => void) {

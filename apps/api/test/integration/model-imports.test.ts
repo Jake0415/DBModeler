@@ -370,7 +370,7 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect(r.body).toMatchObject({ dryRun: true, seq: 2, areaDeleted: false, remove: 1, relations: 1 });
     expect(rels).toBe(1);
     // F-742(T-P2-G6F23) — 엔터티 행의 entityId = 자기
-    expect(r.body.edited).toEqual([{ itemId: dept.id, entityId: dept.id, name: '부서', by: 'tbiz', byName: '시험 tbiz', at: at.toISOString(), removed: false }]);
+    expect(r.body.edited).toEqual([{ itemId: dept.id, entityId: dept.id, entityName: '부서', name: '부서', by: 'tbiz', byName: '시험 tbiz', at: at.toISOString(), removed: false }]);
     // 함께 지우기를 고르면 삭제 수에 다시 들어간다
     const r2 = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: false, seq: 1, alsoRemove: [dept.id] }, ifMatch: a.rev, idem: 'ed-2' });
     // T-P2-403b 할 일 6: 미리 보기 뒤 순번이 달라도 api는 막지 않고 판정은 collab이 한다(관련 없는 편집은 적용) — 포트 없는 환경은 409 collab_apply_pending
@@ -423,6 +423,26 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect((r.body.edited as Array<{ itemId: string; entityId?: string }>).map((x) => [x.itemId, x.entityId]).sort()).toEqual([[x1.id, e.id], [x2.id, e.id]].sort());
     // 남는 것 = TWO_M 엔터티 · X2 · 고치지 않은 K(엔터티가 남으면 그 속성도 남는다) → 지우는 것 = X1 하나(속성) — 요약의 지울 것은 엔터티 수라 0(F-648)
     expect(r.body).toMatchObject({ remove: 0, relations: 0 });
+  });
+
+  it('[TPG6F25-R1-02][D-088] 고객 · 고객.이력을 가져온 뒤 고객의 속성 ‘이력.주소’만 고침 — edited 항목의 entityName = 고객(이름 ‘고객.이력.주소’를 잘라 추측하지 않게)', async () => {
+    const a = await applied('마침표 엔터티', [
+      ['DOT_CUST_M', '고객', '', 'K', '키', 'VARCHAR2', '5', '', 'Y', 'Y'],
+      ['DOT_CUST_M', '고객', '', 'HIST_ADDR', '이력.주소', 'VARCHAR2', '50'],
+      ['DOT_CUST_H_M', '고객.이력', '', 'K', '키', 'VARCHAR2', '5', '', 'Y', 'Y'],
+      ['DOT_CUST_H_M', '고객.이력', '', 'ADDR', '주소', 'VARCHAR2', '50'],
+    ]);
+    await pg.db.insert(YU).values({ areaId: a.areaId, ver: 1, seq: 2, userId: 'tbiz', update: Buffer.from(Y.encodeStateAsUpdate(new Y.Doc())) });
+    const d = new Y.Doc();
+    const [cp] = await pg.db.select().from(CP).where(eq(CP.areaId, a.areaId));
+    Y.applyUpdate(d, new Uint8Array(cp!.state));
+    for (const u of await pg.db.select().from(YU).where(eq(YU.areaId, a.areaId))) Y.applyUpdate(d, new Uint8Array(u.update));
+    const cust = liveItems(d).entities.find((x) => x.phys === 'DOT_CUST_M')!;
+    const attr = cust.attrs.find((t) => t.phys === 'HIST_ADDR')!;
+    await pg.db.insert(IC).values({ areaId: a.areaId, ver: 1, itemKey: attr.id, seq: 2, userId: 'tbiz' });
+    const r = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: true }, ifMatch: a.rev, idem: `dot-${Math.random()}` });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect((r.body.edited as Array<Record<string, unknown>>).map((x) => [x.itemId, x.entityId, x.entityName, x.name])).toEqual([[attr.id, cust.id, '고객', '고객.이력.주소']]);
   });
 
   it('[RV-R02][TP2302-05] 만든 항목 id가 7만 개인 묶음도 취소 미리 보기가 된다(바인드 인자 한도 65,535)', async () => {
