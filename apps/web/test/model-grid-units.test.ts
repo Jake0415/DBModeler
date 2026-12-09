@@ -210,7 +210,10 @@ describe('트리 명령 실행기(treeCmd)', () => {
       renameAttr: rec('renameAttr'),
       addAttr: rec('addAttr'),
       deleteEnt: rec('deleteEnt'),
-      deleteAttr: rec('deleteAttr'),
+      attrOp: rec('attrOp'),
+      newRel: rec('newRel'),
+      relOp: rec('relOp'),
+      openTrash: rec('openTrash'),
       setView: rec('setView'),
       newView: rec('newView'),
       renameView: rec('renameView'),
@@ -241,8 +244,29 @@ describe('트리 명령 실행기(treeCmd)', () => {
       'closeGrid', 'focusEnt:e-ord', 'addAttr:e-ord',
       'closeGrid', 'focusEnt:e-ord', 'addAttr:e-ord',
       'closeGrid', 'focusEnt:e-ord', 'deleteEnt:e-ord',
-      'closeGrid', 'focusEnt:e-ord', 'deleteAttr:e-ord:a-ono',
+      'closeGrid', 'focusEnt:e-ord', 'attrOp:e-ord:a-ono:delete',
     ]);
+  });
+  it('[BH-model-403][BH-model-404] 속성 위로 · 아래로 · PK · 삭제 = 속성 표의 같은 동작(attrOp)', () => {
+    const d = deps();
+    for (const cmd of ['up', 'down', 'pk']) runTreeCmd({ cmd, area: 'a1', id: 'e-ord', aid: 'a-ono' }, d);
+    expect(d.calls).toEqual(['closeGrid', 'focusEnt:e-ord', 'attrOp:e-ord:a-ono:up', 'closeGrid', 'focusEnt:e-ord', 'attrOp:e-ord:a-ono:down', 'closeGrid', 'focusEnt:e-ord', 'attrOp:e-ord:a-ono:pk']);
+    const g = deps({ guard: () => false });
+    runTreeCmd({ cmd: 'pk', area: 'a1', id: 'e-ord', aid: 'a-ono' }, g);
+    expect(g.calls, '막히면 실행 안 함').toEqual([]);
+  });
+  it('[BH-model-400][BH-model-411][BH-model-514] 새 관계 · 식별 전환 · 관계 삭제(관계 id 우선) · 지운 항목', () => {
+    const d = deps();
+    runTreeCmd({ cmd: 'newrel', area: 'a1' }, d);
+    runTreeCmd({ cmd: 'ident', area: 'a1', rid: 'r-co', rkey: { f: 'nope', t: 'nope' } }, d);
+    runTreeCmd({ cmd: 'delrel', area: 'a1', rkey: { f: 'e-cust', t: 'e-ord' } }, d);
+    runTreeCmd({ cmd: 'mkfk', area: 'a1', rkey: { f: 'e-cust', t: 'e-ord' } }, d);
+    runTreeCmd({ cmd: 'trashopen', area: 'a1', kind: 'trash' }, d);
+    expect(d.calls).toEqual(['closeGrid', 'newRel', 'closeGrid', 'relOp:r-co:ident', 'closeGrid', 'relOp:r-co:delrel', 'toast:이 명령은 이 화면에서 실행할 수 없습니다:info', 'openTrash']);
+    const g = deps({ guard: () => false });
+    runTreeCmd({ cmd: 'newrel', area: 'a1' }, g);
+    runTreeCmd({ cmd: 'delrel', area: 'a1', rid: 'r-co' }, g);
+    expect(g.calls).toEqual([]);
   });
   it('[BH-model-416] 대상 없음 = 실행 안 함 + 문구(엔터티 · 속성 · 관계)', () => {
     const d = deps();
@@ -298,7 +322,7 @@ describe('트리 명령 실행기(treeCmd)', () => {
     const d = deps({ items: dupItems() });
     runTreeCmd({ cmd: 'delete', area: 'a1', id: 'e-cust', aid: 'a-dup', akey: { n: '고객명', p: 'CUST_NM' } }, d);
     runTreeCmd({ cmd: 'rename', area: 'a1', id: 'e-cust', aid: 'a-dup', akey: { n: '고객명', p: 'CUST_NM' } }, d);
-    expect(d.calls).toEqual(['closeGrid', 'focusEnt:e-cust', 'deleteAttr:e-cust:a-dup', 'closeGrid', 'focusEnt:e-cust', 'renameAttr:e-cust:a-dup']);
+    expect(d.calls).toEqual(['closeGrid', 'focusEnt:e-cust', 'attrOp:e-cust:a-dup:delete', 'closeGrid', 'focusEnt:e-cust', 'renameAttr:e-cust:a-dup']);
   });
   it('[BH-model-416][TP2406g-02] 같은 작업본에서 그 속성 id가 없으면(삭제됨) 이름으로 다른 속성을 고르지 않음', () => {
     const d = deps();
@@ -311,9 +335,9 @@ describe('트리 명령 실행기(treeCmd)', () => {
     runTreeCmd({ cmd: 'delete', area: 'a1', id: 'e-cust', aid: 'a-other', akey: { n: '고객명', p: 'CUST_NM' } }, d, { arrived: true });
     runTreeCmd({ cmd: 'delete', area: 'a1', id: 'e-cust', aid: 'a-other', akey: { n: '고객번호', p: 'CUST_NO' } }, d, { arrived: true });
     expect(d.calls).toEqual([
-      'closeGrid', 'focusEnt:e-cust', 'deleteAttr:e-cust:a-dup',
+      'closeGrid', 'focusEnt:e-cust', 'attrOp:e-cust:a-dup:delete',
       'toast:작업본에 ‘고객명’ 속성이 둘 이상이라 실행하지 않았습니다 — 트리에서 다시 고르세요:danger',
-      'closeGrid', 'focusEnt:e-cust', 'deleteAttr:e-cust:a-cno',
+      'closeGrid', 'focusEnt:e-cust', 'attrOp:e-cust:a-cno:delete',
     ]);
   });
   it('[TP2406g-02] findAttr — 같은 단계에서 후보가 둘 이상이면 고르지 않음(null)', () => {

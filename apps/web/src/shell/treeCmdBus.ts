@@ -23,6 +23,8 @@ export interface TreeCmd {
   aid?: string | null;
   akey?: { n: string; p: string } | null;
   rkey?: { f: string; t: string } | null;
+  /** 관계 id(같은 작업본 — 두 끝이 같은 관계가 여럿일 때) */
+  rid?: string | null;
   view?: string | null;
 }
 interface Stashed extends TreeCmd {
@@ -71,9 +73,9 @@ export function takeTreeCmd(o: { user: string; area: string; now?: number }, sto
 
 /* ---------- 트리 → 화면 ---------- */
 export type TreeEvent =
-  | { type: 'select'; area: string; kind: 'entity' | 'attr' | 'view' | 'term' | 'dom'; id: string | null; aid?: string | null; view?: string | null; term?: string | null; fit?: boolean }
+  | { type: 'select'; area: string; kind: 'entity' | 'attr' | 'view' | 'term' | 'dom' | 'rel' | 'cons'; id: string | null; aid?: string | null; view?: string | null; term?: string | null; rel?: string | null; fit?: boolean }
   | { type: 'cmd'; cmd: TreeCmd }
-  | { type: 'highlight'; area: string; ents: string[]; msg: string }
+  | { type: 'highlight'; area: string; ents: string[]; msg: string; whole?: boolean }
   | { type: 'drag'; on: boolean };
 /** 화면이 받았으면 true */
 type Handler = (ev: TreeEvent) => boolean;
@@ -86,12 +88,29 @@ export function sendTree(ev: TreeEvent): boolean {
 }
 
 /* ---------- 화면 → 트리(자료 · 탭 · 사전 자리) ---------- */
+export interface TreeRel {
+  from: string;
+  to: string;
+  id?: string;
+  name?: string;
+  kind?: string;
+  /** FK가 없는 이유(물리 성립 판정 — 없으면 null) */
+  miss?: string | null;
+  /** 자식 쪽 FK 속성 id(속성 메뉴 ‘식별자(PK)로 지정’ 흐림 — 목업 3331) */
+  fkAttrs?: readonly string[];
+}
 export interface TreeData {
   area: string;
   areaName: string;
   entities: readonly EntitySnap[];
-  /** 관계 두 끝(사용처 강조) */
-  rels: readonly { from: string; to: string }[];
+  /** 관계 두 끝(사용처 강조) · 트리 ‘관계’ 묶음 행(id · 이름 · 종류 · FK 누락 이유 — 목업 app.js 3059 · 3336) */
+  rels: readonly TreeRel[];
+  /** 논리 · 물리 · 통합(물리 보기는 ‘관계 (FK)’ · ‘제약조건’ 묶음 — app.js 3067 ~ 3075) */
+  mode?: 'L' | 'P' | 'A';
+  /** 물리 보기 제약 행(PK · FK · UK — 이름은 명명 템플릿) */
+  cons?: readonly { kind: 'PK' | 'FK' | 'UK'; name: string; ent: string }[];
+  /** 지운 항목 묶음(편집 역할이 없으면 null — 목업 3079 · R-17) */
+  trash?: readonly { grp: string; label: string; count: string; at: string }[] | null;
   views: readonly { id: string; name: string; count: number }[];
   viewId: string;
   /** 엔터티 id → 들어 있는 보기 id */

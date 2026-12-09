@@ -370,7 +370,7 @@ describe('지운 항목', () => {
     expect(rows.map((r) => r.querySelector('b')!.textContent)).toEqual(['엔터티 삭제 · 주문', '엔터티 삭제 · 고객', '엔터티 삭제 · 상품']);
     expect(rows[1]!.textContent).toContain('엔터티 1 · 관계 1');
     expect(rows[1]!.textContent).toContain('다른 사용자');
-    expect(rows[2]!.textContent).toContain('나');
+    expect(rows[2]!.textContent, '나도 이름으로(목업 uName)').toContain('시험 모델러(외주)');
     expect($('#n-e-cust')).toBeNull();
     fireEvent.click(rows[1]!.querySelector('[data-wtr]')!);
     await waitFor(() => expect($('#n-e-cust')).toBeTruthy());

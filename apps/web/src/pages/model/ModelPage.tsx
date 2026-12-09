@@ -38,7 +38,9 @@ import { PhysPreviewOn } from './dict/physPreview';
 import { createDocView, type DocView } from './docView';
 import * as ed from './edits';
 import { registerModelExtensions } from './ext';
-import { ModelHead, type WorkHead } from './ModelHead';
+import { DEMO_RO, ModelHead, demoOf, type WorkHead } from './ModelHead';
+import { CompBar, compOf, firstBad } from './CompBar';
+import { BannerBox } from './BannerBox';
 import { CATALOG_KEY } from '../system/useCatalog';
 import {
   WORK_ASK,
@@ -105,8 +107,9 @@ export function ModelPage() {
   const loc = useLocation();
   const search = useMemo(() => parseModelSearch(loc.search), [loc.search]);
   const { area, system, error, retry } = useAreaSystem(search.area);
-  const unknown = !search.area || (error instanceof CatalogError && error.status === 404);
-  if (unknown) return <AreaPicker />;
+  // 없는 영역(404)과 범위 밖 영역(403)은 같은 처리 — 존재를 구분해 보이지 않고 첫 영역으로 + 안내(D-070 3 · BH-model-001)
+  const unknown = !search.area || (error instanceof CatalogError && (error.status === 404 || error.status === 403));
+  if (unknown) return <AreaPicker guide={!!search.area} />;
   if (error) return <AreaFail error={error} onRetry={retry} need={NEED_MODEL} what={`${system?.name ?? area?.systemCode ?? '이 시스템'} 모델`} />;
   if (!area || !system) return <div className="page" id="content" aria-busy="true" />;
   return <ModelScreen key={area.id} area={area} system={system} />;
@@ -116,7 +119,16 @@ export function ModelPage() {
  * area가 없거나 모를 때 — 볼 수 있는 시스템을 차례로 보며 편집할 수 있는 첫 영역, 없으면 볼 수 있는 첫 영역, 그것도 없으면 빈 상태(BH-model-001 · TP2406-05).
  * 영역 목록을 못 읽은 시스템(조회 범위 밖 등)은 건너뛴다 — 모든 시스템이 실패하면 첫 오류를 보여 준다.
  */
-function AreaPicker() {
+export const AREA_MOVED = '그 업무 영역을 열 수 없어 편집할 수 있는 첫 업무 영역을 열었습니다';
+/** 첫 영역으로 옮겼다는 안내 — 옮긴 뒤에도 남게 화면 토스트로 한 번 */
+function MovedNote() {
+  const toast = useToast();
+  useEffect(() => {
+    toast(AREA_MOVED, 'info');
+  }, []);
+  return null;
+}
+function AreaPicker({ guide = false }: { guide?: boolean }) {
   const loc = useLocation();
   const me = useMeData();
   const today = useToday();
@@ -157,7 +169,12 @@ function AreaPicker() {
   // F-643: 나머지 쿼리(?sys=1 등)는 남긴다 — 목업은 area가 없으면 기본 영역(defArea, 243줄)으로 열고 ?sys=1이면 시스템 전체 ERD를 연다(3372줄)
   const q = new URLSearchParams(loc.search);
   q.set('area', pick.id);
-  return <Navigate to={`/model?${q.toString()}`} replace />;
+  return (
+    <>
+      {guide && <MovedNote />}
+      <Navigate to={`/model?${q.toString()}`} replace />
+    </>
+  );
 }
 
 /* ---------- 세션 열기 ---------- */
@@ -293,7 +310,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
 
   // TP2603w-02: 사본 보기(?snap=) 주소는 진입 즉시 조회 전용 — 406w 읽기 전용 경로 그대로(도구 흐리게 · 쓰기 직전 확인 writeBlock)
   const snapRO = snapOf(loc.search) !== null ? SNAP_RO : null;
-  const accessOf = (st: typeof state) => editAccessOf({ me, today, system, area, sysNames, readOnly: snapRO ?? st.readOnly ?? (st.lock ? LOCK_RO : null), lock: st.lock });
+  // 예시 화면(?state=resolved | applied — 목업 286 · 315 · 2817): 조회 전용 · 편집 시도는 예시 문구 · 확정 신청 흐림(BH-model-434 · MS-model-4)
+  const demo = snapRO === null ? demoOf(loc.search) : null;
+  const accessOf = (st: typeof state) => editAccessOf({ me, today, system, area, sysNames, readOnly: snapRO ?? (demo ? DEMO_RO : null) ?? st.readOnly ?? (st.lock ? LOCK_RO : null), lock: st.lock });
   const access = accessOf(state);
   const canEdit = access.state === 'show';
 
@@ -1184,6 +1203,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     renameEnt: (id) => nodeActions.renameStart(id),
     renameAttr: (eid, aid) => nodeActions.attrStart(eid, aid),
     askDelete,
+    openTrash: () => setWork('trash'),
   });
   /* ----- 복구 · 되돌리기(T-P2-406r — 복구 띠 · 가져오기 취소 · 작업본 기록 · 이동 가로채기) ----- */
   const q = useMemo(() => new URLSearchParams(here.search), [here.search]);
@@ -1235,7 +1255,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
               }
             : null,
       };
-  const nameOf = (id: string) => state.others.find((o) => o.id === id)?.name;
+  // 지운 사람 · 가져온 사람 이름 — 나도 이름으로(목업 delGroups uName — BH-model-514)
+  const nameOf = (id: string) => (id === me.id ? me.name : state.others.find((o) => o.id === id)?.name);
   // 603 확정 신청 부품(T-P2-603w — 꽂는 자리 계약 model-confirm/types.ts)
   // TP705f-02: 진행 띠에 주 버튼이 보이는 중(ModelFlowBand가 알림) — 머리 [확정 신청]은 보조로(BH-model-498)
   const [bandPrimary, setBandPrimary] = useState(false);
@@ -1254,7 +1275,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   };
   // TPG6F02-09: 작업 패널(지운 항목 · 체크포인트)이 열려 있었으면 닫는다 — 그 자리에 관계 패널이 보이게(목업 1474줄 showRP)
   const confirmRel = (rid: string) => (setWork(null), setSelected(rid), setSelAttr(null), setPanel((p) => ({ ...p, open: true })));
-  const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, doc, search: loc.search, demo: perf, onFocus: confirmFocus, onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary, edit: confirmEdit, onOpenRelation: confirmRel }));
+  const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, doc, search: loc.search, demo: perf || !!demo, onFocus: confirmFocus, onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary, edit: confirmEdit, onOpenRelation: confirmRel }));
   // BH-model-474: 다른 화면에서 model?area&check=1로 오면 모델 검증 패널을 연다 — 주소는 그대로(목업 1491줄), 같은 이동(location.key)마다 한 번
   const checkQ = new URLSearchParams(loc.search).get('check') === '1';
   const checkSeen = useRef<string | null>(null);
@@ -1274,6 +1295,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const bandTarget = { system: system.code, area: area.id };
   const bandNoRole = !canUser(bandCtx, bandActor, 'model.edit', bandTarget);
   const own = items.entities.filter((e) => !e.ref);
+  // 준수율 막대 · 영역 메뉴 ‘표준 맞추기’ 배지(목업 updateComp 459 · areaNavBad 1818)
+  const comp = useMemo(() => compOf(items), [items]);
   // TP705f-01: 판정(std-align)에 쓰이는 문서 값 — 바뀌면 띠가 판정 머리를 다시 읽는다
   const bandSig = useMemo(
     () => JSON.stringify(items.entities.filter((e) => !e.ref).map((e) => [e.id, e.name, e.phys, e.attrs.map((a) => [a.id, a.name, a.phys, a.dom, a.type, a.len, a.scale])])),
@@ -1302,7 +1325,6 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   // 목업 순서: 조회 전용 · 연결 끊김 다음에 복구 띠 · 가져오기 띠
   const offAt = regBanners.findIndex((b) => b.id === 'off');
   const banners = [...regBanners.slice(0, offAt + 1), ...[{ id: 'rec', el: rec.band }, { id: 'imp', el: impBand }].filter((b) => b.el), ...regBanners.slice(offAt + 1)];
-  const shownBanners = banners.length > 1 && !banOpen ? banners.slice(0, 1) : banners;
   const selEnt = items.entities.find((e) => e.id === selected);
   const delEnt = delAsk ? items.entities.find((e) => e.id === delAsk) : undefined;
   const others = state.others.filter((o) => o.mode === 'edit');
@@ -1310,8 +1332,19 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
 
   return (
     <div id="content" className={`page model-page${access.state !== 'show' ? ' viewonly' : ''}`}>
-      <ModelHead me={me} area={area} system={system} state={state} access={access} onRetry={retrySave} confirm={confirm} work={workMenu} copyTail={copies > 0} workHead={workHead} />
+      <ModelHead demo={demo} bad={comp.bad} me={me} area={area} system={system} state={state} access={access} onRetry={retrySave} confirm={confirm} work={workMenu} copyTail={copies > 0} workHead={workHead} />
       <div className="compbar">
+        <CompBar
+          comp={comp}
+          areaId={area.id}
+          onJump={() => {
+            const t = firstBad(items);
+            if (!t) return toast('미준수 항목이 없습니다', 'info');
+            select(t.id);
+            setTimeout(() => canvas.current?.center(t.id), 0);
+            toast(`미준수 속성이 있는 ‘${t.name}’으로 이동했습니다`, 'info');
+          }}
+        />
         <ReviewStat ctl={confirm} />
         <span className="grow" />
         <span className="caption faint" id="sel-info">
@@ -1334,7 +1367,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         onCheck={() => openConfirm('check')}
       />
       <div className="page-body">
-        <div id="cv" ref={cvRef} tabIndex={G.g.grid ? -1 : 0} className={`tool-${tool}${state.conn === 'offline' ? ' offline' : ''}${G.dropping ? ' dropping' : ''}`} onKeyDown={onKey} aria-label="모델 캔버스" {...G.cvDrop}>
+        <div id="cv" ref={cvRef} tabIndex={G.g.grid ? -1 : 0} className={`tool-${tool}${state.conn === 'offline' ? ' offline' : ''}${G.dropping ? ' dropping' : ''}${G.placing ? ' placing' : ''}`} onKeyDown={onKey} aria-label="모델 캔버스" {...G.cvDrop}>
           <div className="cv-toolbar" role="toolbar" aria-label="캔버스 도구">
             {toolbarItems.map((i) => (
               <Fragment key={i.id}>
@@ -1352,33 +1385,18 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
               ‹ 패널
             </button>
           )}
-          {banners.length > 0 && (
-            <div className={`cv-banner${banners.length > 1 && !banOpen ? ' min' : ''}`} id="cv-banner">
-              {shownBanners.map((b) => (
-                <span key={b.id} style={{ display: 'contents' }}>
-                  {b.el}
-                </span>
-              ))}
-              {banners.length > 1 && (
-                <div className="ban-ctl">
-                  <button
-                    type="button"
-                    className="btn sm ghost ban-more"
-                    onClick={() => {
-                      setBanOpen(!banOpen);
-                      try {
-                        localStorage.setItem(`neodb-ban-open-${me.id}`, banOpen ? '0' : '1');
-                      } catch {
-                        /* 기억 못 해도 화면은 바뀐다 */
-                      }
-                    }}
-                  >
-                    {banOpen ? '접기' : `외 ${banners.length - 1}건`}
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
+          <BannerBox
+            banners={banners}
+            open={banOpen}
+            setOpen={(v) => {
+              setBanOpen(v);
+              try {
+                localStorage.setItem(`neodb-ban-open-${me.id}`, v ? '1' : '0');
+              } catch {
+                /* 기억 못 해도 화면은 바뀐다 */
+              }
+            }}
+          />
           <NodeActionsContext.Provider value={nodeActions}>
           {/* 물리명 미리보기 판정은 여기 한 곳 — 통합 보기 + 지금 편집할 수 있음(TPG6F17-01) */}
           <PhysPreviewOn.Provider value={layout === 'A' && canEdit}>
@@ -1474,7 +1492,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
       </div>
       {G.portal}
       {rec.dialog}
-      {undoOf && <ImportUndoDialog areaId={area.id} batch={undoOf} canRun={guard} onClose={() => setUndoOf(null)} />}
+      {undoOf && <ImportUndoDialog areaId={area.id} batch={undoOf} canRun={guard} onClose={() => setUndoOf(null)} imported={items.entities.filter((e) => e.imp === undoOf.id)} />}
       {!perf && <LeaveGuard session={session} keeper={open.keeper ?? null} place={`${area.name} · v${area.version.ver}`} areaName={(id) => (id === area.id ? area.name : undefined)} beforeLeave={() => [...open.beforeClose].forEach((fn) => fn())} pendingInput={() => attrQ.pending() > 0} />}
       {delEnt && (
         <DeleteEntityDialog

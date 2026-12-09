@@ -88,10 +88,11 @@ export function ImportBand(p: { areaId: string; ver: number; batch: ModelImportH
 type Armed = { rev: number; plan: ModelImportUndoResult; also: string[] };
 const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x));
 const RECOUNT_FAIL = '고른 항목으로 다시 세지 못해 선택을 마지막으로 센 상태로 되돌렸습니다 — 다시 고르세요';
-const REPLAN = '그사이 모델이 바뀌어 목록을 다시 만들었습니다 — 바뀐 항목을 확인한 뒤 다시 누르세요';
+const KEEP_LATER = '가져온 그대로인 엔터티는 함께 지웁니다 — 남기려면 취소한 뒤 지운 항목에서 되살리세요';
+const REPLAN ='그사이 모델이 바뀌어 목록을 다시 만들었습니다 — 바뀐 항목을 확인한 뒤 다시 누르세요';
 
 /** 가져오기 취소 창 — dryRun 목록 → 두 번 눌러 실행 */
-export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryEntry; canRun(): boolean; onClose(): void }) {
+export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryEntry; canRun(): boolean; onClose(): void; imported?: ReadonlyArray<{ id: string; name: string }> }) {
   const api = useApi();
   const toast = useToast();
   const idem = useIdempotency();
@@ -194,6 +195,8 @@ export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryE
     }
   };
   const plan = armed?.plan;
+  // 이 가져오기가 만든 엔터티 중 가져온 뒤 고치지 않은 것(BH-model-518 — 목록 줄)
+  const pristine = plan ? (p.imported ?? []).filter((x) => !plan.edited.some((y) => y.itemId === x.id)) : [];
   return (
     <div className="overlay open" role="dialog" aria-modal="true" aria-labelledby="iu-t" onKeyDown={onKey}>
       <div className="modal wide">
@@ -209,16 +212,29 @@ export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryE
               <div id="iu-sum">
                 지울 것 {plan.remove} · 가져온 뒤 고친 항목 {plan.edited.filter((x) => !x.removed && !armed!.also.includes(x.itemId)).length}(남김) · 함께 지워지는 관계 {plan.relations}
               </div>
-              {plan.edited.length > 0 && (
+              {(plan.edited.length > 0 || pristine.length > 0) && (
                 <table className="tbl box u-mt-8" id="iu-edited">
                   <thead>
                     <tr>
                       <th />
-                      <th>가져온 뒤 고침</th>
+                      <th>엔터티</th>
                       <th>고친 사람 · 때</th>
                     </tr>
                   </thead>
                   <tbody>
+                    {/* 가져온 그대로 — 기본 고름(목업 2520 ~ 2527). 남기기를 고를 칸이 계약(dryRun · alsoRemove)에 없어 고정 */}
+                    {pristine.map((x) => (
+                      <tr key={x.id} data-iu-keep={x.id}>
+                        <td>
+                          <input type="checkbox" checked readOnly aria-disabled="true" title={KEEP_LATER} aria-label={`${x.name} 지우기(가져온 그대로)`} />
+                        </td>
+                        <td>
+                          {x.name}
+                          <span className="badge"> 가져온 그대로 · 지움</span>
+                        </td>
+                        <td className="caption">—</td>
+                      </tr>
+                    ))}
                     {plan.edited.map((x) => {
                       // R1-01: 서버는 이번 계획에 든 항목(alsoRemove)도 removed로 돌려준다 — 잠금은 사용자가 고르지 않았는데 지워진 항목(지움 · 다시 가져옴)만
                       const fixed = x.removed && !armed!.also.includes(x.itemId);
@@ -236,7 +252,7 @@ export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryE
                         </td>
                         <td>
                           {x.name}
-                          {fixed ? <span className="badge"> 지움 · 다시 가져옴</span> : <span className="badge"> 기본 남김</span>}
+                          {fixed ? <span className="badge"> 지움 · 다시 가져옴</span> : <span className="badge"> 가져온 뒤 고침 · 기본 남김</span>}
                         </td>
                         <td className="caption">
                           {x.byName} · {fmtAt(x.at)}

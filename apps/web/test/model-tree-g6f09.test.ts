@@ -1,0 +1,233 @@
+// @vitest-environment jsdom
+// T-P2-G6F09 — 모델 트리 행 · 메뉴(objTreeRows) · 준수율 막대(CompBar) · 안내 띠 묶음(BannerBox) · 예시 화면(demoOf) 단위 시험.
+// 기대 근거: 목업 app.js drawTree 3030 ~ 3100 · menuOf 3300 ~ 3345 · model.html updateComp 459 ~ 466 · 2186 · 2638 ~ 2653 · 274 · 315 · 2817.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createElement } from 'react';
+import { MemoryRouter } from 'react-router';
+import { fromSnapshot, liveItems, type EntitySnap } from '@neodb/model-doc';
+import { sampleSnapshot } from './modelFixtures';
+import { FK_PK_WHY, HIDE_LATER, UNPLACE_ALL, UNPLACE_OUT, ariaOf, menuOf, stdOf, treeRows, type Row } from '../src/shell/objTreeRows';
+import type { TreeData } from '../src/shell/treeCmdBus';
+import { CompBar, NA_TITLE, attrBad, compOf, firstBad } from '../src/pages/model/CompBar';
+import { BannerBox, bannerName, bannerToggle } from '../src/pages/model/BannerBox';
+import { DEMO_RO, demoOf } from '../src/pages/model/ModelHead';
+
+afterEach(cleanup);
+
+const items = () => liveItems(fromSnapshot(sampleSnapshot()));
+const withStd = (): EntitySnap[] =>
+  items().entities.map((e) =>
+    e.id === 'e-cust' ? { ...e, attrs: e.attrs.map((a) => (a.id === 'a-cno' ? { ...a, s: 'ok' as const } : a.id === 'a-cnm' ? { ...a, s: 'ok' as const, dom: '명V100' } : a)) } : e,
+  );
+const data = (o: Partial<TreeData> = {}): TreeData => {
+  const it = items();
+  return {
+    area: 'a1',
+    areaName: '인사관리',
+    entities: it.entities,
+    rels: it.relations.map((r) => ({ from: r.from, to: r.to, id: r.id, name: r.name, kind: r.kind, miss: null, fkAttrs: r.fk.map((f) => f.child) })),
+    views: [{ id: 'all', name: '전체', count: 3 }, { id: 'v1', name: '주문 보기', count: 1 }],
+    viewId: 'v1',
+    inView: new Set(['e-ord']),
+    selected: null,
+    editWhy: null,
+    user: 'u1',
+    system: 'ERP',
+    ...o,
+  };
+};
+type RelRow = Extract<Row, { rel: unknown }>;
+const keys = (rows: Row[]) => rows.map((r) => r.key);
+const ids = (d: TreeData, r: Row) => menuOf(d, r).map((x) => x.id);
+const byKey = (rows: Row[], k: string) => rows.find((r) => r.key === k)!;
+
+describe('트리 행(objTreeRows) — 목업 drawTree', () => {
+  it('[BH-model-387][BH-model-400] 논리 = 보기 · 엔터티 · 관계 묶음(행 ‘부모 → 자식’) · 표준 용어 · 도메인', () => {
+    const rows = treeRows(data(), new Set());
+    expect(keys(rows)).toEqual(['vgrp', 'v:all', 'v:v1', 'egrp', 'e:e-cust', 'e:e-ord', 'e:e-prod', 'rgrp', 'r:r-co', 'sgrp', 'tgrp', 'dgrp']);
+    const r = byKey(rows, 'r:r-co') as RelRow;
+    expect([r.label, r.meta]).toEqual(['고객 → 주문', '주문하다']);
+    expect(ariaOf(byKey(rows, 'rgrp'))).toBe('관계 1');
+    // 펼친 엔터티의 속성
+    expect(keys(treeRows(data(), new Set(['e-cust'])))).toContain('a:a-cnm');
+  });
+  it('[BH-model-387][BH-model-410] 물리 = 관계 (FK) · 제약조건(PK · FK · UK 수) — M:N은 FK 행 없음', () => {
+    const rows = treeRows(
+      data({
+        mode: 'P',
+        rels: [
+          { from: 'e-cust', to: 'e-ord', id: 'r-co', name: '주문하다', kind: 'nonid', miss: null },
+          { from: 'e-cust', to: 'e-prod', id: 'r-mn', name: '', kind: 'mn', miss: null },
+          { from: 'e-prod', to: 'e-ord', id: 'r-x', name: '', kind: 'nonid', miss: 'PK 없음' },
+        ],
+        cons: [{ kind: 'PK', name: 'CUST_PK', ent: 'e-cust' }, { kind: 'FK', name: 'ORD_CUST_FK1', ent: 'e-ord' }],
+      }),
+      new Set(),
+    );
+    expect(ariaOf(byKey(rows, 'egrp'))).toBeUndefined();
+    expect((byKey(rows, 'egrp') as { label: string }).label).toBe('테이블 3');
+    expect(keys(rows).filter((k) => k.startsWith('pr:'))).toEqual(['pr:r-co', 'pr:r-x']);
+    const pr = byKey(rows, 'pr:r-co') as RelRow;
+    expect([pr.label, pr.meta]).toEqual(['CUST → ORD', '반영']);
+    expect((byKey(rows, 'pr:r-x') as RelRow).meta).toBe('누락');
+    expect((byKey(rows, 'cgrp') as { label: string }).label).toBe('제약조건 · PK 1 · FK 1 · UK 0');
+    expect(keys(rows)).toContain('c:1');
+  });
+  it('[BH-model-512] 지운 항목 묶음 — 있으면 ‘지운 항목 n’(접근 이름) · 없거나 역할 없음(null)이면 없음', () => {
+    const t = [{ grp: 'g1', label: '엔터티 삭제 · 상품', count: '엔터티 1', at: '2026-12-09T01:00:00Z' }];
+    const rows = treeRows(data({ trash: t }), new Set());
+    expect(ariaOf(byKey(rows, 'xgrp'))).toBe('지운 항목 1');
+    expect(ariaOf(byKey(rows, 'x:g1'))).toBe('엔터티 삭제 · 상품, 엔터티 1');
+    expect(keys(treeRows(data({ trash: null }), new Set()))).not.toContain('xgrp');
+    expect(keys(treeRows(data({ trash: [] }), new Set()))).not.toContain('xgrp');
+  });
+  it('[BH-model-389][BH-model-390] 용어 = 표준(s ok) · 물리명 있는 속성(이름순) · 쓰는 엔터티, 도메인 = 그 용어의 도메인', () => {
+    const s = stdOf(data({ entities: withStd() }));
+    expect(s.terms.map((t) => [t.name, t.abbr, t.dom, t.ents])).toEqual([
+      ['고객명', 'CUST_NM', '명V100', ['e-cust']],
+      ['고객번호', 'CUST_NO', '번호V10', ['e-cust', 'e-ord']],
+    ]);
+    expect(s.doms).toEqual([
+      { name: '명V100', ents: ['e-cust'] },
+      { name: '번호V10', ents: ['e-cust', 'e-ord'] },
+    ]);
+    const rows = treeRows(data({ entities: withStd() }), new Set());
+    expect(ariaOf(byKey(rows, 't:고객번호'))).toBe('용어 고객번호, CUST_NO');
+    expect(ariaOf(byKey(rows, 'd:번호V10'))).toBe('도메인 번호V10, 엔터티 2');
+    expect((byKey(rows, 'sgrp') as { count: string }).count).toBe('용어 2 · 도메인 2');
+    // 표준 판정이 없는 속성은 용어가 아니다
+    expect(stdOf(data()).terms).toEqual([]);
+  });
+});
+
+describe('트리 메뉴(menuOf) — 목업 3300 ~ 3345', () => {
+  it('[BH-model-406] 보기에서 빼기 — 전체 보기 · 이 보기에 없음은 흐리게 + 이유, 보기에 있으면 켜짐', () => {
+    const rows = treeRows(data(), new Set());
+    const un = (d: TreeData, k: string) => menuOf(d, byKey(rows, k)).find((x) => x.id === 'unplace')!.why;
+    expect(un(data({ viewId: 'all' }), 'e:e-ord')).toBe(UNPLACE_ALL);
+    expect(un(data(), 'e:e-cust')).toBe(UNPLACE_OUT);
+    expect(un(data(), 'e:e-ord')).toBeNull();
+  });
+  it('[BH-model-404] 속성 — 위로 · 아래로(같은 무리 끝이면 이유) · PK 지정(FK면 이유) · 삭제', () => {
+    const rows = treeRows(data(), new Set(['e-cust', 'e-ord']));
+    const m = (k: string) => Object.fromEntries(menuOf(data(), byKey(rows, k)).map((x) => [x.id, x.why ?? null]));
+    expect(m('a:a-cnm')).toEqual({ fit: null, rename: null, up: '이미 일반 속성 중 맨 위입니다', down: null, pk: null, delete: null });
+    expect(m('a:a-amt').down).toBe('이미 일반 속성 중 맨 아래입니다');
+    expect(m('a:a-cno').up).toBe('이미 식별자 중 맨 위입니다');
+    expect(m('a:a-ocno').pk).toBe(FK_PK_WHY);
+    expect(menuOf(data(), byKey(rows, 'a:a-cno')).find((x) => x.id === 'pk')!.label).toBe('식별자(PK)에서 빼기');
+  });
+  it('[BH-model-400][BH-model-411][BH-model-416] 관계 묶음 ‘새 관계’ · 관계 행(식별 전환 · 관계선 숨기기 흐림 · FK 없을 때만 FK 만들기 · 삭제)', () => {
+    const rows = treeRows(data(), new Set());
+    expect(ids(data(), byKey(rows, 'rgrp'))).toEqual(['newrel']);
+    const rel = byKey(rows, 'r:r-co');
+    expect(ids(data(), rel)).toEqual(['select', 'ident', 'hideline', 'delrel']);
+    expect(menuOf(data(), rel).find((x) => x.id === 'hideline')!.why).toBe(HIDE_LATER);
+    expect(menuOf(data(), rel).find((x) => x.id === 'ident')!.label).toBe('식별로 전환');
+    const miss = { ...(rel as RelRow), rel: { ...(rel as RelRow).rel, miss: '없음', kind: 'id' } };
+    expect(ids(data(), miss)).toContain('mkfk');
+    expect(menuOf(data(), miss).find((x) => x.id === 'ident')!.label).toBe('비식별로 전환');
+  });
+  it('[R-17][BH-model-386] 편집 역할 없음(hidden) = 편집 항목 숨김 · 지금 못 함 = 흐리게 + 그 이유', () => {
+    const rows = treeRows(data(), new Set());
+    expect(ids(data({ editWhy: 'hidden' }), byKey(rows, 'e:e-ord'))).toEqual(['fit', 'used', 'grid']);
+    expect(ids(data({ editWhy: 'hidden' }), byKey(rows, 'rgrp'))).toEqual([]);
+    const dim = menuOf(data({ editWhy: '결재 중' }), byKey(rows, 'e:e-ord'));
+    expect(dim.filter((x) => x.edit).every((x) => x.why === '결재 중')).toBe(true);
+  });
+  it('[BH-model-389][BH-model-390][BH-model-514] 용어 · 도메인(사전에서 보기 · 사용 엔터티 강조) · 지운 항목 · 보기 · 묶음', () => {
+    const d = data({ entities: withStd(), trash: [{ grp: 'g1', label: 'x', count: '엔터티 1', at: '' }] });
+    const rows = treeRows(d, new Set());
+    expect(ids(d, byKey(rows, 't:고객명'))).toEqual(['dict', 'hl']);
+    expect(ids(d, byKey(rows, 'd:명V100'))).toEqual(['dict', 'hl']);
+    expect(ids(d, byKey(rows, 'x:g1'))).toEqual(['trashopen']);
+    expect(ids(d, byKey(rows, 'xgrp'))).toEqual(['trashopen']);
+    expect(ids(d, byKey(rows, 'vgrp'))).toEqual(['vnew']);
+    expect(ids(d, byKey(rows, 'egrp'))).toEqual(['newent', 'grid']);
+    expect(ids(d, byKey(rows, 'sgrp'))).toEqual([]);
+    expect(menuOf(d, byKey(rows, 'v:all')).find((x) => x.id === 'delete')!.why).toBe('전체 보기는 지울 수 없습니다');
+    expect(menuOf(d, byKey(rows, 'v:v1'))[0]!.label).toBe('열기 · 보는 중');
+    const p = data({ mode: 'P', cons: [{ kind: 'PK', name: 'CUST_PK', ent: 'e-cust' }], rels: [{ from: 'e-cust', to: 'e-ord', id: 'r-co', kind: 'nonid', miss: 'x' }] });
+    const pr = treeRows(p, new Set());
+    expect(ids(p, byKey(pr, 'pr:r-co'))).toEqual(['select', 'mkfk']);
+    expect(ids(p, byKey(pr, 'c:0'))).toEqual(['select']);
+    expect(ids(p, byKey(pr, 'egrp'))[0]).toBe('newent');
+    expect(menuOf(p, byKey(pr, 'egrp'))[0]!.label).toBe('새 테이블');
+  });
+});
+
+describe('준수율 막대(CompBar) — 목업 updateComp 459 ~ 466', () => {
+  it('[BH-model-064][SC-31] (표준 + 예외 + 신청 중) ÷ (엔터티 + 비대상 아닌 속성) 내림 · 미준수 · 예외 · 비대상', () => {
+    const it0 = items();
+    const ents = it0.entities.map((e) => ({ ...e, attrs: e.attrs.map((a, i) => ({ ...a, s: (['ok', 'ex', 'na'] as const)[i] })) }));
+    // 엔터티 3(물리명 있음 = 준수) + 속성 5 중 비대상 0 … 고객: ok · ex · na / 주문: ok · ex
+    const c = compOf({ ...it0, entities: ents });
+    expect(c).toEqual({ rate: 100, bad: 0, ex: 2, na: 1, req: 0 });
+    const c2 = compOf({ ...it0, entities: [{ ...it0.entities[0]!, phys: '', attrs: [{ ...it0.entities[0]!.attrs[0]!, s: 'req' }, { ...it0.entities[0]!.attrs[1]! }] }] });
+    expect(c2).toEqual({ rate: 33, bad: 2, ex: 0, na: 0, req: 1 });
+    expect(compOf({ ...it0, entities: [] }).rate).toBeNull();
+    // 참조 엔터티는 세지 않는다
+    expect(compOf({ ...it0, entities: [{ ...it0.entities[0]!, ref: { area: 'x', id: 'y' } as never }] }).rate).toBeNull();
+    expect(attrBad({ ...it0.entities[0]!.attrs[0]!, s: 'comb' })).toBe(true);
+  });
+  it('[BH-model-065][BH-model-066] ‘미준수’ 누르면 첫 미준수 엔터티로 · 예외 · 비대상은 표준 맞추기 거르기 · 빈 영역 ‘미산정’', () => {
+    const it0 = items();
+    expect(firstBad(it0)?.id).toBe('e-cust');
+    const onJump = vi.fn();
+    render(createElement(MemoryRouter, null, createElement(CompBar, { comp: { rate: 40, bad: 3, ex: 1, na: 2, req: 0 }, areaId: 'a 1', onJump })));
+    expect(screen.getByText('40%')).toBeTruthy();
+    fireEvent.click(screen.getByText(/^미준수/));
+    expect(onJump).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/^예외/).closest('a')!.getAttribute('href')).toBe('/standardize?f=ex&area=a%201');
+    expect(screen.getByText(/^비대상/).closest('a')!.getAttribute('href')).toBe('/standardize?f=na&area=a%201');
+    cleanup();
+    render(createElement(MemoryRouter, null, createElement(CompBar, { comp: { rate: null, bad: 0, ex: 0, na: 0, req: 0 }, areaId: 'a1', onJump })));
+    expect(screen.getByText('미산정').getAttribute('title')).toBe(NA_TITLE);
+  });
+});
+
+describe('안내 띠 묶음(BannerBox) — 목업 2638 ~ 2653', () => {
+  const ban = (id: string, t: string) => ({ id, el: createElement('div', { className: 'banner', id: `ban-${id}` }, createElement('div', { className: 'grow' }, t)) });
+  it('[BH-model-121] 2건 이상 — 접힘(맨 위 한 줄 · 툴팁 전체 글) · [외 n건 · 이름](안내 n건 모두 펼치기) · 펼치면 [접기]', () => {
+    expect(bannerToggle(['view', 'gate', 'big'], false, false)).toEqual({
+      text: '외 2건 · 게이트 A · 영역 크기',
+      label: '안내 3건 모두 펼치기 — 접힌 안내: 게이트 A, 영역 크기',
+      title: '접힌 안내: 게이트 A · 영역 크기',
+    });
+    expect(bannerToggle(['a', 'b', 'c', 'd'], false, false)!.text).toBe('외 3건 · 안내 · 안내 …');
+    expect(bannerToggle(['view'], true, false)).toEqual({ text: '접기', label: '안내 접기', title: '' });
+    expect(bannerToggle([], false, false)).toBeNull();
+    expect(bannerName('zz')).toBe('안내');
+    const setOpen = vi.fn();
+    const { rerender } = render(createElement(BannerBox, { banners: [ban('view', '조회 전용 긴 글'), ban('big', '영역 큼')], open: false, setOpen }));
+    expect(document.querySelector('#cv-banner')!.className).toBe('cv-banner min');
+    expect(document.querySelector('#ban-big')!.closest('.ban-fold')).toBeTruthy();
+    expect(document.querySelector('#ban-view .grow')!.getAttribute('title')).toBe('조회 전용 긴 글');
+    fireEvent.click(screen.getByRole('button', { name: /^안내 2건 모두 펼치기/ }));
+    expect(setOpen).toHaveBeenCalledWith(true);
+    rerender(createElement(BannerBox, { banners: [ban('view', '조회 전용 긴 글'), ban('big', '영역 큼')], open: true, setOpen }));
+    expect(document.querySelector('#ban-big')!.closest('.ban-fold')).toBeNull();
+    expect(document.querySelector('#ban-view .grow')!.hasAttribute('title')).toBe(false);
+    expect(screen.getByRole('button', { name: '안내 접기' }).textContent).toBe('접기');
+  });
+  it('[BH-model-122] 1건 — 잘리지 않으면 단추 없음 · 잘리면 [자세히](안내 자세히 보기) · 띠 없으면 아무것도 그리지 않음', () => {
+    expect(bannerToggle(['view'], false, false)).toBeNull();
+    expect(bannerToggle(['view'], false, true)).toEqual({ text: '자세히', label: '안내 자세히 보기', title: '' });
+    render(createElement(BannerBox, { banners: [ban('view', '한 줄')], open: false, setOpen: () => undefined }));
+    expect(screen.queryByRole('button')).toBeNull();
+    cleanup();
+    const { container } = render(createElement(BannerBox, { banners: [], open: false, setOpen: () => undefined }));
+    expect(container.innerHTML).toBe('');
+  });
+});
+
+describe('예시 화면(demoOf) — 목업 274 · 315', () => {
+  it('[BH-model-434][MS-model-4] ?state=resolved | applied 만 예시 · 편집 시도 문구', () => {
+    expect(demoOf('?state=resolved')).toBe('resolved');
+    expect(demoOf('?area=a1&state=applied')).toBe('applied');
+    expect(demoOf('?state=review')).toBeNull();
+    expect(demoOf('')).toBeNull();
+    expect(DEMO_RO).toBe('예시 화면은 조회 전용입니다 — 저장·확정 신청이 되지 않습니다. 실제 작업은 메뉴의 업무 영역에서 하세요');
+  });
+});
