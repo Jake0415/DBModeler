@@ -71,10 +71,13 @@ export function rankSql(q: DictSearchQuery, ph: (v: unknown) => string, h = 'h')
   const chosungOnly = first.any.length === 1 && first.any[0]!.col === 'chosung';
   const pre = `${escapeLike(word)}%`;
   if (chosungOnly) return `case when ${h}.chosung = ${ph(word)} then 1 when ${h}.chosung like ${ph(pre)} then 2 else 3 end`;
+  // match=name(TPG6F24-02)은 이름만 보므로 순위도 이름만 — 정확 → 앞부분 → 포함
+  if (q.plan.match === 'name') return `case when ${h}.name = ${ph(word)} then 1 when ${h}.name like ${ph(pre)} then 2 else 3 end`;
   const up = word.toUpperCase();
   const exact = `${h}.name = ${ph(word)} or ${h}.abbr = ${ph(up)}`;
   const prefix = `${h}.name like ${ph(pre)} or ${h}.abbr like ${ph(`${escapeLike(up)}%`)}`;
-  if (q.plan.mode === 'prefix') return `case when ${exact} then 1 when ${prefix} then 2 else 3 end`;
+  // match=contains(D-085)는 이름 · 약어만 보므로 금칙어로 맞을 수 없다 — 정확 → 앞부분 → 포함
+  if (q.plan.mode === 'prefix' || q.plan.match === 'contains') return `case when ${exact} then 1 when ${prefix} then 2 else 3 end`;
   const fbWhole = forbiddenSql(first, ph, h);
   const firstWord = q.plan.anyOf[1]?.[0];
   const fbFirst = firstWord ? forbiddenSql(firstWord, ph, h) : null;

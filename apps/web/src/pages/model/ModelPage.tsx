@@ -33,7 +33,7 @@ import { readCvDensity, type LodSel } from './canvas/lod';
 import { LOCAL, collabPort, memoryPort, sessionName, type ModelSession, type Participant } from './collabPort';
 import { DeleteEntityDialog } from './DeleteEntityDialog';
 import { createAttrQueue, type AttrJob } from './attrQueue';
-import { activeTerm, domainOfTerm, pendingEntityTerm, searchDict, type DomainType } from './dictPort';
+import { activeTerm, domainOfTerm, pendingEntityTerm, searchDict, searchTermsForAttr, type DomainType } from './dictPort';
 import { PhysPreviewOn } from './dict/physPreview';
 import { createDocView, type DocView } from './docView';
 import * as ed from './edits';
@@ -1086,11 +1086,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         ed.deleteMemo(doc, id, me.id);
         toast('메모를 삭제했습니다 · Ctrl+Z', 'success');
       },
-      search: async (q, similar) => {
-        // G6F08 BH-model-163: 용어명에 입력을 포함하는 용어 30개까지(목업 1660) — 서버 검색(설명 · 약어도 맞춤)을 넉넉히 받아 이름으로 거른다
-        const list: DictSearchItem[] = await searchDict(api, similar ? q.slice(0, 2) : q, 'term', similar ? 40 : 200);
-        return similar ? list.filter((t) => !t.name.includes(q)).slice(0, 20) : list.filter((t) => t.name.includes(q)).slice(0, 30);
-      },
+      // BH-model-163(G6F08 · G6F24): 정확 일치 = 용어명에 입력 포함 30 · 비슷한 용어 = 두 글자 조각 포함 20(목업 1659 ~ 1663) — dictPort.searchTermsForAttr
+      search: (q, similar) => searchTermsForAttr(api, q, similar),
       searchEntity: (q) => searchDict(api, q, 'entity-term', 20),
       candidate: (word) => toast(`‘${word}’${jr(word, '은/는')} 사전 화면에서 단어 후보로 등록합니다`, 'info', [{ label: '후보 등록 열기', fn: () => void nav(`/dictionary?q=${encodeURIComponent(word)}`) }]),
     };

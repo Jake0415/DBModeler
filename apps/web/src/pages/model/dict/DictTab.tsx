@@ -72,7 +72,8 @@ export function DictTab(p: DictTabProps) {
     setRes((r) => (r && r.q !== v ? null : r));
     const t = setTimeout(() => {
       void p.api
-        .call('dictionarySearchItems', { query: { q: v, kind: 'term', limit: DICT_FETCH } })
+        // D-085 — 목업 217: 용어명 · 약어(대문자) 포함(match=contains). 넉넉히 받아 화면에서 용어명 · 약어로 다시 거른 뒤 앞 80건(BH-model-071)
+        .call('dictionarySearchItems', { query: { q: v, kind: 'term', limit: DICT_FETCH, match: 'contains' } })
         .then((r) => {
           if (!live || !r.ok) return;
           // 검색은 용어명 또는 약어로만(BH-model-071) — 서버가 설명 · 동의어로 건 용어는 뺀다. 거른 것이 없으면 서버 총수, 있으면 거른 수

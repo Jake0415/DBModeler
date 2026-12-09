@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DICT_KINDS, DICT_SRC, SEARCH_COUNT_CAP, SEARCH_CURSOR_MAX, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX, SEARCH_OFFSET_MAX, SEARCH_PREFIX_MAX_LEN, SEARCH_QUERY_MAX, SEARCH_WORDS_MAX, TEST_ACCOUNTS,
+  DICT_KINDS, DICT_SEARCH_MATCH, DICT_SRC, SEARCH_COUNT_CAP, SEARCH_CURSOR_MAX, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX, SEARCH_OFFSET_MAX, SEARCH_PREFIX_MAX_LEN, SEARCH_QUERY_MAX, SEARCH_WORDS_MAX, TEST_ACCOUNTS,
 } from '@neodb/domain';
 import {
   actorOf,
@@ -8,6 +8,7 @@ import {
   capTotal,
   DICT_KINDS_RULE,
   DICT_SRC_RULE,
+  DICT_SEARCH_MATCH_RULE,
   SEARCH_RULE_NUMBERS,
   SEARCH_COLUMNS_RULE,
   chosungOf,
@@ -266,10 +267,69 @@ describe('종류 · 출처 필터', () => {
     expect(parseDictKind(undefined)).toBeNull();
   });
   it('[ST-R01] 검색 필터: kind = all | 종류 5개, src = all | common | org — 사용자 · 프로젝트 사전 선택값이 없다', () => {
-    expect(parseSearchFilters({})).toEqual({ ok: true, kind: 'all', src: 'all' });
-    expect(parseSearchFilters({ kind: 'entity-term', src: 'org' })).toEqual({ ok: true, kind: 'entity-term', src: 'org' });
+    expect(parseSearchFilters({})).toEqual({ ok: true, kind: 'all', src: 'all', match: 'auto' });
+    expect(parseSearchFilters({ kind: 'entity-term', src: 'org' })).toEqual({ ok: true, kind: 'entity-term', src: 'org', match: 'auto' });
     expect(parseSearchFilters({ kind: 'project' })).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'kind' });
     expect(parseSearchFilters({ src: 'user' })).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'src' });
+  });
+  it('[D-085] 일치 방식 match = auto(기본) | contains — 모르는 값은 VALIDATION_FORMAT field match', () => {
+    expect(DICT_SEARCH_MATCH).toEqual(['auto', 'contains', 'name']);
+    expect(parseSearchFilters({ match: 'contains' })).toEqual({ ok: true, kind: 'all', src: 'all', match: 'contains' });
+    expect(parseSearchFilters({ match: '' })).toMatchObject({ ok: true, match: 'auto' });
+    expect(parseSearchFilters({ match: 'prefix' })).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'match' });
+  });
+});
+
+describe('[D-085] planSearch match=contains — 모델 화면 사전 탭 · 자동완성(목업 model.html 217 · 1659: 용어명 · 약어(대문자) 포함)', () => {
+  it('2글자도 포함 일치 — 이름 · 약어만(영문 · 설명 · 이음동의어 search_extra는 보지 않는다)', () => {
+    const p = planSearch('번호', { match: 'contains' });
+    expect(p).toEqual({
+      mode: 'contains', match: 'contains', q: '번호', countCap: SEARCH_COUNT_CAP,
+      anyOf: [[{ word: '번호', mode: 'contains', any: [{ col: 'name', op: 'ilike', pattern: '%번호%' }] }]],
+    });
+  });
+  it('약어 글자면 약어 열(대문자) 포함 · % _ 이스케이프', () => {
+    const p = planSearch('no', { match: 'contains' });
+    if (p.mode === 'all') throw new Error('모드');
+    expect(p.anyOf[0]![0]!.any).toEqual([{ col: 'name', op: 'ilike', pattern: '%no%' }, { col: 'abbr', op: 'ilike', pattern: '%NO%' }]);
+    const e = planSearch('1%_', { match: 'contains' });
+    if (e.mode === 'all') throw new Error('모드');
+    expect(e.anyOf[0]![0]!.any.map((m) => m.pattern)).toEqual(['%1\\%\\_%']);
+  });
+  it('여러 단어 = 붙여 쓴 검색어 또는 단어마다 AND — 모든 갈래 포함 일치 · search_extra 없음', () => {
+    const p = planSearch('고 번', { match: 'contains' });
+    if (p.mode === 'all') throw new Error('모드');
+    expect(p.anyOf.flat().map((c) => [c.word, c.mode, c.any.map((m) => m.col).join()])).toEqual([['고번', 'contains', 'name'], ['고', 'contains', 'name'], ['번', 'contains', 'name']]);
+  });
+  it('[TPG6F24-01] 초성만 입력해도 초성 열을 보지 않는다 — 이름 · 약어 포함만(목업 217 · 1659, 초성 검색은 auto에만)', () => {
+    const p = planSearch('ㄱㄱ', { match: 'contains' });
+    if (p.mode === 'all') throw new Error('모드');
+    expect(p.anyOf[0]).toEqual([{ word: 'ㄱㄱ', mode: 'contains', any: [{ col: 'name', op: 'ilike', pattern: '%ㄱㄱ%' }] }]);
+    expect(p.anyOf.flat().flatMap((c) => c.any.map((m) => m.col))).not.toContain('chosung');
+    // auto는 그대로 초성 열(사전 화면 회귀 없음)
+    const a = planSearch('ㄱㄱ');
+    if (a.mode === 'all') throw new Error('모드');
+    expect(a.anyOf[0]![0]!.any[0]!.col).toBe('chosung');
+  });
+  it('[TPG6F24-02] match=name — 이름 포함만(약어 · 초성 · search_extra 없음, 목업 1659 자동완성 · 1660 비슷한 용어)', () => {
+    const p = planSearch('cust', { match: 'name' });
+    expect(p).toEqual({
+      mode: 'contains', match: 'name', q: 'cust', countCap: SEARCH_COUNT_CAP,
+      anyOf: [[{ word: 'cust', mode: 'contains', any: [{ col: 'name', op: 'ilike', pattern: '%cust%' }] }]],
+    });
+    const c = planSearch('ㄱㄱ', { match: 'name' });
+    if (c.mode === 'all') throw new Error('모드');
+    expect(c.anyOf[0]![0]!.any).toEqual([{ col: 'name', op: 'ilike', pattern: '%ㄱㄱ%' }]);
+    const w = planSearch('고 no', { match: 'name' });
+    if (w.mode === 'all') throw new Error('모드');
+    expect(w.anyOf.flat().map((x) => x.any.map((m) => m.col).join())).toEqual(['name', 'name', 'name']);
+    expect(parseSearchFilters({ match: 'name' })).toEqual({ ok: true, kind: 'all', src: 'all', match: 'name' });
+  });
+  it('빈 검색은 전체 · match=auto는 지금 계획 그대로(사전 화면 회귀 없음)', () => {
+    expect(planSearch('', { match: 'contains' })).toEqual({ mode: 'all', countCap: null });
+    expect(planSearch('번호', { match: 'auto' })).toEqual(planSearch('번호'));
+    expect(planSearch('고객번호', { match: 'auto' })).toEqual(planSearch('고객번호'));
+    expect(planSearch('번호')).not.toHaveProperty('match');
   });
 });
 
@@ -294,6 +354,7 @@ describe('domain 상수와 같다(rules 사본 — worktree 접합 대비)', () 
     });
     expect(DICT_KINDS_RULE).toEqual(DICT_KINDS);
     expect(DICT_SRC_RULE).toEqual(DICT_SRC);
+    expect(DICT_SEARCH_MATCH_RULE).toEqual(DICT_SEARCH_MATCH);
   });
   it('커서는 Buffer base64url과 같은 글자(서버 · 브라우저 어디서 만들어도 같다)', () => {
     for (const k of [{ name: '고객번호', id: 'T-C00001' }, { name: 'a', id: 'b' }, { name: '1회섭취참고량😀', id: 'W-C0001' }]) {

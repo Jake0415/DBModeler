@@ -107,6 +107,47 @@ describe('[T-P2-102] 사전 검색 API', () => {
     for (const i of (await search({ q: '통상', limit: '200' })).items) expect(i.name.startsWith('통상'), i.name).toBe(true); // 설명으로 찾지 않는다
   });
 
+  it('[D-085] match=contains — 2글자도 용어명 · 약어(대문자) 포함 일치 · 80건 + 총건수 · 정확 → 앞부분 → 포함 순 · 설명으로 찾지 않음 · % 이스케이프', async () => {
+    const auto = await search({ q: '번호', kind: 'term', limit: '80' });
+    const p = await search({ q: '번호', kind: 'term', limit: '80', match: 'contains' });
+    expect(p.mode).toBe('contains');
+    expect(p.items).toHaveLength(80);
+    expect(p.total).toBeGreaterThan(auto.total); // 앞부분(auto)보다 많다 — ‘<n>건 중 80건’
+    for (const i of p.items) expect(i.name.includes('번호') || i.abbr.includes('번호'), i.name).toBe(true);
+    expect(p.items.some((i) => !i.name.startsWith('번호')), '이름 가운데 ‘번호’').toBe(true);
+    const firstMid = p.items.findIndex((i) => !i.name.startsWith('번호'));
+    expect(p.items.slice(firstMid).every((i) => !i.name.startsWith('번호'))).toBe(true); // 앞부분 → 포함 순
+    const ab = await search({ q: 'no', kind: 'term', limit: '200', match: 'contains' });
+    expect(ab.items.length).toBeGreaterThan(0);
+    for (const i of ab.items) expect(i.name.toUpperCase().includes('NO') || i.abbr.includes('NO'), i.abbr).toBe(true);
+    for (const i of (await search({ q: '통상', kind: 'term', limit: '200', match: 'contains' })).items) expect(i.name.includes('통상'), i.name).toBe(true); // 설명(search_extra)으로 찾지 않는다
+    expect((await search({ q: '%', kind: 'term', match: 'contains' })).total).toBe(0); // % 는 글자 그대로
+    const bad = await get('/search?q=%EB%B2%88%ED%98%B8&match=prefix');
+    expect(bad.status).toBe(400);
+    expect(bad.body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'match' });
+  });
+
+  it('[TPG6F24-01] match=contains에 초성만 입력하면 초성 열을 보지 않는다 — 이름 · 약어에 입력이 없는 용어는 안 나온다(초성 검색은 auto)', async () => {
+    const auto = await search({ q: 'ㄱㄱ', kind: 'term', limit: '200' });
+    expect(auto.total).toBeGreaterThan(0); // auto = 초성 앞부분(사전 화면 회귀 없음)
+    const p = await search({ q: 'ㄱㄱ', kind: 'term', limit: '200', match: 'contains' });
+    for (const i of p.items) expect(i.name.includes('ㄱㄱ') || i.abbr.includes('ㄱㄱ'), i.name).toBe(true);
+    expect(p.total).toBe(0);
+  });
+
+  it('[TPG6F24-02] match=name — 이름 포함만(약어만 맞는 용어 제외) · 정확 → 앞부분 → 포함 순', async () => {
+    const c = await search({ q: 'no', kind: 'term', limit: '200', match: 'contains' });
+    expect(c.items.some((i) => !i.name.toUpperCase().includes('NO')), '약어로만 맞는 용어(contains)').toBe(true);
+    const n = await search({ q: 'no', kind: 'term', limit: '200', match: 'name' });
+    for (const i of n.items) expect(i.name.toUpperCase().includes('NO'), `${i.name} ${i.abbr}`).toBe(true);
+    const p = await search({ q: '번호', kind: 'term', limit: '30', match: 'name' });
+    expect(p.mode).toBe('contains');
+    expect(p.items).toHaveLength(30);
+    for (const i of p.items) expect(i.name.includes('번호'), i.name).toBe(true);
+    const firstMid = p.items.findIndex((i) => !i.name.startsWith('번호'));
+    if (firstMid >= 0) expect(p.items.slice(firstMid).every((i) => !i.name.startsWith('번호'))).toBe(true);
+  });
+
   it('3글자 이상 = 부분 일치(mode contains — 이름 가운데 · 설명 · 약어)', async () => {
     const p = await search({ q: '섭취참고', kind: 'term' });
     expect(p.mode).toBe('contains');

@@ -57,7 +57,7 @@ export const keepWords = (q: string): string => q.split(' ').slice(0, SEARCH_WOR
 export function parseSearchQuery(raw: Record<string, unknown>): DictSearchQuery {
   const n = normalizeSearchQuery(one(raw, 'q'));
   if (!n.ok) throw fromRule(n);
-  const f = parseSearchFilters({ kind: one(raw, 'kind'), src: one(raw, 'src') });
+  const f = parseSearchFilters({ kind: one(raw, 'kind'), src: one(raw, 'src'), match: one(raw, 'match') });
   if (!f.ok) throw fromRule(f);
   const cursor = one(raw, 'cursor');
   // D-032 — 검색어가 있으면 순위 정렬이라 cursor(이름 · 종류 · id 키셋)가 순서를 담지 못한다: page로만 넘긴다
@@ -69,7 +69,8 @@ export function parseSearchQuery(raw: Record<string, unknown>): DictSearchQuery 
     after = dictCursorKey(page.after);
     if (!after) throw searchFail('VALIDATION_MALFORMED', 'cursor', '목록 위치(cursor)를 읽을 수 없습니다');
   }
-  return { plan: planSearch(keepWords(n.q)), kind: f.kind, src: f.src, page, after };
+  // D-085 — match=contains(모델 화면 사전 탭 · 자동완성)는 길이와 상관없이 이름 · 약어 포함 일치. auto는 지금 계획 그대로(사전 화면)
+  return { plan: planSearch(keepWords(n.q), { match: f.match }), kind: f.kind, src: f.src, page, after };
 }
 
 const ID_MAX = 64;

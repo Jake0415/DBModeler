@@ -76,6 +76,14 @@ describe('[T-P2-102] 사전 검색 입력 판정(parseSearchQuery)', () => {
     expect(parseSearchQuery({ kind: 'entity-term', src: 'common' })).toMatchObject({ kind: 'entity-term', src: 'common' });
   });
 
+  it('[D-085] match — 기본 auto(지금 계획 그대로) · contains = 2글자도 포함 일치 · 모르는 값 400 field match', () => {
+    expect(parseSearchQuery({ q: '번호' }).plan).toMatchObject({ mode: 'prefix' });
+    expect(parseSearchQuery({ q: '번호', match: 'auto' }).plan).toEqual(parseSearchQuery({ q: '번호' }).plan);
+    expect(parseSearchQuery({ q: '번호', match: 'contains' }).plan).toMatchObject({ mode: 'contains', match: 'contains', countCap: 1000 });
+    expect(errOf(() => parseSearchQuery({ match: 'prefix' })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'match' });
+    expect(errOf(() => parseSearchQuery({ match: ['contains', 'auto'] })).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'match' });
+  });
+
   it('같은 칸을 두 번 주면(배열) → 400 VALIDATION_MALFORMED field 그 칸', () => {
     expect(errOf(() => parseSearchQuery({ q: ['a', 'b'] })).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'q' });
   });

@@ -72,6 +72,7 @@ export class DictionaryController {
   @ApiQuery(DICT_OPS.search.params.q)
   @ApiQuery(DICT_OPS.search.params.kind)
   @ApiQuery(DICT_OPS.search.params.src)
+  @ApiQuery(DICT_OPS.search.params.match)
   @ApiQuery(DICT_OPS.search.params.page)
   @ApiQuery(DICT_OPS.search.params.limit)
   @ApiQuery(DICT_OPS.search.params.cursor)
