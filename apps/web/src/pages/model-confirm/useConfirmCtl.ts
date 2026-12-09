@@ -13,7 +13,7 @@ import { checkCounts, modelCheck, type ModelCheckPort } from './modelCheckPort';
 import { listVersions, type ModelVersionList, type ModelVersionSummary } from './modelVersionsPort';
 import type { ConfirmPanelName, ModelConfirmHost } from './types';
 import { useSnapView } from './useSnapView';
-import { fetchJudge, judgeBehind, judgeMapOf, overlayDoc } from './stdJudgePort';
+import { JUDGE_WAIT, fetchJudge, judgeBehind, judgeMapOf, judgeStateOf, overlayDoc, type JudgeList, type JudgeState } from './stdJudgePort';
 import { fixPkNn, pkNnOff } from './checkWrites';
 import { listAfterHidden, reviewDocKeyPrefix, useHiddenAt, versionsKey } from './hiddenGate';
 
@@ -35,6 +35,13 @@ export interface ConfirmCtl {
   items: ModelCheckItem[] | null;
   /** 표준 판정이 들어간 결과인가(투영 · 서버 422) — 아니면 표준 묶음 ‘표준 판정 준비 중’(G6F02) */
   judged: boolean;
+  /**
+   * 표준 판정 상태(TPG6F02-02) — ready = 지금 저장 순번과 맞고 끝까지 읽음(신청 가부에 씀) · pending = 따라오는 중 · failed = 읽지 못함 ·
+   * off = 판정을 읽지 않는 화면(작업본 없음 · 예시 · 사본). ready가 아니면 화면 표준 항목은 참고용(이전 판정)이다.
+   */
+  judgeState: JudgeState | 'off';
+  /** 판정을 지금 다시 읽는다(따라올 때까지 JUDGE_WAIT만큼) — 그 판정으로 계산한 검증 항목과 속성 통과 여부를 돌려준다 */
+  judgeNow(): Promise<JudgeNow>;
   block: number | null;
   hold: string | null;
   /** 세션 실시간 잠금 이유(TP2603w-01) — 없으면 null */
@@ -48,6 +55,15 @@ export interface ConfirmCtl {
   /** 신청 · 회수 뒤 다시 읽기 */
   refresh(): Promise<void>;
 }
+
+export interface JudgeNow {
+  state: JudgeState | 'off';
+  /** 그 판정으로 계산한 검증 항목 — 판정이 ready · off가 아니면 null */
+  items: ModelCheckItem[] | null;
+  /** 그 속성의 표준 판정이 통과인가(준수 · 신청 중 · 예외 · 비대상) */
+  passes(entityId: string, attrId: string): boolean;
+}
+const PASS: ReadonlySet<string> = new Set(['ok', 'req', 'ex', 'na']);
 
 /** 버전 목록 조회(결재함 모델 문서도 같은 캐시를 쓴다) */
 export async function fetchVersions(api: ApiClient, areaId: string, o: { fresh?: boolean } = {}): Promise<ModelVersionList> {
@@ -92,16 +108,20 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   });
   // G6F02: 표준 판정 = 서버 판정 투영(std-align 목록) — 저장 순번이 오를 때마다 다시 읽고, 투영이 따라오지 못했으면 잠시 뒤 다시(최대 40번)
   const seq = host.save.serverSeq;
+  const judgeOn = !!host.items && !host.demo && host.snap === null;
+  const judgeKey = useMemo(() => ['model-confirm-judge', host.areaId, host.ver, seq] as const, [host.areaId, host.ver, seq]);
   const jq = useQuery({
-    queryKey: ['model-confirm-judge', host.areaId, host.ver, seq],
+    queryKey: judgeKey,
     queryFn: () => fetchJudge(api, host.areaId, host.ver),
-    enabled: !!host.items && !host.demo && host.snap === null,
+    enabled: judgeOn,
     placeholderData: (prev) => prev,
     refetchInterval: (q) => (judgeBehind(q.state.data, seq) && q.state.dataUpdateCount < 40 ? 1500 : false),
   });
   const judgeList = jq.data ?? null;
+  // TPG6F02-02: 신청 가부에는 ready 판정만. 화면 표시는 끝까지 읽은 마지막 판정(만드는 중이 아니면)을 참고로 보여 준다 — 판정이 오면 행이 다시 그려진다(BH-model-453)
+  const judgeState: JudgeState | 'off' = !judgeOn ? 'off' : jq.isPending && !judgeList ? 'pending' : judgeStateOf(judgeList, seq);
   const judge = useMemo(
-    () => (judgeList && judgeList.head.state !== 'building' && host.items ? overlayDoc(judgeMapOf(judgeList.items), host.items) : null),
+    () => (judgeList && judgeList.head.state !== 'building' && judgeList.complete !== false && host.items ? overlayDoc(judgeMapOf(judgeList.items), host.items) : null),
     [judgeList, host.items],
   );
   const [panel, setPanel] = useState<ConfirmPanelName>(null);
@@ -109,8 +129,8 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   const [nonce, setNonce] = useState(0);
   // 603x: 문서가 바뀔 때만(host.items 객체가 바뀔 때) 다시 계산 — 같은 문서면 결과 재사용
   const portItems = useMemo(
-    () => (nonce >= 0 ? check({ areaId: host.areaId, ver: host.ver, items: host.items, judge }) : null),
-    [check, host.areaId, host.ver, host.items, nonce, judge],
+    () => (nonce >= 0 ? check({ areaId: host.areaId, ver: host.ver, items: host.items, judge, dbms: host.dbms ?? null }) : null),
+    [check, host.areaId, host.ver, host.items, nonce, judge, host.dbms],
   );
   // TP2603x-02: 422 항목은 제출한 리비전(host.items 객체)일 때만 — 편집으로 리비전이 바뀌면 최신 화면 검증
   const serverItems = server && server.rev === host.items ? server.items : null;
@@ -149,8 +169,33 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   const recheck = () => {
     setServerItems(null);
     setNonce((n) => n + 1);
-    return check({ areaId: host.areaId, ver: host.ver, items: host.items, judge });
+    return check({ areaId: host.areaId, ver: host.ver, items: host.items, judge, dbms: host.dbms ?? null });
   };
+  // 신청 직전 판정(TPG6F02-02 — 목업 1511: 패널과 제출 직전 판정이 같아야 한다): 지금 화면 값(영역 · 버전 · 순번 · 작업본)으로 다시 읽고,
+  // 따라오지 못했으면 잠깐 기다리며 다시(JUDGE_WAIT). 읽은 판정은 화면 캐시에도 넣어 패널이 같은 결과를 그린다.
+  const now = useRef({ host, judgeOn, judgeKey, check });
+  now.current = { host, judgeOn, judgeKey, check };
+  const judgeNow = useCallback(async (): Promise<JudgeNow> => {
+    const calc = (l: JudgeList | null, state: JudgeNow['state']): JudgeNow => {
+      const h = now.current.host;
+      const usable = state === 'ready' && l && h.items;
+      const map = usable ? overlayDoc(judgeMapOf(l.items), h.items!) : null;
+      const items = state === 'ready' || state === 'off' ? now.current.check({ areaId: h.areaId, ver: h.ver, items: h.items, judge: map, dbms: h.dbms ?? null }) : null;
+      return { state, items, passes: (e, a) => PASS.has((map?.byEnt?.[e]?.[a] ?? map?.attrs[a])?.s ?? '') };
+    };
+    if (!now.current.judgeOn) return calc(null, 'off');
+    let l: JudgeList | null = null;
+    let state: JudgeState = 'failed';
+    for (let i = 0; i < Math.max(1, JUDGE_WAIT.tries); i++) {
+      if (i > 0) await new Promise((r) => setTimeout(r, JUDGE_WAIT.ms));
+      const h = now.current.host;
+      l = await fetchJudge(api, h.areaId, h.ver).catch(() => null);
+      state = judgeStateOf(l, h.save.serverSeq);
+      if (l) qc.setQueryData(now.current.judgeKey, l);
+      if (state !== 'pending') break;
+    }
+    return calc(l, state);
+  }, [api, qc]);
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: versionsKey(host.areaId) });
   };
@@ -165,6 +210,8 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
     finalModel: sq.data ?? null,
     items,
     judged: !!judge || !!serverItems,
+    judgeState,
+    judgeNow,
     block: items ? checkCounts(items).block : null,
     hold: holdReason(host.save),
     lock,

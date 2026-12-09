@@ -107,8 +107,10 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
       setDefEdit(null);
     }
   };
+  // TPG6F02-07(목업 1262줄 ro = !canEdit()): 쓰기 손잡이가 없거나 지금 쓸 수 없으면(담당 범위 밖 · 잠금) [입력] · [예외…]를 숨긴다 — 쓰기 직전 가드는 그대로
+  const ro = !edit || !edit.writable();
   const row = (x: ModelCheckItem, i: number) => {
-    const act = rowAct(x, { areaId: h.areaId, ro: !edit, sOf });
+    const act = rowAct(x, { areaId: h.areaId, ro, sOf });
     return (
       <Fragment key={`${x.code}-${x.e}-${x.ai}-${i}`}>
         <tr>
@@ -188,6 +190,15 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
           )}
         </summary>
         {g === 'std' && !ctl.judged && <div className="caption muted">표준 판정 준비 중 — 확정 신청 때 서버가 다시 검사합니다</div>}
+        {g === 'std' && (ctl.judgeState === 'pending' || ctl.judgeState === 'failed') && (
+          <div className="caption muted" id="ck-judge-wait">
+            {ctl.judged ? '표준 판정을 다시 만드는 중 — 위 항목은 이전 판정입니다. ' : ''}
+            {ctl.judgeState === 'failed' ? '표준 판정을 읽지 못했습니다. ' : ''}최신 판정을 받기 전에는 확정 신청하지 않습니다.{' '}
+            <button type="button" className="linkbtn" id="ck-rejudge" onClick={() => void ctl.judgeNow()}>
+              다시 조회
+            </button>
+          </div>
+        )}
         {g === 'std' && k.block > 0 && (
           <div className="caption">
             <Link to={stdHref(h.areaId)}>표준 맞추기에서 한꺼번에</Link>

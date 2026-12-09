@@ -9,7 +9,7 @@
  *  ctl = useConfirmCtl(host). 603 시험은 고정 값(fixture host)으로 그린다.
  */
 import type * as Y from 'yjs';
-import type { ModelCheckItems } from './modelCheckPort';
+import type { CheckDbms, ModelCheckItems } from './modelCheckPort';
 
 /** 저장 상태 — 제출 직전 검사 · 보류 이유(목업 submitHold 2212줄) */
 export interface ModelSaveState {
@@ -62,6 +62,8 @@ export interface ModelConfirmHost {
   areaName: string;
   /** 지금 화면의 작업 버전 */
   ver: number;
+  /** 이 시스템의 DBMS — 화면 검증의 예약어 판정(서버와 같은 값, TPG6F02-03). 모르면 기본 정책 */
+  dbms?: CheckDbms | null;
   /** 지금 작업본(살아 있는 항목) — 화면 모델 검증 입력(603x). 문서가 바뀔 때만 새 객체(같은 객체면 검사 결과 재사용). 없으면 검증 규칙 준비 중 */
   items?: ModelCheckItems | null;
   /** 참조 사본을 뺀 엔터티 수 — 0이면 [확정 신청] 흐리게(BH-model-494) */

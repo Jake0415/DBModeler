@@ -6,7 +6,7 @@ import type * as Y from 'yjs';
 import type { Area, System } from '@neodb/api-client';
 import { liveItems } from '@neodb/model-doc';
 import type { SessionState } from '../model/collabPort';
-import type { ModelCheckItems } from './modelCheckPort';
+import type { CheckDbms, ModelCheckItems } from './modelCheckPort';
 import type { ConfirmEditHost, ConfirmPanelName, ModelConfirmHost, ModelSaveState } from './types';
 
 /** 세션 저장 상태 → 신청 보류 판정 입력(목업 submitHold 2212줄) */
@@ -98,6 +98,7 @@ export function confirmHostOf(i: HostInput): ModelConfirmHost {
     systemName: i.system.name,
     areaName: i.area.name,
     ver: i.area.version.ver,
+    dbms: (i.system.dbms as CheckDbms | undefined) ?? null,
     items: checkInputOf(i.doc, i.items),
     entityCount: i.entities.filter((e) => !e.ref).length,
     save: saveStateOf(i.state),

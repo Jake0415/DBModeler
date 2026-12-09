@@ -155,7 +155,8 @@ describe('신청 · 회수 결과', () => {
   });
   it('[BH-model-358][BH-model-359][BH-model-360][BH-model-362] 409 · 422 · 403 문구 · 다음 행동', () => {
     expect(submitOutcome(fail(409, 'CONFLICT_DUPLICATE', 'x', { docId: 'AP-2026-0020' }))).toMatchObject({ text: '이미 진행 중인 확정 신청 AP-2026-0020이 있습니다', refetch: true, settled: true });
-    expect(submitOutcome(fail(409, 'CONFLICT_DUPLICATE', 'x', { reason: 'idempotency_key_reused' }))).toMatchObject({ text: '이미 진행 중인 확정 신청이 있습니다' });
+    expect(submitOutcome(fail(409, 'CONFLICT_DUPLICATE', 'x', { reason: 'idempotency_key_reused' }))).toMatchObject({ text: '확정 신청하지 않았습니다. 같은 요청 키가 다른 내용에 쓰였습니다. 다시 신청하세요', settled: true });
+    expect(submitOutcome(fail(409, 'CONFLICT_DUPLICATE', 'x'))).toMatchObject({ text: '이미 진행 중인 확정 신청이 있습니다' });
     const items = [{ grp: 'name', code: 'DUP-PHYS', lvl: 'block', e: 'e1', en: '사원', ai: 'a12', a: '부서번호', msg: 'm' }];
     expect(submitOutcome(fail(422, 'VALIDATION_MODEL_CHECK', 'x', { block: 1, warn: 0, items }))).toEqual({ kind: 'toast', text: '제출 직전 재검사: 막음 1건 — 확정 신청할 수 없습니다. 모델 검증에서 확인하세요', action: 'check', items, refetch: false, settled: true });
     expect(submitOutcome(fail(409, 'CONFLICT_STALE_REVISION', 'x', { frozenSeq: 131 }))).toMatchObject({ text: '다른 탭에서 이 버전이 더 최근에 저장됐습니다 — 이 탭의 내용으로는 확정 신청하지 않았습니다. 새로고침해서 최신 내용을 확인하세요', action: 'reload' });

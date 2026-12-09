@@ -237,6 +237,9 @@ export function fakeVersions(me: Me | null, o: Partial<Pick<FakeVersions, 'versi
         }
       }
       if (fallback) return fallback(url, init);
+      // G6F02 수정 1: 표준 판정 투영(std-align) 기본 응답 — 최신 · 항목 없음(판정을 따로 주는 시험은 fallback으로)
+      if (path.startsWith('/api/v1/areas/') && path.endsWith('/std-align') && method === 'GET')
+        return { status: 200, body: { head: { state: 'fresh', basis: { srcSeq: 1_000_000_000 }, stale: false }, items: [], nextCursor: null } };
       return NOT_FOUND;
     },
   };

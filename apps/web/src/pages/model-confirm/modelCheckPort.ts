@@ -7,7 +7,7 @@
  */
 import { defaultCheckPolicy, modelInputRulesOf, type ModelCheckItem } from '@neodb/domain';
 import { toDdlExtra, type EntitySnap, type RelationSnap } from '@neodb/model-doc';
-import { modelCheck as rulesModelCheck, type ModelCheckModel, type StdJudgeMap } from '@neodb/rules';
+import { modelCheck as rulesModelCheck, type ModelCheckModel, type ModelCheckOptions, type StdJudgeMap } from '@neodb/rules';
 
 /** 검사할 작업본 — 살아 있는 항목(liveItems)만 */
 export interface ModelCheckItems {
@@ -21,7 +21,11 @@ export interface ModelCheckInput {
   items?: ModelCheckItems | null;
   /** 표준 판정(투영) — 없으면 표준 항목 없음 */
   judge?: StdJudgeMap | null;
+  /** 이 시스템의 DBMS(예약어 판정 — 서버 runModelCheck와 같은 값, TPG6F02-03). 없으면 기본 정책(Oracle) */
+  dbms?: CheckDbms | null;
 }
+/** rules modelCheck가 받는 DBMS 값(시스템 응답의 dbms 그대로) */
+export type CheckDbms = NonNullable<ModelCheckOptions['dbms']>;
 
 /** 지금 작업본의 검증 항목 — null = 검사할 작업본이 없음 */
 export type ModelCheckPort = (input: ModelCheckInput) => ModelCheckItem[] | null;
@@ -52,7 +56,7 @@ export function docOnlyItems(items: ModelCheckItems): ModelCheckItem[] {
 export const modelCheck: ModelCheckPort = (i) => {
   if (!i.items) return null;
   const model: ModelCheckModel = { entities: i.items.entities, relations: i.items.relations, extra: toDdlExtra(i.items) };
-  return [...rulesModelCheck(model, { policy: POLICY, judge: i.judge ?? null, phys: null, editing: true }).items, ...docOnlyItems(i.items)];
+  return [...rulesModelCheck(model, { policy: POLICY, judge: i.judge ?? null, phys: null, editing: true, ...(i.dbms ? { dbms: i.dbms } : {}) }).items, ...docOnlyItems(i.items)];
 };
 
 /** 정의 · 설명 기준(목업 drawCheck 아래 안내 — 비어 있음 · 이름과 같음 · n자 미만의 등급) */

@@ -144,6 +144,17 @@ describe('화면 모델 검증 포트(T-P2-603x — rules.modelCheck)', () => {
     fireEvent.click($('#confirm-btn')!);
     await waitFor(() => expect($('#pn-check')?.textContent).toContain('주문하다'));
   });
+  it('[BH-model-465][TPG6F02-09] 작업 패널(지운 항목)을 열어 둔 채 검증 패널 [관계 열기] — 작업 패널이 아니라 그 관계 패널이 보인다', async () => {
+    await open('/model?area=a1&trash', 'tmod', withRel());
+    await waitFor(() => expect($('#pn-work')).not.toBeNull());
+    await waitFor(() => expect($('#confirm-btn .cb-n')?.textContent).toBe('1'));
+    fireEvent.click($('#confirm-btn')!);
+    await waitFor(() => expect($('#pn-check')?.textContent).toContain('주문하다'));
+    fireEvent.click(screen.getByRole('button', { name: '관계 열기' }));
+    await waitFor(() => expect($<HTMLInputElement>('#rel-name')?.value).toBe('주문하다'));
+    expect($('#pn-check')).toBeNull();
+    expect($('#pn-work')).toBeNull();
+  });
   it('[TP2603x-02] 422 항목은 제출한 문서 리비전에만 — 같은 리비전이면 유지, 편집으로 리비전이 바뀌면 머리 배지 · #pn-check가 화면 검증 결과로', async () => {
     const fv = await open('/model?area=a1', 'tmod');
     const item = { grp: 'std', lvl: 'block', code: 'attrStd', msg: '표준 용어가 아닙니다', e: 'e-cust', en: '고객', a: '고객명', ai: 'a-cnm' };

@@ -7,7 +7,7 @@
  * - [확정 신청] = 제출 직전 검사(보류 → 차단 → 권한, 그사이 저장은 서버 expectedSeq) → modelVersionsSubmit(Idempotency-Key — 결과 모르면 같은 키, F-318)
  *   작업 완료 표시를 묻지 않는다(535). 서버가 고정 · 재검사 · 사본 · 해시를 문서에 남긴다(467 · 502).
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { STEP_NAME } from '../approvals/apprRules';
@@ -15,7 +15,8 @@ import { useApi } from '../../context';
 import { useIdempotency } from '../../lib/idempotency';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
-import { T, dupText, preSubmit, reqEnded, reqEndedText, reqLinks, reviewDupOf, submitOkText, submitOutcome, submitTarget } from './confirmRules';
+import { T, dupText, preSubmit, reqEnded, reqEndedText, reqLinks, reviewDupOf, submitOkText, submitOutcome, submitTarget, type ReqDoc } from './confirmRules';
+import { checkCounts } from './modelCheckPort';
 import { submitVersion } from './modelVersionsPort';
 import { useRequestToken } from './requestToken';
 import { fetchVersions, versionsKey, type ConfirmCtl } from './useConfirmCtl';
@@ -81,41 +82,64 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
     ctl.open(null);
     document.getElementById('confirm-btn')?.focus();
   };
+  // TPG6F02-04: 실행 잠금은 첫 조회 전에(렌더를 기다리지 않는 ref) · 요청 토큰도 그때 — 패널 닫힘 · 대상 바뀜이면 뒤 단계가 화면을 건드리지 않는다
+  const running = useRef(false);
+  // POST 직전 · 후속 조회 뒤에 보는 최신 화면 값(누른 순간의 값이 아니라)
+  const live = useRef({ ctl, dimWhy, links });
+  live.current = { ctl, dimWhy, links };
   const go = async () => {
-    if (busy || !why.trim()) return;
+    if (running.current || busy || !why.trim()) return;
     if (dimWhy) return toast(dimWhy, 'danger');
-    const pre = preSubmit({ hold: ctl.hold, block: ctl.block, access: ctl.access, lock: ctl.lock });
-    if (!pre.ok) {
-      toast(pre.text, 'danger', pre.open ? [{ label: '모델 검증 열기', fn: () => ctl.open('check') }] : undefined);
+    const refuse = (pre: Exclude<ReturnType<typeof preSubmit>, { ok: true }>) => {
+      toast(pre.text, 'danger', pre.open ? [{ label: '모델 검증 열기', fn: () => live.current.ctl.open('check') }] : undefined);
       if (pre.open) setProblem({ text: pre.text, action: 'check' });
-      return;
-    }
-    // 361: 신청 직전에 연결된 용어 신청 단계를 다시 읽는다 — 반려 · 회수면 신청하지 않음(목업 reqEnded)
-    if (docIds.length) {
-      const fresh = new Map<string, string | null>();
-      await Promise.all(
-        docIds.map(async (id) => {
-          const r = await api.call('approvalsGet', { path: { id } });
-          fresh.set(id, r.ok ? r.data.step : null);
-        }),
-      );
-      const ended = reqEnded(links, (id) => fresh.get(id));
-      if (ended.length) return toast(reqEndedText(ended), 'danger');
-    }
-    // TP2603-02: 경로 · expectedRev · expectedSeq가 같은 작업 버전에서 온 값일 때만 보낸다
-    const t = submitTarget(h, ctl.cur);
-    if (!t.ok) {
-      toast(t.text, 'danger');
-      await ctl.refresh();
-      return;
-    }
+    };
+    // 보류 · 권한 · 잠금(판정을 기다리지 않는 것) 먼저
+    const pre0 = preSubmit({ hold: ctl.hold, block: null, access: ctl.access, lock: ctl.lock });
+    if (!pre0.ok) return refuse(pre0);
+    running.current = true;
     const ticket = token.start();
-    // TP2603x-02: 422 항목을 묶을 제출 시점 문서 리비전
-    const rev = h.items;
-    const body = { expectedRev: t.expectedRev, expectedSeq: t.expectedSeq, title: `${h.systemName} › ${h.areaName} v${t.ver} 확정`, why: why.trim(), ...(cc.length ? { cc: [...cc] } : {}) };
     setBusy(true);
     setProblem(null);
     try {
+      // 359 · TPG6F02-02: 지금 순번의 끝까지 읽은 표준 판정으로만 — 없으면 신청하지 않고 다시 조회할 수 있게
+      const j = await ctl.judgeNow();
+      if (!ticket.current()) return;
+      if (j.state !== 'ready' && j.state !== 'off') {
+        toast(T.judgeWait, 'danger', [{ label: '모델 검증 열기', fn: () => live.current.ctl.open('check') }]);
+        setProblem({ text: T.judgeWait, action: 'check' });
+        return;
+      }
+      // 361 · TPG6F02-01: 연결된 용어 신청을 다시 읽는다 — 끝난 문서라도 항목 판정으로(그 용어 항목이 없고 판정이 통과면 막지 않음)
+      const linksNow = live.current.links;
+      const ids = [...new Set(linksNow.map((l) => l.docId))];
+      if (ids.length) {
+        const fresh = new Map<string, ReqDoc>();
+        await Promise.all(
+          ids.map(async (id) => {
+            const r = await api.call('approvalsGet', { path: { id } }).catch(() => null);
+            fresh.set(id, r?.ok ? { step: r.data.step, items: r.data.items } : null);
+          }),
+        );
+        if (!ticket.current()) return;
+        const ended = reqEnded(linksNow, (id) => fresh.get(id), (l) => j.passes(l.e, l.a));
+        if (ended.length) return toast(reqEndedText(ended), 'danger');
+      }
+      // POST 직전: 최신 대상 · 권한 · 저장 상태 · 막음으로 다시 확인(기다리는 사이 바뀌었으면 보내지 않는다)
+      const c = live.current.ctl;
+      if (live.current.dimWhy) return toast(live.current.dimWhy, 'danger');
+      const pre = preSubmit({ hold: c.hold, block: j.items ? checkCounts(j.items).block : 0, access: c.access, lock: c.lock });
+      if (!pre.ok) return refuse(pre);
+      // TP2603-02: 경로 · expectedRev · expectedSeq가 같은 작업 버전에서 온 값일 때만 보낸다
+      const t = submitTarget(c.host, c.cur);
+      if (!t.ok) {
+        toast(t.text, 'danger');
+        await c.refresh();
+        return;
+      }
+      // TP2603x-02: 422 항목을 묶을 제출 시점 문서 리비전
+      const rev = c.host.items;
+      const body = { expectedRev: t.expectedRev, expectedSeq: t.expectedSeq, title: `${h.systemName} › ${h.areaName} v${t.ver} 확정`, why: why.trim(), ...(cc.length ? { cc: [...cc] } : {}) };
       // R2-01: 보낸 신청은 끊지 않는다 — 응답(성공 · 실패 · 예외)을 받은 뒤에만 다시 읽는다
       let r: Awaited<ReturnType<typeof submitVersion>>;
       try {
@@ -124,13 +148,16 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
         if (!ticket.current()) return settleStale(t.areaId);
         throw e;
       }
+      const out = submitOutcome(r, { systemName: h.systemName });
+      // 키는 결과가 확정됐을 때만 버린다 — 응답을 받았으면 화면이 무효화됐어도(닫음 · 대상 바뀜) 같다. 결과 모름(네트워크 · 5xx · 처리 중 409)은 같은 키 유지
+      if (out.kind === 'ok') idem.settle(r);
+      else if (out.settled) idem.settle({ ok: true, status: 200 });
       // 무효화된 요청(닫음 · 대상 바뀜 · A → B → A 포함)은 화면에 반영하지 않는다
       if (!ticket.current()) return settleStale(t.areaId);
-      const out = submitOutcome(r, { systemName: h.systemName });
       if (out.kind === 'ok') {
-        idem.settle(r);
         // 357: ‘1단계 담당 n명에게’ — 새 문서의 지금 단계 담당 수(stepApprovers)
         const d = await api.call('approvalsGet', { path: { id: out.docId } }).catch(() => null);
+        if (!ticket.current()) return settleStale(t.areaId);
         const n = d?.ok ? (d.data.stepApprovers ?? null) : null;
         toast(submitOkText(out.docId, n), 'info');
         ctl.setServerItems(null);
@@ -140,21 +167,20 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
       }
       // 358: 그사이 같은 버전이 이미 신청됨(다른 탭) — 서버 응답에 문서 번호가 없어 버전 목록에서 찾아 알린다
       if (reviewDupOf(r)) {
-        idem.settle({ ok: true, status: 200 });
         const list = await fetchVersions(api, t.areaId, { fresh: true }).catch(() => null);
+        if (!ticket.current()) return settleStale(t.areaId);
         const now = list?.items.find((v) => v.ver === t.ver);
         toast(dupText(now?.state === 'review' ? now.docId : null), 'danger');
         await ctl.refresh();
         return;
       }
-      // 결과를 모르면(네트워크 · 5xx) 같은 키를 들고 있는다
-      if (out.settled) idem.settle({ ok: true, status: 200 });
-      const act = out.action === 'check' ? { label: '모델 검증 열기', fn: () => ctl.open('check') } : out.action === 'reload' ? { label: '새로고침', fn: () => (h.onReload ? h.onReload() : window.location.reload()) } : null;
+      const act = out.action === 'check' ? { label: '모델 검증 열기', fn: () => live.current.ctl.open('check') } : out.action === 'reload' ? { label: '새로고침', fn: () => (h.onReload ? h.onReload() : window.location.reload()) } : null;
       toast(out.text, 'danger', act ? [act] : undefined);
       if (out.items) ctl.setServerItems(out.items, rev);
       if (out.action) setProblem({ text: out.text, action: out.action });
       if (out.refetch) await ctl.refresh();
     } finally {
+      running.current = false;
       if (ticket.current()) setBusy(false);
     }
   };

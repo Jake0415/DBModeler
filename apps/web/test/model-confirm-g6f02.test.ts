@@ -67,7 +67,7 @@ describe('표준 판정 입력 — 서버 판정 투영 → StdJudgeMap(G6F02 ·
     expect(m.entities['e2']).toEqual({ req: false });
     expect(judgeMapOf([{ ...ROWS[0]!, gone: true }]).attrs['a1']).toEqual({ s: 'unreg', gone: true });
   });
-  it('[BH-model-327][BH-model-338] 문서 표시 즉시 반영 — s = ex + 사유 → 예외 · 사유 없으면 투영 그대로 · na · req + reqDoc · 엔터티 reqDoc → 신청 중', () => {
+  it('[BH-model-327][BH-model-338] 문서 표시 즉시 반영 — s = ex + 사유 → 예외 · 사유 없으면 투영 그대로 · na · 엔터티 reqDoc → 신청 중 / req + reqDoc는 덮지 않고 투영 판정 그대로(TPG6F02-01)', () => {
     const d = docOf();
     const items = liveItems(d);
     const m = overlayDoc(judgeMapOf(ROWS), items);
@@ -82,7 +82,7 @@ describe('표준 판정 입력 — 서버 판정 투영 → StdJudgeMap(G6F02 ·
       at.get('a3')!.set('reqDoc', 'AP-1');
     });
     const m2 = overlayDoc(judgeMapOf(ROWS), liveItems(d));
-    expect(m2.byEnt!['e1']).toEqual({ a1: { s: 'ex' }, a2: { s: 'na' }, a3: { s: 'req' } });
+    expect(m2.byEnt!['e1']).toEqual({ a1: { s: 'ex' }, a2: { s: 'na' }, a3: { s: 'ok' } });
     expect(m2.attrs['a1']).toEqual({ s: 'ex' });
   });
   it('투영이 따라오지 못했나 — 만드는 중 · 세대 대기 · 원본 순번 < 저장 순번이면 다시 읽음', () => {
@@ -237,12 +237,13 @@ describe('확정 신청 판정 — 문구(confirmRules)', () => {
     expect(r2).toMatchObject({ kind: 'toast', text: '서버 문구', refetch: true });
   });
   it('[BH-model-351][BH-model-361] 연결된 용어 신청 — s = req + reqDoc 속성 · 반려 · 회수만 끝남(모르는 문서는 세지 않음)', () => {
-    const L = reqLinks({ entities: [{ name: '고객', attrs: [{ name: '고객지비', s: 'req', reqDoc: 'AP-9' }, { name: '고객명', s: 'ok' }] }, { name: '참조', ref: {}, attrs: [{ name: 'x', s: 'req', reqDoc: 'AP-8' }] }] });
-    expect(L).toEqual([{ key: '고객.고객지비', docId: 'AP-9' }]);
-    expect(reqEnded(L, () => 'withdrawn')).toEqual(['고객.고객지비']);
-    expect(reqEnded(L, () => 'rejected')).toEqual(['고객.고객지비']);
-    expect(reqEnded(L, () => 'da')).toEqual([]);
-    expect(reqEnded(L, () => null)).toEqual([]);
+    const L = reqLinks({ entities: [{ id: 'e1', name: '고객', attrs: [{ id: 'a1', name: '고객지비', s: 'req', reqDoc: 'AP-9' }, { id: 'a2', name: '고객명', s: 'ok' }] }, { id: 'e9', name: '참조', ref: {}, attrs: [{ id: 'x', name: 'x', s: 'req', reqDoc: 'AP-8' }] }] });
+    expect(L).toEqual([{ key: '고객.고객지비', docId: 'AP-9', e: 'e1', a: 'a1', name: '고객지비' }]);
+    const no = () => false;
+    expect(reqEnded(L, () => ({ step: 'withdrawn' }), no)).toEqual(['고객.고객지비(AP-9 회수됨)']);
+    expect(reqEnded(L, () => ({ step: 'rejected' }), no)).toEqual(['고객.고객지비(AP-9 반려됨)']);
+    expect(reqEnded(L, () => ({ step: 'da' }), no)).toEqual([]);
+    expect(reqEnded(L, () => null, no)).toEqual([]);
     expect(reqEndedText(['고객.고객지비'])).toBe('용어 신청이 반려·회수된 속성 1건이 있습니다(고객.고객지비) — 표준 맞추기에서 다시 맞춘 뒤 신청하세요');
     expect(reqLinks(null)).toEqual([]);
   });
@@ -394,7 +395,7 @@ describe('확정 신청 패널 — 참조자 · 연결된 용어 신청 · 흐�
   }
   it('[BH-model-353][BH-model-354][BH-model-355][BH-model-357] 참조자 기본 칩 · [+ 참조자] 고르기 · 칩 빼기 · 신청 본문 cc · 알림 ‘1단계 담당 n명에게’', async () => {
     const d = clean();
-    const f = fakeVersions(meOf('tmod'), { versions: [{ ver: 4, state: 'edit', rev: 4, baseVer: 3, snapshot: null, docId: null, freeze: null } as never] }, judgeServer({ docs: { 'AP-REQ-9': 'da' } }));
+    const f = fakeVersions(meOf('tmod'), { versions: [{ ver: 4, state: 'edit', rev: 4, baseVer: 3, snapshot: null, docId: null, freeze: null } as never] }, judgeServer({ docs: { 'AP-REQ-9': 'da' }, rows: [{ itemId: 'a1', kind: 'attr', entityId: 'e1', st: 'req', code: 'T-WAIT', cand: null, s: 'req', gone: false, xt: null }] }));
     await openConfirm(f, { items: liveItems(d) });
     await waitFor(() => expect(document.querySelectorAll('#cf-ccl [data-cc]')).toHaveLength(1));
     expect($('#cf-ccl')!.textContent).toContain('시험 기관 담당자');
@@ -421,13 +422,13 @@ describe('확정 신청 패널 — 참조자 · 연결된 용어 신청 · 흐�
   });
   it('[BH-model-361] 신청 직전 연결된 용어 신청이 회수됨 — 신청하지 않고 토스트', async () => {
     const d = clean();
-    const f = fakeVersions(meOf('tmod'), {}, judgeServer({ docs: { 'AP-REQ-9': 'withdrawn' } }));
+    const f = fakeVersions(meOf('tmod'), {}, judgeServer({ docs: { 'AP-REQ-9': 'withdrawn' }, rows: [{ itemId: 'a1', kind: 'attr', entityId: 'e1', st: 'comb', code: 'T-ENDED', cand: null, s: 'comb', gone: false, xt: null }] }));
     await openConfirm(f, { items: liveItems(d) });
     fireEvent.change($('#cf-why')!, { target: { value: '사유' } });
     await act(async () => {
       fireEvent.click($('#cf-go')!);
     });
-    await waitFor(() => expect(toastText()).toContain('용어 신청이 반려·회수된 속성 1건이 있습니다(고객.고객지비) — 표준 맞추기에서 다시 맞춘 뒤 신청하세요'));
+    await waitFor(() => expect(toastText()).toContain('용어 신청이 반려·회수된 속성 1건이 있습니다(고객.고객지비(AP-REQ-9 회수됨)) — 표준 맞추기에서 다시 맞춘 뒤 신청하세요'));
     expect(sentOf(f, 'POST', `/api/v1/areas/${AREA}/versions/4/submit`)).toHaveLength(0);
   });
   it('[BH-model-362][D-070] 권한이 빠짐(역할 회수 잠금) — [확정 신청] 흐리게(aria-disabled) · 사유가 있으면 눌림 · 누르면 ‘확정 신청 권한이 없습니다 …’ · 요청 없음', async () => {

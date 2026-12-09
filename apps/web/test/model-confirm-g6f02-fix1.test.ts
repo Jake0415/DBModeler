@@ -1,0 +1,275 @@
+// @vitest-environment jsdom
+// T-P2-G6F02 수정 1(리뷰 TPG6F02-01 ~ 05 · 07) — 표준 판정은 검증된 항목 판정으로 · 지금 순번의 끝까지 읽은 판정만 신청 가부에 ·
+// 시스템 DBMS 예약어 · 연속 클릭/늦은 응답 · 처리 중 409는 같은 키 유지 · 편집할 수 없으면 [입력] · [예외…] 숨김
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import * as Y from 'yjs';
+import type { ApiClient } from '@neodb/api-client';
+import { addEntity, liveItems, transactAtomic } from '@neodb/model-doc';
+import { meOf } from './fixtures';
+import { renderConfirm } from './modelConfirmHarness';
+import { AREA, fakeVersions, sentOf, type FakeVersions } from './modelVersionsServer';
+import type { Responder } from './render';
+import type { ConfirmEditHost, ModelConfirmHost } from '../src/pages/model-confirm/types';
+import { JUDGE_WAIT, fetchJudge, judgeMapOf, judgeStateOf, overlayDoc, type JudgeList, type JudgeRow } from '../src/pages/model-confirm/stdJudgePort';
+import { modelCheck } from '../src/pages/model-confirm/modelCheckPort';
+import { T, reqEnded, reqLinks, submitOutcome } from '../src/pages/model-confirm/confirmRules';
+
+afterEach(() => {
+  cleanup();
+  JUDGE_WAIT.tries = 4;
+  JUDGE_WAIT.ms = 1500;
+});
+
+const $ = <E extends HTMLElement = HTMLElement>(s: string) => document.querySelector<E>(s);
+const toastText = () => [...document.querySelectorAll('#toasts [role]')].map((t) => t.textContent ?? '').join(' | ');
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+const SUBMIT = `/api/v1/areas/${AREA}/versions/4/submit`;
+
+/** 막음 없는 문서 — 고객(고객번호 PK · 고객지비 s = req + reqDoc) */
+function docOf(o: { phys?: string; col?: string } = {}): Y.Doc {
+  const d = new Y.Doc();
+  transactAtomic(d, (w) => {
+    addEntity(w, {
+      id: 'e1', name: '고객', phys: o.phys ?? 'TB_CUST', desc: '서비스를 쓰는 고객 정보',
+      attrs: [
+        { id: 'a1', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10, pk: true, nn: true, desc: '고객을 구별하는 번호' },
+        { id: 'a2', name: '고객지비', phys: o.col ?? 'CUST_ZB', type: 'V', len: 10, desc: '신청 중 용어로 준수에 들어간 속성', s: 'req', reqDoc: 'REQ-1' },
+      ],
+    });
+  });
+  return d;
+}
+const row = (itemId: string, s: JudgeRow['s'], o: Partial<JudgeRow> = {}): JudgeRow => ({ itemId, kind: 'attr', entityId: 'e1', st: s, code: 'X', cand: null, s, gone: false, xt: null, ...o });
+const OK_ROWS = [row('a1', 'ok'), row('a2', 'req')];
+const list = (rows: JudgeRow[], head: Partial<JudgeList['head']> = {}, o: Partial<JudgeList> = {}): JudgeList => ({ head: { state: 'fresh', basis: { srcSeq: 128 }, stale: false, ...head }, items: rows, nextCursor: null, complete: true, ...o });
+
+interface Srv { rows?: JudgeRow[]; head?: Partial<JudgeList['head']>; fail?: boolean; docs?: Record<string, { step: string; items?: Array<{ kind: string; name: string; status: string }> }>; docGate?: Promise<void>; hits?: { judge: number } }
+function server(s: Srv = {}): Responder {
+  return async (url) => {
+    const u = new URL(url, 'http://x');
+    if (u.pathname === `/api/v1/areas/${AREA}/versions/4/std-align`) {
+      if (s.hits) s.hits.judge++;
+      return s.fail ? { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } } : { status: 200, body: { head: { state: 'fresh', basis: { srcSeq: 128 }, stale: false, ...s.head }, items: s.rows ?? OK_ROWS, nextCursor: null } };
+    }
+    if (u.pathname === `/api/v1/areas/${AREA}/cc-candidates`) return { status: 200, body: { items: [], defaultIds: [] } };
+    const m = /^\/api\/v1\/approvals\/([^/]+)$/.exec(u.pathname);
+    if (m) {
+      if (s.docGate) await s.docGate;
+      const d = s.docs?.[m[1]!];
+      return d ? { status: 200, body: { id: m[1], type: 'dict', step: d.step, items: d.items ?? [], stepApprovers: 2 } } : { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
+    }
+    return { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
+  };
+}
+async function openConfirm(f: FakeVersions, host: Partial<ModelConfirmHost>) {
+  renderConfirm(meOf('tmod', '2026-12-08'), f.responder, { host });
+  await settle();
+  fireEvent.click($('#open-confirm')!);
+  await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
+  await settle();
+}
+const typeWhy = (why = '인사 테이블 추가에 따른 확정') => fireEvent.change($('#cf-why')!, { target: { value: why } });
+const clickGo = async () => {
+  await act(async () => {
+    fireEvent.click($('#cf-go')!);
+  });
+  await settle();
+};
+const posts = (f: FakeVersions) => sentOf(f, 'POST', SUBMIT);
+
+describe('[TPG6F02-01] 표준 판정은 검증된 항목 판정으로 — 문서 번호만으로 덮지 않는다', () => {
+  it('[BH-model-326] s = req + reqDoc가 있어도 최신 투영이 unreg · comb면 막음 항목을 숨기지 않는다 / 투영이 req면 신청 중', () => {
+    const items = liveItems(docOf());
+    const bad = overlayDoc(judgeMapOf([row('a1', 'ok'), row('a2', 'unreg', { code: 'W-UNREG' })]), items);
+    expect(bad.byEnt!['e1']!['a2']).toEqual({ s: 'unreg' });
+    expect(modelCheck({ areaId: AREA, ver: 4, items, judge: bad })!.filter((x) => x.grp === 'std' && x.ai === 'a2').map((x) => [x.code, x.lvl])).toEqual([['attrStd', 'block']]);
+    const good = overlayDoc(judgeMapOf(OK_ROWS), items);
+    expect(modelCheck({ areaId: AREA, ver: 4, items, judge: good })!.filter((x) => x.grp === 'std')).toEqual([]);
+  });
+  it('[BH-model-361] 연결 문서가 끝났어도(반려 · 회수) 그 용어 항목이 없고 판정이 통과(같은 용어의 유효한 신청)면 막지 않는다 — 항목이 있거나 판정이 통과가 아니면 막는다', () => {
+    const links = reqLinks(liveItems(docOf()));
+    expect(links).toEqual([{ key: '고객.고객지비', docId: 'REQ-1', e: 'e1', a: 'a2', name: '고객지비' }]);
+    const wd = (items: Array<{ kind: string; name: string; status: string }>) => () => ({ step: 'withdrawn', items });
+    const pass = () => true, fail = () => false;
+    // 그 용어 항목 없음 + 판정 통과 → 막지 않음
+    expect(reqEnded(links, wd([{ kind: 'word', name: '지비', status: 'pending' }]), pass)).toEqual([]);
+    // 그 용어 항목 없음 + 판정 통과 아님 → 막음
+    expect(reqEnded(links, wd([{ kind: 'word', name: '지비', status: 'pending' }]), fail)).toEqual(['고객.고객지비(REQ-1 회수됨)']);
+    // 그 용어 항목이 그 문서에 있음 → 문서가 끝났으면 막음(판정이 낡아 통과여도)
+    expect(reqEnded(links, wd([{ kind: 'term', name: '고객지비', status: 'pending' }]), pass)).toEqual(['고객.고객지비(REQ-1 회수됨)']);
+    // 문서는 진행 중이지만 그 용어 항목만 반려 → 막음
+    expect(reqEnded(links, () => ({ step: 'da', items: [{ kind: 'term', name: '고객지비', status: 'rejected' }] }), pass)).toEqual(['고객.고객지비(REQ-1 반려됨)']);
+    // 진행 중 · 열람 불가(모름) → 세지 않음(서버 재검사가 기준)
+    expect(reqEnded(links, () => ({ step: 'da', items: [{ kind: 'term', name: '고객지비', status: 'pending' }] }), fail)).toEqual([]);
+    expect(reqEnded(links, () => null, fail)).toEqual([]);
+  });
+});
+
+describe('[TPG6F02-02] 지금 순번의 끝까지 읽은 판정만 신청 가부에 쓴다', () => {
+  it('판정 상태 — 최신 · 완전 = ready / 이전 순번 · stale · 만드는 중 = pending / 읽기 실패 · 끝까지 못 읽음 = failed', () => {
+    expect(judgeStateOf(list(OK_ROWS), 128)).toBe('ready');
+    expect(judgeStateOf(list(OK_ROWS, { basis: { srcSeq: 130 } }), 128)).toBe('ready');
+    expect(judgeStateOf(list(OK_ROWS, { basis: { srcSeq: 127 } }), 128)).toBe('pending');
+    expect(judgeStateOf(list(OK_ROWS, { stale: true }), 128)).toBe('pending');
+    expect(judgeStateOf(list(OK_ROWS, { state: 'stale' }), 128)).toBe('pending');
+    expect(judgeStateOf(list([], { state: 'building', basis: null, stale: true }), 128)).toBe('pending');
+    expect(judgeStateOf(list(OK_ROWS, { basis: null }), 128)).toBe('pending');
+    expect(judgeStateOf(null, 128)).toBe('failed');
+    expect(judgeStateOf(list(OK_ROWS, {}, { complete: false }), 128)).toBe('failed');
+  });
+  it('20쪽 뒤에도 커서가 남으면 끝까지 읽지 못한 것(complete = false)', async () => {
+    let n = 0;
+    const api = { request: vi.fn(async () => ({ ok: true, status: 200, data: { head: { state: 'fresh', basis: { srcSeq: 128 }, stale: false }, items: [row(`x${n++}`, 'ok')], nextCursor: 'more' } })) } as unknown as ApiClient;
+    const l = await fetchJudge(api, AREA, 4);
+    expect([l?.complete, l?.items.length]).toEqual([false, 20]);
+    expect(judgeStateOf(l, 128)).toBe('failed');
+  });
+  it('[BH-model-359] 판정을 읽지 못하면 신청하지 않는다 — 안내 + 검증 패널에 [다시 조회]', async () => {
+    const f = fakeVersions(meOf('tmod'), {}, server({ fail: true }));
+    await openConfirm(f, { items: liveItems(docOf()) });
+    typeWhy();
+    await clickGo();
+    await waitFor(() => expect(toastText()).toContain(T.judgeWait));
+    expect(posts(f)).toHaveLength(0);
+    fireEvent.click($('#open-check')!);
+    await waitFor(() => expect($('#pn-check')).not.toBeNull());
+    expect($('#ck-rejudge')).not.toBeNull();
+  });
+  it('이전 순번 판정(막음 없음으로 보임)으로 신청을 열지 않는다 — 따라올 때까지 다시 읽고, 끝내 안 오면 신청하지 않음', async () => {
+    JUDGE_WAIT.tries = 2;
+    JUDGE_WAIT.ms = 5;
+    const hits = { judge: 0 };
+    const f = fakeVersions(meOf('tmod'), {}, server({ head: { basis: { srcSeq: 100 } }, hits }));
+    await openConfirm(f, { items: liveItems(docOf()) });
+    typeWhy();
+    const before = hits.judge;
+    await clickGo();
+    await waitFor(() => expect(toastText()).toContain(T.judgeWait));
+    expect(hits.judge).toBeGreaterThanOrEqual(before + 2);
+    expect(posts(f)).toHaveLength(0);
+  });
+  it('최신 판정에 표준 막음이 있으면 신청하지 않고 ‘제출 직전 재검사: 막음 1건’ / 막음이 없으면 신청', async () => {
+    const s: Srv = { rows: [row('a1', 'ok'), row('a2', 'unreg')], docs: { 'REQ-1': { step: 'da', items: [{ kind: 'term', name: '고객지비', status: 'pending' }] } } };
+    const f = fakeVersions(meOf('tmod'), {}, server(s));
+    await openConfirm(f, { items: liveItems(docOf()) });
+    typeWhy();
+    await clickGo();
+    await waitFor(() => expect(toastText()).toContain('제출 직전 재검사: 막음 1건'));
+    expect(posts(f)).toHaveLength(0);
+    s.rows = OK_ROWS;
+    await clickGo();
+    await waitFor(() => expect(posts(f)).toHaveLength(1));
+  });
+});
+
+describe('[TPG6F02-03] 화면 검사도 이 시스템의 DBMS로(서버와 같은 예약어 판정)', () => {
+  const blocks = (phys: string, dbms?: ModelConfirmHost['dbms']) =>
+    modelCheck({ areaId: AREA, ver: 4, items: liveItems(docOf({ col: phys })), judge: overlayDoc(judgeMapOf(OK_ROWS), liveItems(docOf({ col: phys }))), ...(dbms ? { dbms } : {}) })!
+      .filter((x) => x.code === 'attrRule' && x.ai === 'a2')
+      .map((x) => x.lvl);
+  it('PostgreSQL 시스템 — ROWNUM은 통과 · LIMIT는 막음 / Oracle 시스템은 반대', () => {
+    expect(blocks('ROWNUM', 'PostgreSQL')).toEqual([]);
+    expect(blocks('LIMIT', 'PostgreSQL')).toEqual(['block']);
+    expect(blocks('ROWNUM', 'Oracle')).toEqual(['block']);
+    expect(blocks('LIMIT', 'Oracle')).toEqual([]);
+    // DBMS를 모르면 기본 정책(Oracle)
+    expect(blocks('ROWNUM')).toEqual(['block']);
+  });
+});
+
+describe('[TPG6F02-04] 연속 클릭 · 늦은 응답', () => {
+  it('연결 문서 조회를 기다리는 동안 두 번 눌러도 POST는 한 번', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const s: Srv = { docs: { 'REQ-1': { step: 'da', items: [{ kind: 'term', name: '고객지비', status: 'pending' }] } } };
+    const f = fakeVersions(meOf('tmod'), {}, server(s));
+    await openConfirm(f, { items: liveItems(docOf()) });
+    typeWhy();
+    s.docGate = gate;
+    await act(async () => {
+      fireEvent.click($('#cf-go')!);
+      fireEvent.click($('#cf-go')!);
+    });
+    await settle();
+    expect(posts(f)).toHaveLength(0);
+    release();
+    await waitFor(() => expect(posts(f)).toHaveLength(1));
+    await settle();
+    expect(posts(f)).toHaveLength(1);
+  });
+  it('조회를 기다리는 동안 패널을 닫으면 보내지 않는다 — 늦은 응답이 알림을 띄우지 않음', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const s: Srv = { docs: { 'REQ-1': { step: 'withdrawn', items: [{ kind: 'term', name: '고객지비', status: 'pending' }] } } };
+    const f = fakeVersions(meOf('tmod'), {}, server(s));
+    await openConfirm(f, { items: liveItems(docOf()) });
+    typeWhy();
+    s.docGate = gate;
+    await act(async () => {
+      fireEvent.click($('#cf-go')!);
+    });
+    fireEvent.click(screen.getByRole('button', { name: '취소' }));
+    await waitFor(() => expect($('#pn-confirm')).toBeNull());
+    release();
+    await settle();
+    await settle();
+    expect(posts(f)).toHaveLength(0);
+    expect(toastText()).not.toContain('용어 신청이 반려·회수된');
+  });
+});
+
+describe('[TPG6F02-05] 409 CONFLICT_DUPLICATE 사유 나누기(F-318)', () => {
+  const fail = (detail?: unknown) => ({ ok: false as const, status: 409, error: { code: 'CONFLICT_DUPLICATE', message: 'x', ...(detail === undefined ? {} : { detail }) } as never });
+  it('처리 중 = 같은 키 유지(settled false) + 안내 / 키 재사용 = 새 키 / 문서 번호 = 이미 진행 중', () => {
+    expect(submitOutcome(fail({ reason: 'idempotency_in_progress' }))).toMatchObject({ text: T.inProgress, settled: false, refetch: false });
+    expect(submitOutcome(fail({ reason: 'idempotency_key_reused' }))).toMatchObject({ text: T.keyReused, settled: true });
+    expect(submitOutcome(fail({ docId: 'AP-2026-0020' }))).toMatchObject({ text: '이미 진행 중인 확정 신청 AP-2026-0020이 있습니다', settled: true, refetch: true });
+  });
+  it('응답 유실 → 처리 중 409 → 같은 키로 다시 → 원래 결과(201)', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await openConfirm(f, {});
+    typeWhy();
+    f.queue.submit = ['network', { status: 409, body: { code: 'CONFLICT_DUPLICATE', message: 'x', detail: { reason: 'idempotency_in_progress' } } }];
+    await clickGo();
+    await waitFor(() => expect(posts(f)).toHaveLength(1));
+    await clickGo();
+    await waitFor(() => expect(toastText()).toContain(T.inProgress));
+    expect($('#pn-confirm')).not.toBeNull();
+    await clickGo();
+    await waitFor(() => expect(toastText()).toContain('확정 신청 AP-2026-0031'));
+    const keys = posts(f).map((p) => p.headers.get('idempotency-key'));
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys).size).toBe(1);
+  });
+});
+
+describe('[TPG6F02-07] 편집할 수 없으면 [입력] · [예외…]를 숨긴다(목업 1262 ~ 1269 !canEdit)', () => {
+  it('[BH-model-453] 쓰기 손잡이가 있어도 지금 쓸 수 없으면(담당 범위 밖 · 잠금) 두 동작이 없다 — [고치기] 링크는 그대로', async () => {
+    const d = new Y.Doc();
+    transactAtomic(d, (w) => {
+      addEntity(w, {
+        id: 'e1', name: '고객', phys: 'TB_CUST', desc: '',
+        attrs: [
+          { id: 'a1', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10, pk: true, nn: true, desc: '고객을 구별하는 번호' },
+          { id: 'a2', name: '고객가나', phys: 'CUST_GN', type: 'V', len: 10, desc: '표준이 아닌 시험 속성' },
+        ],
+      });
+    });
+    const edit = (writable: boolean): ConfirmEditHost => ({ doc: d, guard: () => writable, writable: () => writable, edited: vi.fn() });
+    const srv = () => fakeVersions(meOf('tmod'), {}, server({ rows: [row('a1', 'ok'), row('a2', 'unreg', { code: 'W-UNREG' })] }));
+    renderConfirm(meOf('tmod', '2026-12-08'), srv().responder, { host: { items: liveItems(d), edit: edit(false) } });
+    await settle();
+    fireEvent.click($('#open-check')!);
+    await waitFor(() => expect($('details[data-g="std"] table[aria-label="표준이 아닌 속성"]')).not.toBeNull());
+    expect(screen.queryByRole('button', { name: '입력' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '예외…' })).toBeNull();
+    expect(screen.getAllByRole('link', { name: '고치기' }).length).toBeGreaterThan(0);
+    cleanup();
+    renderConfirm(meOf('tmod', '2026-12-08'), srv().responder, { host: { items: liveItems(d), edit: edit(true) } });
+    await settle();
+    fireEvent.click($('#open-check')!);
+    await waitFor(() => expect(screen.queryByRole('button', { name: '예외…' })).not.toBeNull());
+    expect(screen.queryByRole('button', { name: '입력' })).not.toBeNull();
+  });
+});

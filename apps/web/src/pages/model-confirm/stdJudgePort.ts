@@ -1,9 +1,10 @@
 /**
  * 화면 모델 검증의 표준 판정 입력(T-P2-G6F02 · 조정자 판정 msg_e4726b63b1fb) — 서버 판정 투영(std-align 목록 GET)을 StdJudgeMap으로 바꿔
  * modelCheck judge로 넘긴다. 화면에 사전이 없어 rules stdJudge를 직접 부르지 않는다(D-048 — 판정은 서버 투영이 원본).
- * 문서의 표준 표시는 즉시 반영한다(투영이 다시 만들어지기 전에도 — 목업 modelCheck가 a.s를 그대로 쓰듯): 속성 s = ex + 사유 → 예외 · s = na → 비대상 ·
- * s = req + reqDoc → 신청 중, 엔터티 reqDoc → 용어 신청 중(목업 e.st).
- * 투영이 없거나(실패 · 처음 만드는 중) 읽지 못하면 null — 표준 묶음은 ‘표준 판정 준비 중’(목업에 없는 상태 — 보고).
+ * 문서의 표준 표시 가운데 문서만으로 확정되는 것은 즉시 반영한다(투영이 다시 만들어지기 전에도): 속성 s = ex + 사유 → 예외 · s = na → 비대상 ·
+ * 엔터티 reqDoc → 용어 신청 중(목업 e.st — 물리명이 없으면 어느 쪽이든 막음, 이유 문구만 다름).
+ * s = req + reqDoc(용어 신청 연결)는 덮지 않는다(TPG6F02-01 · D-057) — 서버가 그 문서의 항목(종류 · 이름 · 반려)을 확인한 투영 판정을 그대로 쓴다.
+ * 신청 가부에는 지금 저장 순번과 맞고 끝까지 읽은 판정만 쓴다(judgeStateOf — TPG6F02-02). 그 밖은 ‘판정 없음’(다시 조회).
  */
 import type { ApiClient, ApiResult } from '@neodb/api-client';
 import type { StdAttrJudge, StdJudgeMap } from '@neodb/rules';
@@ -25,6 +26,8 @@ export interface JudgeList {
   head: { state: 'building' | 'fresh' | 'stale' | 'failed'; basis: { srcSeq: number | null } | null; stale: boolean };
   items: JudgeRow[];
   nextCursor: string | null;
+  /** 끝까지 읽었나 — 쪽 한도(20쪽) 뒤에도 커서가 남으면 false(TPG6F02-02) */
+  complete?: boolean;
 }
 
 const own = <T>(): Record<string, T> => Object.create(null) as Record<string, T>;
@@ -49,7 +52,7 @@ export function judgeMapOf(rows: readonly JudgeRow[]): StdJudgeMap {
   return { attrs, entities, byEnt };
 }
 
-/** 문서 표시를 판정 위에 덮는다 — 예외(사유 있음) · 비대상은 바로, 엔터티 용어 신청 연결은 신청 중으로 */
+/** 문서 표시를 판정 위에 덮는다 — 예외(사유 있음) · 비대상만 바로. 용어 신청 연결(req)은 투영 판정 그대로(TPG6F02-01) */
 export function overlayDoc(map: StdJudgeMap, items: ModelCheckItems): StdJudgeMap {
   const byEnt = own<Record<string, StdAttrJudge>>();
   const attrs = own<StdAttrJudge>();
@@ -62,8 +65,7 @@ export function overlayDoc(map: StdJudgeMap, items: ModelCheckItems): StdJudgeMa
     const out = own<StdAttrJudge>();
     for (const a of e.attrs) {
       const base = src?.[a.id] ?? map.attrs[a.id];
-      // 신청 중 연결(s = req + reqDoc)도 문서 표시대로 — 반려 · 회수는 신청 직전 확인(ConfirmPanel reqEnded)과 서버 재검사가 막는다
-      const mark: StdAttrJudge['s'] | null = a.s === 'ex' && a.exReason?.trim() ? 'ex' : a.s === 'na' ? 'na' : a.s === 'req' && a.reqDoc ? 'req' : null;
+      const mark: StdAttrJudge['s'] | null = a.s === 'ex' && a.exReason?.trim() ? 'ex' : a.s === 'na' ? 'na' : null;
       const j: StdAttrJudge | undefined = mark ? { s: mark } : base;
       if (!j) continue;
       out[a.id] = j;
@@ -82,7 +84,19 @@ export function judgeBehind(l: JudgeList | null | undefined, serverSeq: number):
   return seq != null && seq < serverSeq;
 }
 
-/** 투영 목록 전체(최대 20쪽) — 읽지 못하거나 투영이 실패면 null */
+/** 판정 상태 — ready만 신청 가부에 쓴다. pending = 따라오는 중(다시 읽으면 됨) · failed = 읽지 못함 · 끝까지 못 읽음 */
+export type JudgeState = 'ready' | 'pending' | 'failed';
+export function judgeStateOf(l: JudgeList | null | undefined, serverSeq: number): JudgeState {
+  if (!l || l.complete === false) return 'failed';
+  if (l.head.state !== 'fresh' || l.head.stale) return 'pending';
+  const seq = l.head.basis?.srcSeq;
+  return seq != null && seq >= serverSeq ? 'ready' : 'pending';
+}
+
+/** 신청 직전에 판정이 따라오기를 기다리는 횟수 · 간격(시험이 줄인다) */
+export const JUDGE_WAIT = { tries: 4, ms: 1500 };
+
+/** 투영 목록 전체(최대 20쪽 — 커서가 남으면 complete = false) — 읽지 못하거나 투영이 실패면 null */
 export async function fetchJudge(api: ApiClient, areaId: string, ver: number): Promise<JudgeList | null> {
   const items: JudgeRow[] = [];
   let cursor: string | null = null;
@@ -99,5 +113,5 @@ export async function fetchJudge(api: ApiClient, areaId: string, ver: number): P
     if (!cursor) break;
   }
   if (!head || head.state === 'failed') return null;
-  return { head, items, nextCursor: null };
+  return { head, items, nextCursor: cursor, complete: !cursor };
 }

@@ -27,6 +27,11 @@ export const T = {
   review: '검토 중이라 다시 신청할 수 없습니다',
   confirmed: '확정본입니다 — 다음 작업 버전에서 신청합니다',
   stale: '다른 탭에서 이 버전이 더 최근에 저장됐습니다 — 이 탭의 내용으로는 확정 신청하지 않았습니다. 새로고침해서 최신 내용을 확인하세요',
+  /** 표준 판정이 지금 작업본을 따라오지 못함 · 읽지 못함(TPG6F02-02) */
+  judgeWait: '표준 판정을 아직 받지 못해 확정 신청하지 않았습니다 — 잠시 뒤 다시 신청하세요',
+  /** 같은 신청이 서버에서 처리 중(F-318 — 같은 키 유지) */
+  inProgress: '확정 신청을 처리하는 중입니다 — 잠시 뒤 [확정 신청]을 다시 누르면 결과를 받습니다',
+  keyReused: '확정 신청하지 않았습니다. 같은 요청 키가 다른 내용에 쓰였습니다. 다시 신청하세요',
   notWithdrawable: '회수할 수 있는 신청이 아닙니다 — 상태가 바뀌었을 수 있습니다',
 } as const;
 const reCheck = (n: number) => `제출 직전 재검사: 막음 ${n}건 — 확정 신청할 수 없습니다. 모델 검증에서 확인하세요`;
@@ -280,22 +285,41 @@ export interface ReqLink {
   /** ‘엔터티.속성’ */
   key: string;
   docId: string;
+  /** 엔터티 · 속성 id와 속성 이름(그 문서의 용어 항목 찾기 — 서버 std-judge linkState와 같은 기준) */
+  e: string;
+  a: string;
+  name: string;
 }
+/** 연결 문서에서 읽은 값 — 단계 · 항목(종류 · 이름 · 상태). 읽지 못했으면 null */
+export type ReqDoc = { step: string; items?: ReadonlyArray<{ kind: string; name: string; status?: string }> } | null | undefined;
 /** 신청 중 용어로 준수에 들어간 속성(s = req + reqDoc) */
-export function reqLinks(items: { entities: ReadonlyArray<{ name: string; ref?: unknown; attrs: ReadonlyArray<{ name: string; s?: string; reqDoc?: string }> }> } | null | undefined): ReqLink[] {
+export function reqLinks(items: { entities: ReadonlyArray<{ id: string; name: string; ref?: unknown; attrs: ReadonlyArray<{ id: string; name: string; s?: string; reqDoc?: string }> }> } | null | undefined): ReqLink[] {
   const out: ReqLink[] = [];
   for (const e of items?.entities ?? []) {
     if (e.ref) continue;
-    for (const a of e.attrs) if (a.s === 'req' && a.reqDoc) out.push({ key: `${e.name}.${a.name}`, docId: a.reqDoc });
+    for (const a of e.attrs) if (a.s === 'req' && a.reqDoc) out.push({ key: `${e.name}.${a.name}`, docId: a.reqDoc, e: e.id, a: a.id, name: a.name });
   }
   return out;
 }
-/** 반려 · 회수된 신청에 묶인 속성 이름 — step을 모르는 문서(열람 불가 · 없음)는 세지 않는다(서버 재검사가 기준) */
-export function reqEnded(links: readonly ReqLink[], stepOf: (docId: string) => string | null | undefined): string[] {
-  return links.filter((l) => {
-    const s = stepOf(l.docId);
-    return s === 'rejected' || s === 'withdrawn';
-  }).map((l) => l.key);
+/**
+ * 끝난 용어 신청에 묶여 신청을 막는 속성(‘엔터티.속성(문서 단계)’ — 목업 reqEnded) — 항목 판정 기준(TPG6F02-01 · 서버 std-judge linkState):
+ * - 그 문서에 이 속성의 용어 항목(kind = term · 같은 이름)이 있으면: 항목이 모두 반려됐거나 문서가 반려 · 회수면 막는다.
+ * - 그 항목이 없으면 연결은 없는 것 — 문서가 끝났어도 최신 판정(passes)이 통과(같은 용어의 유효한 신청 · 등록)면 막지 않는다.
+ * - 읽지 못한 문서(열람 불가 · 없음)와 진행 중 문서는 세지 않는다(서버 재검사가 기준).
+ */
+export function reqEnded(links: readonly ReqLink[], docOf: (docId: string) => ReqDoc, passes: (l: ReqLink) => boolean): string[] {
+  const out: string[] = [];
+  for (const l of links) {
+    const d = docOf(l.docId);
+    if (!d) continue;
+    const hit = (d.items ?? []).filter((x) => x.kind === 'term' && x.name === l.name);
+    const docEnded = d.step === 'rejected' || d.step === 'withdrawn';
+    const itemRejected = hit.length > 0 && hit.every((x) => x.status === 'rejected');
+    if (!docEnded && !itemRejected) continue;
+    if (!hit.length && passes(l)) continue;
+    out.push(`${l.key}(${l.docId} ${STEP_NAME[(docEnded ? d.step : 'rejected') as ApprovalStep] ?? d.step})`);
+  }
+  return out;
 }
 export const reqEndedText = (names: readonly string[]): string =>
   `용어 신청이 반려·회수된 속성 ${names.length}건이 있습니다(${names.join(', ')}) — 표준 맞추기에서 다시 맞춘 뒤 신청하세요`;
@@ -321,6 +345,10 @@ export function submitOutcome(r: PortResult<ModelSubmitResult>, o: { systemName?
     return toast(reCheck(block), { action: 'check', items });
   }
   if (e.code === 'CONFLICT_DUPLICATE') {
+    // TPG6F02-05(F-318): 처리 중 = 결과 모름 — 같은 본문 · 같은 키를 들고 다시 / 키 재사용 = 새 키 / 그 밖 = 이미 진행 중인 신청
+    const reason = (e.detail as { reason?: unknown } | undefined)?.reason;
+    if (reason === 'idempotency_in_progress') return toast(T.inProgress, { settled: false });
+    if (reason === 'idempotency_key_reused') return toast(T.keyReused);
     const id = (e.detail as { docId?: unknown } | undefined)?.docId;
     return toast(dupText(typeof id === 'string' ? id : null), { refetch: true });
   }
