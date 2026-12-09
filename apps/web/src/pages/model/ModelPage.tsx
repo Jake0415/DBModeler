@@ -1455,7 +1455,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
               uid={me.id}
               lodSel={lodSel}
               onLodSel={setLodSel}
-              bannerH={banners.length ? 40 : 0}
+              // 선택에 딸린 참조 안내 띠(ref)는 내용을 밀지 않는다 — 누르는 순간 밀리면 손을 뗀 곳이 바탕이 되어 선택이 풀린다(BH-model-217 · 목업 model.css 104 덧그림)
+              bannerH={banners.some((b) => b.id !== 'ref') ? 40 : 0}
               onHint={(t) => toast(t, 'info')}
               perf={perf ? recordFirst : undefined}
               onPaneClick={(p) => {

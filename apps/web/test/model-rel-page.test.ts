@@ -103,6 +103,17 @@ describe('관계 도구 · 만들기', () => {
     fireEvent.click(toastBtn('식별자 지정'));
     await waitFor(() => expect($('#rp-title')!.textContent).toBe('상품'));
   });
+  // T-P2-G6F35: 참조 안내 띠는 선택에 따라 생긴다 — 누르는 순간(focus 선택) 캔버스 내용이 밀리면 손을 뗀 곳이 바탕이 되어 선택이 풀렸다(E2E g6f08 217).
+  // 목업 model.css 104(.cv-banner absolute 덧그림) · 26(#world top:0) — 선택에 딸린 띠는 내용을 밀지 않는다
+  it('[BH-model-217] 참조 엔터티를 골라 안내 띠가 생겨도 캔버스 내용 위치(#world top)는 그대로', async () => {
+    const seed = sampleSnapshot({ entities: [...sampleSnapshot().entities, ent('e-ref', '부서', 'DEPT', [at('d1', '부서코드', 'DEPT_CD', { pk: true, nn: true })], { ref: { area: 'r1', id: 'x-dept' } })] });
+    await open('/model?area=a1', 'tmod', seed);
+    await waitFor(() => expect(node('e-ref').querySelector('.rtag')).not.toBeNull());
+    const top0 = $('#world')!.style.top;
+    fireEvent.click(node('e-ref'));
+    await waitFor(() => expect($('#ban-ref')).not.toBeNull());
+    expect($('#world')!.style.top).toBe(top0);
+  });
   it('[BH-model-197][BH-model-180][BH-model-248][BH-model-217] 참조 엔터티 — 태그 · 안내 띠 + 원본 열기 · 자식 불가 · Delete = 참조 해제', async () => {
     const seed = sampleSnapshot({ entities: [...sampleSnapshot().entities, ent('e-ref', '부서', 'DEPT', [at('d1', '부서코드', 'DEPT_CD', { pk: true, nn: true })], { ref: { area: 'r1', id: 'x-dept' } })] });
     await open('/model?area=a1', 'tmod', seed);

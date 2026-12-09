@@ -155,9 +155,9 @@ describe('사전 칸(PN-32)', () => {
     expect(srcBadge(T({ src: 'common' }))).toEqual({ text: '공통', cls: 'b-info' });
     expect(srcBadge(T())).toEqual({ text: '기관', cls: 'b-neutral' });
   });
-  it('[BH-model-076][MD-50] 용어 → 속성 입력(이름 · 물리명 · 도메인 · 타입)', () => {
-    expect(termAttrInput(T(), { type: 'C', len: 2, scale: null })).toEqual({ name: '고객등급', phys: 'CUST_GRD', dom: '코드C2', type: 'C', len: 2, scale: null, pk: false, nn: false });
-    expect(termAttrInput(T({ domainName: null }), null)).toEqual({ name: '고객등급', phys: 'CUST_GRD', dom: null, pk: false, nn: false });
+  it('[BH-model-076][MD-50] 용어 → 속성 입력(이름 · 물리명 · 도메인 · 타입 · 표준 표시 s ok + term — 목업 fromTerm 1678 · G6F35 BH-model-064)', () => {
+    expect(termAttrInput(T(), { type: 'C', len: 2, scale: null })).toEqual({ name: '고객등급', phys: 'CUST_GRD', dom: '코드C2', type: 'C', len: 2, scale: null, pk: false, nn: false, s: 'ok', term: T().id });
+    expect(termAttrInput(T({ domainName: null }), null)).toEqual({ name: '고객등급', phys: 'CUST_GRD', dom: null, pk: false, nn: false, s: 'ok', term: T().id });
   });
   it('[BH-model-084][BH-model-086] 바구니 줄 · 자동분석 주소', () => {
     expect(basketRowOf('배송일자', '인사관리', '고객')).toMatchObject({ kind: 'term', op: 'add', name: '배송일자', from: '모델 인사관리 › 고객' });
