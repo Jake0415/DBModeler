@@ -163,6 +163,29 @@ describe('통합 보기 — 이름 입력 칸 옆 미리보기', () => {
   });
 });
 
+describe('수정 1 — 미리보기는 통합 보기 + 지금 편집할 수 있을 때만(TPG6F17-01)', () => {
+  it('[TPG6F17-01][BH-model-155] 엔터티 이름 입력 중 서버 잠금 → 편집할 수 없게 된 그 순간 미리보기가 사라진다', async () => {
+    const { control } = open(OK());
+    await ready();
+    await toMode('A');
+    const inp = await newEntity();
+    type(inp, '고객관리');
+    await waitFor(() => expect(pvOf(inp)!.textContent).toBe('물리 → CUST_MNG'));
+    act(() => control.lock('stale-tab'));
+    await waitFor(() => expect($('.pv')).toBeNull());
+  });
+  it('[TPG6F17-01][BH-model-155] 속성 이름 입력 중 서버 잠금 → 미리보기가 사라진다', async () => {
+    const { control } = open(OK());
+    await ready();
+    await toMode('A');
+    const inp = await editAttr();
+    type(inp, '고객번호');
+    await waitFor(() => expect(pvOf(inp)!.textContent).toBe('물리 → CUST_NO'));
+    act(() => control.lock('stale-tab'));
+    await waitFor(() => expect($('.pv')).toBeNull());
+  });
+});
+
 describe('문맥을 못 읽으면 약어를 지어내지 않는다', () => {
   it('[BH-model-155] 403(dict.request 없음): 입력해도 ‘물리명은 이름에서 만듭니다’ 그대로 · 다른 입력 칸을 열어도 또 부르지 않는다', async () => {
     const { n } = open({ status: 403, body: { code: 'FORBIDDEN', message: '권한이 없습니다', detail: { perm: 'dict.request' } } });

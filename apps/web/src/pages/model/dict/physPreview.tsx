@@ -5,7 +5,7 @@
  * - 문맥은 화면에서 한 번 읽어 캐시한다(입력마다 서버를 부르지 않는다). 조회 키에 계정 정체 epoch(D-056) — 계정이 바뀌면 이전 계정의 문맥을 쓰지 않는다.
  * - 문맥이 없으면(읽는 중 · 403 · 실패) 약어를 지어내지 않는다 — ‘물리명은 이름에서 만듭니다’.
  */
-import { useMemo } from 'react';
+import { createContext, useContext, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { ApiClient, DictCheckContext } from '@neodb/api-client';
 import { decomposeName } from '@neodb/rules';
@@ -55,8 +55,18 @@ export function useNameCtx(): DictCheckContext | null {
   return q.data ?? null;
 }
 
-/** 입력 칸 옆 미리보기 — 통합 보기에서만 그린다(부르는 쪽이 정한다). 그릴 때 문맥을 읽는다 */
+/**
+ * 미리보기를 그릴지 — 통합 보기 + 지금 편집할 수 있음(canEdit). 모델 화면이 한 곳에서 정해 넣는다(TPG6F17-01):
+ * 입력 중 잠금 · 권한 · 버전 상태가 바뀌어 편집할 수 없게 되면 그 순간 미리보기가 사라진다. 기본 = 그리지 않음.
+ */
+export const PhysPreviewOn = createContext(false);
+
+/** 입력 칸 옆 미리보기 — PhysPreviewOn이 참일 때만 그린다. 그릴 때만 문맥을 읽는다 */
 export function PhysPreview({ value }: { value: string }) {
+  return useContext(PhysPreviewOn) ? <PreviewText value={value} /> : null;
+}
+
+function PreviewText({ value }: { value: string }) {
   const ctx = useNameCtx();
   const text = useMemo(() => physPreviewText(value, ctx), [value, ctx]);
   return (

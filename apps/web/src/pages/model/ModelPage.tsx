@@ -33,6 +33,7 @@ import { LOCAL, collabPort, memoryPort, sessionName, type ModelSession, type Par
 import { DeleteEntityDialog } from './DeleteEntityDialog';
 import { createAttrQueue, type AttrJob } from './attrQueue';
 import { activeTerm, domainOfTerm, searchDict, type DomainType } from './dictPort';
+import { PhysPreviewOn } from './dict/physPreview';
 import { createDocView, type DocView } from './docView';
 import * as ed from './edits';
 import { registerModelExtensions } from './ext';
@@ -1216,6 +1217,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
             </div>
           )}
           <NodeActionsContext.Provider value={nodeActions}>
+          {/* 물리명 미리보기 판정은 여기 한 곳 — 통합 보기 + 지금 편집할 수 있음(TPG6F17-01) */}
+          <PhysPreviewOn.Provider value={layout === 'A' && canEdit}>
             <Canvas
               ref={canvas}
               nodes={nodes}
@@ -1245,6 +1248,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
                 if (tool === 'select' && canEdit) placeEntity(p);
               }}
             />
+          </PhysPreviewOn.Provider>
           </NodeActionsContext.Provider>
           {empty && (
             // 표가 덮으면 시작 안내(가져오기 링크 · [직접 그리기])도 탭 순서에서 뺀다(TP2406g-05)
