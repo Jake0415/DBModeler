@@ -12,10 +12,10 @@ import type { StdAlignRow } from '../../src/pages/standardize/port';
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
 const trOf = (id: string) => $(`#rows tr[data-id="${id}"]`)!;
 /** 확정한 적 없는 ERP 영역(tmodin이 편집할 수 있음) */
-const NEW = area({ id: 'a3', name: '신규영역', systemCode: 'ERP', version: { ver: 1, state: 'edit', baseVer: null, rev: 1 } });
+const NEW = area({ id: 'a3', name: '신규영역', systemCode: 'ERP', version: { ver: 1, state: 'edit', baseVer: null, rev: 1, work: null } });
 /** 과거 판 보기용 — 지금 판 v2(확정한 적 없음으로 둬 ?ver 차이만 띠를 가르게) */
-const OLD = area({ id: 'a5', name: '판영역', systemCode: 'ERP', version: { ver: 2, state: 'edit', baseVer: null, rev: 1 } });
-const REVIEW = area({ id: 'a4', name: '결재영역', systemCode: 'ERP', version: { ver: 1, state: 'review', baseVer: null, rev: 1 } });
+const OLD = area({ id: 'a5', name: '판영역', systemCode: 'ERP', version: { ver: 2, state: 'edit', baseVer: null, rev: 1, work: null } });
+const REVIEW = area({ id: 'a4', name: '결재영역', systemCode: 'ERP', version: { ver: 1, state: 'review', baseVer: null, rev: 1, work: null } });
 
 afterEach(() => {
   cleanup();

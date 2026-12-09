@@ -23,7 +23,7 @@ afterEach(() => {
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
 const $$ = (s: string) => [...document.querySelectorAll<HTMLElement>(s)];
 const ERP = sys({ code: 'ERP', name: '통합ERP' });
-const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1 } });
+const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1, work: null } });
 const CTX_PATH = '/api/v1/dictionary/check-context';
 
 const word = (name: string, abbr: string): DictCheckContext['dict'][number] => ({ id: `w-${abbr}`, kind: 'word', name, abbr, ver: 1, status: 'active' });

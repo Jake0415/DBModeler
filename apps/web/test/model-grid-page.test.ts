@@ -34,8 +34,8 @@ const toasts = () => [...document.querySelectorAll('#toasts .toast .tx')].map((t
 const toastBtn = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('#toasts .toast button')].find((b) => b.textContent === label)!;
 const ERP = sys({ code: 'ERP', name: '통합ERP' });
 const RQ = sys({ code: 'RQMS', name: '요구사항관리' });
-const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1 } });
-const R1 = area({ id: 'r1', systemCode: 'RQMS', name: '요구사항', version: { ver: 1, state: 'edit', baseVer: null, rev: 1 } });
+const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1, work: null } });
+const R1 = area({ id: 'r1', systemCode: 'RQMS', name: '요구사항', version: { ver: 1, state: 'edit', baseVer: null, rev: 1, work: null } });
 const T = (id: string, name: string, abbr: string, dom: string | null, src: 'org' | 'common' = 'org'): DictSearchItem => ({ id, name, abbr, description: '', domainName: dom, kind: 'term', src, status: 'active', ver: 1 });
 const TERMS = [T('t1', '고객등급', 'CUST_GRD', '코드C2'), T('t2', '고객등급명', 'CUST_GRD_NM', '명V100', 'common'), T('t5', '제출일자', 'SBMT_DT', null)];
 const DOMS: DictSearchItem[] = [{ id: 'd-code2', name: '코드C2', abbr: '', description: '', domainName: null, kind: 'domain', src: 'org', status: 'active', ver: 1 }];
