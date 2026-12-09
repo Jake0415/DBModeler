@@ -1,0 +1,8 @@
+/* 직접 등록(SC-11) — 목업 dict-grid.html <style> 중 공통 스타일(pages.css)에 없는 것 · T-P2-G6F04 */
+/* 자동 칸 머리 표시(목업 ‘자동’ 회색 글) — 머리 이름 글(열 찾기)은 그대로 두고 그림으로만 */
+.tbl.grid th[data-auto]::after { content:' ' attr(data-auto); font-size:12px; color:var(--fg-3); font-weight:400; }
+/* 막는 칸 — 테두리도 빨강(목업 box-shadow와 같은 색) */
+.tbl.grid td.cc.er { border-color:var(--ds-red-700); }
+.tbl.grid td.cc.er .gi:focus { outline-color:var(--ds-red-700); }
+.tbl.grid td.c-no:focus-visible { outline:2px solid var(--focus); outline-offset:-2px; }
+.esearch .er-more td { text-align:center; padding:8px; }
