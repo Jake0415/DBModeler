@@ -140,7 +140,8 @@ describe('모델 화면 진행 띠', () => {
     expect(lis.map((li) => li.className)).toEqual(['done', 'cur', 'todo', 'todo']);
     expect(lis[0]!.textContent).toContain('엔터티 3 · 속성 5');
     expect(within(b).getByRole('link', { name: '표준 맞추기' }).getAttribute('href')).toBe('/standardize?area=a1&f=todo');
-    expect(stdCalls[0]).toBe('/api/v1/areas/a1/versions/3/std-align?limit=1');
+    // G6F02: 모델 검증의 표준 판정 입력(limit=500)도 같은 주소를 읽는다 — 띠의 머리 읽기(limit=1)가 있는지만 본다(순서 무관)
+    expect(stdCalls).toContain('/api/v1/areas/a1/versions/3/std-align?limit=1');
     // 머리(compbar) 다음 · 캔버스 앞
     expect(document.querySelector('.compbar')!.nextElementSibling!.contains(b)).toBe(true);
   });
