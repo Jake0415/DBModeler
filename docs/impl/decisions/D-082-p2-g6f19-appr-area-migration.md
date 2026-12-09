@@ -1,0 +1,11 @@
+# D-082 — G6F19가 결재 문서 검사 제약 마이그레이션(0020)을 직접 더한다
+
+- 날짜: 2026-12-09 · 결정: 조정자(위임 모드) · 사후 검토용
+- 경과: G6F19는 F-735 ②로 approvalsCreate가 `area`를 받게 했다(BH-approvals-163). 그런데 DB 검사 제약 `appr.documents_target_ck`(migrations/0005, schema-appr.ts 106)가 ‘type = dict면 area is null’을 강제해서, dict 문서에 area를 넣으면 500(23514)이 난다.
+- 결정: **(B) 이 작업(BE)이 `packages/db/migrations/0020_*.sql` + `packages/db` schema-appr.ts 제약 정의를 더한다**(공용 패키지 범위 예외).
+  - 새 제약: dict 문서는 `system_code is null`만 지키고, area는 null이어도 값이 있어도 된다.
+  - 제약을 **넓히기만** 하므로 데이터를 지우지 않는다.
+  - 지금 도는 다른 계약 작업이 없어 번호가 겹치지 않는다.
+- 이유: 계약 작업을 따로 하나 세우면 한 단계가 더 늘어난다. 바뀌는 것은 제약 하나를 넓히는 일뿐이다.
+- 지키는 것: 잠금 파일 · 계약 조각(api-client)은 고치지 않는다. 마이그레이션은 이 worktree DB에만 적용한다. G4에서 main DB에 `db:migrate`를 돌린다.
+- 되돌리는 방법: 0021로 원래 제약을 다시 건다(그 전에 dict 문서의 area를 null로).
