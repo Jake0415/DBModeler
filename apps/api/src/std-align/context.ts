@@ -153,6 +153,23 @@ export async function openTermDocs(db: Q, actor: Actor, keys: ReadonlyArray<{ ki
   return out;
 }
 
+/**
+ * 진행 중(APPR_REVIEW_STEPS) 사전 신청 문서 중 호출자가 볼 수 있는 id(F-740 — 신청에 연결된 행의 doc). 판정은 openTermDocs와 같다(지금 DB의 계정 · canUserSeeDoc).
+ * 끝난 문서(완료 · 반려 · 회수)는 빠진다 — 목업 T-ENDED 행은 wait 없음.
+ */
+export async function liveVisibleDocs(db: Q, actor: Actor, ids: readonly string[]): Promise<Set<string>> {
+  const want = [...new Set(ids.filter(Boolean))];
+  if (!want.length) return new Set();
+  const D = schema.documents;
+  const rows = (await db.select(DOC_COLS).from(D).where(and(inArray(D.id, want), eq(D.type, 'dict'), inArray(D.step, [...APPR_REVIEW_STEPS])))) as DocRow[];
+  if (!rows.length) return new Set();
+  const { ctx, users } = await loadRulesCtx(db);
+  const me = users.get(actor.id);
+  if (!me) return new Set();
+  const hist = await loadHist(db, rows.map((r) => r.id));
+  return new Set(rows.filter((r) => canUserSeeDoc(ctx, me, toApprovalDoc(r, hist.get(r.id) ?? []))).map((r) => r.id));
+}
+
 /** 도메인 이름 → 지금 사전 id(도메인 추정 표 이름 — U-14) */
 export async function domainIdsByName(db: Q, names: readonly string[]): Promise<Map<string, string>> {
   if (!names.length) return new Map();

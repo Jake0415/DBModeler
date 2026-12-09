@@ -1,0 +1,3 @@
+-- D-082 · F-729(BH-approvals-163) — 표준 맞추기에서 낸 사전(dict) 신청이 업무 영역(area)을 가질 수 있게 넓힌다. 모델 문서 조건은 그대로, 데이터 지우기 없음
+ALTER TABLE "appr"."documents" DROP CONSTRAINT "documents_target_ck";--> statement-breakpoint
+ALTER TABLE "appr"."documents" ADD CONSTRAINT "documents_target_ck" CHECK (("appr"."documents"."type" = 'model' and "appr"."documents"."system_code" is not null and "appr"."documents"."area" is not null) or ("appr"."documents"."type" = 'dict' and "appr"."documents"."system_code" is null));

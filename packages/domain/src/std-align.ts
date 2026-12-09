@@ -192,7 +192,7 @@ const WRITES: Readonly<Record<StdAlignItemKind, Partial<Record<StdAlignAction, r
     mark_na: ['s', 'why'],
   },
   entity: {
-    apply_term: ['phys', 'term'],
+    apply_term: ['phys', 'term', 'doc'], // 승인 완료(T-DONE) 행 반영은 신청 연결도 지운다(목업 model.html 2750 delete e.reqDoc · TPG6F19-04 · D-082 덧붙임 2)
     wait_term: ['phys', 'doc'],
     keep_ex: ['s', 'why'],
   },

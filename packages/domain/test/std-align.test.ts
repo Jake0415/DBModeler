@@ -103,7 +103,7 @@ describe('표준 맞추기 처리 방법 · 필드', () => {
     expect(alignWrites('attr', 'apply_term')).toEqual(['name', 'phys', 't', 'len', 'scale', 'domain', 'term', 's', 'doc', 'cand']);
     expect(alignWrites('attr', 'keep_ex')).toEqual(['s', 'cand', 'why']);
     expect(alignWrites('attr', 'mark_na')).toEqual(['s', 'why']);
-    expect(alignWrites('entity', 'apply_term')).toEqual(['phys', 'term']);
+    expect(alignWrites('entity', 'apply_term')).toEqual(['phys', 'term', 'doc']); // TPG6F19-04 · D-082 덧붙임 2 — 승인 완료 행 반영은 신청 연결도 지운다
     expect(alignWrites('entity', 'wait_term')).toEqual(['phys', 'doc']);
     expect(alignWrites('entity', 'keep_ex')).toEqual(['s', 'why']);
     expect(alignWrites('entity', 'mark_na')).toEqual([]);
@@ -114,7 +114,7 @@ describe('표준 맞추기 처리 방법 · 필드', () => {
     expect(alignWatch('attr', 'mark_na')).toEqual(['name', 's', 'why']);
     expect(alignWatch('attr', 'request_term')).toEqual(['name', 's']);
     expect(alignWatch('entity', 'keep_ex')).toEqual(['name', 's', 'why']);
-    expect(alignWatch('entity', 'apply_term')).toEqual(['name', 'phys', 'term']);
+    expect(alignWatch('entity', 'apply_term')).toEqual(['name', 'phys', 'term', 'doc']);
   });
 });
 
