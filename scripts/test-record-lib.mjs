@@ -233,7 +233,7 @@ export function scrubPaths(text, { root = '', homes = [] } = {}) {
 /** 보류 목록에 남길 최대 건수(요약 json · md) — 나머지는 건수만 */
 export const DEFERRED_MAX = 20;
 /**
- * 보류 근거 — 추적표(requirements.json — assign.json 을 trace-extract 가 해석한 결과)에서 배정된 **MS(목업 상태) 행**만(TP120-04) — Map(id → { phase, tasks }).
+ * 보류 근거 — 추적표(requirements.json — assign.json 을 trace-extract 가 해석한 결과)에서 배정된 행 — 종류 무관(MS · META · RBAC · BH …, TPG6F31-01 — ci:e2e futureRowFixme 와 같다) — Map(id → { phase, tasks }).
  * 배정 = trace-lib isAssignedRow. 작업 ID 는 trace:check 와 같은 근거(01-task-list 작업 표 — trace-lib taskIds)로 확인한다: 목록에 없는 작업 ID 가
  * 하나라도 있으면 그 행은 빠진다(TP120-02). 묶음 이름('Pk:…')은 deferredFixme 가 현재 단계와 대조한다. 작업 목록이 없으면(null) 빈 Map = 보류 없음.
  * \param {any} req requirements.json
@@ -243,7 +243,7 @@ export function rowPhasesOf(req, tasks) {
   const m = new Map();
   if (!(tasks instanceof Set)) return m;
   for (const r of req?.rows ?? []) {
-    if (r?.kind !== 'MS' || typeof r.id !== 'string' || !isAssignedRow(r)) continue;
+    if (typeof r?.id !== 'string' || !isAssignedRow(r)) continue;
     if (!r.tasks.every((t) => typeof t === 'string' && (BUNDLE.test(t) || tasks.has(t)))) continue;
     m.set(r.id, { phase: r.phase, tasks: [...r.tasks] });
   }
@@ -524,24 +524,35 @@ export function deferralBasis({ root, meta, readRoot }) {
   if (meta?.inputsHash !== now) return { rowPhases: null, off: '실행(meta)의 입력 지문이 추적표 · 지금 입력과 다름' };
   let tasks;
   try { tasks = taskIds(root); } catch (e) { return { rowPhases: null, off: `작업 목록 읽기 실패: ${firstLine(e.message)}` }; }
-  // 보류 근거 = 원본 assign.json 에 사람이 적은 값만(D-022 덧붙임 1 · TP120-02 수정 4). 추적표(생성기가 채운 기본 단계 · 자동 추가 작업 ·
-  // 정규화 결과)는 지문 일치 확인과 ‘trace:check 에서도 배정된 행’(rowPhasesOf — 좁히기만 한다) 확인에만 쓰고, 단계 · 작업 값은 원본 항목에서 가져온다.
+  return { rowPhases: deferralRowPhases(assign, req, tasks), off: null };
+}
+
+/**
+ * 보류 근거 행 표(순수 함수) — test:record(deferralBasis)와 ci:e2e(judgeReport)가 같이 쓴다(TPG6F31-01 — 두 관문 판정을 한 곳에서).
+ * 보류 근거 = 원본 assign.json 에 사람이 적은 값만(D-022 덧붙임 1 · TP120-02 수정 4). 추적표(생성기가 채운 기본 단계 · 참조 행을 따라 올린 단계 ·
+ * 자동 추가 작업 · 정규화 결과)는 ‘trace:check 에서도 배정된 행’(rowPhasesOf — 좁히기만 한다) 확인에만 쓰고, 단계 · 작업 값은 원본 항목(assignBasisOf)에서 가져온다.
+ * 원본 항목이 무효인 행은 { problem } 으로 남긴다(deferredFixme 가 거부). 종류 무관(TPG6F31-01).
+ * \param {any} assign assign.json 내용
+ * \param {any} req requirements.json
+ * \param {Set<string>|null} tasks 작업 ID 목록
+ */
+export function deferralRowPhases(assign, req, tasks) {
   const assigned = rowPhasesOf(req, tasks);
   const rowPhases = new Map();
   for (const r of req?.rows ?? []) {
-    if (r?.kind !== 'MS' || typeof r.id !== 'string') continue;
+    if (typeof r?.id !== 'string') continue;
     const b = assignBasisOf(assign, r.id, typeof r.screen === 'string' ? r.screen : undefined, tasks);
     if (b.problem) rowPhases.set(r.id, b);
     else if (assigned.has(r.id)) rowPhases.set(r.id, b);
   }
-  return { rowPhases, off: null };
+  return rowPhases;
 }
 
 const PHASE_ONLY = /^P[1-6]$/;
 const BUNDLE_NAME = /^(P[1-6]):([^]*)$/;
 const shortJson = (v) => { const s = v === undefined ? '없음' : JSON.stringify(v) ?? String(v); return s.length > 40 ? `${s.slice(0, 40)}…` : s; };
 /**
- * 보류 근거 원본 항목 판정(D-022 덧붙임 1) — 순수 함수, test:record 만 쓴다(생성기 trace-extract · trace-check 경로는 바꾸지 않는다, TP120-06).
+ * 보류 근거 원본 항목 판정(D-022 덧붙임 1) — 순수 함수, test:record · ci:e2e(deferralRowPhases)가 쓴다(생성기 trace-extract · trace-check 경로는 바꾸지 않는다, TP120-06).
  * 그 행의 행 항목(assign.rows[id])이 있으면 행 항목, 없으면 화면 항목(assign.screens[screen]) 하나만 본다 — 두 항목의 값을 섞지 않는다.
  * 그 항목에 ① phase 가 'P1' ~ 'P6' 문자열 ② tasks 가 문자열 1개 이상의 배열이고 각 항목이 ⓐ 작업 목록(01-task-list, trace-lib taskIds)의 ID
  * 또는 ⓑ 묶음 이름 'Pk:<이름>'(k 는 그 항목의 phase 와 같고 이름이 비어 있지 않음 — D-022 덧붙임 2, trace-check 묶음 해석과 같은 모양) — 둘 다 명시돼야 근거.

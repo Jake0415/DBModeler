@@ -5,7 +5,7 @@
 // 수정 2(TP101B-01 · 04 · 05 · 07 · 08): 끄기 직전 재확인(실제 프로세스) · /readyz 뒤 고유 이름 세션 · 실제 Playwright 리포터 ·
 // 실제 파일 시스템 첫 게시 · 미배정 MS fixme 거부.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
@@ -13,13 +13,15 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   RESULT_FILE, checkoutPorts, cleanupServers, dbStep, dbTargetProblems, judgeReport, lineMasker, listeningPids, maskJsonValue, maskText,
-  e2eChildEnv, mergedEnv, assignedPhasesOf, nodeCiDeps, publishResult, sameProcess, urlAppNameProblems, parseCiArgs, parseProcessTable, probePort, processOwner, runCiE2e, secretValues, shortSecretHits,
+  e2eChildEnv, mergedEnv, deferralRowsOf, nodeCiDeps, publishResult, sameProcess, urlAppNameProblems, parseCiArgs, parseProcessTable, probePort, processOwner, runCiE2e, secretValues, shortSecretHits,
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
 } from '../ci-e2e-lib.mjs';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
 import { registryKey } from '../e2e-db-reset-lib.mjs';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
 import { ciServerEnv } from '../playwright-reporters.mjs';
+// @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
+import { deferralRowPhases, playwrightOutcome } from '../test-record-lib.mjs';
 
 const CWD = path.resolve('/wt/t-x');
 const COMMON = path.resolve('/repo/.git');
@@ -179,8 +181,16 @@ describe('ci:e2e 판정 함수', () => {
     expect(v.reasons.join(' / ')).toMatch(/예상된 실패\(test\.fail\) 1/);
   });
 
+  // TPG6F31-01 — 보류 근거는 test:record 와 같은 원본 assign.json 판정(deferralRowPhases). src 가 없으면 원본 행 항목 = 추적표 값과 같게, null 이면 원본 항목 없음.
+  type Row = { id: string; kind: string; phase?: string; tasks?: string[]; src?: { phase?: unknown; tasks?: unknown } | null };
+  const TASKS = new Set(['T-P2-01', 'T-P1-03', 'T-P3-01']);
+  const basis = (rows: Row[], tasks: Set<string> | null = TASKS) => deferralRowPhases(
+    { screens: {}, rows: Object.fromEntries(rows.filter((r) => r.src !== null).map((r) => [r.id, r.src ?? { phase: r.phase, tasks: r.tasks }])) },
+    { rows: rows.map(({ src: _src, ...r }) => r) }, tasks,
+  );
+
   it('TP101B-03: 미래 단계 MS fixme 만 → 통과 + 목록 / 현재 단계 MS · 태그 없는 fixme · skip → 실패', () => {
-    const ms = assignedPhasesOf({ rows: [{ id: 'MS-approvals-1', kind: 'MS', phase: 'P2', tasks: ['T-P2-01'] }, { id: 'MS-login-1', kind: 'MS', phase: 'P1', tasks: ['T-P1-03'] }, { id: 'BH-x-1', kind: 'BH', phase: 'P3', tasks: ['T-P3-01'] }] });
+    const ms = basis([{ id: 'MS-approvals-1', kind: 'MS', phase: 'P2', tasks: ['T-P2-01'] }, { id: 'MS-login-1', kind: 'MS', phase: 'P1', tasks: ['T-P1-03'] }, { id: 'BH-x-1', kind: 'BH', phase: 'P3', tasks: ['T-P3-01'] }]);
     const future = judgeReport(pwReport([spec('a', [pass()]), spec('결재함 [MS-approvals-1]', [fixme()], 2)]), 0, { phase: 'P1', rowPhases: ms });
     expect(future.ok).toBe(true);
     expect(future.counts).toMatchObject({ passed: 1, allowedFixme: 1, skipped: 0 });
@@ -192,15 +202,16 @@ describe('ci:e2e 판정 함수', () => {
     expect(cur.reasons.join(' / ')).toMatch(/건너뜀/);
     expect(judgeReport(pwReport([spec('a', [pass()]), spec('그냥 fixme', [fixme()], 2)]), 0, { phase: 'P1', rowPhases: ms }).ok).toBe(false);
     expect(judgeReport(pwReport([spec('a', [pass()]), spec('skip [MS-approvals-1]', [skipT()], 2)]), 0, { phase: 'P1', rowPhases: ms }).ok).toBe(false);
+    expect(judgeReport(pwReport([spec('a', [pass()]), spec('결재함 [MS-approvals-1]', [fixme()], 2)]), 0, { phase: 'P1' }).ok).toBe(false); // 근거 없음 = 허용 없음
   });
 
   it('[TPG6F28-01] 뒤 단계에 배정된 행이면 종류(MD · RBAC · BH)와 상관없이 fixme 허용 — 지금 단계 · 미배정 · 섞임은 불허', () => {
-    const rows = assignedPhasesOf({ rows: [
+    const rows = basis([
       { id: 'MD-07', kind: 'META', phase: 'P3', tasks: ['P3:용어 자동분석'] }, { id: 'R-20', kind: 'RBAC', phase: 'P6', tasks: ['P6:운영 준비'] },
       { id: 'BH-x-1', kind: 'BH', phase: 'P3', tasks: ['T-P3-01'] }, { id: 'MD-36', kind: 'META', phase: 'P2', tasks: ['T-P2-01'] },
       { id: 'MD-99', kind: 'META', phase: 'P3', tasks: [] },
-    ] });
-    const judge = (title) => judgeReport(pwReport([spec('a', [pass()]), spec(title, [fixme()], 2)]), 0, { phase: 'P2', rowPhases: rows });
+    ]);
+    const judge = (title: string) => judgeReport(pwReport([spec('a', [pass()]), spec(title, [fixme()], 2)]), 0, { phase: 'P2', rowPhases: rows });
     const md = judge('[MD-07] P3: 복합어');
     expect(md.ok).toBe(true);
     expect(md.allowedFixme).toEqual([{ file: 'smoke/a.spec.ts', line: 2, title: '[MD-07] P3: 복합어', ids: ['MD-07'], phases: ['P3'] }]);
@@ -213,17 +224,76 @@ describe('ci:e2e 판정 함수', () => {
   });
 
   it('[TP101B-08] 단계만 있고 배정(tasks)이 빈 MS 행 fixme 는 허용하지 않는다 — trace-check 미배정 판정과 같다', () => {
-    const ms = assignedPhasesOf({ rows: [
+    const ms = basis([
       { id: 'MS-a-1', kind: 'MS', phase: 'P2', tasks: [] }, { id: 'MS-b-1', kind: 'MS', phase: 'P2' },
       { id: 'MS-c-1', kind: 'MS', phase: 'P3', tasks: ['T-P3-01'] }, { id: 'MS-d-1', kind: 'MS', phase: 'P0x', tasks: ['T-P2-01'] },
-    ] });
-    expect([...ms.keys()]).toEqual(['MS-c-1']);
+    ]);
+    expect([...ms.entries()].filter(([, v]) => !v.problem).map(([k]) => k)).toEqual(['MS-c-1']);
     for (const id of ['MS-a-1', 'MS-b-1', 'MS-d-1']) {
       const v = judgeReport(pwReport([spec('a', [pass()]), spec(`미배정 [${id}]`, [fixme()], 2)]), 0, { phase: 'P1', rowPhases: ms });
       expect(v.ok).toBe(false);
       expect(v.reasons.join(' / ')).toMatch(/건너뜀/);
     }
     expect(judgeReport(pwReport([spec('a', [pass()]), spec('배정 [MS-c-1]', [fixme()], 2)]), 0, { phase: 'P1', rowPhases: ms }).ok).toBe(true);
+  });
+
+  it('[TPG6F31-01] 원본 assign.json 이 P2 인데 추적표가 P4(참조 행을 따라 올린 생성 단계)면 P2 관문에서 ci:e2e · test:record 모두 실패', () => {
+    // BH-approvals-001 사례 — 원본 화면 항목 P2, 생성된 추적표 P4
+    const req = { rows: [{ id: 'BH-approvals-001', kind: 'BH', screen: 'approvals.html', phase: 'P4', tasks: ['T-P2-01', 'P4:위임'] }] };
+    const rp = deferralRowPhases({ screens: { 'approvals.html': { phase: 'P2', tasks: ['T-P2-01'] } }, rows: {} }, req, TASKS);
+    expect(rp.get('BH-approvals-001')).toEqual({ phase: 'P2', tasks: ['T-P2-01'] });
+    const report = pwReport([spec('a', [pass()]), spec('결재 동작 [BH-approvals-001]', [fixme()], 2)]);
+    const ci = judgeReport(report, 0, { phase: 'P2', rowPhases: rp });
+    expect(ci.ok).toBe(false);
+    expect(ci.counts).toMatchObject({ allowedFixme: 0, skipped: 1 });
+    expect(playwrightOutcome(report, { phase: 'P2', rowPhases: rp })).toMatchObject({ deferred: 0, skipped: 1 });
+    // P1 관문이면 원본 P2 가 뒤 단계 — 두 관문 모두 보류
+    expect(judgeReport(report, 0, { phase: 'P1', rowPhases: rp }).ok).toBe(true);
+    expect(playwrightOutcome(report, { phase: 'P1', rowPhases: rp })).toMatchObject({ deferred: 1, skipped: 0 });
+  });
+
+  it('[TPG6F31-01] fixme 에 skip 등 다른 건너뜀 주석이 섞이면 ci:e2e 도 보류하지 않는다(test:record fixmeSkipped 와 같다)', () => {
+    const rp = basis([{ id: 'MS-approvals-1', kind: 'MS', phase: 'P3', tasks: ['T-P3-01'] }]);
+    const mixedTest = { ...fixme(), annotations: [{ type: 'fixme' }, { type: 'skip' }] };
+    const mixedResult = { ...fixme(), results: [{ status: 'skipped', annotations: [{ type: 'skip' }] }] };
+    for (const t of [mixedTest, mixedResult]) {
+      const report = pwReport([spec('a', [pass()]), spec('결재함 [MS-approvals-1]', [t], 2)]);
+      const v = judgeReport(report, 0, { phase: 'P2', rowPhases: rp });
+      expect(v.ok).toBe(false);
+      expect(v.counts).toMatchObject({ allowedFixme: 0, skipped: 1 });
+      expect(playwrightOutcome(report, { phase: 'P2', rowPhases: rp })).toMatchObject({ deferred: 0, skipped: 1 });
+    }
+  });
+
+  it('[TPG6F31-01] 두 관문 대조 — 원본 뒤 단계 배정(BH · MD · MS · 묶음 이름)은 양쪽 보류, 원본 무효 · 지금 단계 · 작업 목록 밖은 양쪽 실패', () => {
+    const rp = basis([
+      { id: 'BH-x-1', kind: 'BH', phase: 'P3', tasks: ['T-P3-01'] }, { id: 'MD-07', kind: 'META', phase: 'P3', tasks: ['P3:용어 자동분석'] },
+      { id: 'MS-a-1', kind: 'MS', phase: 'P4', tasks: ['T-P3-01'] }, { id: 'MS-now-1', kind: 'MS', phase: 'P2', tasks: ['T-P2-01'] },
+      { id: 'MS-ghost-1', kind: 'MS', phase: 'P3', tasks: ['T-P3-999'] }, { id: 'MS-nosrc-1', kind: 'MS', phase: 'P3', tasks: ['T-P3-01'], src: null },
+      { id: 'MS-badsrc-1', kind: 'MS', phase: 'P3', tasks: ['T-P3-01'], src: { phase: 'P3' } },
+    ]);
+    const cases: [string, boolean][] = [
+      ['[BH-x-1]', true], ['[MD-07]', true], ['[MS-a-1]', true], ['[BH-x-1][MS-a-1]', true],
+      ['[MS-now-1]', false], ['[MS-ghost-1]', false], ['[MS-nosrc-1]', false], ['[MS-badsrc-1]', false], ['[BH-x-1][MS-now-1]', false], ['태그 없음', false],
+    ];
+    for (const [title, deferred] of cases) {
+      const report = pwReport([spec('a', [pass()]), spec(title, [fixme()], 2)]);
+      const ci = judgeReport(report, 0, { phase: 'P2', rowPhases: rp });
+      const rec = playwrightOutcome(report, { phase: 'P2', rowPhases: rp });
+      expect({ title, ci: ci.ok, rec: rec.deferred === 1 && rec.skipped === 0 }).toEqual({ title, ci: deferred, rec: deferred });
+    }
+  });
+
+  it('[TPG6F31-01] deferralRowsOf — 원본 assign.json · 추적표 · 작업 목록을 읽어 test:record 와 같은 근거, 하나라도 없으면 빈 표', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'ci-e2e-basis-'));
+    try {
+      const put = (rel: string, text: string) => { mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); writeFileSync(path.join(dir, rel), text); };
+      put('docs/impl/01-task-list.md', '| ID | 이름 |\n|---|---|\n| T-P2-01 | 결재 |\n');
+      put('docs/impl/trace/requirements.json', JSON.stringify({ rows: [{ id: 'BH-approvals-001', kind: 'BH', screen: 'approvals.html', phase: 'P4', tasks: ['T-P2-01'] }] }));
+      expect(deferralRowsOf((p: string) => readFileSync(p, 'utf8'), dir).size).toBe(0); // assign.json 없음
+      put('docs/impl/trace/assign.json', JSON.stringify({ screens: { 'approvals.html': { phase: 'P2', tasks: ['T-P2-01'] } }, rows: {} }));
+      expect([...deferralRowsOf((p: string) => readFileSync(p, 'utf8'), dir)]).toEqual([['BH-approvals-001', { phase: 'P2', tasks: ['T-P2-01'] }]]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
   it('[TP101B-01] sameProcess: PID · 시작 시각 · 부모가 모두 같을 때만 같은 프로세스 — 못 읽으면 아니다', () => {
