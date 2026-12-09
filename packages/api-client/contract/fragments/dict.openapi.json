@@ -598,6 +598,53 @@
             "type": "integer",
             "minimum": 1,
             "description": "항목 버전"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "변경일(목록 ‘변경일’ 열 — 목업 dictionary.html 95 · 318줄 it.dt, BH-dictionary-058). 상세 updatedAt과 같은 값. 선택 칸(T-P2-G6F15)"
+          },
+          "use": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "사용 여부(목록 ‘사용 여부’ 열 — 1 이상이면 ‘사용 중 {n}’ 배지, 0이면 ‘안 씀’ — 목업 318줄 usageOf, FB-5). 이 항목을 쓰는 모델 컬럼 수 — 저장된 작업 모델 기준 계산값이고, 호출자가 볼 수 있는 영역(시스템)의 컬럼만 센다(설계 §13.2 — 조회 범위 밖은 세지 않는다). 상태 칸 status(active = 유효 · retired = 사용 중지 — FB-5 이름)와는 다른 값이다. 선택 칸(T-P2-G6F15)"
+          },
+          "pending": {
+            "type": "boolean",
+            "description": "진행 중 신청(결재 중 문서 · 예약)이 이 항목에 걸려 있는지(‘신청 중’ 보조 글씨 · 체크 칸 흐림 — 목업 276 · 318줄, BH-dictionary-058 · 061). 문서를 볼 수 없어도 여부는 싣는다(같은 항목을 또 신청할 수 없다는 사실은 알려야 하므로 — BE 결정 TP2201b-01과 같음). 선택 칸(T-P2-G6F15)"
+          },
+          "pendingDoc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "그 진행 중 신청의 신청번호 — 호출자가 그 문서를 볼 수 있을 때만(@neodb/rules canUserSeeDoc), 볼 수 없거나 진행 중 신청이 없으면 null(신청번호 · 신청자를 드러내지 않는다 — 설계 §13.2). 체크 칸 흐림 이유: 번호가 있으면 ‘{신청번호} 진행 중’, null이면 ‘다른 신청이 진행 중’. 선택 칸(T-P2-G6F15)"
+          },
+          "pendingMine": {
+            "type": "boolean",
+            "description": "내가 올린 진행 중 신청이 이 항목에 걸려 있는지(‘내 신청’ 배지 — 목업 274 · 318줄 myPend, BH-dictionary-058). 선택 칸(T-P2-G6F15)"
+          },
+          "forbidHit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "검색어가 이 항목의 금칙어와 일치하면 그 금칙어, 아니면 null(검색어 없음 포함) — 화면 문구 ‘‘{금칙어}’ 대신 이 표준을 쓰세요’(빨간 글씨), 일치한 표준은 목록 맨 위(목업 318줄 m.t === 금칙어, BH-dictionary-025 · MD-01). 선택 칸(T-P2-G6F15)"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "common",
+              "system"
+            ],
+            "description": "적용 범위 — 코드(kind = code)만 싣는다(dict.codes.scope). system이면 ‘{시스템} 전용’ 배지(목업 318줄, BH-dictionary-058). 단어 · 용어 · 엔터티 용어 · 도메인은 적용 범위 저장 칸이 없어 이 칸이 없다(설계 확인 필요). 선택 칸(T-P2-G6F15)"
+          },
+          "targetSystem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "적용 범위가 system일 때 대상 시스템 코드(dict.codes.target_system) — 코드만, common이면 null. 선택 칸(T-P2-G6F15)"
           }
         }
       },
@@ -872,13 +919,15 @@
             "enum": [
               "common",
               "system"
-            ]
+            ],
+            "description": "적용 범위(BH-dictionary-105 코드 ‘적용 범위’) — common = 기관 공통 · system = 시스템 전용(dict.codes.scope)"
           },
           "targetSystem": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "대상 시스템 코드(BH-dictionary-105 코드 ‘대상 시스템’ — scope = system이면 값, common이면 null — dict.codes.target_system)"
           },
           "structure": {
             "type": "string",

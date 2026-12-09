@@ -74,10 +74,10 @@ describe('dict-check-context 계약 조각 — operation · 쿼리 · 응답', (
     expect(param('system').description).toMatch(/공통/);
   });
 
-  it('응답 본문 = CheckCtxInput에서 batch · self를 뺀 모양 — 칸 7개 모두 필수 · 그 밖의 칸 거부', () => {
+  it('응답 본문 = CheckCtxInput에서 batch · self를 뺀 모양 — 칸 7개 모두 필수 · 그 밖의 칸 거부(결재선 미리보기 linePreview만 선택 칸 — T-P2-G6F15)', () => {
     const c = S.DictCheckContext!;
     expect(c.required).toEqual(['dict', 'open', 'policy', 'classes', 'groups', 'types', 'sysName']);
-    expect(Object.keys(c.properties!)).toEqual(c.required);
+    expect(Object.keys(c.properties!)).toEqual([...c.required!, 'linePreview']);
     expect(c.additionalProperties).toBe(false);
     expect(op.responses['200']!.content!['application/json']!.schema!.$ref).toBe('#/components/schemas/DictCheckContext');
     expect(S.DictCheckDictEntry!.properties!.kind!.$ref ?? S.DictCheckDictEntry!.properties!.kind!.enum).toBeTruthy();
@@ -301,8 +301,10 @@ describe('생성 형 ↔ CheckCtxInput — 조각과 domain 형이 같은 모양
         'const e4 = (x: CheckClass): El<DictCheckContext["classes"]> => x;',
         'const e5 = (x: CheckGroup): El<DictCheckContext["groups"]> => x;',
         'const e6 = (x: CheckType): El<DictCheckContext["types"]> => x;',
-        'const k: Eq<keyof Body, Exclude<keyof CheckCtxInput, "batch" | "self">> = true;',
-        'export { isCtx, e1, e2, e2h, e2u, hk, hd, vd, e3, e4, e5, e6, k };',
+        // T-P2-G6F15 — 결재선 미리보기(linePreview)만 CheckCtxInput 밖의 선택 칸(수 · 여부만). 그 밖의 칸은 그대로 CheckCtxInput
+        'const k: Eq<Exclude<keyof Body, "linePreview">, Exclude<keyof CheckCtxInput, "batch" | "self">> = true;',
+        'const lp: Eq<Body["linePreview"], { da: number; final: boolean; finalN: number } | undefined> = true;',
+        'export { isCtx, e1, e2, e2h, e2u, hk, hd, vd, e3, e4, e5, e6, k, lp };',
         '',
       ].join('\n');
       writeFileSync(join(dir, 'assert.ts'), assert);

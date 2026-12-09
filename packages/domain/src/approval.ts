@@ -26,18 +26,44 @@ export type ApprAct = (typeof APPR_ACTS)[number];
  * 서버가 남기는 이력 act(T-P2-605a) — 사용자가 요청하는 행위가 아니라 전이표 · 요청 본문에는 없다. 결재 처리 트랜잭션이 이력에만 쓴다.
  *   attach_final    자기 승인으로 최종 단계를 붙였다(효과 line.attach_final — 그 승인과 같은 트랜잭션, step da · who = 승인자 · why = R-02 문구, F-438)
  *   biz_unassigned  업무 검토 단계로 넘어갔는데 결재할 수 있는 할당자(approversFor biz)가 0명(step biz · who = 그 전이를 만든 승인자, FB-7)
+ *   final_unassigned 최종 승인 단계로 넘어갔는데 결재할 수 있는 사람(approversFor final)이 0명(step final · who = 그 전이를 만든 승인자 — 목업 approvals.html 917줄, BH-approvals-118, T-P2-G6F15)
  */
-export const APPR_SYS_ACTS = ['attach_final', 'biz_unassigned'] as const;
+export const APPR_SYS_ACTS = ['attach_final', 'biz_unassigned', 'final_unassigned'] as const;
 export type ApprSysAct = (typeof APPR_SYS_ACTS)[number];
+/**
+ * 결재에 영향이 없는 이력 act(T-P2-G6F15 · D-072) — 전이표에 없고 단계 · 상태 · rev를 바꾸지 않는다.
+ *   comment  의견 남기기(POST /approvals/{id}/comments — 진행 중 사전 문서, 문서를 볼 수 있는 사람. step = 그때 문서 단계 · who = 쓴 사람 · why = 의견 글, 목업 approvals.html 699 · 731 ~ 732 · 768 ~ 776줄)
+ */
+export const APPR_NOTE_ACTS = ['comment'] as const;
+export type ApprNoteAct = (typeof APPR_NOTE_ACTS)[number];
 /** 결재 이력 act 전체(appr.doc_history.act — DB는 신청 submit 하나 더) */
-export const APPR_HIST_ACTS = [...APPR_ACTS, ...APPR_SYS_ACTS] as const;
+export const APPR_HIST_ACTS = [...APPR_ACTS, ...APPR_SYS_ACTS, ...APPR_NOTE_ACTS] as const;
 export type ApprHistAct = (typeof APPR_HIST_ACTS)[number];
 /** attach_final 이력 사유(목업 approvals.html 903줄) */
 export const APPR_ATTACH_FINAL_WHY = '자기 승인한 문서는 최종 승인을 거칩니다(R-02)';
 
+/** 의견 글 최대 길이(목업 approvals.html 732줄 maxlength="200") */
+export const APPR_COMMENT_MAX = 200;
+/** 의견 글 정리 — 받은 글이 200자 이하이고 앞뒤 공백을 뺀 글이 1자 이상이면 그 글(뺀 것), 아니면 null(글자가 아닌 값 · 빈 값 · 공백만 · 넘침 — 400 VALIDATION_REQUIRED_INPUT). 조각 ApprovalCommentBody와 같은 판정 — 화면 · 서버가 함께 쓴다(목업 732줄 maxlength · 768줄 trim) */
+export function apprCommentText(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  if (raw.length > APPR_COMMENT_MAX) return null;
+  const t = raw.trim();
+  return t.length >= 1 ? t : null;
+}
+
+/**
+ * 승인 버튼이 막힌 이유(ApprovalDetail.approveBlock — 화면이 정책을 읽지 않고 문구를 가른다, BH-approvals-108 · T-P2-G6F15)
+ *   self      내 신청인데 자기 승인 비허용 정책(org.selfAppr = false — @neodb/rules actSelf)
+ *   no_final  자기 승인하려는데 신청자가 아닌 최종 승인 담당자가 없다(목업 904줄 ‘자기 승인은 신청자가 아닌 최종 승인자가 있을 때만 할 수 있습니다 — 다른 DA가 승인하거나 기관 담당자를 지정하세요’)
+ */
+export const APPR_APPROVE_BLOCKS = ['self', 'no_final'] as const;
+export type ApprApproveBlock = (typeof APPR_APPROVE_BLOCKS)[number];
+
 /**
  * 이력 문구 — @neodb/rules daIds · bizIds가 ‘승인’(취소 · 실패 · 단계 추가 아님)으로 단계 승인자를 찾는다. 바꾸면 그 정규식도 함께.
  * attach_final 문구에는 ‘승인’이 들어 있어(목업 903줄) rules가 ‘단계 추가’로 거른다.
+ * final_unassigned 문구(‘최종 승인 담당자 없음 — …’)에도 ‘승인’이 있지만 step이 final이라 da · biz 승인자 찾기에 걸리지 않는다(daIds · bizIds는 step da · biz 행만 본다).
  */
 export function apprActLabel(step: Step | undefined, act: ApprHistAct): string {
   const s = step === 'biz' ? '업무 검토' : step === 'final' ? '최종' : 'DA';
@@ -56,6 +82,10 @@ export function apprActLabel(step: Step | undefined, act: ApprHistAct): string {
       return '자기 승인 — 최종 승인 단계 추가';
     case 'biz_unassigned':
       return '업무 검토 담당자 없음 — 할당 필요';
+    case 'final_unassigned':
+      return '최종 승인 담당자 없음 — 담당 지정 필요';
+    case 'comment':
+      return '의견';
   }
 }
 

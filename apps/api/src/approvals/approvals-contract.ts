@@ -100,7 +100,7 @@ export const APPROVALS_SCHEMAS = {
         "type": "string",
         // 이력 act 값 목록 = 신청 submit + @neodb/domain APPR_HIST_ACTS(단일 출처 — T-P2-605a)
         "enum": ["submit", ...APPR_HIST_ACTS],
-        "description": "이력 act. submit = 신청, approve · reject · reject_items · withdraw · recheck_fail = 사용자 요청 행위(전이표). 서버가 남기는 이력(요청 act로는 받지 않음 — T-P2-605a): attach_final = 자기 승인으로 최종 단계를 붙임 — 그 자기 승인 승인과 같은 트랜잭션, step da · who = 승인자 · why = 자기 승인한 문서는 최종 승인을 거칩니다(R-02) · label 자기 승인 — 최종 승인 단계 추가(F-438). biz_unassigned = 업무 검토 단계로 넘어갔는데 결재할 수 있는 할당자(approversFor biz)가 0명 — 그 전이와 같은 트랜잭션, step biz · who = 그 전이를 만든 승인자 · label 업무 검토 담당자 없음 — 할당 필요(FB-7)."
+        "description": "이력 act. submit = 신청, approve · reject · reject_items · withdraw · recheck_fail = 사용자 요청 행위(전이표). 서버가 남기는 이력(요청 act로는 받지 않음 — T-P2-605a): attach_final = 자기 승인으로 최종 단계를 붙임 — 그 자기 승인 승인과 같은 트랜잭션, step da · who = 승인자 · why = 자기 승인한 문서는 최종 승인을 거칩니다(R-02) · label 자기 승인 — 최종 승인 단계 추가(F-438). biz_unassigned = 업무 검토 단계로 넘어갔는데 결재할 수 있는 할당자(approversFor biz)가 0명 — 그 전이와 같은 트랜잭션, step biz · who = 그 전이를 만든 승인자 · label 업무 검토 담당자 없음 — 할당 필요(FB-7). final_unassigned = 최종 승인 단계로 넘어갔는데 결재할 수 있는 사람(approversFor final)이 0명 — 그 전이를 만든 승인과 같은 트랜잭션, step final · who = 그 승인자 · label 최종 승인 담당자 없음 — 담당 지정 필요(목업 approvals.html 917줄, BH-approvals-118 · T-P2-G6F15). comment = 의견(POST /approvals/{id}/comments — 결재에 영향 없음: 단계 · 상태 · rev를 바꾸지 않는다. step = 그때 문서 단계 · who = 쓴 사람 · why = 의견 글 · label 의견, 목업 699 · 731줄, BH-approvals-090)."
       },
       "label": {
         "type": "string",
@@ -284,6 +284,11 @@ export const APPROVALS_SCHEMAS = {
       "myTurn": {
         "type": "boolean",
         "description": "지금 단계를 내가 처리할 수 있음(canUserAct)"
+      },
+      "n": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "항목 수(목록 ‘건수’ 열 — 목업 approvals.html 272줄 d.n, BH-approvals-023). 사전 문서 = 신청 항목 수(항목별 반려 포함), 모델 문서 = 확인할 변경 수(diffCount.total — 기록 없으면 0). 선택 칸(T-P2-G6F15)"
       }
     }
   },
@@ -313,7 +318,7 @@ export const APPROVALS_SCHEMAS = {
   },
   "ApprovalDetail": {
     "type": "object",
-    "description": "결재 문서 상세 — ApprovalSummary의 칸 전부 + 상세 칸(why · cc · items · history · actions) + 모델 문서 칸(ver ~ diffCount) + stepApprovers를 한 객체에 평평하게 둔다(TP2602a2-02: allOf로 ApprovalSummary(additionalProperties false)를 합치면 상세 칸이 거부돼 평평한 한 스키마로 바꿈 — 요약 칸을 바꾸면 여기도 같이 바꾼다, 계약 시험이 두 칸 목록을 대조).",
+    "description": "결재 문서 상세 — ApprovalSummary의 칸 전부 + 상세 칸(why · cc · items · history · actions) + 모델 문서 칸(ver ~ diffCount) + stepApprovers를 한 객체에 평평하게 둔다(TP2602a2-02: allOf로 ApprovalSummary(additionalProperties false)를 합치면 상세 칸이 거부돼 평평한 한 스키마로 바꿈 — 요약 칸을 바꾸면 여기도 같이 바꾼다, 계약 시험이 두 칸 목록을 대조). T-P2-G6F15 선택 칸: n · approveBlock · impact · warnAtSubmit · recheck · rulesVerAtSubmit.",
     "required": [
       "id",
       "type",
@@ -380,6 +385,11 @@ export const APPROVALS_SCHEMAS = {
       "myTurn": {
         "type": "boolean",
         "description": "지금 단계를 내가 처리할 수 있음(canUserAct)"
+      },
+      "n": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "항목 수(목록 ‘건수’ 열 — 목업 approvals.html 272줄 d.n, BH-approvals-023). 사전 문서 = 신청 항목 수(항목별 반려 포함), 모델 문서 = 확인할 변경 수(diffCount.total — 기록 없으면 0). 선택 칸(T-P2-G6F15)"
       },
       "why": {
         "type": "string"
@@ -493,6 +503,39 @@ export const APPROVALS_SCHEMAS = {
         ],
         "minimum": 0,
         "description": "지금 단계를 처리할 수 있는 사람 수(목업 approversFor(d, d.step).length — 승인 토스트 ‘업무 담당자 N명에게 알렸습니다’ · ‘최종 승인 담당자 N명’ · 0이면 멈춤 문구, approvals.html 912 · 917줄). 끝난 문서는 null. 사전 · 모델 문서 모두"
+      },
+      "approveBlock": {
+        "type": "string",
+        "enum": [
+          "self",
+          "no_final"
+        ],
+        "description": "승인 버튼이 막힌 이유(actions.approve = false일 때만, 그 밖에는 칸 없음) — 화면이 결재 정책(settings)을 읽지 않고 문구를 가른다(BH-approvals-108). self = 내 신청인데 자기 승인 비허용 정책, no_final = 자기 승인하려는데 신청자가 아닌 최종 승인 담당자가 없음(‘자기 승인은 신청자가 아닌 최종 승인자가 있을 때만 할 수 있습니다 — 다른 DA가 승인하거나 기관 담당자를 지정하세요’ — 목업 904줄, @neodb/rules selfApprovalHasFinal). 값 = @neodb/domain APPR_APPROVE_BLOCKS. 선택 칸(T-P2-G6F15)"
+      },
+      "impact": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/ApprovalImpactItem"
+        },
+        "description": "사전 문서: ‘영향’ 탭 — 항목별 사용처 · 기대는 항목 · 주의(신청 순서, 항목이 있는 사전 문서만 — BH-approvals-053 · 087 · 088). 모델 문서에는 없다. 선택 칸(T-P2-G6F15)"
+      },
+      "warnAtSubmit": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/ApprovalWarnAtSubmit"
+        },
+        "description": "사전 문서: 신청 시점 경고(BH-dictionary-197 — 경고가 있던 항목만, 없으면 빈 배열). 모델 문서에는 없다. 선택 칸(T-P2-G6F15)"
+      },
+      "recheck": {
+        "$ref": "#/components/schemas/ApprovalRecheck"
+      },
+      "rulesVerAtSubmit": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 1,
+        "description": "신청 시점 검수 기준 판(‘검수 기준: 신청 시점 vA · 현재 vB’ — BH-approvals-081 · 086). 모델 문서 = 제출 사본의 판(model.snapshots.check_ver — check.rulesVer와 같은 값, 0009 이전 문서는 null). 사전 문서는 신청 시점 판을 저장하는 자리가 아직 없어 이 칸을 싣지 않는다(화면 ‘신청 시점 기록 없음’ — 검수 기준 저장 표는 P4, 그때 채운다). 선택 칸(T-P2-G6F15)"
       }
     }
   },
@@ -515,6 +558,10 @@ export const APPROVALS_SCHEMAS = {
           "string",
           "null"
         ]
+      },
+      "handledAny": {
+        "type": "boolean",
+        "description": "이 사용자가 처리한 결재 이력(승인 · 반려 · 항목 반려 — 신청 · 회수 · 의견 제외)이 하나라도 있는지 — 빈 대기함 문구 갈래: true면 ‘처리할 결재를 모두 마쳤습니다’ + ‘내 신청 보기’, 아니면 ‘지금 처리할 결재가 없습니다’(목업 approvals.html 273줄, BH-approvals-027). 쪽 · 필터와 상관없이 같은 값. 선택 칸(T-P2-G6F15)"
       }
     }
   },
@@ -578,7 +625,7 @@ export const APPROVALS_SCHEMAS = {
       "after": {
         "type": "object",
         "additionalProperties": true,
-        "description": "신청 값(영문명 · 설명 · 이음동의어 · 금칙어 · 타입 등 — 신청 검사가 본다)"
+        "description": "신청 값(영문명 · 설명 · 이음동의어 · 금칙어 · 타입 등 — 신청 검사가 본다) 적용 범위(BH-dictionary-105): 코드(kind = code)만 scope(common | system) · targetSystem(시스템 코드 — system이면 필수, common이면 null)을 싣는다 — dict.codes.scope · target_system에 반영된다. 단어 · 용어 · 엔터티 용어 · 도메인은 적용 범위 저장 칸이 없어 실어도 반영되지 않는다(설계 30 Q3 ‘항목별 적용 범위’ — 설계 확인 필요, T-P2-G6F15)."
       }
     }
   },
@@ -917,6 +964,340 @@ export const APPROVALS_SCHEMAS = {
           }
         ],
         "description": "그 문서의 지금 단계 — docId가 null이면 null"
+      }
+    }
+  },
+  "ApprovalImpactItem": {
+    "type": "object",
+    "required": [
+      "key",
+      "isNew",
+      "use",
+      "deps",
+      "warn"
+    ],
+    "additionalProperties": false,
+    "description": "사전 문서 ‘영향’ 탭의 항목 한 줄(목업 approvals.html 481 ~ 497줄 impactOf · 499 ~ 510줄 impact) — 읽을 때의 사전 · 작업 모델 기준 계산값(저장하지 않는다)",
+    "properties": {
+      "key": {
+        "type": "string",
+        "description": "문서 안 항목 키(ApprovalItem.key)"
+      },
+      "isNew": {
+        "type": "boolean",
+        "description": "새로 추가하는 항목(지금 사전에 없음) — ‘신규 — 사용하는 모델 컬럼 0곳’"
+      },
+      "use": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "이 항목을 쓰는 모델 컬럼 수(‘사용하는 모델 컬럼 n곳’) — 호출자가 볼 수 있는 영역(시스템)의 컬럼만 센다. 조회 범위 밖 영역의 컬럼은 세지 않는다(설계 §13.2 — 집계에도 열람 필터: 수만으로도 범위 밖 모델의 존재 · 크기가 드러나므로). 그래서 사람마다 값이 다를 수 있다. 신규 항목은 0"
+      },
+      "deps": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "이 항목에 기대는 사전 항목 이름 — 단어 = 이 단어를 쓰는 용어 · 엔터티 용어, 도메인 = 이 도메인을 쓰는 용어, 그 밖은 빈 배열. 같은 신청 안의 항목이면 이름 뒤에 ‘ (이 신청)’을 붙인다(목업 487 ~ 489줄). 화면은 6개까지 보이고 ‘외 n건’"
+      },
+      "warn": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "주의 문구(화면은 받은 글을 그대로 보인다 — 목업 490 ~ 494줄): ‘허용 값이 바뀜 — 기존 데이터 위반 가능. 반영 전 운영 데이터 점검 필요’ · ‘이름·약어·규격이 바뀜 — 사용처 다시 판정 필요’ · ‘{사용 중지|삭제} 대상인데 아직 쓰는 곳이 있음’ · 용어 삭제의 연결 끊김 안내(FB-4)"
+      }
+    }
+  },
+  "ApprovalWarnAtSubmit": {
+    "type": "object",
+    "required": [
+      "key",
+      "name",
+      "problems"
+    ],
+    "additionalProperties": false,
+    "description": "신청 시점 경고 한 항목(목업 dictionary.html createDoc warnAtSubmit [{ name, problems }], BH-dictionary-197) — 막음 없이 통과한 항목의 경고 문구. 신청 때 문서에 굳힌 기록이라 반려된 항목도 그대로 남는다",
+    "properties": {
+      "key": {
+        "type": "string",
+        "description": "문서 안 항목 키(ApprovalItem.key)"
+      },
+      "name": {
+        "type": "string",
+        "description": "항목 이름(신청 때 값)"
+      },
+      "problems": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "경고 문구"
+      }
+    }
+  },
+  "ApprovalCheckProblem": {
+    "type": "object",
+    "required": [
+      "f",
+      "msg",
+      "lvl"
+    ],
+    "additionalProperties": false,
+    "description": "@neodb/domain CheckProblem — 신청 검사(rules checkItem) 결과 한 줄. 신청 · 승인 재검사가 쓰는 것과 같은 모양",
+    "properties": {
+      "f": {
+        "type": "string",
+        "description": "칸(name · abbr · …)"
+      },
+      "msg": {
+        "type": "string",
+        "description": "문구"
+      },
+      "lvl": {
+        "type": "string",
+        "enum": [
+          "block",
+          "warn"
+        ],
+        "description": "막음(승인 재검사 실패) · 경고"
+      },
+      "rule": {
+        "type": "string",
+        "description": "규칙 id — 예 word.abbr.max · naming.compose(필드 규칙 · 명명 규칙에서 나온 줄만)"
+      },
+      "k": {
+        "type": "string",
+        "description": "필드 규칙의 종류"
+      },
+      "field": {
+        "type": "string",
+        "description": "필드 규칙의 칸"
+      },
+      "ver": {
+        "type": "integer",
+        "description": "검수 기준 판"
+      }
+    }
+  },
+  "ApprovalRecheckItem": {
+    "type": "object",
+    "required": [
+      "key",
+      "problems"
+    ],
+    "additionalProperties": false,
+    "description": "사전 문서 재검사 — 항목 하나의 문제 전부(막음 · 경고). 문제가 없으면 빈 배열(‘통과’). 항목별 반려된 항목은 싣지 않는다(목업 checkDictDoc — 반려 항목은 건너뜀)",
+    "properties": {
+      "key": {
+        "type": "string",
+        "description": "문서 안 항목 키(ApprovalItem.key)"
+      },
+      "problems": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/ApprovalCheckProblem"
+        }
+      }
+    }
+  },
+  "ApprovalRecheckCount": {
+    "type": "object",
+    "required": [
+      "block",
+      "warn"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "block": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "warn": {
+        "type": "integer",
+        "minimum": 0
+      }
+    }
+  },
+  "ApprovalRecheckModelRow": {
+    "type": "object",
+    "required": [
+      "grp",
+      "code",
+      "lvl",
+      "e",
+      "en",
+      "ai",
+      "a",
+      "msg"
+    ],
+    "additionalProperties": false,
+    "description": "@neodb/domain ModelCheckItem — rules modelCheck 결과 한 줄(목업 modelCheck item)",
+    "properties": {
+      "grp": {
+        "type": "string",
+        "enum": [
+          "std",
+          "name",
+          "struct",
+          "sync"
+        ],
+        "description": "묶음 — 표준 · 정의(이름) · 구조 · 논리/물리 동기화"
+      },
+      "code": {
+        "type": "string"
+      },
+      "lvl": {
+        "type": "string",
+        "enum": [
+          "block",
+          "warn"
+        ]
+      },
+      "e": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "엔터티 id"
+      },
+      "en": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "엔터티 이름"
+      },
+      "ai": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "속성 id"
+      },
+      "a": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "속성 이름"
+      },
+      "msg": {
+        "type": "string"
+      },
+      "sync": {
+        "type": "string",
+        "description": "sync 항목: 미동기화 키"
+      },
+      "rel": {
+        "type": "string",
+        "description": "관계 항목: 관계 id"
+      }
+    }
+  },
+  "ApprovalRecheckModel": {
+    "type": "object",
+    "required": [
+      "block",
+      "warn",
+      "groups"
+    ],
+    "additionalProperties": false,
+    "description": "모델 문서 재검사 — 제출 사본(지금 작업 중인 모델이 아님)을 오늘 검수 기준으로 rules modelCheck에 넣은 결과(@neodb/domain ModelCheckBlockedDetail에 묶음별 수를 더한 모양). 제출 사본에 없는 지운 항목은 보지 않는다(BH-approvals-165). 목업 approvals.html 462 ~ 468줄 ‘제출 모델 재검사’ 열",
+    "properties": {
+      "block": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "막음 수(0이면 ‘통과’)"
+      },
+      "warn": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "경고 수(0이면 ‘없음’)"
+      },
+      "groups": {
+        "type": "object",
+        "required": [
+          "std",
+          "name",
+          "struct",
+          "sync"
+        ],
+        "additionalProperties": false,
+        "description": "묶음별 막음 · 경고 수(목업 547줄 MC_GRP — 구조 · 표준 · 정의 · 논리 · 물리 동기화 ‘막음’ 행). 키 = @neodb/domain MODEL_CHECK_GROUPS",
+        "properties": {
+          "std": {
+            "$ref": "#/components/schemas/ApprovalRecheckCount"
+          },
+          "name": {
+            "$ref": "#/components/schemas/ApprovalRecheckCount"
+          },
+          "struct": {
+            "$ref": "#/components/schemas/ApprovalRecheckCount"
+          },
+          "sync": {
+            "$ref": "#/components/schemas/ApprovalRecheckCount"
+          }
+        }
+      },
+      "rows": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/ApprovalRecheckModelRow"
+        },
+        "description": "문제 줄(선택 — 서버가 줄 수를 줄이거나 뺄 수 있다. 수는 block · warn · groups가 기준)"
+      },
+      "stdJudged": {
+        "type": "boolean",
+        "description": "표준 판정(std 묶음)을 했는가 — false면 std 항목 0건(공용 판정 없음 — 화면 ‘미준수 (조합 가능·미등록)’ 갈래)"
+      },
+      "syncBasis": {
+        "type": "string",
+        "enum": [
+          "phys",
+          "none"
+        ],
+        "description": "동기화 묶음 기준 — none이면 sync 항목을 만들지 않았다"
+      }
+    }
+  },
+  "ApprovalRecheck": {
+    "type": "object",
+    "required": [
+      "rulesVer"
+    ],
+    "additionalProperties": false,
+    "description": "결재자가 읽는 검사 결과(검사 결과 탭 · 머리 ‘검사 실패 n건 / 검사 통과’ — BH-approvals-046 · 047 · 086 · 165) — 서버가 승인 때 쓰는 재검사와 같은 판정을 읽는 때(오늘) 기준으로 돌린 결과. 읽기 전용 계산값(이력 · 상태를 바꾸지 않는다 — 승인은 그때 다시 검사한다). 문서를 볼 수 있는 사람이면 읽는다(상세 열람 규칙 그대로) — dict.request가 없는 최종 승인자도. 사전 문서는 items, 모델 문서는 model만 싣는다. 끝난 문서는 상세에 recheck 칸 자체가 없다(목업 469줄 — 끝난 문서는 반영 결과를 보인다)",
+    "properties": {
+      "rulesVer": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "재검사에 쓴 오늘의 검수 기준 판(‘현재 vB’ — 목업 464 · 472줄)"
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/ApprovalRecheckItem"
+        },
+        "description": "사전 문서: 항목별 문제(신청 순서)"
+      },
+      "model": {
+        "$ref": "#/components/schemas/ApprovalRecheckModel"
+      }
+    }
+  },
+  "ApprovalCommentBody": {
+    "type": "object",
+    "required": [
+      "text"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "pattern": "\\S",
+        "description": "의견(1 ~ 200자 — 목업 approvals.html 732줄 maxlength 200). 서버는 앞뒤 공백을 뺀 글을 저장한다 — 공백만이면 빈 값(400 VALIDATION_REQUIRED_INPUT · field text). 판정 = @neodb/domain apprCommentText"
       }
     }
   }
