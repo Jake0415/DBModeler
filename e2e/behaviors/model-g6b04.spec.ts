@@ -599,8 +599,22 @@ test.describe('참조 원본 갱신', () => {
     await upd.click();
     await expect(toasts(p)).toContainText('‘공통코드’ 참조를 v1 → v2 확정본으로 갱신했습니다');
     await serverPoll(browser, m, (d) => ent(d, 'e-code')?.attrs.map((a) => a.name).sort(), ['코드', '코드명'], '참조가 v2 속성으로');
-    await upd.click().catch(() => undefined);
-    await expect(toasts(p)).toContainText('이미 원본 v2 확정본과 같습니다');
+    // 갱신 뒤(TPG6F27-03): 패널 버튼은 새 확정본이 있을 때만 그린다(model.html 1224 — rst && canEdit()) → 사라짐.
+    //   다시 갱신할 길은 트리 메뉴뿐이고 그 항목은 흐림 + 이유(app.js 3322 — ‘원본 v<n> 확정본과 같습니다 — 갱신할 것이 없습니다’, 3389 ~ 3397 aria-disabled · title)
+    await expect(upd, '갱신 뒤 [원본 v2로 갱신] 버튼 없음').toHaveCount(0);
+    const trow = p.locator('#tr-obj [role="treeitem"]').filter({ has: p.locator('.tn1', { hasText: /^공통코드$/ }) });
+    await expect(trow, '트리의 참조 엔터티 행').toBeVisible();
+    await trow.click({ button: 'right' });
+    const menu = p.locator('#tr-ctx');
+    await expect(menu).toBeVisible();
+    const why = '원본 v2 확정본과 같습니다 — 갱신할 것이 없습니다';
+    const refresh = menu.getByRole('menuitem', { name: /^갱신/ });
+    await expect(refresh, '트리 메뉴 ‘갱신’ 항목 하나').toHaveCount(1);
+    await expect(refresh, '새 확정본이 없으니 ‘· 원본 v<m> 확정본으로’가 붙지 않음').not.toContainText('확정본으로');
+    await expect(refresh, '흐림').toHaveAttribute('aria-disabled', 'true');
+    await expect(refresh, '이유 표시').toHaveAttribute('title', why);
+    await refresh.press('Escape');
+    await expect(menu).toHaveCount(0);
   });
 });
 

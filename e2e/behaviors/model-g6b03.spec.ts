@@ -130,6 +130,49 @@ async function approveAll(id: string): Promise<void> {
   throw new Error(`결재 ${id}가 끝나지 않았습니다`);
 }
 
+/**
+ * 엔터티 용어(단어 조합 — 시드 단어) 준비: 활성 용어가 이미 있으면 그대로, 없으면 tmod가 API로 신청하고 결재(API)로 끝낸다 → 엔터티 물리명이 생긴다.
+ * 약어 규칙은 서버 신청 검사가 ‘단어 약어 조합 <약어>여야 함’으로 알려 주면 그 약어로 한 번 더(model-g6b02와 같은 준비)
+ */
+async function ensureEntityTerm(parts: string[]): Promise<string> {
+  const name = parts.join('');
+  const api = await apiAs(BASE, 'tmod');
+  try {
+    const found = await api.get(`/api/v1/dictionary/search?kind=entity-term&q=${encodeURIComponent(name)}&limit=20`);
+    if (found.ok()) {
+      const hit = ((await found.json()) as { items: Array<{ name: string; status: string }> }).items.find((x) => x.name === name && x.status === 'active');
+      if (hit) return name;
+    }
+    const abbrs: string[] = [];
+    for (const w of parts) {
+      const r = await api.get(`/api/v1/dictionary/search?kind=word&q=${encodeURIComponent(w)}&limit=20`);
+      expect(r.status(), `단어 ${w} 검색`).toBe(200);
+      const a = ((await r.json()) as { items: Array<{ name: string; abbr: string; status: string }> }).items.find((x) => x.name === w && x.status === 'active')?.abbr;
+      expect(a, `준비: 단어 ‘${w}’가 사전(시드)에 있어야 함`).toBeTruthy();
+      abbrs.push(a!);
+    }
+    let abbr = abbrs.join('_');
+    const send = () =>
+      api.post('/api/v1/approvals', {
+        headers: { 'idempotency-key': randomUUID() },
+        data: { type: 'dict', basket: `G6B03-${randomUUID()}`, title: `엔터티 용어 ${name}`, why: 'G6B03 194 물리명 준비', items: [{ key: randomUUID(), kind: 'entity-term', op: 'add', name, abbr, parts, after: { description: `${name} 시험용 엔터티 용어` } }] },
+      });
+    let r = await send();
+    if (r.status() === 400) {
+      const m = /단어 약어 조합 ([A-Z0-9_]+)여야 함/.exec(await r.text());
+      if (m) {
+        abbr = m[1];
+        r = await send();
+      }
+    }
+    expect(r.status(), `엔터티 용어 ${name} 신청 — ${await r.text()}`).toBe(201);
+    await approveAll(((await r.json()) as { id: string }).id);
+    return name;
+  } finally {
+    await api.dispose();
+  }
+}
+
 /* ───────── 화면 도우미 ───────── */
 const toast = (p: Page, text: string | RegExp) => p.locator('#toasts .toast').filter({ hasText: text });
 const cv = (p: Page) => p.locator('#cv');
@@ -1057,13 +1100,19 @@ test.describe('관계 만들기 · 관계선(185 · 189 · 191 ~ 194 · 196)', (
   });
 
   test('[BH-model-194] 1:1 → 자식 FK 컬럼에 1:1 보장 UK', async () => {
+    test.setTimeout(240_000);
     const p = mod!;
+    // 제약 · 인덱스 탭은 테이블 물리명이 있어야 행을 그린다(model.html 1180 consRows — ‘—’이면 게이트 A 경고뿐) →
+    //   부모 · 자식 두 개를 엔터티 용어(시드 단어 조합)로 준비해 물리명을 갖게 한다(TPG6F27-01). 부모도 물리명이 있어야 FK 행이 ‘FK 누락’이 아니라 컬럼으로 그려진다(1182 fkOf)
+    const par = await ensureEntityTerm(['회원', '기본']);
+    const ch1 = await ensureEntityTerm(['주문', '기본']);
+    const ch2 = await ensureEntityTerm(['배송', '기본']);
     await openModel(p, area);
-    await link(p, 'one', '주문', '쀍상품');
-    // 쀍상품에는 PK가 없다 — FK(주문번호)는 자식 PK가 아니므로 UK가 붙는다
-    await expect(toast(p, /주문 → 쀍상품 관계 · FK 1개 추가.* · 1:1 보장 UK/)).toBeVisible({ timeout: 15_000 });
-    await expect(attr(ent(p, '쀍상품'), '주문번호')).toContainText('(FK)');
-    // 저장된 UK의 컬럼(model.html 2964–2965 syncUk) — 물리 보기 · 제약 · 인덱스 탭
+    if (!(await ent(p, par).count())) await draw(p, { name: par, x: 150, y: 760, pk: { name: '회원번호', term: true } });
+    if (!(await ent(p, ch1).count())) await draw(p, { name: ch1, x: 880, y: 300, pk: { name: '상세순번' } });
+    if (!(await ent(p, ch2).count())) await draw(p, { name: ch2, x: 880, y: 760 });
+    await savedServer(p);
+    // 저장된 제약 행(model.html 1181 ~ 1186 — PK · UK · FK · IX) — 물리 보기 · 제약 · 인덱스 탭
     const consOf = async (name: string) => {
       // 제약 · 인덱스 탭은 논리가 아닌 배치(물리 · 통합)에서 — 통합으로
       const A = p.locator('#lp button[data-v="A"]');
@@ -1072,30 +1121,48 @@ test.describe('관계 만들기 · 관계선(185 · 189 · 191 ~ 194 · 196)', (
       await expect(A).toHaveAttribute('aria-pressed', 'true');
       await pick(p, name);
       await p.getByRole('tab', { name: '제약·인덱스' }).click();
-      // 목업 consRows(model.html 1180): 테이블 물리명이 ‘—’이면 제약 행 대신 게이트 A 경고 — 행 또는 경고 중 하나가 그려질 때까지
       const warn = p.locator('#rp').getByText('테이블 물리명이 정해지지 않아 제약조건 이름을 만들 수 없습니다 — 게이트 A 경고');
-      await expect(p.locator('#cons tbody tr').first().or(warn)).toBeVisible();
-      const w = await warn.isVisible();
-      const rows = await p.locator('#cons tbody tr').evaluateAll((rs) => rs.map((r) => ({ kind: r.getAttribute('data-kind') ?? '', cols: r.querySelectorAll('td')[2]?.textContent?.trim() ?? '' })));
+      await expect(p.locator('#cons tbody tr[data-kind="PK"]'), `${name} — 테이블 물리명이 있어 제약 행이 그려짐(엔터티 용어 준비)`).toHaveCount(1, { timeout: 15_000 });
+      await expect(warn).toHaveCount(0);
+      const rows = await p.locator('#cons tbody tr').evaluateAll((rs) =>
+        rs.map((r) => ({ kind: r.getAttribute('data-kind') ?? '', name: r.querySelectorAll('td')[1]?.textContent?.trim() ?? '', cols: r.querySelectorAll('td')[2]?.textContent?.trim() ?? '' })),
+      );
       await p.locator('#lp button[data-v="L"]').click();
-      return { warn: w, rows };
+      return rows;
     };
-    // 쀍상품 · 쀍상품2는 사전에 없는 이름이라 테이블 물리명이 ‘—’ → 제약 · 인덱스 탭은 경고만(model.html 1180). UK는 토스트 ‘· 1:1 보장 UK’(2965)로 본다
-    const c1 = await consOf('쀍상품');
-    expect.soft(c1, '쀍상품 — 테이블명 없음 = 제약 행 없이 게이트 A 경고(목업 1180)').toEqual({ warn: true, rows: [] });
-    // 자식 PK가 정확히 FK 컬럼이면 UK를 붙이지 않음(model.html 2935–2937 pkOnly) — 그 상태는 1:1을 식별로 바꿔 FK가 자식 PK가 될 때 생긴다
-    // (비식별 FK로 자식 PK를 쓰는 것은 목업 866과 같이 막힌다)
-    if (!(await ent(p, '쀍상품2').count())) await draw(p, { name: '쀍상품2', x: 880, y: 760 });
-    await link(p, 'one', '주문', '쀍상품2');
-    await expect(toast(p, /주문 → 쀍상품2 관계 · FK 1개 추가/)).toBeVisible({ timeout: 15_000 });
-    // 만든 관계의 패널(유형: 비식별 → 식별)
+    const tableOf = (rows: Array<{ kind: string; name: string }>) => rows.find((r) => r.kind === 'PK')!.name.replace(/_PK$/, '');
+
+    // ① 자식에 자기 PK(상세순번)가 있고 FK(회원번호)는 PK가 아님 → FK 컬럼에 1:1 보장 UK 하나
+    await link(p, 'one', par, ch1);
+    await expect(toast(p, new RegExp(`${esc(par)} → ${esc(ch1)} 관계 · FK 1개 추가.* · 1:1 보장 UK`))).toBeVisible({ timeout: 15_000 });
+    await expect(attr(ent(p, ch1), '회원번호')).toContainText('(FK)');
+    const c1 = await consOf(ch1);
+    const t1 = tableOf(c1);
+    expect(t1, `${ch1} 테이블 물리명`).not.toBe('—');
+    const fk1 = c1.filter((r) => r.kind === 'FK');
+    expect(fk1, '부모 → 자식 FK 행 하나').toHaveLength(1);
+    expect(fk1[0].cols, `FK 컬럼이 정해짐 — ${JSON.stringify(c1)}`).not.toBe('—');
+    // UK는 정확히 하나, 이름 <테이블>_UK1(model.html 1183), 컬럼 = 자식 FK 컬럼(2964 syncUk — relCols 물리명)
+    expect(c1.filter((r) => r.kind === 'UK'), '1:1 보장 UK = 자식 FK 컬럼').toEqual([{ kind: 'UK', name: `${t1}_UK1`, cols: fk1[0].cols }]);
+    expect(c1.find((r) => r.kind === 'PK')!.cols, 'PK는 자식 자기 식별자(FK 아님)').not.toBe(fk1[0].cols);
+
+    // ② 자식 PK가 정확히 FK 컬럼이면 UK를 붙이지 않음(BH-model-194 expected 예외 · model.html 2933 주석) — 1:1을 식별로 바꿔 FK가 자식 유일한 PK가 될 때
+    //   (비식별 FK로 자식 PK를 쓰는 것은 목업 866과 같이 막힌다). 목업 2935 pkOnly는 PK가 비면 every()가 참이 되는 결함 의심(F-784) —
+    //   그래서 PK 없는 자식에 1:1을 만든 직후의 UK 유무는 단언하지 않고, 사양 문구대로 ‘PK = FK’가 된 뒤의 결과(정확한 PK · UK 없음)만 본다
+    await link(p, 'one', par, ch2);
+    await expect(toast(p, new RegExp(`${esc(par)} → ${esc(ch2)} 관계 · FK 1개 추가`))).toBeVisible({ timeout: 15_000 });
     await expect(p.locator('#rel-name'), '관계 패널').toBeVisible();
     await p.getByRole('group', { name: '유형' }).getByRole('button', { name: '식별', exact: true }).click();
     await p.locator('#rel-kind-pend [data-rk-go]').click();
     await expect(toast(p, /식별 관계로 바꿨습니다/)).toBeVisible({ timeout: 15_000 });
-    await expect(ent(p, '쀍상품2').locator('.pk'), 'FK가 자식 PK가 됨').toContainText('주문번호');
-    const c2 = await consOf('쀍상품2');
-    expect.soft(c2, '쀍상품2 — 테이블명 없음 = 제약 행 없이 게이트 A 경고(목업 1180)').toEqual({ warn: true, rows: [] });
+    await expect(ent(p, ch2).locator('.pk'), 'FK가 자식 PK가 됨').toContainText('회원번호');
+    const c2 = await consOf(ch2);
+    const t2 = tableOf(c2);
+    const fk2 = c2.filter((r) => r.kind === 'FK');
+    expect(fk2, '부모 → 자식 FK 행 하나').toHaveLength(1);
+    expect(fk2[0].cols, 'FK 컬럼이 정해짐').not.toBe('—');
+    expect(c2.filter((r) => r.kind === 'PK'), '자식 PK = 정확히 FK 컬럼').toEqual([{ kind: 'PK', name: `${t2}_PK`, cols: fk2[0].cols }]);
+    expect(c2.filter((r) => r.kind === 'UK'), 'PK가 FK와 같으면 UK 없음').toEqual([]);
   });
 
   test('[BH-model-196] 부모에 식별자가 없을 때 → 관계만 · FK 대기 토스트 + [실행 취소] · [식별자 지정]', async () => {

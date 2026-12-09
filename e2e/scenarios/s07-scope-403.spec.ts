@@ -138,10 +138,13 @@ async function screen403(id: Id, label: string, what: string, need: string, what
  */
 async function screenMoved(id: Id, label: string): Promise<void> {
   const p = P[id];
-  const bodies: Promise<string>[] = [];
+  // 대상 카탈로그 = 시스템 목록 · 시스템별 영역 목록(화면의 시스템 · 영역 고르기가 읽는 응답). 읽기 실패는 빈 문자열로 바꾸지 않고 그대로 남겨 실패로 센다(TPG6F27-02)
+  type Got = { path: string; status: number; text?: string; err?: string };
+  const bodies: Promise<Got>[] = [];
   const onRes = (r: Response) => {
-    const u = r.url();
-    if (/\/api\/v1\/(areas|systems)/.test(u)) bodies.push(r.text().then((t) => `${new URL(u).pathname} ${t}`, () => ''));
+    const path = new URL(r.url()).pathname;
+    if (/^\/api\/v1\/systems(\/[^/]+\/areas)?$/.test(path) && r.request().method() === 'GET')
+      bodies.push(r.text().then((text) => ({ path, status: r.status(), text }), (e: unknown) => ({ path, status: r.status(), err: String(e) })));
   };
   p.on('response', onRes);
   await p.goto(`/model?area=${AREA.scm}`);
@@ -149,11 +152,18 @@ async function screenMoved(id: Id, label: string): Promise<void> {
   await sx(p.locator('#ver'), `${label} 모델 화면이 열림`).toBeVisible({ timeout: 30_000 });
   await sx(p, `${label} 첫 영역(ERP 인사관리)으로`).toHaveURL(new RegExp(`area=${AREA.erp}`), { timeout: 15_000 });
   await sx(p.locator('.toast').filter({ hasText: '업무 영역을 열 수 없어' }).first(), `${label} 안내 토스트`).toBeVisible({ timeout: 10_000 });
+  // 먼저 화면이 허용 영역 이름을 그렸는지 — 빈 화면이어서 ‘이름 없음’이 통과하지 않게
+  await sx(p.locator('body'), `${label} 허용 영역 이름(인사관리)이 화면에`).toContainText('인사관리', { timeout: 15_000 });
   await sx(p.locator('body'), `${label} 범위 밖 시스템 이름 숨김`).not.toContainText(SCM.name);
   await sx(p.locator('body'), `${label} 범위 밖 영역 이름 숨김`).not.toContainText('구매');
   p.off('response', onRes);
-  const texts = await Promise.all(bodies);
-  await sx(texts.filter((t) => t.includes(SCM.name) || t.includes('"구매"')), `${label} 카탈로그 응답 본문에 범위 밖 이름 없음`).toEqual([]);
+  const got = await Promise.all(bodies);
+  // 카탈로그 성공 응답을 실제로 받았고 본문을 읽었으며, 그 본문에 허용 영역 이름이 있다 — 그 뒤에 범위 밖 이름 없음을 본다
+  await sx(got.filter((g) => g.err !== undefined), `${label} 카탈로그 응답 본문 읽기 실패 없음`).toEqual([]);
+  const ok = got.filter((g) => g.status >= 200 && g.status < 300 && g.text !== undefined);
+  await sx(ok.length, `${label} 카탈로그(시스템 · 영역 목록) 성공 응답 1건 이상 — 받은 것: ${got.map((g) => `${g.status} ${g.path}`).join(', ') || '없음'}`).toBeGreaterThan(0);
+  await sx(ok.some((g) => g.text!.includes('"인사관리"')), `${label} 카탈로그 응답에 허용 영역 이름(인사관리)`).toBe(true);
+  await sx(ok.filter((g) => g.text!.includes(SCM.name) || g.text!.includes('"구매"')).map((g) => g.path), `${label} 카탈로그 응답 본문에 범위 밖 이름 없음`).toEqual([]);
   await softErr(`${label} 같은 영역 API 직접`, await api(id).get(`/api/v1/areas/${AREA.scm}`), 403, 'FORBIDDEN_SCOPE');
 }
 

@@ -415,7 +415,9 @@ test.describe('엔터티 삭제 · 지운 항목', () => {
     const m = await moreMenu(mod);
     await m.getByRole('menuitem', { name: /지운 항목/ }).click();
     await expect(mod.locator('#pn-work')).toBeVisible();
-    await expect(mod.locator('#pn-work')).toContainText('지운 항목이 없습니다');
+    // 빈 상태와 목록은 서로 다른 분기(model.html 2435 — G.length ? 행들 : 빈 안내) — 안내만 있고 묶음 행은 0개(TPG6F27-05)
+    await expect(mod.locator('#wk-trash .wk-empty')).toContainText('지운 항목이 없습니다');
+    await expect(mod.locator('#wk-trash .wk-row'), '빈 상태에 묶음 행 없음').toHaveCount(0);
   });
 
   test('[BH-model-512][BH-model-513] 삭제 확인 창 — 되돌리기 범위 안내 · 자식 FK(자식 PK 포함) 라디오 기본 ‘일반 속성으로 남기기’ → 삭제하면 제자리 지움 표시(같은 묶음) · 캔버스 · 모델 검증에서 사라짐 · 트리 ‘지운 항목 n’', async () => {
@@ -465,9 +467,12 @@ test.describe('엔터티 삭제 · 지운 항목', () => {
     await m.getByRole('menuitem', { name: /지운 항목/ }).click();
     const pn = mod.locator('#pn-work');
     await expect(pn).toBeVisible();
-    const row = pn.locator('.wk-row').filter({ hasText: '엔터티 삭제 · 산출물' });
+    // 이 영역에서 지운 것은 512의 엔터티 하나(닿은 관계 하나와 한 묶음)뿐 — 전체 행 1개 · 개수 cnt4(model.html 2423 · 2435) ‘엔터티 1 · 관계 1’ 정확히, 빈 안내 없음(TPG6F27-05)
+    await expect(pn.locator('#wk-trash .wk-row'), '지운 묶음 행 전체 1개').toHaveCount(1);
+    await expect(pn.locator('#wk-trash .wk-empty')).toHaveCount(0);
+    const row = pn.locator('#wk-trash .wk-row').filter({ hasText: '엔터티 삭제 · 산출물' });
     await expect(row).toHaveCount(1);
-    await expect(row).toContainText(/엔터티 \d+ · 관계 \d+/); // 개수 = cnt4(model.html 2423 · 2435) ‘엔터티 1 · 관계 1’
+    await expect(row.locator('.caption.muted').first(), '개수 = 엔터티 1 · 관계 1').toContainText(/^엔터티 1 · 관계 1( · |$)/);
     await expect(row).toContainText('시험 모델러(외주)');
     await expect(row).toContainText(/\d{1,2}:\d{2}|\d{4}-\d{2}-\d{2}|방금/);
     await expect(row.getByRole('button', { name: '되살리기' })).toBeVisible();

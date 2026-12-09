@@ -356,9 +356,11 @@ test('[BH-model-387] 트리 엔터티 · 속성 행 선택 → 캔버스 선택 
   await expect(physOn.or(gateGo).first()).toBeVisible({ timeout: 10_000 });
   if (await gateGo.isVisible()) await gateGo.click();
   await expect(physOn, '물리 보기').toBeVisible({ timeout: 10_000 });
-  const consRow = p.locator('#tr-obj [role="treeitem"]').filter({ hasText: /_(PK|FK)\d*/ }); // 목업 app.js 788 · 3075: 제약 이름 = %(TableName)_PK · <자식>_<부모>_FK
-  await expect(consRow.first(), '트리 제약 행').toBeVisible({ timeout: 5_000 });
-  await consRow.first().click();
+  // 목업 app.js 788 · 3075: PK 제약 이름 = %(TableName)_PK — 시험 테이블 부서의 물리명(정의서 table_name `${TAG}_DEPT`)으로 계산해 그 행 하나를 정확히(TPG6F27-06)
+  const pkName = `${TAG}_DEPT_PK`;
+  const consRow = p.locator('#tr-obj [role="treeitem"]').filter({ has: p.locator('.tn1', { hasText: new RegExp(`^${rx(pkName)}$`) }) });
+  await expect(consRow, `트리 제약 행 ${pkName} 하나`).toHaveCount(1, { timeout: 5_000 });
+  await consRow.click();
   await expect(p.locator('#rp').getByRole('tab', { name: /제약|키/, selected: true })).toBeVisible();
 });
 
