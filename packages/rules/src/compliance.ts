@@ -46,10 +46,29 @@ export function defaultCompliancePolicy(dbms: Dbms): CompliancePolicy {
   return { ver: p.ver, dbms, fields: p.fields, naming: p.naming as unknown as Record<string, unknown>, model: p.model as unknown as CompliancePolicy['model'] };
 }
 
-/** 판정 맵 — extra.attrs[id].s(문서 표시를 toDdlExtra로 옮긴 값). 산출물 준수검사(API judgeOf) · 모델 화면이 같이 쓴다 */
+/**
+ * 표시 유효성 — 표시 자체로 판단할 수 있는 부분만(TPG6F29-R1-03, std-judge stdJudge의 ms 판정과 같은 기준):
+ * ok = 연결 용어 id(term)가 있어야 · ex = 공백을 뺀 사유(exReason)가 있어야 · req = 신청 문서(reqDoc)가 있어야 인정, 아니면 표시 없음(undefined).
+ * 사전 조회가 필요한 부분(연결 용어가 사전에 없음 · 삭제됨 · 신청 문서 단계)은 보지 않는다 — F-788(P3), 세 경로 모두 똑같이 안 본다.
+ */
+export function complianceMarkOf(x: { s?: StdStatus; term?: string; exReason?: string; reqDoc?: string } | undefined): StdStatus | undefined {
+  const s = x?.s;
+  if (s === 'ok') return x?.term ? s : undefined;
+  if (s === 'ex') return x?.exReason?.trim() ? s : undefined;
+  if (s === 'req') return x?.reqDoc ? s : undefined;
+  return s;
+}
+
+/**
+ * 판정 맵 — extra.attrs[id].s(문서 표시를 toDdlExtra로 옮긴 값)를 complianceMarkOf로 걸러서. 산출물 준수검사(API judgeOf) · 모델 화면 ·
+ * 신청 기록(submitMetaOf)이 같이 쓴다 — 무효 표시는 표시 없음이 되어 비대상 규칙(MD-55)이 먼저 적용된다(TPG6F29-R1-03).
+ */
 export function complianceJudgeOf(extra: DdlModel['extra']): Record<string, ComplianceJudge> {
   const out: Record<string, ComplianceJudge> = Object.create(null); // 속성 id가 __proto__여도 보통 키로(TP2602s-R2-01)
-  for (const [id, x] of Object.entries(extra?.attrs ?? {})) if (x?.s) out[id] = { s: x.s };
+  for (const [id, x] of Object.entries(extra?.attrs ?? {})) {
+    const s = complianceMarkOf(x as Parameters<typeof complianceMarkOf>[0]);
+    if (s) out[id] = { s };
+  }
   return out;
 }
 
@@ -63,16 +82,31 @@ function suffixBlock(pol: CompliancePolicy | undefined, name: string): boolean {
   return !entitySuffixRe({ model: { entitySuffix: m.entitySuffix } } as unknown as Parameters<typeof entitySuffixRe>[0]).test(name);
 }
 
+/** 검수 기준 이름 · 물리명 규칙의 block 위반이 있는지 */
+function ruleBlock(policy: CompliancePolicy | undefined, kind: 'entity' | 'attr', name: string, phys: string): boolean {
+  if (!policy) return false;
+  const dbms = policy.dbms ?? 'Oracle';
+  const m = policy.model?.[kind];
+  return [...modelRuleProblems(kind, 'name', m?.name, name, policy.ver, dbms), ...modelRuleProblems(kind, 'phys', m?.phys, phys, policy.ver, dbms)].some((p) => p.lvl === 'block');
+}
+
+/** 속성 하나의 준수 판정 — na(분모 제외) · ok · ex · req(준수) · rule · gone · bad(미준수). complianceOf 집계와 모델 화면 ‘미준수’ 이동(firstBad)이 같이 쓴다(TPG6F29-R1-06) */
+export type ComplianceAttrState = 'na' | 'ok' | 'ex' | 'req' | 'rule' | 'gone' | 'bad';
+export function complianceAttrOf(a: DdlModel['entities'][number]['attrs'][number], judge: Readonly<Record<string, ComplianceJudge>>, policy?: CompliancePolicy): ComplianceAttrState {
+  const j = ownGet(judge, a.id);
+  const s = j?.s;
+  // 자동 비대상(MD-55 · TPG6F29-03): 표시가 ok · ex · req · na가 아니면 비대상 규칙에 맞는 속성은 평가 대상이 아니다(stdJudge X-NA-RULE과 같은 순서)
+  if (s === 'na' || (s !== 'ok' && s !== 'ex' && s !== 'req' && stdNaMatch(a, policy?.naRules ?? STD_NA_RULES))) return 'na';
+  if ((s === 'ok' || s === 'req') && ruleBlock(policy, 'attr', a.name, a.phys)) return 'rule';
+  if (s === 'ok') return j?.gone ? 'gone' : 'ok';
+  if (s === 'ex' || s === 'req') return s;
+  return 'bad';
+}
+
 export function complianceOf(model: DdlModel, judge: Readonly<Record<string, ComplianceJudge>>, policy?: CompliancePolicy, entityTerms?: ComplianceEntityTerms): ComplianceResult {
   const r: ComplianceResult = { rate: null, bad: 0, ex: 0, na: 0, req: 0, tot: 0, rule: 0, gone: 0, off: offRuleCount(policy) };
   let ok = 0;
-  const dbms = policy?.dbms ?? 'Oracle';
-  const NR = policy?.naRules ?? STD_NA_RULES;
-  const RB = (kind: 'entity' | 'attr', name: string, phys: string) => {
-    if (!policy) return false;
-    const m = policy.model?.[kind];
-    return [...modelRuleProblems(kind, 'name', m?.name, name, policy.ver, dbms), ...modelRuleProblems(kind, 'phys', m?.phys, phys, policy.ver, dbms)].some((p) => p.lvl === 'block');
-  };
+  const RB = (kind: 'entity' | 'attr', name: string, phys: string) => ruleBlock(policy, kind, name, phys);
   for (const e of model.entities) {
     if (e.del || e.ref) continue;
     r.tot++;
@@ -86,13 +120,11 @@ export function complianceOf(model: DdlModel, judge: Readonly<Record<string, Com
     } else if (em?.reqDoc) { ok++; r.req++; } else r.bad++;
     for (const a of e.attrs) {
       if (a.del) continue;
-      const j = ownGet(judge, a.id);
-      const s = j?.s;
-      // 자동 비대상(MD-55 · TPG6F29-03): 표시가 ok · ex · req · na가 아니면 비대상 규칙에 맞는 속성은 평가 대상이 아니다(stdJudge X-NA-RULE과 같은 순서)
-      if (s === 'na' || (s !== 'ok' && s !== 'ex' && s !== 'req' && stdNaMatch(a, NR))) { r.na++; continue; }
+      const st = complianceAttrOf(a, judge, policy);
+      if (st === 'na') { r.na++; continue; }
       r.tot++;
-      if ((s === 'ok' || s === 'req') && RB('attr', a.name, a.phys)) { r.bad++; r.rule++; } else if (s === 'ok' && j?.gone) { r.bad++; r.gone++; } else if (s === 'ok') ok++;
-      else if (s === 'ex') { ok++; r.ex++; } else if (s === 'req') { ok++; r.req++; } else r.bad++;
+      if (st === 'rule') { r.bad++; r.rule++; } else if (st === 'gone') { r.bad++; r.gone++; } else if (st === 'ok') ok++;
+      else if (st === 'ex') { ok++; r.ex++; } else if (st === 'req') { ok++; r.req++; } else r.bad++;
     }
   }
   r.rate = r.tot ? Math.floor((ok / r.tot) * 100) : null;

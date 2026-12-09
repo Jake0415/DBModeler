@@ -163,11 +163,13 @@ describe('준수율 막대(CompBar) — 목업 updateComp 459 ~ 466', () => {
   it('[BH-model-064][SC-31] (표준 + 예외 + 신청 중) ÷ (엔터티 + 비대상 아닌 속성) 내림 · 미준수 · 예외 · 비대상', () => {
     const it0 = items();
     // 엔터티는 엔터티 용어에 연결돼야 준수(MD-54 · D-089) — 여기서는 모두 연결해 속성 식을 본다
-    const ents = it0.entities.map((e) => ({ ...e, term: `et-${e.id}`, attrs: e.attrs.map((a, i) => ({ ...a, s: (['ok', 'ex', 'na'] as const)[i] })) }));
+    // 표시는 유효해야 인정(TPG6F29-R1-03 — ok = 연결 용어 id · ex = 사유 · req = 신청 문서)
+    const mk = [{ s: 'ok', term: 't1' }, { s: 'ex', exReason: '외부 연계' }, { s: 'na' }] as const;
+    const ents = it0.entities.map((e) => ({ ...e, term: `et-${e.id}`, attrs: e.attrs.map((a, i) => ({ ...a, ...mk[i] })) }));
     // 엔터티 3(물리명 · 용어 연결 = 준수) + 속성 5 중 비대상 0 … 고객: ok · ex · na / 주문: ok · ex
     const c = compOf({ ...it0, entities: ents }, 'Oracle');
     expect(c).toEqual({ rate: 100, bad: 0, ex: 2, na: 1, req: 0 });
-    const c2 = compOf({ ...it0, entities: [{ ...it0.entities[0]!, phys: '', attrs: [{ ...it0.entities[0]!.attrs[0]!, s: 'req' }, { ...it0.entities[0]!.attrs[1]! }] }] }, 'Oracle');
+    const c2 = compOf({ ...it0, entities: [{ ...it0.entities[0]!, phys: '', attrs: [{ ...it0.entities[0]!.attrs[0]!, s: 'req', reqDoc: 'REQ-1' },{ ...it0.entities[0]!.attrs[1]! }] }] }, 'Oracle');
     expect(c2).toEqual({ rate: 33, bad: 2, ex: 0, na: 0, req: 1 });
     expect(compOf({ ...it0, entities: [] }, 'Oracle').rate).toBeNull();
     // 참조 엔터티는 세지 않는다
@@ -196,7 +198,7 @@ describe('준수율 막대(CompBar) — 목업 updateComp 459 ~ 466', () => {
     expect(compOf(one, 'Oracle')).toMatchObject({ rate: 33, bad: 2 });
     expect(compOf(one, 'Oracle', base)).toMatchObject({ rate: 100, bad: 0 });
     // 같은 id에 상충하는 값 — 문서 표시(k1 ok)가 본문(k1 unreg)을 이긴다, 본문에만 있는 k2 ok는 남는다
-    const clash = { entities: { e: { term: 'et1' } }, attrs: { k1: { s: 'unreg' }, k2: { s: 'ok' } } };
+    const clash = { entities: { e: { term: 'et1' } }, attrs: { k1: { s: 'unreg' }, k2: { s: 'ok', term: 't2' } } };
     expect(compOf(one, 'Oracle', clash)).toMatchObject({ rate: 100, bad: 0 });
     // 산출물(API judgedModel = mergeDdlExtra(본문, toDdlExtra(문서)))과 같은 값
     const extra = mergeDdlExtra(clash as never, toDdlExtra(one) as never);
@@ -208,6 +210,23 @@ describe('준수율 막대(CompBar) — 목업 updateComp 459 ~ 466', () => {
     const A = (id: string, name: string, phys: string) => ({ ...it0.entities[0]!.attrs[0]!, id, name, phys, s: undefined, term: undefined });
     const ent: EntitySnap = { ...it0.entities[0]!, id: 'e1', name: '사원정보', phys: 'TB_EMP', term: undefined, reqDoc: undefined, ex: undefined, attrs: [A('a1', '등록일시', 'REG_DT'), A('a2', '수정일시', 'MDFCN_DT')] };
     expect(compOf({ ...it0, entities: [ent], relations: [] }, 'Oracle')).toEqual({ rate: 0, bad: 1, ex: 0, na: 2, req: 0 });
+    // 연결 용어 id 없는 ok 표시는 무효(stdJudge와 같은 기준) — 표시 없음과 같이 분모 제외, 산출물 · 결재 기록과 같은 값(TPG6F29-R1-03)
+    const bare = { ...it0, entities: [{ ...ent, attrs: [{ ...ent.attrs[0]!, s: 'ok' as const }, ent.attrs[1]!] }], relations: [] };
+    expect(compOf(bare, 'Oracle')).toEqual({ rate: 0, bad: 1, ex: 0, na: 2, req: 0 });
+    const extra = toDdlExtra(bare);
+    const r = complianceOf({ entities: bare.entities, relations: [], extra } as never, complianceJudgeOf(extra as never), defaultCompliancePolicy('Oracle'));
+    expect(compOf(bare, 'Oracle')).toMatchObject({ rate: r.rate, bad: r.bad, na: r.na });
+  });
+  it('[BH-model-065] ‘미준수’ 이동은 집계와 같은 속성 판정 — 앞 엔터티의 비대상 REG_DT(표시 없음)는 건너뛰고 실제 미준수 속성이 있는 뒤 엔터티로(TPG6F29-R1-06)', () => {
+    const it0 = items();
+    const A = (id: string, name: string, phys: string, s?: 'ok') => ({ ...it0.entities[0]!.attrs[0]!, id, name, phys, pk: false, s, term: s ? 't1' : undefined });
+    const front: EntitySnap = { ...it0.entities[0]!, id: 'e1', name: '사원정보', phys: 'TB_EMP', term: 'et1', attrs: [A('a1', '등록일시', 'REG_DT'), A('a2', '사원번호', 'EMP_NO', 'ok')] };
+    const back: EntitySnap = { ...it0.entities[0]!, id: 'e2', name: '부서', phys: 'TB_DEPT', term: 'et2', attrs: [A('b1', '부서명', 'DEPT_NM')] };
+    const two = { ...it0, entities: [front, back], relations: [] };
+    expect(compOf(two, 'Oracle')).toMatchObject({ bad: 1, na: 1 });
+    expect(firstBad(two, 'Oracle')?.id).toBe('e2');
+    // 사본 본문 extra로 b1이 준수가 되면 미준수 속성이 있는 엔터티는 없다(집계와 같은 병합)
+    expect(firstBad(two, 'Oracle', { attrs: { b1: { s: 'ok', term: 't9' } } })).toBeUndefined();
   });
   it('[BH-model-065][BH-model-066] ‘미준수’ 누르면 첫 미준수 엔터티로 · 예외 · 비대상은 표준 맞추기 거르기 · 빈 영역 ‘미산정’', () => {
     const it0 = items();

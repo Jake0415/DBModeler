@@ -23,7 +23,8 @@ const MODEL = modelOfBody({
     { id: 'r1', name: '참조', phys: 'REF_T', desc: '', ref: { area: 'x', id: 'y' }, attrs: [{ id: 'c1', name: 'x', phys: 'X', type: 'N', len: 1, scale: null, pk: true, nn: true, dom: 'DOM_PII', desc: '' }] },
   ],
   relations: [],
-  extra: { attrs: { a1: { s: 'ok' }, a2: { s: 'unreg' }, a3: { s: 'na' } } },
+  // ok 표시는 연결 용어 id가 있어야 유효(TPG6F29-R1-03 — rules complianceMarkOf)
+  extra: { attrs: { a1: { s: 'ok', term: 't1' }, a2: { s: 'unreg' }, a3: { s: 'na' } } },
 });
 
 describe('[OUT-R04] 물리 줄 · 파일 이름 · 머리', () => {

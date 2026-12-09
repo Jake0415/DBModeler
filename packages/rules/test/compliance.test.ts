@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FieldRule } from '@neodb/domain';
-import { complianceOf, type DdlModel } from '../src/index.js';
+import { complianceAttrOf, complianceJudgeOf, complianceMarkOf, complianceOf, type DdlModel } from '../src/index.js';
 import { A, E } from './fixtures/ddl/model.js';
 
 /** T-P2-701 준수율 — 목업 app.js compOf(1789줄)와 같은 식. ST-R08 · OUT-R01 화면 시험은 702 · 703 몫(여기는 받치는 함수). */
@@ -91,5 +91,31 @@ describe('complianceOf — 자동 비대상(MD-55 · TPG6F29-03)', () => {
     expect(complianceOf(m('ok'), { a1: { s: 'ok' } })).toMatchObject({ rate: 33, bad: 2, tot: 3, na: 1 });
     // 정책의 비대상 규칙을 비우면 모두 평가 대상
     expect(complianceOf(m(), {}, { ver: 3, naRules: [] })).toMatchObject({ bad: 4, tot: 4, na: 0 });
+  });
+  it('[MD-55] 표시 유효성(stdJudge와 같은 기준) — 연결 용어 id 없는 ok · 사유 없는 ex · 신청 문서 없는 req는 표시 없음 → 비대상 규칙이 먼저(TPG6F29-R1-03)', () => {
+    expect(complianceMarkOf({ s: 'ok' })).toBeUndefined();
+    expect(complianceMarkOf({ s: 'ok', term: 't1' })).toBe('ok');
+    expect(complianceMarkOf({ s: 'ex', exReason: '  ' })).toBeUndefined();
+    expect(complianceMarkOf({ s: 'ex', exReason: '외부 연계' })).toBe('ex');
+    expect(complianceMarkOf({ s: 'req' })).toBeUndefined();
+    expect(complianceMarkOf({ s: 'req', reqDoc: 'REQ-1' })).toBe('req');
+    expect(complianceMarkOf({ s: 'unreg' })).toBe('unreg');
+    expect(complianceMarkOf(undefined)).toBeUndefined();
+    // 세 경로(모델 화면 · 산출물 · 결재 기록)가 같이 쓰는 complianceJudgeOf: REG_DT의 ok(term 없음) → 분모 제외 · 연결 용어가 있으면 평가 대상(준수)
+    const bare: DdlModel = { ...m(), extra: { attrs: { a1: { s: 'ok' } } } };
+    expect(complianceJudgeOf(bare.extra)).toEqual({});
+    expect(complianceOf(bare, complianceJudgeOf(bare.extra))).toMatchObject({ rate: 0, bad: 2, tot: 2, na: 2 });
+    const linked: DdlModel = { ...m(), extra: { attrs: { a1: { s: 'ok', term: 't1' } } } };
+    expect(complianceOf(linked, complianceJudgeOf(linked.extra))).toMatchObject({ rate: 33, bad: 2, tot: 3, na: 1 });
+  });
+  it('[BH-model-065] complianceAttrOf — 집계와 같은 속성 판정(na · ok · ex · req · rule · gone · bad)', () => {
+    const [a1, , a3] = m().entities[0]!.attrs;
+    expect(complianceAttrOf(a1!, {})).toBe('na');
+    expect(complianceAttrOf(a1!, { a1: { s: 'ok' } })).toBe('ok');
+    expect(complianceAttrOf(a3!, {})).toBe('bad');
+    expect(complianceAttrOf(a3!, { a3: { s: 'ok', gone: true } })).toBe('gone');
+    expect(complianceAttrOf(a3!, { a3: { s: 'ex' } })).toBe('ex');
+    expect(complianceAttrOf(a3!, { a3: { s: 'req' } })).toBe('req');
+    expect(complianceAttrOf({ ...a3!, phys: 'EMP__NO' }, { a3: { s: 'ok' } }, { ver: 3, model: { attr: { phys: PHYS_BLOCK } } })).toBe('rule');
   });
 });

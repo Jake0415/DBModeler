@@ -45,7 +45,7 @@ const attr = (id: string, phys: string, o: Partial<{ type: string; len: number; 
   ({ id, name: phys.replace(/_/g, ''), phys, type: o.type ?? 'V', len: o.len ?? 10, scale: null, pk: !!o.pk, nn: !!o.nn || !!o.pk, dom: o.dom ?? null, desc: '', imp: null });
 const ent = (id: string, phys: string, attrs: unknown[]) => ({ id, name: `${phys}표`, phys, desc: '', ref: null, imp: null, attrs });
 const body = (entities: unknown[], extra?: unknown) => ({ schemaVer: SCHEMA_VER, meta: {}, entities, relations: [], views: [], memos: [], ...(extra ? { extra } : {}) });
-const M_OK = body([ent('e1', 'EMP', [attr('a1', 'EMP_NO', { type: 'N', pk: true }), attr('a2', 'EMP_NM')]), ent('e2', 'DEPT', [attr('b1', 'DEPT_NO', { type: 'N', pk: true })])], { attrs: { a1: { s: 'ok' }, a2: { s: 'unreg' } } });
+const M_OK = body([ent('e1', 'EMP', [attr('a1', 'EMP_NO', { type: 'N', pk: true }), attr('a2', 'EMP_NM')]), ent('e2', 'DEPT', [attr('b1', 'DEPT_NO', { type: 'N', pk: true })])], { attrs: { a1: { s: 'ok', term: 't1' }, a2: { s: 'unreg' } } }); // ok는 연결 용어 id가 있어야 유효(TPG6F29-R1-03)
 const M_REVIEW = body([ent('e1', 'EMP', [attr('a1', 'EMP_NO', { type: 'N', pk: true }), attr('a3', 'EMP_TEL')])]);
 const M_BLOCK = body([ent('e9', '', [attr('z1', 'NO', { type: 'N', pk: true })])]);
 const M_PII = body([ent('p1', 'CUST', [attr('c1', 'CUST_NO', { type: 'N', pk: true }), attr('c2', 'RRN', { dom: 'DOM_PII' })])]);

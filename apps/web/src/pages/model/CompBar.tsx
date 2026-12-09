@@ -7,7 +7,7 @@
 import { Link } from 'react-router';
 import type { Dbms } from '@neodb/domain';
 import { toDdlExtra, type AttrSnap, type EntitySnap, type LiveItems } from '@neodb/model-doc';
-import { complianceJudgeOf, complianceOf, defaultCompliancePolicy, mergeDdlExtra, type DdlExtra, type DdlModel } from '@neodb/rules';
+import { complianceAttrOf, complianceJudgeOf, complianceOf, defaultCompliancePolicy, mergeDdlExtra, type DdlExtra, type DdlModel } from '@neodb/rules';
 
 export interface Comp {
   /** null = 미산정(엔터티 · 속성 없음) */
@@ -27,14 +27,26 @@ export const attrBad = (a: AttrSnap): boolean => !a.s || a.s === 'unreg' || a.s 
  * base = 사본 본문 extra(model-doc snapshotExtraOf — 확정본 · 제출본 사본을 열었을 때) — 산출물 judgedModel과 같은 우선순위(rules mergeDdlExtra:
  * 문서 표시가 이기고 본문에만 있는 값은 남는다)로 병합한다(TPG6F29-02).
  */
+const judgedExtra = (items: Pick<LiveItems, 'entities'>, base?: object) =>
+  mergeDdlExtra(base as DdlExtra | undefined, toDdlExtra({ entities: items.entities, relations: [] }) as DdlExtra) as DdlModel['extra'];
+
 export function compOf(items: Pick<LiveItems, 'entities' | 'relations'>, dbms: Dbms, base?: object): Comp {
-  const extra = mergeDdlExtra(base as DdlExtra | undefined, toDdlExtra(items) as DdlExtra) as DdlModel['extra'];
+  const extra = judgedExtra(items, base);
   const r = complianceOf({ entities: items.entities as unknown as DdlModel['entities'], relations: [], extra }, complianceJudgeOf(extra), defaultCompliancePolicy(dbms));
   return { rate: r.rate, bad: r.bad, ex: r.ex, na: r.na, req: r.req };
 }
 
-/** ‘미준수 n’이 옮겨 갈 엔터티 — 미준수 속성이 있는 첫 엔터티(모델 순서) */
-export const firstBad = (items: LiveItems): EntitySnap | undefined => items.entities.find((e) => !e.ref && e.attrs.some(attrBad));
+/**
+ * ‘미준수 n’이 옮겨 갈 엔터티 — 미준수 속성이 있는 첫 엔터티(모델 순서). 속성 판정은 집계(compOf)와 같은 rules complianceAttrOf ·
+ * 같은 입력(병합 extra · 정책) — 비대상으로 빠진 속성(표시 없는 REG_DT 등)은 미준수가 아니다(TPG6F29-R1-06). 엔터티만 미준수인 경우는 F-787.
+ */
+export function firstBad(items: Pick<LiveItems, 'entities'>, dbms: Dbms = 'Oracle', base?: object): EntitySnap | undefined {
+  const extra = judgedExtra(items, base);
+  const judge = complianceJudgeOf(extra);
+  const pol = defaultCompliancePolicy(dbms);
+  const BAD = new Set(['bad', 'rule', 'gone']);
+  return items.entities.find((e) => !e.ref && e.attrs.some((a) => BAD.has(complianceAttrOf(a as unknown as DdlModel['entities'][number]['attrs'][number], judge, pol))));
+}
 
 export const NA_TITLE = '엔터티 · 속성이 없어 준수율을 계산하지 않았습니다';
 

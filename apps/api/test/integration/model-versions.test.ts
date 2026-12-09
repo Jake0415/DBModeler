@@ -648,6 +648,27 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect((await pg.db.select({ step: D.step, rev: D.rev }).from(D).where(eq(D.id, id)))[0]).toMatchObject({ step: 'final', rev: 2 });
       expect(await verRow(a)).toMatchObject({ state: 'review' });
     });
+
+    it('[MD-55] 연결 용어 id 없는 ok 표시(REG_DT)는 무효 — 비대상 규칙으로 분모 제외, 결재 기록 = 산출물(TPG6F29-R1-03)', async () => {
+      const a = await mkArea('수정2-무효표시');
+      await edit(a, 1, (doc) => {
+        initDoc(doc, { systemCode: 'ERP', area: a, ver: 1 });
+        addEntity(doc, { id: 'e1', name: '사원정보', phys: 'TB_EMP', desc: '사원의 기본 정보를 담는 엔터티', attrs: [
+          { id: 'a1', name: '등록일시', phys: 'REG_DT', type: 'D', pk: true, nn: true, desc: '행을 등록한 일시', s: 'ok' },
+          { id: 'a2', name: '수정일시', phys: 'MDFCN_DT', type: 'D', desc: '행을 수정한 일시' },
+        ] });
+      });
+      const s = await submit('tmod', a, 1, await body(a));
+      expect(s.status, JSON.stringify(s.body)).toBe(201);
+      const id = s.body.docId as string;
+      // worker stdJudge는 이 ok를 무효로 보고 X-NA-RULE — 결재 기록 표시용 준수율도 같은 기준: 엔터티 1(미준수)만 분모 → 0% · 미준수 1
+      const r = await req('GET', `/approvals/${id}`, { who: 'tda' });
+      expect(r.status).toBe(200);
+      expect(r.body).toMatchObject({ rate: 0, bad: 1 });
+      const c = await req('GET', `/areas/${a}/compliance?snap=${id}`, { who: 'tda' });
+      expect(c.status).toBe(200);
+      expect(c.body).toMatchObject({ rate: 0, bad: 1, tot: 1, na: 2 });
+    });
   });
 
   describe('수정 1 — 고정 소유권 · 리비전 재검사 · 타입 규칙 판(TP2602-01 · 02 · 06)', () => {

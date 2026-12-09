@@ -1384,7 +1384,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
           comp={comp}
           areaId={area.id}
           onJump={() => {
-            const t = firstBad(items);
+            const t = firstBad(items, system.dbms, snapshotExtraOf(doc));
             if (!t) return toast('미준수 항목이 없습니다', 'info');
             select(t.id);
             setTimeout(() => canvas.current?.center(t.id), 0);
