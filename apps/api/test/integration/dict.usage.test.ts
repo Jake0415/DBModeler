@@ -1,0 +1,160 @@
+import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { JUDGE_RULES_VER, judgeIdKey, judgeNameKey, type Role } from '@neodb/domain';
+import { readJudgeGens, schema, writeJudgeRows, type JudgeAttrRow, type JudgeEntityRow } from '@neodb/db';
+// 운영 시드(기본 논리 타입 · DBMS 기본 매핑 · 기본 명명 판) — catalog.test와 같은 방식(packages 수정 금지)
+import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
+import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
+import { startMigratedPg, type TestPg } from './pg.js';
+
+/*
+ * T-P2-G6F11 사전 항목 사용처(usages) 통합 시험 — 실제 DB의 판정 투영(model.attr_idx · entity_idx · judge_refs)에서 읽는다.
+ * 투영 행은 502 worker 대신 judge-store writeJudgeRows로 준비한다(std-align.test와 같은 방식).
+ * 추적 ID: BH-dictionary-075 · 076 · 097 · 215 · 216 · MD-11(API 쪽 — 화면은 G6F03).
+ */
+interface MkUser { roles: Role[]; systems: string[]; kind?: 'out' }
+const ACCOUNTS: Record<string, MkUser> = {
+  tda: { roles: ['da'], systems: [] },
+  tmod: { roles: ['modeler'], systems: ['ERP'], kind: 'out' },
+  tviewx: { roles: [], systems: ['RQMS'], kind: 'out' },
+};
+type Usage = { kind: string; systemCode: string; areaId: string; areaName: string; ver: number; entityId: string; entityName: string; itemId: string; name: string; phys: string };
+type Detail = { usages: Usage[]; relations: { terms: { items: Array<{ id: string; name: string }>; total: number } } };
+
+describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
+  let pg: TestPg;
+  let api: TestApi;
+  const ck: Record<string, string> = {};
+  let aErp = '', aRq = '', aGone = '';
+
+  async function req(method: 'GET' | 'POST', url: string, who: string, body?: unknown): Promise<Reply> {
+    const headers: Record<string, string> = method === 'POST' ? { 'idempotency-key': `k-${randomUUID()}` } : {};
+    const res = await api.app.inject({ method, url: `/api/v1${url}`, headers, ...(body !== undefined ? { payload: body as object } : {}), cookies: { neodb_sid: ck[who]! } });
+    let b: Record<string, unknown> = {};
+    try { b = res.json(); } catch { b = { raw: res.body }; }
+    return { status: res.statusCode, body: b, cookie: null, headers: res.headers as Record<string, unknown>, raw: res.body };
+  }
+  const detail = async (who: string, kind: string, id: string): Promise<Detail> => {
+    const r = await req('GET', `/dictionary/${kind}/${id}`, who);
+    expect(r.status, r.raw).toBe(200);
+    return r.body as unknown as Detail;
+  };
+
+  /** 투영 준비 — 엔터티 e1(고객 · TB_CUST) 아래 속성 a1(고객번호 · 용어 T-1) · a2(주문번호 · 용어 없음, 단어 번호만) */
+  async function project(area: string, systemCode: string, ver = 1, o: { useTerm?: boolean } = {}) {
+    const gens = await readJudgeGens(pg.owner.db);
+    const at = (itemId: string, name: string, phys: string, termId: string | null): JudgeAttrRow =>
+      ({ itemId, entId: 'e1', name, phys, t: 'V', len: 10, scale: null, domainId: termId ? 'D-1' : null, termId, st: termId ? 'ok' : 'comb', code: termId ? 'OK' : 'T-COMB', reason: null, cand: null, s: termId ? 'ok' : 'comb', gone: false, xt: null });
+    const entities: JudgeEntityRow[] = [{ itemId: 'e1', systemCode, name: '고객기본', phys: 'CUST_M', termId: 'ET-1', st: null, code: null, reason: null }];
+    const useTerm = o.useTerm ?? true;
+    const attrs = [...(useTerm ? [at('a1', '고객번호', 'CUST_NO', 'T-1')] : []), at('a2', '주문번호', 'ORD_NO', null)];
+    const refs = [
+      ...(useTerm ? [
+        { itemId: 'a1', refKind: 'term' as const, refKey: judgeNameKey('고객번호') }, { itemId: 'a1', refKind: 'term' as const, refKey: judgeIdKey('T-1') },
+        { itemId: 'a1', refKind: 'word' as const, refKey: judgeIdKey('W-1') }, { itemId: 'a1', refKind: 'word' as const, refKey: judgeIdKey('W-2') },
+        { itemId: 'a1', refKind: 'domain' as const, refKey: judgeIdKey('D-1') },
+      ] : []),
+      { itemId: 'a2', refKind: 'word' as const, refKey: judgeIdKey('W-2') },
+      { itemId: 'e1', refKind: 'entity_term' as const, refKey: judgeIdKey('ET-1') },
+    ];
+    await pg.owner.db.transaction((tx) => writeJudgeRows(tx, { areaId: area, ver, srcKind: 'work', srcSeq: 0, snapHash: null, gens, rulesVer: JUDGE_RULES_VER, counts: {} }, { attrs, entities }, refs, 'full'));
+  }
+
+  beforeAll(async () => {
+    pg = await startMigratedPg();
+    await seedCatalogDefaults(pg.owner.db);
+    api = await startApi(appUrl(pg));
+    await addUser(pg.db, { id: 'tadm', roles: ['admin'] });
+    ck.tadm = (await api.login('tadm', PW)).cookie!;
+    for (const [code, dbms] of [['ERP', 'Oracle'], ['RQMS', 'PostgreSQL']] as const) {
+      const r = await req('POST', '/systems', 'tadm', { code, name: `${code} 시스템`, dbms, dbmsVersion: '1', schema: code.toLowerCase() });
+      expect(r.status, r.raw).toBe(201);
+    }
+    for (const [id, o] of Object.entries(ACCOUNTS)) {
+      await addUser(pg.db, { id, roles: o.roles });
+      for (const systemCode of o.systems) await pg.db.insert(schema.userSystems).values({ userId: id, systemCode });
+      if (o.kind) await pg.owner.db.update(schema.users).set({ kind: o.kind, until: '2099-12-31' }).where(eq(schema.users.id, id));
+      const r = await api.login(id, PW);
+      expect(r.status, id).toBe(200);
+      ck[id] = r.cookie!;
+    }
+    const mk = async (name: string, code: string) => {
+      const r = await req('POST', `/systems/${code}/areas`, 'tadm', { name });
+      expect(r.status, r.raw).toBe(201);
+      return r.body.id as string;
+    };
+    aErp = await mk('인사관리', 'ERP');
+    aRq = await mk('요구사항', 'RQMS');
+    aGone = await mk('지운영역', 'ERP');
+    const W = (id: string, name: string, abbr: string) => pg.owner.db.insert(schema.words).values({ id, src: 'org', name, abbr, chosung: '' } as never);
+    await W('W-1', '고객', 'CUST');
+    await W('W-2', '번호', 'NO');
+    await W('W-9', '안씀', 'NUSE');
+    await pg.owner.db.insert(schema.domains).values({ id: 'D-1', src: 'org', name: '번호V20', chosung: '', dataType: 'VARCHAR', length: 20 } as never);
+    await pg.owner.db.insert(schema.terms).values({ id: 'T-1', src: 'org', name: '고객번호', abbr: 'CUST_NO', chosung: '', domainId: 'D-1', wordIds: ['W-1', 'W-2'] } as never);
+    await pg.owner.db.insert(schema.terms).values({ id: 'T-9', src: 'org', name: '안씀번호', abbr: 'NUSE_NO', chosung: '', domainId: 'D-1', wordIds: ['W-9', 'W-2'] } as never);
+    await pg.owner.db.insert(schema.entityTerms).values({ id: 'ET-1', src: 'org', name: '고객기본', abbr: 'CUST_M', chosung: '' } as never);
+    await project(aErp, 'ERP');
+    await project(aRq, 'RQMS');
+    await project(aGone, 'ERP');
+    await pg.owner.db.update(schema.areas).set({ deletedAt: new Date(), deletedBy: 'tadm' }).where(eq(schema.areas.id, aGone));
+  }, 180_000);
+
+  afterAll(async () => {
+    await api?.close();
+    await pg?.stop();
+  });
+
+  it('[BH-dictionary-097][BH-dictionary-215] 용어 상세 usages — 그 용어를 쓰는 모델 속성(위치 · 컬럼)을 판정 투영에서 채운다(지운 영역 제외)', async () => {
+    const d = await detail('tda', 'term', 'T-1');
+    expect(d.usages.map((u) => [u.systemCode, u.areaName, u.entityName, u.name, u.phys]).sort()).toEqual([
+      ['ERP', '인사관리', '고객기본', '고객번호', 'CUST_NO'],
+      ['RQMS', '요구사항', '고객기본', '고객번호', 'CUST_NO'],
+    ]);
+    expect(d.usages[0]).toMatchObject({ kind: 'attr', areaId: expect.any(String), ver: 1, entityId: 'e1', itemId: 'a1' });
+    expect(d.usages.some((u) => u.areaId === aGone), '지운 영역은 사용처가 아님').toBe(false);
+  });
+
+  it('[BH-dictionary-216] 모델에서 쓰지 않는 용어 · 단어는 usages = [](안 씀)', async () => {
+    expect((await detail('tda', 'term', 'T-9')).usages).toEqual([]);
+    expect((await detail('tda', 'word', 'W-9')).usages).toEqual([]);
+  });
+
+  it('[BH-dictionary-075][BH-dictionary-076] 범위 밖 시스템의 사용처는 숨긴다(존재 누설 없음) — 담당 시스템만 보는 계정은 자기 시스템 행만, 건수도 그만큼', async () => {
+    const mod = await detail('tmod', 'term', 'T-1');
+    expect(mod.usages.map((u) => u.systemCode)).toEqual(['ERP']);
+    const vx = await detail('tviewx', 'term', 'T-1');
+    expect(vx.usages.map((u) => u.systemCode)).toEqual(['RQMS']);
+    expect(JSON.stringify(vx.usages)).not.toContain('인사관리');
+    expect(JSON.stringify(mod.usages)).not.toContain(aRq);
+  });
+
+  it('[MD-11] 단어 상세 — 연관에 ‘이 단어를 쓰는 용어’(relations.terms) · usages = 그 단어가 든 이름의 모델 속성', async () => {
+    const d = await detail('tda', 'word', 'W-2');
+    expect(d.relations.terms.items.map((t) => t.name).sort()).toEqual(['고객번호', '안씀번호']);
+    expect(d.relations.terms.total).toBe(2);
+    expect(d.usages.map((u) => `${u.systemCode}:${u.name}`).sort()).toEqual(['ERP:고객번호', 'ERP:주문번호', 'RQMS:고객번호', 'RQMS:주문번호']);
+    const w1 = await detail('tda', 'word', 'W-1');
+    expect(w1.usages.map((u) => u.name)).toEqual(['고객번호', '고객번호']);
+  });
+
+  it('[BH-dictionary-215] 도메인 · 엔터티 용어 사용처 — 도메인은 속성, 엔터티 용어는 엔터티 행(kind entity)', async () => {
+    expect((await detail('tda', 'domain', 'D-1')).usages.map((u) => u.itemId)).toEqual(['a1', 'a1']);
+    const e = await detail('tda', 'entity-term', 'ET-1');
+    expect(e.usages.map((u) => [u.kind, u.systemCode, u.name, u.phys]).sort()).toEqual([['entity', 'ERP', '고객기본', 'CUST_M'], ['entity', 'RQMS', '고객기본', 'CUST_M']]);
+  });
+
+  it('[BH-dictionary-097] 영역마다 가장 새 버전의 투영만 센다 — 새 버전에서 용어를 안 쓰면 그 영역은 사용처에서 빠진다', async () => {
+    // v1 확정(확정 버전은 사본이 있어야 한다 — model_versions_snapshot_ck) → v2 작업 중
+    const snap = (await pg.owner.pool.query<{ id: string }>(
+      `insert into model.snapshots (area_id, ver, hash, body, seq, "by", check_ver) values ($1, 1, $2, '{}'::jsonb, 0, 'tadm', 1) returning id`, [aRq, 'a'.repeat(64)])).rows[0]!.id;
+    await pg.owner.pool.query(`update model.model_versions set state = 'confirmed', snapshot_id = $2 where area_id = $1 and ver = 1`, [aRq, snap]);
+    await pg.owner.pool.query(`insert into model.model_versions (area_id, ver, state, base_ver) values ($1, 2, 'edit', 1)`, [aRq]);
+    await project(aRq, 'RQMS', 2, { useTerm: false });
+    const d = await detail('tda', 'term', 'T-1');
+    expect(d.usages.map((u) => u.systemCode)).toEqual(['ERP']);
+    expect((await detail('tda', 'word', 'W-2')).usages.filter((u) => u.systemCode === 'RQMS').map((u) => [u.ver, u.name])).toEqual([[2, '주문번호']]);
+  });
+});
