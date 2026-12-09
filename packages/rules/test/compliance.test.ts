@@ -14,6 +14,8 @@ describe('complianceOf — compOf와 같은 식', () => {
       E('t3', '참조', 'REF_T', [A('r1', '키', 'K', 'V', 1)], { ref: { area: 'a', id: 'b' } }),
     ],
     relations: [],
+    // MD-54: 엔터티 용어에 연결된 엔터티만 준수 — 이 묶음은 속성 식을 보므로 t1 · t2를 연결해 둔다
+    extra: { entities: { t1: { term: 'et1' }, t2: { term: 'et2' } } },
   };
   const judge = {
     c1: { s: 'ok' as const }, c2: { s: 'ex' as const }, c3: { s: 'req' as const }, c4: { s: 'comb' as const },
@@ -36,7 +38,40 @@ describe('complianceOf — compOf와 같은 식', () => {
   });
 
   it('[ARCH-13.7] 판정 없는 속성은 미준수 · 분모 0이면 rate null(미산정)', () => {
-    expect(complianceOf({ entities: [E('t', '가', 'T', [A('a', '가', 'A1', 'V', 1)])], relations: [] }, {})).toMatchObject({ rate: 50, bad: 1, tot: 2 });
+    expect(complianceOf({ entities: [E('t', '가', 'T', [A('a', '가', 'A1', 'V', 1)])], relations: [], extra: { entities: { t: { term: 'x' } } } }, {})).toMatchObject({ rate: 50, bad: 1, tot: 2 });
     expect(complianceOf({ entities: [], relations: [] }, {})).toEqual({ rate: null, bad: 0, ex: 0, na: 0, req: 0, tot: 0, rule: 0, gone: 0, off: 0 });
+  });
+});
+
+describe('complianceOf — 엔터티 판정(MD-54 · D-074 · D-089)', () => {
+  const one = (marks?: { term?: string; reqDoc?: string; ex?: boolean }, name = '고객', phys = 'G16R_CUST_M'): DdlModel => ({
+    entities: [E('e', name, phys, [A('a1', '고객번호', 'CUST_NO', 'V', 10), A('a2', '고객명', 'CUST_NM', 'V', 50), A('a3', '등록일자', 'REG_YMD', 'V', 8)])],
+    relations: [],
+    ...(marks ? { extra: { entities: { e: marks } } } : {}),
+  });
+  const judge = { a1: { s: 'ok' as const } };
+
+  it('[ST-R08][MD-54] 엔터티 용어 미지정 엔터티는 미준수 — 속성 3(표준 1) + 엔터티 1 → 25% · 미준수 3', () => {
+    expect(complianceOf(one(), judge)).toMatchObject({ rate: 25, bad: 3, tot: 4, rule: 0, gone: 0 });
+  });
+
+  it('[MD-54] 엔터티 용어 연결 = 준수 · 신청 연결(reqDoc) = 준수(req) · 표준 예외 = 준수(ex)', () => {
+    expect(complianceOf(one({ term: 'et' }), judge)).toMatchObject({ rate: 50, bad: 2 });
+    expect(complianceOf(one({ reqDoc: 'REQ-1' }), judge)).toMatchObject({ rate: 50, bad: 2, req: 1 });
+    expect(complianceOf(one({ ex: true }), judge)).toMatchObject({ rate: 50, bad: 2, ex: 1 });
+  });
+
+  it('[MD-54] 테이블명 ≠ 엔터티 용어 물리명이면 미준수 · 사전에 없는 용어는 미준수(gone) · 용어 목록을 안 주면 연결만 본다', () => {
+    expect(complianceOf(one({ term: 'et' }), judge, undefined, { et: { phys: 'G16R_CUST_M' } })).toMatchObject({ rate: 50, bad: 2 });
+    expect(complianceOf(one({ term: 'et' }), judge, undefined, { et: { phys: 'CUST_M' } })).toMatchObject({ rate: 25, bad: 3, gone: 0 });
+    expect(complianceOf(one({ term: 'et' }), judge, undefined, {})).toMatchObject({ rate: 25, bad: 3, gone: 1 });
+  });
+
+  it('[MD-54] 분류어 접미 불일치 — entitySuffixLvl block이면 미준수(rule) · warn이면 판정에 넣지 않음', () => {
+    const sfx = [{ w: '기본', a: 'M' }, { w: '내역', a: 'D' }];
+    const pol = (lvl: string) => ({ ver: 3, model: { entitySuffix: sfx, entitySuffixLvl: lvl } as never });
+    expect(complianceOf(one({ term: 'et' }), judge, pol('block'))).toMatchObject({ rate: 25, bad: 3, rule: 1 });
+    expect(complianceOf(one({ term: 'et' }, '고객기본'), judge, pol('block'))).toMatchObject({ rate: 50, rule: 0 });
+    expect(complianceOf(one({ term: 'et' }), judge, pol('warn'))).toMatchObject({ rate: 50, rule: 0 });
   });
 });

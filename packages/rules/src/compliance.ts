@@ -1,6 +1,6 @@
-import type { Dbms, StdStatus } from '@neodb/domain';
+import { defaultCheckPolicy, type Dbms, type StdStatus } from '@neodb/domain';
 import type { DdlModel, DdlPolicy } from './ddl.js';
-import { modelRuleProblems } from './dict-check.js';
+import { entitySuffixRe, modelRuleProblems } from './dict-check.js';
 import { ownGet } from './own-keys.js';
 
 /**
@@ -8,6 +8,12 @@ import { ownGet } from './own-keys.js';
  * 분모 = 참조 사본 아닌 엔터티 + 판정 대상(na 아님) 속성(지운 항목 제외). 엔터티 = 물리명 있음 · 검수 기준 block 위반 없음이면 준수,
  * 속성 = ok · ex · req 준수(ok인데 연결 끊긴 용어 = 미준수 gone), ok · req인데 검수 기준 block 위반 = 미준수 rule, 판정 없음 = 미준수.
  * rate = floor(준수 / 분모 × 100), 분모 0이면 null(‘미산정’ — 조정자 판단, 목업은 0).
+ *
+ * 엔터티 판정(MD-54 — 30-metadata-design.md 168줄 · D-074 ‘판정은 한 곳’ · D-089): 물리명 · block 위반 다음에
+ * ① 분류어 접미 불일치(검수 기준 entitySuffixLvl = block일 때만 — 다른 이름 규칙처럼 block만 미준수, rule로 센다)
+ * ② 엔터티 표준 예외(extra.entities[id].ex) = 준수(ex) ③ 엔터티 용어 연결(extra.entities[id].term) = 준수 — entityTerms(용어 id → 물리명)를 주면
+ *    그 용어가 없을 때 미준수(gone) · 테이블명 ≠ 엔터티 용어 물리명이면 미준수 ④ 엔터티 용어 신청 연결(reqDoc) = 준수(req) ⑤ 그 밖(엔터티 용어 미지정) = 미준수.
+ * 모델 화면 준수율 막대 · 산출물 준수검사 · 신청 기록(submit meta)이 모두 이 함수를 부른다 — 화면에서 따로 계산하지 않는다(F-780).
  */
 export interface ComplianceJudge { s: StdStatus; gone?: boolean }
 export interface CompliancePolicy extends DdlPolicy {
@@ -30,7 +36,30 @@ export function offRuleCount(pol: CompliancePolicy | undefined): number {
   return n;
 }
 
-export function complianceOf(model: DdlModel, judge: Readonly<Record<string, ComplianceJudge>>, policy?: CompliancePolicy): ComplianceResult {
+/** 준수율 정책 — 기본 검수 기준(defaultCheckPolicy, P4 전까지 저장 표 없음) + 시스템 DBMS. 산출물 준수검사(API) · 모델 화면이 같은 값을 쓴다(F-780) */
+export function defaultCompliancePolicy(dbms: Dbms): CompliancePolicy {
+  const p = defaultCheckPolicy();
+  return { ver: p.ver, dbms, fields: p.fields, naming: p.naming as unknown as Record<string, unknown>, model: p.model as unknown as CompliancePolicy['model'] };
+}
+
+/** 판정 맵 — extra.attrs[id].s(문서 표시를 toDdlExtra로 옮긴 값). 산출물 준수검사(API judgeOf) · 모델 화면이 같이 쓴다 */
+export function complianceJudgeOf(extra: DdlModel['extra']): Record<string, ComplianceJudge> {
+  const out: Record<string, ComplianceJudge> = {};
+  for (const [id, x] of Object.entries(extra?.attrs ?? {})) if (x?.s) out[id] = { s: x.s };
+  return out;
+}
+
+/** 엔터티 용어 id → 물리명(테이블명 비교용 — 사전을 읽을 수 있는 쪽만 준다) */
+export type ComplianceEntityTerms = Readonly<Record<string, { phys: string }>>;
+
+/** 분류어 접미 불일치가 block인지(검수 기준 model.entitySuffix · entitySuffixLvl — modelCheck entityRuleProblems와 같은 끝 맞춤) */
+function suffixBlock(pol: CompliancePolicy | undefined, name: string): boolean {
+  const m = pol?.model as { entitySuffix?: ReadonlyArray<{ w: string; a: string }>; entitySuffixLvl?: string } | undefined;
+  if (!m || m.entitySuffixLvl !== 'block' || !m.entitySuffix?.length || !name) return false;
+  return !entitySuffixRe({ model: { entitySuffix: m.entitySuffix } } as unknown as Parameters<typeof entitySuffixRe>[0]).test(name);
+}
+
+export function complianceOf(model: DdlModel, judge: Readonly<Record<string, ComplianceJudge>>, policy?: CompliancePolicy, entityTerms?: ComplianceEntityTerms): ComplianceResult {
   const r: ComplianceResult = { rate: null, bad: 0, ex: 0, na: 0, req: 0, tot: 0, rule: 0, gone: 0, off: offRuleCount(policy) };
   let ok = 0;
   const dbms = policy?.dbms ?? 'Oracle';
@@ -42,8 +71,14 @@ export function complianceOf(model: DdlModel, judge: Readonly<Record<string, Com
   for (const e of model.entities) {
     if (e.del || e.ref) continue;
     r.tot++;
+    const em = ownGet(model.extra?.entities, e.id);
     if (!e.phys || e.phys === '—') r.bad++;
-    else if (RB('entity', e.name, e.phys)) { r.bad++; r.rule++; } else ok++;
+    else if (RB('entity', e.name, e.phys) || suffixBlock(policy, e.name)) { r.bad++; r.rule++; }
+    else if (em?.ex) { ok++; r.ex++; }
+    else if (em?.term) {
+      const t = entityTerms ? ownGet(entityTerms, em.term) : undefined;
+      if (entityTerms && !t) { r.bad++; r.gone++; } else if (t?.phys && t.phys !== e.phys) r.bad++; else ok++;
+    } else if (em?.reqDoc) { ok++; r.req++; } else r.bad++;
     for (const a of e.attrs) {
       if (a.del) continue;
       const j = ownGet(judge, a.id);

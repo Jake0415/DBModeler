@@ -280,7 +280,8 @@ describe('통합: outputs BE(T-P2-702)', () => {
   it('[ST-R08][MD-55][BH-ddl-005] ⑦ 준수율 ?snap= 열람 판정 = DDL 조회와 같다 · 판정 출처 = 사본 extra', async () => {
     const c = await req('GET', `/areas/${A.a}/compliance`, { who: 'tmod' });
     expect(c.status).toBe(200);
-    expect(c.body).toMatchObject({ basis: { kind: 'confirmed', ver: 1 }, tot: 5, bad: 2 }); // 엔터티 2(준수) + 속성 3: a1 ok · a2 unreg(미준수) · b1 판정 없음(미준수)
+    // 엔터티 2(엔터티 용어 미지정 — MD-54 · D-089 미준수) + 속성 3: a1 ok · a2 unreg(미준수) · b1 판정 없음(미준수) → 준수 1 / 5
+    expect(c.body).toMatchObject({ basis: { kind: 'confirmed', ver: 1 }, tot: 5, bad: 4, rate: 20 });
     expect((c.body.entities as Array<{ entityId: string; bad: number }>).find((e) => e.entityId === 'e1')).toMatchObject({ tot: 2, bad: 1, violations: [{ entityId: 'e1', attrId: 'a2' }] });
     for (const who of ['tmod', 'tda', 'tmod2', 'town']) {
       const d = await req('GET', `/areas/${A.a}/ddl?snap=RQ-A2`, { who });

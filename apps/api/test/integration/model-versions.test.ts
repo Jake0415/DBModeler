@@ -343,7 +343,8 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
     it('[F-519] 결재 상세 — 모델 칸(ver · snapshotId · snapshotHash · check …) · stepApprovers', async () => {
       const r = await req('GET', `/approvals/${docId}`, { who: 'tda' });
       expect(r.status).toBe(200);
-      expect(r.body).toMatchObject({ ver: 1, snapshotId: snapId, snapshotHash: `sha256:${snapHash}`, snapshotLegacy: false, check: { block: 0 }, rate: 100, bad: 0, exList: [], linkedReqs: [], diffCount: null, stepApprovers: 1 });
+      // 신청 기록 준수율 = rules complianceOf(MD-54 · D-089): 속성은 모두 비대상, 엔터티 1개는 엔터티 용어 미지정이라 미준수 → 0% · 미준수 1
+      expect(r.body).toMatchObject({ ver: 1, snapshotId: snapId, snapshotHash: `sha256:${snapHash}`, snapshotLegacy: false, check: { block: 0 }, rate: 0, bad: 1, exList: [], linkedReqs: [], diffCount: null, stepApprovers: 1 });
       // BH-model-535 — 기록의 묶음 수가 상세 check로(파서가 버리지 않음)
       expect(r.body.check).toMatchObject({ struct: { block: 0 }, std: { block: 0 }, name: { block: 0 }, sync: { block: 0 } });
     });

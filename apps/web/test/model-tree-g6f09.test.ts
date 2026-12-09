@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createElement } from 'react';
 import { MemoryRouter } from 'react-router';
-import { fromSnapshot, liveItems, type EntitySnap } from '@neodb/model-doc';
+import { fromSnapshot, liveItems, toDdlExtra, type EntitySnap } from '@neodb/model-doc';
+import { complianceJudgeOf, complianceOf, defaultCompliancePolicy } from '@neodb/rules';
 import { sampleSnapshot } from './modelFixtures';
 import { FK_PK_WHY, HIDE_LATER, UNPLACE_ALL, UNPLACE_OUT, ariaOf, menuOf, stdOf, treeRows, type Row } from '../src/shell/objTreeRows';
 import type { TreeData } from '../src/shell/treeCmdBus';
@@ -161,16 +162,29 @@ describe('트리 메뉴(menuOf) — 목업 3300 ~ 3345', () => {
 describe('준수율 막대(CompBar) — 목업 updateComp 459 ~ 466', () => {
   it('[BH-model-064][SC-31] (표준 + 예외 + 신청 중) ÷ (엔터티 + 비대상 아닌 속성) 내림 · 미준수 · 예외 · 비대상', () => {
     const it0 = items();
-    const ents = it0.entities.map((e) => ({ ...e, attrs: e.attrs.map((a, i) => ({ ...a, s: (['ok', 'ex', 'na'] as const)[i] })) }));
-    // 엔터티 3(물리명 있음 = 준수) + 속성 5 중 비대상 0 … 고객: ok · ex · na / 주문: ok · ex
-    const c = compOf({ ...it0, entities: ents });
+    // 엔터티는 엔터티 용어에 연결돼야 준수(MD-54 · D-089) — 여기서는 모두 연결해 속성 식을 본다
+    const ents = it0.entities.map((e) => ({ ...e, term: `et-${e.id}`, attrs: e.attrs.map((a, i) => ({ ...a, s: (['ok', 'ex', 'na'] as const)[i] })) }));
+    // 엔터티 3(물리명 · 용어 연결 = 준수) + 속성 5 중 비대상 0 … 고객: ok · ex · na / 주문: ok · ex
+    const c = compOf({ ...it0, entities: ents }, 'Oracle');
     expect(c).toEqual({ rate: 100, bad: 0, ex: 2, na: 1, req: 0 });
-    const c2 = compOf({ ...it0, entities: [{ ...it0.entities[0]!, phys: '', attrs: [{ ...it0.entities[0]!.attrs[0]!, s: 'req' }, { ...it0.entities[0]!.attrs[1]! }] }] });
+    const c2 = compOf({ ...it0, entities: [{ ...it0.entities[0]!, phys: '', attrs: [{ ...it0.entities[0]!.attrs[0]!, s: 'req' }, { ...it0.entities[0]!.attrs[1]! }] }] }, 'Oracle');
     expect(c2).toEqual({ rate: 33, bad: 2, ex: 0, na: 0, req: 1 });
-    expect(compOf({ ...it0, entities: [] }).rate).toBeNull();
+    expect(compOf({ ...it0, entities: [] }, 'Oracle').rate).toBeNull();
     // 참조 엔터티는 세지 않는다
-    expect(compOf({ ...it0, entities: [{ ...it0.entities[0]!, ref: { area: 'x', id: 'y' } as never }] }).rate).toBeNull();
+    expect(compOf({ ...it0, entities: [{ ...it0.entities[0]!, ref: { area: 'x', id: 'y' } as never }] }, 'Oracle').rate).toBeNull();
     expect(attrBad({ ...it0.entities[0]!.attrs[0]!, s: 'comb' })).toBe(true);
+  });
+  it('[ST-R08][MD-54] 준수율은 산출물 준수검사와 같은 rules complianceOf — 엔터티 용어 없는 엔터티 1 + 속성 3(표준 1) → 25% · 미준수 3(F-780)', () => {
+    const it0 = items();
+    const A = (id: string, name: string, phys: string, s?: 'ok') => ({ ...it0.entities[0]!.attrs[0]!, id, name, phys, pk: false, ...(s ? { s, term: 't1' } : { s: undefined, term: undefined }) });
+    const ent: EntitySnap = { ...it0.entities[0]!, id: 'e', name: '고객', phys: 'G16R_CUST_M', term: undefined, reqDoc: undefined, ex: undefined, attrs: [A('k1', '고객번호', 'CUST_NO', 'ok'), A('k2', '고객명', 'CUST_NM'), A('k3', '등록일자', 'REG_YMD')] };
+    const one = { ...it0, entities: [ent], relations: [] };
+    expect(compOf(one, 'Oracle')).toEqual({ rate: 25, bad: 3, ex: 0, na: 0, req: 0 });
+    // 같은 모델 · 같은 정책(defaultCompliancePolicy) · 같은 판정 변환(toDdlExtra)으로 rules를 직접 부른 값과 같다
+    const r = complianceOf({ entities: one.entities, relations: [], extra: toDdlExtra(one) } as never, complianceJudgeOf(toDdlExtra(one) as never), defaultCompliancePolicy('Oracle'));
+    expect(compOf(one, 'Oracle')).toMatchObject({ rate: r.rate, bad: r.bad });
+    // 엔터티 용어를 연결하면 50%(엔터티 준수)
+    expect(compOf({ ...one, entities: [{ ...ent, term: 'et1' }] }, 'Oracle')).toMatchObject({ rate: 50, bad: 2 });
   });
   it('[BH-model-065][BH-model-066] ‘미준수’ 누르면 첫 미준수 엔터티로 · 예외 · 비대상은 표준 맞추기 거르기 · 빈 영역 ‘미산정’', () => {
     const it0 = items();

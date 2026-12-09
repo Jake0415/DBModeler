@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_LOGICAL_TYPES, DEFAULT_NAMING_TEMPLATE, ddlFileName, SNAP_HASH_LABEL_RE } from '@neodb/domain';
 import { ddl, type DdlLine } from '@neodb/rules';
 import { modelOfBody, type BasisModel } from '../../src/outputs/basis';
-import { badgeOf, complianceEntities, compliancePolicy, judgeOf, parseBasisQuery, parseDdlQuery, parseDownload } from '../../src/outputs/outputs.service';
+import { complianceOf } from '@neodb/rules';
+import { badgeOf, complianceEntities, compliancePolicy, judgedModel, judgeOf, parseBasisQuery, parseDdlQuery, parseDownload } from '../../src/outputs/outputs.service';
 import { parseCreate } from '../../src/outputs/exports.service';
 import {
   contentDisposition, exportAct, exportWhy, physLineCount, physLineEntities, piiColumns, safeFilePart, scopedEntities, tableDefFileName, toExport, type ExportRow,
@@ -88,6 +89,25 @@ describe('[MD-55][ST-R08] 준수율 — 판정 출처 · 엔터티별', () => {
   it('[MD-55] 판정 = 사본 본문 extra.attrs[].s만(501 투영 전) — 없으면 빈 판정', () => {
     expect(judgeOf(MODEL)).toEqual({ a1: { s: 'ok' }, a2: { s: 'unreg' }, a3: { s: 'na' } });
     expect(judgeOf(modelOfBody({ entities: [] }))).toEqual({});
+  });
+
+  it('[ST-R08][MD-54] 작업본 스냅샷(toSnapshot — extra 없음)은 속성 · 엔터티 표시(s · term)를 판정으로 읽는다(F-780 · D-089) — 모델 화면과 같은 값', () => {
+    const snap = modelOfBody({
+      entities: [{ id: 'e', name: '고객', phys: 'G16R_CUST_M', desc: '', ref: null, attrs: [
+        { id: 'k1', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10, scale: null, pk: true, nn: true, dom: null, desc: '', s: 'ok', term: 't1' },
+        { id: 'k2', name: '고객명', phys: 'CUST_NM', type: 'V', len: 50, scale: null, pk: false, nn: false, dom: null, desc: '' },
+        { id: 'k3', name: '등록일자', phys: 'REG_YMD', type: 'V', len: 8, scale: null, pk: false, nn: false, dom: null, desc: '' },
+      ] }],
+      relations: [],
+    });
+    expect(judgeOf(snap)).toEqual({ k1: { s: 'ok' } });
+    const pol = compliancePolicy({ code: 'ERP', name: 'ERP', dbms: 'Oracle', dbmsVersion: '', schemaName: 'ERP', namingTemplateId: 'default', namingTemplateVer: 1 });
+    // 엔터티 용어 미지정(MD-54) + 속성 3(표준 1) → 1 / 4 = 25% · 미준수 3
+    expect(complianceOf(judgedModel(snap), judgeOf(snap), pol)).toMatchObject({ rate: 25, bad: 3, tot: 4 });
+    const linked = modelOfBody({ ...snap, entities: [{ ...snap.entities[0]!, term: 'et1' }] } as unknown as Record<string, unknown>);
+    expect(complianceOf(judgedModel(linked), judgeOf(linked), pol)).toMatchObject({ rate: 50, bad: 2 });
+    // 본문 extra가 있으면 문서 표시를 그 위에 덮는다(신청 검증 checkModelOf와 같은 병합)
+    expect(judgeOf(MODEL)).toEqual({ a1: { s: 'ok' }, a2: { s: 'unreg' }, a3: { s: 'na' } });
   });
 
   it('[ST-R08] 엔터티별 대상 · 미준수 · 위반 바로가기(참조 사본 제외, 이름 순) — 속성만 센다', () => {
