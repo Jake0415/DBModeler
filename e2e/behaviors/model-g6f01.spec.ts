@@ -173,9 +173,13 @@ test.describe('배타 관계 묶기(tmod — model.edit, 작업 중 버전)', ()
     await mod.setViewportSize({ width: 1920, height: 1080 });
     area = await mkArea('G6F01 배타');
     await openModel(mod, area);
-    await draw(mod, '쀍부모', 160, 420);
-    await draw(mod, '쀍자식일', 760, 160);
-    await draw(mod, '쀍자식이', 760, 700);
+    // 자리(재귀 고리 = 부모 오른쪽 위 모서리 위쪽 20px — 그 위쪽 선을 누른다):
+    // · 부모보다 위에 엔터티가 하나 있어야 한다 — 화면을 열면 다이어그램 맨 위가 캔버스 위 끝에 맞춰져, 부모가 맨 위면 고리 위쪽 선이 캔버스 밖으로 잘린다.
+    // · 부모에서 나가는 선이 고리를 가로지르면 안 된다 — 관계선 그리는 순서(id 순 — 실행마다 다름)에 따라 고리 대신 그 선이 눌린다.
+    // → 자식일 = 왼쪽 위(선이 부모 위 · 왼쪽으로 나감), 자식이 = 같은 줄 오른쪽(선이 오른쪽 가운데로 나감), 자식일 → 자식이 선은 부모 위로 60px 넘게 지나간다.
+    await draw(mod, '쀍부모', 460, 420);
+    await draw(mod, '쀍자식일', 100, 160);
+    await draw(mod, '쀍자식이', 900, 420);
     R.a = await link(mod, '쀍부모', '쀍자식일');
     R.b = await link(mod, '쀍부모', '쀍자식이');
     R.other = await link(mod, '쀍자식일', '쀍자식이');

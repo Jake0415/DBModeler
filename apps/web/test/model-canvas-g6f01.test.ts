@@ -79,7 +79,20 @@ import { fromSnapshot, liveItems, type RelationSnap } from '@neodb/model-doc';
 import { edgeFkOf, edgeFkText } from '../src/pages/model/canvas/edgeFk';
 import { along, xorArc } from '../src/pages/model/canvas/RelationEdge';
 import { isBad, miniLabel } from '../src/pages/model/canvas/Canvas';
-import { SPREAD_MOVE_MSG, getSpread, measuredSpread, setSpread, spreadPos, tellSpreadMove, toFlow, unspreadPos, xorMates, type EntityNodeData, type RelEdgeData } from '../src/pages/model/canvas/toFlow';
+import { NO_SPREAD, SPREAD_MOVE_MSG, clearSpreads, getSpread, keepCenter as keepCenterS, measuredSpread, setSpread, spreadKey, spreadPos as spreadPosS, spreadScope, tellSpreadMove, toFlow, unspreadPos as unspreadPosS, xorMates, type EntityNodeData, type Layout, type RelEdgeData, type Spread } from '../src/pages/model/canvas/toFlow';
+
+/** 본보기 화면(영역 a1 · 전체 보기)의 배율 범위 */
+const SC = spreadScope('a1', 'all');
+/** 순수 계산 시험이 쓰는 배율(배율은 늘 인자로 넘긴다 — 모듈에 숨은 값이 없다) */
+let S: Spread = NO_SPREAD;
+const useS = (s: Spread) => void (S = s);
+type XY = { x: number; y: number };
+const spreadPos = (p: XY, l: Layout, s: Spread = S) => spreadPosS(p, l, s);
+const unspreadPos = (p: XY, l: Layout, s: Spread = S) => unspreadPosS(p, l, s);
+const keepCenter = (v: XY & { zoom: number }, a: { w: number; h: number }, f: Layout, t: Layout, s: Spread = S) => keepCenterS(v, a, f, t, s);
+/** 가짜 노드 크기 — 통합 노드 폭(시험이 바꾼다: 384 = 가로 1.5 · 528 = 가로 2). 글자에 따라 폭을 달리할 때는 INT_W_OF */
+let INT_W = 384;
+let INT_W_OF: ((el: HTMLElement) => number) | null = null;
 
 /**
  * 시험 기준 배율 — 통합 배율은 화면에서 잰 값(목업 600 ~ 608줄). jsdom은 크기를 재지 못하므로 노드 크기를 정해 준다:
@@ -87,14 +100,19 @@ import { SPREAD_MOVE_MSG, getSpread, measuredSpread, setSpread, spreadPos, tellS
  */
 const SPREAD = { x: 1.5, y: 1.2 };
 beforeEach(() => {
-  setSpread(SPREAD, true);
+  clearSpreads();
+  S = SPREAD;
+  INT_W = 384;
+  INT_W_OF = null;
   const proto = HTMLElement.prototype;
-  for (const [k, plain, int] of [['offsetWidth', 240, 384], ['offsetHeight', 160, 200]] as const) {
+  for (const [k, plain, int] of [['offsetWidth', 240, 0], ['offsetHeight', 160, 200]] as const) {
     const was = Object.getOwnPropertyDescriptor(proto, k);
     Object.defineProperty(proto, k, {
       configurable: true,
       get(this: HTMLElement) {
-        if (this.classList.contains('node')) return this.classList.contains('int') ? int : plain;
+        // 엔터티 상자(.node)와 그것을 감싼 React Flow 노드(브라우저에서는 둘의 크기가 같다)
+        const box = this.classList.contains('node') ? this : this.classList.contains('react-flow__node-entity') ? this.querySelector<HTMLElement>('.node') : null;
+        if (box) return box.classList.contains('int') ? int || (INT_W_OF ? INT_W_OF(box) : INT_W) : plain;
         return was?.get ? (was.get.call(this) as number) : 0;
       },
     });
@@ -265,7 +283,7 @@ describe('통합 배치 · 메모 · 범례 · 미니맵', () => {
     expect(unspreadPos(spreadPos({ x: 400, y: 40 }, 'A'), 'A')).toEqual({ x: 400, y: 40 });
     expect(unspreadPos({ x: 401, y: 41 }, 'L')).toEqual({ x: 401, y: 41 });
     const items = liveItems(fromSnapshot(sampleSnapshot()));
-    const o = { viewId: 'all', selected: null, editing: new Map() };
+    const o = { viewId: 'all', selected: null, editing: new Map(), spread: SPREAD };
     const posOf = (layout: 'L' | 'A', id: string) => toFlow(items, { ...o, layout }).nodes.find((n) => n.id === id)!.position;
     expect(posOf('A', 'e-ord').x - posOf('A', 'e-cust').x).toBeGreaterThan(posOf('L', 'e-ord').x - posOf('L', 'e-cust').x);
     expect(posOf('A', 'memo:m-1').y).toBeGreaterThan(posOf('L', 'memo:m-1').y);
@@ -427,7 +445,7 @@ describe('아래 조작부 고정 · 조회 전용 FK 짝', () => {
 /* ───────── 수정 1(리뷰 TPG6F01-01 ~ 04) ───────── */
 import { ENT_MIME } from '../src/shell/ModelObjTree';
 import { emptySnapshot } from './modelFixtures';
-import { keepCenter, xorGroups } from '../src/pages/model/canvas/toFlow';
+import { xorGroups } from '../src/pages/model/canvas/toFlow';
 
 const vpOf = () => {
   const s = $('#world .react-flow__viewport')!.style.transform;
@@ -560,20 +578,21 @@ describe('수정 2 — 실측 배율 · 화면 중앙 왕복 · 셋 이상 배�
     expect(measuredSpread(2000, 2000, 240, 220)).toEqual({ x: 2.4, y: 1.8 });
   });
   it('[TPG6F01-R1-01] 배율 저장 — 0.04 이하로 흔들리는 값은 버린다(목업 608줄 — 다시 그리며 위치가 떨리지 않게)', () => {
-    expect(setSpread({ x: 1.5, y: 1.2 }, true)).toBe(false);
-    expect(setSpread({ x: 1.53, y: 1.17 })).toBe(false);
-    expect(getSpread()).toEqual({ x: 1.5, y: 1.2 });
-    expect(setSpread({ x: 1.6, y: 1.2 })).toBe(true);
-    expect(getSpread()).toEqual({ x: 1.6, y: 1.2 });
-    expect(spreadPos({ x: 100, y: 100 }, 'A')).toEqual({ x: 160, y: 120 });
-    expect(unspreadPos({ x: 160, y: 120 }, 'A')).toEqual({ x: 104, y: 104 });
+    expect(setSpread(SC, { x: 1.5, y: 1.2 })).toBe(true);
+    expect(setSpread(SC, { x: 1.5, y: 1.2 }, true)).toBe(false);
+    expect(setSpread(SC, { x: 1.53, y: 1.17 })).toBe(false);
+    expect(getSpread(SC)).toEqual({ x: 1.5, y: 1.2 });
+    expect(setSpread(SC, { x: 1.6, y: 1.2 })).toBe(true);
+    expect(getSpread(SC)).toEqual({ x: 1.6, y: 1.2 });
+    expect(spreadPos({ x: 100, y: 100 }, 'A', getSpread(SC))).toEqual({ x: 160, y: 120 });
+    expect(unspreadPos({ x: 160, y: 120 }, 'A', getSpread(SC))).toEqual({ x: 104, y: 104 });
   });
   it('[TPG6F01-R1-01][BH-model-099] 선택 없이 전환 — 화면 중앙의 논리 좌표가 그대로 · 왕복 뒤 처음 화면(1px 안) · 재리뷰 경계 예(폭 1200 · 배율 1 · 왼쪽 끝 41 · pan −41.25)', () => {
     const area = { w: 1200, h: 800 };
     const center = (v: { x: number; y: number; zoom: number }, k: { x: number; y: number }) => ({ x: (600 - v.x) / v.zoom / k.x, y: (400 - v.y) / v.zoom / k.y });
     const one = { x: 1, y: 1 };
     for (const s of [{ x: 1.5, y: 1.2 }, { x: 1.37, y: 1 }, { x: 2.4, y: 1.8 }, one]) {
-      setSpread(s, true);
+      useS(s);
       for (const v0 of [{ x: -41.25, y: 13.5, zoom: 1 }, { x: -16, y: -16, zoom: 1 }, { x: 333.3, y: -720.9, zoom: 0.35 }, { x: -1234.5, y: 99.9, zoom: 2 }]) {
         const v1 = keepCenter(v0, area, 'L', 'A')!;
         // ① 화면 중앙의 논리 좌표가 그대로
@@ -587,25 +606,25 @@ describe('수정 2 — 실측 배율 · 화면 중앙 왕복 · 셋 이상 배�
       }
     }
     // ③ 재리뷰 경계 예 — 배율 1이면 화면이 움직이지 않고, 왕복해도 −41.25 그대로(158.72로 튀지 않음)
-    setSpread(one, true);
+    useS(one);
     const b0 = { x: -41.25, y: 0, zoom: 1 };
     const b1 = keepCenter(b0, area, 'L', 'A')!;
     expect(b1.x).toBeCloseTo(-41.25, 6);
     expect(keepCenter(b1, area, 'A', 'L')!.x).toBeCloseTo(-41.25, 6);
     // 왼쪽 끝이 화면에 보이는 첫 화면에서도 기준은 화면 중앙 — 배율 1.5면 시작 끝(40)은 왼쪽으로 밀린다(목업과 같은 계산)
-    setSpread({ x: 1.5, y: 1 }, true);
+    useS({ x: 1.5, y: 1 });
     const h1 = keepCenter({ x: 0, y: 0, zoom: 1 }, area, 'L', 'A')!;
     expect(40 * 1.5 + h1.x).toBe(600 - (600 - 40) * 1.5);
   });
   it('[TPG6F01-R1-01][BH-model-102] 화면에서 잰 노드 크기로 배율을 정하고(논리 240 × 160 → 통합 384 × 200 = 1.5 · 1.2) 그 배율로 펼치고 화면 중앙을 맞춘다 · 왕복 = 처음 화면', async () => {
     // 재기 전 배율은 1 — 잰 값이 들어오는지 본다
-    setSpread({ x: 1, y: 1 }, true);
+    expect(getSpread(SC)).toEqual({ x: 1, y: 1 });
     open('/model?area=a1');
     await ready();
     const v0 = vpOf();
     expect(nodeAt('e-ord')).toEqual({ x: 400, y: 40 });
     await toA();
-    await waitFor(() => expect(getSpread()).toEqual({ x: 1.5, y: 1.2 }));
+    await waitFor(() => expect(getSpread(SC)).toEqual({ x: 1.5, y: 1.2 }));
     await waitFor(() => expect(nodeAt('e-ord')).toEqual({ x: 600, y: 48 }));
     const want = keepCenter(v0, { w: 1200, h: 744 }, 'L', 'A', { x: 1.5, y: 1.2 })!;
     await waitFor(() => expect(vpOf().x).toBeCloseTo(want.x, 0));
@@ -656,5 +675,170 @@ describe('수정 1 — 재귀 관계선 클릭 영역', () => {
     const hits = $$('#world g[data-rel] path.hit');
     expect(hits.length).toBeGreaterThan(0);
     for (const h of hits) expect(h.getAttribute('stroke-linejoin')).toBe('round');
+  });
+});
+
+/* ───────── 수정 3(재리뷰 2 — TPG6F01-R2-01 · R2-02) ───────── */
+const docOfC = (c: { session: { doc: Y.Doc } | null }) => c.session!.doc;
+const dropEnt = (id: string, x: number, y: number) => {
+  // jsdom의 drop 이벤트는 좌표를 받지 않는다 — 이벤트에 직접 넣는다
+  const ev = createEvent.drop($('#cv')!, { dataTransfer: { types: [ENT_MIME], getData: (k: string) => (k === ENT_MIME ? JSON.stringify({ area: 'a1', id }) : ''), setData: () => {}, effectAllowed: 'all' } });
+  Object.defineProperty(ev, 'clientX', { value: x });
+  Object.defineProperty(ev, 'clientY', { value: y });
+  act(() => {
+    fireEvent($('#cv')!, ev);
+  });
+};
+/** [통합] 누르기 — 기다리지 않는다(같은 전환 안에서 끝나는지 보려고) */
+const clickMode = (m: 'L' | 'A') =>
+  act(() => {
+    fireEvent.click($(`#lp button[data-v="${m}"]`)!);
+  });
+const modeReady = async () => {
+  const seg = $<HTMLButtonElement>('#lp button[data-v="A"]')!;
+  await waitFor(() => expect(seg.disabled).toBe(false));
+};
+
+describe('수정 3 — 배율을 그 자리에서 재고 같은 전환 안에서 화면을 맞춘다 · 배율은 영역 + 보기마다', () => {
+  it('[TPG6F01-R2-02] 배율 범위 = 영역 + 보기 — 다른 영역 · 보기의 값을 물려 쓰지 않고, 재지 않은 범위는 1', () => {
+    const a = spreadScope('a1', 'all'), b = spreadScope('a2', 'all'), v = spreadScope('a1', 'v1');
+    expect(new Set([a, b, v]).size).toBe(3);
+    setSpread(a, { x: 1.5, y: 1.2 });
+    expect([getSpread(a), getSpread(b), getSpread(v)]).toEqual([{ x: 1.5, y: 1.2 }, { x: 1, y: 1 }, { x: 1, y: 1 }]);
+    setSpread(b, { x: 2, y: 1 });
+    expect(getSpread(a)).toEqual({ x: 1.5, y: 1.2 });
+    // 옛 영역 배율 1.5가 아니라 지금 영역의 배율 2로 되돌린다 — 화면 x 480 = 논리 240(320 아님)
+    expect(unspreadPos({ x: 480, y: 0 }, 'A', getSpread(b)).x).toBe(240);
+    expect(unspreadPos({ x: 480, y: 0 }, 'A', getSpread(a)).x).toBe(320);
+    clearSpreads();
+    expect(getSpread(a)).toBe(NO_SPREAD);
+  });
+  it('[TPG6F01-R2-02] 다시 재는 키(목업 spreadKey 271줄) = 범위 · 엔터티 수 · 속성 수와 이름 길이 합 — 보기가 다르거나 속성 · 이름이 바뀌면 달라진다', () => {
+    const e = (name: string, n: number) => ({ name, attrs: Array.from({ length: n }) });
+    const k0 = spreadKey('a1:all', [e('고객', 3), e('주문', 2)]);
+    expect(k0).toBe('a1:all:2:9');
+    // 같은 수의 엔터티가 있는 다른 보기
+    expect(spreadKey('a1:v1', [e('고객', 3), e('주문', 2)])).not.toBe(k0);
+    // 속성을 더함 · 이름을 길게 고침 · 엔터티가 늘어남
+    expect(spreadKey('a1:all', [e('고객', 4), e('주문', 2)])).not.toBe(k0);
+    expect(spreadKey('a1:all', [e('고객기본정보', 3), e('주문', 2)])).not.toBe(k0);
+    expect(spreadKey('a1:all', [e('고객', 3), e('주문', 2), e('', 0)])).not.toBe(k0);
+    // 바뀐 것이 없으면 같은 키(다시 재지 않는다)
+    expect(spreadKey('a1:all', [e('고객', 3), e('주문', 2)])).toBe(k0);
+  });
+  it('[TPG6F01-R2-01] [통합]을 누른 그 전환 안에서 배율을 재고 화면까지 맞춘다 — 프레임을 기다리지 않는다', async () => {
+    open('/model?area=a1');
+    await ready();
+    await modeReady();
+    const v0 = vpOf();
+    clickMode('A');
+    // 기다림 없이 — 이미 잰 배율이 들어 있고, 그 배율로 화면 중앙이 맞춰져 있다
+    expect(getSpread(SC)).toEqual({ x: 1.5, y: 1.2 });
+    const want = keepCenter(v0, { w: 1200, h: 744 }, 'L', 'A', { x: 1.5, y: 1.2 })!;
+    expect(vpOf().x).toBeCloseTo(want.x, 6);
+    expect(vpOf().y).toBeCloseTo(want.y, 6);
+    await waitFor(() => expect(nodeAt('e-ord')).toEqual({ x: 600, y: 48 }));
+    // 재는 데 쓴 숨은 노드는 남지 않는다
+    await waitFor(() => expect($$('#cv .cv-measure .node').length).toBe(0));
+  });
+  it('[TPG6F01-R2-01] 줄인 표시(요약)에서 통합 → 전체 표시 → 논리로 돌아오면 pan이 처음 값 — 줄인 표시에서도 전체 크기로 재고 그 배율로 맞춘다', async () => {
+    open('/model?area=a1');
+    await ready();
+    await modeReady();
+    act(() => {
+      fireEvent.change($('#lodsel')!, { target: { value: 'low' } });
+    });
+    await waitFor(() => expect($('#world')!.classList.contains('lod-low')).toBe(true));
+    const v0 = vpOf();
+    clickMode('A');
+    // 줄인 표시인데도 배율이 이미 정해졌다(전체 표시로 바꿀 때까지 미루지 않는다)
+    expect(getSpread(SC)).toEqual({ x: 1.5, y: 1.2 });
+    const vA = vpOf();
+    expect(vA.x).toBeCloseTo(keepCenter(v0, { w: 1200, h: 744 }, 'L', 'A', { x: 1.5, y: 1.2 })!.x, 6);
+    act(() => {
+      fireEvent.change($('#lodsel')!, { target: { value: 'full' } });
+    });
+    await waitFor(() => expect($('#world')!.classList.contains('lod-low')).toBe(false));
+    // 전체 표시로 바꿔도 배율 · 화면은 그대로(늦게 바뀌는 배율이 없다)
+    expect(getSpread(SC)).toEqual({ x: 1.5, y: 1.2 });
+    expect(vpOf()).toEqual(vA);
+    clickMode('L');
+    expect(Math.abs(vpOf().x - v0.x)).toBeLessThan(1e-6);
+    expect(Math.abs(vpOf().y - v0.y)).toBeLessThan(1e-6);
+  });
+  it('[TPG6F01-R2-02] 다른 영역에서 쓰던 배율(1.5)이 남아 있어도, 이 영역(배율 2)에서 화면 x 480에 놓으면 논리 240을 저장한다(320 아님)', async () => {
+    // 앞서 본 다른 영역의 배율
+    setSpread(spreadScope('a0', 'v1'), { x: 1.5, y: 1.2 });
+    setSpread(spreadScope('a0', 'all'), { x: 1.5, y: 1.2 });
+    INT_W = 528; // (528 + 48) / (240 + 48) = 2
+    const s = sampleSnapshot();
+    const { control } = open('/model?area=a1&view=v1', 'tmod', { seed: { ...s, views: [...s.views, { id: 'v1', name: '주문 보기', imp: null, pos: [{ entity: 'e-ord', x: 40, y: 40 }] }] } });
+    await ready();
+    await modeReady();
+    clickMode('A');
+    const sc = spreadScope('a1', 'v1');
+    expect(getSpread(sc)).toEqual({ x: 2, y: 1.2 });
+    const v = vpOf();
+    // 화면(흐름) 좌표 (480, 240)에 놓는다
+    dropEnt('e-cust', 480 * v.zoom + v.x, 240 * v.zoom + v.y);
+    const at = () => liveItems(docOfC(control as never)).views.find((x) => x.id === 'v1')!.pos.find((x) => x.entity === 'e-cust');
+    await waitFor(() => expect(at()).toBeTruthy());
+    expect(at()).toMatchObject({ x: 240, y: 200 });
+    await waitFor(() => expect(nodeAt('e-cust')).toEqual({ x: 480, y: 240 }));
+  });
+  it('[TPG6F01-R2-02] 같은 수의 엔터티가 있는 다른 보기로 바꾸면 그 보기에서 다시 잰다(보기마다 배율)', async () => {
+    // 고객 노드는 좁고(384 → 1.5) 주문 노드는 넓다(528 → 2)
+    INT_W_OF = (el) => ((el.textContent ?? '').includes('주문') ? 528 : 384);
+    const s = sampleSnapshot();
+    open('/model?area=a1&view=v1', 'tmod', {
+      seed: { ...s, views: [...s.views, { id: 'v1', name: '고객 보기', imp: null, pos: [{ entity: 'e-cust', x: 40, y: 40 }] }, { id: 'v2', name: '주문 보기', imp: null, pos: [{ entity: 'e-ord', x: 40, y: 40 }] }] },
+    });
+    await ready();
+    await modeReady();
+    clickMode('A');
+    expect(getSpread(spreadScope('a1', 'v1'))).toEqual({ x: 1.5, y: 1.2 });
+    await waitFor(() => expect(nodeAt('e-cust')).toEqual({ x: 60, y: 48 }));
+    act(() => {
+      fireEvent.change($('#viewsel')!, { target: { value: 'v2' } });
+    });
+    // 엔터티 수는 같아도(1개) 보기가 달라 다시 잰다 — 앞 보기의 1.5를 쓰지 않는다
+    await waitFor(() => expect(getSpread(spreadScope('a1', 'v2'))).toEqual({ x: 2, y: 1.2 }));
+    expect(getSpread(spreadScope('a1', 'v1'))).toEqual({ x: 1.5, y: 1.2 });
+    await waitFor(() => expect(nodeAt('e-ord')).toEqual({ x: 80, y: 48 }));
+  });
+  it('[TPG6F01-R2-02] 통합에서 이름을 길게 고쳐 노드가 넓어지면 다시 재고(엔터티 수는 그대로), 그 뒤 놓는 자리는 새 배율로 저장한다', async () => {
+    INT_W_OF = (el) => ((el.textContent ?? '').includes('아주긴이름의주문') ? 528 : 384);
+    const { control } = open('/model?area=a1');
+    await ready();
+    await modeReady();
+    clickMode('A');
+    expect(getSpread(SC)).toEqual({ x: 1.5, y: 1.2 });
+    act(() => {
+      control.remote((doc) => (doc.getMap('entities').get('e-ord') as Y.Map<unknown>).set('name', '아주긴이름의주문'));
+    });
+    await waitFor(() => expect(getSpread(SC)).toEqual({ x: 2, y: 1.2 }));
+    await waitFor(() => expect(nodeAt('e-ord')).toEqual({ x: 800, y: 48 }));
+    // 지금 그려진 배율(2)로 되돌린다
+    expect(unspreadPos(nodeAt('e-ord'), 'A', getSpread(SC))).toEqual({ x: 400, y: 40 });
+  });
+  it('[TPG6F01-R2-01][BH-model-099] 선택한 엔터티가 있으면 그 엔터티의 화면 가운데가 제자리 — 같은 전환 안에서(잰 크기 · 새 배율로 계산)', async () => {
+    open('/model?area=a1');
+    await ready();
+    await modeReady();
+    act(() => {
+      fireEvent.click($('#n-e-ord')!);
+    });
+    expect($('#n-e-ord')!.classList.contains('sel')).toBe(true);
+    const v0 = vpOf();
+    // 논리: 자리 (400, 40) · 크기 240 × 160 → 가운데 (520, 120). 통합: 자리 (600, 48) · 크기 384 × 200 → 가운데 (792, 148)
+    const c0 = { x: 520 * v0.zoom + v0.x, y: 120 * v0.zoom + v0.y };
+    clickMode('A');
+    expect(getSpread(SC)).toEqual({ x: 1.5, y: 1.2 });
+    const v1 = vpOf();
+    expect(792 * v1.zoom + v1.x).toBeCloseTo(c0.x, 6);
+    expect(148 * v1.zoom + v1.y).toBeCloseTo(c0.y, 6);
+    clickMode('L');
+    expect(vpOf().x).toBeCloseTo(v0.x, 6);
+    expect(vpOf().y).toBeCloseTo(v0.y, 6);
   });
 });

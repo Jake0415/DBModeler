@@ -59,25 +59,44 @@ export interface Spread {
 export function measuredSpread(mw: number, mh: number, lw: number, lh: number): Spread {
   return { x: Math.min(2.4, Math.max(1, (mw + 48) / (lw + 48))), y: Math.min(1.8, Math.max(1, (mh + 40) / (lh + 40))) };
 }
-let spread: Spread = { x: 1, y: 1 };
+/**
+ * 배율은 영역 + 보기마다 따로 둔다(목업 271줄 ‘measured per area’ · spreadKey의 curView — TPG6F01-R2-02): 다른 영역 · 다른 보기의 값을 물려 쓰지 않는다.
+ * 아직 재지 않은 범위는 1(펼치지 않음). 그리는 쪽(toFlow)과 좌표를 되돌리는 쪽(끌기 · 놓기 저장)이 같은 범위의 같은 값을 읽는다.
+ */
+export const NO_SPREAD: Spread = Object.freeze({ x: 1, y: 1 });
+export const spreadScope = (area: string, view: string): string => `${area}:${view}`;
+/**
+ * 다시 잴지 정하는 키(목업 spreadKey 271줄): 범위(영역 + 보기) · 엔터티 수 · 속성 수와 엔터티 이름 길이의 합 — 같은 수의 엔터티가 있는 다른 보기,
+ * 속성을 더하거나 이름을 고쳐 노드 크기가 바뀐 경우에 키가 달라진다.
+ */
+export function spreadKey(scope: string, ents: ReadonlyArray<{ name: string; attrs: readonly unknown[] }>): string {
+  return `${scope}:${ents.length}:${ents.reduce((n, e) => n + e.attrs.length + e.name.length, 0)}`;
+}
+const spreads = new Map<string, Spread>();
 const spreadSubs = new Set<() => void>();
-export const getSpread = (): Spread => spread;
-/** 배율 넣기 — 0.04 이하로 흔들리는 값은 버린다(목업 608줄 — 다시 그리며 위치가 떨리지 않게). force = 그대로 넣기(초기화 · 시험). 바뀌었으면 true */
-export function setSpread(s: Spread, force = false): boolean {
-  if (force ? s.x === spread.x && s.y === spread.y : Math.abs(s.x - spread.x) <= 0.04 && Math.abs(s.y - spread.y) <= 0.04) return false;
-  spread = { x: s.x, y: s.y };
+export const getSpread = (scope: string): Spread => spreads.get(scope) ?? NO_SPREAD;
+/** 배율 넣기 — 0.04 이하로 흔들리는 값은 버린다(목업 608줄 — 다시 그리며 위치가 떨리지 않게). force = 그대로 넣기(시험). 바뀌었으면 true */
+export function setSpread(scope: string, s: Spread, force = false): boolean {
+  const cur = getSpread(scope);
+  if (force ? s.x === cur.x && s.y === cur.y : Math.abs(s.x - cur.x) <= 0.04 && Math.abs(s.y - cur.y) <= 0.04) return false;
+  spreads.set(scope, { x: s.x, y: s.y });
   spreadSubs.forEach((f) => f());
   return true;
+}
+/** 모든 범위의 배율 지우기(시험) */
+export function clearSpreads(): void {
+  spreads.clear();
+  spreadSubs.forEach((f) => f());
 }
 const subSpread = (f: () => void) => {
   spreadSubs.add(f);
   return () => spreadSubs.delete(f);
 };
-/** 배율이 바뀌면 다시 그린다(toFlow를 부르는 화면이 구독) */
-export const useSpread = (): Spread => useSyncExternalStore(subSpread, getSpread, getSpread);
-export const spreadPos = (p: { x: number; y: number }, layout: Layout, s: Spread = spread): { x: number; y: number } => (layout === 'A' ? { x: Math.round(p.x * s.x), y: Math.round(p.y * s.y) } : p);
-/** 통합에서 끈 자리 → 저장할 논리 자리(8px 격자 — 목업 setPos 303줄) */
-export const unspreadPos = (p: { x: number; y: number }, layout: Layout, s: Spread = spread): { x: number; y: number } => (layout === 'A' ? { x: snap(p.x / s.x), y: snap(p.y / s.y) } : p);
+/** 이 범위의 배율이 바뀌면 다시 그린다(toFlow를 부르는 화면이 구독) */
+export const useSpread = (scope: string): Spread => useSyncExternalStore(subSpread, () => getSpread(scope), () => getSpread(scope));
+export const spreadPos = (p: { x: number; y: number }, layout: Layout, s: Spread): { x: number; y: number } => (layout === 'A' ? { x: Math.round(p.x * s.x), y: Math.round(p.y * s.y) } : p);
+/** 통합에서 끈 자리 → 저장할 논리 자리(8px 격자 — 목업 setPos 303줄). s = 지금 그 범위에 그려진 배율 */
+export const unspreadPos = (p: { x: number; y: number }, layout: Layout, s: Spread): { x: number; y: number } => (layout === 'A' ? { x: snap(p.x / s.x), y: snap(p.y / s.y) } : p);
 
 /** 통합에서 처음 옮길 때 한 번 안내(사용자당 — 목업 302 ~ 304줄 dbm-amove, BH-model-141). 알렸으면 true */
 export const SPREAD_MOVE_MSG = '통합에서 옮긴 위치는 논리 배치에도 반영됩니다 · 물리 배치는 그대로입니다';
@@ -107,7 +126,7 @@ export function xorGroups(rels: readonly RelationSnap[]): Set<string> {
  * 목업 그대로: 기준은 늘 화면 중앙 하나(다이어그램 끝을 붙잡지 않는다), 계산은 반올림 없이 — 논리 → 통합 → 논리가 처음 화면으로 돌아온다.
  * s = 통합 배율(잰 값 — 나가는 전환은 그때까지 쓰던 값, 들어오는 전환은 새로 잰 값). 물리 배치는 좌표가 따로라 맞추지 않는다(null).
  */
-export function keepCenter(v: { x: number; y: number; zoom: number }, a: { w: number; h: number }, from: Layout, to: Layout, s: Spread = spread): { x: number; y: number; zoom: number } | null {
+export function keepCenter(v: { x: number; y: number; zoom: number }, a: { w: number; h: number }, from: Layout, to: Layout, s: Spread): { x: number; y: number; zoom: number } | null {
   if (from === to || from === 'P' || to === 'P') return null;
   const one = { x: 1, y: 1 };
   const k0 = from === 'A' ? s : one, k1 = to === 'A' ? s : one;
@@ -173,6 +192,8 @@ export interface FlowOptions {
   /** 아직 문서에 없는 새 엔터티 자리(이름을 확정하면 만든다) */
   pending?: { x: number; y: number } | null;
   fresh?: ReadonlyMap<string, string>;
+  /** 통합 배율(이 영역 · 보기에서 잰 값 — 없으면 1) */
+  spread?: Spread;
 }
 export const PENDING = '__new';
 
@@ -182,7 +203,8 @@ export function memosIn(items: LiveItems, viewId: string): MemoSnap[] {
 
 export function toFlow(items: LiveItems, o: FlowOptions): { nodes: Node[]; edges: Edge[] } {
   const raw = positionsOf(items, o.viewId);
-  const pos = new Map([...raw].map(([k, v]) => [k, spreadPos(v, o.layout)]));
+  const sp = o.spread ?? NO_SPREAD;
+  const pos = new Map([...raw].map(([k, v]) => [k, spreadPos(v, o.layout, sp)]));
   const fkOf = new Map<string, string[]>();
   for (const r of items.relations) for (const p of r.fk) fkOf.set(r.to, [...(fkOf.get(r.to) ?? []), p.child]);
   const tabId = o.selected && pos.has(o.selected) ? o.selected : (items.entities[0]?.id ?? null);
@@ -201,7 +223,7 @@ export function toFlow(items: LiveItems, o: FlowOptions): { nodes: Node[]; edges
   }
   for (const m of memosIn(items, o.viewId)) {
     const data: MemoNodeData = { memo: m, layout: o.layout };
-    nodes.push({ id: `memo:${m.id}`, type: 'memo', position: o.drag?.get(`memo:${m.id}`) ?? spreadPos({ x: m.x, y: m.y }, o.layout), data, draggable: false, selectable: false, focusable: false });
+    nodes.push({ id: `memo:${m.id}`, type: 'memo', position: o.drag?.get(`memo:${m.id}`) ?? spreadPos({ x: m.x, y: m.y }, o.layout, sp), data, draggable: false, selectable: false, focusable: false });
   }
   const live = new Set(items.entities.map((e) => e.id));
   const drawn = items.relations.filter((r) => live.has(r.from) && live.has(r.to) && !o.hiddenRels?.has(r.id));

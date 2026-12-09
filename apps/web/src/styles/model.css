@@ -402,6 +402,10 @@ body:has(#cv.panning) { user-select:none; -webkit-user-select:none; }
 #world .react-flow__node { padding:0; border:0; background:none; box-shadow:none; border-radius:0; width:auto; cursor:default; }
 #world .react-flow__node .node { position:relative; line-height:16px; }   /* 기본 밀도 = 줄 20px(16 + 위아래 2) — 셸 body 22px 줄 높이가 새지 않게 */
 #world .react-flow__node .memo { position:relative; }
+/* 재는 사본(통합 배율 실측 — Canvas .cv-measure): 캔버스의 노드와 같은 조건(내용에 맞춘 폭 · 줄 높이 16px)으로 숨겨 그린다. #world 밖이라 표시 단계(lod) 규칙을 받지 않는다 */
+.cv-measure { position:absolute; left:0; top:0; width:4000px; height:0; overflow:hidden; visibility:hidden; pointer-events:none; }
+.cv-measure > div { position:absolute; left:0; top:0; }
+.cv-measure .node { position:relative; line-height:16px; }
 #world .react-flow__pane { cursor:default; }
 #world .react-flow__pane.dragging { cursor:grabbing; }
 #cv.tool-entity #world .react-flow__pane, #cv.tool-memo #world .react-flow__pane { cursor:crosshair; }

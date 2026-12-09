@@ -19,7 +19,7 @@ import { ENT_MIME } from '../../../shell/ModelObjTree';
 import { bridgeState, leaveTree, openDictTab, publishTree, setTreeHandler, setTreeTab, takeTreeCmd, useTreeBridge, type TreeEvent } from '../../../shell/treeCmdBus';
 import { josa } from '../../system/areaRules';
 import type { CanvasHandle } from '../canvas/Canvas';
-import { unspreadPos, type Layout } from '../canvas/toFlow';
+import { getSpread, spreadScope, unspreadPos, type Layout } from '../canvas/toFlow';
 import { activeTerm, domainOfTerm } from '../dictPort';
 import * as ed from '../edits';
 import type { EditAccess } from '../modelRules';
@@ -142,7 +142,7 @@ export function useModelG(d: GDeps) {
     }
     if (!x.guard()) return;
     // 통합은 논리 배치를 펼쳐 보인다 — 놓은 자리(펼친 좌표)를 논리 좌표로 저장(목업 299 ~ 305줄, BH-model-393 · TPG6F01-02)
-    const to = unspreadPos(at, x.layout);
+    const to = unspreadPos(at, x.layout, getSpread(spreadScope(x.area.id, x.viewId)));
     vo.placeAt(x.doc, x.viewId, eid, to.x, to.y);
     x.select(eid);
     x.openPanel();

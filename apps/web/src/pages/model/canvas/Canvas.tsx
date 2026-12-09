@@ -7,12 +7,12 @@
  */
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MiniMap, ReactFlow, useReactFlow, type Edge, type Node, type NodeTypes, type OnNodesChange, type EdgeTypes, type Viewport as RfViewport } from '@xyflow/react';
-import { EntityNode } from './EntityNode';
+import { EntityBody, EntityNode } from './EntityNode';
 import { MemoNode } from './MemoNode';
 import { RelationEdge } from './RelationEdge';
 import { IeMarkers } from './markers';
 import { LOD_DELAY_MS, LOD_LABEL, SYS_HINT_BELOW, ZOOM_MAX, ZOOM_MIN, boundsOf, clampZoom, fitViewport, initialViewport, lodFor, zoomLabel, zoomStep, type Box, type LodSel } from './lod';
-import { PENDING, getSpread, keepCenter, measuredSpread, setSpread, type EntityNodeData, type Layout } from './toFlow';
+import { PENDING, getSpread, keepCenter, measuredSpread, setSpread, spreadKey, type EntityNodeData, type Layout, type Spread } from './toFlow';
 
 const nodeTypes: NodeTypes = { entity: EntityNode, memo: MemoNode };
 const edgeTypes: EdgeTypes = { rel: RelationEdge };
@@ -58,6 +58,10 @@ export interface CanvasHandle {
 export interface CanvasProps {
   nodes: Node[];
   edges: Edge[];
+  /** 통합 배율의 범위(영역 + 보기 — toFlow spreadScope) */
+  scope: string;
+  /** nodes를 만들 때 쓴 배율(지금 그려진 배율 — 화면 맞춤은 이 값이 방금 잰 값과 같아진 뒤에 한다) */
+  spread: Spread;
   uid: string;
   lodSel: LodSel;
   onLodSel(v: LodSel): void;
@@ -229,90 +233,117 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
   }, [docCount, ents.length]);
 
   // 논리 ↔ 통합 ↔ 물리 전환 — 선택한 엔터티가 화면 제자리에(목업 setMode 2188 · 2194줄, BH-model-099). 배치가 바뀌며 노드 폭도 바뀌므로 한 번 더 맞춘다
-  const selRect = useRef<{ id: string; layout: Layout; cx: number; cy: number } | null>(null);
-  /** 전환 직후 잠깐(배율을 다시 재 그리는 동안) 선택 엔터티를 붙잡아 둘 화면 자리 */
-  const hold = useRef<{ id: string; cx: number; cy: number; until: number } | null>(null);
+  //
+  // 목업 구조(setMode 2187 ~ 2197 → render → spreadAfter 600 ~ 608)를 그대로 옮긴다(TPG6F01-R2-01 · R2-02):
+  //   ① 그리는 흐름 안에서 곧바로 잰다 — 통합을 그리는 그 커밋에 ‘재는 사본’(.cv-measure — 전체 표시 크기 · 줄인 표시(lod)의 영향을 받지 않는 캔버스 밖 숨은 자리)을
+  //      함께 그리고 layout 단계(useLayoutEffect — 화면에 칠하기 전)에서 폭 · 높이를 읽는다. 프레임을 미루지 않는다.
+  //   ② 배율이 바뀌면 그 자리에서 다시 그린다(setSpread → 구독한 화면이 같은 흐름에서 다시 그림).
+  //   ③ 같은 전환 안에서 새 배율로 화면을 맞춘다 — 그려진 배율(p.spread)이 방금 잰 배율과 같아진 커밋에서만 끝낸다(재기 전에 전환을 끝내는 길이 없다).
+  //   다시 잴지는 spreadKey(영역 + 보기 · 엔터티 수 · 속성 수와 이름 길이 합 — 목업 271줄)가 바뀌었는지로 정한다.
+  type Sizes = Map<string, { w: number; h: number }>;
+  /** 범위(영역 + 보기)마다 잰 것 — 논리 기준 크기(목업 LW · LH) · 엔터티별 크기(선택 엔터티 제자리 계산용) · 잰 때의 키(목업 lKey · aKey) */
+  const measured = useRef(new Map<string, { lKey: string; aKey: string; lw: number; lh: number; L: Sizes; A: Sizes }>());
+  const docEnts = useMemo(() => ents.filter((d) => d.entity.id !== PENDING), [ents]);
+  const sKey = useMemo(() => spreadKey(p.scope, docEnts.map((d) => d.entity)), [p.scope, docEnts]);
+  const mst = measured.current.get(p.scope);
+  // 통합을 그릴 때만 잰다(배율을 쓰는 곳이 통합뿐). 논리 기준 크기도 이때 같은 사본으로 잰다.
+  const needA = layout === 'A' && docEnts.length > 0 && mst?.aKey !== sKey;
+  const needL = layout === 'A' && docEnts.length > 0 && mst?.lKey !== sKey;
+  const measuring = needA || needL;
+  /** 전환 순간에 잡아 둔 것 — 화면 · 그때 그려져 있던 배율 · 선택 엔터티의 화면 가운데(React Flow 좌표계: 흐름 좌표 × 확대 + pan) */
+  const switching = useRef<{ from: Layout; v: RfViewport; s0: Spread; sel: { id: string; cx: number; cy: number; w: number; h: number } | null } | null>(null);
   const lastLayout = useRef(layout);
-  /** 논리 배치에서 잰 가장 큰 노드(목업 LW · LH 269줄 기본값) */
-  const logical = useRef({ w: 240, h: 220 });
-  const measuredKey = useRef('');
-  /** 전환 순간의 화면 · 배율 — 새 배치의 노드가 그려지고 배율을 잰 뒤에 화면을 맞춘다 */
-  const switching = useRef<{ from: Layout; v: RfViewport; s0: { x: number; y: number }; tries: number } | null>(null);
+  const lastSpread = useRef(p.spread);
+  const refine = useRef(0);
+  useEffect(() => () => clearTimeout(refine.current), []);
   const [, redo] = useState(0);
   useLayoutEffect(() => {
     if (lastLayout.current !== layout) {
-      // 나가는 전환의 배율 = 지금까지 그리던 값(다시 재기 전)
-      switching.current = { from: switching.current?.from ?? lastLayout.current, v: switching.current?.v ?? rf.getViewport(), s0: switching.current?.s0 ?? getSpread(), tries: 0 };
+      const v = rf.getViewport();
+      // React Flow 안의 노드는 아직 앞 배치 그대로다(노드는 다음 차례에 넘어간다) — 지금 화면에 보이는 자리 · 크기
+      const n = selId ? rf.getInternalNode(selId) : undefined;
+      // 크기는 재 둔 값이 지금 내용 · 전체 표시와 맞으면 그것을(React Flow의 잰 값은 한 박자 늦을 수 있다), 아니면 React Flow가 잰 값
+      const from = lastLayout.current;
+      const cached = selId && lod === 'full' && from !== 'P' && mst && (from === 'L' ? mst.lKey : mst.aKey) === sKey ? mst[from].get(selId) : undefined;
+      const w = cached?.w ?? n?.measured.width ?? 0, hh = cached?.h ?? n?.measured.height ?? 0;
+      const sel = n && selId ? { id: selId, cx: (n.internals.positionAbsolute.x + w / 2) * v.zoom + v.x, cy: (n.internals.positionAbsolute.y + hh / 2) * v.zoom + v.y, w, h: hh } : null;
+      // 빠르게 다시 바꿔도 처음 잡은 화면 기준을 지킨다(아직 끝내지 못한 전환이 있으면 그 출발점 유지)
+      switching.current = switching.current ?? { from: lastLayout.current, v, s0: lastSpread.current, sel };
       lastLayout.current = layout;
+      clearTimeout(refine.current);
     }
-    const sw = switching.current;
-    // 노드(React Flow가 따로 그린다)가 아직 앞 배치 모양이면 다음 프레임에 다시 — 폭을 잘못 재지 않게(몇 프레임 안에 안 바뀌면 그대로 진행)
-    const world = wrap.current?.querySelector('#world');
-    const stale = !!world?.querySelector('.node') && (layout === 'A' ? !world.querySelector('.node.int') : layout === 'L' ? !!world.querySelector('.node.int, .node.tbl') : false);
-    if (sw && stale && sw.tries < 12) {
-      sw.tries++;
-      const raf = requestAnimationFrame(() => redo((n) => n + 1));
-      return () => cancelAnimationFrame(raf);
-    }
-    // 노드 크기 재기(목업 spreadAfter 600 ~ 608줄) — 배치 · 엔터티 수가 바뀌었을 때 한 번, 전체 속성 표시에서만(줄인 표시는 폭이 다르다).
-    // 논리 = 기준 크기 기억, 통합 = 그 기준에 견준 배율. 물리는 재지 않는다.
-    const key = `${layout}:${docCount}`;
-    if (layout !== 'P' && lod === 'full' && !stale && measuredKey.current !== key) {
-      let mw = 0, mh = 0;
-      world?.querySelectorAll<HTMLElement>('.node').forEach((n) => {
-        if (n.dataset.id === PENDING) return;
-        mw = Math.max(mw, n.offsetWidth);
-        mh = Math.max(mh, n.offsetHeight);
-      });
-      if (mw) {
-        measuredKey.current = key;
-        if (layout === 'L') logical.current = { w: mw, h: mh };
-        else setSpread(measuredSpread(mw, mh, logical.current.w, logical.current.h));
+    // ① 재기 — 재는 사본이 이 커밋에 그려져 있다
+    const host = wrap.current?.querySelector('.cv-measure');
+    if (host) {
+      const st = measured.current.get(p.scope) ?? { lKey: '', aKey: '', lw: 240, lh: 220, L: new Map(), A: new Map() };
+      const read = (int: boolean) => {
+        const out: Sizes = new Map();
+        let mw = 0, mh = 0;
+        host.querySelectorAll<HTMLElement>('.node').forEach((el) => {
+          if (el.classList.contains('int') !== int) return;
+          const w = el.offsetWidth, hh = el.offsetHeight;
+          out.set(el.dataset.m ?? '', { w, h: hh });
+          mw = Math.max(mw, w);
+          mh = Math.max(mh, hh);
+        });
+        return { out, mw, mh };
+      };
+      if (needL) {
+        const l = read(false);
+        // 잴 수 없으면(폭 0) 기준 크기는 그대로 둔다(목업 603줄 ‘if (!mw) return’)
+        if (l.mw) Object.assign(st, { lw: l.mw, lh: l.mh, L: l.out });
+        st.lKey = sKey;
       }
+      let changed = false;
+      if (needA) {
+        const a = read(true);
+        st.aKey = sKey;
+        if (a.mw) {
+          st.A = a.out;
+          // ② 배율 반영 — 바뀌면 구독한 화면이 이 흐름에서 다시 그린다
+          changed = setSpread(p.scope, measuredSpread(a.mw, a.mh, st.lw, st.lh));
+        }
+      }
+      measured.current.set(p.scope, st);
+      // 재는 사본은 한 번 쓰고 치운다
+      redo((n) => n + 1);
+      if (changed) return;
     }
-    const el = selId ? document.getElementById(`n-${selId}`) : null;
+    // ③ 화면 맞춤 — 그려진 배율이 이 범위의 지금 배율과 같을 때만(다르면 다시 그려진 다음 차례에)
+    const sw = switching.current;
+    if (!sw || measuring || p.spread !== getSpread(p.scope)) return;
     switching.current = null;
-    // 선택이 없으면 전환 직전 화면 중앙의 논리 자리를 그대로(목업 2195줄 — TPG6F01-04 · R1-01). 들어오는 전환은 방금 잰 배율, 나가는 전환은 쓰던 배율
-    if (sw && !el) {
-      const a = area();
-      const v = keepCenter(sw.v, { w: a.w, h: a.h }, sw.from, layout, layout === 'A' ? getSpread() : sw.s0);
-      if (v) setVp(v);
-    }
-    const now = () => {
-      const b = el!.getBoundingClientRect();
-      return { cx: b.left + b.width / 2, cy: b.top + b.height / 2 };
-    };
-    const was = selRect.current;
-    if (!el || !selId) {
-      selRect.current = null;
-      hold.current = null;
+    lastSpread.current = p.spread;
+    const node = sw.sel && sw.sel.id === selId ? p.nodes.find((x) => x.id === sw.sel!.id) : undefined;
+    if (sw.sel && node) {
+      // 선택한 엔터티의 화면 가운데가 제자리에(목업 2188 · 2194줄) — 새 자리 · 새 크기(재 둔 값, 없으면 앞 크기)로 계산
+      const now = measured.current.get(p.scope);
+      const known = layout !== 'P' && lod === 'full' && now && (layout === 'L' ? now.lKey : now.aKey) === sKey ? now[layout].get(sw.sel.id) : undefined;
+      const size = known ?? { w: sw.sel.w, h: sw.sel.h };
+      const z = sw.v.zoom;
+      setVp({ zoom: z, x: sw.sel.cx - (node.position.x + size.w / 2) * z, y: sw.sel.cy - (node.position.y + size.h / 2) * z });
+      if (!known) {
+        // 새 배치의 크기를 재 두지 못했으면(물리 배치) 그려진 뒤 실제 크기로 한 번 더(목업 2194줄 setTimeout 30)
+        const want = sw.sel;
+        refine.current = window.setTimeout(() => {
+          const n2 = rf.getInternalNode(want.id);
+          if (!n2 || lastLayout.current !== layout) return;
+          const v2 = rf.getViewport();
+          const cx = (n2.internals.positionAbsolute.x + (n2.measured.width ?? 0) / 2) * v2.zoom + v2.x, cy = (n2.internals.positionAbsolute.y + (n2.measured.height ?? 0) / 2) * v2.zoom + v2.y;
+          if (cx !== want.cx || cy !== want.cy) h.panBy(want.cx - cx, want.cy - cy);
+        }, 30);
+      }
       return;
     }
-    const fixTo = (to: { cx: number; cy: number }) => () => {
-      if (!el.isConnected) return;
-      const c = now();
-      if (c.cx !== to.cx || c.cy !== to.cy) h.panBy(to.cx - c.cx, to.cy - c.cy);
-    };
-    // 전환 직후 — 배율을 재 다시 그리는 동안에도 같은 자리에 붙잡아 둔다(다시 그릴 때마다 맞춤)
-    const hd = hold.current;
-    if (hd && hd.id === selId && performance.now() < hd.until && !(was && was.layout !== layout)) {
-      const fix = fixTo(hd);
-      fix();
-      const t = setTimeout(fix, 30);
-      return () => clearTimeout(t);
-    }
-    hold.current = null;
-    if (!was || was.id !== selId || was.layout === layout) {
-      selRect.current = { id: selId, layout, ...now() };
-      return;
-    }
-    const fix = fixTo(was);
-    fix();
-    const t = setTimeout(fix, 30);
-    selRect.current = { id: selId, layout, cx: was.cx, cy: was.cy };
-    hold.current = { id: selId, cx: was.cx, cy: was.cy, until: performance.now() + 200 };
-    return () => clearTimeout(t);
+    // 선택이 없으면 전환 직전 화면 중앙의 논리 자리를 그대로(목업 2189 · 2195줄 — TPG6F01-04 · R1-01). 들어오는 전환은 방금 잰 배율, 나가는 전환은 그리던 배율
+    const a = area();
+    const v = keepCenter(sw.v, { w: a.w, h: a.h }, sw.from, layout, layout === 'A' ? p.spread : sw.s0);
+    if (v) setVp(v);
   });
+  // 전환이 없는 동안 그려진 배율을 기억해 둔다(나가는 전환이 쓸 값)
+  useLayoutEffect(() => {
+    if (!switching.current) lastSpread.current = p.spread;
+  }, [p.spread]);
 
   // 미니맵 상자 색(목업 mini 765줄) — 함께 편집 중 > 미준수(호박색) > 보통
   const minimapColor = (n: Node) => {
@@ -327,6 +358,20 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
   };
   return (
     <div ref={wrap} className="cv-flow-wrap" style={{ position: 'absolute', inset: 0 }}>
+      {measuring && (
+        // 재는 사본 — 통합 배율 실측용(목업 spreadAfter). #world 밖이라 줄인 표시(lod) 규칙을 받지 않는다 = 늘 전체 표시 크기(목업 602줄). 한 커밋만 그리고 치운다
+        <div className="cv-measure" aria-hidden="true">
+          {(['L', 'A'] as const).flatMap((lay) =>
+            (lay === 'L' ? needL : needA)
+              ? docEnts.map((d) => (
+                  <div key={`${lay}:${d.entity.id}`}>
+                    <EntityBody measure d={{ ...d, layout: lay, sel: false, remote: null, rename: false, attrEdit: null, attrPk: false, tab: false, fresh: '' }} />
+                  </div>
+                ))
+              : [],
+          )}
+        </div>
+      )}
       <IeMarkers />
       <ReactFlow
         id="world"
