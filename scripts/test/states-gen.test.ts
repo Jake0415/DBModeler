@@ -128,7 +128,8 @@ describe('목업 상태 시험 생성', () => {
     });
 
     it('[TPG6F13-02] 미준수 해결 후 예시는 모델 머리의 [확정 신청]이 보이고 흐림인지 본다(없어서 통과하는 길 없음)', () => {
-      expect(one('MS-model-4').blocked).toEqual([['확정 신청', 'dim'], ['모델 편집', 'hidden-or-dim']]);
+      // 목업 · 구현 공통 id #confirm-btn으로 찾는다(‘확정 신청 계속’ 같은 다른 버튼으로 통과하지 않음)
+      expect(one('MS-model-4').blocked).toEqual([['#confirm-btn', 'dim'], ['모델 편집', 'hidden-or-dim']]);
       // 앱 · 목업에 없는 이름(‘모델 확정 신청’)으로 찾지 않는다
       expect(JSON.stringify(one('MS-model-4').blocked)).not.toContain('모델 확정 신청');
     });
@@ -143,7 +144,7 @@ describe('목업 상태 시험 생성', () => {
       expect(domain.pressed).toEqual([['새 항목 종류', '도메인']]);
       // TPG6F13-04: 사전 결과 표에 검색 대상이 있고 모든 행이 검색어에 맞는다
       expect(one('MS-dictionary-4', 'tview')).toMatchObject({
-        ids: {}, checks: ['‘산출’ 검색', MOCK.doneWord], rows: { table: '영문명·설명', has: [MOCK.doneWord], every: [null, '산출'] },
+        ids: {}, checks: ['‘산출’ 검색', MOCK.doneWord], rows: { table: '영문명·설명', has: [MOCK.doneWord], prefix: [['이름', '영문약어'], '산출'] },
       });
       // TPG6F13-04: 예외 필터 결과 표의 모든 행 상태가 ‘예외’
       expect(one('MS-standardize-2')).toMatchObject({

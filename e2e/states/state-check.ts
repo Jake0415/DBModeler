@@ -6,6 +6,7 @@ import { TEST_ACCOUNTS, type TestAccount } from '../../packages/domain/src/test-
 import { test as authTest } from '../fixtures/account-auth';
 import matrix from '../rbac/perm-matrix.json';
 import { prepareCatalogSnapshot, prepareCatalogSource, type CatalogSetup } from './catalog-setup';
+import { judgeBlocked, judgeCurrentStep, judgePrefix, type ButtonItem } from './judge';
 import { prepareMockData, startMockServers, stopMockServers, type MockIds, type MockServers } from './mock-data';
 
 /** 목업 예시 데이터(T-P2-G6F13) — 처음 쓰는 시험에서 collab · worker를 띄우고 API로 만든 뒤, 작업자 프로세스가 끝날 때 끈다 */
@@ -62,12 +63,12 @@ type State = {
   /** 영역 안 현재 단계(aria-current="step") 항목이 하나이고 그 단계 이름 */
   currentStep?: [container: Container, label: string];
   /** 결과 표(열 머리 이름으로 찾음): 보일 행 글 · 모든 행이 맞아야 할 [열 머리(null = 행 전체), 글] */
-  rows?: { table: string; has?: string[]; every?: [column: string | null, text: string] };
+  rows?: { table: string; has?: string[]; every?: [column: string | null, text: string]; prefix?: [columns: string[], text: string] };
   /** 묶음(group) 안에서 눌린(aria-pressed) 버튼: [묶음 이름, 버튼 이름 앞부분] */
   pressed?: [group: string, name: string][];
   /** 보이면 안 되는 글 */
   absent?: string[];
-  /** 쓸 수 없어야 하는 버튼: [이름 앞부분, 'dim' = 보이고 흐림 | 'hidden-or-dim' = 숨김 또는 흐림] */
+  /** 쓸 수 없어야 하는 버튼: [이름 앞부분 또는 '#id', 'dim' = 보이고 흐림 | 'hidden-or-dim' = 숨김 또는 흐림] */
   blocked?: [name: string, rule: 'dim' | 'hidden-or-dim'][];
 };
 
@@ -129,9 +130,12 @@ export async function checkCatalogTab(page: Page, tab: string, panel: Check) {
 export async function checkCurrentStep(page: Page, where: Container, label: string) {
   const container = region(page, where);
   await expect(container, `${regionName(where)} 영역`).toBeVisible();
-  const current = container.locator('[aria-current="step"]').filter({ visible: true });
-  await expect(current, '현재 단계 수').toHaveCount(1);
-  await expect.soft(current.getByText(label, { exact: true }), `현재 단계 = ${label}`).toBeVisible();
+  // 숨은 항목도 함께 센다 — 숨은 항목 + 맞는 항목 1개로 통과하지 않는다
+  const all = container.locator('[aria-current="step"]');
+  await expect.poll(async () => judgeCurrentStep(await all.evaluateAll((els) => els.map((el) => ({
+    visible: el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden',
+    texts: [el, ...el.querySelectorAll('*')].map((e) => (e.textContent ?? '').trim()),
+  }))), label), `현재 단계 = ${label}`).toBe('');
 }
 
 /** 열 머리로 찾은 결과 표: 보일 행 · 모든 행이 맞아야 할 글(TPG6F13-04) */
@@ -142,6 +146,16 @@ export async function checkRows(page: Page, rows: NonNullable<State['rows']>) {
   const body = table.locator('tbody').getByRole('row').filter({ visible: true });
   for (const text of rows.has ?? []) {
     await expect.soft(body.filter({ hasText: text }).first(), `결과 표에 ${text}`).toBeVisible();
+  }
+  if (rows.prefix) {
+    const [columns, text] = rows.prefix;
+    const heads = (await table.getByRole('columnheader').allInnerTexts()).map((t) => t.trim());
+    const indexes = columns.map((c) => heads.indexOf(c));
+    expect(indexes, `‘${columns.join(' · ')}’ 열`).not.toContain(-1);
+    await expect.poll(async () => {
+      const cells = await Promise.all((await body.all()).map((row) => row.getByRole('cell').allInnerTexts()));
+      return judgePrefix(cells.map((c) => indexes.map((i) => c[i] ?? '')), text);
+    }, `모든 행의 ${columns.join(' · ')}이 ‘${text}’로 시작`).toBe('');
   }
   if (!rows.every) return;
   const [column, text] = rows.every;
@@ -160,6 +174,14 @@ export async function checkRows(page: Page, rows: NonNullable<State['rows']>) {
 
 /** 이름이 name으로 시작하는 버튼을 쓸 수 없음 — dim은 버튼이 보이는지 먼저 본다(0개로 통과하지 않음, TPG6F13-02) */
 export async function checkBlocked(page: Page, name: string, rule: 'dim' | 'hidden-or-dim') {
+  if (name.startsWith('#')) {
+    // 목업 · 구현에 함께 있는 id(예: #confirm-btn)로 찾는다 — 이름이 비슷한 다른 버튼(‘확정 신청 계속’)으로 통과하지 않는다
+    await expect.poll(async () => judgeBlocked(await page.locator(name).evaluateAll((els): ButtonItem[] => els.map((el) => ({
+      visible: el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden',
+      off: (el as HTMLButtonElement).disabled === true || el.getAttribute('aria-disabled') === 'true',
+    }))), rule, name), `${name} 쓸 수 없음(${rule})`).toBe('');
+    return;
+  }
   // 이름에 name이 들어간 보이는 버튼 중 접근성 이름이 name이거나 ‘name …’(예: ‘확정 신청 (불가: …)’)인 것
   const matching: Locator[] = [];
   if (rule === 'dim') await expect(page.getByRole('button', { name }).filter({ visible: true }).first(), `${name} 버튼 표시`).toBeVisible();

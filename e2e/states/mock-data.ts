@@ -200,7 +200,13 @@ async function prepareRiskV2(as: (id: string) => Promise<Ctx>, risk: string): Pr
   if (v2.state !== 'review' || !v2.docId) {
     return { id: null, problem: `${MOCK.risk} v2가 검토 중(review)이 아니라 ${v2.state} — 목업의 ‘v2 확정 결재 · DA 차례’를 만들 수 없습니다. ${reset}` };
   }
-  const doc = await body<Doc>(await (await as('tda')).get(`/api/v1/approvals/${v2.docId}`), `${v2.docId} 읽기`);
+  // 조회 실패(404 등)도 이 문서를 쓰는 시험만 실패하게 이유로 돌려준다 — 공용 준비는 멈추지 않는다
+  let doc: Doc;
+  try {
+    doc = await body<Doc>(await (await as('tda')).get(`/api/v1/approvals/${v2.docId}`), `${v2.docId} 읽기`);
+  } catch (error) {
+    return { id: null, problem: `${MOCK.risk} v2 확정 문서 조회 실패 — ${(error as Error).message}. ${reset}` };
+  }
   if (doc.step !== 'da') {
     return { id: null, problem: `${MOCK.risk} v2 확정 문서 ${doc.id}가 DA 차례가 아니라 ${doc.step} 단계 — ${reset}` };
   }
