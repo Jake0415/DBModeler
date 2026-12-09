@@ -82,7 +82,7 @@ export function delGroups(doc: Y.Doc, ctx: { me: string; names?: (id: string) =>
   return [...g.values()]
     .map((o) => ({
       ...o,
-      byName: o.by === ctx.me ? '나' : (ctx.names?.(o.by) ?? '다른 사용자'),
+      byName: o.by === ctx.me ? (ctx.names?.(o.by) ?? '나') : (ctx.names?.(o.by) ?? '다른 사용자'),
       label: o.n.E
         ? `엔터티 삭제 · ${first(o, 'E')}${o.n.E > 1 ? ` 외 ${o.n.E - 1}` : ''}`
         : o.n.R

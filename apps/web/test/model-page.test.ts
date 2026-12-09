@@ -17,6 +17,7 @@ import { IeMarkers } from '../src/pages/model/canvas/markers';
 import { SYS_RO as SYS_RO_MSG } from '../src/pages/model/system/SystemView';
 import type { MemoryPortOptions } from '../src/pages/model/collabPort';
 import { createRecoverStore, installRecoverStore, memoryKv } from '../src/pages/model/recover/store';
+import { AREA_MOVED, AREA_MOVED_RO } from '../src/pages/model/ModelPage';
 
 beforeAll(() => installFlowFakes());
 let restores: Array<() => void> = [];
@@ -154,25 +155,33 @@ describe('주소 · 머리(SC-31)', () => {
     expect($('#sel-info')!.textContent).toBe('선택: 고객');
   });
   // F-469: 403을 직접 주입하지 않는다 — 가짜 catalog가 실제 areaGate(lookupDenyCode)처럼 판정한다(tmod = 외주 · 담당 ERP → RQMS 영역은 범위 밖)
-  it('[F-469][BH-model-002][T-P2-407f D2][R-17] 조회 범위 밖 영역 = 403 오류 화면(필요 · 대상)', async () => {
+  // D-070 3(G6F09): 범위 밖(403)도 없는 영역(404)과 같은 처리 — 오류 화면 대신 첫 영역 + 안내(존재를 구분해 보이지 않음)
+  it('[BH-model-001][D-070] 조회 범위 밖 영역 = 편집할 수 있는 첫 영역 + 안내 토스트', async () => {
     await open('/model?area=r1', 'tmod');
-    await waitFor(() => expect(loc()).toMatch(/^\/error\?code=403/));
-    const q = new URLSearchParams(loc()!.split('?')[1]);
-    expect(q.get('need')).toBe('이 시스템 조회 범위(내 담당 시스템)');
-    expect(q.get('what')).toContain('모델');
+    await waitFor(() => expect(loc()).toBe('/model?area=a1'));
+    await waitFor(() => expect(toasts()).toContain(AREA_MOVED));
   });
 });
 
 describe('없는 영역 판정(F-469 — 실제 areaGate와 같게)', () => {
-  it('[F-469] 범위 제한 계정(tmod 외주)이 모르는 영역 uuid를 열면 403(존재를 알리지 않음)', async () => {
+  it('[F-469][BH-model-001] 범위 제한 계정(tmod 외주)이 모르는 영역 uuid를 열면 서버는 403(존재를 알리지 않음) — 화면은 범위 밖과 같게 첫 영역 + 안내', async () => {
     let f!: ReturnType<typeof fakeCatalog>;
     await open('/model?area=00000000-0000-4000-8000-000000000000', 'tmod', { setup: (x) => (f = x) });
     expect(((await f.responder('/api/v1/areas/00000000-0000-4000-8000-000000000000', { method: 'GET' })) as { status: number }).status).toBe(403);
-    await waitFor(() => expect(loc()).toContain('/error?code=403'));
+    await waitFor(() => expect(loc()).toBe('/model?area=a1'));
+    await waitFor(() => expect(toasts()).toContain(AREA_MOVED));
   });
-  it('[F-469] 감리(taud)도 모르는 영역은 403', async () => {
+  it('[F-469][BH-model-001] 감리(taud)도 모르는 영역은 오류 화면이 아니라 볼 수 있는 첫 영역', async () => {
     await open('/model?area=00000000-0000-4000-8000-000000000000', 'taud');
-    await waitFor(() => expect(loc()).toContain('/error?code=403'));
+    await waitFor(() => expect(loc()).toMatch(/^\/model\?area=/));
+    expect(loc()).not.toContain('/error');
+  });
+  it('[D-070][BH-model-001][TPG6F09-06] 편집할 수 있는 영역이 없는 계정(taud) — 볼 수 있는 첫 영역(a1)으로 · 조회 전용 · 안내는 조회 전용 문구', async () => {
+    await open('/model?area=00000000-0000-4000-8000-000000000000', 'taud', { areas: [A1, area({ id: 'r1', systemCode: 'RQMS', name: '요구사항' })] });
+    await waitFor(() => expect(loc()).toBe('/model?area=a1'));
+    await waitFor(() => expect(toasts()).toContain(AREA_MOVED_RO));
+    expect(toasts()).not.toContain(AREA_MOVED);
+    await waitFor(() => expect($('#savest')!.textContent).toBe('조회 전용'));
   });
   it('[F-469][BH-model-001] 기관 전체 조회 계정(tmodin 내부)이 모르는 영역 uuid를 열면 404 → 모르는 영역 = 편집할 수 있는 첫 영역 · 담당 밖 시스템 영역도 열림', async () => {
     const UNKNOWN = '00000000-0000-4000-8000-000000000000';
@@ -824,9 +833,10 @@ describe('자동 배치 · 표시 · 크기', () => {
     expect($('#ban-big')!.textContent).toBe('엔터티 301개 — 업무 영역 권장 상한 300개를 넘었습니다. 계속 편집할 수 있지만 화면이 느려질 수 있습니다. 영역을 나누는 것을 검토하세요.');
     act(() => control.setConn('offline'));
     expect($('#ban-off')).toBeTruthy();
-    expect($('#ban-big')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '외 1건' }));
-    expect($('#ban-big')).toBeTruthy();
+    expect($('#ban-big')!.classList.contains('fold'), '접힌 띠는 숨김(목업 .fold)').toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: /^안내 2건 모두 펼치기 — 접힌 안내: 영역 크기/ }));
+    expect($('#ban-big')!.classList.contains('fold')).toBe(false);
+    expect(screen.getByRole('button', { name: '안내 접기' })).toBeTruthy();
     expect(localStorage.getItem('neodb-ban-open-tmod')).toBe('1');
   });
   it('[BH-model-185][LG-R05] IE 끝 모양 4종 marker', () => {

@@ -440,7 +440,7 @@ describe('다이어그램 보기(DG-R01)', () => {
     await waitFor(() => expect(toasts()).toContain('보기 이름을 ‘주문 그림’(으)로 바꿨습니다'));
     fireEvent.click(menuCmd('v:v1', 'delete'));
     pop = await waitFor(() => screen.getByRole('dialog', { name: '보기 삭제' }));
-    expect(pop.textContent).toContain('‘주문 그림’ 보기를 지울까요?엔터티와 관계는 그대로 남고, 이 보기의 배치(엔터티 1개 · 위치)만 사라집니다.');
+    expect(pop.textContent).toContain('‘주문 그림’ 보기를 지울까요?엔터티와 관계는 그대로 남고, 이 보기의 배치(엔터티 1개 · 위치 · 숨긴 관계선)만 지운 항목으로 갑니다 — 이 버전을 확정하기 전까지 되살릴 수 있습니다.');
     fireEvent.click(within(pop).getByRole('button', { name: '보기 삭제' }));
     await waitFor(() => expect(toasts()).toContain('‘주문 그림’ 보기를 지웠습니다 · 엔터티는 그대로입니다'));
     expect(itemsOf(control).views.some((v) => v.id === 'v1')).toBe(false);
@@ -512,7 +512,9 @@ describe('모델 트리 연동 · 끌어 놓기', () => {
   it('[BH-model-392][BH-model-393][BH-model-394] 트리 엔터티 끌기 = 놓기 상태 · 다른 보기에 배치(8px 격자) · 전체 보기 · 이미 있음 · 다른 영역', async () => {
     const { control } = await openC('/model?area=a1&view=v1');
     fireEvent.dragStart(row('e:e-cust'), { dataTransfer: dt({}) });
-    expect($('#cv')!.classList.contains('dropping')).toBe(true);
+    // 트리 엔터티 끌기 = #cv.placing(사전 끌기의 dropping과 다름 — 목업 model.html 3240)
+    expect($('#cv')!.classList.contains('placing')).toBe(true);
+    expect($('#cv')!.classList.contains('dropping')).toBe(false);
     const data = dt({ [ENT_MIME]: JSON.stringify({ area: 'a1', id: 'e-cust' }) });
     fireEvent.drop($('#cv')!, { dataTransfer: data, clientX: 101, clientY: 203 });
     await waitFor(() => expect(toasts()).toContain('‘고객’을 ‘주문 보기’ 보기에 배치했습니다 · 엔터티는 하나라 어느 보기에서 고쳐도 같이 바뀝니다'));
@@ -531,6 +533,41 @@ describe('모델 트리 연동 · 끌어 놓기', () => {
 });
 
 describe('트리 객체 명령 · 이어받기(R-17)', () => {
+  it('[BH-model-387][BH-model-400][BH-model-406][BH-model-411] 관계 행 = 자식 엔터티의 관계 탭 · 새 관계 = 관계 도구 · 흐린 항목은 메뉴를 닫지 않고 이유 · 관계 삭제 = 관계 패널 확인 띠', async () => {
+    await open('/model?area=a1');
+    fireEvent.click(row('r:r-co'));
+    await waitFor(() => expect($('#rp-title')!.textContent).toBe('주문'));
+    await waitFor(() => expect($('#rpt-rels')!.getAttribute('aria-selected')).toBe('true'));
+    fireEvent.click(menuCmd('rgrp', 'newrel'));
+    await waitFor(() => expect($('#cv')!.className).toContain('tool-rel'));
+    fireEvent.keyDown($('#cv')!, { key: 'Escape' });
+    // 전체 보기에서 ‘보기에서 빼기’ — 흐리게 + 이유(접근 이름에도), 눌러도 메뉴 유지 · 이유 토스트
+    const un = menuCmd('e:e-cust', 'unplace');
+    expect(un.getAttribute('aria-disabled')).toBe('true');
+    expect(un.textContent).toContain('사용할 수 없음: 전체 보기에서는 뺄 수 없습니다');
+    fireEvent.click(un);
+    expect($('#tr-ctx')).toBeTruthy();
+    expect(toasts()).toContain('전체 보기에서는 뺄 수 없습니다 — 엔터티를 지우려면 [삭제]를 쓰세요');
+    fireEvent.keyDown($('#tr-ctx')!, { key: 'Escape' });
+    expect($('#tr-ctx')).toBeNull();
+    fireEvent.click(menuCmd('r:r-co', 'delrel'));
+    await waitFor(() => expect($('#rel-pend')).toBeTruthy());
+    // 키보드: 관계 행 Delete = 관계 삭제 · 지운 항목 행 = 지운 항목 패널
+    fireEvent.keyDown(row('r:r-co'), { key: 'Delete' });
+    await waitFor(() => expect($('#rel-pend')).toBeTruthy());
+  });
+  it('[BH-model-390][BH-model-512][BH-model-514] 지운 항목 묶음 행 → 지운 항목 패널 · 용어 사용 엔터티 강조 토스트(조사 포함)', async () => {
+    const { control } = await openC('/model?area=a1');
+    fireEvent.click(menuCmd('e:e-prod', 'delete'));
+    const dlg = await waitFor(() => screen.getByRole('dialog'));
+    fireEvent.click(within(dlg).getByRole('button', { name: '삭제' }));
+    await waitFor(() => expect(row('xgrp').getAttribute('aria-label')).toBe('지운 항목 1'));
+    const x = $$('#tr-obj .k-trash')[0]!;
+    expect(x.getAttribute('aria-label')).toContain('엔터티 삭제 · 상품');
+    fireEvent.click(x);
+    await waitFor(() => expect($('#pn-work')).toBeTruthy());
+    expect(itemsOf(control).entities.some((e) => e.id === 'e-prod')).toBe(false);
+  });
   it('[BH-model-399] 새 엔터티 = 표 닫고 엔터티 도구 + 안내', async () => {
     await open('/model?area=a1');
     fireEvent.click($('#b-grid')!);
@@ -556,8 +593,14 @@ describe('트리 객체 명령 · 이어받기(R-17)', () => {
     await waitFor(() => expect(toasts()).toContain('‘누적금액’을 삭제했습니다'));
     expect(itemsOf(control).entities[0]!.attrs.map((a) => a.id)).toEqual(['a-cno', 'a-cnm']);
     fireEvent.click(menuCmd('a:a-cno', 'delete'));
-    const dlg = await waitFor(() => screen.getByRole('dialog'));
-    expect(dlg.textContent).toContain('이 PK를 받은 자식 FK 1개는 FK만 풀리고 속성은 남습니다. 관계는 그대로입니다');
+    // 속성 표의 같은 확인 띠(#key-pend · .ag-pend — 트리와 속성 표가 한 곳, BH-model-403)
+    const band = await waitFor(() => {
+      const b = document.querySelector('#rp #key-pend, #rp .ag-pend');
+      expect(b).toBeTruthy();
+      return b!;
+    });
+    expect(band.textContent).toContain('자식 FK');
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
   it('[BH-model-416][BH-model-418] 실행 순간 대상 없음 · 이 화면에서 처리하지 않는 명령', async () => {
     await open('/model?area=a1');
@@ -769,5 +812,51 @@ describe('수정 2 — 재리뷰 지적(TP2406g-01 · 05 · R1-01)', () => {
     clearTree();
     expect(bridgeState().data).toBeNull();
     expect(sessionStorage.getItem(TREE_CMD_KEY)).toBeNull();
+  });
+});
+
+describe('G6F09 수정 1 — 리뷰 지적(TPG6F09-01 · 04)', () => {
+  /** 같은 두 엔터티(고객 → 주문)를 잇는 관계 둘 — 두 번째(r-co2)의 FK 컬럼은 ‘배송고객번호’ */
+  const twoRels = (): Snapshot => {
+    const s = viewSnap();
+    const ord = s.entities.find((e) => e.id === 'e-ord')!;
+    ord.attrs.push({ ...ord.attrs.find((a) => a.id === 'a-ocno')!, id: 'a-dcno', name: '배송고객번호', phys: 'DLV_CUST_NO' });
+    s.relations.push({ ...s.relations[0]!, id: 'r-co2', name: '배송하다', fk: [{ child: 'a-dcno', parent: 'a-cno' }] });
+    return s;
+  };
+  it('[BH-model-411][TPG6F09-01] 같은 끝점 관계 둘 — 두 번째 관계 행의 메뉴 · Delete 대상 = 두 번째 관계(끝점이 같은 첫 관계가 아님)', async () => {
+    await open('/model?area=a1', 'tmod', { port: { seed: twoRels() } });
+    fireEvent.click(menuCmd('r:r-co2', 'delrel'));
+    await waitFor(() => expect($('#rel-pend')).toBeTruthy());
+    expect($('#rel-pend')!.textContent).toContain('이 관계의 컬럼 1개 (배송고객번호)');
+    fireEvent.keyDown($('#rel-pend')!, { key: 'Escape' });
+    await waitFor(() => expect($('#rel-pend')).toBeNull());
+    fireEvent.keyDown(row('r:r-co2'), { key: 'Delete' });
+    await waitFor(() => expect($('#rel-pend')).toBeTruthy());
+    expect($('#rel-pend')!.textContent).toContain('이 관계의 컬럼 1개 (배송고객번호)');
+    fireEvent.keyDown($('#rel-pend')!, { key: 'Escape' });
+    await waitFor(() => expect($('#rel-pend')).toBeNull());
+    // 첫 관계 행은 첫 관계(FK 컬럼 1개)
+    fireEvent.click(menuCmd('r:r-co', 'delrel'));
+    await waitFor(() => expect($('#rel-pend')).toBeTruthy());
+    expect($('#rel-pend')!.textContent).toContain('이 관계의 컬럼 1개 (고객번호)');
+  });
+  it('[BH-model-404][TPG6F09-04] 지운 항목 패널이 열린 채 트리 속성 ‘위로’ = 패널을 닫고 속성 표의 같은 동작으로 실행', async () => {
+    const { control } = await openC('/model?area=a1');
+    act(() => void sendTree({ type: 'cmd', cmd: { cmd: 'trashopen', area: 'a1', kind: 'trash' } }));
+    await waitFor(() => expect($('#pn-work')).toBeTruthy());
+    fireEvent.click(within(row('e:e-cust')).getByRole('button', { name: '속성 펼치기' }));
+    fireEvent.click(menuCmd('a:a-amt', 'up'));
+    await waitFor(() => expect(itemsOf(control).entities.find((e) => e.id === 'e-cust')!.attrs.map((a) => a.id)).toEqual(['a-cno', 'a-amt', 'a-cnm']));
+    expect($('#pn-work')).toBeNull();
+    expect($('#rp')).toBeTruthy();
+  });
+  it('[BH-model-411][TPG6F09-04] 지금 보기에 없는 관계의 관계 삭제 = 전체 보기로 바꾼 뒤 그 관계 패널의 확인 띠', async () => {
+    await open('/model?area=a1&view=v1');
+    await waitFor(() => expect(nodeIds()).toEqual(['e-ord']));
+    fireEvent.click(menuCmd('r:r-co', 'delrel'));
+    await waitFor(() => expect($('#rel-pend')).toBeTruthy());
+    await waitFor(() => expect(nodeIds()).toContain('e-cust'));
+    expect(nodeIds()).toContain('e-ord');
   });
 });

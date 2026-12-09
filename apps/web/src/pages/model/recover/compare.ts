@@ -16,6 +16,7 @@ import {
   type AttrSnap, type DelMark, type EntitySnap, type LiveItems, type MemoSnap, type RelationSnap, type ViewSnap, type YMap,
 } from '@neodb/model-doc';
 import { docItems, idOf, kindOf, parseItem, subOf, type ItemKind } from './items';
+import { ALL_VIEW } from '../edits';
 
 export type RowOp = 'add' | 'del' | 'mod';
 export interface Row {
@@ -132,7 +133,8 @@ export function compareRows(base: LiveItems, copy: LiveItems, server: LiveItems,
     if (r.kind === 'P') must.push(`E:${subOf(r.key)}`, `V:${idOf(r.key)}`);
     if (r.kind === 'M') {
       const m = parseItem<MemoSnap>(r.to);
-      if (m?.view) must.push(`V:${m.view}`);
+      // 전체 보기(all)는 늘 있다 — 문서에 views 항목이 없어도 대상 없음이 아니다(BH-login-018)
+      if (m?.view && m.view !== ALL_VIEW) must.push(`V:${m.view}`);
     }
     if (r.kind === 'R') {
       const rel = parseItem<RelationSnap>(r.to ?? r.now);

@@ -2,7 +2,7 @@
  * 모델 화면 머리 — 경로(시스템 / 영역) · 영역 화면 메뉴 · 버전 배지 #ver · 저장 상태 #savest · 접속자 #avs · [⋯] · #confirm-btn 자리(603).
  * 저장 · 접속자는 포트 값으로만 그린다(BH-model-029 ~ 031 · 037 · 038). 603 자리: #ver(SnapBadge) · ⋯ 메뉴(ConfirmMoreItems) · #confirm-btn(ConfirmButton) — 603w가 꽂는다.
  */
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import type { Area, Me, System } from '@neodb/api-client';
 import { DropMenu } from '../../shell/DropMenu';
 import { AreaCrumbs, AreaNav } from '../ddl/AreaHead';
@@ -10,6 +10,7 @@ import type { SessionState } from './collabPort';
 import { presenceLabel, saveLabel, verBadge, type EditAccess } from './modelRules';
 import { useHold } from './registry';
 import { ConfirmButton, ConfirmMoreItems } from '../model-confirm/ConfirmButton';
+import { snapOf } from '../model-confirm/host';
 import { SnapBadge } from '../model-confirm/SnapBanner';
 import type { ConfirmCtl } from '../model-confirm/useConfirmCtl';
 import type { WorkBtn } from './workRules';
@@ -27,7 +28,18 @@ export interface WorkHead {
   btn: (WorkBtn & { onClick(): void }) | null;
 }
 
-export function ModelHead({ me, area, system, state, access, onRetry, confirm, work, copyTail, workHead }: { me: Me; area: Area; system: System; state: SessionState; access: EditAccess; onRetry(): void; confirm?: ConfirmCtl; work?: WorkMenu; copyTail?: boolean; workHead?: WorkHead }) {
+/** 예시 화면 — 주소 ?state=resolved | applied(목업 model.html 274 · 286 — 데이터 예시일 뿐 잠금이 아니다) */
+export type Demo = 'resolved' | 'applied';
+export function demoOf(search: string): Demo | null {
+  const s = new URLSearchParams(search).get('state');
+  return s === 'resolved' || s === 'applied' ? s : null;
+}
+/** 예시 화면 편집 시도(목업 315) — 쓰기 직전 확인이 이 문구로 막는다 */
+export const DEMO_RO = '예시 화면은 조회 전용입니다 — 저장·확정 신청이 되지 않습니다. 실제 작업은 메뉴의 업무 영역에서 하세요';
+const DEMO_BADGE = '예시 · 저장 안 함';
+const DEMO_NAME: Record<Demo, string> = { resolved: '미준수 해결 후', applied: '표준 맞추기 적용 후' };
+
+export function ModelHead({ me, area, system, state, access, onRetry, confirm, work, copyTail, workHead, demo = null, bad = 0 }: { demo?: Demo | null; bad?: number; me: Me; area: Area; system: System; state: SessionState; access: EditAccess; onRetry(): void; confirm?: ConfirmCtl; work?: WorkMenu; copyTail?: boolean; workHead?: WorkHead }) {
   // 서버 state 알림으로 검토 중 · 확정이 되면(BH-model-028 · 033 · 037) 배지 · 머리를 그 상태로 — 못 저장한 편집이 있으면 머리는 그 이유(저장 안 됨 · 버전 잠김)
   const lockedAs = state.lock?.reason === 'review' || state.lock?.reason === 'confirmed' ? state.lock.reason : null;
   const lockBadge = verBadge(lockedAs ? { ...area.version, state: lockedAs } : area.version);
@@ -50,15 +62,18 @@ export function ModelHead({ me, area, system, state, access, onRetry, confirm, w
   const myMode = access.state === 'show' ? 'edit' : 'view';
   const presence = presenceLabel(state.others, myMode, state.conn, locked);
   const a = encodeURIComponent(area.id);
+  const snap = snapOf(useLocation().search);
   return (
+    <>
     <div className={`page-header${state.conn === 'offline' ? ' offline' : ''}`}>
       <AreaCrumbs area={area} system={system} />
       <h1 className="crumb" title={area.name}>
         <b>{area.name}</b>
       </h1>
-      <AreaNav area={area} here="model" snap={null} />
+      {/* 사본(?snap=) 보기면 DDL · 산출물도 그 사본 기준(BH-model-026) · ‘표준 맞추기’ 배지 = 미준수 수(027) */}
+      <AreaNav area={area} here="model" snap={snap} bad={snap ? 0 : bad} />
       <span className={`badge mono${wb?.cls ? ` ${wb.cls}` : ''}`} id="ver" title={badge.title}>
-        {confirm ? <SnapBadge ctl={confirm} fallback={badge.text} /> : badge.text}
+        {demo ? DEMO_BADGE : confirm ? <SnapBadge ctl={confirm} fallback={badge.text} /> : badge.text}
       </span>
       <span className={`savest${save.dot === 'err' ? ' err' : save.dot === 'kept' ? ' kept' : ''}`} id="savest" aria-live="polite" title={save.title} data-state={save.dot}>
         {save.dot !== 'none' && <span className={`sdot ${save.dot}`} />}
@@ -148,5 +163,13 @@ export function ModelHead({ me, area, system, state, access, onRetry, confirm, w
         {confirm && <ConfirmButton ctl={confirm} />}
       </div>
     </div>
+    {demo && (
+      <div className="banner" id="ban-view" style={{ display: 'flex' }}>
+        <div className="grow">
+          <b>예시 화면</b> ({DEMO_NAME[demo]}) — 조회 전용입니다. 저장·확정 신청·판정 기록이 되지 않습니다. <Link to={`/model?area=${a}`}>실제 작업 화면으로</Link>
+        </div>
+      </div>
+    )}
+    </>
   );
 }

@@ -74,22 +74,28 @@ export function AreaCrumbs({ area, system }: { area: Area; system: System }) {
   );
 }
 
-export function AreaNav({ area, here, snap }: { area: Area; here: AreaScreen; snap: string | null }) {
+export function AreaNav({ area, here, snap, bad = 0 }: { area: Area; here: AreaScreen; snap: string | null; bad?: number }) {
   const a = encodeURIComponent(area.id);
   const sn = snap ? `&snap=${encodeURIComponent(snap)}` : '';
   const items: Array<[AreaScreen, string, string]> = [
     ['model', `/model?area=${a}${sn}`, '모델'],
-    ['std', `/standardize?area=${a}`, '표준 맞추기'],
+    // 미준수가 있으면 표준 맞추기는 할 일 거르기로 · 숫자 배지(모델 화면 — 목업 app.js areaNavBad 1818 ~ 1822)
+    ['std', `/standardize?area=${a}${bad ? '&f=todo' : ''}`, '표준 맞추기'],
     ['ddl', `/ddl?area=${a}${sn}`, 'DDL'],
     ['out', `/outputs?area=${a}${sn}`, '산출물'],
   ];
   return (
     <nav className="anav" aria-label={`${area.name} 화면`}>
       {items.map(([k, href, label]) => {
-        const tip = k === 'std' && snap ? '표준 맞추기 · 작업본 기준' : label;
+        const tip = k === 'std' ? `표준 맞추기${bad ? ` — 미준수 ${bad}건` : ''}${snap ? ' · 작업본 기준' : ''}` : label;
         return (
           <Link key={k} className={`anav-i${k === here ? ' on' : ''}`} to={href} aria-current={k === here ? 'page' : undefined} title={tip}>
             <span>{label}</span>
+            {k === 'std' && bad > 0 && (
+              <span className="anav-n" aria-hidden="true">
+                {bad}
+              </span>
+            )}
           </Link>
         );
       })}

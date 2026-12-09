@@ -1118,3 +1118,21 @@ describe('작업본 시점 포트(가짜)', () => {
     expect(port.restored).toEqual([{ keys: ['E:e-prod'], all: false }]);
   });
 });
+
+describe('복구 비교 — 새 메모(G6F09 · BH-login-018)', () => {
+  it('[BH-login-018] 연결 끊김 중 전체 보기에 쓴 새 메모 — 전체 보기(all)는 늘 있으니 ‘대상 없음’이 아니고 기본으로 골라진다', () => {
+    const base = sampleSnapshot({ views: [], memos: [] });
+    const copy = sampleSnapshot({ views: [], memos: [{ id: 'm-new', text: '끊김 중 메모', view: 'all', x: 300, y: 200, imp: null }] });
+    const rows = compareRows(liveItems(fromSnapshot(base)), liveItems(fromSnapshot(copy)), liveItems(fromSnapshot(base)));
+    const m = rows.find((r) => r.key === 'M:m-new')!;
+    expect(m.op).toBe('add');
+    expect(m.dead, '전체 보기 메모는 대상 없음이 아님').toBe(false);
+    expect(defaultKeys(rows)).toContain('M:m-new');
+  });
+  it('[BH-login-018] 지워진 사용자 보기에 붙은 새 메모는 여전히 ‘대상 없음’', () => {
+    const base = sampleSnapshot({ views: [], memos: [] });
+    const copy = sampleSnapshot({ views: [], memos: [{ id: 'm-gone', text: '없는 보기', view: 'v-gone', x: 1, y: 1, imp: null }] });
+    const rows = compareRows(liveItems(fromSnapshot(base)), liveItems(fromSnapshot(copy)), liveItems(fromSnapshot(base)));
+    expect(rows.find((r) => r.key === 'M:m-gone')!.dead).toBe(true);
+  });
+});

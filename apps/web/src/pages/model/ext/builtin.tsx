@@ -28,6 +28,8 @@ export function EditButton(p: { ctx: ModelCtx; id?: string; title: string; on?: 
       aria-label={p.label}
       aria-pressed={p.on === undefined ? undefined : p.on}
       aria-disabled={dim || undefined}
+      // 흐린 도구는 탭 순서에서 뺀다(목업 model.html 2877 — BH-model-095)
+      tabIndex={dim ? -1 : undefined}
       style={dim ? { opacity: 0.35 } : undefined}
       onClick={() => {
         if (!dim) p.onClick();
