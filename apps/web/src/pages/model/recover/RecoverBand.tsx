@@ -66,6 +66,8 @@ export interface RecoverBandProps {
   onView(): void;
   /** 이 영역 보관본 수(머리 ‘ · 보관본 있음’ · 603 localCopies) */
   onCount?(n: number): void;
+  /** 예시 화면 — 보관본을 보이지 · 고르지 · 지우지 않는다(목업 recOthers: DEMO → [] · TPG6F09-02) */
+  off?: boolean;
 }
 
 /** 복구 띠(#ban-rec) · 비교 창 — 띠는 모델 화면의 띠 목록에, 창은 화면 끝에 그린다 */
@@ -88,7 +90,7 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
   const versionOf = (c: RecoverCopy) => (c.area === p.area.id ? { ver: p.area.version.ver, state: p.area.version.state, baseVer: p.area.version.baseVer } : null);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || p.off) return;
     let stop = false;
     void (async () => {
       if (!purged.current) {
@@ -118,7 +120,7 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
     return () => {
       stop = true;
     };
-  }, [ready, tick]);
+  }, [ready, tick, p.off]);
 
   // ?recover=1 — 띠에 초점, 잠긴 사본이면 비교 창 바로(507)
   useEffect(() => {
@@ -139,7 +141,7 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
     setDlg((d) => d + 1);
     setCmp(true);
   }
-  if (!found) return { band: null, dialog: null, count };
+  if (!found || p.off) return { band: null, dialog: null, count: p.off ? 0 : count };
   const { c, rows, state, more } = found;
   const sameVer = c.ver === p.area.version.ver;
   const tail =

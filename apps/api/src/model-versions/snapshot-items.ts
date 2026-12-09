@@ -10,7 +10,10 @@ import { typeStr } from '@neodb/rules';
 export interface SnapshotItemRow {
   entityId: string; entity: string; table: string; attrId: string; attr: string; column: string;
   type: string | null; len: number | null; scale: number | null; desc: string; change: 'add' | 'change' | 'del' | 'same';
+  /** 바꾸기 전 값(F-748 · 계약 SnapshotItemRow.was) — change 행에만, 직전 확정본 짝과 다른 보이는 칸만. 다른 칸이 없으면(보이지 않는 칸만 바뀜) 싣지 않는다 */
+  was?: SnapshotItemWas;
 }
+export type SnapshotItemWas = Partial<Pick<SnapshotItemRow, 'entity' | 'table' | 'attr' | 'column' | 'type' | 'len' | 'scale' | 'desc'>>;
 
 type O = Record<string, unknown>;
 interface Ent { id: string; name: string; phys: string; ref: boolean; attrs: O[] }
@@ -46,6 +49,19 @@ const rowOf = (e: Ent, a: O, change: SnapshotItemRow['change']): SnapshotItemRow
   type: typeof a.type === 'string' && a.type ? a.type : null, len: n(a.len), scale: n(a.scale), desc: s(a.desc), change,
 });
 
+/**
+ * 전 값(F-748) — 짝(기준) 줄과 다른 보이는 칸만. 타입 · 길이 · 소수는 표기 정규화(typeStr)가 같으면 싣지 않는다(V(10) ↔ V + 10은 같은 값).
+ * 이름 · 물리명을 함께 바꿔도 안정 id로 한 행이라 둘 다 담긴다(WR-17). 다른 칸이 없으면 undefined(계약 minProperties 1)
+ */
+function wasOf(now: SnapshotItemRow, prev: SnapshotItemRow): SnapshotItemWas | undefined {
+  const w: SnapshotItemWas = {};
+  for (const k of ['entity', 'table', 'attr', 'column', 'desc'] as const) if (now[k] !== prev[k]) w[k] = prev[k];
+  if (typeStr({ type: now.type ?? '', len: now.len, scale: now.scale }) !== typeStr({ type: prev.type ?? '', len: prev.len, scale: prev.scale })) {
+    for (const k of ['type', 'len', 'scale'] as const) if (now[k] !== prev[k]) (w as Record<string, unknown>)[k] = prev[k];
+  }
+  return Object.keys(w).length ? w : undefined;
+}
+
 const byName = (a: Ent, b: Ent) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 export function snapshotItemRows(body: O | null | undefined, base: O | null | undefined): SnapshotItemRow[] {
@@ -64,7 +80,9 @@ export function snapshotItemRows(body: O | null | undefined, base: O | null | un
     for (const a of c.attrs) {
       const b = pAttrs.get(s(a.id));
       const change = !hasBase || !b ? 'add' : entChanged || attrSig(a, xc[s(a.id)]) !== attrSig(b, xb[s(b.id)]) ? 'change' : 'same';
-      out.push(rowOf(c, a, change));
+      const row = rowOf(c, a, change);
+      const was = change === 'change' ? wasOf(row, rowOf(p!, b!, 'same')) : undefined;
+      out.push(was ? { ...row, was } : row);
     }
     const ids = new Set(c.attrs.map((a) => s(a.id)));
     for (const b of p?.attrs ?? []) if (!ids.has(s(b.id))) out.push(rowOf(c, b, 'del'));

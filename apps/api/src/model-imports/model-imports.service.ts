@@ -14,7 +14,7 @@ import {
   type Actor, type ImportBasis, type ImportChoices, type ModelDefDraft, type ModelDefPlan, type ModelDefPlanSummary, type ModelDefPlanView,
 } from '@neodb/domain';
 import { SCHEMA_VER, batchRequestKey, liveItems, type BatchRequest, type BatchReviewItem, type ImportExcelPayload, type RestorePayload } from '@neodb/model-doc';
-import { planFileIssuesOf, planModelDef, replanIssueRows, type IssueRow, type PlanEntity, type SheetMapping } from '@neodb/rules';
+import { planFileIssuesOf, replanIssueRows, type IssueRow, type PlanEntity, type SheetMapping } from '@neodb/rules';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { buildNewAreaDoc, MODEL_APPLY_PORT, type ModelApplyPort } from './apply.js';
@@ -27,7 +27,7 @@ import {
   encodeCursor, parseChoicesUpdate, parseCommit, parseHistoryQuery, parseIfMatch, parseIssuesQuery, parseUndo, uuidOrNull, type TargetInput,
 } from './model-imports-input.js';
 import { loadStdEst } from './std-est.js';
-import { loadActorRow, loadDoc, loadDocAt, loadPlanContext, rulesCtx, type DocState, type PlanContext } from './plan-context.js';
+import { loadActorRow, loadDoc, loadDocAt, loadPlanContext, planModelDefCtx, rulesCtx, type DocState, type PlanContext } from './plan-context.js';
 import { canUser, lookupDenyCode } from '@neodb/rules';
 
 const IC = schema.itemChanges, CP = schema.ydocCheckpoints, YU = schema.ydocUpdates, AUD = schema.auditEvents;
@@ -214,10 +214,10 @@ export class ModelImportsService {
     const old = await tx.select().from(I).where(eq(I.batchId, b.id)).orderBy(asc(I.n));
     const rows0: IssueRow[] = old.map((r) => ({ n: r.n, lv: r.lv, whole: r.whole, sheet: r.sheet, row: r.row, col: r.col, code: r.code, msg: r.msg, params: r.params ?? null, tablePhys: r.tablePhys }));
     const { sheets: _s, ...draft } = d.draft as unknown as StoredDraft;
-    const res = planModelDef({
+    const res = planModelDefCtx({
       draft: draft as ModelDefDraft, fileIssues: planFileIssuesOf(rows0), target: target.target, areaId: target.areaId,
-      areas: ctx.areas, dbms: ctx.dbms, dbmsLabel: ctx.dbmsLabel, typeNames: ctx.typeNames, choices,
-    });
+      dbms: ctx.dbms, dbmsLabel: ctx.dbmsLabel, typeNames: ctx.typeNames, choices,
+    }, ctx);
     return { plan: res.plan, rows: replanIssueRows(rows0, res), ctx };
   }
 
@@ -484,7 +484,9 @@ export class ModelImportsService {
       const byIds = [...new Set([...lastEdit.values()].map((x) => x.by).filter(Boolean))];
       const userNames = new Map((byIds.length ? await tx.select({ id: schema.users.id, name: schema.users.name }).from(schema.users).where(sql`${schema.users.id} = any(${sql.param(byIds)}::text[])`) : []).map((u) => [u.id, u.name]));
       const remove = [...fin.remove];
-      const edited = [...lastEdit].map(([itemId, x]) => ({ itemId, name: names.get(itemId) ?? itemId, by: x.by, byName: userNames.get(x.by) ?? x.by, at: (x.at ?? cb.at).toISOString(), removed: fin.removed(itemId) }));
+      // F-742 — 엔터티 행은 자기, 속성 행은 그 속성의 엔터티(화면이 엔터티 단위로 묶는 열쇠). 관계 행은 칸 없음
+      const entityOf = new Map<string, string>(live.entities.flatMap((e) => [[e.id, e.id], ...e.attrs.map((a) => [a.id, e.id] as [string, string])]));
+      const edited = [...lastEdit].map(([itemId, x]) => ({ itemId, ...(entityOf.has(itemId) ? { entityId: entityOf.get(itemId)! } : {}), name: names.get(itemId) ?? itemId, by: x.by, byName: userNames.get(x.by) ?? x.by, at: (x.at ?? cb.at).toISOString(), removed: fin.removed(itemId) }));
       // 새 영역 · 그 뒤 다른 편집 없음 · 영역 정보 그대로 · 결재 없음 · 다른 영역 참조 없음 → 영역째 삭제됨(30일 보관)
       const [area] = await tx.select({ rev: AREA.rev, name: AREA.name }).from(AREA).where(eq(AREA.id, cb.areaId)).for('update');
       const otherVers = await tx.select({ ver: MV.ver }).from(MV).where(and(eq(MV.areaId, cb.areaId), ne(MV.ver, cb.ver)));
@@ -628,7 +630,7 @@ export function undoRemoveSet(o: {
 
 type CommitChanged = { basis: (keyof ImportBasis)[]; changes: ReturnType<typeof planChanges> };
 /** 가져오기 취소 응답 */
-type UndoRes = { dryRun: boolean; seq: number; remove: number; relations: number; areaDeleted: boolean; changeBatchId: string | null; edited: Array<{ itemId: string; name: string; by: string; byName: string; at: string; removed: boolean }> };
+type UndoRes = { dryRun: boolean; seq: number; remove: number; relations: number; areaDeleted: boolean; changeBatchId: string | null; edited: Array<{ itemId: string; entityId?: string; name: string; by: string; byName: string; at: string; removed: boolean }> };
 const UNDO_ACT = '모델 엑셀 가져오기 취소';
 type CommitDone = { areaId: string; ver: number; changeBatchId: string; created: { area: boolean; tables: number; columns: number; relations: number; revived: number } };
 /** 기존 영역 묶음 요청(트랜잭션 A가 만들고, 커밋 뒤 보낸다) */

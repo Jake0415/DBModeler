@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { bigBanner, toolTip } from '../modelRules';
 import { AttrTab } from '../panel/AttrTab';
+import { SecTab } from '../panel/SecTab';
 import { AreaSummary, EntityInfoTab, EntityPanel } from '../panel/RightPanel';
 import { SnapBanner } from '../../model-confirm/SnapBanner';
 import { snapBanner } from '../../model-confirm/confirmRules';
@@ -28,6 +29,8 @@ export function EditButton(p: { ctx: ModelCtx; id?: string; title: string; on?: 
       aria-label={p.label}
       aria-pressed={p.on === undefined ? undefined : p.on}
       aria-disabled={dim || undefined}
+      // 흐린 도구는 탭 순서에서 뺀다(목업 model.html 2877 — BH-model-095)
+      tabIndex={dim ? -1 : undefined}
       style={dim ? { opacity: 0.35 } : undefined}
       onClick={() => {
         if (!dim) p.onClick();
@@ -145,5 +148,6 @@ export function registerBuiltin() {
   registerPanel({ id: 'summary', order: 1000, match: () => true, title: () => '업무 영역 요약', Component: AreaSummary });
 
   registerEntityTab({ id: 'attrs', order: 10, label: (e) => `속성 ${e.attrs.length}`, Component: AttrTab });
+  registerEntityTab({ id: 'sec', order: 30, label: () => '보안', Component: SecTab }); // G6F08 BH-model-246(목업 1222 탭 순서)
   registerEntityTab({ id: 'entity', order: 40, label: () => '엔터티', Component: EntityInfoTab });
 }

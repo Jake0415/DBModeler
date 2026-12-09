@@ -111,8 +111,8 @@ describe('catalog 계약 조각 — operation · x-perm · x-errors', () => {
     const real = JSON.parse(readFileSync(DEFAULT_INPUT, 'utf8')) as D;
     const frag = JSON.parse(readFileSync(FRAGMENT, 'utf8')) as D;
     // 조각에만 있는 operation(BE 구현 전 — T-P2-G6F20 담당 모델러 후보 F-737)과 그것만 쓰는 스키마. 구현해 문서에 실리면 ‘아직 없다’ 단언이 깨진다 — 그때 목록에서 뺀다
-    const PENDING_OPS = ['areasListModelerCandidates'];
-    const PENDING_SCHEMAS = ['ModelerCandidate', 'ModelerCandidateList'];
+    const PENDING_OPS: string[] = []; // T-P2-G6F23 — areasListModelerCandidates 구현(F-737)
+    const PENDING_SCHEMAS: string[] = [];
     for (const [path, item] of Object.entries(frag.paths)) {
       for (const [method, o] of Object.entries(item)) {
         const got = real.paths[path]?.[method];

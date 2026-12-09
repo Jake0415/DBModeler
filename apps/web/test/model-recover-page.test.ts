@@ -251,6 +251,18 @@ describe('복구 띠 · 보관본 비교', () => {
     await waitFor(() => expect($('#ban-rec')).toBeNull());
   });
 
+  it('[MS-model-4][BH-model-434][TPG6F09-02] 예시 화면(?state=resolved) = 복구 띠 · [버리기] 없음 · 보관본 그대로(목업 recOthers DEMO → [])', async () => {
+    const { store } = await openWith('/model?area=a1&state=resolved', mine());
+    await act(async () => {
+      await store.ready();
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect($('#ban-rec')).toBeNull();
+    expect($('#rec-del')).toBeNull();
+    expect($('#savest')!.textContent).not.toMatch(/보관본 있음/);
+    expect(await store.list('tmod', 'a1')).toHaveLength(1);
+  });
+
   it('[BH-model-505][Q-S3][BH-model-506][BH-model-524] 서버본이 바뀜(changed) = [적용] 없음 · 비교 창 행 수 = 띠 숫자 · 양쪽 다 바뀜 기본 해제 · 고른 것만 적용', async () => {
     const copy = mine();
     copy.entities[2]!.name = '상품(내 것)';
@@ -370,7 +382,7 @@ describe('지운 항목', () => {
     expect(rows.map((r) => r.querySelector('b')!.textContent)).toEqual(['엔터티 삭제 · 주문', '엔터티 삭제 · 고객', '엔터티 삭제 · 상품']);
     expect(rows[1]!.textContent).toContain('엔터티 1 · 관계 1');
     expect(rows[1]!.textContent).toContain('다른 사용자');
-    expect(rows[2]!.textContent).toContain('나');
+    expect(rows[2]!.textContent, '나도 이름으로(목업 uName)').toContain('시험 모델러(외주)');
     expect($('#n-e-cust')).toBeNull();
     fireEvent.click(rows[1]!.querySelector('[data-wtr]')!);
     await waitFor(() => expect($('#n-e-cust')).toBeTruthy());

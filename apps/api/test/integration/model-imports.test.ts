@@ -369,7 +369,8 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     // F-648: 지울 것 = 엔터티 1(EMP_M — 고친 DEPT_M은 남김) · 함께 지워지는 관계 1(EMP_M → DEPT_M)
     expect(r.body).toMatchObject({ dryRun: true, seq: 2, areaDeleted: false, remove: 1, relations: 1 });
     expect(rels).toBe(1);
-    expect(r.body.edited).toEqual([{ itemId: dept.id, name: '부서', by: 'tbiz', byName: '시험 tbiz', at: at.toISOString(), removed: false }]);
+    // F-742(T-P2-G6F23) — 엔터티 행의 entityId = 자기
+    expect(r.body.edited).toEqual([{ itemId: dept.id, entityId: dept.id, name: '부서', by: 'tbiz', byName: '시험 tbiz', at: at.toISOString(), removed: false }]);
     // 함께 지우기를 고르면 삭제 수에 다시 들어간다
     const r2 = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: false, seq: 1, alsoRemove: [dept.id] }, ifMatch: a.rev, idem: 'ed-2' });
     // T-P2-403b 할 일 6: 미리 보기 뒤 순번이 달라도 api는 막지 않고 판정은 collab이 한다(관련 없는 편집은 적용) — 포트 없는 환경은 409 collab_apply_pending
@@ -418,6 +419,8 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const edited = Object.fromEntries((r.body.edited as Array<{ itemId: string; removed: boolean }>).map((x) => [x.itemId, x.removed]));
     expect(edited).toEqual({ [x1.id]: true, [x2.id]: false });
+    // [F-742] 속성 행의 entityId = 그 속성의 엔터티(화면이 엔터티 단위로 묶는 열쇠 — 목업 import-excel 734)
+    expect((r.body.edited as Array<{ itemId: string; entityId?: string }>).map((x) => [x.itemId, x.entityId]).sort()).toEqual([[x1.id, e.id], [x2.id, e.id]].sort());
     // 남는 것 = TWO_M 엔터티 · X2 · 고치지 않은 K(엔터티가 남으면 그 속성도 남는다) → 지우는 것 = X1 하나(속성) — 요약의 지울 것은 엔터티 수라 0(F-648)
     expect(r.body).toMatchObject({ remove: 0, relations: 0 });
   });
@@ -543,5 +546,105 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect(p1.summary.relations).toBe(p0.summary.relations + 1);
     await choose([], rev + 2);
     expect(relOf(await plan())).toMatchObject({ take: false });
+  });
+
+  /** 영역 v1 문서 — 속성 타입을 그대로(표준 적용 뒤처럼 논리 타입 축약 'V' 등). confirmed면 사본을 연결해 확정본으로 */
+  async function seedVer1(areaId: string, ents: Array<{ phys: string; cols: Array<{ p: string; type: string; len: number | null; pk: boolean }> }>, confirmed: boolean) {
+    const doc = createDoc({ systemCode: 'ERP', area: areaId, ver: 1 });
+    for (const e of ents) addEntity(doc, { name: e.phys, phys: e.phys, attrs: e.cols.map((c) => ({ name: c.p, phys: c.p, type: c.type, len: c.len, pk: c.pk, nn: c.pk })) });
+    await pg.db.insert(CP).values({ areaId, ver: 1, seq: 0, kind: 'manual', state: Buffer.from(Y.encodeStateAsUpdate(doc)), schemaVer: SCHEMA_VER });
+    if (!confirmed) return;
+    const [sn] = await pg.owner.db.insert(schema.snapshots).values({ areaId, ver: 1, hash: randomUUID().replace(/-/g, '').padEnd(64, '0'), body: {}, seq: 1, by: 'tmod', checkVer: 3 } as never).returning({ id: schema.snapshots.id });
+    await pg.owner.db.update(schema.modelVersions).set({ state: 'confirmed', snapshotId: sn!.id } as never).where(and(eq(schema.modelVersions.areaId, areaId), eq(schema.modelVersions.ver, 1)));
+  }
+  type Rel = { parentKind: string; parentPhys: string; parentAreaId: string | null; status: string; take: boolean };
+
+  it('[BH-import-excel-050][F-752] 확정본만 있는(작업 버전 없음) 다른 영역의 테이블을 부모로 찾는다 — 확정본 속성 타입이 논리 타입 축약(V)이어도 물리 타입으로 맞춰 관계 후보(parentKind other · ok) · 참조로 가져오기 고르면 take', async () => {
+    const par = await createArea('G21 부모 확정');
+    await seedVer1(par, [{ phys: 'G21P_CUST_M', cols: [{ p: 'CUST_NO', type: 'V', len: 10, pk: true }] }], true);
+    const rows = [
+      ['G21C_ORD_M', '자식주문', '', 'ORD_NO', '주문번호', 'VARCHAR2', '10', '', 'Y', 'Y'],
+      ['G21C_ORD_M', '자식주문', '', 'CUST_NO', '고객번호', 'VARCHAR2', '10', '', '', 'Y', '', '', 'G21P_CUST_M', 'CUST_NO'],
+    ];
+    const { id, rev } = await uploadReady('tmod', { areaName: 'G21 자식 영역' }, rows);
+    const plan = async () => (await req('GET', `/model-imports/${id}/plan`, { who: 'tmod' })).body.plan as { relations: Rel[] };
+    const p0 = await plan();
+    const r0 = p0.relations.find((r) => r.parentPhys === 'G21P_CUST_M');
+    expect(r0, JSON.stringify(p0.relations)).toMatchObject({ parentKind: 'other', parentAreaId: par, status: 'new', take: false });
+    expect((await issues(id)).map((x) => x.code)).toContain('REF_OTHER_NOT_TAKEN');
+    expect((await issues(id)).map((x) => x.code)).not.toContain('REF_TYPE_UNKNOWN');
+    const c = await req('PUT', `/model-imports/${id}/choices`, { who: 'tmod', body: { choices: { skipBlocked: false, asReference: ['G21P_CUST_M'], revive: {} } }, ifMatch: rev });
+    expect(c.status, c.raw).toBe(200);
+    expect((await plan()).relations.find((r) => r.parentPhys === 'G21P_CUST_M')).toMatchObject({ parentKind: 'other', take: true });
+    // TPG6F21-01: 적용 · 참조 복사는 원본 속성 그대로(목업 import-excel 582) — 물리 타입 변환은 관계 타입 판정에만
+    const g = await req('GET', `/model-imports/${id}/plan`, { who: 'tmod' });
+    const cm = await req('POST', `/model-imports/${id}/commit`, { who: 'tmod', body: { planSeq: g.body.planSeq }, ifMatch: c.body.batch.rev, idem: `g21-${randomUUID()}` });
+    expect(cm.status, JSON.stringify(cm.body)).toBe(200);
+    const d = new Y.Doc();
+    const [cp] = await pg.db.select().from(CP).where(eq(CP.areaId, cm.body.areaId as string));
+    Y.applyUpdate(d, new Uint8Array(cp!.state));
+    for (const u of await pg.db.select().from(YU).where(eq(YU.areaId, cm.body.areaId as string))) Y.applyUpdate(d, new Uint8Array(u.update));
+    const ents = liveItems(d).entities, refEnt = ents.find((e) => e.phys === 'G21P_CUST_M');
+    expect(refEnt?.attrs.map((a) => [a.phys, a.type, a.len]), JSON.stringify(ents)).toEqual([['CUST_NO', 'V', 10]]);
+  });
+
+  it('[BH-import-excel-050][F-752] 기존 영역의 같은 테이블 — 다른 점(fileDiff)은 원본 타입으로: 모델 V(10) ↔ 파일 VARCHAR2(10)은 타입 차이 · 길이까지 달라도 타입 차이(목업 import-excel 296)', async () => {
+    const areaId = await createArea('G21 다른 점 영역');
+    await seedVer1(areaId, [{ phys: 'G21X_EMP_M', cols: [{ p: 'EMP_NO', type: 'V', len: 10, pk: true }, { p: 'EMP_NM', type: 'V', len: 10, pk: false }] }], false);
+    const rows = [
+      ['G21X_EMP_M', 'G21X_EMP_M', '', 'EMP_NO', 'EMP_NO', 'VARCHAR2', '10', '', 'Y', 'Y'],
+      ['G21X_EMP_M', 'G21X_EMP_M', '', 'EMP_NM', 'EMP_NM', 'VARCHAR2', '20', '', '', ''],
+    ];
+    const { id, rev } = await uploadReady('tmod', { target: 'existing_area', areaId }, rows);
+    type T = { tables: Array<{ phys: string; fileDiff: { items: string[] } | null }> };
+    const diffOf = async () => ((await req('GET', `/model-imports/${id}/plan`, { who: 'tmod' })).body.plan as T).tables.find((t) => t.phys === 'G21X_EMP_M')?.fileDiff?.items ?? [];
+    const want = (items: string[]) => {
+      expect(items, JSON.stringify(items)).toContain('EMP_NO 타입 V(10) → 파일 VARCHAR2(10)');
+      expect(items, JSON.stringify(items)).toContain('EMP_NM 타입 V(10) → 파일 VARCHAR2(20)');
+      expect(items.some((x) => x.startsWith('EMP_NM 길이'))).toBe(false);
+    };
+    want(await diffOf()); // worker 첫 계획
+    const c = await req('PUT', `/model-imports/${id}/choices`, { who: 'tmod', body: { choices: { skipBlocked: true, asReference: [], revive: {} } }, ifMatch: rev });
+    expect(c.status, c.raw).toBe(200);
+    want(await diffOf()); // api 재계획
+  });
+
+  it('[BH-import-excel-056][F-752] 부모 영역에 확정본이 없으면(작업본만, 타입 V) — 관계는 나오되 ok false · Z-06 이유 문구(목업 import-excel 394 · 475)', async () => {
+    const par = await createArea('G21 부모 초안');
+    await seedVer1(par, [{ phys: 'G21R_DEPT_M', cols: [{ p: 'DEPT_CD', type: 'V', len: 10, pk: true }] }], false);
+    const rows = [
+      ['G21D_EMP_M', '자식사원', '', 'EMP_NO', '사원번호', 'VARCHAR2', '10', '', 'Y', 'Y'],
+      ['G21D_EMP_M', '자식사원', '', 'DEPT_CD', '부서코드', 'VARCHAR2', '10', '', '', 'Y', '', '', 'G21R_DEPT_M', 'DEPT_CD'],
+    ];
+    const { id, rev } = await uploadReady('tmod', { areaName: 'G21 자식 영역2' }, rows);
+    const p = (await req('GET', `/model-imports/${id}/plan`, { who: 'tmod' })).body.plan as { relations: Rel[] };
+    expect(p.relations.find((r) => r.parentPhys === 'G21R_DEPT_M'), JSON.stringify(p.relations)).toMatchObject({ parentKind: 'other', take: false });
+    const iss = await issues(id);
+    expect(iss.find((x) => x.code === 'REF_OTHER_UNAVAILABLE')?.msg).toContain('G21 부모 초안에 확정본이 없어 참조할 수 없습니다');
+    // TPG6F21-03: 참조로 가져오기를 골라 다시 계획해도 채택 안 됨 · 같은 경고(목업 import-excel 393 ~ 394)
+    const c = await req('PUT', `/model-imports/${id}/choices`, { who: 'tmod', body: { choices: { skipBlocked: false, asReference: ['G21R_DEPT_M'], revive: {} } }, ifMatch: rev });
+    expect(c.status, c.raw).toBe(200);
+    expect(c.body.batch).toMatchObject({ choices: { asReference: ['G21R_DEPT_M'] } });
+    const p2 = (await req('GET', `/model-imports/${id}/plan`, { who: 'tmod' })).body.plan as { relations: Rel[] };
+    expect(p2.relations.find((r) => r.parentPhys === 'G21R_DEPT_M'), JSON.stringify(p2.relations)).toMatchObject({ parentKind: 'other', take: false });
+    expect((await issues(id)).map((x) => x.code)).toContain('REF_OTHER_UNAVAILABLE');
+  });
+
+  it('[F-752] 볼 수 없는 영역(다른 시스템 — model.view 범위 밖)의 확정본 테이블은 부모 후보가 아니다 — 관계 없음 · 영역 이름을 문구에 넣지 않음', async () => {
+    const par = await createArea('G21 비밀 부모');
+    await seedVer1(par, [{ phys: 'G21S_CUST_M', cols: [{ p: 'CUST_NO', type: 'V', len: 10, pk: true }] }], true);
+    const rows = [
+      ['G21H_EMP_M', '인사사원', '', 'EMP_NO', '사원번호', 'VARCHAR2', '10', '', 'Y', 'Y'],
+      ['G21H_EMP_M', '인사사원', '', 'CUST_NO', '고객번호', 'VARCHAR2', '10', '', '', 'Y', '', '', 'G21S_CUST_M', 'CUST_NO'],
+    ];
+    const u = await upload('thr', { areaName: 'G21 인사 영역' }, { name: '정의서.xlsx', data: await xlsx(rows) }, { code: 'HR' });
+    expect(u.status, JSON.stringify(u.body)).toBe(202);
+    const id = u.body.id as string;
+    expect(await read(id)).toBe('ready');
+    const p = (await req('GET', `/model-imports/${id}/plan`, { who: 'thr' })).body.plan as { relations: Rel[] };
+    expect(p.relations).toEqual([]);
+    const msgs = (await req('GET', `/model-imports/${id}/issues?limit=200`, { who: 'thr' })).body.items as Array<{ code: string; msg: string }>;
+    expect(msgs.map((x) => x.code)).toContain('REF_TABLE_NOT_FOUND');
+    expect(msgs.some((x) => x.msg.includes('G21 비밀 부모'))).toBe(false);
   });
 });

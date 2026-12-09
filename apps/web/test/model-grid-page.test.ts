@@ -51,7 +51,9 @@ const viewSnap = (): Snapshot =>
     ],
   });
 
-async function open(path: string, who = 'tmod', o: { port?: MemoryPortOptions } = {}) {
+/** std = 서버 표준 판정(std-align) 속성 행 — 없으면 가짜 catalog 기본 응답 */
+type GridOpen = { port?: MemoryPortOptions; std?: Array<{ itemId: string; entityId: string; s: string }>; stdCalls?: { n: number } };
+async function open(path: string, who = 'tmod', o: GridOpen = {}) {
   const mp = useMemoryPort({ seed: viewSnap(), ...o.port });
   restores.push(mp.restore);
   const f = fakeCatalog(meOf(who), [ERP, RQ], [A1, R1]);
@@ -69,6 +71,8 @@ async function open(path: string, who = 'tmod', o: { port?: MemoryPortOptions } 
       const items = TERMS.filter((t) => !q || t.name.includes(q) || t.abbr.includes(q.toUpperCase()));
       return { status: 200, body: { items, mode: 'contains', nextCursor: null, total: items.length, totalCapped: false } };
     }
+    if (o.std && /^\/api\/v1\/areas\/[^/]+\/versions\/\d+\/std-align$/.test(u.pathname) && (o.stdCalls ? (o.stdCalls.n += 1) : 1))
+      return { status: 200, body: { head: { state: 'fresh', basis: null, stale: false }, items: o.std.map((x) => ({ ...x, kind: 'attr', st: x.s, code: 'X', cand: null, gone: false, xt: null })), nextCursor: null } };
     const seg = u.pathname.split('/');
     if (seg.length === 6 && seg[3] === 'dictionary') {
       const id = decodeURIComponent(seg[5]!);
@@ -168,11 +172,15 @@ describe('표 보기 — 열 · 찾기 · 거르기 · 300행', () => {
     await waitFor(() => expect($('#grid tr.none')!.textContent).toContain('조건에 맞는 속성이 없습니다.'));
     fireEvent.click(screen.getByRole('button', { name: '거르기 해제' }));
     await waitFor(() => expect($$('#grid tbody tr[data-a]').length).toBe(5));
+    // G6F08: 거르기 칩은 모두 누를 수 있다(목업 1567) — 미준수 = 문서 표시 · 판정이 comb · unreg인 속성
     const bad = $('#grid [data-gf="bad"]')!;
-    expect(bad.getAttribute('aria-disabled')).toBe('true');
+    expect(bad.getAttribute('aria-disabled')).toBeNull();
     fireEvent.click(bad);
-    expect(toasts()).toContain('표준 판정 · 보안 · 비대상 칸이 아직 없어 거를 수 없습니다');
-    expect($$('#grid tbody tr[data-a]').length).toBe(5);
+    expect(bad.getAttribute('aria-pressed')).toBe('true');
+    // 시험 문서에는 표준 표시가 없고 판정 응답도 없어 맞는 행이 없다 — 없음 안내 + [거르기 해제]로 전체 5행
+    await waitFor(() => expect($('#grid tr.none')!.textContent).toContain('조건에 맞는 속성이 없습니다.'));
+    fireEvent.click(screen.getByRole('button', { name: '거르기 해제' }));
+    await waitFor(() => expect($$('#grid tbody tr[data-a]').length).toBe(5));
   });
   it('[BH-model-375][PN-31G] 300 엔터티 — 300행만 · [다음 300개 보기] · 남은 수 · 누르면 300행 더', async () => {
     await openC('/model?area=a1', 'tmod', { port: { seed: makePerfSnapshot(300, 0, 'a1') } });
@@ -192,7 +200,7 @@ describe('표 보기 — 열 · 찾기 · 거르기 · 300행', () => {
 
 let lastControl: Parameters<typeof docOf>[0] | null = null;
 const useLastControl = () => lastControl!;
-async function openC(path: string, who = 'tmod', o: { port?: MemoryPortOptions } = {}) {
+async function openC(path: string, who = 'tmod', o: GridOpen = {}) {
   const r = await open(path, who, o);
   lastControl = r.control as never;
   return r;
@@ -228,7 +236,7 @@ describe('바꾸기 · 일괄 편집', () => {
     expect(($('#g-all') as HTMLInputElement).indeterminate).toBe(true);
     expect($('.gbulk .gscope')!.textContent).toBe('표시된 선택 2');
     expect($('.gbulk .gscope')!.title).toBe('고객.고객명, 주문.주문번호');
-    expect($('.gbulk select#g-std')).toBeNull();
+    expect($('.gbulk select#g-std')).toBeTruthy(); // G6F08: 일괄 ‘표준’(대상 · 비대상) 목록(목업 1575)
     fireEvent.click($('#g-apply')!);
     expect(toasts()).toContain('바꿀 항목을 고르세요');
     fireEvent.change($('#g-nn')!, { target: { value: '1' } });
@@ -241,6 +249,42 @@ describe('바꾸기 · 일괄 편집', () => {
     expect($('.gbulk .gscope')!.textContent).toBe('표시된 선택 5');
     fireEvent.click($('#g-clear')!);
     expect($('.gbulk')).toBeNull();
+  });
+  it('[TPG6F08-05][BH-model-372][BH-model-382] 서버 판정이 있는 행도 일괄 비대상 저장 뒤 표 상태 · [비대상] 거르기에 바로 나온다', async () => {
+    const { control } = await openC('/model?area=a1', 'tmod', { std: [{ itemId: 'a-cnm', entityId: 'e-cust', s: 'comb' }] });
+    fireEvent.click($('#b-grid')!);
+    const dot = () => $('#grid tr[data-a="a-cnm"] .dot-i')?.getAttribute('title');
+    await waitFor(() => expect(dot()).toBe('조합 가능'));
+    fireEvent.click(screen.getByRole('checkbox', { name: '고객.고객명 선택' }));
+    fireEvent.change($('#g-std')!, { target: { value: 'na' } });
+    fireEvent.change($('#g-why')!, { target: { value: '메모' } });
+    fireEvent.click($('#g-apply')!);
+    await waitFor(() => expect(itemsOf(control).entities[0]!.attrs.find((a) => a.id === 'a-cnm')!.s).toBe('na'));
+    await waitFor(() => expect(dot()).toBe('비대상'));
+    fireEvent.click($('[data-gf="na"]')!);
+    expect($$('#grid tbody tr').map((r) => r.getAttribute('data-a'))).toEqual(['a-cnm']);
+  });
+  it('[TPG6F08-R2-03][BH-model-372] ⑥ 판정을 기다리는 행이 있으면 표준 표시 없는 이름 목록이 그대로여도 판정을 다시 조회한다', async () => {
+    const calls = { n: 0 };
+    const { control } = await openC('/model?area=a1', 'tmod', { std: [{ itemId: 'a-cnm', entityId: 'e-cust', s: 'comb' }], stdCalls: calls });
+    fireEvent.click($('#b-grid')!);
+    const dot = () => $('#grid tr[data-a="a-cnm"] .dot-i')?.getAttribute('title');
+    await waitFor(() => expect(dot()).toBe('조합 가능'));
+    const bulk = (std: 'na' | 'in') => {
+      fireEvent.click(screen.getByRole('checkbox', { name: '고객.고객명 선택' }));
+      fireEvent.change($('#g-std')!, { target: { value: std } });
+      if (std === 'na') fireEvent.change($('#g-why')!, { target: { value: '메모' } });
+      fireEvent.click($('#g-apply')!);
+    };
+    bulk('na');
+    await waitFor(() => expect(dot()).toBe('비대상'));
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    const n1 = calls.n;
+    // 비대상 → 대상(문서 표시 unreg) — 표시 없는 이름 목록은 그대로(고객명은 두 번 다 표시가 있음)
+    bulk('in');
+    await waitFor(() => expect(itemsOf(control).entities[0]!.attrs.find((a) => a.id === 'a-cnm')!.s).toBe('unreg'));
+    await waitFor(() => expect(calls.n).toBeGreaterThan(n1));
+    expect(dot()).toBe('미등록 단어');
   });
   it('[BH-model-378][BH-model-383] 도메인 일괄 = 도메인 · 타입 · 길이 한 번에', async () => {
     const { control } = await openC('/model?area=a1');
@@ -352,7 +396,8 @@ describe('사전 탭(PN-32)', () => {
     await waitFor(() => expect(toasts()).toContain('‘배송일자’를 바구니에 담았습니다 · 바구니 1건'));
     expect(JSON.parse(localStorage.getItem(`neodb-basket-${meOf('tmod').id}`)!).items[0]).toMatchObject({ kind: 'term', op: 'add', name: '배송일자', from: '모델 인사관리' });
     fireEvent.click($('#dict-bk')!);
-    expect(toasts()).toContain('‘배송일자’은 이미 바구니에 있습니다');
+    // G6F08: 담기는 분해 문맥을 읽은 뒤(비동기) 안내한다
+    await waitFor(() => expect(toasts()).toContain('‘배송일자’은 이미 바구니에 있습니다'));
     expect(screen.getByRole('link', { name: '사전 엑셀 일괄' }).getAttribute('href')).toBe('/excel-import');
     expect($('#dict-wiz')!.getAttribute('href')).toBe('/term-wizard?area=a1&from=model');
     fireEvent.click(row('e:e-cust'));
@@ -440,7 +485,7 @@ describe('다이어그램 보기(DG-R01)', () => {
     await waitFor(() => expect(toasts()).toContain('보기 이름을 ‘주문 그림’(으)로 바꿨습니다'));
     fireEvent.click(menuCmd('v:v1', 'delete'));
     pop = await waitFor(() => screen.getByRole('dialog', { name: '보기 삭제' }));
-    expect(pop.textContent).toContain('‘주문 그림’ 보기를 지울까요?엔터티와 관계는 그대로 남고, 이 보기의 배치(엔터티 1개 · 위치)만 사라집니다.');
+    expect(pop.textContent).toContain('‘주문 그림’ 보기를 지울까요?엔터티와 관계는 그대로 남고, 이 보기의 배치(엔터티 1개 · 위치 · 숨긴 관계선)만 지운 항목으로 갑니다 — 이 버전을 확정하기 전까지 되살릴 수 있습니다.');
     fireEvent.click(within(pop).getByRole('button', { name: '보기 삭제' }));
     await waitFor(() => expect(toasts()).toContain('‘주문 그림’ 보기를 지웠습니다 · 엔터티는 그대로입니다'));
     expect(itemsOf(control).views.some((v) => v.id === 'v1')).toBe(false);
@@ -512,7 +557,9 @@ describe('모델 트리 연동 · 끌어 놓기', () => {
   it('[BH-model-392][BH-model-393][BH-model-394] 트리 엔터티 끌기 = 놓기 상태 · 다른 보기에 배치(8px 격자) · 전체 보기 · 이미 있음 · 다른 영역', async () => {
     const { control } = await openC('/model?area=a1&view=v1');
     fireEvent.dragStart(row('e:e-cust'), { dataTransfer: dt({}) });
-    expect($('#cv')!.classList.contains('dropping')).toBe(true);
+    // 트리 엔터티 끌기 = #cv.placing(사전 끌기의 dropping과 다름 — 목업 model.html 3240)
+    expect($('#cv')!.classList.contains('placing')).toBe(true);
+    expect($('#cv')!.classList.contains('dropping')).toBe(false);
     const data = dt({ [ENT_MIME]: JSON.stringify({ area: 'a1', id: 'e-cust' }) });
     fireEvent.drop($('#cv')!, { dataTransfer: data, clientX: 101, clientY: 203 });
     await waitFor(() => expect(toasts()).toContain('‘고객’을 ‘주문 보기’ 보기에 배치했습니다 · 엔터티는 하나라 어느 보기에서 고쳐도 같이 바뀝니다'));
@@ -531,6 +578,41 @@ describe('모델 트리 연동 · 끌어 놓기', () => {
 });
 
 describe('트리 객체 명령 · 이어받기(R-17)', () => {
+  it('[BH-model-387][BH-model-400][BH-model-406][BH-model-411] 관계 행 = 자식 엔터티의 관계 탭 · 새 관계 = 관계 도구 · 흐린 항목은 메뉴를 닫지 않고 이유 · 관계 삭제 = 관계 패널 확인 띠', async () => {
+    await open('/model?area=a1');
+    fireEvent.click(row('r:r-co'));
+    await waitFor(() => expect($('#rp-title')!.textContent).toBe('주문'));
+    await waitFor(() => expect($('#rpt-rels')!.getAttribute('aria-selected')).toBe('true'));
+    fireEvent.click(menuCmd('rgrp', 'newrel'));
+    await waitFor(() => expect($('#cv')!.className).toContain('tool-rel'));
+    fireEvent.keyDown($('#cv')!, { key: 'Escape' });
+    // 전체 보기에서 ‘보기에서 빼기’ — 흐리게 + 이유(접근 이름에도), 눌러도 메뉴 유지 · 이유 토스트
+    const un = menuCmd('e:e-cust', 'unplace');
+    expect(un.getAttribute('aria-disabled')).toBe('true');
+    expect(un.textContent).toContain('사용할 수 없음: 전체 보기에서는 뺄 수 없습니다');
+    fireEvent.click(un);
+    expect($('#tr-ctx')).toBeTruthy();
+    expect(toasts()).toContain('전체 보기에서는 뺄 수 없습니다 — 엔터티를 지우려면 [삭제]를 쓰세요');
+    fireEvent.keyDown($('#tr-ctx')!, { key: 'Escape' });
+    expect($('#tr-ctx')).toBeNull();
+    fireEvent.click(menuCmd('r:r-co', 'delrel'));
+    await waitFor(() => expect($('#rel-pend')).toBeTruthy());
+    // 키보드: 관계 행 Delete = 관계 삭제 · 지운 항목 행 = 지운 항목 패널
+    fireEvent.keyDown(row('r:r-co'), { key: 'Delete' });
+    await waitFor(() => expect($('#rel-pend')).toBeTruthy());
+  });
+  it('[BH-model-390][BH-model-512][BH-model-514] 지운 항목 묶음 행 → 지운 항목 패널 · 용어 사용 엔터티 강조 토스트(조사 포함)', async () => {
+    const { control } = await openC('/model?area=a1');
+    fireEvent.click(menuCmd('e:e-prod', 'delete'));
+    const dlg = await waitFor(() => screen.getByRole('dialog'));
+    fireEvent.click(within(dlg).getByRole('button', { name: '삭제' }));
+    await waitFor(() => expect(row('xgrp').getAttribute('aria-label')).toBe('지운 항목 1'));
+    const x = $$('#tr-obj .k-trash')[0]!;
+    expect(x.getAttribute('aria-label')).toContain('엔터티 삭제 · 상품');
+    fireEvent.click(x);
+    await waitFor(() => expect($('#pn-work')).toBeTruthy());
+    expect(itemsOf(control).entities.some((e) => e.id === 'e-prod')).toBe(false);
+  });
   it('[BH-model-399] 새 엔터티 = 표 닫고 엔터티 도구 + 안내', async () => {
     await open('/model?area=a1');
     fireEvent.click($('#b-grid')!);
@@ -556,8 +638,14 @@ describe('트리 객체 명령 · 이어받기(R-17)', () => {
     await waitFor(() => expect(toasts()).toContain('‘누적금액’을 삭제했습니다'));
     expect(itemsOf(control).entities[0]!.attrs.map((a) => a.id)).toEqual(['a-cno', 'a-cnm']);
     fireEvent.click(menuCmd('a:a-cno', 'delete'));
-    const dlg = await waitFor(() => screen.getByRole('dialog'));
-    expect(dlg.textContent).toContain('이 PK를 받은 자식 FK 1개는 FK만 풀리고 속성은 남습니다. 관계는 그대로입니다');
+    // 속성 표의 같은 확인 띠(#key-pend · .ag-pend — 트리와 속성 표가 한 곳, BH-model-403)
+    const band = await waitFor(() => {
+      const b = document.querySelector('#rp #key-pend, #rp .ag-pend');
+      expect(b).toBeTruthy();
+      return b!;
+    });
+    expect(band.textContent).toContain('자식 FK');
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
   it('[BH-model-416][BH-model-418] 실행 순간 대상 없음 · 이 화면에서 처리하지 않는 명령', async () => {
     await open('/model?area=a1');
@@ -769,5 +857,51 @@ describe('수정 2 — 재리뷰 지적(TP2406g-01 · 05 · R1-01)', () => {
     clearTree();
     expect(bridgeState().data).toBeNull();
     expect(sessionStorage.getItem(TREE_CMD_KEY)).toBeNull();
+  });
+});
+
+describe('G6F09 수정 1 — 리뷰 지적(TPG6F09-01 · 04)', () => {
+  /** 같은 두 엔터티(고객 → 주문)를 잇는 관계 둘 — 두 번째(r-co2)의 FK 컬럼은 ‘배송고객번호’ */
+  const twoRels = (): Snapshot => {
+    const s = viewSnap();
+    const ord = s.entities.find((e) => e.id === 'e-ord')!;
+    ord.attrs.push({ ...ord.attrs.find((a) => a.id === 'a-ocno')!, id: 'a-dcno', name: '배송고객번호', phys: 'DLV_CUST_NO' });
+    s.relations.push({ ...s.relations[0]!, id: 'r-co2', name: '배송하다', fk: [{ child: 'a-dcno', parent: 'a-cno' }] });
+    return s;
+  };
+  it('[BH-model-411][TPG6F09-01] 같은 끝점 관계 둘 — 두 번째 관계 행의 메뉴 · Delete 대상 = 두 번째 관계(끝점이 같은 첫 관계가 아님)', async () => {
+    await open('/model?area=a1', 'tmod', { port: { seed: twoRels() } });
+    fireEvent.click(menuCmd('r:r-co2', 'delrel'));
+    await waitFor(() => expect($('#rel-pend')).toBeTruthy());
+    expect($('#rel-pend')!.textContent).toContain('이 관계의 컬럼 1개 (배송고객번호)');
+    fireEvent.keyDown($('#rel-pend')!, { key: 'Escape' });
+    await waitFor(() => expect($('#rel-pend')).toBeNull());
+    fireEvent.keyDown(row('r:r-co2'), { key: 'Delete' });
+    await waitFor(() => expect($('#rel-pend')).toBeTruthy());
+    expect($('#rel-pend')!.textContent).toContain('이 관계의 컬럼 1개 (배송고객번호)');
+    fireEvent.keyDown($('#rel-pend')!, { key: 'Escape' });
+    await waitFor(() => expect($('#rel-pend')).toBeNull());
+    // 첫 관계 행은 첫 관계(FK 컬럼 1개)
+    fireEvent.click(menuCmd('r:r-co', 'delrel'));
+    await waitFor(() => expect($('#rel-pend')).toBeTruthy());
+    expect($('#rel-pend')!.textContent).toContain('이 관계의 컬럼 1개 (고객번호)');
+  });
+  it('[BH-model-404][TPG6F09-04] 지운 항목 패널이 열린 채 트리 속성 ‘위로’ = 패널을 닫고 속성 표의 같은 동작으로 실행', async () => {
+    const { control } = await openC('/model?area=a1');
+    act(() => void sendTree({ type: 'cmd', cmd: { cmd: 'trashopen', area: 'a1', kind: 'trash' } }));
+    await waitFor(() => expect($('#pn-work')).toBeTruthy());
+    fireEvent.click(within(row('e:e-cust')).getByRole('button', { name: '속성 펼치기' }));
+    fireEvent.click(menuCmd('a:a-amt', 'up'));
+    await waitFor(() => expect(itemsOf(control).entities.find((e) => e.id === 'e-cust')!.attrs.map((a) => a.id)).toEqual(['a-cno', 'a-amt', 'a-cnm']));
+    expect($('#pn-work')).toBeNull();
+    expect($('#rp')).toBeTruthy();
+  });
+  it('[BH-model-411][TPG6F09-04] 지금 보기에 없는 관계의 관계 삭제 = 전체 보기로 바꾼 뒤 그 관계 패널의 확인 띠', async () => {
+    await open('/model?area=a1&view=v1');
+    await waitFor(() => expect(nodeIds()).toEqual(['e-ord']));
+    fireEvent.click(menuCmd('r:r-co', 'delrel'));
+    await waitFor(() => expect($('#rel-pend')).toBeTruthy());
+    await waitFor(() => expect(nodeIds()).toContain('e-cust'));
+    expect(nodeIds()).toContain('e-ord');
   });
 });

@@ -32,6 +32,8 @@ export interface ModelCtx {
   selected: string | null;
   /** 엔터티 패널 속성 표에서 고른 속성 */
   selAttr: string | null;
+  /** 캔버스에서 입력 중인 속성 칸(G6F08 — 속성 표 ‘입력 중’ 행 BH-model-254). aid null = 새 속성 */
+  attrEdit?: { eid: string; aid: string | null } | null;
   /** 자동 배치 계산 중 */
   layoutBusy: boolean;
   canUndo: boolean;

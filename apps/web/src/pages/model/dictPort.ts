@@ -28,9 +28,9 @@ export async function searchTermsForAttr(api: ApiClient, q: string, similar: boo
   if (!similar) return searchDict(api, q, 'term', AC_HIT_MAX, 'name');
   const chars = [...q];
   const grams = [...new Set(chars.slice(0, -1).map((c, i) => c + chars[i + 1]))];
-  // 공백이 낀 조각('객 ')은 서버에 보내지 않는다 — 서버는 검색어 양끝 공백을 지워 '객' 한 글자로 찾는다(TPG6F24-R1-04).
-  // 목업 1662도 조각을 공백째 비교하므로 공백 없는 용어명과는 맞지 않는다 — 보내지 않아도 목업과 결과가 같다.
-  const sendGrams = grams.filter((g) => !/\s/.test(g));
+  // 공백이 낀 조각('객 ')은 양끝 공백을 뗀 글자('객')로 조회한다(서버도 검색어 양끝 공백을 지운다) — 비면 건너뛴다(F-771 · TPG6F24-R2-01 · D-087).
+  // 한 글자로 넓게 찾은 결과는 아래에서 원래 조각(공백째)을 이름에 포함하는지 다시 걸러 목업 1662와 같게 맞춘다(TPG6F24-R1-04).
+  const sendGrams = [...new Set(grams.map((g) => g.trim()).filter(Boolean))];
   if (!sendGrams.length) return [];
   const [hit, ...lists] = await Promise.all([searchDict(api, q, 'term', AC_HIT_MAX, 'name'), ...sendGrams.map((g) => searchDict(api, g, 'term', AC_HIT_MAX + AC_SIMILAR_MAX, 'name'))]);
   const seen = new Set(hit!.map((t) => t.id));
@@ -47,6 +47,14 @@ export async function searchTermsForAttr(api: ApiClient, q: string, similar: boo
   }
   return out;
 }
+
+/**
+ * 도메인 데이터 타입(사전 값 — 표준 이름 CHAR · VARCHAR · NUMERIC · DATETIME · TIMESTAMP · CLOB · BLOB) → 모델 속성의 논리 타입 약어(C · V · N · D · T · L · B).
+ * 모델 문서의 type은 논리 약어라(시스템 타입 매핑이 물리 타입을 계산) 표준 이름을 그대로 쓰면 ‘— 타입 미정’이 된다(G6F08 BH-model-076 · 178).
+ * 모르는 이름은 그대로 둔다(추가 · DBMS 전용 약어일 수 있음).
+ */
+const LOGICAL_OF: Readonly<Record<string, string>> = { CHAR: 'C', VARCHAR: 'V', VARCHAR2: 'V', NUMERIC: 'N', NUMBER: 'N', DECIMAL: 'N', DATETIME: 'D', DATE: 'D', TIMESTAMP: 'T', CLOB: 'L', TEXT: 'L', BLOB: 'B' };
+export const logicalOf = (dataType: string | null | undefined): string | null => (dataType ? (LOGICAL_OF[dataType.trim().toUpperCase()] ?? dataType) : null);
 
 export interface DomainType {
   type: string | null;
@@ -67,7 +75,18 @@ export async function domainOfTerm(api: ApiClient, term: DictSearchItem): Promis
   if (!ref) return { ok: true, dt: null };
   const d = await api.call('dictionaryGetItem', { path: { kind: 'domain', id: ref.id } }).catch(() => null);
   const f = d && d.ok ? d.data.domain : null;
-  return f ? { ok: true, dt: { type: f.dataType || null, len: f.length, scale: f.scale } } : { ok: false };
+  return f ? { ok: true, dt: { type: logicalOf(f.dataType), len: f.length, scale: f.scale } } : { ok: false };
 }
+/**
+ * 결재 중인 엔터티 용어(새 용어 신청 — 아직 사전에 없음)인가(G6F08 BH-model-152 — 목업 1717 t.st !== '사용').
+ * 사전 검사 문맥(dictionaryGetCheckContext)의 결재 중 추가 항목에서 같은 이름을 찾는다. 있으면 신청번호(볼 수 없으면 null), 없으면 undefined.
+ */
+export async function pendingEntityTerm(api: ApiClient, name: string): Promise<string | null | undefined> {
+  const r = await api.call('dictionaryGetCheckContext', {}).catch(() => null);
+  if (!r || !r.ok) return undefined;
+  const o = r.data.open.find((x) => x.item.kind === 'entity-term' && x.item.name === name);
+  return o ? o.doc : undefined;
+}
+
 /** 고를 수 있는 용어 — 폐기 용어는 골라도 약어를 쓰지 않는다(TP2406R1-01) */
 export const activeTerm = (t: DictSearchItem | null | undefined): DictSearchItem | null => (t && t.status === 'active' ? t : null);

@@ -104,6 +104,15 @@ describe('머리 버튼 상태 기계', () => {
     expect(buttonView(base({ cur, view: { kind: 'review', ver: 4, docId: 'AP-2026-0031', step: 'da', snapshot: null }, reviewMine: false })).kind).toBe('hidden');
     expect(buttonView(base({ cur, view: { kind: 'reviewHidden', ver: 4, base: 3, snapshot: null }, reviewMine: null })).kind).toBe('hidden');
   });
+  it('[MS-model-4][BH-model-434][TPG6F09-02] 예시 화면 — 내 신청이라도 [회수]는 흐리게 + 이유(누르면 회수 창 · approvalsWithdraw 없음)', () => {
+    const cur = ver({ ver: 4, state: 'review', docId: 'AP-2026-0031' });
+    expect(btn({ demo: true, cur, view: { kind: 'review', ver: 4, docId: 'AP-2026-0031', step: 'da', snapshot: null }, reviewMine: true })).toMatchObject({
+      label: '회수',
+      action: 'none',
+      dim: '예시 화면에서는 회수할 수 없습니다',
+      ariaLabel: '회수 (불가: 예시 화면에서는 회수할 수 없습니다)',
+    });
+  });
   it('[BH-model-060] 확정본 — [v<n+1> 작업 시작] 주 버튼(D-070 1 — 명시 시작, 흐리지 않음)', () => {
     const v = btn({ cur: ver({ ver: 3, state: 'confirmed', docId: 'AP-2026-0012' }), view: { kind: 'confirmed', ver: 3, docId: 'AP-2026-0012', snapshot: null } });
     expect([v.label, v.action, v.dim, v.primary, v.ver]).toEqual(['v4 작업 시작', 'next', null, true, 3]);

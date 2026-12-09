@@ -140,7 +140,7 @@ export function ViewPop(p: ViewPopProps) {
     return (
       <Pop label="보기 삭제" onOk={ok} onClose={p.onClose}>
         <b>‘{cur.name}’ 보기를 지울까요?</b>
-        <div className="caption u-my-8">엔터티와 관계는 그대로 남고, 이 보기의 배치(엔터티 {cur.pos.length}개 · 위치)만 사라집니다.</div>
+        <div className="caption u-my-8">엔터티와 관계는 그대로 남고, 이 보기의 배치(엔터티 {cur.pos.length}개 · 위치 · 숨긴 관계선)만 지운 항목으로 갑니다 — 이 버전을 확정하기 전까지 되살릴 수 있습니다.</div>
         <Buttons ok="보기 삭제" danger onOk={ok} onClose={p.onClose} />
       </Pop>
     );

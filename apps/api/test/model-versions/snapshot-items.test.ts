@@ -76,3 +76,37 @@ describe('[ARCH-13.1] 입력 검사', () => {
     expect(codeOf(() => parseItemsQuery({ q: 'x'.repeat(101) }))).toMatchObject({ field: 'q' });
   });
 });
+
+describe('[T-P2-G6F23] 사본 변경 행 전 값 was(F-748 · BH-model-468)', () => {
+  it('[F-748][BH-model-468] change 행에만 was — 바뀐 칸만 직전 확정본 짝 값, 이름 · 물리명을 함께 바꿔도 한 행(add · del · same 행은 칸 없음)', () => {
+    const base = { entities: [ent('e1', '사원', [at('a1', '사원번호', 'EMP_NO'), at('a2', '이름', 'NM', { desc: '옛 설명' }), at('a3', '전화', 'TEL'), at('a6', '그대로', 'KEEP')])] };
+    const cur = { entities: [ent('e1', '사원', [at('a1', '사원번호', 'EMP_NO', { type: 'N', len: 12, scale: 2 }), at('a2', '성명', 'FULL_NM', { desc: '새 설명' }), at('a6', '그대로', 'KEEP'), at('a7', '새것', 'NEW')])] };
+    const rows = snapshotItemRows(cur, base);
+    const by = (attrId: string) => rows.filter((r) => r.attrId === attrId);
+    expect(by('a2')).toHaveLength(1);
+    expect(by('a2')[0]).toMatchObject({ change: 'change', attr: '성명', column: 'FULL_NM', was: { attr: '이름', column: 'NM', desc: '옛 설명' } });
+    expect(Object.keys(by('a2')[0]!.was!).sort()).toEqual(['attr', 'column', 'desc']);
+    expect(by('a1')[0]).toMatchObject({ change: 'change', was: { type: 'V', len: 10, scale: null } });
+    expect(Object.keys(by('a1')[0]!.was!).sort()).toEqual(['len', 'scale', 'type']);
+    for (const id of ['a6', 'a7', 'a3']) expect(by(id)[0]!, id).not.toHaveProperty('was');
+  });
+
+  it('[F-748] 엔터티 이름 · 테이블명이 바뀌면 그 엔터티의 속성 행마다 was.entity · was.table, 바뀐 칸이 보이는 칸 밖(pk 등)뿐이면 was 없음(빈 was 금지)', () => {
+    const base = { entities: [ent('e1', '사원', [at('a1', '사원번호', 'EMP_NO'), at('a2', '키', 'K')])] };
+    const cur = { entities: [ent('e1', '직원', [at('a1', '사원번호', 'EMP_NO'), at('a2', '키', 'K', { pk: true })], { phys: 'STAFF' })] };
+    const rows = snapshotItemRows(cur, base);
+    expect(rows.map((r) => [r.attrId, r.change, r.was])).toEqual([
+      ['a1', 'change', { entity: '사원', table: '사원' }],
+      ['a2', 'change', { entity: '사원', table: '사원' }],
+    ]);
+    const base2 = { entities: [ent('e1', '사원', [at('a2', '키', 'K')])] };
+    const cur2 = { entities: [ent('e1', '사원', [at('a2', '키', 'K', { pk: true })])] };
+    const [r] = snapshotItemRows(cur2, base2);
+    expect(r!.change).toBe('change');
+    expect(r).not.toHaveProperty('was');
+    // 타입 표기만 다른 것(V(10) ↔ V + 10)은 타입 전 값으로 싣지 않는다
+    const b3 = { entities: [ent('e1', '사원', [at('a1', '사원번호', 'EMP_NO', { type: 'V(10)', len: null })])] };
+    const c3 = { entities: [ent('e1', '사원', [at('a1', '번호', 'EMP_NO')])] };
+    expect(snapshotItemRows(c3, b3)[0]!.was).toEqual({ attr: '사원번호' });
+  });
+});

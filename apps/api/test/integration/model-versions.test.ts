@@ -435,6 +435,11 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect((it2.body.items as Array<{ attr: string; change: string }>).map((x) => [x.attr, x.change])).toEqual([['등록일시', 'change'], ['등록자ID', 'add'], ['수정일시', 'del']]);
       const ch = await req('GET', `/approvals/${r.body.docId as string}/snapshot/items?changed=true&q=REG_ID`, { who: 'tda' });
       expect((ch.body.items as Array<{ attr: string }>).map((x) => x.attr)).toEqual(['등록자ID']);
+      // [F-748][BH-model-468] 변경분만 — change 행에 was(바뀐 칸만 직전 확정본 v1 값), add · del 행은 칸 없음
+      const chAll = await req('GET', `/approvals/${r.body.docId as string}/snapshot/items?changed=true`, { who: 'tda' });
+      expect((chAll.body.items as Array<{ attr: string; change: string; was?: unknown }>).map((x) => [x.attr, x.change, x.was])).toEqual([
+        ['등록일시', 'change', { desc: '행을 등록한 일시' }], ['등록자ID', 'add', undefined], ['수정일시', 'del', undefined],
+      ]);
       // 회수 → 같은 내용 두 번째 신청: 새 사본 행(해시 같음 · 순번 다름)
       const w = await req('POST', `/approvals/${r.body.docId as string}/withdraw`, { who: 'tmod', ifMatch: 1, body: { why: '다시 신청' } });
       expect(w.status, JSON.stringify(w.body)).toBe(200);

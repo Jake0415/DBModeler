@@ -2824,6 +2824,29 @@ export type ModelVersionSummary = {
     work: WorkState | null;
 };
 
+/**
+ * 담당 모델러 후보 한 명(@neodb/domain ModelerCandidate) — 최소 칸만
+ */
+export type ModelerCandidate = {
+    id: string;
+    name: string;
+    /**
+     * 소속 — 없으면 빈 문자열(목업 `u.org || ''`)
+     */
+    org: string;
+};
+
+/**
+ * areasListModelerCandidates 응답(@neodb/domain ModelerCandidateList)
+ */
+export type ModelerCandidateList = {
+    items: Array<ModelerCandidate>;
+    /**
+     * 후보가 500명(MODELER_CANDIDATES_MAX)보다 많아 앞 500명만 실었다
+     */
+    truncated: boolean;
+};
+
 export type NamingPreview = {
     after: NamingTemplate;
     before: NamingTemplate;
@@ -4889,6 +4912,49 @@ export type ModelImportsListByAreaResponses = {
 };
 
 export type ModelImportsListByAreaResponse = ModelImportsListByAreaResponses[keyof ModelImportsListByAreaResponses];
+
+export type AreasListModelerCandidatesData = {
+    body?: never;
+    path: {
+        areaId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/modeler-candidates';
+};
+
+export type AreasListModelerCandidatesErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type AreasListModelerCandidatesError = AreasListModelerCandidatesErrors[keyof AreasListModelerCandidatesErrors];
+
+export type AreasListModelerCandidatesResponses = {
+    /**
+     * 후보 목록
+     */
+    200: ModelerCandidateList;
+};
+
+export type AreasListModelerCandidatesResponse = AreasListModelerCandidatesResponses[keyof AreasListModelerCandidatesResponses];
 
 export type ModelVersionsListData = {
     body?: never;

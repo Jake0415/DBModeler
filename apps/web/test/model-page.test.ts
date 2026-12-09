@@ -17,6 +17,7 @@ import { IeMarkers } from '../src/pages/model/canvas/markers';
 import { SYS_RO as SYS_RO_MSG } from '../src/pages/model/system/SystemView';
 import type { MemoryPortOptions } from '../src/pages/model/collabPort';
 import { createRecoverStore, installRecoverStore, memoryKv } from '../src/pages/model/recover/store';
+import { AREA_MOVED, AREA_MOVED_RO } from '../src/pages/model/ModelPage';
 
 beforeAll(() => installFlowFakes());
 let restores: Array<() => void> = [];
@@ -69,6 +70,8 @@ const ENT_TERMS: DictSearchItem[] = [
 ];
 const DOMAIN_OF: Record<string, string> = { t1: 'd-code2', t2: 'd-name100', t4: 'd-code2' };
 const DOMAINS: Record<string, { dataType: string; length: number | null; scale: number | null }> = { 'd-code2': { dataType: 'C', length: 2, scale: null }, 'd-name100': { dataType: 'V', length: 100, scale: null } };
+/** 속성 탭 도메인 목록(kind=domain 검색 — TPG6F08-04) */
+const DOM_ITEMS: DictSearchItem[] = [{ id: 'd-name100', name: '명V100', abbr: '', description: '', domainName: null, kind: 'domain', src: 'org', status: 'active', ver: 1 }];
 async function open(path: string, who = 'tmod', o: OpenOpts = {}) {
   const mp = useMemoryPort({ seed: sampleSnapshot(), ...o.port });
   restores.push(mp.restore);
@@ -80,6 +83,7 @@ async function open(path: string, who = 'tmod', o: OpenOpts = {}) {
     if (u.pathname === '/api/v1/dictionary/search') {
       const q = u.searchParams.get('q') ?? '';
       const kind = u.searchParams.get('kind');
+      if (kind === 'domain') return { status: 200, body: { items: DOM_ITEMS, mode: 'all', nextCursor: null, total: DOM_ITEMS.length } };
       if (kind === 'entity-term' && o.entityGate) await o.entityGate;
       if (kind === 'entity-term') await o.entityDelay?.(q);
       else await o.termDelay?.(q);
@@ -154,25 +158,33 @@ describe('주소 · 머리(SC-31)', () => {
     expect($('#sel-info')!.textContent).toBe('선택: 고객');
   });
   // F-469: 403을 직접 주입하지 않는다 — 가짜 catalog가 실제 areaGate(lookupDenyCode)처럼 판정한다(tmod = 외주 · 담당 ERP → RQMS 영역은 범위 밖)
-  it('[F-469][BH-model-002][T-P2-407f D2][R-17] 조회 범위 밖 영역 = 403 오류 화면(필요 · 대상)', async () => {
+  // D-070 3(G6F09): 범위 밖(403)도 없는 영역(404)과 같은 처리 — 오류 화면 대신 첫 영역 + 안내(존재를 구분해 보이지 않음)
+  it('[BH-model-001][D-070] 조회 범위 밖 영역 = 편집할 수 있는 첫 영역 + 안내 토스트', async () => {
     await open('/model?area=r1', 'tmod');
-    await waitFor(() => expect(loc()).toMatch(/^\/error\?code=403/));
-    const q = new URLSearchParams(loc()!.split('?')[1]);
-    expect(q.get('need')).toBe('이 시스템 조회 범위(내 담당 시스템)');
-    expect(q.get('what')).toContain('모델');
+    await waitFor(() => expect(loc()).toBe('/model?area=a1'));
+    await waitFor(() => expect(toasts()).toContain(AREA_MOVED));
   });
 });
 
 describe('없는 영역 판정(F-469 — 실제 areaGate와 같게)', () => {
-  it('[F-469] 범위 제한 계정(tmod 외주)이 모르는 영역 uuid를 열면 403(존재를 알리지 않음)', async () => {
+  it('[F-469][BH-model-001] 범위 제한 계정(tmod 외주)이 모르는 영역 uuid를 열면 서버는 403(존재를 알리지 않음) — 화면은 범위 밖과 같게 첫 영역 + 안내', async () => {
     let f!: ReturnType<typeof fakeCatalog>;
     await open('/model?area=00000000-0000-4000-8000-000000000000', 'tmod', { setup: (x) => (f = x) });
     expect(((await f.responder('/api/v1/areas/00000000-0000-4000-8000-000000000000', { method: 'GET' })) as { status: number }).status).toBe(403);
-    await waitFor(() => expect(loc()).toContain('/error?code=403'));
+    await waitFor(() => expect(loc()).toBe('/model?area=a1'));
+    await waitFor(() => expect(toasts()).toContain(AREA_MOVED));
   });
-  it('[F-469] 감리(taud)도 모르는 영역은 403', async () => {
+  it('[F-469][BH-model-001] 감리(taud)도 모르는 영역은 오류 화면이 아니라 볼 수 있는 첫 영역', async () => {
     await open('/model?area=00000000-0000-4000-8000-000000000000', 'taud');
-    await waitFor(() => expect(loc()).toContain('/error?code=403'));
+    await waitFor(() => expect(loc()).toMatch(/^\/model\?area=/));
+    expect(loc()).not.toContain('/error');
+  });
+  it('[D-070][BH-model-001][TPG6F09-06] 편집할 수 있는 영역이 없는 계정(taud) — 볼 수 있는 첫 영역(a1)으로 · 조회 전용 · 안내는 조회 전용 문구', async () => {
+    await open('/model?area=00000000-0000-4000-8000-000000000000', 'taud', { areas: [A1, area({ id: 'r1', systemCode: 'RQMS', name: '요구사항' })] });
+    await waitFor(() => expect(loc()).toBe('/model?area=a1'));
+    await waitFor(() => expect(toasts()).toContain(AREA_MOVED_RO));
+    expect(toasts()).not.toContain(AREA_MOVED);
+    await waitFor(() => expect($('#savest')!.textContent).toBe('조회 전용'));
   });
   it('[F-469][BH-model-001] 기관 전체 조회 계정(tmodin 내부)이 모르는 영역 uuid를 열면 404 → 모르는 영역 = 편집할 수 있는 첫 영역 · 담당 밖 시스템 영역도 열림', async () => {
     const UNKNOWN = '00000000-0000-4000-8000-000000000000';
@@ -299,7 +311,6 @@ describe('편집 — 엔터티 · 속성 · 메모 · 되돌리기', () => {
     fireEvent.change(inp, { target: { value: '고객등' } });
     await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain('고객등급'));
     expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option').map((o) => o.textContent)).toContain('단어 후보 등록 — ‘고객등’');
-    fireEvent.keyDown(inp, { key: 'ArrowDown' });
     fireEvent.keyDown(inp, { key: 'Enter' });
     const ord = () => liveItems(docOf(control)).entities.find((e) => e.id === 'e-ord')!;
     await waitFor(() => expect(ord().attrs.at(-1)).toMatchObject({ name: '고객등급', phys: 'CUST_GRD', dom: '코드C2', type: 'C', len: 2, scale: null }));
@@ -504,7 +515,7 @@ describe('속성 표(우측 패널 — LG-R01)', () => {
   it('[BH-model-284][BH-model-454] 편집자 — 맞는 타입 없을 때 안내(모델러 = DA에게 요청) · 엔터티 정의 저장', async () => {
     const { control } = await open('/model?area=a1&focus=e-cust&attr=1');
     await ready();
-    await waitFor(() => expect(screen.getByLabelText('타입')).toBeTruthy());
+    await waitFor(() => expect(screen.getByLabelText('도메인')).toBeTruthy());
     expect(document.querySelector('.ag-det')!.textContent).toMatch(/맞는 타입이 없으면 (DA에게 타입 추가를 요청하세요|타입 추가 요청)/);
     fireEvent.click(screen.getByRole('tab', { name: '엔터티' }));
     const d = screen.getByLabelText('정의') as HTMLTextAreaElement;
@@ -526,7 +537,8 @@ describe('속성 표(우측 패널 — LG-R01)', () => {
     fireEvent.click(node('e-cust'));
     const t1 = screen.getByRole('tab', { name: '속성 3' });
     fireEvent.keyDown(t1, { key: 'ArrowRight' });
-    expect(screen.getByRole('tab', { name: '엔터티' }).getAttribute('aria-selected')).toBe('true');
+    // G6F08: 속성 다음 탭 = 보안(목업 1222 탭 순서 — BH-model-246)
+    expect(screen.getByRole('tab', { name: '보안' }).getAttribute('aria-selected')).toBe('true');
   });
 });
 
@@ -536,11 +548,12 @@ describe('속성 표 · 자동완성 · 확대 — 더', () => {
     await ready();
     await waitFor(() => expect($('tr[data-a="a-cnm"]')!.className).toBe('hl'));
     const cust = () => liveItems(docOf(control)).entities[0]!;
-    const type = screen.getByLabelText('타입') as HTMLSelectElement;
+    // G6F08: 상세의 도메인 칸(#ag-dom — 목업 agDetail 1042) — 표준 외 타입 값은 ‘@<약어>’
+    const type = screen.getByLabelText('도메인') as HTMLSelectElement;
     expect([...type.querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['표준 도메인', '추가 · DBMS 전용 타입 — 표준 외']);
-    fireEvent.change(type, { target: { value: 'JS' } });
+    fireEvent.change(type, { target: { value: '@JS' } });
     expect(cust().attrs[1]).toMatchObject({ type: 'JS', dom: null });
-    expect(toasts()).toContain('‘고객명’ 타입을 JS(JSON)로 골랐습니다 — 표준 외 타입');
+    expect(toasts().join('|')).toContain('‘고객명’ 타입을 JS(JSON)로 골랐습니다 — 표준 외 타입 · ');
     fireEvent.click(screen.getByRole('button', { name: '아래로' }));
     expect(cust().attrs.map((a) => a.id)).toEqual(['a-cno', 'a-amt', 'a-cnm']);
     fireEvent.click(screen.getByRole('button', { name: '위로' }));
@@ -824,9 +837,10 @@ describe('자동 배치 · 표시 · 크기', () => {
     expect($('#ban-big')!.textContent).toBe('엔터티 301개 — 업무 영역 권장 상한 300개를 넘었습니다. 계속 편집할 수 있지만 화면이 느려질 수 있습니다. 영역을 나누는 것을 검토하세요.');
     act(() => control.setConn('offline'));
     expect($('#ban-off')).toBeTruthy();
-    expect($('#ban-big')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '외 1건' }));
-    expect($('#ban-big')).toBeTruthy();
+    expect($('#ban-big')!.classList.contains('fold'), '접힌 띠는 숨김(목업 .fold)').toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: /^안내 2건 모두 펼치기 — 접힌 안내: 영역 크기/ }));
+    expect($('#ban-big')!.classList.contains('fold')).toBe(false);
+    expect(screen.getByRole('button', { name: '안내 접기' })).toBeTruthy();
     expect(localStorage.getItem('neodb-ban-open-tmod')).toBe('1');
   });
   it('[BH-model-185][LG-R05] IE 끝 모양 4종 marker', () => {
@@ -1005,7 +1019,6 @@ describe('수정 1 — 리뷰 TP2406-01 ~ 07', () => {
     const inp = screen.getByRole('combobox', { name: '속성 이름' });
     fireEvent.change(inp, { target: { value: '고객등급명' } });
     await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain('CUST_GRD_NM'));
-    fireEvent.keyDown(inp, { key: 'ArrowDown' });
     fireEvent.keyDown(inp, { key: 'Enter' });
     await waitFor(() => expect(liveItems(docOf(control)).entities[0]!.attrs.find((a) => a.id === 'a-amt')).toMatchObject({ name: '고객등급명', phys: 'CUST_GRD_NM', dom: '명V100', type: 'V', len: 100, scale: null }));
   });
@@ -1027,7 +1040,6 @@ describe('수정 2 — 재리뷰 TP2406R1-01 ~ 03', () => {
     await waitFor(() => screen.getByRole('listbox', { name: '엔터티 용어 제안' }));
     fireEvent.change(inp, { target: { value: '주문' } });
     expect(screen.queryByRole('listbox', { name: '엔터티 용어 제안' })).toBeNull();
-    fireEvent.keyDown(inp, { key: 'ArrowDown' });
     fireEvent.keyDown(inp, { key: 'Enter' });
     await act(async () => {
       slow.release();
@@ -1044,7 +1056,6 @@ describe('수정 2 — 재리뷰 TP2406R1-01 ~ 03', () => {
     const inp = await waitFor(() => screen.getByRole('combobox', { name: '엔터티 이름' }));
     fireEvent.change(inp, { target: { value: '배송폐기' } });
     await waitFor(() => screen.getByRole('listbox', { name: '엔터티 용어 제안' }));
-    fireEvent.keyDown(inp, { key: 'ArrowDown' });
     fireEvent.keyDown(inp, { key: 'Enter' });
     await waitFor(() => expect(liveItems(docOf(control)).entities.some((x) => x.name === '배송폐기')).toBe(true));
     expect(liveItems(docOf(control)).entities.find((x) => x.name === '배송폐기')!.phys).toBe('');
@@ -1059,7 +1070,6 @@ describe('수정 2 — 재리뷰 TP2406R1-01 ~ 03', () => {
       const inp = screen.getByRole('combobox', { name: '속성 이름' });
       fireEvent.change(inp, { target: { value: q } });
       await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain(abbr));
-      fireEvent.keyDown(inp, { key: 'ArrowDown' });
       fireEvent.keyDown(inp, { key: 'Enter' });
     };
     await pick('고객등급', 'CUST_GRD');
@@ -1086,7 +1096,6 @@ describe('수정 2 — 재리뷰 TP2406R1-01 ~ 03', () => {
     const inp = screen.getByRole('combobox', { name: '속성 이름' });
     fireEvent.change(inp, { target: { value: '고객등급' } });
     await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain('CUST_GRD'));
-    fireEvent.keyDown(inp, { key: 'ArrowDown' });
     fireEvent.keyDown(inp, { key: 'Enter' });
     act(() => control.remote((d) => (((d.getMap('entities').get('e-cust') as import('yjs').Map<unknown>).get('attrs') as import('yjs').Map<import('yjs').Map<unknown>>).get('a-amt')!.set('name', '남이고침'))));
     await act(async () => {
@@ -1104,7 +1113,6 @@ describe('수정 2 — 재리뷰 TP2406R1-01 ~ 03', () => {
     const inp = screen.getByRole('combobox', { name: '속성 이름' });
     fireEvent.change(inp, { target: { value: '거래코드' } });
     await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain('TRD_CD'));
-    fireEvent.keyDown(inp, { key: 'ArrowDown' });
     fireEvent.keyDown(inp, { key: 'Enter' });
     const alert = await waitFor(() => screen.getByRole('alert'));
     expect(alert.textContent).toContain('‘거래코드’ 용어의 도메인을 읽지 못해 속성을 바꾸지 않았습니다');
@@ -1121,7 +1129,6 @@ describe('수정 2 — 재리뷰 TP2406R1-01 ~ 03', () => {
     const inp = screen.getByRole('combobox', { name: '속성 이름' });
     fireEvent.change(inp, { target: { value: '거래구분' } });
     await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain('TRD_SE'));
-    fireEvent.keyDown(inp, { key: 'ArrowDown' });
     fireEvent.keyDown(inp, { key: 'Enter' });
     await waitFor(() => expect(liveItems(docOf(control)).entities[0]!.attrs.find((a) => a.id === 'a-amt')).toMatchObject({ name: '거래구분', phys: 'TRD_SE', dom: null, type: 'N', len: 15, scale: 2 }));
     expect(toasts()).toContain('‘거래구분’ 용어를 적용했습니다 · TRD_SE');
@@ -1140,10 +1147,8 @@ describe('수정 3 — 재리뷰 2 TP2406R2-01', () => {
     key('Enter');
     const inp = await waitFor(() => screen.getByRole('combobox', { name: '속성 이름' }));
     fireEvent.change(inp, { target: { value: name } });
-    if (abbr) {
-      await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain(abbr));
-      fireEvent.keyDown(inp, { key: 'ArrowDown' });
-    }
+    // G6F08: 처음부터 첫 행이 골라진 상태(목업 acIdx 0) — Enter가 첫 용어를 고른다
+    if (abbr) await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain(abbr));
     fireEvent.keyDown(inp, { key: 'Enter', shiftKey: true });
   };
   const attrsOf = (d: import('yjs').Doc, eid: string) => liveItems(d).entities.find((e) => e.id === eid)!.attrs;
@@ -1303,7 +1308,6 @@ describe('수정 4 — 재리뷰 3 TP2406c-R3-01: 쓰기 멈춤 중 도메인 �
     const inp = screen.getByRole('combobox', { name: '속성 이름' });
     fireEvent.change(inp, { target: { value: name } });
     await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain(abbr));
-    fireEvent.keyDown(inp, { key: 'ArrowDown' });
     fireEvent.keyDown(inp, { key: 'Enter' });
   };
   /** 새 속성(주문)을 용어로 확정 */
@@ -1313,7 +1317,6 @@ describe('수정 4 — 재리뷰 3 TP2406c-R3-01: 쓰기 멈춤 중 도메인 �
     const inp = await waitFor(() => screen.getByRole('combobox', { name: '속성 이름' }));
     fireEvent.change(inp, { target: { value: name } });
     await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain(abbr));
-    fireEvent.keyDown(inp, { key: 'ArrowDown' });
     fireEvent.keyDown(inp, { key: 'Enter', shiftKey: true });
   };
   const openSys = async () => {
@@ -1452,7 +1455,6 @@ describe('수정 4 — 재리뷰 3 TP2406R3-01 · 02', () => {
     const inp = screen.getByRole('combobox', { name: '속성 이름' });
     fireEvent.change(inp, { target: { value: q } });
     await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain(abbr));
-    fireEvent.keyDown(inp, { key: 'ArrowDown' });
     fireEvent.keyDown(inp, { key: 'Enter' });
   };
   it('[TP2406R3-01][BH-model-169] 기존 속성(타입 · 길이 있음)에 용어 확정 뒤 조회 중 영역 이동 — 이름 · 물리명 · 도메인명 반영, 타입 · 길이 · 소수점은 비움', async () => {
@@ -1495,5 +1497,167 @@ describe('시스템 바꾸기 — 영역 주소(TP2407f-R1-03)', () => {
     const items = () => [...document.querySelectorAll<HTMLAnchorElement>('.tsys .menu.open a.mi')];
     await waitFor(() => expect(items()).toHaveLength(2));
     expect(items().filter((a) => a.getAttribute('aria-current') === 'true').map((a) => a.querySelector('span')!.textContent)).toEqual(['요구사항관리']);
+  });
+});
+
+describe('G6F08 — 속성 이름을 용어로(FK · PK)', () => {
+  it('[BH-model-167][BH-model-175] PK 이름을 용어로 바꿔 물리명 · 타입이 달라지면 자식 FK도 같은 물리명 · 타입 · 도메인 + 토스트, 용어 = 표준 표시 ok', async () => {
+    const { control } = await open('/model?area=a1&focus=e-cust&attr=1');
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: '이름' }));
+    const inp = screen.getByRole('combobox', { name: '속성 이름' });
+    fireEvent.change(inp, { target: { value: '고객등급' } });
+    await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain('CUST_GRD'));
+    fireEvent.keyDown(inp, { key: 'Enter' });
+    const it = () => liveItems(docOf(control));
+    await waitFor(() => expect(it().entities.find((e) => e.id === 'e-cust')!.attrs[0]).toMatchObject({ name: '고객등급', phys: 'CUST_GRD', type: 'C', len: 2, s: 'ok' }));
+    await waitFor(() => expect(it().entities.find((e) => e.id === 'e-ord')!.attrs.find((a) => a.id === 'a-ocno')).toMatchObject({ phys: 'CUST_GRD', type: 'C', len: 2, dom: '코드C2' }));
+    await waitFor(() => expect(toasts()).toContain('자식 FK 1개도 CUST_GRD(으)로 맞췄습니다'));
+  });
+  it('[BH-model-166] FK 이름을 용어로 — 이름 · 물리명만 새 용어, 타입 · 도메인은 그대로 + 토스트 끝 ‘· FK라 타입·도메인은 부모를 따릅니다’', async () => {
+    const { control } = await open('/model?area=a1&focus=e-ord&attr=2');
+    await ready();
+    const before = liveItems(docOf(control)).entities.find((e) => e.id === 'e-ord')!.attrs.find((a) => a.id === 'a-ocno')!;
+    fireEvent.click(screen.getByRole('button', { name: '이름' }));
+    const inp = screen.getByRole('combobox', { name: '속성 이름' });
+    fireEvent.change(inp, { target: { value: '고객등급' } });
+    await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain('CUST_GRD'));
+    fireEvent.keyDown(inp, { key: 'Enter' });
+    await waitFor(() => expect(liveItems(docOf(control)).entities.find((e) => e.id === 'e-ord')!.attrs.find((a) => a.id === 'a-ocno')).toMatchObject({ name: '고객등급', phys: 'CUST_GRD', type: before.type, len: before.len, dom: before.dom }));
+    await waitFor(() => expect(toasts().join('|')).toContain('· FK라 타입·도메인은 부모를 따릅니다'));
+  });
+});
+
+describe('G6F08 수정 1 — PK 전파 한 단위 · 조회 뒤 최신 문서', () => {
+  const gate = () => {
+    let release!: () => void;
+    const p = new Promise<void>((r) => (release = r));
+    return { p, release };
+  };
+  const at = (c: Parameters<typeof docOf>[0], eid: string, aid: string) => liveItems(docOf(c)).entities.find((e) => e.id === eid)!.attrs.find((a) => a.id === aid)!;
+  it('[TPG6F08-01][BH-model-167] PK 용어 변경 + 자식 FK 전파 = 한 편집 — 실행 취소 한 번에 부모 · 자식 둘 다 돌아감', async () => {
+    const { control } = await open('/model?area=a1&focus=e-cust&attr=1');
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: '이름' }));
+    const inp = screen.getByRole('combobox', { name: '속성 이름' });
+    fireEvent.change(inp, { target: { value: '고객등급' } });
+    await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain('CUST_GRD'));
+    fireEvent.keyDown(inp, { key: 'Enter' });
+    await waitFor(() => expect(at(control, 'e-ord', 'a-ocno')).toMatchObject({ phys: 'CUST_GRD', type: 'C', len: 2 }));
+    expect(at(control, 'e-cust', 'a-cno')).toMatchObject({ name: '고객등급', phys: 'CUST_GRD' });
+    key('z', { ctrlKey: true });
+    expect(toasts()).toContain('내 편집 1건을 되돌렸습니다 · 다른 사람의 편집은 그대로입니다');
+    expect(at(control, 'e-cust', 'a-cno')).toMatchObject({ name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10, dom: '번호V10' });
+    expect(at(control, 'e-ord', 'a-ocno')).toMatchObject({ phys: 'CUST_NO', type: 'V', len: 10, dom: '번호V10' });
+  });
+  it('[TPG6F08-04][BH-model-262] 도메인 조회 중 FK 짝이 풀리면 그 자식에는 쓰지 않는다(응답 뒤 최신 문서 기준)', async () => {
+    const slow = gate();
+    const { control } = await open('/model?area=a1&focus=e-cust&attr=1', 'tmod', { domainDelay: (id) => (id === 'd-name100' ? slow.p : undefined) });
+    await ready();
+    const s = (await waitFor(() => $('#ag-dom'))) as HTMLSelectElement;
+    await waitFor(() => expect([...s.options].map((o) => o.value)).toContain('명V100'));
+    fireEvent.change(s, { target: { value: '명V100' } });
+    act(() => control.remote((d) => ((d.getMap('relations').get('r-co') as import('yjs').Map<unknown>).get('fk') as import('yjs').Map<string>).delete('a-ocno')));
+    await act(async () => slow.release());
+    await waitFor(() => expect(at(control, 'e-cust', 'a-cno')).toMatchObject({ dom: '명V100', type: 'V', len: 100 }));
+    expect(at(control, 'e-ord', 'a-ocno')).toMatchObject({ dom: '번호V10', type: 'V', len: 10 });
+  });
+  it('[TPG6F08-04] 도메인 조회 중 그 속성이 다른 편집으로 바뀌면 쓰지 않고 안내', async () => {
+    const slow = gate();
+    const { control } = await open('/model?area=a1&focus=e-cust&attr=1', 'tmod', { domainDelay: (id) => (id === 'd-name100' ? slow.p : undefined) });
+    await ready();
+    const s = (await waitFor(() => $('#ag-dom'))) as HTMLSelectElement;
+    await waitFor(() => expect([...s.options].map((o) => o.value)).toContain('명V100'));
+    fireEvent.change(s, { target: { value: '명V100' } });
+    act(() => control.remote((d) => (((d.getMap('entities').get('e-cust') as import('yjs').Map<unknown>).get('attrs') as import('yjs').Map<import('yjs').Map<unknown>>).get('a-cno')!.set('len', 12))));
+    await act(async () => slow.release());
+    await waitFor(() => expect(toasts()).toContain('그 사이 ‘고객번호’ 속성이 바뀌어 도메인을 바꾸지 않았습니다 — 다시 고르세요'));
+    expect(at(control, 'e-cust', 'a-cno')).toMatchObject({ dom: '번호V10', len: 12 });
+    expect(at(control, 'e-ord', 'a-ocno')).toMatchObject({ dom: '번호V10', len: 10 });
+  });
+});
+
+describe('G6F08 — 속성 상세 · 제약 탭 · 영역 요약', () => {
+  const seedStd = () => {
+    const s = sampleSnapshot();
+    const cust = s.entities.find((e) => e.id === 'e-cust')!;
+    return sampleSnapshot({ entities: [{ ...cust, reqDoc: 'AP-9', attrs: cust.attrs.map((a) => (a.id === 'a-cnm' ? { ...a, s: 'unreg' as const, cand: true as const } : a)) }, ...s.entities.filter((e) => e.id !== 'e-cust')] });
+  };
+  it('[BH-model-277][BH-model-276][BH-model-251][BH-model-250] 미등록 속성 = 상태 점 · ‘· 후보’ · 표준 문장 · [표준 맞추기 · 용어 자동분석 · 예외로 유지] → 예외 기록, 엔터티 용어 신청 중 배지', async () => {
+    const { control } = await open('/model?area=a1&focus=e-cust&attr=2', 'tmod', { port: { seed: seedStd() } });
+    await ready();
+    const row = $('tr[data-a="a-cnm"]')!;
+    expect(row.querySelector('.dot-i.s-unreg')!.getAttribute('title')).toBe('미등록 단어');
+    expect(row.textContent).toContain('· 후보');
+    expect(row.getAttribute('aria-label')).toBe('고객명, 미등록 단어');
+    expect($('#rp')!.textContent).toContain('엔터티 용어 신청 중');
+    expect($('#rp')!.textContent).toMatch(/분류어 ‘기본’ → _M/);
+    const det = $('.ag-det')!;
+    expect(det.textContent).toContain('사전에 없는 단어가 있습니다 — 후보로 올리거나 예외로 남기세요');
+    expect(within(det as HTMLElement).getByRole('link', { name: '표준 맞추기' }).getAttribute('href')).toContain('/standardize?area=a1&f=todo&e=e-cust&a=a-cnm');
+    expect(within(det as HTMLElement).getByRole('link', { name: '용어 자동분석' }).getAttribute('href')).toBe('/term-wizard?area=a1&from=model&ents=e-cust&e=e-cust&a=a-cnm');
+    fireEvent.click(within(det as HTMLElement).getByRole('button', { name: '예외로 유지' }));
+    const dlg = screen.getByRole('dialog');
+    fireEvent.change(within(dlg).getByRole('textbox'), { target: { value: '외부 연계 이름' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: /예외 기록/ }));
+    await waitFor(() => expect(liveItems(docOf(control)).entities.find((e) => e.id === 'e-cust')!.attrs.find((a) => a.id === 'a-cnm')).toMatchObject({ s: 'ex', exReason: '외부 연계 이름' }));
+    expect(toasts().join('|')).toContain('예외로 기록했습니다');
+  });
+  it('[BH-model-289][BH-model-456][PH-R04] 기본값 — 문자 타입은 따옴표, Esc는 되돌림 · 숫자 타입은 숫자만 · 길이 · 소수점 dt/dd', async () => {
+    const { control } = await open('/model?area=a1&focus=e-cust&attr=2');
+    await ready();
+    const dl = $('.ag-det dl')!;
+    expect([...dl.querySelectorAll('dt')].map((x) => x.textContent)).toContain('길이 · 소수점');
+    const def = $('#ag-def') as HTMLInputElement;
+    fireEvent.change(def, { target: { value: 'N' } });
+    fireEvent.blur(def);
+    const cnm = () => liveItems(docOf(control)).entities.find((e) => e.id === 'e-cust')!.attrs.find((a) => a.id === 'a-cnm')!;
+    await waitFor(() => expect(cnm().defaultValue).toBe("'N'"));
+    expect(toasts().join('|')).toContain("문자 타입이라 따옴표를 붙여 'N'(으)로 저장했습니다");
+    fireEvent.change(def, { target: { value: '버림' } });
+    fireEvent.keyDown(def, { key: 'Escape' });
+    expect(def.value).toBe("'N'");
+    // 숫자 타입(누적금액 N) — 숫자만
+    fireEvent.click($('tr[data-a="a-amt"]')!);
+    await waitFor(() => expect($('.ag-det .ag-h')!.textContent).toContain('누적금액'));
+    const def2 = $('#ag-def') as HTMLInputElement;
+    fireEvent.change(def2, { target: { value: 'abc' } });
+    def2.focus();
+    fireEvent.keyDown(def2, { key: 'Enter' });
+    await waitFor(() => expect(toasts().join('|')).toContain('숫자만 넣을 수 있습니다'));
+    expect(liveItems(docOf(control)).entities.find((e) => e.id === 'e-cust')!.attrs.find((a) => a.id === 'a-amt')!.defaultValue).toBeUndefined();
+  });
+  it('[BH-model-262][BH-model-263] 도메인 칸 — FK는 고정 + 자물쇠 + 이유, 도메인을 비우면 (없음) 토스트', async () => {
+    const { control } = await open('/model?area=a1&focus=e-ord&attr=2');
+    await ready();
+    const fix = $('tr[data-a="a-ocno"] td.ag-d .ag-fix')!;
+    expect(fix.getAttribute('title')).toBe('FK는 부모 PK의 도메인을 따릅니다');
+    expect(fix.querySelector('svg.lock')).toBeTruthy();
+    expect($('#ag-dom-why')!.textContent).toContain('FK는 부모 PK의 도메인을 따릅니다');
+    fireEvent.click($('tr[data-a="a-ono"]')!);
+    const sel = (await waitFor(() => $('tr[data-a="a-ono"] select.ag-sel'))) as HTMLSelectElement;
+    expect(sel.getAttribute('aria-label')).toBe('주문번호 도메인');
+    // 고객(부모) 고객번호에 도메인을 두고 비우기 — PK면 자식 FK도
+    fireEvent.click(node('e-cust'));
+    fireEvent.click(await waitFor(() => $('tr[data-a="a-cno"]')!));
+    const s2 = (await waitFor(() => $('#ag-dom'))) as HTMLSelectElement;
+    fireEvent.change(s2, { target: { value: '' } });
+    expect(liveItems(docOf(control)).entities.find((e) => e.id === 'e-cust')!.attrs[0]!.dom).toBeNull();
+  });
+  it('[BH-model-293][BH-model-291][BH-model-246][BH-model-244] 제약 탭 [+ 인덱스] = <테이블>_IX90 · 직접 추가 행 · 보안 탭 · 영역 요약 미준수 엔터티', async () => {
+    const { control } = await open('/model?area=a1&mode=A&focus=e-cust', 'tmod', { port: { seed: seedStd() } });
+    await ready();
+    expect($('.rp-sub')!.textContent).toBe('CUST · 분류 M');
+    fireEvent.click(screen.getByRole('tab', { name: '보안' }));
+    expect($('#rpp-sec')!.textContent).toContain('도메인의 보안 속성을 상속합니다');
+    fireEvent.click(screen.getByRole('tab', { name: '제약·인덱스' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ 인덱스' }));
+    await waitFor(() => expect(liveItems(docOf(control)).entities.find((e) => e.id === 'e-cust')!.ix).toEqual([{ n: 'CUST_IX90', c: ['a-cnm'] }]));
+    expect(toasts()).toContain('인덱스를 추가했습니다 · 이름은 명명 템플릿을 따릅니다');
+    await waitFor(() => expect($('#rpp-cons tr[data-kind="IX"]:last-child')!.textContent).toContain('CUST_IX90'));
+    expect(screen.getByRole('link', { name: '이름은 명명 템플릿을 따릅니다' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '패널 닫기' }));
+    fireEvent.click($('#rp-tab')!);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
   });
 });

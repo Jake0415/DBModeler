@@ -78,6 +78,27 @@ describe('searchDict — match 매개변수(D-085)', () => {
     expect(calls).not.toContain(' 번');
     expect(calls).toEqual(expect.arrayContaining(['고객 번호', '고객', '번호']));
   });
+  it('[TPG6F24-R2-01 · F-771] 공백 허용 — 조각이 모두 공백을 포함해도 양끝 공백을 뗀 글자로 조회하고, 원래 조각(공백째)으로 다시 거른다(목업 1662 · D-087)', async () => {
+    const terms = [{ id: 'T-1', name: '객체유형' }, { id: 'T-2', name: '고객 관리' }, { id: 'T-3', name: '번호체계' }, { id: 'T-4', name: '대상 번호' }];
+    const calls: string[] = [];
+    const api = {
+      call: async (_op: string, init: { query: { q: string; limit: number } }) => {
+        const q = init.query.q.trim();
+        calls.push(init.query.q);
+        const items = terms.filter((t) => t.name.includes(q)).slice(0, init.query.limit);
+        return { ok: true, data: { items, total: items.length, totalCapped: false, nextCursor: null, mode: 'contains' } };
+      },
+    } as unknown as ApiClient;
+    // '객 번' → 조각 '객 ' · ' 번' — 고객 관리('객 ' 포함) · 대상 번호(' 번' 포함)는 나오고, 한 글자만 겹치는 객체유형 · 번호체계는 빠진다
+    expect((await searchTermsForAttr(api, '객 번', true)).map((t) => t.name).sort()).toEqual(['고객 관리', '대상 번호']);
+    expect(calls).toEqual(expect.arrayContaining(['객 번', '객', '번']));
+    expect(calls.some((q) => q !== q.trim() && q !== '객 번')).toBe(false); // 조각은 양끝 공백 없이 보낸다
+    // 공백만인 조각은 건너뛴다(빈 검색어를 보내지 않음)
+    calls.length = 0;
+    await searchTermsForAttr(api, '가  나', true);
+    expect(calls).not.toContain('');
+    expect(calls).toEqual(expect.arrayContaining(['가', '나']));
+  });
   it('서버 오류면 빈 목록', async () => {
     const api = { call: async () => { throw new Error('net'); } } as unknown as ApiClient;
     expect(await searchDict(api, '번호', 'term', 30, 'contains')).toEqual([]);

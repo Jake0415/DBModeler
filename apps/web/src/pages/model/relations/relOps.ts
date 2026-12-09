@@ -143,7 +143,8 @@ export function planFk(items: LiveItems, seeds: Seed[], ch: ReadonlyMap<string, 
   while (q.length) {
     const { rel, k, depth, up, path } = q.shift()!;
     const c = get(rel.to), p = get(rel.from);
-    if (!c || !p || c.ref) continue;
+    // G6F08: FK 제외 관계(602m noFk — ‘FK를 걸지 않음’)는 부모 키를 받지 않는다(BH-model-303 손자 영향 목록 · 304)
+    if (!c || !p || c.ref || (rel as { noFk?: string | null }).noFk) continue;
     if (rows.length >= 2000) {
       fail = 'FK를 내려보낼 곳이 너무 많아(2,000개 초과) 계획을 만들지 못했습니다 — 아무것도 바꾸지 않았습니다';
       break;

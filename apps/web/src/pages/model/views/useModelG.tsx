@@ -13,7 +13,6 @@ import { liveItems, type LiveItems } from '@neodb/model-doc';
 import type { ApiClient, Area, DictSearchItem, Me } from '@neodb/api-client';
 import { canUser } from '@neodb/rules';
 import { meToActor, rulesCtxFor } from '../../../session/access';
-import { ConfirmDialog } from '../../../shell/ConfirmDialog';
 import type { ToastAction } from '../../../shell/Toast';
 import { ENT_MIME } from '../../../shell/ModelObjTree';
 import { bridgeState, leaveTree, openDictTab, publishTree, setTreeHandler, setTreeTab, takeTreeCmd, useTreeBridge, type TreeEvent } from '../../../shell/treeCmdBus';
@@ -23,10 +22,13 @@ import { unspreadPos, type Layout, type Spread } from '../canvas/toFlow';
 import { activeTerm, domainOfTerm } from '../dictPort';
 import * as ed from '../edits';
 import type { EditAccess } from '../modelRules';
-import { hooks } from '../registry';
-import { relState } from '../relations/relStore';
+import { consOf, physFkMissing } from '../phys/physView';
+import { live as relLive, relState, setRel } from '../relations/relStore';
+import { startRelTool } from '../toolbar/RelTool';
+import { countText, delGroups } from '../trash/groups';
 import { runTreeCmd, type TreeCmdDeps } from '../treeCmd';
 import { AttrGrid } from '../grid/AttrGrid';
+import type { SaveSeq } from '../grid/gridModel';
 import { DictTab, TERM_MIME } from '../dict/DictTab';
 import { termAttrInput } from '../dict/dictModel';
 import type { GApi, ViewAsk } from './gApi';
@@ -35,6 +37,17 @@ import { inView, initialView, isUserView, itemsInView, viewKey, viewList } from 
 import * as vo from './viewOps';
 
 const jr = (w: string, p: '을/를' | '은/는') => josa(w, p).slice(w.length);
+const ATTR_KEYS = { up: { key: 'ArrowUp', alt: true }, down: { key: 'ArrowDown', alt: true }, pk: { key: ' ', alt: false }, delete: { key: 'Delete', alt: false } } as const;
+/** 패널이 그려질 때까지(최대 20프레임) 기다렸다가 한 번 — 트리 명령이 패널의 같은 단추 · 행을 쓴다 */
+function whenReady<T>(find: () => T | null | undefined, run: (t: T) => void, left = 20): void {
+  requestAnimationFrame(() => {
+    const t = find();
+    if (t) return run(t);
+    if (left > 0) whenReady(find, run, left - 1);
+  });
+}
+/** 패널의 탭을 연다(트리 관계 · 제약 행 — BH-model-387) */
+const openTab = (id: string) => whenReady(() => document.getElementById(`rpt-${id}`), (b) => b.getAttribute('aria-selected') !== 'true' && b.click());
 const ALL = ed.ALL_VIEW;
 export const REF_LATER = '다른 업무 영역 엔터티는 아직 참조로 가져올 수 없습니다';
 export const HL_MS = 2400;
@@ -74,6 +87,8 @@ export interface GDeps {
   layout: Layout;
   /** 지금 화면에 그려진 통합 배율(노드 자리를 계산한 그 값 — TPG6F01-R3-01) */
   spread: Spread;
+  /** 저장 상태(ACK 순번 · 확인 대기) — 표 보기 판정 갱신 여부(TPG6F08-R1-07) */
+  save?: SaveSeq;
   access: EditAccess;
   selected: string | null;
   viewId: string;
@@ -90,6 +105,8 @@ export interface GDeps {
   renameEnt(id: string): void;
   renameAttr(eid: string, aid: string): void;
   askDelete(id: string): void;
+  /** 지운 항목 패널(트리 ‘지운 항목’ — 512 ~ 514) */
+  openTrash(): void;
 }
 
 export function useModelG(d: GDeps) {
@@ -99,9 +116,9 @@ export function useModelG(d: GDeps) {
   const canEdit = access.state === 'show';
   const [grid, setGrid] = useState(false);
   const [ask, setAsk] = useState<ViewAsk | null>(null);
-  const [drop, setDrop] = useState(false);
+  // 끄는 중 표시 — 사전 용어 = #cv.dropping, 트리 엔터티 = #cv.placing(목업 model.html 3240 · model.css 231)
+  const [drop, setDrop] = useState<false | 'dict' | 'tree'>(false);
   const [live, setLive] = useState('');
-  const [attrDel, setAttrDel] = useState<{ eid: string; aid: string; why: string } | null>(null);
   const gridFrom = useRef<HTMLElement | null>(null);
   const tabWas = useRef<'m' | 'd'>('m');
   const br = useTreeBridge();
@@ -260,18 +277,38 @@ export function useModelG(d: GDeps) {
       renameAttr: (eid, aid) => setTimeout(() => L.current.renameAttr(eid, aid), 0),
       addAttr: (eid) => setTimeout(() => L.current.startAttr(eid), 0),
       deleteEnt: x.askDelete,
-      deleteAttr: (eid, aid) => {
+      attrOp: (eid, aid, op) => {
         const y = L.current;
         const e = y.items.entities.find((z) => z.id === eid)!;
-        const a = e.attrs.find((z) => z.id === aid)!;
         if (e.ref) return y.toast(`‘${e.name}’${jr(e.name, '은/는')} 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다`, 'info');
+        y.openPanel();
         y.selectAttr(aid);
-        const why = hooks.keyOps.deleteImpact(e, a, y.items);
-        if (why) return setAttrDel({ eid, aid, why });
-        ed.deleteAttr(y.doc, eid, aid, y.me.id);
-        y.selectAttr(null);
-        y.edited(`‘${a.name}’${jr(a.name, '을/를')} 삭제했습니다`);
+        // 속성 표의 그 행에 같은 키(Alt+↑↓ · Space · Delete)를 준다 — 확인 띠 · 막힘 문구 · 되돌리기가 속성 표와 한 곳(BH-model-403 · 404)
+        const key = ATTR_KEYS[op];
+        whenReady(
+          () => (document.querySelector<HTMLElement>('#rp #rpt-attrs[aria-selected="false"]')?.click(), document.querySelector<HTMLElement>(`#rp tr[data-a="${CSS.escape(aid)}"]`)),
+          (tr) => (tr.focus(), tr.dispatchEvent(new KeyboardEvent('keydown', { key: key.key, altKey: key.alt, bubbles: true, cancelable: true }))),
+        );
       },
+      newRel: () => {
+        const c = relLive.ctx;
+        if (c) startRelTool(c);
+      },
+      relOp: (rid, op) => {
+        const y = L.current;
+        // 지금 보기에 양 끝 엔터티가 다 있지 않으면 전체 보기로 바꾼 뒤(목업 3352 — curView !== 'all' && !inView → setView('all'))
+        const r = y.items.relations.find((z) => z.id === rid);
+        if (r && y.viewId !== ALL && (!inView(y.items, y.viewId, r.from) || !inView(y.items, y.viewId, r.to))) setView(ALL);
+        y.select(rid);
+        y.openPanel();
+        // 관계 패널의 같은 확인 띠(관계 삭제 — relDel) · 유형 단추(식별 전환 미리보기)
+        if (op === 'delrel') return setRel({ relDel: rid });
+        whenReady(
+          () => document.querySelector<HTMLElement>('#rp [data-rk][aria-pressed="false"]'),
+          (b) => b.click(),
+        );
+      },
+      openTrash: () => L.current.openTrash(),
       setView,
       newView: (copyOf) => openAsk({ kind: 'new', copyOf }),
       renameView: (id) => openAsk({ kind: 'ren', id }),
@@ -283,7 +320,8 @@ export function useModelG(d: GDeps) {
   const onTree = (ev: TreeEvent): boolean => {
     const x = L.current;
     if (ev.type === 'drag') {
-      setDrop(ev.on && x.access.state === 'show');
+      // 시스템 전체 ERD에서는 표시하지 않는다(목업 3240 cv.dataset.sys)
+      setDrop(ev.on && !relState().sys ? 'tree' : false);
       return true;
     }
     if ((ev.type === 'cmd' ? ev.cmd.area : ev.area) !== x.area.id) return false;
@@ -294,7 +332,7 @@ export function useModelG(d: GDeps) {
     if (ev.type === 'highlight') {
       const ids = ev.ents.filter((id) => x.items.entities.some((e) => e.id === id));
       highlight(ids);
-      x.toast(`${ev.msg} — 캔버스에 강조했습니다`, 'info');
+      x.toast(ev.whole ? ev.msg : `${ev.msg} — 캔버스에 강조했습니다`, 'info');
       return true;
     }
     if (ev.kind === 'view') {
@@ -317,6 +355,9 @@ export function useModelG(d: GDeps) {
     x.select(e.id);
     x.openPanel();
     if (ev.aid) x.selectAttr(ev.aid);
+    // 관계 행 → 자식 엔터티의 관계 탭 · 제약 행 → 그 테이블의 제약 탭(목업 app.js 3336 · 3341)
+    if (ev.kind === 'rel') openTab('rels');
+    if (ev.kind === 'cons') openTab('cons');
     if (ev.fit && !grid) setTimeout(() => L.current.canvas.current?.center(e.id), 0);
     return true;
   };
@@ -330,11 +371,22 @@ export function useModelG(d: GDeps) {
   const editWhy = access.state === 'hidden' ? 'hidden' : access.state === 'dim' ? access.reason : null;
   useEffect(() => {
     const ids = new Set(itemsInView(items, viewId).entities.map((e) => e.id));
+    // 물리 보기 제약 행 — 이름은 제약 탭과 같은 consOf(명명 템플릿)
+    const sys = relLive.ctx?.system;
+    const cons =
+      d.layout === 'P' && sys
+        ? items.entities.flatMap((e) =>
+            e.ref ? [] : consOf(items, e, { dbms: sys.dbms, naming: sys.naming, map: null, ready: true }).rows.filter((c) => (c.kind === 'PK' || c.kind === 'FK' || c.kind === 'UK') && !c.warn).map((c) => ({ kind: c.kind as 'PK' | 'FK' | 'UK', name: c.name, ent: e.id })),
+          )
+        : [];
     publishTree({
       area: d.area.id,
       areaName: d.area.name,
       entities: items.entities,
-      rels: items.relations.map((r) => ({ from: r.from, to: r.to })),
+      rels: items.relations.map((r) => ({ from: r.from, to: r.to, id: r.id, name: r.name, kind: r.kind, miss: physFkMissing(items, r), fkAttrs: r.fk.map((f) => f.child) })),
+      mode: d.layout === 'P' ? 'P' : d.layout === 'A' ? 'A' : 'L',
+      cons,
+      trash: editWhy === 'hidden' ? null : delGroups(d.doc, { me: d.me.id }).map((g) => ({ grp: g.grp, label: g.label, count: countText(g.n), at: g.at })),
       views,
       viewId,
       inView: ids,
@@ -343,13 +395,17 @@ export function useModelG(d: GDeps) {
       user: d.me.id,
       system: d.area.systemCode,
     });
-  }, [items, viewId, d.selected, editWhy, views]);
+  }, [items, viewId, d.selected, editWhy, views, d.layout]);
   // 떠나도 객체 행은 남긴다 — 다른 화면 트리에서도 명령을 고를 수 있게(사전 탭만 닫힘 · TP2406g-03)
   useEffect(() => () => leaveTree(), []);
-  // 다른 화면 트리에서 고른 명령 — 도착해서 한 번(417). 실행 순간에 꺼낸다 — StrictMode의 effect 두 번 실행에서 첫 정리가 명령을 잃지 않게(TP2406g-03)
+  // 다른 화면 트리에서 고른 명령 — 도착해서 한 번(417). 도착 즉시 꺼내(다른 영역 · 다른 사용자 명령은 그 자리에서 버림 — 목업 3367),
+  // 실행은 화면이 그려진 뒤. 꺼낸 명령은 ref에 두어 StrictMode의 effect 두 번 실행에서도 잃지 않는다(TP2406g-03)
+  const arrived = useRef<ReturnType<typeof takeTreeCmd> | undefined>(undefined);
   useEffect(() => {
+    if (arrived.current === undefined) arrived.current = takeTreeCmd({ user: d.me.id, area: d.area.id });
     const t = setTimeout(() => {
-      const tk = takeTreeCmd({ user: d.me.id, area: d.area.id });
+      const tk = arrived.current;
+      arrived.current = null;
       if (tk) runTreeCmd(tk, cmdDeps(), { arrived: true });
     }, 260);
     return () => clearTimeout(t);
@@ -408,7 +464,6 @@ export function useModelG(d: GDeps) {
   const selEnt = d.selected ? items.entities.find((e) => e.id === d.selected) : undefined;
   const g: GApi = { grid, openGrid, closeGrid, views, setView, ask: openAsk };
   const emptyView = viewId !== ALL && !itemsInView(items, viewId).entities.length;
-  const delA = attrDel ? items.entities.find((e) => e.id === attrDel.eid)?.attrs.find((a) => a.id === attrDel.aid) : undefined;
   const overlay: ReactNode = (
     <>
       {emptyView && !grid && (
@@ -420,25 +475,9 @@ export function useModelG(d: GDeps) {
           <span className="caption muted">다른 업무 영역의 엔터티를 끌어 놓으면 참조로 가져옵니다</span>
         </div>
       )}
-      {grid && <AttrGrid items={items} layout={d.layout} doc={d.doc} api={d.api} canEdit={canEdit} guard={() => L.current.guard()} toast={(t, ty) => L.current.toast(t, ty)} edited={(t) => L.current.edited(t)} onClose={closeGrid} />}
+      {grid && <AttrGrid items={items} layout={d.layout} doc={d.doc} api={d.api} canEdit={canEdit} guard={() => L.current.guard()} toast={(t, ty) => L.current.toast(t, ty)} edited={(t) => L.current.edited(t)} onClose={closeGrid} areaId={d.area.id} ver={d.area.version.ver} save={d.save} />}
       {ask && (
         <ViewPop ask={ask} items={items} viewId={viewId} selected={d.selected} doc={d.doc} uid={d.me.id} guard={() => L.current.guard()} toast={(t, ty) => L.current.toast(t, ty)} edited={(t) => L.current.edited(t)} setView={setView} onClose={() => setAsk(null)} />
-      )}
-      {attrDel && delA && (
-        <ConfirmDialog
-          title={`‘${delA.name}’${jr(delA.name, '을/를')} 삭제할까요?`}
-          body={<p>{attrDel.why}</p>}
-          ok="삭제"
-          onCancel={() => setAttrDel(null)}
-          onOk={() => {
-            const x = L.current;
-            setAttrDel(null);
-            if (!x.guard()) return;
-            ed.deleteAttr(x.doc, attrDel.eid, delA.id, x.me.id);
-            x.selectAttr(null);
-            x.edited(`‘${delA.name}’${jr(delA.name, '을/를')} 삭제했습니다`);
-          }}
-        />
       )}
       <div className="sr-only" aria-live="polite" id="view-live">
         {live}
@@ -457,7 +496,7 @@ export function useModelG(d: GDeps) {
         canRequest={canRequest}
         request={br.dictQ}
         toast={(t, ty, a) => L.current.toast(t, ty, a)}
-        onDrag={setDrop}
+        onDrag={(on) => setDrop(on ? 'dict' : false)}
         onPick={(t) => {
           const x = L.current;
           if (!x.selected) return x.toast('속성을 추가할 엔터티를 먼저 고르세요 — 캔버스에서 엔터티를 고른 뒤 Enter', 'info');
@@ -466,5 +505,5 @@ export function useModelG(d: GDeps) {
       />,
       br.dictHost,
     );
-  return { g, overlay, portal, cvDrop, dropping: drop };
+  return { g, overlay, portal, cvDrop, dropping: drop === 'dict', placing: drop === 'tree' };
 }

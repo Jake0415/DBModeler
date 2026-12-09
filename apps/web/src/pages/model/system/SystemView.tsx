@@ -81,6 +81,23 @@ function SysBody({ ctx }: { ctx: ModelCtx }) {
       </svg>
     </div>
   );
+  // 확대 막대도 미니맵처럼 캔버스(#cv) 위로 — 본 캔버스의 확대 막대(#zi)가 덮지 않게(BH-model-113)
+  const zoomEl = (
+    <div className="cv-zoom" id="sys-zoom" role="group" aria-label="확대 · 축소" style={{ zIndex: 12 }}>
+      <button type="button" id="sys-zo" aria-label="축소" onClick={() => setV((o) => zoomBy(o, 1 / 1.2))}>
+        −
+      </button>
+      <button type="button" className="mono" id="sys-zl" title="100%로" onClick={() => setV((o) => ({ ...o, z: 1 }))}>
+        {Math.round(v.z * 100)}%
+      </button>
+      <button type="button" id="sys-zi" aria-label="확대" onClick={() => setV((o) => zoomBy(o, 1.2))}>
+        +
+      </button>
+      <button type="button" id="sys-fit" title="모든 영역 카드가 보이게" onClick={fit}>
+        맞춤
+      </button>
+    </div>
+  );
   return (
     <div id="sysview" ref={host} role="region" aria-label="시스템 전체 ERD" style={{ display: 'block', background: 'var(--bg)', zIndex: 6, overflow: 'hidden' }}>
       <div className="banner info sys-ban" id="sys-ban" ref={ban}>
@@ -122,20 +139,7 @@ function SysBody({ ctx }: { ctx: ModelCtx }) {
           </div>
         ))}
       </div>
-      <div className="cv-zoom" role="group" aria-label="확대 · 축소" style={{ zIndex: 7 }}>
-        <button type="button" id="sys-zo" aria-label="축소" onClick={() => setV((o) => zoomBy(o, 1 / 1.2))}>
-          −
-        </button>
-        <button type="button" className="mono" id="sys-zl" title="100%로" onClick={() => setV((o) => ({ ...o, z: 1 }))}>
-          {Math.round(v.z * 100)}%
-        </button>
-        <button type="button" id="sys-zi" aria-label="확대" onClick={() => setV((o) => zoomBy(o, 1.2))}>
-          +
-        </button>
-        <button type="button" id="sys-fit" title="모든 영역 카드가 보이게" onClick={fit}>
-          맞춤
-        </button>
-      </div>
+      {cv ? createPortal(zoomEl, cv) : zoomEl}
       {miniEl && (cv ? createPortal(miniEl, cv) : miniEl)}
     </div>
   );
