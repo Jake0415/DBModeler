@@ -779,6 +779,26 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     }
   });
 
+  it('[BH-standardize-068][F-740] 신청 문서가 완료된 행(T-DONE) — 미리보기 apply_term은 막지 않고 용어 값 · 표준 · 연결 문서 지움(목업 standardize.html 467 ~ 480)', async () => {
+    const a = await stdArea();
+    await pg.owner.db.transaction(async (tx) => {
+      await tx.insert(schema.documents).values({ id: 'DOC-LINKED', type: 'dict', step: 'done', line: ['da'], req: 'tmod', key: 'DOC-LINKED', why: '용어 신청', doneAt: new Date() } as never);
+      await tx.insert(schema.docItems).values({ docId: 'DOC-LINKED', key: 'DOC-LINKED-1', seq: 1, kind: 'term', op: 'add', name: '배송고객', abbr: 'DLV_CUST' } as never);
+      await tx.insert(schema.terms).values({ id: 'T-DLV', src: 'org', name: '배송고객', abbr: 'DLV_CUST', chosung: '', domainId: 'D-2' } as never);
+    });
+    try {
+      const p = await preview('tmod', a, [{ itemId: 'm5', kind: 'attr', action: 'apply_term', termId: 'T-DLV' }]);
+      expect(p.status, p.raw).toBe(200);
+      const c = (p.body.changes as Array<Record<string, unknown>>)[0]!;
+      expect(c.skip, p.raw).toBeUndefined();
+      expect(c.fields).toMatchObject({ phys: { before: 'M5', after: 'DLV_CUST' }, term: { after: 'T-DLV' }, s: { before: 'req', after: 'ok' }, doc: { before: 'DOC-LINKED', after: null } });
+    } finally {
+      await pg.owner.db.delete(schema.docItems).where(eq(schema.docItems.docId, 'DOC-LINKED'));
+      await pg.owner.db.delete(schema.documents).where(eq(schema.documents.id, 'DOC-LINKED'));
+      await pg.owner.db.delete(schema.terms).where(eq(schema.terms.id, 'T-DLV'));
+    }
+  });
+
   it('[TPCB1-R1-01][F-610] 인증 뒤 사용자 행이 사라진 actor(삭제)는 요청 시작 때 값으로 판정하지 않는다 — 신청 문서 id 없음(결재 상세와 같음)', async () => {
     await stdArea();
     // 사라지기 전 요청 시작 시점의 actor — 그 문서의 신청자라 옛 값으로는 볼 수 있다
