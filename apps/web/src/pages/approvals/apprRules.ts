@@ -249,6 +249,14 @@ export function liveLinked(d: Pick<ApprovalDetail, 'type' | 'linkedReqs'>): { n:
   const L = d.type === 'model' ? (d.linkedReqs ?? []).filter((x) => x.step != null && isLive(x.step)) : [];
   return { n: L.length, ids: [...new Set(L.map((x) => x.docId ?? x.item))], first: L.find((x) => x.docId)?.docId ?? null };
 }
+/**
+ * 이 승인이 모델을 확정하나 — 결재선의 다음이 완료일 때. 단, DA 단계의 자기 승인은 최종 단계가 자동으로 붙어(R-02 · rules approval-flow) 확정이 아니다.
+ * 바닥 버튼 · 승인 창 확인 체크 · 실행 가드가 이 판정 하나를 쓴다(TPG6F05-04).
+ */
+export function confirmsModel(d: Pick<ApprovalSummary, 'step' | 'line'>, mine: boolean): boolean {
+  if (nextStepOf(d) !== 'done') return false;
+  return !(mine && d.step === 'da' && !d.line.steps.includes('final'));
+}
 export const linkBlockText = (ids: readonly string[]) => `연결된 용어 신청이 아직 진행 중이라 확정할 수 없습니다. ${ids.join(', ')}. 먼저 처리하거나 신청자에게 보완을 요청하세요`;
 export const linkAckText = (n: number, ids: readonly string[]) => `진행 중인 용어 신청 ${n}건(${ids.join(', ')})을 확인했습니다. 반려되면 확정본에서 다시 맞춰야 합니다`;
 
@@ -274,7 +282,7 @@ export function footView(d: ApprovalDetail, me: Me, today: string, m: Marks, kee
   const okN = d.items.length - rejTotal(d, m);
   let right: FootRight;
   const lv = liveLinked(d);
-  if (decide && a.approve && lv.n && nextStepOf(d) === 'done') {
+  if (decide && a.approve && lv.n && confirmsModel(d, mine)) {
     // 모델을 확정하는 단계(최종, 최종 없으면 그 앞 단계) — 연결 용어 신청이 모두 끝나야 한다(BH-approvals-095)
     right = { kind: 'blocked', text: `${lv.ids.join(', ')} 완료 전에는 확정할 수 없습니다`, reject: a.reject ? '반려' : null, approve: mine ? '자기 승인' : '승인', tip: LINK_TIP };
   } else if (decide && allRejected(d, m) && a.reject) {

@@ -497,7 +497,8 @@ describe('처리 — 승인 · 자기 승인 · 반려 · 회수', () => {
     expect(ri.body).toEqual({ items: ['k2'], why: '중복 용어', step: 'da' });
     expect(ri.headers.get('if-match')).toBe('1');
     expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0016/approve')[0]!.headers.get('if-match')).toBe('2');
-    await screen.findByText('DA 승인. 최종 승인 담당자에게 알렸습니다 · 항목 1건 반려(신청자 바구니로 1건 돌려보냄)');
+    // 다른 신청자의 문서 — 결재자 브라우저에서는 바구니로 돌려보내지 않는다(문구도 없음, G6F05 수정 1)
+    await screen.findByText('DA 승인. 최종 승인 담당자에게 알렸습니다 · 항목 1건 반려');
     expect(sessionStorage.getItem('apr-marks:tda:REQ-2026-0016:da')).toBeNull();
   });
   it('[BH-approvals-067][BH-approvals-068][BH-approvals-069][BH-approvals-070] 반려 취소 · 의존 경고 · 함께 반려 · 그대로 둠', async () => {

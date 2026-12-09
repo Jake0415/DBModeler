@@ -79,6 +79,12 @@ export function fakeAppr(me: Me | null, docs: FakeDoc[] = [], policy: Partial<Ap
         if (r === 'network') throw new TypeError('Failed to fetch');
         return r;
       };
+      if (path === '/api/v1/auth/me') {
+        const r = take('me');
+        if (r) return r;
+      }
+      // 영역 읽기(표준 맞추기 띠의 영역 기준 권한 — G6F05 수정 1). 차례 응답(area)이 없으면 404
+      if (path.startsWith('/api/v1/areas/') && path.split('/').length === 5 && method === 'GET') return take('area') ?? NOT_FOUND;
       if (path === '/api/v1/auth/me') return f.me ? { status: 200, body: f.me } : { status: 401, body: { code: 'AUTH_REQUIRED', message: 'x' } };
       if (path === '/api/v1/approval-policy' && method === 'GET') return take('getPolicy') ?? { status: 200, body: f.policy };
       if (path === '/api/v1/approval-policy' && method === 'PUT') {

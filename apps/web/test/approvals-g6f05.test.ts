@@ -17,9 +17,10 @@ const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s);
 const panelText = () => $('#pn-doc')?.textContent ?? '';
 const prob = (msg: string, lvl: 'block' | 'warn' = 'block') => ({ f: 'name', lvl, msg });
 const checkOk = (results: Array<{ key: string; problems: unknown[] }>, policyVer = 3): Canned => ({ status: 200, body: { policyVer, blocking: results.some((r) => (r.problems as Array<{ lvl: string }>).some((p) => p.lvl === 'block')), results } });
-const open = async (path: string, who: string, docs: FakeDoc[], checks: Canned[] = []) => {
+const open = async (path: string, who: string, docs: FakeDoc[], checks: Canned[] = [], extra: Record<string, Canned[]> = {}) => {
   const f = fakeAppr(meOf(who), docs);
   f.queue.check = checks;
+  Object.assign(f.queue, extra);
   const view = renderApp(path, f.responder, '2026-12-07');
   await waitFor(() => expect($('#boxes')?.children.length).toBeGreaterThan(0));
   return { f, view };
@@ -47,9 +48,9 @@ describe('검사 결과 포트(D-036) — 순수 함수', () => {
   it('[BH-approvals-079][BH-approvals-082] 서버 결과 → 항목 순서 그대로 막는 문제 · 경고, 결과가 없으면 null', () => {
     const res = { policyVer: 3, blocking: true, results: [{ key: 'k1', problems: [prob('같은 약어 CUST가 이미 있음'), prob('형식단어 분류 없음', 'warn')] }, { key: 'k3', problems: [] }] };
     expect(toItemChecks(A, new Set(['k2']), res as never)).toEqual([
-      { problems: ['같은 약어 CUST가 이미 있음'], warns: ['형식단어 분류 없음'] },
-      { problems: [], warns: [] },
-      { problems: [], warns: [] },
+      { problems: ['같은 약어 CUST가 이미 있음'], warns: ['형식단어 분류 없음'], missing: false },
+      { problems: [], warns: [], missing: false },
+      { problems: [], warns: [], missing: false },
     ]);
     expect(toItemChecks(A, new Set(), null)).toBeNull();
   });
@@ -313,8 +314,13 @@ describe('실행 · 알림', () => {
     const d = doc({ ...A, items: [W1, old] });
     expect(resultText('withdraw', d, { ...d, step: 'withdrawn' }, 0).text).toBe('회수했습니다 · 사전 항목 1건의 ‘진행 중’을 풀었습니다');
     expect(resultText('withdraw', doc({ ...A, items: [W1] }), { ...d, step: 'withdrawn' }, 0).text).toBe('회수했습니다');
-    expect(resultText('reject', d, { ...d, step: 'rejected' }, 0).text).toBe('반려했습니다. 신청자에게 의견과 함께 알렸습니다 · 항목 2건을 신청자 바구니로 돌려보냄 · 사전 항목 1건의 ‘진행 중’을 풀었습니다');
-    expect(resultText('approve', d, { ...d, step: 'final', stepApprovers: 1 }, 1).text).toBe('DA 승인. 최종 승인 담당자 1명에게 알렸습니다 · 항목 1건 반려(신청자 바구니로 1건 돌려보냄)');
+    // 바구니로 돌려보냄 문구는 실제로 돌려보낸 건수(returned)가 있을 때만(TPG6F05-01)
+    expect(resultText('reject', d, { ...d, step: 'rejected' }, 0, 2).text).toBe('반려했습니다. 신청자에게 의견과 함께 알렸습니다 · 항목 2건을 신청자 바구니로 돌려보냄 · 사전 항목 1건의 ‘진행 중’을 풀었습니다');
+    expect(resultText('reject', d, { ...d, step: 'rejected' }, 0).text).toBe('반려했습니다. 신청자에게 의견과 함께 알렸습니다 · 사전 항목 1건의 ‘진행 중’을 풀었습니다');
+    expect(resultText('approve', d, { ...d, step: 'final', stepApprovers: 1 }, 1, 1).text).toBe('DA 승인. 최종 승인 담당자 1명에게 알렸습니다 · 항목 1건 반려(신청자 바구니로 1건 돌려보냄)');
+    expect(resultText('approve', d, { ...d, step: 'final', stepApprovers: 1 }, 1).text).toBe('DA 승인. 최종 승인 담당자 1명에게 알렸습니다 · 항목 1건 반려');
+    // 대기함에서 처리한 알림에는 [이 확정본으로 DDL]만(목업 950 ~ 956줄)
+    expect(resultActions('approve', M1, { ...M1, step: 'done' as const, ver: 1 }, true)).toEqual([{ label: '이 확정본으로 DDL', to: `/ddl?area=${AREA}&snap=AP-2026-0031` }]);
     const done = { ...M1, step: 'done' as const, ver: 1 };
     expect(resultText('approve', M1, done, 0)).toEqual({ text: '최종 승인. 확정본(v1)이 만들어졌습니다. 모델 화면에서 다음 작업 버전을 시작할 수 있습니다', type: 'success' });
     expect(resultActions('approve', M1, done)).toEqual([
@@ -335,12 +341,25 @@ describe('실행 · 알림', () => {
     fireEvent.change($('#rej-why')!, { target: { value: '보완 필요' } });
     fireEvent.click($('#mo-reject .btn.danger')!);
     await waitFor(() => expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0016/reject').length).toBe(1));
-    await waitFor(() => expect(basketSnapshot('tmod').items.map((r) => r.name)).toEqual(['고객', '기존']));
+    // TPG6F05-01: 결재자 브라우저에서 다른 신청자의 바구니는 읽지도 쓰지도 않는다 — 알림에도 돌려보냄 문구가 없다
+    await waitFor(() => expect(toastText()).toContain('반려했습니다. 신청자에게 의견과 함께 알렸습니다'));
+    expect(localStorage.getItem('neodb-basket-tmod')).toBeNull();
+    expect(toastText()).not.toContain('바구니로 돌려보냄');
+  });
+  it('[BH-approvals-127][TPG6F05-01] 처리한 사람이 신청자 본인이면 내 바구니로 돌려보내고 알림에 실제 건수를 쓴다', async () => {
+    const d = doc({ ...A, req: 'tmulti', reqName: '시험 겸임', items: [W1, W2] });
+    const { f } = await open('/approvals', 'tmulti', q(d));
+    fireEvent.click(await screen.findByRole('button', { name: '반려' }));
+    fireEvent.change($('#rej-why')!, { target: { value: '다시 낼게요' } });
+    fireEvent.click($('#mo-reject .btn.danger')!);
+    await waitFor(() => expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0016/reject').length).toBe(1));
+    await waitFor(() => expect(basketSnapshot('tmulti').items.map((r) => r.name)).toEqual(['고객', '계좌']));
     expect(toastText()).toContain('항목 2건을 신청자 바구니로 돌려보냄');
   });
   it('[BH-approvals-163] 완료된 용어 신청(업무 영역에서 낸 것)을 신청자(model.edit)가 열면 초록 띠 + [표준 맞추기에서 반영], 남의 문서 · model.edit 없으면 숨김', async () => {
     const t = doc({ ...A, id: 'REQ-2026-0050', step: 'done', req: 'tmod', area: AREA, myTurn: false, actions: NONE, items: [{ ...T1, status: 'applied' }] });
-    await open('/approvals?box=mine&doc=REQ-2026-0050', 'tmod', [{ doc: t, boxes: ['mine'] }]);
+    const o1 = await open('/approvals?box=mine&doc=REQ-2026-0050', 'tmod', [{ doc: t, boxes: ['mine'] }], [], { area: [{ status: 200, body: { id: AREA, name: '통합', systemCode: 'ERP' } }] });
+    void o1;
     await waitFor(() => expect($('#pn-doc .banner.success')?.textContent).toContain('승인된 용어를 모델에 반영하세요.'));
     expect(screen.getByRole('link', { name: '표준 맞추기에서 반영' }).getAttribute('href')).toBe(`/standardize?area=${AREA}&f=todo`);
     cleanup();
@@ -366,5 +385,168 @@ describe('모델 문서 사본 정보', () => {
     expect(changedOf({ baseVer: null, total: 5 })).toBe(0);
     expect(changedOf({ baseVer: 1, total: 7 })).toBe(7);
     expect(changedOf(null)).toBeNull();
+  });
+});
+
+/* ---------- 수정 1(리뷰 TPG6F05-01 ~ 06 · 10) ---------- */
+import { act } from '@testing-library/react';
+import { confirmsModel } from '../src/pages/approvals/apprRules';
+
+const later = () => {
+  let go!: (v: { status: number; body?: unknown }) => void;
+  const p = new Promise<{ status: number; body?: unknown }>((r) => (go = r));
+  return { p, go };
+};
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+const aprSent = (f: { sent: Array<{ url: string; method: string }> }) => f.sent.filter((s) => s.method === 'POST' && s.url.includes('/approve')).length;
+
+describe('[TPG6F05-02] 세션 확인 · 창 · 연속 클릭', () => {
+  it('[BH-approvals-112] /auth/me가 실패하면 처리 요청을 보내지 않고 알린다(통신 · 5xx)', async () => {
+    const { f } = await open('/approvals', 'tda', q());
+    fireEvent.click(await screen.findByRole('button', { name: '승인' }));
+    f.queue.me = ['network'];
+    fireEvent.click($('#mo-apr .btn.primary')!);
+    await waitFor(() => expect(toastText()).toContain('로그인 상태를 확인하지 못해 처리하지 않았습니다'));
+    f.queue.me = [{ status: 500, body: { code: 'INTERNAL', message: 'x' } }];
+    fireEvent.click($('#mo-apr .btn.primary')!);
+    await settle();
+    expect(aprSent(f)).toBe(0);
+  });
+  it('[BH-approvals-112] 세션 확인을 기다리는 동안 Esc로 창을 닫으면 요청이 나가지 않는다', async () => {
+    const { f } = await open('/approvals', 'tda', q());
+    fireEvent.click(await screen.findByRole('button', { name: '승인' }));
+    const w = later();
+    f.queue.me = [w.p];
+    fireEvent.click($('#mo-apr .btn.primary')!);
+    fireEvent.keyDown($('#mo-apr')!, { key: 'Escape' });
+    await waitFor(() => expect($('#mo-apr')).toBeNull());
+    w.go({ status: 200, body: meOf('tda') });
+    await settle();
+    expect(aprSent(f)).toBe(0);
+  });
+  it('[BH-approvals-112] 연속 클릭에도 세션 확인 · 처리 요청은 한 번', async () => {
+    const { f } = await open('/approvals', 'tda', q());
+    fireEvent.click(await screen.findByRole('button', { name: '승인' }));
+    const before = f.sent.filter((s) => s.url.includes('/auth/me')).length;
+    const b = $('#mo-apr .btn.primary')!;
+    fireEvent.click(b);
+    fireEvent.click(b);
+    await waitFor(() => expect(aprSent(f)).toBe(1));
+    await settle();
+    expect(aprSent(f)).toBe(1);
+    expect(f.sent.filter((s) => s.url.includes('/auth/me')).length - before).toBe(1);
+  });
+});
+
+describe('[TPG6F05-03] 반려 표시 직전 확인', () => {
+  const markOpen = (k: string, why: string) => {
+    fireEvent.click($(`[data-rej="${k}"]`)!);
+    fireEvent.change($('#rej-in')!, { target: { value: why } });
+    fireEvent.keyDown($('#rej-in')!, { key: 'Enter' });
+  };
+  it('[BH-approvals-071] 상세 조회가 403 · 통신 실패면 표시하지 않고 알린다', async () => {
+    const { f } = await open('/approvals', 'tda', q());
+    await waitFor(() => expect($('[data-rej="k1"]')).not.toBeNull());
+    f.queue.get = [FORBIDDEN];
+    markOpen('k1', '사유');
+    await waitFor(() => expect(toastText()).toContain('문서 상태를 확인하지 못해 반려 표시하지 않았습니다'));
+    expect($('[data-unrej]')).toBeNull();
+    f.queue.get = ['network'];
+    markOpen('k1', '사유');
+    await settle();
+    expect($('[data-unrej]')).toBeNull();
+    expect(sessionStorage.length).toBe(0);
+  });
+  it('[BH-approvals-071] 연달아 두 항목을 표시해도(응답이 늦게 와도) 앞 표시가 남는다', async () => {
+    const { f } = await open('/approvals', 'tda', q());
+    await waitFor(() => expect($('[data-rej="k1"]')).not.toBeNull());
+    const a = later();
+    const b = later();
+    f.queue.get = [a.p, b.p];
+    markOpen('k1', '하나');
+    markOpen('k2', '둘');
+    const body = { status: 200, body: f.docs[0]!.doc };
+    b.go(body);
+    a.go(body);
+    await waitFor(() => expect($('[data-unrej="k1"]')).not.toBeNull());
+    await waitFor(() => expect($('[data-unrej="k2"]')).not.toBeNull());
+    expect(JSON.parse(sessionStorage.getItem(sessionStorage.key(0)!)!).m).toEqual({ k1: '하나', k2: '둘' });
+  });
+  it('[BH-approvals-071] 문서를 바꾼 뒤 온 옛 응답은 버린다 · 그 항목이 이미 반려됐으면 표시하지 않는다', async () => {
+    const B2 = doc({ id: 'REQ-2026-0011', title: '계좌 용어', myTurn: true, actions: { ...DECIDE }, createdAt: '2026-12-06T01:00:00.000Z' });
+    const { f } = await open('/approvals?sel=REQ-2026-0016', 'tda', [...q(), { doc: B2, boxes: ['queue'] }]);
+    await waitFor(() => expect($('#pn-doc h2')?.textContent).toBe('고객 단어 신청'));
+    await waitFor(() => expect($('[data-rej="k1"]')).not.toBeNull());
+    const a = later();
+    f.queue.get = [a.p];
+    markOpen('k1', '옛 문서');
+    fireEvent.click($('#rows tr[data-id="REQ-2026-0011"]')!);
+    await waitFor(() => expect($('#pn-doc h2')?.textContent).toBe('계좌 용어'));
+    a.go({ status: 200, body: f.docs[0]!.doc });
+    await settle();
+    expect(Object.keys(sessionStorage).map((k) => `${k}=${sessionStorage.getItem(k)}`)).toEqual([]);
+    expect($('[data-unrej]')).toBeNull();
+    // 같은 문서 — 다른 결재자가 그 항목을 먼저 반려했다
+    f.docs[1]!.doc.items = f.docs[1]!.doc.items.map((it) => (it.key === 'k1' ? { ...it, status: 'rejected', rejectWhy: '먼저' } : it));
+    f.docs[1]!.doc.rev = 2;
+    markOpen('k1', '늦음');
+    await waitFor(() => expect(toastText()).toContain('지금 역할로는 이 문서의 항목을 반려할 수 없습니다'));
+    expect($('[data-unrej]')).toBeNull();
+  });
+});
+
+describe('[TPG6F05-04] 자기 승인으로 붙는 최종 단계', () => {
+  const DA1 = modelDoc({ id: 'AP-2026-0040', step: 'da', req: 'tmulti', myTurn: true, line: { policyVer: 1, steps: ['da'], systemCode: 'ERP' }, actions: { ...DECIDE, rejectItems: false }, linkedReqs: [LINK('REQ-2026-0090', 'da')] });
+  it('[BH-approvals-095][R-02] 결재선이 DA 한 단계인 모델 문서 + 진행 중 연결 신청 — 자기 승인은 막지 않는다(최종 단계가 붙어 확정이 아니다), 남의 승인은 막는다', () => {
+    expect(confirmsModel(DA1, true)).toBe(false);
+    expect(confirmsModel(DA1, false)).toBe(true);
+    expect(confirmsModel({ ...DA1, line: { ...DA1.line, steps: ['da', 'final'] } }, false)).toBe(false);
+    const mine = footView(DA1, meOf('tmulti'), '2026-12-08', {}).right;
+    expect(mine).toMatchObject({ kind: 'decide', self: true, approve: '자기 승인' });
+    expect(footView({ ...DA1, req: 'tmod' }, meOf('tda'), '2026-12-08', {}).right.kind).toBe('blocked');
+  });
+  it('[BH-approvals-102][BH-approvals-103] 그 자기 승인 창에는 확인 체크가 있고, 체크하면 승인 요청이 나간다', async () => {
+    const { a } = await openModel('tmulti', DA1 as never);
+    fireEvent.click(await screen.findByRole('button', { name: '자기 승인' }));
+    fireEvent.change($('#self-why')!, { target: { value: '급함' } });
+    fireEvent.click($('#mo-self .btn.primary')!);
+    await waitFor(() => expect(toastText()).toContain('진행 중인 연결 용어 신청을 확인했다고 표시해야 승인할 수 있습니다'));
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click($('#mo-self .btn.primary')!);
+    await waitFor(() => expect(sentOf(a, 'POST', '/api/v1/approvals/AP-2026-0040/approve').length).toBe(1));
+  });
+});
+
+describe('[TPG6F05-05][TPG6F05-06] 검사 요청 · 응답', () => {
+  it('[BH-approvals-079] 코드 신청 — 코드값 · 적용 범위 · 대상 시스템을 검사 계약 모양으로 싣는다', () => {
+    const c = item({ key: 'c1', name: '상태코드', abbr: 'STAT_CD', kind: 'code', after: { name: '상태코드', abbr: 'STAT_CD', scope: ' system ', targetSystem: ' ERP ', values: [{ value: ' 01 ', meaning: ' 정상 ' }, { value: '02' }, { nope: 1 }] } });
+    expect(toCheckItem(c)).toEqual({ key: 'c1', kind: 'code', op: 'add', name: '상태코드', abbr: 'STAT_CD', codeScope: 'system', sys: 'ERP', vals: [{ v: '01', nm: '정상' }, { v: '02', nm: '' }] });
+    // 코드가 아닌 종류에는 싣지 않는다
+    expect(toCheckItem(item({ key: 'w', name: '단어', after: { scope: 'system', values: [{ value: '1' }] } }))).toEqual({ key: 'w', kind: 'word', op: 'add', name: '단어', abbr: '' });
+  });
+  it('[BH-approvals-046][BH-approvals-079] 응답에 없는 항목은 ‘통과’가 아니다 — 행은 ‘검사 결과 없음’, 요약 줄에 ‘검사 통과’를 쓰지 않는다', async () => {
+    expect(toItemChecks(A, new Set(), { policyVer: 3, blocking: false, results: [{ key: 'k1', problems: [] }] } as never)!.map((r) => r.missing)).toEqual([false, true, true]);
+    await open('/approvals', 'tda', q(), [checkOk([])]);
+    await waitFor(() => expect($('.sumline')?.textContent).toContain('검사 결과 없음'));
+    expect($('.sumline')?.textContent).not.toContain('검사 통과');
+    tab('check');
+    const tds = [...document.querySelectorAll('#dp-check tbody tr')].map((tr) => tr.querySelectorAll('td')[2]!.textContent);
+    expect(tds).toEqual(['검사 결과 없음', '검사 결과 없음', '검사 결과 없음']);
+    expect($('#dp-check')?.textContent).not.toContain('통과');
+  });
+});
+
+describe('[TPG6F05-10] 표준 맞추기 띠 — 문서 영역 기준 편집 권한', () => {
+  const T = doc({ ...A, id: 'REQ-2026-0050', step: 'done', req: 'tmod', area: AREA, myTurn: false, actions: NONE, items: [{ ...T1, status: 'applied' }] });
+  it('[BH-approvals-163] 그 영역의 시스템을 맡지 않은 모델러 · 영역을 읽지 못한 계정에는 띠를 보이지 않는다', async () => {
+    await open('/approvals?box=mine&doc=REQ-2026-0050', 'tmod', [{ doc: T, boxes: ['mine'] }], [], { area: [{ status: 200, body: { id: AREA, name: '다른 시스템 영역', systemCode: 'HRM' } }] });
+    await waitFor(() => expect(panelText()).toContain('고객 단어 신청'));
+    await settle();
+    expect(panelText()).not.toContain('승인된 용어를 모델에 반영하세요.');
+    cleanup();
+    await open('/approvals?box=mine&doc=REQ-2026-0050', 'tmod', [{ doc: T, boxes: ['mine'] }], [], { area: [FORBIDDEN] });
+    await waitFor(() => expect(panelText()).toContain('고객 단어 신청'));
+    await settle();
+    expect(panelText()).not.toContain('승인된 용어를 모델에 반영하세요.');
   });
 });

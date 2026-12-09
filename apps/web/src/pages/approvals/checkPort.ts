@@ -16,6 +16,8 @@ export interface ItemCheck {
   problems: string[];
   /** 경고(노랑, BH-approvals-082) */
   warns: string[];
+  /** 검사를 요청했는데 응답에 이 항목이 없다 — 통과가 아니다(TPG6F05-06) */
+  missing: boolean;
 }
 type CheckIn = DictCheckRequest['items'][number];
 
@@ -39,6 +41,18 @@ export function toCheckItem(it: ApprovalItem): CheckIn {
   const forbid = strs(a.forbidden);
   if (forbid) o.forbid = forbid;
   if (typeof a.isFormat === 'boolean') o.isFormat = a.isFormat;
+  if (it.kind === 'code') {
+    // 코드: 적용 범위 · 대상 시스템 · 코드값(저장과 같은 정규화 — 앞뒤 공백 정리). 빠지면 ‘코드값이 없음’ 같은 틀린 막음이 나온다(TPG6F05-05)
+    const scope = str(a.scope)?.trim();
+    if (scope === 'common' || scope === 'system') o.codeScope = scope;
+    const sys = str(a.targetSystem)?.trim();
+    if (sys) o.sys = sys;
+    if (Array.isArray(a.values)) {
+      o.vals = a.values
+        .filter((v): v is { value: string; meaning?: unknown } => !!v && typeof v === 'object' && typeof (v as { value?: unknown }).value === 'string')
+        .map((v) => ({ v: v.value.trim(), nm: typeof v.meaning === 'string' ? v.meaning.trim() : '' }));
+    }
+  }
   return o;
 }
 
@@ -52,8 +66,9 @@ export function toItemChecks(d: Pick<ApprovalDetail, 'items'>, rejected: Readonl
   if (!res) return null;
   const by = problemsByKey(res);
   return d.items.map((it) => {
-    const ps = it.status === 'rejected' || rejected.has(it.key) ? [] : (by[it.key] ?? []);
-    return { problems: blocking(ps).map((p) => p.msg), warns: warnings(ps).map((p) => p.msg) };
+    const skip = it.status === 'rejected' || rejected.has(it.key);
+    const ps = skip ? [] : (by[it.key] ?? []);
+    return { problems: blocking(ps).map((p) => p.msg), warns: warnings(ps).map((p) => p.msg), missing: !skip && !(it.key in by) };
   });
 }
 
