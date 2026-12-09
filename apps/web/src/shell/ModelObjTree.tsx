@@ -6,7 +6,7 @@
  *   흐린 항목은 눌러도 메뉴를 닫지 않고(목업 3392) 이유를 토스트로 알린다(D-070 2).
  * - 명령은 먼저 화면에(sendTree) — 받지 않으면 이 탭에 한 번 쓰는 표를 남기고 모델 화면으로(BH-model-417).
  */
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { canUser } from '@neodb/rules';
 import { useMeData, useToday } from '../context';
@@ -28,6 +28,16 @@ export function ModelObjTree({ data }: { data: TreeData }) {
   const [menu, setMenu] = useState<{ row: Row; x: number; y: number } | null>(null);
   const [pick, setPick] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
+  const ctxEl = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  // 메뉴는 화면 안에 — 오른쪽 · 아래로 넘치면 당기고 위로 연다(목업 app.js 3394)
+  useLayoutEffect(() => {
+    const el = ctxEl.current;
+    if (!el || !menu) return;
+    const w = el.offsetWidth,
+      h = el.offsetHeight;
+    setPos({ x: Math.max(8, Math.min(menu.x, innerWidth - w - 8)), y: menu.y + h > innerHeight - 8 ? Math.max(8, menu.y - h - 4) : menu.y });
+  }, [menu]);
 
   const rows = treeRows(data, open);
   // 캔버스 선택 → 트리 선택 표시(트리에서 고른 속성 · 관계 · 용어 행은 유지 — BH-model-391)
@@ -208,7 +218,7 @@ export function ModelObjTree({ data }: { data: TreeData }) {
         );
       })}
       {menu && (
-        <div className="tctx" id="tr-ctx" role="menu" style={{ position: 'fixed', left: menu.x, top: menu.y }} onKeyDown={(ev) => ev.key === 'Escape' && setMenu(null)}>
+        <div className="tctx" id="tr-ctx" ref={ctxEl} role="menu" style={{ position: 'fixed', left: pos?.x ?? menu.x, top: pos?.y ?? menu.y }} onKeyDown={(ev) => ev.key === 'Escape' && setMenu(null)}>
           {menuOf(data, menu.row).map((it) => (
             <button
               key={it.id}
