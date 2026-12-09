@@ -1,18 +1,36 @@
-// 엔터티 패널 ‘제약 · 인덱스’ 탭(물리 · 통합 — BH-model-291 · 292 · PH-R03) — 이름은 namesFor(명명 템플릿). 직접 추가 인덱스 · UK 추가는 계약에 칸이 없어 두지 않는다
+// 엔터티 패널 ‘제약 · 인덱스’ 탭(물리 · 통합 — BH-model-291 · 292 · 293 · PH-R03 — 목업 consRows 1179 ~ 1190 · ix-add 1242) — 이름은 namesFor(명명 템플릿).
+// 직접 추가 인덱스 = model-doc EntitySnap.ix(602m) — [+ 인덱스]는 ‘<테이블>_IX9n’ 이름으로 둘째 컬럼(없으면 첫 컬럼) 한 줄을 더한다. UK 추가는 계약에 칸이 없어 두지 않는다.
+import { Link } from 'react-router';
 import type { EntitySnap } from '@neodb/model-doc';
+import * as ed from '../edits';
 import type { ModelCtx } from '../registry';
 import { consOf } from '../phys/physView';
 import { usePhysCtx } from '../phys/usePhys';
 
+/** 다음 직접 추가 인덱스 이름(목업 1242 — 90부터) */
+export const nextIxName = (e: EntitySnap): string => `${e.phys}_IX${String(90 + (e.ix?.length ?? 0)).padStart(2, '0')}`;
+
 export function ConstraintTab({ ctx, entity }: { ctx: ModelCtx; entity: EntitySnap }) {
   const pc = usePhysCtx(ctx);
   const c = consOf(ctx.items, entity, pc);
+  const ro = ctx.access.state !== 'show' || !!entity.ref;
   if (c.warn)
     return (
       <div className="banner warning" id="cons-warn">
         <div>{c.warn}</div>
       </div>
     );
+  const colName = (id: string) => {
+    const a = entity.attrs.find((x) => x.id === id);
+    return a ? a.phys || a.name : id;
+  };
+  const addIx = () => {
+    if (ro || !ctx.actions.guard()) return;
+    const col = entity.attrs[1] ?? entity.attrs[0];
+    if (!col) return ctx.actions.toast('인덱스를 걸 컬럼이 없습니다 — 컬럼을 먼저 추가하세요', 'info');
+    ed.setEntityIx(ctx.doc, entity.id, [...(entity.ix ?? []), { n: nextIxName(entity), c: [col.id] }]);
+    ctx.actions.edited('인덱스를 추가했습니다 · 이름은 명명 템플릿을 따릅니다');
+  };
   return (
     <>
       <table className="tbl" id="cons">
@@ -35,11 +53,32 @@ export function ConstraintTab({ ctx, entity }: { ctx: ModelCtx; entity: EntitySn
               <td className={r.cols === '—' ? 'caption' : 'mono faint'}>{r.note}</td>
             </tr>
           ))}
+          {(entity.ix ?? []).map((x) => (
+            <tr key={`ix-${x.n}`} data-kind="IX">
+              <td>
+                <span className="badge">IX</span>
+              </td>
+              <td className="mono">{x.n}</td>
+              <td className="mono">{x.c.map(colName).join(', ')}</td>
+              <td className="faint">직접 추가</td>
+            </tr>
+          ))}
         </tbody>
       </table>
       <div className="flex u-mt-8">
+        {!ro && (
+          <button type="button" className="btn sm" id="ix-add" onClick={addIx}>
+            + 인덱스
+          </button>
+        )}
         <span className="grow" />
-        <span className="caption muted">이름은 명명 템플릿을 따릅니다</span>
+        <span className="caption muted">
+          이름은{' '}
+          <Link to="/settings#sys" aria-label="이름은 명명 템플릿을 따릅니다">
+            명명 템플릿
+          </Link>
+          을 따릅니다
+        </span>
       </div>
     </>
   );

@@ -168,11 +168,15 @@ describe('표 보기 — 열 · 찾기 · 거르기 · 300행', () => {
     await waitFor(() => expect($('#grid tr.none')!.textContent).toContain('조건에 맞는 속성이 없습니다.'));
     fireEvent.click(screen.getByRole('button', { name: '거르기 해제' }));
     await waitFor(() => expect($$('#grid tbody tr[data-a]').length).toBe(5));
+    // G6F08: 거르기 칩은 모두 누를 수 있다(목업 1567) — 미준수 = 문서 표시 · 판정이 comb · unreg인 속성
     const bad = $('#grid [data-gf="bad"]')!;
-    expect(bad.getAttribute('aria-disabled')).toBe('true');
+    expect(bad.getAttribute('aria-disabled')).toBeNull();
     fireEvent.click(bad);
-    expect(toasts()).toContain('표준 판정 · 보안 · 비대상 칸이 아직 없어 거를 수 없습니다');
-    expect($$('#grid tbody tr[data-a]').length).toBe(5);
+    expect(bad.getAttribute('aria-pressed')).toBe('true');
+    // 시험 문서에는 표준 표시가 없고 판정 응답도 없어 맞는 행이 없다 — 없음 안내 + [거르기 해제]로 전체 5행
+    await waitFor(() => expect($('#grid tr.none')!.textContent).toContain('조건에 맞는 속성이 없습니다.'));
+    fireEvent.click(screen.getByRole('button', { name: '거르기 해제' }));
+    await waitFor(() => expect($$('#grid tbody tr[data-a]').length).toBe(5));
   });
   it('[BH-model-375][PN-31G] 300 엔터티 — 300행만 · [다음 300개 보기] · 남은 수 · 누르면 300행 더', async () => {
     await openC('/model?area=a1', 'tmod', { port: { seed: makePerfSnapshot(300, 0, 'a1') } });
@@ -228,7 +232,7 @@ describe('바꾸기 · 일괄 편집', () => {
     expect(($('#g-all') as HTMLInputElement).indeterminate).toBe(true);
     expect($('.gbulk .gscope')!.textContent).toBe('표시된 선택 2');
     expect($('.gbulk .gscope')!.title).toBe('고객.고객명, 주문.주문번호');
-    expect($('.gbulk select#g-std')).toBeNull();
+    expect($('.gbulk select#g-std')).toBeTruthy(); // G6F08: 일괄 ‘표준’(대상 · 비대상) 목록(목업 1575)
     fireEvent.click($('#g-apply')!);
     expect(toasts()).toContain('바꿀 항목을 고르세요');
     fireEvent.change($('#g-nn')!, { target: { value: '1' } });
@@ -352,7 +356,8 @@ describe('사전 탭(PN-32)', () => {
     await waitFor(() => expect(toasts()).toContain('‘배송일자’를 바구니에 담았습니다 · 바구니 1건'));
     expect(JSON.parse(localStorage.getItem(`neodb-basket-${meOf('tmod').id}`)!).items[0]).toMatchObject({ kind: 'term', op: 'add', name: '배송일자', from: '모델 인사관리' });
     fireEvent.click($('#dict-bk')!);
-    expect(toasts()).toContain('‘배송일자’은 이미 바구니에 있습니다');
+    // G6F08: 담기는 분해 문맥을 읽은 뒤(비동기) 안내한다
+    await waitFor(() => expect(toasts()).toContain('‘배송일자’은 이미 바구니에 있습니다'));
     expect(screen.getByRole('link', { name: '사전 엑셀 일괄' }).getAttribute('href')).toBe('/excel-import');
     expect($('#dict-wiz')!.getAttribute('href')).toBe('/term-wizard?area=a1&from=model');
     fireEvent.click(row('e:e-cust'));

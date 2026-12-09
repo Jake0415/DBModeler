@@ -1,11 +1,16 @@
 /**
- * 참조 엔터티(DG-R01 참조 몫 · T-P2-406c) — 노드 태그 ‘<원본 영역> · 참조’(180) · 선택하면 안내 띠 + [원본 열기](248).
- * 참조 해제(217)는 406 엔터티 지움 창이 ‘참조 해제’로 나온다. 원본 확정본 판 · [원본 v<m>로 갱신] · 참조 가져오기는 601 대기(다른 영역 확정본 조회 API 없음).
- * 문서 EntityRef에는 원본 판이 없어 태그에 v<n>을 쓰지 않는다.
+ * 참조 엔터티(DG-R01 참조 몫 · T-P2-406c · G6F08) — 노드 태그 ‘<원본 영역> v<n> · 참조’(180) · 선택하면 안내 띠 + [원본 열기](248).
+ * - 원본 판 = 문서 EntityRef.ver(602m). 원본 영역의 마지막 확정본(modelVersionsList.latestConfirmed — 601)이 더 새것이면
+ *   태그 ‘· 원본 v<m> 확정 — 갱신’ · 패널 띠 경고 + [원본 v<m>로 갱신](편집할 수 있을 때만 — 목업 panel 1225 · refreshRef 3215).
+ * - 갱신: collab 쓰기 검증이 참조 사본 고침을 막는다(model-doc validate ‘ref-modified’ — 보내면 탭이 읽기 전용이 됨). 서버 갱신 경로가 생길 때까지
+ *   [원본 v<m>로 갱신]은 이유 토스트만 띄운다(G6F08 보고 — 계약 공백). 이미 같은 판이면 목업 문구 ‘이미 원본 v<m> 확정본과 같습니다’.
+ * - 참조 해제(217)는 406 엔터티 지움 창이 ‘참조 해제’로 나온다.
  */
 import { Link } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
 import type { Area } from '@neodb/api-client';
-import type { EntitySnap } from '@neodb/model-doc';
+import type { AttrInput, EntityRef, EntitySnap } from '@neodb/model-doc';
+import { useApi } from '../../../context';
 import type { ModelCtx } from '../registry';
 import { useAreas } from '../../system/useCatalog';
 import { live } from '../relations/relStore';
@@ -15,14 +20,94 @@ export const selectedRef = (ctx: ModelCtx): EntitySnap | null => {
   return e?.ref ? e : null;
 };
 export const areaNameOf = (areas: Area[] | undefined, id: string) => areas?.find((a) => a.id === id)?.name ?? id;
+
+/** 원본 영역의 마지막 확정 판(없거나 못 읽으면 null) */
+export function useLatestConfirmed(area: string | null): number | null {
+  const api = useApi();
+  const q = useQuery({
+    queryKey: ['model-versions', area ?? ''],
+    enabled: !!area,
+    staleTime: 30_000,
+    queryFn: async () => {
+      const r = await api.call('modelVersionsList', { path: { areaId: area! } }).catch(() => null);
+      return r && r.ok ? r.data.latestConfirmed : null;
+    },
+  });
+  return q.data ?? null;
+}
+
+/** 새 확정본 판(참조 판보다 새것일 때만) */
+export const staleVer = (ref: EntityRef, latest: number | null): number | null => (latest !== null && (ref.ver ?? 0) < latest ? latest : null);
+
 /** 노드 머리 위 태그(180) — 원본 영역 이름은 catalog 영역 목록에서 */
 export function RefTag({ e }: { e: EntitySnap }) {
   const areas = useAreas(live.ctx?.system.code ?? null).data;
+  const latest = useLatestConfirmed(e.ref?.area ?? null);
   if (!e.ref) return null;
+  const st = staleVer(e.ref, latest);
   return (
-    <span className="rtag reft" title="원본 영역의 확정본을 조회 전용으로 가져온 참조">
-      {areaNameOf(areas, e.ref.area)} · 참조
+    <span className={`rtag reft${st ? ' stale' : ''}`} title={`${areaNameOf(areas, e.ref.area)}${e.ref.ver ? ` v${e.ref.ver}` : ''} 확정본을 조회 전용으로 가져온 참조`}>
+      {areaNameOf(areas, e.ref.area)}
+      {e.ref.ver ? ` v${e.ref.ver}` : ''} · 참조{st ? ` · 원본 v${st} 확정 — 갱신` : ''}
     </span>
+  );
+}
+
+const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : d);
+const numOrNull = (v: unknown): number | null => (typeof v === 'number' ? v : null);
+
+/** 원본 확정본 사본에서 그 엔터티(속성 포함) — 없으면 null */
+export function refSource(body: Record<string, unknown>, id: string): { name: string; phys: string; attrs: Array<AttrInput & { id: string }> } | null {
+  const ents = Array.isArray(body.entities) ? (body.entities as Array<Record<string, unknown>>) : [];
+  const e = ents.find((x) => x.id === id);
+  if (!e) return null;
+  const attrs = (Array.isArray(e.attrs) ? (e.attrs as Array<Record<string, unknown>>) : []).map((a) => ({
+    id: str(a.id), name: str(a.name), phys: str(a.phys), type: typeof a.type === 'string' ? a.type : null, len: numOrNull(a.len), scale: numOrNull(a.scale),
+    pk: a.pk === true, nn: a.nn === true, dom: typeof a.dom === 'string' ? a.dom : null, desc: str(a.desc),
+  }));
+  return { name: str(e.name), phys: str(e.phys), attrs };
+}
+
+/** 패널 안 참조 띠(248 · 249 — 목업 panel 1225 ~ 1227) */
+export const REF_UP_BLOCKED = '참조 사본은 이 영역에서 바꿀 수 없어 갱신하지 않았습니다 — 원본 열기로 새 확정본을 확인하세요';
+export function RefPanelBanner({ ctx, e }: { ctx: ModelCtx; e: EntitySnap }) {
+  const areas = useAreas(ctx.system.code).data;
+  const latest = useLatestConfirmed(e.ref?.area ?? null);
+  if (!e.ref) return null;
+  const ref = e.ref;
+  const src = areaNameOf(areas, ref.area);
+  const st = staleVer(ref, latest);
+  const canEdit = ctx.access.state === 'show';
+  const refresh = () => {
+    if (!ctx.actions.guard()) return;
+    if (latest === null || (ref.ver ?? 0) >= latest) return ctx.actions.toast(`이미 원본 v${latest ?? ref.ver ?? '?'} 확정본과 같습니다`, 'info');
+    ctx.actions.toast(REF_UP_BLOCKED, 'info');
+  };
+  return (
+    <div className={`banner${st ? ' warning' : ''} u-mb-12`} id="rp-ref">
+      <div className="grow">
+        <b>
+          {src} v{ref.ver ?? '?'} 확정본의 참조
+        </b>
+        입니다. 이 영역에서는 관계만 맺고, 수정은 원본 영역에서 합니다.
+        {st && (
+          <>
+            <br />
+            <b>원본 v{st} 확정본</b>이 나왔습니다 — 갱신하면 속성이 새 확정본으로 바뀝니다.
+          </>
+        )}
+        <div className="flex u-gap-8 u-mt-8">
+          <Link className="btn sm" to={`/model?area=${encodeURIComponent(ref.area)}&focus=${encodeURIComponent(ref.id)}`}>
+            원본 열기
+          </Link>
+          {st && canEdit && (
+            <button type="button" className="btn sm primary" id="ref-up" onClick={refresh}>
+              원본 v{st}로 갱신
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -34,7 +119,8 @@ export function RefBanner({ ctx }: { ctx: ModelCtx }) {
   return (
     <div className="banner info" id="ban-ref" style={{ display: 'flex' }}>
       <div className="grow">
-        {src} 확정본의 참조입니다. 이 영역에서는 관계만 맺고, 수정은 원본 영역에서 합니다.
+        {src}
+        {e.ref.ver ? ` v${e.ref.ver}` : ''} 확정본의 참조입니다. 이 영역에서는 관계만 맺고, 수정은 원본 영역에서 합니다.
       </div>
       <Link className="btn sm" id="ref-open" to={`/model?area=${encodeURIComponent(e.ref.area)}&focus=${encodeURIComponent(e.ref.id)}`}>
         원본 열기

@@ -1,0 +1,178 @@
+// T-P2-G6F08 순수 단위 — 표 보기 거르기 · 바꾸기 s=comb · 일괄 ‘표준’ · 엔터티 분류 · 미준수 수 · 속성 표 도메인 잠금 · PK 닿는 자식 · 표준 문장 ·
+// 사전 탭 거르기 · 새 용어 분해 · 도메인 데이터 타입 → 논리 약어 · 직접 인덱스 이름 · 참조 새 확정본 · 화면 값(docView) 선택 칸.
+import { describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
+import { addAttr, addEntity, addRelation, fromSnapshot, liveItems, setAttrStd, setEntityKeys, setEntityStd, transactAtomic, type LiveItems } from '@neodb/model-doc';
+import { gridPass, gridRows, replacePlan, bulkPlan, applySig, stdOf, NA_WHY } from '../src/pages/model/grid/gridModel';
+import { CLS_WORD, badCount, entityCls } from '../src/pages/model/panel/entityCls';
+import { DOM_LOCK_FK, DOM_LOCK_STD, domLock, pkReach, stdSentence } from '../src/pages/model/panel/AttrTab';
+import { nextIxName } from '../src/pages/model/panel/ConstraintTab';
+import { dictHit, termDraft, basketRowOf } from '../src/pages/model/dict/dictModel';
+import { logicalOf } from '../src/pages/model/dictPort';
+import { refSource, staleVer } from '../src/pages/model/refs/refs';
+import { createDocView } from '../src/pages/model/docView';
+import { sampleSnapshot } from './modelFixtures';
+
+const A = (id: string, name: string, o: Record<string, unknown> = {}) => ({ id, name, phys: name.toUpperCase(), type: 'V', len: 10, scale: null, pk: false, nn: false, dom: null, desc: '', ...o });
+function model(): Y.Doc {
+  const d = new Y.Doc();
+  transactAtomic(d, (w) => {
+    addEntity(w, { id: 'e-c', name: '고객', phys: 'CUST', attrs: [A('a-1', '고객번호', { pk: true, nn: true }), A('a-2', '고객명', { s: 'unreg' }), A('a-3', '비고', { s: 'na', naReason: '메모' })] });
+    addEntity(w, { id: 'e-o', name: '주문', phys: 'ORD', attrs: [A('a-4', '주문번호', { pk: true, nn: true }), A('a-5', '고객번호')] });
+    addEntity(w, { id: 'e-d', name: '주문상세', phys: 'ORD_DTL', attrs: [A('a-6', '주문번호', { pk: true, nn: true }), A('a-7', '고객번호', { pk: true, nn: true })] });
+    addRelation(w, { id: 'r-1', from: 'e-c', to: 'e-o', kind: 'id', name: '', card: '0n', opt: 'must', onDelete: 'none', fk: [{ child: 'a-5', parent: 'a-1' }] });
+    addRelation(w, { id: 'r-2', from: 'e-o', to: 'e-d', kind: 'id', name: '', card: '0n', opt: 'must', onDelete: 'none', fk: [{ child: 'a-6', parent: 'a-4' }, { child: 'a-7', parent: 'a-5' }] });
+  });
+  return d;
+}
+
+describe('표 보기 — 거르기 · 바꾸기 · 일괄 표준(BH-model-372 · 377 · 379 · 382 · PN-31G)', () => {
+  it('[BH-model-372] 미준수 = comb · unreg, 비대상 = na, 판정이 문서 표시보다 먼저 · 보안 칸 없음 = 맞는 행 없음', () => {
+    const items = liveItems(model());
+    const names = (f: 'bad' | 'na' | 'sec', judge?: ReadonlyMap<string, string>) => gridRows(items, { filter: f, find: '', layout: 'L', ...(judge ? { judge } : {}) }).map((r) => r.a.name);
+    expect(names('bad')).toEqual(['고객명']);
+    expect(names('na')).toEqual(['비고']);
+    expect(names('sec')).toEqual([]);
+    expect(names('bad', new Map([['a-4', 'comb'], ['a-2', 'ok']]))).toEqual(['주문번호']);
+    const a2 = items.entities[0]!.attrs[1]!;
+    expect(stdOf(a2)).toBe('unreg');
+    expect(gridPass(a2, 'all')).toBe(true);
+  });
+  it('[BH-model-377] 바꾸기 계획 — 바뀐 속성은 s = comb, 비대상은 그대로 na', () => {
+    const rows = gridRows(liveItems(model()), { filter: 'all', find: '', layout: 'L' });
+    const plan = replacePlan(rows, '비', '참');
+    expect(plan).toEqual([{ eid: 'e-c', aid: 'a-3', name: '참고', s: 'na' }]);
+    expect(replacePlan(rows, '고객', '회원').map((x) => x.s)).toEqual(['comb', 'comb', 'comb', 'comb']);
+    expect(replacePlan(rows, '', 'x')).toEqual([]);
+  });
+  it('[BH-model-379][BH-model-382][PN-31G] 일괄 ‘표준’ — 비대상은 사유가 있어야(목업 1613), 대상은 비대상이던 속성만 미등록으로', () => {
+    const items = liveItems(model());
+    expect(bulkPlan(['a-2'], items, { dom: '', nn: '', std: '', why: '' })).toEqual({ error: '바꿀 항목을 고르세요' });
+    expect(bulkPlan(['a-2'], items, { dom: '', nn: '', std: 'na', why: ' ' })).toEqual({ error: NA_WHY });
+    const na = bulkPlan(['a-2'], items, { dom: '', nn: '', std: 'na', why: ' 급여 ' });
+    expect('targets' in na && na.targets[0]!.patch).toEqual({ s: 'na', naReason: '급여' });
+    const back = bulkPlan(['a-2', 'a-3'], items, { dom: '', nn: '', std: 'in', why: '' });
+    expect('targets' in back && back.targets.map((t) => t.patch)).toEqual([{}, { s: 'unreg', naReason: '' }]);
+    expect(applySig(['b', 'a'], { dom: 'D', nn: '1', std: 'na', why: 'w' })).toBe('a,b|D|1|na|w');
+  });
+});
+
+describe('엔터티 분류 · 미준수(BH-model-175 · 176 · 220 · 244 · 246)', () => {
+  it('[BH-model-246] 분류 — 물리 접미 · 이름 끝말, 기본 M', () => {
+    expect(entityCls({ name: '고객', phys: 'CUST' })).toBe('M');
+    expect(entityCls({ name: '공통코드', phys: 'CMN_CD' })).toBe('K');
+    expect(entityCls({ name: '주문상세', phys: '' })).toBe('A');
+    expect(entityCls({ name: '변경이력', phys: 'CHG_H' })).toBe('H');
+    expect(entityCls({ name: '거래', phys: 'TRD_T' })).toBe('A');
+    expect(CLS_WORD.M).toBe('기본');
+  });
+  it('[BH-model-176][BH-model-244] 미준수 수 — comb · unreg만, 참조는 0, 판정이 있으면 판정', () => {
+    const items = liveItems(model());
+    expect(badCount(items.entities[0]!)).toBe(1);
+    expect(badCount(items.entities[0]!, new Map([['a-2', 'ok'], ['a-1', 'comb']]))).toBe(1);
+    expect(badCount({ ...items.entities[0]!, ref: { area: 'x', id: 'y' } })).toBe(0);
+  });
+});
+
+describe('속성 표 · 상세(BH-model-262 · 263 · 276 · 167)', () => {
+  it('[BH-model-263] 도메인 잠금 — FK · 표준 용어(ok · req)', () => {
+    const a = liveItems(model()).entities[0]!.attrs[0]!;
+    expect(domLock(a, true, undefined)).toBe(DOM_LOCK_FK);
+    expect(domLock(a, false, 'ok')).toBe(DOM_LOCK_STD);
+    expect(domLock(a, false, 'req')).toBe(DOM_LOCK_STD);
+    expect(domLock(a, false, 'unreg')).toBeNull();
+  });
+  it('[BH-model-262][BH-model-167] PK가 닿는 자식 FK — 식별 관계면 손자까지', () => {
+    expect(pkReach(liveItems(model()), 'e-c', 'a-1')).toEqual([{ eid: 'e-o', aid: 'a-5' }]);
+    // 자식 FK(a-5)가 식별 관계(r-1)라 PK가 아니어도 — 이 문서에서는 a-5는 일반 속성이라 손자까지 내려가지 않는다
+    const d = model();
+    transactAtomic(d, (w) => ((w.getMap('entities').get('e-o') as Y.Map<unknown>).get('attrs') as Y.Map<Y.Map<unknown>>).get('a-5')!.set('pk', true));
+    expect(pkReach(liveItems(d), 'e-c', 'a-1')).toEqual([{ eid: 'e-o', aid: 'a-5' }, { eid: 'e-d', aid: 'a-7' }]);
+  });
+  it('[BH-model-276] 표준 상태 문장(목업 agDetail 1038)', () => {
+    const a = liveItems(model()).entities[0]!.attrs[2]!;
+    expect(stdSentence(a, 'ok')).toBe('사전의 표준 용어와 같습니다');
+    expect(stdSentence(a, 'na')).toBe('표준 비대상 — 메모');
+    expect(stdSentence({ ...a, exReason: '사유' }, 'ex')).toBe('예외 — 사유');
+    expect(stdSentence(a, 'ex')).toBe('예외 — 사유 없음');
+    expect(stdSentence(a, 'comb')).toContain('단어를 조합하면');
+    expect(stdSentence(a, 'unreg')).toContain('사전에 없는 단어');
+    expect(stdSentence(a, 'req')).toBe('용어 신청 중');
+    expect(stdSentence(a, undefined)).toBe('');
+  });
+  it('[BH-model-293] 직접 인덱스 이름 — <테이블>_IX90부터', () => {
+    const e = liveItems(model()).entities[0]!;
+    expect(nextIxName(e)).toBe('CUST_IX90');
+    expect(nextIxName({ ...e, ix: [{ n: 'CUST_IX90', c: ['a-1'] }] })).toBe('CUST_IX91');
+  });
+});
+
+describe('사전 탭(BH-model-071 · 076 · 084)', () => {
+  it('[BH-model-071] 검색은 용어명 · 약어(대문자)로만', () => {
+    expect(dictHit({ name: '고객번호', abbr: 'CUST_NO' }, '번호')).toBe(true);
+    expect(dictHit({ name: '경도', abbr: 'LOT' }, '번호')).toBe(false);
+    expect(dictHit({ name: '경도', abbr: 'LOT' }, 'lo')).toBe(true);
+    expect(dictHit({ name: '경도', abbr: 'LOT' }, '')).toBe(true);
+  });
+  it('[BH-model-076][BH-model-178] 도메인 데이터 타입 → 논리 약어', () => {
+    expect(logicalOf('NUMERIC')).toBe('N');
+    expect(logicalOf('varchar')).toBe('V');
+    expect(logicalOf('CHAR')).toBe('C');
+    expect(logicalOf('XML')).toBe('XML');
+    expect(logicalOf(null)).toBeNull();
+  });
+  it('[BH-model-084] 새 용어 분해 — 문맥이 없으면 약어 없이 명V100, 바구니 줄에 약어 · 도메인', () => {
+    expect(termDraft('고객관리명', null)).toEqual({ abbr: '', dom: '명V100', unknown: [] });
+    const row = basketRowOf('고객관리명', '영역', '고객', { abbr: 'CUST_MNG_NM', dom: '명V100' });
+    expect(row).toMatchObject({ kind: 'term', op: 'add', name: '고객관리명', abbr: 'CUST_MNG_NM', dom: '명V100', from: '모델 영역 › 고객' });
+    expect(basketRowOf('x', '영역', null)).not.toHaveProperty('abbr');
+  });
+  it('[BH-model-084] 새 용어 분해 — 사전 단어로 약어 · 분류어 도메인, 모르는 단어는 약어 비움', () => {
+    const w = (name: string, abbr: string) => ({ kind: 'word', id: name, name, abbr, ver: 1, status: 'active' });
+    const ctx = { dict: [w('고객', 'CUST'), w('관리', 'MNG'), w('명', 'NM'), w('일자', 'DT')], open: [], policy: { naming: { sep: '_' } } } as never;
+    expect(termDraft('고객관리명', ctx)).toEqual({ abbr: 'CUST_MNG_NM', dom: '명V100', unknown: [] });
+    expect(termDraft('고객일자', ctx)).toEqual({ abbr: 'CUST_DT', dom: '연월일C8', unknown: [] });
+    expect(termDraft('고객쀍', ctx)).toEqual({ abbr: '', dom: '명V100', unknown: ['쀍'] });
+  });
+});
+
+describe('참조 엔터티(BH-model-180 · 248 · 249)', () => {
+  it('[BH-model-180][BH-model-248] 새 확정본 판 — 참조 판보다 새것일 때만', () => {
+    expect(staleVer({ area: 'a', id: 'e', ver: 1 }, 2)).toBe(2);
+    expect(staleVer({ area: 'a', id: 'e', ver: 2 }, 2)).toBeNull();
+    expect(staleVer({ area: 'a', id: 'e' }, 1)).toBe(1);
+    expect(staleVer({ area: 'a', id: 'e', ver: 1 }, null)).toBeNull();
+  });
+  it('[BH-model-249] 원본 사본에서 그 엔터티 읽기', () => {
+    const body = { entities: [{ id: 'e', name: '공통코드', phys: 'CMN_CD', attrs: [{ id: 'a', name: '코드', phys: 'CD', type: 'V', len: 10, scale: null, pk: true, nn: true, dom: null, desc: '' }] }] };
+    expect(refSource(body, 'e')).toMatchObject({ name: '공통코드', phys: 'CMN_CD', attrs: [{ id: 'a', name: '코드', pk: true, type: 'V', len: 10 }] });
+    expect(refSource(body, 'x')).toBeNull();
+    expect(refSource({}, 'e')).toBeNull();
+  });
+});
+
+describe('화면 값(docView) — model-doc 선택 칸(G6F08 근본 원인)', () => {
+  it('[BH-model-251][BH-model-250][BH-model-289][BH-model-291] s · cand · 기본값 · reqDoc · ix · ref.ver가 liveItems와 같게', () => {
+    const d = fromSnapshot(sampleSnapshot());
+    transactAtomic(d, (w) => {
+      addEntity(w, { id: 'e-r', name: '참조', phys: 'REF', ref: { area: 'ar', id: 'x', ver: 3 }, attrs: [] });
+      const ent = liveItems(w).entities[0]!;
+      const a = ent.attrs[0]!;
+      setAttrStd(w, ent.id, a.id, { s: 'comb', cand: true, exReason: '사유' });
+      (((w.getMap('entities').get(ent.id) as Y.Map<unknown>).get('attrs') as Y.Map<Y.Map<unknown>>).get(a.id)!).set('defaultValue', "'N'");
+      setEntityStd(w, ent.id, { reqDoc: 'AP-1' });
+      setEntityKeys(w, ent.id, { ix: [{ n: 'X_IX90', c: [a.id] }] });
+      addAttr(w, ent.id, { id: 'a-new', name: '새', phys: 'NEW', s: 'na', naReason: '메모' });
+    });
+    const v = createDocView(d);
+    const got: LiveItems = v.get();
+    const want = liveItems(d);
+    expect(got.entities).toEqual(want.entities);
+    const e0 = got.entities[0]!;
+    expect(e0.reqDoc).toBe('AP-1');
+    expect(e0.ix).toEqual([{ n: 'X_IX90', c: [e0.attrs[0]!.id] }]);
+    expect(e0.attrs[0]).toMatchObject({ s: 'comb', cand: true, defaultValue: "'N'" });
+    expect(got.entities.find((x) => x.id === 'e-r')!.ref).toEqual({ area: 'ar', id: 'x', ver: 3 });
+    v.destroy();
+  });
+});

@@ -28,8 +28,8 @@ function Band({ ctx, e, a, kind, close }: { ctx: ModelCtx; e: EntitySnap; a: Att
           <ul className="ag-imp">
             {kids.map((k) => (
               <li key={k.ent.id + k.attr.id}>
-                {k.ent.name}.{k.attr.name}
-                {k.attr.pk ? ' — 자식 식별자(PK)로 남음' : ''}
+                {k.ent.name}.{k.attr.name} <span className="mono faint">{k.attr.phys}</span>{' '}
+                <span className="faint">→ {k.attr.pk ? '자식 식별자(PK)로 남음' : '일반 속성으로 남음'}</span>
               </li>
             ))}
           </ul>

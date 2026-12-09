@@ -420,7 +420,7 @@ export function useModelG(d: GDeps) {
           <span className="caption muted">다른 업무 영역의 엔터티를 끌어 놓으면 참조로 가져옵니다</span>
         </div>
       )}
-      {grid && <AttrGrid items={items} layout={d.layout} doc={d.doc} api={d.api} canEdit={canEdit} guard={() => L.current.guard()} toast={(t, ty) => L.current.toast(t, ty)} edited={(t) => L.current.edited(t)} onClose={closeGrid} />}
+      {grid && <AttrGrid items={items} layout={d.layout} doc={d.doc} api={d.api} canEdit={canEdit} guard={() => L.current.guard()} toast={(t, ty) => L.current.toast(t, ty)} edited={(t) => L.current.edited(t)} onClose={closeGrid} areaId={d.area.id} ver={d.area.version.ver} />}
       {ask && (
         <ViewPop ask={ask} items={items} viewId={viewId} selected={d.selected} doc={d.doc} uid={d.me.id} guard={() => L.current.guard()} toast={(t, ty) => L.current.toast(t, ty)} edited={(t) => L.current.edited(t)} setView={setView} onClose={() => setAsk(null)} />
       )}

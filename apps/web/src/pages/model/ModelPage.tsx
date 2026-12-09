@@ -33,7 +33,7 @@ import { readCvDensity, type LodSel } from './canvas/lod';
 import { LOCAL, collabPort, memoryPort, sessionName, type ModelSession, type Participant } from './collabPort';
 import { DeleteEntityDialog } from './DeleteEntityDialog';
 import { createAttrQueue, type AttrJob } from './attrQueue';
-import { activeTerm, domainOfTerm, searchDict, type DomainType } from './dictPort';
+import { activeTerm, domainOfTerm, pendingEntityTerm, searchDict, type DomainType } from './dictPort';
 import { PhysPreviewOn } from './dict/physPreview';
 import { createDocView, type DocView } from './docView';
 import * as ed from './edits';
@@ -72,6 +72,8 @@ import { markHidden } from '../model-confirm/hiddenGate';
 import { useModelG, useViewState } from './views/useModelG';
 import { itemsInView } from './views/viewModel';
 import { liveItems } from '@neodb/model-doc';
+import { openDictTab } from '../../shell/treeCmdBus';
+import { pkReach } from './panel/AttrTab';
 import { attachKeep, type Keeper } from './recover/keep';
 import { LeaveGuard } from './recover/leave';
 import { useRecoverBand } from './recover/RecoverBand';
@@ -553,6 +555,12 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     if (selected !== eid) select(eid);
     setAttrEdit({ eid, aid: null });
   };
+  // G6F08 BH-model-161: 캔버스에서 Enter · Alt+Enter · Insert로 속성 입력 행을 열면 왼쪽 열 사전 탭도 연다(초점은 입력 칸에 그대로).
+  // 트리 메뉴 · 속성 표에서 열 때는 트리를 그대로 둔다(그 목록에서 하던 일을 잃지 않게)
+  const startAttrKey = (eid: string) => {
+    startAttr(eid);
+    openDictTab(null, false);
+  };
   const askDelete = (id: string) => {
     if (!guard()) return;
     setDelAsk(id);
@@ -962,12 +970,38 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
           }
           const d = dt === 'clear' ? null : dt;
           const dtv = dt === 'clear' ? { type: null, len: null, scale: null } : d ? { type: d.type, len: d.len, scale: d.scale } : {};
-          const typed = t ? { phys: t.abbr, dom: t.domainName, ...dtv } : {};
-          if (aid === null) ed.addAttribute(doc, eid, { name, phys: '', dom: null, ...typed, pk, nn: pk });
-          else ed.setAttr(doc, eid, aid, { name, ...typed });
+          // G6F08(목업 commitAttr 1689 ~ 1696): 용어 = 표준 표시 s ok · term, 용어 없는 입력 = 미등록(unreg).
+          // FK는 이름 · 물리명만 새 용어 것 — 타입 · 도메인 · 부모 키 짝은 부모를 따른다(166). PK의 물리명 · 타입이 바뀌면 자식 FK도 맞춘다(167)
+          const cur = L().items;
+          const isFk = aid !== null && cur.relations.some((r) => r.to === eid && r.fk.some((f) => f.child === aid));
+          const mark: ed.AttrPatch = t ? { s: 'ok', term: t.id } : { s: 'unreg' };
+          const typed: ed.AttrPatch = t ? { phys: t.abbr, ...(isFk ? {} : { dom: t.domainName ?? undefined, ...dtv }) } : {};
+          const old = aid === null ? null : (cur.entities.find((x) => x.id === eid)?.attrs.find((x) => x.id === aid) ?? null);
+          if (aid === null) ed.addAttribute(doc, eid, { name, phys: '', dom: null, ...typed, ...mark, pk, nn: pk } as Parameters<typeof ed.addAttribute>[2]);
+          else ed.setAttr(doc, eid, aid, { name, ...typed, ...(t || name !== old?.name ? mark : {}) });
+          let kids = 0, kidPhys = '';
+          if (old?.pk && aid !== null) {
+            const now = liveItems(doc).entities.find((x) => x.id === eid)?.attrs.find((x) => x.id === aid);
+            if (now && (now.phys !== old.phys || now.type !== old.type || now.len !== old.len)) {
+              const reach = pkReach(cur, eid, aid);
+              const childOf = (id: { eid: string; aid: string }) => cur.entities.find((x) => x.id === id.eid)?.attrs.find((x) => x.id === id.aid);
+              // 자식 FK 수 = 닿은 자식 수(406c 키 동기가 먼저 맞췄으면 바뀐 칸이 없어도 센다)
+              kids = reach.length;
+              ed.setAttrs(
+                doc,
+                reach.map((k) => {
+                  const c = childOf(k);
+                  const phys = c?.phys === old.phys ? now.phys : c?.phys === `ORG_${old.phys}` ? `ORG_${now.phys}` : (c?.phys ?? now.phys);
+                  return { eid: k.eid, aid: k.aid, patch: { phys, type: now.type ?? undefined, len: now.len, scale: now.scale, dom: now.dom ?? undefined } };
+                }),
+              );
+              kidPhys = now.phys;
+            }
+          }
           if (quiet) return 'written';
-          if (t) toast(`‘${t.name}’ 용어를 적용했습니다 · ${t.abbr}${d?.type ? ` · ${d.type}${d.len !== null ? `(${d.len}${d.scale !== null ? `,${d.scale}` : ''})` : ''}` : ''}`, 'success');
+          if (t) toast(`‘${t.name}’ 용어를 적용했습니다 · ${t.abbr}${isFk ? ' · FK라 타입·도메인은 부모를 따릅니다' : d?.type ? ` · ${d.type}${d.len !== null ? `(${d.len}${d.scale !== null ? `,${d.scale}` : ''})` : ''}` : ''}`, 'success');
           else if (aid === null) toast('용어 없이 입력했습니다 — 미준수로 집계됩니다', 'info');
+          if (kids) setTimeout(() => toast(`자식 FK ${kids}개도 ${kidPhys}(으)로 맞췄습니다`, 'info'), 50);
           return 'written';
         };
         const job = (): AttrJob => {
@@ -1031,8 +1065,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         toast('메모를 삭제했습니다 · Ctrl+Z', 'success');
       },
       search: async (q, similar) => {
-        const list: DictSearchItem[] = await searchDict(api, similar ? q.slice(0, 2) : q, 'term', similar ? 40 : 30);
-        return similar ? list.filter((t) => !t.name.includes(q)).slice(0, 20) : list;
+        // G6F08 BH-model-163: 용어명에 입력을 포함하는 용어 30개까지(목업 1660) — 서버 검색(설명 · 약어도 맞춤)을 넉넉히 받아 이름으로 거른다
+        const list: DictSearchItem[] = await searchDict(api, similar ? q.slice(0, 2) : q, 'term', similar ? 40 : 200);
+        return similar ? list.filter((t) => !t.name.includes(q)).slice(0, 20) : list.filter((t) => t.name.includes(q)).slice(0, 30);
       },
       searchEntity: (q) => searchDict(api, q, 'entity-term', 20),
       candidate: (word) => toast(`‘${word}’${jr(word, '은/는')} 사전 화면에서 단어 후보로 등록합니다`, 'info', [{ label: '후보 등록 열기', fn: () => void nav(`/dictionary?q=${encodeURIComponent(word)}`) }]),
@@ -1055,9 +1090,14 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     const hit = picked ? activeTerm(picked) : (await searchDict(api, name, 'entity-term', 5)).find((t) => t.name === name && t.status === 'active');
     // 사전을 기다리는 사이 잠겼거나 권한이 회수됐으면 만들지 않는다(TP2406-02 · BH-model-156)
     if (!live$.current.guard()) return;
+    // G6F08 BH-model-152: 결재 중인 엔터티 용어면 물리명은 비우고 신청 표시(reqDoc) · ‘신청 중’ 토스트(목업 1717)
+    const pend = hit ? undefined : await pendingEntityTerm(api, name);
+    if (!live$.current.guard()) return;
     const id = ed.createEntity(doc, { name, phys: hit?.abbr ?? '', x: p.x, y: p.y, view: live$.current.viewId });
+    if (pend) ed.setEntityReqDoc(doc, id, pend);
     live$.current.select(id);
     setAttrEdit({ eid: id, aid: null, pk: true });
+    if (pend !== undefined) return toast(`‘${name}’${jr(name, '은/는')} 엔터티 용어 신청 중입니다(${pend ?? '결재 중'}) — 식별자를 입력하세요`, 'info');
     toast(hit ? `엔터티 용어 ‘${name}’${jr(name, '을/를')} 적용했습니다 · ${hit.abbr} — 식별자를 입력하세요` : `‘${name}’ 엔터티를 만들었습니다 — 식별자를 입력하세요 · 엔터티 용어는 [표준 맞추기]에서 신청합니다`, 'success');
   };
 
@@ -1086,7 +1126,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     }
     return best;
   };
-  const focusNode = (id: string) => requestAnimationFrame(() => document.getElementById(`n-${id}`)?.focus({ preventScroll: true }));
+  // G6F08 BH-model-221: 선택이 바뀐 뒤 다시 그려진 다음에 초점을 옮긴다(한 프레임 안에서는 이전 엔터티로 되돌아가는 일이 있었다)
+  const focusNode = (id: string) => requestAnimationFrame(() => setTimeout(() => document.getElementById(`n-${id}`)?.focus({ preventScroll: true }), 30));
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const t = e.target as HTMLElement;
     if (e.defaultPrevented || t.closest('input, textarea, select, button, a, [contenteditable="true"], .rpanel, .cv-toolbar, .cv-zoom, .menu, [role="dialog"]')) return;
@@ -1130,14 +1171,14 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
       focusNode(n);
       return;
     }
-    if (k === 'Enter' && e.altKey && selected) return e.preventDefault(), startAttr(selected);
+    if (k === 'Enter' && e.altKey && selected) return e.preventDefault(), startAttrKey(selected);
     if (k === 'Enter') {
       e.preventDefault();
       if (tool === 'entity') return placeEntity(freeSpot());
-      if (selected) return startAttr(selected);
+      if (selected) return startAttrKey(selected);
       return;
     }
-    if (k === 'Insert' && selected) return e.preventDefault(), startAttr(selected);
+    if (k === 'Insert' && selected) return e.preventDefault(), startAttrKey(selected);
     if (k === 'F2' && selected) return e.preventDefault(), nodeActions.renameStart(selected);
     if ((k === 'Delete' || k === 'Backspace') && selected) return e.preventDefault(), askDelete(selected);
     if (!singleKeysOn() || e.altKey) return;
@@ -1297,7 +1338,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   };
   const workHead: WorkHead = { badge: wbIn.snap ? null : workBadge(area.version, workRec, own.length), btn: wb ? { ...wb, onClick: onWorkBtn } : null };
   const verState = confirm.cur && confirm.cur.ver === area.version.ver ? confirm.cur.state : area.version.state;
-  const ctx: ModelCtx ={ me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions, g: G.g, confirm };
+  const ctx: ModelCtx ={ me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions, g: G.g, confirm, attrEdit };
   const regBanners = bannerItems.map((b) => ({ id: b.id, el: b.render(ctx) })).filter((b) => b.el);
   // 목업 순서: 조회 전용 · 연결 끊김 다음에 복구 띠 · 가져오기 띠
   const offAt = regBanners.findIndex((b) => b.id === 'off');

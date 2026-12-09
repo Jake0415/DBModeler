@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { bigBanner, toolTip } from '../modelRules';
 import { AttrTab } from '../panel/AttrTab';
+import { SecTab } from '../panel/SecTab';
 import { AreaSummary, EntityInfoTab, EntityPanel } from '../panel/RightPanel';
 import { SnapBanner } from '../../model-confirm/SnapBanner';
 import { snapBanner } from '../../model-confirm/confirmRules';
@@ -145,5 +146,6 @@ export function registerBuiltin() {
   registerPanel({ id: 'summary', order: 1000, match: () => true, title: () => '업무 영역 요약', Component: AreaSummary });
 
   registerEntityTab({ id: 'attrs', order: 10, label: (e) => `속성 ${e.attrs.length}`, Component: AttrTab });
+  registerEntityTab({ id: 'sec', order: 30, label: () => '보안', Component: SecTab }); // G6F08 BH-model-246(목업 1222 탭 순서)
   registerEntityTab({ id: 'entity', order: 40, label: () => '엔터티', Component: EntityInfoTab });
 }
