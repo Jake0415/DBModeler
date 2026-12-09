@@ -186,16 +186,34 @@ export function decomp(name: string, bw: ReadonlyMap<string, string>, lk: Lookup
 }
 export const abbrOf = (parts: readonly Part[], sep: string) => parts.map((p) => p.abbr || '?').join(sep);
 /**
- * 용어 약어 자동 채움(목업 compute 429 · 856 ~ 857) — 넣을 값, null이면 건드리지 않는다.
- * 직접 쓴 약어는 그대로. 바구니에서 연 행은 용어명을 고치기 전에는 그대로 두고, 고친 뒤에는 불러온 약어가 그 이름의 단어 조합과 같았을 때만 새 이름을 따라간다.
+ * 불러온 용어 행(ld)의 약어 잠금 판별(목업 856 ~ 857 — 불러온 약어가 단어 조합과 같으면 이름을 따라가고, 다르면 직접 넣은 값이라 잠근다).
+ * 단어를 찾는 일이 늦게 끝나므로 불러올 때 바로 정하지 않고, 행이 처음 바뀔 때 불러온 값으로 한 번 정한다.
+ * none = 불러온 행이 아님 · keep = 손대지 않음(그대로 둔다 — 값이 바뀌면 ‘고친 행’이 된다) · auto = 따라간다 · lock = 잠근다
+ */
+export type LdStep = 'none' | 'keep' | 'auto' | 'lock';
+export function ldStep(r: GridRow, bw: ReadonlyMap<string, string>, lk: Lookup, sep: string): LdStep {
+  if (!r.ld) return 'none';
+  if (t(r.v.name) === r.ld.name && (r.v.abbr ?? '') === r.ld.abbr) return 'keep';
+  return r.ld.abbr === abbrOf(decomp(r.ld.name, bw, lk), sep) ? 'auto' : 'lock';
+}
+/**
+ * 바구니에서 온 용어 행의 잠금을 값으로 판별하게 돌려놓는다 — 불러올 때(rowFromItem)와 저장본을 읽을 때(앞 버전이 남긴 abbrT)가 같이 쓴다.
+ * 약어가 있으면 지금 이름 · 약어를 ‘불러온 값’으로 적고 잠금 표시는 지운다(값은 바꾸지 않는다).
+ */
+export function relock(r: GridRow): GridRow {
+  if (!r.bkey || r.ld || !r.v.abbr) return r;
+  const { abbrT: _locked, ...rest } = r;
+  return { ...rest, ld: { name: t(r.v.name), abbr: r.v.abbr } };
+}
+/**
+ * 용어 약어 자동 채움(목업 compute 429) — 넣을 값, null이면 건드리지 않는다.
+ * 직접 쓴 약어(abbrT)는 그대로. 그 밖에는 분석이 끝난 이름의 단어 조합 — 이름이 바뀔 때마다(원래 이름으로 돌아올 때 포함) 다시 넣는다.
  */
 export function autoAbbr(r: GridRow, bw: ReadonlyMap<string, string>, lk: Lookup, sep: string): string | null {
   if (r.abbrT) return null;
   const nm = t(r.v.name);
-  if (r.ld) {
-    if (nm === r.ld.name) return null;
-    if (r.ld.abbr !== abbrOf(decomp(r.ld.name, bw, lk), sep)) return null;
-  }
+  const step = ldStep(r, bw, lk, sep);
+  if (step === 'keep' || step === 'lock') return null;
   if (!nm) return '';
   if (r.an !== nm) return null;
   return abbrOf(decomp(nm, bw, lk), sep);
@@ -645,9 +663,8 @@ export function rowFromItem(x: BasketRow): GridRow | null {
   }
   const r: GridRow = { rid: newRid(), bkey: x.key, v };
   if (k === 'term' || k === 'entity-term') r.an = v.name;
-  // 바구니에 적힌 용어 약어: 손대지 않으면 그대로 둔다(덮으면 고친 행이 된다 — TPG6F04-03). 용어명을 고칠 때 따라갈지는 autoAbbr가 정한다(R1-10)
-  if (k === 'term' && v.abbr) r.ld = { name: t(v.name), abbr: v.abbr };
-  return r;
+  // 바구니에 적힌 용어 약어: 손대지 않으면 그대로 둔다(덮으면 고친 행이 된다 — TPG6F04-03). 따라갈지 잠글지는 값으로 판별한다(ldStep — R1-10 · R2-10)
+  return k === 'term' ? relock(r) : r;
 }
 /** 쓸 수 있는 바구니 표 저장본 — 행 서명이 있어야 한다(서명 없는 옛 저장본은 바구니에서 새로 읽는다 — R1-03) */
 export const usableBk = (bk: Pick<BkSet, 'base'> | null | undefined): boolean => !!bk && !!bk.base;

@@ -65,6 +65,8 @@ import {
   optsOf,
   pastedValue,
   reflectBasket,
+  ldStep,
+  relock,
   resolveOpt,
   whyNot,
   stateOf,
@@ -121,6 +123,8 @@ function loadState(uid: string): GridState {
       s.edit = o.edit ?? [];
       // 행 서명이 없는 옛 바구니 표 저장본은 쓰지 않는다 — 바구니에서 새로 읽는다(R1-03)
       if (!usableBk(s.bk)) s.bk = null;
+      // 앞 버전이 남긴 바구니 용어의 약어 잠금(abbrT)은 값으로 다시 판별한다 — 불러올 때와 같은 함수(R2-10)
+      if (s.bk) s.bk.rows = { ...emptyRows(), ...s.bk.rows, term: (s.bk.rows.term ?? []).map(relock) };
       if (!KINDS.includes(s.tab)) s.tab = 'word';
       return s;
     }
@@ -197,7 +201,8 @@ function DictGridInner() {
   const [kbOpen, setKbOpen] = useState(false);
   const [q, setQ] = useState('');
   const [qk, setQk] = useState(() => (S.tab === 'entity-term' ? 'entity' : S.mode === 'edit' ? S.tab : ''));
-  const [found, setFound] = useState<{ L: DictSearchItem[]; total: number; fail?: ReadonlySet<string> } | null>(null);
+  /** L = 고를 수 있는 결과(표시 상한 50) · failL = 상세를 읽지 못한 결과(상한 밖에서 따로 보인다) */
+  const [found, setFound] = useState<{ L: DictSearchItem[]; total: number; failL?: DictSearchItem[] } | null>(null);
   /** 찾기 다시 시도(상세를 읽지 못한 항목 — [다시 확인]) */
   const [retry, setRetry] = useState(0);
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -237,13 +242,13 @@ function DictGridInner() {
    */
   const mutate = (fn: (s: GridState) => void) => {
     if (sendP.current) return;
-    touch();
+    touch(); // 세대를 올리는 곳 ① — mutate(사용자 동작 전용)
     sysMutate(fn);
   };
   /** 상태 통째로 바꾸기(사용자 동작 — 붙여넣기 · 비우기 · 실행 취소) */
   const putS = (s: GridState) => {
     if (sendP.current) return;
-    touch();
+    touch(); // 세대를 올리는 곳 ② — putS(사용자 동작 전용)
     setS(s);
   };
 
@@ -339,8 +344,10 @@ function DictGridInner() {
       let abbr = r.v.abbr ?? '';
       const a = autoAbbr(r, bw, lk, POL.naming.sep);
       if (a !== null) abbr = a;
+      // 불러온 행이 처음 바뀌면 잠금을 한 번 정한다(R2-10) — 그 뒤로는 새로 쓴 행과 같다
+      const step = ldStep(r, bw, lk, POL.naming.sep);
       const dsug = !t(r.v.dom) && nm && r.an === nm && !r.sent ? sugDom(nm, D.rows, lk) : '';
-      return abbr !== (r.v.abbr ?? '') || dsug !== (r.dsug ?? '') ? { rid: r.rid, abbr, dsug } : null;
+      return abbr !== (r.v.abbr ?? '') || dsug !== (r.dsug ?? '') || step === 'auto' || step === 'lock' ? { rid: r.rid, abbr, dsug, step } : null;
     });
     if (upd.some(Boolean))
       sysMutate((s) => {
@@ -351,6 +358,8 @@ function DictGridInner() {
           if (r) {
             r.v.abbr = u.abbr;
             r.dsug = u.dsug;
+            if (u.step === 'auto' || u.step === 'lock') delete r.ld;
+            if (u.step === 'lock') r.abbrT = true;
           }
         }
       });
@@ -523,13 +532,13 @@ function DictGridInner() {
   const enterBasket = (force: boolean, then?: () => void) => {
     const b = basketSnapshot(me.id);
     const cur = SR.current.bk;
+    // 이 함수는 세대를 올리지 않는다 — 화면이 처음 열릴 때도 스스로 부른다(R2-04). 사용자가 부른 자리(setMode · [다시 불러오기])가 올린다
     if (!force && cur && cur.at === b.at) {
-      mutate((s) => {
+      sysMutate((s) => {
         s.mode = 'basket';
       });
       return then?.();
     }
-    touch();
     const g = gen.current;
     void loadBk(cur?.view).then((B) => {
       // 읽는 사이 작성 방식을 바꿨거나 값을 넣었으면 늦은 답은 버린다(TPG6F04-04)
@@ -564,9 +573,11 @@ function DictGridInner() {
         // 진행 중 신청이 있는 항목은 뺀다 — ?ids= 와 같은 자격 함수(TPG6F04-07). 상세를 읽지 못한 항목은 고를 수 없게 보이고 건수에서 뺀다(R1-07)
         void Promise.all(L.map((d) => (d.src === 'org' ? detailOf(d.id, d.kind) : null))).then((dd) => {
           if (!live) return;
-          const fail = new Set(L.filter((d, i) => d.src === 'org' && !dd[i]).map((d) => d.id));
-          const out = L.filter((d, i) => fail.has(d.id) || !dd[i] || editable(dd[i]!));
-          setFound({ L: out, total: Math.max(r.total - (r.items.length - out.length) - fail.size, out.length - fail.size), fail });
+          // 정상(고를 수 있는) 결과와 실패 행을 가른다 — 표시 상한 50 · 건수 · ‘더 있음’ 안내는 정상 결과만 센다(R2-07)
+          const failed = (d: DictSearchItem, i: number) => d.src === 'org' && !dd[i];
+          const failL = L.filter(failed);
+          const ok = L.filter((d, i) => !failed(d, i) && (!dd[i] || editable(dd[i]!)));
+          setFound({ L: ok, total: Math.max(r.total - (r.items.length - ok.length), ok.length), failL });
         });
       });
     }, 150);
@@ -611,7 +622,7 @@ function DictGridInner() {
   const valOf = (r: GridRow | EditRow, c: GridCol) => (isEdit ? (r as EditRow).cur[c.f] : (r as GridRow).v[c.f]) ?? '';
   /** 지금 표(신규 행)를 고친다 */
   const editRows = (fn: (L: GridRow[], s: GridState) => void) =>
-    mutate((s) => {
+    mutate((s) => { // 사용자 동작: 행 추가 · 삭제 · 복제(버튼 · 키 처리기에서만 부른다)
       const R = s.mode === 'basket' && s.bk ? s.bk.rows : s.rows;
       fn(R[s.tab], s);
     });
@@ -619,7 +630,7 @@ function DictGridInner() {
 
   /** 칸 값 넣기(목업 setCell + afterSet) */
   const setCell = (rid: string, c: GridCol, val: string, typed: boolean) => {
-    touch();
+    // 사용자 동작: 칸 입력 · 목록 고르기 · 칸을 떠날 때 기본값(모두 키 · 포인터 처리기에서 부른다)
     mutate((s) => {
       if (isEdit) {
         const r = editList(s).find((x) => x.rid === rid);
@@ -638,7 +649,11 @@ function DictGridInner() {
         }
         if (v.ty !== 'N') v.sc = '';
       }
-      if (s.tab === 'term' && c.f === 'abbr') r.abbrT = !!t(v.abbr);
+      if (s.tab === 'term' && c.f === 'abbr') {
+        // 약어를 직접 고쳤다 — 쓰면 잠그고 비우면 다시 따라간다. 불러온 값으로 판별할 일은 끝났다
+        r.abbrT = !!t(v.abbr);
+        delete r.ld;
+      }
       if ((s.tab === 'term' || s.tab === 'entity-term') && c.f === 'name') {
         if (!typed) r.an = t(v.name);
         else {
@@ -810,7 +825,6 @@ function DictGridInner() {
     const body = (e.clipboardData.getData('text/plain') || e.clipboardData.getData('text') || '').replace(/\r/g, '').replace(/\n+$/, '');
     if (!/[\t\n]/.test(body)) return;
     e.preventDefault();
-    touch();
     const s = clone(SR.current);
     const Dx = s.mode === 'basket' && s.bk ? s.bk : s;
     const snap = JSON.stringify({ rows: Dx.rows, edit: Dx.edit });
@@ -849,14 +863,17 @@ function DictGridInner() {
           const g = row as GridRow;
           g.v[col.f] = res.v;
           if (k === 'domain' && col.f === 'ty' && (res.v === 'D' || res.v === 'T')) g.v.len = g.v.sc = '';
-          if (k === 'term' && col.f === 'abbr') g.abbrT = !!res.v;
+          if (k === 'term' && col.f === 'abbr') {
+            g.abbrT = !!res.v;
+            delete g.ld;
+          }
           if ((k === 'term' || k === 'entity-term') && col.f === 'name') g.an = res.v;
         }
       });
       r++;
       n++;
     }
-    putS(s);
+    putS(s); // 사용자 동작: 붙여넣기
     focusCell(r0, c0);
     const qq = (X: string[]) => X.slice(0, 3).map((x) => `‘${x}’`).join(', ') + (X.length > 3 ? ` 외 ${X.length - 3}` : '');
     const parts = [`${n}행 붙임`];
@@ -885,7 +902,7 @@ function DictGridInner() {
     };
     if (P && P.tab !== S.tab) {
       go();
-      mutate((s) => {
+      mutate((s) => { // 사용자 동작: [첫 오류로] — 붙인 탭으로
         s.tab = P.tab;
       });
     } else {
@@ -922,7 +939,7 @@ function DictGridInner() {
     if (act === 'unlock') return unlock(r);
     if (isEdit) {
       if (act === 'del')
-        mutate((s) => {
+        mutate((s) => { // 사용자 동작: [목록에서 빼기]
           const E = editList(s);
           E.splice(
             E.findIndex((x) => x.rid === r.rid),
@@ -945,7 +962,7 @@ function DictGridInner() {
           {
             label: '실행 취소',
             fn: () =>
-              mutate((s) => {
+              mutate((s) => { // 사용자 동작: 행 삭제 알림의 [실행 취소]
                 const R = s.mode === 'basket' && s.bk ? s.bk.rows : s.rows;
                 R[kk].splice(i, 0, keep);
               }),
@@ -955,7 +972,7 @@ function DictGridInner() {
   };
   const goWord = (w: string) => {
     const i = SR.current.rows.word.findIndex((r) => t(r.v.name) === w);
-    mutate((s) => {
+    mutate((s) => { // 사용자 동작: 알림의 [단어 탭으로]
       s.tab = 'word';
     });
     if (i >= 0) focusCell(i, 1);
@@ -963,7 +980,7 @@ function DictGridInner() {
   const addWord = (w: string) => {
     const L = D.rows.word;
     if (L.some((r) => t(r.v.name) === w)) return toast(`‘${w}’은(는) 단어 탭에 이미 있습니다`, 'info', [{ label: '단어 탭으로', fn: () => goWord(w) }]);
-    mutate((s) => {
+    mutate((s) => { // 사용자 동작: [단어 탭에 추가]
       const R = s.mode === 'basket' && s.bk ? s.bk.rows : s.rows;
       const empty = R.word.find((r) => !r.sent && isEmpty('word', r));
       const row = empty ?? blankRow('word');
@@ -983,7 +1000,7 @@ function DictGridInner() {
       after2 = items.length;
       return { ...cur, items };
     });
-    mutate((s) => {
+    mutate((s) => { // 사용자 동작: [다시 고치기]
       const R = s.mode === 'basket' && s.bk ? s.bk : s;
       const x = isEdit ? R.edit.find((y) => y.rid === r.rid) : R.rows[s.tab].find((y) => y.rid === r.rid);
       if (x) x.sent = false;
@@ -1109,18 +1126,20 @@ function DictGridInner() {
     if (isBk || sendP.current) return;
     const keep = clone(S);
     hidePaste();
-    mutate((s) => {
+    mutate((s) => { // 사용자 동작: [모두 지우기]
       if (isEdit) s.edit = [];
       else s.rows = emptyRows();
     });
+    // 사용자 동작: [모두 지우기] 알림의 [실행 취소](putS)
     toast(isEdit ? '고치기 목록을 비웠습니다' : '작성 중인 행을 모두 지웠습니다', 'info', [{ label: '실행 취소', fn: () => putS(keep) }]);
   };
   const restoreClear = () => {
     hidePaste();
     const keep = clone(S);
     if (sendP.current) return;
-    putS(freshState());
+    putS(freshState()); // 사용자 동작: 복원 안내 [비우기]
     setRestored(0);
+    // 사용자 동작: [비우기] 알림의 [실행 취소](putS)
     toast('이전에 쓰던 행을 비웠습니다', 'info', [{ label: '실행 취소', fn: () => putS(keep) }]);
   };
 
@@ -1129,20 +1148,20 @@ function DictGridInner() {
     // 담기 · 반영이 서버 판정을 기다리는 중이면 끝난 뒤에 바꾼다 — 바구니 표가 담기 전 바구니로 열리지 않게(목업은 담기가 바로 끝난다)
     const wait = sendP.current;
     if (wait) return void wait.then(() => alive.current && setMode(m));
-    touch();
+    touch(); // 세대를 올리는 곳 ③ — 사용자 동작: 작성 방식 버튼(같은 방식을 다시 눌러도 올린다)
     const cur = SR.current;
     // 바구니를 읽다 만 상태(늦은 답을 버림)에서는 다시 누르면 다시 읽는다
     if (m === cur.mode && !(m === 'basket' && !cur.bk)) return;
     hidePaste();
     if (m === 'basket') return enterBasket(false);
-    mutate((s) => {
+    mutate((s) => { // 사용자 동작: 작성 방식 버튼
       s.mode = m;
     });
     if (m === 'edit') setQk(cur.tab === 'entity-term' ? 'entity' : cur.tab);
   };
   const switchTab = (kk: GridKind) => {
     if (kk === S.tab) return;
-    touch();
+    touch(); // 세대를 올리는 곳 ④ — 사용자 동작: 종류 탭(클릭 · ← →). 표 내용은 바꾸지 않아 판정 대기 중에도 받는다
     sysMutate((s) => {
       s.tab = kk;
     });
@@ -1388,7 +1407,9 @@ function DictGridInner() {
   const dimProps = (dim: boolean, onAct: () => void, onDim: () => void = deny) => ({ 'aria-disabled': dim || undefined, disabled: busy, onClick: () => (dim ? onDim() : onAct()) });
   const KN = KIND_NAME[k];
   const eresAll = found?.L ?? [];
-  const eres = eresAll.slice(0, CAPP);
+  const failRows = found?.failL ?? [];
+  const failIds = new Set(failRows.map((d) => d.id));
+  const eres = [...eresAll.slice(0, CAPP), ...failRows];
   const total = found?.total ?? 0;
   const live = useLiveCount(isEdit && found ? `${total}건${total > CAPP ? `, 앞 ${CAPP}건 표시` : ''}` : null);
 
@@ -1461,7 +1482,7 @@ function DictGridInner() {
                       aria-pressed={B.view === v}
                       onClick={() =>
                         v !== B.view &&
-                        mutate((s) => {
+                        mutate((s) => { // 사용자 동작: 바구니 보기(추가 · 변경) 전환
                           s.bk!.view = v;
                         })
                       }
@@ -1476,6 +1497,7 @@ function DictGridInner() {
                   id="b-bk-reload"
                   {...dimProps(RO, () => {
                     if (sendP.current) return;
+                    touch(); // 사용자 동작: [다시 불러오기]
                     hidePaste();
                     const keep = clone(B);
                     enterBasket(true, () =>
@@ -1483,7 +1505,7 @@ function DictGridInner() {
                         {
                           label: '실행 취소',
                           fn: () =>
-                            mutate((s) => {
+                            mutate((s) => { // 사용자 동작: [다시 불러오기] 알림의 [실행 취소]
                               s.bk = keep;
                             }),
                         },
@@ -1517,7 +1539,7 @@ function DictGridInner() {
                   id="b-paste-undo"
                   onClick={() => {
                     const s0 = JSON.parse(paste.snap) as { rows: Record<GridKind, GridRow[]>; edit: EditRow[] };
-                    mutate((s) => {
+                    mutate((s) => { // 사용자 동작: [붙여넣기 되돌리기]
                       const X = s.mode === 'basket' && s.bk ? s.bk : s;
                       X.rows = s0.rows;
                       X.edit = s0.edit;
@@ -1677,7 +1699,7 @@ function DictGridInner() {
                         const ro = !(d.src === 'org' && isGridKind(d.kind));
                         const added = editList(S).some((r) => r.id === d.id);
                         // 상세를 읽지 못함 — 고칠 수 있는지 알 수 없어 고를 수 없다(R1-07)
-                        const fail = !!found?.fail?.has(d.id);
+                        const fail = failIds.has(d.id);
                         return (
                           <tr key={d.id}>
                             <td className="ck">
