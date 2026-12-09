@@ -239,11 +239,12 @@ describe('확정 신청 판정 — 문구(confirmRules)', () => {
   it('[BH-model-351][BH-model-361] 연결된 용어 신청 — s = req + reqDoc 속성 · 반려 · 회수만 끝남(모르는 문서는 세지 않음)', () => {
     const L = reqLinks({ entities: [{ id: 'e1', name: '고객', attrs: [{ id: 'a1', name: '고객지비', s: 'req', reqDoc: 'AP-9' }, { id: 'a2', name: '고객명', s: 'ok' }] }, { id: 'e9', name: '참조', ref: {}, attrs: [{ id: 'x', name: 'x', s: 'req', reqDoc: 'AP-8' }] }] });
     expect(L).toEqual([{ key: '고객.고객지비', docId: 'AP-9', e: 'e1', a: 'a1', name: '고객지비' }]);
-    const no = () => false;
-    expect(reqEnded(L, () => ({ step: 'withdrawn' }), no)).toEqual(['고객.고객지비(AP-9 회수됨)']);
-    expect(reqEnded(L, () => ({ step: 'rejected' }), no)).toEqual(['고객.고객지비(AP-9 반려됨)']);
-    expect(reqEnded(L, () => ({ step: 'da' }), no)).toEqual([]);
-    expect(reqEnded(L, () => null, no)).toEqual([]);
+    const it9 = [{ kind: 'term', name: '고객지비', status: 'pending' }];
+    expect(reqEnded(L, () => ({ step: 'withdrawn', items: it9 }))).toEqual(['고객.고객지비(AP-9 회수됨)']);
+    expect(reqEnded(L, () => ({ step: 'rejected', items: it9 }))).toEqual(['고객.고객지비(AP-9 반려됨)']);
+    expect(reqEnded(L, () => ({ step: 'withdrawn' }))).toEqual([]);
+    expect(reqEnded(L, () => ({ step: 'da', items: it9 }))).toEqual([]);
+    expect(reqEnded(L, () => null)).toEqual([]);
     expect(reqEndedText(['고객.고객지비'])).toBe('용어 신청이 반려·회수된 속성 1건이 있습니다(고객.고객지비) — 표준 맞추기에서 다시 맞춘 뒤 신청하세요');
     expect(reqLinks(null)).toEqual([]);
   });
@@ -265,7 +266,7 @@ function judgeServer(f: { rows?: JudgeRow[]; cc?: boolean; docs?: Record<string,
     if (u.pathname === `/api/v1/areas/${AREA}/cc-candidates`)
       return { status: 200, body: { items: [{ id: 'town', name: '시험 기관 담당자', roles: ['owner'] }, { id: 'tda', name: '시험 DA', roles: ['da'] }, { id: 'tmod', name: '시험 모델러', roles: ['modeler'] }], defaultIds: ['town'] } };
     const m = /^\/api\/v1\/approvals\/([^/]+)$/.exec(u.pathname);
-    if (m && f.docs?.[m[1]!]) return { status: 200, body: modelDoc({ id: m[1]!, step: f.docs[m[1]!] as never }) };
+    if (m && f.docs?.[m[1]!]) return { status: 200, body: modelDoc({ id: m[1]!, step: f.docs[m[1]!] as never, items: [{ kind: 'term', name: '고객지비', status: 'pending' }] as never }) };
     return { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
   };
 }
@@ -422,7 +423,7 @@ describe('확정 신청 패널 — 참조자 · 연결된 용어 신청 · 흐�
   });
   it('[BH-model-361] 신청 직전 연결된 용어 신청이 회수됨 — 신청하지 않고 토스트', async () => {
     const d = clean();
-    const f = fakeVersions(meOf('tmod'), {}, judgeServer({ docs: { 'AP-REQ-9': 'withdrawn' }, rows: [{ itemId: 'a1', kind: 'attr', entityId: 'e1', st: 'comb', code: 'T-ENDED', cand: null, s: 'comb', gone: false, xt: null }] }));
+    const f = fakeVersions(meOf('tmod'), {}, judgeServer({ docs: { 'AP-REQ-9': 'withdrawn' }, rows: [{ itemId: 'a1', kind: 'attr', entityId: 'e1', st: 'req', code: 'T-WAIT', cand: null, s: 'req', gone: false, xt: null }] }));
     await openConfirm(f, { items: liveItems(d) });
     fireEvent.change($('#cf-why')!, { target: { value: '사유' } });
     await act(async () => {

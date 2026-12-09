@@ -40,8 +40,11 @@ export interface ConfirmCtl {
    * off = 판정을 읽지 않는 화면(작업본 없음 · 예시 · 사본). ready가 아니면 화면 표준 항목은 참고용(이전 판정)이다.
    */
   judgeState: JudgeState | 'off';
-  /** 판정을 지금 다시 읽는다(따라올 때까지 JUDGE_WAIT만큼) — 그 판정으로 계산한 검증 항목과 속성 통과 여부를 돌려준다 */
-  judgeNow(): Promise<JudgeNow>;
+  /**
+   * 판정을 지금 다시 읽는다(따라올 때까지 JUDGE_WAIT만큼) — 시작할 때의 영역 · 버전 · 저장 순번을 고정하고, 그사이 달라지면 결과를 버린다(state = moved).
+   * alive가 false가 되면(패널 닫힘 · 대상 바뀜) 다시 읽기 · 캐시 쓰기를 멈춘다(TPG6F02-R1-02).
+   */
+  judgeNow(alive?: () => boolean): Promise<JudgeNow>;
   block: number | null;
   hold: string | null;
   /** 세션 실시간 잠금 이유(TP2603w-01) — 없으면 null */
@@ -56,14 +59,16 @@ export interface ConfirmCtl {
   refresh(): Promise<void>;
 }
 
+/** 판정한 대상 — 신청할 대상(submitTarget)과 같아야 보낸다 */
+export interface JudgeTarget { areaId: string; ver: number; seq: number }
 export interface JudgeNow {
-  state: JudgeState | 'off';
-  /** 그 판정으로 계산한 검증 항목 — 판정이 ready · off가 아니면 null */
+  /** moved = 읽는 사이 대상이 바뀌어 버림 · stopped = alive가 꺼져 멈춤 */
+  state: JudgeState | 'off' | 'moved' | 'stopped';
+  /** 그 판정으로 계산한 검증 항목 — ready · off가 아니면 null */
   items: ModelCheckItem[] | null;
-  /** 그 속성의 표준 판정이 통과인가(준수 · 신청 중 · 예외 · 비대상) */
-  passes(entityId: string, attrId: string): boolean;
+  /** 판정을 시작할 때 고정한 대상 */
+  target: JudgeTarget;
 }
-const PASS: ReadonlySet<string> = new Set(['ok', 'req', 'ex', 'na']);
 
 /** 버전 목록 조회(결재함 모델 문서도 같은 캐시를 쓴다) */
 export async function fetchVersions(api: ApiClient, areaId: string, o: { fresh?: boolean } = {}): Promise<ModelVersionList> {
@@ -175,27 +180,36 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   // 따라오지 못했으면 잠깐 기다리며 다시(JUDGE_WAIT). 읽은 판정은 화면 캐시에도 넣어 패널이 같은 결과를 그린다.
   const now = useRef({ host, judgeOn, judgeKey, check });
   now.current = { host, judgeOn, judgeKey, check };
-  const judgeNow = useCallback(async (): Promise<JudgeNow> => {
-    const calc = (l: JudgeList | null, state: JudgeNow['state']): JudgeNow => {
+  const judgeNow = useCallback(
+    async (alive: () => boolean = () => true): Promise<JudgeNow> => {
+      // 대상 고정 — 이 값으로 읽고, 이 값의 캐시 키에만 쓴다(순번 N의 결과를 N+1 키에 쓰지 않는다)
+      const h0 = now.current.host;
+      const target: JudgeTarget = { areaId: h0.areaId, ver: h0.ver, seq: h0.save.serverSeq };
+      const key0 = now.current.judgeKey;
+      const same = () => {
+        const h = now.current.host;
+        return h.areaId === target.areaId && h.ver === target.ver && h.save.serverSeq === target.seq;
+      };
+      if (!now.current.judgeOn) return { state: 'off', items: now.current.check({ areaId: h0.areaId, ver: h0.ver, items: h0.items, judge: null, dbms: h0.dbms ?? null }), target };
+      let l: JudgeList | null = null;
+      let state: JudgeState = 'failed';
+      for (let i = 0; i < Math.max(1, JUDGE_WAIT.tries); i++) {
+        if (i > 0) await new Promise((r) => setTimeout(r, JUDGE_WAIT.ms));
+        if (!alive()) return { state: 'stopped', items: null, target };
+        if (!same()) return { state: 'moved', items: null, target };
+        l = await fetchJudge(api, target.areaId, target.ver).catch(() => null);
+        if (!alive()) return { state: 'stopped', items: null, target };
+        if (!same()) return { state: 'moved', items: null, target };
+        state = judgeStateOf(l, target.seq);
+        if (l) qc.setQueryData(key0, l);
+        if (state !== 'pending') break;
+      }
       const h = now.current.host;
-      const usable = state === 'ready' && l && h.items;
-      const map = usable ? overlayDoc(judgeMapOf(l.items), h.items!) : null;
-      const items = state === 'ready' || state === 'off' ? now.current.check({ areaId: h.areaId, ver: h.ver, items: h.items, judge: map, dbms: h.dbms ?? null }) : null;
-      return { state, items, passes: (e, a) => PASS.has((map?.byEnt?.[e]?.[a] ?? map?.attrs[a])?.s ?? '') };
-    };
-    if (!now.current.judgeOn) return calc(null, 'off');
-    let l: JudgeList | null = null;
-    let state: JudgeState = 'failed';
-    for (let i = 0; i < Math.max(1, JUDGE_WAIT.tries); i++) {
-      if (i > 0) await new Promise((r) => setTimeout(r, JUDGE_WAIT.ms));
-      const h = now.current.host;
-      l = await fetchJudge(api, h.areaId, h.ver).catch(() => null);
-      state = judgeStateOf(l, h.save.serverSeq);
-      if (l) qc.setQueryData(now.current.judgeKey, l);
-      if (state !== 'pending') break;
-    }
-    return calc(l, state);
-  }, [api, qc]);
+      const map = state === 'ready' && l && h.items ? overlayDoc(judgeMapOf(l.items), h.items) : null;
+      return { state, items: state === 'ready' ? now.current.check({ areaId: h.areaId, ver: h.ver, items: h.items, judge: map, dbms: h.dbms ?? null }) : null, target };
+    },
+    [api, qc],
+  );
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: versionsKey(host.areaId) });
   };

@@ -6,7 +6,7 @@
  * - 바닥: [엑셀로 내려받기] · [확정 신청 계속] 흐리게 + 이유(aria-describedby) · 아래 기준 안내(정책 › 모델 입력 규칙)
  * 검증 규칙이 없으면(포트 null — D-036) ‘검증 규칙 준비 중’, 신청 422의 서버 항목이 오면 그것으로 그린다.
  */
-import { Fragment, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Link } from 'react-router';
 import { MODEL_CHECK_GROUPS, type ModelCheckGroup, type ModelCheckItem } from '@neodb/domain';
 import { Icon } from '../../shell/icons';
@@ -40,7 +40,15 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
     const first = bodyRef.current?.querySelector<HTMLElement>('[data-ckgo]');
     (first ?? headRef.current)?.focus();
   }, []);
-  const go = checkGoView({ access: ctl.access, block: ctl.block, hold: ctl.hold, state: ctl.cur?.state ?? null, demo: !!h.demo, lock: ctl.lock });
+  const go = checkGoView({ access: ctl.access, block: ctl.block, hold: ctl.hold, state: ctl.cur?.state ?? null, demo: !!h.demo, lock: ctl.lock, judge: ctl.judgeState });
+  // R1-02 ②: 패널이 닫히면 [다시 조회]의 다시 읽기 · 캐시 쓰기를 멈춘다
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const close = () => {
     ctl.open(null);
     document.getElementById('confirm-btn')?.focus();
@@ -194,7 +202,7 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
           <div className="caption muted" id="ck-judge-wait">
             {ctl.judged ? '표준 판정을 다시 만드는 중 — 위 항목은 이전 판정입니다. ' : ''}
             {ctl.judgeState === 'failed' ? '표준 판정을 읽지 못했습니다. ' : ''}최신 판정을 받기 전에는 확정 신청하지 않습니다.{' '}
-            <button type="button" className="linkbtn" id="ck-rejudge" onClick={() => void ctl.judgeNow()}>
+            <button type="button" className="linkbtn" id="ck-rejudge" onClick={() => void ctl.judgeNow(() => mounted.current)}>
               다시 조회
             </button>
           </div>

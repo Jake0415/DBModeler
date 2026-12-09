@@ -28,6 +28,10 @@ export const T = {
   confirmed: '확정본입니다 — 다음 작업 버전에서 신청합니다',
   stale: '다른 탭에서 이 버전이 더 최근에 저장됐습니다 — 이 탭의 내용으로는 확정 신청하지 않았습니다. 새로고침해서 최신 내용을 확인하세요',
   /** 표준 판정이 지금 작업본을 따라오지 못함 · 읽지 못함(TPG6F02-02) */
+  /** 판정하는 사이 작업본(영역 · 버전 · 저장 순번)이 바뀜 — 판정한 대상과 신청할 대상이 다르면 보내지 않는다(TPG6F02-R1-02) */
+  judgeMoved: '판정하는 사이 작업본이 바뀌어 확정 신청하지 않았습니다 — 다시 신청하세요',
+  /** [확정 신청 계속] — 최신 표준 판정이 없을 때(이전 판정의 막음 건수를 말하지 않는다) */
+  judgeNone: '표준 판정을 아직 받지 못했습니다 — 최신 판정을 받은 뒤 신청할 수 있습니다',
   judgeWait: '표준 판정을 아직 받지 못해 확정 신청하지 않았습니다 — 잠시 뒤 다시 신청하세요',
   /** 같은 신청이 서버에서 처리 중(F-318 — 같은 키 유지) */
   inProgress: '확정 신청을 처리하는 중입니다 — 잠시 뒤 [확정 신청]을 다시 누르면 결과를 받습니다',
@@ -219,8 +223,11 @@ export interface CheckGoInput {
   state: ModelVersionSummary['state'] | null;
   demo: boolean;
   lock?: string | null;
+  /** 표준 판정 상태 — pending · failed면 화면의 막음 건수는 이전 판정(참고)이라 가부 · 건수에 쓰지 않는다(TPG6F02-R1-02). 없으면 ready로 본다 */
+  judge?: 'ready' | 'pending' | 'failed' | 'off';
 }
 export function checkGoView(i: CheckGoInput): { hidden: boolean; label: string; why: string } {
+  if (i.judge === 'pending' || i.judge === 'failed') return { hidden: i.access.state === 'hidden', label: '확정 신청 계속', why: T.judgeNone };
   const n = i.block ?? 0;
   const why = n
     ? `막음 ${n}건이 남아 있습니다 — 모두 풀면 신청할 수 있습니다`
@@ -302,22 +309,20 @@ export function reqLinks(items: { entities: ReadonlyArray<{ id: string; name: st
   return out;
 }
 /**
- * 끝난 용어 신청에 묶여 신청을 막는 속성(‘엔터티.속성(문서 단계)’ — 목업 reqEnded) — 항목 판정 기준(TPG6F02-01 · 서버 std-judge linkState):
- * - 그 문서에 이 속성이 기대는 항목(용어 = 같은 이름, 단어 = 속성 이름에 든 단어)이 있으면: 항목이 모두 반려됐거나 문서가 반려 · 회수면 막는다
- *   — 판정이 통과로 보여도(투영이 그 회수 · 반려를 아직 반영하지 못했을 수 있다 — 서버 제출 재검사는 막는다).
- * - 그런 항목이 없으면 연결은 없는 것 — 문서가 끝났어도 최신 판정(passes)이 통과(같은 용어의 유효한 신청 · 등록)면 막지 않는다.
- * - 읽지 못한 문서(열람 불가 · 없음)와 진행 중 문서는 세지 않는다(서버 재검사가 기준).
+ * 끝난 용어 신청에 묶여 신청을 막는 속성(‘엔터티.속성(문서 단계)’ — 목업 reqEnded). 서버 std-judge linkState · D-057과 같은 조건(TPG6F02-R1-01):
+ * 그 문서에 **이 속성과 이름이 같은 용어(term) 항목**이 확인된 경우에만 그 문서를 막음 근거로 쓴다 — 그 항목이 모두 반려됐거나 문서가 반려 · 회수면 막는다.
+ * 그런 항목이 없으면(다른 용어 · 이름 일부와 같은 단어뿐) 연결은 없는 것 — 문서가 끝났어도 원인으로 표시하지 않는다(막을지는 판정의 막음 항목이 정한다).
+ * 읽지 못한 문서(열람 불가 · 없음)와 진행 중 문서는 세지 않는다(서버 재검사가 기준).
  */
-export function reqEnded(links: readonly ReqLink[], docOf: (docId: string) => ReqDoc, passes: (l: ReqLink) => boolean): string[] {
+export function reqEnded(links: readonly ReqLink[], docOf: (docId: string) => ReqDoc): string[] {
   const out: string[] = [];
   for (const l of links) {
     const d = docOf(l.docId);
     if (!d) continue;
-    const hit = (d.items ?? []).filter((x) => (x.kind === 'term' && x.name === l.name) || (x.kind === 'word' && x.name !== '' && l.name.includes(x.name)));
+    const hit = (d.items ?? []).filter((x) => x.kind === 'term' && x.name === l.name);
+    if (!hit.length) continue;
     const docEnded = d.step === 'rejected' || d.step === 'withdrawn';
-    const itemRejected = hit.length > 0 && hit.every((x) => x.status === 'rejected');
-    if (!docEnded && !itemRejected) continue;
-    if (!hit.length && passes(l)) continue;
+    if (!docEnded && !hit.every((x) => x.status === 'rejected')) continue;
     out.push(`${l.key}(${l.docId} ${STEP_NAME[(docEnded ? d.step : 'rejected') as ApprovalStep] ?? d.step})`);
   }
   return out;

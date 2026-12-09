@@ -13,7 +13,7 @@ import type { Responder } from './render';
 import type { ConfirmEditHost, ModelConfirmHost } from '../src/pages/model-confirm/types';
 import { JUDGE_WAIT, fetchJudge, judgeMapOf, judgeStateOf, overlayDoc, type JudgeList, type JudgeRow } from '../src/pages/model-confirm/stdJudgePort';
 import { modelCheck } from '../src/pages/model-confirm/modelCheckPort';
-import { T, reqEnded, reqLinks, submitOutcome } from '../src/pages/model-confirm/confirmRules';
+import { T, checkGoView, reqEnded, reqLinks, submitOutcome } from '../src/pages/model-confirm/confirmRules';
 
 afterEach(() => {
   cleanup();
@@ -44,15 +44,19 @@ const row = (itemId: string, s: JudgeRow['s'], o: Partial<JudgeRow> = {}): Judge
 const OK_ROWS = [row('a1', 'ok'), row('a2', 'req')];
 const list = (rows: JudgeRow[], head: Partial<JudgeList['head']> = {}, o: Partial<JudgeList> = {}): JudgeList => ({ head: { state: 'fresh', basis: { srcSeq: 128 }, stale: false, ...head }, items: rows, nextCursor: null, complete: true, ...o });
 
-interface Srv { rows?: JudgeRow[]; head?: Partial<JudgeList['head']>; fail?: boolean; docs?: Record<string, { step: string; items?: Array<{ kind: string; name: string; status: string }> }>; docGate?: Promise<void>; hits?: { judge: number } }
+interface Srv { judgeGate?: Promise<void>; ccGate?: Promise<void>; cc?: unknown; rows?: JudgeRow[]; head?: Partial<JudgeList['head']>; fail?: boolean; docs?: Record<string, { step: string; items?: Array<{ kind: string; name: string; status: string }> }>; docGate?: Promise<void>; hits?: { judge: number } }
 function server(s: Srv = {}): Responder {
   return async (url) => {
     const u = new URL(url, 'http://x');
     if (u.pathname === `/api/v1/areas/${AREA}/versions/4/std-align`) {
       if (s.hits) s.hits.judge++;
+      if (s.judgeGate) await s.judgeGate;
       return s.fail ? { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } } : { status: 200, body: { head: { state: 'fresh', basis: { srcSeq: 128 }, stale: false, ...s.head }, items: s.rows ?? OK_ROWS, nextCursor: null } };
     }
-    if (u.pathname === `/api/v1/areas/${AREA}/cc-candidates`) return { status: 200, body: { items: [], defaultIds: [] } };
+    if (u.pathname === `/api/v1/areas/${AREA}/cc-candidates`) {
+      if (s.ccGate) await s.ccGate;
+      return { status: 200, body: s.cc ?? { items: [], defaultIds: [] } };
+    }
     const m = /^\/api\/v1\/approvals\/([^/]+)$/.exec(u.pathname);
     if (m) {
       if (s.docGate) await s.docGate;
@@ -91,34 +95,134 @@ describe('[TPG6F02-01] 표준 판정은 검증된 항목 판정으로 — 문서
     const links = reqLinks(liveItems(docOf()));
     expect(links).toEqual([{ key: '고객.고객지비', docId: 'REQ-1', e: 'e1', a: 'a2', name: '고객지비' }]);
     const wd = (items: Array<{ kind: string; name: string; status: string }>) => () => ({ step: 'withdrawn', items });
-    const pass = () => true, fail = () => false;
-    // 이 속성과 상관없는 항목뿐 + 판정 통과 → 막지 않음
-    expect(reqEnded(links, wd([{ kind: 'word', name: '배송', status: 'pending' }]), pass)).toEqual([]);
-    expect(reqEnded(links, wd([{ kind: 'term', name: '고객등급', status: 'pending' }]), pass)).toEqual([]);
-    // 상관없는 항목뿐 + 판정 통과 아님 → 막음
-    expect(reqEnded(links, wd([{ kind: 'word', name: '배송', status: 'pending' }]), fail)).toEqual(['고객.고객지비(REQ-1 회수됨)']);
-    // 이 속성 이름에 든 단어의 신청이 그 문서에 있음 → 문서가 끝났으면 막음(투영이 회수를 아직 반영하지 못해 통과로 보여도 — 서버 재검사는 막는다)
-    expect(reqEnded(links, wd([{ kind: 'word', name: '지비', status: 'pending' }]), pass)).toEqual(['고객.고객지비(REQ-1 회수됨)']);
-    // 그 용어 항목이 그 문서에 있음 → 문서가 끝났으면 막음(판정이 낡아 통과여도)
-    expect(reqEnded(links, wd([{ kind: 'term', name: '고객지비', status: 'pending' }]), pass)).toEqual(['고객.고객지비(REQ-1 회수됨)']);
+    // R1-01(서버 std-judge linkState · D-057): 그 문서에 이 속성과 이름이 같은 term 항목이 확인될 때만 그 문서를 막음 근거로 쓴다
+    expect(reqEnded(links, wd([{ kind: 'term', name: '고객지비', status: 'pending' }]))).toEqual(['고객.고객지비(REQ-1 회수됨)']);
+    expect(reqEnded(links, () => ({ step: 'rejected', items: [{ kind: 'term', name: '고객지비', status: 'rejected' }] }))).toEqual(['고객.고객지비(REQ-1 반려됨)']);
     // 문서는 진행 중이지만 그 용어 항목만 반려 → 막음
-    expect(reqEnded(links, () => ({ step: 'da', items: [{ kind: 'term', name: '고객지비', status: 'rejected' }] }), pass)).toEqual(['고객.고객지비(REQ-1 반려됨)']);
+    expect(reqEnded(links, () => ({ step: 'da', items: [{ kind: 'term', name: '고객지비', status: 'rejected' }] }))).toEqual(['고객.고객지비(REQ-1 반려됨)']);
+    // 속성 이름의 일부와 같은 단어 · 다른 용어뿐인 끝난 문서 → 원인으로 표시하지 않는다(등록된 정상 용어의 신청을 막지 않는다)
+    expect(reqEnded(links, wd([{ kind: 'word', name: '지비', status: 'pending' }]))).toEqual([]);
+    expect(reqEnded(links, wd([{ kind: 'word', name: '고객지비', status: 'pending' }]))).toEqual([]);
+    expect(reqEnded(links, wd([{ kind: 'term', name: '고객등급', status: 'pending' }]))).toEqual([]);
+    expect(reqEnded(links, wd([]))).toEqual([]);
     // 진행 중 · 열람 불가(모름) → 세지 않음(서버 재검사가 기준)
-    expect(reqEnded(links, () => ({ step: 'da', items: [{ kind: 'term', name: '고객지비', status: 'pending' }] }), fail)).toEqual([]);
-    expect(reqEnded(links, () => null, fail)).toEqual([]);
+    expect(reqEnded(links, () => ({ step: 'da', items: [{ kind: 'term', name: '고객지비', status: 'pending' }] }))).toEqual([]);
+    expect(reqEnded(links, () => null)).toEqual([]);
   });
 });
 
-describe('[TPG6F02-01] 신청 직전 — 끝난 연결 문서와 판정', () => {
-  it('[BH-model-361] 연결 문서가 회수됐고 그 속성에 표준 막음이 남아 있으면(판정 상태가 req여도) 통과가 아니다 — ‘용어 신청이 반려·회수된 속성’으로 알린다', async () => {
-    // 투영은 s = req(승인 대기 단어 cand)로 주지만 그 속성에 표준 막음 항목이 생기는 경우 — 일반 ‘막음 n건’이 아니라 끝난 신청을 알려야 한다(목업 1516줄)
-    const s: Srv = { rows: [row('a1', 'ok'), row('a2', 'unreg', { code: 'W-UNREG' })], docs: { 'REQ-1': { step: 'withdrawn', items: [{ kind: 'word', name: '지비', status: 'pending' }] } } };
+describe('[TPG6F02-R1-01][TPG6F02-R1-07] 신청 직전 — 끝난 연결 문서와 막음 안내 순서(목업 1510 ~ 1517)', () => {
+  const TERM = [{ kind: 'term', name: '고객지비', status: 'pending' }];
+  it('[BH-model-359] 막음과 끝난 연결 문서가 함께 있으면 막음 안내 + [모델 검증 열기]가 먼저', async () => {
+    const s: Srv = { rows: [row('a1', 'ok'), row('a2', 'comb', { code: 'T-ENDED' })], docs: { 'REQ-1': { step: 'withdrawn', items: TERM } } };
+    const f = fakeVersions(meOf('tmod'), {}, server(s));
+    await openConfirm(f, { items: liveItems(docOf()) });
+    typeWhy();
+    await clickGo();
+    await waitFor(() => expect(toastText()).toContain('제출 직전 재검사: 막음 1건'));
+    expect(toastText()).not.toContain('용어 신청이 반려·회수된');
+    expect(screen.getAllByRole('button', { name: '모델 검증 열기' }).length).toBeGreaterThan(1);
+    expect(posts(f)).toHaveLength(0);
+  });
+  it('[BH-model-361] 막음이 없고(판정은 아직 통과) 연결 문서에 그 용어 항목이 있고 끝났으면 — ‘용어 신청이 반려·회수된 속성’ 안내, 신청하지 않음', async () => {
+    const s: Srv = { docs: { 'REQ-1': { step: 'withdrawn', items: TERM } } };
     const f = fakeVersions(meOf('tmod'), {}, server(s));
     await openConfirm(f, { items: liveItems(docOf()) });
     typeWhy();
     await clickGo();
     await waitFor(() => expect(toastText()).toContain('용어 신청이 반려·회수된 속성 1건이 있습니다(고객.고객지비(REQ-1 회수됨)) — 표준 맞추기에서 다시 맞춘 뒤 신청하세요'));
     expect(posts(f)).toHaveLength(0);
+  });
+  it('끝난 연결 문서에 속성 이름의 일부와 같은 단어만 있으면 막지 않는다 — 판정이 통과면 신청을 보낸다(서버가 최종 판정)', async () => {
+    const s: Srv = { docs: { 'REQ-1': { step: 'withdrawn', items: [{ kind: 'word', name: '지비', status: 'pending' }] } } };
+    const f = fakeVersions(meOf('tmod'), {}, server(s));
+    await openConfirm(f, { items: liveItems(docOf()) });
+    typeWhy();
+    await clickGo();
+    await waitFor(() => expect(posts(f)).toHaveLength(1));
+    expect(toastText()).not.toContain('용어 신청이 반려·회수된');
+  });
+});
+
+describe('[TPG6F02-R1-02] 판정한 대상 = 신청할 대상', () => {
+  it('판정을 읽는 사이 저장 순번이 오르면 그 판정으로 신청하지 않는다 — 안내, POST 없음', async () => {
+    let release!: () => void;
+    const s: Srv = {};
+    const f = fakeVersions(meOf('tmod'), {}, server(s));
+    await openConfirm(f, { items: liveItems(docOf()) });
+    typeWhy();
+    s.judgeGate = new Promise<void>((r) => (release = r));
+    await act(async () => {
+      fireEvent.click($('#cf-go')!);
+    });
+    // 순번 128의 판정을 기다리는 동안 129가 저장됨 — 서버 판정은 여전히 128 기준
+    await act(async () => {
+      fireEvent.click($('#bump-seq')!);
+    });
+    s.judgeGate = undefined;
+    release();
+    await waitFor(() => expect(toastText()).toContain(T.judgeMoved));
+    expect(posts(f)).toHaveLength(0);
+  });
+  it('패널을 닫으면 판정 다시 읽기(JUDGE_WAIT)를 멈춘다', async () => {
+    JUDGE_WAIT.tries = 6;
+    JUDGE_WAIT.ms = 20;
+    const hits = { judge: 0 };
+    const f = fakeVersions(meOf('tmod'), {}, server({ head: { basis: { srcSeq: 100 } }, hits }));
+    await openConfirm(f, { items: liveItems(docOf()) });
+    typeWhy();
+    await act(async () => {
+      fireEvent.click($('#cf-go')!);
+    });
+    fireEvent.click(screen.getByRole('button', { name: '취소' }));
+    await waitFor(() => expect($('#pn-confirm')).toBeNull());
+    const at = hits.judge;
+    await act(async () => { await new Promise((r) => setTimeout(r, 200)); });
+    expect(hits.judge).toBeLessThanOrEqual(at + 1);
+    expect(toastText()).not.toContain(T.judgeWait);
+  });
+  it('[BH-model-346] [확정 신청 계속] — 이전 판정의 막음 건수는 쓰지 않는다: 최신 판정이 없으면 ‘판정 없음’ 안내(막음 n건이라 하지 않음), 최신이면 건수', () => {
+    const base = { access: { state: 'show' as const }, hold: null, state: 'edit' as const, demo: false, lock: null };
+    expect(checkGoView({ ...base, block: 2, judge: 'ready' })).toEqual({ hidden: false, label: '확정 신청 계속 (막음 2건)', why: '막음 2건이 남아 있습니다 — 모두 풀면 신청할 수 있습니다' });
+    expect(checkGoView({ ...base, block: 2, judge: 'off' })).toMatchObject({ label: '확정 신청 계속 (막음 2건)' });
+    expect(checkGoView({ ...base, block: 2, judge: 'pending' })).toEqual({ hidden: false, label: '확정 신청 계속', why: T.judgeNone });
+    expect(checkGoView({ ...base, block: 0, judge: 'failed' })).toEqual({ hidden: false, label: '확정 신청 계속', why: T.judgeNone });
+    expect(checkGoView({ ...base, block: 0, judge: 'ready' })).toEqual({ hidden: false, label: '확정 신청 계속', why: '' });
+  });
+});
+
+describe('[TPG6F02-R1-05] 처리 중 409 뒤에는 실제로 보낸 본문 · 키로 다시', () => {
+  it('참조자 기본값이 오기 전에 누름 → 처리 중 409 → 참조자 로드 → 다시 누름 = 같은 키 · 같은 본문 / 입력을 바꾸면 새 본문 · 새 키', async () => {
+    let release!: () => void;
+    const s: Srv = { ccGate: new Promise<void>((r) => (release = r)), cc: { items: [{ id: 'town', name: '시험 기관 담당자', roles: ['owner'] }], defaultIds: ['town'] } };
+    const f = fakeVersions(meOf('tmod'), {}, server(s));
+    await openConfirm(f, {});
+    typeWhy();
+    f.queue.submit = [{ status: 409, body: { code: 'CONFLICT_DUPLICATE', message: 'x', detail: { reason: 'idempotency_in_progress' } } }];
+    await clickGo();
+    await waitFor(() => expect(toastText()).toContain(T.inProgress));
+    release();
+    await waitFor(() => expect(document.querySelectorAll('#cf-ccl [data-cc]')).toHaveLength(1));
+    await clickGo();
+    await waitFor(() => expect(posts(f)).toHaveLength(2));
+    const [p1, p2] = posts(f);
+    expect(p2!.headers.get('idempotency-key')).toBe(p1!.headers.get('idempotency-key'));
+    expect(p2!.body).toEqual(p1!.body);
+    expect((p1!.body as { cc?: unknown }).cc).toBeUndefined();
+  });
+  it('처리 중 409 뒤 사용자가 사유를 바꾸면 새 본문 · 새 키', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await openConfirm(f, {});
+    typeWhy('처음 사유');
+    f.queue.submit = [{ status: 409, body: { code: 'CONFLICT_DUPLICATE', message: 'x', detail: { reason: 'idempotency_in_progress' } } }];
+    await clickGo();
+    await waitFor(() => expect(toastText()).toContain(T.inProgress));
+    typeWhy('바꾼 사유');
+    await clickGo();
+    await waitFor(() => expect(posts(f)).toHaveLength(2));
+    const [p1, p2] = posts(f);
+    expect(p2!.headers.get('idempotency-key')).not.toBe(p1!.headers.get('idempotency-key'));
+    expect(p2!.body).toMatchObject({ why: '바꾼 사유' });
   });
 });
 

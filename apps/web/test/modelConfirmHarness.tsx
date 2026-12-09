@@ -38,9 +38,12 @@ function Host(p: { host: ModelConfirmHost; check?: ModelCheckPort }) {
   const nav = useNavigate();
   const sp = new URLSearchParams(loc.search);
   const [, setPanel] = useState<ConfirmPanelName>(null);
+  // 시험용: 서버 저장 순번 올리기(#bump-seq — 판정하는 사이 저장된 경우)
+  const [bump, setBump] = useState(0);
   const host: ModelConfirmHost = {
     ...p.host,
     areaId: sp.get('area') ?? p.host.areaId,
+    save: { ...p.host.save, serverSeq: p.host.save.serverSeq + bump },
     snap: sp.has('snap') ? (sp.get('snap') ?? '') : p.host.snap,
     onOpenPanel: (n) => {
       setPanel(n);
@@ -56,6 +59,9 @@ function Host(p: { host: ModelConfirmHost; check?: ModelCheckPort }) {
       </button>
       <button type="button" id="go-home" onClick={() => void nav(`/model?area=${AREA}`)}>
         원래 영역
+      </button>
+      <button type="button" id="bump-seq" onClick={() => setBump((n) => n + 1)}>
+        저장 순번 올리기
       </button>
       <button type="button" id="open-confirm" onClick={() => ctl.open('confirm')}>
         확정 신청 패널 열기
