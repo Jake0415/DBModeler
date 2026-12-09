@@ -685,6 +685,11 @@ export const APPROVALS_SCHEMAS = {
         },
         "minItems": 1,
         "maxItems": 1000
+      },
+      "area": {
+        "type": "string",
+        "format": "uuid",
+        "description": "선택 칸(T-P2-G6F18 · F-729 · BH-approvals-163) — 표준 맞추기(standardize.html)에서 낸 용어 신청의 업무 영역. 저장하면 문서 area가 되고 완료 뒤 신청자 띠 [표준 맞추기에서 반영](standardize.html?area=)이 이 값을 쓴다. 없으면(사전 화면 · 엑셀 일괄) 영역 없는 사전 신청 — 지금과 같다. 서버는 신청자가 그 영역을 볼 수 있는지(model.view + 열람 범위 §13.2) 다시 판정한다: 없는 영역 · 범위 밖 영역 · 사용 중지 영역은 같은 400 VALIDATION_FORMAT(field area) — 영역 존재를 드러내지 않고 새 오류 코드를 만들지 않는다. 사전 문서의 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)은 area와 상관없다(사전 = 기관 전체, areas 절은 모델 문서만)"
       }
     }
   },
@@ -890,7 +895,7 @@ export const APPROVALS_SCHEMAS = {
       "warn",
       "rulesVer"
     ],
-    "description": "신청 시점 모델 검증(R2-10 · approvals.html 463 ~ 467줄 d.check) — rulesVer = 그 신청 사본의 검수 기준 판(model.snapshots.check_ver)",
+    "description": "신청 시점 모델 검증(R2-10 · approvals.html 463 ~ 467줄 d.check) — rulesVer = 그 신청 사본의 검수 기준 판(model.snapshots.check_ver). 묶음별 수(T-P2-G6F18 · BH-model-535 — model.html 1524줄 check = modelCheck(copy)를 grp마다 { block, warn }): struct(구조) · std(표준) · name(이름 · 설명) · sync(논리 · 물리 동기화) — 이름은 @neodb/domain MODEL_CHECK_GROUPS(rules modelCheck items의 grp). 선택 칸 — 넷 다 있거나(새 기록) 넷 다 없다(옛 기록 — 화면은 묶음 표시 없이 전체 수만). 있으면 묶음 합 = block · warn(domain parseApprovalModelSubmitMeta가 어긋난 기록을 ‘기록 없음’으로 버린다)",
     "properties": {
       "block": {
         "type": "integer",
@@ -903,6 +908,59 @@ export const APPROVALS_SCHEMAS = {
       "rulesVer": {
         "type": "integer",
         "minimum": 1
+      },
+      "struct": {
+        "$ref": "#/components/schemas/ApprovalModelCheckCount"
+      },
+      "std": {
+        "$ref": "#/components/schemas/ApprovalModelCheckCount"
+      },
+      "name": {
+        "$ref": "#/components/schemas/ApprovalModelCheckCount"
+      },
+      "sync": {
+        "$ref": "#/components/schemas/ApprovalModelCheckCount"
+      }
+    },
+    "dependentRequired": {
+      "struct": [
+        "std",
+        "name",
+        "sync"
+      ],
+      "std": [
+        "struct",
+        "name",
+        "sync"
+      ],
+      "name": [
+        "struct",
+        "std",
+        "sync"
+      ],
+      "sync": [
+        "struct",
+        "std",
+        "name"
+      ]
+    }
+  },
+  "ApprovalModelCheckCount": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "block",
+      "warn"
+    ],
+    "description": "묶음 하나의 신청 시점 수 — 막음 · 경고",
+    "properties": {
+      "block": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "warn": {
+        "type": "integer",
+        "minimum": 0
       }
     }
   },

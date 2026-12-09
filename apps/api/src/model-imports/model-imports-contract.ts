@@ -1055,11 +1055,63 @@ export const MODEL_IMPORTS_SCHEMAS = {
           "warns": {
             "type": "integer",
             "minimum": 0
+          },
+          "stdEst": {
+            "$ref": "#/components/schemas/ImportStdEst",
+            "description": "선택 칸(T-P2-G6F18) — 옛 계획 · 아직 계산하지 않은 계획은 칸 없음(화면은 띠를 숨김)"
           }
         }
       }
     },
     "description": "domain ModelDefPlanView — 저장 계획(ModelDefPlan)을 viewPlan으로 거른 응답 모양. 저장 모양: matches = 범위 밖 포함 전체 + 대상마다 fileDiff, relations = 전체, hiddenMatches · hiddenRelations · 테이블 fileDiff 없음"
+  },
+  "ImportStdEst": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "cols",
+      "term",
+      "comb",
+      "unreg",
+      "unregWords",
+      "pend"
+    ],
+    "description": "domain ImportStdEst — 사전 기준 표준 예상(T-P2-G6F18 · F-436 · BH-import-excel-090, 목업 import-excel.html 486 ~ 493줄 drawStd). 띠 ‘사전 기준 표준 예상 {round(term × 100 / cols)}%(가져올 컬럼 {cols}개 중 {term}개가 사전 용어) · 사전에 없는 용어(단어는 있음) {comb}개 · 미등록 단어 {unreg}개({unregWords} …) — 가져온 뒤 표준 맞추기 → 용어 자동분석’ + pend > 0이면 ‘결재 중인 단어 · 용어 추가 신청 {pend}건 — 승인 뒤 표준이 늘어납니다’. 표준률이 domain IMPORT_STD_EST_LOW(50) 미만이면 경고 띠 + [사전 엑셀 일괄]. 대상 = 반영 가능한 테이블(오류 · 중복 · 이미 있음 제외)의 컬럼. cols 0이면 띠 숨김 · summary.blocking > 0(파일 전체 막힘)이면 화면은 이 값 대신 ‘막힘(가져올 컬럼 0개)’. 사전 값은 기관 전체(dict.view 전체 공개)라 숨길 것이 없다 — pend도 문서 수만(제목 · 신청자 없음)",
+    "properties": {
+      "cols": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "가져올 컬럼 수(반영 가능한 테이블의 컬럼)"
+      },
+      "term": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "컬럼 이름이 사전 ‘사용’ 상태 용어와 같은 수(F-11 — 다른 상태 용어는 세지 않음)"
+      },
+      "comb": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "사전에 없는 용어(단어는 있음) — 용어는 없지만 단어로 모두 나뉘는 컬럼 수(rules decompose ok)"
+      },
+      "unreg": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "미등록 단어 수 — 나뉘지 않은 컬럼들의 모르는 단어, 서로 다른 것만"
+      },
+      "unregWords": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 5,
+        "description": "미등록 단어 앞 5개(domain IMPORT_STD_EST_WORDS_MAX — 처음 나온 순). unreg > 5면 화면이 뒤에 ‘ …’"
+      },
+      "pend": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "결재 중인(LIVE_STEPS) 사전 신청 중 단어 · 용어 추가 항목이 있는 문서 수(U-23)"
+      }
+    }
   },
   "ModelImportPlan": {
     "type": "object",

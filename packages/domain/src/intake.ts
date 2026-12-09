@@ -334,6 +334,33 @@ export interface ModelDefPlanSummary {
   /** 테이블만 막는 오류 수 */
   errors: number;
   warns: number;
+  /** 사전 기준 표준 예상(T-P2-G6F18 · BH-import-excel-090) — 선택 칸: 옛 계획 · 아직 계산 안 함은 칸 없음 */
+  stdEst?: ImportStdEst;
+}
+
+/** 미등록 단어 미리 보기 개수 — 목업 import-excel.html 493줄 [...unk].slice(0, 5)(넘으면 화면이 ‘ …’) */
+export const IMPORT_STD_EST_WORDS_MAX = 5;
+/** 예상 표준률 경고 기준(%) — 목업 import-excel.html 485줄 LOW_STD, 미만이면 경고 띠 + [사전 엑셀 일괄] */
+export const IMPORT_STD_EST_LOW = 50;
+
+/**
+ * 사전 기준 표준 예상(목업 import-excel.html 486 ~ 493줄 drawStd — 띠 ‘사전 기준 표준 예상 n%(가져올 컬럼 N개 중 m개가 사전 용어) · 사전에 없는 용어(단어는 있음) n개 ·
+ * 미등록 단어 n개(앞 5개 …)’). 대상 = 반영 가능한 테이블(오류 · 중복 · 이미 있음 제외 — t.ok)의 컬럼. 표준률 = round(term × 100 / cols) — 화면이 계산한다.
+ * cols 0이면 띠를 숨김. 파일 전체가 막히면(summary.blocking > 0) 화면은 이 값 대신 ‘막힘(가져올 컬럼 0개)’ 문구.
+ */
+export interface ImportStdEst {
+  /** 가져올 컬럼 수(N) */
+  cols: number;
+  /** 컬럼 이름이 사전의 ‘사용’ 상태 용어와 같은 수(m — F-11) */
+  term: number;
+  /** 용어는 없지만 단어로 모두 나뉘는 수(사전에 없는 용어 — 단어는 있음, decompose ok) */
+  comb: number;
+  /** 미등록 단어 수(서로 다른 단어 — 중복 없이) */
+  unreg: number;
+  /** 미등록 단어 앞 IMPORT_STD_EST_WORDS_MAX개(처음 나온 순) */
+  unregWords: string[];
+  /** 결재 중인 단어 · 용어 추가 신청 문서 수(U-23 — 0이면 문구 없음) */
+  pend: number;
 }
 
 /** 저장 계획(intake.model_drafts.plan — 응답에 그대로 내보내지 않는다. 응답은 viewPlan으로 거른 ModelDefPlanView) */
