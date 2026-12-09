@@ -137,12 +137,15 @@ describe('로그인 — 입력 검사 · 실패', () => {
     const view = renderApp('/login', f.responder);
     await screen.findByRole('heading', { name: '로그인' });
     submitLogin('  TADM ', LOGIN_PW);
-    await waitFor(() => expect(loginErr().textContent).toBe(FAIL));
+    // 문구 · 칸 표시 · 포커스(다음 그리기 뒤 effect) · 비움은 한 번의 그리기에 함께 오지 않을 수 있다 — 부하에서도 결정적이도록 모두 waitFor 안에서(F-786)
+    await waitFor(() => {
+      expect(loginErr().textContent).toBe(FAIL);
+      expect(pwBox().getAttribute('aria-invalid')).toBe('true');
+      expect(pwBox().getAttribute('aria-describedby')).toBe('lg-err');
+      expect(document.activeElement).toBe(pwBox());
+      expect(pwBox().value).toBe('');
+    });
     expect(sentTo(f, '/auth/login')[0]!.body).toEqual({ id: 'tadm', password: LOGIN_PW });
-    expect(pwBox().getAttribute('aria-invalid')).toBe('true');
-    expect(pwBox().getAttribute('aria-describedby')).toBe('lg-err');
-    expect(document.activeElement).toBe(pwBox());
-    expect(pwBox().value).toBe('');
     expect(location()).toBe('/login');
     expectNoPasswordLeft(view, LOGIN_PW);
   });

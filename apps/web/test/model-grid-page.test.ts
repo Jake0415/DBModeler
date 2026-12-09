@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // T-P2-406g 모델 화면 — 표 보기(PN-31G) · 사전 탭(PN-32) · 다이어그램 보기(DG-R01) · 트리 연동 · 트리 명령 · Ctrl+F. 가짜 catalog + 메모리 포트.
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { liveItems, type Snapshot } from '@neodb/model-doc';
-import { docSigs } from '../src/pages/model/grid/gridModel';
+import { JUDGE_POLL_MAX, JUDGE_POLL_MS, docSigs } from '../src/pages/model/grid/gridModel';
 import type { DictSearchItem } from '@neodb/api-client';
 import { renderApp } from './render';
 import { area, fakeCatalog, sys } from './catalogServer';
@@ -333,20 +333,39 @@ describe('바꾸기 · 일괄 편집', () => {
     let sig = 'STALE';
     const { control } = await openC('/model?area=a1', 'tmod', { std: [{ itemId: 'a-cnm', entityId: 'e-cust', s: 'ex', sig: () => sig }], stdCalls: calls });
     const n0 = calls.n;
-    fireEvent.click($('#b-grid')!);
-    const dot = () => $('#grid tr[data-a="a-cnm"] .dot-i')?.getAttribute('title');
-    await waitFor(() => expect(calls.n - n0).toBe(6), { timeout: 20_000 });
-    await act(async () => new Promise((r) => setTimeout(r, 4000)));
-    expect(calls.n - n0).toBe(6);
-    expect(dot()).not.toBe('예외');
-    // 창 포커스 — 상한을 다시 세고 한 번 다시 조회(투영이 따라왔으면 서버 판정)
-    sig = docSigs(itemsOf(control)).get('a-cnm')!;
-    act(() => {
-      window.dispatchEvent(new Event('focus'));
-    });
-    await waitFor(() => expect(dot()).toBe('예외'), { timeout: 5000 });
-    // 포커스 때 다시 조회했다(그 뒤 지문이 맞아 열쇠가 바뀌면 상한을 새로 세며 재조회 — 목록에 없는 다른 문서 속성은 계속 기다림)
-    expect(calls.n - n0).toBeGreaterThanOrEqual(7);
+    // 재조회 간격(3초)을 실제 시간으로 기다리면 부하에서 흔들린다(F-786) — 가짜 시계로 정해진 만큼만 흘린다.
+    // 타이머만 가짜로(React 스케줄러 · 마이크로태스크는 그대로) · 가짜 시계 동안은 waitFor(실제 타이머로 다시 확인)를 쓰지 않는다
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    try {
+      const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+      /** 가짜 시계를 step씩 흘리며 조건을 본다 — 최대 limit까지 */
+      const until = async (ok: () => boolean, limit: number, step = 100) => {
+        for (let t = 0; t < limit && !ok(); t += step) await tick(step);
+      };
+      fireEvent.click($('#b-grid')!);
+      const dot = () => $('#grid tr[data-a="a-cnm"] .dot-i')?.getAttribute('title');
+      // 첫 응답 + 재조회 5번(3초 간격) = 6번 — 상한보다 넉넉히 흘려 본다
+      await until(() => calls.n - n0 >= 6, (JUDGE_POLL_MAX + 3) * JUDGE_POLL_MS);
+      expect(calls.n - n0).toBe(6);
+      // 멈췄다 — 재조회 간격 몇 번을 더 흘려도(옛 시험의 ‘4초 뒤’보다 길게) 6번 그대로
+      for (let t = 0; t < (JUDGE_POLL_MAX + 1) * JUDGE_POLL_MS; t += 100) await tick(100); // 한 번에 크게 흘리면 그리기(상한 반영) 전에 옛 간격 타이머가 또 울린다 — 실제처럼 잘게
+      expect(calls.n - n0).toBe(6);
+      expect(dot()).not.toBe('예외');
+      // 창 포커스 — 상한을 다시 세고 한 번 다시 조회(투영이 따라왔으면 서버 판정)
+      sig = docSigs(itemsOf(control)).get('a-cnm')!;
+      act(() => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      await until(() => dot() === '예외', 5000);
+      expect(dot()).toBe('예외');
+      // 포커스 때 다시 조회했다(그 뒤 지문이 맞아 열쇠가 바뀌면 상한을 새로 세며 재조회 — 목록에 없는 다른 문서 속성은 계속 기다림)
+      expect(calls.n - n0).toBeGreaterThanOrEqual(7);
+    } finally {
+      // 가짜 시계 동안 걸린 타이머(토스트 · 일정 잡기 등 모듈 상태)가 남아 다음 시험을 막지 않게 — 화면을 내리고 남은 타이머를 비운 뒤 실제 시계로
+      cleanup();
+      await vi.runOnlyPendingTimersAsync();
+      vi.useRealTimers();
+    }
   }, 40_000);
   it('[BH-model-378][BH-model-383] 도메인 일괄 = 도메인 · 타입 · 길이 한 번에', async () => {
     const { control } = await openC('/model?area=a1');
