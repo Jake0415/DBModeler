@@ -754,4 +754,5 @@
 | F-746 | 중간 | G6F10 R1-04 — 제출 사본 schema_name을 사전 검사 때 읽어, collab 고정 ~ 사본 저장 사이 시스템 스키마 변경이 커밋되면 저장 시점 이름과 어긋남(model-versions.service.ts 364 · 494). 저장 트랜잭션에서 다시 읽기 | P3 |
 | F-747 | 중간 | G6F10 R2-02 · R2-03 — [v<n+1> 작업 시작] 성공 뒤 영역 재조회 실패를 invalidateQueries가 삼켜 이동은 이어짐(모델 화면이 오류 표시) · 시험이 실제 port.open · 재조회 실패를 확인하지 않음 · DDL 내려받기 Content-Disposition 사본 스키마 단언 없음 | P3 |
 | F-748 | 높음 | BH-model-468(보강 model-g6b07-b 804) — 결재 제출 사본 snapshot/items?changed=true의 change=change 행에 바꾸기 전 값(이름 · 컬럼)이 없어 비교 화면이 전 값을 못 보임. 계약에 전 값 칸 확인 → 없으면 계약 묶음(F-734 · F-737과 함께) → BE | 다음 계약 묶음 |
-| F-749 | 중간 | G6F19 리뷰 05 — 가져오기 계획 조회마다 stdEst 분해용 단어 맵 · 정렬 목록을 컬럼별로 다시 만듦(std-est.ts 30). 한 번 만들고 같은 논리명 분해 결과 재사용(목업 app.js 1618) | P6(성능) |
+| F-749 | 중간 | G6F19 리뷰 05 — 가져오기 계획 조회마다 stdEst 분해용 단어 맵 · 정렬 목록을 컬럼별로 다시 만듦(std-est.ts 30). 한 번 만들고 같은 논리명 분해 결과 재사용(목업 app.js 1618) + 재리뷰 1 R1-03: 신청 연결 후보 한 건에도 전체 문서 · 사전 · 열린 신청을 다시 읽음(std-align.service.ts 158) | P6(성능) |
+| F-750 | 높음 | G6F19 R1-02 — domain WRITES entity.apply_term에 doc이 더해져, 바뀌기 전 판에서 성공한 엔터티 용어 적용을 같은 Idempotency-Key로 재시도하면 기존 결과 조회 전에 400 VALIDATION_REQUIRED_INPUT(std-align.service.ts 250 ~ 257). 아직 운영 배포가 없어 지금은 생기지 않음 — 커밋된 요청은 기존 지문으로 재생 | 운영 배포 전(P6) |
