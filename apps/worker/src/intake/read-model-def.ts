@@ -7,10 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { and, eq, sql } from 'drizzle-orm';
 import { schema, type Db } from '@neodb/db';
 import { DEFAULT_IMPORT_CHOICES, IMPORT_ISSUE_CODES, MODEL_DEF_LIMITS, type ImportChoices } from '@neodb/domain';
-import { checkModelDef, firstIssueRows, planModelDef, type IssueRow } from '@neodb/rules';
+import { checkModelDef, firstIssueRows, type IssueRow } from '@neodb/rules';
 import { defineJob, sendJob, type JobDefinition, type JobSender } from '../jobs/registry.js';
 import type { OutboxHandler } from '../jobs/outbox.js';
-import { loadActorRow, loadPlanContext } from './plan-context.js';
+import { loadActorRow, loadPlanContext, planModelDefCtx } from './plan-context.js';
 import { readModelDefXlsx, XlsxReadError, type ReadLimits } from './xlsx-reader.js';
 
 export const INTAKE_READ_JOB = 'intake.read_model_def';
@@ -91,7 +91,7 @@ export async function runReadModelDef(deps: IntakeReadDeps, batchId: string, o: 
     if (!ctx) throw new Error(`시스템 ${b.systemCode}이 없습니다`);
     const choices = { ...DEFAULT_IMPORT_CHOICES, ...(b.choices as Partial<ImportChoices>) };
     const fileIssues = check.issues.map((i, k) => ({ n: k + 1, code: i.code, lv: i.lv, whole: i.whole, tables: i.tables }));
-    const res = planModelDef({ draft: check.draft, fileIssues, target: b.target, areaId: b.target === 'existing_area' ? b.areaId : null, areas: ctx.areas, dbms: ctx.dbms, dbmsLabel: ctx.dbmsLabel, typeNames: ctx.typeNames, choices });
+    const res = planModelDefCtx({ draft: check.draft, fileIssues, target: b.target, areaId: b.target === 'existing_area' ? b.areaId : null, dbms: ctx.dbms, dbmsLabel: ctx.dbmsLabel, typeNames: ctx.typeNames, choices }, ctx);
     const rows = firstIssueRows(check.issues, res);
     const done = await db.transaction(async (tx) => {
       const [cur] = await tx.select({ status: B.status }).from(B).where(eq(B.id, batchId)).for('update');

@@ -14,7 +14,7 @@ import {
   type Actor, type ImportBasis, type ImportChoices, type ModelDefDraft, type ModelDefPlan, type ModelDefPlanSummary, type ModelDefPlanView,
 } from '@neodb/domain';
 import { SCHEMA_VER, batchRequestKey, liveItems, type BatchRequest, type BatchReviewItem, type ImportExcelPayload, type RestorePayload } from '@neodb/model-doc';
-import { planFileIssuesOf, planModelDef, replanIssueRows, type IssueRow, type PlanEntity, type SheetMapping } from '@neodb/rules';
+import { planFileIssuesOf, replanIssueRows, type IssueRow, type PlanEntity, type SheetMapping } from '@neodb/rules';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { buildNewAreaDoc, MODEL_APPLY_PORT, type ModelApplyPort } from './apply.js';
@@ -27,7 +27,7 @@ import {
   encodeCursor, parseChoicesUpdate, parseCommit, parseHistoryQuery, parseIfMatch, parseIssuesQuery, parseUndo, uuidOrNull, type TargetInput,
 } from './model-imports-input.js';
 import { loadStdEst } from './std-est.js';
-import { loadActorRow, loadDoc, loadDocAt, loadPlanContext, rulesCtx, type DocState, type PlanContext } from './plan-context.js';
+import { loadActorRow, loadDoc, loadDocAt, loadPlanContext, planModelDefCtx, rulesCtx, type DocState, type PlanContext } from './plan-context.js';
 import { canUser, lookupDenyCode } from '@neodb/rules';
 
 const IC = schema.itemChanges, CP = schema.ydocCheckpoints, YU = schema.ydocUpdates, AUD = schema.auditEvents;
@@ -214,10 +214,10 @@ export class ModelImportsService {
     const old = await tx.select().from(I).where(eq(I.batchId, b.id)).orderBy(asc(I.n));
     const rows0: IssueRow[] = old.map((r) => ({ n: r.n, lv: r.lv, whole: r.whole, sheet: r.sheet, row: r.row, col: r.col, code: r.code, msg: r.msg, params: r.params ?? null, tablePhys: r.tablePhys }));
     const { sheets: _s, ...draft } = d.draft as unknown as StoredDraft;
-    const res = planModelDef({
+    const res = planModelDefCtx({
       draft: draft as ModelDefDraft, fileIssues: planFileIssuesOf(rows0), target: target.target, areaId: target.areaId,
-      areas: ctx.areas, dbms: ctx.dbms, dbmsLabel: ctx.dbmsLabel, typeNames: ctx.typeNames, choices,
-    });
+      dbms: ctx.dbms, dbmsLabel: ctx.dbmsLabel, typeNames: ctx.typeNames, choices,
+    }, ctx);
     return { plan: res.plan, rows: replanIssueRows(rows0, res), ctx };
   }
 
