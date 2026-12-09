@@ -194,18 +194,27 @@ export function fragsOf(parts: readonly Part[]): string[] {
 /** 이름의 단어를 모두 알려면 찾아야 하는 검색어 — 모두 성공으로 끝나야 그 이름의 단어 조합을 믿을 수 있다 */
 export const lookupKeys = (name: string, bw: ReadonlyMap<string, string>, lk: Lookup): string[] => fragsOf(decomp(name, bw, lk));
 const NO_KEYS: ReadonlySet<string> = new Set();
+const NO_WORDS: ReadonlyMap<string, string> = new Map();
+/**
+ * ‘불러온 이름’(ld)의 단어 조회 대상 — **표의 단어를 빼고** 사전만으로 분해한 모르는 조각의 검색어(R4-01).
+ * 단어 탭에 쓰는 단어가 분해 결과를 바꿔도 조회 대상은 그대로다 — 이 검색어가 모두 성공으로 끝나야 판별한다.
+ */
+export const ldKeys = (name: string, lk: Lookup): string[] => fragsOf(decomp(name, NO_WORDS, lk));
+/** 판별에 쓰는 표 단어 — 약어가 빈 단어 행은 ‘아는 단어’로 치지 않는다(사전 값이 있으면 사전 값, 없으면 모르는 조각 — R4-01) */
+const abbrWords = (bw: ReadonlyMap<string, string>): ReadonlyMap<string, string> => new Map([...bw].filter(([, a]) => a));
 /**
  * 불러온 용어 행(ld)의 약어 잠금 판별(목업 856 ~ 857 — 불러온 약어가 단어 조합과 같으면 이름을 따라가고, 다르면 직접 넣은 값이라 잠근다).
  * 목업은 단어를 바로 알지만 여기서는 단어 조회가 늦게 끝난다 — **‘불러온 이름’의 단어 조회가 성공으로 끝났을 때 한 번**, 불러온 값으로 정한다(R3-01).
  * 행이 그 사이 바뀌었는지는 보지 않는다. looked = 성공으로 끝난 단어 검색어.
+ * 조회가 끝났는지는 표의 단어를 뺀 조회 대상(ldKeys)으로 본다 — 단어 탭에 같은 단어를 써도 미정이 풀리지 않는다(R4-01).
+ * 견주는 자동값은 표 단어(약어가 있는 행만) + 사전의 단어 조합이다.
  * none = 불러온 행이 아님(판별이 끝남) · wait = 미정(조회 전 · 조회 실패 — 약어를 건드리지도 잠그지도 않는다) · auto = 따라간다 · lock = 잠근다
  */
 export type LdStep = 'none' | 'wait' | 'auto' | 'lock';
 export function ldStep(r: GridRow, bw: ReadonlyMap<string, string>, lk: Lookup, sep: string, looked: ReadonlySet<string> = NO_KEYS): LdStep {
   if (!r.ld) return 'none';
-  const parts = decomp(r.ld.name, bw, lk);
-  if (fragsOf(parts).some((x) => !looked.has(x))) return 'wait';
-  return r.ld.abbr === abbrOf(parts, sep) ? 'auto' : 'lock';
+  if (ldKeys(r.ld.name, lk).some((x) => !looked.has(x))) return 'wait';
+  return r.ld.abbr === abbrOf(decomp(r.ld.name, abbrWords(bw), lk), sep) ? 'auto' : 'lock';
 }
 /**
  * 바구니에서 새로 불러온 용어 행을 ‘미정’으로 만든다(rowFromItem 전용) — 약어가 있으면 지금 이름 · 약어를 ‘불러온 값’(ld)으로 적는다(값은 바꾸지 않는다).
