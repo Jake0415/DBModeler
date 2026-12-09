@@ -329,6 +329,21 @@ test.describe('결재함 목록 · 박스 · 띠 · 단축키(G6B10-1)', () => {
     const page = await pageAs(browser, baseURL, 'tda');
     await openAppr(page, '?box=all&q=G6B10');
     const all = await box(tda, 'all');
+    // 같은 묶음의 다른 시험(010 · 032 등)이 만든 ‘G6B10 …’ 문서가 목록에 함께 보인다 — 이 묶음 준비(beforeAll)에서 만든 문서 8건만 id로 좁혀 정확히 센다.
+    // 섞여 보이는 남의 문서는 세지 않되, 보이는 행마다 API 목록의 유형 · 단계가 건 조건에 맞는지 따로 단언한다(조건 밖 문서가 남으면 실패).
+    const own = [D0, Dw, Dr, Q1, Q2, Q3, Cd, Cp].map((d) => d.id);
+    const ownSet = new Set(own);
+    const byId = new Map(all.map((x) => [x.id, x] as const));
+    const ownRows = async () => (await rowIds(page)).filter((id) => ownSet.has(id));
+    const ownBy = (pred: (x: Sum) => boolean) => all.filter((x) => ownSet.has(x.id) && pred(x)).map((x) => x.id);
+    const everyRow = async (label: string, pred: (x: Sum) => boolean) => {
+      for (const id of await rowIds(page)) {
+        const s = byId.get(id);
+        expect(s, `${label} — ${id}는 tda가 볼 수 있는 문서`).toBeTruthy();
+        expect(s!.title, `${label} — ${id} 검색어 G6B10`).toContain('G6B10');
+        expect(pred(s!), `${label} — ${id}(${s!.type} · ${s!.step})는 조건에 맞는 문서`).toBe(true);
+      }
+    };
     const btn = page.locator('#af-btn');
     await expect(btn, '필터 없음 — 배지 없음').toHaveText(/^\s*필터\s*$/);
     await btn.click();
@@ -337,23 +352,36 @@ test.describe('결재함 목록 · 박스 · 띠 · 단축키(G6B10-1)', () => {
     await expect.poll(() => qp(page, 'type')).toBe('dict');
     await expect(btn, '배지 1').toHaveText(/필터\s*1$/);
     // 준비한 사전 문서(제목 G6B10 · 8건)가 모두 남아야 한다 — 빈 목록으로 통과하지 않게 문서 ID를 직접 단언
-    await expect.poll(async () => new Set(await rowIds(page)), '사전 신청 필터 뒤 준비한 사전 문서 8건').toEqual(new Set([D0.id, Dw.id, Dr.id, Q1.id, Q2.id, Q3.id, Cd.id, Cp.id]));
+    await expect.poll(async () => new Set(await ownRows()), '사전 신청 필터 뒤 준비한 사전 문서 8건').toEqual(new Set(own));
+    await everyRow('사전 신청', (x) => x.type === 'dict');
     for (const id of await rowIds(page)) await expect(row(page, id).locator('td').nth(1), `${id} 유형`).toHaveText('사전 신청');
     await page.locator('#f-type').selectOption({ label: '모델 확정' });
     await expect.poll(() => qp(page, 'type')).toBe('model');
-    await expect.poll(() => rowIds(page), '이 묶음에 모델 확정 문서 없음').toEqual([]);
+    await expect.poll(() => ownRows(), '이 묶음 준비 문서에 모델 확정 문서 없음').toEqual([]);
+    await everyRow('모델 확정', (x) => x.type === 'model');
+    for (const id of await rowIds(page)) await expect(row(page, id).locator('td').nth(1), `${id} 유형`).toHaveText('모델 확정');
     await page.locator('#f-type').selectOption({ label: '전체' });
     // 018 단계
     await page.locator('#f-step').selectOption({ label: '완료' });
     await expect.poll(() => qp(page, 'step')).toBe('done');
-    const doneIds = all.filter((x) => x.step === 'done' && x.title.startsWith('G6B10')).map((x) => x.id);
-    await expect.poll(() => rowIds(page), '완료만').toEqual(doneIds);
+    const doneIds = ownBy((x) => x.step === 'done');
+    expect(new Set(doneIds), '준비한 완료 문서 = D0 · Cd').toEqual(new Set([D0.id, Cd.id]));
+    await expect.poll(() => ownRows(), '완료만').toEqual(doneIds);
+    await everyRow('완료', (x) => x.step === 'done');
     await page.locator('#f-step').selectOption({ label: '회수됨' });
-    await expect.poll(() => rowIds(page), '회수됨만').toEqual([Dw.id]);
+    await expect.poll(() => qp(page, 'step')).toBe('withdrawn');
+    await expect.poll(() => ownRows(), '회수됨만').toEqual([Dw.id]);
+    await everyRow('회수됨', (x) => x.step === 'withdrawn');
     await page.locator('#f-step').selectOption({ label: '반려됨' });
-    await expect.poll(() => rowIds(page), '반려됨만').toEqual([Dr.id]);
+    await expect.poll(() => qp(page, 'step')).toBe('rejected');
+    await expect.poll(() => ownRows(), '반려됨만').toEqual([Dr.id]);
+    await everyRow('반려됨', (x) => x.step === 'rejected');
     await page.locator('#f-step').selectOption({ label: 'DA 승인' });
-    await expect.poll(async () => new Set(await rowIds(page))).toEqual(new Set(all.filter((x) => x.step === 'da' && x.title.startsWith('G6B10')).map((x) => x.id)));
+    await expect.poll(() => qp(page, 'step')).toBe('da');
+    const daIds = ownBy((x) => x.step === 'da');
+    expect(daIds.length, '준비한 DA 승인 단계 문서가 있다').toBeGreaterThan(0);
+    await expect.poll(async () => new Set(await ownRows()), 'DA 승인만').toEqual(new Set(daIds));
+    await everyRow('DA 승인', (x) => x.step === 'da');
     // 019 배지 2
     await page.locator('#f-type').selectOption({ label: '사전 신청' });
     await expect(btn, '배지 2').toHaveText(/필터\s*2$/);
@@ -489,6 +517,8 @@ test.describe('결재함 목록 · 박스 · 띠 · 단축키(G6B10-1)', () => {
     await expect(row(page, L[1]!)).toBeFocused();
     await page.keyboard.press('j');
     await expect.poll(() => qp(page, 'sel')).toBe(L[2]);
+    // J 뒤 그 행으로 포커스가 옮겨진 것(목업 990 — r.focus())까지 본 다음 K를 누른다 — 그리기 전에 누른 키로 판정이 흔들리지 않게
+    await expect(row(page, L[2]!)).toBeFocused();
     await page.keyboard.press('k');
     await expect.poll(() => qp(page, 'sel'), 'K 이전 문서').toBe(L[1]);
     await expect(row(page, L[1]!)).toBeFocused();
