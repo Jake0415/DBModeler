@@ -351,7 +351,12 @@ test('[BH-model-387] 트리 엔터티 · 속성 행 선택 → 캔버스 선택 
   await relRow.first().click();
   await expect(p.locator('#rp').getByRole('tab', { name: /관계/, selected: true })).toBeVisible();
   await p.locator('#lp [data-v="P"]').click();
-  const consRow = p.locator('#tr-obj [role="treeitem"]').filter({ hasText: /^PK_|^FK_/ });
+  // 게이트 A 경고가 있으면 [경고 확인 후 계속](목업 BH-model-336 · 339) — 물리 보기로 바뀐 뒤에 트리 ‘제약조건’ 묶음이 생긴다
+  const physOn = p.locator('#lp [data-v="P"][aria-pressed="true"]'), gateGo = p.locator('#gate-go');
+  await expect(physOn.or(gateGo).first()).toBeVisible({ timeout: 10_000 });
+  if (await gateGo.isVisible()) await gateGo.click();
+  await expect(physOn, '물리 보기').toBeVisible({ timeout: 10_000 });
+  const consRow = p.locator('#tr-obj [role="treeitem"]').filter({ hasText: /_(PK|FK)\d*/ }); // 목업 app.js 788 · 3075: 제약 이름 = %(TableName)_PK · <자식>_<부모>_FK
   await expect(consRow.first(), '트리 제약 행').toBeVisible({ timeout: 5_000 });
   await consRow.first().click();
   await expect(p.locator('#rp').getByRole('tab', { name: /제약|키/, selected: true })).toBeVisible();
@@ -601,6 +606,9 @@ test('[BH-model-404] 트리 속성 ‘위로’ · ‘아래로’ · ‘식별�
   await expect.poll(order, { message: '아래로 뒤 순서' }).toEqual(['기록아이디', '사원번호', '프로젝트아이디']);
   await p.locator('#cv').focus();
   await p.keyboard.press('Control+z');
+  // 목업 model.html 554: 실행 취소는 선택을 푼다(sel = null) → 다시 골라 속성 표를 본다
+  await expect(node(p, '투입기록'), '실행 취소 뒤 선택 풀림').not.toHaveClass(/\bsel\b/);
+  await selectNode(p, '투입기록');
   await expect.poll(order, { message: '실행 취소 뒤 순서' }).toEqual(['기록아이디', '프로젝트아이디', '사원번호']);
   // 식별자(PK)로 지정 → PK 켜짐(필수 포함) · 실행 취소 → 원래대로
   await expect(pkBox('사원번호')).not.toBeChecked();
@@ -608,6 +616,8 @@ test('[BH-model-404] 트리 속성 ‘위로’ · ‘아래로’ · ‘식별�
   await expect(pkBox('사원번호')).toBeChecked();
   await p.locator('#cv').focus();
   await p.keyboard.press('Control+z');
+  await expect(node(p, '투입기록'), '실행 취소 뒤 선택 풀림').not.toHaveClass(/\bsel\b/);
+  await selectNode(p, '투입기록');
   await expect(pkBox('사원번호')).not.toBeChecked();
 });
 
@@ -651,7 +661,12 @@ test('[BH-model-406] 트리 ‘보기에서 빼기’ — 전체 보기 · 이 �
     await expect(it).toHaveAttribute('aria-disabled', 'true');
     await expect(it).toHaveAttribute('title', why);
     await expect(it).toHaveAccessibleName(new RegExp(`사용할 수 없음: ${rx(why)}`));
-    await it.click();
+    // aria-disabled 항목은 Playwright click이 ‘사용 불가’로 기다리기만 한다 → 클릭 사건을 직접 보내 반응 없음을 단언
+    const before = await node(p, '거래처').count(), shown = await toastWith(p, '보기에서 뺐습니다').count();
+    await it.dispatchEvent('click');
+    await p.waitForTimeout(300); // 실행했다면 토스트 · 노드 변화가 이 안에 그려진다
+    expect(await toastWith(p, '보기에서 뺐습니다').count(), '흐린 항목은 실행하지 않음(새 토스트 없음)').toBeLessThanOrEqual(shown);
+    await expect(node(p, '거래처')).toHaveCount(before);
     await closeMenu(p);
   };
   const ida = await node(p, '거래처').getAttribute('id'), idb = await node(p, '주문').getAttribute('id');
@@ -867,11 +882,12 @@ test('[BH-model-413] 트리 ‘보기 삭제’ — 창 문구 → [보기 삭�
   // 413 보기 삭제: 창 문구 → [보기 삭제] → 전체 보기로 + 토스트 + [실행 취소]
   await runMenu(p, tview(p, R), '보기 삭제');
   dlg = p.getByRole('dialog');
-  await expect(dlg).toContainText(new RegExp(`‘${rx(R)}’ 보기를 지울까요\\? 엔터티와 관계는 그대로 남고, 이 보기의 배치\\(엔터티 \\d+개 · 위치 · 숨긴 관계선\\)만 사라집니다\\.`));
+  await expect(dlg).toContainText(new RegExp(`‘${rx(R)}’ 보기를 지울까요\\?\\s*엔터티와 관계는 그대로 남고, 이 보기의 배치\\(엔터티 \\d+개 · 위치 · 숨긴 관계선\\)만 지운 항목으로 갑니다 — 이 버전을 확정하기 전까지 되살릴 수 있습니다\\.`)); // 목업 model.html 3181
   await dlg.getByRole('button', { name: '보기 삭제' }).click();
-  const tDel = toastWith(p, `‘${R}’ 보기를 지웠습니다 · 엔터티는 그대로입니다`);
+  const tDel = toastWith(p, `‘${R}’ 보기를 지웠습니다 · 엔터티는 그대로입니다 — 지운 항목에서 되살릴 수 있습니다`); // 목업 model.html 3182
   await expect(tDel).toBeVisible();
   await expect(tDel.getByRole('button', { name: '실행 취소' })).toBeVisible();
+  await expect(tDel.getByRole('button', { name: '지운 항목 보기' })).toBeVisible();
   await expect(p.getByRole('combobox', { name: '다이어그램 보기' }).locator('option:checked')).toContainText('전체');
   await expect(tview(p, R)).toHaveCount(0);
 });

@@ -391,6 +391,24 @@ test.describe('엔터티 삭제 · 지운 항목', () => {
     });
   });
   const delDlg = (p: Page): Locator => p.getByRole('dialog').filter({ hasText: '삭제할까요?' });
+  /** 앞 시험 결과에 기대지 않기 — 실패 뒤 작업자가 다시 뜨면 beforeAll이 새 영역을 만들므로, 지운 묶음이 필요한 시험은 스스로 만든다(있으면 그대로) */
+  const ensureDeleted = async (): Promise<void> => {
+    await openModel(mod, area);
+    if (!(await node(mod, E.p).count())) return;
+    await selectEntity(mod, E.p);
+    await mod.locator('#cv').focus();
+    await node(mod, E.p).focus();
+    await mod.keyboard.press('Delete');
+    await delDlg(mod).getByRole('button', { name: '삭제', exact: true }).click();
+    await expect(node(mod, E.p)).toHaveCount(0);
+    await waitSaved(mod);
+  };
+  /** 1600 폭에서는 모델 화면 트리가 처음에 접혀 있다(목업 app.js 3551 — 1920 미만) → [왼쪽 칸 펼치기](app.js 3165 · 3123) */
+  const expandTree = async (p: Page): Promise<void> => {
+    const open = p.getByRole('button', { name: /^(왼쪽 칸|모델 트리) 펼치기/ }).first();
+    if (await open.isVisible()) await open.click();
+    await expect(p.getByRole('button', { name: /^(왼쪽 칸|모델 트리) 접기/ }).first()).toBeVisible();
+  };
 
   test('[BH-model-514] 지운 항목이 없을 때 — 더 보기 › 지운 항목 → ‘지운 항목이 없습니다’', async () => {
     await openModel(mod, area);
@@ -436,10 +454,12 @@ test.describe('엔터티 삭제 · 지운 항목', () => {
     await expect(mod.locator('#pn-check')).toBeVisible();
     await expect(mod.locator('#pn-check [data-ckgo="' + E.p + '"]')).toHaveCount(0);
     // 트리에 ‘지운 항목 1’ 노드 · 더 보기 › 지운 항목 1묶음
+    await expandTree(mod);
     await expect(mod.getByRole('treeitem', { name: /지운 항목\s*1/ }), '트리 ‘지운 항목 n’ 노드').toBeVisible();
   });
 
   test('[BH-model-514] 지운 묶음 목록 — ‘엔터티 삭제 · 산출물’ · 개수 · 지운 때 · 지운 사람 · [되살리기] · [완전히 지우기…] / 편집 역할 없으면(tda) 버튼 없음', async () => {
+    await ensureDeleted();
     await openModel(mod, area);
     const m = await moreMenu(mod);
     await m.getByRole('menuitem', { name: /지운 항목/ }).click();
@@ -447,7 +467,7 @@ test.describe('엔터티 삭제 · 지운 항목', () => {
     await expect(pn).toBeVisible();
     const row = pn.locator('.wk-row').filter({ hasText: '엔터티 삭제 · 산출물' });
     await expect(row).toHaveCount(1);
-    await expect(row).toContainText(/\d+개/);
+    await expect(row).toContainText(/엔터티 \d+ · 관계 \d+/); // 개수 = cnt4(model.html 2423 · 2435) ‘엔터티 1 · 관계 1’
     await expect(row).toContainText('시험 모델러(외주)');
     await expect(row).toContainText(/\d{1,2}:\d{2}|\d{4}-\d{2}-\d{2}|방금/);
     await expect(row.getByRole('button', { name: '되살리기' })).toBeVisible();
@@ -463,6 +483,7 @@ test.describe('엔터티 삭제 · 지운 항목', () => {
   });
 
   test('[BH-model-515] [되살리기] — 같은 id로 · 함께 지운 관계 · 보기 배치가 돌아옴 · 토스트 ‘<묶음> — n개 항목을 같은 id로 되살렸습니다’ · 실행 취소 한 건', async () => {
+    await ensureDeleted();
     await openModel(mod, area);
     const m = await moreMenu(mod);
     await m.getByRole('menuitem', { name: /지운 항목/ }).click();
@@ -470,6 +491,7 @@ test.describe('엔터티 삭제 · 지운 항목', () => {
     await row.getByRole('button', { name: '되살리기' }).click();
     const t = toast(mod, /엔터티 삭제 · 산출물 — \d+개 항목을 같은 id로 되살렸습니다/);
     await expect(t).toBeVisible();
+    await expect(t.getByRole('button', { name: '실행 취소' }), '토스트 [실행 취소](model.html 2477 undoAction)').toBeVisible();
     await expect(node(mod, E.p), '같은 id로 캔버스에').toBeVisible();
     await expect(mod.locator(`#cv g[data-rel="r-oh-${RUN}"]`), '관계도 돌아옴').toHaveCount(1);
     await waitSaved(mod);

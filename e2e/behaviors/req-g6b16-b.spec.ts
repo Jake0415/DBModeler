@@ -77,8 +77,11 @@ test.beforeAll('준비 — collab · worker · 시스템 · 영역(엑셀 가져
   collab = await startFixedCollab();
   worker = await startImportWorker();
   const adm = await apiAs('tadm');
-  const s = await adm.post('/api/v1/systems', { headers: key(), data: { code: 'ERP', name: '통합ERP', dbms: 'Oracle', dbmsVersion: '19c', schema: 'ERP' } });
-  expect(s.status(), await s.text()).toBe(201);
+  // 시드(TEMPLATE)에 ERP가 이미 있을 수 있다 — 있으면 그대로 쓰고 없을 때만 만든다(F-755: 409 CONFLICT_DUPLICATE로 beforeAll이 멈추던 것)
+  if (!(await adm.get('/api/v1/systems/ERP')).ok()) {
+    const s = await adm.post('/api/v1/systems', { headers: key(), data: { code: 'ERP', name: '통합ERP', dbms: 'Oracle', dbmsVersion: '19c', schema: 'ERP' } });
+    expect(s.status(), await s.text()).toBe(201);
+  }
   for (const [n, set] of [['G16 그리기', (v: string) => (drawArea = v)], ['G16 공동 편집', (v: string) => (coArea = v)]] as const) {
     const a = await adm.post('/api/v1/systems/ERP/areas', { headers: key(), data: { name: n, description: '' } });
     expect(a.status(), await a.text()).toBe(201);
@@ -265,7 +268,8 @@ test.describe('모델 화면 · 엔터티 패널', () => {
     await expect(dom.locator('optgroup[label="표준 도메인"]')).toHaveCount(1);
     await p.locator('#ag-def').fill('abc');
     await p.locator('#ag-def').press('Tab');
-    await expect(p.locator('.toast').last().or(p.locator('#rp-body'))).toContainText('숫자만 넣을 수 있습니다');
+    // 목업 model.html 1067 · 1091: 숫자 타입 기본값 오류는 위험 토스트(옛 .or()는 토스트 · 패널 두 요소에 걸려 strict 위반)
+    await expect(p.locator('#toasts .toast').filter({ hasText: '숫자만 넣을 수 있습니다' }).last()).toBeVisible();
     await p.context().close();
   });
 });
@@ -403,7 +407,7 @@ test.describe('관계 · 보기 · 표 보기 · 사전 패널', () => {
     await g.locator('#g-std').selectOption('na');
     await expect(p.getByLabel('비대상 사유')).toBeFocused();
     await g.getByRole('button', { name: /^표시된 1개 적용$/ }).click();
-    await expect(p.locator('.toast').last()).toContainText('비대상 사유를 입력해야 합니다 — 확정 결재에서 DA가 검토합니다');
+    await expect(p.locator('.toast').last()).toContainText('비대상 사유를 입력하세요 — 확정 결재에서 DA가 검토합니다'); // 목업 model.html 1613
     await expect(p.getByLabel('비대상 사유')).toBeFocused();
     await p.getByLabel('비대상 사유').fill('G6B16 급여는 표준 대상 아님');
     await g.getByRole('button', { name: /^표시된 1개 적용$/ }).click();
@@ -420,7 +424,7 @@ test.describe('관계 · 보기 · 표 보기 · 사전 패널', () => {
     await expect(p.getByRole('button', { name: '다이어그램', exact: true })).toBeFocused();
     // 사유는 그 속성 상세에 ‘표준 비대상 — <사유>’로 남는다(목업 1033)
     await selectEnt(p, '사원');
-    await p.locator('#rp .ar').filter({ hasText: '급여금액' }).click();
+    await p.locator('#rp').getByRole('row', { name: /급여금액/ }).click(); // 패널 속성 표 행(‘.ar’은 캔버스 노드 행)
     await expect(p.locator('#rp')).toContainText('표준 비대상 — G6B16 급여는 표준 대상 아님');
     await p.context().close();
   });
@@ -448,18 +452,21 @@ test.describe('관계 · 보기 · 표 보기 · 사전 패널', () => {
 });
 
 test.describe('조회 전용 · 저장 · 공동 편집', () => {
-  test('[R-17] tview(역할 없음) — 띠 없이 편집 도구를 흐리게(aria-disabled) + 이유 툴팁 ‘모델 편집은 모델러 역할만’, 확정 신청 버튼 없음', async ({ browser }) => {
+  test('[R-17] tview(역할 없음) — 편집 역할이 없으면 편집 도구를 숨김(D-084 ② · resolution-rbac-r2 79줄 · BH-model-096), 띠 없음 · [확정 신청]은 흐리게(D-070 2)', async ({ browser }) => {
     const p = await openAs(browser, BASE, 'tview');
     await openModel(p, hrArea);
     const bar = p.getByRole('toolbar', { name: '캔버스 도구' });
+    await expect(bar, '도구 막대 자체(선택 · 보기 전환)는 그려짐').toBeVisible();
     for (const name of [/^엔터티/, /^메모/]) {
-      const t = bar.getByRole('button', { name }).first();
-      await expect(t, `${name} 도구 — 숨기지 않고 흐리게`).toBeVisible();
-      await expect(t).toHaveAttribute('aria-disabled', 'true');
-      await expect(t).toHaveAttribute('title', /모델 편집은 모델러 역할만/);
+      await expect(bar.getByRole('button', { name }), `${name} 도구 — 편집 역할 없음 = 숨김`).toHaveCount(0);
     }
+    await expect(p.locator('#relbtn'), '관계 도구 숨김').toBeHidden();
     await expect(p.locator('#ro-band')).toHaveCount(0);
-    await expect(p.locator('#confirm-btn')).toHaveCount(0);
+    // [확정 신청]은 신청 역할이 없으면 숨기지 않고 흐리게 + 이유(D-070 2 · BH-model-057 — 편집 도구 숨김과 별개)
+    const cb = p.locator('#confirm-btn');
+    await expect(cb).toBeVisible();
+    await expect(cb).toHaveAttribute('aria-disabled', 'true');
+    expect(`${await cb.getAttribute('title')} ${await cb.getAttribute('data-tip')}`).toContain('확정 신청은 모델러 역할만 할 수 있습니다');
     await p.context().close();
   });
 

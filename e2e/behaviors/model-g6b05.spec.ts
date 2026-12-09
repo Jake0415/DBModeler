@@ -1042,8 +1042,9 @@ test.describe('표 보기', () => {
     const heads = (await g.locator('thead th').allTextContents()).map((s) => s.trim()).filter(Boolean);
     for (const h of ['상태', '엔터티', '속성명', '물리명', '타입', '필수', '보안']) expect(heads.join('|'), `열 ${h}`).toContain(h);
     await expect(p.locator('#g-count')).toHaveText(/^325개( · .+)?$/);
-    // PK ‘#’ 표시
-    await expect(g.locator('tbody tr', { hasText: 'CUST_NO' })).toContainText('#');
+    // PK 표시 — 목업 model.html 1577: 속성명 칸 앞에 ‘PK’ 글자(<span class="kc">PK</span>)
+    await expect(g.locator('tbody tr', { hasText: 'CUST_NO' })).toContainText('PK');
+    await expect(g.locator('tbody tr', { hasText: 'CUST_NM' }).first(), 'PK 아닌 행은 ‘PK’ 없음').not.toContainText('PK');
     // 375: 300행만 + [다음 25개 보기] · ‘남은 25개 · 찾기나 거르기로 좁히면 빠릅니다’
     await expect(g.locator('tbody tr[data-a]')).toHaveCount(300);
     await expect(g).toContainText('남은 25개 · 찾기나 거르기로 좁히면 빠릅니다');

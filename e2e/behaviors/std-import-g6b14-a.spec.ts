@@ -12,7 +12,7 @@ import { parseEnv } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import type { ChildProcess } from 'node:child_process';
 import { expect, request, type APIRequestContext, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
-import { addEntity, attrsOf, transactAtomic } from '../../packages/model-doc/src/index';
+import { addEntity, attrsOf, entitiesMap, transactAtomic } from '../../packages/model-doc/src/index';
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import { test } from '../fixtures/account-auth';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
@@ -190,6 +190,30 @@ async function uiApply(page: Page, area: string, picks: Array<[string, string]>,
   if (await dlg.locator('#ap-exwhy').count()) await dlg.locator('#ap-exwhy').fill(why);
   await dlg.locator('#ap-go').click();
   await expect(page).toHaveURL((u) => u.pathname === '/model', { timeout: 60_000 });
+}
+
+/**
+ * 엔터티 용어 만들기(F-751 · D-083) — 시드에 엔터티 용어가 없어 사전 화면 바구니로 신청(사전 › 신청 › 엔터티 용어) → 결재 승인(API).
+ * page = 로그인한 tmod 화면. phys = 사전이 계산한 물리명(구성 단어 약어 + 분류어 접미) — 화면에 나올 때까지 기다린다.
+ */
+async function makeEntityTerm(page: Page, name: string, phys: string): Promise<void> {
+  await page.goto('/dictionary');
+  await page.locator('#b-req').click();
+  await page.locator('#pn-request .chip[data-rq="entity"]').click();
+  await page.locator('#en-name').fill(name);
+  await expect(page.locator('#en-res')).toContainText(phys, { timeout: 10_000 });
+  await page.locator('#add-entity').click();
+  await expect(page.locator('#q-body tr[data-key]')).toHaveCount(1);
+  await page.locator('#rq-why').fill(`F-751 엔터티 용어 준비 ${name}`);
+  const created = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/approvals' && r.request().method() === 'POST', { timeout: 30_000 });
+  const go = page.locator('#rq-go');
+  await expect(go).toBeEnabled({ timeout: 15_000 });
+  await go.click();
+  await page.waitForTimeout(500);
+  if ((await go.isVisible()) && (await go.textContent())?.includes('경고 확인')) await go.click();
+  const res = await created;
+  expect(res.status(), `엔터티 용어 신청 — ${await res.text()}`).toBe(201);
+  await approveAll(((await res.json()) as { id: string }).id);
 }
 
 /** 작업 버전 확정 신청(API — S-06 submitApi와 같은 방식) — 문서 번호 */
@@ -979,6 +1003,21 @@ test.describe('판정 갈래', () => {
   test('[BH-standardize-061] 검수 기준 위반만 남았을 때 — ‘검수 기준 위반 N건 — 이름을 고치거나 예외로’ + [행 보기](칩 켜고 첫 행 체크 칸 초점) · 남는 미준수에 셈', async ({ page, accountAuth }) => {
     test.setTimeout(120_000);
     await open(page, accountAuth, 'tmod', `/standardize?area=${area}`);
+    // F-751 · D-083 준비: ‘위반만 남음’이 되려면 엔터티도 준수여야 한다(MD-54 · D-074 — 엔터티 용어 미지정은 할 일).
+    // 엔터티 용어 ‘고객기본’(CUST_M)을 사전 신청 · 승인으로 만들고, 이 영역 엔터티를 그 이름 · 테이블명으로 맞춘다(009는 앞에서 미연결 엔터티를 센다)
+    // 엔터티 행: 테이블명이 엔터티 용어 물리명과 같으면 판정 칸이 비어 목록에 나오지 않는다(설계 MD-54 · 투영 rows entityReasonOf)
+    const entRow = (l: List) => l.items.find((x) => x.kind === 'entity' && !!x.st && x.st !== 'ok');
+    const e0 = entRow(await freshList(page.request, area));
+    if (e0) {
+      await makeEntityTerm(page, '고객기본', 'CUST_M');
+      await collabEdit(page, area, (w) => {
+        const e = entitiesMap(w).get(e0.entityId)!;
+        e.set('name', '고객기본');
+        e.set('phys', 'CUST_M');
+      });
+      await freshList(page.request, area, (x) => !entRow(x));
+      await page.goto(`/standardize?area=${area}`);
+    }
     const l0 = await freshList(page.request, area);
     if (attrOf(l0, '고객명').st !== 'rule') {
       const r = attrOf(l0, '고객명');

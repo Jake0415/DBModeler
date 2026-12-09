@@ -1072,12 +1072,17 @@ test.describe('관계 만들기 · 관계선(185 · 189 · 191 ~ 194 · 196)', (
       await expect(A).toHaveAttribute('aria-pressed', 'true');
       await pick(p, name);
       await p.getByRole('tab', { name: '제약·인덱스' }).click();
+      // 목업 consRows(model.html 1180): 테이블 물리명이 ‘—’이면 제약 행 대신 게이트 A 경고 — 행 또는 경고 중 하나가 그려질 때까지
+      const warn = p.locator('#rp').getByText('테이블 물리명이 정해지지 않아 제약조건 이름을 만들 수 없습니다 — 게이트 A 경고');
+      await expect(p.locator('#cons tbody tr').first().or(warn)).toBeVisible();
+      const w = await warn.isVisible();
       const rows = await p.locator('#cons tbody tr').evaluateAll((rs) => rs.map((r) => ({ kind: r.getAttribute('data-kind') ?? '', cols: r.querySelectorAll('td')[2]?.textContent?.trim() ?? '' })));
       await p.locator('#lp button[data-v="L"]').click();
-      return rows;
+      return { warn: w, rows };
     };
+    // 쀍상품 · 쀍상품2는 사전에 없는 이름이라 테이블 물리명이 ‘—’ → 제약 · 인덱스 탭은 경고만(model.html 1180). UK는 토스트 ‘· 1:1 보장 UK’(2965)로 본다
     const c1 = await consOf('쀍상품');
-    expect.soft(c1.filter((r) => r.kind === 'UK').map((r) => r.cols), '쀍상품 UK = FK 컬럼(ORDR_NO)').toContain('ORDR_NO');
+    expect.soft(c1, '쀍상품 — 테이블명 없음 = 제약 행 없이 게이트 A 경고(목업 1180)').toEqual({ warn: true, rows: [] });
     // 자식 PK가 정확히 FK 컬럼이면 UK를 붙이지 않음(model.html 2935–2937 pkOnly) — 그 상태는 1:1을 식별로 바꿔 FK가 자식 PK가 될 때 생긴다
     // (비식별 FK로 자식 PK를 쓰는 것은 목업 866과 같이 막힌다)
     if (!(await ent(p, '쀍상품2').count())) await draw(p, { name: '쀍상품2', x: 880, y: 760 });
@@ -1090,8 +1095,7 @@ test.describe('관계 만들기 · 관계선(185 · 189 · 191 ~ 194 · 196)', (
     await expect(toast(p, /식별 관계로 바꿨습니다/)).toBeVisible({ timeout: 15_000 });
     await expect(ent(p, '쀍상품2').locator('.pk'), 'FK가 자식 PK가 됨').toContainText('주문번호');
     const c2 = await consOf('쀍상품2');
-    expect.soft(c2.filter((r) => r.kind === 'UK'), '쀍상품2 — 자식 PK = FK 컬럼이라 UK 없음').toHaveLength(0);
-    expect.soft(c2.filter((r) => r.kind === 'PK').map((r) => r.cols), '쀍상품2 PK = ORDR_NO').toContain('ORDR_NO');
+    expect.soft(c2, '쀍상품2 — 테이블명 없음 = 제약 행 없이 게이트 A 경고(목업 1180)').toEqual({ warn: true, rows: [] });
   });
 
   test('[BH-model-196] 부모에 식별자가 없을 때 → 관계만 · FK 대기 토스트 + [실행 취소] · [식별자 지정]', async () => {
