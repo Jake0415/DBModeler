@@ -17,10 +17,18 @@
 | TPG6F10-04(중간) — 조각의 제출 409 설명 · 다음 버전 시작 설명(자동 생성 문구)이 낡음 | 조정자가 계약 묶음 G6F18에 얹는다 — 이 작업은 조각을 고치지 않는다 |
 | TPG6F10-05(중간) — 명시 시작 시험의 범위 밖 403 · 동시 200 본문 단언 | 넘김(followups) |
 
+## 함께 할 것 — 원래 할 일 3 · 4번 + 계약 묶음 G6F18(main에 병합됨 — `git merge main`으로 받는다)의 값 채우기
+- **원래 3번(BH-model-535)**: 제출 메타 `submitMetaOf`의 check에 네 묶음 수 `struct · std · name · sync` 각 `{ block, warn }`(rules modelCheck items의 grp별 수 — 묶음 합 = block · warn이 되게. 파서가 합이 어긋나면 메타 전체를 버리므로(F-734) 반드시 같은 결과에서 셈).
+- **원래 4번(BH-ddl-027)**: 제출 사본 저장 때 `model.snapshots.schema_name` = 그 시점 시스템 스키마 이름, 출력 buildDdl이 사본 기준이면 `schema_name ?? 지금 시스템 스키마`.
+- **영역 응답 `reviewDocId`(BH-system-076)**: 진행 중 확정 신청 문서 id — 호출자가 그 문서를 볼 수 있을 때만(01과 같은 열람 판정), 아니면 칸 없음. 영역 목록 · 한 건 · 만들기 · 고치기 응답이 같은 함수를 지나게(G6F12b의 `areaWorkFields`와 같은 자리).
+- **영역 만들기 응답 `noEditor`(BH-system-014)**: areasCreate 201에만 — 만든 직후 그 시스템을 편집할 수 있는(model.edit · 담당 범위) 활성 계정이 0이면 true.
+- 시험: 각 칸마다 통합 시험(값 · 칸 없음 조건 · 옛 사본 null). 문서 열람 필터를 지나는 칸(reviewDocId · docId)은 볼 수 없는 계정 경우 포함.
+
 ## 범위
-- apps/api(모델 버전 · 결재) + 시험, 위 허용 예외의 apps/web 두 파일 + 시험. packages/* · apps/collab · e2e · 목업 금지. 3 · 4번(계약 뒤)은 이번에 하지 않는다.
+- apps/api(모델 버전 · 결재 · 산출물 · catalog) + 시험, 위 허용 예외의 apps/web 두 파일 + 시험. packages/* · apps/collab · e2e · 목업 금지. 가져오기 stdEst · 사전 신청 area 받기는 이 작업이 아니다(다른 BE 작업).
 
 ## 검사(G1)
 - `npm run typecheck` · `npm run lint` · `VITEST_MAX_FORKS=2 npx vitest run apps/api apps/worker apps/web/test/model-confirm` · `npm run test:integration`(모델 버전 · 결재 관련 파일)
-- 바꾼 파일 줄 커버리지 80% · RED → GREEN 증거(지적 3건 각각). 시도는 3번 · 30분 안에서.
+- 바꾼 파일 줄 커버리지 80% · RED → GREEN 증거(지적 3건 + 함께 할 것 4건 각각). 시도는 3번 · 30분 안에서.
+- 합격 E2E: 여유 메모리 6GB 이상이면 보강 브랜치 파일(t-p2-g6b07 → e2e/behaviors/model-g6b07-*.spec.ts, t-p2-g6b12 → system-g6b12*.spec.ts, t-p2-g6b15 → ddl-g6b15*.spec.ts)을 가져와 커밋하지 않고 060 ~ 062 · 358 · 535 · system-076 · 077 · ddl-027 행만 `-g`로 `--workers=1`. 아니면 돌리지 않고 보고.
 보고 → `worker_done`: 지적별 고친 파일 · 줄 · RED → GREEN 증거 · 명령별 통과/실패/건너뜀 수 · 스스로 정한 것 · 커밋 해시.
