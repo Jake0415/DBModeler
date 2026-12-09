@@ -73,13 +73,16 @@ export function groupXor(doc: Y.Doc, a: string, b: string): string {
   transactAtomic(
     doc,
     (w) => {
-      // 이미 묶여 있던 관계를 다른 짝과 다시 묶으면 옛 짝이 홀로 남는다 — 옛 묶음의 나머지에서도 xg를 뺀다(TPG6F01-01)
+      // 이미 묶여 있던 관계를 다른 짝과 다시 묶으면 옛 묶음에서 그 관계가 빠진다 — 옛 묶음에 남는 관계가 하나뿐이면 그 xg도 뺀다(홀로 남지 않게 — TPG6F01-01).
+      // 둘 이상 남으면 그 묶음은 그대로다(같은 xg가 둘이면 호를 그린다 — 목업 725 ~ 731줄, TPG6F01-R1-02)
       const rm = relationsMap(w);
       const old = new Set([a, b].map((id) => rm.get(id)?.get('xg')).filter((x): x is string => typeof x === 'string' && !!x));
-      const left: string[] = [];
+      const rest = new Map<string, string[]>();
       rm.forEach((r, id) => {
-        if (id !== a && id !== b && !r.get('del') && old.has(r.get('xg') as string)) left.push(id);
+        const xg = r.get('xg');
+        if (id !== a && id !== b && !r.get('del') && typeof xg === 'string' && old.has(xg)) rest.set(xg, [...(rest.get(xg) ?? []), id]);
       });
+      const left = [...rest.values()].filter((ids) => ids.length === 1).flat();
       if (left.length) setRelationMarks(w, left, { xg: null });
       setRelationMarks(w, [a, b], { xg: g });
     },

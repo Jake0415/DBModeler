@@ -217,7 +217,7 @@ test.describe('배타 관계 묶기(tmod — model.edit, 작업 중 버전)', ()
           return { tag: el?.tagName ?? '', cls: String((el as SVGElement | null)?.getAttribute?.('class') ?? ''), rel: g?.getAttribute('data-rel') ?? '', d: document.querySelector(`g[data-rel] path.hit`) ? [...document.querySelectorAll('g[data-rel] path.hit')].map((h) => h.getAttribute('d')).join(' | ') : '' };
         }, [hb.x + hb.width / 2, hb.y + 2]);
         console.log('[g6f01 재귀 클릭 지점]', JSON.stringify({ hb, at }));
-        expect(at.rel, `재귀 고리 위쪽 지점의 요소(${at.tag}.${at.cls})`).toBe(R.self);
+        expect({ rel: at.rel, tag: at.tag.toLowerCase(), hit: at.cls.split(' ').includes('hit') }, `재귀 고리 위쪽 지점의 요소(${at.tag}.${at.cls}) = 그 관계선의 클릭 영역(path.hit)`).toEqual({ rel: R.self, tag: 'path', hit: true });
         await p.mouse.click(hb.x + hb.width / 2, hb.y + 2);
       }
       else await hit(p, second).click({ force: true });

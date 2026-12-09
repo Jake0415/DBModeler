@@ -12,7 +12,7 @@ import { MemoNode } from './MemoNode';
 import { RelationEdge } from './RelationEdge';
 import { IeMarkers } from './markers';
 import { LOD_DELAY_MS, LOD_LABEL, SYS_HINT_BELOW, ZOOM_MAX, ZOOM_MIN, boundsOf, clampZoom, fitViewport, initialViewport, lodFor, zoomLabel, zoomStep, type Box, type LodSel } from './lod';
-import { PENDING, SPREAD, keepCenter, type EntityNodeData, type Layout } from './toFlow';
+import { PENDING, getSpread, keepCenter, measuredSpread, setSpread, type EntityNodeData, type Layout } from './toFlow';
 
 const nodeTypes: NodeTypes = { entity: EntityNode, memo: MemoNode };
 const edgeTypes: EdgeTypes = { rel: RelationEdge };
@@ -33,8 +33,6 @@ export function miniLabel(n: number, bad: number, editing: string | null): strin
 export function pinCut(r: { bottom: number; right: number; width: number; height: number }, vh: number, vw: number): { cut: number; cutr: number } {
   return { cut: Math.round(Math.max(0, Math.min(r.bottom - vh, r.height - 160))), cutr: Math.round(Math.max(0, Math.min(r.right - vw, r.width - 220))) };
 }
-/** 그려진 좌표 → 논리 좌표(격자에 맞추지 않음) */
-const unspreadRaw = (q: { x: number; y: number }, layout: Layout) => (layout === 'A' ? { x: q.x / SPREAD.x, y: q.y / SPREAD.y } : q);
 /** 범례의 관계 끝 · 선 그림(목업 131줄) */
 const LgLine = ({ w = 30, d, dash, circle, violet }: { w?: number; d: string; dash?: boolean; circle?: number; violet?: boolean }) => (
   <svg className="lg-ln" width={w} height={12} viewBox={`0 0 ${w} 12`} aria-hidden="true" fill="none" stroke="var(--fg-2)" strokeWidth={1.3} style={violet ? { stroke: 'var(--violet)' } : undefined}>
@@ -232,19 +230,54 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
 
   // 논리 ↔ 통합 ↔ 물리 전환 — 선택한 엔터티가 화면 제자리에(목업 setMode 2188 · 2194줄, BH-model-099). 배치가 바뀌며 노드 폭도 바뀌므로 한 번 더 맞춘다
   const selRect = useRef<{ id: string; layout: Layout; cx: number; cy: number } | null>(null);
+  /** 전환 직후 잠깐(배율을 다시 재 그리는 동안) 선택 엔터티를 붙잡아 둘 화면 자리 */
+  const hold = useRef<{ id: string; cx: number; cy: number; until: number } | null>(null);
   const lastLayout = useRef(layout);
+  /** 논리 배치에서 잰 가장 큰 노드(목업 LW · LH 269줄 기본값) */
+  const logical = useRef({ w: 240, h: 220 });
+  const measuredKey = useRef('');
+  /** 전환 순간의 화면 · 배율 — 새 배치의 노드가 그려지고 배율을 잰 뒤에 화면을 맞춘다 */
+  const switching = useRef<{ from: Layout; v: RfViewport; s0: { x: number; y: number }; tries: number } | null>(null);
+  const [, redo] = useState(0);
   useLayoutEffect(() => {
-    const from = lastLayout.current;
-    lastLayout.current = layout;
-    // 선택이 없으면 화면 중앙의 논리 자리를 그대로(목업 2195줄 — TPG6F01-04)
-    if (from !== layout && !(selId && document.getElementById(`n-${selId}`))) {
-      const a = area();
-      // 노드 자리는 이미 새 배치 좌표 — 논리 좌표의 왼쪽 위로 되돌려 넘긴다
-      const b = boundsOf(p.nodes.filter((n) => n.type === 'entity' && n.id !== PENDING).map((n) => ({ x: n.position.x, y: n.position.y, w: DEF_W, h: DEF_H })));
-      const v = keepCenter(rf.getViewport(), { w: a.w, h: a.h }, from, layout, b ? unspreadRaw({ x: b.x, y: b.y }, layout) : null);
-      if (v) setVp(v);
+    if (lastLayout.current !== layout) {
+      // 나가는 전환의 배율 = 지금까지 그리던 값(다시 재기 전)
+      switching.current = { from: switching.current?.from ?? lastLayout.current, v: switching.current?.v ?? rf.getViewport(), s0: switching.current?.s0 ?? getSpread(), tries: 0 };
+      lastLayout.current = layout;
+    }
+    const sw = switching.current;
+    // 노드(React Flow가 따로 그린다)가 아직 앞 배치 모양이면 다음 프레임에 다시 — 폭을 잘못 재지 않게(몇 프레임 안에 안 바뀌면 그대로 진행)
+    const world = wrap.current?.querySelector('#world');
+    const stale = !!world?.querySelector('.node') && (layout === 'A' ? !world.querySelector('.node.int') : layout === 'L' ? !!world.querySelector('.node.int, .node.tbl') : false);
+    if (sw && stale && sw.tries < 12) {
+      sw.tries++;
+      const raf = requestAnimationFrame(() => redo((n) => n + 1));
+      return () => cancelAnimationFrame(raf);
+    }
+    // 노드 크기 재기(목업 spreadAfter 600 ~ 608줄) — 배치 · 엔터티 수가 바뀌었을 때 한 번, 전체 속성 표시에서만(줄인 표시는 폭이 다르다).
+    // 논리 = 기준 크기 기억, 통합 = 그 기준에 견준 배율. 물리는 재지 않는다.
+    const key = `${layout}:${docCount}`;
+    if (layout !== 'P' && lod === 'full' && !stale && measuredKey.current !== key) {
+      let mw = 0, mh = 0;
+      world?.querySelectorAll<HTMLElement>('.node').forEach((n) => {
+        if (n.dataset.id === PENDING) return;
+        mw = Math.max(mw, n.offsetWidth);
+        mh = Math.max(mh, n.offsetHeight);
+      });
+      if (mw) {
+        measuredKey.current = key;
+        if (layout === 'L') logical.current = { w: mw, h: mh };
+        else setSpread(measuredSpread(mw, mh, logical.current.w, logical.current.h));
+      }
     }
     const el = selId ? document.getElementById(`n-${selId}`) : null;
+    switching.current = null;
+    // 선택이 없으면 전환 직전 화면 중앙의 논리 자리를 그대로(목업 2195줄 — TPG6F01-04 · R1-01). 들어오는 전환은 방금 잰 배율, 나가는 전환은 쓰던 배율
+    if (sw && !el) {
+      const a = area();
+      const v = keepCenter(sw.v, { w: a.w, h: a.h }, sw.from, layout, layout === 'A' ? getSpread() : sw.s0);
+      if (v) setVp(v);
+    }
     const now = () => {
       const b = el!.getBoundingClientRect();
       return { cx: b.left + b.width / 2, cy: b.top + b.height / 2 };
@@ -252,20 +285,32 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
     const was = selRect.current;
     if (!el || !selId) {
       selRect.current = null;
+      hold.current = null;
       return;
     }
+    const fixTo = (to: { cx: number; cy: number }) => () => {
+      if (!el.isConnected) return;
+      const c = now();
+      if (c.cx !== to.cx || c.cy !== to.cy) h.panBy(to.cx - c.cx, to.cy - c.cy);
+    };
+    // 전환 직후 — 배율을 재 다시 그리는 동안에도 같은 자리에 붙잡아 둔다(다시 그릴 때마다 맞춤)
+    const hd = hold.current;
+    if (hd && hd.id === selId && performance.now() < hd.until && !(was && was.layout !== layout)) {
+      const fix = fixTo(hd);
+      fix();
+      const t = setTimeout(fix, 30);
+      return () => clearTimeout(t);
+    }
+    hold.current = null;
     if (!was || was.id !== selId || was.layout === layout) {
       selRect.current = { id: selId, layout, ...now() };
       return;
     }
-    const fix = () => {
-      if (!el.isConnected) return;
-      const c = now();
-      if (c.cx !== was.cx || c.cy !== was.cy) h.panBy(was.cx - c.cx, was.cy - c.cy);
-    };
+    const fix = fixTo(was);
     fix();
     const t = setTimeout(fix, 30);
     selRect.current = { id: selId, layout, cx: was.cx, cy: was.cy };
+    hold.current = { id: selId, cx: was.cx, cy: was.cy, until: performance.now() + 200 };
     return () => clearTimeout(t);
   });
 

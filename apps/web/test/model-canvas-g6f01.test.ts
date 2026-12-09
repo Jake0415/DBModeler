@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // T-P2-G6F01 — 모델 캔버스 · 관계 보강 실패 행(노드 pointer-events · 배타 관계 · 관계선 글자 · 보기 · 메모 · 범례)
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, createEvent, fireEvent, waitFor } from '@testing-library/react';
 import { renderApp } from './render';
 import { area, fakeCatalog, sys } from './catalogServer';
@@ -79,7 +79,30 @@ import { fromSnapshot, liveItems, type RelationSnap } from '@neodb/model-doc';
 import { edgeFkOf, edgeFkText } from '../src/pages/model/canvas/edgeFk';
 import { along, xorArc } from '../src/pages/model/canvas/RelationEdge';
 import { isBad, miniLabel } from '../src/pages/model/canvas/Canvas';
-import { SPREAD, SPREAD_MOVE_MSG, spreadPos, tellSpreadMove, toFlow, unspreadPos, xorMates, type EntityNodeData, type RelEdgeData } from '../src/pages/model/canvas/toFlow';
+import { SPREAD_MOVE_MSG, getSpread, measuredSpread, setSpread, spreadPos, tellSpreadMove, toFlow, unspreadPos, xorMates, type EntityNodeData, type RelEdgeData } from '../src/pages/model/canvas/toFlow';
+
+/**
+ * 시험 기준 배율 — 통합 배율은 화면에서 잰 값(목업 600 ~ 608줄). jsdom은 크기를 재지 못하므로 노드 크기를 정해 준다:
+ * 논리 노드 240 × 160, 통합 노드 384 × 200 → 가로 (384 + 48) / (240 + 48) = 1.5 · 세로 (200 + 40) / (160 + 40) = 1.2.
+ */
+const SPREAD = { x: 1.5, y: 1.2 };
+beforeEach(() => {
+  setSpread(SPREAD, true);
+  const proto = HTMLElement.prototype;
+  for (const [k, plain, int] of [['offsetWidth', 240, 384], ['offsetHeight', 160, 200]] as const) {
+    const was = Object.getOwnPropertyDescriptor(proto, k);
+    Object.defineProperty(proto, k, {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains('node')) return this.classList.contains('int') ? int : plain;
+        return was?.get ? (was.get.call(this) as number) : 0;
+      },
+    });
+    restores.push(() => {
+      if (was) Object.defineProperty(proto, k, was);
+    });
+  }
+});
 import { XOR_BAD, XOR_HINT, XOR_NEXT, XOR_OFF, canXor, groupXor, ungroupXor } from '../src/pages/model/relations/relEdits';
 
 const rel = (o: Partial<RelationSnap>): RelationSnap => ({ id: 'r', from: 'p', to: 'c', kind: 'nonid', name: '', card: '0n', opt: 'must', onDelete: 'none', imp: null, fk: [], ...o });
@@ -502,12 +525,6 @@ describe('수정 1 — 배타 묶음 정리 · 통합 좌표 · 첫 엔터티 �
     const v1 = keepCenter(v0, area, 'L', 'A')!;
     expect(((600 - v1.x) / v1.zoom) / SPREAD.x).toBeCloseTo((600 - v0.x) / v0.zoom);
     expect(((400 - v1.y) / v1.zoom) / SPREAD.y).toBeCloseTo((400 - v0.y) / v0.zoom);
-    // 다이어그램 시작(왼쪽 위)이 화면 안에 보이던 축은 그 끝이 제자리 — 시작 쪽 엔터티가 화면 밖으로 밀리지 않는다(BH-model-099 · 141 준비 화면)
-    const pin = keepCenter({ x: -16, y: -16, zoom: 1 }, area, 'L', 'A', { x: 40, y: 40 })!;
-    expect([40 * SPREAD.x + pin.x, 40 * SPREAD.y + pin.y]).toEqual([24, 24]);
-    expect(keepCenter(pin, area, 'A', 'L', { x: 40, y: 40 })).toEqual({ zoom: 1, x: -16, y: -16 });
-    // 시작이 화면 밖(왼쪽으로 지나감)이면 화면 중앙 기준 그대로
-    expect(keepCenter({ x: -500, y: -16, zoom: 1 }, area, 'L', 'A', { x: 40, y: 40 })!.x).toBe(600 - 1100 * SPREAD.x);
     // 물리 배치는 좌표가 따로라 맞추지 않는다
     expect(keepCenter(v0, area, 'L', 'P')).toBeNull();
     expect(keepCenter(v0, area, 'P', 'A')).toBeNull();
@@ -523,12 +540,112 @@ describe('수정 1 — 배타 묶음 정리 · 통합 좌표 · 첫 엔터티 �
     const v1 = vpOf(), n1 = nodeAt('e-ord');
     // 화면 중앙에서 본 엔터티의 가로 거리가 배율만큼만 늘어난다(화면 중앙의 논리 자리 유지)
     const cx = (x: number, v: { x: number; zoom: number }) => x * v.zoom + v.x;
-    // 본보기는 다이어그램 시작(40, 40)이 화면 안 — 시작 끝이 제자리, 나머지는 오른쪽 · 아래로 펼쳐진다
-    const c0 = keepCenter(v0, { w: 1200, h: 744 }, 'L', 'A', { x: 40, y: 40 })!;
+    // 목업 2195줄 그대로 — 다이어그램 시작(40, 40)이 화면 안에 보여도 기준은 화면 중앙(시작 끝을 붙잡지 않는다 — TPG6F01-R1-01)
+    const c0 = keepCenter(v0, { w: 1200, h: 744 }, 'L', 'A')!;
     expect(v1.x).toBeCloseTo(c0.x, 0);
     expect(v1.y).toBeCloseTo(c0.y, 0);
-    expect(cx(nodeAt('e-cust').x, v1)).toBeCloseTo(40 * v0.zoom + v0.x, 0);
-    expect(cx(n1.x, v1)).toBeGreaterThan(cx(n0.x, v0));
+    // 화면 중앙(600)에서 본 엔터티의 가로 거리가 정확히 배율만큼
+    expect(cx(n1.x, v1) - 600).toBeCloseTo((cx(n0.x, v0) - 600) * SPREAD.x, 0);
+    expect(cx(nodeAt('e-cust').x, v1) - 600).toBeCloseTo((40 * v0.zoom + v0.x - 600) * SPREAD.x, 0);
+  });
+});
+
+/* ───────── 수정 2(재리뷰 TPG6F01-R1-01 · R1-02) ───────── */
+describe('수정 2 — 실측 배율 · 화면 중앙 왕복 · 셋 이상 배타 묶음', () => {
+  it('[TPG6F01-R1-01][BH-model-102] 통합 배율 = 잰 값(목업 607줄): 가로 (통합 최대 폭 + 48) / (논리 최대 폭 + 48) — 1 ~ 2.4, 세로 (높이 + 40) / (높이 + 40) — 1 ~ 1.8', () => {
+    expect(measuredSpread(384, 220, 240, 220)).toEqual({ x: 1.5, y: 1 });
+    expect(measuredSpread(240, 220, 240, 220)).toEqual({ x: 1, y: 1 });
+    // 좁아져도 1 아래로 내려가지 않고, 위는 2.4 · 1.8에서 막힌다
+    expect(measuredSpread(100, 100, 240, 220)).toEqual({ x: 1, y: 1 });
+    expect(measuredSpread(2000, 2000, 240, 220)).toEqual({ x: 2.4, y: 1.8 });
+  });
+  it('[TPG6F01-R1-01] 배율 저장 — 0.04 이하로 흔들리는 값은 버린다(목업 608줄 — 다시 그리며 위치가 떨리지 않게)', () => {
+    expect(setSpread({ x: 1.5, y: 1.2 }, true)).toBe(false);
+    expect(setSpread({ x: 1.53, y: 1.17 })).toBe(false);
+    expect(getSpread()).toEqual({ x: 1.5, y: 1.2 });
+    expect(setSpread({ x: 1.6, y: 1.2 })).toBe(true);
+    expect(getSpread()).toEqual({ x: 1.6, y: 1.2 });
+    expect(spreadPos({ x: 100, y: 100 }, 'A')).toEqual({ x: 160, y: 120 });
+    expect(unspreadPos({ x: 160, y: 120 }, 'A')).toEqual({ x: 104, y: 104 });
+  });
+  it('[TPG6F01-R1-01][BH-model-099] 선택 없이 전환 — 화면 중앙의 논리 좌표가 그대로 · 왕복 뒤 처음 화면(1px 안) · 재리뷰 경계 예(폭 1200 · 배율 1 · 왼쪽 끝 41 · pan −41.25)', () => {
+    const area = { w: 1200, h: 800 };
+    const center = (v: { x: number; y: number; zoom: number }, k: { x: number; y: number }) => ({ x: (600 - v.x) / v.zoom / k.x, y: (400 - v.y) / v.zoom / k.y });
+    const one = { x: 1, y: 1 };
+    for (const s of [{ x: 1.5, y: 1.2 }, { x: 1.37, y: 1 }, { x: 2.4, y: 1.8 }, one]) {
+      setSpread(s, true);
+      for (const v0 of [{ x: -41.25, y: 13.5, zoom: 1 }, { x: -16, y: -16, zoom: 1 }, { x: 333.3, y: -720.9, zoom: 0.35 }, { x: -1234.5, y: 99.9, zoom: 2 }]) {
+        const v1 = keepCenter(v0, area, 'L', 'A')!;
+        // ① 화면 중앙의 논리 좌표가 그대로
+        expect(center(v1, s).x).toBeCloseTo(center(v0, one).x, 6);
+        expect(center(v1, s).y).toBeCloseTo(center(v0, one).y, 6);
+        // ② 왕복 뒤 pan이 처음 값
+        const v2 = keepCenter(v1, area, 'A', 'L')!;
+        expect(Math.abs(v2.x - v0.x)).toBeLessThan(1);
+        expect(Math.abs(v2.y - v0.y)).toBeLessThan(1);
+        expect(v2.zoom).toBe(v0.zoom);
+      }
+    }
+    // ③ 재리뷰 경계 예 — 배율 1이면 화면이 움직이지 않고, 왕복해도 −41.25 그대로(158.72로 튀지 않음)
+    setSpread(one, true);
+    const b0 = { x: -41.25, y: 0, zoom: 1 };
+    const b1 = keepCenter(b0, area, 'L', 'A')!;
+    expect(b1.x).toBeCloseTo(-41.25, 6);
+    expect(keepCenter(b1, area, 'A', 'L')!.x).toBeCloseTo(-41.25, 6);
+    // 왼쪽 끝이 화면에 보이는 첫 화면에서도 기준은 화면 중앙 — 배율 1.5면 시작 끝(40)은 왼쪽으로 밀린다(목업과 같은 계산)
+    setSpread({ x: 1.5, y: 1 }, true);
+    const h1 = keepCenter({ x: 0, y: 0, zoom: 1 }, area, 'L', 'A')!;
+    expect(40 * 1.5 + h1.x).toBe(600 - (600 - 40) * 1.5);
+  });
+  it('[TPG6F01-R1-01][BH-model-102] 화면에서 잰 노드 크기로 배율을 정하고(논리 240 × 160 → 통합 384 × 200 = 1.5 · 1.2) 그 배율로 펼치고 화면 중앙을 맞춘다 · 왕복 = 처음 화면', async () => {
+    // 재기 전 배율은 1 — 잰 값이 들어오는지 본다
+    setSpread({ x: 1, y: 1 }, true);
+    open('/model?area=a1');
+    await ready();
+    const v0 = vpOf();
+    expect(nodeAt('e-ord')).toEqual({ x: 400, y: 40 });
+    await toA();
+    await waitFor(() => expect(getSpread()).toEqual({ x: 1.5, y: 1.2 }));
+    await waitFor(() => expect(nodeAt('e-ord')).toEqual({ x: 600, y: 48 }));
+    const want = keepCenter(v0, { w: 1200, h: 744 }, 'L', 'A', { x: 1.5, y: 1.2 })!;
+    await waitFor(() => expect(vpOf().x).toBeCloseTo(want.x, 0));
+    expect(vpOf().y).toBeCloseTo(want.y, 0);
+    // 논리로 돌아오면 처음 화면(1px 안)
+    act(() => {
+      fireEvent.click($('#lp button[data-v="L"]')!);
+    });
+    await waitFor(() => expect(nodeAt('e-ord')).toEqual({ x: 400, y: 40 }));
+    await waitFor(() => expect(Math.abs(vpOf().x - v0.x)).toBeLessThan(1));
+    expect(Math.abs(vpOf().y - v0.y)).toBeLessThan(1);
+  });
+  it('[TPG6F01-R1-02][BH-model-187] 셋 묶음 {A,B,C}에서 A를 D와 다시 묶음 → {B,C}는 그대로(호 · [배타 해제] 유지), {A,D}는 새 묶음 — 갱신 한 번', () => {
+    const s = xorSeed('x1');
+    const more = (id: string, xg?: string) => ({ id, from: 'e-cust', to: 'e-ord', kind: 'nonid' as const, name: '', card: '0n', opt: 'must', onDelete: 'none', imp: null, fk: [], ...(xg ? { xg } : {}) });
+    // A = r-co · B = r-cp(둘 다 x1) · C = r-cc(x1) · D = r-cd(묶음 없음)
+    const doc = fromSnapshot({ ...s, relations: [...s.relations, more('r-cc', 'x1'), more('r-cd')] });
+    let updates = 0;
+    doc.on('update', () => updates++);
+    const g = groupXor(doc, 'r-co', 'r-cd');
+    expect(updates).toBe(1);
+    const rels = () => liveItems(doc).relations;
+    const by = (id: string) => rels().find((r) => r.id === id)!;
+    expect([by('r-cp').xg, by('r-cc').xg]).toEqual(['x1', 'x1']);
+    expect([by('r-co').xg, by('r-cd').xg]).toEqual([g, g]);
+    expect([...xorGroups(rels())].sort()).toEqual([g, 'x1'].sort());
+    expect(xorMates(rels()).size).toBe(2);
+  });
+  it('[TPG6F01-R1-02][BH-model-209] 둘 묶음 {A,B}에서 A를 C와 다시 묶음 → 홀로 남는 B의 xg는 지움 · 셋 묶음에서 둘을 함께 빼 하나만 남아도 지움', () => {
+    const s = xorSeed('x1');
+    const more = (id: string, xg?: string) => ({ id, from: 'e-cust', to: 'e-ord', kind: 'nonid' as const, name: '', card: '0n', opt: 'must', onDelete: 'none', imp: null, fk: [], ...(xg ? { xg } : {}) });
+    const d1 = fromSnapshot({ ...s, relations: [...s.relations, more('r-cc')] });
+    const g1 = groupXor(d1, 'r-co', 'r-cc');
+    const by1 = (id: string) => liveItems(d1).relations.find((r) => r.id === id)!;
+    expect([by1('r-co').xg, by1('r-cc').xg, by1('r-cp').xg]).toEqual([g1, g1, undefined]);
+    // {A,B,C}에서 A와 B를 서로 다시 묶으면 C 하나만 남는다 → C의 xg도 지움
+    const d2 = fromSnapshot({ ...s, relations: [...s.relations, more('r-cc', 'x1')] });
+    const g2 = groupXor(d2, 'r-co', 'r-cp');
+    const by2 = (id: string) => liveItems(d2).relations.find((r) => r.id === id)!;
+    expect([by2('r-co').xg, by2('r-cp').xg, by2('r-cc').xg]).toEqual([g2, g2, undefined]);
   });
 });
 

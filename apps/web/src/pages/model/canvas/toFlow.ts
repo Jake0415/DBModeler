@@ -5,6 +5,7 @@
  *   M:N은 양쪽 까마귀발 + ‘M:N 해소 필요’. 선은 식별(id)만 실선, 나머지(1:1 비식별 포함)는 점선(M-8 · BH-model-458).
  * - 바뀌지 않은 엔터티는 data.entity에 같은 객체를 넘긴다(노드 memo가 다시 그리지 않게).
  */
+import { useSyncExternalStore } from 'react';
 import type { Edge, Node } from '@xyflow/react';
 import type { EntitySnap, LiveItems, MemoSnap, RelationSnap } from '@neodb/model-doc';
 import type { Participant } from '../collabPort';
@@ -46,13 +47,37 @@ export function positionsOf(items: LiveItems, viewId: string): Map<string, { x: 
 }
 
 /**
- * 통합 보기 펼침(목업 SX · SY 299 ~ 301줄 — 통합 위치 = 논리 위치 × 배율, 저장은 논리 자리 그대로). 목업은 노드 폭을 재서 배율을 정하지만(600 ~ 608줄)
- * 여기서는 고정 배율(한 줄이 ‘논리명 │ 물리명 │ 타입’으로 넓어지는 만큼)을 쓴다 — 위치가 다시 재는 동안 흔들리지 않게.
+ * 통합 보기 펼침(목업 SX · SY 269 · 299 ~ 301줄 — 통합 위치 = 논리 위치 × 배율, 저장은 논리 자리 그대로).
+ * 배율은 화면에서 잰 값(목업 spreadAfter 600 ~ 608줄): 통합 노드가 논리 노드보다 넓어진 만큼만 펼친다 — 캔버스가 노드 폭 · 높이를 재서 setSpread로 넣고,
+ * 바뀌면 구독한 화면(useSpread)이 다시 그린다. 재기 전 · 잴 수 없을 때는 1(펼치지 않음).
  */
-export const SPREAD = { x: 1.5, y: 1.2 } as const;
-export const spreadPos = (p: { x: number; y: number }, layout: Layout): { x: number; y: number } => (layout === 'A' ? { x: Math.round(p.x * SPREAD.x), y: Math.round(p.y * SPREAD.y) } : p);
+export interface Spread {
+  x: number;
+  y: number;
+}
+/** 잰 값 → 배율(목업 607줄): 가로 (통합 최대 폭 + 48) / (논리 최대 폭 + 48) — 1 ~ 2.4, 세로 (통합 최대 높이 + 40) / (논리 최대 높이 + 40) — 1 ~ 1.8 */
+export function measuredSpread(mw: number, mh: number, lw: number, lh: number): Spread {
+  return { x: Math.min(2.4, Math.max(1, (mw + 48) / (lw + 48))), y: Math.min(1.8, Math.max(1, (mh + 40) / (lh + 40))) };
+}
+let spread: Spread = { x: 1, y: 1 };
+const spreadSubs = new Set<() => void>();
+export const getSpread = (): Spread => spread;
+/** 배율 넣기 — 0.04 이하로 흔들리는 값은 버린다(목업 608줄 — 다시 그리며 위치가 떨리지 않게). force = 그대로 넣기(초기화 · 시험). 바뀌었으면 true */
+export function setSpread(s: Spread, force = false): boolean {
+  if (force ? s.x === spread.x && s.y === spread.y : Math.abs(s.x - spread.x) <= 0.04 && Math.abs(s.y - spread.y) <= 0.04) return false;
+  spread = { x: s.x, y: s.y };
+  spreadSubs.forEach((f) => f());
+  return true;
+}
+const subSpread = (f: () => void) => {
+  spreadSubs.add(f);
+  return () => spreadSubs.delete(f);
+};
+/** 배율이 바뀌면 다시 그린다(toFlow를 부르는 화면이 구독) */
+export const useSpread = (): Spread => useSyncExternalStore(subSpread, getSpread, getSpread);
+export const spreadPos = (p: { x: number; y: number }, layout: Layout, s: Spread = spread): { x: number; y: number } => (layout === 'A' ? { x: Math.round(p.x * s.x), y: Math.round(p.y * s.y) } : p);
 /** 통합에서 끈 자리 → 저장할 논리 자리(8px 격자 — 목업 setPos 303줄) */
-export const unspreadPos = (p: { x: number; y: number }, layout: Layout): { x: number; y: number } => (layout === 'A' ? { x: snap(p.x / SPREAD.x), y: snap(p.y / SPREAD.y) } : p);
+export const unspreadPos = (p: { x: number; y: number }, layout: Layout, s: Spread = spread): { x: number; y: number } => (layout === 'A' ? { x: snap(p.x / s.x), y: snap(p.y / s.y) } : p);
 
 /** 통합에서 처음 옮길 때 한 번 안내(사용자당 — 목업 302 ~ 304줄 dbm-amove, BH-model-141). 알렸으면 true */
 export const SPREAD_MOVE_MSG = '통합에서 옮긴 위치는 논리 배치에도 반영됩니다 · 물리 배치는 그대로입니다';
@@ -78,30 +103,17 @@ export function xorGroups(rels: readonly RelationSnap[]): Set<string> {
   return new Set([...n].filter(([, c]) => c >= 2).map(([g]) => g));
 }
 /**
- * 선택 없이 논리 ↔ 통합 전환 — 전환 직전 화면 중앙이 가리키던 논리 자리가 전환 뒤에도 중앙에(목업 setMode 2189 · 2195줄 lc, BH-model-099 · TPG6F01-04).
- * 물리 배치는 좌표가 따로라 맞추지 않는다(null).
+ * 선택 없이 논리 ↔ 통합 전환 — 전환 직전 화면 중앙이 가리키던 논리 자리가 전환 뒤에도 중앙에(목업 setMode 2189 · 2195줄 lc, BH-model-099 · TPG6F01-04 · R1-01).
+ * 목업 그대로: 기준은 늘 화면 중앙 하나(다이어그램 끝을 붙잡지 않는다), 계산은 반올림 없이 — 논리 → 통합 → 논리가 처음 화면으로 돌아온다.
+ * s = 통합 배율(잰 값 — 나가는 전환은 그때까지 쓰던 값, 들어오는 전환은 새로 잰 값). 물리 배치는 좌표가 따로라 맞추지 않는다(null).
  */
-export function keepCenter(
-  v: { x: number; y: number; zoom: number },
-  a: { w: number; h: number },
-  from: Layout,
-  to: Layout,
-  /** 다이어그램 왼쪽 위(논리 좌표) — 주면 그 끝이 전환 전에 화면 안에 보였던 축은 끝을 제자리에 둔다 */
-  min?: { x: number; y: number } | null,
-): { x: number; y: number; zoom: number } | null {
+export function keepCenter(v: { x: number; y: number; zoom: number }, a: { w: number; h: number }, from: Layout, to: Layout, s: Spread = spread): { x: number; y: number; zoom: number } | null {
   if (from === to || from === 'P' || to === 'P') return null;
-  const k0 = from === 'A' ? SPREAD : { x: 1, y: 1 }, k1 = to === 'A' ? SPREAD : { x: 1, y: 1 };
+  const one = { x: 1, y: 1 };
+  const k0 = from === 'A' ? s : one, k1 = to === 'A' ? s : one;
   const cx = a.w / 2, cy = a.h / 2;
   const lx = (cx - v.x) / v.zoom / k0.x, ly = (cy - v.y) / v.zoom / k0.y;
-  const out = { zoom: v.zoom, x: cx - lx * k1.x * v.zoom, y: cy - ly * k1.y * v.zoom };
-  if (min) {
-    // 다이어그램 시작(왼쪽 · 위 끝)이 보이던 화면에서 가운데만 맞추면 펼칠 때 시작 쪽 엔터티가 화면 밖으로 밀린다(작은 모델 · 첫 열기 화면) —
-    // 그 축은 시작 끝을 제자리에 둔다. 끝이 화면 밖(이미 옮겨 본 큰 모델)이면 목업대로 화면 중앙 기준.
-    const sx0 = min.x * k0.x * v.zoom + v.x, sy0 = min.y * k0.y * v.zoom + v.y;
-    if (sx0 >= 0 && sx0 <= a.w) out.x = sx0 - min.x * k1.x * v.zoom;
-    if (sy0 >= 0 && sy0 <= a.h) out.y = sy0 - min.y * k1.y * v.zoom;
-  }
-  return out;
+  return { zoom: v.zoom, x: cx - lx * k1.x * v.zoom, y: cy - ly * k1.y * v.zoom };
 }
 
 /** 배타 묶음(같은 xg · 같은 부모 · 재귀 아님 — 목업 drawEdges 725 ~ 731줄)의 짝 — 묶음의 첫 관계 id → 둘째 관계 */

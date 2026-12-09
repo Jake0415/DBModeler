@@ -27,7 +27,7 @@ import { josa } from '../system/areaRules';
 import { Canvas, type CanvasHandle } from './canvas/Canvas';
 import { CANCELLED, layoutEngine, runLayout, type LayoutEngine } from './canvas/layout';
 import { NodeActionsContext, type NodeActions } from './canvas/nodeCtx';
-import { PENDING, positionsOf, snap, spreadPos, tellSpreadMove, toFlow, unspreadPos, type Layout } from './canvas/toFlow';
+import { PENDING, positionsOf, snap, spreadPos, tellSpreadMove, toFlow, unspreadPos, useSpread, type Layout } from './canvas/toFlow';
 import { readCvDensity, type LodSel } from './canvas/lod';
 import { LOCAL, collabPort, memoryPort, sessionName, type ModelSession, type Participant } from './collabPort';
 import { DeleteEntityDialog } from './DeleteEntityDialog';
@@ -889,7 +889,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   };
 
   /* ----- Flow 노드 ----- */
-  const flow = useMemo(() => toFlow(shown, { viewId, layout, selected, editing, rename, attrEdit, pending, fresh }), [shown, viewId, layout, selected, editing, rename, attrEdit, pending, fresh]);
+  // 통합 배율(캔버스가 잰 값 — 목업 600 ~ 608줄)이 바뀌면 자리를 다시 계산한다(T-P2-G6F01 수정 2)
+  const spread = useSpread();
+  const flow = useMemo(() => toFlow(shown, { viewId, layout, selected, editing, rename, attrEdit, pending, fresh }), [shown, viewId, layout, selected, editing, rename, attrEdit, pending, fresh, spread]);
   const nodes = useMemo(() => (drag.size ? flow.nodes.map((n) => (drag.has(n.id) ? { ...n, position: drag.get(n.id)! } : n)) : flow.nodes), [flow, drag]);
 
   /* ----- 키보드(캔버스 안에서만 — BH-model-229) ----- */
