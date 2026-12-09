@@ -27,6 +27,7 @@ export interface ApprovalModelCheckCount { block: number; warn: number }
  * 신청 시점 모델 검증(R2-10 — approvals.html 463 ~ 467줄 d.check) — rulesVer = 그 신청 사본의 검수 기준 판(model.snapshots.check_ver).
  * 묶음별 수(T-P2-G6F18 · BH-model-535 — model.html 1524줄 check: modelCheck(copy) 결과를 grp마다 { block, warn }): 이름 = @neodb/domain MODEL_CHECK_GROUPS
  * (rules modelCheck items의 grp). 선택 칸 — 넷 다 있거나(새 기록) 넷 다 없다(옛 기록). 있으면 묶음 합이 block · warn과 같다(모든 검사 항목은 네 묶음 중 하나).
+ * 저장된 묶음 칸이 틀리면(일부만 · 모양 · 합 불일치) 파서는 묶음 칸만 뺀다(F-734 ①).
  */
 export interface ApprovalModelCheckAt extends Partial<Record<ModelCheckGroup, ApprovalModelCheckCount>> { block: number; warn: number; rulesVer: number }
 /** 표준 예외 한 행(approvals.html 523줄 표 — 위치 · 항목 · 사유) */
@@ -71,24 +72,31 @@ function diffOf(v: unknown): ModelDiffCount | null | undefined {
   return out;
 }
 
-/** check 칸 — 묶음 칸은 넷 다 없거나(옛 기록) 넷 다 맞는 모양 + 합계 일치. 틀리면 undefined */
+/** 묶음 칸 — 넷 다 맞는 모양 + 합계가 block · warn과 같을 때만 묶음 수, 아니면 null(일부만 · 모양 틀림 · 합 불일치) */
+function groupsOf(c: O, block: number, warn: number): Record<ModelCheckGroup, ApprovalModelCheckCount> | null {
+  const out = {} as Record<ModelCheckGroup, ApprovalModelCheckCount>;
+  let b = 0;
+  let w = 0;
+  for (const g of MODEL_CHECK_GROUPS) {
+    const x = obj(c[g]);
+    if (!x || !nat(x.block) || !nat(x.warn)) return null;
+    out[g] = { block: x.block, warn: x.warn };
+    b += x.block;
+    w += x.warn;
+  }
+  return b === block && w === warn ? out : null;
+}
+
+/**
+ * check 칸 — block · warn · rulesVer가 틀리면 undefined(기록 전체 무효).
+ * 묶음 칸이 틀리면(일부만 · 모양 · 합 불일치) **묶음 칸만 뺀다**(F-734 ① · TPG6F18-02 — 유효한 block · warn · rulesVer는 남긴다. 화면은 옛 기록처럼 묶음 없이 보인다)
+ */
 function checkOf(v: unknown): ApprovalModelCheckAt | undefined {
   const c = obj(v);
   if (!c || !nat(c.block) || !nat(c.warn) || !nat(c.rulesVer) || c.rulesVer < 1) return undefined;
   const out: ApprovalModelCheckAt = { block: c.block, warn: c.warn, rulesVer: c.rulesVer };
-  const has = MODEL_CHECK_GROUPS.filter((g) => c[g] !== undefined);
-  if (has.length === 0) return out;
-  if (has.length !== MODEL_CHECK_GROUPS.length) return undefined;
-  let block = 0;
-  let warn = 0;
-  for (const g of MODEL_CHECK_GROUPS) {
-    const x = obj(c[g]);
-    if (!x || !nat(x.block) || !nat(x.warn)) return undefined;
-    out[g] = { block: x.block, warn: x.warn };
-    block += x.block;
-    warn += x.warn;
-  }
-  return block === c.block && warn === c.warn ? out : undefined;
+  const groups = groupsOf(c, c.block, c.warn);
+  return groups ? { ...out, ...groups } : out;
 }
 
 /** 저장된 기록 형 검사 — 틀리면 null(표시용이라 없는 것과 같게 보인다: ‘신청 시점 기록 없음’) */

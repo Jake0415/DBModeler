@@ -847,6 +847,107 @@
         }
       }
     },
+    "/api/v1/areas/{areaId}/modeler-candidates": {
+      "get": {
+        "operationId": "areasListModelerCandidates",
+        "tags": [
+          "areas"
+        ],
+        "summary": "업무 영역 담당 모델러 후보(F-737 — 영역 정보 바꾸기 #ae-owner)",
+        "description": "목업 system.html 196 ~ 197줄(영역 ⋯ → 이름 · 설명 · 담당 바꾸기 모달의 ‘담당 모델러’ 고르기): 후보 = 그 영역 시스템을 **편집할 수 있는** 계정 — 서버가 판정한다. 후보 조건: 사용 중지(stopped) 아님 · 사용 기한(until)이 오늘 이전이 아님(@neodb/rules expired 거짓) · @neodb/rules canUser(model.edit, { system: 영역 시스템 코드 }) 참(권한 표 model.edit + 담당 범위 — 담당 시스템에 그 코드 또는 ‘전체’). 잠김(로그인 잠금)은 포함한다(참조자 후보와 같음). 정렬 = 이름순(같으면 id순), 앞 500명(@neodb/domain MODELER_CANDIDATES_MAX — 참조자 후보 CC_CANDIDATES_MAX와 같은 값, 검색어 없음: 목업이 고르기 목록 하나). 500명을 넘으면 앞 500명 + truncated true(화면은 ‘후보가 많아 일부만 보입니다’ 같은 안내 — 문구는 FE). 칸은 id · name · org(소속 — 목업 옵션 ‘이름 · 소속’, 없으면 빈 문자열)만 — 이메일 · 전화 · 상태 · 역할 · 담당 시스템 없음(최소 공개). 후보가 없으면 items 빈 배열(화면은 ‘(정하지 않음)’만 — 무담당 경고는 Area.noEditor와 같은 뜻). 지금 화면이 쓰는 참조자 후보(modelVersionsListCcCandidates · cc-candidates — model.submit, 범위만 거르고 model.edit · 기한을 보지 않음)는 그대로 두고, 담당 모델러 고르기는 이 operation으로 옮긴다. 권한: x-perm area.info(업무 영역 이름 · 설명 · 담당 바꾸기 — 이 목록을 쓰는 areasUpdateInfo와 같은 권한 id) + 그 영역 시스템 범위(밖이면 403 FORBIDDEN_SCOPE). 없는 영역 · 열람 범위 밖에서 숨기는 영역은 404 NOT_FOUND(areasGet과 같음). 저장(areasUpdateInfo owner)은 서버가 같은 조건으로 다시 판정한다. 구현: 뒤 BE 작업.",
+        "x-perm": "area.info",
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "NOT_FOUND",
+          "VALIDATION_MALFORMED",
+          "SERVER_INTERNAL"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AreaId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "후보 목록",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelerCandidateList"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "tmod",
+                      "name": "시험 모델러",
+                      "org": "데이터팀"
+                    },
+                    {
+                      "id": "tmod2",
+                      "name": "시험 외주 모델러",
+                      "org": ""
+                    }
+                  ],
+                  "truncated": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "권한 없음 403 FORBIDDEN(역할 · 중지 · 기한) · 대상 코드가 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음 — §13.2 · 05 §1)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "role": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "로그인한 사용자만 업무 영역을 볼 수 있습니다"
+                    }
+                  },
+                  "scope": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "담당 시스템 밖이라 할 수 없습니다. 담당 시스템을 확인하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "없는 대상 — 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND(범위 밖 코드는 존재와 상관없이 403 FORBIDDEN_SCOPE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "찾을 수 없습니다. 주소를 확인하세요"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/systems/{code}/type-map": {
       "get": {
         "operationId": "typesGetSystemMap",
@@ -1578,7 +1679,7 @@
           },
           "noEditor": {
             "type": "boolean",
-            "description": "선택 칸(T-P2-G6F18 · F-728 · BH-system-014) — areasCreate 201 응답에만 싣는다(다른 응답은 칸 없음). true = 만든 시점에 이 시스템을 편집할 수 있는 활성 계정(stopped 아님 · 기한 안 · rules canUser(model.edit, { system }))이 하나도 없다 — 목업 system.html 141줄 ma-go: 영역은 만들고 토스트 ‘<시스템>을 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다’. 받는 사람은 area.create를 가진 호출자(DA · Admin)뿐이라 수 · 이름을 드러내지 않고 있음/없음 한 비트만 준다(시스템 응답 editorCount를 두지 않은 이유 — 열람 역할 전체에 편집 가능 계정 수가 보이고 만든 뒤 바뀌는 값이라 낡는다)"
+            "description": "선택 칸(T-P2-G6F18 · F-728 · BH-system-014) — areasCreate 201 응답에만 싣는다(다른 응답은 칸 없음). true = 만든 시점에 이 시스템을 편집할 수 있는 활성 계정(stopped 아님 · 기한 안 · rules canUser(model.edit, { system }))이 하나도 없다 — 목업 system.html 141줄 ma-go: 영역은 만들고 토스트 ‘<시스템>을 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다’. 받는 사람은 areasCreate를 부를 수 있는 호출자 — 권한 id area.create(@neodb/rules PERMS, 범위 sys — 그 시스템 범위 안. 어떤 역할이 가졌는지는 PERMS가 정한다)를 가진 계정뿐이라 수 · 이름을 드러내지 않고 있음/없음 한 비트만 준다(시스템 응답 editorCount를 두지 않은 이유 — 열람 역할 전체에 편집 가능 계정 수가 보이고 만든 뒤 바뀌는 값이라 낡는다)"
           },
           "reviewDocId": {
             "type": "string",
@@ -1974,6 +2075,50 @@
           "final"
         ],
         "description": "@neodb/domain WORK_REVIEW_STEP_NAME — 결재 중 단계(검토 중 배지의 괄호 안: DA 승인 · 업무 검토 · 최종 승인)"
+      },
+      "ModelerCandidate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "org"
+        ],
+        "description": "담당 모델러 후보 한 명(@neodb/domain ModelerCandidate) — 최소 칸만",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "org": {
+            "type": "string",
+            "description": "소속 — 없으면 빈 문자열(목업 `u.org || ''`)"
+          }
+        }
+      },
+      "ModelerCandidateList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "truncated"
+        ],
+        "description": "areasListModelerCandidates 응답(@neodb/domain ModelerCandidateList)",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelerCandidate"
+            },
+            "maxItems": 500
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "후보가 500명(MODELER_CANDIDATES_MAX)보다 많아 앞 500명만 실었다"
+          }
+        }
       }
     }
   }

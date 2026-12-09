@@ -1756,7 +1756,7 @@
               "string",
               "null"
             ],
-            "description": "review의 결재 문서 · confirmed의 승인 문서. 볼 수 없는 문서면 null"
+            "description": "review의 결재 문서 · confirmed의 승인 문서(확정본을 만든 결재 문서). **호출자가 그 문서를 볼 수 있을 때만** 싣고 볼 수 없으면 null — 결재 상세와 같은 열람 판정(§13.2 문서 열람 · @neodb/rules canUserSeeDoc, 구현 visible-doc snapshotDocAccess — F-449). confirmed는 연결 문서 가운데 볼 수 있는 가장 최근 것. 화면은 이 값으로 문서 번호 · 링크를 그리고 문서마다 approvalsGet(200/404)으로 따로 판정하지 않는다(F-741 · T-P2-G6F20)"
           },
           "work": {
             "oneOf": [
@@ -1965,8 +1965,66 @@
           },
           "change": {
             "$ref": "#/components/schemas/SnapshotItemChange"
+          },
+          "was": {
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "description": "(선택 · T-P2-G6F20 · F-748 · BH-model-468) 바꾸기 전 값 — change = change 행에만 싣는다(add · del · same 행은 칸 없음). 비교 기준(직전 확정본) 짝의 값 가운데 **이 행과 다른 칸만** 담는다 — 목업 approvals.html 588줄(바뀐 칸만 새 값 + 취소선 옛 값 ‘v(N-1) 값’) · 589줄(엔터티명 · 테이블명이 바뀌면 v(N-1) 값). 이름(attr)과 물리명(column)을 함께 바꿔도 안정 id로 같은 행이므로(WR-17) 한 행의 was에 둘 다 담긴다(삭제 + 추가로 보이지 않음). 키 이름 · 꼴은 이 행의 같은 이름 칸과 같다. 옛 응답(칸 없음)은 전 값을 모른다는 뜻 — 화면은 새 값만 보인다",
+            "properties": {
+              "entity": {
+                "type": "string"
+              },
+              "table": {
+                "type": "string"
+              },
+              "attr": {
+                "type": "string"
+              },
+              "column": {
+                "type": "string"
+              },
+              "type": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "논리 타입 축약(V · N · D …)"
+              },
+              "len": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "scale": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "desc": {
+                "type": "string"
+              }
+            }
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "was"
+              ]
+            },
+            "then": {
+              "properties": {
+                "change": {
+                  "const": "change"
+                }
+              }
+            }
+          }
+        ]
       },
       "SnapshotItemPage": {
         "type": "object",

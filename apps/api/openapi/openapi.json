@@ -841,7 +841,7 @@
             "name"
           ]
         },
-        "description": "신청 시점 모델 검증(R2-10 · approvals.html 463 ~ 467줄 d.check) — rulesVer = 그 신청 사본의 검수 기준 판(model.snapshots.check_ver). 묶음별 수(T-P2-G6F18 · BH-model-535 — model.html 1524줄 check = modelCheck(copy)를 grp마다 { block, warn }): struct(구조) · std(표준) · name(이름 · 설명) · sync(논리 · 물리 동기화) — 이름은 @neodb/domain MODEL_CHECK_GROUPS(rules modelCheck items의 grp). 선택 칸 — 넷 다 있거나(새 기록) 넷 다 없다(옛 기록 — 화면은 묶음 표시 없이 전체 수만). 있으면 묶음 합 = block · warn(domain parseApprovalModelSubmitMeta가 어긋난 기록을 ‘기록 없음’으로 버린다)",
+        "description": "신청 시점 모델 검증(R2-10 · approvals.html 463 ~ 467줄 d.check) — rulesVer = 그 신청 사본의 검수 기준 판(model.snapshots.check_ver). 묶음별 수(T-P2-G6F18 · BH-model-535 — model.html 1524줄 check = modelCheck(copy)를 grp마다 { block, warn }): struct(구조) · std(표준) · name(이름 · 설명) · sync(논리 · 물리 동기화) — 이름은 @neodb/domain MODEL_CHECK_GROUPS(rules modelCheck items의 grp). 선택 칸 — 넷 다 있거나(새 기록) 넷 다 없다(옛 기록 — 화면은 묶음 표시 없이 전체 수만). 있으면 묶음 합 = block · warn. 묶음 칸이 일부만 · 모양 틀림 · 합 불일치면 domain parseApprovalModelSubmitMeta가 **묶음 칸만 빼고** 나머지(block · warn · rulesVer · 준수율 등)는 그대로 싣는다(F-734 ① · TPG6F18-02 — 화면은 옛 기록처럼 묶음 없이 전체 수만)",
         "properties": {
           "block": {
             "minimum": 0,
@@ -1385,7 +1385,7 @@
             "type": "string"
           },
           "noEditor": {
-            "description": "선택 칸(T-P2-G6F18 · F-728 · BH-system-014) — areasCreate 201 응답에만 싣는다(다른 응답은 칸 없음). true = 만든 시점에 이 시스템을 편집할 수 있는 활성 계정(stopped 아님 · 기한 안 · rules canUser(model.edit, { system }))이 하나도 없다 — 목업 system.html 141줄 ma-go: 영역은 만들고 토스트 ‘<시스템>을 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다’. 받는 사람은 area.create를 가진 호출자(DA · Admin)뿐이라 수 · 이름을 드러내지 않고 있음/없음 한 비트만 준다(시스템 응답 editorCount를 두지 않은 이유 — 열람 역할 전체에 편집 가능 계정 수가 보이고 만든 뒤 바뀌는 값이라 낡는다)",
+            "description": "선택 칸(T-P2-G6F18 · F-728 · BH-system-014) — areasCreate 201 응답에만 싣는다(다른 응답은 칸 없음). true = 만든 시점에 이 시스템을 편집할 수 있는 활성 계정(stopped 아님 · 기한 안 · rules canUser(model.edit, { system }))이 하나도 없다 — 목업 system.html 141줄 ma-go: 영역은 만들고 토스트 ‘<시스템>을 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다’. 받는 사람은 areasCreate를 부를 수 있는 호출자 — 권한 id area.create(@neodb/rules PERMS, 범위 sys — 그 시스템 범위 안. 어떤 역할이 가졌는지는 PERMS가 정한다)를 가진 계정뿐이라 수 · 이름을 드러내지 않고 있음/없음 한 비트만 준다(시스템 응답 editorCount를 두지 않은 이유 — 열람 역할 전체에 편집 가능 계정 수가 보이고 만든 뒤 바뀌는 값이라 낡는다)",
             "type": "boolean"
           },
           "off": {
@@ -6699,6 +6699,10 @@
                 "byName": {
                   "type": "string"
                 },
+                "entityId": {
+                  "description": "(선택 · T-P2-G6F20 · F-742) 이 항목이 속한 엔터티 id — 속성 행이면 그 속성의 엔터티, 엔터티 행이면 자기(itemId와 같음). 화면이 고친 항목을 엔터티 단위로 묶는 열쇠(목업 import-excel.html 734 ~ 735줄 — 엔터티 한 줄마다 상태 · 근거 · 고친 사람). 옛 응답(칸 없음)은 지금처럼 항목 하나 = 한 줄",
+                  "type": "string"
+                },
                 "itemId": {
                   "type": "string"
                 },
@@ -7168,7 +7172,7 @@
             ]
           },
           "docId": {
-            "description": "review의 결재 문서 · confirmed의 승인 문서. 볼 수 없는 문서면 null",
+            "description": "review의 결재 문서 · confirmed의 승인 문서(확정본을 만든 결재 문서). **호출자가 그 문서를 볼 수 있을 때만** 싣고 볼 수 없으면 null — 결재 상세와 같은 열람 판정(§13.2 문서 열람 · @neodb/rules canUserSeeDoc, 구현 visible-doc snapshotDocAccess — F-449). confirmed는 연결 문서 가운데 볼 수 있는 가장 최근 것. 화면은 이 값으로 문서 번호 · 링크를 그리고 문서마다 approvalsGet(200/404)으로 따로 판정하지 않는다(F-741 · T-P2-G6F20)",
             "type": [
               "string",
               "null"
@@ -7923,6 +7927,22 @@
       },
       "SnapshotItemRow": {
         "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "was"
+              ]
+            },
+            "then": {
+              "properties": {
+                "change": {
+                  "const": "change"
+                }
+              }
+            }
+          }
+        ],
         "description": "결재함 [제출 사본 항목] 탭 한 줄(02-flows 561 — 엔터티 · 테이블 · 속성 · 컬럼 · 타입 · 길이 · 소수점 · 설명). 참조 사본 엔터티는 넣지 않는다",
         "properties": {
           "attr": {
@@ -7967,6 +7987,48 @@
               "string",
               "null"
             ]
+          },
+          "was": {
+            "additionalProperties": false,
+            "description": "(선택 · T-P2-G6F20 · F-748 · BH-model-468) 바꾸기 전 값 — change = change 행에만 싣는다(add · del · same 행은 칸 없음). 비교 기준(직전 확정본) 짝의 값 가운데 **이 행과 다른 칸만** 담는다 — 목업 approvals.html 588줄(바뀐 칸만 새 값 + 취소선 옛 값 ‘v(N-1) 값’) · 589줄(엔터티명 · 테이블명이 바뀌면 v(N-1) 값). 이름(attr)과 물리명(column)을 함께 바꿔도 안정 id로 같은 행이므로(WR-17) 한 행의 was에 둘 다 담긴다(삭제 + 추가로 보이지 않음). 키 이름 · 꼴은 이 행의 같은 이름 칸과 같다. 옛 응답(칸 없음)은 전 값을 모른다는 뜻 — 화면은 새 값만 보인다",
+            "minProperties": 1,
+            "properties": {
+              "attr": {
+                "type": "string"
+              },
+              "column": {
+                "type": "string"
+              },
+              "desc": {
+                "type": "string"
+              },
+              "entity": {
+                "type": "string"
+              },
+              "len": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "scale": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "table": {
+                "type": "string"
+              },
+              "type": {
+                "description": "논리 타입 축약(V · N · D …)",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
           }
         },
         "required": [
@@ -9171,7 +9233,7 @@
             "$ref": "#/components/schemas/StdJudgeCode"
           },
           "doc": {
-            "description": "(선택) 진행 중 용어 신청 문서 id — 처리에 wait_term(신청 중 용어로 맞춤)이 있는 행만. 같은 종류(속성 = 용어 · 엔터티 = 엔터티 용어) · 같은 이름(속성은 제안 이름, 없으면 지금 이름)의 추가 항목을 반려되지 않은 채 품은 진행 중 사전 신청 가운데 호출자가 볼 수 있는 문서(결재 상세와 같은 열람 판정 — §13.2) 중 가장 먼저 올린 문서. 볼 수 있는 문서가 없으면 칸을 생략한다. 미리보기 · 적용 pick.docId로 그대로 보낸다(F-610)",
+            "description": "(선택) 이 행에 이어진 진행 중 용어 신청 문서 id — 두 경로뿐이다. ① 처리에 wait_term(신청 중 용어로 맞춤)이 있는 행: 같은 종류(속성 = 용어 · 엔터티 = 엔터티 용어) · 같은 이름(속성은 제안 이름, 없으면 지금 이름)의 추가 항목을 반려되지 않은 채 품은 진행 중 사전 신청 가운데 호출자가 볼 수 있는 문서 중 가장 먼저 올린 문서. ② 이미 신청에 연결된 행(st req · 처리에 wait_term 없음 — F-740 · 목업 standardize.html 166 ~ 169): 모델에 기록된 연결 문서(reqDoc)가 D-057 §2 연결 판정(@neodb/rules stdJudge linkState — 그 문서에 행과 같은 이름 · 종류의 반려되지 않은 추가 항목이 있고 문서가 진행 중)을 통과하고 호출자가 볼 수 있을 때만. 볼 수 있음 = 결재 상세와 같은 열람 판정(§13.2 · canUserSeeDoc). 어느 쪽도 아니면 칸을 생략한다(문서 존재를 드러내지 않는다). 엔터티 T-DONE 행에 apply_term을 적용하면 신청 연결(reqDoc)을 지우므로(D-082 덧붙임 2 · 목업 model.html 2750) 그 뒤 목록에서는 ② 경로의 doc이 사라진다. 미리보기 · 적용 pick.docId로 그대로 보낸다(F-610)",
             "type": "string"
           },
           "domainId": {
