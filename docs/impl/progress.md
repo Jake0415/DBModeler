@@ -98,6 +98,7 @@
 | [D-082](decisions/D-082-p2-g6f19-appr-area-migration.md) | G6F19가 결재 문서 검사 제약을 넓히는 마이그레이션 0020을 직접 더함(공용 패키지 범위 예외, 데이터 지우기 없음) | 사후 검토 |
 | [D-083](decisions/D-083-p2-g6b14-adopt-after-fix2.md) | G6B14 수정 2 뒤 채택 — 009 · 056 Z-06 FE(G6F22) · 050 · 056 BE(G6F21) · 061 QA 도우미(F-751) | 사후 검토 |
 | [D-084](decisions/D-084-p2-g6f09-scope-redirect-r17.md) | 범위 밖 영역 주소 = 첫 영역(D-070 3 유지, S-07 시나리오 고침) · 편집 역할 없는 계정 편집 도구 숨김(R-17 79줄) | 사후 검토 |
+| [D-085](decisions/D-085-p2-g6f24-dict-search-match.md) | 사전 검색 match(auto|contains) 계약 매개변수 추가 — G6F24에 packages · apps/web 범위 예외 | 사후 검토 |
 | 수정 3 회차의 effort | G6F01 · G6F03 · G6F04 수정 3은 지시서에 Opus **high**로 적었으나, 같은 작업자 세션에 메시지로 이어 보내서 세션을 처음 띄울 때의 **medium 그대로** 돌았다(G6F04 작업자 보고 — 세션 effort는 메시지로 바꿀 수 없음). 모델 규칙(수정 3부터 high)과 다르게 돈 회차다. 끝난 수정 3은 다시 돌리지 않았고(재리뷰 3은 Sol high로 함), **수정 3부터는 같은 worktree에 새 작업자를 `--effort high`로 띄운다**(G6F01 · G6F03 수정 4부터 적용) | 조정자 처리 — 규칙대로 되돌림 | 아니오 | 사후 검토 대기 |
 
 ## 이어서 할 일 (2026-12-02 세션 정리)
