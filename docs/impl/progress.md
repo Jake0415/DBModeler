@@ -332,7 +332,7 @@
 | T-P2-G6F22 | P2 G6 수정 — FE P-RULE 링크 덮음 · 확정본 없는 부모 이유 문구(F-753 · D-083) | P2 | FE | L2 | 완료(병합 af286f15 · push) | D-083 | claude-opus-5-5 · medium | 지시서 [T-P2-G6F22](specs/T-P2-G6F22.md) |
 | T-P2-G6F23 | P2 G6 수정 — BE 계약 묶음 3 채우기(F-737 · F-741 · F-742 · F-748) | P2 | BE | L3 | 완료 — 병합(수정 1 G4 시험) | D-071 | claude-opus-5-5 · medium | 지시서 [T-P2-G6F23](specs/T-P2-G6F23.md) |
 | T-P2-G6F24 | P2 G6 수정 — BE 사전 검색 포함 일치(BH-model-071 · 163, F-757) | P2 | BE | L2 | 완료(D-087 · 충돌 해소 99f00d2f) — 병합 | D-071 | claude-opus-5-5 · medium | 지시서 [T-P2-G6F24](specs/T-P2-G6F24.md) |
-| T-P2-G6F25 | P2 G6 수정 — FE G6F23 값 연결(담당 모델러 후보 · 사본 전 값 · 가져오기 취소 078, F-737 · F-748) | P2 | FE | L2 | 재리뷰 2 중(수정 2 8448e900 — entityName D-088) | T-P2-G6F23 | claude-opus-5-5 · medium | 지시서 [T-P2-G6F25](specs/T-P2-G6F25.md) |
+| T-P2-G6F25 | P2 G6 수정 — FE G6F23 값 연결(담당 모델러 후보 · 사본 전 값 · 가져오기 취소 078, F-737 · F-748) | P2 | FE | L2 | 병합됨(92f868c4) | T-P2-G6F23 | claude-opus-5-5 · medium | 지시서 [T-P2-G6F25](specs/T-P2-G6F25.md) |
 | T-P2-G6F26 | P2 G6 수정 — 표 보기 판정 신선도 다시 설계: 판정 입력 지문 sig(계약 + BE + FE, D-086, F-768 · F-769) | P2 | FE | L3 | 수정 1 중(리뷰 치명 1 · 높음 3 — sig 해시 · 복합 식별 · extra 병합 · 대기 유지, 06 F-775) | T-P2-G6F08 | claude-opus-5-5 · medium | 지시서 [T-P2-G6F26](specs/T-P2-G6F26.md) |
 | T-P2-G6F27 | P2 G6 수정 — 모델 보강 E2E 시험 고침 묶음(F-755 — 시험 대 목업 차이) | P2 | QA | L2 | 진행 중 | T-P2-G6B01 ~ B07 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F27.md) |
 | T-P2-G6F28 | P2 G6 수정 — G6 1회차 전 시험 고침 묶음(F-698 G6B16 남은 시험 · F-725 submitBasket 경합) | P2 | QA | L2 | 진행 중 | D-074 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F28.md) |

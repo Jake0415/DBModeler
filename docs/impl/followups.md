@@ -782,3 +782,4 @@
 | F-774 | 중간 | G6F25 재리뷰 1 [TPG6F25-R1-06] 속성 논리명만 바뀌어도 비교 창이 컬럼명 · 타입을 반복 — 목업 app.js 1775는 논리명 변경을 따로 표시(modelDocRules.ts 155) | P3 |
 | F-775 | 중간 | G6F26 리뷰 06 — 판정 규칙 판 4 → 5 재구축 실패 시 markJudgeHead 규칙 판 일치 조건 때문에 failed가 머리에 기록되지 않음(apps/worker/src/judge/build.ts 221 · packages/db/src/judge-store.ts 245). 이전 투영은 보존 · 다음 훑기 재예약 | T-P2-G6F26 | P3 |
 | F-776 | 중간 | G6F26 수정 1(D-086 덧붙임 3) — 판정 투영 기본 키 (area_id, ver, item_id)에 ent_id가 없어 여러 엔터티의 같은 속성 id는 첫 엔터티 행만 투영 · 나머지는 서버 판정 없음. 기본 키 (area_id, ver, ent_id, item_id) 변경 + judge-store gone · refs · 증분 키 변경 검토 | T-P2-G6F26 | P3 |
+| F-777 | 낮음 | G6F25 재리뷰 2 [TPG6F25-R2-02] ImportExcelPage.tsx 45 Done 인터페이스에 지운 entities 칸 설명 주석이 남음 | T-P2-G6F25 | P3 |
