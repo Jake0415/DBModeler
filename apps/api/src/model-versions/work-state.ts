@@ -47,6 +47,9 @@ export function liveTables(entities: unknown): number {
 
 export interface AreaWorkFields { tables: number; ownerName: string | null; reviewStep: WorkReviewStep | null; submittedAt: string | null }
 
+/** 호출자가 그 영역의 모델을 볼 수 없을 때(model.view 없음 · 열람 범위 밖)의 값 — 수 0 · 나머지 비어 있음. 볼 수 없는 작업본 · 확정본 · 제출 사본의 수가 숫자로 나가지 않는다(TPG6F12B-01) */
+export const HIDDEN_AREA_WORK: Readonly<AreaWorkFields> = Object.freeze({ tables: 0, ownerName: null, reviewStep: null, submittedAt: null });
+
 const at = (d: DocRow | null) => (d ? new Date(d.createdAt).toISOString() : null);
 const newest = (docs: readonly DocWithHist[]) => [...docs].sort((a, b) => new Date(b.row.createdAt).getTime() - new Date(a.row.createdAt).getTime() || (a.row.id < b.row.id ? 1 : -1))[0]?.row ?? null;
 

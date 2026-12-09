@@ -320,4 +320,83 @@ describe('통합: 작성 상태(T-P2-G6F12b)', () => {
       }
     });
   });
+  describe('수정 1 — 모델 칸은 model.view 범위 안에서만 · 저장 전 작업 버전 = 기준 확정본 · 지운 영역 응답(TPG6F12B-01 ~ 03)', () => {
+    /** 모델을 볼 수 없을 때의 값 — 수 0 · 나머지 비어 있음(작업본 · 확정본 · 제출 사본 수가 숫자로 나가지 않는다) */
+    const HIDDEN = { tables: 0, ownerName: null, reviewStep: null, submittedAt: null };
+    let aRq = '';
+
+    it('[TPG6F12B-01][ARCH-13.2] 조회 범위가 담당 시스템으로 좁혀진 Admin — 범위 밖 영역 PATCH(바꿈 · 안 바꿈) · POST 응답의 모델 칸은 ‘볼 수 없을 때’ 값, 목록 · 상세는 403', async () => {
+      await addUser(pg.db, { id: 'tadm2', roles: ['admin'] });
+      await pg.db.insert(schema.userSystems).values({ userId: 'tadm2', systemCode: 'RQMS' });
+      await pg.owner.db.update(schema.users).set({ kind: 'out', until: '2099-12-31' }).where(eq(schema.users.id, 'tadm2'));
+      ck.tadm2 = (await api.login('tadm2', PW)).cookie!;
+      // 범위 밖(ERP) — 작업본에 엔터티 2 · 담당 · 작성 상태 기록이 있는 영역, 확정본이 있는 영역
+      const full = await areaOf('tadm', aWork);
+      expect(full).toMatchObject({ tables: 2, ownerName: '시험 tmod2', version: { work: { st: 'doing' } } });
+      const same = await req('PATCH', `/areas/${aWork}`, { who: 'tadm2', ifMatch: Number(full.rev), body: { name: full.name } });
+      expect(same.status, JSON.stringify(same.body)).toBe(200);
+      expect(same.body).toMatchObject({ ...HIDDEN, owner: 'tmod2' });
+      expect((same.body.version as { work: unknown }).work).toBeNull();
+      const changed = await req('PATCH', `/areas/${aWork}`, { who: 'tadm2', ifMatch: Number(full.rev), body: { description: '범위 밖 Admin이 고침' } });
+      expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+      expect(changed.body).toMatchObject({ ...HIDDEN, description: '범위 밖 Admin이 고침' });
+      expect((changed.body.version as { work: unknown }).work).toBeNull();
+      const conf = await areaOf('tadm', aConf);
+      const onConf = await req('PATCH', `/areas/${aConf}`, { who: 'tadm2', ifMatch: Number(conf.rev), body: { name: conf.name } });
+      expect(onConf.body).toMatchObject(HIDDEN);
+      const made = await req('POST', '/systems/ERP/areas', { who: 'tadm2', body: { name: '범위밖새영역' } });
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      expect(made.body).toMatchObject({ ...HIDDEN, version: { work: null } });
+      // 읽기 경로는 범위 밖을 아예 거절한다(같은 계산 함수에 닿기 전에)
+      expect((await req('GET', `/areas/${aWork}`, { who: 'tadm2' })).status).toBe(403);
+      expect((await req('GET', '/systems/ERP/areas', { who: 'tadm2' })).status).toBe(403);
+      // 볼 수 있는 사람에게는 그대로
+      expect(await areaOf('tadm', aWork)).toMatchObject({ tables: 2, ownerName: '시험 tmod2', version: { work: { st: 'doing' } } });
+    });
+
+    it('[TPG6F12B-01] 같은 Admin의 담당 시스템 영역 — POST · PATCH · 상세 · 목록 네 응답의 모델 칸이 실제 값으로 같다', async () => {
+      const made = await req('POST', '/systems/RQMS/areas', { who: 'tadm2', body: { name: '요구사항', owner: 'tother' } });
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      aRq = made.body.id as string;
+      expect(made.body).toMatchObject({ tables: 0, ownerName: '시험 tother', reviewStep: null, submittedAt: null });
+      await edit(aRq, 1, (doc) => { initDoc(doc, { systemCode: 'RQMS', area: aRq, ver: 1 }); addEntity(doc, entity('e1', '요구정보', 'TB_REQ')); });
+      const pick = (a: Record<string, unknown>) => ({ tables: a.tables, ownerName: a.ownerName, reviewStep: a.reviewStep, submittedAt: a.submittedAt, work: (a.version as { work: unknown }).work });
+      const want = { tables: 1, ownerName: '시험 tother', reviewStep: null, submittedAt: null, work: null };
+      const patched = await req('PATCH', `/areas/${aRq}`, { who: 'tadm2', ifMatch: Number(made.body.rev), body: { name: '요구사항' } });
+      expect(pick(patched.body)).toEqual(want);
+      expect(pick(await areaOf('tadm2', aRq))).toEqual(want);
+      const list = (await req('GET', '/systems/RQMS/areas', { who: 'tadm2' })).body.items as Record<string, unknown>[];
+      expect(pick(list.find((a) => a.id === aRq)!)).toEqual(want);
+    });
+
+    it('[TPG6F12B-02][BH-system-076] 확정본(엔터티 1)이 있는 영역의 다음 작업 버전 — 본문을 넣기 전에도 tables = 기준 확정본 수, 모델을 연 뒤(같은 본문 저장)도 같고, 고치면 저장된 작업본 기준', async () => {
+      const a = await mkArea('기준영역');
+      await edit(a, 1, (doc) => { initDoc(doc, { systemCode: 'ERP', area: a, ver: 1 }); addEntity(doc, entity('e1', '계약정보', 'TB_CNTR')); });
+      const d = await submit('tmod', a, 1);
+      for (const [who, rev] of [['tda', 1], ['town', 2]] as const) expect((await req('POST', `/approvals/${d}/approve`, { who, ifMatch: rev, body: {} })).status, who).toBe(200);
+      expect(await verRow(a, 2)).toMatchObject({ state: 'edit', baseVer: 1 });
+      expect(await maxSeq(a, 2)).toBe(0); // v2에는 체크포인트 · 갱신이 없다
+      const before = [(await listed('tview', a)).tables, (await areaOf('tmod', a)).tables, (await areaOf('tview', a)).version];
+      expect(before).toEqual([1, 1, expect.objectContaining({ ver: 2, state: 'edit', work: null })]);
+      // 모델을 처음 열면 collab이 기준 확정본 본문으로 시작해 저장한다(doc-ctl load) — 그 뒤에도 같은 수
+      await pg.owner.pool.query('insert into model.ydoc_updates (area_id, ver, seq, update) values ($1, 2, 1, $2)', [a, Buffer.from(Y.encodeStateAsUpdate(await replay(a, 1)))]);
+      expect([(await listed('tview', a)).tables, (await areaOf('tmod', a)).tables]).toEqual([1, 1]);
+      await edit(a, 2, (doc) => { addEntity(doc, entity('e2', '청구정보', 'TB_BILL')); });
+      expect((await listed('tview', a)).tables).toBe(2);
+    });
+
+    it('[TPG6F12B-03][BH-model-533] 지운 영역 · 없는 영역 PUT …/work → 403 FORBIDDEN_SCOPE — 계약 조각 modelVersionsSetWork의 설명 · 응답 정의와 같다', async () => {
+      const gone = await put('tmod', aDel, 1, { st: 'done', expectRev: 0 });
+      const none = await put('tmod', randomUUID(), 1, { st: 'done', expectRev: 0 });
+      expect([gone.status, gone.body.code, none.status, none.body.code]).toEqual([403, 'FORBIDDEN_SCOPE', 403, 'FORBIDDEN_SCOPE']);
+      const op = (JSON.parse(readFileSync(fileURLToPath(new URL('../../../../packages/api-client/contract/fragments/model-work.openapi.json', import.meta.url)), 'utf8')) as
+        { paths: Record<string, { put: { description: string; responses: Record<string, { description: string }> } }> }).paths['/api/v1/areas/{areaId}/versions/{ver}/work']!.put;
+      expect(op.description).toContain('지운 영역 · 없는 영역은 403 FORBIDDEN_SCOPE');
+      expect(op.description).not.toContain('지운 영역 · 없는 버전은 404');
+      expect(op.responses['403']!.description).toContain('지운 · 없는 영역');
+      expect(op.responses['404']!.description).not.toContain('지운 영역');
+      // 없는 버전은 그대로 404
+      expect((await put('tmod', aWork, 9, { st: 'done', expectRev: 0 })).body.code).toBe('NOT_FOUND');
+    });
+  });
 });

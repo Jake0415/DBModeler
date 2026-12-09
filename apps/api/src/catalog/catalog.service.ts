@@ -348,10 +348,18 @@ export class CatalogService {
     return (await this.areasOut(db, actor, [r as AreaRow]))[0]!;
   }
 
-  /** 영역 행 → 응답 — 버전 칸(work) + 읽기 칸(tables · ownerName · reviewStep · submittedAt, 영역 수와 상관없이 묶어 읽음 — model-versions areaWorkFields) */
+  /**
+   * 영역 행 → 응답 — 버전 칸(work) + 읽기 칸(tables · ownerName · reviewStep · submittedAt). 목록 · 한 건 · 만들기 · 정보 고치기(바뀐 것 없음 포함)가 모두 이 함수를 지나고,
+   * 모델에서 나온 칸은 model-versions areaWorkFields 한 곳이 호출자의 model.view 범위를 확인한 뒤에만 채운다(TPG6F12B-01 — 영역 수와 상관없이 묶어 읽음).
+   */
   private async areasOut(db: Db | DbTx, actor: Actor, rows: readonly AreaRow[]): Promise<AreaDto[]> {
     const extra = await areaWorkFields(db, actor, rows.map((r) => ({ id: r.id, owner: r.owner, version: { ver: Number(r.version.ver), state: r.version.state, snapshotId: r.version.snapshotId } })));
-    return rows.map((r) => ({ ...r, version: toVersion(r.version), ...extra.get(r.id)! }));
+    return rows.map((r) => {
+      const { visible, ...x } = extra.get(r.id)!;
+      const version = toVersion(r.version);
+      // 모델을 볼 수 없는 호출자(조회 범위 밖 Admin의 만들기 · 고치기 응답)에게는 작성 상태 기록도 싣지 않는다
+      return { ...r, version: visible ? version : { ...version, work: null }, ...x };
+    });
   }
 
   /** 담당 자격(목업 BH-system-027 ‘이 시스템을 편집할 수 있는 사용자’) — canUser(model.edit, 그 시스템). 아니면 400 field owner */
