@@ -24,7 +24,7 @@ import { useArea } from '../ddl/AreaHead';
 import { CatalogFail, NEED_SCOPE, SCOPE_WHAT } from '../system/CatalogFail';
 import { CatalogError, useAreas, useSystem, useSystems } from '../system/useCatalog';
 import { DoneCard, History } from './Done';
-import { POLL_MS, STEPS, T, areaReason, reqSysText, countsOf, createAccess, defaultAreaName, editAccess, failedText, fileProblem, fkCandLeft, footOf, importedEntityNames, isStop, navOf, uploadFailText, type Step } from './importRules';
+import { POLL_MS, STEPS, T, areaReason, reqSysText, countsOf, createAccess, defaultAreaName, editAccess, failedText, fileProblem, fkCandLeft, footOf, isStop, navOf, uploadFailText, type Step } from './importRules';
 import { Preview, StateBadges, optimistic, type Pre, type Tab } from './Preview';
 import { uploadModelImport } from './uploadPort';
 import { useImportFail, type Failed } from './useImportFail';
@@ -43,7 +43,6 @@ interface Done {
   /** 관계 없는 FK 후보 컬럼 수(BH-import-excel-073) */
   fkCand: number;
   /** 가져온 엔터티 이름(초안 논리명) — 취소 창의 엔터티 이름 찾기(TPG6F25-02) */
-  entities: string[];
 }
 
 /**
@@ -511,7 +510,6 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
           excluded: ts.filter((t) => t.action === 'exclude').map((t) => t.phys),
           warns: pre.plan.plan.summary.warns,
           fkCand: fkCandLeft(pre.plan),
-          entities: importedEntityNames(pre.plan),
         });
         void qc.invalidateQueries({ queryKey: ['catalog'] });
         go(4, '#xi-done-t');
@@ -877,7 +875,6 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
                   excluded={done.excluded}
                   warns={done.warns}
                   fkCand={done.fkCand}
-                  entities={done.entities}
                   canRole={canEdit}
                   onItemsUndone={() => {
                     toast(T.undoDone, 'info');

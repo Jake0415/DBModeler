@@ -278,40 +278,33 @@ export function fkCandLeft(p: ModelImportPlan): number {
   return n;
 }
 
-/** 이번에 가져온(추가 · 되살림) 테이블의 엔터티 이름(초안 논리명) — 취소 창에서 속성 항목의 엔터티 이름을 찾는 데 쓴다(TPG6F25-02) */
-export function importedEntityNames(p: ModelImportPlan): string[] {
-  const low = (s: string) => s.toLowerCase();
-  const taken = new Set(p.plan.tables.filter((t) => t.action === 'add' || t.action === 'revive').map((t) => low(t.phys)));
-  return [...new Set(p.draft.tables.filter((t) => taken.has(low(t.phys)) && t.logical).map((t) => t.logical))];
-}
-
 /**
  * 가져오기 취소의 ‘가져온 뒤 고친 항목’ 행(목업 import-excel.html 733 ~ 735 iu-tbl). 목업은 엔터티 id별 행이지만 계약(ModelImportUndoResult.edited)의
- * 항목에 속한 엔터티 id(entityId — G6F23 · F-742)가 오면 엔터티 하나 = 행 하나. 이름은 그 엔터티의 엔터티 행 이름, 없으면 가져온 엔터티 이름(names — 계획 초안의
- * 논리명) 중 ‘엔터티.속성’ 앞부분과 맞는 가장 긴 것, 그것도 없으면 서버가 준 이름 그대로(엔터티명에 마침표가 있을 수 있어 첫 마침표에서 자르지 않는다 — TPG6F25-02).
+ * 항목에 속한 엔터티 id(entityId — G6F23 · F-742)가 오면 엔터티 하나 = 행 하나. 이름은 이름 문자열을 잘라 추측하지 않는다(TPG6F25-R1-02 — 접두로 추측하면 ‘고객’의
+ * 속성 ‘이력.주소’를 ‘고객.이력’으로 보인다 · D-088): 서버가 준 엔터티 이름(entityName) > 같은 id의 엔터티 행 이름 > 서버가 준 항목 이름 그대로(자르지 않음 — TPG6F25-02).
  * 없으면(옛 응답) 이름(‘엔터티.속성’)으로 묶으면 이름이 같은 다른 엔터티까지 함께 지우므로(TPG6F06-01) 서버 항목 하나(itemId) = 행 하나.
  * 순서는 서버가 준 차례(묶음은 처음 나온 자리)
  */
-export function editedGroups<T extends { itemId: string; name: string; entityId?: string }>(edited: readonly T[], names: readonly string[] = []): Array<{ key: string; entity: string; items: T[] }> {
-  const owner = (full: string) => names.reduce<string | null>((a, n) => (n && full.startsWith(`${n}.`) && (!a || n.length > a.length) ? n : a), null) ?? full;
+export function editedGroups<T extends { itemId: string; name: string; entityId?: string; entityName?: string }>(edited: readonly T[]): Array<{ key: string; entity: string; items: T[] }> {
   const seen = new Set<string>();
   const out: Array<{ key: string; entity: string; items: T[] }> = [];
-  const byKey = new Map<string, { key: string; entity: string; items: T[] }>();
+  const byKey = new Map<string, { key: string; entity: string; rank: number; items: T[] }>();
   for (const x of edited) {
     if (seen.has(x.itemId)) continue;
     seen.add(x.itemId);
     const key = x.entityId ?? x.itemId;
     const self = !x.entityId || x.entityId === x.itemId;
-    const name = self ? x.name : owner(x.name);
+    // 이름 순위: entityName 3 > 엔터티 행 자기 이름 2 > 항목 이름 그대로 1 — 묶음은 가장 높은 것(같으면 먼저 나온 것)
+    const [name, rank] = x.entityName ? [x.entityName, 3] : self ? [x.name, 2] : [x.name, 1];
     const g = byKey.get(key);
     if (g) {
       g.items.push(x);
-      if (self) g.entity = x.name;
+      if (rank > g.rank) Object.assign(g, { entity: name, rank });
       continue;
     }
-    const n = { key, entity: name, items: [x] };
+    const n = { key, entity: name, rank, items: [x] };
     byKey.set(key, n);
     out.push(n);
   }
-  return out;
+  return out.map(({ key, entity, items }) => ({ key, entity, items }));
 }
