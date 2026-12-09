@@ -159,7 +159,7 @@ describe('초안 시각 · 반려 사유', () => {
   it('[BH-dictionary-203] 초안 시각 글자 YYYY-MM-DD HH:mm(이 브라우저 시각)', () => {
     expect(nowStr(new Date(2026, 0, 5, 9, 7))).toBe('2026-01-05 09:07');
   });
-  it('[BH-dictionary-175] ?redo 반려 항목 — 항목 사유가 먼저, 없으면 반려된 항목에만 문서 반려 의견', () => {
+  it('[BH-dictionary-175] ?redo 반려 항목 — 항목 사유가 먼저, 없으면 문서 반려 의견', () => {
     const base = { kind: 'word' as const, op: 'add' as const, itemId: null, itemVer: null, abbr: 'A', after: {}, dep: [] };
     const rows = redoRows(
       [
@@ -169,7 +169,8 @@ describe('초안 시각 · 반려 사유', () => {
       ],
       '문서 의견',
     );
-    expect(rows.map((r) => r.back)).toEqual(['항목 사유', '문서 의견', undefined]);
+    // 문서 전체 반려는 항목 상태가 pending으로 남는다 — 문서 반려 의견을 사유가 없는 모든 항목에(E2E BH-175)
+    expect(rows.map((r) => r.back)).toEqual(['항목 사유', '문서 의견', '문서 의견']);
     expect(redoRows([{ ...base, key: 'b', seq: 2, name: '나', status: 'rejected', rejectWhy: null }])[0]!.back).toBeUndefined();
   });
 });

@@ -209,7 +209,7 @@ export function DictionaryPage() {
           if (!writeDrafts(localStorage, me.id, L)) return toast('지금 바구니를 초안으로 보관하지 못해 보완 신청을 열지 않았습니다 — 저장 공간이 부족합니다. 초안을 정리한 뒤 다시 여세요', 'danger');
           toast('보완 신청을 열면서 지금 바구니는 초안으로 보관했습니다', 'info');
         }
-        saveBasketNow(me.id, { ...EMPTY_BASKET, items: redoRows(d.items, redoBanner(d).why), reason: d.why });
+        saveBasketNow(me.id, { ...EMPTY_BASKET, items: redoRows(d.items, d.step === 'rejected' ? redoBanner(d).why : ''), reason: d.why });
         setRq({ kind: 'term', redo: redoBanner(d), nonce: Date.now() });
       } finally {
         clearRedo();

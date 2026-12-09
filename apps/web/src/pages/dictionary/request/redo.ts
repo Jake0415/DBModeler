@@ -74,7 +74,7 @@ function valsOf(after: Record<string, unknown>): Record<string, string> {
 }
 
 /** 문서 항목 → 바구니 행(새 행 키 — 신청하면 새 문서) */
-/** rejWhy = 문서 반려 의견 — 항목에 반려 사유가 없을 때 반려된 항목 줄의 ‘반려되어 돌아옴 · {사유}’(BH-dictionary-175)에 쓴다 */
+/** rejWhy = 반려된 문서의 반려 의견(회수 문서는 빈 값) — 항목에 따로 반려 사유가 없으면 모든 항목 줄의 ‘반려되어 돌아옴 · {사유}’(BH-dictionary-175)에 쓴다. 문서 전체 반려는 항목 상태가 바뀌지 않는다 */
 export function redoRows(items: readonly ApprovalItem[], rejWhy = ''): BasketRow[] {
   return [...items]
     .sort((a, b) => a.seq - b.seq)
@@ -93,7 +93,7 @@ export function redoRows(items: readonly ApprovalItem[], rejWhy = ''): BasketRow
         if (Object.keys(v).length) r.vals = v;
       } else if (it.op === 'change') r.chg = chgOf(it.kind, (it.before ?? {}) as Record<string, unknown>, after);
       else r.why = s(after.why);
-      const back = it.rejectWhy || (it.status === 'rejected' ? rejWhy : '');
+      const back = it.rejectWhy || rejWhy;
       if (back) r.back = back;
       return r;
     });

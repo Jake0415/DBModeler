@@ -354,7 +354,7 @@ describe('초안(MD-18)', () => {
     fireEvent.keyDown($('#dr-name')!, { key: 'Enter' });
     await waitFor(() => expect($('#dr-n')!.textContent).toBe('1'));
     fireEvent.click($('#dr-open')!);
-    fireEvent.click(screen.getByRole('button', { name: '초안 1 지우기' }));
+    fireEvent.click(screen.getByRole('button', { name: '초안 1 초안 지우기' }));
     await waitFor(() => expect($('#dr-n')!.textContent).toBe(''));
   });
 });

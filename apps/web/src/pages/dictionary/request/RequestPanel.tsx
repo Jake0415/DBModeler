@@ -285,7 +285,9 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     }
     const sb = blocking(sv && 'probs' in sv ? (sv.probs[row.key] ?? []) : []);
     if (sb.length) {
-      fail(sb[0]!.msg, nameField);
+      // 진행 중인 다른 신청(목업 add 593줄 문구) — 문맥에 열린 신청이 없어 서버 검사 답에서 만든다
+      const open = /^([^ ]+)에서 같은 이름을 신청 중$/.exec(sb[0]!.msg);
+      fail(open ? `‘${row.name}’${eunNeun(row.name)} ${open[1]}에서 신청 중입니다 — 그 신청 내용을 열어 보세요(조회 전용)` : sb[0]!.msg, nameField);
       return;
     }
     // 응답 시점의 바구니에 이 행만 더한다 — 기다리는 사이 다른 탭 · 화면이 담고 뺀 것은 그대로(TP2204-01)
@@ -376,7 +378,8 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     // 단어 이름 · 약어 변경 → 쓰는 용어 변경 행 자동(목업 wordCascade · syncCascade — ‘변경 · 자동’). 구성 단어 기준이라 문맥을 기다린다
     let casc: ReturnType<typeof wordCascade> = [];
     const vers = new Map<string, number>();
-    if (d0.kind === 'word') {
+    // 따라 바뀔 용어가 있을 때만 기다린다 — 그 밖의 변경은 누른 그 자리에서 담긴다(뒤이은 동작과 순서가 뒤바뀌지 않게)
+    if (d0.kind === 'word' && d0.relations.terms.items.length && (changed['단어명'] || changed['영문약어명'])) {
       const ep0 = identityEpochNow();
       const cx = props.check ? null : (dctx ?? (await ensureDictCtx(qc, api)));
       const port = props.check ?? (cx ? rulesCheckPort(cx) : check);
@@ -746,7 +749,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
                       바구니에 합치기
                     </button>
                     <span className="grow" />
-                    <button className="btn sm ghost" type="button" aria-label={`${d.name} 지우기`} onClick={() => drDel(d)}>
+                    <button className="btn sm ghost" type="button" aria-label={`${d.name} 초안 지우기`} onClick={() => drDel(d)}>
                       지우기
                     </button>
                   </div>

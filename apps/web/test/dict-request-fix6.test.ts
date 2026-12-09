@@ -287,6 +287,27 @@ describe('[TPG6F03-05 · 06] 변경 반영 — 참조가 잘렸으면 완료로 
   });
 });
 
+describe('수정 1 E2E 재확인에서 나온 것', () => {
+  it('[BH-dictionary-208][BH-dictionary-176] 따라 바뀔 용어가 없는 변경은 기다림 없이 바로 담긴다(문맥 · 버전 조회를 기다리지 않음)', async () => {
+    const s = server('tmod');
+    renderApp('/dictionary?sel=word%2FW-1', s.responder);
+    fireEvent.click(await screen.findByRole('button', { name: '변경 담기' }));
+    await screen.findByText('바구니에 반영');
+    fireEvent.change(screen.getByLabelText('설명', { selector: '#chg-body *' }), { target: { value: '바꾼 설명' } });
+    fireEvent.click($('#cf-ok')!);
+    // 누른 그 자리에서 — 뒤이은 초안 합치기 같은 동작과 순서가 뒤바뀌지 않는다
+    expect(readBasket(localStorage, 'tmod').items.map((x) => Object.keys(x.chg ?? {}))).toEqual([['설명']]);
+  });
+  it('[BH-dictionary-131] 서버 검사가 ‘{신청번호}에서 같은 이름을 신청 중’으로 막으면 목업 문구로 알린다', async () => {
+    const s = await openPanel();
+    s.r.check = (b) => ({ status: 200, body: { policyVer: 3, blocking: true, results: b.items.map((x) => ({ key: x.key, problems: [{ f: 'name', msg: 'REQ-2026-0002에서 같은 이름을 신청 중', lvl: 'block' }] })) } });
+    fillWord('제출', 'SBMT');
+    fireEvent.click($('#add-word')!);
+    await waitFor(() => expect(toastText()).toContain('‘제출’은 REQ-2026-0002에서 신청 중입니다 — 그 신청 내용을 열어 보세요(조회 전용)'));
+    expect(qRows()).toHaveLength(0);
+  });
+});
+
 describe('[TPG6F03-07] 머리 체크 — 이미 그린 앞 500행만(목업 326 ~ 335줄 L-10)', () => {
   const many = (n: number) => Array.from({ length: n }, (_, i) => searchItem({ id: `W-${1000 + i}`, kind: 'word', src: 'org', name: `대량${String(i).padStart(4, '0')}`, abbr: `BK${i}`, ver: 1 }));
   const loaded = () => Number($('#rows')?.getAttribute('data-loaded') ?? document.querySelectorAll('#rows tr[data-id]').length);
