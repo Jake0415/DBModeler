@@ -13,6 +13,7 @@ import { STEP_NAME } from '../approvals/apprRules';
 import { josaM } from '../system/areaRules';
 import { checkItemsOf, type ModelSnapshot, type ModelVersionSummary, type PortResult } from './modelVersionsPort';
 import type { ModelSaveState } from './types';
+import type { LockReason } from '../model/collabPort';
 
 /* ---------- 문구 ---------- */
 export const T = {
@@ -178,6 +179,8 @@ export interface ButtonInput {
   block: number | null;
   /** 세션 실시간 잠금 이유(TP2603w-01) — 없으면 null */
   lock?: string | null;
+  /** 세션 잠금의 원본 사유 + 버전(host.lockKeyOf — `사유:버전`) — [v<n+1> 작업 시작]이 잠금 사유를 가른다(TPG6F10-R2-01). 없으면 null */
+  lockKey?: string | null;
   /** model.edit 판정([v<n+1> 작업 시작]) — 없으면 access */
   edit?: Access;
 }
@@ -191,13 +194,20 @@ const dimBtn = (label: string, reason: string, aria: string, title = ''): Button
 /**
  * [v<n+1> 작업 시작](D-070 1 · BH-model-060 ~ 062 · 목업 model.html 2857 nextBtn) — 주 버튼, 누르면 modelVersionsStartNext(경로 ver = 보고 있는 확정 버전).
  * 권한은 model.edit(담당 범위): 역할 없음 = 숨김, 담당 밖 · 기한 · 임시 비밀번호 = 흐리게 + 이유. 예시 화면도 흐리게 + 이유.
- * 세션 잠금(i.lock)은 보지 않는다(TPG6F10-R1-01) — 그 잠금은 보고 있던 옛 버전의 편집 잠금(확정 · 결재 중 알림)이라 다음 버전 시작과 무관하다(D-070 1).
+ * 세션 잠금은 사유로 가른다: 옛 버전이 결재 중 · 확정돼 걸린 잠금(review · confirmed · next)은 다음 버전 시작과 무관해 보지 않고(TPG6F10-R1-01 · D-070 1),
+ * 권한 회수(revoked) · 다른 탭 저장(stale-tab) · 영역 없음 · 사유를 모르는 잠금은 흐리게 + 이유(TPG6F10-R2-01 — 목업 2861 liveRoleChanged면 시작 전에 멈춤).
  */
+const NEXT_OK_LOCKS: ReadonlySet<string> = new Set<LockReason>(['review', 'confirmed', 'next']);
+const lockBlocksNext = (i: ButtonInput): string | null => {
+  if (!i.lock) return null;
+  const reason = i.lockKey?.split(':')[0] ?? '';
+  return NEXT_OK_LOCKS.has(reason) ? null : i.lock;
+};
 function nextBtn(n: number, i: ButtonInput): ButtonView {
   const a = i.edit ?? i.access;
   if (a.state === 'hidden') return HIDDEN;
   const label = `v${n + 1} 작업 시작`;
-  const why = i.demo ? T.nextDemo : a.state === 'dim' ? a.reason : null;
+  const why = i.demo ? T.nextDemo : a.state === 'dim' ? a.reason : lockBlocksNext(i);
   if (why) return { kind: 'button', label, badge: null, primary: true, dim: why, ariaLabel: `${label} (불가: ${why})`, title: why, action: 'none', ver: n };
   return { kind: 'button', label, badge: null, primary: true, dim: null, ariaLabel: label, title: '', action: 'next', ver: n };
 }

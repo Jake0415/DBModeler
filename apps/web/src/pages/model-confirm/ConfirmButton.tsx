@@ -45,6 +45,7 @@ export function ConfirmButton({ ctl }: { ctl: ConfirmCtl }) {
     reviewMine: ctl.reviewDoc && ctl.view.kind === 'review' && ctl.reviewDoc.id === ctl.view.docId ? ctl.reviewDoc.req === ctl.me.id : null,
     block: ctl.block,
     lock: ctl.lock,
+    lockKey: h.lockKey ?? null,
     edit,
   });
   // 회수 창은 연 시점의 대상을 쥐므로 버튼 상태(다시 읽기 · 숨김)와 상관없이 그린다

@@ -82,7 +82,11 @@ describe('순수 판정 — [v<n+1> 작업 시작] 버튼 · 결과 문구', () 
     expect(buttonView(base({ edit: { state: 'dim', reason: '담당 밖' } }))).toMatchObject({ dim: '담당 밖', action: 'none', ariaLabel: 'v4 작업 시작 (불가: 담당 밖)' });
     expect(buttonView(base({ edit: { state: 'show' }, demo: true }))).toMatchObject({ dim: '예시 화면에서는 작업 버전을 시작할 수 없습니다', action: 'none' });
     // TPG6F10-R1-01: 옛 버전의 세션 잠금(확정 · 결재 중 알림)은 다음 버전 시작을 막지 않는다 — 막는 것은 권한 · 예시 · 다음 버전 있음(D-070 1)
-    expect(buttonView(base({ edit: { state: 'show' }, lock: '확정된 버전은 편집할 수 없습니다' }))).toMatchObject({ dim: null, action: 'next', ver: 3 });
+    expect(buttonView(base({ edit: { state: 'show' }, lock: '확정된 버전은 편집할 수 없습니다', lockKey: 'confirmed:3' }))).toMatchObject({ dim: null, action: 'next', ver: 3 });
+    for (const k of ['review:3', 'next:4']) expect(buttonView(base({ edit: { state: 'show' }, lock: 'x', lockKey: k })), k).toMatchObject({ dim: null, action: 'next' });
+    // TPG6F10-R2-01: 권한 회수 · 다른 탭 저장 · 영역 없음 · 사유를 모르는 잠금은 그대로 흐리게 + 이유
+    for (const k of ['revoked:', 'stale-tab:', 'area-gone:', null])
+      expect(buttonView(base({ edit: { state: 'show' }, lock: '편집 권한이 바뀌었습니다', lockKey: k })), String(k)).toMatchObject({ dim: '편집 권한이 바뀌었습니다', action: 'none', ariaLabel: 'v4 작업 시작 (불가: 편집 권한이 바뀌었습니다)' });
     // edit을 주지 않으면 access로 판정(옛 호출)
     expect(buttonView(base({ access: { state: 'hidden' } })).kind).toBe('hidden');
   });
@@ -169,12 +173,30 @@ describe('화면 — [v<n+1> 작업 시작] 누르기', () => {
   });
   it('[BH-model-060] TPG6F10-R1-01 — 확정 알림으로 잠긴 탭(옛 버전 세션 잠금)에서도 버튼 활성 · 누르면 호출 1회', async () => {
     const f = confirmedArea(() => OK(true));
-    await open('tmod', f, { lock: '확정된 버전은 편집할 수 없습니다' });
+    await open('tmod', f, { lock: '확정된 버전은 편집할 수 없습니다', lockKey: 'confirmed:3' });
     await waitFor(() => expect(btn()?.textContent).toBe('v4 작업 시작'));
     expect(btn()!.getAttribute('aria-disabled')).toBeNull();
     fireEvent.click(btn()!);
     await waitFor(() => expect(toastText()).toContain('v4 작업 버전을 시작했습니다'));
     expect(sentOf(f, 'POST', NEXT)).toHaveLength(1);
+  });
+  it('[BH-model-060][R-17] TPG6F10-R2-01 — 권한 회수 잠금(revoked) · 다른 탭 저장 잠금(stale-tab)은 흐리게 + 이유 · 눌러도 호출 0회', async () => {
+    const cases = [
+      { lock: '편집 권한이 바뀌었습니다 — 새로고침한 뒤 확인하세요', lockKey: 'revoked:' },
+      { lock: '다른 탭에서 이 버전을 먼저 저장했습니다 — 새로고침한 뒤 신청하세요', lockKey: 'stale-tab:' },
+    ];
+    for (const host of cases) {
+      const f = confirmedArea(() => OK(true));
+      await open('tmod', f, host);
+      await waitFor(() => expect(btn()?.textContent).toBe('v4 작업 시작'));
+      expect(btn()!.getAttribute('aria-disabled'), host.lockKey).toBe('true');
+      fireEvent.click(btn()!);
+      await waitFor(() => expect(toastText()).toContain(host.lock));
+      await settle();
+      expect(sentOf(f, 'POST', NEXT), host.lockKey).toHaveLength(0);
+      expect(loc()).toBe(`/model?area=${AREA}&snap=AP-2026-0012`);
+      cleanup();
+    }
   });
   it('[BH-model-062] TPG6F10-R1-03 — 409 stale(다른 탭에서 더 새 버전) → 안내 후 최신 버전(응답 ver)을 연다', async () => {
     const f = confirmedArea(() => {
