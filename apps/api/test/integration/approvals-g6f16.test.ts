@@ -604,4 +604,31 @@ describe('통합: 결재 계약 구현(T-P2-G6F16)', () => {
     await expect(pg.owner.pool.query("update appr.documents set type = 'model', system_code = 'ERP', area = null where id = $1", [d0.id])).rejects.toMatchObject({ code: '23514' });
     await expect(pg.owner.pool.query("update appr.documents set system_code = 'ERP' where id = $1", [ok.body.id])).rejects.toMatchObject({ code: '23514' });
   });
+
+  it('[F-735][TPG6F19-01] 같은 멱등 키 재생도 영역 재검사 — 첫 신청 201 → 열람 범위 회수 · 영역 사용 중지 뒤 같은 키는 저장된 201이 아니라 400 VALIDATION_FORMAT(field area)', async () => {
+    const send = (key: string, body: unknown) => api.app.inject({ method: 'POST', url: '/api/v1/approvals', headers: { 'idempotency-key': key }, payload: body as object, cookies: { neodb_sid: ck.tmod! } });
+    const area = (await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: 'G6F19 재생 영역' } })).body.id as string;
+    // ① 열람 범위 회수(담당 시스템 잃음)
+    const body1 = { ...newBody([word('재생영역')]), area };
+    const key1 = `g6f19-replay-${Math.random()}`;
+    const first = await send(key1, body1);
+    expect(first.statusCode, first.body).toBe(201);
+    expect((await send(key1, body1)).statusCode, '권한이 그대로면 재생 201').toBe(201);
+    await pg.db.delete(schema.userSystems).where(eq(schema.userSystems.userId, 'tmod'));
+    try {
+      const r = await send(key1, body1);
+      const b = r.json() as Record<string, unknown>;
+      expect([r.statusCode, b.code, b.field], r.body).toEqual([400, 'VALIDATION_FORMAT', 'area']);
+    } finally {
+      await pg.db.insert(schema.userSystems).values({ userId: 'tmod', systemCode: 'ERP' });
+    }
+    // ② 영역 사용 중지
+    const body2 = { ...newBody([word('재생중지')]), area };
+    const key2 = `g6f19-replay-${Math.random()}`;
+    expect((await send(key2, body2)).statusCode).toBe(201);
+    await pg.db.update(schema.areas).set({ off: true }).where(eq(schema.areas.id, area));
+    const r2 = await send(key2, body2);
+    const b2 = r2.json() as Record<string, unknown>;
+    expect([r2.statusCode, b2.code, b2.field], r2.body).toEqual([400, 'VALIDATION_FORMAT', 'area']);
+  });
 });

@@ -5,7 +5,7 @@
  * pend = 호출자가 볼 수 있는(결재 열람 판정 canUserSeeDoc — 설계 §13.2 집계에도 열람 필터) 결재 중 사전 신청 중 단어 · 용어 추가 항목이 있는 문서 수(U-23).
  * 사전은 바뀌므로 저장하지 않고 응답 때마다 계산한다(호출자마다 pend가 다르다).
  */
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
 import { APPR_REVIEW_STEPS, IMPORT_STD_EST_WORDS_MAX, type Actor, type ImportStdEst, type ModelDefDraft, type ModelDefPlan } from '@neodb/domain';
 import { canUserSeeDoc, decomposeName, type CheckCtxInput } from '@neodb/rules';
@@ -15,8 +15,12 @@ import { loadStdJudgeInput } from '../model-versions/model-check.ctx.js';
 
 type Q = Db | DbTx;
 
-/** 반영 가능한 테이블(계획 action add · revive)의 컬럼 논리명 — 초안 순서 그대로 */
-export function stdEstColumns(draft: Pick<ModelDefDraft, 'tables'>, plan: Pick<ModelDefPlan, 'tables'>): string[] {
+/**
+ * 반영 가능한 테이블(계획 action add · revive)의 컬럼 논리명 — 초안 순서 그대로.
+ * 파일 전체가 막히면(summary.blocking > 0 = commitGate blocked) 가져올 컬럼 0개(목업 import-excel.html 488 ‘막힘(가져올 컬럼 0개)’ — TPG6F19-06)
+ */
+export function stdEstColumns(draft: Pick<ModelDefDraft, 'tables'>, plan: Pick<ModelDefPlan, 'tables'> & { summary?: Pick<ModelDefPlan['summary'], 'blocking'> }): string[] {
+  if ((plan.summary?.blocking ?? 0) > 0) return [];
   const take = new Set(plan.tables.filter((t) => t.action === 'add' || t.action === 'revive').map((t) => t.phys));
   return draft.tables.filter((t) => take.has(t.phys)).flatMap((t) => t.columns.map((c) => c.logical));
 }
@@ -51,13 +55,14 @@ export async function visiblePendDocs(db: Q, actor: Actor): Promise<number> {
 }
 
 /** 계획 응답의 stdEst — 사전(단어 전체 · 결재 중 신규 단어 · 이름이 같은 사용 용어)을 지금 읽어 계산 */
-export async function loadStdEst(db: Q, actor: Actor, draft: Pick<ModelDefDraft, 'tables'>, plan: Pick<ModelDefPlan, 'tables'>): Promise<ImportStdEst> {
+export async function loadStdEst(db: Q, actor: Actor, draft: Pick<ModelDefDraft, 'tables'>, plan: Pick<ModelDefPlan, 'tables' | 'summary'>): Promise<ImportStdEst> {
   const names = stdEstColumns(draft, plan);
   const pend = await visiblePendDocs(db, actor);
   if (!names.length) return stdEstOf([], new Set(), { dict: [], open: [] }, pend);
   const uniq = [...new Set(names)];
   const T = schema.terms;
-  const used = await db.select({ name: T.name }).from(T).where(and(inArray(T.name, uniq), eq(T.status, 'active')));
+  // 이름 배열은 매개변수 하나(text[]) — 고유명마다 바인드하면 65,535개 한도를 넘는다(TPG6F19-02 · 엑셀 100,000행 한도 안)
+  const used = await db.select({ name: T.name }).from(T).where(and(sql`${T.name} = any(${sql.param(uniq)}::text[])`, eq(T.status, 'active')));
   const j = await loadStdJudgeInput(db, { entities: [], relations: [] } as never);
   return stdEstOf(names, new Set(used.map((u) => u.name)), { dict: j.dict.entries, open: j.dict.open ?? [] }, pend);
 }

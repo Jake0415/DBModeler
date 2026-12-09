@@ -28,4 +28,11 @@ describe('stdEst — 사전 기준 표준 예상(F-735 ①)', () => {
     expect(stdEstColumns(draft, plan)).toEqual(['고객명', '부서코드', '코드']);
     expect(stdEstOf([], new Set(), ctx(), 0)).toEqual({ cols: 0, term: 0, comb: 0, unreg: 0, unregWords: [], pend: 0 });
   });
+
+  it('[BH-import-excel-090][TPG6F19-06] 파일 전체 막힘(summary.blocking > 0 — commitGate blocked)이면 가져올 컬럼 0개(목업 import-excel.html 488 ‘막힘(가져올 컬럼 0개)’) — 반영 가능한 테이블이 남아 있어도', () => {
+    const draft = { tables: [{ phys: 'A', columns: [{ logical: '고객명' }] }] } as never;
+    const tables = [{ phys: 'A', action: 'add' }];
+    expect(stdEstColumns(draft, { tables, summary: { blocking: 0 } } as never)).toEqual(['고객명']);
+    expect(stdEstColumns(draft, { tables, summary: { blocking: 1 } } as never)).toEqual([]);
+  });
 });

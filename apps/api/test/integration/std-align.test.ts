@@ -8,13 +8,16 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { PoolClient } from 'pg';
 import * as Y from 'yjs';
 import { insertAudit, readJudgeGens, schema, writeJudgeRows, type JudgeAttrRow, type JudgeEntityRow } from '@neodb/db';
-import { COLLAB_RPC_PREFIX, COLLAB_RPC_SECRET_HEADER, JUDGE_RULES_VER, type Role } from '@neodb/domain';
+import { COLLAB_RPC_PREFIX, COLLAB_RPC_SECRET_HEADER, JUDGE_RULES_VER, defaultCheckPolicy, type Role } from '@neodb/domain';
 import { BATCH_HTTP, SCHEMA_VER, addEntity, attrsOf, initDoc, parseBatchPath, parseBatchRequest, setAttrStd, setEntityStd, type BatchErrorCode, type BatchRequest } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import type { BulkAlignPayload } from '../../src/std-align/bulk-payload.js';
 import { MODEL_APPLY_PORT, type ModelApplyPort } from '../../src/model-imports/apply.js';
 import { StdAlignModule } from '../../src/std-align/std-align.module.js';
-import { openTermDocs } from '../../src/std-align/context.js';
+import { loadWorkModel, openTermDocs } from '../../src/std-align/context.js';
+import { applyChanges } from '../../src/std-align/std-align-calc.js';
+import { loadStdJudgeInput } from '../../src/model-versions/model-check.ctx.js';
+import { stdJudge } from '@neodb/rules';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -752,11 +755,14 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect((p.body.changes as Array<Record<string, unknown>>)[0]!.skip).toBeUndefined();
   });
 
-  it('[BH-standardize-015][F-740] 신청에 연결된 행(st req · 처리 없음 — 신청자 자기 행)의 doc = 연결 문서(reqDoc)가 진행 중이고 볼 수 있을 때만 · 끝나면 · 볼 수 없으면 없음', async () => {
+  it('[BH-standardize-015][F-740][TPG6F19-03] 신청에 연결된 행(st req · 처리 없음 — 신청자 자기 행)의 doc = 연결 문서(reqDoc)가 진행 중 · 볼 수 있고 · 행과 같은 이름 · 종류의 반려 안 된 추가 항목을 품을 때만(D-057 §2 — rules stdJudge 연결 판정) · 끝나면 · 볼 수 없으면 없음', async () => {
     const a = await stdArea();
+    const I = schema.docItems;
     await pg.owner.db.transaction(async (tx) => {
       await tx.insert(schema.documents).values({ id: 'DOC-LINKED', type: 'dict', step: 'da', line: ['da'], req: 'tmod', key: 'DOC-LINKED', why: '용어 신청' } as never);
-      await tx.insert(schema.docItems).values({ docId: 'DOC-LINKED', key: 'DOC-LINKED-1', seq: 1, kind: 'term', op: 'add', name: '배송고객', abbr: 'X' } as never);
+      // 속성 m5 = 용어 ‘배송고객’ · 엔터티 g2 = 엔터티 용어 ‘거래처2’
+      await tx.insert(I).values({ docId: 'DOC-LINKED', key: 'DOC-LINKED-1', seq: 1, kind: 'term', op: 'add', name: '배송고객', abbr: 'X' } as never);
+      await tx.insert(I).values({ docId: 'DOC-LINKED', key: 'DOC-LINKED-2', seq: 2, kind: 'entity-term', op: 'add', name: '거래처2', abbr: 'Y' } as never);
     });
     try {
       const r = await list('tmod', a);
@@ -766,6 +772,18 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
         expect(by(r, id).actions).toEqual([]);
         expect(by(r, id).doc, id).toBe('DOC-LINKED');
       }
+      // 종류 다름 — 엔터티 g2의 이름이 엔터티 용어가 아니라 (속성) 용어 항목이면 연결 아님 → g2만 칸 없음
+      await pg.owner.db.update(I).set({ kind: 'term' } as never).where(eq(I.key, 'DOC-LINKED-2'));
+      const kindOff = await list('tmod', a);
+      expect(by(kindOff, 'g2')).not.toHaveProperty('doc');
+      expect(by(kindOff, 'm5').doc).toBe('DOC-LINKED');
+      await pg.owner.db.update(I).set({ kind: 'entity-term' } as never).where(eq(I.key, 'DOC-LINKED-2'));
+      // 항목 반려 — 문서는 진행 중이어도 m5의 항목이 반려면 연결 아님 → m5만 칸 없음
+      await pg.owner.db.update(I).set({ status: 'rejected', rejectWhy: '중복', rejectedBy: 'tda', rejectedAt: new Date() } as never).where(eq(I.key, 'DOC-LINKED-1'));
+      const rej = await list('tmod', a);
+      expect(by(rej, 'm5')).not.toHaveProperty('doc');
+      expect(by(rej, 'g2').doc).toBe('DOC-LINKED');
+      await pg.owner.db.update(I).set({ status: 'pending', rejectWhy: null, rejectedBy: null, rejectedAt: null } as never).where(eq(I.key, 'DOC-LINKED-1'));
       // 모델은 보지만 그 문서를 볼 수 없는 계정 — 칸 없음(§13.2 존재 숨김)
       const hidden = await list('tview', a);
       for (const id of ['m5', 'g2']) expect(by(hidden, id)).not.toHaveProperty('doc');
@@ -796,6 +814,35 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
       await pg.owner.db.delete(schema.docItems).where(eq(schema.docItems.docId, 'DOC-LINKED'));
       await pg.owner.db.delete(schema.documents).where(eq(schema.documents.id, 'DOC-LINKED'));
       await pg.owner.db.delete(schema.terms).where(eq(schema.terms.id, 'T-DLV'));
+    }
+  });
+
+  it('[BH-standardize-068][TPG6F19-04] 엔터티 T-DONE 행 apply_term — 미리보기가 물리명 · 용어와 함께 연결 문서(doc)를 지운다(목업 model.html 2750) · 반영 뒤 다시 판정하면 승인 완료(T-DONE)에서 빠진다', async () => {
+    const a = await stdArea();
+    await pg.owner.db.transaction(async (tx) => {
+      await tx.insert(schema.documents).values({ id: 'DOC-LINKED', type: 'dict', step: 'done', line: ['da'], req: 'tmod', key: 'DOC-LINKED', why: '용어 신청', doneAt: new Date() } as never);
+      await tx.insert(schema.docItems).values({ docId: 'DOC-LINKED', key: 'DOC-LINKED-1', seq: 1, kind: 'entity-term', op: 'add', name: '거래처2', abbr: 'TRDR2' } as never);
+      await tx.insert(schema.entityTerms).values({ id: 'ET-TRDR2', src: 'org', name: '거래처2', abbr: 'TRDR2', chosung: '' } as never);
+    });
+    try {
+      const p = await preview('tmod', a, [{ itemId: 'g2', kind: 'entity', action: 'apply_term', termId: 'ET-TRDR2' }]);
+      expect(p.status, p.raw).toBe(200);
+      const c = (p.body.changes as Array<Record<string, unknown>>)[0]!;
+      expect(c.skip, p.raw).toBeUndefined();
+      expect(c.fields).toMatchObject({ phys: { after: 'TRDR2' }, term: { after: 'ET-TRDR2' }, doc: { before: 'DOC-LINKED', after: null } });
+      // 반영 뒤 다시 판정(요약 left — 같은 변경을 메모리 모델에 반영해 다시 판정한 값)에 승인 완료(T-DONE) 행이 남지 않는다
+      const { model } = await loadWorkModel(pg.db as never, a, 1);
+      const changes = [c] as never;
+      const after = applyChanges(model, changes);
+      expect(after.extra?.entities?.g2?.reqDoc).toBeUndefined();
+      const { docs } = await loadStdJudgeInput(pg.db as never, model);
+      const ent = (m: typeof model) => stdJudge(m, { entries: [{ id: 'ET-TRDR2', kind: 'entity-term', name: '거래처2', abbr: 'TRDR2', ver: 1, status: 'active' }], open: [] }, { policy: defaultCheckPolicy(), docs }).find((r) => r.entRow && r.e === 'g2');
+      expect(ent(model)?.code).toBe('T-DONE');
+      expect(ent(after)?.code).not.toBe('T-DONE');
+    } finally {
+      await pg.owner.db.delete(schema.docItems).where(eq(schema.docItems.docId, 'DOC-LINKED'));
+      await pg.owner.db.delete(schema.documents).where(eq(schema.documents.id, 'DOC-LINKED'));
+      await pg.owner.db.delete(schema.entityTerms).where(eq(schema.entityTerms.id, 'ET-TRDR2'));
     }
   });
 

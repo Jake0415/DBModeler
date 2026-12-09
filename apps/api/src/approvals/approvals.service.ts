@@ -197,9 +197,10 @@ export class ApprovalsService {
   }
 
   /** 신청 본문 area 재검사(F-729 · D-082) — 살아 있고 사용 중인 영역 + canUser model.view(영역 → 시스템 · 열람 범위). 아니면 400 VALIDATION_FORMAT field area(존재를 드러내지 않음) */
-  private async assertRequestArea(tx: DbTx, ctx: RulesCtx, me: Actor, areaId: string): Promise<void> {
+  private async assertRequestArea(q: Db | DbTx, ctx: RulesCtx, me: Actor, areaId: string): Promise<void> {
     const A = schema.areas;
-    const [a] = await tx.select({ id: A.id }).from(A).where(and(eq(A.id, areaId), isNull(A.deletedAt), eq(A.off, false))).for('share');
+    const found = q.select({ id: A.id }).from(A).where(and(eq(A.id, areaId), isNull(A.deletedAt), eq(A.off, false)));
+    const [a] = 'rollback' in q ? await found.for('share') : await found; // 트랜잭션 안이면 영역 행을 잡는다(재생 전 검사는 잠그지 않음)
     if (!a || !canUser(ctx, me, 'model.view', { area: a.id })) throw badFormat('area', '이 업무 영역에서는 신청할 수 없습니다');
   }
 
@@ -351,10 +352,15 @@ export class ApprovalsService {
    * 모델 신청(model.submit · 담당 시스템)은 601에서 계약과 함께 넣는다. 없으면 403 FORBIDDEN_STALE_PERMISSION
    * (계약 x-errors 안의 코드 — 사전 신청은 기관 범위라 FORBIDDEN_SCOPE가 생기지 않는다). 권한을 잃은 계정이 같은 키로 저장된 201을 다시 받지 못한다.
    */
-  async assertCreateScope(actor: Actor, _raw: unknown): Promise<void> {
-    const { users } = await loadRulesCtx(this.db);
+  async assertCreateScope(actor: Actor, raw: unknown): Promise<void> {
+    const { ctx, users } = await loadRulesCtx(this.db);
     const me = users.get(actor.id);
     if (!me || !canUser(baseCtx(), me, 'dict.request')) throw fail('FORBIDDEN_STALE_PERMISSION');
+    // 신청 영역(F-735 · TPG6F19-01) — 재생 전에도 트랜잭션 안과 같은 검사. 열람 범위를 잃었거나 영역이 지워지거나 사용 중지면 저장된 201 대신 400(field area).
+    // 본문이 형식에 맞지 않으면 여기서는 넘긴다(재생은 처음과 같은 본문만 — 처리기의 파서가 400)
+    let area: string | null = null;
+    try { area = parseApprovalCreate(raw).area; } catch { return; }
+    if (area) await this.assertRequestArea(this.db, ctx, me, area);
   }
 
   async create(actor: Actor, raw: unknown, origin: WriteOrigin): Promise<ApprovalDetailDto> {

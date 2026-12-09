@@ -13,6 +13,7 @@ import { addEntity, createDoc, liveItems, SCHEMA_VER } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { runReadModelDef } from '../../../worker/src/intake/read-model-def.js';
 import { uploadLimits } from '../../src/model-imports/upload.service.js';
+import { loadStdEst } from '../../src/model-imports/std-est.js';
 import { PW, addUser, appUrl, interleave, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -503,6 +504,16 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
       await pg.db.update(schema.users).set({ kind: 'in', until: null }).where(eq(schema.users.id, 'tmod2'));
     }
   });
+  it('[BH-import-excel-090][TPG6F19-02] stdEst — 고유 컬럼 논리명이 PostgreSQL 바인드 매개변수 한도(65,535)를 넘어도 사용 용어 조회가 실패하지 않는다(엑셀 100,000행 한도 안)', async () => {
+    const N = 70_000;
+    const names = Array.from({ length: N }, (_, i) => `한도이름${i}`);
+    names[0] = '고객명'; // 앞 시험의 사용 용어 — 큰 배열 안에서도 찾는다
+    const draft = { tables: [{ phys: 'BIG', columns: names.map((logical) => ({ logical })) }] } as never;
+    const plan = { tables: [{ phys: 'BIG', action: 'add' }], summary: { blocking: 0 } } as never;
+    const [me] = await pg.db.select().from(schema.users).where(eq(schema.users.id, 'tmod'));
+    const r = await loadStdEst(pg.db as never, { id: me!.id } as never, draft, plan);
+    expect([r.cols, r.term]).toEqual([N, 1]);
+  }, 120_000);
   it('[BH-import-excel-056][F-740] 다른 영역 참조 — 부모가 확정본에 있어야 참조로 가져온다(목업 import-excel 371 ~ 372 Z-06): 작업본에만 있으면 asReference를 저장해도 take false · 확정되면 다시 계획해 take(만들 관계 +1) · 빼면 해제', async () => {
     const par = await createArea('G19 부모 영역');
     await seedDoc(par, [{ phys: 'G19P_DEPT_M', name: '부모부서', cols: [['DEPT_CD', true]] }]);

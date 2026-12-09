@@ -131,6 +131,21 @@ describe('alignChanges — 승인 완료(T-DONE) 행의 용어 적용(D-082 · F
     expect(doneOne(pick('a3', 'apply_term')).skip).toBe('not_allowed');
     expect(one(pick('b6', 'apply_term')).skip).toBe('not_allowed'); // 진행 중 신청(T-WAIT)
   });
+
+  it('[BH-standardize-068][TPG6F19-04] 엔터티 T-DONE 행 apply_term — 물리명 · 용어와 함께 신청 연결(reqDoc)도 지운다(목업 model.html 2750 — 승인되면 delete e.reqDoc). 반영 뒤 다시 판정하면 승인 완료(T-DONE) 목록에서 빠진다', () => {
+    const m = model();
+    m.extra = { ...m.extra, entities: { e2: { reqDoc: 'D5' } } };
+    const o = { ...opts, docs: { ...opts.docs, D5: { step: 'done', items: [{ kind: 'entity-term', name: '주문기본' }] } } };
+    const r = row(stdJudge(m, jdict, o), 'e2');
+    expect([r.st, r.code]).toEqual(['ok', 'T-DONE']);
+    const c = alignChanges(stdJudge(m, jdict, o), m, adict, [pick('e2', 'apply_term')])[0]!;
+    expect(c.skip).toBeUndefined();
+    expect(c.fields).toMatchObject({ phys: { before: null, after: 'ORD_M' }, term: { before: null, after: 'et-주문기본' }, doc: { before: 'D5', after: null } });
+    // 반영(바꿀 값 그대로) → 다시 판정: 승인 완료 띠(code T-DONE)에 다시 뜨지 않는다
+    const e = m.entities.find((x) => x.id === 'e2')!;
+    const after = { ...m, entities: m.entities.map((x) => (x.id === 'e2' ? { ...e, phys: String(c.fields.phys!.after) } : x)), extra: { ...m.extra, entities: { e2: { term: String(c.fields.term!.after), ...(c.fields.doc!.after ? { reqDoc: String(c.fields.doc!.after) } : {}) } } } } as ModelCheckModel;
+    expect(stdJudge(after, jdict, o).filter((x) => x.code === 'T-DONE').map((x) => x.e)).not.toContain('e2');
+  });
 });
 
 describe('alignChanges — 고른 처리 → 바꿀 필드 전후', () => {
