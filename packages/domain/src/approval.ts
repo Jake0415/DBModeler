@@ -39,6 +39,19 @@ export type ApprNoteAct = (typeof APPR_NOTE_ACTS)[number];
 /** 결재 이력 act 전체(appr.doc_history.act — DB는 신청 submit 하나 더) */
 export const APPR_HIST_ACTS = [...APPR_ACTS, ...APPR_SYS_ACTS, ...APPR_NOTE_ACTS] as const;
 export type ApprHistAct = (typeof APPR_HIST_ACTS)[number];
+/**
+ * 결재 참여로 세는 이력 act(T-P2-G6F15 수정 1 · TPG6F15-01 · 07) — 사용자가 결재 행위로 남긴 행만.
+ * 쓰는 곳 두 가지(한 곳에서 같은 묶음을 쓴다):
+ *   ① 열람 판정의 ‘이미 처리한 사람’(@neodb/rules onLine — ApprovalDoc.hist에 넣는 행) · 결재함 ‘처리함’ 목록
+ *   ② 목록 handledAny(빈 대기함 문구 갈래 — 목업 approvals.html 273줄)
+ * 세지 않는 것: 의견 comment(목업은 d.comments에 따로 둔다 — 699 · 773줄, 열람 판정은 d.hist만 본다 — app.js 1679줄) · 신청 submit(신청자는 req로 판정) ·
+ * 서버 이력 APPR_SYS_ACTS(같은 트랜잭션의 승인 행이 이미 참여를 만든다).
+ */
+export const APPR_PART_ACTS = ['approve', 'reject', 'reject_items', 'withdraw', 'recheck_fail'] as const satisfies readonly ApprAct[];
+export type ApprPartAct = (typeof APPR_PART_ACTS)[number];
+/** 이력 행의 act가 결재 참여로 세는 값인가(DB 값 그대로 — submit · comment · 서버 이력 · 모르는 값은 false) */
+export const isApprPartAct = (act: string): act is ApprPartAct => (APPR_PART_ACTS as readonly string[]).includes(act);
+
 /** attach_final 이력 사유(목업 approvals.html 903줄) */
 export const APPR_ATTACH_FINAL_WHY = '자기 승인한 문서는 최종 승인을 거칩니다(R-02)';
 
@@ -77,7 +90,7 @@ export function apprActLabel(step: Step | undefined, act: ApprHistAct): string {
     case 'withdraw':
       return '회수';
     case 'recheck_fail':
-      return '재검사 실패';
+      return '재검사 실패. 승인 취소'; // 목업 approvals.html 898 ~ 899줄 글자 그대로(BH-approvals-115) — rules NOT_STEP_APPROVAL(취소 · 실패)이 단계 승인에서 거른다
     case 'attach_final':
       return '자기 승인 — 최종 승인 단계 추가';
     case 'biz_unassigned':

@@ -77,7 +77,7 @@ export type ApprovalCheckProblem = {
      */
     lvl: 'block' | 'warn';
     /**
-     * 문구
+     * 문구 — 다른 진행 중 신청을 가리키는 문구는 호출자가 그 문서를 볼 수 있을 때만 신청번호를 싣는다(볼 수 없는 문서는 번호 없는 문구)
      */
     msg: string;
     /**
@@ -118,7 +118,7 @@ export type ApprovalCreate = {
 export type ApprovalDetail = {
     actions: ApprovalActions;
     /**
-     * 승인 버튼이 막힌 이유(actions.approve = false일 때만, 그 밖에는 칸 없음) — 화면이 결재 정책(settings)을 읽지 않고 문구를 가른다(BH-approvals-108). self = 내 신청인데 자기 승인 비허용 정책, no_final = 자기 승인하려는데 신청자가 아닌 최종 승인 담당자가 없음(‘자기 승인은 신청자가 아닌 최종 승인자가 있을 때만 할 수 있습니다 — 다른 DA가 승인하거나 기관 담당자를 지정하세요’ — 목업 904줄, @neodb/rules selfApprovalHasFinal). 값 = @neodb/domain APPR_APPROVE_BLOCKS. 선택 칸(T-P2-G6F15)
+     * 자기 승인 조건 때문에 승인 버튼이 막힌 이유 — 화면이 결재 정책(settings)을 읽지 않고 문구를 가른다(BH-approvals-108). 값을 주는 조건은 넷 모두다(TPG6F15-04 — @neodb/rules apprTransition 판정 순서 그대로: 진행 상태 → 단계 → 행위자 권한 → 자기 승인 조건): ① 진행 중 문서(step이 da · biz · final) ② 지금 단계가 da ③ 호출자에게 그 단계 승인 권한이 있다(appr.da — 범위 · 계정 상태 포함) ④ 내 신청(req = 호출자)이고, 자기 승인 조건 하나 때문에만 actions.approve가 false다. 값: self = 자기 승인 비허용 정책(org.selfAppr = false), no_final = 자기 승인은 허용이지만 신청자가 아닌 최종 승인 담당자가 없음(‘자기 승인은 신청자가 아닌 최종 승인자가 있을 때만 할 수 있습니다 — 다른 DA가 승인하거나 기관 담당자를 지정하세요’ — 목업 approvals.html 904줄, @neodb/rules selfApprovalHasFinal). 그 밖에는 칸을 내지 않는다 — 승인 권한이 없는 신청자 · 끝난 문서 · 다른 단계(biz · final) · 남의 신청 · 승인할 수 있는 경우(actions.approve = true) 모두. 정책 · 최종 승인자 유무가 드러나지 않게 하기 위해서다. 값 목록 = @neodb/domain APPR_APPROVE_BLOCKS. 선택 칸(T-P2-G6F15)
      */
     approveBlock?: 'self' | 'no_final';
     area: string | null;
@@ -161,14 +161,17 @@ export type ApprovalDetail = {
      */
     myTurn: boolean;
     /**
-     * 항목 수(목록 ‘건수’ 열 — 목업 approvals.html 272줄 d.n, BH-approvals-023). 사전 문서 = 신청 항목 수(항목별 반려 포함), 모델 문서 = 확인할 변경 수(diffCount.total — 기록 없으면 0). 선택 칸(T-P2-G6F15)
+     * 건수(목록 ‘건수’ 열 — 목업 approvals.html 272줄 d.n, BH-approvals-023). 사전 문서 = 신청 항목 수(항목별 반려 포함). 모델 문서 = 제출 모델의 엔터티 수(목업 model.html 1524줄 n: E.length — 제출 사본에서 센다, 지운 엔터티 제외. 제출 사본이 없는 옛 문서는 0). 변경 수는 diffCount를 쓴다(TPG6F15-06). 선택 칸(T-P2-G6F15)
      */
     n?: number;
     /**
      * 모델 문서: 신청 시점 준수율(%) — 기록 없으면 null
      */
     rate?: number | null;
-    recheck?: ApprovalRecheck;
+    /**
+     * 결재자가 읽는 검사 결과(검사 결과 탭 · 머리 ‘검사 실패 n건 / 검사 통과’ — BH-approvals-046 · 047 · 086 · 165) — 읽는 때에 서버가 다시 돌린 조회용 계산값이다(이력 · 상태를 바꾸지 않는다). 문서를 볼 수 있는 사람이면 읽는다(상세 열람 규칙 그대로) — dict.request가 없는 최종 승인자도. 칸을 낼 때는 문서 유형에 맞는 하나가 반드시 있다: 사전 문서 = ApprovalRecheckDict(items), 모델 문서 = ApprovalRecheckModelDoc(model) — 둘을 함께 싣거나 둘 다 없이 rulesVer만 싣지 않는다. 기준(TPG6F15-05): 조회 = 오늘 검수 기준 판(rulesVer — 목업 462 ~ 468줄 ‘제출 모델 재검사 (현재 vB)’, BH-approvals-086). 승인 = 제출 사본의 검수 기준 판(model.snapshots.check_ver)으로 다시 검사한다 — 모델 문서의 승인 재검사는 신청 때 판으로 고정돼 있어, 두 판이 다르면(rulesVerAtSubmit ≠ recheck.rulesVer) 이 조회 결과와 승인 때 결과가 다를 수 있다. 화면은 그때 ‘신청 뒤 기준이 바뀌어 현재 기준으로 다시 검사합니다’를 보인다. 사전 문서의 승인 재검사는 승인하는 때의 사전 · 검수 기준으로 한다. recheck 칸을 내지 않는다: 끝난 문서(done · rejected · withdrawn — 목업 469줄, 끝난 문서는 반영 결과를 보인다) · 제출 사본이 없는 옛 모델 문서(snapshotLegacy = true — 다시 계산할 원본이 없다. 승인 재검사도 건너뛴다) · 항목이 없는 사전 문서. 선택 칸(T-P2-G6F15)
+     */
+    recheck?: ApprovalRecheckDict | ApprovalRecheckModelDoc;
     req: string;
     reqName?: string;
     rev: number;
@@ -228,7 +231,7 @@ export type ApprovalExItem = {
 
 export type ApprovalHistoryEntry = {
     /**
-     * 이력 act. submit = 신청, approve · reject · reject_items · withdraw · recheck_fail = 사용자 요청 행위(전이표). 서버가 남기는 이력(요청 act로는 받지 않음 — T-P2-605a): attach_final = 자기 승인으로 최종 단계를 붙임 — 그 자기 승인 승인과 같은 트랜잭션, step da · who = 승인자 · why = 자기 승인한 문서는 최종 승인을 거칩니다(R-02) · label 자기 승인 — 최종 승인 단계 추가(F-438). biz_unassigned = 업무 검토 단계로 넘어갔는데 결재할 수 있는 할당자(approversFor biz)가 0명 — 그 전이와 같은 트랜잭션, step biz · who = 그 전이를 만든 승인자 · label 업무 검토 담당자 없음 — 할당 필요(FB-7). final_unassigned = 최종 승인 단계로 넘어갔는데 결재할 수 있는 사람(approversFor final)이 0명 — 그 전이를 만든 승인과 같은 트랜잭션, step final · who = 그 승인자 · label 최종 승인 담당자 없음 — 담당 지정 필요(목업 approvals.html 917줄, BH-approvals-118 · T-P2-G6F15). comment = 의견(POST /approvals/{id}/comments — 결재에 영향 없음: 단계 · 상태 · rev를 바꾸지 않는다. step = 그때 문서 단계 · who = 쓴 사람 · why = 의견 글 · label 의견, 목업 699 · 731줄, BH-approvals-090).
+     * 이력 act. submit = 신청, approve · reject · reject_items · withdraw · recheck_fail = 사용자 요청 행위(전이표). 서버가 남기는 이력(요청 act로는 받지 않음 — T-P2-605a): attach_final = 자기 승인으로 최종 단계를 붙임 — 그 자기 승인 승인과 같은 트랜잭션, step da · who = 승인자 · why = 자기 승인한 문서는 최종 승인을 거칩니다(R-02) · label 자기 승인 — 최종 승인 단계 추가(F-438). biz_unassigned = 업무 검토 단계로 넘어갔는데 결재할 수 있는 할당자(approversFor biz)가 0명 — 그 전이와 같은 트랜잭션, step biz · who = 그 전이를 만든 승인자 · label 업무 검토 담당자 없음 — 할당 필요(FB-7). final_unassigned = 최종 승인 단계로 넘어갔는데 결재할 수 있는 사람(approversFor final)이 0명 — 그 전이를 만든 승인과 같은 트랜잭션, step final · who = 그 승인자 · label 최종 승인 담당자 없음 — 담당 지정 필요(목업 approvals.html 917줄, BH-approvals-118 · T-P2-G6F15). comment = 의견(POST /approvals/{id}/comments — 결재에 영향 없음: 단계 · 상태 · rev를 바꾸지 않는다. step = 그때 문서 단계 · who = 쓴 사람 · why = 의견 글 · label 의견, 목업 699 · 731줄, BH-approvals-090). act comment 행은 상세 · 목록의 결재 참여(열람) 판정과 ‘처리함’ 목록에서 세지 않는다 — 참여로 세는 행은 @neodb/domain APPR_PART_ACTS(approve · reject · reject_items · withdraw · recheck_fail)뿐이다(신청 submit · 서버 이력 attach_final · biz_unassigned · final_unassigned도 세지 않는다). 서버는 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)에 넣는 이력(ApprovalDoc.hist)과 목록 SQL의 ‘이미 처리한 사람’ 조건을 이 묶음의 행으로만 만든다(목업: 의견은 d.comments에 따로 두고 열람 판정은 d.hist만 본다 — approvals.html 699 · 773줄, app.js 1679줄).
      */
     act: 'submit' | 'approve' | 'reject' | 'reject_items' | 'withdraw' | 'recheck_fail' | 'attach_final' | 'biz_unassigned' | 'final_unassigned' | 'comment';
     at: string;
@@ -241,7 +244,7 @@ export type ApprovalHistoryEntry = {
      */
     items: Array<string>;
     /**
-     * 이력 문구(apprActLabel — 예 DA 승인)
+     * 이력 문구(@neodb/domain apprActLabel — 예 DA 승인 · 재검사 실패. 승인 취소(목업 approvals.html 898줄, BH-approvals-115) · 의견)
      */
     label: string;
     /**
@@ -275,7 +278,7 @@ export type ApprovalImpactItem = {
      */
     use: number;
     /**
-     * 주의 문구(화면은 받은 글을 그대로 보인다 — 목업 490 ~ 494줄): ‘허용 값이 바뀜 — 기존 데이터 위반 가능. 반영 전 운영 데이터 점검 필요’ · ‘이름·약어·규격이 바뀜 — 사용처 다시 판정 필요’ · ‘{사용 중지|삭제} 대상인데 아직 쓰는 곳이 있음’ · 용어 삭제의 연결 끊김 안내(FB-4)
+     * 주의 문구(화면은 받은 글을 그대로 보인다 — 목업 490 ~ 494줄): ‘허용 값이 바뀜 — 기존 데이터 위반 가능. 반영 전 운영 데이터 점검 필요’ · ‘이름·약어·규격이 바뀜 — 사용처 다시 판정 필요’ · ‘{사용 중지|삭제} 대상인데 아직 쓰는 곳이 있음’ · 용어 삭제의 연결 끊김 안내(FB-4) 문구에 들어가는 건수도 use와 같은 규칙이다(설계 §13.2 — 집계에도 열람 필터, TPG6F15-02): 용어 · 엔터티 용어 삭제의 ‘삭제되면 작업본 {n}곳 · 결재 중 {n}건 · 확정본 {n}버전 — 작업본은 표준 연결 끊김(재검토)으로 바뀌고 확정본은 그대로(FB-4)’(목업 approvals.html 494줄 · app.js 685 ~ 689줄 termImpact)에서 작업본 = 호출자가 볼 수 있는 영역(시스템)의 컬럼만, 결재 중 = 호출자가 볼 수 있는(@neodb/rules canUserSeeDoc) 모델 문서만, 확정본 = 호출자가 볼 수 있는 영역의 버전만 센다 — 범위 밖 영역 · 문서는 세지 않는다. ‘아직 쓰는 곳이 있음’ · ‘사용처 다시 판정 필요’ 경고를 낼지도 이 걸러진 수(use · deps)로 정한다(범위 밖에만 쓰는 곳이 있으면 경고를 내지 않는다 — 경고 유무로 범위 밖 사용이 드러나지 않게).
      */
     warn: Array<string>;
 };
@@ -354,7 +357,7 @@ export type ApprovalModelCheckAt = {
 
 export type ApprovalPage = {
     /**
-     * 이 사용자가 처리한 결재 이력(승인 · 반려 · 항목 반려 — 신청 · 회수 · 의견 제외)이 하나라도 있는지 — 빈 대기함 문구 갈래: true면 ‘처리할 결재를 모두 마쳤습니다’ + ‘내 신청 보기’, 아니면 ‘지금 처리할 결재가 없습니다’(목업 approvals.html 273줄, BH-approvals-027). 쪽 · 필터와 상관없이 같은 값. 선택 칸(T-P2-G6F15)
+     * 호출자가 작성자(who)인 결재 이력 행이 하나라도 있는지 — 빈 대기함 문구 갈래: true면 ‘처리할 결재를 모두 마쳤습니다’ + ‘내 신청 보기’, 아니면 ‘지금 처리할 결재가 없습니다’(목업 approvals.html 273줄 d.hist.some(h => h.who === ME.name), BH-approvals-027). 세는 act = @neodb/domain APPR_PART_ACTS: approve · reject · reject_items · withdraw · recheck_fail(목업이 d.hist에 쌓는 행 — 895 ~ 899 · 945줄). 세지 않는다: submit · comment(서버가 이력 표에 함께 저장하지만 목업 d.hist의 처리 행이 아니다) · 서버 이력(attach_final · biz_unassigned · final_unassigned). 대리 처리는 실제 처리한 사람(who) 기준. 쪽 · 필터 · box와 상관없이 같은 값(TPG6F15-07). 선택 칸(T-P2-G6F15)
      */
     handledAny?: boolean;
     items: Array<ApprovalSummary>;
@@ -384,28 +387,27 @@ export type ApprovalPolicyUpdate = {
     why: string;
 };
 
-/**
- * 결재자가 읽는 검사 결과(검사 결과 탭 · 머리 ‘검사 실패 n건 / 검사 통과’ — BH-approvals-046 · 047 · 086 · 165) — 서버가 승인 때 쓰는 재검사와 같은 판정을 읽는 때(오늘) 기준으로 돌린 결과. 읽기 전용 계산값(이력 · 상태를 바꾸지 않는다 — 승인은 그때 다시 검사한다). 문서를 볼 수 있는 사람이면 읽는다(상세 열람 규칙 그대로) — dict.request가 없는 최종 승인자도. 사전 문서는 items, 모델 문서는 model만 싣는다. 끝난 문서는 상세에 recheck 칸 자체가 없다(목업 469줄 — 끝난 문서는 반영 결과를 보인다)
- */
-export type ApprovalRecheck = {
-    /**
-     * 사전 문서: 항목별 문제(신청 순서)
-     */
-    items?: Array<ApprovalRecheckItem>;
-    model?: ApprovalRecheckModel;
-    /**
-     * 재검사에 쓴 오늘의 검수 기준 판(‘현재 vB’ — 목업 464 · 472줄)
-     */
-    rulesVer: number;
-};
-
 export type ApprovalRecheckCount = {
     block: number;
     warn: number;
 };
 
 /**
- * 사전 문서 재검사 — 항목 하나의 문제 전부(막음 · 경고). 문제가 없으면 빈 배열(‘통과’). 항목별 반려된 항목은 싣지 않는다(목업 checkDictDoc — 반려 항목은 건너뜀)
+ * 사전 문서의 조회 재검사 — 항목별 문제(신청 순서, 항목별 반려된 항목 제외)
+ */
+export type ApprovalRecheckDict = {
+    /**
+     * 사전 문서: 항목별 문제(신청 순서)
+     */
+    items: Array<ApprovalRecheckItem>;
+    /**
+     * 이 조회 재검사에 쓴 오늘의 검수 기준 판(‘현재 vB’ — 목업 approvals.html 464 · 472줄)
+     */
+    rulesVer: number;
+};
+
+/**
+ * 사전 문서 재검사 — 항목 하나의 문제 전부(막음 · 경고). 문제가 없으면 빈 배열(‘통과’). 항목별 반려된 항목은 싣지 않는다(목업 checkDictDoc — 반려 항목은 건너뜀) 문제 문구가 다른 진행 중 신청을 가리킬 때(같은 이름을 먼저 올린 신청 — rules checkItem ‘{신청번호}에서 같은 이름을 신청 중’)는 그 다른 문서에 호출자 기준 열람 판정(@neodb/rules canUserSeeDoc과 같은 판정)을 적용한다: 볼 수 있으면 번호 있는 문구, 볼 수 없으면 신청번호를 싣지 않는다 — 번호 없는 문구 ‘같은 이름으로 다른 신청이 진행 중입니다’(검사 문맥 GET /dictionary/check-context의 볼 수 없는 문서 규칙과 같다 — 설계 §13.2, TPG6F15-03). 막음 여부(lvl)는 번호를 가려도 그대로다. 그래서 같은 문서라도 읽는 사람에 따라 문구가 다를 수 있다.
  */
 export type ApprovalRecheckItem = {
     /**
@@ -448,6 +450,17 @@ export type ApprovalRecheckModel = {
      * 경고 수(0이면 ‘없음’)
      */
     warn: number;
+};
+
+/**
+ * 모델 문서의 조회 재검사 — 제출 사본을 오늘 검수 기준 판으로 다시 검사한 막음 · 경고 수
+ */
+export type ApprovalRecheckModelDoc = {
+    model: ApprovalRecheckModel;
+    /**
+     * 이 조회 재검사에 쓴 오늘의 검수 기준 판(‘현재 vB’ — 목업 approvals.html 464 · 472줄)
+     */
+    rulesVer: number;
 };
 
 /**
@@ -517,7 +530,7 @@ export type ApprovalSummary = {
      */
     myTurn: boolean;
     /**
-     * 항목 수(목록 ‘건수’ 열 — 목업 approvals.html 272줄 d.n, BH-approvals-023). 사전 문서 = 신청 항목 수(항목별 반려 포함), 모델 문서 = 확인할 변경 수(diffCount.total — 기록 없으면 0). 선택 칸(T-P2-G6F15)
+     * 건수(목록 ‘건수’ 열 — 목업 approvals.html 272줄 d.n, BH-approvals-023). 사전 문서 = 신청 항목 수(항목별 반려 포함). 모델 문서 = 제출 모델의 엔터티 수(목업 model.html 1524줄 n: E.length — 제출 사본에서 센다, 지운 엔터티 제외. 제출 사본이 없는 옛 문서는 0). 변경 수는 diffCount를 쓴다(TPG6F15-06). 선택 칸(T-P2-G6F15)
      */
     n?: number;
     req: string;
@@ -1313,11 +1326,13 @@ export type DictItemDetail = {
     term: DictTermFields | null;
     updatedAt: string;
     /**
-     * 사용처 — 지금 빈 배열. P2 ④ 모델 속성 색인(attr_idx) 작업이 채운다
+     * 호출자가 볼 수 있는 사용처 전체 수(usages는 50건까지 — 넘으면 이 수로 ‘외 n건’). 조회 범위 밖 시스템은 세지 않는다. 검색 항목의 use와 같은 규칙. 선택 칸(T-P2-G6F15 수정 1)
      */
-    usages: Array<{
-        [key: string]: unknown;
-    }>;
+    usageTotal?: number;
+    /**
+     * 사용처 — 이 항목을 쓰는 모델 속성 · 엔터티(위치 순: 시스템 · 영역 · 엔터티 · 이름). 영역마다 가장 새 버전만(작업본이 있으면 작업본) · 지운 영역 제외 · 조회 범위(model.view) 밖 시스템의 행은 목록 · 건수에서 뺀다(존재가 드러나지 않게 — 설계 §13.2). 상세에는 50건까지 싣고 볼 수 있는 전체 수는 usageTotal. 쓰는 곳이 없으면 빈 배열(‘저장된 작업 모델에서 쓰지 않습니다(안 씀)’ — 목업 dictionary.html 350줄, BH-dictionary-058 · FB-5). 채움 = T-P2-G6F11
+     */
+    usages: Array<DictUsage>;
     /**
      * 항목 버전 — 수정 신청 · 예약의 기대 버전(§13.4)
      */
@@ -1500,6 +1515,56 @@ export type DictTermFields = {
     allowed: string;
     showFmt: string;
     storeFmt: string;
+};
+
+/**
+ * 사전 항목 사용처 한 줄(목업 app.js usageOf · dictionary.html usageHtml ‘위치 › 엔터티 · 컬럼’ — T-P2-G6F11 dict-usage.ts와 같은 모양). 판정 투영(설계 §13.3)에서 읽는 조회용 값
+ */
+export type DictUsage = {
+    /**
+     * 업무 영역 id
+     */
+    areaId: string;
+    /**
+     * 업무 영역 이름
+     */
+    areaName: string;
+    /**
+     * 엔터티 id
+     */
+    entityId: string;
+    /**
+     * 엔터티 이름(없으면 빈 문자열)
+     */
+    entityName: string;
+    /**
+     * 속성 id(kind = entity면 엔터티 id)
+     */
+    itemId: string;
+    /**
+     * attr = 모델 속성(컬럼) · entity = 엔터티(테이블)
+     */
+    kind: 'attr' | 'entity';
+    /**
+     * 속성 이름(kind = entity면 엔터티 이름)
+     */
+    name: string;
+    /**
+     * 물리명(컬럼명 · 테이블명 — 없으면 빈 문자열)
+     */
+    phys: string;
+    /**
+     * 그 버전의 상태 — edit = 작업본 · review = 결재 중 · confirmed = 확정본(목업 ‘담기 전에 영향(작업본 · 결재 중 · 확정본)’)
+     */
+    state: 'edit' | 'review' | 'confirmed';
+    /**
+     * 시스템 코드
+     */
+    systemCode: string;
+    /**
+     * 모델 버전 — 영역마다 가장 새 버전
+     */
+    ver: number;
 };
 
 export type DictWordFields = {

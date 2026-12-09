@@ -4,8 +4,8 @@ import { resolve } from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormatsMod from 'ajv-formats';
 import {
-  APPR_APPROVE_BLOCKS, APPR_COMMENT_MAX, APPR_HIST_ACTS, MODEL_CHECK_GROUPS, MODEL_CHECK_LEVELS, MODEL_CHECK_SYNC_BASES, TEST_ACCOUNTS,
-  apprActLabel, apprCommentText, httpStatusOf, isErrorCode, type Actor, type ApprovalDoc, type CheckProblem, type ErrorCode, type ModelCheckItem,
+  APPR_APPROVE_BLOCKS, APPR_COMMENT_MAX, APPR_HIST_ACTS, APPR_PART_ACTS, APPR_SYS_ACTS, MODEL_CHECK_GROUPS, MODEL_CHECK_LEVELS, MODEL_CHECK_SYNC_BASES, TEST_ACCOUNTS,
+  apprActLabel, apprCommentText, httpStatusOf, isApprPartAct, isErrorCode, type Actor, type ApprovalDoc, type CheckProblem, type ErrorCode, type ModelCheckItem,
 } from '@neodb/domain';
 import { APPR_TRANSITIONS, PERM_IDS, actorOf, bizIds, canUser, canUserSeeDoc, daIds, matrixCtx, type RulesCtx } from '@neodb/rules';
 import { PACKAGE_ROOT } from '../src/cli/shared.js';
@@ -46,6 +46,12 @@ const codesOf = (op: Op, status: string) => Object.values(examplesOf(op, status)
 const detailGet = appr.paths['/api/v1/approvals/{id}']!.get!;
 const dictExample = () => structuredClone(examplesOf(detailGet, '200').dict!.value);
 const modelExample = () => structuredClone(examplesOf(detailGet, '200').model!.value);
+/** 상세의 recheck 칸(oneOf — 사전 문서 | 모델 문서)만 따로 검증 */
+const recheckOk = (v: unknown): boolean => {
+  const s = A.ApprovalDetail!.properties!.recheck!;
+  const f = ajv.compile({ $id: `appr-recheck-${Math.random()}`, oneOf: (s.oneOf ?? []).map((x) => ({ $ref: `appr${x.$ref}` })) });
+  return (s.oneOf ?? []).length > 0 && (f(v) as boolean);
+};
 /** 선택 칸 — properties에 있고 required에 없다 */
 const optional = (s: Schema, k: string) => Object.keys(s.properties ?? {}).includes(k) && !(s.required ?? []).includes(k);
 
@@ -91,19 +97,46 @@ describe('T-P2-G6F15 approvals 조각 — 상세 선택 칸', () => {
 
   it('[BH-approvals-046][BH-approvals-086] ApprovalDetail.recheck — 선택 칸 · 오늘 기준 검수 기준 판 + 사전 문서는 항목별 문제(items) · 모델 문서는 막음 · 경고 수(model)', () => {
     expect(optional(A.ApprovalDetail!, 'recheck')).toBe(true);
-    expect(A.ApprovalDetail!.properties!.recheck!.$ref).toBe('#/components/schemas/ApprovalRecheck');
-    const R = A.ApprovalRecheck!;
-    expect(R.required).toEqual(['rulesVer']);
-    expect(Object.keys(R.properties!)).toEqual(['rulesVer', 'items', 'model']);
+    const rc = A.ApprovalDetail!.properties!.recheck!;
+    // [TPG6F15-05] 문서 유형에 맞는 하나가 반드시 있다 — 사전 문서 = items, 모델 문서 = model(둘 다 · 둘 다 없음은 거부)
+    expect(rc.oneOf).toEqual([{ $ref: '#/components/schemas/ApprovalRecheckDict' }, { $ref: '#/components/schemas/ApprovalRecheckModelDoc' }]);
+    expect(A.ApprovalRecheck).toBeUndefined();
+    const R = A.ApprovalRecheckDict!;
+    expect(R.required).toEqual(['rulesVer', 'items']);
+    expect(Object.keys(R.properties!)).toEqual(['rulesVer', 'items']);
     expect(R.additionalProperties).toBe(false);
-    expect(R.description).toMatch(/같은 판정/);
-    expect(R.description).toMatch(/dict\.request/); // 권한이 없어도 문서를 볼 수 있으면 읽는다
+    expect(rc.description).toMatch(/dict\.request/); // 권한이 없어도 문서를 볼 수 있으면 읽는다
     const p: CheckProblem = { f: 'abbr', msg: '영문약어가 이미 있습니다', lvl: 'block', rule: 'word.abbr.dup', k: 'word', field: 'abbr', ver: 3 };
-    expect(valid('appr', 'ApprovalRecheck', { rulesVer: 3, items: [{ key: 'k1', problems: [p, { f: 'name', msg: '설명이 짧습니다', lvl: 'warn' }] }, { key: 'k2', problems: [] }] })).toBe(true);
-    expect(valid('appr', 'ApprovalRecheck', { rulesVer: 3, items: [{ key: 'k1', problems: [{ ...p, lvl: 'off' }] }] })).not.toBe(true);
-    expect(valid('appr', 'ApprovalRecheck', { rulesVer: 3, items: [{ key: 'k1', problems: [{ ...p, code: 'x' }] }] })).not.toBe(true);
-    expect(valid('appr', 'ApprovalRecheck', { rulesVer: 0, items: [] })).not.toBe(true);
-    expect(valid('appr', 'ApprovalRecheck', { items: [] })).not.toBe(true);
+    expect(recheckOk({ rulesVer: 3, items: [{ key: 'k1', problems: [p, { f: 'name', msg: '설명이 짧습니다', lvl: 'warn' }] }, { key: 'k2', problems: [] }] })).toBe(true);
+    expect(recheckOk({ rulesVer: 3, items: [{ key: 'k1', problems: [{ ...p, lvl: 'off' }] }] })).toBe(false);
+    expect(recheckOk({ rulesVer: 3, items: [{ key: 'k1', problems: [{ ...p, code: 'x' }] }] })).toBe(false);
+    expect(recheckOk({ rulesVer: 0, items: [] })).toBe(false);
+    expect(recheckOk({ items: [] })).toBe(false);
+    expect(recheckOk({ rulesVer: 3 })).toBe(false); // 유형에 맞는 칸이 없으면 거부
+  });
+
+  it('[TPG6F15-05][BH-approvals-086] recheck 기준 — 조회 = 오늘 검수 기준 판 · 승인 = 제출 사본의 check_ver(같은 판정이라고 약속하지 않는다) · 제출 사본 없는 옛 문서는 recheck 없음', () => {
+    const d = A.ApprovalDetail!.properties!.recheck!.description!;
+    expect(d).not.toMatch(/같은 판정/);
+    expect(d).toMatch(/조회 = 오늘 검수 기준 판/);
+    expect(d).toMatch(/승인 = 제출 사본의 검수 기준 판\(model\.snapshots\.check_ver\)/);
+    expect(d).toMatch(/snapshotLegacy/);
+    expect(d).toMatch(/recheck 칸을 내지 않는다/);
+    const n = { block: 0, warn: 0 };
+    const model = { block: 0, warn: 0, groups: { std: n, name: n, struct: n, sync: n } };
+    expect(recheckOk({ rulesVer: 2, model })).toBe(true);
+    expect(recheckOk({ rulesVer: 2, model, items: [] })).toBe(false); // 둘 다 싣지 못한다
+    expect(valid('appr', 'ApprovalDetail', { ...dictExample(), recheck: { rulesVer: 2, model, items: [] } })).not.toBe(true);
+    // 옛 문서(legacy) 예시에는 recheck가 없다
+    expect('recheck' in examplesOf(detailGet, '200').legacy!.value).toBe(false);
+  });
+
+  it('[TPG6F15-03] recheck 문제 문구가 다른 진행 중 신청을 가리킬 때 — 그 문서에 canUserSeeDoc 판정, 볼 수 없으면 번호 없는 문구', () => {
+    const d = A.ApprovalRecheckItem!.description!;
+    expect(d).toMatch(/canUserSeeDoc/);
+    expect(d).toContain('같은 이름으로 다른 신청이 진행 중입니다'); // 번호 없는 문구(rules checkItem — 검사 문맥과 같은 규칙)
+    expect(d).toMatch(/신청번호를 싣지 않는다/);
+    expect(A.ApprovalCheckProblem!.properties!.msg!.description).toMatch(/볼 수 없는 문서/);
   });
 
   it('[BH-approvals-047][BH-approvals-165] recheck.model — { block, warn, groups(묶음별 막음 · 경고), rows?, stdJudged?, syncBasis? } · 값 목록 = domain 모델 검증 상수', () => {
@@ -122,10 +155,12 @@ describe('T-P2-G6F15 approvals 조각 — 상세 선택 칸', () => {
     const rel: ModelCheckItem = { grp: 'struct', code: 'fkMiss', lvl: 'block', e: null, en: null, ai: null, a: null, msg: 'FK 없음', rel: 'r1' };
     const n = { block: 0, warn: 0 };
     const model = { block: 2, warn: 1, groups: { std: { block: 1, warn: 1 }, name: n, struct: { block: 1, warn: 0 }, sync: n }, rows: [item, rel], stdJudged: true, syncBasis: 'none' };
-    expect(valid('appr', 'ApprovalRecheck', { rulesVer: 2, model })).toBe(true);
-    expect(valid('appr', 'ApprovalRecheck', { rulesVer: 2, model: { block: 0, warn: 0, groups: { std: n, name: n, struct: n, sync: n } } })).toBe(true);
-    expect(valid('appr', 'ApprovalRecheck', { rulesVer: 2, model: { block: 0, warn: 0, groups: { std: n, name: n, struct: n } } })).not.toBe(true);
-    expect(valid('appr', 'ApprovalRecheck', { rulesVer: 2, model: { ...model, rows: [{ ...item, grp: 'etc' }] } })).not.toBe(true);
+    expect(A.ApprovalRecheckModelDoc!.required).toEqual(['rulesVer', 'model']);
+    expect(A.ApprovalRecheckModelDoc!.additionalProperties).toBe(false);
+    expect(recheckOk({ rulesVer: 2, model })).toBe(true);
+    expect(recheckOk({ rulesVer: 2, model: { block: 0, warn: 0, groups: { std: n, name: n, struct: n, sync: n } } })).toBe(true);
+    expect(recheckOk({ rulesVer: 2, model: { block: 0, warn: 0, groups: { std: n, name: n, struct: n } } })).toBe(false);
+    expect(recheckOk({ rulesVer: 2, model: { ...model, rows: [{ ...item, grp: 'etc' }] } })).toBe(false);
     expect(M.description).toMatch(/지운 항목/); // BH-approvals-165 — 제출 사본 재검사는 지운 항목을 보지 않는다
   });
 
@@ -370,5 +405,113 @@ describe('T-P2-G6F15 dict-check-context 조각 — 결재선 미리보기', () =
     expect(v({ ...bare, linePreview: { da: 2, final: true } })).toBe(false);
     expect(v({ ...bare, linePreview: { da: 2, final: true, finalN: 1, approvers: ['tda'] } })).toBe(false);
     expect(v({ ...bare, linePreview: { da: -1, final: true, finalN: 1 } })).toBe(false);
+  });
+});
+
+describe('T-P2-G6F15 수정 1 — 리뷰 지적(TPG6F15-01 ~ 07) · 조정자 추가 A · B', () => {
+  const listGet = appr.paths['/api/v1/approvals']!.get!;
+  const commentOp = appr.paths['/api/v1/approvals/{id}/comments']!.post!;
+  const PART = '결재 참여(열람) 판정과 ‘처리함’ 목록에서 세지 않는다';
+
+  it('[TPG6F15-01] 의견(comment) 이력 행은 결재 참여(열람) 판정 · ‘처리함’ 목록에서 세지 않는다 — 의견 operation · 상세 · 목록 · act 설명에 같은 문장', () => {
+    for (const [name, text] of [['comment', commentOp.description], ['get', detailGet.description], ['list', listGet.description], ['act', A.ApprovalHistoryEntry!.properties!.act!.description]] as const) {
+      expect(text, name).toContain(PART);
+      expect(text, name).toContain('APPR_PART_ACTS');
+    }
+    // 의견을 남긴 뒤 결재선 권한이 회수된 계정 = 상세 404 · 목록 제외
+    expect(commentOp.description).toMatch(/권한이 회수된 계정은 상세 404 NOT_FOUND · 목록 제외/);
+    expect(detailGet.description).toMatch(/권한이 회수된 계정은 상세 404 NOT_FOUND · 목록 제외/);
+  });
+
+  it('[TPG6F15-01] 참여 판정 입력(hist)을 APPR_PART_ACTS 행으로만 만들면 — 의견만 남긴 결재선 밖 계정은 문서를 볼 수 없다(act를 가리지 않으면 보인다 = 고칠 결함)', () => {
+    const ctx: RulesCtx = matrixCtx();
+    const who = (id: string): Actor => actorOf(TEST_ACCOUNTS.find((a) => a.id === id)!);
+    const rows = [
+      { step: 'da' as const, act: 'submit', who: 'tmod' },
+      { step: 'da' as const, act: 'comment', who: 'tmodin' }, // 결재선 밖(권한 회수 뒤) 계정이 남긴 의견
+      { step: 'da' as const, act: 'recheck_fail', who: 'tda' },
+    ];
+    const docOf = (filter: (a: string) => boolean) => ({
+      id: 'REQ-1', type: 'dict', step: 'da', req: 'tmod', line: ['da'],
+      hist: rows.filter((r) => filter(r.act)).map((r) => ({ step: r.step, act: r.act === 'submit' ? '신청' : apprActLabel(r.step, r.act as (typeof APPR_HIST_ACTS)[number]), whoId: r.who })),
+    }) as unknown as ApprovalDoc;
+    expect(canUserSeeDoc(ctx, who('tmodin'), docOf(() => true))).toBe(true); // 지금 BE(act를 가리지 않음) — 의견만으로 참여자가 된다
+    expect(canUserSeeDoc(ctx, who('tmodin'), docOf(isApprPartAct))).toBe(false); // 계약: 상세 404 · 목록 제외
+    expect(canUserSeeDoc(ctx, who('tda'), docOf(isApprPartAct))).toBe(true); // 결재선 · 실제 처리자는 그대로
+    expect(canUserSeeDoc(ctx, who('tmod'), docOf(isApprPartAct))).toBe(true); // 신청자는 이력과 상관없이
+    for (const a of ['comment', 'submit', ...APPR_SYS_ACTS]) expect((APPR_PART_ACTS as readonly string[]).includes(a), a).toBe(false);
+  });
+
+  it('[BH-approvals-115] 재검사 실패 이력 글자 = 목업 approvals.html 898줄 ‘재검사 실패. 승인 취소’ — ‘승인’이 들어가도 단계 승인자로 세지 않는다', () => {
+    expect(apprActLabel('da', 'recheck_fail')).toBe('재검사 실패. 승인 취소');
+    const d = { id: 'D1', type: 'dict', step: 'da', req: 'tmod', line: ['da'], hist: [{ step: 'da', act: apprActLabel('da', 'recheck_fail'), whoId: 'tda' }] } as unknown as ApprovalDoc;
+    expect(daIds(d)).toEqual([]);
+    expect(A.ApprovalHistoryEntry!.properties!.label!.description).toContain('재검사 실패. 승인 취소');
+  });
+
+  it('[TPG6F15-02][BH-approvals-088] impact.warn에 들어가는 건수(작업본 · 결재 중 · 확정본)도 호출자가 볼 수 있는 영역 · 문서만 센다(§13.2)', () => {
+    const w = A.ApprovalImpactItem!.properties!.warn!.description!;
+    expect(w).toContain('작업본 {n}곳 · 결재 중 {n}건 · 확정본 {n}버전'); // 목업 app.js 689줄 termImpact
+    expect(w).toMatch(/볼 수 있는 영역/);
+    expect(w).toMatch(/canUserSeeDoc/);
+    expect(w).toMatch(/§13\.2/);
+    expect(w).toMatch(/세지 않는다/);
+  });
+
+  it('[TPG6F15-04][BH-approvals-108] approveBlock을 주는 조건 — 진행 중 · DA 단계 · 그 단계 승인 권한 · 자기 승인 조건 하나 때문에 막힌 경우에만, 그 밖은 칸을 내지 않는다', () => {
+    const d = A.ApprovalDetail!.properties!.approveBlock!.description!;
+    for (const w of ['진행 중 문서', '지금 단계가 da', 'appr.da', '내 신청', '그 밖에는 칸을 내지 않는다']) expect(d, w).toContain(w);
+    expect(d).toMatch(/권한이 없는 신청자 · 끝난 문서 · 다른 단계/);
+    expect(d).toMatch(/정책 · 최종 승인자 유무가 드러나지 않게/);
+    expect(d).toMatch(/apprTransition/); // 판정 순서(rules approval-flow) 그대로
+    expect(detailGet.description).toMatch(/approveBlock = /);
+  });
+
+  it('[TPG6F15-06][BH-approvals-023] 모델 문서의 n = 제출 모델의 엔터티 수(변경 수는 diffCount) — 요약 · 상세 같은 정의 · 예시도 diffCount.total과 다른 값', () => {
+    const n = A.ApprovalSummary!.properties!.n!.description!;
+    expect(n).toMatch(/모델 문서 = 제출 모델의 엔터티 수/);
+    expect(n).toContain('E.length'); // 목업 model.html 1524줄
+    expect(n).not.toMatch(/diffCount\.total — /);
+    expect(n).toMatch(/변경 수는 diffCount/);
+    expect(A.ApprovalDetail!.properties!.n).toEqual(A.ApprovalSummary!.properties!.n);
+    const m = modelExample() as { n: number; diffCount: { total: number } | null };
+    expect(m.n).toBeGreaterThan(0);
+    if (m.diffCount) expect(m.n).not.toBe(m.diffCount.total);
+  });
+
+  it('[TPG6F15-07][BH-approvals-027] handledAny — 호출자가 작성자인 이력 행(승인 · 반려 · 항목 반려 · 회수 · 재검사 실패)이 하나라도 있으면 true · submit · comment · 서버 이력은 세지 않는다', () => {
+    const d = A.ApprovalPage!.properties!.handledAny!.description!;
+    for (const a of APPR_PART_ACTS) expect(d, a).toContain(a);
+    expect(d).toContain('APPR_PART_ACTS');
+    expect(d).toMatch(/submit · comment/);
+    expect(d).toMatch(/서버 이력/);
+    expect(d).toMatch(/세지 않는다/);
+    expect(d).not.toMatch(/승인 · 반려 · 항목 반려 — 신청 · 회수 · 의견 제외/); // 옛 정의(회수 제외)
+  });
+
+  it('[BH-dictionary-058] 사용처 항목 DictUsage — 닫힌 객체 11칸(G6F11 dict-usage.ts와 같은 모양) · 상세 usages가 이 스키마를 쓴다', () => {
+    const U = D.DictUsage!;
+    const keys = ['kind', 'systemCode', 'areaId', 'areaName', 'ver', 'state', 'entityId', 'entityName', 'itemId', 'name', 'phys'];
+    expect(U.required).toEqual(keys);
+    expect(Object.keys(U.properties!)).toEqual(keys);
+    expect(U.additionalProperties).toBe(false);
+    expect(U.properties!.kind!.enum).toEqual(['attr', 'entity']);
+    expect(U.properties!.state!.enum).toEqual(['edit', 'review', 'confirmed']);
+    const us = D.DictItemDetail!.properties!.usages!;
+    expect(us.items).toEqual({ $ref: '#/components/schemas/DictUsage' });
+    expect((us as { maxItems?: number }).maxItems).toBe(50);
+    for (const w of ['가장 새 버전', '지운 영역', 'model.view', '50건']) expect(us.description, w).toContain(w);
+    expect(us.description).not.toMatch(/지금 빈 배열/);
+    const row = { kind: 'attr', systemCode: 'ERP', areaId: '0b0e7a52-6c1f-4d55-9a53-0d6a6f0d3c11', areaName: '인사관리', ver: 2, state: 'edit', entityId: 'e1', entityName: '사원', itemId: 'a1', name: '사원번호', phys: 'EMP_NO' };
+    expect(valid('dict', 'DictUsage', row)).toBe(true);
+    expect(valid('dict', 'DictUsage', { ...row, kind: 'entity', itemId: 'e1', name: '사원', phys: 'TB_EMP', state: 'confirmed' })).toBe(true);
+    expect(valid('dict', 'DictUsage', { ...row, state: 'done' })).not.toBe(true);
+    expect(valid('dict', 'DictUsage', { ...row, by: 'tmod' })).not.toBe(true);
+    const { phys: _p, ...noPhys } = row;
+    expect(valid('dict', 'DictUsage', noPhys)).not.toBe(true);
+    // 볼 수 있는 전체 수(50건을 넘을 때) — 선택 칸
+    expect(optional(D.DictItemDetail!, 'usageTotal')).toBe(true);
+    expect(D.DictItemDetail!.properties!.usageTotal).toMatchObject({ type: 'integer', minimum: 0 });
+    expect(D.DictItemDetail!.properties!.usageTotal!.description).toMatch(/볼 수 있는/);
   });
 });

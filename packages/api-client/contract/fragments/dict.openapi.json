@@ -986,6 +986,81 @@
           }
         }
       },
+      "DictUsage": {
+        "type": "object",
+        "required": [
+          "kind",
+          "systemCode",
+          "areaId",
+          "areaName",
+          "ver",
+          "state",
+          "entityId",
+          "entityName",
+          "itemId",
+          "name",
+          "phys"
+        ],
+        "additionalProperties": false,
+        "description": "사전 항목 사용처 한 줄(목업 app.js usageOf · dictionary.html usageHtml ‘위치 › 엔터티 · 컬럼’ — T-P2-G6F11 dict-usage.ts와 같은 모양). 판정 투영(설계 §13.3)에서 읽는 조회용 값",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "attr",
+              "entity"
+            ],
+            "description": "attr = 모델 속성(컬럼) · entity = 엔터티(테이블)"
+          },
+          "systemCode": {
+            "type": "string",
+            "description": "시스템 코드"
+          },
+          "areaId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "업무 영역 id"
+          },
+          "areaName": {
+            "type": "string",
+            "description": "업무 영역 이름"
+          },
+          "ver": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "모델 버전 — 영역마다 가장 새 버전"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "edit",
+              "review",
+              "confirmed"
+            ],
+            "description": "그 버전의 상태 — edit = 작업본 · review = 결재 중 · confirmed = 확정본(목업 ‘담기 전에 영향(작업본 · 결재 중 · 확정본)’)"
+          },
+          "entityId": {
+            "type": "string",
+            "description": "엔터티 id"
+          },
+          "entityName": {
+            "type": "string",
+            "description": "엔터티 이름(없으면 빈 문자열)"
+          },
+          "itemId": {
+            "type": "string",
+            "description": "속성 id(kind = entity면 엔터티 id)"
+          },
+          "name": {
+            "type": "string",
+            "description": "속성 이름(kind = entity면 엔터티 이름)"
+          },
+          "phys": {
+            "type": "string",
+            "description": "물리명(컬럼명 · 테이블명 — 없으면 빈 문자열)"
+          }
+        }
+      },
       "DictItemDetail": {
         "type": "object",
         "required": [
@@ -1122,9 +1197,15 @@
           "usages": {
             "type": "array",
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/DictUsage"
             },
-            "description": "사용처 — 지금 빈 배열. P2 ④ 모델 속성 색인(attr_idx) 작업이 채운다"
+            "maxItems": 50,
+            "description": "사용처 — 이 항목을 쓰는 모델 속성 · 엔터티(위치 순: 시스템 · 영역 · 엔터티 · 이름). 영역마다 가장 새 버전만(작업본이 있으면 작업본) · 지운 영역 제외 · 조회 범위(model.view) 밖 시스템의 행은 목록 · 건수에서 뺀다(존재가 드러나지 않게 — 설계 §13.2). 상세에는 50건까지 싣고 볼 수 있는 전체 수는 usageTotal. 쓰는 곳이 없으면 빈 배열(‘저장된 작업 모델에서 쓰지 않습니다(안 씀)’ — 목업 dictionary.html 350줄, BH-dictionary-058 · FB-5). 채움 = T-P2-G6F11"
+          },
+          "usageTotal": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "호출자가 볼 수 있는 사용처 전체 수(usages는 50건까지 — 넘으면 이 수로 ‘외 n건’). 조회 범위 밖 시스템은 세지 않는다. 검색 항목의 use와 같은 규칙. 선택 칸(T-P2-G6F15 수정 1)"
           },
           "history": {
             "type": "array",
