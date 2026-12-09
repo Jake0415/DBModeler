@@ -89,8 +89,8 @@ describe('띠 단계(modelBandSteps — 목업 here = model)', () => {
 /* ---------- 화면 ---------- */
 const ERP = sys({ code: 'ERP', name: '통합ERP' });
 /** 한 번도 확정되지 않은 영역(baseVer 없음 · 작업 중) */
-const NEW = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: null, rev: 1 } });
-const OLD = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1 } });
+const NEW = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: null, rev: 1, work: null } });
+const OLD = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1, work: null } });
 
 type VerRow = { ver: number; state: 'edit' | 'review' | 'confirmed'; baseVer: number | null; rev: number; freeze: null; snapshot: null; docId: null };
 const vrow = (o: Partial<VerRow> = {}): VerRow => ({ ver: 3, state: 'edit', baseVer: null, rev: 1, freeze: null, snapshot: null, docId: null, ...o });
@@ -231,7 +231,7 @@ describe('수정 1 — 리뷰 TP705f-01 · 02 · 03', () => {
     await waitFor(() => expect(document.querySelector('#confirm-btn')!.className).not.toContain('primary'));
   });
   it('[TP705f-03] 첫 결재 중 제출본을 볼 수 없어 빈 문서로 열리면(reviewHidden · 확정본 없음) 띠를 그리지 않는다', async () => {
-    const RV = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'review', baseVer: null, rev: 1 } });
+    const RV = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'review', baseVer: null, rev: 1, work: null } });
     open('/model?area=a1', 'tmod', { areas: [RV], versions: { items: [vrow({ state: 'review' })], latestConfirmed: null } });
     await waitFor(() => expect(document.querySelector('#cv-start') ?? document.querySelector('#world')).toBeTruthy());
     await new Promise((r) => setTimeout(r, 150));

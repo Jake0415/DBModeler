@@ -10,8 +10,8 @@ export type Canned = { status: number; body?: unknown } | 'network';
 
 export const ERP = sys({ code: 'ERP', name: '통합ERP' });
 export const RQMS = sys({ code: 'RQMS', name: '요구사항관리' });
-export const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 4, state: 'edit', baseVer: 3, rev: 1 } });
-export const A2 = area({ id: 'a2', name: '요구사항', systemCode: 'RQMS', version: { ver: 1, state: 'edit', baseVer: null, rev: 1 } });
+export const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 4, state: 'edit', baseVer: 3, rev: 1, work: null } });
+export const A2 = area({ id: 'a2', name: '요구사항', systemCode: 'RQMS', version: { ver: 1, state: 'edit', baseVer: null, rev: 1, work: null } });
 
 export const BASIS = { srcSeq: 128, dictGen: 42, typeGen: 7, policyGen: 3, rulesVer: 1 };
 

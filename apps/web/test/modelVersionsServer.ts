@@ -38,6 +38,7 @@ export const ver = (o: Partial<ModelVersionSummary> & { ver: number }): ModelVer
   freeze: null,
   snapshot: null,
   docId: null,
+  work: null,
   ...o,
 });
 

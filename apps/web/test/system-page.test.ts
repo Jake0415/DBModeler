@@ -13,9 +13,9 @@ afterEach(() => cleanup());
 const ERP = sys({ code: 'ERP', name: '통합ERP', schema: 'ERP' });
 const RQMS = sys({ code: 'RQMS', name: '요구사항관리', schema: 'RQMS' });
 const AREAS = [
-  area({ id: 'a1', name: '인사관리', description: '인사 · 급여', owner: 'tmod', version: { ver: 2, state: 'edit', baseVer: 1, rev: 1 } }),
-  area({ id: 'a2', name: '회계', version: { ver: 1, state: 'review', baseVer: null, rev: 1 } }),
-  area({ id: 'a3', name: '구매', version: { ver: 3, state: 'confirmed', baseVer: 2, rev: 1 } }),
+  area({ id: 'a1', name: '인사관리', description: '인사 · 급여', owner: 'tmod', version: { ver: 2, state: 'edit', baseVer: 1, rev: 1, work: null } }),
+  area({ id: 'a2', name: '회계', version: { ver: 1, state: 'review', baseVer: null, rev: 1, work: null } }),
+  area({ id: 'a3', name: '구매', version: { ver: 3, state: 'confirmed', baseVer: 2, rev: 1, work: null } }),
   area({ id: 'r1', systemCode: 'RQMS', name: '요구사항' }),
 ];
 const loc = () => screen.getByTestId('location').textContent;

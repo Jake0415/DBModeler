@@ -17,7 +17,7 @@ import { installCheckpointPort, memoryCheckpointPort, type MemoryCheckpoint } fr
 
 const AREA = '0b6f3c1e-2d4a-4b8e-9c1f-3a5d7e9f1b2c';
 const ERP = sys({ code: 'ERP', name: '통합ERP' });
-const A1 = area({ id: AREA, name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1 } });
+const A1 = area({ id: AREA, name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1, work: null } });
 
 beforeAll(() => installFlowFakes());
 let restores: Array<() => void> = [];

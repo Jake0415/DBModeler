@@ -42,9 +42,13 @@ export const area = (o: Partial<Area> & { id: string }): Area => ({
   name: `영역${o.id}`,
   description: '',
   owner: null,
+  ownerName: null,
+  reviewStep: null,
+  submittedAt: null,
+  tables: 0,
   off: false,
   rev: 1,
-  version: { ver: 1, state: 'edit', baseVer: null, rev: 1 },
+  version: { ver: 1, state: 'edit', baseVer: null, rev: 1, work: null },
   ...o,
 });
 

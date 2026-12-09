@@ -171,7 +171,7 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
   const f: FakeOutputs = {
     me,
     system: ERP,
-    area: area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 4, state: 'edit', baseVer: 3, rev: 1 }, ...o.area }),
+    area: area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 4, state: 'edit', baseVer: 3, rev: 1, work: null }, ...o.area }),
     // 확정본 v3의 완료 문서(AP-2026-0012)도 사본 목록에 둔다 — docId는 같은 사본을 가리키는 완료 문서로만 정한다(702 confirmedDoc, F-496)
     copies: o.copies ?? { conf: { basis: CONF, model: MODEL_OK }, 'snap:AP-2026-0012': { basis: CONF, model: MODEL_OK }, work: { basis: WORK, model: MODEL_OK } },
     extras: true,
