@@ -213,7 +213,7 @@ describe('[TPG6F04-06] 담기 · 반영은 최신 입력에 대한 서버 판정
     expect(bk().map((x) => x.name)).toEqual(['제출']);
     expect(cell('단어명').value).toBe('제출');
   });
-  it('[TPG6F04-06][SC-11][BH-dict-grid-078] 판정을 기다리는 사이 칸을 고치면 담지 않고 다시 누르라고 알린다', async () => {
+  it('[TPG6F04-06][TPG6F04-R1-06][SC-11][BH-dict-grid-078] 판정을 기다리는 사이에는 칸 입력을 받지 않는다 — 요청 때 값 그대로 담긴다', async () => {
     const slow = later<Ans>();
     const { r } = open('/dict-grid', { check: () => slow.p });
     await ready();
@@ -224,8 +224,8 @@ describe('[TPG6F04-06] 담기 · 반영은 최신 입력에 대한 서버 판정
     type('영문약어명', 'SB');
     const body = r.checks[r.checks.length - 1]!;
     await act(async () => slow.open(PASS(body) as Ans));
-    await waitFor(() => expect(toastText()).toContain('검사하는 동안 입력이 바뀌었습니다 — 다시 누르세요'));
-    expect(bk()).toEqual([]);
+    await waitFor(() => expect(bk().map((x) => [x.name, x.abbr])).toEqual([['제출', 'SBMT']]));
+    expect(cell('영문약어명').value).toBe('SBMT');
   });
   it('[TPG6F04-06][SC-11][BH-dict-grid-078] 검사 요청이 실패하면 담지 않고 알린다', async () => {
     open('/dict-grid', { check: () => ({ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x. y. z' } }) });

@@ -476,7 +476,12 @@ describe('직접 등록(SC-11) — T-P2-G6F04', () => {
   });
   it('[SC-11][BH-dict-grid-066] 찾기 결과가 50건을 넘으면 결과 표 안에 안내 행 + 낭독 건수, 없으면 안내', async () => {
     const many = Array.from({ length: 51 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `대량${i}`, abbr: `BK${i}` }));
-    const d = fakeDict(fakeAuth(meOf('tmod')), many, []);
+    // 상세를 읽지 못한 항목은 건수에서 빠진다(TPG6F04-R1-07) — 항목마다 상세를 준다
+    const d = fakeDict(
+      fakeAuth(meOf('tmod')),
+      many,
+      many.map((x) => detailOf('word', { id: x.id, name: x.name, abbr: x.abbr })),
+    );
     renderApp('/dict-grid?mode=edit', fakeRequest(d.responder).responder);
     await waitFor(() => expect(document.querySelectorAll('#eres tr input[type="checkbox"]')).toHaveLength(50));
     expect($('#eres tr.er-more')!.textContent).toBe('51건 중 앞 50건만 보여 줍니다 — 이름 · 약어를 더 입력하거나 종류로 좁히세요');

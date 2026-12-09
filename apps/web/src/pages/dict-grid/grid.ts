@@ -44,6 +44,8 @@ export interface GridRow {
   abbrT?: boolean;
   /** 용어: 추천 도메인(도메인이 비었을 때) */
   dsug?: string;
+  /** 용어: 바구니에서 불러올 때의 이름 · 약어 — 약어가 그 이름의 단어 조합이었는지 가린다(autoAbbr) */
+  ld?: { name: string; abbr: string };
 }
 
 /** 고칠 행(행 = 항목, 목업 editRowOf) — orig · cur = 칸 이름(EDIT_FIELDS) → 값 */
@@ -183,6 +185,21 @@ export function decomp(name: string, bw: ReadonlyMap<string, string>, lk: Lookup
   return out;
 }
 export const abbrOf = (parts: readonly Part[], sep: string) => parts.map((p) => p.abbr || '?').join(sep);
+/**
+ * 용어 약어 자동 채움(목업 compute 429 · 856 ~ 857) — 넣을 값, null이면 건드리지 않는다.
+ * 직접 쓴 약어는 그대로. 바구니에서 연 행은 용어명을 고치기 전에는 그대로 두고, 고친 뒤에는 불러온 약어가 그 이름의 단어 조합과 같았을 때만 새 이름을 따라간다.
+ */
+export function autoAbbr(r: GridRow, bw: ReadonlyMap<string, string>, lk: Lookup, sep: string): string | null {
+  if (r.abbrT) return null;
+  const nm = t(r.v.name);
+  if (r.ld) {
+    if (nm === r.ld.name) return null;
+    if (r.ld.abbr !== abbrOf(decomp(r.ld.name, bw, lk), sep)) return null;
+  }
+  if (!nm) return '';
+  if (r.an !== nm) return null;
+  return abbrOf(decomp(nm, bw, lk), sep);
+}
 /** 엔터티 분류어(정책) — 이름 끝 */
 export function entSuffix(name: string, pol: CheckPolicy): { w: string; a: string } | null {
   const n = t(name);
@@ -628,10 +645,46 @@ export function rowFromItem(x: BasketRow): GridRow | null {
   }
   const r: GridRow = { rid: newRid(), bkey: x.key, v };
   if (k === 'term' || k === 'entity-term') r.an = v.name;
-  // 바구니에 적힌 용어 약어는 그대로 둔다 — 자동 채움이 덮으면 손대지 않은 행이 고친 행이 된다(TPG6F04-03)
-  if (k === 'term' && v.abbr) r.abbrT = true;
+  // 바구니에 적힌 용어 약어: 손대지 않으면 그대로 둔다(덮으면 고친 행이 된다 — TPG6F04-03). 용어명을 고칠 때 따라갈지는 autoAbbr가 정한다(R1-10)
+  if (k === 'term' && v.abbr) r.ld = { name: t(v.name), abbr: v.abbr };
   return r;
 }
+/** 쓸 수 있는 바구니 표 저장본 — 행 서명이 있어야 한다(서명 없는 옛 저장본은 바구니에서 새로 읽는다 — R1-03) */
+export const usableBk = (bk: Pick<BkSet, 'base'> | null | undefined): boolean => !!bk && !!bk.base;
+/** 손대지 않은 바구니 행 — 불러올 때 서명과 같다. 서명을 모르면 고친 행으로 보지 않는다(바구니의 지금 값 유지) */
+export function untouched(B: Pick<BkSet, 'base'>, r: GridRow | EditRow): boolean {
+  if (!r.bkey) return false;
+  const sg = B.base?.[r.bkey];
+  return sg === undefined || sg === rowSig(r);
+}
+
+/* ---------- 서버 검사 요청 상한(apps/api dict-check.input.ts — 한 번에 500건 · 칸 길이) ---------- */
+
+export const CHECK_MAX = 500;
+const STR_MAX: Readonly<Record<string, number>> = { name: 200, abbr: 200, eng: 200, desc: 4000, dom: 100, cls: 100, scope: 64, dg: 100, fw: 100, group: 64, sys: 64 };
+const LIST_MAX: Readonly<Record<string, readonly [number, number]>> = { syn: [50, 100], forbid: [50, 100] };
+/** 형식 상한을 넘는 칸 — 이런 항목은 서버에 보내지 않고(묶음 전체가 거부된다) 그 행만 화면에서 막는다(R1-09) */
+export function overLimit(it: Readonly<Record<string, unknown>>): Prob[] {
+  const out: Prob[] = [];
+  for (const [f, max] of Object.entries(STR_MAX)) {
+    const x = it[f];
+    if (typeof x === 'string' && x.length > max) out.push({ f, lvl: 'block', msg: `${max}자까지 쓸 수 있습니다 — 지금 ${x.length}자` });
+  }
+  for (const [f, [n, max]] of Object.entries(LIST_MAX)) {
+    const x = it[f];
+    if (!Array.isArray(x)) continue;
+    if (x.length > n) out.push({ f, lvl: 'block', msg: `${n}개까지 쓸 수 있습니다 — 지금 ${x.length}개` });
+    else if (x.some((e) => String(e).length > max)) out.push({ f, lvl: 'block', msg: `한 개에 ${max}자까지 쓸 수 있습니다` });
+  }
+  return out;
+}
+/** 상한 건수로 나누기 */
+export function chunks<T>(L: readonly T[], n: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < L.length; i += n) out.push(L.slice(i, i + n));
+  return out;
+}
+
 /** 행 값 서명 — 신규 행은 칸 값, 고칠 행은 지금 값 */
 export const rowSig = (r: GridRow | EditRow): string => JSON.stringify('cur' in r ? r.cur : r.v);
 /** 바구니 → 표(추가 행 = 신규 표, 변경 행 = 고칠 행 — 상세는 부르는 쪽이 읽어 details로 준다) */

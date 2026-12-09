@@ -24,7 +24,6 @@ import { DEFAULT_CHECK, toCheckItem } from '../dictionary/request/check';
 import {
   GRID_KINDS,
   KIND_NAME,
-  abbrOf,
   batchWords,
   bkSetOf,
   blankRow,
@@ -35,8 +34,14 @@ import {
   colsOf,
   countOf,
   datalistOf,
+  autoAbbr,
+  chunks,
+  CHECK_MAX,
   decomp,
   domClass,
+  overLimit,
+  untouched,
+  usableBk,
   defOf,
   dispOf,
   domList,
@@ -61,7 +66,6 @@ import {
   pastedValue,
   reflectBasket,
   resolveOpt,
-  rowSig,
   whyNot,
   stateOf,
   sugDom,
@@ -115,6 +119,8 @@ function loadState(uid: string): GridState {
       const s = { ...freshState(), ...o } as GridState;
       s.rows = { ...emptyRows(), ...o.rows };
       s.edit = o.edit ?? [];
+      // 행 서명이 없는 옛 바구니 표 저장본은 쓰지 않는다 — 바구니에서 새로 읽는다(R1-03)
+      if (!usableBk(s.bk)) s.bk = null;
       if (!KINDS.includes(s.tab)) s.tab = 'word';
       return s;
     }
@@ -191,7 +197,9 @@ function DictGridInner() {
   const [kbOpen, setKbOpen] = useState(false);
   const [q, setQ] = useState('');
   const [qk, setQk] = useState(() => (S.tab === 'entity-term' ? 'entity' : S.mode === 'edit' ? S.tab : ''));
-  const [found, setFound] = useState<{ L: DictSearchItem[]; total: number } | null>(null);
+  const [found, setFound] = useState<{ L: DictSearchItem[]; total: number; fail?: ReadonlySet<string> } | null>(null);
+  /** 찾기 다시 시도(상세를 읽지 못한 항목 — [다시 확인]) */
+  const [retry, setRetry] = useState(0);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const gbRef = useRef<HTMLTableSectionElement>(null);
   const after = useRef<(() => void) | null>(null);
@@ -208,26 +216,40 @@ function DictGridInner() {
   }, []);
   /** 편집 세대 — 작성 방식을 바꾸거나 칸에 값을 넣으면 올린다. 그 전에 시작한 요청의 늦은 응답은 지금 화면을 바꾸지 않는다(TPG6F04-04) */
   const gen = useRef(0);
-  /** 입력 세대 — 칸에 값을 넣을 때만 올린다(담기가 기다리는 서버 판정이 지금 입력의 것인지 가린다) */
-  const editGen = useRef(0);
-  const touch = (edit = true) => {
+  const touch = () => {
     gen.current++;
-    if (edit) editGen.current++;
   };
   /** 진행 중인 담기 · 반영(서버 판정을 기다리는 중) — 작성 방식 전환은 이것이 끝난 뒤에 한다 */
   const sendP = useRef<Promise<unknown> | null>(null);
   /** 담기 · 반영이 서버 판정을 기다리는 동안 — 칸과 작성 방식을 잠근다(그 사이 고친 값이 판정 없이 담기지 않게) */
   const [busy, setBusy] = useState(false);
 
-  /** 상태 고침 — 판(복사본)을 고쳐 넣는다 */
-  const mutate = (fn: (s: GridState) => void) =>
+  /** 상태 고침(화면이 스스로 — 자동 채움 · 늦게 온 응답 · 담긴 표시) — 세대를 올리지 않는다 */
+  const sysMutate = (fn: (s: GridState) => void) =>
     setS((cur) => {
       const n = clone(cur);
       fn(n);
       return n;
     });
+  /**
+   * 상태 고침(사용자 동작) — 화면 상태(방식 · 탭 · 행 · 대상 목록)를 바꾸는 사용자 동작은 모두 이 함수나 putS를 거친다. 여기서 편집 세대를 올려
+   * 그 전에 시작한 요청의 늦은 응답이 지금 화면을 바꾸지 못하게 한다(R1-04). 담기 · 반영이 서버 판정을 기다리는 동안에는 받지 않는다(R1-06).
+   */
+  const mutate = (fn: (s: GridState) => void) => {
+    if (sendP.current) return;
+    touch();
+    sysMutate(fn);
+  };
+  /** 상태 통째로 바꾸기(사용자 동작 — 붙여넣기 · 비우기 · 실행 취소) */
+  const putS = (s: GridState) => {
+    if (sendP.current) return;
+    touch();
+    setS(s);
+  };
 
   useEffect(() => {
+    // 조회 전용은 저장본에 아무것도 쓰지 않는다(R1-05)
+    if (RO) return;
     try {
       localStorage.setItem(gridKey(me.id), JSON.stringify(S));
     } catch {
@@ -315,13 +337,13 @@ function DictGridInner() {
     const upd = D.rows.term.map((r) => {
       const nm = t(r.v.name);
       let abbr = r.v.abbr ?? '';
-      if (!r.abbrT && nm && r.an === nm) abbr = abbrOf(decomp(nm, bw, lk), POL.naming.sep);
-      if (!r.abbrT && !nm) abbr = '';
+      const a = autoAbbr(r, bw, lk, POL.naming.sep);
+      if (a !== null) abbr = a;
       const dsug = !t(r.v.dom) && nm && r.an === nm && !r.sent ? sugDom(nm, D.rows, lk) : '';
       return abbr !== (r.v.abbr ?? '') || dsug !== (r.dsug ?? '') ? { rid: r.rid, abbr, dsug } : null;
     });
     if (upd.some(Boolean))
-      mutate((s) => {
+      sysMutate((s) => {
         const R = s.mode === 'basket' && s.bk ? s.bk.rows : s.rows;
         for (const u of upd) {
           if (!u) continue;
@@ -342,21 +364,38 @@ function DictGridInner() {
     for (const r of D.edit) if (changed(r).length) L.push({ rid: r.rid, row: changeRowOf(r) });
     // 바구니에 담은 새 도메인은 용어 검사에서 있는 것으로(목업 ctxB) — 결과는 쓰지 않는다
     if (!isBk) basket.items.filter((x) => x.kind === 'domain' && x.op === 'add').forEach((x) => L.push({ rid: `bk:${x.key}`, row: x }));
-    return L.map((x) => ({ ...x, it: { ...toCheckItem(x.row), key: x.rid } }));
+    return L.map((x) => {
+      const it = { ...toCheckItem(x.row), key: x.rid };
+      // 형식 상한을 넘는 항목은 보내지 않는다 — 서버가 묶음 전체를 거부한다(R1-09)
+      return { ...x, it, over: overLimit(it) };
+    });
   }, [D, lk, isBk, basket.items]);
   const sigOf = (it: unknown) => JSON.stringify(it);
+  /** 지금 표의 검사 목록 서명 — 판정을 기다린 뒤 표가 그대로인지 가린다(R1-06) */
+  const ckSig = useRef('');
+  ckSig.current = JSON.stringify(checkList.map((x) => x.it));
+  /** 서버 검사 — 상한 건수로 나눠 보내고 합친다. 하나라도 실패하면 null */
+  const runCheck = async (list: typeof checkList): Promise<Map<string, SrvRes> | null> => {
+    const m = new Map<string, SrvRes>();
+    const send = list.filter((x) => !x.over.length);
+    const res = await Promise.all(chunks(send, CHECK_MAX).map((c) => api.call('dictionaryCheckItems', { body: { items: c.map((x) => x.it) as never } })));
+    const byKey = new Map<string, Prob[]>();
+    for (const r of res) {
+      if (!r.ok) return null;
+      for (const x of r.data.results) byKey.set(x.key, x.problems as Prob[]);
+    }
+    for (const x of send) m.set(x.rid, { sig: sigOf(x.it), ps: byKey.get(x.rid) ?? [] });
+    return m;
+  };
   useEffect(() => {
     // 권한이 없으면 서버 검사를 보내지 않는다(403 — TPG6F04-05)
     if (!checkList.length || RO) return;
     let live = true;
     const h = setTimeout(() => {
-      void api.call('dictionaryCheckItems', { body: { items: checkList.map((x) => x.it) as never } }).then((r) => {
-        if (!live || !r.ok) return;
-        const m = new Map<string, SrvRes>();
-        const byKey = new Map(r.data.results.map((x) => [x.key, x.problems as Prob[]]));
-        for (const x of checkList) m.set(x.rid, { sig: sigOf(x.it), ps: byKey.get(x.rid) ?? [] });
-        setSrv(m);
-      });
+      void runCheck(checkList).then(
+        (m) => live && m && setSrv(m),
+        () => undefined,
+      );
     }, 200);
     return () => {
       live = false;
@@ -371,6 +410,7 @@ function DictGridInner() {
     const base = (rid: string): Prob[] => {
       const x = items.get(rid);
       if (!x) return [];
+      if (x.over.length) return x.over;
       const s = sv.get(rid);
       if (s && s.sig === sigOf(x.it)) return s.ps.map((p) => ({ f: p.f, lvl: p.lvl, msg: p.msg, ...(p.rule ? { rule: p.rule } : {}) }));
       // 서버 결과 전 — 정책 칸 규칙 + 같은 표 이름 겹침
@@ -402,21 +442,19 @@ function DictGridInner() {
    * 검사하지 못했거나 기다리는 사이 입력이 바뀌었으면 null(실행하지 않음).
    */
   const verdict = async (): Promise<ReadonlyMap<string, Prob[]> | null> => {
-    if (checkList.every((x) => srv.get(x.rid)?.sig === sigOf(x.it))) return PROBS;
-    const g = editGen.current;
-    const r = await api.call('dictionaryCheckItems', { body: { items: checkList.map((x) => x.it) as never } });
+    if (checkList.every((x) => x.over.length || srv.get(x.rid)?.sig === sigOf(x.it))) return PROBS;
+    const before = ckSig.current;
+    const m = await runCheck(checkList).catch(() => null);
     if (!alive.current) return null;
-    if (!r.ok) {
+    if (!m) {
       toast('사전 검사를 하지 못했습니다 — 다시 시도하세요', 'danger');
       return null;
     }
-    if (g !== editGen.current) {
+    // 요청 때 표와 지금 표가 다르면 실행하지 않는다(R1-06)
+    if (before !== ckSig.current) {
       toast('검사하는 동안 입력이 바뀌었습니다 — 다시 누르세요', 'info');
       return null;
     }
-    const m = new Map<string, SrvRes>();
-    const byKey = new Map(r.data.results.map((x) => [x.key, x.problems as Prob[]]));
-    for (const x of checkList) m.set(x.rid, { sig: sigOf(x.it), ps: byKey.get(x.rid) ?? [] });
     setSrv(m);
     return buildProbs(m);
   };
@@ -425,9 +463,10 @@ function DictGridInner() {
   const counts = (k: GridKind, edit: boolean) => countOf((edit ? D.edit.filter((r) => r.k === k) : D.rows[k]).map((r) => stOf(r, k, edit)));
 
   /* ---- 고칠 행 넣기(?ids= · [고칠 항목 추가]) ---- */
-  const detailOf = async (id: string, kind?: DictKind): Promise<DictItemDetail | null> => {
+  const detailOf = async (id: string, kind?: DictKind, fresh = false): Promise<DictItemDetail | null> => {
     const c = details.current.get(id);
-    if (c) return c;
+    if (c && !fresh) return c;
+    if (fresh) details.current.delete(id);
     for (const k of kind ? [kind] : (['word', 'term', 'entity-term', 'domain', 'code'] as DictKind[])) {
       const d = await api.call('dictionaryGetItem', { path: { kind: k, id } });
       if (d.ok) {
@@ -437,11 +476,12 @@ function DictGridInner() {
     }
     return null;
   };
-  const loadEdits = async (L: ReadonlyArray<{ id: string; kind?: DictKind }>): Promise<{ added: EditRow[]; bad: string[] }> => {
+  /** fresh = 상세를 다시 읽는다([고칠 항목 추가] — 그사이 생긴 진행 중 신청을 뺀다, R1-07) */
+  const loadEdits = async (L: ReadonlyArray<{ id: string; kind?: DictKind }>, fresh = false): Promise<{ added: EditRow[]; bad: string[] }> => {
     const added: EditRow[] = [];
     const bad: string[] = [];
     for (const x of L) {
-      const d = await detailOf(x.id, x.kind);
+      const d = await detailOf(x.id, x.kind, fresh);
       if (!d || !editable(d)) bad.push(`${x.id}(${whyNot(d, COMMON_RO)})`);
       else added.push(editRowOf(d));
     }
@@ -463,7 +503,7 @@ function DictGridInner() {
       const same = g0 === gen.current;
       const tb = tabOfParam(qs0.get('tab'));
       const first = added[0];
-      mutate((s) => {
+      sysMutate((s) => {
         const fresh = added.filter((r) => !s.edit.some((e) => e.id === r.id));
         s.edit.push(...fresh);
         if (same && !tb && first) s.tab = first.k;
@@ -489,11 +529,12 @@ function DictGridInner() {
       });
       return then?.();
     }
+    touch();
     const g = gen.current;
     void loadBk(cur?.view).then((B) => {
       // 읽는 사이 작성 방식을 바꿨거나 값을 넣었으면 늦은 답은 버린다(TPG6F04-04)
       if (!alive.current || g !== gen.current) return;
-      mutate((s) => {
+      sysMutate((s) => {
         s.bk = B;
         s.mode = 'basket';
       });
@@ -520,11 +561,12 @@ function DictGridInner() {
         if (!r) return setFound({ L: [], total: 0 });
         const L = r.items.filter((d) => (d.src === 'org' && d.ver > 0 && isGridKind(d.kind)) || (d.kind === 'code' && d.src === 'common' && (qk === 'code' || !!qq)));
         L.sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }));
-        // 진행 중 신청이 있는 항목은 뺀다 — ?ids= 와 같은 자격 함수(TPG6F04-07). 상세를 읽지 못한 항목은 두고, 넣을 때 다시 가린다
+        // 진행 중 신청이 있는 항목은 뺀다 — ?ids= 와 같은 자격 함수(TPG6F04-07). 상세를 읽지 못한 항목은 고를 수 없게 보이고 건수에서 뺀다(R1-07)
         void Promise.all(L.map((d) => (d.src === 'org' ? detailOf(d.id, d.kind) : null))).then((dd) => {
           if (!live) return;
-          const out = L.filter((_, i) => !dd[i] || editable(dd[i]!));
-          setFound({ L: out, total: Math.max(r.total - (r.items.length - out.length), out.length) });
+          const fail = new Set(L.filter((d, i) => d.src === 'org' && !dd[i]).map((d) => d.id));
+          const out = L.filter((d, i) => fail.has(d.id) || !dd[i] || editable(dd[i]!));
+          setFound({ L: out, total: Math.max(r.total - (r.items.length - out.length) - fail.size, out.length - fail.size), fail });
         });
       });
     }, 150);
@@ -532,7 +574,7 @@ function DictGridInner() {
       live = false;
       clearTimeout(h);
     };
-  }, [q, qk, isEdit]);
+  }, [q, qk, isEdit, retry]);
 
   /* ---- 그린 뒤 포커스 ---- */
   useLayoutEffect(() => {
@@ -560,7 +602,7 @@ function DictGridInner() {
   // 빈 탭을 열면 빈 행 3개(목업 render 496)
   useEffect(() => {
     if (!isEdit && !D.rows[k].length)
-      mutate((s) => {
+      sysMutate((s) => {
         const R = s.mode === 'basket' && s.bk ? s.bk.rows : s.rows;
         if (!R[k].length) R[k].push(blankRow(k), blankRow(k), blankRow(k));
       });
@@ -602,7 +644,7 @@ function DictGridInner() {
         else {
           clearTimeout(timers.current[rid]);
           timers.current[rid] = setTimeout(() => {
-            mutate((s2) => {
+            sysMutate((s2) => {
               const R2 = s2.mode === 'basket' && s2.bk ? s2.bk.rows : s2.rows;
               for (const kk of ['term', 'entity-term'] as const) {
                 const x = R2[kk].find((y) => y.rid === rid);
@@ -814,7 +856,7 @@ function DictGridInner() {
       r++;
       n++;
     }
-    setS(s);
+    putS(s);
     focusCell(r0, c0);
     const qq = (X: string[]) => X.slice(0, 3).map((x) => `‘${x}’`).join(', ') + (X.length > 3 ? ` 외 ${X.length - 3}` : '');
     const parts = [`${n}행 붙임`];
@@ -868,6 +910,8 @@ function DictGridInner() {
       tr.setAttribute('aria-selected', String(on));
       return;
     }
+    // 담기 · 반영이 서버 판정을 기다리는 동안에는 행을 바꾸지 않는다(R1-06)
+    if (sendP.current) return;
     const aw = tgt.closest<HTMLElement>('[data-addw]');
     if (aw) return addWord(aw.dataset.addw!);
     const b = tgt.closest<HTMLElement>('[data-act]');
@@ -953,7 +997,7 @@ function DictGridInner() {
   const reflect = (stOf: St) => {
     const B = S.bk!;
     // 불러올 때 값 그대로인 행은 바구니의 지금 값을 둔다 — 다른 탭에서 고친 내용을 덮지 않는다(TPG6F04-03)
-    const same = (r: GridRow | EditRow) => !!r.bkey && B.base?.[r.bkey] === rowSig(r);
+    const same = (r: GridRow | EditRow) => untouched(B, r);
     const built = new Map<string, Built>();
     const adds: BasketRow[] = [];
     let errN = 0;
@@ -997,7 +1041,7 @@ function DictGridInner() {
       return { ...cur, items: x.items };
     });
     void loadBk(B.view).then((nb) =>
-      mutate((s) => {
+      sysMutate((s) => {
         s.bk = nb;
       }),
     );
@@ -1015,6 +1059,9 @@ function DictGridInner() {
     setBusy(true);
     try {
       await sendNow();
+    } catch {
+      // 응답 처리 중 예외 — 알리고 잠금을 푼다(처리되지 않은 거부 없음)
+      if (alive.current) toast(isBk ? '바구니에 반영하지 못했습니다 — 다시 시도하세요' : '바구니에 담지 못했습니다 — 다시 시도하세요', 'danger');
     } finally {
       sending.current = false;
       sendP.current = null;
@@ -1051,7 +1098,7 @@ function DictGridInner() {
       return r.basket;
     });
     const sent = new Set(list.map((x) => x.rid));
-    mutate((s) => {
+    sysMutate((s) => {
       KINDS.forEach((kk) => s.rows[kk].forEach((r) => sent.has(r.rid) && (r.sent = true)));
       s.edit.forEach((r) => sent.has(r.rid) && (r.sent = true));
     });
@@ -1059,21 +1106,22 @@ function DictGridInner() {
   };
   const clearAll = () => {
     if (RO) return deny();
-    if (isBk) return;
+    if (isBk || sendP.current) return;
     const keep = clone(S);
     hidePaste();
     mutate((s) => {
       if (isEdit) s.edit = [];
       else s.rows = emptyRows();
     });
-    toast(isEdit ? '고치기 목록을 비웠습니다' : '작성 중인 행을 모두 지웠습니다', 'info', [{ label: '실행 취소', fn: () => setS(keep) }]);
+    toast(isEdit ? '고치기 목록을 비웠습니다' : '작성 중인 행을 모두 지웠습니다', 'info', [{ label: '실행 취소', fn: () => putS(keep) }]);
   };
   const restoreClear = () => {
     hidePaste();
     const keep = clone(S);
-    setS(freshState());
+    if (sendP.current) return;
+    putS(freshState());
     setRestored(0);
-    toast('이전에 쓰던 행을 비웠습니다', 'info', [{ label: '실행 취소', fn: () => setS(keep) }]);
+    toast('이전에 쓰던 행을 비웠습니다', 'info', [{ label: '실행 취소', fn: () => putS(keep) }]);
   };
 
   /* ---- 방식 · 탭 · 찾기 ---- */
@@ -1081,7 +1129,7 @@ function DictGridInner() {
     // 담기 · 반영이 서버 판정을 기다리는 중이면 끝난 뒤에 바꾼다 — 바구니 표가 담기 전 바구니로 열리지 않게(목업은 담기가 바로 끝난다)
     const wait = sendP.current;
     if (wait) return void wait.then(() => alive.current && setMode(m));
-    touch(false);
+    touch();
     const cur = SR.current;
     // 바구니를 읽다 만 상태(늦은 답을 버림)에서는 다시 누르면 다시 읽는다
     if (m === cur.mode && !(m === 'basket' && !cur.bk)) return;
@@ -1094,7 +1142,8 @@ function DictGridInner() {
   };
   const switchTab = (kk: GridKind) => {
     if (kk === S.tab) return;
-    mutate((s) => {
+    touch();
+    sysMutate((s) => {
       s.tab = kk;
     });
     if (isEdit) setQk(kk === 'entity-term' ? 'entity' : kk);
@@ -1124,13 +1173,13 @@ function DictGridInner() {
     // 넣을 목록은 누른 때의 것(바구니 표 / 고치기) — 응답이 늦어도 그 목록에 넣는다(TPG6F04-04 · 목업 955 ~ 966)
     const toBk = isBk;
     const g = gen.current;
-    const { added, bad } = await loadEdits(L);
+    const { added, bad } = await loadEdits(L, true);
     if (!alive.current) return;
     if (bad.length) toast(`고칠 수 없는 항목은 넣지 않았습니다: ${bad.join(', ')}`, 'info');
     const target = (s: GridState) => (toBk ? s.bk?.edit : s.edit);
     const fresh = added.filter((r) => !(target(SR.current) ?? []).some((e) => e.id === r.id));
     if (!fresh.length || !target(SR.current)) return;
-    mutate((s) => {
+    sysMutate((s) => {
       const E = target(s);
       if (!E) return;
       E.push(...fresh.filter((r) => !E.some((e) => e.id === r.id)));
@@ -1241,7 +1290,7 @@ function DictGridInner() {
               <Fragment key={j}>
                 <span className="wchip unk">{p.w} · 미등록</span>
                 {RO ? null : (
-                  <button type="button" className="btn sm ghost" data-addw={p.w}>
+                  <button type="button" className="btn sm ghost" data-addw={p.w} disabled={busy}>
                     <Icon name="plus" size={12} />단어 탭에 추가
                   </button>
                 )}
@@ -1310,22 +1359,22 @@ function DictGridInner() {
     if (RO) return null;
     if (r.sent)
       return (
-        <button type="button" className="btn sm ghost" data-act="unlock">
+        <button type="button" className="btn sm ghost" data-act="unlock" disabled={busy}>
           다시 고치기
         </button>
       );
     if (isEdit)
       return (
-        <button type="button" className="btn sm ghost u-w-28 u-p-0 u-jc-c" data-act="del" aria-label="목록에서 빼기" title="목록에서 빼기">
+        <button type="button" className="btn sm ghost u-w-28 u-p-0 u-jc-c" data-act="del" aria-label="목록에서 빼기" title="목록에서 빼기" disabled={busy}>
           <Icon name="x" size={14} />
         </button>
       );
     return (
       <>
-        <button type="button" className="btn sm ghost u-w-28 u-p-0 u-jc-c" data-act="dup" aria-label="행 복제" title="행 복제">
+        <button type="button" className="btn sm ghost u-w-28 u-p-0 u-jc-c" data-act="dup" aria-label="행 복제" title="행 복제" disabled={busy}>
           <Icon name="copy" size={14} />
         </button>
-        <button type="button" className="btn sm ghost u-w-28 u-p-0 u-jc-c" data-act="del" aria-label="행 삭제" title="행 삭제">
+        <button type="button" className="btn sm ghost u-w-28 u-p-0 u-jc-c" data-act="del" aria-label="행 삭제" title="행 삭제" disabled={busy}>
           <Icon name="x" size={14} />
         </button>
       </>
@@ -1336,7 +1385,7 @@ function DictGridInner() {
   const B = S.bk;
   const nN = B ? KINDS.reduce((n, kk) => n + B.rows[kk].filter((r) => r.bkey).length, 0) : 0;
   const nE = B ? B.edit.filter((r) => r.bkey).length : 0;
-  const dimProps = (dim: boolean, onAct: () => void, onDim: () => void = deny) => ({ 'aria-disabled': dim || undefined, onClick: () => (dim ? onDim() : onAct()) });
+  const dimProps = (dim: boolean, onAct: () => void, onDim: () => void = deny) => ({ 'aria-disabled': dim || undefined, disabled: busy, onClick: () => (dim ? onDim() : onAct()) });
   const KN = KIND_NAME[k];
   const eresAll = found?.L ?? [];
   const eres = eresAll.slice(0, CAPP);
@@ -1407,6 +1456,7 @@ function DictGridInner() {
                       key={v}
                       type="button"
                       data-v={v}
+                      disabled={busy}
                       className={B.view === v ? 'on' : ''}
                       aria-pressed={B.view === v}
                       onClick={() =>
@@ -1424,7 +1474,8 @@ function DictGridInner() {
                   className="btn sm"
                   type="button"
                   id="b-bk-reload"
-                  onClick={() => {
+                  {...dimProps(RO, () => {
+                    if (sendP.current) return;
                     hidePaste();
                     const keep = clone(B);
                     enterBasket(true, () =>
@@ -1438,7 +1489,7 @@ function DictGridInner() {
                         },
                       ]),
                     );
-                  }}
+                  })}
                 >
                   다시 불러오기
                 </button>
@@ -1625,14 +1676,16 @@ function DictGridInner() {
                       eres.map((d) => {
                         const ro = !(d.src === 'org' && isGridKind(d.kind));
                         const added = editList(S).some((r) => r.id === d.id);
+                        // 상세를 읽지 못함 — 고칠 수 있는지 알 수 없어 고를 수 없다(R1-07)
+                        const fail = !!found?.fail?.has(d.id);
                         return (
                           <tr key={d.id}>
                             <td className="ck">
                               <input
                                 type="checkbox"
                                 aria-label={`${d.name} 선택`}
-                                checked={added || picked.has(d.id)}
-                                disabled={added || RO || ro}
+                                checked={added || (!fail && picked.has(d.id))}
+                                disabled={added || RO || ro || fail}
                                 onChange={(e) =>
                                   setPicked((cur) => {
                                     const n = new Set(cur);
@@ -1652,6 +1705,13 @@ function DictGridInner() {
                               {ro ? (
                                 <>
                                   <span className="badge b-end">조회 전용</span> <span className="caption muted">{COMMON_RO}</span>
+                                </>
+                              ) : fail ? (
+                                <>
+                                  <span className="badge b-end">확인 실패</span> <span className="caption muted">고칠 수 있는지 확인하지 못했습니다</span>{' '}
+                                  <button type="button" className="btn sm ghost" aria-label={`${d.name} 다시 확인`} onClick={() => setRetry((n) => n + 1)}>
+                                    다시 확인
+                                  </button>
                                 </>
                               ) : added ? (
                                 <span className="badge b-info">추가됨</span>

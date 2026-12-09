@@ -431,8 +431,9 @@ describe('직접 등록 표 — 바구니 표', () => {
     expect(rowFromItem(items[0]!)).toMatchObject({ bkey: 'a', v: { cls: '코드', ty: 'C', len: '3', allow: 'A, B', sec: '개인정보', scope: '공통' } });
     expect(rowFromItem(items[0]!)!.v.name).toBeUndefined();
     expect(rowFromItem(items[1]!)!.v).toMatchObject({ name: '제출', abbr: 'SBMT', fmt: 'Y', scope: 'HR', eng: 'Submit' });
-    // [TPG6F04-03] 바구니에 적힌 용어 약어는 자동 채움이 덮지 않는다
-    expect(rowFromItem(items[4]!)).toMatchObject({ an: '제출일자', abbrT: true, v: { dom: '연월일C8' } });
+    // [TPG6F04-03][TPG6F04-R1-10] 바구니에 적힌 용어 약어 — 불러올 때 값을 적어 둔다(손대지 않으면 그대로, 따라갈지는 autoAbbr)
+    expect(rowFromItem(items[4]!)).toMatchObject({ an: '제출일자', ld: { name: '제출일자', abbr: 'SBMT_DT' }, v: { dom: '연월일C8' } });
+    expect(rowFromItem(items[4]!)!.abbrT).toBeUndefined();
     expect(rowFromItem({ key: 'h', kind: 'domain', op: 'add', name: '자유이름', abbr: '' })!.v.cls).toBe('자유이름');
     expect(rowFromItem({ key: 'i', kind: 'domain', op: 'add', name: '', abbr: '', vals: { cls: '금액', dataType: 'N', len: '15', scale: '2' } })!.v).toMatchObject({ cls: '금액', ty: 'N', len: '15', sc: '2' });
     expect(rowFromItem(items[2]!)).toBeNull();
