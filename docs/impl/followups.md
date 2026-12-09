@@ -791,6 +791,7 @@
 | F-783 | 높음 | G6F27 보고 — 시험은 목업대로, 화면이 다름(FE 묶음): g6b06 413 지움 토스트에 ‘— 지운 항목에서 되살릴 수 있습니다’ · [지운 항목 보기] 없음(model.html 3182) · g6b02 108b 표 보기에서 #b-sys 처리가 표 보기를 닫지 않음(model.html 2681 closeGrid) · g6b07-b 515 되살리기 토스트에 [실행 취소] 없음(model.html 2477 · WorkPanel.tsx 99) · ddl-ms login-018 #ver ‘v1 · 작업 중’ ↔ 목업 ‘v1 작업 중’(model.html 2803) · PH-R04 기본값 칸 aria-invalid 없음(1067). 514는 F-756 · F-529, 249는 F-757 | T-P2-G6F27 | G6 1회차 결과 보고 배정(FE) |
 | F-784 | 중간 | G6F27 보고 — 목업 syncUk(model.html 2935) pkOnly가 PK 없는 자식에도 참이라 목업 그대로면 ‘1:1 보장 UK’가 붙지 않음(목업 결함 의심) — g6b03 194 | T-P2-G6F27 | UX 확인(P3) |
 | F-785 | 중간 | G6F27 리뷰 04 · 07 — 406 흐린 클릭 뒤 메뉴 유지 · 항목 초점 단언 없음(model-g6b06 665 · app.js 3396 · model.html 3196) · login-018 · SC-31 준비가 ERP 코드 있을 때만 처리, 다른 코드가 같은 이름이면 고정 이름 POST 충돌(ddl-ms-g6b15 313 · req-g6b16-b 81) | T-P2-G6F27 | P3 |
-| F-786 | [속도] 높음 | 조정자 G4(G6F27 병합 뒤) — 전체 vitest 부하에서 web 시험 2건 흔들림: model-grid-page [TPG6F26-05] 재조회 상한(실제 시간 기대) · login [BH-login-010]. 파일 단위 재실행 1회 또 실패 · 그다음 통과, 단독 통과. G6 관문 불안정 원인 | 조정자 G4 | T-P2-G6F30(G6 1회차 전) |
+| F-786 | [속도] 높음 | 조정자 G4(G6F27 병합 뒤) — 전체 vitest 부하에서 web 시험 2건 흔들림: model-grid-page [TPG6F26-05] 재조회 상한(실제 시간 기대) · login [BH-login-010]. 파일 단위 재실행 1회 또 실패 · 그다음 통과, 단독 통과. G6 관문 불안정 원인 | 조정자 G4 | T-P2-G6F30(G6 1회차 전) — 닫음(G6F30 병합) |
 | F-787 | 중간 | G6F29 보고 — 준수율 ‘미준수 n’ 바로가기(firstBad)가 미준수 속성 있는 엔터티만 찾음 → 엔터티만 미준수(MD-54)이면 ‘미준수 항목이 없습니다’ | T-P2-G6F29 | P3 |
 | F-788 | 중간 | G6F29 보고 — complianceOf 테이블명 ≠ 엔터티 용어 물리명 판정은 entityTerms를 줄 때만, 지금 API · 화면이 사전을 넘기지 않아 연결 여부만 봄 | T-P2-G6F29 | P3 |
+| F-789 | 중간 | G6F30 리뷰 [TPG6F30-01] model-grid-page 365 — cleanup() 예외 · runOnlyPendingTimersAsync 거부 시 vi.useRealTimers()에 닿지 않아 뒤 시험에 가짜 시계가 남을 수 있음 → 안쪽 try/finally에서 실제 시계 복귀 | T-P2-G6F30 | P3 |
