@@ -3,6 +3,7 @@
 먼저 읽기: 작업 지시서 docs/impl/specs/T-P2-G6B13.md, 장부 D:/project/DBModeler/docs/impl/g6b-ledger.md(G6B13 행 — ‘BH-dict-grid-080 · 084’ 결정 행), 목업 docs/ux/mockups/dict-grid.html 905 ~ 920 · assets/app.js 3725 ~ 3740(목업 = 사양).
 작업: T-P2-G6B13 수정 2 — 같은 worktree · 브랜치(Jake0415/t-p2-g6b13, 마지막 ca12fa5)에서 이어서. **도구 작업이라 이번이 마지막 회차**(속도 규칙 2).
 모델 · effort: claude-opus-5-5 · medium (수정 2)
+> 새 세션이다 — 이미 있는 worktree · 브랜치에서 이어서 한다. 먼저 docs/impl/roles/_common.md · docs/impl/roles/qa.md를 읽는다. worktree-env.ps1을 다시 돌리지 않는다 · db:up · npm install 금지. 명령은 한 줄짜리 단순 명령만, 파일 수정은 Edit/Write 도구로.
 ## 먼저
 - `git merge --no-edit main`으로 main을 받는다(직접 등록 화면 수정 G6F04가 들어와 있다). 충돌이 나면 멈추고 조정자에게 묻는다.
 ## 조정자 판정 — 시험 2건을 목업에 맞게 고친다(화면은 고치지 않는다)
