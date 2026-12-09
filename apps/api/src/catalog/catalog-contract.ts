@@ -670,6 +670,50 @@ export const CATALOG_SCHEMAS = {
         }
       }
     }
+  },
+  "ModelerCandidate": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "name",
+      "org"
+    ],
+    "description": "담당 모델러 후보 한 명(@neodb/domain ModelerCandidate) — 최소 칸만",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "org": {
+        "type": "string",
+        "description": "소속 — 없으면 빈 문자열(목업 `u.org || ''`)"
+      }
+    }
+  },
+  "ModelerCandidateList": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "items",
+      "truncated"
+    ],
+    "description": "areasListModelerCandidates 응답(@neodb/domain ModelerCandidateList)",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/ModelerCandidate"
+        },
+        "maxItems": 500
+      },
+      "truncated": {
+        "type": "boolean",
+        "description": "후보가 500명(MODELER_CANDIDATES_MAX)보다 많아 앞 500명만 실었다"
+      }
+    }
   }
 } as const;
 
@@ -821,6 +865,21 @@ export const CATALOG_OPS = {
   "areasGet": {
     "summary": "업무 영역 상세 + 현재 모델 버전(확정 안 된 버전, 없으면 마지막 확정 버전)",
     "description": "직접 조회 범위 판정(model.view · 15-rbac · 29-rbac-r2 R-11 · 설계 §13.2 · 05 §1, rules.lookupDenyCode): 대상(업무 영역)이 없어도 먼저 권한을 본다 — 판정 순서 ① 역할 없음 · 중지 · 기한은 403 FORBIDDEN → ② 대상 코드가 계정 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음) → ③ 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND(범위 안 대상의 존재는 이미 볼 수 있는 정보). 없는 영역은 소속 시스템을 알 수 없어 담당 시스템 범위 계정에게는 범위 밖(403 FORBIDDEN_SCOPE)이다.",
+    "params": {
+      "areaId": {
+        "name": "areaId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    }
+  },
+  "areasListModelerCandidates": {
+    "summary": "업무 영역 담당 모델러 후보(F-737 — 영역 정보 바꾸기 #ae-owner)",
+    "description": "목업 system.html 196 ~ 197줄(영역 ⋯ → 이름 · 설명 · 담당 바꾸기 모달의 ‘담당 모델러’ 고르기): 후보 = 그 영역 시스템을 **편집할 수 있는** 계정 — 서버가 판정한다. 후보 조건: 사용 중지(stopped) 아님 · 사용 기한(until)이 오늘 이전이 아님(@neodb/rules expired 거짓) · @neodb/rules canUser(model.edit, { system: 영역 시스템 코드 }) 참(권한 표 model.edit + 담당 범위 — 담당 시스템에 그 코드 또는 ‘전체’). 잠김(로그인 잠금)은 포함한다(참조자 후보와 같음). 정렬 = 이름순(같으면 id순), 앞 500명(@neodb/domain MODELER_CANDIDATES_MAX — 참조자 후보 CC_CANDIDATES_MAX와 같은 값, 검색어 없음: 목업이 고르기 목록 하나). 500명을 넘으면 앞 500명 + truncated true(화면은 ‘후보가 많아 일부만 보입니다’ 같은 안내 — 문구는 FE). 칸은 id · name · org(소속 — 목업 옵션 ‘이름 · 소속’, 없으면 빈 문자열)만 — 이메일 · 전화 · 상태 · 역할 · 담당 시스템 없음(최소 공개). 후보가 없으면 items 빈 배열(화면은 ‘(정하지 않음)’만 — 무담당 경고는 Area.noEditor와 같은 뜻). 지금 화면이 쓰는 참조자 후보(modelVersionsListCcCandidates · cc-candidates — model.submit, 범위만 거르고 model.edit · 기한을 보지 않음)는 그대로 두고, 담당 모델러 고르기는 이 operation으로 옮긴다. 권한: x-perm area.info(업무 영역 이름 · 설명 · 담당 바꾸기 — 이 목록을 쓰는 areasUpdateInfo와 같은 권한 id). 대상 판정은 areasGet과 같은 순서(@neodb/rules lookupDenyCode(area.info, { system: 영역 시스템 코드 }, 존재 여부) — 대상이 없어도 먼저 권한을 본다): ① 역할(area.info = modeler · admin) 없음 · 중지 · 기한은 403 FORBIDDEN → ② 영역 시스템이 계정 담당 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음 — 없는 영역은 소속 시스템을 알 수 없어 담당 시스템 범위 계정에게는 범위 밖이다) → ③ 범위 안(담당 시스템에 그 코드 또는 ‘전체’)인데 없으면 404 NOT_FOUND. 예외: area.info는 PERMS adminAll이라 Admin 역할은 담당 시스템과 상관없이 전체 범위 — Admin에게는 범위 밖 403 FORBIDDEN_SCOPE가 없고 없는 영역은 404 NOT_FOUND. 저장(areasUpdateInfo owner)은 서버가 같은 조건으로 다시 판정한다. 구현: 뒤 BE 작업.",
     "params": {
       "areaId": {
         "name": "areaId",

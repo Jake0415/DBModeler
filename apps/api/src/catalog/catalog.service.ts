@@ -1,13 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm';
 import { insertAudit, schema, workOfRow, type DbTx, type WorkRow } from '@neodb/db';
-import { ROLE_NAME, type Actor, type AuditValues, type Dbms, type LogicalType, type ModelVersionState, type NamingTemplate, type Role, type TypeMap, type WorkReviewStep, type WorkState } from '@neodb/domain';
+import { ROLE_NAME, type Actor, type ModelerCandidateList, type AuditValues, type Dbms, type LogicalType, type ModelVersionState, type NamingTemplate, type Role, type TypeMap, type WorkReviewStep, type WorkState } from '@neodb/domain';
 import { canUser, defaultTypeMap, defaultTypeRules, denyCodeOf, lookupDenyCode, namingPreview, permOf, typeFits, typeRulesError, visibleSystems, type NamingSample, type PermId, type RulesCtx } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { loadRulesCtx } from '../approvals/approvals.sql.js';
 import { areaWorkFields } from '../model-versions/area-work.sql.js';
+import { isModelerCandidate, modelerCandidatesOf } from './modeler-candidates.js';
 import {
   areaIdOrNull, badFormat, encodeCursor, parseAreaCreate, parseAreaUpdate, parseIfMatch, parseListQuery, parseNamingPreview, parseSystemCreate,
   parseSystemUpdate, parseTypeMapUpdate, systemCodeOrNull, type ListQuery,
@@ -357,6 +358,17 @@ export class CatalogService {
     return this.findArea(this.db, actor, a.id);
   }
 
+  /**
+   * 담당 모델러 후보(areasListModelerCandidates · F-737) — 대상 판정은 areasGet과 같은 순서(lookupDenyCode(area.info) — 역할 없음 · 중지 · 기한 403,
+   * 범위 밖 403 FORBIDDEN_SCOPE, 범위 안 없음 404, Admin은 adminAll로 전체 범위). 후보 = modelerCandidatesOf(사용자 전체, 영역 시스템).
+   */
+  async modelerCandidates(actor: Actor, rawId: string): Promise<ModelerCandidateList> {
+    const a = await this.areaGate(actor, 'area.info', rawId, '담당 모델러 후보 조회');
+    const { ctx, users } = await loadRulesCtx(this.db);
+    const orgs = new Map((await this.db.select({ id: U.id, org: U.org }).from(U)).map((r) => [r.id, r.org]));
+    return modelerCandidatesOf(ctx, [...users.values()].map((u) => ({ ...u, org: orgs.get(u.id) ?? '' })), a.systemCode);
+  }
+
   private async findArea(db: Db | DbTx, actor: Actor, id: string): Promise<AreaDto> {
     const [r] = await db.select(AREA_COLS).from(AREA).where(and(eq(AREA.id, id), isNull(AREA.deletedAt)));
     if (!r) throw notFound();
@@ -377,11 +389,11 @@ export class CatalogService {
     });
   }
 
-  /** 담당 자격(목업 BH-system-027 ‘이 시스템을 편집할 수 있는 사용자’) — canUser(model.edit, 그 시스템). 아니면 400 field owner */
+  /** 담당 자격(목업 BH-system-027 ‘이 시스템을 편집할 수 있는 사용자’) — 후보 API와 같은 판정(isModelerCandidate — 중지 · 기한 · model.edit · 담당 범위, F-737). 아니면 400 field owner */
   private async assertOwner(tx: DbTx, owner: string | null, system: string) {
     if (owner === null) return;
     const u = await loadActor(tx, owner);
-    if (!u || !canUser(this.ctx(), u, 'model.edit', { system })) throw badFormat('owner', '이 시스템을 편집할 수 있는 사용자만 담당으로 정할 수 있습니다');
+    if (!isModelerCandidate(this.ctx(), u ?? undefined, system)) throw badFormat('owner', '이 시스템을 편집할 수 있는 사용자만 담당으로 정할 수 있습니다');
   }
 
   /** 멱등 키 재생 · 차지 전 대상 범위 검사(TP2011-01) — createArea 첫 단계와 같은 판정(범위 밖 403 FORBIDDEN_SCOPE · 범위 안 없음 404) */

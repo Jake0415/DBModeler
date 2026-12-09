@@ -135,6 +135,16 @@ export class AreasController {
   }
 
   @Can('area.info')
+  @Errors('FORBIDDEN_SCOPE', 'NOT_FOUND', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['areas'], summary: OPS.areasListModelerCandidates.summary, description: OPS.areasListModelerCandidates.description })
+  @ApiParam(OPS.areasListModelerCandidates.params.areaId)
+  @ApiOkResponse({ description: '후보 목록', schema: ref('ModelerCandidateList') })
+  @Get('areas/:areaId/modeler-candidates')
+  listModelerCandidates(@CurrentActor() me: Actor, @Param('areaId') areaId: string) {
+    return this.svc.modelerCandidates(me, areaId);
+  }
+
+  @Can('area.info')
   @Errors('FORBIDDEN_STALE_PERMISSION', 'FORBIDDEN_SCOPE', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'NOT_FOUND', 'CONFLICT_STALE_REVISION', 'CONFLICT_DUPLICATE', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
   @ApiOperation({ tags: ['areas'], summary: OPS.areasUpdateInfo.summary })
   @ApiParam(OPS.areasUpdateInfo.params.areaId)

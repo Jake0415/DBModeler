@@ -545,4 +545,92 @@ describe('통합: catalog API(T-P2-404)', () => {
       expect((await createArea('ERP', '빈담당2', 'tadm', { owner: '' })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'owner' });
     });
   });
+
+  describe('T-P2-G6F23 — 담당 모델러 후보(areasListModelerCandidates · F-737)', () => {
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    let erpArea = '';
+    let rqArea = '';
+    beforeAll(async () => {
+      // 이 절 전용 계정 — 앞 절(잠금 뒤 재검사)이 tmod · tmodin 역할을 회수했을 수 있어 새로 만든다
+      await mk('mcmod', { roles: ['modeler'], systems: ['ERP'] });
+      await mk('mcorg', { roles: ['modeler'], systems: ['ERP'] });
+      await pg.db.update(schema.users).set({ org: '데이터팀' }).where(eq(schema.users.id, 'mcorg'));
+      await mk('mcbiz', { roles: ['biz'], systems: ['ERP'] });
+      await mk('mcall', { roles: ['modeler'], systems: ['전체'] });
+      await mk('mcexp', { roles: ['modeler'], systems: ['ERP'], kind: 'out' });
+      await pg.db.update(schema.users).set({ until: yesterday }).where(eq(schema.users.id, 'mcexp'));
+      await mk('mcstop', { roles: ['modeler'], systems: ['ERP'] });
+      await pg.db.update(schema.users).set({ status: 'stopped' }).where(eq(schema.users.id, 'mcstop'));
+      await mk('mclock', { roles: ['modeler'], systems: ['ERP'] });
+      await pg.db.update(schema.users).set({ status: 'locked' }).where(eq(schema.users.id, 'mclock'));
+      await mk('mcrq', { roles: ['modeler'], systems: ['RQMS'] });
+      const r = await api.login('mcmod', PW);
+      ck.mcmod = r.cookie!;
+      erpArea = (await createArea('ERP', '후보영역', 'tadm')).body.id as string;
+      rqArea = (await createArea('RQMS', '후보영역RQ', 'tadm')).body.id as string;
+    });
+    const list = (who: string, areaId: string) => req('GET', `/areas/${areaId}/modeler-candidates`, { who });
+
+    it('[F-737] 후보 = model.edit · 담당 범위 · 사용 중 · 기한 안(잠김 포함) — 권한 없음 · 범위 밖 · 중지 · 기한 지남 제외, 칸 id · name · org만', async () => {
+      const r = await list('mcmod', erpArea);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const items = r.body.items as Array<Record<string, unknown>>;
+      const ids = items.map((x) => x.id);
+      for (const id of ['mcmod', 'mcorg', 'mcbiz', 'mcall', 'mclock']) expect(ids, id).toContain(id);
+      for (const id of ['mcexp', 'mcstop', 'mcrq', 'tda', 'tadm', 'town', 'taud', 'tview']) expect(ids, id).not.toContain(id);
+      expect(items.find((x) => x.id === 'mcorg')).toEqual({ id: 'mcorg', name: '시험 mcorg', org: '데이터팀' });
+      for (const x of items) expect(Object.keys(x).sort()).toEqual(['id', 'name', 'org']);
+      const names = items.map((x) => `${String(x.name)}\u0000${String(x.id)}`);
+      expect(names).toEqual([...items].sort((a, b) => String(a.name).localeCompare(String(b.name), 'ko') || (String(a.id) < String(b.id) ? -1 : 1)).map((x) => `${String(x.name)}\u0000${String(x.id)}`));
+      expect(r.body.truncated).toBe(false);
+      // Admin(area.info adminAll)도 200 — 같은 목록
+      const adm = await list('tadm', erpArea);
+      expect(adm.status).toBe(200);
+      expect((adm.body.items as Array<{ id: string }>).map((x) => x.id)).toEqual(ids);
+    });
+
+    it('[F-737] 권한 — 역할 없음 403 FORBIDDEN · 범위 밖(있음 · 없음 모두) 403 FORBIDDEN_SCOPE · Admin 없는 영역 404 · 미로그인 401', async () => {
+      expect((await list('tda', erpArea)).body).toMatchObject({ code: 'FORBIDDEN' });
+      expect((await list('tview', erpArea)).body).toMatchObject({ code: 'FORBIDDEN' });
+      expect((await list('tbiz', erpArea)).body).toMatchObject({ code: 'FORBIDDEN' });
+      const out = await list('mcmod', rqArea);
+      expect(out.status).toBe(403);
+      expect(out.body).toMatchObject({ code: 'FORBIDDEN_SCOPE' });
+      const ghost = '00000000-0000-4000-8000-000000000000';
+      expect((await list('mcmod', ghost)).body).toMatchObject({ code: 'FORBIDDEN_SCOPE' });
+      const adm404 = await list('tadm', ghost);
+      expect(adm404.status).toBe(404);
+      expect(adm404.body).toMatchObject({ code: 'NOT_FOUND' });
+      expect((await list('tadm', rqArea)).status).toBe(200);
+      expect((await req('GET', `/areas/${erpArea}/modeler-candidates`)).status).toBe(401);
+    });
+
+    it('[F-737] 담당 저장(areasUpdateInfo owner)도 같은 후보 조건 — 기한 지남 · 중지 · 범위 밖은 400 VALIDATION_FORMAT field owner, 후보는 200', async () => {
+      for (const owner of ['mcexp', 'mcstop', 'mcrq']) {
+        const bad = await req('PATCH', `/areas/${erpArea}`, { who: 'mcmod', ifMatch: 1, body: { owner } });
+        expect(bad.status, owner).toBe(400);
+        expect(bad.body, owner).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'owner' });
+      }
+      const ok = await req('PATCH', `/areas/${erpArea}`, { who: 'mcmod', ifMatch: 1, body: { owner: 'mclock' } });
+      expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+      expect(ok.body).toMatchObject({ owner: 'mclock', rev: 2 });
+    });
+
+    it('[F-737] 500명을 넘으면 앞 500명(이름순) + truncated true', async () => {
+      await createSystem('BIG', { name: '큰시스템' });
+      const big = (await createArea('BIG', '큰영역', 'tadm')).body.id as string;
+      const n = 501;
+      const ids = Array.from({ length: n }, (_, i) => `big${String(i).padStart(4, '0')}`);
+      await pg.owner.db.insert(schema.users).values(ids.map((id) => ({ id, name: `큰모델러${id}`, mail: `${id}@example.test` })));
+      await pg.owner.db.insert(schema.userRoles).values(ids.map((userId) => ({ userId, role: 'modeler' as const })));
+      await pg.owner.db.insert(US).values(ids.map((userId) => ({ userId, systemCode: 'BIG' })));
+      const r = await list('tadm', big);
+      expect(r.status).toBe(200);
+      const items = r.body.items as Array<{ id: string }>;
+      expect(items).toHaveLength(500);
+      expect(r.body.truncated).toBe(true);
+      expect(items.filter((x) => x.id.startsWith('big')).at(-1)!.id < 'big0500').toBe(true);
+      expect(items.map((x) => x.id)).not.toContain('big0500');
+    });
+  });
 });
