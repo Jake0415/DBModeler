@@ -124,7 +124,7 @@ describe('주소 · 머리(SC-31)', () => {
     await ready();
     expect($('h1')!.textContent).toBe('인사관리');
     expect(document.title).toBe('모델 · 인사관리 · NeoDB');
-    expect($('#ver')!.textContent).toBe('v3 작업 중');
+    expect($('#ver')!.textContent).toBe('v3 · 작업 중');
     expect($('#ver')!.title).toBe('v2 확정본 기준');
     expect($('#crumb-sys')!.getAttribute('href')).toBe('/system?system=ERP');
     const anav = $('.anav')!;

@@ -238,7 +238,7 @@ describe('/model 화면에 꽂음(S-25 ① ④)', () => {
   });
   it('[BH-model-057][D-070][R-17] model.submit 역할이 없는 업무 담당자(tbiz) — #confirm-btn 흐리게 + 이유(목업 493줄 viewOnly)', async () => {
     await open('/model?area=a1', 'tbiz');
-    await waitFor(() => expect($('#ver')?.textContent).toBe('v3 작업 중'));
+    await waitFor(() => expect($('#ver')?.textContent).toBe('v3 · 작업 중'));
     // 버전 목록을 읽은 뒤에도 없다
     await waitFor(() => expect(screen.queryByRole('button', { name: '더 보기' })).not.toBeNull());
     await waitFor(() => expect($('#confirm-btn')?.getAttribute('aria-disabled')).toBe('true'));

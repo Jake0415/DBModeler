@@ -12,6 +12,7 @@ import { useHold } from './registry';
 import { ConfirmButton, ConfirmMoreItems } from '../model-confirm/ConfirmButton';
 import { SnapBadge } from '../model-confirm/SnapBanner';
 import type { ConfirmCtl } from '../model-confirm/useConfirmCtl';
+import type { WorkBtn } from './workRules';
 
 /** 더 보기의 작업본 기록 · 지운 항목 · 가져오기 취소(T-P2-406r — 목업 #mi-work · #mi-trash · #mi-impundo 31 ~ 33 · drawMore 2453). null = 숨김 */
 export interface WorkMenu {
@@ -20,10 +21,20 @@ export interface WorkMenu {
   impundo: { label: string; why: string | null; fn(): void } | null;
 }
 
-export function ModelHead({ me, area, system, state, access, onRetry, confirm, work, copyTail }: { me: Me; area: Area; system: System; state: SessionState; access: EditAccess; onRetry(): void; confirm?: ConfirmCtl; work?: WorkMenu; copyTail?: boolean }) {
+/** 작성 상태(FB-3 — T-P2-G6F12c): 작업 버전 머리 배지 ‘v<n> · <작성 상태>’(workRules.workBadge) · #work-done(workButton). null = 잠금 배지 · 버튼 없음 */
+export interface WorkHead {
+  badge: { text: string; cls: string; title: string } | null;
+  btn: (WorkBtn & { onClick(): void }) | null;
+}
+
+export function ModelHead({ me, area, system, state, access, onRetry, confirm, work, copyTail, workHead }: { me: Me; area: Area; system: System; state: SessionState; access: EditAccess; onRetry(): void; confirm?: ConfirmCtl; work?: WorkMenu; copyTail?: boolean; workHead?: WorkHead }) {
   // 서버 state 알림으로 검토 중 · 확정이 되면(BH-model-028 · 033 · 037) 배지 · 머리를 그 상태로 — 못 저장한 편집이 있으면 머리는 그 이유(저장 안 됨 · 버전 잠김)
   const lockedAs = state.lock?.reason === 'review' || state.lock?.reason === 'confirmed' ? state.lock.reason : null;
-  const badge = verBadge(lockedAs ? { ...area.version, state: lockedAs } : area.version);
+  const lockBadge = verBadge(lockedAs ? { ...area.version, state: lockedAs } : area.version);
+  // 작업 버전이면 작성 상태를 한 배지로(목업 drawWorkBar) — 결재 중 · 확정(세션 잠금 포함)은 잠금 배지가 우선
+  const wb = !lockedAs ? (workHead?.badge ?? null) : null;
+  const badge = wb ? { text: wb.text, title: wb.title } : lockBadge;
+  const wbtn = !lockedAs ? (workHead?.btn ?? null) : null;
   const ro =
     lockedAs && state.save.kind !== 'err' && state.save.kind !== 'kept'
       ? { ver: area.version.ver, state: lockedAs, tip: null }
@@ -46,7 +57,7 @@ export function ModelHead({ me, area, system, state, access, onRetry, confirm, w
         <b>{area.name}</b>
       </h1>
       <AreaNav area={area} here="model" snap={null} />
-      <span className="badge mono" id="ver" title={badge.title}>
+      <span className={`badge mono${wb?.cls ? ` ${wb.cls}` : ''}`} id="ver" title={badge.title}>
         {confirm ? <SnapBadge ctl={confirm} fallback={badge.text} /> : badge.text}
       </span>
       <span className={`savest${save.dot === 'err' ? ' err' : save.dot === 'kept' ? ' kept' : ''}`} id="savest" aria-live="polite" title={save.title} data-state={save.dot}>
@@ -116,6 +127,24 @@ export function ModelHead({ me, area, system, state, access, onRetry, confirm, w
             </>
           )}
         </DropMenu>
+        {wbtn && (
+          <button
+            type="button"
+            className={`btn${wbtn.why ? ' disabled' : ''}`}
+            id="work-done"
+            data-st={wbtn.st}
+            title={wbtn.why ?? wbtn.title}
+            {...(wbtn.why ? { 'aria-disabled': true, 'aria-describedby': 'work-done-why' } : {})}
+            onClick={wbtn.onClick}
+          >
+            {wbtn.text}
+          </button>
+        )}
+        {wbtn?.why && (
+          <span className="sr-only" id="work-done-why">
+            {wbtn.why}
+          </span>
+        )}
         {confirm && <ConfirmButton ctl={confirm} />}
       </div>
     </div>
