@@ -797,6 +797,39 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     }
   });
 
+  it('[BH-standardize-015][F-740][TPG6F19-R1-01] 연결 판정은 시스템 DBMS로(투영과 같게) — PostgreSQL 시스템의 물리명 ROWID 속성(Oracle 예약어)도 진행 중 신청에 연결되면 doc 있음', async () => {
+    const r0 = await req('POST', '/systems/RQMS/areas', { who: 'tadm', body: { name: '표준시험PG' } });
+    expect(r0.status, JSON.stringify(r0.body)).toBe(201);
+    const a = r0.body.id as string;
+    await edit(a, (doc) => {
+      initDoc(doc, { systemCode: 'RQMS', area: a, ver: 1 });
+      addEntity(doc, { id: 'p1', name: '배송', phys: 'TB_DLV', desc: '배송', attrs: [A('p5', '배송고객', 'ROWID')] });
+      setAttrStd(doc, 'p1', 'p5', { s: 'req', reqDoc: 'DOC-PG' });
+    });
+    const seq = await maxSeq(a);
+    const gens = await readJudgeGens(pg.owner.db);
+    await pg.owner.db.transaction((tx) => writeJudgeRows(tx, { areaId: a, ver: 1, srcKind: 'work', srcSeq: seq, snapHash: null, gens, rulesVer: JUDGE_RULES_VER, counts: { req: 1, total: 1 } }, {
+      attrs: [{ itemId: 'p5', entId: 'p1', name: '배송고객', phys: 'ROWID', t: 'V', len: 10, scale: null, domainId: null, termId: null, st: 'req', code: 'T-WAIT', reason: null, cand: null, s: 'req', gone: false, xt: null }],
+      entities: [{ itemId: 'p1', systemCode: 'RQMS', name: '배송', phys: 'TB_DLV', termId: null, st: null, code: null, reason: null }],
+    }, [], 'full'));
+    await pg.owner.db.transaction(async (tx) => {
+      await tx.insert(schema.documents).values({ id: 'DOC-PG', type: 'dict', step: 'da', line: ['da'], req: 'tmod', key: 'DOC-PG', why: '용어 신청' } as never);
+      await tx.insert(schema.docItems).values({ docId: 'DOC-PG', key: 'DOC-PG-1', seq: 1, kind: 'term', op: 'add', name: '배송고객', abbr: 'X' } as never);
+      await tx.insert(schema.userSystems).values({ userId: 'tmod', systemCode: 'RQMS' });
+    });
+    try {
+      const r = await list('tmod', a);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const p5 = rows(r).find((x) => x.itemId === 'p5')!;
+      expect(p5.actions).toEqual([]);
+      expect(p5.doc).toBe('DOC-PG');
+    } finally {
+      await pg.owner.db.delete(schema.userSystems).where(and(eq(schema.userSystems.userId, 'tmod'), eq(schema.userSystems.systemCode, 'RQMS')));
+      await pg.owner.db.delete(schema.docItems).where(eq(schema.docItems.docId, 'DOC-PG'));
+      await pg.owner.db.delete(schema.documents).where(eq(schema.documents.id, 'DOC-PG'));
+    }
+  });
+
   it('[BH-standardize-068][F-740] 신청 문서가 완료된 행(T-DONE) — 미리보기 apply_term은 막지 않고 용어 값 · 표준 · 연결 문서 지움(목업 standardize.html 467 ~ 480)', async () => {
     const a = await stdArea();
     await pg.owner.db.transaction(async (tx) => {

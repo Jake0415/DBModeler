@@ -131,7 +131,7 @@ export class StdAlignService {
     const reqDocOf = (i: (typeof items)[number]) => (i.kind === 'entity' ? model.extra?.entities?.[i.itemId]?.reqDoc : model.extra?.attrs?.[i.itemId]?.reqDoc) || null;
     const linkedAll = items.filter((i) => i.st === 'req' && !i.actions.includes('wait_term') && reqDocOf(i));
     // 그 문서가 행과 같은 이름 · 종류의 반려 안 된 추가 항목을 품어야 연결(D-057 §2 — rules stdJudge 연결 판정 그대로, TPG6F19-03)
-    const isLinked = await this.liveLinks(model, linkedAll.filter((i) => i.kind === 'entity').map((i) => i.itemId), linkedAll.filter((i) => i.kind !== 'entity').map((i) => i.itemId));
+    const isLinked = await this.liveLinks(model, dbmsKey(await systemDbms(this.db, area.systemCode)),linkedAll.filter((i) => i.kind === 'entity').map((i) => i.itemId), linkedAll.filter((i) => i.kind !== 'entity').map((i) => i.itemId));
     const linked = linkedAll.filter((i) => isLinked.has(`${i.kind === 'entity' ? 'e' : 'a'}:${i.itemId}`));
     const live = await liveVisibleDocs(this.db, actor, linked.map((i) => reqDocOf(i)!));
     const linkedIds = new Set(linked.map((i) => `${i.kind}:${i.itemId}`));
@@ -150,14 +150,15 @@ export class StdAlignService {
   /**
    * 신청 연결이 진행 중으로 확인되는 행(키 `e:<엔터티 id>` · `a:<속성 id>`) — rules stdJudge의 연결 판정(linkState — D-057 §2)을 그대로 거친다:
    * 연결 문서(reqDoc)에 행과 같은 이름 · 종류(엔터티 = entity-term, 속성 = term)의 추가 항목이 있고 모두 반려가 아니며 문서가 진행 중이면 T-WAIT.
+   * 시스템 DBMS는 투영(worker judge context)과 같게 넘긴다(TPG6F19-R1-01 — 빠지면 Oracle 예약어 검사로 P-RULE이 되어 연결이 빠짐).
    * 사전 단어 · 열린 신청은 비워서 넘긴다 — 연결이 아닌 T-WAIT(같은 이름의 다른 신청)가 섞이지 않게. 대상 행이 든 엔터티만 판정한다.
    */
-  private async liveLinks(model: ModelCheckModel, entIds: readonly string[], attrIds: readonly string[]): Promise<Set<string>> {
+  private async liveLinks(model: ModelCheckModel, dbms: Dbms, entIds: readonly string[], attrIds: readonly string[]): Promise<Set<string>> {
     if (!entIds.length && !attrIds.length) return new Set();
     const es = new Set(entIds), as = new Set(attrIds);
     const sub = { ...model, entities: model.entities.filter((e) => es.has(e.id) || e.attrs.some((a) => as.has(a.id))) } as ModelCheckModel;
     const { docs } = await judgeInput(this.db, sub);
-    const rows = stdJudge(sub, { entries: [], open: [] }, { policy: this.policy(), docs });
+    const rows = stdJudge(sub, { entries: [], open: [] }, { policy: this.policy(), dbms, docs });
     return new Set(rows.filter((r) => r.code === 'T-WAIT').map((r) => (r.entRow ? `e:${r.e}` : `a:${r.ai}`)));
   }
 
