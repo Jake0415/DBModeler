@@ -1,0 +1,11 @@
+치명 1 · 높음 1 · 중간 0 · 낮음 0
+
+T-P2-G6F26 재리뷰 1 · `be12fd58` → `64cc4388` · outcome `failed`
+
+- **[TPG6F26-R1-01] 치명 · 01 안 고쳐짐.** 새 투영은 브라우저와 Node에서 같은 순수 JS 함수로 `sha256Hex(JSON).slice(0, 32)`를 계산합니다. 하지만 `be12fd58`이 저장한 JSON 원문 `sig`가 DB에 남아 있으면 API가 그대로 반환합니다. F-740에 따라 `doc`에서 열람 불가 문서 ID를 걸러도 `sig`에 ID가 남습니다. 다른 응답 필드는 정적 검토에서 별도 노출 경로를 찾지 못했습니다. API에서 새 형식의 `sig`만 내보내고, 기존 형식이 저장된 행의 응답도 검증해야 합니다. [지문 계산](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f26/packages/rules/src/judge-sig.ts:26) · [API 직렬화](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f26/apps/api/src/std-align/std-align-calc.ts:368)
+- **[TPG6F26-R1-02] 높음(회귀) · 02 안 고쳐짐.** worker는 D-086 덧붙임 3대로 첫 엔터티 행에 해당 행의 판정과 지문을 붙입니다. 화면은 복합 키와 단일 속성 ID를 한 `Map`에 넣습니다. 중복 속성 `x`의 첫 엔터티가 `e1`이면 복합 키 `e1\u0001x`가 같은 문자열을 ID로 쓰는 별도 속성과 충돌합니다. 문서 구조 검사는 이 ID를 허용하므로, 두 행의 판정이 다를 때 상태 점과 필터에 다른 행의 판정이 들어갈 수 있습니다. 서버 목록 판정은 모든 행에 충돌 없는 복합 키를 써야 합니다. [화면 조회](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f26/apps/web/src/pages/model/grid/gridModel.ts:17) · [키 저장](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f26/apps/web/src/pages/model/grid/gridModel.ts:45) · [ID 검사](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f26/packages/model-doc/src/validate.ts:75)
+- **[TPG6F26-R1-03] 03 고쳐짐.** 화면과 worker가 같은 함수로 본문 `extra` 위에 문서 표시를 병합합니다. `WeakMap` 값은 Y 상태에 기록되지 않아 `toSnapshot`, 저장, 해시, 공동 편집에 포함되지 않습니다. [스냅샷](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f26/packages/model-doc/src/snapshot.ts:153) · [화면 지문](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f26/apps/web/src/pages/model/grid/AttrGrid.tsx:127)
+- **[TPG6F26-R1-04] 04 고쳐짐.** 같은 대기 조건에서 실패와 빈 목록은 마지막 목록을 유지하고, 완료된 재조회는 시도 수에 반영됩니다. [목록 유지](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f26/apps/web/src/pages/model/grid/AttrGrid.tsx:111) · [시도 집계](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f26/apps/web/src/pages/model/grid/AttrGrid.tsx:145)
+- **[TPG6F26-R1-05] 05 고쳐짐.** 대기를 만든 첫 응답은 시도 수에서 빠집니다. 시험은 포커스 전에 최초 요청 1회와 재조회 5회를 합쳐 정확히 6회에서 멈추는지 확인합니다. 포커스 뒤 `7 이상` 단언은 그 검증을 약화하지 않습니다. [대기 시작](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f26/apps/web/src/pages/model/grid/AttrGrid.tsx:140) · [요청 수 검증](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f26/apps/web/test/model-grid-page.test.ts:338)
+
+정적 검토와 `git diff --check`를 마쳤습니다. 테스트는 실행하지 않았습니다.
