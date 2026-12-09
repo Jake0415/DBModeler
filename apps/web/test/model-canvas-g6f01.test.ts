@@ -987,12 +987,14 @@ function watchSizes() {
 /** 30ms 타이머(전환 뒤 한 번 더 맞춤 — 목업 2194줄)가 실제로 돈 횟수를 센다 */
 function countRefines() {
   const real = window.setTimeout;
-  const n = { set: 0, ran: 0 };
+  // which = 실제로 돈 예약의 차례(1 = 첫 예약 …) — 몇 번 돌았는지뿐 아니라 어느 예약이 돌았는지 가른다(TPG6F01-R4-02)
+  const n = { set: 0, ran: 0, which: [] as number[] };
   const fake = ((fn: (...a: unknown[]) => void, ms?: number, ...a: unknown[]) => {
     if (ms !== 30) return real(fn, ms, ...a);
-    n.set++;
+    const nth = ++n.set;
     return real(() => {
       n.ran++;
+      n.which.push(nth);
       fn(...a);
     }, ms);
   }) as typeof window.setTimeout;
@@ -1079,6 +1081,8 @@ describe('수정 4 — 예약된 선택 엔터티 보정은 선택 · 보기 · 
     expect(n.set).toBe(2);
     await sleep(60);
     expect(n.ran).toBe(1);
+    // 돈 것은 둘째 예약(논리로 돌아가는 전환) — 첫 예약(통합 전환)은 치워져 돌지 않았다(TPG6F01-R4-02)
+    expect(n.which).toEqual([2]);
   });
   it('[TPG6F01-R3-02] 캔버스가 사라지면(언마운트) 예약된 보정 타이머가 남지 않는다', async () => {
     const { n, view } = await lowSelA();
@@ -1086,5 +1090,132 @@ describe('수정 4 — 예약된 선택 엔터티 보정은 선택 · 보기 · 
     view.unmount();
     await sleep(60);
     expect(n.ran).toBe(0);
+  });
+});
+
+/* ───────── 수정 5(재리뷰 4 — TPG6F01-R4-01) ───────── */
+/** 배치 바꾸기(논리 · 통합 · 물리) — 끄는 도중에도 누른다(Alt+1 · 2 · 3과 같은 길) */
+const switchMode = (m: 'L' | 'A' | 'P') =>
+  act(() => {
+    fireEvent.click($(`#lp button[data-v="${m}"]`)!);
+  });
+/** 문서에 쓴 횟수(저장 요청) — 세기 시작한 뒤부터 */
+const countWrites = (control: unknown) => {
+  const n = { writes: 0 };
+  const doc = docOfC(control as never);
+  const on = () => void n.writes++;
+  doc.on('update', on);
+  restores.push(() => doc.off('update', on));
+  return n;
+};
+const memoPos = (control: unknown, id: string) => liveItems(docOfC(control as never)).memos.find((m) => m.id === id);
+
+describe('수정 5 — 끄는 도중 범위(영역 + 보기 + 배치)가 바뀌면 그 끌기는 저장하지 않는다(R4-01)', () => {
+  it('[TPG6F01-R4-01][BH-model-102] 통합(배율 1.5)에서 엔터티를 끄는 도중 물리로 바꾸고 놓음 → 저장하지 않고 원래 좌표 그대로(새 범위의 배율 1로 계산한 720 · 96을 논리 자리에 쓰지 않는다)', async () => {
+    const { control } = await openA();
+    expect(getSpread(SC)).toEqual(SPREAD);
+    await waitFor(() => expect(nodeAt('e-ord')).toEqual({ x: 600, y: 48 }));
+    const z = vpOf().zoom;
+    act(() => {
+      fireEvent.pointerDown($('#n-e-ord .nh')!, { button: 0, clientX: 0, clientY: 0 });
+      fireEvent.pointerMove(window, { clientX: 120 * z, clientY: 48 * z });
+    });
+    expect(nodeAt('e-ord')).toEqual({ x: 720, y: 96 });
+    switchMode('P');
+    await waitFor(() => expect($('#lp button[data-v="P"]')!.getAttribute('aria-pressed')).toBe('true'));
+    const n = countWrites(control);
+    // 바뀐 범위에서 더 끌어도 엔터티는 따라오지 않는다(끄는 덧그림을 치움)
+    act(() => {
+      fireEvent.pointerMove(window, { clientX: 200 * z, clientY: 80 * z });
+    });
+    const held = nodeAt('e-ord');
+    act(() => {
+      fireEvent.pointerUp(window);
+    });
+    expect(n.writes).toBe(0);
+    expect(viewPos(control, 'all', 'e-ord')).toMatchObject({ x: 400, y: 40 });
+    expect(viewPos(control, 'phys', 'e-ord')).toBeUndefined();
+    // 놓은 뒤 자리 = 끄기 전 자리, 놓기 전에도 이미 그 자리
+    expect(nodeAt('e-ord')).toEqual(held);
+    expect(toasts()).not.toContain(SPREAD_MOVE_MSG);
+  });
+  it('[TPG6F01-R4-01][BH-model-140] 통합(배율 1.5)에서 메모를 끄는 도중 물리로 바꾸고 놓음 → 저장하지 않고 원래 좌표 그대로', async () => {
+    const { control } = await openA();
+    await waitFor(() => expect($('#m-m-1 .mh')).toBeTruthy());
+    const z = vpOf().zoom;
+    // 메모 논리 (40, 400) → 통합 (60, 480)
+    act(() => {
+      fireEvent.pointerDown($('#m-m-1 .mh')!, { button: 0, clientX: 0, clientY: 0 });
+      fireEvent.pointerMove(window, { clientX: 60 * z, clientY: 96 * z });
+    });
+    switchMode('P');
+    await waitFor(() => expect($('#lp button[data-v="P"]')!.getAttribute('aria-pressed')).toBe('true'));
+    const n = countWrites(control);
+    act(() => {
+      fireEvent.pointerUp(window);
+    });
+    expect(n.writes).toBe(0);
+    expect(memoPos(control, 'm-1')).toMatchObject({ x: 40, y: 400 });
+  });
+  it('[TPG6F01-R4-01][BH-model-102] 통합에서 엔터티를 끄는 도중 논리로 바꾸고 놓음(배치만 바뀜) → 저장하지 않는다', async () => {
+    const { control } = await openA();
+    await waitFor(() => expect(nodeAt('e-ord')).toEqual({ x: 600, y: 48 }));
+    const z = vpOf().zoom;
+    act(() => {
+      fireEvent.pointerDown($('#n-e-ord .nh')!, { button: 0, clientX: 0, clientY: 0 });
+      fireEvent.pointerMove(window, { clientX: 120 * z, clientY: 48 * z });
+    });
+    switchMode('L');
+    const n = countWrites(control);
+    act(() => {
+      fireEvent.pointerUp(window);
+    });
+    expect(n.writes).toBe(0);
+    expect(viewPos(control, 'all', 'e-ord')).toMatchObject({ x: 400, y: 40 });
+    expect(nodeAt('e-ord')).toEqual({ x: 400, y: 40 });
+  });
+  it('[TPG6F01-R4-01][BH-model-102] 통합에서 엔터티를 끄는 도중 다른 보기로 바꾸고 놓음(보기만 바뀜) → 어느 보기에도 저장하지 않는다', async () => {
+    const s = sampleSnapshot();
+    const { control } = await openA('/model?area=a1&view=v1', {
+      seed: { ...s, views: [...s.views, { id: 'v1', name: '보기 1', imp: null, pos: [{ entity: 'e-ord', x: 40, y: 40 }] }, { id: 'v2', name: '보기 2', imp: null, pos: [{ entity: 'e-ord', x: 240, y: 160 }] }] },
+    });
+    await waitFor(() => expect(nodeAt('e-ord')).toEqual({ x: 60, y: 48 }));
+    const z = vpOf().zoom;
+    act(() => {
+      fireEvent.pointerDown($('#n-e-ord .nh')!, { button: 0, clientX: 0, clientY: 0 });
+      fireEvent.pointerMove(window, { clientX: 120 * z, clientY: 48 * z });
+    });
+    act(() => {
+      fireEvent.change($('#viewsel')!, { target: { value: 'v2' } });
+    });
+    const n = countWrites(control);
+    act(() => {
+      fireEvent.pointerUp(window);
+    });
+    expect(n.writes).toBe(0);
+    expect(viewPos(control, 'v1', 'e-ord')).toMatchObject({ x: 40, y: 40 });
+    expect(viewPos(control, 'v2', 'e-ord')).toMatchObject({ x: 240, y: 160 });
+  });
+  it('[TPG6F01-R4-01][BH-model-102] 회귀 막이 — 범위가 그대로인 끌기는 놓는 순간 그려진 배율로 저장한다(엔터티 480 · 80, 메모 80 · 480) · 처음 옮김 안내도 그대로', async () => {
+    const { control } = await openA();
+    await waitFor(() => expect(nodeAt('e-ord')).toEqual({ x: 600, y: 48 }));
+    const z = vpOf().zoom;
+    act(() => {
+      fireEvent.pointerDown($('#n-e-ord .nh')!, { button: 0, clientX: 0, clientY: 0 });
+      fireEvent.pointerMove(window, { clientX: 120 * z, clientY: 48 * z });
+    });
+    const n = countWrites(control);
+    act(() => {
+      fireEvent.pointerUp(window);
+    });
+    expect(n.writes).toBeGreaterThan(0);
+    expect(viewPos(control, 'all', 'e-ord')).toMatchObject({ x: 480, y: 80 });
+    await waitFor(() => expect(toasts()).toContain(SPREAD_MOVE_MSG));
+    act(() => {
+      fireEvent.pointerDown($('#m-m-1 .mh')!, { button: 0, clientX: 0, clientY: 0 });
+      fireEvent.pointerMove(window, { clientX: 60 * z, clientY: 96 * z });
+      fireEvent.pointerUp(window);
+    });
+    expect(memoPos(control, 'm-1')).toMatchObject({ x: 80, y: 480 });
   });
 });

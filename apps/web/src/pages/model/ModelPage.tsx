@@ -649,8 +649,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
    * 저장소 값(getSpread)을 다시 읽지 않는다: 저장소가 먼저 바뀌고 아직 다시 그려지지 않은 동안에는 화면에 보이는 자리가 기준이다(TPG6F01-R3-01).
    */
   const spread = useSpread(scope);
-  const live$ = useRef({ items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId, layout, spread });
-  live$.current = { items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId, layout, spread };
+  const live$ = useRef({ items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId, layout, spread, scope });
+  live$.current = { items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId, layout, spread, scope };
   // 속성 쓰기 대기열 — 엔터티마다 한 줄: 같은 엔터티 안에서만 확정 순서를 지키고 다른 엔터티는 기다리지 않는다(TP2406R1-02 · R2-01)
   const attrQ = useMemo(createAttrQueue, []);
   /** 화면을 떠나며 — 조회 결과 없이 실제로 쓴 용어 속성 수 · 그 사이 다른 편집이 있어 건너뛴 속성 수(TP2406R3-02) · 도메인 조회가 실패해 바꾸지 않은 용어(TP2406c-R3-01) */
@@ -678,11 +678,20 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const nodeActions = useMemo<NodeActions>(() => {
     const L = () => live$.current;
     const entityOf = (id: string) => L().items.entities.find((e) => e.id === id);
+    /**
+     * 끌기의 범위 = 영역 + 보기 + 배치. 끌기를 시작한 범위와 놓는 순간의 범위가 다르면(끄는 도중 Alt+2 · 보기 고르기 등) 그 끌기는 저장하지 않는다 —
+     * 끄는 자리는 시작한 범위의 좌표인데 놓는 순간의 그려진 배율은 새 범위의 값이라, 저장하면 원래 범위의 자리가 틀린다(TPG6F01-R4-01 · 조정자 결정).
+     * 엔터티 · 메모 끌기가 이 한 곳을 쓴다.
+     */
+    const dragScope = () => `${L().scope}|${L().layout}`;
     const dragFrom = (key: string, start: { x: number; y: number }, ev: React.PointerEvent, done: (p: { x: number; y: number }) => void) => {
       const z = canvas.current?.zoom() ?? 1;
+      const from = dragScope();
       const sx = ev.clientX, sy = ev.clientY;
       let moved: { x: number; y: number } | null = null;
       const move = (e: PointerEvent) => {
+        // 범위가 바뀌었으면 더 따라가지 않는다 — 끄는 덧그림을 치워 원래 자리로
+        if (from !== dragScope()) return void ((moved = null), setDrag(new Map()));
         moved = { x: snap(start.x + (e.clientX - sx) / z), y: snap(start.y + (e.clientY - sy) / z) };
         setDrag(new Map([[key, moved]]));
       };
@@ -690,6 +699,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
         setDrag(new Map());
+        if (from !== dragScope()) return; // 취소 — 저장하지 않고 자리는 원래대로
         if (moved && (moved.x !== start.x || moved.y !== start.y) && L().guard()) done(moved);
       };
       window.addEventListener('pointermove', move);
