@@ -4063,6 +4063,64 @@ export type ApprovalsApproveResponses = {
 
 export type ApprovalsApproveResponse = ApprovalsApproveResponses[keyof ApprovalsApproveResponses];
 
+export type ApprovalsCommentData = {
+    body: ApprovalCommentBody;
+    path: {
+        /**
+         * 신청번호
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/approvals/{id}/comments';
+};
+
+export type ApprovalsCommentErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type ApprovalsCommentError = ApprovalsCommentErrors[keyof ApprovalsCommentErrors];
+
+export type ApprovalsCommentResponses = {
+    /**
+     * 의견이 이력에 붙음 — 붙은 이력 행
+     */
+    201: ApprovalHistoryEntry;
+};
+
+export type ApprovalsCommentResponse = ApprovalsCommentResponses[keyof ApprovalsCommentResponses];
+
 export type ApprovalsRejectData = {
     body: ApprovalRejectBody;
     headers: {
