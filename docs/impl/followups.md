@@ -784,7 +784,7 @@
 | F-776 | 중간 | G6F26 수정 1(D-086 덧붙임 3) — 판정 투영 기본 키 (area_id, ver, item_id)에 ent_id가 없어 여러 엔터티의 같은 속성 id는 첫 엔터티 행만 투영 · 나머지는 서버 판정 없음. 기본 키 (area_id, ver, ent_id, item_id) 변경 + judge-store gone · refs · 증분 키 변경 검토 | T-P2-G6F26 | P3 |
 | F-777 | 낮음 | G6F25 재리뷰 2 [TPG6F25-R2-02] ImportExcelPage.tsx 45 Done 인터페이스에 지운 entities 칸 설명 주석이 남음 | T-P2-G6F25 | P3 |
 | F-778 | 중간 | G6F26 재리뷰 2 [TPG6F26-R2-03] sig 없는 행의 신선도 추적이 속성 id만 씀 — 두 엔터티가 같은 속성 id를 쓸 때 둘째 행만 고쳐도 저장 확인 전 첫 행 서버 판정이 잠깐 빠짐(gridModel.ts 165 · 187). D-086 덧붙임 3 행 구분을 신선도 추적에도 | T-P2-G6F26 | P3(F-776과 함께) |
-| F-779 | 높음 | G6F28 보고 — MD-41: 설정 › 기관의 기관 사전 이름이 readOnly(apps/web OrgTab.tsx 219) · SMTP 서버 · 발신 주소 칸 없음(목업 settings.html 59 · 91은 입력 칸). 시험이 맞고 구현이 다름 | T-P2-G6F28 | G6 1회차 결과 보고 배정(FE) |
+| F-779 | 높음 | G6F28 보고 — MD-41: 설정 › 기관의 기관 사전 이름이 readOnly(apps/web OrgTab.tsx 219) · SMTP 서버 · 발신 주소 칸 없음(목업 settings.html 59 · 91은 입력 칸). 시험이 맞고 구현이 다름 | T-P2-G6F28 | G6 1회차 결과 보고 배정(FE) — G6F29 확인: 계약에 기관 정보 · SMTP 저장 경로 없음(기관 탭 저장은 /api/v1/approval-policy뿐) → 계약 · BE · FE 작업 필요, 처리 시점 P3 |
 | F-780 | 높음 | G6F28 보고 — ST-R08: 산출물 요약 준수율 25% · 미준수 3(MD-54 · D-074)인데 모델 화면 #rate는 50%(목업 옛 식) — 화면마다 준수율이 다름(D-074 판정은 한 곳 위반) | T-P2-G6F28 | G6 1회차 결과 보고 배정(FE) |
 | F-781 | 높음 | G6F28 보고 — req-g6b16-c beforeAll의 std-align 판정 대기가 building에서 90초 안에 끝나지 않음(작업자 재시작 뒤 · 단독 실행 2회) → R-18 · 뒤 14건 실행 안 됨. worker 판정 작업 멈춤 원인 미확인 | T-P2-G6F28 | G6 1회차에서 재현 확인 — 원인(G6F27 보고): worktree가 main node_modules의 @neodb/db를 써서, main에 G6F26(sig 칸 · 0021)이 들어온 뒤 마이그레이션 안 된 옛 worktree DB는 판정 투영 짓기가 실패 → building 멈춤. 해결: 그 worktree에서 worktree-env.ps1 -Reset -Seed(+ e2e 스냅샷). G6 실행 DB는 마이그레이션 최신이면 해당 없음 |
 | F-782 | 중간 | G6F28 보고 — F-725 ③ 신청자 사전 화면의 반려 항목 바구니 복원(D-072 G6F03 다음 회차)이 main에 없음 → BH-approvals-123 · 127 바구니 복원 단언 못 붙임 | T-P2-G6F28 | P3 |
@@ -792,3 +792,5 @@
 | F-784 | 중간 | G6F27 보고 — 목업 syncUk(model.html 2935) pkOnly가 PK 없는 자식에도 참이라 목업 그대로면 ‘1:1 보장 UK’가 붙지 않음(목업 결함 의심) — g6b03 194 | T-P2-G6F27 | UX 확인(P3) |
 | F-785 | 중간 | G6F27 리뷰 04 · 07 — 406 흐린 클릭 뒤 메뉴 유지 · 항목 초점 단언 없음(model-g6b06 665 · app.js 3396 · model.html 3196) · login-018 · SC-31 준비가 ERP 코드 있을 때만 처리, 다른 코드가 같은 이름이면 고정 이름 POST 충돌(ddl-ms-g6b15 313 · req-g6b16-b 81) | T-P2-G6F27 | P3 |
 | F-786 | [속도] 높음 | 조정자 G4(G6F27 병합 뒤) — 전체 vitest 부하에서 web 시험 2건 흔들림: model-grid-page [TPG6F26-05] 재조회 상한(실제 시간 기대) · login [BH-login-010]. 파일 단위 재실행 1회 또 실패 · 그다음 통과, 단독 통과. G6 관문 불안정 원인 | 조정자 G4 | T-P2-G6F30(G6 1회차 전) |
+| F-787 | 중간 | G6F29 보고 — 준수율 ‘미준수 n’ 바로가기(firstBad)가 미준수 속성 있는 엔터티만 찾음 → 엔터티만 미준수(MD-54)이면 ‘미준수 항목이 없습니다’ | T-P2-G6F29 | P3 |
+| F-788 | 중간 | G6F29 보고 — complianceOf 테이블명 ≠ 엔터티 용어 물리명 판정은 entityTerms를 줄 때만, 지금 API · 화면이 사전을 넘기지 않아 연결 여부만 봄 | T-P2-G6F29 | P3 |
