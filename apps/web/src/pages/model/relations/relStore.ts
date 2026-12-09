@@ -36,8 +36,10 @@ export interface RelState {
   sys: boolean;
   /** 관계 패널의 지움 확인 띠를 열 관계 */
   relDel: string | null;
+  /** 배타 관계 묶기 도구 — 고른 관계선 id(도구가 꺼져 있으면 null — 목업 xorPick) */
+  xor: string[] | null;
 }
-const init = (): RelState => ({ relType: 'nonid', menu: false, parent: null, picker: null, dup: null, gate: null, gateSeen: false, sys: false, relDel: null });
+const init = (): RelState => ({ relType: 'nonid', menu: false, parent: null, picker: null, dup: null, gate: null, gateSeen: false, sys: false, relDel: null, xor: null });
 let state = init();
 const subs = new Set<() => void>();
 export const relState = () => state;

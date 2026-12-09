@@ -61,7 +61,10 @@ function readRelations(doc: Y.Doc, ents: ReadonlyMap<string, EntitySnap>): Relat
       const kind = r.get('kind');
       // TP2603x-01: FK 제외 사유(602m noFk) — 화면 모델 검증(toDdlExtra → fkMiss 판정)이 쓴다
       const noFk = r.get('noFk');
+      // T-P2-G6F01: 배타 묶음 id(602m xg) — 캔버스 배타 호 · 관계 패널 [배타 해제]가 쓴다
+      const xg = r.get('xg');
       return {
+        ...(typeof xg === 'string' && xg ? { xg } : {}),
         ...(typeof noFk === 'string' && noFk ? { noFk } : {}),
         id: str(r.get('id')), from, to, kind: (REL_KINDS as readonly unknown[]).includes(kind) ? (kind as RelKind) : 'nonid',
         name: str(r.get('name')), card: str(r.get('card')), opt: str(r.get('opt')), onDelete: str(r.get('onDelete')),
