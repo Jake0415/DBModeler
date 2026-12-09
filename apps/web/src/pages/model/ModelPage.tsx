@@ -10,8 +10,9 @@ import { Navigate, useLocation, useNavigate } from 'react-router';
 import { ReactFlowProvider } from '@xyflow/react';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import * as Y from 'yjs';
-import type { Area, DictSearchItem, System } from '@neodb/api-client';
-import { canUser } from '@neodb/rules';
+import type { Area, DictSearchItem, System, WorkState } from '@neodb/api-client';
+import type { WorkSetSt } from '@neodb/domain';
+import { canUser, workRevOf } from '@neodb/rules';
 import { useApi, useMeData, useToday } from '../../context';
 import { meToActor, rulesCtxFor } from '../../session/access';
 import { useToast, type ToastAction } from '../../shell/Toast';
@@ -36,7 +37,25 @@ import { activeTerm, domainOfTerm, searchDict, type DomainType } from './dictPor
 import { createDocView, type DocView } from './docView';
 import * as ed from './edits';
 import { registerModelExtensions } from './ext';
-import { ModelHead } from './ModelHead';
+import { ModelHead, type WorkHead } from './ModelHead';
+import { CATALOG_KEY } from '../system/useCatalog';
+import {
+  WORK_ASK,
+  WORK_DONE_ASK,
+  WORK_FAIL,
+  WORK_PENDING,
+  WORK_UNDO_FAIL,
+  WORK_UNDONE,
+  WORK_UNDONE_EDIT,
+  isServerPending,
+  isWorkDone,
+  workAskBody,
+  workBadge,
+  workButton,
+  workDoneText,
+  workDoneToast,
+  workFailure,
+} from './workRules';
 import { NEED_MODEL, editAccessOf, lockToast, parseModelSearch, runtimeBlock } from './modelRules';
 import { makePerfSnapshot } from './perfModel';
 import { RightPanel } from './panel/RightPanel';
@@ -333,7 +352,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     const msg = runtimeBlock(acc, st.lock);
     return msg ? { msg, danger: !!st.lock || acc.state === 'dim', lock: !!st.lock } : null;
   };
-  const guard = (): boolean => {
+  /** 쓰기 확인(작성 상태 확인 없이 — #work-done 자신이 쓴다, 목업 guard({ noWork: 1 })) */
+  const guardBase = (): boolean => {
     const b = writeBlock();
     if (!b) {
       const h = holdNow();
@@ -343,6 +363,54 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     }
     const acts: ToastAction[] = b.lock ? [{ label: '새로고침', fn: reload }] : [];
     toast(b.msg, b.danger ? 'danger' : 'info', acts);
+    return false;
+  };
+  /* ----- 작성 상태(FB-3 — T-P2-G6F12c, 목업 model.html 324 ~ 344): 화면이 가진 기록 · PUT …/work ----- */
+  const [workRec, setWorkRaw] = useState<WorkState | null>(area.version.work);
+  const work$ = useRef(workRec);
+  const setWorkRec = (w: WorkState | null) => {
+    work$.current = w;
+    setWorkRaw(w);
+  };
+  // 영역을 다시 읽으면(잠금 충돌 뒤 등) 서버 값으로
+  const workKey = `${area.version.ver}:${area.version.work?.rev ?? 0}:${area.version.work?.st ?? ''}`;
+  useEffect(() => {
+    work$.current = area.version.work;
+    setWorkRaw(area.version.work);
+  }, [workKey]); // workKey가 바뀔 때만(같은 값의 새 객체로 덮지 않음)
+  const entsNow = () => view.get().entities.filter((e) => !e.ref).length;
+  const [workAsk, setWorkAsk] = useState(false);
+  const [doneAsk, setDoneAsk] = useState<{ rev: number; ents: number } | null>(null);
+  const workBusy = useRef(false);
+  /** PUT …/work — 성공이면 true. 실패 갈래는 workFailure: 다른 곳에서 바뀜 = 서버 값으로 맞춤 · 잠김 = 영역(버전 상태)을 다시 읽음 · 그 밖 = 실패 알림 */
+  const putWork = async (st: WorkSetSt, failText?: string): Promise<boolean> => {
+    if (workBusy.current) return false;
+    workBusy.current = true;
+    try {
+      const ver = area.version.ver;
+      const r = await api.call('modelVersionsSetWork', { path: { areaId: area.id, ver }, body: { st, expectRev: workRevOf(work$.current, ver) } });
+      if (r.ok) {
+        setWorkRec(r.data);
+        return true;
+      }
+      const f = workFailure(r);
+      if (f.kind === 'stale') {
+        setWorkRec(f.work);
+        toast(f.text, 'info');
+      } else if (f.kind === 'locked') {
+        void qc.invalidateQueries({ queryKey: [...CATALOG_KEY, 'area', area.id] });
+        toast(failText ?? f.text, 'danger', [{ label: '새로고침', fn: reload }]);
+      } else toast(f.kind === 'toast' && f.text !== WORK_FAIL ? f.text : (failText ?? f.text), 'danger');
+      return false;
+    } finally {
+      workBusy.current = false;
+    }
+  };
+  /** 작업 완료 버전에서 편집을 시작하면 — 하려던 편집은 막고 ‘작업 완료를 풀까요?’(목업 workAsk) */
+  const guard = (): boolean => {
+    if (!guardBase()) return false;
+    if (perf || snapRO !== null || !isWorkDone(area.version, work$.current, entsNow())) return true;
+    setWorkAsk(true);
     return false;
   };
   /** 되돌리기 · 다시 실행 — 쓰기 확인 + 그 뒤 다른 사람이 같은 항목을 고쳤으면 되돌리지 않음(TP2406-03) */
@@ -1128,6 +1196,20 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   // TP705f-03: 열람 판정이 끝났고 공동 편집 작업본을 그리는 중일 때만 띠 — 사본 · 결재 중 제출본 열람 제한(reviewHidden) · 판정 대기(loading)는 아님
   const bandLive = snapRO === null && (confirm.view.kind === 'work' || confirm.view.kind === 'review' || confirm.view.kind === 'confirmed');
   const ck = confirm.items ? checkCounts(confirm.items) : { block: 0, warn: 0 };
+  // 작성 상태 머리(FB-3): 배지 ‘v<n> · <작성 상태>’ · #work-done — 사본 보기 · 성능 시험 화면은 잠금 배지 그대로(목업 drawWorkBar SNAP · DEMO)
+  const wbIn = { version: area.version, work: workRec, ents: own.length, access, off: area.off, snap: snapRO !== null || perf, locked: false };
+  const wb = workButton(wbIn);
+  const onWorkBtn = () => {
+    if (wb?.why) return toast(wb.why, 'info');
+    if (!guardBase()) return;
+    if (isWorkDone(area.version, work$.current, entsNow())) {
+      void putWork('doing').then((ok) => ok && toast(WORK_UNDONE, 'info'));
+      return;
+    }
+    if (isServerPending(session.getState())) return toast(WORK_PENDING, 'danger');
+    setDoneAsk({ rev: workRevOf(work$.current, area.version.ver), ents: entsNow() });
+  };
+  const workHead: WorkHead = { badge: wbIn.snap ? null : workBadge(area.version, workRec, own.length), btn: wb ? { ...wb, onClick: onWorkBtn } : null };
   const verState = confirm.cur && confirm.cur.ver === area.version.ver ? confirm.cur.state : area.version.state;
   const ctx: ModelCtx ={ me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions, g: G.g, confirm };
   const regBanners = bannerItems.map((b) => ({ id: b.id, el: b.render(ctx) })).filter((b) => b.el);
@@ -1142,7 +1224,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
 
   return (
     <div id="content" className={`page model-page${access.state !== 'show' ? ' viewonly' : ''}`}>
-      <ModelHead me={me} area={area} system={system} state={state} access={access} onRetry={retrySave} confirm={confirm} work={workMenu} copyTail={copies > 0} />
+      <ModelHead me={me} area={area} system={system} state={state} access={access} onRetry={retrySave} confirm={confirm} work={workMenu} copyTail={copies > 0} workHead={workHead} />
       <div className="compbar">
         <ReviewStat ctl={confirm} />
         <span className="grow" />
@@ -1335,6 +1417,56 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
               {others.length > 0 && ` 접속 중인 ${others.length}명(${others.map((o) => o.name).join(', ')})의 화면도 같이 바뀝니다.`} 적용 뒤 Ctrl+Z로 되돌릴 수 있습니다.
             </p>
           }
+        />
+      )}
+      {doneAsk && (
+        <ConfirmDialog
+          title={WORK_DONE_ASK}
+          danger={false}
+          ok={WORK_DONE_ASK}
+          onCancel={() => setDoneAsk(null)}
+          onOk={() => {
+            const ask = doneAsk;
+            setDoneAsk(null);
+            if (!guardBase()) return;
+            if (isServerPending(session.getState())) return toast(WORK_PENDING, 'danger');
+            // 창을 연 뒤 모델 · 작성 상태가 바뀌었으면 실행하지 않음(목업 F3-06)
+            if (workRevOf(work$.current, area.version.ver) !== ask.rev || entsNow() !== ask.ents) return toast('확인 창을 연 뒤 모델이나 작성 상태가 바뀌었습니다 — 최신 요약으로 다시 표시하세요', 'info');
+            void putWork('done').then((ok) => ok && toast(workDoneToast(area.version.ver), 'success'));
+          }}
+          body={
+            <>
+              <div className="mline">
+                <span>
+                  <b>{doneAsk.ents}</b>엔터티
+                </span>
+                <span>
+                  <b>—</b>준수율
+                </span>
+                <span>
+                  <b>—</b>미준수
+                </span>
+                <span>
+                  <b className={ck.block ? 'u-danger' : ''}>{ck.block}</b>확정 신청 때 막는 항목
+                </span>
+              </div>
+              <div className="caption muted u-mt-8">{workDoneText(area.version.ver, ck.block)}</div>
+            </>
+          }
+        />
+      )}
+      {workAsk && (
+        <ConfirmDialog
+          title={WORK_ASK.title}
+          danger={false}
+          ok={WORK_ASK.ok}
+          onCancel={() => setWorkAsk(false)}
+          onOk={() => {
+            setWorkAsk(false);
+            if (!guardBase()) return;
+            void putWork('doing', WORK_UNDO_FAIL).then((ok) => ok && toast(WORK_UNDONE_EDIT, 'info'));
+          }}
+          body={<p>{workAskBody(area.version.ver, workRec)}</p>}
         />
       )}
     </div>
