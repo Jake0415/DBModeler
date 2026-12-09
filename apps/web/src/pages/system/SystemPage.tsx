@@ -38,11 +38,11 @@ import {
   filterByWs,
   infoPatch,
   noEditorText,
-  ownerLabel,
   ownerOptions,
   readAct,
   readWs,
-  stateBadge,
+  areaDay,
+  areaWork,
   summaryOf,
   sysBadge,
   sysDocTitle,
@@ -604,11 +604,11 @@ function SystemHome({ system }: { system: System }) {
             </thead>
             <tbody id="areas" aria-busy={q.isPending || undefined}>
               {rows.map((a) => {
-                const b = stateBadge(a.version);
+                const b = areaWork(a);
                 const vt = verText(a.version);
                 const info = areaInfoAccess(me, a, today);
                 return (
-                  <tr key={a.id} id={`area-${a.id}`} className={`click${target === a.id ? ' area-hl' : ''}`} data-ws={a.version.state} onClick={(e) => onRow(e, a.id)}>
+                  <tr key={a.id} id={`area-${a.id}`} className={`click${target === a.id ? ' area-hl' : ''}`} data-ws={b.ws} onClick={(e) => onRow(e, a.id)}>
                     <td className="wrap">
                       <Link to={`/model?area=${encodeURIComponent(a.id)}`}>
                         <b>{a.name}</b>
@@ -617,17 +617,18 @@ function SystemHome({ system }: { system: System }) {
                     </td>
                     <td>
                       <span className={`badge${b.cls ? ` ${b.cls}` : ''}`}>{b.t}</span>
+                      {b.sub && <div className="caption faint">{b.sub}</div>}
                     </td>
                     <td className="mono">
                       {vt.main} <span className="faint">{vt.sub}</span>
                     </td>
-                    <td className="num">—</td>
+                    <td className="num">{a.tables}</td>
                     <td className="mono">—</td>
                     <td className="num">—</td>
                     <td className="num">—</td>
                     <td>
                       {a.owner ? (
-                        ownerLabel(a.owner, me)
+                        (a.ownerName ?? '—')
                       ) : (
                         <>
                           <span className="muted">담당 없음</span>
@@ -642,7 +643,7 @@ function SystemHome({ system }: { system: System }) {
                         </>
                       )}
                     </td>
-                    <td className="mono">—</td>
+                    <td className="mono">{areaDay(a.submittedAt)}</td>
                     <td className="u-tc">
                       <AreaMenu area={a} onEdit={() => startEdit(a.id)} />
                     </td>

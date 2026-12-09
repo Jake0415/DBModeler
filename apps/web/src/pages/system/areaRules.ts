@@ -1,13 +1,14 @@
 /**
  * 시스템 홈(SC-30) 순수 규칙 — 목업 system.html pageInit(89줄 ~) · app.js workLabel(710줄).
- * - 상태 배지 · 작성 상태 칩은 계약의 모델 버전 상태(edit · review · confirmed)로 나눌 수 있는 것만:
- *   edit = ‘작업 중’(작업 전 · 작업 완료 · 결재 전은 계약에 작성 상태 칸이 없어 나누지 않음), review = ‘검토 중’(단계 · 문서 번호 칸 없음), confirmed = ‘확정 v{n}’
+ * - 상태 배지 · 작성 상태 칩 6개(FB-3 — T-P2-G6F12c)는 응답의 version.work · tables · reviewStep · submittedAt을 @neodb/rules workLabel · workStateOf에 넣은 결과로:
+ *   작업 전 · 작업 중 · 작업 완료 · 결재 전 · 검토 중(단계) · 확정 v{n}. 검토 중 문서 번호는 영역 응답에 칸이 없어 그리지 않는다(보고)
  * - 권한 판정은 @neodb/rules canUser 하나로(session/access) — 역할상 못 하면 숨김, 지금만 못 하면 흐리게 + 이유(R-17)
  * - 응답 오류 문구는 목업 그대로(013 · 029 · 032), 그 밖은 domain 문구 · §11.2 실패 문구
  */
-import type { Me } from '@neodb/api-client';
-import { ERRORS, formatMessage, type Actor, type ApiError, type ModelVersionState, type NamingTemplate, type Role } from '@neodb/domain';
-import { canUser } from '@neodb/rules';
+import type { Me, WorkState } from '@neodb/api-client';
+import { ERRORS, WORK_CHIP_NAME, WORK_LABEL_STS, formatMessage, type Actor, type ApiError, type ModelVersionState, type NamingTemplate, type Role, type WorkLabelSt, type WorkReviewStep } from '@neodb/domain';
+import { canUser, workLabel, workStateOf } from '@neodb/rules';
+import { TONE_CLS, dayOf } from '../model/workRules';
 import { accessFor, meToActor, rulesCtxFor, type Access } from '../../session/access';
 import { isPwChangeOnly, rawCodeOf, type Failed } from '../../session/authError';
 import { failureSentence } from '../../session/failure';
@@ -63,25 +64,36 @@ export interface VersionLike {
   ver: number;
   baseVer: number | null;
 }
-export function stateBadge(v: Pick<VersionLike, 'state' | 'ver'>): { t: string; cls: string } {
-  if (v.state === 'review') return { t: '검토 중', cls: 'b-info' };
-  if (v.state === 'confirmed') return { t: `확정 v${v.ver}`, cls: 'b-success' };
-  return { t: '작업 중', cls: '' };
-}
 export const verText = (v: Pick<VersionLike, 'ver' | 'baseVer'>): { main: string; sub: string } => ({
   main: `v${v.ver}`,
   sub: v.baseVer ? `(v${v.baseVer} 확정 기준)` : '(확정본 없음)',
 });
 
+/** 영역 행의 작성 상태 입력 — 응답 Area의 version(state · ver · work) · tables · reviewStep · submittedAt */
+export interface AreaWorkIn {
+  version: Pick<VersionLike, 'state' | 'ver'> & { work: WorkState | null };
+  tables: number;
+  reviewStep: WorkReviewStep | null;
+  submittedAt: string | null;
+}
+/**
+ * 상태 열(system.html 148 ~ 149) — @neodb/rules workLabel 한 배지(작업 전 · 작업 중 · 작업 완료 · 결재 전 · 검토 중(단계) · 확정 v{n})와
+ * 그 아래 ‘시작 MM-DD · 완료 MM-DD’(workStateOf — 결재 중 · 확정은 완료일 = 신청일). ws = 상태 칩 · data-ws 값
+ */
+export function areaWork(a: AreaWorkIn): { ws: WorkLabelSt; t: string; cls: string; sub: string } {
+  const lock = { state: a.version.state, ver: a.version.ver, step: a.reviewStep, docDay: a.submittedAt };
+  const L = workLabel(a.version.work, lock, a.tables);
+  const w = workStateOf(a.version.work, lock, a.tables);
+  const sub = [w.startAt ? `시작 ${dayOf(w.startAt).slice(5)}` : '', w.doneAt ? `완료 ${dayOf(w.doneAt).slice(5)}` : ''].filter(Boolean).join(' · ');
+  return { ws: L.st, t: L.text, cls: TONE_CLS[L.tone], sub };
+}
+/** 수정 열 = 결재 문서 신청일(system.html 150 L.doc.date), 없으면 ‘—’ */
+export const areaDay = (submittedAt: string | null): string => dayOf(submittedAt) || '—';
+
 /* ---------- 작성 상태 칩 · 주소 ---------- */
-export type Ws = '' | 'doing' | 'review' | 'confirmed';
-export const WS_CHIPS: ReadonlyArray<readonly [Ws, string]> = [
-  ['', '전체'],
-  ['doing', '작업 중'],
-  ['review', '검토 중'],
-  ['confirmed', '확정'],
-];
-const WS_OF: Readonly<Record<ModelVersionState, Exclude<Ws, ''>>> = { edit: 'doing', review: 'review', confirmed: 'confirmed' };
+export type Ws = '' | WorkLabelSt;
+/** system.html 39 — 전체 + 다섯 상태(이름은 domain WORK_CHIP_NAME) */
+export const WS_CHIPS: ReadonlyArray<readonly [Ws, string]> = [['', '전체'], ...WORK_LABEL_STS.map((k) => [k, WORK_CHIP_NAME[k]] as const)];
 
 export function readWs(search: string): Ws {
   const v = new URLSearchParams(search).get('ws') ?? '';
@@ -95,7 +107,7 @@ export function withWs(search: string, ws: Ws): string {
   const s = p.toString();
   return s ? `?${s}` : '';
 }
-export const filterByWs = <T extends { version: Pick<VersionLike, 'state'> }>(areas: readonly T[], ws: Ws): T[] => areas.filter((a) => !ws || WS_OF[a.version.state] === ws);
+export const filterByWs = <T extends AreaWorkIn>(areas: readonly T[], ws: Ws): T[] => areas.filter((a) => !ws || areaWork(a).ws === ws);
 
 /** ?area=<id>&act=edit(모델 트리 영역 메뉴에서 옴 — BH-system-052). move · off는 W1 밖 */
 export function readAct(search: string): { area: string; act: 'edit' } | null {

@@ -114,9 +114,10 @@ describe('통합: 사전 신청 · 결재 규칙(T-P2-G6F11)', () => {
     const by = Object.fromEntries(rows.map((x) => [x.name, (x.after ?? {}) as Record<string, unknown>]));
     expect(by['시험형말']!.warnAtSubmit).toEqual(['형식단어 — 연결할 도메인분류를 고르면 도메인 등록 때 바로 씁니다']);
     expect(by['시험올말']!.warnAtSubmit, JSON.stringify(by['시험올말'])).toBeUndefined();
-    // 응답(신청 201 · 상세 200)에는 새 칸이 새지 않는다 — 최상위 warnAtSubmit 노출은 계약 작업(G6F15) 뒤
+    // 항목 after에는 서버 칸이 새지 않는다 — 신청 시점 경고는 최상위 warnAtSubmit 칸으로만(계약 G6F15 · 구현 G6F16)
     for (const doc of [d, await getDoc('tda', d.id)]) {
-      expect(JSON.stringify(doc)).not.toContain('warnAtSubmit');
+      expect(JSON.stringify(doc.items)).not.toContain('warnAtSubmit');
+      expect((doc as unknown as { warnAtSubmit: unknown }).warnAtSubmit).toEqual([{ key: 'w-시험형말', name: '시험형말', problems: ['형식단어 — 연결할 도메인분류를 고르면 도메인 등록 때 바로 씁니다'] }]);
       expect(doc.items.find((x) => x.name === '시험형말')!.after).toMatchObject({ isFormat: true });
     }
   });

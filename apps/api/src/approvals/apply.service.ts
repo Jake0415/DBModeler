@@ -7,7 +7,7 @@ import { fail } from '../common/errors.js';
 import type { ApplyInput, ApplyItem, ApplyProblem, ApplyResult, ApprApplyPort } from './apply.port.js';
 import { computeFinals, factKey, itemCheckInputs, lockPlan, lockPlanCovers, mergeCheckProblems, NEW_REF, recheckApply, type ApplyImpact, type RecheckItem } from './apply-recheck.js';
 import { APPR_ITEM_CHECK, type ItemCheckPort } from './item-check.port.js';
-import { addValues, allocOrgIds, applyBizKey, changeSet, codeValueRows, DICT_TABLES, loadFacts, lockApply, lockRows, pickAfter, snap, type ApplyRefs } from './apply.sql.js';
+import { AFTER_WARN_KEY, addValues, allocOrgIds, applyBizKey, changeSet, codeValueRows, DICT_TABLES, loadFacts, lockApply, lockRows, pickAfter, snap, type ApplyRefs } from './apply.sql.js';
 
 const I = schema.docItems, R = schema.itemReservations, D = schema.documents, CV = schema.codeValues;
 const OP_NAME = { add: '추가', change: '변경', retire: '사용 중지', delete: '삭제' } as const;
@@ -118,7 +118,9 @@ export class ApplyService implements ApprApplyPort {
       const snapAfter = { ...snap(row), ...(valuesAfter ? { values: valuesAfter } : {}) };
       if (before && valuesBefore) before = { ...before, values: valuesBefore };
       // ④ 항목 반영 표시 — 변경 내역 원천(신규는 doc_items_ref_ck 때문에 item_id · item_ver 없이 after.id · after.ver)
-      await tx.update(I).set({ status: 'applied', before: before ? snap(before) : null, after: snapAfter as Record<string, unknown>, ...(it.op === 'add' ? {} : { itemVer: Number(row.ver) }) })
+      //    after는 반영 뒤 실제 행으로 바꾸되, 신청 시점 경고(서버 칸 warnAtSubmit)는 신청 때 굳힌 기록이라 그대로 남긴다(T-P2-G6F16 — 끝난 문서의 ApprovalDetail.warnAtSubmit)
+      const keepWarn = sql`${JSON.stringify(snapAfter)}::jsonb || case when ${I.after} ? ${AFTER_WARN_KEY}::text then jsonb_build_object(${AFTER_WARN_KEY}::text, ${I.after} -> ${AFTER_WARN_KEY}::text) else '{}'::jsonb end`;
+      await tx.update(I).set({ status: 'applied', before: before ? snap(before) : null, after: keepWarn as unknown as Record<string, unknown>, ...(it.op === 'add' ? {} : { itemVer: Number(row.ver) }) })
         .where(and(eq(I.docId, doc.id), eq(I.key, it.key)));
       applied.push({ key: it.key, itemId: String(row.id), ver: Number(row.ver) });
       lines.push(`${row.id} ${row.name}(${DICT_KIND_NAME[it.kind as DictKind]} ${OP_NAME[it.op]} V${row.ver})`);

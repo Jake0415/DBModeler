@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { latestApprovalPolicy, schema, type DbTx } from '@neodb/db';
 import {
-  APPR_REVIEW_STEPS, apprActLabel, approvalModelFields, parseApprovalModelSubmitMeta, type Actor, type ApprovalModelFields, type ApprHistAct, type ApprItemStatus, type ApprovalDoc, type ApprovalPolicy, type DictItemOp, type DictKind,
+  APPR_PART_ACTS, APPR_REVIEW_STEPS, apprActLabel, isApprPartAct, approvalModelFields, parseApprovalModelSubmitMeta, type Actor, type ApprovalModelFields, type ApprHistAct, type ApprItemStatus, type ApprovalDoc, type ApprovalPolicy, type DictItemOp, type DictKind,
   type DocHistoryEntry, type DocType, type LineStep, type Role, type Step,
 } from '@neodb/domain';
 import { canUserSeeDoc, orgPolicyOf, type DocVisibility, type RulesCtx, type VisClause } from '@neodb/rules';
@@ -11,7 +11,7 @@ import type { Db } from '../common/db.provider.js';
 /**
  * 결재 문서 읽기(T-P2-202) — 판정 입력(RulesCtx) 적재 · 열람 범위 → SQL(WHERE) · 문서 · 이력 · 항목 적재.
  * 열람 SQL 대응표는 @neodb/rules appr-visibility.ts 머리 주석(10 ~ 15줄)을 그대로 옮겼다 — 같은 답인지는 통합 시험(box=all ↔ canUserSeeDoc)이 확인한다.
- *   reqIs → d.req = $u · histHas → exists(doc_history h where h.doc_id = d.id and h.who = $u) · ccHas → $u = any(d.cc)
+ *   reqIs → d.req = $u · histHas → exists(doc_history h where h.doc_id = d.id and h.who = $u and h.act = any(APPR_PART_ACTS) — 결재 행위 행만, T-P2-G6F16) · ccHas → $u = any(d.cc)
  *   types → d.type = any($) · steps → d.step = any($) · systems 'known' → d.system_code is not null · 배열 → d.system_code = any($)
  *   areas → d.area = any($) · lineHas → $s = any(d.line) · reqNot → d.req <> all($)
  *   lastApproverNot{step, ids} → 그 단계의 마지막 승인 이력(act = 'approve', at 최신)의 who · for_id가 ids에 없음(없으면 참)
@@ -28,7 +28,7 @@ const anyOf = (col: SQL | typeof D.type, xs: readonly string[]) => (xs.length ? 
 export function clauseSql(c: VisClause): SQL {
   const parts: SQL[] = [];
   if (c.reqIs !== undefined) parts.push(sql`${D.req} = ${c.reqIs}`);
-  if (c.histHas !== undefined) parts.push(sql`exists (select 1 from ${H} h where h.doc_id = ${D.id} and h.who = ${c.histHas})`);
+  if (c.histHas !== undefined) parts.push(sql`exists (select 1 from ${H} h where h.doc_id = ${D.id} and h.who = ${c.histHas} and h.act = any(${textArr(APPR_PART_ACTS)}))`);
   if (c.ccHas !== undefined) parts.push(sql`${c.ccHas} = any(${D.cc})`);
   if (c.types) parts.push(anyOf(sql`${D.type}`, c.types));
   if (c.steps) parts.push(anyOf(sql`${D.step}`, c.steps));
@@ -147,12 +147,16 @@ export const histEntry = (h: HistRow): DocHistoryEntry => ({
   ...(h.self ? { self: true } : {}),
 });
 
-/** 문서 행 + 이력 → 판정용 ApprovalDoc(시스템 = 신청 당시 스냅샷) */
+/**
+ * 문서 행 + 이력 → 판정용 ApprovalDoc(시스템 = 신청 당시 스냅샷).
+ * 판정용 이력에는 결재 행위 행(@neodb/domain APPR_PART_ACTS)만 넣는다 — 의견 comment · 신청 submit · 서버 이력은 ‘이미 처리한 사람’(열람 판정)으로 세지 않는다(T-P2-G6F16 · 조각 approvalsGet 설명).
+ * 단계 승인자 찾기(rules daIds · bizIds)는 approve 행만 보므로 그대로다.
+ */
 export const toApprovalDoc = (d: DocRow, hist: readonly HistRow[]): ApprovalDoc => ({
   id: d.id, type: d.type, step: d.step, req: d.req, cc: [...d.cc], line: [...d.line],
   ...(d.area ? { area: d.area } : {}),
   ...(d.systemCode ? { sysAt: { code: d.systemCode } } : {}),
-  hist: hist.map(histEntry),
+  hist: hist.filter((h) => isApprPartAct(h.act)).map(histEntry),
 });
 
 /** 목록 정렬 — 신청 시각 최신 → 신청번호 큰 것. 커서 = 그 페이지 마지막 (시각 — 마이크로초 그대로(createdUs), 번호). 키셋 비교도 (시각, 번호) */
@@ -208,4 +212,69 @@ export async function modelFieldsOf(db: Q, ctx: RulesCtx, me: Actor, d: DocRow):
     for (const x of docs) if (canUserSeeDoc(ctx, me, toApprovalDoc(x, hist.get(x.id) ?? []))) visible[x.id] = x.step;
   }
   return approvalModelFields({ type: d.type, modelVer: d.modelVer, snapshotId: d.snapshotId, snapshotHash: d.snapshotHash, snapshotLegacy: r?.snapshotLegacy ?? false, submitMeta: r?.submitMeta ?? null }, visible);
+}
+
+/* ---------- T-P2-G6F16: 건수 · 처리 이력 · 진행 중 신청(묶음) ---------- */
+
+const rowsOf = <T>(r: unknown) => (r as { rows: T[] }).rows;
+
+/**
+ * 문서 건수(ApprovalSummary.n — 목업 approvals.html 272줄 d.n): 사전 = 신청 항목 수(항목별 반려 포함), 모델 = 제출 사본의 엔터티 수(지운 것 제외 — 사본이 없는 옛 문서는 0).
+ * 한 쪽의 문서를 한 문장으로 센다.
+ */
+export async function docCounts(db: Q, ids: readonly string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>(ids.map((i) => [i, 0]));
+  if (!ids.length) return out;
+  const r = await db.execute(sql`
+    select d.id, case when d.type = 'dict' then (select count(*) from appr.doc_items i where i.doc_id = d.id)
+      else coalesce((select count(*) from model.snapshots s,
+        jsonb_array_elements(case when jsonb_typeof(s.body -> 'entities') = 'array' then s.body -> 'entities' else '[]'::jsonb end) e
+        where s.id = d.snapshot_id and coalesce(jsonb_typeof(e -> 'del'), 'null') = 'null'), 0) end::int as n
+    from appr.documents d where d.id = any(${textArr(ids)})`);
+  for (const x of rowsOf<{ id: string; n: number }>(r)) out.set(x.id, Number(x.n));
+  return out;
+}
+
+/** 이 계정이 처리한 문서가 하나라도 있는지(ApprovalPage.handledAny — 결재 행위 행 APPR_PART_ACTS만, 대리 처리는 실제 처리한 사람 who) — EXISTS 한 번 */
+export async function handledAnyOf(db: Q, userId: string): Promise<boolean> {
+  const r = await db.execute(sql`select exists (select 1 from appr.doc_history h where h.who = ${userId} and h.act = any(${textArr(APPR_PART_ACTS)})) as any`);
+  return rowsOf<{ any: boolean }>(r)[0]?.any === true;
+}
+
+/** 모델 문서의 제출 사본 — 본문 · 신청 시점 검수 기준 판 · 그 시스템 DBMS(조회 재검사 · rulesVerAtSubmit). 사본이 없으면 undefined */
+export async function loadDocSnapshot(db: Q, snapshotId: string | null): Promise<{ body: Record<string, unknown>; checkVer: number | null; dbms: string | null } | undefined> {
+  if (!snapshotId) return undefined;
+  const r = await db.execute(sql`select s.body, s.check_ver, y.dbms from model.snapshots s left join catalog.areas a on a.id = s.area_id
+    left join catalog.systems y on y.code = a.system_code where s.id = ${snapshotId}::uuid`);
+  const s = rowsOf<{ body: Record<string, unknown>; check_ver: number | null; dbms: string | null }>(r)[0];
+  return s ? { body: s.body, checkVer: s.check_ver === null ? null : Number(s.check_ver), dbms: s.dbms } : undefined;
+}
+
+/** 검색 목록 한 항목의 진행 중 신청(DictSearchItem pending · pendingDoc · pendingMine) */
+export interface ItemPending { pending: boolean; pendingDoc: string | null; pendingMine: boolean }
+
+/**
+ * 여러 항목(종류 · ID)의 진행 중 수정 신청을 한 번에(사전 검색 한 쪽) — pendingForItem과 같은 기준: 수정 예약이 걸린 결재 중 문서.
+ * 여부(pending)는 문서를 볼 수 없어도 싣고, 신청번호(pendingDoc)는 열람 판정(canUserSeeDoc)을 통과한 문서만(가장 먼저 올린 것). 내 신청 = 그 문서의 신청자가 나.
+ * 키 = `${kind}:${id}`. 걸린 것이 없는 항목은 맵에 없다.
+ */
+export async function pendingForItems(db: Q, ctx: RulesCtx, me: Actor, items: ReadonlyArray<{ kind: DictKind; id: string }>): Promise<Map<string, ItemPending>> {
+  const out = new Map<string, ItemPending>();
+  if (!items.length) return out;
+  const R = schema.itemReservations;
+  const rows = await db.select({ ...DOC_COLS, rKind: R.kind, rItem: R.itemId })
+    .from(R).innerJoin(D, eq(D.id, R.docId))
+    .where(and(eq(R.res, 'edit'), inArray(R.itemId, [...new Set(items.map((x) => x.id))]), inArray(D.step, [...APPR_REVIEW_STEPS])))
+    .orderBy(D.createdAt, D.id);
+  if (!rows.length) return out;
+  const want = new Set(items.map((x) => `${x.kind}:${x.id}`));
+  const hist = await loadHist(db, [...new Set(rows.map((r) => r.id))]);
+  for (const r of rows) {
+    const k = `${r.rKind}:${r.rItem}`;
+    if (!want.has(k)) continue;
+    const cur = out.get(k) ?? { pending: true, pendingDoc: null, pendingMine: false };
+    const seen = canUserSeeDoc(ctx, me, toApprovalDoc(r as unknown as DocRow, hist.get(r.id) ?? []));
+    out.set(k, { pending: true, pendingDoc: cur.pendingDoc ?? (seen ? r.id : null), pendingMine: cur.pendingMine || r.req === me.id });
+  }
+  return out;
 }

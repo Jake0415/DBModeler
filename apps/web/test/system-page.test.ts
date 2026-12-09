@@ -13,8 +13,8 @@ afterEach(() => cleanup());
 const ERP = sys({ code: 'ERP', name: '통합ERP', schema: 'ERP' });
 const RQMS = sys({ code: 'RQMS', name: '요구사항관리', schema: 'RQMS' });
 const AREAS = [
-  area({ id: 'a1', name: '인사관리', description: '인사 · 급여', owner: 'tmod', version: { ver: 2, state: 'edit', baseVer: 1, rev: 1, work: null } }),
-  area({ id: 'a2', name: '회계', version: { ver: 1, state: 'review', baseVer: null, rev: 1, work: null } }),
+  area({ id: 'a1', name: '인사관리', description: '인사 · 급여', owner: 'tmod', ownerName: '시험 모델러(외주)', tables: 4, version: { ver: 2, state: 'edit', baseVer: 1, rev: 1, work: null } }),
+  area({ id: 'a2', name: '회계', reviewStep: 'da', submittedAt: '2026-12-05T02:00:00.000Z', version: { ver: 1, state: 'review', baseVer: null, rev: 1, work: null } }),
   area({ id: 'a3', name: '구매', version: { ver: 3, state: 'confirmed', baseVer: 2, rev: 1, work: null } }),
   area({ id: 'r1', systemCode: 'RQMS', name: '요구사항' }),
 ];
@@ -49,9 +49,15 @@ describe('머리 · 요약 · 표', () => {
     expect(r1.textContent).toContain('인사 · 급여');
     expect(r1.textContent).toContain('작업 중');
     expect(r1.textContent).toContain('v2 (v1 확정 기준)');
-    expect(r1.textContent).toContain('시험 모델러(외주) (나)');
+    expect(r1.children[7]!.textContent).toBe('시험 모델러(외주)');
+    expect(r1.children[3]!.textContent).toBe('4');
     expect(r1.children[4]!.textContent).toBe('—');
-    expect(document.querySelector('#area-a2')!.textContent).toContain('검토 중');
+    expect(r1.children[8]!.textContent).toBe('—');
+    expect(r1.getAttribute('data-ws')).toBe('doing');
+    const r2 = document.querySelector('#area-a2')!;
+    expect(r2.querySelector('.badge')!.textContent).toBe('검토 중(DA 승인)');
+    expect(r2.children[1]!.textContent).toContain('완료 12-05');
+    expect(r2.children[8]!.textContent).toBe('2026-12-05');
     expect(document.querySelector('#area-a2')!.textContent).toContain('(확정본 없음)');
     expect(document.querySelector('#area-a3')!.textContent).toContain('확정 v3');
   });

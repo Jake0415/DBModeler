@@ -31,6 +31,8 @@ export const DICT_TABLES = { word: schema.words, domain: schema.domains, term: s
 export const nextOrgIdSql = (kind: DictKind) => ({ table: KIND_TABLE_NAME[kind], pattern: `^${ORG_ID[kind].prefix}[0-9]+$`, prefixLen: ORG_ID[kind].prefix.length });
 
 /** outbox 업무 키 — 문서 하나에 한 번(202의 appr:<문서>:<rev>:notify와 겹치지 않는다) */
+/** doc_items.after에만 두는 서버 칸(신청 시점 경고 — BH-dictionary-197). 응답 after · 변경 이력 after에는 싣지 않고, 반영이 after를 다시 써도 남긴다(T-P2-G6F16) */
+export const AFTER_WARN_KEY = 'warnAtSubmit';
 export const applyBizKey = (docId: string): string => `dict.applied:${docId}`;
 
 /* ---------- 신청 값 → 사전 칸 ---------- */
@@ -274,6 +276,6 @@ export async function appliedHistory(db: Db, kind: DictKind, id: string): Promis
     order by d.done_at desc, i.doc_id desc limit 50`));
   return got.map((r) => ({
     docId: r.doc_id, title: r.title, op: r.op, ver: r.ver === null ? null : Number(r.ver), at: r.at instanceof Date ? r.at.toISOString() : new Date(r.at).toISOString(),
-    by: r.by, byName: r.by_name, before: r.before, after: r.after,
+    by: r.by, byName: r.by_name, before: r.before, after: r.after && AFTER_WARN_KEY in r.after ? Object.fromEntries(Object.entries(r.after).filter(([k]) => k !== AFTER_WARN_KEY)) : r.after,
   }));
 }
