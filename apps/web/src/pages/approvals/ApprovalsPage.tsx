@@ -29,6 +29,13 @@ import {
   boxesFor,
   countLine,
   docAge,
+  footView,
+  linkAckText,
+  linkBlockText,
+  liveLinked,
+  nextStepOf,
+  LINK_ACK_NEED,
+  SELF_OFF_TIP,
   miniSteps,
   docLate,
   emptyView,
@@ -55,6 +62,9 @@ import {
 import { ApproveDialog, RejectDialog, SelfDialog, WithdrawDialog } from './ApprDialogs';
 import { DocPanel, dropStored, readStored, selfStepText, writeStored, type PanelAct } from './DocPanel';
 import { ApprError, apprKeys, useBoxList, useDoc, type BoxList } from './useAppr';
+import { addRows, type BasketRow } from '../dictionary/request/basket';
+import { updateBasketNow } from '../dictionary/request/basketStore';
+import { redoRows } from '../dictionary/request/redo';
 
 const COLS = 8;
 type Dlg = PanelAct & { id: string; step: string; rev: number };
@@ -149,12 +159,23 @@ export function ApprovalsPage() {
   const boxOf = (d: ApprovalDetail): Box => (d.myTurn && hq ? 'queue' : d.req === me.id ? 'mine' : d.cc.includes(me.id) ? 'cc' : 'all');
 
   // L-9: 대기함만 첫 문서를 자동으로 연다 — 처음 열 때 · 대기함 버튼을 누를 때
-  const autoPick = useRef(true);
+  // wait = 상자를 바꾸는 중(버튼 · 막다른 곳) — 주소가 그 상자로 바뀔 때까지 기다린다. 막다른 곳 버튼은 대기함이 아니어도 첫 문서를 연다(BH-approvals-043)
+  const autoPick = useRef<{ box: Box; wait: boolean } | null>({ box: 'queue', wait: false });
   const rows = useMemo(() => sortDocs(filterDocs(src.data?.items ?? [], st), today), [src.data, st.q, st.type, st.step, today]); // 거르기 조건이 바뀔 때만 다시 센다
   useEffect(() => {
-    if (!autoPick.current || !src.data) return;
-    autoPick.current = false;
-    if (st.box === 'queue' && !st.sel && rows[0]) set({ sel: rows[0].id });
+    const a = autoPick.current;
+    if (!a || !src.data) return;
+    if (st.box !== a.box) {
+      if (!a.wait) autoPick.current = null;
+      return;
+    }
+    if (st.sel) {
+      // 이미 고른 문서가 있으면 열지 않는다 — 찾을 수 없는 문서(막다른 곳)에서 넘어오는 중이면 주소가 바뀔 때까지 기다린다
+      if (!a.wait || rows.some((r) => r.id === st.sel)) autoPick.current = null;
+      return;
+    }
+    autoPick.current = null;
+    if (rows[0]) set({ sel: rows[0].id });
   });
 
   // 검색 칸은 입력을 바로 주소로(바꿔 끼움) — 글자는 화면 상태로 두고 150ms 뒤 거른다(L-2)
@@ -241,7 +262,13 @@ export function ApprovalsPage() {
     }
     toast(text, 'danger');
   };
-  const run = async (kind: 'approve' | 'self' | 'reject' | 'withdraw', why: string) => {
+  /** 반려한 항목을 신청자 바구니로(브라우저 저장 — 같은 브라우저의 신청자 바구니. 다른 기기의 신청자는 사전 화면이 반려 문서에서 다시 담는다) */
+  const toBasket = (d: ApprovalDetail, keys: readonly string[] | null) => {
+    const rows = returnRows(d, keys);
+    if (rows.length) updateBasketNow(d.req, (cur) => addRows(cur, rows).basket);
+  };
+  const openLinked = (id: string) => void onFindRef.current(id);
+  const run = async (kind: 'approve' | 'self' | 'reject' | 'withdraw', why: string, acked = false) => {
     if (!doc || busy || !dlg) return;
     const target = dlg;
     // 창을 연 문서 · 단계가 아니면 보내지 않는다(TP2205-03)
@@ -250,12 +277,27 @@ export function ApprovalsPage() {
     const nm = Object.fromEntries(Object.entries(marks).filter(([k]) => d.items.find((it) => it.key === k)?.status !== 'rejected'));
     if ((kind === 'approve' || kind === 'self') && allRejected(d, nm)) {
       setDlg(null);
-      return toast('모든 항목이 반려돼 승인할 수 없습니다. 문서 반려로 처리하세요', 'danger');
+      return toast(ALL_REJ, 'danger');
+    }
+    // 모델 확정 — 진행 중 연결 용어 신청: 확정 단계면 막고, 그 앞 단계는 확인 표시가 있어야 한다(목업 886 ~ 891줄)
+    const lv = liveLinked(d);
+    if ((kind === 'approve' || kind === 'self') && lv.n) {
+      if (nextStepOf(d) === 'done') {
+        setDlg(null);
+        return toast(linkBlockText(lv.ids), 'danger', lv.first ? [{ label: `${lv.first} 열기`, fn: () => openLinked(lv.first!) }] : undefined);
+      }
+      if (!acked) return toast(LINK_ACK_NEED, 'danger');
     }
     setBusy(true);
     let rev = target.rev;
     let back = 0;
     try {
+      // 다른 탭에서 로그인 사용자가 바뀌었으면(같은 세션 쿠키) 처리하지 않는다(BH-approvals-112 · 목업 staleRoleToast)
+      const who = await api.call('authGetMe', {});
+      if (who.ok && who.data.id !== me.id) {
+        setDlg(null);
+        return toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
+      }
       if ((kind === 'approve' || kind === 'self') && Object.keys(nm).length) {
         for (const g of groupMarks(nm)) {
           const r = await api.call('approvalsRejectItems', { path: { id: target.id }, body: { items: g.items, why: g.why, step: target.step as 'da' }, headers: { 'If-Match': String(rev) } });
@@ -267,6 +309,7 @@ export function ApprovalsPage() {
           qc.setQueryData(apprKeys.doc(me.id, target.id), r.data);
           rev = r.data.rev;
           back += g.items.length;
+          if (d.type === 'dict') toBasket(d, g.items);
         }
       }
       const step = isLive(d.step) ? d.step : undefined;
@@ -280,10 +323,12 @@ export function ApprovalsPage() {
       setDlg(null);
       if (!r.ok) return void (await onActFail(r, kind === 'self' ? 'approve' : kind, d, kind === 'self', back > 0));
       dropStored(d, me.id);
+      if (kind === 'reject' && d.type === 'dict') toBasket(d, null);
       setMk({ id: r.data.id, step: r.data.step, m: {}, keep: {} });
       qc.setQueryData(apprKeys.doc(me.id, d.id), r.data);
       await qc.invalidateQueries({ queryKey: ['approvals', 'list'] });
       const result = resultText(kind, d, r.data, back);
+      const acts = resultActions(kind, d, r.data).map((x) => ({ label: x.label, fn: () => void nav(x.to) }));
       if (st.box === 'queue' && kind !== 'withdraw') {
         const fresh = qc.getQueryData<BoxList>(apprKeys.box(me.id, 'queue'));
         const L = sortDocs(filterDocs((fresh?.items ?? []).filter((x) => x.id !== d.id), st), today);
@@ -293,10 +338,10 @@ export function ApprovalsPage() {
         set({ sel: next ? next.id : null });
         focusAfter.current = next ? next.id : '';
         // 목업 953줄 — 멈춤(danger) 알림이면 대기함 꼬리를 붙여도 danger
-        toast(`${result.text.replace(/[.。]$/, '')} · ${tail}`, result.type === 'danger' ? 'danger' : 'info');
+        toast(`${result.text.replace(/[.。]$/, '')} · ${tail}`, result.type === 'danger' ? 'danger' : 'info', acts);
       } else {
         focusAfter.current = d.id;
-        toast(result.text, result.type);
+        toast(result.text, result.type, acts);
       }
     } finally {
       setBusy(false);
@@ -310,6 +355,21 @@ export function ApprovalsPage() {
   selRef.current = st.sel;
   const setRef = useRef(set);
   setRef.current = set;
+  // 단축키 A — 승인 버튼이 없거나 흐린 상태면 이유를 알린다(목업 act() — 모든 항목 반려 897줄 · 연결 용어 신청 889줄 · 자기 승인 비허용)
+  const onFindRef = useRef<(id: string) => Promise<boolean>>(async () => false);
+  const aprBlocked = useRef<() => boolean>(() => false);
+  aprBlocked.current = () => {
+    if (!doc) return false;
+    const canMk = doc.type === 'dict' && doc.actions.rejectItems && doc.items.length > 0;
+    const r = footView(doc, me, today, canMk ? marks : {}, keep).right;
+    if (r.kind === 'blocked') {
+      const lv = liveLinked(doc);
+      toast(linkBlockText(lv.ids), 'danger', lv.first ? [{ label: `${lv.first} 열기`, fn: () => openLinked(lv.first!) }] : undefined);
+    } else if (r.kind === 'rejall') toast(ALL_REJ, 'danger');
+    else if (r.kind === 'selfoff') toast(SELF_OFF_TIP, 'danger');
+    else return false;
+    return true;
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
@@ -328,6 +388,7 @@ export function ApprovalsPage() {
         setRef.current({ sel: n.id });
         focusAfter.current = n.id;
       } else if (k === 'a') {
+        if (aprBlocked.current()) return e.preventDefault();
         const b = document.getElementById('btn-apr');
         if (b) {
           e.preventDefault();
@@ -383,7 +444,7 @@ export function ApprovalsPage() {
     set({ q: '', type: '', step: '' });
   };
   const pickBox = (b: Box) => {
-    autoPick.current = b === 'queue';
+    autoPick.current = b === 'queue' ? { box: b, wait: true } : null;
     set({ box: b, sel: null }, true);
   };
   const choose = (id: string) => set({ sel: id });
@@ -409,6 +470,9 @@ export function ApprovalsPage() {
     focusAfter.current = '';
     return true;
   };
+  onFindRef.current = onFind;
+  const lvNow = doc ? liveLinked(doc) : null;
+  const ackText = doc && lvNow?.n && nextStepOf(doc) !== 'done' ? linkAckText(lvNow.n, lvNow.ids) : undefined;
   const dictw = !!doc && ((doc.type === 'dict' && doc.items.length > 0) || doc.type === 'model');
   const nmCount = doc ? Object.keys(marks).filter((k) => doc.items.find((it) => it.key === k)?.status !== 'rejected').length : 0;
 
@@ -638,29 +702,60 @@ export function ApprovalsPage() {
               onClose={() => set({ sel: null })}
               onFind={onFind}
               onBox={(b) => {
-                autoPick.current = true;
+                autoPick.current = { box: b, wait: true };
                 set({ box: b, sel: null }, true);
               }}
               onAct={(a) => doc && setDlg({ ...a, id: doc.id, step: doc.step, rev: doc.rev })}
+              verifyMark={async () => {
+                if (!doc) return false;
+                const f = await refetchDoc(doc.id);
+                // 다시 받지 못하면(통신) 표시는 두고 승인 때 서버가 막는다
+                return f === undefined ? true : !!f && f.step === doc.step && f.actions.rejectItems;
+              }}
               headRef={headRef}
             />
           )}
         </aside>
       </div>
-      {doc && dlgOn && dlg?.kind === 'approve' && <ApproveDialog docId={doc.id} title={doc.title} summary={approveSummary(doc, nmCount)} busy={busy} onOk={(w) => void run('approve', w)} onClose={() => setDlg(null)} />}
-      {doc && dlgOn && dlg?.kind === 'self' && <SelfDialog stepText={selfStepText(doc, marks)} busy={busy} onOk={(w) => void run('self', w)} onClose={() => setDlg(null)} />}
+      {doc && dlgOn && dlg?.kind === 'approve' && <ApproveDialog docId={doc.id} title={doc.title} summary={approveSummary(doc, nmCount)} ack={ackText} busy={busy} onOk={(w, ok) => void run('approve', w, ok)} onClose={() => setDlg(null)} />}
+      {doc && dlgOn && dlg?.kind === 'self' && <SelfDialog stepText={selfStepText(doc, marks)} ack={ackText} busy={busy} onOk={(w, ok) => void run('self', w, ok)} onClose={() => setDlg(null)} />}
       {doc && dlgOn && dlg?.kind === 'reject' && <RejectDialog docId={doc.id} prefill={dlg.prefill} busy={busy} onOk={(w) => void run('reject', w)} onClose={() => setDlg(null)} />}
       {doc && dlgOn && dlg?.kind === 'withdraw' && <WithdrawDialog docId={doc.id} busy={busy} onOk={(w) => void run('withdraw', w)} onClose={() => setDlg(null)} />}
     </>
   );
 }
 
-/** 처리 결과 알림(목업 act() 906 ~ 948줄) — 알린 사람 수는 상세 응답 stepApprovers, 바구니 돌려보낸 수는 서버 일이라 화면 문구에서 뺀다 */
+const ALL_REJ = '모든 항목이 반려돼 승인할 수 없습니다. 문서 반려로 처리하세요';
+
+/** 신청자 바구니로 돌려보낼 행 — keys = 항목 반려한 key, null = 문서 반려(전부). 사전 문서만(목업 returnRejected 849줄) */
+export function returnRows(d: Pick<ApprovalDetail, 'type' | 'items'>, keys: readonly string[] | null): BasketRow[] {
+  if (d.type !== 'dict') return [];
+  return redoRows(keys ? d.items.filter((it) => keys.includes(it.key)) : d.items);
+}
+
+/** 결과 알림의 단추(목업 922 · 947줄) — 누르면 그 주소로 */
+export function resultActions(kind: 'approve' | 'self' | 'reject' | 'withdraw', before: ApprovalDetail, after: ApprovalDetail): Array<{ label: string; to: string }> {
+  const q = `area=${encodeURIComponent(before.area ?? '')}`;
+  if (kind === 'withdraw') return before.type === 'model' ? [{ label: '모델 열기', to: `/model?${q}` }] : [{ label: '보완해서 다시 신청', to: `/dictionary?redo=${encodeURIComponent(before.id)}` }];
+  if ((kind === 'approve' || kind === 'self') && before.type === 'model' && after.step === 'done') {
+    const s = `${q}&snap=${encodeURIComponent(before.id)}`;
+    return [
+      { label: '확정본 보기', to: `/model?${s}` },
+      { label: '이 확정본으로 DDL', to: `/ddl?${s}` },
+    ];
+  }
+  return [];
+}
+
+/** 처리 결과 알림(목업 act() 906 ~ 948줄) — 알린 사람 수는 상세 응답 stepApprovers. 바구니로 돌려보낸 수 = 반려한 항목 수, ‘진행 중’을 푼 수 = 기존 사전 항목(대상 ID가 있는 항목) 수 */
 export function resultText(kind: 'approve' | 'self' | 'reject' | 'withdraw', before: ApprovalDetail, after: ApprovalDetail, back: number): { text: string; type: 'success' | 'info' | 'danger' } {
-  if (kind === 'reject') return { text: '반려했습니다. 신청자에게 의견과 함께 알렸습니다', type: 'info' };
-  if (kind === 'withdraw') return { text: before.type === 'model' ? '회수했습니다. 업무 영역 잠금이 풀려 다시 편집할 수 있습니다' : '회수했습니다', type: 'info' };
+  const dict = before.type === 'dict';
+  const rel = dict ? before.items.filter((it) => it.itemId && it.status !== 'rejected').length : 0;
+  const relTxt = rel ? ` · 사전 항목 ${rel}건의 ‘진행 중’을 풀었습니다` : '';
+  if (kind === 'reject') return { text: `반려했습니다. 신청자에게 의견과 함께 알렸습니다${dict && before.items.length ? ` · 항목 ${before.items.length}건을 신청자 바구니로 돌려보냄` : ''}${relTxt}`, type: 'info' };
+  if (kind === 'withdraw') return { text: before.type === 'model' ? '회수했습니다. 업무 영역 잠금이 풀려 다시 편집할 수 있습니다' : `회수했습니다${relTxt}`, type: 'info' };
   const was = isLive(before.step) ? STEP_ROLE[before.step] : '';
-  const backTxt = back ? ` · 항목 ${back}건 반려(${before.req === after.req && kind === 'self' ? '내' : '신청자'} 바구니로 돌려보냄)` : '';
+  const backTxt = back ? ` · 항목 ${back}건 반려(${before.req === after.req && kind === 'self' ? '내' : '신청자'} 바구니로 ${back}건 돌려보냄)` : '';
   // 알린 사람 수 = 상세 응답 stepApprovers(지금 단계를 처리할 수 있는 사람 수 — 목업 approversFor(d, d.step).length). 0이면 멈춤 문구, 모르면(null) 인원 없이
   const n = after.stepApprovers;
   const who = (role: string) => (n ? `${role} ${n}명` : role);
@@ -676,7 +771,7 @@ export function resultText(kind: 'approve' | 'self' | 'reject' | 'withdraw', bef
   if (before.type === 'model') {
     // BH-approvals-119 — 확정본 버전은 계약에 없는 칸(ver — D-042 ②), 있으면 쓴다
     const v = after.ver;
-    return { text: `${before.id} 최종 승인. 확정본${v ? `(v${v})` : ''}이 만들어졌습니다. 모델 화면에서 다음 작업 버전을 시작할 수 있습니다`, type: 'success' };
+    return { text: `${before.step === 'final' || !was ? '최종 승인' : `${was} 승인으로 완료`}. 확정본${v ? `(v${v})` : ''}이 만들어졌습니다. 모델 화면에서 다음 작업 버전을 시작할 수 있습니다`, type: 'success' };
   }
   const applied = after.items.filter((it) => it.status === 'applied').length;
   return { text: `최종 승인. 사전에 ${applied}건 반영${backTxt} · 항목 버전이 올라갔습니다(제정차수는 DA 공표 때만)`, type: 'success' };

@@ -63,7 +63,7 @@ describe('업무 검토 차례 · 할당 필요(BH-approvals-169 · 170 · 171)'
     const toFinal = M({ id: 'REQ-2026-0030', step: 'final' });
     const fromBiz = M({ id: 'REQ-2026-0030', step: 'biz' });
     expect(resultText('approve', fromBiz, { ...toFinal, stepApprovers: 3 }, 0)).toEqual({ text: '업무 담당자 승인. 최종 승인 담당자 3명에게 알렸습니다', type: 'info' });
-    expect(resultText('approve', before, { ...toFinal, stepApprovers: 1 }, 1)).toEqual({ text: 'DA 승인. 최종 승인 담당자 1명에게 알렸습니다 · 항목 1건 반려(신청자 바구니로 돌려보냄)', type: 'info' });
+    expect(resultText('approve', before, { ...toFinal, stepApprovers: 1 }, 1)).toEqual({ text: 'DA 승인. 최종 승인 담당자 1명에게 알렸습니다 · 항목 1건 반려(신청자 바구니로 1건 돌려보냄)', type: 'info' });
     expect(resultText('approve', before, { ...toFinal, stepApprovers: 0 }, 0)).toEqual({ text: 'DA 승인. 이 시스템을 맡은 최종 승인자가 없어 결재가 멈춰 있습니다 — Admin에게 담당 지정을 요청하세요', type: 'danger' });
     expect(resultText('approve', before, { ...toFinal, stepApprovers: null }, 0)).toEqual({ text: 'DA 승인. 최종 승인 담당자에게 알렸습니다', type: 'info' });
   });

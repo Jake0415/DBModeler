@@ -103,6 +103,8 @@ export function fakeAppr(me: Me | null, docs: FakeDoc[] = [], policy: Partial<Ap
         const next = start + f.pageSize < list.length ? String(start + f.pageSize) : null;
         return { status: 200, body: { items: list.slice(start, start + f.pageSize), nextCursor: next } };
       }
+      // 사전 미리 검사(결재 검사 결과 포트 — G6F05). 차례 응답(check)이 없으면 404(검사 결과 없음)
+      if (path === '/api/v1/dictionary/check' && method === 'POST') return take('check') ?? NOT_FOUND;
       const m = /^\/api\/v1\/approvals\/([^/]+)(?:\/(approve|reject|reject-items|withdraw))?$/.exec(path);
       if (!m) return NOT_FOUND;
       const x = f.docs.find((y) => y.doc.id === decodeURIComponent(m[1]!) && y.boxes.length > 0);
