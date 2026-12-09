@@ -819,3 +819,30 @@ describe('사용자 바뀜 · 담당 후보 · 무담당 경고(T-P2-G6F07)', ()
     await waitFor(() => expect([...document.querySelector<HTMLSelectElement>('#ae-owner')!.options].map((o) => o.textContent)).toEqual(['(정하지 않음)', '시험 모델러(내부) · 정보화팀', '시험 겸임(모델러+DA)', 'tmod']));
   });
 });
+
+describe('무담당 경고 — 서버 noEditor(G6F18 계약)', () => {
+  it('[BH-system-014] areasCreate 응답 noEditor가 있으면 그 값 — true면 경고(목록 권한 없는 DA도), false면 경고 · 목록 조회 없음', async () => {
+    for (const [who, no] of [['tda', true], ['tadm', false]] as const) {
+      const f = fakeCatalog(meOf(who), [ERP, RQMS], AREAS);
+      const seen: string[] = [];
+      renderApp('/system?system=ERP', async (url, init) => {
+        const p = new URL(url, 'http://x').pathname;
+        seen.push(p);
+        const r = await f.responder(url, init);
+        if (p === '/api/v1/systems/ERP/areas' && init.method === 'POST' && r && 'body' in r && r.status === 201) return { ...r, body: { ...(r.body as object), noEditor: no } };
+        return r;
+      });
+      await screen.findByRole('heading', { level: 1, name: '통합ERP' });
+      fireEvent.click(await screen.findByRole('button', { name: /업무 영역/ }));
+      await screen.findByRole('dialog', { name: '새 업무 영역' });
+      fireEvent.change(document.querySelector('#ma-name')!, { target: { value: `영역${who}` } });
+      fireEvent.click(screen.getByRole('button', { name: '만들기' }));
+      await waitFor(() => expect(loc()).toBe('/model?area=a5'));
+      await screen.findByText(`업무 영역 ‘영역${who}’을(를) 만들었습니다 — v1 작업 버전`);
+      const warn = screen.queryByText('통합ERP을(를) 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다', { selector: '.toast *' });
+      expect(!!warn, who).toBe(no);
+      expect(seen.includes('/api/v1/users'), `${who} 목록 조회 없음`).toBe(false);
+      cleanup();
+    }
+  });
+});

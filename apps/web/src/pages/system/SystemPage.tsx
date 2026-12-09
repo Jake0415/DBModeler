@@ -159,8 +159,11 @@ function NewAreaDialog({ system, onClose }: { system: System; onClose: () => voi
     idem.settle(r);
     if (r.ok) {
       // 이 시스템을 편집할 수 있는 사람이 없으면 영역은 만들고 경고(BH-system-014 · 목업 141) — 판정할 수 없으면 띄우지 않는다
+      // 서버가 응답 noEditor(G6F18 계약 · F-728)를 주면 그 값, 없으면 읽을 수 있는 목록으로 판정(조정자 A안)
       const actor = meToActor(me);
-      if (!canUser(rulesCtxFor(actor, today), actor, 'model.edit', { system: system.code })) {
+      if (typeof r.data.noEditor === 'boolean') {
+        if (r.data.noEditor) toast(noEditorText(system.name), 'danger');
+      } else if (!canUser(rulesCtxFor(actor, today), actor, 'model.edit', { system: system.code })) {
         const eds = await loadEditors(api, me, today, system.code, r.data.id);
         if (eds && !eds.length) toast(noEditorText(system.name), 'danger');
       }
