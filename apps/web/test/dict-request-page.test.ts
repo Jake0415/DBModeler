@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 // 사전 신청 화면(T-P2-204 — PN-12 · SC-11): 권한(9계정 — 숨김 · 보임, s14 조건 ①②③) · 바구니 담기/빼기 · 배지 · 폼 · 변경 · 복사해서 신규 ·
 // 일괄 처리 · 같은 값 일괄 변경 · 초안 · 신청 제출(201 · 400 · 401 · 403 · 409 세 가지 · 네트워크 같은 키) · 주소(?req · ?basket · ?sel 단독) · 직접 등록.
+import { requestDenyText } from '../src/pages/dictionary/request/submit';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { DictSearchItem } from '@neodb/api-client';
+import { permOf } from '@neodb/rules';
 import { renderApp, type Responder } from './render';
 import { fakeAuth } from './authServer';
 import { meOf } from './fixtures';
@@ -37,6 +39,12 @@ function server(id = 'tmod', opts: { meAfter?: string } = {}) {
   const d = fakeDict({ responder: authR }, ITEMS, DETAILS);
   const r = fakeRequest(d.responder);
   return { d, r, responder: r.responder };
+}
+/** 직접 등록 화면용 — 서버 미리 검사가 통과로 답한다(담기 · 반영은 서버 판정이 끝난 결과로 실행 — TPG6F04-06) */
+function gridServer() {
+  const s = server();
+  s.r.check = (b) => ({ status: 200, body: { results: b.items.map((it) => ({ key: it.key, problems: [] })) } });
+  return s;
 }
 const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector<T>(s);
 const loc = () => screen.getByTestId('location').textContent ?? '';
@@ -94,8 +102,13 @@ describe('권한 — dict.request(modeler · biz · da) 보임, 나머지 숨김
     renderApp('/dict-grid', server('tview').responder);
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
     expect($('#ro-banner')!.textContent).toContain('조회 전용');
+    expect($('#ro-perm')!.textContent).toBe(permOf('dict.request').n);
     expect($('#b-basket')).toBeNull();
-    expect($('#b-send')).toBeNull();
+    // 담기 · 모두 지우기는 흐리게(숨김 아님 — 목업 applyRO)
+    expect($('#b-send')!.getAttribute('aria-disabled')).toBe('true');
+    expect($('#b-clear')!.getAttribute('aria-disabled')).toBe('true');
+    expect(document.querySelectorAll('#gb .gi:not(:disabled)')).toHaveLength(0);
+    expect(document.querySelectorAll('#gb [data-act]')).toHaveLength(0);
   });
 });
 
@@ -120,44 +133,93 @@ describe('바구니 · 폼(PN-12 · MD-13)', () => {
     await waitFor(() => expect(document.activeElement).toBe($('#wd-abbr')));
     expect(qRows()).toHaveLength(0);
   });
-  it('[ST-R05][ST-R06][BH-dictionary-121][BH-dictionary-124] 용어 — 분류어로 도메인 추천, 영문약어명 직접(D-036 포트 대기 안내)', async () => {
+  it('[ST-R05][ST-R06][BH-dictionary-121][BH-dictionary-124][BH-dictionary-126] 용어 — 0.5초 뒤 분석 · 분류어로 도메인 추천 · 미등록 단어면 담지 않음', async () => {
     await openPanel();
-    type('tm-name', '제출일자');
+    type('tm-name', '고객일자');
+    // 입력 직후 — 분석 중, 약어 빈칸
+    expect($('#tm-n')!.textContent).toBe('분석 중…');
+    expect($<HTMLInputElement>('#tm-abbr')!.value).toBe('');
+    await waitFor(() => expect($('#tm-n')!.textContent).toBe('확인 필요'));
     expect($<HTMLSelectElement>('#tm-dom')!.value).toBe('연월일C8');
-    expect($('#tm-abbr-h')!.textContent).toContain('자동 분석 준비 중');
-    type('tm-abbr', 'SBMT_DT');
+    expect($('#tm-cands')!.textContent).toContain('고객 + 일자?');
+    expect($('#tm-cands')!.textContent).toContain('미등록 단어');
+    expect($('#tm-cands')!.textContent).toContain('‘일자’는 사전에 없는 단어입니다 — 단어부터 신청하세요.');
+    expect($('#tm-abbr-h')!.textContent).toBe('분석이 끝나야 정해집니다');
     fireEvent.click($('#add-term')!);
-    await waitFor(() => expect(qRows()).toHaveLength(1));
-    expect(qRows()[0]!.textContent).toContain('연월일C8');
+    expect(toastText()).toContain('분석이 끝나지 않았거나 분해할 수 없습니다 — 분석 결과를 확인하세요');
+    expect(qRows()).toHaveLength(0);
   });
-  it('[MD-14][BH-dictionary-174] 바구니는 단어 → 도메인 → 용어 순, 새 단어에 기대는 용어는 ‘함께 올린 … 다음에 판정’', async () => {
-    await openPanel();
-    type('tm-name', '제출일자');
-    type('tm-abbr', 'SBMT_DT');
+  it('[MD-14][BH-dictionary-122][BH-dictionary-174] 새 단어를 담으면 분석이 풀리고 약어 자동 · 바구니는 단어 → 용어 순, ‘함께 올린 … 다음에 판정’', async () => {
+    // 사전에 도메인 ‘연월일C8’이 있어야 용어가 담긴다(rules — 도메인이 사전에 없으면 막힘)
+    const s = server();
+    s.d.items = [...s.d.items, searchItem({ id: 'D-9', kind: 'domain', src: 'common', name: '연월일C8', abbr: '' })];
+    renderApp('/dictionary', s.responder);
+    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(4));
+    fireEvent.click($('#b-req')!);
+    await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
+    await addWord('일자', 'DT');
+    fireEvent.click($('[data-rq="term"].chip')!);
+    type('tm-name', '고객일자');
+    await waitFor(() => expect($('#tm-n')!.textContent).toBe('후보 1'));
+    expect($('#tm-cands')!.textContent).toContain('고객 + 일자(바구니)');
+    expect($<HTMLInputElement>('#tm-abbr')!.value).toBe('CUST_DT');
+    expect($<HTMLInputElement>('#tm-abbr')!.readOnly).toBe(true);
+    expect($('#tm-abbr-h')!.textContent).toBe('구성 단어 약어를 _로 결합 · 7/30자');
     fireEvent.click($('#add-term')!);
-    await waitFor(() => expect(qRows()).toHaveLength(1));
-    await addWord('제출', 'SBMT');
-    expect(qRows().map((r) => r.querySelector('b')!.textContent)).toEqual(['제출', '제출일자']);
-    expect(qRows()[1]!.textContent).toContain('함께 올린 제출 다음에 판정');
+    await waitFor(() => expect(qRows(), toastText()).toHaveLength(2));
+    expect(qRows().map((r) => r.querySelector('b')!.textContent)).toEqual(['일자', '고객일자']);
+    expect(qRows()[1]!.textContent).toContain('연월일C8');
+    expect(qRows()[1]!.textContent).toContain('함께 올린 일자 다음에 판정');
   });
-  it('[PN-12][BH-dictionary-144][BH-dictionary-151] 도메인 — ?req=domain으로 열고, 이름은 분류 + 축약 + 길이', async () => {
+  it('[PN-12][BH-dictionary-144][BH-dictionary-146][BH-dictionary-151] 도메인 — ?req=domain으로 열고, 그룹 · 분류는 선택 목록 · 이름은 분류 + 축약 + 길이 · 타입별 길이 칸', async () => {
     const s = server();
     renderApp('/dictionary?req=domain', s.responder);
     await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
     expect($('[data-rq="domain"].rq-form')!.hasAttribute('hidden')).toBe(false);
+    expect($('#dm-grp')!.tagName).toBe('SELECT');
+    expect([...$('#dm-grp')!.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['날짜/시간', '번호', '명칭', '코드', '금액', '수량']);
+    expect($<HTMLSelectElement>('#dm-grp')!.value).toBe('코드');
+    expect([...$('#dm-fw')!.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['코드 · 형식단어 코드', '여부 · 형식단어 여부', '구분 · 형식단어 구분']);
+    expect($('#dm-name')!.textContent).toBe('코드C3');
+    // 그룹을 바꾸면 그 그룹의 첫 분류
+    type('dm-grp', '금액');
+    expect($<HTMLSelectElement>('#dm-fw')!.value).toBe('금액');
+    // 타입별 길이 칸(목업 801 ~ 805줄)
+    type('dm-type', 'N');
+    expect($('#dm-len-l')!.textContent).toBe('정밀도 *');
+    expect($<HTMLInputElement>('#dm-sc')!.disabled).toBe(false);
+    type('dm-type', 'D');
+    expect($('#dm-len-l')!.textContent).toBe('길이 — 쓰지 않음');
+    expect($<HTMLInputElement>('#dm-len')!.disabled).toBe(true);
+    expect($('#dm-name')!.textContent).toBe('금액D');
+    type('dm-type', 'XML');
+    expect($('#dm-type-h')!.textContent).toBe('Oracle 전용 — 다른 DBMS 시스템에서는 변환 불가');
+    type('dm-type', 'C');
     type('dm-grp', '코드');
-    type('dm-fw', '코드');
     expect($('#dm-name')!.textContent).toBe('코드C3');
     fireEvent.click($('#add-domain')!);
-    await waitFor(() => expect(qRows()).toHaveLength(1));
+    await waitFor(() => expect(qRows(), toastText()).toHaveLength(1));
   });
-  it('[MD-34][BH-dictionary-160] 엔터티 용어 폼 — 엔터티명 · 영문약어명으로 담는다', async () => {
+  it('[MD-34][BH-dictionary-160][BH-dictionary-161][BH-dictionary-163] 엔터티 용어 폼 — 분석 결과(분류어 · 물리명) · 모르는 단어면 담지 않고, 알면 물리명으로 담는다', async () => {
     await openPanel();
     fireEvent.click($('[data-rq="entity"].chip')!);
+    expect($('#en-res')!.textContent).toBe('—');
     type('en-name', '산출물기본');
-    type('en-abbr', 'DLVRBL_M');
+    await waitFor(() => expect($('#en-res')!.textContent).toContain('엔터티 분류어 → _'));
+    expect($('#en-res')!.textContent).toContain('사전에 없는 단어 — 단어를 같은 바구니에 먼저 담으면 함께 판정합니다');
+    fireEvent.click($('#add-entity')!);
+    expect(toastText()).toContain('모르는 단어가 있습니다 — 단어를 먼저 바구니에 담으세요');
+    expect(qRows()).toHaveLength(0);
+    type('en-name', '고객기본');
+    await waitFor(() => expect($('#en-res')!.textContent).toContain('물리명 CUST_'));
+    expect($('#en-res')!.textContent).toContain('도메인 없음(엔터티 용어)');
+    type('en-name', '고객');
+    await waitFor(() => expect($('#en-res')!.textContent).toContain('엔터티 분류어로 끝나지 않음'));
+    type('en-name', '고객기본');
+    await waitFor(() => expect($('#en-res')!.textContent).toContain('물리명 CUST_'));
     fireEvent.click($('#add-entity')!);
     await waitFor(() => expect(qRows()[0]!.textContent).toContain('신규 · 엔터티 용어'));
+    expect(qRows()[0]!.textContent).toContain('CUST_');
   });
   it('[MD-13][BH-dictionary-012] 다른 탭이 바구니를 바꾸면 배지가 따라간다(storage 이벤트)', async () => {
     const s = server();
@@ -274,8 +336,11 @@ describe('일괄 처리 막대 · 같은 값(MD-16)', () => {
     fireEvent.click($('#ck-all')!);
     fireEvent.click(await screen.findByRole('button', { name: '표에서 고치기' }));
     await waitFor(() => expect(loc()).toBe('/dict-grid?mode=edit&ids=T-1,W-1'));
-    await waitFor(() => expect(screen.getByLabelText('고객번호 설명')).toBeTruthy());
-    expect(screen.getByLabelText('고객 설명')).toBeTruthy();
+    await waitFor(() => expect($('#ktabs [data-k="term"] .n')!.textContent).toBe('1'));
+    expect($('#ktabs [data-k="word"] .n')!.textContent).toBe('1');
+    expect($('#crumb')!.textContent).toBe('기관 사전 · 기존 항목 고치기');
+    expect($('#ktabs [data-k="term"]')!.getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByLabelText<HTMLInputElement>('용어명 1행').value).toBe('고객번호');
   });
 });
 
@@ -284,14 +349,47 @@ describe('초안(MD-18)', () => {
     await openPanel();
     await addWord();
     fireEvent.click($('#dr-save')!);
+    // 이름 상자 — 기본 이름 ‘{첫 항목} 외 {n}건 · {시각}’, [취소]면 그대로
+    expect($<HTMLInputElement>('#dr-name')!.value).toMatch(/^제출 외 0건 · [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$/);
+    fireEvent.click($('#dr-x')!);
+    expect($('#dr-box')).toBeNull();
+    expect(qRows()).toHaveLength(1);
+    fireEvent.click($('#dr-save')!);
+    type('dr-name', '초안 1');
+    fireEvent.click($('#dr-ok')!);
     await waitFor(() => expect(qRows()).toHaveLength(0));
+    expect(toastText()).toContain('초안으로 보관했습니다 — [초안]에서 다시 불러옵니다');
     expect($('#dr-n')!.textContent).toBe('1');
     fireEvent.click($('#dr-open')!);
     fireEvent.click(screen.getByRole('button', { name: '불러오기' }));
     await waitFor(() => expect(qRows()).toHaveLength(1));
+    // 불러온 초안은 목록에서 빠진다(목업 dr-load)
+    expect($('#dr-n')!.textContent).toBe('');
+    fireEvent.click($('#dr-save')!);
+    type('dr-name', '초안 1');
+    fireEvent.keyDown($('#dr-name')!, { key: 'Enter' });
+    await waitFor(() => expect($('#dr-n')!.textContent).toBe('1'));
     fireEvent.click($('#dr-open')!);
-    fireEvent.click(screen.getByRole('button', { name: '초안 1 지우기' }));
+    fireEvent.click(screen.getByRole('button', { name: '초안 1 초안 지우기' }));
     await waitFor(() => expect($('#dr-n')!.textContent).toBe(''));
+  });
+});
+
+describe('머리 체크 — 그린 행 최대 500(목업 297 · 326 ~ 330줄 CAP)', () => {
+  it('[BH-dictionary-062][BH-dictionary-064] 고를 수 있는 결과 510건 — 머리 체크는 앞 500행만, [필터에 맞는 전체 510건 고르기]가 나머지까지 · 풀면 모두 풀림', async () => {
+    const s = server();
+    s.d.items = Array.from({ length: 510 }, (_, i) => searchItem({ id: `W-${String(i).padStart(4, '0')}`, kind: 'word', src: 'org', name: `대량${String(i).padStart(4, '0')}`, abbr: `BK${i}`, ver: 1 }));
+    renderApp('/dictionary', s.responder);
+    const all = await screen.findByRole('checkbox', { name: '보이는 기관 항목 모두 선택' });
+    await waitFor(() => expect((all as HTMLInputElement).disabled).toBe(false));
+    fireEvent.click(all);
+    await waitFor(() => expect($('#bulk-n')!.textContent).toBe('500건 선택'));
+    expect((all as HTMLInputElement).checked).toBe(true);
+    const more = await screen.findByRole('button', { name: '필터에 맞는 전체 510건 고르기' });
+    fireEvent.click(more);
+    await waitFor(() => expect($('#bulk-n')!.textContent).toBe('510건 선택'));
+    fireEvent.click(all);
+    await waitFor(() => expect($('#bulk-n')).toBeNull());
   });
 });
 
@@ -318,7 +416,7 @@ describe('신청 제출(approvalsCreate — 목업 686 ~ 710줄)', () => {
     await addWord();
     const go = $('#rq-go')!;
     expect(go.getAttribute('aria-disabled')).toBe('true');
-    expect(go.title).toBe('신청 사유를 입력해야 올릴 수 있습니다');
+    expect(go.title).toBe('신청 사유·중복 사유를 입력해야 올릴 수 있습니다');
   });
   it('[F-318][BH-dictionary-199] 네트워크 실패 → 같은 키 · 같은 본문으로 다시 시도 → 201', async () => {
     const s = await ready();
@@ -371,11 +469,11 @@ describe('신청 제출(approvalsCreate — 목업 686 ~ 710줄)', () => {
     await waitFor(() => expect($('#rq-why-err')?.textContent).toBe('신청하지 않았습니다. 사유가 없습니다. 사유를 1 ~ 1,000자로 입력하세요'));
     await waitFor(() => expect(document.activeElement).toBe($('#rq-why')));
   });
-  it('[PN-12][BH-dictionary-198] 403 — ‘사전 신청 권한이 없습니다 — 모델러 · DA만 올릴 수 있습니다’', async () => {
+  it('[PN-12][BH-dictionary-198] 403 — 권한표(PERMS)에서 만든 권한 안내', async () => {
     const s = await ready();
     s.r.queue.push({ status: 403, body: { code: 'FORBIDDEN', message: 'x. y. z' } });
     fireEvent.click($('#rq-go')!);
-    await waitFor(() => expect(toastText()).toContain('사전 신청 권한이 없습니다 — 모델러 · DA만 올릴 수 있습니다'));
+    await waitFor(() => expect(toastText()).toContain(requestDenyText()));
   });
   it('[PN-12] 401 — 로그인으로(돌아올 주소 포함)', async () => {
     const s = await ready();
@@ -393,45 +491,87 @@ describe('신청 제출(approvalsCreate — 목업 686 ~ 710줄)', () => {
 
 describe('직접 등록(SC-11)', () => {
   it('[SC-11][BH-dict-grid-049][BH-dict-grid-077][BH-dict-grid-078][BH-dict-grid-002] 붙여넣기 → 행 채움 · 결과 알림 · 정상 행 바구니에 담기', async () => {
-    renderApp('/dict-grid', server().responder);
+    renderApp('/dict-grid', gridServer().responder);
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
-    const cell = screen.getByLabelText('1행 단어명');
+    const cell = screen.getByLabelText('단어명 1행');
     fireEvent.paste(cell, { clipboardData: { getData: () => '제출\tSBMT\n일자\tDT\n' } });
-    await waitFor(() => expect($('#paste-t')!.textContent).toBe('2행 붙여 넣었습니다 — 정상 2 · 오류 0'));
-    expect($('#b-send-t')!.textContent).toBe('정상 행 바구니에 담기 (2)');
+    await waitFor(() => expect($('#paste-t')!.textContent).toBe('2행 붙임 · 칸마다 바로 검사했습니다'));
+    await waitFor(() => expect($('#b-send-t')!.textContent).toBe('정상 행 바구니에 담기 (2)'));
     fireEvent.click($('#b-send')!);
     await waitFor(() => expect(readBasket(localStorage, 'tmod').items.map((x) => x.name)).toEqual(['제출', '일자']));
     expect(toastText()).toContain('2건을 바구니에 담았습니다');
     expect($('#bk-n')!.textContent).toBe('2');
   });
   it('[SC-11][BH-dict-grid-037][BH-dict-grid-076] 오류 행 — 칸 표시 · 상태 문구 · 오류 건수, 담지 않는다', async () => {
-    renderApp('/dict-grid', server().responder);
+    // 규칙 판정은 서버 미리 검사 한 번(표의 모든 행 — D-036) — 약어가 빈 단어 행은 막는다
+    const s = server();
+    s.r.check = (b) => ({ status: 200, body: { results: b.items.map((it) => ({ key: it.key, problems: it.kind === 'word' && !it.abbr ? [{ f: 'abbr', lvl: 'block', msg: '영문약어명이 비어 있음' }] : [] })) } });
+    renderApp('/dict-grid', s.responder);
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
-    fireEvent.change(screen.getByLabelText('1행 단어명'), { target: { value: '제출' } });
-    expect(screen.getByText('영문약어명을 입력하세요')).toBeTruthy();
-    expect(screen.getByLabelText('1행 영문약어명').getAttribute('aria-invalid')).toBe('true');
+    fireEvent.change(screen.getByLabelText('단어명 1행'), { target: { value: '제출' } });
+    await waitFor(() => expect(screen.getByLabelText('영문약어명 1행').getAttribute('aria-invalid')).toBe('true'));
+    expect($('#gb tr.gr td.c-st')!.textContent).toBe('오류 1');
+    expect($('#gb tr.mrow .msg.er')!.textContent).toBe('영문약어명 영문약어명이 비어 있음'); // ‘{열 이름} {문구}’
+    expect($('#ktabs [data-k="word"] .terr')!.textContent).toBe('오류 1');
     expect($('#cnt')!.textContent).toContain('오류 1');
-    expect(($('#b-send') as HTMLButtonElement).disabled).toBe(true);
+    expect($('#b-send')!.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click($('#b-send')!);
+    await waitFor(() => expect(toastText()).toContain('담을 행이 없습니다 — 오류 1행을 먼저 고치세요'));
   });
   it('[SC-11][BH-dict-grid-010][BH-dict-grid-039][BH-dict-grid-041][BH-dict-grid-045] 키보드 — Enter 다음 행(마지막이면 새 행) · 빈 행 Delete 삭제', async () => {
-    renderApp('/dict-grid', server().responder);
+    renderApp('/dict-grid', gridServer().responder);
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
-    fireEvent.keyDown(screen.getByLabelText('3행 단어명'), { key: 'Enter' });
-    await waitFor(() => expect(screen.getByLabelText('4행 단어명')).toBeTruthy());
-    fireEvent.keyDown(screen.getByLabelText('4행 단어명'), { key: 'Delete' });
-    await waitFor(() => expect(screen.queryByLabelText('4행 단어명')).toBeNull());
+    fireEvent.keyDown(await screen.findByLabelText('단어명 3행'), { key: 'Enter' });
+    await waitFor(() => expect(screen.getByLabelText('단어명 4행')).toBeTruthy());
+    fireEvent.keyDown(screen.getByLabelText('단어명 4행'), { key: 'Delete' });
+    await waitFor(() => expect(screen.queryByLabelText('단어명 4행')).toBeNull());
     // 행 복제(BH-dict-grid-045)
-    fireEvent.change(screen.getByLabelText('1행 단어명'), { target: { value: '복제' } });
-    fireEvent.click(screen.getByRole('button', { name: '1행 복제' }));
-    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('2행 단어명').value).toBe('복제'));
+    fireEvent.change(screen.getByLabelText('단어명 1행'), { target: { value: '복제' } });
+    fireEvent.click(screen.getAllByRole('button', { name: '행 복제' })[0]!);
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('단어명 2행').value).toBe('복제'));
   });
   it('[SC-11][MD-13][BH-dict-grid-081][BH-dict-grid-084] ?mode=basket — 바구니의 추가 행을 표로 열고 고쳐 반영', async () => {
     writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [{ key: 'k1', kind: 'word', op: 'add', name: '제출', abbr: 'SB' }] }, new Date());
-    renderApp('/dict-grid?mode=basket', server().responder);
-    await screen.findByText(/바구니의 추가 항목 1건을 표로 열었습니다/);
-    fireEvent.change(screen.getByLabelText('1행 영문약어명'), { target: { value: 'SBMT' } });
+    renderApp('/dict-grid?mode=basket', gridServer().responder);
+    await screen.findByText(/바구니 1건을 표로 열었습니다/);
+    expect($('#crumb')!.textContent).toBe('기관 사전 · 바구니 표 편집');
+    expect($('#b-clear')).toBeNull();
+    fireEvent.change(screen.getByLabelText('영문약어명 1행'), { target: { value: 'SBMT' } });
     fireEvent.click($('#b-send')!);
     await waitFor(() => expect(readBasket(localStorage, 'tmod').items.map((x) => [x.key, x.abbr])).toEqual([['k1', 'SBMT']]));
+  });
+});
+
+describe('직접 등록(SC-11) — T-P2-G6F04', () => {
+  it('[SC-11][BH-dict-grid-054] [첫 오류로]는 다른 탭을 보고 있어도 보이고, 누르면 붙인 탭의 첫 오류 칸으로', async () => {
+    const s = server();
+    s.r.check = (b) => ({ status: 200, body: { results: b.items.map((it) => ({ key: it.key, problems: it.name === '나쁨' ? [{ f: 'name', lvl: 'block', msg: '허용되지 않은 문자' }] : [] })) } });
+    renderApp('/dict-grid', s.responder);
+    await screen.findByRole('heading', { level: 1, name: '직접 등록' });
+    fireEvent.paste(screen.getByLabelText('단어명 1행'), { clipboardData: { getData: () => '좋음\tGD\n나쁨\tBD\n' } });
+    await waitFor(() => expect($('#b-paste-err')).not.toBeNull());
+    fireEvent.click(screen.getByRole('tab', { name: /^3용어/ }));
+    await screen.findByLabelText('용어명 1행');
+    expect($('#b-paste-err')).not.toBeNull();
+    fireEvent.click($('#b-paste-err')!);
+    await waitFor(() => expect($('#ktabs [data-k="word"]')!.getAttribute('aria-selected')).toBe('true'));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('단어명 2행')));
+  });
+  it('[SC-11][BH-dict-grid-066] 찾기 결과가 50건을 넘으면 결과 표 안에 안내 행 + 낭독 건수, 없으면 안내', async () => {
+    const many = Array.from({ length: 51 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `대량${i}`, abbr: `BK${i}` }));
+    // 상세를 읽지 못한 항목은 건수에서 빠진다(TPG6F04-R1-07) — 항목마다 상세를 준다
+    const d = fakeDict(
+      fakeAuth(meOf('tmod')),
+      many,
+      many.map((x) => detailOf('word', { id: x.id, name: x.name, abbr: x.abbr })),
+    );
+    renderApp('/dict-grid?mode=edit', fakeRequest(d.responder).responder);
+    await waitFor(() => expect(document.querySelectorAll('#eres tr input[type="checkbox"]')).toHaveLength(50));
+    expect($('#eres tr.er-more')!.textContent).toBe('51건 중 앞 50건만 보여 줍니다 — 이름 · 약어를 더 입력하거나 종류로 좁히세요');
+    await waitFor(() => expect($('#list-live')!.textContent).toBe('51건, 앞 50건 표시'));
+    fireEvent.change($('#q')!, { target: { value: '없는이름' } });
+    await waitFor(() => expect($('#eres')!.textContent).toContain('필터에 맞는 고칠 수 있는 항목이 없습니다 (신청 중 · 공통 · 삭제 보관 제외)'));
+    await waitFor(() => expect($('#list-live')!.textContent).toBe('0건'));
   });
 });
 
@@ -439,10 +579,8 @@ describe('보강 — 바구니 줄 고치기 · 초안 합치기 · 고치기 �
   it('[MD-13][BH-dictionary-176] 신규 줄 [폼으로 불러와 고치기] → 그 종류 폼에 값이 돌아오고 바구니에서 빠진다', async () => {
     await openPanel();
     fireEvent.click($('[data-rq="domain"].chip')!);
-    type('dm-grp', '코드');
-    type('dm-fw', '코드');
     fireEvent.click($('#add-domain')!);
-    await waitFor(() => expect(qRows()).toHaveLength(1));
+    await waitFor(() => expect(qRows(), toastText()).toHaveLength(1));
     fireEvent.click($('[data-rq="term"].chip')!);
     fireEvent.click(screen.getByRole('button', { name: '코드C3 폼으로 불러와 고치기' }));
     await waitFor(() => expect(qRows()).toHaveLength(0));
@@ -454,6 +592,7 @@ describe('보강 — 바구니 줄 고치기 · 초안 합치기 · 고치기 �
     await openPanel();
     await addWord('제출', 'SBMT');
     fireEvent.click($('#dr-save')!);
+    fireEvent.click($('#dr-ok')!);
     await waitFor(() => expect(qRows()).toHaveLength(0));
     await addWord('일자', 'DT');
     fireEvent.click($('#dr-open')!);
@@ -471,33 +610,38 @@ describe('보강 — 바구니 줄 고치기 · 초안 합치기 · 고치기 �
     expect(qRows()).toHaveLength(0);
   });
   it('[SC-11][BH-dict-grid-064][BH-dict-grid-068][BH-dict-grid-077] 기존 항목 고치기 — 찾아 추가 · 칸 고침 · 변경 행 담기', async () => {
-    renderApp('/dict-grid?mode=edit', server().responder);
+    renderApp('/dict-grid?mode=edit', gridServer().responder);
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
     fireEvent.change(screen.getByLabelText('고칠 항목 찾기 — 이름, 영문약어명, 초성'), { target: { value: '고객' } });
-    const add = await screen.findAllByRole('button', { name: '고칠 항목 추가' });
-    fireEvent.click(add[add.length - 1]!);
-    const desc = await screen.findByLabelText('고객 설명');
+    expect($('#b-pick')!.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(await screen.findByLabelText('고객 선택'));
+    fireEvent.click($('#b-pick')!);
+    const desc = await screen.findByLabelText('설명 1행');
     fireEvent.change(desc, { target: { value: '바뀐 설명' } });
     await waitFor(() => expect($('#b-send-t')!.textContent).toBe('변경 행 바구니에 담기 (1)'));
+    expect($('#gb td.c-st')!.textContent).toBe('정상 1칸');
+    expect($('#gb td.chg')!.getAttribute('title')).toBe('원래 값: 고객을 구별하는 번호');
     fireEvent.click($('#b-send')!);
     await waitFor(() => expect(readBasket(localStorage, 'tmod').items[0]).toMatchObject({ op: 'change', id: 'W-1', chg: { 설명: ['고객을 구별하는 번호', '바뀐 설명'] } }));
     fireEvent.click($('#b-clear')!);
-    await screen.findByText('위에서 찾아 [고칠 항목 추가]를 누르세요');
+    await screen.findByText(/위에서 검색해 고칠 단어를 고르고 \[고칠 항목 추가\]를 누르세요/);
   });
   it('[SC-11][BH-dict-grid-011][BH-dict-grid-055][BH-dict-grid-040][BH-dict-grid-008] 5행 추가 · 붙여넣기 되돌리기 · Ctrl+Enter · 종류 탭', async () => {
-    renderApp('/dict-grid', server().responder);
+    renderApp('/dict-grid', gridServer().responder);
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
     fireEvent.click($('#b-add5')!);
-    await waitFor(() => expect(screen.getByLabelText('8행 단어명')).toBeTruthy());
-    fireEvent.paste(screen.getByLabelText('1행 단어명'), { clipboardData: { getData: () => '가\tGA\n' } });
-    await screen.findByText(/1행 붙여 넣었습니다/);
+    await waitFor(() => expect(screen.getByLabelText('단어명 8행')).toBeTruthy());
+    fireEvent.paste(screen.getByLabelText('단어명 1행'), { clipboardData: { getData: () => '가\tGA\n' } });
+    await screen.findByText(/1행 붙임/);
     fireEvent.click($('#b-paste-undo')!);
-    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('1행 단어명').value).toBe(''));
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('단어명 1행').value).toBe(''));
+    expect($('#paste-banner')).toBeNull();
+    expect(toastText()).toContain('붙여넣기를 되돌렸습니다');
     fireEvent.click(screen.getByRole('tab', { name: /^3용어/ }));
-    expect(screen.getByLabelText('1행 용어명')).toBeTruthy();
-    fireEvent.keyDown(screen.getByLabelText('1행 용어명'), { key: 'Enter', ctrlKey: true });
-    await waitFor(() => expect(screen.getByLabelText('4행 용어명')).toBeTruthy());
+    fireEvent.keyDown(await screen.findByLabelText('용어명 1행'), { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(screen.getByLabelText('용어명 4행')).toBeTruthy());
     fireEvent.click($('#b-clear')!);
-    await waitFor(() => expect(screen.queryByLabelText('4행 용어명')).toBeNull());
+    await waitFor(() => expect(screen.queryByLabelText('용어명 4행')).toBeNull());
+    expect(toastText()).toContain('작성 중인 행을 모두 지웠습니다');
   });
 });

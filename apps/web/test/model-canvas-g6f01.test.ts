@@ -21,7 +21,7 @@ afterEach(() => {
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
 const $$ = (s: string) => [...document.querySelectorAll<HTMLElement>(s)];
 const ERP = sys({ code: 'ERP', name: '통합ERP' });
-const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1 } });
+const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1, work: null } });
 
 function open(path: string, who = 'tmod', port?: MemoryPortOptions) {
   const mp = useMemoryPort({ seed: sampleSnapshot(), ...port });
@@ -1217,5 +1217,88 @@ describe('수정 5 — 끄는 도중 범위(영역 + 보기 + 배치)가 바뀌�
       fireEvent.pointerUp(window);
     });
     expect(memoPos(control, 'm-1')).toMatchObject({ x: 80, y: 480 });
+  });
+});
+
+describe('G6F17 — 끄는 도중 범위가 한 번이라도 바뀌면 그 끌기는 취소(F-714 · D-075 R5-01)', () => {
+  const back = async (m: 'L' | 'A' | 'P') => {
+    switchMode(m);
+    await waitFor(() => expect($(`#lp button[data-v="${m}"]`)!.getAttribute('aria-pressed')).toBe('true'));
+  };
+  /** 다음 끌기는 정상 저장 — 통합(배율 1.5 · 1.2)에서 (600, 48) → (720, 96) = 논리 (480, 80) */
+  const nextDragSaves = async (control: unknown, z: number) => {
+    await waitFor(() => expect(nodeAt('e-ord')).toEqual({ x: 600, y: 48 }));
+    const n = countWrites(control);
+    act(() => {
+      fireEvent.pointerDown($('#n-e-ord .nh')!, { button: 0, clientX: 0, clientY: 0 });
+      fireEvent.pointerMove(window, { clientX: 120 * z, clientY: 48 * z });
+      fireEvent.pointerUp(window);
+    });
+    expect(n.writes).toBeGreaterThan(0);
+    expect(viewPos(control, 'all', 'e-ord')).toMatchObject({ x: 480, y: 80 });
+  };
+  it('[F-714][BH-model-102] 끄는 중 논리로 바꿈 → 포인터 이동 → 원래 배치로 돌아옴 → 더 끌고 놓음: 쓰기 0회 · 자리는 끌기 전 그대로 · 다음 끌기는 정상 저장', async () => {
+    const { control } = await openA();
+    await waitFor(() => expect(nodeAt('e-ord')).toEqual({ x: 600, y: 48 }));
+    const z = vpOf().zoom;
+    act(() => {
+      fireEvent.pointerDown($('#n-e-ord .nh')!, { button: 0, clientX: 0, clientY: 0 });
+      fireEvent.pointerMove(window, { clientX: 120 * z, clientY: 48 * z });
+    });
+    expect(nodeAt('e-ord')).toEqual({ x: 720, y: 96 });
+    await back('L');
+    act(() => {
+      fireEvent.pointerMove(window, { clientX: 160 * z, clientY: 64 * z });
+    });
+    await back('A');
+    const n = countWrites(control);
+    // 돌아온 뒤 더 끌어도 따라오지 않는다
+    act(() => {
+      fireEvent.pointerMove(window, { clientX: 200 * z, clientY: 80 * z });
+    });
+    expect(nodeAt('e-ord')).toEqual({ x: 600, y: 48 });
+    act(() => {
+      fireEvent.pointerUp(window);
+    });
+    expect(n.writes).toBe(0);
+    expect(viewPos(control, 'all', 'e-ord')).toMatchObject({ x: 400, y: 40 });
+    expect(nodeAt('e-ord')).toEqual({ x: 600, y: 48 });
+    expect(toasts()).not.toContain(SPREAD_MOVE_MSG);
+    await nextDragSaves(control, z);
+  });
+  it('[F-714][BH-model-102] 끄는 중 배치를 바꿨다 포인터를 움직이지 않고 돌아와 놓음(논리 → 통합): 쓰기 0회 · 자리 그대로', async () => {
+    const { control } = await openA();
+    await waitFor(() => expect(nodeAt('e-ord')).toEqual({ x: 600, y: 48 }));
+    const z = vpOf().zoom;
+    act(() => {
+      fireEvent.pointerDown($('#n-e-ord .nh')!, { button: 0, clientX: 0, clientY: 0 });
+      fireEvent.pointerMove(window, { clientX: 120 * z, clientY: 48 * z });
+    });
+    await back('L');
+    await back('A');
+    const n = countWrites(control);
+    act(() => {
+      fireEvent.pointerUp(window);
+    });
+    expect(n.writes).toBe(0);
+    expect(viewPos(control, 'all', 'e-ord')).toMatchObject({ x: 400, y: 40 });
+    await nextDragSaves(control, z);
+  });
+  it('[F-714][BH-model-140] 메모를 끄는 중 물리로 바꿨다 통합으로 돌아와 놓음: 쓰기 0회 · 메모 자리 그대로', async () => {
+    const { control } = await openA();
+    await waitFor(() => expect($('#m-m-1 .mh')).toBeTruthy());
+    const z = vpOf().zoom;
+    act(() => {
+      fireEvent.pointerDown($('#m-m-1 .mh')!, { button: 0, clientX: 0, clientY: 0 });
+      fireEvent.pointerMove(window, { clientX: 60 * z, clientY: 96 * z });
+    });
+    await back('P');
+    await back('A');
+    const n = countWrites(control);
+    act(() => {
+      fireEvent.pointerUp(window);
+    });
+    expect(n.writes).toBe(0);
+    expect(memoPos(control, 'm-1')).toMatchObject({ x: 40, y: 400 });
   });
 });

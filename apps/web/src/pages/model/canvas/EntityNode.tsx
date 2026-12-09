@@ -10,6 +10,7 @@ import type { DictSearchItem } from '@neodb/api-client';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { AttrSnap } from '@neodb/model-doc';
 import { hooks, usePhysOf } from '../registry';
+import { PhysPreview } from '../dict/physPreview';
 import { NameAssist } from './NameAssist';
 import { useNodeActions } from './nodeCtx';
 import type { EntityNodeData } from './toFlow';
@@ -80,6 +81,8 @@ function Title({ id, name }: { id: string; name: string }) {
         onKeyDown={onKey}
         onBlur={() => commit(null)}
       />
+      {/* 물리명 미리보기(목업 589 · 1902) — 통합 보기 + 편집 가능일 때만(PhysPreviewOn) */}
+      <PhysPreview value={v} />
       {list.length > 0 && (
         <div className="acl attr-acl nopan nodrag nowheel" role="listbox" id={`${lid}-l`} aria-label="엔터티 용어 제안">
           {list.map((t, i) => (

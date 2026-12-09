@@ -89,8 +89,8 @@ describe('띠 단계(modelBandSteps — 목업 here = model)', () => {
 /* ---------- 화면 ---------- */
 const ERP = sys({ code: 'ERP', name: '통합ERP' });
 /** 한 번도 확정되지 않은 영역(baseVer 없음 · 작업 중) */
-const NEW = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: null, rev: 1 } });
-const OLD = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1 } });
+const NEW = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: null, rev: 1, work: null } });
+const OLD = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1, work: null } });
 
 type VerRow = { ver: number; state: 'edit' | 'review' | 'confirmed'; baseVer: number | null; rev: number; freeze: null; snapshot: null; docId: null };
 const vrow = (o: Partial<VerRow> = {}): VerRow => ({ ver: 3, state: 'edit', baseVer: null, rev: 1, freeze: null, snapshot: null, docId: null, ...o });
@@ -140,7 +140,8 @@ describe('모델 화면 진행 띠', () => {
     expect(lis.map((li) => li.className)).toEqual(['done', 'cur', 'todo', 'todo']);
     expect(lis[0]!.textContent).toContain('엔터티 3 · 속성 5');
     expect(within(b).getByRole('link', { name: '표준 맞추기' }).getAttribute('href')).toBe('/standardize?area=a1&f=todo');
-    expect(stdCalls[0]).toBe('/api/v1/areas/a1/versions/3/std-align?limit=1');
+    // G6F02: 모델 검증의 표준 판정 입력(limit=500)도 같은 주소를 읽는다 — 띠의 머리 읽기(limit=1)가 있는지만 본다(순서 무관)
+    expect(stdCalls).toContain('/api/v1/areas/a1/versions/3/std-align?limit=1');
     // 머리(compbar) 다음 · 캔버스 앞
     expect(document.querySelector('.compbar')!.nextElementSibling!.contains(b)).toBe(true);
   });
@@ -230,7 +231,7 @@ describe('수정 1 — 리뷰 TP705f-01 · 02 · 03', () => {
     await waitFor(() => expect(document.querySelector('#confirm-btn')!.className).not.toContain('primary'));
   });
   it('[TP705f-03] 첫 결재 중 제출본을 볼 수 없어 빈 문서로 열리면(reviewHidden · 확정본 없음) 띠를 그리지 않는다', async () => {
-    const RV = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'review', baseVer: null, rev: 1 } });
+    const RV = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'review', baseVer: null, rev: 1, work: null } });
     open('/model?area=a1', 'tmod', { areas: [RV], versions: { items: [vrow({ state: 'review' })], latestConfirmed: null } });
     await waitFor(() => expect(document.querySelector('#cv-start') ?? document.querySelector('#world')).toBeTruthy());
     await new Promise((r) => setTimeout(r, 150));

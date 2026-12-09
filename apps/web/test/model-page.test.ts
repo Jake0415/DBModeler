@@ -34,7 +34,7 @@ const loc = () => screen.getByTestId('location').textContent;
 const toasts = () => [...document.querySelectorAll('#toasts .toast .tx')].map((t) => t.textContent);
 const ERP = sys({ code: 'ERP', name: '통합ERP' });
 const RQ = sys({ code: 'RQMS', name: '요구사항관리' });
-const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1 } });
+const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1, work: null } });
 const TERMS: DictSearchItem[] = [
   { id: 't1', name: '고객등급', abbr: 'CUST_GRD', description: '', domainName: '코드C2', kind: 'term', src: 'org', status: 'active', ver: 1 },
   { id: 't2', name: '고객등급명', abbr: 'CUST_GRD_NM', description: '', domainName: '명V100', kind: 'term', src: 'common', status: 'active', ver: 1 },
@@ -223,7 +223,7 @@ describe('권한 — 9계정(R-17)', () => {
     expect($('#b-layout')!.title).toBe('자동 배치 — 사용 중지한 업무 영역이라 편집할 수 없습니다');
   });
   it('[BH-model-097][BH-model-430][BH-model-037] 확정본 = 흐리게 · ‘v3 확정본 · 조회 전용’ · 키보드 편집도 이유 토스트', async () => {
-    await open('/model?area=a1', 'tmod', { areas: [{ ...A1, version: { ver: 3, state: 'confirmed', baseVer: 2, rev: 1 } }] });
+    await open('/model?area=a1', 'tmod', { areas: [{ ...A1, version: { ver: 3, state: 'confirmed', baseVer: 2, rev: 1, work: null } }] });
     await ready();
     expect($('#savest')!.textContent).toBe('v3 확정본 · 조회 전용');
     expect($('#b-undo')!.getAttribute('aria-disabled')).toBe('true');

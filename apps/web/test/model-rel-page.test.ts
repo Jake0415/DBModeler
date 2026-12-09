@@ -22,8 +22,8 @@ const loc = () => screen.getByTestId('location').textContent;
 const toasts = () => [...document.querySelectorAll('#toasts .toast .tx')].map((t) => t.textContent);
 const lastToast = () => toasts().at(-1);
 const ERP = sys({ code: 'ERP', name: '통합ERP' });
-const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1 } });
-const R1 = area({ id: 'r1', name: '공통', systemCode: 'ERP', version: { ver: 2, state: 'confirmed', baseVer: 1, rev: 1 } });
+const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1, work: null } });
+const R1 = area({ id: 'r1', name: '공통', systemCode: 'ERP', version: { ver: 2, state: 'confirmed', baseVer: 1, rev: 1, work: null } });
 
 async function open(path: string, who = 'tmod', seed: Snapshot = sampleSnapshot()) {
   const mp = useMemoryPort({ seed });

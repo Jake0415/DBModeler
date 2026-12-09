@@ -46,15 +46,15 @@ describe('주소 · 기준', () => {
     expect(parseDdlSearch('?area=a1&focus=e1').focus).toBe('e1');
   });
   it('[BH-ddl-033] 기준 선택지 = 지금 기준 · 최신 확정본 · 작업본(작업 중일 때) · 제출 사본(응답이 review일 때) — 고르면 주소', () => {
-    expect(confirmedVerOf({ ver: 4, state: 'edit', baseVer: 3, rev: 1 })).toBe(3);
-    expect(confirmedVerOf({ ver: 4, state: 'confirmed', baseVer: 3, rev: 1 })).toBe(4);
-    expect(confirmedVerOf({ ver: 1, state: 'edit', baseVer: null, rev: 1 })).toBe(0);
-    const edit = { ver: 4, state: 'edit' as const, baseVer: 3, rev: 1 };
+    expect(confirmedVerOf({ ver: 4, state: 'edit', baseVer: 3, rev: 1, work: null })).toBe(3);
+    expect(confirmedVerOf({ ver: 4, state: 'confirmed', baseVer: 3, rev: 1, work: null })).toBe(4);
+    expect(confirmedVerOf({ ver: 1, state: 'edit', baseVer: null, rev: 1, work: null })).toBe(0);
+    const edit = { ver: 4, state: 'edit' as const, baseVer: 3, rev: 1, work: null };
     expect(basisOptionsOf(CONF, edit)).toEqual([
       ['conf', 'v3 확정본 (공식)'],
       ['work', 'v4 작업본 — 미리보기(승인 전)'],
     ]);
-    expect(basisOptionsOf(REVIEW, { ver: 4, state: 'review', baseVer: 3, rev: 1 })).toEqual([
+    expect(basisOptionsOf(REVIEW, { ver: 4, state: 'review', baseVer: 3, rev: 1, work: null })).toEqual([
       ['conf', 'v3 확정본 (공식)'],
       ['snap:REQ-2026-0011', 'v4 제출 사본 — 검토용(결재 중)'],
     ]);
@@ -212,7 +212,7 @@ describe('산출물(SC-38 최소분)', () => {
     expect(complianceSummaryOf({ ...c, rate: null, tot: 0 })).toBe('요약 · 준수율 미산정 (미준수 9, 예외 3, 신청 중 1, 비대상 2, 미적용 규칙 2개)');
   });
   it('[SC-38][ST-R08] 기준 버전 선택지 · 기준 쿼리 · DDL 화면 링크(BH-outputs-006) · 안내 · 만들기 이유', () => {
-    const edit = { ver: 4, state: 'edit' as const, baseVer: 3, rev: 1 };
+    const edit = { ver: 4, state: 'edit' as const, baseVer: 3, rev: 1, work: null };
     expect(verOptionsOf(edit, null)).toEqual([
       ['conf', 'v3 확정본 (공식)'],
       ['work', 'v4 작업본 — 미리보기(승인 전)'],

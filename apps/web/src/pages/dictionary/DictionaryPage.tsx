@@ -31,8 +31,9 @@ import { EMPTY_BASKET, addRows, newRowKey, type Basket } from './request/basket'
 import { basketSnapshot, saveBasketNow, useBasket } from './request/basketStore';
 import { addDraft, readDrafts, writeDrafts } from './request/drafts';
 import { canRedo, redoBanner, redoDenyText, redoMissingText, redoRows } from './request/redo';
+import { lateGuard } from './request/late';
 import { opRow, sameFields } from './request/change';
-import { DimButton, REQ_PARAM, RequestPanel, type FormKind, type PanelOpen } from './request/RequestPanel';
+import { DimButton, ReadOnlyBasket, REQ_PARAM, RequestPanel, type FormKind, type PanelOpen } from './request/RequestPanel';
 import { SameDialog } from './request/SameDialog';
 import { isBareSel, pendingDoc, useResolveSel } from './request/sel';
 import { useVirtualRows } from './virtual';
@@ -60,13 +61,15 @@ const pickable = (it: DictSearchItem) => it.src === 'org';
 const pickWhy = (it: DictSearchItem) => (it.src === 'common' ? '공통 표준은 신청할 수 없습니다' : '고를 수 없는 상태');
 const formKind = (k: DictKind): FormKind => (k === 'code' ? 'term' : k);
 const gridHref = (L: ReadonlyArray<{ kind: DictKind; id: string }>) => `/dict-grid?mode=edit&ids=${L.map((d) => encodeURIComponent(d.id)).join(',')}`;
-/** 주소 → 패널: ?req=<종류>(screen-manifest) · ?basket=1(상단 바 바구니) */
-function reqOf(search: string, nonce: number): PanelOpen | null {
+/** 주소 → 패널: ?req=<종류>(screen-manifest) · ?basket=1(상단 바 바구니). by = 이 여는 값을 만든 계정(TPG6F03-R4-01) */
+function reqOf(search: string, nonce: number, by: string): PanelOpen | null {
   const p = new URLSearchParams(search);
   const r = p.get('req');
-  if (r && REQ_PARAM[r]) return { kind: REQ_PARAM[r], nonce };
-  return p.get('basket') === '1' ? { kind: 'term', nonce } : null;
+  if (r && REQ_PARAM[r]) return { kind: REQ_PARAM[r], nonce, by };
+  return p.get('basket') === '1' ? { kind: 'term', nonce, first: true, by } : null;
 }
+/** 머리 체크가 고르는 행 수(목업 CAP — 그린 앞 500행) */
+const HEAD_CAP = 500;
 /** 자동 보관 초안 이름의 시각 — 목업 nowStr(YYYY-MM-DD HH:mm) */
 const stamp = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 const selOf = (it: { kind: DictKind; id: string }) => `${it.kind}/${it.id}`;
@@ -139,7 +142,10 @@ export function DictionaryPage() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const canRequest = canNow(me, 'dict.request', today);
   const [basket, , updateBasket] = useBasket(me.id);
-  const [rq, setRq] = useState<PanelOpen | null>(() => (canRequest ? reqOf(loc.search, 1) : null));
+  // 여는 값에는 만든 계정(by)을 함께 적는다 — 패널은 그 값으로 소유자를 판정해 다른 계정에는 변경 대상 · 복사 값 · 검색어 · 다시 신청 띠를 넘기지 않는다(TPG6F03-R4-01 · D-056)
+  const [rq, setRq] = useState<PanelOpen | null>(() => (canRequest ? reqOf(loc.search, 1, me.id) : null));
+  // dict.request가 없는 사용자의 상단 바 바구니(?basket=1) — 조회 전용 패널(목업 779 ~ 783줄 · BH-dictionary-192)
+  const [roBasket, setRoBasket] = useState(() => !canRequest && new URLSearchParams(loc.search).get('basket') === '1');
   /** 고른 항목 — 필터로 숨어도 일괄 대상이므로 항목 값까지 들고 있는다(TP2204-07) */
   const [picked, setPicked] = useState<ReadonlyMap<string, DictSearchItem>>(() => new Map());
   /** [필터에 맞는 전체 고르기]로 고른 키 — 어느 필터(condParams)에서 골랐는지와 함께(R1-04: 지금 필터의 선택만 센다) */
@@ -155,8 +161,9 @@ export function DictionaryPage() {
   useEffect(() => {
     if (loc.search === reqSeen.current) return;
     reqSeen.current = loc.search;
-    const r = canRequest ? reqOf(loc.search, Date.now()) : null;
+    const r = canRequest ? reqOf(loc.search, Date.now(), me.id) : null;
     if (r) setRq(r);
+    if (!canRequest && new URLSearchParams(loc.search).get('basket') === '1') setRoBasket(true);
   }, [loc.search, canRequest]);
   // ?redo=<문서 번호> — 반려 · 회수된 내 문서를 바구니 · 사유로 다시 채운다(목업 824 ~ 835). 처리 뒤 주소에서 redo를 지운다.
   // TP2206-02: 지금 주소의 redo 문서에 대한 응답만 반영한다 — redo가 바뀌거나 화면을 떠나면 그 요청은 취소 · 무시하고, 지울 때도 라우터의 지금 주소에서 그 redo만 지운다.
@@ -170,7 +177,9 @@ export function DictionaryPage() {
   useEffect(() => {
     if (!redoId) return;
     const ctl = new AbortController();
-    let live = true;
+    const on = { current: true };
+    // TPG6F03-R4-01: 조회를 시작한 때의 계정 epoch를 잡아 둔다 — 계정이 바뀐 뒤 온 응답은 버린다(앞 계정의 문서로 바구니 · 띠를 만들지 않는다 · D-056). 조건은 신청 패널과 같은 lateGuard 한 곳.
+    const fresh = lateGuard(on);
     const path0 = redoPath.current;
     /** 라우터의 지금 위치가 이 요청을 보낸 화면(경로)과 redo 문서 그대로인가 */
     const stillMine = () => {
@@ -188,10 +197,10 @@ export function DictionaryPage() {
     };
     void (async () => {
       const r = await api.call('approvalsGet', { path: { id: redoId }, signal: ctl.signal }).catch((e: unknown) => {
-        if (live) throw e;
+        if (on.current) throw e;
         return null; // 취소한 요청(redo가 바뀌었거나 화면을 떠남) — 조용히 끝낸다
       });
-      if (!live || !r || !stillMine()) return;
+      if (!fresh() || !r || !stillMine()) return;
       try {
         if (!r.ok) return toast(r.status === 404 || r.status === 403 ? redoMissingText(redoId) : failText(new ListError(r.status, r.error)), r.status === 404 || r.status === 403 ? 'info' : 'danger');
         const d = r.data;
@@ -204,14 +213,14 @@ export function DictionaryPage() {
           if (!writeDrafts(localStorage, me.id, L)) return toast('지금 바구니를 초안으로 보관하지 못해 보완 신청을 열지 않았습니다 — 저장 공간이 부족합니다. 초안을 정리한 뒤 다시 여세요', 'danger');
           toast('보완 신청을 열면서 지금 바구니는 초안으로 보관했습니다', 'info');
         }
-        saveBasketNow(me.id, { ...EMPTY_BASKET, items: redoRows(d.items), reason: d.why });
-        setRq({ kind: 'term', redo: redoBanner(d), nonce: Date.now() });
+        saveBasketNow(me.id, { ...EMPTY_BASKET, items: redoRows(d.items, d.step === 'rejected' ? redoBanner(d).why : ''), reason: d.why });
+        setRq({ kind: 'term', redo: redoBanner(d), nonce: Date.now(), by: me.id });
       } finally {
         clearRedo();
       }
     })();
     return () => {
-      live = false;
+      on.current = false;
       ctl.abort();
     };
   }, [redoId]);
@@ -315,7 +324,8 @@ export function DictionaryPage() {
     return (pages ?? []).flatMap((p) => p.items).filter((it) => (seen.has(selOf(it)) ? false : (seen.add(selOf(it)), true)));
   }, [pages]);
   // 훅은 조기 return 앞에 — 그린 기관 행을 모두 골랐는가(전체 고르기 건수 질의를 켤 때만)
-  const allPickedEarly = rows.some(pickable) && rows.filter(pickable).every((it) => picked.has(selOf(it)));
+  const capRows = useMemo(() => rows.slice(0, HEAD_CAP), [rows]);
+  const allPickedEarly = capRows.some(pickable) && capRows.filter(pickable).every((it) => picked.has(selOf(it)));
   // [필터에 맞는 전체 n건 고르기](목업 drawBulk 330줄 · BH-dictionary-064) — 그린 행을 모두 골랐는데 필터에 맞는 기관 항목이 더 있을 때
   const orgCount = useQuery<number, ListError>({
     queryKey: ['dict', 'org-count', condParams(cond)],
@@ -358,6 +368,12 @@ export function DictionaryPage() {
     io.observe(el);
     return () => io.disconnect();
   }, [hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError, fetchNextPage, rows.length]);
+  // 머리 체크가 고를 앞 CAP행은 목록을 그릴 때 채운다(목업 297줄 — 앞 500행을 그림, 한 쪽이 200건이라 이어 읽는다).
+  // 누른 뒤에 읽어서 고르지 않는다(TPG6F03-07). 필터가 바뀌면 조회 키가 달라 이전 응답은 이 목록에 들어오지 않는다.
+  useEffect(() => {
+    if (!canRequest || rows.length >= HEAD_CAP || !hasNextPage || isFetching || isFetchNextPageError) return;
+    void fetchNextPage({ cancelRefetch: false });
+  }, [canRequest, rows.length, hasNextPage, isFetching, isFetchNextPageError, fetchNextPage]);
 
   // 지운 뒤 포커스 — 남은 조건 칩, 없으면 [필터](목업 335줄)
   useEffect(() => {
@@ -438,9 +454,10 @@ export function DictionaryPage() {
 
   // 바구니 · 신청(PN-12 · MD-13 · MD-16)
   const cols = COLS + (canRequest ? 1 : 0);
-  const openReq = (kind: FormKind = 'term') => setRq({ kind, nonce: Date.now() });
+  const openReq = (kind: FormKind = 'term', first = false) => setRq({ kind, nonce: Date.now(), by: me.id, ...(first ? { first } : {}) });
   const closeReq = () => {
     setRq(null);
+    setRoBasket(false);
     const p = new URLSearchParams(loc.search);
     if (p.has('req') || p.has('basket')) {
       p.delete('req');
@@ -451,7 +468,7 @@ export function DictionaryPage() {
     }
     document.getElementById('b-req')?.focus();
   };
-  const drawnPickable = rows.filter(pickable).map(selOf);
+  const drawnPickable = capRows.filter(pickable).map(selOf);
   const allPicked = drawnPickable.length > 0 && drawnPickable.every((k) => picked.has(k));
 
   const somePicked = drawnPickable.some((k) => picked.has(k));
@@ -465,13 +482,22 @@ export function DictionaryPage() {
       else n.delete(selOf(it));
       return n;
     });
-  const pickAll = (on: boolean) =>
+  /**
+   * 머리 체크(목업 L-10 · CAP 500 — 326 ~ 328줄): **지금 그려진** 앞 500행 중 고를 수 있는 것만 고른다 — 보지 않은 행을 읽어 고르지 않는다.
+   * 나머지는 [필터에 맞는 전체 n건 고르기]로 따로. 풀 때는 받은 행 전부 + 이 필터에서 [전체 고르기]로 고른 것까지 푼다.
+   */
+  const pickAll = (on: boolean) => {
+    const sig = JSON.stringify(condParams(cond));
     setPicked((x) => {
       const n = new Map(x);
-      for (const it of rows.filter(pickable)) if (on) n.set(selOf(it), it);
-      else n.delete(selOf(it));
+      if (on) for (const it of capRows.filter(pickable)) n.set(selOf(it), it);
+      else {
+        for (const it of rows) n.delete(selOf(it));
+        if (fullPick && fullPick.sig === sig) for (const k of fullPick.keys) n.delete(k);
+      }
       return n;
     });
+  };
   const allOrg = orgCount.data ?? 0;
   // 지금 필터에 맞는 선택만 센다 — 그린 행 중 고른 것 + 이 필터에서 [전체 고르기]로 고른 것(다른 필터에서 고른 항목은 빼고, R1-04)
   const condSig = JSON.stringify(condParams(cond));
@@ -565,7 +591,7 @@ export function DictionaryPage() {
     const r = await api.call('dictionaryGetItem', { path: { kind: it.kind, id: it.id } });
     if (!r.ok) return toast(failText(new ListError(r.status, r.error)), 'danger');
     setPicked(new Map());
-    setRq({ kind: formKind(it.kind), chg: r.data, nonce: Date.now() });
+    setRq({ kind: formKind(it.kind), chg: r.data, nonce: Date.now(), by: me.id });
   };
   const applySame = (f: string, list: Array<{ it: DictSearchItem; cur: string; next: string }>) => {
     let n = 0;
@@ -663,7 +689,7 @@ export function DictionaryPage() {
               <div className="caption muted u-mb-8">필터를 지우고 다시 찾거나, 없으면 등록 신청하세요.</div>
               {canRequest ? (
                 <>
-                  <button className="btn sm primary" type="button" id="req-q" onClick={() => setRq({ kind: 'term', name: q, nonce: Date.now() })}>
+                  <button className="btn sm primary" type="button" id="req-q" onClick={() => setRq({ kind: 'term', name: q, nonce: Date.now(), by: me.id })}>
                     ‘{q}’ 등록 신청
                   </button>{' '}
                 </>
@@ -754,7 +780,7 @@ export function DictionaryPage() {
         </span>
         {canRequest ? (
           <div className="actions">
-            <button className="btn primary" type="button" id="b-req" aria-expanded={!!rq} onClick={() => openReq()}>
+            <button className="btn primary" type="button" id="b-req" aria-expanded={!!rq} onClick={() => openReq('term', true)}>
               <Icon name="basket" />
               바구니 · 신청
               {basket.items.length ? (
@@ -975,7 +1001,7 @@ export function DictionaryPage() {
                   <th>버전</th>
                 </tr>
               </thead>
-              <tbody id="rows" ref={rowsRef} onFocus={vr.onFocus} onBlur={vr.onBlur}>
+              <tbody id="rows" ref={rowsRef} data-loaded={rows.length} onFocus={vr.onFocus} onBlur={vr.onBlur}>
                 {body}
               </tbody>
             </table>
@@ -992,10 +1018,11 @@ export function DictionaryPage() {
             onClose={() => setSel('')}
             onGo={(r) => open(r)}
             onAct={(d, op) => void basketAct([d], op, false)}
-            onChg={(d) => setRq({ kind: formKind(d.kind), chg: d, nonce: Date.now() })}
-            onCopy={(d) => setRq({ kind: formKind(d.kind), copy: d, nonce: Date.now() })}
+            onChg={(d) => setRq({ kind: formKind(d.kind), chg: d, nonce: Date.now(), by: me.id })}
+            onCopy={(d) => setRq({ kind: formKind(d.kind), copy: d, nonce: Date.now(), by: me.id })}
           />
         ) : null}
+        {!canRequest && roBasket ? <ReadOnlyBasket uid={me.id} onClose={closeReq} /> : null}
         {same ? <SameDialog items={pickedItems} onClose={() => setSame(false)} onApply={applySame} /> : null}
       </div>
     </>

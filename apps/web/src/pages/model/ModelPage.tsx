@@ -33,6 +33,7 @@ import { LOCAL, collabPort, memoryPort, sessionName, type ModelSession, type Par
 import { DeleteEntityDialog } from './DeleteEntityDialog';
 import { createAttrQueue, type AttrJob } from './attrQueue';
 import { activeTerm, domainOfTerm, searchDict, type DomainType } from './dictPort';
+import { PhysPreviewOn } from './dict/physPreview';
 import { createDocView, type DocView } from './docView';
 import * as ed from './edits';
 import { registerModelExtensions } from './ext';
@@ -46,6 +47,7 @@ import { CheckPanel } from '../model-confirm/CheckPanel';
 import { ConfirmPanel } from '../model-confirm/ConfirmPanel';
 import { SNAP_RO, confirmHostOf, snapOf } from '../model-confirm/host';
 import { useConfirmCtl } from '../model-confirm/useConfirmCtl';
+import { ReviewStat } from '../model-confirm/ReviewStat';
 import { sourceKey, useDocSource } from '../model-confirm/docSource';
 import { markHidden } from '../model-confirm/hiddenGate';
 import { useModelG, useViewState } from './views/useModelG';
@@ -651,6 +653,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const spread = useSpread(scope);
   const live$ = useRef({ items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId, layout, spread, scope });
   live$.current = { items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId, layout, spread, scope };
+  // 끌기 범위(영역 + 보기 + 배치)가 바뀐 횟수 — 바꿨다 돌아와도 번호는 다르다(F-714 · D-075 R5-01)
+  const scopeTurn$ = useRef({ key: '', n: 0 });
+  if (scopeTurn$.current.key !== `${scope}|${layout}`) scopeTurn$.current = { key: `${scope}|${layout}`, n: scopeTurn$.current.n + 1 };
   // 속성 쓰기 대기열 — 엔터티마다 한 줄: 같은 엔터티 안에서만 확정 순서를 지키고 다른 엔터티는 기다리지 않는다(TP2406R1-02 · R2-01)
   const attrQ = useMemo(createAttrQueue, []);
   /** 화면을 떠나며 — 조회 결과 없이 실제로 쓴 용어 속성 수 · 그 사이 다른 편집이 있어 건너뛴 속성 수(TP2406R3-02) · 도메인 조회가 실패해 바꾸지 않은 용어(TP2406c-R3-01) */
@@ -683,7 +688,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
      * 끄는 자리는 시작한 범위의 좌표인데 놓는 순간의 그려진 배율은 새 범위의 값이라, 저장하면 원래 범위의 자리가 틀린다(TPG6F01-R4-01 · 조정자 결정).
      * 엔터티 · 메모 끌기가 이 한 곳을 쓴다.
      */
-    const dragScope = () => `${L().scope}|${L().layout}`;
+    // 범위가 한 번이라도 바뀌면 취소다 — 바꿨다 돌아와도(포인터를 움직이지 않았어도) 저장하지 않는다: 범위 값이 아니라 바뀐 횟수를 견준다(F-714 · D-075 R5-01)
+    const dragScope = () => scopeTurn$.current.n;
     const dragFrom = (key: string, start: { x: number; y: number }, ev: React.PointerEvent, done: (p: { x: number; y: number }) => void) => {
       const z = canvas.current?.zoom() ?? 1;
       const from = dragScope();
@@ -1084,8 +1090,22 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   // 603 확정 신청 부품(T-P2-603w — 꽂는 자리 계약 model-confirm/types.ts)
   // TP705f-02: 진행 띠에 주 버튼이 보이는 중(ModelFlowBand가 알림) — 머리 [확정 신청]은 보조로(BH-model-498)
   const [bandPrimary, setBandPrimary] = useState(false);
-  const onConfirmPanel = useCallback((n: string | null) => n && setPanel((p) => ({ ...p, open: true })), []);
-  const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, search: loc.search, demo: perf, onFocus: (eid, aid) => (select(eid), aid && setSelAttr(aid)), onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary }));
+  // G6F02(BH-model-349 · 364): 603 패널을 닫으면 — 1920 미만 · 선택 없음이면 우측 패널을 모두 접고, 아니면 엔터티 패널
+  const onConfirmPanel = useCallback(
+    (n: string | null) => setPanel((p) => (n ? { ...p, open: true } : narrow && !selected ? { ...p, open: false, pinned: false } : { ...p, open: true })),
+    [narrow, selected],
+  );
+  // G6F02: 검증 패널 쓰기 손잡이(예외 · 정의 · PK 필수) · 항목 → 보기에 없으면 전체 보기로 · 가운데로(343) · [관계 열기](465)
+  const confirmEdit = hasRole && snapRO === null ? { doc, guard, writable: () => !writeBlock() && !holdNow(), edited } : null;
+  const confirmFocus = (eid: string, aid?: string) => {
+    if (!shown.entities.some((e) => e.id === eid)) setViewId(ed.ALL_VIEW);
+    select(eid);
+    if (aid) setSelAttr(aid);
+    setTimeout(() => canvas.current?.center(eid), 0);
+  };
+  // TPG6F02-09: 작업 패널(지운 항목 · 체크포인트)이 열려 있었으면 닫는다 — 그 자리에 관계 패널이 보이게(목업 1474줄 showRP)
+  const confirmRel = (rid: string) => (setWork(null), setSelected(rid), setSelAttr(null), setPanel((p) => ({ ...p, open: true })));
+  const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, doc, search: loc.search, demo: perf, onFocus: confirmFocus, onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary, edit: confirmEdit, onOpenRelation: confirmRel }));
   // BH-model-474: 다른 화면에서 model?area&check=1로 오면 모델 검증 패널을 연다 — 주소는 그대로(목업 1491줄), 같은 이동(location.key)마다 한 번
   const checkQ = new URLSearchParams(loc.search).get('check') === '1';
   const checkSeen = useRef<string | null>(null);
@@ -1129,6 +1149,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     <div id="content" className={`page model-page${access.state !== 'show' ? ' viewonly' : ''}`}>
       <ModelHead me={me} area={area} system={system} state={state} access={access} onRetry={retrySave} confirm={confirm} work={workMenu} copyTail={copies > 0} />
       <div className="compbar">
+        <ReviewStat ctl={confirm} />
         <span className="grow" />
         <span className="caption faint" id="sel-info">
           {selEnt ? `선택: ${selEnt.name}` : '선택 없음'}
@@ -1196,6 +1217,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
             </div>
           )}
           <NodeActionsContext.Provider value={nodeActions}>
+          {/* 물리명 미리보기 판정은 여기 한 곳 — 통합 보기 + 지금 편집할 수 있음(TPG6F17-01) */}
+          <PhysPreviewOn.Provider value={layout === 'A' && canEdit}>
             <Canvas
               ref={canvas}
               nodes={nodes}
@@ -1225,6 +1248,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
                 if (tool === 'select' && canEdit) placeEntity(p);
               }}
             />
+          </PhysPreviewOn.Provider>
           </NodeActionsContext.Provider>
           {empty && (
             // 표가 덮으면 시작 안내(가져오기 링크 · [직접 그리기])도 탭 순서에서 뺀다(TP2406g-05)
