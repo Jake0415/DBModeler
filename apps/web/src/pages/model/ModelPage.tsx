@@ -414,8 +414,12 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
       .call('areasGet', { path: { areaId: area.id } })
       .then((r) => {
         if (!r.ok) return;
+        // 그 사이 페이지 조회가 캐시에 넣은 값이 더 새것이면(다른 버전 · 더 높은 rev) 캐시도 화면도 덮지 않는다(TPG6F12C-R2-04)
+        const now = qc.getQueryData<Area>(key);
+        const v = r.data.version;
+        if (now && (now.version.ver !== v.ver || workRevOf(v.work, v.ver) < workRevOf(now.version.work, v.ver))) return;
         qc.setQueryData<Area>(key, r.data);
-        applyWork(r.data.version.work, r.data.version.ver);
+        applyWork(v.work, v.ver);
       })
       .catch(() => undefined)
       .finally(() => {
@@ -444,13 +448,14 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     try {
       const ver = area.version.ver;
       const r = await api.call('modelVersionsSetWork', { path: { areaId: area.id, ver }, body: { st, expectRev: workRevOf(work$.current, ver) } });
+      // PUT 성공 · 409 응답도 applyWork로 — 그 사이 더 새 rev를 받았으면 늦은 응답이 되돌리지 않는다(TPG6F12C-R2-05)
       if (r.ok) {
-        setWorkRec(r.data);
+        applyWork(r.data, ver);
         return true;
       }
       const f = workFailure(r);
       if (f.kind === 'stale') {
-        setWorkRec(f.work);
+        applyWork(f.work, ver);
         toast(f.text, 'info');
       } else if (f.kind === 'locked') {
         void qc.invalidateQueries({ queryKey: [...CATALOG_KEY, 'area', area.id] });
@@ -461,32 +466,18 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
       workBusy.current = false;
     }
   };
-  /** 작성 상태 확인 중에 들어와 보류한 편집(TPG6F12C-R1-03) — 확인 결과 작업 중이면 그대로 · 작업 완료면 [작업 중으로 돌리기] 뒤 적용 · [취소]면 버림 */
-  const held = useRef<Array<() => void>>([]);
-  const runHeld = () => {
-    const list = held.current;
-    held.current = [];
-    list.forEach((f) => f());
-  };
   /**
    * 작업 완료 버전에서 편집을 시작하면 — 하려던 편집은 막고 ‘작업 완료를 풀까요?’(목업 workAsk).
-   * again = 막힌 편집을 다시 하는 함수 — 포커스 복귀 직후 서버 작성 상태를 확인하는 동안 들어온 편집은 버리지 않고 보류한다.
+   * 포커스 복귀 재확인이 도는 동안에도 막거나 보류하지 않는다 — 지금 화면이 아는 작성 상태로 판정한다(D-078).
    */
-  const guard = (again?: () => void): boolean => {
+  const guard = (): boolean => {
     if (!guardBase()) return false;
     if (perf || snapRO !== null) return true;
     if (isWorkDone(area.version, work$.current, entsNow())) {
       setWorkAsk(true);
       return false;
     }
-    const pending = workCheck.current;
-    if (!pending) return true;
-    if (again) held.current.push(again);
-    void pending.then(() => {
-      if (isWorkDone(area.version, work$.current, entsNow())) setWorkAsk(true);
-      else runHeld();
-    });
-    return false;
+    return true;
   };
   /** 되돌리기 · 다시 실행 — 쓰기 확인 + 그 뒤 다른 사람이 같은 항목을 고쳤으면 되돌리지 않음(TP2406-03) */
   const step = (kind: 'undo' | 'redo'): boolean | null => {
@@ -540,14 +531,14 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     toast('되돌린 편집을 다시 실행했습니다', 'success');
   };
   const startAttr = (eid: string) => {
-    if (!guard(() => startAttr(eid))) return;
+    if (!guard()) return;
     const e = items.entities.find((x) => x.id === eid);
     if (e?.ref) return toast(`‘${e.name}’${jr(e.name, '은/는')} 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다`, 'info');
     if (selected !== eid) select(eid);
     setAttrEdit({ eid, aid: null });
   };
   const askDelete = (id: string) => {
-    if (!guard(() => askDelete(id))) return;
+    if (!guard()) return;
     setDelAsk(id);
   };
   /** 보이는 곳 가운데의 빈 자리 — 겹치면 대각선으로 비켜(BH-model-150) */
@@ -559,7 +550,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     return p;
   };
   const placeEntity = (p: { x: number; y: number }) => {
-    if (!guard(() => placeEntity(p))) return;
+    if (!guard()) return;
     setPending({ x: snap(p.x), y: snap(p.y) });
     setToolRaw('select');
     setHint('엔터티 이름을 입력하세요 · Enter 다음(식별자) · Esc 취소');
@@ -844,10 +835,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         window.removeEventListener('pointerup', up);
         setDrag(new Map());
         if (from !== dragScope()) return; // 취소 — 저장하지 않고 자리는 원래대로
-        if (!moved || (moved.x === start.x && moved.y === start.y)) return;
-        const to = moved;
-        const go = () => void (L().guard(go) && done(to));
-        go();
+        if (moved && (moved.x !== start.x || moved.y !== start.y) && L().guard()) done(moved);
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
@@ -900,9 +888,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         if (id !== PENDING && hooks.entityClick?.(id)) return;
         if (id !== PENDING && L().tool === 'select') L().select(id);
       },
-      renameStart: function renameStart(id) {
+      renameStart: (id) => {
         const e = entityOf(id);
-        if (!e || !L().guard(() => renameStart(id))) return;
+        if (!e || !L().guard()) return;
         // 목업 refGuard 529줄 문구 그대로(‘은(는)’ — BH-model-157)
         if (e.ref) return toast(`‘${e.name}’은(는) 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다`, 'info');
         setRename(id);
@@ -910,14 +898,11 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
       renameCommit: (id, value, term) => {
         setRename(null);
         if (id === PENDING) return void createPending(value, term ?? null);
-        const commit = () => {
-          const e = entityOf(id);
-          if (!e || value.trim() === e.name || !value.trim()) return;
-          if (!L().guard(commit)) return;
-          const t = activeTerm(term);
-          if (ed.renameEntity(doc, id, value, t ? t.abbr : undefined)) toast('이름을 바꿨습니다 · 엔터티 용어를 다시 확인합니다', 'success');
-        };
-        commit();
+        const e = entityOf(id);
+        if (!e || value.trim() === e.name || !value.trim()) return;
+        if (!L().guard()) return;
+        const t = activeTerm(term);
+        if (ed.renameEntity(doc, id, value, t ? t.abbr : undefined)) toast('이름을 바꿨습니다 · 엔터티 용어를 다시 확인합니다', 'success');
       },
       renameCancel: (id) => {
         setRename(null);
@@ -927,18 +912,16 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
           toast('엔터티 추가를 취소했습니다', 'info');
         }
       },
-      attrStart: function attrStart(eid, aid) {
+      attrStart: (eid, aid) => {
         if (!L().canEdit) return;
-        if (!L().guard(() => attrStart(eid, aid))) return;
+        if (!L().guard()) return;
         setAttrEdit({ eid, aid });
       },
       attrCommit: (eid, aid, value, o) => {
         const ae = L().attrEdit;
         setAttrEdit(null);
         const name = value.trim();
-        // 작성 상태 확인 중이면 확정한 입력을 보류했다가 다시 한다(TPG6F12C-R1-03)
-        const commit = (): void => {
-        if (!L().guard(commit)) return;
+        if (!L().guard()) return;
         const t = activeTerm(o.term);
         if (aid === null && !name) return;
         const a = aid === null ? null : entityOf(eid)?.attrs.find((x) => x.id === aid);
@@ -1017,15 +1000,13 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
           };
         };
         attrQ.push(eid, job());
-        };
-        commit();
       },
       attrCancel: () => setAttrEdit(null),
-      memoCommit: function memoCommit(id, text) {
-        if (L().guard(() => memoCommit(id, text))) ed.setMemoText(doc, id, text);
+      memoCommit: (id, text) => {
+        if (L().guard()) ed.setMemoText(doc, id, text);
       },
-      memoDelete: function memoDelete(id) {
-        if (!L().guard(() => memoDelete(id))) return;
+      memoDelete: (id) => {
+        if (!L().guard()) return;
         ed.deleteMemo(doc, id, me.id);
         toast('메모를 삭제했습니다 · Ctrl+Z', 'success');
       },
@@ -1049,22 +1030,15 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     setHint('');
     if (!p) return;
     if (!name || name === '새엔터티') return toast('엔터티 추가를 취소했습니다', 'info');
-    // 작성 상태 확인 중이면 확정한 이름을 보류했다가 다시 한다(TPG6F12C-R1-03)
-    const make = async (): Promise<void> => {
-      if (!live$.current.guard(() => void make())) return;
-      // 고른 후보도 활성 용어일 때만 약어를 쓴다(TP2406R1-01)
-      const hit = picked ? activeTerm(picked) : (await searchDict(api, name, 'entity-term', 5)).find((t) => t.name === name && t.status === 'active');
-      // 사전을 기다리는 사이 잠겼거나 권한이 회수됐으면 만들지 않는다(TP2406-02 · BH-model-156)
-      const write = () => {
-        if (!live$.current.guard(write)) return;
-        const id = ed.createEntity(doc, { name, phys: hit?.abbr ?? '', x: p.x, y: p.y, view: live$.current.viewId });
-        live$.current.select(id);
-        setAttrEdit({ eid: id, aid: null, pk: true });
-        toast(hit ? `엔터티 용어 ‘${name}’${jr(name, '을/를')} 적용했습니다 · ${hit.abbr} — 식별자를 입력하세요` : `‘${name}’ 엔터티를 만들었습니다 — 식별자를 입력하세요 · 엔터티 용어는 [표준 맞추기]에서 신청합니다`, 'success');
-      };
-      write();
-    };
-    await make();
+    if (!live$.current.guard()) return;
+    // 고른 후보도 활성 용어일 때만 약어를 쓴다(TP2406R1-01)
+    const hit = picked ? activeTerm(picked) : (await searchDict(api, name, 'entity-term', 5)).find((t) => t.name === name && t.status === 'active');
+    // 사전을 기다리는 사이 잠겼거나 권한이 회수됐으면 만들지 않는다(TP2406-02 · BH-model-156)
+    if (!live$.current.guard()) return;
+    const id = ed.createEntity(doc, { name, phys: hit?.abbr ?? '', x: p.x, y: p.y, view: live$.current.viewId });
+    live$.current.select(id);
+    setAttrEdit({ eid: id, aid: null, pk: true });
+    toast(hit ? `엔터티 용어 ‘${name}’${jr(name, '을/를')} 적용했습니다 · ${hit.abbr} — 식별자를 입력하세요` : `‘${name}’ 엔터티를 만들었습니다 — 식별자를 입력하세요 · 엔터티 용어는 [표준 맞추기]에서 신청합니다`, 'success');
   };
 
   /* ----- Flow 노드 ----- */
@@ -1122,17 +1096,11 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     if (dir && selected) {
       e.preventDefault();
       if (e.shiftKey) {
-        // 작성 상태 확인 중이면 보류했다가 그때의 문서 자리에서 옮긴다(TPG6F12C-R1-03)
-        const id = selected, vid = viewId;
-        const nudge = () => {
-          if (!guard(nudge)) return;
-          // 보기 밖 엔터티(트리에서 고른 것)는 옮기지 않는다 — 쓰면 그 보기에 들어간다(TP2406g-01)
-          const all = liveItems(doc);
-          const p = positionsOf(vid === 'phys' ? all : itemsInView(all, vid), vid).get(id);
-          if (!p) return;
-          ed.setPositions(doc, vid, new Map([[id, { x: p.x + dir[0] * 16, y: p.y + dir[1] * 16 }]]));
-        };
-        nudge();
+        if (!guard()) return;
+        // 보기 밖 엔터티(트리에서 고른 것)는 옮기지 않는다 — 쓰면 그 보기에 들어간다(TP2406g-01)
+        const p = positionsOf(shown, viewId).get(selected);
+        if (!p) return;
+        ed.setPositions(doc, viewId, new Map([[selected, { x: p.x + dir[0] * 16, y: p.y + dir[1] * 16 }]]));
         return;
       }
       const n = nearest(selected, dir[0], dir[1]);
@@ -1558,20 +1526,11 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
           title={WORK_ASK.title}
           danger={false}
           ok={WORK_ASK.ok}
-          onCancel={() => {
-            setWorkAsk(false);
-            held.current = [];
-          }}
+          onCancel={() => setWorkAsk(false)}
           onOk={() => {
             setWorkAsk(false);
-            if (!guardBase()) return void (held.current = []);
-            // 보류한 편집(확인 중에 확정한 입력)이 있으면 작업 중으로 돌린 뒤 그대로 적용, 없으면 목업처럼 ‘하려던 편집을 다시 하세요’
-            void putWork('doing', WORK_UNDO_FAIL).then((ok) => {
-              if (!ok) return void (held.current = []);
-              if (!held.current.length) return toast(WORK_UNDONE_EDIT, 'info');
-              toast(WORK_UNDONE, 'info');
-              runHeld();
-            });
+            if (!guardBase()) return;
+            void putWork('doing', WORK_UNDO_FAIL).then((ok) => ok && toast(WORK_UNDONE_EDIT, 'info'));
           }}
           body={<p>{workAskBody(area.version.ver, workRec)}</p>}
         />

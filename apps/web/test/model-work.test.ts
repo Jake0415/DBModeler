@@ -12,6 +12,7 @@ import { meOf } from './fixtures';
 import { emptySnapshot, installFlowFakes, resetFlowSize, sampleSnapshot, useMemoryPort } from './modelFixtures';
 import type { MemoryPortOptions } from '../src/pages/model/collabPort';
 import { WORK_FAIL, WORK_PENDING, WORK_STALE } from '../src/pages/model/workRules';
+import { CATALOG_KEY } from '../src/pages/system/useCatalog';
 
 beforeAll(() => installFlowFakes());
 let restores: Array<() => void> = [];
@@ -31,7 +32,7 @@ const A = (over: Partial<Area> = {}, work: WorkState | null = null, state: Area[
   area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state, baseVer: 2, rev: 1, work }, ...over });
 
 type Reply = { status: number; body: unknown };
-async function open(a1: Area, o: { who?: string; port?: MemoryPortOptions; put?: (body: { st: string; expectRev: number }) => Reply; area?: () => Area; areaReply?: () => Reply | Promise<Reply> } = {}) {
+async function open(a1: Area, o: { who?: string; port?: MemoryPortOptions; put?: (body: { st: string; expectRev: number }) => Reply | Promise<Reply>; area?: () => Area; areaReply?: () => Reply | Promise<Reply> } = {}) {
   const mp = useMemoryPort({ seed: sampleSnapshot(), ...o.port });
   restores.push(mp.restore);
   const f = fakeCatalog(meOf(o.who ?? 'tmod'), [ERP], [a1]);
@@ -51,9 +52,9 @@ async function open(a1: Area, o: { who?: string; port?: MemoryPortOptions; put?:
     }
     return f.responder(url, init);
   };
-  renderApp('/model?area=a1', responder);
+  const r = renderApp('/model?area=a1', responder);
   await waitFor(() => expect($('#world .react-flow__node') ?? $('#cv-start')).toBeTruthy());
-  return { puts, control: mp.control, areaReads: () => areaReads };
+  return { puts, control: mp.control, areaReads: () => areaReads, qc: r.queryClient };
 }
 /** arm() 뒤의 영역 GET 응답을 붙잡아 두었다가 open() 때 보낸다(늦게 도착하는 응답). 처음 화면을 여는 GET은 그대로 */
 function gate() {
@@ -231,13 +232,14 @@ describe('수정 1(T-P2-G6F12c 리뷰)', () => {
     expect(puts).toEqual([]);
     expect(ver().textContent).toBe('v3 · 작업 중');
   });
-  it('[BH-model-532] TPG6F12C-02 다른 탭에서 완료로 바뀜 → 포커스 복귀 · 첫 편집 = 편집 시작 확인(영역을 다시 읽음)', async () => {
+  it('[BH-model-532] TPG6F12C-02 다른 탭에서 완료로 바뀜 → 포커스 복귀 · 영역을 다시 읽어 맞춘 뒤 첫 편집 = 편집 시작 확인', async () => {
     let srv: WorkState | null = W('doing', 1);
     const s = await open(A({}, W('doing', 1)), { area: () => A({}, srv) });
     await waitFor(() => expect(ver().textContent).toBe('v3 · 작업 중'));
     srv = W('done', 2, { doneAt: '2026-12-08T00:00:00.000Z' });
     const n0 = s.areaReads();
     act(() => void window.dispatchEvent(new Event('focus')));
+    await waitFor(() => expect(ver().textContent).toBe('v3 · 작업 완료 · 결재 전'));
     fireEvent.click($('#n-e-cust')!);
     fireEvent.keyDown($('#cv')!, { key: 'ArrowDown', shiftKey: true });
     await waitFor(() => expect(dlg('작업 완료를 풀까요?')).not.toBeNull());
@@ -259,7 +261,7 @@ describe('수정 1(T-P2-G6F12c 리뷰)', () => {
     expect(dlg('작업 완료를 풀까요?')).toBeNull();
     expect(s.areaReads()).toBe(n1);
   });
-  it('[BH-model-532] TPG6F12C-02 확인 중에 한 편집은 보류하고, 서버가 작업 중이면 안내 없이 그대로 적용 · 확인은 한 번만', async () => {
+  it('[BH-model-532] TPG6F12C-02 확인 중에 한 편집은 막지도 보류하지도 않고 바로 적용(D-078) · 확인은 한 번만', async () => {
     const g = gate();
     const s = await open(A({}, W('doing', 1)), { areaReply: () => g.wait(() => ({ status: 200, body: A({}, W('doing', 1)) })) });
     await waitFor(() => expect(ver().textContent).toBe('v3 · 작업 중'));
@@ -270,9 +272,8 @@ describe('수정 1(T-P2-G6F12c 리뷰)', () => {
     act(() => void window.dispatchEvent(new Event('focus')));
     fireEvent.keyDown($('#cv')!, { key: 'ArrowDown', shiftKey: true });
     fireEvent.keyDown($('#cv')!, { key: 'ArrowDown', shiftKey: true });
-    expect(s.control.saves).toBe(0);
-    await act(async () => g.open());
     await waitFor(() => expect(s.control.saves).toBeGreaterThan(0));
+    await act(async () => g.open());
     expect(s.areaReads()).toBe(n0 + 1);
     expect(dlg('작업 완료를 풀까요?')).toBeNull();
     expect(toasts().some((t) => t?.includes('다시 하세요'))).toBe(false);
@@ -338,32 +339,46 @@ describe('수정 2(T-P2-G6F12c 재리뷰 1)', () => {
     srv = server;
     act(() => void window.dispatchEvent(new Event('focus')));
     fireEvent.keyDown(inp, { key: 'Enter' });
-    expect(nameOf(s.control)).toBe('고객');
+    // 확인 중이어도 막지 않는다 — 화면이 아는 작성 상태(작업 중)로 판정해 바로 저장(D-078)
+    expect(nameOf(s.control)).toBe('회원');
+    expect(dlg('작업 완료를 풀까요?')).toBeNull();
     await act(async () => g.open());
     return s;
   }
-  it('[BH-model-532] TPG6F12C-R1-03 확인 중 Enter로 확정한 이름 — 서버가 작업 중이면 안내 없이 그대로 저장', async () => {
+  it('[BH-model-532] TPG6F12C-R1-03 확인 중 Enter로 확정한 이름 — 바로 저장 · 서버가 작업 중이면 안내 없음', async () => {
     const s = await renameDuringCheck(W('doing', 1));
-    await waitFor(() => expect(nameOf(s.control)).toBe('회원'));
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect(nameOf(s.control)).toBe('회원');
     expect(dlg('작업 완료를 풀까요?')).toBeNull();
     expect(toasts().some((t) => t?.includes('다시 하세요'))).toBe(false);
     expect(s.puts).toEqual([]);
   });
-  it('[BH-model-532] TPG6F12C-R1-03 확인 중 확정한 이름 — 서버가 작업 완료면 편집 시작 확인 → [작업 중으로 돌리기] = 보류한 이름 저장', async () => {
+  it('[BH-model-532] TPG6F12C-R1-03 확인 중 확정한 이름은 그대로 저장 · 응답이 작업 완료면 화면을 맞추고 그 뒤 편집에 편집 시작 확인', async () => {
     const s = await renameDuringCheck(W('done', 2, { doneAt: '2026-12-08T00:00:00.000Z' }));
-    const d = await waitFor(() => dlg('작업 완료를 풀까요?')!);
-    expect(nameOf(s.control)).toBe('고객');
-    fireEvent.click(within(d).getByRole('button', { name: '작업 중으로 돌리기' }));
-    await waitFor(() => expect(nameOf(s.control)).toBe('회원'));
-    expect(s.puts).toEqual([{ st: 'doing', expectRev: 2 }]);
-    expect(ver().textContent).toBe('v3 · 작업 중');
+    await waitFor(() => expect(ver().textContent).toBe('v3 · 작업 완료 · 결재 전'));
+    expect(nameOf(s.control)).toBe('회원');
+    expect(dlg('작업 완료를 풀까요?')).toBeNull();
+    fireEvent.keyDown($('#cv')!, { key: 'ArrowDown', shiftKey: true });
+    await waitFor(() => expect(dlg('작업 완료를 풀까요?')).not.toBeNull());
+    expect(s.puts).toEqual([]);
   });
-  it('[BH-model-532] TPG6F12C-R1-03 확인 중 확정한 이름 — 서버가 작업 완료 · [취소] = 보류한 이름 버림', async () => {
-    const s = await renameDuringCheck(W('done', 2, { doneAt: '2026-12-08T00:00:00.000Z' }));
+  it('[BH-model-532] TPG6F12C-R2-01 작업 완료로 알던 화면 — 확인 중 F2는 기다리지 않고 바로 편집 시작 확인(목업 workAsk) · [취소] = 편집 없음', async () => {
+    const g = gate();
+    let srv = W('done', 2, { doneAt: '2026-12-08T00:00:00.000Z' });
+    const s = await open(A({}, srv), { areaReply: () => g.wait(() => ({ status: 200, body: A({}, srv) })) });
+    await waitFor(() => expect(ver().textContent).toBe('v3 · 작업 완료 · 결재 전'));
+    g.arm();
+    srv = W('doing', 3);
+    act(() => void window.dispatchEvent(new Event('focus')));
+    fireEvent.click($('#n-e-cust')!);
+    fireEvent.keyDown($('#cv')!, { key: 'F2' });
     const d = await waitFor(() => dlg('작업 완료를 풀까요?')!);
+    expect(screen.queryByRole('combobox', { name: '엔터티 이름' })).toBeNull();
     fireEvent.click(within(d).getByRole('button', { name: '취소' }));
-    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    await act(async () => g.open());
+    await waitFor(() => expect(ver().textContent).toBe('v3 · 작업 중'));
     expect(nameOf(s.control)).toBe('고객');
+    expect(dlg('작업 완료를 풀까요?')).toBeNull();
     expect(s.puts).toEqual([]);
   });
   it('[BH-model-532] TPG6F12C-R1-04 포커스 재확인 GET이 네트워크 오류 · 403이면 편집 화면 그대로 · 다음 편집 저장', async () => {
@@ -391,5 +406,70 @@ describe('수정 2(T-P2-G6F12c 재리뷰 1)', () => {
       restores.forEach((r) => r());
       restores = [];
     }
+  });
+});
+
+describe('수정 3(T-P2-G6F12c 재리뷰 2 · D-078)', () => {
+  const KEY = [...CATALOG_KEY, 'area', 'a1'];
+  const DONE3 = W('done', 3, { doneAt: '2026-12-09T02:00:00.000Z', by: 'tmod' });
+  const tick = () => act(async () => new Promise((r) => setTimeout(r, 20)));
+  /** 포커스 뒤 첫 영역 GET만 붙잡아 두었다가 release() 때 late를 보낸다 — 그 뒤 GET(페이지 조회)은 바로 fresh */
+  async function lateFocusGet(late: Area, fresh: Area) {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    let armed = false;
+    let n = 0;
+    const s = await open(A({}, W('doing', 1)), {
+      areaReply: async () => {
+        if (!armed) return { status: 200, body: A({}, W('doing', 1)) };
+        n++;
+        if (n === 1) return (await held, { status: 200, body: late });
+        return { status: 200, body: fresh };
+      },
+    });
+    await waitFor(() => expect(ver().textContent).toBe('v3 · 작업 중'));
+    armed = true;
+    act(() => void window.dispatchEvent(new Event('focus')));
+    await waitFor(() => expect(n).toBe(1));
+    await act(async () => s.qc.invalidateQueries({ queryKey: KEY }));
+    return { s, release: async () => (release(), await tick()) };
+  }
+  it('[BH-model-532] TPG6F12C-R2-04 늦은 포커스 GET(rev 2)이 그 사이 페이지 조회가 캐시에 넣은 더 새 작성 상태(rev 3)를 캐시 · 화면 모두 덮지 않음', async () => {
+    const { s, release } = await lateFocusGet(A({}, W('doing', 2)), A({}, DONE3));
+    await waitFor(() => expect(ver().textContent).toBe('v3 · 작업 완료 · 결재 전'));
+    await release();
+    expect(s.qc.getQueryData<Area>(KEY)!.version.work!.rev).toBe(3);
+    expect(ver().textContent).toBe('v3 · 작업 완료 · 결재 전');
+    expect(btn()!.textContent).toBe('작업 완료 풀기');
+  });
+  it('[BH-model-532] TPG6F12C-R2-04 늦은 포커스 GET(v3)이 그 사이 페이지 조회가 캐시에 넣은 다른 버전(v4)을 덮지 않음', async () => {
+    const v4 = A({ version: { ver: 4, state: 'edit', baseVer: 3, rev: 1, work: W('doing', 1, { ver: 4 }) } });
+    const { s, release } = await lateFocusGet(A({}, W('doing', 2)), v4);
+    await waitFor(() => expect(s.qc.getQueryData<Area>(KEY)!.version.ver).toBe(4));
+    await release();
+    expect(s.qc.getQueryData<Area>(KEY)!.version.ver).toBe(4);
+    await waitFor(() => expect(ver().textContent).toBe('v4 · 작업 중'));
+  });
+  it('[BH-model-530] TPG6F12C-R2-05 늦게 온 PUT 성공 응답(rev 2 · 작업 완료)이 그 사이 포커스 GET이 맞춘 더 새 작성 상태(rev 3 · 작업 중)를 되돌리지 않음', async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    let srv = W('doing', 1);
+    const s = await open(A({}, W('doing', 1)), {
+      area: () => A({}, srv),
+      put: async () => (await held, { status: 200, body: W('done', 2, { doneAt: '2026-12-09T01:00:00.000Z', by: 'tmod' }) }),
+    });
+    await waitFor(() => expect(ver().textContent).toBe('v3 · 작업 중'));
+    fireEvent.click(btn()!);
+    fireEvent.click(within(dlg('작업 완료 표시')!).getByRole('button', { name: '작업 완료 표시' }));
+    await waitFor(() => expect(s.puts).toHaveLength(1));
+    srv = W('doing', 3);
+    const n0 = s.areaReads();
+    act(() => void window.dispatchEvent(new Event('focus')));
+    await waitFor(() => expect(s.areaReads()).toBeGreaterThan(n0));
+    await tick();
+    release();
+    await tick();
+    expect(ver().textContent).toBe('v3 · 작업 중');
+    expect(btn()!.textContent).toBe('작업 완료 표시');
   });
 });
