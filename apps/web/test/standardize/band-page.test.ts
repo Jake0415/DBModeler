@@ -12,10 +12,10 @@ import type { StdAlignRow } from '../../src/pages/standardize/port';
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
 const trOf = (id: string) => $(`#rows tr[data-id="${id}"]`)!;
 /** 확정한 적 없는 ERP 영역(tmodin이 편집할 수 있음) */
-const NEW = area({ id: 'a3', name: '신규영역', systemCode: 'ERP', version: { ver: 1, state: 'edit', baseVer: null, rev: 1 } });
+const NEW = area({ id: 'a3', name: '신규영역', systemCode: 'ERP', version: { ver: 1, state: 'edit', baseVer: null, rev: 1, work: null } });
 /** 과거 판 보기용 — 지금 판 v2(확정한 적 없음으로 둬 ?ver 차이만 띠를 가르게) */
-const OLD = area({ id: 'a5', name: '판영역', systemCode: 'ERP', version: { ver: 2, state: 'edit', baseVer: null, rev: 1 } });
-const REVIEW = area({ id: 'a4', name: '결재영역', systemCode: 'ERP', version: { ver: 1, state: 'review', baseVer: null, rev: 1 } });
+const OLD = area({ id: 'a5', name: '판영역', systemCode: 'ERP', version: { ver: 2, state: 'edit', baseVer: null, rev: 1, work: null } });
+const REVIEW = area({ id: 'a4', name: '결재영역', systemCode: 'ERP', version: { ver: 1, state: 'review', baseVer: null, rev: 1, work: null } });
 
 afterEach(() => {
   cleanup();
@@ -268,8 +268,14 @@ describe('처음 표준화 진행 띠', () => {
     expect(band.querySelector('a.btn')).toBeNull();
   });
   it('[BH-standardize-054] 결재 중 — 버튼 흐리게 + 이유, 누르면 이유 알림', async () => {
-    await open('/standardize?area=a4');
-    const band = $('#flow-slot .flowband')!;
+    // 결재 중 버전은 버전 목록(열람 판정)을 읽어 열람 가능이 확인된 뒤에만 목록을 읽는다(T-P2-G6F06 — BH-062 · R1-04) — 사본이 있는 버전 목록을 준다
+    await open('/standardize?area=a4', 'tmodin', undefined, (f) => (f.versions = { a4: [{ ver: 1, state: 'review', docId: 'REQ-2026-0042', snapshot: { areaId: 'a4' } }] }));
+    // 띠가 그려질 때까지 기다린다
+    const band = await waitFor(() => {
+      const b = $('#flow-slot .flowband');
+      expect(b).not.toBeNull();
+      return b!;
+    });
     expect(band.querySelector('#fb-why')!.textContent).toBe('확정 결재 중이라 지금은 바꿀 수 없습니다');
     const dim = band.querySelector<HTMLElement>('[data-flow-no]')!;
     expect(dim.getAttribute('aria-disabled')).toBe('true');

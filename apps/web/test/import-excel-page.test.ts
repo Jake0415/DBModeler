@@ -14,8 +14,8 @@ import { forbiddenPath } from '../src/session/authRedirect';
 
 const AREAS: Area[] = [
   area({ id: 'e_hr', name: '인사관리' }),
-  area({ id: 'e_fin', name: '재무회계', version: { ver: 2, state: 'review', baseVer: 1, rev: 1 } }),
-  area({ id: 'e_conf', name: '구매', version: { ver: 3, state: 'confirmed', baseVer: 2, rev: 1 } }),
+  area({ id: 'e_fin', name: '재무회계', version: { ver: 2, state: 'review', baseVer: 1, rev: 1, work: null } }),
+  area({ id: 'e_conf', name: '구매', version: { ver: 3, state: 'confirmed', baseVer: 2, rev: 1, work: null } }),
 ];
 
 function setup(meId = 'tmod', o: { path?: string; areas?: Area[]; prep?: (f: FakeImports) => void } = {}) {
@@ -773,9 +773,18 @@ describe('조회 범위 밖 주소(app.js 990 공통 판정 — T-P2-407f)', () 
     renderApp('/import-excel?system=RQMS&area=e_pay', cat.responder);
     const crumb = await findEl<HTMLAnchorElement>('#xi-crumb');
     await waitFor(() => expect(crumb.textContent).toBe('통합ERP'));
-    await pick(xlsx());
-    await waitFor(() => expect($<HTMLInputElement>('#xi-dst-cur')!.checked).toBe(true));
+    expect($<HTMLInputElement>('#xi-dst-cur')!.checked).toBe(true);
     expect($<HTMLSelectElement>('#xi-area')!.value).toBe('e_pay');
+    // BH-import-excel-099(목업 139 ~ 146 REQ_SYS): 주소가 요청한 시스템(RQMS)과 다르게 열렸으면 이 주소로는 쓰지 않는다 — 안내 + 올리기 영역 흐리게, 파일을 골라도 ①에 머문다
+    expect($('#sys-req')!.textContent).toContain('요청한 시스템(요구사항관리)은 지금 열 수 없음(담당 · 조회 범위 밖) — 가져올 수 없습니다. 지금 시스템은 통합ERP입니다');
+    expect($('#xi-drop')!.getAttribute('aria-disabled')).toBe('true');
+    await pick(xlsx());
+    await waitFor(() => expect($('#toasts')!.textContent).toContain('요청한 시스템(요구사항관리)은'));
+    expect(stepNow()).toContain('파일');
+    // [지금 시스템(통합ERP)으로 가져오기] → 주소의 시스템을 지금 시스템으로
+    fireEvent.click(screen.getByRole('button', { name: '지금 시스템(통합ERP)으로 가져오기' }));
+    await waitFor(() => expect(location()).toBe('/import-excel?system=ERP&area=e_pay'));
+    await waitFor(() => expect($('#sys-req')).toBeNull());
   });
   it('[TP2407f-01][R-11] ?system=<범위 밖>&area=<범위 안 영역> → 시스템 범위 검사도 따로 — 403 화면', async () => {
     const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'ERP', name: '통합ERP' })], AREAS);

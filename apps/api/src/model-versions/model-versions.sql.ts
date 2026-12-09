@@ -1,8 +1,8 @@
-import { and, asc, desc, eq, inArray, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lte, notInArray, sql } from 'drizzle-orm';
 import * as Y from 'yjs';
-import { schema, type DbTx } from '@neodb/db';
+import { schema, type DbTx, type WorkRow } from '@neodb/db';
 import {
-  MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice, snapHashLabel,
+  APPR_DONE_STEPS, MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice, snapHashLabel,
   type ModelSnapshotMeta, type ModelVersionState, type ModelVersionStateEvent,
 } from '@neodb/domain';
 import type { Db } from '../common/db.provider.js';
@@ -16,13 +16,15 @@ import type { DocWithHist } from './visible-doc.js';
 type Q = Db | DbTx;
 const MV = schema.modelVersions, SNAP = schema.snapshots, D = schema.documents, CP = schema.ydocCheckpoints, UP = schema.ydocUpdates;
 
-export interface VersionRow {
+export interface VersionRow extends WorkRow {
   areaId: string; ver: number; state: ModelVersionState; baseVer: number | null; rev: number; snapshotId: string | null;
   frozenSeq: number | null; frozenHash: string | null; frozenAt: Date | null; frozenBy: string | null; freezeKey: string | null; freezeExpiresAt: Date | null;
 }
 const V_COLS = {
   areaId: MV.areaId, ver: MV.ver, state: MV.state, baseVer: MV.baseVer, rev: MV.rev, snapshotId: MV.snapshotId,
   frozenSeq: MV.frozenSeq, frozenHash: MV.frozenHash, frozenAt: MV.frozenAt, frozenBy: MV.frozenBy, freezeKey: MV.freezeKey, freezeExpiresAt: MV.freezeExpiresAt,
+  // 작성 상태(0017 — @neodb/db WorkRow, 응답은 workOfRow)
+  workSt: MV.workSt, workRev: MV.workRev, workStartAt: MV.workStartAt, workDoneAt: MV.workDoneAt, workDoneBy: MV.workDoneBy,
 };
 
 export async function versionRow(db: Q, areaId: string, ver: number, lock: 'update' | 'share' | null = null): Promise<VersionRow | null> {
@@ -33,6 +35,14 @@ export async function versionRow(db: Q, areaId: string, ver: number, lock: 'upda
 
 export async function versionRows(db: Q, areaId: string): Promise<VersionRow[]> {
   return (await db.select(V_COLS).from(MV).where(eq(MV.areaId, areaId)).orderBy(desc(MV.ver))) as VersionRow[];
+}
+
+/** 그 영역 · 버전의 진행 중(끝나지 않은) 모델 확정 신청 문서 번호 — 없으면 null(BH-model-358 중복 신청 안내) */
+export async function openModelDocId(db: Q, areaId: string, ver: number): Promise<string | null> {
+  const [r] = await db.select({ id: D.id }).from(D)
+    .where(and(eq(D.type, 'model'), eq(D.area, areaId), eq(D.modelVer, ver), notInArray(D.step, [...APPR_DONE_STEPS])))
+    .orderBy(desc(D.createdAt)).limit(1);
+  return r?.id ?? null;
 }
 
 export interface SnapRow {

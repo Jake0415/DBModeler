@@ -156,9 +156,74 @@
         ],
         "type": "object"
       },
+      "ApprovalCheckProblem": {
+        "additionalProperties": false,
+        "description": "@neodb/domain CheckProblem — 신청 검사(rules checkItem) 결과 한 줄. 신청 · 승인 재검사가 쓰는 것과 같은 모양",
+        "properties": {
+          "f": {
+            "description": "칸(name · abbr · …)",
+            "type": "string"
+          },
+          "field": {
+            "description": "필드 규칙의 칸",
+            "type": "string"
+          },
+          "k": {
+            "description": "필드 규칙의 종류",
+            "type": "string"
+          },
+          "lvl": {
+            "description": "막음(승인 재검사 실패) · 경고",
+            "enum": [
+              "block",
+              "warn"
+            ],
+            "type": "string"
+          },
+          "msg": {
+            "description": "문구 — 다른 진행 중 신청을 가리키는 문구는 호출자가 그 문서를 볼 수 있을 때만 신청번호를 싣는다(볼 수 없는 문서는 번호 없는 문구)",
+            "type": "string"
+          },
+          "rule": {
+            "description": "규칙 id — 예 word.abbr.max · naming.compose(필드 규칙 · 명명 규칙에서 나온 줄만)",
+            "type": "string"
+          },
+          "ver": {
+            "description": "검수 기준 판",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "f",
+          "msg",
+          "lvl"
+        ],
+        "type": "object"
+      },
+      "ApprovalCommentBody": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "description": "의견(1 ~ 200자 — 목업 approvals.html 732줄 maxlength 200). 서버는 앞뒤 공백을 뺀 글을 저장한다 — 공백만이면 빈 값(400 VALIDATION_REQUIRED_INPUT · field text). 판정 = @neodb/domain apprCommentText",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
       "ApprovalCreate": {
         "additionalProperties": false,
         "properties": {
+          "area": {
+            "description": "선택 칸(T-P2-G6F18 · F-729 · BH-approvals-163) — 표준 맞추기(standardize.html)에서 낸 용어 신청의 업무 영역. 저장하면 문서 area가 되고 완료 뒤 신청자 띠 [표준 맞추기에서 반영](standardize.html?area=)이 이 값을 쓴다. 없으면(사전 화면 · 엑셀 일괄) 영역 없는 사전 신청 — 지금과 같다. 서버는 신청자가 그 영역을 볼 수 있는지(model.view + 열람 범위 §13.2) 다시 판정한다: 없는 영역 · 범위 밖 영역 · 사용 중지 영역은 같은 400 VALIDATION_FORMAT(field area) — 영역 존재를 드러내지 않고 새 오류 코드를 만들지 않는다. 사전 문서의 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)은 area와 상관없다(사전 = 기관 전체, areas 절은 모델 문서만)",
+            "format": "uuid",
+            "type": "string"
+          },
           "basket": {
             "description": "바구니 · 직접 등록 · 엑셀 묶음 ID — 문서 key(dict:<basket>), 같은 바구니 진행 중 두 번째 신청은 409",
             "maxLength": 128,
@@ -209,10 +274,18 @@
       },
       "ApprovalDetail": {
         "additionalProperties": false,
-        "description": "결재 문서 상세 — ApprovalSummary의 칸 전부 + 상세 칸(why · cc · items · history · actions) + 모델 문서 칸(ver ~ diffCount) + stepApprovers를 한 객체에 평평하게 둔다(TP2602a2-02: allOf로 ApprovalSummary(additionalProperties false)를 합치면 상세 칸이 거부돼 평평한 한 스키마로 바꿈 — 요약 칸을 바꾸면 여기도 같이 바꾼다, 계약 시험이 두 칸 목록을 대조).",
+        "description": "결재 문서 상세 — ApprovalSummary의 칸 전부 + 상세 칸(why · cc · items · history · actions) + 모델 문서 칸(ver ~ diffCount) + stepApprovers를 한 객체에 평평하게 둔다(TP2602a2-02: allOf로 ApprovalSummary(additionalProperties false)를 합치면 상세 칸이 거부돼 평평한 한 스키마로 바꿈 — 요약 칸을 바꾸면 여기도 같이 바꾼다, 계약 시험이 두 칸 목록을 대조). T-P2-G6F15 선택 칸: n · approveBlock · impact · warnAtSubmit · recheck · rulesVerAtSubmit.",
         "properties": {
           "actions": {
             "$ref": "#/components/schemas/ApprovalActions"
+          },
+          "approveBlock": {
+            "description": "자기 승인 조건 때문에 승인 버튼이 막힌 이유 — 화면이 결재 정책(settings)을 읽지 않고 문구를 가른다(BH-approvals-108). 값을 주는 조건은 넷 모두다(TPG6F15-04 — @neodb/rules apprTransition 판정 순서 그대로: 진행 상태 → 단계 → 행위자 권한 → 자기 승인 조건): ① 진행 중 문서(step이 da · biz · final) ② 지금 단계가 da ③ 호출자에게 그 단계 승인 권한이 있다(appr.da — 범위 · 계정 상태 포함) ④ 내 신청(req = 호출자)이고, 자기 승인 조건 하나 때문에만 actions.approve가 false다. 값: self = 자기 승인 비허용 정책(org.selfAppr = false), no_final = 자기 승인은 허용(org.selfAppr = true)인데 @neodb/rules selfApprovalHasFinal(ctx, doc, 호출자) === false(TPG6F15-R1-01). 풀어 쓰면 — 업무 검토(biz) 단계가 없을 때: 신청자가 아닌 최종 승인자가 한 명도 없다. 업무 검토(biz) 단계가 있을 때: ‘신청자가 아닌 업무 검토자 → 신청자도 그 업무 검토자도 아닌 최종 승인자’ 조합이 하나도 없다 — 최종 승인자가 있어도 적격 업무 검토자가 없으면, 또는 남는 최종 승인자가 그 업무 검토자뿐이면 false다(F7-07 — 업무 검토 · 최종이 서로 다른 사람으로 끝까지). 서버는 ‘최종 승인자 유무’만 따로 계산하지 않고 이 함수의 결과를 그대로 쓴다(승인 전이 apprTransition이 같은 함수로 403을 낸다 — 버튼 흐림과 실제 거부가 어긋나지 않게). 화면 문구는 두 경우 모두 ‘자기 승인은 신청자가 아닌 최종 승인자가 있을 때만 할 수 있습니다 — 다른 DA가 승인하거나 기관 담당자를 지정하세요’(목업 approvals.html 904줄). 그 밖에는 칸을 내지 않는다 — 승인 권한이 없는 신청자 · 끝난 문서 · 다른 단계(biz · final) · 남의 신청 · 승인할 수 있는 경우(actions.approve = true) 모두. 정책 · 최종 승인자 유무가 드러나지 않게 하기 위해서다. 값 목록 = @neodb/domain APPR_APPROVE_BLOCKS. 선택 칸(T-P2-G6F15)",
+            "enum": [
+              "self",
+              "no_final"
+            ],
+            "type": "string"
           },
           "area": {
             "type": [
@@ -287,6 +360,13 @@
             "description": "신청번호",
             "type": "string"
           },
+          "impact": {
+            "description": "사전 문서: ‘영향’ 탭 — 항목별 사용처 · 기대는 항목 · 주의(신청 순서, 항목이 있는 사전 문서만 — BH-approvals-053 · 087 · 088). 모델 문서에는 없다. 선택 칸(T-P2-G6F15)",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalImpactItem"
+            },
+            "type": "array"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ApprovalItem"
@@ -310,6 +390,11 @@
             "description": "지금 단계를 내가 처리할 수 있음(canUserAct)",
             "type": "boolean"
           },
+          "n": {
+            "description": "건수(목록 ‘건수’ 열 — 목업 approvals.html 272줄 d.n, BH-approvals-023). 사전 문서 = 신청 항목 수(항목별 반려 포함). 모델 문서 = 제출 모델의 엔터티 수(목업 model.html 1524줄 n: E.length — 제출 사본에서 센다, 지운 엔터티 제외. 제출 사본이 없는 옛 문서는 0). 변경 수는 diffCount를 쓴다(TPG6F15-06). 선택 칸(T-P2-G6F15)",
+            "minimum": 0,
+            "type": "integer"
+          },
           "rate": {
             "description": "모델 문서: 신청 시점 준수율(%) — 기록 없으면 null",
             "maximum": 100,
@@ -317,6 +402,17 @@
             "type": [
               "number",
               "null"
+            ]
+          },
+          "recheck": {
+            "description": "결재자가 읽는 검사 결과(검사 결과 탭 · 머리 ‘검사 실패 n건 / 검사 통과’ — BH-approvals-046 · 047 · 086 · 165) — 읽는 때에 서버가 다시 돌린 조회용 계산값이다(이력 · 상태를 바꾸지 않는다). 문서를 볼 수 있는 사람이면 읽는다(상세 열람 규칙 그대로) — dict.request가 없는 최종 승인자도. 칸을 낼 때는 문서 유형에 맞는 하나가 반드시 있다: 사전 문서 = ApprovalRecheckDict(items), 모델 문서 = ApprovalRecheckModelDoc(model) — 둘을 함께 싣거나 둘 다 없이 rulesVer만 싣지 않는다. 문서 type이 dict(사전 신청)면 ApprovalRecheckDict, model이면 ApprovalRecheckModelDoc만 낸다 — 종류와 다른 갈래를 내지 않는다(스키마의 oneOf는 갈래의 모양만 가른다 — 문서 type과의 짝은 이 문장이 정한다, TPG6F15-R1-03). 기준(TPG6F15-05): 조회 = 오늘 검수 기준 판(rulesVer — 목업 462 ~ 468줄 ‘제출 모델 재검사 (현재 vB)’, BH-approvals-086). 승인 = 제출 사본의 검수 기준 판(model.snapshots.check_ver)으로 다시 검사한다 — 모델 문서의 승인 재검사는 신청 때 판으로 고정돼 있어, 두 판이 다르면(rulesVerAtSubmit ≠ recheck.rulesVer) 이 조회 결과와 승인 때 결과가 다를 수 있다. 화면은 그때 ‘신청 뒤 기준이 바뀌어 현재 기준으로 다시 검사합니다’를 보인다. 사전 문서의 승인 재검사는 승인하는 때의 사전 · 검수 기준으로 한다. recheck 칸을 내지 않는다: 끝난 문서(done · rejected · withdrawn — 목업 469줄, 끝난 문서는 반영 결과를 보인다) · 제출 사본이 없는 옛 모델 문서(snapshotLegacy = true — 다시 계산할 원본이 없다. 승인 재검사도 건너뛴다) · 항목이 없는 사전 문서. 선택 칸(T-P2-G6F15)",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalRecheckDict"
+              },
+              {
+                "$ref": "#/components/schemas/ApprovalRecheckModelDoc"
+              }
             ]
           },
           "req": {
@@ -328,6 +424,14 @@
           "rev": {
             "minimum": 1,
             "type": "integer"
+          },
+          "rulesVerAtSubmit": {
+            "description": "신청 시점 검수 기준 판(‘검수 기준: 신청 시점 vA · 현재 vB’ — BH-approvals-081 · 086). 모델 문서 = 제출 사본의 판(model.snapshots.check_ver — check.rulesVer와 같은 값, 0009 이전 문서는 null). 사전 문서는 신청 시점 판을 저장하는 자리가 아직 없어 이 칸을 싣지 않는다(화면 ‘신청 시점 기록 없음’ — 검수 기준 저장 표는 P4, 그때 채운다). 선택 칸(T-P2-G6F15)",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "snapshotHash": {
             "description": "모델 문서: 제출 사본 해시 — sha256: 접두 꼴(API 꼴, DB는 64자). R2-15 d.hash · 결재함 · DDL · 산출물이 같은 값",
@@ -367,6 +471,13 @@
             "description": "모델 문서: 신청 버전(appr.documents.model_ver). 사전 문서에는 이 칸부터 diffCount까지 없다",
             "minimum": 1,
             "type": "integer"
+          },
+          "warnAtSubmit": {
+            "description": "사전 문서: 신청 시점 경고(BH-dictionary-197 — 경고가 있던 항목만, 없으면 빈 배열). 모델 문서에는 없다. 선택 칸(T-P2-G6F15)",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalWarnAtSubmit"
+            },
+            "type": "array"
           },
           "why": {
             "type": "string"
@@ -427,7 +538,7 @@
         "additionalProperties": false,
         "properties": {
           "act": {
-            "description": "이력 act. submit = 신청, approve · reject · reject_items · withdraw · recheck_fail = 사용자 요청 행위(전이표). 서버가 남기는 이력(요청 act로는 받지 않음 — T-P2-605a): attach_final = 자기 승인으로 최종 단계를 붙임 — 그 자기 승인 승인과 같은 트랜잭션, step da · who = 승인자 · why = 자기 승인한 문서는 최종 승인을 거칩니다(R-02) · label 자기 승인 — 최종 승인 단계 추가(F-438). biz_unassigned = 업무 검토 단계로 넘어갔는데 결재할 수 있는 할당자(approversFor biz)가 0명 — 그 전이와 같은 트랜잭션, step biz · who = 그 전이를 만든 승인자 · label 업무 검토 담당자 없음 — 할당 필요(FB-7).",
+            "description": "이력 act. submit = 신청, approve · reject · reject_items · withdraw · recheck_fail = 사용자 요청 행위(전이표). 서버가 남기는 이력(요청 act로는 받지 않음 — T-P2-605a): attach_final = 자기 승인으로 최종 단계를 붙임 — 그 자기 승인 승인과 같은 트랜잭션, step da · who = 승인자 · why = 자기 승인한 문서는 최종 승인을 거칩니다(R-02) · label 자기 승인 — 최종 승인 단계 추가(F-438). biz_unassigned = 업무 검토 단계로 넘어갔는데 결재할 수 있는 할당자(approversFor biz)가 0명 — 그 전이와 같은 트랜잭션, step biz · who = 그 전이를 만든 승인자 · label 업무 검토 담당자 없음 — 할당 필요(FB-7). final_unassigned = 최종 승인 단계로 넘어갔는데 결재할 수 있는 사람(approversFor final)이 0명 — 그 전이를 만든 승인과 같은 트랜잭션, step final · who = 그 승인자 · label 최종 승인 담당자 없음 — 담당 지정 필요(목업 approvals.html 917줄, BH-approvals-118 · T-P2-G6F15). comment = 의견(POST /approvals/{id}/comments — 결재에 영향 없음: 단계 · 상태 · rev를 바꾸지 않는다. step = 그때 문서 단계 · who = 쓴 사람 · why = 의견 글 · label 의견, 목업 699 · 731줄, BH-approvals-090). act comment 행은 상세 · 목록의 결재 참여(열람) 판정과 ‘처리함’ 목록에서 세지 않는다 — 참여로 세는 행은 @neodb/domain APPR_PART_ACTS(approve · reject · reject_items · withdraw · recheck_fail)뿐이다(신청 submit · 서버 이력 attach_final · biz_unassigned · final_unassigned도 세지 않는다). 서버는 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)에 넣는 이력(ApprovalDoc.hist)과 목록 SQL의 ‘이미 처리한 사람’ 조건을 이 묶음의 행으로만 만든다(목업: 의견은 d.comments에 따로 두고 열람 판정은 d.hist만 본다 — approvals.html 699 · 773줄, app.js 1679줄).",
             "enum": [
               "submit",
               "approve",
@@ -436,7 +547,9 @@
               "withdraw",
               "recheck_fail",
               "attach_final",
-              "biz_unassigned"
+              "biz_unassigned",
+              "final_unassigned",
+              "comment"
             ],
             "type": "string"
           },
@@ -459,7 +572,7 @@
             "type": "array"
           },
           "label": {
-            "description": "이력 문구(apprActLabel — 예 DA 승인)",
+            "description": "이력 문구(@neodb/domain apprActLabel — 예 DA 승인 · 재검사 실패. 승인 취소(목업 approvals.html 898줄, BH-approvals-115) · 의견)",
             "type": "string"
           },
           "self": {
@@ -489,6 +602,47 @@
           "self",
           "why",
           "items"
+        ],
+        "type": "object"
+      },
+      "ApprovalImpactItem": {
+        "additionalProperties": false,
+        "description": "사전 문서 ‘영향’ 탭의 항목 한 줄(목업 approvals.html 481 ~ 497줄 impactOf · 499 ~ 510줄 impact) — 읽을 때의 사전 · 작업 모델 기준 계산값(저장하지 않는다)",
+        "properties": {
+          "deps": {
+            "description": "이 항목에 기대는 사전 항목 이름 — 단어 = 이 단어를 쓰는 용어 · 엔터티 용어, 도메인 = 이 도메인을 쓰는 용어, 그 밖은 빈 배열. 같은 신청 안의 항목이면 이름 뒤에 ‘ (이 신청)’을 붙인다(목업 487 ~ 489줄). 화면은 6개까지 보이고 ‘외 n건’",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "isNew": {
+            "description": "새로 추가하는 항목(지금 사전에 없음) — ‘신규 — 사용하는 모델 컬럼 0곳’",
+            "type": "boolean"
+          },
+          "key": {
+            "description": "문서 안 항목 키(ApprovalItem.key)",
+            "type": "string"
+          },
+          "use": {
+            "description": "이 항목을 쓰는 모델 컬럼 수(‘사용하는 모델 컬럼 n곳’) — 호출자가 볼 수 있는 영역(시스템)의 컬럼만 센다. 조회 범위 밖 영역의 컬럼은 세지 않는다(설계 §13.2 — 집계에도 열람 필터: 수만으로도 범위 밖 모델의 존재 · 크기가 드러나므로). 그래서 사람마다 값이 다를 수 있다. 신규 항목은 0",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "warn": {
+            "description": "주의 문구(화면은 받은 글을 그대로 보인다 — 목업 490 ~ 494줄): ‘허용 값이 바뀜 — 기존 데이터 위반 가능. 반영 전 운영 데이터 점검 필요’ · ‘이름·약어·규격이 바뀜 — 사용처 다시 판정 필요’ · ‘{사용 중지|삭제} 대상인데 아직 쓰는 곳이 있음’ · 용어 삭제의 연결 끊김 안내(FB-4) 문구에 들어가는 건수도 use와 같은 규칙이다(설계 §13.2 — 집계에도 열람 필터, TPG6F15-02): 용어 · 엔터티 용어 삭제의 ‘삭제되면 작업본 {n}곳 · 결재 중 {n}건 · 확정본 {n}버전 — 작업본은 표준 연결 끊김(재검토)으로 바뀌고 확정본은 그대로(FB-4)’(목업 approvals.html 494줄 · app.js 685 ~ 689줄 termImpact)에서 작업본 = 호출자가 볼 수 있는 영역(시스템)의 컬럼만, 결재 중 = 호출자가 볼 수 있는(@neodb/rules canUserSeeDoc) 모델 문서만, 확정본 = 호출자가 볼 수 있는 영역의 버전만 센다 — 범위 밖 영역 · 문서는 세지 않는다. ‘아직 쓰는 곳이 있음’ · ‘사용처 다시 판정 필요’ 경고를 낼지도 이 걸러진 수(use · deps)로 정한다(범위 밖에만 쓰는 곳이 있으면 경고를 내지 않는다 — 경고 유무로 범위 밖 사용이 드러나지 않게).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "isNew",
+          "use",
+          "deps",
+          "warn"
         ],
         "type": "object"
       },
@@ -665,15 +819,49 @@
       },
       "ApprovalModelCheckAt": {
         "additionalProperties": false,
-        "description": "신청 시점 모델 검증(R2-10 · approvals.html 463 ~ 467줄 d.check) — rulesVer = 그 신청 사본의 검수 기준 판(model.snapshots.check_ver)",
+        "dependentRequired": {
+          "name": [
+            "struct",
+            "std",
+            "sync"
+          ],
+          "std": [
+            "struct",
+            "name",
+            "sync"
+          ],
+          "struct": [
+            "std",
+            "name",
+            "sync"
+          ],
+          "sync": [
+            "struct",
+            "std",
+            "name"
+          ]
+        },
+        "description": "신청 시점 모델 검증(R2-10 · approvals.html 463 ~ 467줄 d.check) — rulesVer = 그 신청 사본의 검수 기준 판(model.snapshots.check_ver). 묶음별 수(T-P2-G6F18 · BH-model-535 — model.html 1524줄 check = modelCheck(copy)를 grp마다 { block, warn }): struct(구조) · std(표준) · name(이름 · 설명) · sync(논리 · 물리 동기화) — 이름은 @neodb/domain MODEL_CHECK_GROUPS(rules modelCheck items의 grp). 선택 칸 — 넷 다 있거나(새 기록) 넷 다 없다(옛 기록 — 화면은 묶음 표시 없이 전체 수만). 있으면 묶음 합 = block · warn(domain parseApprovalModelSubmitMeta가 어긋난 기록을 ‘기록 없음’으로 버린다)",
         "properties": {
           "block": {
             "minimum": 0,
             "type": "integer"
           },
+          "name": {
+            "$ref": "#/components/schemas/ApprovalModelCheckCount"
+          },
           "rulesVer": {
             "minimum": 1,
             "type": "integer"
+          },
+          "std": {
+            "$ref": "#/components/schemas/ApprovalModelCheckCount"
+          },
+          "struct": {
+            "$ref": "#/components/schemas/ApprovalModelCheckCount"
+          },
+          "sync": {
+            "$ref": "#/components/schemas/ApprovalModelCheckCount"
           },
           "warn": {
             "minimum": 0,
@@ -687,9 +875,32 @@
         ],
         "type": "object"
       },
+      "ApprovalModelCheckCount": {
+        "additionalProperties": false,
+        "description": "묶음 하나의 신청 시점 수 — 막음 · 경고",
+        "properties": {
+          "block": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "warn": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "block",
+          "warn"
+        ],
+        "type": "object"
+      },
       "ApprovalPage": {
         "additionalProperties": false,
         "properties": {
+          "handledAny": {
+            "description": "호출자가 작성자(who)인 결재 이력 행이 하나라도 있는지 — 빈 대기함 문구 갈래: true면 ‘처리할 결재를 모두 마쳤습니다’ + ‘내 신청 보기’, 아니면 ‘지금 처리할 결재가 없습니다’(목업 approvals.html 273줄 d.hist.some(h => h.who === ME.name), BH-approvals-027). 세는 act = @neodb/domain APPR_PART_ACTS: approve · reject · reject_items · withdraw · recheck_fail(목업이 d.hist에 쌓는 행 — 895 ~ 899 · 945줄). 세지 않는다: submit · comment(서버가 이력 표에 함께 저장하지만 목업 d.hist의 처리 행이 아니다) · 서버 이력(attach_final · biz_unassigned · final_unassigned). 대리 처리는 실제 처리한 사람(who) 기준. 쪽 · 필터 · box와 상관없이 같은 값(TPG6F15-07). 선택 칸(T-P2-G6F15)",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ApprovalSummary"
@@ -767,6 +978,229 @@
           "finalDict",
           "selfAppr",
           "why"
+        ],
+        "type": "object"
+      },
+      "ApprovalRecheckCount": {
+        "additionalProperties": false,
+        "properties": {
+          "block": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "warn": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "block",
+          "warn"
+        ],
+        "type": "object"
+      },
+      "ApprovalRecheckDict": {
+        "additionalProperties": false,
+        "description": "사전 문서의 조회 재검사 — 항목별 문제(신청 순서, 항목별 반려된 항목 제외)",
+        "properties": {
+          "items": {
+            "description": "사전 문서: 항목별 문제(신청 순서)",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalRecheckItem"
+            },
+            "type": "array"
+          },
+          "rulesVer": {
+            "description": "이 조회 재검사에 쓴 오늘의 검수 기준 판(‘현재 vB’ — 목업 approvals.html 464 · 472줄)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rulesVer",
+          "items"
+        ],
+        "type": "object"
+      },
+      "ApprovalRecheckItem": {
+        "additionalProperties": false,
+        "description": "사전 문서 재검사 — 항목 하나의 문제 전부(막음 · 경고). 문제가 없으면 빈 배열(‘통과’). 항목별 반려된 항목은 싣지 않는다(목업 checkDictDoc — 반려 항목은 건너뜀) 문제 문구가 다른 진행 중 신청을 가리킬 때(같은 이름을 먼저 올린 신청 — rules checkItem ‘{신청번호}에서 같은 이름을 신청 중’)는 그 다른 문서에 호출자 기준 열람 판정(@neodb/rules canUserSeeDoc과 같은 판정)을 적용한다: 볼 수 있으면 번호 있는 문구, 볼 수 없으면 신청번호를 싣지 않는다 — 번호 없는 문구 ‘같은 이름으로 다른 신청이 진행 중입니다’(검사 문맥 GET /dictionary/check-context의 볼 수 없는 문서 규칙과 같다 — 설계 §13.2, TPG6F15-03). 막음 여부(lvl)는 번호를 가려도 그대로다. 그래서 같은 문서라도 읽는 사람에 따라 문구가 다를 수 있다.",
+        "properties": {
+          "key": {
+            "description": "문서 안 항목 키(ApprovalItem.key)",
+            "type": "string"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalCheckProblem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "problems"
+        ],
+        "type": "object"
+      },
+      "ApprovalRecheckModel": {
+        "additionalProperties": false,
+        "description": "모델 문서 재검사 — 제출 사본(지금 작업 중인 모델이 아님)을 오늘 검수 기준으로 rules modelCheck에 넣은 결과(@neodb/domain ModelCheckBlockedDetail에 묶음별 수를 더한 모양). 제출 사본에 없는 지운 항목은 보지 않는다(BH-approvals-165). 목업 approvals.html 462 ~ 468줄 ‘제출 모델 재검사’ 열",
+        "properties": {
+          "block": {
+            "description": "막음 수(0이면 ‘통과’)",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "groups": {
+            "additionalProperties": false,
+            "description": "묶음별 막음 · 경고 수(목업 547줄 MC_GRP — 구조 · 표준 · 정의 · 논리 · 물리 동기화 ‘막음’ 행). 키 = @neodb/domain MODEL_CHECK_GROUPS",
+            "properties": {
+              "name": {
+                "$ref": "#/components/schemas/ApprovalRecheckCount"
+              },
+              "std": {
+                "$ref": "#/components/schemas/ApprovalRecheckCount"
+              },
+              "struct": {
+                "$ref": "#/components/schemas/ApprovalRecheckCount"
+              },
+              "sync": {
+                "$ref": "#/components/schemas/ApprovalRecheckCount"
+              }
+            },
+            "required": [
+              "std",
+              "name",
+              "struct",
+              "sync"
+            ],
+            "type": "object"
+          },
+          "rows": {
+            "description": "문제 줄(선택 — 서버가 줄 수를 줄이거나 뺄 수 있다. 수는 block · warn · groups가 기준)",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalRecheckModelRow"
+            },
+            "type": "array"
+          },
+          "stdJudged": {
+            "description": "표준 판정(std 묶음)을 했는가 — false면 std 항목 0건(공용 판정 없음 — 화면 ‘미준수 (조합 가능·미등록)’ 갈래)",
+            "type": "boolean"
+          },
+          "syncBasis": {
+            "description": "동기화 묶음 기준 — none이면 sync 항목을 만들지 않았다",
+            "enum": [
+              "phys",
+              "none"
+            ],
+            "type": "string"
+          },
+          "warn": {
+            "description": "경고 수(0이면 ‘없음’)",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "block",
+          "warn",
+          "groups"
+        ],
+        "type": "object"
+      },
+      "ApprovalRecheckModelDoc": {
+        "additionalProperties": false,
+        "description": "모델 문서의 조회 재검사 — 제출 사본을 오늘 검수 기준 판으로 다시 검사한 막음 · 경고 수",
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/ApprovalRecheckModel"
+          },
+          "rulesVer": {
+            "description": "이 조회 재검사에 쓴 오늘의 검수 기준 판(‘현재 vB’ — 목업 approvals.html 464 · 472줄)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rulesVer",
+          "model"
+        ],
+        "type": "object"
+      },
+      "ApprovalRecheckModelRow": {
+        "additionalProperties": false,
+        "description": "@neodb/domain ModelCheckItem — rules modelCheck 결과 한 줄(목업 modelCheck item)",
+        "properties": {
+          "a": {
+            "description": "속성 이름",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ai": {
+            "description": "속성 id",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "e": {
+            "description": "엔터티 id",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "en": {
+            "description": "엔터티 이름",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grp": {
+            "description": "묶음 — 표준 · 정의(이름) · 구조 · 논리/물리 동기화",
+            "enum": [
+              "std",
+              "name",
+              "struct",
+              "sync"
+            ],
+            "type": "string"
+          },
+          "lvl": {
+            "enum": [
+              "block",
+              "warn"
+            ],
+            "type": "string"
+          },
+          "msg": {
+            "type": "string"
+          },
+          "rel": {
+            "description": "관계 항목: 관계 id",
+            "type": "string"
+          },
+          "sync": {
+            "description": "sync 항목: 미동기화 키",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grp",
+          "code",
+          "lvl",
+          "e",
+          "en",
+          "ai",
+          "a",
+          "msg"
         ],
         "type": "object"
       },
@@ -856,6 +1290,11 @@
             "description": "지금 단계를 내가 처리할 수 있음(canUserAct)",
             "type": "boolean"
           },
+          "n": {
+            "description": "건수(목록 ‘건수’ 열 — 목업 approvals.html 272줄 d.n, BH-approvals-023). 사전 문서 = 신청 항목 수(항목별 반려 포함). 모델 문서 = 제출 모델의 엔터티 수(목업 model.html 1524줄 n: E.length — 제출 사본에서 센다, 지운 엔터티 제외. 제출 사본이 없는 옛 문서는 0). 변경 수는 diffCount를 쓴다(TPG6F15-06). 선택 칸(T-P2-G6F15)",
+            "minimum": 0,
+            "type": "integer"
+          },
           "req": {
             "type": "string"
           },
@@ -891,6 +1330,33 @@
         ],
         "type": "object"
       },
+      "ApprovalWarnAtSubmit": {
+        "additionalProperties": false,
+        "description": "신청 시점 경고 한 항목(목업 dictionary.html createDoc warnAtSubmit [{ name, problems }], BH-dictionary-197) — 막음 없이 통과한 항목의 경고 문구. 신청 때 문서에 굳힌 기록이라 반려된 항목도 그대로 남는다",
+        "properties": {
+          "key": {
+            "description": "문서 안 항목 키(ApprovalItem.key)",
+            "type": "string"
+          },
+          "name": {
+            "description": "항목 이름(신청 때 값)",
+            "type": "string"
+          },
+          "problems": {
+            "description": "경고 문구",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "problems"
+        ],
+        "type": "object"
+      },
       "ApprovalWithdrawBody": {
         "additionalProperties": false,
         "properties": {
@@ -918,6 +1384,10 @@
           "name": {
             "type": "string"
           },
+          "noEditor": {
+            "description": "선택 칸(T-P2-G6F18 · F-728 · BH-system-014) — areasCreate 201 응답에만 싣는다(다른 응답은 칸 없음). true = 만든 시점에 이 시스템을 편집할 수 있는 활성 계정(stopped 아님 · 기한 안 · rules canUser(model.edit, { system }))이 하나도 없다 — 목업 system.html 141줄 ma-go: 영역은 만들고 토스트 ‘<시스템>을 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다’. 받는 사람은 area.create를 가진 호출자(DA · Admin)뿐이라 수 · 이름을 드러내지 않고 있음/없음 한 비트만 준다(시스템 응답 editorCount를 두지 않은 이유 — 열람 역할 전체에 편집 가능 계정 수가 보이고 만든 뒤 바뀌는 값이라 낡는다)",
+            "type": "boolean"
+          },
           "off": {
             "type": "boolean"
           },
@@ -928,12 +1398,49 @@
               "null"
             ]
           },
+          "ownerName": {
+            "description": "담당(owner) 이름 — 담당이 없거나 계정을 찾을 수 없으면 null(화면 ‘—’). 목업 areaOwnerName",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "rev": {
             "minimum": 1,
             "type": "integer"
           },
+          "reviewDocId": {
+            "description": "선택 칸(T-P2-G6F18 · BH-system-076) — 이 영역의 진행 중 확정 신청 문서 id(결재 신청번호 — ApprovalSummary.id와 같은 모양, 결재 화면 링크 approvals.html?doc=). 목업 system.html 146줄: 상태 배지 ‘검토 중(단계)’ 아래 문서 번호(L.state === review일 때 L.doc.id). version.state가 review일 때만, 그리고 호출자가 그 결재 문서를 볼 수 있을 때만(@neodb/rules canUserSeeDoc — 결재 중 = 신청자 · 결재선) 싣는다. 못 보거나 결재 중이 아니면 칸 없음(null 아님) — 숨겨진 결재의 번호를 드러내지 않는다(reviewStep · submittedAt은 지금처럼 그대로)",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "reviewStep": {
+            "description": "결재 중(version.state review)일 때 결재 문서의 지금 단계, 아니면 null",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkReviewStep"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "submittedAt": {
+            "description": "결재 중 · 확정 버전의 신청 시각(결재 문서 — 목업 L.doc.date · 자동 완료일 docDay), 작업 버전이면 null",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "systemCode": {
             "type": "string"
+          },
+          "tables": {
+            "description": "호출자가 열람할 수 있는 모델 기준의 살아 있는 엔터티 수 — 참조(ref) · 지운 것 제외(목업 system.html 115 sizeOf → app.js 1686 areaView). 작업 버전 · 확정본은 그 버전, 결재 중은 제출 사본을 볼 수 있는 사용자(신청자 · 결재선 — @neodb/rules canUserSeeDoc)에게만 제출 사본 기준이고 그 밖의 사용자에게는 마지막 확정본 기준(확정본이 없으면 0) — 설계 §13.2: 목록 · 집계에도 같은 열람 필터. 0이면 빈 영역(기록 없음 + 0 = 작업 전)",
+            "minimum": 0,
+            "type": "integer"
           },
           "version": {
             "$ref": "#/components/schemas/ModelVersion"
@@ -947,7 +1454,11 @@
           "owner",
           "off",
           "rev",
-          "version"
+          "version",
+          "tables",
+          "ownerName",
+          "reviewStep",
+          "submittedAt"
         ],
         "type": "object"
       },
@@ -1760,6 +2271,7 @@
       },
       "DdlBasis": {
         "additionalProperties": false,
+        "description": "DDL 기준(T-P2-G6F18 · BH-ddl-027). 스키마 이름: 사본 기준(review · ended · confirmed — ?snap=)이면 제출 당시 스키마 = 그 사본의 model.snapshots.schema_name(0019 — 목업 model.html 1524줄 sysAt.schema), null(0019 이전 사본)이면 지금 시스템 스키마(catalog.systems.schema_name). 작업본(work)은 늘 지금 시스템 스키마",
         "properties": {
           "docId": {
             "description": "결재 문서 id — review = 그 제출 사본의 진행 중 문서, ended = 반려 · 회수 문서, confirmed = 이 사본을 가리키는 완료 문서 중 호출자가 열람할 수 있는 문서 중 가장 최근(at · id 내림차순, F-449). 호출자가 그 결재 문서를 열람할 수 있을 때만 채우고, 아니면 null(확정본은 문서를 못 봐도 그대로 허용). 결재 문서 없는 시드 확정본 · 작업본도 null",
@@ -2190,6 +2702,350 @@
         ],
         "type": "object"
       },
+      "DictCheckClass": {
+        "additionalProperties": false,
+        "description": "@neodb/domain CheckClass",
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "fw": {
+            "description": "연결 형식단어",
+            "type": "string"
+          },
+          "group": {
+            "description": "도메인 그룹 id",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "fw",
+          "group",
+          "active"
+        ],
+        "type": "object"
+      },
+      "DictCheckContext": {
+        "additionalProperties": false,
+        "description": "@neodb/rules CheckCtxInput에서 batch · self를 뺀 모양 — 화면이 batch(같이 작성 중인 다른 행) · self(변경 대상 항목 ID)를 채워 checkItem(it, ctx)에 넣는다",
+        "properties": {
+          "classes": {
+            "description": "도메인분류 전부(사용 중지 포함 — active로 구별)",
+            "items": {
+              "$ref": "#/components/schemas/DictCheckClass"
+            },
+            "type": "array"
+          },
+          "dict": {
+            "description": "사전 항목 — 단어 전부 · 도메인 전부, 반영된(ver > 0) 항목만(사용 · 미사용 · 삭제 보관 모두 — status로 구별). 용어 · 엔터티 용어 · 코드는 넣지 않는다(같은 이름 판정은 POST /dictionary/check · 서버 재검사)",
+            "items": {
+              "$ref": "#/components/schemas/DictCheckDictEntry"
+            },
+            "type": "array"
+          },
+          "groups": {
+            "description": "도메인 그룹 전부",
+            "items": {
+              "$ref": "#/components/schemas/DictCheckGroup"
+            },
+            "type": "array"
+          },
+          "linePreview": {
+            "$ref": "#/components/schemas/DictLinePreview"
+          },
+          "open": {
+            "description": "결재 진행 중(da · biz · final) 사전 문서의 반려되지 않은 추가 항목 — 모든 종류(단어만으로 줄이지 않는다). 볼 수 없는 문서는 doc null + 항목은 kind · name · abbr만. 화면은 항목마다 openForKind(open, kind)로 같은 종류만 골라 checkItem에 넘긴다",
+            "items": {
+              "$ref": "#/components/schemas/DictCheckOpenItem"
+            },
+            "type": "array"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/DictCheckPolicy"
+          },
+          "sysName": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "시스템 코드 → 이름(전용 타입 · 코드 적용 범위 문구). system 쿼리가 있으면 그 시스템만, 없으면 빈 객체",
+            "type": "object"
+          },
+          "types": {
+            "description": "데이터 타입(축약명) — 공통 + system 쿼리로 준 시스템의 전용 타입. system이 없으면 공통만",
+            "items": {
+              "$ref": "#/components/schemas/DictCheckType"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "dict",
+          "open",
+          "policy",
+          "classes",
+          "groups",
+          "types",
+          "sysName"
+        ],
+        "type": "object"
+      },
+      "DictCheckCtxItem": {
+        "additionalProperties": false,
+        "description": "@neodb/domain CheckItem(결재 중 항목의 신청 값) — 서버 내부 칸(scopeRaw · chg)은 싣지 않는다",
+        "properties": {
+          "abbr": {
+            "type": "string"
+          },
+          "cls": {
+            "type": "string"
+          },
+          "codeScope": {
+            "enum": [
+              "common",
+              "system"
+            ],
+            "type": "string"
+          },
+          "desc": {
+            "type": "string"
+          },
+          "dg": {
+            "description": "도메인: 도메인 그룹 이름",
+            "type": "string"
+          },
+          "dom": {
+            "description": "용어 · 코드: 도메인 이름",
+            "type": "string"
+          },
+          "eng": {
+            "type": "string"
+          },
+          "forbid": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "fw": {
+            "description": "도메인분류: 연결 형식단어",
+            "type": "string"
+          },
+          "group": {
+            "description": "도메인분류: 도메인 그룹 id",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "isFormat": {
+            "type": "boolean"
+          },
+          "key": {
+            "description": "문서 안 항목 키",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DictCheckKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "op": {
+            "enum": [
+              "add",
+              "change",
+              "retire",
+              "delete"
+            ],
+            "type": "string"
+          },
+          "scope": {
+            "description": "도메인: 적용 시스템 코드(비우면 공통)",
+            "type": "string"
+          },
+          "syn": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sys": {
+            "description": "코드: 대상 시스템",
+            "type": "string"
+          },
+          "vals": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "nm": {
+                  "type": "string"
+                },
+                "v": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "v",
+                "nm"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "DictCheckDictEntry": {
+        "additionalProperties": false,
+        "description": "@neodb/domain CheckDictEntry",
+        "properties": {
+          "abbr": {
+            "type": "string"
+          },
+          "cls": {
+            "description": "단어: 연결 도메인분류 이름",
+            "type": "string"
+          },
+          "forbid": {
+            "description": "단어: 금칙어",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "isFormat": {
+            "description": "단어: 형식단어",
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DictKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "description": "archived = 삭제 보관(같은 이름 · 약어 판정에서 빠진다)",
+            "enum": [
+              "active",
+              "retired",
+              "archived"
+            ],
+            "type": "string"
+          },
+          "syn": {
+            "description": "단어: 이음동의어",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ver": {
+            "description": "항목 버전 — 반영된 항목만 내려주므로 1 이상",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "abbr",
+          "ver",
+          "status"
+        ],
+        "type": "object"
+      },
+      "DictCheckGroup": {
+        "additionalProperties": false,
+        "description": "@neodb/domain CheckGroup",
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "active"
+        ],
+        "type": "object"
+      },
+      "DictCheckHiddenItem": {
+        "description": "볼 수 없는 문서의 항목 — 판정에 필요한 칸만(허용 목록), 종류별 두 모양: 신규 단어 = kind · name · abbr, 단어가 아닌 종류 = kind · name만(abbr 금지 — 열람할 수 없는 신청의 영문 코드명 · 약어를 드러내지 않는다). 설계 §13.2: 결재 중 문서의 내용은 신청자 · 결재선만 본다. 근거 — packages/rules/src/dict-check.ts 이름 충돌(checkItem: 같은 이름 · 같은 종류 — kind · name) · 분해(decomposeName: 결재 중 신규 단어 — kind · name · abbr). 그 밖의 칸(항목 키 · 신청 설명 · 영문명 · 도메인 · 코드값과 의미 · 적용 범위 · 대상 시스템 · 서버 내부 칸 scopeRaw · chg)은 싣지 않는다. open은 추가 항목뿐이라 op도 싣지 않는다(없으면 추가로 본다)",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/DictCheckHiddenWord"
+          },
+          {
+            "$ref": "#/components/schemas/DictCheckHiddenOther"
+          }
+        ]
+      },
+      "DictCheckHiddenOther": {
+        "additionalProperties": false,
+        "description": "볼 수 없는 문서의 단어가 아닌 항목(도메인 · 용어 · 엔터티 용어 · 코드 · 도메인분류) — kind · name만(이름 충돌 판정). abbr를 포함해 다른 칸은 싣지 않는다",
+        "properties": {
+          "kind": {
+            "enum": [
+              "domain",
+              "term",
+              "entity-term",
+              "code",
+              "class"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "DictCheckHiddenWord": {
+        "additionalProperties": false,
+        "description": "볼 수 없는 문서의 신규 단어 — kind · name · abbr만(분해: decomposeName이 결재 중 신규 단어의 이름 · 약어를 쓴다)",
+        "properties": {
+          "abbr": {
+            "description": "신규 단어의 약어 — 분해 결과의 약어 조합에 쓴다",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "word"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
       "DictCheckItem": {
         "additionalProperties": false,
         "description": "@neodb/domain CheckItem — 변경 항목은 바뀐 뒤 값을 싣는다",
@@ -2339,6 +3195,291 @@
         ],
         "type": "string"
       },
+      "DictCheckOpenHidden": {
+        "additionalProperties": false,
+        "description": "볼 수 없는 문서의 결재 중 항목 — doc null(겹침 판정은 그대로, 문구는 번호 없이 ‘같은 이름으로 다른 신청이 진행 중입니다’), item은 허용 목록 칸만",
+        "properties": {
+          "doc": {
+            "description": "볼 수 없는 문서 — 신청번호를 싣지 않는다",
+            "type": "null"
+          },
+          "item": {
+            "$ref": "#/components/schemas/DictCheckHiddenItem"
+          }
+        },
+        "required": [
+          "doc",
+          "item"
+        ],
+        "type": "object"
+      },
+      "DictCheckOpenItem": {
+        "description": "@neodb/domain CheckOpenItem — 검사하는 사람이 그 문서를 볼 수 있는지(@neodb/rules canUserSeeDoc)에 따라 두 모양. 신청자 · 단계 등 문서의 다른 정보는 어느 쪽에도 넣지 않는다",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/DictCheckOpenVisible"
+          },
+          {
+            "$ref": "#/components/schemas/DictCheckOpenHidden"
+          }
+        ]
+      },
+      "DictCheckOpenVisible": {
+        "additionalProperties": false,
+        "description": "볼 수 있는 문서의 결재 중 항목 — doc = 신청번호, item = 신청 값",
+        "properties": {
+          "doc": {
+            "description": "신청번호",
+            "type": "string"
+          },
+          "item": {
+            "$ref": "#/components/schemas/DictCheckCtxItem"
+          }
+        },
+        "required": [
+          "doc",
+          "item"
+        ],
+        "type": "object"
+      },
+      "DictCheckPolicy": {
+        "additionalProperties": false,
+        "description": "@neodb/domain CheckPolicy — 검수 기준 저장 표(P4) 전까지 defaultCheckPolicy()",
+        "properties": {
+          "dbms": {
+            "enum": [
+              "oracle",
+              "postgresql"
+            ],
+            "type": "string"
+          },
+          "fields": {
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "additionalProperties": false,
+                "properties": {
+                  "abbr": {
+                    "$ref": "#/components/schemas/DictFieldRule"
+                  },
+                  "name": {
+                    "$ref": "#/components/schemas/DictFieldRule"
+                  },
+                  "value": {
+                    "$ref": "#/components/schemas/DictFieldRule"
+                  },
+                  "valueName": {
+                    "$ref": "#/components/schemas/DictFieldRule"
+                  }
+                },
+                "required": [
+                  "abbr",
+                  "name",
+                  "value",
+                  "valueName"
+                ],
+                "type": "object"
+              },
+              "domain": {
+                "additionalProperties": false,
+                "properties": {
+                  "desc": {
+                    "$ref": "#/components/schemas/DictFieldRule"
+                  },
+                  "name": {
+                    "$ref": "#/components/schemas/DictFieldRule"
+                  }
+                },
+                "required": [
+                  "name",
+                  "desc"
+                ],
+                "type": "object"
+              },
+              "term": {
+                "additionalProperties": false,
+                "properties": {
+                  "abbr": {
+                    "$ref": "#/components/schemas/DictFieldRule"
+                  },
+                  "desc": {
+                    "$ref": "#/components/schemas/DictFieldRule"
+                  },
+                  "name": {
+                    "$ref": "#/components/schemas/DictFieldRule"
+                  }
+                },
+                "required": [
+                  "name",
+                  "abbr",
+                  "desc"
+                ],
+                "type": "object"
+              },
+              "word": {
+                "additionalProperties": false,
+                "properties": {
+                  "abbr": {
+                    "$ref": "#/components/schemas/DictFieldRule"
+                  },
+                  "desc": {
+                    "$ref": "#/components/schemas/DictFieldRule"
+                  },
+                  "eng": {
+                    "$ref": "#/components/schemas/DictFieldRule"
+                  },
+                  "name": {
+                    "$ref": "#/components/schemas/DictFieldRule"
+                  }
+                },
+                "required": [
+                  "name",
+                  "abbr",
+                  "eng",
+                  "desc"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "word",
+              "domain",
+              "term",
+              "code"
+            ],
+            "type": "object"
+          },
+          "model": {
+            "additionalProperties": false,
+            "properties": {
+              "attr": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "$ref": "#/components/schemas/DictFieldRule"
+                  },
+                  "phys": {
+                    "$ref": "#/components/schemas/DictFieldRule"
+                  }
+                },
+                "required": [
+                  "name",
+                  "phys"
+                ],
+                "type": "object"
+              },
+              "entity": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "$ref": "#/components/schemas/DictFieldRule"
+                  },
+                  "phys": {
+                    "$ref": "#/components/schemas/DictFieldRule"
+                  }
+                },
+                "required": [
+                  "name",
+                  "phys"
+                ],
+                "type": "object"
+              },
+              "entitySuffix": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "a": {
+                      "type": "string"
+                    },
+                    "w": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "w",
+                    "a"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "entitySuffixLvl": {
+                "$ref": "#/components/schemas/DictRuleLevel"
+              }
+            },
+            "required": [
+              "entitySuffix",
+              "entitySuffixLvl"
+            ],
+            "type": "object"
+          },
+          "modelInput": {
+            "additionalProperties": false,
+            "properties": {
+              "defEmpty": {
+                "enum": [
+                  "block",
+                  "warn"
+                ],
+                "type": "string"
+              },
+              "defShort": {
+                "enum": [
+                  "block",
+                  "warn",
+                  "off"
+                ],
+                "type": "string"
+              },
+              "minLen": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "defEmpty",
+              "defShort",
+              "minLen"
+            ],
+            "type": "object"
+          },
+          "naming": {
+            "additionalProperties": false,
+            "properties": {
+              "composeLvl": {
+                "$ref": "#/components/schemas/DictRuleLevel"
+              },
+              "endsWithFormatWordLvl": {
+                "$ref": "#/components/schemas/DictRuleLevel"
+              },
+              "sep": {
+                "type": "string"
+              },
+              "splitSuspectLvl": {
+                "$ref": "#/components/schemas/DictRuleLevel"
+              }
+            },
+            "required": [
+              "sep",
+              "composeLvl",
+              "endsWithFormatWordLvl",
+              "splitSuspectLvl"
+            ],
+            "type": "object"
+          },
+          "ver": {
+            "description": "검수 기준 판(문구 ‘(검수 기준 vN)’)",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ver",
+          "dbms",
+          "fields",
+          "model",
+          "naming"
+        ],
+        "type": "object"
+      },
       "DictCheckProblem": {
         "description": "@neodb/domain CheckProblem — 목업 checkItem 출력과 같은 모양",
         "properties": {
@@ -2441,6 +3582,46 @@
         ],
         "type": "object"
       },
+      "DictCheckType": {
+        "additionalProperties": false,
+        "description": "@neodb/domain CheckType",
+        "properties": {
+          "ab": {
+            "description": "축약명(대문자 1 ~ 3자)",
+            "type": "string"
+          },
+          "active": {
+            "description": "false = 사용 중지",
+            "type": "boolean"
+          },
+          "arg": {
+            "description": "길이 인자 — n 길이 · p,s 정밀도 · 소수점 · f 초 아래 자릿수 · '' 없음",
+            "enum": [
+              "",
+              "n",
+              "p,s",
+              "f"
+            ],
+            "type": "string"
+          },
+          "n": {
+            "description": "타입 이름",
+            "type": "string"
+          },
+          "scope": {
+            "description": "'공통' 또는 전용 시스템 코드",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ab",
+          "n",
+          "arg",
+          "active",
+          "scope"
+        ],
+        "type": "object"
+      },
       "DictCodeFields": {
         "properties": {
           "codeType": {
@@ -2455,6 +3636,7 @@
             "type": "boolean"
           },
           "scope": {
+            "description": "적용 범위(BH-dictionary-105 코드 ‘적용 범위’) — common = 기관 공통 · system = 시스템 전용(dict.codes.scope)",
             "enum": [
               "common",
               "system"
@@ -2469,6 +3651,7 @@
             "type": "string"
           },
           "targetSystem": {
+            "description": "대상 시스템 코드(BH-dictionary-105 코드 ‘대상 시스템’ — scope = system이면 값, common이면 null — dict.codes.target_system)",
             "type": [
               "string",
               "null"
@@ -2601,6 +3784,79 @@
         ],
         "type": "object"
       },
+      "DictFieldRule": {
+        "additionalProperties": false,
+        "description": "@neodb/domain FieldRule",
+        "properties": {
+          "chars": {
+            "description": "허용 글자 종류 — null = 제한 없음",
+            "items": {
+              "enum": [
+                "hangul",
+                "upper",
+                "lower",
+                "digit",
+                "space"
+              ],
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "lvl": {
+            "$ref": "#/components/schemas/DictRuleLevel"
+          },
+          "max": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "min": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "noDoubleSep": {
+            "type": "boolean"
+          },
+          "noLeadDigit": {
+            "type": "boolean"
+          },
+          "noReserved": {
+            "type": "boolean"
+          },
+          "special": {
+            "description": "허용 특수문자 — 'all' = 전체",
+            "oneOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "const": "all",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": [
+          "lvl",
+          "max",
+          "min",
+          "chars",
+          "special",
+          "noLeadDigit",
+          "noDoubleSep",
+          "noReserved"
+        ],
+        "type": "object"
+      },
       "DictItemDetail": {
         "properties": {
           "abbr": {
@@ -2707,11 +3963,17 @@
             "format": "date-time",
             "type": "string"
           },
+          "usageTotal": {
+            "description": "호출자가 볼 수 있는 사용처 전체 수(usages는 50건까지 — 넘으면 이 수로 ‘외 n건’). 조회 범위 밖 시스템은 세지 않는다. 검색 항목의 use와 같은 규칙. 선택 칸(T-P2-G6F15 수정 1)",
+            "minimum": 0,
+            "type": "integer"
+          },
           "usages": {
-            "description": "사용처 — 지금 빈 배열. P2 ④ 모델 속성 색인(attr_idx) 작업이 채운다",
+            "description": "사용처 — 이 항목을 쓰는 모델 속성 · 엔터티(위치 순: 시스템 · 영역 · 엔터티 · 이름). 영역마다 가장 새 버전만(작업본이 있으면 작업본) · 지운 영역 제외 · 조회 범위(model.view) 밖 시스템의 행은 목록 · 건수에서 뺀다(존재가 드러나지 않게 — 설계 §13.2). 상세에는 50건까지 싣고 볼 수 있는 전체 수는 usageTotal. 쓰는 곳이 없으면 빈 배열(‘저장된 작업 모델에서 쓰지 않습니다(안 씀)’ — 목업 dictionary.html 350줄, BH-dictionary-058 · FB-5). 채움 = T-P2-G6F11",
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/DictUsage"
             },
+            "maxItems": 50,
             "type": "array"
           },
           "ver": {
@@ -2802,6 +4064,32 @@
         ],
         "type": "string"
       },
+      "DictLinePreview": {
+        "additionalProperties": false,
+        "description": "결재선 미리보기(신청 패널 — 목업 dictionary.html 481줄, BH-dictionary-191 · MD-20 · MD-41) — 수 · 여부만, 사람 이름 · 계정은 싣지 않는다. 화면 문구: ‘DA 승인 · 필수 · 템플릿 · DA 역할 {da}명 중 먼저 처리’, final이 true일 때만 ‘최종 승인 (기관 담당자) · 기관 설정 사용 중 · 기관 담당자 역할 {finalN}명’. 읽는 때의 값이다 — 실제 결재선은 신청할 때 서버가 @neodb/rules lineFor로 다시 정한다(자기 승인이면 최종 단계가 붙을 수 있다). 선택 칸(T-P2-G6F15)",
+        "properties": {
+          "da": {
+            "description": "사전 신청 DA 단계를 처리할 수 있는 사람 수(appr.da — 쓸 수 있는 계정만)",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "final": {
+            "description": "사전 신청 최종 승인 단계 사용(기관 결재 정책 finalDict)",
+            "type": "boolean"
+          },
+          "finalN": {
+            "description": "최종 승인을 처리할 수 있는 사람 수(appr.final — 쓸 수 있는 계정만). final이 false면 0",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "da",
+          "final",
+          "finalN"
+        ],
+        "type": "object"
+      },
       "DictRelationList": {
         "properties": {
           "items": {
@@ -2863,7 +4151,7 @@
           },
           "after": {
             "additionalProperties": true,
-            "description": "신청 값(영문명 · 설명 · 이음동의어 · 금칙어 · 타입 등 — 신청 검사가 본다)",
+            "description": "신청 값(영문명 · 설명 · 이음동의어 · 금칙어 · 타입 등 — 신청 검사가 본다) 적용 범위(BH-dictionary-105): 코드(kind = code)만 scope(common | system) · targetSystem(시스템 코드 — system이면 필수, common이면 null)을 싣는다 — dict.codes.scope · target_system에 반영된다. 단어 · 용어 · 엔터티 용어 · 도메인은 적용 범위 저장 칸이 없어 실어도 반영되지 않는다(설계 30 Q3 ‘항목별 적용 범위’ — 설계 확인 필요, T-P2-G6F15).",
             "type": "object"
           },
           "dom": {
@@ -2918,6 +4206,15 @@
         ],
         "type": "object"
       },
+      "DictRuleLevel": {
+        "description": "규칙 등급 — off는 아무 말도 하지 않는다",
+        "enum": [
+          "block",
+          "warn",
+          "off"
+        ],
+        "type": "string"
+      },
       "DictSearchItem": {
         "properties": {
           "abbr": {
@@ -2933,6 +4230,13 @@
               "null"
             ]
           },
+          "forbidHit": {
+            "description": "검색어가 이 항목의 금칙어와 일치하면 그 금칙어, 아니면 null(검색어 없음 포함) — 화면 문구 ‘‘{금칙어}’ 대신 이 표준을 쓰세요’(빨간 글씨), 일치한 표준은 목록 맨 위(목업 318줄 m.t === 금칙어, BH-dictionary-025 · MD-01). 선택 칸(T-P2-G6F15)",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -2942,11 +4246,51 @@
           "name": {
             "type": "string"
           },
+          "pending": {
+            "description": "진행 중 신청(결재 중 문서 · 예약)이 이 항목에 걸려 있는지(‘신청 중’ 보조 글씨 · 체크 칸 흐림 — 목업 276 · 318줄, BH-dictionary-058 · 061). 문서를 볼 수 없어도 여부는 싣는다(같은 항목을 또 신청할 수 없다는 사실은 알려야 하므로 — BE 결정 TP2201b-01과 같음). 선택 칸(T-P2-G6F15)",
+            "type": "boolean"
+          },
+          "pendingDoc": {
+            "description": "그 진행 중 신청의 신청번호 — 호출자가 그 문서를 볼 수 있을 때만(@neodb/rules canUserSeeDoc), 볼 수 없거나 진행 중 신청이 없으면 null(신청번호 · 신청자를 드러내지 않는다 — 설계 §13.2). 체크 칸 흐림 이유: 번호가 있으면 ‘{신청번호} 진행 중’, null이면 ‘다른 신청이 진행 중’. 선택 칸(T-P2-G6F15)",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pendingMine": {
+            "description": "내가 올린 진행 중 신청이 이 항목에 걸려 있는지(‘내 신청’ 배지 — 목업 274 · 318줄 myPend, BH-dictionary-058). 선택 칸(T-P2-G6F15)",
+            "type": "boolean"
+          },
+          "scope": {
+            "description": "적용 범위 — 코드(kind = code)만 싣는다(dict.codes.scope). system이면 ‘{시스템} 전용’ 배지(목업 318줄, BH-dictionary-058). 단어 · 용어 · 엔터티 용어 · 도메인은 적용 범위 저장 칸이 없어 이 칸이 없다(설계 확인 필요). 선택 칸(T-P2-G6F15)",
+            "enum": [
+              "common",
+              "system"
+            ],
+            "type": "string"
+          },
           "src": {
             "$ref": "#/components/schemas/DictSrc"
           },
           "status": {
             "$ref": "#/components/schemas/DictStatus"
+          },
+          "targetSystem": {
+            "description": "적용 범위가 system일 때 대상 시스템 코드(dict.codes.target_system) — 코드만, common이면 null. 선택 칸(T-P2-G6F15)",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "description": "변경일(목록 ‘변경일’ 열 — 목업 dictionary.html 95 · 318줄 it.dt, BH-dictionary-058). 상세 updatedAt과 같은 값. 선택 칸(T-P2-G6F15)",
+            "format": "date-time",
+            "type": "string"
+          },
+          "use": {
+            "description": "사용 여부(목록 ‘사용 여부’ 열 — 1 이상이면 ‘사용 중 {n}’ 배지, 0이면 ‘안 씀’ — 목업 318줄 usageOf, FB-5). 이 항목을 쓰는 모델 컬럼 수 — 저장된 작업 모델 기준 계산값이고, 호출자가 볼 수 있는 영역(시스템)의 컬럼만 센다(설계 §13.2 — 조회 범위 밖은 세지 않는다). 상태 칸 status(active = 유효 · retired = 사용 중지 — FB-5 이름)와는 다른 값이다. 선택 칸(T-P2-G6F15)",
+            "minimum": 0,
+            "type": "integer"
           },
           "ver": {
             "description": "항목 버전",
@@ -3073,6 +4417,81 @@
           "allowed",
           "storeFmt",
           "showFmt"
+        ],
+        "type": "object"
+      },
+      "DictUsage": {
+        "additionalProperties": false,
+        "description": "사전 항목 사용처 한 줄(목업 app.js usageOf · dictionary.html usageHtml ‘위치 › 엔터티 · 컬럼’ — T-P2-G6F11 dict-usage.ts와 같은 모양). 판정 투영(설계 §13.3)에서 읽는 조회용 값",
+        "properties": {
+          "areaId": {
+            "description": "업무 영역 id",
+            "format": "uuid",
+            "type": "string"
+          },
+          "areaName": {
+            "description": "업무 영역 이름",
+            "type": "string"
+          },
+          "entityId": {
+            "description": "엔터티 id",
+            "type": "string"
+          },
+          "entityName": {
+            "description": "엔터티 이름(없으면 빈 문자열)",
+            "type": "string"
+          },
+          "itemId": {
+            "description": "속성 id(kind = entity면 엔터티 id)",
+            "type": "string"
+          },
+          "kind": {
+            "description": "attr = 모델 속성(컬럼) · entity = 엔터티(테이블)",
+            "enum": [
+              "attr",
+              "entity"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "description": "속성 이름(kind = entity면 엔터티 이름)",
+            "type": "string"
+          },
+          "phys": {
+            "description": "물리명(컬럼명 · 테이블명 — 없으면 빈 문자열)",
+            "type": "string"
+          },
+          "state": {
+            "description": "그 버전의 상태 — edit = 작업본 · review = 결재 중 · confirmed = 확정본(목업 ‘담기 전에 영향(작업본 · 결재 중 · 확정본)’)",
+            "enum": [
+              "edit",
+              "review",
+              "confirmed"
+            ],
+            "type": "string"
+          },
+          "systemCode": {
+            "description": "시스템 코드",
+            "type": "string"
+          },
+          "ver": {
+            "description": "모델 버전 — 영역마다 가장 새 버전",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "systemCode",
+          "areaId",
+          "areaName",
+          "ver",
+          "state",
+          "entityId",
+          "entityName",
+          "itemId",
+          "name",
+          "phys"
         ],
         "type": "object"
       },
@@ -3869,6 +5288,54 @@
         ],
         "type": "string"
       },
+      "ImportStdEst": {
+        "additionalProperties": false,
+        "description": "domain ImportStdEst — 사전 기준 표준 예상(T-P2-G6F18 · F-436 · BH-import-excel-090, 목업 import-excel.html 486 ~ 493줄 drawStd). 띠 ‘사전 기준 표준 예상 {round(term × 100 / cols)}%(가져올 컬럼 {cols}개 중 {term}개가 사전 용어) · 사전에 없는 용어(단어는 있음) {comb}개 · 미등록 단어 {unreg}개({unregWords} …) — 가져온 뒤 표준 맞추기 → 용어 자동분석’ + pend > 0이면 ‘결재 중인 단어 · 용어 추가 신청 {pend}건 — 승인 뒤 표준이 늘어납니다’. 표준률이 domain IMPORT_STD_EST_LOW(50) 미만이면 경고 띠 + [사전 엑셀 일괄]. 대상 = 반영 가능한 테이블(오류 · 중복 · 이미 있음 제외)의 컬럼. cols 0이면 띠 숨김 · summary.blocking > 0(파일 전체 막힘)이면 화면은 이 값 대신 ‘막힘(가져올 컬럼 0개)’. 사전 값은 기관 전체(dict.view 전체 공개)라 숨길 것이 없다. 단 pend는 호출자가 볼 수 있는 문서만 센다(설계 §13.2 — 집계에도 문서 열람 필터. 결재 열람 판정 canUserSeeDoc · docMatchesVisibility와 같은 규칙이라 신청자 · 결재선 등 열람 가능한 사람에게만 그 신청이 수에 든다) — 수만 내보낸다(제목 · 신청자 없음)",
+        "properties": {
+          "cols": {
+            "description": "가져올 컬럼 수(반영 가능한 테이블의 컬럼)",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "comb": {
+            "description": "사전에 없는 용어(단어는 있음) — 용어는 없지만 단어로 모두 나뉘는 컬럼 수(rules decompose ok)",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pend": {
+            "description": "호출자가 볼 수 있는(결재 열람 판정 canUserSeeDoc · docMatchesVisibility와 같은 규칙 — 설계 §13.2 집계에도 열람 필터) 결재 중인(LIVE_STEPS) 사전 신청 중 단어 · 용어 추가 항목이 있는 문서 수(U-23). 볼 수 없는 신청은 세지 않는다",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "term": {
+            "description": "컬럼 이름이 사전 ‘사용’ 상태 용어와 같은 수(F-11 — 다른 상태 용어는 세지 않음)",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unreg": {
+            "description": "미등록 단어 수 — 나뉘지 않은 컬럼들의 모르는 단어, 서로 다른 것만",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unregWords": {
+            "description": "미등록 단어 앞 5개(domain IMPORT_STD_EST_WORDS_MAX — 처음 나온 순). unreg > 5면 화면이 뒤에 ‘ …’",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5,
+            "type": "array"
+          }
+        },
+        "required": [
+          "cols",
+          "term",
+          "comb",
+          "unreg",
+          "unregWords",
+          "pend"
+        ],
+        "type": "object"
+      },
       "ImportSummary": {
         "additionalProperties": false,
         "description": "미리보기 요약 — 등록 가능 n · 등록 불가 n(중복 n) · 컬럼 n · 만들 관계 n · 막는 오류 n · 경고 n(26 §2 ④)",
@@ -4636,6 +6103,10 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "stdEst": {
+                "$ref": "#/components/schemas/ImportStdEst",
+                "description": "선택 칸(T-P2-G6F18) — 옛 계획 · 아직 계산하지 않은 계획은 칸 없음(화면은 띠를 숨김)"
+              },
               "warns": {
                 "minimum": 0,
                 "type": "integer"
@@ -5315,7 +6786,7 @@
       },
       "ModelNextVersionResult": {
         "additionalProperties": false,
-        "description": "다음 작업 버전(@neodb/domain ModelNextVersionResult) — created = 이번 호출이 행을 만들었는가(false = 이미 열린 다음 버전을 돌려줌: 605 최종 승인이 만든 행 · 다른 탭 · 두 번 누름)",
+        "description": "다음 작업 버전(@neodb/domain ModelNextVersionResult) — created = 이번 호출이 행을 만들었는가(false = 이미 열린 다음 버전을 돌려줌: 다른 탭 · 두 번 누름)",
         "properties": {
           "baseVer": {
             "description": "시작한 확정 버전(= 경로 ver)",
@@ -5632,13 +7103,25 @@
           "ver": {
             "minimum": 1,
             "type": "integer"
+          },
+          "work": {
+            "description": "작성 상태 기록 — 없으면 null(기록 없음)",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkState"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "ver",
           "state",
           "baseVer",
-          "rev"
+          "rev",
+          "work"
         ],
         "type": "object"
       },
@@ -5723,6 +7206,17 @@
           "ver": {
             "minimum": 1,
             "type": "integer"
+          },
+          "work": {
+            "description": "작성 상태 기록 — 없으면 null(기록 없음)",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkState"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -5732,7 +7226,8 @@
           "rev",
           "freeze",
           "snapshot",
-          "docId"
+          "docId",
+          "work"
         ],
         "type": "object"
       },
@@ -8596,6 +10091,282 @@
           "nextCursor"
         ],
         "type": "object"
+      },
+      "WorkAreaFields": {
+        "additionalProperties": false,
+        "description": "읽기 칸(영역) — catalog Area(areasList · areasGet)에 더하는 칸. 시스템 홈 영역 표(system.html 150 ~ 152)의 배지 · 테이블 수 · 담당 · 신청일과 상태 칩(39)을 이 칸 + version.work로 그린다(tables만 호출자 열람 기준 — 설계 §13.2, reviewStep · submittedAt은 단계 이름 · 시각뿐이라 그대로): @neodb/rules workLabel(version.work, { state: version.state, ver: version.ver, step: reviewStep }, tables)",
+        "properties": {
+          "ownerName": {
+            "description": "담당(owner) 이름 — 담당이 없거나 계정을 찾을 수 없으면 null(화면 ‘—’). 목업 areaOwnerName",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewStep": {
+            "description": "결재 중(version.state review)일 때 결재 문서의 지금 단계, 아니면 null",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkReviewStep"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "submittedAt": {
+            "description": "결재 중 · 확정 버전의 신청 시각(결재 문서 — 목업 L.doc.date · 자동 완료일 docDay), 작업 버전이면 null",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tables": {
+            "description": "호출자가 열람할 수 있는 모델 기준의 살아 있는 엔터티 수 — 참조(ref) · 지운 것 제외(목업 system.html 115 sizeOf → app.js 1686 areaView). 작업 버전 · 확정본은 그 버전, 결재 중은 제출 사본을 볼 수 있는 사용자(신청자 · 결재선 — @neodb/rules canUserSeeDoc)에게만 제출 사본 기준이고 그 밖의 사용자에게는 마지막 확정본 기준(확정본이 없으면 0) — 설계 §13.2: 목록 · 집계에도 같은 열람 필터. 0이면 빈 영역(기록 없음 + 0 = 작업 전)",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tables",
+          "ownerName",
+          "reviewStep",
+          "submittedAt"
+        ],
+        "type": "object",
+        "x-adds-to": [
+          "catalog.openapi.json#/components/schemas/Area"
+        ]
+      },
+      "WorkLabelSt": {
+        "description": "@neodb/domain WORK_LABEL_STS — 한 배지로 합친 값(목업 workLabel · 시스템 홈 상태 칩 data-ws). 응답에 싣지 않는다 — 화면이 @neodb/rules workLabel(work, { state, ver, step }, tables)로 계산한다",
+        "enum": [
+          "todo",
+          "doing",
+          "done",
+          "review",
+          "confirmed"
+        ],
+        "type": "string"
+      },
+      "WorkLockedConflict": {
+        "additionalProperties": false,
+        "description": "잠김 — 결재 중은 LOCK_HELD(reason review), 확정본 · 보관된 영역은 CONFLICT_STATE(reason confirmed · archived). state = 지금 버전 상태. 화면은 버전 상태를 다시 읽는다(잠금 배지가 우선)",
+        "properties": {
+          "code": {
+            "enum": [
+              "LOCK_HELD",
+              "CONFLICT_STATE"
+            ],
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "$ref": "#/components/schemas/WorkSetDenyReason"
+              },
+              "state": {
+                "description": "@neodb/domain MODEL_VERSION_STATES",
+                "enum": [
+                  "edit",
+                  "review",
+                  "confirmed"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason",
+              "state"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "WorkReviewStep": {
+        "description": "@neodb/domain WORK_REVIEW_STEP_NAME — 결재 중 단계(검토 중 배지의 괄호 안: DA 승인 · 업무 검토 · 최종 승인)",
+        "enum": [
+          "da",
+          "biz",
+          "final"
+        ],
+        "type": "string"
+      },
+      "WorkSetConflict": {
+        "description": "409 응답 — rev 다름(WorkStaleConflict) · 잠김(WorkLockedConflict)",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/WorkStaleConflict"
+          },
+          {
+            "$ref": "#/components/schemas/WorkLockedConflict"
+          }
+        ]
+      },
+      "WorkSetDenyReason": {
+        "description": "@neodb/domain WORK_SET_DENY_REASONS 가운데 409로 나가는 것(@neodb/rules canSetWork) — review 결재 중 · confirmed 확정본 · archived 보관(사용 중지)된 영역. deleted(지운 영역)는 403 FORBIDDEN_SCOPE(modelVersionsSetWork — D-071 허용 예외, F-723)",
+        "enum": [
+          "archived",
+          "review",
+          "confirmed"
+        ],
+        "type": "string"
+      },
+      "WorkSetRequest": {
+        "additionalProperties": false,
+        "description": "@neodb/domain WorkSetRequest(checkWorkSetBody)",
+        "properties": {
+          "expectRev": {
+            "description": "화면이 본 work.rev — 기록 없음(work null)이면 0. 지금 값과 다르면 409 CONFLICT_STALE_REVISION",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "st": {
+            "$ref": "#/components/schemas/WorkSetSt"
+          }
+        },
+        "required": [
+          "st",
+          "expectRev"
+        ],
+        "type": "object"
+      },
+      "WorkSetSt": {
+        "description": "@neodb/domain WORK_SET_STS — 요청으로 바꿀 수 있는 값(done = 작업 완료 표시 · doing = 작업 완료 풀기)",
+        "enum": [
+          "doing",
+          "done"
+        ],
+        "type": "string"
+      },
+      "WorkSt": {
+        "description": "@neodb/domain WORK_STS — 작업 전 · 작업 중 · 작업 완료(WORK_NAME). 기록(WorkState.st)에는 doing · done만 실린다 — 작업 전은 기록이 없을 때 화면이 추정하는 값(@neodb/rules workStateOf)",
+        "enum": [
+          "todo",
+          "doing",
+          "done"
+        ],
+        "type": "string"
+      },
+      "WorkStaleConflict": {
+        "additionalProperties": false,
+        "description": "다른 곳에서 작성 상태가 바뀜(expectRev ≠ 지금 rev) — detail.work = 지금 기록(없으면 null). 화면은 배지 · 버튼을 이 값으로 새로 맞추고 ‘다른 곳에서 작성 상태가 바뀌었습니다 — 화면을 새로 맞췄습니다. 다시 확인하세요’(model.html 335)",
+        "properties": {
+          "code": {
+            "const": "CONFLICT_STALE_REVISION",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": false,
+            "properties": {
+              "work": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/WorkState"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "work"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "WorkState": {
+        "additionalProperties": false,
+        "description": "작성 상태 기록(@neodb/domain WorkState · model.model_versions work_* 칸 — 0017). 버전(판)마다 하나. 기록이 없으면 응답의 work 칸은 null이고 화면이 엔터티 수로 추정한다(있으면 작업 중 · 없으면 작업 전). 잠금(결재 중 · 확정)이 우선 — 그때는 이 값과 상관없이 ‘검토 중(단계) · 확정 v<n>’(@neodb/rules workLabel)",
+        "properties": {
+          "by": {
+            "description": "작업 완료로 표시한 사용자 id — st done일 때만",
+            "type": "string"
+          },
+          "doneAt": {
+            "description": "작업 완료로 표시한 때 — st done일 때만",
+            "format": "date-time",
+            "type": "string"
+          },
+          "rev": {
+            "description": "바뀔 때마다 + 1(버전 행 rev와 따로) — 다음 요청의 expectRev",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "st": {
+            "$ref": "#/components/schemas/WorkSt"
+          },
+          "startAt": {
+            "description": "처음 기록한 때(작업 시작)",
+            "format": "date-time",
+            "type": "string"
+          },
+          "ver": {
+            "description": "이 기록의 버전(= 버전 행의 ver)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ver",
+          "st",
+          "rev",
+          "startAt"
+        ],
+        "type": "object"
+      },
+      "WorkVersionFields": {
+        "additionalProperties": false,
+        "description": "읽기 칸(버전) — 버전을 싣는 응답에 더하는 칸: model-versions ModelVersionSummary(modelVersionsList) · catalog ModelVersion(areasList · areasGet · areasCreate · areasUpdateInfo의 Area.version). 두 조각의 스키마에 같은 이름 · 같은 모양으로 옮긴다(옮기는 때 = BE 작업 G6F12b — x-adds-to)",
+        "properties": {
+          "work": {
+            "description": "작성 상태 기록 — 없으면 null(기록 없음)",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "work"
+        ],
+        "type": "object",
+        "x-adds-to": [
+          "model-versions.openapi.json#/components/schemas/ModelVersionSummary",
+          "catalog.openapi.json#/components/schemas/ModelVersion"
+        ]
       }
     }
   },
@@ -8935,7 +10706,7 @@
     },
     "/api/v1/approvals": {
       "get": {
-        "description": "모든 탭이 열람 범위(@neodb/rules docVisibility — canUserSeeDoc과 같은 답)로 거른다: 결재 중 = 신청자 · 결재선만, 끝난 문서 = 조회 범위(appr.viewall) · 참조자 · 참여자. 볼 수 없는 문서는 403이 아니라 목록에서 빠진다. queue = 지금 단계를 내가 처리할 수 있는 문서(canUserAct, 위임 포함). 사전 문서 = dict.view, 모델 문서 = model.view(둘 다 로그인한 활성 계정 — 실제 범위는 열람 판정).",
+        "description": "모든 탭이 열람 범위(@neodb/rules docVisibility — canUserSeeDoc과 같은 답)로 거른다: 결재 중 = 신청자 · 결재선만, 끝난 문서 = 조회 범위(appr.viewall) · 참조자 · 참여자. 볼 수 없는 문서는 403이 아니라 목록에서 빠진다. queue = 지금 단계를 내가 처리할 수 있는 문서(canUserAct, 위임 포함). 사전 문서 = dict.view, 모델 문서 = model.view(둘 다 로그인한 활성 계정 — 실제 범위는 열람 판정). 결재 참여 판정(T-P2-G6F15 수정 1 · TPG6F15-01): act comment 행은 상세 · 목록의 결재 참여(열람) 판정과 ‘처리함’ 목록에서 세지 않는다 — 참여로 세는 행은 @neodb/domain APPR_PART_ACTS(approve · reject · reject_items · withdraw · recheck_fail)뿐이다(신청 submit · 서버 이력 attach_final · biz_unassigned · final_unassigned도 세지 않는다). 서버는 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)에 넣는 이력(ApprovalDoc.hist)과 목록 SQL의 ‘이미 처리한 사람’ 조건을 이 묶음의 행으로만 만든다(목업: 의견은 d.comments에 따로 두고 열람 판정은 d.hist만 본다 — approvals.html 699 · 773줄, app.js 1679줄). 그래서 의견을 남긴 뒤 결재선 권한이 회수된 계정은, 다른 열람 근거(신청자 · 결재선 · 끝난 문서의 참조자 · appr.viewall)가 없을 때 목록(모든 box)에서 그 문서는 빠진다 — 다른 근거가 있으면 그 근거대로 보인다(TPG6F15-R1-02).",
         "operationId": "approvalsList",
         "parameters": [
           {
@@ -9565,7 +11336,7 @@
     },
     "/api/v1/approvals/{id}": {
       "get": {
-        "description": "볼 수 없는 문서(결재 중인데 신청자 · 결재선이 아님, 끝났는데 조회 범위 밖)는 없는 문서와 똑같이 404 NOT_FOUND — 문서 종류(사전 · 모델)마다 한 가지(설계 §13.2, @neodb/domain APPR_HIDDEN_ERROR). 403이면 ‘그 번호의 문서가 결재 중’이라는 사실이 드러나므로 쓰지 않는다. 볼 수는 있지만 처리할 수 없는 사람은 403 FORBIDDEN. actions는 apprTransition을 미리 돌린 결과(화면 버튼 — 서버는 실행 때 다시 판정).",
+        "description": "볼 수 없는 문서(결재 중인데 신청자 · 결재선이 아님, 끝났는데 조회 범위 밖)는 없는 문서와 똑같이 404 NOT_FOUND — 문서 종류(사전 · 모델)마다 한 가지(설계 §13.2, @neodb/domain APPR_HIDDEN_ERROR). 403이면 ‘그 번호의 문서가 결재 중’이라는 사실이 드러나므로 쓰지 않는다. 볼 수는 있지만 처리할 수 없는 사람은 403 FORBIDDEN. actions는 apprTransition을 미리 돌린 결과(화면 버튼 — 서버는 실행 때 다시 판정). 모델 문서 칸(T-P2-602a2 · F-455 — 603 포트 ModelDocExtra 이름 그대로 평평한 선택 칸, 사전 문서에는 없음): ver · snapshotId · snapshotHash(sha256: 꼴) · snapshotLegacy는 appr.documents에서, 신청 시점 기록 check · rate · bad · exList · linkedReqs · diffCount는 appr.documents.submit_meta(0012 — 602가 신청 때 한 번 씀, 트리거로 불변)에서 @neodb/domain approvalModelFields로 펼친다. 신청 시점 기록은 **표시용**이다 — 승인 판정(§13.3)은 이 기록이 아니라 제출 사본을 원본(사전 · 검수 기준)으로 다시 계산한 재검사. 0012 이전 모델 문서는 기록 칸이 null(화면 ‘신청 시점 기록 없음’ — 086). linkedReqs의 docId · step은 연결 사전 신청 문서마다 이 열람자의 열람 판정(@neodb/rules canUserSeeDoc — 설계 §13.2)을 통과할 때만 싣는다: 볼 수 있으면 docId + 읽을 때 지금 단계, 볼 수 없거나 문서가 없으면 docId · step 둘 다 null(item · entityId · attrId는 이 모델 문서의 내용이라 그대로) — 숨겨진 사전 결재의 존재 · 진행 상태를 모델 문서 열람자(참조자 등)에게 드러내지 않는다(TP2602a2-01). BE는 approvalModelFields(row, visibleSteps)의 visibleSteps에 통과한 문서만 넣는다. 그 문서의 제목 · 내용은 어느 경우에도 싣지 않는다. 해시 · 사본 id는 이 문서를 볼 수 있는 사람(위 열람 규칙 — 결재 중은 신청자 · 결재선, 끝나면 + 참조자 · 조회 범위)에게 모두 싣는다: 사본 내용 열람(modelVersionsGetSnapshot · approvalsListSnapshotItems)이 같은 canUserSeeDoc 판정이라 따로 가리지 않는다(601b F-449). stepApprovers = 지금 단계를 처리할 수 있는 사람 수(승인 뒤 토스트 ‘업무 담당자 N명에게 알렸습니다’ — 605). 구현: 605 · 602(BE). T-P2-G6F15 선택 칸(문서를 볼 수 있는 사람에게만 — 위 404 규칙 그대로, 권한 id를 더 보지 않는다): n = 건수(사전 = 항목 수 · 모델 = 제출 모델의 엔터티 수), approveBlock = 자기 승인 조건 때문에 승인이 막힌 이유(self · no_final — 진행 중 · DA 단계 · 그 단계 승인 권한이 있는 내 신청일 때만. no_final은 @neodb/rules selfApprovalHasFinal이 false일 때), impact = 사전 문서 영향(use는 호출자가 볼 수 있는 영역의 모델 컬럼만), warnAtSubmit = 사전 문서 신청 시점 경고(doc_items.after의 서버 칸에서 — after 응답에는 싣지 않는다), recheck = 오늘 검수 기준 판으로 돌린 조회 재검사(진행 중 문서만 · 제출 사본 없는 옛 모델 문서 제외 — 모델 문서의 승인은 제출 사본의 판으로 다시 검사한다), rulesVerAtSubmit = 신청 시점 검수 기준 판(모델 문서만). 결재 참여 판정(T-P2-G6F15 수정 1 · TPG6F15-01): act comment 행은 상세 · 목록의 결재 참여(열람) 판정과 ‘처리함’ 목록에서 세지 않는다 — 참여로 세는 행은 @neodb/domain APPR_PART_ACTS(approve · reject · reject_items · withdraw · recheck_fail)뿐이다(신청 submit · 서버 이력 attach_final · biz_unassigned · final_unassigned도 세지 않는다). 서버는 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)에 넣는 이력(ApprovalDoc.hist)과 목록 SQL의 ‘이미 처리한 사람’ 조건을 이 묶음의 행으로만 만든다(목업: 의견은 d.comments에 따로 두고 열람 판정은 d.hist만 본다 — approvals.html 699 · 773줄, app.js 1679줄). 그래서 의견을 남긴 뒤 결재선 권한이 회수된 계정은 상세 404 NOT_FOUND · 목록 제외(신청자 · 참조자 · APPR_PART_ACTS 행이 있는 사람은 그대로 본다).",
         "operationId": "approvalsGet",
         "parameters": [
           {
@@ -9963,6 +11734,240 @@
           "appr.da",
           "appr.biz",
           "appr.final"
+        ]
+      }
+    },
+    "/api/v1/approvals/{id}/comments": {
+      "post": {
+        "description": "문서를 볼 수 있는 사람(신청자 · 결재선 · 참조자 — 상세와 같은 열람 판정)이 의견을 남긴다(목업 approvals.html 699 · 731 ~ 732 · 768 ~ 776줄, BH-approvals-090 · 158, D-072). 권한은 결재함 열람 권한 그대로(새 권한 id 없음) — 가드를 지난 뒤 서비스가 같은 트랜잭션에서 @neodb/rules canUserSeeDoc으로 다시 판정한다. 볼 수 없는 문서(결재 중인데 신청자 · 결재선이 아님, 끝났는데 조회 범위 밖)는 없는 문서와 똑같이 404 NOT_FOUND — 있는지 드러내지 않는다(설계 §13.2, @neodb/domain APPR_HIDDEN_ERROR). 판정 순서: 404(없음 · 볼 수 없음) → 409 CONFLICT_STATE(끝난 문서 done · rejected · withdrawn, 또는 모델 문서 — 목업 732줄 d.type === dict && live) → 400(의견 글). 저장 = appr.doc_history 한 행(act comment · step = 그때 문서 단계 · who = 쓴 사람 · why = 앞뒤 공백을 뺀 의견 글 · self false · items 빈 배열). 결재 단계 · 상태 · rev를 바꾸지 않는다 — If-Match를 받지 않고 ETag도 바뀌지 않으며, 진행 중인 다른 사람의 승인 · 반려(If-Match)를 깨지 않는다. 쓴 사람이 신청자가 아니면 신청자에게 알림 한 건(outbox topic appr.notify — ‘{신청번호}에 의견이 달렸습니다’ · 본문 ‘{이름} · {의견 앞 60자}’, 목업 774줄). 응답 = 붙은 이력 행 — 화면은 이 행을 처리 이력에 붙이고 [처리 이력] 탭을 연 뒤 입력 칸으로 포커스를 돌린다(BH-approvals-158). Idempotency-Key 없음 — 같은 글을 두 번 보내면 두 줄이 남는다(화면이 보내는 동안 버튼을 잠근다). act comment 행은 상세 · 목록의 결재 참여(열람) 판정과 ‘처리함’ 목록에서 세지 않는다 — 참여로 세는 행은 @neodb/domain APPR_PART_ACTS(approve · reject · reject_items · withdraw · recheck_fail)뿐이다(신청 submit · 서버 이력 attach_final · biz_unassigned · final_unassigned도 세지 않는다). 서버는 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)에 넣는 이력(ApprovalDoc.hist)과 목록 SQL의 ‘이미 처리한 사람’ 조건을 이 묶음의 행으로만 만든다(목업: 의견은 d.comments에 따로 두고 열람 판정은 d.hist만 본다 — approvals.html 699 · 773줄, app.js 1679줄). 그래서 의견을 남긴 뒤 결재선 권한이 회수된 계정은 상세 404 NOT_FOUND · 목록 제외(신청자 · 참조자 · APPR_PART_ACTS 행이 있는 사람은 그대로 본다).",
+        "operationId": "approvalsComment",
+        "parameters": [
+          {
+            "description": "신청번호",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalCommentBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalHistoryEntry"
+                }
+              }
+            },
+            "description": "의견이 이력에 붙음 — 붙은 이력 행"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "VALIDATION_REQUIRED_INPUT": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "{label}을(를) 입력하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_STATE": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — CONFLICT_STATE"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_AUDIT_FAILED": {
+                    "value": {
+                      "code": "SERVER_AUDIT_FAILED",
+                      "message": "감사 로그를 남기지 못했습니다 — {verb}지 않았습니다(원래대로 되돌렸습니다)"
+                    }
+                  },
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED"
+          }
+        },
+        "summary": "의견 남기기 — 진행 중 사전 문서의 처리 이력에 의견을 붙인다(결재에는 영향 없음)",
+        "tags": [
+          "approvals"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_REQUIRED_INPUT",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "CONFLICT_STATE",
+          "SERVER_INTERNAL",
+          "SERVER_AUDIT_FAILED"
+        ],
+        "x-perm": [
+          "dict.view",
+          "model.view"
         ]
       }
     },
@@ -13959,7 +15964,7 @@
     },
     "/api/v1/areas/{areaId}/versions/{ver}/next": {
       "post": {
-        "description": "확정본(경로 ver = 화면이 본 확정 버전)에서 다음 작업 버전을 연다(목업 app.js startNextVersion 721 ~ 729줄 · model.html nextBtn 2853 ~ 2862줄 · CX9-04). 판정 = @neodb/rules startNextModelVersion(영역의 최신 버전 행, ver) — 만들 때는 nextModelVersion 그대로(ver + 1 · state edit · base_ver = ver). ① 최신이 그 확정본이면 새 행(model.model_versions — 부분 고유 색인이 영역마다 확정 안 된 버전을 하나로 막는다) → 201 created true. ② 이미 열린 다음 버전(base_ver = ver, edit 또는 review)이 있으면 새 행 없이 그것을 돌려준다 → 200 created false. 605 최종 승인(apps/api approvals model-effects confirm)이 확정 때 다음 버전 행을 이미 만들므로 보통은 이 경우다 — 두 경로가 같은 rules 함수(nextModelVersion)로 같은 ver · baseVer · state를 낸다(조정자 결정 2026-12-08: 확정 때 만든 행을 이 operation이 돌려줌). 화면은 created false면 ‘이미 v<m> 작업 버전이 시작돼 있습니다 — 그 버전을 엽니다’. ③ 기대 버전이 낡음(그사이 더 확정됨 · 다른 기준의 작업 버전) → 409 CONFLICT_STATE detail { reason: stale, ver: 최신, state } — 화면이 그 버전을 연다. ④ 아직 확정 전(작업 · 결재 중) → 409 CONFLICT_STATE detail { reason: not_confirmed }. 내용: 새 버전은 확정 스냅샷(model_versions.snapshot_id — 지운 항목 없음)에서 새 Y.Doc으로 시작한다(설계 165 · 306줄, 목업 setModelData(ver + 1, { rev: 0, moves: [] })) — 문서 만들기는 602c(collab) 몫이며 이 operation은 행만 만들고 collab이 첫 열기 때 채운다(내부 RPC가 필요하면 collab-rpc.ts 경로 표에 더한다). 권한: model.edit + 그 시스템 담당(범위 밖 403 FORBIDDEN_SCOPE) — 조회 전용 역할은 버튼 자체가 없다(BH-model-061), 화면을 연 뒤 역할이 바뀌었으면 403 FORBIDDEN_STALE_PERMISSION(BH-model-062). 같은 Idempotency-Key 재시도는 같은 응답(0006), 같은 키 다른 요청 409 CONFLICT_DUPLICATE(detail.reason idempotency_key_reused), 같은 키 첫 요청이 처리 중이면 409 CONFLICT_DUPLICATE(idempotency_in_progress) — 409 스키마는 상태 충돌(ModelNextVersionStateConflict — ver · state 필수)과 키 충돌(IdempotencyKeyConflict)로 나뉜다. 구현: 602(BE).",
+        "description": "확정본(경로 ver = 화면이 본 확정 버전)에서 다음 작업 버전을 연다(목업 app.js startNextVersion 721 ~ 729줄 · model.html nextBtn 2853 ~ 2862줄 · CX9-04). 판정 = @neodb/rules startNextModelVersion(영역의 최신 버전 행, ver) — 만들 때는 nextModelVersion 그대로(ver + 1 · state edit · base_ver = ver). ① 최신이 그 확정본이면 새 행(model.model_versions — 부분 고유 색인이 영역마다 확정 안 된 버전을 하나로 막는다) → 201 created true. ② 이미 열린 다음 버전(base_ver = ver, edit 또는 review)이 있으면 새 행 없이 그것을 돌려준다 → 200 created false. 최종 승인(605 confirm)은 확정만 하고 다음 버전 행을 만들지 않는다(D-070 1 — D-045 5번을 바꿈) — 이 경우는 다른 탭 · 두 번 누름 · 동시 요청이다. 화면은 created false면 ‘이미 v<m> 작업 버전이 시작돼 있습니다 — 그 버전을 엽니다’. ③ 기대 버전이 낡음(그사이 더 확정됨 · 다른 기준의 작업 버전) → 409 CONFLICT_STATE detail { reason: stale, ver: 최신, state } — 화면이 그 버전을 연다. ④ 아직 확정 전(작업 · 결재 중) → 409 CONFLICT_STATE detail { reason: not_confirmed }. 내용: 새 버전은 확정 스냅샷(model_versions.snapshot_id — 지운 항목 없음)에서 새 Y.Doc으로 시작한다(설계 165 · 306줄, 목업 setModelData(ver + 1, { rev: 0, moves: [] })) — 문서 만들기는 602c(collab) 몫이며 이 operation은 행만 만들고 collab이 첫 열기 때 채운다(내부 RPC가 필요하면 collab-rpc.ts 경로 표에 더한다). 권한: model.edit + 그 시스템 담당(범위 밖 403 FORBIDDEN_SCOPE) — 조회 전용 역할은 버튼 자체가 없다(BH-model-061), 화면을 연 뒤 역할이 바뀌었으면 403 FORBIDDEN_STALE_PERMISSION(BH-model-062). 같은 Idempotency-Key 재시도는 같은 응답(0006), 같은 키 다른 요청 409 CONFLICT_DUPLICATE(detail.reason idempotency_key_reused), 같은 키 첫 요청이 처리 중이면 409 CONFLICT_DUPLICATE(idempotency_in_progress) — 409 스키마는 상태 충돌(ModelNextVersionStateConflict — ver · state 필수)과 키 충돌(IdempotencyKeyConflict)로 나뉜다. 구현: 602(BE).",
         "operationId": "modelVersionsStartNext",
         "parameters": [
           {
@@ -15829,6 +17834,266 @@
         "x-perm": "model.submit"
       }
     },
+    "/api/v1/areas/{areaId}/versions/{ver}/work": {
+      "put": {
+        "description": "모델러가 작업 버전(경로 ver)을 ‘작업 완료’로 표시하거나 풀어 ‘작업 중’으로 돌린다(목업 app.js workSet 716 ~ 718줄 · model.html #work-done 333 ~ 346줄). 강제가 아니다 — 결재는 시작되지 않고([확정 신청]은 따로), 확정 신청하면 잠금이 우선해 자동으로 작업 완료로 보인다. 판정 = @neodb/rules planWorkSet(지금 기록, { state, archived, deleted }, 본문, { ver, now, by }) 하나 — 버전 행을 잠근 뒤 부른다. ① deny: 결재 중(review) → 409 LOCK_HELD, 확정본(confirmed) · 보관(사용 중지)된 영역(archived) → 409 CONFLICT_STATE, 둘 다 detail { reason, state }(F3-01: 보관 · 삭제 · 잠긴 영역은 바꾸지 않는다). 없는 버전은 404 NOT_FOUND, 지운 영역 · 없는 영역은 403 FORBIDDEN_SCOPE(존재를 드러내지 않는다 — 범위 밖 영역과 같은 응답, 같은 모듈 next와 같은 규칙). ② stale: expectRev가 지금 work.rev(기록 없음 = 0)와 다름 → 409 CONFLICT_STALE_REVISION detail { work: 지금 기록 | null }(F3-06 · F3-07 — 화면 ‘다른 곳에서 작성 상태가 바뀌었습니다’). ③ same: 이미 그 상태 → 200 지금 기록 그대로(rev · 감사 · 알림 없음 — 두 번 누름). ④ set: 기록 → 200 새 기록(rev + 1, 시작일은 처음 한 번, done이면 doneAt · by, doing이면 둘을 지운다 — @neodb/rules nextWork · @neodb/db workColsOf). 같은 트랜잭션에 감사(@neodb/domain WORK_AUDIT_ACTS — done ‘작업 완료 표시’ · doing ‘작업 완료 풀기’, 대상 ‘<영역 이름> v<ver>’, 구분 work, before · after = 바뀐 st · rev). done으로 기록하면 DA 승인 단계 결재자 + 영역 담당(owner)에게 알림(본인 제외 — ‘<영역 이름> v<ver> 작업 완료 — 확정 신청 전’, model.html 345줄). 버전 행 rev는 바꾸지 않는다(확정 신청 expectedRev와 따로). 서버에 저장되지 않은 편집이 있으면 막기(model.html 337줄) · 확인 창 요약(엔터티 · 준수율 · 미준수 · 막는 항목) · 확인 창을 연 뒤 바뀜 다시 확인(342줄)은 화면 몫이다. 작업 완료인 버전을 고치려 하면 화면이 먼저 풀기를 묻는다(workAsk 326 ~ 328줄) — 서버는 편집 저장을 작성 상태로 막지 않는다. 기록이 없는 작업 버전에 편집이 저장되면 서버가 작업 중 + 시작일을 기록한다(@neodb/rules workTouch — collab 저장 경로, 이 operation 아님). 권한: model.edit + 그 시스템 담당(범위 밖 403 FORBIDDEN_SCOPE — 존재를 알리지 않음). 조회 전용 역할은 버튼이 없다. 화면을 연 뒤 역할이 바뀌었으면 403 FORBIDDEN_STALE_PERMISSION. PERMS 변경 없음(기존 id). 구현: G6F12b(BE).",
+        "operationId": "modelVersionsSetWork",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "areaId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "model.model_versions.ver",
+            "in": "path",
+            "name": "ver",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkSetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkState"
+                }
+              }
+            },
+            "description": "바꿈(또는 이미 그 상태) — 지금 기록"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_SCOPE": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "{action}하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_STALE_REVISION": {
+                    "value": {
+                      "code": "CONFLICT_STALE_REVISION",
+                      "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요"
+                    }
+                  },
+                  "CONFLICT_STATE": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
+                    }
+                  },
+                  "LOCK_HELD": {
+                    "value": {
+                      "code": "LOCK_HELD",
+                      "message": "결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/WorkSetConflict"
+                }
+              }
+            },
+            "description": "오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE · LOCK_HELD"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_AUDIT_FAILED": {
+                    "value": {
+                      "code": "SERVER_AUDIT_FAILED",
+                      "message": "감사 로그를 남기지 못했습니다 — {verb}지 않았습니다(원래대로 되돌렸습니다)"
+                    }
+                  },
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED"
+          }
+        },
+        "summary": "작성 상태 바꾸기 — [작업 완료 표시] · [작업 완료 풀기](FB-3 · BH-model-530 ~ 534)",
+        "tags": [
+          "model-versions"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "CONFLICT_STALE_REVISION",
+          "CONFLICT_STATE",
+          "LOCK_HELD",
+          "SERVER_INTERNAL",
+          "SERVER_AUDIT_FAILED"
+        ],
+        "x-perm": "model.edit"
+      }
+    },
     "/api/v1/audit/events": {
       "get": {
         "operationId": "auditLogListEvents",
@@ -16913,6 +19178,188 @@
           "FORBIDDEN_STALE_PERMISSION",
           "VALIDATION_FORMAT",
           "VALIDATION_MALFORMED",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "dict.request"
+      }
+    },
+    "/api/v1/dictionary/check-context": {
+      "get": {
+        "description": "화면(G6F03 사전 신청 바구니 · G6F04 직접 등록 표)이 @neodb/rules checkItem을 목업처럼 입력 중에 돌릴 수 있게, 서버가 검사 ctx(CheckCtxInput)를 채워 그대로 내려준다. 본문 = CheckCtxInput에서 batch · self를 뺀 모양(둘은 화면이 채운다 — batch = 같이 작성 중인 다른 행, self = 변경 · 미사용 · 삭제 대상 항목 ID). dict = 단어 전부 · 도메인 전부, 반영된(ver > 0) 항목만(사용 · 미사용 · 삭제 보관 모두 — status). 용어 · 엔터티 용어 · 코드 같은 이름 판정에 쓰는 항목은 싣지 않는다 — 이름이 정해진 뒤 POST /dictionary/check(dictionaryCheckItems)와 신청 · 반영 때 서버 재검사가 판정한다. open = 결재 진행 중(da · biz · final) 사전 문서의 반려되지 않은 추가 항목 — 모든 종류(단어 · 용어 · 엔터티 용어 · 도메인 · 코드, 사전 문서에 실린 도메인분류 포함)를 싣는다. 이 GET은 검사할 이름을 받지 않으므로, 이름이 없을 때 결재 중 항목을 kind = 'word'로만 줄이는 기존 빌더(dict-check.ctx.ts loadCheckEnv — POST /dictionary/check용)의 조건을 쓰지 않는다: 종류 제한 없이 읽어야 화면이 용어 · 도메인 · 코드의 ‘신청 중’ 충돌을 보여 줄 수 있다. 화면은 open을 그대로 checkItem에 넘기지 않는다 — 검사 항목과 같은 종류만 골라 넘긴다(@neodb/rules openForKind(open, kind): 같은 종류, 용어 · 엔터티 용어면 그 뒤에 신규 단어 — F-362). checkItem은 충돌을 ‘같은 이름 · 같은 종류’로 보지만 신청번호는 같은 이름의 첫 항목에서 고르므로, 고르지 않으면 같은 이름의 다른 종류 문서 번호(또는 번호 없는 문구)가 나온다. 문서 정보는 열람 판정을 거친다(canUserSeeDoc — dictionaryCheckItems · 202 pendingForItem과 같은 기준): 볼 수 있는 문서만 doc에 신청번호, 볼 수 없는 문서는 doc null이고 신청자 · 단계 등 그 문서의 다른 정보도 싣지 않는다. 볼 수 없는 문서의 항목은 판정에 필요한 kind · name · abbr(신규 단어의 약어 — 분해)만 싣는다 — abbr는 신규 단어(kind word)에만, 단어가 아닌 종류는 kind · name만(허용 목록 — 설계 §13.2: 결재 중 문서의 내용은 신청자 · 결재선만 본다). 항목 키 · 신청 설명 · 코드값과 의미 · 대상 시스템 · 도메인 등 신청 원문은 싣지 않는다. 볼 수 있는 문서의 항목도 서버 내부 칸(scopeRaw · chg)은 싣지 않는다. policy = 검수 기준(저장 표 P4 전까지 defaultCheckPolicy()) · classes · groups = 도메인분류 · 도메인 그룹 전부 · types = 공통 타입 + system 쿼리의 전용 타입 · sysName = system 쿼리의 시스템 하나(없으면 빈 객체). 이 응답은 화면 안내용이고 막는 판정의 근거가 아니다 — 신청(approvalsCreate) · 최종 반영은 서버가 같은 규칙으로 다시 검사한다. 읽기만 한다(문서 · 감사 기록 없음). ETag: 서버는 응답 본문(정규화한 JSON)의 해시를 약한 ETag(W/\"…\")로 준다 — 사전 · 결재 중 항목 · 열람 가능 여부 · 타입이 바뀌면 값이 바뀐다. 화면은 다시 받을 때 If-None-Match에 직전 ETag를 넣고, 같으면 304(본문 없음)로 받아 가진 문맥을 그대로 쓴다. 사람마다(열람 판정) 본문이 다를 수 있어 Cache-Control: private, no-cache. 권한 dict.request(POST /dictionary/check와 같음) — 없으면 403 FORBIDDEN, 화면은 신청 진입점 자체를 숨긴다. system이 형식에 맞지 않으면 400 VALIDATION_FORMAT, 계정의 범위 밖이거나 없는 시스템이면 403 FORBIDDEN_SCOPE(없는 코드와 범위 밖을 구별하지 않는다 — 존재 여부를 드러내지 않게). T-P2-G6F15: linePreview(선택 칸) = 신청자가 읽는 결재선 미리보기 — DA 결재자 수 · 최종 승인 단계 사용 여부 · 최종 승인자 수(수 · 여부만, 요청을 늘리지 않으려 이 응답에 싣는다). 값이 바뀌면 ETag도 바뀐다.",
+        "operationId": "dictionaryGetCheckContext",
+        "parameters": [
+          {
+            "description": "직전 응답의 ETag — 같으면 304(본문 없음)",
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "시스템 코드 — 전용 데이터 타입 · 코드 적용 범위(sysName) 판정용. 없으면 공통 타입만 · sysName 빈 객체. 계정의 범위 밖이거나 없는 시스템이면 403 FORBIDDEN_SCOPE",
+            "in": "query",
+            "name": "system",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Z][A-Z0-9]{1,9}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictCheckContext"
+                }
+              }
+            },
+            "description": "검사 문맥",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-cache — 사람마다 본문이 다를 수 있어(열람 판정) 공유 캐시 금지 · 쓰기 전에 ETag로 다시 확인",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "본문 해시(약한 ETag W/\"…\") — 다음 요청의 If-None-Match",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "바뀌지 않음 — If-None-Match가 지금 ETag와 같다. 본문 없음, 화면은 가진 문맥을 그대로 쓴다",
+            "headers": {
+              "ETag": {
+                "description": "지금 ETag(요청과 같음)",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_FORMAT"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_SCOPE": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "{action}하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "사전 검사 문맥 — 화면이 입력 중 신청 검사(checkItem)를 직접 돌리는 데 쓰는 사전 · 결재 중 항목 · 검수 기준 · 분류 · 타입",
+        "tags": [
+          "dictionary"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_FORMAT",
           "SERVER_INTERNAL"
         ],
         "x-perm": "dict.request"

@@ -8,7 +8,8 @@
  *  - 오른쪽 패널: ctl.panel === 'check' → <CheckPanel ctl={ctl} />, 'confirm' → <ConfirmPanel ctl={ctl} />  (회수 창은 ConfirmButton이 띄운다)
  *  ctl = useConfirmCtl(host). 603 시험은 고정 값(fixture host)으로 그린다.
  */
-import type { ModelCheckItems } from './modelCheckPort';
+import type * as Y from 'yjs';
+import type { CheckDbms, ModelCheckItems } from './modelCheckPort';
 
 /** 저장 상태 — 제출 직전 검사 · 보류 이유(목업 submitHold 2212줄) */
 export interface ModelSaveState {
@@ -40,6 +41,20 @@ export interface ConfirmStats {
   diff?: string;
 }
 
+/**
+ * 검증 패널의 쓰기 손잡이(G6F02 — [예외…] 기록 · [입력] 정의 저장 · PK 필수 자동 켜기). 편집할 수 없는 사람(조회 전용)에게는 null — [입력] · [예외…]를 그리지 않는다(BH-model-453).
+ */
+export interface ConfirmEditHost {
+  /** 세션 문서(쓰기는 model 화면의 LOCAL 출처로 — 되돌리기 대상) */
+  doc: Y.Doc;
+  /** 쓰기 전 확인 — 막히면 이유 토스트를 띄우고 false(406 guard) */
+  guard(): boolean;
+  /** 토스트 없이 지금 쓸 수 있나(자동 고침용) */
+  writable(): boolean;
+  /** 실행 취소 단추가 붙은 편집 토스트(406 edited) */
+  edited(text: string): void;
+}
+
 export interface ModelConfirmHost {
   areaId: string;
   systemCode: string;
@@ -47,6 +62,8 @@ export interface ModelConfirmHost {
   areaName: string;
   /** 지금 화면의 작업 버전 */
   ver: number;
+  /** 이 시스템의 DBMS — 화면 검증의 예약어 판정(서버와 같은 값, TPG6F02-03). 모르면 기본 정책 */
+  dbms?: CheckDbms | null;
   /** 지금 작업본(살아 있는 항목) — 화면 모델 검증 입력(603x). 문서가 바뀔 때만 새 객체(같은 객체면 검사 결과 재사용). 없으면 검증 규칙 준비 중 */
   items?: ModelCheckItems | null;
   /** 참조 사본을 뺀 엔터티 수 — 0이면 [확정 신청] 흐리게(BH-model-494) */
@@ -70,4 +87,8 @@ export interface ModelConfirmHost {
   stats?: ConfirmStats;
   /** [새로고침](BH-model-360 — 그사이 남이 저장) — 없으면 페이지 새로 고침 */
   onReload?: () => void;
+  /** 검증 패널 쓰기 손잡이 — 편집할 수 없으면 null(G6F02) */
+  edit?: ConfirmEditHost | null;
+  /** [관계 열기](목업 drawCheck data-ckrel — BH-model-465) → 그 관계 패널 */
+  onOpenRelation?: (relId: string) => void;
 }

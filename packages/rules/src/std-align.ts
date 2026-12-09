@@ -206,7 +206,8 @@ export interface JudgeRef { itemId: string; refKind: JudgeItemRefKind; refKey: s
 /**
  * 역참조 색인 키(§13.3) — 판정 행마다 그 판정이 기대는 사전 항목. 사전이 바뀌면 judge_dirty의 같은 키로 영향 항목만 다시 판정한다(502 · 503 같은 함수).
  * 속성: 이름 = 용어 이름 키 · 구성 단어 이름 키(+ 사전에 있는 단어 id) · 연결 용어(extra term, 없으면 같은 이름의 유효 용어) id · 그 용어의 도메인 · 코드 id · extra 도메인 id.
- * 엔터티 행: 엔터티 용어 이름 · id · 구성 단어. 미등록 단어는 id가 없어 이름 키로만 걸린다. 판정 행이 없는 항목(지움 · 테이블명 있는 엔터티)은 키 없음.
+ * 엔터티: 엔터티 용어 이름 · id · 구성 단어 — 판정 행과 상관없이 살아 있는(지움 · 참조 아님) 엔터티마다(테이블명이 있어 행이 없는 엔터티 포함, TPG6F11-02).
+ * 미등록 단어는 id가 없어 이름 키로만 걸린다. 지운 항목 · 참조 엔터티 · 판정 행이 없는 속성은 키 없음.
  */
 export function judgeRefs(rows: readonly StdJudgeRow[], model: ModelCheckModel, dict: StdJudgeDict, terms: readonly StdAlignTerm[] = []): JudgeRef[] {
   const out: JudgeRef[] = [];
@@ -227,19 +228,19 @@ export function judgeRefs(rows: readonly StdJudgeRow[], model: ModelCheckModel, 
     }
   };
   const ex = model.extra ?? {};
+  // 엔터티 — 판정 행이 있든 없든(테이블명이 있으면 stdJudge가 엔터티 행을 내지 않는다) 살아 있는 엔터티마다(TPG6F11-02):
+  // 엔터티 용어 사용처(BH-dictionary-215)와 ‘엔터티 용어 · 단어가 바뀌면 그 엔터티를 다시 판정’이 테이블명 있는 엔터티에도 걸린다
+  for (const e of model.entities) {
+    if (e.del != null || e.ref) continue;
+    add(e.id, 'entity_term', judgeNameKey(e.name));
+    const tid = ex.entities?.[e.id]?.term;
+    const t = tid !== undefined ? terms.find((x) => x.id === tid) : terms.find((x) => x.kind === 'entity-term' && x.name === e.name && liveTerm(x));
+    if (tid !== undefined) add(e.id, 'entity_term', judgeIdKey(tid));
+    if (t) add(e.id, 'entity_term', judgeIdKey(t.id));
+    words(e.id, e.name);
+  }
   for (const r of rows) {
-    if (r.entRow) {
-      const e = model.entities.find((x) => x.id === r.e);
-      if (!e) continue;
-      add(e.id, 'entity_term', judgeNameKey(e.name));
-      const tid = ex.entities?.[e.id]?.term;
-      const t = tid !== undefined ? terms.find((x) => x.id === tid) : terms.find((x) => x.kind === 'entity-term' && x.name === e.name && liveTerm(x));
-      if (tid !== undefined) add(e.id, 'entity_term', judgeIdKey(tid));
-      if (t) add(e.id, 'entity_term', judgeIdKey(t.id));
-      words(e.id, e.name);
-      continue;
-    }
-    if (r.ai === null) continue;
+    if (r.entRow || r.ai === null) continue;
     const a = model.entities.find((x) => x.id === r.e)?.attrs.find((y) => y.id === r.ai);
     if (!a) continue;
     const x = ex.attrs?.[a.id];

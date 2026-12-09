@@ -1,5 +1,6 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
-import { ApiBody, ApiOkResponse, ApiOperation, ApiParam, ApiQuery } from '@nestjs/swagger';
+import { Body, Controller, Get, Headers, HttpCode, Param, Post, Query, Res } from '@nestjs/common';
+import { ApiBody, ApiHeader, ApiOkResponse, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
+import type { FastifyReply } from 'fastify';
 import type { Actor } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
 import { Errors } from '../common/error-meta.js';
@@ -7,6 +8,7 @@ import { ref } from '../openapi/schemas.js';
 import { DictService } from './dict.service.js';
 import { DictCheckService } from './dict-check.service.js';
 import { DICT_CHANGES_OPS as COPS } from './dict-changes-contract.js';
+import { DICT_CHECK_CONTEXT_OPS as XOPS } from './dict-check-context-contract.js';
 import { parseItemParams, parseSearchQuery } from './dict.query.js';
 import { DICT_OPS } from './dict-ops.js';
 
@@ -28,6 +30,25 @@ export class DictionaryController {
   @Post('check')
   checkItems(@CurrentActor() me: Actor, @Body() body: unknown) {
     return this.checks.check(me, body);
+  }
+
+  // 검사 문맥(T-P2-G6F14 계약 · G6F11 구현) — 계약 조각 dict-check-context.openapi.json. 읽기만, ETag · If-None-Match → 304
+  @Can('dict.request')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'FORBIDDEN_SCOPE', 'VALIDATION_FORMAT', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['dictionary'], summary: XOPS.dictionaryGetCheckContext.summary, description: XOPS.dictionaryGetCheckContext.description })
+  @ApiQuery(XOPS.dictionaryGetCheckContext.params.system)
+  @ApiHeader({ name: 'If-None-Match', required: false, description: '직전 응답의 ETag — 같으면 304(본문 없음)', schema: { type: 'string' } })
+  @ApiOkResponse({ description: XOPS.dictionaryGetCheckContext.ok, schema: ref('DictCheckContext'), headers: XOPS.dictionaryGetCheckContext.headers })
+  @ApiResponse({ status: 304, description: XOPS.dictionaryGetCheckContext.notModified, headers: { ETag: { description: '지금 ETag(요청과 같음)', schema: { type: 'string' } } } })
+  @Get('check-context')
+  async getCheckContext(
+    @CurrentActor() me: Actor, @Query() query: Record<string, unknown>, @Headers('if-none-match') ifNoneMatch: string | undefined,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    const r = await this.checks.checkContext(me, query ?? {}, ifNoneMatch);
+    void reply.header('ETag', r.etag).header('Cache-Control', 'private, no-cache');
+    if (r.body === null) { void reply.status(304); return undefined; }
+    return r.body;
   }
 
   // 변경 내역(SC-16, T-P2-202b) — dict.view(로그인한 모든 계정)

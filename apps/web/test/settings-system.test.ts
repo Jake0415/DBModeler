@@ -643,3 +643,14 @@ describe('수정 5 — 계정 정체가 바뀐 뒤 늦게 온 저장 응답(TP24
     expect(hit).toBe(false);
   });
 });
+
+describe('시스템 탭 보임(T-P2-G6F07)', () => {
+  it('[ST-R02][SC-41] 시스템 탭 내용 묶음은 켜진 pane(.pane.on) — 공통 CSS .pane{display:none}에 가려 [시스템 등록]을 누를 수 없던 결함', async () => {
+    await open();
+    const reg = await screen.findByRole('button', { name: /시스템 등록/ });
+    const pane = reg.closest('.pane');
+    expect(pane?.classList.contains('on')).toBe(true);
+    fireEvent.click(reg);
+    expect(await screen.findByRole('dialog', { name: '시스템 등록' })).toBeTruthy();
+  });
+});

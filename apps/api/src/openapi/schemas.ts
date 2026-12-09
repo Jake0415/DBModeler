@@ -4,9 +4,11 @@ import { APPROVALS_SCHEMAS } from '../approvals/approvals-contract.js';
 import { CATALOG_SCHEMAS } from '../catalog/catalog-contract.js';
 import { DICT_SCHEMAS } from '../dict/dict-schemas.js';
 import { DICT_CHANGES_SCHEMAS } from '../dict/dict-changes-contract.js';
+import { DICT_CHECK_CONTEXT_SCHEMAS } from '../dict/dict-check-context-contract.js';
 import { MODEL_IMPORTS_SCHEMAS } from '../model-imports/model-imports-contract.js';
 import { OUTPUTS_SCHEMAS } from '../outputs/outputs-contract.js';
 import { MODEL_VERSIONS_SCHEMAS } from '../model-versions/model-versions-contract.js';
+import { MODEL_WORK_SCHEMAS } from '../model-versions/model-work-contract.js';
 import { STD_ALIGN_SCHEMAS } from '../std-align/std-align-contract.js';
 import { MODEL_CHECKPOINTS_SCHEMAS } from '../model-checkpoints/model-checkpoints-contract.js';
 
@@ -184,6 +186,7 @@ export const SCHEMAS = {
   ...DICT_SCHEMAS,
   // ---- 사전 신청 미리 검사 · 변경 내역(T-P2-202b, D-036) — 계약 조각 dict-changes.openapi.json 그대로(DictKind는 dict 조각 것)
   ...DICT_CHANGES_SCHEMAS,
+  ...DICT_CHECK_CONTEXT_SCHEMAS,
   ...CATALOG_SCHEMAS,
   // ---- 결재(T-P2-202) — 계약 조각 approvals.openapi.json 그대로(DictKind는 dict 조각 것)
   ...APPROVALS_SCHEMAS,
@@ -193,6 +196,8 @@ export const SCHEMAS = {
   ...OUTPUTS_SCHEMAS,
   // ---- 모델 버전 · 확정 신청(T-P2-602) — 계약 조각 model-versions.openapi.json 그대로
   ...MODEL_VERSIONS_SCHEMAS,
+  // ---- 작성 상태(T-P2-G6F12b) — 계약 조각 model-work.openapi.json 그대로(읽기 칸 work · tables 등은 catalog · model-versions 사본에 옮김)
+  ...MODEL_WORK_SCHEMAS,
   // ---- 표준 맞추기(T-P2-503b) — 계약 조각 std-align.openapi.json 그대로(IdempotencyKeyConflict는 model-versions 것)
   ...STD_ALIGN_SCHEMAS,
   // ---- 작업본 시점 목록 · 조회 · 되돌리기(T-P2-406kb) — 계약 조각 model-checkpoints.openapi.json 그대로(공유 IdempotencyKeyConflict · ModelVersionState는 model-versions 것)

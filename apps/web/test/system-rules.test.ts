@@ -1,6 +1,7 @@
 // 시스템 홈(SC-30) 순수 함수 — 머리 배지 · 요약 · 상태 배지 · 작성 상태 칩 · 주소 · 새 영역 · 영역 정보 · 권한(9계정) · 오류 갈래
 import { describe, expect, it } from 'vitest';
-import { formatMessage } from '@neodb/domain';
+import { formatMessage, type WorkReviewStep } from '@neodb/domain';
+import type { WorkState } from '@neodb/api-client';
 import { meOf, TODAY } from './fixtures';
 import {
   AREA_DUP,
@@ -20,9 +21,12 @@ import {
   josaM,
   ownerLabel,
   ownerOptions,
+  editorsOf,
+  noEditorText,
   readAct,
   readWs,
-  stateBadge,
+  areaDay,
+  areaWork,
   summaryOf,
   sysBadge,
   sysDocTitle,
@@ -31,8 +35,8 @@ import {
 } from '../src/pages/system/areaRules';
 
 const SYS = { code: 'ERP', name: '통합ERP', dbms: 'Oracle' as const, dbmsVersion: '19c', schema: 'ERP', finalModel: true, naming: { table: '%(EntityStdName)%(ClassSuffix)', pk: '%(TableName)_PK', fk: '%(ChildTable)_%(ParentTable)_FK%(Seq)', index: '%(TableName)_IX%(Seq)' } };
-const v = (state: 'edit' | 'review' | 'confirmed', ver = 1, baseVer: number | null = null) => ({ state, ver, baseVer, rev: 1 });
-const area = (id: string, state: 'edit' | 'review' | 'confirmed' = 'edit', over: Record<string, unknown> = {}) => ({ id, systemCode: 'ERP', name: `영역${id}`, description: '', owner: null as string | null, off: false, rev: 3, version: v(state), ...over });
+const v = (state: 'edit' | 'review' | 'confirmed', ver = 1, baseVer: number | null = null, work: WorkState | null = null) => ({ state, ver, baseVer, rev: 1, work });
+const area = (id: string, state: 'edit' | 'review' | 'confirmed' = 'edit', over: Record<string, unknown> = {}) => ({ id, systemCode: 'ERP', name: `영역${id}`, description: '', owner: null as string | null, off: false, rev: 3, version: v(state), tables: 0, reviewStep: (state === 'review' ? 'da' : null) as WorkReviewStep | null, submittedAt: state === 'edit' ? null : '2026-12-05T02:00:00.000Z', ...over });
 
 describe('머리 · 요약', () => {
   it('[BH-system-001] 배지는 ‘DBMS 버전 · 스키마’, 브라우저 제목은 ‘<시스템> · 시스템 홈’', () => {
@@ -47,10 +51,18 @@ describe('머리 · 요약', () => {
 });
 
 describe('상태 배지 · 작업 버전', () => {
-  it('[BH-system-019][BH-system-076] 상태 배지 — 작업 중 · 검토 중 · 확정 v{n}', () => {
-    expect(stateBadge(v('edit'))).toEqual({ t: '작업 중', cls: '' });
-    expect(stateBadge(v('review'))).toEqual({ t: '검토 중', cls: 'b-info' });
-    expect(stateBadge(v('confirmed', 3))).toEqual({ t: '확정 v3', cls: 'b-success' });
+  it('[BH-system-019][BH-system-076] 상태 배지 — @neodb/rules workLabel 한 배지: 작업 전 · 작업 중 · 작업 완료 · 결재 전 · 검토 중(단계) · 확정 v{n}', () => {
+    const W = (st: WorkState['st'], over: Partial<WorkState> = {}): WorkState => ({ ver: 1, st, rev: 1, startAt: '2026-12-01T09:00:00.000Z', ...over });
+    expect(areaWork(area('a'))).toEqual({ ws: 'todo', t: '작업 전', cls: 'b-warning', sub: '' });
+    expect(areaWork(area('a', 'edit', { tables: 2 }))).toEqual({ ws: 'doing', t: '작업 중', cls: '', sub: '' });
+    expect(areaWork(area('a', 'edit', { version: v('edit', 1, null, W('doing')) }))).toEqual({ ws: 'doing', t: '작업 중', cls: '', sub: '시작 12-01' });
+    expect(areaWork(area('a', 'edit', { version: v('edit', 1, null, W('done', { doneAt: '2026-12-03T00:00:00.000Z' })) }))).toEqual({ ws: 'done', t: '작업 완료 · 결재 전', cls: 'b-violet', sub: '시작 12-01 · 완료 12-03' });
+    expect(areaWork(area('b', 'review', { reviewStep: 'biz' }))).toEqual({ ws: 'review', t: '검토 중(업무 검토)', cls: 'b-info', sub: '완료 12-05' });
+    expect(areaWork(area('c', 'confirmed', { version: v('confirmed', 3) }))).toEqual({ ws: 'confirmed', t: '확정 v3', cls: 'b-success', sub: '완료 12-05' });
+  });
+  it('[BH-system-019] 수정 = 결재 문서 신청일(YYYY-MM-DD), 없으면 ‘—’', () => {
+    expect(areaDay(null)).toBe('—');
+    expect(areaDay('2026-12-05T02:00:00.000Z')).toBe('2026-12-05');
   });
   it('[BH-system-019] 작업 버전 — ‘v<작업> (v<기준> 확정 기준)’ 또는 ‘(확정본 없음)’', () => {
     expect(verText(v('edit', 1, null))).toEqual({ main: 'v1', sub: '(확정본 없음)' });
@@ -59,22 +71,27 @@ describe('상태 배지 · 작업 버전', () => {
 });
 
 describe('작성 상태 칩 · 주소', () => {
-  it('[BH-system-077] 칩은 계약 상태로 나눌 수 있는 것만 — 전체 · 작업 중 · 검토 중 · 확정', () => {
-    expect(WS_CHIPS.map(([, n]) => n)).toEqual(['전체', '작업 중', '검토 중', '확정']);
+  it('[BH-system-077] 칩 6개 — 전체 + 다섯 상태(system.html 39 순서)', () => {
+    expect(WS_CHIPS.map(([, n]) => n)).toEqual(['전체', '작업 전', '작업 중', '작업 완료 · 결재 전', '검토 중', '확정']);
+    expect(WS_CHIPS.map(([k]) => k)).toEqual(['', 'todo', 'doing', 'done', 'review', 'confirmed']);
   });
   it('[BH-system-077] ?ws= 로 그 칩, 모르는 값은 전체 · 칩을 바꾸면 주소에 남김(다른 검색 값은 그대로)', () => {
     expect(readWs('?ws=review')).toBe('review');
     expect(readWs('?ws=doing')).toBe('doing');
-    expect(readWs('?ws=todo')).toBe('');
+    expect(readWs('?ws=todo')).toBe('todo');
+    expect(readWs('?ws=done')).toBe('done');
+    expect(readWs('?ws=edit')).toBe('');
     expect(readWs('')).toBe('');
     expect(withWs('?system=ERP', 'confirmed')).toBe('?system=ERP&ws=confirmed');
     expect(withWs('?system=ERP&ws=review', '')).toBe('?system=ERP');
     expect(withWs('', '')).toBe('');
   });
   it('[BH-system-077] 칩으로 거른 행 — 그 상태의 영역만', () => {
-    const L = [area('a'), area('b', 'review'), area('c', 'confirmed'), area('d')];
-    expect(filterByWs(L, '').map((a) => a.id)).toEqual(['a', 'b', 'c', 'd']);
-    expect(filterByWs(L, 'doing').map((a) => a.id)).toEqual(['a', 'd']);
+    const L = [area('a'), area('b', 'review'), area('c', 'confirmed'), area('d', 'edit', { tables: 1 }), area('e', 'edit', { version: v('edit', 1, null, { ver: 1, st: 'done', rev: 2, startAt: '2026-12-01T09:00:00.000Z' }) })];
+    expect(filterByWs(L, '').map((a) => a.id)).toEqual(['a', 'b', 'c', 'd', 'e']);
+    expect(filterByWs(L, 'todo').map((a) => a.id)).toEqual(['a']);
+    expect(filterByWs(L, 'doing').map((a) => a.id)).toEqual(['d']);
+    expect(filterByWs(L, 'done').map((a) => a.id)).toEqual(['e']);
     expect(filterByWs(L, 'review').map((a) => a.id)).toEqual(['b']);
     expect(filterByWs(L, 'confirmed').map((a) => a.id)).toEqual(['c']);
   });
@@ -191,5 +208,53 @@ describe('오류 갈래 — areasCreate · areasUpdateInfo', () => {
     expect(s.kind === 'toast' && s.text.startsWith('저장하지 않았습니다.')).toBe(true);
     const n = areaFailure(err(404, 'NOT_FOUND'), 'save');
     expect(n.kind === 'toast' && n.text.startsWith('저장하지 않았습니다.')).toBe(true);
+  });
+});
+
+describe('담당 후보 · 무담당 경고(T-P2-G6F07)', () => {
+  const u = (id: string, roles: Array<'modeler' | 'biz' | 'da' | 'owner' | 'admin' | 'auditor'>, systems: string[] | undefined, extra: Partial<{ status: string; org: string; name: string }> = {}) => ({
+    id,
+    name: extra.name ?? `이름-${id}`,
+    org: extra.org ?? '',
+    roles,
+    ...(systems ? { systems } : {}),
+    status: extra.status ?? 'active',
+  });
+  it('[BH-system-027][BH-system-014] 이 시스템을 편집할 수 있는 사용자 = model.edit(모델러 · 업무 담당자) · 그 시스템 담당 · 사용 중지 제외', () => {
+    const list = [
+      u('m1', ['modeler'], ['ERP']),
+      u('m2', ['modeler'], ['RQ']),
+      u('b1', ['biz'], ['ERP']),
+      u('d1', ['da'], ['ERP']),
+      u('a1', ['admin'], ['전체']),
+      u('m3', ['modeler'], ['ERP'], { status: 'stopped' }),
+      u('m4', ['modeler', 'da'], ['전체']),
+    ];
+    expect(editorsOf(list, 'ERP', TODAY).map((x) => x.id)).toEqual(['m1', 'b1', 'm4']);
+    // 범위로 이미 거른 후보(cc 후보 — 담당 시스템 칸 없음)는 그 시스템 담당으로 본다
+    expect(editorsOf([u('c1', ['modeler'], undefined), u('c2', ['owner'], undefined)], 'ERP', TODAY).map((x) => x.id)).toEqual(['c1']);
+  });
+  it('[BH-system-027] 후보 목록을 알면 ‘(정하지 않음)’ + 편집 가능한 사용자 전체(이름 · 소속) + 지금 담당(목록 밖이어도 값 유지)', () => {
+    const me = meOf('tmod');
+    const eds = [
+      { id: 'tmod', name: '시험 모델러(외주)', org: '외주사' },
+      { id: 'tmodin', name: '시험 모델러(내부)', org: '정보화팀' },
+      { id: 'tbiz', name: '시험 업무 담당자', org: '' },
+    ];
+    expect(ownerOptions('old', me, true, eds)).toEqual([
+      { value: '', label: '(정하지 않음)' },
+      { value: 'tmod', label: '시험 모델러(외주) (나)' },
+      { value: 'tmodin', label: '시험 모델러(내부) · 정보화팀' },
+      { value: 'tbiz', label: '시험 업무 담당자' },
+      { value: 'old', label: 'old' },
+    ]);
+    // 목록을 모르면(null) 예전처럼 지금 담당 + 나
+    expect(ownerOptions('kim', me, true, null).map((o) => o.value)).toEqual(['', 'kim', 'tmod']);
+    // 목록에 나가 없어도(cc 후보는 나를 뺌) 편집할 수 있으면 덧붙인다
+    expect(ownerOptions(null, me, true, [eds[1]!]).map((o) => o.value)).toEqual(['', 'tmodin', 'tmod']);
+  });
+  it('[BH-system-014] 무담당 경고 문구(system.html 141 — 을/를)', () => {
+    expect(noEditorText('통합ERP')).toBe('통합ERP을(를) 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다');
+    expect(noEditorText('요구사항관리')).toBe('요구사항관리를 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다');
   });
 });

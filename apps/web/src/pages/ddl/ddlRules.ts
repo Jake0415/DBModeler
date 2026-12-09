@@ -3,7 +3,7 @@
  * 출력 전 점검 띠(300 ~ 301줄) · 고칠 곳 링크(304줄), 줄 세기(F-413 — lineCount가 아니라 sql을 센다), 복사 · 내려받기 토스트, 내려받기 실패 문구(BH-ddl-039).
  * 문구는 목업 그대로. 권한 판정은 canUser(@neodb/rules) 하나 — 역할 이름을 비교하지 않는다.
  */
-import type { Me, ModelVersion } from '@neodb/api-client';
+import type { Me, ModelVersion, ModelVersionSummary } from '@neodb/api-client';
 import { DDL_ENDED_STEP_NAME, type ApiError, type DdlBasisKind } from '@neodb/domain';
 import { canUser } from '@neodb/rules';
 import { meToActor, rulesCtxFor } from '../../session/access';
@@ -59,10 +59,21 @@ export function basisChoiceOf(b: DdlBasis, confVer: number): string {
  * 기준 선택지(목업 135 ~ 144줄 — 조정자 결정 ③: 이전 확정본 목록은 601 · 602 뒤). 지금은 최신 확정본 · 작업본(작업 중일 때) ·
  * 제출 사본(응답이 review일 때 — 문서 id를 응답에서만 알 수 있다) · 링크로 연 다른 사본(그 배지로).
  */
-export function basisOptionsOf(b: DdlBasis, v: ModelVersion): Array<[string, string]> {
+export function basisOptionsOf(b: DdlBasis, v: ModelVersion, versions?: ReadonlyArray<Pick<ModelVersionSummary, 'ver' | 'state' | 'docId'>>, canSee: (docId: string) => boolean = () => false): Array<[string, string]> {
   const confVer = confirmedVerOf(v);
   const opts: Array<[string, string]> = [];
   if (confVer) opts.push(['conf', `v${confVer} 확정본 (공식)`]);
+  // N-05(목업 138줄): 이전 확정본 — 문서가 있으면 그 사본(snap:), 없으면 번호(ver:). 버전 목록(modelVersionsList)을 받은 뒤에만.
+  // 문서 번호는 볼 수 있을 때만(TPG6F07-04 · F-449): 지금 연 버전은 DDL 응답의 docId, 나머지는 서버가 그 문서 열람을 허락한 것(canSee — approvalsGet 200).
+  // 못 보면 번호 없이 ‘vN 확정본 (공식)’ · ver:(같은 버전이 snap: · ver: 두 항목으로 나오지 않게)
+  if (versions)
+    for (let n = confVer - 1; n >= 1; n--) {
+      const s = versions.find((x) => x.ver === n && x.state === 'confirmed');
+      if (!s) continue;
+      const shown = b.kind === 'confirmed' && b.ver === n ? b.docId : s.docId && canSee(s.docId) ? s.docId : null;
+      if (shown) opts.push([`snap:${shown}`, `v${n} 확정본 (공식) · ${shown}`]);
+      else opts.push([`ver:${n}`, s.docId ? `v${n} 확정본 (공식)` : `v${n} 확정본 (공식) · 결재 문서 기록 없음`]);
+    }
   if (v.state === 'edit') opts.push(['work', `v${v.ver} 작업본 — 미리보기(승인 전)`]);
   if (b.kind === 'review' && b.docId) opts.push([`snap:${b.docId}`, `v${b.ver} 제출 사본 — 검토용(결재 중)`]);
   const cur = basisChoiceOf(b, confVer);
@@ -207,4 +218,16 @@ export function downloadFailOf(status: number, e: Pick<ApiError, 'code' | 'messa
     return { text: '내려받기 권한이 바뀌어 내려받지 않았습니다 — 지금 권한으로 다시 열었습니다', reload: true };
   }
   return { text: failureSentence('내려받지 않았습니다', status > 0 && status < 500 ? e : undefined), reload: false };
+}
+
+/**
+ * 주소에 area가 없을 때의 기본 영역(목업 app.js defArea 261 · ddl.html 86 — MS-ddl-1) — 시스템을 차례로 보며 편집할 수 있는(model.edit) 첫 영역,
+ * 없으면 볼 수 있는 첫 영역. 사용 중지 영역은 고르지 않는다. 없으면 null
+ */
+export function defaultAreaOf(all: ReadonlyArray<{ code: string; areas: ReadonlyArray<{ id: string; off?: boolean }> }>, canEdit: (code: string) => boolean, system?: string | null): string | null {
+  // 주소가 시스템을 정했으면 그 시스템 안에서만(TPG6F07-05 · app.js 983 — 다른 시스템으로 가지 않음)
+  const systems = system ? all.filter((s) => s.code === system) : all;
+  for (const s of systems) if (canEdit(s.code)) for (const a of s.areas) if (!a.off) return a.id;
+  for (const s of systems) for (const a of s.areas) if (!a.off) return a.id;
+  return null;
 }

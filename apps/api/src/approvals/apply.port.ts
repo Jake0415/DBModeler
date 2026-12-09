@@ -77,4 +77,9 @@ export type ApplyResult =
 export interface ApprApplyPort {
   /** 사전 문서 마지막 승인 반영 — 같은 트랜잭션(tx). 모델 문서(model.confirm)는 602 · 605 몫이라 부르지 않는다 */
   applyFinal(tx: DbTx, input: ApplyInput): Promise<ApplyResult>;
+  /**
+   * 반영 없이 재검사만(T-P2-G6F11 — BH-approvals-115, 목업 approvals.html 485줄 ‘승인할 때마다(DA·최종) 현재 사전 기준으로 다시’): 마지막이 아닌 승인(DA · 업무 검토)이 부른다.
+   * applyFinal의 ① ~ ②와 같은 잠금 · 같은 판정 — 문제 목록(없으면 빈 배열). 아무것도 쓰지 않는다.
+   */
+  recheck(tx: DbTx, input: ApplyInput): Promise<ApplyProblem[]>;
 }

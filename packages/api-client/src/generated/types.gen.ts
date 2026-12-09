@@ -56,7 +56,52 @@ export type ApprovalActions = {
     withdraw: boolean;
 };
 
+/**
+ * @neodb/domain CheckProblem — 신청 검사(rules checkItem) 결과 한 줄. 신청 · 승인 재검사가 쓰는 것과 같은 모양
+ */
+export type ApprovalCheckProblem = {
+    /**
+     * 칸(name · abbr · …)
+     */
+    f: string;
+    /**
+     * 필드 규칙의 칸
+     */
+    field?: string;
+    /**
+     * 필드 규칙의 종류
+     */
+    k?: string;
+    /**
+     * 막음(승인 재검사 실패) · 경고
+     */
+    lvl: 'block' | 'warn';
+    /**
+     * 문구 — 다른 진행 중 신청을 가리키는 문구는 호출자가 그 문서를 볼 수 있을 때만 신청번호를 싣는다(볼 수 없는 문서는 번호 없는 문구)
+     */
+    msg: string;
+    /**
+     * 규칙 id — 예 word.abbr.max · naming.compose(필드 규칙 · 명명 규칙에서 나온 줄만)
+     */
+    rule?: string;
+    /**
+     * 검수 기준 판
+     */
+    ver?: number;
+};
+
+export type ApprovalCommentBody = {
+    /**
+     * 의견(1 ~ 200자 — 목업 approvals.html 732줄 maxlength 200). 서버는 앞뒤 공백을 뺀 글을 저장한다 — 공백만이면 빈 값(400 VALIDATION_REQUIRED_INPUT · field text). 판정 = @neodb/domain apprCommentText
+     */
+    text: string;
+};
+
 export type ApprovalCreate = {
+    /**
+     * 선택 칸(T-P2-G6F18 · F-729 · BH-approvals-163) — 표준 맞추기(standardize.html)에서 낸 용어 신청의 업무 영역. 저장하면 문서 area가 되고 완료 뒤 신청자 띠 [표준 맞추기에서 반영](standardize.html?area=)이 이 값을 쓴다. 없으면(사전 화면 · 엑셀 일괄) 영역 없는 사전 신청 — 지금과 같다. 서버는 신청자가 그 영역을 볼 수 있는지(model.view + 열람 범위 §13.2) 다시 판정한다: 없는 영역 · 범위 밖 영역 · 사용 중지 영역은 같은 400 VALIDATION_FORMAT(field area) — 영역 존재를 드러내지 않고 새 오류 코드를 만들지 않는다. 사전 문서의 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)은 area와 상관없다(사전 = 기관 전체, areas 절은 모델 문서만)
+     */
+    area?: string;
     /**
      * 바구니 · 직접 등록 · 엑셀 묶음 ID — 문서 key(dict:<basket>), 같은 바구니 진행 중 두 번째 신청은 409
      */
@@ -72,10 +117,14 @@ export type ApprovalCreate = {
 };
 
 /**
- * 결재 문서 상세 — ApprovalSummary의 칸 전부 + 상세 칸(why · cc · items · history · actions) + 모델 문서 칸(ver ~ diffCount) + stepApprovers를 한 객체에 평평하게 둔다(TP2602a2-02: allOf로 ApprovalSummary(additionalProperties false)를 합치면 상세 칸이 거부돼 평평한 한 스키마로 바꿈 — 요약 칸을 바꾸면 여기도 같이 바꾼다, 계약 시험이 두 칸 목록을 대조).
+ * 결재 문서 상세 — ApprovalSummary의 칸 전부 + 상세 칸(why · cc · items · history · actions) + 모델 문서 칸(ver ~ diffCount) + stepApprovers를 한 객체에 평평하게 둔다(TP2602a2-02: allOf로 ApprovalSummary(additionalProperties false)를 합치면 상세 칸이 거부돼 평평한 한 스키마로 바꿈 — 요약 칸을 바꾸면 여기도 같이 바꾼다, 계약 시험이 두 칸 목록을 대조). T-P2-G6F15 선택 칸: n · approveBlock · impact · warnAtSubmit · recheck · rulesVerAtSubmit.
  */
 export type ApprovalDetail = {
     actions: ApprovalActions;
+    /**
+     * 자기 승인 조건 때문에 승인 버튼이 막힌 이유 — 화면이 결재 정책(settings)을 읽지 않고 문구를 가른다(BH-approvals-108). 값을 주는 조건은 넷 모두다(TPG6F15-04 — @neodb/rules apprTransition 판정 순서 그대로: 진행 상태 → 단계 → 행위자 권한 → 자기 승인 조건): ① 진행 중 문서(step이 da · biz · final) ② 지금 단계가 da ③ 호출자에게 그 단계 승인 권한이 있다(appr.da — 범위 · 계정 상태 포함) ④ 내 신청(req = 호출자)이고, 자기 승인 조건 하나 때문에만 actions.approve가 false다. 값: self = 자기 승인 비허용 정책(org.selfAppr = false), no_final = 자기 승인은 허용(org.selfAppr = true)인데 @neodb/rules selfApprovalHasFinal(ctx, doc, 호출자) === false(TPG6F15-R1-01). 풀어 쓰면 — 업무 검토(biz) 단계가 없을 때: 신청자가 아닌 최종 승인자가 한 명도 없다. 업무 검토(biz) 단계가 있을 때: ‘신청자가 아닌 업무 검토자 → 신청자도 그 업무 검토자도 아닌 최종 승인자’ 조합이 하나도 없다 — 최종 승인자가 있어도 적격 업무 검토자가 없으면, 또는 남는 최종 승인자가 그 업무 검토자뿐이면 false다(F7-07 — 업무 검토 · 최종이 서로 다른 사람으로 끝까지). 서버는 ‘최종 승인자 유무’만 따로 계산하지 않고 이 함수의 결과를 그대로 쓴다(승인 전이 apprTransition이 같은 함수로 403을 낸다 — 버튼 흐림과 실제 거부가 어긋나지 않게). 화면 문구는 두 경우 모두 ‘자기 승인은 신청자가 아닌 최종 승인자가 있을 때만 할 수 있습니다 — 다른 DA가 승인하거나 기관 담당자를 지정하세요’(목업 approvals.html 904줄). 그 밖에는 칸을 내지 않는다 — 승인 권한이 없는 신청자 · 끝난 문서 · 다른 단계(biz · final) · 남의 신청 · 승인할 수 있는 경우(actions.approve = true) 모두. 정책 · 최종 승인자 유무가 드러나지 않게 하기 위해서다. 값 목록 = @neodb/domain APPR_APPROVE_BLOCKS. 선택 칸(T-P2-G6F15)
+     */
+    approveBlock?: 'self' | 'no_final';
     area: string | null;
     /**
      * 모델 문서: 신청 시점 미준수 수 — 기록 없으면 null
@@ -101,6 +150,10 @@ export type ApprovalDetail = {
      * 신청번호
      */
     id: string;
+    /**
+     * 사전 문서: ‘영향’ 탭 — 항목별 사용처 · 기대는 항목 · 주의(신청 순서, 항목이 있는 사전 문서만 — BH-approvals-053 · 087 · 088). 모델 문서에는 없다. 선택 칸(T-P2-G6F15)
+     */
+    impact?: Array<ApprovalImpactItem>;
     items: Array<ApprovalItem>;
     line: ApprovalLine;
     /**
@@ -112,12 +165,24 @@ export type ApprovalDetail = {
      */
     myTurn: boolean;
     /**
+     * 건수(목록 ‘건수’ 열 — 목업 approvals.html 272줄 d.n, BH-approvals-023). 사전 문서 = 신청 항목 수(항목별 반려 포함). 모델 문서 = 제출 모델의 엔터티 수(목업 model.html 1524줄 n: E.length — 제출 사본에서 센다, 지운 엔터티 제외. 제출 사본이 없는 옛 문서는 0). 변경 수는 diffCount를 쓴다(TPG6F15-06). 선택 칸(T-P2-G6F15)
+     */
+    n?: number;
+    /**
      * 모델 문서: 신청 시점 준수율(%) — 기록 없으면 null
      */
     rate?: number | null;
+    /**
+     * 결재자가 읽는 검사 결과(검사 결과 탭 · 머리 ‘검사 실패 n건 / 검사 통과’ — BH-approvals-046 · 047 · 086 · 165) — 읽는 때에 서버가 다시 돌린 조회용 계산값이다(이력 · 상태를 바꾸지 않는다). 문서를 볼 수 있는 사람이면 읽는다(상세 열람 규칙 그대로) — dict.request가 없는 최종 승인자도. 칸을 낼 때는 문서 유형에 맞는 하나가 반드시 있다: 사전 문서 = ApprovalRecheckDict(items), 모델 문서 = ApprovalRecheckModelDoc(model) — 둘을 함께 싣거나 둘 다 없이 rulesVer만 싣지 않는다. 문서 type이 dict(사전 신청)면 ApprovalRecheckDict, model이면 ApprovalRecheckModelDoc만 낸다 — 종류와 다른 갈래를 내지 않는다(스키마의 oneOf는 갈래의 모양만 가른다 — 문서 type과의 짝은 이 문장이 정한다, TPG6F15-R1-03). 기준(TPG6F15-05): 조회 = 오늘 검수 기준 판(rulesVer — 목업 462 ~ 468줄 ‘제출 모델 재검사 (현재 vB)’, BH-approvals-086). 승인 = 제출 사본의 검수 기준 판(model.snapshots.check_ver)으로 다시 검사한다 — 모델 문서의 승인 재검사는 신청 때 판으로 고정돼 있어, 두 판이 다르면(rulesVerAtSubmit ≠ recheck.rulesVer) 이 조회 결과와 승인 때 결과가 다를 수 있다. 화면은 그때 ‘신청 뒤 기준이 바뀌어 현재 기준으로 다시 검사합니다’를 보인다. 사전 문서의 승인 재검사는 승인하는 때의 사전 · 검수 기준으로 한다. recheck 칸을 내지 않는다: 끝난 문서(done · rejected · withdrawn — 목업 469줄, 끝난 문서는 반영 결과를 보인다) · 제출 사본이 없는 옛 모델 문서(snapshotLegacy = true — 다시 계산할 원본이 없다. 승인 재검사도 건너뛴다) · 항목이 없는 사전 문서. 선택 칸(T-P2-G6F15)
+     */
+    recheck?: ApprovalRecheckDict | ApprovalRecheckModelDoc;
     req: string;
     reqName?: string;
     rev: number;
+    /**
+     * 신청 시점 검수 기준 판(‘검수 기준: 신청 시점 vA · 현재 vB’ — BH-approvals-081 · 086). 모델 문서 = 제출 사본의 판(model.snapshots.check_ver — check.rulesVer와 같은 값, 0009 이전 문서는 null). 사전 문서는 신청 시점 판을 저장하는 자리가 아직 없어 이 칸을 싣지 않는다(화면 ‘신청 시점 기록 없음’ — 검수 기준 저장 표는 P4, 그때 채운다). 선택 칸(T-P2-G6F15)
+     */
+    rulesVerAtSubmit?: number | null;
     /**
      * 모델 문서: 제출 사본 해시 — sha256: 접두 꼴(API 꼴, DB는 64자). R2-15 d.hash · 결재함 · DDL · 산출물이 같은 값
      */
@@ -141,6 +206,10 @@ export type ApprovalDetail = {
      * 모델 문서: 신청 버전(appr.documents.model_ver). 사전 문서에는 이 칸부터 diffCount까지 없다
      */
     ver?: number;
+    /**
+     * 사전 문서: 신청 시점 경고(BH-dictionary-197 — 경고가 있던 항목만, 없으면 빈 배열). 모델 문서에는 없다. 선택 칸(T-P2-G6F15)
+     */
+    warnAtSubmit?: Array<ApprovalWarnAtSubmit>;
     why: string;
 };
 
@@ -166,9 +235,9 @@ export type ApprovalExItem = {
 
 export type ApprovalHistoryEntry = {
     /**
-     * 이력 act. submit = 신청, approve · reject · reject_items · withdraw · recheck_fail = 사용자 요청 행위(전이표). 서버가 남기는 이력(요청 act로는 받지 않음 — T-P2-605a): attach_final = 자기 승인으로 최종 단계를 붙임 — 그 자기 승인 승인과 같은 트랜잭션, step da · who = 승인자 · why = 자기 승인한 문서는 최종 승인을 거칩니다(R-02) · label 자기 승인 — 최종 승인 단계 추가(F-438). biz_unassigned = 업무 검토 단계로 넘어갔는데 결재할 수 있는 할당자(approversFor biz)가 0명 — 그 전이와 같은 트랜잭션, step biz · who = 그 전이를 만든 승인자 · label 업무 검토 담당자 없음 — 할당 필요(FB-7).
+     * 이력 act. submit = 신청, approve · reject · reject_items · withdraw · recheck_fail = 사용자 요청 행위(전이표). 서버가 남기는 이력(요청 act로는 받지 않음 — T-P2-605a): attach_final = 자기 승인으로 최종 단계를 붙임 — 그 자기 승인 승인과 같은 트랜잭션, step da · who = 승인자 · why = 자기 승인한 문서는 최종 승인을 거칩니다(R-02) · label 자기 승인 — 최종 승인 단계 추가(F-438). biz_unassigned = 업무 검토 단계로 넘어갔는데 결재할 수 있는 할당자(approversFor biz)가 0명 — 그 전이와 같은 트랜잭션, step biz · who = 그 전이를 만든 승인자 · label 업무 검토 담당자 없음 — 할당 필요(FB-7). final_unassigned = 최종 승인 단계로 넘어갔는데 결재할 수 있는 사람(approversFor final)이 0명 — 그 전이를 만든 승인과 같은 트랜잭션, step final · who = 그 승인자 · label 최종 승인 담당자 없음 — 담당 지정 필요(목업 approvals.html 917줄, BH-approvals-118 · T-P2-G6F15). comment = 의견(POST /approvals/{id}/comments — 결재에 영향 없음: 단계 · 상태 · rev를 바꾸지 않는다. step = 그때 문서 단계 · who = 쓴 사람 · why = 의견 글 · label 의견, 목업 699 · 731줄, BH-approvals-090). act comment 행은 상세 · 목록의 결재 참여(열람) 판정과 ‘처리함’ 목록에서 세지 않는다 — 참여로 세는 행은 @neodb/domain APPR_PART_ACTS(approve · reject · reject_items · withdraw · recheck_fail)뿐이다(신청 submit · 서버 이력 attach_final · biz_unassigned · final_unassigned도 세지 않는다). 서버는 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)에 넣는 이력(ApprovalDoc.hist)과 목록 SQL의 ‘이미 처리한 사람’ 조건을 이 묶음의 행으로만 만든다(목업: 의견은 d.comments에 따로 두고 열람 판정은 d.hist만 본다 — approvals.html 699 · 773줄, app.js 1679줄).
      */
-    act: 'submit' | 'approve' | 'reject' | 'reject_items' | 'withdraw' | 'recheck_fail' | 'attach_final' | 'biz_unassigned';
+    act: 'submit' | 'approve' | 'reject' | 'reject_items' | 'withdraw' | 'recheck_fail' | 'attach_final' | 'biz_unassigned' | 'final_unassigned' | 'comment';
     at: string;
     /**
      * 대리 처리면 원 담당자
@@ -179,7 +248,7 @@ export type ApprovalHistoryEntry = {
      */
     items: Array<string>;
     /**
-     * 이력 문구(apprActLabel — 예 DA 승인)
+     * 이력 문구(@neodb/domain apprActLabel — 예 DA 승인 · 재검사 실패. 승인 취소(목업 approvals.html 898줄, BH-approvals-115) · 의견)
      */
     label: string;
     /**
@@ -190,6 +259,32 @@ export type ApprovalHistoryEntry = {
     who: string;
     whoName?: string;
     why: string;
+};
+
+/**
+ * 사전 문서 ‘영향’ 탭의 항목 한 줄(목업 approvals.html 481 ~ 497줄 impactOf · 499 ~ 510줄 impact) — 읽을 때의 사전 · 작업 모델 기준 계산값(저장하지 않는다)
+ */
+export type ApprovalImpactItem = {
+    /**
+     * 이 항목에 기대는 사전 항목 이름 — 단어 = 이 단어를 쓰는 용어 · 엔터티 용어, 도메인 = 이 도메인을 쓰는 용어, 그 밖은 빈 배열. 같은 신청 안의 항목이면 이름 뒤에 ‘ (이 신청)’을 붙인다(목업 487 ~ 489줄). 화면은 6개까지 보이고 ‘외 n건’
+     */
+    deps: Array<string>;
+    /**
+     * 새로 추가하는 항목(지금 사전에 없음) — ‘신규 — 사용하는 모델 컬럼 0곳’
+     */
+    isNew: boolean;
+    /**
+     * 문서 안 항목 키(ApprovalItem.key)
+     */
+    key: string;
+    /**
+     * 이 항목을 쓰는 모델 컬럼 수(‘사용하는 모델 컬럼 n곳’) — 호출자가 볼 수 있는 영역(시스템)의 컬럼만 센다. 조회 범위 밖 영역의 컬럼은 세지 않는다(설계 §13.2 — 집계에도 열람 필터: 수만으로도 범위 밖 모델의 존재 · 크기가 드러나므로). 그래서 사람마다 값이 다를 수 있다. 신규 항목은 0
+     */
+    use: number;
+    /**
+     * 주의 문구(화면은 받은 글을 그대로 보인다 — 목업 490 ~ 494줄): ‘허용 값이 바뀜 — 기존 데이터 위반 가능. 반영 전 운영 데이터 점검 필요’ · ‘이름·약어·규격이 바뀜 — 사용처 다시 판정 필요’ · ‘{사용 중지|삭제} 대상인데 아직 쓰는 곳이 있음’ · 용어 삭제의 연결 끊김 안내(FB-4) 문구에 들어가는 건수도 use와 같은 규칙이다(설계 §13.2 — 집계에도 열람 필터, TPG6F15-02): 용어 · 엔터티 용어 삭제의 ‘삭제되면 작업본 {n}곳 · 결재 중 {n}건 · 확정본 {n}버전 — 작업본은 표준 연결 끊김(재검토)으로 바뀌고 확정본은 그대로(FB-4)’(목업 approvals.html 494줄 · app.js 685 ~ 689줄 termImpact)에서 작업본 = 호출자가 볼 수 있는 영역(시스템)의 컬럼만, 결재 중 = 호출자가 볼 수 있는(@neodb/rules canUserSeeDoc) 모델 문서만, 확정본 = 호출자가 볼 수 있는 영역의 버전만 센다 — 범위 밖 영역 · 문서는 세지 않는다. ‘아직 쓰는 곳이 있음’ · ‘사용처 다시 판정 필요’ 경고를 낼지도 이 걸러진 수(use · deps)로 정한다(범위 밖에만 쓰는 곳이 있으면 경고를 내지 않는다 — 경고 유무로 범위 밖 사용이 드러나지 않게).
+     */
+    warn: Array<string>;
 };
 
 export type ApprovalItem = {
@@ -256,15 +351,31 @@ export type ApprovalLinkedReq = {
 };
 
 /**
- * 신청 시점 모델 검증(R2-10 · approvals.html 463 ~ 467줄 d.check) — rulesVer = 그 신청 사본의 검수 기준 판(model.snapshots.check_ver)
+ * 신청 시점 모델 검증(R2-10 · approvals.html 463 ~ 467줄 d.check) — rulesVer = 그 신청 사본의 검수 기준 판(model.snapshots.check_ver). 묶음별 수(T-P2-G6F18 · BH-model-535 — model.html 1524줄 check = modelCheck(copy)를 grp마다 { block, warn }): struct(구조) · std(표준) · name(이름 · 설명) · sync(논리 · 물리 동기화) — 이름은 @neodb/domain MODEL_CHECK_GROUPS(rules modelCheck items의 grp). 선택 칸 — 넷 다 있거나(새 기록) 넷 다 없다(옛 기록 — 화면은 묶음 표시 없이 전체 수만). 있으면 묶음 합 = block · warn(domain parseApprovalModelSubmitMeta가 어긋난 기록을 ‘기록 없음’으로 버린다)
  */
 export type ApprovalModelCheckAt = {
     block: number;
+    name?: ApprovalModelCheckCount;
     rulesVer: number;
+    std?: ApprovalModelCheckCount;
+    struct?: ApprovalModelCheckCount;
+    sync?: ApprovalModelCheckCount;
+    warn: number;
+};
+
+/**
+ * 묶음 하나의 신청 시점 수 — 막음 · 경고
+ */
+export type ApprovalModelCheckCount = {
+    block: number;
     warn: number;
 };
 
 export type ApprovalPage = {
+    /**
+     * 호출자가 작성자(who)인 결재 이력 행이 하나라도 있는지 — 빈 대기함 문구 갈래: true면 ‘처리할 결재를 모두 마쳤습니다’ + ‘내 신청 보기’, 아니면 ‘지금 처리할 결재가 없습니다’(목업 approvals.html 273줄 d.hist.some(h => h.who === ME.name), BH-approvals-027). 세는 act = @neodb/domain APPR_PART_ACTS: approve · reject · reject_items · withdraw · recheck_fail(목업이 d.hist에 쌓는 행 — 895 ~ 899 · 945줄). 세지 않는다: submit · comment(서버가 이력 표에 함께 저장하지만 목업 d.hist의 처리 행이 아니다) · 서버 이력(attach_final · biz_unassigned · final_unassigned). 대리 처리는 실제 처리한 사람(who) 기준. 쪽 · 필터 · box와 상관없이 같은 값(TPG6F15-07). 선택 칸(T-P2-G6F15)
+     */
+    handledAny?: boolean;
     items: Array<ApprovalSummary>;
     nextCursor: string | null;
 };
@@ -290,6 +401,119 @@ export type ApprovalPolicyUpdate = {
     finalDict: boolean;
     selfAppr: boolean;
     why: string;
+};
+
+export type ApprovalRecheckCount = {
+    block: number;
+    warn: number;
+};
+
+/**
+ * 사전 문서의 조회 재검사 — 항목별 문제(신청 순서, 항목별 반려된 항목 제외)
+ */
+export type ApprovalRecheckDict = {
+    /**
+     * 사전 문서: 항목별 문제(신청 순서)
+     */
+    items: Array<ApprovalRecheckItem>;
+    /**
+     * 이 조회 재검사에 쓴 오늘의 검수 기준 판(‘현재 vB’ — 목업 approvals.html 464 · 472줄)
+     */
+    rulesVer: number;
+};
+
+/**
+ * 사전 문서 재검사 — 항목 하나의 문제 전부(막음 · 경고). 문제가 없으면 빈 배열(‘통과’). 항목별 반려된 항목은 싣지 않는다(목업 checkDictDoc — 반려 항목은 건너뜀) 문제 문구가 다른 진행 중 신청을 가리킬 때(같은 이름을 먼저 올린 신청 — rules checkItem ‘{신청번호}에서 같은 이름을 신청 중’)는 그 다른 문서에 호출자 기준 열람 판정(@neodb/rules canUserSeeDoc과 같은 판정)을 적용한다: 볼 수 있으면 번호 있는 문구, 볼 수 없으면 신청번호를 싣지 않는다 — 번호 없는 문구 ‘같은 이름으로 다른 신청이 진행 중입니다’(검사 문맥 GET /dictionary/check-context의 볼 수 없는 문서 규칙과 같다 — 설계 §13.2, TPG6F15-03). 막음 여부(lvl)는 번호를 가려도 그대로다. 그래서 같은 문서라도 읽는 사람에 따라 문구가 다를 수 있다.
+ */
+export type ApprovalRecheckItem = {
+    /**
+     * 문서 안 항목 키(ApprovalItem.key)
+     */
+    key: string;
+    problems: Array<ApprovalCheckProblem>;
+};
+
+/**
+ * 모델 문서 재검사 — 제출 사본(지금 작업 중인 모델이 아님)을 오늘 검수 기준으로 rules modelCheck에 넣은 결과(@neodb/domain ModelCheckBlockedDetail에 묶음별 수를 더한 모양). 제출 사본에 없는 지운 항목은 보지 않는다(BH-approvals-165). 목업 approvals.html 462 ~ 468줄 ‘제출 모델 재검사’ 열
+ */
+export type ApprovalRecheckModel = {
+    /**
+     * 막음 수(0이면 ‘통과’)
+     */
+    block: number;
+    /**
+     * 묶음별 막음 · 경고 수(목업 547줄 MC_GRP — 구조 · 표준 · 정의 · 논리 · 물리 동기화 ‘막음’ 행). 키 = @neodb/domain MODEL_CHECK_GROUPS
+     */
+    groups: {
+        name: ApprovalRecheckCount;
+        std: ApprovalRecheckCount;
+        struct: ApprovalRecheckCount;
+        sync: ApprovalRecheckCount;
+    };
+    /**
+     * 문제 줄(선택 — 서버가 줄 수를 줄이거나 뺄 수 있다. 수는 block · warn · groups가 기준)
+     */
+    rows?: Array<ApprovalRecheckModelRow>;
+    /**
+     * 표준 판정(std 묶음)을 했는가 — false면 std 항목 0건(공용 판정 없음 — 화면 ‘미준수 (조합 가능·미등록)’ 갈래)
+     */
+    stdJudged?: boolean;
+    /**
+     * 동기화 묶음 기준 — none이면 sync 항목을 만들지 않았다
+     */
+    syncBasis?: 'phys' | 'none';
+    /**
+     * 경고 수(0이면 ‘없음’)
+     */
+    warn: number;
+};
+
+/**
+ * 모델 문서의 조회 재검사 — 제출 사본을 오늘 검수 기준 판으로 다시 검사한 막음 · 경고 수
+ */
+export type ApprovalRecheckModelDoc = {
+    model: ApprovalRecheckModel;
+    /**
+     * 이 조회 재검사에 쓴 오늘의 검수 기준 판(‘현재 vB’ — 목업 approvals.html 464 · 472줄)
+     */
+    rulesVer: number;
+};
+
+/**
+ * @neodb/domain ModelCheckItem — rules modelCheck 결과 한 줄(목업 modelCheck item)
+ */
+export type ApprovalRecheckModelRow = {
+    /**
+     * 속성 이름
+     */
+    a: string | null;
+    /**
+     * 속성 id
+     */
+    ai: string | null;
+    code: string;
+    /**
+     * 엔터티 id
+     */
+    e: string | null;
+    /**
+     * 엔터티 이름
+     */
+    en: string | null;
+    /**
+     * 묶음 — 표준 · 정의(이름) · 구조 · 논리/물리 동기화
+     */
+    grp: 'std' | 'name' | 'struct' | 'sync';
+    lvl: 'block' | 'warn';
+    msg: string;
+    /**
+     * 관계 항목: 관계 id
+     */
+    rel?: string;
+    /**
+     * sync 항목: 미동기화 키
+     */
+    sync?: string;
 };
 
 export type ApprovalRejectBody = {
@@ -321,12 +545,34 @@ export type ApprovalSummary = {
      * 지금 단계를 내가 처리할 수 있음(canUserAct)
      */
     myTurn: boolean;
+    /**
+     * 건수(목록 ‘건수’ 열 — 목업 approvals.html 272줄 d.n, BH-approvals-023). 사전 문서 = 신청 항목 수(항목별 반려 포함). 모델 문서 = 제출 모델의 엔터티 수(목업 model.html 1524줄 n: E.length — 제출 사본에서 센다, 지운 엔터티 제외. 제출 사본이 없는 옛 문서는 0). 변경 수는 diffCount를 쓴다(TPG6F15-06). 선택 칸(T-P2-G6F15)
+     */
+    n?: number;
     req: string;
     reqName?: string;
     rev: number;
     step: ApprovalStep;
     title: string;
     type: ApprovalDocType;
+};
+
+/**
+ * 신청 시점 경고 한 항목(목업 dictionary.html createDoc warnAtSubmit [{ name, problems }], BH-dictionary-197) — 막음 없이 통과한 항목의 경고 문구. 신청 때 문서에 굳힌 기록이라 반려된 항목도 그대로 남는다
+ */
+export type ApprovalWarnAtSubmit = {
+    /**
+     * 문서 안 항목 키(ApprovalItem.key)
+     */
+    key: string;
+    /**
+     * 항목 이름(신청 때 값)
+     */
+    name: string;
+    /**
+     * 경고 문구
+     */
+    problems: Array<string>;
 };
 
 export type ApprovalWithdrawBody = {
@@ -340,13 +586,37 @@ export type Area = {
     description: string;
     id: string;
     name: string;
+    /**
+     * 선택 칸(T-P2-G6F18 · F-728 · BH-system-014) — areasCreate 201 응답에만 싣는다(다른 응답은 칸 없음). true = 만든 시점에 이 시스템을 편집할 수 있는 활성 계정(stopped 아님 · 기한 안 · rules canUser(model.edit, { system }))이 하나도 없다 — 목업 system.html 141줄 ma-go: 영역은 만들고 토스트 ‘<시스템>을 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다’. 받는 사람은 area.create를 가진 호출자(DA · Admin)뿐이라 수 · 이름을 드러내지 않고 있음/없음 한 비트만 준다(시스템 응답 editorCount를 두지 않은 이유 — 열람 역할 전체에 편집 가능 계정 수가 보이고 만든 뒤 바뀌는 값이라 낡는다)
+     */
+    noEditor?: boolean;
     off: boolean;
     /**
      * 담당 사용자 id
      */
     owner: string | null;
+    /**
+     * 담당(owner) 이름 — 담당이 없거나 계정을 찾을 수 없으면 null(화면 ‘—’). 목업 areaOwnerName
+     */
+    ownerName: string | null;
     rev: number;
+    /**
+     * 선택 칸(T-P2-G6F18 · BH-system-076) — 이 영역의 진행 중 확정 신청 문서 id(결재 신청번호 — ApprovalSummary.id와 같은 모양, 결재 화면 링크 approvals.html?doc=). 목업 system.html 146줄: 상태 배지 ‘검토 중(단계)’ 아래 문서 번호(L.state === review일 때 L.doc.id). version.state가 review일 때만, 그리고 호출자가 그 결재 문서를 볼 수 있을 때만(@neodb/rules canUserSeeDoc — 결재 중 = 신청자 · 결재선) 싣는다. 못 보거나 결재 중이 아니면 칸 없음(null 아님) — 숨겨진 결재의 번호를 드러내지 않는다(reviewStep · submittedAt은 지금처럼 그대로)
+     */
+    reviewDocId?: string;
+    /**
+     * 결재 중(version.state review)일 때 결재 문서의 지금 단계, 아니면 null
+     */
+    reviewStep: WorkReviewStep | null;
+    /**
+     * 결재 중 · 확정 버전의 신청 시각(결재 문서 — 목업 L.doc.date · 자동 완료일 docDay), 작업 버전이면 null
+     */
+    submittedAt: string | null;
     systemCode: string;
+    /**
+     * 호출자가 열람할 수 있는 모델 기준의 살아 있는 엔터티 수 — 참조(ref) · 지운 것 제외(목업 system.html 115 sizeOf → app.js 1686 areaView). 작업 버전 · 확정본은 그 버전, 결재 중은 제출 사본을 볼 수 있는 사용자(신청자 · 결재선 — @neodb/rules canUserSeeDoc)에게만 제출 사본 기준이고 그 밖의 사용자에게는 마지막 확정본 기준(확정본이 없으면 0) — 설계 §13.2: 목록 · 집계에도 같은 열람 필터. 0이면 빈 영역(기록 없음 + 0 = 작업 전)
+     */
+    tables: number;
     version: ModelVersion;
 };
 
@@ -674,6 +944,9 @@ export type CreateUserRequest = {
  */
 export type Dbms = 'Oracle' | 'Tibero' | 'PostgreSQL' | 'MySQL';
 
+/**
+ * DDL 기준(T-P2-G6F18 · BH-ddl-027). 스키마 이름: 사본 기준(review · ended · confirmed — ?snap=)이면 제출 당시 스키마 = 그 사본의 model.snapshots.schema_name(0019 — 목업 model.html 1524줄 sysAt.schema), null(0019 이전 사본)이면 지금 시스템 스키마(catalog.systems.schema_name). 작업본(work)은 늘 지금 시스템 스키마
+ */
 export type DdlBasis = {
     /**
      * 결재 문서 id — review = 그 제출 사본의 진행 중 문서, ended = 반려 · 회수 문서, confirmed = 이 사본을 가리키는 완료 문서 중 호출자가 열람할 수 있는 문서 중 가장 최근(at · id 내림차순, F-449). 호출자가 그 결재 문서를 열람할 수 있을 때만 채우고, 아니면 null(확정본은 문서를 못 봐도 그대로 허용). 결재 문서 없는 시드 확정본 · 작업본도 null
@@ -864,6 +1137,174 @@ export type DictChangePage = {
 };
 
 /**
+ * @neodb/domain CheckClass
+ */
+export type DictCheckClass = {
+    active: boolean;
+    /**
+     * 연결 형식단어
+     */
+    fw: string;
+    /**
+     * 도메인 그룹 id
+     */
+    group: string;
+    name: string;
+};
+
+/**
+ * @neodb/rules CheckCtxInput에서 batch · self를 뺀 모양 — 화면이 batch(같이 작성 중인 다른 행) · self(변경 대상 항목 ID)를 채워 checkItem(it, ctx)에 넣는다
+ */
+export type DictCheckContext = {
+    /**
+     * 도메인분류 전부(사용 중지 포함 — active로 구별)
+     */
+    classes: Array<DictCheckClass>;
+    /**
+     * 사전 항목 — 단어 전부 · 도메인 전부, 반영된(ver > 0) 항목만(사용 · 미사용 · 삭제 보관 모두 — status로 구별). 용어 · 엔터티 용어 · 코드는 넣지 않는다(같은 이름 판정은 POST /dictionary/check · 서버 재검사)
+     */
+    dict: Array<DictCheckDictEntry>;
+    /**
+     * 도메인 그룹 전부
+     */
+    groups: Array<DictCheckGroup>;
+    linePreview?: DictLinePreview;
+    /**
+     * 결재 진행 중(da · biz · final) 사전 문서의 반려되지 않은 추가 항목 — 모든 종류(단어만으로 줄이지 않는다). 볼 수 없는 문서는 doc null + 항목은 kind · name · abbr만. 화면은 항목마다 openForKind(open, kind)로 같은 종류만 골라 checkItem에 넘긴다
+     */
+    open: Array<DictCheckOpenItem>;
+    policy: DictCheckPolicy;
+    /**
+     * 시스템 코드 → 이름(전용 타입 · 코드 적용 범위 문구). system 쿼리가 있으면 그 시스템만, 없으면 빈 객체
+     */
+    sysName: {
+        [key: string]: string;
+    };
+    /**
+     * 데이터 타입(축약명) — 공통 + system 쿼리로 준 시스템의 전용 타입. system이 없으면 공통만
+     */
+    types: Array<DictCheckType>;
+};
+
+/**
+ * @neodb/domain CheckItem(결재 중 항목의 신청 값) — 서버 내부 칸(scopeRaw · chg)은 싣지 않는다
+ */
+export type DictCheckCtxItem = {
+    abbr?: string;
+    cls?: string;
+    codeScope?: 'common' | 'system';
+    desc?: string;
+    /**
+     * 도메인: 도메인 그룹 이름
+     */
+    dg?: string;
+    /**
+     * 용어 · 코드: 도메인 이름
+     */
+    dom?: string;
+    eng?: string;
+    forbid?: Array<string>;
+    /**
+     * 도메인분류: 연결 형식단어
+     */
+    fw?: string;
+    /**
+     * 도메인분류: 도메인 그룹 id
+     */
+    group?: string;
+    id?: string;
+    isFormat?: boolean;
+    /**
+     * 문서 안 항목 키
+     */
+    key?: string;
+    kind: DictCheckKind;
+    name: string;
+    op?: 'add' | 'change' | 'retire' | 'delete';
+    /**
+     * 도메인: 적용 시스템 코드(비우면 공통)
+     */
+    scope?: string;
+    syn?: Array<string>;
+    /**
+     * 코드: 대상 시스템
+     */
+    sys?: string;
+    vals?: Array<{
+        nm: string;
+        v: string;
+    }>;
+};
+
+/**
+ * @neodb/domain CheckDictEntry
+ */
+export type DictCheckDictEntry = {
+    abbr: string;
+    /**
+     * 단어: 연결 도메인분류 이름
+     */
+    cls?: string;
+    /**
+     * 단어: 금칙어
+     */
+    forbid?: Array<string>;
+    id: string;
+    /**
+     * 단어: 형식단어
+     */
+    isFormat?: boolean;
+    kind: DictKind;
+    name: string;
+    /**
+     * archived = 삭제 보관(같은 이름 · 약어 판정에서 빠진다)
+     */
+    status: 'active' | 'retired' | 'archived';
+    /**
+     * 단어: 이음동의어
+     */
+    syn?: Array<string>;
+    /**
+     * 항목 버전 — 반영된 항목만 내려주므로 1 이상
+     */
+    ver: number;
+};
+
+/**
+ * @neodb/domain CheckGroup
+ */
+export type DictCheckGroup = {
+    active: boolean;
+    id: string;
+    name: string;
+};
+
+/**
+ * 볼 수 없는 문서의 항목 — 판정에 필요한 칸만(허용 목록), 종류별 두 모양: 신규 단어 = kind · name · abbr, 단어가 아닌 종류 = kind · name만(abbr 금지 — 열람할 수 없는 신청의 영문 코드명 · 약어를 드러내지 않는다). 설계 §13.2: 결재 중 문서의 내용은 신청자 · 결재선만 본다. 근거 — packages/rules/src/dict-check.ts 이름 충돌(checkItem: 같은 이름 · 같은 종류 — kind · name) · 분해(decomposeName: 결재 중 신규 단어 — kind · name · abbr). 그 밖의 칸(항목 키 · 신청 설명 · 영문명 · 도메인 · 코드값과 의미 · 적용 범위 · 대상 시스템 · 서버 내부 칸 scopeRaw · chg)은 싣지 않는다. open은 추가 항목뿐이라 op도 싣지 않는다(없으면 추가로 본다)
+ */
+export type DictCheckHiddenItem = DictCheckHiddenWord | DictCheckHiddenOther;
+
+/**
+ * 볼 수 없는 문서의 단어가 아닌 항목(도메인 · 용어 · 엔터티 용어 · 코드 · 도메인분류) — kind · name만(이름 충돌 판정). abbr를 포함해 다른 칸은 싣지 않는다
+ */
+export type DictCheckHiddenOther = {
+    kind: 'domain' | 'term' | 'entity-term' | 'code' | 'class';
+    name: string;
+};
+
+/**
+ * 볼 수 없는 문서의 신규 단어 — kind · name · abbr만(분해: decomposeName이 결재 중 신규 단어의 이름 · 약어를 쓴다)
+ */
+export type DictCheckHiddenWord = {
+    /**
+     * 신규 단어의 약어 — 분해 결과의 약어 조합에 쓴다
+     */
+    abbr?: string;
+    kind: 'word';
+    name: string;
+};
+
+/**
  * @neodb/domain CheckItem — 변경 항목은 바뀐 뒤 값을 싣는다
  */
 export type DictCheckItem = {
@@ -934,6 +1375,93 @@ export type DictCheckItem = {
 export type DictCheckKind = 'word' | 'domain' | 'term' | 'entity-term' | 'code' | 'class';
 
 /**
+ * 볼 수 없는 문서의 결재 중 항목 — doc null(겹침 판정은 그대로, 문구는 번호 없이 ‘같은 이름으로 다른 신청이 진행 중입니다’), item은 허용 목록 칸만
+ */
+export type DictCheckOpenHidden = {
+    /**
+     * 볼 수 없는 문서 — 신청번호를 싣지 않는다
+     */
+    doc: null;
+    item: DictCheckHiddenItem;
+};
+
+/**
+ * @neodb/domain CheckOpenItem — 검사하는 사람이 그 문서를 볼 수 있는지(@neodb/rules canUserSeeDoc)에 따라 두 모양. 신청자 · 단계 등 문서의 다른 정보는 어느 쪽에도 넣지 않는다
+ */
+export type DictCheckOpenItem = DictCheckOpenVisible | DictCheckOpenHidden;
+
+/**
+ * 볼 수 있는 문서의 결재 중 항목 — doc = 신청번호, item = 신청 값
+ */
+export type DictCheckOpenVisible = {
+    /**
+     * 신청번호
+     */
+    doc: string;
+    item: DictCheckCtxItem;
+};
+
+/**
+ * @neodb/domain CheckPolicy — 검수 기준 저장 표(P4) 전까지 defaultCheckPolicy()
+ */
+export type DictCheckPolicy = {
+    dbms: 'oracle' | 'postgresql';
+    fields: {
+        code: {
+            abbr: DictFieldRule;
+            name: DictFieldRule;
+            value: DictFieldRule;
+            valueName: DictFieldRule;
+        };
+        domain: {
+            desc: DictFieldRule;
+            name: DictFieldRule;
+        };
+        term: {
+            abbr: DictFieldRule;
+            desc: DictFieldRule;
+            name: DictFieldRule;
+        };
+        word: {
+            abbr: DictFieldRule;
+            desc: DictFieldRule;
+            eng: DictFieldRule;
+            name: DictFieldRule;
+        };
+    };
+    model: {
+        attr?: {
+            name: DictFieldRule;
+            phys: DictFieldRule;
+        };
+        entity?: {
+            name: DictFieldRule;
+            phys: DictFieldRule;
+        };
+        entitySuffix: Array<{
+            a: string;
+            w: string;
+        }>;
+        entitySuffixLvl: DictRuleLevel;
+    };
+    modelInput?: {
+        defEmpty: 'block' | 'warn';
+        defShort: 'block' | 'warn' | 'off';
+        minLen: number;
+    };
+    naming: {
+        composeLvl: DictRuleLevel;
+        endsWithFormatWordLvl: DictRuleLevel;
+        sep: string;
+        splitSuspectLvl: DictRuleLevel;
+    };
+    /**
+     * 검수 기준 판(문구 ‘(검수 기준 vN)’)
+     */
+    ver: number;
+};
+
+/**
  * @neodb/domain CheckProblem — 목업 checkItem 출력과 같은 모양
  */
 export type DictCheckProblem = {
@@ -984,6 +1512,32 @@ export type DictCheckResult = {
     }>;
 };
 
+/**
+ * @neodb/domain CheckType
+ */
+export type DictCheckType = {
+    /**
+     * 축약명(대문자 1 ~ 3자)
+     */
+    ab: string;
+    /**
+     * false = 사용 중지
+     */
+    active: boolean;
+    /**
+     * 길이 인자 — n 길이 · p,s 정밀도 · 소수점 · f 초 아래 자릿수 · '' 없음
+     */
+    arg: '' | 'n' | 'p,s' | 'f';
+    /**
+     * 타입 이름
+     */
+    n: string;
+    /**
+     * '공통' 또는 전용 시스템 코드
+     */
+    scope: string;
+};
+
 export type DictCodeFields = {
     codeType: string;
     /**
@@ -994,8 +1548,14 @@ export type DictCodeFields = {
      * 원본이 코드값 일부만 실음
      */
     partial: boolean;
+    /**
+     * 적용 범위(BH-dictionary-105 코드 ‘적용 범위’) — common = 기관 공통 · system = 시스템 전용(dict.codes.scope)
+     */
     scope: 'common' | 'system';
     structure: 'flat' | 'tree';
+    /**
+     * 대상 시스템 코드(BH-dictionary-105 코드 ‘대상 시스템’ — scope = system이면 값, common이면 null — dict.codes.target_system)
+     */
     targetSystem: string | null;
     values: Array<DictCodeValue>;
 };
@@ -1033,6 +1593,26 @@ export type DictDomainFields = {
      */
     storeFmt: string;
     unit: string;
+};
+
+/**
+ * @neodb/domain FieldRule
+ */
+export type DictFieldRule = {
+    /**
+     * 허용 글자 종류 — null = 제한 없음
+     */
+    chars: Array<'hangul' | 'upper' | 'lower' | 'digit' | 'space'> | null;
+    lvl: DictRuleLevel;
+    max: number | null;
+    min: number | null;
+    noDoubleSep: boolean;
+    noLeadDigit: boolean;
+    noReserved: boolean;
+    /**
+     * 허용 특수문자 — 'all' = 전체
+     */
+    special: Array<string> | 'all';
 };
 
 export type DictItemDetail = {
@@ -1090,11 +1670,13 @@ export type DictItemDetail = {
     term: DictTermFields | null;
     updatedAt: string;
     /**
-     * 사용처 — 지금 빈 배열. P2 ④ 모델 속성 색인(attr_idx) 작업이 채운다
+     * 호출자가 볼 수 있는 사용처 전체 수(usages는 50건까지 — 넘으면 이 수로 ‘외 n건’). 조회 범위 밖 시스템은 세지 않는다. 검색 항목의 use와 같은 규칙. 선택 칸(T-P2-G6F15 수정 1)
      */
-    usages: Array<{
-        [key: string]: unknown;
-    }>;
+    usageTotal?: number;
+    /**
+     * 사용처 — 이 항목을 쓰는 모델 속성 · 엔터티(위치 순: 시스템 · 영역 · 엔터티 · 이름). 영역마다 가장 새 버전만(작업본이 있으면 작업본) · 지운 영역 제외 · 조회 범위(model.view) 밖 시스템의 행은 목록 · 건수에서 뺀다(존재가 드러나지 않게 — 설계 §13.2). 상세에는 50건까지 싣고 볼 수 있는 전체 수는 usageTotal. 쓰는 곳이 없으면 빈 배열(‘저장된 작업 모델에서 쓰지 않습니다(안 씀)’ — 목업 dictionary.html 350줄, BH-dictionary-058 · FB-5). 채움 = T-P2-G6F11
+     */
+    usages: Array<DictUsage>;
     /**
      * 항목 버전 — 수정 신청 · 예약의 기대 버전(§13.4)
      */
@@ -1125,6 +1707,24 @@ export type DictItemRef = {
  */
 export type DictKind = 'word' | 'domain' | 'term' | 'entity-term' | 'code';
 
+/**
+ * 결재선 미리보기(신청 패널 — 목업 dictionary.html 481줄, BH-dictionary-191 · MD-20 · MD-41) — 수 · 여부만, 사람 이름 · 계정은 싣지 않는다. 화면 문구: ‘DA 승인 · 필수 · 템플릿 · DA 역할 {da}명 중 먼저 처리’, final이 true일 때만 ‘최종 승인 (기관 담당자) · 기관 설정 사용 중 · 기관 담당자 역할 {finalN}명’. 읽는 때의 값이다 — 실제 결재선은 신청할 때 서버가 @neodb/rules lineFor로 다시 정한다(자기 승인이면 최종 단계가 붙을 수 있다). 선택 칸(T-P2-G6F15)
+ */
+export type DictLinePreview = {
+    /**
+     * 사전 신청 DA 단계를 처리할 수 있는 사람 수(appr.da — 쓸 수 있는 계정만)
+     */
+    da: number;
+    /**
+     * 사전 신청 최종 승인 단계 사용(기관 결재 정책 finalDict)
+     */
+    final: boolean;
+    /**
+     * 최종 승인을 처리할 수 있는 사람 수(appr.final — 쓸 수 있는 계정만). final이 false면 0
+     */
+    finalN: number;
+};
+
 export type DictRelationList = {
     /**
      * 한 쪽(limit건) — 빈 검색은 이름순, 검색어가 있으면 순위순(D-032)
@@ -1146,7 +1746,7 @@ export type DictRelations = {
 export type DictRequestItem = {
     abbr?: string;
     /**
-     * 신청 값(영문명 · 설명 · 이음동의어 · 금칙어 · 타입 등 — 신청 검사가 본다)
+     * 신청 값(영문명 · 설명 · 이음동의어 · 금칙어 · 타입 등 — 신청 검사가 본다) 적용 범위(BH-dictionary-105): 코드(kind = code)만 scope(common | system) · targetSystem(시스템 코드 — system이면 필수, common이면 null)을 싣는다 — dict.codes.scope · target_system에 반영된다. 단어 · 용어 · 엔터티 용어 · 도메인은 적용 범위 저장 칸이 없어 실어도 반영되지 않는다(설계 30 Q3 ‘항목별 적용 범위’ — 설계 확인 필요, T-P2-G6F15).
      */
     after?: {
         [key: string]: unknown;
@@ -1180,6 +1780,11 @@ export type DictRequestItem = {
     parts?: Array<string>;
 };
 
+/**
+ * 규칙 등급 — off는 아무 말도 하지 않는다
+ */
+export type DictRuleLevel = 'block' | 'warn' | 'off';
+
 export type DictSearchItem = {
     abbr: string;
     description: string;
@@ -1187,11 +1792,43 @@ export type DictSearchItem = {
      * 용어 · 코드의 도메인 이름(그 밖은 null)
      */
     domainName: string | null;
+    /**
+     * 검색어가 이 항목의 금칙어와 일치하면 그 금칙어, 아니면 null(검색어 없음 포함) — 화면 문구 ‘‘{금칙어}’ 대신 이 표준을 쓰세요’(빨간 글씨), 일치한 표준은 목록 맨 위(목업 318줄 m.t === 금칙어, BH-dictionary-025 · MD-01). 선택 칸(T-P2-G6F15)
+     */
+    forbidHit?: string | null;
     id: string;
     kind: DictKind;
     name: string;
+    /**
+     * 진행 중 신청(결재 중 문서 · 예약)이 이 항목에 걸려 있는지(‘신청 중’ 보조 글씨 · 체크 칸 흐림 — 목업 276 · 318줄, BH-dictionary-058 · 061). 문서를 볼 수 없어도 여부는 싣는다(같은 항목을 또 신청할 수 없다는 사실은 알려야 하므로 — BE 결정 TP2201b-01과 같음). 선택 칸(T-P2-G6F15)
+     */
+    pending?: boolean;
+    /**
+     * 그 진행 중 신청의 신청번호 — 호출자가 그 문서를 볼 수 있을 때만(@neodb/rules canUserSeeDoc), 볼 수 없거나 진행 중 신청이 없으면 null(신청번호 · 신청자를 드러내지 않는다 — 설계 §13.2). 체크 칸 흐림 이유: 번호가 있으면 ‘{신청번호} 진행 중’, null이면 ‘다른 신청이 진행 중’. 선택 칸(T-P2-G6F15)
+     */
+    pendingDoc?: string | null;
+    /**
+     * 내가 올린 진행 중 신청이 이 항목에 걸려 있는지(‘내 신청’ 배지 — 목업 274 · 318줄 myPend, BH-dictionary-058). 선택 칸(T-P2-G6F15)
+     */
+    pendingMine?: boolean;
+    /**
+     * 적용 범위 — 코드(kind = code)만 싣는다(dict.codes.scope). system이면 ‘{시스템} 전용’ 배지(목업 318줄, BH-dictionary-058). 단어 · 용어 · 엔터티 용어 · 도메인은 적용 범위 저장 칸이 없어 이 칸이 없다(설계 확인 필요). 선택 칸(T-P2-G6F15)
+     */
+    scope?: 'common' | 'system';
     src: DictSrc;
     status: DictStatus;
+    /**
+     * 적용 범위가 system일 때 대상 시스템 코드(dict.codes.target_system) — 코드만, common이면 null. 선택 칸(T-P2-G6F15)
+     */
+    targetSystem?: string | null;
+    /**
+     * 변경일(목록 ‘변경일’ 열 — 목업 dictionary.html 95 · 318줄 it.dt, BH-dictionary-058). 상세 updatedAt과 같은 값. 선택 칸(T-P2-G6F15)
+     */
+    updatedAt?: string;
+    /**
+     * 사용 여부(목록 ‘사용 여부’ 열 — 1 이상이면 ‘사용 중 {n}’ 배지, 0이면 ‘안 씀’ — 목업 318줄 usageOf, FB-5). 이 항목을 쓰는 모델 컬럼 수 — 저장된 작업 모델 기준 계산값이고, 호출자가 볼 수 있는 영역(시스템)의 컬럼만 센다(설계 §13.2 — 조회 범위 밖은 세지 않는다). 상태 칸 status(active = 유효 · retired = 사용 중지 — FB-5 이름)와는 다른 값이다. 선택 칸(T-P2-G6F15)
+     */
+    use?: number;
     /**
      * 항목 버전
      */
@@ -1245,6 +1882,56 @@ export type DictTermFields = {
     allowed: string;
     showFmt: string;
     storeFmt: string;
+};
+
+/**
+ * 사전 항목 사용처 한 줄(목업 app.js usageOf · dictionary.html usageHtml ‘위치 › 엔터티 · 컬럼’ — T-P2-G6F11 dict-usage.ts와 같은 모양). 판정 투영(설계 §13.3)에서 읽는 조회용 값
+ */
+export type DictUsage = {
+    /**
+     * 업무 영역 id
+     */
+    areaId: string;
+    /**
+     * 업무 영역 이름
+     */
+    areaName: string;
+    /**
+     * 엔터티 id
+     */
+    entityId: string;
+    /**
+     * 엔터티 이름(없으면 빈 문자열)
+     */
+    entityName: string;
+    /**
+     * 속성 id(kind = entity면 엔터티 id)
+     */
+    itemId: string;
+    /**
+     * attr = 모델 속성(컬럼) · entity = 엔터티(테이블)
+     */
+    kind: 'attr' | 'entity';
+    /**
+     * 속성 이름(kind = entity면 엔터티 이름)
+     */
+    name: string;
+    /**
+     * 물리명(컬럼명 · 테이블명 — 없으면 빈 문자열)
+     */
+    phys: string;
+    /**
+     * 그 버전의 상태 — edit = 작업본 · review = 결재 중 · confirmed = 확정본(목업 ‘담기 전에 영향(작업본 · 결재 중 · 확정본)’)
+     */
+    state: 'edit' | 'review' | 'confirmed';
+    /**
+     * 시스템 코드
+     */
+    systemCode: string;
+    /**
+     * 모델 버전 — 영역마다 가장 새 버전
+     */
+    ver: number;
 };
 
 export type DictWordFields = {
@@ -1470,6 +2157,36 @@ export type ImportIssuePage = {
  * domain INTAKE_STATUSES — reading → ready | failed → applying → applied → undone, 적용 전 버리기 = discarded
  */
 export type ImportStatus = 'reading' | 'ready' | 'failed' | 'applying' | 'applied' | 'discarded' | 'undone';
+
+/**
+ * domain ImportStdEst — 사전 기준 표준 예상(T-P2-G6F18 · F-436 · BH-import-excel-090, 목업 import-excel.html 486 ~ 493줄 drawStd). 띠 ‘사전 기준 표준 예상 {round(term × 100 / cols)}%(가져올 컬럼 {cols}개 중 {term}개가 사전 용어) · 사전에 없는 용어(단어는 있음) {comb}개 · 미등록 단어 {unreg}개({unregWords} …) — 가져온 뒤 표준 맞추기 → 용어 자동분석’ + pend > 0이면 ‘결재 중인 단어 · 용어 추가 신청 {pend}건 — 승인 뒤 표준이 늘어납니다’. 표준률이 domain IMPORT_STD_EST_LOW(50) 미만이면 경고 띠 + [사전 엑셀 일괄]. 대상 = 반영 가능한 테이블(오류 · 중복 · 이미 있음 제외)의 컬럼. cols 0이면 띠 숨김 · summary.blocking > 0(파일 전체 막힘)이면 화면은 이 값 대신 ‘막힘(가져올 컬럼 0개)’. 사전 값은 기관 전체(dict.view 전체 공개)라 숨길 것이 없다. 단 pend는 호출자가 볼 수 있는 문서만 센다(설계 §13.2 — 집계에도 문서 열람 필터. 결재 열람 판정 canUserSeeDoc · docMatchesVisibility와 같은 규칙이라 신청자 · 결재선 등 열람 가능한 사람에게만 그 신청이 수에 든다) — 수만 내보낸다(제목 · 신청자 없음)
+ */
+export type ImportStdEst = {
+    /**
+     * 가져올 컬럼 수(반영 가능한 테이블의 컬럼)
+     */
+    cols: number;
+    /**
+     * 사전에 없는 용어(단어는 있음) — 용어는 없지만 단어로 모두 나뉘는 컬럼 수(rules decompose ok)
+     */
+    comb: number;
+    /**
+     * 호출자가 볼 수 있는(결재 열람 판정 canUserSeeDoc · docMatchesVisibility와 같은 규칙 — 설계 §13.2 집계에도 열람 필터) 결재 중인(LIVE_STEPS) 사전 신청 중 단어 · 용어 추가 항목이 있는 문서 수(U-23). 볼 수 없는 신청은 세지 않는다
+     */
+    pend: number;
+    /**
+     * 컬럼 이름이 사전 ‘사용’ 상태 용어와 같은 수(F-11 — 다른 상태 용어는 세지 않음)
+     */
+    term: number;
+    /**
+     * 미등록 단어 수 — 나뉘지 않은 컬럼들의 모르는 단어, 서로 다른 것만
+     */
+    unreg: number;
+    /**
+     * 미등록 단어 앞 5개(domain IMPORT_STD_EST_WORDS_MAX — 처음 나온 순). unreg > 5면 화면이 뒤에 ‘ …’
+     */
+    unregWords: Array<string>;
+};
 
 /**
  * 미리보기 요약 — 등록 가능 n · 등록 불가 n(중복 n) · 컬럼 n · 만들 관계 n · 막는 오류 n · 경고 n(26 §2 ④)
@@ -1741,6 +2458,10 @@ export type ModelDefPlanView = {
         relations: number;
         revived: number;
         skipped: number;
+        /**
+         * 선택 칸(T-P2-G6F18) — 옛 계획 · 아직 계산하지 않은 계획은 칸 없음(화면은 띠를 숨김)
+         */
+        stdEst?: ImportStdEst;
         warns: number;
     };
     tables: Array<PlanTable>;
@@ -1928,7 +2649,7 @@ export type ModelImportUpload = {
 export type ModelNextVersionConflict = ModelNextVersionStateConflict | IdempotencyKeyConflict;
 
 /**
- * 다음 작업 버전(@neodb/domain ModelNextVersionResult) — created = 이번 호출이 행을 만들었는가(false = 이미 열린 다음 버전을 돌려줌: 605 최종 승인이 만든 행 · 다른 탭 · 두 번 누름)
+ * 다음 작업 버전(@neodb/domain ModelNextVersionResult) — created = 이번 호출이 행을 만들었는가(false = 이미 열린 다음 버전을 돌려줌: 다른 탭 · 두 번 누름)
  */
 export type ModelNextVersionResult = {
     /**
@@ -2054,6 +2775,10 @@ export type ModelVersion = {
     rev: number;
     state: 'edit' | 'review' | 'confirmed';
     ver: number;
+    /**
+     * 작성 상태 기록 — 없으면 null(기록 없음)
+     */
+    work: WorkState | null;
 };
 
 export type ModelVersionList = {
@@ -2089,6 +2814,10 @@ export type ModelVersionSummary = {
     snapshot: ModelSnapshotMeta | null;
     state: ModelVersionState;
     ver: number;
+    /**
+     * 작성 상태 기록 — 없으면 null(기록 없음)
+     */
+    work: WorkState | null;
 };
 
 export type NamingPreview = {
@@ -2851,6 +3580,134 @@ export type UserPage = {
     nextCursor: string | null;
 };
 
+/**
+ * 읽기 칸(영역) — catalog Area(areasList · areasGet)에 더하는 칸. 시스템 홈 영역 표(system.html 150 ~ 152)의 배지 · 테이블 수 · 담당 · 신청일과 상태 칩(39)을 이 칸 + version.work로 그린다(tables만 호출자 열람 기준 — 설계 §13.2, reviewStep · submittedAt은 단계 이름 · 시각뿐이라 그대로): @neodb/rules workLabel(version.work, { state: version.state, ver: version.ver, step: reviewStep }, tables)
+ */
+export type WorkAreaFields = {
+    /**
+     * 담당(owner) 이름 — 담당이 없거나 계정을 찾을 수 없으면 null(화면 ‘—’). 목업 areaOwnerName
+     */
+    ownerName: string | null;
+    /**
+     * 결재 중(version.state review)일 때 결재 문서의 지금 단계, 아니면 null
+     */
+    reviewStep: WorkReviewStep | null;
+    /**
+     * 결재 중 · 확정 버전의 신청 시각(결재 문서 — 목업 L.doc.date · 자동 완료일 docDay), 작업 버전이면 null
+     */
+    submittedAt: string | null;
+    /**
+     * 호출자가 열람할 수 있는 모델 기준의 살아 있는 엔터티 수 — 참조(ref) · 지운 것 제외(목업 system.html 115 sizeOf → app.js 1686 areaView). 작업 버전 · 확정본은 그 버전, 결재 중은 제출 사본을 볼 수 있는 사용자(신청자 · 결재선 — @neodb/rules canUserSeeDoc)에게만 제출 사본 기준이고 그 밖의 사용자에게는 마지막 확정본 기준(확정본이 없으면 0) — 설계 §13.2: 목록 · 집계에도 같은 열람 필터. 0이면 빈 영역(기록 없음 + 0 = 작업 전)
+     */
+    tables: number;
+};
+
+/**
+ * @neodb/domain WORK_LABEL_STS — 한 배지로 합친 값(목업 workLabel · 시스템 홈 상태 칩 data-ws). 응답에 싣지 않는다 — 화면이 @neodb/rules workLabel(work, { state, ver, step }, tables)로 계산한다
+ */
+export type WorkLabelSt = 'todo' | 'doing' | 'done' | 'review' | 'confirmed';
+
+/**
+ * 잠김 — 결재 중은 LOCK_HELD(reason review), 확정본 · 보관된 영역은 CONFLICT_STATE(reason confirmed · archived). state = 지금 버전 상태. 화면은 버전 상태를 다시 읽는다(잠금 배지가 우선)
+ */
+export type WorkLockedConflict = {
+    code: 'LOCK_HELD' | 'CONFLICT_STATE';
+    detail: {
+        reason: WorkSetDenyReason;
+        /**
+         * @neodb/domain MODEL_VERSION_STATES
+         */
+        state: 'edit' | 'review' | 'confirmed';
+    };
+    message: string;
+    requestId?: string;
+};
+
+/**
+ * @neodb/domain WORK_REVIEW_STEP_NAME — 결재 중 단계(검토 중 배지의 괄호 안: DA 승인 · 업무 검토 · 최종 승인)
+ */
+export type WorkReviewStep = 'da' | 'biz' | 'final';
+
+/**
+ * 409 응답 — rev 다름(WorkStaleConflict) · 잠김(WorkLockedConflict)
+ */
+export type WorkSetConflict = WorkStaleConflict | WorkLockedConflict;
+
+/**
+ * @neodb/domain WORK_SET_DENY_REASONS 가운데 409로 나가는 것(@neodb/rules canSetWork) — review 결재 중 · confirmed 확정본 · archived 보관(사용 중지)된 영역. deleted(지운 영역)는 403 FORBIDDEN_SCOPE(modelVersionsSetWork — D-071 허용 예외, F-723)
+ */
+export type WorkSetDenyReason = 'archived' | 'review' | 'confirmed';
+
+/**
+ * @neodb/domain WorkSetRequest(checkWorkSetBody)
+ */
+export type WorkSetRequest = {
+    /**
+     * 화면이 본 work.rev — 기록 없음(work null)이면 0. 지금 값과 다르면 409 CONFLICT_STALE_REVISION
+     */
+    expectRev: number;
+    st: WorkSetSt;
+};
+
+/**
+ * @neodb/domain WORK_SET_STS — 요청으로 바꿀 수 있는 값(done = 작업 완료 표시 · doing = 작업 완료 풀기)
+ */
+export type WorkSetSt = 'doing' | 'done';
+
+/**
+ * @neodb/domain WORK_STS — 작업 전 · 작업 중 · 작업 완료(WORK_NAME). 기록(WorkState.st)에는 doing · done만 실린다 — 작업 전은 기록이 없을 때 화면이 추정하는 값(@neodb/rules workStateOf)
+ */
+export type WorkSt = 'todo' | 'doing' | 'done';
+
+/**
+ * 다른 곳에서 작성 상태가 바뀜(expectRev ≠ 지금 rev) — detail.work = 지금 기록(없으면 null). 화면은 배지 · 버튼을 이 값으로 새로 맞추고 ‘다른 곳에서 작성 상태가 바뀌었습니다 — 화면을 새로 맞췄습니다. 다시 확인하세요’(model.html 335)
+ */
+export type WorkStaleConflict = {
+    code: 'CONFLICT_STALE_REVISION';
+    detail: {
+        work: WorkState | null;
+    };
+    message: string;
+    requestId?: string;
+};
+
+/**
+ * 작성 상태 기록(@neodb/domain WorkState · model.model_versions work_* 칸 — 0017). 버전(판)마다 하나. 기록이 없으면 응답의 work 칸은 null이고 화면이 엔터티 수로 추정한다(있으면 작업 중 · 없으면 작업 전). 잠금(결재 중 · 확정)이 우선 — 그때는 이 값과 상관없이 ‘검토 중(단계) · 확정 v<n>’(@neodb/rules workLabel)
+ */
+export type WorkState = {
+    /**
+     * 작업 완료로 표시한 사용자 id — st done일 때만
+     */
+    by?: string;
+    /**
+     * 작업 완료로 표시한 때 — st done일 때만
+     */
+    doneAt?: string;
+    /**
+     * 바뀔 때마다 + 1(버전 행 rev와 따로) — 다음 요청의 expectRev
+     */
+    rev: number;
+    st: WorkSt;
+    /**
+     * 처음 기록한 때(작업 시작)
+     */
+    startAt: string;
+    /**
+     * 이 기록의 버전(= 버전 행의 ver)
+     */
+    ver: number;
+};
+
+/**
+ * 읽기 칸(버전) — 버전을 싣는 응답에 더하는 칸: model-versions ModelVersionSummary(modelVersionsList) · catalog ModelVersion(areasList · areasGet · areasCreate · areasUpdateInfo의 Area.version). 두 조각의 스키마에 같은 이름 · 같은 모양으로 옮긴다(옮기는 때 = BE 작업 G6F12b — x-adds-to)
+ */
+export type WorkVersionFields = {
+    /**
+     * 작성 상태 기록 — 없으면 null(기록 없음)
+     */
+    work: WorkState | null;
+};
+
 export type ApprovalsGetPolicyData = {
     body?: never;
     path?: never;
@@ -3205,6 +4062,64 @@ export type ApprovalsApproveResponses = {
 };
 
 export type ApprovalsApproveResponse = ApprovalsApproveResponses[keyof ApprovalsApproveResponses];
+
+export type ApprovalsCommentData = {
+    body: ApprovalCommentBody;
+    path: {
+        /**
+         * 신청번호
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/approvals/{id}/comments';
+};
+
+export type ApprovalsCommentErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type ApprovalsCommentError = ApprovalsCommentErrors[keyof ApprovalsCommentErrors];
+
+export type ApprovalsCommentResponses = {
+    /**
+     * 의견이 이력에 붙음 — 붙은 이력 행
+     */
+    201: ApprovalHistoryEntry;
+};
+
+export type ApprovalsCommentResponse = ApprovalsCommentResponses[keyof ApprovalsCommentResponses];
 
 export type ApprovalsRejectData = {
     body: ApprovalRejectBody;
@@ -4682,6 +5597,65 @@ export type ModelVersionsSubmitResponses = {
 
 export type ModelVersionsSubmitResponse = ModelVersionsSubmitResponses[keyof ModelVersionsSubmitResponses];
 
+export type ModelVersionsSetWorkData = {
+    body: WorkSetRequest;
+    path: {
+        areaId: string;
+        /**
+         * model.model_versions.ver
+         */
+        ver: number;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/versions/{ver}/work';
+};
+
+export type ModelVersionsSetWorkErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE · LOCK_HELD
+     */
+    409: WorkSetConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type ModelVersionsSetWorkError = ModelVersionsSetWorkErrors[keyof ModelVersionsSetWorkErrors];
+
+export type ModelVersionsSetWorkResponses = {
+    /**
+     * 바꿈(또는 이미 그 상태) — 지금 기록
+     */
+    200: WorkState;
+};
+
+export type ModelVersionsSetWorkResponse = ModelVersionsSetWorkResponses[keyof ModelVersionsSetWorkResponses];
+
 export type AuditLogListEventsData = {
     body?: never;
     path?: never;
@@ -5003,6 +5977,54 @@ export type DictionaryCheckItemsResponses = {
 };
 
 export type DictionaryCheckItemsResponse = DictionaryCheckItemsResponses[keyof DictionaryCheckItemsResponses];
+
+export type DictionaryGetCheckContextData = {
+    body?: never;
+    headers?: {
+        /**
+         * 직전 응답의 ETag — 같으면 304(본문 없음)
+         */
+        'If-None-Match'?: string;
+    };
+    path?: never;
+    query?: {
+        /**
+         * 시스템 코드 — 전용 데이터 타입 · 코드 적용 범위(sysName) 판정용. 없으면 공통 타입만 · sysName 빈 객체. 계정의 범위 밖이거나 없는 시스템이면 403 FORBIDDEN_SCOPE
+         */
+        system?: string;
+    };
+    url: '/api/v1/dictionary/check-context';
+};
+
+export type DictionaryGetCheckContextErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictionaryGetCheckContextError = DictionaryGetCheckContextErrors[keyof DictionaryGetCheckContextErrors];
+
+export type DictionaryGetCheckContextResponses = {
+    /**
+     * 검사 문맥
+     */
+    200: DictCheckContext;
+};
+
+export type DictionaryGetCheckContextResponse = DictionaryGetCheckContextResponses[keyof DictionaryGetCheckContextResponses];
 
 export type DictionaryListCommonEditionsData = {
     body?: never;

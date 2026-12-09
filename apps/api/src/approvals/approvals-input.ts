@@ -1,4 +1,4 @@
-import { APPR_BOXES, APPR_DOC_TYPES, APPR_REASON_MAX, APPR_STEPS, DICT_ITEM_OPS, DICT_KINDS, type ApprAct, type ApprBox, type DictItemOp, type DictKind, type DocType, type LineStep, type Step } from '@neodb/domain';
+import { APPR_BOXES, APPR_COMMENT_MAX, APPR_DOC_TYPES, APPR_REASON_MAX, ERRORS, apprCommentText, APPR_STEPS, DICT_ITEM_OPS, DICT_KINDS, type ApprAct, type ApprBox, type DictItemOp, type DictKind, type DocType, type LineStep, type Step } from '@neodb/domain';
 import { AppError, fail } from '../common/errors.js';
 import { pickAfter } from './apply.sql.js';
 
@@ -145,6 +145,26 @@ export function parseActBody(act: Exclude<ApprAct, 'recheck_fail'>, v: unknown):
   const why = str(o, 'why', APPR_REASON_MAX);
   const items = act === 'reject_items' ? strList(o, 'items', 1000) : undefined;
   return { ...(s ? { step: s } : {}), ...(why !== undefined ? { why } : {}), ...(items ? { items } : {}) };
+}
+
+/* ---------- 의견(approvalsComment — T-P2-G6F16) ---------- */
+
+const NUL = String.fromCharCode(0);
+const commentFail = (message: string) => new AppError(ERRORS.VALIDATION_REQUIRED_INPUT.status, 'VALIDATION_REQUIRED_INPUT', message, 'text');
+/**
+ * 의견 본문(조각 ApprovalCommentBody) → 저장할 글(앞뒤 공백을 뺀 값). 판정은 @neodb/domain apprCommentText 하나(화면과 같은 함수):
+ * 길이는 **받은 글 그대로 UTF-16 단위 200**(목업 maxlength와 같은 단위 — 스키마 maxLength의 코드 포인트 수와 이모지 경계에서 다르다, F-695. 이모지 101자는 스키마를 지나도 400).
+ * 오류는 계약 x-errors 안의 코드만: 빈 값 · 공백만 · 칸 없음 · 넘침 = 400 VALIDATION_REQUIRED_INPUT(field text — 조각 응답 예시 문구 그대로),
+ * 모양이 틀린 본문(객체 아님 · 모르는 칸 · 글자가 아닌 text) · NUL 문자(PostgreSQL text에 저장할 수 없다) = 400 VALIDATION_MALFORMED(field text).
+ */
+export function parseCommentBody(v: unknown): string {
+  const o = body(v, ['text']);
+  const raw = o.text;
+  if (raw === undefined || raw === null) throw commentFail('의견을 입력해야 합니다');
+  if (typeof raw !== 'string' || raw.includes(NUL)) throw malformed('text');
+  const text = apprCommentText(raw);
+  if (text === null) throw commentFail(raw.length > APPR_COMMENT_MAX ? `의견은 ${APPR_COMMENT_MAX}자까지 입력할 수 있습니다` : '의견을 입력해야 합니다');
+  return text;
 }
 
 /* ---------- 결재 정책 ---------- */

@@ -1,11 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm';
-import { insertAudit, schema, type DbTx } from '@neodb/db';
-import { ROLE_NAME, type Actor, type AuditValues, type Dbms, type LogicalType, type NamingTemplate, type Role, type TypeMap } from '@neodb/domain';
+import { insertAudit, schema, workOfRow, type DbTx, type WorkRow } from '@neodb/db';
+import { ROLE_NAME, type Actor, type AuditValues, type Dbms, type LogicalType, type ModelVersionState, type NamingTemplate, type Role, type TypeMap, type WorkReviewStep, type WorkState } from '@neodb/domain';
 import { canUser, defaultTypeMap, defaultTypeRules, denyCodeOf, lookupDenyCode, namingPreview, permOf, typeFits, typeRulesError, visibleSystems, type NamingSample, type PermId, type RulesCtx } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
+import { loadRulesCtx } from '../approvals/approvals.sql.js';
+import { areaWorkFields } from '../model-versions/area-work.sql.js';
 import {
   areaIdOrNull, badFormat, encodeCursor, parseAreaCreate, parseAreaUpdate, parseIfMatch, parseListQuery, parseNamingPreview, parseSystemCreate,
   parseSystemUpdate, parseTypeMapUpdate, systemCodeOrNull, type ListQuery,
@@ -22,8 +24,17 @@ export interface SystemDto {
   code: string; name: string; description: string; dbms: Dbms; dbmsVersion: string; schema: string;
   naming: NamingTemplate; namingRef: { id: string; ver: number }; finalModel: boolean; rev: number;
 }
-export interface ModelVersionDto { ver: number; state: 'edit' | 'review' | 'confirmed'; baseVer: number | null; rev: number }
-export interface AreaDto { id: string; systemCode: string; name: string; description: string; owner: string | null; off: boolean; rev: number; version: ModelVersionDto }
+/** work = 작성 상태 기록(없으면 null — 계약 조각 model-work WorkVersionFields) */
+export interface ModelVersionDto { ver: number; state: ModelVersionState; baseVer: number | null; rev: number; work: WorkState | null }
+/** tables · ownerName · reviewStep · submittedAt = 영역 읽기 칸(WorkAreaFields — tables만 호출자 열람 기준) */
+export interface AreaDto {
+  id: string; systemCode: string; name: string; description: string; owner: string | null; off: boolean; rev: number; version: ModelVersionDto;
+  tables: number; ownerName: string | null; reviewStep: WorkReviewStep | null; submittedAt: string | null;
+  /** 진행 중 확정 신청 문서 id — review이고 호출자가 그 문서를 볼 수 있을 때만(BH-system-076) */
+  reviewDocId?: string;
+  /** areasCreate 201에만 — 만든 직후 이 시스템을 편집할 수 있는 활성 계정이 없음(BH-system-014) */
+  noEditor?: boolean;
+}
 export interface TypeMapDto { systemCode: string; dbms: Dbms; types: Array<Omit<LogicalType, 'phys' | 'description' | 'dbms'> & { dbms: string | null }>; rules: TypeMap; rev: number }
 
 /** 시스템마다 고친 명명 템플릿의 판 id(바꾸면 새 판 — §13.7). 등록 때는 기관 기본 판(default · 1)을 가리킨다 */
@@ -41,11 +52,18 @@ const toSystem = (r: SysRow): SystemDto => ({
 });
 
 /** 영역의 현재 버전 — 확정 안 된 버전, 없으면 마지막 확정 버전(조각 areasGet) */
-const CUR_VER = sql<ModelVersionDto>`(select json_build_object('ver', v.ver, 'state', v.state, 'baseVer', v.base_ver, 'rev', v.rev)
+interface CurVer { ver: number; state: ModelVersionState; baseVer: number | null; rev: number; snapshotId: string | null; workSt: WorkRow['workSt']; workRev: number; workStartAt: string | null; workDoneAt: string | null; workDoneBy: string | null }
+const CUR_VER = sql<CurVer>`(select json_build_object('ver', v.ver, 'state', v.state, 'baseVer', v.base_ver, 'rev', v.rev, 'snapshotId', v.snapshot_id,
+    'workSt', v.work_st, 'workRev', v.work_rev, 'workStartAt', v.work_start_at, 'workDoneAt', v.work_done_at, 'workDoneBy', v.work_done_by)
   from ${MV} v where v.area_id = ${AREA.id} order by (v.state <> 'confirmed') desc, v.ver desc limit 1)`;
 const AREA_COLS = { id: AREA.id, systemCode: AREA.systemCode, name: AREA.name, description: AREA.description, owner: AREA.owner, off: AREA.off, rev: AREA.rev, version: CUR_VER };
-type AreaRow = { id: string; systemCode: string; name: string; description: string; owner: string | null; off: boolean; rev: number; version: ModelVersionDto };
-const toArea = (r: AreaRow): AreaDto => ({ ...r, version: { ver: Number(r.version.ver), state: r.version.state, baseVer: r.version.baseVer, rev: Number(r.version.rev) } });
+type AreaRow = { id: string; systemCode: string; name: string; description: string; owner: string | null; off: boolean; rev: number; version: CurVer };
+const day = (s: string | null) => (s ? new Date(s) : null);
+/** 버전 칸 — 작성 상태는 @neodb/db workOfRow(기록 없음 = null) */
+export const toVersion = (v: CurVer): ModelVersionDto => ({
+  ver: Number(v.ver), state: v.state, baseVer: v.baseVer, rev: Number(v.rev),
+  work: workOfRow({ ver: Number(v.ver), workSt: v.workSt, workRev: Number(v.workRev), workStartAt: day(v.workStartAt), workDoneAt: day(v.workDoneAt), workDoneBy: v.workDoneBy }),
+});
 
 /** 이름 순 — DB 정렬 규칙(en_US.utf8 등)과 상관없이 한국어 순서로(목록은 걸러 낸 뒤 앱에서 자른다) */
 const KO = new Intl.Collator('ko');
@@ -66,6 +84,16 @@ function uniqueViolation(e: unknown): string | null {
 }
 
 /** 실행자 · 담당 후보를 DB에서(사용자 · 역할 · 담당 시스템 한 문장 — session.service actorOf와 같은 모양) */
+/**
+ * 이 시스템을 편집할 수 있는 활성 계정이 하나도 없나(BH-system-014 · 목업 system.html 141 ma-go) — 지금 DB의 계정마다 @neodb/rules canUser(model.edit, { system }):
+ * 사용 중지 · 기한 지남은 canUser가 거른다. 영역 담당 범위(biz 할당)와 상관없이 시스템 범위로 본다(계약 catalog Area.noEditor).
+ */
+async function noEditorOf(db: Db | DbTx, system: string): Promise<boolean> {
+  const { ctx, users } = await loadRulesCtx(db);
+  for (const u of users.values()) if (canUser(ctx, u, 'model.edit', { system })) return false;
+  return true;
+}
+
 async function loadActor(db: Db | DbTx, id: string): Promise<(Actor & { sessRev: number }) | null> {
   const [r] = await db.select({
     u: U,
@@ -317,20 +345,36 @@ export class CatalogService {
   async listAreas(actor: Actor, rawCode: string, raw: Record<string, unknown>): Promise<{ items: AreaDto[]; nextCursor: string | null }> {
     const code = await this.systemGate(actor, 'model.view', systemCodeOrNull(rawCode), '업무 영역 조회');
     const q = parseListQuery(raw);
-    const rows = (await this.db.select(AREA_COLS).from(AREA).where(and(eq(AREA.systemCode, code), isNull(AREA.deletedAt)))).map((r) => toArea(r as AreaRow))
+    const rows = ((await this.db.select(AREA_COLS).from(AREA).where(and(eq(AREA.systemCode, code), isNull(AREA.deletedAt)))) as AreaRow[])
       .sort((a, b) => byName(a, b) || (a.id < b.id ? -1 : 1));
-    return page(rows, q, (r) => r.id);
+    // 읽기 칸은 이 쪽(page)에 실리는 영역만 묶어 읽는다
+    const pg = page(rows, q, (r) => r.id);
+    return { items: await this.areasOut(this.db, actor, pg.items), nextCursor: pg.nextCursor };
   }
 
   async getArea(actor: Actor, rawId: string): Promise<AreaDto> {
     const a = await this.areaGate(actor, 'model.view', rawId, '업무 영역 조회');
-    return this.findArea(this.db, a.id);
+    return this.findArea(this.db, actor, a.id);
   }
 
-  private async findArea(db: Db | DbTx, id: string): Promise<AreaDto> {
+  private async findArea(db: Db | DbTx, actor: Actor, id: string): Promise<AreaDto> {
     const [r] = await db.select(AREA_COLS).from(AREA).where(and(eq(AREA.id, id), isNull(AREA.deletedAt)));
     if (!r) throw notFound();
-    return toArea(r as AreaRow);
+    return (await this.areasOut(db, actor, [r as AreaRow]))[0]!;
+  }
+
+  /**
+   * 영역 행 → 응답 — 버전 칸(work) + 읽기 칸(tables · ownerName · reviewStep · submittedAt). 목록 · 한 건 · 만들기 · 정보 고치기(바뀐 것 없음 포함)가 모두 이 함수를 지나고,
+   * 모델에서 나온 칸은 model-versions areaWorkFields 한 곳이 호출자의 model.view 범위를 확인한 뒤에만 채운다(TPG6F12B-01 — 영역 수와 상관없이 묶어 읽음).
+   */
+  private async areasOut(db: Db | DbTx, actor: Actor, rows: readonly AreaRow[]): Promise<AreaDto[]> {
+    const extra = await areaWorkFields(db, actor, rows.map((r) => ({ id: r.id, owner: r.owner, version: { ver: Number(r.version.ver), state: r.version.state, snapshotId: r.version.snapshotId } })));
+    return rows.map((r) => {
+      const { visible, ...x } = extra.get(r.id)!;
+      const version = toVersion(r.version);
+      // 모델을 볼 수 없는 호출자(조회 범위 밖 Admin의 만들기 · 고치기 응답)에게는 작성 상태 기록도 싣지 않는다
+      return { ...r, version: visible ? version : { ...version, work: null }, ...x };
+    });
   }
 
   /** 담당 자격(목업 BH-system-027 ‘이 시스템을 편집할 수 있는 사용자’) — canUser(model.edit, 그 시스템). 아니면 400 field owner */
@@ -362,7 +406,8 @@ export class CatalogService {
         act: '업무 영역 만들기', target: `${p.name} (${row!.id})`, why: `${code} · v1 작업 버전`, sysCode: code, kind: 'work',
         before: null, after: { name: p.name, description: p.description, owner: p.owner },
       }, '만들');
-      return this.findArea(tx, row!.id);
+      const made = await this.findArea(tx, actor, row!.id);
+      return { ...made, noEditor: await noEditorOf(tx, code) };
     }, () => fail('CONFLICT_DUPLICATE', { label: '업무 영역 이름' }, { field: 'name' }));
   }
 
@@ -380,7 +425,7 @@ export class CatalogService {
       if (locked.rev !== rev) throw stale();
       const next = { name: p.name ?? locked.name, description: p.description ?? locked.description, owner: p.owner === undefined ? locked.owner : p.owner };
       const keys = (['name', 'description', 'owner'] as const).filter((k) => next[k] !== locked[k]);
-      if (!keys.length) return this.findArea(tx, a.id);
+      if (!keys.length) return this.findArea(tx, actor, a.id);
       if (next.owner !== locked.owner) await this.assertOwner(tx, next.owner, locked.systemCode);
       await tx.update(AREA).set({ ...next, rev: locked.rev + 1 }).where(eq(AREA.id, a.id));
       const LB = { name: '이름', description: '설명', owner: '담당' } as const;
@@ -391,7 +436,7 @@ export class CatalogService {
         sysCode: a.systemCode, kind: 'work',
         before: Object.fromEntries(keys.map((k) => [k, locked[k]])), after: Object.fromEntries(keys.map((k) => [k, next[k]])),
       }, '저장하');
-      return this.findArea(tx, a.id);
+      return this.findArea(tx, actor, a.id);
     }, () => fail('CONFLICT_DUPLICATE', { label: '업무 영역 이름' }, { field: 'name' }));
   }
 

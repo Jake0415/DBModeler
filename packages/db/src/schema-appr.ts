@@ -17,8 +17,8 @@ export const outbox = pgSchema('outbox');
 export const APPR_DOC_TYPES_DB = ['dict', 'model'] as const;
 export const APPR_STEPS_DB = ['da', 'biz', 'final', 'done', 'rejected', 'withdrawn'] as const;
 export const APPR_REVIEW_STEPS_DB = ['da', 'biz', 'final'] as const;
-/** 이력 act — domain APPR_HIST_ACTS(사용자 요청 행위 + 서버 이력 attach_final · biz_unassigned, T-P2-605a) + 신청 submit */
-export const APPR_ACTS_DB = ['approve', 'reject', 'reject_items', 'withdraw', 'recheck_fail', 'attach_final', 'biz_unassigned', 'submit'] as const;
+/** 이력 act — domain APPR_HIST_ACTS(사용자 요청 행위 + 서버 이력 attach_final · biz_unassigned(T-P2-605a) · final_unassigned + 의견 comment(T-P2-G6F15 · 0018)) + 신청 submit */
+export const APPR_ACTS_DB = ['approve', 'reject', 'reject_items', 'withdraw', 'recheck_fail', 'attach_final', 'biz_unassigned', 'final_unassigned', 'comment', 'submit'] as const;
 export const APPR_ITEM_STATUS_DB = ['pending', 'rejected', 'applied'] as const;
 export const DICT_KINDS_DB = ['word', 'domain', 'term', 'entity-term', 'code'] as const;
 export const DICT_ITEM_OPS_DB = ['add', 'change', 'retire', 'delete'] as const;

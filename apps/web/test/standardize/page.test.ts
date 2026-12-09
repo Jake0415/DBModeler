@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderApp } from '../render';
 import { meOf } from '../fixtures';
-import { A1, BASIS, ROWS, countsOf, fakeStd, row, stdSentOf, type FakeStd } from './stdServer';
+import { A1, A2, BASIS, ROWS, countsOf, fakeStd, row, stdSentOf, type FakeStd } from './stdServer';
 import { area } from '../catalogServer';
 import { CheckpointError, installCheckpointPort, type Checkpoint, type RestoreReq, type RestoreResult } from '../../src/pages/model/history/checkpointPort';
 
@@ -410,7 +410,7 @@ describe('권한별 화면', () => {
     expect(screen.getByRole('link', { name: '담당 시스템 추가 요청' }).getAttribute('href')).toBe('/mypage?req=sys&sys=%EC%9A%94%EA%B5%AC%EC%82%AC%ED%95%AD%EA%B4%80%EB%A6%AC');
   });
   it('[BH-standardize-048] 작업 버전이 확정 결재 중 — ‘v4 확정 결재 중이라 고칠 수 없습니다.’', async () => {
-    const f = fakeStd(meOf('tmodin'), { areas: [area({ ...A1, version: { ver: 4, state: 'review', baseVer: 3, rev: 2 } })] });
+    const f = fakeStd(meOf('tmodin'), { areas: [area({ ...A1, version: { ver: 4, state: 'review', baseVer: 3, rev: 2, work: null } })] });
     renderApp('/standardize?area=a1', f.responder);
     expect((await screen.findByText(/확정 결재 중이라 고칠 수 없습니다/)).textContent).toContain('v4 확정 결재 중');
   });
@@ -420,13 +420,19 @@ describe('권한별 화면', () => {
     await waitFor(() => expect(loc()).toMatch(/^\/error\?code=403/));
     expect(stdSentOf(f, 'list')).toHaveLength(0);
   });
-  it('[SC-34] 목록이 403 FORBIDDEN_SCOPE → 403 화면 · area 없음 → 404', async () => {
+  it('[SC-34][R-18] 목록이 403 FORBIDDEN_SCOPE → 403 화면 · area 없음 → 담당 시스템의 영역으로, 시스템이 없으면 404', async () => {
     const f = fakeStd(meOf('tmodin'));
     f.stdQueue.list = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: '범위 밖' } }];
     renderApp('/standardize?area=a1', f.responder);
     await waitFor(() => expect(loc()).toMatch(/^\/error\?code=403/));
     cleanup();
-    renderApp('/standardize', fakeStd(meOf('tmodin')).responder);
+    // R-18(29-rbac-r2 60): 영역 없이 열면 담당 시스템(tmodin = ERP)의 첫 영역 — 다른 주소 값은 그대로
+    renderApp('/standardize?f=todo', fakeStd(meOf('tmodin')).responder);
+    await waitFor(() => expect(loc()).toBe('/standardize?f=todo&area=a1'));
+    expect(await screen.findByRole('heading', { name: '표준 맞추기' })).toBeTruthy();
+    cleanup();
+    // 담당 시스템(ERP)에 영역이 하나도 없으면 404
+    renderApp('/standardize', fakeStd(meOf('tmodin'), { areas: [A2] }).responder);
     await waitFor(() => expect(loc()).toBe('/error?code=404'));
   });
 });

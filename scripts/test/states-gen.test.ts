@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { PERMS } from '../../packages/rules/src/perms';
-import { actions, generateStates, renderStateSpec, stateCases } from '../states-gen.mjs';
+import { MOCK, actions, activePhases, generateStates, mockIds, renderStateSpec, stateCases } from '../states-gen.mjs';
 import { testDecls } from '../trace-lib.mjs';
 
 const state = {
@@ -69,6 +69,107 @@ describe('목업 상태 시험 생성', () => {
     expect(source).toContain('"url":"/login?from=%2Fmodel%3Farea%3Drq&expired=1"');
     expect(source).toContain('"loginReturn":{"screen":"모델","url":"/model?area=rq"}');
   });
+  describe('목업 예시 데이터 상태(T-P2-G6F13)', () => {
+    const msRows: Array<typeof state & { kind: string }> = JSON.parse(
+      readFileSync(new URL('../../docs/impl/trace/requirements.json', import.meta.url), 'utf8'),
+    ).rows.filter(({ kind }: { kind: string }) => kind === 'MS');
+    const row = (id: string) => msRows.find((r) => r.id === id)!;
+    const one = (id: string, account = 'tmulti') => stateCases(row(id), [account])[0];
+
+    it('[TPG6B15-07] 결재 문서 상태는 상세 패널 안에서 준비한 문서 번호 · 종류 · 단계 · 상태를 보고, 없는 문서 안내가 없음을 본다', () => {
+      const panel = ['complementary', '결재 문서'];
+      const cases = {
+        'MS-approvals-2': ['excel', ['{doc}', '사전 신청', '엑셀 일괄']],
+        'MS-approvals-3': ['risk-v2', ['{doc}', '모델 확정', MOCK.risk, 'v2 모델 보기', '내 차례']],
+        'MS-approvals-4': ['final-turn', ['{doc}', '사전 신청', MOCK.finalDomain, '내 차례']],
+        'MS-approvals-5': ['done', ['{doc}', '사전 신청', MOCK.doneWord, '완료']],
+      } as const;
+      for (const [id, [key, checks]] of Object.entries(cases)) {
+        const s = one(id, id === 'MS-approvals-4' ? 'town' : 'tmulti');
+        expect(s.ids, id).toEqual({ doc: key });
+        expect(s.url, id).not.toContain('doc=');
+        expect(s.checks, id).toEqual([]);
+        expect(s.scoped, id).toEqual([[panel, checks]]);
+        expect(s.absent, id).toEqual(['문서를 찾을 수 없습니다']);
+      }
+    });
+
+    it('[TPG6F13-01] 결재 중인 문서는 상세 패널 결재선의 현재 단계(aria-current="step") 이름을 본다', () => {
+      const panel = ['complementary', '결재 문서'];
+      expect(one('MS-approvals-3').currentStep).toEqual([panel, 'DA 승인']);
+      expect(one('MS-approvals-4', 'town').currentStep).toEqual([panel, '최종 승인']);
+      // 완료 · 엑셀 일괄(신청 직후 화면) 문서는 현재 단계 단언이 없다
+      expect(one('MS-approvals-5').currentStep).toBeUndefined();
+      // ‘최종 승인’ 글만으로 통과하지 않는다 — 단계 이름은 현재 단계 항목 안에서만 본다
+      expect(JSON.stringify(one('MS-approvals-4', 'town').scoped)).not.toContain('최종 승인');
+    });
+
+    it('[TPG6B15-08] 요구사항·프로젝트 상태는 e_hr이 아니라 준비한 같은 이름 영역(ERP)을 연다', () => {
+      for (const id of ['MS-model-1', 'MS-standardize-1', 'MS-standardize-2', 'MS-standardize-3']) {
+        const s = one(id);
+        expect(s.ids, id).toEqual({ area: 'rq' });
+        expect(s.url, id).not.toContain('e_hr');
+        expect(s.url, id).not.toContain('area=');
+        expect(s.system, id).toBe('ERP');
+        expect(JSON.stringify(s.checks), id).not.toContain('인사관리');
+      }
+      expect(one('MS-model-1').checks).toEqual([MOCK.rq, '모델 검증']);
+      expect(one('MS-standardize-1').checks).toEqual([MOCK.rq]);
+      expect(one('MS-model-2')).toMatchObject({ ids: { area: 'risk' }, checks: [MOCK.risk, '검토 중'] });
+      expect(one('MS-standardize-4')).toMatchObject({ ids: { area: 'risk' }, url: '/standardize', checks: ['확정 결재 중이라 고칠 수 없습니다'] });
+    });
+
+    it('[TPG6B15-09] v4 사본은 문서 번호 · v4 확정본을, 미준수 해결 후 예시는 예시 안내 · 편집 · 확정 신청 제한을 본다', () => {
+      expect(one('MS-model-3')).toMatchObject({ ids: { area: 'rq', snap: 'rq-v4' }, url: '/model', checks: ['{snap} · v4 확정본'] });
+      expect(one('MS-model-4')).toMatchObject({
+        ids: { area: 'rq' }, url: '/model?state=resolved',
+        checks: ['미준수 해결 후', '저장·확정 신청·판정 기록이 되지 않습니다'],
+      });
+    });
+
+    it('[TPG6F13-02] 미준수 해결 후 예시는 모델 머리의 [확정 신청]이 보이고 흐림인지 본다(없어서 통과하는 길 없음)', () => {
+      // 목업 · 구현 공통 id #confirm-btn으로 찾는다(‘확정 신청 계속’ 같은 다른 버튼으로 통과하지 않음)
+      expect(one('MS-model-4').blocked).toEqual([['#confirm-btn', 'dim'], ['모델 편집', 'hidden-or-dim']]);
+      // 앱 · 목업에 없는 이름(‘모델 확정 신청’)으로 찾지 않는다
+      expect(JSON.stringify(one('MS-model-4').blocked)).not.toContain('모델 확정 신청');
+    });
+
+    it('[TPG6B15-10] 주소 조건의 결과(도메인 신청 폼 · 산출 검색 결과 · 예외 필터 · 가져오기 띠)를 본다', () => {
+      const domain = one('MS-dictionary-2');
+      expect(domain.url).toBe('/dictionary?req=domain');
+      // TPG6F13-03: 선택 버튼만이 아니라 도메인 폼 고유 입력란(도메인 그룹 · 논리 타입)을 바구니 안에서 본다
+      expect(domain.scoped).toEqual([[['complementary', '바구니 · 신청하기'], [
+        ['group', '새 항목 종류'], ['combobox', '도메인 그룹 *'], ['combobox', '논리 타입 *'],
+      ]]]);
+      expect(domain.pressed).toEqual([['새 항목 종류', '도메인']]);
+      // TPG6F13-04: 사전 결과 표에 검색 대상이 있고 모든 행이 검색어에 맞는다
+      expect(one('MS-dictionary-4', 'tview')).toMatchObject({
+        ids: {}, checks: ['‘산출’ 검색', MOCK.doneWord], rows: { table: '영문명·설명', has: [MOCK.doneWord], prefix: [['이름', '영문약어'], '산출'] },
+      });
+      // TPG6F13-04: 예외 필터 결과 표의 모든 행 상태가 ‘예외’
+      expect(one('MS-standardize-2')).toMatchObject({
+        url: '/standardize?f=ex', checks: [MOCK.exAttr], pressed: [['판정 상태', '예외']], absent: [MOCK.keepAttr],
+        rows: { table: '진단', has: [MOCK.exAttr], every: ['상태', '예외'] },
+      });
+      // TPG6F13-04: 완료 문구는 페이지 어디가 아니라 가져오기 띠(#from-import) 안에서
+      const imported = one('MS-standardize-3');
+      expect(imported).toMatchObject({ url: '/standardize?from=import', checks: [] });
+      expect(imported.scoped).toEqual([['#from-import', ['가져오기가 끝나 열었습니다', `가져온 구조를 ‘${MOCK.rq}’ 영역`]]]);
+    });
+
+    it('준비 데이터를 쓰는 P2 상태는 실행하고 뒤 단계는 fixme로 남긴다', () => {
+      const p2 = renderStateSpec(row('MS-system-1'), ['tmulti']);
+      expect(p2).toMatch(/^test\("\[MS-system-1\]/);
+      expect(p2).toContain('"heading":"통합ERP"');
+      expect(p2).toContain('"ids":{}');
+      expect(p2).toContain('mockData');
+      expect(activePhases.has('P3')).toBe(false);
+      expect(renderStateSpec(row('MS-uploads-1'), ['tmulti'])).toMatch(/^test\.fixme\(/);
+      // 준비한 영역 이름은 mock-data.ts와 같은 파일(e2e/states/mock-names.json)
+      for (const id of Object.keys(mockIds)) expect(row(id)?.phase, id).toBe('P2');
+    });
+  });
+
   it('상태와 계정마다 추적 가능한 제목으로 활성 시험을 만든다', () => {
     const source = renderStateSpec(state, ['tadm', 'tmulti']);
 
@@ -107,13 +208,13 @@ describe('목업 상태 시험 생성', () => {
     expect(source).toBe(generated.replace(/\r\n/g, '\n'));
     expect(decls).toHaveLength(Object.values(roles).flat().length);
     expect(decls).toHaveLength(84);
-    expect(decls.filter(({ mods }: { mods: string[] }) => mods.includes('fixme'))).toHaveLength(75);
+    // P1 9 + P2 27 실행(T-P2-G6F13), 뒤 단계 · F-238 48 fixme
+    expect(decls.filter(({ mods }: { mods: string[] }) => mods.includes('fixme'))).toHaveLength(48);
     for (const row of rows.filter(({ kind }: { kind: string }) => kind === 'MS')) {
       for (const account of roles[row.id]) {
         const title = `[${row.id}] ${row.title} @${account}`;
-        expect(decls.find((test: { title: string }) => test.title === title)).toMatchObject({
-          mods: row.phase === 'P1' ? [] : ['fixme'],
-        });
+        const active = ['P1', 'P2'].includes(row.phase) && !row.id.startsWith('MS-term-wizard-');
+        expect(decls.find((test: { title: string }) => test.title === title)).toMatchObject({ mods: active ? [] : ['fixme'] });
       }
     }
     expect(() => generateStates(rows, manifest, {})).toThrow('수가 다릅니다');

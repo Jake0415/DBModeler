@@ -12,7 +12,7 @@ import { defineJob, type JobDefinition } from '../jobs/registry.js';
 import { loadJudgeInput, readJudgeSource, type JudgeInput, type JudgeSource } from './context.js';
 import { lockJudgeDictShared } from './lock.js';
 import { headDirty, needsFull, type JudgeBuildMode, type ScanHead } from './plan.js';
-import { projectRows, type ProjectedRows } from './rows.js';
+import { countsWithEntities, projectRows, type ProjectedRows } from './rows.js';
 
 export const JUDGE_BUILD = 'judge.build';
 export interface JudgeBuildData { areaId: string; ver: number; mode: JudgeBuildMode }
@@ -99,7 +99,9 @@ export interface JudgeComputed { rows: ProjectedRows; refs: JudgeRefInput[]; cou
 export function computeJudge(r: JudgeRead): JudgeComputed {
   const { model } = r.source;
   const rows = stdJudge(model, r.input.dict, r.input.opts);
-  return { rows: projectRows(rows, model, r.input.terms, r.source.systemCode), refs: judgeRefs(rows, model, r.input.dict, r.input.terms), counts: { ...judgeCounts(rows) } };
+  const projected = projectRows(rows, model, r.input.terms, r.source.systemCode);
+  // 건수는 목록과 같은 행으로 — 투영이 더한 엔터티 판정(MD-54)도 센다(TPG6F11-05)
+  return { rows: projected, refs: judgeRefs(rows, model, r.input.dict, r.input.terms), counts: { ...countsWithEntities(judgeCounts(rows), rows, projected.entities) } };
 }
 
 export const basisOf = (s: Pick<JudgeSource, 'srcKind' | 'srcSeq' | 'snapHash'>, gens: JudgeGensNow, rulesVer: number = JUDGE_RULES_VER): JudgeBasisInput => ({ srcKind: s.srcKind, srcSeq: s.srcSeq, snapHash: s.snapHash, gens, rulesVer });
