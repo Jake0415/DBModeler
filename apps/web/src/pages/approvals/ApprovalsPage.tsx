@@ -13,7 +13,7 @@ import { Navigate, useLocation, useNavigate } from 'react-router';
 import type { ApprovalDetail, ApprovalSummary } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
 import { isPwChangeOnly } from '../../session/authError';
-import { authRedirect } from '../../session/authRedirect';
+import { authRedirect, withFrom } from '../../session/authRedirect';
 import { failureSentence } from '../../session/failure';
 import { safeReturnTo } from '../../session/returnTo';
 import { Icon } from '../../shell/icons';
@@ -315,11 +315,16 @@ export function ApprovalsPage() {
       const who = await api.call('authGetMe', {});
       // 기다리는 동안 창을 닫았거나(취소 · Esc) 다른 창이면 보내지 않는다(TPG6F05-02)
       if (dlgRef.current !== target) return;
+      // 첫 처리 요청 직전 — 고른 문서와 그 문서의 지금 단계 · rev가 창을 열 때와 같아야 한다(그사이 다른 사람이 처리해 상세가 바뀌었으면 보내지 않는다, TPG6F05-R1-02)
+      const now = qc.getQueryData<ApprovalDetail | null>(apprKeys.doc(me.id, target.id));
+      if (selRef.current !== target.id || !now || now.step !== target.step || now.rev !== target.rev) return setDlg(null);
       if (!who.ok) {
         // 세션을 확인하지 못했으면(통신 · 401 · 5xx) 처리하지 않는다 — 401 · 비밀번호 변경은 로그인 흐름으로
         if (who.status === 401 || isPwChangeOnly(who.status, who.error)) return sessionNav(who);
         return toast('로그인 상태를 확인하지 못해 처리하지 않았습니다. 잠시 뒤 다시 시도하세요', 'danger');
       }
+      // 같은 계정이어도 비밀번호 변경 전용 세션(임시 비밀번호)이면 처리하지 않고 로그인 쪽 변경 흐름으로(SessionGate와 같은 이동)
+      if (who.data.pwChangeRequired) return void nav(withFrom('/login', safeReturnTo(loc.pathname + loc.search + loc.hash)), { replace: true });
       if (who.data.id !== me.id) {
         setDlg(null);
         return toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
@@ -745,9 +750,12 @@ export function ApprovalsPage() {
                   qc.setQueryData(apprKeys.doc(me.id, id), null);
                   return 'no';
                 }
-                qc.setQueryData(apprKeys.doc(me.id, id), r.data);
-                const it = r.data.items.find((x) => x.key === key);
-                return r.data.step === step && r.data.actions.rejectItems && it?.status === 'pending' ? 'ok' : 'no';
+                // 늦게 온 옛 응답(rev가 지금 가진 상세보다 낮음)은 버린다 — 상세도 덮지 않고, 표시 판정도 지금 가진 최신 상세로 한다(TPG6F05-R1-03)
+                const have = qc.getQueryData<ApprovalDetail | null>(apprKeys.doc(me.id, id));
+                const latest = have && have.rev > r.data.rev ? have : r.data;
+                if (latest === r.data) qc.setQueryData(apprKeys.doc(me.id, id), r.data);
+                const it = latest.items.find((x) => x.key === key);
+                return latest.step === step && latest.actions.rejectItems && it?.status === 'pending' ? 'ok' : 'no';
               }}
               headRef={headRef}
             />

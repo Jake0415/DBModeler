@@ -550,3 +550,63 @@ describe('[TPG6F05-10] 표준 맞추기 띠 — 문서 영역 기준 편집 권�
     expect(panelText()).not.toContain('승인된 용어를 모델에 반영하세요.');
   });
 });
+
+/* ---------- 수정 2(재리뷰 1 — 02 · 03) ---------- */
+describe('[TPG6F05-R1-02] 처리 요청 직전 확인', () => {
+  it('[BH-approvals-112] 세션 확인을 기다리는 동안 같은 문서의 단계가 바뀐 상세가 도착하면 처리 요청을 보내지 않는다', async () => {
+    const { f } = await open('/approvals', 'tda', q());
+    await waitFor(() => expect($('[data-rej="k1"]')).not.toBeNull());
+    // 반려 표시 확인 조회를 늦춰 둔다 — 이 응답이 ‘단계가 바뀐 상세’로 도착한다
+    const g = later();
+    f.queue.get = [g.p];
+    fireEvent.click($('[data-rej="k1"]')!);
+    fireEvent.change($('#rej-in')!, { target: { value: '사유' } });
+    fireEvent.keyDown($('#rej-in')!, { key: 'Enter' });
+    fireEvent.click(screen.getByRole('button', { name: '승인' }));
+    const w = later();
+    f.queue.me = [w.p];
+    fireEvent.click($('#mo-apr .btn.primary')!);
+    g.go({ status: 200, body: { ...f.docs[0]!.doc, step: 'final', rev: 2, myTurn: false, actions: NONE } });
+    await waitFor(() => expect($('#mo-apr')).toBeNull());
+    w.go({ status: 200, body: meOf('tda') });
+    await settle();
+    expect(aprSent(f)).toBe(0);
+    expect(f.sent.filter((s) => s.method === 'POST' && s.url.includes('/approvals/')).length).toBe(0);
+  });
+  it('[BH-approvals-112] /auth/me가 200이어도 pwChangeRequired면 처리 요청을 보내지 않고 비밀번호 변경 흐름(로그인)으로 넘긴다', async () => {
+    const { f } = await open('/approvals', 'tda', q());
+    fireEvent.click(await screen.findByRole('button', { name: '승인' }));
+    f.queue.me = [{ status: 200, body: { ...meOf('tda'), pwChangeRequired: true } }];
+    fireEvent.click($('#mo-apr .btn.primary')!);
+    await waitFor(() => expect(loc().startsWith('/login?from=')).toBe(true));
+    await settle();
+    expect(aprSent(f)).toBe(0);
+  });
+});
+
+describe('[TPG6F05-R1-03] 늦게 온 옛 상세', () => {
+  it('[BH-approvals-071] 조회 A(먼저 보냄 · 늦게 도착 · 항목 대기) · 조회 B(나중 보냄 · 먼저 도착 · 항목 반려됨) — 화면 · 표시 저장 모두 B 기준', async () => {
+    const { f } = await open('/approvals', 'tda', q());
+    await waitFor(() => expect($('[data-rej="k1"]')).not.toBeNull());
+    const a = later();
+    const b = later();
+    f.queue.get = [a.p, b.p];
+    const mark = () => {
+      fireEvent.click($('[data-rej="k1"]')!);
+      fireEvent.change($('#rej-in')!, { target: { value: '표시' } });
+      fireEvent.keyDown($('#rej-in')!, { key: 'Enter' });
+    };
+    mark();
+    mark();
+    const old = structuredClone(f.docs[0]!.doc);
+    const fresh = { ...old, rev: 2, items: old.items.map((it) => (it.key === 'k1' ? { ...it, status: 'rejected' as const, rejectWhy: '다른 결재자가 먼저' } : it)) };
+    b.go({ status: 200, body: fresh });
+    await waitFor(() => expect($('.it-row[data-key="k1"] .rej-why')?.textContent).toBe('다른 결재자가 먼저'));
+    a.go({ status: 200, body: old });
+    await settle();
+    expect($('.it-row[data-key="k1"] .rej-why')?.textContent).toBe('다른 결재자가 먼저');
+    expect($('[data-unrej]')).toBeNull();
+    expect(Object.keys(sessionStorage)).toEqual([]);
+    expect($('[data-rej="k1"]')).toBeNull();
+  });
+});
