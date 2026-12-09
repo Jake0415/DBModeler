@@ -359,7 +359,11 @@ export interface ImportStdEst {
   unreg: number;
   /** 미등록 단어 앞 IMPORT_STD_EST_WORDS_MAX개(처음 나온 순) */
   unregWords: string[];
-  /** 결재 중인 단어 · 용어 추가 신청 문서 수(U-23 — 0이면 문구 없음) */
+  /**
+   * 호출자가 볼 수 있는 결재 중인 단어 · 용어 추가 신청 문서 수(U-23 — 0이면 문구 없음).
+   * 설계 §13.2 — 집계에도 문서 열람 필터: 결재 열람 판정(rules canUserSeeDoc · docMatchesVisibility)과
+   * 같은 규칙으로 거른 뒤 센다. 볼 수 없는 신청은 수에 들지 않는다.
+   */
   pend: number;
 }
 

@@ -78,6 +78,13 @@ describe('T-P2-G6F18 3 — 가져오기 표준 예상(plan.summary.stdEst)', () 
     expect(IMPORT_STD_EST_WORDS_MAX).toBe(5);
     expect(IMPORT_STD_EST_LOW).toBe(50);
     expect(S.description).toContain('import-excel.html 486 ~ 493');
+    // TPG6F18-01 — pend는 호출자가 볼 수 있는 신청만(§13.2 집계에도 열람 필터)
+    for (const d of [S.description!, S.properties!.pend!.description!]) {
+      expect(d).toContain('호출자가 볼 수 있는');
+      expect(d).toContain('canUserSeeDoc');
+      expect(d).toContain('docMatchesVisibility');
+      expect(d).toContain('§13.2');
+    }
     const f = ajv.compile({ $id: 'sum-only', ...JSON.parse(JSON.stringify(sum).replaceAll('"#/components', '"imp#/components')) });
     expect(f(base)).toBe(true); // 옛 계획 — 칸 없음
     expect(f({ ...base, stdEst: est })).toBe(true);
