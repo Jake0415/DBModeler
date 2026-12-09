@@ -70,6 +70,18 @@ describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
     await pg.owner.db.transaction((tx) => writeJudgeRows(tx, { areaId: area, ver, srcKind: 'work', srcSeq: 0, snapHash: null, gens, rulesVer: JUDGE_RULES_VER, counts: {} }, { attrs, entities }, refs, 'full'));
   }
 
+  /**
+   * 버전 상태를 손으로 바꾼 뒤 투영 머리의 원본을 그 버전의 유효 원본으로 맞춘다(worker가 다시 지은 것과 같은 상태 — 결재 중 · 확정본 = 그 사본 해시).
+   * TPG6F16-01부터 사용 건수는 머리 원본이 버전의 유효 원본과 같을 때만 센다 — 시험 준비도 실제 경로와 같은 짝을 맞춘다.
+   */
+  async function syncHead(area: string, ver: number) {
+    await pg.owner.pool.query(
+      `update model.judge_heads h set src_kind = case when mv.state = 'edit' then 'work' else 'snap' end,
+         src_seq = case when mv.state = 'edit' then 0 else null end, snap_hash = case when mv.state = 'edit' then null else s.hash end
+       from model.model_versions mv left join model.snapshots s on s.id = mv.snapshot_id
+       where mv.area_id = h.area_id and mv.ver = h.ver and h.area_id = $1 and h.ver = $2`, [area, ver]);
+  }
+
   beforeAll(async () => {
     pg = await startMigratedPg();
     await seedCatalogDefaults(pg.owner.db);
@@ -181,6 +193,7 @@ describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
     const snap = (await pg.owner.pool.query<{ id: string }>(
       `insert into model.snapshots (area_id, ver, hash, body, seq, "by", check_ver) values ($1, 1, $2, '{}'::jsonb, 0, 'tadm', 1) returning id`, [aRq, 'a'.repeat(64)])).rows[0]!.id;
     await pg.owner.pool.query(`update model.model_versions set state = 'confirmed', snapshot_id = $2 where area_id = $1 and ver = 1`, [aRq, snap]);
+    await syncHead(aRq, 1);
     await pg.owner.pool.query(`insert into model.model_versions (area_id, ver, state, base_ver) values ($1, 2, 'edit', 1)`, [aRq]);
     await project(aRq, 'RQMS', 2, { useTerm: false });
     const d = await detail('tda', 'term', 'T-1');
@@ -194,6 +207,7 @@ describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
       `insert into model.snapshots (area_id, ver, hash, body, seq, "by", check_ver) values ($1, $2, $3, '{}'::jsonb, 0, 'tmod', 1) returning id`, [area, ver, docId.slice(-1).repeat(64).replace(/[^0-9a-f]/g, 'c')])).rows[0]!.id;
     const hash = (await pg.owner.pool.query<{ hash: string }>('select hash from model.snapshots where id = $1', [snap])).rows[0]!.hash;
     await pg.owner.pool.query(`update model.model_versions set state = 'review', snapshot_id = $3 where area_id = $1 and ver = $2`, [area, ver, snap]);
+    await syncHead(area, ver);
     await pg.owner.db.insert(schema.documents).values({
       id: docId, type: 'model', step: 'da', line: ['da', 'final'], systemCode: 'ERP', policyVer: 0, req: 'tmod', cc: [], key: `model:${area}:${ver}`, area, modelVer: ver, title: `${docId} 모델 확정`, why: '열람 시험',
       snapshotId: snap, snapshotHash: hash, snapshotLegacy: false,
@@ -217,6 +231,7 @@ describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
     const snap = (await pg.owner.pool.query<{ id: string }>(
       `insert into model.snapshots (area_id, ver, hash, body, seq, "by", check_ver) values ($1, 1, $2, '{}'::jsonb, 0, 'tadm', 1) returning id`, [aMix, 'd'.repeat(64)])).rows[0]!.id;
     await pg.owner.pool.query(`update model.model_versions set state = 'confirmed', snapshot_id = $2 where area_id = $1 and ver = 1`, [aMix, snap]);
+    await syncHead(aMix, 1);
     await pg.owner.pool.query(`insert into model.model_versions (area_id, ver, state, base_ver) values ($1, 2, 'edit', 1)`, [aMix]);
     await project(aMix, 'ERP', 2, { useTerm: false });
     await toReview(aMix, 2, 'REQ-2026-9202');
@@ -298,5 +313,60 @@ describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
     // 신청자에게만 보이는 결재 사본: 결재중영역 · 경합영역(확정뒤결재영역 v2는 용어를 쓰지 않는다) — 열람 계정에게는 0건
     expect(reviewN(await seenBy('tviewe'))).toBe(0);
     expect(reviewN(await seenBy('tmod'))).toBe(2);
+  });
+
+  it('[TPG6F16-01][BH-dictionary-058][BH-dictionary-097] 같은 버전을 다시 제출해 사본이 바뀌었는데 옛 사본의 투영이 남아 있으면 — 그 버전은 use · usageTotal · usages · impact 어디에도 세지 않는다(다시 지은 뒤 센다)', async () => {
+    const r = await req('POST', '/systems/ERP/areas', 'tadm', { name: '재제출영역' });
+    expect(r.status, r.raw).toBe(201);
+    const area = r.body.id as string;
+    await project(area, 'ERP');
+    await toReview(area, 1, 'REQ-2026-9205');
+    const { ctx, users } = await loadRulesCtx(pg.db);
+    const del: ImpactItem[] = [{ key: 'x', kind: 'term', op: 'delete', itemId: 'T-1', name: '고객번호', abbr: 'CUST_NO', before: null, after: null, status: 'pending' }];
+    const facts = async () => {
+      const s = await req('GET', `/dictionary/search?q=${encodeURIComponent('고객번호')}`, 'tmod');
+      expect(s.status, s.raw).toBe(200);
+      const d = await req('GET', '/dictionary/term/T-1', 'tmod');
+      expect(d.status, d.raw).toBe(200);
+      const im = (await docImpact(pg.db, ctx, users.get('tmod')!, del))[0]!;
+      return {
+        use: (s.body.items as Array<{ id: string; use?: number }>).find((x) => x.id === 'T-1')!.use,
+        total: d.body.usageTotal as number,
+        here: (d.body.usages as Usage[]).filter((u) => u.areaId === area).map((u) => `v${u.ver}:${u.state}:${u.name}`),
+        impact: im.use,
+        review: Number(/결재 중 ([0-9]+)건/.exec(im.warn[0]!)![1]),
+      };
+    };
+    // ① 사본 H1의 투영이 맞게 지어져 있다 — 신청자(tmod)에게 이 영역의 사용처가 보이고 건수에 든다
+    const before = await facts();
+    expect(before.here).toEqual(['v1:review:고객번호']);
+    // ② 반려 뒤 같은 버전을 다시 제출 — 새 사본 H2(사본 id · 해시가 바뀜). 투영은 아직 옛 사본 H1 그대로(비동기 재구축 전)
+    const h2 = 'f'.repeat(64);
+    const snap2 = (await pg.owner.pool.query<{ id: string }>(
+      `insert into model.snapshots (area_id, ver, hash, body, seq, "by", check_ver) values ($1, 1, $2, '{}'::jsonb, 0, 'tmod', 1) returning id`, [area, h2])).rows[0]!.id;
+    await pg.owner.pool.query(`update model.model_versions set snapshot_id = $2 where area_id = $1 and ver = 1`, [area, snap2]);
+    await pg.owner.db.update(schema.documents).set({ snapshotId: snap2, snapshotHash: h2 } as never).where(eq(schema.documents.id, 'REQ-2026-9205'));
+    const stale = await facts();
+    expect(stale.here, '옛 사본의 행을 새 사본의 사용처로 내지 않는다').toEqual([]);
+    expect([stale.use, stale.total, stale.impact, stale.review]).toEqual([before.use! - 1, before.total - 1, before.impact - 1, before.review - 1]);
+    // ③ 새 사본으로 다시 지으면(머리 원본 = H2) 다시 센다
+    await syncHead(area, 1);
+    const rebuilt = await facts();
+    expect([rebuilt.use, rebuilt.total, rebuilt.impact, rebuilt.review, rebuilt.here]).toEqual([before.use, before.total, before.impact, before.review, before.here]);
+  });
+
+  it('[TPG6F16-04][BH-approvals-087] 영향 use · 작업본 건수는 모델 컬럼(속성)만 센다 — 엔터티에만 연결된 엔터티 용어는 use 0 · 작업본 0곳 문구 대신 ‘아직 쓰는 곳이 있음’', async () => {
+    const { ctx, users } = await loadRulesCtx(pg.db);
+    const items: ImpactItem[] = [
+      { key: 'et', kind: 'entity-term', op: 'delete', itemId: 'ET-1', name: '고객기본', abbr: 'CUST_M', before: null, after: null, status: 'pending' },
+      { key: 'er', kind: 'entity-term', op: 'retire', itemId: 'ET-1', name: '고객기본', abbr: 'CUST_M', before: null, after: null, status: 'pending' },
+    ];
+    // 엔터티 용어 사용처는 엔터티 행(kind entity)만 있다 — 상세 usages에는 나온다
+    expect((await detail('tda', 'entity-term', 'ET-1')).usages.some((u) => u.kind === 'entity')).toBe(true);
+    const da = await docImpact(pg.db, ctx, users.get('tda')!, items);
+    expect(da).toEqual([
+      { key: 'et', isNew: false, use: 0, deps: [], warn: ['삭제 대상인데 아직 쓰는 곳이 있음'] },
+      { key: 'er', isNew: false, use: 0, deps: [], warn: ['사용 중지 대상인데 아직 쓰는 곳이 있음'] },
+    ]);
   });
 });

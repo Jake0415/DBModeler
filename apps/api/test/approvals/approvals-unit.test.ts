@@ -112,7 +112,7 @@ describe('[T-P2-202][R-07] docVisibility → SQL(appr-visibility.ts 대응표)',
 const U = (id: string, roles: Actor['roles'], o: Partial<Actor> = {}): Actor => ({ id, name: id, roles, systems: ['ERP'], status: 'active', ...o });
 
 describe('[T-P2-202] 거부 이유 → 오류 코드 · 자기 승인 문구', () => {
-  const o = { act: 'approve' as const, self: false, selfOff: false, selfHasFinal: true, step: 'da' as const, rev: 2 };
+  const o: Parameters<typeof denyError>[1] = { act: 'approve', step: 'da', rev: 2 };
   it('이유마다 APPR_DENY_ERROR 코드 · 상태(rev 409 · 상태 409 · 행위자 403 · 사유 400 · 항목 400)', () => {
     const want: Record<string, [number, string, string?]> = {
       NOT_ALLOWED: [409, 'CONFLICT_STATE'], STALE_REVISION: [409, 'CONFLICT_STALE_REVISION'], FINISHED: [409, 'CONFLICT_STATE'], STEP_MISMATCH: [409, 'CONFLICT_STATE'],
@@ -127,11 +127,13 @@ describe('[T-P2-202] 거부 이유 → 오류 코드 · 자기 승인 문구', (
     }
     expect((denyError('NOT_REQUESTER', { ...o, act: 'withdraw' }).getResponse() as { message: string }).message).toBe('신청자만 회수할 수 있습니다');
   });
-  it('[MD-25][R-02] 자기 승인 문구 — selfApprovalHasFinal 거짓이면 ‘신청자가 아닌 최종 승인자…’, 정책 비허용이면 목업 868줄 문구', () => {
+  it('[MD-25][R-02][TPG6F16-03] 자기 승인 문구 — 상세 approveBlock과 같은 값(block)으로만: no_final이면 ‘신청자가 아닌 최종 승인자…’, self면 목업 868줄 문구, 없으면 단계 문구', () => {
     const msg = (x: Partial<typeof o>) => (denyError('NOT_ACTOR', { ...o, ...x }).getResponse() as { message: string }).message;
-    expect(msg({ self: true, selfHasFinal: false })).toBe(SELF_NO_FINAL_MSG);
-    expect(msg({ self: true, selfOff: true })).toBe(SELF_OFF_MSG);
-    expect(msg({ self: false })).toMatch(/처리할 수 있는 결재자만 승인할 수 있습니다/);
+    expect(msg({ block: 'no_final' })).toBe(SELF_NO_FINAL_MSG);
+    expect(msg({ block: 'self' })).toBe(SELF_OFF_MSG);
+    expect(msg({})).toMatch(/처리할 수 있는 결재자만 승인할 수 있습니다/);
+    // 승인이 아닌 행위는 block이 있어도 단계 문구
+    expect(msg({ act: 'reject', block: 'self' })).toMatch(/처리할 수 있는 결재자만 반려할 수 있습니다/);
   });
   it('[MD-25] selfApprovalHasFinal — 신청자(DA)가 아닌 owner가 있으면 참, 신청자뿐이면 거짓 → 문구 선택이 바뀐다', () => {
     const me = U('da1', ['da', 'modeler']);

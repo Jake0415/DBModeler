@@ -79,6 +79,17 @@ export async function visibleVersions(q: Db | DbTx, ctx: RulesCtx, actor: Actor)
 }
 
 /**
+ * 투영 원본 대조(TPG6F16-01) — 그 버전의 투영 머리가 **열람 판정을 통과한 원본**에서 지어졌을 때만 행을 읽는다(mv = model.model_versions 별칭).
+ * 유효 원본: edit = 작업본(src_kind work) · review · confirmed = 지금 버전의 사본(snapshot_id)의 해시와 같은 사본(src_kind snap · snap_hash).
+ * 같은 버전을 다시 제출하면 사본 id · 해시가 바뀌는데 투영은 비동기로 다시 지어진다 — 그 사이 남은 옛 사본(또는 작업본)의 투영은 **건수에서 뺀다**
+ * (다른 버전으로 대신 세거나 옛 수를 내지 않는다 — 다시 지으면 다시 센다). judge-store validSource와 같은 짝.
+ */
+const SRC_OK = sql`exists (
+  select 1 from model.judge_heads jh left join model.snapshots js on js.id = mv.snapshot_id
+  where jh.area_id = mv.area_id and jh.ver = mv.ver
+    and case when mv.state = 'edit' then jh.src_kind = 'work' else jh.src_kind = 'snap' and js.hash is not null and jh.snap_hash = js.hash end)`;
+
+/**
  * 사용처 행 — 볼 수 있는 버전 안에서만 역참조를 읽는다. all = 볼 수 있는 버전 전부(작업본 · 결재 중 · 확정본 — 영향 집계용),
  * current = 영역마다 볼 수 있는 가장 새 버전의 행(상세 ‘사용처’ · 사용 여부). 순서 = 시스템 · 영역 · 버전(새것 먼저) · 엔터티 · 이름.
  */
@@ -105,6 +116,7 @@ async function usageRowsIn(q: Db | DbTx, ctx: RulesCtx, actor: Actor, kind: Dict
       select t.a::uuid as area_id, t.v as ver
       from unnest(${sql.param(vers.map((x) => x.areaId))}::text[], ${sql.param(vers.map((x) => x.ver))}::int[], ${sql.param(vers.map((x) => x.state))}::text[]) as t(a, v, s)
         join model.model_versions mv on mv.area_id = t.a::uuid and mv.ver = t.v and mv.state = t.s
+      where ${SRC_OK}
     ), hit as (
       select distinct r.area_id, r.ver, r.item_id
       from model.judge_refs r join vis on vis.area_id = r.area_id and vis.ver = r.ver
@@ -156,6 +168,7 @@ export async function loadUseCounts(db: Db | DbTx, ctx: RulesCtx, actor: Actor, 
         select t.a::uuid as area_id, t.v as ver
         from unnest(${sql.param(cur.map((x) => x.areaId))}::text[], ${sql.param(cur.map((x) => x.ver))}::int[], ${sql.param(cur.map((x) => x.state))}::text[]) as t(a, v, s)
           join model.model_versions mv on mv.area_id = t.a::uuid and mv.ver = t.v and mv.state = t.s
+        where ${SRC_OK}
       ), want as (
         select * from unnest(${sql.param(keys.map((x) => x.i))}::int[], ${sql.param(keys.map((x) => x.rk))}::text[], ${sql.param(keys.map((x) => x.key))}::text[]) as w(i, ref_kind, ref_key)
       ), hit as (

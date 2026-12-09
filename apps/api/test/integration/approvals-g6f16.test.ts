@@ -8,7 +8,7 @@ import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js
 import { APPR_ATTACH_FINAL_WHY, apprActLabel, type Role } from '@neodb/domain';
 // worker의 실제 훑기 · 짓기(판정 투영) — 사전 문서가 끝난 뒤 다시 판정되는지 실제 경로로 본다(F-704)
 import { runJudgeBuild, type JudgeBuildData } from '../../../worker/src/judge/build.js';
-import { runJudgeScan } from '../../../worker/src/judge/scan.js';
+import { applyScanPlan, planScan, runJudgeScan } from '../../../worker/src/judge/scan.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -31,6 +31,7 @@ const ACCOUNTS: Record<string, MkUser> = {
   tmulti: { roles: ['modeler', 'da'], systems: ['ERP'] },
   tview: { roles: [], systems: ['ERP'], kind: 'out' },
   tnew: { roles: ['modeler'], systems: ['ERP'] }, // 결재 이력이 하나도 없는 계정
+  tmo: { roles: ['modeler'], systems: ['ERP'] }, // 시험 안에서만 owner(최종 승인 권한)를 더 받는 신청자(TPG6F16-03)
 };
 type Hist = { at: string; step: string; act: string; label: string; who: string; whoName?: string; forId: string | null; self: boolean; why: string; items: string[] };
 type Doc = { id: string; rev: number; step: string; type: string; n?: number; approveBlock?: string; history: Hist[]; actions: { approve: boolean }; items: Array<{ key: string; name: string; after: Record<string, unknown> | null }> } & Record<string, unknown>;
@@ -241,6 +242,31 @@ describe('통합: 결재 계약 구현(T-P2-G6F16)', () => {
       expect('approveBlock' in (await getDoc('tmulti', c.id))).toBe(false);
     } finally {
       await setRoles('town', ['owner']);
+      await setPolicy(true, true);
+    }
+  });
+
+  it('[BH-approvals-108][TPG6F16-03] 최종 승인 권한만 가진 신청자가 자기 문서의 DA 단계 — 상세 approveBlock 없음, 실행 403도 자기 승인 문구가 아닌 단계 문구(상세와 같은 판정 함수 · 같은 결과)', async () => {
+    await setPolicy(true, false);
+    await setRoles('tmo', ['modeler', 'owner']);
+    try {
+      const a = await submit('tmo', [word('막힘라')]);
+      const v = await getDoc('tmo', a.id);
+      expect([v.step, v.actions.approve, 'approveBlock' in v]).toEqual(['da', false, false]);
+      const run = await req('POST', `/approvals/${a.id}/approve`, { who: 'tmo', ifMatch: v.rev, body: { why: '자기 승인' } });
+      expect(run.status, run.raw).toBe(403);
+      expect(run.body.message).toMatch(/^지금 단계\(.+\)를 처리할 수 있는 결재자만 승인할 수 있습니다$/);
+      expect((run.body.detail as { self?: boolean } | undefined)?.self).toBeUndefined();
+      // 자기 승인 허용 · 최종 승인자가 자기뿐이어도(no_final 조건) DA 단계 승인 자격이 없으니 같은 단계 문구
+      await setPolicy(true, true);
+      await dropRoles('town');
+      const v2 = await getDoc('tmo', a.id);
+      expect('approveBlock' in v2).toBe(false);
+      const run2 = await req('POST', `/approvals/${a.id}/approve`, { who: 'tmo', ifMatch: v2.rev, body: { why: '자기 승인' } });
+      expect([run2.status, run2.body.message], run2.raw).toEqual([403, run.body.message]);
+    } finally {
+      await setRoles('town', ['owner']);
+      await setRoles('tmo', ['modeler']);
       await setPolicy(true, true);
     }
   });
@@ -477,6 +503,70 @@ describe('통합: 결재 계약 구현(T-P2-G6F16)', () => {
     await scan();
     expect((await comment('tda', d4.id, { text: '의견' })).status).toBe(201);
     expect(await head()).toBe('fresh');
+  });
+
+  it('[F-704][TPG6F16-02][TPG6F16-07] 훑기 계획(mark) 뒤 결재가 머리를 stale로 바꾸면 늦게 온 mark는 fresh로 덮지 않는다 · 항목 반려 직후 stale · 전이 롤백이면 머리 그대로', async () => {
+    await setPolicy(true, true);
+    const area = (await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: 'G6F16 경합' } })).body.id as string;
+    await pg.owner.pool.query(`insert into model.model_versions (area_id, ver, state) values ($1, 1, 'edit') on conflict do nothing`, [area]);
+    const doc = createDoc({ systemCode: 'ERP', area, ver: 1 });
+    addEntity(doc, { id: 'e1', name: '경합', phys: 'TB_RACE', attrs: [{ id: 'q1', name: '경합하나', phys: '', type: 'V', len: 20 }, { id: 'q2', name: '경합두울', phys: '', type: 'V', len: 20 }, { id: 'q3', name: '경합세엣', phys: '', type: 'V', len: 20 }] });
+    await appendYdocUpdates(pg.owner.db, [{ areaId: area, ver: 1, seq: 1, update: Buffer.from(Y.encodeStateAsUpdate(doc)) }]);
+    const log = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as never;
+    const builds: JudgeBuildData[] = [];
+    const deps = { db: pg.owner.db, log, sendBuild: async (b: JudgeBuildData) => { builds.push(b); return 'job'; } };
+    const drain = async () => { for (const b of builds.splice(0)) await runJudgeBuild({ db: pg.owner.db, log }, b); };
+    const scan = async () => { await runJudgeScan(deps); await drain(); };
+    const head = async () => (await pg.owner.pool.query<{ state: string }>('select state from model.judge_heads where area_id = $1 and ver = 1', [area])).rows[0]?.state;
+    const codes = async () => Object.fromEntries((await pg.owner.pool.query<{ item_id: string; code: string }>('select item_id, code from model.attr_idx where area_id = $1', [area])).rows.map((r) => [r.item_id, r.code]));
+    await pg.owner.db.insert(schema.words).values({ id: 'W-R0', src: 'org', name: '경합', abbr: 'RACE', chosung: '' } as never);
+    const d5 = await submit('tmod', [word('하나'), word('두울')]);
+    const d6 = await submit('tmod', [word('세엣')]);
+    await scan();
+    expect(await head()).toBe('fresh');
+    expect(await codes()).toEqual({ q1: 'W-PEND', q2: 'W-PEND', q3: 'W-PEND' });
+
+    // ① 항목 반려 직후 — 문서는 진행 중이어도 반려한 항목 이름의 머리는 같은 트랜잭션에서 stale(리뷰 07)
+    expect((await act('tda', d5.id, 'reject-items', { items: ['w-하나'], why: '항목 반려' })).status).toBe(200);
+    expect(await head()).toBe('stale');
+    await scan();
+    expect(await head()).toBe('fresh');
+    expect(await codes()).toMatchObject({ q1: 'W-UNREG', q2: 'W-PEND' });
+
+    // ② 전이 실패(롤백) — 머리를 stale로 바꾼 뒤 같은 트랜잭션의 outbox 쓰기가 실패하면 머리도 그대로 fresh(리뷰 07)
+    await pg.owner.pool.query(`create or replace function public.g6f16_fail_notify() returns trigger language plpgsql as $$ begin raise exception 'g6f16 시험 — outbox 실패'; end $$`);
+    await pg.owner.pool.query(`create trigger g6f16_fail_notify before insert on outbox.events for each row when (new.topic = 'appr.notify') execute function public.g6f16_fail_notify()`);
+    try {
+      const failed = await act('tmod', d6.id, 'withdraw', { why: '회수' });
+      expect(failed.status, failed.raw).toBe(500);
+    } finally {
+      await pg.owner.pool.query('drop trigger g6f16_fail_notify on outbox.events');
+      await pg.owner.pool.query('drop function public.g6f16_fail_notify()');
+    }
+    expect(await head()).toBe('fresh');
+    expect((await getDoc('tmod', d6.id)).step).toBe('da');
+
+    // ③ 계획 → 결재 stale → mark 적용 — 이 영역과 무관한 사전 변경으로 세대만 오르게 해(영향 항목 0) 계획에 mark를 만든다(리뷰 02)
+    await pg.owner.db.insert(schema.words).values({ id: 'W-R9', src: 'org', name: '무관말', abbr: 'NREL', chosung: '' } as never);
+    const plan = await planScan(pg.owner.db);
+    const i = plan.targets.findIndex((t) => t.areaId === area && t.ver === 1);
+    expect(plan.decisions[i]).toEqual({ action: 'mark' });
+    expect((await act('tmod', d6.id, 'withdraw', { why: '회수' })).status).toBe(200);
+    expect(await head()).toBe('stale');
+    await applyScanPlan(deps, plan);
+    expect(await head(), '계획 뒤 결재가 바꾼 stale을 늦게 온 mark가 fresh로 덮지 않는다').toBe('stale');
+    await drain();
+    // 다시 훑어 지으면 fresh · 회수된 신청의 이름은 미등록
+    await scan();
+    expect(await head()).toBe('fresh');
+    expect(await codes()).toMatchObject({ q3: 'W-UNREG' });
+    // 끼어든 쓰기가 없으면 mark는 그대로 적용된다(세대만 올림)
+    await pg.owner.db.insert(schema.words).values({ id: 'W-R8', src: 'org', name: '무관둘', abbr: 'NREL2', chosung: '' } as never);
+    const plan2 = await planScan(pg.owner.db);
+    expect(plan2.decisions[plan2.targets.findIndex((t) => t.areaId === area && t.ver === 1)]).toEqual({ action: 'mark' });
+    expect((await applyScanPlan(deps, plan2)).marked).toBeGreaterThanOrEqual(1);
+    expect(await head()).toBe('fresh');
+    expect(Number((await pg.owner.pool.query<{ g: string }>('select dict_gen g from model.judge_heads where area_id = $1 and ver = 1', [area])).rows[0]!.g)).toBe(plan2.gens.dict);
   });
 
   it('[BH-approvals-163] 사전 문서의 area — 신청 본문(ApprovalCreate)에 area 칸이 없어 늘 null로 저장 · 응답(계약 확인용 — 받는 칸이 생기면 이 시험을 바꾼다)', async () => {

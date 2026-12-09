@@ -131,9 +131,11 @@ const forbidden = (msg: string, detail?: unknown) => new AppError(ERRORS.FORBIDD
 
 /**
  * 전이 거부 이유 → 오류(APPR_DENY_ERROR 코드 그대로 — 새 코드 없음). 행위자 거부(NOT_ACTOR)는 자기 승인 사유를 골라 목업 문구로.
+ * 자기 승인 사유(o.block)는 상세 approveBlock과 **같은 함수**(ApprovalsService.approveBlockOf)의 결과를 그대로 받는다(TPG6F16-03 — 상세에 막힘 표시가 없으면
+ * 실행도 자기 승인 문구를 내지 않는다. 예: 최종 승인 권한만 가진 신청자가 자기 문서의 DA 단계를 승인하면 단계 문구).
  * 판정 순서는 apprTransition(rev → 끝남 → 단계 → 전이표 → 행위자 → 사유 → 항목).
  */
-export function denyError(reason: ApprDenyReason, o: { act: ActKind; self: boolean; selfOff: boolean; selfHasFinal: boolean; step: Step; rev: number }): AppError {
+export function denyError(reason: ApprDenyReason, o: { act: ActKind; block?: ApprApproveBlock; step: Step; rev: number }): AppError {
   const code = APPR_DENY_ERROR[reason];
   switch (reason) {
     case 'STALE_REVISION':
@@ -145,8 +147,8 @@ export function denyError(reason: ApprDenyReason, o: { act: ActKind; self: boole
     case 'NOT_REQUESTER':
       return forbidden('신청자만 회수할 수 있습니다', { reason });
     case 'NOT_ACTOR':
-      if (o.act === 'approve' && o.self && o.selfOff) return forbidden(SELF_OFF_MSG, { reason, self: true });
-      if (o.act === 'approve' && o.self && !o.selfHasFinal) return forbidden(SELF_NO_FINAL_MSG, { reason, self: true });
+      if (o.act === 'approve' && o.block === 'self') return forbidden(SELF_OFF_MSG, { reason, self: true });
+      if (o.act === 'approve' && o.block === 'no_final') return forbidden(SELF_NO_FINAL_MSG, { reason, self: true });
       return forbidden(`지금 단계(${STEP_NAME[o.step] ?? o.step})를 처리할 수 있는 결재자만 ${ACT_NAME[o.act]}할 수 있습니다`, { reason });
     case 'REASON_REQUIRED':
       return fail(code, { label: '사유' }, { field: 'why' });
@@ -592,8 +594,9 @@ export class ApprovalsService {
       // ④ 판정 — 위임 · 자기 승인 · 최종 독립성은 지금 정책 · 지금 사용자로 다시
       const r = apprTransition(ctx, flow, { act, rev, ...(body.step ? { step: body.step } : {}), ...(body.why !== undefined ? { why: body.why } : {}), ...(body.items ? { items: body.items } : {}) }, me);
       if (!r.ok) {
-        const self = me.id === d.req;
-        throw denyError(r.reason, { act, self, selfOff: ctx.org.selfAppr === false, selfHasFinal: self ? selfApprovalHasFinal(ctx, flow, me) : true, step: d.step, rev: Number(d.rev) });
+        // 자기 승인 사유 = 상세 approveBlock과 같은 함수 · 같은 입력(지금 정책 · 지금 사용자 · 이 문서). 승인은 방금 거부됐으므로 canApprove = false(TPG6F16-03)
+        const block = act === 'approve' ? this.approveBlockOf(ctx, me, flow, false) : undefined;
+        throw denyError(r.reason, { act, ...(block ? { block } : {}), step: d.step, rev: Number(d.rev) });
       }
       /** 재검사 실패 — 반영 · 전이 없이 이력(recheck_fail) · 감사만 남긴다(단계 · rev 그대로, 목업 ‘재검사 실패. 승인 취소’) */
       const recheckFail = async (problems: ApplyProblem[]) => {
