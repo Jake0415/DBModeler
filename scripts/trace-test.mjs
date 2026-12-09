@@ -24,6 +24,7 @@ import { pathToFileURL } from 'node:url';
 import { inputsHash, root } from './trace-lib.mjs';
 import { integrationRunArgs, playwrightRun, RUN_FACT_FILES, runFactFileProblems, runnerVerdict } from './trace-runner.mjs';
 import { neutralizeTraceDir } from './allure-trace-lib.mjs';
+import { vitestRunLimits } from './vitest-run-limits.mjs';
 
 /**
  * 실행 중 감시로 잡힌 경로 중 git 이 무시하지 않는 것(= 추적 대상 · 새 소스)만 남긴다. .git · .trace · node_modules 는 뺀다.
@@ -38,6 +39,14 @@ export function changedTrackedFiles(touched, cwd = root) {
   const ignored = new Set(String(ig.stdout ?? '').split('\0').filter(Boolean));
   return candidates.filter((f) => !ignored.has(f));
 }
+
+// 단위 vitest 인자 — 실행 조건(동시 수 · 시간 제한)은 넣지 않는다: vitest.config.ts(scripts/vitest-run-limits.mjs)를 그대로 따른다(T-P2-G6F32)
+export function unitVitestArgs(dir) {
+  return ['vitest', 'run', '--includeTaskLocation', '--reporter=default', '--reporter=json', `--outputFile.json=${join(dir, 'vitest.json')}`, '--reporter=./scripts/allure-vitest-reporter.mjs', '--reporter=./scripts/vitest-task-reporter.mjs'];
+}
+
+// meta.json vitestLimits — vitest 자식은 같은 환경 변수(process.env)로 돌므로 설정 파일이 고른 값과 같다
+export const metaVitestLimits = (env = process.env) => vitestRunLimits(env);
 
 async function main() {
   const git = (...a) => spawnSync('git', a, { cwd: root, encoding: 'utf8' }).stdout.trim();
@@ -66,7 +75,7 @@ async function main() {
   const factPath = (k) => join(dir, RUN_FACT_FILES[k]);
   const allureEnv = { NEODB_ALLURE_RESULTS: join(dir, 'allure-results') };
   const t0 = Date.now();
-  runners.vitest = await run('npx', ['vitest', 'run', '--includeTaskLocation', '--reporter=default', '--reporter=json', `--outputFile.json=${join(dir, 'vitest.json')}`, '--reporter=./scripts/allure-vitest-reporter.mjs', '--reporter=./scripts/vitest-task-reporter.mjs'], {
+  runners.vitest = await run('npx', unitVitestArgs(dir), {
     env: { ...process.env, ...allureEnv, NEODB_VITEST_TASKS: factPath('vitest') },
   });
   const t1 = Date.now();
@@ -103,6 +112,7 @@ async function main() {
     runnersOk: verdict.ok,
     runFacts, // 러너별 실행 사실 기록 있음? — 내용 판정은 trace:check(runFactProblems)
     vitestTasks: runFacts.vitest, // 예전 이름(단위 기록) — 읽는 쪽 호환
+    vitestLimits: metaVitestLimits(), // 단위 vitest 실행 조건(동시 수 · 시험 시간 제한) — vitest.config.ts 와 같은 값(T-P2-G6F32)
     durationsSec: { vitest: (t1 - t0) / 1000, integration: (t2 - t1) / 1000, ...(pwConfig && { playwright: (Date.now() - t2) / 1000 }) },
     allureResults: existsSync(join(dir, 'allure-results')), // 이력 보고서용(판정에는 쓰지 않는다)
   };
