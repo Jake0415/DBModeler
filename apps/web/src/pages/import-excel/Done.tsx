@@ -10,7 +10,7 @@ import { useApi } from '../../context';
 import { newIdemKey, useIdempotency } from '../../lib/idempotency';
 import { failureSentence } from '../../session/failure';
 import { useToast } from '../../shell/Toast';
-import { T, stamp } from './importRules';
+import { T, editedGroups, stamp } from './importRules';
 import { useImportFail, type Failed } from './useImportFail';
 
 export const historyKey = (areaId: string) => ['model-imports', 'history', areaId] as const;
@@ -75,9 +75,9 @@ function useUndo(id: string, onDone: (r: ModelImportUndoResult) => void) {
     }
   };
   /** 고친 항목 함께 지우기 체크 — 고른 대로 다시 센다(목업 iu-tbl [data-iu] — 누르면 확인을 다시 받음) */
-  const pick = (itemId: string, on: boolean) => {
+  const pick = (itemIds: readonly string[], on: boolean) => {
     if (!armed || busy) return;
-    const next = on ? [...new Set([...armed.also, itemId])] : armed.also.filter((k) => k !== itemId);
+    const next = on ? [...new Set([...armed.also, ...itemIds])] : armed.also.filter((k) => !itemIds.includes(k));
     void dry('', next);
   };
   return { armed, busy, why, msg, press, pick };
@@ -87,7 +87,7 @@ function useUndo(id: string, onDone: (r: ModelImportUndoResult) => void) {
  * 취소 확인 때 ‘가져온 뒤 고친 항목’ 목록(목업 import-excel.html 733 ~ 735 iu-tbl — 지우기 체크 · 항목 · 상태 배지 · 근거, BH-import-excel-078).
  * 고친 항목은 기본 남김(체크 해제) — 체크하면 함께 지운다(alsoRemove로 다시 셈). 고르지 않았는데 이미 지운 · 다시 가져온 항목은 고를 수 없다
  */
-export function EditedList({ plan, also, busy, onPick }: { plan: ModelImportUndoResult; also: readonly string[]; busy: boolean; onPick: (itemId: string, on: boolean) => void }) {
+export function EditedList({ plan, also, busy, onPick }: { plan: ModelImportUndoResult; also: readonly string[]; busy: boolean; onPick: (itemIds: readonly string[], on: boolean) => void }) {
   if (!plan.edited.length) return null;
   return (
     <div className="iu-wrap u-mt-8">
@@ -97,25 +97,29 @@ export function EditedList({ plan, also, busy, onPick }: { plan: ModelImportUndo
             <th>
               <span className="sr-only">지우기</span>
             </th>
-            <th>항목</th>
+            <th>엔터티</th>
             <th>상태</th>
             <th>근거</th>
           </tr>
         </thead>
         <tbody>
-          {plan.edited.map((x) => {
-            const fixed = x.removed && !also.includes(x.itemId);
+          {editedGroups(plan.edited).map((g) => {
+            const free = g.items.filter((x) => !(x.removed && !also.includes(x.itemId)));
+            const fixed = !free.length;
+            const on = !fixed && free.every((x) => also.includes(x.itemId));
+            const last = g.items.reduce((a, b) => (a.at >= b.at ? a : b));
             return (
-              <tr key={x.itemId}>
-                <td>{fixed ? null : <input type="checkbox" checked={also.includes(x.itemId)} disabled={busy} aria-label={`${x.name} 지우기`} onChange={(e) => onPick(x.itemId, e.target.checked)} />}</td>
+              <tr key={g.entity}>
+                <td>{fixed ? null : <input type="checkbox" checked={on} disabled={busy} aria-label={`${g.entity} 지우기`} onChange={(e) => onPick(free.map((x) => x.itemId), e.target.checked)} />}</td>
                 <td>
-                  <b>{x.name}</b>
+                  <b>{g.entity}</b>
                 </td>
                 <td>{fixed ? <span className="badge">이미 없음 · 다시 가져옴</span> : <span className="badge b-warning">가져온 뒤 고침</span>}</td>
                 <td className="caption">
-                  {fixed ? '' : also.includes(x.itemId) ? '함께 지웁니다' : '기본 남김 — 체크하면 함께 지웁니다'}
+                  {fixed ? '' : on ? '함께 지웁니다' : '기본 남김 — 체크하면 함께 지웁니다'}
+                  {g.items.some((x) => x.name !== g.entity) ? <div>{g.items.map((x) => x.name).join(', ')}</div> : null}
                   <div className="muted">
-                    고친 사람 {x.byName} · {stamp(x.at)}
+                    고친 사람 {last.byName} · {stamp(last.at)}
                   </div>
                 </td>
               </tr>

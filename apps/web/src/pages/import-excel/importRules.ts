@@ -277,3 +277,17 @@ export function fkCandLeft(p: ModelImportPlan): number {
   }
   return n;
 }
+
+/**
+ * 가져오기 취소의 ‘가져온 뒤 고친 항목’을 엔터티 단위로 묶는다(목업 import-excel.html 733 ~ 735 — 목록은 엔터티 행). 서버 이름은 엔터티 ‘이름’,
+ * 속성 ‘엔터티.속성’(model-imports.service names) — 첫 ‘.’ 앞이 엔터티. 순서는 처음 나온 차례
+ */
+export function editedGroups<T extends { name: string }>(edited: readonly T[]): Array<{ entity: string; items: T[] }> {
+  const out = new Map<string, T[]>();
+  for (const x of edited) {
+    const i = x.name.indexOf('.');
+    const k = i > 0 ? x.name.slice(0, i) : x.name;
+    out.set(k, [...(out.get(k) ?? []), x]);
+  }
+  return [...out].map(([entity, items]) => ({ entity, items }));
+}

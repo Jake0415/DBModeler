@@ -127,10 +127,10 @@ describe('읽기 · 미리보기', () => {
 
 describe('가져오기 취소 — 고친 항목', () => {
   it('[BH-import-excel-078] 취소 확인 — 고친 항목 목록(가져온 뒤 고침 · 기본 남김 체크 해제), 체크하면 alsoRemove로 다시 세고 실행에도 싣는다', async () => {
-    const edited = (removed: boolean) => [{ at: '2026-12-09T01:02:00Z', by: 'tmodin', byName: '시험 모델러(내부)', itemId: 'e-new4', name: '새넷', removed }];
+    const edited = (removed: boolean) => [{ at: '2026-12-09T01:02:00Z', by: 'tmodin', byName: '시험 모델러(내부)', itemId: 'a-new4', name: '새넷.새넷아이디', removed }];
     const { imp } = setup('tmod', {
       prep: (f) => {
-        f.undoPlanFor = (also) => ({ areaDeleted: false, changeBatchId: null, dryRun: true, edited: edited(also.includes('e-new4')), relations: 0, remove: also.length ? 2 : 1, seq: also.length ? 9 : 8 });
+        f.undoPlanFor = (also) => ({ areaDeleted: false, changeBatchId: null, dryRun: true, edited: edited(also.includes('a-new4')), relations: 0, remove: also.length ? 2 : 1, seq: also.length ? 9 : 8 });
       },
     });
     await toPreview();
@@ -142,11 +142,22 @@ describe('가져오기 취소 — 고친 항목', () => {
     expect(box.checked).toBe(false);
     expect(box.closest('tr')!.textContent).toContain('가져온 뒤 고침');
     expect(box.closest('tr')!.textContent).toContain('고친 사람 시험 모델러(내부)');
+    // 서버는 속성을 ‘엔터티.속성’으로 준다 — 목록은 엔터티 행(목업 734), 근거에 고친 속성
+    expect(box.closest('tr')!.textContent).toContain('새넷.새넷아이디');
     fireEvent.click(box);
-    await waitFor(() => expect(sentOp(imp, 'undo').at(-1)!.body).toEqual({ dryRun: true, alsoRemove: ['e-new4'] }));
+    await waitFor(() => expect(sentOp(imp, 'undo').at(-1)!.body).toEqual({ dryRun: true, alsoRemove: ['a-new4'] }));
     await waitFor(() => expect((screen.getByRole('checkbox', { name: '새넷 지우기' }) as HTMLInputElement).checked).toBe(true));
     expect($('#xi-undo-t')!.textContent).toContain('지울 것 2 · 가져온 뒤 고친 항목 0(기본 남김)');
     fireEvent.click($('#xi-undo')!);
-    await waitFor(() => expect(sentOp(imp, 'undo').at(-1)!.body).toEqual({ dryRun: false, seq: 9, alsoRemove: ['e-new4'] }));
+    await waitFor(() => expect(sentOp(imp, 'undo').at(-1)!.body).toEqual({ dryRun: false, seq: 9, alsoRemove: ['a-new4'] }));
+  });
+});
+
+describe('고친 항목 묶기', () => {
+  it('[BH-import-excel-078] editedGroups — 첫 ‘.’ 앞(엔터티)으로 묶고 처음 나온 차례', async () => {
+    const { editedGroups } = await import('../src/pages/import-excel/importRules');
+    const g = editedGroups([{ name: '새넷.아이디' }, { name: '기존' }, { name: '새넷' }, { name: '새넷.이름' }]);
+    expect(g.map((x) => [x.entity, x.items.length])).toEqual([['새넷', 3], ['기존', 1]]);
+    expect(editedGroups([])).toEqual([]);
   });
 });
