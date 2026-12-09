@@ -6,14 +6,14 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { renderApp } from '../render';
 import { meOf } from '../fixtures';
 import { area } from '../catalogServer';
-import { A1, A2, BASIS, ROWS, countsOf, fakeStd, row, stdSentOf, type Canned, type FakeStd } from './stdServer';
+import { A1, A2, BASIS, ROWS, countsOf, defaultPreview, fakeStd, row, stdSentOf, type Canned, type FakeStd } from './stdServer';
 import { sendTree, bridgeState } from '../../src/shell/treeCmdBus';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
 const trOf = (id: string) => $(`#rows tr[data-id="${id}"]`)!;
 const box = (id: string) => trOf(id).querySelector<HTMLInputElement>('input[type=checkbox]')!;
 const toasts = () => $('#toasts')?.textContent ?? '';
-const REVIEW = area({ id: 'a4', name: '결재영역', systemCode: 'ERP', version: { ver: 1, state: 'review', baseVer: null, rev: 1 } });
+const REVIEW = area({ id: 'a4', name: '결재영역', systemCode: 'ERP', version: { ver: 1, state: 'review', baseVer: null, rev: 1, work: null } });
 
 afterEach(() => {
   cleanup();
@@ -231,5 +231,55 @@ describe('적용 직전 확인', () => {
     });
     fireEvent.click($('#ap-go')!);
     await waitFor(() => expect(toasts()).toContain('지금은 적용할 수 없습니다 — 결재 중입니다. 선택은 그대로 두었습니다'));
+  });
+});
+
+describe('E2E 뒤 보강(T-P2-G6F06)', () => {
+  it('[BH-standardize-068][BH-standardize-057] 승인된 용어(T-DONE) 행은 서버가 처리를 주지 않아도(표준 행) 띠에 모아 [반영] — 용어 적용으로 미리보기', async () => {
+    const f = await open('/standardize?area=a1', 'tmodin', (x) => x.rows.push(row({ itemId: 'd1', st: 'ok', code: 'T-DONE', actions: [], proposal: { termId: 'T-9', name: 'd1', phys: 'D1', domainId: null } })));
+    await rowsReady();
+    await waitFor(() => expect($('#done-band-t')!.textContent).toContain('승인된 용어 1건 반영 가능'));
+    fireEvent.click($('#done-apply')!);
+    await waitFor(() => expect(stdSentOf(f, 'preview').length).toBe(1));
+    expect((stdSentOf(f, 'preview')[0]!.body as { picks: Array<{ itemId: string; action: string }> }).picks).toEqual([expect.objectContaining({ itemId: 'd1', action: 'apply_term' })]);
+  });
+
+  it('[BH-standardize-044] 적용 순간 신청 행이 새로 ‘고를 수 없음’(같은 용어가 그사이 진행 중인 신청) — 창 닫힘 · 겹침 토스트 · 신청 · 적용 없음', async () => {
+    const f = await open('/standardize?area=a1');
+    await rowsReady();
+    fireEvent.click($('#sd-clear')!);
+    fireEvent.click(box('E2'));
+    fireEvent.click($('#sd-apply')!);
+    await waitFor(() => expect($('#mo-apply')).not.toBeNull());
+    fireEvent.change($('#ap-why')!, { target: { value: '신청 사유' } });
+    const pv = defaultPreview(f, [{ itemId: 'E2', kind: 'entity', action: 'request_term' }]);
+    f.stdQueue.preview = [{ status: 200, body: { ...pv, changes: pv.changes.map((c) => ({ ...c, skip: 'not_allowed' })) } }];
+    fireEvent.click($('#ap-go')!);
+    await waitFor(() => expect(toasts()).toContain('이미 진행 중인 신청과 겹칩니다 — 배송기본. 그 행은 선택에서 빼고 다시 적용하세요'));
+    expect($('#mo-apply')).toBeNull();
+    expect(stdSentOf(f, 'request').length).toBe(0);
+    expect(stdSentOf(f, 'apply').length).toBe(0);
+  });
+
+  it('[BH-standardize-043] 적용 순간 404(작업 버전 없음) — 다시 읽어 잠겼으면 잠김 문구, 잠기지 않았으면 일반 실패 문구', async () => {
+    const f = await open('/standardize?area=a1');
+    await rowsReady();
+    fireEvent.click($('#sd-apply')!);
+    await waitFor(() => expect($('#mo-apply')).not.toBeNull());
+    f.stdQueue.apply = [{ status: 404, body: { code: 'NOT_FOUND', message: '없음' } }];
+    f.areas = f.areas.map((a) => (a.id === 'a1' ? { ...a, version: { ...a.version, state: 'review' as const }, reviewStep: 'biz' as const } : a));
+    f.versions = { a1: [{ ver: 4, state: 'review', docId: 'REQ-2026-0078', snapshot: { areaId: 'a1' } }] };
+    fireEvent.click($('#ap-go')!);
+    await waitFor(() => expect(toasts()).toContain('지금은 적용할 수 없습니다 — REQ-2026-0078 업무 검토. 선택은 그대로 두었습니다'));
+    expect($('#mo-apply')).toBeNull();
+    cleanup();
+    const g = await open('/standardize?area=a1');
+    await rowsReady();
+    fireEvent.click($('#sd-apply')!);
+    await waitFor(() => expect($('#mo-apply')).not.toBeNull());
+    g.stdQueue.apply = [{ status: 404, body: { code: 'NOT_FOUND', message: '없음' } }];
+    fireEvent.click($('#ap-go')!);
+    await waitFor(() => expect(toasts()).toContain('적용하지 않았습니다'));
+    expect(toasts()).not.toContain('지금은 적용할 수 없습니다');
   });
 });

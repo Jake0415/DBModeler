@@ -286,7 +286,8 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   const anySelectable = rows.some(selectable) || recRows.length > 0;
   const ruleN = rows.filter((r) => r.st === 'rule').length;
   const noDictN = rows.filter((r) => r.st === 'comb' || r.st === 'unreg').length;
-  const doneRows = rows.filter((r) => r.code === 'T-DONE' && r.actions.includes('apply_term'));
+  // 승인된 용어(T-DONE) — 서버는 표준(ok) 행이라 처리(actions)를 주지 않는다. 목업 467 ~ 470처럼 T-DONE 행이면 띠로 모아 ‘용어 적용’으로 반영(BH-068 · 057)
+  const doneRows = rows.filter((r) => r.code === 'T-DONE');
 
   // ---- 모델 트리 연동(BH-standardize-052 · 목업 276 ~ 284줄 dbm-tree-select) ----
   /** 트리에서 고른 엔터티 — 그 엔터티의 보이는 행을 강조(맥락 강조 대신) */
@@ -459,6 +460,17 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
       // 잠김(409)이면 지금 버전의 결재 문서 · 단계를 다시 읽어 ‘<문서> <단계>’로 알린다(BH-standardize-043 · 목업 437). 못 읽으면 기본 문구
       if (status === 409) void lockNow().then((t) => toast(t ?? sf.text, 'danger', again));
       else toast(sf.text, 'danger', again);
+      return;
+    }
+    // 404(작업 버전을 찾지 못함)는 그사이 확정 신청으로 잠긴 경우가 있다 — 지금 버전을 다시 읽어 잠겼으면 잠김으로 알린다(BH-043)
+    if (status === 404) {
+      void lockNow().then((t) => {
+        if (!t) return toast(failureText(what, e), 'danger', retryFn ? [{ label: '다시 시도', fn: retryFn }] : undefined);
+        setPreview(null);
+        setApplySet(null);
+        forced.force(areaId);
+        toast(t, 'danger', [{ label: '새로고침', fn: () => void verifyRelease() }]);
+      });
       return;
     }
     toast(failureText(what, e), 'danger', retryFn ? [{ label: '다시 시도', fn: retryFn }] : undefined);
@@ -713,11 +725,23 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
         bump((x) => x + 1);
         toast(HOLD_TEXT, 'info');
         return;
-      case 'skip':
+      case 'skip': {
+        // 신청 행이 새로 ‘고를 수 없는 처리’가 됨 = 같은 용어가 그사이 다른 신청에 들어감(목업 456 res.conflict — BH-standardize-044):
+        // 창을 닫고 겹친 용어를 알린다. 아무것도 보내지 않았다(신청 · 적용 전)
+        const firstSkip = new Map(preview.changes.map((c) => [c.itemId, c.skip] as const));
+        const dup = out.preview.changes.filter((c) => c.skip === 'not_allowed' && firstSkip.get(c.itemId) !== 'not_allowed' && isRequest(picks.find((p) => p.itemId === c.itemId)?.action ?? 'keep_ex'));
+        if (dup.length) {
+          setPreview(null);
+          setApplySet(null);
+          const names = [...new Set(dup.map((c) => picks.find((p) => p.itemId === c.itemId)?.proposal?.name ?? set.rows.get(c.itemId)?.name ?? c.itemId))].join(', ');
+          toast(`이미 진행 중인 신청과 겹칩니다 — ${names}. 그 행은 선택에서 빼고 다시 적용하세요`, 'danger');
+          return;
+        }
         setPreview(out.preview);
         bump((x) => x + 1);
         toast(`적용할 수 없게 된 신청 행 ${out.n}건을 신청에서 뺐습니다 — 사유를 확인하고 다시 [적용]을 누르세요`, 'info');
         return;
+      }
       case 'review':
         setPreview(out.preview);
         bump((x) => x + 1);
