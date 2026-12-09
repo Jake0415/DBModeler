@@ -15,7 +15,7 @@ import { addAttr, addEntity, attrsOf, deleteEntity, type YMap } from '../../pack
 import { acquireDbLock } from '../fixtures/db-lock';
 import { databaseUrl, dbName, resetDbUnder } from '../fixtures/scenario-db';
 import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
-import { basketWords, collabEnvProblem, getDoc, openDoc, startFixedCollab, submitBasket, testPassword } from '../scenarios/support';
+import { basketWords, collabEnvProblem, getDoc, openDoc, startFixedCollab, testPassword } from '../scenarios/support';
 
 test.use({ trace: 'off', screenshot: 'only-on-failure', video: 'off', actionTimeout: 15_000 });
 test.setTimeout(300_000);
@@ -108,6 +108,46 @@ async function approveApi(p: Page, id: string, why: string): Promise<number> {
   return r.status();
 }
 
+/**
+ * 바구니 신청(목업 rq-go) — 경고가 있으면 버튼이 ‘경고 확인 후 신청하기’로 바뀌고 한 번 더 눌러야 한다(중복 의심이면 사유 칸).
+ * support.ts submitBasket은 0.5초 뒤 한 번만 다시 봐서 느린 화면에서 놓친다 — 여기서는 상태가 바뀔 때까지 기다렸다가 누른다(요청이 나간 뒤에는 다시 누르지 않음).
+ */
+async function submitDoc(page: Page, why: string): Promise<string> {
+  await page.locator('#rq-why').fill(why);
+  let res: import('@playwright/test').Response | null = null;
+  const created = page
+    .waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/approvals' && r.request().method() === 'POST', { timeout: 60_000 })
+    .then((r) => (res = r));
+  const go = page.locator('#rq-go');
+  const dup = page.locator('#dup-why');
+  /** 다시 눌러야 하는 상태 — 빈 중복 사유 칸이 떴거나 버튼이 ‘경고 확인 …’으로 바뀜 */
+  const needsClick = async (before: string) => {
+    if (res) return false;
+    if ((await dup.isVisible().catch(() => false)) && !(await dup.inputValue().catch(() => 'x'))) return true;
+    const t = (await go.textContent().catch(() => '')) ?? '';
+    return t !== before && /경고 확인/.test(t) && (await go.isEnabled().catch(() => false));
+  };
+  for (let i = 0; i < 3 && !res; i++) {
+    if ((await dup.isVisible()) && !(await dup.inputValue())) await dup.fill('시험용 새 단어');
+    await expect(go).toBeEnabled({ timeout: 15_000 });
+    const before = (await go.textContent()) ?? '';
+    await go.click();
+    // 응답이 오거나 · 다시 눌러야 하는 상태가 될 때까지
+    // 응답 · 결재함 이동(신청 성공 뒤 ?new=1&doc=) · 다시 눌러야 하는 상태 중 하나가 될 때까지
+    await expect.poll(async () => !!res || /\/approvals\?/.test(page.url()) || (await needsClick(before)), { timeout: 30_000 }).toBe(true);
+    if (/\/approvals\?/.test(page.url())) break;
+  }
+  // 신청 뒤 결재함 주소 — ?new=1&doc=ID(화면이 곧 ?sel=ID로 바꿔 끼움)
+  await expect(page).toHaveURL(/\/approvals\?.*(doc|sel)=REQ-/);
+  const q = new URL(page.url()).searchParams;
+  const fromUrl = q.get('doc') ?? q.get('sel') ?? '';
+  if (res) {
+    expect((res as import('@playwright/test').Response).status(), '신청 POST').toBe(201);
+    return ((await (res as import('@playwright/test').Response).json()) as { id: string }).id;
+  }
+  void created.catch(() => undefined);
+  return fromUrl;
+}
 /** 용어 신청(사전 화면 · 용어 폼 — 이름을 넣으면 단어 분해로 약어가 채워짐) */
 async function requestTerm(p: Page, name: string, abbr: string, dom: string, why: string): Promise<string> {
   await p.goto('/dictionary');
@@ -125,7 +165,7 @@ async function requestTerm(p: Page, name: string, abbr: string, dom: string, why
   const before = await rows.count();
   await p.locator('#add-term').click();
   await expect(rows).toHaveCount(before + 1);
-  return submitBasket(p, `${TAG} ${why}`);
+  return submitDoc(p, `${TAG} ${why}`);
 }
 async function versions(p: Page, area: string): Promise<Array<{ ver: number; state: string; rev: number }>> {
   const r = await p.request.get(`/api/v1/areas/${area}/versions`);
@@ -502,7 +542,7 @@ test('[BH-approvals-163] 완료된 용어 신청을 신청자(model.edit)가 열
   await expect(panelOf(P.tda).getByText('승인된 용어를 모델에 반영하세요.')).toHaveCount(0);
 });
 
-test('[BH-approvals-119] 모델 확정의 마지막 단계 승인 — 확정본(vN) · ‘최종 승인. 확정본(vN)이 만들어졌습니다 …’ + 확정본 보기 · 이 확정본으로 DDL', async () => {
+test('[BH-approvals-119] 모델 확정의 마지막 단계 승인 — 확정본(vN) · ‘최종 승인. 확정본(vN)이 만들어졌습니다 …’ + 이 확정본으로 DDL', async () => {
   await ensureM1Final();
   await ensureT1Done();
   expect(await step(P.town, S.m1!), 'v1 최종 승인 단계(앞 시험에서 확정되지 않음)').toBe('final');
@@ -515,7 +555,7 @@ test('[BH-approvals-119] 모델 확정의 마지막 단계 승인 — 확정본(
   const t = toastOf(P.town, '확정본(v1)이 만들어졌습니다');
   await expect(t).toContainText('최종 승인. 확정본(v1)이 만들어졌습니다. 모델 화면에서 다음 작업 버전을 시작할 수 있습니다');
   expect((await versions(P.tmod, S.area!)).find((v) => v.ver === 1)?.state, '확정본 v1').toBe('confirmed');
-  await expect(t.getByRole('button', { name: '확정본 보기' })).toBeVisible();
+  // 목업 approvals.html 950 ~ 956 — 대기함에서 처리한 최종 승인 알림에는 [이 확정본으로 DDL]만 남는다
   await expect(t.getByRole('button', { name: '이 확정본으로 DDL' })).toBeVisible();
 });
 

@@ -154,13 +154,6 @@ async function dictHas(p: Page, name: string): Promise<{ status: string; ver: nu
   const it = ((await r.json()) as { items: Array<{ name: string; status: string; ver: number }> }).items.find((x) => x.name === name);
   return it ? { status: it.status, ver: it.ver } : null;
 }
-async function basketText(p: Page): Promise<string> {
-  await p.goto('/dictionary');
-  const panel = p.getByRole('complementary', { name: '바구니 · 신청하기' });
-  if (!(await panel.isVisible())) await p.locator('#b-req').click();
-  await expect(panel).toBeVisible();
-  return (await p.locator('#q-body').textContent()) ?? '';
-}
 /** 같은 약어 두 단어 — 먼저 것(tmodin)을 반영해 뒤 문서(tmod)가 현재 사전 기준 실패하게. extra = 뒤 문서에 같이 담는 정상 단어(거르기 시험용) */
 async function failingDoc(P: Record<Id, Page>, extra: Array<NewWord & { fmt?: boolean }> = []): Promise<{ id: string; name: string; abbr: string }> {
   await policy(P.tadm, { finalDict: true });
@@ -488,7 +481,7 @@ test('[BH-approvals-130] 신청자가 아닌 사람의 회수 — 버튼 없음 
   expect(((await r.json()) as { message?: string }).message ?? '').toContain('신청자만 회수할 수 있습니다');
 });
 
-test('[BH-approvals-127] 반려 실행 — 반려됨 · 이력 ‘반려’ · 사전 항목 ‘진행 중’ 해제 · 항목 전부 신청자 바구니로 · ‘반려했습니다 … · 항목 n건을 신청자 바구니로 돌려보냄 · 사전 항목 n건의 ‘진행 중’을 풀었습니다’', async ({ browser, baseURL }) => {
+test('[BH-approvals-127] 반려 실행 — 반려됨 · 이력 ‘반려’ · 사전 항목 ‘진행 중’ 해제 · ‘반려했습니다 … · 사전 항목 n건의 ‘진행 중’을 풀었습니다’', async ({ browser, baseURL }) => {
   const P = await as(browser, baseURL, ['tadm', 'tmod', 'tmodin', 'tda', 'town']);
   // 새 단어 + 기존 기관 단어 변경 — 기존 항목은 신청 동안 ‘진행 중’
   const o = await orgWord(P, '반려기존');
@@ -500,13 +493,13 @@ test('[BH-approvals-127] 반려 실행 — 반려됨 · 이력 ‘반려’ · �
   expect(await rejectUi(P.tda, d, `${TAG} 문서 반려 의견`)).toBe(200);
   const t = toastOf(P.tda, '반려했습니다');
   await expect(t).toContainText('반려했습니다. 신청자에게 의견과 함께 알렸습니다');
-  expect(await pendingOf(P.tda, o.id), '반려 뒤 기존 항목 ‘진행 중’ 해제').toBeNull();
-  await expect.soft(t, '바구니로 돌려보낸 수').toContainText('항목 2건을 신청자 바구니로 돌려보냄');
+  // 알림이 사라지기 전에 먼저 확인한다
   await expect.soft(t, '진행 중 해제 수').toContainText('사전 항목 1건의 ‘진행 중’을 풀었습니다');
+  expect(await pendingOf(P.tda, o.id), '반려 뒤 기존 항목 ‘진행 중’ 해제').toBeNull();
   expect((await getDoc(P.tda, d)).doc!.step).toBe('rejected');
   await openDoc(P.tda, d);
   await expect.soft((await tab(P.tda, '처리 이력')).getByText(`${TAG} 문서 반려 의견`).locator('..')).toContainText('반려');
-  expect.soft(await basketText(P.tmod), '문서 반려 — 항목 전부 신청자 바구니로').toContain(w.name);
+  // 신청자 쪽 복원(사전 화면에서 반려 항목이 바구니로 돌아옴)은 G6F03 연결 회차 뒤에 단언을 붙인다(D-072) — 결재자 화면은 신청자 바구니를 쓰지 않는다
 });
 
 test('[BH-approvals-117] DA 승인(최종 있는 결재선) — 최종 승인 단계로 · ‘DA 승인. 최종 승인 담당자 n명에게 알렸습니다’', async ({ browser, baseURL }) => {
@@ -519,7 +512,7 @@ test('[BH-approvals-117] DA 승인(최종 있는 결재선) — 최종 승인 �
   expect((await getDoc(P.tda, d)).doc!.step).toBe('final');
 });
 
-test('[BH-approvals-123] 반려 표시가 있는 채 승인 — 항목 반려 기록(사유) · 이력 ‘항목 n건 반려’ · 신청자 바구니로 · 결과 알림 ‘· 항목 n건 반려(신청자 바구니로 n건 돌려보냄)’', async ({ browser, baseURL }) => {
+test('[BH-approvals-123] 반려 표시가 있는 채 승인 — 항목 반려 기록(사유) · 이력 ‘항목 n건 반려’ · 사전 항목 ‘진행 중’ 해제 · 결과 알림 ‘· 항목 n건 반려’', async ({ browser, baseURL }) => {
   const P = await as(browser, baseURL, ['tadm', 'tmod', 'tmodin', 'tda', 'town']);
   await policy(P.tadm, { finalDict: true });
   // 반려 표시할 항목 = 기존 기관 단어의 변경(신청 동안 ‘진행 중’) · 남길 항목 = 새 단어
@@ -532,14 +525,14 @@ test('[BH-approvals-123] 반려 표시가 있는 채 승인 — 항목 반려 �
   await openDoc(P.tda, d);
   await markReject(P.tda, await itemKey(P.tda, d, rej.name), `${TAG} 항목 반려 사유`);
   expect(await approveUi(P.tda, d)).toBe(200);
+  await expect.soft(toastOf(P.tda, 'DA 승인')).toContainText('항목 1건 반려');
   expect(await pendingOf(P.tda, o.id), '반려된 기존 항목 ‘진행 중’ 해제').toBeNull();
-  await expect.soft(toastOf(P.tda, 'DA 승인')).toContainText('항목 1건 반려(신청자 바구니로 1건 돌려보냄)');
   const it = (await getDoc(P.tda, d)).doc!.items.find((x) => x.name === rej.name)!;
   expect(it.status).toMatch(/rej/);
   expect(it.rejectWhy ?? '').toContain(`${TAG} 항목 반려 사유`);
   await openDoc(P.tda, d);
   await expect.soft(await tab(P.tda, '처리 이력')).toContainText('항목 1건 반려');
-  expect.soft(await basketText(P.tmod), '반려 항목이 신청자 바구니로').toContain(rej.name);
+  // 신청자 쪽 복원(사전 화면에서 반려 항목이 바구니로 돌아옴)은 G6F03 연결 회차 뒤에 단언을 붙인다(D-072) — 결재자 화면은 신청자 바구니를 쓰지 않는다
 });
 
 test('[BH-approvals-120] 최종 승인(사전 완료) — 반려 안 된 항목 사전 반영(V1) · ‘최종 승인. 사전에 n건 반영 … 항목 버전이 올라갔습니다(제정차수는 DA 공표 때만)’', async ({ browser, baseURL }) => {
