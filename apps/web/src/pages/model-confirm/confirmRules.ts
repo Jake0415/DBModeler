@@ -303,8 +303,9 @@ export function reqLinks(items: { entities: ReadonlyArray<{ id: string; name: st
 }
 /**
  * 끝난 용어 신청에 묶여 신청을 막는 속성(‘엔터티.속성(문서 단계)’ — 목업 reqEnded) — 항목 판정 기준(TPG6F02-01 · 서버 std-judge linkState):
- * - 그 문서에 이 속성의 용어 항목(kind = term · 같은 이름)이 있으면: 항목이 모두 반려됐거나 문서가 반려 · 회수면 막는다.
- * - 그 항목이 없으면 연결은 없는 것 — 문서가 끝났어도 최신 판정(passes)이 통과(같은 용어의 유효한 신청 · 등록)면 막지 않는다.
+ * - 그 문서에 이 속성이 기대는 항목(용어 = 같은 이름, 단어 = 속성 이름에 든 단어)이 있으면: 항목이 모두 반려됐거나 문서가 반려 · 회수면 막는다
+ *   — 판정이 통과로 보여도(투영이 그 회수 · 반려를 아직 반영하지 못했을 수 있다 — 서버 제출 재검사는 막는다).
+ * - 그런 항목이 없으면 연결은 없는 것 — 문서가 끝났어도 최신 판정(passes)이 통과(같은 용어의 유효한 신청 · 등록)면 막지 않는다.
  * - 읽지 못한 문서(열람 불가 · 없음)와 진행 중 문서는 세지 않는다(서버 재검사가 기준).
  */
 export function reqEnded(links: readonly ReqLink[], docOf: (docId: string) => ReqDoc, passes: (l: ReqLink) => boolean): string[] {
@@ -312,7 +313,7 @@ export function reqEnded(links: readonly ReqLink[], docOf: (docId: string) => Re
   for (const l of links) {
     const d = docOf(l.docId);
     if (!d) continue;
-    const hit = (d.items ?? []).filter((x) => x.kind === 'term' && x.name === l.name);
+    const hit = (d.items ?? []).filter((x) => (x.kind === 'term' && x.name === l.name) || (x.kind === 'word' && x.name !== '' && l.name.includes(x.name)));
     const docEnded = d.step === 'rejected' || d.step === 'withdrawn';
     const itemRejected = hit.length > 0 && hit.every((x) => x.status === 'rejected');
     if (!docEnded && !itemRejected) continue;

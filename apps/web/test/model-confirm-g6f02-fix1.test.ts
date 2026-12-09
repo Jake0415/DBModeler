@@ -92,10 +92,13 @@ describe('[TPG6F02-01] 표준 판정은 검증된 항목 판정으로 — 문서
     expect(links).toEqual([{ key: '고객.고객지비', docId: 'REQ-1', e: 'e1', a: 'a2', name: '고객지비' }]);
     const wd = (items: Array<{ kind: string; name: string; status: string }>) => () => ({ step: 'withdrawn', items });
     const pass = () => true, fail = () => false;
-    // 그 용어 항목 없음 + 판정 통과 → 막지 않음
-    expect(reqEnded(links, wd([{ kind: 'word', name: '지비', status: 'pending' }]), pass)).toEqual([]);
-    // 그 용어 항목 없음 + 판정 통과 아님 → 막음
-    expect(reqEnded(links, wd([{ kind: 'word', name: '지비', status: 'pending' }]), fail)).toEqual(['고객.고객지비(REQ-1 회수됨)']);
+    // 이 속성과 상관없는 항목뿐 + 판정 통과 → 막지 않음
+    expect(reqEnded(links, wd([{ kind: 'word', name: '배송', status: 'pending' }]), pass)).toEqual([]);
+    expect(reqEnded(links, wd([{ kind: 'term', name: '고객등급', status: 'pending' }]), pass)).toEqual([]);
+    // 상관없는 항목뿐 + 판정 통과 아님 → 막음
+    expect(reqEnded(links, wd([{ kind: 'word', name: '배송', status: 'pending' }]), fail)).toEqual(['고객.고객지비(REQ-1 회수됨)']);
+    // 이 속성 이름에 든 단어의 신청이 그 문서에 있음 → 문서가 끝났으면 막음(투영이 회수를 아직 반영하지 못해 통과로 보여도 — 서버 재검사는 막는다)
+    expect(reqEnded(links, wd([{ kind: 'word', name: '지비', status: 'pending' }]), pass)).toEqual(['고객.고객지비(REQ-1 회수됨)']);
     // 그 용어 항목이 그 문서에 있음 → 문서가 끝났으면 막음(판정이 낡아 통과여도)
     expect(reqEnded(links, wd([{ kind: 'term', name: '고객지비', status: 'pending' }]), pass)).toEqual(['고객.고객지비(REQ-1 회수됨)']);
     // 문서는 진행 중이지만 그 용어 항목만 반려 → 막음
@@ -103,6 +106,19 @@ describe('[TPG6F02-01] 표준 판정은 검증된 항목 판정으로 — 문서
     // 진행 중 · 열람 불가(모름) → 세지 않음(서버 재검사가 기준)
     expect(reqEnded(links, () => ({ step: 'da', items: [{ kind: 'term', name: '고객지비', status: 'pending' }] }), fail)).toEqual([]);
     expect(reqEnded(links, () => null, fail)).toEqual([]);
+  });
+});
+
+describe('[TPG6F02-01] 신청 직전 — 끝난 연결 문서와 판정', () => {
+  it('[BH-model-361] 연결 문서가 회수됐고 그 속성에 표준 막음이 남아 있으면(판정 상태가 req여도) 통과가 아니다 — ‘용어 신청이 반려·회수된 속성’으로 알린다', async () => {
+    // 투영은 s = req(승인 대기 단어 cand)로 주지만 그 속성에 표준 막음 항목이 생기는 경우 — 일반 ‘막음 n건’이 아니라 끝난 신청을 알려야 한다(목업 1516줄)
+    const s: Srv = { rows: [row('a1', 'ok'), row('a2', 'unreg', { code: 'W-UNREG' })], docs: { 'REQ-1': { step: 'withdrawn', items: [{ kind: 'word', name: '지비', status: 'pending' }] } } };
+    const f = fakeVersions(meOf('tmod'), {}, server(s));
+    await openConfirm(f, { items: liveItems(docOf()) });
+    typeWhy();
+    await clickGo();
+    await waitFor(() => expect(toastText()).toContain('용어 신청이 반려·회수된 속성 1건이 있습니다(고객.고객지비(REQ-1 회수됨)) — 표준 맞추기에서 다시 맞춘 뒤 신청하세요'));
+    expect(posts(f)).toHaveLength(0);
   });
 });
 
