@@ -8,6 +8,10 @@ import { readJudgeGens, schema, writeJudgeRows, type JudgeAttrRow, type JudgeEnt
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { loadRulesCtx } from '../../src/approvals/approvals.sql.js';
 import { docImpact, impactTotals, type ImpactItem } from '../../src/approvals/doc-impact.js';
+import { defaultCheckPolicy } from '@neodb/domain';
+import type { ModelCheckModel } from '@neodb/rules';
+// worker의 실제 판정 계산(stdJudge → 투영 행 · 역참조 · 건수) — 역참조를 손으로 심지 않고 그 결과를 저장한다(TPG6F11-02)
+import { computeJudge } from '../../../worker/src/judge/build.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -233,5 +237,38 @@ describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
     expect(mine[0]).toMatchObject({ use: 2, warn: ['삭제되면 작업본 1곳 · 결재 중 1건 · 확정본 1버전 — 작업본은 표준 연결 끊김(재검토)으로 바뀌고 확정본은 그대로(FB-4)'] });
     const other = await docImpact(pg.db, ctx, users.get('tviewe')!, del);
     expect(other[0]).toMatchObject({ use: 2, warn: ['삭제되면 작업본 1곳 · 결재 중 0건 · 확정본 1버전 — 작업본은 표준 연결 끊김(재검토)으로 바뀌고 확정본은 그대로(FB-4)'] });
+  });
+
+  it('[TPG6F11-02][BH-dictionary-215] 테이블명이 있는 엔터티도 엔터티 용어 사용처에 나온다 — worker 판정 계산(투영 · 역참조)을 그대로 저장한 뒤 상세 API usages로', async () => {
+    const r = await req('POST', '/systems/ERP/areas', 'tadm', { name: '실제경로영역' });
+    expect(r.status, r.raw).toBe(201);
+    const area = r.body.id as string;
+    const model = {
+      entities: [
+        { id: 'en1', name: '고객기본', phys: 'CUST_M', desc: '', ref: null, attrs: [{ id: 'at1', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 20, scale: null, pk: true, nn: true, desc: '' }] },
+        { id: 'en2', name: '고객기본', phys: 'KOGAEK_M', desc: '', ref: null, attrs: [] },
+      ],
+      relations: [],
+    } as unknown as ModelCheckModel;
+    const word = (id: string, name: string, abbr: string) => ({ id, kind: 'word' as const, name, abbr, ver: 1, status: 'active' as const });
+    const c = computeJudge({
+      source: { model, systemCode: 'ERP' },
+      input: {
+        dict: { entries: [word('W-1', '고객', 'CUST'), word('W-2', '번호', 'NO'), { id: 'T-1', kind: 'term' as const, name: '고객번호', abbr: 'CUST_NO', ver: 1, status: 'active' as const }] },
+        opts: { policy: defaultCheckPolicy() },
+        terms: [
+          { id: 'T-1', kind: 'term', name: '고객번호', abbr: 'CUST_NO', domainId: 'D-1', codeId: null, ver: 1, status: 'active' },
+          { id: 'ET-1', kind: 'entity-term', name: '고객기본', abbr: 'CUST_M', domainId: null, ver: 1, status: 'active' },
+        ],
+      },
+    } as never);
+    // 두 엔터티 모두 테이블명이 있어 rules 판정 행이 없다 — 그래도 역참조가 생긴다
+    expect(c.refs.filter((x) => x.refKind === 'entity_term').map((x) => x.itemId).sort()).toEqual(['en1', 'en1', 'en2', 'en2']);
+    const gens = await readJudgeGens(pg.owner.db);
+    await pg.owner.db.transaction((tx) => writeJudgeRows(tx, { areaId: area, ver: 1, srcKind: 'work', srcSeq: 0, snapHash: null, gens, rulesVer: JUDGE_RULES_VER, counts: c.counts }, c.rows, c.refs, 'full'));
+    const d = await detail('tda', 'entity-term', 'ET-1');
+    expect(d.usages.filter((u) => u.areaName === '실제경로영역').map((u) => [u.kind, u.itemId, u.name, u.phys])).toEqual([['entity', 'en1', '고객기본', 'CUST_M'], ['entity', 'en2', '고객기본', 'KOGAEK_M']]);
+    // 같은 계산의 속성 역참조도 그대로(용어 · 단어)
+    expect((await detail('tda', 'term', 'T-1')).usages.some((u) => u.areaName === '실제경로영역' && u.itemId === 'at1')).toBe(true);
   });
 });

@@ -1,6 +1,6 @@
 // 판정 행 → 투영 행(T-P2-502). @neodb/rules stdJudge 행 + 모델 + 용어 → model.attr_idx · entity_idx 칸(judge-store JudgeAttrRow · JudgeEntityRow).
 // 영역 · 버전 · 기준 칸(src_seq · 세 세대)은 judge-store writeJudgeRows가 머리 입력에서 채운다.
-import { stdReasonOf } from '@neodb/domain';
+import { STD_JUDGE_TODO, stdReasonOf, type StdJudgeCounts } from '@neodb/domain';
 import type { JudgeAttrRow, JudgeEntityRow } from '@neodb/db';
 import type { ModelCheckModel, StdAlignTerm, StdJudgeRow } from '@neodb/rules';
 
@@ -14,6 +14,37 @@ const stemOf = (phys: string): [string, string] => {
   const i = p.lastIndexOf('_');
   return i < 0 ? [p, ''] : [p.slice(0, i), p.slice(i + 1)];
 };
+
+/**
+ * 연결 기준 변경(MD-51) — **추정**이다(TPG6F11-06). 설계(MD-50)는 연결할 때 참조 서명(용어 · 단어 · 도메인 · 분류 · 그룹 id + 버전)을 저장하고 지금 서명과 견주지만,
+ * 연결 표시(model extra.attrs — term · domain · s · doc · cand · why, @neodb/domain STD_ALIGN_FIELDS)에는 연결 당시 값(서명 · 용어 버전 · 약어)이 없다.
+ * 저장 칸은 model-doc 형식과 화면 연결 동작이 함께 바뀌는 일이라 여기서 만들지 않는다(F-696, P3). 그때까지:
+ *   연결 표시(extra term)가 있는 준수 행(OK) · 그 용어가 한 번이라도 바뀜(ver > 1) · 물리명 ≠ 지금 용어 약어 → link_basis_changed.
+ * 막는 틀린 양성: 용어가 한 번도 바뀌지 않았는데(V1) 물리명만 다른 경우(사전 쪽 기준은 그대로) — 사유를 붙이지 않는다.
+ * 못 잡는 경우(서명이 있어야 잡는다): ① 약어는 그대로이고 참조 도메인 · 단어 정의만 바뀜 ② 신청 연결 행(T-DONE — 연결 표시가 term이 아니라 신청 문서)
+ *   ③ 용어가 약어 말고 다른 칸만 바뀌었는데(V2 이상) 물리명을 사람이 따로 바꾼 경우는 여전히 이 사유가 붙는다(남는 틀린 양성).
+ */
+function linkBasisChanged(code: string, linked: string | undefined, t: StdAlignTerm | undefined, phys: string): boolean {
+  return code === 'OK' && !!linked && !!t && t.ver > 1 && !same(phys, t.abbr);
+}
+
+/**
+ * 머리 건수(judge_heads.counts) — rules judgeCounts(판정 행)에 **투영이 더한 엔터티 행**(판정 행은 없지만 판정 칸이 찬 엔터티 — entityReasonOf)을 얹는다(TPG6F11-05).
+ * 목록(std-align list — entity_idx.st is not null)과 같은 행을 세므로 엔터티 사유만 남아도 칩 · ‘처리할 항목’ 수가 0이 되지 않는다. 판정 행이 이미 있는 엔터티는 다시 세지 않는다.
+ */
+export function countsWithEntities(base: StdJudgeCounts, rows: readonly StdJudgeRow[], entities: readonly JudgeEntityRow[]): StdJudgeCounts {
+  const judged = new Set(rows.filter((r) => r.entRow).map((r) => r.e));
+  const out = { ...base } as Record<string, number>;
+  for (const e of entities) {
+    const st = e.st;
+    if (!st || judged.has(e.itemId)) continue;
+    out[st] = (out[st] ?? 0) + 1;
+    out.total = (out.total ?? 0) + 1;
+    if ((STD_JUDGE_TODO as readonly string[]).includes(st)) out.todo = (out.todo ?? 0) + 1;
+    if (st === 'unreg' || st === 'comb' || st === 'rule') out.left = (out.left ?? 0) + 1;
+  }
+  return out as unknown as StdJudgeCounts;
+}
 
 type EntJudge = Pick<JudgeEntityRow, 'st' | 'code' | 'reason'>;
 /**
@@ -64,8 +95,7 @@ export function projectRows(rows: readonly StdJudgeRow[], model: ModelCheckModel
       attrs.push({
         itemId: a.id, entId: e.id, name: a.name, phys: a.phys ?? '', t: a.type ?? null, len: a.len ?? null, scale: a.scale ?? null,
         termId: x?.term ?? t?.id ?? null, domainId: x?.domain ?? t?.domainId ?? null,
-        // MD-51: 연결 표시(extra term)가 있는 준수 행인데 물리명이 지금 용어 약어와 다르면 사전 쪽 기준이 바뀐 것 — 모델은 그대로 두고 사유만
-        st: j.st, code: j.code, reason: j.code === 'OK' && x?.term && t && !same(a.phys ?? '', t.abbr) ? 'link_basis_changed' : stdReasonOf(j.code, false), cand: j.cand ?? null, s: x?.s ?? j.s, gone: !!j.gone, xt: null,
+        st: j.st, code: j.code, reason: linkBasisChanged(j.code, x?.term, t, a.phys ?? '') ? 'link_basis_changed' : stdReasonOf(j.code, false), cand: j.cand ?? null, s: x?.s ?? j.s, gone: !!j.gone, xt: null,
       });
     }
   }

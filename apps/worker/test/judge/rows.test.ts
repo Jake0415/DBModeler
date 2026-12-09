@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { defaultCheckPolicy, stdReasonOf, type CheckDictEntry } from '@neodb/domain';
 import { stdJudge, type ModelCheckModel, type StdAlignTerm } from '@neodb/rules';
-import { projectRows } from '../../src/judge/rows.js';
+import { countsWithEntities, projectRows } from '../../src/judge/rows.js';
+import { computeJudge } from '../../src/judge/build.js';
+import { judgeCounts } from '@neodb/rules';
 import { mergeExtra, modelOfSnapshot, openItemOf } from '../../src/judge/context.js';
 import { addEntity, createDoc, setAttrStd, setEntityStd, toDdlExtra, toSnapshot } from '@neodb/model-doc';
 
@@ -75,6 +77,28 @@ describe('[ARCH-13.3] 판정 행 → 투영 행(attr_idx · entity_idx 칸)', ()
     for (const r of q.entities) if (r.reason) expect(['entity_term_unset', 'table_ne_entity_term', 'class_suffix_mismatch']).toContain(r.reason);
   });
 
+  it('[TPG6F11-05][MD-54] 머리 건수 = 목록과 같은 엔터티 판정 — 투영이 더한 엔터티 행(테이블명 있음 · 엔터티 용어 미지정 등)도 상태별 수 · total · todo · left에 센다', () => {
+    const ent = (id: string, name: string, phys: string) => ({ id, name, phys, desc: '', ref: null, attrs: [] });
+    const m = { entities: [ent('x1', '고객기본', 'KOGAEK_M'), ent('x3', '고객기본', 'CUST_M'), ent('x5', '뷁쀍', 'G16N_X_M'), ent('x6', '이름없는표', '')], relations: [] } as unknown as ModelCheckModel;
+    const terms: StdAlignTerm[] = [{ id: 'ET9', kind: 'entity-term', name: '고객기본', abbr: 'CUST_M', domainId: null, ver: 1, status: 'active' }];
+    const judged = stdJudge(m, DICT, { policy: defaultCheckPolicy() });
+    const base = judgeCounts(judged);
+    expect([base.total, base.comb, base.rule]).toEqual([1, 1, 0]); // rules 판정 행은 테이블명 없는 x6 하나
+    const p = projectRows(judged, m, terms, 'ERP');
+    const listed = p.entities.filter((e) => e.st !== null);
+    expect(listed.map((e) => [e.itemId, e.st]).sort()).toEqual([['x1', 'rule'], ['x5', 'comb'], ['x6', 'comb']]);
+    const c = countsWithEntities(base, judged, p.entities);
+    // 목록에 나오는 행 수 = 건수(엔터티 미지정만 남아도 칩이 0이 되지 않는다)
+    expect([c.total, c.comb, c.rule, c.todo, c.left]).toEqual([3, 2, 1, 3, 3]);
+    expect(c.total).toBe(listed.length + p.attrs.length);
+    // 판정 행이 이미 있는 엔터티(x6)는 두 번 세지 않는다 · 판정 칸이 null인 엔터티(x3)는 세지 않는다
+    expect(countsWithEntities(base, judged, [])).toEqual({ ...base });
+    // 실제 계산 경로(computeJudge)도 같은 수
+    const got = computeJudge({ source: { model: m, systemCode: 'ERP' }, input: { dict: DICT, opts: { policy: defaultCheckPolicy() }, terms } } as never);
+    expect(got.counts).toEqual(c);
+    expect(got.refs.filter((r) => r.itemId === 'x1').map((r) => r.refKind)).toContain('entity_term'); // TPG6F11-02 — 테이블명 있는 엔터티의 역참조
+  });
+
   it('[MD-51] 속성에 건 용어의 약어가 바뀌면(물리명 ≠ 지금 용어 약어) 준수 판정 행의 사유 = link_basis_changed — 모델은 그대로, 약어가 같으면 사유 없음 · 연결 표시가 없는 속성은 그대로', () => {
     const m = {
       entities: [{ id: 'e1', name: '고객', phys: 'TB_CUST', desc: '', ref: null, attrs: [attr('k1', '고객번호', 'CUST_NO'), attr('k2', '고객번호', 'CUST_NO'), attr('k3', '고객번호', 'OLD_NO')] }],
@@ -87,6 +111,13 @@ describe('[ARCH-13.3] 판정 행 → 투영 행(attr_idx · entity_idx 칸)', ()
     const changed = Object.fromEntries(projectRows(judged, m, [{ ...TERMS[0]!, abbr: 'CSTM_NO', ver: 2 }], 'ERP').attrs.map((r) => [r.itemId, r]));
     expect([changed.k1!.st, changed.k1!.code, changed.k1!.reason, changed.k1!.phys]).toEqual(['ok', 'OK', 'link_basis_changed', 'CUST_NO']);
     expect(changed.k2!.reason).toBe('link_basis_changed');
+    // [TPG6F11-06] 용어가 한 번도 바뀌지 않았으면(V1) 사전 쪽 기준은 그대로다 — 물리명만 다른 것은 ‘연결 기준 변경’이 아니다(틀린 양성 막음)
+    const m1 = { ...m, entities: [{ ...m.entities[0]!, attrs: [attr('k1', '고객번호', 'MY_OWN_NO')] }], extra: { attrs: { k1: { s: 'ok', term: 'T1' } } } } as unknown as ModelCheckModel;
+    const untouched = projectRows(stdJudge(m1, DICT, { policy: defaultCheckPolicy() }), m1, TERMS, 'ERP').attrs[0]!;
+    expect([untouched.code, untouched.reason]).toEqual(['OK', null]);
+    // 용어가 바뀐 적이 있고(V2 이상) 물리명이 지금 약어와 다르면 연결 기준 변경
+    const touched = projectRows(stdJudge(m1, DICT, { policy: defaultCheckPolicy() }), m1, [{ ...TERMS[0]!, ver: 2 }], 'ERP').attrs[0]!;
+    expect(touched.reason).toBe('link_basis_changed');
     // 연결 표시(extra term)가 없는 속성은 일반 판정 사유 그대로
     expect(changed.k3!.reason).toBe(stdReasonOf(changed.k3!.code, false));
   });
