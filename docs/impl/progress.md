@@ -101,6 +101,7 @@
 | [D-085](decisions/D-085-p2-g6f24-dict-search-match.md) | 사전 검색 match(auto · contains) 계약 매개변수 추가 — G6F24에 packages · apps/web 범위 예외 | 사후 검토 |
 | [D-086](decisions/D-086-p2-g6f08-adopt-fix3-sig-redesign.md) | G6F08 수정 3 채택 · 판정 신선도는 판정 입력 지문(계약 sig)으로 다시 설계(G6F26) — 원인 점검: 계약 빈틈 | 사후 검토 |
 | [D-087](decisions/D-087-p2-g6f24-adopt-space-gram.md) | G6F24 수정 2 채택 · 공백 낀 두 글자 조각 회귀(R2-01)는 G6F25 덧붙임 1로 | 사후 검토 |
+| [D-088](decisions/D-088-p2-g6f25-undo-entity-name.md) | 가져오기 취소 응답 edited[]에 entityName 계약 칸 — G6F25 수정 2에 packages/api-client · apps/api 범위 예외 | 사후 검토 |
 | 수정 3 회차의 effort | G6F01 · G6F03 · G6F04 수정 3은 지시서에 Opus **high**로 적었으나, 같은 작업자 세션에 메시지로 이어 보내서 세션을 처음 띄울 때의 **medium 그대로** 돌았다(G6F04 작업자 보고 — 세션 effort는 메시지로 바꿀 수 없음). 모델 규칙(수정 3부터 high)과 다르게 돈 회차다. 끝난 수정 3은 다시 돌리지 않았고(재리뷰 3은 Sol high로 함), **수정 3부터는 같은 worktree에 새 작업자를 `--effort high`로 띄운다**(G6F01 · G6F03 수정 4부터 적용) | 조정자 처리 — 규칙대로 되돌림 | 아니오 | 사후 검토 대기 |
 
 ## 이어서 할 일 (2026-12-02 세션 정리)
