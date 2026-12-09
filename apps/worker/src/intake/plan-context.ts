@@ -6,7 +6,7 @@ import * as Y from 'yjs';
 import { latestCheckpoint, schema, updatesAfter, type Db, type DbTx } from '@neodb/db';
 import type { Actor, Dbms, ImportBasis, LogicalType, Role, TypeMap } from '@neodb/domain';
 import { entitiesMap, liveItems, type YMap } from '@neodb/model-doc';
-import { canUser, defaultTypeRules, physType, systemTypeNames, typeFits, type PlanArea, type PlanAttr, type PlanDeletedEntity, type PlanEntity, type RulesCtx } from '@neodb/rules';
+import { canUser, defaultTypeRules, draftDiff, physType, planModelDef, systemTypeNames, typeFits, type ModelDefPlanInput, type ModelDefPlanResult, type PlanArea, type PlanAttr, type PlanDeletedEntity, type PlanEntity, type RulesCtx } from '@neodb/rules';
 
 type Q = Db | DbTx;
 const SYS = schema.systems, AREA = schema.areas, MV = schema.modelVersions, TM = schema.typeMaps, LT = schema.logicalTypes;
@@ -53,8 +53,9 @@ export function docEntities(doc: Y.Doc): { entities: PlanEntity[]; deleted: Plan
 }
 
 /**
- * 속성 타입 → 물리 타입(F-752). 표준 적용(std-align)은 속성 타입 칸에 논리 타입 축약(예 V · 길이 10)을 넣는다 — 계획 판정(관계 타입 계열 · 파일과 다른 점)은
- * 물리 타입(VARCHAR2 등)으로 비교하므로, 이 시스템 매핑으로 물리 타입 이름으로 바꾼다(길이 · 소수점은 그대로). 논리 타입이 아니거나 매핑이 없으면 그대로.
+ * 속성 타입 → 물리 타입(F-752). 표준 적용(std-align)은 속성 타입 칸에 논리 타입 축약(예 V · 길이 10)을 넣는다 — 관계 타입 계열 판정(typeFamily)은
+ * 물리 타입(VARCHAR2 등)으로만 알 수 있으므로, 이 시스템 매핑으로 물리 타입 이름으로 바꾼다(길이 · 소수점은 그대로). 논리 타입이 아니거나 매핑이 없으면 그대로.
+ * 관계 판정에만 쓴다(TPG6F21-01 · 02) — 파일과 다른 점(fileDiff · 목업 import-excel 296)과 적용 · 참조 복사(582)는 원본 속성 그대로.
  */
 export function physAttrConv(types: readonly LogicalType[], sys: { code: string; map: TypeMap }, dbms: string): (a: PlanAttr) => PlanAttr {
   const by = new Map(types.map((t) => [t.ab, t]));
@@ -65,8 +66,33 @@ export function physAttrConv(types: readonly LogicalType[], sys: { code: string;
     return p.type ? { ...a, type: p.type.split('(')[0]!.trim() } : a;
   };
 }
-const physDoc = (d: { entities: PlanEntity[]; deleted: PlanDeletedEntity[] }, conv: (a: PlanAttr) => PlanAttr) => ({ entities: physEnts(d.entities, conv), deleted: physEnts(d.deleted, conv) });
 const physEnts = <E extends PlanEntity>(es: E[], conv: (a: PlanAttr) => PlanAttr): E[] => es.map((e) => ({ ...e, attrs: e.attrs.map(conv) }));
+/** 영역의 작업본 · 지운 항목 · 확정본 속성 타입을 물리 타입으로(관계 판정용 사본) */
+export const physArea = (a: PlanArea, conv: (x: PlanAttr) => PlanAttr): PlanArea => ({
+  ...a,
+  working: a.working && { ...a.working, entities: physEnts(a.working.entities, conv), deleted: physEnts(a.working.deleted, conv) },
+  confirmed: a.confirmed && { ...a.confirmed, entities: physEnts(a.confirmed.entities, conv) },
+});
+
+/**
+ * 계획(planModelDef) — 관계 타입 판정은 물리 타입 사본(relAreas)으로, 파일과 다른 점(fileDiff)은 원본 속성(areas)으로 다시 계산한다(TPG6F21-02 · 목업 import-excel 296).
+ * planModelDef에서 속성 타입을 쓰는 곳은 이 둘뿐이다(관계 부모 컬럼 타입 · draftDiff) — 일치 판정은 물리명으로 같다.
+ */
+export function planModelDefCtx(input: Omit<ModelDefPlanInput, 'areas'>, ctx: Pick<PlanContext, 'areas' | 'relAreas'>): ModelDefPlanResult {
+  const res = planModelDef({ ...input, areas: ctx.relAreas });
+  const orig = new Map<string, PlanEntity>();
+  for (const a of ctx.areas) {
+    for (const e of a.working?.entities ?? []) orig.set(`${a.areaId}/working/${e.id}`, e);
+    for (const e of a.confirmed?.entities ?? []) orig.set(`${a.areaId}/confirmed/${e.id}`, e);
+  }
+  const T = new Map(input.draft.tables.map((t) => [t.phys, t]));
+  const tables = res.plan.tables.map((t) => {
+    const dt = T.get(t.phys);
+    if (!dt || !t.matches.length) return t;
+    return { ...t, matches: t.matches.map((m) => { const e = orig.get(`${m.areaId}/${m.source}/${m.entityId}`); return e && m.fileDiff ? { ...m, fileDiff: draftDiff(dt, e) } : m; }) };
+  });
+  return { ...res, plan: { ...res.plan, tables } };
+}
 
 /** 실행자(사용자 · 역할 · 담당 시스템) — catalog.service loadActor와 같은 모양 */
 export async function loadActorRow(db: Q, id: string): Promise<(Actor & { sessRev: number }) | null> {
@@ -84,7 +110,10 @@ export const todayStr = (d = new Date()): string => d.toISOString().slice(0, 10)
 export const rulesCtx = (areaSystem: Record<string, string> = {}): RulesCtx => ({ today: todayStr(), org: { finalDict: true, finalModel: {} }, users: [], systemOfArea: (a) => areaSystem[a] ?? null });
 
 export interface PlanContext {
+  /** 영역 문서 — 원본 속성(파일과 다른 점 · 적용 · 참조 복사) */
   areas: PlanArea[];
+  /** 관계 타입 판정용 사본 — 속성 타입을 물리 타입으로(physAttrConv). planModelDefCtx만 쓴다 */
+  relAreas: PlanArea[];
   dbms: Dbms;
   dbmsLabel: string;
   typeNames: string[];
@@ -131,8 +160,8 @@ export async function loadPlanContext(db: Q, o: { systemCode: string; targetArea
     const c = conf ? await loadDoc(db, a.id, conf.ver) : null;
     areas.push({
       areaId: a.id, name: a.name, visible: !!o.viewer && canUser(ctx, o.viewer, 'model.view', { area: a.id }),
-      working: open ? { ver: open.ver, ...(w ? physDoc(docEntities(w.doc), conv) : { entities: [], deleted: [] }) } : null,
-      confirmed: conf ? { ver: conf.ver, entities: c ? physEnts(docEntities(c.doc).entities, conv) : [] } : null,
+      working: open ? { ver: open.ver, ...(w ? docEntities(w.doc) : { entities: [], deleted: [] }) } : null,
+      confirmed: conf ? { ver: conf.ver, entities: c ? docEntities(c.doc).entities : [] } : null,
     });
     if (a.id === o.targetAreaId) {
       if (open) target = { ver: open.ver, seq: w?.seq ?? 0, state: open.state };
@@ -140,7 +169,7 @@ export async function loadPlanContext(db: Q, o: { systemCode: string; targetArea
     }
   }
   return {
-    areas, dbms: s.dbms, dbmsLabel: `${s.dbms} ${s.ver}`.trim(), typeNames: systemTypeNames(tm.map),
+    areas, relAreas: areas.map((a) => physArea(a, conv)), dbms: s.dbms, dbmsLabel: `${s.dbms} ${s.ver}`.trim(), typeNames: systemTypeNames(tm.map),
     basis: { namingTemplateId: s.tid, namingTemplateVer: s.tver, typeMapRev: tm.rev, editionVer: null, rulesVer: null, dictRev: null },
     target, replayMs: now() - t0,
   };
