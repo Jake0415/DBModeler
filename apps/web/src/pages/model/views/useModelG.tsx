@@ -392,10 +392,14 @@ export function useModelG(d: GDeps) {
   }, [items, viewId, d.selected, editWhy, views, d.layout]);
   // 떠나도 객체 행은 남긴다 — 다른 화면 트리에서도 명령을 고를 수 있게(사전 탭만 닫힘 · TP2406g-03)
   useEffect(() => () => leaveTree(), []);
-  // 다른 화면 트리에서 고른 명령 — 도착해서 한 번(417). 실행 순간에 꺼낸다 — StrictMode의 effect 두 번 실행에서 첫 정리가 명령을 잃지 않게(TP2406g-03)
+  // 다른 화면 트리에서 고른 명령 — 도착해서 한 번(417). 도착 즉시 꺼내(다른 영역 · 다른 사용자 명령은 그 자리에서 버림 — 목업 3367),
+  // 실행은 화면이 그려진 뒤. 꺼낸 명령은 ref에 두어 StrictMode의 effect 두 번 실행에서도 잃지 않는다(TP2406g-03)
+  const arrived = useRef<ReturnType<typeof takeTreeCmd> | undefined>(undefined);
   useEffect(() => {
+    if (arrived.current === undefined) arrived.current = takeTreeCmd({ user: d.me.id, area: d.area.id });
     const t = setTimeout(() => {
-      const tk = takeTreeCmd({ user: d.me.id, area: d.area.id });
+      const tk = arrived.current;
+      arrived.current = null;
       if (tk) runTreeCmd(tk, cmdDeps(), { arrived: true });
     }, 260);
     return () => clearTimeout(t);

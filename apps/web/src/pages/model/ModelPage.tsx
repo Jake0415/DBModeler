@@ -40,6 +40,7 @@ import * as ed from './edits';
 import { registerModelExtensions } from './ext';
 import { DEMO_RO, ModelHead, demoOf, type WorkHead } from './ModelHead';
 import { CompBar, compOf, firstBad } from './CompBar';
+import { STEP_NAME } from '../approvals/apprRules';
 import { BannerBox } from './BannerBox';
 import { CATALOG_KEY } from '../system/useCatalog';
 import {
@@ -365,11 +366,15 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
 
   /* ----- 실행 시점 확인 — 모든 쓰기가 실제 쓰기 직전에 부른다(TP2406-02) ----- */
   /** 지금(렌더 때가 아니라 부르는 순간)의 세션 · 권한으로 막는 이유 — 닫힌 화면 · 잠김 · 권한 회수 포함 */
+  /** 결재 중 신청 문서 ‘<ID> <단계>’(아래 확정 신청 부품이 채움 — 편집 시도 문구용) */
+  const reviewDoc = useRef<string | null>(null);
   const writeBlock = (): { msg: string; danger: boolean; lock: boolean } | null => {
     if (open.closed) return { msg: '이 화면은 닫혔습니다 — 다시 여세요', danger: true, lock: true };
     const st = session.getState();
     const acc = accessOf(st);
-    const msg = runtimeBlock(acc, st.lock);
+    // 다른 탭에서 확정 신청됨 — 볼 수 있는 신청 문서면 괄호 안 = ‘<신청 문서 ID> <단계>’(목업 model.html 312 · BH-model-426)
+    const rv = st.lock?.reason === 'review' ? reviewDoc.current : null;
+    const msg = rv ? `이 업무 영역의 상태가 바뀌었습니다(${rv}) — 최신 상태로 다시 여세요` : runtimeBlock(acc, st.lock);
     return msg ? { msg, danger: !!st.lock || acc.state === 'dim', lock: !!st.lock } : null;
   };
   /** 쓰기 확인(작성 상태 확인 없이 — #work-done 자신이 쓴다, 목업 guard({ noWork: 1 })) */
@@ -1276,6 +1281,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   // TPG6F02-09: 작업 패널(지운 항목 · 체크포인트)이 열려 있었으면 닫는다 — 그 자리에 관계 패널이 보이게(목업 1474줄 showRP)
   const confirmRel = (rid: string) => (setWork(null), setSelected(rid), setSelAttr(null), setPanel((p) => ({ ...p, open: true })));
   const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, doc, search: loc.search, demo: perf || !!demo, onFocus: confirmFocus, onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary, edit: confirmEdit, onOpenRelation: confirmRel }));
+  reviewDoc.current = confirm.view.kind === 'review' && confirm.view.docId ? `${confirm.view.docId}${confirm.view.step ? ` ${STEP_NAME[confirm.view.step]}` : ''}` : null;
   // BH-model-474: 다른 화면에서 model?area&check=1로 오면 모델 검증 패널을 연다 — 주소는 그대로(목업 1491줄), 같은 이동(location.key)마다 한 번
   const checkQ = new URLSearchParams(loc.search).get('check') === '1';
   const checkSeen = useRef<string | null>(null);
