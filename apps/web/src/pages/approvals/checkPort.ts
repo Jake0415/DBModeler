@@ -6,7 +6,7 @@
  * - 결과가 없으면(받는 중 · 실패 · 권한 없음) null — 요약 줄 검사 칸을 그리지 않고 표는 ‘검사 제외’ + 이유
  */
 import { useQuery } from '@tanstack/react-query';
-import type { ApprovalDetail, ApprovalItem, DictCheckRequest, DictCheckResult } from '@neodb/api-client';
+import type { ApprovalDetail, ApprovalItem, ApprovalRecheckDict, DictCheckRequest, DictCheckResult } from '@neodb/api-client';
 import { useApi, useMeData } from '../../context';
 import { blocking, problemsByKey, readCheckResult, warnings } from '../dictionary/request/check';
 import { isLive, type Marks } from './apprRules';
@@ -89,9 +89,12 @@ export function useDictCheck(d: ApprovalDetail | null | undefined, marks: Marks)
   const on = !!d && d.type === 'dict' && isLive(d.step);
   const rejected = new Set(on ? d.items.filter((it) => it.status === 'rejected' || marks[it.key] != null).map((it) => it.key) : []);
   const body = on ? checkBody(d, rejected) : null;
+  // 서버가 상세에 조회 재검사(recheck)를 실어 주면 그것이 기준이다 — 검사 API(POST /dictionary/check)는 권한이 좁아(D-072)
+  // 최종 승인자 등 열람자가 부르면 403이 난다(MS-approvals-4). 반려 표시한 항목은 toItemChecks가 건너뛴다.
+  const fromDoc = on && d.recheck && 'items' in d.recheck ? recheckResult(d.recheck) : null;
   const q = useQuery<DictCheckResult | null>({
     queryKey: ['approvals', 'check', me.id, d?.id ?? '', d?.rev ?? 0, body ? body.items.map((x) => x.key).join('|') : ''],
-    enabled: !!body && body.items.length > 0,
+    enabled: !fromDoc && !!body && body.items.length > 0,
     retry: false,
     refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => {
@@ -100,6 +103,20 @@ export function useDictCheck(d: ApprovalDetail | null | undefined, marks: Marks)
     },
   });
   if (!on || !d) return NONE;
-  const res = q.data ?? null;
-  return { R: toItemChecks(d, rejected, res), policyVer: res ? res.policyVer : null, loading: q.isFetching && !res };
+  const res = fromDoc ?? q.data ?? null;
+  return { R: toItemChecks(d, rejected, res), policyVer: res ? res.policyVer : null, loading: !fromDoc && q.isFetching && !res };
+}
+
+/** 사전 문서 조회 재검사(ApprovalDetail.recheck) → 검사 결과 꼴 — 판 = 그 재검사에 쓴 오늘의 검수 기준 판 */
+export function recheckResult(r: ApprovalRecheckDict): DictCheckResult {
+  return {
+    policyVer: r.rulesVer,
+    blocking: r.items.some((x) => x.problems.some((p) => p.lvl === 'block')),
+    results: r.items.map((x) => ({ key: x.key, problems: x.problems as DictCheckResult['results'][number]['problems'] })),
+  };
+}
+
+/** 모델 문서 조회 재검사의 막음 수(목업 sumLine 640줄 ‘검사 실패 n건’ / ‘검사 통과’). 재검사가 없으면 null — 요약 줄에 검사 칸을 그리지 않는다 */
+export function modelRecheckFails(d: Pick<ApprovalDetail, 'type' | 'recheck'>): number | null {
+  return d.type === 'model' && d.recheck && 'model' in d.recheck ? d.recheck.model.block : null;
 }

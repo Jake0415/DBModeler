@@ -428,8 +428,18 @@ test.describe('결재함 목록 · 박스 · 띠 · 단축키(G6B10-1)', () => {
     await expect(td.nth(5)).toHaveText(/^0일/);
     await expect(td.nth(6), '건수 = 항목 수 3').toHaveText('3');
     await expect(td.nth(7)).toContainText(ymd());
-    for (const id of [D0.id, Dw.id, Dr.id]) expect(Number(await row(page, id).evaluate((e) => getComputedStyle(e).opacity)), `${id} 흐리게`).toBeLessThan(1);
-    expect(Number(await row(page, Q3.id).evaluate((e) => getComputedStyle(e).opacity)), '진행 중은 흐리지 않음').toBe(1);
+    // 끝난 문서 흐리게 = 목업 approvals.html 23줄 `#rows tr.dim td { color:var(--fg-2) }`(불투명도가 아니라 글자색) — 제목 칸(따로 색 없는 칸)으로 본다
+    const fg2 = await page.evaluate(() => {
+      const e = document.createElement('span');
+      e.style.color = 'var(--fg-2)';
+      document.body.append(e);
+      const c = getComputedStyle(e).color;
+      e.remove();
+      return c;
+    });
+    const titleColor = (id: string) => row(page, id).locator('td').nth(2).evaluate((e) => getComputedStyle(e).color);
+    for (const id of [D0.id, Dw.id, Dr.id]) expect(await titleColor(id), `${id} 흐리게(--fg-2)`).toBe(fg2);
+    expect(await titleColor(Q3.id), '진행 중은 흐리지 않음').not.toBe(fg2);
     await closePages(page);
   });
 
