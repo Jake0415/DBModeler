@@ -779,3 +779,4 @@
 | F-771 | [속도] 높음 | G6F24 재리뷰 2 [TPG6F24-R2-01] 공백 허용 정책에서 조각이 모두 공백을 포함하면 비슷한 용어가 0건(dictPort.ts 32, 목업 model.html 1662) — 뗀 글자로 조회 + 원래 조각으로 다시 거르기(D-087) | G6F24 충돌 해소 |
 | F-772 | 중간 | G6F25 [TPG6F25-03] 기준 사본 조회 실패 캐시가 was만 있는 행 · 비교 창까지 가림(SnapItemsTab.tsx 22 ~ 32 · 102, DiffDialog.tsx 73) — 기준 사본이 필요한 행에만 실패 반영 | P3 |
 | F-773 | 중간 | G6F25 [TPG6F25-05] was · 기준 사본 섞인 응답 · 엔터티 한 행 선택 때 계획 · 실행 요청에 묶음 itemId 전부 — 단언 시험 없음(approvals-model.test.ts 286 · import-excel-g6f06.test.ts 166) | P3 |
+| F-774 | 중간 | G6F25 재리뷰 1 [TPG6F25-R1-06] 속성 논리명만 바뀌어도 비교 창이 컬럼명 · 타입을 반복 — 목업 app.js 1775는 논리명 변경을 따로 표시(modelDocRules.ts 155) | P3 |
