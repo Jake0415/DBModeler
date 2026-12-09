@@ -309,7 +309,9 @@ test.describe('사전 신청 패널 · 바구니(PN-12 · MD-01 ~ 07 · MD-13 ·
     await basketWords(page, [{ name: '보강새말', abbr: 'GBNWQ' }]);
     const t = await chip(page, 'term');
     await t.locator('#tm-name').fill('고객보강새말');
-    if ((await t.locator('#tm-abbr').getAttribute('readonly')) === null) await t.locator('#tm-abbr').fill('CUST_GBNWQ');
+    // 장부 G6B09 · G6B16 결정(dictionary.html 659): 분석(0.5초)이 끝나 결합 약어가 찬 뒤에 [담기]
+    await expect(page.locator('#tm-cands')).toContainText('보강새말', { timeout: 10_000 });
+    await expect(t.locator('#tm-abbr')).toHaveValue('CUST_GBNWQ');
     await t.locator('#tm-dom').selectOption({ index: 1 });
     await page.locator('#add-term').click();
     await expect(qRows(page)).toHaveCount(3);
@@ -433,7 +435,9 @@ test.describe('상위 변경 영향(MD-11)', () => {
     await basketWords(mod, [{ name: '보강영향가', abbr: 'IMPKA' }, { name: '보강영향나', abbr: 'IMPKB' }]);
     const t = await chip(mod, 'term');
     await t.locator('#tm-name').fill('보강영향가보강영향나');
-    if ((await t.locator('#tm-abbr').getAttribute('readonly')) === null) await t.locator('#tm-abbr').fill('IMPKA_IMPKB');
+    // 장부 G6B09 · G6B16 결정(dictionary.html 659): 분석(0.5초)이 끝나 결합 약어가 찬 뒤에 [담기]
+    await expect(mod.locator('#tm-cands')).toContainText('보강영향나', { timeout: 10_000 });
+    await expect(t.locator('#tm-abbr')).toHaveValue('IMPKA_IMPKB');
     await t.locator('#tm-dom').selectOption({ index: 1 });
     await mod.locator('#add-term').click();
     await expect(qRows(mod)).toHaveCount(3);
@@ -589,6 +593,11 @@ test.describe('결재(SC-20 · MD-22 · MD-23 · PN-21 · MO-22 · MO-23 · MD-2
     await pn.getByRole('button', { name: /^검사 결과/ }).or(pn.getByRole('tab', { name: /^검사 결과/ })).first().click();
     await expect(pn).toContainText('검수 기준: 신청 시점');
     await expect(pn).toContainText('현재 사전 기준');
+    // 목업 478: 항목마다 한 행 — 이름 · 구분(변경) · 현재 사전 기준 결과(설명만 바꾼 유효한 단어 = 통과)
+    const chk = pn.getByRole('row').filter({ has: page.getByRole('cell', { name: '보강이력말', exact: true }) });
+    await expect(chk).toHaveCount(1);
+    await expect(chk.getByRole('cell').nth(1)).toHaveText('변경');
+    await expect(chk.getByRole('cell').nth(2)).toContainText('통과');
     // 처리 이력 탭 — 신청 행
     await pn.getByRole('button', { name: /^처리 이력/ }).or(pn.getByRole('tab', { name: /^처리 이력/ })).first().click();
     await expect(pn).toContainText('신청');
@@ -641,18 +650,40 @@ test.describe('결재(SC-20 · MD-22 · MD-23 · PN-21 · MO-22 · MO-23 · MD-2
     await expect(pane).toContainText('결재선 템플릿');
     await expect(pane).toContainText('사전 신청');
     await expect(pane).toContainText('모델 확정');
-    await expect(page.locator('#fin-dict')).toBeVisible();
-    await page.locator('#sb-save').click();
-    const dlg = page.getByRole('dialog');
-    if (await dlg.isVisible().catch(() => false)) {
-      await dlg.getByLabel(/사유/).fill('G6B16 기관 사전 설정');
-      await dlg.getByRole('button', { name: '저장', exact: true }).click();
-    }
-    await expect(page.locator('.toast').last()).toContainText(/저장/);
+    // 사전 신청 최종 승인 사용 여부(settings.html 64)를 지금 값의 반대로 바꿔 함께 저장한다
+    const fin = page.locator('#fin-dict');
+    await expect(fin).toBeVisible();
+    const was = await fin.isChecked();
+    await fin.setChecked(!was);
+    const save = async (why: string) => {
+      await page.locator('#sb-save').click();
+      const dlg = page.getByRole('dialog');
+      if (await dlg.isVisible().catch(() => false)) {
+        await dlg.getByLabel(/사유/).fill(why);
+        await dlg.getByRole('button', { name: '저장', exact: true }).click();
+      }
+      await expect(page.locator('.toast').last()).toContainText(/저장/);
+    };
+    await save('G6B16 기관 사전 설정');
     await page.reload();
-    await expect(page.locator('#st-pane-org').getByLabel('기관 사전 이름')).toHaveValue(DICT);
-    await expect(page.locator('#st-pane-org').getByLabel('SMTP 서버')).toHaveValue('mail.g6b16.test:587');
-    await expect(page.locator('#st-pane-org').getByLabel('발신 주소')).toHaveValue('neodb@g6b16.test');
+    const re = page.locator('#st-pane-org');
+    await expect(re.getByLabel('기관 사전 이름')).toHaveValue(DICT);
+    await expect(re.getByLabel('SMTP 서버')).toHaveValue('mail.g6b16.test:587');
+    await expect(re.getByLabel('발신 주소')).toHaveValue('neodb@g6b16.test');
+    // 다시 열어도 최종 승인 사용 여부가 저장한 값 · 결재선 템플릿 두 장(settings.html 65 ~ 79)의 단계가 그대로
+    await expect(page.locator('#fin-dict')).toBeChecked({ checked: !was });
+    const cards = re.locator('.tl-cards .card');
+    await expect(cards).toHaveCount(2);
+    const lines = (c: ReturnType<typeof cards.nth>) => c.locator('.tline:not(.muted)');
+    await expect(cards.nth(0)).toContainText('사전 신청');
+    await expect(lines(cards.nth(0))).toHaveText([/^\s*1\s*DA 승인\s*DA\s*필수\s*$/, /^\s*2\s*최종 승인\s*기관 담당자\s*위 토글\s*$/]);
+    await expect(cards.nth(1)).toContainText('모델 확정');
+    await expect(lines(cards.nth(1))).toHaveText([/^\s*1\s*DA 승인\s*DA\s*필수\s*$/, /^\s*2\s*최종 승인\s*기관 담당자\s*시스템 설정\s*$/]);
+    // 뒤 시험에 영향이 없게 최종 승인 사용 여부를 처음 값으로 되돌려 저장
+    await page.locator('#fin-dict').setChecked(was);
+    await save('G6B16 기관 사전 설정 되돌림');
+    await page.reload();
+    await expect(page.locator('#fin-dict')).toBeChecked({ checked: was });
     // 결재 정책 저장은 Admin만(DA 403)
     const da = await openAs(browser, BASE, 'tda');
     const cur = await readPolicy(da).catch(() => null);

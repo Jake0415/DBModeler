@@ -222,8 +222,10 @@ test.describe('모델 화면 · 엔터티 패널', () => {
     const body = p.locator('#rp-body');
     await expect(body).toContainText('G16_EMP_M_PK');
     // 명명 템플릿 FK = %(ChildTable)_%(ParentTable)_FK%(Seq)(settings.html 104) — 부모 · 순번 · 컬럼 · ‘→ 부모’
-    const fk = body.getByRole('row').filter({ hasText: 'G16_EMP_M_G16_DEPT_M_FK1' });
+    // 제약 이름 칸을 정확히 비교한다(FK10 같은 다른 순번이 통과하지 않게) — 이 두 테이블 사이 FK는 FK1 하나뿐
+    const fk = body.getByRole('row').filter({ has: p.getByRole('cell', { name: 'G16_EMP_M_G16_DEPT_M_FK1', exact: true }) });
     await expect(fk).toHaveCount(1);
+    await expect(body.getByRole('cell', { name: /^G16_EMP_M_G16_DEPT_M_FK\d+$/ })).toHaveText(['G16_EMP_M_G16_DEPT_M_FK1']);
     await expect(fk).toContainText('DEPT_CD');
     await expect(fk).toContainText('→ G16_DEPT_M');
     await expect(body).toContainText('IX');
@@ -298,8 +300,9 @@ test.describe('관계 · 보기 · 표 보기 · 사전 패널', () => {
     if (await p.locator('#gate-go').isVisible().catch(() => false)) await p.locator('#gate-go').click();
     await selectEnt(p, 'G16P_DTL_M');
     await p.locator('#rp').getByRole('tab', { name: /제약·인덱스/ }).click();
-    const fk = p.locator('#rp-body').getByRole('row').filter({ hasText: 'G16P_DTL_M_G16P_HDR_M_FK1' });
+    const fk = p.locator('#rp-body').getByRole('row').filter({ has: p.getByRole('cell', { name: 'G16P_DTL_M_G16P_HDR_M_FK1', exact: true }) });
     await expect(fk).toHaveCount(1);
+    await expect(p.locator('#rp-body').getByRole('cell', { name: /^G16P_DTL_M_G16P_HDR_M_FK\d+$/ })).toHaveText(['G16P_DTL_M_G16P_HDR_M_FK1']);
     await expect(fk).toContainText('HDR_CD');
     await expect(fk).toContainText('→ G16P_HDR_M');
     await p.context().close();
@@ -389,18 +392,35 @@ test.describe('관계 · 보기 · 표 보기 · 사전 패널', () => {
     await p.locator('#g-find').fill('');
     await expect(g.locator('tbody tr').filter({ hasText: '기타설명' })).toHaveCount(1);
     // 일괄 편집(BH-model-381 ~ 383): 선택 없이 적용 → ‘바꿀 항목을 고르세요’, 표준 ‘비대상’ → 사유 칸 초점, 사유 없으면 막음, 사유 → n개 적용
-    await g.getByRole('checkbox', { name: '사원.급여금액 선택' }).check();
+    const pick = g.getByRole('checkbox', { name: '사원.급여금액 선택' });
+    await pick.check();
+    // BH-model-381: 바꿀 항목(도메인 · 필수 · 표준) 없이 적용 → ‘바꿀 항목을 고르세요’, 행은 그대로 선택돼 있다
+    await g.getByRole('button', { name: /^표시된 1개 적용$/ }).click();
+    await expect(p.locator('.toast').last()).toContainText('바꿀 항목을 고르세요');
+    await expect(pick).toBeChecked();
+    // BH-model-382: 비대상 사유 없이 적용 → 막고 사유 칸 초점
     await g.locator('#g-std').selectOption('na');
     await expect(p.getByLabel('비대상 사유')).toBeFocused();
     await g.getByRole('button', { name: /^표시된 1개 적용$/ }).click();
     await expect(p.locator('.toast').last()).toContainText('비대상 사유를 입력해야 합니다 — 확정 결재에서 DA가 검토합니다');
+    await expect(p.getByLabel('비대상 사유')).toBeFocused();
     await p.getByLabel('비대상 사유').fill('G6B16 급여는 표준 대상 아님');
     await g.getByRole('button', { name: /^표시된 1개 적용$/ }).click();
-    await expect(p.locator('.toast').last()).toContainText('1개 속성에 일괄 적용했습니다(급여금액)');
+    // BH-model-383 · 목업 1620: 이름은 ‘엔터티.속성’
+    await expect(p.locator('.toast').last()).toContainText('1개 속성에 일괄 적용했습니다(사원.급여금액)');
     await expect(p.locator('.toast').last()).toContainText('비대상은 준수율 계산에서 빠지고 사유가 남습니다');
+    // 화면(행)의 결과: 적용한 행은 선택에서 빠지고, [비대상] 거르기에는 그 속성 한 행만 남는다(목업 1542)
+    await expect(pick).not.toBeChecked();
+    await g.getByRole('button', { name: '비대상', exact: true }).click();
+    await expect(g.locator('tbody tr')).toHaveCount(1);
+    await expect(g.locator('tbody tr')).toContainText('급여금액');
     await p.keyboard.press('Escape');
     await expect(g).toBeHidden();
     await expect(p.getByRole('button', { name: '다이어그램', exact: true })).toBeFocused();
+    // 사유는 그 속성 상세에 ‘표준 비대상 — <사유>’로 남는다(목업 1033)
+    await selectEnt(p, '사원');
+    await p.locator('#rp .ar').filter({ hasText: '급여금액' }).click();
+    await expect(p.locator('#rp')).toContainText('표준 비대상 — G6B16 급여는 표준 대상 아님');
     await p.context().close();
   });
 
