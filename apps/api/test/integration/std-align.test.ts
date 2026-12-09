@@ -255,6 +255,8 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
       { itemId: 'e2', systemCode: code, name: '주문', phys: 'TB_ORD', termId: null, st: null, code: null, reason: null },
     ];
     const attrs = [at('a1', 'e1', '고객번호', 'X1', 'ok', 'OK', 'ok'), at('a2', 'e1', '번호고객', 'X2', 'comb', 'T-COMB', 'comb'), at('a3', 'e1', '회원번호', 'X3', 'unreg', 'W-UNREG', 'unreg'), at('b1', 'e2', '번호고객', 'Y1', 'comb', 'T-COMB', 'comb')];
+    attrs[0] = { ...attrs[0]!, sig: 'SIG-a1' }; // T-P2-G6F26 — 판정 입력 지문이 있는 행 하나(나머지는 칸이 생기기 전 행처럼 null)
+    ents[0] = { ...ents[0]!, sig: 'SIG-e1' };
     return pg.owner.db.transaction((tx) => writeJudgeRows(tx, { areaId: area, ver: 1, srcKind: 'work', srcSeq: seq, snapHash: null, gens, rulesVer: JUDGE_RULES_VER, counts: { ok: 1, comb: 3, unreg: 1, total: 5, todo: 4, left: 4 } }, { attrs, entities: ents }, [], 'full'));
   }
   /** 가져오기 행(model_imports = intake.batches) — changeBatchId = 그 가져오기를 적용한 변경 묶음(없으면 적용 전) */
@@ -299,6 +301,17 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect([...ids(p2), ...ids(p3)]).toEqual(['a2', 'a3', 'b1']);
     expect(p3.body.nextCursor).toBeNull();
     expect((await list('tmod', eHr, '?st=nope')).status).toBe(400);
+  });
+
+  it('[BH-model-372] 목록 행 sig — 투영에 저장된 판정 입력 지문을 그대로 싣고, 지문 없는(칸이 생기기 전) 행은 칸을 생략한다(T-P2-G6F26)', async () => {
+    await writeProjection(eHr);
+    const r = await list('tmod', eHr);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const by = Object.fromEntries((r.body.items as Array<Record<string, unknown>>).map((x) => [x.itemId, x]));
+    expect(by.a1!.sig).toBe('SIG-a1');
+    expect(by.e1!.sig).toBe('SIG-e1');
+    expect('sig' in by.a2!).toBe(false);
+    expect('sig' in by.b1!).toBe(false);
   });
 
   it('[MD-52] 세대가 앞서면 head.stale true(행은 직전 값) · importId = 그 영역 · 버전 가져오기(model_imports id) 요약(행은 거르지 않음)', async () => {

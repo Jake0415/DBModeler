@@ -500,6 +500,10 @@ export const STD_ALIGN_SCHEMAS = {
         ],
         "description": "표준 외 타입 문구(F-482 — 602 몫, 그 전엔 null)"
       },
+      "sig": {
+        "type": "string",
+        "description": "(선택) 판정 입력 지문(T-P2-G6F26 · D-086) — 이 행 판정(st · code · s)을 낸 문서 입력의 지문. @neodb/rules judgeInputSigs(attrJudgeSig · entityJudgeSig)가 std-judge가 그 행 판정에 읽는 문서 칸만으로 만든 문자열이고, 투영이 판정과 같은 모델에서 함께 저장한다(판정 뒤 문서를 다시 읽지 않는다). 화면은 이 값이 지금 문서 행의 지문과 같을 때만 이 행 판정을 지금 문서의 판정으로 쓴다. 문서 밖 입력(사전 · 검수 기준 · 신청 문서 상태)은 담지 않는다(머리 basis 세대가 다룬다). 이 칸이 생기기 전에 만든 투영 행은 칸을 생략한다"
+      },
       "actions": {
         "type": "array",
         "items": {

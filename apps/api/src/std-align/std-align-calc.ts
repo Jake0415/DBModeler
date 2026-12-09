@@ -336,6 +336,8 @@ export interface ProjRow {
   kind: StdAlignItemKind; itemId: string; entityId: string; entityName: string; name: string; phys: string;
   t: string | null; len: number | null; scale: number | null; domainId: string | null; termId: string | null;
   st: StdJudgeState; code: StdJudgeCode; reason: StdReason | null; cand: string | null; s: StdStatus | null; gone: boolean; xt: string | null;
+  /** 판정 입력 지문(T-P2-G6F26 — 투영 sig, 칸이 생기기 전 행은 null) */
+  sig?: string | null;
 }
 
 /** 엔터티 행의 표준 상태 — 투영에 칸이 없어 판정에서 옮긴다(rules stdJudge 엔터티 행: 표준 · 신청 중 · 그 밖 조합 가능) */
@@ -362,5 +364,7 @@ export function listRowOf(r: ProjRow, proposal: ReturnType<typeof proposalOf>, e
     itemId: r.itemId, kind: r.kind, entityId: r.entityId, entityName: r.entityName, name: r.name, phys: r.phys, t: r.t, len: r.len, scale: r.scale,
     domainId: r.domainId, termId: r.termId, st: r.st, code: r.code, reason: r.reason, cand: r.cand, s: row.s, gone: row.gone === true, xt: r.xt,
     actions: alignActions(row, model), proposal,
+    // 판정 입력 지문 — 투영이 판정과 같은 입력에서 저장한 값 그대로(없으면 칸 생략 — 옛 행 · 옛 화면 호환)
+    ...(r.sig ? { sig: r.sig } : {}),
   };
 }

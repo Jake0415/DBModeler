@@ -139,6 +139,8 @@ export const attrIdx = model.table(
     s: text('s', { enum: STD_STATUSES_DB }).notNull(),
     gone: boolean('gone').notNull().default(false),
     xt: text('xt'),
+    /** 판정 입력 지문(T-P2-G6F26 · D-086 — @neodb/rules judgeInputSigs): 이 행 판정을 낸 문서 입력. 이전 투영 행은 null */
+    sig: text('sig'),
     ...rowBasis(),
   },
   (t) => [
@@ -172,6 +174,8 @@ export const entityIdx = model.table(
     st: text('st', { enum: STD_JUDGE_STATES_DB }),
     code: text('code', { enum: STD_JUDGE_CODES_DB }),
     reason: text('reason', { enum: STD_REASONS_DB }),
+    /** 판정 입력 지문(T-P2-G6F26) — attr_idx.sig와 같음 */
+    sig: text('sig'),
     ...rowBasis(),
   },
   (t) => [

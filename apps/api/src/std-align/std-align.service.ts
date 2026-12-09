@@ -178,10 +178,10 @@ export class StdAlignService {
     const r = await this.db.execute(sql`
       select * from (
         select 'entity' as kind, e.item_id, e.item_id as ent_id, e.name as ent_name, e.name, e.phys, null::text as t, null::int as len, null::int as scale,
-          null::text as domain_id, e.term_id, e.st, e.code, e.reason, null::text as cand, null::text as s, false as gone, null::text as xt, 0 as ord
+          null::text as domain_id, e.term_id, e.st, e.code, e.reason, null::text as cand, null::text as s, false as gone, null::text as xt, e.sig, 0 as ord
         from model.entity_idx e where e.area_id = ${areaId} and e.ver = ${ver} and e.st is not null
         union all
-        select 'attr', a.item_id, a.ent_id, coalesce(e.name, ''), a.name, a.phys, a.t, a.len, a.scale, a.domain_id, a.term_id, a.st, a.code, a.reason, a.cand, a.s, a.gone, a.xt, 1
+        select 'attr', a.item_id, a.ent_id, coalesce(e.name, ''), a.name, a.phys, a.t, a.len, a.scale, a.domain_id, a.term_id, a.st, a.code, a.reason, a.cand, a.s, a.gone, a.xt, a.sig, 1
         from model.attr_idx a left join model.entity_idx e on e.area_id = a.area_id and e.ver = a.ver and e.item_id = a.ent_id
         where a.area_id = ${areaId} and a.ver = ${ver}
       ) x where ${sql.join(conds, sql` and `)}
@@ -191,7 +191,7 @@ export class StdAlignService {
       kind: x.kind as ProjRow['kind'], itemId: String(x.item_id), entityId: String(x.ent_id), entityName: String(x.ent_name ?? ''), name: String(x.name ?? ''), phys: String(x.phys ?? ''),
       t: (x.t as string | null) ?? null, len: x.len === null ? null : Number(x.len), scale: x.scale === null ? null : Number(x.scale),
       domainId: (x.domain_id as string | null) ?? null, termId: (x.term_id as string | null) ?? null, st: x.st as ProjRow['st'], code: x.code as ProjRow['code'],
-      reason: (x.reason as ProjRow['reason']) ?? null, cand: (x.cand as string | null) ?? null, s: (x.s as ProjRow['s']) ?? null, gone: x.gone === true, xt: (x.xt as string | null) ?? null,
+      reason: (x.reason as ProjRow['reason']) ?? null, cand: (x.cand as string | null) ?? null, s: (x.s as ProjRow['s']) ?? null, gone: x.gone === true, xt: (x.xt as string | null) ?? null, sig: (x.sig as string | null) ?? null,
     }));
   }
 
