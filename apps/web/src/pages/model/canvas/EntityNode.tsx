@@ -4,6 +4,8 @@
  * - 물리(테이블 ERD 6칸 — 588줄): PK/FK │ 컬럼명 │ 타입 │ 길이 │ 소수점 │ 속성명 — 값은 hooks.physOf(기본 = 속성 자기 칸, 406c가 명명 · 매핑으로 채움).
  * - 통합: 논리명 │ 물리명 │ 타입.
  * 글자는 React 글자로만(BH-model-497 — dangerouslySetInnerHTML 금지). 머리(.nh)를 끌면 엔터티 이동, 몸통을 끌면 화면 이동.
+ * G6F08(목업 nodeHTML 581 ~ 597): 속성 줄 앞 상태 점(문서 표시 s — 툴팁 = 상태 이름) · 비표준 글자 배지(조합 · 미등록 · 예외 · 신청 중),
+ *   머리 분류(K · M · A · H — panel/entityCls) · ‘미준수 n’(툴팁 ‘미준수 속성 n개’) · 엔터티 용어 신청 중 점(reqDoc) · 물리명(없으면 ‘—’), 읽기 이름에 ‘미준수 n’.
  */
 import { memo, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { DictSearchItem } from '@neodb/api-client';
@@ -12,6 +14,10 @@ import type { AttrSnap } from '@neodb/model-doc';
 import { hooks, usePhysOf } from '../registry';
 import { PhysPreview } from '../dict/physPreview';
 import { NameAssist } from './NameAssist';
+import { badCount, entityCls } from '../panel/entityCls';
+
+const ST_NAME: Record<string, string> = { ok: '표준', comb: '조합 가능', unreg: '미등록 단어', ex: '예외', na: '비대상', req: '용어 신청 중' };
+const ST_WORD: Record<string, string> = { comb: '조합', unreg: '미등록', ex: '예외', req: '신청 중' };
 import { useNodeActions } from './nodeCtx';
 import type { EntityNodeData } from './toFlow';
 
@@ -128,7 +134,14 @@ export function EntityBody({ d, measure = false }: { d: EntityNodeData; measure?
           <NameAssist eid={e.id} aid={a.id} initial={a.name} />
         </div>
       );
-    const kc = <span className="kc">{a.pk ? 'PK' : P && isFk ? 'FK' : ''}</span>;
+    const dot = a.s ? <span className={`dot-i s-${a.s}`} title={ST_NAME[a.s]} /> : null;
+    const stw = a.s && ST_WORD[a.s] ? <span className={`stw ${a.s}`}>{ST_WORD[a.s]}</span> : null;
+    const kc = (
+      <>
+        {dot}
+        <span className="kc">{a.pk ? 'PK' : P && isFk ? 'FK' : ''}</span>
+      </>
+    );
     const dbl = () => act.attrStart(e.id, a.id);
     if (P) {
       const p = physOf(a, e);
@@ -144,6 +157,7 @@ export function EntityBody({ d, measure = false }: { d: EntityNodeData; measure?
           <span className="c5" title="소수점">{p.scale}</span>
           <span className="c6" title={`속성명 ${a.name}`}>
             <span className="ln">{a.name}</span>
+            {stw}
           </span>
         </div>
       );
@@ -162,6 +176,7 @@ export function EntityBody({ d, measure = false }: { d: EntityNodeData; measure?
           {a.name}
           {isFk ? ' (FK)' : ''}
         </span>
+        {stw}
         {A && (
           <span className={`pp${a.phys ? '' : ' um'}`} title={a.phys || '물리명 없음'}>
             {a.phys || '— 미매핑'}
@@ -174,7 +189,8 @@ export function EntityBody({ d, measure = false }: { d: EntityNodeData; measure?
   const pk = e.attrs.filter((a) => a.pk), rest = e.attrs.filter((a) => !a.pk);
   // 통합 머리 배지(BH-model-178) — 물리명 또는 타입이 없는 컬럼 수(타입 표시는 hooks.physOf 값)
   const unmapped = A ? e.attrs.filter((a) => !a.phys || physOf(a, e).type.startsWith('—')).length + (e.phys ? 0 : 1) : 0;
-  const label = `${e.name || '새 엔터티'}, 속성 ${e.attrs.length}개${d.sel ? ', 선택됨' : ''}`;
+  const bad = badCount(e);
+  const label = `${e.name || '새 엔터티'}, 속성 ${e.attrs.length}개, 미준수 ${bad}${d.sel ? ', 선택됨' : ''}`;
   return (
     <div
       className={`node${d.sel ? ' sel' : ''}${d.remote ? ' remote' : ''}${e.ref ? ' ref' : ''}${P ? ' tbl' : ''}${A ? ' int' : ''}`}
@@ -205,6 +221,7 @@ export function EntityBody({ d, measure = false }: { d: EntityNodeData; measure?
           if (!(ev.target as Element).closest('input,button')) act.renameStart(e.id);
         }}
       >
+        <span className="cls">{entityCls(e)}</span>
         {d.rename ? (
           <Title id={e.id} name={e.name} />
         ) : (
@@ -212,12 +229,18 @@ export function EntityBody({ d, measure = false }: { d: EntityNodeData; measure?
             {P ? e.phys || e.name : e.name}
           </span>
         )}
-        {!P && e.phys && <span className="sub">{e.phys}</span>}
+        {bad > 0 && (
+          <span className="nbad" title={`미준수 속성 ${bad}개`}>
+            미준수 {bad}
+          </span>
+        )}
         {A && unmapped > 0 && (
           <span className="badge b-warning um-n" title="물리명 · 타입이 빠진 컬럼">
             미매핑 {unmapped}
           </span>
         )}
+        {e.reqDoc && <span className="dot-i s-comb" title="엔터티 용어 신청 중" />}
+        <span className="sub">{P ? e.name : e.phys || (A ? <span className="um">— 미매핑</span> : '—')}</span>
       </div>
       <div className="pk">
         {pk.map(row)}

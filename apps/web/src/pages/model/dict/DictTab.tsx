@@ -12,7 +12,9 @@ import type { ToastAction } from '../../../shell/Toast';
 import { useBasket } from '../../dictionary/request/basketStore';
 import { addRows, newRowKey } from '../../dictionary/request/basket';
 import { josa } from '../../system/areaRules';
-import { DICT_LIMIT, basketRowOf, dictMoreText, dictNoneText, srcBadge, wizardHref } from './dictModel';
+import { useTreeBridge } from '../../../shell/treeCmdBus';
+import { searchDict } from '../dictPort';
+import { DICT_FETCH, DICT_LIMIT, basketRowOf, dictHit, dictMoreText, dictNoneText, srcBadge, termDraft, wizardHref } from './dictModel';
 
 export const TERM_MIME = 'application/x-neodb-term';
 const NO_CAND = '후보 큐가 아직 연결되지 않아 이 화면에서 후보로 올릴 수 없습니다 — 사전 화면에서 신청하세요';
@@ -43,6 +45,17 @@ export function DictTab(p: DictTabProps) {
   const [, , updateBasket] = useBasket(p.uid);
   const input = useRef<HTMLInputElement>(null);
   const seen = useRef(0);
+  // [사전] 탭을 누르면 검색창에 초점(BH-model-070 · PN-32 — 목업 3170). 트리 용어 행에서 온 요청(번호가 바뀜)은 그 요청의 focus를 따른다
+  const br = useTreeBridge();
+  const tabWas = useRef(br.tab);
+  const reqAt = useRef(br.dictQ.n);
+  useEffect(() => {
+    const opened = br.tab === 'd' && tabWas.current !== 'd';
+    const fromReq = br.dictQ.n !== reqAt.current;
+    tabWas.current = br.tab;
+    reqAt.current = br.dictQ.n;
+    if (opened && !fromReq) requestAnimationFrame(() => input.current?.focus());
+  }, [br.tab, br.dictQ.n]);
 
   // 탭을 열 때 · 트리 용어 행에서 올 때 — 검색어를 넣고 초점(BH-model-070 · 389)
   useEffect(() => {
@@ -55,11 +68,17 @@ export function DictTab(p: DictTabProps) {
   useEffect(() => {
     const v = q.trim();
     let live = true;
+    // 검색어가 바뀌면 이전 검색어의 목록은 바로 내린다 — 새 결과가 오기 전에 옛 용어가 남아 보이지 않게(BH-model-071)
+    setRes((r) => (r && r.q !== v ? null : r));
     const t = setTimeout(() => {
       void p.api
-        .call('dictionarySearchItems', { query: { q: v, kind: 'term', limit: DICT_LIMIT } })
+        .call('dictionarySearchItems', { query: { q: v, kind: 'term', limit: DICT_FETCH } })
         .then((r) => {
-          if (live && r.ok) setRes({ q: v, items: r.data.items.slice(0, DICT_LIMIT), total: r.data.total });
+          if (!live || !r.ok) return;
+          // 검색은 용어명 또는 약어로만(BH-model-071) — 서버가 설명 · 동의어로 건 용어는 뺀다. 거른 것이 없으면 서버 총수, 있으면 거른 수
+          const hit = r.data.items.filter((t) => dictHit(t, v));
+          const total = hit.length === r.data.items.length ? r.data.total : hit.length;
+          setRes({ q: v, items: hit.slice(0, DICT_LIMIT), total });
         })
         .catch(() => {});
     }, 120);
@@ -69,20 +88,26 @@ export function DictTab(p: DictTabProps) {
     };
   }, [q]);
 
-  const basket = () => {
+  const basket = async () => {
     const v = q.trim();
     if (!v) return p.toast('담을 용어를 검색창에 입력하세요', 'info');
     if (!p.canRequest) return p.toast('사전 신청 권한이 없습니다 — [후보 등록]을 쓰세요', 'info');
-    if (res?.items.some((t) => t.name === v)) return p.toast(`‘${v}’은 이미 사전에 있습니다 — 끌어다 놓아 쓰세요`, 'info');
+    // 검색 결과가 아직 이 검색어 것이 아니면 사전을 직접 찾아 본다(입력 직후 누른 경우 — BH-model-083)
+    const items = res?.q === v ? res.items : await searchDict(p.api, v, 'term', 20);
+    if (items.some((t) => t.name === v)) return p.toast(`‘${v}’은 이미 사전에 있습니다 — 끌어다 놓아 쓰세요`, 'info');
+    // 분해 문맥은 담을 때만 읽는다(논리 · 물리 보기에서 미리 읽지 않음 — BH-model-155)
+    const cx = await p.api.call('dictionaryGetCheckContext', {}).catch(() => null);
+    const dr = termDraft(v, cx && cx.ok ? cx.data : null);
     let added = 0, count = 0;
     updateBasket((cur) => {
-      const r = addRows({ ...cur, id: cur.id ?? newRowKey() }, [basketRowOf(v, p.areaName, p.selected?.name ?? null)]);
+      const r = addRows({ ...cur, id: cur.id ?? newRowKey() }, [basketRowOf(v, p.areaName, p.selected?.name ?? null, dr)]);
       added = r.added;
       count = r.basket.items.length;
       return r.basket;
     });
     const open: ToastAction[] = [{ label: '바구니 열기', fn: () => void nav('/dictionary?basket=1') }];
-    if (added) p.toast(`‘${v}’${josa(v, '을/를').slice(v.length)} 바구니에 담았습니다 · 바구니 ${count}건`, 'success', open);
+    const unk = dr.unknown.length ? ` — 모르는 단어 ${dr.unknown.join(', ')}는 사전 화면에서 약어를 정해 함께 담으세요` : '';
+    if (added) p.toast(`‘${v}’${josa(v, '을/를').slice(v.length)} 바구니에 담았습니다${unk} · 바구니 ${count}건`, 'success', open);
     else p.toast(`‘${v}’은 이미 바구니에 있습니다`, 'info', open);
   };
 
@@ -151,7 +176,7 @@ export function DictTab(p: DictTabProps) {
           <button type="button" className="btn sm grow" id="dict-cand" aria-disabled="true" style={{ opacity: 0.45 }} title={NO_CAND} onClick={() => p.toast(NO_CAND, 'info')}>
             후보 등록
           </button>
-          <button type="button" className="btn sm grow" id="dict-bk" title="검색어를 용어 신청으로 내 바구니에 담습니다 — 사전 화면에서 한 번에 신청" onClick={basket}>
+          <button type="button" className="btn sm grow" id="dict-bk" title="검색어를 용어 신청으로 내 바구니에 담습니다 — 사전 화면에서 한 번에 신청" onClick={() => void basket()}>
             바구니에 담기
           </button>
         </div>

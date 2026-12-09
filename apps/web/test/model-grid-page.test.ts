@@ -51,7 +51,9 @@ const viewSnap = (): Snapshot =>
     ],
   });
 
-async function open(path: string, who = 'tmod', o: { port?: MemoryPortOptions } = {}) {
+/** std = 서버 표준 판정(std-align) 속성 행 — 없으면 가짜 catalog 기본 응답 */
+type GridOpen = { port?: MemoryPortOptions; std?: Array<{ itemId: string; entityId: string; s: string }>; stdCalls?: { n: number } };
+async function open(path: string, who = 'tmod', o: GridOpen = {}) {
   const mp = useMemoryPort({ seed: viewSnap(), ...o.port });
   restores.push(mp.restore);
   const f = fakeCatalog(meOf(who), [ERP, RQ], [A1, R1]);
@@ -69,6 +71,8 @@ async function open(path: string, who = 'tmod', o: { port?: MemoryPortOptions } 
       const items = TERMS.filter((t) => !q || t.name.includes(q) || t.abbr.includes(q.toUpperCase()));
       return { status: 200, body: { items, mode: 'contains', nextCursor: null, total: items.length, totalCapped: false } };
     }
+    if (o.std && /^\/api\/v1\/areas\/[^/]+\/versions\/\d+\/std-align$/.test(u.pathname) && (o.stdCalls ? (o.stdCalls.n += 1) : 1))
+      return { status: 200, body: { head: { state: 'fresh', basis: null, stale: false }, items: o.std.map((x) => ({ ...x, kind: 'attr', st: x.s, code: 'X', cand: null, gone: false, xt: null })), nextCursor: null } };
     const seg = u.pathname.split('/');
     if (seg.length === 6 && seg[3] === 'dictionary') {
       const id = decodeURIComponent(seg[5]!);
@@ -168,11 +172,15 @@ describe('표 보기 — 열 · 찾기 · 거르기 · 300행', () => {
     await waitFor(() => expect($('#grid tr.none')!.textContent).toContain('조건에 맞는 속성이 없습니다.'));
     fireEvent.click(screen.getByRole('button', { name: '거르기 해제' }));
     await waitFor(() => expect($$('#grid tbody tr[data-a]').length).toBe(5));
+    // G6F08: 거르기 칩은 모두 누를 수 있다(목업 1567) — 미준수 = 문서 표시 · 판정이 comb · unreg인 속성
     const bad = $('#grid [data-gf="bad"]')!;
-    expect(bad.getAttribute('aria-disabled')).toBe('true');
+    expect(bad.getAttribute('aria-disabled')).toBeNull();
     fireEvent.click(bad);
-    expect(toasts()).toContain('표준 판정 · 보안 · 비대상 칸이 아직 없어 거를 수 없습니다');
-    expect($$('#grid tbody tr[data-a]').length).toBe(5);
+    expect(bad.getAttribute('aria-pressed')).toBe('true');
+    // 시험 문서에는 표준 표시가 없고 판정 응답도 없어 맞는 행이 없다 — 없음 안내 + [거르기 해제]로 전체 5행
+    await waitFor(() => expect($('#grid tr.none')!.textContent).toContain('조건에 맞는 속성이 없습니다.'));
+    fireEvent.click(screen.getByRole('button', { name: '거르기 해제' }));
+    await waitFor(() => expect($$('#grid tbody tr[data-a]').length).toBe(5));
   });
   it('[BH-model-375][PN-31G] 300 엔터티 — 300행만 · [다음 300개 보기] · 남은 수 · 누르면 300행 더', async () => {
     await openC('/model?area=a1', 'tmod', { port: { seed: makePerfSnapshot(300, 0, 'a1') } });
@@ -192,7 +200,7 @@ describe('표 보기 — 열 · 찾기 · 거르기 · 300행', () => {
 
 let lastControl: Parameters<typeof docOf>[0] | null = null;
 const useLastControl = () => lastControl!;
-async function openC(path: string, who = 'tmod', o: { port?: MemoryPortOptions } = {}) {
+async function openC(path: string, who = 'tmod', o: GridOpen = {}) {
   const r = await open(path, who, o);
   lastControl = r.control as never;
   return r;
@@ -228,7 +236,7 @@ describe('바꾸기 · 일괄 편집', () => {
     expect(($('#g-all') as HTMLInputElement).indeterminate).toBe(true);
     expect($('.gbulk .gscope')!.textContent).toBe('표시된 선택 2');
     expect($('.gbulk .gscope')!.title).toBe('고객.고객명, 주문.주문번호');
-    expect($('.gbulk select#g-std')).toBeNull();
+    expect($('.gbulk select#g-std')).toBeTruthy(); // G6F08: 일괄 ‘표준’(대상 · 비대상) 목록(목업 1575)
     fireEvent.click($('#g-apply')!);
     expect(toasts()).toContain('바꿀 항목을 고르세요');
     fireEvent.change($('#g-nn')!, { target: { value: '1' } });
@@ -241,6 +249,42 @@ describe('바꾸기 · 일괄 편집', () => {
     expect($('.gbulk .gscope')!.textContent).toBe('표시된 선택 5');
     fireEvent.click($('#g-clear')!);
     expect($('.gbulk')).toBeNull();
+  });
+  it('[TPG6F08-05][BH-model-372][BH-model-382] 서버 판정이 있는 행도 일괄 비대상 저장 뒤 표 상태 · [비대상] 거르기에 바로 나온다', async () => {
+    const { control } = await openC('/model?area=a1', 'tmod', { std: [{ itemId: 'a-cnm', entityId: 'e-cust', s: 'comb' }] });
+    fireEvent.click($('#b-grid')!);
+    const dot = () => $('#grid tr[data-a="a-cnm"] .dot-i')?.getAttribute('title');
+    await waitFor(() => expect(dot()).toBe('조합 가능'));
+    fireEvent.click(screen.getByRole('checkbox', { name: '고객.고객명 선택' }));
+    fireEvent.change($('#g-std')!, { target: { value: 'na' } });
+    fireEvent.change($('#g-why')!, { target: { value: '메모' } });
+    fireEvent.click($('#g-apply')!);
+    await waitFor(() => expect(itemsOf(control).entities[0]!.attrs.find((a) => a.id === 'a-cnm')!.s).toBe('na'));
+    await waitFor(() => expect(dot()).toBe('비대상'));
+    fireEvent.click($('[data-gf="na"]')!);
+    expect($$('#grid tbody tr').map((r) => r.getAttribute('data-a'))).toEqual(['a-cnm']);
+  });
+  it('[TPG6F08-R2-03][BH-model-372] ⑥ 판정을 기다리는 행이 있으면 표준 표시 없는 이름 목록이 그대로여도 판정을 다시 조회한다', async () => {
+    const calls = { n: 0 };
+    const { control } = await openC('/model?area=a1', 'tmod', { std: [{ itemId: 'a-cnm', entityId: 'e-cust', s: 'comb' }], stdCalls: calls });
+    fireEvent.click($('#b-grid')!);
+    const dot = () => $('#grid tr[data-a="a-cnm"] .dot-i')?.getAttribute('title');
+    await waitFor(() => expect(dot()).toBe('조합 가능'));
+    const bulk = (std: 'na' | 'in') => {
+      fireEvent.click(screen.getByRole('checkbox', { name: '고객.고객명 선택' }));
+      fireEvent.change($('#g-std')!, { target: { value: std } });
+      if (std === 'na') fireEvent.change($('#g-why')!, { target: { value: '메모' } });
+      fireEvent.click($('#g-apply')!);
+    };
+    bulk('na');
+    await waitFor(() => expect(dot()).toBe('비대상'));
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    const n1 = calls.n;
+    // 비대상 → 대상(문서 표시 unreg) — 표시 없는 이름 목록은 그대로(고객명은 두 번 다 표시가 있음)
+    bulk('in');
+    await waitFor(() => expect(itemsOf(control).entities[0]!.attrs.find((a) => a.id === 'a-cnm')!.s).toBe('unreg'));
+    await waitFor(() => expect(calls.n).toBeGreaterThan(n1));
+    expect(dot()).toBe('미등록 단어');
   });
   it('[BH-model-378][BH-model-383] 도메인 일괄 = 도메인 · 타입 · 길이 한 번에', async () => {
     const { control } = await openC('/model?area=a1');
@@ -352,7 +396,8 @@ describe('사전 탭(PN-32)', () => {
     await waitFor(() => expect(toasts()).toContain('‘배송일자’를 바구니에 담았습니다 · 바구니 1건'));
     expect(JSON.parse(localStorage.getItem(`neodb-basket-${meOf('tmod').id}`)!).items[0]).toMatchObject({ kind: 'term', op: 'add', name: '배송일자', from: '모델 인사관리' });
     fireEvent.click($('#dict-bk')!);
-    expect(toasts()).toContain('‘배송일자’은 이미 바구니에 있습니다');
+    // G6F08: 담기는 분해 문맥을 읽은 뒤(비동기) 안내한다
+    await waitFor(() => expect(toasts()).toContain('‘배송일자’은 이미 바구니에 있습니다'));
     expect(screen.getByRole('link', { name: '사전 엑셀 일괄' }).getAttribute('href')).toBe('/excel-import');
     expect($('#dict-wiz')!.getAttribute('href')).toBe('/term-wizard?area=a1&from=model');
     fireEvent.click(row('e:e-cust'));

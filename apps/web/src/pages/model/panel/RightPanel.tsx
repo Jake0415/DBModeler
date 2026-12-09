@@ -5,8 +5,11 @@
  */
 import { useRef, useState, type KeyboardEvent } from 'react';
 import type { EntitySnap } from '@neodb/model-doc';
+import { sendTree } from '../../../shell/treeCmdBus';
 import * as ed from '../edits';
 import { entityTabs, panelKinds, type ModelCtx } from '../registry';
+import { RefPanelBanner } from '../refs/refs';
+import { CLS_WORD, badCount, entityCls } from './entityCls';
 
 export function RightPanel({ ctx, wide, onWide, onClose }: { ctx: ModelCtx; wide: boolean; onWide(): void; onClose(): void }) {
   const kind = panelKinds.find((k) => k.match(ctx));
@@ -52,9 +55,19 @@ export function EntityPanel({ ctx }: { ctx: ModelCtx }) {
   return (
     <>
       <div className="rp-sub">
-        <span className="mono">{e.phys || '—'}</span>
+        <span className="mono">{ctx.layout !== 'P' ? e.phys || '—' : e.name}</span>
+        {` · 분류 ${entityCls(e)}`}
         {e.ref ? ' · 공통 참조' : ''}
       </div>
+      {e.ref && <RefPanelBanner ctx={ctx} e={e} />}
+      {e.reqDoc && (
+        <div className="flex u-mb-8 u-gap-8">
+          <span className="badge b-info">엔터티 용어 신청 중</span>
+          <span className="caption muted">
+            분류어 ‘{CLS_WORD[entityCls(e)]}’ → _{entityCls(e)}
+          </span>
+        </div>
+      )}
       <div className="tabs" role="tablist" aria-label="엔터티 패널" onKeyDown={onKey}>
         {tabs.map((t, i) => (
           <button
@@ -144,7 +157,7 @@ export function EntityInfoTab({ ctx, entity: e }: { ctx: ModelCtx; entity: Entit
   );
 }
 
-/** 영역 요약 — 아무것도 고르지 않았을 때(BH-model-243). 미준수 엔터티 목록은 504 */
+/** 영역 요약 — 아무것도 고르지 않았을 때(BH-model-243 · 244 — 목업 panel 1205 ~ 1207: 미준수 엔터티 항목 클릭 = 그 엔터티 선택 · 가운데로) */
 export function AreaSummary({ ctx }: { ctx: ModelCtx }) {
   const lp = ctx.layout === 'L' ? '논리' : ctx.layout === 'P' ? `물리(${ctx.system.dbms})` : '논리 · 물리 통합';
   return (
@@ -158,6 +171,15 @@ export function AreaSummary({ ctx }: { ctx: ModelCtx }) {
         <dt>관계</dt>
         <dd>{ctx.items.relations.length}</dd>
       </dl>
+      <div className="section-t">미준수 엔터티</div>
+      {ctx.items.entities
+        .filter((e) => badCount(e) > 0)
+        .map((e) => (
+          <button key={e.id} type="button" className="cand" data-goto={e.id} onClick={() => sendTree({ type: 'select', area: ctx.area.id, kind: 'entity', id: e.id, fit: true })}>
+            <span className="grow">{e.name}</span>
+            <span className="badge b-warning">{badCount(e)}</span>
+          </button>
+        ))}
       <h3 className="u-mt-12">접속자</h3>
       <ul className="plain">
         <li>{ctx.me.name} (나)</li>

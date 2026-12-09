@@ -3,15 +3,22 @@
  * - 캔버스 위를 덮는다(여는 쪽이 body.gridmode · 사전 칸 접힘 · 초점 복원을 맡음). 300행씩 그리고 [다음 n개 보기](BH-model-375).
  * - 찾기 칸은 비제어 입력 — 한글 조합 중에는 다시 그리지 않고 조합이 끝나면 거른다(BH-model-373).
  * - 편집(바꾸기 · 일괄)은 406 edits.setAttrs 한 번(한 갱신 · 한 되돌리기) · 실행 순간 guard. 조회 전용이면 확인란 · 바꾸기 · 일괄 줄을 그리지 않는다(386).
- * - 표준 판정 · 보안 · 표준 대상/비대상은 계약에 칸이 없다 — ‘상태’ · ‘보안’ 열은 ‘—’, 그 거르기 칩은 흐리게 + 이유, 일괄의 ‘표준’ 목록은 숨김.
+ * - 표준 상태 = 서버 판정(std-align 목록 — 영역 · 버전을 받았을 때) 우선, 없으면 문서 표시(AttrSnap.s). 거르기 칩 넷 모두 누를 수 있다(G6F08 · 목업 1567).
+ * - 일괄 편집의 ‘표준’(대상 · 비대상 + 사유 — 목업 1575 · 1613 · 1618)은 문서 표시 s · naReason에 쓴다. 보안 칸은 아직 문서에 없어 ‘—’.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { UndoManager, type Transaction } from 'yjs';
 import type * as Y from 'yjs';
+import { LOCAL } from '../collabPort';
 import type { LiveItems } from '@neodb/model-doc';
 import type { ApiClient, DictSearchItem } from '@neodb/api-client';
 import type { Layout } from '../canvas/toFlow';
 import * as ed from '../edits';
-import { GRID_PAGE, applySig, bulkPlan, gridCount, gridRows, marks, replacePlan, type BulkValues, type GridFilter } from './gridModel';
+import { logicalOf } from '../dictPort';
+import { useQuery } from '@tanstack/react-query';
+import { JUDGE_NAMES_MAX } from '@neodb/domain';
+import { judgeNames, listStdAll } from '../../standardize/port';
+import { GRID_PAGE, NA_WHY, applySig, bulkPlan, freshJudge, gridCount, trackStd, gridRows, marks, replacePlan, stdOf, waitSig, type BulkValues, type GridFilter, type JudgeData, type SaveSeq, type StdMarks, type StdOf } from './gridModel';
 
 export interface AttrGridProps {
   items: LiveItems;
@@ -23,10 +30,18 @@ export interface AttrGridProps {
   toast(text: string, type?: 'success' | 'info' | 'danger'): void;
   edited(text: string): void;
   onClose(): void;
+  /** 서버 표준 판정을 읽을 영역 · 버전(없으면 문서 표시만) */
+  areaId?: string;
+  ver?: number;
+  /** 저장 상태(공동 편집 ACK 순번 · 확인 대기) — 판정 갱신 여부를 판정 기준 순번과 비교한다 */
+  save?: SaveSeq;
 }
+const NO_SAVE: SaveSeq = { seq: 0, waiting: false };
 
 const CHIPS: Array<[GridFilter, string]> = [['all', '전체'], ['bad', '미준수 속성'], ['sec', '보안'], ['na', '비대상']];
-const NO_FIELD = '표준 판정 · 보안 · 비대상 칸이 아직 없어 거를 수 없습니다';
+/** 이름 판정 상태 → 표준 상태 점(목업 s) — 사전 용어와 같은 이름(okapply — 연결만 남음)은 표준, 규칙 위반(rule)은 미등록 */
+const JUDGE_TO_S: Record<string, string> = { ok: 'ok', okapply: 'ok', comb: 'comb', unreg: 'unreg', rule: 'unreg', req: 'req', ex: 'ex', na: 'na' };
+const ST_NAME: Record<string, string> = { ok: '표준', comb: '조합 가능', unreg: '미등록 단어', ex: '예외', na: '비대상', req: '용어 신청 중' };
 
 function Hl({ text, q }: { text: string; q: string }): ReactNode {
   return marks(text, q).map((p, i) => (p.m ? <mark key={i}>{p.t}</mark> : <span key={i}>{p.t}</span>));
@@ -40,7 +55,71 @@ export function AttrGrid(p: AttrGridProps) {
   const [filter, setFilter] = useState<GridFilter>('all');
   const [limit, setLimit] = useState(GRID_PAGE);
   const [sel, setSel] = useState<ReadonlySet<string>>(new Set());
-  const [vals, setVals] = useState<BulkValues>({ dom: '', nn: '' });
+  const [vals, setVals] = useState<BulkValues>({ dom: '', nn: '', std: '', why: '' });
+  const whyRef = useRef<HTMLInputElement>(null);
+  // 서버 표준 판정(속성 행만) — 미준수 · 비대상 거르기와 ‘상태’ 열. 판정 목록이 아직 없으면(worker가 만드는 중) 이름 즉시 판정(50개씩)으로 —
+  // 문서에 표준 표시(s)가 없는 속성만 이름으로 판정한다(표시가 있으면 그 표시가 먼저)
+  const unmarked = useMemo(() => [...new Set(items.entities.filter((e) => !e.ref).flatMap((e) => e.attrs.filter((a) => !a.s).map((a) => a.name)))].sort(), [items]);
+  const canJudge = !!p.areaId && typeof p.ver === 'number';
+  // 시작한 판정 조회 수(JudgeData.no) · 이 탭 편집 수(origin LOCAL · 되돌리기/다시 실행 = UndoManager — 내 편집과 다른 편집자 변경을 가른다).
+  // 편집은 transactAtomic이 applyUpdate로 넣어 Yjs tr.local이 거짓이므로 origin으로 본다(edits.ts 46 · 289)
+  const fetchNo = useRef(0);
+  const localNo = useRef(0);
+  useEffect(() => {
+    const on = (tr: Transaction) => {
+      if (tr.origin === LOCAL || tr.origin instanceof UndoManager) localNo.current += 1;
+    };
+    p.doc.on('afterTransaction', on);
+    return () => p.doc.off('afterTransaction', on);
+  }, [p.doc]);
+  // 판정을 기다리는 행이 있으면(서명) 판정 worker가 따라올 때까지 3초마다 다시 조회(R2-03)
+  const [waiting, setWaiting] = useState('');
+  const jq = useQuery({
+    queryKey: ['std-align', 'grid', p.areaId ?? '', p.ver ?? 0, unmarked.join('|')],
+    enabled: canJudge,
+    staleTime: 10_000,
+    refetchInterval: waiting ? 3_000 : false,
+    queryFn: async ({ signal }) => {
+      const no = (fetchNo.current += 1);
+      const r = await listStdAll(p.api, p.areaId!, p.ver!, {}, signal);
+      const listed = r.ok ? r.data.items.filter((x) => x.kind === 'attr') : [];
+      if (listed.length) {
+        // 판정 기준 순번(head.basis.srcSeq) · 조회 번호 — 표를 연 뒤 표시가 바뀐 행은 이 판정이 그 변경을 반영해야 쓴다(TPG6F08-05 · R2-01)
+        const byId = new Map(listed.map((x) => [x.itemId, x.s] as const));
+        return { byId, src: r.ok ? (r.data.head.basis?.srcSeq ?? null) : null, no, byName: null };
+      }
+      const byName = new Map<string, string>();
+      for (let i = 0; i < unmarked.length && i < JUDGE_NAMES_MAX * 40; i += JUDGE_NAMES_MAX) {
+        const j = await judgeNames(p.api, p.areaId!, p.ver!, unmarked.slice(i, i + JUDGE_NAMES_MAX).map((name) => ({ name })), signal);
+        if (!j.ok) break;
+        for (const x of j.data.items) byName.set(x.name, JUDGE_TO_S[x.st] ?? x.st);
+      }
+      return { byId: null, src: null, no, byName };
+    },
+  });
+  // 표를 연 뒤 표준 표시가 바뀐 속성(내 편집 = ACK 순번 하한 · 다른 편집자 변경 = 본 뒤 시작한 조회) — 같은 입력이면 같은 결과
+  const marksRef = useRef<StdMarks | null>(null);
+  const save = p.save ?? NO_SAVE;
+  const jd: JudgeData | null = jq.data?.byId ? { byId: jq.data.byId, src: jq.data.src, no: jq.data.no } : null;
+  const stdMarks = useMemo(
+    () => (marksRef.current = trackStd(marksRef.current, items, { save: { seq: save.seq, waiting: save.waiting }, jd, fetchNo: fetchNo.current, localNo: localNo.current })),
+    // jd는 jq.data에서 나온다 · 편집 수(localNo)는 편집이 바꾼 items와 함께 읽는다
+    [items, save.seq, save.waiting, jq.data],
+  );
+  const sig = jd ? waitSig(stdMarks) : '';
+  useEffect(() => {
+    setWaiting(sig);
+    // 서명이 바뀔 때만 — 하한이 새로 걸리거나 바뀌면 곧바로 한 번 다시 조회
+    if (sig && canJudge) void jq.refetch();
+  }, [sig]);
+  const judge: StdOf | undefined = useMemo(() => {
+    const d = jq.data;
+    if (!d) return undefined;
+    if (jd) return freshJudge(jd, stdMarks);
+    const m = new Map<string, string>();
+    for (const e of items.entities) for (const a of e.attrs) if (!a.s && d.byName?.has(a.name)) m.set(a.id, d.byName.get(a.name)!);
+    return m;
+  }, [jq.data, items, stdMarks]);
   const [arm, setArm] = useState<string | null>(null);
   const [doms, setDoms] = useState<DictSearchItem[]>([]);
   const findRef = useRef<HTMLInputElement>(null);
@@ -60,7 +139,7 @@ export function AttrGrid(p: AttrGridProps) {
     };
   }, [canEdit]);
 
-  const all = useMemo(() => gridRows(items, { filter, find, layout }), [items, filter, find, layout]);
+  const all = useMemo(() => gridRows(items, { filter, find, layout, ...(judge ? { judge } : {}) }), [items, filter, find, layout, judge]);
   const total = useMemo(() => items.entities.reduce((n, e) => n + e.attrs.length, 0), [items]);
   const rows = all.slice(0, limit);
   const more = all.length - rows.length;
@@ -100,7 +179,7 @@ export function AttrGrid(p: AttrGridProps) {
   const replace = () => {
     if (!p.guard()) return;
     const plan = replacePlan(rows, find, rep);
-    const n = ed.setAttrs(p.doc, plan.map((x) => ({ eid: x.eid, aid: x.aid, patch: { name: x.name } })));
+    const n = ed.setAttrs(p.doc, plan.map((x) => ({ eid: x.eid, aid: x.aid, patch: { name: x.name, s: x.s } })));
     p.edited(`보이는 행 ${n}건에서 ‘${find}’ → ‘${rep}’로 바꿨습니다(숨긴 행은 그대로) — 표준 매칭을 다시 확인합니다`);
   };
 
@@ -109,7 +188,11 @@ export function AttrGrid(p: AttrGridProps) {
     if (!p.guard()) return;
     const scope = withHidden ? selLive : selVis;
     setArm(null);
-    if (!vals.dom && !vals.nn) return p.toast('바꿀 항목을 고르세요', 'info');
+    if (!vals.dom && !vals.nn && !vals.std) return p.toast('바꿀 항목을 고르세요', 'info');
+    if (vals.std === 'na' && !(vals.why ?? '').trim()) {
+      p.toast(NA_WHY, 'danger');
+      return whyRef.current?.focus();
+    }
     // 도메인을 고르면 그 도메인의 타입 · 길이 · 소수점까지(도메인 상세)
     let dt: { type: string | null; len: number | null; scale: number | null } | null = null;
     if (vals.dom) {
@@ -117,7 +200,7 @@ export function AttrGrid(p: AttrGridProps) {
       const r = d ? await p.api.call('dictionaryGetItem', { path: { kind: 'domain', id: d.id } }).catch(() => null) : null;
       const f = r && r.ok ? r.data.domain : null;
       if (!f) return p.toast(`‘${vals.dom}’ 도메인을 읽지 못해 적용하지 않았습니다 — 다시 시도하세요`, 'danger');
-      dt = { type: f.dataType || null, len: f.length, scale: f.scale };
+      dt = { type: logicalOf(f.dataType), len: f.length, scale: f.scale };
       if (!p.guard()) return; // 기다리는 사이 잠겼거나 권한이 회수됐으면 쓰지 않는다
     }
     const plan = bulkPlan(scope, items, vals, dt);
@@ -125,7 +208,7 @@ export function AttrGrid(p: AttrGridProps) {
     ed.setAttrs(p.doc, plan.targets);
     setSel((s) => new Set([...s].filter((id) => !scope.includes(id))));
     const names = plan.targets.map((t) => t.label);
-    p.edited(`${names.length}개 속성에 일괄 적용했습니다(${names.slice(0, 3).join(', ')}${names.length > 3 ? ` 외 ${names.length - 3}개` : ''})${plan.skipRef ? ` · 참조 엔터티 속성 ${plan.skipRef}개는 제외` : ''}`);
+    p.edited(`${names.length}개 속성에 일괄 적용했습니다(${names.slice(0, 3).join(', ')}${names.length > 3 ? ` 외 ${names.length - 3}개` : ''})${plan.skipRef ? ` · 참조 엔터티 속성 ${plan.skipRef}개는 제외` : ''}${vals.std === 'na' ? ' — 비대상은 준수율 계산에서 빠지고 사유가 남습니다' : ''}`);
   };
 
   const ph = layout === 'A' ? '찾기 (논리명 · 물리명)' : '찾기 (논리명)';
@@ -151,7 +234,6 @@ export function AttrGrid(p: AttrGridProps) {
         </span>
         <span className="flex u-gap-8" role="group" aria-label="속성 거르기">
           {CHIPS.map(([k, l]) => {
-            const dim = k !== 'all';
             return (
               <button
                 key={k}
@@ -159,11 +241,7 @@ export function AttrGrid(p: AttrGridProps) {
                 className={`chip${filter === k ? ' on' : ''}`}
                 data-gf={k}
                 aria-pressed={filter === k}
-                aria-disabled={dim || undefined}
-                title={dim ? NO_FIELD : undefined}
-                style={dim ? { opacity: 0.45 } : undefined}
                 onClick={() => {
-                  if (dim) return p.toast(NO_FIELD, 'info');
                   setFilter(k);
                   setArm(null);
                   setLimit(GRID_PAGE);
@@ -234,6 +312,22 @@ export function AttrGrid(p: AttrGridProps) {
             <option value="1">예</option>
             <option value="0">아니오</option>
           </select>
+          <span className="caption muted">표준</span>
+          <select
+            className="input"
+            id="g-std"
+            aria-label="표준"
+            value={vals.std ?? ''}
+            onChange={(ev) => {
+              setValue('std', ev.target.value);
+              if (ev.target.value === 'na') requestAnimationFrame(() => whyRef.current?.focus());
+            }}
+          >
+            <option value="">유지</option>
+            <option value="in">대상</option>
+            <option value="na">비대상</option>
+          </select>
+          <input ref={whyRef} className="input" id="g-why" placeholder="비대상 사유 *" aria-label="비대상 사유" value={vals.why ?? ''} hidden={vals.std !== 'na'} onChange={(ev) => setValue('why', ev.target.value)} />
           <span className="grow" />
           <button
             type="button"
@@ -295,7 +389,18 @@ export function AttrGrid(p: AttrGridProps) {
             {rows.map((r) => (
               <tr key={r.a.id} data-a={r.a.id}>
                 <td>{canEdit && <input type="checkbox" data-k={r.a.id} aria-label={`${r.e.name}.${r.a.name} 선택`} checked={sel.has(r.a.id)} onChange={(ev) => toggle(r.a.id, ev.target.checked)} />}</td>
-                <td className="faint">—</td>
+                <td>
+                  {(() => {
+                    const s = stdOf(r.a, judge);
+                    return s ? (
+                      <span className={`dot-i s-${s}`} title={ST_NAME[s] ?? s}>
+                        <span className="sr-only">{ST_NAME[s] ?? s}</span>
+                      </span>
+                    ) : (
+                      <span className="faint">—</span>
+                    );
+                  })()}
+                </td>
                 <td>
                   {r.e.name}
                   {r.e.ref && <span className="muted"> · 참조</span>}

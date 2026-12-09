@@ -1,6 +1,7 @@
 /**
  * 속성 표 보기(PN-31G · T-P2-406g) 순수 판정 — 목업 model.html renderGrid 1546 ~ 1582 · 일괄 편집 1592 ~ 1631.
- * - 표준 판정(‘상태’ · 미준수) · 보안 · 표준 비대상은 AttrSnap에 칸이 없다(504 · 계약 몫) — 그 거르기는 빈 목록, 열은 ‘—’.
+ * - 표준 상태 = 서버 판정(std-align 행의 s)이 있으면 그것, 없으면 문서의 표시(AttrSnap.s — 602m). 미준수 = comb · unreg, 비대상 = na(목업 gpass 1542).
+ * - 보안 칸은 아직 AttrSnap에 없다 — [보안] 칩은 누를 수 있고(목업) 맞는 행이 없다.
  * - 선택은 속성 id를 따라간다(행이 옮겨져도 다른 속성으로 바뀌지 않음 — BH-model-378).
  */
 import type { AttrSnap, EntitySnap, LiveItems } from '@neodb/model-doc';
@@ -9,6 +10,104 @@ import type { AttrPatch } from '../edits';
 
 export const GRID_PAGE = 300;
 export type GridFilter = 'all' | 'bad' | 'sec' | 'na';
+/** 속성 id → 표준 상태(서버 판정) */
+export type StdOf = ReadonlyMap<string, string>;
+/** 행의 표준 상태 — 서버 판정 우선, 없으면 문서 표시 */
+export const stdOf = (a: AttrSnap, judge?: StdOf): string | undefined => judge?.get(a.id) ?? a.s;
+/** 저장 상태 — seq = 서버가 확인한 이 탭의 마지막 순번(ACK), waiting = 아직 확인 안 된 편집이 있음 */
+export interface SaveSeq {
+  seq: number;
+  waiting: boolean;
+}
+/** 받은 서버 판정 하나 — src = 판정 기준 순번(head.basis.srcSeq, 없으면 null) · no = 그 조회를 시작한 번호(표 안에서 1부터 늘어남) */
+export interface JudgeData {
+  byId: StdOf;
+  src: number | null;
+  no: number;
+}
+/**
+ * 판정을 기다리는 행 하나(TPG6F08-R2-01 · R2-02).
+ * - base = 마지막으로 받아들인 판정 때의 판정 입력 지문(fp)과 그 판정 값(val). 판정 입력이 다시 base.fp와 같아지면(실행 취소 · 다시 고침) base.val을 바로 쓴다.
+ * - need = 서버 판정을 다시 받아들일 조건 — 수 = 판정 기준 순번 하한(내 편집의 ACK 순번) · null = 내 편집 저장 확인 전 ·
+ *   { after } = 다른 편집자 변경 — 그 변경을 본 뒤 시작한 조회(no > after)의 판정.
+ */
+export interface StdMark {
+  base: { fp: string | undefined; val: string | undefined };
+  need: number | null | { after: number };
+}
+/** 표준 표시 추적 상태 — seen = 마지막으로 본 판정 입력 지문 · marks = 판정을 기다리는 행 · jd = 마지막으로 본 판정 · localNo = 마지막으로 본 내 편집 수 */
+export interface StdMarks {
+  seen: ReadonlyMap<string, string | undefined>;
+  marks: ReadonlyMap<string, StdMark>;
+  jd: JudgeData | null;
+  localNo: number;
+}
+export interface StdInput {
+  save: SaveSeq;
+  /** 지금 가진 서버 판정(없으면 null) */
+  jd: JudgeData | null;
+  /** 지금까지 시작한 판정 조회 수 */
+  fetchNo: number;
+  /** 이 브라우저에서 일어난 편집(Yjs 로컬 트랜잭션) 수 — 앞 단계보다 늘었으면 이번 변경은 내 편집으로 본다 */
+  localNo: number;
+}
+/** 서버 판정이 판정 입력 지문으로 보는 문서 칸 — 문서의 표준 표시(s). 비대상 · 대상 되돌리기 · 바꾸기(comb)가 모두 이 칸을 바꾼다 */
+const fpOf = (a: AttrSnap): string | undefined => a.s;
+const fresh = (m: StdMark, jd: JudgeData): boolean =>
+  typeof m.need === 'number' ? jd.src !== null && jd.src >= m.need : m.need !== null && jd.no > m.need.after;
+
+/**
+ * 표준 표시 변경 추적(TPG6F08-05 · R1-07 · R2-01 · R2-02) — 도착 순서와 상관없이:
+ * - 내 편집: 저장 확인 전 하한 미정(null), 확인되면 하한 = ACK 순번(앞 판정 기준과 max 하지 않는다).
+ * - 다른 편집자 변경: 그 변경을 본 뒤 시작한 조회의 판정을 받아들인다(앞 판정 + 1로 고정하지 않는다).
+ * - 이미 받은 판정도 매번 다시 본다 — 판정이 ACK보다 먼저 왔으면 ACK 때 바로 받아들인다.
+ * - 받아들이면 그 행은 기다림에서 빠지고, 그 판정이 다음 변경의 base가 된다.
+ * 같은 입력이면 같은 결과(StrictMode 두 번 렌더에도 안전).
+ */
+export function trackStd(prev: StdMarks | null, items: LiveItems, inp: StdInput): StdMarks {
+  const { save, jd } = inp;
+  const mine = !!prev && inp.localNo !== prev.localNo;
+  const seen = new Map<string, string | undefined>();
+  const marks = new Map<string, StdMark>();
+  for (const e of items.entities)
+    for (const a of e.attrs) {
+      const fp = fpOf(a);
+      seen.set(a.id, fp);
+      const old = prev?.marks.get(a.id);
+      if (prev && prev.seen.has(a.id) && prev.seen.get(a.id) !== fp) {
+        // base = 기다리던 행이면 그대로, 아니면 바로 앞 단계의 입력과 그때 쓰던 판정
+        const base = old?.base ?? { fp: prev.seen.get(a.id), val: prev.jd?.byId.get(a.id) };
+        marks.set(a.id, { base, need: mine || save.waiting ? null : { after: inp.fetchNo } });
+      } else if (old) marks.set(a.id, old);
+    }
+  for (const [id, was] of marks) {
+    const m = was.need === null && !save.waiting ? { ...was, need: save.seq } : was;
+    if (jd && fresh(m, jd)) marks.delete(id);
+    else if (m !== was) marks.set(id, m);
+  }
+  return { seen, marks, jd, localNo: inp.localNo };
+}
+/**
+ * 화면에 쓸 서버 판정 — 기다리는 행은 서버 판정을 쓰지 않고(문서 표시), 판정 입력이 base와 같으면 base 판정 값.
+ * 상태 열과 거르기가 같은 값을 보도록 둘 다 이 결과를 쓴다.
+ */
+export function freshJudge(jd: JudgeData, st: StdMarks): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [id, j] of jd.byId) if (!st.marks.has(id)) out.set(id, j);
+  for (const [id, m] of st.marks) if (m.base.val !== undefined && st.seen.get(id) === m.base.fp) out.set(id, m.base.val);
+  return out;
+}
+/** 판정을 기다리는 행의 서명 — 바뀌면 판정을 다시 조회한다(R2-03). 기다리는 행이 없으면 '' */
+export const waitSig = (st: StdMarks): string =>
+  [...st.marks].map(([id, m]) => `${id}:${st.seen.get(id) ?? ''}:${m.need === null ? '-' : typeof m.need === 'number' ? m.need : `a${m.need.after}`}`).sort().join('|');
+/** 거르기 통과(목업 gpass 1542) */
+export function gridPass(a: AttrSnap, filter: GridFilter, judge?: StdOf): boolean {
+  const s = stdOf(a, judge);
+  if (filter === 'bad') return s === 'comb' || s === 'unreg';
+  if (filter === 'sec') return !!(a as AttrSnap & { sec?: string }).sec;
+  if (filter === 'na') return s === 'na';
+  return true;
+}
 export interface GridRow {
   e: EntitySnap;
   a: AttrSnap;
@@ -16,13 +115,12 @@ export interface GridRow {
 }
 
 /** 거르기 · 찾기를 지난 행 전부(그리는 것은 앞 limit행) */
-export function gridRows(items: LiveItems, o: { filter: GridFilter; find: string; layout: Layout }): GridRow[] {
-  if (o.filter !== 'all') return [];
+export function gridRows(items: LiveItems, o: { filter: GridFilter; find: string; layout: Layout; judge?: StdOf }): GridRow[] {
   const fk = new Set(items.relations.flatMap((r) => r.fk.map((p) => p.child)));
   const f = o.find, F = f.toUpperCase();
   const out: GridRow[] = [];
   for (const e of items.entities)
-    for (const a of e.attrs) if (!f || a.name.includes(f) || (o.layout === 'A' && a.phys.includes(F))) out.push({ e, a, fk: fk.has(a.id) });
+    for (const a of e.attrs) if (gridPass(a, o.filter, o.judge) && (!f || a.name.includes(f) || (o.layout === 'A' && a.phys.includes(F)))) out.push({ e, a, fk: fk.has(a.id) });
   return out;
 }
 
@@ -46,10 +144,12 @@ export interface AttrWrite {
   label: string;
 }
 
-/** 보이는 행(참조 엔터티 제외) 논리명 바꾸기 계획(BH-model-377) */
-export function replacePlan(rows: readonly GridRow[], find: string, rep: string): Array<{ eid: string; aid: string; name: string }> {
+/** 보이는 행(참조 엔터티 제외) 논리명 바꾸기 계획(BH-model-377) — 이름이 바뀌면 표준 상태는 조합 가능(comb), 비대상은 그대로(목업 1605) */
+export function replacePlan(rows: readonly GridRow[], find: string, rep: string): Array<{ eid: string; aid: string; name: string; s: 'comb' | 'na' }> {
   if (!find) return [];
-  return rows.filter((r) => !r.e.ref && r.a.name.includes(find)).map((r) => ({ eid: r.e.id, aid: r.a.id, name: r.a.name.split(find).join(rep) }));
+  return rows
+    .filter((r) => !r.e.ref && r.a.name.includes(find))
+    .map((r) => ({ eid: r.e.id, aid: r.a.id, name: r.a.name.split(find).join(rep), s: r.a.s === 'na' ? 'na' : 'comb' }));
 }
 
 export interface BulkValues {
@@ -57,7 +157,13 @@ export interface BulkValues {
   dom: string;
   /** ‘1’ 예 · ‘0’ 아니오 · ‘’ 유지 */
   nn: '' | '1' | '0';
+  /** 표준 — ‘in’ 대상 · ‘na’ 비대상 · ‘’ 유지(목업 1575 g-std) */
+  std?: '' | 'in' | 'na';
+  /** 비대상 사유(std = na일 때 필수) */
+  why?: string;
 }
+/** 비대상 사유 없이 적용(목업 1613) */
+export const NA_WHY = '비대상 사유를 입력하세요 — 확정 결재에서 DA가 검토합니다';
 export interface DomainFields {
   type: string | null;
   len: number | null;
@@ -66,12 +172,14 @@ export interface DomainFields {
 
 /** 일괄 계획 — 바꿀 항목이 없으면 오류, 참조 엔터티 속성은 빼고 센다(BH-model-381 · 383) */
 export function bulkPlan(scope: readonly string[], items: LiveItems, v: BulkValues, dt?: DomainFields | null): { error: string } | { targets: AttrWrite[]; skipRef: number } {
-  if (!v.dom && !v.nn) return { error: '바꿀 항목을 고르세요' };
+  if (!v.dom && !v.nn && !v.std) return { error: '바꿀 항목을 고르세요' };
+  if (v.std === 'na' && !(v.why ?? '').trim()) return { error: NA_WHY };
   const where = new Map<string, { e: EntitySnap; a: AttrSnap }>();
   for (const e of items.entities) for (const a of e.attrs) where.set(a.id, { e, a });
   const patch: AttrPatch = {};
   if (v.dom) Object.assign(patch, { dom: v.dom }, dt ? { type: dt.type, len: dt.len, scale: dt.scale } : {});
   if (v.nn) patch.nn = v.nn === '1';
+  if (v.std === 'na') Object.assign(patch, { s: 'na', naReason: (v.why ?? '').trim() });
   const targets: AttrWrite[] = [];
   let skipRef = 0;
   for (const id of scope) {
@@ -81,10 +189,12 @@ export function bulkPlan(scope: readonly string[], items: LiveItems, v: BulkValu
       skipRef += 1;
       continue;
     }
-    targets.push({ eid: w.e.id, aid: w.a.id, patch, label: `${w.e.name}.${w.a.name}` });
+    // 표준 ‘대상’ = 비대상이던 속성만 미등록으로 되돌리고 사유를 지운다(목업 1618)
+    const own: AttrPatch = v.std === 'in' && w.a.s === 'na' ? { ...patch, s: 'unreg', naReason: '' } : patch;
+    targets.push({ eid: w.e.id, aid: w.a.id, patch: own, label: `${w.e.name}.${w.a.name}` });
   }
   return { targets, skipRef };
 }
 
 /** 두 번 확인 서명 — 선택이나 값이 바뀌면 확인이 풀린다(BH-model-384) */
-export const applySig = (sel: readonly string[], v: BulkValues): string => `${[...sel].sort().join(',')}|${v.dom}|${v.nn}`;
+export const applySig = (sel: readonly string[], v: BulkValues): string => `${[...sel].sort().join(',')}|${v.dom}|${v.nn}|${v.std ?? ''}|${v.why ?? ''}`;

@@ -148,10 +148,11 @@ function RelBody({ ctx, r }: { ctx: ModelCtx; r: RelationSnap }) {
       const cur = liveItems(ctx.doc);
       const res = re.setKind(ctx.doc, cur, cur.relations.find((x) => x.id === r.id) ?? r, toId, rows, ctx.me.id);
       if (!res.ok) return res.issues;
-      const down = res.down ?? 0;
+      // 목업 3062: 식별 = 손자(바로 아래 한 단계 — 계획의 depth 0 행)에 붙인 FK 수(G6F08 BH-model-304), 비식별 = 정리한 손자 FK 수
+      const down = toId ? rows.filter((x) => x.depth === 0).length : (res.down ?? 0);
       after(
         toId
-          ? `식별 관계로 바꿨습니다 — FK ${cols.length}개가 식별자 · 필수가 됐습니다${down ? ` · 손자 엔터티에 FK ${down}개 추가` : ''}`
+          ? `식별 관계로 바꿨습니다 — FK ${cols.length}개가 식별자 · 필수가 됐습니다${down ? ` · 손자 엔터티에 FK ${down}개` : ''}`
           : `비식별 관계로 바꿨습니다 — FK ${cols.length}개를 식별자에서 뺐습니다${down ? ` · 손자 엔터티의 FK ${down}개 정리` : ''}`,
       );
       return null;

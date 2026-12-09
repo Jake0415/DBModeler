@@ -3,6 +3,9 @@
  * 목록: 입력을 포함하는 용어 30개까지(이름 · 출처 · 도메인 · 약어), 정확히 같은 용어가 없으면 아래에
  * ‘비슷한 용어 n개 보기’ · ‘단어 후보 등록 — ‘<입력>’’ · ‘＋ ‘<입력>’ 그대로 입력(미준수로 집계)’. ↑↓는 추가 행까지 모든 행 사이.
  * 팝오버는 노드를 가리지 않게 노드 오른쪽 빈 쪽에(F-012). 한글 조합 중 Enter · Esc는 입력기에만(160).
+ * G6F08(BH-model-164 · 목업 acIdx 1656 · 1921 ~ 1922): 처음엔 첫 행이 골라진 상태, ↑↓는 양 끝에서 멈춘다(돌지 않음).
+ *   Enter = 골라진 행(목업 1923). 단 ↑↓로 고르기 전 첫 행이 용어가 아니면(사전 응답 전 — 후보 등록 · 그대로 입력 행뿐) 정확한 용어 또는 입력 그대로 —
+ *   사전 응답이 늦을 때 후보 등록이 저절로 골라지는 일을 막는다(G6F08 스스로 정함, 보고).
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { DictSearchItem } from '@neodb/api-client';
@@ -21,7 +24,9 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
   const [terms, setTerms] = useState<DictSearchItem[]>([]);
   const [similar, setSimilar] = useState<DictSearchItem[] | null>(null);
   const [simCount, setSimCount] = useState(0);
-  const [on, setOn] = useState(-1);
+  const [on, setOn] = useState(0);
+  /** ↑↓로 행을 옮겼나 — 옮기기 전 Enter는 정확한 용어 또는 입력 그대로 */
+  const moved = useRef(false);
   const done = useRef(false);
   /** 비슷한 용어 요청 차례 — 입력이 바뀌거나 돌아가면 늘려 늦은 응답을 버린다(TP2406R2-02 · F-476) */
   const simSeq = useRef(0);
@@ -35,7 +40,8 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
     simSeq.current += 1;
     setSimilar(null);
     setSimCount(0);
-    setOn(-1);
+    setOn(0);
+    moved.current = false;
     setTerms([]); // 이전 입력의 후보는 바로 비운다(TP2406R1-01)
     if (!q) return;
     let live = true;
@@ -64,13 +70,15 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
     if (r?.k === 'similar') {
       const n = ++simSeq.current;
       void act.search(q, true).then((s) => n === simSeq.current && setSimilar(s.slice(0, 20)));
-      setOn(-1);
+      setOn(0);
+      moved.current = false;
       return;
     }
     if (r?.k === 'back') {
       simSeq.current += 1;
       setSimilar(null);
-      setOn(-1);
+      setOn(0);
+      moved.current = false;
       return;
     }
     done.current = true;
@@ -84,10 +92,12 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (!rows.length) return;
-      setOn((i) => (e.key === 'ArrowDown' ? (i + 1) % rows.length : (i - 1 + rows.length) % rows.length));
+      moved.current = true;
+      setOn((i) => (e.key === 'ArrowDown' ? Math.min(i + 1, rows.length - 1) : Math.max(i - 1, 0)));
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      pick(on >= 0 ? rows[on] : undefined, e.shiftKey);
+      const r = rows[Math.min(on, rows.length - 1)];
+      pick(moved.current || r?.k === 'term' ? r : undefined, e.shiftKey);
     } else if (e.key === 'Escape') {
       e.preventDefault();
       done.current = true;
@@ -105,7 +115,7 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
         role="combobox"
         aria-expanded={rows.length > 0}
         aria-controls={`${id}-l`}
-        aria-activedescendant={on >= 0 ? `${id}-${on}` : undefined}
+        aria-activedescendant={rows.length ? `${id}-${Math.min(on, rows.length - 1)}` : undefined}
         onChange={(e) => setV(e.target.value)}
         onKeyDown={onKey}
         onBlur={() => {
@@ -125,8 +135,8 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
               key={r.k === 'term' ? r.t.id : r.k}
               id={`${id}-${i}`}
               role="option"
-              aria-selected={i === on}
-              className={`o${i === on ? ' on' : ''}${r.k !== 'term' && i === list.length ? ' acl-x' : ''}`}
+              aria-selected={i === Math.min(on, rows.length - 1)}
+              className={`o${i === Math.min(on, rows.length - 1) ? ' on' : ''}${r.k !== 'term' && i === list.length ? ' acl-x' : ''}`}
               onMouseDown={(e) => {
                 e.preventDefault();
                 pick(r, false);
@@ -136,7 +146,7 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
                 <>
                   <span>
                     {r.t.name} <span className="badge">{SRC[r.t.src] ?? r.t.src}</span> {r.t.domainName && <span className="faint">{r.t.domainName}</span>}
-                  </span>
+                  </span>{' '}
                   <span className="m">{r.t.abbr}</span>
                 </>
               ) : r.k === 'similar' ? (

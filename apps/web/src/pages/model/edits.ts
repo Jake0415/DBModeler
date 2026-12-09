@@ -18,11 +18,14 @@ import {
   memosMap,
   newId,
   relationsMap,
+  setEntityKeys,
+  setEntityStd,
   transactAtomic,
   viewsMap,
   type AttrInput,
   type DelMark,
   type DeleteResult,
+  type IndexSnap,
   type YMap,
 } from '@neodb/model-doc';
 import { LOCAL } from './collabPort';
@@ -97,13 +100,29 @@ export function setEntityDesc(doc: Y.Doc, id: string, desc: string): boolean {
   return run(doc, (w) => patch(entityOf(w, id), { desc }));
 }
 
+/** 엔터티 용어 신청 표시(602m EntitySnap.reqDoc — G6F08 BH-model-152 · 181 · 250) */
+export function setEntityReqDoc(doc: Y.Doc, id: string, reqDoc: string): void {
+  run(doc, (w) => setEntityStd(w, id, { reqDoc }));
+}
+
+/** 직접 추가 인덱스 목록 통째로 쓰기(602m EntitySnap.ix — G6F08 BH-model-293) */
+export function setEntityIx(doc: Y.Doc, id: string, ix: readonly IndexSnap[]): void {
+  run(doc, (w) => setEntityKeys(w, id, { ix }));
+}
+
 /** 엔터티 지움 = model-doc deleteEntity(제자리 del + 닿은 관계 같은 grp · childFk keep/delete — BH-model-512 · 513) */
 export function removeEntity(doc: Y.Doc, id: string, by: string, childFk: 'keep' | 'delete'): DeleteResult {
   return run(doc, (w) => deleteEntity(w, id, { by, childFk }));
 }
 
 /* ---------- 속성 ---------- */
-export type AttrPatch = Partial<Pick<Required<AttrInput>, 'name' | 'phys' | 'type' | 'len' | 'scale' | 'pk' | 'nn' | 'dom' | 'desc'>>;
+/** G6F08: 표준 상태 s · 비대상 사유 naReason · 기본값 defaultValue를 더했다(빈 글자 = 스냅샷에 나오지 않음 — 지운 것과 같다) */
+export type AttrPatch = Partial<Pick<Required<AttrInput>, 'name' | 'phys' | 'type' | 'len' | 'scale' | 'pk' | 'nn' | 'dom' | 'desc'>> & {
+  s?: NonNullable<AttrInput['s']>;
+  term?: string;
+  naReason?: string;
+  defaultValue?: string;
+};
 
 /** 속성 추가 — 끝 순번(lastOrd + 1) */
 export function addAttribute(doc: Y.Doc, eid: string, input: AttrInput): string {
