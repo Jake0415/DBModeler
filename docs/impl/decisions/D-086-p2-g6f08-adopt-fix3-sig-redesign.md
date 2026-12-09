@@ -17,3 +17,8 @@
 
 ## 되돌리는 방법
 - G6F26이 실패하면 수정 3 상태로 남는다(main 이전 동작보다 나음). sig 칸은 선택 칸이라 옛 응답 · 옛 화면과 호환.
+
+## 덧붙임 1(2026-12-09, G6F26 질문) — 추가만 하는 마이그레이션 승인
+- 투영(model.attr_idx · model.entity_idx) 칸으로는 sig를 다시 만들 수 없다(exReason 유무 · reqDoc · 원래 표시 s 없음). 조회 때 문서를 다시 읽어 만들면 ‘판정 뒤 다시 읽기’라 안 됨.
+- 결정: (A) 두 표에 `sig text null` 칸 하나씩 **추가만** 하는 마이그레이션. 지우는 것 없음 · 기존 행 null → 응답 sig 없음 → 화면은 수정 3 규칙(호환). 쓰기 범위에 packages/db(schema-judge.ts · judge-store.ts · migrations, `db:generate`로 생성)를 더한다.
+- 되돌리기: 칸을 지우는 역마이그레이션(데이터 손실은 sig뿐 — 다시 판정하면 채워짐).
