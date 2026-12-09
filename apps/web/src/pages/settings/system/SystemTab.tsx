@@ -311,7 +311,7 @@ export function SystemTab({ drafts }: { drafts: SysDrafts }) {
   /** 받은 시스템 하나를 목록 캐시에 넣는다(다시 읽지 않아도 고르기 · 표시가 맞게) — 변경을 시작한 계정 정체가 지금과 같을 때만(TP2407f-R4-01) */
   const put = (s: System, startEpoch: number) => putSystemInList(qc, s, startEpoch);
   return (
-    <div className="pane set-wrap" data-pane="sys">
+    <div className="pane on set-wrap" data-pane="sys">
       <div className="flex u-mb-12">
         <select className="input u-w-240" id="sys-pick" aria-label="설정할 시스템 고르기" value={sel?.code ?? ''} onChange={(e) => setPicked(e.target.value)}>
           {list.map((s) => (

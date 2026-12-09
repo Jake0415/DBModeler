@@ -21,6 +21,8 @@ import {
   josaM,
   ownerLabel,
   ownerOptions,
+  editorsOf,
+  noEditorText,
   readAct,
   readWs,
   areaDay,
@@ -206,5 +208,53 @@ describe('오류 갈래 — areasCreate · areasUpdateInfo', () => {
     expect(s.kind === 'toast' && s.text.startsWith('저장하지 않았습니다.')).toBe(true);
     const n = areaFailure(err(404, 'NOT_FOUND'), 'save');
     expect(n.kind === 'toast' && n.text.startsWith('저장하지 않았습니다.')).toBe(true);
+  });
+});
+
+describe('담당 후보 · 무담당 경고(T-P2-G6F07)', () => {
+  const u = (id: string, roles: Array<'modeler' | 'biz' | 'da' | 'owner' | 'admin' | 'auditor'>, systems: string[] | undefined, extra: Partial<{ status: string; org: string; name: string }> = {}) => ({
+    id,
+    name: extra.name ?? `이름-${id}`,
+    org: extra.org ?? '',
+    roles,
+    ...(systems ? { systems } : {}),
+    status: extra.status ?? 'active',
+  });
+  it('[BH-system-027][BH-system-014] 이 시스템을 편집할 수 있는 사용자 = model.edit(모델러 · 업무 담당자) · 그 시스템 담당 · 사용 중지 제외', () => {
+    const list = [
+      u('m1', ['modeler'], ['ERP']),
+      u('m2', ['modeler'], ['RQ']),
+      u('b1', ['biz'], ['ERP']),
+      u('d1', ['da'], ['ERP']),
+      u('a1', ['admin'], ['전체']),
+      u('m3', ['modeler'], ['ERP'], { status: 'stopped' }),
+      u('m4', ['modeler', 'da'], ['전체']),
+    ];
+    expect(editorsOf(list, 'ERP', TODAY).map((x) => x.id)).toEqual(['m1', 'b1', 'm4']);
+    // 범위로 이미 거른 후보(cc 후보 — 담당 시스템 칸 없음)는 그 시스템 담당으로 본다
+    expect(editorsOf([u('c1', ['modeler'], undefined), u('c2', ['owner'], undefined)], 'ERP', TODAY).map((x) => x.id)).toEqual(['c1']);
+  });
+  it('[BH-system-027] 후보 목록을 알면 ‘(정하지 않음)’ + 편집 가능한 사용자 전체(이름 · 소속) + 지금 담당(목록 밖이어도 값 유지)', () => {
+    const me = meOf('tmod');
+    const eds = [
+      { id: 'tmod', name: '시험 모델러(외주)', org: '외주사' },
+      { id: 'tmodin', name: '시험 모델러(내부)', org: '정보화팀' },
+      { id: 'tbiz', name: '시험 업무 담당자', org: '' },
+    ];
+    expect(ownerOptions('old', me, true, eds)).toEqual([
+      { value: '', label: '(정하지 않음)' },
+      { value: 'tmod', label: '시험 모델러(외주) (나)' },
+      { value: 'tmodin', label: '시험 모델러(내부) · 정보화팀' },
+      { value: 'tbiz', label: '시험 업무 담당자' },
+      { value: 'old', label: 'old' },
+    ]);
+    // 목록을 모르면(null) 예전처럼 지금 담당 + 나
+    expect(ownerOptions('kim', me, true, null).map((o) => o.value)).toEqual(['', 'kim', 'tmod']);
+    // 목록에 나가 없어도(cc 후보는 나를 뺌) 편집할 수 있으면 덧붙인다
+    expect(ownerOptions(null, me, true, [eds[1]!]).map((o) => o.value)).toEqual(['', 'tmodin', 'tmod']);
+  });
+  it('[BH-system-014] 무담당 경고 문구(system.html 141 — 을/를)', () => {
+    expect(noEditorText('통합ERP')).toBe('통합ERP을(를) 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다');
+    expect(noEditorText('요구사항관리')).toBe('요구사항관리를 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다');
   });
 });
