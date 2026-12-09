@@ -6,7 +6,7 @@ import * as Y from 'yjs';
 import { latestCheckpoint, schema, updatesAfter, type Db, type DbTx } from '@neodb/db';
 import type { Actor, Dbms, ImportBasis, LogicalType, Role, TypeMap } from '@neodb/domain';
 import { entitiesMap, liveItems, type YMap } from '@neodb/model-doc';
-import { canUser, defaultTypeRules, systemTypeNames, typeFits, type PlanArea, type PlanAttr, type PlanDeletedEntity, type PlanEntity, type RulesCtx } from '@neodb/rules';
+import { canUser, defaultTypeRules, physType, systemTypeNames, typeFits, type PlanArea, type PlanAttr, type PlanDeletedEntity, type PlanEntity, type RulesCtx } from '@neodb/rules';
 
 type Q = Db | DbTx;
 const SYS = schema.systems, AREA = schema.areas, MV = schema.modelVersions, TM = schema.typeMaps, LT = schema.logicalTypes;
@@ -52,6 +52,22 @@ export function docEntities(doc: Y.Doc): { entities: PlanEntity[]; deleted: Plan
   return { entities, deleted };
 }
 
+/**
+ * 속성 타입 → 물리 타입(F-752). 표준 적용(std-align)은 속성 타입 칸에 논리 타입 축약(예 V · 길이 10)을 넣는다 — 계획 판정(관계 타입 계열 · 파일과 다른 점)은
+ * 물리 타입(VARCHAR2 등)으로 비교하므로, 이 시스템 매핑으로 물리 타입 이름으로 바꾼다(길이 · 소수점은 그대로). 논리 타입이 아니거나 매핑이 없으면 그대로.
+ */
+export function physAttrConv(types: readonly LogicalType[], sys: { code: string; map: TypeMap }, dbms: string): (a: PlanAttr) => PlanAttr {
+  const by = new Map(types.map((t) => [t.ab, t]));
+  return (a) => {
+    const lt = a.type ? by.get(a.type) : undefined;
+    if (!lt) return a;
+    const p = physType(lt, a.len, a.scale, dbms, { code: sys.code, rules: sys.map });
+    return p.type ? { ...a, type: p.type.split('(')[0]!.trim() } : a;
+  };
+}
+const physDoc = (d: { entities: PlanEntity[]; deleted: PlanDeletedEntity[] }, conv: (a: PlanAttr) => PlanAttr) => ({ entities: physEnts(d.entities, conv), deleted: physEnts(d.deleted, conv) });
+const physEnts = <E extends PlanEntity>(es: E[], conv: (a: PlanAttr) => PlanAttr): E[] => es.map((e) => ({ ...e, attrs: e.attrs.map(conv) }));
+
 /** 실행자(사용자 · 역할 · 담당 시스템) — catalog.service loadActor와 같은 모양 */
 export async function loadActorRow(db: Q, id: string): Promise<(Actor & { sessRev: number }) | null> {
   const [r] = await db.select({
@@ -80,7 +96,7 @@ export interface PlanContext {
 }
 
 /** 시스템 타입 매핑(저장된 규칙 + 기본) — catalog.service typeMapOf와 같은 계산 */
-export async function systemTypeMap(db: Q, code: string, dbms: string): Promise<{ map: TypeMap; rev: number | null }> {
+export async function systemTypeMap(db: Q, code: string, dbms: string): Promise<{ map: TypeMap; rev: number | null; types: LogicalType[] }> {
   const [m] = await db.select({ rules: TM.rules, rev: TM.rev }).from(TM).where(eq(TM.systemCode, code));
   const types = (await db.select().from(LT).orderBy(asc(LT.ab))).map((r) => ({
     ab: r.ab, name: r.name, arg: r.arg, kind: r.kind, scope: r.scope, status: r.status, ...(r.dbms ? { dbms: r.dbms } : {}),
@@ -88,8 +104,9 @@ export async function systemTypeMap(db: Q, code: string, dbms: string): Promise<
   })) as LogicalType[];
   const stored = (m?.rules ?? {}) as TypeMap;
   const map: TypeMap = {};
-  for (const t of types.filter((x) => typeFits(x, code, dbms))) map[t.ab] = stored[t.ab] ?? defaultTypeRules(dbms, t);
-  return { map, rev: m ? m.rev : null };
+  const fit = types.filter((x) => typeFits(x, code, dbms));
+  for (const t of fit) map[t.ab] = stored[t.ab] ?? defaultTypeRules(dbms, t);
+  return { map, rev: m ? m.rev : null, types: fit };
 }
 
 /**
@@ -103,6 +120,7 @@ export async function loadPlanContext(db: Q, o: { systemCode: string; targetArea
   const tm = await systemTypeMap(db, o.systemCode, s.dbms);
   const rows = await db.select({ id: AREA.id, name: AREA.name }).from(AREA).where(and(eq(AREA.systemCode, o.systemCode), isNull(AREA.deletedAt))).orderBy(asc(AREA.name), asc(AREA.id));
   const ctx = rulesCtx(Object.fromEntries(rows.map((r) => [r.id, o.systemCode])));
+  const conv = physAttrConv(tm.types, { code: o.systemCode, map: tm.map }, s.dbms);
   const t0 = now();
   const areas: PlanArea[] = [];
   let target: PlanContext['target'] = null;
@@ -113,8 +131,8 @@ export async function loadPlanContext(db: Q, o: { systemCode: string; targetArea
     const c = conf ? await loadDoc(db, a.id, conf.ver) : null;
     areas.push({
       areaId: a.id, name: a.name, visible: !!o.viewer && canUser(ctx, o.viewer, 'model.view', { area: a.id }),
-      working: open ? { ver: open.ver, ...(w ? docEntities(w.doc) : { entities: [], deleted: [] }) } : null,
-      confirmed: conf ? { ver: conf.ver, entities: c ? docEntities(c.doc).entities : [] } : null,
+      working: open ? { ver: open.ver, ...(w ? physDoc(docEntities(w.doc), conv) : { entities: [], deleted: [] }) } : null,
+      confirmed: conf ? { ver: conf.ver, entities: c ? physEnts(docEntities(c.doc).entities, conv) : [] } : null,
     });
     if (a.id === o.targetAreaId) {
       if (open) target = { ver: open.ver, seq: w?.seq ?? 0, state: open.state };
