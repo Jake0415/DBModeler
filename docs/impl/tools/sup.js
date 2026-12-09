@@ -2,7 +2,7 @@
 // 사용: node docs/impl/tools/sup.js [최대분=30]   ← 조정자는 턴을 끝낼 때 **항상 하나** 백그라운드로 띄워 둔다.
 // 1분마다 Run의 작업자(worker-list)와 각 터미널 화면을 보고, 아래 중 하나라도 생기면 즉시 사건 목록을 출력하고 끝난다
 // (백그라운드 끝남 = 조정자가 깨어남). 아무 일 없으면 최대분 뒤 상태 요약을 출력하고 끝난다(심장 박동).
-//   E1 작업자 0명      — 돌고 있는 작업자가 하나도 없음 → 다음 작업 배정 · 병합 등 조정자 차례
+//   E1 작업자 0명      — 돌고 있는 작업자가 하나도 없음 → 다음 작업 배정 · 병합 등 조정자 차례 (관문 실행 중 작업자를 일부러 0명으로 둘 때 E1_OFF=1)
 //   E2 입력 대기       — 화면에 권한 확인 · 선택지 · 질문(예: "Do you want", "1. Yes", "(y/n)", "Allow") → 답하거나 deny
 //   E3 멈춤(Claude)    — 화면이 STALL_MIN(기본 20)분 동안 그대로인데 끝 보고 없음
 //   E4 리뷰어 끝남/멈춤 — Codex 작업자 화면이 REVIEW_IDLE_MIN(기본 6)분 그대로이고 입력 대기 상태(보고를 썼거나 멈춤)
@@ -52,7 +52,7 @@ function tick() {
   const ev = [];
   let ws;
   try { ws = workers(); fails = 0; } catch (e) { if (++fails >= 3) ev.push(`E5 감시 오류 — worker-list 3번 실패: ${String(e.message).slice(0, 160)}`); return { ev, ws: [] }; }
-  if (ws.length === 0) ev.push('E1 작업자 0명 — 다음 작업 배정 · 병합 차례');
+  if (ws.length === 0 && process.env.E1_OFF !== '1') ev.push('E1 작업자 0명 — 다음 작업 배정 · 병합 차례');
   for (const w of ws) {
     const wt = (w.workspace || '').split('/').pop();
     const s = screen(w.terminal);
