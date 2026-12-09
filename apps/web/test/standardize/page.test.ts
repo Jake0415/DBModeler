@@ -410,7 +410,7 @@ describe('권한별 화면', () => {
     expect(screen.getByRole('link', { name: '담당 시스템 추가 요청' }).getAttribute('href')).toBe('/mypage?req=sys&sys=%EC%9A%94%EA%B5%AC%EC%82%AC%ED%95%AD%EA%B4%80%EB%A6%AC');
   });
   it('[BH-standardize-048] 작업 버전이 확정 결재 중 — ‘v4 확정 결재 중이라 고칠 수 없습니다.’', async () => {
-    const f = fakeStd(meOf('tmodin'), { areas: [area({ ...A1, version: { ver: 4, state: 'review', baseVer: 3, rev: 2 } })] });
+    const f = fakeStd(meOf('tmodin'), { areas: [area({ ...A1, version: { ver: 4, state: 'review', baseVer: 3, rev: 2, work: null } })] });
     renderApp('/standardize?area=a1', f.responder);
     expect((await screen.findByText(/확정 결재 중이라 고칠 수 없습니다/)).textContent).toContain('v4 확정 결재 중');
   });

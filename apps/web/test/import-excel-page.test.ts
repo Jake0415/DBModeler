@@ -14,8 +14,8 @@ import { forbiddenPath } from '../src/session/authRedirect';
 
 const AREAS: Area[] = [
   area({ id: 'e_hr', name: '인사관리' }),
-  area({ id: 'e_fin', name: '재무회계', version: { ver: 2, state: 'review', baseVer: 1, rev: 1 } }),
-  area({ id: 'e_conf', name: '구매', version: { ver: 3, state: 'confirmed', baseVer: 2, rev: 1 } }),
+  area({ id: 'e_fin', name: '재무회계', version: { ver: 2, state: 'review', baseVer: 1, rev: 1, work: null } }),
+  area({ id: 'e_conf', name: '구매', version: { ver: 3, state: 'confirmed', baseVer: 2, rev: 1, work: null } }),
 ];
 
 function setup(meId = 'tmod', o: { path?: string; areas?: Area[]; prep?: (f: FakeImports) => void } = {}) {

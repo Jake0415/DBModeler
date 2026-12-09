@@ -22,14 +22,14 @@ afterEach(() => localStorage.clear());
 
 describe('진행 띠 — 보이는 조건', () => {
   it('[BH-standardize-054] 확정한 적 없는 영역(baseVer 없음 · 작업 중 · 결재 중)에만 보인다', () => {
-    expect(bandShown({ ver: 1, state: 'edit', baseVer: null, rev: 1 }, false, false)).toBe(true);
-    expect(bandShown({ ver: 1, state: 'review', baseVer: null, rev: 1 }, false, false)).toBe(true);
+    expect(bandShown({ ver: 1, state: 'edit', baseVer: null, rev: 1, work: null }, false, false)).toBe(true);
+    expect(bandShown({ ver: 1, state: 'review', baseVer: null, rev: 1, work: null }, false, false)).toBe(true);
     // 확정한 적 있는 영역 — 안 보임
-    expect(bandShown({ ver: 4, state: 'edit', baseVer: 3, rev: 1 }, false, false)).toBe(false);
-    expect(bandShown({ ver: 1, state: 'confirmed', baseVer: null, rev: 1 }, false, false)).toBe(false);
+    expect(bandShown({ ver: 4, state: 'edit', baseVer: 3, rev: 1, work: null }, false, false)).toBe(false);
+    expect(bandShown({ ver: 1, state: 'confirmed', baseVer: null, rev: 1, work: null }, false, false)).toBe(false);
     // 사용 중지 영역 · 닫은 영역 — 안 보임
-    expect(bandShown({ ver: 1, state: 'edit', baseVer: null, rev: 1 }, true, false)).toBe(false);
-    expect(bandShown({ ver: 1, state: 'edit', baseVer: null, rev: 1 }, false, true)).toBe(false);
+    expect(bandShown({ ver: 1, state: 'edit', baseVer: null, rev: 1, work: null }, true, false)).toBe(false);
+    expect(bandShown({ ver: 1, state: 'edit', baseVer: null, rev: 1, work: null }, false, true)).toBe(false);
   });
   it('[BH-standardize-054] [닫기]는 사용자 · 영역별로 저장된다', () => {
     expect(bandClosed('u1', 'a2')).toBe(false);
