@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { DbTx } from '@neodb/db';
 import { MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice, type Dbms, type ModelVersionState, type ModelVersionStateEvent } from '@neodb/domain';
-import { nextModelVersion, versionTransition } from '@neodb/rules';
+import { versionTransition } from '@neodb/rules';
 import { checkModelOf, policyForCheckVer, runModelCheck } from '../model-versions/model-check.ctx.js';
 import { fail } from '../common/errors.js';
 import type { ApplyProblem } from './apply.port.js';
@@ -17,7 +17,7 @@ import type { ApplyProblem } from './apply.port.js';
  *
  * 나눔:
  *   approvals.service: 문서 step · rev · 이력 · 감사 · appr.notify outbox.
- *   포트: model.model_versions 상태(review → edit | confirmed) · snapshot_id · 다음 작업 버전 · pg_notify(model_version_state — collab이 DB를 다시 읽는 신호).
+ *   포트: model.model_versions 상태(review → edit | confirmed) · snapshot_id · pg_notify(model_version_state — collab이 DB를 다시 읽는 신호).
  *   문서(appr.documents.snapshot_id · hash)는 바꾸지 않는다 — 반려 · 회수 뒤에도 문서는 제출 사본을 계속 가리킨다(0009 · 601 조각).
  *
  * 버전 행이 review가 아니면(다른 경로가 이미 바꿈) 409 CONFLICT_STATE — 전부 롤백. 바인딩: approvals.module.ts { provide: APPR_MODEL_EFFECTS, useClass: ModelEffectsService }.
@@ -43,8 +43,8 @@ export interface ModelEffectsPort {
    * 기본 구현은 통과 — 602(확정 신청)가 rules.modelCheck로 이 자리를 묶는다.
    */
   recheckBeforeConfirm(tx: DbTx, doc: ModelEffectDoc): Promise<ModelRecheckResult>;
-  /** model.confirm — 마지막 승인: 버전 review → confirmed(snapshot_id 그대로) + 다음 작업 버전(ver + 1 · edit) + NOTIFY confirmed. 만든 다음 버전을 돌려준다 */
-  confirm(tx: DbTx, doc: ModelEffectDoc): Promise<{ ver: number; nextVer: number }>;
+  /** model.confirm — 마지막 승인: 버전 review → confirmed(snapshot_id 그대로) + NOTIFY confirmed. 다음 작업 버전은 만들지 않는다(D-070 1 — 명시 시작만) */
+  confirm(tx: DbTx, doc: ModelEffectDoc): Promise<{ ver: number }>;
   /** model.version_edit — 반려 · 회수: 버전 review → edit · snapshot_id 비움 + NOTIFY edit(편집 재개) */
   backToEdit(tx: DbTx, doc: ModelEffectDoc, act: 'reject' | 'withdraw'): Promise<{ ver: number }>;
 }
@@ -77,17 +77,14 @@ export class ModelEffectsService implements ModelEffectsPort {
     };
   }
 
-  async confirm(tx: DbTx, doc: ModelEffectDoc): Promise<{ ver: number; nextVer: number }> {
+  async confirm(tx: DbTx, doc: ModelEffectDoc): Promise<{ ver: number }> {
     const { area, ver } = await this.lockReview(tx, doc);
     const t = versionTransition('review', 'confirm');
     if (!t.ok) throw conflict('model_version_state');
     await tx.execute(sql`update model.model_versions set state = ${t.to}, rev = rev + 1, updated_at = now() where area_id = ${area}::uuid and ver = ${ver}`);
-    // 확정본은 바뀌지 않는다 — 편집 재개는 다음 ver를 edit로(02-flows §5.7 · rules nextModelVersion). 내용 채우기는 602c(collab) 몫
-    const n = nextModelVersion({ ver, state: t.to });
-    if (!n.ok) throw conflict('model_version_state');
-    await tx.execute(sql`insert into model.model_versions (area_id, ver, state, base_ver) values (${area}::uuid, ${n.ver}, ${n.state}, ${n.baseVer})`);
+    // D-070 1 — 확정만 한다. 다음 작업 버전은 명시적 [v<n+1> 작업 시작](model-versions startNext · model.edit · 영역 범위)으로만 연다(BH-model-060 ~ 062 · 430)
     await this.notify(tx, doc, area, ver, 'confirmed', t.to);
-    return { ver, nextVer: n.ver };
+    return { ver };
   }
 
   async backToEdit(tx: DbTx, doc: ModelEffectDoc, act: 'reject' | 'withdraw'): Promise<{ ver: number }> {

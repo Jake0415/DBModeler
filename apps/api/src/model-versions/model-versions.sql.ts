@@ -1,8 +1,8 @@
-import { and, asc, desc, eq, inArray, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lte, notInArray, sql } from 'drizzle-orm';
 import * as Y from 'yjs';
 import { schema, type DbTx, type WorkRow } from '@neodb/db';
 import {
-  MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice, snapHashLabel,
+  APPR_DONE_STEPS, MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice, snapHashLabel,
   type ModelSnapshotMeta, type ModelVersionState, type ModelVersionStateEvent,
 } from '@neodb/domain';
 import type { Db } from '../common/db.provider.js';
@@ -35,6 +35,14 @@ export async function versionRow(db: Q, areaId: string, ver: number, lock: 'upda
 
 export async function versionRows(db: Q, areaId: string): Promise<VersionRow[]> {
   return (await db.select(V_COLS).from(MV).where(eq(MV.areaId, areaId)).orderBy(desc(MV.ver))) as VersionRow[];
+}
+
+/** 그 영역 · 버전의 진행 중(끝나지 않은) 모델 확정 신청 문서 번호 — 없으면 null(BH-model-358 중복 신청 안내) */
+export async function openModelDocId(db: Q, areaId: string, ver: number): Promise<string | null> {
+  const [r] = await db.select({ id: D.id }).from(D)
+    .where(and(eq(D.type, 'model'), eq(D.area, areaId), eq(D.modelVer, ver), notInArray(D.step, [...APPR_DONE_STEPS])))
+    .orderBy(desc(D.createdAt)).limit(1);
+  return r?.id ?? null;
 }
 
 export interface SnapRow {

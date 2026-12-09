@@ -14,11 +14,11 @@ import { AppError, fail } from '../common/errors.js';
 import { loadDoc, loadHist, loadRulesCtx, nextApprDocId, toApprovalDoc } from '../approvals/approvals.sql.js';
 import { areaFor, type AreaInfo, type SystemInfo } from '../outputs/basis.js';
 import { appliedTypeRulesVer } from '../outputs/outputs.service.js';
-import { COLLAB_RPC, type CollabRpc } from './collab-rpc.client.js';
+import { COLLAB_RPC, CollabRpcError, type CollabRpc } from './collab-rpc.client.js';
 import { blockedDetailOf, checkModelOf, runModelCheck, submitMetaOf, type ModelCheckRun } from './model-check.ctx.js';
 import { badFormat, encodeItemsCursor, parseItemsQuery, parseSnapshotQuery, parseSubmit, parseVer } from './model-versions-input.js';
 import {
-  baseBody, docAtSeq, docsOfSnapshots, metaOf, notifyVersion, snapRow, snapRowsByHash, snapRowsByIds, versionRow, versionRows, type SnapRow, type VersionRow,
+  baseBody, docAtSeq, docsOfSnapshots, metaOf, notifyVersion, openModelDocId, snapRow, snapRowsByHash, snapRowsByIds, versionRow, versionRows, type SnapRow, type VersionRow,
 } from './model-versions.sql.js';
 import { filterItemRows, snapshotItemRows, type SnapshotItemRow } from './snapshot-items.js';
 import { runSubmit } from './submit-flow.js';
@@ -51,6 +51,33 @@ export const SUBMIT_ACT = '확정 신청';
 export const SUBMIT_FAIL_ACT = '확정 신청 실패 — 고정 해제';
 export const TAKEOVER_ACT = '확정 신청 고정 이어받기';
 export const NEXT_VERSION_ACT = '모델 작업 버전 시작';
+
+/**
+ * 호출자가 그 결재 문서를 볼 수 있나 — 결재 열람과 같은 판정(@neodb/rules canUserSeeDoc · 설계 §13.2: 결재 중 = 신청자 · 결재선 · 할당 업무 담당자 …).
+ * 문서가 없거나 계정 행이 없으면 false.
+ */
+export async function canSeeDocId(db: Db | DbTx, viewerId: string, docId: string): Promise<boolean> {
+  const d = await loadDoc(db, docId);
+  if (!d) return false;
+  const [{ ctx, users }, hist] = await Promise.all([loadRulesCtx(db), loadHist(db, [d.id])]);
+  return canUserSeeDoc(ctx, users.get(viewerId), toApprovalDoc(d, hist.get(d.id) ?? []));
+}
+
+/**
+ * 편집 중이 아닌 버전에 확정 신청(BH-model-358 · 목업 model.html 1525) — 진행 중 신청 문서가 있으면 409 CONFLICT_DUPLICATE
+ * (문구 ‘이미 진행 중인 확정 신청 <문서>이 있습니다’ · detail { reason: in_review, docId, state: review }), 없으면 그대로 409 CONFLICT_STATE.
+ * 문서 번호는 호출자가 그 문서를 볼 수 있을 때만(TPG6F10-01 — 같은 영역의 다른 모델러는 진행 중 문서를 못 본다): 못 보면 번호 없이
+ * ‘이미 진행 중인 확정 신청이 있습니다’ · detail { reason: in_review, state: review }(코드는 그대로).
+ */
+async function notEditError(db: Db | DbTx, viewerId: string, areaId: string, ver: number, state: string | null, reason: 'not_edit' | 'open_doc' = 'not_edit'): Promise<AppError> {
+  const docId = state === 'review' || reason === 'open_doc' ? await openModelDocId(db, areaId, ver) : null;
+  if (docId) {
+    if (await canSeeDocId(db, viewerId, docId))
+      return new AppError(ERRORS.CONFLICT_DUPLICATE.status, 'CONFLICT_DUPLICATE', `이미 진행 중인 확정 신청 ${docId}이 있습니다`, undefined, { reason: 'in_review', docId, state: 'review' });
+    return new AppError(ERRORS.CONFLICT_DUPLICATE.status, 'CONFLICT_DUPLICATE', '이미 진행 중인 확정 신청이 있습니다', undefined, { reason: 'in_review', state: 'review' });
+  }
+  return fail('CONFLICT_STATE', { action: '확정 신청' }, { detail: reason === 'open_doc' ? { reason } : { reason, state } });
+}
 /** 고정 해제 이유 → 감사 문구 */
 export const UNFREEZE_WHY: Readonly<Record<ModelUnfreezeReason, string>> = {
   check_failed: '모델 검증 막음 · 표준 판정 실패',
@@ -313,6 +340,7 @@ export class ModelVersionsService {
           throw e;
         }
       },
+      refused: (p, e) => this.freezeRefused(p, e),
       record: (p, f) => this.recordFreeze(p, f),
       build: (p, f) => this.buildAt(p, f),
       check: async (p, _f, b) => {
@@ -338,7 +366,7 @@ export class ModelVersionsService {
     const { area, system } = await this.area(this.db, ctx, me, areaId, 'model.submit', '확정 신청');
     const v = await versionRow(this.db, area.id, ver);
     if (!v) throw fail('NOT_FOUND');
-    if (v.state !== 'edit') throw fail('CONFLICT_STATE', { action: '확정 신청' }, { detail: { reason: 'not_edit', state: v.state } });
+    if (v.state !== 'edit') throw await notEditError(this.db, me.id, area.id, ver, v.state);
     if (Number(v.rev) !== input.expectedRev) throw fail('CONFLICT_STALE_REVISION', undefined, { detail: { rev: Number(v.rev) } });
     // 살아 있는 고정: 같은 사용자 · 같은 HTTP 키의 이전 시도 것이면 이어받고(TP2602-R1-01 — 멱등 인터셉터가 중단된 요청을 다시 차지해 이 요청이 왔다),
     // 그 밖(다른 사용자 · 다른 키)은 409
@@ -374,6 +402,18 @@ export class ModelVersionsService {
     });
   }
 
+  /**
+   * ② collab 거부(not_edit) — 미리 검사를 함께 통과한 두 신청 중 늦은 쪽(TPG6F10-03): 그사이 앞 신청이 커밋해 collab이 편집 상태가 아니라고 답한다.
+   * 버전과 진행 중 문서를 다시 읽어 진행 중 신청이 있으면 미리 검사와 같은 응답(CONFLICT_DUPLICATE — 열람 판정 포함). 그 밖은 null(원래 변환 freezeError).
+   */
+  private async freezeRefused(p: Pre, e: CollabRpcError): Promise<AppError | null> {
+    if (e.outcome.kind !== 'refused' || e.outcome.reason !== 'not_edit') return null;
+    const v = await versionRow(this.db, p.area.id, p.v.ver);
+    if (!v || v.state === 'edit') return null;
+    const err = await notEditError(this.db, p.me.id, p.area.id, p.v.ver, v.state);
+    return (err.getResponse() as { code?: string }).code === 'CONFLICT_DUPLICATE' ? err : null;
+  }
+
   /** ③ 고정 칸 기록 + NOTIFY frozen(짧은 트랜잭션 — 조건부: edit · rev = expectedRev(TP2602-01 — 그사이 신청 · 회수) · 칸이 비었거나 같은 시도 · 만료) */
   private async recordFreeze(p: Pre, f: ModelFreezeResult): Promise<void> {
     const at = new Date(f.at);
@@ -384,7 +424,7 @@ export class ModelVersionsService {
         sql`(${MV.freezeKey} is null or ${MV.freezeKey} = ${p.fkey} or ${MV.freezeExpiresAt} <= now())`)).returning({ ver: MV.ver });
       if (!upd.length) {
         const cur = await versionRow(tx, p.area.id, p.v.ver);
-        if (!cur || cur.state !== 'edit') throw fail('CONFLICT_STATE', { action: '확정 신청' }, { detail: { reason: 'not_edit', state: cur?.state ?? null } });
+        if (!cur || cur.state !== 'edit') throw await notEditError(tx, p.me.id, p.area.id, p.v.ver, cur?.state ?? null);
         if (Number(cur.rev) !== p.input.expectedRev) throw fail('CONFLICT_STALE_REVISION', undefined, { detail: { rev: Number(cur.rev) } });
         throw fail('CONFLICT_FROZEN', undefined, { detail: { reason: 'frozen_other_key' } });
       }
@@ -427,7 +467,7 @@ export class ModelVersionsService {
       return await this.db.transaction(async (tx) => {
         // 업무 잠금 — 버전 행(리비전 · 고정이 이 시도의 것인지 — 키 · 순번 · 해시 · 만료, TP2602-01) → 신청번호
         const v = await versionRow(tx, p.area.id, p.v.ver, 'update');
-        if (!v || v.state !== 'edit') throw fail('CONFLICT_STATE', { action: '확정 신청' }, { detail: { reason: 'not_edit', state: v?.state ?? null } });
+        if (!v || v.state !== 'edit') throw await notEditError(tx, p.me.id, p.area.id, p.v.ver, v?.state ?? null);
         if (Number(v.rev) !== p.input.expectedRev) throw fail('CONFLICT_STALE_REVISION', undefined, { detail: { rev: Number(v.rev) } });
         if (v.freezeKey !== p.fkey) throw fail('CONFLICT_FROZEN', undefined, { detail: { reason: 'frozen_other_key' } });
         if (v.frozenSeq === null || Number(v.frozenSeq) !== f.seq || v.frozenHash !== f.hash) throw fail('CONFLICT_FROZEN', undefined, { detail: { reason: 'freeze_changed' } });
@@ -451,7 +491,7 @@ export class ModelVersionsService {
         const [tm] = await tx.select({ rev: TM.rev }).from(TM).where(eq(TM.systemCode, p.area.systemCode));
         const [snap] = await tx.insert(SNAP).values({
           areaId: p.area.id, ver: v.ver, hash: b.hash, body: b.body, seq: f.seq, typeRulesVer: appliedTypeRulesVer(tm ? Number(tm.rev) : null),
-          namingTemplateId: p.system.namingTemplateId, namingTemplateVer: p.system.namingTemplateVer,
+          namingTemplateId: p.system.namingTemplateId, namingTemplateVer: p.system.namingTemplateVer, schemaName: p.system.schemaName,
           baseVer: baseS ? baseS.ver : null, baseHash: baseS ? baseS.hash : null, origin: 'submit', checkVer: c.run.policy.ver, by: me.id,
         }).returning({ id: SNAP.id });
         const baseModel = baseS ? checkModelOf(baseS.body) : null;
@@ -477,7 +517,7 @@ export class ModelVersionsService {
       });
     } catch (e) {
       if (e instanceof AppError) throw e;
-      if (isOpenDocKeyConflict(e)) throw fail('CONFLICT_STATE', { action: '확정 신청' }, { detail: { reason: 'open_doc' } });
+      if (isOpenDocKeyConflict(e)) throw await notEditError(this.db, p.me.id, p.area.id, p.v.ver, null, 'open_doc');
       throw e;
     }
   }

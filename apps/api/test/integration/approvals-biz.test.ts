@@ -146,7 +146,7 @@ describe('통합: 업무 검토 단계 · 할당 업무 영역 · 모델 부수 
   });
 
   describe('업무 검토 승인 · 반려 · 마지막 승인(BH-approvals-170 · 모델 부수 효과)', () => {
-    it('[BH-approvals-170][ARCH-13.4] tbiz 대기함 1건 · 승인 → 최종 → 기관 담당자 승인 → 버전 confirmed · 다음 버전 edit · NOTIFY confirmed', async () => {
+    it('[BH-approvals-170][ARCH-13.4] tbiz 대기함 1건 · 승인 → 최종 → 기관 담당자 승인 → 버전 confirmed · 다음 버전 만들지 않음(D-070 1) · NOTIFY confirmed', async () => {
       const area = await mkArea('ERP', `급여-${++seq}`);
       await assign('tbiz', area);
       const id = await mkModelDoc({ area, system: 'ERP', req: 'tmod', line: ['da', 'biz', 'final'] });
@@ -164,9 +164,8 @@ describe('통합: 업무 검토 단계 · 할당 업무 영역 · 모델 부수 
       expect(f.status, JSON.stringify(f.body)).toBe(200);
       expect(f.body).toMatchObject({ step: 'done' });
       const v = await verOf(area);
-      expect(v.map((x) => [x.ver, x.state, x.baseVer])).toEqual([[1, 'confirmed', null], [2, 'edit', 1]]);
+      expect(v.map((x) => [x.ver, x.state, x.baseVer])).toEqual([[1, 'confirmed', null]]);
       expect(v[0]!.snapshotId).toBe((await docRow(id)).snapshotId);
-      expect(v[1]!.snapshotId).toBeNull();
       await settle();
       expect(notesFor(id)).toEqual([expect.objectContaining({ areaId: area, ver: 1, event: 'confirmed', state: 'confirmed', docId: id })]);
     });
@@ -187,7 +186,7 @@ describe('통합: 업무 검토 단계 · 할당 업무 영역 · 모델 부수 
       expect(notesFor(id)).toEqual([expect.objectContaining({ areaId: area, ver: 1, event: 'edit', state: 'edit', docId: id })]);
     });
 
-    it('[BH-approvals-170] 업무 검토로 끝나는 결재선(최종 없음) — tbiz 승인이 마지막 승인 → done · confirmed · 다음 버전', async () => {
+    it('[BH-approvals-170] 업무 검토로 끝나는 결재선(최종 없음) — tbiz 승인이 마지막 승인 → done · confirmed · 다음 버전 없음(D-070 1)', async () => {
       const area = await mkArea('ERP', `복리-${++seq}`);
       await assign('tbiz', area);
       const id = await mkModelDoc({ area, system: 'ERP', req: 'tmod', line: ['da', 'biz'] });
@@ -195,7 +194,7 @@ describe('통합: 업무 검토 단계 · 할당 업무 영역 · 모델 부수 
       const r = await act('tbiz', id, 'approve', 2);
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       expect(r.body).toMatchObject({ step: 'done' });
-      expect((await verOf(area)).map((x) => [x.ver, x.state])).toEqual([[1, 'confirmed'], [2, 'edit']]);
+      expect((await verOf(area)).map((x) => [x.ver, x.state])).toEqual([[1, 'confirmed']]);
     });
 
     it('[ARCH-13.4] 신청자 회수 → 버전 edit · snapshot_id 비움 · 문서 스냅샷 유지', async () => {
