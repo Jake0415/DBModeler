@@ -115,11 +115,14 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     expect(await count('entity_idx', a)).toBe(2);
     expect([rows.a1!.code, rows.a1!.term_id, rows.a1!.domain_id]).toEqual(['T-HAVE', 'T-A1', 'D-A1']);
     expect([rows.a2!.code, rows.a3!.code]).toEqual(['T-COMB', 'W-UNREG']);
-    // counts — 판정 행 5(속성 4 + 테이블명 없는 엔터티 e2) · left = 미등록 + 조합 + 기준 위반
-    expect(h.counts).toMatchObject({ total: 5, okapply: 1, unreg: 2, comb: 2, left: 4 });
+    // counts — 판정 행 5(속성 4 + 테이블명 없는 엔터티 e2) + 테이블명은 있지만 엔터티 용어가 없는 엔터티 1(MD-54 엔터티 용어 미지정 — T-P2-G6F11 수정 1 TPG6F11-05:
+    // 목록에 나오는 엔터티 행과 같은 수) · left = 미등록 + 조합 + 기준 위반
+    expect(h.counts).toMatchObject({ total: 6, okapply: 1, unreg: 2, comb: 3, left: 5 });
     // 역참조 — 살아 있는 항목만 · 용어 id · 도메인 id · 단어 id 키
     const refs = await q<{ item_id: string; ref_kind: string; ref_key: string }>('select item_id, ref_kind, ref_key from model.judge_refs where area_id = $1', [a]);
-    expect(new Set(refs.map((r) => r.item_id))).toEqual(new Set(['a1', 'a2', 'a3', 'a5', 'e2']));
+    // 테이블명이 있는 엔터티 e1도 엔터티 용어 · 단어 역참조를 갖는다(TPG6F11-02 — 판정 행과 상관없이 살아 있는 엔터티마다)
+    expect(new Set(refs.map((r) => r.item_id))).toEqual(new Set(['a1', 'a2', 'a3', 'a5', 'e1', 'e2']));
+    expect(refs.filter((r) => r.item_id === 'e1').map((r) => r.ref_kind)).toContain('entity_term');
     expect(refs.filter((r) => r.item_id === 'a1').map((r) => `${r.ref_kind} ${r.ref_key}`)).toEqual(expect.arrayContaining(['term id:T-A1', 'domain id:D-A1', 'word id:W-A1', 'word id:W-A2', 'term name:고객번호']));
     // 다시 훑어도 할 일 없음
     expect((await scan()).of(a)).toBeUndefined();
@@ -150,7 +153,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     expect([after.b2!.code, after.b3!.code]).toEqual(['W-UNREG', 'W-UNREG']);
     const h = (await head(a))!;
     expect([h.state, Number(h.dict_gen)]).toEqual(['fresh', g0 + 1]);
-    expect(h.counts).toMatchObject({ total: 3, unreg: 2, comb: 1 });
+    expect(h.counts).toMatchObject({ total: 4, unreg: 2, comb: 2 }); // 엔터티 용어 미지정 엔터티 1 포함(TPG6F11-05)
   });
 
   it('[MD-51] 도메인 정의 바꿈 → 그 도메인 용어를 건 속성만 다시 씀', async () => {
