@@ -7,7 +7,7 @@ import {
   APPR_APPROVE_BLOCKS, APPR_COMMENT_MAX, APPR_HIST_ACTS, APPR_PART_ACTS, APPR_SYS_ACTS, MODEL_CHECK_GROUPS, MODEL_CHECK_LEVELS, MODEL_CHECK_SYNC_BASES, TEST_ACCOUNTS,
   apprActLabel, apprCommentText, httpStatusOf, isApprPartAct, isErrorCode, type Actor, type ApprovalDoc, type CheckProblem, type ErrorCode, type ModelCheckItem,
 } from '@neodb/domain';
-import { APPR_TRANSITIONS, PERM_IDS, actorOf, bizIds, canUser, canUserSeeDoc, daIds, matrixCtx, type RulesCtx } from '@neodb/rules';
+import { APPR_TRANSITIONS, PERM_IDS, actorOf, approversFor, bizIds, canUser, canUserSeeDoc, daIds, matrixCtx, selfApprovalHasFinal, type RulesCtx } from '@neodb/rules';
 import { PACKAGE_ROOT } from '../src/cli/shared.js';
 
 /**
@@ -513,5 +513,64 @@ describe('T-P2-G6F15 수정 1 — 리뷰 지적(TPG6F15-01 ~ 07) · 조정자 �
     expect(optional(D.DictItemDetail!, 'usageTotal')).toBe(true);
     expect(D.DictItemDetail!.properties!.usageTotal).toMatchObject({ type: 'integer', minimum: 0 });
     expect(D.DictItemDetail!.properties!.usageTotal!.description).toMatch(/볼 수 있는/);
+  });
+});
+
+describe('T-P2-G6F15 수정 2 — 재리뷰 1(TPG6F15-R1-01 ~ 03)', () => {
+  const actors = TEST_ACCOUNTS.map((a) => actorOf(a));
+  const me = actors.find((u) => u.id === 'tmulti')!; // 모델러 + DA — 자기 승인하는 신청자
+  /** 자기 승인 허용(org.selfAppr 기본) · 모델 문서 · 결재선 da → biz → final */
+  const bizDoc = { id: 'M1', type: 'model', step: 'da', req: 'tmulti', area: 'e_hr', sysAt: { code: 'ERP' }, line: ['da', 'biz', 'final'], hist: [] } as unknown as ApprovalDoc;
+  const finalsOf = (us: Actor[], d: ApprovalDoc) => approversFor(matrixCtx(us), { ...d, step: 'final' } as ApprovalDoc, 'final').filter((u) => u.id !== me.id);
+
+  it('[TPG6F15-R1-01][BH-approvals-108] no_final = 자기 승인 허용인데 selfApprovalHasFinal(ctx, doc, 호출자) === false — 설명이 함수 결과를 그대로 쓰라고 적고 두 경우를 풀어 쓴다', () => {
+    const d = A.ApprovalDetail!.properties!.approveBlock!.description!;
+    expect(d).toContain('no_final = 자기 승인은 허용(org.selfAppr = true)인데 @neodb/rules selfApprovalHasFinal(ctx, doc, 호출자) === false');
+    expect(d).toMatch(/업무 검토\(biz\) 단계가 없을 때: 신청자가 아닌 최종 승인자가 한 명도 없다/);
+    expect(d).toMatch(/업무 검토\(biz\) 단계가 있을 때: ‘신청자가 아닌 업무 검토자 → 신청자도 그 업무 검토자도 아닌 최종 승인자’ 조합이 하나도 없다/);
+    expect(d).toMatch(/최종 승인자가 있어도 적격 업무 검토자가 없으면/);
+    expect(d).toMatch(/남는 최종 승인자가 그 업무 검토자뿐이면/);
+    expect(d).toMatch(/‘최종 승인자 유무’만 따로 계산하지 않고 이 함수의 결과를 그대로 쓴다/);
+    // 화면 문구(목업 approvals.html 904줄)는 그대로
+    expect(d).toContain('자기 승인은 신청자가 아닌 최종 승인자가 있을 때만 할 수 있습니다 — 다른 DA가 승인하거나 기관 담당자를 지정하세요');
+    expect(detailGet.description).toMatch(/selfApprovalHasFinal/);
+  });
+
+  it('[TPG6F15-R1-01] 조합 — 결재선 da → biz → final · 신청자 아닌 최종 승인자는 있음 · 적격 업무 검토자 없음 → selfApprovalHasFinal false → no_final(최종 승인자 유무만 보면 놓친다)', () => {
+    const noBiz = actors.filter((u) => !u.roles.includes('biz'));
+    expect(finalsOf(noBiz, bizDoc).length).toBeGreaterThan(0); // 신청자가 아닌 최종 승인자는 있다
+    expect(approversFor(matrixCtx(noBiz), bizDoc as ApprovalDoc, 'da').some((u) => u.id === me.id)).toBe(true); // 호출자에게 DA 승인 권한
+    expect(selfApprovalHasFinal(matrixCtx(noBiz), bizDoc, me)).toBe(false); // → approveBlock = no_final
+    // 대조: 적격 업무 검토자가 있으면 true → approveBlock 칸 없음
+    expect(selfApprovalHasFinal(matrixCtx(actors), bizDoc, me)).toBe(true);
+    // 업무 검토 단계가 없는 결재선이면 같은 사용자 구성(업무 검토자 없음)에서도 true — 최종 승인자만 본다
+    expect(selfApprovalHasFinal(matrixCtx(noBiz), { ...bizDoc, line: ['da', 'final'] } as ApprovalDoc, me)).toBe(true);
+    // 업무 검토 단계가 없고 신청자 아닌 최종 승인자도 없으면 false
+    const noOwner = actors.filter((u) => !u.roles.includes('owner'));
+    expect(selfApprovalHasFinal(matrixCtx(noOwner), { ...bizDoc, line: ['da', 'final'] } as ApprovalDoc, me)).toBe(false);
+    expect(APPR_APPROVE_BLOCKS).toContain('no_final');
+  });
+
+  it('[TPG6F15-R1-01] 조합 — 남는 최종 승인자가 그 업무 검토자뿐이면(업무 검토 + 기관 담당자 겸임 한 명) false → no_final', () => {
+    const tbo: Actor = { id: 'tbo', name: '업무+기관 담당자', roles: ['biz', 'owner'], systems: ['ERP'], areas: ['e_hr'], status: 'active', kind: 'in' };
+    const only = [...actors.filter((u) => !u.roles.includes('owner') && !u.roles.includes('biz')), tbo];
+    expect(finalsOf(only, bizDoc).map((u) => u.id)).toEqual(['tbo']); // 최종 승인자는 있다 — 그러나 업무 검토자와 같은 사람
+    expect(selfApprovalHasFinal(matrixCtx(only), bizDoc, me)).toBe(false);
+  });
+
+  it('[TPG6F15-R1-02] 목록 설명 — 의견만 남긴 계정이 모든 box에서 빠지는 것은 다른 열람 근거(신청자 · 결재선 · 끝난 문서의 참조자 · appr.viewall)가 없을 때', () => {
+    const l = appr.paths['/api/v1/approvals']!.get!.description!;
+    expect(l).toMatch(/다른 열람 근거\(신청자 · 결재선 · 끝난 문서의 참조자 · appr\.viewall\)가 없을 때/);
+    expect(l).toMatch(/목록\(모든 box\)에서 그 문서는 빠진다/);
+  });
+
+  it('[TPG6F15-R1-03] recheck 설명 — 문서 type이 dict면 ApprovalRecheckDict, model이면 ApprovalRecheckModelDoc만 · 종류와 다른 갈래를 내지 않는다(oneOf 구조는 그대로)', () => {
+    const r = A.ApprovalDetail!.properties!.recheck!;
+    expect(r.description).toMatch(/문서 type이 dict\(사전 신청\)면 ApprovalRecheckDict, model이면 ApprovalRecheckModelDoc만 낸다 — 종류와 다른 갈래를 내지 않는다/);
+    expect(r.oneOf).toEqual([{ $ref: '#/components/schemas/ApprovalRecheckDict' }, { $ref: '#/components/schemas/ApprovalRecheckModelDoc' }]);
+    expect(Object.keys(r).sort()).toEqual(['description', 'oneOf']);
+    // 예시도 종류와 갈래가 맞는다
+    expect(Object.keys(dictExample().recheck as object)).toEqual(['rulesVer', 'items']);
+    expect(Object.keys(modelExample().recheck as object)).toEqual(['rulesVer', 'model']);
   });
 });
