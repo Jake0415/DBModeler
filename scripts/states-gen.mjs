@@ -40,7 +40,7 @@ const screens = {
     ['미준수 해결 후', '저장·확정 신청·판정 기록이 되지 않습니다'],
   ]],
   // 4 리스크(대상 없음): 목업 standardize.html 304줄 — v2 확정 결재 중이라 조회 전용(‘대상 없음’은 상태 이름일 뿐 화면 글이 아니다)
-  standardize: ['표준 맞추기', [[MOCK.rq], [MOCK.exAttr], [`가져온 구조를 ‘${MOCK.rq}’ 영역`], ['확정 결재 중이라 고칠 수 없습니다']]],
+  standardize: ['표준 맞추기', [[MOCK.rq], [MOCK.exAttr], [], ['확정 결재 중이라 고칠 수 없습니다']]],
   'term-wizard': ['용어 자동분석', [['대상 선택', '인사관리'], ['대상 선택', '인사관리']]],
   'import-excel': ['모델 엑셀 가져오기(정의서)', [['엑셀 파일을 올립니다'], ['검사 · 미리보기', '막는 오류가 있는 테이블']]],
   import: ['가져오기', [['DDL']]],
@@ -116,15 +116,23 @@ const stateOptions = {
   // ── 목업 예시 데이터 상태(T-P2-G6F13 — e2e/states/mock-data.ts가 API로 만든다) ──
   // 결재 문서는 상세 패널(aside ‘결재 문서’) 안에서 종류 · 단계 · 상태를 본다. 없는 문서 안내에도 번호가 나오므로 그 안내가 없음도 본다(TPG6B15-07)
   'MS-approvals-2': { scoped: [[docPanel, ['{doc}', '사전 신청', '엑셀 일괄']]], absent: [docGone] },
-  'MS-approvals-3': { scoped: [[docPanel, ['{doc}', '모델 확정', MOCK.risk, 'v2 모델 보기', '내 차례']]], absent: [docGone] },
-  'MS-approvals-4': { scoped: [[docPanel, ['{doc}', '사전 신청', MOCK.finalDomain, '최종 승인', '내 차례']]], absent: [docGone] },
+  // 결재선의 현재 단계(aria-current="step")가 3은 DA 승인, 4는 최종 승인(TPG6F13-01)
+  'MS-approvals-3': { scoped: [[docPanel, ['{doc}', '모델 확정', MOCK.risk, 'v2 모델 보기', '내 차례']]], currentStep: [docPanel, 'DA 승인'], absent: [docGone] },
+  'MS-approvals-4': { scoped: [[docPanel, ['{doc}', '사전 신청', MOCK.finalDomain, '내 차례']]], currentStep: [docPanel, '최종 승인'], absent: [docGone] },
   'MS-approvals-5': { scoped: [[docPanel, ['{doc}', '사전 신청', MOCK.doneWord, '완료']]], absent: [docGone] },
-  // 미준수 해결 후 예시는 조회 전용 — 편집 · 확정 신청을 할 수 없다(TPG6B15-09)
-  'MS-model-4': { blocked: ['모델 편집', '모델 확정 신청'] },
-  // 예외 필터가 눌려 있고 결과에 예외 행만 있다(TPG6B15-10)
-  'MS-standardize-2': { pressed: [['판정 상태', '예외']], absent: [MOCK.keepAttr] },
-  // 열린 도메인 신청 폼(TPG6B15-10)
-  'MS-dictionary-2': { scoped: [[['complementary', '바구니 · 신청하기'], [['group', '새 항목 종류']]]], pressed: [['새 항목 종류', '도메인']] },
+  // 미준수 해결 후 예시는 조회 전용 — 모델 머리의 [확정 신청](목업 model.html 45 · 487줄)이 보이고 흐림이다(TPG6F13-02)
+  'MS-model-4': { blocked: [['확정 신청', 'dim'], ['모델 편집', 'hidden-or-dim']] },
+  // 예외 필터가 눌려 있고 결과 표의 모든 행 상태가 ‘예외’(TPG6F13-04)
+  'MS-standardize-2': { pressed: [['판정 상태', '예외']], rows: { table: '진단', has: [MOCK.exAttr], every: ['상태', '예외'] }, absent: [MOCK.keepAttr] },
+  // 가져오기 완료 문구는 가져오기 띠(목업 standardize.html 42줄 #from-import) 안에서(TPG6F13-04)
+  'MS-standardize-3': { scoped: [['#from-import', ['가져오기가 끝나 열었습니다', `가져온 구조를 ‘${MOCK.rq}’ 영역`]]] },
+  // ‘산출’ 검색 결과 표에 검색 대상이 있고, 모든 행이 검색어에 맞는다(제외 대상 없음 — TPG6F13-04)
+  'MS-dictionary-4': { rows: { table: '영문명·설명', has: [MOCK.doneWord], every: [null, '산출'] } },
+  // 열린 도메인 신청 폼 — 바구니 안에 도메인 폼 고유 입력란(목업 dictionary.html 137 · 141줄, TPG6F13-03)
+  'MS-dictionary-2': {
+    scoped: [[['complementary', '바구니 · 신청하기'], [['group', '새 항목 종류'], ['combobox', '도메인 그룹 *'], ['combobox', '논리 타입 *']]]],
+    pressed: [['새 항목 종류', '도메인']],
+  },
   // 시험 계정(tmulti)의 기본 시스템은 담당 ERP — 목업 kim의 기본 RQMS 자리(README)
   'MS-system-1': { heading: '통합ERP', system: 'ERP' },
 };
@@ -199,7 +207,7 @@ export function stateCases(row, accounts, baseline) {
     ?? (url.searchParams.get('area') === 'e_hr' || url.searchParams.get('area') === 'risk' ? 'ERP' : 'RQMS'));
   const checks = states[ordinal - 1];
   if (!checks) throw new Error(`상태 확인 요소 미등록: ${row.id}`);
-  const { tab, setup, history, links, loginReturn, query, scoped, pressed, absent, blocked } = options;
+  const { tab, setup, history, links, loginReturn, query, scoped, pressed, absent, blocked, currentStep, rows } = options;
   const catalogTab = url.searchParams.get('tab') ?? 'collect';
   // 수집 버튼은 수집 탭 안에 있고, 원천 관리는 탭 바깥에 있다.
   const screenActions = (actions[screen] ?? []).filter(([perm]) => perm !== 'dbcat.collect' || catalogTab === 'collect');
@@ -209,7 +217,7 @@ export function stateCases(row, accounts, baseline) {
     heading: options.heading ?? heading, accountHeading: screen === 'mypage', checks, error: screen === 'error' || forbidden, forbidden,
     login: screen === 'login', entry: entry[row.id] ?? [], actions: screenActions, system,
     tab, panel: tab && catalogPanels[tab], setup, history, links, loginReturn,
-    ids, scoped, pressed, absent, blocked,
+    ids, scoped, pressed, absent, blocked, currentStep, rows,
   }));
 }
 

@@ -57,17 +57,27 @@ type State = {
   loginReturn?: { screen: string; url: string };
   /** 준비 데이터 주소 자리(area · doc · snap → MockIds 열쇠). 빈 객체 = 자리 없이 데이터만 */
   ids?: Partial<Record<Key, string>>;
-  /** 영역 한정 단언: [영역(역할 · 이름), 그 안에 보일 요소] */
-  scoped?: [container: readonly [role: Parameters<Page['getByRole']>[0], name: string], checks: Check[]][];
+  /** 영역 한정 단언: [영역(역할 · 이름, 또는 목업과 같은 id 선택자 '#…'), 그 안에 보일 요소] */
+  scoped?: [container: Container, checks: Check[]][];
+  /** 영역 안 현재 단계(aria-current="step") 항목이 하나이고 그 단계 이름 */
+  currentStep?: [container: Container, label: string];
+  /** 결과 표(열 머리 이름으로 찾음): 보일 행 글 · 모든 행이 맞아야 할 [열 머리(null = 행 전체), 글] */
+  rows?: { table: string; has?: string[]; every?: [column: string | null, text: string] };
   /** 묶음(group) 안에서 눌린(aria-pressed) 버튼: [묶음 이름, 버튼 이름 앞부분] */
   pressed?: [group: string, name: string][];
   /** 보이면 안 되는 글 */
   absent?: string[];
-  /** 쓸 수 없어야 하는(숨김 또는 흐림) 버튼 이름 */
-  blocked?: string[];
+  /** 쓸 수 없어야 하는 버튼: [이름 앞부분, 'dim' = 보이고 흐림 | 'hidden-or-dim' = 숨김 또는 흐림] */
+  blocked?: [name: string, rule: 'dim' | 'hidden-or-dim'][];
 };
 
 type Key = 'area' | 'doc' | 'snap';
+type Container = readonly [role: Parameters<Page['getByRole']>[0], name: string] | string;
+
+function region(page: Page, container: Container) {
+  return typeof container === 'string' ? page.locator(container) : page.getByRole(container[0], { name: container[1], exact: true });
+}
+const regionName = (container: Container) => (typeof container === 'string' ? container : container[1]);
 
 /** 준비한 id로 주소 자리를 채운다 — 만들 수 없던 데이터면 그 이유로 실패한다(건너뛰지 않음) */
 export function fillIds(url: string, ids: State['ids'], data: Pick<MockIds, Key | 'problems'>) {
@@ -113,6 +123,55 @@ export async function checkCatalogTab(page: Page, tab: string, panel: Check) {
   await expect(visiblePanel).toHaveAttribute('aria-labelledby', (await selected.getAttribute('id'))!);
   await expect(selected).toHaveAttribute('aria-controls', (await visiblePanel.getAttribute('id'))!);
   await expect(locate(visiblePanel, panel), `${tab} 패널의 ${panel}`).toBeVisible();
+}
+
+/** 영역 안 결재선의 현재 단계 — 하나만 있고 단계 이름이 label(TPG6F13-01) */
+export async function checkCurrentStep(page: Page, where: Container, label: string) {
+  const container = region(page, where);
+  await expect(container, `${regionName(where)} 영역`).toBeVisible();
+  const current = container.locator('[aria-current="step"]').filter({ visible: true });
+  await expect(current, '현재 단계 수').toHaveCount(1);
+  await expect.soft(current.getByText(label, { exact: true }), `현재 단계 = ${label}`).toBeVisible();
+}
+
+/** 열 머리로 찾은 결과 표: 보일 행 · 모든 행이 맞아야 할 글(TPG6F13-04) */
+export async function checkRows(page: Page, rows: NonNullable<State['rows']>) {
+  const header = page.getByRole('columnheader', { name: rows.table, exact: true });
+  const table = page.getByRole('table').filter({ has: header }).filter({ visible: true });
+  await expect(table, `‘${rows.table}’ 열이 있는 결과 표`).toHaveCount(1);
+  const body = table.locator('tbody').getByRole('row').filter({ visible: true });
+  for (const text of rows.has ?? []) {
+    await expect.soft(body.filter({ hasText: text }).first(), `결과 표에 ${text}`).toBeVisible();
+  }
+  if (!rows.every) return;
+  const [column, text] = rows.every;
+  await expect(body.first(), '결과 표 행').toBeVisible();
+  let index = -1;
+  if (column !== null) {
+    index = (await table.getByRole('columnheader').allInnerTexts()).findIndex((t) => t.trim() === column);
+    expect(index, `‘${column}’ 열`).toBeGreaterThanOrEqual(0);
+  }
+  const all = await body.all();
+  for (const [i, row] of all.entries()) {
+    if (index < 0) await expect.soft(row, `${i + 1}번째 행에 ${text}`).toContainText(text);
+    else await expect.soft(row.getByRole('cell').nth(index), `${i + 1}번째 행 ${column} = ${text}`).toHaveText(text);
+  }
+}
+
+/** 이름이 name으로 시작하는 버튼을 쓸 수 없음 — dim은 버튼이 보이는지 먼저 본다(0개로 통과하지 않음, TPG6F13-02) */
+export async function checkBlocked(page: Page, name: string, rule: 'dim' | 'hidden-or-dim') {
+  // 이름에 name이 들어간 보이는 버튼 중 접근성 이름이 name이거나 ‘name …’(예: ‘확정 신청 (불가: …)’)인 것
+  const matching: Locator[] = [];
+  if (rule === 'dim') await expect(page.getByRole('button', { name }).filter({ visible: true }).first(), `${name} 버튼 표시`).toBeVisible();
+  for (const button of await page.getByRole('button', { name }).filter({ visible: true }).all()) {
+    const accessible = (await button.getAttribute('aria-label')) ?? (await button.innerText());
+    if (accessible.trim() === name || accessible.trim().startsWith(`${name} `)) matching.push(button);
+  }
+  if (rule === 'dim') expect(matching.length, `${name} 버튼 표시`).toBeGreaterThan(0);
+  for (const button of matching) {
+    const off = await button.evaluate((el) => (el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true');
+    expect.soft(off, `${name} 쓸 수 없음(흐림)`).toBe(true);
+  }
 }
 
 export async function checkLinks(page: Page, links: Link[]) {
@@ -265,8 +324,9 @@ export async function verifyState({ accountAuth, baseURL, browser, page, mockDat
         const filled = fillCheck(check, values);
         await expect.soft(locate(statePage, filled).filter({ visible: true }).first(), String(filled)).toBeVisible();
       }
-      for (const [[role, name], checks] of state.scoped ?? []) {
-        const container = statePage.getByRole(role, { name, exact: true });
+      for (const [where, checks] of state.scoped ?? []) {
+        const name = regionName(where);
+        const container = region(statePage, where);
         await expect(container, `${name} 영역`).toBeVisible();
         for (const check of checks) {
           const filled = fillCheck(check, values);
@@ -280,12 +340,9 @@ export async function verifyState({ accountAuth, baseURL, browser, page, mockDat
       for (const text of state.absent ?? []) {
         await expect.soft(statePage.getByText(text).filter({ visible: true }), `${text} 없음`).toHaveCount(0);
       }
-      for (const name of state.blocked ?? []) {
-        // 숨김이거나 흐림(disabled · aria-disabled)이어야 한다 — 보이고 누를 수 있는 같은 이름 버튼이 없음
-        const usable = statePage.getByRole('button', { name, exact: true }).filter({ visible: true })
-          .and(statePage.locator(':enabled:not([aria-disabled="true"])'));
-        await expect.soft(usable, `${name} 쓸 수 없음`).toHaveCount(0);
-      }
+      if (state.currentStep) await checkCurrentStep(statePage, ...state.currentStep);
+      if (state.rows) await checkRows(statePage, state.rows);
+      for (const [name, rule] of state.blocked ?? []) await checkBlocked(statePage, name, rule);
       if (state.tab && state.panel) await checkCatalogTab(statePage, state.tab, state.panel);
       if (state.links) await checkLinks(statePage, state.links);
       if (state.loginReturn) await checkReturnNotice(statePage, state.loginReturn.screen);

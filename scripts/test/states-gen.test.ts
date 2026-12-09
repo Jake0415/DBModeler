@@ -81,7 +81,7 @@ describe('목업 상태 시험 생성', () => {
       const cases = {
         'MS-approvals-2': ['excel', ['{doc}', '사전 신청', '엑셀 일괄']],
         'MS-approvals-3': ['risk-v2', ['{doc}', '모델 확정', MOCK.risk, 'v2 모델 보기', '내 차례']],
-        'MS-approvals-4': ['final-turn', ['{doc}', '사전 신청', MOCK.finalDomain, '최종 승인', '내 차례']],
+        'MS-approvals-4': ['final-turn', ['{doc}', '사전 신청', MOCK.finalDomain, '내 차례']],
         'MS-approvals-5': ['done', ['{doc}', '사전 신청', MOCK.doneWord, '완료']],
       } as const;
       for (const [id, [key, checks]] of Object.entries(cases)) {
@@ -92,6 +92,16 @@ describe('목업 상태 시험 생성', () => {
         expect(s.scoped, id).toEqual([[panel, checks]]);
         expect(s.absent, id).toEqual(['문서를 찾을 수 없습니다']);
       }
+    });
+
+    it('[TPG6F13-01] 결재 중인 문서는 상세 패널 결재선의 현재 단계(aria-current="step") 이름을 본다', () => {
+      const panel = ['complementary', '결재 문서'];
+      expect(one('MS-approvals-3').currentStep).toEqual([panel, 'DA 승인']);
+      expect(one('MS-approvals-4', 'town').currentStep).toEqual([panel, '최종 승인']);
+      // 완료 · 엑셀 일괄(신청 직후 화면) 문서는 현재 단계 단언이 없다
+      expect(one('MS-approvals-5').currentStep).toBeUndefined();
+      // ‘최종 승인’ 글만으로 통과하지 않는다 — 단계 이름은 현재 단계 항목 안에서만 본다
+      expect(JSON.stringify(one('MS-approvals-4', 'town').scoped)).not.toContain('최종 승인');
     });
 
     it('[TPG6B15-08] 요구사항·프로젝트 상태는 e_hr이 아니라 준비한 같은 이름 영역(ERP)을 연다', () => {
@@ -113,18 +123,37 @@ describe('목업 상태 시험 생성', () => {
       expect(one('MS-model-3')).toMatchObject({ ids: { area: 'rq', snap: 'rq-v4' }, url: '/model', checks: ['{snap} · v4 확정본'] });
       expect(one('MS-model-4')).toMatchObject({
         ids: { area: 'rq' }, url: '/model?state=resolved',
-        checks: ['미준수 해결 후', '저장·확정 신청·판정 기록이 되지 않습니다'], blocked: ['모델 편집', '모델 확정 신청'],
+        checks: ['미준수 해결 후', '저장·확정 신청·판정 기록이 되지 않습니다'],
       });
+    });
+
+    it('[TPG6F13-02] 미준수 해결 후 예시는 모델 머리의 [확정 신청]이 보이고 흐림인지 본다(없어서 통과하는 길 없음)', () => {
+      expect(one('MS-model-4').blocked).toEqual([['확정 신청', 'dim'], ['모델 편집', 'hidden-or-dim']]);
+      // 앱 · 목업에 없는 이름(‘모델 확정 신청’)으로 찾지 않는다
+      expect(JSON.stringify(one('MS-model-4').blocked)).not.toContain('모델 확정 신청');
     });
 
     it('[TPG6B15-10] 주소 조건의 결과(도메인 신청 폼 · 산출 검색 결과 · 예외 필터 · 가져오기 띠)를 본다', () => {
       const domain = one('MS-dictionary-2');
       expect(domain.url).toBe('/dictionary?req=domain');
-      expect(domain.scoped).toEqual([[['complementary', '바구니 · 신청하기'], [['group', '새 항목 종류']]]]);
+      // TPG6F13-03: 선택 버튼만이 아니라 도메인 폼 고유 입력란(도메인 그룹 · 논리 타입)을 바구니 안에서 본다
+      expect(domain.scoped).toEqual([[['complementary', '바구니 · 신청하기'], [
+        ['group', '새 항목 종류'], ['combobox', '도메인 그룹 *'], ['combobox', '논리 타입 *'],
+      ]]]);
       expect(domain.pressed).toEqual([['새 항목 종류', '도메인']]);
-      expect(one('MS-dictionary-4', 'tview')).toMatchObject({ ids: {}, checks: ['‘산출’ 검색', MOCK.doneWord] });
-      expect(one('MS-standardize-2')).toMatchObject({ url: '/standardize?f=ex', checks: [MOCK.exAttr], pressed: [['판정 상태', '예외']], absent: [MOCK.keepAttr] });
-      expect(one('MS-standardize-3')).toMatchObject({ url: '/standardize?from=import', checks: [`가져온 구조를 ‘${MOCK.rq}’ 영역`] });
+      // TPG6F13-04: 사전 결과 표에 검색 대상이 있고 모든 행이 검색어에 맞는다
+      expect(one('MS-dictionary-4', 'tview')).toMatchObject({
+        ids: {}, checks: ['‘산출’ 검색', MOCK.doneWord], rows: { table: '영문명·설명', has: [MOCK.doneWord], every: [null, '산출'] },
+      });
+      // TPG6F13-04: 예외 필터 결과 표의 모든 행 상태가 ‘예외’
+      expect(one('MS-standardize-2')).toMatchObject({
+        url: '/standardize?f=ex', checks: [MOCK.exAttr], pressed: [['판정 상태', '예외']], absent: [MOCK.keepAttr],
+        rows: { table: '진단', has: [MOCK.exAttr], every: ['상태', '예외'] },
+      });
+      // TPG6F13-04: 완료 문구는 페이지 어디가 아니라 가져오기 띠(#from-import) 안에서
+      const imported = one('MS-standardize-3');
+      expect(imported).toMatchObject({ url: '/standardize?from=import', checks: [] });
+      expect(imported.scoped).toEqual([['#from-import', ['가져오기가 끝나 열었습니다', `가져온 구조를 ‘${MOCK.rq}’ 영역`]]]);
     });
 
     it('준비 데이터를 쓰는 P2 상태는 실행하고 뒤 단계는 fixme로 남긴다', () => {

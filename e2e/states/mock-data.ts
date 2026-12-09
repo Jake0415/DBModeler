@@ -29,7 +29,7 @@ export const MOCK = names;
 /** 주소 자리 이름 → 준비한 id. excel은 만들 수 없으면 null + 이유 */
 export interface MockIds {
   area: { rq: string; risk: string };
-  doc: { 'risk-v2': string; 'final-turn': string; done: string; excel: string | null };
+  doc: { 'risk-v2': string | null; 'final-turn': string; done: string; excel: string | null };
   snap: { 'rq-v4': string };
   problems: Record<string, string>;
 }
@@ -180,6 +180,33 @@ async function confirmThrough(as: (id: string) => Promise<Ctx>, area: string, na
   throw new Error(`${name} v${ver} 확정 준비가 끝나지 않았습니다`);
 }
 
+/**
+ * 리스크 v2 = 확정 신청 중(review) · DA 차례(목업 REQ-2026-0011). 이전 실행의 v2를 다시 쓸 때도 그 상태일 때만 쓴다 —
+ * 이미 확정됐거나 다른 단계로 넘어갔으면 이유를 돌려주고(이 문서를 쓰는 시험만 그 이유로 실패) 다른 상태를 넘기지 않는다(TPG6F13-05)
+ */
+async function prepareRiskV2(as: (id: string) => Promise<Ctx>, risk: string): Promise<{ id: string | null; problem: string }> {
+  const mod = await as('tmod');
+  const reset = '이 worktree DB를 초기화(scripts/worktree-env.ps1 -Reset -Seed -TestAccounts)한 뒤 다시 실행하세요';
+  let v2 = (await versions(mod, risk)).find((v) => v.ver === 2);
+  if (!v2) {
+    await confirmThrough(as, risk, MOCK.risk, 1);
+    v2 = await openNext(mod, risk, MOCK.risk);
+    if (v2.ver !== 2) return { id: null, problem: `${MOCK.risk} 다음 작업 버전이 v2가 아니라 v${v2.ver} — ${reset}` };
+  }
+  if (v2.state === 'edit') {
+    await submit(mod, risk, v2, `${MOCK.risk} v2 확정`);
+    v2 = (await versions(mod, risk)).find((v) => v.ver === 2)!;
+  }
+  if (v2.state !== 'review' || !v2.docId) {
+    return { id: null, problem: `${MOCK.risk} v2가 검토 중(review)이 아니라 ${v2.state} — 목업의 ‘v2 확정 결재 · DA 차례’를 만들 수 없습니다. ${reset}` };
+  }
+  const doc = await body<Doc>(await (await as('tda')).get(`/api/v1/approvals/${v2.docId}`), `${v2.docId} 읽기`);
+  if (doc.step !== 'da') {
+    return { id: null, problem: `${MOCK.risk} v2 확정 문서 ${doc.id}가 DA 차례가 아니라 ${doc.step} 단계 — ${reset}` };
+  }
+  return { id: v2.docId, problem: '' };
+}
+
 /** 확정본 다음 작업 버전(edit)을 연다 */
 async function openNext(mod: Ctx, area: string, name: string): Promise<Ver> {
   const cur = (await versions(mod, area)).at(-1)!;
@@ -269,11 +296,8 @@ export async function prepareMockData(): Promise<MockIds> {
     const mod = await as('tmod');
 
     // 리스크: v1 확정 → v2 확정 신청(DA 차례 — 목업 REQ-2026-0011 · 신청 박설계 = tmod)
-    let riskV2 = (await versions(mod, risk)).find((v) => v.ver === 2 && v.state !== 'edit')?.docId ?? null;
-    if (!riskV2) {
-      await confirmThrough(as, risk, MOCK.risk, 1);
-      riskV2 = await submit(mod, risk, await openNext(mod, risk, MOCK.risk), `${MOCK.risk} v2 확정`);
-    }
+    const riskV2 = await prepareRiskV2(as, risk);
+    if (!riskV2.id) problems['risk-v2'] = riskV2.problem;
     // 요구사항·프로젝트: v4 확정본(목업 REQ-2026-0003) + v5 작업 중(편집) + 가져온 구조 · 예외 기록 1건
     const rqV4 = await confirmThrough(as, rq, MOCK.rq, 4);
     const v5 = await openNext(mod, rq, MOCK.rq);
@@ -302,7 +326,7 @@ export async function prepareMockData(): Promise<MockIds> {
     if (ex.status() === 201) excel = ((await ex.json()) as Doc).id;
     else problems.excel = `사전 엑셀 일괄 문서를 만드는 API가 없음 — POST /api/v1/approvals ${ex.status()} ${(await ex.text()).slice(0, 200)}`;
 
-    return { area: { rq, risk }, doc: { 'risk-v2': riskV2, 'final-turn': finalTurn, done, excel }, snap: { 'rq-v4': rqV4 }, problems };
+    return { area: { rq, risk }, doc: { 'risk-v2': riskV2.id, 'final-turn': finalTurn, done, excel }, snap: { 'rq-v4': rqV4 }, problems };
   } finally {
     for (const c of ctxs.values()) await c.dispose();
   }
