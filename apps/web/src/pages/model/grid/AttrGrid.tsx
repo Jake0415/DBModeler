@@ -16,7 +16,7 @@ import { logicalOf } from '../dictPort';
 import { useQuery } from '@tanstack/react-query';
 import { JUDGE_NAMES_MAX } from '@neodb/domain';
 import { judgeNames, listStdAll } from '../../standardize/port';
-import { GRID_PAGE, NA_WHY, applySig, bulkPlan, gridCount, gridRows, marks, replacePlan, stdOf, type BulkValues, type GridFilter, type StdOf } from './gridModel';
+import { GRID_PAGE, NA_WHY, applySig, bulkPlan, freshJudge, gridCount, judgeBase, gridRows, marks, replacePlan, stdOf, type BulkValues, type GridFilter, type StdOf } from './gridModel';
 
 export interface AttrGridProps {
   items: LiveItems;
@@ -54,28 +54,36 @@ export function AttrGrid(p: AttrGridProps) {
   const whyRef = useRef<HTMLInputElement>(null);
   // 서버 표준 판정(속성 행만) — 미준수 · 비대상 거르기와 ‘상태’ 열. 판정 목록이 아직 없으면(worker가 만드는 중) 이름 즉시 판정(50개씩)으로 —
   // 문서에 표준 표시(s)가 없는 속성만 이름으로 판정한다(표시가 있으면 그 표시가 먼저)
+  const baseRef = useRef<{ byId: StdOf; sAt: ReadonlyMap<string, string | undefined> } | null>(null);
   const unmarked = useMemo(() => [...new Set(items.entities.filter((e) => !e.ref).flatMap((e) => e.attrs.filter((a) => !a.s).map((a) => a.name)))].sort(), [items]);
   const jq = useQuery({
     queryKey: ['std-align', 'grid', p.areaId ?? '', p.ver ?? 0, unmarked.join('|')],
     enabled: !!p.areaId && typeof p.ver === 'number',
     staleTime: 10_000,
     queryFn: async ({ signal }) => {
+      const at = items;
       const r = await listStdAll(p.api, p.areaId!, p.ver!, {}, signal);
       const listed = r.ok ? r.data.items.filter((x) => x.kind === 'attr') : [];
-      if (listed.length) return { byId: new Map(listed.map((x) => [x.itemId, x.s] as const)), byName: null };
+      if (listed.length) {
+        // 조회할 때의 문서 표시(판정이 그대로면 앞 기준) — 그 뒤 로컬로 바뀐 행은 판정 대신 문서 표시를 쓴다(TPG6F08-05)
+        const byId = new Map(listed.map((x) => [x.itemId, x.s] as const));
+        const sAt = judgeBase(byId, at, baseRef.current);
+        baseRef.current = { byId, sAt };
+        return { byId, sAt, byName: null };
+      }
       const byName = new Map<string, string>();
       for (let i = 0; i < unmarked.length && i < JUDGE_NAMES_MAX * 40; i += JUDGE_NAMES_MAX) {
         const j = await judgeNames(p.api, p.areaId!, p.ver!, unmarked.slice(i, i + JUDGE_NAMES_MAX).map((name) => ({ name })), signal);
         if (!j.ok) break;
         for (const x of j.data.items) byName.set(x.name, JUDGE_TO_S[x.st] ?? x.st);
       }
-      return { byId: null, byName };
+      return { byId: null, sAt: null, byName };
     },
   });
   const judge: StdOf | undefined = useMemo(() => {
     const d = jq.data;
     if (!d) return undefined;
-    if (d.byId) return d.byId;
+    if (d.byId) return freshJudge(d.byId, d.sAt, items);
     const m = new Map<string, string>();
     for (const e of items.entities) for (const a of e.attrs) if (!a.s && d.byName?.has(a.name)) m.set(a.id, d.byName.get(a.name)!);
     return m;

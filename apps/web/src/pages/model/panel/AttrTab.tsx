@@ -12,7 +12,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { canUser } from '@neodb/rules';
-import type { AttrSnap, EntitySnap, LiveItems } from '@neodb/model-doc';
+import { liveItems, type AttrSnap, type EntitySnap, type LiveItems } from '@neodb/model-doc';
 import type { SystemTypeMap } from '@neodb/api-client';
 import { STD_JUDGE_LABEL, STD_REASON_LABEL } from '@neodb/domain';
 import { useApi, useToday } from '../../../context';
@@ -44,24 +44,43 @@ export function domLock(a: AttrSnap, isFk: boolean, s: string | undefined): stri
   return null;
 }
 
-/** 이 PK를 받은 자식 FK(식별 관계로 이어진 손자까지 — 목업 pkReach) */
+/** 이 PK를 받은 자식 FK(식별 관계로 이어진 손자까지 — 목업 pkReach 821 ~ 824). 참조 사본 자식은 건너뛴다(고치면 collab이 ref-modified로 거부 — TPG6F08-03) */
 export function pkReach(items: LiveItems, eid: string, aid: string): Array<{ eid: string; aid: string }> {
   const out: Array<{ eid: string; aid: string }> = [];
   const seen = new Set<string>();
   const walk = (pe: string, pa: string) => {
     for (const r of items.relations) {
       if (r.from !== pe || r.kind === 'mn') continue;
+      const ce = items.entities.find((x) => x.id === r.to);
+      if (!ce || ce.ref) continue;
       for (const f of r.fk) {
         if (f.parent !== pa || seen.has(`${r.to}:${f.child}`)) continue;
         seen.add(`${r.to}:${f.child}`);
         out.push({ eid: r.to, aid: f.child });
-        const c = items.entities.find((x) => x.id === r.to)?.attrs.find((x) => x.id === f.child);
-        if (c?.pk) walk(r.to, f.child);
+        const c = ce.attrs.find((x) => x.id === f.child);
+        if (c?.pk && r.from !== r.to) walk(r.to, f.child);
       }
     }
   };
   walk(eid, aid);
   return out;
+}
+
+/** PK가 자식 FK에 물려주는 칸(목업 commitAttr 1695 ~ 1696 · agEdit 1078) */
+export type PkInherit = Pick<AttrSnap, 'phys' | 'type' | 'len' | 'scale' | 'dom'>;
+const PK_INHERIT = ['phys', 'type', 'len', 'scale', 'dom'] as const;
+/**
+ * PK 칸이 old → next로 바뀔 때 자식 FK에 보낼 쓰기 — 상속 칸 전체를 비교하고 지움(null)도 그대로 보낸다(TPG6F08-02).
+ * 물리명은 자식이 부모 물리명(또는 ORG_)을 따르던 경우만 새 이름으로. 상속 칸이 하나도 안 바뀌면 null.
+ * 부모 쓰기와 같은 setAttrs 목록에 넣어 한 편집(실행 취소 한 단위)으로 쓴다(TPG6F08-01).
+ */
+export function pkFollow(items: LiveItems, eid: string, aid: string, old: PkInherit, next: PkInherit): Array<{ eid: string; aid: string; patch: ed.AttrPatch }> | null {
+  if (PK_INHERIT.every((k) => (old[k] ?? null) === (next[k] ?? null))) return null;
+  return pkReach(items, eid, aid).map((k) => {
+    const c = items.entities.find((x) => x.id === k.eid)?.attrs.find((x) => x.id === k.aid);
+    const phys = !c || c.phys === old.phys ? next.phys : c.phys === `ORG_${old.phys}` ? `ORG_${next.phys}` : c.phys;
+    return { eid: k.eid, aid: k.aid, patch: { phys, type: next.type ?? null, len: next.len ?? null, scale: next.scale ?? null, dom: next.dom ?? null } as ed.AttrPatch };
+  });
 }
 
 /** 표준 상태 문장(목업 agDetail 1038) */
@@ -191,6 +210,8 @@ export function AttrTab({ ctx, entity: e }: { ctx: ModelCtx; entity: EntitySnap 
     if (!guard() || name === (a.dom ?? '')) return;
     const why = domLock(a, fk.has(a.id), stOf(a));
     if (why) return ctx.actions.toast(why, 'info');
+    // 조회 전 지문 — 응답을 기다리는 사이 이 속성이 바뀌면 쓰지 않는다(TPG6F08-04)
+    const stamp = ed.attrStamp(ctx.doc, e.id, a.id);
     let f: { type: string | null; len: number | null; scale: number | null } | null = null;
     if (name) {
       const d = doms.find((x) => x.name === name);
@@ -200,10 +221,19 @@ export function AttrTab({ ctx, entity: e }: { ctx: ModelCtx; entity: EntitySnap 
       f = { type: logicalOf(dd.dataType), len: dd.length, scale: dd.scale };
       if (!guard()) return;
     }
-    const patch: ed.AttrPatch = f ? { dom: name, type: f.type ?? a.type ?? '', len: f.len, scale: f.scale } : { dom: null as unknown as string };
+    // 응답 뒤 최신 문서 기준 — 대상 속성 · 편집 가능 상태(FK · 표준 잠금) · 자식 FK 전파 대상을 다시 계산(TPG6F08-04)
+    if (ed.attrStamp(ctx.doc, e.id, a.id) !== stamp) return ctx.actions.toast(`그 사이 ‘${a.name}’ 속성이 바뀌어 도메인을 바꾸지 않았습니다 — 다시 고르세요`, 'info');
+    const items = liveItems(ctx.doc);
+    const cur = items.entities.find((x) => x.id === e.id)?.attrs.find((x) => x.id === a.id);
+    if (!cur) return;
+    const isFk = items.relations.some((r) => r.to === e.id && r.fk.some((p) => p.child === a.id));
+    const why2 = domLock(cur, isFk, jm.get(a.id)?.s ?? cur.s);
+    if (why2) return ctx.actions.toast(why2, 'info');
+    const patch: ed.AttrPatch = f ? { dom: name, type: f.type ?? cur.type ?? '', len: f.len, scale: f.scale } : { dom: null as unknown as string };
     if (f && !f.type) delete patch.type;
-    const kids = a.pk ? pkReach(ctx.items, e.id, a.id) : [];
-    ed.setAttrs(ctx.doc, [{ eid: e.id, aid: a.id, patch }, ...kids.map((k) => ({ eid: k.eid, aid: k.aid, patch }))]);
+    const next: PkInherit = { ...cur, ...patch, dom: f ? name : null };
+    const kids = cur.pk ? (pkFollow(items, e.id, a.id, cur, next) ?? []) : [];
+    ed.setAttrs(ctx.doc, [{ eid: e.id, aid: a.id, patch }, ...kids]);
     ctx.actions.edited(`‘${a.name}’ 도메인을 ${name || '(없음)'}(으)로 바꿨습니다${f?.type ? ` · 타입 ${f.type}` : ''}${kids.length ? ` · 자식 FK ${kids.length}개도 같이` : ''}`);
   };
   const onRowKey = (ev: KeyboardEvent<HTMLTableRowElement>, a: AttrSnap, i: number) => {

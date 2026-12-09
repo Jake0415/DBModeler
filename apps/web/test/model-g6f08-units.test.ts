@@ -3,9 +3,9 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { addAttr, addEntity, addRelation, fromSnapshot, liveItems, setAttrStd, setEntityKeys, setEntityStd, transactAtomic, type LiveItems } from '@neodb/model-doc';
-import { gridPass, gridRows, replacePlan, bulkPlan, applySig, stdOf, NA_WHY } from '../src/pages/model/grid/gridModel';
+import { gridPass, gridRows, replacePlan, bulkPlan, applySig, stdOf, freshJudge, judgeBase, NA_WHY } from '../src/pages/model/grid/gridModel';
 import { CLS_WORD, badCount, entityCls } from '../src/pages/model/panel/entityCls';
-import { DOM_LOCK_FK, DOM_LOCK_STD, domLock, pkReach, stdSentence } from '../src/pages/model/panel/AttrTab';
+import { DOM_LOCK_FK, DOM_LOCK_STD, domLock, pkFollow, pkReach, stdSentence } from '../src/pages/model/panel/AttrTab';
 import { nextIxName } from '../src/pages/model/panel/ConstraintTab';
 import { dictHit, termDraft, basketRowOf } from '../src/pages/model/dict/dictModel';
 import { logicalOf } from '../src/pages/model/dictPort';
@@ -88,6 +88,48 @@ describe('속성 표 · 상세(BH-model-262 · 263 · 276 · 167)', () => {
     const d = model();
     transactAtomic(d, (w) => ((w.getMap('entities').get('e-o') as Y.Map<unknown>).get('attrs') as Y.Map<Y.Map<unknown>>).get('a-5')!.set('pk', true));
     expect(pkReach(liveItems(d), 'e-c', 'a-1')).toEqual([{ eid: 'e-o', aid: 'a-5' }, { eid: 'e-d', aid: 'a-7' }]);
+  });
+  it('[TPG6F08-03][BH-model-262] 참조 사본 자식은 PK 전파 · 재귀 대상이 아니다(목업 pkReach 821 ~ 824)', () => {
+    const d = model();
+    transactAtomic(d, (w) => {
+      addEntity(w, { id: 'e-r', name: '공통코드', phys: 'CMN', ref: { area: 'ar', id: 'x', ver: 1 }, attrs: [A('a-r1', '고객번호', { pk: true, nn: true })] });
+      addRelation(w, { id: 'r-3', from: 'e-c', to: 'e-r', kind: 'id', name: '', card: '0n', opt: 'must', onDelete: 'none', fk: [{ child: 'a-r1', parent: 'a-1' }] });
+    });
+    const items = liveItems(d);
+    expect(pkReach(items, 'e-c', 'a-1')).toEqual([{ eid: 'e-o', aid: 'a-5' }]);
+    const old = items.entities[0]!.attrs[0]!;
+    expect(pkFollow(items, 'e-c', 'a-1', old, { ...old, dom: '번호V20' })!.map((x) => x.eid)).toEqual(['e-o']);
+  });
+  it('[TPG6F08-02][BH-model-167] PK 상속 칸 전체 비교 — 소수점만 · 도메인만 · 도메인 지움(null)도 자식 FK에 간다', () => {
+    const items = liveItems(model());
+    const old = { ...items.entities[0]!.attrs[0]!, dom: '번호V10' };
+    expect(pkFollow(items, 'e-c', 'a-1', old, { ...old })).toBeNull();
+    expect(pkFollow(items, 'e-c', 'a-1', old, { ...old, scale: 2 })).toEqual([{ eid: 'e-o', aid: 'a-5', patch: { phys: '고객번호', type: 'V', len: 10, scale: 2, dom: '번호V10' } }]);
+    expect(pkFollow(items, 'e-c', 'a-1', old, { ...old, dom: '번호V20' })![0]!.patch.dom).toBe('번호V20');
+    expect(pkFollow(items, 'e-c', 'a-1', old, { ...old, dom: null, type: null, len: null })![0]!.patch).toMatchObject({ dom: null, type: null, len: null });
+    // 물리명 — 자식이 부모 물리명(또는 ORG_)을 따르던 경우만 새 이름으로
+    expect(pkFollow(items, 'e-c', 'a-1', old, { ...old, phys: 'CUST_NO' })![0]!.patch.phys).toBe('CUST_NO');
+    expect(pkFollow(items, 'e-c', 'a-1', { ...old, phys: 'X' }, { ...old, phys: 'CUST_NO' })![0]!.patch.phys).toBe('고객번호');
+  });
+  it('[TPG6F08-05][BH-model-372][BH-model-382] 서버 판정은 조회 때 문서 표시와 같을 때만 — 로컬로 바뀐 행은 문서 표시 우선', () => {
+    const items = liveItems(model());
+    const judge = new Map([['a-2', 'comb'], ['a-4', 'comb']]);
+    const sAt = new Map(items.entities.flatMap((e) => e.attrs.map((a) => [a.id, a.s] as const)));
+    expect(freshJudge(judge, sAt, items)).toEqual(judge);
+    const d = model();
+    transactAtomic(d, (w) => setAttrStd(w, 'e-c', 'a-2', { s: 'na', naReason: '메모' }));
+    const now = liveItems(d);
+    const fj = freshJudge(judge, sAt, now);
+    expect([...fj]).toEqual([['a-4', 'comb']]);
+    expect(gridRows(now, { filter: 'na', find: '', layout: 'L', judge: fj }).map((r) => r.a.id)).toEqual(['a-2', 'a-3']);
+    expect(stdOf(now.entities[0]!.attrs[1]!, fj)).toBe('na');
+    // 다시 조회해도 판정 값이 같으면(아직 갱신 안 됨) 앞 기준을 이어 문서 표시가 이긴다 · 판정이 바뀌면 지금 표시가 기준
+    const base = judgeBase(judge, now, { byId: judge, sAt });
+    expect(base.get('a-2')).toBe('unreg');
+    expect(freshJudge(judge, base, now).has('a-2')).toBe(false);
+    const renewed = new Map([['a-2', 'na'], ['a-4', 'comb']]);
+    expect(judgeBase(renewed, now, { byId: judge, sAt }).get('a-2')).toBe('na');
+    expect(judgeBase(judge, now, null).get('a-2')).toBe('na');
   });
   it('[BH-model-276] 표준 상태 문장(목업 agDetail 1038)', () => {
     const a = liveItems(model()).entities[0]!.attrs[2]!;
@@ -173,6 +215,33 @@ describe('화면 값(docView) — model-doc 선택 칸(G6F08 근본 원인)', ()
     expect(e0.ix).toEqual([{ n: 'X_IX90', c: [e0.attrs[0]!.id] }]);
     expect(e0.attrs[0]).toMatchObject({ s: 'comb', cand: true, defaultValue: "'N'" });
     expect(got.entities.find((x) => x.id === 'e-r')!.ref).toEqual({ area: 'ar', id: 'x', ver: 3 });
+    v.destroy();
+  });
+  it('[TPG6F08-06][BH-model-251] term · uks · xDiff — 뷰 만들기 전 값 · 만든 뒤 바꾼 값 모두 liveItems와 같게', () => {
+    const d = fromSnapshot(sampleSnapshot());
+    const ent0 = liveItems(d).entities[0]!;
+    const [a0, a1] = [ent0.attrs[0]!, ent0.attrs[1]!];
+    const xd = (w: Y.Doc, x: { n: string[]; d: string[] }) => (w.getMap('entities').get(ent0.id) as Y.Map<unknown>).set('xDiff', x);
+    transactAtomic(d, (w) => {
+      setAttrStd(w, ent0.id, a0.id, { s: 'ok', term: 'T-1' });
+      setEntityStd(w, ent0.id, { term: 'ET-1' });
+      setEntityKeys(w, ent0.id, { uks: [[a1.id]] });
+      xd(w, { n: ['고객'], d: ['CUST'] });
+    });
+    const v = createDocView(d);
+    const e0 = () => v.get().entities.find((x) => x.id === ent0.id)!;
+    expect(v.get().entities).toEqual(liveItems(d).entities);
+    expect(e0()).toMatchObject({ term: 'ET-1', uks: [[a1.id]], xDiff: { n: ['고객'], d: ['CUST'] } });
+    expect(e0().attrs[0]!.term).toBe('T-1');
+    transactAtomic(d, (w) => {
+      setAttrStd(w, ent0.id, a0.id, { term: 'T-2' });
+      setEntityStd(w, ent0.id, { term: 'ET-2' });
+      setEntityKeys(w, ent0.id, { uks: [[a0.id, a1.id]] });
+      xd(w, { n: ['회원'], d: [] });
+    });
+    expect(v.get().entities).toEqual(liveItems(d).entities);
+    expect(e0()).toMatchObject({ term: 'ET-2', uks: [[a0.id, a1.id]], xDiff: { n: ['회원'], d: [] } });
+    expect(e0().attrs[0]!.term).toBe('T-2');
     v.destroy();
   });
 });

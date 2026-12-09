@@ -14,6 +14,31 @@ export type GridFilter = 'all' | 'bad' | 'sec' | 'na';
 export type StdOf = ReadonlyMap<string, string>;
 /** 행의 표준 상태 — 서버 판정 우선, 없으면 문서 표시 */
 export const stdOf = (a: AttrSnap, judge?: StdOf): string | undefined => judge?.get(a.id) ?? a.s;
+/**
+ * 아직 유효한 서버 판정만 — 판정을 받을 때의 문서 표시(sAt)와 지금 표시가 다르면(로컬 일괄 비대상 등) 판정이 갱신될 때까지 문서 표시를 쓴다(TPG6F08-05).
+ * 상태 열과 거르기가 같은 값을 보도록 둘 다 이 결과를 쓴다.
+ */
+export function freshJudge(judge: StdOf, sAt: ReadonlyMap<string, string | undefined>, items: LiveItems): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const e of items.entities) for (const a of e.attrs) {
+    const j = judge.get(a.id);
+    if (j !== undefined && sAt.get(a.id) === a.s) out.set(a.id, j);
+  }
+  return out;
+}
+/**
+ * 판정을 받을 때의 문서 표시(freshJudge의 sAt) — 다시 받은 판정 값이 앞 조회와 같으면(아직 갱신 안 됨) 앞 기준을 잇는다.
+ * 로컬 표시가 바뀌어 다시 조회해도 서버가 아직 옛 판정을 주면 문서 표시가 이긴다(TPG6F08-05).
+ */
+export function judgeBase(byId: StdOf, items: LiveItems, prev?: { byId: StdOf; sAt: ReadonlyMap<string, string | undefined> } | null): Map<string, string | undefined> {
+  const out = new Map<string, string | undefined>();
+  for (const e of items.entities)
+    for (const a of e.attrs) {
+      const keep = prev && prev.sAt.has(a.id) && prev.byId.has(a.id) && prev.byId.get(a.id) === byId.get(a.id);
+      out.set(a.id, keep ? prev.sAt.get(a.id) : a.s);
+    }
+  return out;
+}
 /** 거르기 통과(목업 gpass 1542) */
 export function gridPass(a: AttrSnap, filter: GridFilter, judge?: StdOf): boolean {
   const s = stdOf(a, judge);

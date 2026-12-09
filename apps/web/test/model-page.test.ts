@@ -69,6 +69,8 @@ const ENT_TERMS: DictSearchItem[] = [
 ];
 const DOMAIN_OF: Record<string, string> = { t1: 'd-code2', t2: 'd-name100', t4: 'd-code2' };
 const DOMAINS: Record<string, { dataType: string; length: number | null; scale: number | null }> = { 'd-code2': { dataType: 'C', length: 2, scale: null }, 'd-name100': { dataType: 'V', length: 100, scale: null } };
+/** 속성 탭 도메인 목록(kind=domain 검색 — TPG6F08-04) */
+const DOM_ITEMS: DictSearchItem[] = [{ id: 'd-name100', name: '명V100', abbr: '', description: '', domainName: null, kind: 'domain', src: 'org', status: 'active', ver: 1 }];
 async function open(path: string, who = 'tmod', o: OpenOpts = {}) {
   const mp = useMemoryPort({ seed: sampleSnapshot(), ...o.port });
   restores.push(mp.restore);
@@ -80,6 +82,7 @@ async function open(path: string, who = 'tmod', o: OpenOpts = {}) {
     if (u.pathname === '/api/v1/dictionary/search') {
       const q = u.searchParams.get('q') ?? '';
       const kind = u.searchParams.get('kind');
+      if (kind === 'domain') return { status: 200, body: { items: DOM_ITEMS, mode: 'all', nextCursor: null, total: DOM_ITEMS.length } };
       if (kind === 'entity-term' && o.entityGate) await o.entityGate;
       if (kind === 'entity-term') await o.entityDelay?.(q);
       else await o.termDelay?.(q);
@@ -1512,6 +1515,55 @@ describe('G6F08 — 속성 이름을 용어로(FK · PK)', () => {
     fireEvent.keyDown(inp, { key: 'Enter' });
     await waitFor(() => expect(liveItems(docOf(control)).entities.find((e) => e.id === 'e-ord')!.attrs.find((a) => a.id === 'a-ocno')).toMatchObject({ name: '고객등급', phys: 'CUST_GRD', type: before.type, len: before.len, dom: before.dom }));
     await waitFor(() => expect(toasts().join('|')).toContain('· FK라 타입·도메인은 부모를 따릅니다'));
+  });
+});
+
+describe('G6F08 수정 1 — PK 전파 한 단위 · 조회 뒤 최신 문서', () => {
+  const gate = () => {
+    let release!: () => void;
+    const p = new Promise<void>((r) => (release = r));
+    return { p, release };
+  };
+  const at = (c: Parameters<typeof docOf>[0], eid: string, aid: string) => liveItems(docOf(c)).entities.find((e) => e.id === eid)!.attrs.find((a) => a.id === aid)!;
+  it('[TPG6F08-01][BH-model-167] PK 용어 변경 + 자식 FK 전파 = 한 편집 — 실행 취소 한 번에 부모 · 자식 둘 다 돌아감', async () => {
+    const { control } = await open('/model?area=a1&focus=e-cust&attr=1');
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: '이름' }));
+    const inp = screen.getByRole('combobox', { name: '속성 이름' });
+    fireEvent.change(inp, { target: { value: '고객등급' } });
+    await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain('CUST_GRD'));
+    fireEvent.keyDown(inp, { key: 'Enter' });
+    await waitFor(() => expect(at(control, 'e-ord', 'a-ocno')).toMatchObject({ phys: 'CUST_GRD', type: 'C', len: 2 }));
+    expect(at(control, 'e-cust', 'a-cno')).toMatchObject({ name: '고객등급', phys: 'CUST_GRD' });
+    key('z', { ctrlKey: true });
+    expect(toasts()).toContain('내 편집 1건을 되돌렸습니다 · 다른 사람의 편집은 그대로입니다');
+    expect(at(control, 'e-cust', 'a-cno')).toMatchObject({ name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10, dom: '번호V10' });
+    expect(at(control, 'e-ord', 'a-ocno')).toMatchObject({ phys: 'CUST_NO', type: 'V', len: 10, dom: '번호V10' });
+  });
+  it('[TPG6F08-04][BH-model-262] 도메인 조회 중 FK 짝이 풀리면 그 자식에는 쓰지 않는다(응답 뒤 최신 문서 기준)', async () => {
+    const slow = gate();
+    const { control } = await open('/model?area=a1&focus=e-cust&attr=1', 'tmod', { domainDelay: (id) => (id === 'd-name100' ? slow.p : undefined) });
+    await ready();
+    const s = (await waitFor(() => $('#ag-dom'))) as HTMLSelectElement;
+    await waitFor(() => expect([...s.options].map((o) => o.value)).toContain('명V100'));
+    fireEvent.change(s, { target: { value: '명V100' } });
+    act(() => control.remote((d) => ((d.getMap('relations').get('r-co') as import('yjs').Map<unknown>).get('fk') as import('yjs').Map<string>).delete('a-ocno')));
+    await act(async () => slow.release());
+    await waitFor(() => expect(at(control, 'e-cust', 'a-cno')).toMatchObject({ dom: '명V100', type: 'V', len: 100 }));
+    expect(at(control, 'e-ord', 'a-ocno')).toMatchObject({ dom: '번호V10', type: 'V', len: 10 });
+  });
+  it('[TPG6F08-04] 도메인 조회 중 그 속성이 다른 편집으로 바뀌면 쓰지 않고 안내', async () => {
+    const slow = gate();
+    const { control } = await open('/model?area=a1&focus=e-cust&attr=1', 'tmod', { domainDelay: (id) => (id === 'd-name100' ? slow.p : undefined) });
+    await ready();
+    const s = (await waitFor(() => $('#ag-dom'))) as HTMLSelectElement;
+    await waitFor(() => expect([...s.options].map((o) => o.value)).toContain('명V100'));
+    fireEvent.change(s, { target: { value: '명V100' } });
+    act(() => control.remote((d) => (((d.getMap('entities').get('e-cust') as import('yjs').Map<unknown>).get('attrs') as import('yjs').Map<import('yjs').Map<unknown>>).get('a-cno')!.set('len', 12))));
+    await act(async () => slow.release());
+    await waitFor(() => expect(toasts()).toContain('그 사이 ‘고객번호’ 속성이 바뀌어 도메인을 바꾸지 않았습니다 — 다시 고르세요'));
+    expect(at(control, 'e-cust', 'a-cno')).toMatchObject({ dom: '번호V10', len: 12 });
+    expect(at(control, 'e-ord', 'a-ocno')).toMatchObject({ dom: '번호V10', len: 10 });
   });
 });
 

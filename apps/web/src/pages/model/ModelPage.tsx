@@ -73,7 +73,7 @@ import { useModelG, useViewState } from './views/useModelG';
 import { itemsInView } from './views/viewModel';
 import { liveItems } from '@neodb/model-doc';
 import { openDictTab } from '../../shell/treeCmdBus';
-import { pkReach } from './panel/AttrTab';
+import { pkFollow } from './panel/AttrTab';
 import { attachKeep, type Keeper } from './recover/keep';
 import { LeaveGuard } from './recover/leave';
 import { useRecoverBand } from './recover/RecoverBand';
@@ -972,30 +972,25 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
           const dtv = dt === 'clear' ? { type: null, len: null, scale: null } : d ? { type: d.type, len: d.len, scale: d.scale } : {};
           // G6F08(목업 commitAttr 1689 ~ 1696): 용어 = 표준 표시 s ok · term, 용어 없는 입력 = 미등록(unreg).
           // FK는 이름 · 물리명만 새 용어 것 — 타입 · 도메인 · 부모 키 짝은 부모를 따른다(166). PK의 물리명 · 타입이 바뀌면 자식 FK도 맞춘다(167)
-          const cur = L().items;
+          // 최신 문서 기준(TPG6F08-04) — 화면 값(L().items)은 그 사이 원격 편집을 아직 못 받았을 수 있다
+          const cur = liveItems(doc);
           const isFk = aid !== null && cur.relations.some((r) => r.to === eid && r.fk.some((f) => f.child === aid));
           const mark: ed.AttrPatch = t ? { s: 'ok', term: t.id } : { s: 'unreg' };
           const typed: ed.AttrPatch = t ? { phys: t.abbr, ...(isFk ? {} : { dom: t.domainName ?? undefined, ...dtv }) } : {};
           const old = aid === null ? null : (cur.entities.find((x) => x.id === eid)?.attrs.find((x) => x.id === aid) ?? null);
-          if (aid === null) ed.addAttribute(doc, eid, { name, phys: '', dom: null, ...typed, ...mark, pk, nn: pk } as Parameters<typeof ed.addAttribute>[2]);
-          else ed.setAttr(doc, eid, aid, { name, ...typed, ...(t || name !== old?.name ? mark : {}) });
           let kids = 0, kidPhys = '';
-          if (old?.pk && aid !== null) {
-            const now = liveItems(doc).entities.find((x) => x.id === eid)?.attrs.find((x) => x.id === aid);
-            if (now && (now.phys !== old.phys || now.type !== old.type || now.len !== old.len)) {
-              const reach = pkReach(cur, eid, aid);
-              const childOf = (id: { eid: string; aid: string }) => cur.entities.find((x) => x.id === id.eid)?.attrs.find((x) => x.id === id.aid);
-              // 자식 FK 수 = 닿은 자식 수(406c 키 동기가 먼저 맞췄으면 바뀐 칸이 없어도 센다)
-              kids = reach.length;
-              ed.setAttrs(
-                doc,
-                reach.map((k) => {
-                  const c = childOf(k);
-                  const phys = c?.phys === old.phys ? now.phys : c?.phys === `ORG_${old.phys}` ? `ORG_${now.phys}` : (c?.phys ?? now.phys);
-                  return { eid: k.eid, aid: k.aid, patch: { phys, type: now.type ?? undefined, len: now.len, scale: now.scale, dom: now.dom ?? undefined } };
-                }),
-              );
-              kidPhys = now.phys;
+          if (aid === null) ed.addAttribute(doc, eid, { name, phys: '', dom: null, ...typed, ...mark, pk, nn: pk } as Parameters<typeof ed.addAttribute>[2]);
+          else {
+            const p: ed.AttrPatch = { name, ...typed, ...(t || name !== old?.name ? mark : {}) };
+            // PK면 상속 칸(물리명 · 타입 · 길이 · 소수점 · 도메인) 전체를 비교해 자식 FK도 — 부모와 한 setAttrs(실행 취소 한 단위 — TPG6F08-01 · 02)
+            const next = old ? { ...old, ...Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) } : null;
+            const follow = old?.pk && next ? pkFollow(cur, eid, aid, old, next) : null;
+            if (!old) ed.setAttr(doc, eid, aid, p);
+            else ed.setAttrs(doc, [{ eid, aid, patch: p }, ...(follow ?? [])]);
+            // 자식 FK 수 = 닿은 자식 수(406c 키 동기가 먼저 맞췄으면 바뀐 칸이 없어도 센다)
+            if (follow?.length) {
+              kids = follow.length;
+              kidPhys = next!.phys;
             }
           }
           if (quiet) return 'written';

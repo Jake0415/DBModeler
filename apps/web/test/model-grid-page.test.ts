@@ -51,7 +51,9 @@ const viewSnap = (): Snapshot =>
     ],
   });
 
-async function open(path: string, who = 'tmod', o: { port?: MemoryPortOptions } = {}) {
+/** std = 서버 표준 판정(std-align) 속성 행 — 없으면 가짜 catalog 기본 응답 */
+type GridOpen = { port?: MemoryPortOptions; std?: Array<{ itemId: string; entityId: string; s: string }> };
+async function open(path: string, who = 'tmod', o: GridOpen = {}) {
   const mp = useMemoryPort({ seed: viewSnap(), ...o.port });
   restores.push(mp.restore);
   const f = fakeCatalog(meOf(who), [ERP, RQ], [A1, R1]);
@@ -69,6 +71,8 @@ async function open(path: string, who = 'tmod', o: { port?: MemoryPortOptions } 
       const items = TERMS.filter((t) => !q || t.name.includes(q) || t.abbr.includes(q.toUpperCase()));
       return { status: 200, body: { items, mode: 'contains', nextCursor: null, total: items.length, totalCapped: false } };
     }
+    if (o.std && /^\/api\/v1\/areas\/[^/]+\/versions\/\d+\/std-align$/.test(u.pathname))
+      return { status: 200, body: { head: { state: 'fresh', basis: null, stale: false }, items: o.std.map((x) => ({ ...x, kind: 'attr', st: x.s, code: 'X', cand: null, gone: false, xt: null })), nextCursor: null } };
     const seg = u.pathname.split('/');
     if (seg.length === 6 && seg[3] === 'dictionary') {
       const id = decodeURIComponent(seg[5]!);
@@ -196,7 +200,7 @@ describe('표 보기 — 열 · 찾기 · 거르기 · 300행', () => {
 
 let lastControl: Parameters<typeof docOf>[0] | null = null;
 const useLastControl = () => lastControl!;
-async function openC(path: string, who = 'tmod', o: { port?: MemoryPortOptions } = {}) {
+async function openC(path: string, who = 'tmod', o: GridOpen = {}) {
   const r = await open(path, who, o);
   lastControl = r.control as never;
   return r;
@@ -245,6 +249,20 @@ describe('바꾸기 · 일괄 편집', () => {
     expect($('.gbulk .gscope')!.textContent).toBe('표시된 선택 5');
     fireEvent.click($('#g-clear')!);
     expect($('.gbulk')).toBeNull();
+  });
+  it('[TPG6F08-05][BH-model-372][BH-model-382] 서버 판정이 있는 행도 일괄 비대상 저장 뒤 표 상태 · [비대상] 거르기에 바로 나온다', async () => {
+    const { control } = await openC('/model?area=a1', 'tmod', { std: [{ itemId: 'a-cnm', entityId: 'e-cust', s: 'comb' }] });
+    fireEvent.click($('#b-grid')!);
+    const dot = () => $('#grid tr[data-a="a-cnm"] .dot-i')?.getAttribute('title');
+    await waitFor(() => expect(dot()).toBe('조합 가능'));
+    fireEvent.click(screen.getByRole('checkbox', { name: '고객.고객명 선택' }));
+    fireEvent.change($('#g-std')!, { target: { value: 'na' } });
+    fireEvent.change($('#g-why')!, { target: { value: '메모' } });
+    fireEvent.click($('#g-apply')!);
+    await waitFor(() => expect(itemsOf(control).entities[0]!.attrs.find((a) => a.id === 'a-cnm')!.s).toBe('na'));
+    await waitFor(() => expect(dot()).toBe('비대상'));
+    fireEvent.click($('[data-gf="na"]')!);
+    expect($$('#grid tbody tr').map((r) => r.getAttribute('data-a'))).toEqual(['a-cnm']);
   });
   it('[BH-model-378][BH-model-383] 도메인 일괄 = 도메인 · 타입 · 길이 한 번에', async () => {
     const { control } = await openC('/model?area=a1');
