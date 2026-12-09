@@ -14,3 +14,8 @@
 - standardize-068(T-DONE 행 ‘용어 적용’): alignChanges가 alignActions에 없는 처리를 not_allowed로 건너뛰어 T-DONE 행의 apply_term이 0건이 된다(std-align.ts 159, 목업 standardize.html 467 ~ 480).
 - 결정: **(A) G6F19가 alignChanges에서 `T-DONE + apply_term`만 허용한다.** 목록 actions는 그대로 둔다. API에서 규칙을 우회하는 처리는 규칙을 둘로 나누므로 쓰지 않는다.
 - 되돌리는 방법: 그 조건 한 줄을 지운다.
+
+## 덧붙임 2(12-09) — packages/domain std-align.ts WRITES
+- G6F19 수정 1의 04(엔터티 T-DONE + apply_term 뒤 신청 연결 해제): 쓰기 필드 표 WRITES의 entity.apply_term이 ['phys', 'term']뿐이어서, doc을 함께 쓰면 collab bulk(apps/collab/src/batch/kinds/bulk.ts 144)가 예외를 던진다.
+- 결정: **(A) WRITES entity.apply_term에 'doc'을 더한다.** collab writeEntity는 wait_term에서 이미 doc을 쓰므로 collab 코드는 바꾸지 않는다.
+- 되돌리는 방법: 그 한 칸과 rules 쪽 doc: null을 지운다.
