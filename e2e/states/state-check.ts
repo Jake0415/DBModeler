@@ -3,11 +3,32 @@ import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import { expect, type Browser, type BrowserContext, type Locator, type Page, type Response, type TestInfo } from '@playwright/test';
 import { TEST_ACCOUNTS, type TestAccount } from '../../packages/domain/src/test-accounts';
-import { test } from '../fixtures/account-auth';
+import { test as authTest } from '../fixtures/account-auth';
 import matrix from '../rbac/perm-matrix.json';
 import { prepareCatalogSnapshot, prepareCatalogSource, type CatalogSetup } from './catalog-setup';
+import { judgeBlocked, judgeCurrentStep, judgePrefix, type ButtonItem } from './judge';
+import { prepareMockData, startMockServers, stopMockServers, type MockIds, type MockServers } from './mock-data';
 
-export { test };
+/** 목업 예시 데이터(T-P2-G6F13) — 처음 쓰는 시험에서 collab · worker를 띄우고 API로 만든 뒤, 작업자 프로세스가 끝날 때 끈다 */
+export type MockData = { get: () => Promise<MockIds> };
+
+export const test = authTest.extend<object, { mockData: MockData }>({
+  mockData: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => {
+      let servers: MockServers | null = null;
+      let ids: Promise<MockIds> | null = null;
+      await use({
+        get: () => (ids ??= (async () => {
+          servers = await startMockServers();
+          return prepareMockData();
+        })()),
+      });
+      await stopMockServers(servers);
+    },
+    { scope: 'worker' },
+  ],
+});
 
 // 공통 로그인 fixture가 비밀번호를 입력하는 과정은 첨부에 담지 않는다.
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
@@ -35,13 +56,55 @@ type State = {
   history?: Check;
   links?: Link[];
   loginReturn?: { screen: string; url: string };
+  /** 준비 데이터 주소 자리(area · doc · snap → MockIds 열쇠). 빈 객체 = 자리 없이 데이터만 */
+  ids?: Partial<Record<Key, string>>;
+  /** 영역 한정 단언: [영역(역할 · 이름, 또는 목업과 같은 id 선택자 '#…'), 그 안에 보일 요소] */
+  scoped?: [container: Container, checks: Check[]][];
+  /** 영역 안 현재 단계(aria-current="step") 항목이 하나이고 그 단계 이름 */
+  currentStep?: [container: Container, label: string];
+  /** 결과 표(열 머리 이름으로 찾음): 보일 행 글 · 모든 행이 맞아야 할 [열 머리(null = 행 전체), 글] */
+  rows?: { table: string; has?: string[]; every?: [column: string | null, text: string]; prefix?: [columns: string[], text: string] };
+  /** 묶음(group) 안에서 눌린(aria-pressed) 버튼: [묶음 이름, 버튼 이름 앞부분] */
+  pressed?: [group: string, name: string][];
+  /** 보이면 안 되는 글 */
+  absent?: string[];
+  /** 쓸 수 없어야 하는 버튼: [이름 앞부분 또는 '#id', 'dim' = 보이고 흐림 | 'hidden-or-dim' = 숨김 또는 흐림] */
+  blocked?: [name: string, rule: 'dim' | 'hidden-or-dim'][];
 };
+
+type Key = 'area' | 'doc' | 'snap';
+type Container = readonly [role: Parameters<Page['getByRole']>[0], name: string] | string;
+
+function region(page: Page, container: Container) {
+  return typeof container === 'string' ? page.locator(container) : page.getByRole(container[0], { name: container[1], exact: true });
+}
+const regionName = (container: Container) => (typeof container === 'string' ? container : container[1]);
+
+/** 준비한 id로 주소 자리를 채운다 — 만들 수 없던 데이터면 그 이유로 실패한다(건너뛰지 않음) */
+export function fillIds(url: string, ids: State['ids'], data: Pick<MockIds, Key | 'problems'>) {
+  const target = new URL(url, 'http://localhost');
+  const values: Partial<Record<Key, string>> = {};
+  for (const [param, key] of Object.entries(ids ?? {}) as [Key, string][]) {
+    const value = (data[param] as Record<string, string | null>)[key];
+    if (!value) throw new Error(`시험 데이터 ${param}:${key} 없음 — ${data.problems[key] ?? '준비 결과에 없음'}`);
+    target.searchParams.set(param, value);
+    values[param] = value;
+  }
+  return { url: `${target.pathname}${target.search}${target.hash}`, values };
+}
+
+/** 단언 글의 {area} · {doc} · {snap} 자리를 준비한 id로 */
+export function fillCheck(check: Check, values: Partial<Record<Key, string>>): Check {
+  const fill = (s: string) => s.replace(/\{(area|doc|snap)\}/g, (all, k: Key) => values[k] ?? all);
+  return typeof check === 'string' ? fill(check) : [check[0], fill(check[1])];
+}
 
 type Fixtures = {
   browser: Browser;
   baseURL?: string;
   page: Page;
   accountAuth: { login: (account: TestAccount) => Promise<Response> };
+  mockData: MockData;
 };
 
 function locate(target: Page | Locator, check: Check) {
@@ -61,6 +124,76 @@ export async function checkCatalogTab(page: Page, tab: string, panel: Check) {
   await expect(visiblePanel).toHaveAttribute('aria-labelledby', (await selected.getAttribute('id'))!);
   await expect(selected).toHaveAttribute('aria-controls', (await visiblePanel.getAttribute('id'))!);
   await expect(locate(visiblePanel, panel), `${tab} 패널의 ${panel}`).toBeVisible();
+}
+
+/** 영역 안 결재선의 현재 단계 — 하나만 있고 단계 이름이 label(TPG6F13-01) */
+export async function checkCurrentStep(page: Page, where: Container, label: string) {
+  const container = region(page, where);
+  await expect(container, `${regionName(where)} 영역`).toBeVisible();
+  // 숨은 항목도 함께 센다 — 숨은 항목 + 맞는 항목 1개로 통과하지 않는다
+  const all = container.locator('[aria-current="step"]');
+  await expect.poll(async () => judgeCurrentStep(await all.evaluateAll((els) => els.map((el) => ({
+    visible: el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden',
+    texts: [el, ...el.querySelectorAll('*')].map((e) => (e.textContent ?? '').trim()),
+  }))), label), `현재 단계 = ${label}`).toBe('');
+}
+
+/** 열 머리로 찾은 결과 표: 보일 행 · 모든 행이 맞아야 할 글(TPG6F13-04) */
+export async function checkRows(page: Page, rows: NonNullable<State['rows']>) {
+  const header = page.getByRole('columnheader', { name: rows.table, exact: true });
+  const table = page.getByRole('table').filter({ has: header }).filter({ visible: true });
+  await expect(table, `‘${rows.table}’ 열이 있는 결과 표`).toHaveCount(1);
+  const body = table.locator('tbody').getByRole('row').filter({ visible: true });
+  for (const text of rows.has ?? []) {
+    await expect.soft(body.filter({ hasText: text }).first(), `결과 표에 ${text}`).toBeVisible();
+  }
+  if (rows.prefix) {
+    const [columns, text] = rows.prefix;
+    const heads = (await table.getByRole('columnheader').allInnerTexts()).map((t) => t.trim());
+    const indexes = columns.map((c) => heads.indexOf(c));
+    expect(indexes, `‘${columns.join(' · ')}’ 열`).not.toContain(-1);
+    await expect.poll(async () => {
+      const cells = await Promise.all((await body.all()).map((row) => row.getByRole('cell').allInnerTexts()));
+      return judgePrefix(cells.map((c) => indexes.map((i) => c[i] ?? '')), text);
+    }, `모든 행의 ${columns.join(' · ')}이 ‘${text}’로 시작`).toBe('');
+  }
+  if (!rows.every) return;
+  const [column, text] = rows.every;
+  await expect(body.first(), '결과 표 행').toBeVisible();
+  let index = -1;
+  if (column !== null) {
+    index = (await table.getByRole('columnheader').allInnerTexts()).findIndex((t) => t.trim() === column);
+    expect(index, `‘${column}’ 열`).toBeGreaterThanOrEqual(0);
+  }
+  const all = await body.all();
+  for (const [i, row] of all.entries()) {
+    if (index < 0) await expect.soft(row, `${i + 1}번째 행에 ${text}`).toContainText(text);
+    else await expect.soft(row.getByRole('cell').nth(index), `${i + 1}번째 행 ${column} = ${text}`).toHaveText(text);
+  }
+}
+
+/** 이름이 name으로 시작하는 버튼을 쓸 수 없음 — dim은 버튼이 보이는지 먼저 본다(0개로 통과하지 않음, TPG6F13-02) */
+export async function checkBlocked(page: Page, name: string, rule: 'dim' | 'hidden-or-dim') {
+  if (name.startsWith('#')) {
+    // 목업 · 구현에 함께 있는 id(예: #confirm-btn)로 찾는다 — 이름이 비슷한 다른 버튼(‘확정 신청 계속’)으로 통과하지 않는다
+    await expect.poll(async () => judgeBlocked(await page.locator(name).evaluateAll((els): ButtonItem[] => els.map((el) => ({
+      visible: el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden',
+      off: (el as HTMLButtonElement).disabled === true || el.getAttribute('aria-disabled') === 'true',
+    }))), rule, name), `${name} 쓸 수 없음(${rule})`).toBe('');
+    return;
+  }
+  // 이름에 name이 들어간 보이는 버튼 중 접근성 이름이 name이거나 ‘name …’(예: ‘확정 신청 (불가: …)’)인 것
+  const matching: Locator[] = [];
+  if (rule === 'dim') await expect(page.getByRole('button', { name }).filter({ visible: true }).first(), `${name} 버튼 표시`).toBeVisible();
+  for (const button of await page.getByRole('button', { name }).filter({ visible: true }).all()) {
+    const accessible = (await button.getAttribute('aria-label')) ?? (await button.innerText());
+    if (accessible.trim() === name || accessible.trim().startsWith(`${name} `)) matching.push(button);
+  }
+  if (rule === 'dim') expect(matching.length, `${name} 버튼 표시`).toBeGreaterThan(0);
+  for (const button of matching) {
+    const off = await button.evaluate((el) => (el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true');
+    expect.soft(off, `${name} 쓸 수 없음(흐림)`).toBe(true);
+  }
 }
 
 export async function checkLinks(page: Page, links: Link[]) {
@@ -160,10 +293,16 @@ export async function screenshotDifference(page: Page, info: TestInfo, name: str
   }
 }
 
-export async function verifyState({ accountAuth, baseURL, browser, page }: Fixtures, info: TestInfo, state: State) {
+export async function verifyState({ accountAuth, baseURL, browser, page, mockData }: Fixtures, info: TestInfo, state: State) {
   const account = TEST_ACCOUNTS.find(({ id }) => id === state.account);
   if (!account) throw new Error(`등록되지 않은 시험 계정: ${state.account}`);
   let url = state.url;
+  let values: Partial<Record<Key, string>> = {};
+  if (state.ids) {
+    // 처음 준비(collab · worker 시작 + 확정 결재 여러 번)는 몇 분 걸릴 수 있다 — 그만큼 이 시험 시간을 늘린다
+    info.setTimeout(info.timeout + 600_000);
+    ({ url, values } = fillIds(url, state.ids, await mockData.get()));
+  }
   if (state.setup) {
     const admin = TEST_ACCOUNTS.find(({ id }) => id === 'tadm')!;
     expect((await accountAuth.login(admin)).status(), '원천 준비 관리자 세션').toBe(200);
@@ -204,8 +343,28 @@ export async function verifyState({ accountAuth, baseURL, browser, page }: Fixtu
       if (state.setup === 'catalog-with-snapshot') await prepareCatalogSnapshot(statePage);
       for (const name of state.entry) await statePage.getByRole('button', { name, exact: true }).click();
       for (const check of state.checks) {
-        await expect.soft(locate(statePage, check).filter({ visible: true }).first(), String(check)).toBeVisible();
+        const filled = fillCheck(check, values);
+        await expect.soft(locate(statePage, filled).filter({ visible: true }).first(), String(filled)).toBeVisible();
       }
+      for (const [where, checks] of state.scoped ?? []) {
+        const name = regionName(where);
+        const container = region(statePage, where);
+        await expect(container, `${name} 영역`).toBeVisible();
+        for (const check of checks) {
+          const filled = fillCheck(check, values);
+          await expect.soft(locate(container, filled).filter({ visible: true }).first(), `${name} 안 ${String(filled)}`).toBeVisible();
+        }
+      }
+      for (const [group, name] of state.pressed ?? []) {
+        const button = statePage.getByRole('group', { name: group, exact: true }).getByRole('button', { name: new RegExp(`^${name}(?:\\s|$)`) });
+        await expect.soft(button, `${group} · ${name} 눌림`).toHaveAttribute('aria-pressed', 'true');
+      }
+      for (const text of state.absent ?? []) {
+        await expect.soft(statePage.getByText(text).filter({ visible: true }), `${text} 없음`).toHaveCount(0);
+      }
+      if (state.currentStep) await checkCurrentStep(statePage, ...state.currentStep);
+      if (state.rows) await checkRows(statePage, state.rows);
+      for (const [name, rule] of state.blocked ?? []) await checkBlocked(statePage, name, rule);
       if (state.tab && state.panel) await checkCatalogTab(statePage, state.tab, state.panel);
       if (state.links) await checkLinks(statePage, state.links);
       if (state.loginReturn) await checkReturnNotice(statePage, state.loginReturn.screen);
