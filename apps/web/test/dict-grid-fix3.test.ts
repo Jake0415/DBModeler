@@ -137,9 +137,10 @@ describe('[TPG6F04-R2-10] 용어 약어 잠금은 값으로 판별한다', () =>
   };
   const AUTO = `CUST${SEP}NO`;
   const term = (key: string, name: string, abbr: string): BasketRow => ({ key, kind: 'term', op: 'add', name, abbr, dom: '번호V20' });
-  it('[TPG6F04-R2-10][BH-dict-grid-021] 불러온 행의 잠금 판별 — 손대지 않으면 그대로, 바뀌면 불러온 약어가 단어 조합이었는지로 한 번 정한다', () => {
+  // 수정 4(조정자 결정): 판별 시점은 ‘행이 처음 바뀔 때’가 아니라 ‘불러온 이름의 단어 조회가 끝났을 때’ — 손대지 않은 행도 판별한다(값은 그대로 — dict-grid-fix4)
+  it('[TPG6F04-R2-10][BH-dict-grid-021] 불러온 행의 잠금 판별 — 불러온 약어가 불러온 이름의 단어 조합이었는지로 한 번 정한다(행이 바뀌었는지와 상관없이)', () => {
     const r = rowFromItem(term('t', '고객번호', AUTO))!;
-    expect(ldStep(r, new Map(), lk, SEP)).toBe('keep');
+    expect(ldStep(r, new Map(), lk, SEP)).toBe('auto');
     r.v.name = '고객';
     expect(ldStep(r, new Map(), lk, SEP)).toBe('auto');
     const own = rowFromItem(term('t', '고객번호', 'MY_OWN'))!;
@@ -147,7 +148,7 @@ describe('[TPG6F04-R2-10] 용어 약어 잠금은 값으로 판별한다', () =>
     expect(ldStep(own, new Map(), lk, SEP)).toBe('lock');
     expect(ldStep({ rid: 'n', v: { name: '고객' } }, new Map(), lk, SEP)).toBe('none');
   });
-  it('[TPG6F04-R2-10][BH-dict-grid-021] 앞 버전 저장본의 잠금(abbrT)은 값으로 다시 판별한다 — 불러올 때와 같은 함수', () => {
+  it('[TPG6F04-R2-10][BH-dict-grid-021] relock은 바구니에서 온 용어 행을 미정(ld)으로 만든다 — 값은 그대로(수정 4부터 바구니에서 새로 불러올 때만 쓴다)', () => {
     const old: GridRow = { rid: 'o', bkey: 't', v: { name: '고객번호', abbr: AUTO }, abbrT: true, an: '고객번호' };
     const sig = rowSig(old);
     const r = relock(old);
@@ -171,14 +172,16 @@ describe('[TPG6F04-R2-10] 용어 약어 잠금은 값으로 판별한다', () =>
     const s: GridState = { ...freshState(), mode: 'basket', tab: 'term', bk: B };
     localStorage.setItem('neodb-grid-tmod', JSON.stringify(s));
   }
-  it('[TPG6F04-R2-10][SC-11][BH-dict-grid-021] 옛 저장본(abbrT true · 약어 = 자동값)을 복원한 뒤 용어명을 고치면 약어가 따라간다 · 직접 넣은 약어는 그대로', async () => {
+  it('[TPG6F04-R2-10][SC-11][BH-dict-grid-021] 저장본의 잠금(abbrT true)은 복원한 뒤에도 그대로 — 용어명을 고쳐도 약어가 바뀌지 않는다(약어 = 자동값이어도 · 직접 넣은 약어도)', async () => {
     oldStore([term('t1', '고객번호', 'CUST_NO'), term('t2', '번호고객', 'MY_OWN')]);
     open('/dict-grid');
     await screen.findByText('바구니 2건을 표로 열었습니다');
     await waitFor(() => expect($$('#gb .anl').length).toBe(2));
     expect([cell('영문약어명').value, cell('영문약어명', 2).value]).toEqual(['CUST_NO', 'MY_OWN']);
+    // 수정 4(조정자 결정 — 앞 버전 저장본 호환 R2-10 ①은 뺌): 저장본의 abbrT를 그대로 믿는다 — 다시 판별하지 않으므로 잠긴 채 그대로다(R3-02)
     type('용어명', '고객');
-    await waitFor(() => expect(cell('영문약어명').value).toBe('CUST'));
+    await tick(500);
+    expect(cell('영문약어명').value).toBe('CUST_NO');
     type('용어명', '번호', 2);
     await waitFor(() => expect($$('#gb .anl .wchip').map((x) => x.textContent)).toEqual(['고객CUST', '번호NO']));
     await tick(50);

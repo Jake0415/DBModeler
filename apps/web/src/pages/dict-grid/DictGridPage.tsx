@@ -66,7 +66,7 @@ import {
   pastedValue,
   reflectBasket,
   ldStep,
-  relock,
+  fragsOf,
   resolveOpt,
   whyNot,
   stateOf,
@@ -123,8 +123,7 @@ function loadState(uid: string): GridState {
       s.edit = o.edit ?? [];
       // 행 서명이 없는 옛 바구니 표 저장본은 쓰지 않는다 — 바구니에서 새로 읽는다(R1-03)
       if (!usableBk(s.bk)) s.bk = null;
-      // 앞 버전이 남긴 바구니 용어의 약어 잠금(abbrT)은 값으로 다시 판별한다 — 불러올 때와 같은 함수(R2-10)
-      if (s.bk) s.bk.rows = { ...emptyRows(), ...s.bk.rows, term: (s.bk.rows.term ?? []).map(relock) };
+      // 바구니 용어의 약어 잠금은 여기서 다시 판별하지 않는다 — 저장본의 abbrT(직접 입력해 잠금) · ld(미정)를 그대로 믿는다(R3-02)
       if (!KINDS.includes(s.tab)) s.tab = 'word';
       return s;
     }
@@ -269,6 +268,8 @@ function DictGridInner() {
   const [domains, setDomains] = useState<string[]>([]);
   const [domUse, setDomUse] = useState<Map<string, number>>(new Map());
   const asked = useRef(new Set<string>());
+  /** 성공으로 끝난 단어 검색어 — 불러온 용어 행의 약어 잠금은 불러온 이름의 검색어가 모두 여기 들어온 뒤에 판별한다(R3-01) */
+  const [looked, setLooked] = useState<ReadonlySet<string>>(new Set());
   const search = async (query: { q?: string; kind?: DictKind | 'all'; src?: 'all' | 'org'; limit?: number }): Promise<{ items: DictSearchItem[]; total: number } | null> => {
     const r = await api.call('dictionarySearchItems', { query: { limit: 200, src: 'all', ...query } });
     return r.ok ? { items: r.data.items, total: r.data.total } : null;
@@ -296,9 +297,11 @@ function DictGridInner() {
     const lastIds: Array<[string, string]> = [];
     for (const k of ['term', 'entity-term'] as const)
       for (const r of D.rows[k]) {
+        // 불러온 이름(ld)의 단어도 찾는다 — 사용자가 이름을 먼저 바꿔도 불러온 약어를 그 이름으로 판별한다(R3-01)
+        if (r.ld) fragsOf(decomp(r.ld.name, bw, lk)).forEach((s) => want.add(s));
         if (!r.an || r.sent) continue;
         const parts = decomp(headOf(k, r.an, POL), bw, lk);
-        for (const p of parts) if (p.unknown) for (let i = 0; i < p.w.length; i++) [p.w.slice(i, i + 2), p.w.slice(i, i + 1)].forEach((s) => s && want.add(s));
+        fragsOf(parts).forEach((s) => want.add(s));
         const last = parts[parts.length - 1];
         const id = last && !last.unknown && !last.nw ? words.get(last.w)?.id : undefined;
         if (id && !wordCls.has(last!.w)) lastIds.push([last!.w, id]);
@@ -306,14 +309,19 @@ function DictGridInner() {
     const todo = [...want].filter((s) => !asked.current.has(`w:${s}`));
     todo.forEach((s) => asked.current.add(`w:${s}`));
     if (todo.length)
-      void Promise.all(todo.map((s) => search({ q: s, kind: 'word' }).then((r) => (r ? r.items.filter((x) => x.kind === 'word' && x.name.startsWith(s)) : [])))).then((LL) => {
-        const add = LL.flat();
+      void Promise.all(todo.map((s) => search({ q: s, kind: 'word' }).then((r) => ({ s, items: r ? r.items.filter((x) => x.kind === 'word' && x.name.startsWith(s)) : null })))).then((LL) => {
+        // 실패한 검색어는 ‘찾은 것’으로 치지 않는다 — 다음에(표 · 사전 지식이 바뀔 때) 다시 찾는다. 그때까지 그 이름의 약어 잠금은 미정(R3-01)
+        for (const x of LL) if (!x.items) asked.current.delete(`w:${x.s}`);
+        const ok = LL.filter((x) => x.items);
+        const add = ok.flatMap((x) => x.items ?? []);
         if (add.length)
           setWords((cur) => {
             const n = new Map(cur);
             for (const x of add) if (!n.has(x.name)) n.set(x.name, { abbr: x.abbr, ok: x.ver > 0, id: x.id });
             return n;
           });
+        // 찾은 단어(위)와 같은 묶음으로 반영된다 — 판별은 그 단어를 아는 화면에서 한다
+        if (ok.length) setLooked((cur) => new Set([...cur, ...ok.map((x) => x.s)]));
       });
     const ids = lastIds.filter(([w]) => !asked.current.has(`d:${w}`));
     ids.forEach(([w]) => asked.current.add(`d:${w}`));
@@ -342,12 +350,12 @@ function DictGridInner() {
     const upd = D.rows.term.map((r) => {
       const nm = t(r.v.name);
       let abbr = r.v.abbr ?? '';
-      const a = autoAbbr(r, bw, lk, POL.naming.sep);
+      const a = autoAbbr(r, bw, lk, POL.naming.sep, looked);
       if (a !== null) abbr = a;
-      // 불러온 행이 처음 바뀌면 잠금을 한 번 정한다(R2-10) — 그 뒤로는 새로 쓴 행과 같다
-      const step = ldStep(r, bw, lk, POL.naming.sep);
+      // 불러온 행: 불러온 이름의 단어 조회가 성공으로 끝났을 때 잠금을 한 번 정한다(R3-01) — 그 전(wait)에는 미정으로 두고, 그 뒤로는 새로 쓴 행과 같다
+      const step = ldStep(r, bw, lk, POL.naming.sep, looked);
       const dsug = !t(r.v.dom) && nm && r.an === nm && !r.sent ? sugDom(nm, D.rows, lk) : '';
-      return abbr !== (r.v.abbr ?? '') || dsug !== (r.dsug ?? '') || step === 'auto' || step === 'lock' ? { rid: r.rid, abbr, dsug, step } : null;
+      return abbr !== (r.v.abbr ?? '') || dsug !== (r.dsug ?? '') || step === 'auto' || step === 'lock' ? { rid: r.rid, abbr, dsug, step, prev: r.v.abbr ?? '' } : null;
     });
     if (upd.some(Boolean))
       sysMutate((s) => {
@@ -356,14 +364,17 @@ function DictGridInner() {
           if (!u) continue;
           const r = R.term.find((x) => x.rid === u.rid);
           if (r) {
-            r.v.abbr = u.abbr;
             r.dsug = u.dsug;
-            if (u.step === 'auto' || u.step === 'lock') delete r.ld;
+            // 계산한 뒤 사용자가 약어 칸을 직접 고쳤으면(값이 달라졌거나 · 잠겼거나 · 미정이 풀렸으면) 덮지 않는다 — 직접 입력이 우선(규칙 3)
+            const judged = u.step === 'auto' || u.step === 'lock';
+            if ((r.v.abbr ?? '') !== u.prev || r.abbrT || (judged && !r.ld)) continue;
+            r.v.abbr = u.abbr;
+            if (judged) delete r.ld;
             if (u.step === 'lock') r.abbrT = true;
           }
         }
       });
-  }, [D.rows, lk]);
+  }, [D.rows, lk, looked]);
 
   /* ---- 서버 규칙 판정(표의 모든 행 한 요청 — batch) ---- */
   const [srv, setSrv] = useState<Map<string, SrvRes>>(new Map());
@@ -950,7 +961,8 @@ function DictGridInner() {
     }
     const g = r as GridRow;
     if (act === 'dup') {
-      editRows((L) => L.splice(i + 1, 0, { rid: blankRow(k).rid, v: { ...g.v }, ...(g.an ? { an: g.an } : {}), ...(g.abbrT ? { abbrT: g.abbrT } : {}) }));
+      // 약어 잠금 상태도 같이 옮긴다 — 잠금(abbrT) · 미정(ld). 미정을 빼면 복제한 행의 불러온 약어가 판별 없이 자동값으로 덮인다
+      editRows((L) => L.splice(i + 1, 0, { rid: blankRow(k).rid, v: { ...g.v }, ...(g.an ? { an: g.an } : {}), ...(g.abbrT ? { abbrT: g.abbrT } : {}), ...(g.ld ? { ld: { ...g.ld } } : {}) }));
       focusCell(i + 1, firstEd());
     }
     if (act === 'del') {

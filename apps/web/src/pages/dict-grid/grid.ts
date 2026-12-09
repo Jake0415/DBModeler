@@ -44,7 +44,7 @@ export interface GridRow {
   abbrT?: boolean;
   /** 용어: 추천 도메인(도메인이 비었을 때) */
   dsug?: string;
-  /** 용어: 바구니에서 불러올 때의 이름 · 약어 — 약어가 그 이름의 단어 조합이었는지 가린다(autoAbbr) */
+  /** 용어: 바구니에서 불러올 때의 이름 · 약어 — 있으면 잠금 ‘미정’. 그 이름의 단어 조회가 끝나면 약어가 단어 조합이었는지 가리고 지운다(ldStep) */
   ld?: { name: string; abbr: string };
 }
 
@@ -185,20 +185,31 @@ export function decomp(name: string, bw: ReadonlyMap<string, string>, lk: Lookup
   return out;
 }
 export const abbrOf = (parts: readonly Part[], sep: string) => parts.map((p) => p.abbr || '?').join(sep);
+/** 조각(decomp)의 모르는 부분을 사전에서 찾을 검색어 — 자리마다 앞 2글자 · 1글자(앞부분 일치로 찾는다) */
+export function fragsOf(parts: readonly Part[]): string[] {
+  const out = new Set<string>();
+  for (const p of parts) if (p.unknown) for (let i = 0; i < p.w.length; i++) [p.w.slice(i, i + 2), p.w.slice(i, i + 1)].forEach((x) => x && out.add(x));
+  return [...out];
+}
+/** 이름의 단어를 모두 알려면 찾아야 하는 검색어 — 모두 성공으로 끝나야 그 이름의 단어 조합을 믿을 수 있다 */
+export const lookupKeys = (name: string, bw: ReadonlyMap<string, string>, lk: Lookup): string[] => fragsOf(decomp(name, bw, lk));
+const NO_KEYS: ReadonlySet<string> = new Set();
 /**
  * 불러온 용어 행(ld)의 약어 잠금 판별(목업 856 ~ 857 — 불러온 약어가 단어 조합과 같으면 이름을 따라가고, 다르면 직접 넣은 값이라 잠근다).
- * 단어를 찾는 일이 늦게 끝나므로 불러올 때 바로 정하지 않고, 행이 처음 바뀔 때 불러온 값으로 한 번 정한다.
- * none = 불러온 행이 아님 · keep = 손대지 않음(그대로 둔다 — 값이 바뀌면 ‘고친 행’이 된다) · auto = 따라간다 · lock = 잠근다
+ * 목업은 단어를 바로 알지만 여기서는 단어 조회가 늦게 끝난다 — **‘불러온 이름’의 단어 조회가 성공으로 끝났을 때 한 번**, 불러온 값으로 정한다(R3-01).
+ * 행이 그 사이 바뀌었는지는 보지 않는다. looked = 성공으로 끝난 단어 검색어.
+ * none = 불러온 행이 아님(판별이 끝남) · wait = 미정(조회 전 · 조회 실패 — 약어를 건드리지도 잠그지도 않는다) · auto = 따라간다 · lock = 잠근다
  */
-export type LdStep = 'none' | 'keep' | 'auto' | 'lock';
-export function ldStep(r: GridRow, bw: ReadonlyMap<string, string>, lk: Lookup, sep: string): LdStep {
+export type LdStep = 'none' | 'wait' | 'auto' | 'lock';
+export function ldStep(r: GridRow, bw: ReadonlyMap<string, string>, lk: Lookup, sep: string, looked: ReadonlySet<string> = NO_KEYS): LdStep {
   if (!r.ld) return 'none';
-  if (t(r.v.name) === r.ld.name && (r.v.abbr ?? '') === r.ld.abbr) return 'keep';
-  return r.ld.abbr === abbrOf(decomp(r.ld.name, bw, lk), sep) ? 'auto' : 'lock';
+  const parts = decomp(r.ld.name, bw, lk);
+  if (fragsOf(parts).some((x) => !looked.has(x))) return 'wait';
+  return r.ld.abbr === abbrOf(parts, sep) ? 'auto' : 'lock';
 }
 /**
- * 바구니에서 온 용어 행의 잠금을 값으로 판별하게 돌려놓는다 — 불러올 때(rowFromItem)와 저장본을 읽을 때(앞 버전이 남긴 abbrT)가 같이 쓴다.
- * 약어가 있으면 지금 이름 · 약어를 ‘불러온 값’으로 적고 잠금 표시는 지운다(값은 바꾸지 않는다).
+ * 바구니에서 새로 불러온 용어 행을 ‘미정’으로 만든다(rowFromItem 전용) — 약어가 있으면 지금 이름 · 약어를 ‘불러온 값’(ld)으로 적는다(값은 바꾸지 않는다).
+ * 저장본을 읽을 때는 쓰지 않는다 — 저장본의 abbrT · ld를 그대로 믿는다(R3-02).
  */
 export function relock(r: GridRow): GridRow {
   if (!r.bkey || r.ld || !r.v.abbr) return r;
@@ -207,13 +218,15 @@ export function relock(r: GridRow): GridRow {
 }
 /**
  * 용어 약어 자동 채움(목업 compute 429) — 넣을 값, null이면 건드리지 않는다.
- * 직접 쓴 약어(abbrT)는 그대로. 그 밖에는 분석이 끝난 이름의 단어 조합 — 이름이 바뀔 때마다(원래 이름으로 돌아올 때 포함) 다시 넣는다.
+ * 직접 쓴 약어(abbrT) · 미정(wait) · 잠금으로 판별된 행(lock)은 그대로. 따라감으로 판별됐어도 이름이 불러온 그대로면 다시 쓰지 않는다(손대지 않은 행은 값이 바뀌지 않는다).
+ * 그 밖에는 분석이 끝난 이름의 단어 조합 — 이름이 바뀔 때마다(원래 이름으로 돌아올 때 포함) 다시 넣는다.
  */
-export function autoAbbr(r: GridRow, bw: ReadonlyMap<string, string>, lk: Lookup, sep: string): string | null {
+export function autoAbbr(r: GridRow, bw: ReadonlyMap<string, string>, lk: Lookup, sep: string, looked: ReadonlySet<string> = NO_KEYS): string | null {
   if (r.abbrT) return null;
   const nm = t(r.v.name);
-  const step = ldStep(r, bw, lk, sep);
-  if (step === 'keep' || step === 'lock') return null;
+  const step = ldStep(r, bw, lk, sep, looked);
+  if (step === 'wait' || step === 'lock') return null;
+  if (step === 'auto' && nm === r.ld!.name) return null;
   if (!nm) return '';
   if (r.an !== nm) return null;
   return abbrOf(decomp(nm, bw, lk), sep);
@@ -663,7 +676,7 @@ export function rowFromItem(x: BasketRow): GridRow | null {
   }
   const r: GridRow = { rid: newRid(), bkey: x.key, v };
   if (k === 'term' || k === 'entity-term') r.an = v.name;
-  // 바구니에 적힌 용어 약어: 손대지 않으면 그대로 둔다(덮으면 고친 행이 된다 — TPG6F04-03). 따라갈지 잠글지는 값으로 판별한다(ldStep — R1-10 · R2-10)
+  // 바구니에 적힌 용어 약어: 미정으로 시작한다 — 불러온 이름의 단어 조회가 끝나면 따라갈지 잠글지 값으로 판별한다(ldStep — R1-10 · R2-10 · R3-01). 손대지 않으면 값은 그대로(TPG6F04-03)
   return k === 'term' ? relock(r) : r;
 }
 /** 쓸 수 있는 바구니 표 저장본 — 행 서명이 있어야 한다(서명 없는 옛 저장본은 바구니에서 새로 읽는다 — R1-03) */
