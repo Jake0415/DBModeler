@@ -778,7 +778,14 @@ test.describe('확정 신청 문서', () => {
     expect(t1).toContain(ids2.p);
     // 승인 → 확정본, 다음 작업 버전에서 논리명 · 물리명을 함께 바꿈 → 비교는 같은 id 행의 ‘변경’ 1건(삭제 + 추가 아님)
     expect(await approveAllModel(p.request, doc1), '확정').toBe('done');
-    await expect.poll(async () => (await versions(p.request, a2)).some((v) => v.state === 'edit' && v.ver === 2), { timeout: 30_000, message: '다음 작업 버전 v2' }).toBe(true);
+    // D-070 1 — 다음 작업 버전은 자동으로 생기지 않는다: 확정본 v1에서 명시적으로 연다(modelVersionsStartNext)
+    const nx = await p.request.post(`/api/v1/areas/${a2}/versions/1/next`, { headers: { 'idempotency-key': randomUUID() } });
+    expect([200, 201], `다음 버전 시작 응답 ${nx.status()} ${(await nx.text()).slice(0, 200)}`).toContain(nx.status());
+    const nxb = (await nx.json()) as { ver: number; baseVer: number; state: string; created: boolean };
+    expect(nxb.ver, '다음 작업 버전 = v2').toBe(2);
+    expect(nxb.state).toBe('edit');
+    expect(nxb.created, '201이면 새로 만듦 · 200이면 이미 열린 것').toBe(nx.status() === 201);
+    expect((await versions(p.request, a2)).some((v) => v.state === 'edit' && v.ver === 2), '목록에 v2 작업 버전').toBe(true);
     const oldPhys = await readDoc(p, a2, (d) => liveItems(d).entities.find((e) => e.id === ids2.c)!.attrs.find((a) => a.id === added)!.phys);
     expect(oldPhys, '바꾸기 전 물리명').toBeTruthy();
     await seedDoc(p, a2, (d) => { const a = attrsOf(d, ids2.c)!.get(added)!; a.set('name', '비고설명'); a.set('phys', 'RMK_DESC'); });
