@@ -910,13 +910,21 @@ test.describe('아래 막대 · 담기', () => {
     await writeWord(page, 0, '격자지움', 'QGJU');
     await goTab(page, '용어');
     await setCell(page, 0, '용어명', '격자용어');
+    const termRows = await rowsOf(page).count(); // 지우기 직전 용어 탭 작성 행 수
     await page.locator('#b-clear').click();
     await expect(toast(page, '작성 중인 행을 모두 지웠습니다')).toBeVisible();
     expect(await cellValue(page, 0, '용어명')).toBe('');
     await goTab(page, '단어');
     expect(await cellValue(page, 0, '단어명')).toBe('');
+    // [실행 취소]는 지우기 직전 상태 전체를 되살린다(목업 `S = JSON.parse(keep)`) — 탭도 지울 때 보던 ‘용어’로 돌아온다
     await page.locator('#toasts').getByRole('button', { name: '실행 취소' }).click();
+    await expect(tabOf(page, '용어')).toHaveAttribute('aria-selected', 'true');
+    await expect(rowsOf(page)).toHaveCount(termRows);
+    await expect.poll(() => cellValue(page, 0, '용어명')).toBe('격자용어');
+    // 다른 탭(단어)의 작성 행도 되살아났다
+    await goTab(page, '단어');
     await expect.poll(() => cellValue(page, 0, '단어명')).toBe('격자지움');
+    expect(await cellValue(page, 0, '영문약어명')).toBe('QGJU');
     await page.locator('#mode').getByRole('button', { name: '바구니 열기' }).click();
     await expect(page.locator('#b-clear')).toBeHidden();
   });
@@ -986,8 +994,14 @@ test.describe('바구니 표', () => {
     await writeWord(page, (await rowsOf(page).count()) - 1, '격자새로', 'QGSR');
     await sendBtn(page).click();
     await expect(toast(page, /^바구니에 반영했습니다 — 고침 1 · 새로 1 · 뺌 1 · 오류 1행은 바구니의 원래 내용 유지/)).toBeVisible();
-    await expect(page.locator('#toasts').getByRole('button', { name: '바구니 열기' })).toBeVisible();
+    // 동작이 붙은 알림은 12초 남아 앞 [담기] 알림의 [바구니 열기]도 있을 수 있다 — 이번 반영 알림 글로 좁혀 그 안의 버튼만 본다
+    const reflectToast = page.locator('#toasts .toast').filter({ hasText: '바구니에 반영했습니다 — 고침 1 · 새로 1 · 뺌 1' });
+    await expect(reflectToast).toHaveCount(1);
+    await expect(reflectToast.getByRole('button', { name: '바구니 열기' })).toBeVisible();
     await expect(page.locator('#bk-n')).toHaveText('3');
+    // 이번 반영 알림의 [바구니 열기] → 사전 화면 바구니(목업 890: dictionary.html?basket=1)
+    await reflectToast.getByRole('button', { name: '바구니 열기' }).click();
+    await expect(page).toHaveURL(/\/dictionary\?basket=1/);
     // 바구니를 다시 열어 항목별 확인
     await page.goto('/dict-grid?mode=basket');
     await page.waitForLoadState('networkidle');
