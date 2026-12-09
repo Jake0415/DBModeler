@@ -208,9 +208,14 @@ function DictGridInner() {
   }, []);
   /** 편집 세대 — 작성 방식을 바꾸거나 칸에 값을 넣으면 올린다. 그 전에 시작한 요청의 늦은 응답은 지금 화면을 바꾸지 않는다(TPG6F04-04) */
   const gen = useRef(0);
-  const touch = () => {
+  /** 입력 세대 — 칸에 값을 넣을 때만 올린다(담기가 기다리는 서버 판정이 지금 입력의 것인지 가린다) */
+  const editGen = useRef(0);
+  const touch = (edit = true) => {
     gen.current++;
+    if (edit) editGen.current++;
   };
+  /** 진행 중인 담기 · 반영(서버 판정을 기다리는 중) — 작성 방식 전환은 이것이 끝난 뒤에 한다 */
+  const sendP = useRef<Promise<unknown> | null>(null);
 
   /** 상태 고침 — 판(복사본)을 고쳐 넣는다 */
   const mutate = (fn: (s: GridState) => void) =>
@@ -396,14 +401,14 @@ function DictGridInner() {
    */
   const verdict = async (): Promise<ReadonlyMap<string, Prob[]> | null> => {
     if (checkList.every((x) => srv.get(x.rid)?.sig === sigOf(x.it))) return PROBS;
-    const g = gen.current;
+    const g = editGen.current;
     const r = await api.call('dictionaryCheckItems', { body: { items: checkList.map((x) => x.it) as never } });
     if (!alive.current) return null;
     if (!r.ok) {
       toast('사전 검사를 하지 못했습니다 — 다시 시도하세요', 'danger');
       return null;
     }
-    if (g !== gen.current) {
+    if (g !== editGen.current) {
       toast('검사하는 동안 입력이 바뀌었습니다 — 다시 누르세요', 'info');
       return null;
     }
@@ -1003,9 +1008,18 @@ function DictGridInner() {
     hidePaste();
     // 최신 입력에 대한 서버 판정이 끝난 결과로 실행한다(TPG6F04-06)
     sending.current = true;
-    const P = await verdict().finally(() => {
+    let done!: () => void;
+    sendP.current = new Promise<void>((res) => (done = res));
+    try {
+      await sendNow();
+    } finally {
       sending.current = false;
-    });
+      sendP.current = null;
+      done();
+    }
+  };
+  const sendNow = async () => {
+    const P = await verdict();
     if (!P) return;
     const stOf: St = (r, kk, edit) => stateOf(r, kk, edit, P.get(r.rid) ?? []);
     if (isBk) return reflect(stOf);
@@ -1060,15 +1074,19 @@ function DictGridInner() {
 
   /* ---- 방식 · 탭 · 찾기 ---- */
   const setMode = (m: Mode) => {
-    touch();
+    // 담기 · 반영이 서버 판정을 기다리는 중이면 끝난 뒤에 바꾼다 — 바구니 표가 담기 전 바구니로 열리지 않게(목업은 담기가 바로 끝난다)
+    const wait = sendP.current;
+    if (wait) return void wait.then(() => alive.current && setMode(m));
+    touch(false);
+    const cur = SR.current;
     // 바구니를 읽다 만 상태(늦은 답을 버림)에서는 다시 누르면 다시 읽는다
-    if (m === S.mode && !(m === 'basket' && !S.bk)) return;
+    if (m === cur.mode && !(m === 'basket' && !cur.bk)) return;
     hidePaste();
     if (m === 'basket') return enterBasket(false);
     mutate((s) => {
       s.mode = m;
     });
-    if (m === 'edit') setQk(S.tab === 'entity-term' ? 'entity' : S.tab);
+    if (m === 'edit') setQk(cur.tab === 'entity-term' ? 'entity' : cur.tab);
   };
   const switchTab = (kk: GridKind) => {
     if (kk === S.tab) return;

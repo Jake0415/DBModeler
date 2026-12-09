@@ -194,6 +194,36 @@ describe('[TPG6F04-06] 담기 · 반영은 최신 입력에 대한 서버 판정
     expect(bk()).toEqual([]);
     expect($('#gb td.c-st')!.textContent).toBe('오류 1');
   });
+  it('[TPG6F04-06][SC-11][BH-dict-grid-081] 담기가 판정을 기다리는 사이 [바구니 열기]를 눌러도 담기는 끝나고, 그 뒤의 바구니를 연다', async () => {
+    const slow = later<Ans>();
+    const { r } = open('/dict-grid', { check: () => slow.p });
+    await ready();
+    type('단어명', '제출');
+    type('영문약어명', 'SBMT');
+    fireEvent.click($('#b-send')!);
+    fireEvent.click($('#mode [data-mode="basket"]')!);
+    await tick(250);
+    expect($('#crumb')!.textContent).toBe('기관 사전 · 신규 작성');
+    const body = r.checks[r.checks.length - 1]!;
+    await act(async () => slow.open(PASS(body) as Ans));
+    await screen.findByText('바구니 1건을 표로 열었습니다');
+    expect(bk().map((x) => x.name)).toEqual(['제출']);
+    expect(cell('단어명').value).toBe('제출');
+  });
+  it('[TPG6F04-06][SC-11][BH-dict-grid-078] 판정을 기다리는 사이 칸을 고치면 담지 않고 다시 누르라고 알린다', async () => {
+    const slow = later<Ans>();
+    const { r } = open('/dict-grid', { check: () => slow.p });
+    await ready();
+    type('단어명', '제출');
+    type('영문약어명', 'SBMT');
+    fireEvent.click($('#b-send')!);
+    await tick(20);
+    type('영문약어명', 'SB');
+    const body = r.checks[r.checks.length - 1]!;
+    await act(async () => slow.open(PASS(body) as Ans));
+    await waitFor(() => expect(toastText()).toContain('검사하는 동안 입력이 바뀌었습니다 — 다시 누르세요'));
+    expect(bk()).toEqual([]);
+  });
   it('[TPG6F04-06][SC-11][BH-dict-grid-078] 검사 요청이 실패하면 담지 않고 알린다', async () => {
     open('/dict-grid', { check: () => ({ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x. y. z' } }) });
     await ready();
