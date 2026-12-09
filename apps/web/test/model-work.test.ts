@@ -5,12 +5,13 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { Area, WorkState } from '@neodb/api-client';
 import * as Y from 'yjs';
+import { liveItems } from '@neodb/model-doc';
 import { renderApp } from './render';
 import { area, fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
 import { emptySnapshot, installFlowFakes, resetFlowSize, sampleSnapshot, useMemoryPort } from './modelFixtures';
 import type { MemoryPortOptions } from '../src/pages/model/collabPort';
-import { WORK_CHECKED, WORK_FAIL, WORK_PENDING, WORK_STALE } from '../src/pages/model/workRules';
+import { WORK_FAIL, WORK_PENDING, WORK_STALE } from '../src/pages/model/workRules';
 
 beforeAll(() => installFlowFakes());
 let restores: Array<() => void> = [];
@@ -30,7 +31,7 @@ const A = (over: Partial<Area> = {}, work: WorkState | null = null, state: Area[
   area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state, baseVer: 2, rev: 1, work }, ...over });
 
 type Reply = { status: number; body: unknown };
-async function open(a1: Area, o: { who?: string; port?: MemoryPortOptions; put?: (body: { st: string; expectRev: number }) => Reply; area?: () => Area } = {}) {
+async function open(a1: Area, o: { who?: string; port?: MemoryPortOptions; put?: (body: { st: string; expectRev: number }) => Reply; area?: () => Area; areaReply?: () => Reply | Promise<Reply> } = {}) {
   const mp = useMemoryPort({ seed: sampleSnapshot(), ...o.port });
   restores.push(mp.restore);
   const f = fakeCatalog(meOf(o.who ?? 'tmod'), [ERP], [a1]);
@@ -45,6 +46,7 @@ async function open(a1: Area, o: { who?: string; port?: MemoryPortOptions; put?:
     }
     if (u.pathname === '/api/v1/areas/a1' && (!init?.method || init.method === 'GET')) {
       areaReads++;
+      if (o.areaReply) return o.areaReply();
       if (o.area) return { status: 200, body: o.area() };
     }
     return f.responder(url, init);
@@ -52,6 +54,17 @@ async function open(a1: Area, o: { who?: string; port?: MemoryPortOptions; put?:
   renderApp('/model?area=a1', responder);
   await waitFor(() => expect($('#world .react-flow__node') ?? $('#cv-start')).toBeTruthy());
   return { puts, control: mp.control, areaReads: () => areaReads };
+}
+/** arm() 뒤의 영역 GET 응답을 붙잡아 두었다가 open() 때 보낸다(늦게 도착하는 응답). 처음 화면을 여는 GET은 그대로 */
+function gate() {
+  let release: () => void = () => undefined;
+  const p = new Promise<void>((r) => (release = r));
+  let armed = false;
+  return {
+    arm: () => void (armed = true),
+    wait: async (f: () => Reply): Promise<Reply> => (armed ? (await p, f()) : f()),
+    open: async () => (release(), await p, await new Promise((r) => setTimeout(r, 0))),
+  };
 }
 const btn = () => $<HTMLButtonElement>('#work-done');
 const dlg = (name: string) => screen.queryByRole('dialog', { name });
@@ -246,21 +259,23 @@ describe('수정 1(T-P2-G6F12c 리뷰)', () => {
     expect(dlg('작업 완료를 풀까요?')).toBeNull();
     expect(s.areaReads()).toBe(n1);
   });
-  it('[BH-model-532] TPG6F12C-02 확인 중에 한 편집은 막고, 서버가 작업 중이면 ‘하려던 편집을 다시 하세요’ · 확인은 한 번만', async () => {
-    const s = await open(A({}, W('doing', 1)), { area: () => A({}, W('doing', 1)) });
+  it('[BH-model-532] TPG6F12C-02 확인 중에 한 편집은 보류하고, 서버가 작업 중이면 안내 없이 그대로 적용 · 확인은 한 번만', async () => {
+    const g = gate();
+    const s = await open(A({}, W('doing', 1)), { areaReply: () => g.wait(() => ({ status: 200, body: A({}, W('doing', 1)) })) });
     await waitFor(() => expect(ver().textContent).toBe('v3 · 작업 중'));
     const n0 = s.areaReads();
+    g.arm();
     fireEvent.click($('#n-e-cust')!);
     act(() => void window.dispatchEvent(new Event('focus')));
     act(() => void window.dispatchEvent(new Event('focus')));
     fireEvent.keyDown($('#cv')!, { key: 'ArrowDown', shiftKey: true });
     fireEvent.keyDown($('#cv')!, { key: 'ArrowDown', shiftKey: true });
-    await waitFor(() => expect(toasts()).toContain(WORK_CHECKED));
+    expect(s.control.saves).toBe(0);
+    await act(async () => g.open());
+    await waitFor(() => expect(s.control.saves).toBeGreaterThan(0));
     expect(s.areaReads()).toBe(n0 + 1);
     expect(dlg('작업 완료를 풀까요?')).toBeNull();
-    expect(s.control.saves).toBe(0);
-    fireEvent.keyDown($('#cv')!, { key: 'ArrowDown', shiftKey: true });
-    await waitFor(() => expect(s.control.saves).toBeGreaterThan(0));
+    expect(toasts().some((t) => t?.includes('다시 하세요'))).toBe(false);
     expect(s.puts).toEqual([]);
   });
   it('[BH-model-530] TPG6F12C-03 세션 잠금(stale-tab · revoked · next · area-gone) 뒤 #work-done 없음', async () => {
@@ -269,6 +284,109 @@ describe('수정 1(T-P2-G6F12c 리뷰)', () => {
       await waitFor(() => expect(btn()).not.toBeNull());
       act(() => control.lock(reason));
       await waitFor(() => expect(btn(), reason).toBeNull());
+      cleanup();
+      restores.forEach((r) => r());
+      restores = [];
+    }
+  });
+});
+
+describe('수정 2(T-P2-G6F12c 재리뷰 1)', () => {
+  const nameOf = (c: { session: { doc: Y.Doc } | null }) => liveItems(c.session!.doc).entities.find((e) => e.id === 'e-cust')!.name;
+  const STALE_ASK = '확인 창을 연 뒤 모델이나 작성 상태가 바뀌었습니다 — 최신 요약으로 다시 표시하세요';
+  it('[BH-model-530] TPG6F12C-R1-01 확인 창을 연 뒤 삭제만 있는 공동 편집(속성 삭제) → [확인]해도 PUT 0회 · 다시 확인 안내', async () => {
+    const { puts, control } = await open(A());
+    await waitFor(() => expect(btn()!.textContent).toBe('작업 완료 표시'));
+    fireEvent.click(btn()!);
+    const d = dlg('작업 완료 표시')!;
+    act(() => control.remote((doc) => ((doc.getMap('entities').get('e-cust') as Y.Map<unknown>).get('attrs') as Y.Map<unknown>).delete('a-amt')));
+    fireEvent.click(within(d).getByRole('button', { name: '작업 완료 표시' }));
+    await waitFor(() => expect(toasts()).toContain(STALE_ASK));
+    expect(puts).toEqual([]);
+    expect(ver().textContent).toBe('v3 · 작업 중');
+  });
+  it('[BH-model-530] TPG6F12C-R1-02 포커스 GET(rev 2)이 늦게 오고 그 사이 PUT 결과(rev 3)가 반영되면 배지 · 버튼은 PUT 결과 그대로', async () => {
+    const g = gate();
+    let srv = W('doing', 1);
+    const s = await open(A({}, W('doing', 1)), {
+      areaReply: () => g.wait(() => ({ status: 200, body: A({}, srv) })),
+      put: () => ({ status: 200, body: W('done', 3, { doneAt: '2026-12-09T01:00:00.000Z', by: 'tmod' }) }),
+    });
+    await waitFor(() => expect(ver().textContent).toBe('v3 · 작업 중'));
+    g.arm();
+    srv = W('doing', 2);
+    act(() => void window.dispatchEvent(new Event('focus')));
+    fireEvent.click(btn()!);
+    fireEvent.click(within(dlg('작업 완료 표시')!).getByRole('button', { name: '작업 완료 표시' }));
+    await waitFor(() => expect(ver().textContent).toBe('v3 · 작업 완료 · 결재 전'));
+    await act(async () => g.open());
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect(ver().textContent).toBe('v3 · 작업 완료 · 결재 전');
+    expect(btn()!.textContent).toBe('작업 완료 풀기');
+    expect(s.puts).toEqual([{ st: 'done', expectRev: 1 }]);
+  });
+  async function renameDuringCheck(server: WorkState) {
+    const g = gate();
+    let srv = W('doing', 1);
+    const s = await open(A({}, W('doing', 1)), { areaReply: () => g.wait(() => ({ status: 200, body: A({}, srv) })) });
+    await waitFor(() => expect(ver().textContent).toBe('v3 · 작업 중'));
+    fireEvent.click($('#n-e-cust')!);
+    fireEvent.keyDown($('#cv')!, { key: 'F2' });
+    const inp = screen.getByRole('combobox', { name: '엔터티 이름' }) as HTMLInputElement;
+    fireEvent.change(inp, { target: { value: '회원' } });
+    g.arm();
+    srv = server;
+    act(() => void window.dispatchEvent(new Event('focus')));
+    fireEvent.keyDown(inp, { key: 'Enter' });
+    expect(nameOf(s.control)).toBe('고객');
+    await act(async () => g.open());
+    return s;
+  }
+  it('[BH-model-532] TPG6F12C-R1-03 확인 중 Enter로 확정한 이름 — 서버가 작업 중이면 안내 없이 그대로 저장', async () => {
+    const s = await renameDuringCheck(W('doing', 1));
+    await waitFor(() => expect(nameOf(s.control)).toBe('회원'));
+    expect(dlg('작업 완료를 풀까요?')).toBeNull();
+    expect(toasts().some((t) => t?.includes('다시 하세요'))).toBe(false);
+    expect(s.puts).toEqual([]);
+  });
+  it('[BH-model-532] TPG6F12C-R1-03 확인 중 확정한 이름 — 서버가 작업 완료면 편집 시작 확인 → [작업 중으로 돌리기] = 보류한 이름 저장', async () => {
+    const s = await renameDuringCheck(W('done', 2, { doneAt: '2026-12-08T00:00:00.000Z' }));
+    const d = await waitFor(() => dlg('작업 완료를 풀까요?')!);
+    expect(nameOf(s.control)).toBe('고객');
+    fireEvent.click(within(d).getByRole('button', { name: '작업 중으로 돌리기' }));
+    await waitFor(() => expect(nameOf(s.control)).toBe('회원'));
+    expect(s.puts).toEqual([{ st: 'doing', expectRev: 2 }]);
+    expect(ver().textContent).toBe('v3 · 작업 중');
+  });
+  it('[BH-model-532] TPG6F12C-R1-03 확인 중 확정한 이름 — 서버가 작업 완료 · [취소] = 보류한 이름 버림', async () => {
+    const s = await renameDuringCheck(W('done', 2, { doneAt: '2026-12-08T00:00:00.000Z' }));
+    const d = await waitFor(() => dlg('작업 완료를 풀까요?')!);
+    fireEvent.click(within(d).getByRole('button', { name: '취소' }));
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect(nameOf(s.control)).toBe('고객');
+    expect(s.puts).toEqual([]);
+  });
+  it('[BH-model-532] TPG6F12C-R1-04 포커스 재확인 GET이 네트워크 오류 · 403이면 편집 화면 그대로 · 다음 편집 저장', async () => {
+    const fails: Array<() => Reply> = [
+      () => {
+        throw new TypeError('Failed to fetch');
+      },
+      () => ({ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: '권한이 없습니다', detail: { perm: 'model.view' } } }),
+    ];
+    for (const fail of fails) {
+      let armed = false;
+      const s = await open(A({}, W('doing', 1)), { areaReply: () => (armed ? fail() : { status: 200, body: A({}, W('doing', 1)) }) });
+      await waitFor(() => expect(ver().textContent).toBe('v3 · 작업 중'));
+      armed = true;
+      const n0 = s.areaReads();
+      act(() => void window.dispatchEvent(new Event('focus')));
+      await waitFor(() => expect(s.areaReads()).toBeGreaterThan(n0));
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      expect($('#cv')).not.toBeNull();
+      expect(ver().textContent).toBe('v3 · 작업 중');
+      fireEvent.click($('#n-e-cust')!);
+      fireEvent.keyDown($('#cv')!, { key: 'ArrowDown', shiftKey: true });
+      await waitFor(() => expect(s.control.saves).toBeGreaterThan(0));
       cleanup();
       restores.forEach((r) => r());
       restores = [];

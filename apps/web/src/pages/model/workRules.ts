@@ -4,7 +4,6 @@
  * 기록은 PUT /areas/{areaId}/versions/{ver}/work(modelVersionsSetWork) 본문 { st, expectRev } — expectRev = 화면이 가진 work.rev(기록 없으면 0).
  */
 import type { ModelVersion, WorkState } from '@neodb/api-client';
-import * as Y from 'yjs';
 import { formatMessage, type ApiError, type WorkSetDenyReason, type WorkSt } from '@neodb/domain';
 import { canSetWork, workLabel, workStateOf, type WorkTone } from '@neodb/rules';
 import type { EditAccess } from './modelRules';
@@ -27,8 +26,6 @@ export const WORK_FAIL = '작성 상태를 저장하지 못했습니다 — 새�
 /** 편집 시작 확인에서 돌리지 못함(model.html 327) */
 export const WORK_UNDO_FAIL = '작성 상태를 바꾸지 못했습니다 — 새로고침한 뒤 다시 하세요';
 export const WORK_UNDONE = '작업 중으로 돌렸습니다';
-/** 포커스 복귀 뒤 서버 작성 상태를 확인하는 동안 막은 편집 — 확인 결과 작업 중이면(TPG6F12C-02) */
-export const WORK_CHECKED = '작성 상태를 확인했습니다 — 하려던 편집을 다시 하세요';
 export const WORK_UNDONE_EDIT = '작업 중으로 돌렸습니다 — 하려던 편집을 다시 하세요';
 export const workDoneToast = (ver: number): string => `v${ver} 작업을 작업 완료로 표시했습니다 — 확정 신청은 따로 합니다`;
 
@@ -108,12 +105,6 @@ export const isWorkDone = (v: ModelVersion, work: WorkState | null, ents: number
 
 /** 서버에 저장되지 않은 편집(목업 serverPending) — 남은 편집 · 저장 중 · 저장 실패 · 브라우저 보관 */
 export const isServerPending = (s: { unsaved: number; save: { kind: string } }): boolean => s.unsaved > 0 || s.save.kind === 'run' || s.save.kind === 'err' || s.save.kind === 'kept';
-
-/**
- * 모델 문서 리비전(목업 F3-06 myRev) — 공동 편집 문서의 상태 벡터. 내 편집이든 다른 사람 편집이든 문서가 바뀌면 달라진다
- * (엔터티 수가 같은 속성 · 관계 · 이름 편집 포함 — TPG6F12C-01). 완료 확인 창을 열 때 잡아 두고 [확인] 때 비교한다.
- */
-export const docRevOf = (doc: Y.Doc): string => Array.from(Y.encodeStateVector(doc)).join(',');
 
 /* ---------- PUT 실패 갈래 ---------- */
 export type WorkFailure = { kind: 'stale'; work: WorkState | null; text: string } | { kind: 'locked'; text: string } | { kind: 'toast'; text: string };
