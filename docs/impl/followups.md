@@ -768,3 +768,5 @@
 | F-760 | 중간 | G6F22 리뷰 01 — Preview.tsx 27: 초안에서 관계 첫 컬럼을 못 찾으면 다른 행의 첫 REF_OTHER_UNAVAILABLE 경고를 가져와 엉뚱한 부모 영역 · 사유를 보일 수 있음(정상 서버 응답에선 위치 일치). 관계별 경고 짝 맞추기 + 시험 기대 고치기 | T-P2-G6F22 리뷰 | P3 |
 | F-761 | 낮음 | 불안정 시험 — apps/web/test/dict-grid-fix2.test.ts [TPG6F04-R1-09] 501행(500건씩 나눠 검사)이 G4 전체 실행 중 500건만 담겨 1회 실패, 단독 재실행 14/14 통과(작업자 4명 동시 실행 부하). 대기 시간 · waitFor 조건 보강 | G4(G6F22 병합 뒤) | P3 |
 | F-762 | 중간 | G6F23 [TPG6F23-01] 가져오기 취소 시험이 편집된 관계 행에 entityId 키가 없는지 단언하지 않음(apps/api/test/integration/model-imports.test.ts 422) — 관계 행 사례 추가 | P3 |
+| F-763 | 중간 | G6F09 [TPG6F09-R1-07] 모델 검증 패널이 열린 채 트리 속성 명령이 #rp를 열어도 검증 패널이 우선해 속성 행에 키가 안 감(ModelPage.tsx) — 목업 showRP()는 다른 우측 패널을 닫음(기존 동작) | P3 |
+| F-764 | 중간 | G6F09 [TPG6F09-R1-08] 예시 화면 회수 시험이 버튼 상태만 봄 — 클릭 뒤 회수 창 없음 · approvalsWithdraw 미호출 단언 추가(apps/web/test/model-confirm-units.test.ts 107) | P3 |
