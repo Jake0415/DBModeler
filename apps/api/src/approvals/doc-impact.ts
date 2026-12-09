@@ -35,7 +35,7 @@ export interface ImpactItem {
 }
 /**
  * 사용처 나눔 — n = 지금 사용처(영역마다 볼 수 있는 가장 새 버전의 **컬럼(속성)** 수), work = 작업본(edit) 컬럼 수 · review = 결재 중 버전 수 · conf = 확정본 버전 수(볼 수 있는 버전 전부에서, 컬럼이 쓰는 버전).
- * ent = 지금 사용처 중 엔터티(테이블) 행 수 — 계약의 use · 작업본 건수(모델 컬럼 수)에는 넣지 않고 ‘아직 쓰는 곳이 있음’ 판정에만 쓴다(TPG6F16-04). 없으면 0.
+ * ent = 볼 수 있는 버전 전부의 엔터티(테이블) 행 수(TPG6F16-R1-01) — 계약의 use · 작업본 건수(모델 컬럼 수)에는 넣지 않고 ‘아직 쓰는 곳이 있음’ 판정에만 쓴다(TPG6F16-04). 없으면 0.
  */
 export interface UseCount { n: number; work: number; review: number; conf: number; ent?: number }
 export interface ImpactFacts {
@@ -105,7 +105,8 @@ export async function docImpact(q: Db | DbTx, ctx: RulesCtx, actor: Actor, items
     const vers = (s: string) => new Set(cols.filter((x) => x.state === s).map((x) => `${x.areaId}:${x.ver}`)).size;
     use.set(it.key, {
       n: u.current.filter((x) => x.kind === 'attr').length, work: cols.filter((x) => x.state === 'edit').length, review: vers('review'), conf: vers('confirmed'),
-      ent: u.current.filter((x) => x.kind === 'entity').length,
+      // ‘아직 쓰는 곳이 있음’ 판정용 엔터티 참조는 볼 수 있는 버전 전부에서 — 최신 작업본에서 빠져도 이전 확정본 · 결재 중 사본의 참조는 남는다(TPG6F16-R1-01)
+      ent: u.all.filter((x) => x.kind === 'entity').length,
     });
     if (it.kind === 'word') {
       const r = await q.execute(sql`select name from dict.terms where word_ids @> array[${it.itemId}::text] and status <> 'archived'

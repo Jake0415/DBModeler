@@ -51,11 +51,12 @@ describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
   };
 
   /** 투영 준비 — 엔터티 e1(고객 · TB_CUST) 아래 속성 a1(고객번호 · 용어 T-1) · a2(주문번호 · 용어 없음, 단어 번호만) */
-  async function project(area: string, systemCode: string, ver = 1, o: { useTerm?: boolean } = {}) {
+  async function project(area: string, systemCode: string, ver = 1, o: { useTerm?: boolean; entTerm?: string | null } = {}) {
     const gens = await readJudgeGens(pg.owner.db);
     const at = (itemId: string, name: string, phys: string, termId: string | null): JudgeAttrRow =>
       ({ itemId, entId: 'e1', name, phys, t: 'V', len: 10, scale: null, domainId: termId ? 'D-1' : null, termId, st: termId ? 'ok' : 'comb', code: termId ? 'OK' : 'T-COMB', reason: null, cand: null, s: termId ? 'ok' : 'comb', gone: false, xt: null });
-    const entities: JudgeEntityRow[] = [{ itemId: 'e1', systemCode, name: '고객기본', phys: 'CUST_M', termId: 'ET-1', st: null, code: null, reason: null }];
+    const entTerm = o.entTerm === undefined ? 'ET-1' : o.entTerm;
+    const entities: JudgeEntityRow[] = [{ itemId: 'e1', systemCode, name: '고객기본', phys: 'CUST_M', termId: entTerm, st: null, code: null, reason: null }];
     const useTerm = o.useTerm ?? true;
     const attrs = [...(useTerm ? [at('a1', '고객번호', 'CUST_NO', 'T-1')] : []), at('a2', '주문번호', 'ORD_NO', null)];
     const refs = [
@@ -65,7 +66,7 @@ describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
         { itemId: 'a1', refKind: 'domain' as const, refKey: judgeIdKey('D-1') },
       ] : []),
       { itemId: 'a2', refKind: 'word' as const, refKey: judgeIdKey('W-2') },
-      { itemId: 'e1', refKind: 'entity_term' as const, refKey: judgeIdKey('ET-1') },
+      ...(entTerm ? [{ itemId: 'e1', refKind: 'entity_term' as const, refKey: judgeIdKey(entTerm) }] : []),
     ];
     await pg.owner.db.transaction((tx) => writeJudgeRows(tx, { areaId: area, ver, srcKind: 'work', srcSeq: 0, snapHash: null, gens, rulesVer: JUDGE_RULES_VER, counts: {} }, { attrs, entities }, refs, 'full'));
   }
@@ -367,6 +368,31 @@ describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
     expect(da).toEqual([
       { key: 'et', isNew: false, use: 0, deps: [], warn: ['삭제 대상인데 아직 쓰는 곳이 있음'] },
       { key: 'er', isNew: false, use: 0, deps: [], warn: ['사용 중지 대상인데 아직 쓰는 곳이 있음'] },
+    ]);
+  });
+
+  it('[TPG6F16-R1-01][BH-approvals-087] 엔터티 참조가 최신 작업본에서 빠지고 열람 가능한 이전 확정본에만 남아도 ‘아직 쓰는 곳이 있음’ 경고는 남는다 — use 0', async () => {
+    await pg.owner.db.insert(schema.entityTerms).values({ id: 'ET-9', src: 'org', name: '이전고객', abbr: 'OLD_CUST', chosung: '' } as never);
+    const r = await req('POST', '/systems/ERP/areas', 'tadm', { name: '이전엔터티영역' });
+    expect(r.status, r.raw).toBe(201);
+    const area = r.body.id as string;
+    await project(area, 'ERP', 1, { useTerm: false, entTerm: 'ET-9' });
+    const snap = (await pg.owner.pool.query<{ id: string }>(
+      `insert into model.snapshots (area_id, ver, hash, body, seq, "by", check_ver) values ($1, 1, $2, '{}'::jsonb, 0, 'tadm', 1) returning id`, [area, 'e'.repeat(64)])).rows[0]!.id;
+    await pg.owner.pool.query(`update model.model_versions set state = 'confirmed', snapshot_id = $2 where area_id = $1 and ver = 1`, [area, snap]);
+    await syncHead(area, 1);
+    await pg.owner.pool.query(`insert into model.model_versions (area_id, ver, state, base_ver) values ($1, 2, 'edit', 1)`, [area]);
+    await project(area, 'ERP', 2, { useTerm: false, entTerm: null });
+    const { ctx, users } = await loadRulesCtx(pg.db);
+    const items: ImpactItem[] = [
+      { key: 'd', kind: 'entity-term', op: 'delete', itemId: 'ET-9', name: '이전고객', abbr: 'OLD_CUST', before: null, after: null, status: 'pending' },
+      { key: 'r', kind: 'entity-term', op: 'retire', itemId: 'ET-9', name: '이전고객', abbr: 'OLD_CUST', before: null, after: null, status: 'pending' },
+    ];
+    // 최신(v2 작업본)엔 참조 없음 — 이전 확정본 v1에만 엔터티 참조
+    expect((await detail('tda', 'entity-term', 'ET-9')).usages.filter((u) => u.areaName === '이전엔터티영역')).toEqual([]);
+    expect(await docImpact(pg.db, ctx, users.get('tda')!, items)).toEqual([
+      { key: 'd', isNew: false, use: 0, deps: [], warn: ['삭제 대상인데 아직 쓰는 곳이 있음'] },
+      { key: 'r', isNew: false, use: 0, deps: [], warn: ['사용 중지 대상인데 아직 쓰는 곳이 있음'] },
     ]);
   });
 });
