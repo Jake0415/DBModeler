@@ -756,3 +756,6 @@
 | F-748 | 높음 | BH-model-468(보강 model-g6b07-b 804) — 결재 제출 사본 snapshot/items?changed=true의 change=change 행에 바꾸기 전 값(이름 · 컬럼)이 없어 비교 화면이 전 값을 못 보임. 계약에 전 값 칸 확인 → 없으면 계약 묶음(F-734 · F-737과 함께) → BE | 다음 계약 묶음 |
 | F-749 | 중간 | G6F19 리뷰 05 — 가져오기 계획 조회마다 stdEst 분해용 단어 맵 · 정렬 목록을 컬럼별로 다시 만듦(std-est.ts 30). 한 번 만들고 같은 논리명 분해 결과 재사용(목업 app.js 1618) + 재리뷰 1 R1-03: 신청 연결 후보 한 건에도 전체 문서 · 사전 · 열린 신청을 다시 읽음(std-align.service.ts 158) | P6(성능) |
 | F-750 | 높음 | G6F19 R1-02 — domain WRITES entity.apply_term에 doc이 더해져, 바뀌기 전 판에서 성공한 엔터티 용어 적용을 같은 Idempotency-Key로 재시도하면 기존 결과 조회 전에 400 VALIDATION_REQUIRED_INPUT(std-align.service.ts 250 ~ 257). 아직 운영 배포가 없어 지금은 생기지 않음 — 커밋된 요청은 기존 지문으로 재생 | 운영 배포 전(P6) |
+| F-751 | [속도] 높음 | standardize-061(보강 std-import-g6b14-a) — D-074 · MD-54에서 ‘위반만 남음’(#ruleleft) 상태를 만들려면 엔터티 용어가 필요한데 시드에 없음. QA 도우미(사전 신청 · 승인 API로 엔터티 용어 만들기)로 시험 준비를 고친다(D-083) | T-P2-G6B14 수정 2 | G6(다음 QA 작업) |
+| F-752 | [속도] 높음 | import-excel-050 · 056 — 확정본만 있는 영역의 테이블을 가져오기 계획이 부모로 못 찾음(D-083) | T-P2-G6B14 수정 2 | T-P2-G6F21 · G6 |
+| F-753 | [속도] 높음 | standardize-009 P-RULE이 링크를 덮음 · import-excel-056 Z-06 확정본 없는 부모에 체크 칸(D-083) | T-P2-G6B14 수정 2 | T-P2-G6F22 · G6 |
