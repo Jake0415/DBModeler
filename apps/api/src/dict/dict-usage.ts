@@ -30,7 +30,7 @@ export interface DictUsage {
 export interface DictUsageList { items: DictUsage[]; total: number }
 
 /** 사전 종류 → 역참조 색인 종류(model.judge_refs.ref_kind) */
-const REF_KIND: Record<DictKind, string> = { word: 'word', term: 'term', domain: 'domain', 'entity-term': 'entity_term', code: 'code' };
+const refKind = (kind: DictKind): string => (kind === 'entity-term' ? 'entity_term' : kind);
 /** 이름으로도 거는 종류 — 용어 이름 = 속성 이름, 엔터티 용어 이름 = 엔터티 이름 */
 const BY_NAME: ReadonlySet<DictKind> = new Set<DictKind>(['term', 'entity-term']);
 
@@ -55,7 +55,7 @@ export async function loadUsages(q: Db | DbTx, ctx: RulesCtx, actor: Actor, kind
     ), hit as (
       select distinct r.area_id, r.ver, r.item_id
       from model.judge_refs r join latest l on l.area_id = r.area_id and l.ver = r.ver
-      where r.ref_kind = ${REF_KIND[kind]} and r.ref_key = any(${sql.param(keys)}::text[])
+      where r.ref_kind = ${refKind(kind)} and r.ref_key = any(${sql.param(keys)}::text[])
     )
     select x.kind, ar.system_code, x.area_id, ar.name as area_name, x.ver, mv.state, x.ent_id, x.ent_name, x.item_id, x.name, x.phys
     from (
