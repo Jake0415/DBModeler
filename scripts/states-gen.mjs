@@ -13,10 +13,15 @@ const routes = {
   maintenance: '/maintenance', mypage: '/mypage', login: '/login', error: '/error',
 };
 
+// 목업 예시 이름 — e2e/states/mock-data.ts가 같은 파일로 API 데이터를 만든다(T-P2-G6F13)
+const here0 = dirname(fileURLToPath(import.meta.url));
+export const MOCK = JSON.parse(readFileSync(resolve(here0, '../e2e/states/mock-names.json'), 'utf8'));
+
 // 제목과 상태 판별 요소. 각 배열의 순서는 screen-manifest의 상태 순서다.
+// 문자열 안 {doc} · {snap}은 준비한 문서 id로 바뀐다(state-check.ts fill).
 const screens = {
   home: ['홈', [['오늘 할 일'], ['내 신청'], ['내 결재']]],
-  dictionary: ['표준 사전', [['최근 변경'], ['도메인'], ['편집용 내려받기'], ['산출']]],
+  dictionary: ['표준 사전', [['최근 변경', MOCK.doneWord], [], ['편집용 내려받기'], ['‘산출’ 검색', MOCK.doneWord]]],
   'dict-history': ['표준 사전 변경 내역', [['전체'], ['미공표만']]],
   'excel-import': ['사전 엑셀 일괄', [['가져오는 방식 · 종류 고르기'], ['신청'], ['UP-2026-0007'], ['반영본']]],
   'dict-grid': ['직접 등록', [['단어'], ['바구니']]],
@@ -26,11 +31,16 @@ const screens = {
   'std-common': ['공통표준 · 행정표준코드', [['행정표준코드']]],
   uploads: ['업로드 이력', [['전체'], ['UP-2026-0007']]],
   candidates: ['후보 큐', [['상태는 연결된 결재 문서를 따릅니다'], ['상태는 연결된 결재 문서를 따릅니다']]],
-  approvals: ['결재함', [['대기함'], ['REQ-2026-0016'], ['REQ-2026-0011'], ['REQ-2026-0010', '최종 승인'], ['REQ-2026-0007', '완료']]],
+  // 2 ~ 5는 문서 상세 패널 안에서 확인한다(stateOptions.scoped — TPG6B15-07)
+  approvals: ['결재함', [['대기함'], [], [], [], []]],
   'db-catalog': ['DB 카탈로그', [[['button', '추출 SQL 내려받기']], [], [], ['수집 원천 관리'], [], [], ['모델 비교', '확정본'], ['모델 비교', '작업본', '다름만'], []]],
-  system: ['요구사항관리', [['업무 영역']]],
-  model: ['업무 영역 요약', [['인사관리', '모델 검증'], ['리스크', '검토 중'], ['확정본'], ['조회 전용']]],
-  standardize: ['표준 맞추기', [['인사관리'], ['예외만'], ['가져오기'], ['대상 없음']]],
+  system: ['요구사항관리', [['업무 영역', MOCK.rq, MOCK.risk]]],
+  model: ['업무 영역 요약', [
+    [MOCK.rq, '모델 검증'], [MOCK.risk, '검토 중'], ['{snap} · v4 확정본'],
+    ['미준수 해결 후', '저장·확정 신청·판정 기록이 되지 않습니다'],
+  ]],
+  // 4 리스크(대상 없음): 목업 standardize.html 304줄 — v2 확정 결재 중이라 조회 전용(‘대상 없음’은 상태 이름일 뿐 화면 글이 아니다)
+  standardize: ['표준 맞추기', [[MOCK.rq], [MOCK.exAttr], [`가져온 구조를 ‘${MOCK.rq}’ 영역`], ['확정 결재 중이라 고칠 수 없습니다']]],
   'term-wizard': ['용어 자동분석', [['대상 선택', '인사관리'], ['대상 선택', '인사관리']]],
   'import-excel': ['모델 엑셀 가져오기(정의서)', [['엑셀 파일을 올립니다'], ['검사 · 미리보기', '막는 오류가 있는 테이블']]],
   import: ['가져오기', [['DDL']]],
@@ -84,6 +94,8 @@ const catalogPanels = {
 };
 
 const f238 = 'F-238 결정 대기 — 두 업무 영역 계정 필요';
+const docPanel = ['complementary', '결재 문서'];
+const docGone = '문서를 찾을 수 없습니다';
 const stateOptions = {
   'MS-db-catalog-1': { setup: 'catalog-with-snapshot', history: ['button', '테이블 보기'] },
   'MS-db-catalog-2': { tab: '수집 이력' },
@@ -101,6 +113,33 @@ const stateOptions = {
   'MS-error-6': { links: [['다시 로그인하고 이어서 작업', `/login?${new URLSearchParams({ expired: '1', from: '/model?area=rq' })}`]] },
   // 500으로 실패한 요청이 넘긴 요청 ID(rid) — 목업 표본 값(error.html 40줄). 값이 없으면 앱은 오류 ID 줄을 그리지 않는다(T-P1-16f)
   'MS-error-7': { query: { rid: 'E-20261118-7F3A' } },
+  // ── 목업 예시 데이터 상태(T-P2-G6F13 — e2e/states/mock-data.ts가 API로 만든다) ──
+  // 결재 문서는 상세 패널(aside ‘결재 문서’) 안에서 종류 · 단계 · 상태를 본다. 없는 문서 안내에도 번호가 나오므로 그 안내가 없음도 본다(TPG6B15-07)
+  'MS-approvals-2': { scoped: [[docPanel, ['{doc}', '사전 신청', '엑셀 일괄']]], absent: [docGone] },
+  'MS-approvals-3': { scoped: [[docPanel, ['{doc}', '모델 확정', MOCK.risk, 'v2 모델 보기', '내 차례']]], absent: [docGone] },
+  'MS-approvals-4': { scoped: [[docPanel, ['{doc}', '사전 신청', MOCK.finalDomain, '최종 승인', '내 차례']]], absent: [docGone] },
+  'MS-approvals-5': { scoped: [[docPanel, ['{doc}', '사전 신청', MOCK.doneWord, '완료']]], absent: [docGone] },
+  // 미준수 해결 후 예시는 조회 전용 — 편집 · 확정 신청을 할 수 없다(TPG6B15-09)
+  'MS-model-4': { blocked: ['모델 편집', '모델 확정 신청'] },
+  // 예외 필터가 눌려 있고 결과에 예외 행만 있다(TPG6B15-10)
+  'MS-standardize-2': { pressed: [['판정 상태', '예외']], absent: [MOCK.keepAttr] },
+  // 열린 도메인 신청 폼(TPG6B15-10)
+  'MS-dictionary-2': { scoped: [[['complementary', '바구니 · 신청하기'], [['group', '새 항목 종류']]]], pressed: [['새 항목 종류', '도메인']] },
+  // 시험 계정(tmulti)의 기본 시스템은 담당 ERP — 목업 kim의 기본 RQMS 자리(README)
+  'MS-system-1': { heading: '통합ERP', system: 'ERP' },
+};
+
+/**
+ * 준비 데이터가 필요한 상태와 주소 자리 — 값은 e2e/states/mock-data.ts MockIds의 열쇠(area · doc · snap).
+ * 목업 주소에 같은 이름의 값(area=rq · doc=REQ-… · snap=REQ-…)이 있으면 지우고 실행 때 준비한 id를 넣는다.
+ * 빈 객체 = 주소 자리는 없지만 준비한 데이터(기관 사전 · 영역)를 본다.
+ */
+export const mockIds = {
+  'MS-approvals-2': { doc: 'excel' }, 'MS-approvals-3': { doc: 'risk-v2' },
+  'MS-approvals-4': { doc: 'final-turn' }, 'MS-approvals-5': { doc: 'done' },
+  'MS-model-1': { area: 'rq' }, 'MS-model-2': { area: 'risk' }, 'MS-model-3': { area: 'rq', snap: 'rq-v4' }, 'MS-model-4': { area: 'rq' },
+  'MS-standardize-1': { area: 'rq' }, 'MS-standardize-2': { area: 'rq' }, 'MS-standardize-3': { area: 'rq' }, 'MS-standardize-4': { area: 'risk' },
+  'MS-system-1': {}, 'MS-dictionary-1': {}, 'MS-dictionary-4': {},
 };
 
 const entry = {
@@ -108,12 +147,13 @@ const entry = {
   'MS-db-catalog-4': ['원천 관리'],
 };
 
+// 목업 RQMS 상태를 ERP로 바꿔 여는 행(모델 · 표준 맞추기는 mockIds가 준비한 같은 이름 영역을 연다 — TPG6B15-08)
 const erpEquivalent = new Set([
-  'MS-model-1', 'MS-standardize-1', 'MS-standardize-2', 'MS-standardize-3', 'MS-term-wizard-1',
+  'MS-term-wizard-1',
   'MS-db-catalog-1', 'MS-db-catalog-2', 'MS-db-catalog-3', 'MS-db-catalog-7', 'MS-db-catalog-8', 'MS-db-catalog-9',
 ]);
 
-function appUrl(mockUrl, account, equivalent) {
+function appUrl(mockUrl, account, equivalent, ids) {
   const url = new URL(mockUrl, 'http://localhost');
   const path = routes[url.pathname.slice(1, -5)];
   if (!path) throw new Error(`앱 경로 미등록: ${url.pathname}`);
@@ -126,6 +166,8 @@ function appUrl(mockUrl, account, equivalent) {
     if (url.pathname === '/db-catalog.html') url.searchParams.set('system', 'ERP');
     else url.searchParams.set('area', 'e_hr');
   }
+  // 준비한 id가 들어갈 자리 — 목업 값은 지우고 실행 때 채운다(state-check.ts)
+  for (const key of Object.keys(ids ?? {})) url.searchParams.delete(key);
   return `${path}${url.search}${url.hash}`;
 }
 
@@ -136,6 +178,8 @@ function withQuery(path, query) {
   for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
   return `${url.pathname}${url.search}${url.hash}`;
 }
+
+export const activePhases = new Set(['P1', 'P2']);
 
 export function stateCases(row, accounts, baseline) {
   const screen = row.screen.slice(0, -5);
@@ -148,20 +192,24 @@ export function stateCases(row, accounts, baseline) {
   const anonymous = screen === 'login' || ['MS-error-5', 'MS-error-6', 'MS-ops-status-5'].includes(row.id);
   const url = new URL(row.url, 'http://localhost');
   const equivalent = erpEquivalent.has(row.id);
-  const system = equivalent ? 'ERP' : url.searchParams.get('system')
-    ?? (url.searchParams.get('area') === 'e_hr' || url.searchParams.get('area') === 'risk' ? 'ERP' : 'RQMS');
+  const ids = mockIds[row.id];
+  const options = stateOptions[row.id] ?? {};
+  // 준비한 영역은 모두 ERP에 있다(mock-data.ts — 시험 계정 담당)
+  const system = options.system ?? (equivalent || ids?.area ? 'ERP' : url.searchParams.get('system')
+    ?? (url.searchParams.get('area') === 'e_hr' || url.searchParams.get('area') === 'risk' ? 'ERP' : 'RQMS'));
   const checks = states[ordinal - 1];
   if (!checks) throw new Error(`상태 확인 요소 미등록: ${row.id}`);
-  const { tab, setup, history, links, loginReturn, query } = stateOptions[row.id] ?? {};
+  const { tab, setup, history, links, loginReturn, query, scoped, pressed, absent, blocked } = options;
   const catalogTab = url.searchParams.get('tab') ?? 'collect';
   // 수집 버튼은 수집 탭 안에 있고, 원천 관리는 탭 바깥에 있다.
   const screenActions = (actions[screen] ?? []).filter(([perm]) => perm !== 'dbcat.collect' || catalogTab === 'collect');
 
   return [...accounts].sort().map((account) => ({
-    account, anonymous, url: withQuery(appUrl(row.url, account, equivalent), query), baseline,
-    heading, accountHeading: screen === 'mypage', checks, error: screen === 'error' || forbidden, forbidden,
+    account, anonymous, url: withQuery(appUrl(row.url, account, equivalent, ids), query), baseline,
+    heading: options.heading ?? heading, accountHeading: screen === 'mypage', checks, error: screen === 'error' || forbidden, forbidden,
     login: screen === 'login', entry: entry[row.id] ?? [], actions: screenActions, system,
     tab, panel: tab && catalogPanels[tab], setup, history, links, loginReturn,
+    ids, scoped, pressed, absent, blocked,
   }));
 }
 
@@ -181,9 +229,10 @@ export function renderStateSpec(row, accounts, baseline, seen = new Map()) {
 
     const title = JSON.stringify(`[${row.id}] ${row.title} @${state.account}`);
     const data = JSON.stringify(state);
-    const body = `async ({ accountAuth, baseURL, browser, page }, info) => verifyState({ accountAuth, baseURL, browser, page }, info, ${data})`;
+    const body = `async ({ accountAuth, baseURL, browser, page, mockData }, info) => verifyState({ accountAuth, baseURL, browser, page, mockData }, info, ${data})`;
     const fixme = stateOptions[row.id]?.fixme;
-    if (row.phase === 'P1' && !fixme) return `test(${title}, ${body});`;
+    // P1 · P2 상태는 실행한다(P2는 T-P2-G6F13 — 목업 예시 데이터를 API로 준비). 뒤 단계는 배정 단계 · 작업을 적어 fixme
+    if (activePhases.has(row.phase) && !fixme) return `test(${title}, ${body});`;
     const reason = [`${row.phase} 배정`, ...row.tasks, fixme].filter(Boolean).join(' · ');
     return `test.fixme(${title}, { annotation: { type: 'fixme', description: ${JSON.stringify(reason)} } }, ${body});`;
   }).join('\n');

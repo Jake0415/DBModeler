@@ -3,11 +3,31 @@ import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import { expect, type Browser, type BrowserContext, type Locator, type Page, type Response, type TestInfo } from '@playwright/test';
 import { TEST_ACCOUNTS, type TestAccount } from '../../packages/domain/src/test-accounts';
-import { test } from '../fixtures/account-auth';
+import { test as authTest } from '../fixtures/account-auth';
 import matrix from '../rbac/perm-matrix.json';
 import { prepareCatalogSnapshot, prepareCatalogSource, type CatalogSetup } from './catalog-setup';
+import { prepareMockData, startMockServers, stopMockServers, type MockIds, type MockServers } from './mock-data';
 
-export { test };
+/** 목업 예시 데이터(T-P2-G6F13) — 처음 쓰는 시험에서 collab · worker를 띄우고 API로 만든 뒤, 작업자 프로세스가 끝날 때 끈다 */
+export type MockData = { get: () => Promise<MockIds> };
+
+export const test = authTest.extend<object, { mockData: MockData }>({
+  mockData: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => {
+      let servers: MockServers | null = null;
+      let ids: Promise<MockIds> | null = null;
+      await use({
+        get: () => (ids ??= (async () => {
+          servers = await startMockServers();
+          return prepareMockData();
+        })()),
+      });
+      await stopMockServers(servers);
+    },
+    { scope: 'worker' },
+  ],
+});
 
 // 공통 로그인 fixture가 비밀번호를 입력하는 과정은 첨부에 담지 않는다.
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
@@ -35,13 +55,45 @@ type State = {
   history?: Check;
   links?: Link[];
   loginReturn?: { screen: string; url: string };
+  /** 준비 데이터 주소 자리(area · doc · snap → MockIds 열쇠). 빈 객체 = 자리 없이 데이터만 */
+  ids?: Partial<Record<Key, string>>;
+  /** 영역 한정 단언: [영역(역할 · 이름), 그 안에 보일 요소] */
+  scoped?: [container: readonly [role: Parameters<Page['getByRole']>[0], name: string], checks: Check[]][];
+  /** 묶음(group) 안에서 눌린(aria-pressed) 버튼: [묶음 이름, 버튼 이름 앞부분] */
+  pressed?: [group: string, name: string][];
+  /** 보이면 안 되는 글 */
+  absent?: string[];
+  /** 쓸 수 없어야 하는(숨김 또는 흐림) 버튼 이름 */
+  blocked?: string[];
 };
+
+type Key = 'area' | 'doc' | 'snap';
+
+/** 준비한 id로 주소 자리를 채운다 — 만들 수 없던 데이터면 그 이유로 실패한다(건너뛰지 않음) */
+export function fillIds(url: string, ids: State['ids'], data: Pick<MockIds, Key | 'problems'>) {
+  const target = new URL(url, 'http://localhost');
+  const values: Partial<Record<Key, string>> = {};
+  for (const [param, key] of Object.entries(ids ?? {}) as [Key, string][]) {
+    const value = (data[param] as Record<string, string | null>)[key];
+    if (!value) throw new Error(`시험 데이터 ${param}:${key} 없음 — ${data.problems[key] ?? '준비 결과에 없음'}`);
+    target.searchParams.set(param, value);
+    values[param] = value;
+  }
+  return { url: `${target.pathname}${target.search}${target.hash}`, values };
+}
+
+/** 단언 글의 {area} · {doc} · {snap} 자리를 준비한 id로 */
+export function fillCheck(check: Check, values: Partial<Record<Key, string>>): Check {
+  const fill = (s: string) => s.replace(/\{(area|doc|snap)\}/g, (all, k: Key) => values[k] ?? all);
+  return typeof check === 'string' ? fill(check) : [check[0], fill(check[1])];
+}
 
 type Fixtures = {
   browser: Browser;
   baseURL?: string;
   page: Page;
   accountAuth: { login: (account: TestAccount) => Promise<Response> };
+  mockData: MockData;
 };
 
 function locate(target: Page | Locator, check: Check) {
@@ -160,10 +212,16 @@ export async function screenshotDifference(page: Page, info: TestInfo, name: str
   }
 }
 
-export async function verifyState({ accountAuth, baseURL, browser, page }: Fixtures, info: TestInfo, state: State) {
+export async function verifyState({ accountAuth, baseURL, browser, page, mockData }: Fixtures, info: TestInfo, state: State) {
   const account = TEST_ACCOUNTS.find(({ id }) => id === state.account);
   if (!account) throw new Error(`등록되지 않은 시험 계정: ${state.account}`);
   let url = state.url;
+  let values: Partial<Record<Key, string>> = {};
+  if (state.ids) {
+    // 처음 준비(collab · worker 시작 + 확정 결재 여러 번)는 몇 분 걸릴 수 있다 — 그만큼 이 시험 시간을 늘린다
+    info.setTimeout(info.timeout + 600_000);
+    ({ url, values } = fillIds(url, state.ids, await mockData.get()));
+  }
   if (state.setup) {
     const admin = TEST_ACCOUNTS.find(({ id }) => id === 'tadm')!;
     expect((await accountAuth.login(admin)).status(), '원천 준비 관리자 세션').toBe(200);
@@ -204,7 +262,29 @@ export async function verifyState({ accountAuth, baseURL, browser, page }: Fixtu
       if (state.setup === 'catalog-with-snapshot') await prepareCatalogSnapshot(statePage);
       for (const name of state.entry) await statePage.getByRole('button', { name, exact: true }).click();
       for (const check of state.checks) {
-        await expect.soft(locate(statePage, check).filter({ visible: true }).first(), String(check)).toBeVisible();
+        const filled = fillCheck(check, values);
+        await expect.soft(locate(statePage, filled).filter({ visible: true }).first(), String(filled)).toBeVisible();
+      }
+      for (const [[role, name], checks] of state.scoped ?? []) {
+        const container = statePage.getByRole(role, { name, exact: true });
+        await expect(container, `${name} 영역`).toBeVisible();
+        for (const check of checks) {
+          const filled = fillCheck(check, values);
+          await expect.soft(locate(container, filled).filter({ visible: true }).first(), `${name} 안 ${String(filled)}`).toBeVisible();
+        }
+      }
+      for (const [group, name] of state.pressed ?? []) {
+        const button = statePage.getByRole('group', { name: group, exact: true }).getByRole('button', { name: new RegExp(`^${name}(?:\\s|$)`) });
+        await expect.soft(button, `${group} · ${name} 눌림`).toHaveAttribute('aria-pressed', 'true');
+      }
+      for (const text of state.absent ?? []) {
+        await expect.soft(statePage.getByText(text).filter({ visible: true }), `${text} 없음`).toHaveCount(0);
+      }
+      for (const name of state.blocked ?? []) {
+        // 숨김이거나 흐림(disabled · aria-disabled)이어야 한다 — 보이고 누를 수 있는 같은 이름 버튼이 없음
+        const usable = statePage.getByRole('button', { name, exact: true }).filter({ visible: true })
+          .and(statePage.locator(':enabled:not([aria-disabled="true"])'));
+        await expect.soft(usable, `${name} 쓸 수 없음`).toHaveCount(0);
       }
       if (state.tab && state.panel) await checkCatalogTab(statePage, state.tab, state.panel);
       if (state.links) await checkLinks(statePage, state.links);
