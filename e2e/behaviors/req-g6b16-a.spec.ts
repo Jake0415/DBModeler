@@ -23,6 +23,44 @@ const qRows = (p: Page) => p.locator('#q-body tr[data-key]');
 const detailOf = (p: Page) => p.getByRole('complementary', { name: '항목 상세' });
 const isApprPost = (r: { url(): string; request(): { method(): string } }) => new URL(r.url()).pathname === '/api/v1/approvals' && r.request().method() === 'POST';
 
+/**
+ * 사전 목록 상태 — 건수 표시(목업 dictionary.html 313 #lh ‘n건’) · 첫 행 · 끝까지 스크롤한 뒤 마지막 행.
+ * 목록이 가상화라 그려진 DOM 행 수로 비교하지 않는다(F-698 ③). 읽은 뒤 목록을 맨 위로 되돌린다.
+ */
+async function listState(p: Page): Promise<{ count: number; first: string; last: string }> {
+  const head = p.locator('#lh b').first();
+  await expect(head).toHaveText(/^[\d,]+건$/, { timeout: 5_000 });
+  const count = Number(((await head.textContent()) ?? '').replace(/[^\d]/g, ''));
+  // 데이터 행만 — 가상화 여백(tr.vpad) · 다음 페이지 감시 행(tr.more)은 data-id 가 없다(TPG6F28-02)
+  const rows = p.locator('#rows tr[data-id]');
+  await expect(rows.first()).toBeVisible({ timeout: 5_000 });
+  const first = (await rows.first().getAttribute('data-id')) ?? '';
+  expect(first, '첫 행 id').not.toBe('');
+  // 스크롤 상자를 끝까지 내려 마지막 페이지까지 다 받는다 — 마지막 데이터 행의 순번(aria-rowindex − 1, 머리 줄 = 1)이 건수 표시와 같아질 때까지
+  await expect
+    .poll(
+      async () => {
+        await rows.last().evaluate((el) => {
+          let n: HTMLElement | null = el.parentElement;
+          while (n && n.scrollHeight <= n.clientHeight) n = n.parentElement;
+          if (n) n.scrollTop = n.scrollHeight;
+        });
+        return Number(await rows.last().getAttribute('aria-rowindex')) - 1;
+      },
+      { message: '끝까지 스크롤하면 마지막 데이터 행 순번 = 건수 표시', timeout: 60_000, intervals: [150] },
+    )
+    .toBe(count);
+  await expect(p.locator('#rows tr.more'), '마지막 페이지까지 받음 — 다음 페이지 감시 행 없음').toHaveCount(0);
+  const last = (await rows.last().getAttribute('data-id')) ?? '';
+  expect(last, '마지막 행 id').not.toBe('');
+  await rows.first().evaluate((el) => {
+    let n: HTMLElement | null = el.parentElement;
+    while (n && n.scrollHeight <= n.clientHeight) n = n.parentElement;
+    if (n) n.scrollTop = 0;
+  });
+  return { count, first, last };
+}
+
 async function openPanel(p: Page): Promise<Locator> {
   if (!/\/dictionary/.test(p.url())) await p.goto('/dictionary');
   const panel = panelOf(p);
@@ -255,7 +293,8 @@ test.describe('사전 신청 패널 · 바구니(PN-12 · MD-01 ~ 07 · MD-13 ·
     await expect(f.locator('#tm-abbr')).toHaveValue('');
   });
 
-  test('[MD-07] tmod — 복합어 중복 경고: 새 단어가 기존 단어 조합(고객+번호)으로 분해되면 경고 + 기존 표기 제시', async ({ page }) => {
+  // D-074(F-698 ⑤): MD-07 복합어 규칙은 목업 · 설계에 근거 줄이 없어 P3(P3:용어 자동분석 · 공통표준 새 판)로 재배정 — 그 작업 때 fixme를 풀고 근거에 맞춰 다시 본다.
+  test.fixme('[MD-07] P3: tmod — 복합어 중복 경고: 새 단어가 기존 단어 조합(고객+번호)으로 분해되면 경고 + 기존 표기 제시', async ({ page }) => {
     await signIn(page, 'tmod');
     const f = await chip(page, 'word');
     await f.locator('#wd-name').fill('고객번호');
@@ -481,16 +520,18 @@ test.describe('직접 등록 · 검색 · 사전 보기(SC-11 · MD-36 · ST-R01
   test('[MD-36] 검색 조건 보존 · 저장 — 검색어 · 종류가 주소에 남아 새로고침해도 같은 목록, [저장한 검색]에 이름을 붙여 저장하면 목록 맨 위', async ({ page }) => {
     await signIn(page, 'tmod');
     await page.goto('/dictionary');
-    await page.locator('#q').fill('고객번호');
+    await page.locator('#q').fill('시작일자');
     await page.locator('#q').press('Enter');
     await page.locator('#kind-chips').getByRole('button', { name: /^용어/ }).click();
-    await expect(page).toHaveURL(/q=%EA%B3%A0%EA%B0%9D%EB%B2%88%ED%98%B8/);
+    await expect(page).toHaveURL(/q=%EC%8B%9C%EC%9E%91%EC%9D%BC%EC%9E%90(&|$)/);
     await expect(page).toHaveURL(/kind=/);
-    const n1 = await page.locator('#rows tr').count();
+    // 목록은 가상화라 그려진 DOM 행 수는 화면 높이에 따라 다르다(F-698 ③) — 건수 표시(목업 313 #lh ‘n건’) · 첫 행 · 끝까지 스크롤한 뒤 마지막 행으로 같은 목록인지 본다
+    const n1 = await listState(page);
+    expect(n1.count, '검색 결과가 한 페이지(200건)를 넘어 스크롤 · 다음 페이지가 필요').toBeGreaterThan(200);
     await page.reload();
-    await expect(page.locator('#q')).toHaveValue('고객번호');
+    await expect(page.locator('#q')).toHaveValue('시작일자');
     await expect(page.locator('#kind-chips button.on')).toContainText('용어');
-    await expect(page.locator('#rows tr')).toHaveCount(n1);
+    await expect.poll(() => listState(page), { message: '새로고침 뒤 같은 목록', timeout: 20_000 }).toEqual(n1);
     // 목업 766 · BH-dictionary-053 · 054: [저장한 검색] 메뉴 안의 이름 칸 + [저장] → 맨 위 · 알림
     // 이름 끝을 받침 있는 한글로 둔다(조사 ‘을’ — 숫자로 끝나면 조사 판단이 갈린다)
     const NAME = `G6B16 ${Date.now() % 100000} 검색`;
@@ -508,9 +549,9 @@ test.describe('직접 등록 · 검색 · 사전 보기(SC-11 · MD-36 · ST-R01
     await expect(first).toContainText(NAME);
     await expect(first).toContainText('2개 조건');
     await first.click();
-    await expect(page.locator('#q')).toHaveValue('고객번호');
+    await expect(page.locator('#q')).toHaveValue('시작일자');
     await expect(page.locator('#kind-chips button.on')).toContainText('용어');
-    await expect(page.locator('#rows tr')).toHaveCount(n1);
+    await expect.poll(() => listState(page), { message: '저장한 검색으로 같은 목록', timeout: 20_000 }).toEqual(n1);
   });
 
   test('[ST-R01] 사전은 서버 하나 — 모델러 · 조회만 계정 모두 연결 단계 없이 같은 공통표준 판 · 같은 건수를 본다', async ({ page, browser }) => {
@@ -637,59 +678,64 @@ test.describe('결재(SC-20 · MD-22 · MD-23 · PN-21 · MO-22 · MO-23 · MD-2
     expect((await getDoc(page, id)).doc!.step).toBe('rejected');
   });
 
-  test('[MD-41] 기관 사전 설정 — Admin이 기관 사전 이름 · 메일(SMTP · 발신 주소)을 저장하면 다시 열어도 그 값, 결재선 템플릿(사전 신청 · 모델 확정) · 사전 신청 최종 승인 표시, DA는 정책 저장 403', async ({ page, browser }) => {
-    test.setTimeout(120_000);
+  test('[MD-41] 기관 사전 설정 — Admin이 기관 사전 이름 · 메일(SMTP · 발신 주소) · 사전 신청 최종 승인 사용 여부를 저장하면 다시 열어도 그 값, DA는 정책 저장 403', async ({ page, browser }) => {
+    test.setTimeout(150_000);
+    // D-074(F-698 ①): P2는 토글 저장 · 다시 열어 확인까지 — 결재선 템플릿 두 장 · 단계별 문구는 P4 배정이라 단언하지 않는다.
+    // 기관 공용 최종 승인 설정은 시험이 어디서 실패해도 시작 값으로 되돌린다(finally)
     await signIn(page, 'tadm');
-    await page.goto('/settings#org');
-    const pane = page.locator('#st-pane-org');
-    // settings.html 59 · 65 ~ 79 · 90
-    const DICT = `G6B16 표준사전 ${Date.now() % 10000}`;
-    await pane.getByLabel('기관 사전 이름').fill(DICT);
-    await pane.getByLabel('SMTP 서버').fill('mail.g6b16.test:587');
-    await pane.getByLabel('발신 주소').fill('neodb@g6b16.test');
-    await expect(pane).toContainText('결재선 템플릿');
-    await expect(pane).toContainText('사전 신청');
-    await expect(pane).toContainText('모델 확정');
-    // 사전 신청 최종 승인 사용 여부(settings.html 64)를 지금 값의 반대로 바꿔 함께 저장한다
-    const fin = page.locator('#fin-dict');
-    await expect(fin).toBeVisible();
-    const was = await fin.isChecked();
-    await fin.setChecked(!was);
-    const save = async (why: string) => {
+    const start = await readPolicy(page);
+    let failed = false;
+    try {
+      await page.goto('/settings#org');
+      const pane = page.locator('#st-pane-org');
+      // settings.html 59 · 64 · 90
+      const DICT = `G6B16 표준사전 ${Date.now() % 10000}`;
+      await pane.getByLabel('기관 사전 이름').fill(DICT);
+      await pane.getByLabel('SMTP 서버').fill('mail.g6b16.test:587');
+      await pane.getByLabel('발신 주소').fill('neodb@g6b16.test');
+      // 사전 신청 최종 승인 사용 여부(settings.html 64)를 지금 값의 반대로 바꿔 함께 저장한다
+      const fin = page.locator('#fin-dict');
+      await expect(fin).toBeVisible();
+      const was = await fin.isChecked();
+      await fin.setChecked(!was);
       await page.locator('#sb-save').click();
       const dlg = page.getByRole('dialog');
       if (await dlg.isVisible().catch(() => false)) {
-        await dlg.getByLabel(/사유/).fill(why);
+        await dlg.getByLabel(/사유/).fill('G6B16 기관 사전 설정');
         await dlg.getByRole('button', { name: '저장', exact: true }).click();
       }
       await expect(page.locator('.toast').last()).toContainText(/저장/);
-    };
-    await save('G6B16 기관 사전 설정');
-    await page.reload();
-    const re = page.locator('#st-pane-org');
-    await expect(re.getByLabel('기관 사전 이름')).toHaveValue(DICT);
-    await expect(re.getByLabel('SMTP 서버')).toHaveValue('mail.g6b16.test:587');
-    await expect(re.getByLabel('발신 주소')).toHaveValue('neodb@g6b16.test');
-    // 다시 열어도 최종 승인 사용 여부가 저장한 값 · 결재선 템플릿 두 장(settings.html 65 ~ 79)의 단계가 그대로
-    await expect(page.locator('#fin-dict')).toBeChecked({ checked: !was });
-    const cards = re.locator('.tl-cards .card');
-    await expect(cards).toHaveCount(2);
-    const lines = (c: ReturnType<typeof cards.nth>) => c.locator('.tline:not(.muted)');
-    await expect(cards.nth(0)).toContainText('사전 신청');
-    await expect(lines(cards.nth(0))).toHaveText([/^\s*1\s*DA 승인\s*DA\s*필수\s*$/, /^\s*2\s*최종 승인\s*기관 담당자\s*위 토글\s*$/]);
-    await expect(cards.nth(1)).toContainText('모델 확정');
-    await expect(lines(cards.nth(1))).toHaveText([/^\s*1\s*DA 승인\s*DA\s*필수\s*$/, /^\s*2\s*최종 승인\s*기관 담당자\s*시스템 설정\s*$/]);
-    // 뒤 시험에 영향이 없게 최종 승인 사용 여부를 처음 값으로 되돌려 저장
-    await page.locator('#fin-dict').setChecked(was);
-    await save('G6B16 기관 사전 설정 되돌림');
-    await page.reload();
-    await expect(page.locator('#fin-dict')).toBeChecked({ checked: was });
-    // 결재 정책 저장은 Admin만(DA 403)
-    const da = await openAs(browser, BASE, 'tda');
-    const cur = await readPolicy(da).catch(() => null);
-    const put = await da.request.put('/api/v1/approval-policy', { headers: { 'If-Match': String(cur?.ver ?? 1) }, data: { finalDict: true, selfAppr: false, why: 'DA 시도' } });
-    expect(put.status()).toBe(403);
-    await da.context().close();
+      await page.reload();
+      const re = page.locator('#st-pane-org');
+      await expect(re.getByLabel('기관 사전 이름')).toHaveValue(DICT);
+      await expect(re.getByLabel('SMTP 서버')).toHaveValue('mail.g6b16.test:587');
+      await expect(re.getByLabel('발신 주소')).toHaveValue('neodb@g6b16.test');
+      // 다시 열어도 최종 승인 사용 여부가 저장한 값(서버 정책도 같은 값)
+      await expect(page.locator('#fin-dict')).toBeChecked({ checked: !was });
+      expect((await readPolicy(page)).finalDict, '저장된 사전 신청 최종 승인').toBe(!was);
+      // 결재 정책 저장은 Admin만(DA 403)
+      const da = await openAs(browser, BASE, 'tda');
+      const cur = await readPolicy(da).catch(() => null);
+      const put = await da.request.put('/api/v1/approval-policy', { headers: { 'If-Match': String(cur?.ver ?? 1) }, data: { finalDict: true, selfAppr: false, why: 'DA 시도' } });
+      expect(put.status()).toBe(403);
+      await da.context().close();
+    } catch (e) {
+      failed = true;
+      throw e;
+    } finally {
+      // 뒤 시험에 영향이 없게 최종 승인 · 자기 승인 설정을 시작 값으로 되돌린다(실패해도 실행). 본문이 이미 실패했으면 되돌리기 실패가 본문 실패를 가리지 않게 한다
+      try {
+        const adm = await openAs(browser, BASE, 'tadm');
+        try {
+          await restorePolicy(adm, start, 'G6B16 기관 사전 설정 되돌림');
+        } finally {
+          await adm.context().close();
+        }
+      } catch (e) {
+        if (!failed) throw e;
+        console.warn(`MD-41 정책 되돌리기 실패(본문 실패 뒤): ${String(e).split('\n')[0]}`);
+      }
+    }
   });
 
   test('[MO-22] 자기 승인 사유 입력 — 기관 정책 자기 승인 허용 · 겸임 tmulti [자기 승인] → 빈 사유 막힘 → 사유 → 자기 승인 이력에 사유', async ({ page, browser }) => {
