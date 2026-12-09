@@ -7,8 +7,10 @@
  */
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type FocusEvent, type ReactNode } from 'react';
 import { useNavigate, useLocation } from 'react-router';
+import { useQueryClient } from '@tanstack/react-query';
 import type { DictItemDetail } from '@neodb/api-client';
-import { DICT_KIND_NAME, defaultCheckPolicy } from '@neodb/domain';
+import { DICT_KIND_NAME, ROLE_NAME, defaultCheckPolicy, type Role } from '@neodb/domain';
+import { identityEpochNow } from '../../../session/sessionIdentity';
 import { useApi } from '../../../context';
 import { useIdempotency } from '../../../lib/idempotency';
 import { authRedirect } from '../../../session/authRedirect';
@@ -21,7 +23,7 @@ import { eulReul } from '../fail';
 import { addRows, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, type Basket, type BasketRow } from './basket';
 import { basketSnapshot, updateBasketNow, useBasket } from './basketStore';
 import { chgFields, chgOf, opRow, SEC_OPTIONS, valuesOfRow } from './change';
-import { josa, ruleCharsText } from '@neodb/rules';
+import { josa, permOf, ruleCharsText } from '@neodb/rules';
 import { blocking, CHECK_READ_FAIL, checkBody, checkSig, DEFAULT_CHECK, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
 import { chgNote, wordCascade } from './cascade';
 import { abbrOwner, ensureDictCtx, invalidateDictCtx, similarWord, srcName, useDictCtx } from './ctx';
@@ -90,6 +92,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   const nav = useNavigate();
   const loc = useLocation();
   // 사전 문맥(ctx.ts — 202b)이 오면 rules 전체 판정 · 분해, 오기 전 · 못 읽으면 정책 칸 규칙만(DEFAULT_CHECK)
+  const qc = useQueryClient();
   const dctx = useDictCtx();
   const check = useMemo(() => props.check ?? (dctx ? rulesCheckPort(dctx) : DEFAULT_CHECK), [props.check, dctx]);
   const [b, , update] = useBasket(props.uid);
@@ -218,7 +221,24 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     if (!r.ok) return null;
     return r.data.items.find((x) => x.name === row.name && x.ver > 0 && (x.kind === row.kind || (row.kind === 'entity-term' && x.kind === 'term'))) ?? null;
   };
+  // 담기 실행은 한 번만(TPG6F03-04) — 기다리는 동안 다시 누르면 무시. 응답을 반영하기 전에 폼 · 계정이 요청 때와 같은지 본다
+  const formSig = useRef('');
+  formSig.current = JSON.stringify([kind, w, dm, tm, en, scope]);
+  const addBusy = useRef(false);
   const add = async (r: FormResult, reset: () => void) => {
+    if (addBusy.current) return;
+    addBusy.current = true;
+    try {
+      await addRun(r, reset);
+    } finally {
+      addBusy.current = false;
+    }
+  };
+  const addRun = async (r: FormResult, reset: () => void) => {
+    const sig0 = formSig.current;
+    const ep0 = identityEpochNow();
+    /** 기다리는 사이 폼을 고쳤거나 계정이 바뀌었으면 false — 그 결과는 버린다(고친 입력을 지우지 않는다) */
+    const fresh = () => formSig.current === sig0 && identityEpochNow() === ep0;
     if ('error' in r) {
       fail(r.error, r.field);
       return;
@@ -232,8 +252,11 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
       return;
     }
     // 문맥을 아직 읽는 중이면 기다린다 — 읽기 전에 누른 담기도 같은 판정 · 같은 문구(못 읽으면 서버 검사가 막는다)
-    const cx = props.check ? null : (dctx ?? (await ensureDictCtx(api)));
+    const cx = props.check ? null : (dctx ?? (await ensureDictCtx(qc, api)));
+    if (!fresh()) return;
     const ck = props.check ?? (cx ? rulesCheckPort(cx) : check);
+    /** 완전한 문맥(또는 넣어 준 검사 포트)으로 판정했나 — 아니면 서버 검사가 답해야 담는다(TPG6F03-03) */
+    const judged = !!props.check || !!cx;
     // 다른 단어가 쓰는 약어(목업 add — 사전 단어)
     if (row.kind === 'word') {
       const own = abbrOwner(cx, row.name, row.abbr ?? '');
@@ -241,6 +264,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     }
     // 같은 이름이 공통 · 기관 사전에(목업 add — ‘이미 {출처} 사전에 있습니다({ID})’)
     const ex = await dictSame(row);
+    if (!fresh()) return;
     if (ex) {
       const src = ex.src === 'org' ? '기관' : '공통';
       return fail(`‘${row.name}’${eunNeun(row.name)} 이미 ${src} 사전에 있습니다(${ex.id}) — ${src === '기관' ? '[변경 담기]를 쓰세요' : '공통 표준을 쓰세요'}`, nameField);
@@ -250,9 +274,15 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
       fail(probs[0]!.msg, probs[0]!.f === 'abbr' && row.kind === 'word' ? 'wd-abbr' : nameField);
       return;
     }
-    // 담을 때 서버 검사(사전 · 열린 신청까지) — 답하지 못하면 담고 신청 때 서버 재검사에 맡긴다
-    const sv = await serverCheck([...b.items, row]);
+    // 담을 때 서버 검사(사전 · 열린 신청까지) — 답하지 못해도 문맥으로 판정했으면 담고 신청 때 서버 재검사에 맡긴다
+    const sv = await serverCheck([...basketSnapshot(props.uid).items, row]);
+    if (!fresh()) return;
     if (stopped(sv)) return;
+    // 문맥도 못 읽고 서버 검사도 답하지 못했다(네트워크 · 5xx) — 판정 없이 담지 않는다
+    if (!judged && sv === null) {
+      toast('사전을 검사하지 못해 담지 않았습니다 — 잠시 뒤 다시 시도하세요', 'danger');
+      return;
+    }
     const sb = blocking(sv && 'probs' in sv ? (sv.probs[row.key] ?? []) : []);
     if (sb.length) {
       fail(sb[0]!.msg, nameField);
@@ -321,21 +351,53 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   const fields = chg ? chgFields(chg) : [];
   const changed = chg ? chgOf(fields, cv) : {};
   const nChanged = Object.keys(changed).length;
-  const chgOk = () => {
-    if (!chg) return;
+  const cascOpts = { sep: defaultCheckPolicy().naming.sep, ...(check.ready ? { analyze: (n: string, k: 'term' | 'entity-term') => check.analyze(n, k, []) } : {}) };
+  const chgBusy = useRef(false);
+  const chgOk = async () => {
+    if (!chg || chgBusy.current) return;
+    chgBusy.current = true;
+    try {
+      await chgRun(chg);
+    } finally {
+      chgBusy.current = false;
+    }
+  };
+  const chgRun = async (d0: DictItemDetail) => {
     if (!nChanged) {
       toast('바뀐 칸이 없습니다', 'info');
       return;
     }
-    const other = b.items.find((x) => x.id === chg.id && x.op !== 'change');
+    const other = b.items.find((x) => x.id === d0.id && x.op !== 'change');
     if (other) {
-      toast(`‘${chg.name}’은(는) 이미 바구니에 ${OP_LABEL[other.op]}(으)로 있습니다 — 먼저 빼세요`, 'info');
+      toast(`‘${d0.name}’은(는) 이미 바구니에 ${OP_LABEL[other.op]}(으)로 있습니다 — 먼저 빼세요`, 'info');
       return;
     }
-    const nrow = opRow({ ...chg, domainName: chg.relations.domain?.name ?? null }, 'change', changed);
-    // 단어 이름 · 약어 변경 → 쓰는 용어 변경 행 자동(목업 wordCascade · syncCascade — ‘변경 · 자동’)
-    const d0 = chg;
-    const casc = d0.kind === 'word' ? wordCascade(d0, d0.relations.terms.items, changed['단어명']?.[1] ?? d0.name, changed['영문약어명']?.[1] ?? d0.abbr) : [];
+    const nrow = opRow({ ...d0, domainName: d0.relations.domain?.name ?? null }, 'change', changed);
+    // 단어 이름 · 약어 변경 → 쓰는 용어 변경 행 자동(목업 wordCascade · syncCascade — ‘변경 · 자동’). 구성 단어 기준이라 문맥을 기다린다
+    let casc: ReturnType<typeof wordCascade> = [];
+    const vers = new Map<string, number>();
+    if (d0.kind === 'word') {
+      const ep0 = identityEpochNow();
+      const cx = props.check ? null : (dctx ?? (await ensureDictCtx(qc, api)));
+      const port = props.check ?? (cx ? rulesCheckPort(cx) : check);
+      casc = wordCascade(d0, d0.relations.terms.items, changed['단어명']?.[1] ?? d0.name, changed['영문약어명']?.[1] ?? d0.abbr, {
+        sep: defaultCheckPolicy().naming.sep,
+        ...(port.ready ? { analyze: (n: string, k: 'term' | 'entity-term') => port.analyze(n, k, []) } : {}),
+      });
+      // 자동 행은 읽을 때 버전(신청 itemVer)을 확인한 뒤에만 담는다(TPG6F03-06) — 하나라도 못 읽으면 아무것도 담지 않는다
+      const got = await Promise.all(casc.map((c) => api.call('dictionaryGetItem', { path: { kind: c.ref.kind, id: c.ref.id } })));
+      if (identityEpochNow() !== ep0) return;
+      const auth = got.find((r) => !r.ok && r.status === 401);
+      if (auth && !auth.ok) return goLogin(auth.status, auth.error);
+      const bad = got.filter((r) => !r.ok).length;
+      if (bad) {
+        toast(`이 단어를 쓰는 용어 ${bad}건의 지금 버전을 확인하지 못해 담지 않았습니다 — 다시 [바구니에 반영]을 누르세요`, 'danger');
+        return;
+      }
+      got.forEach((r, i) => {
+        if (r.ok) vers.set(casc[i]!.ref.id, r.data.ver);
+      });
+    }
     upd((now) => {
       const cur = now.items.find((x) => x.id === d0.id && x.op === 'change');
       let items = cur ? now.items.map((x) => (x === cur ? { ...x, chg: changed } : x)) : [...now.items, nrow];
@@ -343,19 +405,17 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
       items = items.filter((x) => x.auto !== d0.id || casc.some((c) => c.ref.id === x.id));
       for (const c of casc) {
         const ex = items.find((x) => x.id === c.ref.id);
-        const row: BasketRow = { key: ex?.key ?? newRowKey(), kind: c.ref.kind, op: 'change', id: c.ref.id, name: c.ref.name, abbr: c.ref.abbr, chg: c.chg, auto: d0.id, from: `단어 ‘${d0.name}’ 변경에 따름` };
-        if (ex?.ver !== undefined) row.ver = ex.ver;
+        const row: BasketRow = { key: ex?.key ?? newRowKey(), kind: c.ref.kind, op: 'change', id: c.ref.id, ver: vers.get(c.ref.id)!, name: c.ref.name, abbr: c.ref.abbr, chg: c.chg, auto: d0.id, from: `단어 ‘${d0.name}’ 변경에 따름` };
         if (!ex) items.push(row);
-        else if (ex.auto === d0.id) items = items.map((x) => (x === ex ? { ...row, ...(ex.ver !== undefined ? { ver: ex.ver } : {}) } : x));
+        else if (ex.auto === d0.id) items = items.map((x) => (x === ex ? row : x));
       }
       return { ...now, id: now.id ?? newRowKey(), items };
     });
-    // 자동 행의 읽을 때 버전 — 용어 상세에서(신청 itemVer)
-    for (const c of casc)
-      void api.call('dictionaryGetItem', { path: { kind: c.ref.kind, id: c.ref.id } }).then((r) => {
-        if (r.ok) update((now) => ({ ...now, items: now.items.map((x) => (x.id === c.ref.id && x.auto === d0.id ? { ...x, ver: r.data.ver } : x)) }));
-      });
-    toast(`‘${d0.name}’ 변경 — 칸 ${nChanged}개를 바구니에 반영했습니다${casc.length ? ` · 이 단어를 쓰는 용어 ${casc.length}건도 함께 담김` : ''}`, 'success');
+    // 참조 목록이 잘렸으면(상세는 앞 일부만 준다) 다 담았다고 알리지 않는다(TPG6F03-05)
+    const refs = d0.relations.terms;
+    const cut = d0.kind === 'word' && refs.total > refs.items.length;
+    if (cut) toast(`‘${d0.name}’ 변경 — 칸 ${nChanged}개를 바구니에 반영했습니다 · 이 단어를 쓰는 용어 ${refs.total}건 중 읽은 ${refs.items.length}건만 확인했습니다 — 나머지 용어는 직접 변경을 담으세요`, 'info');
+    else toast(`‘${d0.name}’ 변경 — 칸 ${nChanged}개를 바구니에 반영했습니다${casc.length ? ` · 이 단어를 쓰는 용어 ${casc.length}건도 함께 담김` : ''}`, 'success');
     setChg(null);
     setDirty(false);
   };
@@ -372,9 +432,14 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
       }
       setChg(d.data);
       setCv(valuesOfRow(r));
+      // 바구니 먼저 보기에서 접힌 폼을 펼치고 첫 편집 칸으로(목업 840 ~ 842줄)
+      setFirst(false);
+      setTimeout(() => document.querySelector<HTMLElement>('#chg-body input, #chg-body textarea, #chg-body select')?.focus(), 0);
       return;
     }
     if (r.op !== 'add') return;
+    setFirst(false);
+    setTimeout(() => bodyRef.current?.querySelector<HTMLElement>('.rq-form:not([hidden]) input:not([readonly]):not([disabled]), .rq-form:not([hidden]) select')?.focus(), 0);
     upd((cur) => removeRow(cur, r.key));
     const k = r.kind as FormKind;
     setKind(k);
@@ -514,7 +579,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     const r = await api.call('approvalsCreate', { body, headers: { 'Idempotency-Key': idem.key(JSON.stringify(body)) } });
     idem.settle(r);
     // 신청이 끝났거나 사전 · 다른 신청과 부딪혔으면 문맥을 다음에 다시 읽는다(세션 동안 한 번만 읽는 캐시)
-    if (r.ok || r.status === 409) invalidateDictCtx();
+    if (r.ok || r.status === 409) invalidateDictCtx(qc);
     if (r.ok) {
       // 최신 바구니에서 실제로 올린 행 키만 뺀다 — 기다리는 사이 담은 행 · 고친 사유 칸은 남는다(TP2204-01 · R1-01)
       const sent = new Set(body.items.map((x) => x.key));
@@ -547,9 +612,11 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     if (drBox !== null) drNameRef.current?.select();
     // 상자를 열 때 한 번만
   }, [drBox !== null]);
-  const saveList = (L: Draft[]) => {
-    writeDrafts(localStorage, props.uid, L);
+  /** 초안 목록 저장 — 성공했을 때만 true(저장 공간 부족 등). 부른 쪽은 true를 확인한 뒤에만 바구니를 바꾼다(TPG6F03-01) */
+  const saveList = (L: Draft[]): boolean => {
+    if (!writeDrafts(localStorage, props.uid, L)) return false;
     setDrafts(L);
+    return true;
   };
   const drSave = () => {
     if (!b.items.length) {
@@ -560,7 +627,10 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   };
   const drOk = () => {
     const now = basketSnapshot(props.uid);
-    saveList(addDraft(readDrafts(localStorage, props.uid), (drBox ?? '').trim() || '이름 없는 초안', now, new Date(), newRowKey()));
+    if (!saveList(addDraft(readDrafts(localStorage, props.uid), (drBox ?? '').trim() || '이름 없는 초안', now, new Date(), newRowKey()))) {
+      toast('초안으로 보관하지 못했습니다 — 저장 공간이 부족합니다. 초안을 정리한 뒤 다시 보관하세요(바구니는 그대로입니다)', 'danger');
+      return;
+    }
     upd(() => ({ ...EMPTY_BASKET }));
     setDrBox(null);
     toast('초안으로 보관했습니다 — [초안]에서 다시 불러옵니다', 'success');
@@ -584,12 +654,18 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     const had = cur.items.length > 0;
     let L = removeDraft(readDrafts(localStorage, props.uid), d.id);
     if (had) L = addDraft(L, `자동 보관 · ${nowStr(new Date())}`, cur, new Date(), newRowKey());
-    saveList(L);
+    if (!saveList(L)) {
+      toast(`초안 ‘${d.name}’${eulReul(d.name)} 불러오지 않았습니다 — ${had ? '지금 바구니를 초안으로 보관하지 못했습니다' : '초안 목록을 저장하지 못했습니다'}(저장 공간 부족). 초안을 정리한 뒤 다시 불러오세요`, 'danger');
+      return;
+    }
     upd(() => ({ ...EMPTY_BASKET, items: d.items, reason: d.reason }));
     toast(`초안 ‘${d.name}’${eulReul(d.name)} 불러왔습니다${had ? ' — 지금 바구니는 초안으로 보관했습니다' : ''}`, 'info');
   };
   const drDel = (d: Draft) => {
-    saveList(removeDraft(readDrafts(localStorage, props.uid), d.id));
+    if (!saveList(removeDraft(readDrafts(localStorage, props.uid), d.id))) {
+      toast('초안을 지우지 못했습니다 — 다시 시도하세요', 'danger');
+      return;
+    }
     toast('초안을 지웠습니다', 'info');
   };
   // [초안] 메뉴는 바깥을 누르면 닫힌다(목업 document click)
@@ -812,6 +888,8 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
                         ? chgNote(chg, f.l, v.trim(), {
                             clash: !!dctx?.dict.some((x) => x.id !== chg.id && x.kind === chg.kind && x.name === v.trim() && x.ver > 0),
                             terms: chg.relations.terms.items,
+                            total: chg.relations.terms.total,
+                            cascade: cascOpts,
                             eunNeun,
                           })
                         : ''}
@@ -1282,6 +1360,66 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
         </button>
         <button className="btn primary" type="button" id="rq-go" disabled={!!block || busy} aria-disabled={block || busy ? true : undefined} aria-busy={busy || undefined} title={block ?? undefined} onClick={() => void submit()}>
           {warn?.kind === 'warn' ? '경고 확인 후 신청하기' : rows.length ? `${rows.length}건 신청하기` : '신청하기'}
+        </button>
+      </div>
+    </aside>
+  );
+}
+
+/** dict.request 허용 역할 이름(PERMS — 권한표가 바뀌면 문구도 따라간다) */
+export const requestRolesText = (): string => permOf('dict.request').roles.map((r) => ROLE_NAME[r as Role] ?? r).join(' · ');
+
+/**
+ * 조회 전용 바구니(목업 779 ~ 783줄 · BH-dictionary-192) — dict.request가 없는 사용자가 상단 바 바구니(?basket=1)로 왔을 때.
+ * 담긴 항목과 이유만 보인다. 신청 · 초안 · 담기 · 빼기 · 고치기 단추가 없고 서버 요청(검사 · 문맥 · 신청)도 하지 않는다.
+ */
+export function ReadOnlyBasket(props: { uid: string; onClose: () => void }) {
+  const [b] = useBasket(props.uid);
+  const rows = orderRows(b.items);
+  return (
+    <aside className="rpanel wide open" id="pn-request" aria-label="바구니 · 신청하기">
+      <div className="rp-head">
+        <div className="t">
+          <h2>바구니 · 신청하기</h2>
+          <button className="iconbtn close u-w-28 u-h-28" type="button" aria-label="바구니 닫기 — 담은 항목은 그대로" title="바구니 닫기 — 담은 항목은 그대로" onClick={props.onClose}>
+            <Icon name="x" size={16} />
+          </button>
+        </div>
+      </div>
+      <div className="rp-body">
+        <div className="banner u-mb-12" id="rq-ro">
+          <Icon name="info" size={14} />
+          <div>조회 전용 — 사전 신청은 {requestRolesText()}만 올릴 수 있습니다.</div>
+        </div>
+        <table className="tbl qtbl">
+          <tbody id="q-body">
+            {rows.length ? (
+              rows.map((r) => (
+                <tr data-key={r.key} key={r.key}>
+                  <td className="qitem">
+                    <div className="qline">
+                      <span className="badge">{r.op === 'change' && r.auto ? '변경 · 자동' : `${OP_LABEL[r.op]} · ${DICT_KIND_NAME[r.kind]}`}</span>
+                      <b>{r.name}</b>
+                    </div>
+                    <div className="caption">
+                      <span className="mono">{r.abbr ?? ''}</span>
+                      {r.dom ? ` · ${r.dom}` : ''}
+                    </div>
+                  </td>
+                </tr>
+              ))
+            ) : (
+              <tr className="er">
+                <td className="caption muted u-tc u-p-16">바구니가 비어 있습니다</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <div className="rp-foot">
+        <span className="grow" />
+        <button className="btn" type="button" onClick={props.onClose}>
+          취소
         </button>
       </div>
     </aside>

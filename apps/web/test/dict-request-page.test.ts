@@ -10,15 +10,10 @@ import { meOf } from './fixtures';
 import { detailOf, fakeDict, searchItem } from './dictServer';
 import { fakeRequest } from './dictRequestServer';
 import { basketStorageKey, readBasket, writeBasket, EMPTY_BASKET } from '../src/pages/dictionary/request/basket';
-import { invalidateDictCtx } from '../src/pages/dictionary/request/ctx';
 
 configure({ asyncUtilTimeout: 4000 });
 afterEach(() => cleanup());
-beforeEach(() => {
-    localStorage.clear();
-    // 사전 문맥은 세션 동안 한 번만 읽는다 — 시험마다 새 서버라 비운다
-    invalidateDictCtx();
-  });
+beforeEach(() => localStorage.clear());
 
 const ITEMS: DictSearchItem[] = [
   searchItem({ id: 'T-1', kind: 'term', name: '고객번호', abbr: 'CUST_NO', domainName: '번호V20', description: '고객을 구별하는 번호', ver: 3 }),

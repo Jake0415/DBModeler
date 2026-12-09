@@ -59,8 +59,8 @@ const dataRows = () => [...document.querySelectorAll<HTMLTableRowElement>('#rows
 const idxOf = (tr: HTMLElement) => Number(tr.getAttribute('aria-rowindex')) - 2;
 const scroller = () => document.querySelector('#rows')!.closest('.scroll') as HTMLElement;
 
-function setup(path = '/dictionary') {
-  const f = fakeDict(fakeAuth(meOf('tda')), MANY, []);
+function setup(path = '/dictionary', id = 'tview') {
+  const f = fakeDict(fakeAuth(meOf(id)), MANY, []);
   renderApp(path, f.responder);
   return f;
 }
@@ -154,7 +154,7 @@ describe('수정 1(TP2103d-01 ~ 04)', () => {
     await waitFor(() => expect((document.activeElement as HTMLElement).dataset.id).toBe('term/T-1'));
   });
   it('[TP2103d-01] 포커스된 체크 칸도 창 밖에 나가도 DOM에 남는다', async () => {
-    setup();
+    setup('/dictionary', 'tda'); // 체크 칸은 신청 권한이 있을 때만
     await waitFor(() => expect(document.querySelector('[data-ck="term/T-1"]')).not.toBeNull());
     const ck = document.querySelector<HTMLInputElement>('[data-ck="term/T-1"]')!;
     ck.focus();

@@ -32,7 +32,7 @@ import { basketSnapshot, saveBasketNow, useBasket } from './request/basketStore'
 import { addDraft, readDrafts, writeDrafts } from './request/drafts';
 import { canRedo, redoBanner, redoDenyText, redoMissingText, redoRows } from './request/redo';
 import { opRow, sameFields } from './request/change';
-import { DimButton, REQ_PARAM, RequestPanel, type FormKind, type PanelOpen } from './request/RequestPanel';
+import { DimButton, ReadOnlyBasket, REQ_PARAM, RequestPanel, type FormKind, type PanelOpen } from './request/RequestPanel';
 import { SameDialog } from './request/SameDialog';
 import { isBareSel, pendingDoc, useResolveSel } from './request/sel';
 import { useVirtualRows } from './virtual';
@@ -142,6 +142,8 @@ export function DictionaryPage() {
   const canRequest = canNow(me, 'dict.request', today);
   const [basket, , updateBasket] = useBasket(me.id);
   const [rq, setRq] = useState<PanelOpen | null>(() => (canRequest ? reqOf(loc.search, 1) : null));
+  // dict.request가 없는 사용자의 상단 바 바구니(?basket=1) — 조회 전용 패널(목업 779 ~ 783줄 · BH-dictionary-192)
+  const [roBasket, setRoBasket] = useState(() => !canRequest && new URLSearchParams(loc.search).get('basket') === '1');
   /** 고른 항목 — 필터로 숨어도 일괄 대상이므로 항목 값까지 들고 있는다(TP2204-07) */
   const [picked, setPicked] = useState<ReadonlyMap<string, DictSearchItem>>(() => new Map());
   /** [필터에 맞는 전체 고르기]로 고른 키 — 어느 필터(condParams)에서 골랐는지와 함께(R1-04: 지금 필터의 선택만 센다) */
@@ -159,6 +161,7 @@ export function DictionaryPage() {
     reqSeen.current = loc.search;
     const r = canRequest ? reqOf(loc.search, Date.now()) : null;
     if (r) setRq(r);
+    if (!canRequest && new URLSearchParams(loc.search).get('basket') === '1') setRoBasket(true);
   }, [loc.search, canRequest]);
   // ?redo=<문서 번호> — 반려 · 회수된 내 문서를 바구니 · 사유로 다시 채운다(목업 824 ~ 835). 처리 뒤 주소에서 redo를 지운다.
   // TP2206-02: 지금 주소의 redo 문서에 대한 응답만 반영한다 — redo가 바뀌거나 화면을 떠나면 그 요청은 취소 · 무시하고, 지울 때도 라우터의 지금 주소에서 그 redo만 지운다.
@@ -361,6 +364,12 @@ export function DictionaryPage() {
     io.observe(el);
     return () => io.disconnect();
   }, [hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError, fetchNextPage, rows.length]);
+  // 머리 체크가 고를 앞 CAP행은 목록을 그릴 때 채운다(목업 297줄 — 앞 500행을 그림, 한 쪽이 200건이라 이어 읽는다).
+  // 누른 뒤에 읽어서 고르지 않는다(TPG6F03-07). 필터가 바뀌면 조회 키가 달라 이전 응답은 이 목록에 들어오지 않는다.
+  useEffect(() => {
+    if (!canRequest || rows.length >= HEAD_CAP || !hasNextPage || isFetching || isFetchNextPageError) return;
+    void fetchNextPage({ cancelRefetch: false });
+  }, [canRequest, rows.length, hasNextPage, isFetching, isFetchNextPageError, fetchNextPage]);
 
   // 지운 뒤 포커스 — 남은 조건 칩, 없으면 [필터](목업 335줄)
   useEffect(() => {
@@ -444,6 +453,7 @@ export function DictionaryPage() {
   const openReq = (kind: FormKind = 'term', first = false) => setRq({ kind, nonce: Date.now(), ...(first ? { first } : {}) });
   const closeReq = () => {
     setRq(null);
+    setRoBasket(false);
     const p = new URLSearchParams(loc.search);
     if (p.has('req') || p.has('basket')) {
       p.delete('req');
@@ -469,27 +479,16 @@ export function DictionaryPage() {
       return n;
     });
   /**
-   * 머리 체크(목업 L-10 · CAP 500 — 297 · 326 ~ 328줄): 앞 500행 중 고를 수 있는 것만 고른다 — 한 쪽이 200건이라 500행이 될 때까지 다음 쪽을 이어 받는다.
-   * 풀 때는 받은 행 전부 + 이 필터에서 [전체 고르기]로 고른 것까지 푼다.
+   * 머리 체크(목업 L-10 · CAP 500 — 326 ~ 328줄): **지금 그려진** 앞 500행 중 고를 수 있는 것만 고른다 — 보지 않은 행을 읽어 고르지 않는다.
+   * 나머지는 [필터에 맞는 전체 n건 고르기]로 따로. 풀 때는 받은 행 전부 + 이 필터에서 [전체 고르기]로 고른 것까지 푼다.
    */
-  const pickAll = async (on: boolean) => {
-    let L = rows;
-    if (on) {
-      let more = list.hasNextPage;
-      while (L.length < HEAD_CAP && more) {
-        const r = await list.fetchNextPage();
-        if (r.isError || !r.data) break;
-        const seen = new Set<string>();
-        L = r.data.pages.flatMap((p) => p.items).filter((it) => (seen.has(selOf(it)) ? false : (seen.add(selOf(it)), true)));
-        more = !!r.hasNextPage;
-      }
-    }
+  const pickAll = (on: boolean) => {
     const sig = JSON.stringify(condParams(cond));
     setPicked((x) => {
       const n = new Map(x);
-      if (on) for (const it of L.slice(0, HEAD_CAP).filter(pickable)) n.set(selOf(it), it);
+      if (on) for (const it of capRows.filter(pickable)) n.set(selOf(it), it);
       else {
-        for (const it of L) n.delete(selOf(it));
+        for (const it of rows) n.delete(selOf(it));
         if (fullPick && fullPick.sig === sig) for (const k of fullPick.keys) n.delete(k);
       }
       return n;
@@ -984,7 +983,7 @@ export function DictionaryPage() {
                         }}
                         checked={allPicked}
                         disabled={!drawnPickable.length}
-                        onChange={(e) => void pickAll(e.target.checked)}
+                        onChange={(e) => pickAll(e.target.checked)}
                       />
                     </th>
                   ) : null}
@@ -998,7 +997,7 @@ export function DictionaryPage() {
                   <th>버전</th>
                 </tr>
               </thead>
-              <tbody id="rows" ref={rowsRef} onFocus={vr.onFocus} onBlur={vr.onBlur}>
+              <tbody id="rows" ref={rowsRef} data-loaded={rows.length} onFocus={vr.onFocus} onBlur={vr.onBlur}>
                 {body}
               </tbody>
             </table>
@@ -1019,6 +1018,7 @@ export function DictionaryPage() {
             onCopy={(d) => setRq({ kind: formKind(d.kind), copy: d, nonce: Date.now() })}
           />
         ) : null}
+        {!canRequest && roBasket ? <ReadOnlyBasket uid={me.id} onClose={closeReq} /> : null}
         {same ? <SameDialog items={pickedItems} onClose={() => setSame(false)} onApply={applySame} /> : null}
       </div>
     </>

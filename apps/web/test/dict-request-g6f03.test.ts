@@ -100,7 +100,7 @@ describe('단어 변경 → 쓰는 용어(cascade.ts — 목업 wordCascade)', (
     expect(wordCascade(word, terms, '고객', 'CUST')).toEqual([]);
     expect(wordCascade(word, terms, ' ', ' ')).toEqual([]);
     // 구분자 없음
-    expect(wordCascade(word, [terms[0]!], '', 'CSTM', '')[0]!.chg).toEqual({ 영문약어명: ['CUST_NO', 'CSTM_NO'] });
+    expect(wordCascade(word, [terms[0]!], '', 'CSTM', { sep: '' })[0]!.chg).toEqual({ 영문약어명: ['CUST_NO', 'CSTM_NO'] });
   });
   const eunNeun = (w: string) => (w.endsWith('객') ? '은' : '는');
   it('[BH-dictionary-110][BH-dictionary-114] 변경 폼 칸 안내 — 과거 이름 · 함께 담김 · 이미 있음 · 형식단어', () => {

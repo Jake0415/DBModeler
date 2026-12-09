@@ -4,10 +4,11 @@
  *   syn · forbid · isFormat · cls · 결재 중 항목(open) · 분류 · 그룹 · 타입이 없다 — 금칙어 · 승인 전 · 분류 판정은 담기 · 신청 때 서버 검사(POST /dictionary/check)가 막는다.
  * 다음(T-P2-G6F14 GET /dictionary/check-context 병합 뒤): loadDictCtx 안쪽을 그 한 번 호출로 바꾼다 — 훅 · 포트 연결은 그대로.
  */
-import { useEffect, useState } from 'react';
+import { useQuery, type QueryClient } from '@tanstack/react-query';
 import type { DictSearchItem, DictSearchPage } from '@neodb/api-client';
 import { DEFAULT_LOGICAL_TYPES, type CheckDictEntry } from '@neodb/domain';
 import { useApi } from '../../../context';
+import { identityEpochNow, useIdentityEpoch } from '../../../session/sessionIdentity';
 import type { CheckCtx } from './check';
 import { DEFAULT_CLASSES, DEFAULT_GROUPS } from './forms';
 
@@ -51,59 +52,72 @@ export function abbrOwner(ctx: CheckCtx | null, name: string, abbr: string): Che
 type Fetch = (query: { kind: 'word' | 'domain'; limit: number; cursor?: string }) => Promise<DictSearchPage | null>;
 
 /** 단어 · 도메인 전부를 쪽 넘김으로 모은다 — 한 쪽이라도 못 읽으면 null(부분 사전으로 틀린 판정을 내지 않는다) */
-export async function loadDictCtx(fetchPage: Fetch): Promise<CheckCtx | null> {
+export async function loadDictCtx(fetchPage: Fetch, maxPages = MAX_PAGES): Promise<CheckCtx | null> {
   // 종류마다 따로(동시에) 넘긴다
   const one = async (kind: 'word' | 'domain'): Promise<DictEntry[] | null> => {
     const out: DictEntry[] = [];
     let cursor: string | undefined;
-    for (let i = 0; i < MAX_PAGES; i++) {
+    for (let i = 0; i < maxPages; i++) {
       const p = await fetchPage({ kind, limit: PAGE, ...(cursor ? { cursor } : {}) });
       if (!p) return null;
       out.push(...p.items.filter((x) => x.kind === kind).map(toDictEntry));
-      if (!p.nextCursor) break;
+      if (!p.nextCursor) return out;
       cursor = p.nextCursor;
     }
-    return out;
+    // 쪽 한도까지 읽었는데 다음 쪽이 남았다 — 다 읽지 못한 사전은 ‘성공’이 아니다(TPG6F03-03)
+    return null;
   };
   const [w, d] = await Promise.all([one('word'), one('domain')]);
   return w && d ? { ...BASE_CTX, dict: [...w, ...d] } : null;
 }
 
-/** 같은 세션 안에서는 한 번만 읽는다(패널을 다시 열 때마다 읽지 않음). 신청 · 반영으로 사전이 바뀌면 invalidateDictCtx */
-let cache: Promise<CheckCtx | null> | null = null;
-export function invalidateDictCtx(): void {
-  cache = null;
-}
-
 type Api = ReturnType<typeof useApi>;
-/** 사전 문맥을 읽는다(읽는 중이면 그 읽기를 함께 기다린다) — 담기처럼 판정 직전에 문맥이 꼭 있어야 할 때 */
-export function ensureDictCtx(api: Api): Promise<CheckCtx | null> {
-  if (!cache) {
-    const p = loadDictCtx(async (query) => {
-      const r = await api.call('dictionarySearchItems', { query: { ...query, src: 'all' } });
+/**
+ * 문맥 조회 키 — 계정 정체 epoch(D-056)를 넣는다: 계정이 바뀌면 다른 키라 이전 계정의 문맥 · 진행 중 응답을 쓰지 않는다
+ * (정체가 바뀔 때 SessionGate가 me 밖 조회를 모두 처음으로 되돌리는 것과 함께 — 두 겹).
+ */
+const CTX_KEY = ['dict', 'check-ctx'] as const;
+export const dictCtxKey = (epoch: number) => [...CTX_KEY, epoch] as const;
+
+const ctxQuery = (api: Api, epoch: number) => ({
+  queryKey: dictCtxKey(epoch),
+  queryFn: async ({ signal }: { signal: AbortSignal }): Promise<CheckCtx> => {
+    const c = await loadDictCtx(async (query) => {
+      const r = await api.call('dictionarySearchItems', { query: { ...query, src: 'all' }, signal });
       return r.ok ? r.data : null;
     });
-    cache = p;
-    // 실패는 기억하지 않는다 — 다음에 다시 읽는다
-    void p.then((c) => {
-      if (!c && cache === p) cache = null;
-    });
-  }
-  return cache;
+    // 실패는 기억하지 않는다(오류 상태 — 다음에 다시 읽는다)
+    if (!c) throw new Error('dict-ctx');
+    return c;
+  },
+  // 같은 세션 안에서는 한 번만 읽는다(패널을 다시 열 때마다 읽지 않음) — 신청 · 충돌 때 invalidateDictCtx가 비운다
+  staleTime: Infinity,
+  gcTime: Infinity,
+  retry: false as const,
+  refetchOnWindowFocus: false as const,
+});
+
+/** 문맥을 비운다 — 열려 있는 패널의 문맥도 함께 비워져(읽는 동안 null) 새로 읽는다. 진행 중이던 이전 읽기는 취소된다 */
+export function invalidateDictCtx(qc: QueryClient): void {
+  void qc.resetQueries({ queryKey: CTX_KEY });
 }
 
-/** 사전 문맥 — 읽는 동안 · 못 읽으면 null(포트는 정책 칸 규칙만) */
-export function useDictCtx(): CheckCtx | null {
+/** 사전 문맥을 읽는다(읽는 중이면 그 읽기를 함께 기다린다) — 담기처럼 판정 직전에 문맥이 꼭 있어야 할 때. 못 읽으면 null */
+export async function ensureDictCtx(qc: QueryClient, api: Api): Promise<CheckCtx | null> {
+  const epoch = identityEpochNow();
+  try {
+    const c = await qc.fetchQuery(ctxQuery(api, epoch));
+    // 기다리는 사이 계정이 바뀌었으면 이전 계정의 답이다 — 버린다
+    return epoch === identityEpochNow() ? c : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 사전 문맥 — 읽는 동안 · 못 읽으면 null(포트는 정책 칸 규칙만). off = 읽지 않는다(조회 전용) */
+export function useDictCtx(off = false): CheckCtx | null {
   const api = useApi();
-  const [ctx, setCtx] = useState<CheckCtx | null>(null);
-  useEffect(() => {
-    let live = true;
-    void ensureDictCtx(api).then((c) => {
-      if (live) setCtx(c);
-    });
-    return () => {
-      live = false;
-    };
-  }, [api]);
-  return ctx;
+  const epoch = useIdentityEpoch();
+  const q = useQuery({ ...ctxQuery(api, epoch), enabled: !off });
+  return q.data ?? null;
 }

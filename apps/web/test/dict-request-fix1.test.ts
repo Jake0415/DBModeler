@@ -171,12 +171,12 @@ describe('[TP2204-07] 선택 건수와 일괄 대상', () => {
     await waitFor(() => expect(names().sort()).toEqual(['고객', '고객번호']));
   });
   it('[TP2204-07][MD-16][BH-dictionary-064] 보이는 행을 모두 고르면 [필터에 맞는 전체 n건 고르기]', async () => {
-    // 머리 체크는 앞 500행까지(목업 CAP — 한 쪽 200건이라 3쪽 600행을 받는다) — 그보다 많을 때만 [전체 고르기]
+    // 머리 체크는 이미 그려진 앞 500행만(목업 326 ~ 335줄 L-10) — 목록을 그릴 때 3쪽 600행까지 읽어 두고, 누른 뒤에는 읽지 않는다(TPG6F03-07)
     const many = Array.from({ length: 705 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));
     page('/dictionary', { items: many });
-    await rowsReady(200);
+    await waitFor(() => expect(Number($('#rows')!.getAttribute('data-loaded'))).toBe(600));
     fireEvent.click($('#ck-all')!);
-    await waitFor(() => expect($('#bulk-n')!.textContent).toBe('500건 선택'));
+    expect($('#bulk-n')!.textContent).toBe('500건 선택');
     const all = await screen.findByRole('button', { name: '필터에 맞는 전체 705건 고르기' });
     fireEvent.click(all);
     await waitFor(() => expect($('#bulk-n')!.textContent).toBe('705건 선택(필터로 숨은 105건 포함)'));
