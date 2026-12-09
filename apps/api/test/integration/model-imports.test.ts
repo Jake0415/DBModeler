@@ -369,7 +369,8 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     // F-648: 지울 것 = 엔터티 1(EMP_M — 고친 DEPT_M은 남김) · 함께 지워지는 관계 1(EMP_M → DEPT_M)
     expect(r.body).toMatchObject({ dryRun: true, seq: 2, areaDeleted: false, remove: 1, relations: 1 });
     expect(rels).toBe(1);
-    expect(r.body.edited).toEqual([{ itemId: dept.id, name: '부서', by: 'tbiz', byName: '시험 tbiz', at: at.toISOString(), removed: false }]);
+    // F-742(T-P2-G6F23) — 엔터티 행의 entityId = 자기
+    expect(r.body.edited).toEqual([{ itemId: dept.id, entityId: dept.id, name: '부서', by: 'tbiz', byName: '시험 tbiz', at: at.toISOString(), removed: false }]);
     // 함께 지우기를 고르면 삭제 수에 다시 들어간다
     const r2 = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: false, seq: 1, alsoRemove: [dept.id] }, ifMatch: a.rev, idem: 'ed-2' });
     // T-P2-403b 할 일 6: 미리 보기 뒤 순번이 달라도 api는 막지 않고 판정은 collab이 한다(관련 없는 편집은 적용) — 포트 없는 환경은 409 collab_apply_pending
@@ -418,6 +419,8 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const edited = Object.fromEntries((r.body.edited as Array<{ itemId: string; removed: boolean }>).map((x) => [x.itemId, x.removed]));
     expect(edited).toEqual({ [x1.id]: true, [x2.id]: false });
+    // [F-742] 속성 행의 entityId = 그 속성의 엔터티(화면이 엔터티 단위로 묶는 열쇠 — 목업 import-excel 734)
+    expect((r.body.edited as Array<{ itemId: string; entityId?: string }>).map((x) => [x.itemId, x.entityId]).sort()).toEqual([[x1.id, e.id], [x2.id, e.id]].sort());
     // 남는 것 = TWO_M 엔터티 · X2 · 고치지 않은 K(엔터티가 남으면 그 속성도 남는다) → 지우는 것 = X1 하나(속성) — 요약의 지울 것은 엔터티 수라 0(F-648)
     expect(r.body).toMatchObject({ remove: 0, relations: 0 });
   });
