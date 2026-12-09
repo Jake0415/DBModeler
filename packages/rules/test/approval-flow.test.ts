@@ -270,7 +270,7 @@ describe('결재 전이 — 허용', () => {
 
   it('[ARCH-13.4] 재검사 실패 — 반영 없이 이력만(같은 단계 · rev 그대로 · 부수 효과 없음)', () => {
     const r = apprTransition(ctx, dictDoc({ step: 'final', hist: daDone }), { act: 'recheck_fail', rev: 3, why: '단어가 폐기됨' }, U('town'));
-    expect(r).toMatchObject({ ok: true, from: 'final', to: 'final', rev: 3, effects: [], hist: { act: '재검사 실패' } });
+    expect(r).toMatchObject({ ok: true, from: 'final', to: 'final', rev: 3, effects: [], hist: { act: '재검사 실패. 승인 취소' } }); // [BH-approvals-115] 목업 approvals.html 898줄 글자
   });
 
   it('[ARCH-13.4] 위임 — 대리인이 처리하면 forId = 원 담당자', () => {

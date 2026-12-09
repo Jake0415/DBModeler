@@ -64,5 +64,23 @@
     "biz:model:ERP:req=tmod,da=tda": { "surface": null, "phase": "P2" },
     "biz:model:RQMS:req=tmodin,da=tda2": { "surface": null, "phase": "P2" },
     "final:model:RQMS:req=tmodin,da=tda2": { "surface": null, "phase": "P2" }
+  },
+  "collab": {
+    "model.view": {
+      "phase": "P2",
+      "surface": {
+        "ws": { "doc": "model:<areaId>:<ver>", "cookie": "neodb_sid", "deny": ["session-invalid", "session-expired", "session-revoked", "not-found", "review-hidden"] },
+        "spec": "e2e/rbac/collab-permissions.spec.ts",
+        "followup": "F-391"
+      }
+    },
+    "model.edit": {
+      "phase": "P2",
+      "surface": {
+        "ws": { "doc": "model:<areaId>:<ver>", "cookie": "neodb_sid", "write": ["Sync·Update", "Sync·Step2", "SyncReply·Step2", "SyncReply·Update"], "reject": "read-only" },
+        "spec": "e2e/rbac/collab-permissions.spec.ts",
+        "followup": "F-391"
+      }
+    }
   }
 }

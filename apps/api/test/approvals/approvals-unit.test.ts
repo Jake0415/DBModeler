@@ -103,7 +103,7 @@ describe('[T-P2-202][R-07] docVisibility → SQL(appr-visibility.ts 대응표)',
   });
   it('이력 행 → 판정 이력(‘승인’ 문구 — rules daIds가 단계 승인자로 찾는다) · 신청 당시 시스템 스냅샷', () => {
     expect(histEntry({ docId: 'd', at: new Date(), step: 'da', act: 'approve', who: 'u', forId: 'x', self: true, why: '', items: [] })).toEqual({ step: 'da', act: 'DA 승인', whoId: 'u', forId: 'x', self: true });
-    expect(histEntry({ docId: 'd', at: new Date(), step: 'da', act: 'recheck_fail', who: 'u', forId: null, self: false, why: '', items: [] }).act).toBe('재검사 실패');
+    expect(histEntry({ docId: 'd', at: new Date(), step: 'da', act: 'recheck_fail', who: 'u', forId: null, self: false, why: '', items: [] }).act).toBe('재검사 실패. 승인 취소');
     const d = toApprovalDoc({ id: 'd', type: 'model', step: 'da', line: ['da'], systemCode: 'ERP', policyVer: 1, req: 'r', cc: [], key: 'k', area: 'a', title: '', why: 'w', rev: 1, createdAt: new Date(), doneAt: null }, []);
     expect(d).toMatchObject({ sysAt: { code: 'ERP' }, area: 'a', line: ['da'] });
   });
