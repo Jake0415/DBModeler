@@ -865,25 +865,42 @@ test.describe('적용 순간 잠김', () => {
 
   test('[BH-standardize-043] 적용 창을 연 뒤 버전이 확정 결재로 잠기면 — 창 닫힘 · 토스트 ‘지금은 적용할 수 없습니다 — <문서> <단계>. 선택은 그대로 두었습니다’ + [새로고침], 저장 없음', async ({ page, browser, accountAuth }) => {
     test.setTimeout(180_000);
+    // 두 사람이 적용 창을 열어 둔다 — tmod(결재선 · 신청자 밖)와 tmodin(곧 확정 신청할 신청자)
     await open(page, accountAuth, 'tmod', `/standardize?area=${area}`);
     await ready(page);
     await rowOf(page, '고객명').locator('input[type=checkbox]').check();
     await page.locator('#sd-apply').click();
     await expect(page.locator('#mo-apply')).toBeVisible();
-    // 그사이 tmodin(다른 연결)이 표준을 적용하고(모델 검증을 지나게) 확정 신청 → 버전 잠김
-    const o = await pageAs(browser, 'tmodin');
-    await uiApply(o.page, area, [['고객번호', 'apply_term'], ['고객명', 'apply_term']]);
-    await freshList(o.ctx.request, area, (x) => attrOf(x, '고객명').st === 'ok' && attrOf(x, '고객번호').st === 'ok');
-    const docId = await submitVersion(o.ctx.request, area);
-    await o.ctx.close();
+    const s = await pageAs(browser, 'tmodin');
+    await s.page.goto(`/standardize?area=${area}`);
+    await ready(s.page);
+    await rowOf(s.page, '고객명').locator('input[type=checkbox]').check();
+    await s.page.locator('#sd-apply').click();
+    await expect(s.page.locator('#mo-apply')).toBeVisible();
+    // 그사이 tmodin(다른 탭)이 표준을 적용하고(모델 검증을 지나게) 확정 신청 → 버전 잠김
+    const o = await s.ctx.newPage();
+    await uiApply(o, area, [['고객번호', 'apply_term'], ['고객명', 'apply_term']]);
+    await freshList(s.ctx.request, area, (x) => attrOf(x, '고객명').st === 'ok' && attrOf(x, '고객번호').st === 'ok');
+    const docId = await submitVersion(s.ctx.request, area);
+    await o.close();
     const revOf = async () => ((await (await page.request.get(`/api/v1/areas/${area}/versions`)).json()) as { items: Array<{ ver: number; rev: number }> }).items.find((v) => v.ver === VER)!.rev;
     const rev = await revOf();
+    // ① 결재선 · 신청자 밖(tmod) — 결재 중인 문서 번호는 볼 수 없다(설계 §13.2 문서 열람) → 번호 없이 ‘결재 중입니다’
     await page.locator('#mo-apply #ap-go').click();
-    await expect.poll(() => toastsText(page), { timeout: 30_000, message: '잠김 토스트' }).toContain(`지금은 적용할 수 없습니다 — ${docId}`);
+    await expect.poll(() => toastsText(page), { timeout: 30_000, message: '잠김 토스트(tmod)' }).toContain('지금은 적용할 수 없습니다 — 결재 중입니다');
     const t = toastOf(page, '지금은 적용할 수 없습니다');
     await expect(t).toContainText('선택은 그대로 두었습니다');
+    await expect(t).not.toContainText(docId);
     await expect(t.getByRole('button', { name: '새로고침' })).toBeVisible();
     await expect(page.locator('#mo-apply')).toHaveCount(0);
+    // ② 신청자(tmodin)는 문서를 볼 수 있다 — 목업 437 ‘지금은 적용할 수 없습니다 — <문서> <단계>’
+    await s.page.locator('#mo-apply #ap-go').click();
+    await expect.poll(() => toastsText(s.page), { timeout: 30_000, message: '잠김 토스트(신청자)' }).toContain(`지금은 적용할 수 없습니다 — ${docId}`);
+    const t2 = toastOf(s.page, '지금은 적용할 수 없습니다');
+    await expect(t2).toContainText('선택은 그대로 두었습니다');
+    await expect(t2.getByRole('button', { name: '새로고침' })).toBeVisible();
+    await expect(s.page.locator('#mo-apply')).toHaveCount(0);
+    await s.ctx.close();
     // 아무것도 저장되지 않음 — 버전 수정 번호 그대로
     expect(await revOf(), '수정 번호 그대로').toBe(rev);
   });
@@ -953,7 +970,8 @@ test.describe('판정 갈래', () => {
     await expect(fix).toHaveAttribute('href', new RegExp(`^/model\\?area=${area}`));
     await page.locator('#chips .chip[data-filter="todo"]').click();
     await expect(row).toBeVisible();
-    await expect(page.locator('#chips .chip[data-filter="todo"] .n')).toHaveText('1');
+    // 할 일 = 위반 속성 1 + 테이블명은 있지만 엔터티 용어에 연결되지 않은 엔터티(판정주문) 1 — 설계 MD-54 · D-074(목업 updateComp 대신 설계를 따름)
+    await expect(page.locator('#chips .chip[data-filter="todo"] .n')).toHaveText('2');
     await fix.click();
     await expect(page).toHaveURL((u) => u.pathname === '/model' && u.searchParams.get('area') === area);
   });

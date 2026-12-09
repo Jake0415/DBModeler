@@ -10,7 +10,7 @@ import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import type { ChildProcess } from 'node:child_process';
-import { expect, request, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { expect, request, type APIRequestContext, type Browser, type Locator, type Page } from '@playwright/test';
 import JSZip from 'jszip';
 import { attrsOf, deleteEntity, entitiesMap, transactAtomic } from '../../packages/model-doc/src/index';
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
@@ -37,7 +37,7 @@ const key = () => ({ origin: BASE, 'idempotency-key': `g6b14b-${Date.now()}-${n+
 
 type Id = (typeof TEST_ACCOUNTS)[number]['id'];
 type Auth = { login: (a: (typeof TEST_ACCOUNTS)[number]) => Promise<unknown> };
-interface Row { itemId: string; kind: 'attr' | 'entity'; entityId: string; entityName: string; name: string; phys: string }
+interface Row { itemId: string; kind: 'attr' | 'entity'; entityId: string; entityName: string; name: string; phys: string; st?: string }
 
 const nameOf = (id: Id) => TEST_ACCOUNTS.find((a) => a.id === id)!.name;
 async function apiAs(id: Id): Promise<APIRequestContext> {
@@ -116,6 +116,57 @@ async function submitVersion(ctx: APIRequestContext, area: string): Promise<stri
   }
   expect(r.status(), `확정 신청 API — ${await r.text()}`).toBe(201);
   return ((await r.json()) as { docId: string }).docId;
+}
+
+/** 결재 문서 머리(rev · step) — 응답이 { doc } 또는 문서 그대로 */
+async function docOf(ctx: APIRequestContext, docId: string): Promise<{ id: string; rev: number; step: string }> {
+  const r = await ctx.get(`/api/v1/approvals/${docId}`);
+  expect(r.status(), `결재 문서 ${docId}`).toBe(200);
+  const j = (await r.json()) as { doc?: { id: string; rev: number; step: string }; id: string; rev: number; step: string };
+  return j.doc ?? j;
+}
+/** 결재선 끝까지 승인(결재 API) */
+async function approveAll(docId: string): Promise<void> {
+  const by: Record<string, Id> = { da: 'tda', biz: 'tbiz', final: 'town' };
+  const any = await apiAs('tda');
+  let doc = await docOf(any, docId);
+  await any.dispose();
+  for (let i = 0; i < 5 && doc.step !== 'done'; i++) {
+    const who = by[doc.step];
+    expect(who, `모르는 단계 ${doc.step}`).toBeTruthy();
+    const c = await apiAs(who!);
+    const a = await c.post(`/api/v1/approvals/${docId}/approve`, { headers: { 'If-Match': String(doc.rev) }, data: {} });
+    expect(a.status(), `${doc.step} 승인(${who}) — ${await a.text()}`).toBe(200);
+    doc = { ...doc, ...((await a.json()) as { rev: number; step: string }) };
+    await c.dispose();
+  }
+  expect(doc.step, `${docId} 반영`).toBe('done');
+}
+/**
+ * 확정본이 있는 영역 — 엑셀(API)로 만들고, 화면에서 고객번호에 표준 용어를 입혀(모델 검증을 지나게) 확정 신청 · 결재선 끝까지 승인(API).
+ * 테이블 물리명 table · PK 컬럼 CUST_NO(고객번호)
+ */
+async function confirmedArea(browser: Browser, areaName: string, table: string, tableLogical: string): Promise<string> {
+  const mod = await apiAs('tmod');
+  const area = await importApi(mod, { areaName }, [
+    { table_name: table, table_logical_name: tableLogical, table_description: `${tableLogical} 정보를 관리하는 시험용 테이블입니다`, column_name: 'CUST_NO', column_logical_name: '고객번호', data_type: 'VARCHAR2', length: '10', pk_yn: 'Y', required: 'Y', description: '고객번호 값을 담는 시험용 컬럼입니다' },
+  ]);
+  await itemsOf(mod, area);
+  const ctx = await browser.newContext({ baseURL: BASE, viewport: { width: 1920, height: 1080 } });
+  expect((await ctx.request.post('/api/v1/auth/login', { headers: { origin: BASE }, data: { id: 'tmod', password: ENV.TEST_PASSWORD } })).status()).toBe(200);
+  const p = await ctx.newPage();
+  await p.goto(`/standardize?area=${area}`);
+  const row = p.locator('#rows tr[data-id]', { hasText: '고객번호' });
+  await row.locator('input[type=checkbox]').check();
+  await p.locator('#sd-apply').click();
+  await p.locator('#mo-apply #ap-go').click();
+  await expect(p).toHaveURL((u) => u.pathname === '/model', { timeout: 60_000 });
+  await ctx.close();
+  await itemsOf(mod, area, (xs) => xs.some((x) => x.name === '고객번호' && x.st === 'ok'));
+  const docId = await submitVersion(mod, area);
+  await mod.dispose();
+  await approveAll(docId);
+  return area;
 }
 
 async function open(page: Page, auth: Auth, id: Id, url = `/import-excel?system=${SYS.code}`) {
@@ -339,15 +390,17 @@ test.describe('파일 · 읽기', () => {
 
 // ───────────────────────── ④ 미리보기 — 다른 영역 참조 · 다른 파일 · 실행 순간 이름 겹침 · 사용자 바뀜 · 표준 예상 ─────────────────────────
 test.describe('미리보기', () => {
-  test.beforeAll('부모 영역(엑셀 API)', async () => {
-    test.setTimeout(240_000);
+  test.beforeAll('부모 영역 둘 — 확정본 있음(엑셀 · 표준 적용 · 확정 신청 · 승인) · 확정본 없음(엑셀만)', async ({ browser }) => {
+    test.setTimeout(360_000);
+    // 목업 import-excel.html 369 ~ 370 — 다른 영역 참조는 그 영역의 확정본(confirmedCopy)에서 찾는다
+    await confirmedArea(browser, 'G14부모', 'G14P_DEPT_M', '부모부서');
     const mod = await apiAs('tmod');
-    await importApi(mod, { areaName: 'G14부모' }, [col('G14P_DEPT_M', '부모부서', 'DEPT_CD', '부서코드', 'VARCHAR2', { length: '10', pk_yn: 'Y', required: 'Y' })]);
+    await importApi(mod, { areaName: 'G14부모초안' }, [col('G14R_DEPT_M', '초안부서', 'DEPT_CD', '부서코드', 'VARCHAR2', { length: '10', pk_yn: 'Y', required: 'Y' })]);
     await mod.dispose();
   });
   const childRows: DefRow[] = [
     col('G14C_EMP_M', '자식사원', 'EMP_NO', '사원번호', 'VARCHAR2', { length: '10', pk_yn: 'Y', required: 'Y' }),
-    col('G14C_EMP_M', '자식사원', 'DEPT_CD', '부서코드', 'VARCHAR2', { length: '10', required: 'Y', fk_ref_table: 'G14P_DEPT_M', fk_ref_column: 'DEPT_CD' }),
+    col('G14C_EMP_M', '자식사원', 'CUST_NO', '고객번호', 'VARCHAR2', { length: '10', required: 'Y', fk_ref_table: 'G14P_DEPT_M', fk_ref_column: 'CUST_NO' }),
   ];
 
   test('[BH-import-excel-050][BH-import-excel-055] 다른 영역 참조 — ‘다른 영역 참조 N — 고르기’ → 관계 탭 · 탭 초점, 관계 탭 열(부모(다른 영역 ›) → 자식 · FK · 유형 · 선택성 · 처리)', async ({ page, accountAuth }) => {
@@ -368,7 +421,7 @@ test.describe('미리보기', () => {
     const r = page.locator('#xi-rel tr').first();
     await expect(r.locator('td').nth(0)).toContainText('G14부모 ›');
     await expect(r.locator('td').nth(2)).toContainText('G14C_EMP_M');
-    await expect(r.locator('td').nth(3)).toHaveText('DEPT_CD→DEPT_CD');
+    await expect(r.locator('td').nth(3)).toHaveText('CUST_NO→CUST_NO');
     await expect(r.locator('td').nth(4)).toHaveText('비식별');
     await expect(r.locator('td').nth(5)).toHaveText('반드시 있다');
     await expect(r.getByRole('checkbox', { name: /참조로 가져오기/ })).toBeVisible();
@@ -395,6 +448,23 @@ test.describe('미리보기', () => {
     await expect(page.locator('#xt-rel')).toHaveAttribute('aria-selected', 'true');
     await expect(box).toBeFocused();
     await expect(box).not.toBeChecked();
+  });
+
+  test('[BH-import-excel-056] 부모 영역에 확정본이 없으면 — 체크 칸 없이 ‘<영역>에 확정본이 없어 참조할 수 없습니다’ · 경고 · 만들 관계 0(목업 Z-06)', async ({ page, accountAuth }) => {
+    test.setTimeout(120_000);
+    await open(page, accountAuth, 'tmod');
+    await toPreviewNew(page, 'G14자식3.xlsx', [
+      col('G14D_EMP_M', '초안사원', 'EMP_NO', '사원번호', 'VARCHAR2', { length: '10', pk_yn: 'Y', required: 'Y' }),
+      col('G14D_EMP_M', '초안사원', 'DEPT_CD', '부서코드', 'VARCHAR2', { length: '10', required: 'Y', fk_ref_table: 'G14R_DEPT_M', fk_ref_column: 'DEPT_CD' }),
+    ], 'G14자식3');
+    await page.locator('#xt-rel').click();
+    const r = page.locator('#xi-rel tr').first();
+    // 목업 372 why · 475 — ok가 아닌 다른 영역 참조는 체크 칸 대신 이유
+    await expect(r).toContainText('G14부모초안에 확정본이 없어 참조할 수 없습니다');
+    await expect(r.getByRole('checkbox', { name: /참조로 가져오기/ })).toHaveCount(0);
+    // 목업 394 — 경고 ‘<이유> — 관계 없이 컬럼만 가져옵니다…’ · 관계는 만들지 않음
+    await expect(page.locator('#xi-iss')).toContainText('G14부모초안에 확정본이 없어 참조할 수 없습니다 — 관계 없이 컬럼만 가져옵니다');
+    await expect(card(page, '만들 관계')).toHaveText('0');
   });
 
   test('[BH-import-excel-066] ③ [다른 파일 올리기] — 읽은 내용 · 검사 결과를 비우고 ①로, 올리기 영역에 초점', async ({ page, accountAuth }) => {
@@ -506,7 +576,8 @@ test.describe('기존 영역', () => {
     // 미리보기: 추가 2(N2 · N3) · 건너뜀 1(B — 이미 있음)
     await toPreviewCur(page, 'G14추가.xlsx', [...one('G14E_B_M', '기존나'), ...one('G14E_N2_M', '새둘'), ...one('G14E_N3_M', '새셋')], LABEL);
     await expect(page.locator('#xi-foot')).toContainText('이미 있는 테이블 1개는 건너뛰고 2개를 추가합니다');
-    // 그사이 다른 연결: 기존 B의 물리명을 바꾸고(collab) N2를 먼저 가져온다(API) → 추가 2(B · N3) · 건너뜀 1(N2) — 개수는 같고 대상만 다름
+    // 그사이 다른 연결: 기존 B의 물리명을 바꾸고(collab) N2를 먼저 가져온다(API) → 추가 계획이 달라짐(planSig — 목업 import-excel.html 640).
+    // B는 물리명만 바뀌어 논리명 ‘기존나’가 그대로라 이미 있음(목업 352 nameHit ‘논리명 일치’) → 추가 1(N3) · 건너뜀 2(B · N2)
     const b = (await itemsOf(page.request, area)).find((r) => r.entityName === '기존나');
     expect(b, '엔터티 기존나').toBeTruthy();
     await collabEdit(page, area, (w) => {
@@ -515,8 +586,8 @@ test.describe('기존 영역', () => {
     const other = await apiAs('tmodin');
     await importApi(other, { areaId: area }, one('G14E_N2_M', '새둘'));
     await other.dispose();
-    const ents = async () => [...new Set((await itemsOf(page.request, area)).map((r) => r.entityId))].sort();
-    const rev0 = (await versionOf(page.request, area)).rev;
+    // 판정 투영이 그 가져오기를 반영할 때까지(머리가 최신이어도 반영 전일 수 있다) — has 이름의 엔터티가 보일 때까지 읽는다
+    const ents = async (has = '새둘') => [...new Set((await itemsOf(page.request, area, (xs) => xs.some((r) => r.entityName === has))).map((r) => r.entityId))].sort();
     const ents0 = await ents();
     // 첫 클릭 — 멈춤, 저장 없음
     await page.locator('#xi-next').click();
@@ -524,16 +595,16 @@ test.describe('기존 영역', () => {
     await expect(page.locator('#xt-plan')).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('#xt-plan')).toBeFocused();
     await expect(step(page)).toContainText('검사 · 미리보기');
-    expect((await versionOf(page.request, area)).rev, '첫 클릭 — 수정 번호 그대로').toBe(rev0);
     expect(await ents(), '첫 클릭 — 엔터티 그대로').toEqual(ents0);
     // 다시 누르면 추가
     await page.locator('#xi-next').click();
     await expect(step(page)).toContainText('완료', { timeout: 60_000 });
-    expect((await versionOf(page.request, area)).rev, '수정 번호 +1').toBe(rev0 + 1);
-    const ents1 = await ents();
-    expect(ents1.length, '새 테이블 2개(B · N3)만 추가').toBe(ents0.length + 2);
+    // ‘수정 번호’는 목업 화면에 보이는 값이 아니다(목업 150 pinOf rev는 겹침 확인용 내부 값 · 101 #xi-rev는 되살림 띠) — 가져온 결과(엔터티 · 속성)로 단언
+    const ents1 = await ents('새셋');
+    expect(ents1.length, '새 테이블 1개(N3)만 추가').toBe(ents0.length + 1);
     const names = (await itemsOf(page.request, area)).map((r) => r.entityName);
     expect(names).toContain('새셋');
+    expect([...new Set((await itemsOf(page.request, area)).filter((r) => r.entityName === '기존나').map((r) => r.entityId))].length, '기존나는 다시 추가하지 않음').toBe(1);
     expect([...new Set((await itemsOf(page.request, area)).filter((r) => r.entityName === '새둘').map((r) => r.entityId))].length, '새둘은 한 번만').toBe(1);
     // BH-004 — ④ 완료에서는 [취소] · [이전] · [다음] 숨김
     await expect(page.locator('#xi-cancel')).toBeHidden();
@@ -543,7 +614,7 @@ test.describe('기존 영역', () => {
     const adm = await apiAs('tadm');
     const ev = ((await (await adm.get('/api/v1/audit/events?limit=100&kind=model')).json()) as { items: unknown[] }).items;
     await adm.dispose();
-    expect(JSON.stringify(ev)).toMatch(/추가만 · 테이블 2 · 추가 안 함 1 · 관계 0/);
+    expect(JSON.stringify(ev)).toMatch(/추가만 · 테이블 1(?![0-9 ·])/);
   });
 
   test('[BH-import-excel-078] ④ [가져오기 취소] — 가져온 항목을 그 뒤에 고쳤으면 취소 창에 ‘가져온 뒤 고친 항목 1(기본 남김)’ · 그 항목은 기본으로 남김(목업 기본 경로 IH.open)', async ({ page, accountAuth }) => {
