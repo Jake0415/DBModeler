@@ -43,15 +43,15 @@ const ALL_OPS = Object.entries(paths(fragment)).flatMap(([path, item]) => Object
  * 조각에는 있지만 앱이 아직 구현하지 않은 operation(T-P2-G6F20 계약 — 담당 모델러 후보 F-737, BE 구현은 뒤따르는 작업).
  * 구현해 문서에 실리면 아래 ‘아직 문서에 없다’ 단언이 깨진다 — 그때 이 목록에서 빼고 11개 목록에 더한다(그러면 x-errors · 매개변수 · 스키마 대조가 함께 돈다).
  */
-const PENDING_OPS: string[] = ['areasListModelerCandidates'];
+const PENDING_OPS: string[] = []; // T-P2-G6F23 — areasListModelerCandidates 구현(F-737)
 const OPS = ALL_OPS.filter((o) => !PENDING_OPS.includes(String(o.op.operationId)));
 const got = (o: { path: string; method: string }) => paths(exported)[o.path]?.[o.method];
 
 describe('[T-P2-404] catalog 계약 조각 ↔ 내보낸 OpenAPI 문서', () => {
-  it('조각의 operation 11개가 같은 경로 · 메서드 · operationId · x-perm으로 문서에 있다', () => {
+  it('조각의 operation 12개가 같은 경로 · 메서드 · operationId · x-perm으로 문서에 있다', () => {
     expect(OPS.map((o) => o.op.operationId)).toEqual([
       'catalogListSystems', 'catalogCreateSystem', 'catalogGetSystem', 'catalogUpdateSystem', 'areasList', 'areasCreate',
-      'areasGet', 'areasUpdateInfo', 'typesGetSystemMap', 'typesUpdateSystemMap', 'catalogPreviewNaming',
+      'areasGet', 'areasUpdateInfo', 'areasListModelerCandidates', 'typesGetSystemMap', 'typesUpdateSystemMap', 'catalogPreviewNaming',
     ]);
     expect(ALL_OPS.map((o) => String(o.op.operationId)).filter((id) => !OPS.some((o) => o.op.operationId === id))).toEqual(PENDING_OPS);
     for (const o of ALL_OPS.filter((x) => PENDING_OPS.includes(String(x.op.operationId)))) expect(got(o), String(o.op.operationId)).toBeUndefined();
