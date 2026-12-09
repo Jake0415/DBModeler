@@ -18,6 +18,8 @@ export interface DictUsage {
   areaId: string;
   areaName: string;
   ver: number;
+  /** 그 버전의 상태 — edit(작업본) · review(결재 중) · confirmed(확정본). 목업 ‘담기 전에 영향(작업본 · 결재 중 · 확정본)’ */
+  state: 'edit' | 'review' | 'confirmed';
   entityId: string;
   entityName: string;
   /** 속성 id(엔터티 행은 엔터티 id) */
@@ -35,7 +37,7 @@ const BY_NAME: ReadonlySet<DictKind> = new Set<DictKind>(['term', 'entity-term']
 /** 상세에 싣는 사용처 최대 건수(total은 볼 수 있는 전체 수) */
 export const USAGE_MAX = 50;
 
-type Row = { kind: 'attr' | 'entity'; system_code: string; area_id: string; area_name: string; ver: number; ent_id: string; ent_name: string | null; item_id: string; name: string; phys: string };
+type Row = { kind: 'attr' | 'entity'; system_code: string; area_id: string; area_name: string; ver: number; state: DictUsage['state']; ent_id: string; ent_name: string | null; item_id: string; name: string; phys: string };
 
 export function usageKeys(kind: DictKind, item: { id: string | null; name: string }): string[] {
   return [...(item.id ? [judgeIdKey(item.id)] : []), ...(BY_NAME.has(kind) && item.name ? [judgeNameKey(item.name)] : [])];
@@ -55,7 +57,7 @@ export async function loadUsages(q: Db | DbTx, ctx: RulesCtx, actor: Actor, kind
       from model.judge_refs r join latest l on l.area_id = r.area_id and l.ver = r.ver
       where r.ref_kind = ${REF_KIND[kind]} and r.ref_key = any(${sql.param(keys)}::text[])
     )
-    select x.kind, ar.system_code, x.area_id, ar.name as area_name, x.ver, x.ent_id, x.ent_name, x.item_id, x.name, x.phys
+    select x.kind, ar.system_code, x.area_id, ar.name as area_name, x.ver, mv.state, x.ent_id, x.ent_name, x.item_id, x.name, x.phys
     from (
       select 'attr' as kind, a.area_id, a.ver, a.ent_id, e.name as ent_name, a.item_id, a.name, a.phys
       from hit h join model.attr_idx a on a.area_id = h.area_id and a.ver = h.ver and a.item_id = h.item_id
@@ -64,6 +66,7 @@ export async function loadUsages(q: Db | DbTx, ctx: RulesCtx, actor: Actor, kind
       select 'entity', e.area_id, e.ver, e.item_id, e.name, e.item_id, e.name, e.phys
       from hit h join model.entity_idx e on e.area_id = h.area_id and e.ver = h.ver and e.item_id = h.item_id
     ) x join catalog.areas ar on ar.id = x.area_id and ar.deleted_at is null
+      join model.model_versions mv on mv.area_id = x.area_id and mv.ver = x.ver
     order by ar.system_code, ar.name, x.area_id, x.ent_name, x.name, x.item_id`);
   const rows = (r as unknown as { rows: Row[] }).rows;
   const vis = new Set(visibleSystems(ctx, actor, 'model.view', [...new Set(rows.map((x) => x.system_code))]));
@@ -71,15 +74,8 @@ export async function loadUsages(q: Db | DbTx, ctx: RulesCtx, actor: Actor, kind
   return {
     total: seen.length,
     items: seen.slice(0, limit).map((x) => ({
-      kind: x.kind, systemCode: x.system_code, areaId: x.area_id, areaName: x.area_name, ver: Number(x.ver), entityId: x.ent_id, entityName: x.ent_name ?? '',
+      kind: x.kind, systemCode: x.system_code, areaId: x.area_id, areaName: x.area_name, ver: Number(x.ver), state: x.state, entityId: x.ent_id, entityName: x.ent_name ?? '',
       itemId: x.item_id, name: x.name, phys: x.phys,
     })),
   };
-}
-
-/** 사용처 수만(영향 탭 · 삭제 경고) — 여러 항목을 한 번에. 볼 수 있는 시스템의 행만 센다 */
-export async function countUsages(q: Db | DbTx, ctx: RulesCtx, actor: Actor, items: ReadonlyArray<{ kind: DictKind; id: string | null; name: string }>): Promise<number[]> {
-  const out: number[] = [];
-  for (const it of items) out.push((await loadUsages(q, ctx, actor, it.kind, it, 0)).total);
-  return out;
 }

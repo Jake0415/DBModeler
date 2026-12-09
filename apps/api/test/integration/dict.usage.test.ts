@@ -6,6 +6,8 @@ import { JUDGE_RULES_VER, judgeIdKey, judgeNameKey, type Role } from '@neodb/dom
 import { readJudgeGens, schema, writeJudgeRows, type JudgeAttrRow, type JudgeEntityRow } from '@neodb/db';
 // 운영 시드(기본 논리 타입 · DBMS 기본 매핑 · 기본 명명 판) — catalog.test와 같은 방식(packages 수정 금지)
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
+import { loadRulesCtx } from '../../src/approvals/approvals.sql.js';
+import { docImpact, impactTotals, type ImpactItem } from '../../src/approvals/doc-impact.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -20,7 +22,7 @@ const ACCOUNTS: Record<string, MkUser> = {
   tmod: { roles: ['modeler'], systems: ['ERP'], kind: 'out' },
   tviewx: { roles: [], systems: ['RQMS'], kind: 'out' },
 };
-type Usage = { kind: string; systemCode: string; areaId: string; areaName: string; ver: number; entityId: string; entityName: string; itemId: string; name: string; phys: string };
+type Usage = { kind: string; systemCode: string; areaId: string; areaName: string; ver: number; state: string; entityId: string; entityName: string; itemId: string; name: string; phys: string };
 type Detail = { usages: Usage[]; relations: { terms: { items: Array<{ id: string; name: string }>; total: number } } };
 
 describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
@@ -113,7 +115,7 @@ describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
       ['ERP', '인사관리', '고객기본', '고객번호', 'CUST_NO'],
       ['RQMS', '요구사항', '고객기본', '고객번호', 'CUST_NO'],
     ]);
-    expect(d.usages[0]).toMatchObject({ kind: 'attr', areaId: expect.any(String), ver: 1, entityId: 'e1', itemId: 'a1' });
+    expect(d.usages[0]).toMatchObject({ kind: 'attr', areaId: expect.any(String), ver: 1, state: 'edit', entityId: 'e1', itemId: 'a1' });
     expect(d.usages.some((u) => u.areaId === aGone), '지운 영역은 사용처가 아님').toBe(false);
   });
 
@@ -144,6 +146,28 @@ describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
     expect((await detail('tda', 'domain', 'D-1')).usages.map((u) => u.itemId)).toEqual(['a1', 'a1']);
     const e = await detail('tda', 'entity-term', 'ET-1');
     expect(e.usages.map((u) => [u.kind, u.systemCode, u.name, u.phys]).sort()).toEqual([['entity', 'ERP', '고객기본', 'CUST_M'], ['entity', 'RQMS', '고객기본', 'CUST_M']]);
+  });
+
+  it('[BH-approvals-053][BH-approvals-087][BH-approvals-088] 결재 문서 영향 자료(docImpact) — 사용처 수는 실행자가 볼 수 있는 시스템만 · 기대는 항목은 사전에서 · 주의 문구', async () => {
+    const { ctx, users } = await loadRulesCtx(pg.db);
+    const items: ImpactItem[] = [
+      { key: 'c', kind: 'word', op: 'change', itemId: 'W-2', name: '번호', abbr: 'NO', before: { name: '번호', abbr: 'NO' }, after: { abbr: 'NUM' }, status: 'pending' },
+      { key: 'x', kind: 'term', op: 'delete', itemId: 'T-1', name: '고객번호', abbr: 'CUST_NO', before: null, after: null, status: 'pending' },
+      { key: 'n', kind: 'word', op: 'add', itemId: null, name: '새말', abbr: 'NEWW', before: null, after: null, status: 'pending' },
+      { key: 'd', kind: 'domain', op: 'retire', itemId: 'D-1', name: '번호V20', abbr: '', before: null, after: null, status: 'pending' },
+    ];
+    const da = await docImpact(pg.db, ctx, users.get('tda')!, items);
+    expect(da).toEqual([
+      { key: 'c', isNew: false, use: 4, deps: ['고객번호', '안씀번호'], warn: ['이름·약어·규격이 바뀜 — 사용처 다시 판정 필요'] },
+      { key: 'x', isNew: false, use: 2, deps: [], warn: ['삭제되면 작업본 2곳 · 결재 중 0건 · 확정본 0버전 — 작업본은 표준 연결 끊김(재검토)으로 바뀌고 확정본은 그대로(FB-4)'] },
+      { key: 'n', isNew: true, use: 0, deps: [], warn: [] },
+      { key: 'd', isNew: false, use: 2, deps: ['고객번호', '안씀번호'], warn: ['사용 중지 대상인데 아직 쓰는 곳이 있음'] },
+    ]);
+    expect(impactTotals(da)).toEqual({ use: 8, deps: 4, warn: 3 });
+    // 담당 시스템만 보는 계정 — 범위 밖(RQMS) 사용처는 건수에도 세지 않는다
+    const mod = await docImpact(pg.db, ctx, users.get('tmod')!, items);
+    expect(mod.map((x) => x.use)).toEqual([2, 1, 0, 1]);
+    expect(mod[1]!.warn[0]).toContain('작업본 1곳');
   });
 
   it('[BH-dictionary-097] 영역마다 가장 새 버전의 투영만 센다 — 새 버전에서 용어를 안 쓰면 그 영역은 사용처에서 빠진다', async () => {
