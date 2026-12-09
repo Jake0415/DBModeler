@@ -1,0 +1,8 @@
+치명 0 · 높음 0 · 중간 1 · 낮음 0
+
+- **TPG6F29-R1-03 고쳐짐.** 화면·산출물·결재 기록이 연결 용어 ID 없는 `ok`를 표시 없음으로 처리해 `REG_DT`를 분모에서 뺍니다. `ex`는 공백을 뺀 사유를, `req`는 신청 문서 ID를 요구합니다. `ok`의 ID 필수 조건은 이름만으로도 용어를 찾는 `stdJudge`보다 엄격하며, 수정 2 지시서의 명시 조건과 일치합니다. [compliance.ts:54](packages/rules/src/compliance.ts:54) · [std-judge.ts:133](packages/rules/src/std-judge.ts:133) · [수정 2 지시서:13](D:/project/DBModeler/docs/impl/specs/T-P2-G6F29-fix2.md:13)
+- **TPG6F29-R1-06 고쳐짐.** `firstBad`와 집계가 같은 병합 `extra`, DBMS 정책, `complianceAttrOf`를 사용합니다. 회귀 시험은 앞 엔터티의 비대상 `REG_DT`를 건너뛰어 뒤 엔터티를 고르는지 단언합니다. [CompBar.tsx:30](apps/web/src/pages/model/CompBar.tsx:30) · [ModelPage.tsx:1387](apps/web/src/pages/model/ModelPage.tsx:1387) · [model-tree-g6f09.test.ts:220](apps/web/test/model-tree-g6f09.test.ts:220)
+- **고정 자료 3곳 갱신 적정.** web·outputs 단위·outputs 통합 ⑦은 유효 표시에 필요한 필드를 채웠고, 기존 집계·위반 목록·응답 단언의 강도를 유지했습니다. [web:166](apps/web/test/model-tree-g6f09.test.ts:166) · [outputs 단위:90](apps/api/test/outputs/outputs-unit.test.ts:90) · [outputs 통합:280](apps/api/test/integration/outputs.test.ts:280)
+- **[TPG6F29-R2-01] 중간 · 참고 · `compliance.ts:68`.** 서로 다른 엔터티에 같은 속성 ID가 있고 사본 본문 `extra`에 그 ID의 표시가 남아 있으면 준수율 판정은 두 속성에 같은 표시를 적용할 수 있습니다. `stdJudge`는 중복 ID의 표시를 무시합니다. 기존 차이이며, 후속으로 병합 후에도 중복 ID의 표시를 제외하는 방향을 제안합니다. [compliance.ts:68](packages/rules/src/compliance.ts:68) · [std-judge.ts:112](packages/rules/src/std-judge.ts:112) · [D-057 결정 04](docs/impl/decisions/D-057-p2-602s-review-scope.md:22)
+
+**outcome `succeeded`.** `df2157e4` → `21085cac` 정적 재리뷰와 `git diff --check`를 완료했습니다. 테스트는 실행하지 않았습니다.
