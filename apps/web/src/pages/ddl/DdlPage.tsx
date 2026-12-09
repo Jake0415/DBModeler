@@ -174,6 +174,19 @@ function DdlScreen({ areaId }: { areaId: string }) {
       return r.ok ? r.data.items : null;
     },
   });
+  // 이전 확정본 문서 번호는 서버가 그 결재 문서 열람을 허락할 때만(TPG6F07-04 · F-449 — DDL 응답 docId와 같은 canUserSeeDoc 판정).
+  // 문서마다 approvalsGet — 200이면 번호, 아니면(404 존재 숨김 · 실패) 번호 없이 ver=. 판정 전에도 번호를 보이지 않는다
+  const priorDocs = [...new Set((versQ.data ?? []).filter((x) => x.state === 'confirmed' && x.docId).map((x) => x.docId!))].sort();
+  const seenQ = useQuery({
+    queryKey: ['outputs', 'seen-docs', me.id, priorDocs],
+    enabled: priorDocs.length > 0,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const ok = await Promise.all(priorDocs.map(async (id) => (await api.call('approvalsGet', { path: { id }, signal })).ok));
+      return new Set(priorDocs.filter((_, i) => ok[i]));
+    },
+  });
+  const canSeeDoc = (id: string) => !!seenQ.data?.has(id);
 
   // 왼쪽 모델 트리 — 이 화면의 물리 · 읽기 전용 테이블 목록(BH-ddl-026 · 목업 185줄 treeData mode 'P' · ro).
   // 고르면 ?focus=<엔터티>로 그 테이블 DDL 첫 줄을 강조(같은 테이블을 다시 골라도 다시 판정 — 범위에 없으면 토스트)
@@ -331,7 +344,7 @@ function DdlScreen({ areaId }: { areaId: string }) {
       <div className="toolbar">
         <span className="caption muted">기준</span>
         <select className="input" id="basis" ref={basisRef} aria-label="DDL 기준 버전" value={view ? basisChoiceOf(view.basis, confVer) : hidden && search.snap ? `snap:${search.snap}` : ''} onChange={(e) => onBasis(e.target.value)}>
-          {(view ? basisOptionsOf(view.basis, area!.version, versQ.data ?? undefined) : hiddenOptions(area!.version, search.snap, hidden?.badge ?? '')).map(([v, l]) => (
+          {(view ? basisOptionsOf(view.basis, area!.version, versQ.data ?? undefined, canSeeDoc) : hiddenOptions(area!.version, search.snap, hidden?.badge ?? '')).map(([v, l]) => (
             <option key={v} value={v}>
               {l}
             </option>

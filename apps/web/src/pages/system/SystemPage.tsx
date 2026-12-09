@@ -66,15 +66,31 @@ const safeDecode = (v: string): string | null => {
 
 /**
  * 다른 탭에서 사용자가 바뀌었나(같은 세션 쿠키 — 목업 liveRoleChanged app.js 1424) — 실행 직전 나를 다시 묻는다.
- * 바뀌었으면 지금 사용자, 아니면(같음 · 확인 실패) null — 확인 실패는 실행 요청의 서버 판정(401 · 403)에 맡긴다
+ * same = 같은 사용자, other = 바뀜(지금 사용자), unknown = 확인 실패 — 확인 실패를 같은 사용자로 보지 않는다(TPG6F07-01: 쓰기를 보내지 않고 다시 누르게)
  */
-async function otherUser(api: ApiClient, me: Pick<Me, 'id'>): Promise<Me | null> {
+type UserCheck = { kind: 'same' } | { kind: 'other'; now: Me } | { kind: 'unknown' };
+async function checkUser(api: ApiClient, me: Pick<Me, 'id'>): Promise<UserCheck> {
   try {
     const r = await api.call('authGetMe', {});
-    return r.ok && r.data.id !== me.id ? r.data : null;
+    if (!r.ok) return { kind: 'unknown' };
+    return r.data.id !== me.id ? { kind: 'other', now: r.data } : { kind: 'same' };
   } catch {
-    return null;
+    return { kind: 'unknown' };
   }
+}
+/** 사용자 확인 실패(TPG6F07-01) — 창 · 입력은 그대로, 다시 누르면 다시 확인 */
+export const USER_UNKNOWN = '지금 사용자를 확인하지 못했습니다 — 잠시 뒤 다시 누르세요';
+
+/** 창이 열려 있는 동안만 true — 닫거나 취소한 뒤 돌아온 확인 · 요청 결과는 버린다(TPG6F07-02) */
+function useAlive() {
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  return alive;
 }
 /** 목업 staleRoleToast(app.js 1428) 문구 */
 const staleUserText = (now: Pick<Me, 'name'>) => `다른 탭에서 사용자가 바뀌었습니다(지금 ${now.name}) — 새로고침한 뒤 다시 처리하세요`;
@@ -136,28 +152,36 @@ function NewAreaDialog({ system, onClose }: { system: System; onClose: () => voi
   const [name, setName] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  // 잠금은 ref로(같은 틱의 연속 클릭도 막음) — 생성 성공 뒤에는 이동(또는 창 닫힘)까지 풀지 않는다(TPG6F07-02)
+  const lock = useRef(false);
+  const alive = useAlive();
   const idem = useIdempotency();
+  const hold = (v: boolean) => {
+    lock.current = v;
+    if (alive.current) setBusy(v);
+  };
   const go = async () => {
     const nm = name.trim();
-    if (!canCreateName(nm) || busy) return;
+    if (!canCreateName(nm) || lock.current) return;
     // 다른 탭에서 사용자가 바뀌었으면 만들지 않는다(BH-system-012 · 목업 141 liveRoleChanged → staleRoleToast)
-    setBusy(true);
-    const now = await otherUser(api, me);
-    setBusy(false);
-    if (now) {
-      toast(staleUserText(now), 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
+    hold(true);
+    const who = await checkUser(api, me);
+    if (!alive.current) return; // 확인 중 취소 · 닫힘 — 결과를 버린다
+    if (who.kind !== 'same') {
+      hold(false);
+      if (who.kind === 'other') toast(staleUserText(who.now), 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
+      else toast(USER_UNKNOWN, 'danger');
       return;
     }
     // 실행 직전 다시 판정(NEW-02) — 막히면 만들지 않고 이유 토스트(BH-system-013)
     if (addAreaAccess(me, system, today).state !== 'show') {
+      hold(false);
       toast('이 시스템에 업무 영역을 만들 권한이 없습니다', 'danger');
       return;
     }
-    setBusy(true);
     const r = await api.call('areasCreate', { path: { code: system.code }, body: { name: nm }, headers: { 'Idempotency-Key': idem.key(JSON.stringify([system.code, nm])) } });
-    setBusy(false);
-    idem.settle(r);
     if (r.ok) {
+      // 잠금 · 멱등 키는 그대로 — 이동까지 같은 생성이 다시 나가지 않게
       // 이 시스템을 편집할 수 있는 사람이 없으면 영역은 만들고 경고(BH-system-014 · 목업 141) — 판정할 수 없으면 띄우지 않는다
       // 서버가 응답 noEditor(G6F18 계약 · F-728)를 주면 그 값, 없으면 읽을 수 있는 목록으로 판정(조정자 A안)
       const actor = meToActor(me);
@@ -170,6 +194,9 @@ function NewAreaDialog({ system, onClose }: { system: System; onClose: () => voi
       void nav(`/model?area=${encodeURIComponent(r.data.id)}`, { state: flashState(createdText(nm)) });
       return;
     }
+    idem.settle(r);
+    hold(false);
+    if (!alive.current) return;
     const f = areaFailure(r, 'create');
     const text = onFail(f, r);
     if (text === null) return;
@@ -243,6 +270,7 @@ function AreaInfoDialog({ area, system, onClose }: { area: Area; system: System;
   const [owner, setOwner] = useState(area.owner ?? '');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const alive = useAlive();
   const actor = meToActor(me);
   const meCanEdit = canUser(rulesCtxFor(actor, today), actor, 'model.edit', { system: system.code });
   // 담당 후보 = 이 시스템을 편집할 수 있는 사용자 전체(BH-system-027) — 모르면(null) 지금 담당 + 나
@@ -277,7 +305,16 @@ function AreaInfoDialog({ area, system, onClose }: { area: Area; system: System;
       return;
     }
     setBusy(true);
+    // 저장 직전 사용자 확인(TPG6F07-01 · 목업 248 areaWhyLive) — 바뀌었거나 확인 못 하면 보내지 않고 창 · 입력은 그대로
+    const who = await checkUser(api, me);
+    if (!alive.current) return;
+    if (who.kind !== 'same') {
+      setBusy(false);
+      toast(who.kind === 'other' ? ROLE_CHANGED : USER_UNKNOWN, 'danger');
+      return;
+    }
     const r = await api.call('areasUpdateInfo', { path: { areaId: area.id }, body: patch, headers: { 'If-Match': String(base.rev) } });
+    if (!alive.current) return;
     if (!r.ok && r.error.code === 'CONFLICT_STALE_REVISION') await rebase();
     setBusy(false);
     if (r.ok) {
@@ -461,7 +498,8 @@ function SystemHome({ system }: { system: System }) {
   const editArea = dlg?.kind === 'edit' ? live.find((a) => a.id === dlg.id) : undefined;
   /** 영역 항목 실행 — 다른 탭에서 사용자가 바뀌었으면 열지 않고 이유 토스트 · ⋯로 초점(BH-system-026 · 목업 areaActWhy 288) */
   const startEdit = async (id: string) => {
-    if (await otherUser(api, me)) {
+    // 열 때는 바뀜만 막는다 — 확인 실패면 열고, 저장 직전에 다시 확인(TPG6F07-01)
+    if ((await checkUser(api, me)).kind === 'other') {
       toast(ROLE_CHANGED, 'info');
       document.querySelector<HTMLElement>(`#area-${CSS.escape(id)} [data-menu-btn]`)?.focus();
       return;

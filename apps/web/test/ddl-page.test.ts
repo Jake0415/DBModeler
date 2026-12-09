@@ -757,12 +757,31 @@ describe('기본 영역 · 이전 확정본 · 물리 트리(T-P2-G6F07)', () =>
     expect(await screen.findByText('열 수 있는 업무 영역이 없습니다')).toBeTruthy();
     expect(loc()).toBe('/ddl');
   });
-  it('[BH-ddl-027] 기준 선택에 이전 확정본 — ‘v2 확정본 (공식) · <문서>’ · 문서 없으면 ‘결재 문서 기록 없음’, 고르면 &snap= · &ver=', async () => {
+  it('[BH-ddl-027] 기준 선택에 이전 확정본 — 결재 문서를 볼 수 있는 계정(서버 문서 조회 200) — ‘v2 확정본 (공식) · <문서>’ · 문서 없으면 ‘결재 문서 기록 없음’, 고르면 &snap= · &ver=', async () => {
     const v = (ver: number, state: string, docId: string | null) => ({ ver, state, docId, baseVer: null, rev: 1, freeze: null, snapshot: null, work: null });
-    await openWith('/ddl?area=a1', (p) => (p === '/api/v1/areas/a1/versions' ? { status: 200, body: { items: [v(1, 'confirmed', null), v(2, 'confirmed', 'AP-2026-0005'), v(3, 'confirmed', 'AP-2026-0012'), v(4, 'edit', null)], latestConfirmed: 3 } } : undefined));
+    await openWith('/ddl?area=a1', (p) => (p.startsWith('/api/v1/approvals/') ? { status: 200, body: {} } : p === '/api/v1/areas/a1/versions' ? { status: 200, body: { items: [v(1, 'confirmed', null), v(2, 'confirmed', 'AP-2026-0005'), v(3, 'confirmed', 'AP-2026-0012'), v(4, 'edit', null)], latestConfirmed: 3 } } : undefined), 'tda');
     await waitFor(() => expect([...$<HTMLSelectElement>('#basis').options].map((o) => o.textContent)).toEqual(['v3 확정본 (공식)', 'v2 확정본 (공식) · AP-2026-0005', 'v1 확정본 (공식) · 결재 문서 기록 없음', 'v4 작업본 — 미리보기(승인 전)']));
     fireEvent.change($('#basis'), { target: { value: 'snap:AP-2026-0005' } });
     await waitFor(() => expect(loc()).toBe('/ddl?area=a1&snap=AP-2026-0005'));
+  });
+  it('[TPG6F07-04][BH-ddl-027] 결재 문서를 볼 수 없는 계정(서버 문서 조회 404) → 이전 확정본에 번호 없음 · 고르면 &ver= · 항목 1개', async () => {
+    const v = (ver: number, state: string, docId: string | null) => ({ ver, state, docId, baseVer: null, rev: 1, freeze: null, snapshot: null, work: null });
+    await openWith('/ddl?area=a1', (p) => (p.startsWith('/api/v1/approvals/') ? { status: 404, body: { code: 'NOT_FOUND', message: 'x. y. z' } } : p === '/api/v1/areas/a1/versions' ? { status: 200, body: { items: [v(1, 'confirmed', null), v(2, 'confirmed', 'AP-2026-0005'), v(3, 'confirmed', 'AP-2026-0012'), v(4, 'edit', null)], latestConfirmed: 3 } } : undefined), 'tmodin');
+    await waitFor(() => expect([...$<HTMLSelectElement>('#basis').options].map((o) => o.textContent)).toEqual(['v3 확정본 (공식)', 'v2 확정본 (공식)', 'v1 확정본 (공식) · 결재 문서 기록 없음', 'v4 작업본 — 미리보기(승인 전)']));
+    expect(document.querySelector('#basis')!.innerHTML).not.toContain('AP-2026-0005');
+    fireEvent.change($('#basis'), { target: { value: 'ver:2' } });
+    await waitFor(() => expect(loc()).toBe('/ddl?area=a1&ver=2'));
+  });
+  it('[TPG6F07-05][MS-ddl-1] 두 시스템 · ?system=B → B의 영역(첫 시스템 A로 가지 않음) · B에 열 영역이 없으면 빈 상태', async () => {
+    const f = fakeOutputs(meOf('tadm'));
+    const B = sys({ code: 'RQMS', name: '요구사항관리', schema: 'RQMS' });
+    await openWith('/ddl?system=RQMS', (p) => (p === '/api/v1/systems' ? listOf([f.system, B]) : p === '/api/v1/systems/ERP/areas' ? listOf([f.area]) : p === '/api/v1/systems/RQMS/areas' ? listOf([{ ...f.area, id: 'r9', systemCode: 'RQMS' }]) : undefined), 'tadm');
+    await waitFor(() => expect(loc()).toBe('/ddl?system=RQMS&area=r9'));
+    cleanup();
+    vi.unstubAllGlobals();
+    await openWith('/ddl?system=RQMS', (p) => (p === '/api/v1/systems' ? listOf([f.system, B]) : p === '/api/v1/systems/ERP/areas' ? listOf([f.area]) : p === '/api/v1/systems/RQMS/areas' ? listOf([]) : undefined), 'tadm');
+    expect(await screen.findByText('열 수 있는 업무 영역이 없습니다')).toBeTruthy();
+    expect(loc()).toBe('/ddl?system=RQMS');
   });
   it('[BH-ddl-026] 왼쪽 모델 트리 — 이 영역 테이블을 물리명 · 읽기 전용(편집 명령 없음)으로, 고르면 그 테이블 첫 줄 강조(?focus=)', async () => {
     await openWith('/ddl?area=a1', () => undefined);

@@ -233,5 +233,10 @@ export function areaFailure(r: Failed | undefined, action: AreaAction): AreaFail
   if (e.code === 'CONFLICT_STALE_REVISION') return { kind: 'toast', text: formatMessage('error.conflict.staleRevision') };
   if (status === 400 && e.field === 'name' && e.code === 'VALIDATION_REQUIRED_INPUT') return { kind: 'field', text: NAME_REQUIRED };
   if (status === 400 && e.field === 'name') return { kind: 'field', text: e.message };
+  // 담당 자격(서버가 실제 기한 · 역할로 다시 판정 — TPG6F07-03): 창은 그대로, 서버 이유를 알림으로
+  if (status === 400 && e.field === 'owner') {
+    const reason = (e.detail as { reason?: unknown } | undefined)?.reason;
+    return { kind: 'toast', text: typeof reason === 'string' && reason ? `${HEAD[action]} — ${reason}` : failureSentence(HEAD[action], knownText(e)) };
+  }
   return fail(status >= 500 ? undefined : e);
 }

@@ -19,7 +19,9 @@ export function DefaultArea({ path, what }: { path: string; what: string }) {
   const today = useToday();
   const api = useApi();
   const systems = useSystems();
-  const list = systems.data ?? [];
+  // 주소의 system이 있으면 그 시스템만 본다(TPG6F07-05) — 볼 수 없는 코드면 빈 목록(빈 상태)
+  const want = new URLSearchParams(loc.search).get('system');
+  const list = (systems.data ?? []).filter((s) => !want || s.code === want);
   const areaQs = useQueries({
     queries: list.map((sy) => ({
       queryKey: areasKey(sy.code),
@@ -43,6 +45,7 @@ export function DefaultArea({ path, what }: { path: string; what: string }) {
   const pick = defaultAreaOf(
     list.map((sy, i) => ({ code: sy.code, areas: areaQs[i]!.data ?? [] })),
     (code) => canUser(ctx, actor, 'model.edit', { system: code }),
+    want,
   );
   if (!pick) {
     const err = areaQs.length && areaQs.every((q) => q.error) ? areaQs[0]!.error : null;
