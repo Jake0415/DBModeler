@@ -95,7 +95,7 @@ describe('사전 계약 조각 — 내용', () => {
     const names = s.parameters!.map((p) => p.name ?? p.$ref!.split('/').pop()!.toLowerCase());
     expect(names).toEqual(['q', 'kind', 'src', 'match', 'page', 'limit', 'cursor']);
     const match = s.parameters!.find((p) => p.name === 'match')!;
-    expect(match).toMatchObject({ in: 'query', required: false, schema: { type: 'string', enum: ['auto', 'contains'], default: 'auto' } });
+    expect(match).toMatchObject({ in: 'query', required: false, schema: { type: 'string', enum: ['auto', 'contains', 'name'], default: 'auto' } });
     expect(Object.keys(doc.components.schemas.DictSearchPage!.properties!)).toEqual(['items', 'total', 'totalCapped', 'nextCursor', 'mode']);
   });
 

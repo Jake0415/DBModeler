@@ -33,7 +33,7 @@ import { readCvDensity, type LodSel } from './canvas/lod';
 import { LOCAL, collabPort, memoryPort, sessionName, type ModelSession, type Participant } from './collabPort';
 import { DeleteEntityDialog } from './DeleteEntityDialog';
 import { createAttrQueue, type AttrJob } from './attrQueue';
-import { activeTerm, domainOfTerm, searchDict, type DomainType } from './dictPort';
+import { activeTerm, domainOfTerm, searchDict, searchTermsForAttr, type DomainType } from './dictPort';
 import { PhysPreviewOn } from './dict/physPreview';
 import { createDocView, type DocView } from './docView';
 import * as ed from './edits';
@@ -1030,10 +1030,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         ed.deleteMemo(doc, id, me.id);
         toast('메모를 삭제했습니다 · Ctrl+Z', 'success');
       },
-      search: async (q, similar) => {
-        const list: DictSearchItem[] = await searchDict(api, similar ? q.slice(0, 2) : q, 'term', similar ? 40 : 30, 'contains');
-        return similar ? list.filter((t) => !t.name.includes(q)).slice(0, 20) : list;
-      },
+      search: (q, similar) => searchTermsForAttr(api, q, similar),
       searchEntity: (q) => searchDict(api, q, 'entity-term', 20),
       candidate: (word) => toast(`‘${word}’${jr(word, '은/는')} 사전 화면에서 단어 후보로 등록합니다`, 'info', [{ label: '후보 등록 열기', fn: () => void nav(`/dictionary?q=${encodeURIComponent(word)}`) }]),
     };

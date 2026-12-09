@@ -71,6 +71,8 @@ export function rankSql(q: DictSearchQuery, ph: (v: unknown) => string, h = 'h')
   const chosungOnly = first.any.length === 1 && first.any[0]!.col === 'chosung';
   const pre = `${escapeLike(word)}%`;
   if (chosungOnly) return `case when ${h}.chosung = ${ph(word)} then 1 when ${h}.chosung like ${ph(pre)} then 2 else 3 end`;
+  // match=name(TPG6F24-02)은 이름만 보므로 순위도 이름만 — 정확 → 앞부분 → 포함
+  if (q.plan.match === 'name') return `case when ${h}.name = ${ph(word)} then 1 when ${h}.name like ${ph(pre)} then 2 else 3 end`;
   const up = word.toUpperCase();
   const exact = `${h}.name = ${ph(word)} or ${h}.abbr = ${ph(up)}`;
   const prefix = `${h}.name like ${ph(pre)} or ${h}.abbr like ${ph(`${escapeLike(up)}%`)}`;

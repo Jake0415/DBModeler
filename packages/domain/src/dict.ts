@@ -25,9 +25,10 @@ export type DictSearchKind = 'all' | DictKind;
 export type DictSearchSrc = 'all' | DictSrc;
 /**
  * 검색 `match` — auto(기본) = 2글자 이하 앞부분 · 3글자 이상 부분 일치(목업 dictionary.html isShort),
- * contains = 길이와 상관없이 이름 · 약어 포함 일치(목업 model.html 217 사전 탭 · 1659 자동완성, D-085)
+ * contains = 길이와 상관없이 이름 · 약어 포함 일치(목업 model.html 217 사전 탭, D-085),
+ * name = 길이와 상관없이 이름 포함 일치만(목업 model.html 1659 속성 이름 자동완성 · 1660 비슷한 용어, TPG6F24-02)
  */
-export const DICT_SEARCH_MATCH = ['auto', 'contains'] as const;
+export const DICT_SEARCH_MATCH = ['auto', 'contains', 'name'] as const;
 export type DictSearchMatch = (typeof DICT_SEARCH_MATCH)[number];
 
 /** 부분 · 앞부분 일치 결과의 총건수 상한 — 여기까지만 센다(23 §6-1: ‘1,000건 이상 — 더 입력하세요’) */

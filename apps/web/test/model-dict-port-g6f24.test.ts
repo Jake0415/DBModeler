@@ -1,7 +1,7 @@
 // D-085 · T-P2-G6F24 — 모델 화면 사전 검색이 일치 방식(match)을 서버에 넘기는지(목업 model.html 217 사전 탭 · 1659 자동완성 = 포함 일치)
 import { describe, expect, it } from 'vitest';
 import type { ApiClient } from '@neodb/api-client';
-import { searchDict } from '../src/pages/model/dictPort';
+import { searchDict, searchTermsForAttr } from '../src/pages/model/dictPort';
 
 function fakeApi() {
   const calls: { op: string; init: { query: Record<string, unknown> } }[] = [];
@@ -25,6 +25,40 @@ describe('searchDict — match 매개변수(D-085)', () => {
     const { api, calls } = fakeApi();
     await searchDict(api, '고객', 'entity-term', 20);
     expect(calls[0]!.init.query).toMatchObject({ kind: 'entity-term', match: 'auto' });
+  });
+  it('[TPG6F24-02] 속성 이름 자동완성은 match=name(이름 포함만, 30건 자르기 전에 서버가 거른다)', async () => {
+    const { api, calls } = fakeApi();
+    await searchTermsForAttr(api, 'cust', false);
+    expect(calls).toEqual([{ op: 'dictionarySearchItems', init: { query: { q: 'cust', kind: 'term', limit: 30, match: 'name' } } }]);
+  });
+  it('[TPG6F24-03] 비슷한 용어 — 모든 인접 두 글자 조각(중복 제거) 중 하나라도 이름에 포함 · 정확 일치 목록 제외 · 최대 20(목업 1660 ~ 1663)', async () => {
+    // 사전: 제출자명(앞 조각 '제출') · 성명관리(뒤 조각 '성명'만) · 제출자성명(입력을 포함 = 정확 일치 목록) · 고객번호(조각 없음)
+    const terms = [
+      { id: 'T-1', name: '제출자성명' }, { id: 'T-2', name: '제출자명' }, { id: 'T-3', name: '성명관리' }, { id: 'T-4', name: '고객번호' },
+    ];
+    const calls: Record<string, unknown>[] = [];
+    const api = {
+      call: async (_op: string, init: { query: { q: string; match: string; limit: number } }) => {
+        calls.push(init.query);
+        const items = terms.filter((t) => t.name.includes(init.query.q)).slice(0, init.query.limit);
+        return { ok: true, data: { items, total: items.length, totalCapped: false, nextCursor: null, mode: 'contains' } };
+      },
+    } as unknown as ApiClient;
+    const list = await searchTermsForAttr(api, '제출자성명', true);
+    expect(list.map((t) => t.name).sort()).toEqual(['성명관리', '제출자명']); // 뒤쪽 조각('성명')만 맞는 성명관리도 나온다 · 정확 일치 목록(제출자성명) 제외
+    const qs = calls.map((c) => c.q);
+    expect(qs).toEqual(expect.arrayContaining(['제출자성명', '제출', '출자', '자성', '성명']));
+    expect(calls.every((c) => c.match === 'name')).toBe(true);
+    // 조각 중복 제거 · 한 글자는 조각 없음
+    calls.length = 0;
+    await searchTermsForAttr(api, '가가가', true);
+    expect(calls.map((c) => c.q)).toEqual(['가가가', '가가']);
+    calls.length = 0;
+    expect(await searchTermsForAttr(api, '가', true)).toEqual([]);
+    // 최대 20
+    const many = Array.from({ length: 30 }, (_, i) => ({ id: `M-${i}`, name: `성명${i}` }));
+    terms.push(...many);
+    expect((await searchTermsForAttr(api, '제출자성명', true)).length).toBe(20);
   });
   it('서버 오류면 빈 목록', async () => {
     const api = { call: async () => { throw new Error('net'); } } as unknown as ApiClient;

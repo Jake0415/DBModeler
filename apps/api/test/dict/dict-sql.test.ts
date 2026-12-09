@@ -94,6 +94,14 @@ describe('[T-P2-102] 사전 검색 SQL 조립', () => {
     const values: unknown[] = [];
     const text = rankSql(parseSearchQuery({ q: '고객번호', match: 'contains' }), (v) => { const i = values.indexOf(v); if (i < 0) values.push(v); return `$${i < 0 ? values.length : i + 1}`; });
     expect(text).toBe('case when h.name = $1 or h.abbr = $1 then 1 when h.name like $2 or h.abbr like $2 then 2 else 3 end');
+    // [TPG6F24-02] match=name — 이름 포함만(약어 열 없음) · 순위도 이름만 정확 → 앞부분 → 포함
+    const n = build({ q: 'cust', match: 'name' });
+    expect(n.text).toContain('(name ilike $1)');
+    expect(n.text).not.toContain('abbr ilike');
+    expect(n.text).not.toContain('search_extra ilike');
+    const nv: unknown[] = [];
+    const nt = rankSql(parseSearchQuery({ q: '고객번호', match: 'name' }), (v) => { const i = nv.indexOf(v); if (i < 0) nv.push(v); return `$${i < 0 ? nv.length : i + 1}`; });
+    expect(nt).toBe('case when h.name = $1 then 1 when h.name like $2 then 2 else 3 end');
     // 기본(auto) 3글자 이상은 그대로 search_extra · 금칙어 순위(사전 화면 회귀 없음)
     expect(build({ q: '고객번호' }).text).toContain('search_extra ilike');
     expect(rank('고객번호').text).toContain('then 0');

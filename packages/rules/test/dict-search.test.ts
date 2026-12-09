@@ -273,7 +273,7 @@ describe('종류 · 출처 필터', () => {
     expect(parseSearchFilters({ src: 'user' })).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'src' });
   });
   it('[D-085] 일치 방식 match = auto(기본) | contains — 모르는 값은 VALIDATION_FORMAT field match', () => {
-    expect(DICT_SEARCH_MATCH).toEqual(['auto', 'contains']);
+    expect(DICT_SEARCH_MATCH).toEqual(['auto', 'contains', 'name']);
     expect(parseSearchFilters({ match: 'contains' })).toEqual({ ok: true, kind: 'all', src: 'all', match: 'contains' });
     expect(parseSearchFilters({ match: '' })).toMatchObject({ ok: true, match: 'auto' });
     expect(parseSearchFilters({ match: 'prefix' })).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'match' });
@@ -301,10 +301,29 @@ describe('[D-085] planSearch match=contains — 모델 화면 사전 탭 · 자�
     if (p.mode === 'all') throw new Error('모드');
     expect(p.anyOf.flat().map((c) => [c.word, c.mode, c.any.map((m) => m.col).join()])).toEqual([['고번', 'contains', 'name'], ['고', 'contains', 'name'], ['번', 'contains', 'name']]);
   });
-  it('초성만은 초성 열 포함 일치', () => {
+  it('[TPG6F24-01] 초성만 입력해도 초성 열을 보지 않는다 — 이름 · 약어 포함만(목업 217 · 1659, 초성 검색은 auto에만)', () => {
     const p = planSearch('ㄱㄱ', { match: 'contains' });
     if (p.mode === 'all') throw new Error('모드');
-    expect(p.anyOf[0]).toEqual([{ word: 'ㄱㄱ', mode: 'contains', any: [{ col: 'chosung', op: 'like', pattern: '%ㄱㄱ%' }] }]);
+    expect(p.anyOf[0]).toEqual([{ word: 'ㄱㄱ', mode: 'contains', any: [{ col: 'name', op: 'ilike', pattern: '%ㄱㄱ%' }] }]);
+    expect(p.anyOf.flat().flatMap((c) => c.any.map((m) => m.col))).not.toContain('chosung');
+    // auto는 그대로 초성 열(사전 화면 회귀 없음)
+    const a = planSearch('ㄱㄱ');
+    if (a.mode === 'all') throw new Error('모드');
+    expect(a.anyOf[0]![0]!.any[0]!.col).toBe('chosung');
+  });
+  it('[TPG6F24-02] match=name — 이름 포함만(약어 · 초성 · search_extra 없음, 목업 1659 자동완성 · 1660 비슷한 용어)', () => {
+    const p = planSearch('cust', { match: 'name' });
+    expect(p).toEqual({
+      mode: 'contains', match: 'name', q: 'cust', countCap: SEARCH_COUNT_CAP,
+      anyOf: [[{ word: 'cust', mode: 'contains', any: [{ col: 'name', op: 'ilike', pattern: '%cust%' }] }]],
+    });
+    const c = planSearch('ㄱㄱ', { match: 'name' });
+    if (c.mode === 'all') throw new Error('모드');
+    expect(c.anyOf[0]![0]!.any).toEqual([{ col: 'name', op: 'ilike', pattern: '%ㄱㄱ%' }]);
+    const w = planSearch('고 no', { match: 'name' });
+    if (w.mode === 'all') throw new Error('모드');
+    expect(w.anyOf.flat().map((x) => x.any.map((m) => m.col).join())).toEqual(['name', 'name', 'name']);
+    expect(parseSearchFilters({ match: 'name' })).toEqual({ ok: true, kind: 'all', src: 'all', match: 'name' });
   });
   it('빈 검색은 전체 · match=auto는 지금 계획 그대로(사전 화면 회귀 없음)', () => {
     expect(planSearch('', { match: 'contains' })).toEqual({ mode: 'all', countCap: null });
