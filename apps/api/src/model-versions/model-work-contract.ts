@@ -97,7 +97,7 @@ export const MODEL_WORK_SCHEMAS = {
       "review",
       "confirmed"
     ],
-    "description": "@neodb/domain WORK_SET_DENY_REASONS 가운데 409로 나가는 것(@neodb/rules canSetWork) — review 결재 중 · confirmed 확정본 · archived 보관(사용 중지)된 영역. deleted(지운 영역)는 404 NOT_FOUND"
+    "description": "@neodb/domain WORK_SET_DENY_REASONS 가운데 409로 나가는 것(@neodb/rules canSetWork) — review 결재 중 · confirmed 확정본 · archived 보관(사용 중지)된 영역. deleted(지운 영역)는 403 FORBIDDEN_SCOPE(modelVersionsSetWork — D-071 허용 예외, F-723)"
   },
   "WorkStaleConflict": {
     "type": "object",

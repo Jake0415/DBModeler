@@ -212,8 +212,8 @@ describe('model-work 계약 조각 — 읽기 칸(버전 · 영역)', () => {
       version: { $ref: '#/components/schemas/ModelVersion' },
     };
     for (const [k, v] of Object.entries(OLD)) expect(area.properties![k], k).toEqual(v);
-    // 칸은 기존 여덟 + 옮긴 넷뿐이고 모두 필수(순서 포함)
-    expect(Object.keys(area.properties!)).toEqual([...Object.keys(OLD), ...Object.keys(f.properties!)]);
+    // 칸은 기존 여덟 + 옮긴 넷 + 선택 칸 둘(T-P2-G6F18 noEditor · reviewDocId — 필수 아님), 필수는 기존 여덟 + 옮긴 넷(순서 포함)
+    expect(Object.keys(area.properties!)).toEqual([...Object.keys(OLD), ...Object.keys(f.properties!), 'noEditor', 'reviewDocId']);
     expect(area.required).toEqual([...Object.keys(OLD), ...f.required!]);
     // 옮긴 칸이 가리키는 스키마도 catalog 조각에 같은 모양으로 있다
     expect(catalog.components.schemas.WorkReviewStep).toEqual(S.WorkReviewStep);
