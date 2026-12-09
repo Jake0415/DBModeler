@@ -54,6 +54,7 @@ describe('적용 순간 잠김 문구', () => {
     expect(lockText({ docId: 'REQ-2026-0007', step: null, state: 'confirmed', ver: 1 }, 1)).toBe('지금은 적용할 수 없습니다 — REQ-2026-0007 완료. 선택은 그대로 두었습니다');
     expect(lockText({ docId: null, step: null, state: 'edit', ver: 2 }, 1)).toBe('지금은 적용할 수 없습니다 — 작업 버전이 v2로 바뀜. 선택은 그대로 두었습니다');
     expect(lockText(null, 1)).toBeNull();
-    expect(lockText({ docId: null, step: null, state: 'review', ver: 1 }, 1)).toBeNull();
+    expect(lockText({ docId: null, step: null, state: 'review', ver: 1 }, 1)).toBe('지금은 적용할 수 없습니다 — 결재 중입니다. 선택은 그대로 두었습니다');
+    expect(lockText({ docId: null, step: null, state: 'confirmed', ver: 1 }, 1)).toBe('지금은 적용할 수 없습니다 — 확정본이라 고칠 수 없습니다. 선택은 그대로 두었습니다');
   });
 });

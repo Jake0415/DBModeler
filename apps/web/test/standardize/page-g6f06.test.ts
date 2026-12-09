@@ -283,3 +283,117 @@ describe('E2E 뒤 보강(T-P2-G6F06)', () => {
     expect(toasts()).not.toContain('지금은 적용할 수 없습니다');
   });
 });
+
+describe('수정 1(TPG6F06-04 · 05 · 06 · 08)', () => {
+  type Resp = FakeStd['responder'];
+  async function openW(path: string, who = 'tmodin', setup?: (f: FakeStd) => void, wrap?: (r: Resp) => Resp, areas = [A1, A2, REVIEW]) {
+    const f = fakeStd(meOf(who), { areas });
+    setup?.(f);
+    const v = renderApp(path, wrap ? wrap(f.responder) : f.responder);
+    return { f, qc: v.queryClient };
+  }
+  const loc = () => screen.getByTestId('location').textContent ?? '';
+  const chipN = () => [...document.querySelectorAll('#chips .n')].map((x) => x.textContent);
+
+  it('[BH-standardize-062] 열어 둔 영역이 결재 중 · 열람 제한으로 바뀌면 — 판정을 기다리는 동안과 제한 뒤 모두 캐시 행 · 칩 수를 그리지 않는다', async () => {
+    let gate: (() => void) | null = null;
+    let holdV = false;
+    const { f, qc } = await openW('/standardize?area=a1', 'tmodin', undefined, (r) => async (url, init) => {
+      if (holdV && /\/areas\/a1\/versions$/.test(new URL(url, 'http://x').pathname)) await new Promise<void>((ok) => (gate = ok));
+      return r(url, init);
+    });
+    await rowsReady();
+    expect(chipN().some((n) => n !== '0')).toBe(true);
+    holdV = true;
+    f.areas = f.areas.map((a) => (a.id === 'a1' ? { ...a, version: { ...a.version, state: 'review' as const } } : a));
+    f.versions = { a1: [{ ver: 4, state: 'review', docId: null, snapshot: null }] };
+    await act(() => qc.invalidateQueries({ queryKey: ['catalog'] }));
+    // 열람 판정(버전 목록) 대기 중 — 행 · 칩 수를 그리지 않는다
+    await waitFor(() => expect(gate).not.toBeNull());
+    expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(0);
+    expect(chipN().every((n) => n === '0')).toBe(true);
+    gate!();
+    await waitFor(() => expect($('#hidden-band')).not.toBeNull());
+    expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(0);
+    expect(chipN().every((n) => n === '0')).toBe(true);
+    expect($('#rows')!.textContent).toContain('결재 중인 버전이라 열람이 제한됩니다.');
+  });
+
+  it('[BH-standardize-045] 인증 확인(authGetMe)을 기다리는 동안 [적용]을 두 번 눌러도 흐름은 한 번', async () => {
+    const holds: Array<() => void> = [];
+    let hold = false;
+    let meCalls = 0;
+    const { f } = await openW('/standardize?area=a1', 'tmodin', undefined, (r) => async (url, init) => {
+      if (hold && new URL(url, 'http://x').pathname === '/api/v1/auth/me') {
+        meCalls++;
+        await new Promise<void>((ok) => holds.push(ok));
+      }
+      return r(url, init);
+    });
+    await rowsReady();
+    fireEvent.click($('#sd-apply')!);
+    await waitFor(() => expect($('#mo-apply')).not.toBeNull());
+    hold = true;
+    fireEvent.click($('#ap-go')!);
+    fireEvent.click($('#ap-go')!);
+    await waitFor(() => expect(holds.length).toBe(1));
+    await new Promise((ok) => setTimeout(ok, 30));
+    expect(meCalls).toBe(1);
+    hold = false;
+    holds.forEach((ok) => ok());
+    await waitFor(() => expect(stdSentOf(f, 'apply').length).toBe(1));
+    await new Promise((ok) => setTimeout(ok, 50));
+    expect(stdSentOf(f, 'apply').length).toBe(1);
+  });
+
+  it('[BH-standardize-043] 적용 순간 404 · 남의 확정 신청 — 결재선 밖(문서 번호 null)이어도 버전 상태(review)로 잠김 · 창 닫힘 · 조회 전용', async () => {
+    const { f } = await openW('/standardize?area=a1');
+    await rowsReady();
+    fireEvent.click($('#sd-apply')!);
+    await waitFor(() => expect($('#mo-apply')).not.toBeNull());
+    f.stdQueue.apply = [{ status: 404, body: { code: 'NOT_FOUND', message: '없음' } }];
+    f.areas = f.areas.map((a) => (a.id === 'a1' ? { ...a, version: { ...a.version, state: 'review' as const }, reviewStep: 'da' as const } : a));
+    f.versions = { a1: [{ ver: 4, state: 'review', docId: null, snapshot: null }] };
+    fireEvent.click($('#ap-go')!);
+    await waitFor(() => expect(toasts()).toContain('지금은 적용할 수 없습니다 — 결재 중입니다. 선택은 그대로 두었습니다'));
+    expect(toasts()).not.toContain('null');
+    expect($('#mo-apply')).toBeNull();
+    expect($('#sd-apply')).toBeNull();
+  });
+
+  const meWith = (systems: string[]) => {
+    const m = meOf('tmodin');
+    return { ...m, systems };
+  };
+  it('[R-18] 영역 없는 /standardize — 첫 담당 시스템에 편집할 영역이 없으면 다음 담당 시스템의 편집 가능 영역으로', async () => {
+    await openW('/standardize?f=todo', 'tmodin', (x) => (x.me = meWith(['ERP', 'RQMS'])), undefined, [REVIEW, A2]);
+    await waitFor(() => expect(loc()).toBe('/standardize?f=todo&area=a2'));
+  });
+
+  it('[R-18] 같은 시스템에서 첫 영역이 결재 중이면 뒤의 작업 영역으로 · 편집할 영역이 어디에도 없으면 볼 수 있는 첫 영역', async () => {
+    const A5 = area({ id: 'a5', name: '작업영역', systemCode: 'ERP', version: { ver: 2, state: 'edit', baseVer: 1, rev: 1, work: null } });
+    await openW('/standardize', 'tmodin', (x) => (x.me = meWith(['ERP'])), undefined, [REVIEW, A5]);
+    await waitFor(() => expect(loc()).toBe('/standardize?area=a5'));
+    cleanup();
+    await openW('/standardize', 'tmodin', (x) => (x.me = meWith(['ERP', 'RQMS'])), undefined, [REVIEW]);
+    await waitFor(() => expect(loc()).toBe('/standardize?area=a4'));
+  });
+
+  it('[R-18][R-11] 영역 없는 /standardize — 영역 목록 403(조회 범위 밖)은 빈 목록과 구분해 403 화면, 모두 비면 404', async () => {
+    const scope403 = { status: 403, body: { code: 'FORBIDDEN_SCOPE', message: '조회 범위 밖입니다' } };
+    await openW(
+      '/standardize',
+      'tmodin',
+      (x) => {
+        x.me = meWith(['ERP', 'RQMS']);
+        x.queue.areas = [scope403];
+      },
+      undefined,
+      [],
+    );
+    await waitFor(() => expect(loc()).toMatch(/^\/error\?code=403/));
+    cleanup();
+    await openW('/standardize', 'tmodin', (x) => (x.me = meWith(['ERP', 'RQMS'])), undefined, []);
+    await waitFor(() => expect(loc()).toBe('/error?code=404'));
+  });
+});

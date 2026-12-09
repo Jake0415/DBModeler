@@ -22,7 +22,7 @@ import { checkpointPort } from '../model/history/checkpointPort';
 import { UNDO_LABEL, undoStdApply } from './undo';
 import { pinExWhy, pinGate, pinPicks, pinRows, type Pin, type PinInput, type PinNow } from './pin';
 import { ME_QUERY_KEY } from '../../session/sessionIdentity';
-import { CATALOG_KEY, useAreas, useSystems } from '../system/useCatalog';
+import { CATALOG_KEY, CatalogError, useAreas, useSystems } from '../system/useCatalog';
 import { bridgeState, leaveTree, publishTree, setTreeHandler, type TreeEvent } from '../../shell/treeCmdBus';
 import type { EntitySnap } from '@neodb/model-doc';
 import { applyStd, createTermRequest, domainName, listStdAll, previewStd, searchTerms, type StdAlignList, type StdAlignPick, type StdAlignPreview, type StdAlignRow } from './port';
@@ -96,14 +96,34 @@ function DefaultArea() {
   const me = useMeData();
   const loc = useLocation();
   const sys = useSystems();
-  const code = sys.data ? ((sys.data.find((s) => me.systems.includes(s.code)) ?? sys.data[0])?.code ?? null) : null;
+  // 담당 시스템들(목록 차례) — 없으면 목록의 첫 시스템. 차례로 영역 목록을 읽어 편집할 수 있는 영역(사용 중 · 작업 중)을 먼저 찾는다(TPG6F06-08)
+  const cands = useMemo(() => {
+    if (!sys.data) return null;
+    const mine = sys.data.filter((s) => me.systems.includes(s.code));
+    return (mine.length ? mine : sys.data.slice(0, 1)).map((s) => s.code);
+  }, [sys.data, me.systems]);
+  const [i, setI] = useState(0);
+  /** 편집할 수 있는 영역이 없을 때 쓸 첫 영역(사용 중 우선) · 조회 권한 없음(403)을 본 적 있는가 */
+  const [seen, setSeen] = useState<{ first: string | null; denied: boolean }>({ first: null, denied: false });
+  const code = cands?.[i] ?? null;
   const areas = useAreas(code);
-  if (sys.error || areas.error || (sys.data && !code)) return <Navigate to="/error?code=404" replace />;
-  if (!areas.data) return <div className="caption muted u-tc u-p-24">불러오는 중…</div>;
-  const a = areas.data.find((x) => !x.off) ?? areas.data[0];
-  if (!a) return <Navigate to="/error?code=404" replace />;
+  const denied = areas.error instanceof CatalogError && areas.error.status === 403;
+  const pick = areas.data ? areas.data.find((x) => !x.off && x.version.state === 'edit') : undefined;
+  const more = !!cands && i < cands.length - 1;
+  const settled = !!areas.data || denied;
+  useEffect(() => {
+    if (!settled || pick || !more) return;
+    const f = areas.data ? (areas.data.find((x) => !x.off) ?? areas.data[0]) : undefined;
+    setSeen((s) => ({ first: s.first ?? f?.id ?? null, denied: s.denied || denied }));
+    setI((n) => n + 1);
+  }, [settled, pick, more, areas.data, denied]);
+  if (sys.error || (areas.error && !denied) || (cands && !cands.length)) return <Navigate to="/error?code=404" replace />;
+  if (!settled || (!pick && more)) return <div className="caption muted u-tc u-p-24">불러오는 중…</div>;
+  const last = areas.data ? (areas.data.find((x) => !x.off) ?? areas.data[0]) : undefined;
+  const id = pick?.id ?? seen.first ?? last?.id ?? null;
+  if (!id) return <Navigate to={seen.denied || denied ? forbiddenPath(NEED_VIEW) : '/error?code=404'} replace />;
   const q = new URLSearchParams(loc.search);
-  q.set('area', a.id);
+  q.set('area', id);
   return <Navigate to={`/standardize?${q.toString()}`} replace />;
 }
 
@@ -193,7 +213,8 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
       return POLL_MS;
     },
   });
-  const data = listQ.data;
+  // 열람 판정 대기 · 열람 제한이면 같은 버전의 캐시 행 · 집계 · 칩도 그리지 않는다(목업 145 areaView.hidden · TPG6F06-04)
+  const data = verKnown && !hidden ? listQ.data : undefined;
   const rows = useMemo(() => data?.items ?? [], [data]);
   const head = data?.head;
   const rowsById = useMemo(() => new Map(rows.map((r) => [r.itemId, r])), [rows]);
@@ -440,9 +461,10 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   /** 지금 버전의 잠김 문구 — 영역(버전 상태 · 결재 단계)과 버전 목록(결재 문서)을 새로 읽는다. 못 읽거나 문서를 모르면 null */
   const lockNow = async (): Promise<string | null> => {
     const [vs, ar] = await Promise.all([api.call('modelVersionsList', { path: { areaId } }), api.call('areasGet', { path: { areaId } })]);
-    if (!vs.ok || !ar.ok) return null;
+    if (!ar.ok) return null;
     const cur = ar.data.version;
-    const vr = vs.data.items.find((x) => x.ver === cur.ver);
+    // 잠김 판정은 버전 상태로 — 결재 문서 번호는 볼 수 있을 때만 문구에(결재선 밖이면 null · TPG6F06-06)
+    const vr = vs.ok ? vs.data.items.find((x) => x.ver === cur.ver) : undefined;
     return lockText({ docId: vr?.docId ?? null, step: ar.data.reviewStep, state: cur.state, ver: cur.ver }, ver);
   };
   const failed = (status: number, e: { code: string; message: string }, what: string, retryFn?: () => void) => {
@@ -654,7 +676,18 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     setPreview(r.data);
   };
 
+  /** 적용 진입 잠금 — 첫 비동기 호출(authGetMe) 전에 건다. busy(상태)는 그 뒤에야 켜져 두 번 누름을 못 막는다(TPG6F06-05) */
+  const entering = useRef(false);
   const doApply = async () => {
+    if (entering.current) return;
+    entering.current = true;
+    try {
+      await applyOnce();
+    } finally {
+      entering.current = false;
+    }
+  };
+  const applyOnce = async () => {
     const set = applySet;
     if (!preview || !set || busy) return;
     // 다른 탭에서 로그인 사용자가 바뀌었으면(같은 세션 쿠키) 적용하지 않는다(BH-standardize-045 · 목업 435 liveRoleChanged → staleRoleToast). 창은 그대로

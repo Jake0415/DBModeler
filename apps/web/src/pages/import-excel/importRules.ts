@@ -279,15 +279,17 @@ export function fkCandLeft(p: ModelImportPlan): number {
 }
 
 /**
- * 가져오기 취소의 ‘가져온 뒤 고친 항목’을 엔터티 단위로 묶는다(목업 import-excel.html 733 ~ 735 — 목록은 엔터티 행). 서버 이름은 엔터티 ‘이름’,
- * 속성 ‘엔터티.속성’(model-imports.service names) — 첫 ‘.’ 앞이 엔터티. 순서는 처음 나온 차례
+ * 가져오기 취소의 ‘가져온 뒤 고친 항목’ 행(목업 import-excel.html 733 ~ 735 iu-tbl). 목업은 엔터티 id별 행이지만 계약(ModelImportUndoResult.edited)의
+ * 항목에는 속한 엔터티 id가 없다 — 이름(‘엔터티.속성’)으로 묶으면 이름이 같은 다른 엔터티까지 함께 지우므로(TPG6F06-01) 서버 항목 하나(itemId) = 행 하나.
+ * 순서는 서버가 준 차례
  */
-export function editedGroups<T extends { name: string }>(edited: readonly T[]): Array<{ entity: string; items: T[] }> {
-  const out = new Map<string, T[]>();
+export function editedGroups<T extends { itemId: string; name: string }>(edited: readonly T[]): Array<{ key: string; entity: string; items: T[] }> {
+  const seen = new Set<string>();
+  const out: Array<{ key: string; entity: string; items: T[] }> = [];
   for (const x of edited) {
-    const i = x.name.indexOf('.');
-    const k = i > 0 ? x.name.slice(0, i) : x.name;
-    out.set(k, [...(out.get(k) ?? []), x]);
+    if (seen.has(x.itemId)) continue;
+    seen.add(x.itemId);
+    out.push({ key: x.itemId, entity: x.name, items: [x] });
   }
-  return [...out].map(([entity, items]) => ({ entity, items }));
+  return out;
 }

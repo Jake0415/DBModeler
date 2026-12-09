@@ -266,6 +266,9 @@ export function lockText(now: { docId: string | null; step: string | null; state
   if (!now) return null;
   const tail = '. 선택은 그대로 두었습니다';
   if (now.state !== 'edit' && now.docId) return `지금은 적용할 수 없습니다 — ${now.docId} ${STEP_NAME[now.state === 'confirmed' ? 'done' : (now.step ?? '')] ?? '결재 중'}${tail}`;
+  // 결재선 밖 사용자는 문서 번호를 볼 수 없다(null) — 그래도 버전 상태로 잠김(TPG6F06-06)
+  if (now.state === 'review') return `지금은 적용할 수 없습니다 — 결재 중입니다${tail}`;
+  if (now.state === 'confirmed') return `지금은 적용할 수 없습니다 — 확정본이라 고칠 수 없습니다${tail}`;
   if (now.state === 'edit' && now.ver !== ver) return `지금은 적용할 수 없습니다 — 작업 버전이 v${now.ver}로 바뀜${tail}`;
   return null;
 }

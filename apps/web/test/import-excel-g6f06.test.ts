@@ -7,17 +7,19 @@ import type { Area } from '@neodb/api-client';
 import { renderApp } from './render';
 import { meOf } from './fixtures';
 import { area, fakeCatalog, sys } from './catalogServer';
-import { fakeImports, planOf, ptable, sentOp, uploadFetch, xlsx, type FakeImports } from './modelImportServer';
+import { fakeImports, histEntry, planOf, ptable, sentOp, uploadFetch, xlsx, type FakeImports } from './modelImportServer';
+import type { ModelImportUndoResult } from '@neodb/api-client';
 import { T } from '../src/pages/import-excel/importRules';
 
 const AREAS: Area[] = [area({ id: 'e_hr', name: '인사관리' }), area({ id: 'r_req', name: '요구사항', systemCode: 'RQMS' })];
 
-function setup(meId = 'tmod', o: { path?: string; prep?: (f: FakeImports) => void; systems?: Array<{ code: string; name: string }> } = {}) {
+type Resp = FakeImports['responder'];
+function setup(meId = 'tmod', o: { path?: string; prep?: (f: FakeImports) => void; systems?: Array<{ code: string; name: string }>; wrap?: (r: Resp) => Resp } = {}) {
   const cat = fakeCatalog(meOf(meId), (o.systems ?? [{ code: 'ERP', name: '통합ERP' }, { code: 'RQMS', name: '요구사항관리' }]).map((s) => sys(s)), AREAS);
   const imp = fakeImports(cat.responder);
   o.prep?.(imp);
   vi.stubGlobal('fetch', uploadFetch(imp.responder));
-  renderApp(o.path ?? '/import-excel?system=ERP', imp.responder);
+  renderApp(o.path ?? '/import-excel?system=ERP', o.wrap ? o.wrap(imp.responder) : imp.responder);
   return { cat, imp };
 }
 const $ = <E extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<E>(sel);
@@ -83,6 +85,41 @@ describe('읽기 · 미리보기', () => {
     expect(sentOp(imp, 'discard')).toHaveLength(0);
   });
 
+  it('[BH-import-excel-011][BH-import-excel-056] 읽는 중 ①로 돌아갔다 같은 파일로 다시 ③ — 기본 ‘참조로 가져오기’ 저장 한 번, ②로 갔다 다시 와도 더 저장하지 않는다(TPG6F06-07)', async () => {
+    const rel = { child: 'EMP_M', columns: [{ col: 'EMP_M_ID', parentCol: 'CODE_ID' }], parentAreaId: 'e_hr', parentEntityId: 'x', parentKind: 'other' as const, parentPhys: 'CODE_M', status: 'new' as const, take: false };
+    const off = planOf({ tables: [ptable({ phys: 'EMP_M' })], relations: [rel] });
+    const { imp } = setup('tmod', {
+      prep: (f) => {
+        f.readsLeft = 2;
+        f.plan = off;
+      },
+    });
+    await pick(xlsx('앞.xlsx'));
+    await waitFor(() => expect(stepNow()).toContain('가져올 위치'));
+    next();
+    await waitFor(() => expect($('#xi-foot')!.textContent).toContain('‘앞.xlsx’ 읽는 중…'));
+    fireEvent.click($('#xi-back')!);
+    await waitFor(() => expect(stepNow()).toContain('파일'));
+    await waitFor(() => expect($('#xi-reading')!.textContent).toBe(''), { timeout: 4000 });
+    expect(sentOp(imp, 'choices')).toHaveLength(0);
+    // ①에서 다시 나아가는 길은 파일 고르기뿐(앞 묶음은 버림) — 같은 파일을 다시 골라 ③으로. 처음 ③이므로 기본값을 한 번 맞춘다
+    imp.queue.plan = [{ status: 200, body: off }];
+    imp.plan = planOf({ tables: [ptable({ phys: 'EMP_M' })], relations: [{ ...rel, take: true }], summary: { relations: 1 } });
+    await pick(xlsx('앞.xlsx'));
+    await waitFor(() => expect(stepNow()).toContain('가져올 위치'));
+    expect(sentOp(imp, 'discard')).toHaveLength(1);
+    next();
+    await waitFor(() => expect(stepNow()).toContain('검사 · 미리보기'));
+    await waitFor(() => expect(sentOp(imp, 'choices')).toHaveLength(1));
+    expect(sentOp(imp, 'choices')[0]!.body).toMatchObject({ choices: { asReference: ['CODE_M'] } });
+    await waitFor(() => expect($<HTMLInputElement>('[data-take]')!.checked).toBe(true));
+    fireEvent.click($('#xi-back')!);
+    await waitFor(() => expect(stepNow()).toContain('가져올 위치'));
+    next();
+    await waitFor(() => expect(stepNow()).toContain('검사 · 미리보기'));
+    expect(sentOp(imp, 'choices')).toHaveLength(1);
+  }, 15000);
+
   it('[BH-import-excel-056] 부모를 찾은 다른 영역 참조는 처음 ③에서 기본 ‘참조로 가져오기’(choices.asReference 저장 한 번) — 끄면 다시 켜지 않는다', async () => {
     const rel = { child: 'EMP_M', columns: [{ col: 'EMP_M_ID', parentCol: 'CODE_ID' }], parentAreaId: 'e_hr', parentEntityId: 'x', parentKind: 'other' as const, parentPhys: 'CODE_M', status: 'new' as const, take: false };
     const { imp } = setup('tmod', { prep: (f) => (f.plan = planOf({ tables: [ptable({ phys: 'EMP_M' })], relations: [rel] })) });
@@ -138,15 +175,15 @@ describe('가져오기 취소 — 고친 항목', () => {
     await waitFor(() => expect(stepNow()).toContain('완료'));
     fireEvent.click($('#xi-undo')!);
     await waitFor(() => expect($('#xi-undo-t')!.textContent).toContain('가져온 뒤 고친 항목 1(기본 남김)'));
-    const box = screen.getByRole('checkbox', { name: '새넷 지우기' }) as HTMLInputElement;
+    const box = screen.getByRole('checkbox', { name: '새넷.새넷아이디 지우기' }) as HTMLInputElement;
     expect(box.checked).toBe(false);
     expect(box.closest('tr')!.textContent).toContain('가져온 뒤 고침');
     expect(box.closest('tr')!.textContent).toContain('고친 사람 시험 모델러(내부)');
-    // 서버는 속성을 ‘엔터티.속성’으로 준다 — 목록은 엔터티 행(목업 734), 근거에 고친 속성
+    // 계약에 엔터티 id가 없어 서버 항목 하나 = 행 하나(TPG6F06-01) — 이름은 서버가 준 그대로(‘엔터티.속성’)
     expect(box.closest('tr')!.textContent).toContain('새넷.새넷아이디');
     fireEvent.click(box);
     await waitFor(() => expect(sentOp(imp, 'undo').at(-1)!.body).toEqual({ dryRun: true, alsoRemove: ['a-new4'] }));
-    await waitFor(() => expect((screen.getByRole('checkbox', { name: '새넷 지우기' }) as HTMLInputElement).checked).toBe(true));
+    await waitFor(() => expect((screen.getByRole('checkbox', { name: '새넷.새넷아이디 지우기' }) as HTMLInputElement).checked).toBe(true));
     expect($('#xi-undo-t')!.textContent).toContain('지울 것 2 · 가져온 뒤 고친 항목 0(기본 남김)');
     fireEvent.click($('#xi-undo')!);
     await waitFor(() => expect(sentOp(imp, 'undo').at(-1)!.body).toEqual({ dryRun: false, seq: 9, alsoRemove: ['a-new4'] }));
@@ -154,10 +191,118 @@ describe('가져오기 취소 — 고친 항목', () => {
 });
 
 describe('고친 항목 묶기', () => {
-  it('[BH-import-excel-078] editedGroups — 첫 ‘.’ 앞(엔터티)으로 묶고 처음 나온 차례', async () => {
+  it('[BH-import-excel-078] editedGroups — 이름으로 묶지 않고 서버 항목(itemId) 하나 = 행 하나 · 서버 차례(TPG6F06-01)', async () => {
     const { editedGroups } = await import('../src/pages/import-excel/importRules');
-    const g = editedGroups([{ name: '새넷.아이디' }, { name: '기존' }, { name: '새넷' }, { name: '새넷.이름' }]);
-    expect(g.map((x) => [x.entity, x.items.length])).toEqual([['새넷', 3], ['기존', 1]]);
+    const g = editedGroups([{ itemId: 'a1', name: '새넷.아이디' }, { itemId: 'e1', name: '기존' }, { itemId: 'e2', name: '새넷' }, { itemId: 'e3', name: '새넷' }, { itemId: 'a1', name: '새넷.아이디' }]);
+    expect(g.map((x) => [x.key, x.entity, x.items.length])).toEqual([['a1', '새넷.아이디', 1], ['e1', '기존', 1], ['e2', '새넷', 1], ['e3', '새넷', 1]]);
     expect(editedGroups([])).toEqual([]);
+  });
+});
+
+/** 고친 항목 세 개 — 이름이 겹치는 엔터티(고객 · 고객.이력 · 같은 이름 주문 둘) */
+const EDITED = [
+  { at: '2026-12-09T01:02:00Z', by: 'tmodin', byName: '시험 모델러(내부)', itemId: 'e-cust', name: '고객', removed: false },
+  { at: '2026-12-09T01:03:00Z', by: 'tmodin', byName: '시험 모델러(내부)', itemId: 'e-cust-h', name: '고객.이력', removed: false },
+  { at: '2026-12-09T01:04:00Z', by: 'tmodin', byName: '시험 모델러(내부)', itemId: 'e-ord1', name: '주문', removed: false },
+  { at: '2026-12-09T01:05:00Z', by: 'tmodin', byName: '시험 모델러(내부)', itemId: 'e-ord2', name: '주문', removed: false },
+];
+const planFor = (also: string[]): ModelImportUndoResult => ({ areaDeleted: false, changeBatchId: null, dryRun: true, edited: EDITED.map((x) => ({ ...x, removed: also.includes(x.itemId) })), relations: 0, remove: 1 + also.length, seq: 10 + also.length * 10 + also.reduce((a, k) => a + k.length, 0) });
+const isDry = (url: string, init: RequestInit) => url.includes('/undo') && typeof init.body === 'string' && init.body.includes('"dryRun":true');
+async function toUndoArmed() {
+  await toPreview();
+  next();
+  await waitFor(() => expect(stepNow()).toContain('완료'));
+  fireEvent.click($('#xi-undo')!);
+  await waitFor(() => expect($('#xi-undo-t')!.textContent).toContain('가져온 뒤 고친 항목 4(기본 남김)'));
+}
+const box = (name: string, i = 0) => screen.getAllByRole('checkbox', { name: `${name} 지우기` })[i] as HTMLInputElement;
+const runs = (imp: FakeImports) => sentOp(imp, 'undo').filter((x) => (x.body as { dryRun: boolean }).dryRun === false);
+
+describe('가져오기 취소 — 고친 항목 선택(TPG6F06-01 · 02)', () => {
+  it('[BH-import-excel-078] 이름이 겹치는 엔터티(고객 · 고객.이력 · 같은 이름 주문 둘) — 하나만 고르면 alsoRemove는 그 항목만', async () => {
+    const { imp } = setup('tmod', { prep: (f) => (f.undoPlanFor = planFor) });
+    await toUndoArmed();
+    expect(screen.getAllByRole('checkbox', { name: /지우기$/ })).toHaveLength(4);
+    fireEvent.click(box('고객'));
+    await waitFor(() => expect(sentOp(imp, 'undo').at(-1)!.body).toEqual({ dryRun: true, alsoRemove: ['e-cust'] }));
+    await waitFor(() => expect(box('고객').checked).toBe(true));
+    expect(box('고객.이력').checked).toBe(false);
+    fireEvent.click(box('주문', 1));
+    await waitFor(() => expect(sentOp(imp, 'undo').at(-1)!.body).toEqual({ dryRun: true, alsoRemove: ['e-cust', 'e-ord2'] }));
+    await waitFor(() => expect(box('주문', 1).checked).toBe(true));
+    expect(box('주문', 0).checked).toBe(false);
+    await waitFor(() => expect($('#xi-undo')!.getAttribute('aria-disabled')).toBeNull());
+    fireEvent.click($('#xi-undo')!);
+    await waitFor(() => expect(runs(imp)).toHaveLength(1));
+    expect(runs(imp)[0]!.body).toEqual({ dryRun: false, seq: planFor(['e-cust', 'e-ord2']).seq, alsoRemove: ['e-cust', 'e-ord2'] });
+  });
+
+  it('[BH-import-excel-078] 선택을 해제한 직후(다시 세기 전) [취소 확인] — 실행하지 않고 막음 + 이유, 계획이 오면 그 선택으로 실행', async () => {
+    let gate: (() => void) | null = null;
+    const { imp } = setup('tmod', {
+      prep: (f) => (f.undoPlanFor = planFor),
+      wrap: (r) => async (url, init) => {
+        if (gate === null && isDry(url, init) && init.body!.toString().includes('alsoRemove') === false && sentOp(imp, 'undo').length > 1) await new Promise<void>((ok) => (gate = ok));
+        return r(url, init);
+      },
+    });
+    await toUndoArmed();
+    fireEvent.click(box('고객'));
+    await waitFor(() => expect(box('고객').checked).toBe(true));
+    await waitFor(() => expect($('#xi-undo')!.getAttribute('aria-disabled')).toBeNull());
+    // 해제 — 다시 세는 응답을 붙잡아 둔다
+    fireEvent.click(box('고객'));
+    await waitFor(() => expect(gate).not.toBeNull());
+    expect(box('고객').checked).toBe(false);
+    expect($('#xi-undo')!.getAttribute('aria-disabled')).toBe('true');
+    expect($('#xi-undo-t')!.textContent).toContain('고른 항목으로 다시 세는 중입니다');
+    fireEvent.click($('#xi-undo')!);
+    await new Promise((ok) => setTimeout(ok, 30));
+    expect(runs(imp)).toHaveLength(0);
+    gate!();
+    await waitFor(() => expect($('#xi-undo')!.getAttribute('aria-disabled')).toBeNull());
+    fireEvent.click($('#xi-undo')!);
+    await waitFor(() => expect(runs(imp)).toHaveLength(1));
+    expect(runs(imp)[0]!.body).toEqual({ dryRun: false, seq: planFor([]).seq });
+  });
+
+  it('[BH-import-excel-078] 빠르게 두 항목을 고르면 둘째 요청은 첫 선택에 더하고, 늦게 온 옛 계획은 버려 마지막 계획으로 실행', async () => {
+    const holds: Array<() => void> = [];
+    let hold = false;
+    const { imp } = setup('tmod', {
+      prep: (f) => (f.undoPlanFor = planFor),
+      wrap: (r) => async (url, init) => {
+        if (hold && isDry(url, init) && init.body!.toString().includes('"alsoRemove":["e-cust"]')) await new Promise<void>((ok) => holds.push(ok));
+        return r(url, init);
+      },
+    });
+    await toUndoArmed();
+    hold = true;
+    fireEvent.click(box('고객'));
+    await waitFor(() => expect(holds).toHaveLength(1));
+    fireEvent.click(box('주문'));
+    await waitFor(() => expect(sentOp(imp, 'undo').at(-1)!.body).toEqual({ dryRun: true, alsoRemove: ['e-cust', 'e-ord1'] }));
+    await waitFor(() => expect($('#xi-undo')!.getAttribute('aria-disabled')).toBeNull());
+    // 옛 계획(고객만)이 늦게 와도 버린다
+    holds[0]!();
+    await new Promise((ok) => setTimeout(ok, 30));
+    expect(box('주문').checked).toBe(true);
+    fireEvent.click($('#xi-undo')!);
+    await waitFor(() => expect(runs(imp)).toHaveLength(1));
+    expect(runs(imp)[0]!.body).toEqual({ dryRun: false, seq: planFor(['e-cust', 'e-ord1']).seq, alsoRemove: ['e-cust', 'e-ord1'] });
+  });
+});
+
+describe('가져오기 이력 — 요청 시스템이 다를 때(TPG6F06-03)', () => {
+  it('[BH-import-excel-099] ?system=RQMS&area=<ERP 영역> — 이력의 [가져오기 취소]도 막음 + 이유, 눌러도 보내지 않는다', async () => {
+    const { imp } = setup('tmod', { path: '/import-excel?system=RQMS&area=e_hr', prep: (f) => (f.history = [histEntry()]) });
+    await findEl('#sys-req');
+    const btn = await waitFor(() => screen.getByRole('button', { name: '가져오기 취소' }));
+    expect(btn.getAttribute('aria-disabled')).toBe('true');
+    expect(document.getElementById(btn.getAttribute('aria-describedby')!)!.textContent).toContain('이 주소로는 아무 곳에도 쓰지 않습니다');
+    fireEvent.click(btn);
+    await new Promise((ok) => setTimeout(ok, 30));
+    expect(sentOp(imp, 'undo')).toHaveLength(0);
+    expect(sentOp(imp, 'get')).toHaveLength(0);
   });
 });

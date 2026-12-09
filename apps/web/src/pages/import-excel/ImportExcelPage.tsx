@@ -154,6 +154,8 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
   const discarding = useRef(false);
   /** 다른 영역 참조 기본 선택을 이미 맞춘 묶음 id */
   const autoRef = useRef(new Set<string>());
+  /** ③을 한 번이라도 연(③ 진입 판정 · 기본값 적용을 거친) 묶음 id — 읽는 중 ①로 돌아가 미리보기만 받은 묶음은 없다(TPG6F06-07) */
+  const shown3 = useRef(new Set<string>());
   /** 미리보기가 지금 묶음(id · rev)의 것인가 — 아니면 [가져오기]를 막고 [다시 시도](TP2303-02) */
   const fresh = !!pre && !!batch && pre.batch.id === batch.id && pre.batch.rev === batch.rev;
   const fileRef = useRef<HTMLInputElement>(null);
@@ -245,6 +247,7 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
     const next: Pre = { batch: b, plan: p.data, issues: is.items };
     setPre(next);
     if (toStep3) {
+      shown3.current.add(b.id);
       const c = countsOf(p.data, is.items);
       const others = p.data.plan.relations.some((r) => r.parentKind === 'other' && r.status === 'new');
       const stop = isStop(p.data.commitGate);
@@ -395,7 +398,8 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
     try {
       if (batch && batch.status === 'ready') {
         // 미리보기는 같은 묶음 · 같은 rev일 때만 다시 쓴다(TP2303-02)
-        if (sameDst(batch, d)) return fresh ? go(3, '#xi-h3') : void (await loadPreview(batch, true, ++run.current));
+        // 미리보기를 ③ 밖(읽는 중 ①로 돌아감)에서만 받았으면 처음 ③ — 기본값(참조로 가져오기)을 이 묶음에 한 번 맞춘다(TPG6F06-07)
+        if (sameDst(batch, d)) return fresh && shown3.current.has(batch.id) ? go(3, '#xi-h3') : void (await loadPreview(batch, true, ++run.current));
         const tok = ++run.current;
         const r = await api.call('modelImportsUpdateChoices', { path: { id: batch.id }, body: { ...d, choices: batch.choices }, headers: { 'If-Match': String(batch.rev) } });
         if (tok !== run.current) return;
@@ -721,7 +725,7 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
             </div>
             {from ? (
               <div className="xi-card u-mt-16" id="xi-hist">
-                <History areaId={from.id} canRole={canEdit} />
+                <History areaId={from.id} canRole={canEdit} sysWhy={reqSys} />
               </div>
             ) : null}
           </section>
