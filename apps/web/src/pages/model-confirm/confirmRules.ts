@@ -5,8 +5,8 @@
  * 등급 용어는 목업 그대로 ‘막음 · 경고’(G6F02 — 장부 G6B05 문구 행).
  */
 import type { ApprovalStep, Me } from '@neodb/api-client';
-import { formatMessage, type ModelCheckItem, type ModelSubmitResult } from '@neodb/domain';
-import { canUser, type RulesCtx } from '@neodb/rules';
+import { formatMessage, type ModelCheckItem, type ModelNextVersionResult, type ModelSubmitResult } from '@neodb/domain';
+import { canUser, type PermId, type RulesCtx } from '@neodb/rules';
 import { REASON_PW_TEMP, meToActor, type Access } from '../../session/access';
 import { failureSentence } from '../../session/failure';
 import { STEP_NAME } from '../approvals/apprRules';
@@ -23,7 +23,11 @@ export const T = {
   empty: '엔터티가 없어 확정 신청할 수 없습니다 — 먼저 모델을 등록하세요',
   demo: '예시 화면에서는 확정 신청할 수 없습니다',
   frozen: '확정 신청 처리 중 — 잠시 뒤 결재함에서 확인하세요',
-  next: '다음 작업 버전 시작은 준비 중입니다',
+  /** [v<n+1> 작업 시작](D-070 1 · BH-model-060 ~ 062) — model.edit 담당 범위 · 예시 · 결과 문구 */
+  nextOutOfScope: '담당 시스템이 아니라 작업 버전을 시작할 수 없습니다',
+  nextDemo: '예시 화면에서는 작업 버전을 시작할 수 없습니다',
+  nextNoPerm: '작업 버전을 시작할 권한이 없습니다 — 담당 시스템의 모델러 · 업무 담당자만 시작합니다',
+  nextState: '작업 버전을 시작하지 않았습니다 — 그사이 버전 상태가 바뀌었습니다. 새로고침해서 최신 상태를 확인하세요',
   review: '검토 중이라 다시 신청할 수 없습니다',
   confirmed: '확정본입니다 — 다음 작업 버전에서 신청합니다',
   stale: '다른 탭에서 이 버전이 더 최근에 저장됐습니다 — 이 탭의 내용으로는 확정 신청하지 않았습니다. 새로고침해서 최신 내용을 확인하세요',
@@ -43,13 +47,20 @@ const reCheck = (n: number) => `제출 직전 재검사: 막음 ${n}건 — 확�
 /* ---------- 권한(R-17 · F-014) ---------- */
 /** model.submit — 역할이 없으면 숨김, 담당 시스템 밖이면 흐리게 + 이유, 기한 · 임시 비밀번호(지금만)는 흐리게 + 그 이유 */
 export function submitAccess(me: Me, systemCode: string, today: string): Access {
+  return scopedAccess(me, systemCode, today, 'model.submit', T.outOfScope);
+}
+/** model.edit — [v<n+1> 작업 시작](서버 modelVersionsStartNext와 같은 권한 · 담당 범위). 숨김 · 흐리게 규칙은 submitAccess와 같다 */
+export function editAccess(me: Me, systemCode: string, today: string): Access {
+  return scopedAccess(me, systemCode, today, 'model.edit', T.nextOutOfScope);
+}
+function scopedAccess(me: Me, systemCode: string, today: string, perm: PermId, outOfScope: string): Access {
   const now = meToActor(me);
   const ctx: RulesCtx = { today, org: { finalDict: true, finalModel: {} }, users: [now], systemOfArea: () => systemCode };
   const t = { system: systemCode };
-  if (canUser(ctx, now, 'model.submit', t)) return { state: 'show' };
+  if (canUser(ctx, now, perm, t)) return { state: 'show' };
   const { until: _until, pwTemp: _pwTemp, ...always } = now;
-  if (!canUser(ctx, always, 'model.submit')) return { state: 'hidden' };
-  if (!canUser(ctx, always, 'model.submit', t)) return { state: 'dim', reason: T.outOfScope };
+  if (!canUser(ctx, always, perm)) return { state: 'hidden' };
+  if (!canUser(ctx, always, perm, t)) return { state: 'dim', reason: outOfScope };
   if (now.until && now.until < today) return { state: 'dim', reason: formatMessage('error.auth.accountExpired', { until: now.until }) };
   return { state: 'dim', reason: REASON_PW_TEMP };
 }
@@ -167,28 +178,39 @@ export interface ButtonInput {
   block: number | null;
   /** 세션 실시간 잠금 이유(TP2603w-01) — 없으면 null */
   lock?: string | null;
+  /** model.edit 판정([v<n+1> 작업 시작]) — 없으면 access */
+  edit?: Access;
 }
 export type ButtonAction = 'check' | 'confirm' | 'withdraw' | 'work' | 'next' | 'none';
 export type ButtonView =
   | { kind: 'hidden' }
-  | { kind: 'button'; label: string; badge: number | null; primary: boolean; dim: string | null; ariaLabel: string; title: string; action: ButtonAction; href?: string };
+  | { kind: 'button'; label: string; badge: number | null; primary: boolean; dim: string | null; ariaLabel: string; title: string; action: ButtonAction; href?: string; ver?: number };
 
 const HIDDEN: ButtonView = { kind: 'hidden' };
 const dimBtn = (label: string, reason: string, aria: string, title = ''): ButtonView => ({ kind: 'button', label, badge: null, primary: false, dim: reason, ariaLabel: aria, title, action: 'none' });
-/** [v<n+1> 작업 시작] — 다음 작업 버전 시작 API가 계약에 없어 흐리게 + ‘준비 중’(BH-model-060 ~ 062) */
-const nextBtn = (n: number, access: Access): ButtonView =>
-  access.state === 'hidden' ? HIDDEN : { kind: 'button', label: `v${n + 1} 작업 시작`, badge: null, primary: true, dim: T.next, ariaLabel: `v${n + 1} 작업 시작 (불가: ${T.next})`, title: T.next, action: 'next' };
+/**
+ * [v<n+1> 작업 시작](D-070 1 · BH-model-060 ~ 062 · 목업 model.html 2857 nextBtn) — 주 버튼, 누르면 modelVersionsStartNext(경로 ver = 보고 있는 확정 버전).
+ * 권한은 model.edit(담당 범위): 역할 없음 = 숨김, 담당 밖 · 기한 · 임시 비밀번호 = 흐리게 + 이유. 예시 화면 · 세션 잠금도 흐리게 + 이유.
+ */
+function nextBtn(n: number, i: ButtonInput): ButtonView {
+  const a = i.edit ?? i.access;
+  if (a.state === 'hidden') return HIDDEN;
+  const label = `v${n + 1} 작업 시작`;
+  const why = i.demo ? T.nextDemo : i.lock ? i.lock : a.state === 'dim' ? a.reason : null;
+  if (why) return { kind: 'button', label, badge: null, primary: true, dim: why, ariaLabel: `${label} (불가: ${why})`, title: why, action: 'none', ver: n };
+  return { kind: 'button', label, badge: null, primary: true, dim: null, ariaLabel: label, title: '', action: 'next', ver: n };
+}
 
 export function buttonView(i: ButtonInput): ButtonView {
   const v = i.view;
   if (v.kind === 'snap') {
     // 확정본 사본 — 마지막 확정 문서 그 자체이고 다음 작업 버전이 없으면 [v<n+1> 작업 시작], 더 새 작업 버전이 있으면 [v<n> 작업 버전 열기](063)
-    if (v.done && v.workState === 'confirmed' && v.latestDocId === v.docId) return nextBtn(v.ver, i.access);
+    if (v.done && v.workState === 'confirmed' && v.latestDocId === v.docId) return nextBtn(v.ver, i);
     if (v.done && v.ver < v.workVer) return { kind: 'button', label: `v${v.workVer} 작업 버전 열기`, badge: null, primary: false, dim: null, ariaLabel: `v${v.workVer} 작업 버전 열기`, title: '', action: 'work', href: `/model?area=${v.snapshot.meta.areaId}` };
     return HIDDEN;
   }
   if (v.kind === 'review') return i.reviewMine ? { kind: 'button', label: '회수', badge: null, primary: false, dim: null, ariaLabel: '회수', title: '', action: 'withdraw' } : HIDDEN;
-  if (v.kind === 'confirmed') return nextBtn(v.ver, i.access);
+  if (v.kind === 'confirmed') return nextBtn(v.ver, i);
   if (v.kind !== 'work' || !i.cur || i.cur.state !== 'edit') return HIDDEN;
   // D-070 2: 신청 역할이 없어도 숨기지 않고 흐리게 + 이유(서버는 그대로 403) — 검증 패널 [확정 신청 계속]은 숨김 그대로(BH-model-453)
   if (i.access.state === 'hidden') return dimBtn('확정 신청', T.noRole, `확정 신청 (불가: ${T.noRole})`, T.noRole);
@@ -365,6 +387,28 @@ export function submitOutcome(r: PortResult<ModelSubmitResult>, o: { systemName?
   if (e.code === 'FORBIDDEN_STALE_PERMISSION') return toast(formatMessage('error.permission.changed'), { refetch: true });
   if (r.status === 403) return toast(T.noPerm, { refetch: true });
   return toast(e.message.split(/\.\s+/).length >= 3 ? e.message : failureSentence('확정 신청하지 않았습니다', e));
+}
+
+/**
+ * [v<n+1> 작업 시작] 결과(목업 model.html 2863 flash) — 만듦 = 성공 ‘v<n> 작업 버전을 시작했습니다 …’, 이미 있음 = 안내 ‘이미 v<n> 작업 버전이 시작돼 있습니다 …’,
+ * 둘 다 그 영역 작업본으로 옮긴다(go). 실패는 이유를 알리고 옮기지 않는다 — 결과를 모름(네트워크 · 5xx)이면 settled false(같은 키로 다시).
+ */
+export type NextOutcome = { ok: true; go: true; type: 'success' | 'info'; text: string } | { ok: false; go: false; type: 'danger' | 'info'; text: string; settled: boolean; refetch: boolean };
+export function nextOutcome(r: PortResult<ModelNextVersionResult>, from: number): NextOutcome {
+  if (r.ok) {
+    return r.data.created
+      ? { ok: true, go: true, type: 'success', text: `v${r.data.ver} 작업 버전을 시작했습니다 — v${from} 확정본을 기준으로 변경을 기록합니다` }
+      : { ok: true, go: true, type: 'info', text: `이미 v${r.data.ver} 작업 버전이 시작돼 있습니다 — 그 버전을 엽니다` };
+  }
+  const no = (text: string, o: { settled?: boolean; refetch?: boolean; type?: 'danger' | 'info' } = {}): NextOutcome => ({ ok: false, go: false, type: o.type ?? 'danger', text, settled: o.settled ?? true, refetch: o.refetch ?? false });
+  const e = r.error;
+  if (r.status === 0 || r.status >= 500) return no(failureSentence('작업 버전을 시작하지 않았습니다', r.status === 503 ? e : undefined), { settled: false });
+  const reason = (e.detail as { reason?: unknown } | undefined)?.reason;
+  if (e.code === 'CONFLICT_DUPLICATE' && reason === 'idempotency_in_progress') return no('작업 버전 시작을 처리하는 중입니다 — 잠시 뒤 다시 누르세요', { settled: false, type: 'info' });
+  if (e.code === 'FORBIDDEN_STALE_PERMISSION') return no(formatMessage('error.permission.changed'), { refetch: true });
+  if (r.status === 403) return no(e.code === 'FORBIDDEN_SCOPE' ? T.nextOutOfScope : T.nextNoPerm, { refetch: true });
+  if (r.status === 404 || e.code === 'CONFLICT_STATE') return no(T.nextState, { refetch: true });
+  return no(e.message.split(/\.\s+/).length >= 3 ? e.message : failureSentence('작업 버전을 시작하지 않았습니다', e));
 }
 
 export function withdrawOutcome(r: { ok: boolean; status: number; error?: { code: string; message: string } }, docId: string): { ok: boolean; text: string } {

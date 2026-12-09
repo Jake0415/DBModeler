@@ -6,6 +6,7 @@ import { canUser, defaultTypeMap, defaultTypeRules, denyCodeOf, lookupDenyCode, 
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
+import { loadRulesCtx } from '../approvals/approvals.sql.js';
 import { areaWorkFields } from '../model-versions/area-work.sql.js';
 import {
   areaIdOrNull, badFormat, encodeCursor, parseAreaCreate, parseAreaUpdate, parseIfMatch, parseListQuery, parseNamingPreview, parseSystemCreate,
@@ -29,6 +30,10 @@ export interface ModelVersionDto { ver: number; state: ModelVersionState; baseVe
 export interface AreaDto {
   id: string; systemCode: string; name: string; description: string; owner: string | null; off: boolean; rev: number; version: ModelVersionDto;
   tables: number; ownerName: string | null; reviewStep: WorkReviewStep | null; submittedAt: string | null;
+  /** 진행 중 확정 신청 문서 id — review이고 호출자가 그 문서를 볼 수 있을 때만(BH-system-076) */
+  reviewDocId?: string;
+  /** areasCreate 201에만 — 만든 직후 이 시스템을 편집할 수 있는 활성 계정이 없음(BH-system-014) */
+  noEditor?: boolean;
 }
 export interface TypeMapDto { systemCode: string; dbms: Dbms; types: Array<Omit<LogicalType, 'phys' | 'description' | 'dbms'> & { dbms: string | null }>; rules: TypeMap; rev: number }
 
@@ -79,6 +84,16 @@ function uniqueViolation(e: unknown): string | null {
 }
 
 /** 실행자 · 담당 후보를 DB에서(사용자 · 역할 · 담당 시스템 한 문장 — session.service actorOf와 같은 모양) */
+/**
+ * 이 시스템을 편집할 수 있는 활성 계정이 하나도 없나(BH-system-014 · 목업 system.html 141 ma-go) — 지금 DB의 계정마다 @neodb/rules canUser(model.edit, { system }):
+ * 사용 중지 · 기한 지남은 canUser가 거른다. 영역 담당 범위(biz 할당)와 상관없이 시스템 범위로 본다(계약 catalog Area.noEditor).
+ */
+async function noEditorOf(db: Db | DbTx, system: string): Promise<boolean> {
+  const { ctx, users } = await loadRulesCtx(db);
+  for (const u of users.values()) if (canUser(ctx, u, 'model.edit', { system })) return false;
+  return true;
+}
+
 async function loadActor(db: Db | DbTx, id: string): Promise<(Actor & { sessRev: number }) | null> {
   const [r] = await db.select({
     u: U,
@@ -391,7 +406,8 @@ export class CatalogService {
         act: '업무 영역 만들기', target: `${p.name} (${row!.id})`, why: `${code} · v1 작업 버전`, sysCode: code, kind: 'work',
         before: null, after: { name: p.name, description: p.description, owner: p.owner },
       }, '만들');
-      return this.findArea(tx, actor, row!.id);
+      const made = await this.findArea(tx, actor, row!.id);
+      return { ...made, noEditor: await noEditorOf(tx, code) };
     }, () => fail('CONFLICT_DUPLICATE', { label: '업무 영역 이름' }, { field: 'name' }));
   }
 

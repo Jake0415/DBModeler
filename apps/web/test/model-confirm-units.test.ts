@@ -104,9 +104,9 @@ describe('머리 버튼 상태 기계', () => {
     expect(buttonView(base({ cur, view: { kind: 'review', ver: 4, docId: 'AP-2026-0031', step: 'da', snapshot: null }, reviewMine: false })).kind).toBe('hidden');
     expect(buttonView(base({ cur, view: { kind: 'reviewHidden', ver: 4, base: 3, snapshot: null }, reviewMine: null })).kind).toBe('hidden');
   });
-  it('[BH-model-060] 확정본 — [v<n+1> 작업 시작] 주 버튼, 계약 없음이라 흐리게 + ‘준비 중’', () => {
+  it('[BH-model-060] 확정본 — [v<n+1> 작업 시작] 주 버튼(D-070 1 — 명시 시작, 흐리지 않음)', () => {
     const v = btn({ cur: ver({ ver: 3, state: 'confirmed', docId: 'AP-2026-0012' }), view: { kind: 'confirmed', ver: 3, docId: 'AP-2026-0012', snapshot: null } });
-    expect([v.label, v.action, v.dim, v.primary]).toEqual(['v4 작업 시작', 'next', '다음 작업 버전 시작은 준비 중입니다', true]);
+    expect([v.label, v.action, v.dim, v.primary, v.ver]).toEqual(['v4 작업 시작', 'next', null, true, 3]);
   });
   it('[BH-model-063] 이전 확정본 사본을 보는 중 + 더 새 작업 버전 → [v<n> 작업 버전 열기]', () => {
     const view: SnapView = { kind: 'snap', ver: 3, docId: 'AP-2026-0012', done: true, step: 'done', snapshot: SNAP3, workVer: 4, workState: 'edit', latestDocId: 'AP-2026-0012' };

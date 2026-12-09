@@ -7,7 +7,7 @@ import { canUser } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { loadRulesCtx } from '../approvals/approvals.sql.js';
 import { docsOfSnapshots } from './model-versions.sql.js';
-import { snapshotDocAccess } from './visible-doc.js';
+import { REVIEW_STEPS, snapshotDocAccess, visibleDocOf } from './visible-doc.js';
 import { HIDDEN_AREA_WORK, liveTables, reviewInfoOf, tablesBasisOf, type AreaWorkFields, type TablesBasis } from './work-state.js';
 
 /**
@@ -22,8 +22,11 @@ type Q = Db | DbTx;
 const MV = schema.modelVersions, SNAP = schema.snapshots, CP = schema.ydocCheckpoints, UP = schema.ydocUpdates;
 
 export interface AreaWorkIn { id: string; owner: string | null; version: { ver: number; state: ModelVersionState; snapshotId: string | null } }
-/** visible = 호출자가 이 영역의 모델을 볼 수 있는가(false면 버전 칸 work도 비운다 — 부르는 쪽) */
-export type AreaWorkOut = AreaWorkFields & { visible: boolean };
+/**
+ * visible = 호출자가 이 영역의 모델을 볼 수 있는가(false면 버전 칸 work도 비운다 — 부르는 쪽).
+ * reviewDocId = 진행 중 확정 신청 문서 id(BH-system-076 · catalog Area 선택 칸) — 버전이 review이고 호출자가 그 문서를 볼 수 있을 때만(canUserSeeDoc), 아니면 칸 없음
+ */
+export type AreaWorkOut = AreaWorkFields & { visible: boolean; reviewDocId?: string };
 
 /** 영역마다 마지막 확정본의 사본 id */
 async function lastConfirmedSnaps(db: Q, areaIds: readonly string[]): Promise<Map<string, string>> {
@@ -104,7 +107,11 @@ export async function areaWorkFields(db: Q, actor: Actor, all: readonly AreaWork
     const b = basis.get(a.id)!;
     const info = reviewInfoOf(a.version.state, docs.get(snapOf(a) ?? '') ?? []);
     const tables = b.kind === 'work' ? stored.get(a.id) ?? bySnap.get(base.get(a.id) ?? '') ?? 0 : b.kind === 'snap' ? bySnap.get(b.id) ?? 0 : 0;
-    out.set(a.id, { tables, ownerName: a.owner ? users.get(a.owner)?.name ?? null : null, reviewStep: info.reviewStep, submittedAt: info.submittedAt, visible: true });
+    const open = a.version.state === 'review' ? visibleDocOf(ctx, me, (docs.get(snapOf(a) ?? '') ?? []).filter((d) => REVIEW_STEPS.includes(d.row.step))) : null;
+    out.set(a.id, {
+      tables, ownerName: a.owner ? users.get(a.owner)?.name ?? null : null, reviewStep: info.reviewStep, submittedAt: info.submittedAt, visible: true,
+      ...(open ? { reviewDocId: open.id } : {}),
+    });
   }
   return out;
 }

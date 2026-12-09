@@ -646,15 +646,13 @@ describe('확정본 · 제출 사본 보기(?snap=)', () => {
     await open('tmulti', f);
     await waitFor(() => expect($('#ver')!.textContent).toBe('열람 제한'));
   });
-  it('[BH-model-124][BH-model-060][BH-model-045][F-449] 확정본 — 띠 · [v4 작업 시작] 흐리게 ‘준비 중’ · ⋯ ‘v3 확정본 보기’', async () => {
+  it('[BH-model-124][BH-model-060][BH-model-045][F-449] 확정본 — 띠 · [v4 작업 시작](흐리지 않음 — 누르기는 model-confirm-next) · ⋯ ‘v3 확정본 보기’', async () => {
     const f = fakeVersions(meOf('tmod'), { versions: [ver({ ver: 3, state: 'confirmed', snapshot: meta({ ver: 3 }), docId: 'AP-2026-0012' })], docs: [{ doc: modelDoc({ id: 'AP-2026-0012', step: 'done' }), visible: true }] });
     await open('tmod', f);
     await waitFor(() => expect($('#ver')!.textContent).toBe('확정 v3'));
     expect($('#ban-lock')!.textContent).toBe('v3 확정본 · AP-2026-0012 — 확정된 모델은 고칠 수 없습니다. 이어서 작업하려면 다음 작업 버전을 여세요.결재 이력');
     expect(btn()!.textContent).toBe('v4 작업 시작');
-    expect(btn()!.getAttribute('aria-disabled')).toBe('true');
-    fireEvent.click(btn()!);
-    await waitFor(() => expect(toastText()).toContain('다음 작업 버전 시작은 준비 중입니다'));
+    expect(btn()!.getAttribute('aria-disabled')).toBeNull();
     cleanup();
     const g = fakeVersions(meOf('tmod'));
     await open('tmod', g);

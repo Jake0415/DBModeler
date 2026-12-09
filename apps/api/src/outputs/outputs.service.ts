@@ -164,7 +164,7 @@ export async function buildDdl(db: Q, area: AreaInfo, system: SystemInfo, b: Bas
   }
   const live = { entities: b.model.entities, relations: b.model.relations, views: [], memos: [] } as unknown as LiveItems;
   const result = ddl({
-    model: b.model, base, dbms: system.dbms, schema: system.schemaName, types, typeMap: { code: system.code, rules: tm.map }, naming,
+    model: b.model, base, dbms: system.dbms, schema: b.schemaName, types, typeMap: { code: system.code, rules: tm.map }, naming,
     opts: { preset: opts.preset, scope: opts.scope, tables: opts.tables, comments: opts.comments, fk: opts.fk },
     header: {
       system: system.name, area: area.name, badge: badgeOf(b),

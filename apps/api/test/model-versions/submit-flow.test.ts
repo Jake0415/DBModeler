@@ -93,6 +93,22 @@ describe('[ARCH-13.1] 확정 신청 순서(고정 → 검증 → 커밋)', () =>
       expect(h.releases()).toEqual([]);
     }
   });
+  it('[TPG6F10-03] freeze 거부를 refused 단계가 다시 판정 — AppError면 그것(CONFLICT_DUPLICATE) · null이면 기본 변환 · 어느 쪽도 해제 없음 · 전송 실패에는 부르지 않음', async () => {
+    const seen: string[] = [];
+    const dup = new AppError(409, 'CONFLICT_DUPLICATE', '이미 진행 중인 확정 신청이 있습니다', undefined, { reason: 'in_review', state: 'review' });
+    for (const [mapped, code] of [[dup, 'CONFLICT_DUPLICATE'], [null, 'CONFLICT_STATE']] as const) {
+      const h = harness({ freeze: async () => { throw new CollabRpcError({ kind: 'refused', reason: 'not_edit' }); } });
+      h.steps.refused = async (_p, e) => { seen.push(e.outcome.kind === 'refused' ? e.outcome.reason : e.outcome.kind); return mapped; };
+      const e = await codeOf(runSubmit(h.steps));
+      expect(e.code).toBe(code);
+      expect(h.unfreezes()).toEqual([]);
+      expect(h.releases()).toEqual([]);
+    }
+    const t = harness({ freeze: async () => { throw new CollabRpcError({ kind: 'timeout' }); } });
+    t.steps.refused = async () => { seen.push('timeout'); return dup; };
+    expect((await codeOf(runSubmit(t.steps))).code).toBe('SERVER_UNAVAILABLE');
+    expect(seen).toEqual(['not_edit', 'not_edit']);
+  });
 
   it('[D-040][TP2602-R3-01] 고정 칸 기록 실패(그사이 상태 바뀜 · 기록 트랜잭션 오류) → 원래 오류 · release(cancelled) → unfreeze(cancelled) 순서로 한 번씩 · RPC 때 열린 트랜잭션 0', async () => {
     const h = harness({ record: async () => { throw fail('CONFLICT_STALE_REVISION'); } });
