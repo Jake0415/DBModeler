@@ -121,6 +121,36 @@ describe('통합: 사전 신청 · 결재 규칙(T-P2-G6F11)', () => {
     }
   });
 
+  it('[TPG6F11-04][BH-dictionary-198] 예약 충돌(같은 이름 · 약어) + 규칙 위반이 함께면 409가 아니라 400 VALIDATION_FORMAT — 막음이 모두 ‘같은 항목 신청 중’일 때만 409', async () => {
+    const first = await submit('tda', [word('섞임말')]);
+    const abbr = (await pg.db.select({ abbr: I.abbr }).from(I).where(eq(I.docId, first.id)))[0]!.abbr;
+    const before = await docCount();
+    // 다른 항목의 규칙 위반과 섞임
+    const mixed = await create('tmod', [word('섞임말', { abbr }), word('섞임규칙', { abbr: 'bad abbr!' })]);
+    expect(mixed.status, mixed.raw).toBe(400);
+    expect(mixed.body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'items' });
+    expect(((mixed.body.detail as { items: Array<{ key: string }> }).items).map((x) => x.key).sort()).toEqual(['w-섞임규칙', 'w-섞임말']);
+    // 같은 항목에 충돌 + 규칙 위반(영문명 없음은 경고지만 이름 규칙 위반은 막음)
+    const self = await create('tmod', [word('섞임말', { abbr, after: { eng: 'x', description: 'y', synonyms: ['섞임말'] } }), word('섞임 규칙!', { abbr: 'MIXRULE' })]);
+    expect(self.status, self.raw).toBe(400);
+    // 충돌뿐이면 409
+    const only = await create('tmod', [word('섞임말', { abbr })]);
+    expect(only.status, only.raw).toBe(409);
+    expect(only.body).toMatchObject({ code: 'CONFLICT_DUPLICATE', detail: { items: ['w-섞임말'] } });
+    expect(await docCount()).toBe(before);
+  });
+
+  it('[TPG6F11-08][BH-dictionary-197] 클라이언트가 after.warnAtSubmit을 보내도 저장하지 않는다 — 신청 시점 경고는 서버 검사 결과로만', async () => {
+    const d = await submit('tmod', [
+      word('꾸민말', { after: { eng: 'Fake Word', description: '경고 없는 단어', warnAtSubmit: ['클라이언트가 꾸민 경고'] } }),
+      word('꾸민형말', { after: { eng: 'Fake Format', description: '형식단어', isFormat: true, warnAtSubmit: ['가짜'] } }),
+    ]);
+    const rows = await pg.db.select({ name: I.name, after: I.after }).from(I).where(eq(I.docId, d.id)).orderBy(I.seq);
+    const by = Object.fromEntries(rows.map((x) => [x.name, (x.after ?? {}) as Record<string, unknown>]));
+    expect(by['꾸민말']!.warnAtSubmit, JSON.stringify(by['꾸민말'])).toBeUndefined();
+    expect(by['꾸민형말']!.warnAtSubmit).toEqual(['형식단어 — 연결할 도메인분류를 고르면 도메인 등록 때 바로 씁니다']);
+  });
+
   /* ---------- 4. 결재 규칙 ---------- */
 
   it('[BH-approvals-107] 자기 승인 — 감사 종류가 ‘DA 승인’이 아니라 ‘자기 승인’(사유 · self) · 이력 self · 최종 단계 추가', async () => {
@@ -137,6 +167,13 @@ describe('통합: 사전 신청 · 결재 규칙(T-P2-G6F11)', () => {
     expect(row.after).toMatchObject({ self: true, step: 'final' });
     const hist = await histOf(d.id);
     expect(hist.map((h) => [h.act, h.self])).toEqual([['submit', false], ['approve', true], ['attach_final', true]]);
+    // [TPG6F11-03] 감사 목록 API — 분류 self · ‘자기 승인’ 필터(목업 audit.html 29줄 칩)에 나온다
+    const list = await req('GET', '/audit/events?kind=self&limit=50', { who: 'tadm' });
+    expect(list.status, list.raw).toBe(200);
+    const mine = (list.body.items as Array<{ act: string; kind: string | null; target: string; why: string }>).filter((e) => e.target.includes(d.id));
+    expect(mine).toEqual([expect.objectContaining({ act: '자기 승인', kind: 'self', why: 'G6F11 자기 승인 사유' })]);
+    const appr = await req('GET', '/audit/events?kind=appr&limit=200', { who: 'tadm' });
+    expect((appr.body.items as Array<{ act: string }>).some((e) => e.act === '자기 승인'), '결재 칩에는 넣지 않는다(자기 승인 칩이 따로)').toBe(false);
     // 남의 문서 승인은 그대로 ‘DA 승인’
     await setPolicy(true, true);
     const o = await submit('tmod', [word('남의말')]);
