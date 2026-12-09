@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultCheckPolicy, stdReasonOf, type CheckDictEntry } from '@neodb/domain';
-import { stdJudge, type ModelCheckModel, type StdAlignTerm } from '@neodb/rules';
+import { judgeInputSigs, stdJudge, type ModelCheckModel, type StdAlignTerm } from '@neodb/rules';
 import { countsWithEntities, projectRows } from '../../src/judge/rows.js';
 import { computeJudge } from '../../src/judge/build.js';
 import { judgeCounts } from '@neodb/rules';
@@ -41,7 +41,7 @@ describe('[ARCH-13.3] 판정 행 → 투영 행(attr_idx · entity_idx 칸)', ()
     const a1 = p.attrs.find((r) => r.itemId === 'a1')!;
     expect(a1).toEqual({
       itemId: 'a1', entId: 'e1', name: '고객번호', phys: 'CUST_NO', t: 'N', len: 10, scale: 0, termId: 'T1', domainId: 'D1',
-      st: 'okapply', code: 'T-HAVE', reason: 'term_unset', cand: null, s: 'comb', gone: false, xt: null,
+      st: 'okapply', code: 'T-HAVE', reason: 'term_unset', cand: null, s: 'comb', gone: false, xt: null, sig: expect.any(String),
     });
     const by = Object.fromEntries(p.attrs.map((r) => [r.itemId, r]));
     expect([by.a2!.code, by.a2!.reason, by.a2!.termId, by.a2!.domainId]).toEqual(['T-COMB', 'term_missing', null, null]);
@@ -57,7 +57,7 @@ describe('[ARCH-13.3] 판정 행 → 투영 행(attr_idx · entity_idx 칸)', ()
 
   it('[ARCH-13.3][MD-54] 엔터티 행 — 테이블명이 있어도 엔터티 용어가 없으면 엔터티 용어 미지정(E-NAME · entity_term_unset), 테이블명이 없으면 엔터티 판정 그대로 · 시스템 코드', () => {
     const e1 = p.entities.find((r) => r.itemId === 'e1')!;
-    expect(e1).toEqual({ itemId: 'e1', systemCode: 'ERP', name: '고객', phys: 'TB_CUST', termId: null, st: 'comb', code: 'E-NAME', reason: 'entity_term_unset' });
+    expect(e1).toEqual({ itemId: 'e1', systemCode: 'ERP', name: '고객', phys: 'TB_CUST', termId: null, st: 'comb', code: 'E-NAME', reason: 'entity_term_unset', sig: expect.any(String) });
     const e2 = p.entities.find((r) => r.itemId === 'e2')!;
     expect([e2.st, e2.code, e2.reason, e2.phys]).toEqual(['comb', 'E-NAME', 'entity_term_unset', '']);
   });
@@ -126,6 +126,33 @@ describe('[ARCH-13.3] 판정 행 → 투영 행(attr_idx · entity_idx 칸)', ()
     const terms: StdAlignTerm[] = [...TERMS, { id: 'ET1', kind: 'entity-term', name: '주문', abbr: 'ORD', domainId: null, ver: 1, status: 'active' }];
     const q = projectRows(rows, MODEL, terms, 'ERP');
     expect(q.entities.find((r) => r.itemId === 'e2')!.termId).toBe('ET1');
+  });
+});
+
+describe('[BH-model-372] 투영 행 판정 입력 지문(sig — T-P2-G6F26)', () => {
+  it('[BH-model-372] 판정과 같은 모델에서 행마다 sig — rules judgeInputSigs와 같은 값, 판정 칸이 바뀐 행만 sig가 바뀐다', () => {
+    const p = projectRows(stdJudge(MODEL, DICT, { policy: defaultCheckPolicy() }), MODEL, TERMS, 'ERP');
+    const want = judgeInputSigs(MODEL);
+    for (const r of p.attrs) expect(r.sig).toBe(want.byEnt[r.entId]![r.itemId]);
+    for (const r of p.entities) expect(r.sig).toBe(want.entities[r.itemId]);
+    const m2 = { ...MODEL, extra: { attrs: { ...MODEL.extra!.attrs, a5: { s: 'na' as const } } } } as ModelCheckModel;
+    const q = computeJudge({ source: { model: m2, systemCode: 'ERP' }, input: { dict: DICT, opts: { policy: defaultCheckPolicy() }, terms: TERMS } } as unknown as Parameters<typeof computeJudge>[0]).rows;
+    const by = (x: typeof p.attrs) => Object.fromEntries(x.map((r) => [r.itemId, r.sig]));
+    expect(by(q.attrs).a5).not.toBe(by(p.attrs).a5);
+    expect(by(q.attrs).a1).toBe(by(p.attrs).a1);
+  });
+
+  it('[TPG6F26-02] 두 엔터티에 같은 속성 id — 판정은 (엔터티, 속성)으로 붙고, 투영은 문서 순서 첫 엔터티 행만(자기 판정 · 자기 sig · 열쇠 중복 없음)', () => {
+    const m = { entities: [
+      { id: 'e1', name: '고객', phys: '', desc: '', ref: null, attrs: [attr('x1', '고객번호', 'CUST_NO')] },
+      { id: 'e2', name: '주문', phys: '', desc: '', ref: null, attrs: [attr('x1', '모름칸', 'UNK')] },
+    ], relations: [] } as unknown as ModelCheckModel;
+    const jr = stdJudge(m, DICT, { policy: defaultCheckPolicy() });
+    const mine = jr.find((r) => r.e === 'e1' && r.ai === 'x1')!;
+    expect(jr.find((r) => r.e === 'e2' && r.ai === 'x1')!.st).not.toBe(mine.st); // 두 행 판정이 다르다(덮어쓰면 드러난다)
+    const q = projectRows(jr, m, TERMS, 'ERP');
+    expect(q.attrs).toHaveLength(1);
+    expect(q.attrs[0]).toMatchObject({ itemId: 'x1', entId: 'e1', name: '고객번호', st: mine.st, code: mine.code, sig: judgeInputSigs(m).byEnt.e1!.x1 });
   });
 });
 

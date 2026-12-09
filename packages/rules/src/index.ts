@@ -22,6 +22,7 @@ export * from './checkpoint-restore.js';
 export * from './work-state.js';
 export * from './model-rules.js';
 export * from './std-judge.js';
+export * from './judge-sig.js';
 export * from './std-align.js';
 export * from './model-check.js';
 export * from './model-diff.js';

@@ -154,12 +154,22 @@ export function toSnapshot(doc: Y.Doc): Snapshot {
 }
 
 /**
+ * 사본 본문의 extra(이전 판 · 직접 만든 사본 — 저장된 표준 표시 · 연결 신청 문서, TPG6F26-03 · D-086 덧붙임 2) — fromSnapshot이 만든 문서에만 붙는다.
+ * Y 상태에는 넣지 않는다(공동 편집 · 저장 · toSnapshot · 해시에 나가지 않음). 화면이 판정 입력을 worker(modelOfSnapshot)와 같은 우선순위로 병합할 때 읽는다.
+ */
+const restoredExtra = new WeakMap<Y.Doc, object>();
+/** fromSnapshot으로 만든 문서의 사본 본문 extra — 없으면 undefined */
+export const snapshotExtraOf = (doc: Y.Doc): object | undefined => restoredExtra.get(doc);
+
+/**
  * 스냅샷 → 새 Y.Doc(확정본에서 다음 작업 버전을 시작할 때). 같은 id를 그대로 쓴다.
  * schemaVer는 스냅샷 값을 그대로 남긴다(F-280 — 현재 상수로 덮지 않음). 지원 범위(MIN_SCHEMA_VER ~ SCHEMA_VER) 밖이면 예외.
  */
 export function fromSnapshot(snap: Snapshot): Y.Doc {
   if (!isSupportedSchemaVer(snap.schemaVer)) throw new Error(`지원하지 않는 문서 schemaVer입니다: ${String(snap.schemaVer)}`);
   const doc = new Y.Doc();
+  const extra = (snap as { extra?: unknown }).extra;
+  if (extra && typeof extra === 'object') restoredExtra.set(doc, extra);
   doc.transact(() => {
     initDoc(doc, snap.meta);
     metaMap(doc).set('schemaVer', snap.schemaVer);

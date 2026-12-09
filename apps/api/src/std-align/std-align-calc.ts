@@ -336,7 +336,12 @@ export interface ProjRow {
   kind: StdAlignItemKind; itemId: string; entityId: string; entityName: string; name: string; phys: string;
   t: string | null; len: number | null; scale: number | null; domainId: string | null; termId: string | null;
   st: StdJudgeState; code: StdJudgeCode; reason: StdReason | null; cand: string | null; s: StdStatus | null; gone: boolean; xt: string | null;
+  /** 판정 입력 지문(T-P2-G6F26 — 투영 sig, 칸이 생기기 전 행은 null) */
+  sig?: string | null;
 }
+
+/** 응답에 실을 수 있는 판정 입력 지문 — rules judge-sig 형식(SHA-256 앞 32자 소문자 16진수)만 */
+export const isJudgeSig = (v: string | null | undefined): v is string => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
 
 /** 엔터티 행의 표준 상태 — 투영에 칸이 없어 판정에서 옮긴다(rules stdJudge 엔터티 행: 표준 · 신청 중 · 그 밖 조합 가능) */
 const entityStatus = (st: StdJudgeState): StdStatus => (st === 'ok' ? 'ok' : st === 'req' ? 'req' : st === 'ex' ? 'ex' : st === 'na' ? 'na' : 'comb');
@@ -362,5 +367,8 @@ export function listRowOf(r: ProjRow, proposal: ReturnType<typeof proposalOf>, e
     itemId: r.itemId, kind: r.kind, entityId: r.entityId, entityName: r.entityName, name: r.name, phys: r.phys, t: r.t, len: r.len, scale: r.scale,
     domainId: r.domainId, termId: r.termId, st: r.st, code: r.code, reason: r.reason, cand: r.cand, s: row.s, gone: row.gone === true, xt: r.xt,
     actions: alignActions(row, model), proposal,
+    // 판정 입력 지문 — 투영이 판정과 같은 입력에서 저장한 값. 새 형식(해시 앞 32자 16진수)만 내보내고 그 밖(없음 · be12fd58 JSON 원문 —
+    // 열람 불가 신청 문서 ID가 든 값)은 칸을 뺀다(TPG6F26-R1-01). 칸이 없는 행은 화면이 ‘지문 모름’(수정 3 규칙)으로 다룬다.
+    ...(isJudgeSig(r.sig) ? { sig: r.sig } : {}),
   };
 }

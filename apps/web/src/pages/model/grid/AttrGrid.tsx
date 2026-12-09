@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { UndoManager, type Transaction } from 'yjs';
 import type * as Y from 'yjs';
 import { LOCAL } from '../collabPort';
-import type { LiveItems } from '@neodb/model-doc';
+import { snapshotExtraOf, type LiveItems } from '@neodb/model-doc';
 import type { ApiClient, DictSearchItem } from '@neodb/api-client';
 import type { Layout } from '../canvas/toFlow';
 import * as ed from '../edits';
@@ -18,7 +18,7 @@ import { logicalOf } from '../dictPort';
 import { useQuery } from '@tanstack/react-query';
 import { JUDGE_NAMES_MAX } from '@neodb/domain';
 import { judgeNames, listStdAll } from '../../standardize/port';
-import { GRID_PAGE, NA_WHY, applySig, bulkPlan, freshJudge, gridCount, trackStd, gridRows, marks, replacePlan, stdOf, waitSig, type BulkValues, type GridFilter, type JudgeData, type SaveSeq, type StdMarks, type StdOf } from './gridModel';
+import { GRID_PAGE, JUDGE_POLL_MS, NA_WHY, applySig, bulkPlan, docSigs, freshJudge, scopeJudge, nameJudge, gridCount, trackStd, gridRows, marks, pollNext, polling, replacePlan, sigWait, stdOf, waitSig, type BulkValues, type GridFilter, type JudgeData, type Poll, type SaveSeq, type StdMarks, type StdOf } from './gridModel';
 
 export interface AttrGridProps {
   items: LiveItems;
@@ -37,6 +37,15 @@ export interface AttrGridProps {
   save?: SaveSeq;
 }
 const NO_SAVE: SaveSeq = { seq: 0, waiting: false };
+/** 판정 조회 결과 — 목록 판정(byId · 행 지문 sigs · 행 엔터티 ent) 또는 이름 즉시 판정(byName) */
+type JudgeQ = {
+  byId: Map<string, string> | null;
+  sigs: Map<string, string> | null;
+  ent: Map<string, string> | null;
+  src: number | null;
+  no: number;
+  byName: Map<string, string> | null;
+};
 
 const CHIPS: Array<[GridFilter, string]> = [['all', '전체'], ['bad', '미준수 속성'], ['sec', '보안'], ['na', '비대상']];
 /** 이름 판정 상태 → 표준 상태 점(목업 s) — 사전 용어와 같은 이름(okapply — 연결만 남음)은 표준, 규칙 위반(rule)은 미등록 */
@@ -72,54 +81,87 @@ export function AttrGrid(p: AttrGridProps) {
     p.doc.on('afterTransaction', on);
     return () => p.doc.off('afterTransaction', on);
   }, [p.doc]);
-  // 판정을 기다리는 행이 있으면(서명) 판정 worker가 따라올 때까지 3초마다 다시 조회(R2-03)
-  const [waiting, setWaiting] = useState('');
-  const jq = useQuery({
+  // 판정을 기다리는 행이 있으면(기다림 열쇠) 판정 worker가 따라올 때까지 3초마다 다시 조회 — 같은 열쇠로 최대 5번(F-769), 다음 편집 · 포커스 때 다시
+  const [poll, setPoll] = useState<Poll | null>(null);
+  // 마지막으로 받은 목록 판정 · 지금 기다림 열쇠 — 기다리는 중 빈 목록 · 조회 실패가 와도 판정 · 기다림을 잃지 않게(TPG6F26-04)
+  const lastList = useRef<JudgeQ | null>(null);
+  const waitRef = useRef('');
+  /** 끝난 목록 조회 수(성공 · 실패 응답) */
+  const done = useRef(0);
+  const jq = useQuery<JudgeQ>({
     queryKey: ['std-align', 'grid', p.areaId ?? '', p.ver ?? 0, unmarked.join('|')],
     enabled: canJudge,
     staleTime: 10_000,
-    refetchInterval: waiting ? 3_000 : false,
+    refetchInterval: polling(poll) ? JUDGE_POLL_MS : false,
     queryFn: async ({ signal }) => {
       const no = (fetchNo.current += 1);
       const r = await listStdAll(p.api, p.areaId!, p.ver!, {}, signal);
+      done.current += 1;
       const listed = r.ok ? r.data.items.filter((x) => x.kind === 'attr') : [];
       if (listed.length) {
         // 판정 기준 순번(head.basis.srcSeq) · 조회 번호 — 표를 연 뒤 표시가 바뀐 행은 이 판정이 그 변경을 반영해야 쓴다(TPG6F08-05 · R2-01)
         const byId = new Map(listed.map((x) => [x.itemId, x.s] as const));
-        return { byId, src: r.ok ? (r.data.head.basis?.srcSeq ?? null) : null, no, byName: null };
+        // 행 판정 입력 지문(T-P2-G6F26) — 있는 행은 지문이 지금 문서와 같을 때만 쓴다
+        const sigs = new Map(listed.flatMap((x) => { const s = (x as { sig?: string }).sig; return s ? [[x.itemId, s] as const] : []; })); // 조각 StdAlignRow.sig(선택 칸 — standardize/port 손 타입에는 아직 없음)
+        // 행의 엔터티(TPG6F26-02) — 같은 속성 id가 여러 엔터티에 있어도 서버 행은 그 엔터티 행에만 붙인다(scopeJudge)
+        const ent = new Map(listed.map((x) => [x.itemId, x.entityId] as const));
+        return (lastList.current = { byId, sigs, ent, src: r.ok ? (r.data.head.basis?.srcSeq ?? null) : null, no, byName: null });
       }
+      // 조회 실패 · 기다리는 중 빈 목록(투영을 다시 짓는 중) — 앞 판정을 그대로 두어 기다림 · 시도 수를 잇는다(TPG6F26-04). 같은 값이라 조회 한 번 끝남으로만 센다
+      if (lastList.current && (!r.ok || waitRef.current)) return lastList.current;
       const byName = new Map<string, string>();
       for (let i = 0; i < unmarked.length && i < JUDGE_NAMES_MAX * 40; i += JUDGE_NAMES_MAX) {
         const j = await judgeNames(p.api, p.areaId!, p.ver!, unmarked.slice(i, i + JUDGE_NAMES_MAX).map((name) => ({ name })), signal);
         if (!j.ok) break;
         for (const x of j.data.items) byName.set(x.name, JUDGE_TO_S[x.st] ?? x.st);
       }
-      return { byId: null, src: null, no, byName };
+      lastList.current = null;
+      return { byId: null, sigs: null, ent: null, src: null, no, byName };
     },
   });
   // 표를 연 뒤 표준 표시가 바뀐 속성(내 편집 = ACK 순번 하한 · 다른 편집자 변경 = 본 뒤 시작한 조회) — 같은 입력이면 같은 결과
   const marksRef = useRef<StdMarks | null>(null);
   const save = p.save ?? NO_SAVE;
-  const jd: JudgeData | null = jq.data?.byId ? { byId: jq.data.byId, src: jq.data.src, no: jq.data.no } : null;
+  const jd: JudgeData | null = jq.data?.byId ? { byId: jq.data.byId, src: jq.data.src, no: jq.data.no, ...(jq.data.sigs?.size ? { sigs: jq.data.sigs } : {}) } : null;
+  // 지금 문서 행의 판정 입력 지문(서버 투영과 같은 함수 · 사본이면 본문 extra를 worker와 같은 우선순위로 — TPG6F26-03)
+  const sigNow = useMemo(() => docSigs(items, snapshotExtraOf(p.doc)), [items, p.doc]);
   const stdMarks = useMemo(
     () => (marksRef.current = trackStd(marksRef.current, items, { save: { seq: save.seq, waiting: save.waiting }, jd, fetchNo: fetchNo.current, localNo: localNo.current })),
     // jd는 jq.data에서 나온다 · 편집 수(localNo)는 편집이 바꾼 items와 함께 읽는다
     [items, save.seq, save.waiting, jq.data],
   );
-  const sig = jd ? waitSig(stdMarks) : '';
+  // 기다림 열쇠 = 지문이 다른 행(sig 있는 행) + 수정 3 규칙으로 기다리는 행(sig 없는 행)
+  const waitKey = jd ? [sigWait(jd, sigNow), waitSig(stdMarks)].filter(Boolean).join('#') : '';
+  waitRef.current = waitKey;
+  // 끝난 조회 수(성공 · 실패) — 기다림을 시작한 뒤 끝난 재조회만 센다(TPG6F26-05: 기다림을 만든 첫 응답은 세지 않는다)
+  const pollFrom = useRef(0);
   useEffect(() => {
-    setWaiting(sig);
-    // 서명이 바뀔 때만 — 하한이 새로 걸리거나 바뀌면 곧바로 한 번 다시 조회
-    if (sig && canJudge) void jq.refetch();
-  }, [sig]);
+    // 열쇠가 바뀔 때만 — 상한을 다시 세고 곧바로 한 번 다시 조회
+    pollFrom.current = done.current;
+    setPoll((x) => pollNext(x, waitKey, 'focus'));
+    if (waitKey && canJudge) void jq.refetch();
+  }, [waitKey]);
+  // 기다림 시작 뒤 조회 한 번 끝날 때마다 같은 열쇠의 횟수 +1(상한에 닿으면 refetchInterval이 멈춘다)
+  useEffect(() => {
+    if (done.current <= pollFrom.current) return;
+    pollFrom.current = done.current;
+    setPoll((x) => (x && x.key === waitKey ? pollNext(x, waitKey, 'fetched') : x));
+  }, [jq.dataUpdatedAt, jq.errorUpdatedAt]);
+  useEffect(() => {
+    const on = () => {
+      pollFrom.current = done.current;
+      setPoll((x) => pollNext(x, waitKey, 'focus'));
+      if (waitKey && canJudge) void jq.refetch();
+    };
+    window.addEventListener('focus', on);
+    return () => window.removeEventListener('focus', on);
+  }, [waitKey, canJudge]);
   const judge: StdOf | undefined = useMemo(() => {
     const d = jq.data;
     if (!d) return undefined;
-    if (jd) return freshJudge(jd, stdMarks);
-    const m = new Map<string, string>();
-    for (const e of items.entities) for (const a of e.attrs) if (!a.s && d.byName?.has(a.name)) m.set(a.id, d.byName.get(a.name)!);
-    return m;
-  }, [jq.data, items, stdMarks]);
+    if (jd) return scopeJudge(freshJudge(jd, stdMarks, sigNow), items, d.ent ?? undefined);
+    return nameJudge(items, d.byName ?? new Map());
+  }, [jq.data, items, stdMarks, sigNow]);
   const [arm, setArm] = useState<string | null>(null);
   const [doms, setDoms] = useState<DictSearchItem[]>([]);
   const findRef = useRef<HTMLInputElement>(null);
@@ -387,11 +429,11 @@ export function AttrGrid(p: AttrGridProps) {
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.a.id} data-a={r.a.id}>
+              <tr key={`${r.e.id}/${r.a.id}`} data-a={r.a.id}>
                 <td>{canEdit && <input type="checkbox" data-k={r.a.id} aria-label={`${r.e.name}.${r.a.name} 선택`} checked={sel.has(r.a.id)} onChange={(ev) => toggle(r.a.id, ev.target.checked)} />}</td>
                 <td>
                   {(() => {
-                    const s = stdOf(r.a, judge);
+                    const s = stdOf(r.a, judge, r.e.id);
                     return s ? (
                       <span className={`dot-i s-${s}`} title={ST_NAME[s] ?? s}>
                         <span className="sr-only">{ST_NAME[s] ?? s}</span>
