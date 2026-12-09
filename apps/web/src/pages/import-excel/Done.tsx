@@ -19,6 +19,8 @@ type Armed = { rev: number; plan: ModelImportUndoResult; also: string[] };
 const REPLAN = '그사이 모델이 바뀌어 목록을 다시 만들었습니다 — 바뀐 항목을 확인한 뒤 다시 누르세요';
 /** 고른 항목이 바뀌어 다시 세는 중 — 마지막 선택의 계획이 오기 전에는 실행하지 않는다(TPG6F06-02) */
 export const RECOUNT = '고른 항목으로 다시 세는 중입니다 — 끝나면 다시 누르세요';
+/** 고른 대로 다시 세는 계획 조회가 실패함 — 옛 계획(옛 seq · alsoRemove)은 버리고 다시 시도로만 잇는다(TPG6F06-R1-02) */
+export const RECOUNT_FAIL = '고른 항목으로 다시 세지 못했습니다 — 아무것도 지우지 않았습니다. [다시 시도]를 누르세요';
 export const undoSummary = (p: ModelImportUndoResult) => `지울 것 ${p.remove} · 가져온 뒤 고친 항목 ${p.edited.filter((x) => !x.removed).length}(기본 남김) · 함께 지워지는 관계 ${p.relations}`;
 
 /** 가져오기 취소 두 번 누름 — 상태 · 누름 처리 */
@@ -34,12 +36,16 @@ function useUndo(id: string, onDone: (r: ModelImportUndoResult) => void) {
   /** 고른 대로 다시 세는 중인 선택(마지막 선택) — null이면 계획(armed.also)과 같다 */
   const wantRef = useRef<string[] | null>(null);
   const [want, setWant] = useState<string[] | null>(null);
+  /** 다시 세기에 실패한 선택 — null이 아니면 계획 없음 · 실행 막음, 다시 시도는 이 선택으로 센다 */
+  const [lost, setLost] = useState<string[] | null>(null);
   const settleWant = () => {
     wantRef.current = null;
     setWant(null);
   };
 
-  const bad = (r: Failed): void => {
+  /** 실패 처리 — re = 고른 대로 다시 세던 중: 옛 계획을 버리고(실행 막음) 다시 시도 알림으로 */
+  const bad = (r: Failed, re: string[] | null = null): void => {
+    if (re) setArmed(null);
     if (handled(r)) return;
     const c = r.error.code;
     if (c === 'LOCK_HELD' || c === 'CONFLICT_STATE' || r.status === 403 || r.status === 404) {
@@ -47,31 +53,34 @@ function useUndo(id: string, onDone: (r: ModelImportUndoResult) => void) {
       setWhy(T.undoLocked);
       return;
     }
+    if (re) return setLost(re);
     toast(failureSentence('취소하지 않았습니다', r.status >= 500 || r.status === 0 ? undefined : r.error), 'danger');
   };
 
   /** 계획(dryRun) — 함께 지울 고친 항목(alsoRemove)까지 넣어 서버가 센 지울 것 · 관계 · seq. 실행은 이 계획(seq · also)으로만 */
   const dryNo = useRef(0);
-  const dry = async (note = '', with_: readonly string[] = []): Promise<void> => {
+  const dry = async (note = '', with_: readonly string[] = [], re = false): Promise<void> => {
     const no = ++dryNo.current;
+    const sel = re ? [...with_] : null;
     const g = await api.call('modelImportsGet', { path: { id } });
     // 늦게 온 옛 요청의 응답은 버린다(요청 순번) — 마지막 선택의 계획만 쓴다
     if (no !== dryNo.current) return;
     if (!g.ok) {
       settleWant();
-      return bad(g);
+      return bad(g, sel);
     }
     const rev = g.data.batch.rev;
     const d = await api.call('modelImportsUndo', { path: { id }, body: { dryRun: true, ...(with_.length ? { alsoRemove: [...with_] } : {}) }, headers: { 'If-Match': String(rev), 'Idempotency-Key': newIdemKey() } });
     if (no !== dryNo.current) return;
     settleWant();
-    if (!d.ok) return bad(d);
+    if (!d.ok) return bad(d, sel);
+    setLost(null);
     setArmed({ rev, plan: d.data, also: [...with_] });
     setMsg(note);
   };
 
   const press = async () => {
-    if (busy || why || wantRef.current) return;
+    if (busy || why || wantRef.current || lost) return;
     setBusy(true);
     try {
       if (!armed) return await dry();
@@ -83,7 +92,7 @@ function useUndo(id: string, onDone: (r: ModelImportUndoResult) => void) {
         onDone(r.data);
         return;
       }
-      if (r.error.code === 'IMPORT_PLAN_CHANGED' || r.error.code === 'CONFLICT_STALE_REVISION') return await dry(REPLAN, armed.also);
+      if (r.error.code === 'IMPORT_PLAN_CHANGED' || r.error.code === 'CONFLICT_STALE_REVISION') return await dry(REPLAN, armed.also, true);
       bad(r);
     } finally {
       setBusy(false);
@@ -97,10 +106,20 @@ function useUndo(id: string, onDone: (r: ModelImportUndoResult) => void) {
     const next = on ? [...new Set([...base, ...itemIds])] : base.filter((k) => !itemIds.includes(k));
     wantRef.current = next;
     setWant(next);
-    void dry('', next);
+    void dry('', next, true);
+  };
+  /** 다시 세기 실패 뒤 [다시 시도] — 실패한 그 선택으로 다시 센다 */
+  const retry = async () => {
+    if (!lost || busy) return;
+    setBusy(true);
+    try {
+      await dry('', lost, true);
+    } finally {
+      setBusy(false);
+    }
   };
   const waiting = want !== null;
-  return { armed, busy, why, msg, press, pick, waiting, also: want ?? armed?.also ?? [] };
+  return { armed, busy, why, msg, press, pick, retry, lost: lost !== null, waiting, also: want ?? armed?.also ?? [] };
 }
 
 /**
@@ -149,6 +168,18 @@ export function EditedList({ plan, also, planned = also, busy, onPick }: { plan:
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** 다시 세기 실패 알림 + [다시 시도] */
+function Lost({ busy, onRetry }: { busy: boolean; onRetry: () => void }) {
+  return (
+    <>
+      <b className="u-danger">{RECOUNT_FAIL}</b>{' '}
+      <button className="btn sm" type="button" aria-disabled={busy ? 'true' : undefined} onClick={onRetry}>
+        다시 시도
+      </button>
+    </>
   );
 }
 
@@ -206,7 +237,7 @@ export function DoneCard(props: { batchId: string; areaName: string; isNew: bool
                 이미 취소함
               </button>
             ) : (
-              <button className={`btn${u.why ? ' disabled' : ''}`} id="xi-undo" type="button" aria-disabled={u.why || u.busy || u.waiting ? 'true' : undefined} aria-describedby="xi-undo-t" onClick={() => void u.press()}>
+              <button className={`btn${u.why ? ' disabled' : ''}`} id="xi-undo" type="button" aria-disabled={u.why || u.busy || u.waiting || u.lost ? 'true' : undefined} aria-describedby="xi-undo-t" onClick={() => void u.press()}>
                 {u.armed ? '취소 확인' : '가져오기 취소'}
               </button>
             )
@@ -217,6 +248,8 @@ export function DoneCard(props: { batchId: string; areaName: string; isNew: bool
             <b>업무 영역 ‘{props.areaName}’을(를) 삭제됨(30일 보관)으로 옮겼습니다. Admin이 시스템 화면 보관함에서 되살릴 수 있고, 그 뒤 자동으로 영구 삭제됩니다.</b>
           ) : u.why ? (
             <b className="u-danger">{u.why}</b>
+          ) : u.lost ? (
+            <Lost busy={u.busy} onRetry={() => void u.retry()} />
           ) : u.armed ? (
             <>
               <b className="u-danger">한 번 더 누르면 {u.armed.plan.areaDeleted ? `업무 영역 ‘${props.areaName}’을(를) 지웁니다` : '가져오기 전 상태로 돌립니다'}</b> — {undoSummary(u.armed.plan)}
@@ -328,10 +361,14 @@ function HistoryRow({ b, areaId, canRole, sysWhy }: { b: ModelImportHistoryEntry
           </>
         ) : (
           <>
-            <button className="btn sm" type="button" aria-disabled={u.busy || u.waiting ? 'true' : undefined} onClick={() => void u.press()}>
+            <button className="btn sm" type="button" aria-disabled={u.busy || u.waiting || u.lost ? 'true' : undefined} onClick={() => void u.press()}>
               {u.armed ? '취소 확인' : '가져오기 취소'}
             </button>
-            {u.armed ? (
+            {u.lost ? (
+              <div className="caption u-mt-4" role="status">
+                <Lost busy={u.busy} onRetry={() => void u.retry()} />
+              </div>
+            ) : u.armed ? (
               <div className="caption u-mt-4" role="status">
                 한 번 더 누르면 {u.armed.plan.areaDeleted ? '업무 영역을 지웁니다' : '가져오기 전 상태로 돌립니다'} — {undoSummary(u.armed.plan)}
                 {u.msg ? ` · ${u.msg}` : ''}

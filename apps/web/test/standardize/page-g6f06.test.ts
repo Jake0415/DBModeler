@@ -397,3 +397,66 @@ describe('수정 1(TPG6F06-04 · 05 · 06 · 08)', () => {
     await waitFor(() => expect(loc()).toBe('/error?code=404'));
   });
 });
+
+describe('수정 2(TPG6F06-R1-04 · 08 · 09)', () => {
+  type Resp = FakeStd['responder'];
+  async function openW(path: string, who = 'tmodin', setup?: (f: FakeStd) => void, wrap?: (r: Resp) => Resp, areas = [A1, A2, REVIEW]) {
+    const f = fakeStd(meOf(who), { areas });
+    setup?.(f);
+    const v = renderApp(path, wrap ? wrap(f.responder) : f.responder);
+    return { f, qc: v.queryClient };
+  }
+  const loc = () => screen.getByTestId('location').textContent ?? '';
+  const chipN = () => [...document.querySelectorAll('#chips .n')].map((x) => x.textContent);
+  const meWith = (systems: string[], who = 'tmodin') => ({ ...meOf(who), systems });
+  const fail500 = { status: 500, body: { code: 'SERVER_INTERNAL', message: '불러오지 못했습니다. 잠시 뒤 다시 시도하세요' } };
+  const isAreas = (url: string, code: string) => new URL(url, 'http://x').pathname === `/api/v1/systems/${code}/areas`;
+
+  it('[BH-standardize-062] 결재 중으로 바뀐 뒤 버전 목록 조회가 실패하면 — 열람 가능을 확인하지 못했으니 캐시 행 · 칩 수를 숨긴 채 오류 + [다시 시도], 다시 읽어 제한이면 제한 띠', async () => {
+    let failV = false;
+    const { f, qc } = await openW('/standardize?area=a1', 'tmodin', undefined, (r) => async (url, init) => {
+      if (failV && /\/areas\/a1\/versions$/.test(new URL(url, 'http://x').pathname)) return fail500;
+      return r(url, init);
+    });
+    await rowsReady();
+    expect(chipN().some((n) => n !== '0')).toBe(true);
+    failV = true;
+    f.areas = f.areas.map((a) => (a.id === 'a1' ? { ...a, version: { ...a.version, state: 'review' as const } } : a));
+    f.versions = { a1: [{ ver: 4, state: 'review', docId: null, snapshot: null }] };
+    await act(() => qc.invalidateQueries({ queryKey: ['catalog'] }));
+    await waitFor(() => expect($('#vers-failed')).not.toBeNull());
+    expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(0);
+    expect(chipN().every((n) => n === '0')).toBe(true);
+    failV = false;
+    fireEvent.click($('#vers-failed button')!);
+    await waitFor(() => expect($('#hidden-band')).not.toBeNull());
+    expect($('#vers-failed')).toBeNull();
+    expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(0);
+  });
+
+  it('[R-18] 담당 범위 ‘전체’ 모델러 — 첫 시스템에 영역이 없으면 둘째 시스템의 편집 가능 영역으로', async () => {
+    await openW('/standardize', 'tmodin', (x) => (x.me = meWith(['전체'])), undefined, [A2]);
+    await waitFor(() => expect(loc()).toBe('/standardize?area=a2'));
+  });
+
+  it('[R-18] 조회 전용 사용자(model.edit 없음) — 작업 중 영역을 찾아 건너뛰지 않고 볼 수 있는 첫 영역', async () => {
+    const A5 = area({ id: 'a5', name: '작업영역', systemCode: 'ERP', version: { ver: 2, state: 'edit', baseVer: 1, rev: 1, work: null } });
+    await openW('/standardize', 'tview', (x) => (x.me = meWith(['ERP'], 'tview')), undefined, [REVIEW, A5]);
+    await waitFor(() => expect(loc()).toBe('/standardize?area=a4'));
+  });
+
+  it('[R-18] 앞 시스템에서 후보(볼 수 있는 영역)를 찾았으면 다음 시스템 영역 목록 500은 무시하고 그 후보로', async () => {
+    await openW('/standardize', 'tmodin', (x) => (x.me = meWith(['ERP', 'RQMS'])), (r) => async (url, init) => (isAreas(url, 'RQMS') ? fail500 : r(url, init)), [REVIEW, A2]);
+    await waitFor(() => expect(loc()).toBe('/standardize?area=a4'));
+  });
+
+  it('[R-18] 후보가 없는데 영역 목록 조회가 실패하면 404가 아니라 오류 + [다시 시도] — 다시 시도가 되면 이어서 찾는다', async () => {
+    let failE = true;
+    await openW('/standardize', 'tmodin', (x) => (x.me = meWith(['ERP', 'RQMS'])), (r) => async (url, init) => (failE && isAreas(url, 'ERP') ? fail500 : r(url, init)), [A2]);
+    const retry = await screen.findByRole('button', { name: '다시 시도' });
+    expect(loc()).toBe('/standardize');
+    failE = false;
+    fireEvent.click(retry);
+    await waitFor(() => expect(loc()).toBe('/standardize?area=a2'));
+  });
+});

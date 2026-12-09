@@ -7,8 +7,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { canUser } from '@neodb/rules';
+import { canUser, inScope } from '@neodb/rules';
 import type { StdAlignAction } from '@neodb/domain';
+import type { Area } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
 import { meToActor, rulesCtxFor } from '../../session/access';
 import { authRedirect, forbiddenPath } from '../../session/authRedirect';
@@ -89,37 +90,46 @@ export function StandardizePage() {
 }
 
 /**
- * 영역 없이 연 /standardize — 담당 시스템(내 시스템 중 목록에 있는 첫 시스템, 없으면 목록의 첫 시스템)의 첫 영역으로 연다(R-18 · 29-rbac-r2 60).
- * 다른 주소 값(f · e 등)은 그대로 둔다. 시스템 · 영역이 없으면 404
+ * 영역 없이 연 /standardize — 담당 시스템(공통 inScope — 담당 범위 ‘전체’ 포함, 없으면 목록의 첫 시스템)을 차례로 보며 연다(R-18 · 29-rbac-r2 60).
+ * model.edit 권한이 있으면 편집할 수 있는 영역(사용 중 · 작업 중 · 그 영역에 model.edit)을 먼저 찾고, 없으면 볼 수 있는 첫 영역.
+ * 권한이 없으면(조회 전용) 볼 수 있는 첫 영역. 다른 주소 값(f · e 등)은 그대로 둔다.
+ * 영역 목록 조회가 실패하면 — 앞에서 찾은 후보가 있으면 그 후보로, 없으면 404가 아니라 오류 + 다시 시도(TPG6F06-R1-09). 모두 비면 404
  */
 function DefaultArea() {
   const me = useMeData();
+  const today = useToday();
   const loc = useLocation();
   const sys = useSystems();
-  // 담당 시스템들(목록 차례) — 없으면 목록의 첫 시스템. 차례로 영역 목록을 읽어 편집할 수 있는 영역(사용 중 · 작업 중)을 먼저 찾는다(TPG6F06-08)
   const cands = useMemo(() => {
     if (!sys.data) return null;
-    const mine = sys.data.filter((s) => me.systems.includes(s.code));
+    const mine = sys.data.filter((s) => inScope(me, s.code));
     return (mine.length ? mine : sys.data.slice(0, 1)).map((s) => s.code);
-  }, [sys.data, me.systems]);
+  }, [sys.data, me]);
+  const actor = meToActor(me);
+  const ctx = rulesCtxFor(actor, today);
+  const editor = canUser(ctx, actor, 'model.edit');
+  const editable = (x: Area) => !x.off && x.version.state === 'edit' && canUser({ ...ctx, systemOfArea: (id: string) => (id === x.id ? x.systemCode : null) }, actor, 'model.edit', { system: x.systemCode, area: x.id });
+  const viewable = (xs: readonly Area[]) => xs.find((x) => !x.off) ?? xs[0];
   const [i, setI] = useState(0);
   /** 편집할 수 있는 영역이 없을 때 쓸 첫 영역(사용 중 우선) · 조회 권한 없음(403)을 본 적 있는가 */
   const [seen, setSeen] = useState<{ first: string | null; denied: boolean }>({ first: null, denied: false });
   const code = cands?.[i] ?? null;
   const areas = useAreas(code);
   const denied = areas.error instanceof CatalogError && areas.error.status === 403;
-  const pick = areas.data ? areas.data.find((x) => !x.off && x.version.state === 'edit') : undefined;
+  const failed = !!areas.error && !denied;
+  const pick = areas.data ? (editor ? areas.data.find(editable) : viewable(areas.data)) : undefined;
   const more = !!cands && i < cands.length - 1;
   const settled = !!areas.data || denied;
   useEffect(() => {
     if (!settled || pick || !more) return;
-    const f = areas.data ? (areas.data.find((x) => !x.off) ?? areas.data[0]) : undefined;
+    const f = areas.data ? viewable(areas.data) : undefined;
     setSeen((s) => ({ first: s.first ?? f?.id ?? null, denied: s.denied || denied }));
     setI((n) => n + 1);
   }, [settled, pick, more, areas.data, denied]);
-  if (sys.error || (areas.error && !denied) || (cands && !cands.length)) return <Navigate to="/error?code=404" replace />;
-  if (!settled || (!pick && more)) return <div className="caption muted u-tc u-p-24">불러오는 중…</div>;
-  const last = areas.data ? (areas.data.find((x) => !x.off) ?? areas.data[0]) : undefined;
+  if (sys.error || (cands && !cands.length)) return <Navigate to="/error?code=404" replace />;
+  if (failed && !seen.first) return <AreaFail error={areas.error} onRetry={() => void areas.refetch()} what="표준 맞추기" />;
+  if (!failed && (!settled || (!pick && more))) return <div className="caption muted u-tc u-p-24">불러오는 중…</div>;
+  const last = areas.data ? viewable(areas.data) : undefined;
   const id = pick?.id ?? seen.first ?? last?.id ?? null;
   if (!id) return <Navigate to={seen.denied || denied ? forbiddenPath(NEED_VIEW) : '/error?code=404'} replace />;
   const q = new URLSearchParams(loc.search);
@@ -184,13 +194,15 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     retry: false,
     queryFn: async ({ signal }) => {
       const r = await api.call('modelVersionsList', { path: { areaId }, signal });
-      return r.ok ? r.data.items : null;
+      if (!r.ok) throw new ListError(r.status, r.error);
+      return r.data.items;
     },
   });
   const verRow = versQ.data?.find((x) => x.ver === v.ver) ?? null;
   /** 결재 중인 작업 버전을 신청자 · 결재선 밖 사용자가 열었다(제출 사본을 볼 수 없음 — 목업 145 areaView.hidden) */
   const hidden = v.state === 'review' && ver === v.ver && !!verRow && verRow.snapshot === null;
-  const verKnown = v.state === 'edit' || versQ.isFetched;
+  // 열람 가능이 확인된 때만(버전 목록을 읽음) — 조회 실패면 모르는 것으로 보고 숨긴 채 오류 + 다시 시도(TPG6F06-R1-04)
+  const verKnown = v.state === 'edit' || versQ.isSuccess;
 
   // ---- 목록 ----
   const polls = useRef(0);
@@ -907,6 +919,16 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
             <Link className="btn sm" to={backUrl}>
               모델로
             </Link>
+          </div>
+        </div>
+      )}
+      {v.state !== 'edit' && versQ.isError && !versQ.isFetching && (
+        <div className="pad u-pb-0" id="vers-failed">
+          <div className="banner danger" role="alert">
+            <div className="grow">{failureText('버전 정보 조회', versQ.error instanceof ListError ? versQ.error.error : undefined)}</div>
+            <button className="btn sm" type="button" onClick={() => void versQ.refetch()}>
+              다시 시도
+            </button>
           </div>
         </div>
       )}

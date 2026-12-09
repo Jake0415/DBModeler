@@ -293,6 +293,39 @@ describe('가져오기 취소 — 고친 항목 선택(TPG6F06-01 · 02)', () =>
   });
 });
 
+describe('가져오기 취소 — 다시 세기 실패(TPG6F06-R1-02)', () => {
+  it('[BH-import-excel-078] 해제 뒤 계획 조회가 500이면 옛 계획을 버리고 실행을 막은 채 이유 + [다시 시도] — 눌러도 실행 0회, 다시 시도가 되면 새 계획으로 실행', async () => {
+    let fail = false;
+    const { imp } = setup('tmod', {
+      prep: (f) => (f.undoPlanFor = planFor),
+      wrap: (r) => async (url, init) => {
+        if (fail && isDry(url, init)) return { status: 500, body: { code: 'SERVER_INTERNAL', message: '하지 않았습니다. 일시적인 오류입니다. 잠시 뒤 다시 하세요' } };
+        return r(url, init);
+      },
+    });
+    await toUndoArmed();
+    fireEvent.click(box('고객'));
+    await waitFor(() => expect(box('고객').checked).toBe(true));
+    await waitFor(() => expect($('#xi-undo')!.getAttribute('aria-disabled')).toBeNull());
+    fail = true;
+    fireEvent.click(box('고객'));
+    await waitFor(() => expect($('#xi-undo-t')!.textContent).toContain('다시 세지 못했습니다'));
+    expect($('#xi-undo')!.getAttribute('aria-disabled')).toBe('true');
+    expect($('#xi-undo')!.textContent).not.toContain('취소 확인');
+    fireEvent.click($('#xi-undo')!);
+    await new Promise((ok) => setTimeout(ok, 30));
+    expect(runs(imp)).toHaveLength(0);
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect($('#xi-undo')!.getAttribute('aria-disabled')).toBeNull());
+    expect(sentOp(imp, 'undo').at(-1)!.body).toEqual({ dryRun: true });
+    expect(box('고객').checked).toBe(false);
+    fireEvent.click($('#xi-undo')!);
+    await waitFor(() => expect(runs(imp)).toHaveLength(1));
+    expect(runs(imp)[0]!.body).toEqual({ dryRun: false, seq: planFor([]).seq });
+  });
+});
+
 describe('가져오기 이력 — 요청 시스템이 다를 때(TPG6F06-03)', () => {
   it('[BH-import-excel-099] ?system=RQMS&area=<ERP 영역> — 이력의 [가져오기 취소]도 막음 + 이유, 눌러도 보내지 않는다', async () => {
     const { imp } = setup('tmod', { path: '/import-excel?system=RQMS&area=e_hr', prep: (f) => (f.history = [histEntry()]) });
