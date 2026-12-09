@@ -672,11 +672,12 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
     await p.context().close();
   });
 
-  test('[R-18] 첫 화면은 내 담당 시스템 — 주소에 시스템 · 영역 없이 표준 맞추기 · DDL 가져오기 · 엑셀로 가져오기를 열면 세 곳 모두 담당 시스템 · 편집할 수 있는 첫 영역으로 열린다(tmod → 통합ERP, tda2 → 요구사항관리)', async ({ browser }) => {
+  test('[R-18] 첫 화면은 내 담당 시스템 — 주소에 시스템 · 영역 없이 표준 맞추기 · 엑셀로 가져오기를 열면 두 곳 모두 담당 시스템 · 편집할 수 있는 첫 영역으로 열린다(tmod → 통합ERP, tda2 → 요구사항관리)', async ({ browser }) => {
     test.setTimeout(120_000);
-    // resolution-rbac-r2 R-18 · 29-rbac-r2 60: 세 진입점의 기본 영역 = 담당 시스템의 영역(경로 표시 = 그 시스템 이름)
-    //   표준 맞추기 #crumb-sys(standardize.html) · DDL 가져오기 경로 첫 링크(import.html 29 · 73) · 엑셀로 가져오기 #xi-crumb(import-excel.html 45 · 124)
-    //   기본 영역 값: 표준 맞추기 = 주소의 area · 엑셀로 가져오기 #xi-area(import-excel.html 89 · 420) · DDL 가져오기 #dst-area(import.html 48 · 123) — 모두 담당 시스템의 영역이어야 한다
+    // resolution-rbac-r2 R-18 · 29-rbac-r2 60: 진입점의 기본 영역 = 담당 시스템의 영역(경로 표시 = 그 시스템 이름)
+    //   표준 맞추기 #crumb-sys(standardize.html) · 엑셀로 가져오기 #xi-crumb(import-excel.html 45 · 124)
+    //   기본 영역 값: 표준 맞추기 = 주소의 area · 엑셀로 가져오기 #xi-area(import-excel.html 89 · 420) — 모두 담당 시스템의 영역이어야 한다
+    //   세 번째 진입점 DDL 가져오기(import.html)는 P5 화면이라 아래 [BH-import-001][BH-import-015] P5 시험으로 뗐다(G6F28 수정 2)
     // 준비(TPG6F28-04): 목록(이름순) 맨 앞에 편집할 수 없는 영역을 둔다 — 이름이 가장 앞인 새 영역을 만들고 확정 신청(작업 버전이 검토로 넘어가 state ≠ edit).
     //   그래야 ‘무조건 첫 영역’을 고르는 구현과 ‘편집할 수 있는 첫 영역’을 고르는 구현이 갈린다
     const adm = await apiAs('tadm');
@@ -713,12 +714,33 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
       const opts = (sel: string) => () => p.locator(`${sel} option`).evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value).sort());
       await expect.poll(opts('#xi-area'), { message: `${who} 엑셀로 가져오기 영역 목록 = ${sys}의 영역`, timeout: 15_000 }).toEqual(mine.slice().sort());
       await expect(p.locator('#xi-area'), `${who} 엑셀로 가져오기 기본 영역 = 편집할 수 있는 첫 영역`).toHaveValue(want);
-      await p.goto('/import');
-      await expect(p.locator('nav.crumbs a'), `${who} DDL 가져오기`).toHaveText(sys, { timeout: 15_000 });
-      await expect.poll(opts('#dst-area'), { message: `${who} DDL 가져오기 영역 목록 = ${sys}의 영역`, timeout: 15_000 }).toEqual(mine.slice().sort());
-      await expect(p.locator('#dst-area'), `${who} DDL 가져오기 기본 영역 = 편집할 수 있는 첫 영역`).toHaveValue(want);
       await p.context().close();
     }
+  });
+
+  // D-074 후속(G6F28 수정 2): R-18의 세 번째 진입점 DDL 가져오기(import.html)는 화면이 P5(추적표 BH-import-001 · 015 = ‘P5:DDL 가져오기’)라
+  //   P2에는 /import가 자리 화면뿐이다 — R-18에서 떼어 P5 행 태그로 둔다(뒤 단계 배정 행 fixme 허용 — ci-e2e-lib futureRowFixme). 그 작업 때 fixme를 푼다.
+  test.fixme('[BH-import-001][BH-import-015] P5: DDL 가져오기를 주소에 시스템 · 영역 없이 열면 경로 첫 칸 = 담당 시스템(통합ERP), 영역 목록 = 그 시스템 영역, 기본 = 편집할 수 있는 첫 영역(맨 앞 편집 불가 영역은 건너뜀)', async ({ browser }) => {
+    test.setTimeout(120_000);
+    // import.html 29 · 73(경로 첫 링크) · 48 · 123(#dst-area) · 29-rbac-r2 60 — 준비는 R-18과 같다: 이름순 맨 앞에 확정 신청한(편집 불가) 영역
+    const adm = await apiAs('tadm');
+    const lr0 = await adm.post('/api/v1/systems/ERP/areas', { headers: key(), data: { name: `000 IMP 잠긴영역 ${Date.now() % 100000}`, description: '' } });
+    expect(lr0.status(), await lr0.text()).toBe(201);
+    const locked = ((await lr0.json()) as { id: string }).id;
+    await adm.dispose();
+    await submitApi(locked, 'DDL 가져오기 앞 영역 잠금');
+    const p = await openAs(browser, BASE, 'tmod');
+    const all = ((await (await p.request.get('/api/v1/systems/ERP/areas')).json()) as { items: Array<{ id: string; off?: boolean; version?: { state: string } }> }).items;
+    const mine = all.map((x) => x.id);
+    const editable = all.filter((x) => !x.off && x.version?.state === 'edit').map((x) => x.id);
+    expect(mine[0], '목록 맨 앞 = 준비한 잠긴 영역').toBe(locked);
+    expect(editable.length, '편집할 수 있는 영역 수').toBeGreaterThan(0);
+    await p.goto('/import');
+    await expect(p.locator('nav.crumbs a').first(), 'DDL 가져오기 경로 첫 칸').toHaveText('통합ERP', { timeout: 15_000 });
+    const opts = () => p.locator('#dst-area option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value).sort());
+    await expect.poll(opts, { message: 'DDL 가져오기 영역 목록 = 통합ERP의 영역', timeout: 15_000 }).toEqual(mine.slice().sort());
+    await expect(p.locator('#dst-area'), 'DDL 가져오기 기본 영역 = 편집할 수 있는 첫 영역').toHaveValue(editable[0]!);
+    await p.context().close();
   });
 
   test('[SC-40] 설정 › 기관 — 기관 정보 · 결재(사전 신청 최종 승인 · 결재선 템플릿 · 자기 승인) · 알림(메일) · 도메인 그룹', async ({ browser }) => {
