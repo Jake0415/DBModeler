@@ -27,7 +27,7 @@ import { josa } from '../system/areaRules';
 import { Canvas, type CanvasHandle } from './canvas/Canvas';
 import { CANCELLED, layoutEngine, runLayout, type LayoutEngine } from './canvas/layout';
 import { NodeActionsContext, type NodeActions } from './canvas/nodeCtx';
-import { PENDING, getSpread, positionsOf, snap, spreadPos, spreadScope, tellSpreadMove, toFlow, unspreadPos, useSpread, type Layout } from './canvas/toFlow';
+import { PENDING, positionsOf, snap, spreadPos, spreadScope, tellSpreadMove, toFlow, unspreadPos, useSpread, type Layout } from './canvas/toFlow';
 import { readCvDensity, type LodSel } from './canvas/lod';
 import { LOCAL, collabPort, memoryPort, sessionName, type ModelSession, type Participant } from './collabPort';
 import { DeleteEntityDialog } from './DeleteEntityDialog';
@@ -644,8 +644,13 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   /* ----- 노드 동작(값이 바뀌지 않는 문맥) ----- */
   /** 통합 배율의 범위 = 영역 + 보기(T-P2-G6F01 수정 3 — 다른 영역 · 보기의 배율을 쓰지 않는다) */
   const scope = spreadScope(area.id, viewId);
-  const live$ = useRef({ items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId, layout, scope });
-  live$.current = { items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId, layout, scope };
+  /**
+   * 그려진 배율 — 이 값 하나로 노드 자리를 계산하고(toFlow), 화면 자리를 논리 좌표로 되돌린다(끌기 · 놓기 · 만들기 저장).
+   * 저장소 값(getSpread)을 다시 읽지 않는다: 저장소가 먼저 바뀌고 아직 다시 그려지지 않은 동안에는 화면에 보이는 자리가 기준이다(TPG6F01-R3-01).
+   */
+  const spread = useSpread(scope);
+  const live$ = useRef({ items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId, layout, spread });
+  live$.current = { items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId, layout, spread };
   // 속성 쓰기 대기열 — 엔터티마다 한 줄: 같은 엔터티 안에서만 확정 순서를 지키고 다른 엔터티는 기다리지 않는다(TP2406R1-02 · R2-01)
   const attrQ = useMemo(createAttrQueue, []);
   /** 화면을 떠나며 — 조회 결과 없이 실제로 쓴 용어 속성 수 · 그 사이 다른 편집이 있어 건너뛴 속성 수(TP2406R3-02) · 도메인 조회가 실패해 바꾸지 않은 용어(TP2406c-R3-01) */
@@ -715,10 +720,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         const at = positionsOf(L().items, vid).get(id);
         if (!at) return;
         // 통합 = 논리 배치를 펼쳐 보인다 — 끄는 자리는 펼친 좌표, 저장은 논리 자리(목업 setPos 303 ~ 304줄 — BH-model-102 · 141)
-        // 배율은 지금 이 영역 · 보기에 그려진 값(놓는 순간에도 다시 읽는다 — 끄는 사이 다시 쟀으면 그 값)
-        const sc = L().scope;
-        dragFrom(id, spreadPos(at, lay, getSpread(sc)), ev, (p) => {
-          ed.setPositions(doc, vid, new Map([[id, unspreadPos(p, lay, getSpread(sc))]]));
+        // 배율은 지금 화면에 그려진 값(놓는 순간에도 다시 읽는다 — 끄는 사이 다시 재어 다시 그려졌으면 그 값)
+        dragFrom(id, spreadPos(at, lay, L().spread), ev, (p) => {
+          ed.setPositions(doc, vid, new Map([[id, unspreadPos(p, lay, L().spread)]]));
           if (lay === 'A') tellSpreadMove(me.id, (t) => toast(t, 'info'));
         });
       },
@@ -727,9 +731,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         const m = L().items.memos.find((x) => x.id === id);
         if (!m || !L().canEdit) return panFrom(ev);
         const lay = L().layout;
-        const sc = L().scope;
-        dragFrom(`memo:${id}`, spreadPos({ x: m.x, y: m.y }, lay, getSpread(sc)), ev, (p) => {
-          const q = unspreadPos(p, lay, getSpread(sc));
+        dragFrom(`memo:${id}`, spreadPos({ x: m.x, y: m.y }, lay, L().spread), ev, (p) => {
+          const q = unspreadPos(p, lay, L().spread);
           ed.moveMemo(doc, id, q.x, q.y);
         });
       },
@@ -876,7 +879,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const createPending = async (value: string, picked: DictSearchItem | null) => {
     // 통합에서 놓은 자리는 펼친 좌표 — 논리 자리로 저장(목업 setPos)
     const p0 = live$.current.pending;
-    const p = p0 && unspreadPos(p0, live$.current.layout, getSpread(live$.current.scope));
+    const p = p0 && unspreadPos(p0, live$.current.layout, live$.current.spread);
     const name = value.trim();
     setPending(null);
     setHint('');
@@ -894,8 +897,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   };
 
   /* ----- Flow 노드 ----- */
-  // 통합 배율(캔버스가 이 영역 · 보기에서 잰 값 — 목업 600 ~ 608줄)이 바뀌면 자리를 다시 계산한다(T-P2-G6F01 수정 2 · 3)
-  const spread = useSpread(scope);
+  // 통합 배율(캔버스가 이 영역 · 보기에서 잰 값 — 목업 600 ~ 608줄)이 바뀌면 자리를 다시 계산한다(T-P2-G6F01 수정 2 · 3). spread = 위에서 읽은 그려진 배율
   const flow = useMemo(() => toFlow(shown, { viewId, layout, selected, editing, rename, attrEdit, pending, fresh, spread }), [shown, viewId, layout, selected, editing, rename, attrEdit, pending, fresh, spread]);
   const nodes = useMemo(() => (drag.size ? flow.nodes.map((n) => (drag.has(n.id) ? { ...n, position: drag.get(n.id)! } : n)) : flow.nodes), [flow, drag]);
 
@@ -1008,7 +1010,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   // 406g — 다이어그램 보기 · 표 보기 · 사전 탭 · 트리 연동 · 끌어 놓기(views/useModelG)
   const G = useModelG({
     // 물리 배치(phys)는 모든 엔터티를 그리므로 보기 기능(트리 표시 · 빈 보기 · 배치/빼기)에는 전체 보기로 보인다
-    me, today, area, api, doc, items, layout, access, selected, viewId: physView ? ed.ALL_VIEW : chosenView, setViewId, canvas, guard, edited, select,
+    me, today, area, api, doc, items, layout, spread, access, selected, viewId: physView ? ed.ALL_VIEW : chosenView, setViewId, canvas, guard, edited, select,
     toast: (t, type, acts) => toast(t, type, acts),
     selectAttr: setSelAttr,
     openPanel: () => setPanel((p) => ({ ...p, open: true })),
@@ -1201,7 +1203,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
                 if (tool === 'memo') {
                   if (!guard()) return;
                   // 통합에서 만든 메모 = 논리 메모(목업 1882줄 — 자리는 논리 좌표로, BH-model-211)
-                  const at = unspreadPos(p, layout, getSpread(scope));
+                  const at = unspreadPos(p, layout, spread);
                   ed.createMemo(doc, { text: '', x: snap(at.x), y: snap(at.y), view: viewId });
                   setToolRaw('select');
                   setHint('');

@@ -254,10 +254,23 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
   const switching = useRef<{ from: Layout; v: RfViewport; s0: Spread; sel: { id: string; cx: number; cy: number; w: number; h: number } | null } | null>(null);
   const lastLayout = useRef(layout);
   const lastSpread = useRef(p.spread);
-  const refine = useRef(0);
-  useEffect(() => () => clearTimeout(refine.current), []);
+  /** 예약된 ‘한 번 더 맞춤’(30ms) — 예약할 때의 선택 · 배치 · 범위와 함께 둔다(TPG6F01-R3-02) */
+  const refine = useRef<{ t: number; sel: string; layout: Layout; scope: string } | null>(null);
+  const cancelRefine = () => {
+    if (!refine.current) return;
+    clearTimeout(refine.current.t);
+    refine.current = null;
+  };
+  /** 지금 그려진 선택 · 배치 · 범위 — 예약된 보정이 돌 때 예약할 때와 같은지 견준다 */
+  const shownNow = useRef({ sel: selId, layout, scope: p.scope });
+  // 캔버스가 사라지면 예약도 치운다
+  useEffect(() => cancelRefine, []);
   const [, redo] = useState(0);
   useLayoutEffect(() => {
+    // 선택 · 배치(논리 · 통합 · 물리) · 범위(영역 + 보기)가 바뀐 커밋에서는 예약된 보정을 치운다 — 앞 선택을 기준으로 화면을 옮기지 않는다(TPG6F01-R3-02)
+    shownNow.current = { sel: selId, layout, scope: p.scope };
+    const due = refine.current;
+    if (due && (due.sel !== selId || due.layout !== layout || due.scope !== p.scope)) cancelRefine();
     if (lastLayout.current !== layout) {
       const v = rf.getViewport();
       // React Flow 안의 노드는 아직 앞 배치 그대로다(노드는 다음 차례에 넘어간다) — 지금 화면에 보이는 자리 · 크기
@@ -270,7 +283,6 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
       // 빠르게 다시 바꿔도 처음 잡은 화면 기준을 지킨다(아직 끝내지 못한 전환이 있으면 그 출발점 유지)
       switching.current = switching.current ?? { from: lastLayout.current, v, s0: lastSpread.current, sel };
       lastLayout.current = layout;
-      clearTimeout(refine.current);
     }
     // ① 재기 — 재는 사본이 이 커밋에 그려져 있다
     const host = wrap.current?.querySelector('.cv-measure');
@@ -325,13 +337,20 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
       if (!known) {
         // 새 배치의 크기를 재 두지 못했으면(물리 배치) 그려진 뒤 실제 크기로 한 번 더(목업 2194줄 setTimeout 30)
         const want = sw.sel;
-        refine.current = window.setTimeout(() => {
+        const at = { sel: want.id, layout, scope: p.scope };
+        cancelRefine();
+        const t = window.setTimeout(() => {
+          if (refine.current?.t === t) refine.current = null;
+          // 예약할 때의 선택 · 배치 · 범위가 지금과 같을 때만(그 사이 바뀌었으면 맞출 기준이 없다)
+          const cur = shownNow.current;
+          if (cur.sel !== at.sel || cur.layout !== at.layout || cur.scope !== at.scope) return;
           const n2 = rf.getInternalNode(want.id);
-          if (!n2 || lastLayout.current !== layout) return;
+          if (!n2) return;
           const v2 = rf.getViewport();
           const cx = (n2.internals.positionAbsolute.x + (n2.measured.width ?? 0) / 2) * v2.zoom + v2.x, cy = (n2.internals.positionAbsolute.y + (n2.measured.height ?? 0) / 2) * v2.zoom + v2.y;
           if (cx !== want.cx || cy !== want.cy) h.panBy(want.cx - cx, want.cy - cy);
         }, 30);
+        refine.current = { t, ...at };
       }
       return;
     }

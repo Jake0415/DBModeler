@@ -19,7 +19,7 @@ import { ENT_MIME } from '../../../shell/ModelObjTree';
 import { bridgeState, leaveTree, openDictTab, publishTree, setTreeHandler, setTreeTab, takeTreeCmd, useTreeBridge, type TreeEvent } from '../../../shell/treeCmdBus';
 import { josa } from '../../system/areaRules';
 import type { CanvasHandle } from '../canvas/Canvas';
-import { getSpread, spreadScope, unspreadPos, type Layout } from '../canvas/toFlow';
+import { unspreadPos, type Layout, type Spread } from '../canvas/toFlow';
 import { activeTerm, domainOfTerm } from '../dictPort';
 import * as ed from '../edits';
 import type { EditAccess } from '../modelRules';
@@ -72,6 +72,8 @@ export interface GDeps {
   doc: Y.Doc;
   items: LiveItems;
   layout: Layout;
+  /** 지금 화면에 그려진 통합 배율(노드 자리를 계산한 그 값 — TPG6F01-R3-01) */
+  spread: Spread;
   access: EditAccess;
   selected: string | null;
   viewId: string;
@@ -142,7 +144,7 @@ export function useModelG(d: GDeps) {
     }
     if (!x.guard()) return;
     // 통합은 논리 배치를 펼쳐 보인다 — 놓은 자리(펼친 좌표)를 논리 좌표로 저장(목업 299 ~ 305줄, BH-model-393 · TPG6F01-02)
-    const to = unspreadPos(at, x.layout, getSpread(spreadScope(x.area.id, x.viewId)));
+    const to = unspreadPos(at, x.layout, x.spread);
     vo.placeAt(x.doc, x.viewId, eid, to.x, to.y);
     x.select(eid);
     x.openPanel();

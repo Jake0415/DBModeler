@@ -842,3 +842,249 @@ describe('수정 3 — 배율을 그 자리에서 재고 같은 전환 안에서
     expect(vpOf().y).toBeCloseTo(v0.y, 6);
   });
 });
+
+/* ───────── 수정 4(재리뷰 3 — TPG6F01-R3-01 · R3-02) ───────── */
+/**
+ * 저장소 배율만 먼저 바꾸고(화면은 아직 앞 배율로 그려져 있다) 그 자리에서 조작한다 — act 하나 안이라 조작의 처리기가 다시 그리기보다 먼저 돈다.
+ * 화면에 보이는 자리 = 논리 좌표 계산 기준이므로, 이때 저장되는 논리 좌표는 ‘그려진 배율’로 계산한 값이어야 한다.
+ */
+const staleStore = (scope: string, s: Spread, fn: () => void) =>
+  act(() => {
+    setSpread(scope, s, true);
+    fn();
+  });
+/** 화면(흐름) 좌표 → 포인터 좌표 */
+const clientOf = (x: number, y: number) => {
+  const v = vpOf();
+  return { clientX: x * v.zoom + v.x, clientY: y * v.zoom + v.y };
+};
+const STALE = { x: 2, y: 1.5 };
+const viewPos = (control: unknown, view: string, id: string) => liveItems(docOfC(control as never)).views.find((x) => x.id === view)?.pos.find((x) => x.entity === id);
+/** 통합(배율 1.5 · 1.2로 그려짐)까지 연다 */
+const openA = async (path = '/model?area=a1', port?: MemoryPortOptions) => {
+  const o = open(path, 'tmod', port);
+  await ready();
+  await modeReady();
+  clickMode('A');
+  return o;
+};
+
+describe('수정 4 — 저장 좌표는 그려진 배율로(R3-01)', () => {
+  it('[TPG6F01-R3-01][BH-model-393] 트리에서 놓기 — 저장소 배율만 먼저 바뀌고 아직 다시 그려지지 않았으면 그려진 배율(1.5 · 1.2)로 계산한 논리 좌표를 저장한다', async () => {
+    const s = sampleSnapshot();
+    const { control } = await openA('/model?area=a1&view=v1', { seed: { ...s, views: [...s.views, { id: 'v1', name: '주문 보기', imp: null, pos: [{ entity: 'e-ord', x: 40, y: 40 }] }] } });
+    const sc = spreadScope('a1', 'v1');
+    expect(getSpread(sc)).toEqual(SPREAD);
+    const c = clientOf(480, 240);
+    staleStore(sc, STALE, () => dropEnt('e-cust', c.clientX, c.clientY));
+    await waitFor(() => expect(viewPos(control, 'v1', 'e-cust')).toBeTruthy());
+    // 480 / 1.5 = 320 · 240 / 1.2 = 200 (저장소 값 2 · 1.5로 계산하면 240 · 160)
+    expect(viewPos(control, 'v1', 'e-cust')).toMatchObject({ x: 320, y: 200 });
+  });
+  it('[TPG6F01-R3-01][BH-model-102] 엔터티 끌기 — 놓는 순간 저장소 배율만 바뀌어 있어도 그려진 배율로 계산한 논리 좌표를 저장한다', async () => {
+    const { control } = await openA();
+    expect(getSpread(SC)).toEqual(SPREAD);
+    await waitFor(() => expect(nodeAt('e-ord')).toEqual({ x: 600, y: 48 }));
+    const z = vpOf().zoom;
+    const head = $('#n-e-ord .nh')!;
+    act(() => {
+      fireEvent.pointerDown(head, { button: 0, clientX: 0, clientY: 0 });
+      fireEvent.pointerMove(window, { clientX: 120 * z, clientY: 48 * z });
+    });
+    expect(nodeAt('e-ord')).toEqual({ x: 720, y: 96 });
+    staleStore(SC, STALE, () => fireEvent.pointerUp(window));
+    // 720 / 1.5 = 480 · 96 / 1.2 = 80 (저장소 값으로 계산하면 360 · 64)
+    expect(viewPos(control, 'all', 'e-ord')).toMatchObject({ x: 480, y: 80 });
+  });
+  it('[TPG6F01-R3-01][BH-model-102] 엔터티 끌기 시작 — 끄는 자리는 화면에 그려진 자리에서 출발한다(저장소 배율만 바뀌어 있어도)', async () => {
+    await openA();
+    await waitFor(() => expect(nodeAt('e-ord')).toEqual({ x: 600, y: 48 }));
+    const z = vpOf().zoom;
+    staleStore(SC, STALE, () => {
+      fireEvent.pointerDown($('#n-e-ord .nh')!, { button: 0, clientX: 0, clientY: 0 });
+      fireEvent.pointerMove(window, { clientX: 120 * z, clientY: 48 * z });
+    });
+    // 그려진 자리 (600, 48) + 끈 만큼(저장소 값으로 시작하면 (800, 60)에서 출발)
+    expect(nodeAt('e-ord')).toEqual({ x: 720, y: 96 });
+    act(() => {
+      fireEvent.pointerUp(window);
+    });
+  });
+  it('[TPG6F01-R3-01][BH-model-140] 메모 끌기 — 놓는 순간 저장소 배율만 바뀌어 있어도 그려진 배율로 계산한 논리 좌표를 저장한다', async () => {
+    const { control } = await openA();
+    await waitFor(() => expect($('#m-m-1 .mh')).toBeTruthy());
+    const z = vpOf().zoom;
+    // 메모 논리 (40, 400) → 통합 (60, 480)
+    act(() => {
+      fireEvent.pointerDown($('#m-m-1 .mh')!, { button: 0, clientX: 0, clientY: 0 });
+      fireEvent.pointerMove(window, { clientX: 60 * z, clientY: 96 * z });
+    });
+    staleStore(SC, STALE, () => fireEvent.pointerUp(window));
+    // (120, 576) → 120 / 1.5 = 80 · 576 / 1.2 = 480 (저장소 값으로 계산하면 64 · 384)
+    expect(liveItems(docOfC(control as never)).memos.find((m) => m.id === 'm-1')).toMatchObject({ x: 80, y: 480 });
+  });
+  it('[TPG6F01-R3-01][BH-model-211] 메모 만들기 — 저장소 배율만 먼저 바뀌어 있어도 그려진 배율로 계산한 논리 좌표를 저장한다', async () => {
+    const { control } = await openA();
+    act(() => {
+      fireEvent.keyDown($('#cv')!, { key: 'm' });
+    });
+    const c = clientOf(480, 240);
+    staleStore(SC, STALE, () => fireEvent.click($('#world .react-flow__pane')!, c));
+    const made = () => liveItems(docOfC(control as never)).memos.find((m) => m.id !== 'm-1');
+    await waitFor(() => expect(made()).toBeTruthy());
+    expect(made()).toMatchObject({ x: 320, y: 200 });
+  });
+  it('[TPG6F01-R3-01][BH-model-102] 새 엔터티 — 이름을 확정하는 순간 저장소 배율만 바뀌어 있어도 그려진 배율로 계산한 논리 좌표를 저장한다', async () => {
+    const { control } = await openA();
+    act(() => {
+      fireEvent.keyDown($('#cv')!, { key: 'e' });
+    });
+    const c = clientOf(480, 240);
+    act(() => {
+      fireEvent.click($('#world .react-flow__pane')!, c);
+    });
+    await waitFor(() => expect($('#world .ren-in')).toBeTruthy());
+    const inp = $<HTMLInputElement>('#world .ren-in')!;
+    act(() => {
+      fireEvent.change(inp, { target: { value: '배송' } });
+    });
+    staleStore(SC, STALE, () => fireEvent.keyDown(inp, { key: 'Enter' }));
+    const made = () => liveItems(docOfC(control as never)).entities.find((e) => e.name === '배송');
+    await waitFor(() => expect(made()).toBeTruthy());
+    expect(viewPos(control, 'all', made()!.id)).toMatchObject({ x: 320, y: 200 });
+  });
+});
+
+/** React Flow의 크기 감시(ResizeObserver)를 잡아 둔다 — remeasure() = 지금 노드 크기를 다시 알림(브라우저에서 배치가 바뀌어 노드 크기가 달라진 다음 프레임) */
+function watchSizes() {
+  type RO = new (cb: (e: unknown[]) => void) => { observe(el: Element): void; unobserve(el: Element): void; disconnect(): void };
+  const g = globalThis as unknown as { ResizeObserver: RO };
+  const Was = g.ResizeObserver;
+  const seen: Array<{ cb: (e: unknown[]) => void; els: Set<Element> }> = [];
+  g.ResizeObserver = class extends Was {
+    private rec: { cb: (e: unknown[]) => void; els: Set<Element> };
+    constructor(cb: (e: unknown[]) => void) {
+      super(cb);
+      this.rec = { cb, els: new Set() };
+      seen.push(this.rec);
+    }
+    override observe(el: Element) {
+      this.rec.els.add(el);
+      super.observe(el);
+    }
+  };
+  restores.push(() => {
+    g.ResizeObserver = Was;
+  });
+  return () =>
+    act(() => {
+      for (const o of seen) {
+        const es = [...o.els].filter((el) => el.isConnected && el.classList.contains('react-flow__node')).map((target) => ({ target }));
+        if (es.length) o.cb(es);
+      }
+    });
+}
+/** 30ms 타이머(전환 뒤 한 번 더 맞춤 — 목업 2194줄)가 실제로 돈 횟수를 센다 */
+function countRefines() {
+  const real = window.setTimeout;
+  const n = { set: 0, ran: 0 };
+  const fake = ((fn: (...a: unknown[]) => void, ms?: number, ...a: unknown[]) => {
+    if (ms !== 30) return real(fn, ms, ...a);
+    n.set++;
+    return real(() => {
+      n.ran++;
+      fn(...a);
+    }, ms);
+  }) as typeof window.setTimeout;
+  window.setTimeout = fake;
+  restores.push(() => {
+    window.setTimeout = real;
+  });
+  return n;
+}
+const sleep = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
+/** 줄인 표시(요약)에서 주문을 고르고 통합으로 — 새 배치의 크기를 재 두지 못해 30ms 뒤 한 번 더 맞춤이 예약된다 */
+const lowSelA = async (path = '/model?area=a1', port?: MemoryPortOptions) => {
+  const remeasure = watchSizes();
+  const o = open(path, 'tmod', port);
+  await ready();
+  await modeReady();
+  act(() => {
+    fireEvent.click($('#n-e-ord')!);
+  });
+  act(() => {
+    fireEvent.change($('#lodsel')!, { target: { value: 'low' } });
+  });
+  await waitFor(() => expect($('#world')!.classList.contains('lod-low')).toBe(true));
+  const n = countRefines();
+  clickMode('A');
+  // 다음 프레임 — React Flow가 통합 노드의 새 크기(384 × 200)를 안다
+  remeasure();
+  return { ...o, n };
+};
+
+describe('수정 4 — 예약된 선택 엔터티 보정은 선택 · 보기 · 범위가 그대로일 때만(R3-02)', () => {
+  it('[TPG6F01-R3-02][BH-model-099] 선택이 그대로면 30ms 뒤 실제 크기로 한 번 더 맞춘다(목업 2194줄) — 선택 엔터티의 화면 가운데가 제자리', async () => {
+    const { n } = await lowSelA();
+    expect(n.set).toBe(1);
+    const v1 = vpOf();
+    await sleep(60);
+    expect(n.ran).toBe(1);
+    const v2 = vpOf();
+    // 논리 크기(240 × 160)로 먼저 맞췄다가 통합 크기(384 × 200)로 — 가운데가 (72, 20)만큼 옮겨 간 것을 되돌린다
+    expect(v2.x - v1.x).toBeCloseTo(-72 * v1.zoom, 6);
+    expect(v2.y - v1.y).toBeCloseTo(-20 * v1.zoom, 6);
+  });
+  it('[TPG6F01-R3-02] 통합 전환 직후 30ms 안에 다른 엔터티를 고르면 예약된 보정이 앞 선택 기준으로 화면을 옮기지 않는다', async () => {
+    const { n } = await lowSelA();
+    expect(n.set).toBe(1);
+    act(() => {
+      fireEvent.click($('#n-e-cust')!);
+    });
+    expect($('#n-e-cust')!.classList.contains('sel')).toBe(true);
+    const v1 = vpOf();
+    await sleep(60);
+    expect(vpOf()).toEqual(v1);
+    // 선택이 바뀐 커밋에서 예약을 치웠다
+    expect(n.ran).toBe(0);
+  });
+  it('[TPG6F01-R3-02] 통합 전환 직후 30ms 안에 선택을 풀어도 예약된 보정이 화면을 옮기지 않는다', async () => {
+    const { n } = await lowSelA();
+    act(() => {
+      fireEvent.click($('#world .react-flow__pane')!, { clientX: 5, clientY: 5 });
+    });
+    await waitFor(() => expect($('#n-e-ord')!.classList.contains('sel')).toBe(false));
+    const v1 = vpOf();
+    await sleep(60);
+    expect(vpOf()).toEqual(v1);
+    expect(n.ran).toBe(0);
+  });
+  it('[TPG6F01-R3-02] 통합 전환 직후 30ms 안에 다른 보기(범위)로 바꾸면 예약된 보정을 치운다 — 같은 엔터티가 그 보기에 있어도', async () => {
+    const s = sampleSnapshot();
+    const { n } = await lowSelA('/model?area=a1&view=v1', {
+      seed: { ...s, views: [...s.views, { id: 'v1', name: '보기 1', imp: null, pos: [{ entity: 'e-ord', x: 40, y: 40 }] }, { id: 'v2', name: '보기 2', imp: null, pos: [{ entity: 'e-ord', x: 240, y: 160 }] }] },
+    });
+    expect(n.set).toBe(1);
+    act(() => {
+      fireEvent.change($('#viewsel')!, { target: { value: 'v2' } });
+    });
+    await sleep(60);
+    expect(n.ran).toBe(0);
+  });
+  it('[TPG6F01-R3-02] 통합 전환 직후 다시 논리로 바꾸면(보기 전환) 앞 전환의 예약은 치우고 새 전환의 보정만 돈다', async () => {
+    const { n } = await lowSelA();
+    expect(n.set).toBe(1);
+    clickMode('L');
+    // 논리로 돌아가는 전환도 줄인 표시라 제 보정을 하나 예약한다 — 도는 것은 그 하나뿐
+    expect(n.set).toBe(2);
+    await sleep(60);
+    expect(n.ran).toBe(1);
+  });
+  it('[TPG6F01-R3-02] 캔버스가 사라지면(언마운트) 예약된 보정 타이머가 남지 않는다', async () => {
+    const { n, view } = await lowSelA();
+    expect(n.set).toBe(1);
+    view.unmount();
+    await sleep(60);
+    expect(n.ran).toBe(0);
+  });
+});
