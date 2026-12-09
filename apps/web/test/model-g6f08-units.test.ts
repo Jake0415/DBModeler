@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { addAttr, addEntity, addRelation, fromSnapshot, liveItems, setAttrStd, setEntityKeys, setEntityStd, transactAtomic, type LiveItems } from '@neodb/model-doc';
-import { gridPass, gridRows, replacePlan, bulkPlan, applySig, stdOf, freshJudge, judgeBase, NA_WHY } from '../src/pages/model/grid/gridModel';
+import { gridPass, gridRows, replacePlan, bulkPlan, applySig, stdOf, freshJudge, trackStd, NA_WHY } from '../src/pages/model/grid/gridModel';
 import { CLS_WORD, badCount, entityCls } from '../src/pages/model/panel/entityCls';
 import { DOM_LOCK_FK, DOM_LOCK_STD, domLock, pkFollow, pkReach, stdSentence } from '../src/pages/model/panel/AttrTab';
 import { nextIxName } from '../src/pages/model/panel/ConstraintTab';
@@ -111,25 +111,52 @@ describe('속성 표 · 상세(BH-model-262 · 263 · 276 · 167)', () => {
     expect(pkFollow(items, 'e-c', 'a-1', old, { ...old, phys: 'CUST_NO' })![0]!.patch.phys).toBe('CUST_NO');
     expect(pkFollow(items, 'e-c', 'a-1', { ...old, phys: 'X' }, { ...old, phys: 'CUST_NO' })![0]!.patch.phys).toBe('고객번호');
   });
-  it('[TPG6F08-05][BH-model-372][BH-model-382] 서버 판정은 조회 때 문서 표시와 같을 때만 — 로컬로 바뀐 행은 문서 표시 우선', () => {
+  it('[TPG6F08-05][BH-model-372][BH-model-382] 서버 판정은 판정 기준 순번(basis.srcSeq)이 로컬 변경 순번에 닿을 때만 — 그 전에는 문서 표시', () => {
     const items = liveItems(model());
     const judge = new Map([['a-2', 'comb'], ['a-4', 'comb']]);
-    const sAt = new Map(items.entities.flatMap((e) => e.attrs.map((a) => [a.id, a.s] as const)));
-    expect(freshJudge(judge, sAt, items)).toEqual(judge);
+    const m0 = trackStd(null, items, { seq: 10, waiting: false }, 10);
+    expect(freshJudge(judge, 10, m0)).toEqual(judge);
     const d = model();
     transactAtomic(d, (w) => setAttrStd(w, 'e-c', 'a-2', { s: 'na', naReason: '메모' }));
     const now = liveItems(d);
-    const fj = freshJudge(judge, sAt, now);
+    // 저장 확인 전 — 로컬 표시
+    const m1 = trackStd(m0, now, { seq: 10, waiting: true }, 10);
+    const fj = freshJudge(judge, 10, m1);
     expect([...fj]).toEqual([['a-4', 'comb']]);
     expect(gridRows(now, { filter: 'na', find: '', layout: 'L', judge: fj }).map((r) => r.a.id)).toEqual(['a-2', 'a-3']);
     expect(stdOf(now.entities[0]!.attrs[1]!, fj)).toBe('na');
-    // 다시 조회해도 판정 값이 같으면(아직 갱신 안 됨) 앞 기준을 이어 문서 표시가 이긴다 · 판정이 바뀌면 지금 표시가 기준
-    const base = judgeBase(judge, now, { byId: judge, sAt });
-    expect(base.get('a-2')).toBe('unreg');
-    expect(freshJudge(judge, base, now).has('a-2')).toBe(false);
-    const renewed = new Map([['a-2', 'na'], ['a-4', 'comb']]);
-    expect(judgeBase(renewed, now, { byId: judge, sAt }).get('a-2')).toBe('na');
-    expect(judgeBase(judge, now, null).get('a-2')).toBe('na');
+    // 저장 확인(ACK 11) 뒤에도 판정 기준이 10이면 아직 갱신 전 — 로컬 표시 · 기준 11이면 서버 판정(값이 바뀌었든 아니든)
+    const m2 = trackStd(m1, now, { seq: 11, waiting: false }, 10);
+    expect(m2.need.get('a-2')).toBe(11);
+    expect(freshJudge(judge, 10, m2).has('a-2')).toBe(false);
+    expect(freshJudge(new Map([['a-2', 'na']]), 11, m2).get('a-2')).toBe('na');
+    expect(freshJudge(judge, null, m2).has('a-2')).toBe(false);
+    // 다른 편집자 변경(ACK 없음) — 앞 판정 기준 다음 순번부터
+    const d2 = model();
+    transactAtomic(d2, (w) => setAttrStd(w, 'e-c', 'a-2', { s: 'na', naReason: '메모' }));
+    expect(trackStd(m0, liveItems(d2), { seq: 10, waiting: false }, 12).need.get('a-2')).toBe(13);
+  });
+  it('[TPG6F08-R1-07][BH-model-372][BH-model-382] 같은 상태값으로 다시 판정 — REG_DT 비대상 → ‘대상’ 뒤 서버가 다시 na면 서버 값 · [비대상]에 포함', () => {
+    const d = model();
+    const before = liveItems(d);
+    const judge = new Map([['a-3', 'na']]);
+    const m0 = trackStd(null, before, { seq: 10, waiting: false }, 10);
+    expect(freshJudge(judge, 10, m0).get('a-3')).toBe('na');
+    // 일괄 편집 ‘대상’ — 문서 표시는 unreg(목업 1618)
+    transactAtomic(d, (w) => setAttrStd(w, 'e-c', 'a-3', { s: 'unreg', naReason: '' }));
+    const now = liveItems(d);
+    const m1 = trackStd(m0, now, { seq: 10, waiting: true }, 10);
+    const m2 = trackStd(m1, now, { seq: 11, waiting: false }, 10);
+    // 아직 갱신 전(기준 10) — 로컬 표시 unreg
+    const old = freshJudge(judge, 10, m2);
+    expect(stdOf(now.entities[0]!.attrs[2]!, old)).toBe('unreg');
+    expect(gridRows(now, { filter: 'na', find: '', layout: 'L', judge: old }).map((r) => r.a.id)).toEqual([]);
+    // 자동 비대상 규칙으로 다시 na(앞과 같은 값) · 기준 11 — 서버 값 표시 · 거르기 포함
+    const renewed = freshJudge(new Map([['a-3', 'na']]), 11, m2);
+    expect(stdOf(now.entities[0]!.attrs[2]!, renewed)).toBe('na');
+    expect(gridRows(now, { filter: 'na', find: '', layout: 'L', judge: renewed }).map((r) => r.a.id)).toEqual(['a-3']);
+    // 같은 입력으로 다시 불러도(StrictMode 두 번 렌더) 결과가 같다
+    expect(trackStd(m2, now, { seq: 11, waiting: false }, 11).need.get('a-3')).toBe(11);
   });
   it('[BH-model-276] 표준 상태 문장(목업 agDetail 1038)', () => {
     const a = liveItems(model()).entities[0]!.attrs[2]!;

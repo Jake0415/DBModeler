@@ -1208,10 +1208,12 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     selectAttr: setSelAttr,
     edited,
   };
+  // 표 보기 판정 갱신 여부 — ACK 순번 · 확인 대기(판정 기준 basis.srcSeq와 비교, TPG6F08-R1-07)
+  const gridSave = useMemo(() => ({ seq: state.ackSeq ?? 0, waiting: state.unsaved > 0 || (state.pending ?? 0) > 0 }), [state.ackSeq, state.unsaved, state.pending]);
   // 406g — 다이어그램 보기 · 표 보기 · 사전 탭 · 트리 연동 · 끌어 놓기(views/useModelG)
   const G = useModelG({
     // 물리 배치(phys)는 모든 엔터티를 그리므로 보기 기능(트리 표시 · 빈 보기 · 배치/빼기)에는 전체 보기로 보인다
-    me, today, area, api, doc, items, layout, spread, access, selected, viewId: physView ? ed.ALL_VIEW : chosenView, setViewId, canvas, guard, edited, select,
+    me, today, area, api, doc, items, layout, spread, save: gridSave, access, selected, viewId: physView ? ed.ALL_VIEW : chosenView, setViewId, canvas, guard, edited, select,
     toast: (t, type, acts) => toast(t, type, acts),
     selectAttr: setSelAttr,
     openPanel: () => setPanel((p) => ({ ...p, open: true })),

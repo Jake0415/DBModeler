@@ -16,7 +16,7 @@ import { logicalOf } from '../dictPort';
 import { useQuery } from '@tanstack/react-query';
 import { JUDGE_NAMES_MAX } from '@neodb/domain';
 import { judgeNames, listStdAll } from '../../standardize/port';
-import { GRID_PAGE, NA_WHY, applySig, bulkPlan, freshJudge, gridCount, judgeBase, gridRows, marks, replacePlan, stdOf, type BulkValues, type GridFilter, type StdOf } from './gridModel';
+import { GRID_PAGE, NA_WHY, applySig, bulkPlan, freshJudge, gridCount, trackStd, gridRows, marks, replacePlan, stdOf, type BulkValues, type GridFilter, type SaveSeq, type StdMarks, type StdOf } from './gridModel';
 
 export interface AttrGridProps {
   items: LiveItems;
@@ -31,7 +31,10 @@ export interface AttrGridProps {
   /** 서버 표준 판정을 읽을 영역 · 버전(없으면 문서 표시만) */
   areaId?: string;
   ver?: number;
+  /** 저장 상태(공동 편집 ACK 순번 · 확인 대기) — 판정 갱신 여부를 판정 기준 순번과 비교한다 */
+  save?: SaveSeq;
 }
+const NO_SAVE: SaveSeq = { seq: 0, waiting: false };
 
 const CHIPS: Array<[GridFilter, string]> = [['all', '전체'], ['bad', '미준수 속성'], ['sec', '보안'], ['na', '비대상']];
 /** 이름 판정 상태 → 표준 상태 점(목업 s) — 사전 용어와 같은 이름(okapply — 연결만 남음)은 표준, 규칙 위반(rule)은 미등록 */
@@ -54,22 +57,18 @@ export function AttrGrid(p: AttrGridProps) {
   const whyRef = useRef<HTMLInputElement>(null);
   // 서버 표준 판정(속성 행만) — 미준수 · 비대상 거르기와 ‘상태’ 열. 판정 목록이 아직 없으면(worker가 만드는 중) 이름 즉시 판정(50개씩)으로 —
   // 문서에 표준 표시(s)가 없는 속성만 이름으로 판정한다(표시가 있으면 그 표시가 먼저)
-  const baseRef = useRef<{ byId: StdOf; sAt: ReadonlyMap<string, string | undefined> } | null>(null);
   const unmarked = useMemo(() => [...new Set(items.entities.filter((e) => !e.ref).flatMap((e) => e.attrs.filter((a) => !a.s).map((a) => a.name)))].sort(), [items]);
   const jq = useQuery({
     queryKey: ['std-align', 'grid', p.areaId ?? '', p.ver ?? 0, unmarked.join('|')],
     enabled: !!p.areaId && typeof p.ver === 'number',
     staleTime: 10_000,
     queryFn: async ({ signal }) => {
-      const at = items;
       const r = await listStdAll(p.api, p.areaId!, p.ver!, {}, signal);
       const listed = r.ok ? r.data.items.filter((x) => x.kind === 'attr') : [];
       if (listed.length) {
-        // 조회할 때의 문서 표시(판정이 그대로면 앞 기준) — 그 뒤 로컬로 바뀐 행은 판정 대신 문서 표시를 쓴다(TPG6F08-05)
+        // 판정 기준 순번(head.basis.srcSeq) — 표를 연 뒤 표시가 바뀐 행은 이 순번이 그 변경에 닿아야 판정을 쓴다(TPG6F08-05 · R1-07)
         const byId = new Map(listed.map((x) => [x.itemId, x.s] as const));
-        const sAt = judgeBase(byId, at, baseRef.current);
-        baseRef.current = { byId, sAt };
-        return { byId, sAt, byName: null };
+        return { byId, src: r.ok ? (r.data.head.basis?.srcSeq ?? null) : null, byName: null };
       }
       const byName = new Map<string, string>();
       for (let i = 0; i < unmarked.length && i < JUDGE_NAMES_MAX * 40; i += JUDGE_NAMES_MAX) {
@@ -77,17 +76,25 @@ export function AttrGrid(p: AttrGridProps) {
         if (!j.ok) break;
         for (const x of j.data.items) byName.set(x.name, JUDGE_TO_S[x.st] ?? x.st);
       }
-      return { byId: null, sAt: null, byName };
+      return { byId: null, src: null, byName };
     },
   });
+  // 표를 연 뒤 표준 표시가 바뀐 속성(저장 확인 순번 · 앞 판정 기준으로 갱신 하한) — 같은 입력이면 같은 결과
+  const marksRef = useRef<StdMarks | null>(null);
+  const lastSrc = jq.data?.src ?? null;
+  const save = p.save ?? NO_SAVE;
+  const stdMarks = useMemo(
+    () => (marksRef.current = trackStd(marksRef.current, items, { seq: save.seq, waiting: save.waiting }, lastSrc)),
+    [items, save.seq, save.waiting, lastSrc],
+  );
   const judge: StdOf | undefined = useMemo(() => {
     const d = jq.data;
     if (!d) return undefined;
-    if (d.byId) return freshJudge(d.byId, d.sAt, items);
+    if (d.byId) return freshJudge(d.byId, d.src, stdMarks);
     const m = new Map<string, string>();
     for (const e of items.entities) for (const a of e.attrs) if (!a.s && d.byName?.has(a.name)) m.set(a.id, d.byName.get(a.name)!);
     return m;
-  }, [jq.data, items]);
+  }, [jq.data, items, stdMarks]);
   const [arm, setArm] = useState<string | null>(null);
   const [doms, setDoms] = useState<DictSearchItem[]>([]);
   const findRef = useRef<HTMLInputElement>(null);

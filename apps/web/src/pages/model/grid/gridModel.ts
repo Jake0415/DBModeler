@@ -14,29 +14,51 @@ export type GridFilter = 'all' | 'bad' | 'sec' | 'na';
 export type StdOf = ReadonlyMap<string, string>;
 /** 행의 표준 상태 — 서버 판정 우선, 없으면 문서 표시 */
 export const stdOf = (a: AttrSnap, judge?: StdOf): string | undefined => judge?.get(a.id) ?? a.s;
-/**
- * 아직 유효한 서버 판정만 — 판정을 받을 때의 문서 표시(sAt)와 지금 표시가 다르면(로컬 일괄 비대상 등) 판정이 갱신될 때까지 문서 표시를 쓴다(TPG6F08-05).
- * 상태 열과 거르기가 같은 값을 보도록 둘 다 이 결과를 쓴다.
- */
-export function freshJudge(judge: StdOf, sAt: ReadonlyMap<string, string | undefined>, items: LiveItems): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const e of items.entities) for (const a of e.attrs) {
-    const j = judge.get(a.id);
-    if (j !== undefined && sAt.get(a.id) === a.s) out.set(a.id, j);
-  }
-  return out;
+/** 저장 상태 — seq = 서버가 확인한 이 탭의 마지막 순번(ACK), waiting = 아직 확인 안 된 편집이 있음 */
+export interface SaveSeq {
+  seq: number;
+  waiting: boolean;
 }
 /**
- * 판정을 받을 때의 문서 표시(freshJudge의 sAt) — 다시 받은 판정 값이 앞 조회와 같으면(아직 갱신 안 됨) 앞 기준을 잇는다.
- * 로컬 표시가 바뀌어 다시 조회해도 서버가 아직 옛 판정을 주면 문서 표시가 이긴다(TPG6F08-05).
+ * 표를 연 뒤 표준 표시(s)가 바뀐 속성 — need = 서버 판정이 그 변경을 반영했다고 볼 판정 기준 순번(basis.srcSeq 하한), null = 저장 확인 전.
+ * seen = 마지막으로 본 문서 표시.
  */
-export function judgeBase(byId: StdOf, items: LiveItems, prev?: { byId: StdOf; sAt: ReadonlyMap<string, string | undefined> } | null): Map<string, string | undefined> {
-  const out = new Map<string, string | undefined>();
+export interface StdMarks {
+  seen: ReadonlyMap<string, string | undefined>;
+  need: ReadonlyMap<string, number | null>;
+}
+/**
+ * 표준 표시 변경 추적(TPG6F08-05 · R1-07) — 표시가 바뀐 속성은 저장 확인 전 null, 저장이 확인되면 max(ACK 순번, 앞 판정 기준 + 1)
+ * (내 편집이면 ACK 순번 = 그 변경 순번, 다른 편집자 변경이면 앞 판정 다음 순번부터). 같은 입력이면 같은 결과(두 번 렌더에도 안전).
+ */
+export function trackStd(prev: StdMarks | null, items: LiveItems, save: SaveSeq, lastSrc: number | null): StdMarks {
+  const seen = new Map<string, string | undefined>();
+  const need = new Map<string, number | null>(prev?.need ?? []);
   for (const e of items.entities)
     for (const a of e.attrs) {
-      const keep = prev && prev.sAt.has(a.id) && prev.byId.has(a.id) && prev.byId.get(a.id) === byId.get(a.id);
-      out.set(a.id, keep ? prev.sAt.get(a.id) : a.s);
+      seen.set(a.id, a.s);
+      if (prev && prev.seen.has(a.id) && prev.seen.get(a.id) !== a.s) need.set(a.id, null);
     }
+  if (!save.waiting) {
+    const at = Math.max(save.seq, (lastSrc ?? 0) + 1);
+    for (const [id, n] of need) if (n === null) need.set(id, at);
+  }
+  return { seen, need };
+}
+/**
+ * 아직 유효한 서버 판정만 — 표를 연 뒤 표시가 바뀐 속성은 판정 기준 순번(basis.srcSeq)이 그 변경에 닿아야 서버 판정을 쓴다(값이 앞 판정과 같아도).
+ * 그 전에는 문서 표시. 상태 열과 거르기가 같은 값을 보도록 둘 다 이 결과를 쓴다.
+ */
+export function freshJudge(judge: StdOf, src: number | null, marks: StdMarks): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [id, j] of judge) {
+    if (!marks.need.has(id)) {
+      out.set(id, j);
+      continue;
+    }
+    const n = marks.need.get(id);
+    if (n != null && src != null && src >= n) out.set(id, j);
+  }
   return out;
 }
 /** 거르기 통과(목업 gpass 1542) */

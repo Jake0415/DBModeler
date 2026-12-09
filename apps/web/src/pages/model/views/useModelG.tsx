@@ -27,6 +27,7 @@ import { hooks } from '../registry';
 import { relState } from '../relations/relStore';
 import { runTreeCmd, type TreeCmdDeps } from '../treeCmd';
 import { AttrGrid } from '../grid/AttrGrid';
+import type { SaveSeq } from '../grid/gridModel';
 import { DictTab, TERM_MIME } from '../dict/DictTab';
 import { termAttrInput } from '../dict/dictModel';
 import type { GApi, ViewAsk } from './gApi';
@@ -74,6 +75,8 @@ export interface GDeps {
   layout: Layout;
   /** 지금 화면에 그려진 통합 배율(노드 자리를 계산한 그 값 — TPG6F01-R3-01) */
   spread: Spread;
+  /** 저장 상태(ACK 순번 · 확인 대기) — 표 보기 판정 갱신 여부(TPG6F08-R1-07) */
+  save?: SaveSeq;
   access: EditAccess;
   selected: string | null;
   viewId: string;
@@ -420,7 +423,7 @@ export function useModelG(d: GDeps) {
           <span className="caption muted">다른 업무 영역의 엔터티를 끌어 놓으면 참조로 가져옵니다</span>
         </div>
       )}
-      {grid && <AttrGrid items={items} layout={d.layout} doc={d.doc} api={d.api} canEdit={canEdit} guard={() => L.current.guard()} toast={(t, ty) => L.current.toast(t, ty)} edited={(t) => L.current.edited(t)} onClose={closeGrid} areaId={d.area.id} ver={d.area.version.ver} />}
+      {grid && <AttrGrid items={items} layout={d.layout} doc={d.doc} api={d.api} canEdit={canEdit} guard={() => L.current.guard()} toast={(t, ty) => L.current.toast(t, ty)} edited={(t) => L.current.edited(t)} onClose={closeGrid} areaId={d.area.id} ver={d.area.version.ver} save={d.save} />}
       {ask && (
         <ViewPop ask={ask} items={items} viewId={viewId} selected={d.selected} doc={d.doc} uid={d.me.id} guard={() => L.current.guard()} toast={(t, ty) => L.current.toast(t, ty)} edited={(t) => L.current.edited(t)} setView={setView} onClose={() => setAsk(null)} />
       )}
