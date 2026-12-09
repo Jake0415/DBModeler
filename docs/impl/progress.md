@@ -344,7 +344,7 @@
 | T-P2-G6F29 | P2 G6 수정 — 준수율 한 곳(F-780) · 설정 기관 칸(F-779) | P2 | FE | L2 | 병합됨(c25d7cce) | D-074 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F29.md) |
 | T-P2-G6F30 | P2 G6 수정 — 부하에서 흔들리는 web 단위 시험 안정화(F-786) | P2 | FE | L1 | 병합됨 | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F30.md) |
 | T-P2-G6F31 | P2 G6 전 — test:record 보류 기준을 뒤 단계 배정 행 전체로(D-090) | P2 | QA | L1 | 병합됨(9c998ed7) | D-090 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F31.md) |
-| T-P2-G6F32 | P2 G6 1회차 뒤 — vitest 실행 조건 한 곳(동시 3 · 20초) · scan-images(D-091) | P2 | QA | L1 | 진행 중 | D-091 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F32.md) |
+| T-P2-G6F32 | P2 G6 1회차 뒤 — vitest 실행 조건 한 곳(동시 3 · 20초) · scan-images(D-091) | P2 | QA | L1 | 병합됨 | D-091 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F32.md) |
 | T-P2-G6F33 | P2 G6 1회차 뒤 — login.test 멈춤 · web 시간 초과 시험(D-091) | P2 | FE | L2 | 진행 중 | D-091 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F33.md) |
 | T-P2-G6F34 | P2 G6 1회차 뒤 — E2E 실패 고침 — 사전 · 결재(D-091) | P2 | FE | L3 | 진행 중 | D-091 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F34.md) |
 | T-P2-G6F35 | P2 G6 1회차 뒤 — E2E 실패 고침 — 모델 1(D-091) | P2 | FE | L3 | 진행 중 | D-091 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F35.md) |
