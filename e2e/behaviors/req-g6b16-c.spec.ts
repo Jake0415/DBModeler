@@ -18,7 +18,7 @@ import { XLSX_MIME, defXlsx, type DefRow } from '../fixtures/model-def-data';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
-import { basketWords, collabEnvProblem, openAs, startFixedCollab, testPassword } from '../scenarios/support';
+import { basketWords, collabEnvProblem, openAs, startFixedCollab, submitBasket, testPassword } from '../scenarios/support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 }, acceptDownloads: true });
 
@@ -274,20 +274,21 @@ test.describe('표준 맞추기 · 확정 신청 · 확정본 DDL · 산출물(�
     await p.context().close();
   });
 
-  test('[ST-R08] 준수율 — 속성 3(표준 1 · 사전에 있음 2) + 엔터티 1인 모델은 모델 화면과 같은 공식으로 50%(산출물 준수검사 요약), 모델 화면 준수율 바에 미준수 2 바로가기', async ({ browser }) => {
+  test('[ST-R08] 준수율 — 속성 3(표준 1 · 사전에 있음 2) + 엔터티 1인 모델은 엔터티 용어가 없는 엔터티는 미준수(MD-54)라 25%(산출물 준수검사 요약 · 모델 화면 같은 값), 모델 화면 준수율 바에 미준수 3 바로가기', async ({ browser }) => {
     test.setTimeout(180_000);
     const area = await stdArea('G16 준수율', 'G16R');
     const p = await openAs(browser, BASE, 'tmod');
     await applyDictRows(p, area, [['고객', '고객번호']]);
-    // 목업 model.html updateComp 459 ~ 466: 대상 = 엔터티 + 속성(비대상 제외), 준수 = 표준 · 예외 · 신청 중 → floor(2 / 4 × 100) = 50
+    // 설계 30-metadata-design.md 168 MD-54 · D-074(F-698 ②): 대상 = 엔터티 + 속성(비대상 제외), 준수 = 표준 · 예외 · 신청 중,
+    //   엔터티 용어에 연결되지 않은 엔터티는 미준수 → floor(1 / 4 × 100) = 25 · 미준수 3(엔터티 1 + 속성 2)
     await p.goto(`/outputs?area=${area}`);
     await p.locator('#cards button.ocard').filter({ hasText: '표준 준수검사 결과' }).click();
-    await expect(p.locator('#pn-out')).toContainText(/준수율\s*50%/, { timeout: 30_000 });
-    await expect(p.locator('#pn-out')).toContainText(/미준수\s*2/);
+    await expect(p.locator('#pn-out')).toContainText(/준수율\s*25%/, { timeout: 30_000 });
+    await expect(p.locator('#pn-out')).toContainText(/미준수\s*3/);
     // 위반 바로가기(목업 50 #jump-bad ‘미준수 n’)
     await openModel(p, area);
-    await expect(p.locator('#rate')).toHaveText('50%');
-    await expect(p.locator('#jump-bad')).toContainText('미준수 2');
+    await expect(p.locator('#rate')).toHaveText('25%');
+    await expect(p.locator('#jump-bad')).toContainText('미준수 3');
     // 목업 model.html 2186: 누르면 미준수 속성이 있는 첫 엔터티로 가고(선택 · 오른쪽 패널) 알림
     await p.locator('#jump-bad').click();
     await expect(p.locator('.toast').last()).toContainText('미준수 속성이 있는 ‘고객’으로 이동했습니다');
@@ -439,22 +440,6 @@ test.describe('표준 맞추기 · 확정 신청 · 확정본 DDL · 산출물(�
   });
 });
 
-/** 사전 바구니 신청(화면) — 사유 · 약어 중복 사유 · 경고 확인 → 문서 번호 */
-async function submitBasket(p: Page, why: string): Promise<string> {
-  await p.locator('#rq-why').fill(why);
-  await p.locator('#dup-why').waitFor({ state: 'visible', timeout: 3_000 }).catch(() => undefined);
-  if (await p.locator('#dup-why').isVisible()) await p.locator('#dup-why').fill('시험용 새 약어');
-  const created = p.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/approvals' && r.request().method() === 'POST');
-  const go = p.locator('#rq-go');
-  await expect(go).toBeEnabled({ timeout: 15_000 });
-  await go.click();
-  await p.waitForTimeout(500);
-  if ((await go.isVisible()) && (await go.textContent())?.includes('경고 확인')) await go.click();
-  const res = await created;
-  expect(res.status(), await res.text()).toBe(201);
-  return ((await res.json()) as { id: string }).id;
-}
-
 test.describe('상위 변경 재검토(MD-51)', () => {
   test('[MD-51] 속성에 건 기관 용어의 단어 약어가 바뀌면(사전 승인) — 모델은 자동으로 고치지 않고 판정이 ‘연결 기준 변경’(재검토 필요)', async ({ browser }) => {
     test.setTimeout(300_000);
@@ -568,7 +553,8 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
     await p.context().close();
   });
 
-  test('[R-20] 업무 영역 권한 — area.info(이름 · 설명 · 담당): 담당 모델러 · Admin 200, DA · 조회만 403 / area.manage(옮기기 · 복제 · 중지 · 삭제): Admin만 ⋯ 메뉴에 보이고 실행된다, 모델러 · DA에게는 없다', async ({ browser }) => {
+  // D-074(F-698 ⑤): R-20 area.manage(옮기기 · 복제 · 중지 · 삭제)는 W1 경로 밖이라 P6(P6:운영 준비)로 재배정 — 그 작업 때 fixme를 푼다.
+  test.fixme('[R-20] P6: 업무 영역 권한 — area.info(이름 · 설명 · 담당): 담당 모델러 · Admin 200, DA · 조회만 403 / area.manage(옮기기 · 복제 · 중지 · 삭제): Admin만 ⋯ 메뉴에 보이고 실행된다, 모델러 · DA에게는 없다', async ({ browser }) => {
     test.setTimeout(180_000);
     const api = await apiAs('tadm');
     const mk = await api.post('/api/v1/systems/ERP/areas', { headers: key(), data: { name: 'G16 권한영역', description: '' } });
@@ -650,7 +636,7 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
     await a.context().close();
   });
 
-  test('[SC-30][R-19] 시스템 홈 — 이름 · DBMS 배지 · 요약 · 업무 영역 목록, DA도 [새 업무 영역]으로 영역을 만든다(201), 만든 영역의 이름 수정은 DA 403 · 담당 모델러 200', async ({ browser }) => {
+  test('[SC-30] 시스템 홈 — 이름 · DBMS 배지 · 요약 · 업무 영역 목록, DA도 [새 업무 영역]으로 영역을 만든다(201), 만든 영역의 이름 수정은 DA 403 · 담당 모델러 200', async ({ browser }) => {
     test.setTimeout(120_000);
     const p = await openAs(browser, BASE, 'tda');
     await p.goto('/system?sys=ERP');
@@ -678,14 +664,15 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
     await m.context().close();
   });
 
-  test('[R-19] DA가 설정을 열면 검수 기준 · 권한표 탭만 보인다(rules.edit)', async ({ browser }) => {
+  // D-074(F-698 ⑤): R-19(DA 설정 진입 = 검수 기준 탭)는 P3 화면(P3:도메인 그룹 · 검수 기준)으로 재배정 — 그 작업 때 fixme를 푼다.
+  test.fixme('[R-19] P3: DA가 설정을 열면 검수 기준 · 권한표 탭만 보인다(rules.edit)', async ({ browser }) => {
     const p = await openAs(browser, BASE, 'tda');
     await p.goto('/settings');
     await expect(p.getByRole('tablist', { name: '설정' }).getByRole('tab')).toHaveText([/검수 기준/, /권한표/]);
     await p.context().close();
   });
 
-  test('[R-18] 첫 화면은 내 담당 시스템 — 주소에 시스템 · 영역 없이 표준 맞추기 · DDL 가져오기 · 엑셀로 가져오기를 열면 세 곳 모두 담당 시스템으로 열린다(tmod → 통합ERP, tda2 → 요구사항관리)', async ({ browser }) => {
+  test('[R-18] 첫 화면은 내 담당 시스템 — 주소에 시스템 · 영역 없이 표준 맞추기 · DDL 가져오기 · 엑셀로 가져오기를 열면 세 곳 모두 담당 시스템 · 편집할 수 있는 첫 영역으로 열린다(tmod → 통합ERP, tda2 → 요구사항관리)', async ({ browser }) => {
     test.setTimeout(120_000);
     // resolution-rbac-r2 R-18 · 29-rbac-r2 60: 세 진입점의 기본 영역 = 담당 시스템의 영역(경로 표시 = 그 시스템 이름)
     //   표준 맞추기 #crumb-sys(standardize.html) · DDL 가져오기 경로 첫 링크(import.html 29 · 73) · 엑셀로 가져오기 #xi-crumb(import-excel.html 45 · 124)
@@ -694,23 +681,29 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
       const p = await openAs(browser, BASE, who);
       const lr = await p.request.get(`/api/v1/systems/${code}/areas`);
       expect(lr.status(), await lr.text()).toBe(200);
-      const mine = ((await lr.json()) as { items: Array<{ id: string }> }).items.map((x) => x.id);
+      const all = ((await lr.json()) as { items: Array<{ id: string; off?: boolean; version?: { state: string } }> }).items;
+      const mine = all.map((x) => x.id);
       expect(mine.length, `${sys} 영역 수`).toBeGreaterThan(0);
       if (who === 'tda2') expect(mine).toEqual([rqArea]);
+      // 29-rbac-r2 60 ‘담당 시스템 · 편집할 수 있는 첫 영역’(F-698 ④): 편집할 수 있는 영역 = 사용 중(off 아님) · 작업 버전(state edit).
+      //   모델러(model.edit)는 목록 순서로 편집할 수 있는 첫 영역, DA(model.edit 없음 — tda2)는 볼 수 있는 첫 영역(요구사항관리의 영역은 하나)
+      const editable = all.filter((x) => !x.off && x.version?.state === 'edit').map((x) => x.id);
+      if (who === 'tmod') expect(editable.length, `${sys} 편집할 수 있는 영역 수`).toBeGreaterThan(0);
+      const want = who === 'tmod' ? editable[0]! : mine[0]!;
       await p.goto('/standardize');
       await expect(p.locator('#crumb-sys'), `${who} 표준 맞추기`).toHaveText(sys);
       await expect(p, `${who} 표준 맞추기 기본 영역`).toHaveURL(/[?&]area=[^&]+/);
-      expect(mine, `${who} 표준 맞추기 기본 영역 = ${sys}의 영역`).toContain(new URL(p.url()).searchParams.get('area'));
+      expect(new URL(p.url()).searchParams.get('area'), `${who} 표준 맞추기 기본 영역 = ${sys}의 편집할 수 있는 첫 영역`).toBe(want);
       await p.goto('/import-excel');
       await expect(p.locator('#xi-crumb'), `${who} 엑셀로 가져오기`).toHaveText(sys);
       const xi = await p.locator('#xi-area option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
       expect(xi.slice().sort(), `${who} 엑셀로 가져오기 영역 목록 = ${sys}의 영역`).toEqual(mine.slice().sort());
-      expect(mine, `${who} 엑셀로 가져오기 기본 영역`).toContain(await p.locator('#xi-area').inputValue());
+      await expect(p.locator('#xi-area'), `${who} 엑셀로 가져오기 기본 영역 = 편집할 수 있는 첫 영역`).toHaveValue(want);
       await p.goto('/import');
       await expect(p.locator('nav.crumbs a'), `${who} DDL 가져오기`).toHaveText(sys);
       const ds = await p.locator('#dst-area option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
       expect(ds.slice().sort(), `${who} DDL 가져오기 영역 목록 = ${sys}의 영역`).toEqual(mine.slice().sort());
-      expect(mine, `${who} DDL 가져오기 기본 영역`).toContain(await p.locator('#dst-area').inputValue());
+      await expect(p.locator('#dst-area'), `${who} DDL 가져오기 기본 영역 = 편집할 수 있는 첫 영역`).toHaveValue(want);
       await p.context().close();
     }
   });

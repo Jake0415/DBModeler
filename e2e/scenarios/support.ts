@@ -81,6 +81,19 @@ export async function shot(page: Page, name: string): Promise<void> {
 export interface NewWord { name: string; abbr: string; eng?: string }
 
 /** 사전 바구니에 새 단어를 담는다(신청 화면 단어 칸 → 바구니에 담기) */
+/**
+ * 바구니에 항목이 있는 채 패널을 열면 새 항목 폼 · 종류 칩이 [새 항목 쓰기] 뒤로 접힌다(목업 dictionary.html 116 #bk-newform · basketFirst) — 접혀 있으면 편다.
+ * 패널이 그려지기 전이면 잠깐 기다린다(폼 칩이나 [새 항목 쓰기] 중 하나가 보일 때까지).
+ */
+export async function openNewForm(page: Page): Promise<void> {
+  const panel = page.getByRole('complementary', { name: '바구니 · 신청하기' });
+  const nf = page.locator('#bk-newform');
+  const chip = panel.locator('.chip[data-rq]').first();
+  await expect.poll(async () => (await nf.isVisible()) || (await chip.isVisible()), { message: '바구니 패널 — 새 항목 폼 또는 [새 항목 쓰기]' }).toBe(true);
+  if (await nf.isVisible()) await nf.click();
+  await expect(chip).toBeVisible();
+}
+
 export async function basketWords(page: Page, words: readonly NewWord[]): Promise<void> {
   if (!/\/dictionary/.test(page.url())) await page.goto('/dictionary');
   const panel = page.getByRole('complementary', { name: '바구니 · 신청하기' });
@@ -89,6 +102,7 @@ export async function basketWords(page: Page, words: readonly NewWord[]): Promis
   const rows = page.locator('#q-body tr[data-key]');
   for (const w of words) {
     const before = await rows.count();
+    await openNewForm(page);
     if (await panel.locator('.rq-form[data-rq="word"]').isHidden()) await panel.locator('[data-rq="word"].chip').click();
     await page.locator('#wd-name').fill(w.name);
     await page.locator('#wd-abbr').fill(w.abbr);
@@ -101,17 +115,30 @@ export async function basketWords(page: Page, words: readonly NewWord[]): Promis
 /** 바구니의 항목을 사유와 함께 신청한다 → POST 201 · 결재함(?new=1&doc=)으로. 문서 번호를 돌려준다 */
 export async function submitBasket(page: Page, why: string): Promise<string> {
   await page.locator('#rq-why').fill(why);
-  if (await page.locator('#dup-why').isVisible()) await page.locator('#dup-why').fill('시험용 새 단어');
-  const created = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/approvals' && r.request().method() === 'POST');
+  // 문서 번호는 신청 POST 응답에서만 받는다 — 화면이 결재함으로 넘어가는 중에 버튼 글을 읽지 않는다(F-725 ①)
+  let res: Response | null = null;
+  const created = page
+    .waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/approvals' && r.request().method() === 'POST', { timeout: 60_000 })
+    .then((r) => (res = r));
+  void created.catch(() => undefined);
   const go = page.locator('#rq-go');
-  await expect(go).toBeEnabled({ timeout: 15_000 });
-  await go.click();
-  // 경고가 있으면 버튼이 ‘경고 확인 후 신청하기’로 바뀐다 — 한 번 더(목업 rq-go)
-  await page.waitForTimeout(500);
-  if ((await go.isVisible()) && (await go.textContent())?.includes('경고 확인')) await go.click();
-  const res = await created;
-  expect(res.status(), `신청 POST — ${await res.text()}`).toBe(201);
-  const id = ((await res.json()) as { id: string }).id;
+  const dup = page.locator('#dup-why');
+  const emptyDup = async () => (await dup.isVisible().catch(() => false)) && !(await dup.inputValue().catch(() => 'x'));
+  // 경고가 있으면 첫 누름은 신청을 보내지 않고 버튼이 ‘경고 확인 후 신청하기’로 바뀐다(목업 rq-go) · 중복 의심이면 사유 칸이 뜬다 — 그때만 다시 누른다
+  const warned = async () => /경고 확인/.test((await go.textContent({ timeout: 1_000 }).catch(() => '')) ?? '');
+  for (let i = 0; i < 3 && !res; i++) {
+    if (await emptyDup()) await dup.fill('시험용 새 단어');
+    await expect(go).toBeEnabled({ timeout: 15_000 });
+    const before = await warned();
+    await go.click();
+    // 응답이 오거나 · 다시 눌러야 하는 상태(새로 뜬 경고 · 빈 중복 사유 칸)가 될 때까지 — 응답이 먼저면 다시 누르지 않는다
+    await expect
+      .poll(async () => !!res || (await emptyDup()) || (!before && (await warned())), { timeout: 30_000, message: '신청 응답 또는 경고 확인 상태' })
+      .toBe(true);
+  }
+  const r = (res ?? (await created)) as Response;
+  expect(r.status(), `신청 POST — ${await r.text()}`).toBe(201);
+  const id = ((await r.json()) as { id: string }).id;
   await expect(page).toHaveURL(/\/approvals\?/);
   return id;
 }

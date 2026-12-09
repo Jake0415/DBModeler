@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
-import { auditRows, basketWords, getDoc, openDoc, savePolicy, testPassword, type NewWord } from '../scenarios/support';
+import { auditRows, basketWords, getDoc, openDoc, openNewForm, savePolicy, testPassword, type NewWord } from '../scenarios/support';
 
 test.use({ trace: 'off', screenshot: 'only-on-failure', video: 'off', actionTimeout: 15_000 });
 test.setTimeout(180_000);
@@ -57,6 +57,7 @@ async function request(page: Page, words: Array<NewWord & { fmt?: boolean }>, wh
   for (const w of words) {
     const panel = page.getByRole('complementary', { name: '바구니 · 신청하기' });
     if (!(await panel.isVisible())) await page.locator('#b-req').click();
+    await openNewForm(page);
     if (await panel.locator('.rq-form[data-rq="word"]').isHidden()) await panel.locator('[data-rq="word"].chip').click();
     await page.locator('#wd-fmt').selectOption(w.fmt ? 'Y' : 'N');
     await basketWords(page, [w]);
@@ -184,7 +185,11 @@ async function basketChange(p: Page, w: NewWord, newAbbr: string): Promise<void>
   await p.getByRole('row', { name: new RegExp(w.name) }).first().click();
   await p.locator('#chg-req').click();
   await p.locator('.chgrow[data-l="영문약어명"]').locator('input').fill(newAbbr);
+  // 바구니 건수(목업 dictionary.html 57 #bk-n)가 늘 때까지 — 반영 전에 다른 화면으로 넘어가면 신청에 변경이 빠진다(F-725 ②)
+  const bk = p.locator('#bk-n');
+  const n0 = (await bk.isVisible()) ? Number((await bk.textContent())?.replace(/\D/g, '') || 0) : 0;
   await p.locator('#cf-ok').click();
+  await expect(bk).toHaveText(String(n0 + 1));
 }
 /** 사전 항목의 ‘진행 중’(결재 중 신청) 문서 번호 — 없으면 null */
 async function pendingOf(p: Page, id: string): Promise<string | null> {
@@ -198,6 +203,7 @@ async function pendingOf(p: Page, id: string): Promise<string | null> {
 async function basketTerm(p: Page, name: string, abbr: string, dom: string): Promise<void> {
   const panel = p.getByRole('complementary', { name: '바구니 · 신청하기' });
   if (!(await panel.isVisible())) await p.locator('#b-req').click();
+  await openNewForm(p);
   const chip = panel.locator('[data-rq="term"].chip');
   if ((await chip.getAttribute('aria-pressed')) !== 'true') await chip.click();
   await p.locator('#tm-name').fill(name);

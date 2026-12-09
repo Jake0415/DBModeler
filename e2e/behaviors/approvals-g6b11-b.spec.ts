@@ -15,7 +15,7 @@ import { addAttr, addEntity, attrsOf, deleteEntity, type YMap } from '../../pack
 import { acquireDbLock } from '../fixtures/db-lock';
 import { databaseUrl, dbName, resetDbUnder } from '../fixtures/scenario-db';
 import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
-import { basketWords, collabEnvProblem, getDoc, openDoc, startFixedCollab, testPassword } from '../scenarios/support';
+import { basketWords, collabEnvProblem, getDoc, openDoc, openNewForm, startFixedCollab, testPassword } from '../scenarios/support';
 
 test.use({ trace: 'off', screenshot: 'only-on-failure', video: 'off', actionTimeout: 15_000 });
 test.setTimeout(300_000);
@@ -154,6 +154,7 @@ async function requestTerm(p: Page, name: string, abbr: string, dom: string, why
   const panel = p.getByRole('complementary', { name: '바구니 · 신청하기' });
   if (!(await panel.isVisible())) await p.locator('#b-req').click();
   await expect(panel).toBeVisible();
+  await openNewForm(p);
   const chip = panel.locator('[data-rq="term"].chip');
   if ((await chip.getAttribute('aria-pressed')) !== 'true') await chip.click();
   await expect(chip).toHaveAttribute('aria-pressed', 'true');

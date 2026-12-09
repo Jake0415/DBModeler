@@ -1,6 +1,6 @@
 {
  "note": "자동 생성 — node scripts/trace-extract.mjs. 직접 고치지 말고 출처 문서 · assign.json · behaviors/*.json 을 고친다.",
- "inputsHash": "da486c3015bfcc497b7de77629ab630a6611b9a8f55627baf8c21199a2e0bfc6",
+ "inputsHash": "8d3a58591a51fe0356a47e1a1f2145398f885354ff7e2389bd61eeb0943205a3",
  "rows": [
   {
    "id": "DG-R01",
@@ -1319,9 +1319,9 @@
    "kind": "META",
    "title": "복합어 중복 경고",
    "source": "docs/spec/da-feature-spec/30-metadata-design.md",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-204"
+    "P3:용어 자동분석 · 공통표준 새 판"
    ],
    "verify": "test"
   },
@@ -2091,9 +2091,9 @@
    "title": "DA도 업무 영역 만들기(area.create, 담당 시스템). DA는 설정 › 검수 기준을 고칠 수 있다(rules.edit 새 권한, DA · Admin). DA가 설정을 열면 검수 기준 · 권한표 탭만 보인다.",
    "severity": "중간",
    "source": "docs/ux/review/resolution-rbac-r2.md",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-404"
+    "P3:도메인 그룹 · 검수 기준"
    ],
    "verify": "test"
   },
@@ -2103,9 +2103,9 @@
    "title": "업무 영역 관리 권한 명시: area.manage(이름 · 설명 · 담당 · 옮기기 · 복제 · 사용 중지 · 삭제). 이름 · 설명 · 담당은 담당 모델러 · Admin, 옮기기 · 복제 · 중지 · 삭제는 Admin. areaActWhy를 이 권한으로 바꾼다.",
    "severity": "중간",
    "source": "docs/ux/review/resolution-rbac-r2.md",
-   "phase": "P2",
+   "phase": "P6",
    "tasks": [
-    "T-P2-404"
+    "P6:운영 준비"
    ],
    "verify": "test"
   },
