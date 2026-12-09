@@ -2,8 +2,8 @@
 // 사전 탭 거르기 · 새 용어 분해 · 도메인 데이터 타입 → 논리 약어 · 직접 인덱스 이름 · 참조 새 확정본 · 화면 값(docView) 선택 칸.
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { addAttr, addEntity, addRelation, fromSnapshot, liveItems, setAttrStd, setEntityKeys, setEntityStd, transactAtomic, type LiveItems } from '@neodb/model-doc';
-import { gridPass, gridRows, replacePlan, bulkPlan, applySig, stdOf, freshJudge, trackStd, waitSig, NA_WHY, type JudgeData } from '../src/pages/model/grid/gridModel';
+import { addAttr, addEntity, addRelation, attrsOf, fromSnapshot, liveItems, setAttrStd, setEntityKeys, setEntityStd, transactAtomic, type LiveItems } from '@neodb/model-doc';
+import { gridPass, gridRows, replacePlan, bulkPlan, applySig, stdOf, freshJudge, trackStd, waitSig, docSigs, sigWait, pollNext, polling, JUDGE_POLL_MS, JUDGE_POLL_MAX, NA_WHY, type JudgeData } from '../src/pages/model/grid/gridModel';
 import { CLS_WORD, badCount, entityCls } from '../src/pages/model/panel/entityCls';
 import { DOM_LOCK_FK, DOM_LOCK_STD, domLock, pkFollow, pkReach, stdSentence } from '../src/pages/model/panel/AttrTab';
 import { nextIxName } from '../src/pages/model/panel/ConstraintTab';
@@ -262,6 +262,149 @@ describe('속성 표 · 상세(BH-model-262 · 263 · 276 · 167)', () => {
     const e = liveItems(model()).entities[0]!;
     expect(nextIxName(e)).toBe('CUST_IX90');
     expect(nextIxName({ ...e, ix: [{ n: 'CUST_IX90', c: ['a-1'] }] })).toBe('CUST_IX91');
+  });
+});
+
+describe('표 보기 판정 신선도 — 판정 입력 지문 sig(T-P2-G6F26 · D-086 · F-768 · F-769)', () => {
+  /** 서버 판정(sig 있는 응답) — 판정한 문서의 지문을 함께 */
+  const JS = (pairs: Array<[string, string]>, judged: LiveItems, src: number | null, no: number): JudgeData => ({ byId: new Map(pairs), src, no, sigs: docSigs(judged) });
+  const a2 = (it: LiveItems) => it.entities[0]!.attrs[1]!;
+  const a3 = (it: LiveItems) => it.entities[0]!.attrs[2]!;
+  const naIds = (it: LiveItems, fj: ReadonlyMap<string, string>) => gridRows(it, { filter: 'na', find: '', layout: 'L', judge: fj }).map((r) => r.a.id);
+  const rename = (d: Y.Doc, id: string, name: string) => transactAtomic(d, (w) => { (attrsOf(w, 'e-c')!.get(id) as Y.Map<unknown>).set('name', name); });
+
+  it('[BH-model-372][TPG6F08-R3-01] ① 원격 변경 뒤 옛 투영(sig 다름)은 로컬 표시 · 새 투영(sig 같음)이 오면 서버 값 — 조회 번호 · 도착 순서와 상관없이', () => {
+    const d = model();
+    const before = liveItems(d);
+    const jd0 = JS([['a-2', 'comb']], before, 10, 1);
+    const m0 = trackStd(null, before, inp(10, false, jd0, 1, 0));
+    // 다른 편집자(또는 같은 사용자의 다른 탭)가 a-2를 비대상으로 — 이 탭의 편집 수는 그대로
+    transactAtomic(d, (w) => setAttrStd(w, 'e-c', 'a-2', { s: 'na', naReason: '메모' }));
+    const now = liveItems(d);
+    const m1 = trackStd(m0, now, inp(10, false, jd0, 2, 0));
+    // 변경을 본 뒤 시작한 조회(3)가 아직 옛 투영(기준 10 · 옛 지문)을 돌려줌 — 옛 규칙은 받아들였다(R3-01)
+    const stale = JS([['a-2', 'comb']], before, 10, 3);
+    const m2 = trackStd(m1, now, inp(10, false, stale, 3, 0));
+    const fj = freshJudge(stale, m2, docSigs(now));
+    expect(stdOf(a2(now), fj)).toBe('na');
+    expect(naIds(now, fj)).toEqual(['a-2', 'a-3']);
+    expect(sigWait(stale, docSigs(now))).not.toBe('');
+    // 새 투영 — 지문이 지금 문서와 같으면 서버 값(다른 값이어도)
+    const fresh = JS([['a-2', 'ex']], now, 11, 4);
+    const m3 = trackStd(m2, now, inp(10, false, fresh, 4, 0));
+    expect(stdOf(a2(now), freshJudge(fresh, m3, docSigs(now)))).toBe('ex');
+    expect(sigWait(fresh, docSigs(now))).toBe('');
+  });
+
+  it('[BH-model-120][BH-model-372][TPG6F08-R3-02] ② s만 되돌리고 논리명은 바뀐 행 — 표준 표시가 같아도 옛 판정을 다시 쓰지 않는다', () => {
+    const d = model();
+    const before = liveItems(d);
+    const jd0 = JS([['a-2', 'na']], before, 10, 1); // 문서 unreg · 서버가 na로 판정하던 행
+    const m0 = trackStd(null, before, inp(10, false, jd0, 1, 0));
+    rename(d, 'a-2', '고객메모');
+    transactAtomic(d, (w) => setAttrStd(w, 'e-c', 'a-2', { s: 'comb' }));
+    const mid = liveItems(d);
+    const m1 = trackStd(m0, mid, inp(11, false, jd0, 1, 1));
+    // 일괄 편집으로 s만 unreg로 되돌림 — 논리명은 바뀐 채
+    transactAtomic(d, (w) => setAttrStd(w, 'e-c', 'a-2', { s: 'unreg' }));
+    const now = liveItems(d);
+    const m2 = trackStd(m1, now, inp(12, false, jd0, 1, 2));
+    const fj = freshJudge(jd0, m2, docSigs(now));
+    expect(stdOf(a2(now), fj)).toBe('unreg');
+    expect(naIds(now, fj)).toEqual(['a-3']);
+  });
+
+  it('[BH-model-120][BH-model-372][TPG6F08-R3-02] ③ 중간 판정을 받아들인 뒤 실행 취소 — 지금 문서와 지문이 같은 판정이 오면 그 값, 그 전에는 중간 판정을 쓰지 않는다', () => {
+    const d = model();
+    const before = liveItems(d);
+    const jd0 = JS([['a-2', 'na']], before, 10, 1);
+    const m0 = trackStd(null, before, inp(10, false, jd0, 1, 0));
+    transactAtomic(d, (w) => setAttrStd(w, 'e-c', 'a-2', { s: 'comb' }));
+    const mid = liveItems(d);
+    // 중간 판정(편집 반영) 받아들임
+    const jdMid = JS([['a-2', 'comb']], mid, 11, 2);
+    const m1 = trackStd(m0, mid, inp(11, false, jdMid, 2, 1));
+    expect(stdOf(a2(mid), freshJudge(jdMid, m1, docSigs(mid)))).toBe('comb');
+    // 실행 취소 — 문서는 처음과 같다. 중간 판정(지문 다름)은 쓰지 않고 문서 표시
+    transactAtomic(d, (w) => setAttrStd(w, 'e-c', 'a-2', { s: 'unreg' }));
+    const back = liveItems(d);
+    const m2 = trackStd(m1, back, inp(12, false, jdMid, 2, 2));
+    expect(stdOf(a2(back), freshJudge(jdMid, m2, docSigs(back)))).toBe('unreg');
+    // 지문이 같은 판정 — 기준 순번이 ACK보다 낮아도(같은 입력의 판정) 그 값 · [비대상] 거르기 포함
+    const jdBack = JS([['a-2', 'na']], back, 11, 3);
+    const m3 = trackStd(m2, back, inp(12, false, jdBack, 3, 2));
+    const fj = freshJudge(jdBack, m3, docSigs(back));
+    expect(stdOf(a2(back), fj)).toBe('na');
+    expect(naIds(back, fj)).toEqual(['a-2', 'a-3']);
+  });
+
+  it('[BH-model-372][BH-model-382] ④ 판정 먼저 · ACK 나중 / ACK 먼저 · 판정 나중 — 지문이 같으면 ACK와 상관없이 서버 값', () => {
+    for (const ackFirst of [false, true]) {
+      const d = model();
+      const before = liveItems(d);
+      const jd0 = JS([['a-3', 'na']], before, 10, 1);
+      const m0 = trackStd(null, before, inp(10, false, jd0, 1, 0));
+      transactAtomic(d, (w) => setAttrStd(w, 'e-c', 'a-3', { s: 'unreg', naReason: '' }));
+      const now = liveItems(d);
+      const save = ackFirst ? inp(11, false, jd0, 1, 1) : inp(10, true, jd0, 1, 1);
+      const m1 = trackStd(m0, now, save);
+      expect(stdOf(a3(now), freshJudge(jd0, m1, docSigs(now)))).toBe('unreg');
+      const jd1 = JS([['a-3', 'ok']], now, 11, 2);
+      const m2 = trackStd(m1, now, { ...save, jd: jd1, fetchNo: 2 });
+      expect(stdOf(a3(now), freshJudge(jd1, m2, docSigs(now)))).toBe('ok');
+    }
+  });
+
+  it('[BH-model-382][TPG6F08-R1-07] ⑤ REG_DT 비대상 → ‘대상’ → 서버가 자동 비대상 규칙으로 다시 na(같은 상태값) — 서버 값 · [비대상] 거르기', () => {
+    const d = model();
+    rename(d, 'a-3', 'REG_DT');
+    const before = liveItems(d);
+    const jd0 = JS([['a-3', 'na']], before, 10, 1);
+    const m0 = trackStd(null, before, inp(10, false, jd0, 1, 0));
+    transactAtomic(d, (w) => setAttrStd(w, 'e-c', 'a-3', { s: 'unreg', naReason: '' }));
+    const now = liveItems(d);
+    const m1 = trackStd(m0, now, inp(11, false, jd0, 1, 1));
+    const old = freshJudge(jd0, m1, docSigs(now));
+    expect(stdOf(a3(now), old)).toBe('unreg');
+    expect(naIds(now, old)).toEqual([]);
+    const jd1 = JS([['a-3', 'na']], now, 11, 2);
+    const m2 = trackStd(m1, now, inp(11, false, jd1, 2, 1));
+    const fj = freshJudge(jd1, m2, docSigs(now));
+    expect(stdOf(a3(now), fj)).toBe('na');
+    expect(naIds(now, fj)).toEqual(['a-3']);
+  });
+
+  it('[F-769][TPG6F08-R3-03] ⑥ 재조회 상한 — 지문이 다른 행이 있으면 3초마다 최대 5번, 그 뒤 멈추고 다음 편집(기다림 열쇠 바뀜) · 포커스 때 다시', () => {
+    expect([JUDGE_POLL_MS, JUDGE_POLL_MAX]).toEqual([3000, 5]);
+    let p = pollNext(null, 'a-2:x', 'fetched');
+    expect(p).toEqual({ key: 'a-2:x', tries: 0 });
+    expect(polling(p)).toBe(true);
+    for (let i = 0; i < 5; i++) p = pollNext(p, 'a-2:x', 'fetched');
+    expect(p.tries).toBe(5);
+    expect(polling(p)).toBe(false);
+    expect(polling(pollNext(p, 'a-2:y', 'fetched'))).toBe(true); // 다음 편집
+    expect(polling(pollNext(p, 'a-2:x', 'focus'))).toBe(true); // 포커스
+    expect(polling(pollNext(p, '', 'focus'))).toBe(false); // 기다리는 행 없음
+    // sig 없는 옛 응답도 같은 상한 — 기다림 열쇠 = 지문 기다림 + 옛 규칙 기다림
+    const d = model();
+    const jd0 = J([['a-2', 'comb']], null, 1);
+    const m0 = trackStd(null, liveItems(d), inp(10, false, jd0, 1, 0));
+    transactAtomic(d, (w) => setAttrStd(w, 'e-c', 'a-2', { s: 'na', naReason: '메모' }));
+    const m1 = trackStd(m0, liveItems(d), inp(11, false, jd0, 1, 1));
+    expect(waitSig(m1)).not.toBe('');
+    expect(sigWait(jd0, docSigs(liveItems(d)))).toBe('');
+  });
+
+  it('[BH-model-372] sig 없는 행은 수정 3 규칙 · sig 있는 행은 지문 규칙 — 한 응답에 섞여도 행마다', () => {
+    const d = model();
+    const before = liveItems(d);
+    const mixed: JudgeData = { byId: new Map([['a-2', 'comb'], ['a-4', 'ok']]), src: 10, no: 1, sigs: new Map([['a-2', docSigs(before).get('a-2')!]]) };
+    const m0 = trackStd(null, before, inp(10, false, mixed, 1, 0));
+    const fj = freshJudge(mixed, m0, docSigs(before));
+    expect([fj.get('a-2'), fj.get('a-4')]).toEqual(['comb', 'ok']);
+    // 지문 모드에서 목록에 없는 문서 속성(막 추가 — 아직 투영 전)은 기다림
+    expect(sigWait(mixed, docSigs(before))).toContain('a-1');
+    expect(sigWait(mixed, docSigs(before))).not.toContain('a-2:');
   });
 });
 

@@ -3,6 +3,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { liveItems, type Snapshot } from '@neodb/model-doc';
+import { docSigs } from '../src/pages/model/grid/gridModel';
 import type { DictSearchItem } from '@neodb/api-client';
 import { renderApp } from './render';
 import { area, fakeCatalog, sys } from './catalogServer';
@@ -52,7 +53,7 @@ const viewSnap = (): Snapshot =>
   });
 
 /** std = 서버 표준 판정(std-align) 속성 행 — 없으면 가짜 catalog 기본 응답 */
-type GridOpen = { port?: MemoryPortOptions; std?: Array<{ itemId: string; entityId: string; s: string }>; stdCalls?: { n: number } };
+type GridOpen = { port?: MemoryPortOptions; std?: Array<{ itemId: string; entityId: string; s: string; sig?: () => string }>; stdCalls?: { n: number } };
 async function open(path: string, who = 'tmod', o: GridOpen = {}) {
   const mp = useMemoryPort({ seed: viewSnap(), ...o.port });
   restores.push(mp.restore);
@@ -72,7 +73,7 @@ async function open(path: string, who = 'tmod', o: GridOpen = {}) {
       return { status: 200, body: { items, mode: 'contains', nextCursor: null, total: items.length, totalCapped: false } };
     }
     if (o.std && /^\/api\/v1\/areas\/[^/]+\/versions\/\d+\/std-align$/.test(u.pathname) && (o.stdCalls ? (o.stdCalls.n += 1) : 1))
-      return { status: 200, body: { head: { state: 'fresh', basis: null, stale: false }, items: o.std.map((x) => ({ ...x, kind: 'attr', st: x.s, code: 'X', cand: null, gone: false, xt: null })), nextCursor: null } };
+      return { status: 200, body: { head: { state: 'fresh', basis: null, stale: false }, items: o.std.map(({ sig, ...x }) => ({ ...x, kind: 'attr', st: x.s, code: 'X', cand: null, gone: false, xt: null, ...(sig ? { sig: sig() } : {}) })), nextCursor: null } };
     const seg = u.pathname.split('/');
     if (seg.length === 6 && seg[3] === 'dictionary') {
       const id = decodeURIComponent(seg[5]!);
@@ -286,6 +287,20 @@ describe('바꾸기 · 일괄 편집', () => {
     await waitFor(() => expect(calls.n).toBeGreaterThan(n1));
     expect(dot()).toBe('미등록 단어');
   });
+  it('[BH-model-372][TPG6F08-R3-01] 목록 행 sig — 지금 문서 지문과 다르면 문서 표시로 기다리며 다시 조회, 같아지면 서버 판정(T-P2-G6F26)', async () => {
+    const calls = { n: 0 };
+    let sig = 'STALE';
+    const { control } = await openC('/model?area=a1', 'tmod', { std: [{ itemId: 'a-cnm', entityId: 'e-cust', s: 'ex', sig: () => sig }], stdCalls: calls });
+    fireEvent.click($('#b-grid')!);
+    const dot = () => $('#grid tr[data-a="a-cnm"] .dot-i')?.getAttribute('title');
+    await waitFor(() => expect(calls.n).toBeGreaterThan(1));
+    expect(dot()).not.toBe('예외');
+    // 투영이 따라옴 — 지금 문서와 같은 지문
+    sig = docSigs(itemsOf(control)).get('a-cnm')!;
+    await waitFor(() => expect(dot()).toBe('예외'), { timeout: 6000 });
+    fireEvent.click($('[data-gf="bad"]')!);
+    expect($$('#grid tbody tr').map((r) => r.getAttribute('data-a'))).not.toContain('a-cnm');
+  }, 15_000);
   it('[BH-model-378][BH-model-383] 도메인 일괄 = 도메인 · 타입 · 길이 한 번에', async () => {
     const { control } = await openC('/model?area=a1');
     fireEvent.click($('#b-grid')!);

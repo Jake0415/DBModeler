@@ -4,7 +4,8 @@
  * - 보안 칸은 아직 AttrSnap에 없다 — [보안] 칩은 누를 수 있고(목업) 맞는 행이 없다.
  * - 선택은 속성 id를 따라간다(행이 옮겨져도 다른 속성으로 바뀌지 않음 — BH-model-378).
  */
-import type { AttrSnap, EntitySnap, LiveItems } from '@neodb/model-doc';
+import { toDdlExtra, type AttrSnap, type EntitySnap, type LiveItems } from '@neodb/model-doc';
+import { judgeInputSigs, type ModelCheckModel } from '@neodb/rules';
 import type { Layout } from '../canvas/toFlow';
 import type { AttrPatch } from '../edits';
 
@@ -19,12 +20,52 @@ export interface SaveSeq {
   seq: number;
   waiting: boolean;
 }
-/** 받은 서버 판정 하나 — src = 판정 기준 순번(head.basis.srcSeq, 없으면 null) · no = 그 조회를 시작한 번호(표 안에서 1부터 늘어남) */
+/**
+ * 받은 서버 판정 하나 — src = 판정 기준 순번(head.basis.srcSeq, 없으면 null) · no = 그 조회를 시작한 번호(표 안에서 1부터 늘어남) ·
+ * sigs = 행의 판정 입력 지문(std-align 목록 행 sig — T-P2-G6F26, 칸이 없는 행은 빠짐)
+ */
 export interface JudgeData {
   byId: StdOf;
   src: number | null;
   no: number;
+  sigs?: ReadonlyMap<string, string>;
 }
+/**
+ * 지금 문서 행의 판정 입력 지문(속성 id → sig) — 서버 투영과 같은 함수(@neodb/rules judgeInputSigs) · 같은 변환(model-doc toDdlExtra — worker modelOfSnapshot).
+ * 같은 속성 id가 여러 엔터티에 있으면 마지막(투영 attr_idx 열쇠와 같다). 참조 엔터티 속성은 판정 행이 없어 빠진다.
+ */
+export function docSigs(items: LiveItems): Map<string, string> {
+  const m = { entities: items.entities, relations: items.relations, extra: toDdlExtra(items) } as unknown as ModelCheckModel;
+  return new Map(Object.entries(judgeInputSigs(m).attrs));
+}
+/** 행 판정 지문이 지금 문서와 같은가(T-P2-G6F26) — sig 없는 행은 undefined(수정 3 규칙으로) */
+const sigFresh = (jd: JudgeData, id: string, now: ReadonlyMap<string, string>): boolean | undefined => {
+  const s = jd.sigs?.get(id);
+  return s === undefined ? undefined : s === now.get(id);
+};
+/**
+ * 지문을 기다리는 행의 열쇠(T-P2-G6F26) — sig 있는 행 중 지금 문서 지문과 다른 행 + (sig 있는 응답이면) 목록에 아직 없는 문서 속성.
+ * sig 없는 옛 응답이면 ''(수정 3 규칙의 waitSig가 맡는다). 바뀌면 재조회 상한을 다시 센다.
+ */
+export function sigWait(jd: JudgeData | null, now: ReadonlyMap<string, string>): string {
+  if (!jd?.sigs?.size) return '';
+  const out: string[] = [];
+  for (const [id, s] of now) if (jd.sigs.has(id) ? jd.sigs.get(id) !== s : !jd.byId.has(id)) out.push(`${id}:${s}`);
+  return out.sort().join('|');
+}
+/** 판정 재조회 — 3초 간격 · 같은 기다림 열쇠로 최대 5번(F-769 · TPG6F08-R3-03), 그 뒤 멈추고 다음 편집(열쇠 바뀜) · 창 포커스 때 다시 센다 */
+export const JUDGE_POLL_MS = 3000;
+export const JUDGE_POLL_MAX = 5;
+export interface Poll {
+  key: string;
+  tries: number;
+}
+/** 재조회 상태 다음 값 — fetched = 조회 한 번 끝남(같은 열쇠면 +1, 열쇠가 바뀌면 0부터) · focus = 0부터 */
+export function pollNext(prev: Poll | null, key: string, ev: 'fetched' | 'focus'): Poll {
+  if (!prev || prev.key !== key || ev === 'focus') return { key, tries: 0 };
+  return { key, tries: prev.tries + 1 };
+}
+export const polling = (p: Poll | null): boolean => !!p && p.key !== '' && p.tries < JUDGE_POLL_MAX;
 /**
  * 판정을 기다리는 행 하나(TPG6F08-R2-01 · R2-02).
  * - base = 마지막으로 받아들인 판정 때의 판정 입력 지문(fp)과 그 판정 값(val). 판정 입력이 다시 base.fp와 같아지면(실행 취소 · 다시 고침) base.val을 바로 쓴다.
@@ -91,15 +132,20 @@ export function trackStd(prev: StdMarks | null, items: LiveItems, inp: StdInput)
  * 화면에 쓸 서버 판정 — 기다리는 행은 서버 판정을 쓰지 않고(문서 표시), 판정 입력이 base와 같으면 base 판정 값.
  * 상태 열과 거르기가 같은 값을 보도록 둘 다 이 결과를 쓴다.
  */
-export function freshJudge(jd: JudgeData, st: StdMarks): Map<string, string> {
+export function freshJudge(jd: JudgeData, st: StdMarks, now: ReadonlyMap<string, string> = new Map()): Map<string, string> {
   const out = new Map<string, string>();
-  for (const [id, j] of jd.byId) if (!st.marks.has(id)) out.set(id, j);
-  for (const [id, m] of st.marks) if (m.base.val !== undefined && st.seen.get(id) === m.base.fp) out.set(id, m.base.val);
+  for (const [id, j] of jd.byId) {
+    // T-P2-G6F26: sig가 있는 행은 지문이 지금 문서와 같을 때만(순번 · ACK · 편집 출처를 보지 않는다), 아니면 문서 표시로 기다린다
+    const f = sigFresh(jd, id, now);
+    if (f === undefined ? !st.marks.has(id) : f) out.set(id, j);
+  }
+  // 수정 3 규칙(sig 없는 행만) — 판정 입력(s)이 base와 같아지면 base 판정
+  for (const [id, m] of st.marks) if (!jd.sigs?.has(id) && m.base.val !== undefined && st.seen.get(id) === m.base.fp) out.set(id, m.base.val);
   return out;
 }
-/** 판정을 기다리는 행의 서명 — 바뀌면 판정을 다시 조회한다(R2-03). 기다리는 행이 없으면 '' */
+/** 판정을 기다리는 행의 서명(수정 3 규칙 — sig 없는 행만) — 바뀌면 판정을 다시 조회한다(R2-03). 기다리는 행이 없으면 '' */
 export const waitSig = (st: StdMarks): string =>
-  [...st.marks].map(([id, m]) => `${id}:${st.seen.get(id) ?? ''}:${m.need === null ? '-' : typeof m.need === 'number' ? m.need : `a${m.need.after}`}`).sort().join('|');
+  [...st.marks].filter(([id]) => !st.jd?.sigs?.has(id)).map(([id, m]) => `${id}:${st.seen.get(id) ?? ''}:${m.need === null ? '-' : typeof m.need === 'number' ? m.need : `a${m.need.after}`}`).sort().join('|');
 /** 거르기 통과(목업 gpass 1542) */
 export function gridPass(a: AttrSnap, filter: GridFilter, judge?: StdOf): boolean {
   const s = stdOf(a, judge);
