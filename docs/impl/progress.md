@@ -328,7 +328,7 @@
 | T-P2-G6F20 | P2 G6 수정 — 계약 묶음 3(F-734 · F-737 · F-741 · F-742 · F-748 · std-align doc 설명) | P2 | 계약 | L3 | 완료(병합 75e4cd23 · push) | D-071 | claude-opus-5-5 · medium | 지시서 [T-P2-G6F20](specs/T-P2-G6F20.md) |
 | T-P2-G6F21 | P2 G6 수정 — BE 가져오기 계획 확정본 부모 찾기(F-752 · D-083) | P2 | BE | L2 | 완료(재리뷰 1 통과) — 병합 | D-083 | claude-opus-5-5 · medium | 지시서 [T-P2-G6F21](specs/T-P2-G6F21.md) |
 | T-P2-G6F22 | P2 G6 수정 — FE P-RULE 링크 덮음 · 확정본 없는 부모 이유 문구(F-753 · D-083) | P2 | FE | L2 | 완료(병합 af286f15 · push) | D-083 | claude-opus-5-5 · medium | 지시서 [T-P2-G6F22](specs/T-P2-G6F22.md) |
-| T-P2-G6F23 | P2 G6 수정 — BE 계약 묶음 3 채우기(F-737 · F-741 · F-742 · F-748) | P2 | BE | L3 | 병합됨 · 수정 1 중(G4 openapi.test 경로 목록 73 → 74) | D-071 | claude-opus-5-5 · medium | 지시서 [T-P2-G6F23](specs/T-P2-G6F23.md) |
+| T-P2-G6F23 | P2 G6 수정 — BE 계약 묶음 3 채우기(F-737 · F-741 · F-742 · F-748) | P2 | BE | L3 | 완료 — 병합(수정 1 G4 시험) | D-071 | claude-opus-5-5 · medium | 지시서 [T-P2-G6F23](specs/T-P2-G6F23.md) |
 | T-P2-G6F24 | P2 G6 수정 — BE 사전 검색 포함 일치(BH-model-071 · 163, F-757) | P2 | BE | L2 | 수정 2 중(재리뷰 1 높음 1 회귀 — 공백 낀 두 글자 조각) | D-071 | claude-opus-5-5 · medium | 지시서 [T-P2-G6F24](specs/T-P2-G6F24.md) |
 | T-P2-G6F25 | P2 G6 수정 — FE G6F23 값 연결(담당 모델러 후보 · 사본 전 값 · 가져오기 취소 078, F-737 · F-748) | P2 | FE | L2 | 진행 중 | T-P2-G6F23 | claude-opus-5-5 · medium | 지시서 [T-P2-G6F25](specs/T-P2-G6F25.md) |
 | T-P2-G6F26 | P2 G6 수정 — 표 보기 판정 신선도 다시 설계: 판정 입력 지문 sig(계약 + BE + FE, D-086, F-768 · F-769) | P2 | FE | L3 | 진행 중 | T-P2-G6F08 | claude-opus-5-5 · medium | 지시서 [T-P2-G6F26](specs/T-P2-G6F26.md) |
