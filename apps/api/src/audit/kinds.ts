@@ -57,6 +57,9 @@ export const ACT_KIND: Readonly<Record<string, AuditListKind>> = Object.freeze({
   '확정 신청 실패 — 고정 해제': 'model',
   '확정 신청 고정 이어받기': 'model',
   '모델 작업 버전 시작': 'model',
+  // T-P2-G6F12b 작성 상태(@neodb/domain WORK_AUDIT_ACTS — 목업 model.html 327 · 336 · 344 문구 그대로) — 모델 칩
+  '작업 완료 표시': 'model',
+  '작업 완료 풀기': 'model',
   // T-P2-406kb 작업본 되돌리기(@neodb/domain CHECKPOINT_AUDIT_ACTS — collab 묶음 트랜잭션이 api 문구로 쓴다)
   '작업본 되돌리기': 'model',
   '작업본 전체 되돌리기': 'model',

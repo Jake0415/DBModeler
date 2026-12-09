@@ -63,7 +63,8 @@
                         "by": "u-modeler-1",
                         "at": "2026-12-08T09:00:00Z"
                       },
-                      "docId": "AP-2026-0031"
+                      "docId": "AP-2026-0031",
+                      "work": null
                     },
                     {
                       "ver": 2,
@@ -86,7 +87,8 @@
                         "by": "u-modeler-1",
                         "at": "2026-12-08T09:00:00Z"
                       },
-                      "docId": "AP-2026-0012"
+                      "docId": "AP-2026-0012",
+                      "work": null
                     }
                   ]
                 }
@@ -1695,7 +1697,8 @@
           "rev",
           "freeze",
           "snapshot",
-          "docId"
+          "docId",
+          "work"
         ],
         "properties": {
           "ver": {
@@ -1743,6 +1746,17 @@
               "null"
             ],
             "description": "review의 결재 문서 · confirmed의 승인 문서. 볼 수 없는 문서면 null"
+          },
+          "work": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "작성 상태 기록 — 없으면 null(기록 없음)"
           }
         }
       },
@@ -2327,6 +2341,55 @@
           },
           "requestId": {
             "type": "string"
+          }
+        }
+      },
+      "WorkSt": {
+        "type": "string",
+        "enum": [
+          "todo",
+          "doing",
+          "done"
+        ],
+        "description": "@neodb/domain WORK_STS — 작업 전 · 작업 중 · 작업 완료(WORK_NAME). 기록(WorkState.st)에는 doing · done만 실린다 — 작업 전은 기록이 없을 때 화면이 추정하는 값(@neodb/rules workStateOf)"
+      },
+      "WorkState": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ver",
+          "st",
+          "rev",
+          "startAt"
+        ],
+        "description": "작성 상태 기록(@neodb/domain WorkState · model.model_versions work_* 칸 — 0017). 버전(판)마다 하나. 기록이 없으면 응답의 work 칸은 null이고 화면이 엔터티 수로 추정한다(있으면 작업 중 · 없으면 작업 전). 잠금(결재 중 · 확정)이 우선 — 그때는 이 값과 상관없이 ‘검토 중(단계) · 확정 v<n>’(@neodb/rules workLabel)",
+        "properties": {
+          "ver": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "이 기록의 버전(= 버전 행의 ver)"
+          },
+          "st": {
+            "$ref": "#/components/schemas/WorkSt"
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "바뀔 때마다 + 1(버전 행 rev와 따로) — 다음 요청의 expectRev"
+          },
+          "startAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "처음 기록한 때(작업 시작)"
+          },
+          "doneAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "작업 완료로 표시한 때 — st done일 때만"
+          },
+          "by": {
+            "type": "string",
+            "description": "작업 완료로 표시한 사용자 id — st done일 때만"
           }
         }
       }

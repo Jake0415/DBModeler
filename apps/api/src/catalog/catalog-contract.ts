@@ -214,7 +214,8 @@ export const CATALOG_SCHEMAS = {
       "ver",
       "state",
       "baseVer",
-      "rev"
+      "rev",
+      "work"
     ],
     "properties": {
       "ver": {
@@ -238,6 +239,17 @@ export const CATALOG_SCHEMAS = {
       "rev": {
         "type": "integer",
         "minimum": 1
+      },
+      "work": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/WorkState"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "작성 상태 기록 — 없으면 null(기록 없음)"
       }
     }
   },
@@ -251,7 +263,11 @@ export const CATALOG_SCHEMAS = {
       "owner",
       "off",
       "rev",
-      "version"
+      "version",
+      "tables",
+      "ownerName",
+      "reviewStep",
+      "submittedAt"
     ],
     "properties": {
       "id": {
@@ -282,6 +298,37 @@ export const CATALOG_SCHEMAS = {
       },
       "version": {
         "$ref": "#/components/schemas/ModelVersion"
+      },
+      "tables": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "호출자가 열람할 수 있는 모델 기준의 살아 있는 엔터티 수 — 참조(ref) · 지운 것 제외(목업 system.html 115 sizeOf → app.js 1686 areaView). 작업 버전 · 확정본은 그 버전, 결재 중은 제출 사본을 볼 수 있는 사용자(신청자 · 결재선 — @neodb/rules canUserSeeDoc)에게만 제출 사본 기준이고 그 밖의 사용자에게는 마지막 확정본 기준(확정본이 없으면 0) — 설계 §13.2: 목록 · 집계에도 같은 열람 필터. 0이면 빈 영역(기록 없음 + 0 = 작업 전)"
+      },
+      "ownerName": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "담당(owner) 이름 — 담당이 없거나 계정을 찾을 수 없으면 null(화면 ‘—’). 목업 areaOwnerName"
+      },
+      "reviewStep": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/WorkReviewStep"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "결재 중(version.state review)일 때 결재 문서의 지금 단계, 아니면 null"
+      },
+      "submittedAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time",
+        "description": "결재 중 · 확정 버전의 신청 시각(결재 문서 — 목업 L.doc.date · 자동 완료일 docDay), 작업 버전이면 null"
       }
     }
   },
