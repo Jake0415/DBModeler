@@ -156,7 +156,9 @@ export function alignChanges(rows: readonly StdJudgeRow[], model: ModelCheckMode
     if (!now) return { ...base, fields: {}, was: {}, skip: 'gone' as const };
     const was = Object.fromEntries(alignWatch(p.kind, p.action).map((k) => [k, now[k] ?? null])) as StdAlignValues;
     const row = findRow(rows, p.kind, p.itemId);
-    if (!row || !alignActions(row, model).includes(p.action)) return { ...base, fields: {}, was, skip: 'not_allowed' as const };
+    // 승인 완료(T-DONE) 행은 목록 처리가 없지만 띠 [반영]이 ‘용어 적용’으로 보낸다(목업 standardize.html 467 ~ 480 · D-082) — 그 조합만 허용
+    const doneApply = row?.code === 'T-DONE' && p.action === 'apply_term';
+    if (!row || (!doneApply && !alignActions(row, model).includes(p.action))) return { ...base, fields: {}, was, skip: 'not_allowed' as const };
     const after = afterOf(p, now, dict);
     if (typeof after === 'string') return { ...base, fields: {}, was, skip: after };
     const fields: Partial<Record<StdAlignField, StdAlignFieldChange>> = {};

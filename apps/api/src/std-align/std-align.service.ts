@@ -29,7 +29,7 @@ import { loadRulesCtx } from '../approvals/approvals.sql.js';
 import { docsOfSnapshots } from '../model-versions/model-versions.sql.js';
 import { snapshotDocAccess } from '../model-versions/visible-doc.js';
 import {
-  alignTerms, basisNow, checkWaitDocs, ctxOf, domainIdsByName, judgeInput, loadAlignDict, loadWorkModel, openDocKey, openTermDocs, systemDbms, versionRow, type VersionRow,
+  alignTerms, basisNow, checkWaitDocs, ctxOf, domainIdsByName, judgeInput, liveVisibleDocs, loadAlignDict, loadWorkModel, openDocKey, openTermDocs, systemDbms, versionRow, type VersionRow,
 } from './context.js';
 import {
   ALIGN_AUDIT_ACT, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, alignInputPicks, alignFingerprint, alignRequestKey, applyChanges, estimateDomain, basisChangedError, bulkRequest, headOf, judgeCountsNow, listRowOf, mergeReview, modelChangesOf,
@@ -127,8 +127,15 @@ export class StdAlignService {
       ? { kind: 'entity-term' as const, name: i.name } : { kind: 'term' as const, name: i.proposal?.name || i.name };
     const waits = items.filter((i) => i.actions.includes('wait_term'));
     const docs = await openTermDocs(this.db, actor, waits.map(waitKey));
+    // F-740(BH-standardize-015) — 이미 신청에 연결된 행(st req · 처리 없음, 신청자 자기 행)은 연결 문서(reqDoc)가 진행 중이고 호출자가 볼 수 있으면 그 문서(목업 standardize.html 166 ~ 169 wait = d.id)
+    const reqDocOf = (i: (typeof items)[number]) => (i.kind === 'entity' ? model.extra?.entities?.[i.itemId]?.reqDoc : model.extra?.attrs?.[i.itemId]?.reqDoc) || null;
+    const linked = items.filter((i) => i.st === 'req' && !i.actions.includes('wait_term') && reqDocOf(i));
+    const live = await liveVisibleDocs(this.db, actor, linked.map((i) => reqDocOf(i)!));
     const withDoc = items.map((i) => {
-      if (!i.actions.includes('wait_term')) return i;
+      if (!i.actions.includes('wait_term')) {
+        const own = i.st === 'req' ? reqDocOf(i) : null;
+        return own && live.has(own) ? { ...i, doc: own } : i;
+      }
       const k = waitKey(i);
       const doc = docs.get(openDocKey(k.kind, k.name));
       return doc ? { ...i, doc } : i;

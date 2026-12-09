@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { insertAudit, insertReservations, isOpenDocKeyConflict, reservationConflict, reservationRow, schema, writeOutbox, type DbTx } from '@neodb/db';
 import {
   APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, type ApprovalModelFields, APPR_DONE_STEPS, APPR_REVIEW_STEPS, ERRORS, MODEL_CHECK_GROUPS, apprActLabel, apprDocKey, defaultCheckPolicy, type Actor, type ApprAct, type ApprApproveBlock,
@@ -196,6 +196,13 @@ export class ApprovalsService {
     return { ctx: r.ctx, me: r.me!, policy: r.policy, names: r.names };
   }
 
+  /** 신청 본문 area 재검사(F-729 · D-082) — 살아 있고 사용 중인 영역 + canUser model.view(영역 → 시스템 · 열람 범위). 아니면 400 VALIDATION_FORMAT field area(존재를 드러내지 않음) */
+  private async assertRequestArea(tx: DbTx, ctx: RulesCtx, me: Actor, areaId: string): Promise<void> {
+    const A = schema.areas;
+    const [a] = await tx.select({ id: A.id }).from(A).where(and(eq(A.id, areaId), isNull(A.deletedAt), eq(A.off, false))).for('share');
+    if (!a || !canUser(ctx, me, 'model.view', { area: a.id })) throw badFormat('area', '이 업무 영역에서는 신청할 수 없습니다');
+  }
+
   /**
    * 재검사 입력만 읽고 거부는 돌려준다(던지지 않음) — 전이(act)가 열람 판정을 먼저 한 뒤 던지게(TP2202-02: 못 보는 문서는 재검사 결과와 관계없이 404).
    * me = 지금 DB의 실행자(사용자 행이 없으면 undefined).
@@ -375,6 +382,8 @@ export class ApprovalsService {
         await this.lockText(tx, 'appr:doc-id');
         // ② 실행자 재검사
         const { ctx, me, policy, names } = await this.recheckActor(tx, actor, origin, ['dict.request']);
+        // ②-1 업무 영역(F-729 · D-082) — 신청자가 그 영역을 볼 수 있어야 한다(model.view + 열람 범위). 없음 · 지움 · 사용 중지 · 범위 밖은 같은 400(존재를 드러내지 않음)
+        if (input.area) await this.assertRequestArea(tx, ctx, me, input.area);
         // ③ 결재선 스냅샷 · 공백(R-06 — 자기 승인 정책 · 최종 독립성까지 lineGaps가 함께 본다)
         const line = lineFor(ctx, 'dict');
         const gaps = lineGaps(ctx, { type: 'dict', req: me.id, line, cc: input.cc });
@@ -413,7 +422,7 @@ export class ApprovalsService {
         const warns = warnsOf(checked);
         // ⑦ 쓰기 — 문서 · 항목 · 예약 · 신청 이력 · 감사 · 알림 outbox(한 트랜잭션)
         const id = await this.nextDocId(tx);
-        await tx.insert(D).values({ id, type: 'dict', step: 'da', line, systemCode: null, policyVer: policy.ver, req: me.id, cc: input.cc, key: docKey, area: null, title: input.title, why: input.why });
+        await tx.insert(D).values({ id, type: 'dict', step: 'da', line, systemCode: null, policyVer: policy.ver, req: me.id, cc: input.cc, key: docKey, area: input.area, title: input.title, why: input.why });
         await tx.insert(I).values(ordered.map((it, i) => {
           const src = byKey.get(it.key)!;
           return {

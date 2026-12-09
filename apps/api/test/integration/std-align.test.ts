@@ -752,6 +752,33 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect((p.body.changes as Array<Record<string, unknown>>)[0]!.skip).toBeUndefined();
   });
 
+  it('[BH-standardize-015][F-740] 신청에 연결된 행(st req · 처리 없음 — 신청자 자기 행)의 doc = 연결 문서(reqDoc)가 진행 중이고 볼 수 있을 때만 · 끝나면 · 볼 수 없으면 없음', async () => {
+    const a = await stdArea();
+    await pg.owner.db.transaction(async (tx) => {
+      await tx.insert(schema.documents).values({ id: 'DOC-LINKED', type: 'dict', step: 'da', line: ['da'], req: 'tmod', key: 'DOC-LINKED', why: '용어 신청' } as never);
+      await tx.insert(schema.docItems).values({ docId: 'DOC-LINKED', key: 'DOC-LINKED-1', seq: 1, kind: 'term', op: 'add', name: '배송고객', abbr: 'X' } as never);
+    });
+    try {
+      const r = await list('tmod', a);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const by = (rs: Reply, id: string) => rows(rs).find((x) => x.itemId === id)!;
+      for (const id of ['m5', 'g2']) {
+        expect(by(r, id).actions).toEqual([]);
+        expect(by(r, id).doc, id).toBe('DOC-LINKED');
+      }
+      // 모델은 보지만 그 문서를 볼 수 없는 계정 — 칸 없음(§13.2 존재 숨김)
+      const hidden = await list('tview', a);
+      for (const id of ['m5', 'g2']) expect(by(hidden, id)).not.toHaveProperty('doc');
+      // 끝난 문서(T-ENDED — 목업 169줄 wait 없음)는 칸 없음
+      await pg.owner.db.update(schema.documents).set({ step: 'done', doneAt: new Date() } as never).where(eq(schema.documents.id, 'DOC-LINKED'));
+      const done = await list('tmod', a);
+      for (const id of ['m5', 'g2']) expect(by(done, id)).not.toHaveProperty('doc');
+    } finally {
+      await pg.owner.db.delete(schema.docItems).where(eq(schema.docItems.docId, 'DOC-LINKED'));
+      await pg.owner.db.delete(schema.documents).where(eq(schema.documents.id, 'DOC-LINKED'));
+    }
+  });
+
   it('[TPCB1-R1-01][F-610] 인증 뒤 사용자 행이 사라진 actor(삭제)는 요청 시작 때 값으로 판정하지 않는다 — 신청 문서 id 없음(결재 상세와 같음)', async () => {
     await stdArea();
     // 사라지기 전 요청 시작 시점의 actor — 그 문서의 신청자라 옛 값으로는 볼 수 있다

@@ -109,6 +109,30 @@ describe('alignActions — 행마다 고를 수 있는 처리(목업 procOpts + 
   });
 });
 
+describe('alignChanges — 승인 완료(T-DONE) 행의 용어 적용(D-082 · F-740)', () => {
+  // a1이 신청 D4에 연결됐고 D4가 완료 — 목업 standardize.html 167줄 T-DONE(st ok · 처리 없음), 467 ~ 480줄 띠 [반영]은 그 행을 ‘용어 적용’으로 보낸다
+  const doneModel = (): ModelCheckModel => { const m = model(); m.extra = { ...m.extra, attrs: { ...m.extra!.attrs, a1: { s: 'req', reqDoc: 'D4' } } }; return m; };
+  const doneOpts = { ...opts, docs: { ...opts.docs, D4: { step: 'done', items: [{ kind: 'term', name: '고객번호' }] } } };
+  const doneOne = (p: StdAlignPick) => { const m = doneModel(); return alignChanges(stdJudge(m, jdict, doneOpts), m, adict, [p])[0]!; };
+
+  it('[BH-standardize-068] T-DONE 행 apply_term — 목록 처리는 그대로 비어 있고, 적용은 용어 값 · 표준 · 연결 문서 지움', () => {
+    const m = doneModel();
+    const r = row(stdJudge(m, jdict, doneOpts), 'a1');
+    expect([r.st, r.code]).toEqual(['ok', 'T-DONE']);
+    expect(alignActions(r, m)).toEqual([]);
+    const c = doneOne(pick('a1', 'apply_term'));
+    expect(c.skip).toBeUndefined();
+    expect(c.fields).toMatchObject({ phys: { before: 'A1', after: 'CUST_NO' }, term: { before: null, after: 't-고객번호' }, s: { before: 'req', after: 'ok' }, doc: { before: 'D4', after: null } });
+  });
+
+  it('[BH-standardize-068] T-DONE 행의 다른 처리 · 다른 코드 행의 허용 밖 apply_term은 지금처럼 not_allowed', () => {
+    expect(doneOne(pick('a1', 'keep_ex', { why: '사유' })).skip).toBe('not_allowed');
+    expect(doneOne(pick('a1', 'relink', { termId: 't-고객성명' })).skip).toBe('not_allowed');
+    expect(doneOne(pick('a3', 'apply_term')).skip).toBe('not_allowed');
+    expect(one(pick('b6', 'apply_term')).skip).toBe('not_allowed'); // 진행 중 신청(T-WAIT)
+  });
+});
+
 describe('alignChanges — 고른 처리 → 바꿀 필드 전후', () => {
   it('[ARCH-13.3] 용어 적용 — 용어의 이름 · 물리명 · 도메인 → 시스템 타입 매핑 타입 · 용어 id · 표준', () => {
     const c = one(pick('a1', 'apply_term'));
