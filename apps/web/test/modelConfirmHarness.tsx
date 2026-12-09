@@ -1,6 +1,6 @@
 // /model 화면 대신 603 부품만 꽂아 그리는 도우미 — 꽂는 자리 계약(types.ts)을 고정 값(fixture host)으로 채운다(406이 꽂기 전, D-042 ③).
 // 오른쪽 패널 자리는 이 도우미가 갖고(ctl.panel), 주소의 ?snap= · ?area=를 host에 넣는다(다른 영역 주소로 바뀌는 것을 볼 수 있게).
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { render } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router';
@@ -32,6 +32,33 @@ export const hostOf = (o: Partial<ModelConfirmHost> = {}): ModelConfirmHost => (
   flowbandPrimary: false,
   ...o,
 });
+
+/** 시험용 손잡이 — 띄운 뒤 host 값 · 계정을 바꾼다(신청 흐름 도중 미저장 편집 · 잠금 · 권한이 바뀌는 경우 — TPG6F02-R2-03). 제품 진입점은 쓰지 않는다 */
+export interface ConfirmLive {
+  setHost(patch: Partial<ModelConfirmHost>): void;
+  setMe(me: Me): void;
+}
+
+function Stage(p: { me: Me; host: ModelConfirmHost; check?: ModelCheckPort; path: string; live?: Partial<ConfirmLive> }) {
+  const [me, setMe] = useState(p.me);
+  const [patch, setPatch] = useState<Partial<ModelConfirmHost>>({});
+  const { live } = p;
+  useEffect(() => {
+    if (!live) return;
+    live.setHost = (x) => setPatch((v) => ({ ...v, ...x }));
+    live.setMe = setMe;
+  }, [live]);
+  return (
+    <MeContext.Provider value={me}>
+      <ToastProvider>
+        <MemoryRouter initialEntries={[p.path]}>
+          <Host host={{ ...p.host, ...patch }} {...(p.check ? { check: p.check } : {})} />
+          <Toasts />
+        </MemoryRouter>
+      </ToastProvider>
+    </MeContext.Provider>
+  );
+}
 
 function Host(p: { host: ModelConfirmHost; check?: ModelCheckPort }) {
   const loc = useLocation();
@@ -85,7 +112,7 @@ function Host(p: { host: ModelConfirmHost; check?: ModelCheckPort }) {
   );
 }
 
-export function renderConfirm(me: Me, responder: Responder, o: { host?: Partial<ModelConfirmHost>; path?: string; check?: ModelCheckPort; today?: string } = {}) {
+export function renderConfirm(me: Me, responder: Responder, o: { host?: Partial<ModelConfirmHost>; path?: string; check?: ModelCheckPort; today?: string; live?: Partial<ConfirmLive> } = {}) {
   const api = createApiClient({
     // 진짜 fetch처럼 abort 신호를 존중한다 — abort되면 응답을 기다리지 않고 AbortError로 끝난다(R2-01)
     fetch: async (u, init = {}) => {
@@ -105,14 +132,7 @@ export function renderConfirm(me: Me, responder: Responder, o: { host?: Partial<
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <AppProviders api={api} queryClient={qc} today={() => o.today ?? '2026-12-08'}>
-      <MeContext.Provider value={me}>
-        <ToastProvider>
-          <MemoryRouter initialEntries={[o.path ?? `/model?area=${AREA}`]}>
-            <Host host={hostOf(o.host)} {...(o.check ? { check: o.check } : {})} />
-            <Toasts />
-          </MemoryRouter>
-        </ToastProvider>
-      </MeContext.Provider>
+      <Stage me={me} host={hostOf(o.host)} path={o.path ?? `/model?area=${AREA}`} {...(o.check ? { check: o.check } : {})} {...(o.live ? { live: o.live } : {})} />
     </AppProviders>,
   );
 }

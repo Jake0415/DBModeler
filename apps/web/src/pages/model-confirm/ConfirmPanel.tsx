@@ -18,6 +18,7 @@ import { useToast } from '../../shell/Toast';
 import { T, dupText, preSubmit, reqEnded, reqEndedText, reqLinks, reviewDupOf, submitOkText, submitOutcome, submitTarget, type ReqDoc } from './confirmRules';
 import { checkCounts } from './modelCheckPort';
 import { submitVersion } from './modelVersionsPort';
+import { identityEpochNow } from '../../session/sessionIdentity';
 import { useRequestToken } from './requestToken';
 import { fetchVersions, versionsKey, type ConfirmCtl } from './useConfirmCtl';
 
@@ -89,20 +90,28 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
   const live = useRef({ ctl, dimWhy, links });
   live.current = { ctl, dimWhy, links };
   // R1-05: 결과를 모르는 신청 — 실제로 보낸 본문 · 키 · 그때의 사용자 입력(사유 · 직접 고른 참조자 · 대상). 결과가 확정되면 비운다
-  type Sent = { areaId: string; ver: number; body: Parameters<typeof submitVersion>[3]; key: string; input: string; rev: unknown };
+  // R2-01 · R2-04: epoch = 간직할 때의 계정 정체(D-056) — 다시 보낼 때 대상 · 계정이 그대로인지 견준다
+  type Sent = { areaId: string; ver: number; body: Parameters<typeof submitVersion>[3]; key: string; input: string; rev: unknown; epoch: number };
   const unsettled = useRef<Sent | null>(null);
   // 사용자가 실제로 바꾼 값만 — 참조자를 손대지 않았으면(ccPick = null) 기본값이 늦게 와도 같은 입력
   const inputSig = JSON.stringify([h.areaId, h.ver, why.trim(), ccPick]);
   const go = async () => {
     if (running.current || busy || !why.trim()) return;
-    if (dimWhy) return toast(dimWhy, 'danger');
-    const refuse = (pre: Exclude<ReturnType<typeof preSubmit>, { ok: true }>) => {
+    /** 보류 · 권한 · 잠금(+ 판정의 막음) — 지금 화면 값으로 본다. 걸리면 안내하고 true(맨 앞 · 판정 뒤 · POST 바로 앞이 같은 안내 — R2-03) */
+    const refused = (block: number | null = null): boolean => {
+      const { ctl: c, dimWhy: dim } = live.current;
+      if (dim) {
+        toast(dim, 'danger');
+        return true;
+      }
+      const pre = preSubmit({ hold: c.hold, block, access: c.access, lock: c.lock });
+      if (pre.ok) return false;
       toast(pre.text, 'danger', pre.open ? [{ label: '모델 검증 열기', fn: () => live.current.ctl.open('check') }] : undefined);
       if (pre.open) setProblem({ text: pre.text, action: 'check' });
+      return true;
     };
     // 보류 · 권한 · 잠금(판정을 기다리지 않는 것) 먼저
-    const pre0 = preSubmit({ hold: ctl.hold, block: null, access: ctl.access, lock: ctl.lock });
-    if (!pre0.ok) return refuse(pre0);
+    if (refused()) return;
     running.current = true;
     const ticket = token.start();
     setBusy(true);
@@ -110,7 +119,18 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
     try {
       // TPG6F02-R1-05(F-318 · API 계약 §31): 결과를 모르는 신청(처리 중 409 · 응답 유실)이 있고 사용자 입력이 그대로면
       // 실제로 보낸 본문 · 키를 그대로 다시 보낸다 — 화면 값(늦게 온 참조자 기본값 등)으로 본문을 다시 만들지 않는다
-      const held = unsettled.current;
+      let held = unsettled.current;
+      // R2-01 · R2-04(D-056): 간직본을 쓰기 전에 지금 제출 대상(영역 · 버전 · 저장 순번 · rev) · 계정 정체와 견준다 —
+      // 다르면(지금 신청할 수 없는 상태 포함) 버리고 새 신청 흐름(판정 → 새 본문 · 새 키)으로. 옛 expectedSeq · 앞 계정의 본문 · 키를 다시 보내지 않는다
+      if (held) {
+        const now = submitTarget(live.current.ctl.host, live.current.ctl.cur);
+        const same = now.ok && now.areaId === held.areaId && now.ver === held.ver && now.expectedSeq === held.body.expectedSeq && now.expectedRev === held.body.expectedRev;
+        if (!same || held.epoch !== identityEpochNow()) {
+          unsettled.current = null;
+          idem.settle({ ok: true, status: 200 });
+          held = null;
+        }
+      }
       let send: Sent;
       if (held && held.input === inputSig) send = held;
       else {
@@ -124,10 +144,7 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
           return;
         }
         // POST 직전: 최신 권한 · 잠금 · 저장 상태 + 그 판정의 막음(목업 1508 ~ 1511 — 막음 안내 + [모델 검증 열기]가 먼저, R1-07)
-        const c = live.current.ctl;
-        if (live.current.dimWhy) return toast(live.current.dimWhy, 'danger');
-        const pre = preSubmit({ hold: c.hold, block: j.items ? checkCounts(j.items).block : 0, access: c.access, lock: c.lock });
-        if (!pre.ok) return refuse(pre);
+        if (refused(j.items ? checkCounts(j.items).block : 0)) return;
         // 361 · R1-01: 연결된 용어 신청을 다시 읽는다 — 그 문서에 이 속성과 이름이 같은 용어 항목이 있고 끝났을 때만 막는다(목업 1516)
         const linksNow = live.current.links;
         const ids = [...new Set(linksNow.map((l) => l.docId))];
@@ -158,8 +175,11 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
         }
         const body = { expectedRev: t.expectedRev, expectedSeq: t.expectedSeq, title: `${h.systemName} › ${h.areaName} v${t.ver} 확정`, why: why.trim(), ...(cc.length ? { cc: [...cc] } : {}) };
         // TP2603x-02: 422 항목을 묶을 제출 시점 문서 리비전
-        send = { areaId: t.areaId, ver: t.ver, body, key: idem.key(JSON.stringify(body)), input: inputSig, rev: c2.host.items };
+        send = { areaId: t.areaId, ver: t.ver, body, key: idem.key(JSON.stringify(body)), input: inputSig, rev: c2.host.items, epoch: identityEpochNow() };
       }
+      // R2-03(목업 1509): POST 바로 앞 — 연결 문서를 읽는 사이 미저장 편집 · 권한 · 잠금이 바뀌었으면(저장 순번은 그대로여도) 보내지 않는다.
+      // 간직한 신청을 다시 보내는 길도 같은 확인을 거친다
+      if (refused()) return;
       const t = send;
       const rev = send.rev;
       // R2-01: 보낸 신청은 끊지 않는다 — 응답(성공 · 실패 · 예외)을 받은 뒤에만 다시 읽는다
