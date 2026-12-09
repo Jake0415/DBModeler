@@ -86,7 +86,7 @@ export function AreaNav({ area, here, snap, bad = 0 }: { area: Area; here: AreaS
       {items.map(([k, href, label]) => {
         const tip = k === 'std' ? `표준 맞추기${bad ? ` — 미준수 ${bad}건` : ''}${snap ? ' · 작업본 기준' : ''}` : label;
         return (
-          <Link key={k} className={`anav-i${k === here ? ' on' : ''}`} to={href} aria-current={k === here ? 'page' : undefined} title={tip} aria-label={k === 'std' && bad ? tip : undefined}>
+          <Link key={k} className={`anav-i${k === here ? ' on' : ''}`} to={href} aria-current={k === here ? 'page' : undefined} title={tip}>
             <span>{label}</span>
             {k === 'std' && bad > 0 && (
               <span className="anav-n" aria-hidden="true">
