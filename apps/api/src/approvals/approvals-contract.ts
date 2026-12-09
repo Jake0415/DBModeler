@@ -895,7 +895,7 @@ export const APPROVALS_SCHEMAS = {
       "warn",
       "rulesVer"
     ],
-    "description": "신청 시점 모델 검증(R2-10 · approvals.html 463 ~ 467줄 d.check) — rulesVer = 그 신청 사본의 검수 기준 판(model.snapshots.check_ver). 묶음별 수(T-P2-G6F18 · BH-model-535 — model.html 1524줄 check = modelCheck(copy)를 grp마다 { block, warn }): struct(구조) · std(표준) · name(이름 · 설명) · sync(논리 · 물리 동기화) — 이름은 @neodb/domain MODEL_CHECK_GROUPS(rules modelCheck items의 grp). 선택 칸 — 넷 다 있거나(새 기록) 넷 다 없다(옛 기록 — 화면은 묶음 표시 없이 전체 수만). 있으면 묶음 합 = block · warn(domain parseApprovalModelSubmitMeta가 어긋난 기록을 ‘기록 없음’으로 버린다)",
+    "description": "신청 시점 모델 검증(R2-10 · approvals.html 463 ~ 467줄 d.check) — rulesVer = 그 신청 사본의 검수 기준 판(model.snapshots.check_ver). 묶음별 수(T-P2-G6F18 · BH-model-535 — model.html 1524줄 check = modelCheck(copy)를 grp마다 { block, warn }): struct(구조) · std(표준) · name(이름 · 설명) · sync(논리 · 물리 동기화) — 이름은 @neodb/domain MODEL_CHECK_GROUPS(rules modelCheck items의 grp). 선택 칸 — 넷 다 있거나(새 기록) 넷 다 없다(옛 기록 — 화면은 묶음 표시 없이 전체 수만). 있으면 묶음 합 = block · warn. 묶음 칸이 일부만 · 모양 틀림 · 합 불일치면 domain parseApprovalModelSubmitMeta가 **묶음 칸만 빼고** 나머지(block · warn · rulesVer · 준수율 등)는 그대로 싣는다(F-734 ① · TPG6F18-02 — 화면은 옛 기록처럼 묶음 없이 전체 수만)",
     "properties": {
       "block": {
         "type": "integer",

@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { and, eq, like } from 'drizzle-orm';
+import { eq, like } from 'drizzle-orm';
 import * as Y from 'yjs';
 import { appendYdocUpdates, schema } from '@neodb/db';
 import { addEntity, createDoc } from '@neodb/model-doc';
@@ -569,11 +569,66 @@ describe('통합: 결재 계약 구현(T-P2-G6F16)', () => {
     expect(Number((await pg.owner.pool.query<{ g: string }>('select dict_gen g from model.judge_heads where area_id = $1 and ver = 1', [area])).rows[0]!.g)).toBe(plan2.gens.dict);
   });
 
-  it('[BH-approvals-163] 사전 문서의 area — 신청 본문(ApprovalCreate)에 area 칸이 없어 늘 null로 저장 · 응답(계약 확인용 — 받는 칸이 생기면 이 시험을 바꾼다)', async () => {
-    const d = await submit('tmod', [word('영역말')]);
-    expect(d.area).toBeNull();
-    const r = await req('POST', '/approvals', { who: 'tmod', body: { ...newBody([word('영역둘')]), area: 'x' } });
-    expect([r.status, r.body.code], r.raw).toEqual([400, 'VALIDATION_MALFORMED']);
-    expect((await pg.db.select({ area: D.area }).from(D).where(and(eq(D.id, d.id)))).map((x) => x.area)).toEqual([null]);
+  it('[BH-approvals-163][F-729] 신청 본문 area — 볼 수 있는 영역이면 문서 area로 저장 · 응답, 형식 · 없는 · 지운 · 사용 중지 · 범위 밖 영역은 같은 400 VALIDATION_FORMAT(field area) · 문서 안 생김', async () => {
+    // 칸이 없으면 지금처럼 영역 없는 사전 신청
+    const d0 = await submit('tmod', [word('영역말')]);
+    expect(d0.area).toBeNull();
+    const area = (await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: 'G6F19 신청 영역' } })).body.id as string;
+    const ok = await req('POST', '/approvals', { who: 'tmodin', body: { ...newBody([word('영역하나')]), area } });
+    expect(ok.status, ok.raw).toBe(201);
+    expect(ok.body.area, ok.raw.slice(0, 600)).toBe(area);
+    expect((await pg.db.select({ area: D.area }).from(D).where(eq(D.id, ok.body.id as string))).map((x) => x.area)).toEqual([area]);
+    expect((await getDoc('tmodin', ok.body.id as string)) as unknown as { area: string }).toMatchObject({ area });
+    const gone = (await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: 'G6F19 지운 영역' } })).body.id as string;
+    await pg.db.update(schema.areas).set({ deletedAt: new Date() }).where(eq(schema.areas.id, gone));
+    const off = (await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: 'G6F19 중지 영역' } })).body.id as string;
+    await pg.db.update(schema.areas).set({ off: true }).where(eq(schema.areas.id, off));
+    expect((await req('POST', '/approvals', { who: 'tmod', body: { ...newBody([word('영역안')]), area } })).status, '담당 시스템 안 외부 모델러는 신청 가능').toBe(201);
+    const before = (await pg.db.select({ id: D.id }).from(D)).length;
+    for (const a of ['x', 123, '00000000-0000-4000-8000-000000000000', gone, off]) {
+      const r = await req('POST', '/approvals', { who: 'tmodin', body: { ...newBody([word(`영역${++seq}`)]), area: a } });
+      expect([r.status, r.body.code, r.body.field], `${String(a)} ${r.raw}`).toEqual([400, 'VALIDATION_FORMAT', 'area']);
+    }
+    // 범위 밖 — 담당 시스템을 잃은 외부 모델러(열람 범위 = 담당 시스템, model.view 없음)는 같은 400(영역 존재를 드러내지 않음)
+    const tid = 'tmod';
+    await pg.db.delete(schema.userSystems).where(eq(schema.userSystems.userId, tid));
+    try {
+      const r = await req('POST', '/approvals', { who: 'tmod', body: { ...newBody([word('영역밖')]), area } });
+      expect([r.status, r.body.code, r.body.field], r.raw).toEqual([400, 'VALIDATION_FORMAT', 'area']);
+    } finally {
+      await pg.db.insert(schema.userSystems).values({ userId: tid, systemCode: 'ERP' });
+    }
+    expect((await pg.db.select({ id: D.id }).from(D)).length).toBe(before);
+    // D-082 제약(0020) — 영역 없는 사전 문서는 그대로 둔다 · 모델 문서는 여전히 시스템 · 영역이 있어야 한다
+    expect((await pg.db.select({ area: D.area }).from(D).where(eq(D.id, d0.id))).map((x) => x.area)).toEqual([null]);
+    await expect(pg.owner.pool.query("update appr.documents set type = 'model', system_code = 'ERP', area = null where id = $1", [d0.id])).rejects.toMatchObject({ code: '23514' });
+    await expect(pg.owner.pool.query("update appr.documents set system_code = 'ERP' where id = $1", [ok.body.id])).rejects.toMatchObject({ code: '23514' });
+  });
+
+  it('[F-735][TPG6F19-01] 같은 멱등 키 재생도 영역 재검사 — 첫 신청 201 → 열람 범위 회수 · 영역 사용 중지 뒤 같은 키는 저장된 201이 아니라 400 VALIDATION_FORMAT(field area)', async () => {
+    const send = (key: string, body: unknown) => api.app.inject({ method: 'POST', url: '/api/v1/approvals', headers: { 'idempotency-key': key }, payload: body as object, cookies: { neodb_sid: ck.tmod! } });
+    const area = (await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: 'G6F19 재생 영역' } })).body.id as string;
+    // ① 열람 범위 회수(담당 시스템 잃음)
+    const body1 = { ...newBody([word('재생영역')]), area };
+    const key1 = `g6f19-replay-${Math.random()}`;
+    const first = await send(key1, body1);
+    expect(first.statusCode, first.body).toBe(201);
+    expect((await send(key1, body1)).statusCode, '권한이 그대로면 재생 201').toBe(201);
+    await pg.db.delete(schema.userSystems).where(eq(schema.userSystems.userId, 'tmod'));
+    try {
+      const r = await send(key1, body1);
+      const b = r.json() as Record<string, unknown>;
+      expect([r.statusCode, b.code, b.field], r.body).toEqual([400, 'VALIDATION_FORMAT', 'area']);
+    } finally {
+      await pg.db.insert(schema.userSystems).values({ userId: 'tmod', systemCode: 'ERP' });
+    }
+    // ② 영역 사용 중지
+    const body2 = { ...newBody([word('재생중지')]), area };
+    const key2 = `g6f19-replay-${Math.random()}`;
+    expect((await send(key2, body2)).statusCode).toBe(201);
+    await pg.db.update(schema.areas).set({ off: true }).where(eq(schema.areas.id, area));
+    const r2 = await send(key2, body2);
+    const b2 = r2.json() as Record<string, unknown>;
+    expect([r2.statusCode, b2.code, b2.field], r2.body).toEqual([400, 'VALIDATION_FORMAT', 'area']);
   });
 });

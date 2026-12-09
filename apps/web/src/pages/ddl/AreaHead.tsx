@@ -14,10 +14,13 @@ import { CATALOG_KEY, CatalogError, useSystem } from '../system/useCatalog';
 
 export const NEED_VIEW = '이 시스템 조회 범위';
 
+/** 영역 한 건 조회 캐시 키 — 버전을 바꾼 쪽(model-confirm [v<n+1> 작업 시작])이 무효화한다 */
+export const areaKey = (areaId: string) => [...CATALOG_KEY, 'area', areaId] as const;
+
 export function useArea(areaId: string | null) {
   const api = useApi();
   return useQuery({
-    queryKey: [...CATALOG_KEY, 'area', areaId ?? ''],
+    queryKey: areaKey(areaId ?? ''),
     enabled: !!areaId,
     queryFn: async ({ signal }): Promise<Area> => {
       const r = await api.call('areasGet', { path: { areaId: areaId! }, signal });

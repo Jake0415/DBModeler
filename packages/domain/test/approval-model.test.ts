@@ -79,16 +79,24 @@ describe('[T-P2-G6F18] 신청 시점 검증 묶음별 수(model.html 1524 — st
     const f = approvalModelFields({ type: 'model', modelVer: 2, snapshotId: 's1', snapshotHash: HEX, snapshotLegacy: false, submitMeta: withGrp }, {});
     expect('check' in f && f.check).toEqual(withGrp.check);
   });
-  it('[BH-model-535] 틀린 묶음 칸이면 기록 전체를 null — 일부만 · 모양 · 음수 · 합계가 전체 수와 다름', () => {
+  it('[BH-model-535][F-734] 틀린 묶음 칸이면 묶음 칸만 뺀다 — 일부만 · 모양 · 음수 · 합계가 전체 수와 다름(나머지 기록은 그대로)', () => {
     const { sync: _s, ...three } = grp;
-    const bads: unknown[] = [
-      { ...meta, check: { block: 1, warn: 2, rulesVer: 3, ...three } },
-      { ...meta, check: { block: 1, warn: 2, rulesVer: 3, ...grp, std: { block: 0 } } },
-      { ...meta, check: { block: 1, warn: 2, rulesVer: 3, ...grp, std: { block: -1, warn: 2 } } },
-      { ...meta, check: { block: 1, warn: 2, rulesVer: 3, ...grp, std: 'x' } },
-      { ...meta, check: { block: 2, warn: 2, rulesVer: 3, ...grp } },
-      { ...meta, check: { block: 1, warn: 3, rulesVer: 3, ...grp } },
+    const bads: Array<{ block: number; warn: number; extra: Record<string, unknown> }> = [
+      { block: 1, warn: 2, extra: three },
+      { block: 1, warn: 2, extra: { ...grp, std: { block: 0 } } },
+      { block: 1, warn: 2, extra: { ...grp, std: { block: -1, warn: 2 } } },
+      { block: 1, warn: 2, extra: { ...grp, std: 'x' } },
+      { block: 2, warn: 2, extra: grp },
+      { block: 1, warn: 3, extra: grp },
     ];
-    for (const b of bads) expect(parseApprovalModelSubmitMeta(b), JSON.stringify(b).slice(0, 120)).toBeNull();
+    for (const b of bads) {
+      const got = parseApprovalModelSubmitMeta({ ...meta, check: { block: b.block, warn: b.warn, rulesVer: 3, ...b.extra } });
+      expect(got, JSON.stringify(b).slice(0, 120)).toEqual({ ...meta, check: { block: b.block, warn: b.warn, rulesVer: 3 } });
+    }
+  });
+  it('[F-734] 묶음 칸 바깥이 틀리면 지금처럼 기록 전체가 null — block · warn · rulesVer', () => {
+    for (const check of [{ warn: 2, rulesVer: 3, ...grp }, { block: 1, warn: -1, rulesVer: 3, ...grp }, { block: 1, warn: 2, rulesVer: 0, ...grp }]) {
+      expect(parseApprovalModelSubmitMeta({ ...meta, check })).toBeNull();
+    }
   });
 });

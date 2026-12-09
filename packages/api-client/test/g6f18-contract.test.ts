@@ -97,7 +97,7 @@ describe('T-P2-G6F18 3 — 가져오기 표준 예상(plan.summary.stdEst)', () 
 
 describe('T-P2-G6F18 4 — 사전 신청 영역(ApprovalCreate.area)', () => {
   const S = appr.components.schemas.ApprovalCreate!;
-  const body = { type: 'dict', basket: 'b1', title: '용어 신청', why: '표준 맞추기', items: [{}] };
+  const body = { type: 'dict', basket: 'b1', title: '용어 신청', why: '표준 맞추기', items: [{ key: 'k1', kind: 'term', op: 'add', name: '고객번호' }] };
   it('[BH-approvals-163] 선택 칸 area(uuid) — 범위 밖 · 없는 영역은 같은 400 VALIDATION_FORMAT(field area, 새 오류 코드 없음)', () => {
     expect(optional(S, 'area')).toBe(true);
     expect(S.properties!.area!.format).toBe('uuid');
@@ -106,7 +106,13 @@ describe('T-P2-G6F18 4 — 사전 신청 영역(ApprovalCreate.area)', () => {
     const p = ajv.compile({ $id: 'area-only', type: 'object', properties: { area: S.properties!.area } });
     expect(p({ area: '7d1f0c2e-8a0b-4c3e-9f5a-1b2c3d4e5f60' })).toBe(true);
     expect(p({ area: 'RQ' })).toBe(false);
-    expect(Object.keys(body)).not.toContain('area'); // 칸 없음 = 지금까지와 같음(영역 없는 사전 신청)
+  });
+  it('[BH-approvals-163][F-734] 옛 요청(area 칸 없음)은 ApprovalCreate 전체 스키마를 그대로 통과한다 — area를 넣어도 통과 · 모르는 칸은 거부', () => {
+    expect(Object.keys(body)).not.toContain('area');
+    expect(valid('appr', 'ApprovalCreate', body)).toBe(true); // 칸 없음 = 지금까지와 같음(영역 없는 사전 신청)
+    expect(valid('appr', 'ApprovalCreate', { ...body, area: '7d1f0c2e-8a0b-4c3e-9f5a-1b2c3d4e5f60' })).toBe(true);
+    expect(valid('appr', 'ApprovalCreate', { ...body, area: 'RQ' })).toBe(false);
+    expect(valid('appr', 'ApprovalCreate', { ...body, areaId: 'x' })).toBe(false);
   });
 });
 

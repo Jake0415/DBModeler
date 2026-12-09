@@ -68,7 +68,9 @@ export interface DictRequestItemInput {
   key: string; kind: DictKind; op: DictItemOp; itemId?: string; itemVer?: number; name: string; abbr: string;
   dom?: string; parts?: string[]; dupReason?: string; after?: Record<string, unknown>;
 }
-export interface ApprovalCreateInput { type: 'dict'; basket: string; title: string; why: string; cc: string[]; items: DictRequestItemInput[] }
+export interface ApprovalCreateInput { type: 'dict'; basket: string; title: string; why: string; cc: string[]; items: DictRequestItemInput[]; area: string | null }
+
+const AREA_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const ITEM_KEYS = ['key', 'kind', 'op', 'itemId', 'itemVer', 'name', 'abbr', 'dom', 'parts', 'dupReason', 'after'] as const;
 
@@ -104,7 +106,7 @@ function parseItem(v: unknown, i: number): DictRequestItemInput {
 }
 
 export function parseApprovalCreate(v: unknown): ApprovalCreateInput {
-  const o = body(v, ['type', 'basket', 'title', 'why', 'cc', 'items']);
+  const o = body(v, ['type', 'basket', 'title', 'why', 'cc', 'items', 'area']);
   if (o.type === undefined || o.type === '') throw requiredSelect('type');
   // 이 operation은 사전만(모델 확정 문서는 modeling — T-P2-601)
   if (o.type !== 'dict') throw badFormat('type', '사전 신청(dict)만 받습니다');
@@ -127,7 +129,10 @@ export function parseApprovalCreate(v: unknown): ApprovalCreateInput {
     const bad = pickAfter(it.kind, it.after).problems[0];
     if (bad) throw new AppError(400, 'VALIDATION_FORMAT', `신청 값 형식이 맞지 않습니다 — ${bad}`, `items[${i}].after.${bad}`);
   });
-  return { type: 'dict', basket, title, why, cc, items };
+  // 업무 영역(F-729 · BH-approvals-163) — 선택 칸. 형식이 틀리면 범위 밖 · 없는 영역과 같은 400 VALIDATION_FORMAT(field area)
+  if (o.area !== undefined && (typeof o.area !== 'string' || !AREA_UUID_RE.test(o.area))) throw badFormat('area');
+  const area = typeof o.area === 'string' ? o.area.toLowerCase() : null;
+  return { type: 'dict', basket, title, why, cc, items, area };
 }
 
 /* ---------- 결재 행위 ---------- */

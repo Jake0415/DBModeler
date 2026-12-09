@@ -39,6 +39,8 @@ export interface BasisModel { entities: BasisEntity[]; relations: DdlRelation[];
 export interface SnapshotRow {
   id: string; areaId: string; ver: number; hash: string; body: Record<string, unknown>; typeRulesVer: number;
   namingTemplateId: string | null; namingTemplateVer: number | null; baseVer: number | null; baseHash: string | null; origin: 'submit' | 'legacy';
+  /** 제출 당시 시스템 스키마(0019 · BH-ddl-027) — 그 이전 사본은 null */
+  schemaName: string | null;
 }
 
 export interface Basis {
@@ -58,6 +60,8 @@ export interface Basis {
   /** 사본 행의 판(§13.7) — 작업본은 0 · 시스템의 지금 명명 템플릿 */
   typeRulesVer: number;
   namingTemplate: { id: string; ver: number };
+  /** DDL 스키마(BH-ddl-027 · ddl.html 201 sysAt.schema) — 사본 기준은 제출 당시 스키마(사본 schema_name), 없으면(0019 이전 · 작업본) 지금 시스템 스키마 */
+  schemaName: string;
   origin: 'submit' | 'legacy' | 'work';
   /** ALTER 비교 기준(사본 행 base_ver · base_hash) — 작업본은 최신 확정본 */
   base: { ver: number; hex: string } | null;
@@ -83,6 +87,7 @@ export function modelOfBody(body: Record<string, unknown> | null | undefined): B
 const SNAP_COLS = {
   id: SNAP.id, areaId: SNAP.areaId, ver: SNAP.ver, hash: SNAP.hash, body: SNAP.body, typeRulesVer: SNAP.typeRulesVer,
   namingTemplateId: SNAP.namingTemplateId, namingTemplateVer: SNAP.namingTemplateVer, baseVer: SNAP.baseVer, baseHash: SNAP.baseHash, origin: SNAP.origin,
+  schemaName: SNAP.schemaName,
 };
 export async function snapshotRow(db: Q, id: string): Promise<SnapshotRow | null> {
   const [r] = await db.select(SNAP_COLS).from(SNAP).where(eq(SNAP.id, id));
@@ -147,7 +152,7 @@ async function latestConfirmed(db: Q, areaId: string, lock: boolean) {
 const fromSnapshot = (s: SnapshotRow, sys: SystemInfo) => ({
   snapshotId: s.id, snapshotHex: s.hash, snapshotHash: snapHashLabel(s.hash), model: modelOfBody(s.body), typeRulesVer: s.typeRulesVer,
   namingTemplate: s.namingTemplateId && s.namingTemplateVer ? { id: s.namingTemplateId, ver: s.namingTemplateVer } : { id: sys.namingTemplateId, ver: sys.namingTemplateVer },
-  origin: s.origin, base: s.baseVer !== null && s.baseHash ? { ver: s.baseVer, hex: s.baseHash } : null,
+  origin: s.origin, base: s.baseVer !== null && s.baseHash ? { ver: s.baseVer, hex: s.baseHash } : null, schemaName: s.schemaName ?? sys.schemaName,
 });
 
 async function confirmedBasis(db: Q, b: BasisCtx, sys: SystemInfo, ver: number, snapshotId: string): Promise<Basis> {
@@ -172,7 +177,7 @@ async function workBasis(db: Q, b: BasisCtx, area: AreaInfo, sys: SystemInfo, lo
   const confSnap = conf?.snapshotId ? await snapshotRow(db, conf.snapshotId) : null;
   return {
     kind: 'work', ver: open.ver, docId: null, snapshotId: null, snapshotHex: null, snapshotHash: null, official: false, model, typeRulesVer: 0,
-    namingTemplate: { id: sys.namingTemplateId, ver: sys.namingTemplateVer }, origin: 'work',
+    namingTemplate: { id: sys.namingTemplateId, ver: sys.namingTemplateVer }, schemaName: sys.schemaName, origin: 'work',
     base: confSnap ? { ver: confSnap.ver, hex: confSnap.hash } : null, doc: null, versionState: open.state,
   };
 }
@@ -202,7 +207,7 @@ async function docBasis(db: Q, b: BasisCtx, area: AreaInfo, sys: SystemInfo, doc
     return {
       kind, ver: mv?.ver ?? 1, docId: d.id, snapshotId: null, snapshotHex: hex, snapshotHash: hex ? snapHashLabel(hex) : null, official: kind === 'confirmed',
       ...(kind === 'ended' && step ? { step } : {}), model: EMPTY_MODEL(), typeRulesVer: 0, namingTemplate: { id: sys.namingTemplateId, ver: sys.namingTemplateVer },
-      origin: 'legacy', base: null, doc: d, versionState: null,
+      schemaName: sys.schemaName, origin: 'legacy', base: null, doc: d, versionState: null,
     };
   }
   const v = await versionRow(db, area.id, s.ver, lock);

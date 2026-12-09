@@ -1,6 +1,6 @@
 // /model 화면 대신 603 부품만 꽂아 그리는 도우미 — 꽂는 자리 계약(types.ts)을 고정 값(fixture host)으로 채운다(406이 꽂기 전, D-042 ③).
 // 오른쪽 패널 자리는 이 도우미가 갖고(ctl.panel), 주소의 ?snap= · ?area=를 host에 넣는다(다른 영역 주소로 바뀌는 것을 볼 수 있게).
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { render } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router';
@@ -44,7 +44,7 @@ export interface ConfirmLive {
   setMe(me: Me): void;
 }
 
-function Stage(p: { me: Me; host: ModelConfirmHost; check?: ModelCheckPort; path: string; live?: Partial<ConfirmLive> }) {
+function Stage(p: { me: Me; host: ModelConfirmHost; check?: ModelCheckPort; path: string; live?: Partial<ConfirmLive>; extra?: ReactNode }) {
   const [me, setMe] = useState(p.me);
   const [patch, setPatch] = useState<Partial<ModelConfirmHost>>({});
   const { live } = p;
@@ -66,6 +66,7 @@ function Stage(p: { me: Me; host: ModelConfirmHost; check?: ModelCheckPort; path
         <MemoryRouter initialEntries={[p.path]}>
           <Host host={{ ...p.host, ...patch }} {...(p.check ? { check: p.check } : {})} />
           <Toasts />
+          {p.extra}
         </MemoryRouter>
       </ToastProvider>
     </MeContext.Provider>
@@ -124,7 +125,7 @@ function Host(p: { host: ModelConfirmHost; check?: ModelCheckPort }) {
   );
 }
 
-export function renderConfirm(me: Me, responder: Responder, o: { host?: Partial<ModelConfirmHost>; path?: string; check?: ModelCheckPort; today?: string; live?: Partial<ConfirmLive> } = {}) {
+export function renderConfirm(me: Me, responder: Responder, o: { host?: Partial<ModelConfirmHost>; path?: string; check?: ModelCheckPort; today?: string; live?: Partial<ConfirmLive>; extra?: ReactNode } = {}) {
   const api = createApiClient({
     // 진짜 fetch처럼 abort 신호를 존중한다 — abort되면 응답을 기다리지 않고 AbortError로 끝난다(R2-01)
     fetch: async (u, init = {}) => {
@@ -144,7 +145,7 @@ export function renderConfirm(me: Me, responder: Responder, o: { host?: Partial<
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <AppProviders api={api} queryClient={qc} today={() => o.today ?? '2026-12-08'}>
-      <Stage me={me} host={hostOf(o.host)} path={o.path ?? `/model?area=${AREA}`} {...(o.check ? { check: o.check } : {})} {...(o.live ? { live: o.live } : {})} />
+      <Stage me={me} host={hostOf(o.host)} path={o.path ?? `/model?area=${AREA}`} {...(o.check ? { check: o.check } : {})} {...(o.live ? { live: o.live } : {})} {...(o.extra ? { extra: o.extra } : {})} />
     </AppProviders>,
   );
 }

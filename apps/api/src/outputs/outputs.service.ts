@@ -146,9 +146,12 @@ export interface BuiltDdl { result: DdlResult; sql: string; lineCount: number; l
  */
 export const appliedTypeRulesVer = (rev: number | null): number => rev ?? 0;
 
-/** DDL 파일 이름 — 스키마 · 영역 조각 모두 경로 글자 정리(TP2702-08) */
-export const ddlName = (system: Pick<SystemInfo, 'schemaName'>, area: Pick<AreaInfo, 'name'>, ver: number, basis: DdlBasisKind, preset: DdlPreset): string =>
-  ddlFileName({ schema: safeFilePart(system.schemaName), area: safeFilePart(area.name), ver, basis, preset });
+/**
+ * DDL 파일 이름 — 스키마 · 영역 조각 모두 경로 글자 정리(TP2702-08).
+ * 스키마는 본문과 같은 기준(basis.schemaName = 사본 schema_name ?? 지금 시스템 스키마 — BH-ddl-027 · 목업 ddl.html 334, TPG6F10-R1-05)
+ */
+export const ddlName = (src: Pick<SystemInfo, 'schemaName'>, area: Pick<AreaInfo, 'name'>, ver: number, basis: DdlBasisKind, preset: DdlPreset): string =>
+  ddlFileName({ schema: safeFilePart(src.schemaName), area: safeFilePart(area.name), ver, basis, preset });
 
 /** rules ddl() 입력을 모아 만든다 — 사본 행의 판(명명 템플릿)을 다시 읽고, 없으면 시스템의 지금 판(§13.7 — 보고) */
 export async function buildDdl(db: Q, area: AreaInfo, system: SystemInfo, b: Basis, opts: DdlOpts): Promise<BuiltDdl> {
@@ -164,7 +167,7 @@ export async function buildDdl(db: Q, area: AreaInfo, system: SystemInfo, b: Bas
   }
   const live = { entities: b.model.entities, relations: b.model.relations, views: [], memos: [] } as unknown as LiveItems;
   const result = ddl({
-    model: b.model, base, dbms: system.dbms, schema: system.schemaName, types, typeMap: { code: system.code, rules: tm.map }, naming,
+    model: b.model, base, dbms: system.dbms, schema: b.schemaName, types, typeMap: { code: system.code, rules: tm.map }, naming,
     opts: { preset: opts.preset, scope: opts.scope, tables: opts.tables, comments: opts.comments, fk: opts.fk },
     header: {
       system: system.name, area: area.name, badge: badgeOf(b),
@@ -252,7 +255,7 @@ export class OutputsService {
     return {
       basis: basisDto(basis), sql: built.sql, lineCount: built.lineCount, gate: built.result.gate,
       provenance: { snapshotHash: basis.snapshotHash, typeRulesVer: built.typeRulesVer, namingTemplate: built.namingTemplate, rendererVer: DDL_RENDERER_VER },
-      fileName: ddlName(system, area, basis.ver, basis.kind, opts.preset),
+      fileName: ddlName(basis, area, basis.ver, basis.kind, opts.preset),
       tables, lineEntity: built.lineEntity, piiCount: pii.length,
     };
     });
@@ -301,7 +304,7 @@ export class OutputsService {
       if (pii.length && !input.reason) throw fail('VALIDATION_REQUIRED_INPUT', { label: '사유' }, { field: 'reason', detail: { piiCount: pii.length } });
       await recheckActor(tx, me, o, [{ pid: 'out.export', system: system.code }]);
       const kind = basis.kind as 'confirmed' | 'review';
-      const fileName = ddlName(system, area, basis.ver, kind, input.opts.preset);
+      const fileName = ddlName(basis, area, basis.ver, kind, input.opts.preset);
       const buf = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(built.sql, 'utf8')]);
       const row = await insertExport(tx, {
         kind: 'ddl', system, areaId: area.id, basis: { ...basis, namingTemplate: built.namingTemplate, typeRulesVer: built.typeRulesVer }, preset: input.opts.preset,

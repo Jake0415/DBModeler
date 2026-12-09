@@ -103,7 +103,7 @@ export const documents = appr.table(
     check('documents_type_ck', sql`${t.type} in ${list(APPR_DOC_TYPES_DB)}`),
     check('documents_step_ck', sql`${t.step} in ${list(APPR_STEPS_DB)}`),
     check('documents_line_ck', sql`cardinality(${t.line}) between 1 and 3 and ${t.line}[1] = 'da' and ${t.line} <@ array['da','biz','final']::text[]`),
-    check('documents_target_ck', sql`(${t.type} = 'model' and ${t.systemCode} is not null and ${t.area} is not null) or (${t.type} = 'dict' and ${t.systemCode} is null and ${t.area} is null)`),
+    check('documents_target_ck', sql`(${t.type} = 'model' and ${t.systemCode} is not null and ${t.area} is not null) or (${t.type} = 'dict' and ${t.systemCode} is null)`),
     check('documents_why_ck', sql`char_length(btrim(${t.why})) between 1 and 1000`),
     check('documents_rev_ck', sql`${t.rev} >= 1`),
     foreignKey({ name: 'documents_snapshot_fk', columns: [t.snapshotId, t.snapshotHash], foreignColumns: [snapshots.id, snapshots.hash] }),

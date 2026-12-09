@@ -13,6 +13,7 @@ import { addEntity, createDoc, liveItems, SCHEMA_VER } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { runReadModelDef } from '../../../worker/src/intake/read-model-def.js';
 import { uploadLimits } from '../../src/model-imports/upload.service.js';
+import { loadStdEst } from '../../src/model-imports/std-est.js';
 import { PW, addUser, appUrl, interleave, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -465,5 +466,82 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect((await pg.db.select().from(I).where(eq(I.batchId, b!.id))).map((x) => [x.code, x.whole])).toEqual([['FILE_UNREADABLE', true]]);
     expect((await req('GET', `/model-imports/${b!.id}/plan`, { who: 'tmod' })).body.code).toBe('CONFLICT_STATE');
     expect((await req('POST', `/model-imports/${b!.id}/discard`, { who: 'tmod', ifMatch: b!.rev })).status).toBe(200);
+  });
+
+  it('[BH-import-excel-090][F-735] 계획 응답 plan.summary.stdEst — 반영할 테이블 컬럼 · 사용 용어 · 단어 분해 · 미등록 단어 · 볼 수 있는 결재 중 단어/용어 추가 문서만 pend', async () => {
+    const W = schema.words, T = schema.terms, DM = schema.domains;
+    await pg.owner.db.insert(DM).values({ id: 'D-G19', src: 'org', name: '명V100', chosung: '', dataType: 'V', length: 100 } as never).onConflictDoNothing();
+    for (const [id, name, abbr] of [['W-G19A', '고객', 'CUST'], ['W-G19B', '명', 'NM'], ['W-G19C', '부서', 'DEPT'], ['W-G19D', '코드', 'CD']] as const)
+      await pg.owner.db.insert(W).values({ id, src: 'org', name, abbr, chosung: '' } as never).onConflictDoNothing();
+    await pg.owner.db.insert(T).values({ id: 'T-G19A', src: 'org', name: '고객명', abbr: 'CUST_NM', chosung: '', domainId: 'D-G19' } as never).onConflictDoNothing();
+    await pg.owner.db.insert(T).values({ id: 'T-G19B', src: 'org', name: '부서명', abbr: 'DEPT_NM', chosung: '', domainId: 'D-G19', status: 'retired' } as never).onConflictDoNothing();
+    const rows = [
+      ['G19_A_M', '예상', '', 'CUST_NM', '고객명', 'VARCHAR2', '100', '', 'Y', 'Y'],
+      ['G19_A_M', '예상', '', 'DEPT_CD', '부서코드', 'VARCHAR2', '10'],
+      ['G19_A_M', '예상', '', 'BG_CD', '빙글코드', 'VARCHAR2', '10'],
+      ['G19_A_M', '예상', '', 'DEPT_NM', '부서명', 'VARCHAR2', '10'],
+    ];
+    const { id } = await uploadReady('tmod', { areaName: 'G19 예상' }, rows);
+    const est = async (who: string) => {
+      const r = await req('GET', `/model-imports/${id}/plan`, { who });
+      expect(r.status, r.raw).toBe(200);
+      return (r.body.plan as { summary: { stdEst?: Record<string, unknown> } }).summary.stdEst;
+    };
+    // 부서명 = 사용 아님(retired) 용어 → term이 아니라 단어 분해(부서 + 명)로 comb
+    expect(await est('tmod')).toEqual({ cols: 4, term: 1, comb: 2, unreg: 1, unregWords: ['빙글'], pend: 0 });
+    await pg.db.insert(schema.userRoles).values({ userId: 'tmod3', role: 'owner' }).onConflictDoNothing(); // 최종 승인 담당(결재선 공백 없음)
+    // 결재 중 사전 신청(단어 추가) 하나 — 사전 문서는 기관 전체가 볼 수 있다(canUserSeeDoc) → pend 1. 모델 문서 · 끝난 문서는 세지 않는다
+    const sub = await req('POST', '/approvals', { who: 'tmod', body: { type: 'dict', basket: 'g19-est', title: '빙글 신청', why: '단어 추가', items: [{ key: 'w1', kind: 'word', op: 'add', name: '빙글', abbr: 'BG', after: { eng: 'Bingle', description: '빙글 설명' } }] }, idem: 'g19-est' });
+    expect(sub.status, sub.raw).toBe(201);
+    const e2 = await est('tmod');
+    expect(e2).toMatchObject({ pend: 1, comb: 2, unreg: 0, unregWords: [] }); // 결재 중 단어로만 나뉘면 comb도 미등록도 아님(목업 decompose)
+    // 문서를 볼 수 없는 계정(외부 · 결재선 밖) — 같은 계획을 볼 수는 있어도 pend는 그 계정 기준
+    await pg.db.insert(US).values({ userId: 'tmod2', systemCode: 'ERP' }).onConflictDoNothing(); // 앞 시험이 담당을 회수했을 수 있다 — 계획은 볼 수 있게
+    await pg.db.update(schema.users).set({ kind: 'out', until: '2099-12-31' }).where(eq(schema.users.id, 'tmod2'));
+    try {
+      expect(await est('tmod2')).toMatchObject({ pend: 0 });
+    } finally {
+      await pg.db.update(schema.users).set({ kind: 'in', until: null }).where(eq(schema.users.id, 'tmod2'));
+    }
+  });
+  it('[BH-import-excel-090][TPG6F19-02] stdEst — 고유 컬럼 논리명이 PostgreSQL 바인드 매개변수 한도(65,535)를 넘어도 사용 용어 조회가 실패하지 않는다(엑셀 100,000행 한도 안)', async () => {
+    const N = 70_000;
+    const names = Array.from({ length: N }, (_, i) => `한도이름${i}`);
+    names[0] = '고객명'; // 앞 시험의 사용 용어 — 큰 배열 안에서도 찾는다
+    const draft = { tables: [{ phys: 'BIG', columns: names.map((logical) => ({ logical })) }] } as never;
+    const plan = { tables: [{ phys: 'BIG', action: 'add' }], summary: { blocking: 0 } } as never;
+    const [me] = await pg.db.select().from(schema.users).where(eq(schema.users.id, 'tmod'));
+    const r = await loadStdEst(pg.db as never, { id: me!.id } as never, draft, plan);
+    expect([r.cols, r.term]).toEqual([N, 1]);
+  }, 120_000);
+  it('[BH-import-excel-056][F-740] 다른 영역 참조 — 부모가 확정본에 있어야 참조로 가져온다(목업 import-excel 371 ~ 372 Z-06): 작업본에만 있으면 asReference를 저장해도 take false · 확정되면 다시 계획해 take(만들 관계 +1) · 빼면 해제', async () => {
+    const par = await createArea('G19 부모 영역');
+    await seedDoc(par, [{ phys: 'G19P_DEPT_M', name: '부모부서', cols: [['DEPT_CD', true]] }]);
+    const rows = [
+      ['G19C_EMP_M', '자식사원', '', 'EMP_NO', '사원번호', 'VARCHAR2', '10', '', 'Y', 'Y'],
+      ['G19C_EMP_M', '자식사원', '', 'DEPT_CD', '부서코드', 'VARCHAR2', '5', '', '', 'Y', '', '', 'G19P_DEPT_M', 'DEPT_CD'],
+    ];
+    const { id, rev } = await uploadReady('tmod', { areaName: 'G19 자식 영역' }, rows);
+    type P = { relations: Array<{ parentKind: string; parentPhys: string; status: string; take: boolean }>; summary: { relations: number } };
+    const plan = async () => (await req('GET', `/model-imports/${id}/plan`, { who: 'tmod' })).body.plan as P;
+    const relOf = (p: P) => p.relations.find((r) => r.parentPhys === 'G19P_DEPT_M');
+    const choose = async (asReference: string[], ifMatch: number) => {
+      const r = await req('PUT', `/model-imports/${id}/choices`, { who: 'tmod', body: { choices: { skipBlocked: false, asReference, revive: {} } }, ifMatch });
+      expect(r.status, r.raw).toBe(200);
+      expect(r.body.batch).toMatchObject({ choices: { asReference } });
+    };
+    const p0 = await plan();
+    expect(relOf(p0), JSON.stringify(p0.relations)).toMatchObject({ parentKind: 'other', status: 'new', take: false });
+    await choose(['G19P_DEPT_M'], rev);
+    expect(relOf(await plan())).toMatchObject({ take: false }); // 확정본 없음 — 참조할 수 없음
+    // 부모 영역 v1 확정(사본 연결) → 같은 선택으로 다시 계획하면 take
+    const [sn] = await pg.owner.db.insert(schema.snapshots).values({ areaId: par, ver: 1, hash: randomUUID().replace(/-/g, '').padEnd(64, '0'), body: {}, seq: 1, by: 'tmod', checkVer: 3 } as never).returning({ id: schema.snapshots.id });
+    await pg.owner.db.update(schema.modelVersions).set({ state: 'confirmed', snapshotId: sn!.id } as never).where(and(eq(schema.modelVersions.areaId, par), eq(schema.modelVersions.ver, 1)));
+    await choose(['G19P_DEPT_M'], rev + 1);
+    const p1 = await plan();
+    expect(relOf(p1)).toMatchObject({ parentKind: 'other', take: true });
+    expect(p1.summary.relations).toBe(p0.summary.relations + 1);
+    await choose([], rev + 2);
+    expect(relOf(await plan())).toMatchObject({ take: false });
   });
 });

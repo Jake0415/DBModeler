@@ -117,7 +117,8 @@ function afterOf(p: StdAlignPick, now: StdAlignValues, dict: StdAlignDict): StdA
       if (p.action === 'relink' && p.termId === undefined) return 'no_term';
       const t = term();
       if (!t) return 'no_term';
-      if (p.kind === 'entity') return { phys: t.abbr, term: t.id };
+      // 엔터티 용어 적용은 신청 연결도 지운다(승인 완료 T-DONE 행 — 목업 model.html 2750 delete e.reqDoc · TPG6F19-04). 다시 연결(relink)은 그대로
+      if (p.kind === 'entity') return p.action === 'apply_term' ? { phys: t.abbr, term: t.id, doc: null } : { phys: t.abbr, term: t.id };
       const ty = typeOf(t.domainId);
       const base: StdAlignValues = { name: t.name, phys: t.abbr, t: ty.t ?? now.t, len: ty.t !== undefined ? ty.len : now.len, scale: ty.t !== undefined ? ty.scale : now.scale, domain: t.domainId, term: t.id };
       return p.action === 'apply_term' ? { ...base, s: 'ok', doc: null, cand: null } : base;
@@ -156,7 +157,9 @@ export function alignChanges(rows: readonly StdJudgeRow[], model: ModelCheckMode
     if (!now) return { ...base, fields: {}, was: {}, skip: 'gone' as const };
     const was = Object.fromEntries(alignWatch(p.kind, p.action).map((k) => [k, now[k] ?? null])) as StdAlignValues;
     const row = findRow(rows, p.kind, p.itemId);
-    if (!row || !alignActions(row, model).includes(p.action)) return { ...base, fields: {}, was, skip: 'not_allowed' as const };
+    // 승인 완료(T-DONE) 행은 목록 처리가 없지만 띠 [반영]이 ‘용어 적용’으로 보낸다(목업 standardize.html 467 ~ 480 · D-082) — 그 조합만 허용
+    const doneApply = row?.code === 'T-DONE' && p.action === 'apply_term';
+    if (!row || (!doneApply && !alignActions(row, model).includes(p.action))) return { ...base, fields: {}, was, skip: 'not_allowed' as const };
     const after = afterOf(p, now, dict);
     if (typeof after === 'string') return { ...base, fields: {}, was, skip: after };
     const fields: Partial<Record<StdAlignField, StdAlignFieldChange>> = {};

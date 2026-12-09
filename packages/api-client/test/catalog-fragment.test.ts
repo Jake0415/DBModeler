@@ -30,6 +30,7 @@ describe('catalog 계약 조각 — operation · x-perm · x-errors', () => {
   it('[RP-R01][ST-R02] operation 목록(경로 · 메서드 · operationId · x-perm)이 계약과 같다 — area.manage operation 없음', () => {
     expect(ops.map((o) => `${o.method} ${o.path} ${o.operationId} ${JSON.stringify(o['x-perm'])}`).sort()).toEqual([
       'GET /api/v1/areas/{areaId} areasGet "model.view"',
+      'GET /api/v1/areas/{areaId}/modeler-candidates areasListModelerCandidates "area.info"',
       'GET /api/v1/systems catalogListSystems "model.view"',
       'GET /api/v1/systems/{code} catalogGetSystem "model.view"',
       'GET /api/v1/systems/{code}/areas areasList "model.view"',
@@ -101,7 +102,7 @@ describe('catalog 계약 조각 — operation · x-perm · x-errors', () => {
     const code = await checkMain([FRAGMENT], { openOperationsFile: EMPTY_OPEN });
     l.mockRestore();
     e.mockRestore();
-    expect(out.join('\n')).toContain('계약 검사 통과 — operation 11개');
+    expect(out.join('\n')).toContain('계약 검사 통과 — operation 12개');
     expect(code).toBe(0);
   });
 
@@ -109,15 +110,23 @@ describe('catalog 계약 조각 — operation · x-perm · x-errors', () => {
     type D = { paths: Record<string, Record<string, { operationId?: string; 'x-perm'?: string }>>; components: Record<string, Record<string, unknown>> };
     const real = JSON.parse(readFileSync(DEFAULT_INPUT, 'utf8')) as D;
     const frag = JSON.parse(readFileSync(FRAGMENT, 'utf8')) as D;
+    // 조각에만 있는 operation(BE 구현 전 — T-P2-G6F20 담당 모델러 후보 F-737)과 그것만 쓰는 스키마. 구현해 문서에 실리면 ‘아직 없다’ 단언이 깨진다 — 그때 목록에서 뺀다
+    const PENDING_OPS = ['areasListModelerCandidates'];
+    const PENDING_SCHEMAS = ['ModelerCandidate', 'ModelerCandidateList'];
     for (const [path, item] of Object.entries(frag.paths)) {
       for (const [method, o] of Object.entries(item)) {
         const got = real.paths[path]?.[method];
+        if (PENDING_OPS.includes(String(o.operationId))) {
+          expect(got, `${method} ${path} — 아직 문서에 없다`).toBeUndefined();
+          continue;
+        }
         expect(got, `${method} ${path}`).toBeDefined();
         expect(got!.operationId).toBe(o.operationId);
         expect(got!['x-perm']).toBe(o['x-perm']);
       }
     }
-    for (const [n, s] of Object.entries(frag.components.schemas ?? {})) if (n !== 'ApiError') expect(real.components.schemas?.[n], n).toEqual(s);
+    for (const n of PENDING_SCHEMAS) expect(real.components.schemas?.[n], `${n} — 아직 문서에 없다`).toBeUndefined();
+    for (const [n, s] of Object.entries(frag.components.schemas ?? {})) if (n !== 'ApiError' && !PENDING_SCHEMAS.includes(n)) expect(real.components.schemas?.[n], n).toEqual(s);
     const out: string[] = [];
     const l = vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => void out.push(a.join(' ')));
     const e = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void out.push(a.join(' ')));
