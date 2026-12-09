@@ -30,7 +30,7 @@ const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySele
 const memoTexts = () => [...document.querySelectorAll<HTMLTextAreaElement>('.memo textarea')].map((t) => t.value);
 const memo = (id: string, text: string): MemoSnap => ({ id, text, view: null, x: 600, y: 300, imp: null });
 const ERP = sys({ code: 'ERP', name: '통합ERP' });
-const A1 = area({ id: AREA, name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1 } });
+const A1 = area({ id: AREA, name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1, work: null } });
 const DOC2 = 'AP-2026-0012';
 const DOC3 = 'AP-2026-0031';
 const SUB = 'S06-제출본-메모';

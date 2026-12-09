@@ -215,7 +215,7 @@ describe('SC-10 검색 → 목록 · 건수 줄', () => {
   });
   it('[BH-dictionary-030] 많은 행(L-7) — 200건씩 받아 표 끝에 닿으면 nextCursor로 이어 받는다(앞 500건에서 자르지 않음)', async () => {
     const many = Array.from({ length: 450 }, (_, i) => searchItem({ id: `X-${i}`, name: `항목${i}` }));
-    const s = server('tda', many);
+    const s = server('tview', many); // 쪽 넘김만 본다 — 신청 권한이 있으면 머리 체크용으로 앞 500행을 미리 읽는다(TPG6F03-07)
     renderApp('/dictionary', s.responder);
     await waitFor(() => expect(loadedRows()).toBe(200));
     expect(listhead()).toContain('450건');
@@ -230,7 +230,7 @@ describe('SC-10 검색 → 목록 · 건수 줄', () => {
 describe('많은 행 — 검색어가 있을 때(D-032)', () => {
   it('[BH-dictionary-030][ST-R03] 검색어가 있으면 cursor 없이 page=2 · 3으로 이어 받는다', async () => {
     const many = Array.from({ length: 450 }, (_, i) => searchItem({ id: `X-${i}`, name: `고객${i}` }));
-    const s = server('tda', many);
+    const s = server('tview', many); // 쪽 넘김만 본다 — 신청 권한이 있으면 머리 체크용으로 앞 500행을 미리 읽는다(TPG6F03-07)
     renderApp('/dictionary?q=고객', s.responder);
     await waitFor(() => expect(loadedRows()).toBe(200));
     act(() => ioCallbacks.at(-1)!());
@@ -243,7 +243,7 @@ describe('많은 행 — 검색어가 있을 때(D-032)', () => {
   });
   it('[SC-18][ST-R03] 공통표준 코드 검색도 page로 이어 받는다', async () => {
     const many = Array.from({ length: 250 }, (_, i) => searchItem({ id: `C-${i}`, kind: 'code', src: 'common', name: `코드${i}` }));
-    const s = server('tda', many);
+    const s = server('tview', many); // 쪽 넘김만 본다 — 신청 권한이 있으면 머리 체크용으로 앞 500행을 미리 읽는다(TPG6F03-07)
     renderApp('/std-common?q=코드', s.responder);
     await waitFor(() => expect(loadedRows()).toBe(200));
     act(() => ioCallbacks.at(-1)!());
@@ -339,7 +339,7 @@ describe('주소 복원(MD-36) · 상세(PN-11)', () => {
 describe('오류 갈래 — 공통 오류 처리', () => {
   it('[SC-10] 400 깨진 cursor(이어 받기) — 이어 받기 실패 행 + [다시 시도](첫 쪽부터), 받은 행은 그대로', async () => {
     const many = Array.from({ length: 250 }, (_, i) => searchItem({ id: `X-${i}`, name: `항목${i}` }));
-    const s = server('tda', many);
+    const s = server('tview', many); // 쪽 넘김만 본다 — 신청 권한이 있으면 머리 체크용으로 앞 500행을 미리 읽는다(TPG6F03-07)
     renderApp('/dictionary', s.responder);
     await waitFor(() => expect(loadedRows()).toBe(200));
     s.queue.search = [{ status: 400, body: { code: 'VALIDATION_MALFORMED', message: '검색하지 않았습니다. 목록 위치(cursor)를 읽을 수 없습니다. 처음 쪽부터 다시 검색하세요', field: 'cursor' } }];
@@ -357,7 +357,7 @@ describe('오류 갈래 — 공통 오류 처리', () => {
   });
   it('[TP2103-02][L-6] 깨진 cursor를 서버가 계속 거부해도 [다시 시도]는 필터를 둔 채 첫 쪽(cursor 없음)부터 다시 받는다', async () => {
     const many = Array.from({ length: 250 }, (_, i) => searchItem({ id: `X-${i}`, kind: 'word', name: `항목${i}` }));
-    const s = server('tda', many);
+    const s = server('tview', many); // 쪽 넘김만 본다 — 신청 권한이 있으면 머리 체크용으로 앞 500행을 미리 읽는다(TPG6F03-07)
     const { responder, bad } = badCursor(s);
     renderApp('/dictionary?kind=word', responder);
     await waitFor(() => expect(loadedRows()).toBe(200));
@@ -380,7 +380,7 @@ describe('오류 갈래 — 공통 오류 처리', () => {
   });
   it('[TP2103-02][SC-18] 공통표준 코드 — 깨진 cursor 400 뒤 [다시 시도]는 첫 쪽부터', async () => {
     const many = Array.from({ length: 250 }, (_, i) => searchItem({ id: `C-${i}`, kind: 'code', src: 'common', name: `코드${i}` }));
-    const s = server('tda', many);
+    const s = server('tview', many); // 쪽 넘김만 본다 — 신청 권한이 있으면 머리 체크용으로 앞 500행을 미리 읽는다(TPG6F03-07)
     const { responder, bad } = badCursor(s);
     renderApp('/std-common', responder);
     await waitFor(() => expect(loadedRows()).toBe(200));
@@ -399,7 +399,7 @@ describe('오류 갈래 — 공통 오류 처리', () => {
     ['사전', '/dictionary', (i: number) => searchItem({ id: `X-${i}`, name: `항목${i}` })],
     ['공통표준', '/std-common', (i: number) => searchItem({ id: `C-${i}`, kind: 'code', src: 'common', name: `코드${i}` })],
   ] as const)('[TP2103-R1-01] %s — 400 뒤 첫 쪽을 다시 받는 동안 표 끝에 닿아도 깨진 cursor를 다시 보내지 않고 첫 쪽이 그려진다', async (_n, path, mk) => {
-    const s = server('tda', Array.from({ length: 250 }, (_, i) => mk(i)));
+    const s = server('tview', Array.from({ length: 250 }, (_, i) => mk(i))); // 쪽 넘김만 본다(TPG6F03-07 — 신청 권한이 있으면 앞 500행을 미리 읽음)
     const { responder, bad, release } = badCursor(s, true);
     renderApp(path, responder);
     await waitFor(() => expect(loadedRows()).toBe(200));

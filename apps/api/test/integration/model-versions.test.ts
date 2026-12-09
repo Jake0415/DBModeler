@@ -15,7 +15,7 @@ import {
 import { addEntity, entitiesMap, initDoc, setAttrStd, toSnapshot } from '@neodb/model-doc';
 import { snapshotHash } from '@neodb/rules';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
-import { freezeKeyOf, freezeOwnerOf } from '../../src/model-versions/model-versions.service.js';
+import { NEXT_VERSION_ACT, freezeKeyOf, freezeOwnerOf } from '../../src/model-versions/model-versions.service.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -51,6 +51,8 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
   let listener: PoolClient;
   let rpc: Server;
   let mode: Mode = 'ok';
+  /** freeze 응답 전에 기다릴 것(동시 신청 순서 고정 — TPG6F10-03) */
+  let freezeGate: ((key: string) => Promise<void>) | null = null;
   const calls: Call[] = [];
   const frozen = new Map<string, { key: string; seq: number; at: string; hash: string }>();
   const notes: ModelVersionStateNotice[] = [];
@@ -139,6 +141,7 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
           frozen.delete(id);
           return send(200, { ok: true, seq: f.seq, at: new Date().toISOString() });
         }
+        if (freezeGate) await freezeGate(b.key);
         if (mode === 'hang') return; // 응답하지 않음 — API 시간 제한(10초)
         const v = await pg.owner.pool.query<{ state: string; freeze_key: string | null; frozen_seq: string | null; frozen_hash: string | null; frozen_at: Date | null }>(
           'select state, freeze_key, frozen_seq, frozen_hash, frozen_at from model.model_versions where area_id = $1 and ver = $2', [b.areaId, b.ver]);
@@ -225,6 +228,13 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       const [d] = await pg.db.select().from(D).where(eq(D.id, docId));
       expect(d).toMatchObject({ type: 'model', step: 'da', line: ['da', 'biz', 'final'], systemCode: 'ERP', area: eHr, modelVer: 1, req: 'tmod', snapshotId: snapId, snapshotHash: snapHash });
       expect(d!.submitMeta).toMatchObject({ v: 1, check: { block: 0, rulesVer: defaultCheckPolicy().ver }, diffCount: null });
+      // BH-model-535 — 묶음(struct · std · name · sync)별 { block, warn } · 묶음 합 = 합계(F-734)
+      const chk = (d!.submitMeta as { check: Record<string, { block: number; warn: number }> & { block: number; warn: number } }).check;
+      for (const g of ['struct', 'std', 'name', 'sync']) expect(chk[g], g).toEqual({ block: expect.any(Number), warn: expect.any(Number) });
+      expect(['struct', 'std', 'name', 'sync'].reduce((n, g) => n + chk[g]!.block, 0)).toBe(chk.block);
+      expect(['struct', 'std', 'name', 'sync'].reduce((n, g) => n + chk[g]!.warn, 0)).toBe(chk.warn);
+      // BH-ddl-027 — 사본에 제출 당시 시스템 스키마
+      expect(s!.schemaName).toBe('erp');
       const v = await verRow(eHr);
       expect(v).toMatchObject({ state: 'review', snapshotId: snapId, frozenSeq: null, freezeKey: null, frozenHash: null, freezeExpiresAt: null });
       expect((await pg.db.select({ act: H.act }).from(H).where(eq(H.docId, docId))).map((h) => h.act)).toEqual(['submit']);
@@ -249,12 +259,53 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect(other.body).toMatchObject({ code: 'CONFLICT_DUPLICATE', field: 'Idempotency-Key' });
     });
 
-    it('[D-040] 결재 중(review) 버전 신청 → 409 CONFLICT_STATE · RPC 안 부름', async () => {
+    it('[D-040][BH-model-358] 결재 중(review) 버전 신청 → 409 CONFLICT_DUPLICATE(진행 중 문서 번호 · ‘이미 진행 중인 확정 신청 <문서>이 있습니다’) · 낡은 rev여도 같음 · RPC 안 부름 · 문서 1건', async () => {
       const n = calls.length;
-      const r = await submit('tmod', eHr, 1, await body(eHr));
-      expect(r.status).toBe(409);
-      expect(r.body).toMatchObject({ code: 'CONFLICT_STATE' });
+      for (const extra of [{}, { expectedRev: Number((await verRow(eHr)).rev) + 5 }]) {
+        const r = await submit('tmod', eHr, 1, await body(eHr, 1, extra));
+        expect(r.status).toBe(409);
+        expect(r.body).toMatchObject({ code: 'CONFLICT_DUPLICATE', message: `이미 진행 중인 확정 신청 ${docId}이 있습니다`, detail: { reason: 'in_review', docId, state: 'review' } });
+      }
       expect(calls.length).toBe(n);
+      expect(await docCount(eHr)).toBe(1);
+    });
+
+    it('[TPG6F10-01][ARCH-13.2] 중복 신청 — 진행 중 문서를 볼 수 없는 같은 영역 모델러(tmod2)는 번호 없이 ‘이미 진행 중인 확정 신청이 있습니다’(코드 그대로)', async () => {
+      const r = await submit('tmod2', eHr, 1, await body(eHr));
+      expect(r.status).toBe(409);
+      expect(r.body).toMatchObject({ code: 'CONFLICT_DUPLICATE', message: '이미 진행 중인 확정 신청이 있습니다', detail: { reason: 'in_review', state: 'review' } });
+      expect(r.body.detail).not.toHaveProperty('docId');
+      expect(JSON.stringify(r.body)).not.toContain(docId);
+      // 볼 수 있는 신청자는 번호 그대로
+      const mine = await submit('tmod', eHr, 1, await body(eHr));
+      expect(mine.body).toMatchObject({ code: 'CONFLICT_DUPLICATE', detail: { docId } });
+    });
+
+    it('[BH-system-076] 영역 응답 reviewDocId — 결재 중 + 그 문서를 볼 수 있는 호출자만(목록 · 한 건 · 고치기), 못 보면 칸 없음', async () => {
+      for (const who of ['tmod', 'tda', 'tbiz']) {
+        const one = await req('GET', `/areas/${eHr}`, { who });
+        expect(one.status, who).toBe(200);
+        expect(one.body.reviewDocId, who).toBe(docId);
+      }
+      for (const who of ['tmod2', 'tbiz2', 'tview']) {
+        const one = await req('GET', `/areas/${eHr}`, { who });
+        expect(one.status, who).toBe(200);
+        expect(one.body, who).not.toHaveProperty('reviewDocId');
+      }
+      const list = await req('GET', '/systems/ERP/areas', { who: 'tmod' });
+      const items = list.body.items as Array<{ id: string; reviewDocId?: string }>;
+      expect(items.find((x) => x.id === eHr)!.reviewDocId).toBe(docId);
+      expect(items.find((x) => x.id === ePay)).not.toHaveProperty('reviewDocId');
+      const list2 = await req('GET', '/systems/ERP/areas', { who: 'tmod2' });
+      expect((list2.body.items as Array<{ id: string }>).find((x) => x.id === eHr)).not.toHaveProperty('reviewDocId');
+      const cur = await req('GET', `/areas/${eHr}`, { who: 'tmod' });
+      const up = await req('PATCH', `/areas/${eHr}`, { who: 'tmod', ifMatch: Number(cur.body.rev), body: { description: '인사 영역(수정)' } });
+      expect(up.status, JSON.stringify(up.body)).toBe(200);
+      expect(up.body.reviewDocId).toBe(docId);
+      expect(up.body).not.toHaveProperty('noEditor');
+      const up2 = await req('PATCH', `/areas/${eHr}`, { who: 'tmod2', ifMatch: Number(up.body.rev), body: { description: '인사 영역' } });
+      expect(up2.status, JSON.stringify(up2.body)).toBe(200);
+      expect(up2.body).not.toHaveProperty('reviewDocId');
     });
 
     it('[ARCH-13.2] 사본 조회 — 결재 중 제출 사본: 신청자 · DA · 최종 · 할당 업무 담당자 200 / 조회만 · 비할당 업무 담당자 · 다른 모델러 404 · 범위 밖 403', async () => {
@@ -293,19 +344,25 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       const r = await req('GET', `/approvals/${docId}`, { who: 'tda' });
       expect(r.status).toBe(200);
       expect(r.body).toMatchObject({ ver: 1, snapshotId: snapId, snapshotHash: `sha256:${snapHash}`, snapshotLegacy: false, check: { block: 0 }, rate: 100, bad: 0, exList: [], linkedReqs: [], diffCount: null, stepApprovers: 1 });
+      // BH-model-535 — 기록의 묶음 수가 상세 check로(파서가 버리지 않음)
+      expect(r.body.check).toMatchObject({ struct: { block: 0 }, std: { block: 0 }, name: { block: 0 }, sync: { block: 0 } });
     });
 
-    it('[ARCH-13.1][ARCH-13.4] 결재 → 확정(재검사 통과 · 605 다음 버전) → 확정본 조회 · 목록 latestConfirmed', async () => {
+    it('[ARCH-13.1][ARCH-13.4][BH-model-060][BH-model-430] 결재 → 확정(재검사 통과) — 다음 작업 버전을 만들지 않는다(D-070 1) → 확정본 조회 · 목록 latestConfirmed', async () => {
       for (const [who, rev] of [['tda', 1], ['tbiz', 2], ['town', 3]] as const) {
         const r = await req('POST', `/approvals/${docId}/approve`, { who, ifMatch: rev, body: {} });
         expect(r.status, `${who} ${JSON.stringify(r.body)}`).toBe(200);
       }
       expect((await verRow(eHr)).state).toBe('confirmed');
-      expect((await verRow(eHr, 2))).toMatchObject({ state: 'edit', baseVer: 1 });
+      expect(await verRow(eHr, 2)).toBeUndefined();
+      expect((await pg.db.select({ act: AE.act }).from(AE).where(eq(AE.act, NEXT_VERSION_ACT))).length).toBe(0);
       const list = await req('GET', `/areas/${eHr}/versions`, { who: 'tview' });
-      expect(list.body).toMatchObject({ latestConfirmed: 1, items: [{ ver: 2, state: 'edit', snapshot: null }, { ver: 1, state: 'confirmed', snapshot: { id: snapId }, docId }] });
+      expect(list.body).toMatchObject({ latestConfirmed: 1, items: [{ ver: 1, state: 'confirmed', snapshot: { id: snapId }, docId }] });
+      expect((list.body.items as unknown[]).length).toBe(1);
       // D-063(T-P2-604f): 확정본은 볼 수 있는 문서가 없어도 승인 문서 id를 준다 — 문서 자체는 여전히 404(존재 숨김)
       expect((await req('GET', `/approvals/${docId}`, { who: 'tview' })).status).toBe(404);
+      // BH-system-076 — 확정되면 진행 중 문서가 없으니 칸 없음
+      expect((await req('GET', `/areas/${eHr}`, { who: 'tmod' })).body).not.toHaveProperty('reviewDocId');
     });
 
     it('[F-449][D-063][TP2604f-04] 확정본에 나중 done 문서 2개(볼 수 있는 것 1 · 0)가 더 이어져도 — docId = 확정을 만든 승인 문서(누가 보든 같음) · 그 문서는 tview에게 404', async () => {
@@ -321,7 +378,7 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       const r = await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who: 'tview' });
       expect(r.body).toMatchObject({ kind: 'confirmed', docId });
       expect((await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who: 'tda' })).body).toMatchObject({ docId });
-      expect((await req('GET', `/areas/${eHr}/versions`, { who: 'tview' })).body).toMatchObject({ items: [{ ver: 2 }, { ver: 1, docId }] });
+      expect((await req('GET', `/areas/${eHr}/versions`, { who: 'tview' })).body).toMatchObject({ items: [{ ver: 1, docId }] });
       // tview는 확정을 만든 문서 상세를 못 본다(404) — 화면은 목록 docId로 사본을 열고 결재 링크만 숨긴다
       expect((await req('GET', `/approvals/${docId}`, { who: 'tview' })).status).toBe(404);
     });
@@ -341,7 +398,14 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       for (const who of ['tda', 'tview']) expect((await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who })).body, who).toMatchObject({ docId });
     });
 
-    it('[ARCH-13.1] 다음 작업 버전 — 이미 열린 v2 200 created false · 확정 전 v2에서 409 not_confirmed · 없는 v9 404(F-505) · 행이 없으면 201', async () => {
+    it('[ARCH-13.1][BH-model-061][BH-model-062] 다음 작업 버전 — 명시 시작만: 범위 밖 403 · 겹친 요청 둘이면 행 하나(201 + 200 created false) · 감사 1행 · 다시 200 · 확정 전 v2에서 409 not_confirmed · 없는 v9 404(F-505)', async () => {
+      expect((await req('POST', `/areas/${eHr}/versions/1/next`, { who: 'tview', key: `k-${randomUUID()}` })).status).toBe(403);
+      expect(await verRow(eHr, 2)).toBeUndefined();
+      const both = await Promise.all([1, 2].map(() => req('POST', `/areas/${eHr}/versions/1/next`, { who: 'tmod', key: `k-${randomUUID()}` })));
+      expect(both.map((r) => r.status).sort()).toEqual([200, 201]);
+      expect(both.find((r) => r.status === 201)!.body).toEqual({ ver: 2, baseVer: 1, state: 'edit', rev: 1, created: true });
+      expect((await pg.db.select().from(MV).where(eq(MV.areaId, eHr))).map((v) => v.ver).sort()).toEqual([1, 2]);
+      expect((await pg.db.select({ target: AE.target }).from(AE).where(eq(AE.act, NEXT_VERSION_ACT))).map((a) => a.target)).toEqual([expect.stringMatching(/ v2$/)]);
       const open = await req('POST', `/areas/${eHr}/versions/1/next`, { who: 'tmod', key: `k-${randomUUID()}` });
       expect(open.status, JSON.stringify(open.body)).toBe(200);
       expect(open.body).toEqual({ ver: 2, baseVer: 1, state: 'edit', rev: 1, created: false });
@@ -745,6 +809,65 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect(r.status, JSON.stringify(r.body)).toBe(201);
       expect(r.body).toMatchObject({ frozenSeq: seq });
       expect([await snapCount(a), await docCount(a)]).toEqual([1, 1]);
+    });
+
+    it('[TPG6F10-03][BH-model-358] 미리 검사를 함께 통과한 동시 신청 두 건 — 늦은 쪽이 collab not_edit를 받아도 CONFLICT_DUPLICATE(번호는 볼 수 있을 때만) · 한 건 201 · 문서 1건 · 늦은 쪽 unfreeze 없음', async () => {
+      for (const [late, sees] of [['tmod', true], ['tmod2', false]] as const) {
+        const a = await mkArea(`수정1-동시-${late}`);
+        await edit(a, 1, goodModel(a, 1));
+        const b0 = await body(a);
+        const kA = `k-${randomUUID()}`, kB = `k-${randomUUID()}`;
+        let bArrived!: () => void;
+        const bIn = new Promise<void>((r) => { bArrived = r; });
+        let aDone!: () => void;
+        const aOut = new Promise<void>((r) => { aDone = r; });
+        // A의 고정은 B가 미리 검사를 지나 freeze에 닿은 뒤에, B의 freeze 답은 A가 커밋(201)한 뒤에
+        freezeGate = async (key) => {
+          if (key.startsWith(freezeOwnerOf('tmod', kA))) await bIn;
+          else if (key.startsWith(freezeOwnerOf(late, kB))) { bArrived(); await aOut; }
+        };
+        try {
+          const pa = submit('tmod', a, 1, b0, kA).then((r) => { aDone(); return r; });
+          const pb = submit(late, a, 1, b0, kB);
+          const [ra, rb] = await Promise.all([pa, pb]);
+          expect(ra.status, JSON.stringify(ra.body)).toBe(201);
+          expect(rb.status, JSON.stringify(rb.body)).toBe(409);
+          const id = ra.body.docId as string;
+          if (sees) expect(rb.body).toMatchObject({ code: 'CONFLICT_DUPLICATE', message: `이미 진행 중인 확정 신청 ${id}이 있습니다`, detail: { reason: 'in_review', docId: id, state: 'review' } });
+          else {
+            expect(rb.body).toMatchObject({ code: 'CONFLICT_DUPLICATE', message: '이미 진행 중인 확정 신청이 있습니다', detail: { reason: 'in_review', state: 'review' } });
+            expect(JSON.stringify(rb.body)).not.toContain(id);
+          }
+          expect(await docCount(a)).toBe(1);
+          expect(calls.filter((c) => c.op === 'unfreeze' && c.key.startsWith(freezeOwnerOf(late, kB)))).toHaveLength(0);
+        } finally {
+          freezeGate = null;
+        }
+      }
+    });
+
+    it('[BH-system-014] 영역 만들기 201 noEditor — 편집할 수 있는 활성 계정이 없는 시스템 true · 있으면 false · 한 건 조회에는 칸 없음', async () => {
+      const sys = await req('POST', '/systems', { who: 'tadm', body: { code: 'NOED', name: '편집자 없음', dbms: 'Oracle', dbmsVersion: '1', schema: 'noed' } });
+      expect(sys.status, JSON.stringify(sys.body)).toBe(201);
+      const r = await req('POST', '/systems/NOED/areas', { who: 'tadm', body: { name: '빈 영역' } });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      expect(r.body.noEditor).toBe(true);
+      expect((await req('GET', `/areas/${r.body.id as string}`, { who: 'tadm' })).body).not.toHaveProperty('noEditor');
+      const e = await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: '편집자 있음' } });
+      expect(e.status).toBe(201);
+      expect(e.body.noEditor).toBe(false);
+      // 사용 중지 · 기한 지남은 세지 않는다 — 유일한 편집자를 사용 중지하면 true
+      await pg.owner.db.insert(schema.userSystems).values({ userId: 'tother', systemCode: 'NOED' });
+      const r2 = await req('POST', '/systems/NOED/areas', { who: 'tadm', body: { name: '모델러 있음' } });
+      expect(r2.body.noEditor).toBe(false);
+      await pg.owner.db.update(schema.users).set({ until: '2000-01-01' }).where(eq(schema.users.id, 'tother'));
+      try {
+        const r3 = await req('POST', '/systems/NOED/areas', { who: 'tadm', body: { name: '기한 지남' } });
+        expect(r3.body.noEditor).toBe(true);
+      } finally {
+        await pg.owner.db.update(schema.users).set({ until: '2099-12-31' }).where(eq(schema.users.id, 'tother'));
+        await pg.owner.db.delete(schema.userSystems).where(and(eq(schema.userSystems.userId, 'tother'), eq(schema.userSystems.systemCode, 'NOED')));
+      }
     });
 
     it('[TP2602-06] 시스템 사용자 지정 타입 매핑(rev 4)으로 신청 → 사본 type_rules_ver = 4', async () => {

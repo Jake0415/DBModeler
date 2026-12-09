@@ -26,12 +26,12 @@ const rowsOf = <T>(r: { rows: unknown[] }) => r.rows as T[];
 export async function loadScanTargets(db: Db | DbTx): Promise<ScanTarget[]> {
   const rows = rowsOf<{
     area_id: string; ver: number; state: ScanTarget['state']; snap_hash: string | null; max_seq: string;
-    src_kind: ScanHead['srcKind'] | null; src_seq: string | null; h_hash: string | null; dict_gen: string | null; type_gen: string | null; policy_gen: string | null; rules_ver: number | null; h_state: ScanHead['state'] | null;
+    src_kind: ScanHead['srcKind'] | null; src_seq: string | null; h_hash: string | null; dict_gen: string | null; type_gen: string | null; policy_gen: string | null; rules_ver: number | null; h_state: ScanHead['state'] | null; h_at: string | null;
   }>(await db.execute(sql`
     select v.area_id, v.ver, v.state, s.hash snap_hash,
       greatest(coalesce((select max(u.seq) from model.ydoc_updates u where u.area_id = v.area_id and u.ver = v.ver), 0),
                coalesce((select max(c.seq) from model.ydoc_checkpoints c where c.area_id = v.area_id and c.ver = v.ver), 0)) max_seq,
-      h.src_kind, h.src_seq, h.snap_hash h_hash, h.dict_gen, h.type_gen, h.policy_gen, h.rules_ver, h.state h_state
+      h.src_kind, h.src_seq, h.snap_hash h_hash, h.dict_gen, h.type_gen, h.policy_gen, h.rules_ver, h.state h_state, h.updated_at::text h_at
     from model.model_versions v
     join catalog.areas a on a.id = v.area_id and a.deleted_at is null
     left join model.snapshots s on s.id = v.snapshot_id
@@ -43,7 +43,7 @@ export async function loadScanTargets(db: Db | DbTx): Promise<ScanTarget[]> {
     areaId: r.area_id, ver: Number(r.ver), state: r.state, snapHash: r.snap_hash, maxSeq: Number(r.max_seq),
     head: r.src_kind === null ? null : {
       srcKind: r.src_kind, srcSeq: r.src_seq === null ? null : Number(r.src_seq), snapHash: r.h_hash,
-      dictGen: Number(r.dict_gen), typeGen: Number(r.type_gen), policyGen: Number(r.policy_gen), rulesVer: Number(r.rules_ver), state: r.h_state!,
+      dictGen: Number(r.dict_gen), typeGen: Number(r.type_gen), policyGen: Number(r.policy_gen), rulesVer: Number(r.rules_ver), state: r.h_state!, ...(r.h_at ? { at: r.h_at } : {}),
     },
   }));
 }
@@ -92,13 +92,18 @@ export interface ScanResult { targets: number; sent: number; full: number; items
 /**
  * 훑기 한 번 — 계획(한 스냅샷) → 머리 표시 · 짓기 보내기 → 바뀐 참조 정리.
  * - markStale: 세대가 올랐는데 아직 짓지 못한 fresh 머리를 stale로(상태만 — R1-01, 503b 목록 head.stale ‘판정 갱신 중’).
- * - mark: 영향 항목 0 — 머리 기준만 계획 세대로 올린다(markJudgeHead fresh — 집계 · 구축 시각은 그대로).
+ * - mark: 영향 항목 0 — 머리 기준만 계획 세대로 올린다(markJudgeHead fresh — 집계 · 구축 시각은 그대로). 계획 때 본 머리가 그대로일 때만(markIfUnchanged — TPG6F16-02).
  * - 정리(할 일 8 · 확인 필요 5): 종류마다 대상 머리 세대 중 가장 낮은 값 이하인 행만 지운다(모든 머리가 따라잡은 세대). 대상 머리가 없으면 계획 세대 이하 전부
  *   (머리 없는 영역은 full로 지으므로 기다리지 않는다). 대상 밖 머리(지난 확정본)는 기다리지 않는다.
  */
 export async function runJudgeScan(deps: ScanDeps): Promise<ScanResult> {
   const t0 = Date.now();
   const plan = await planScan(deps.db, deps.rulesVer ?? JUDGE_RULES_VER);
+  return applyScanPlan(deps, plan, t0);
+}
+
+/** 계획 적용 — 머리 표시 · 짓기 보내기 · 바뀐 참조 정리(runJudgeScan의 뒤쪽. 계획과 적용 사이에 끼어든 쓰기를 시험할 수 있게 나눔 — TPG6F16-02) */
+export async function applyScanPlan(deps: ScanDeps, plan: ScanPlan, t0: number = Date.now()): Promise<ScanResult> {
   const out: ScanResult = { targets: plan.targets.length, sent: 0, full: 0, items: 0, marked: 0, staled: 0, dirtyDeleted: 0, dirtyLeft: 0, ms: 0 };
   for (let i = 0; i < plan.targets.length; i += 1) {
     const t = plan.targets[i]!;
@@ -108,7 +113,7 @@ export async function runJudgeScan(deps: ScanDeps): Promise<ScanResult> {
     const basis = h ? { srcKind: h.srcKind, srcSeq: h.srcSeq, snapHash: h.snapHash, gens: plan.gens, rulesVer: h.rulesVer } : null;
     try {
       if (d.action === 'mark') {
-        if (basis && (await markJudgeHead(deps.db, t.areaId, t.ver, { basis, state: 'fresh' }))) out.marked += 1;
+        if (basis && (await markIfUnchanged(deps.db, t, basis))) out.marked += 1;
         continue;
       }
       if (d.markStale && basis && (await markJudgeHead(deps.db, t.areaId, t.ver, { basis, state: 'stale' }))) out.staled += 1;
@@ -129,6 +134,24 @@ export async function runJudgeScan(deps: ScanDeps): Promise<ScanResult> {
   out.ms = Date.now() - t0;
   if (out.sent || out.marked || out.staled || out.dirtyDeleted) deps.log.info('판정 훑기', { ...out });
   return out;
+}
+
+type MarkBasis = Parameters<typeof markJudgeHead>[3]['basis'];
+/**
+ * mark 적용(TPG6F16-02) — 계획 때 본 머리(상태 · 갱신 시각 updated_at)가 그대로일 때만 기준을 올리고 fresh로(조건부 갱신).
+ * 계획과 적용 사이에 결재 트랜잭션(apps/api judge-stale markDictDocHeadsStale — 사전 문서가 끝날 때)이 머리를 stale로 바꿨으면 건너뛴다:
+ * 그 stale은 판정 입력(열린 신청)이 바뀌었다는 뜻이라 세대만 올려 fresh로 덮으면 옛 판정이 다시 최신으로 보인다. 다음 훑기가 stale 머리를 full로 다시 짓는다.
+ * 잠금 순서는 결재 쪽과 같다(버전 FOR SHARE → 머리 FOR UPDATE) — 결재가 커밋할 때까지 기다린 뒤 커밋된 머리를 다시 읽는다. 갱신 시각이 없는 계획은 적용하지 않는다.
+ */
+export async function markIfUnchanged(db: Db, t: ScanTarget, basis: MarkBasis): Promise<boolean> {
+  const h = t.head;
+  if (!h?.at) return false;
+  return db.transaction(async (tx) => {
+    if (!rowsOf(await tx.execute(sql`select 1 as ok from model.model_versions where area_id = ${t.areaId} and ver = ${t.ver} for share`)).length) return false;
+    const [cur] = rowsOf<{ state: string; at: string }>(await tx.execute(sql`select state, updated_at::text as at from model.judge_heads where area_id = ${t.areaId} and ver = ${t.ver} for update`));
+    if (!cur || cur.state !== h.state || cur.at !== h.at) return false;
+    return markJudgeHead(tx, t.areaId, t.ver, { basis, state: 'fresh' });
+  });
 }
 
 /** 작업 정의 — 하나만 대기 · 실행(singletonKey scan) · 1분 cron 안전망. 실패해도 다음 깨우기가 다시 훑으므로 재시도 1회 */

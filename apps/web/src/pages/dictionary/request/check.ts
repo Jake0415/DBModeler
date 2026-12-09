@@ -14,11 +14,17 @@ export type { CheckProblem };
 
 /** 분해 결과 — 구성 단어 · 결합 약어 · 미등록 단어 */
 export interface Analysis {
-  parts: Array<{ w: string; abbr?: string; unknown?: boolean; basket?: boolean; ok?: boolean }>;
+  parts: Array<{ w: string; abbr?: string; unknown?: boolean; basket?: boolean; ok?: boolean; doc?: string }>;
   abbr: string;
+  /** 모든 구성 단어가 사전(승인) · 바구니에 있다 — 미등록 · 승인 전이 없을 때만(목업 withBasket dc.ok) */
   ok: boolean;
+  /** 미등록 조각 · 승인 전 단어 */
+  unknown: string[];
+  pending: string[];
   /** 1음절 분해 의심 */
   sus: boolean;
+  /** 엔터티 용어: 끝 분류어와 물리 접미 */
+  sfx?: { w: string; a: string };
 }
 
 export interface DictCheckPort {
@@ -88,9 +94,10 @@ export function rulesCheckPort(ctx: CheckCtx | null): DictCheckPort {
       const sep = pol.naming.sep;
       const inBatch = new Set(words.map((w) => w.name));
       const parts = dc.parts.map((p) => ({ ...p, ...(inBatch.has(p.w) ? { basket: true } : {}) }));
-      const unknown = parts.some((p) => p.unknown);
+      const unknown = parts.filter((p) => p.unknown).map((p) => p.w);
+      const pending = parts.filter((p) => !p.unknown && p.ok === false).map((p) => p.w);
       const abbr = parts.map((p) => p.abbr || '?').join(sep) + (sfx ? sep + sfx.a : '');
-      return { parts, abbr, ok: !unknown, sus: dc.sus };
+      return { parts, abbr, ok: !unknown.length && !pending.length, unknown, pending, sus: dc.sus, ...(sfx ? { sfx: { w: sfx.w, a: sfx.a } } : {}) };
     },
   };
 }

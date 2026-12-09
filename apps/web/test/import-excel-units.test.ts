@@ -70,8 +70,8 @@ describe('단계 · 아래 줄 버튼', () => {
 
 describe('② 영역 이유', () => {
   it('[BH-import-excel-021] 결재 중 · 확정본 · 편집 권한 없음 · 보통', () => {
-    expect(areaReason(area({ id: 'a', version: { ver: 2, state: 'review', baseVer: 1, rev: 1 } }), true)).toBe('결재 중');
-    expect(areaReason(area({ id: 'a', version: { ver: 2, state: 'confirmed', baseVer: 1, rev: 1 } }), true)).toBe('확정본 — 새 작업 버전을 먼저 시작');
+    expect(areaReason(area({ id: 'a', version: { ver: 2, state: 'review', baseVer: 1, rev: 1, work: null } }), true)).toBe('결재 중');
+    expect(areaReason(area({ id: 'a', version: { ver: 2, state: 'confirmed', baseVer: 1, rev: 1, work: null } }), true)).toBe('확정본 — 새 작업 버전을 먼저 시작');
     expect(areaReason(area({ id: 'a' }), false)).toBe('편집 권한 없음');
     expect(areaReason(area({ id: 'a' }), true)).toBe('');
   });

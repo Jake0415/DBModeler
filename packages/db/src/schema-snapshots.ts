@@ -49,6 +49,11 @@ export const snapshots = modelNs.table(
      * 승인 재검사(§13.3)는 이 판의 검수 기준으로 다시 계산한다. submit이면 1 이상 필수, legacy(0009 이전 판)는 null.
      */
     checkVer: integer('check_ver'),
+    /**
+     * 제출 당시 시스템 스키마(T-P2-G6F18 · 0019 — 목업 model.html 1524줄 sysAt.schema, BH-ddl-027). 사본 기준 DDL은 이 이름을 쓰고,
+     * null(0019 이전 사본 · legacy)이면 지금 시스템 스키마(catalog.systems.schema_name).
+     */
+    schemaName: text('schema_name'),
     by: text('by').notNull(),
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -68,6 +73,7 @@ export const snapshots = modelNs.table(
     check('snapshots_base_ck', sql`(${t.baseVer} is null and ${t.baseHash} is null) or (${t.baseVer} is not null and ${t.baseHash} is not null and ${t.baseVer} < ${t.ver} and ${t.baseHash} ~ '^[0-9a-f]{64}$')`),
     check('snapshots_origin_ck', sql`${t.origin} in ('submit', 'legacy')`),
     check('snapshots_check_ver_ck', sql`(${t.checkVer} is null or ${t.checkVer} >= 1) and (${t.origin} <> 'submit' or ${t.checkVer} is not null)`),
+    check('snapshots_schema_name_ck', sql`${t.schemaName} is null or length(btrim(${t.schemaName})) > 0`),
     check('snapshots_by_ck', sql`length(btrim(${t.by})) > 0`),
   ],
 );

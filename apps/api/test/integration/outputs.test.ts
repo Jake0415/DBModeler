@@ -227,6 +227,29 @@ describe('통합: outputs BE(T-P2-702)', () => {
     expect((await audits('ERP_고객_v1.sql'))[0]!.why).toMatch(/ · 개인정보 1개 · 사유 감리 제출$/);
   });
 
+  it('[BH-ddl-027] 사본 기준 DDL = 제출 당시 스키마(snapshots.schema_name) · 옛 사본(null)은 지금 시스템 스키마 · 작업본은 지금 스키마', async () => {
+    // 제출 당시 스키마 OLD_SCH가 남은 사본(사본은 불변 — 새 영역에 넣는다) · 지금 시스템 스키마는 ERP
+    const s27 = await area('ERP', '스키마시험');
+    await pg.owner.db.insert(MV).values({ areaId: s27, ver: 1, state: 'edit' }).onConflictDoNothing();
+    const hash = createHash('sha256').update(`s27-${randomUUID()}`).digest('hex');
+    const [s] = await pg.owner.db.insert(SNAP).values({ areaId: s27, ver: 1, hash, body: M_OK as Record<string, unknown>, seq: 0, namingTemplateId: 'default', namingTemplateVer: 1, checkVer: CHECK_VER, by: 'tmod', schemaName: 'OLD_SCH' }).returning();
+    await pg.owner.db.update(MV).set({ state: 'confirmed', snapshotId: s!.id }).where(and(eq(MV.areaId, s27), eq(MV.ver, 1)));
+    await doc('AP-S27', s27, 1, { id: s!.id, hash }, 'done');
+    for (const url of [`/areas/${s27}/ddl?snap=AP-S27`, `/areas/${s27}/ddl`]) {
+      const v = await req('GET', url, { who: 'tmod' });
+      expect(v.status, `${url} ${JSON.stringify(v.body)}`).toBe(200);
+      expect(v.body.sql as string, url).toContain('OLD_SCH.EMP');
+      // TPG6F10-R1-05: 파일 이름도 본문과 같은 사본 스키마(목업 ddl.html 334 — 본문 · 파일 이름 같은 SCH)
+      expect(v.body.fileName as string, url).toMatch(/^OLD_SCH_/);
+    }
+    // 옛 사본(schema_name null — AP-A1)은 지금 시스템 스키마
+    const old = await req('GET', `/areas/${A.a}/ddl?snap=AP-A1`, { who: 'tmod' });
+    expect(old.status).toBe(200);
+    expect(old.body.sql as string).not.toContain('OLD_SCH');
+    expect(old.body.sql as string).toContain('ERP.EMP');
+    expect(old.body.fileName as string).toMatch(/^ERP_/);
+  });
+
   it('[BH-ddl-005][BH-ddl-035] ⑥ 결재 중 제출 사본 — 신청자 · 결재선 200(파일 _REVIEW · 검토용 감사) · 다른 모델러 403 FORBIDDEN', async () => {
     const v = await req('GET', `/areas/${A.a}/ddl?snap=RQ-A2`, { who: 'tmod' });
     expect(v.body.basis).toEqual({ kind: 'review', ver: 2, docId: 'RQ-A2', snapshotHash: `sha256:${HASH.a2}`, official: false });

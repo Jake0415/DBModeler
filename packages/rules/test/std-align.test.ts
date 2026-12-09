@@ -252,9 +252,20 @@ describe('judgeRefs — 역참조 색인 키(단어 → 용어 → 속성 · 도
     expect(of('a4')).not.toContain(`word ${judgeIdKey('수령자')}`);
   });
 
-  it('[ARCH-13.3] 엔터티 행 — 엔터티 용어 이름 · id 키 · 구성 단어, 행이 없는 엔터티(테이블명 있음)는 키 없음 · 키는 중복 없음', () => {
+  it('[ARCH-13.3][TPG6F11-02] 엔터티 — 엔터티 용어 이름 · id 키 · 구성 단어. 판정 행이 없는 엔터티(테이블명 있음)도 살아 있으면 같은 키(사용처 · 엔터티 용어가 바뀔 때 다시 판정) · 키는 중복 없음', () => {
     expect(of('e2')).toEqual(expect.arrayContaining([`entity_term ${judgeNameKey('주문기본')}`, `entity_term ${judgeIdKey('et-주문기본')}`, `word ${judgeIdKey('w-주문')}`]));
-    expect(of('e1')).toEqual([]);
+    // e1은 테이블명이 있어 stdJudge 엔터티 행이 없다 — 그래도 엔터티 용어 이름 키 · 구성 단어 키는 건다
+    const e1 = model().entities.find((e) => e.id === 'e1')!;
+    expect(rows().some((r) => r.entRow && r.e === 'e1')).toBe(false);
+    expect(of('e1')).toEqual(expect.arrayContaining([`entity_term ${judgeNameKey(e1.name)}`]));
+    expect(of('e1').some((k) => k.startsWith('word '))).toBe(true);
+    // 같은 이름의 살아 있는 엔터티 용어가 있으면 id 키도
+    const withTerm = judgeRefs(rows(), model(), jdict, [...adict.terms, { id: 'et-e1', kind: 'entity-term', name: e1.name, abbr: e1.phys ?? '', domainId: null, ver: 1, status: 'active' }]);
+    expect(withTerm.filter((r) => r.itemId === 'e1').map((r) => `${r.refKind} ${r.refKey}`)).toContain(`entity_term ${judgeIdKey('et-e1')}`);
+    // 지운 엔터티 · 참조 엔터티는 키 없음
+    const m2 = { ...model(), entities: [...model().entities, { id: 'gone', name: '지운표', phys: 'TB_GONE', desc: '', ref: null, del: { at: 'x' }, attrs: [] }, { id: 'refd', name: '참조표', phys: 'TB_REF', desc: '', ref: { area: 'x', id: 'y' }, attrs: [] }] } as unknown as ReturnType<typeof model>;
+    const r2 = judgeRefs(rows(), m2, jdict, adict.terms);
+    expect(r2.filter((r) => r.itemId === 'gone' || r.itemId === 'refd')).toEqual([]);
     const keys = refs.map((r) => `${r.itemId}|${r.refKind}|${r.refKey}`);
     expect(new Set(keys).size).toBe(keys.length);
     // 판정하지 않는(지운) 항목은 키 없음

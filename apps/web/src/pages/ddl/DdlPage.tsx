@@ -16,6 +16,8 @@ import { authRedirect, forbiddenPath } from '../../session/authRedirect';
 import { ME_QUERY_KEY } from '../../session/SessionGate';
 import { CATALOG_KEY } from '../system/useCatalog';
 import { ReasonDialog, isReasonRequired } from './ReasonDialog';
+import { DefaultArea } from './DefaultArea';
+import { leaveTree, publishTree, setTreeHandler, type TreeEvent } from '../../shell/treeCmdBus';
 import { isPwChangeOnly } from '../../session/authError';
 import { failureSentence } from '../../session/failure';
 import { safeReturnTo } from '../../session/returnTo';
@@ -73,7 +75,8 @@ export function DdlPage() {
   const loc = useLocation();
   const search = useMemo(() => parseDdlSearch(loc.search), [loc.search]);
   const { area, system, error, retry } = useAreaSystem(search.area);
-  if (!search.area) return <Navigate to="/error?code=404" replace />;
+  // 주소에 area가 없으면 기본 영역으로(MS-ddl-1 · 목업 86줄 defArea)
+  if (!search.area) return <DefaultArea path="/ddl" what="DDL" />;
   if (error) return <AreaFail error={error} onRetry={retry} what="DDL" />;
   if (!area || !system) return <div className="caption muted u-tc u-p-24">불러오는 중…</div>;
   return <DdlScreen key={area.id} areaId={area.id} />;
@@ -161,6 +164,71 @@ function DdlScreen({ areaId }: { areaId: string }) {
     const t = view.tables?.find((x) => x.id === search.focus);
     if (t) toast(`‘${t.name}’은(는) 지금 범위의 DDL에 없습니다`, 'info');
   });
+
+  // 기준 선택의 이전 확정본(BH-ddl-027 · 목업 138줄 N-05) — 영역 버전 목록. 못 읽으면 예전 선택지 그대로
+  const versQ = useQuery({
+    queryKey: ['outputs', 'versions', areaId],
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const r = await api.call('modelVersionsList', { path: { areaId }, signal });
+      return r.ok ? r.data.items : null;
+    },
+  });
+  // 이전 확정본 문서 번호는 서버가 그 결재 문서 열람을 허락할 때만(TPG6F07-04 · F-449 — DDL 응답 docId와 같은 canUserSeeDoc 판정).
+  // 문서마다 approvalsGet — 200이면 번호, 아니면(404 존재 숨김 · 실패) 번호 없이 ver=. 판정 전에도 번호를 보이지 않는다
+  const priorDocs = [...new Set((versQ.data ?? []).filter((x) => x.state === 'confirmed' && x.docId).map((x) => x.docId!))].sort();
+  const seenQ = useQuery({
+    queryKey: ['outputs', 'seen-docs', me.id, priorDocs],
+    enabled: priorDocs.length > 0,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const ok = await Promise.all(priorDocs.map(async (id) => (await api.call('approvalsGet', { path: { id }, signal })).ok));
+      return new Set(priorDocs.filter((_, i) => ok[i]));
+    },
+  });
+  const canSeeDoc = (id: string) => !!seenQ.data?.has(id);
+
+  // 왼쪽 모델 트리 — 이 화면의 물리 · 읽기 전용 테이블 목록(BH-ddl-026 · 목업 185줄 treeData mode 'P' · ro).
+  // 고르면 ?focus=<엔터티>로 그 테이블 DDL 첫 줄을 강조(같은 테이블을 다시 골라도 다시 판정 — 범위에 없으면 토스트)
+  const tables = view?.tables;
+  const goFocus = useRef<(id: string) => void>(() => {});
+  goFocus.current = (id: string) => {
+    focusTold.current = null;
+    const p = new URLSearchParams(loc.search);
+    p.set('focus', id);
+    nav({ pathname: loc.pathname, search: `?${p.toString()}`, hash: loc.hash }, { replace: true });
+  };
+  const areaName = area?.name ?? '';
+  const sysCode = system?.code ?? '';
+  useEffect(() => {
+    if (!tables) return;
+    publishTree({
+      area: areaId,
+      areaName,
+      entities: tables.map((t) => ({ id: t.id, name: t.phys || t.name, phys: t.phys ?? '', desc: '', ref: null, imp: null, attrs: [] })),
+      rels: [],
+      views: [],
+      viewId: '',
+      inView: new Set(tables.map((t) => t.id)),
+      selected: search.focus,
+      editWhy: 'hidden',
+      user: me.id,
+      system: sysCode,
+    });
+    // 사전 탭은 모델 화면 전용 — 객체 행만 남긴다
+    leaveTree();
+  }, [tables, areaId, areaName, sysCode, me.id, search.focus]);
+  useEffect(() => {
+    setTreeHandler((ev: TreeEvent) => {
+      if (ev.type !== 'select' || ev.area !== areaId || ev.kind !== 'entity' || !ev.id) return false;
+      goFocus.current(ev.id);
+      return true;
+    });
+    return () => {
+      setTreeHandler(null);
+      publishTree(null);
+    };
+  }, [areaId]);
 
   if (err && !hidden) {
     const here = safeReturnTo(loc.pathname + loc.search);
@@ -276,7 +344,7 @@ function DdlScreen({ areaId }: { areaId: string }) {
       <div className="toolbar">
         <span className="caption muted">기준</span>
         <select className="input" id="basis" ref={basisRef} aria-label="DDL 기준 버전" value={view ? basisChoiceOf(view.basis, confVer) : hidden && search.snap ? `snap:${search.snap}` : ''} onChange={(e) => onBasis(e.target.value)}>
-          {(view ? basisOptionsOf(view.basis, area!.version) : hiddenOptions(area!.version, search.snap, hidden?.badge ?? '')).map(([v, l]) => (
+          {(view ? basisOptionsOf(view.basis, area!.version, versQ.data ?? undefined, canSeeDoc) : hiddenOptions(area!.version, search.snap, hidden?.badge ?? '')).map(([v, l]) => (
             <option key={v} value={v}>
               {l}
             </option>

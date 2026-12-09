@@ -86,7 +86,7 @@ describe('기준 · 머리 · 띠(M-7)', () => {
   it('[BH-ddl-032] 확정본이 없으면 서버가 작업본 — ‘아직 확정본이 없어’ 띠, 확정본 링크 없음', async () => {
     await open('/ddl?area=a1', 'tmodin', (f) => {
       f.copies = { work: { basis: WORK, model: MODEL_OK } };
-      f.area.version = { ver: 1, state: 'edit', baseVer: null, rev: 1 };
+      f.area.version = { ver: 1, state: 'edit', baseVer: null, rev: 1, work: null };
     });
     expect($('#src-banner').textContent).toContain('아직 확정본이 없어 작업본 미리보기를 보여 줍니다 — 확정 신청이 승인되면 내려받을 수 있습니다.');
     expect(screen.queryByRole('link', { name: /확정본으로 보기/ })).toBeNull();
@@ -95,7 +95,7 @@ describe('기준 · 머리 · 띠(M-7)', () => {
   it('[BH-ddl-035][BH-ddl-027] 결재 중 제출 사본(신청자 · 결재 담당자) — info 띠 · 검토용 배지 · 내려받기 가능 · 기준 선택에 제출 사본', async () => {
     const { f } = await open('/ddl?area=a1&snap=REQ-2026-0011', 'tmodin', (f) => {
       f.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_OK };
-      f.area.version = { ver: 4, state: 'review', baseVer: 3, rev: 1 };
+      f.area.version = { ver: 4, state: 'review', baseVer: 3, rev: 1, work: null };
     });
     expect(queryOf(sentOf(f, 'GET', DDL)[0]!).snap).toBe('REQ-2026-0011');
     expect($('#vbadge').textContent).toBe('v4 제출 사본 · REQ-2026-0011 — 검토용');
@@ -480,7 +480,7 @@ describe('수정 1(TP2703)', () => {
     const { f } = await open('/ddl?area=a1');
     expect([...$<HTMLSelectElement>('#basis').options].map((o) => o.value)).toEqual(['conf', 'work']);
     f.me = meOf('tview');
-    f.area = { ...f.area, version: { ver: 4, state: 'review', baseVer: 3, rev: 2 } };
+    f.area = { ...f.area, version: { ver: 4, state: 'review', baseVer: 3, rev: 2, work: null } };
     f.queue.download = [{ status: 403, body: { code: 'FORBIDDEN_STALE_PERMISSION', message: 'x' } }];
     fireEvent.click($('#dl'));
     expect(await screen.findByText('내려받기 권한이 바뀌어 내려받지 않았습니다 — 지금 권한으로 다시 열었습니다')).toBeTruthy();
@@ -579,7 +579,7 @@ describe('703b(F-446 · 702 실제 계약)', () => {
 
 describe('703b — 702 실제 응답 · 오류(F-442)', () => {
   it('[F-442][BH-ddl-005][BH-ddl-032] 볼 수 있는 기준이 없으면 403 FORBIDDEN detail.reason snapshot → 열람 제한(오류 화면 아님)', async () => {
-    const f = fakeOutputs(meOf('tmodin'), { area: { version: { ver: 4, state: 'review', baseVer: null, rev: 1 } } });
+    const f = fakeOutputs(meOf('tmodin'), { area: { version: { ver: 4, state: 'review', baseVer: null, rev: 1, work: null } } });
     f.copies = { 'snap:REQ-2026-0011': { basis: REVIEW, model: MODEL_OK, hidden: {} }, work: { basis: WORK, model: MODEL_OK, hidden: {} } };
     installFetch(f);
     renderApp('/ddl?area=a1', f.responder);
@@ -640,7 +640,7 @@ describe('703b 수정 2 — 가짜 서버 판정 · 본문 검사를 702 실제�
     expect((await call(f, `${DDL}?snap=AP-OLD`)).body.basis?.docId).toBeNull();
   });
   it('[TP2703b-02] 결재 중 사본이 여럿 — 작업본 열람은 열린 버전에 연결된 문서로 판정', async () => {
-    const f = fakeOutputs(meOf('tmodin'), { area: { version: { ver: 4, state: 'review', baseVer: 3, rev: 1 } } });
+    const f = fakeOutputs(meOf('tmodin'), { area: { version: { ver: 4, state: 'review', baseVer: 3, rev: 1, work: null } } });
     const OTHER = hashOf('0dd0dd00');
     f.copies['snap:REQ-STALE'] = { basis: { ...REVIEW, docId: 'REQ-STALE', snapshotHash: OTHER }, model: MODEL_OK, hidden: {} };
     f.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_OK };
@@ -664,7 +664,7 @@ describe('703b 수정 2 — 가짜 서버 판정 · 본문 검사를 702 실제�
     expect((await call(f, `${DDL}?basis=confirmed&ver=3`)).body.basis?.docId).toBe('AP-2026-0012');
   });
   it('[F-496] 열린 버전(결재 중)에 연결된 사본이 없으면 다른 결재 중 사본을 고르지 않음 — 작업본 403 snapshot · basis=review 404', async () => {
-    const f = fakeOutputs(meOf('tmodin'), { area: { version: { ver: 4, state: 'review', baseVer: 3, rev: 1 } } });
+    const f = fakeOutputs(meOf('tmodin'), { area: { version: { ver: 4, state: 'review', baseVer: 3, rev: 1, work: null } } });
     f.copies = { 'snap:REQ-OTHER': { basis: { ...REVIEW, docId: 'REQ-OTHER', ver: 2, snapshotHash: hashOf('0be0be00') }, model: MODEL_OK }, work: { basis: WORK, model: MODEL_OK } };
     f.openSnap = null;
     const w = await call(f, `${DDL}?basis=work`);
@@ -683,7 +683,7 @@ describe('703b 수정 2 — 가짜 서버 판정 · 본문 검사를 702 실제�
   });
   it('[TP2704-01] 해시는 같고 사본 ID가 다른 사본 — 열린 버전 · 확정본 docId는 사본 ID로 대조(702 reviewDocOf · confirmedDoc snapshotId)', async () => {
     // 결재 중: 같은 내용(해시)의 다른 사본에 더 최근 결재 중 문서가 있어도 열린 버전에 연결된 사본의 문서를 고른다
-    const f = fakeOutputs(meOf('tmodin'), { area: { version: { ver: 4, state: 'review', baseVer: 3, rev: 1 } } });
+    const f = fakeOutputs(meOf('tmodin'), { area: { version: { ver: 4, state: 'review', baseVer: 3, rev: 1, work: null } } });
     f.copies = {
       'snap:REQ-2026-0011': { basis: REVIEW, model: MODEL_OK, snapshotId: 'S-OPEN', at: '2026-11-01T00:00:00Z' },
       'snap:REQ-TWIN': { basis: { ...REVIEW, docId: 'REQ-TWIN' }, model: MODEL_OK, snapshotId: 'S-TWIN', at: '2026-12-01T00:00:00Z', hidden: {} },
@@ -734,5 +734,69 @@ describe('703b 수정 2 — 가짜 서버 판정 · 본문 검사를 702 실제�
         expect([r.status, r.body.code, r.body.field]).toEqual([400, 'VALIDATION_FORMAT', field]);
       }
     }
+  });
+});
+
+describe('기본 영역 · 이전 확정본 · 물리 트리(T-P2-G6F07)', () => {
+  type Extra = (path: string) => { status: number; body: unknown } | undefined;
+  const openWith = async (path: string, extra: Extra, who = 'tmodin') => {
+    const f = fakeOutputs(meOf(who));
+    installFetch(f);
+    renderApp(path, (url, init) => extra(new URL(url, 'http://x').pathname) ?? f.responder(url, init));
+    return f;
+  };
+  const listOf = (items: unknown[]) => ({ status: 200, body: { items, nextCursor: null } });
+  it('[MS-ddl-1][BH-ddl-001] 주소에 area가 없으면 404가 아니라 기본 영역(편집할 수 있는 첫 영역)으로 연다 · 열 영역이 없으면 빈 상태', async () => {
+    const f = fakeOutputs(meOf('tmodin'));
+    await openWith('/ddl', (p) => (p === '/api/v1/systems' ? listOf([f.system]) : p === '/api/v1/systems/ERP/areas' ? listOf([{ ...f.area, id: 'off1', off: true }, f.area]) : undefined));
+    await waitFor(() => expect(loc()).toBe('/ddl?area=a1'));
+    await waitFor(() => expect(document.querySelectorAll('#sql .ln').length).toBeGreaterThan(0));
+    cleanup();
+    vi.unstubAllGlobals();
+    await openWith('/ddl', (p) => (p === '/api/v1/systems' ? listOf([f.system]) : p === '/api/v1/systems/ERP/areas' ? listOf([]) : undefined));
+    expect(await screen.findByText('열 수 있는 업무 영역이 없습니다')).toBeTruthy();
+    expect(loc()).toBe('/ddl');
+  });
+  it('[BH-ddl-027] 기준 선택에 이전 확정본 — 결재 문서를 볼 수 있는 계정(서버 문서 조회 200) — ‘v2 확정본 (공식) · <문서>’ · 문서 없으면 ‘결재 문서 기록 없음’, 고르면 &snap= · &ver=', async () => {
+    const v = (ver: number, state: string, docId: string | null) => ({ ver, state, docId, baseVer: null, rev: 1, freeze: null, snapshot: null, work: null });
+    await openWith('/ddl?area=a1', (p) => (p.startsWith('/api/v1/approvals/') ? { status: 200, body: {} } : p === '/api/v1/areas/a1/versions' ? { status: 200, body: { items: [v(1, 'confirmed', null), v(2, 'confirmed', 'AP-2026-0005'), v(3, 'confirmed', 'AP-2026-0012'), v(4, 'edit', null)], latestConfirmed: 3 } } : undefined), 'tda');
+    await waitFor(() => expect([...$<HTMLSelectElement>('#basis').options].map((o) => o.textContent)).toEqual(['v3 확정본 (공식)', 'v2 확정본 (공식) · AP-2026-0005', 'v1 확정본 (공식) · 결재 문서 기록 없음', 'v4 작업본 — 미리보기(승인 전)']));
+    fireEvent.change($('#basis'), { target: { value: 'snap:AP-2026-0005' } });
+    await waitFor(() => expect(loc()).toBe('/ddl?area=a1&snap=AP-2026-0005'));
+  });
+  it('[TPG6F07-04][BH-ddl-027] 결재 문서를 볼 수 없는 계정(서버 문서 조회 404) → 이전 확정본에 번호 없음 · 고르면 &ver= · 항목 1개', async () => {
+    const v = (ver: number, state: string, docId: string | null) => ({ ver, state, docId, baseVer: null, rev: 1, freeze: null, snapshot: null, work: null });
+    await openWith('/ddl?area=a1', (p) => (p.startsWith('/api/v1/approvals/') ? { status: 404, body: { code: 'NOT_FOUND', message: 'x. y. z' } } : p === '/api/v1/areas/a1/versions' ? { status: 200, body: { items: [v(1, 'confirmed', null), v(2, 'confirmed', 'AP-2026-0005'), v(3, 'confirmed', 'AP-2026-0012'), v(4, 'edit', null)], latestConfirmed: 3 } } : undefined), 'tmodin');
+    await waitFor(() => expect([...$<HTMLSelectElement>('#basis').options].map((o) => o.textContent)).toEqual(['v3 확정본 (공식)', 'v2 확정본 (공식)', 'v1 확정본 (공식) · 결재 문서 기록 없음', 'v4 작업본 — 미리보기(승인 전)']));
+    expect(document.querySelector('#basis')!.innerHTML).not.toContain('AP-2026-0005');
+    fireEvent.change($('#basis'), { target: { value: 'ver:2' } });
+    await waitFor(() => expect(loc()).toBe('/ddl?area=a1&ver=2'));
+  });
+  it('[TPG6F07-05][MS-ddl-1] 두 시스템 · ?system=B → B의 영역(첫 시스템 A로 가지 않음) · B에 열 영역이 없으면 빈 상태', async () => {
+    const f = fakeOutputs(meOf('tadm'));
+    const B = sys({ code: 'RQMS', name: '요구사항관리', schema: 'RQMS' });
+    await openWith('/ddl?system=RQMS', (p) => (p === '/api/v1/systems' ? listOf([f.system, B]) : p === '/api/v1/systems/ERP/areas' ? listOf([f.area]) : p === '/api/v1/systems/RQMS/areas' ? listOf([{ ...f.area, id: 'r9', systemCode: 'RQMS' }]) : undefined), 'tadm');
+    await waitFor(() => expect(loc()).toBe('/ddl?system=RQMS&area=r9'));
+    cleanup();
+    vi.unstubAllGlobals();
+    await openWith('/ddl?system=RQMS', (p) => (p === '/api/v1/systems' ? listOf([f.system, B]) : p === '/api/v1/systems/ERP/areas' ? listOf([f.area]) : p === '/api/v1/systems/RQMS/areas' ? listOf([]) : undefined), 'tadm');
+    expect(await screen.findByText('열 수 있는 업무 영역이 없습니다')).toBeTruthy();
+    expect(loc()).toBe('/ddl?system=RQMS');
+  });
+  it('[BH-ddl-026] 왼쪽 모델 트리 — 이 영역 테이블을 물리명 · 읽기 전용(편집 명령 없음)으로, 고르면 그 테이블 첫 줄 강조(?focus=)', async () => {
+    await openWith('/ddl?area=a1', () => undefined);
+    const tree = await waitFor(() => {
+      const t = document.querySelector<HTMLElement>('#tr-tree');
+      expect(t?.textContent).toContain('DEPT');
+      return t!;
+    });
+    const row = [...tree.querySelectorAll<HTMLElement>('.tn1')].find((x) => x.textContent === 'DEPT')!;
+    fireEvent.click(row);
+    await waitFor(() => expect(loc()).toContain('focus=e2'));
+    await waitFor(() => expect(document.querySelector('#sql .ln.thl')?.textContent).toContain('DEPT'));
+    // 읽기 전용 — 메뉴에 편집 명령(이름 바꾸기 · 속성 추가 …)이 없다
+    fireEvent.contextMenu(row);
+    await waitFor(() => expect(document.querySelectorAll('[role="menuitem"]').length).toBeGreaterThan(0));
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((m) => m.textContent ?? '').some((t) => /이름 바꾸기|속성 추가/.test(t))).toBe(false);
   });
 });

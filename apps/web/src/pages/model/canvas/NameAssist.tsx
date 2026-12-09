@@ -6,6 +6,7 @@
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { DictSearchItem } from '@neodb/api-client';
+import { PhysPreview } from '../dict/physPreview';
 import { useNodeActions } from './nodeCtx';
 import { JudgeLine, useNameJudge } from '../../standardize/pn33';
 
@@ -114,6 +115,8 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
           }
         }}
       />
+      {/* 물리명 미리보기(목업 577 · 1903) — 통합 보기 + 편집 가능일 때만(PhysPreviewOn) */}
+      <PhysPreview value={v} />
       {judged && <JudgeLine row={judged} />}
       {rows.length > 0 && (
         <div className="acl attr-acl nopan nodrag nowheel" role="listbox" id={`${id}-l`} aria-label="용어 제안">

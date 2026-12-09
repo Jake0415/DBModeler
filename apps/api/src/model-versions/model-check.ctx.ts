@@ -1,8 +1,8 @@
 import { sql } from 'drizzle-orm';
 import type { DbTx } from '@neodb/db';
 import {
-  APPR_REVIEW_STEPS, APPROVAL_SUBMIT_META_VER, defaultCheckPolicy,
-  type ApprovalExItem, type ApprovalLinkedReqAt, type ApprovalModelSubmitMeta, type CheckDictEntry, type CheckKind, type CheckOpenItem, type CheckPolicy, type Dbms, type DictItemOp,
+  APPR_REVIEW_STEPS, APPROVAL_SUBMIT_META_VER, MODEL_CHECK_GROUPS, defaultCheckPolicy,
+  type ApprovalExItem, type ApprovalModelCheckAt, type ApprovalLinkedReqAt, type ApprovalModelSubmitMeta, type CheckDictEntry, type CheckKind, type CheckOpenItem, type CheckPolicy, type Dbms, type DictItemOp,
 } from '@neodb/domain';
 import {
   complianceOf, modelCheck, modelDiffCount, stdJudge, stdJudgeMap,
@@ -141,6 +141,20 @@ export const blockedDetailOf = (r: ModelCheckResult) => ({ block: r.block, warn:
 const ex = (model: ModelCheckModel) => model.extra?.attrs ?? {};
 
 /**
+ * 신청 시점 검사 수(BH-model-535 · 목업 model.html 1524줄 check: modelCheck(copy)) — 합계 block · warn와 묶음(struct · std · name · sync)별 { block, warn }을
+ * **같은 결과(items)에서** 센다: 묶음 합 = 합계(@neodb/domain parseApprovalModelSubmitMeta는 합이 어긋나면 기록 전체를 버린다 — F-734).
+ */
+export function checkAtOf(r: Pick<ModelCheckResult, 'items'>, rulesVer: number): ApprovalModelCheckAt {
+  const out: ApprovalModelCheckAt = { block: 0, warn: 0, rulesVer };
+  for (const g of MODEL_CHECK_GROUPS) out[g] = { block: 0, warn: 0 };
+  for (const it of r.items) {
+    const c = out[it.grp]!;
+    if (it.lvl === 'block') { c.block++; out.block++; } else { c.warn++; out.warn++; }
+  }
+  return out;
+}
+
+/**
  * 신청 시점 기록(appr.documents.submit_meta — @neodb/domain ApprovalModelSubmitMeta, 0012). 표시용 — 승인 판정은 제출 사본 재검사.
  * rate · bad = rules complianceOf(판정 = stdJudgeMap 속성 칸), 속성이 하나도 없으면(rate null) 100으로 둔다(미준수 0).
  * exList = 표준 예외(extra.attrs[id].s = ex) 위치 · 항목 · 사유, linkedReqs = 신청 중(판정 st = req) 행, diffCount = 비교 기준 확정본 대비(없으면 null).
@@ -168,7 +182,7 @@ export function submitMetaOf(model: ModelCheckModel, run: ModelCheckRun, base: M
   }
   return {
     v: APPROVAL_SUBMIT_META_VER,
-    check: { block: run.result.block, warn: run.result.warn, rulesVer: p.ver },
+    check: checkAtOf(run.result, p.ver),
     rate: comp.rate ?? 100,
     bad: comp.bad,
     exList,

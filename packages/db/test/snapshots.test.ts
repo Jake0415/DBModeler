@@ -47,7 +47,7 @@ describe('0009 표 정의', () => {
 
   it('[RP-R01] model.snapshots — 칸 · 고유 · 외래 키', () => {
     expect(cfg(snapshots).schema).toBe('model');
-    expect(colNames(snapshots)).toEqual(['id', 'area_id', 'ver', 'hash', 'body', 'seq', 'type_rules_ver', 'naming_template_id', 'naming_template_ver', 'base_ver', 'base_hash', 'origin', 'check_ver', 'by', 'at']);
+    expect(colNames(snapshots)).toEqual(['id', 'area_id', 'ver', 'hash', 'body', 'seq', 'type_rules_ver', 'naming_template_id', 'naming_template_ver', 'base_ver', 'base_hash', 'origin', 'check_ver', 'schema_name', 'by', 'at']); // schema_name = 0019(T-P2-G6F18)
     // [TP2601-03] 신청마다 새 행 — (영역, 버전, 해시) 고유 없음
     expect(cfg(snapshots).uniqueConstraints.map((u) => u.getName()).sort()).toEqual(['snapshots_id_area_ver_uq', 'snapshots_id_hash_uq']);
     expect(SNAPSHOT_ORIGINS_DB).toEqual(MODEL_SNAPSHOT_ORIGINS);

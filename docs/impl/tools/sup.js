@@ -64,7 +64,9 @@ function tick() {
     const codex = /codex/.test(w.agent || '');
     const tag = `${wt} ${codex ? '리뷰어' : '작업자'} ${w.terminal} task=${w.taskId} dispatch=${w.dispatchId}`;
     const tail = body.split('\n').filter((l) => l.trim()).slice(-25).join('\n');
-    if (LIMIT_RE.test(tail)) ev.push(`E7 한도 · 인증 — ${tag} : ${(tail.match(LIMIT_RE) || [''])[0]}`);
+    // 화면 끝에 'esc to interrupt'가 있으면 지금 일하는 중 — 위에 남은 옛 한도 문구로 E7을 내지 않는다(2026-12-09)
+    const busyNow = /esc to interrupt/i.test(tail.split(/\r?\n/).slice(-4).join(' '));
+    if (!busyNow && LIMIT_RE.test(tail)) ev.push(`E7 한도 · 인증 — ${tag} : ${(tail.match(LIMIT_RE) || [''])[0]}`);
     else if (INPUT_RE.test(body)) ev.push(`E2 입력 대기 — ${tag}`);
     else if (codex && CODEX_IDLE_RE.test(body) && !CODEX_BUSY_RE.test(body) && idleMin >= REVIEW_IDLE_MIN) ev.push(`E4 리뷰어 끝남/멈춤(${idleMin.toFixed(0)}분 그대로) — ${tag} → node docs/impl/tools/rvx.js "$TEMP" <작업> 로 보고 확인`);
     else if (!codex && idleMin >= STALL_MIN) ev.push(`E3 멈춤(${idleMin.toFixed(0)}분 화면 그대로) — ${tag}`);

@@ -394,7 +394,7 @@ describe('수정 1(TP2703b)', () => {
     expect(b.body.basis!.docId).toBe('AP-2026-0013');
   });
   it('[TP2703b-02] 결재 중 버전의 작업본 — 그 결재 문서를 못 보면 403 snapshot(작업본 사본에 hidden 없이도), 볼 수 있으면 열림', async () => {
-    const f = fakeOutputs(meOf('tmodin'), { area: { version: { ver: 4, state: 'review', baseVer: 3, rev: 1 } } });
+    const f = fakeOutputs(meOf('tmodin'), { area: { version: { ver: 4, state: 'review', baseVer: 3, rev: 1, work: null } } });
     f.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_OK, hidden: {} };
     f.openSnap = REVIEW.snapshotHash; // 열린 버전 v4에 연결된 사본(702 model_versions.snapshot_id — F-496)
     const a = await call(f, 'GET', '/api/v1/areas/a1/ddl?basis=work');

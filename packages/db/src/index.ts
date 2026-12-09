@@ -212,5 +212,6 @@ export * from './appr.js';
 export * from './idempotency.js';
 export * from './dict-changes.js';
 export * from './model-store.js';
+export * from './work-state.js';
 export * from './judge-store.js';
 export * from './user-areas.js';

@@ -12,7 +12,7 @@ import { createdDoc, fakeRequest } from './dictRequestServer';
 import { renderPanel } from './panelHarness';
 import { rulesCheckPort } from '../src/pages/dictionary/request/check';
 import { EMPTY_BASKET, basketStorageKey, readBasket, writeBasket, type BasketRow } from '../src/pages/dictionary/request/basket';
-import { GRID_KINDS, reflectBasket, rowsFromBasket, type GridKind, type GridRow } from '../src/pages/dict-grid/grid';
+import { reflectBasket, type Built } from '../src/pages/dict-grid/grid';
 
 configure({ asyncUtilTimeout: 4000 });
 afterEach(() => cleanup());
@@ -75,21 +75,21 @@ describe('[R1-01] 바구니 쓰기는 최신 바구니 위에', () => {
     expect(bk().dupWhy).toBe('새 중복 사유');
   });
   it('[TP2204-01][SC-11] 직접 등록 신규 담기 — 그리기 시점 바구니로 덮지 않는다', async () => {
-    page('/dict-grid');
+    page('/dict-grid', { check: (b) => ({ status: 200, body: { results: b.items.map((it) => ({ key: it.key, problems: [] })) } }) });
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
-    fireEvent.paste(screen.getByLabelText('1행 단어명'), { clipboardData: { getData: () => '제출\tSBMT\n' } });
+    fireEvent.paste(screen.getByLabelText('단어명 1행'), { clipboardData: { getData: () => '제출\tSBMT\n' } });
     await waitFor(() => expect($('#b-send-t')!.textContent).toBe('정상 행 바구니에 담기 (1)'));
     silentWrite([word('x', '엑스')]);
     fireEvent.click($('#b-send')!);
     await waitFor(() => expect(names()).toEqual(['엑스', '제출']));
   });
   it('[TP2204-01][SC-11] 직접 등록 변경 담기 — 그리기 시점 바구니로 덮지 않는다', async () => {
-    page('/dict-grid?mode=edit');
+    page('/dict-grid?mode=edit', { check: (b) => ({ status: 200, body: { results: b.items.map((it) => ({ key: it.key, problems: [] })) } }) });
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
     fireEvent.change(screen.getByLabelText('고칠 항목 찾기 — 이름, 영문약어명, 초성'), { target: { value: '고객' } });
-    const add = await screen.findAllByRole('button', { name: '고칠 항목 추가' });
-    fireEvent.click(add[add.length - 1]!);
-    fireEvent.change((await screen.findAllByLabelText(/ 설명$/))[0]!, { target: { value: '바뀐 설명' } });
+    fireEvent.click(await screen.findByLabelText('고객 선택'));
+    fireEvent.click($('#b-pick')!);
+    fireEvent.change(await screen.findByLabelText('설명 1행'), { target: { value: '바뀐 설명' } });
     await waitFor(() => expect($('#b-send-t')!.textContent).toBe('변경 행 바구니에 담기 (1)'));
     silentWrite([word('x', '엑스')]);
     fireEvent.click($('#b-send')!);
@@ -160,7 +160,7 @@ describe('[R1-04] 필터에 맞는 전체 고르기', () => {
   const rowsReady = (n: number) => waitFor(() => expect(loadedRows()).toBe(n));
   it('[TP2204-07][BH-dictionary-064] 다른 필터에서 고른 항목은 세지 않는다 — 버튼이 숨지 않는다', async () => {
     const terms = Array.from({ length: 10 }, (_, i) => searchItem({ id: `T-${100 + i}`, kind: 'term', name: `용어${i}`, abbr: `T${i}` }));
-    const words = Array.from({ length: 205 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));
+    const words = Array.from({ length: 505 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));
     page('/dictionary', { items: [...terms, ...words] });
     await rowsReady(200);
     fireEvent.click(screen.getByRole('button', { name: /^용어/ }));
@@ -169,7 +169,7 @@ describe('[R1-04] 필터에 맞는 전체 고르기', () => {
     fireEvent.click(screen.getByRole('button', { name: /^단어/ }));
     await rowsReady(200);
     fireEvent.click($('#ck-all')!);
-    await screen.findByRole('button', { name: '필터에 맞는 전체 205건 고르기' });
+    await screen.findByRole('button', { name: '필터에 맞는 전체 505건 고르기' });
   });
   it('[TP2204-07][BH-dictionary-064] 20쪽에서 멈추지 않고 10,000건 상한까지 — 상한이면 안내', async () => {
     const many = Array.from({ length: 10_050 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));
@@ -195,22 +195,20 @@ describe('[R1-05] 일괄 사용 중지 · 삭제 상세 확인 실패', () => {
 });
 
 describe('[R1-06] 바구니 반영은 반영 순간의 바구니 위에', () => {
-  const grid = (word: GridRow[]): Record<GridKind, GridRow[]> => Object.fromEntries(GRID_KINDS.map(([k]) => [k, k === 'word' ? word : []])) as Record<GridKind, GridRow[]>;
   it('[BH-dict-grid-084] 다른 곳에서 빠진 원래 행 키는 되살리지 않는다', () => {
-    const r = reflectBasket([], grid(rowsFromBasket('word', [word('k1', '에이', 'AA')])), ['k1'], []);
+    const r = reflectBasket([], ['k1'], new Map<string, Built>([['k1', word('k1', '에이', 'AA')]]), []);
     expect(r.items).toEqual([]);
+    expect(r).toMatchObject({ upd: 0, rm: 0, add: 0 });
   });
   it('[BH-dict-grid-084] 이미 담긴 같은 이름 · 종류의 새 행은 건너뛰고 알린다', () => {
-    const fresh = rowsFromBasket('word', [word('tmp', '에이', 'AA')]).map(({ bkey: _b, ...x }) => x);
-    const r = reflectBasket([word('k1', '에이', 'AA')], grid(fresh), [], []);
+    const r = reflectBasket([word('k1', '에이', 'AA')], [], new Map(), [word('tmp', '에이', 'AA')]);
     expect(r.items.map((x) => x.key)).toEqual(['k1']);
-    expect(r.skipped).toBe(1);
+    expect(r.dup).toBe(1);
   });
-  it('[BH-dict-grid-084] 변경 행은 칸 규칙을 어기면 앞 값을 남기고 오류', () => {
+  it('[BH-dict-grid-084] 오류가 있는 변경 행은 바구니의 원래 내용을 그대로 둔다', () => {
     const chg: BasketRow = { key: 'k3', kind: 'word', op: 'change', id: 'W-1', ver: 2, name: '고객', abbr: 'CUST', chg: { 설명: ['사람', '손님'] } };
-    const r = reflectBasket([chg], grid([]), [], [{ key: 'k3', name: '고객', kind: 'word', chg: { 설명: ['사람', '손님'], 영문약어명: ['CUST', 'CUSTXYZ'] } }]);
-    expect(r.items[0]!.chg).toEqual({ 설명: ['사람', '손님'] });
-    expect(r.errors).toBe(1);
-    expect(r.bad.join(' ')).toMatch(/고객.*6자 초과/);
+    const r = reflectBasket([chg], ['k3'], new Map<string, Built>([['k3', 'keep']]), []);
+    expect(r.items).toEqual([chg]);
+    expect(r).toMatchObject({ upd: 0, rm: 0 });
   });
 });

@@ -7,8 +7,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { canUser } from '@neodb/rules';
+import { canUser, inScope } from '@neodb/rules';
 import type { StdAlignAction } from '@neodb/domain';
+import type { Area } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
 import { meToActor, rulesCtxFor } from '../../session/access';
 import { authRedirect, forbiddenPath } from '../../session/authRedirect';
@@ -22,9 +23,11 @@ import { checkpointPort } from '../model/history/checkpointPort';
 import { UNDO_LABEL, undoStdApply } from './undo';
 import { pinExWhy, pinGate, pinPicks, pinRows, type Pin, type PinInput, type PinNow } from './pin';
 import { ME_QUERY_KEY } from '../../session/sessionIdentity';
-import { CATALOG_KEY } from '../system/useCatalog';
+import { CATALOG_KEY, CatalogError, useAreas, useSystems } from '../system/useCatalog';
+import { bridgeState, leaveTree, publishTree, setTreeHandler, type TreeEvent } from '../../shell/treeCmdBus';
+import type { EntitySnap } from '@neodb/model-doc';
 import { applyStd, createTermRequest, domainName, listStdAll, previewStd, searchTerms, type StdAlignList, type StdAlignPick, type StdAlignPreview, type StdAlignRow } from './port';
-import { CHIPS, HOLD_TEXT, applyFlash, barSummary, chipCount, defaultChecked, emptyText, excludedAll, firstAction, isRequest, parseStdSearch, rowMatches, stateFailure, termRequestItems, urlF, type ChipKey, type Sel } from './rules';
+import { CHIPS, HOLD_TEXT, analyzedText, applyFlash, barSummary, chipCount, chipCountsWith, keepAudit, lockText, verTopic, defaultChecked, emptyText, excludedAll, firstAction, isRequest, parseStdSearch, rowMatches, stateFailure, termRequestItems, urlF, type ChipKey, type Sel } from './rules';
 import { StdTable, type Recorded } from './StdTable';
 import { ApplyDialog, ExDialog, NaDialog, type ApplyPickView } from './StdDialogs';
 import { applyPrimary, bandClosed, bandCur, bandEnts, bandShown, bandSteps, closeBand } from './band';
@@ -80,10 +83,58 @@ export function StandardizePage() {
   const search = useMemo(() => parseStdSearch(loc.search), [loc.search]);
   const { area, system, error, retry } = useAreaSystem(search.area);
   const forced = useForcedRO();
-  if (!search.area) return <Navigate to="/error?code=404" replace />;
+  if (!search.area) return <DefaultArea />;
   if (error) return <AreaFail error={error} onRetry={retry} what="표준 맞추기" />;
   if (!area || !system) return <div className="caption muted u-tc u-p-24">불러오는 중…</div>;
   return <StdScreen key={area.id} forced={forced} />;
+}
+
+/**
+ * 영역 없이 연 /standardize — 담당 시스템(공통 inScope — 담당 범위 ‘전체’ 포함, 없으면 목록의 첫 시스템)을 차례로 보며 연다(R-18 · 29-rbac-r2 60).
+ * model.edit 권한이 있으면 편집할 수 있는 영역(사용 중 · 작업 중 · 그 영역에 model.edit)을 먼저 찾고, 없으면 볼 수 있는 첫 영역.
+ * 권한이 없으면(조회 전용) 볼 수 있는 첫 영역. 다른 주소 값(f · e 등)은 그대로 둔다.
+ * 영역 목록 조회가 실패하면 — 앞에서 찾은 후보가 있으면 그 후보로, 없으면 404가 아니라 오류 + 다시 시도(TPG6F06-R1-09). 모두 비면 404
+ */
+function DefaultArea() {
+  const me = useMeData();
+  const today = useToday();
+  const loc = useLocation();
+  const sys = useSystems();
+  const cands = useMemo(() => {
+    if (!sys.data) return null;
+    const mine = sys.data.filter((s) => inScope(me, s.code));
+    return (mine.length ? mine : sys.data.slice(0, 1)).map((s) => s.code);
+  }, [sys.data, me]);
+  const actor = meToActor(me);
+  const ctx = rulesCtxFor(actor, today);
+  const editor = canUser(ctx, actor, 'model.edit');
+  const editable = (x: Area) => !x.off && x.version.state === 'edit' && canUser({ ...ctx, systemOfArea: (id: string) => (id === x.id ? x.systemCode : null) }, actor, 'model.edit', { system: x.systemCode, area: x.id });
+  const viewable = (xs: readonly Area[]) => xs.find((x) => !x.off) ?? xs[0];
+  const [i, setI] = useState(0);
+  /** 편집할 수 있는 영역이 없을 때 쓸 첫 영역(사용 중 우선) · 조회 권한 없음(403)을 본 적 있는가 */
+  const [seen, setSeen] = useState<{ first: string | null; denied: boolean }>({ first: null, denied: false });
+  const code = cands?.[i] ?? null;
+  const areas = useAreas(code);
+  const denied = areas.error instanceof CatalogError && areas.error.status === 403;
+  const failed = !!areas.error && !denied;
+  const pick = areas.data ? (editor ? areas.data.find(editable) : viewable(areas.data)) : undefined;
+  const more = !!cands && i < cands.length - 1;
+  const settled = !!areas.data || denied;
+  useEffect(() => {
+    if (!settled || pick || !more) return;
+    const f = areas.data ? viewable(areas.data) : undefined;
+    setSeen((s) => ({ first: s.first ?? f?.id ?? null, denied: s.denied || denied }));
+    setI((n) => n + 1);
+  }, [settled, pick, more, areas.data, denied]);
+  if (sys.error || (cands && !cands.length)) return <Navigate to="/error?code=404" replace />;
+  if (failed && !seen.first) return <AreaFail error={areas.error} onRetry={() => void areas.refetch()} what="표준 맞추기" />;
+  if (!failed && (!settled || (!pick && more))) return <div className="caption muted u-tc u-p-24">불러오는 중…</div>;
+  const last = areas.data ? viewable(areas.data) : undefined;
+  const id = pick?.id ?? seen.first ?? last?.id ?? null;
+  if (!id) return <Navigate to={seen.denied || denied ? forbiddenPath(NEED_VIEW) : '/error?code=404'} replace />;
+  const q = new URLSearchParams(loc.search);
+  q.set('area', id);
+  return <Navigate to={`/standardize?${q.toString()}`} replace />;
 }
 
 /** 적용 창이 다루는 행 — 고른 처리 + 열 때의 행 표시 정보(목록에서 사라져도 그린다 — TP2504-R2-01) + 흐름 행 고정 사본(T-P2-504r — 보내는 본문은 여기서) */
@@ -94,6 +145,7 @@ interface ApplySet {
   rows: ReadonlyMap<string, StdAlignRow>;
   pin: Pin;
 }
+const NA_WHY = '비대상으로 지정할 행을 먼저 고르세요';
 const rowLabel = (r: StdAlignRow) => (r.kind === 'entity' ? r.entityName : `${r.entityName}.${r.name}`);
 
 function StdScreen({ forced }: { forced: ForcedRO }) {
@@ -118,13 +170,45 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   const canRequest = canUser(ctx, actor, 'dict.request', target);
   const forcedRO = forced.gen(areaId) !== undefined;
   const readOnly = !canEditPerm || v.state !== 'edit' || ver !== v.ver || forcedRO;
-  const backUrl = search.back ?? `/model?area=${encodeURIComponent(areaId)}${search.e ? `&focus=${encodeURIComponent(search.e)}` : ''}`;
+  // 검토 모드(&audit=1&as=)는 모델로 가는 링크에도 유지(BH-standardize-051 · 목업 101 ~ 102줄)
+  const backUrl = keepAudit(search.back ?? `/model?area=${encodeURIComponent(areaId)}${search.e ? `&focus=${encodeURIComponent(search.e)}` : ''}`, loc.search);
+  const modelUrl = keepAudit(`/model?area=${encodeURIComponent(areaId)}`, loc.search);
   const here = loc.pathname + loc.search;
+
+  // ---- 판(제정 차수 — BH-standardize-019) · 버전의 결재 문서 · 열람(BH-048 · 062) ----
+  const edQ = useQuery({
+    queryKey: ['dict', 'common-editions'],
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const r = await api.call('dictionaryListCommonEditions', { signal });
+      return r.ok ? r.data : null;
+    },
+  });
+  const round = (() => {
+    const xs = edQ.data?.items ?? [];
+    return (xs.find((e) => e.current) ?? xs[0])?.round ?? null;
+  })();
+  const versQ = useQuery({
+    queryKey: ['std-versions', areaId, v.ver, v.state],
+    enabled: v.state !== 'edit',
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const r = await api.call('modelVersionsList', { path: { areaId }, signal });
+      if (!r.ok) throw new ListError(r.status, r.error);
+      return r.data.items;
+    },
+  });
+  const verRow = versQ.data?.find((x) => x.ver === v.ver) ?? null;
+  /** 결재 중인 작업 버전을 신청자 · 결재선 밖 사용자가 열었다(제출 사본을 볼 수 없음 — 목업 145 areaView.hidden) */
+  const hidden = v.state === 'review' && ver === v.ver && !!verRow && verRow.snapshot === null;
+  // 열람 가능이 확인된 때만(버전 목록을 읽음) — 조회 실패면 모르는 것으로 보고 숨긴 채 오류 + 다시 시도(TPG6F06-R1-04)
+  const verKnown = v.state === 'edit' || versQ.isSuccess;
 
   // ---- 목록 ----
   const polls = useRef(0);
   const listQ = useQuery({
     queryKey: [...STD_KEY, areaId, ver, search.imp ?? ''],
+    enabled: verKnown && !hidden,
     queryFn: async ({ signal }): Promise<StdAlignList> => {
       const r = await listStdAll(api, areaId, ver, search.imp ? { importId: search.imp } : {}, signal);
       if (!r.ok) throw new ListError(r.status, r.error);
@@ -141,7 +225,8 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
       return POLL_MS;
     },
   });
-  const data = listQ.data;
+  // 열람 판정 대기 · 열람 제한이면 같은 버전의 캐시 행 · 집계 · 칩도 그리지 않는다(목업 145 areaView.hidden · TPG6F06-04)
+  const data = verKnown && !hidden ? listQ.data : undefined;
   const rows = useMemo(() => data?.items ?? [], [data]);
   const head = data?.head;
   const rowsById = useMemo(() => new Map(rows.map((r) => [r.itemId, r])), [rows]);
@@ -234,7 +319,49 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   const anySelectable = rows.some(selectable) || recRows.length > 0;
   const ruleN = rows.filter((r) => r.st === 'rule').length;
   const noDictN = rows.filter((r) => r.st === 'comb' || r.st === 'unreg').length;
-  const doneRows = rows.filter((r) => r.code === 'T-DONE' && r.actions.includes('apply_term'));
+  // 승인된 용어(T-DONE) — 서버는 표준(ok) 행이라 처리(actions)를 주지 않는다. 목업 467 ~ 470처럼 T-DONE 행이면 띠로 모아 ‘용어 적용’으로 반영(BH-068 · 057)
+  const doneRows = rows.filter((r) => r.code === 'T-DONE');
+
+  // ---- 모델 트리 연동(BH-standardize-052 · 목업 276 ~ 284줄 dbm-tree-select) ----
+  /** 트리에서 고른 엔터티 — 그 엔터티의 보이는 행을 강조(맥락 강조 대신) */
+  const [treeEnt, setTreeEnt] = useState<string | null>(null);
+  // 트리 자료가 이 영역 것이 아니면(모델 화면을 거치지 않고 열었을 때) 판정 행으로 엔터티 · 속성 이름만 올린다. 모델 화면이 올린 자료는 그대로 둔다
+  useEffect(() => {
+    if (!rows.length) return;
+    const b = bridgeState().data;
+    if (b && b.area === areaId && b.user === me.id) return;
+    const ents = new Map<string, EntitySnap>();
+    for (const r of rows) {
+      let e = ents.get(r.entityId);
+      if (!e) {
+        e = { id: r.entityId, name: r.entityName, phys: '', desc: '', ref: null, imp: null, attrs: [] };
+        ents.set(r.entityId, e);
+      }
+      if (r.kind === 'entity') e.phys = r.phys;
+      else e.attrs.push({ id: r.itemId, name: r.name, phys: r.phys, type: r.t, len: r.len, scale: r.scale, pk: false, nn: false, dom: r.domainId, desc: '', imp: null });
+    }
+    publishTree({ area: areaId, areaName: area!.name, entities: [...ents.values()], rels: [], views: [], viewId: '', inView: new Set(), selected: null, editWhy: !hasEditRole ? 'hidden' : readOnly ? '지금은 고칠 수 없습니다' : null, user: me.id, system: system!.code });
+    // 모델 화면이 아니다 — 사전 탭 · 화면 연동 표시는 켜지 않는다
+    leaveTree();
+  }, [rows, areaId, area, system, me.id, hasEditRole, readOnly]);
+  const onTree = useRef<(ev: TreeEvent) => boolean>(() => false);
+  onTree.current = (ev) => {
+    if (ev.type !== 'select' || ev.area !== areaId || (ev.kind !== 'entity' && ev.kind !== 'attr') || !ev.id) return false;
+    const all = rows.filter((r) => r.entityId === ev.id);
+    setTreeEnt(null);
+    const vis = all.filter(visible);
+    if (!vis.length) {
+      toast(all.length ? `이 엔터티의 행 ${all.length}개가 지금 필터에 가려져 있습니다 — [전체]를 누르세요` : '이 엔터티는 맞출 항목이 없습니다(미준수 없음)', 'info');
+      return true;
+    }
+    setTreeEnt(ev.id);
+    setTimeout(() => document.querySelector(`#rows tr[data-id="${CSS.escape(vis[0]!.itemId)}"]`)?.scrollIntoView?.({ block: 'center' }), 0);
+    return true;
+  };
+  useEffect(() => {
+    setTreeHandler((ev) => onTree.current(ev));
+    return () => setTreeHandler(null);
+  }, []);
 
   // ---- ‘처음 표준화’ 진행 띠(BH-054 · 060 — band.ts) ----
   const [closedNow, setClosedNow] = useState<ReadonlySet<string>>(new Set());
@@ -279,6 +406,27 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   // ---- 창 ----
   const [dlg, setDlg] = useState<null | 'ex' | 'na'>(null);
   const [menu, setMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  // ⋯ 메뉴 — Esc · 바깥 클릭으로 닫는다(목업 app.js 2626 ~ 2627 · BH-standardize-032). Esc는 초점을 ⋯ 단추로
+  useEffect(() => {
+    if (!menu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setMenu(false);
+      document.getElementById('sd-more')?.focus();
+    };
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Element | null;
+      if (t?.closest?.('#sd-more') || (menuRef.current && t && menuRef.current.contains(t))) return;
+      setMenu(false);
+    };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onDown);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onDown);
+    };
+  }, [menu]);
   const [preview, setPreview] = useState<StdAlignPreview | null>(null);
   const flowRef = useRef<FlowState>(newFlowState());
   const [, bump] = useState(0);
@@ -322,6 +470,15 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     if (redo) setReqWhy((w) => w || redo.why);
   }, [redo]);
 
+  /** 지금 버전의 잠김 문구 — 영역(버전 상태 · 결재 단계)과 버전 목록(결재 문서)을 새로 읽는다. 못 읽거나 문서를 모르면 null */
+  const lockNow = async (): Promise<string | null> => {
+    const [vs, ar] = await Promise.all([api.call('modelVersionsList', { path: { areaId } }), api.call('areasGet', { path: { areaId } })]);
+    if (!ar.ok) return null;
+    const cur = ar.data.version;
+    // 잠김 판정은 버전 상태로 — 결재 문서 번호는 볼 수 있을 때만 문구에(결재선 밖이면 null · TPG6F06-06)
+    const vr = vs.ok ? vs.data.items.find((x) => x.ver === cur.ver) : undefined;
+    return lockText({ docId: vr?.docId ?? null, step: ar.data.reviewStep, state: cur.state, ver: cur.ver }, ver);
+  };
   const failed = (status: number, e: { code: string; message: string }, what: string, retryFn?: () => void) => {
     const red = authRedirect(status, e, here);
     if (red && status === 401) {
@@ -333,7 +490,21 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
       setPreview(null);
       setApplySet(null);
       forced.force(areaId);
-      toast(sf.text, 'danger', [{ label: '새로고침', fn: () => void verifyRelease() }]);
+      const again = [{ label: '새로고침', fn: () => void verifyRelease() }];
+      // 잠김(409)이면 지금 버전의 결재 문서 · 단계를 다시 읽어 ‘<문서> <단계>’로 알린다(BH-standardize-043 · 목업 437). 못 읽으면 기본 문구
+      if (status === 409) void lockNow().then((t) => toast(t ?? sf.text, 'danger', again));
+      else toast(sf.text, 'danger', again);
+      return;
+    }
+    // 404(작업 버전을 찾지 못함)는 그사이 확정 신청으로 잠긴 경우가 있다 — 지금 버전을 다시 읽어 잠겼으면 잠김으로 알린다(BH-043)
+    if (status === 404) {
+      void lockNow().then((t) => {
+        if (!t) return toast(failureText(what, e), 'danger', retryFn ? [{ label: '다시 시도', fn: retryFn }] : undefined);
+        setPreview(null);
+        setApplySet(null);
+        forced.force(areaId);
+        toast(t, 'danger', [{ label: '새로고침', fn: () => void verifyRelease() }]);
+      });
       return;
     }
     toast(failureText(what, e), 'danger', retryFn ? [{ label: '다시 시도', fn: retryFn }] : undefined);
@@ -517,9 +688,26 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     setPreview(r.data);
   };
 
+  /** 적용 진입 잠금 — 첫 비동기 호출(authGetMe) 전에 건다. busy(상태)는 그 뒤에야 켜져 두 번 누름을 못 막는다(TPG6F06-05) */
+  const entering = useRef(false);
   const doApply = async () => {
+    if (entering.current) return;
+    entering.current = true;
+    try {
+      await applyOnce();
+    } finally {
+      entering.current = false;
+    }
+  };
+  const applyOnce = async () => {
     const set = applySet;
     if (!preview || !set || busy) return;
+    // 다른 탭에서 로그인 사용자가 바뀌었으면(같은 세션 쿠키) 적용하지 않는다(BH-standardize-045 · 목업 435 liveRoleChanged → staleRoleToast). 창은 그대로
+    const who = await api.call('authGetMe', {});
+    if (who.ok && who.data.id !== me.id) {
+      toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
+      return;
+    }
     const st = flowRef.current;
     // 창을 연 미리보기의 고정 사본과 대조 — 다르면 보내지 않고 창을 닫고 다시 고르기. ‘예외로 유지’ 공통 사유(ap-exwhy)는 이 창에서 받는 입력이라 아직 보지 않는다
     // TP2504-04 예외(TP2504r-01): 결과 불명 시도가 남아 있으면 행 대조보다 먼저 보관한 본문 · 키 그대로 재전송한다(runApply의 pending 분기 — 대조하지 않음)
@@ -582,11 +770,23 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
         bump((x) => x + 1);
         toast(HOLD_TEXT, 'info');
         return;
-      case 'skip':
+      case 'skip': {
+        // 신청 행이 새로 ‘고를 수 없는 처리’가 됨 = 같은 용어가 그사이 다른 신청에 들어감(목업 456 res.conflict — BH-standardize-044):
+        // 창을 닫고 겹친 용어를 알린다. 아무것도 보내지 않았다(신청 · 적용 전)
+        const firstSkip = new Map(preview.changes.map((c) => [c.itemId, c.skip] as const));
+        const dup = out.preview.changes.filter((c) => c.skip === 'not_allowed' && firstSkip.get(c.itemId) !== 'not_allowed' && isRequest(picks.find((p) => p.itemId === c.itemId)?.action ?? 'keep_ex'));
+        if (dup.length) {
+          setPreview(null);
+          setApplySet(null);
+          const names = [...new Set(dup.map((c) => picks.find((p) => p.itemId === c.itemId)?.proposal?.name ?? set.rows.get(c.itemId)?.name ?? c.itemId))].join(', ');
+          toast(`이미 진행 중인 신청과 겹칩니다 — ${names}. 그 행은 선택에서 빼고 다시 적용하세요`, 'danger');
+          return;
+        }
         setPreview(out.preview);
         bump((x) => x + 1);
         toast(`적용할 수 없게 된 신청 행 ${out.n}건을 신청에서 뺐습니다 — 사유를 확인하고 다시 [적용]을 누르세요`, 'info');
         return;
+      }
       case 'review':
         setPreview(out.preview);
         bump((x) => x + 1);
@@ -641,6 +841,8 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     setDlg(null);
     if (!list.length) return;
     setRecorded((m) => new Map([...m, ...list.map((r) => [r.itemId, { st, why }] as const)]));
+    // 기록한 행은 체크를 푼다 — [실행 취소]로 되돌아와도 고르지 않은 채(목업 395 draw: 기록 행은 체크 칸이 꺼져 있어 이전 체크를 이어받지 않음 — BH-031)
+    setMany(list.map((r) => r.itemId), false);
     setTimeout(() => document.getElementById('sd-apply')?.focus(), 0);
     toast(`${list.length}건을 ${st === 'ex' ? '예외로 기록' : '비대상으로 지정'}했습니다. 아래 줄의 [적용]을 누르면 사유와 함께 모델에 반영됩니다`, 'info', [
       {
@@ -657,10 +859,13 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     ]);
   };
 
+  /** [다시 분석] 진행 표시(목업 app.js 2628 — aria-busy · loading, BH-standardize-004) — 누른 뒤 다시 읽기가 끝날 때까지 */
+  const [reBusy, setReBusy] = useState(false);
   const reanalyze = () => {
     setRecorded(new Map());
     polls.current = 0;
-    void listQ.refetch();
+    setReBusy(true);
+    void listQ.refetch().finally(() => setReBusy(false));
   };
 
   if (listQ.error instanceof ListError) {
@@ -686,7 +891,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
           {scope}
         </span>
         <div className="actions">
-          <button className="btn sm" id="reanalyze" data-busy={listQ.isFetching || undefined} onClick={reanalyze}>
+          <button className={`btn sm${reBusy ? ' loading' : ''}`} id="reanalyze" aria-busy={reBusy || undefined} onClick={() => !reBusy && reanalyze()}>
             다시 분석
           </button>
         </div>
@@ -697,9 +902,9 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
             <div className="grow">
               <b>조회 전용</b> —{' '}
               {v.state === 'review' ? (
-                `v${v.ver} 확정 결재 중이라 고칠 수 없습니다.`
+                `${verRow?.docId ?? `v${v.ver}`} 확정 결재 중이라 고칠 수 없습니다.`
               ) : v.state === 'confirmed' || ver !== v.ver ? (
-                `v${ver} 확정본이라 고칠 수 없습니다.`
+                `${(ver === v.ver ? verRow?.docId : null) ?? `v${ver}`} 확정본이라 고칠 수 없습니다.`
               ) : forcedRO && canEditPerm ? (
                 '지금은 고칠 수 없습니다 — 새로고침한 뒤 다시 하세요.'
               ) : hasEditRole ? (
@@ -712,6 +917,28 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
               )}
             </div>
             <Link className="btn sm" to={backUrl}>
+              모델로
+            </Link>
+          </div>
+        </div>
+      )}
+      {v.state !== 'edit' && versQ.isError && !versQ.isFetching && (
+        <div className="pad u-pb-0" id="vers-failed">
+          <div className="banner danger" role="alert">
+            <div className="grow">{failureText('버전 정보 조회', versQ.error instanceof ListError ? versQ.error.error : undefined)}</div>
+            <button className="btn sm" type="button" onClick={() => void versQ.refetch()}>
+              다시 시도
+            </button>
+          </div>
+        </div>
+      )}
+      {hidden && (
+        <div className="pad u-pb-0" id="hidden-band">
+          <div className="banner warning">
+            <div className="grow">
+              <b>{verTopic(v.ver)} 결재 중</b>이라 신청자와 결재 담당자만 볼 수 있습니다. 표준 맞추기는 작업 중인 버전을 다루므로 보여 줄 내용이 없습니다.
+            </div>
+            <Link className="btn sm" to={modelUrl}>
               모델로
             </Link>
           </div>
@@ -823,7 +1050,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
         <span className="flex u-gap-8" role="group" aria-label="판정 상태">
           {CHIPS.map(([k, l]) => (
             <button key={k || 'all'} className={`chip${chip === k ? ' on' : ''}`} data-filter={k} aria-pressed={chip === k} onClick={() => changeChip(k)}>
-              {l} <span className="n">{head ? chipCount(head.counts, k) : 0}</span>
+              {l} <span className="n">{head ? chipCount(chipCountsWith(head.counts, rows, recorded), k) : 0}</span>
             </button>
           ))}
         </span>
@@ -853,7 +1080,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
         <span className="grow" />
         {head?.builtAt && (
           <span className="caption muted" id="analyzed">
-            분석 {new Date(head.builtAt).toLocaleString('ko-KR')} · 사전 기준 현재(승인 반영분)
+            {analyzedText(new Date(head.builtAt).toLocaleString('ko-KR'), round)}
           </span>
         )}
       </div>
@@ -883,9 +1110,11 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
               checked={new Set(rows.filter(isChecked).map((r) => r.itemId))}
               acts={acts}
               recorded={recorded}
-              hl={new Set(ctxHit.map((r) => r.itemId))}
+              hl={new Set((treeEnt ? rows.filter((r) => r.entityId === treeEnt && visible(r)) : ctxHit).map((r) => r.itemId))}
               building={head?.state === 'building'}
               loading={!head}
+              hidden={hidden}
+              toModel={(h) => keepAudit(h, loc.search)}
               visible={visible}
               onCheck={(id, on) => setMany([id], on)}
               onAct={(id, a) => {
@@ -939,13 +1168,16 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
                   ⋯
                 </button>
                 {menu && (
-                  <div className="menu sd-more open" role="menu">
+                  <div className="menu sd-more open" role="menu" ref={menuRef}>
                     <button
                       className="mi"
                       role="menuitem"
                       id="sd-na"
-                      disabled={!chosenVis.length}
+                      aria-disabled={!chosenVis.length || undefined}
+                      title={chosenVis.length ? undefined : NA_WHY}
                       onClick={() => {
+                        // 흐린 항목은 이유만 알린다(D-070 2)
+                        if (!chosenVis.length) return toast(NA_WHY, 'info');
                         setMenu(false);
                         setDlg('na');
                       }}

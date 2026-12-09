@@ -22,6 +22,11 @@ export interface SubmitCheck { detail: ModelCheckBlockedDetail; stdJudged: boole
 export interface SubmitSteps<P extends SubmitPre, B extends SubmitBuilt, C extends SubmitCheck> {
   pre(): Promise<P>;
   freeze(pre: P): Promise<ModelFreezeResult>;
+  /**
+   * collab 거부(refused)를 다시 판정 — AppError를 돌려주면 그것을 던지고, null이면 기본 변환(freezeError). 거부는 고정이 없어 unfreeze를 보내지 않는다.
+   * 예: not_edit인데 그사이 앞 신청이 커밋했으면 CONFLICT_DUPLICATE(TPG6F10-03)
+   */
+  refused?(pre: P, e: CollabRpcError): Promise<AppError | null>;
   /** 고정 칸 기록 — 던지면 이 트랜잭션은 칸을 쓰지 않았다(이어받기로 미리 바꾼 칸은 남을 수 있어 runSubmit이 release한다) */
   record(pre: P, f: ModelFreezeResult): Promise<void>;
   build(pre: P, f: ModelFreezeResult): Promise<B>;
@@ -61,6 +66,10 @@ export async function runSubmit<P extends SubmitPre, B extends SubmitBuilt, C ex
   } catch (e) {
     if (e instanceof CollabRpcError) {
       if (e.outcome.kind !== 'refused') await s.unfreeze(pre, 'cancelled');
+      else if (s.refused) {
+        const mapped = await s.refused(pre, e);
+        if (mapped) throw mapped;
+      }
       throw freezeError(e);
     }
     await s.unfreeze(pre, 'cancelled');

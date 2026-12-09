@@ -1,0 +1,10 @@
+치명 0 · 높음 1 · 중간 0 · 낮음 0
+
+`T-P2-G6F06` 재리뷰 2 · `2f18dee8` · 결과 `failed`. 높음 1건은 기존 R1-09의 미해결 경로입니다. 이번 커밋에서 새로 생긴 회귀는 확인하지 못했습니다.
+
+- **TPG6F06-R1-02 고쳐짐.** 다시 세기가 500 또는 네트워크 오류로 실패하면 이전 `armed`를 비우고 실행을 차단합니다. 완료 카드와 이력 행 모두 같은 재시도 로직을 쓰며, 재시도 성공 뒤 받은 계획의 `seq`로만 실행합니다. [Done.tsx:47](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f06/apps/web/src/pages/import-excel/Done.tsx:47) · [완료 카드:240](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f06/apps/web/src/pages/import-excel/Done.tsx:240) · [이력 행:364](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f06/apps/web/src/pages/import-excel/Done.tsx:364)
+- **TPG6F06-R1-04 고쳐짐.** 버전 목록 조회에 실패하면 사본 행과 칩 집계를 숨기고 오류와 [다시 시도]를 표시합니다. 열람 가능한 응답을 받으면 목록이 다시 활성화됩니다. [StandardizePage.tsx:191](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f06/apps/web/src/pages/standardize/StandardizePage.tsx:191) · [오류 표시:925](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f06/apps/web/src/pages/standardize/StandardizePage.tsx:925)
+- **TPG6F06-R1-08 고쳐짐.** `inScope`가 담당 범위 `전체`를 포함합니다. `model.edit`가 있으면 편집 가능한 영역을 우선하고, 조회 전용이면 열람 가능한 첫 영역을 고릅니다. [StandardizePage.tsx:103](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f06/apps/web/src/pages/standardize/StandardizePage.tsx:103)
+- **TPG6F06-R1-09 안 고쳐짐 · 높음.** 앞에서 후보를 찾은 뒤의 500과 후보가 없는 상태의 500은 처리했습니다. 다만 시스템 목록을 받은 직후 해당 시스템이 삭제되면, 후보가 없는 상태에서 영역 목록 API가 404를 반환할 수 있습니다. 이때 `AreaFail`이 위임하는 `CatalogFail`은 [다시 시도] 없이 `/error?code=404`로 이동합니다. 수정 2 지시서의 R1-09에 맞춰 이 경우에도 오류와 [다시 시도]를 표시하고, 재시도 시 시스템 목록부터 갱신해야 합니다. [StandardizePage.tsx:130](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f06/apps/web/src/pages/standardize/StandardizePage.tsx:130) · [CatalogFail.tsx:23](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f06/apps/web/src/pages/system/CatalogFail.tsx:23) · [catalog.service.ts:118](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f06/apps/api/src/catalog/catalog.service.ts:118)
+
+`git show`로 변경분과 시험 코드를 정적 검토했고 `git show --check`는 종료 코드 0이었습니다. 시험은 실행하지 않았습니다.

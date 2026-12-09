@@ -177,7 +177,8 @@ export const MODEL_VERSIONS_SCHEMAS = {
       "rev",
       "freeze",
       "snapshot",
-      "docId"
+      "docId",
+      "work"
     ],
     "properties": {
       "ver": {
@@ -225,6 +226,17 @@ export const MODEL_VERSIONS_SCHEMAS = {
           "null"
         ],
         "description": "review의 결재 문서 · confirmed의 승인 문서. 볼 수 없는 문서면 null"
+      },
+      "work": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/WorkState"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "작성 상태 기록 — 없으면 null(기록 없음)"
       }
     }
   },
@@ -624,7 +636,7 @@ export const MODEL_VERSIONS_SCHEMAS = {
       "rev",
       "created"
     ],
-    "description": "다음 작업 버전(@neodb/domain ModelNextVersionResult) — created = 이번 호출이 행을 만들었는가(false = 이미 열린 다음 버전을 돌려줌: 605 최종 승인이 만든 행 · 다른 탭 · 두 번 누름)",
+    "description": "다음 작업 버전(@neodb/domain ModelNextVersionResult) — created = 이번 호출이 행을 만들었는가(false = 이미 열린 다음 버전을 돌려줌: 다른 탭 · 두 번 누름)",
     "properties": {
       "ver": {
         "type": "integer",
@@ -994,7 +1006,7 @@ export const MODEL_VERSIONS_OPS = {
     "path": "/api/v1/areas/{areaId}/versions/{ver}/next",
     "method": "post",
     "summary": "다음 작업 버전 시작 — [v<n+1> 작업 시작](BH-model-060 ~ 062)",
-    "description": "확정본(경로 ver = 화면이 본 확정 버전)에서 다음 작업 버전을 연다(목업 app.js startNextVersion 721 ~ 729줄 · model.html nextBtn 2853 ~ 2862줄 · CX9-04). 판정 = @neodb/rules startNextModelVersion(영역의 최신 버전 행, ver) — 만들 때는 nextModelVersion 그대로(ver + 1 · state edit · base_ver = ver). ① 최신이 그 확정본이면 새 행(model.model_versions — 부분 고유 색인이 영역마다 확정 안 된 버전을 하나로 막는다) → 201 created true. ② 이미 열린 다음 버전(base_ver = ver, edit 또는 review)이 있으면 새 행 없이 그것을 돌려준다 → 200 created false. 605 최종 승인(apps/api approvals model-effects confirm)이 확정 때 다음 버전 행을 이미 만들므로 보통은 이 경우다 — 두 경로가 같은 rules 함수(nextModelVersion)로 같은 ver · baseVer · state를 낸다(조정자 결정 2026-12-08: 확정 때 만든 행을 이 operation이 돌려줌). 화면은 created false면 ‘이미 v<m> 작업 버전이 시작돼 있습니다 — 그 버전을 엽니다’. ③ 기대 버전이 낡음(그사이 더 확정됨 · 다른 기준의 작업 버전) → 409 CONFLICT_STATE detail { reason: stale, ver: 최신, state } — 화면이 그 버전을 연다. ④ 아직 확정 전(작업 · 결재 중) → 409 CONFLICT_STATE detail { reason: not_confirmed }. 내용: 새 버전은 확정 스냅샷(model_versions.snapshot_id — 지운 항목 없음)에서 새 Y.Doc으로 시작한다(설계 165 · 306줄, 목업 setModelData(ver + 1, { rev: 0, moves: [] })) — 문서 만들기는 602c(collab) 몫이며 이 operation은 행만 만들고 collab이 첫 열기 때 채운다(내부 RPC가 필요하면 collab-rpc.ts 경로 표에 더한다). 권한: model.edit + 그 시스템 담당(범위 밖 403 FORBIDDEN_SCOPE) — 조회 전용 역할은 버튼 자체가 없다(BH-model-061), 화면을 연 뒤 역할이 바뀌었으면 403 FORBIDDEN_STALE_PERMISSION(BH-model-062). 같은 Idempotency-Key 재시도는 같은 응답(0006), 같은 키 다른 요청 409 CONFLICT_DUPLICATE(detail.reason idempotency_key_reused), 같은 키 첫 요청이 처리 중이면 409 CONFLICT_DUPLICATE(idempotency_in_progress) — 409 스키마는 상태 충돌(ModelNextVersionStateConflict — ver · state 필수)과 키 충돌(IdempotencyKeyConflict)로 나뉜다. 구현: 602(BE).",
+    "description": "확정본(경로 ver = 화면이 본 확정 버전)에서 다음 작업 버전을 연다(목업 app.js startNextVersion 721 ~ 729줄 · model.html nextBtn 2853 ~ 2862줄 · CX9-04). 판정 = @neodb/rules startNextModelVersion(영역의 최신 버전 행, ver) — 만들 때는 nextModelVersion 그대로(ver + 1 · state edit · base_ver = ver). ① 최신이 그 확정본이면 새 행(model.model_versions — 부분 고유 색인이 영역마다 확정 안 된 버전을 하나로 막는다) → 201 created true. ② 이미 열린 다음 버전(base_ver = ver, edit 또는 review)이 있으면 새 행 없이 그것을 돌려준다 → 200 created false. 최종 승인(605 confirm)은 확정만 하고 다음 버전 행을 만들지 않는다(D-070 1 — D-045 5번을 바꿈) — 이 경우는 다른 탭 · 두 번 누름 · 동시 요청이다. 화면은 created false면 ‘이미 v<m> 작업 버전이 시작돼 있습니다 — 그 버전을 엽니다’. ③ 기대 버전이 낡음(그사이 더 확정됨 · 다른 기준의 작업 버전) → 409 CONFLICT_STATE detail { reason: stale, ver: 최신, state } — 화면이 그 버전을 연다. ④ 아직 확정 전(작업 · 결재 중) → 409 CONFLICT_STATE detail { reason: not_confirmed }. 내용: 새 버전은 확정 스냅샷(model_versions.snapshot_id — 지운 항목 없음)에서 새 Y.Doc으로 시작한다(설계 165 · 306줄, 목업 setModelData(ver + 1, { rev: 0, moves: [] })) — 문서 만들기는 602c(collab) 몫이며 이 operation은 행만 만들고 collab이 첫 열기 때 채운다(내부 RPC가 필요하면 collab-rpc.ts 경로 표에 더한다). 권한: model.edit + 그 시스템 담당(범위 밖 403 FORBIDDEN_SCOPE) — 조회 전용 역할은 버튼 자체가 없다(BH-model-061), 화면을 연 뒤 역할이 바뀌었으면 403 FORBIDDEN_STALE_PERMISSION(BH-model-062). 같은 Idempotency-Key 재시도는 같은 응답(0006), 같은 키 다른 요청 409 CONFLICT_DUPLICATE(detail.reason idempotency_key_reused), 같은 키 첫 요청이 처리 중이면 409 CONFLICT_DUPLICATE(idempotency_in_progress) — 409 스키마는 상태 충돌(ModelNextVersionStateConflict — ver · state 필수)과 키 충돌(IdempotencyKeyConflict)로 나뉜다. 구현: 602(BE).",
     "params": {
       "areaId": {
         "name": "areaId",

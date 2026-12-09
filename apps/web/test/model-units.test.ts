@@ -292,18 +292,18 @@ describe('화면 규칙(modelRules)', () => {
     expect(pickArea([], () => true)).toBeNull();
   });
   it('[BH-model-028] 버전 배지 — 작업 중(기준 확정본 · 확정본 없음) · 검토 중 · 확정본', () => {
-    expect(verBadge({ ver: 5, state: 'edit', baseVer: 4, rev: 1 })).toEqual({ text: 'v5 작업 중', title: 'v4 확정본 기준' });
-    expect(verBadge({ ver: 1, state: 'edit', baseVer: null, rev: 1 })).toEqual({ text: 'v1 작업 중', title: '확정본 없음 — 첫 작업 버전' });
-    expect(verBadge({ ver: 3, state: 'review', baseVer: 2, rev: 1 }).text).toBe('v3 검토 중');
-    expect(verBadge({ ver: 3, state: 'confirmed', baseVer: 2, rev: 1 }).text).toBe('v3 확정본');
+    expect(verBadge({ ver: 5, state: 'edit', baseVer: 4, rev: 1, work: null })).toEqual({ text: 'v5 작업 중', title: 'v4 확정본 기준' });
+    expect(verBadge({ ver: 1, state: 'edit', baseVer: null, rev: 1, work: null })).toEqual({ text: 'v1 작업 중', title: '확정본 없음 — 첫 작업 버전' });
+    expect(verBadge({ ver: 3, state: 'review', baseVer: 2, rev: 1, work: null }).text).toBe('v3 검토 중');
+    expect(verBadge({ ver: 3, state: 'confirmed', baseVer: 2, rev: 1, work: null }).text).toBe('v3 확정본');
   });
   it('[BH-model-095][BH-model-096][BH-model-097][R-17] 9계정 — 편집 / 흐리게 + 이유 / 숨김', () => {
     for (const w of ['tmod', 'tbiz', 'tmulti', 'tmodin']) expect(acc(w).state).toBe('show');
     for (const w of ['tda', 'town', 'taud', 'tview', 'tadm']) expect(acc(w)).toMatchObject({ state: 'hidden', head: '조회 전용' });
     expect(acc('tmodin', { system: RQ, area: A({ systemCode: 'RQMS' }) })).toMatchObject({ state: 'dim', reason: '담당 시스템이 아니라 편집할 수 없습니다', cause: 'scope' });
     expect(acc('tmod', { area: A({ off: true }) })).toMatchObject({ state: 'dim', reason: '사용 중지한 업무 영역이라 편집할 수 없습니다', cause: 'off' });
-    expect(acc('tmod', { area: A({ version: { ver: 3, state: 'review', baseVer: 2, rev: 1 } }) })).toMatchObject({ state: 'dim', cause: 'review' });
-    expect(acc('tmod', { area: A({ version: { ver: 3, state: 'confirmed', baseVer: 2, rev: 1 } }) })).toMatchObject({ state: 'dim', cause: 'confirmed' });
+    expect(acc('tmod', { area: A({ version: { ver: 3, state: 'review', baseVer: 2, rev: 1, work: null } }) })).toMatchObject({ state: 'dim', cause: 'review' });
+    expect(acc('tmod', { area: A({ version: { ver: 3, state: 'confirmed', baseVer: 2, rev: 1, work: null } }) })).toMatchObject({ state: 'dim', cause: 'confirmed' });
     expect(acc('tmod', { readOnly: '서버가 조회 전용으로 열었습니다' })).toMatchObject({ state: 'dim', cause: 'port' });
   });
   it('[BH-model-127][T-P2-407f D6] 담당 밖 띠 = 내 담당 시스템 이름(sysNames — 모르는 코드는 그대로) · 한글 아닌 끝 글자 조사 ‘가’(목업 josa)', () => {
@@ -328,8 +328,8 @@ describe('화면 규칙(modelRules)', () => {
     expect(runtimeBlock(acc('tmod'), null)).toBeNull();
     expect(runtimeBlock(acc('tview'), null)).toBe('모델 편집은 모델러 · 업무 담당자 역할만 할 수 있습니다');
     expect(runtimeBlock(acc('tmodin', { system: RQ, area: A({ systemCode: 'RQMS' }) }), null)).toBe('담당 시스템에 요구사항관리가 없어 조회만 할 수 있습니다');
-    expect(runtimeBlock(acc('tmod', { area: A({ version: { ver: 3, state: 'confirmed', baseVer: 2, rev: 1 } }) }), null)).toBe('확정본은 고칠 수 없습니다 — [v4 작업 시작]으로 다음 작업 버전을 여세요');
-    expect(runtimeBlock(acc('tmod', { area: A({ version: { ver: 3, state: 'review', baseVer: 2, rev: 1 } }) }), null)).toBe('검토 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 다음 작업 버전에서 편집하세요');
+    expect(runtimeBlock(acc('tmod', { area: A({ version: { ver: 3, state: 'confirmed', baseVer: 2, rev: 1, work: null } }) }), null)).toBe('확정본은 고칠 수 없습니다 — [v4 작업 시작]으로 다음 작업 버전을 여세요');
+    expect(runtimeBlock(acc('tmod', { area: A({ version: { ver: 3, state: 'review', baseVer: 2, rev: 1, work: null } }) }), null)).toBe('검토 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 다음 작업 버전에서 편집하세요');
     expect(runtimeBlock(acc('tmod'), { reason: 'stale-tab' })).toBe('다른 탭에서 이 버전을 먼저 저장했습니다 — 덮어쓰지 않도록 편집을 막았습니다. 새로고침하세요');
     expect(runtimeBlock(acc('tmod'), { reason: 'revoked' })).toBe('편집 권한이 바뀌었습니다(다른 탭에서 역할 · 담당 시스템이 회수됨) — 새로고침하면 조회 전용으로 열립니다');
     expect(runtimeBlock(acc('tmod'), { reason: 'next', ver: 4 })).toBe('이 업무 영역의 상태가 바뀌었습니다(v1은 확정됨 · 지금 v4 작업 중) — 최신 상태로 다시 여세요');

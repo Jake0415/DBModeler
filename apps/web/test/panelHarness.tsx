@@ -18,7 +18,7 @@ export function renderPanel(uid: string, responder: Responder, check: DictCheckP
   return render(
     <AppProviders api={api} queryClient={new QueryClient()}>
       <MemoryRouter>
-        <RequestPanel uid={uid} open={{ kind: 'word', nonce: 1 }} onClose={() => {}} check={check} />
+        <RequestPanel uid={uid} open={{ kind: 'word', nonce: 1, by: uid }} onClose={() => {}} check={check} />
       </MemoryRouter>
     </AppProviders>,
   );

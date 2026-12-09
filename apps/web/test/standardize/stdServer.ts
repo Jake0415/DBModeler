@@ -10,8 +10,8 @@ export type Canned = { status: number; body?: unknown } | 'network';
 
 export const ERP = sys({ code: 'ERP', name: '통합ERP' });
 export const RQMS = sys({ code: 'RQMS', name: '요구사항관리' });
-export const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 4, state: 'edit', baseVer: 3, rev: 1 } });
-export const A2 = area({ id: 'a2', name: '요구사항', systemCode: 'RQMS', version: { ver: 1, state: 'edit', baseVer: null, rev: 1 } });
+export const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 4, state: 'edit', baseVer: 3, rev: 1, work: null } });
+export const A2 = area({ id: 'a2', name: '요구사항', systemCode: 'RQMS', version: { ver: 1, state: 'edit', baseVer: null, rev: 1, work: null } });
 
 export const BASIS = { srcSeq: 128, dictGen: 42, typeGen: 7, policyGen: 3, rulesVer: 1 };
 
@@ -70,6 +70,10 @@ export interface FakeStd extends FakeCatalog {
   stdSent: Array<{ op: string; url: string; body: unknown; headers: Headers }>;
   /** 적용 요청을 받은 뒤 부르는 시험 갈고리(그사이 바뀜 흉내) */
   onApply?: () => void;
+  /** 영역 id → 버전 목록(GET /areas/{id}/versions — 결재 문서 docId · 사본 snapshot). 없으면 404 */
+  versions: Record<string, Array<{ ver: number; state: 'edit' | 'review' | 'confirmed'; docId: string | null; snapshot: unknown }>>;
+  /** 공통표준 판 목록(GET /dictionary/common-editions) — null이면 500 */
+  editions: Array<{ round: number; ver: string; current: boolean }> | null;
 }
 
 const json = (init: RequestInit): unknown => (typeof init.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined);
@@ -113,6 +117,8 @@ export function fakeStd(me: Me | null, o: { rows?: StdAlignRow[]; areas?: Area[]
   f.domains = { 'D-0002': '일자V8', 'D-0009': '번호V20' };
   f.stdQueue = {};
   f.stdSent = [];
+  f.versions = {};
+  f.editions = [{ round: 8, ver: '2025.11', current: true }];
   const catalog = cat.responder;
   const take = (k: keyof FakeStd['stdQueue']) => {
     const r = f.stdQueue[k]?.shift();
@@ -152,6 +158,16 @@ export function fakeStd(me: Me | null, o: { rows?: StdAlignRow[]; areas?: Area[]
         return { status: 200, body: { changeBatchId: 'cb1', seqFrom: 129, seqTo: 131, checkpointId: '128-before_bulk', applied: picks.length, review: [], counts: countsOf(f.rows) } };
       }
       return take('judge') ?? { status: 200, body: { basis: BASIS, items: [] } };
+    }
+    const vl = /^\/api\/v1\/areas\/([^/]+)\/versions$/.exec(u.pathname);
+    if (vl && method === 'GET') {
+      const xs = f.versions[decodeURIComponent(vl[1]!)];
+      if (!xs) return { status: 404, body: { code: 'NOT_FOUND', message: '없음' } };
+      return { status: 200, body: { items: xs.map((x) => ({ baseVer: null, freeze: null, rev: 1, work: null, ...x })), latestConfirmed: null } };
+    }
+    if (u.pathname === '/api/v1/dictionary/common-editions' && method === 'GET') {
+      if (!f.editions) return { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } };
+      return { status: 200, body: { items: f.editions.map((e) => ({ baseDate: '2025-11-30', codes: 59, domains: 129, entityTerms: 0, loadedAt: '2026-12-01T00:00:00Z', terms: 13176, words: 3284, ...e })) } };
     }
     if (u.pathname === '/api/v1/dictionary/search') {
       const q = u.searchParams.get('q') ?? '';
