@@ -1,11 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm';
-import { insertAudit, schema, type DbTx } from '@neodb/db';
-import { ROLE_NAME, type Actor, type AuditValues, type Dbms, type LogicalType, type NamingTemplate, type Role, type TypeMap } from '@neodb/domain';
+import { insertAudit, schema, workOfRow, type DbTx, type WorkRow } from '@neodb/db';
+import { ROLE_NAME, type Actor, type AuditValues, type Dbms, type LogicalType, type ModelVersionState, type NamingTemplate, type Role, type TypeMap, type WorkReviewStep, type WorkState } from '@neodb/domain';
 import { canUser, defaultTypeMap, defaultTypeRules, denyCodeOf, lookupDenyCode, namingPreview, permOf, typeFits, typeRulesError, visibleSystems, type NamingSample, type PermId, type RulesCtx } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
+import { areaWorkFields } from '../model-versions/area-work.sql.js';
 import {
   areaIdOrNull, badFormat, encodeCursor, parseAreaCreate, parseAreaUpdate, parseIfMatch, parseListQuery, parseNamingPreview, parseSystemCreate,
   parseSystemUpdate, parseTypeMapUpdate, systemCodeOrNull, type ListQuery,
@@ -22,8 +23,13 @@ export interface SystemDto {
   code: string; name: string; description: string; dbms: Dbms; dbmsVersion: string; schema: string;
   naming: NamingTemplate; namingRef: { id: string; ver: number }; finalModel: boolean; rev: number;
 }
-export interface ModelVersionDto { ver: number; state: 'edit' | 'review' | 'confirmed'; baseVer: number | null; rev: number }
-export interface AreaDto { id: string; systemCode: string; name: string; description: string; owner: string | null; off: boolean; rev: number; version: ModelVersionDto }
+/** work = 작성 상태 기록(없으면 null — 계약 조각 model-work WorkVersionFields) */
+export interface ModelVersionDto { ver: number; state: ModelVersionState; baseVer: number | null; rev: number; work: WorkState | null }
+/** tables · ownerName · reviewStep · submittedAt = 영역 읽기 칸(WorkAreaFields — tables만 호출자 열람 기준) */
+export interface AreaDto {
+  id: string; systemCode: string; name: string; description: string; owner: string | null; off: boolean; rev: number; version: ModelVersionDto;
+  tables: number; ownerName: string | null; reviewStep: WorkReviewStep | null; submittedAt: string | null;
+}
 export interface TypeMapDto { systemCode: string; dbms: Dbms; types: Array<Omit<LogicalType, 'phys' | 'description' | 'dbms'> & { dbms: string | null }>; rules: TypeMap; rev: number }
 
 /** 시스템마다 고친 명명 템플릿의 판 id(바꾸면 새 판 — §13.7). 등록 때는 기관 기본 판(default · 1)을 가리킨다 */
@@ -41,11 +47,18 @@ const toSystem = (r: SysRow): SystemDto => ({
 });
 
 /** 영역의 현재 버전 — 확정 안 된 버전, 없으면 마지막 확정 버전(조각 areasGet) */
-const CUR_VER = sql<ModelVersionDto>`(select json_build_object('ver', v.ver, 'state', v.state, 'baseVer', v.base_ver, 'rev', v.rev)
+interface CurVer { ver: number; state: ModelVersionState; baseVer: number | null; rev: number; snapshotId: string | null; workSt: WorkRow['workSt']; workRev: number; workStartAt: string | null; workDoneAt: string | null; workDoneBy: string | null }
+const CUR_VER = sql<CurVer>`(select json_build_object('ver', v.ver, 'state', v.state, 'baseVer', v.base_ver, 'rev', v.rev, 'snapshotId', v.snapshot_id,
+    'workSt', v.work_st, 'workRev', v.work_rev, 'workStartAt', v.work_start_at, 'workDoneAt', v.work_done_at, 'workDoneBy', v.work_done_by)
   from ${MV} v where v.area_id = ${AREA.id} order by (v.state <> 'confirmed') desc, v.ver desc limit 1)`;
 const AREA_COLS = { id: AREA.id, systemCode: AREA.systemCode, name: AREA.name, description: AREA.description, owner: AREA.owner, off: AREA.off, rev: AREA.rev, version: CUR_VER };
-type AreaRow = { id: string; systemCode: string; name: string; description: string; owner: string | null; off: boolean; rev: number; version: ModelVersionDto };
-const toArea = (r: AreaRow): AreaDto => ({ ...r, version: { ver: Number(r.version.ver), state: r.version.state, baseVer: r.version.baseVer, rev: Number(r.version.rev) } });
+type AreaRow = { id: string; systemCode: string; name: string; description: string; owner: string | null; off: boolean; rev: number; version: CurVer };
+const day = (s: string | null) => (s ? new Date(s) : null);
+/** 버전 칸 — 작성 상태는 @neodb/db workOfRow(기록 없음 = null) */
+export const toVersion = (v: CurVer): ModelVersionDto => ({
+  ver: Number(v.ver), state: v.state, baseVer: v.baseVer, rev: Number(v.rev),
+  work: workOfRow({ ver: Number(v.ver), workSt: v.workSt, workRev: Number(v.workRev), workStartAt: day(v.workStartAt), workDoneAt: day(v.workDoneAt), workDoneBy: v.workDoneBy }),
+});
 
 /** 이름 순 — DB 정렬 규칙(en_US.utf8 등)과 상관없이 한국어 순서로(목록은 걸러 낸 뒤 앱에서 자른다) */
 const KO = new Intl.Collator('ko');
@@ -317,20 +330,28 @@ export class CatalogService {
   async listAreas(actor: Actor, rawCode: string, raw: Record<string, unknown>): Promise<{ items: AreaDto[]; nextCursor: string | null }> {
     const code = await this.systemGate(actor, 'model.view', systemCodeOrNull(rawCode), '업무 영역 조회');
     const q = parseListQuery(raw);
-    const rows = (await this.db.select(AREA_COLS).from(AREA).where(and(eq(AREA.systemCode, code), isNull(AREA.deletedAt)))).map((r) => toArea(r as AreaRow))
+    const rows = ((await this.db.select(AREA_COLS).from(AREA).where(and(eq(AREA.systemCode, code), isNull(AREA.deletedAt)))) as AreaRow[])
       .sort((a, b) => byName(a, b) || (a.id < b.id ? -1 : 1));
-    return page(rows, q, (r) => r.id);
+    // 읽기 칸은 이 쪽(page)에 실리는 영역만 묶어 읽는다
+    const pg = page(rows, q, (r) => r.id);
+    return { items: await this.areasOut(this.db, actor, pg.items), nextCursor: pg.nextCursor };
   }
 
   async getArea(actor: Actor, rawId: string): Promise<AreaDto> {
     const a = await this.areaGate(actor, 'model.view', rawId, '업무 영역 조회');
-    return this.findArea(this.db, a.id);
+    return this.findArea(this.db, actor, a.id);
   }
 
-  private async findArea(db: Db | DbTx, id: string): Promise<AreaDto> {
+  private async findArea(db: Db | DbTx, actor: Actor, id: string): Promise<AreaDto> {
     const [r] = await db.select(AREA_COLS).from(AREA).where(and(eq(AREA.id, id), isNull(AREA.deletedAt)));
     if (!r) throw notFound();
-    return toArea(r as AreaRow);
+    return (await this.areasOut(db, actor, [r as AreaRow]))[0]!;
+  }
+
+  /** 영역 행 → 응답 — 버전 칸(work) + 읽기 칸(tables · ownerName · reviewStep · submittedAt, 영역 수와 상관없이 묶어 읽음 — model-versions areaWorkFields) */
+  private async areasOut(db: Db | DbTx, actor: Actor, rows: readonly AreaRow[]): Promise<AreaDto[]> {
+    const extra = await areaWorkFields(db, actor, rows.map((r) => ({ id: r.id, owner: r.owner, version: { ver: Number(r.version.ver), state: r.version.state, snapshotId: r.version.snapshotId } })));
+    return rows.map((r) => ({ ...r, version: toVersion(r.version), ...extra.get(r.id)! }));
   }
 
   /** 담당 자격(목업 BH-system-027 ‘이 시스템을 편집할 수 있는 사용자’) — canUser(model.edit, 그 시스템). 아니면 400 field owner */
@@ -362,7 +383,7 @@ export class CatalogService {
         act: '업무 영역 만들기', target: `${p.name} (${row!.id})`, why: `${code} · v1 작업 버전`, sysCode: code, kind: 'work',
         before: null, after: { name: p.name, description: p.description, owner: p.owner },
       }, '만들');
-      return this.findArea(tx, row!.id);
+      return this.findArea(tx, actor, row!.id);
     }, () => fail('CONFLICT_DUPLICATE', { label: '업무 영역 이름' }, { field: 'name' }));
   }
 
@@ -380,7 +401,7 @@ export class CatalogService {
       if (locked.rev !== rev) throw stale();
       const next = { name: p.name ?? locked.name, description: p.description ?? locked.description, owner: p.owner === undefined ? locked.owner : p.owner };
       const keys = (['name', 'description', 'owner'] as const).filter((k) => next[k] !== locked[k]);
-      if (!keys.length) return this.findArea(tx, a.id);
+      if (!keys.length) return this.findArea(tx, actor, a.id);
       if (next.owner !== locked.owner) await this.assertOwner(tx, next.owner, locked.systemCode);
       await tx.update(AREA).set({ ...next, rev: locked.rev + 1 }).where(eq(AREA.id, a.id));
       const LB = { name: '이름', description: '설명', owner: '담당' } as const;
@@ -391,7 +412,7 @@ export class CatalogService {
         sysCode: a.systemCode, kind: 'work',
         before: Object.fromEntries(keys.map((k) => [k, locked[k]])), after: Object.fromEntries(keys.map((k) => [k, next[k]])),
       }, '저장하');
-      return this.findArea(tx, a.id);
+      return this.findArea(tx, actor, a.id);
     }, () => fail('CONFLICT_DUPLICATE', { label: '업무 영역 이름' }, { field: 'name' }));
   }
 

@@ -575,8 +575,24 @@ export type Area = {
      * 담당 사용자 id
      */
     owner: string | null;
+    /**
+     * 담당(owner) 이름 — 담당이 없거나 계정을 찾을 수 없으면 null(화면 ‘—’). 목업 areaOwnerName
+     */
+    ownerName: string | null;
     rev: number;
+    /**
+     * 결재 중(version.state review)일 때 결재 문서의 지금 단계, 아니면 null
+     */
+    reviewStep: WorkReviewStep | null;
+    /**
+     * 결재 중 · 확정 버전의 신청 시각(결재 문서 — 목업 L.doc.date · 자동 완료일 docDay), 작업 버전이면 null
+     */
+    submittedAt: string | null;
     systemCode: string;
+    /**
+     * 호출자가 열람할 수 있는 모델 기준의 살아 있는 엔터티 수 — 참조(ref) · 지운 것 제외(목업 system.html 115 sizeOf → app.js 1686 areaView). 작업 버전 · 확정본은 그 버전, 결재 중은 제출 사본을 볼 수 있는 사용자(신청자 · 결재선 — @neodb/rules canUserSeeDoc)에게만 제출 사본 기준이고 그 밖의 사용자에게는 마지막 확정본 기준(확정본이 없으면 0) — 설계 §13.2: 목록 · 집계에도 같은 열람 필터. 0이면 빈 영역(기록 없음 + 0 = 작업 전)
+     */
+    tables: number;
     version: ModelVersion;
 };
 
@@ -2374,6 +2390,10 @@ export type ModelVersion = {
     rev: number;
     state: 'edit' | 'review' | 'confirmed';
     ver: number;
+    /**
+     * 작성 상태 기록 — 없으면 null(기록 없음)
+     */
+    work: WorkState | null;
 };
 
 export type ModelVersionList = {
@@ -2409,6 +2429,10 @@ export type ModelVersionSummary = {
     snapshot: ModelSnapshotMeta | null;
     state: ModelVersionState;
     ver: number;
+    /**
+     * 작성 상태 기록 — 없으면 null(기록 없음)
+     */
+    work: WorkState | null;
 };
 
 export type NamingPreview = {
@@ -3169,6 +3193,134 @@ export type UserPage = {
      * 다음 페이지 커서 — 마지막 페이지면 null
      */
     nextCursor: string | null;
+};
+
+/**
+ * 읽기 칸(영역) — catalog Area(areasList · areasGet)에 더하는 칸. 시스템 홈 영역 표(system.html 150 ~ 152)의 배지 · 테이블 수 · 담당 · 신청일과 상태 칩(39)을 이 칸 + version.work로 그린다(tables만 호출자 열람 기준 — 설계 §13.2, reviewStep · submittedAt은 단계 이름 · 시각뿐이라 그대로): @neodb/rules workLabel(version.work, { state: version.state, ver: version.ver, step: reviewStep }, tables)
+ */
+export type WorkAreaFields = {
+    /**
+     * 담당(owner) 이름 — 담당이 없거나 계정을 찾을 수 없으면 null(화면 ‘—’). 목업 areaOwnerName
+     */
+    ownerName: string | null;
+    /**
+     * 결재 중(version.state review)일 때 결재 문서의 지금 단계, 아니면 null
+     */
+    reviewStep: WorkReviewStep | null;
+    /**
+     * 결재 중 · 확정 버전의 신청 시각(결재 문서 — 목업 L.doc.date · 자동 완료일 docDay), 작업 버전이면 null
+     */
+    submittedAt: string | null;
+    /**
+     * 호출자가 열람할 수 있는 모델 기준의 살아 있는 엔터티 수 — 참조(ref) · 지운 것 제외(목업 system.html 115 sizeOf → app.js 1686 areaView). 작업 버전 · 확정본은 그 버전, 결재 중은 제출 사본을 볼 수 있는 사용자(신청자 · 결재선 — @neodb/rules canUserSeeDoc)에게만 제출 사본 기준이고 그 밖의 사용자에게는 마지막 확정본 기준(확정본이 없으면 0) — 설계 §13.2: 목록 · 집계에도 같은 열람 필터. 0이면 빈 영역(기록 없음 + 0 = 작업 전)
+     */
+    tables: number;
+};
+
+/**
+ * @neodb/domain WORK_LABEL_STS — 한 배지로 합친 값(목업 workLabel · 시스템 홈 상태 칩 data-ws). 응답에 싣지 않는다 — 화면이 @neodb/rules workLabel(work, { state, ver, step }, tables)로 계산한다
+ */
+export type WorkLabelSt = 'todo' | 'doing' | 'done' | 'review' | 'confirmed';
+
+/**
+ * 잠김 — 결재 중은 LOCK_HELD(reason review), 확정본 · 보관된 영역은 CONFLICT_STATE(reason confirmed · archived). state = 지금 버전 상태. 화면은 버전 상태를 다시 읽는다(잠금 배지가 우선)
+ */
+export type WorkLockedConflict = {
+    code: 'LOCK_HELD' | 'CONFLICT_STATE';
+    detail: {
+        reason: WorkSetDenyReason;
+        /**
+         * @neodb/domain MODEL_VERSION_STATES
+         */
+        state: 'edit' | 'review' | 'confirmed';
+    };
+    message: string;
+    requestId?: string;
+};
+
+/**
+ * @neodb/domain WORK_REVIEW_STEP_NAME — 결재 중 단계(검토 중 배지의 괄호 안: DA 승인 · 업무 검토 · 최종 승인)
+ */
+export type WorkReviewStep = 'da' | 'biz' | 'final';
+
+/**
+ * 409 응답 — rev 다름(WorkStaleConflict) · 잠김(WorkLockedConflict)
+ */
+export type WorkSetConflict = WorkStaleConflict | WorkLockedConflict;
+
+/**
+ * @neodb/domain WORK_SET_DENY_REASONS 가운데 409로 나가는 것(@neodb/rules canSetWork) — review 결재 중 · confirmed 확정본 · archived 보관(사용 중지)된 영역. deleted(지운 영역)는 404 NOT_FOUND
+ */
+export type WorkSetDenyReason = 'archived' | 'review' | 'confirmed';
+
+/**
+ * @neodb/domain WorkSetRequest(checkWorkSetBody)
+ */
+export type WorkSetRequest = {
+    /**
+     * 화면이 본 work.rev — 기록 없음(work null)이면 0. 지금 값과 다르면 409 CONFLICT_STALE_REVISION
+     */
+    expectRev: number;
+    st: WorkSetSt;
+};
+
+/**
+ * @neodb/domain WORK_SET_STS — 요청으로 바꿀 수 있는 값(done = 작업 완료 표시 · doing = 작업 완료 풀기)
+ */
+export type WorkSetSt = 'doing' | 'done';
+
+/**
+ * @neodb/domain WORK_STS — 작업 전 · 작업 중 · 작업 완료(WORK_NAME). 기록(WorkState.st)에는 doing · done만 실린다 — 작업 전은 기록이 없을 때 화면이 추정하는 값(@neodb/rules workStateOf)
+ */
+export type WorkSt = 'todo' | 'doing' | 'done';
+
+/**
+ * 다른 곳에서 작성 상태가 바뀜(expectRev ≠ 지금 rev) — detail.work = 지금 기록(없으면 null). 화면은 배지 · 버튼을 이 값으로 새로 맞추고 ‘다른 곳에서 작성 상태가 바뀌었습니다 — 화면을 새로 맞췄습니다. 다시 확인하세요’(model.html 335)
+ */
+export type WorkStaleConflict = {
+    code: 'CONFLICT_STALE_REVISION';
+    detail: {
+        work: WorkState | null;
+    };
+    message: string;
+    requestId?: string;
+};
+
+/**
+ * 작성 상태 기록(@neodb/domain WorkState · model.model_versions work_* 칸 — 0017). 버전(판)마다 하나. 기록이 없으면 응답의 work 칸은 null이고 화면이 엔터티 수로 추정한다(있으면 작업 중 · 없으면 작업 전). 잠금(결재 중 · 확정)이 우선 — 그때는 이 값과 상관없이 ‘검토 중(단계) · 확정 v<n>’(@neodb/rules workLabel)
+ */
+export type WorkState = {
+    /**
+     * 작업 완료로 표시한 사용자 id — st done일 때만
+     */
+    by?: string;
+    /**
+     * 작업 완료로 표시한 때 — st done일 때만
+     */
+    doneAt?: string;
+    /**
+     * 바뀔 때마다 + 1(버전 행 rev와 따로) — 다음 요청의 expectRev
+     */
+    rev: number;
+    st: WorkSt;
+    /**
+     * 처음 기록한 때(작업 시작)
+     */
+    startAt: string;
+    /**
+     * 이 기록의 버전(= 버전 행의 ver)
+     */
+    ver: number;
+};
+
+/**
+ * 읽기 칸(버전) — 버전을 싣는 응답에 더하는 칸: model-versions ModelVersionSummary(modelVersionsList) · catalog ModelVersion(areasList · areasGet · areasCreate · areasUpdateInfo의 Area.version). 두 조각의 스키마에 같은 이름 · 같은 모양으로 옮긴다(옮기는 때 = BE 작업 G6F12b — x-adds-to)
+ */
+export type WorkVersionFields = {
+    /**
+     * 작성 상태 기록 — 없으면 null(기록 없음)
+     */
+    work: WorkState | null;
 };
 
 export type ApprovalsGetPolicyData = {
@@ -5001,6 +5153,65 @@ export type ModelVersionsSubmitResponses = {
 };
 
 export type ModelVersionsSubmitResponse = ModelVersionsSubmitResponses[keyof ModelVersionsSubmitResponses];
+
+export type ModelVersionsSetWorkData = {
+    body: WorkSetRequest;
+    path: {
+        areaId: string;
+        /**
+         * model.model_versions.ver
+         */
+        ver: number;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/versions/{ver}/work';
+};
+
+export type ModelVersionsSetWorkErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE · LOCK_HELD
+     */
+    409: WorkSetConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type ModelVersionsSetWorkError = ModelVersionsSetWorkErrors[keyof ModelVersionsSetWorkErrors];
+
+export type ModelVersionsSetWorkResponses = {
+    /**
+     * 바꿈(또는 이미 그 상태) — 지금 기록
+     */
+    200: WorkState;
+};
+
+export type ModelVersionsSetWorkResponse = ModelVersionsSetWorkResponses[keyof ModelVersionsSetWorkResponses];
 
 export type AuditLogListEventsData = {
     body?: never;

@@ -194,6 +194,8 @@ export const SCHEMAS = {
   ...OUTPUTS_SCHEMAS,
   // ---- 모델 버전 · 확정 신청(T-P2-602) — 계약 조각 model-versions.openapi.json 그대로
   ...MODEL_VERSIONS_SCHEMAS,
+  // ---- 작성 상태(T-P2-G6F12b) — 계약 조각 model-work.openapi.json 그대로(읽기 칸 work · tables 등은 catalog · model-versions 사본에 옮김)
+  ...MODEL_WORK_SCHEMAS,
   // ---- 표준 맞추기(T-P2-503b) — 계약 조각 std-align.openapi.json 그대로(IdempotencyKeyConflict는 model-versions 것)
   ...STD_ALIGN_SCHEMAS,
   // ---- 작업본 시점 목록 · 조회 · 되돌리기(T-P2-406kb) — 계약 조각 model-checkpoints.openapi.json 그대로(공유 IdempotencyKeyConflict · ModelVersionState는 model-versions 것)
