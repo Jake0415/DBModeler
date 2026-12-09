@@ -133,13 +133,26 @@ describe('[BH-model-372] 투영 행 판정 입력 지문(sig — T-P2-G6F26)', (
   it('[BH-model-372] 판정과 같은 모델에서 행마다 sig — rules judgeInputSigs와 같은 값, 판정 칸이 바뀐 행만 sig가 바뀐다', () => {
     const p = projectRows(stdJudge(MODEL, DICT, { policy: defaultCheckPolicy() }), MODEL, TERMS, 'ERP');
     const want = judgeInputSigs(MODEL);
-    for (const r of p.attrs) expect(r.sig).toBe(want.attrs[r.itemId]);
+    for (const r of p.attrs) expect(r.sig).toBe(want.byEnt[r.entId]![r.itemId]);
     for (const r of p.entities) expect(r.sig).toBe(want.entities[r.itemId]);
     const m2 = { ...MODEL, extra: { attrs: { ...MODEL.extra!.attrs, a5: { s: 'na' as const } } } } as ModelCheckModel;
     const q = computeJudge({ source: { model: m2, systemCode: 'ERP' }, input: { dict: DICT, opts: { policy: defaultCheckPolicy() }, terms: TERMS } } as unknown as Parameters<typeof computeJudge>[0]).rows;
     const by = (x: typeof p.attrs) => Object.fromEntries(x.map((r) => [r.itemId, r.sig]));
     expect(by(q.attrs).a5).not.toBe(by(p.attrs).a5);
     expect(by(q.attrs).a1).toBe(by(p.attrs).a1);
+  });
+
+  it('[TPG6F26-02] 두 엔터티에 같은 속성 id — 판정은 (엔터티, 속성)으로 붙고, 투영은 문서 순서 첫 엔터티 행만(자기 판정 · 자기 sig · 열쇠 중복 없음)', () => {
+    const m = { entities: [
+      { id: 'e1', name: '고객', phys: '', desc: '', ref: null, attrs: [attr('x1', '고객번호', 'CUST_NO')] },
+      { id: 'e2', name: '주문', phys: '', desc: '', ref: null, attrs: [attr('x1', '모름칸', 'UNK')] },
+    ], relations: [] } as unknown as ModelCheckModel;
+    const jr = stdJudge(m, DICT, { policy: defaultCheckPolicy() });
+    const mine = jr.find((r) => r.e === 'e1' && r.ai === 'x1')!;
+    expect(jr.find((r) => r.e === 'e2' && r.ai === 'x1')!.st).not.toBe(mine.st); // 두 행 판정이 다르다(덮어쓰면 드러난다)
+    const q = projectRows(jr, m, TERMS, 'ERP');
+    expect(q.attrs).toHaveLength(1);
+    expect(q.attrs[0]).toMatchObject({ itemId: 'x1', entId: 'e1', name: '고객번호', st: mine.st, code: mine.code, sig: judgeInputSigs(m).byEnt.e1!.x1 });
   });
 });
 

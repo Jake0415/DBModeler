@@ -6,7 +6,7 @@ const A = (id: string, name: string, o: Partial<ModelCheckAttr> = {}): ModelChec
 type Ex = NonNullable<ModelCheckModel['extra']>;
 const M = (attrs: ModelCheckAttr[], extra?: Ex, e: { name?: string; phys?: string } = {}): ModelCheckModel =>
   ({ entities: [{ id: 'E1', name: e.name ?? '고객', phys: e.phys ?? 'CUST', desc: '', attrs }], relations: [], ...(extra ? { extra } : {}) }) as unknown as ModelCheckModel;
-const sigA = (m: ModelCheckModel, id = 'a1') => judgeInputSigs(m).attrs[id];
+const sigA = (m: ModelCheckModel, id = 'a1') => judgeInputSigs(m).byEnt.E1?.[id];
 const sigE = (m: ModelCheckModel, id = 'E1') => judgeInputSigs(m).entities[id];
 
 describe('judgeInputSigs — 판정에 쓰는 칸만', () => {
@@ -67,8 +67,20 @@ describe('judgeInputSigs — 판정에 쓰는 칸만', () => {
       { id: 'E3', name: '지움', phys: 'D', desc: '', del: 1, attrs: [A('a4', '이름')] },
     ], relations: [] } as unknown as ModelCheckModel;
     const s = judgeInputSigs(m);
-    expect(Object.keys(s.attrs)).toEqual(['a1']);
+    expect(Object.keys(s.byEnt.E1!)).toEqual(['a1']);
+    expect(Object.keys(s.byEnt)).toEqual(['E1']);
     expect(Object.keys(s.entities)).toEqual(['E1']);
+  });
+
+  it('[TPG6F26-01] 지문은 해시 — 32자 16진수, 원문(신청 문서 ID · 이름 · 용어 id)이 들어 있지 않다 · 같은 입력 같은 값', () => {
+    const m = M([A('a1', '고객명')], { attrs: { a1: { s: 'req', reqDoc: 'REQ-2026-0016' } }, entities: { E1: { reqDoc: 'REQ-2026-0099', term: 'ET-77' } } });
+    const s = judgeInputSigs(m);
+    for (const v of [s.byEnt.E1!.a1!, s.entities.E1!]) {
+      expect(v).toMatch(/^[0-9a-f]{32}$/);
+      for (const raw of ['REQ-2026-0016', 'REQ-2026-0099', 'ET-77', '고객', 'A1']) expect(v).not.toContain(raw);
+    }
+    expect(judgeInputSigs(m)).toEqual(s);
+    expect(sigA(M([A('a1', '고객명')], { attrs: { a1: { s: 'req', reqDoc: 'REQ-2026-0017' } } }))).not.toBe(s.byEnt.E1!.a1);
   });
 
   it('낮은 단계 함수 — attrJudgeSig · entityJudgeSig가 judgeInputSigs와 같은 값', () => {

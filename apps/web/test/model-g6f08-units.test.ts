@@ -2,8 +2,9 @@
 // 사전 탭 거르기 · 새 용어 분해 · 도메인 데이터 타입 → 논리 약어 · 직접 인덱스 이름 · 참조 새 확정본 · 화면 값(docView) 선택 칸.
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { addAttr, addEntity, addRelation, attrsOf, fromSnapshot, liveItems, setAttrStd, setEntityKeys, setEntityStd, transactAtomic, type LiveItems } from '@neodb/model-doc';
-import { gridPass, gridRows, replacePlan, bulkPlan, applySig, stdOf, freshJudge, trackStd, waitSig, docSigs, sigWait, pollNext, polling, JUDGE_POLL_MS, JUDGE_POLL_MAX, NA_WHY, type JudgeData } from '../src/pages/model/grid/gridModel';
+import { addAttr, addEntity, addRelation, attrsOf, fromSnapshot, liveItems, setAttrStd, setEntityKeys, setEntityStd, snapshotExtraOf, toDdlExtra, toSnapshot, transactAtomic, type LiveItems } from '@neodb/model-doc';
+import { judgeInputSigs, mergeDdlExtra, type DdlExtra, type ModelCheckModel } from '@neodb/rules';
+import { gridPass, gridRows, replacePlan, bulkPlan, applySig, stdOf, freshJudge, scopeJudge, trackStd, waitSig, docSigs, sigWait, pollNext, polling, JUDGE_POLL_MS, JUDGE_POLL_MAX, NA_WHY, type JudgeData } from '../src/pages/model/grid/gridModel';
 import { CLS_WORD, badCount, entityCls } from '../src/pages/model/panel/entityCls';
 import { DOM_LOCK_FK, DOM_LOCK_STD, domLock, pkFollow, pkReach, stdSentence } from '../src/pages/model/panel/AttrTab';
 import { nextIxName } from '../src/pages/model/panel/ConstraintTab';
@@ -393,6 +394,48 @@ describe('표 보기 판정 신선도 — 판정 입력 지문 sig(T-P2-G6F26 ·
     const m1 = trackStd(m0, liveItems(d), inp(11, false, jd0, 1, 1));
     expect(waitSig(m1)).not.toBe('');
     expect(sigWait(jd0, docSigs(liveItems(d)))).toBe('');
+  });
+
+  it('[TPG6F26-02][BH-model-372] 두 엔터티에 같은 속성 id — 서버 판정은 목록 행 엔터티(첫 엔터티) 행에만, 둘째 행은 문서 표시 · 지문도 첫 엔터티 행', () => {
+    const d = new Y.Doc();
+    transactAtomic(d, (w) => {
+      addEntity(w, { id: 'e-1', name: '고객', phys: 'CUST', attrs: [A('x', '고객명', { s: 'unreg' })] });
+      addEntity(w, { id: 'e-2', name: '회원', phys: 'MEMB', attrs: [A('x', '회원명', { s: 'na', naReason: '메모' })] });
+    });
+    const it0 = liveItems(d);
+    const by = judgeInputSigs({ entities: it0.entities, relations: [] } as unknown as ModelCheckModel).byEnt;
+    expect(docSigs(it0).get('x')).toBe(by['e-1']!.x);
+    expect(by['e-1']!.x).not.toBe(by['e-2']!.x);
+    const fj = scopeJudge(new Map([['x', 'ok']]), it0, new Map([['x', 'e-1']]));
+    const [r1, r2] = gridRows(it0, { filter: 'all', find: '', layout: 'L', judge: fj });
+    expect([r1!.e.id, stdOf(r1!.a, fj, r1!.e.id)]).toEqual(['e-1', 'ok']);
+    expect([r2!.e.id, stdOf(r2!.a, fj, r2!.e.id)]).toEqual(['e-2', 'na']); // 다른 엔터티 판정이 붙지 않는다
+    expect(gridRows(it0, { filter: 'na', find: '', layout: 'L', judge: fj }).map((r) => r.e.id)).toEqual(['e-2']);
+    // 서버 행 엔터티가 지금 문서의 첫 엔터티가 아니면(순서가 바뀜) 그 판정은 버린다
+    expect(scopeJudge(new Map([['x', 'ok']]), it0, new Map([['x', 'e-2']])).size).toBe(0);
+    // 같은 id가 하나뿐이면 열쇠는 속성 id 그대로 · ent가 없는 판정(이름 즉시 판정)도 그대로
+    expect([...scopeJudge(new Map([['a-2', 'comb']]), liveItems(model()), new Map([['a-2', 'e-c']]))]).toEqual([['a-2', 'comb']]);
+    expect([...scopeJudge(new Map([['a-2', 'comb']]), liveItems(model()))]).toEqual([['a-2', 'comb']]);
+  });
+
+  it('[TPG6F26-03][BH-model-372] 사본 본문 extra(s · reqDoc가 extra에만) — 화면 지문이 worker와 같은 우선순위로 병합(서버 sig = 화면 sig)', () => {
+    const snap = sampleSnapshot();
+    const e0 = snap.entities[0]!, a0 = e0.attrs[0]!;
+    const body = { ...snap, extra: { attrs: { [a0.id]: { s: 'req', reqDoc: 'D-J2' } } } };
+    const doc = fromSnapshot(body as typeof snap);
+    expect(snapshotExtraOf(doc)).toEqual(body.extra);
+    expect(Object.keys(toSnapshot(doc))).not.toContain('extra'); // Y 상태 · 저장 · 해시에는 나가지 않는다
+    const items = liveItems(doc);
+    // worker modelOfSnapshot과 같은 계산 — 본문 extra 위에 문서 표시(rules mergeDdlExtra)
+    const server = judgeInputSigs({ entities: body.entities, relations: body.relations, extra: mergeDdlExtra(body.extra as DdlExtra, toDdlExtra(body) as DdlExtra) } as unknown as ModelCheckModel).byEnt[e0.id]![a0.id];
+    expect(docSigs(items, snapshotExtraOf(doc)).get(a0.id)).toBe(server);
+    expect(docSigs(items).get(a0.id)).not.toBe(server); // extra를 잃으면 영영 다르다(고치기 전)
+    // 문서 표시가 있으면 문서 표시가 이긴다(worker와 같은 우선순위)
+    transactAtomic(doc, (w) => setAttrStd(w, e0.id, a0.id, { s: 'na', naReason: '메모' }));
+    const now = liveItems(doc);
+    const want = judgeInputSigs({ entities: now.entities, relations: now.relations, extra: mergeDdlExtra(body.extra as DdlExtra, toDdlExtra(now) as DdlExtra) } as unknown as ModelCheckModel).byEnt[e0.id]![a0.id];
+    expect(docSigs(now, snapshotExtraOf(doc)).get(a0.id)).toBe(want);
+    expect(want).toBe(docSigs(now).get(a0.id));
   });
 
   it('[BH-model-372] sig 없는 행은 수정 3 규칙 · sig 있는 행은 지문 규칙 — 한 응답에 섞여도 행마다', () => {

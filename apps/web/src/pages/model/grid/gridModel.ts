@@ -5,7 +5,7 @@
  * - 선택은 속성 id를 따라간다(행이 옮겨져도 다른 속성으로 바뀌지 않음 — BH-model-378).
  */
 import { toDdlExtra, type AttrSnap, type EntitySnap, type LiveItems } from '@neodb/model-doc';
-import { judgeInputSigs, type ModelCheckModel } from '@neodb/rules';
+import { judgeInputSigs, mergeDdlExtra, type DdlExtra, type ModelCheckModel } from '@neodb/rules';
 import type { Layout } from '../canvas/toFlow';
 import type { AttrPatch } from '../edits';
 
@@ -14,7 +14,38 @@ export type GridFilter = 'all' | 'bad' | 'sec' | 'na';
 /** 속성 id → 표준 상태(서버 판정) */
 export type StdOf = ReadonlyMap<string, string>;
 /** 행의 표준 상태 — 서버 판정 우선, 없으면 문서 표시 */
-export const stdOf = (a: AttrSnap, judge?: StdOf): string | undefined => judge?.get(a.id) ?? a.s;
+export const stdOf = (a: AttrSnap, judge?: StdOf, eid?: string): string | undefined => (eid !== undefined ? judge?.get(gridKey(eid, a.id)) : undefined) ?? judge?.get(a.id) ?? a.s;
+/** (엔터티, 속성) 행 열쇠(TPG6F26-02) — 같은 속성 id가 두 엔터티 이상에 있을 때만 판정 지도에 이 열쇠로 둔다(scopeJudge) */
+export const gridKey = (eid: string, aid: string): string => `${eid}\u0001${aid}`;
+/** 속성 id → 그 id를 가진 첫(문서 순서) 엔터티 id · 여러 엔터티에 있는지 — 투영(worker projectRows)이 같은 id는 첫 엔터티 행만 저장하는 규칙과 같다(F-776) */
+export function attrOwners(items: LiveItems): Map<string, { eid: string; dup: boolean }> {
+  const out = new Map<string, { eid: string; dup: boolean }>();
+  for (const e of items.entities) {
+    if (e.ref) continue;
+    for (const a of e.attrs) {
+      const o = out.get(a.id);
+      if (o) o.dup = true;
+      else out.set(a.id, { eid: e.id, dup: false });
+    }
+  }
+  return out;
+}
+/**
+ * 서버 판정을 행에 맞춘다(TPG6F26-02) — 서버 행의 엔터티(ent: 속성 id → 목록 행 entityId)가 지금 문서의 첫 엔터티가 아니면 버리고,
+ * 같은 속성 id가 여러 엔터티에 있으면 그 판정은 첫 엔터티 행 열쇠(gridKey)로만 둔다 — 둘째 이후 행은 서버 판정 없이 문서 표시.
+ * ent가 없는 판정(이름 즉시 판정 등)은 그대로.
+ */
+export function scopeJudge(judge: ReadonlyMap<string, string>, items: LiveItems, ent?: ReadonlyMap<string, string>): Map<string, string> {
+  const own = attrOwners(items);
+  const out = new Map<string, string>();
+  for (const [id, v] of judge) {
+    const o = own.get(id);
+    const at = ent?.get(id);
+    if (o && at !== undefined && at !== o.eid) continue;
+    out.set(o?.dup ? gridKey(o.eid, id) : id, v);
+  }
+  return out;
+}
 /** 저장 상태 — seq = 서버가 확인한 이 탭의 마지막 순번(ACK), waiting = 아직 확인 안 된 편집이 있음 */
 export interface SaveSeq {
   seq: number;
@@ -32,11 +63,19 @@ export interface JudgeData {
 }
 /**
  * 지금 문서 행의 판정 입력 지문(속성 id → sig) — 서버 투영과 같은 함수(@neodb/rules judgeInputSigs) · 같은 변환(model-doc toDdlExtra — worker modelOfSnapshot).
- * 같은 속성 id가 여러 엔터티에 있으면 마지막(투영 attr_idx 열쇠와 같다). 참조 엔터티 속성은 판정 행이 없어 빠진다.
+ * 같은 속성 id가 여러 엔터티에 있으면 문서 순서 첫 엔터티 행(투영이 저장하는 행 — TPG6F26-02 · F-776). 참조 엔터티 속성은 판정 행이 없어 빠진다.
+ * base = 사본 본문 extra(model-doc snapshotExtraOf — 확정본 · 제출본 사본을 열었을 때) — worker modelOfSnapshot과 같은 우선순위(rules mergeDdlExtra)로 문서 표시를 덮는다(TPG6F26-03).
  */
-export function docSigs(items: LiveItems): Map<string, string> {
-  const m = { entities: items.entities, relations: items.relations, extra: toDdlExtra(items) } as unknown as ModelCheckModel;
-  return new Map(Object.entries(judgeInputSigs(m).attrs));
+export function docSigs(items: LiveItems, base?: object): Map<string, string> {
+  const extra = mergeDdlExtra(base as DdlExtra | undefined, toDdlExtra(items) as DdlExtra);
+  const m = { entities: items.entities, relations: items.relations, ...(extra ? { extra } : {}) } as unknown as ModelCheckModel;
+  const by = judgeInputSigs(m).byEnt;
+  const out = new Map<string, string>();
+  for (const [id, o] of attrOwners(items)) {
+    const s = by[o.eid]?.[id];
+    if (s !== undefined) out.set(id, s);
+  }
+  return out;
 }
 /** 행 판정 지문이 지금 문서와 같은가(T-P2-G6F26) — sig 없는 행은 undefined(수정 3 규칙으로) */
 const sigFresh = (jd: JudgeData, id: string, now: ReadonlyMap<string, string>): boolean | undefined => {
@@ -147,8 +186,8 @@ export function freshJudge(jd: JudgeData, st: StdMarks, now: ReadonlyMap<string,
 export const waitSig = (st: StdMarks): string =>
   [...st.marks].filter(([id]) => !st.jd?.sigs?.has(id)).map(([id, m]) => `${id}:${st.seen.get(id) ?? ''}:${m.need === null ? '-' : typeof m.need === 'number' ? m.need : `a${m.need.after}`}`).sort().join('|');
 /** 거르기 통과(목업 gpass 1542) */
-export function gridPass(a: AttrSnap, filter: GridFilter, judge?: StdOf): boolean {
-  const s = stdOf(a, judge);
+export function gridPass(a: AttrSnap, filter: GridFilter, judge?: StdOf, eid?: string): boolean {
+  const s = stdOf(a, judge, eid);
   if (filter === 'bad') return s === 'comb' || s === 'unreg';
   if (filter === 'sec') return !!(a as AttrSnap & { sec?: string }).sec;
   if (filter === 'na') return s === 'na';
@@ -166,7 +205,7 @@ export function gridRows(items: LiveItems, o: { filter: GridFilter; find: string
   const f = o.find, F = f.toUpperCase();
   const out: GridRow[] = [];
   for (const e of items.entities)
-    for (const a of e.attrs) if (gridPass(a, o.filter, o.judge) && (!f || a.name.includes(f) || (o.layout === 'A' && a.phys.includes(F)))) out.push({ e, a, fk: fk.has(a.id) });
+    for (const a of e.attrs) if (gridPass(a, o.filter, o.judge, e.id) && (!f || a.name.includes(f) || (o.layout === 'A' && a.phys.includes(F)))) out.push({ e, a, fk: fk.has(a.id) });
   return out;
 }
 

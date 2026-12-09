@@ -66,11 +66,13 @@ export function entityReasonOf(phys: string, term: StdAlignTerm | undefined): En
  * - 엔터티: 테이블명이 있으면 판정 행이 없어 st · code · reason = null. term_id = extra 연결 엔터티 용어, 없으면 같은 이름의 살아 있는 엔터티 용어.
  */
 export function projectRows(rows: readonly StdJudgeRow[], model: ModelCheckModel, terms: readonly StdAlignTerm[], systemCode: string): ProjectedRows {
+  // 판정은 (엔터티, 속성) 복합 키로 붙인다(TPG6F26-02 — 같은 속성 id가 두 엔터티에 있어도 마지막 판정이 다른 행에 붙지 않게)
   const byAttr = new Map<string, StdJudgeRow>();
+  const ak = (e: string, a: string) => JSON.stringify([e, a]);
   const byEnt = new Map<string, StdJudgeRow>();
   for (const r of rows) {
     if (r.entRow) byEnt.set(r.e, r);
-    else if (r.ai !== null) byAttr.set(r.ai, r);
+    else if (r.ai !== null) byAttr.set(ak(r.e, r.ai), r);
   }
   const ex = model.extra ?? {};
   // 판정 입력 지문(T-P2-G6F26 · D-086) — 판정(rows)을 낸 바로 이 model에서 만든다(판정 뒤 문서를 다시 읽지 않는다)
@@ -78,6 +80,7 @@ export function projectRows(rows: readonly StdJudgeRow[], model: ModelCheckModel
   const termOf = (kind: StdAlignTerm['kind'], name: string, id: string | undefined) =>
     id !== undefined ? terms.find((t) => t.id === id) : terms.find((t) => t.kind === kind && t.name === name && live(t));
   const attrs: JudgeAttrRow[] = [];
+  const projected = new Set<string>();
   const entities: JudgeEntityRow[] = [];
   for (const e of model.entities) {
     if (e.del != null || e.ref) continue;
@@ -90,7 +93,10 @@ export function projectRows(rows: readonly StdJudgeRow[], model: ModelCheckModel
     entities.push({ itemId: e.id, systemCode, name: e.name, phys: e.phys ?? '', termId: etid ?? et?.id ?? null, ...judge, sig: sigs.entities[e.id] ?? null });
     for (const a of e.attrs) {
       if (a.del != null) continue;
-      const j = byAttr.get(a.id);
+      // 투영 열쇠는 (영역, 버전, 속성 id) — 같은 속성 id는 문서 순서 첫 엔터티 행만 투영(D-086 덧붙임 · F-776: 둘째 이후 행은 서버 판정 없음 → 화면 문서 표시)
+      if (projected.has(a.id)) continue;
+      projected.add(a.id);
+      const j = byAttr.get(ak(e.id, a.id));
       if (!j) continue;
       const x = ex.attrs?.[a.id];
       const t = termOf('term', a.name, x?.term);

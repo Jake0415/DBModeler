@@ -4,7 +4,7 @@ import { sql } from 'drizzle-orm';
 import { APPR_REVIEW_STEPS, defaultCheckPolicy, type CheckDictEntry, type CheckItem, type CheckKind, type CheckOpenItem, type Dbms, type DictItemOp } from '@neodb/domain';
 import type { Db, DbTx } from '@neodb/db';
 import { toDdlExtra, toSnapshot, type Snapshot } from '@neodb/model-doc';
-import type { DdlExtra, ModelCheckModel, StdAlignTerm, StdJudgeDict, StdJudgeDoc, StdJudgeOptions } from '@neodb/rules';
+import { mergeDdlExtra, type DdlExtra, type ModelCheckModel, type StdAlignTerm, type StdJudgeDict, type StdJudgeDoc, type StdJudgeOptions } from '@neodb/rules';
 import { loadDoc } from '../intake/plan-context.js';
 
 type Q = Db | DbTx;
@@ -30,17 +30,8 @@ export function modelOfSnapshot(snap: Snapshot | Record<string, unknown> | null 
   return { entities, relations, ...(extra ? { extra } : {}) } as unknown as ModelCheckModel;
 }
 
-/** 본문 extra 위에 문서 표시를 항목(id) · 칸 단위로 덮는다(api model-check.ctx mergeExtra와 같은 규칙 — 앱끼리 가져올 수 없음, 공용화 F-558). 비면 undefined */
-export function mergeExtra(base: DdlExtra | undefined, doc: DdlExtra): DdlExtra | undefined {
-  if (!Object.keys(doc).length) return base; // 문서 표시가 없으면 본문 extra 그대로(이전 판 본문 결과 불변)
-  const out: Record<string, Record<string, object>> = {};
-  for (const k of ['attrs', 'entities', 'relations'] as const) {
-    const sec: Record<string, object> = { ...((base?.[k] ?? {}) as Record<string, object>) };
-    for (const [id, v] of Object.entries((doc[k] ?? {}) as Record<string, object>)) sec[id] = { ...(sec[id] ?? {}), ...v };
-    if (Object.keys(sec).length) out[k] = sec;
-  }
-  return Object.keys(out).length ? (out as DdlExtra) : undefined;
-}
+/** 본문 extra 위에 문서 표시를 항목 · 칸 단위로 덮는다 — @neodb/rules mergeDdlExtra(화면 표 보기 지문과 같은 함수, TPG6F26-03) */
+export const mergeExtra = mergeDdlExtra;
 
 /** 판정 원본 — 작업본(edit: 문서 재생 · 마지막 순번) 또는 확정본/제출본(review · confirmed: 그 버전 스냅샷 본문 · 해시) */
 export interface JudgeSource {

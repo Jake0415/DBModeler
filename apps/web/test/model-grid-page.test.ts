@@ -53,7 +53,8 @@ const viewSnap = (): Snapshot =>
   });
 
 /** std = 서버 표준 판정(std-align) 속성 행 — 없으면 가짜 catalog 기본 응답 */
-type GridOpen = { port?: MemoryPortOptions; std?: Array<{ itemId: string; entityId: string; s: string; sig?: () => string }>; stdCalls?: { n: number } };
+/** stdCalls = 표 보기 판정 조회 수(띠의 머리 조회 limit=1은 세지 않음) · stdFail = 이번 std-align 응답을 실패(error · 500) · 빈 목록(empty)으로 — null이면 정상 */
+type GridOpen = { port?: MemoryPortOptions; std?: Array<{ itemId: string; entityId: string; s: string; sig?: () => string }>; stdCalls?: { n: number }; stdFail?: () => 'error' | 'empty' | null };
 async function open(path: string, who = 'tmod', o: GridOpen = {}) {
   const mp = useMemoryPort({ seed: viewSnap(), ...o.port });
   restores.push(mp.restore);
@@ -72,7 +73,12 @@ async function open(path: string, who = 'tmod', o: GridOpen = {}) {
       const items = TERMS.filter((t) => !q || t.name.includes(q) || t.abbr.includes(q.toUpperCase()));
       return { status: 200, body: { items, mode: 'contains', nextCursor: null, total: items.length, totalCapped: false } };
     }
-    if (o.std && /^\/api\/v1\/areas\/[^/]+\/versions\/\d+\/std-align$/.test(u.pathname) && (o.stdCalls ? (o.stdCalls.n += 1) : 1))
+    if (o.std && /^\/api\/v1\/areas\/[^/]+\/versions\/\d+\/std-align$/.test(u.pathname) && (o.stdCalls && u.searchParams.get('limit') !== '1' ? (o.stdCalls.n += 1) : 1)) {
+      const fail = o.stdFail?.() ?? null;
+      if (fail === 'error') return { status: 500, body: { code: 'INTERNAL', message: '실패' } };
+      if (fail === 'empty') return { status: 200, body: { head: { state: 'fresh', basis: null, stale: false }, items: [], nextCursor: null } };
+    }
+    if (o.std && /^\/api\/v1\/areas\/[^/]+\/versions\/\d+\/std-align$/.test(u.pathname))
       return { status: 200, body: { head: { state: 'fresh', basis: null, stale: false }, items: o.std.map(({ sig, ...x }) => ({ ...x, kind: 'attr', st: x.s, code: 'X', cand: null, gone: false, xt: null, ...(sig ? { sig: sig() } : {}) })), nextCursor: null } };
     const seg = u.pathname.split('/');
     if (seg.length === 6 && seg[3] === 'dictionary') {
@@ -301,6 +307,47 @@ describe('바꾸기 · 일괄 편집', () => {
     fireEvent.click($('[data-gf="bad"]')!);
     expect($$('#grid tbody tr').map((r) => r.getAttribute('data-a'))).not.toContain('a-cnm');
   }, 15_000);
+  it('[TPG6F26-04][F-769] 지문을 기다리는 중 조회 실패 · 빈 목록이 와도 기다림 · 재조회를 잇고, 지문이 같은 응답이 오면 서버 판정', async () => {
+    const calls = { n: 0 };
+    let sig = 'STALE';
+    let fail: 'error' | 'empty' | null = null;
+    const { control } = await openC('/model?area=a1', 'tmod', { std: [{ itemId: 'a-cnm', entityId: 'e-cust', s: 'ex', sig: () => sig }], stdCalls: calls, stdFail: () => fail });
+    fireEvent.click($('#b-grid')!);
+    const dot = () => $('#grid tr[data-a="a-cnm"] .dot-i')?.getAttribute('title');
+    await waitFor(() => expect(calls.n).toBeGreaterThan(1));
+    // 투영을 다시 짓는 중 — 실패 한 번 · 빈 목록 한 번
+    fail = 'error';
+    const n1 = calls.n;
+    await waitFor(() => expect(calls.n).toBeGreaterThan(n1), { timeout: 5000 });
+    fail = 'empty';
+    const n2 = calls.n;
+    await waitFor(() => expect(calls.n).toBeGreaterThan(n2), { timeout: 5000 });
+    expect(dot()).not.toBe('예외');
+    // 투영이 따라옴 — 기다림이 이어져 있으므로 다음 재조회에서 서버 판정
+    fail = null;
+    sig = docSigs(itemsOf(control)).get('a-cnm')!;
+    await waitFor(() => expect(dot()).toBe('예외'), { timeout: 5000 });
+  }, 25_000);
+  it('[TPG6F26-05][F-769] 재조회 상한은 기다림을 시작한 뒤 요청만 센다 — 첫 응답 + 재조회 5번 = 요청 6번에서 멈추고, 창 포커스 때 다시', async () => {
+    const calls = { n: 0 };
+    let sig = 'STALE';
+    const { control } = await openC('/model?area=a1', 'tmod', { std: [{ itemId: 'a-cnm', entityId: 'e-cust', s: 'ex', sig: () => sig }], stdCalls: calls });
+    const n0 = calls.n;
+    fireEvent.click($('#b-grid')!);
+    const dot = () => $('#grid tr[data-a="a-cnm"] .dot-i')?.getAttribute('title');
+    await waitFor(() => expect(calls.n - n0).toBe(6), { timeout: 20_000 });
+    await act(async () => new Promise((r) => setTimeout(r, 4000)));
+    expect(calls.n - n0).toBe(6);
+    expect(dot()).not.toBe('예외');
+    // 창 포커스 — 상한을 다시 세고 한 번 다시 조회(투영이 따라왔으면 서버 판정)
+    sig = docSigs(itemsOf(control)).get('a-cnm')!;
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(dot()).toBe('예외'), { timeout: 5000 });
+    // 포커스 때 다시 조회했다(그 뒤 지문이 맞아 열쇠가 바뀌면 상한을 새로 세며 재조회 — 목록에 없는 다른 문서 속성은 계속 기다림)
+    expect(calls.n - n0).toBeGreaterThanOrEqual(7);
+  }, 40_000);
   it('[BH-model-378][BH-model-383] 도메인 일괄 = 도메인 · 타입 · 길이 한 번에', async () => {
     const { control } = await openC('/model?area=a1');
     fireEvent.click($('#b-grid')!);

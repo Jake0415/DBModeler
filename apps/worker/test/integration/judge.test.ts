@@ -7,9 +7,9 @@ import pg from 'pg';
 import * as Y from 'yjs';
 import { appendYdocUpdates, createDb, markJudgeHead, readJudgeGens, writeJudgeRows, writeOutbox, type Db } from '@neodb/db';
 import { defaultCheckPolicy, JUDGE_RULES_VER, stdReasonOf } from '@neodb/domain';
-import { addEntity, attrsOf, createDoc, setAttrStd, setEntityStd, toSnapshot, type AttrInput } from '@neodb/model-doc';
+import { addEntity, attrsOf, createDoc, fromSnapshot, liveItems, setAttrStd, setEntityStd, snapshotExtraOf, toDdlExtra, toSnapshot, type AttrInput } from '@neodb/model-doc';
 import { checkModelOf, runModelCheck } from '../../../api/src/model-versions/model-check.ctx.js';
-import { judgeInputSigs } from '@neodb/rules';
+import { judgeInputSigs, mergeDdlExtra, stdJudge, type DdlExtra, type ModelCheckModel } from '@neodb/rules';
 import { modelOfSnapshot } from '../../src/judge/context.js';
 import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
 import { randomUUID } from 'node:crypto';
@@ -413,6 +413,33 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     const r2 = await attrRows(a);
     expect([r2.j4!.st, r2.j4!.code]).toEqual(['ok', 'T-DONE']);
     expect((await head(a))!.counts).toMatchObject({ done: 1, req: 1 });
+    // [TPG6F26-03] 서버 sig = 화면 sig — 화면은 사본을 fromSnapshot으로 열고 본문 extra(snapshotExtraOf)를 worker와 같은 함수(rules mergeDdlExtra)로 덮는다
+    const served = (await q<{ sig: string | null }>("select sig from model.attr_idx where area_id = $1 and item_id = 'j4'", [a]))[0]!.sig;
+    const sdoc = fromSnapshot(body);
+    const items = liveItems(sdoc);
+    const screen = (base: object | undefined) => {
+      const extra = mergeDdlExtra(base as DdlExtra | undefined, toDdlExtra(items) as DdlExtra);
+      return judgeInputSigs({ entities: items.entities, relations: items.relations, ...(extra ? { extra } : {}) } as unknown as ModelCheckModel).byEnt.e1!.j4;
+    };
+    expect(served).toBe(screen(snapshotExtraOf(sdoc)));
+    expect(served).not.toBe(screen(undefined)); // 본문 extra를 잃으면 영영 다르다
+  });
+
+  it('[TPG6F26-02][ARCH-13.3] 두 엔터티에 같은 속성 id — 판정 성공(PK 충돌 없음) · 첫 엔터티 행만 자기 판정 · 자기 sig로 투영, 둘째 행은 투영 없음(F-776)', async () => {
+    const a = await ensureArea(app.pool, { system: 'JD' });
+    const w = new Work(a, 'JD').entity('e1', '중복가', 'TB_DUP1', [at('x1', '예금잔액')]).entity('e2', '중복나', 'TB_DUP2', [at('x1', '모름모름칸')]);
+    await w.save();
+    await scan();
+    expect((await head(a))!.state).toBe('fresh');
+    const got = await q<{ item_id: string; ent_id: string; name: string; st: string; code: string; sig: string | null }>('select item_id, ent_id, name, st, code, sig from model.attr_idx where area_id = $1', [a]);
+    expect(got).toHaveLength(1);
+    const m = modelOfSnapshot(toSnapshot(w.doc));
+    const rd = (await readJudge(app.db, { areaId: a, ver: 1, mode: 'full' }))!;
+    const jr = stdJudge(rd.source.model, rd.input.dict, rd.input.opts);
+    const mine = jr.find((r) => r.e === 'e1' && r.ai === 'x1')!;
+    expect(jr.find((r) => r.e === 'e2' && r.ai === 'x1')!.code).not.toBe(mine.code); // 두 행 판정이 다르다(덮어쓰면 드러난다)
+    expect(got[0]).toMatchObject({ item_id: 'x1', ent_id: 'e1', name: '예금잔액', st: mine.st, code: mine.code, sig: judgeInputSigs(m).byEnt.e1!.x1 });
+    await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
   });
 
   it('[F-572] 작업본 문서의 표준 표시(model-doc setAttrStd · setEntityStd) → toDdlExtra로 판정 — 예외 X-EX · 연결 신청 T-WAIT · 표시 없음은 이름 판정 · api 확정 신청 판정과 같다', async () => {
@@ -719,14 +746,14 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     });
     const want = () => judgeInputSigs(modelOfSnapshot(toSnapshot(w.doc)));
     const s1 = await sigs();
-    expect(s1.a).toEqual(want().attrs);
+    expect(s1.a).toEqual(want().byEnt.e1);
     expect(s1.e).toEqual(want().entities);
     // g1만 비대상 표시 — 저장 뒤 다시 판정하면 g1 지문만 바뀐다
     setAttrStd(w.doc, 'e1', 'g1', { s: 'na', naReason: '감사 칸' });
     await w.save();
     await scan();
     const s2 = await sigs();
-    expect(s2.a).toEqual(want().attrs);
+    expect(s2.a).toEqual(want().byEnt.e1);
     expect(s2.a.g1).not.toBe(s1.a.g1);
     expect(s2.a.g2).toBe(s1.a.g2);
     // 판 4 투영(sig 칸이 생기기 전) — 기본 훑기가 전체 재구축해 지문을 채운다
@@ -734,7 +761,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     await owner.pool.query('update model.entity_idx set sig = null where area_id = $1', [a]);
     await owner.pool.query('update model.judge_heads set rules_ver = 4 where area_id = $1', [a]);
     expect(await scan().then((s) => s.of(a))).toMatchObject({ asked: 'full', out: { mode: 'full', headMoved: true } });
-    expect((await sigs()).a).toEqual(want().attrs);
+    expect((await sigs()).a).toEqual(want().byEnt.e1);
     expect(JUDGE_RULES_VER).toBe(5);
     await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
   });

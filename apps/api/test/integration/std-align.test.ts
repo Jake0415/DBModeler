@@ -17,7 +17,7 @@ import { StdAlignModule } from '../../src/std-align/std-align.module.js';
 import { loadWorkModel, openTermDocs } from '../../src/std-align/context.js';
 import { applyChanges } from '../../src/std-align/std-align-calc.js';
 import { loadStdJudgeInput } from '../../src/model-versions/model-check.ctx.js';
-import { stdJudge } from '@neodb/rules';
+import { attrJudgeSig, entityJudgeSig, stdJudge } from '@neodb/rules';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -807,6 +807,27 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     } finally {
       await pg.owner.db.delete(schema.docItems).where(eq(schema.docItems.docId, 'DOC-LINKED'));
       await pg.owner.db.delete(schema.documents).where(eq(schema.documents.id, 'DOC-LINKED'));
+    }
+  });
+
+  it('[TPG6F26-01][F-740][BH-model-372] 판정 입력 지문 sig는 해시 — 연결 신청 문서(reqDoc)가 든 행도 응답 본문 어디에도 그 문서 ID가 없다(문서를 볼 수 없는 계정 포함)', async () => {
+    const a = await stdArea();
+    // worker 투영처럼 판정과 같은 모델에서 지문을 만든다 — m5(속성 · 연결 신청 DOC-LINKED) · g2(엔터티 · 연결 신청 DOC-LINKED)
+    const sm5 = attrJudgeSig('거래', { name: '배송고객', phys: 'M5' }, { s: 'req', reqDoc: 'DOC-LINKED' });
+    const sg2 = entityJudgeSig({ name: '거래처2', phys: '' }, { reqDoc: 'DOC-LINKED' });
+    await pg.owner.db.update(schema.attrIdx).set({ sig: sm5 } as never).where(and(eq(schema.attrIdx.areaId, a), eq(schema.attrIdx.itemId, 'm5')));
+    await pg.owner.db.update(schema.entityIdx).set({ sig: sg2 } as never).where(and(eq(schema.entityIdx.areaId, a), eq(schema.entityIdx.itemId, 'g2')));
+    try {
+      for (const who of ['tview', 'tmod']) {
+        const r = await list(who, a);
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+        const by = Object.fromEntries(rows(r).map((x) => [x.itemId, x]));
+        expect([by.m5!.sig, by.g2!.sig]).toEqual([sm5, sg2]);
+        expect(JSON.stringify(r.body)).not.toContain('DOC-LINKED');
+      }
+    } finally {
+      await pg.owner.db.update(schema.attrIdx).set({ sig: null } as never).where(and(eq(schema.attrIdx.areaId, a), eq(schema.attrIdx.itemId, 'm5')));
+      await pg.owner.db.update(schema.entityIdx).set({ sig: null } as never).where(and(eq(schema.entityIdx.areaId, a), eq(schema.entityIdx.itemId, 'g2')));
     }
   });
 
