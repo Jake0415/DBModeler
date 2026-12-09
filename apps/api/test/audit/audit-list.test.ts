@@ -226,6 +226,9 @@ describe('act → 종류(kind 칩) 대응 — apps/api 한 곳', () => {
     for (const k of Object.values(ACT_KIND)) expect(AUDIT_LIST_KINDS).toContain(k);
     expect(Object.keys(ACT_KIND)).not.toContain(PURGE_ACT);
     expect(actsOfKind('purge')).toEqual([]);
+    // [TPG6F11-03][BH-approvals-107] 자기 승인 = self 칩(목업 audit.html 29줄) — 결재(appr) 칩과 따로
+    expect(actsOfKind('self')).toEqual(['자기 승인']);
+    expect(actsOfKind('appr')).not.toContain('자기 승인');
     expect(actsOfKind('role')).toEqual(expect.arrayContaining(RECORDED_ACTS));
   });
 

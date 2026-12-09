@@ -115,13 +115,39 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     expect(await count('entity_idx', a)).toBe(2);
     expect([rows.a1!.code, rows.a1!.term_id, rows.a1!.domain_id]).toEqual(['T-HAVE', 'T-A1', 'D-A1']);
     expect([rows.a2!.code, rows.a3!.code]).toEqual(['T-COMB', 'W-UNREG']);
-    // counts — 판정 행 5(속성 4 + 테이블명 없는 엔터티 e2) · left = 미등록 + 조합 + 기준 위반
-    expect(h.counts).toMatchObject({ total: 5, okapply: 1, unreg: 2, comb: 2, left: 4 });
+    // counts — 판정 행 5(속성 4 + 테이블명 없는 엔터티 e2) + 테이블명은 있지만 엔터티 용어가 없는 엔터티 1(MD-54 엔터티 용어 미지정 — T-P2-G6F11 수정 1 TPG6F11-05:
+    // 목록에 나오는 엔터티 행과 같은 수) · left = 미등록 + 조합 + 기준 위반
+    expect(h.counts).toMatchObject({ total: 6, okapply: 1, unreg: 2, comb: 3, left: 5 });
     // 역참조 — 살아 있는 항목만 · 용어 id · 도메인 id · 단어 id 키
     const refs = await q<{ item_id: string; ref_kind: string; ref_key: string }>('select item_id, ref_kind, ref_key from model.judge_refs where area_id = $1', [a]);
-    expect(new Set(refs.map((r) => r.item_id))).toEqual(new Set(['a1', 'a2', 'a3', 'a5', 'e2']));
+    // 테이블명이 있는 엔터티 e1도 엔터티 용어 · 단어 역참조를 갖는다(TPG6F11-02 — 판정 행과 상관없이 살아 있는 엔터티마다)
+    expect(new Set(refs.map((r) => r.item_id))).toEqual(new Set(['a1', 'a2', 'a3', 'a5', 'e1', 'e2']));
+    expect(refs.filter((r) => r.item_id === 'e1').map((r) => r.ref_kind)).toContain('entity_term');
     expect(refs.filter((r) => r.item_id === 'a1').map((r) => `${r.ref_kind} ${r.ref_key}`)).toEqual(expect.arrayContaining(['term id:T-A1', 'domain id:D-A1', 'word id:W-A1', 'word id:W-A2', 'term name:고객번호']));
     // 다시 훑어도 할 일 없음
+    expect((await scan()).of(a)).toBeUndefined();
+  });
+
+  it('[TPG6F11-R1-03][MD-54] 옛 판정 규칙 판(3)으로 만든 fresh 머리 — 원본 · 세대가 그대로여도 worker 한 바퀴 뒤 전체 재구축: 새 건수(엔터티 미지정) · 테이블명 있는 엔터티의 역참조가 채워진다', async () => {
+    const a = await ensureArea(app.pool, { system: 'JA' });
+    await new Work(a, 'JA').entity('e1', '옛판표', 'TB_OLDVER', [at('a1', '고객번호', 'CUST_NO')]).save();
+    await scan();
+    const now = (await head(a))!;
+    expect(now.state).toBe('fresh');
+    // 판 3 때의 모습으로 되돌린다 — 엔터티 미지정 건수 없음 · 엔터티 역참조 없음 · rules_ver 3(원본 순번 · 세대는 그대로)
+    const old = { ...now.counts, total: now.counts.total! - 1, comb: now.counts.comb! - 1, todo: now.counts.todo! - 1, left: now.counts.left! - 1 };
+    await app.pool.query('update model.judge_heads set rules_ver = 3, counts = $2::jsonb where area_id = $1 and ver = 1', [a, JSON.stringify(old)]);
+    await app.pool.query("delete from model.judge_refs where area_id = $1 and item_id = 'e1'", [a]);
+    expect((await head(a))!.rules_ver).toBe(3);
+    const s = await scan();
+    expect(s.of(a)).toMatchObject({ asked: 'full', out: { mode: 'full' } });
+    const h = (await head(a))!;
+    expect([h.state, h.rules_ver]).toEqual(['fresh', JUDGE_RULES_VER]);
+    expect(JUDGE_RULES_VER).toBeGreaterThan(3);
+    expect(h.counts).toMatchObject({ total: now.counts.total, comb: now.counts.comb, left: now.counts.left });
+    const refs = await q<{ ref_kind: string }>("select ref_kind from model.judge_refs where area_id = $1 and item_id = 'e1'", [a]);
+    expect(refs.map((r) => r.ref_kind)).toContain('entity_term');
+    // 다시 훑으면 할 일 없음
     expect((await scan()).of(a)).toBeUndefined();
   });
 
@@ -150,7 +176,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     expect([after.b2!.code, after.b3!.code]).toEqual(['W-UNREG', 'W-UNREG']);
     const h = (await head(a))!;
     expect([h.state, Number(h.dict_gen)]).toEqual(['fresh', g0 + 1]);
-    expect(h.counts).toMatchObject({ total: 3, unreg: 2, comb: 1 });
+    expect(h.counts).toMatchObject({ total: 4, unreg: 2, comb: 2 }); // 엔터티 용어 미지정 엔터티 1 포함(TPG6F11-05)
   });
 
   it('[MD-51] 도메인 정의 바꿈 → 그 도메인 용어를 건 속성만 다시 씀', async () => {
@@ -639,7 +665,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
   });
 
   it('[TP2602s-05][ARCH-13.3] JUDGE_RULES_VER = 2(문서 표시 확인 규칙) — 이전 판(1) fresh 투영을 기본 훑기가 새 판정으로 다시 짓는다', async () => {
-    expect(JUDGE_RULES_VER).toBe(3); // 3 = F-636 W-UNREG cand(T-P2-CB1) — 판 2 규칙(문서 표시 확인)은 그대로 포함
+    expect(JUDGE_RULES_VER).toBe(4); // 3 = F-636 W-UNREG cand(T-P2-CB1) · 4 = 엔터티 역참조 · 엔터티 사유 건수(TPG6F11-R1-03) — 판 2 규칙(문서 표시 확인)은 그대로 포함
     const a = await ensureArea(app.pool, { system: 'JV' });
     const w = new Work(a, 'JV').entity('e1', '판올림', 'TB_RV2', [at('v1', '판올림칸'), at('v2', '판올림예외')]);
     setAttrStd(w.doc, 'e1', 'v1', { s: 'ok' }); // 같은 이름 용어 없음 → 판 2에서는 표준 아님

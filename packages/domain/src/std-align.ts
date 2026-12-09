@@ -34,7 +34,8 @@ export type JudgeItemRefKind = (typeof JUDGE_ITEM_REF_KINDS)[number];
 /** 판정 규칙 판 — stdJudge · judgeRefs 결과가 달라지게 바꾸면 올린다(투영 머리 rules_ver보다 크면 전체 재구축 신호) */
 // 2 = 문서 표시(ok · ex · req) 확인 · 엔터티 간 같은 속성 id 표시 제외(T-P2-602s 수정 1 · D-057)
 // 3 = W-UNREG 행에도 cand(미등록 단어)를 채움(F-636 · T-P2-CB1) — 투영 attr_idx.cand가 달라지므로 기존 머리(rules_ver 2)는 전체 재구축
-export const JUDGE_RULES_VER = 3;
+// 4 = 테이블명 있는 엔터티의 역참조(judgeRefs) · 엔터티 사유 건수(MD-54) — 기존 머리(rules_ver 3)는 전체 재구축(T-P2-G6F11 수정 2 · TPG6F11-R1-03)
+export const JUDGE_RULES_VER = 4;
 
 /** PN-33 입력 즉시 판정(stdAlignJudgeNames) 한 번에 받는 이름 수 */
 export const JUDGE_NAMES_MAX = 50;

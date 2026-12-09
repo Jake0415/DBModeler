@@ -1,7 +1,7 @@
 // T-P2-603 확정 신청 순수 판정 — 9계정 권한(F-014 · R-17) · 보류 이유 · 머리 버튼 상태 기계 · [확정 신청 계속] · 제출 직전 검사 순서 · 신청 · 회수 결과 · 사본 배지 · 띠.
 import { describe, expect, it } from 'vitest';
 import { formatMessage } from '@neodb/domain';
-import { buttonView, checkGoView, holdReason, preSubmit, snapBadge, snapBanner, submitAccess, submitOutcome, submitTarget, withdrawOutcome, type ButtonInput, type SnapView } from '../src/pages/model-confirm/confirmRules';
+import { buttonView, checkGoView, holdReason, preSubmit, reviewDupOf, dupText, snapBadge, snapBanner, submitAccess, submitOutcome, submitTarget, withdrawOutcome, type ButtonInput, type SnapView } from '../src/pages/model-confirm/confirmRules';
 import { checkCounts } from '../src/pages/model-confirm/modelCheckPort';
 import { checkItemsOf } from '../src/pages/model-confirm/modelVersionsPort';
 import type { ModelSaveState } from '../src/pages/model-confirm/types';
@@ -41,11 +41,11 @@ describe('권한 — 9계정(F-014 · R-17)', () => {
     expect(v.ariaLabel).toBe('확정 신청 (불가: 담당 시스템이 아니라 확정 신청할 수 없습니다)');
     expect(v.primary).toBe(false);
   });
-  it('[BH-model-057][F-014][R-17] model.submit 역할이 없는 계정(tbiz · tda · town · taud · tview · tadm) = 숨김', () => {
+  it('[BH-model-057][D-070][R-17] model.submit 역할이 없는 계정(tbiz · tda · town · taud · tview · tadm) = 머리 버튼 흐리게 + 이유(검증 패널 [확정 신청 계속]은 숨김)', () => {
     for (const id of ['tbiz', 'tda', 'town', 'taud', 'tview', 'tadm']) {
       const a = submitAccess(meOf(id, TODAY), 'ERP', TODAY);
       expect(a, id).toEqual({ state: 'hidden' });
-      expect(buttonView(base({ access: a })).kind, id).toBe('hidden');
+      expect(buttonView(base({ access: a })), id).toMatchObject({ kind: 'button', dim: '확정 신청은 모델러 역할만 할 수 있습니다', action: 'none' });
     }
   });
   it('[F-014] 사용 기한이 지난 모델러(texp) = 흐리게 + 기한 이유(지금만 못 함)', () => {
@@ -62,19 +62,19 @@ describe('보류 이유(목업 submitHold 2212줄)', () => {
     expect(holdReason({ ...SAVE, unsaved: '서버 응답 없음', localCopies: 2 })).toBe('서버에 저장되지 않은 편집이 있습니다(서버 응답 없음) — 서버 저장이 확인된 뒤 신청하세요');
     expect(holdReason({ ...SAVE, unsaved: '', localCopies: 0 })).toBe('서버에 저장되지 않은 편집이 있습니다(저장 대기) — 서버 저장이 확인된 뒤 신청하세요');
     expect(holdReason({ ...SAVE, localCopies: 2, syncPending: 3 })).toBe('이 버전의 브라우저 보관본 2개가 있습니다 — [비교]로 옮기거나 버린 뒤 신청하세요');
-    expect(holdReason({ ...SAVE, syncPending: 3 })).toBe('물리에 반영하지 않은 논리 변경 3건이 있습니다 — [물리에 반영] 뒤 신청하세요(신청 때 차단)');
+    expect(holdReason({ ...SAVE, syncPending: 3 })).toBe('물리에 반영하지 않은 논리 변경 3건이 있습니다 — [물리에 반영] 뒤 신청하세요(신청 때 막음)');
     expect(holdReason({ ...SAVE, syncPending: null })).toBeNull();
   });
 });
 
 describe('머리 버튼 상태 기계', () => {
-  it('[BH-model-054][BH-model-525][F-009] 차단 n — 배지 · aria · 제목(목업 493 · 494줄) · 누르면 검증 패널', () => {
+  it('[BH-model-054][BH-model-525][F-009] 막음 n — 배지 · aria · 제목(목업 493 · 494줄) · 누르면 검증 패널', () => {
     const v = btn({ block: 2 });
     expect([v.label, v.badge, v.action, v.dim, v.primary]).toEqual(['확정 신청', 2, 'check', null, true]);
     expect(v.ariaLabel).toBe('확정 신청 — 신청 전 풀 것 2건, 모델 검증 열기');
     expect(v.title).toBe('신청 전에 풀 것 2건 — 눌러서 모델 검증을 엽니다 · 편집과 저장은 막지 않습니다');
   });
-  it('[BH-model-055] 차단 0(또는 규칙 없음 null) — ‘확정 신청’, 누르면 PN-38', () => {
+  it('[BH-model-055] 막음 0(또는 규칙 없음 null) — ‘확정 신청’, 누르면 PN-38', () => {
     for (const block of [0, null]) {
       const v = btn({ block });
       expect([v.label, v.badge, v.action, v.ariaLabel, v.title]).toEqual(['확정 신청', null, 'confirm', '확정 신청', '']);
@@ -125,7 +125,7 @@ describe('머리 버튼 상태 기계', () => {
 describe('[확정 신청 계속] · 제출 직전 검사', () => {
   it('[BH-model-346][BH-model-347][BH-model-453][F-009] 이유 순서 · 문구 · 숨김', () => {
     const g = (o: Partial<Parameters<typeof checkGoView>[0]>) => checkGoView({ access: { state: 'show' }, block: 0, hold: null, state: 'edit', demo: false, ...o });
-    expect(g({ block: 2 })).toEqual({ hidden: false, label: '확정 신청 계속 (차단 2건)', why: '차단 2건이 남아 있습니다 — 모두 풀면 신청할 수 있습니다' });
+    expect(g({ block: 2 })).toEqual({ hidden: false, label: '확정 신청 계속 (막음 2건)', why: '막음 2건이 남아 있습니다 — 모두 풀면 신청할 수 있습니다' });
     expect(g({})).toEqual({ hidden: false, label: '확정 신청 계속', why: '' });
     expect(g({ block: null })).toEqual({ hidden: false, label: '확정 신청 계속', why: '' });
     expect(g({ hold: '보류 이유' }).why).toBe('보류 이유');
@@ -135,10 +135,10 @@ describe('[확정 신청 계속] · 제출 직전 검사', () => {
     expect(g({ access: { state: 'dim', reason: '담당 시스템이 아니라 확정 신청할 수 없습니다' } }).why).toBe('담당 시스템이 아니라 확정 신청할 수 없습니다');
     expect(g({ access: { state: 'hidden' } }).hidden).toBe(true);
   });
-  it('[PN-38][BH-model-359][BH-model-362][BH-model-509] 보류 → 차단 → 권한 순서', () => {
+  it('[PN-38][BH-model-359][BH-model-362][BH-model-509] 보류 → 막음 → 권한 순서', () => {
     const ok = { state: 'show' } as const;
     expect(preSubmit({ hold: 'H', block: 2, access: { state: 'hidden' } })).toEqual({ ok: false, text: '확정 신청을 보류했습니다 — H', open: null });
-    expect(preSubmit({ hold: null, block: 2, access: { state: 'hidden' } })).toEqual({ ok: false, text: '제출 직전 재검사: 차단 2건 — 확정 신청할 수 없습니다. 모델 검증에서 확인하세요', open: 'check' });
+    expect(preSubmit({ hold: null, block: 2, access: { state: 'hidden' } })).toEqual({ ok: false, text: '제출 직전 재검사: 막음 2건 — 확정 신청할 수 없습니다. 모델 검증에서 확인하세요', open: 'check' });
     expect(preSubmit({ hold: null, block: 0, access: { state: 'hidden' } })).toEqual({ ok: false, text: '확정 신청 권한이 없습니다 — 담당 시스템의 모델러만 신청합니다', open: null });
     expect(preSubmit({ hold: null, block: null, access: ok })).toEqual({ ok: true });
   });
@@ -155,14 +155,24 @@ describe('신청 · 회수 결과', () => {
   });
   it('[BH-model-358][BH-model-359][BH-model-360][BH-model-362] 409 · 422 · 403 문구 · 다음 행동', () => {
     expect(submitOutcome(fail(409, 'CONFLICT_DUPLICATE', 'x', { docId: 'AP-2026-0020' }))).toMatchObject({ text: '이미 진행 중인 확정 신청 AP-2026-0020이 있습니다', refetch: true, settled: true });
-    expect(submitOutcome(fail(409, 'CONFLICT_DUPLICATE', 'x', { reason: 'idempotency_key_reused' }))).toMatchObject({ text: '이미 진행 중인 확정 신청이 있습니다' });
+    expect(submitOutcome(fail(409, 'CONFLICT_DUPLICATE', 'x', { reason: 'idempotency_key_reused' }))).toMatchObject({ text: '확정 신청하지 않았습니다. 같은 요청 키가 다른 내용에 쓰였습니다. 다시 신청하세요', settled: true });
+    expect(submitOutcome(fail(409, 'CONFLICT_DUPLICATE', 'x'))).toMatchObject({ text: '이미 진행 중인 확정 신청이 있습니다' });
     const items = [{ grp: 'name', code: 'DUP-PHYS', lvl: 'block', e: 'e1', en: '사원', ai: 'a12', a: '부서번호', msg: 'm' }];
-    expect(submitOutcome(fail(422, 'VALIDATION_MODEL_CHECK', 'x', { block: 1, warn: 0, items }))).toEqual({ kind: 'toast', text: '제출 직전 재검사: 차단 1건 — 확정 신청할 수 없습니다. 모델 검증에서 확인하세요', action: 'check', items, refetch: false, settled: true });
+    expect(submitOutcome(fail(422, 'VALIDATION_MODEL_CHECK', 'x', { block: 1, warn: 0, items }))).toEqual({ kind: 'toast', text: '제출 직전 재검사: 막음 1건 — 확정 신청할 수 없습니다. 모델 검증에서 확인하세요', action: 'check', items, refetch: false, settled: true });
     expect(submitOutcome(fail(409, 'CONFLICT_STALE_REVISION', 'x', { frozenSeq: 131 }))).toMatchObject({ text: '다른 탭에서 이 버전이 더 최근에 저장됐습니다 — 이 탭의 내용으로는 확정 신청하지 않았습니다. 새로고침해서 최신 내용을 확인하세요', action: 'reload' });
     expect(submitOutcome(fail(409, 'CONFLICT_FROZEN', '확정 신청하지 않았습니다. 이 버전의 다른 확정 신청이 처리 중입니다. 잠시 뒤 결재함에서 확인하세요'))).toMatchObject({ text: '확정 신청하지 않았습니다. 이 버전의 다른 확정 신청이 처리 중입니다. 잠시 뒤 결재함에서 확인하세요', refetch: true });
     expect(submitOutcome(fail(409, 'CONFLICT_STATE', '확정 신청하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요', { state: 'review' }))).toMatchObject({ refetch: true, text: '확정 신청하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요' });
     expect(submitOutcome(fail(403, 'FORBIDDEN_SCOPE', 'x'))).toMatchObject({ text: '확정 신청 권한이 없습니다 — 담당 시스템의 모델러만 신청합니다' });
     expect(submitOutcome(fail(403, 'FORBIDDEN_STALE_PERMISSION', 'x'))).toMatchObject({ text: formatMessage('error.permission.changed'), refetch: true });
+  });
+  it('[BH-model-358] 서버가 검토 중(not_edit · review)으로 거절 — 같은 버전의 진행 중 신청으로 본다 · 문구 ‘이미 진행 중인 확정 신청 <문서>이 있습니다’', () => {
+    const r = fail(409, 'CONFLICT_STATE', '확정 신청하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요', { reason: 'not_edit', state: 'review' });
+    expect(reviewDupOf(r)).toBe(true);
+    expect(reviewDupOf(fail(409, 'CONFLICT_STATE', 'x', { reason: 'not_edit', state: 'confirmed' }))).toBe(false);
+    expect(reviewDupOf(fail(409, 'CONFLICT_STATE', 'x', { gaps: ['DA 승인'] }))).toBe(false);
+    expect(reviewDupOf(fail(409, 'CONFLICT_FROZEN', 'x', { reason: 'frozen_other_key' }))).toBe(false);
+    expect(dupText('REQ-2026-0001')).toBe('이미 진행 중인 확정 신청 REQ-2026-0001이 있습니다');
+    expect(dupText(null)).toBe('이미 진행 중인 확정 신청이 있습니다');
   });
   it('[F-318] 네트워크 · 5xx — 결과 모름(같은 키 재사용), 4xx는 확정', () => {
     const n = submitOutcome(fail(0, 'SERVER_INTERNAL', 'x', { reason: 'network' }));
@@ -177,7 +187,7 @@ describe('신청 · 회수 결과', () => {
     expect(withdrawOutcome({ ok: false, status: 403, error: { code: 'FORBIDDEN_STALE_PERMISSION', message: 'x' } }, 'A').text).toBe(formatMessage('error.permission.changed'));
     expect(withdrawOutcome({ ok: false, status: 0, error: { code: 'SERVER_INTERNAL', message: 'x' } }, 'A').text.startsWith('회수하지 않았습니다. ')).toBe(true);
   });
-  it('[BH-model-359] 422 항목 꺼내기 · 차단/경고 수', () => {
+  it('[BH-model-359] 422 항목 꺼내기 · 막음/경고 수', () => {
     const items = [
       { grp: 'std', code: 'attrStd', lvl: 'block', e: 'e1', en: '사원', ai: 'a1', a: '이름', msg: 'm' },
       { grp: 'name', code: 'descShort', lvl: 'warn', e: 'e1', en: '사원', ai: null, a: null, msg: 'm' },

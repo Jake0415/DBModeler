@@ -5,7 +5,7 @@ import { APPR_REASON_MAX } from '@neodb/domain';
 import { idemKeyFor, idemOutcome, idemSettle, type IdemState } from '../src/lib/idempotency';
 import { addRows, basketBlock, basketStorageKey, EMPTY_BASKET, orderRows, readBasket, removeRow, writeBasket, type BasketRow } from '../src/pages/dictionary/request/basket';
 import { addDraft, readDrafts, removeDraft, writeDrafts } from '../src/pages/dictionary/request/drafts';
-import { checkReason, requestBody, requestTitle, submitFailure } from '../src/pages/dictionary/request/submit';
+import { checkReason, requestBody, requestDenyText, requestTitle, submitFailure } from '../src/pages/dictionary/request/submit';
 import { domainName, domainRow, entityRow, termRow, wordRow } from '../src/pages/dictionary/request/forms';
 import { applySame, samePreview } from '../src/pages/dictionary/request/same';
 import { pendingDoc } from '../src/pages/dictionary/request/sel';
@@ -109,8 +109,8 @@ describe('초안 — 사용자별 브라우저 저장(MD-18 · 목업 app.js 125
 
 describe('사유 경계 — 1 ~ 1,000자(APPR_REASON_MIN · MAX, 앞뒤 공백 제외)', () => {
   it('[MD-13][BH-dictionary-186] 0자 · 공백만은 막고 1자 · 1,000자는 통과, 1,001자는 막는다', () => {
-    expect(checkReason('')).toBe('신청 사유를 입력해야 올릴 수 있습니다');
-    expect(checkReason('   ')).toBe('신청 사유를 입력해야 올릴 수 있습니다');
+    expect(checkReason('')).toBe('신청 사유·중복 사유를 입력해야 올릴 수 있습니다');
+    expect(checkReason('   ')).toBe('신청 사유·중복 사유를 입력해야 올릴 수 있습니다');
     expect(checkReason('가')).toBeNull();
     expect(checkReason('가'.repeat(APPR_REASON_MAX))).toBeNull();
     expect(checkReason(` ${'가'.repeat(APPR_REASON_MAX)} `)).toBeNull();
@@ -169,11 +169,11 @@ describe('신청 본문 · 제목(목업 686 ~ 710줄)', () => {
   it('[MD-01][F-374][BH-dictionary-182] 중복 사유는 비슷한 약어 경고가 있는 행에만(dupKeys)', () => {
     const rows = [word('제출', 'SBMT'), word('일자', 'DT')];
     const b = requestBody(rows, '사유', '다른 뜻', 'bk', new Set([rows[1]!.key]));
-    expect(b.items.map((x) => x.dupReason)).toEqual([undefined, '다른 뜻']);
+    expect(b.items.map((x) => x.dupReason)).toEqual([undefined, '약어 중복 허용 — 다른 뜻']);
   });
   it('[MD-01] 약어 중복 사유가 있으면 신규 항목에 dupReason', () => {
     const b = requestBody([word('제출', 'SBMT')], '사유', ' 비슷하지만 다른 뜻 ', 'bk');
-    expect(b.items[0]!.dupReason).toBe('비슷하지만 다른 뜻');
+    expect(b.items[0]!.dupReason).toBe('약어 중복 허용 — 비슷하지만 다른 뜻');
   });
 });
 
@@ -208,7 +208,7 @@ describe('신청 실패 해석 — 400 · 401 · 403 · 409 세 가지 · 네트
     expect(g.marks).toEqual({ [rows[0]!.key]: '단어명과 약어가 모두 기존 단어와 같습니다' });
   });
   it('[PN-12][BH-dictionary-198] 403 — 목업 문구(신청 권한 없음)', () => {
-    expect(submitFailure(403, err('FORBIDDEN', 'x'), rows).text).toBe('사전 신청 권한이 없습니다 — 모델러 · DA만 올릴 수 있습니다');
+    expect(submitFailure(403, err('FORBIDDEN', 'x'), rows).text).toBe(requestDenyText());
   });
   it('[F-318][BH-dictionary-199] 네트워크 · 5xx — 같은 키로 다시 시도(retry)', () => {
     const f = submitFailure(0, err('SERVER_INTERNAL', 'x', { detail: { reason: 'network' } }), rows);

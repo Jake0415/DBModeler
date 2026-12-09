@@ -2,7 +2,7 @@
  * 확정 신청 판정(순수) — 머리 [확정 신청] 상태 기계 · 보류 이유 · 검증 패널 [확정 신청 계속] · 제출 직전 검사 순서 · 신청 · 회수 결과 문구 · 사본 열람 배지 · 띠.
  * 목업 model.html 473 ~ 497(버튼) · 1286 ~ 1291(ck-go) · 1504 ~ 1525(cf-go) · 1526 ~ 1532(wd-go) · 2212(submitHold) · 2821 ~ 2860(잠금 띠 · 머리 버튼).
  * 권한은 canUser 하나(session/access와 같은 두 번 묻기 — R-17): 역할 없음 = 숨김(F-014), 담당 밖 = 흐리게 + 이유(BH-model-056).
- * 등급 용어는 ‘차단 · 경고’(F-009 — 목업 ‘막음’ 대신, 406c · 703과 같게).
+ * 등급 용어는 목업 그대로 ‘막음 · 경고’(G6F02 — 장부 G6B05 문구 행).
  */
 import type { ApprovalStep, Me } from '@neodb/api-client';
 import { formatMessage, type ModelCheckItem, type ModelSubmitResult } from '@neodb/domain';
@@ -18,6 +18,8 @@ import type { ModelSaveState } from './types';
 export const T = {
   outOfScope: '담당 시스템이 아니라 확정 신청할 수 없습니다',
   noPerm: '확정 신청 권한이 없습니다 — 담당 시스템의 모델러만 신청합니다',
+  /** 신청 역할이 없는 계정(DA · 기관 담당자 · 감리 · Admin) — 머리 [확정 신청] 흐리게 + 이유(D-070 2 · BH-model-057) */
+  noRole: '확정 신청은 모델러 역할만 할 수 있습니다',
   empty: '엔터티가 없어 확정 신청할 수 없습니다 — 먼저 모델을 등록하세요',
   demo: '예시 화면에서는 확정 신청할 수 없습니다',
   frozen: '확정 신청 처리 중 — 잠시 뒤 결재함에서 확인하세요',
@@ -25,9 +27,18 @@ export const T = {
   review: '검토 중이라 다시 신청할 수 없습니다',
   confirmed: '확정본입니다 — 다음 작업 버전에서 신청합니다',
   stale: '다른 탭에서 이 버전이 더 최근에 저장됐습니다 — 이 탭의 내용으로는 확정 신청하지 않았습니다. 새로고침해서 최신 내용을 확인하세요',
+  /** 표준 판정이 지금 작업본을 따라오지 못함 · 읽지 못함(TPG6F02-02) */
+  /** 판정하는 사이 작업본(영역 · 버전 · 저장 순번)이 바뀜 — 판정한 대상과 신청할 대상이 다르면 보내지 않는다(TPG6F02-R1-02) */
+  judgeMoved: '판정하는 사이 작업본이 바뀌어 확정 신청하지 않았습니다 — 다시 신청하세요',
+  /** [확정 신청 계속] — 최신 표준 판정이 없을 때(이전 판정의 막음 건수를 말하지 않는다) */
+  judgeNone: '표준 판정을 아직 받지 못했습니다 — 최신 판정을 받은 뒤 신청할 수 있습니다',
+  judgeWait: '표준 판정을 아직 받지 못해 확정 신청하지 않았습니다 — 잠시 뒤 다시 신청하세요',
+  /** 같은 신청이 서버에서 처리 중(F-318 — 같은 키 유지) */
+  inProgress: '확정 신청을 처리하는 중입니다 — 잠시 뒤 [확정 신청]을 다시 누르면 결과를 받습니다',
+  keyReused: '확정 신청하지 않았습니다. 같은 요청 키가 다른 내용에 쓰였습니다. 다시 신청하세요',
   notWithdrawable: '회수할 수 있는 신청이 아닙니다 — 상태가 바뀌었을 수 있습니다',
 } as const;
-const reCheck = (n: number) => `제출 직전 재검사: 차단 ${n}건 — 확정 신청할 수 없습니다. 모델 검증에서 확인하세요`;
+const reCheck = (n: number) => `제출 직전 재검사: 막음 ${n}건 — 확정 신청할 수 없습니다. 모델 검증에서 확인하세요`;
 
 /* ---------- 권한(R-17 · F-014) ---------- */
 /** model.submit — 역할이 없으면 숨김, 담당 시스템 밖이면 흐리게 + 이유, 기한 · 임시 비밀번호(지금만)는 흐리게 + 그 이유 */
@@ -48,7 +59,7 @@ export function holdReason(save: ModelSaveState): string | null {
   if (save.offline) return '연결이 끊겨 있습니다 — 다시 연결해 서버 저장이 확인된 뒤 신청하세요';
   if (save.unsaved !== null) return `서버에 저장되지 않은 편집이 있습니다(${save.unsaved || '저장 대기'}) — 서버 저장이 확인된 뒤 신청하세요`;
   if (save.localCopies > 0) return `이 버전의 브라우저 보관본 ${save.localCopies}개가 있습니다 — [비교]로 옮기거나 버린 뒤 신청하세요`;
-  if (save.syncPending) return `물리에 반영하지 않은 논리 변경 ${save.syncPending}건이 있습니다 — [물리에 반영] 뒤 신청하세요(신청 때 차단)`;
+  if (save.syncPending) return `물리에 반영하지 않은 논리 변경 ${save.syncPending}건이 있습니다 — [물리에 반영] 뒤 신청하세요(신청 때 막음)`;
   return null;
 }
 
@@ -179,7 +190,8 @@ export function buttonView(i: ButtonInput): ButtonView {
   if (v.kind === 'review') return i.reviewMine ? { kind: 'button', label: '회수', badge: null, primary: false, dim: null, ariaLabel: '회수', title: '', action: 'withdraw' } : HIDDEN;
   if (v.kind === 'confirmed') return nextBtn(v.ver, i.access);
   if (v.kind !== 'work' || !i.cur || i.cur.state !== 'edit') return HIDDEN;
-  if (i.access.state === 'hidden') return HIDDEN;
+  // D-070 2: 신청 역할이 없어도 숨기지 않고 흐리게 + 이유(서버는 그대로 403) — 검증 패널 [확정 신청 계속]은 숨김 그대로(BH-model-453)
+  if (i.access.state === 'hidden') return dimBtn('확정 신청', T.noRole, `확정 신청 (불가: ${T.noRole})`, T.noRole);
   const primary = !i.flowbandPrimary;
   if (i.demo) return dimBtn('확정 신청', T.demo, `확정 신청 (불가: ${T.demo})`);
   if (i.lock) return dimBtn('확정 신청', i.lock, `확정 신청 (불가: ${i.lock})`);
@@ -211,11 +223,14 @@ export interface CheckGoInput {
   state: ModelVersionSummary['state'] | null;
   demo: boolean;
   lock?: string | null;
+  /** 표준 판정 상태 — pending · failed면 화면의 막음 건수는 이전 판정(참고)이라 가부 · 건수에 쓰지 않는다(TPG6F02-R1-02). 없으면 ready로 본다 */
+  judge?: 'ready' | 'pending' | 'failed' | 'off';
 }
 export function checkGoView(i: CheckGoInput): { hidden: boolean; label: string; why: string } {
+  if (i.judge === 'pending' || i.judge === 'failed') return { hidden: i.access.state === 'hidden', label: '확정 신청 계속', why: T.judgeNone };
   const n = i.block ?? 0;
   const why = n
-    ? `차단 ${n}건이 남아 있습니다 — 모두 풀면 신청할 수 있습니다`
+    ? `막음 ${n}건이 남아 있습니다 — 모두 풀면 신청할 수 있습니다`
     : i.lock
       ? i.lock
       : i.hold
@@ -229,7 +244,7 @@ export function checkGoView(i: CheckGoInput): { hidden: boolean; label: string; 
             : i.access.state === 'dim'
               ? i.access.reason
               : '';
-  return { hidden: i.access.state === 'hidden', label: n ? `확정 신청 계속 (차단 ${n}건)` : '확정 신청 계속', why };
+  return { hidden: i.access.state === 'hidden', label: n ? `확정 신청 계속 (막음 ${n}건)` : '확정 신청 계속', why };
 }
 
 /* ---------- 제출 직전 검사(목업 1504 ~ 1525줄 순서 — 보류 → 차단 → (그사이 저장 = 서버 expectedSeq) → 권한) ---------- */
@@ -262,8 +277,71 @@ export type SubmitOutcome =
   /** settled = 결과 확정(새 키) · false = 결과 모름(같은 키로 다시 — F-318) */
   | { kind: 'toast'; text: string; action: 'check' | 'reload' | null; items: ModelCheckItem[] | null; refetch: boolean; settled: boolean };
 
-export function submitOutcome(r: PortResult<ModelSubmitResult>): SubmitOutcome {
-  if (r.ok) return { kind: 'ok', docId: r.data.docId, text: `확정 신청 ${r.data.docId} — 1단계 담당에게 알렸습니다. 결재가 끝날 때까지 이 업무 영역은 조회 전용입니다` };
+/** 신청 성공 알림(목업 1524줄) — n = 1단계 담당 수(문서 stepApprovers, 모르면 null → ‘담당에게’) */
+export function submitOkText(docId: string, n: number | null): string {
+  return `확정 신청 ${docId} — 1단계 ${n == null ? '담당에게' : `담당 ${n}명에게`} 알렸습니다. 결재가 끝날 때까지 이 업무 영역은 조회 전용입니다`;
+}
+
+/** 결재선 공백(서버 CONFLICT_STATE detail.gaps) — 목업 lineGaps 토스트 ‘<시스템> 모델을 처리할 <단계> 담당자가 없습니다 …’ */
+export function gapText(systemName: string, gaps: readonly string[]): string {
+  return `${systemName} 모델을 처리할 ${gaps.map((s) => STEP_NAME[s as ApprovalStep] ?? s).join(' · ')} 담당자가 없습니다 — 신청하면 결재가 멈춥니다. Admin에게 담당 지정을 요청하세요`;
+}
+
+/* ---------- 연결된 용어 신청(목업 fillConfirm 517줄 · reqEnded — BH-model-351 · 361) ---------- */
+export interface ReqLink {
+  /** ‘엔터티.속성’ */
+  key: string;
+  docId: string;
+  /** 엔터티 · 속성 id와 속성 이름(그 문서의 용어 항목 찾기 — 서버 std-judge linkState와 같은 기준) */
+  e: string;
+  a: string;
+  name: string;
+}
+/** 연결 문서에서 읽은 값 — 단계 · 항목(종류 · 이름 · 상태). 읽지 못했으면 null */
+export type ReqDoc = { step: string; items?: ReadonlyArray<{ kind: string; name: string; status?: string }> } | null | undefined;
+/** 신청 중 용어로 준수에 들어간 속성(s = req + reqDoc) */
+export function reqLinks(items: { entities: ReadonlyArray<{ id: string; name: string; ref?: unknown; attrs: ReadonlyArray<{ id: string; name: string; s?: string; reqDoc?: string }> }> } | null | undefined): ReqLink[] {
+  const out: ReqLink[] = [];
+  for (const e of items?.entities ?? []) {
+    if (e.ref) continue;
+    for (const a of e.attrs) if (a.s === 'req' && a.reqDoc) out.push({ key: `${e.name}.${a.name}`, docId: a.reqDoc, e: e.id, a: a.id, name: a.name });
+  }
+  return out;
+}
+/**
+ * 끝난 용어 신청에 묶여 신청을 막는 속성(‘엔터티.속성(문서 단계)’ — 목업 reqEnded). 서버 std-judge linkState · D-057과 같은 조건(TPG6F02-R1-01):
+ * 그 문서에 **이 속성과 이름이 같은 용어(term) 항목**이 확인된 경우에만 그 문서를 막음 근거로 쓴다 — 그 항목이 모두 반려됐거나 문서가 반려 · 회수면 막는다.
+ * 그런 항목이 없으면(다른 용어 · 이름 일부와 같은 단어뿐) 연결은 없는 것 — 문서가 끝났어도 원인으로 표시하지 않는다(막을지는 판정의 막음 항목이 정한다).
+ * 읽지 못한 문서(열람 불가 · 없음)와 진행 중 문서는 세지 않는다(서버 재검사가 기준).
+ */
+export function reqEnded(links: readonly ReqLink[], docOf: (docId: string) => ReqDoc): string[] {
+  const out: string[] = [];
+  for (const l of links) {
+    const d = docOf(l.docId);
+    if (!d) continue;
+    const hit = (d.items ?? []).filter((x) => x.kind === 'term' && x.name === l.name);
+    if (!hit.length) continue;
+    const docEnded = d.step === 'rejected' || d.step === 'withdrawn';
+    if (!docEnded && !hit.every((x) => x.status === 'rejected')) continue;
+    out.push(`${l.key}(${l.docId} ${STEP_NAME[(docEnded ? d.step : 'rejected') as ApprovalStep] ?? d.step})`);
+  }
+  return out;
+}
+export const reqEndedText = (names: readonly string[]): string =>
+  `용어 신청이 반려·회수된 속성 ${names.length}건이 있습니다(${names.join(', ')}) — 표준 맞추기에서 다시 맞춘 뒤 신청하세요`;
+
+/** 같은 버전 중복 신청 문구(목업 — BH-model-358) */
+export const dupText = (docId: string | null | undefined): string => (docId ? `이미 진행 중인 확정 신청 ${docId}이 있습니다` : '이미 진행 중인 확정 신청이 있습니다');
+
+/** 서버가 ‘이미 검토 중’(CONFLICT_STATE · not_edit · review)으로 거절했나 — 서버는 문서 번호를 주지 않아 화면이 버전 목록에서 찾는다(BH-model-358) */
+export function reviewDupOf(r: PortResult<unknown>): boolean {
+  if (r.ok || r.error.code !== 'CONFLICT_STATE') return false;
+  const d = r.error.detail as { reason?: unknown; state?: unknown } | undefined;
+  return d?.reason === 'not_edit' && d?.state === 'review';
+}
+
+export function submitOutcome(r: PortResult<ModelSubmitResult>, o: { systemName?: string } = {}): SubmitOutcome {
+  if (r.ok) return { kind: 'ok', docId: r.data.docId, text: submitOkText(r.data.docId, null) };
   const e = r.error;
   const toast = (text: string, o: Partial<Extract<SubmitOutcome, { kind: 'toast' }>> = {}): SubmitOutcome => ({ kind: 'toast', text, action: null, items: null, refetch: false, settled: true, ...o });
   if (r.status === 0 || r.status >= 500) return toast(failureSentence('확정 신청하지 않았습니다', r.status >= 500 && r.status !== 503 ? undefined : r.status === 503 ? e : undefined), { settled: false });
@@ -273,10 +351,16 @@ export function submitOutcome(r: PortResult<ModelSubmitResult>): SubmitOutcome {
     return toast(reCheck(block), { action: 'check', items });
   }
   if (e.code === 'CONFLICT_DUPLICATE') {
+    // TPG6F02-05(F-318): 처리 중 = 결과 모름 — 같은 본문 · 같은 키를 들고 다시 / 키 재사용 = 새 키 / 그 밖 = 이미 진행 중인 신청
+    const reason = (e.detail as { reason?: unknown } | undefined)?.reason;
+    if (reason === 'idempotency_in_progress') return toast(T.inProgress, { settled: false });
+    if (reason === 'idempotency_key_reused') return toast(T.keyReused);
     const id = (e.detail as { docId?: unknown } | undefined)?.docId;
-    return toast(typeof id === 'string' ? `이미 진행 중인 확정 신청 ${id}이 있습니다` : '이미 진행 중인 확정 신청이 있습니다', { refetch: true });
+    return toast(dupText(typeof id === 'string' ? id : null), { refetch: true });
   }
   if (e.code === 'CONFLICT_STALE_REVISION') return toast(T.stale, { action: 'reload', refetch: true });
+  const gaps = (e.detail as { gaps?: unknown } | undefined)?.gaps;
+  if (e.code === 'CONFLICT_STATE' && Array.isArray(gaps) && gaps.length && o.systemName) return toast(gapText(o.systemName, gaps.map(String)));
   if (e.code === 'CONFLICT_FROZEN' || e.code === 'CONFLICT_STATE') return toast(e.message, { refetch: true });
   if (e.code === 'FORBIDDEN_STALE_PERMISSION') return toast(formatMessage('error.permission.changed'), { refetch: true });
   if (r.status === 403) return toast(T.noPerm, { refetch: true });

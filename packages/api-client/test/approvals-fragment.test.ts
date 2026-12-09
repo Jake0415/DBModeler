@@ -39,6 +39,7 @@ describe('approvals 계약 조각 — operation · x-perm · x-errors', () => {
       'GET /api/v1/approvals/{id} approvalsGet ["dict.view","model.view"]',
       'POST /api/v1/approvals approvalsCreate "dict.request"',
       'POST /api/v1/approvals/{id}/approve approvalsApprove ["appr.da","appr.biz","appr.final"]',
+      'POST /api/v1/approvals/{id}/comments approvalsComment ["dict.view","model.view"]',
       'POST /api/v1/approvals/{id}/reject approvalsReject ["appr.da","appr.biz","appr.final"]',
       'POST /api/v1/approvals/{id}/reject-items approvalsRejectItems ["appr.da","appr.final"]',
       'POST /api/v1/approvals/{id}/withdraw approvalsWithdraw ["dict.request","model.submit"]',
@@ -129,7 +130,7 @@ describe('approvals 계약 조각 — operation · x-perm · x-errors', () => {
     const code = await checkMain([FRAGMENT], { openOperationsFile: EMPTY_OPEN });
     l.mockRestore();
     e.mockRestore();
-    expect(out.join('\n')).toContain('계약 검사 통과 — operation 9개');
+    expect(out.join('\n')).toContain('계약 검사 통과 — operation 10개');
     expect(code).toBe(0);
   });
 });

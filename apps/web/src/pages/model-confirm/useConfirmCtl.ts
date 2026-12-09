@@ -13,6 +13,8 @@ import { checkCounts, modelCheck, type ModelCheckPort } from './modelCheckPort';
 import { listVersions, type ModelVersionList, type ModelVersionSummary } from './modelVersionsPort';
 import type { ConfirmPanelName, ModelConfirmHost } from './types';
 import { useSnapView } from './useSnapView';
+import { JUDGE_WAIT, fetchJudge, judgeBehind, judgeMapOf, judgeStateOf, overlayDoc, type JudgeList, type JudgeState } from './stdJudgePort';
+import { fixPkNn, pkNnOff } from './checkWrites';
 import { listAfterHidden, reviewDocKeyPrefix, useHiddenAt, versionsKey } from './hiddenGate';
 
 export { versionsKey };
@@ -31,6 +33,18 @@ export interface ConfirmCtl {
   finalModel: boolean | null;
   /** 검증 항목 — 서버 422가 있으면 그것, 아니면 포트(null = 규칙 없음) */
   items: ModelCheckItem[] | null;
+  /** 표준 판정이 들어간 결과인가(투영 · 서버 422) — 아니면 표준 묶음 ‘표준 판정 준비 중’(G6F02) */
+  judged: boolean;
+  /**
+   * 표준 판정 상태(TPG6F02-02) — ready = 지금 저장 순번과 맞고 끝까지 읽음(신청 가부에 씀) · pending = 따라오는 중 · failed = 읽지 못함 ·
+   * off = 판정을 읽지 않는 화면(작업본 없음 · 예시 · 사본). ready가 아니면 화면 표준 항목은 참고용(이전 판정)이다.
+   */
+  judgeState: JudgeState | 'off';
+  /**
+   * 판정을 지금 다시 읽는다(따라올 때까지 JUDGE_WAIT만큼) — 시작할 때의 영역 · 버전 · 저장 순번을 고정하고, 그사이 달라지면 결과를 버린다(state = moved).
+   * alive가 false가 되면(패널 닫힘 · 대상 바뀜) 다시 읽기 · 캐시 쓰기를 멈춘다(TPG6F02-R1-02).
+   */
+  judgeNow(alive?: () => boolean): Promise<JudgeNow>;
   block: number | null;
   hold: string | null;
   /** 세션 실시간 잠금 이유(TP2603w-01) — 없으면 null */
@@ -43,6 +57,17 @@ export interface ConfirmCtl {
   recheck(): ModelCheckItem[] | null;
   /** 신청 · 회수 뒤 다시 읽기 */
   refresh(): Promise<void>;
+}
+
+/** 판정한 대상 — 신청할 대상(submitTarget)과 같아야 보낸다 */
+export interface JudgeTarget { areaId: string; ver: number; seq: number }
+export interface JudgeNow {
+  /** moved = 읽는 사이 대상이 바뀌어 버림 · stopped = alive가 꺼져 멈춤 */
+  state: JudgeState | 'off' | 'moved' | 'stopped';
+  /** 그 판정으로 계산한 검증 항목 — ready · off가 아니면 null */
+  items: ModelCheckItem[] | null;
+  /** 판정을 시작할 때 고정한 대상 */
+  target: JudgeTarget;
 }
 
 /** 버전 목록 조회(결재함 모델 문서도 같은 캐시를 쓴다) */
@@ -86,11 +111,32 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
     },
     enabled: !!host.systemCode,
   });
+  // G6F02: 표준 판정 = 서버 판정 투영(std-align 목록) — 저장 순번이 오를 때마다 다시 읽고, 투영이 따라오지 못했으면 잠시 뒤 다시(최대 40번)
+  const seq = host.save.serverSeq;
+  const judgeOn = !!host.items && !host.demo && host.snap === null;
+  const judgeKey = useMemo(() => ['model-confirm-judge', host.areaId, host.ver, seq] as const, [host.areaId, host.ver, seq]);
+  const jq = useQuery({
+    queryKey: judgeKey,
+    queryFn: () => fetchJudge(api, host.areaId, host.ver),
+    enabled: judgeOn,
+    placeholderData: (prev) => prev,
+    refetchInterval: (q) => (judgeBehind(q.state.data, seq) && q.state.dataUpdateCount < 40 ? 1500 : false),
+  });
+  const judgeList = jq.data ?? null;
+  // TPG6F02-02: 신청 가부에는 ready 판정만. 화면 표시는 끝까지 읽은 마지막 판정(만드는 중이 아니면)을 참고로 보여 준다 — 판정이 오면 행이 다시 그려진다(BH-model-453)
+  const judgeState: JudgeState | 'off' = !judgeOn ? 'off' : jq.isPending && !judgeList ? 'pending' : judgeStateOf(judgeList, seq);
+  const judge = useMemo(
+    () => (judgeList && judgeList.head.state !== 'building' && judgeList.complete !== false && host.items ? overlayDoc(judgeMapOf(judgeList.items), host.items) : null),
+    [judgeList, host.items],
+  );
   const [panel, setPanel] = useState<ConfirmPanelName>(null);
   const [server, setServer] = useState<{ items: ModelCheckItem[]; rev: unknown } | null>(null);
   const [nonce, setNonce] = useState(0);
   // 603x: 문서가 바뀔 때만(host.items 객체가 바뀔 때) 다시 계산 — 같은 문서면 결과 재사용
-  const portItems = useMemo(() => (nonce >= 0 ? check({ areaId: host.areaId, ver: host.ver, items: host.items }) : null), [check, host.areaId, host.ver, host.items, nonce]);
+  const portItems = useMemo(
+    () => (nonce >= 0 ? check({ areaId: host.areaId, ver: host.ver, items: host.items, judge, dbms: host.dbms ?? null }) : null),
+    [check, host.areaId, host.ver, host.items, nonce, judge, host.dbms],
+  );
   // TP2603x-02: 422 항목은 제출한 리비전(host.items 객체)일 때만 — 편집으로 리비전이 바뀌면 최신 화면 검증
   const serverItems = server && server.rev === host.items ? server.items : null;
   const items = serverItems ?? portItems;
@@ -117,11 +163,53 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   useEffect(() => {
     if (host.snap !== null) setPanel(null);
   }, [host.snap]);
+  // BH-model-466: 편집할 수 있는 작업본이면 PK인데 필수가 꺼진 속성을 켜서 저장(목업 R2-08 — 조회 전용은 검증 막음으로만 보임)
+  const edit = host.edit ?? null;
+  const workView = view.kind === 'work';
+  useEffect(() => {
+    if (!edit || !workView || host.demo) return;
+    const list = pkNnOff(host.items);
+    if (list.length && edit.writable()) fixPkNn(edit.doc, list);
+  }, [edit, workView, host.items, host.demo]);
   const recheck = () => {
     setServerItems(null);
     setNonce((n) => n + 1);
-    return check({ areaId: host.areaId, ver: host.ver, items: host.items });
+    return check({ areaId: host.areaId, ver: host.ver, items: host.items, judge, dbms: host.dbms ?? null });
   };
+  // 신청 직전 판정(TPG6F02-02 — 목업 1511: 패널과 제출 직전 판정이 같아야 한다): 지금 화면 값(영역 · 버전 · 순번 · 작업본)으로 다시 읽고,
+  // 따라오지 못했으면 잠깐 기다리며 다시(JUDGE_WAIT). 읽은 판정은 화면 캐시에도 넣어 패널이 같은 결과를 그린다.
+  const now = useRef({ host, judgeOn, judgeKey, check });
+  now.current = { host, judgeOn, judgeKey, check };
+  const judgeNow = useCallback(
+    async (alive: () => boolean = () => true): Promise<JudgeNow> => {
+      // 대상 고정 — 이 값으로 읽고, 이 값의 캐시 키에만 쓴다(순번 N의 결과를 N+1 키에 쓰지 않는다)
+      const h0 = now.current.host;
+      const target: JudgeTarget = { areaId: h0.areaId, ver: h0.ver, seq: h0.save.serverSeq };
+      const key0 = now.current.judgeKey;
+      const same = () => {
+        const h = now.current.host;
+        return h.areaId === target.areaId && h.ver === target.ver && h.save.serverSeq === target.seq;
+      };
+      if (!now.current.judgeOn) return { state: 'off', items: now.current.check({ areaId: h0.areaId, ver: h0.ver, items: h0.items, judge: null, dbms: h0.dbms ?? null }), target };
+      let l: JudgeList | null = null;
+      let state: JudgeState = 'failed';
+      for (let i = 0; i < Math.max(1, JUDGE_WAIT.tries); i++) {
+        if (i > 0) await new Promise((r) => setTimeout(r, JUDGE_WAIT.ms));
+        if (!alive()) return { state: 'stopped', items: null, target };
+        if (!same()) return { state: 'moved', items: null, target };
+        l = await fetchJudge(api, target.areaId, target.ver).catch(() => null);
+        if (!alive()) return { state: 'stopped', items: null, target };
+        if (!same()) return { state: 'moved', items: null, target };
+        state = judgeStateOf(l, target.seq);
+        if (l) qc.setQueryData(key0, l);
+        if (state !== 'pending') break;
+      }
+      const h = now.current.host;
+      const map = state === 'ready' && l && h.items ? overlayDoc(judgeMapOf(l.items), h.items) : null;
+      return { state, items: state === 'ready' ? now.current.check({ areaId: h.areaId, ver: h.ver, items: h.items, judge: map, dbms: h.dbms ?? null }) : null, target };
+    },
+    [api, qc],
+  );
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: versionsKey(host.areaId) });
   };
@@ -135,6 +223,9 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
     reviewDoc: dq.data ?? null,
     finalModel: sq.data ?? null,
     items,
+    judged: !!judge || !!serverItems,
+    judgeState,
+    judgeNow,
     block: items ? checkCounts(items).block : null,
     hold: holdReason(host.save),
     lock,

@@ -6,7 +6,7 @@
  * 쓰는 쪽: 602(확정 신청 — 기록 쓰기 · 다음 버전 · 참조자 후보 구현) · 603w(PN-38 포트) · 605(결재 상세 응답).
  */
 import type { Role, Step } from './index.js';
-import { snapHashLabel } from './model-snapshot.js';
+import { MODEL_CHECK_GROUPS, snapHashLabel, type ModelCheckGroup } from './model-snapshot.js';
 
 /* ---------- 비교 수(확정본 대비 — 목업 app.js docDiffCount) ---------- */
 
@@ -21,8 +21,14 @@ export type ModelDiffCount = Record<ModelDiffKey, number> & { total: number };
 /** 기록 꼴 판 — 꼴이 바뀌면 올리고 읽는 쪽이 판마다 푼다 */
 export const APPROVAL_SUBMIT_META_VER = 1;
 
-/** 신청 시점 모델 검증(R2-10 — approvals.html 463 ~ 467줄 d.check) — rulesVer = 그 신청 사본의 검수 기준 판(model.snapshots.check_ver) */
-export interface ApprovalModelCheckAt { block: number; warn: number; rulesVer: number }
+/** 묶음 하나의 수 — 막음 · 경고 */
+export interface ApprovalModelCheckCount { block: number; warn: number }
+/**
+ * 신청 시점 모델 검증(R2-10 — approvals.html 463 ~ 467줄 d.check) — rulesVer = 그 신청 사본의 검수 기준 판(model.snapshots.check_ver).
+ * 묶음별 수(T-P2-G6F18 · BH-model-535 — model.html 1524줄 check: modelCheck(copy) 결과를 grp마다 { block, warn }): 이름 = @neodb/domain MODEL_CHECK_GROUPS
+ * (rules modelCheck items의 grp). 선택 칸 — 넷 다 있거나(새 기록) 넷 다 없다(옛 기록). 있으면 묶음 합이 block · warn과 같다(모든 검사 항목은 네 묶음 중 하나).
+ */
+export interface ApprovalModelCheckAt extends Partial<Record<ModelCheckGroup, ApprovalModelCheckCount>> { block: number; warn: number; rulesVer: number }
 /** 표준 예외 한 행(approvals.html 523줄 표 — 위치 · 항목 · 사유) */
 export interface ApprovalExItem { at: string; item: string; why: string }
 /** 연결 용어 신청(model.html 505 ~ 515줄 — 신청 중 표시 a.s = req · a.reqDoc). item = `엔터티.속성`(엔터티 용어면 엔터티 이름), docId = 연결된 사전 신청(없으면 null) */
@@ -65,12 +71,32 @@ function diffOf(v: unknown): ModelDiffCount | null | undefined {
   return out;
 }
 
+/** check 칸 — 묶음 칸은 넷 다 없거나(옛 기록) 넷 다 맞는 모양 + 합계 일치. 틀리면 undefined */
+function checkOf(v: unknown): ApprovalModelCheckAt | undefined {
+  const c = obj(v);
+  if (!c || !nat(c.block) || !nat(c.warn) || !nat(c.rulesVer) || c.rulesVer < 1) return undefined;
+  const out: ApprovalModelCheckAt = { block: c.block, warn: c.warn, rulesVer: c.rulesVer };
+  const has = MODEL_CHECK_GROUPS.filter((g) => c[g] !== undefined);
+  if (has.length === 0) return out;
+  if (has.length !== MODEL_CHECK_GROUPS.length) return undefined;
+  let block = 0;
+  let warn = 0;
+  for (const g of MODEL_CHECK_GROUPS) {
+    const x = obj(c[g]);
+    if (!x || !nat(x.block) || !nat(x.warn)) return undefined;
+    out[g] = { block: x.block, warn: x.warn };
+    block += x.block;
+    warn += x.warn;
+  }
+  return block === c.block && warn === c.warn ? out : undefined;
+}
+
 /** 저장된 기록 형 검사 — 틀리면 null(표시용이라 없는 것과 같게 보인다: ‘신청 시점 기록 없음’) */
 export function parseApprovalModelSubmitMeta(v: unknown): ApprovalModelSubmitMeta | null {
   const o = obj(v);
   if (!o || o.v !== APPROVAL_SUBMIT_META_VER) return null;
-  const c = obj(o.check);
-  if (!c || !nat(c.block) || !nat(c.warn) || !nat(c.rulesVer) || c.rulesVer < 1) return null;
+  const check = checkOf(o.check);
+  if (!check) return null;
   if (typeof o.rate !== 'number' || !Number.isFinite(o.rate) || o.rate < 0 || o.rate > 100 || !nat(o.bad)) return null;
   if (!Array.isArray(o.exList) || !Array.isArray(o.linkedReqs)) return null;
   const exList: ApprovalExItem[] = [];
@@ -87,7 +113,7 @@ export function parseApprovalModelSubmitMeta(v: unknown): ApprovalModelSubmitMet
   }
   const diffCount = diffOf(o.diffCount);
   if (diffCount === undefined) return null;
-  return { v: APPROVAL_SUBMIT_META_VER, check: { block: c.block, warn: c.warn, rulesVer: c.rulesVer }, rate: o.rate, bad: o.bad, exList, linkedReqs, diffCount };
+  return { v: APPROVAL_SUBMIT_META_VER, check, rate: o.rate, bad: o.bad, exList, linkedReqs, diffCount };
 }
 
 /* ---------- ApprovalDetail 모델 칸 ---------- */

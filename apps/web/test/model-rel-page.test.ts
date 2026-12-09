@@ -22,8 +22,8 @@ const loc = () => screen.getByTestId('location').textContent;
 const toasts = () => [...document.querySelectorAll('#toasts .toast .tx')].map((t) => t.textContent);
 const lastToast = () => toasts().at(-1);
 const ERP = sys({ code: 'ERP', name: '통합ERP' });
-const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1 } });
-const R1 = area({ id: 'r1', name: '공통', systemCode: 'ERP', version: { ver: 2, state: 'confirmed', baseVer: 1, rev: 1 } });
+const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1, work: null } });
+const R1 = area({ id: 'r1', name: '공통', systemCode: 'ERP', version: { ver: 2, state: 'confirmed', baseVer: 1, rev: 1, work: null } });
 
 async function open(path: string, who = 'tmod', seed: Snapshot = sampleSnapshot()) {
   const mp = useMemoryPort({ seed });
@@ -267,7 +267,8 @@ describe('키보드 관계 · 권한', () => {
     expect($('#rel-ro')!.textContent).toBe('조회 전용 — 이 영역을 고칠 권한이 없습니다.');
     expect(($('#rel-name') as HTMLInputElement).disabled).toBe(true);
     expect(($('#rel-del') as HTMLButtonElement).disabled).toBe(true);
-    expect($('#rel-pairs select')).toBeNull();
+    // 조회 전용도 FK 짝 목록은 그리되 비활성(목업 3013줄 — BH-model-301, T-P2-G6F01)
+    expect(($('#rel-pairs select') as HTMLSelectElement).disabled).toBe(true);
   });
   it('[BH-model-095][R-17] 담당 밖(tmodin) — 관계 버튼 흐리게 + 이유', async () => {
     await open('/model?area=r1', 'tmodin');

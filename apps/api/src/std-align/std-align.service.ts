@@ -14,7 +14,7 @@ import {
 } from '@neodb/domain';
 import type { BatchReviewItem } from '@neodb/model-doc';
 import {
-  alignChanges, alignItemNow, alignStale, alignStaleFields, canUser, dbmsKey, judgeCounts, lookupDenyCode, stdJudge,
+  alignChanges, alignItemNow, alignStale, alignStaleFields, canUser, dbmsKey, lookupDenyCode, stdJudge,
   type ModelCheckModel, type PermId,
 } from '@neodb/rules';
 import type { CheckPolicy, Dbms } from '@neodb/domain';
@@ -32,7 +32,7 @@ import {
   alignTerms, basisNow, checkWaitDocs, ctxOf, domainIdsByName, judgeInput, loadAlignDict, loadWorkModel, openDocKey, openTermDocs, systemDbms, versionRow, type VersionRow,
 } from './context.js';
 import {
-  ALIGN_AUDIT_ACT, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, alignInputPicks, alignFingerprint, alignRequestKey, applyChanges, estimateDomain, basisChangedError, bulkRequest, headOf, listRowOf, mergeReview, modelChangesOf,
+  ALIGN_AUDIT_ACT, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, alignInputPicks, alignFingerprint, alignRequestKey, applyChanges, estimateDomain, basisChangedError, bulkRequest, headOf, judgeCountsNow, listRowOf, mergeReview, modelChangesOf,
   proposalOf, summaryOf, wakePayload, type HeadRow, type ProjRow,
 } from './std-align-calc.js';
 import { areaIdOf, encodeCursor, parseApply, parseJudgeNames, parseListQuery, parsePreview, parseRebuild, parseVer } from './std-align-input.js';
@@ -212,7 +212,8 @@ export class StdAlignService {
       const checked = await checkWaitDocs(tx, model, picks);
       const changes = alignChanges(rows, model, await loadAlignDict(tx, model, checked, area.systemCode, dbms), alignInputPicks(checked));
       const after = applyChanges(model, changes);
-      const left = judgeCounts(this.judge(after, await judgeInput(tx, after), dbms)).left;
+      const ja = await judgeInput(tx, after);
+      const left = judgeCountsNow(this.judge(after, ja, dbms), after, ja.dict.entries).left;
       const review: StdAlignReviewItem[] = changes.filter((c) => c.skip === 'gone').map((c) => ({ itemId: c.itemId, kind: c.kind, why: 'gone' as const }));
       return { basis, changes, summary: summaryOf(changes, picks, left), review };
     }, RR);
@@ -242,9 +243,10 @@ export class StdAlignService {
       if (changed.length) throw basisChangedError(changed, now);
       const { review, keep: kept } = reviewPicks(model, picks);
       const keep = await checkWaitDocs(tx, model, kept);
-      const rows = this.judge(model, await judgeInput(tx, model), dbms);
+      const ji = await judgeInput(tx, model);
+      const rows = this.judge(model, ji, dbms);
       const mc = modelChangesOf(alignChanges(rows, model, await loadAlignDict(tx, model, keep, area.systemCode, dbms), alignInputPicks(keep)));
-      if (!mc.length) return { kind: 'done', result: { changeBatchId: null, seqFrom: null, seqTo: null, checkpointId: null, applied: 0, review, counts: judgeCounts(rows) } };
+      if (!mc.length) return { kind: 'done', result: { changeBatchId: null, seqFrom: null, seqTo: null, checkpointId: null, applied: 0, review, counts: judgeCountsNow(rows, model, ji.dict.entries) } };
       const wasBy = new Map(keep.map((p) => [`${p.kind}:${p.itemId}`, p.was]));
       const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => wasBy.get(`${c.kind}:${c.itemId}`) ?? {}, fp, review });
       return { kind: 'send', review, n: mc.length, req };
@@ -351,7 +353,8 @@ export class StdAlignService {
   private async countsNow(area: AreaRow, ver: number, dbms: Dbms): Promise<StdJudgeCounts> {
     return this.db.transaction(async (tx) => {
       const { model } = await loadWorkModel(tx, area.id, ver);
-      return judgeCounts(this.judge(model, await judgeInput(tx, model), dbms));
+      const j = await judgeInput(tx, model);
+      return judgeCountsNow(this.judge(model, j, dbms), model, j.dict.entries);
     }, RR);
   }
 

@@ -4,7 +4,7 @@
  * 지움은 del 표시(map.delete 금지), FK 짝 빼기는 남은 짝으로 새 맵을 넣는다. 목업 relSetKind/relSetCard/relSetOpt/relSetDel/relMap 3037 ~ 3104 · relDelete/doRelDel 3105 ~ 3141 · mnPlan 2148.
  */
 import * as Y from 'yjs';
-import { addEntity, applyFkPlan, attrExpect, attrsOf, lastOrd, newId, relationsMap, transactAtomic, type ApplyResult, type LiveItems, type RelationInput, type RelationSnap, type YMap } from '@neodb/model-doc';
+import { addEntity, applyFkPlan, attrExpect, attrsOf, lastOrd, newId, relationsMap, setRelationMarks, transactAtomic, type ApplyResult, type LiveItems, type RelationInput, type RelationSnap, type YMap } from '@neodb/model-doc';
 import { LOCAL } from '../collabPort';
 import * as ed from '../edits';
 import { PlanFail } from '../keys';
@@ -56,6 +56,45 @@ function atomic(doc: Y.Doc, fn: (w: Y.Doc) => void): ApplyResult {
     throw er;
   }
   return { ok: true, relations: [], used: [], made: [] };
+}
+
+/* ---------- 배타 관계(목업 2137 ~ 2154줄 — model-doc RelationSnap.xg) ---------- */
+export const XOR_HINT = '같은 부모에서 나간 관계선 2개를 차례로 클릭하세요 · Esc 취소';
+export const XOR_NEXT = '두 번째 관계선을 클릭하세요 · 같은 부모에서 나간 관계여야 합니다';
+export const XOR_BAD = '같은 부모에서 나간 관계선 2개를 고르세요';
+export const XOR_OFF = '배타 관계를 해제했습니다';
+/** 묶을 수 있나 — 서로 다른 두 관계 · 같은 부모 · 둘 다 재귀 아님(목업 2142줄) */
+export function canXor(a: RelationSnap | undefined, b: RelationSnap | undefined): boolean {
+  return !!a && !!b && a.id !== b.id && a.from === b.from && a.from !== a.to && b.from !== b.to;
+}
+/** 두 관계를 한 배타 묶음으로(같은 xg — 갱신 한 번 = 되돌리기 한 건). 묶음 id를 돌려준다 */
+export function groupXor(doc: Y.Doc, a: string, b: string): string {
+  const g = `x${newId()}`;
+  transactAtomic(
+    doc,
+    (w) => {
+      // 이미 묶여 있던 관계를 다른 짝과 다시 묶으면 옛 묶음에서 그 관계가 빠진다 — 옛 묶음에 남는 관계가 하나뿐이면 그 xg도 뺀다(홀로 남지 않게 — TPG6F01-01).
+      // 둘 이상 남으면 그 묶음은 그대로다(같은 xg가 둘이면 호를 그린다 — 목업 725 ~ 731줄, TPG6F01-R1-02)
+      const rm = relationsMap(w);
+      const old = new Set([a, b].map((id) => rm.get(id)?.get('xg')).filter((x): x is string => typeof x === 'string' && !!x));
+      const rest = new Map<string, string[]>();
+      rm.forEach((r, id) => {
+        const xg = r.get('xg');
+        if (id !== a && id !== b && !r.get('del') && typeof xg === 'string' && old.has(xg)) rest.set(xg, [...(rest.get(xg) ?? []), id]);
+      });
+      const left = [...rest.values()].filter((ids) => ids.length === 1).flat();
+      if (left.length) setRelationMarks(w, left, { xg: null });
+      setRelationMarks(w, [a, b], { xg: g });
+    },
+    LOCAL,
+  );
+  return g;
+}
+/** [배타 해제] — 같은 묶음의 관계 모두에서 xg를 뺀다(목업 2154줄). 푼 관계 수 */
+export function ungroupXor(doc: Y.Doc, items: LiveItems, xg: string): number {
+  const ids = items.relations.filter((r) => r.xg === xg).map((r) => r.id);
+  if (ids.length) transactAtomic(doc, (w) => setRelationMarks(w, ids, { xg: null }), LOCAL);
+  return ids.length;
 }
 
 /** 관계 칸 쓰기(이름 · ON DELETE 등) — 바뀐 칸이 없으면 false */

@@ -1,11 +1,11 @@
 /**
  * 도구 막대(406c) — 관계 버튼 + 종류 메뉴(#relmenu — 목업 77 ~ 86줄) · 논리/물리/통합(#lp 90줄) · [시스템 전체](93줄).
- * 관계 도구는 편집 도구(역할 없음 = 숨김 · 지금 못 함 = 흐리게 + 이유 — 406 EditButton). 배타 관계 묶기는 계약에 칸이 없어 메뉴에 두지 않는다(조정자 결정 ③).
+ * 관계 도구는 편집 도구(역할 없음 = 숨김 · 지금 못 함 = 흐리게 + 이유 — 406 EditButton). 배타 관계 묶기(model-doc xg — T-P2-G6F01)는 메뉴 맨 아래.
  */
 import { useEffect, useRef, type KeyboardEvent } from 'react';
 import { EditButton } from '../ext/builtin';
 import type { ModelCtx } from '../registry';
-import { enterMode } from '../relations/flows';
+import { enterMode, startXor } from '../relations/flows';
 import { REL_LABEL, type RelType } from '../relations/relOps';
 import { setRel, useRel } from '../relations/relStore';
 import { usePhysCtx } from '../phys/usePhys';
@@ -24,7 +24,7 @@ export const CHILD_HINT = '자식 엔터티를 클릭하세요 · 같은 엔터�
 export function startRelTool(ctx: ModelCtx) {
   if (!ctx.actions.guard()) return;
   ctx.actions.setTool('rel');
-  setRel({ menu: true, parent: null });
+  setRel({ menu: true, parent: null, xor: null });
   ctx.actions.setHint(PARENT_HINT);
 }
 
@@ -47,7 +47,8 @@ export function RelToolButton({ ctx }: { ctx: ModelCtx }) {
   const on = ctx.tool === 'rel';
   const back = () => wrap.current?.querySelector<HTMLElement>('#relbtn')?.focus();
   const pick = (k: RelType) => {
-    setRel({ relType: k, menu: false });
+    setRel({ relType: k, menu: false, xor: null });
+    if (st.xor) ctx.actions.setHint(PARENT_HINT);
     back();
   };
   const onMenuKey = (ev: KeyboardEvent<HTMLDivElement>) => {
@@ -58,7 +59,10 @@ export function RelToolButton({ ctx }: { ctx: ModelCtx }) {
     else if (ev.key === 'ArrowUp') go(i - 1);
     else if (ev.key === 'Home') go(0);
     else if (ev.key === 'End') go(items.length - 1);
-    else if ((ev.key === 'Enter' || ev.key === ' ') && i >= 0) pick(items[i]!.dataset.rt as RelType);
+    else if ((ev.key === 'Enter' || ev.key === ' ') && i >= 0) {
+      if (items[i]!.dataset.rt === 'xor') startXor(ctx);
+      else pick(items[i]!.dataset.rt as RelType);
+    }
     else if (ev.key === 'Escape') {
       setRel({ menu: false });
       back();
@@ -98,6 +102,10 @@ export function RelToolButton({ ctx }: { ctx: ModelCtx }) {
               {REL_LABEL[k]} <span className="faint">{t}</span>
             </div>
           ))}
+          {/* 배타 관계 묶기(목업 85줄 · 2132줄 — model-doc RelationSnap.xg, BH-model-092) */}
+          <div role="menuitem" tabIndex={-1} className={`mi${st.xor ? ' on' : ''}`} data-rt="xor" onClick={() => startXor(ctx)}>
+            배타 관계 묶기 <span className="faint">관계선 2개</span>
+          </div>
         </div>
       )}
     </span>

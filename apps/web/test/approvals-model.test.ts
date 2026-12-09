@@ -88,6 +88,9 @@ describe('항목 · 검사 결과 탭', () => {
     await waitFor(() => expect(panel()).toContain('승인은 제출 사본('));
     expect(panel()).toContain('으로 판정합니다.');
     expect($('#pn-doc [data-hash]')!.textContent).toBe(hash('7'));
+    // 내용 해시는 숨김(목업 520 hidden) · 비교 줄 이름은 ‘v<ver-1> 대비 변경’(목업 518)
+    expect($('#pn-doc [data-hash]')!.closest('[hidden]')).not.toBeNull();
+    expect($('#pn-doc .mline')!.textContent).toContain('v3 대비 변경');
     expect(screen.getByText('제출 사본 보기').getAttribute('href')).toBe(`/model?area=${AREA}&snap=AP-2026-0031`);
     expect(panel()).toContain('결재 중에는 이 업무 영역의 편집 · 가져오기 취소 · 작업본 되돌리기가 막힙니다. 회수 · 반려되면 다시 할 수 있습니다.');
     expect(panel()).toContain('표준 예외 목록');
@@ -101,7 +104,7 @@ describe('항목 · 검사 결과 탭', () => {
     fireEvent.click(tab('check')!);
     expect(panel()).toContain('검수 기준: 신청 시점 v3');
     const cells = [...document.querySelectorAll('#pn-doc [data-pane-model="check"] tbody td')].map((t) => t.textContent);
-    expect(cells.slice(0, 2)).toEqual(['모델 검증 차단', '0건']);
+    expect(cells.slice(0, 2)).toEqual(['모델 검증 막음', '0건']);
     expect(panel()).toContain('검증 규칙 준비 중 — 승인 때 서버가 제출 사본을 다시 검사합니다');
   });
 });
@@ -261,8 +264,8 @@ describe('MO-26 비교 창 · 바닥 · 결과 문구', () => {
   });
   it('[BH-approvals-119][BH-approvals-129] 모델 최종 승인 · 회수 알림 문구', () => {
     const before = modelDoc({ id: 'AP-2026-0031', step: 'final' });
-    expect(resultText('approve', before, { ...before, step: 'done', ver: 4 } as never, 0)).toEqual({ text: 'AP-2026-0031 최종 승인. 확정본(v4)이 만들어졌습니다. 모델 화면에서 다음 작업 버전을 시작할 수 있습니다', type: 'success' });
-    expect(resultText('approve', before, { ...before, step: 'done' }, 0).text).toBe('AP-2026-0031 최종 승인. 확정본이 만들어졌습니다. 모델 화면에서 다음 작업 버전을 시작할 수 있습니다');
+    expect(resultText('approve', before, { ...before, step: 'done', ver: 4 } as never, 0)).toEqual({ text: '최종 승인. 확정본(v4)이 만들어졌습니다. 모델 화면에서 다음 작업 버전을 시작할 수 있습니다', type: 'success' });
+    expect(resultText('approve', before, { ...before, step: 'done' }, 0).text).toBe('최종 승인. 확정본이 만들어졌습니다. 모델 화면에서 다음 작업 버전을 시작할 수 있습니다');
     expect(resultText('withdraw', before, { ...before, step: 'withdrawn' }, 0)).toEqual({ text: '회수했습니다. 업무 영역 잠금이 풀려 다시 편집할 수 있습니다', type: 'info' });
   });
   it('[BH-approvals-113][BH-approvals-114] 모델 승인 실패 — 서버 문구 그대로', async () => {

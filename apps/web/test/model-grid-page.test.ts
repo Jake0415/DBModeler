@@ -34,8 +34,8 @@ const toasts = () => [...document.querySelectorAll('#toasts .toast .tx')].map((t
 const toastBtn = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('#toasts .toast button')].find((b) => b.textContent === label)!;
 const ERP = sys({ code: 'ERP', name: '통합ERP' });
 const RQ = sys({ code: 'RQMS', name: '요구사항관리' });
-const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1 } });
-const R1 = area({ id: 'r1', systemCode: 'RQMS', name: '요구사항', version: { ver: 1, state: 'edit', baseVer: null, rev: 1 } });
+const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1, work: null } });
+const R1 = area({ id: 'r1', systemCode: 'RQMS', name: '요구사항', version: { ver: 1, state: 'edit', baseVer: null, rev: 1, work: null } });
 const T = (id: string, name: string, abbr: string, dom: string | null, src: 'org' | 'common' = 'org'): DictSearchItem => ({ id, name, abbr, description: '', domainName: dom, kind: 'term', src, status: 'active', ver: 1 });
 const TERMS = [T('t1', '고객등급', 'CUST_GRD', '코드C2'), T('t2', '고객등급명', 'CUST_GRD_NM', '명V100', 'common'), T('t5', '제출일자', 'SBMT_DT', null)];
 const DOMS: DictSearchItem[] = [{ id: 'd-code2', name: '코드C2', abbr: '', description: '', domainName: null, kind: 'domain', src: 'org', status: 'active', ver: 1 }];
@@ -399,9 +399,9 @@ describe('다이어그램 보기(DG-R01)', () => {
     expect(($('#viewsel') as HTMLSelectElement).value).toBe('all');
     expect(nodeIds().sort()).toEqual(['e-cust', 'e-ord', 'e-prod']);
   });
-  it('[BH-model-116] 빈 보기 안내(참조 문장 없음 — 601 대기)', async () => {
+  it('[BH-model-116] 빈 보기 안내(목업 3150줄 — 참조 문장 포함, T-P2-G6F01)', async () => {
     await open('/model?area=a1&view=v2');
-    expect($('#vempty')!.textContent).toBe('‘빈 보기’ 보기가 비어 있습니다왼쪽 트리에서 엔터티를 이 캔버스로 끌어 놓으면 배치됩니다.');
+    expect($('#vempty')!.textContent).toBe('‘빈 보기’ 보기가 비어 있습니다왼쪽 트리에서 엔터티를 이 캔버스로 끌어 놓으면 배치됩니다.다른 업무 영역의 엔터티를 끌어 놓으면 참조로 가져옵니다');
   });
   it('[BH-model-117][BH-model-412] ‘＋ 새 보기…’ — 빈 이름 · 겹침 오류(aria-invalid) · 만들기 = 선택 엔터티로 보기 · 열기 · 실행 취소', async () => {
     const { control } = await openC('/model?area=a1');

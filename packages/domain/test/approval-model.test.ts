@@ -69,3 +69,26 @@ describe('ApprovalDetail 모델 칸(approvalModelFields)', () => {
     expect(approvalModelFields({ type: 'dict', modelVer: null, snapshotId: null, snapshotHash: null, snapshotLegacy: false, submitMeta: null }, {})).toEqual({});
   });
 });
+
+describe('[T-P2-G6F18] 신청 시점 검증 묶음별 수(model.html 1524 — struct · std · name · sync 각각 { block, warn })', () => {
+  const grp = { struct: { block: 1, warn: 0 }, std: { block: 0, warn: 1 }, name: { block: 0, warn: 1 }, sync: { block: 0, warn: 0 } };
+  const withGrp = { ...meta, check: { block: 1, warn: 2, rulesVer: 3, ...grp } };
+  it('[BH-model-535] 묶음 칸은 버리지 않고 남긴다 · 옛 기록(칸 없음)은 그대로', () => {
+    expect(parseApprovalModelSubmitMeta(JSON.parse(JSON.stringify(withGrp)))).toEqual(withGrp);
+    expect(parseApprovalModelSubmitMeta(meta)!.check).toEqual({ block: 0, warn: 2, rulesVer: 3 });
+    const f = approvalModelFields({ type: 'model', modelVer: 2, snapshotId: 's1', snapshotHash: HEX, snapshotLegacy: false, submitMeta: withGrp }, {});
+    expect('check' in f && f.check).toEqual(withGrp.check);
+  });
+  it('[BH-model-535] 틀린 묶음 칸이면 기록 전체를 null — 일부만 · 모양 · 음수 · 합계가 전체 수와 다름', () => {
+    const { sync: _s, ...three } = grp;
+    const bads: unknown[] = [
+      { ...meta, check: { block: 1, warn: 2, rulesVer: 3, ...three } },
+      { ...meta, check: { block: 1, warn: 2, rulesVer: 3, ...grp, std: { block: 0 } } },
+      { ...meta, check: { block: 1, warn: 2, rulesVer: 3, ...grp, std: { block: -1, warn: 2 } } },
+      { ...meta, check: { block: 1, warn: 2, rulesVer: 3, ...grp, std: 'x' } },
+      { ...meta, check: { block: 2, warn: 2, rulesVer: 3, ...grp } },
+      { ...meta, check: { block: 1, warn: 3, rulesVer: 3, ...grp } },
+    ];
+    for (const b of bads) expect(parseApprovalModelSubmitMeta(b), JSON.stringify(b).slice(0, 120)).toBeNull();
+  });
+});

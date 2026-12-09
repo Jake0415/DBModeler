@@ -1,0 +1,8 @@
+치명 0 · 높음 0 · 중간 1 · 낮음 1
+
+`outcome: succeeded` · 참고 2건. `fabc60f...b302e6c`의 두 파일을 정적 검토했습니다. `git diff --check`는 종료 코드 0이었고, 시험은 실행하지 않았습니다.
+
+- **TPG6F05-R2-02 · 고쳐짐.** 첫 처리 요청 전에 창과 선택 문서 ID, 캐시의 단계·rev를 확인하며 캐시가 비어 있어도 중단합니다. `/auth/me`가 `200`과 `pwChangeRequired: true`를 반환하면 처리 요청 없이 로그인으로 이동합니다. 잠금을 잡은 뒤의 모든 조기 반환은 `finally`에서 잠금을 풉니다. [요청 전 확인](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f05/apps/web/src/pages/approvals/ApprovalsPage.tsx:315) · [잠금 해제](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f05/apps/web/src/pages/approvals/ApprovalsPage.tsx:377)
+- **TPG6F05-R2-03 · 고쳐짐.** rev가 낮은 응답은 캐시를 덮지 못하고, 표시 저장 여부도 캐시에 있는 최신 상세로 판정합니다. 저장 시 현재 표시와 병합하므로 앞서 저장한 표시가 유지됩니다. [상세 비교](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f05/apps/web/src/pages/approvals/ApprovalsPage.tsx:753) · [표시 병합](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f05/apps/web/src/pages/approvals/DocPanel.tsx:686)
+- **TPG6F05-R2-REF-01 · 중간 참고.** `actions.rejectItems`는 현재 권한과 정책으로 계산되므로 rev가 같아도 달라질 수 있습니다. 같은 rev에서는 늦게 도착한 응답이 캐시와 표시 판정을 덮을 수 있습니다. 같은 rev의 확인 조회에는 요청 순번을 적용할 수 있습니다. [서버 권한 판정](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f05/apps/api/src/approvals/approvals.service.ts:175)
+- **TPG6F05-R2-REF-02 · 낮음 참고.** 같은 문서의 rev가 바뀌면 창이 안내 없이 닫혀 사용자가 처리 여부를 알기 어렵습니다. 문서가 변경되어 처리하지 않았다는 안내를 표시할 수 있습니다. [창 닫기](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f05/apps/web/src/pages/approvals/ApprovalsPage.tsx:320)

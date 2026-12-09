@@ -27,12 +27,13 @@ import { josa } from '../system/areaRules';
 import { Canvas, type CanvasHandle } from './canvas/Canvas';
 import { CANCELLED, layoutEngine, runLayout, type LayoutEngine } from './canvas/layout';
 import { NodeActionsContext, type NodeActions } from './canvas/nodeCtx';
-import { PENDING, positionsOf, snap, toFlow, type Layout } from './canvas/toFlow';
+import { PENDING, positionsOf, snap, spreadPos, spreadScope, tellSpreadMove, toFlow, unspreadPos, useSpread, type Layout } from './canvas/toFlow';
 import { readCvDensity, type LodSel } from './canvas/lod';
 import { LOCAL, collabPort, memoryPort, sessionName, type ModelSession, type Participant } from './collabPort';
 import { DeleteEntityDialog } from './DeleteEntityDialog';
 import { createAttrQueue, type AttrJob } from './attrQueue';
 import { activeTerm, domainOfTerm, searchDict, type DomainType } from './dictPort';
+import { PhysPreviewOn } from './dict/physPreview';
 import { createDocView, type DocView } from './docView';
 import * as ed from './edits';
 import { registerModelExtensions } from './ext';
@@ -46,6 +47,7 @@ import { CheckPanel } from '../model-confirm/CheckPanel';
 import { ConfirmPanel } from '../model-confirm/ConfirmPanel';
 import { SNAP_RO, confirmHostOf, snapOf } from '../model-confirm/host';
 import { useConfirmCtl } from '../model-confirm/useConfirmCtl';
+import { ReviewStat } from '../model-confirm/ReviewStat';
 import { sourceKey, useDocSource } from '../model-confirm/docSource';
 import { markHidden } from '../model-confirm/hiddenGate';
 import { useModelG, useViewState } from './views/useModelG';
@@ -642,8 +644,18 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   }, [perf]);
 
   /* ----- 노드 동작(값이 바뀌지 않는 문맥) ----- */
-  const live$ = useRef({ items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId });
-  live$.current = { items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId };
+  /** 통합 배율의 범위 = 영역 + 보기(T-P2-G6F01 수정 3 — 다른 영역 · 보기의 배율을 쓰지 않는다) */
+  const scope = spreadScope(area.id, viewId);
+  /**
+   * 그려진 배율 — 이 값 하나로 노드 자리를 계산하고(toFlow), 화면 자리를 논리 좌표로 되돌린다(끌기 · 놓기 · 만들기 저장).
+   * 저장소 값(getSpread)을 다시 읽지 않는다: 저장소가 먼저 바뀌고 아직 다시 그려지지 않은 동안에는 화면에 보이는 자리가 기준이다(TPG6F01-R3-01).
+   */
+  const spread = useSpread(scope);
+  const live$ = useRef({ items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId, layout, spread, scope });
+  live$.current = { items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId, layout, spread, scope };
+  // 끌기 범위(영역 + 보기 + 배치)가 바뀐 횟수 — 바꿨다 돌아와도 번호는 다르다(F-714 · D-075 R5-01)
+  const scopeTurn$ = useRef({ key: '', n: 0 });
+  if (scopeTurn$.current.key !== `${scope}|${layout}`) scopeTurn$.current = { key: `${scope}|${layout}`, n: scopeTurn$.current.n + 1 };
   // 속성 쓰기 대기열 — 엔터티마다 한 줄: 같은 엔터티 안에서만 확정 순서를 지키고 다른 엔터티는 기다리지 않는다(TP2406R1-02 · R2-01)
   const attrQ = useMemo(createAttrQueue, []);
   /** 화면을 떠나며 — 조회 결과 없이 실제로 쓴 용어 속성 수 · 그 사이 다른 편집이 있어 건너뛴 속성 수(TP2406R3-02) · 도메인 조회가 실패해 바꾸지 않은 용어(TP2406c-R3-01) */
@@ -671,11 +683,21 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const nodeActions = useMemo<NodeActions>(() => {
     const L = () => live$.current;
     const entityOf = (id: string) => L().items.entities.find((e) => e.id === id);
+    /**
+     * 끌기의 범위 = 영역 + 보기 + 배치. 끌기를 시작한 범위와 놓는 순간의 범위가 다르면(끄는 도중 Alt+2 · 보기 고르기 등) 그 끌기는 저장하지 않는다 —
+     * 끄는 자리는 시작한 범위의 좌표인데 놓는 순간의 그려진 배율은 새 범위의 값이라, 저장하면 원래 범위의 자리가 틀린다(TPG6F01-R4-01 · 조정자 결정).
+     * 엔터티 · 메모 끌기가 이 한 곳을 쓴다.
+     */
+    // 범위가 한 번이라도 바뀌면 취소다 — 바꿨다 돌아와도(포인터를 움직이지 않았어도) 저장하지 않는다: 범위 값이 아니라 바뀐 횟수를 견준다(F-714 · D-075 R5-01)
+    const dragScope = () => scopeTurn$.current.n;
     const dragFrom = (key: string, start: { x: number; y: number }, ev: React.PointerEvent, done: (p: { x: number; y: number }) => void) => {
       const z = canvas.current?.zoom() ?? 1;
+      const from = dragScope();
       const sx = ev.clientX, sy = ev.clientY;
       let moved: { x: number; y: number } | null = null;
       const move = (e: PointerEvent) => {
+        // 범위가 바뀌었으면 더 따라가지 않는다 — 끄는 덧그림을 치워 원래 자리로
+        if (from !== dragScope()) return void ((moved = null), setDrag(new Map()));
         moved = { x: snap(start.x + (e.clientX - sx) / z), y: snap(start.y + (e.clientY - sy) / z) };
         setDrag(new Map([[key, moved]]));
       };
@@ -683,6 +705,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
         setDrag(new Map());
+        if (from !== dragScope()) return; // 취소 — 저장하지 않고 자리는 원래대로
         if (moved && (moved.x !== start.x || moved.y !== start.y) && L().guard()) done(moved);
       };
       window.addEventListener('pointermove', move);
@@ -709,15 +732,25 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         // 조회 전용은 엔터티 대신 화면이 움직인다(BH-model-139)
         if (!L().canEdit || L().tool !== 'select') return panFrom(ev);
         const vid = L().viewId;
-        const start = positionsOf(L().items, vid).get(id);
-        if (!start) return;
-        dragFrom(id, start, ev, (p) => ed.setPositions(doc, vid, new Map([[id, p]])));
+        const lay = L().layout;
+        const at = positionsOf(L().items, vid).get(id);
+        if (!at) return;
+        // 통합 = 논리 배치를 펼쳐 보인다 — 끄는 자리는 펼친 좌표, 저장은 논리 자리(목업 setPos 303 ~ 304줄 — BH-model-102 · 141)
+        // 배율은 지금 화면에 그려진 값(놓는 순간에도 다시 읽는다 — 끄는 사이 다시 재어 다시 그려졌으면 그 값)
+        dragFrom(id, spreadPos(at, lay, L().spread), ev, (p) => {
+          ed.setPositions(doc, vid, new Map([[id, unspreadPos(p, lay, L().spread)]]));
+          if (lay === 'A') tellSpreadMove(me.id, (t) => toast(t, 'info'));
+        });
       },
       memoDown: (id, ev) => {
         if (ev.button !== 0 || (ev.target as Element).closest('button')) return;
         const m = L().items.memos.find((x) => x.id === id);
         if (!m || !L().canEdit) return panFrom(ev);
-        dragFrom(`memo:${id}`, { x: m.x, y: m.y }, ev, (p) => ed.moveMemo(doc, id, p.x, p.y));
+        const lay = L().layout;
+        dragFrom(`memo:${id}`, spreadPos({ x: m.x, y: m.y }, lay, L().spread), ev, (p) => {
+          const q = unspreadPos(p, lay, L().spread);
+          ed.moveMemo(doc, id, q.x, q.y);
+        });
       },
       focusEntity: (id) => {
         if (id !== PENDING) L().select(id);
@@ -729,7 +762,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
       renameStart: (id) => {
         const e = entityOf(id);
         if (!e || !L().guard()) return;
-        if (e.ref) return toast(`‘${e.name}’${jr(e.name, '은/는')} 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다`, 'info');
+        // 목업 refGuard 529줄 문구 그대로(‘은(는)’ — BH-model-157)
+        if (e.ref) return toast(`‘${e.name}’은(는) 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다`, 'info');
         setRename(id);
       },
       renameCommit: (id, value, term) => {
@@ -859,7 +893,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
 
   /** 새 엔터티 이름 확정 — 사전 엔터티 용어면 물리명 채움(151) · 없으면 153, 이어 식별자 입력 행 */
   const createPending = async (value: string, picked: DictSearchItem | null) => {
-    const p = live$.current.pending;
+    // 통합에서 놓은 자리는 펼친 좌표 — 논리 자리로 저장(목업 setPos)
+    const p0 = live$.current.pending;
+    const p = p0 && unspreadPos(p0, live$.current.layout, live$.current.spread);
     const name = value.trim();
     setPending(null);
     setHint('');
@@ -877,7 +913,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   };
 
   /* ----- Flow 노드 ----- */
-  const flow = useMemo(() => toFlow(shown, { viewId, layout, selected, editing, rename, attrEdit, pending, fresh }), [shown, viewId, layout, selected, editing, rename, attrEdit, pending, fresh]);
+  // 통합 배율(캔버스가 이 영역 · 보기에서 잰 값 — 목업 600 ~ 608줄)이 바뀌면 자리를 다시 계산한다(T-P2-G6F01 수정 2 · 3). spread = 위에서 읽은 그려진 배율
+  const flow = useMemo(() => toFlow(shown, { viewId, layout, selected, editing, rename, attrEdit, pending, fresh, spread }), [shown, viewId, layout, selected, editing, rename, attrEdit, pending, fresh, spread]);
   const nodes = useMemo(() => (drag.size ? flow.nodes.map((n) => (drag.has(n.id) ? { ...n, position: drag.get(n.id)! } : n)) : flow.nodes), [flow, drag]);
 
   /* ----- 키보드(캔버스 안에서만 — BH-model-229) ----- */
@@ -989,7 +1026,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   // 406g — 다이어그램 보기 · 표 보기 · 사전 탭 · 트리 연동 · 끌어 놓기(views/useModelG)
   const G = useModelG({
     // 물리 배치(phys)는 모든 엔터티를 그리므로 보기 기능(트리 표시 · 빈 보기 · 배치/빼기)에는 전체 보기로 보인다
-    me, today, area, api, doc, items, layout, access, selected, viewId: physView ? ed.ALL_VIEW : chosenView, setViewId, canvas, guard, edited, select,
+    me, today, area, api, doc, items, layout, spread, access, selected, viewId: physView ? ed.ALL_VIEW : chosenView, setViewId, canvas, guard, edited, select,
     toast: (t, type, acts) => toast(t, type, acts),
     selectAttr: setSelAttr,
     openPanel: () => setPanel((p) => ({ ...p, open: true })),
@@ -1053,8 +1090,22 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   // 603 확정 신청 부품(T-P2-603w — 꽂는 자리 계약 model-confirm/types.ts)
   // TP705f-02: 진행 띠에 주 버튼이 보이는 중(ModelFlowBand가 알림) — 머리 [확정 신청]은 보조로(BH-model-498)
   const [bandPrimary, setBandPrimary] = useState(false);
-  const onConfirmPanel = useCallback((n: string | null) => n && setPanel((p) => ({ ...p, open: true })), []);
-  const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, search: loc.search, demo: perf, onFocus: (eid, aid) => (select(eid), aid && setSelAttr(aid)), onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary }));
+  // G6F02(BH-model-349 · 364): 603 패널을 닫으면 — 1920 미만 · 선택 없음이면 우측 패널을 모두 접고, 아니면 엔터티 패널
+  const onConfirmPanel = useCallback(
+    (n: string | null) => setPanel((p) => (n ? { ...p, open: true } : narrow && !selected ? { ...p, open: false, pinned: false } : { ...p, open: true })),
+    [narrow, selected],
+  );
+  // G6F02: 검증 패널 쓰기 손잡이(예외 · 정의 · PK 필수) · 항목 → 보기에 없으면 전체 보기로 · 가운데로(343) · [관계 열기](465)
+  const confirmEdit = hasRole && snapRO === null ? { doc, guard, writable: () => !writeBlock() && !holdNow(), edited } : null;
+  const confirmFocus = (eid: string, aid?: string) => {
+    if (!shown.entities.some((e) => e.id === eid)) setViewId(ed.ALL_VIEW);
+    select(eid);
+    if (aid) setSelAttr(aid);
+    setTimeout(() => canvas.current?.center(eid), 0);
+  };
+  // TPG6F02-09: 작업 패널(지운 항목 · 체크포인트)이 열려 있었으면 닫는다 — 그 자리에 관계 패널이 보이게(목업 1474줄 showRP)
+  const confirmRel = (rid: string) => (setWork(null), setSelected(rid), setSelAttr(null), setPanel((p) => ({ ...p, open: true })));
+  const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, doc, search: loc.search, demo: perf, onFocus: confirmFocus, onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary, edit: confirmEdit, onOpenRelation: confirmRel }));
   // BH-model-474: 다른 화면에서 model?area&check=1로 오면 모델 검증 패널을 연다 — 주소는 그대로(목업 1491줄), 같은 이동(location.key)마다 한 번
   const checkQ = new URLSearchParams(loc.search).get('check') === '1';
   const checkSeen = useRef<string | null>(null);
@@ -1098,6 +1149,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     <div id="content" className={`page model-page${access.state !== 'show' ? ' viewonly' : ''}`}>
       <ModelHead me={me} area={area} system={system} state={state} access={access} onRetry={retrySave} confirm={confirm} work={workMenu} copyTail={copies > 0} />
       <div className="compbar">
+        <ReviewStat ctl={confirm} />
         <span className="grow" />
         <span className="caption faint" id="sel-info">
           {selEnt ? `선택: ${selEnt.name}` : '선택 없음'}
@@ -1165,10 +1217,14 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
             </div>
           )}
           <NodeActionsContext.Provider value={nodeActions}>
+          {/* 물리명 미리보기 판정은 여기 한 곳 — 통합 보기 + 지금 편집할 수 있음(TPG6F17-01) */}
+          <PhysPreviewOn.Provider value={layout === 'A' && canEdit}>
             <Canvas
               ref={canvas}
               nodes={nodes}
               edges={flow.edges}
+              scope={scope}
+              spread={spread}
               uid={me.id}
               lodSel={lodSel}
               onLodSel={setLodSel}
@@ -1179,7 +1235,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
                 if (tool === 'entity') return placeEntity(p);
                 if (tool === 'memo') {
                   if (!guard()) return;
-                  ed.createMemo(doc, { text: '', x: snap(p.x), y: snap(p.y), view: viewId });
+                  // 통합에서 만든 메모 = 논리 메모(목업 1882줄 — 자리는 논리 좌표로, BH-model-211)
+                  const at = unspreadPos(p, layout, spread);
+                  ed.createMemo(doc, { text: '', x: snap(at.x), y: snap(at.y), view: viewId });
                   setToolRaw('select');
                   setHint('');
                   return;
@@ -1190,6 +1248,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
                 if (tool === 'select' && canEdit) placeEntity(p);
               }}
             />
+          </PhysPreviewOn.Provider>
           </NodeActionsContext.Provider>
           {empty && (
             // 표가 덮으면 시작 안내(가져오기 링크 · [직접 그리기])도 탭 순서에서 뺀다(TP2406g-05)

@@ -30,6 +30,15 @@ export interface BasketRow {
   why?: string;
   /** 어디서 왔나(분해: … · 복사 · 직접 등록) — 바구니 줄 아래 흐린 글 */
   from?: string;
+  /**
+   * 새 항목 적용 범위(목업 rq-scope · 결정 Q3) — 시스템 코드 · 이름. 없으면 기관 공통.
+   * 계약(사전 신청 after)에 단어 · 도메인 · 용어 적용 범위 칸이 없어 지금은 화면(바구니)에만 둔다 — 신청 본문에는 싣지 않는다(G6F03 보고).
+   */
+  scope?: { code: string; name: string };
+  /** ?redo로 돌아온 반려 항목의 반려 사유(목업 it.back — ‘반려되어 돌아옴 · {사유}’) */
+  back?: string;
+  /** 단어 변경에 따라 자동으로 담긴 용어 변경 행 — 그 단어 항목 ID(목업 it.auto · 단어 행을 빼면 함께 빠짐) */
+  auto?: string;
 }
 
 export interface Basket {
