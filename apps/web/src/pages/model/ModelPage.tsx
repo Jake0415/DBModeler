@@ -1237,7 +1237,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   // 406g — 다이어그램 보기 · 표 보기 · 사전 탭 · 트리 연동 · 끌어 놓기(views/useModelG)
   const G = useModelG({
     // 물리 배치(phys)는 모든 엔터티를 그리므로 보기 기능(트리 표시 · 빈 보기 · 배치/빼기)에는 전체 보기로 보인다
-    me, today, area, api, doc, items, layout, spread, save: gridSave, access, selected, viewId: physView ? ed.ALL_VIEW : chosenView, setViewId, canvas, guard, edited, select,
+    me, today, area, api, doc, items, layout, spread, save: gridSave, access, selected, selAttr, viewId: physView ? ed.ALL_VIEW : chosenView, setViewId, canvas, guard, edited, select,
     toast: (t, type, acts) => toast(t, type, acts),
     selectAttr: setSelAttr,
     // 트리 명령이 쓰는 우측 패널 — 그 자리를 가리는 작업 패널(지운 항목 · 체크포인트)은 닫는다(목업 showRP · TPG6F09-04)

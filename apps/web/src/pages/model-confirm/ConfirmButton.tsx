@@ -5,7 +5,7 @@
  * [v<n+1> 작업 시작](D-070 1 — modelVersionsStartNext(Idempotency-Key) → 결과 알림 → 그 영역 작업본 주소로, 목업 model.html 2857 ~ 2865. 누르는 중에는 다시 보내지 않음).
  *   옮기기 전에 그 영역 조회(areasGet) 캐시를 다시 읽는다 — 화면은 그 version.ver로 공동 편집 세션을 열기 때문(TPG6F10-R1-02). 409 stale도 최신 버전으로 옮긴다(R1-03).
  * ⋯ 메뉴의 ‘v<기준> 확정본 보기’(BH-model-045 — 확정 문서가 있고 docId가 보일 때만, F-449)는 ConfirmMoreItems.
- * ‘v<기준> 확정본과 비교’(043)는 비교 수 계산이 계약에 없어 그리지 않는다.
+ * ‘v<기준> 확정본과 비교’(043)도 ConfirmMoreItems — 기준 사본과 지금 작업본을 rules modelDiffCount로 센다(baseCompare).
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -14,7 +14,9 @@ import { useApi, useToday } from '../../context';
 import { useIdempotency } from '../../lib/idempotency';
 import { useToast } from '../../shell/Toast';
 import { areaKey } from '../ddl/AreaHead';
+import { baseCompareText, itemsOfBody } from './baseCompare';
 import { buttonView, editAccess, nextOutcome } from './confirmRules';
+import { getSnapshot } from './modelVersionsPort';
 import type { ConfirmCtl } from './useConfirmCtl';
 import { WithdrawDialog, type WithdrawTarget } from './WithdrawDialog';
 
@@ -107,16 +109,38 @@ export function ConfirmButton({ ctl }: { ctl: ConfirmCtl }) {
   );
 }
 
-/** ⋯ 메뉴 항목 — ‘v<기준> 확정본 보기’(목업 2812줄). 기준 = 지금 버전의 baseVer, 없으면 마지막 확정 버전 */
-export function ConfirmMoreItems({ ctl }: { ctl: ConfirmCtl }) {
+/**
+ * ⋯ 메뉴 항목 — ‘v<기준> 확정본과 비교’(BH-model-043 · 목업 2809 ~ 2813줄) · ‘v<기준> 확정본 보기’(목업 2814줄). 기준 = 지금 버전의 baseVer, 없으면 마지막 확정 버전.
+ * 비교는 누를 때 기준 사본(modelVersionsGetSnapshot)을 읽어 지금 작업본과 센다(baseCompare) — 기준이 없으면(첫 버전) 항목도 없다(BH-model-044).
+ */
+export function ConfirmMoreItems({ ctl, close }: { ctl: ConfirmCtl; close?: () => void }) {
+  const api = useApi();
+  const toast = useToast();
   const L = ctl.versions;
   if (!L || ctl.host.snap !== null) return null;
   const base = ctl.cur?.state === 'edit' ? (ctl.cur.baseVer ?? L.latestConfirmed) : null;
   const b = base ? L.items.find((x) => x.ver === base && x.state === 'confirmed') : undefined;
-  if (!b?.docId) return null;
+  if (!b || !base) return null;
+  const { areaId, items } = ctl.host;
+  const compare = async () => {
+    close?.();
+    const cur = items;
+    const r = cur ? await getSnapshot(api, areaId, base, { snapshotId: b.snapshot?.id ?? null }) : null;
+    if (!cur || !r?.ok) return void toast(`v${base} 확정본을 읽을 수 없습니다`, 'info');
+    toast(baseCompareText(base, itemsOfBody(r.data.body), cur), 'info');
+  };
   return (
-    <Link className="mi" role="menuitem" to={`/model?area=${encodeURIComponent(ctl.host.areaId)}&snap=${encodeURIComponent(b.docId)}`}>
-      v{base} 확정본 보기
-    </Link>
+    <>
+      {items && (
+        <button type="button" className="mi" role="menuitem" id="mi-compare" onClick={() => void compare()}>
+          v{base} 확정본과 비교
+        </button>
+      )}
+      {b.docId && (
+        <Link className="mi" role="menuitem" to={`/model?area=${encodeURIComponent(areaId)}&snap=${encodeURIComponent(b.docId)}`}>
+          v{base} 확정본 보기
+        </Link>
+      )}
+    </>
   );
 }

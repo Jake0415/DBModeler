@@ -116,6 +116,8 @@ export interface TreeData {
   /** 엔터티 id → 들어 있는 보기 id */
   inView: ReadonlySet<string>;
   selected: string | null;
+  /** 선택한 엔터티 안의 속성 — 있으면 트리가 그 엔터티를 펼쳐 속성 행을 고른다(목업 app.js 3429 ~ 3431). 없으면 엔터티 행 */
+  selectedAttr?: string | null;
   /** 편집 명령을 흐리게 하는 이유(null = 편집 가능 · 'hidden' = 역할 없음) */
   editWhy: string | null | 'hidden';
   /** 올린 사용자 — 모델 화면을 떠나도 남는 행은 이 사용자에게만 보인다 */

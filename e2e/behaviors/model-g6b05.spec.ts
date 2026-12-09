@@ -475,7 +475,10 @@ test.describe('모델 검증 패널 · 표준 예외 창', () => {
     await expect(p.locator('#viewsel'), '전체 보기로 전환').toHaveValue('all');
     const node = p.locator(`#n-${E.bad}`);
     await expect(node).toHaveClass(/selected|sel/);
-    await expect(node.locator(`[data-a="${A.nophys}"]`), '그 속성 행도 선택').toHaveClass(/sel|on|active/);
+    // 속성 행 선택 = 오른쪽 패널 속성 표의 그 행(목업 model.html 1472 treeAttr = data-ckai → 993줄 tr aria-selected · class hl). 캔버스 속성 줄(.ar)에는 선택 표시가 없다(목업 581줄)
+    const row = p.locator(`#rp tr[data-a="${A.nophys}"]`);
+    await expect(row, '그 속성 행도 선택').toHaveClass(/\bhl\b/);
+    await expect(row).toHaveAttribute('aria-selected', 'true');
     // 가운데로 — 노드 가운데가 캔버스 가운데 근처(가로 · 세로 각 30% 안)
     await expect.poll(async () => {
       const cv = (await p.locator('#cv').boundingBox())!, nb = (await node.boundingBox())!;

@@ -757,7 +757,8 @@ test.describe('엔터티 패널 · 속성 표 — 표시', () => {
     const sel = det(p).locator('select').first();
     await expect(sel.locator('optgroup')).toHaveCount(2);
     expect(await sel.locator('optgroup').evaluateAll((g) => g.map((x) => x.getAttribute('label')))).toEqual(['표준 도메인', '추가 · DBMS 전용 타입 — 표준 외']);
-    await expect(sel.locator('optgroup').nth(1).locator('option').first()).toHaveText(/^\S+ · .+\((DBMS|시스템) 전용\)$/);
+    // 목업 model.html 1043줄: DBMS 전용 타입은 ‘ (<DBMS 이름> 전용)’(dbmsKey — 예: Oracle), 시스템 범위 타입은 ‘ (시스템 전용)’
+    await expect(sel.locator('optgroup').nth(1).locator('option').first()).toHaveText(/^\S+ · .+ \(([A-Za-z0-9]+|시스템) 전용\)$/);
     // 290 — 필수 잠김(PK): 확인란 비활성 + 옆 이유 글
     await open(p, m, '&mode=L&focus=e-cust&attr=1', '고객');
     await expect(p.locator('#ag-nn')).toBeDisabled();
