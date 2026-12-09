@@ -187,25 +187,28 @@ describe('[TPG6F04-06] 담기 · 반영은 최신 입력에 대한 서버 판정
     fireEvent.click($('#b-send')!);
     await tick(300);
     expect(bk()).toEqual([]);
-    expect(cell('단어명').disabled).toBe(false);
     const body = r.checks[r.checks.length - 1]!;
     await act(async () => slow.open({ status: 200, body: { results: body.items.map((it) => ({ key: it.key, problems: [{ f: 'name', lvl: 'block', msg: "같은 이름 '제출'이 사전에 있음" }] })) } }));
     await waitFor(() => expect(toastText()).toContain('담을 행이 없습니다 — 오류 1행을 먼저 고치세요'));
     expect(bk()).toEqual([]);
+    await waitFor(() => expect(cell('단어명').disabled).toBe(false)); // 담기지 않았으니 잠금이 풀린다
     expect($('#gb td.c-st')!.textContent).toBe('오류 1');
   });
-  it('[TPG6F04-06][SC-11][BH-dict-grid-081] 담기가 판정을 기다리는 사이 [바구니 열기]를 눌러도 담기는 끝나고, 그 뒤의 바구니를 연다', async () => {
+  it('[TPG6F04-06][SC-11][BH-dict-grid-081] 담기가 판정을 기다리는 동안 칸 · 작성 방식을 잠그고, 끝난 뒤 연 바구니 표에는 담긴 행이 있다', async () => {
     const slow = later<Ans>();
     const { r } = open('/dict-grid', { check: () => slow.p });
     await ready();
     type('단어명', '제출');
     type('영문약어명', 'SBMT');
     fireEvent.click($('#b-send')!);
-    fireEvent.click($('#mode [data-mode="basket"]')!);
     await tick(250);
+    expect($$<HTMLButtonElement>('#mode button').every((b) => b.disabled)).toBe(true);
+    expect($$<HTMLInputElement>('#gb .gi').every((x) => x.disabled)).toBe(true);
     expect($('#crumb')!.textContent).toBe('기관 사전 · 신규 작성');
     const body = r.checks[r.checks.length - 1]!;
     await act(async () => slow.open(PASS(body) as Ans));
+    await waitFor(() => expect($<HTMLButtonElement>('#mode [data-mode="basket"]')!.disabled).toBe(false));
+    fireEvent.click($('#mode [data-mode="basket"]')!);
     await screen.findByText('바구니 1건을 표로 열었습니다');
     expect(bk().map((x) => x.name)).toEqual(['제출']);
     expect(cell('단어명').value).toBe('제출');

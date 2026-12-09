@@ -216,6 +216,8 @@ function DictGridInner() {
   };
   /** 진행 중인 담기 · 반영(서버 판정을 기다리는 중) — 작성 방식 전환은 이것이 끝난 뒤에 한다 */
   const sendP = useRef<Promise<unknown> | null>(null);
+  /** 담기 · 반영이 서버 판정을 기다리는 동안 — 칸과 작성 방식을 잠근다(그 사이 고친 값이 판정 없이 담기지 않게) */
+  const [busy, setBusy] = useState(false);
 
   /** 상태 고침 — 판(복사본)을 고쳐 넣는다 */
   const mutate = (fn: (s: GridState) => void) =>
@@ -1010,11 +1012,13 @@ function DictGridInner() {
     sending.current = true;
     let done!: () => void;
     sendP.current = new Promise<void>((res) => (done = res));
+    setBusy(true);
     try {
       await sendNow();
     } finally {
       sending.current = false;
       sendP.current = null;
+      if (alive.current) setBusy(false);
       done();
     }
   };
@@ -1173,7 +1177,7 @@ function DictGridInner() {
       );
     }
     const val = valOf(r, col);
-    const dis = RO || bkLoading || !!r.sent || (!isEdit && !!col.dis?.(r as GridRow));
+    const dis = RO || bkLoading || busy || !!r.sent || (!isEdit && !!col.dis?.(r as GridRow));
     const common = { className: col.mono ? 'gi mono' : 'gi', 'data-r': i, 'data-c': ci, 'aria-label': `${col.l} ${i + 1}행`, 'aria-invalid': bl, disabled: dis };
     let inner: ReactNode;
     if (col.cb) {
@@ -1482,7 +1486,7 @@ function DictGridInner() {
             <div className="flowrow">
               <div className="seg" role="group" aria-label="작성 방식" id="mode">
                 {MODES.map(([m, l]) => (
-                  <button key={m} type="button" data-mode={m} className={S.mode === m ? 'on' : ''} aria-pressed={S.mode === m} onClick={() => setMode(m)}>
+                  <button key={m} type="button" data-mode={m} className={S.mode === m ? 'on' : ''} aria-pressed={S.mode === m} disabled={busy} onClick={() => setMode(m)}>
                     {l}
                   </button>
                 ))}
