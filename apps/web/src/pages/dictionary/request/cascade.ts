@@ -27,41 +27,53 @@ export interface CascadeOpts {
   analyze?: Analyze;
 }
 
+/** 연쇄 계산 결과 — rows = 자동으로 담을 변경, manual = 나누지 못해 자동으로 바꾸지 않는 용어(사람이 직접 확인) */
+export interface CascadeResult {
+  rows: CascadeRow[];
+  manual: TermRef[];
+}
+
 /**
- * word = 바꾸기 전 단어, nn · na = 바뀐 뒤 이름 · 약어.
- * 구성 단어 기준: 용어 이름을 단어로 나눠 그 단어인 조각을 **모두** 바꾼다 — 글자만 겹치는 다른 단어(고객 ⊂ 고객사)의 용어는 건드리지 않는다.
- * 약어가 구성 단어 약어의 조합 그대로면 조각을 바꿔 다시 잇고, 손으로 만든 약어면 글자 바꾸기(목업 ‘직접 확인’ 갈래).
+ * word = 바꾸기 전 단어, nn · na = 바뀐 뒤 이름 · 약어(목업 app.js 1104 ~ 1117줄).
+ * 용어 이름을 구성 단어로 나눠 **그 단어인 조각만** 바꾼다 — 미확인 조각이 섞여 있어도 같다(목업 decompose 1635 ~ 1639줄은 미확인 조각을 그대로 둔다).
+ * 글자만 겹치는 다른 단어(고객 ⊂ 고객사)는 건드리지 않는다. 약어가 구성 단어 약어의 조합 그대로면 조각을 바꿔 다시 잇고, 손으로 만든 약어면 글자 바꾸기.
+ * 분해 결과를 얻지 못한 용어(문맥 없음)는 자동으로 바꾸지 않는다 — 이름에 그 단어 글자가 있으면 manual(직접 확인)에 넣는다.
  */
-export function wordCascade(word: { name: string; abbr: string }, terms: readonly TermRef[], nn: string, na: string, opts: CascadeOpts = {}): CascadeRow[] {
+export function cascadeOf(word: { name: string; abbr: string }, terms: readonly TermRef[], nn: string, na: string, opts: CascadeOpts = {}): CascadeResult {
   const sep = opts.sep ?? '_';
   const n1 = nn.trim() || word.name;
   const a1 = na.trim() || word.abbr;
-  if (n1 === word.name && a1 === word.abbr) return [];
-  const textAbbr = (abbr: string) => (a1 !== word.abbr && word.abbr ? abbr.split(word.abbr).join(a1) : abbr);
-  const out: CascadeRow[] = [];
+  const res: CascadeResult = { rows: [], manual: [] };
+  if (n1 === word.name && a1 === word.abbr) return res;
   for (const t of terms) {
     if (t.kind !== 'term' && t.kind !== 'entity-term') continue;
     const an = opts.analyze?.(t.name, t.kind) ?? null;
-    let name: string;
-    let abbr: string;
-    if (an && an.parts.length && !an.parts.some((p) => p.unknown)) {
-      if (!an.parts.some((p) => p.w === word.name)) continue;
-      name = an.parts.map((p) => (p.w === word.name ? n1 : p.w)).join('') + (an.sfx ? an.sfx.w : '');
-      abbr = an.abbr === t.abbr ? an.parts.map((p) => (p.w === word.name ? a1 : p.abbr || '?')).join(sep) + (an.sfx ? sep + an.sfx.a : '') : textAbbr(t.abbr);
-    } else {
-      // 나눌 수 없다(문맥 없음 · 모르는 조각) — 이름의 모든 일치를 바꾸고, 약어는 구분자 조각이 같으면 그 조각을, 없으면 글자를 바꾼다
-      if (!t.name.includes(word.name)) continue;
-      name = n1 === word.name ? t.name : t.name.split(word.name).join(n1);
-      const seg = sep ? t.abbr.split(sep) : [t.abbr];
-      abbr = a1 === word.abbr || !word.abbr ? t.abbr : seg.includes(word.abbr) ? seg.map((x) => (x === word.abbr ? a1 : x)).join(sep) : textAbbr(t.abbr);
+    if (!an || !an.parts.length) {
+      if (t.name.includes(word.name)) res.manual.push(t);
+      continue;
     }
+    if (!an.parts.some((p) => !p.unknown && p.w === word.name)) continue;
+    const mine = (p: Analysis['parts'][number]) => !p.unknown && p.w === word.name;
+    const name = an.parts.map((p) => (mine(p) ? n1 : p.w)).join('') + (an.sfx ? an.sfx.w : '');
+    const abbr =
+      an.abbr === t.abbr
+        ? an.parts.map((p) => (mine(p) ? a1 : p.abbr || '?')).join(sep) + (an.sfx ? sep + an.sfx.a : '')
+        : a1 !== word.abbr && word.abbr
+          ? t.abbr.split(word.abbr).join(a1)
+          : t.abbr;
     const chg: Record<string, FieldChange> = {};
     if (name !== t.name) chg[t.kind === 'entity-term' ? '엔터티명' : '용어명'] = [t.name, name];
     if (abbr !== t.abbr) chg['영문약어명'] = [t.abbr, abbr];
-    if (Object.keys(chg).length) out.push({ ref: t, chg });
+    if (Object.keys(chg).length) res.rows.push({ ref: t, chg });
   }
-  return out;
+  return res;
 }
+/** 자동으로 담을 변경만 */
+export const wordCascade = (word: { name: string; abbr: string }, terms: readonly TermRef[], nn: string, na: string, opts: CascadeOpts = {}): CascadeRow[] => cascadeOf(word, terms, nn, na, opts).rows;
+
+/** ‘직접 확인’ 안내 글(칸 안내 · 알림 공용) — 없으면 빈 글 */
+export const manualText = (manual: readonly TermRef[], tense: '않습니다' | '않았습니다' = '않습니다'): string =>
+  manual.length ? `분해하지 못한 용어 ${manual.length}건(${manual.slice(0, 3).map((t) => t.name).join(', ')}${manual.length > 3 ? ' …' : ''})은 자동으로 바꾸지 ${tense} — 직접 확인하세요` : '';
 
 /** 변경 폼 칸 아래 안내(목업 openChg note 548 ~ 553줄) — 단어명 · 영문약어명 · 형식단어 */
 export function chgNote(
@@ -74,13 +86,18 @@ export function chgNote(
   const cut = d.kind === 'word' && (opts.total ?? 0) > opts.terms.length ? ` · 쓰는 용어 ${opts.total}건 중 ${opts.terms.length}건만 읽었습니다 — 나머지는 함께 담기지 않으니 직접 확인하세요` : '';
   if (label === nameLabel) {
     if (opts.clash) return `‘${v}’${opts.eunNeun(v)} 이미 있습니다`;
-    const casc = d.kind === 'word' ? wordCascade(d, opts.terms, v, d.abbr, opts.cascade) : [];
-    return `‘${d.name}’${opts.eunNeun(d.name)} 과거 이름으로 남아 검색됩니다${
+    const cr = d.kind === 'word' ? cascadeOf(d, opts.terms, v, d.abbr, opts.cascade) : { rows: [], manual: [] };
+    const casc = cr.rows;
+    const man = manualText(cr.manual);
+    return `‘${d.name}’${opts.eunNeun(d.name)} 과거 이름으로 남아 검색됩니다${man ? ` · ${man}` : ''}${
       casc.length ? ` · 이 단어를 쓰는 용어 ${casc.length}건(${casc.slice(0, 3).map((c) => c.ref.name).join(', ')}${casc.length > 3 ? ' …' : ''})의 이름도 같은 신청에 함께 담깁니다` : ''
     }${cut}`;
   }
   if (label === '영문약어명' && d.kind === 'word') {
-    const casc = wordCascade(d, opts.terms, d.name, v, opts.cascade);
+    const cr = cascadeOf(d, opts.terms, d.name, v, opts.cascade);
+    const casc = cr.rows;
+    const man = manualText(cr.manual);
+    if (man) return `${man}${cut}`;
     return casc.length
       ? `이 단어를 쓰는 용어 ${casc.length}건의 영문약어명도 같은 신청에 함께 담깁니다 — 예: ${casc
           .slice(0, 2)

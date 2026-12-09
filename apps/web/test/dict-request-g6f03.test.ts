@@ -85,8 +85,11 @@ describe('단어 변경 → 쓰는 용어(cascade.ts — 목업 wordCascade)', (
     { id: 'W-9', kind: 'word', name: '고객사', abbr: 'CUSTCO' },
     { id: 'T-4', kind: 'term', name: '주문번호', abbr: 'ORD_NO' },
   ];
-  it('[BH-dictionary-114][BH-dictionary-192] 약어만 바꾸면 조각이 같은 약어만 바꾼다 — 조각이 없으면 글자 바꾸기', () => {
-    const c = wordCascade(word, terms, '', 'CSTM');
+  // 구성 단어로 나누기 — 실제 검사 포트(rules 분해)로
+  const cport = rulesCheckPort({ dict: [W('W-1', '고객', 'CUST'), W('W-2', '번호', 'NO'), W('W-3', '손님', 'GST'), W('W-4', '명', 'NM')].map(toDictEntry) });
+  const CO = { analyze: (n: string, k: 'term' | 'entity-term') => cport.analyze(n, k, []) };
+  it('[BH-dictionary-114][BH-dictionary-192] 약어만 바꾸면 조각이 같은 약어만 바꾼다 — 조합이 아닌 약어는 글자 바꾸기', () => {
+    const c = wordCascade(word, terms, '', 'CSTM', CO);
     expect(c.map((x) => [x.ref.id, x.chg])).toEqual([
       ['T-1', { 영문약어명: ['CUST_NO', 'CSTM_NO'] }],
       ['T-2', { 영문약어명: ['CUST_M', 'CSTM_M'] }],
@@ -94,23 +97,23 @@ describe('단어 변경 → 쓰는 용어(cascade.ts — 목업 wordCascade)', (
     ]);
   });
   it('[BH-dictionary-114] 이름을 바꾸면 용어명 · 엔터티명도 — 단어 · 이름에 없는 용어는 빼고, 안 바뀌면 0건', () => {
-    const c = wordCascade(word, terms, '손님', 'CUST');
+    const c = wordCascade(word, terms, '손님', 'CUST', CO);
     expect(c[0]!.chg).toEqual({ 용어명: ['고객번호', '손님번호'] });
     expect(c[1]!.chg).toEqual({ 엔터티명: ['고객기본', '손님기본'] });
-    expect(wordCascade(word, terms, '고객', 'CUST')).toEqual([]);
-    expect(wordCascade(word, terms, ' ', ' ')).toEqual([]);
-    // 구분자 없음
-    expect(wordCascade(word, [terms[0]!], '', 'CSTM', { sep: '' })[0]!.chg).toEqual({ 영문약어명: ['CUST_NO', 'CSTM_NO'] });
+    expect(wordCascade(word, terms, '고객', 'CUST', CO)).toEqual([]);
+    expect(wordCascade(word, terms, ' ', ' ', CO)).toEqual([]);
+    // 구분자 없음 — 조합 약어는 새 구분자로 다시 잇는다
+    expect(wordCascade(word, [terms[0]!], '', 'CSTM', { ...CO, sep: '' })[0]!.chg).toEqual({ 영문약어명: ['CUST_NO', 'CSTMNO'] });
   });
   const eunNeun = (w: string) => (w.endsWith('객') ? '은' : '는');
   it('[BH-dictionary-110][BH-dictionary-114] 변경 폼 칸 안내 — 과거 이름 · 함께 담김 · 이미 있음 · 형식단어', () => {
     const d = { kind: 'word' as const, ...word };
     expect(chgNote(d, '단어명', '손님', { clash: true, terms, eunNeun })).toBe('‘손님’는 이미 있습니다');
-    expect(chgNote(d, '단어명', '손님', { clash: false, terms, eunNeun })).toBe('‘고객’은 과거 이름으로 남아 검색됩니다 · 이 단어를 쓰는 용어 3건(고객번호, 고객기본, 손님고객명)의 이름도 같은 신청에 함께 담깁니다');
+    expect(chgNote(d, '단어명', '손님', { clash: false, terms, eunNeun, cascade: CO })).toBe('‘고객’은 과거 이름으로 남아 검색됩니다 · 이 단어를 쓰는 용어 3건(고객번호, 고객기본, 손님고객명)의 이름도 같은 신청에 함께 담깁니다');
     expect(chgNote(d, '단어명', '손님', { clash: false, terms: [], eunNeun })).toBe('‘고객’은 과거 이름으로 남아 검색됩니다');
     const many = [...terms, { id: 'T-5', kind: 'term' as const, name: '고객명', abbr: 'CUST_NM' }];
-    expect(chgNote(d, '단어명', '손님', { clash: false, terms: many, eunNeun })).toContain('용어 4건(고객번호, 고객기본, 손님고객명 …)');
-    expect(chgNote(d, '영문약어명', 'CSTM', { clash: false, terms, eunNeun })).toBe('이 단어를 쓰는 용어 3건의 영문약어명도 같은 신청에 함께 담깁니다 — 예: CUST_NO → CSTM_NO, CUST_M → CSTM_M');
+    expect(chgNote(d, '단어명', '손님', { clash: false, terms: many, eunNeun, cascade: CO })).toContain('용어 4건(고객번호, 고객기본, 손님고객명 …)');
+    expect(chgNote(d, '영문약어명', 'CSTM', { clash: false, terms, eunNeun, cascade: CO })).toBe('이 단어를 쓰는 용어 3건의 영문약어명도 같은 신청에 함께 담깁니다 — 예: CUST_NO → CSTM_NO, CUST_M → CSTM_M');
     expect(chgNote(d, '영문약어명', 'CSTM', { clash: false, terms: [], eunNeun })).toBe('');
     expect(chgNote(d, '형식단어', 'Y', { clash: false, terms, eunNeun })).toBe('형식단어가 되면 도메인분류와 연결할 수 있습니다(도메인 그룹 · 분류 화면)');
     expect(chgNote(d, '형식단어', 'N', { clash: false, terms, eunNeun })).toBe('형식단어를 해제하면 이 단어로 끝나는 용어는 ‘형식단어로 끝나지 않음’ 경고를 받습니다');

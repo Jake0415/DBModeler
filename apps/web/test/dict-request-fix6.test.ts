@@ -11,7 +11,8 @@ import { meOf } from './fixtures';
 import { detailOf, fakeDict, searchItem } from './dictServer';
 import { fakeRequest } from './dictRequestServer';
 import { readBasket, writeBasket, EMPTY_BASKET } from '../src/pages/dictionary/request/basket';
-import { wordCascade, type TermRef } from '../src/pages/dictionary/request/cascade';
+import { cascadeOf, chgNote, wordCascade, type TermRef } from '../src/pages/dictionary/request/cascade';
+import { requestDenyText, submitFailure } from '../src/pages/dictionary/request/submit';
 import { QueryClient } from '@tanstack/react-query';
 import { dictCtxKey, ensureDictCtx, invalidateDictCtx, loadDictCtx } from '../src/pages/dictionary/request/ctx';
 import { identityEpochNow } from '../src/session/sessionIdentity';
@@ -245,9 +246,8 @@ describe('[TPG6F03-05] 연쇄 용어 변경 — 구성 단어 기준(목업 app.
     expect(c[0]!.chg).toEqual({ 엔터티명: ['고객기본', '손님기본'], 영문약어명: ['CUST_M', 'GST_M'] });
     expect(c[1]!.chg).toEqual({ 용어명: ['고객명', '손님명'], 영문약어명: ['XCUSTNM', 'XGSTNM'] });
   });
-  it('[TPG6F03-05][BH-dictionary-114] 분해할 수 없을 때(문맥 없음)도 이름의 모든 일치를 바꾼다', () => {
-    const c = wordCascade(word, [T('T-9', '고객의고객', 'CUST_CUST')], '손님', 'CUST');
-    expect(c[0]!.chg).toEqual({ 용어명: ['고객의고객', '손님의손님'] });
+  it('[TPG6F03-05][TPG6F03-R1-05][BH-dictionary-114] 분해할 수 없을 때(문맥 없음)는 글자 바꾸기를 하지 않는다', () => {
+    expect(wordCascade(word, [T('T-9', '고객의고객', 'CUST_CUST')], '손님', 'CUST')).toEqual([]);
   });
 });
 
@@ -284,6 +284,110 @@ describe('[TPG6F03-05 · 06] 변경 반영 — 참조가 잘렸으면 완료로 
     await waitFor(() => expect(readBasket(localStorage, 'tmod').items).toHaveLength(2));
     expect(toastText()).toContain('이 단어를 쓰는 용어 60건 중 읽은 1건만 확인했습니다 — 나머지 용어는 직접 변경을 담으세요');
     expect(toastText()).not.toContain('건도 함께 담김');
+  });
+});
+
+describe('수정 2 — 재리뷰 R1-05 · R1-08 · R1-10', () => {
+  const word = { name: '고객', abbr: 'CUST' };
+  const T = (id: string, name: string, abbr: string): TermRef => ({ id, kind: 'term', name, abbr });
+  it('[TPG6F03-R1-05][BH-dictionary-114] 미확인 조각이 섞여 있어도 일치하는 구성 단어 조각만 바꾼다 — 고객사 안의 글자는 그대로', () => {
+    const analyze = () => ({ parts: [{ w: '고객', abbr: 'CUST', ok: true }, { w: '고객사', abbr: 'CUSTCO', ok: true }, { w: '뷁', unknown: true }], abbr: 'CUST_CUSTCO_?' });
+    const r = cascadeOf(word, [T('T-1', '고객고객사뷁', 'XYZ')], '손님', 'CUST', { analyze });
+    expect(r.rows.map((c) => c.chg)).toEqual([{ 용어명: ['고객고객사뷁', '손님고객사뷁'] }]);
+    expect(r.manual).toEqual([]);
+  });
+  it('[TPG6F03-R1-05][BH-dictionary-114] 분해 결과가 없는 용어는 자동으로 바꾸지 않고 ‘직접 확인’ 목록에 — 글자 바꾸기로 넘어가지 않는다', () => {
+    const terms = [T('T-1', '고객번호', 'CUST_NO'), T('T-2', '주문번호', 'ORD_NO')];
+    const none = cascadeOf(word, terms, '손님', 'GST');
+    expect(none.rows).toEqual([]);
+    expect(none.manual.map((t) => t.id)).toEqual(['T-1']);
+    expect(cascadeOf(word, terms, '손님', 'GST', { analyze: () => null }).manual.map((t) => t.id)).toEqual(['T-1']);
+    expect(wordCascade(word, terms, '손님', 'GST')).toEqual([]);
+    // 칸 안내에도 직접 확인
+    const note = chgNote({ kind: 'word', ...word }, '단어명', '손님', { clash: false, terms, eunNeun: () => '은' });
+    expect(note).toContain('분해하지 못한 용어 1건(고객번호)은 자동으로 바꾸지 않습니다 — 직접 확인하세요');
+    expect(note).not.toContain('함께 담깁니다');
+  });
+  it('[TPG6F03-R1-08][BH-dictionary-192][BH-dictionary-198] 권한 안내는 한 함수 — PERMS dict.request의 이름 · 역할에서, 조회 전용과 403이 같은 글', async () => {
+    const p = permOf('dict.request');
+    const text = requestDenyText();
+    expect(text).toContain(p.n);
+    for (const r of p.roles) expect(text).toContain(ROLE_NAME[r as keyof typeof ROLE_NAME]);
+    expect(text).toContain('업무 담당자');
+    expect(submitFailure(403, { code: 'FORBIDDEN', message: 'x' } as never, []).text).toBe(text);
+    const s = server('tview');
+    renderApp('/dictionary?basket=1', s.responder);
+    const pane = await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
+    expect(pane.textContent).toContain(`조회 전용 — ${text}`);
+  });
+  it('[TPG6F03-R1-08][BH-dictionary-198] 서버 검사 403도 같은 글', async () => {
+    const s = await openPanel();
+    s.r.check = () => ({ status: 403, body: { code: 'FORBIDDEN', message: 'a. b. c' } });
+    fillWord('제출', 'SBMT');
+    fireEvent.click($('#add-word')!);
+    await waitFor(() => expect(toastText()).toContain(requestDenyText()));
+  });
+
+  const termRef = { id: 'T-1', kind: 'term' as const, name: '고객번호', abbr: 'CUST_NO' };
+  /** 용어 T-1 상세(버전 조회)를 release()까지 늦춘다 */
+  function slowTerm() {
+    const s = server('tmod', { details: [detailOf('term', { id: 'T-1', ver: 7 }), wordDetail({ items: [termRef], total: 1 }), detailOf('word', { id: 'W-2', name: '번호', abbr: 'NO', ver: 1 })] });
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    let asks = 0;
+    const responder: Responder = async (url, init) => {
+      if (new URL(url, 'http://x').pathname === '/api/v1/dictionary/term/T-1') {
+        asks++;
+        if (asks === 1) await gate;
+      }
+      return s.responder(url, init);
+    };
+    return { s, responder, release: () => release(), asks: () => asks };
+  }
+  const abbrBox = () => screen.getByLabelText('영문약어명', { selector: '#chg-body *' }) as HTMLInputElement;
+  async function openWordChg(f: ReturnType<typeof slowTerm>) {
+    renderApp('/dictionary?sel=word%2FW-1', f.responder);
+    fireEvent.click(await screen.findByRole('button', { name: '변경 담기' }));
+    await screen.findByText('바구니에 반영');
+    fireEvent.change(abbrBox(), { target: { value: 'CSTM' } });
+    fireEvent.click($('#cf-ok')!);
+    await waitFor(() => expect(f.asks()).toBe(1));
+  }
+  it('[TPG6F03-R1-10][BH-dictionary-114] 버전 조회를 기다리는 동안 값을 다시 고치면 이전 응답을 버린다 — 폼 · 새 값 그대로, 다시 누르면 새 값으로', async () => {
+    const f = slowTerm();
+    await openWordChg(f);
+    // 기다리는 동안 다시 누름은 무시
+    fireEvent.click($('#cf-ok')!);
+    fireEvent.change(abbrBox(), { target: { value: 'CSTX' } });
+    f.release();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(f.asks()).toBe(1);
+    expect(readBasket(localStorage, 'tmod').items).toHaveLength(0);
+    expect($('#chg-body')).not.toBeNull();
+    expect(abbrBox().value).toBe('CSTX');
+    expect(toastText()).not.toContain('반영했습니다');
+    fireEvent.click($('#cf-ok')!);
+    await waitFor(() => expect(readBasket(localStorage, 'tmod').items).toHaveLength(2));
+    expect(readBasket(localStorage, 'tmod').items.find((x) => x.id === 'W-1')!.chg).toEqual({ 영문약어명: ['CUST', 'CSTX'] });
+    expect(readBasket(localStorage, 'tmod').items.find((x) => x.id === 'T-1')!.chg).toEqual({ 영문약어명: ['CUST_NO', 'CSTX_NO'] });
+  });
+  it('[TPG6F03-R1-10][BH-dictionary-115] 기다리는 동안 폼을 닫거나 다른 항목의 변경 폼을 열면 이전 응답을 버린다 — 지금 폼을 닫지 않는다', async () => {
+    // 바구니에 다른 단어(번호)의 변경 행이 이미 있다 — 그 행의 [고치기]로 다른 변경 폼을 연다
+    writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [{ key: 'c2', kind: 'word', op: 'change', id: 'W-2', ver: 1, name: '번호', abbr: 'NO', chg: { 설명: ['옛', '앞서 담은 설명'] } }] }, new Date());
+    const f = slowTerm();
+    await openWordChg(f);
+    fireEvent.click($('#cf-cancel')!);
+    await waitFor(() => expect($('#chg-body')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '번호 고치기' }));
+    await waitFor(() => expect($('#chg-body')?.textContent ?? '').toContain('번호 단어'));
+    fireEvent.change(screen.getByLabelText('설명', { selector: '#chg-body *' }), { target: { value: '새 설명' } });
+    f.release();
+    await new Promise((r) => setTimeout(r, 60));
+    // 고객(W-1) 변경 · 자동 행은 담기지 않았고, 바구니는 처음 그대로
+    expect(readBasket(localStorage, 'tmod').items.map((x) => x.id)).toEqual(['W-2']);
+    expect($('#chg-body')!.textContent).toContain('번호 단어');
+    expect((screen.getByLabelText('설명', { selector: '#chg-body *' }) as HTMLTextAreaElement).value).toBe('새 설명');
+    expect(toastText()).not.toContain('반영했습니다');
   });
 });
 
@@ -335,9 +439,8 @@ describe('[TPG6F03-08] dict.request가 없으면 조회 전용 바구니(목업 
     const s = server(id);
     renderApp('/dictionary?basket=1', s.responder);
     const p = await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
-    const roles = permOf('dict.request').roles.map((r) => ROLE_NAME[r as keyof typeof ROLE_NAME]).join(' · ');
-    expect(roles).toContain('업무 담당자');
-    expect(p.textContent).toContain(`조회 전용 — 사전 신청은 ${roles}만 올릴 수 있습니다.`);
+    expect(requestDenyText()).toContain('업무 담당자');
+    expect(p.textContent).toContain(`조회 전용 — ${requestDenyText()}`);
     expect(p.textContent).toContain('남은말');
     expect($('#rq-go')).toBeNull();
     expect($('#dr-save')).toBeNull();

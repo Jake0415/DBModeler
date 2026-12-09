@@ -2,6 +2,8 @@
  * 신청 제출(approvalsCreate — 목업 dictionary.html 686 ~ 710줄): 사유 검사 · 제목 · 본문 · 실패 해석.
  * 규칙 검사(같은 이름 · 금칙어 · 약어 겹침 · 분해 …)는 화면이 다시 만들지 않는다 — 서버 400 · 409 detail을 항목별로 보여 준다(D-036 · check.ts 포트).
  */
+import { ROLE_NAME, type Role } from '@neodb/domain';
+import { permOf } from '@neodb/rules';
 import { APPR_REASON_MAX, APPR_REASON_MIN, DICT_KIND_NAME, type ApiError } from '@neodb/domain';
 import type { ApprovalCreate, DictRequestItem } from '@neodb/api-client';
 import { failureText } from '../../../session/failure';
@@ -94,7 +96,14 @@ export interface SubmitFailure {
 
 export const MARK_DUP = '다른 신청이 진행 중';
 export const MARK_STALE = '사전이 바뀌었습니다 — 다시 불러오기';
-export const FORBIDDEN_TEXT = '사전 신청 권한이 없습니다 — 모델러 · DA만 올릴 수 있습니다';
+/**
+ * 사전 신청 권한이 없을 때의 안내 — 권한표(PERMS) dict.request의 이름(n) · 허용 역할(roles)과 역할 이름(ROLE_NAME)에서 만든다.
+ * 조회 전용 바구니 · 서버 검사 403 · 신청 403이 모두 이 한 글을 쓴다(TPG6F03-R1-08 — 권한표가 바뀌면 함께 바뀐다).
+ */
+export function requestDenyText(): string {
+  const p = permOf('dict.request');
+  return `‘${p.n}’ 권한이 없습니다 — ${p.roles.map((r) => ROLE_NAME[r as Role] ?? r).join(' · ')}만 할 수 있습니다`;
+}
 const STALE_TEXT = '신청하지 않았습니다. 그사이 사전 항목이 바뀌었습니다. 표시한 항목을 빼고 다시 담으세요';
 const GAP_TEXT = '신청하지 않았습니다. 다른 DA가 없어 결재가 멈춥니다. 기관 담당자에게 DA 지정을 요청하세요';
 
@@ -109,7 +118,7 @@ export function submitFailure(status: number, e: ApiError, rows: readonly Basket
   const marksOf = (keys: string[], m: string) => Object.fromEntries(keys.filter((k) => rows.some((r) => r.key === k)).map((k) => [k, m]));
   if (status === 0 || status >= 500) return { text: failureText('신청', e), marks: {}, retry: true };
   if (status === 401) return { text: '', marks: {}, retry: false, auth: true };
-  if (status === 403) return { text: FORBIDDEN_TEXT, marks: {}, retry: false };
+  if (status === 403) return { text: requestDenyText(), marks: {}, retry: false };
   if (status === 409 && e.code === 'CONFLICT_DUPLICATE') {
     const keys = detailItems(e);
     if (!keys.length) return { text: e.message, marks: {}, retry: false, ...(e.field ? { field: e.field } : {}) };

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // 사전 신청 화면(T-P2-204 — PN-12 · SC-11): 권한(9계정 — 숨김 · 보임, s14 조건 ①②③) · 바구니 담기/빼기 · 배지 · 폼 · 변경 · 복사해서 신규 ·
 // 일괄 처리 · 같은 값 일괄 변경 · 초안 · 신청 제출(201 · 400 · 401 · 403 · 409 세 가지 · 네트워크 같은 키) · 주소(?req · ?basket · ?sel 단독) · 직접 등록.
+import { requestDenyText } from '../src/pages/dictionary/request/submit';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { DictSearchItem } from '@neodb/api-client';
@@ -453,11 +454,11 @@ describe('신청 제출(approvalsCreate — 목업 686 ~ 710줄)', () => {
     await waitFor(() => expect($('#rq-why-err')?.textContent).toBe('신청하지 않았습니다. 사유가 없습니다. 사유를 1 ~ 1,000자로 입력하세요'));
     await waitFor(() => expect(document.activeElement).toBe($('#rq-why')));
   });
-  it('[PN-12][BH-dictionary-198] 403 — ‘사전 신청 권한이 없습니다 — 모델러 · DA만 올릴 수 있습니다’', async () => {
+  it('[PN-12][BH-dictionary-198] 403 — 권한표(PERMS)에서 만든 권한 안내', async () => {
     const s = await ready();
     s.r.queue.push({ status: 403, body: { code: 'FORBIDDEN', message: 'x. y. z' } });
     fireEvent.click($('#rq-go')!);
-    await waitFor(() => expect(toastText()).toContain('사전 신청 권한이 없습니다 — 모델러 · DA만 올릴 수 있습니다'));
+    await waitFor(() => expect(toastText()).toContain(requestDenyText()));
   });
   it('[PN-12] 401 — 로그인으로(돌아올 주소 포함)', async () => {
     const s = await ready();

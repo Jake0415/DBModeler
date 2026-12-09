@@ -9,7 +9,7 @@ import { Fragment, useEffect, useId, useMemo, useRef, useState, type FocusEvent,
 import { useNavigate, useLocation } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DictItemDetail } from '@neodb/api-client';
-import { DICT_KIND_NAME, ROLE_NAME, defaultCheckPolicy, type Role } from '@neodb/domain';
+import { DICT_KIND_NAME, defaultCheckPolicy } from '@neodb/domain';
 import { identityEpochNow } from '../../../session/sessionIdentity';
 import { useApi } from '../../../context';
 import { useIdempotency } from '../../../lib/idempotency';
@@ -23,14 +23,14 @@ import { eulReul } from '../fail';
 import { addRows, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, type Basket, type BasketRow } from './basket';
 import { basketSnapshot, updateBasketNow, useBasket } from './basketStore';
 import { chgFields, chgOf, opRow, SEC_OPTIONS, valuesOfRow } from './change';
-import { josa, permOf, ruleCharsText } from '@neodb/rules';
+import { josa, ruleCharsText } from '@neodb/rules';
 import { blocking, CHECK_READ_FAIL, checkBody, checkSig, DEFAULT_CHECK, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
-import { chgNote, wordCascade } from './cascade';
+import { cascadeOf, chgNote, manualText, type CascadeRow, type TermRef } from './cascade';
 import { abbrOwner, ensureDictCtx, invalidateDictCtx, similarWord, srcName, useDictCtx } from './ctx';
 import { addDraft, nowStr, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
 import type { RedoBanner } from './redo';
 import { domainName, domainPhys, domainRow, domGuess, DOMAIN_TYPES, entityRow, groupsOf, termRow, TERM_DOMAINS, typeLabel, typeSpec, wordRow, type FormResult } from './forms';
-import { basketRequest, bodySig, checkReason, FORBIDDEN_TEXT, requestSig, submitFailure, type SubmitSnap } from './submit';
+import { basketRequest, bodySig, checkReason, requestDenyText, requestSig, submitFailure, type SubmitSnap } from './submit';
 
 export type FormKind = 'word' | 'domain' | 'term' | 'entity-term';
 export const FORM_KINDS: ReadonlyArray<[FormKind, string]> = [
@@ -204,7 +204,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   const stopped = (a: ServerAnswer): boolean => {
     if (!a || !('stop' in a)) return false;
     if (a.stop === 'auth') goLogin(a.status, a.error);
-    else if (a.stop === 'forbidden') toast(FORBIDDEN_TEXT, 'danger');
+    else if (a.stop === 'forbidden') toast(requestDenyText(), 'danger');
     else toast(a.text, 'danger');
     return true;
   };
@@ -355,6 +355,9 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   const nChanged = Object.keys(changed).length;
   const cascOpts = { sep: defaultCheckPolicy().naming.sep, ...(check.ready ? { analyze: (n: string, k: 'term' | 'entity-term') => check.analyze(n, k, []) } : {}) };
   const chgBusy = useRef(false);
+  // 지금 열린 변경 폼의 대상 · 입력값 — 반영 응답을 적용하기 전에 요청 때와 같은지 본다(TPG6F03-R1-10)
+  const chgSig = useRef('');
+  chgSig.current = chg ? JSON.stringify([chg.kind, chg.id, chg.ver, cv]) : '';
   const chgOk = async () => {
     if (!chg || chgBusy.current) return;
     chgBusy.current = true;
@@ -376,20 +379,27 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     }
     const nrow = opRow({ ...d0, domainName: d0.relations.domain?.name ?? null }, 'change', changed);
     // 단어 이름 · 약어 변경 → 쓰는 용어 변경 행 자동(목업 wordCascade · syncCascade — ‘변경 · 자동’). 구성 단어 기준이라 문맥을 기다린다
-    let casc: ReturnType<typeof wordCascade> = [];
+    let casc: CascadeRow[] = [];
+    let manual: TermRef[] = [];
     const vers = new Map<string, number>();
+    const sig0 = chgSig.current;
+    /** 기다리는 사이 값을 다시 고쳤거나 폼을 닫았거나 다른 항목의 폼을 열었으면 false — 이전 응답을 버린다(지금 폼 · 입력은 그대로) */
+    const fresh = () => chgSig.current === sig0;
     // 따라 바뀔 용어가 있을 때만 기다린다 — 그 밖의 변경은 누른 그 자리에서 담긴다(뒤이은 동작과 순서가 뒤바뀌지 않게)
     if (d0.kind === 'word' && d0.relations.terms.items.length && (changed['단어명'] || changed['영문약어명'])) {
       const ep0 = identityEpochNow();
       const cx = props.check ? null : (dctx ?? (await ensureDictCtx(qc, api)));
+      if (!fresh() || identityEpochNow() !== ep0) return;
       const port = props.check ?? (cx ? rulesCheckPort(cx) : check);
-      casc = wordCascade(d0, d0.relations.terms.items, changed['단어명']?.[1] ?? d0.name, changed['영문약어명']?.[1] ?? d0.abbr, {
+      const cr = cascadeOf(d0, d0.relations.terms.items, changed['단어명']?.[1] ?? d0.name, changed['영문약어명']?.[1] ?? d0.abbr, {
         sep: defaultCheckPolicy().naming.sep,
         ...(port.ready ? { analyze: (n: string, k: 'term' | 'entity-term') => port.analyze(n, k, []) } : {}),
       });
+      casc = cr.rows;
+      manual = cr.manual;
       // 자동 행은 읽을 때 버전(신청 itemVer)을 확인한 뒤에만 담는다(TPG6F03-06) — 하나라도 못 읽으면 아무것도 담지 않는다
       const got = await Promise.all(casc.map((c) => api.call('dictionaryGetItem', { path: { kind: c.ref.kind, id: c.ref.id } })));
-      if (identityEpochNow() !== ep0) return;
+      if (!fresh() || identityEpochNow() !== ep0) return;
       const auth = got.find((r) => !r.ok && r.status === 401);
       if (auth && !auth.ok) return goLogin(auth.status, auth.error);
       const bad = got.filter((r) => !r.ok).length;
@@ -417,7 +427,9 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     // 참조 목록이 잘렸으면(상세는 앞 일부만 준다) 다 담았다고 알리지 않는다(TPG6F03-05)
     const refs = d0.relations.terms;
     const cut = d0.kind === 'word' && refs.total > refs.items.length;
-    if (cut) toast(`‘${d0.name}’ 변경 — 칸 ${nChanged}개를 바구니에 반영했습니다 · 이 단어를 쓰는 용어 ${refs.total}건 중 읽은 ${refs.items.length}건만 확인했습니다 — 나머지 용어는 직접 변경을 담으세요`, 'info');
+    const man = manualText(manual, '않았습니다');
+    if (man) toast(`‘${d0.name}’ 변경 — 칸 ${nChanged}개를 바구니에 반영했습니다 · ${man}`, 'info');
+    else if (cut) toast(`‘${d0.name}’ 변경 — 칸 ${nChanged}개를 바구니에 반영했습니다 · 이 단어를 쓰는 용어 ${refs.total}건 중 읽은 ${refs.items.length}건만 확인했습니다 — 나머지 용어는 직접 변경을 담으세요`, 'info');
     else toast(`‘${d0.name}’ 변경 — 칸 ${nChanged}개를 바구니에 반영했습니다${casc.length ? ` · 이 단어를 쓰는 용어 ${casc.length}건도 함께 담김` : ''}`, 'success');
     setChg(null);
     setDirty(false);
@@ -1369,9 +1381,6 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   );
 }
 
-/** dict.request 허용 역할 이름(PERMS — 권한표가 바뀌면 문구도 따라간다) */
-export const requestRolesText = (): string => permOf('dict.request').roles.map((r) => ROLE_NAME[r as Role] ?? r).join(' · ');
-
 /**
  * 조회 전용 바구니(목업 779 ~ 783줄 · BH-dictionary-192) — dict.request가 없는 사용자가 상단 바 바구니(?basket=1)로 왔을 때.
  * 담긴 항목과 이유만 보인다. 신청 · 초안 · 담기 · 빼기 · 고치기 단추가 없고 서버 요청(검사 · 문맥 · 신청)도 하지 않는다.
@@ -1392,7 +1401,7 @@ export function ReadOnlyBasket(props: { uid: string; onClose: () => void }) {
       <div className="rp-body">
         <div className="banner u-mb-12" id="rq-ro">
           <Icon name="info" size={14} />
-          <div>조회 전용 — 사전 신청은 {requestRolesText()}만 올릴 수 있습니다.</div>
+          <div>조회 전용 — {requestDenyText()}</div>
         </div>
         <table className="tbl qtbl">
           <tbody id="q-body">
