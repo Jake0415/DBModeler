@@ -497,3 +497,37 @@ describe('수정 4(T-P2-G6F12c 재리뷰 3)', () => {
     ]);
   });
 });
+
+describe('수정 5(T-P2-G6F12c 재리뷰 4)', () => {
+  const tick = () => act(async () => new Promise((r) => setTimeout(r, 20)));
+  it('[BH-model-530] TPG6F12C-R4-01 PUT 대기 중 포커스 GET이 같은 작성 상태(done rev 2)를 돌려줘도 화면은 그대로 — 이어 온 409 detail.work = null을 그대로 반영 · 재시도 expectRev 0', async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    const done2 = () => W('done', 2, { doneAt: '2026-12-03T00:00:00.000Z' });
+    const s = await open(A({}, done2()), {
+      area: () => A({}, done2()),
+      put: async (b) =>
+        b.expectRev === 2
+          ? (await held, { status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: 'x', detail: { work: null } } })
+          : { status: 200, body: W(b.st as WorkState['st'], 1) },
+    });
+    await waitFor(() => expect(btn()!.textContent).toBe('작업 완료 풀기'));
+    fireEvent.click(btn()!);
+    await waitFor(() => expect(s.puts).toHaveLength(1));
+    const n0 = s.areaReads();
+    act(() => void window.dispatchEvent(new Event('focus')));
+    await waitFor(() => expect(s.areaReads()).toBeGreaterThan(n0));
+    await tick();
+    release();
+    await waitFor(() => expect(toasts()).toContain(WORK_STALE));
+    expect(ver().textContent).toBe('v3 · 작업 중');
+    expect(btn()!.textContent).toBe('작업 완료 표시');
+    fireEvent.click(btn()!);
+    fireEvent.click(within(dlg('작업 완료 표시')!).getByRole('button', { name: '작업 완료 표시' }));
+    await waitFor(() => expect(s.puts).toHaveLength(2));
+    expect(s.puts).toEqual([
+      { st: 'doing', expectRev: 2 },
+      { st: 'done', expectRev: 0 },
+    ]);
+  });
+});

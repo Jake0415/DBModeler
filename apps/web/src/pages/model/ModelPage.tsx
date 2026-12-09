@@ -368,11 +368,15 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   /* ----- 작성 상태(FB-3 — T-P2-G6F12c, 목업 model.html 324 ~ 344): 화면이 가진 기록 · PUT …/work ----- */
   const [workRec, setWorkRaw] = useState<WorkState | null>(area.version.work);
   const work$ = useRef(workRec);
-  /** 화면 작성 상태를 바꾼 횟수 — PUT을 보낸 뒤 다른 경로(포커스 GET 등)로 화면이 바뀌었는지 가린다(TPG6F12C-R3-01) */
+  /**
+   * 화면 작성 상태가 실제로 달라진 횟수 — PUT을 보낸 뒤 다른 경로(포커스 GET 등)로 화면이 바뀌었는지 가린다(TPG6F12C-R3-01).
+   * 버전 · rev · 상태 중 하나라도 다를 때만 센다 — 같은 값을 다시 반영한 것은 바뀐 것이 아니다(TPG6F12C-R4-01).
+   */
   const workSeq = useRef(0);
   const setWorkRec = (w: WorkState | null) => {
+    const o = work$.current;
+    if (o?.ver !== w?.ver || o?.rev !== w?.rev || o?.st !== w?.st) workSeq.current++;
     work$.current = w;
-    workSeq.current++;
     setWorkRaw(w);
   };
   /**
