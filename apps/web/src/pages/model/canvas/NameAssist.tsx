@@ -6,6 +6,7 @@
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { DictSearchItem } from '@neodb/api-client';
+import { PhysPreview } from '../dict/physPreview';
 import { useNodeActions } from './nodeCtx';
 import { JudgeLine, useNameJudge } from '../../standardize/pn33';
 
@@ -13,7 +14,8 @@ type Row = { k: 'term'; t: DictSearchItem } | { k: 'similar'; n: number } | { k:
 
 const SRC: Record<string, string> = { common: '공통', org: '기관' };
 
-export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 · Enter' }: { eid: string; aid: string | null; initial: string; placeholder?: string }) {
+/** preview = 통합 보기 — 입력 칸 옆에 물리명 미리보기(목업 577 · 1903) */
+export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 · Enter', preview = false }: { eid: string; aid: string | null; initial: string; placeholder?: string; preview?: boolean }) {
   const act = useNodeActions();
   const id = useId();
   const [v, setV] = useState(initial);
@@ -114,6 +116,7 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
           }
         }}
       />
+      {preview && <PhysPreview value={v} />}
       {judged && <JudgeLine row={judged} />}
       {rows.length > 0 && (
         <div className="acl attr-acl nopan nodrag nowheel" role="listbox" id={`${id}-l`} aria-label="용어 제안">

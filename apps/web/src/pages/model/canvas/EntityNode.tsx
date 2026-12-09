@@ -10,6 +10,7 @@ import type { DictSearchItem } from '@neodb/api-client';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { AttrSnap } from '@neodb/model-doc';
 import { hooks, usePhysOf } from '../registry';
+import { PhysPreview } from '../dict/physPreview';
 import { NameAssist } from './NameAssist';
 import { useNodeActions } from './nodeCtx';
 import type { EntityNodeData } from './toFlow';
@@ -18,7 +19,7 @@ import type { EntityNodeData } from './toFlow';
  * 엔터티 이름 입력 + 엔터티 용어 제안(BH-model-149 · 157 — 목업 #ent-terms 목록). 입력하면 사전 엔터티 용어를 찾아(0.12초 뒤) 이름 · 약어를 보여 주고,
  * 고르면 이름과 물리명(약어)을 채워 확정한다 — 새 엔터티는 이어서 식별자 입력 행. ↑↓ 이동 · Enter 고름/확정 · Esc 취소, 한글 조합 중 Enter · Esc는 입력기에만.
  */
-function Title({ id, name }: { id: string; name: string }) {
+function Title({ id, name, preview }: { id: string; name: string; preview: boolean }) {
   const act = useNodeActions();
   const lid = useId();
   const [v, setV] = useState(name);
@@ -80,6 +81,8 @@ function Title({ id, name }: { id: string; name: string }) {
         onKeyDown={onKey}
         onBlur={() => commit(null)}
       />
+      {/* 통합 보기에서만 — 물리명 미리보기(목업 589 · 1902) */}
+      {preview && <PhysPreview value={v} />}
       {list.length > 0 && (
         <div className="acl attr-acl nopan nodrag nowheel" role="listbox" id={`${lid}-l`} aria-label="엔터티 용어 제안">
           {list.map((t, i) => (
@@ -122,7 +125,7 @@ export function EntityBody({ d, measure = false }: { d: EntityNodeData; measure?
     if (d.attrEdit === a.id)
       return (
         <div className="ar" key={a.id}>
-          <NameAssist eid={e.id} aid={a.id} initial={a.name} />
+          <NameAssist eid={e.id} aid={a.id} initial={a.name} preview={A} />
         </div>
       );
     const kc = <span className="kc">{a.pk ? 'PK' : P && isFk ? 'FK' : ''}</span>;
@@ -203,7 +206,7 @@ export function EntityBody({ d, measure = false }: { d: EntityNodeData; measure?
         }}
       >
         {d.rename ? (
-          <Title id={e.id} name={e.name} />
+          <Title id={e.id} name={e.name} preview={A} />
         ) : (
           <span className="title">
             {P ? e.phys || e.name : e.name}
@@ -220,14 +223,14 @@ export function EntityBody({ d, measure = false }: { d: EntityNodeData; measure?
         {pk.map(row)}
         {isNew && d.attrPk && (
           <div className="ar pkr">
-            <NameAssist key={d.attrEdit} eid={e.id} aid={null} initial="" placeholder="식별자 입력 · Enter" />
+            <NameAssist key={d.attrEdit} eid={e.id} aid={null} initial="" placeholder="식별자 입력 · Enter" preview={A} />
           </div>
         )}
       </div>
       {rest.map(row)}
       {isNew && !d.attrPk && (
         <div className="ar">
-          <NameAssist key={d.attrEdit} eid={e.id} aid={null} initial="" />
+          <NameAssist key={d.attrEdit} eid={e.id} aid={null} initial="" preview={A} />
         </div>
       )}
       <div className="more">+ {rest.length}개 속성</div>
