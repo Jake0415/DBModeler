@@ -134,3 +134,42 @@ export async function loadUsages(q: Db | DbTx, ctx: RulesCtx, actor: Actor, kind
   const { current } = await loadUsageRows(q, ctx, actor, kind, item);
   return { total: current.length, items: current.slice(0, limit) };
 }
+
+/**
+ * 검색 한 쪽의 사용 수(DictSearchItem.use — T-P2-G6F16) — 상세 usageTotal과 같은 규칙을 여러 항목에 한 번에:
+ * 볼 수 있는 버전을 먼저 고르고(visibleVersions — 범위 밖 시스템 · 지운 영역 · 남의 결재 중 사본 제외) 영역마다 가장 새 버전 안에서만 역참조를 센다.
+ * 키 = `${kind}:${id}`. 쓰는 곳이 없는 항목은 맵에 없다(0).
+ */
+export async function loadUseCounts(db: Db | DbTx, ctx: RulesCtx, actor: Actor, items: ReadonlyArray<{ kind: DictKind; id: string; name: string }>): Promise<Map<string, number>> {
+  if (!items.length) return new Map();
+  return inSnapshot(db, async (q) => {
+    const out = new Map<string, number>();
+    const vers = await visibleVersions(q, ctx, actor);
+    const newest = new Map<string, VisibleVersion>();
+    for (const v of vers) if ((newest.get(v.areaId)?.ver ?? 0) < v.ver) newest.set(v.areaId, v);
+    const cur = [...newest.values()];
+    if (!cur.length) return out;
+    const keys = items.flatMap((it, i) => usageKeys(it.kind, it).map((k) => ({ i, rk: refKind(it.kind), key: k })));
+    if (!keys.length) return out;
+    const r = await q.execute(sql`
+      with vis as (
+        select t.a::uuid as area_id, t.v as ver
+        from unnest(${sql.param(cur.map((x) => x.areaId))}::text[], ${sql.param(cur.map((x) => x.ver))}::int[], ${sql.param(cur.map((x) => x.state))}::text[]) as t(a, v, s)
+          join model.model_versions mv on mv.area_id = t.a::uuid and mv.ver = t.v and mv.state = t.s
+      ), want as (
+        select * from unnest(${sql.param(keys.map((x) => x.i))}::int[], ${sql.param(keys.map((x) => x.rk))}::text[], ${sql.param(keys.map((x) => x.key))}::text[]) as w(i, ref_kind, ref_key)
+      ), hit as (
+        select distinct w.i, r.area_id, r.ver, r.item_id
+        from want w join model.judge_refs r on r.ref_kind = w.ref_kind and r.ref_key = w.ref_key join vis on vis.area_id = r.area_id and vis.ver = r.ver
+      )
+      select h.i, count(*)::int as n from hit h
+      where exists (select 1 from model.attr_idx a where a.area_id = h.area_id and a.ver = h.ver and a.item_id = h.item_id)
+         or exists (select 1 from model.entity_idx e where e.area_id = h.area_id and e.ver = h.ver and e.item_id = h.item_id)
+      group by h.i`);
+    for (const x of (r as unknown as { rows: Array<{ i: number; n: number }> }).rows) {
+      const it = items[Number(x.i)];
+      if (it) out.set(`${it.kind}:${it.id}`, Number(x.n));
+    }
+    return out;
+  });
+}

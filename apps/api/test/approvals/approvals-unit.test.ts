@@ -79,7 +79,7 @@ describe('[T-P2-202][R-07] docVisibility → SQL(appr-visibility.ts 대응표)',
   it('조건별 SQL — reqIs · histHas · ccHas · types · steps · systems(known/배열) · areas · lineHas · reqNot · lastApproverNot', () => {
     const q = (c: Parameters<typeof clauseSql>[0]) => render(clauseSql(c));
     expect(q({ reqIs: 'u1' })).toMatchObject({ sql: expect.stringMatching(/"req" = \$1/), params: ['u1'] });
-    expect(q({ histHas: 'u1' }).sql).toMatch(/exists \(select 1 from "appr"\."doc_history" h where h\.doc_id = "appr"\."documents"\."id" and h\.who = \$1\)/);
+    expect(q({ histHas: 'u1' }).sql).toMatch(/exists \(select 1 from "appr"\."doc_history" h where h\.doc_id = "appr"\."documents"\."id" and h\.who = \$1 and h\.act = any\(array\[/); // 결재 행위 행만(T-P2-G6F16)
     expect(q({ ccHas: 'u1' }).sql).toMatch(/\$1 = any\("appr"\."documents"\."cc"\)/);
     expect(q({ types: ['dict'] })).toMatchObject({ sql: expect.stringMatching(/"type" = any\(array\[\$1\]::text\[\]\)/), params: ['dict'] });
     expect(q({ types: [] }).sql).toMatch(/false/);

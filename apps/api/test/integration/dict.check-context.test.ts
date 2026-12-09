@@ -87,7 +87,8 @@ describe('통합: 사전 검사 문맥 GET /dictionary/check-context(T-P2-G6F11 
 
   it('[TPG6F14-01] 본문 = dict · open · policy · classes · groups · types · sysName만 — dict는 반영된(ver > 0) 단어 · 도메인 전부(용어 · 엔터티 용어 · 코드는 싣지 않음), system 없으면 공통 타입 · sysName 빈 객체', async () => {
     const { r, c } = await ctxOf('tmod');
-    expect(Object.keys(c).sort()).toEqual(['classes', 'dict', 'groups', 'open', 'policy', 'sysName', 'types']);
+    // T-P2-G6F16 — 결재선 미리보기(linePreview, 계약 G6F15 선택 칸)가 더해졌다
+    expect(Object.keys(c).sort()).toEqual(['classes', 'dict', 'groups', 'linePreview', 'open', 'policy', 'sysName', 'types']);
     expect(c.dict.map((x) => x.kind).filter((k, i, a) => a.indexOf(k) === i).sort()).toEqual(['domain', 'word']);
     expect(c.dict.find((x) => x.id === 'W-1')).toMatchObject({ kind: 'word', name: '고객', abbr: 'CUST', ver: 1, status: 'active' });
     expect(c.dict.find((x) => x.id === 'D-1')).toMatchObject({ kind: 'domain', name: '번호V20' });

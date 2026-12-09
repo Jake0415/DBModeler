@@ -72,6 +72,8 @@ export function createJudgeApprHandler(o: { getDb: () => Db; getSender: () => Jo
   return async (e) => {
     const docId = typeof e.payload.docId === 'string' ? e.payload.docId : null;
     if (!docId) return;
+    // 의견(act comment — T-P2-G6F16)은 단계 · 항목을 바꾸지 않아 판정에 영향이 없다 — 머리를 건드리지 않는다
+    if (e.payload.act === 'comment') return;
     const r = await markApprAffected(o.getDb(), docId);
     // 이미 stale · failed · building인 영향 머리도 훑기를 다시 깨운다 — 앞선 깨우기가 실패했어도 outbox 재시도가 깨운다(TP2502-R1-03)
     if (r.marked || r.pending) {
