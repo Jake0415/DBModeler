@@ -4,7 +4,6 @@
 // 입력은 달라 보여도 직렬화한 본문이 같으면 같은 키
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, waitFor } from '@testing-library/react';
-import { QueryClient } from '@tanstack/react-query';
 import * as Y from 'yjs';
 import { addEntity, liveItems, transactAtomic } from '@neodb/model-doc';
 import { meOf } from './fixtures';
@@ -13,7 +12,7 @@ import { AREA, fakeVersions, sentOf, type FakeVersions } from './modelVersionsSe
 import type { Responder } from './render';
 import type { ModelConfirmHost } from '../src/pages/model-confirm/types';
 import { STALE_TARGET, T } from '../src/pages/model-confirm/confirmRules';
-import { ME_QUERY_KEY, applyIdentity, identityEpochNow } from '../src/session/sessionIdentity';
+import { identityEpochNow } from '../src/session/sessionIdentity';
 
 afterEach(() => cleanup());
 
@@ -74,12 +73,6 @@ const clickGo = async () => {
 };
 const posts = (f: FakeVersions) => sentOf(f, 'POST', SUBMIT);
 const keyOf = (p: { headers: Headers } | undefined) => p?.headers.get('idempotency-key');
-/** 계정 정체가 바뀜(D-056) — 직전 나와 다른 나가 확인되면 정체 epoch가 오른다 */
-const changeIdentity = () => {
-  const q = new QueryClient();
-  q.setQueryData(ME_QUERY_KEY, ME());
-  applyIdentity(q, { ...ME(), id: 'tother' });
-};
 
 describe('[TPG6F02-R2-01] 간직한 신청을 다시 보내기 전에 지금 제출 대상 · 계정과 견준다', () => {
   it('결과를 모르는 신청 뒤 같은 영역 · 버전의 저장 순번이 오르면 옛 expectedSeq를 다시 보내지 않는다 — 새 판정 · 새 본문 · 새 키', async () => {
@@ -123,19 +116,30 @@ describe('[TPG6F02-R2-01] 간직한 신청을 다시 보내기 전에 지금 제
     await waitFor(() => expect(toastText()).toContain(STALE_TARGET));
     expect(posts(f)).toHaveLength(1);
   });
-  it('[D-056] 간직할 때와 계정 정체(epoch)가 다르면 앞 계정의 본문 · 키를 다시 보내지 않는다 — 새 키', async () => {
+  it('[D-056][TPG6F02-R3-01] 간직한 뒤 다른 계정으로 바뀌면(실제 계정 전환) 앞 계정의 본문 · 키를 다시 보내지 않는다 — 새 계정이 넣은 사유 · 새 키', async () => {
+    const live: Partial<ConfirmLive> = {};
     const f = fakeVersions(ME());
-    await openConfirm(f);
-    typeWhy();
+    await openConfirm(f, {}, live);
+    typeWhy('앞 계정의 사유');
     f.queue.submit = ['network'];
     await clickGo();
     await waitFor(() => expect(posts(f)).toHaveLength(1));
     const at = identityEpochNow();
-    changeIdentity();
+    await act(async () => {
+      live.setMe!({ ...ME(), id: 'tmod2', name: '다른 모델러' });
+    });
     expect(identityEpochNow()).toBe(at + 1);
+    // 앞 계정의 사유는 남지 않는다 — 새 계정이 사유를 넣어야 신청할 수 있다
+    expect($<HTMLTextAreaElement>('#cf-why')!.value).toBe('');
+    await clickGo();
+    expect(posts(f)).toHaveLength(1);
+    typeWhy('새 계정의 사유');
     await clickGo();
     await waitFor(() => expect(posts(f)).toHaveLength(2));
     const [p1, p2] = posts(f);
+    expect(p1!.body).toMatchObject({ why: '앞 계정의 사유' });
+    expect(p2!.body).toMatchObject({ expectedSeq: 128, why: '새 계정의 사유' });
+    expect(JSON.stringify(p2!.body)).not.toContain('앞 계정의 사유');
     expect(keyOf(p2)).toBeTruthy();
     expect(keyOf(p2)).not.toBe(keyOf(p1));
   });

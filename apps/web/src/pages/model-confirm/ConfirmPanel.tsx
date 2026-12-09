@@ -24,7 +24,17 @@ import { fetchVersions, versionsKey, type ConfirmCtl } from './useConfirmCtl';
 
 type Problem = { text: string; action: 'check' | 'reload' } | null;
 
+/**
+ * TPG6F02-R3-01 ①(D-056): 패널의 계정별 상태(사유 · 참조자 고름 · 간직한 신청 · 멱등 키 · 진행 표시 · 안내 띠)는 계정 하나의 것이다.
+ * 계정(사용자 id)이 바뀌면 안쪽을 새로 만들어 통째로 버린다 — 앞 계정의 값이 다음 계정의 본문 · 키로 넘어갈 길이 없다(길마다 막지 않는다).
+ * 같은 계정으로 /auth/me만 다시 확인했거나 같은 사람의 역할 · 담당 범위만 바뀐 경우에는 자기 입력이라 남긴다(앞의 것은 아무것도 안 바뀌고, 뒤의 것은 go()의 epoch 확인이 맡는다).
+ * 진행 중이던 요청은 안쪽이 사라질 때 요청 토큰이 무효가 되어 화면을 건드리지 않고, 아직 보내지 않았으면 보내지 않는다.
+ */
 export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
+  return <ConfirmPanelBody key={ctl.me.id} ctl={ctl} />;
+}
+
+function ConfirmPanelBody({ ctl }: { ctl: ConfirmCtl }) {
   const api = useApi();
   const toast = useToast();
   const idem = useIdempotency();
@@ -110,6 +120,13 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
       if (pre.open) setProblem({ text: pre.text, action: 'check' });
       return true;
     };
+    // TPG6F02-R3-01 ②(D-056): 요청을 시작한 계정 정체 — 판정 · 연결 문서를 읽는 사이 바뀌었으면 이 요청은 앞 계정이 시작한 것이라 보내지 않는다
+    const startEpoch = identityEpochNow();
+    /**
+     * POST 바로 앞(새 신청 길 · 간직본 재전송 길 공통): 최신 보류 · 권한 · 잠금(R2-03 · 목업 1509) → 시작한 계정 정체 그대로인가.
+     * 지금 화면 값으로 못 하는 이유가 있으면 그 안내가 먼저다(같은 사람의 권한이 빠진 경우 — 이유 없이 끝내지 않는다). 이유가 없는데 정체만 바뀌었으면 조용히 끝낸다.
+     */
+    const halted = (): boolean => refused() || startEpoch !== identityEpochNow();
     // 보류 · 권한 · 잠금(판정을 기다리지 않는 것) 먼저
     if (refused()) return;
     running.current = true;
@@ -132,8 +149,11 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
         }
       }
       let send: Sent;
-      if (held && held.input === inputSig) send = held;
-      else {
+      if (held && held.input === inputSig) {
+        // 간직한 신청을 다시 보내는 길도 POST 바로 앞 확인을 거친다(R2-03 · R3-01 ②)
+        if (halted()) return;
+        send = held;
+      } else {
         // 359 · TPG6F02-02 · R1-02: 지금 순번의 끝까지 읽은 표준 판정으로만 — 없거나 읽는 사이 대상이 바뀌었으면 신청하지 않는다
         const j = await ctl.judgeNow(ticket.current);
         if (!ticket.current()) return;
@@ -173,13 +193,14 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
           toast(T.judgeMoved, 'danger');
           return;
         }
+        // R2-03(목업 1509) · R3-01 ②: POST 바로 앞 — 연결 문서를 읽는 사이 미저장 편집 · 권한 · 잠금이 바뀌었거나(저장 순번은 그대로여도)
+        // 계정 정체가 바뀌었으면 보내지 않는다. 본문 · 키를 만들기 전에 본다 — 앞 계정의 사유 · 참조자로 본문을 만들지 않고 멱등 키도 남기지 않는다
+        if (halted()) return;
         const body = { expectedRev: t.expectedRev, expectedSeq: t.expectedSeq, title: `${h.systemName} › ${h.areaName} v${t.ver} 확정`, why: why.trim(), ...(cc.length ? { cc: [...cc] } : {}) };
         // TP2603x-02: 422 항목을 묶을 제출 시점 문서 리비전
         send = { areaId: t.areaId, ver: t.ver, body, key: idem.key(JSON.stringify(body)), input: inputSig, rev: c2.host.items, epoch: identityEpochNow() };
       }
-      // R2-03(목업 1509): POST 바로 앞 — 연결 문서를 읽는 사이 미저장 편집 · 권한 · 잠금이 바뀌었으면(저장 순번은 그대로여도) 보내지 않는다.
-      // 간직한 신청을 다시 보내는 길도 같은 확인을 거친다
-      if (refused()) return;
+      // 여기부터 POST까지 기다림(await)이 없다 — 위 두 길의 확인이 곧 POST 바로 앞 확인이다
       const t = send;
       const rev = send.rev;
       // R2-01: 보낸 신청은 끊지 않는다 — 응답(성공 · 실패 · 예외)을 받은 뒤에만 다시 읽는다
