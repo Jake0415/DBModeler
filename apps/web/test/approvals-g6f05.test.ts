@@ -349,3 +349,22 @@ describe('실행 · 알림', () => {
     expect(panelText()).not.toContain('승인된 용어를 모델에 반영하세요.');
   });
 });
+
+describe('처리 이력', () => {
+  it('[BH-approvals-123] 항목 반려 이력 줄 — ‘항목 n건 반려’(반려한 항목 수)', async () => {
+    const d = doc({ ...A, items: [W1, { ...W2, status: 'rejected', rejectWhy: '중복' }], history: [hist({ act: 'reject_items', step: 'da', why: '중복', items: ['k2'], label: '항목 반려' })] });
+    await open('/approvals', 'tda', q(d));
+    await waitFor(() => expect($('[data-tab="hist"]')).not.toBeNull());
+    tab('hist');
+    expect($('#dp-hist')?.textContent).toContain('항목 1건 반려');
+  });
+});
+
+import { changedOf } from '../src/pages/approvals/model/useModelDocInfo';
+describe('모델 문서 사본 정보', () => {
+  it('[BH-approvals-159] 직전 확정본이 없으면(v1) 짝지을 대상이 없어 변경 0 — 서버가 전부 ‘추가’로 세어도(목업 siRows: !prev → same)', () => {
+    expect(changedOf({ baseVer: null, total: 5 })).toBe(0);
+    expect(changedOf({ baseVer: 1, total: 7 })).toBe(7);
+    expect(changedOf(null)).toBeNull();
+  });
+});

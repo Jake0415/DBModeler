@@ -567,7 +567,7 @@ function History({ d }: { d: ApprovalDetail }) {
             <td className="mono u-nowrap">{fmtAt(h.at)}</td>
             <td>{h.whoName || h.who}</td>
             <td>
-              {h.act === 'submit' ? '신청' : h.label || apprActLabel(h.step, h.act)}
+              {h.act === 'submit' ? '신청' : h.act === 'reject_items' && h.items.length ? `항목 ${h.items.length}건 반려` : h.label || apprActLabel(h.step, h.act)}
               {h.self && <span className="muted"> (자기 승인)</span>}
             </td>
             <td className="caption">{h.why}</td>
