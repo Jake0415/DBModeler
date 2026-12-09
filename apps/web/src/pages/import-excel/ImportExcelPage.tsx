@@ -231,9 +231,9 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
     if (tok !== run.current) return null;
     if (!p.ok) return readFail(p), null;
     if (!is.ok) return readFail(is.r), null;
-    // 목업 393: 부모를 찾은 다른 영역 참조는 기본 ‘참조로 가져오기’(BH-import-excel-056) — 묶음마다 처음 ③에 올 때 한 번만 서버 선택으로 맞춘다.
+    // 목업 393: 부모를 찾은(par.ok — 쓸 수 없는 부모는 parentEntityId null · Z-06) 다른 영역 참조는 기본 ‘참조로 가져오기’(BH-import-excel-056) — 묶음마다 처음 ③에 올 때 한 번만 서버 선택으로 맞춘다.
     // 사용자가 끈 뒤(asReference를 직접 바꿈)에는 다시 켜지 않는다
-    const want = [...new Set(p.data.plan.relations.filter((r) => r.parentKind === 'other' && r.status === 'new' && !r.take).map((r) => r.parentPhys))];
+    const want = [...new Set(p.data.plan.relations.filter((r) => r.parentKind === 'other' && r.parentEntityId !== null && r.status === 'new' && !r.take).map((r) => r.parentPhys))];
     if (toStep3 && want.length && !b.choices.asReference.length && !autoRef.current.has(b.id)) {
       autoRef.current.add(b.id);
       const u = await api.call('modelImportsUpdateChoices', { path: { id: b.id }, body: { choices: { ...b.choices, asReference: want } }, headers: { 'If-Match': String(b.rev) } });

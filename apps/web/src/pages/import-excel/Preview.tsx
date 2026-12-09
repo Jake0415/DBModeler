@@ -16,6 +16,19 @@ export interface Pre {
 type DraftTable = ModelImportPlan['draft']['tables'][number];
 const low = (s: string) => s.toLowerCase();
 
+/**
+ * 다른 영역 부모를 쓸 수 없는 관계의 이유(목업 import-excel.html 372 par.ok · par.why → 475 · Z-06). 서버는 쓸 수 없는 부모(확정본 없음 ·
+ * 확정본에 그 테이블 없음)를 parentEntityId null · take false로 보내고, 이유는 같은 행의 REF_OTHER_UNAVAILABLE 경고 params.why에 둔다(rules model-def-plan 266).
+ * 쓸 수 있으면 null.
+ */
+export function otherUnusable(r: PlanRelation, draftOf: (p: string) => DraftTable | undefined, issues: ImportIssue[]): string | null {
+  if (r.parentKind !== 'other' || r.parentEntityId !== null) return null;
+  const col = draftOf(r.child)?.columns.find((c) => low(c.phys) === low(r.columns[0]?.col ?? ''));
+  const hit = issues.find((x) => x.code === 'REF_OTHER_UNAVAILABLE' && (!col || (x.sheet === col.at.sheet && x.row === col.at.row)));
+  const why = hit?.params?.['why'];
+  return typeof why === 'string' && why ? why : '참조할 수 있는 확정본이 없어 참조로 가져올 수 없습니다';
+}
+
 export function tabsOf(pre: Pre): Array<[Tab, string, number | null]> {
   const t: Array<[Tab, string, number | null]> = [
     ['iss', '문제', pre.issues.length],
@@ -36,7 +49,7 @@ export function optimistic(pre: Pre, choices: ImportChoices): Pre {
       ...pre.plan,
       plan: {
         ...pre.plan.plan,
-        relations: pre.plan.plan.relations.map((r) => (r.parentKind === 'other' && r.status === 'new' ? { ...r, take: ref.has(low(r.parentPhys)) } : r)),
+        relations: pre.plan.plan.relations.map((r) => (r.parentKind === 'other' && r.status === 'new' ? { ...r, take: r.parentEntityId !== null && ref.has(low(r.parentPhys)) } : r)),
         tables: pre.plan.plan.tables.map((t) => {
           const v = choices.revive[t.phys];
           return t.revive && v && (t.action === 'add' || t.action === 'revive') ? { ...t, action: v === 'revive' ? 'revive' : 'add', reviveChoice: v } : t;
@@ -390,9 +403,12 @@ function RelTab({ pre, draftOf, areaName, busy, onTake }: { pre: Pre; draftOf: (
             const must = fk.length > 0 && fk.every((c) => c && (c.pk || c.required));
             const ct = tableOf.get(low(r.child));
             const pn = `${r.parentKind === 'other' ? `${areaName(r.parentAreaId)} › ` : ''}${parent?.logical ?? r.parentPhys}`;
+            const no = otherUnusable(r, draftOf, pre.issues);
             const act =
               r.status === 'skip' ? (
                 <span className="caption muted">{ct?.action === 'skip' ? '자식 테이블이 이미 있음' : '자식 테이블이 오류 · 중복으로 빠짐'} — 만들지 않음</span>
+              ) : no !== null ? (
+                <span className="caption u-danger">{no}</span>
               ) : r.parentKind === 'other' ? (
                 <label className="flex caption">
                   <input type="checkbox" data-take={i} checked={r.take} disabled={busy} aria-label={`${pn} → ${child?.logical ?? r.child} 참조로 가져오기`} onChange={(e) => onTake(r, e.target.checked, `[data-take="${i}"]`)} /> 참조로 가져오기

@@ -7,6 +7,7 @@ import { STD_ALIGN_ACTION_LABEL, STD_JUDGE_LABEL, type StdAlignAction } from '@n
 import { dxText, unregWord } from './dx';
 import type { StdAlignRow } from './port';
 import { ST_LOOK, actionDim, firstAction, isTodo, type ChipKey } from './rules';
+import './standardize.css';
 
 export interface Recorded {
   st: 'ex' | 'na';
