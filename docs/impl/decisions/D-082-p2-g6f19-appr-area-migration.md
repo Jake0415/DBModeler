@@ -9,3 +9,8 @@
 - 이유: 계약 작업을 따로 하나 세우면 한 단계가 더 늘어난다. 바뀌는 것은 제약 하나를 넓히는 일뿐이다.
 - 지키는 것: 잠금 파일 · 계약 조각(api-client)은 고치지 않는다. 마이그레이션은 이 worktree DB에만 적용한다. G4에서 main DB에 `db:migrate`를 돌린다.
 - 되돌리는 방법: 0021로 원래 제약을 다시 건다(그 전에 dict 문서의 area를 null로).
+
+## 덧붙임(12-09) — packages/rules std-align.ts 범위 예외
+- standardize-068(T-DONE 행 ‘용어 적용’): alignChanges가 alignActions에 없는 처리를 not_allowed로 건너뛰어 T-DONE 행의 apply_term이 0건이 된다(std-align.ts 159, 목업 standardize.html 467 ~ 480).
+- 결정: **(A) G6F19가 alignChanges에서 `T-DONE + apply_term`만 허용한다.** 목록 actions는 그대로 둔다. API에서 규칙을 우회하는 처리는 규칙을 둘로 나누므로 쓰지 않는다.
+- 되돌리는 방법: 그 조건 한 줄을 지운다.
