@@ -795,3 +795,4 @@
 | F-787 | 중간 | G6F29 보고 — 준수율 ‘미준수 n’ 바로가기(firstBad)가 미준수 속성 있는 엔터티만 찾음 → 엔터티만 미준수(MD-54)이면 ‘미준수 항목이 없습니다’ | T-P2-G6F29 | P3 |
 | F-788 | 중간 | G6F29 보고 — complianceOf 테이블명 ≠ 엔터티 용어 물리명 판정은 entityTerms를 줄 때만, 지금 API · 화면이 사전을 넘기지 않아 연결 여부만 봄 | T-P2-G6F29 | P3 |
 | F-789 | 중간 | G6F30 리뷰 [TPG6F30-01] model-grid-page 365 — cleanup() 예외 · runOnlyPendingTimersAsync 거부 시 vi.useRealTimers()에 닿지 않아 뒤 시험에 가짜 시계가 남을 수 있음 → 안쪽 try/finally에서 실제 시계 복귀 | T-P2-G6F30 | P3 |
+| F-790 | 중간 | G6F29 리뷰 [TPG6F29-05] 산출물 병합 우선순위 · ?snap= 통합 시험이 값까지 비교하지 않음 — 수정 1에서 단위 1건 보강, 통합 값 비교는 남음 | T-P2-G6F29 | P3 |
