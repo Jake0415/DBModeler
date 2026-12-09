@@ -57,7 +57,7 @@ export function DictTab(p: DictTabProps) {
     let live = true;
     const t = setTimeout(() => {
       void p.api
-        .call('dictionarySearchItems', { query: { q: v, kind: 'term', limit: DICT_LIMIT } })
+        .call('dictionarySearchItems', { query: { q: v, kind: 'term', limit: DICT_LIMIT, match: 'contains' } }) // D-085 — 목업 217: 용어명 · 약어(대문자) 포함
         .then((r) => {
           if (live && r.ok) setRes({ q: v, items: r.data.items.slice(0, DICT_LIMIT), total: r.data.total });
         })

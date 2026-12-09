@@ -83,6 +83,22 @@ describe('[T-P2-102] 사전 검색 SQL 조립', () => {
     expect(ch.values[0]).toBe('ㄱㄱ%');
   });
 
+  it('[D-085] match=contains — 2글자도 이름 · 약어 포함(ilike %..%) · search_extra 없음 · 순위 정확 → 앞부분 → 포함(금칙어 0 없음) · % 이스케이프', () => {
+    const c = build({ q: 'no', match: 'contains' });
+    expect(c.text).toContain('(name ilike $1 or abbr ilike $2)');
+    expect(c.text).not.toContain('search_extra ilike');
+    expect(c.text).not.toContain('unnest(h.forbidden)');
+    expect(c.values.slice(0, 2)).toEqual(['%no%', '%NO%']);
+    expect(build({ q: '번호', match: 'contains' }).values[0]).toBe('%번호%');
+    expect(build({ q: '1%', match: 'contains' }).values[0]).toBe('%1\\%%');
+    const values: unknown[] = [];
+    const text = rankSql(parseSearchQuery({ q: '고객번호', match: 'contains' }), (v) => { const i = values.indexOf(v); if (i < 0) values.push(v); return `$${i < 0 ? values.length : i + 1}`; });
+    expect(text).toBe('case when h.name = $1 or h.abbr = $1 then 1 when h.name like $2 or h.abbr like $2 then 2 else 3 end');
+    // 기본(auto) 3글자 이상은 그대로 search_extra · 금칙어 순위(사전 화면 회귀 없음)
+    expect(build({ q: '고객번호' }).text).toContain('search_extra ilike');
+    expect(rank('고객번호').text).toContain('then 0');
+  });
+
   it('LIKE 특수 글자 · 따옴표는 이스케이프된 패턴 값으로만(SQL 글자에 검색어가 들어가지 않는다)', () => {
     const { text, values } = build({ q: "a%_'zq" });
     expect(text).not.toContain('zq');

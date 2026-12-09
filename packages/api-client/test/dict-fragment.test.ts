@@ -90,10 +90,12 @@ describe('사전 계약 조각 — 내용', () => {
     expect(byId.dictionaryGetItem).toEqual(expect.arrayContaining(['VALIDATION_FORMAT', 'NOT_FOUND']));
   });
 
-  it('[ST-R01] 검색 매개변수 = q · kind · src · page · limit · cursor — 사용자 · 프로젝트 사전을 고르는 값이 없다', () => {
+  it('[ST-R01 · D-085] 검색 매개변수 = q · kind · src · match · page · limit · cursor — 사용자 · 프로젝트 사전을 고르는 값이 없다', () => {
     const s = ops.find((o) => o.operationId === 'dictionarySearchItems')!;
     const names = s.parameters!.map((p) => p.name ?? p.$ref!.split('/').pop()!.toLowerCase());
-    expect(names).toEqual(['q', 'kind', 'src', 'page', 'limit', 'cursor']);
+    expect(names).toEqual(['q', 'kind', 'src', 'match', 'page', 'limit', 'cursor']);
+    const match = s.parameters!.find((p) => p.name === 'match')!;
+    expect(match).toMatchObject({ in: 'query', required: false, schema: { type: 'string', enum: ['auto', 'contains'], default: 'auto' } });
     expect(Object.keys(doc.components.schemas.DictSearchPage!.properties!)).toEqual(['items', 'total', 'totalCapped', 'nextCursor', 'mode']);
   });
 

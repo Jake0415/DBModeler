@@ -5,8 +5,11 @@
  */
 import type { ApiClient, DictSearchItem } from '@neodb/api-client';
 
-export async function searchDict(api: ApiClient, q: string, kind: 'term' | 'entity-term', limit: number): Promise<DictSearchItem[]> {
-  const r = await api.call('dictionarySearchItems', { query: { q, kind, limit } }).catch(() => null);
+/**
+ * match — 'contains'면 길이와 상관없이 용어명 · 약어 포함 일치(D-085 · 목업 model.html 1659 자동완성 · 비슷한 용어). 기본 auto = 사전 화면과 같은 규칙.
+ */
+export async function searchDict(api: ApiClient, q: string, kind: 'term' | 'entity-term', limit: number, match: 'auto' | 'contains' = 'auto'): Promise<DictSearchItem[]> {
+  const r = await api.call('dictionarySearchItems', { query: { q, kind, limit, match } }).catch(() => null);
   return r && r.ok ? r.data.items : [];
 }
 

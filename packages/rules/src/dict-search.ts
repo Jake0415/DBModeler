@@ -10,6 +10,9 @@ export type DictKindRule = (typeof DICT_KINDS)[number];
 type DictKind = DictKindRule;
 type DictSearchKind = 'all' | DictKind;
 type DictSearchSrc = 'all' | (typeof DICT_SRC)[number];
+/** 검색 match(@neodb/domain DICT_SEARCH_MATCH 사본, D-085) — auto = 길이로 앞부분 · 부분, contains = 이름 · 약어 포함 일치 */
+const DICT_SEARCH_MATCH = ['auto', 'contains'] as const;
+export type DictSearchMatchRule = (typeof DICT_SEARCH_MATCH)[number];
 export const SEARCH_RULE_NUMBERS = {
   countCap: 1000,
   prefixMaxLen: 2,
@@ -32,6 +35,7 @@ const {
 } = SEARCH_RULE_NUMBERS;
 export const DICT_KINDS_RULE: readonly DictKind[] = DICT_KINDS;
 export const DICT_SRC_RULE: readonly string[] = DICT_SRC;
+export const DICT_SEARCH_MATCH_RULE: readonly DictSearchMatchRule[] = DICT_SEARCH_MATCH;
 
 /**
  * 사전 검색 규칙(T-P2-101) — 23-performance-spike §6-1 #1 · 목업 dictionary.html match1 · match(SC-10). 입력을 명시적으로 받는 순수 함수(DB 없음).
@@ -122,6 +126,8 @@ export type SearchPlan =
   | {
       /** 붙여 쓴 검색어의 모드 — 2자 이하 = 앞부분 일치 · 3자 이상 = 부분 일치 */
       mode: 'prefix' | 'contains';
+      /** match=contains로 계획했을 때만(D-085) — 이름 · 약어 포함 일치만, search_extra · 금칙어 순위 없음. auto면 없다 */
+      match?: 'contains';
       q: string;
       /** 갈래들의 OR — 갈래 = 조건들의 AND. [0] = 붙여 쓴 검색어, [1] = 단어마다(여러 단어일 때만) */
       anyOf: SearchClause[][];
@@ -134,13 +140,13 @@ const lenOf = (s: string) => [...s].length;
  * 단어 하나의 조건. 초성만 = 초성 열. 그 밖에는 이름 · 약어(약어에 올 수 있는 글자일 때, 대문자 패턴) +
  * 부분 일치일 때만 search_extra(영문 · 설명 · 이음동의어 · 금칙어 — 공백을 지운 값).
  */
-function clauseOf(word: string, mode: 'prefix' | 'contains'): SearchClause {
+function clauseOf(word: string, mode: 'prefix' | 'contains', extra = true): SearchClause {
   const wrap = (s: string) => (mode === 'prefix' ? `${escapeLike(s)}%` : `%${escapeLike(s)}%`);
   if (isChosungOnly(word)) return { word, mode, any: [{ col: 'chosung', op: 'like', pattern: wrap(word) }] };
   const op = mode === 'prefix' ? 'like' : 'ilike';
   const any: SearchMatch[] = [{ col: 'name', op, pattern: wrap(word) }];
   if (ABBR_CHARS.test(word)) any.push({ col: 'abbr', op, pattern: wrap(word.toUpperCase()) });
-  if (mode === 'contains') any.push({ col: SEARCH_COLUMNS_RULE.extraColumn, op: 'ilike', pattern: wrap(word) });
+  if (mode === 'contains' && extra) any.push({ col: SEARCH_COLUMNS_RULE.extraColumn, op: 'ilike', pattern: wrap(word) });
   return { word, mode, any };
 }
 const modeOf = (s: string): 'prefix' | 'contains' => (lenOf(s) <= SEARCH_PREFIX_MAX_LEN ? 'prefix' : 'contains');
@@ -150,12 +156,18 @@ const modeOf = (s: string): 'prefix' | 'contains' => (lenOf(s) <= SEARCH_PREFIX_
  * 여러 단어(공백으로 나뉨, 목업 match): (붙여 쓴 검색어 — "고객 번호" → 고객번호) 또는 (단어마다 AND). 단어마다 갈래는
  * 3자 이상 단어가 하나라도 있으면 모든 단어를 부분 일치(긴 단어의 trigram 색인이 고르고 짧은 단어는 거르기만), 모두 2자 이하면 단어마다 앞부분 일치.
  * 단어는 SEARCH_WORDS_MAX개까지 — 넘는 단어는 마지막 단어에 붙인다.
+ * match=contains(D-085, 목업 model.html 217 사전 탭 · 1659 자동완성): 길이와 상관없이 모든 갈래를 이름 · 약어(대문자) 포함 일치로(search_extra 없음).
  */
-export function planSearch(q: string): SearchPlan {
+export function planSearch(q: string, opts: { match?: DictSearchMatchRule } = {}): SearchPlan {
   if (q === '') return { mode: 'all', countCap: null };
   const split = q.split(' ').filter(Boolean);
   const words = split.length > SEARCH_WORDS_MAX ? [...split.slice(0, SEARCH_WORDS_MAX - 1), split.slice(SEARCH_WORDS_MAX - 1).join('')] : split;
   const joined = words.join('');
+  if (opts.match === 'contains') {
+    const anyOf: SearchClause[][] = [[clauseOf(joined, 'contains', false)]];
+    if (words.length > 1) anyOf.push(words.map((w) => clauseOf(w, 'contains', false)));
+    return { mode: 'contains', match: 'contains', q, anyOf, countCap: SEARCH_COUNT_CAP };
+  }
   const mode = modeOf(joined);
   const anyOf: SearchClause[][] = [[clauseOf(joined, mode)]];
   if (words.length > 1) {
@@ -253,10 +265,12 @@ export function planPage(p: { page?: string | number; limit?: string | number; c
 export const parseDictKind = (v: string | undefined): DictKind | null => ((DICT_KINDS as readonly string[]).includes(v ?? '') ? (v as DictKind) : null);
 
 /** 검색 필터 — kind = all | 종류, src = all | common | org. 사전은 서버에 하나라 사용자 · 프로젝트 사전 선택값이 없다(ST-R01) */
-export function parseSearchFilters(p: { kind?: string; src?: string }): { ok: true; kind: DictSearchKind; src: DictSearchSrc } | RuleFail {
+export function parseSearchFilters(p: { kind?: string; src?: string; match?: string }): { ok: true; kind: DictSearchKind; src: DictSearchSrc; match: DictSearchMatchRule } | RuleFail {
   const kind = p.kind || 'all';
   if (kind !== 'all' && !parseDictKind(kind)) return fail('VALIDATION_FORMAT', 'kind', `종류는 all · ${DICT_KINDS.join(' · ')} 중 하나입니다`);
   const src = p.src || 'all';
   if (src !== 'all' && !(DICT_SRC as readonly string[]).includes(src)) return fail('VALIDATION_FORMAT', 'src', '출처는 all · common · org 중 하나입니다');
-  return { ok: true, kind: kind as DictSearchKind, src: src as DictSearchSrc };
+  const match = p.match || 'auto';
+  if (!(DICT_SEARCH_MATCH as readonly string[]).includes(match)) return fail('VALIDATION_FORMAT', 'match', '일치 방식은 auto · contains 중 하나입니다');
+  return { ok: true, kind: kind as DictSearchKind, src: src as DictSearchSrc, match: match as DictSearchMatchRule };
 }

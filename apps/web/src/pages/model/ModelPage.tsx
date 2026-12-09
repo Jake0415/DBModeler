@@ -1031,7 +1031,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         toast('메모를 삭제했습니다 · Ctrl+Z', 'success');
       },
       search: async (q, similar) => {
-        const list: DictSearchItem[] = await searchDict(api, similar ? q.slice(0, 2) : q, 'term', similar ? 40 : 30);
+        const list: DictSearchItem[] = await searchDict(api, similar ? q.slice(0, 2) : q, 'term', similar ? 40 : 30, 'contains');
         return similar ? list.filter((t) => !t.name.includes(q)).slice(0, 20) : list;
       },
       searchEntity: (q) => searchDict(api, q, 'entity-term', 20),
