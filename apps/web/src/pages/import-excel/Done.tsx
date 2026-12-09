@@ -3,7 +3,7 @@
  * 취소는 두 번 누름: 첫 번 = modelImportsUndo dryRun(지울 것 · 고친 항목 · 함께 지워지는 관계 요약 + seq), 두 번째 = 실행(seq · Idempotency-Key).
  * If-Match = 묶음 rev — 이력 행에는 rev가 없어 누를 때 modelImportsGet으로 읽는다.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ModelImportCommitResult, ModelImportHistoryEntry, ModelImportUndoResult } from '@neodb/api-client';
 import { useApi } from '../../context';
@@ -15,7 +15,7 @@ import { useImportFail, type Failed } from './useImportFail';
 
 export const historyKey = (areaId: string) => ['model-imports', 'history', areaId] as const;
 
-type Armed = { rev: number; plan: ModelImportUndoResult };
+type Armed = { rev: number; plan: ModelImportUndoResult; also: string[] };
 const REPLAN = '그사이 모델이 바뀌어 목록을 다시 만들었습니다 — 바뀐 항목을 확인한 뒤 다시 누르세요';
 export const undoSummary = (p: ModelImportUndoResult) => `지울 것 ${p.remove} · 가져온 뒤 고친 항목 ${p.edited.filter((x) => !x.removed).length}(기본 남김) · 함께 지워지는 관계 ${p.relations}`;
 
@@ -41,13 +41,17 @@ function useUndo(id: string, onDone: (r: ModelImportUndoResult) => void) {
     toast(failureSentence('취소하지 않았습니다', r.status >= 500 || r.status === 0 ? undefined : r.error), 'danger');
   };
 
-  const dry = async (note = ''): Promise<void> => {
+  /** 계획(dryRun) — 함께 지울 고친 항목(alsoRemove)까지 넣어 서버가 센 지울 것 · 관계 · seq. 실행은 이 계획(seq · also)으로만 */
+  const dryNo = useRef(0);
+  const dry = async (note = '', with_: readonly string[] = []): Promise<void> => {
+    const no = ++dryNo.current;
     const g = await api.call('modelImportsGet', { path: { id } });
     if (!g.ok) return bad(g);
     const rev = g.data.batch.rev;
-    const d = await api.call('modelImportsUndo', { path: { id }, body: { dryRun: true }, headers: { 'If-Match': String(rev), 'Idempotency-Key': newIdemKey() } });
+    const d = await api.call('modelImportsUndo', { path: { id }, body: { dryRun: true, ...(with_.length ? { alsoRemove: [...with_] } : {}) }, headers: { 'If-Match': String(rev), 'Idempotency-Key': newIdemKey() } });
+    if (no !== dryNo.current) return;
     if (!d.ok) return bad(d);
-    setArmed({ rev, plan: d.data });
+    setArmed({ rev, plan: d.data, also: [...with_] });
     setMsg(note);
   };
 
@@ -56,21 +60,71 @@ function useUndo(id: string, onDone: (r: ModelImportUndoResult) => void) {
     setBusy(true);
     try {
       if (!armed) return await dry();
-      const body = { dryRun: false, seq: armed.plan.seq };
-      const r = await api.call('modelImportsUndo', { path: { id }, body, headers: { 'If-Match': String(armed.rev), 'Idempotency-Key': idem.key(`${id}:${armed.rev}:${armed.plan.seq}`) } });
+      const body = { dryRun: false, seq: armed.plan.seq, ...(armed.also.length ? { alsoRemove: armed.also } : {}) };
+      const r = await api.call('modelImportsUndo', { path: { id }, body, headers: { 'If-Match': String(armed.rev), 'Idempotency-Key': idem.key(`${id}:${armed.rev}:${armed.plan.seq}:${armed.also.join(',')}`) } });
       idem.settle(r);
       if (r.ok) {
         setArmed(null);
         onDone(r.data);
         return;
       }
-      if (r.error.code === 'IMPORT_PLAN_CHANGED' || r.error.code === 'CONFLICT_STALE_REVISION') return await dry(REPLAN);
+      if (r.error.code === 'IMPORT_PLAN_CHANGED' || r.error.code === 'CONFLICT_STALE_REVISION') return await dry(REPLAN, armed.also);
       bad(r);
     } finally {
       setBusy(false);
     }
   };
-  return { armed, busy, why, msg, press };
+  /** 고친 항목 함께 지우기 체크 — 고른 대로 다시 센다(목업 iu-tbl [data-iu] — 누르면 확인을 다시 받음) */
+  const pick = (itemId: string, on: boolean) => {
+    if (!armed || busy) return;
+    const next = on ? [...new Set([...armed.also, itemId])] : armed.also.filter((k) => k !== itemId);
+    void dry('', next);
+  };
+  return { armed, busy, why, msg, press, pick };
+}
+
+/**
+ * 취소 확인 때 ‘가져온 뒤 고친 항목’ 목록(목업 import-excel.html 733 ~ 735 iu-tbl — 지우기 체크 · 항목 · 상태 배지 · 근거, BH-import-excel-078).
+ * 고친 항목은 기본 남김(체크 해제) — 체크하면 함께 지운다(alsoRemove로 다시 셈). 고르지 않았는데 이미 지운 · 다시 가져온 항목은 고를 수 없다
+ */
+export function EditedList({ plan, also, busy, onPick }: { plan: ModelImportUndoResult; also: readonly string[]; busy: boolean; onPick: (itemId: string, on: boolean) => void }) {
+  if (!plan.edited.length) return null;
+  return (
+    <div className="iu-wrap u-mt-8">
+      <table className="tbl iu-tbl u-m-0">
+        <thead>
+          <tr>
+            <th>
+              <span className="sr-only">지우기</span>
+            </th>
+            <th>항목</th>
+            <th>상태</th>
+            <th>근거</th>
+          </tr>
+        </thead>
+        <tbody>
+          {plan.edited.map((x) => {
+            const fixed = x.removed && !also.includes(x.itemId);
+            return (
+              <tr key={x.itemId}>
+                <td>{fixed ? null : <input type="checkbox" checked={also.includes(x.itemId)} disabled={busy} aria-label={`${x.name} 지우기`} onChange={(e) => onPick(x.itemId, e.target.checked)} />}</td>
+                <td>
+                  <b>{x.name}</b>
+                </td>
+                <td>{fixed ? <span className="badge">이미 없음 · 다시 가져옴</span> : <span className="badge b-warning">가져온 뒤 고침</span>}</td>
+                <td className="caption">
+                  {fixed ? '' : also.includes(x.itemId) ? '함께 지웁니다' : '기본 남김 — 체크하면 함께 지웁니다'}
+                  <div className="muted">
+                    고친 사람 {x.byName} · {stamp(x.at)}
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 /** 완료 화면 */
@@ -142,6 +196,7 @@ export function DoneCard(props: { batchId: string; areaName: string; isNew: bool
             <>
               <b className="u-danger">한 번 더 누르면 {u.armed.plan.areaDeleted ? `업무 영역 ‘${props.areaName}’을(를) 지웁니다` : '가져오기 전 상태로 돌립니다'}</b> — {undoSummary(u.armed.plan)}
               {u.msg ? ` · ${u.msg}` : ''}
+              <EditedList plan={u.armed.plan} also={u.armed.also} busy={u.busy} onPick={u.pick} />
             </>
           ) : (
             '[가져오기 취소]는 이 버전을 확정 신청하기 전이면 언제든 됩니다 — 다른 편집 뒤에도, 이 화면을 떠났다 돌아와도 아래 가져오기 이력에서 할 수 있습니다.'
@@ -253,6 +308,7 @@ function HistoryRow({ b, areaId, canRole }: { b: ModelImportHistoryEntry; areaId
               <div className="caption u-mt-4" role="status">
                 한 번 더 누르면 {u.armed.plan.areaDeleted ? '업무 영역을 지웁니다' : '가져오기 전 상태로 돌립니다'} — {undoSummary(u.armed.plan)}
                 {u.msg ? ` · ${u.msg}` : ''}
+                <EditedList plan={u.armed.plan} also={u.armed.also} busy={u.busy} onPick={u.pick} />
               </div>
             ) : null}
           </>

@@ -36,6 +36,15 @@ export const T = {
     '엑셀의 새 테이블만 추가합니다. 같은 시스템에 논리명 또는 물리명이 같은 테이블이 이미 있으면 그 테이블은 건너뛰고(파일과 다른 점은 미리보기에서 펼쳐 봅니다), 기존 테이블 · 관계는 바꾸지 않습니다. 이 영역에서 지운 테이블 · 확정본에만 있는 테이블은 원래 엔터티로 되살려 파일 값으로 채웁니다.',
 } as const;
 
+/**
+ * 주소의 요청 시스템(?system=)이 열린 시스템(영역의 시스템)과 다를 때 막는 이유(목업 import-excel.html 139 ~ 143 REQ_SYS · BH-099).
+ * req = 요청 시스템(읽었으면), cur = 지금 시스템
+ */
+export function reqSysText(reqCode: string, req: { name: string } | undefined, cur: { name: string; code: string } | undefined): string {
+  const what = req ? '지금 열 수 없음(담당 · 조회 범위 밖)' : '없는 시스템(영구 삭제 등)';
+  return `요청한 시스템(${req?.name || reqCode})은 ${what} — 가져올 수 없습니다. 지금 시스템은 ${cur?.name || cur?.code || ''}입니다`;
+}
+
 /** 공통 403 화면(쓰기 FORBIDDEN_SCOPE — 범위 밖)의 필요 권한 · 화면 이름(다른 화면 need · what과 같은 꼴) */
 export const IMPORT_NEED = '모델러 · 업무 담당자(담당 시스템)';
 export const IMPORT_WHAT = '모델 엑셀 가져오기';

@@ -24,7 +24,7 @@ import { useArea } from '../ddl/AreaHead';
 import { CatalogFail, NEED_SCOPE, SCOPE_WHAT } from '../system/CatalogFail';
 import { CatalogError, useAreas, useSystem, useSystems } from '../system/useCatalog';
 import { DoneCard, History } from './Done';
-import { POLL_MS, STEPS, T, areaReason, countsOf, createAccess, defaultAreaName, editAccess, failedText, fileProblem, fkCandLeft, footOf, isStop, navOf, uploadFailText, type Step } from './importRules';
+import { POLL_MS, STEPS, T, areaReason, reqSysText, countsOf, createAccess, defaultAreaName, editAccess, failedText, fileProblem, fkCandLeft, footOf, isStop, navOf, uploadFailText, type Step } from './importRules';
 import { Preview, StateBadges, optimistic, type Pre, type Tab } from './Preview';
 import { uploadModelImport } from './uploadPort';
 import { useImportFail, type Failed } from './useImportFail';
@@ -71,11 +71,15 @@ export function ImportExcelPage() {
   if (judged.addr !== addr) setJudged({ addr, done: false });
   else if (!judged.done && !ar.isFetching && !req.isFetching) setJudged({ addr, done: true });
   const deciding = !(judged.addr === addr && judged.done);
+  const me = useMeData();
   const code = ar.data?.systemCode ?? sysCode;
   const list = useSystems(!code && !deciding);
   const one = useSystem(code);
   const q = code ? one : list;
-  const system: System | undefined = deciding ? undefined : code ? one.data : list.data?.[0];
+  // 주소에 시스템 · 영역이 없으면 담당 시스템(내 시스템 중 목록에 있는 첫 시스템), 없으면 목록의 첫 시스템(R-18 · MS-import-excel-1 · 2)
+  const system: System | undefined = deciding ? undefined : code ? one.data : (list.data?.find((s) => me.systems.includes(s.code)) ?? list.data?.[0]);
+  // 주소의 요청 시스템과 영역의 시스템이 다르면(영역이 이김) 이 주소로는 쓰지 않는다(BH-import-excel-099 · 목업 139 ~ 146 REQ_SYS)
+  const reqSys = sysCode && ar.data && ar.data.systemCode !== sysCode ? reqSysText(sysCode, req.data, one.data) : '';
   const scope = { need: NEED_SCOPE, what: SCOPE_WHAT };
   // 진행 중에는 캐시에 남은 오류로도 판정하지 않는다 — 이번 답을 기다린다
   if (deciding) return <div className="pad" aria-busy="true" />;
@@ -87,10 +91,10 @@ export function ImportExcelPage() {
     if (!code && list.data && !list.data.length) return <div className="pad caption muted">등록된 시스템이 없습니다</div>;
     return <div className="pad" aria-busy="true" />;
   }
-  return <ImportFlow key={system.code} system={system} />;
+  return <ImportFlow key={system.code} system={system} reqSys={reqSys} />;
 }
 
-function ImportFlow({ system }: { system: System }) {
+function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
   useOpenedSystem(system.code);
   useDocTitle(`${T.title} · NeoDB`);
   const api = useApi();
@@ -124,6 +128,9 @@ function ImportFlow({ system }: { system: System }) {
 
   /* ---- 상태 ---- */
   const [step, setStep] = useState<Step>(1);
+  /** 지금 단계(폴링이 끝났을 때 ①로 돌아가 있으면 ③으로 넘기지 않으려고) */
+  const stepNow = useRef<Step>(1);
+  stepNow.current = step;
   const [file, setFile] = useState<File | null>(null);
   const [ferr, setFerr] = useState('');
   const [over, setOver] = useState(false);
@@ -132,7 +139,8 @@ function ImportFlow({ system }: { system: System }) {
   const [name, setName] = useState(qName ?? '');
   const [nameAuto, setNameAuto] = useState(!qName);
   const [areaSel, setAreaSel] = useState<string | null>(null);
-  const areaId = areaSel ?? firstOk?.id ?? '';
+  // 고를 수 있는 영역이 없어도 목록의 영역(들어온 영역 먼저)을 보인다 — 빈 값으로 두지 않는다(R-18 · MS-import-excel-1 · 2). 올릴 수 있는지는 [다음]이 다시 본다
+  const areaId = areaSel ?? firstOk?.id ?? from?.id ?? areas[0]?.id ?? '';
   const [nameErr, setNameErr] = useState('');
   const [areaErr, setAreaErr] = useState('');
   const [batch, setBatch] = useState<ModelImport | null>(null);
@@ -144,13 +152,22 @@ function ImportFlow({ system }: { system: System }) {
   const [focus, setFocus] = useState<{ sel: string; n: number } | null>(null);
   const run = useRef(0);
   const discarding = useRef(false);
+  /** 다른 영역 참조 기본 선택을 이미 맞춘 묶음 id */
+  const autoRef = useRef(new Set<string>());
   /** 미리보기가 지금 묶음(id · rev)의 것인가 — 아니면 [가져오기]를 막고 [다시 시도](TP2303-02) */
   const fresh = !!pre && !!batch && pre.batch.id === batch.id && pre.batch.rev === batch.rev;
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!focus) return;
-    const t = setTimeout(() => document.querySelector<HTMLElement>(focus.sel)?.focus(), 0);
+    // ‘a || b’ = a가 없으면 b(목업 501 — 다시 검사 뒤 띠가 사라졌으면 제목 #xi-h3, BH-085)
+    const t = setTimeout(() => {
+      const el = focus.sel
+        .split('||')
+        .map((s) => document.querySelector<HTMLElement>(s.trim()))
+        .find((x) => x && !x.closest('[hidden]'));
+      el?.focus();
+    }, 0);
     return () => clearTimeout(t);
   }, [focus]);
   // 화면을 떠나면 폴링을 멈춘다
@@ -212,6 +229,19 @@ function ImportFlow({ system }: { system: System }) {
     if (tok !== run.current) return null;
     if (!p.ok) return readFail(p), null;
     if (!is.ok) return readFail(is.r), null;
+    // 목업 393: 부모를 찾은 다른 영역 참조는 기본 ‘참조로 가져오기’(BH-import-excel-056) — 묶음마다 처음 ③에 올 때 한 번만 서버 선택으로 맞춘다.
+    // 사용자가 끈 뒤(asReference를 직접 바꿈)에는 다시 켜지 않는다
+    const want = [...new Set(p.data.plan.relations.filter((r) => r.parentKind === 'other' && r.status === 'new' && !r.take).map((r) => r.parentPhys))];
+    if (toStep3 && want.length && !b.choices.asReference.length && !autoRef.current.has(b.id)) {
+      autoRef.current.add(b.id);
+      const u = await api.call('modelImportsUpdateChoices', { path: { id: b.id }, body: { choices: { ...b.choices, asReference: want } }, headers: { 'If-Match': String(b.rev) } });
+      if (tok !== run.current) return null;
+      if (u.ok) {
+        setBatch(u.data.batch);
+        return loadPreview(u.data.batch, true, tok);
+      }
+      // 맞추지 못하면 서버 계획 그대로 보인다(사용자가 체크할 수 있음)
+    }
     const next: Pre = { batch: b, plan: p.data, issues: is.items };
     setPre(next);
     if (toStep3) {
@@ -244,7 +274,7 @@ function ImportFlow({ system }: { system: System }) {
       }
       setReading(null);
       if (b.status === 'ready') {
-        await loadPreview(b, true, tok);
+        await loadPreview(b, stepNow.current !== 1, tok);
         return;
       }
       if (b.status === 'failed') {
@@ -260,6 +290,8 @@ function ImportFlow({ system }: { system: System }) {
 
   /* ---- ① 파일 ---- */
   const pickFile = async (f: File | undefined) => {
+    // 요청 시스템과 다른 시스템으로 열렸으면 읽지 않고 이유만(목업 772 loadSheets → toast(SYS_OFF))
+    if (f && reqSys) return void toast(reqSys, 'danger');
     if (!f || !canEdit || discarding.current) return;
     const p = fileProblem(f);
     if (p) {
@@ -288,6 +320,7 @@ function ImportFlow({ system }: { system: System }) {
     go(2);
   };
   const openPicker = () => {
+    if (reqSys) return void toast(reqSys, 'danger');
     if (canEdit) fileRef.current?.click();
   };
   const onDropKey = (e: KeyboardEvent) => {
@@ -298,7 +331,7 @@ function ImportFlow({ system }: { system: System }) {
   };
   const onDrag = (e: DragEvent, on: boolean) => {
     e.preventDefault();
-    if (canEdit) setOver(on);
+    if (canEdit && !reqSys) setOver(on);
   };
 
   /* ---- ② 가져올 위치 → 업로드 · 대상 바꾸기 ---- */
@@ -341,7 +374,7 @@ function ImportFlow({ system }: { system: System }) {
   };
   const sameDst = (b: ModelImport, d: Dst) => b.target === d.target && (d.target === 'new_area' ? b.areaName === d.areaName : b.areaId === d.areaId);
   const nextFrom2 = async () => {
-    if (!file || busy || reading || !canEdit) return;
+    if (!file || busy || reading || !canEdit || reqSys) return;
     let d: Dst;
     if (kind === 'new') {
       const nm = name.trim();
@@ -446,7 +479,7 @@ function ImportFlow({ system }: { system: System }) {
   /* ---- 반영 ---- */
   const c = pre ? countsOf(pre.plan, pre.issues) : null;
   const isNewTarget = pre ? pre.plan.plan.target === 'new_area' : kind === 'new';
-  const foot = pre && c ? footOf({ target: pre.plan.plan.target, gate: pre.plan.commitGate, c, canEdit, canCreate, sysOff: '' }) : { why: '', text: '' };
+  const foot = pre && c ? footOf({ target: pre.plan.plan.target, gate: pre.plan.commitGate, c, canEdit, canCreate, sysOff: reqSys }) : { why: '', text: '' };
   const commit = async () => {
     if (!pre || !fresh || busy || foot.why) return;
     setBusy(true);
@@ -454,7 +487,7 @@ function ImportFlow({ system }: { system: System }) {
       // BH-071: 다른 탭에서 사용자가 바뀌었으면(같은 세션 쿠키) 가져오지 않는다
       const who = await api.call('authGetMe', {});
       if (who.ok && who.data.id !== me.id) {
-        toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger');
+        toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
         return;
       }
       const b = pre.batch;
@@ -532,11 +565,9 @@ function ImportFlow({ system }: { system: System }) {
   };
   const back = () => {
     if (step === 3) return go(2);
-    if (step === 2) {
-      run.current += 1;
-      setReading(null);
-      go(1);
-    }
+    // ②→①: 읽는 중이면 그대로 두고 올리기 영역에 ‘‘<파일>’ 읽는 중…’을 보인다(BH-import-excel-011 · 목업 779). 다른 파일을 고르면 그 차례로 무효,
+    // 끝까지 읽어도 ①에 있으면 ③으로 넘기지 않는다(poll — stepNow)
+    if (step === 2) go(1);
   };
   const onNext = () => void (step === 2 ? nextFrom2() : step === 3 ? commit() : undefined);
   const nb = navOf(step);
@@ -570,6 +601,28 @@ function ImportFlow({ system }: { system: System }) {
           </span>
         </div>
       </div>
+      {reqSys ? (
+        <div className="pad u-pb-0">
+          <div className="banner danger" id="sys-req" role="alert">
+            <Icon name="warn" />
+            <div className="grow">
+              <b>{reqSys}</b> — 이 주소로는 아무 곳에도 쓰지 않습니다.
+            </div>
+            <button
+              type="button"
+              className="btn sm"
+              id="sys-req-go"
+              onClick={() => {
+                const q = new URLSearchParams(loc.search);
+                q.set('system', system.code);
+                void nav(`/import-excel?${q.toString()}`);
+              }}
+            >
+              지금 시스템({system.name || system.code})으로 가져오기
+            </button>
+          </div>
+        </div>
+      ) : null}
       <nav className="stepbar" aria-label="가져오기 단계">
         <div className="steps" id="steps">
           {STEPS.map((s, i) => {
@@ -617,13 +670,13 @@ function ImportFlow({ system }: { system: System }) {
                 <div className="xi-card">
                   <h3 className="card-t">2. 파일 올리기</h3>
                   <div
-                    className={`drop${over ? ' over' : ''}${canEdit ? '' : ' dim'}`}
+                    className={`drop${over ? ' over' : ''}${canEdit && !reqSys ? '' : ' dim'}`}
                     id="xi-drop"
                     tabIndex={0}
                     role="button"
                     aria-label="엑셀 파일 끌어 놓기 또는 고르기"
-                    aria-describedby={canEdit ? 'xi-reading' : 'xi-drop-why'}
-                    aria-disabled={canEdit ? undefined : 'true'}
+                    aria-describedby={canEdit && !reqSys ? 'xi-reading' : 'xi-drop-why'}
+                    aria-disabled={canEdit && !reqSys ? undefined : 'true'}
                     onClick={openPicker}
                     onKeyDown={onDropKey}
                     onDragEnter={(e) => onDrag(e, true)}
@@ -640,9 +693,9 @@ function ImportFlow({ system }: { system: System }) {
                     <span className="caption" id="xi-reading" role="status">
                       {reading ? `‘${reading.name}’ 읽는 중…` : ''}
                     </span>
-                    {edit.state === 'dim' ? (
+                    {reqSys || edit.state === 'dim' ? (
                       <span className="caption u-danger" id="xi-drop-why">
-                        {edit.reason}
+                        {reqSys || (edit.state === 'dim' ? edit.reason : '')}
                       </span>
                     ) : null}
                   </div>
@@ -799,7 +852,7 @@ function ImportFlow({ system }: { system: System }) {
                 setTab={setTab}
                 busy={busy}
                 onChoices={(ch, sel) => void onChoices(ch, sel)}
-                onRecheck={() => void onChoices(pre.batch.choices, '#xi-recheck', () => toast(T.recheckToast, 'info'))}
+                onRecheck={() => void onChoices(pre.batch.choices, '#xi-recheck || #xi-h3', () => toast(T.recheckToast, 'info'))}
               />
             ) : null}
           </section>

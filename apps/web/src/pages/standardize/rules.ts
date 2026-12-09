@@ -219,6 +219,57 @@ export function applyFlash(o: { applied: number; kept: number; confirmed: number
   );
 }
 
+/** 칩 줄 오른쪽 분석 문구(목업 standardize.html 110줄) — 판(제정 차수)을 못 읽으면 차수 없이 */
+export const analyzedText = (at: string, round: number | null): string => `분석 ${at} · 사전 기준 현재(${round !== null ? `제정 ${round}차 + ` : ''}승인 반영분)`;
+
+/** ‘vN은/는’ — 숫자를 읽은 소리의 받침으로 고른다(일 · 삼 · 육 · 칠 · 팔 · 십 · 영 = 은, 이 · 사 · 오 · 구 = 는). BH-standardize-062 기대 ‘v1은’ */
+export function verTopic(ver: number): string {
+  const d = ver % 10;
+  const has = d === 0 || [1, 3, 6, 7, 8].includes(d);
+  return `v${ver}${has ? '은' : '는'}`;
+}
+
+/**
+ * 화면에서 기록한 예외 · 비대상을 반영한 칩 수(BH-standardize-053 · 목업 287줄 ‘chip counts from the same rows’) — 서버 head.counts에서
+ * 기록한 행의 원래 상태를 빼고 새 상태를 더한다(할 일 수도). 판정은 서버 것 그대로 — 기록은 아직 저장 전이라 화면에서만 센다
+ */
+export function chipCountsWith(c: StdJudgeCounts, rows: readonly Pick<StdAlignRow, 'itemId' | 'st'>[], rec: ReadonlyMap<string, { st: 'ex' | 'na' }>): StdJudgeCounts {
+  if (!rec.size) return c;
+  const out = { ...c };
+  for (const r of rows) {
+    const x = rec.get(r.itemId);
+    if (!x || x.st === r.st) continue;
+    out[r.st] -= 1;
+    out[x.st] += 1;
+    if (isTodo(r)) out.todo -= 1;
+    if (isTodo({ st: x.st })) out.todo += 1;
+  }
+  return out;
+}
+
+/** 검토 모드(&audit=1&as=)를 같은 출처 링크에 이어 붙인다(목업 standardize.html 101 ~ 102줄 go) — 이미 as가 있거나 지금 주소에 없으면 그대로 */
+export function keepAudit(href: string, search: string): string {
+  const q = new URLSearchParams(search);
+  const as = q.has('audit') ? q.get('as') : null;
+  if (!as || /[?&]as=/.test(href)) return href;
+  return `${href}${href.includes('?') ? '&' : '?'}audit=1&as=${encodeURIComponent(as)}`;
+}
+
+/** 결재 단계 이름(목업 app.js 209줄 STEP_NAME) */
+export const STEP_NAME: Readonly<Record<string, string>> = { da: 'DA 승인', biz: '업무 검토', final: '최종 승인', done: '완료', withdrawn: '회수됨', rejected: '반려됨' };
+
+/**
+ * 적용 순간 잠김 문구(목업 437줄) — ‘지금은 적용할 수 없습니다 — <문서> <단계>. 선택은 그대로 두었습니다’, 작업 버전이 바뀌었으면 ‘작업 버전이 vN로 바뀜’.
+ * now = 다시 읽은 지금 버전(문서 · 단계). 문서를 모르면 null(기본 문구를 쓴다)
+ */
+export function lockText(now: { docId: string | null; step: string | null; state: 'edit' | 'review' | 'confirmed'; ver: number } | null, ver: number): string | null {
+  if (!now) return null;
+  const tail = '. 선택은 그대로 두었습니다';
+  if (now.state !== 'edit' && now.docId) return `지금은 적용할 수 없습니다 — ${now.docId} ${STEP_NAME[now.state === 'confirmed' ? 'done' : (now.step ?? '')] ?? '결재 중'}${tail}`;
+  if (now.state === 'edit' && now.ver !== ver) return `지금은 적용할 수 없습니다 — 작업 버전이 v${now.ver}로 바뀜${tail}`;
+  return null;
+}
+
 /** 상태 · 권한 실패(목업 437줄 잠금 재확인 · liveRoleChanged) — 알림 + 조회 전용. 그 밖은 null */
 export function stateFailure(status: number, e: { code: string; message: string }): { text: string; readOnly: true } | null {
   if (status === 409 && e.code === 'LOCK_HELD') return { text: '지금은 적용할 수 없습니다 — 결재 중입니다. 선택은 그대로 두었습니다', readOnly: true };

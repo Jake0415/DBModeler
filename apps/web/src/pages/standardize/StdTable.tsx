@@ -56,6 +56,10 @@ export interface StdTableProps {
   hl: ReadonlySet<string>;
   building: boolean;
   loading: boolean;
+  /** 결재 중인 버전을 볼 수 없는 사용자 — 빈 줄 ‘결재 중인 버전이라 열람이 제한됩니다.’(목업 288줄 HIDDEN · BH-062) */
+  hidden?: boolean;
+  /** 모델로 가는 링크에 검토 모드(&audit=1&as=)를 잇는다(BH-051) */
+  toModel?: (href: string) => string;
   visible: (r: StdAlignRow) => boolean;
   onCheck: (id: string, on: boolean) => void;
   onAct: (id: string, a: StdAlignAction) => void;
@@ -114,7 +118,9 @@ export function StdTable(p: StdTableProps) {
         {!vis.length && (
           <tr className="er first">
             <td colSpan={cols} className="caption muted" style={{ textAlign: 'center', padding: 40 }}>
-              {p.loading ? (
+              {p.hidden ? (
+                '결재 중인 버전이라 열람이 제한됩니다.'
+              ) : p.loading ? (
                 '불러오는 중…'
               ) : p.building ? (
                 '판정을 만드는 중입니다 — 잠시 뒤 자동으로 다시 읽습니다.'
@@ -162,7 +168,7 @@ export function StdTable(p: StdTableProps) {
               <td className="mono">{r.proposal?.domainId ?? ''}</td>
               {!p.readOnly && (
                 <td>
-                  <Proc r={r} rec={rec} act={act} canRequest={p.canRequest} areaId={p.areaId} label={label} onAct={(a) => p.onAct(r.itemId, a)} />
+                  <Proc r={r} rec={rec} act={act} canRequest={p.canRequest} areaId={p.areaId} label={label} toModel={p.toModel ?? ((h) => h)} onAct={(a) => p.onAct(r.itemId, a)} />
                   {act === 'relink' && !rec && (
                     <input
                       className="input sd-term u-mt-4"
@@ -190,21 +196,44 @@ export function StdTable(p: StdTableProps) {
   );
 }
 
-function Proc({ r, rec, act, canRequest, areaId, label, onAct }: { r: StdAlignRow; rec?: Recorded; act: StdAlignAction | null; canRequest: boolean; areaId: string; label: string; onAct: (a: StdAlignAction) => void }) {
+/**
+ * 처리 칸(목업 288줄) — 처리 방법(둘 이상이면 선택 상자) + 검수 기준 위반이면 ‘· 모델에서 이름 고치기’(BH-009), 진행 중 용어 신청 문서가 있으면
+ * ‘· <문서 번호>’ 링크(approvals?doc= — BH-015). 문서는 서버가 준 행의 doc만 쓴다(결재함을 읽지 않음)
+ */
+function Proc({ r, rec, act, canRequest, areaId, label, toModel, onAct }: { r: StdAlignRow; rec?: Recorded; act: StdAlignAction | null; canRequest: boolean; areaId: string; label: string; toModel: (href: string) => string; onAct: (a: StdAlignAction) => void }) {
   if (rec) return <span className="caption">사유: {rec.why}</span>;
+  const extra = (
+    <>
+      {r.st === 'rule' && (
+        <>
+          {' · '}
+          <Link to={toModel(`/model?area=${encodeURIComponent(areaId)}&focus=${encodeURIComponent(r.entityId)}`)}>모델에서 이름 고치기</Link>
+        </>
+      )}
+      {r.doc && (
+        <>
+          {' · '}
+          <Link to={`/approvals?doc=${encodeURIComponent(r.doc)}`}>{r.doc}</Link>
+        </>
+      )}
+    </>
+  );
   if (r.actions.length > 1)
     return (
-      <select className="input sd-proc" aria-label={`${label} 처리 방법`} value={act ?? ''} onChange={(e) => onAct(e.target.value as StdAlignAction)}>
-        {r.actions.map((a) => {
-          const dim = actionDim(a, canRequest);
-          return (
-            <option key={a} value={a} disabled={!!dim} title={dim ?? undefined}>
-              {STD_ALIGN_ACTION_LABEL[a]}
-              {dim ? ` — ${dim}` : ''}
-            </option>
-          );
-        })}
-      </select>
+      <>
+        <select className="input sd-proc" aria-label={`${label} 처리 방법`} value={act ?? ''} onChange={(e) => onAct(e.target.value as StdAlignAction)}>
+          {r.actions.map((a) => {
+            const dim = actionDim(a, canRequest);
+            return (
+              <option key={a} value={a} disabled={!!dim} title={dim ?? undefined}>
+                {STD_ALIGN_ACTION_LABEL[a]}
+                {dim ? ` — ${dim}` : ''}
+              </option>
+            );
+          })}
+        </select>
+        {(r.st === 'rule' || r.doc) && <span className="caption">{extra}</span>}
+      </>
     );
   if (r.actions.length === 1) {
     const a = r.actions[0]!;
@@ -213,14 +242,9 @@ function Proc({ r, rec, act, canRequest, areaId, label, onAct }: { r: StdAlignRo
       <span className="caption">
         {STD_ALIGN_ACTION_LABEL[a]}
         {dim && <span className="muted"> — {dim}</span>}
-        {r.st === 'rule' && (
-          <>
-            {' · '}
-            <Link to={`/model?area=${encodeURIComponent(areaId)}&focus=${encodeURIComponent(r.entityId)}`}>모델에서 이름 고치기</Link>
-          </>
-        )}
+        {extra}
       </span>
     );
   }
-  return <span className="caption muted">변경 없음</span>;
+  return r.doc ? <span className="caption">{extra}</span> : <span className="caption muted">변경 없음</span>;
 }
