@@ -864,6 +864,173 @@ export type DictChangePage = {
 };
 
 /**
+ * @neodb/domain CheckClass
+ */
+export type DictCheckClass = {
+    active: boolean;
+    /**
+     * 연결 형식단어
+     */
+    fw: string;
+    /**
+     * 도메인 그룹 id
+     */
+    group: string;
+    name: string;
+};
+
+/**
+ * @neodb/rules CheckCtxInput에서 batch · self를 뺀 모양 — 화면이 batch(같이 작성 중인 다른 행) · self(변경 대상 항목 ID)를 채워 checkItem(it, ctx)에 넣는다
+ */
+export type DictCheckContext = {
+    /**
+     * 도메인분류 전부(사용 중지 포함 — active로 구별)
+     */
+    classes: Array<DictCheckClass>;
+    /**
+     * 사전 항목 — 단어 전부 · 도메인 전부, 반영된(ver > 0) 항목만(사용 · 미사용 · 삭제 보관 모두 — status로 구별). 용어 · 엔터티 용어 · 코드는 넣지 않는다(같은 이름 판정은 POST /dictionary/check · 서버 재검사)
+     */
+    dict: Array<DictCheckDictEntry>;
+    /**
+     * 도메인 그룹 전부
+     */
+    groups: Array<DictCheckGroup>;
+    /**
+     * 결재 진행 중(da · biz · final) 사전 문서의 반려되지 않은 추가 항목 — 모든 종류(단어만으로 줄이지 않는다). 볼 수 없는 문서는 doc null + 항목은 kind · name · abbr만. 화면은 항목마다 openForKind(open, kind)로 같은 종류만 골라 checkItem에 넘긴다
+     */
+    open: Array<DictCheckOpenItem>;
+    policy: DictCheckPolicy;
+    /**
+     * 시스템 코드 → 이름(전용 타입 · 코드 적용 범위 문구). system 쿼리가 있으면 그 시스템만, 없으면 빈 객체
+     */
+    sysName: {
+        [key: string]: string;
+    };
+    /**
+     * 데이터 타입(축약명) — 공통 + system 쿼리로 준 시스템의 전용 타입. system이 없으면 공통만
+     */
+    types: Array<DictCheckType>;
+};
+
+/**
+ * @neodb/domain CheckItem(결재 중 항목의 신청 값) — 서버 내부 칸(scopeRaw · chg)은 싣지 않는다
+ */
+export type DictCheckCtxItem = {
+    abbr?: string;
+    cls?: string;
+    codeScope?: 'common' | 'system';
+    desc?: string;
+    /**
+     * 도메인: 도메인 그룹 이름
+     */
+    dg?: string;
+    /**
+     * 용어 · 코드: 도메인 이름
+     */
+    dom?: string;
+    eng?: string;
+    forbid?: Array<string>;
+    /**
+     * 도메인분류: 연결 형식단어
+     */
+    fw?: string;
+    /**
+     * 도메인분류: 도메인 그룹 id
+     */
+    group?: string;
+    id?: string;
+    isFormat?: boolean;
+    /**
+     * 문서 안 항목 키
+     */
+    key?: string;
+    kind: DictCheckKind;
+    name: string;
+    op?: 'add' | 'change' | 'retire' | 'delete';
+    /**
+     * 도메인: 적용 시스템 코드(비우면 공통)
+     */
+    scope?: string;
+    syn?: Array<string>;
+    /**
+     * 코드: 대상 시스템
+     */
+    sys?: string;
+    vals?: Array<{
+        nm: string;
+        v: string;
+    }>;
+};
+
+/**
+ * @neodb/domain CheckDictEntry
+ */
+export type DictCheckDictEntry = {
+    abbr: string;
+    /**
+     * 단어: 연결 도메인분류 이름
+     */
+    cls?: string;
+    /**
+     * 단어: 금칙어
+     */
+    forbid?: Array<string>;
+    id: string;
+    /**
+     * 단어: 형식단어
+     */
+    isFormat?: boolean;
+    kind: DictKind;
+    name: string;
+    /**
+     * archived = 삭제 보관(같은 이름 · 약어 판정에서 빠진다)
+     */
+    status: 'active' | 'retired' | 'archived';
+    /**
+     * 단어: 이음동의어
+     */
+    syn?: Array<string>;
+    /**
+     * 항목 버전 — 반영된 항목만 내려주므로 1 이상
+     */
+    ver: number;
+};
+
+/**
+ * @neodb/domain CheckGroup
+ */
+export type DictCheckGroup = {
+    active: boolean;
+    id: string;
+    name: string;
+};
+
+/**
+ * 볼 수 없는 문서의 항목 — 판정에 필요한 칸만(허용 목록), 종류별 두 모양: 신규 단어 = kind · name · abbr, 단어가 아닌 종류 = kind · name만(abbr 금지 — 열람할 수 없는 신청의 영문 코드명 · 약어를 드러내지 않는다). 설계 §13.2: 결재 중 문서의 내용은 신청자 · 결재선만 본다. 근거 — packages/rules/src/dict-check.ts 이름 충돌(checkItem: 같은 이름 · 같은 종류 — kind · name) · 분해(decomposeName: 결재 중 신규 단어 — kind · name · abbr). 그 밖의 칸(항목 키 · 신청 설명 · 영문명 · 도메인 · 코드값과 의미 · 적용 범위 · 대상 시스템 · 서버 내부 칸 scopeRaw · chg)은 싣지 않는다. open은 추가 항목뿐이라 op도 싣지 않는다(없으면 추가로 본다)
+ */
+export type DictCheckHiddenItem = DictCheckHiddenWord | DictCheckHiddenOther;
+
+/**
+ * 볼 수 없는 문서의 단어가 아닌 항목(도메인 · 용어 · 엔터티 용어 · 코드 · 도메인분류) — kind · name만(이름 충돌 판정). abbr를 포함해 다른 칸은 싣지 않는다
+ */
+export type DictCheckHiddenOther = {
+    kind: 'domain' | 'term' | 'entity-term' | 'code' | 'class';
+    name: string;
+};
+
+/**
+ * 볼 수 없는 문서의 신규 단어 — kind · name · abbr만(분해: decomposeName이 결재 중 신규 단어의 이름 · 약어를 쓴다)
+ */
+export type DictCheckHiddenWord = {
+    /**
+     * 신규 단어의 약어 — 분해 결과의 약어 조합에 쓴다
+     */
+    abbr?: string;
+    kind: 'word';
+    name: string;
+};
+
+/**
  * @neodb/domain CheckItem — 변경 항목은 바뀐 뒤 값을 싣는다
  */
 export type DictCheckItem = {
@@ -934,6 +1101,93 @@ export type DictCheckItem = {
 export type DictCheckKind = 'word' | 'domain' | 'term' | 'entity-term' | 'code' | 'class';
 
 /**
+ * 볼 수 없는 문서의 결재 중 항목 — doc null(겹침 판정은 그대로, 문구는 번호 없이 ‘같은 이름으로 다른 신청이 진행 중입니다’), item은 허용 목록 칸만
+ */
+export type DictCheckOpenHidden = {
+    /**
+     * 볼 수 없는 문서 — 신청번호를 싣지 않는다
+     */
+    doc: null;
+    item: DictCheckHiddenItem;
+};
+
+/**
+ * @neodb/domain CheckOpenItem — 검사하는 사람이 그 문서를 볼 수 있는지(@neodb/rules canUserSeeDoc)에 따라 두 모양. 신청자 · 단계 등 문서의 다른 정보는 어느 쪽에도 넣지 않는다
+ */
+export type DictCheckOpenItem = DictCheckOpenVisible | DictCheckOpenHidden;
+
+/**
+ * 볼 수 있는 문서의 결재 중 항목 — doc = 신청번호, item = 신청 값
+ */
+export type DictCheckOpenVisible = {
+    /**
+     * 신청번호
+     */
+    doc: string;
+    item: DictCheckCtxItem;
+};
+
+/**
+ * @neodb/domain CheckPolicy — 검수 기준 저장 표(P4) 전까지 defaultCheckPolicy()
+ */
+export type DictCheckPolicy = {
+    dbms: 'oracle' | 'postgresql';
+    fields: {
+        code: {
+            abbr: DictFieldRule;
+            name: DictFieldRule;
+            value: DictFieldRule;
+            valueName: DictFieldRule;
+        };
+        domain: {
+            desc: DictFieldRule;
+            name: DictFieldRule;
+        };
+        term: {
+            abbr: DictFieldRule;
+            desc: DictFieldRule;
+            name: DictFieldRule;
+        };
+        word: {
+            abbr: DictFieldRule;
+            desc: DictFieldRule;
+            eng: DictFieldRule;
+            name: DictFieldRule;
+        };
+    };
+    model: {
+        attr?: {
+            name: DictFieldRule;
+            phys: DictFieldRule;
+        };
+        entity?: {
+            name: DictFieldRule;
+            phys: DictFieldRule;
+        };
+        entitySuffix: Array<{
+            a: string;
+            w: string;
+        }>;
+        entitySuffixLvl: DictRuleLevel;
+    };
+    modelInput?: {
+        defEmpty: 'block' | 'warn';
+        defShort: 'block' | 'warn' | 'off';
+        minLen: number;
+    };
+    naming: {
+        composeLvl: DictRuleLevel;
+        endsWithFormatWordLvl: DictRuleLevel;
+        sep: string;
+        splitSuspectLvl: DictRuleLevel;
+    };
+    /**
+     * 검수 기준 판(문구 ‘(검수 기준 vN)’)
+     */
+    ver: number;
+};
+
+/**
  * @neodb/domain CheckProblem — 목업 checkItem 출력과 같은 모양
  */
 export type DictCheckProblem = {
@@ -982,6 +1236,32 @@ export type DictCheckResult = {
         key: string;
         problems: Array<DictCheckProblem>;
     }>;
+};
+
+/**
+ * @neodb/domain CheckType
+ */
+export type DictCheckType = {
+    /**
+     * 축약명(대문자 1 ~ 3자)
+     */
+    ab: string;
+    /**
+     * false = 사용 중지
+     */
+    active: boolean;
+    /**
+     * 길이 인자 — n 길이 · p,s 정밀도 · 소수점 · f 초 아래 자릿수 · '' 없음
+     */
+    arg: '' | 'n' | 'p,s' | 'f';
+    /**
+     * 타입 이름
+     */
+    n: string;
+    /**
+     * '공통' 또는 전용 시스템 코드
+     */
+    scope: string;
 };
 
 export type DictCodeFields = {
@@ -1033,6 +1313,26 @@ export type DictDomainFields = {
      */
     storeFmt: string;
     unit: string;
+};
+
+/**
+ * @neodb/domain FieldRule
+ */
+export type DictFieldRule = {
+    /**
+     * 허용 글자 종류 — null = 제한 없음
+     */
+    chars: Array<'hangul' | 'upper' | 'lower' | 'digit' | 'space'> | null;
+    lvl: DictRuleLevel;
+    max: number | null;
+    min: number | null;
+    noDoubleSep: boolean;
+    noLeadDigit: boolean;
+    noReserved: boolean;
+    /**
+     * 허용 특수문자 — 'all' = 전체
+     */
+    special: Array<string> | 'all';
 };
 
 export type DictItemDetail = {
@@ -1179,6 +1479,11 @@ export type DictRequestItem = {
      */
     parts?: Array<string>;
 };
+
+/**
+ * 규칙 등급 — off는 아무 말도 하지 않는다
+ */
+export type DictRuleLevel = 'block' | 'warn' | 'off';
 
 export type DictSearchItem = {
     abbr: string;
@@ -5003,6 +5308,54 @@ export type DictionaryCheckItemsResponses = {
 };
 
 export type DictionaryCheckItemsResponse = DictionaryCheckItemsResponses[keyof DictionaryCheckItemsResponses];
+
+export type DictionaryGetCheckContextData = {
+    body?: never;
+    headers?: {
+        /**
+         * 직전 응답의 ETag — 같으면 304(본문 없음)
+         */
+        'If-None-Match'?: string;
+    };
+    path?: never;
+    query?: {
+        /**
+         * 시스템 코드 — 전용 데이터 타입 · 코드 적용 범위(sysName) 판정용. 없으면 공통 타입만 · sysName 빈 객체. 계정의 범위 밖이거나 없는 시스템이면 403 FORBIDDEN_SCOPE
+         */
+        system?: string;
+    };
+    url: '/api/v1/dictionary/check-context';
+};
+
+export type DictionaryGetCheckContextErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictionaryGetCheckContextError = DictionaryGetCheckContextErrors[keyof DictionaryGetCheckContextErrors];
+
+export type DictionaryGetCheckContextResponses = {
+    /**
+     * 검사 문맥
+     */
+    200: DictCheckContext;
+};
+
+export type DictionaryGetCheckContextResponse = DictionaryGetCheckContextResponses[keyof DictionaryGetCheckContextResponses];
 
 export type DictionaryListCommonEditionsData = {
     body?: never;
