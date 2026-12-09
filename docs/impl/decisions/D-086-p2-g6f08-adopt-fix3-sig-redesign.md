@@ -22,3 +22,8 @@
 - 투영(model.attr_idx · model.entity_idx) 칸으로는 sig를 다시 만들 수 없다(exReason 유무 · reqDoc · 원래 표시 s 없음). 조회 때 문서를 다시 읽어 만들면 ‘판정 뒤 다시 읽기’라 안 됨.
 - 결정: (A) 두 표에 `sig text null` 칸 하나씩 **추가만** 하는 마이그레이션. 지우는 것 없음 · 기존 행 null → 응답 sig 없음 → 화면은 수정 3 규칙(호환). 쓰기 범위에 packages/db(schema-judge.ts · judge-store.ts · migrations, `db:generate`로 생성)를 더한다.
 - 되돌리기: 칸을 지우는 역마이그레이션(데이터 손실은 sig뿐 — 다시 판정하면 채워짐).
+
+## 덧붙임 2(2026-12-09, G6F26 리뷰 03)
+- 화면 sig 입력이 worker와 같은 우선순위로 사본 body.extra를 병합해야 해서, G6F26 수정 1에 packages/model-doc/src/snapshot.ts 복원의 extra 보존만 범위 예외로 더한다(공동 편집 역할 파일 — 다른 model-doc 변경 금지).
+- 기본 키를 바꾸는 마이그레이션(리뷰 02)은 승인하지 않았다 — 필요하면 작업자가 멈추고 묻는다.
+- 되돌리기: 해당 커밋 revert.

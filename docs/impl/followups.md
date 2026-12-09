@@ -780,3 +780,4 @@
 | F-772 | 중간 | G6F25 [TPG6F25-03] 기준 사본 조회 실패 캐시가 was만 있는 행 · 비교 창까지 가림(SnapItemsTab.tsx 22 ~ 32 · 102, DiffDialog.tsx 73) — 기준 사본이 필요한 행에만 실패 반영 | P3 |
 | F-773 | 중간 | G6F25 [TPG6F25-05] was · 기준 사본 섞인 응답 · 엔터티 한 행 선택 때 계획 · 실행 요청에 묶음 itemId 전부 — 단언 시험 없음(approvals-model.test.ts 286 · import-excel-g6f06.test.ts 166) | P3 |
 | F-774 | 중간 | G6F25 재리뷰 1 [TPG6F25-R1-06] 속성 논리명만 바뀌어도 비교 창이 컬럼명 · 타입을 반복 — 목업 app.js 1775는 논리명 변경을 따로 표시(modelDocRules.ts 155) | P3 |
+| F-775 | 중간 | G6F26 리뷰 06 — 판정 규칙 판 4 → 5 재구축 실패 시 markJudgeHead 규칙 판 일치 조건 때문에 failed가 머리에 기록되지 않음(apps/worker/src/judge/build.ts 221 · packages/db/src/judge-store.ts 245). 이전 투영은 보존 · 다음 훑기 재예약 | T-P2-G6F26 | P3 |
