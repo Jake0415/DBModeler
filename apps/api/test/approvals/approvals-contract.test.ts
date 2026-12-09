@@ -40,7 +40,13 @@ const okStatus = (op: Json) => (Object.keys(op.responses as Json).find((s) => s.
 const okSchema = (op: Json) => ((op.responses as Record<string, Json>)[okStatus(op)]!.content as Record<string, Json>)['application/json']!.schema;
 const bodySchema = (op: Json) => ((op.requestBody as Json | undefined)?.content as Record<string, Json> | undefined)?.['application/json']?.schema;
 
-const OPS = Object.entries(paths(fragment)).flatMap(([path, item]) => Object.entries(item).map(([method, op]) => ({ path, method, op })));
+const ALL_OPS = Object.entries(paths(fragment)).flatMap(([path, item]) => Object.entries(item).map(([method, op]) => ({ path, method, op })));
+/**
+ * 조각에는 있지만 앱이 아직 구현하지 않은 operation(T-P2-G6F15 계약 — 의견 남기기, BE 구현은 뒤따르는 작업).
+ * 구현해 문서에 실리면 아래 ‘아직 문서에 없다’ 단언이 깨진다 — 그때 이 목록에서 빼고 9개 목록에 더한다(그러면 x-errors · 매개변수 · 스키마 대조가 함께 돈다).
+ */
+const PENDING_OPS = ['approvalsComment'];
+const OPS = ALL_OPS.filter((o) => !PENDING_OPS.includes(String(o.op.operationId)));
 const got = (o: { path: string; method: string }) => paths(exported)[o.path]?.[o.method];
 
 describe('[T-P2-202] approvals 계약 조각 ↔ 내보낸 OpenAPI 문서', () => {
@@ -49,12 +55,19 @@ describe('[T-P2-202] approvals 계약 조각 ↔ 내보낸 OpenAPI 문서', () =
       'approvalsCreate', 'approvalsList', 'approvalsGet', 'approvalsApprove', 'approvalsReject', 'approvalsRejectItems', 'approvalsWithdraw',
       'approvalsGetPolicy', 'approvalsUpdatePolicy',
     ]);
+    expect(ALL_OPS.map((o) => String(o.op.operationId)).filter((id) => !OPS.some((o) => o.op.operationId === id))).toEqual(PENDING_OPS);
     for (const o of OPS) {
       const g = got(o);
       expect(g, `${o.method} ${o.path}`).toBeDefined();
       expect(g!.operationId).toBe(o.op.operationId);
       expect(g!['x-perm']).toEqual(o.op['x-perm']);
     }
+  });
+
+  it('[BH-approvals-090] 조각에만 있는 operation(의견 남기기)은 아직 문서에 없다 — 구현하면 PENDING_OPS에서 빼야 한다', () => {
+    for (const o of ALL_OPS.filter((x) => PENDING_OPS.includes(String(x.op.operationId)))) expect(got(o), String(o.op.operationId)).toBeUndefined();
+    // 응답으로 쓰는 스키마(이력 행)는 이미 문서에 같은 모양으로 있다 — 본문 스키마만 구현 때 더한다
+    expect(comps(exported).schemas.ApprovalHistoryEntry).toEqual(comps(fragment).schemas.ApprovalHistoryEntry);
   });
 
   it('x-errors 집합이 같다(가드 코드 포함)', () => {
