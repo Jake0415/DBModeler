@@ -62,6 +62,9 @@ export const DICT_CHECK_CONTEXT_SCHEMAS = {
           "type": "string"
         },
         "description": "시스템 코드 → 이름(전용 타입 · 코드 적용 범위 문구). system 쿼리가 있으면 그 시스템만, 없으면 빈 객체"
+      },
+      "linePreview": {
+        "$ref": "#/components/schemas/DictLinePreview"
       }
     }
   },
@@ -751,13 +754,39 @@ export const DICT_CHECK_CONTEXT_SCHEMAS = {
         }
       }
     }
+  },
+  "DictLinePreview": {
+    "type": "object",
+    "required": [
+      "da",
+      "final",
+      "finalN"
+    ],
+    "additionalProperties": false,
+    "description": "결재선 미리보기(신청 패널 — 목업 dictionary.html 481줄, BH-dictionary-191 · MD-20 · MD-41) — 수 · 여부만, 사람 이름 · 계정은 싣지 않는다. 화면 문구: ‘DA 승인 · 필수 · 템플릿 · DA 역할 {da}명 중 먼저 처리’, final이 true일 때만 ‘최종 승인 (기관 담당자) · 기관 설정 사용 중 · 기관 담당자 역할 {finalN}명’. 읽는 때의 값이다 — 실제 결재선은 신청할 때 서버가 @neodb/rules lineFor로 다시 정한다(자기 승인이면 최종 단계가 붙을 수 있다). 선택 칸(T-P2-G6F15)",
+    "properties": {
+      "da": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "사전 신청 DA 단계를 처리할 수 있는 사람 수(appr.da — 쓸 수 있는 계정만)"
+      },
+      "final": {
+        "type": "boolean",
+        "description": "사전 신청 최종 승인 단계 사용(기관 결재 정책 finalDict)"
+      },
+      "finalN": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "최종 승인을 처리할 수 있는 사람 수(appr.final — 쓸 수 있는 계정만). final이 false면 0"
+      }
+    }
   }
 } as const;
 
 export const DICT_CHECK_CONTEXT_OPS = {
   "dictionaryGetCheckContext": {
     "summary": "사전 검사 문맥 — 화면이 입력 중 신청 검사(checkItem)를 직접 돌리는 데 쓰는 사전 · 결재 중 항목 · 검수 기준 · 분류 · 타입",
-    "description": "화면(G6F03 사전 신청 바구니 · G6F04 직접 등록 표)이 @neodb/rules checkItem을 목업처럼 입력 중에 돌릴 수 있게, 서버가 검사 ctx(CheckCtxInput)를 채워 그대로 내려준다. 본문 = CheckCtxInput에서 batch · self를 뺀 모양(둘은 화면이 채운다 — batch = 같이 작성 중인 다른 행, self = 변경 · 미사용 · 삭제 대상 항목 ID). dict = 단어 전부 · 도메인 전부, 반영된(ver > 0) 항목만(사용 · 미사용 · 삭제 보관 모두 — status). 용어 · 엔터티 용어 · 코드 같은 이름 판정에 쓰는 항목은 싣지 않는다 — 이름이 정해진 뒤 POST /dictionary/check(dictionaryCheckItems)와 신청 · 반영 때 서버 재검사가 판정한다. open = 결재 진행 중(da · biz · final) 사전 문서의 반려되지 않은 추가 항목 — 모든 종류(단어 · 용어 · 엔터티 용어 · 도메인 · 코드, 사전 문서에 실린 도메인분류 포함)를 싣는다. 이 GET은 검사할 이름을 받지 않으므로, 이름이 없을 때 결재 중 항목을 kind = 'word'로만 줄이는 기존 빌더(dict-check.ctx.ts loadCheckEnv — POST /dictionary/check용)의 조건을 쓰지 않는다: 종류 제한 없이 읽어야 화면이 용어 · 도메인 · 코드의 ‘신청 중’ 충돌을 보여 줄 수 있다. 화면은 open을 그대로 checkItem에 넘기지 않는다 — 검사 항목과 같은 종류만 골라 넘긴다(@neodb/rules openForKind(open, kind): 같은 종류, 용어 · 엔터티 용어면 그 뒤에 신규 단어 — F-362). checkItem은 충돌을 ‘같은 이름 · 같은 종류’로 보지만 신청번호는 같은 이름의 첫 항목에서 고르므로, 고르지 않으면 같은 이름의 다른 종류 문서 번호(또는 번호 없는 문구)가 나온다. 문서 정보는 열람 판정을 거친다(canUserSeeDoc — dictionaryCheckItems · 202 pendingForItem과 같은 기준): 볼 수 있는 문서만 doc에 신청번호, 볼 수 없는 문서는 doc null이고 신청자 · 단계 등 그 문서의 다른 정보도 싣지 않는다. 볼 수 없는 문서의 항목은 판정에 필요한 kind · name · abbr(신규 단어의 약어 — 분해)만 싣는다 — abbr는 신규 단어(kind word)에만, 단어가 아닌 종류는 kind · name만(허용 목록 — 설계 §13.2: 결재 중 문서의 내용은 신청자 · 결재선만 본다). 항목 키 · 신청 설명 · 코드값과 의미 · 대상 시스템 · 도메인 등 신청 원문은 싣지 않는다. 볼 수 있는 문서의 항목도 서버 내부 칸(scopeRaw · chg)은 싣지 않는다. policy = 검수 기준(저장 표 P4 전까지 defaultCheckPolicy()) · classes · groups = 도메인분류 · 도메인 그룹 전부 · types = 공통 타입 + system 쿼리의 전용 타입 · sysName = system 쿼리의 시스템 하나(없으면 빈 객체). 이 응답은 화면 안내용이고 막는 판정의 근거가 아니다 — 신청(approvalsCreate) · 최종 반영은 서버가 같은 규칙으로 다시 검사한다. 읽기만 한다(문서 · 감사 기록 없음). ETag: 서버는 응답 본문(정규화한 JSON)의 해시를 약한 ETag(W/\"…\")로 준다 — 사전 · 결재 중 항목 · 열람 가능 여부 · 타입이 바뀌면 값이 바뀐다. 화면은 다시 받을 때 If-None-Match에 직전 ETag를 넣고, 같으면 304(본문 없음)로 받아 가진 문맥을 그대로 쓴다. 사람마다(열람 판정) 본문이 다를 수 있어 Cache-Control: private, no-cache. 권한 dict.request(POST /dictionary/check와 같음) — 없으면 403 FORBIDDEN, 화면은 신청 진입점 자체를 숨긴다. system이 형식에 맞지 않으면 400 VALIDATION_FORMAT, 계정의 범위 밖이거나 없는 시스템이면 403 FORBIDDEN_SCOPE(없는 코드와 범위 밖을 구별하지 않는다 — 존재 여부를 드러내지 않게).",
+    "description": "화면(G6F03 사전 신청 바구니 · G6F04 직접 등록 표)이 @neodb/rules checkItem을 목업처럼 입력 중에 돌릴 수 있게, 서버가 검사 ctx(CheckCtxInput)를 채워 그대로 내려준다. 본문 = CheckCtxInput에서 batch · self를 뺀 모양(둘은 화면이 채운다 — batch = 같이 작성 중인 다른 행, self = 변경 · 미사용 · 삭제 대상 항목 ID). dict = 단어 전부 · 도메인 전부, 반영된(ver > 0) 항목만(사용 · 미사용 · 삭제 보관 모두 — status). 용어 · 엔터티 용어 · 코드 같은 이름 판정에 쓰는 항목은 싣지 않는다 — 이름이 정해진 뒤 POST /dictionary/check(dictionaryCheckItems)와 신청 · 반영 때 서버 재검사가 판정한다. open = 결재 진행 중(da · biz · final) 사전 문서의 반려되지 않은 추가 항목 — 모든 종류(단어 · 용어 · 엔터티 용어 · 도메인 · 코드, 사전 문서에 실린 도메인분류 포함)를 싣는다. 이 GET은 검사할 이름을 받지 않으므로, 이름이 없을 때 결재 중 항목을 kind = 'word'로만 줄이는 기존 빌더(dict-check.ctx.ts loadCheckEnv — POST /dictionary/check용)의 조건을 쓰지 않는다: 종류 제한 없이 읽어야 화면이 용어 · 도메인 · 코드의 ‘신청 중’ 충돌을 보여 줄 수 있다. 화면은 open을 그대로 checkItem에 넘기지 않는다 — 검사 항목과 같은 종류만 골라 넘긴다(@neodb/rules openForKind(open, kind): 같은 종류, 용어 · 엔터티 용어면 그 뒤에 신규 단어 — F-362). checkItem은 충돌을 ‘같은 이름 · 같은 종류’로 보지만 신청번호는 같은 이름의 첫 항목에서 고르므로, 고르지 않으면 같은 이름의 다른 종류 문서 번호(또는 번호 없는 문구)가 나온다. 문서 정보는 열람 판정을 거친다(canUserSeeDoc — dictionaryCheckItems · 202 pendingForItem과 같은 기준): 볼 수 있는 문서만 doc에 신청번호, 볼 수 없는 문서는 doc null이고 신청자 · 단계 등 그 문서의 다른 정보도 싣지 않는다. 볼 수 없는 문서의 항목은 판정에 필요한 kind · name · abbr(신규 단어의 약어 — 분해)만 싣는다 — abbr는 신규 단어(kind word)에만, 단어가 아닌 종류는 kind · name만(허용 목록 — 설계 §13.2: 결재 중 문서의 내용은 신청자 · 결재선만 본다). 항목 키 · 신청 설명 · 코드값과 의미 · 대상 시스템 · 도메인 등 신청 원문은 싣지 않는다. 볼 수 있는 문서의 항목도 서버 내부 칸(scopeRaw · chg)은 싣지 않는다. policy = 검수 기준(저장 표 P4 전까지 defaultCheckPolicy()) · classes · groups = 도메인분류 · 도메인 그룹 전부 · types = 공통 타입 + system 쿼리의 전용 타입 · sysName = system 쿼리의 시스템 하나(없으면 빈 객체). 이 응답은 화면 안내용이고 막는 판정의 근거가 아니다 — 신청(approvalsCreate) · 최종 반영은 서버가 같은 규칙으로 다시 검사한다. 읽기만 한다(문서 · 감사 기록 없음). ETag: 서버는 응답 본문(정규화한 JSON)의 해시를 약한 ETag(W/\"…\")로 준다 — 사전 · 결재 중 항목 · 열람 가능 여부 · 타입이 바뀌면 값이 바뀐다. 화면은 다시 받을 때 If-None-Match에 직전 ETag를 넣고, 같으면 304(본문 없음)로 받아 가진 문맥을 그대로 쓴다. 사람마다(열람 판정) 본문이 다를 수 있어 Cache-Control: private, no-cache. 권한 dict.request(POST /dictionary/check와 같음) — 없으면 403 FORBIDDEN, 화면은 신청 진입점 자체를 숨긴다. system이 형식에 맞지 않으면 400 VALIDATION_FORMAT, 계정의 범위 밖이거나 없는 시스템이면 403 FORBIDDEN_SCOPE(없는 코드와 범위 밖을 구별하지 않는다 — 존재 여부를 드러내지 않게). T-P2-G6F15: linePreview(선택 칸) = 신청자가 읽는 결재선 미리보기 — DA 결재자 수 · 최종 승인 단계 사용 여부 · 최종 승인자 수(수 · 여부만, 요청을 늘리지 않으려 이 응답에 싣는다). 값이 바뀌면 ETag도 바뀐다.",
     "params": {
       "system": {
         "name": "system",

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  APPR_ACTS, APPR_HIST_ACTS, APPR_SYS_ACTS, APPR_DENY_ERROR, APPR_DENY_REASONS, APPR_HIDDEN_ERROR, APPR_STEPS, DEFAULT_APPROVAL_POLICY, OUTBOX_MAX_ATTEMPTS, OUTBOX_TOPICS,
-  apprActLabel, apprDocKey, isErrorCode, outboxRetryDelaySec,
+  APPR_ACTS, APPR_APPROVE_BLOCKS, APPR_COMMENT_MAX, APPR_HIST_ACTS, APPR_NOTE_ACTS, APPR_PART_ACTS, APPR_SYS_ACTS, APPR_DENY_ERROR, APPR_DENY_REASONS, APPR_HIDDEN_ERROR, APPR_STEPS, DEFAULT_APPROVAL_POLICY, OUTBOX_MAX_ATTEMPTS, OUTBOX_TOPICS,
+  apprActLabel, apprCommentText, apprDocKey, isApprPartAct, isErrorCode, outboxRetryDelaySec,
 } from '../src/index.js';
 
 // T-P2-201 결재 계약 상수 · 문구(설계 §13.4 · §13.5).
@@ -25,15 +25,19 @@ describe('결재 계약 상수', () => {
     expect(apprActLabel(undefined, 'reject')).toBe('DA 반려');
     expect(apprActLabel('da', 'reject_items')).toBe('항목 반려');
     expect(apprActLabel('final', 'withdraw')).toBe('회수');
-    expect(apprActLabel('final', 'recheck_fail')).toBe('재검사 실패');
-    for (const act of APPR_ACTS.filter((a) => a !== 'approve')) expect(apprActLabel('da', act)).not.toMatch(/승인/);
+    // [BH-approvals-115] 목업 approvals.html 898 ~ 899줄 글자 그대로 — ‘승인’이 들어가지만 rules NOT_STEP_APPROVAL(취소 · 실패)이 단계 승인에서 거른다
+    expect(apprActLabel('final', 'recheck_fail')).toBe('재검사 실패. 승인 취소');
+    expect(apprActLabel('da', 'recheck_fail')).toMatch(/취소|실패/);
+    for (const act of APPR_ACTS.filter((a) => a !== 'approve' && a !== 'recheck_fail')) expect(apprActLabel('da', act)).not.toMatch(/승인/);
     // 서버 이력 act 중 attach_final만 ‘승인’이 들어간다(목업 903줄) — rules daIds가 ‘단계 추가’로 거른다
     expect(apprActLabel('biz', 'biz_unassigned')).not.toMatch(/승인/);
   });
 
   it('[F-438][FB-7][R-02] 서버가 남기는 이력 act는 사용자 요청 행위와 나뉜다 — 전이표 · 요청 act에 없다', () => {
-    expect(APPR_SYS_ACTS).toEqual(['attach_final', 'biz_unassigned']);
-    expect(APPR_HIST_ACTS).toEqual([...APPR_ACTS, ...APPR_SYS_ACTS]);
+    expect(APPR_SYS_ACTS).toEqual(['attach_final', 'biz_unassigned', 'final_unassigned']);
+    expect(APPR_NOTE_ACTS).toEqual(['comment']);
+    expect(APPR_HIST_ACTS).toEqual([...APPR_ACTS, ...APPR_SYS_ACTS, ...APPR_NOTE_ACTS]);
+    for (const a of APPR_NOTE_ACTS) expect((APPR_ACTS as readonly string[]).includes(a), a).toBe(false);
     for (const a of APPR_SYS_ACTS) expect((APPR_ACTS as readonly string[]).includes(a), a).toBe(false);
   });
 
@@ -44,6 +48,41 @@ describe('결재 계약 상수', () => {
 
   it('[FB-7] biz_unassigned 문구 = 목업 910줄', () => {
     expect(apprActLabel('biz', 'biz_unassigned')).toBe('업무 검토 담당자 없음 — 할당 필요');
+  });
+
+  it('[BH-approvals-118] final_unassigned 문구 = 목업 approvals.html 917줄(단계와 상관없음) — 서버 이력이라 요청 act가 아니다', () => {
+    expect(apprActLabel('final', 'final_unassigned')).toBe('최종 승인 담당자 없음 — 담당 지정 필요');
+    expect(apprActLabel(undefined, 'final_unassigned')).toBe('최종 승인 담당자 없음 — 담당 지정 필요');
+    expect((APPR_ACTS as readonly string[]).includes('final_unassigned')).toBe(false);
+  });
+
+  it('[BH-approvals-090] 의견 이력 문구 = 목업 699 · 731줄 ‘의견’ — ‘승인’이 없어 단계 승인자로 세지 않는다', () => {
+    expect(apprActLabel('da', 'comment')).toBe('의견');
+    expect(apprActLabel('final', 'comment')).toBe('의견');
+    expect(apprActLabel('da', 'comment')).not.toMatch(/승인/);
+  });
+
+  it('[BH-approvals-090] 의견 글 — 받은 글 200자 이하 · 앞뒤 공백을 뺀 1자 이상만(목업 732줄 maxlength 200 · 768줄 trim), 아니면 null', () => {
+    expect(APPR_COMMENT_MAX).toBe(200);
+    expect(apprCommentText('  확인했습니다  ')).toBe('확인했습니다');
+    expect(apprCommentText('')).toBeNull();
+    expect(apprCommentText('   \n\t ')).toBeNull();
+    expect(apprCommentText('가'.repeat(200))).toBe('가'.repeat(200));
+    expect(apprCommentText('가'.repeat(201))).toBeNull();
+    expect(apprCommentText(` ${'가'.repeat(198)} `)).toBe('가'.repeat(198));
+    expect(apprCommentText(` ${'가'.repeat(200)} `)).toBeNull(); // 받은 글 기준 200자(입력 칸 maxlength와 같음)
+    for (const v of [undefined, null, 3, {}, ['a']]) expect(apprCommentText(v), String(v)).toBeNull();
+  });
+
+  it('[TPG6F15-01][BH-approvals-027] 결재 참여로 세는 이력 act — 사용자 요청 행위만(의견 comment · 신청 submit · 서버 이력은 세지 않는다)', () => {
+    expect(APPR_PART_ACTS).toEqual(['approve', 'reject', 'reject_items', 'withdraw', 'recheck_fail']);
+    for (const a of APPR_PART_ACTS) expect(isApprPartAct(a), a).toBe(true);
+    for (const a of [...APPR_NOTE_ACTS, ...APPR_SYS_ACTS, 'submit', '', 'approved']) expect(isApprPartAct(a), a).toBe(false);
+    for (const a of APPR_PART_ACTS) expect((APPR_HIST_ACTS as readonly string[]).includes(a), a).toBe(true);
+  });
+
+  it('[BH-approvals-108] 승인 버튼이 막힌 이유 값 — self(자기 승인 비허용) · no_final(신청자가 아닌 최종 승인 담당자 없음)', () => {
+    expect(APPR_APPROVE_BLOCKS).toEqual(['self', 'no_final']);
   });
 
   it('[ARCH-13.4] 문서 key — 모델 = 영역마다, 사전 = 바구니마다 · 기본 정책', () => {

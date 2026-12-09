@@ -239,8 +239,31 @@ export function groupMarks(m: Marks): Array<{ why: string; items: string[] }> {
 }
 
 /* ---------- 바닥(목업 702 ~ 712줄) ---------- */
+/** 자기 승인 비허용 — 흐린 [자기 승인]의 이유(목업 708줄 · D-070 2 패턴) */
+export const SELF_OFF_TIP = '자기 승인이 비허용으로 설정돼 있습니다 — 같은 단계의 다른 결재자가 승인합니다(설정 › 기관 › 자기 승인)';
+/** 확정 단계인데 연결 용어 신청이 진행 중 — 흐린 [승인]의 이유(목업 704줄) */
+export const LINK_TIP = '연결 용어 신청이 끝나야 확정할 수 있습니다';
+export const LINK_ACK_NEED = '진행 중인 연결 용어 신청을 확인했다고 표시해야 승인할 수 있습니다';
+/** 모델 문서의 진행 중(da · biz · final) 연결 용어 신청 — ids = 신청번호(볼 수 없으면 속성 이름), first = 열 수 있는 첫 신청 */
+export function liveLinked(d: Pick<ApprovalDetail, 'type' | 'linkedReqs'>): { n: number; ids: string[]; first: string | null } {
+  const L = d.type === 'model' ? (d.linkedReqs ?? []).filter((x) => x.step != null && isLive(x.step)) : [];
+  return { n: L.length, ids: [...new Set(L.map((x) => x.docId ?? x.item))], first: L.find((x) => x.docId)?.docId ?? null };
+}
+/**
+ * 이 승인이 모델을 확정하나 — 결재선의 다음이 완료일 때. 단, DA 단계의 자기 승인은 최종 단계가 자동으로 붙어(R-02 · rules approval-flow) 확정이 아니다.
+ * 바닥 버튼 · 승인 창 확인 체크 · 실행 가드가 이 판정 하나를 쓴다(TPG6F05-04).
+ */
+export function confirmsModel(d: Pick<ApprovalSummary, 'step' | 'line'>, mine: boolean): boolean {
+  if (nextStepOf(d) !== 'done') return false;
+  return !(mine && d.step === 'da' && !d.line.steps.includes('final'));
+}
+export const linkBlockText = (ids: readonly string[]) => `연결된 용어 신청이 아직 진행 중이라 확정할 수 없습니다. ${ids.join(', ')}. 먼저 처리하거나 신청자에게 보완을 요청하세요`;
+export const linkAckText = (n: number, ids: readonly string[]) => `진행 중인 용어 신청 ${n}건(${ids.join(', ')})을 확인했습니다. 반려되면 확정본에서 다시 맞춰야 합니다`;
+
 export type FootRight =
   | { kind: 'decide'; zone: string; approve: string | null; reject: string | null; self: boolean; depN: number }
+  | { kind: 'selfoff'; zone: string; reject: string | null }
+  | { kind: 'blocked'; text: string; reject: string | null; approve: string; tip: string }
   | { kind: 'rejall'; text: string; button: string; prefill: string }
   | { kind: 'text'; text: string };
 export type FootLeft = { kind: 'withdraw' } | { kind: 'redo'; href: string } | null;
@@ -258,12 +281,19 @@ export function footView(d: ApprovalDetail, me: Me, today: string, m: Marks, kee
   const nm = newMarks(d, m);
   const okN = d.items.length - rejTotal(d, m);
   let right: FootRight;
-  if (decide && allRejected(d, m) && a.reject) {
+  const lv = liveLinked(d);
+  if (decide && a.approve && lv.n && confirmsModel(d, mine)) {
+    // 모델을 확정하는 단계(최종, 최종 없으면 그 앞 단계) — 연결 용어 신청이 모두 끝나야 한다(BH-approvals-095)
+    right = { kind: 'blocked', text: `${lv.ids.join(', ')} 완료 전에는 확정할 수 없습니다`, reject: a.reject ? '반려' : null, approve: mine ? '자기 승인' : '승인', tip: LINK_TIP };
+  } else if (decide && allRejected(d, m) && a.reject) {
     const w = d.items.map((it) => `${it.name}: ${m[it.key] ?? it.rejectWhy ?? ''}`).join(' · ');
     right = { kind: 'rejall', text: '모든 항목을 반려해 문서 반려로 처리합니다', button: `문서 반려 (항목 ${d.items.length}건)`, prefill: `항목 전체 반려 — ${w}` };
   } else if (decide && isLive(d.step)) {
     const approve = a.approve ? (nm ? (mine ? `자기 승인 ${okN}건 · ${nm}건 반려` : `${okN}건 승인 · ${nm}건 반려`) : mine ? '자기 승인' : '승인') : null;
     right = { kind: 'decide', zone: `${STEP_ROLE[d.step]}로서`, approve, reject: a.reject ? (nm ? '문서 전체 반려' : '반려') : null, self: mine, depN: a.rejectItems ? openDepN(d, m, keep) : 0 };
+  } else if (d.step === 'da' && mine && !a.approve && canNow(me, 'appr.da', today)) {
+    // 신청자가 그 단계 결재자인데 승인 버튼이 없다 = 자기 승인 비허용 — 숨기지 않고 흐리게 + 이유(BH-approvals-094, D-070 2)
+    right = { kind: 'selfoff', zone: `${STEP_ROLE.da}로서`, reject: a.reject ? '반려' : null };
   } else if (d.step === 'done') {
     const last = d.history[d.history.length - 1];
     right = { kind: 'text', text: `완료${last ? ` · ${fmtAt(last.at)} ${whoOf(last)}` : ''}` };
@@ -347,7 +377,7 @@ export function approveSummary(d: ApprovalDetail, nm: number): string {
 
 /* ---------- 새 신청 띠(목업 1009 ~ 1017줄) ---------- */
 export type NewBanner = { tone: 'ok' | 'info' | 'danger'; text: string; box: Box | null } | null;
-/** doc = 상세 응답(없거나 볼 수 없으면 null). 1단계 담당 수는 계약에 없어 ‘1단계 담당에게 알렸습니다.’ */
+/** doc = 상세 응답(없거나 볼 수 없으면 null). 1단계 담당 수 = 상세 stepApprovers(목업 1011 approversFor) — 모르면(null) 인원 없이 */
 export function newBanner(o: { id: string; dup: boolean; doc: ApprovalDetail | null; meId: string }): NewBanner {
   const d = o.doc;
   if (!d) return { tone: 'danger', text: `${o.id} 신청을 찾을 수 없거나 볼 수 없습니다. 신청이 만들어지지 않았을 수 있습니다. 내 신청에서 확인하세요.`, box: null };
@@ -356,7 +386,7 @@ export function newBanner(o: { id: string; dup: boolean; doc: ApprovalDetail | n
   if (o.dup) return { tone: 'ok', text: `${head} 같은 내용의 진행 중 신청이 있어 새로 만들지 않았습니다.`, box: d.myTurn ? 'queue' : 'mine' };
   return d.myTurn
     ? { tone: 'ok', text: `${head} 1단계를 내가 처리할 수 있어 바로 대기함에 들어왔습니다. 직접 승인하면 ‘자기 승인’으로 남습니다.`, box: 'queue' }
-    : { tone: 'ok', text: `${head} 1단계 담당에게 알렸습니다.`, box: 'mine' };
+    : { tone: 'ok', text: `${head} 1단계 담당${d.stepApprovers ? ` ${d.stepApprovers}명` : ''}에게 알렸습니다.`, box: 'mine' };
 }
 
 /* ---------- 실행 실패(목업 act() 867 ~ 880줄) ---------- */
@@ -372,6 +402,12 @@ export function transitionFailure(r: { status: number; error: ApiError } | undef
   if (status === 404) return { kind: 'toast', text: stale, refetch: true };
   if (status === 409) {
     const re = (e.detail as { recheck?: unknown } | undefined)?.recheck;
+    if (c.kind === 'approve' && Array.isArray(re) && c.doc.type === 'model') {
+      // 모델 확정 — 제출 사본 재검사 실패(목업 895줄). 논리 · 물리 미동기화는 미준수와 나눠 말한다
+      const sync = re.filter((x) => /sync/i.test(String((x as { key?: unknown } | null)?.key ?? ''))).length;
+      const why = [re.length - sync ? `미준수 ${re.length - sync}건` : '', sync ? `논리 · 물리 미동기화 ${sync}건` : ''].filter(Boolean).join(' · ');
+      return { kind: 'toast', text: `재검사 실패. 제출된 모델에 ${why}이 있어 승인하지 않았습니다. 이력에 남겼습니다`, refetch: true };
+    }
     if (c.kind === 'approve' && Array.isArray(re)) return { kind: 'toast', text: `재검사 실패 ${re.length}건. 사전에 반영하지 않았습니다. [검사 결과] 탭과 이력을 확인하고 반려하세요`, refetch: true };
     // 모델 확정 — 연결 용어 신청 진행 중 · 제출 사본 재검사 실패는 서버 문구 그대로(BH-approvals-113 · 114, T-P2-603)
     if (c.kind === 'approve' && c.doc.type === 'model' && e.code !== 'CONFLICT_STALE_REVISION' && e.message.split(/\.\s+/).length >= 3) return { kind: 'toast', text: e.message, refetch: true };

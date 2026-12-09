@@ -24,6 +24,9 @@ export interface ModelDocInfo {
   gone: boolean;
 }
 
+/** 비교 기준 대비 변경 줄 수 — 직전 확정본이 없으면 짝지을 대상이 없어 0(목업 siRows 566줄: !prev → same), 모르면 null */
+export const changedOf = (page: { baseVer: number | null; total: number } | null): number | null => (page ? (page.baseVer ? page.total : 0) : null);
+
 export function useModelDocInfo(d: ApprovalDetail | null | undefined): ModelDocInfo | null {
   const api = useApi();
   const model = d && d.type === 'model' ? d : null;
@@ -49,7 +52,7 @@ export function useModelDocInfo(d: ApprovalDetail | null | undefined): ModelDocI
     hash: ex.snapshotHash ?? page?.snapshotHash ?? sm?.hash ?? null,
     at: sm?.at ?? model.createdAt,
     legacy: !!ex.snapshotLegacy || sm?.origin === 'legacy',
-    changed: page ? page.total : null,
+    changed: changedOf(page),
     gone: cq.data?.ok === false && cq.data.status === 404,
   };
 }

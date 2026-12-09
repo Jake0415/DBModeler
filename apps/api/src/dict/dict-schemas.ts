@@ -100,6 +100,53 @@ export const DICT_SCHEMAS = {
         "type": "integer",
         "minimum": 1,
         "description": "항목 버전"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time",
+        "description": "변경일(목록 ‘변경일’ 열 — 목업 dictionary.html 95 · 318줄 it.dt, BH-dictionary-058). 상세 updatedAt과 같은 값. 선택 칸(T-P2-G6F15)"
+      },
+      "use": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "사용 여부(목록 ‘사용 여부’ 열 — 1 이상이면 ‘사용 중 {n}’ 배지, 0이면 ‘안 씀’ — 목업 318줄 usageOf, FB-5). 이 항목을 쓰는 모델 컬럼 수 — 저장된 작업 모델 기준 계산값이고, 호출자가 볼 수 있는 영역(시스템)의 컬럼만 센다(설계 §13.2 — 조회 범위 밖은 세지 않는다). 상태 칸 status(active = 유효 · retired = 사용 중지 — FB-5 이름)와는 다른 값이다. 선택 칸(T-P2-G6F15)"
+      },
+      "pending": {
+        "type": "boolean",
+        "description": "진행 중 신청(결재 중 문서 · 예약)이 이 항목에 걸려 있는지(‘신청 중’ 보조 글씨 · 체크 칸 흐림 — 목업 276 · 318줄, BH-dictionary-058 · 061). 문서를 볼 수 없어도 여부는 싣는다(같은 항목을 또 신청할 수 없다는 사실은 알려야 하므로 — BE 결정 TP2201b-01과 같음). 선택 칸(T-P2-G6F15)"
+      },
+      "pendingDoc": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "그 진행 중 신청의 신청번호 — 호출자가 그 문서를 볼 수 있을 때만(@neodb/rules canUserSeeDoc), 볼 수 없거나 진행 중 신청이 없으면 null(신청번호 · 신청자를 드러내지 않는다 — 설계 §13.2). 체크 칸 흐림 이유: 번호가 있으면 ‘{신청번호} 진행 중’, null이면 ‘다른 신청이 진행 중’. 선택 칸(T-P2-G6F15)"
+      },
+      "pendingMine": {
+        "type": "boolean",
+        "description": "내가 올린 진행 중 신청이 이 항목에 걸려 있는지(‘내 신청’ 배지 — 목업 274 · 318줄 myPend, BH-dictionary-058). 선택 칸(T-P2-G6F15)"
+      },
+      "forbidHit": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "검색어가 이 항목의 금칙어와 일치하면 그 금칙어, 아니면 null(검색어 없음 포함) — 화면 문구 ‘‘{금칙어}’ 대신 이 표준을 쓰세요’(빨간 글씨), 일치한 표준은 목록 맨 위(목업 318줄 m.t === 금칙어, BH-dictionary-025 · MD-01). 선택 칸(T-P2-G6F15)"
+      },
+      "scope": {
+        "type": "string",
+        "enum": [
+          "common",
+          "system"
+        ],
+        "description": "적용 범위 — 코드(kind = code)만 싣는다(dict.codes.scope). system이면 ‘{시스템} 전용’ 배지(목업 318줄, BH-dictionary-058). 단어 · 용어 · 엔터티 용어 · 도메인은 적용 범위 저장 칸이 없어 이 칸이 없다(설계 확인 필요). 선택 칸(T-P2-G6F15)"
+      },
+      "targetSystem": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "적용 범위가 system일 때 대상 시스템 코드(dict.codes.target_system) — 코드만, common이면 null. 선택 칸(T-P2-G6F15)"
       }
     }
   },
@@ -374,13 +421,15 @@ export const DICT_SCHEMAS = {
         "enum": [
           "common",
           "system"
-        ]
+        ],
+        "description": "적용 범위(BH-dictionary-105 코드 ‘적용 범위’) — common = 기관 공통 · system = 시스템 전용(dict.codes.scope)"
       },
       "targetSystem": {
         "type": [
           "string",
           "null"
-        ]
+        ],
+        "description": "대상 시스템 코드(BH-dictionary-105 코드 ‘대상 시스템’ — scope = system이면 값, common이면 null — dict.codes.target_system)"
       },
       "structure": {
         "type": "string",
@@ -436,6 +485,81 @@ export const DICT_SCHEMAS = {
       },
       "codes": {
         "$ref": "#/components/schemas/DictRelationList"
+      }
+    }
+  },
+  "DictUsage": {
+    "type": "object",
+    "required": [
+      "kind",
+      "systemCode",
+      "areaId",
+      "areaName",
+      "ver",
+      "state",
+      "entityId",
+      "entityName",
+      "itemId",
+      "name",
+      "phys"
+    ],
+    "additionalProperties": false,
+    "description": "사전 항목 사용처 한 줄(목업 app.js usageOf · dictionary.html usageHtml ‘위치 › 엔터티 · 컬럼’ — T-P2-G6F11 dict-usage.ts와 같은 모양). 판정 투영(설계 §13.3)에서 읽는 조회용 값",
+    "properties": {
+      "kind": {
+        "type": "string",
+        "enum": [
+          "attr",
+          "entity"
+        ],
+        "description": "attr = 모델 속성(컬럼) · entity = 엔터티(테이블)"
+      },
+      "systemCode": {
+        "type": "string",
+        "description": "시스템 코드"
+      },
+      "areaId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "업무 영역 id"
+      },
+      "areaName": {
+        "type": "string",
+        "description": "업무 영역 이름"
+      },
+      "ver": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "모델 버전 — 영역마다 가장 새 버전"
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "edit",
+          "review",
+          "confirmed"
+        ],
+        "description": "그 버전의 상태 — edit = 작업본 · review = 결재 중 · confirmed = 확정본(목업 ‘담기 전에 영향(작업본 · 결재 중 · 확정본)’)"
+      },
+      "entityId": {
+        "type": "string",
+        "description": "엔터티 id"
+      },
+      "entityName": {
+        "type": "string",
+        "description": "엔터티 이름(없으면 빈 문자열)"
+      },
+      "itemId": {
+        "type": "string",
+        "description": "속성 id(kind = entity면 엔터티 id)"
+      },
+      "name": {
+        "type": "string",
+        "description": "속성 이름(kind = entity면 엔터티 이름)"
+      },
+      "phys": {
+        "type": "string",
+        "description": "물리명(컬럼명 · 테이블명 — 없으면 빈 문자열)"
       }
     }
   },
@@ -575,9 +699,15 @@ export const DICT_SCHEMAS = {
       "usages": {
         "type": "array",
         "items": {
-          "type": "object"
+          "$ref": "#/components/schemas/DictUsage"
         },
-        "description": "사용처 — 지금 빈 배열. P2 ④ 모델 속성 색인(attr_idx) 작업이 채운다"
+        "maxItems": 50,
+        "description": "사용처 — 이 항목을 쓰는 모델 속성 · 엔터티(위치 순: 시스템 · 영역 · 엔터티 · 이름). 영역마다 가장 새 버전만(작업본이 있으면 작업본) · 지운 영역 제외 · 조회 범위(model.view) 밖 시스템의 행은 목록 · 건수에서 뺀다(존재가 드러나지 않게 — 설계 §13.2). 상세에는 50건까지 싣고 볼 수 있는 전체 수는 usageTotal. 쓰는 곳이 없으면 빈 배열(‘저장된 작업 모델에서 쓰지 않습니다(안 씀)’ — 목업 dictionary.html 350줄, BH-dictionary-058 · FB-5). 채움 = T-P2-G6F11"
+      },
+      "usageTotal": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "호출자가 볼 수 있는 사용처 전체 수(usages는 50건까지 — 넘으면 이 수로 ‘외 n건’). 조회 범위 밖 시스템은 세지 않는다. 검색 항목의 use와 같은 규칙. 선택 칸(T-P2-G6F15 수정 1)"
       },
       "history": {
         "type": "array",
