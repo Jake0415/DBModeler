@@ -3,7 +3,7 @@ import { JUDGE_ITEM_REF_KINDS } from '@neodb/domain';
 
 export type JudgeBuildMode = 'full' | 'items';
 export type HeadState = 'building' | 'fresh' | 'stale' | 'failed';
-export interface ScanHead { srcKind: 'work' | 'snap'; srcSeq: number | null; snapHash: string | null; dictGen: number; typeGen: number; policyGen: number; rulesVer: number; state: HeadState }
+export interface ScanHead { srcKind: 'work' | 'snap'; srcSeq: number | null; snapHash: string | null; dictGen: number; typeGen: number; policyGen: number; rulesVer: number; state: HeadState; /** 계획 때 본 머리 갱신 시각(updated_at 글자 그대로 — 마이크로초까지). mark는 이 값이 그대로일 때만 적용(TPG6F16-02) */ at?: string }
 /** 투영 대상 — 영역마다 edit · review 버전 + 마지막 confirmed 하나(D-055 · 확인 필요 6) */
 export interface ScanTarget { areaId: string; ver: number; state: 'edit' | 'review' | 'confirmed'; snapHash: string | null; maxSeq: number; head: ScanHead | null }
 export interface DirtyRef { kind: 'dict' | 'type' | 'policy'; gen: number; refKind: string; refKey: string }

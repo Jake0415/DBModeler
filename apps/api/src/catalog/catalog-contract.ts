@@ -329,6 +329,16 @@ export const CATALOG_SCHEMAS = {
         ],
         "format": "date-time",
         "description": "결재 중 · 확정 버전의 신청 시각(결재 문서 — 목업 L.doc.date · 자동 완료일 docDay), 작업 버전이면 null"
+      },
+      "noEditor": {
+        "type": "boolean",
+        "description": "선택 칸(T-P2-G6F18 · F-728 · BH-system-014) — areasCreate 201 응답에만 싣는다(다른 응답은 칸 없음). true = 만든 시점에 이 시스템을 편집할 수 있는 활성 계정(stopped 아님 · 기한 안 · rules canUser(model.edit, { system }))이 하나도 없다 — 목업 system.html 141줄 ma-go: 영역은 만들고 토스트 ‘<시스템>을 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다’. 받는 사람은 area.create를 가진 호출자(DA · Admin)뿐이라 수 · 이름을 드러내지 않고 있음/없음 한 비트만 준다(시스템 응답 editorCount를 두지 않은 이유 — 열람 역할 전체에 편집 가능 계정 수가 보이고 만든 뒤 바뀌는 값이라 낡는다)"
+      },
+      "reviewDocId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "description": "선택 칸(T-P2-G6F18 · BH-system-076) — 이 영역의 진행 중 확정 신청 문서 id(결재 신청번호 — ApprovalSummary.id와 같은 모양, 결재 화면 링크 approvals.html?doc=). 목업 system.html 146줄: 상태 배지 ‘검토 중(단계)’ 아래 문서 번호(L.state === review일 때 L.doc.id). version.state가 review일 때만, 그리고 호출자가 그 결재 문서를 볼 수 있을 때만(@neodb/rules canUserSeeDoc — 결재 중 = 신청자 · 결재선) 싣는다. 못 보거나 결재 중이 아니면 칸 없음(null 아님) — 숨겨진 결재의 번호를 드러내지 않는다(reviewStep · submittedAt은 지금처럼 그대로)"
       }
     }
   },

@@ -685,6 +685,11 @@ export const APPROVALS_SCHEMAS = {
         },
         "minItems": 1,
         "maxItems": 1000
+      },
+      "area": {
+        "type": "string",
+        "format": "uuid",
+        "description": "선택 칸(T-P2-G6F18 · F-729 · BH-approvals-163) — 표준 맞추기(standardize.html)에서 낸 용어 신청의 업무 영역. 저장하면 문서 area가 되고 완료 뒤 신청자 띠 [표준 맞추기에서 반영](standardize.html?area=)이 이 값을 쓴다. 없으면(사전 화면 · 엑셀 일괄) 영역 없는 사전 신청 — 지금과 같다. 서버는 신청자가 그 영역을 볼 수 있는지(model.view + 열람 범위 §13.2) 다시 판정한다: 없는 영역 · 범위 밖 영역 · 사용 중지 영역은 같은 400 VALIDATION_FORMAT(field area) — 영역 존재를 드러내지 않고 새 오류 코드를 만들지 않는다. 사전 문서의 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)은 area와 상관없다(사전 = 기관 전체, areas 절은 모델 문서만)"
       }
     }
   },
@@ -890,7 +895,7 @@ export const APPROVALS_SCHEMAS = {
       "warn",
       "rulesVer"
     ],
-    "description": "신청 시점 모델 검증(R2-10 · approvals.html 463 ~ 467줄 d.check) — rulesVer = 그 신청 사본의 검수 기준 판(model.snapshots.check_ver)",
+    "description": "신청 시점 모델 검증(R2-10 · approvals.html 463 ~ 467줄 d.check) — rulesVer = 그 신청 사본의 검수 기준 판(model.snapshots.check_ver). 묶음별 수(T-P2-G6F18 · BH-model-535 — model.html 1524줄 check = modelCheck(copy)를 grp마다 { block, warn }): struct(구조) · std(표준) · name(이름 · 설명) · sync(논리 · 물리 동기화) — 이름은 @neodb/domain MODEL_CHECK_GROUPS(rules modelCheck items의 grp). 선택 칸 — 넷 다 있거나(새 기록) 넷 다 없다(옛 기록 — 화면은 묶음 표시 없이 전체 수만). 있으면 묶음 합 = block · warn(domain parseApprovalModelSubmitMeta가 어긋난 기록을 ‘기록 없음’으로 버린다)",
     "properties": {
       "block": {
         "type": "integer",
@@ -903,6 +908,59 @@ export const APPROVALS_SCHEMAS = {
       "rulesVer": {
         "type": "integer",
         "minimum": 1
+      },
+      "struct": {
+        "$ref": "#/components/schemas/ApprovalModelCheckCount"
+      },
+      "std": {
+        "$ref": "#/components/schemas/ApprovalModelCheckCount"
+      },
+      "name": {
+        "$ref": "#/components/schemas/ApprovalModelCheckCount"
+      },
+      "sync": {
+        "$ref": "#/components/schemas/ApprovalModelCheckCount"
+      }
+    },
+    "dependentRequired": {
+      "struct": [
+        "std",
+        "name",
+        "sync"
+      ],
+      "std": [
+        "struct",
+        "name",
+        "sync"
+      ],
+      "name": [
+        "struct",
+        "std",
+        "sync"
+      ],
+      "sync": [
+        "struct",
+        "std",
+        "name"
+      ]
+    }
+  },
+  "ApprovalModelCheckCount": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "block",
+      "warn"
+    ],
+    "description": "묶음 하나의 신청 시점 수 — 막음 · 경고",
+    "properties": {
+      "block": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "warn": {
+        "type": "integer",
+        "minimum": 0
       }
     }
   },
@@ -1347,7 +1405,7 @@ export const APPROVALS_OPS = {
   },
   "approvalsList": {
     "summary": "결재함 목록 — box=queue(내 차례) · mine(내 신청) · cc(참조) · all(볼 수 있는 문서 전체)",
-    "description": "모든 탭이 열람 범위(@neodb/rules docVisibility — canUserSeeDoc과 같은 답)로 거른다: 결재 중 = 신청자 · 결재선만, 끝난 문서 = 조회 범위(appr.viewall) · 참조자 · 참여자. 볼 수 없는 문서는 403이 아니라 목록에서 빠진다. queue = 지금 단계를 내가 처리할 수 있는 문서(canUserAct, 위임 포함). 사전 문서 = dict.view, 모델 문서 = model.view(둘 다 로그인한 활성 계정 — 실제 범위는 열람 판정).",
+    "description": "모든 탭이 열람 범위(@neodb/rules docVisibility — canUserSeeDoc과 같은 답)로 거른다: 결재 중 = 신청자 · 결재선만, 끝난 문서 = 조회 범위(appr.viewall) · 참조자 · 참여자. 볼 수 없는 문서는 403이 아니라 목록에서 빠진다. queue = 지금 단계를 내가 처리할 수 있는 문서(canUserAct, 위임 포함). 사전 문서 = dict.view, 모델 문서 = model.view(둘 다 로그인한 활성 계정 — 실제 범위는 열람 판정). 결재 참여 판정(T-P2-G6F15 수정 1 · TPG6F15-01): act comment 행은 상세 · 목록의 결재 참여(열람) 판정과 ‘처리함’ 목록에서 세지 않는다 — 참여로 세는 행은 @neodb/domain APPR_PART_ACTS(approve · reject · reject_items · withdraw · recheck_fail)뿐이다(신청 submit · 서버 이력 attach_final · biz_unassigned · final_unassigned도 세지 않는다). 서버는 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)에 넣는 이력(ApprovalDoc.hist)과 목록 SQL의 ‘이미 처리한 사람’ 조건을 이 묶음의 행으로만 만든다(목업: 의견은 d.comments에 따로 두고 열람 판정은 d.hist만 본다 — approvals.html 699 · 773줄, app.js 1679줄). 그래서 의견을 남긴 뒤 결재선 권한이 회수된 계정은, 다른 열람 근거(신청자 · 결재선 · 끝난 문서의 참조자 · appr.viewall)가 없을 때 목록(모든 box)에서 그 문서는 빠진다 — 다른 근거가 있으면 그 근거대로 보인다(TPG6F15-R1-02).",
     "params": {
       "box": {
         "name": "box",
@@ -1404,7 +1462,7 @@ export const APPROVALS_OPS = {
   },
   "approvalsGet": {
     "summary": "결재 문서 상세 — 결재선 스냅샷 · 항목(전후 값 · 항목별 반려) · 이력 · 내가 할 수 있는 행위",
-    "description": "볼 수 없는 문서(결재 중인데 신청자 · 결재선이 아님, 끝났는데 조회 범위 밖)는 없는 문서와 똑같이 404 NOT_FOUND — 문서 종류(사전 · 모델)마다 한 가지(설계 §13.2, @neodb/domain APPR_HIDDEN_ERROR). 403이면 ‘그 번호의 문서가 결재 중’이라는 사실이 드러나므로 쓰지 않는다. 볼 수는 있지만 처리할 수 없는 사람은 403 FORBIDDEN. actions는 apprTransition을 미리 돌린 결과(화면 버튼 — 서버는 실행 때 다시 판정).",
+    "description": "볼 수 없는 문서(결재 중인데 신청자 · 결재선이 아님, 끝났는데 조회 범위 밖)는 없는 문서와 똑같이 404 NOT_FOUND — 문서 종류(사전 · 모델)마다 한 가지(설계 §13.2, @neodb/domain APPR_HIDDEN_ERROR). 403이면 ‘그 번호의 문서가 결재 중’이라는 사실이 드러나므로 쓰지 않는다. 볼 수는 있지만 처리할 수 없는 사람은 403 FORBIDDEN. actions는 apprTransition을 미리 돌린 결과(화면 버튼 — 서버는 실행 때 다시 판정). 모델 문서 칸(T-P2-602a2 · F-455 — 603 포트 ModelDocExtra 이름 그대로 평평한 선택 칸, 사전 문서에는 없음): ver · snapshotId · snapshotHash(sha256: 꼴) · snapshotLegacy는 appr.documents에서, 신청 시점 기록 check · rate · bad · exList · linkedReqs · diffCount는 appr.documents.submit_meta(0012 — 602가 신청 때 한 번 씀, 트리거로 불변)에서 @neodb/domain approvalModelFields로 펼친다. 신청 시점 기록은 **표시용**이다 — 승인 판정(§13.3)은 이 기록이 아니라 제출 사본을 원본(사전 · 검수 기준)으로 다시 계산한 재검사. 0012 이전 모델 문서는 기록 칸이 null(화면 ‘신청 시점 기록 없음’ — 086). linkedReqs의 docId · step은 연결 사전 신청 문서마다 이 열람자의 열람 판정(@neodb/rules canUserSeeDoc — 설계 §13.2)을 통과할 때만 싣는다: 볼 수 있으면 docId + 읽을 때 지금 단계, 볼 수 없거나 문서가 없으면 docId · step 둘 다 null(item · entityId · attrId는 이 모델 문서의 내용이라 그대로) — 숨겨진 사전 결재의 존재 · 진행 상태를 모델 문서 열람자(참조자 등)에게 드러내지 않는다(TP2602a2-01). BE는 approvalModelFields(row, visibleSteps)의 visibleSteps에 통과한 문서만 넣는다. 그 문서의 제목 · 내용은 어느 경우에도 싣지 않는다. 해시 · 사본 id는 이 문서를 볼 수 있는 사람(위 열람 규칙 — 결재 중은 신청자 · 결재선, 끝나면 + 참조자 · 조회 범위)에게 모두 싣는다: 사본 내용 열람(modelVersionsGetSnapshot · approvalsListSnapshotItems)이 같은 canUserSeeDoc 판정이라 따로 가리지 않는다(601b F-449). stepApprovers = 지금 단계를 처리할 수 있는 사람 수(승인 뒤 토스트 ‘업무 담당자 N명에게 알렸습니다’ — 605). 구현: 605 · 602(BE). T-P2-G6F15 선택 칸(문서를 볼 수 있는 사람에게만 — 위 404 규칙 그대로, 권한 id를 더 보지 않는다): n = 건수(사전 = 항목 수 · 모델 = 제출 모델의 엔터티 수), approveBlock = 자기 승인 조건 때문에 승인이 막힌 이유(self · no_final — 진행 중 · DA 단계 · 그 단계 승인 권한이 있는 내 신청일 때만. no_final은 @neodb/rules selfApprovalHasFinal이 false일 때), impact = 사전 문서 영향(use는 호출자가 볼 수 있는 영역의 모델 컬럼만), warnAtSubmit = 사전 문서 신청 시점 경고(doc_items.after의 서버 칸에서 — after 응답에는 싣지 않는다), recheck = 오늘 검수 기준 판으로 돌린 조회 재검사(진행 중 문서만 · 제출 사본 없는 옛 모델 문서 제외 — 모델 문서의 승인은 제출 사본의 판으로 다시 검사한다), rulesVerAtSubmit = 신청 시점 검수 기준 판(모델 문서만). 결재 참여 판정(T-P2-G6F15 수정 1 · TPG6F15-01): act comment 행은 상세 · 목록의 결재 참여(열람) 판정과 ‘처리함’ 목록에서 세지 않는다 — 참여로 세는 행은 @neodb/domain APPR_PART_ACTS(approve · reject · reject_items · withdraw · recheck_fail)뿐이다(신청 submit · 서버 이력 attach_final · biz_unassigned · final_unassigned도 세지 않는다). 서버는 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)에 넣는 이력(ApprovalDoc.hist)과 목록 SQL의 ‘이미 처리한 사람’ 조건을 이 묶음의 행으로만 만든다(목업: 의견은 d.comments에 따로 두고 열람 판정은 d.hist만 본다 — approvals.html 699 · 773줄, app.js 1679줄). 그래서 의견을 남긴 뒤 결재선 권한이 회수된 계정은 상세 404 NOT_FOUND · 목록 제외(신청자 · 참조자 · APPR_PART_ACTS 행이 있는 사람은 그대로 본다).",
     "params": {
       "id": {
         "name": "id",
@@ -1520,6 +1578,23 @@ export const APPROVALS_OPS = {
           "type": "string"
         },
         "description": "읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION"
+      }
+    }
+  },
+  "approvalsComment": {
+    "summary": "의견 남기기 — 진행 중 사전 문서의 처리 이력에 의견을 붙인다(결재에는 영향 없음)",
+    "description": "문서를 볼 수 있는 사람(신청자 · 결재선 · 참조자 — 상세와 같은 열람 판정)이 의견을 남긴다(목업 approvals.html 699 · 731 ~ 732 · 768 ~ 776줄, BH-approvals-090 · 158, D-072). 권한은 결재함 열람 권한 그대로(새 권한 id 없음) — 가드를 지난 뒤 서비스가 같은 트랜잭션에서 @neodb/rules canUserSeeDoc으로 다시 판정한다. 볼 수 없는 문서(결재 중인데 신청자 · 결재선이 아님, 끝났는데 조회 범위 밖)는 없는 문서와 똑같이 404 NOT_FOUND — 있는지 드러내지 않는다(설계 §13.2, @neodb/domain APPR_HIDDEN_ERROR). 판정 순서: 404(없음 · 볼 수 없음) → 409 CONFLICT_STATE(끝난 문서 done · rejected · withdrawn, 또는 모델 문서 — 목업 732줄 d.type === dict && live) → 400(의견 글). 저장 = appr.doc_history 한 행(act comment · step = 그때 문서 단계 · who = 쓴 사람 · why = 앞뒤 공백을 뺀 의견 글 · self false · items 빈 배열). 결재 단계 · 상태 · rev를 바꾸지 않는다 — If-Match를 받지 않고 ETag도 바뀌지 않으며, 진행 중인 다른 사람의 승인 · 반려(If-Match)를 깨지 않는다. 쓴 사람이 신청자가 아니면 신청자에게 알림 한 건(outbox topic appr.notify — ‘{신청번호}에 의견이 달렸습니다’ · 본문 ‘{이름} · {의견 앞 60자}’, 목업 774줄). 응답 = 붙은 이력 행 — 화면은 이 행을 처리 이력에 붙이고 [처리 이력] 탭을 연 뒤 입력 칸으로 포커스를 돌린다(BH-approvals-158). Idempotency-Key 없음 — 같은 글을 두 번 보내면 두 줄이 남는다(화면이 보내는 동안 버튼을 잠근다). act comment 행은 상세 · 목록의 결재 참여(열람) 판정과 ‘처리함’ 목록에서 세지 않는다 — 참여로 세는 행은 @neodb/domain APPR_PART_ACTS(approve · reject · reject_items · withdraw · recheck_fail)뿐이다(신청 submit · 서버 이력 attach_final · biz_unassigned · final_unassigned도 세지 않는다). 서버는 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)에 넣는 이력(ApprovalDoc.hist)과 목록 SQL의 ‘이미 처리한 사람’ 조건을 이 묶음의 행으로만 만든다(목업: 의견은 d.comments에 따로 두고 열람 판정은 d.hist만 본다 — approvals.html 699 · 773줄, app.js 1679줄). 그래서 의견을 남긴 뒤 결재선 권한이 회수된 계정은 상세 404 NOT_FOUND · 목록 제외(신청자 · 참조자 · APPR_PART_ACTS 행이 있는 사람은 그대로 본다).",
+    "params": {
+      "id": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "description": "신청번호"
       }
     }
   },

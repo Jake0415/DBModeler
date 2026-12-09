@@ -2,8 +2,8 @@ import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { insertAudit, insertReservations, isOpenDocKeyConflict, reservationConflict, reservationRow, schema, writeOutbox, type DbTx } from '@neodb/db';
 import {
-  APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, type ApprovalModelFields, APPR_DONE_STEPS, APPR_REVIEW_STEPS, ERRORS, apprActLabel, apprDocKey, type Actor, type ApprAct, type ApprDenyReason, type AuditValues,
-  type DictBasketItem, type ReservationKey, type Step,
+  APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, type ApprovalModelFields, APPR_DONE_STEPS, APPR_REVIEW_STEPS, ERRORS, MODEL_CHECK_GROUPS, apprActLabel, apprDocKey, defaultCheckPolicy, type Actor, type ApprAct, type ApprApproveBlock,
+  type ApprDenyReason, type AuditValues, type CheckProblem, type Dbms, type DictBasketItem, type ModelCheckGroup, type ReservationKey, type Step,
 } from '@neodb/domain';
 import {
   apprTransition, approversFor, basketOrder, canUser, canUserAct, canUserSeeDoc, docVisibility, lineFor, lineGaps, recheckTargets, reservationKeys, reservationKeyText,
@@ -14,14 +14,18 @@ import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { KIND_TABLE } from '../dict/dict.sql.js';
 import { APPR_APPLY, type ApplyProblem, type ApprApplyPort } from './apply.port.js';
+import { AFTER_WARN_KEY } from './apply.sql.js';
 import {
-  badFormat, docIdOrNull, encodeCursor, parseActBody, parseApprovalCreate, parseIfMatch, parseListQuery, parsePolicyUpdate, requiredSelect, type ApprListQuery,
+  badFormat, docIdOrNull, encodeCursor, parseActBody, parseApprovalCreate, parseCommentBody, parseIfMatch, parseListQuery, parsePolicyUpdate, requiredSelect, type ApprListQuery, type DictRequestItemInput,
 } from './approvals-input.js';
 import {
-  DOC_COLS, LIST_ORDER, afterCursor, loadDoc, loadHist, loadItems, loadPolicy, loadRulesCtx, modelFieldsOf, nextApprDocId, toApprovalDoc, visibilitySql, type DocRow, type HistRow, type ItemRow, type PolicyRow,
+  DOC_COLS, LIST_ORDER, afterCursor, docCounts, handledAnyOf, loadDoc, loadDocSnapshot, loadHist, loadItems, loadPolicy, loadRulesCtx, modelFieldsOf, nextApprDocId, toApprovalDoc, visibilitySql, type DocRow, type HistRow, type ItemRow, type PolicyRow,
 } from './approvals.sql.js';
 import { APPR_ITEM_CHECK, isOpenClash, itemCheckFail, warnsOf, type ItemCheckPort } from './item-check.port.js';
 import { APPR_MODEL_EFFECTS, type ModelEffectDoc, type ModelEffectsPort } from './model-effects.js';
+import { docImpact, type DocImpact } from './doc-impact.js';
+import { markDictDocHeadsStale } from './judge-stale.js';
+import { checkModelOf, runModelCheck } from '../model-versions/model-check.ctx.js';
 
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(세션이 없으면 null) */
 export interface WriteOrigin { ip: string | null; rev: number | null }
@@ -34,11 +38,29 @@ type ActKind = Exclude<ApprAct, 'recheck_fail'>;
 export interface ApprovalSummaryDto {
   id: string; type: 'dict' | 'model'; step: Step; title: string; req: string; reqName?: string;
   line: { steps: string[]; systemCode: string | null; policyVer: number }; area: string | null; createdAt: string; doneAt: string | null; rev: number; myTurn: boolean;
+  /** 건수 — 사전 = 신청 항목 수 · 모델 = 제출 사본의 엔터티 수(T-P2-G6F16) */
+  n: number;
 }
+export interface ApprovalHistoryDto { at: string; step: Step; act: string; label: string; who: string; whoName?: string; forId: string | null; self: boolean; why: string; items: string[] }
+/** 조회 재검사(ApprovalDetail.recheck) — 사전 문서 = items, 모델 문서 = model(둘을 함께 싣지 않는다) */
+export type ApprovalRecheckDto =
+  | { rulesVer: number; items: Array<{ key: string; problems: CheckProblem[] }> }
+  | { rulesVer: number; model: { block: number; warn: number; groups: Record<ModelCheckGroup, { block: number; warn: number }>; rows: Array<Record<string, unknown>>; stdJudged: boolean; syncBasis: string } };
+/** 조회 재검사에 싣는 모델 문제 줄 상한(수는 block · warn · groups가 기준 — 조각 ApprovalRecheckModel.rows) */
+export const RECHECK_ROWS_MAX = 200;
 export interface ApprovalDetailDto extends ApprovalSummaryDto, Partial<ApprovalModelFields> {
   why: string; cc: string[];
   items: Array<{ key: string; seq: number; kind: string; op: string; itemId: string | null; itemVer: number | null; name: string; abbr: string; before: Record<string, unknown> | null; after: Record<string, unknown> | null; dep: string[]; status: string; rejectWhy: string | null }>;
-  history: Array<{ at: string; step: Step; act: string; label: string; who: string; whoName?: string; forId: string | null; self: boolean; why: string; items: string[] }>;
+  history: ApprovalHistoryDto[];
+  /** 자기 승인 조건 때문에 승인이 막힌 이유(조건이 맞을 때만) */
+  approveBlock?: ApprApproveBlock;
+  /** 사전 문서만 — 영향 · 신청 시점 경고 */
+  impact?: DocImpact[];
+  warnAtSubmit?: Array<{ key: string; name: string; problems: string[] }>;
+  /** 진행 중 문서만 — 오늘 검수 기준으로 다시 돌린 조회 재검사 */
+  recheck?: ApprovalRecheckDto;
+  /** 모델 문서만 — 신청 시점 검수 기준 판 */
+  rulesVerAtSubmit?: number | null;
   actions: { approve: boolean; reject: boolean; rejectItems: boolean; withdraw: boolean };
   /** 지금 단계를 처리할 수 있는 사람 수 — 끝난 문서는 null(사전 · 모델 모두) */
   stepApprovers: number | null;
@@ -63,10 +85,28 @@ export function submitClash(names: readonly string[], keys: readonly string[]): 
 }
 /** 섞인 막음(400) 안에서 예약만 겹친 항목의 이유 — 409 문구(목업 dictionary.html 702줄)와 같은 말 */
 export const RESERVED_CLASH_MSG = '다른 신청이 먼저 들어왔습니다 — 이 항목을 바구니에서 빼고 다시 신청하세요';
+/** 의견 남기기 열람 권한 — 목록 · 상세와 같은 묶음(새 권한 id 없음, D-072) */
+const VIEW_PERMS: PermId[] = ['dict.view', 'model.view'];
+/** 최종 승인 차례인데 결재할 수 있는 사람이 0명일 때의 이력 사유(목업 approvals.html 919줄 토스트와 같은 말) */
+export const FINAL_UNASSIGNED_WHY = '결재할 수 있는 최종 승인자가 없어 결재가 멈춰 있습니다 — Admin에게 담당 지정을 요청하세요';
+/** 계약 ApprovalCheckProblem(닫힌 스키마)의 칸만 */
+const PROBLEM_KEYS = ['f', 'msg', 'lvl', 'rule', 'k', 'field', 'ver'] as const;
+const problemOf = (p: CheckProblem): CheckProblem => Object.fromEntries(PROBLEM_KEYS.filter((k) => (p as unknown as Record<string, unknown>)[k] !== undefined).map((k) => [k, (p as unknown as Record<string, unknown>)[k]])) as unknown as CheckProblem;
+const strOf = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
+/** 저장된 문서 항목 → 신청 검사 입력(신청 때 after에 함께 저장한 dom · parts · dupReason을 다시 꺼낸다) */
+export function recheckInputOf(x: Pick<ItemRow, 'key' | 'kind' | 'op' | 'itemId' | 'itemVer' | 'name' | 'abbr' | 'after'>): DictRequestItemInput {
+  const a = publicAfter(x.after) ?? {};
+  const parts = Array.isArray(a.parts) ? a.parts.filter((p): p is string => typeof p === 'string') : [];
+  const dom = strOf(a.dom), dupReason = strOf(a.dupReason);
+  return {
+    key: x.key, kind: x.kind, op: x.op, name: x.name, abbr: x.abbr, after: a,
+    ...(x.itemId ? { itemId: x.itemId } : {}), ...(x.itemVer ? { itemVer: x.itemVer } : {}), ...(dom ? { dom } : {}), ...(parts.length ? { parts } : {}), ...(dupReason ? { dupReason } : {}),
+  };
+}
 /** 자기 승인 감사 종류(목업 approvals.html 143줄 — ‘사유는 결재 이력과 감사 로그에 ‘자기 승인’으로 남습니다’) */
 export const SELF_APPROVE_AUDIT = '자기 승인';
 /** doc_items.after에만 두는 서버 칸 — 응답 after에는 싣지 않는다(닫힌 계약. 최상위 warnAtSubmit 노출은 계약 작업 G6F15 뒤) */
-export const AFTER_WARN_KEY = 'warnAtSubmit';
+export { AFTER_WARN_KEY };
 /** 응답용 after — 서버 칸(warnAtSubmit)을 뺀다 */
 export function publicAfter(after: Record<string, unknown> | null): Record<string, unknown> | null {
   if (!after || !(AFTER_WARN_KEY in after)) return after;
@@ -91,9 +131,11 @@ const forbidden = (msg: string, detail?: unknown) => new AppError(ERRORS.FORBIDD
 
 /**
  * 전이 거부 이유 → 오류(APPR_DENY_ERROR 코드 그대로 — 새 코드 없음). 행위자 거부(NOT_ACTOR)는 자기 승인 사유를 골라 목업 문구로.
+ * 자기 승인 사유(o.block)는 상세 approveBlock과 **같은 함수**(ApprovalsService.approveBlockOf)의 결과를 그대로 받는다(TPG6F16-03 — 상세에 막힘 표시가 없으면
+ * 실행도 자기 승인 문구를 내지 않는다. 예: 최종 승인 권한만 가진 신청자가 자기 문서의 DA 단계를 승인하면 단계 문구).
  * 판정 순서는 apprTransition(rev → 끝남 → 단계 → 전이표 → 행위자 → 사유 → 항목).
  */
-export function denyError(reason: ApprDenyReason, o: { act: ActKind; self: boolean; selfOff: boolean; selfHasFinal: boolean; step: Step; rev: number }): AppError {
+export function denyError(reason: ApprDenyReason, o: { act: ActKind; block?: ApprApproveBlock; step: Step; rev: number }): AppError {
   const code = APPR_DENY_ERROR[reason];
   switch (reason) {
     case 'STALE_REVISION':
@@ -105,8 +147,8 @@ export function denyError(reason: ApprDenyReason, o: { act: ActKind; self: boole
     case 'NOT_REQUESTER':
       return forbidden('신청자만 회수할 수 있습니다', { reason });
     case 'NOT_ACTOR':
-      if (o.act === 'approve' && o.self && o.selfOff) return forbidden(SELF_OFF_MSG, { reason, self: true });
-      if (o.act === 'approve' && o.self && !o.selfHasFinal) return forbidden(SELF_NO_FINAL_MSG, { reason, self: true });
+      if (o.act === 'approve' && o.block === 'self') return forbidden(SELF_OFF_MSG, { reason, self: true });
+      if (o.act === 'approve' && o.block === 'no_final') return forbidden(SELF_NO_FINAL_MSG, { reason, self: true });
       return forbidden(`지금 단계(${STEP_NAME[o.step] ?? o.step})를 처리할 수 있는 결재자만 ${ACT_NAME[o.act]}할 수 있습니다`, { reason });
     case 'REASON_REQUIRED':
       return fail(code, { label: '사유' }, { field: 'why' });
@@ -185,7 +227,7 @@ export class ApprovalsService {
     return { ...toApprovalDoc(d, hist), rev: d.rev, items: items.map((x) => ({ key: x.key, status: x.status })) };
   }
 
-  private summary(ctx: RulesCtx, me: Actor, d: DocRow, hist: readonly HistRow[], names: Map<string, string>): ApprovalSummaryDto {
+  private summary(ctx: RulesCtx, me: Actor, d: DocRow, hist: readonly HistRow[], names: Map<string, string>, n: number): ApprovalSummaryDto {
     const doc = toApprovalDoc(d, hist);
     const reqName = names.get(d.req);
     return {
@@ -193,6 +235,7 @@ export class ApprovalsService {
       line: { steps: [...d.line], systemCode: d.systemCode, policyVer: d.policyVer }, area: d.area,
       createdAt: iso(d.createdAt)!, doneAt: iso(d.doneAt), rev: Number(d.rev),
       myTurn: (APPR_REVIEW_STEPS as readonly Step[]).includes(d.step) && canUserAct(ctx, me, doc, d.step),
+      n,
     };
   }
 
@@ -212,20 +255,84 @@ export class ApprovalsService {
     // 지금 단계 처리 가능 인원(목업 approversFor(d, d.step).length — 끝난 문서는 null) · 모델 문서 칸(F-519 — 연결 사전 문서는 열람 판정을 통과한 것만, TP2602a2-01)
     const stepApprovers = (APPR_REVIEW_STEPS as readonly Step[]).includes(d.step) ? approversFor(ctx, toApprovalDoc(d, hist), d.step).length : null;
     const model = d.type === 'model' ? await modelFieldsOf(q, ctx, me, d) : {};
+    const flow = this.flowDoc(d, hist, items);
+    const actions = this.actionsOf(ctx, me, flow);
+    const block = this.approveBlockOf(ctx, me, flow, actions.approve);
+    const live = (APPR_REVIEW_STEPS as readonly Step[]).includes(d.step);
+    // 선택 칸(T-P2-G6F16 — 이 문서를 볼 수 있는 사람에게만: 부르는 쪽이 열람 판정을 끝낸 뒤에만 detail을 부른다)
+    const snap = d.type === 'model' ? await loadDocSnapshot(q, d.snapshotId) : undefined;
+    const n = d.type === 'dict' ? items.length : (await docCounts(q, [d.id])).get(d.id) ?? 0;
+    const recheck = !live ? undefined : d.type === 'dict' ? await this.dictRecheck(q, ctx, me, d, items) : snap ? await this.modelRecheck(q, snap) : undefined;
+    const extra = d.type === 'dict'
+      ? { warnAtSubmit: warnAtSubmitOf(items), ...(items.length ? { impact: await docImpact(q, ctx, me, items) } : {}) }
+      : { rulesVerAtSubmit: snap?.checkVer ?? null };
     return {
-      ...this.summary(ctx, me, d, hist, names),
+      ...this.summary(ctx, me, d, hist, names, n),
       ...model,
+      ...extra,
+      ...(recheck ? { recheck } : {}),
+      ...(block ? { approveBlock: block } : {}),
       stepApprovers,
       why: d.why, cc: [...d.cc],
       items: items.map((x) => ({ key: x.key, seq: x.seq, kind: x.kind, op: x.op, itemId: x.itemId, itemVer: x.itemVer, name: x.name, abbr: x.abbr, before: x.before, after: publicAfter(x.after), dep: [...x.dep], status: x.status, rejectWhy: x.rejectWhy })),
-      history: hist.map((h) => {
-        const whoName = names.get(h.who);
-        return {
-          at: iso(h.at)!, step: h.step, act: h.act, label: h.act === 'submit' ? '신청' : apprActLabel(h.step, h.act), who: h.who, ...(whoName ? { whoName } : {}),
-          forId: h.forId, self: h.self, why: h.why, items: [...h.items],
-        };
-      }),
-      actions: this.actionsOf(ctx, me, this.flowDoc(d, hist, items)),
+      history: hist.map((h) => this.histDto(h, names)),
+      actions,
+    };
+  }
+
+  private histDto(h: HistRow, names: Map<string, string>): ApprovalHistoryDto {
+    const whoName = names.get(h.who);
+    return {
+      at: iso(h.at)!, step: h.step, act: h.act, label: h.act === 'submit' ? '신청' : apprActLabel(h.step, h.act), who: h.who, ...(whoName ? { whoName } : {}),
+      forId: h.forId, self: h.self, why: h.why, items: [...h.items],
+    };
+  }
+
+  /**
+   * approveBlock(조각 ApprovalDetail.approveBlock — BH-approvals-108): 진행 중 · DA 단계 · 내 신청 · 그 단계 승인 권한이 있는데 **자기 승인 조건 하나 때문에만** 승인할 수 없을 때.
+   * ‘자기 승인 조건만 빼면 처리할 수 있는가’를 실행과 같은 함수로 본다 — 자기 승인을 허용으로 둔 판정 입력에서 canUserAct가 참이어야 한다(권한 · 범위 · 계정 상태).
+   * 그다음 값은 실행(apprTransition)의 판정 순서 그대로: 비허용 정책이면 self, 허용인데 selfApprovalHasFinal이 false면 no_final(결과를 그대로 쓴다).
+   */
+  approveBlockOf(ctx: RulesCtx, me: Actor, flow: ApprFlowDoc, canApprove: boolean): ApprApproveBlock | undefined {
+    if (canApprove || flow.step !== 'da' || flow.req !== me.id) return undefined;
+    if (!ACT_PERMS.approve.some((p) => canUser(baseCtx(), me, p))) return undefined;
+    const allowed: RulesCtx = { ...ctx, org: { ...ctx.org, selfAppr: true } };
+    if (!canUserAct(allowed, me, flow, 'da')) return undefined;
+    if (ctx.org.selfAppr === false) return 'self';
+    return selfApprovalHasFinal(ctx, flow, me) ? undefined : 'no_final';
+  }
+
+  /**
+   * 사전 문서 조회 재검사(조각 ApprovalRecheckDict) — 신청 검사 포트(APPR_ITEM_CHECK — 미리 검사 · 신청 · 반영 재검사와 같은 함수)를 서버 안에서 부른다.
+   * 검사 API(POST /dictionary/check)의 권한은 넓히지 않는다 — 이 문서의 결과만, 이 문서를 볼 수 있는 사람에게(D-072). 다른 진행 중 문서의 번호는 포트가 호출자 열람 판정으로 가린다.
+   * 항목별 반려된 항목은 뺀다(목업 checkDictDoc). 항목이 없는 문서는 칸을 내지 않는다. 읽기만(이력 · 상태를 바꾸지 않는다).
+   */
+  private async dictRecheck(q: Db | DbTx, ctx: RulesCtx, me: Actor, d: DocRow, items: readonly ItemRow[]): Promise<ApprovalRecheckDto | undefined> {
+    if (!items.length) return undefined;
+    const live = items.filter((x) => x.status !== 'rejected');
+    const res = live.length ? await this.itemCheck.checkAll(q as DbTx, me, ctx, live.map(recheckInputOf), d.id) : [];
+    const by = new Map(res.map((r) => [r.key, r.problems]));
+    return { rulesVer: defaultCheckPolicy().ver, items: live.map((x) => ({ key: x.key, problems: (by.get(x.key) ?? []).map(problemOf) })) };
+  }
+
+  /**
+   * 모델 문서 조회 재검사(조각 ApprovalRecheckModelDoc) — 제출 사본(지금 작업본 아님)을 **오늘** 검수 기준으로 rules modelCheck에 넣은 결과.
+   * 승인 재검사(model-effects recheckBeforeConfirm — 사본의 판)와 같은 변환 · 같은 함수(checkModelOf · runModelCheck)를 쓴다. 문제 줄은 RECHECK_ROWS_MAX까지.
+   */
+  private async modelRecheck(q: Db | DbTx, snap: { body: Record<string, unknown>; dbms: string | null }): Promise<ApprovalRecheckDto> {
+    const policy = defaultCheckPolicy();
+    const run = await runModelCheck(q, checkModelOf(snap.body), policy, (snap.dbms ?? undefined) as Dbms | undefined, 'rollback' in q ? { savepoint: true } : {});
+    const r = run.result;
+    const groups = Object.fromEntries(MODEL_CHECK_GROUPS.map((g) => [g, { block: 0, warn: 0 }])) as Record<ModelCheckGroup, { block: number; warn: number }>;
+    for (const i of r.items) groups[i.grp][i.lvl] += 1;
+    const sum = (k: 'block' | 'warn') => MODEL_CHECK_GROUPS.reduce((t, g) => t + groups[g][k], 0);
+    return {
+      rulesVer: policy.ver,
+      model: {
+        block: sum('block'), warn: sum('warn'), groups,
+        rows: r.items.slice(0, RECHECK_ROWS_MAX).map((i) => ({ grp: i.grp, code: i.code, lvl: i.lvl, e: i.e ?? null, en: i.en ?? null, ai: i.ai ?? null, a: i.a ?? null, msg: i.msg, ...(i.sync !== undefined ? { sync: i.sync } : {}), ...(i.rel !== undefined ? { rel: i.rel } : {}) })),
+        stdJudged: r.stdJudged, syncBasis: r.syncBasis,
+      },
     };
   }
 
@@ -373,7 +480,7 @@ export class ApprovalsService {
 
   /* ---------- 목록 · 상세(R-07) ---------- */
 
-  async list(actor: Actor, raw: Record<string, unknown>): Promise<{ items: ApprovalSummaryDto[]; nextCursor: string | null }> {
+  async list(actor: Actor, raw: Record<string, unknown>): Promise<{ items: ApprovalSummaryDto[]; nextCursor: string | null; handledAny: boolean }> {
     const q = parseListQuery(raw);
     const { ctx, users } = await loadRulesCtx(this.db);
     const me = users.get(actor.id);
@@ -381,12 +488,14 @@ export class ApprovalsService {
     if (!me || !(['dict.view', 'model.view'] as const).some((p) => canUser(baseCtx(), me, p))) throw fail('FORBIDDEN_STALE_PERMISSION');
     const names = new Map([...users.values()].map((u) => [u.id, u.name]));
     const where = this.listWhere(ctx, me, q);
+    // 빈 대기함 문구 갈래(BH-approvals-027) — 쪽 · 필터 · box와 상관없이 같은 값(EXISTS 한 번)
+    const handledAny = await handledAnyOf(this.db, me.id);
     if (q.box !== 'queue') {
       const rows = (await this.db.select(DOC_COLS).from(D).where(and(...where, ...(q.cursor ? [afterCursor(q.cursor)] : []))).orderBy(...LIST_ORDER).limit(q.limit + 1)) as DocRow[];
       const page = rows.slice(0, q.limit);
-      const hist = await loadHist(this.db, page.map((r) => r.id));
+      const [hist, counts] = await Promise.all([loadHist(this.db, page.map((r) => r.id)), docCounts(this.db, page.map((r) => r.id))]);
       const last = page[page.length - 1];
-      return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names)), nextCursor: rows.length > q.limit && last ? encodeCursor(last.createdUs, last.id) : null };
+      return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names, counts.get(d.id) ?? 0)), nextCursor: rows.length > q.limit && last ? encodeCursor(last.createdUs, last.id) : null, handledAny };
     }
     // 대기함 = 지금 단계를 내가 처리할 수 있는 문서(canUserAct — 위임 · 자기 승인 정책 포함, R-06). SQL로 열람 · 결재 중을 거른 뒤 판정 → 쪽 나눔
     const rows = (await this.db.select(DOC_COLS).from(D).where(and(...where)).orderBy(...LIST_ORDER)) as DocRow[];
@@ -401,7 +510,8 @@ export class ApprovalsService {
     }
     const page = mine.slice(from, from + q.limit);
     const last = page[page.length - 1];
-    return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names)), nextCursor: from + q.limit < mine.length && last ? encodeCursor(last.createdUs, last.id) : null };
+    const counts = await docCounts(this.db, page.map((r) => r.id));
+    return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names, counts.get(d.id) ?? 0)), nextCursor: from + q.limit < mine.length && last ? encodeCursor(last.createdUs, last.id) : null, handledAny };
   }
 
   /** 목록 WHERE — 모든 탭이 열람 범위(docVisibility → SQL) 안에서. 볼 수 없는 문서는 빠지고 건수에도 안 센다(목업 BOX 188줄) */
@@ -428,6 +538,40 @@ export class ApprovalsService {
     return this.detail(this.db, ctx, me, d, new Map([...users.values()].map((u) => [u.id, u.name])));
   }
 
+  /* ---------- 의견(approvalsComment — D-072) ---------- */
+
+  /**
+   * 의견 남기기 — 이력 한 행(act comment · step = 그때 문서 단계)만 붙인다. 단계 · 상태 · rev를 바꾸지 않는다(If-Match 없음 — 진행 중인 다른 사람의 승인 · 반려를 깨지 않는다).
+   * 판정 순서(조각): 404(없음 · 볼 수 없음 — 지금 DB의 실행자로 canUserSeeDoc) → 401 · 403(재검사) → 409(끝난 문서 · 모델 문서) → 400(의견 글).
+   * 문서 행을 잠근 뒤 판정한다 — 끝나는 전이(회수 · 반려 · 마지막 승인)와 겹쳐도 끝난 문서에 의견이 붙지 않는다. 감사는 같은 트랜잭션(결재 감사와 같은 방식).
+   * 쓴 사람이 신청자가 아니면 알림 outbox 한 건(업무 키 = 이력 행 id — 의견마다 하나).
+   */
+  async comment(actor: Actor, rawId: string, raw: unknown, origin: WriteOrigin): Promise<ApprovalHistoryDto> {
+    const id = docIdOrNull(rawId);
+    if (!id) throw notFound();
+    return this.db.transaction(async (tx) => {
+      const d = await loadDoc(tx, id, true);
+      if (!d) throw notFound();
+      const { ctx, me: fresh, names, denied } = await this.freshActor(tx, actor, origin, VIEW_PERMS);
+      const hist = (await loadHist(tx, [d.id])).get(d.id) ?? [];
+      if (!fresh || !canUserSeeDoc(ctx, fresh, toApprovalDoc(d, hist))) throw notFound();
+      if (denied) throw denied;
+      const me = fresh;
+      if (d.type !== 'dict' || DONE.has(d.step)) throw fail('CONFLICT_STATE', { action: '의견 남기기' }, { detail: { reason: d.type !== 'dict' ? 'NOT_ALLOWED' : 'FINISHED', step: d.step } });
+      const text = parseCommentBody(raw);
+      const [row] = await tx.insert(H).values({ docId: d.id, step: d.step, act: 'comment', who: me.id, why: text }).returning({ id: H.id, at: H.at });
+      await this.audit(tx, me, origin, { act: apprActLabel(d.step, 'comment'), target: `${d.title}(${d.id})`, why: text, after: { step: d.step, rev: Number(d.rev) } }, '의견 기록');
+      if (me.id !== d.req) {
+        await writeOutbox(tx, {
+          bizKey: `appr:${d.id}:comment:${row!.id}`, topic: 'appr.notify',
+          // 알림 글 = ‘{신청번호}에 의견이 달렸습니다’ · ‘{이름} · {의견 앞 60자}’(목업 774줄 — 문구 조립은 받는 쪽)
+          payload: { docId: d.id, act: 'comment', from: d.step, to: d.step, rev: Number(d.rev), req: d.req, by: me.id, byName: me.name, text: text.slice(0, 60), recipients: [d.req] },
+        });
+      }
+      return this.histDto({ docId: d.id, at: row!.at, step: d.step, act: 'comment', who: me.id, forId: null, self: false, why: text, items: [] }, names);
+    });
+  }
+
   /* ---------- 전이(승인 · 반려 · 항목별 반려 · 회수) ---------- */
 
   async act(actor: Actor, rawId: string, act: ActKind, ifMatch: string | undefined, raw: unknown, origin: WriteOrigin): Promise<ApprovalDetailDto> {
@@ -450,8 +594,9 @@ export class ApprovalsService {
       // ④ 판정 — 위임 · 자기 승인 · 최종 독립성은 지금 정책 · 지금 사용자로 다시
       const r = apprTransition(ctx, flow, { act, rev, ...(body.step ? { step: body.step } : {}), ...(body.why !== undefined ? { why: body.why } : {}), ...(body.items ? { items: body.items } : {}) }, me);
       if (!r.ok) {
-        const self = me.id === d.req;
-        throw denyError(r.reason, { act, self, selfOff: ctx.org.selfAppr === false, selfHasFinal: self ? selfApprovalHasFinal(ctx, flow, me) : true, step: d.step, rev: Number(d.rev) });
+        // 자기 승인 사유 = 상세 approveBlock과 같은 함수 · 같은 입력(지금 정책 · 지금 사용자 · 이 문서). 승인은 방금 거부됐으므로 canApprove = false(TPG6F16-03)
+        const block = act === 'approve' ? this.approveBlockOf(ctx, me, flow, false) : undefined;
+        throw denyError(r.reason, { act, ...(block ? { block } : {}), step: d.step, rev: Number(d.rev) });
       }
       /** 재검사 실패 — 반영 · 전이 없이 이력(recheck_fail) · 감사만 남긴다(단계 · rev 그대로, 목업 ‘재검사 실패. 승인 취소’) */
       const recheckFail = async (problems: ApplyProblem[]) => {
@@ -530,7 +675,7 @@ export class ApprovalsService {
       before: { step: d.step, rev: Number(d.rev), line: d.line.join(' → ') },
       after: {
         step: r.to, rev: r.rev, line: r.line.join(' → '),
-        ...(r.self ? { self: true } : {}), ...(r.effects.includes('line.attach_final') ? { attachFinal: '자기 승인 — 최종 승인 단계 추가' } : {}),
+        ...(r.self ? { self: true } : {}), ...(r.effects.includes('line.attach_final') ? { attachFinal: apprActLabel('da', 'attach_final') } : {}),
         ...(r.rejectedItems ? { items: r.rejectedItems.join(', ') } : {}), ...(recheck.length ? { recheck: recheck.join(', ') } : {}),
       },
     }, ACT_NAME[r.act as ActKind] ?? r.act);
@@ -545,6 +690,16 @@ export class ApprovalsService {
         await this.audit(tx, me, origin, { act: apprActLabel('biz', 'biz_unassigned'), target: `${d.title}(${d.id})`, why: unassigned, after: { step: 'biz', area: d.area ?? '' } }, '할당 필요 기록');
       }
     }
+    // 최종 승인 차례(BH-approvals-118 · 목업 917줄) — 넘어간 뒤의 문서로 결재할 수 있는 최종 승인자를 센다. 0명이면 ‘담당 지정 필요’ 이력 + 감사(같은 트랜잭션)
+    if (r.to === 'final') {
+      const hist = (await loadHist(tx, [d.id])).get(d.id) ?? [];
+      if (!approversFor(ctx, toApprovalDoc({ ...d, step: 'final', line: r.line }, hist), 'final').length) {
+        await tx.insert(H).values({ docId: d.id, step: 'final', act: 'final_unassigned', who: me.id, why: FINAL_UNASSIGNED_WHY });
+        await this.audit(tx, me, origin, { act: apprActLabel('final', 'final_unassigned'), target: `${d.title}(${d.id})`, why: FINAL_UNASSIGNED_WHY, after: { step: 'final', systemCode: d.systemCode ?? '' } }, '담당 지정 필요 기록');
+      }
+    }
+    // 사전 문서가 끝나거나(회수 · 반려 · 마지막 승인) 항목이 반려되면 그 이름을 참조하는 영역의 판정 투영을 같은 트랜잭션에서 stale로(F-704 — judge-stale.ts)
+    if (d.type === 'dict' && (done || r.rejectedItems?.length)) await markDictDocHeadsStale(tx, items);
     if (r.effects.includes('notify')) {
       await writeOutbox(tx, {
         bizKey: `appr:${d.id}:${r.rev}:notify`, topic: 'appr.notify',

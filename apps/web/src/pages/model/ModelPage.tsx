@@ -33,6 +33,7 @@ import { LOCAL, collabPort, memoryPort, sessionName, type ModelSession, type Par
 import { DeleteEntityDialog } from './DeleteEntityDialog';
 import { createAttrQueue, type AttrJob } from './attrQueue';
 import { activeTerm, domainOfTerm, searchDict, type DomainType } from './dictPort';
+import { PhysPreviewOn } from './dict/physPreview';
 import { createDocView, type DocView } from './docView';
 import * as ed from './edits';
 import { registerModelExtensions } from './ext';
@@ -652,6 +653,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const spread = useSpread(scope);
   const live$ = useRef({ items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId, layout, spread, scope });
   live$.current = { items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId, layout, spread, scope };
+  // 끌기 범위(영역 + 보기 + 배치)가 바뀐 횟수 — 바꿨다 돌아와도 번호는 다르다(F-714 · D-075 R5-01)
+  const scopeTurn$ = useRef({ key: '', n: 0 });
+  if (scopeTurn$.current.key !== `${scope}|${layout}`) scopeTurn$.current = { key: `${scope}|${layout}`, n: scopeTurn$.current.n + 1 };
   // 속성 쓰기 대기열 — 엔터티마다 한 줄: 같은 엔터티 안에서만 확정 순서를 지키고 다른 엔터티는 기다리지 않는다(TP2406R1-02 · R2-01)
   const attrQ = useMemo(createAttrQueue, []);
   /** 화면을 떠나며 — 조회 결과 없이 실제로 쓴 용어 속성 수 · 그 사이 다른 편집이 있어 건너뛴 속성 수(TP2406R3-02) · 도메인 조회가 실패해 바꾸지 않은 용어(TP2406c-R3-01) */
@@ -684,7 +688,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
      * 끄는 자리는 시작한 범위의 좌표인데 놓는 순간의 그려진 배율은 새 범위의 값이라, 저장하면 원래 범위의 자리가 틀린다(TPG6F01-R4-01 · 조정자 결정).
      * 엔터티 · 메모 끌기가 이 한 곳을 쓴다.
      */
-    const dragScope = () => `${L().scope}|${L().layout}`;
+    // 범위가 한 번이라도 바뀌면 취소다 — 바꿨다 돌아와도(포인터를 움직이지 않았어도) 저장하지 않는다: 범위 값이 아니라 바뀐 횟수를 견준다(F-714 · D-075 R5-01)
+    const dragScope = () => scopeTurn$.current.n;
     const dragFrom = (key: string, start: { x: number; y: number }, ev: React.PointerEvent, done: (p: { x: number; y: number }) => void) => {
       const z = canvas.current?.zoom() ?? 1;
       const from = dragScope();
@@ -1212,6 +1217,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
             </div>
           )}
           <NodeActionsContext.Provider value={nodeActions}>
+          {/* 물리명 미리보기 판정은 여기 한 곳 — 통합 보기 + 지금 편집할 수 있음(TPG6F17-01) */}
+          <PhysPreviewOn.Provider value={layout === 'A' && canEdit}>
             <Canvas
               ref={canvas}
               nodes={nodes}
@@ -1241,6 +1248,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
                 if (tool === 'select' && canEdit) placeEntity(p);
               }}
             />
+          </PhysPreviewOn.Provider>
           </NodeActionsContext.Provider>
           {empty && (
             // 표가 덮으면 시작 안내(가져오기 링크 · [직접 그리기])도 탭 순서에서 뺀다(TP2406g-05)

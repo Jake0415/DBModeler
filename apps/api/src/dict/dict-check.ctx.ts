@@ -3,9 +3,9 @@ import { inArray } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
 import {
   APPR_REVIEW_STEPS, defaultCheckPolicy, type Actor, type CheckClass, type CheckDictEntry, type CheckGroup, type CheckItem, type CheckKind, type CheckOpenItem,
-  type CheckProblem, type CheckType, type DictItemOp,
+  type CheckProblem, type CheckType, type DictItemOp, type LineStep,
 } from '@neodb/domain';
-import { canUserSeeDoc, checkItem, openForKind, type CheckCtxInput, type RulesCtx } from '@neodb/rules';
+import { approversFor, canUserSeeDoc, checkItem, openForKind, type CheckCtxInput, type RulesCtx } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
 import { KIND_TABLE } from './dict.sql.js';
@@ -224,7 +224,19 @@ const CTX_ITEM_KEYS = ['key', 'kind', 'op', 'id', 'name', 'abbr', 'eng', 'desc',
 export type CheckContextOpen =
   | { doc: string; item: Record<string, unknown> }
   | { doc: null; item: { kind: CheckKind; name: string; abbr?: string } };
-export interface CheckContext extends Omit<CheckCtxInput, 'batch' | 'self' | 'open' | 'sysName'> { open: CheckContextOpen[]; sysName: Record<string, string> }
+/** 결재선 미리보기(조각 DictLinePreview — 수 · 여부만) */
+export interface LinePreview { da: number; final: boolean; finalN: number }
+export interface CheckContext extends Omit<CheckCtxInput, 'batch' | 'self' | 'open' | 'sysName'> { open: CheckContextOpen[]; sysName: Record<string, string>; linePreview: LinePreview }
+
+/**
+ * 사전 신청 결재선 미리보기(T-P2-G6F16 — 목업 dictionary.html 481줄, BH-dictionary-191): DA 단계를 처리할 수 있는 사람 수 · 최종 승인 단계 사용 여부(기관 정책 finalDict) ·
+ * 최종 승인을 처리할 수 있는 사람 수(final이 false면 0). 쓸 수 있는 계정만(@neodb/rules approversFor — 신청자를 정하지 않은 사전 문서로 센다). 이름 · 계정은 싣지 않는다.
+ */
+export function linePreviewOf(rctx: RulesCtx): LinePreview {
+  const doc = { id: '_new', type: 'dict' as const, req: '', cc: [], line: ['da', 'final'] as LineStep[], hist: [] };
+  const final = rctx.org.finalDict !== false;
+  return { da: approversFor(rctx, { ...doc, step: 'da' }, 'da').length, final, finalN: final ? approversFor(rctx, { ...doc, step: 'final' }, 'final').length : 0 };
+}
 
 /** 볼 수 있는 문서의 항목 → 계약 칸만 */
 export function visibleCtxItem(it: CheckInput): Record<string, unknown> {
@@ -249,6 +261,7 @@ export async function loadCheckContext(db: Q, me: Actor, rctx: RulesCtx, system?
     dict: base.dict, open, policy: defaultCheckPolicy(), classes: base.classes, groups: base.groups,
     types: base.types.filter((t) => t.scope === '공통' || (!!system && t.scope === system)),
     sysName: system && base.sysName[system] !== undefined ? { [system]: base.sysName[system]! } : {},
+    linePreview: linePreviewOf(rctx),
   };
 }
 
