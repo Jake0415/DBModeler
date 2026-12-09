@@ -19,7 +19,7 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
-import { expect, test, type APIRequestContext, type APIResponse, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type APIResponse, type Browser, type BrowserContext, type Page, type Response } from '@playwright/test';
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import { PERMS } from '../../packages/rules/src/perms';
 import { addEntity, entitiesMap, liveItems, transactAtomic } from '../../packages/model-doc/src/index';
@@ -54,7 +54,7 @@ const SCM = { code: 'SCM', name: '공급망' };
 const RQMS = { code: 'RQMS', name: '요구사항관리' };
 const UNKNOWN = '00000000-0000-4000-8000-0000000000aa';
 /** 목업 model.html 292줄 · ddl.html 87줄 · outputs.html 98줄 · app.js 990줄 */
-const NEED_MODEL = '이 시스템 조회 범위(내 담당 시스템)';
+// 모델 화면 주소의 범위 밖 영역은 403 화면이 아니라 첫 영역 + 안내(D-084 ①) — screenMoved
 const NEED_VIEW = '이 시스템 조회 범위';
 const NEED_SHELL = '이 시스템 조회 범위 — 외주 · 감리는 담당 시스템만';
 /** 조회 전용 툴팁 — D-052 ②(D4): 편집 역할은 PERMS model.edit(modeler · biz) 그대로 ‘모델러 · 업무 담당자’(목업 model.html 2874줄 ‘모델러’와의 차이는 F-541) */
@@ -132,6 +132,45 @@ async function screen403(id: Id, label: string, what: string, need: string, what
   await sx(box.getByRole('link', { name: '역할 변경 요청', exact: true }), `${label} 역할 변경 요청`).toBeVisible();
 }
 
+/**
+ * 범위 밖 영역의 모델 화면 주소(D-084 ① · D-070 3 · BH-model-001) — 403 화면이 아니라 열 수 있는 첫 영역(ERP 인사관리)으로 옮기고 안내 토스트.
+ * 존재 숨김: 범위 밖 시스템 · 영역 이름이 화면과 카탈로그 응답 본문에 나오지 않는다. 서버 경계는 그대로 — 같은 영역 API 직접 호출은 403 FORBIDDEN_SCOPE.
+ */
+async function screenMoved(id: Id, label: string): Promise<void> {
+  const p = P[id];
+  // 대상 카탈로그 = 시스템 목록 · 시스템별 영역 목록(화면의 시스템 · 영역 고르기가 읽는 응답). 읽기 실패는 빈 문자열로 바꾸지 않고 그대로 남겨 실패로 센다(TPG6F27-02)
+  type Got = { path: string; status: number; text?: string; err?: string };
+  const bodies: Promise<Got>[] = [];
+  const onRes = (r: Response) => {
+    const path = new URL(r.url()).pathname;
+    if (/^\/api\/v1\/systems(\/[^/]+\/areas)?$/.test(path) && r.request().method() === 'GET')
+      bodies.push(r.text().then((text) => ({ path, status: r.status(), text }), (e: unknown) => ({ path, status: r.status(), err: String(e) })));
+  };
+  p.on('response', onRes);
+  await p.goto(`/model?area=${AREA.scm}`);
+  await sx(p, `${label} 오류 화면으로 바뀌지 않음`).not.toHaveURL(/\/error/, { timeout: 15_000 });
+  await sx(p.locator('#ver'), `${label} 모델 화면이 열림`).toBeVisible({ timeout: 30_000 });
+  await sx(p, `${label} 첫 영역(ERP 인사관리)으로`).toHaveURL(new RegExp(`area=${AREA.erp}`), { timeout: 15_000 });
+  await sx(p.locator('.toast').filter({ hasText: '업무 영역을 열 수 없어' }).first(), `${label} 안내 토스트`).toBeVisible({ timeout: 10_000 });
+  // 먼저 화면이 허용 영역 이름을 그렸는지 — 빈 화면이어서 ‘이름 없음’이 통과하지 않게
+  await sx(p.locator('body'), `${label} 허용 영역 이름(인사관리)이 화면에`).toContainText('인사관리', { timeout: 15_000 });
+  await sx(p.locator('body'), `${label} 범위 밖 시스템 이름 숨김`).not.toContainText(SCM.name);
+  await sx(p.locator('body'), `${label} 범위 밖 영역 이름 숨김`).not.toContainText('구매');
+  p.off('response', onRes);
+  const got = await Promise.all(bodies);
+  // 카탈로그 성공 응답을 실제로 받았고 본문을 읽었으며, 그 본문에 허용 영역 이름이 있다 — 그 뒤에 범위 밖 이름 없음을 본다
+  await sx(got.filter((g) => g.err !== undefined), `${label} 카탈로그 응답 본문 읽기 실패 없음`).toEqual([]);
+  const ok = got.filter((g) => g.status >= 200 && g.status < 300 && g.text !== undefined);
+  await sx(ok.length, `${label} 카탈로그(시스템 · 영역 목록) 성공 응답 1건 이상 — 받은 것: ${got.map((g) => `${g.status} ${g.path}`).join(', ') || '없음'}`).toBeGreaterThan(0);
+  await sx(ok.some((g) => g.text!.includes('"인사관리"')), `${label} 카탈로그 응답에 허용 영역 이름(인사관리)`).toBe(true);
+  // 이름 노출은 성공 응답 확인과 별개로 수집한 모든 응답 본문(상태 상관없이 — 오류 본문 포함)에서 본다(D-084 ① · TPG6F27-R1-02)
+  await sx(
+    got.filter((g) => g.text !== undefined && (g.text.includes(SCM.name) || g.text.includes('"구매"'))).map((g) => `${g.status} ${g.path}`),
+    `${label} 카탈로그 응답 본문(모든 상태)에 범위 밖 이름 없음`,
+  ).toEqual([]);
+  await softErr(`${label} 같은 영역 API 직접`, await api(id).get(`/api/v1/areas/${AREA.scm}`), 403, 'FORBIDDEN_SCOPE');
+}
+
 const upload = async (id: Id, sys: string, form: Record<string, string>, prefix: string) =>
   api(id).post(`/api/v1/systems/${sys}/model-imports`, {
     headers: idem(),
@@ -195,9 +234,9 @@ test('[S-07][BH-_shell-080] ② tmod: 주소 직접 입력 /system?system=SCM �
   await shot('tmod', '02-system-scm');
 });
 
-test('[S-07][BH-model-002][R-11] ③ tmod: /model?area=<SCM 구매> → 403 ‘이 시스템 조회 범위(내 담당 시스템)’ · ‘공급망 모델’', async () => {
-  await P.tmod.goto(`/model?area=${AREA.scm}`);
-  await screen403('tmod', '③ tmod /model SCM', `${SCM.name} 모델`, NEED_MODEL, '이 시스템 모델');
+test('[S-07][BH-model-001][R-11] ③ tmod: /model?area=<SCM 구매> → 편집할 수 있는 첫 영역 + 안내(D-084 ① · D-070 3), 이름 숨김, 같은 영역 API 403', async () => {
+  test.setTimeout(90_000);
+  await screenMoved('tmod', '③ tmod /model SCM');
   await shot('tmod', '03-model-scm');
 });
 
@@ -267,13 +306,13 @@ test('[S-07][BH-_shell-080] ⑥ tmod: 볼 수 있는 시스템 = ERP만(시스�
   }
 });
 
-test('[S-07][BH-model-002][BH-ddl-001][BH-outputs-001] ⑦ taud(감리 · ERP): ② ~ ⑤를 SCM에 — tmod와 같이 403', async () => {
+test('[S-07][BH-model-002][BH-ddl-001][BH-outputs-001] ⑦ taud(감리 · ERP): ② ~ ⑤를 SCM에 — tmod와 같이 403(모델 화면 주소는 첫 영역 + 안내, D-084 ①)', async () => {
   test.setTimeout(120_000);
   const p = P.taud;
   await p.goto(`/system?system=${SCM.code}`);
   await screen403('taud', '⑦ taud /system SCM', SCM.name, NEED_SHELL, '이 시스템');
-  await p.goto(`/model?area=${AREA.scm}`);
-  await screen403('taud', '⑦ taud /model SCM', `${SCM.name} 모델`, NEED_MODEL, '이 시스템 모델');
+  // 모델 화면 주소는 403 화면이 아니라 볼 수 있는 첫 영역(조회 전용) + 안내 — D-084 ①
+  await screenMoved('taud', '⑦ taud /model SCM');
   await p.goto(`/ddl?area=${AREA.scm}`);
   await screen403('taud', '⑦ taud /ddl SCM', `${SCM.name} DDL`, NEED_VIEW, 'DDL');
   await p.goto(`/outputs?area=${AREA.scm}`);

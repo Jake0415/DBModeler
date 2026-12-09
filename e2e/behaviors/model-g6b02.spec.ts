@@ -676,7 +676,10 @@ test.describe('시스템 전체 ERD(tmod)', () => {
     await openModel(p, areaA);
     await p.locator('#b-grid').click();
     await expect(p.locator('#grid')).toBeVisible();
-    await p.locator('#b-sys').click();
+    // 목업 model.css 162: 표 보기에서는 도구 막대에 [다이어그램 | 표]만 남는다 — [시스템 전체]는 숨김
+    await expect(p.locator('#b-sys'), '108 표 보기에서 [시스템 전체] 숨김').toBeHidden();
+    // 숨은 단추를 코드가 누르는 경로(목업 model.html 1776 참조 가져오기 · 3376 ?sys=1)도 표 보기를 푼다 — 클릭 사건을 직접 보낸다
+    await p.locator('#b-sys').dispatchEvent('click');
     await expect(p.locator('#sysview'), '108 영역 묶음 보기').toBeVisible();
     await expect(p.locator('#grid'), '108 표 보기 풀림').toBeHidden();
     await expect(p.locator('#b-grid'), '108 [표] 눌림 풀림').toHaveAttribute('aria-pressed', 'false');
@@ -1377,9 +1380,13 @@ test.describe('편집할 수 없을 때 — 도구 숨김 · 흐리게 · 띠 ·
 
   test('[BH-model-122] 안내 1건 · 글이 잘릴 때 → [자세히](안내 자세히 보기) → 잘렸던 전체 문구가 보임', async ({ browser }) => {
     test.setTimeout(120_000);
-    // 목업 2645 ~ 2653: 접힌 상태(min)는 안내 1건도 한 줄 — 넘치면 [자세히]. 좁은 화면 + 담당 밖 띠(긴 글) 하나(논리)
-    const q = await pageAs(browser, BASE, 'tmodin', { width: 900, height: 900 });
-    await openModel(q, scmArea);
+    // 목업 2645 ~ 2653: 접힌 상태(min)는 안내 1건도 한 줄 — 넘치면 [자세히]. 담당 밖 띠(긴 글) 하나(논리)
+    // 창 폭은 최소 1600(디자인 가이드 127 — 더 좁으면 가로 스크롤이라 글이 잘리지 않는다). 1600에서도 넘치도록 이름이 긴 담당 밖 시스템의 영역을 쓴다
+    const LONG = { code: 'G6BLONG', name: '보강시험용담당밖업무시스템이름이아주길어서한줄안내가캔버스폭을넘치게만드는시스템'.repeat(3).slice(0, 100) }; // 이름 100자까지(API)
+    await ensureSystem(adm, LONG);
+    const longArea = await mkArea(adm, LONG.code, `G6B02긴이름${Date.now()}`);
+    const q = await pageAs(browser, BASE, 'tmodin', { width: 1600, height: 900 });
+    await openModel(q, longArea);
     await q.locator('#lp button[data-v="L"]').click();
     const box = q.locator('#cv-banner');
     await expect(box.locator('.banner:visible'), '122 준비 — 안내 1건').toHaveCount(1);

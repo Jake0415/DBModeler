@@ -309,8 +309,11 @@ test.beforeAll('worker · collab · 계정 컨텍스트 · 시스템 ERP', async
   worker = await startImportWorker();
   collab = await startFixedCollab();
   for (const id of ALL) await openCtx(browser, id);
-  const r = await api('tadm').post('/api/v1/systems', { headers: idem(), data: { code: SYS.code, name: SYS.name, dbms: 'Oracle', dbmsVersion: '19c', schema: SYS.schema } });
-  expect(r.status(), `시스템 ${SYS.code} — ${await r.text()}`).toBe(201);
+  // 시드(TEMPLATE)에 ERP가 이미 있을 수 있다 — 있으면 그대로 쓰고 없을 때만 만든다(F-755: 409 CONFLICT_DUPLICATE로 beforeAll이 멈추던 것)
+  if (!(await api('tadm').get(`/api/v1/systems/${SYS.code}`)).ok()) {
+    const r = await api('tadm').post('/api/v1/systems', { headers: idem(), data: { code: SYS.code, name: SYS.name, dbms: 'Oracle', dbmsVersion: '19c', schema: SYS.schema } });
+    expect(r.status(), `시스템 ${SYS.code} — ${await r.text()}`).toBe(201);
+  }
 });
 
 test('[BH-ddl-003] 영역 화면 메뉴 — ‘DDL’ 눌림 · 스냅숏이면 모델 · DDL · 산출물 링크에 &snap= 유지 · 표준 맞추기 툴팁 ‘· 작업본 기준’', async () => {
