@@ -234,6 +234,7 @@
         "BH-model-245":  { "decision":  "Q-4" },
         "BH-model-462":  { "decision":  "Q-4" },
         "BH-model-476":  { "decision":  "Q-4" },
+        "BH-model-237":  { "decision":  "D-091" },
         "BH-model-408":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강(F-756 · D-091)" ] },
         "BH-model-450":  { "phase":  "P3", "tasks":  [ "P3:도메인 그룹 · 검수 기준" ] },
         "BH-model-500":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 물리 반영(F-454 · F-498)" ] },
