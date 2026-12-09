@@ -105,6 +105,7 @@ export * from './approval.js';
 export * from './dict-check.js';
 export * from './model-store.js';
 export * from './checkpoint-restore.js';
+export * from './work-state.js';
 export * from './intake.js';
 export * from './outputs.js';
 export * from './model-snapshot.js';
