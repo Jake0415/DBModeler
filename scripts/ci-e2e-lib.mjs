@@ -13,7 +13,7 @@
 //          소유를 확인 못 한 점유(남의 개발 서버 · PID 재사용)는 끄지 않고 실패로 보고한다(TP101B-01). 끄기 직전 핸들을 열고 시작 시각 · 부모를
 //          다시 읽어 기록과 같을 때만 끈다(다르거나 못 읽으면 끄지 않고 실패).
 //       ⑥ 판정(TP101B-03) — 시험마다(trace-lib playwrightStatus 재사용 — 끝 관문과 같은 규칙): 통과만 통과. test.fail(예상된 실패) · 실패 ·
-//          skip · fixme 는 실패, 예외는 배정 단계가 --phase 보다 뒤인 추적표 행(종류 무관) fixme 뿐(목록을 보고). 시험 0건 · suites 빈 결과 · 설정의
+//          skip · fixme 는 실패, 예외는 test:record 보류와 같은 판정(원본 assign.json 배정 단계가 --phase 보다 뒤 · fixme 단독, TPG6F31-01) fixme 뿐(목록을 보고). 시험 0건 · suites 빈 결과 · 설정의
 //          필수 프로젝트 중 실행된 시험 0건 · 전역 오류 · 러너 종료 코드 ≠ 0 · 서버 실제 접속 DB 불일치 · 미확인 → 실패.
 // 비밀 값(TEST_PASSWORD · DB 주소 비밀번호 등 — .env 파일 값과 프로세스 값 모두, 길이 제한 없음)은 콘솔 · 결과 JSON 에서 가린다(TP101B-05).
 // 결과: Playwright 원본은 임시 폴더에 쓰고(JSON 출력 변수 _FILE · _DIR · _NAME 을 모두 임시 경로로 명시 — TP101B-05), 원본으로 판정한 뒤
@@ -29,19 +29,21 @@ import path from 'node:path';
 import { parseEnv } from 'node:util';
 import { GATE_DB, gitEnv, isWorktree, redactSecrets } from './e2e-db-prepare-lib.mjs';
 import { REGISTRY_FILE, registryDb, registryKey } from './e2e-db-reset-lib.mjs';
-import { eachPlaywrightSpec, isAssignedRow, pIdx, playwrightStatus, TAG } from './trace-lib.mjs';
+import { eachPlaywrightSpec, pIdx, playwrightStatus, taskIds } from './trace-lib.mjs';
+import { deferralRowPhases, deferredFixme, fixmeSkipped } from './test-record-lib.mjs';
 
 export const RESULT_FILE = path.join('playwright-report', 'ci-e2e.json');
 export const DEFAULT_PORTS = { API_PORT: 4310, WEB_PORT: 5173 }; // playwright.config.ts 의 기본값과 같다
 export const DEFAULT_PHASE = 'P1';
 export const REQUIREMENTS_FILE = path.join('docs', 'impl', 'trace', 'requirements.json');
+export const ASSIGN_FILE = path.join('docs', 'impl', 'trace', 'assign.json');
 const URL_KEYS = ['DATABASE_URL', 'DATABASE_OWNER_URL'];
 const TICK_MS = 3000;
 export const USAGE = [
   '사용법: npm run ci:e2e [-- --phase Pn]   (빌드된 상태에서 — 먼저 npm run ci 또는 npm run build)',
   '  worktree   : e2e:db:reset(시드 뒤 npm run e2e:db:reset -- --snapshot 한 번 필요) → E2E',
   '  main 체크아웃: e2e:db:prepare(.env 두 주소가 neodb_gate 여야) → E2E',
-  `  --phase Pn : 지금 단계(기본 ${DEFAULT_PHASE}) — 배정 단계가 이보다 뒤인 추적표 행(종류 무관) fixme 만 허용(목록을 보고)`,
+  `  --phase Pn : 지금 단계(기본 ${DEFAULT_PHASE}) — 원본 assign.json 배정 단계가 이보다 뒤인 행(종류 무관 — test:record 보류와 같은 판정)의 fixme 단독만 허용(목록을 보고)`,
   `  결과 JSON: ${RESULT_FILE.split(path.sep).join('/')}`,
 ].join('\n');
 
@@ -209,24 +211,30 @@ export function publishResult(deps, p, report, values) {
   deps.writeFile(p, `${JSON.stringify(maskJsonValue(report, values), null, 2)}\n`);
 }
 
-/** 추적표(requirements.json)에서 배정된 행(종류 무관 — MS · META · RBAC · BH …)의 단계 — Map(id → phase). 배정 = trace-lib isAssignedRow(끝 관문 미배정 판정과 같다, TP101B-08) */
-export function assignedPhasesOf(req) {
-  const m = new Map();
-  for (const r of req?.rows ?? []) if (typeof r.id === 'string' && isAssignedRow(r)) m.set(r.id, r.phase);
-  return m;
+/**
+ * 보류 근거 행 표 — test:record 와 같은 판정(TPG6F31-01 · D-022 덧붙임 1): 원본 assign.json 의 행 · 화면 항목(assignBasisOf)에 사람이 적은 단계 · 작업만.
+ * 추적표(requirements.json)는 ‘배정된 행’으로 좁히는 데만 쓴다(참조 행을 따라 올린 생성 단계는 근거가 아니다). 작업 목록 = 01-task-list(trace-lib taskIds).
+ * 셋 중 하나라도 읽지 못하면 빈 Map(뒤 단계 fixme 허용 없음). Map(id → { phase, tasks } | { problem }).
+ */
+export function deferralRowsOf(readFile, cwd) {
+  try {
+    const assign = JSON.parse(readFile(path.join(cwd, ASSIGN_FILE)));
+    const req = JSON.parse(readFile(path.join(cwd, REQUIREMENTS_FILE)));
+    return deferralRowPhases(assign, req, taskIds(cwd));
+  } catch { return new Map(); }
 }
 
-/** 허용하는 fixme 인가 — 제목의 행 태그가 모두 추적표에 배정된 행(종류 무관, TPG6F28-01)이고 그 배정 단계가 모두 지금 단계보다 뒤. 허용이면 { ids, phases }, 아니면 null */
-function futureRowFixme(title, phase, rowPhases) {
-  const ids = [...String(title).matchAll(TAG)].map((m) => m[1]);
-  if (!ids.length || !ids.every((id) => rowPhases.has(id))) return null;
-  const phases = ids.map((id) => rowPhases.get(id));
-  return phases.every((p) => pIdx(p) > pIdx(phase)) ? { ids, phases } : null;
+/**
+ * 허용하는 fixme 인가 — test:record 보류와 같은 판정(TPG6F31-01): 시도가 fixme 단독으로 건너뛰어졌고(fixmeSkipped — skip 등 다른 주석이 섞이면 아니다),
+ * 제목의 행 태그가 모두 원본 배정 근거(deferralRowsOf)에 있고 그 단계 · 묶음 이름 단계가 지금 단계보다 뒤(deferredFixme). 허용이면 { ids, phases }, 아니면 null
+ */
+function futureRowFixme(t, title, phase, rowPhases) {
+  return fixmeSkipped(t) ? deferredFixme(title, phase, rowPhases) : null;
 }
 
 /**
  * Playwright JSON 결과 판정(TP101B-03) — 시험마다 본다(stats 를 쓰지 않는다).
- * report = 읽어 푼 원본 객체(없거나 못 풀면 null), code = 러너 종료 코드, phase = 지금 단계, rowPhases = assignedPhasesOf 결과.
+ * report = 읽어 푼 원본 객체(없거나 못 풀면 null), code = 러너 종료 코드, phase = 지금 단계, rowPhases = deferralRowsOf 결과.
  * 통과 = 러너 0 · 시험 > 0 · 설정 프로젝트마다 실행된 시험 > 0 · 실패 · 예상된 실패 · 건너뜀(허용 뒤 단계 fixme 밖) · 불안정 · 전역 오류 0.
  */
 export function judgeReport(report, code, { phase = DEFAULT_PHASE, rowPhases = new Map() } = {}) {
@@ -251,7 +259,7 @@ export function judgeReport(report, code, { phase = DEFAULT_PHASE, rowPhases = n
       if (st === null && t.status === 'flaky') st = 'flaky';
       if (st === null) { counts.passed++; continue; }
       if (st === 'fixme') {
-        const ok = futureRowFixme(sp.title, phase, rowPhases);
+        const ok = futureRowFixme(t, sp.title, phase, rowPhases);
         if (ok) { counts.allowedFixme++; allowedFixme.push({ file, line: sp.line, title: sp.title, ...ok }); continue; }
       }
       if (st === 'expected-fail') counts.expectedFail++;
@@ -543,8 +551,7 @@ export async function runCiE2e(argv, deps) {
   if (busy.length) return fail(`포트 ${busy.join(' · ')} 에 이미 서버가 떠 있다 — 다른 체크아웃 서버를 시험하지 않게 재사용하지 않는다. 그 서버를 끄고 다시`);
 
   // ④ E2E — 서버는 playwright.config.ts webServer 가 띄운다. 원본 결과는 임시 폴더에.
-  let rowPhases = new Map();
-  try { rowPhases = assignedPhasesOf(JSON.parse(deps.readFile(path.join(deps.cwd, REQUIREMENTS_FILE)))); } catch { /* 추적표 없음 — 뒤 단계 fixme 허용 없음 */ }
+  const rowPhases = deferralRowsOf(deps.readFile, deps.cwd); // 원본 배정 근거 — 못 읽으면 뒤 단계 fixme 허용 없음
   const resultPath = path.join(deps.cwd, RESULT_FILE);
   deps.remove(resultPath); // 지난 결과를 이번 결과로 세지 않게
   const tmp = deps.tempDir();
