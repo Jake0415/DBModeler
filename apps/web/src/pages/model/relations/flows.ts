@@ -9,6 +9,7 @@ import { gateA } from '../phys/gateA';
 import { modeKey, type Mode, type PhysCtx } from '../phys/physView';
 import type { ModelCtx } from '../registry';
 import { createOpts, createdToast, issueText, needRows, planFk, relationCreate, statsOf, toFkPlan, type RelType } from './relOps';
+import { XOR_BAD, XOR_HINT, XOR_NEXT, XOR_OFF, canXor, groupXor, ungroupXor } from './relEdits';
 import { relState, setRel, type DupSpec } from './relStore';
 
 const josa = (w: string, a: string, b: string) => {
@@ -85,6 +86,45 @@ export function makeRel(ctx: ModelCtx, from: string, to: string, kind: RelType) 
       return null;
     },
   });
+}
+
+/* ---------- 배타 관계 묶기(목업 2137 ~ 2145줄) ---------- */
+/** 배타 도구 켜기 — 관계 버튼이 켜진 채(목업 1642줄) 안내만 바뀐다(BH-model-092) */
+export function startXor(ctx: ModelCtx) {
+  if (!ctx.actions.guard()) return;
+  ctx.actions.setTool('rel');
+  setRel({ menu: false, parent: null, xor: [] });
+  ctx.actions.setHint(XOR_HINT);
+}
+/** 배타 도구로 관계선 클릭 — 첫 선 = 고름 표시 + 안내(208), 둘째 선 = 묶기(209) 또는 다시 고르기(210) */
+export function pickXor(ctx: ModelCtx, id: string) {
+  const picked = relState().xor ?? [];
+  if (picked.includes(id)) return;
+  if (!picked.length) {
+    setRel({ xor: [id] });
+    ctx.actions.setHint(XOR_NEXT);
+    return;
+  }
+  const cur = liveItems(ctx.doc);
+  const a = cur.relations.find((r) => r.id === picked[0]), b = cur.relations.find((r) => r.id === id);
+  if (!canXor(a, b)) {
+    ctx.actions.toast(XOR_BAD, 'danger');
+    setRel({ xor: [] });
+    ctx.actions.setHint(XOR_HINT);
+    return;
+  }
+  if (!ctx.actions.guard()) return;
+  groupXor(ctx.doc, a!.id, b!.id);
+  const pn = cur.entities.find((e) => e.id === a!.from)?.name ?? '';
+  setRel({ xor: null });
+  ctx.actions.setTool('select');
+  ctx.actions.setHint('');
+  ctx.actions.edited(`‘${pn}’에서 나가는 관계 2개를 배타 관계로 묶었습니다 — 한 행은 둘 중 하나와만 관계를 가집니다`);
+}
+/** 관계 패널 [배타 해제](BH-model-313) */
+export function xorOff(ctx: ModelCtx, xg: string) {
+  if (!ctx.actions.guard()) return;
+  if (ungroupXor(ctx.doc, liveItems(ctx.doc), xg)) ctx.actions.edited(XOR_OFF);
 }
 
 /* ---------- 논리 · 물리 · 통합(목업 setMode · enterMode 2186 ~ 2204) ---------- */

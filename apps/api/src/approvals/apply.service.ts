@@ -4,7 +4,7 @@ import { insertAudit, schema, writeOutbox, type DbTx } from '@neodb/db';
 import { DICT_KIND_NAME, type DictBasketItem, type DictKind } from '@neodb/domain';
 import { basketOrder } from '@neodb/rules';
 import { fail } from '../common/errors.js';
-import type { ApplyInput, ApplyItem, ApplyResult, ApprApplyPort } from './apply.port.js';
+import type { ApplyInput, ApplyItem, ApplyProblem, ApplyResult, ApprApplyPort } from './apply.port.js';
 import { computeFinals, factKey, itemCheckInputs, lockPlan, lockPlanCovers, mergeCheckProblems, NEW_REF, recheckApply, type ApplyImpact, type RecheckItem } from './apply-recheck.js';
 import { APPR_ITEM_CHECK, type ItemCheckPort } from './item-check.port.js';
 import { addValues, allocOrgIds, applyBizKey, changeSet, codeValueRows, DICT_TABLES, loadFacts, lockApply, lockRows, pickAfter, snap, type ApplyRefs } from './apply.sql.js';
@@ -31,7 +31,20 @@ export type ApplyOk = Extract<ApplyResult, { ok: true }> & { impacts: ApplyImpac
 export class ApplyService implements ApprApplyPort {
   constructor(@Inject(APPR_ITEM_CHECK) private readonly itemCheck: ItemCheckPort) {}
 
+  /** 재검사만 — 마지막이 아닌 승인(DA · 업무 검토)용. 반영 · 감사 · outbox 없음(같은 잠금 · 같은 판정) */
+  async recheck(tx: DbTx, input: ApplyInput): Promise<ApplyProblem[]> {
+    return (await this.prepare(tx, input)).problems;
+  }
+
   async applyFinal(tx: DbTx, input: ApplyInput): Promise<ApplyResult> {
+    const { doc, actor } = input;
+    const { ordered, rows, finals, impacts, problems } = await this.prepare(tx, input);
+    if (problems.length) return { ok: false, reason: 'recheck_fail', problems };
+    return this.write(tx, input, doc, actor, ordered, rows, finals, impacts);
+  }
+
+  /** ① 반영 대상 정렬 → ② 재검사(잠금 · DB 사실 · 신청 검사) — 문제 목록과 반영에 쓸 값 */
+  private async prepare(tx: DbTx, input: ApplyInput) {
     const { doc, actor } = input;
     // ① 반영 대상 — 항목별 반려(rejected)는 빼고 의존 순서(MD-14)
     const pending = input.items.filter((x) => x.status === 'pending');
@@ -52,14 +65,21 @@ export class ApplyService implements ApprApplyPort {
     const { facts, rows } = await loadFacts(tx, ordered);
     const finals = computeFinals(ordered, facts);
     if (!lockPlanCovers(held, lockPlan(ordered, finals))) {
-      return { ok: false, reason: 'recheck_fail', problems: [{ key: ordered[0]?.key ?? '-', message: '반영 직전 다른 변경으로 이름 · 참조 대상이 바뀜 — 다시 승인하세요' }] };
+      const moved: ApplyProblem[] = [{ key: ordered[0]?.key ?? '-', message: '반영 직전 다른 변경으로 이름 · 참조 대상이 바뀜 — 다시 승인하세요' }];
+      return { ordered, rows, finals, impacts: [] as ApplyImpact[], problems: moved };
     }
     const { problems: rechecked, impacts } = recheckApply(ordered, facts, finals);
     // 신청 검사(미리 검사 · 신청 검사와 같은 규칙 · 같은 문구) — 실행자 = 최종 승인자, ctx = 반영 시점 판정 입력, 이 문서는 결재 중 항목에서 뺀다(excludeDocId)
     const blocked = await this.itemCheck.check(tx, actor, input.ctx, itemCheckInputs(ordered, finals, facts), doc.id);
-    const problems = mergeCheckProblems(rechecked, blocked);
-    if (problems.length) return { ok: false, reason: 'recheck_fail', problems };
+    return { ordered, rows, finals, impacts, problems: mergeCheckProblems(rechecked, blocked) as ApplyProblem[] };
+  }
 
+  /** ③ ~ ⑦ 반영 쓰기(재검사 통과 뒤) */
+  private async write(
+    tx: DbTx, input: ApplyInput, doc: ApplyInput['doc'], actor: ApplyInput['actor'],
+    ordered: Awaited<ReturnType<ApplyService['prepare']>>['ordered'], rows: Awaited<ReturnType<ApplyService['prepare']>>['rows'],
+    finals: Awaited<ReturnType<ApplyService['prepare']>>['finals'], impacts: Awaited<ReturnType<ApplyService['prepare']>>['impacts'],
+  ): Promise<ApplyResult> {
     // ③ 사전 반영 — 새 id는 종류 순서(단어 → 도메인 → 용어 · 엔터티 용어 → 코드)로 잠그고 받는다
     const newIds = new Map<string, string>();
     for (const kind of ['word', 'domain', 'term', 'entity-term', 'code'] as const) {

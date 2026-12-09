@@ -1,0 +1,9 @@
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+
+T-P2-G6F12 재리뷰 1 · `0f9f969...a1919a3` · outcome `succeeded`
+
+- **[TPG6F12-R1-01] 고쳐짐** — `WorkAreaFields.tables`는 호출자가 열람할 수 있는 모델의 엔터티 수를 반환하도록 명시합니다. 결재 중 제출 사본은 신청자와 결재선만 볼 수 있고, 그 밖의 호출자는 마지막 확정본을 기준으로 셉니다. 확정본이 없으면 `0`입니다. [model-work.openapi.json](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f12/packages/api-client/contract/fragments/model-work.openapi.json:598)
+- **[TPG6F12-R1-02] 고쳐짐** — `work_st`가 `NULL`이면 `IS NOT NULL`이 기록 있음 분기를 `FALSE`로 고정합니다. 기록 없음 분기는 `rev = 0`이고 시작일·완료일·완료자가 모두 `NULL`인 경우에만 참이므로 기존 기본값 행은 허용되고 나머지 조합은 모두 거절됩니다. SQL·스키마·스냅숏의 제약식과 저널의 0017 순서가 일치합니다. 되돌리기 SQL은 제약을 먼저 제거한 뒤 추가한 다섯 칼럼을 제거합니다. [0017_work_state.sql](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f12/packages/db/migrations/0017_work_state.sql:5) · [schema-catalog.ts](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f12/packages/db/src/schema-catalog.ts:151) · [0017_snapshot.json](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f12/packages/db/migrations/meta/0017_snapshot.json:3139) · [_journal.json](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f12/packages/db/migrations/meta/_journal.json:124)
+- **[TPG6F12-R1-03] 고쳐짐** — `workTouch`가 `state`, `archived`, `deleted`를 `canSetWork`에 직접 넘깁니다. 정상 첫 저장과 보관·삭제·잠금 거부를 검증하는 시험이 있으며, 이전 서명을 쓰는 호출부는 남아 있지 않습니다. [work-state.ts](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f12/packages/rules/src/work-state.ts:115) · [work-state.test.ts](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-g6f12/packages/rules/test/work-state.test.ts:118)
+
+정적 검토와 `git diff --check`를 완료했습니다. `git diff --check` 종료 코드는 `0`이며 테스트는 실행하지 않았습니다.

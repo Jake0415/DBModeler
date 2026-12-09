@@ -198,6 +198,17 @@ function wordMap(dict: readonly CheckDictEntry[]): Map<string, WordInfo> {
 }
 
 /**
+ * 항목 하나를 검사할 때 넘길 결재 중 항목(ctx.open) — 검사 항목과 같은 종류만(F-362 · TPG6F14-03). 화면(GET /dictionary/check-context의 open — 모든 종류)과 서버가 함께 쓴다.
+ * checkItem은 충돌을 '같은 이름 · 같은 종류'로 보지만 신청 번호는 같은 이름의 첫 항목에서 고른다 — open 전체를 그대로 넘기면 다른 종류 문서의 번호(볼 수 없는 문서면 번호 없는 문구)가 나온다.
+ * 용어 · 엔터티 용어는 같은 종류를 앞에 두고 그 뒤에 신규 단어를 붙인다(분해 입력 — 승인 전 단어, TP2202b-01). 그 밖의 종류는 분해를 하지 않으니 같은 종류만.
+ * 순서는 입력 그대로(서버가 준 문서 순서), 입력 배열은 바꾸지 않는다.
+ */
+export function openForKind<T extends { item: { kind: CheckItem['kind'] } }>(open: readonly T[], kind: CheckItem['kind']): T[] {
+  const same = open.filter((o) => o.item.kind === kind);
+  return kind === 'term' || kind === 'entity-term' ? [...same, ...open.filter((o) => o.item.kind === 'word')] : same;
+}
+
+/**
  * 이름 → 단어 분해(목업 decompose) — 사전 단어 위에 결재 중 신규 단어(승인 전), 그 위에 같이 작성 중인 단어(바구니 — 변경 단어는 바뀐 이름 · 약어,
  * 옛 이름은 빠짐 · 결정 Q1). 앞에서부터 가장 긴 단어, 모르는 글자는 묶어 unknown 한 조각.
  * extra를 주지 않으면 ctx.batch의 단어 행.

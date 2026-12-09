@@ -267,7 +267,8 @@ describe('키보드 관계 · 권한', () => {
     expect($('#rel-ro')!.textContent).toBe('조회 전용 — 이 영역을 고칠 권한이 없습니다.');
     expect(($('#rel-name') as HTMLInputElement).disabled).toBe(true);
     expect(($('#rel-del') as HTMLButtonElement).disabled).toBe(true);
-    expect($('#rel-pairs select')).toBeNull();
+    // 조회 전용도 FK 짝 목록은 그리되 비활성(목업 3013줄 — BH-model-301, T-P2-G6F01)
+    expect(($('#rel-pairs select') as HTMLSelectElement).disabled).toBe(true);
   });
   it('[BH-model-095][R-17] 담당 밖(tmodin) — 관계 버튼 흐리게 + 이유', async () => {
     await open('/model?area=r1', 'tmodin');

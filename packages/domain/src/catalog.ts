@@ -5,6 +5,8 @@
  * 데이터 상수는 여기에 둔다 — 운영 시드(@neodb/db)가 @neodb/rules에 기대지 않고 같은 값을 쓰게.
  */
 
+import type { WorkState } from './work-state.js';
+
 /** 대상 DBMS — 시스템 등록 때 정하고 바꿀 수 없다(settings.html 165 ~ 180줄). ‘MySQL / MariaDB’는 MySQL로 저장 */
 export const DBMS_LIST = ['Oracle', 'Tibero', 'PostgreSQL', 'MySQL'] as const;
 export type Dbms = (typeof DBMS_LIST)[number];
@@ -98,6 +100,8 @@ export interface ModelVersion {
   /** 이 버전이 시작한 확정 버전(첫 버전은 null) */
   baseVer: number | null;
   rev: number;
+  /** 작성 상태 기록(FB-3 · T-P2-G6F12 — work_* 칸). 기록 없음 = null, 칸을 싣지 않는 옛 응답 = undefined(둘 다 ‘기록 없음’으로 본다) */
+  work?: WorkState | null;
 }
 
 /* ---------- 논리 타입 · 시스템 매핑 (types 최소) ---------- */

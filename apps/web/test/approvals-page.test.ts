@@ -346,7 +346,8 @@ describe('상세 패널(PN-21)', () => {
     await open('/approvals?doc=REQ-H', 'tda', [{ doc: hidden, boxes: [] }, ...daDocs()]);
     await waitFor(() => expect($('#de-list')).not.toBeNull());
     fireEvent.click($('#de-mine')!);
-    await waitFor(() => expect(loc()).toBe('/approvals?box=mine'));
+    // 막다른 곳 버튼은 그 상자의 첫 문서를 연다(목업 onBox autoPick — G6F05)
+    await waitFor(() => expect(loc()).toBe('/approvals?box=mine&sel=REQ-2026-0020'));
   });
   it('[BH-approvals-044] 닫기(×) → 패널 닫힘 · 선택 풀림', async () => {
     await open('/approvals?box=mine&sel=REQ-2026-0020', 'tda', daDocs());
@@ -466,7 +467,7 @@ describe('처리 — 승인 · 자기 승인 · 반려 · 회수', () => {
     fireEvent.click(rb);
     fireEvent.change($('#rej-why')!, { target: { value: '약어 확인 필요' } });
     fireEvent.click(within($('#mo-reject')!).getByRole('button', { name: '반려' }));
-    await screen.findByText('반려했습니다. 신청자에게 의견과 함께 알렸습니다');
+    await screen.findByText(/^반려했습니다[.] 신청자에게 의견과 함께 알렸습니다/);
     expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0016/reject')[0]!.body).toEqual({ why: '약어 확인 필요', step: 'da' });
     await waitFor(() => expect($('#foot-note')?.textContent).toBe('반려됨. 더 처리할 일이 없습니다'));
   });
@@ -496,7 +497,8 @@ describe('처리 — 승인 · 자기 승인 · 반려 · 회수', () => {
     expect(ri.body).toEqual({ items: ['k2'], why: '중복 용어', step: 'da' });
     expect(ri.headers.get('if-match')).toBe('1');
     expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0016/approve')[0]!.headers.get('if-match')).toBe('2');
-    await screen.findByText('DA 승인. 최종 승인 담당자에게 알렸습니다 · 항목 1건 반려(신청자 바구니로 돌려보냄)');
+    // 다른 신청자의 문서 — 결재자 브라우저에서는 바구니로 돌려보내지 않는다(문구도 없음, G6F05 수정 1)
+    await screen.findByText('DA 승인. 최종 승인 담당자에게 알렸습니다 · 항목 1건 반려');
     expect(sessionStorage.getItem('apr-marks:tda:REQ-2026-0016:da')).toBeNull();
   });
   it('[BH-approvals-067][BH-approvals-068][BH-approvals-069][BH-approvals-070] 반려 취소 · 의존 경고 · 함께 반려 · 그대로 둠', async () => {

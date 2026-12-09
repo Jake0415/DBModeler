@@ -5,7 +5,7 @@ import {
   APPR_REVIEW_STEPS, defaultCheckPolicy, type Actor, type CheckClass, type CheckDictEntry, type CheckGroup, type CheckItem, type CheckKind, type CheckOpenItem,
   type CheckProblem, type CheckType, type DictItemOp,
 } from '@neodb/domain';
-import { canUserSeeDoc, checkItem, type CheckCtxInput, type RulesCtx } from '@neodb/rules';
+import { canUserSeeDoc, checkItem, openForKind, type CheckCtxInput, type RulesCtx } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
 import { KIND_TABLE } from './dict.sql.js';
@@ -143,34 +143,16 @@ export async function loadOriginals(db: Q, items: readonly CheckItem[]): Promise
 /** 검사 ctx를 DB에서 채운다 — 읽기만. me = 열람 판정에 쓸 실행자(지금 DB 기준), rctx = 판정 입력(loadRulesCtx) */
 export async function loadCheckEnv(db: Q, me: Actor, rctx: RulesCtx, items: readonly CheckItem[], excludeDocId?: string): Promise<CheckEnv> {
   const names = [...new Set(items.map((it) => (it.name || '').trim()).filter(Boolean))];
-  const rows = <T>(r: { rows: unknown[] }) => r.rows as T[];
-
-  const words = rows<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; syn: string[]; forbid: string[]; is_format: boolean; cls: string | null }>(
-    await db.execute(sql`select w.id, w.name, w.abbr, w.ver, w.status, w.synonyms as syn, w.forbidden as forbid, w.is_format, c.name as cls
-      from dict.words w left join dict.domain_classes c on c.id = w.domain_class_id`));
-  const domains = rows<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired' }>(
-    await db.execute(sql`select id, name, abbr, ver, status from dict.domains`));
+  const base = await loadCheckBase(db);
   const same = names.length
-    ? rows<{ id: string; kind: 'term' | 'entity-term' | 'code'; name: string; abbr: string; ver: number; status: 'active' | 'retired' }>(
+    ? rowsOf<{ id: string; kind: 'term' | 'entity-term' | 'code'; name: string; abbr: string; ver: number; status: 'active' | 'retired' }>(
       await db.execute(sql`select id, 'term' as kind, name, abbr, ver, status from dict.terms where name = any(${tarr(names)})
         union all select id, 'entity-term', name, abbr, ver, status from dict.entity_terms where name = any(${tarr(names)})
         union all select id, 'code', name, abbr, ver, status from dict.codes where name = any(${tarr(names)})`))
     : [];
-  const dict: CheckDictEntry[] = [
-    ...words.map((w) => ({ id: w.id, kind: 'word' as const, name: w.name, abbr: w.abbr, ver: w.ver, status: w.status, syn: w.syn, forbid: w.forbid, isFormat: w.is_format, ...(w.cls ? { cls: w.cls } : {}) })),
-    ...domains.map((d) => ({ id: d.id, kind: 'domain' as const, name: d.name, abbr: d.abbr, ver: d.ver, status: d.status })),
-    ...same.map((x) => ({ id: x.id, kind: x.kind, name: x.name, abbr: x.abbr, ver: x.ver, status: x.status })),
-  ];
-
-  const classes = rows<{ name: string; fw: string; grp: string; active: boolean }>(
-    await db.execute(sql`select c.name, coalesce((select w.name from dict.words w where w.domain_class_id = c.id and w.is_format and w.status = 'active' order by w.name, w.id limit 1), '') as fw,
-      c.group_id as grp, c.status = 'active' as active from dict.domain_classes c order by c.name, c.id`)).map((c): CheckClass => ({ name: c.name, fw: c.fw, group: c.grp, active: c.active }));
-  const groups = rows<{ id: string; name: string; active: boolean }>(
-    await db.execute(sql`select id, name, status = 'active' as active from dict.domain_groups order by id`)).map((g): CheckGroup => ({ id: g.id, name: g.name, active: g.active }));
-  const types = rows<{ ab: string; n: string; arg: CheckType['arg']; active: boolean; scope: string }>(
-    await db.execute(sql`select ab, name as n, arg, status = '사용' as active, scope from types.logical_types order by ab`));
-  const sysRows = rows<{ code: string; name: string }>(await db.execute(sql`select code, name from catalog.systems where deleted_at is null`));
-  const sysName = Object.fromEntries(sysRows.map((r) => [r.code, r.name]));
+  const dict: CheckDictEntry[] = [...base.dict, ...same.map((x) => ({ id: x.id, kind: x.kind, name: x.name, abbr: x.abbr, ver: x.ver, status: x.status }))];
+  const { classes, groups, types, sysName } = base;
+  const rows = rowsOf;
 
   // 공통 표준 대상(F-365) — 변경 · 미사용 · 삭제 항목의 src
   const common = new Set<string>();
@@ -183,25 +165,91 @@ export async function loadCheckEnv(db: Q, me: Actor, rctx: RulesCtx, items: read
   }
 
   // 결재 중 추가 항목 — 같은 이름(이름 충돌) + 신규 단어 전부(분해 — 승인 전 단어, TP2202b-01). 열람 판정
-  let open: CheckOpenItem[] = [];
   const nameCond = names.length ? sql`(${I.name} = any(${tarr(names)}) or ${I.kind} = 'word')` : sql`${I.kind} = 'word'`;
-  {
-    const its = await db.select({ docId: I.docId, key: I.key, kind: I.kind, op: I.op, itemId: I.itemId, name: I.name, abbr: I.abbr, after: I.after })
-      .from(I).innerJoin(D, sql`${D.id} = ${I.docId}`)
-      .where(sql`${D.type} = 'dict' and ${D.step} = any(${tarr(APPR_REVIEW_STEPS)}) and ${I.status} <> 'rejected' and ${I.op} = 'add' and ${nameCond}`)
-      .orderBy(D.createdAt, D.id, I.seq);
-    if (its.length) {
-      const ids = [...new Set(its.map((x) => x.docId))];
-      const docs = (await db.select(DOC_COLS).from(D).where(inArray(D.id, ids))) as DocRow[];
-      const hist = await loadHist(db, ids);
-      const seen = new Map(docs.map((d) => [d.id, canUserSeeDoc(rctx, me, toApprovalDoc(d, hist.get(d.id) ?? []))]));
-      open = its
-        .filter((x) => !(excludeDocId && x.docId === excludeDocId && seen.get(x.docId)))
-        .map((x) => ({ doc: seen.get(x.docId) ? x.docId : null, item: toCheckItem({ ...x, kind: x.kind as CheckKind, op: x.op as DictItemOp }) }));
-    }
-  }
+  const open = (await loadOpenItems(db, me, rctx, nameCond))
+    .filter((x) => !(excludeDocId && x.docId === excludeDocId && x.seen))
+    .map((x): CheckOpenItem => ({ doc: x.seen ? x.docId : null, item: x.item }));
 
   return { ctx: { dict, open, policy: defaultCheckPolicy(), classes, groups, types, sysName }, common, orig: await loadOriginals(db, items) };
+}
+
+const rowsOf = <T>(r: { rows: unknown[] }) => r.rows as T[];
+
+/** 이름과 상관없는 검사 입력 — 단어 · 도메인 전부(id 순 — 같은 사전이면 같은 순서, ETag) · 도메인분류 · 그룹 · 타입 · 시스템 이름. loadCheckEnv · loadCheckContext가 함께 쓴다 */
+async function loadCheckBase(db: Q) {
+  const rows = rowsOf;
+  const words = rows<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; syn: string[]; forbid: string[]; is_format: boolean; cls: string | null }>(
+    await db.execute(sql`select w.id, w.name, w.abbr, w.ver, w.status, w.synonyms as syn, w.forbidden as forbid, w.is_format, c.name as cls
+      from dict.words w left join dict.domain_classes c on c.id = w.domain_class_id order by w.id`));
+  const domains = rows<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired' }>(
+    await db.execute(sql`select id, name, abbr, ver, status from dict.domains order by id`));
+  const dict: CheckDictEntry[] = [
+    ...words.map((w) => ({ id: w.id, kind: 'word' as const, name: w.name, abbr: w.abbr, ver: w.ver, status: w.status, syn: w.syn, forbid: w.forbid, isFormat: w.is_format, ...(w.cls ? { cls: w.cls } : {}) })),
+    ...domains.map((d) => ({ id: d.id, kind: 'domain' as const, name: d.name, abbr: d.abbr, ver: d.ver, status: d.status })),
+  ];
+
+  const classes = rows<{ name: string; fw: string; grp: string; active: boolean }>(
+    await db.execute(sql`select c.name, coalesce((select w.name from dict.words w where w.domain_class_id = c.id and w.is_format and w.status = 'active' order by w.name, w.id limit 1), '') as fw,
+      c.group_id as grp, c.status = 'active' as active from dict.domain_classes c order by c.name, c.id`)).map((c): CheckClass => ({ name: c.name, fw: c.fw, group: c.grp, active: c.active }));
+  const groups = rows<{ id: string; name: string; active: boolean }>(
+    await db.execute(sql`select id, name, status = 'active' as active from dict.domain_groups order by id`)).map((g): CheckGroup => ({ id: g.id, name: g.name, active: g.active }));
+  const types = rows<{ ab: string; n: string; arg: CheckType['arg']; active: boolean; scope: string }>(
+    await db.execute(sql`select ab, name as n, arg, status = '사용' as active, scope from types.logical_types order by ab`));
+  const sysRows = rows<{ code: string; name: string }>(await db.execute(sql`select code, name from catalog.systems where deleted_at is null`));
+  const sysName: Record<string, string> = Object.fromEntries(sysRows.map((r) => [r.code, r.name]));
+  return { dict, classes, groups, types, sysName };
+}
+
+/**
+ * 결재 중(da · biz · final) 사전 문서의 반려되지 않은 추가 항목 + 열람 판정(canUserSeeDoc — 지금 DB의 실행자). cond = 항목 조건(없으면 모든 종류).
+ * 순서 = 문서 신청 시각 · 번호 · 항목 순서(같은 문맥이면 같은 순서).
+ */
+async function loadOpenItems(db: Q, me: Actor, rctx: RulesCtx, cond?: ReturnType<typeof sql>): Promise<Array<{ docId: string; seen: boolean; item: CheckInput }>> {
+  const its = await db.select({ docId: I.docId, key: I.key, kind: I.kind, op: I.op, itemId: I.itemId, name: I.name, abbr: I.abbr, after: I.after })
+    .from(I).innerJoin(D, sql`${D.id} = ${I.docId}`)
+    .where(sql`${D.type} = 'dict' and ${D.step} = any(${tarr(APPR_REVIEW_STEPS)}) and ${I.status} <> 'rejected' and ${I.op} = 'add' and ${cond ?? sql`true`}`)
+    .orderBy(D.createdAt, D.id, I.seq);
+  if (!its.length) return [];
+  const ids = [...new Set(its.map((x) => x.docId))];
+  const docs = (await db.select(DOC_COLS).from(D).where(inArray(D.id, ids))) as DocRow[];
+  const hist = await loadHist(db, ids);
+  const seen = new Map(docs.map((d) => [d.id, canUserSeeDoc(rctx, me, toApprovalDoc(d, hist.get(d.id) ?? []))]));
+  return its.map((x) => ({ docId: x.docId, seen: !!seen.get(x.docId), item: toCheckItem({ ...x, kind: x.kind as CheckKind, op: x.op as DictItemOp }) }));
+}
+
+/* ---------- 검사 문맥(GET /dictionary/check-context — 계약 조각 dict-check-context.openapi.json, T-P2-G6F14 · G6F11) ---------- */
+
+/** 볼 수 있는 문서 항목에 싣는 칸(조각 DictCheckCtxItem — additionalProperties false). 서버 내부 칸(scopeRaw · chg)은 없다 */
+const CTX_ITEM_KEYS = ['key', 'kind', 'op', 'id', 'name', 'abbr', 'eng', 'desc', 'dom', 'isFormat', 'cls', 'syn', 'forbid', 'scope', 'dg', 'fw', 'group', 'vals', 'codeScope', 'sys'] as const;
+export type CheckContextOpen =
+  | { doc: string; item: Record<string, unknown> }
+  | { doc: null; item: { kind: CheckKind; name: string; abbr?: string } };
+export interface CheckContext extends Omit<CheckCtxInput, 'batch' | 'self' | 'open' | 'sysName'> { open: CheckContextOpen[]; sysName: Record<string, string> }
+
+/** 볼 수 있는 문서의 항목 → 계약 칸만 */
+export function visibleCtxItem(it: CheckInput): Record<string, unknown> {
+  const src = it as unknown as Record<string, unknown>;
+  return Object.fromEntries(CTX_ITEM_KEYS.filter((k) => src[k] !== undefined).map((k) => [k, src[k]]));
+}
+/** 볼 수 없는 문서의 항목 → 허용 목록(설계 §13.2): 신규 단어 = kind · name · abbr(분해 입력), 그 밖 = kind · name */
+export function hiddenCtxItem(it: CheckInput): { kind: CheckKind; name: string; abbr?: string } {
+  return it.kind === 'word' ? { kind: it.kind, name: it.name, abbr: it.abbr ?? '' } : { kind: it.kind, name: it.name };
+}
+
+/**
+ * 검사 문맥 — 화면이 rules checkItem을 입력 중에 돌릴 입력(batch · self 제외). 읽기만.
+ * dict = 단어 · 도메인 전부(용어 · 엔터티 용어 · 코드는 이름이 정해진 뒤 POST /dictionary/check가 판정) ·
+ * open = 결재 중 추가 항목 **모든 종류**(이 GET은 이름을 받지 않으므로 kind = 'word' 제한을 쓰지 않는다) — 열람 판정을 거쳐 볼 수 없는 문서는 doc null + 허용 목록 ·
+ * types = 공통 + system 전용 · sysName = system 하나(없으면 빈 객체).
+ */
+export async function loadCheckContext(db: Q, me: Actor, rctx: RulesCtx, system?: string): Promise<CheckContext> {
+  const base = await loadCheckBase(db);
+  const open = (await loadOpenItems(db, me, rctx)).map((x): CheckContextOpen => (x.seen ? { doc: x.docId, item: visibleCtxItem(x.item) } : { doc: null, item: hiddenCtxItem(x.item) }));
+  return {
+    dict: base.dict, open, policy: defaultCheckPolicy(), classes: base.classes, groups: base.groups,
+    types: base.types.filter((t) => t.scope === '공통' || (!!system && t.scope === system)),
+    sysName: system && base.sysName[system] !== undefined ? { [system]: base.sysName[system]! } : {},
+  };
 }
 
 /**
@@ -214,8 +262,8 @@ export async function loadCheckEnv(db: Q, me: Actor, rctx: RulesCtx, items: read
  * 단어가 아닌 다른 종류(도메인 · 코드 · 분류)는 분해를 하지 않으니 같은 종류만.
  */
 export function openFor(open: readonly CheckOpenItem[], it: CheckItem): CheckOpenItem[] {
-  const same = open.filter((o) => o.item.kind === it.kind);
-  return it.kind === 'term' || it.kind === 'entity-term' ? [...same, ...open.filter((o) => o.item.kind === 'word')] : same;
+  // 화면(GET /dictionary/check-context의 open)과 같은 함수 하나로 고른다(@neodb/rules openForKind — G6F14 재리뷰 R1-02)
+  return openForKind(open, it.kind);
 }
 
 /** 신청 값 칸(after 키) → 검사 항목 속성 — 변경의 최종값 = 원본 + 이 칸들만 신청 값 */

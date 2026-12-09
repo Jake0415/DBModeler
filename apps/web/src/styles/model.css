@@ -402,13 +402,26 @@ body:has(#cv.panning) { user-select:none; -webkit-user-select:none; }
 #world .react-flow__node { padding:0; border:0; background:none; box-shadow:none; border-radius:0; width:auto; cursor:default; }
 #world .react-flow__node .node { position:relative; line-height:16px; }   /* 기본 밀도 = 줄 20px(16 + 위아래 2) — 셸 body 22px 줄 높이가 새지 않게 */
 #world .react-flow__node .memo { position:relative; }
+/* 재는 사본(통합 배율 실측 — Canvas .cv-measure): 캔버스의 노드와 같은 조건(내용에 맞춘 폭 · 줄 높이 16px)으로 숨겨 그린다. #world 밖이라 표시 단계(lod) 규칙을 받지 않는다 */
+.cv-measure { position:absolute; left:0; top:0; width:4000px; height:0; overflow:hidden; visibility:hidden; pointer-events:none; }
+.cv-measure > div { position:absolute; left:0; top:0; }
+.cv-measure .node { position:relative; line-height:16px; }
 #world .react-flow__pane { cursor:default; }
 #world .react-flow__pane.dragging { cursor:grabbing; }
 #cv.tool-entity #world .react-flow__pane, #cv.tool-memo #world .react-flow__pane { cursor:crosshair; }
 #world .react-flow__handle { opacity:0; pointer-events:none; width:1px; height:1px; min-width:0; min-height:0; border:0; }
 #world .react-flow__edge-path, #world .rel-path { fill:none; stroke:var(--fg-2); stroke-width:1.2; }
 #world .rel-path.dash { stroke-dasharray:5 4; }
+/* 목업 #edges(27 · 28줄) — 선 그룹은 포인터를 받지 않고 path.hit만 받는다(위에 그린 선 · 글자가 클릭을 가로채지 않게 — BH-model-189 · 300) */
+#world .react-flow__edge-rel { pointer-events:none; }
+/* 꺾인 선(재귀 고리)의 클릭 영역 — 모서리를 둥글게: 뾰족 모서리(miter)는 브라우저가 상자 크기를 선 두께 절반 × miterlimit(8 × 4 = 32px)로 넉넉히 잡아
+   상자 끝(고리 위 끝)을 누르면 선에서 30px 떨어진 빈 곳이 눌린다(BH-model-300 · 210). 둥근 모서리는 상자 = 선 ± 8px */
+#world .react-flow__edge-rel path.hit { stroke:transparent; stroke-width:16; stroke-linejoin:round; fill:none; pointer-events:stroke; cursor:pointer; }
+#world .react-flow__edge-rel path.hit.pick { stroke:color-mix(in srgb, var(--info) 35%, transparent); }
 #world .relname { font-size:12px; fill:var(--fg-2); }
+/* 통합 보기 관계선의 FK 글자(목업 278 · 279줄 — #world .relname 보다 뒤에) · 배타 호 */
+#world .relname.relfk { font:400 12px var(--font-mono); fill:var(--fg-3); }
+#world .relname.relfk.miss { fill:var(--ds-amber-900); }
 #world .relname.warn { fill:var(--warning-deep); }
 #world .react-flow__attribution { display:none; }
 #world.lod-low .react-flow__node-memo { display:none; }

@@ -85,12 +85,22 @@ function ApprModal({ id, title, focusTitle, children, ok, okClass, blocked, busy
   );
 }
 
+/** 진행 중인 연결 용어 신청 확인 체크(모델 확정 — 목업 152 · 755줄). 창을 열 때마다 해제된 채(창이 새로 그려진다) */
+function AckBox({ id, text, on, set }: { id: string; text: string; on: boolean; set: (v: boolean) => void }) {
+  return (
+    <label className="flex caption u-mt-8" id={`${id}-w`}>
+      <input type="checkbox" id={id} checked={on} onChange={(e) => set(e.target.checked)} /> <span id={`${id}-t`}>{text}</span>
+    </label>
+  );
+}
+
 /** MO-24 승인 — 의견 선택(이력에 남음) */
-export function ApproveDialog(p: { docId: string; title: string; summary: string; busy: boolean; onOk: (why: string) => void; onClose: () => void }) {
+export function ApproveDialog(p: { docId: string; title: string; summary: string; ack?: string; busy: boolean; onOk: (why: string, acked: boolean) => void; onClose: () => void }) {
   const [note, setNote] = useState('');
+  const [acked, setAcked] = useState(false);
   const err = note.trim() ? reasonError(note) : null;
   return (
-    <ApprModal id="mo-apr" title="승인" focusTitle ok="승인" okClass="primary" blocked={err} busy={p.busy} onOk={() => p.onOk(note.trim())} onClose={p.onClose}>
+    <ApprModal id="mo-apr" title="승인" focusTitle ok="승인" okClass="primary" blocked={err} busy={p.busy} onOk={() => p.onOk(note.trim(), acked)} onClose={p.onClose}>
       {(ref) => (
         <>
           <div id="apr-sum" className="caption u-mb-8">
@@ -104,6 +114,7 @@ export function ApproveDialog(p: { docId: string; title: string; summary: string
             </label>
             <textarea className="input" id="apr-note" rows={2} ref={ref} value={note} onChange={(e) => setNote(e.target.value)} />
           </div>
+          {p.ack && <AckBox id="apr-ack" text={p.ack} on={acked} set={setAcked} />}
         </>
       )}
     </ApprModal>
@@ -111,10 +122,11 @@ export function ApproveDialog(p: { docId: string; title: string; summary: string
 }
 
 /** MO-22 자기 승인 — 사유 필수(1 ~ 1,000자) */
-export function SelfDialog(p: { stepText: string; busy: boolean; onOk: (why: string) => void; onClose: () => void }) {
+export function SelfDialog(p: { stepText: string; ack?: string; busy: boolean; onOk: (why: string, acked: boolean) => void; onClose: () => void }) {
   const [why, setWhy] = useState('');
+  const [acked, setAcked] = useState(false);
   return (
-    <ApprModal id="mo-self" title="자기 승인" ok="사유 남기고 승인" okClass="primary" blocked={reasonError(why)} busy={p.busy} onOk={() => p.onOk(why.trim())} onClose={p.onClose}>
+    <ApprModal id="mo-self" title="자기 승인" ok="사유 남기고 승인" okClass="primary" blocked={reasonError(why)} busy={p.busy} onOk={() => p.onOk(why.trim(), acked)} onClose={p.onClose}>
       {(ref) => (
         <>
           <div className="banner u-mb-12">
@@ -127,6 +139,7 @@ export function SelfDialog(p: { stepText: string; busy: boolean; onOk: (why: str
             <label htmlFor="self-why">자기 승인 사유 *</label>
             <textarea className="input" id="self-why" rows={3} ref={ref} value={why} onChange={(e) => setWhy(e.target.value)} />
           </div>
+          {p.ack && <AckBox id="self-ack" text={p.ack} on={acked} set={setAcked} />}
         </>
       )}
     </ApprModal>
