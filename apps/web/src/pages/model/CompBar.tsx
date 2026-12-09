@@ -7,7 +7,7 @@
 import { Link } from 'react-router';
 import type { Dbms } from '@neodb/domain';
 import { toDdlExtra, type AttrSnap, type EntitySnap, type LiveItems } from '@neodb/model-doc';
-import { complianceJudgeOf, complianceOf, defaultCompliancePolicy, type DdlModel } from '@neodb/rules';
+import { complianceJudgeOf, complianceOf, defaultCompliancePolicy, mergeDdlExtra, type DdlExtra, type DdlModel } from '@neodb/rules';
 
 export interface Comp {
   /** null = 미산정(엔터티 · 속성 없음) */
@@ -24,9 +24,11 @@ export const attrBad = (a: AttrSnap): boolean => !a.s || a.s === 'unreg' || a.s 
 /**
  * 준수율 = rules complianceOf 한 곳(F-780 · D-074 · D-089) — 산출물 준수검사(API outputs judgedModel)와 같은 입력:
  * 판정 = 문서 표시를 toDdlExtra로 옮긴 extra(속성 s · 엔터티 term · reqDoc · ex), 정책 = defaultCompliancePolicy(시스템 DBMS).
+ * base = 사본 본문 extra(model-doc snapshotExtraOf — 확정본 · 제출본 사본을 열었을 때) — 산출물 judgedModel과 같은 우선순위(rules mergeDdlExtra:
+ * 문서 표시가 이기고 본문에만 있는 값은 남는다)로 병합한다(TPG6F29-02).
  */
-export function compOf(items: Pick<LiveItems, 'entities' | 'relations'>, dbms: Dbms): Comp {
-  const extra = toDdlExtra(items) as DdlModel['extra'];
+export function compOf(items: Pick<LiveItems, 'entities' | 'relations'>, dbms: Dbms, base?: object): Comp {
+  const extra = mergeDdlExtra(base as DdlExtra | undefined, toDdlExtra(items) as DdlExtra) as DdlModel['extra'];
   const r = complianceOf({ entities: items.entities as unknown as DdlModel['entities'], relations: [], extra }, complianceJudgeOf(extra), defaultCompliancePolicy(dbms));
   return { rate: r.rate, bad: r.bad, ex: r.ex, na: r.na, req: r.req };
 }

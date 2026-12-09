@@ -2,10 +2,12 @@ import { defaultCheckPolicy, type Dbms, type StdStatus } from '@neodb/domain';
 import type { DdlModel, DdlPolicy } from './ddl.js';
 import { entitySuffixRe, modelRuleProblems } from './dict-check.js';
 import { ownGet } from './own-keys.js';
+import { STD_NA_RULES, stdNaMatch } from './std-judge.js';
 
 /**
  * 준수율(T-P2-701) — 목업 app.js compOf(1789줄)와 같은 식 하나(모델 · ERD · 산출물 공용).
- * 분모 = 참조 사본 아닌 엔터티 + 판정 대상(na 아님) 속성(지운 항목 제외). 엔터티 = 물리명 있음 · 검수 기준 block 위반 없음이면 준수,
+ * 분모 = 참조 사본 아닌 엔터티 + 판정 대상(na 아님) 속성(지운 항목 제외). 표시가 ok · ex · req가 아닌 속성이 비대상 규칙(policy.naRules ·
+ * 기본 STD_NA_RULES)에 맞으면 자동 비대상(na — MD-55 · TPG6F29-03, 결재 기록 stdJudge X-NA-RULE과 같은 기준). 엔터티 = 물리명 있음 · 검수 기준 block 위반 없음이면 준수,
  * 속성 = ok · ex · req 준수(ok인데 연결 끊긴 용어 = 미준수 gone), ok · req인데 검수 기준 block 위반 = 미준수 rule, 판정 없음 = 미준수.
  * rate = floor(준수 / 분모 × 100), 분모 0이면 null(‘미산정’ — 조정자 판단, 목업은 0).
  *
@@ -22,6 +24,8 @@ export interface CompliancePolicy extends DdlPolicy {
   /** 끈 규칙 수를 셀 원본(CheckPolicy 등 — lvl 'off'인 칸 · naming *Lvl · entitySuffixLvl). 없으면 model 규칙만 센다 */
   fields?: Readonly<Record<string, Readonly<Record<string, { lvl: string }>>>>;
   naming?: Readonly<Record<string, unknown>>;
+  /** 비대상 규칙(없으면 STD_NA_RULES — stdJudge · modelCheck와 같은 기본 목록) */
+  naRules?: readonly string[];
 }
 export interface ComplianceResult { rate: number | null; bad: number; ex: number; na: number; req: number; tot: number; rule: number; gone: number; off: number }
 
@@ -44,7 +48,7 @@ export function defaultCompliancePolicy(dbms: Dbms): CompliancePolicy {
 
 /** 판정 맵 — extra.attrs[id].s(문서 표시를 toDdlExtra로 옮긴 값). 산출물 준수검사(API judgeOf) · 모델 화면이 같이 쓴다 */
 export function complianceJudgeOf(extra: DdlModel['extra']): Record<string, ComplianceJudge> {
-  const out: Record<string, ComplianceJudge> = {};
+  const out: Record<string, ComplianceJudge> = Object.create(null); // 속성 id가 __proto__여도 보통 키로(TP2602s-R2-01)
   for (const [id, x] of Object.entries(extra?.attrs ?? {})) if (x?.s) out[id] = { s: x.s };
   return out;
 }
@@ -63,6 +67,7 @@ export function complianceOf(model: DdlModel, judge: Readonly<Record<string, Com
   const r: ComplianceResult = { rate: null, bad: 0, ex: 0, na: 0, req: 0, tot: 0, rule: 0, gone: 0, off: offRuleCount(policy) };
   let ok = 0;
   const dbms = policy?.dbms ?? 'Oracle';
+  const NR = policy?.naRules ?? STD_NA_RULES;
   const RB = (kind: 'entity' | 'attr', name: string, phys: string) => {
     if (!policy) return false;
     const m = policy.model?.[kind];
@@ -83,7 +88,8 @@ export function complianceOf(model: DdlModel, judge: Readonly<Record<string, Com
       if (a.del) continue;
       const j = ownGet(judge, a.id);
       const s = j?.s;
-      if (s === 'na') { r.na++; continue; }
+      // 자동 비대상(MD-55 · TPG6F29-03): 표시가 ok · ex · req · na가 아니면 비대상 규칙에 맞는 속성은 평가 대상이 아니다(stdJudge X-NA-RULE과 같은 순서)
+      if (s === 'na' || (s !== 'ok' && s !== 'ex' && s !== 'req' && stdNaMatch(a, NR))) { r.na++; continue; }
       r.tot++;
       if ((s === 'ok' || s === 'req') && RB('attr', a.name, a.phys)) { r.bad++; r.rule++; } else if (s === 'ok' && j?.gone) { r.bad++; r.gone++; } else if (s === 'ok') ok++;
       else if (s === 'ex') { ok++; r.ex++; } else if (s === 'req') { ok++; r.req++; } else r.bad++;

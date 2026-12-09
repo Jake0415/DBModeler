@@ -347,6 +347,11 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect(r.body).toMatchObject({ ver: 1, snapshotId: snapId, snapshotHash: `sha256:${snapHash}`, snapshotLegacy: false, check: { block: 0 }, rate: 0, bad: 1, exList: [], linkedReqs: [], diffCount: null, stepApprovers: 1 });
       // BH-model-535 — 기록의 묶음 수가 상세 check로(파서가 버리지 않음)
       expect(r.body.check).toMatchObject({ struct: { block: 0 }, std: { block: 0 }, name: { block: 0 }, sync: { block: 0 } });
+      // TPG6F29-03 · MD-55: 같은 제출 사본의 산출물 준수검사도 같은 분모 · 미준수 · % — 자동 비대상 2는 세 경로 모두 분모에서 빠진다
+      const c = await req('GET', `/areas/${eHr}/compliance?snap=${docId}`, { who: 'tda' });
+      expect(c.status).toBe(200);
+      expect(c.body).toMatchObject({ rate: 0, bad: 1, tot: 1, na: 2 });
+      expect({ rate: c.body.rate, bad: c.body.bad }).toEqual({ rate: r.body.rate, bad: r.body.bad });
     });
 
     it('[ARCH-13.1][ARCH-13.4][BH-model-060][BH-model-430] 결재 → 확정(재검사 통과) — 다음 작업 버전을 만들지 않는다(D-070 1) → 확정본 조회 · 목록 latestConfirmed', async () => {

@@ -75,3 +75,21 @@ describe('complianceOf — 엔터티 판정(MD-54 · D-074 · D-089)', () => {
     expect(complianceOf(one({ term: 'et' }), judge, pol('warn'))).toMatchObject({ rate: 50, rule: 0 });
   });
 });
+
+describe('complianceOf — 자동 비대상(MD-55 · TPG6F29-03)', () => {
+  // 결재 기록(stdJudge X-NA-RULE)과 같은 기준: 표시가 ok · ex · req · na가 아닌 속성이 비대상 규칙(STD_NA_RULES)에 맞으면 평가 대상이 아니다
+  const m = (s?: 'unreg' | 'ok'): DdlModel => ({
+    entities: [E('e1', '사원정보', 'TB_EMP', [A('a1', '등록일시', 'REG_DT', 'D', 0), A('a2', '수정일시', 'MDFCN_DT', 'D', 0), A('a3', '사원번호', 'EMP_NO', 'V', 10)])],
+    relations: [],
+    ...(s ? { extra: { attrs: { a1: { s } } } } : {}),
+  });
+  it('[MD-55] 표시 없는 비대상 규칙 속성은 분모에서 빠진다(na) — 엔터티 용어 미지정 1 + 판정 없는 속성 1 → 0% · 미준수 2 · 분모 2', () => {
+    expect(complianceOf(m(), {})).toMatchObject({ rate: 0, bad: 2, tot: 2, na: 2 });
+    // unreg · comb 표시도 비대상 규칙이 이긴다(stdJudge와 같은 순서 — 표시가 ok · ex · req · na일 때만 표시 우선)
+    expect(complianceOf(m('unreg'), { a1: { s: 'unreg' } })).toMatchObject({ bad: 2, tot: 2, na: 2 });
+    // ok 표시는 그대로 평가 대상(준수)
+    expect(complianceOf(m('ok'), { a1: { s: 'ok' } })).toMatchObject({ rate: 33, bad: 2, tot: 3, na: 1 });
+    // 정책의 비대상 규칙을 비우면 모두 평가 대상
+    expect(complianceOf(m(), {}, { ver: 3, naRules: [] })).toMatchObject({ bad: 4, tot: 4, na: 0 });
+  });
+});

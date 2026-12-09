@@ -74,7 +74,7 @@ import { sourceKey, useDocSource } from '../model-confirm/docSource';
 import { markHidden } from '../model-confirm/hiddenGate';
 import { useModelG, useViewState } from './views/useModelG';
 import { itemsInView } from './views/viewModel';
-import { liveItems } from '@neodb/model-doc';
+import { liveItems, snapshotExtraOf } from '@neodb/model-doc';
 import { openDictTab } from '../../shell/treeCmdBus';
 import { pkFollow } from './panel/AttrTab';
 import { attachKeep, type Keeper } from './recover/keep';
@@ -1341,7 +1341,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const bandNoRole = !canUser(bandCtx, bandActor, 'model.edit', bandTarget);
   const own = items.entities.filter((e) => !e.ref);
   // 준수율 막대 · 영역 메뉴 ‘표준 맞추기’ 배지(목업 updateComp 459 · areaNavBad 1818)
-  const comp = useMemo(() => compOf(items, system.dbms), [items, system.dbms]);
+  // TPG6F29-02: 사본 화면은 본문 extra(snapshotExtraOf)를 산출물과 같은 우선순위로 병합
+  const comp = useMemo(() => compOf(items, system.dbms, snapshotExtraOf(doc)), [items, system.dbms, doc]);
   // TP705f-01: 판정(std-align)에 쓰이는 문서 값 — 바뀌면 띠가 판정 머리를 다시 읽는다
   const bandSig = useMemo(
     () => JSON.stringify(items.entities.filter((e) => !e.ref).map((e) => [e.id, e.name, e.phys, e.attrs.map((a) => [a.id, a.name, a.phys, a.dom, a.type, a.len, a.scale])])),

@@ -5,7 +5,7 @@ import {
   type ApprovalExItem, type ApprovalModelCheckAt, type ApprovalLinkedReqAt, type ApprovalModelSubmitMeta, type CheckDictEntry, type CheckKind, type CheckOpenItem, type CheckPolicy, type Dbms, type DictItemOp,
 } from '@neodb/domain';
 import {
-  complianceOf, modelCheck, modelDiffCount, stdJudge, stdJudgeMap,
+  complianceJudgeOf, complianceOf, modelCheck, modelDiffCount, stdJudge, stdJudgeMap,
   type ComplianceJudge, type DdlExtra, type ModelCheckModel, type ModelCheckResult, type StdJudgeDict, type StdJudgeDoc, type StdJudgeRow,
 } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
@@ -156,12 +156,13 @@ export function checkAtOf(r: Pick<ModelCheckResult, 'items'>, rulesVer: number):
 
 /**
  * 신청 시점 기록(appr.documents.submit_meta — @neodb/domain ApprovalModelSubmitMeta, 0012). 표시용 — 승인 판정은 제출 사본 재검사.
- * rate · bad = rules complianceOf(판정 = stdJudgeMap 속성 칸), 속성이 하나도 없으면(rate null) 100으로 둔다(미준수 0).
+ * rate · bad = rules complianceOf(판정 = 문서 표시 complianceJudgeOf — 모델 화면 · 산출물과 같은 입력, TPG6F29-03), 평가 대상이 하나도 없으면(rate null) 100으로 둔다(미준수 0).
  * exList = 표준 예외(extra.attrs[id].s = ex) 위치 · 항목 · 사유, linkedReqs = 신청 중(판정 st = req) 행, diffCount = 비교 기준 확정본 대비(없으면 null).
  */
 export function submitMetaOf(model: ModelCheckModel, run: ModelCheckRun, base: ModelCheckModel | null, dbms: Dbms): ApprovalModelSubmitMeta {
-  const judge: Record<string, ComplianceJudge> = Object.create(null); // 속성 id가 __proto__여도 보통 키로(TP2602s-R2-01)
-  for (const [id, j] of Object.entries(stdJudgeMap(run.rows).attrs)) judge[id] = { s: j.s, ...(j.gone ? { gone: true } : {}) };
+  // 표시용 준수율(TPG6F29-03 · D-089) — 모델 화면 · 산출물과 같은 입력: 제출 사본의 문서 표시(checkModelOf가 병합한 extra.attrs[].s)를 complianceJudgeOf로.
+  // 자동 비대상은 complianceOf가 비대상 규칙으로 뺀다(MD-55). 승인 판정(막기)은 run(stdJudge 재검사) 그대로.
+  const judge: Record<string, ComplianceJudge> = complianceJudgeOf(model.extra);
   const p = run.policy;
   const comp = complianceOf(model, judge, { ver: p.ver, dbms, fields: p.fields, naming: p.naming as unknown as Record<string, unknown>, model: p.model as never });
   const exList: ApprovalExItem[] = [];

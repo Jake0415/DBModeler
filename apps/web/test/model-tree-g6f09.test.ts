@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createElement } from 'react';
 import { MemoryRouter } from 'react-router';
 import { fromSnapshot, liveItems, toDdlExtra, type EntitySnap } from '@neodb/model-doc';
-import { complianceJudgeOf, complianceOf, defaultCompliancePolicy } from '@neodb/rules';
+import { complianceJudgeOf, complianceOf, defaultCompliancePolicy, mergeDdlExtra } from '@neodb/rules';
 import { sampleSnapshot } from './modelFixtures';
 import { FK_PK_WHY, HIDE_LATER, UNPLACE_ALL, UNPLACE_OUT, ariaOf, menuOf, stdOf, treeRows, type Row } from '../src/shell/objTreeRows';
 import type { TreeData } from '../src/shell/treeCmdBus';
@@ -185,6 +185,29 @@ describe('준수율 막대(CompBar) — 목업 updateComp 459 ~ 466', () => {
     expect(compOf(one, 'Oracle')).toMatchObject({ rate: r.rate, bad: r.bad });
     // 엔터티 용어를 연결하면 50%(엔터티 준수)
     expect(compOf({ ...one, entities: [{ ...ent, term: 'et1' }] }, 'Oracle')).toMatchObject({ rate: 50, bad: 2 });
+  });
+  it('[ST-R08][MD-54] 사본 화면 — 본문 extra(snapshotExtraOf)를 산출물 judgedModel과 같은 우선순위로 병합: 문서 표시가 이기고 본문에만 있는 값은 남는다(TPG6F29-02 · 05)', () => {
+    const it0 = items();
+    const A = (id: string, name: string, phys: string, s?: 'ok') => ({ ...it0.entities[0]!.attrs[0]!, id, name, phys, pk: false, s, term: s ? 't1' : undefined });
+    const ent: EntitySnap = { ...it0.entities[0]!, id: 'e', name: '고객', phys: 'G16R_CUST_M', term: undefined, reqDoc: undefined, ex: undefined, attrs: [A('k1', '고객번호', 'CUST_NO', 'ok'), A('k2', '고객명', 'CUST_NM')] };
+    const one = { ...it0, entities: [ent], relations: [] };
+    // 본문 extra에만 엔터티 term · 속성 s:'ok'(k2) — 산출물은 이것을 읽어 100%
+    const base = { entities: { e: { term: 'et1' } }, attrs: { k2: { s: 'ok', term: 't2' } } };
+    expect(compOf(one, 'Oracle')).toMatchObject({ rate: 33, bad: 2 });
+    expect(compOf(one, 'Oracle', base)).toMatchObject({ rate: 100, bad: 0 });
+    // 같은 id에 상충하는 값 — 문서 표시(k1 ok)가 본문(k1 unreg)을 이긴다, 본문에만 있는 k2 ok는 남는다
+    const clash = { entities: { e: { term: 'et1' } }, attrs: { k1: { s: 'unreg' }, k2: { s: 'ok' } } };
+    expect(compOf(one, 'Oracle', clash)).toMatchObject({ rate: 100, bad: 0 });
+    // 산출물(API judgedModel = mergeDdlExtra(본문, toDdlExtra(문서)))과 같은 값
+    const extra = mergeDdlExtra(clash as never, toDdlExtra(one) as never);
+    const r = complianceOf({ entities: one.entities, relations: [], extra } as never, complianceJudgeOf(extra), defaultCompliancePolicy('Oracle'));
+    expect(compOf(one, 'Oracle', clash)).toMatchObject({ rate: r.rate, bad: r.bad, na: r.na });
+  });
+  it('[MD-55] 자동 비대상(등록일시 REG_DT · 수정일시 MDFCN_DT — 표시 없음)은 분모에서 빠진다 — 결재 기록 · 산출물과 같은 0% · 미준수 1(TPG6F29-03)', () => {
+    const it0 = items();
+    const A = (id: string, name: string, phys: string) => ({ ...it0.entities[0]!.attrs[0]!, id, name, phys, s: undefined, term: undefined });
+    const ent: EntitySnap = { ...it0.entities[0]!, id: 'e1', name: '사원정보', phys: 'TB_EMP', term: undefined, reqDoc: undefined, ex: undefined, attrs: [A('a1', '등록일시', 'REG_DT'), A('a2', '수정일시', 'MDFCN_DT')] };
+    expect(compOf({ ...it0, entities: [ent], relations: [] }, 'Oracle')).toEqual({ rate: 0, bad: 1, ex: 0, na: 2, req: 0 });
   });
   it('[BH-model-065][BH-model-066] ‘미준수’ 누르면 첫 미준수 엔터티로 · 예외 · 비대상은 표준 맞추기 거르기 · 빈 영역 ‘미산정’', () => {
     const it0 = items();
