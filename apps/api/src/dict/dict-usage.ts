@@ -82,18 +82,33 @@ export async function visibleVersions(q: Db | DbTx, ctx: RulesCtx, actor: Actor)
  * 사용처 행 — 볼 수 있는 버전 안에서만 역참조를 읽는다. all = 볼 수 있는 버전 전부(작업본 · 결재 중 · 확정본 — 영향 집계용),
  * current = 영역마다 볼 수 있는 가장 새 버전의 행(상세 ‘사용처’ · 사용 여부). 순서 = 시스템 · 영역 · 버전(새것 먼저) · 엔터티 · 이름.
  */
-export async function loadUsageRows(q: Db | DbTx, ctx: RulesCtx, actor: Actor, kind: DictKind, item: { id: string | null; name: string }): Promise<{ all: DictUsage[]; current: DictUsage[] }> {
+export async function loadUsageRows(db: Db | DbTx, ctx: RulesCtx, actor: Actor, kind: DictKind, item: { id: string | null; name: string }): Promise<{ all: DictUsage[]; current: DictUsage[] }> {
   const keys = usageKeys(kind, item);
   if (!keys.length) return { all: [], current: [] };
+  // 열람 판정(버전 상태 · 결재 문서)과 투영 읽기를 **같은 스냅샷**으로(TPG6F11-R1-01): 읽기 전용 REPEATABLE READ 트랜잭션 하나.
+  // 두 읽기 사이에 그 버전이 작업본 → 결재 사본으로 바뀌어도 사본의 내용이 앞 판정을 이어받지 않는다. 이미 트랜잭션 안(DbTx)이면 그 트랜잭션의 스냅샷을 쓴다.
+  return inSnapshot(db, (q) => usageRowsIn(q, ctx, actor, kind, keys));
+}
+
+const SNAPSHOT = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
+/** 부른 쪽이 이미 트랜잭션이면 그대로, 아니면 읽기 전용 REPEATABLE READ 트랜잭션을 연다 */
+function inSnapshot<T>(db: Db | DbTx, fn: (q: Db | DbTx) => Promise<T>): Promise<T> {
+  return 'rollback' in db ? fn(db) : (db as Db).transaction((tx) => fn(tx as unknown as DbTx), SNAPSHOT);
+}
+
+async function usageRowsIn(q: Db | DbTx, ctx: RulesCtx, actor: Actor, kind: DictKind, keys: readonly string[]): Promise<{ all: DictUsage[]; current: DictUsage[] }> {
   const vers = await visibleVersions(q, ctx, actor);
   if (!vers.length) return { all: [], current: [] };
   const r = await q.execute(sql`
     with vis as (
-      select a::uuid as area_id, v as ver from unnest(${sql.param(vers.map((x) => x.areaId))}::text[], ${sql.param(vers.map((x) => x.ver))}::int[]) as t(a, v)
+      -- 판정한 그 상태 그대로인 버전만(같은 SQL에서 한 번 더 — 스냅샷이 어긋나는 경로가 생겨도 상태가 바뀐 버전의 행은 나오지 않는다)
+      select t.a::uuid as area_id, t.v as ver
+      from unnest(${sql.param(vers.map((x) => x.areaId))}::text[], ${sql.param(vers.map((x) => x.ver))}::int[], ${sql.param(vers.map((x) => x.state))}::text[]) as t(a, v, s)
+        join model.model_versions mv on mv.area_id = t.a::uuid and mv.ver = t.v and mv.state = t.s
     ), hit as (
       select distinct r.area_id, r.ver, r.item_id
       from model.judge_refs r join vis on vis.area_id = r.area_id and vis.ver = r.ver
-      where r.ref_kind = ${refKind(kind)} and r.ref_key = any(${sql.param(keys)}::text[])
+      where r.ref_kind = ${refKind(kind)} and r.ref_key = any(${sql.param([...keys])}::text[])
     )
     select 'attr' as kind, a.area_id, a.ver, a.ent_id, e.name as ent_name, a.item_id, a.name, a.phys
     from hit h join model.attr_idx a on a.area_id = h.area_id and a.ver = h.ver and a.item_id = h.item_id

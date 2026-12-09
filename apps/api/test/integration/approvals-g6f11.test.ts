@@ -140,6 +140,22 @@ describe('통합: 사전 신청 · 결재 규칙(T-P2-G6F11)', () => {
     expect(await docCount()).toBe(before);
   });
 
+  it('[TPG6F11-R1-02][BH-dictionary-198] 변경 신청(수정 대상)의 예약 충돌 + 다른 항목의 규칙 위반 → 400이고 detail.items에 두 항목 모두(충돌 항목은 ‘다른 신청이 먼저’ 이유로)', async () => {
+    await pg.owner.db.insert(schema.words).values({ id: 'W-R102', src: 'org', name: '예약말', abbr: 'RSVW', chosung: '', eng: 'Reserved Word', description: '예약 충돌 시험' } as never);
+    const chg = (key: string, eng: string) => ({ key, kind: 'word', op: 'change', itemId: 'W-R102', itemVer: 1, name: '예약말', abbr: 'RSVW', after: { eng } });
+    await submit('tda', [chg('c0', 'First Change')]);
+    const mixed = await create('tmod', [chg('c1', 'Second Change'), word('예약규칙', { abbr: 'bad abbr!' })]);
+    expect(mixed.status, mixed.raw).toBe(400);
+    expect(mixed.body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'items' });
+    const items = (mixed.body.detail as { items: Array<{ key: string; problems: Array<{ lvl: string; msg: string }> }> }).items;
+    expect(items.map((i) => i.key).sort()).toEqual(['c1', 'w-예약규칙']);
+    expect(items.find((i) => i.key === 'c1')!.problems).toEqual([expect.objectContaining({ lvl: 'block', msg: expect.stringContaining('다른 신청이 먼저') })]);
+    // 충돌뿐이면 그대로 409
+    const only = await create('tmod', [chg('c2', 'Third Change')]);
+    expect(only.status, only.raw).toBe(409);
+    expect(only.body).toMatchObject({ code: 'CONFLICT_DUPLICATE', detail: { items: ['c2'] } });
+  });
+
   it('[TPG6F11-08][BH-dictionary-197] 클라이언트가 after.warnAtSubmit을 보내도 저장하지 않는다 — 신청 시점 경고는 서버 검사 결과로만', async () => {
     const d = await submit('tmod', [
       word('꾸민말', { after: { eng: 'Fake Word', description: '경고 없는 단어', warnAtSubmit: ['클라이언트가 꾸민 경고'] } }),

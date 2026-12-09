@@ -271,4 +271,32 @@ describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
     // 같은 계산의 속성 역참조도 그대로(용어 · 단어)
     expect((await detail('tda', 'term', 'T-1')).usages.some((u) => u.areaName === '실제경로영역' && u.itemId === 'at1')).toBe(true);
   });
+
+  it('[TPG6F11-R1-01] 열람 판정과 투영 읽기는 같은 DB 스냅샷 — 두 읽기 사이에 작업본이 결재 사본으로 바뀌어도 사본의 내용이 앞 판정을 이어받아 보이지 않는다(목록 · 영향 집계)', async () => {
+    const r = await req('POST', '/systems/ERP/areas', 'tadm', { name: '경합영역' });
+    expect(r.status, r.raw).toBe(201);
+    const area = r.body.id as string;
+    await project(area, 'ERP');
+    // 판정(버전 상태 읽기) 뒤 · 투영(judge_refs) 읽기 직전에: 그 버전이 결재 사본이 되고 사본 내용이 바뀐다
+    const flip = async (docId: string) => {
+      await toReview(area, 1, docId);
+      await pg.owner.pool.query(`update model.attr_idx set name = '결재사본비밀컬럼', phys = 'SECRET_COL' where area_id = $1 and item_id = 'a1'`, [area]);
+    };
+    const hook = api.interleave('before', /judge_refs/, () => flip('REQ-2026-9204'));
+    const d = await detail('tviewe', 'term', 'T-1');
+    expect(hook.fired, '두 읽기 사이에 끼어들었어야 한다').toBe(true);
+    expect(JSON.stringify(d.usages)).not.toContain('결재사본비밀컬럼');
+    expect(JSON.stringify(d.usages)).not.toContain('SECRET_COL');
+    // 끼어든 뒤의 다음 요청 — 결재 사본은 신청자 · 결재선 밖에는 아예 없다
+    const after = await detail('tviewe', 'term', 'T-1');
+    expect(after.usages.some((u) => u.areaName === '경합영역')).toBe(false);
+    // 영향 집계(docImpact)도 같은 길 — 볼 수 없는 결재 사본은 세지 않는다
+    const { ctx, users } = await loadRulesCtx(pg.db);
+    const del: ImpactItem[] = [{ key: 'x', kind: 'term', op: 'delete', itemId: 'T-1', name: '고객번호', abbr: 'CUST_NO', before: null, after: null, status: 'pending' }];
+    const seenBy = async (who: string) => (await docImpact(pg.db, ctx, users.get(who)!, del))[0]!.warn[0]!;
+    const reviewN = (s: string) => Number(/결재 중 ([0-9]+)건/.exec(s)![1]);
+    // 신청자에게만 보이는 결재 사본: 결재중영역 · 경합영역(확정뒤결재영역 v2는 용어를 쓰지 않는다) — 열람 계정에게는 0건
+    expect(reviewN(await seenBy('tviewe'))).toBe(0);
+    expect(reviewN(await seenBy('tmod'))).toBe(2);
+  });
 });

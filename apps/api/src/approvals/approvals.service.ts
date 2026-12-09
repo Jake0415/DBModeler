@@ -61,6 +61,8 @@ export const SELF_OFF_MSG = '자기 승인이 비허용으로 바뀌었습니다
 export function submitClash(names: readonly string[], keys: readonly string[]): AppError {
   return new AppError(ERRORS.CONFLICT_DUPLICATE.status, 'CONFLICT_DUPLICATE', `다른 신청이 먼저 들어왔습니다 — ${names.join(', ')}. 그 항목을 바구니에서 빼고 다시 신청하세요`, 'items', { items: [...keys] });
 }
+/** 섞인 막음(400) 안에서 예약만 겹친 항목의 이유 — 409 문구(목업 dictionary.html 702줄)와 같은 말 */
+export const RESERVED_CLASH_MSG = '다른 신청이 먼저 들어왔습니다 — 이 항목을 바구니에서 빼고 다시 신청하세요';
 /** 자기 승인 감사 종류(목업 approvals.html 143줄 — ‘사유는 결재 이력과 감사 로그에 ‘자기 승인’으로 남습니다’) */
 export const SELF_APPROVE_AUDIT = '자기 승인';
 /** doc_items.after에만 두는 서버 칸 — 응답 after에는 싣지 않는다(닫힌 계약. 최상위 warnAtSubmit 노출은 계약 작업 G6F15 뒤) */
@@ -287,7 +289,15 @@ export class ApprovalsService {
         const checked = await this.itemCheck.checkAll(tx, me, ctx, input.items);
         const blocked = checked.filter((r) => r.problems.some((p) => p.lvl === 'block'));
         // 형식 · 규칙 막음(‘같은 항목 신청 중’이 아닌 막음)이 하나라도 있으면 400 — 예약 겹침이 함께 있어도(TPG6F11-04)
-        if (blocked.some((b) => b.problems.some((p) => p.lvl === 'block' && !isOpenClash(p)))) throw itemCheckFail(blocked);
+        //   이때 예약만 겹친 항목(수정 대상 — 신청 검사에는 안 잡힌다)도 같은 400의 항목 목록에 ‘다른 신청이 먼저’ 이유로 싣는다(TPG6F11-R1-02 — 화면이 항목마다 이유를 보인다)
+        if (blocked.some((b) => b.problems.some((p) => p.lvl === 'block' && !isOpenClash(p)))) {
+          const byBlocked = new Map(blocked.map((b) => [b.key, b]));
+          throw itemCheckFail(input.items.flatMap((x) => {
+            const b = byBlocked.get(x.key);
+            if (b) return [b];
+            return dup.includes(x.key) ? [{ key: x.key, problems: [{ f: 'name', msg: RESERVED_CLASH_MSG, lvl: 'block' as const }] }] : [];
+          }));
+        }
         // 남은 막음은 모두 ‘다른 신청이 먼저’ — 예약 겹침(같은 이름 · 약어 / 같은 수정 대상) + 같은 이름 신청 중. 항목 순서대로 한 번씩
         const clashKeys = input.items.map((x) => x.key).filter((k) => dup.includes(k) || blocked.some((b) => b.key === k));
         if (clashKeys.length) throw submitClash(clashKeys.map((k) => byKey.get(k)?.name ?? k), clashKeys);
