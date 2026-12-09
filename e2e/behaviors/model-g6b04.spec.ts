@@ -614,7 +614,8 @@ test.describe('참조 원본 갱신', () => {
     await expect(refresh, '흐림').toHaveAttribute('aria-disabled', 'true');
     await expect(refresh, '이유 표시').toHaveAttribute('title', why);
     await refresh.press('Escape');
-    await expect(menu).toHaveCount(0);
+    // 닫힘 = 숨김(app.js closeMenu — ctx.hidden = true, 요소는 남음, TPG6F27-R1-03)
+    await expect(menu, 'Esc로 트리 메뉴 닫힘').toBeHidden();
   });
 });
 

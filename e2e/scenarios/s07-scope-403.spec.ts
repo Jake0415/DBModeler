@@ -163,7 +163,11 @@ async function screenMoved(id: Id, label: string): Promise<void> {
   const ok = got.filter((g) => g.status >= 200 && g.status < 300 && g.text !== undefined);
   await sx(ok.length, `${label} 카탈로그(시스템 · 영역 목록) 성공 응답 1건 이상 — 받은 것: ${got.map((g) => `${g.status} ${g.path}`).join(', ') || '없음'}`).toBeGreaterThan(0);
   await sx(ok.some((g) => g.text!.includes('"인사관리"')), `${label} 카탈로그 응답에 허용 영역 이름(인사관리)`).toBe(true);
-  await sx(ok.filter((g) => g.text!.includes(SCM.name) || g.text!.includes('"구매"')).map((g) => g.path), `${label} 카탈로그 응답 본문에 범위 밖 이름 없음`).toEqual([]);
+  // 이름 노출은 성공 응답 확인과 별개로 수집한 모든 응답 본문(상태 상관없이 — 오류 본문 포함)에서 본다(D-084 ① · TPG6F27-R1-02)
+  await sx(
+    got.filter((g) => g.text !== undefined && (g.text.includes(SCM.name) || g.text.includes('"구매"'))).map((g) => `${g.status} ${g.path}`),
+    `${label} 카탈로그 응답 본문(모든 상태)에 범위 밖 이름 없음`,
+  ).toEqual([]);
   await softErr(`${label} 같은 영역 API 직접`, await api(id).get(`/api/v1/areas/${AREA.scm}`), 403, 'FORBIDDEN_SCOPE');
 }
 
