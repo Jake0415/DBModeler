@@ -21,7 +21,9 @@ const REPLAN = '그사이 모델이 바뀌어 목록을 다시 만들었습니�
 export const RECOUNT = '고른 항목으로 다시 세는 중입니다 — 끝나면 다시 누르세요';
 /** 고른 대로 다시 세는 계획 조회가 실패함 — 옛 계획(옛 seq · alsoRemove)은 버리고 다시 시도로만 잇는다(TPG6F06-R1-02) */
 export const RECOUNT_FAIL = '고른 항목으로 다시 세지 못했습니다 — 아무것도 지우지 않았습니다. [다시 시도]를 누르세요';
-export const undoSummary = (p: ModelImportUndoResult) => `지울 것 ${p.remove} · 가져온 뒤 고친 항목 ${p.edited.filter((x) => !x.removed).length}(기본 남김) · 함께 지워지는 관계 ${p.relations}`;
+/** 요약 — ‘가져온 뒤 고친 항목’ 수는 표와 같은 묶음(엔터티 행) 중 아직 남기는 항목이 있는 행 수(TPG6F25-04 · 목업 import-excel.html 726 ~ 735) */
+export const undoSummary = (p: ModelImportUndoResult, names: readonly string[] = []) =>
+  `지울 것 ${p.remove} · 가져온 뒤 고친 항목 ${editedGroups(p.edited, names).filter((g) => g.items.some((x) => !x.removed)).length}(기본 남김) · 함께 지워지는 관계 ${p.relations}`;
 
 /** 가져오기 취소 두 번 누름 — 상태 · 누름 처리 */
 function useUndo(id: string, onDone: (r: ModelImportUndoResult) => void) {
@@ -126,7 +128,7 @@ function useUndo(id: string, onDone: (r: ModelImportUndoResult) => void) {
  * 취소 확인 때 ‘가져온 뒤 고친 항목’ 목록(목업 import-excel.html 733 ~ 735 iu-tbl — 지우기 체크 · 항목 · 상태 배지 · 근거, BH-import-excel-078).
  * 고친 항목은 기본 남김(체크 해제) — 체크하면 함께 지운다(alsoRemove로 다시 셈). 고르지 않았는데 이미 지운 · 다시 가져온 항목은 고를 수 없다
  */
-export function EditedList({ plan, also, planned = also, busy, onPick }: { plan: ModelImportUndoResult; planned?: readonly string[]; also: readonly string[]; busy: boolean; onPick: (itemIds: readonly string[], on: boolean) => void }) {
+export function EditedList({ plan, also, planned = also, busy, onPick, names = [] }: { plan: ModelImportUndoResult; names?: readonly string[]; planned?: readonly string[]; also: readonly string[]; busy: boolean; onPick: (itemIds: readonly string[], on: boolean) => void }) {
   if (!plan.edited.length) return null;
   return (
     <div className="iu-wrap u-mt-8">
@@ -142,7 +144,7 @@ export function EditedList({ plan, also, planned = also, busy, onPick }: { plan:
           </tr>
         </thead>
         <tbody>
-          {editedGroups(plan.edited).map((g) => {
+          {editedGroups(plan.edited, names).map((g) => {
             // 이미 없음 판정은 계획(planned)의 선택 기준 — 다시 세는 중인 선택(also)으로 판정하면 방금 해제한 항목이 사라진다
             const free = g.items.filter((x) => !(x.removed && !planned.includes(x.itemId)));
             const fixed = !free.length;
@@ -184,7 +186,7 @@ function Lost({ busy, onRetry }: { busy: boolean; onRetry: () => void }) {
 }
 
 /** 완료 화면 */
-export function DoneCard(props: { batchId: string; areaName: string; isNew: boolean; result: ModelImportCommitResult; skipped: string[]; excluded: string[]; warns: number; fkCand?: number; canRole: boolean; onItemsUndone: () => void }) {
+export function DoneCard(props: { batchId: string; areaName: string; isNew: boolean; result: ModelImportCommitResult; skipped: string[]; excluded: string[]; warns: number; fkCand?: number; entities?: readonly string[]; canRole: boolean; onItemsUndone: () => void }) {
   const { result: res } = props;
   const qc = useQueryClient();
   const [gone, setGone] = useState(false);
@@ -252,10 +254,10 @@ export function DoneCard(props: { batchId: string; areaName: string; isNew: bool
             <Lost busy={u.busy} onRetry={() => void u.retry()} />
           ) : u.armed ? (
             <>
-              <b className="u-danger">한 번 더 누르면 {u.armed.plan.areaDeleted ? `업무 영역 ‘${props.areaName}’을(를) 지웁니다` : '가져오기 전 상태로 돌립니다'}</b> — {undoSummary(u.armed.plan)}
+              <b className="u-danger">한 번 더 누르면 {u.armed.plan.areaDeleted ? `업무 영역 ‘${props.areaName}’을(를) 지웁니다` : '가져오기 전 상태로 돌립니다'}</b> — {undoSummary(u.armed.plan, props.entities)}
               {u.msg ? ` · ${u.msg}` : ''}
               {u.waiting ? <div className="caption muted">{RECOUNT}</div> : null}
-              <EditedList plan={u.armed.plan} planned={u.armed.also} also={u.also} busy={u.busy} onPick={u.pick} />
+              <EditedList plan={u.armed.plan} names={props.entities} planned={u.armed.also} also={u.also} busy={u.busy} onPick={u.pick} />
             </>
           ) : (
             '[가져오기 취소]는 이 버전을 확정 신청하기 전이면 언제든 됩니다 — 다른 편집 뒤에도, 이 화면을 떠났다 돌아와도 아래 가져오기 이력에서 할 수 있습니다.'

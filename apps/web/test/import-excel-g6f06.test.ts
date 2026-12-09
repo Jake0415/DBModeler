@@ -8,7 +8,7 @@ import { renderApp } from './render';
 import { meOf } from './fixtures';
 import { area, fakeCatalog, sys } from './catalogServer';
 import { fakeImports, histEntry, planOf, ptable, sentOp, uploadFetch, xlsx, type FakeImports } from './modelImportServer';
-import type { ModelImportUndoResult } from '@neodb/api-client';
+import type { ModelImportPlan, ModelImportUndoResult } from '@neodb/api-client';
 import { T } from '../src/pages/import-excel/importRules';
 
 const AREAS: Area[] = [area({ id: 'e_hr', name: '인사관리' }), area({ id: 'r_req', name: '요구사항', systemCode: 'RQMS' })];
@@ -205,7 +205,7 @@ describe('고친 항목 묶기', () => {
       { itemId: 'a2', entityId: 'e2', name: '새넷.설명' },
       { itemId: 'a3', entityId: 'e3', name: '새넷.코드' },
       { itemId: 'a1', entityId: 'e2', name: '새넷.아이디' },
-    ]);
+    ], ['새넷', '기존']);
     expect(g.map((x) => [x.key, x.entity, x.items.map((i) => i.itemId)])).toEqual([
       ['e2', '새넷', ['a1', 'a2']],
       ['e1', '기존', ['e1']],
@@ -213,6 +213,35 @@ describe('고친 항목 묶기', () => {
     ]);
     // 엔터티 행이 묶음에 있으면 그 이름(엔터티 이름에 ‘.’이 있어도)
     expect(editedGroups([{ itemId: 'a9', entityId: 'e9', name: 'A.B.속성' }, { itemId: 'e9', entityId: 'e9', name: 'A.B' }])[0]!.entity).toBe('A.B');
+  });
+  it('[TPG6F25-02] 엔터티명에 마침표가 있고 속성만 응답에 있으면 첫 마침표에서 자르지 않는다 — 원래 이름 그대로(실제 ‘고객’ 엔터티와 구분)', async () => {
+    const { editedGroups } = await import('../src/pages/import-excel/importRules');
+    const g = editedGroups([
+      { itemId: 'a1', entityId: 'e-h', name: '고객.이력.주소' },
+      { itemId: 'e-c', entityId: 'e-c', name: '고객' },
+    ]);
+    expect(g.map((x) => [x.key, x.entity])).toEqual([['e-h', '고객.이력.주소'], ['e-c', '고객']]);
+    // 가져온 엔터티 이름(계획 초안 논리명)이 있으면 가장 길게 맞는 것 — ‘고객’이 아니라 ‘고객.이력’
+    expect(editedGroups([{ itemId: 'a1', entityId: 'e-h', name: '고객.이력.주소' }], ['고객', '고객.이력']).map((x) => x.entity)).toEqual(['고객.이력']);
+    // 같은 엔터티의 엔터티 행이 뒤에 오면 그 이름으로 바꾼다
+    expect(editedGroups([{ itemId: 'a1', entityId: 'e-h', name: '고객.이력.주소' }, { itemId: 'e-h', entityId: 'e-h', name: '고객.이력' }])[0]!.entity).toBe('고객.이력');
+  });
+  it('[TPG6F25-02] importedEntityNames — 추가 · 되살림 테이블의 초안 논리명만(대소문자 무시, 빈 이름 · 건너뜀 · 뺌 제외)', async () => {
+    const { importedEntityNames } = await import('../src/pages/import-excel/importRules');
+    const p = {
+      plan: { tables: [{ phys: 'TB_A', action: 'add' }, { phys: 'tb_b', action: 'revive' }, { phys: 'TB_C', action: 'skip' }, { phys: 'TB_D', action: 'add' }] },
+      draft: { tables: [{ phys: 'TB_A', logical: '고객.이력' }, { phys: 'TB_B', logical: '고객' }, { phys: 'TB_C', logical: '주문' }, { phys: 'TB_D', logical: '' }] },
+    } as unknown as ModelImportPlan;
+    expect(importedEntityNames(p)).toEqual(['고객.이력', '고객']);
+  });
+  it('[TPG6F25-04] 요약의 ‘가져온 뒤 고친 항목’ 수 = 표의 엔터티 행 수(같은 엔터티 속성 둘 = 1, 목업 import-excel.html 726 ~ 735)', async () => {
+    const { undoSummary } = await import('../src/pages/import-excel/Done');
+    const e = (itemId: string, entityId: string | undefined, removed = false) => ({ at: '2026-12-09T01:02:00Z', by: 'u', byName: 'u', itemId, entityId, name: `고객.${itemId}`, removed });
+    const p = (edited: ReturnType<typeof e>[]): ModelImportUndoResult => ({ areaDeleted: false, changeBatchId: null, dryRun: true, edited, relations: 1, remove: 2, seq: 1 });
+    expect(undoSummary(p([e('a1', 'e1'), e('a2', 'e1'), e('a3', 'e2')]))).toBe('지울 것 2 · 가져온 뒤 고친 항목 2(기본 남김) · 함께 지워지는 관계 1');
+    // 묶음 안 항목이 모두 지워짐(함께 지움)이면 세지 않는다 · 옛 응답(entityId 없음)은 항목 하나 = 행 하나
+    expect(undoSummary(p([e('a1', 'e1', true), e('a2', 'e1', true), e('a3', 'e2')]))).toBe('지울 것 2 · 가져온 뒤 고친 항목 1(기본 남김) · 함께 지워지는 관계 1');
+    expect(undoSummary(p([e('a1', undefined), e('a2', undefined)]))).toBe('지울 것 2 · 가져온 뒤 고친 항목 2(기본 남김) · 함께 지워지는 관계 1');
   });
 });
 

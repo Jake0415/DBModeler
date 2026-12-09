@@ -60,7 +60,7 @@ export function SnapItemsTab({ d, info }: { d: ApprovalDetail; info: ModelDocInf
   if (iq.error instanceof Gone || info.gone) return <div className="caption muted">볼 수 없는 문서입니다 — 제출 사본 항목을 보여 주지 않습니다.</div>;
   if (info.legacy) return <div className="caption muted">제출 사본 없음(이전 판)</div>;
   const filtered = !!q.trim() || only;
-  const groups = groupRows(rows);
+  const groups = groupRows(rows, idx);
   const nE = new Set(rows.map((r) => r.entityId)).size;
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Escape' && q) {
@@ -152,6 +152,15 @@ export function SnapItemsTab({ d, info }: { d: ApprovalDetail; info: ModelDocInf
                       </>
                     )}
                     <b>{g.entity}</b> <span className="mono">{g.table}</span>
+                    {g.was && (
+                      <>
+                        {' '}
+                        <span className="caption u-warning">
+                          {[g.was.entity !== undefined && '엔터티명', g.was.table !== undefined && '테이블명'].filter(Boolean).join(' · ')} 바뀜 (v{base}:{' '}
+                          {[g.was.entity, g.was.table].filter((x) => x !== undefined).map((x) => x || '(빈 값)').join(' · ')})
+                        </span>
+                      </>
+                    )}
                   </td>
                 </tr>
                 {g.rows.map((r) => (

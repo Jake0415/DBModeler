@@ -42,9 +42,11 @@ export interface SnapGroup {
   /** 묶음 배지 — 속성 줄이 모두 추가 · 모두 삭제일 때만(서버가 엔터티 변경을 따로 주지 않는다) */
   change: SnapshotItemChange | null;
   rows: SnapshotItemRow[];
+  /** 엔터티명 · 테이블명이 바뀌었으면 그 전 값(목업 approvals.html 589 ‘엔터티명 · 테이블명 바뀜 (v(N-1): …)’) */
+  was?: { entity?: string; table?: string };
 }
-/** 서버 순서(엔터티 이름 → 속성 순서) 그대로 이어진 같은 엔터티를 묶는다 */
-export function groupRows(rows: readonly SnapshotItemRow[]): SnapGroup[] {
+/** 서버 순서(엔터티 이름 → 속성 순서) 그대로 이어진 같은 엔터티를 묶는다. 엔터티명 · 테이블명 전 값은 change 행의 바뀐 칸(was · 직전 확정본 사본)에서 */
+export function groupRows(rows: readonly SnapshotItemRow[], base?: ReadonlyMap<string, BaseAttr> | null): SnapGroup[] {
   const out: SnapGroup[] = [];
   for (const r of rows) {
     const last = out[out.length - 1];
@@ -54,6 +56,12 @@ export function groupRows(rows: readonly SnapshotItemRow[]): SnapGroup[] {
   for (const g of out) {
     const c = g.rows[0]!.change;
     g.change = (c === 'add' || c === 'del') && g.rows.every((r) => r.change === c) ? c : null;
+    for (const r of g.rows) {
+      const f = changedFields(r, base);
+      if (!f || (!('entity' in f) && !('table' in f))) continue;
+      g.was = { ...('entity' in f ? { entity: cellText(f.entity ?? null) } : {}), ...('table' in f ? { table: cellText(f.table ?? null) } : {}) };
+      break;
+    }
   }
   return out;
 }
@@ -61,6 +69,7 @@ export function groupRows(rows: readonly SnapshotItemRow[]): SnapGroup[] {
 /** 직전 확정본 사본의 속성 값(앞 값) */
 export interface BaseAttr {
   entity: string;
+  table: string;
   attr: string;
   column: string;
   type: string | null;
@@ -80,7 +89,7 @@ export function baseIndex(body: unknown): Map<string, BaseAttr> {
     const attrs = Array.isArray(e.attrs) ? (e.attrs as Array<Record<string, unknown>>) : [];
     for (const a of attrs) {
       if (typeof a?.id !== 'string') continue;
-      m.set(a.id, { entity: str(e.name), attr: str(a.name), column: str(a.phys), type: typeof a.type === 'string' ? a.type : null, len: num(a.len), scale: num(a.scale), desc: str(a.desc) });
+      m.set(a.id, { entity: str(e.name), table: str(e.phys), attr: str(a.name), column: str(a.phys), type: typeof a.type === 'string' ? a.type : null, len: num(a.len), scale: num(a.scale), desc: str(a.desc) });
     }
   }
   return m;
@@ -103,21 +112,55 @@ export function wasAttr(r: SnapshotItemRow): BaseAttr | null {
   const w = r.change === 'change' ? r.was : undefined;
   if (!w || !Object.keys(w).length) return null;
   const pick = <K extends CellKey>(k: K): BaseAttr[K] => (k in w ? (w[k] as BaseAttr[K]) : r[k]);
-  return { entity: w.entity ?? r.entity, attr: pick('attr'), column: pick('column'), type: pick('type'), len: pick('len'), scale: pick('scale'), desc: pick('desc') };
+  return { entity: w.entity ?? r.entity, table: w.table ?? r.table, attr: pick('attr'), column: pick('column'), type: pick('type'), len: pick('len'), scale: pick('scale'), desc: pick('desc') };
+}
+type FieldKey = CellKey | 'entity' | 'table';
+const FIELD_KEYS: readonly FieldKey[] = ['entity', 'table', ...CELL_KEYS];
+/**
+ * change 행의 바뀐 칸과 그 앞 값 — 서버 was가 있으면 그대로, 없으면 직전 확정본 사본과 다른 칸만(TPG6F25-01).
+ * change 행이 아니거나 견줄 앞 값이 없으면 null
+ */
+export function changedFields(r: SnapshotItemRow, base?: ReadonlyMap<string, BaseAttr> | null): Partial<Record<FieldKey, string | number | null>> | null {
+  if (r.change !== 'change') return null;
+  if (r.was && Object.keys(r.was).length) return r.was;
+  const b = base?.get(r.attrId);
+  if (!b) return null;
+  const out: Partial<Record<FieldKey, string | number | null>> = {};
+  for (const k of FIELD_KEYS) if (cellText(b[k]) !== cellText(r[k])) out[k] = b[k];
+  return out;
 }
 /** 직전 확정본 사본을 읽어야 하는가 — was 없는 change 행이 있을 때만 */
 export const needsBase = (rows: readonly SnapshotItemRow[]): boolean => rows.some((r) => r.change === 'change' && !wasAttr(r));
 
 const KIND: Readonly<Record<Exclude<SnapshotItemChange, 'same'>, string>> ={ add: '추가', change: '변경', del: '삭제' };
-/** MO-26 비교 줄 — [구분, 대상, 앞(v기준), 뒤(v신청)] */
+/**
+ * MO-26 비교 줄 — [구분, 대상, 앞(v기준), 뒤(v신청)]. change 행은 바뀐 칸의 실제 전 · 후만(TPG6F25-01 · 목업 app.js 1772 ~ 1773):
+ * 엔터티명 · 물리명(테이블명)은 엔터티마다 한 줄, 속성 칸(이름 · 컬럼 · 타입)은 요약 한 줄, 설명은 따로 한 줄
+ */
 export function diffRows(rows: readonly SnapshotItemRow[], base: ReadonlyMap<string, BaseAttr>): Array<[string, string, string, string]> {
-  return rows
-    .filter((r) => r.change !== 'same')
-    .map((r) => {
-      const k = r.change as Exclude<SnapshotItemChange, 'same'>;
-      const b = wasAttr(r) ?? base.get(r.attrId);
-      const before = k === 'add' ? '—' : b ? summary(b) : k === 'del' ? summary(r) : '—';
-      const after = k === 'del' ? '—' : summary(r);
-      return [KIND[k], `${r.entity}.${r.attr}`, before, after];
-    });
+  const out: Array<[string, string, string, string]> = [];
+  const seen = new Set<string>();
+  const t = (v: string | number | null | undefined) => cellText(v ?? null) || '(빈 값)';
+  for (const r of rows) {
+    if (r.change === 'same') continue;
+    const k = r.change as Exclude<SnapshotItemChange, 'same'>;
+    const f = changedFields(r, base);
+    if (f) {
+      const n = out.length;
+      for (const [fk, label] of [['entity', '엔터티명'], ['table', '물리명']] as const) {
+        if (!(fk in f) || seen.has(`${r.entityId}:${fk}`)) continue;
+        seen.add(`${r.entityId}:${fk}`);
+        out.push(['변경', `${r.entity} (${label})`, t(f[fk]), t(r[fk])]);
+      }
+      if ((['attr', 'column', 'type', 'len', 'scale'] as const).some((x) => x in f)) out.push(['변경', `${r.entity}.${r.attr}`, summary({ ...r, ...f } as BaseAttr), summary(r)]);
+      if ('desc' in f) out.push(['변경', `${r.entity}.${r.attr} (설명)`, t(f.desc), t(r.desc)]);
+      // 보이는 칸이 하나도 다르지 않은 change 행(이 행에 없는 칸이 바뀜)도 빠뜨리지 않는다 — 엔터티명 · 물리명 줄로 이미 보인 행은 빼고
+      if (out.length === n && !('entity' in f) && !('table' in f)) out.push(['변경', `${r.entity}.${r.attr}`, summary(r), summary(r)]);
+      continue;
+    }
+    const b = base.get(r.attrId);
+    const before = k === 'add' ? '—' : b ? summary(b) : k === 'del' ? summary(r) : '—';
+    out.push([KIND[k], `${r.entity}.${r.attr}`, before, k === 'del' ? '—' : summary(r)]);
+  }
+  return out;
 }
