@@ -491,7 +491,8 @@ describe('704 — 가짜 서버 목록 cursor · 준수율 정책을 702 실제�
       },
     ],
     relations: [],
-    extra: { attrs: { a1: { s: 'ok' }, a2: { s: 'ok' } } },
+    // 엔터티는 엔터티 용어에 연결(MD-54 · D-089) — 이 사례는 속성 규칙 위반만 본다
+    extra: { attrs: { a1: { s: 'ok' }, a2: { s: 'ok' } }, entities: { e1: { term: 'et1' } } },
   };
   const judge = { a1: { s: 'ok' as const }, a2: { s: 'ok' as const } };
 

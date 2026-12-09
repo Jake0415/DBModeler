@@ -343,9 +343,15 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
     it('[F-519] 결재 상세 — 모델 칸(ver · snapshotId · snapshotHash · check …) · stepApprovers', async () => {
       const r = await req('GET', `/approvals/${docId}`, { who: 'tda' });
       expect(r.status).toBe(200);
-      expect(r.body).toMatchObject({ ver: 1, snapshotId: snapId, snapshotHash: `sha256:${snapHash}`, snapshotLegacy: false, check: { block: 0 }, rate: 100, bad: 0, exList: [], linkedReqs: [], diffCount: null, stepApprovers: 1 });
+      // 신청 기록 준수율 = rules complianceOf(MD-54 · D-089): 속성은 모두 비대상, 엔터티 1개는 엔터티 용어 미지정이라 미준수 → 0% · 미준수 1
+      expect(r.body).toMatchObject({ ver: 1, snapshotId: snapId, snapshotHash: `sha256:${snapHash}`, snapshotLegacy: false, check: { block: 0 }, rate: 0, bad: 1, exList: [], linkedReqs: [], diffCount: null, stepApprovers: 1 });
       // BH-model-535 — 기록의 묶음 수가 상세 check로(파서가 버리지 않음)
       expect(r.body.check).toMatchObject({ struct: { block: 0 }, std: { block: 0 }, name: { block: 0 }, sync: { block: 0 } });
+      // TPG6F29-03 · MD-55: 같은 제출 사본의 산출물 준수검사도 같은 분모 · 미준수 · % — 자동 비대상 2는 세 경로 모두 분모에서 빠진다
+      const c = await req('GET', `/areas/${eHr}/compliance?snap=${docId}`, { who: 'tda' });
+      expect(c.status).toBe(200);
+      expect(c.body).toMatchObject({ rate: 0, bad: 1, tot: 1, na: 2 });
+      expect({ rate: c.body.rate, bad: c.body.bad }).toEqual({ rate: r.body.rate, bad: r.body.bad });
     });
 
     it('[ARCH-13.1][ARCH-13.4][BH-model-060][BH-model-430] 결재 → 확정(재검사 통과) — 다음 작업 버전을 만들지 않는다(D-070 1) → 확정본 조회 · 목록 latestConfirmed', async () => {
@@ -641,6 +647,27 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect((await pg.db.select({ act: AE.act }).from(AE).where(and(eq(AE.act, '재검사 실패'), sql`${AE.target} like ${`%(${id})`}`))).length).toBe(1);
       expect((await pg.db.select({ step: D.step, rev: D.rev }).from(D).where(eq(D.id, id)))[0]).toMatchObject({ step: 'final', rev: 2 });
       expect(await verRow(a)).toMatchObject({ state: 'review' });
+    });
+
+    it('[MD-55] 연결 용어 id 없는 ok 표시(REG_DT)는 무효 — 비대상 규칙으로 분모 제외, 결재 기록 = 산출물(TPG6F29-R1-03)', async () => {
+      const a = await mkArea('수정2-무효표시');
+      await edit(a, 1, (doc) => {
+        initDoc(doc, { systemCode: 'ERP', area: a, ver: 1 });
+        addEntity(doc, { id: 'e1', name: '사원정보', phys: 'TB_EMP', desc: '사원의 기본 정보를 담는 엔터티', attrs: [
+          { id: 'a1', name: '등록일시', phys: 'REG_DT', type: 'D', pk: true, nn: true, desc: '행을 등록한 일시', s: 'ok' },
+          { id: 'a2', name: '수정일시', phys: 'MDFCN_DT', type: 'D', desc: '행을 수정한 일시' },
+        ] });
+      });
+      const s = await submit('tmod', a, 1, await body(a));
+      expect(s.status, JSON.stringify(s.body)).toBe(201);
+      const id = s.body.docId as string;
+      // worker stdJudge는 이 ok를 무효로 보고 X-NA-RULE — 결재 기록 표시용 준수율도 같은 기준: 엔터티 1(미준수)만 분모 → 0% · 미준수 1
+      const r = await req('GET', `/approvals/${id}`, { who: 'tda' });
+      expect(r.status).toBe(200);
+      expect(r.body).toMatchObject({ rate: 0, bad: 1 });
+      const c = await req('GET', `/areas/${a}/compliance?snap=${id}`, { who: 'tda' });
+      expect(c.status).toBe(200);
+      expect(c.body).toMatchObject({ rate: 0, bad: 1, tot: 1, na: 2 });
     });
   });
 

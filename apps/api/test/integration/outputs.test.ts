@@ -45,7 +45,7 @@ const attr = (id: string, phys: string, o: Partial<{ type: string; len: number; 
   ({ id, name: phys.replace(/_/g, ''), phys, type: o.type ?? 'V', len: o.len ?? 10, scale: null, pk: !!o.pk, nn: !!o.nn || !!o.pk, dom: o.dom ?? null, desc: '', imp: null });
 const ent = (id: string, phys: string, attrs: unknown[]) => ({ id, name: `${phys}표`, phys, desc: '', ref: null, imp: null, attrs });
 const body = (entities: unknown[], extra?: unknown) => ({ schemaVer: SCHEMA_VER, meta: {}, entities, relations: [], views: [], memos: [], ...(extra ? { extra } : {}) });
-const M_OK = body([ent('e1', 'EMP', [attr('a1', 'EMP_NO', { type: 'N', pk: true }), attr('a2', 'EMP_NM')]), ent('e2', 'DEPT', [attr('b1', 'DEPT_NO', { type: 'N', pk: true })])], { attrs: { a1: { s: 'ok' }, a2: { s: 'unreg' } } });
+const M_OK = body([ent('e1', 'EMP', [attr('a1', 'EMP_NO', { type: 'N', pk: true }), attr('a2', 'EMP_NM')]), ent('e2', 'DEPT', [attr('b1', 'DEPT_NO', { type: 'N', pk: true })])], { attrs: { a1: { s: 'ok', term: 't1' }, a2: { s: 'unreg' } } }); // ok는 연결 용어 id가 있어야 유효(TPG6F29-R1-03)
 const M_REVIEW = body([ent('e1', 'EMP', [attr('a1', 'EMP_NO', { type: 'N', pk: true }), attr('a3', 'EMP_TEL')])]);
 const M_BLOCK = body([ent('e9', '', [attr('z1', 'NO', { type: 'N', pk: true })])]);
 const M_PII = body([ent('p1', 'CUST', [attr('c1', 'CUST_NO', { type: 'N', pk: true }), attr('c2', 'RRN', { dom: 'DOM_PII' })])]);
@@ -280,7 +280,8 @@ describe('통합: outputs BE(T-P2-702)', () => {
   it('[ST-R08][MD-55][BH-ddl-005] ⑦ 준수율 ?snap= 열람 판정 = DDL 조회와 같다 · 판정 출처 = 사본 extra', async () => {
     const c = await req('GET', `/areas/${A.a}/compliance`, { who: 'tmod' });
     expect(c.status).toBe(200);
-    expect(c.body).toMatchObject({ basis: { kind: 'confirmed', ver: 1 }, tot: 5, bad: 2 }); // 엔터티 2(준수) + 속성 3: a1 ok · a2 unreg(미준수) · b1 판정 없음(미준수)
+    // 엔터티 2(엔터티 용어 미지정 — MD-54 · D-089 미준수) + 속성 3: a1 ok · a2 unreg(미준수) · b1 판정 없음(미준수) → 준수 1 / 5
+    expect(c.body).toMatchObject({ basis: { kind: 'confirmed', ver: 1 }, tot: 5, bad: 4, rate: 20 });
     expect((c.body.entities as Array<{ entityId: string; bad: number }>).find((e) => e.entityId === 'e1')).toMatchObject({ tot: 2, bad: 1, violations: [{ entityId: 'e1', attrId: 'a2' }] });
     for (const who of ['tmod', 'tda', 'tmod2', 'town']) {
       const d = await req('GET', `/areas/${A.a}/ddl?snap=RQ-A2`, { who });

@@ -6,8 +6,9 @@ import {
   DDL_BASIS_KINDS, DDL_DOWNLOADABLE_BASIS, DDL_PRESETS, DDL_RENDERER_VER, DDL_SCOPES, DEFAULT_NAMING_TEMPLATE, SNAP_HASH_LABEL_RE, ddlFileName, defaultCheckPolicy,
   type Actor, type DdlBasisKind, type DdlPreset, type DdlScope, type NamingTemplate,
 } from '@neodb/domain';
-import { modelInvariants, type LiveItems } from '@neodb/model-doc';
-import { complianceOf, ddl, lookupDenyCode, type ComplianceJudge, type CompliancePolicy, type DdlResult } from '@neodb/rules';
+import { modelInvariants, toDdlExtra, type LiveItems } from '@neodb/model-doc';
+import { complianceJudgeOf, complianceOf, ddl, defaultCompliancePolicy, lookupDenyCode, type ComplianceJudge, type CompliancePolicy, type DdlExtra, type DdlResult } from '@neodb/rules';
+import { mergeExtra } from '../model-versions/model-check.ctx.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { fail } from '../common/errors.js';
 import { deny, recheckActor } from '../model-imports/access.js';
@@ -190,16 +191,25 @@ const byPhysThenName = (a: { phys: string; name: string; id: string }, b: { phys
   return x < y ? -1 : x > y ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 };
 
-/** 준수율 판정 출처 — 501 투영(F-316) 전에는 사본 본문 extra.attrs[].s만(없으면 빈 판정 = rules 규칙대로 미준수) */
-export function judgeOf(model: BasisModel): Record<string, ComplianceJudge> {
-  const out: Record<string, ComplianceJudge> = {};
-  for (const [id, x] of Object.entries(model.extra?.attrs ?? {})) if (x?.s) out[id] = { s: x.s };
-  return out;
+/**
+ * 판정 모델(F-780 · D-089) — 문서의 표준 표시(속성 s · term · reqDoc · exReason, 엔터티 term · reqDoc · ex)를 model-doc toDdlExtra로 extra에 싣는다.
+ * 작업본(toSnapshot)은 extra가 없어 이것 없이는 빈 판정이 됐다. 본문 extra가 있으면 그 위에 문서 표시를 덮는다(신청 검증 checkModelOf와 같은 mergeExtra).
+ * 모델 화면도 같은 변환(toDdlExtra)으로 complianceOf를 부른다 — 준수율은 이 판정 한 곳.
+ */
+export function judgedModel(model: BasisModel): BasisModel {
+  const fromDoc = toDdlExtra(model as unknown as Parameters<typeof toDdlExtra>[0]) as DdlExtra;
+  const extra = mergeExtra(model.extra, fromDoc);
+  return { entities: model.entities, relations: model.relations, ...(extra ? { extra } : {}) };
 }
 
+/** 준수율 판정 출처 — 판정 모델(judgedModel)의 extra.attrs[].s(없으면 빈 판정 = rules 규칙대로 미준수) */
+export function judgeOf(model: BasisModel): Record<string, ComplianceJudge> {
+  return complianceJudgeOf(judgedModel(model).extra);
+}
+
+/** 준수율 정책 — rules defaultCompliancePolicy(모델 화면과 같은 값) */
 export function compliancePolicy(system: SystemInfo): CompliancePolicy {
-  const p = defaultCheckPolicy();
-  return { ver: p.ver, dbms: system.dbms, fields: p.fields, naming: p.naming as unknown as Record<string, unknown>, model: p.model as unknown as CompliancePolicy['model'] };
+  return defaultCompliancePolicy(system.dbms);
 }
 
 /** 엔터티별 준수(F-439 · ST-R08) — 같은 complianceOf를 그 엔터티 속성에만. 엔터티 자신의 몫은 빼고 속성 수만 센다 */
@@ -274,10 +284,11 @@ export class OutputsService {
     const bq = parseBasisQuery(q);
     return this.read(async (tx) => {
     const { system, basis } = await this.view(tx, me, areaId, bq, '준수율을 조회');
-    const judge = judgeOf(basis.model);
+    const model = judgedModel(basis.model);
+    const judge = judgeOf(model);
     const policy = compliancePolicy(system);
-    const c = complianceOf(basis.model, judge, policy);
-    return { basis: basisDto(basis), ...c, entities: complianceEntities(basis.model, judge, policy) };
+    const c = complianceOf(model, judge, policy);
+    return { basis: basisDto(basis), ...c, entities: complianceEntities(model, judge, policy) };
     });
   }
 
