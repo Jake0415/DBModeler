@@ -3,7 +3,7 @@ import type { DbTx } from '@neodb/db';
 import type { Actor, DictItemOp, DictKind } from '@neodb/domain';
 import type { RulesCtx } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
-import { loadUsages } from '../dict/dict-usage.js';
+import { loadUsageRows } from '../dict/dict-usage.js';
 
 /**
  * 사전 문서 ‘영향’ 탭 자료(T-P2-G6F11 2번 — 목업 approvals.html 480 ~ 497줄 impactOf · 500 ~ 510줄 impact).
@@ -33,7 +33,7 @@ export interface ImpactItem {
   after: Record<string, unknown> | null;
   status: string;
 }
-/** 사용처 나눔 — n = 전체, work = 작업 중(edit) 버전의 컬럼 수 · review = 결재 중 버전(영역 수) · conf = 확정본(영역 · 버전 수) */
+/** 사용처 나눔 — n = 지금 사용처(영역마다 볼 수 있는 가장 새 버전의 컬럼 수), work = 작업본(edit) 컬럼 수 · review = 결재 중 버전 수 · conf = 확정본 버전 수(볼 수 있는 버전 전부에서) */
 export interface UseCount { n: number; work: number; review: number; conf: number }
 export interface ImpactFacts {
   /** 항목 키 → 사용처(기존 항목만) */
@@ -68,7 +68,8 @@ export function impactRows(items: readonly ImpactItem[], f: ImpactFacts): DocImp
     const used = use.n > 0 || deps.length > 0;
     if (it.op === 'change' && changed(it, 'allowed')) warn.push('허용 값이 바뀜 — 기존 데이터 위반 가능. 반영 전 운영 데이터 점검 필요');
     if (it.op === 'change' && SPEC_KEYS.some((k) => changed(it, k)) && used) warn.push('이름·약어·규격이 바뀜 — 사용처 다시 판정 필요');
-    if (it.op === 'delete' && TERM_KINDS.has(it.kind) && !isNew && use.n > 0) {
+    const anyUse = use.n > 0 || use.work + use.review + use.conf > 0;
+    if (it.op === 'delete' && TERM_KINDS.has(it.kind) && !isNew && anyUse) {
       warn.push(`삭제되면 작업본 ${use.work}곳 · 결재 중 ${use.review}건 · 확정본 ${use.conf}버전 — 작업본은 표준 연결 끊김(재검토)으로 바뀌고 확정본은 그대로(FB-4)`);
     } else if ((it.op === 'retire' || it.op === 'delete') && used) {
       warn.push(`${OP_LABEL[it.op]} 대상인데 아직 쓰는 곳이 있음`);
@@ -85,19 +86,19 @@ export function impactTotals(rows: readonly DocImpact[]): { use: number; deps: n
 /**
  * 문서 항목의 영향 — DB에서 사실을 읽어 impactRows로. 읽기만.
  * 사용처는 dict-usage(판정 투영 · 영역마다 가장 새 버전 · 지운 영역 제외)에서, **실행자가 볼 수 있는 시스템만** 센다(§13.2 — 범위 밖 사용처의 존재를 건수로도 드러내지 않는다).
- * 기대는 항목(사전 항목 이름)은 사전이 기관 전체 공개(dict.view)라 거르지 않는다.
+ * 기대는 항목(사전 항목 이름)은 사전이 기관 전체 공개(dict.view)라 거르지 않는다. 도메인에 기대는 사전 항목은 용어뿐이다 — 엔터티 용어 표에는 도메인 칸이 없다
+ * (schema-dict entity_terms · ST-R06). 같은 신청 안에서 그 도메인을 고른 항목은 종류와 상관없이(엔터티 용어 포함) ‘ (이 신청)’으로 싣는다(목업 approvals.html 489줄).
  */
 export async function docImpact(q: Db | DbTx, ctx: RulesCtx, actor: Actor, items: readonly ImpactItem[]): Promise<DocImpact[]> {
   const use = new Map<string, UseCount>();
   const deps = new Map<string, string[]>();
   for (const it of items) {
     if (!it.itemId) continue;
-    const u = await loadUsages(q, ctx, actor, it.kind, { id: it.itemId, name: String(it.before?.name ?? it.name) }, Number.MAX_SAFE_INTEGER);
-    const of = (s: string) => u.items.filter((x) => x.state === s);
-    use.set(it.key, {
-      n: u.total, work: of('edit').length,
-      review: new Set(of('review').map((x) => x.areaId)).size, conf: new Set(of('confirmed').map((x) => `${x.areaId}:${x.ver}`)).size,
-    });
+    // 볼 수 있는 버전 전부를 상태별로(TPG6F11-07 — 목업 app.js 686 ~ 689줄 termImpact: 작업본 = 컬럼 수 · 결재 중 = 건수 · 확정본 = 버전 수).
+    // 최신 작업본에서 참조가 빠졌어도 이전 확정본 · 결재 중 사본의 영향은 남는다. 열람 필터는 dict-usage visibleVersions(TPG6F11-01)
+    const u = await loadUsageRows(q, ctx, actor, it.kind, { id: it.itemId, name: String(it.before?.name ?? it.name) });
+    const vers = (s: string) => new Set(u.all.filter((x) => x.state === s).map((x) => `${x.areaId}:${x.ver}`)).size;
+    use.set(it.key, { n: u.current.length, work: u.all.filter((x) => x.state === 'edit').length, review: vers('review'), conf: vers('confirmed') });
     if (it.kind === 'word') {
       const r = await q.execute(sql`select name from dict.terms where word_ids @> array[${it.itemId}::text] and status <> 'archived'
         union all select name from dict.entity_terms where word_ids @> array[${it.itemId}::text] and status <> 'archived' order by name`);

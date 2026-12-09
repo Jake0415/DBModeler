@@ -38,6 +38,14 @@ describe('[BH-approvals-087] 영향 — 항목별 사용처 수 · 기대는 항
       it0({ key: 't', kind: 'term', op: 'add', name: '주문번호', after: { dom: '번호V30' } }),
     ], facts());
     expect(rows[0]!.deps).toEqual(['주문번호 (이 신청)']);
+    // [TPG6F11-07] 같은 신청에서 그 도메인을 고른 항목은 종류와 상관없이(엔터티 용어 포함 — 목업 approvals.html 489줄) · 사전 쪽 이름 뒤에
+    const more = impactRows([
+      it0({ key: 'd', kind: 'domain', op: 'change', name: '번호V20', itemId: 'D-1' }),
+      it0({ key: 'e', kind: 'entity-term', op: 'add', name: '주문기본', after: { dom: '번호V20' } }),
+      it0({ key: 't', kind: 'term', op: 'add', name: '주문번호', after: { dom: '번호V20' } }),
+      it0({ key: 'r', kind: 'term', op: 'add', name: '반려용어', after: { dom: '번호V20' }, status: 'rejected' }),
+    ], facts({ deps: new Map([['d', ['고객번호']]]) }));
+    expect(more[0]!.deps).toEqual(['고객번호', '주문기본 (이 신청)', '주문번호 (이 신청)']);
   });
 });
 
@@ -64,6 +72,9 @@ describe('[BH-approvals-088] 영향 — 주의 문구(목업 490 ~ 494줄)', () 
     expect(impactRows([retire], facts({ deps: new Map([['r', ['고객번호']]]) }))[0]!.warn).toEqual(['사용 중지 대상인데 아직 쓰는 곳이 있음']);
     expect(impactRows([{ ...retire, op: 'delete' }], facts({ deps: new Map([['r', ['고객번호']]]) }))[0]!.warn).toEqual(['삭제 대상인데 아직 쓰는 곳이 있음']);
     expect(impactRows([retire], facts())[0]!.warn).toEqual([]);
+    // [TPG6F11-07] 지금 사용처(n)가 0이어도 이전 확정본 · 결재 중 사본에 남아 있으면 삭제 주의를 낸다
+    expect(impactRows([del], facts({ use: new Map([['x', { n: 0, work: 0, review: 1, conf: 2 }]]) }))[0])
+      .toEqual({ key: 'x', isNew: false, use: 0, deps: [], warn: ['삭제되면 작업본 0곳 · 결재 중 1건 · 확정본 2버전 — 작업본은 표준 연결 끊김(재검토)으로 바뀌고 확정본은 그대로(FB-4)'] });
   });
 });
 

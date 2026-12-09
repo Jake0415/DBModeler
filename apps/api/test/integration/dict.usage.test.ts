@@ -18,9 +18,11 @@ import { startMigratedPg, type TestPg } from './pg.js';
  */
 interface MkUser { roles: Role[]; systems: string[]; kind?: 'out' }
 const ACCOUNTS: Record<string, MkUser> = {
-  tda: { roles: ['da'], systems: [] },
+  tda: { roles: ['da'], systems: ['ERP'] }, // 담당 시스템 ERP의 DA — ERP 모델 문서의 결재선
   tmod: { roles: ['modeler'], systems: ['ERP'], kind: 'out' },
   tviewx: { roles: [], systems: ['RQMS'], kind: 'out' },
+  // 시스템 열람만 있는 계정(신청자 · 결재선 아님) — 결재 중 사본은 보지 못한다(§13.2)
+  tviewe: { roles: [], systems: ['ERP'], kind: 'out' },
 };
 type Usage = { kind: string; systemCode: string; areaId: string; areaName: string; ver: number; state: string; entityId: string; entityName: string; itemId: string; name: string; phys: string };
 type Detail = { usages: Usage[]; relations: { terms: { items: Array<{ id: string; name: string }>; total: number } } };
@@ -180,5 +182,56 @@ describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
     const d = await detail('tda', 'term', 'T-1');
     expect(d.usages.map((u) => u.systemCode)).toEqual(['ERP']);
     expect((await detail('tda', 'word', 'W-2')).usages.filter((u) => u.systemCode === 'RQMS').map((u) => [u.ver, u.name])).toEqual([[2, '주문번호']]);
+  });
+
+  /** 영역의 v(ver)를 결재 중으로 — 제출 사본 + 진행 중 모델 결재 문서(신청자 tmod · 결재선 da → final) */
+  async function toReview(area: string, ver: number, docId: string) {
+    const snap = (await pg.owner.pool.query<{ id: string }>(
+      `insert into model.snapshots (area_id, ver, hash, body, seq, "by", check_ver) values ($1, $2, $3, '{}'::jsonb, 0, 'tmod', 1) returning id`, [area, ver, docId.slice(-1).repeat(64).replace(/[^0-9a-f]/g, 'c')])).rows[0]!.id;
+    const hash = (await pg.owner.pool.query<{ hash: string }>('select hash from model.snapshots where id = $1', [snap])).rows[0]!.hash;
+    await pg.owner.pool.query(`update model.model_versions set state = 'review', snapshot_id = $3 where area_id = $1 and ver = $2`, [area, ver, snap]);
+    await pg.owner.db.insert(schema.documents).values({
+      id: docId, type: 'model', step: 'da', line: ['da', 'final'], systemCode: 'ERP', policyVer: 0, req: 'tmod', cc: [], key: `model:${area}:${ver}`, area, modelVer: ver, title: `${docId} 모델 확정`, why: '열람 시험',
+      snapshotId: snap, snapshotHash: hash, snapshotLegacy: false,
+    } as never);
+    await pg.owner.db.insert(schema.docHistory).values({ docId, step: 'da', act: 'submit', who: 'tmod', why: '열람 시험' });
+  }
+
+  it('[TPG6F11-01][BH-dictionary-097] 결재 중 사본의 사용처는 신청자 · 결재선에게만 — 시스템 열람만 있는 계정은 마지막 확정본 내용(없으면 0건)만, 건수 · 영향 집계도 같은 필터', async () => {
+    const mk = async (name: string) => {
+      const r = await req('POST', '/systems/ERP/areas', 'tadm', { name });
+      expect(r.status, r.raw).toBe(201);
+      return r.body.id as string;
+    };
+    // ① 결재 중 버전만 있는 영역
+    const aRev = await mk('결재중영역');
+    await project(aRev, 'ERP');
+    await toReview(aRev, 1, 'REQ-2026-9201');
+    // ② 확정본 v1(용어 씀) + 결재 중 v2(용어 안 씀)
+    const aMix = await mk('확정뒤결재영역');
+    await project(aMix, 'ERP');
+    const snap = (await pg.owner.pool.query<{ id: string }>(
+      `insert into model.snapshots (area_id, ver, hash, body, seq, "by", check_ver) values ($1, 1, $2, '{}'::jsonb, 0, 'tadm', 1) returning id`, [aMix, 'd'.repeat(64)])).rows[0]!.id;
+    await pg.owner.pool.query(`update model.model_versions set state = 'confirmed', snapshot_id = $2 where area_id = $1 and ver = 1`, [aMix, snap]);
+    await pg.owner.pool.query(`insert into model.model_versions (area_id, ver, state, base_ver) values ($1, 2, 'edit', 1)`, [aMix]);
+    await project(aMix, 'ERP', 2, { useTerm: false });
+    await toReview(aMix, 2, 'REQ-2026-9202');
+
+    const of = async (who: string) => (await detail(who, 'term', 'T-1')).usages.filter((u) => u.areaName === '결재중영역' || u.areaName === '확정뒤결재영역').map((u) => `${u.areaName}:v${u.ver}:${u.state}:${u.name}`);
+    // 신청자 · 결재자(DA) — 결재 중 사본이 보인다. 확정뒤결재영역은 볼 수 있는 가장 새 버전(v2 결재 중)에 용어가 없어 사용처 아님
+    expect(await of('tmod')).toEqual(['결재중영역:v1:review:고객번호']);
+    expect(await of('tda')).toEqual(['결재중영역:v1:review:고객번호']);
+    // 시스템 열람만 — 결재 중 사본 내용은 없고 마지막 확정본(v1)만
+    const viewer = await detail('tviewe', 'term', 'T-1');
+    expect(viewer.usages.filter((u) => u.areaName !== '인사관리').map((u) => `${u.areaName}:v${u.ver}:${u.state}:${u.name}`)).toEqual(['확정뒤결재영역:v1:confirmed:고객번호']);
+    expect(JSON.stringify(viewer.usages)).not.toContain(aRev);
+    expect(JSON.stringify((await detail('tviewe', 'word', 'W-2')).usages)).not.toContain('결재중영역');
+    // 영향 집계(TPG6F11-07) — 볼 수 있는 버전을 상태별로: 최신(결재 중 v2)에서 빠졌어도 이전 확정본 v1의 영향은 남는다
+    const { ctx, users } = await loadRulesCtx(pg.db);
+    const del: ImpactItem[] = [{ key: 'x', kind: 'term', op: 'delete', itemId: 'T-1', name: '고객번호', abbr: 'CUST_NO', before: null, after: null, status: 'pending' }];
+    const mine = await docImpact(pg.db, ctx, users.get('tmod')!, del);
+    expect(mine[0]).toMatchObject({ use: 2, warn: ['삭제되면 작업본 1곳 · 결재 중 1건 · 확정본 1버전 — 작업본은 표준 연결 끊김(재검토)으로 바뀌고 확정본은 그대로(FB-4)'] });
+    const other = await docImpact(pg.db, ctx, users.get('tviewe')!, del);
+    expect(other[0]).toMatchObject({ use: 2, warn: ['삭제되면 작업본 1곳 · 결재 중 0건 · 확정본 1버전 — 작업본은 표준 연결 끊김(재검토)으로 바뀌고 확정본은 그대로(FB-4)'] });
   });
 });
