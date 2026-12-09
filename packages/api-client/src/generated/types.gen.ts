@@ -2804,7 +2804,7 @@ export type ModelVersionState = 'edit' | 'review' | 'confirmed';
 export type ModelVersionSummary = {
     baseVer: number | null;
     /**
-     * review의 결재 문서 · confirmed의 승인 문서(확정본을 만든 결재 문서). **호출자가 그 문서를 볼 수 있을 때만** 싣고 볼 수 없으면 null — 결재 상세와 같은 열람 판정(§13.2 문서 열람 · @neodb/rules canUserSeeDoc, 구현 visible-doc snapshotDocAccess — F-449). confirmed는 연결 문서 가운데 볼 수 있는 가장 최근 것. 화면은 이 값으로 문서 번호 · 링크를 그리고 문서마다 approvalsGet(200/404)으로 따로 판정하지 않는다(F-741 · T-P2-G6F20)
+     * review의 결재 문서 · confirmed의 승인 문서(확정본을 만든 결재 문서) · 그 밖(반려 · 회수 · 이전 판) 사본의 연결 문서. 지금 반환 규칙(구현 visible-doc snapshotDocAccess · snapshotAccess): ① confirmed가 아닌 사본 — 호출자가 볼 수 있는 연결 문서(결재 상세와 같은 열람 판정 — §13.2 문서 열람 · @neodb/rules canUserSeeDoc, F-449) 가운데 가장 최근 것, 없으면 null. ② confirmed — D-063: 확정을 만든 완료 문서(confirmingDocOf — 그 사본의 done 문서가 하나이거나, 여럿이면 마지막 단계 승인 이력으로 하나로 정해질 때)의 id를 **호출자의 결재 문서 열람권과 상관없이** 싣는다(확정본은 model.view 범위로 공개 — id만 드러나고 문서 내용은 approvalsGet이 따로 판정해 못 보면 404). 하나로 정하지 못하면 null. confirmed에도 호출자 열람 필터를 거는 것은 F-741 BE 후속 작업이다 — 그 전까지 화면(DDL 문서 번호 · 링크 등)은 이 값을 그대로 믿지 않고 approvalsGet(200/404) 확인을 유지한다(T-P2-G6F20 R1-02)
      */
     docId: string | null;
     /**
@@ -3056,7 +3056,7 @@ export type SnapshotItemRow = unknown & {
      */
     type: string | null;
     /**
-     * (선택 · T-P2-G6F20 · F-748 · BH-model-468) 바꾸기 전 값 — change = change 행에만 싣는다(add · del · same 행은 칸 없음). 비교 기준(직전 확정본) 짝의 값 가운데 **이 행과 다른 칸만** 담는다 — 목업 approvals.html 588줄(바뀐 칸만 새 값 + 취소선 옛 값 ‘v(N-1) 값’) · 589줄(엔터티명 · 테이블명이 바뀌면 v(N-1) 값). 이름(attr)과 물리명(column)을 함께 바꿔도 안정 id로 같은 행이므로(WR-17) 한 행의 was에 둘 다 담긴다(삭제 + 추가로 보이지 않음). 키 이름 · 꼴은 이 행의 같은 이름 칸과 같다. 옛 응답(칸 없음)은 전 값을 모른다는 뜻 — 화면은 새 값만 보인다
+     * (선택 · T-P2-G6F20 · F-748 · BH-model-468) 바꾸기 전 값 — change = change 행에만 싣는다(add · del · same 행은 칸 없음). 비교 기준(직전 확정본) 짝의 값 가운데 **이 행과 다른 칸만** 담는다 — 목업 approvals.html 588줄(바뀐 칸만 새 값 + 취소선 옛 값 ‘v(N-1) 값’) · 589줄(엔터티명 · 테이블명이 바뀌면 v(N-1) 값). 지원 범위는 이 행의 칸뿐이다 — 엔터티명(entity) · 테이블명(table)과 속성 칸(attr · column · type · len · scale · desc). 행은 속성 단위로 만들어지고 desc는 속성 설명이므로 589줄의 엔터티 설명 변경 전 값은 이 계약으로 지원하지 않는다(후속 계약 항목). 이름(attr)과 물리명(column)을 함께 바꿔도 안정 id로 같은 행이므로(WR-17) 한 행의 was에 둘 다 담긴다(삭제 + 추가로 보이지 않음). 키 이름 · 꼴은 이 행의 같은 이름 칸과 같다. 옛 응답(칸 없음)은 전 값을 모른다는 뜻 — 화면은 새 값만 보인다
      */
     was?: {
         attr?: string;
@@ -3289,7 +3289,7 @@ export type StdAlignRow = {
     cand: string | null;
     code: StdJudgeCode;
     /**
-     * (선택) 이 행에 이어진 진행 중 용어 신청 문서 id — 두 경로뿐이다. ① 처리에 wait_term(신청 중 용어로 맞춤)이 있는 행: 같은 종류(속성 = 용어 · 엔터티 = 엔터티 용어) · 같은 이름(속성은 제안 이름, 없으면 지금 이름)의 추가 항목을 반려되지 않은 채 품은 진행 중 사전 신청 가운데 호출자가 볼 수 있는 문서 중 가장 먼저 올린 문서. ② 이미 신청에 연결된 행(st req · 처리에 wait_term 없음 — F-740 · 목업 standardize.html 166 ~ 169): 모델에 기록된 연결 문서(reqDoc)가 D-057 §2 연결 판정(@neodb/rules stdJudge linkState — 그 문서에 행과 같은 이름 · 종류의 반려되지 않은 추가 항목이 있고 문서가 진행 중)을 통과하고 호출자가 볼 수 있을 때만. 볼 수 있음 = 결재 상세와 같은 열람 판정(§13.2 · canUserSeeDoc). 어느 쪽도 아니면 칸을 생략한다(문서 존재를 드러내지 않는다). 엔터티 T-DONE 행에 apply_term을 적용하면 신청 연결(reqDoc)을 지우므로(D-082 덧붙임 2 · 목업 model.html 2750) 그 뒤 목록에서는 ② 경로의 doc이 사라진다. 미리보기 · 적용 pick.docId로 그대로 보낸다(F-610)
+     * (선택) 이 행에 이어진 진행 중 용어 신청 문서 id — 두 경로뿐이다. ① 처리에 wait_term(신청 중 용어로 맞춤)이 있는 행: 같은 종류(속성 = 용어 · 엔터티 = 엔터티 용어) · 같은 이름(속성은 제안 이름, 없으면 지금 이름)의 추가 항목을 반려되지 않은 채 품은 진행 중 사전 신청 가운데 호출자가 볼 수 있는 문서 중 가장 먼저 올린 문서. ② 이미 신청에 연결된 행(st req · 처리에 wait_term 없음 — F-740 · 목업 standardize.html 166 ~ 169): 모델에 기록된 연결 문서(reqDoc)가 D-057 §2 연결 판정(@neodb/rules stdJudge linkState — 그 문서에 행과 같은 이름 · 종류의 반려되지 않은 추가 항목이 있고 문서가 진행 중)을 통과하고 호출자가 볼 수 있을 때만. 볼 수 있음 = 결재 상세와 같은 열람 판정(§13.2 · canUserSeeDoc). 어느 쪽도 아니면 칸을 생략한다(문서 존재를 드러내지 않는다). 엔터티 T-DONE 행에 apply_term을 적용하면 신청 연결(reqDoc)을 지우므로(D-082 덧붙임 2 · 목업 model.html 2750) 그 뒤 목록에서는 ② 경로의 doc이 사라진다. ① 경로의 doc만 미리보기 · 적용 pick.docId로 보낸다(F-610 — wait_term 처리의 신청 문서). ② 경로(이미 신청에 연결된 행)의 doc은 표시용(연결 문서 번호 · 링크)이고 pick.docId로 보내지 않는다
      */
     doc?: string;
     domainId: string | null;

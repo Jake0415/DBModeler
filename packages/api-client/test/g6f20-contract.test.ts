@@ -52,6 +52,14 @@ describe('T-P2-G6F20 4 — 담당 모델러 후보(F-737)', () => {
     for (const w of ['system.html 196', 'model.edit', 'until', 'stopped', '500', 'truncated', 'cc-candidates']) expect(d, w).toContain(w);
     expect(op.responses['200']!.content!['application/json']!.schema!.$ref).toBe('#/components/schemas/ModelerCandidateList');
   });
+  it('[F-737][R1-01] 403 · 404 판정은 areasGet · lookupDenyCode와 같고 area.info adminAll(Admin 전체 범위) 예외를 적는다', () => {
+    const { op } = at();
+    const d = op.description ?? '';
+    for (const w of ['lookupDenyCode', 'adminAll', 'Admin', '403 FORBIDDEN_SCOPE', '404 NOT_FOUND']) expect(d, w).toContain(w);
+    expect(d).not.toContain('열람 범위 밖에서 숨기는 영역은 404');
+    expect(op.responses['404']!.description).toContain('Admin');
+    expect(op.responses['403']!.description).toContain('Admin');
+  });
   it('[F-737] 응답 { items: { id, name, org }[], truncated } — 최소 칸 · 상한 = domain MODELER_CANDIDATES_MAX', () => {
     const { op } = at();
     expect(MODELER_CANDIDATES_MAX).toBe(500);
@@ -76,6 +84,12 @@ describe('T-P2-G6F20 5 — 버전 목록 docId(F-741)', () => {
     expect(d).toContain('§13.2');
     expect(d).toContain('null');
   });
+  it('[F-741][R1-02] confirmed docId는 지금 반환 규칙(D-063 — 확정을 만든 완료 문서, 열람권 무관) · 열람 필터는 F-741 BE 후속 · 그 전까지 FE는 approvalsGet 확인 유지', () => {
+    const d = S.properties!.docId!.description ?? '';
+    for (const w of ['D-063', 'confirmingDocOf', '열람권과 상관없이', 'F-741', 'approvalsGet', '유지']) expect(d, w).toContain(w);
+    expect(d).not.toContain('approvalsGet(200/404)으로 따로 판정하지 않는다');
+    expect(d).not.toContain('연결 문서 가운데 볼 수 있는 가장 최근 것');
+  });
 });
 
 describe('T-P2-G6F20 6 — 가져오기 취소 entityId(F-742)', () => {
@@ -97,6 +111,7 @@ describe('T-P2-G6F20 7 — 사본 변경 행 전 값(F-748)', () => {
     const S = ver.components.schemas.SnapshotItemRow!;
     expect(optional(S, 'was')).toBe(true);
     expect(S.properties!.was!.description).toContain('approvals.html 588');
+    for (const w of ['엔터티명', '테이블명', '속성 칸', '엔터티 설명', '지원하지 않는다']) expect(S.properties!.was!.description, w).toContain(w);
     expect(valid('ver', 'SnapshotItemRow', row)).toBe(true);
     expect(valid('ver', 'SnapshotItemRow', { ...row, was: { attr: '고객이름', column: 'CUST_NAME' } })).toBe(true);
     expect(valid('ver', 'SnapshotItemRow', { ...row, was: { len: 50, scale: null, type: null } })).toBe(true);
@@ -114,5 +129,11 @@ describe('T-P2-G6F20 8 — std-align 행 doc 설명(G6F19 · D-082)', () => {
   it('[F-740][D-082] doc 설명이 구현 두 경로 · D-057 §2 연결 판정 · 볼 수 있는 문서만 · T-DONE apply_term 뒤 연결 지움을 적는다', () => {
     const d = sa.components.schemas.StdAlignRow!.properties!.doc!.description ?? '';
     for (const w of ['wait_term', 'D-057 §2', 'canUserSeeDoc', 'T-DONE', 'apply_term', 'D-082', 'reqDoc']) expect(d, w).toContain(w);
+  });
+  it('[F-740][R1-03] pick.docId 안내는 ① wait_term 행에만 — ② 이미 연결된 행의 doc은 표시용', () => {
+    const d = sa.components.schemas.StdAlignRow!.properties!.doc!.description ?? '';
+    expect(d).toContain('① 경로의 doc만 미리보기 · 적용 pick.docId로 보낸다');
+    expect(d).toContain('표시용');
+    expect(d).not.toContain('미리보기 · 적용 pick.docId로 그대로 보낸다');
   });
 });
