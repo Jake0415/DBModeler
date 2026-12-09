@@ -368,8 +368,11 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   /* ----- 작성 상태(FB-3 — T-P2-G6F12c, 목업 model.html 324 ~ 344): 화면이 가진 기록 · PUT …/work ----- */
   const [workRec, setWorkRaw] = useState<WorkState | null>(area.version.work);
   const work$ = useRef(workRec);
+  /** 화면 작성 상태를 바꾼 횟수 — PUT을 보낸 뒤 다른 경로(포커스 GET 등)로 화면이 바뀌었는지 가린다(TPG6F12C-R3-01) */
+  const workSeq = useRef(0);
   const setWorkRec = (w: WorkState | null) => {
     work$.current = w;
+    workSeq.current++;
     setWorkRaw(w);
   };
   /**
@@ -447,15 +450,23 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     workBusy.current = true;
     try {
       const ver = area.version.ver;
+      const seq = workSeq.current;
       const r = await api.call('modelVersionsSetWork', { path: { areaId: area.id, ver }, body: { st, expectRev: workRevOf(work$.current, ver) } });
-      // PUT 성공 · 409 응답도 applyWork로 — 그 사이 더 새 rev를 받았으면 늦은 응답이 되돌리지 않는다(TPG6F12C-R2-05)
+      /*
+       * PUT 성공 · 409 응답 반영 — 보낸 뒤 화면 작성 상태가 그대로면 rev 비교 없이 서버 값 그대로(409 detail.work = null 포함, 계약 F3-07 · TPG6F12C-R3-01).
+       * 그 사이 다른 경로(포커스 GET 등)로 화면이 바뀌었으면 applyWork로 — 늦은 응답이 더 새 rev를 되돌리지 않는다(TPG6F12C-R2-05).
+       */
+      const fromPut = (w: WorkState | null) => {
+        if (workSeq.current !== seq) applyWork(w, ver);
+        else if (ver === area.version.ver) setWorkRec(w);
+      };
       if (r.ok) {
-        applyWork(r.data, ver);
+        fromPut(r.data);
         return true;
       }
       const f = workFailure(r);
       if (f.kind === 'stale') {
-        applyWork(f.work, ver);
+        fromPut(f.work);
         toast(f.text, 'info');
       } else if (f.kind === 'locked') {
         void qc.invalidateQueries({ queryKey: [...CATALOG_KEY, 'area', area.id] });

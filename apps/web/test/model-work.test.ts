@@ -473,3 +473,27 @@ describe('수정 3(T-P2-G6F12c 재리뷰 2 · D-078)', () => {
     expect(btn()!.textContent).toBe('작업 완료 표시');
   });
 });
+
+describe('수정 4(T-P2-G6F12c 재리뷰 3)', () => {
+  it('[BH-model-530] TPG6F12C-R3-01 PUT 뒤 화면이 그대로면 409 detail.work = null(기록 없음)도 그대로 반영 — 배지 · 버튼 · 재시도 expectRev 0', async () => {
+    const { puts } = await open(A({}, W('done', 2, { doneAt: '2026-12-03T00:00:00.000Z' })), {
+      put: (b) =>
+        b.expectRev === 2
+          ? { status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: 'x', detail: { work: null } } }
+          : { status: 200, body: W(b.st as WorkState['st'], 1) },
+    });
+    await waitFor(() => expect(btn()!.textContent).toBe('작업 완료 풀기'));
+    fireEvent.click(btn()!);
+    await waitFor(() => expect(toasts()).toContain(WORK_STALE));
+    expect(ver().textContent).toBe('v3 · 작업 중');
+    expect(ver().title).toBe('v2 확정본 기준');
+    expect(btn()!.textContent).toBe('작업 완료 표시');
+    fireEvent.click(btn()!);
+    fireEvent.click(within(dlg('작업 완료 표시')!).getByRole('button', { name: '작업 완료 표시' }));
+    await waitFor(() => expect(puts).toHaveLength(2));
+    expect(puts).toEqual([
+      { st: 'doing', expectRev: 2 },
+      { st: 'done', expectRev: 0 },
+    ]);
+  });
+});
