@@ -194,10 +194,29 @@ describe('model-work 계약 조각 — 읽기 칸(버전 · 영역)', () => {
     for (const k of ['reviewStep', 'submittedAt']) expect(f.properties![k]!.description, k).not.toContain('열람할 수 있는');
   });
 
-  it('[BH-system-019] 영역 읽기 칸 이름이 catalog Area의 기존 칸과 겹치지 않는다', () => {
+  // D-071 G6F12 행 — 읽기 칸을 catalog Area로 옮겼다(T-P2-G6F12b, 조정자 허용 예외). 옮기기 전 ‘겹치지 않는다’ 기대를 ‘옮긴 뒤’ 기대로 바꿈
+  it('[BH-system-019] 영역 읽기 칸이 catalog Area에 옮겨져 있다(D-071) — 네 칸은 같은 이름 · 같은 형 · 필수, 기존 칸의 이름 · 형 · 필수 여부는 그대로', () => {
     const f = S.WorkAreaFields!;
     const catalog = JSON.parse(readFileSync(resolve(PACKAGE_ROOT, 'contract/fragments/catalog.openapi.json'), 'utf8')) as { components: { schemas: Record<string, Schema> } };
-    for (const k of Object.keys(f.properties!)) expect(Object.keys(catalog.components.schemas.Area!.properties!), `${k} — 이미 있으면 겹친다`).not.toContain(k);
+    const area = catalog.components.schemas.Area!;
+    // 옮긴 네 칸 — 조각 WorkAreaFields의 칸 정의와 글자까지 같고 모두 필수
+    expect(Object.keys(f.properties!)).toEqual(['tables', 'ownerName', 'reviewStep', 'submittedAt']);
+    for (const k of Object.keys(f.properties!)) {
+      expect(area.properties![k], k).toEqual(f.properties![k]);
+      expect(area.required, `${k} 필수`).toContain(k);
+    }
+    // 기존 칸 — 이름 · 형 · 필수 여부 그대로
+    const OLD = {
+      id: { type: 'string' }, systemCode: { type: 'string' }, name: { type: 'string' }, description: { type: 'string' },
+      owner: { type: ['string', 'null'], description: '담당 사용자 id' }, off: { type: 'boolean' }, rev: { type: 'integer', minimum: 1 },
+      version: { $ref: '#/components/schemas/ModelVersion' },
+    };
+    for (const [k, v] of Object.entries(OLD)) expect(area.properties![k], k).toEqual(v);
+    // 칸은 기존 여덟 + 옮긴 넷뿐이고 모두 필수(순서 포함)
+    expect(Object.keys(area.properties!)).toEqual([...Object.keys(OLD), ...Object.keys(f.properties!)]);
+    expect(area.required).toEqual([...Object.keys(OLD), ...f.required!]);
+    // 옮긴 칸이 가리키는 스키마도 catalog 조각에 같은 모양으로 있다
+    expect(catalog.components.schemas.WorkReviewStep).toEqual(S.WorkReviewStep);
   });
 
   it('[BH-system-019][BH-system-076] 읽기 칸만으로 합친 이름이 나온다 — 확정 영역은 ‘확정 v<n>’, 빈 영역은 ‘작업 전’, 결재 중은 ‘검토 중(단계)’', () => {
