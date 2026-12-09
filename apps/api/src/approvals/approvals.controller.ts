@@ -148,6 +148,19 @@ export class ApprovalsController {
     return withEtag(reply, this.svc.act(me, id, 'withdraw', ifMatch, body, origin(req)));
   }
 
+  // 의견 남기기(T-P2-G6F16 · D-072) — 권한은 결재함 열람 그대로(새 권한 id 없음). 문서 열람은 서비스가 같은 트랜잭션에서 다시 판정(볼 수 없으면 404).
+  // 단계 · rev를 바꾸지 않아 If-Match · ETag · Idempotency-Key가 없다
+  @Can('dict.view', 'model.view')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'NOT_FOUND', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_MALFORMED', 'CONFLICT_STATE', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
+  @ApiOperation({ tags: ['approvals'], summary: OPS.approvalsComment.summary, description: OPS.approvalsComment.description })
+  @ApiParam(OPS.approvalsComment.params.id)
+  @ApiBody({ schema: ref('ApprovalCommentBody') })
+  @ApiCreatedResponse({ description: '의견이 이력에 붙음 — 붙은 이력 행', schema: ref('ApprovalHistoryEntry') })
+  @Post('approvals/:id/comments')
+  comment(@CurrentActor() me: Actor, @Param('id') id: string, @Body() body: unknown, @Req() req: FastifyRequest) {
+    return this.svc.comment(me, id, body, origin(req));
+  }
+
   @Can('settings')
   @Errors('FORBIDDEN_STALE_PERMISSION', 'SERVER_INTERNAL')
   @ApiOperation({ tags: ['approvals'], summary: OPS.approvalsGetPolicy.summary, description: OPS.approvalsGetPolicy.description })
