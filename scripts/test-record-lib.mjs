@@ -233,7 +233,7 @@ export function scrubPaths(text, { root = '', homes = [] } = {}) {
 /** 보류 목록에 남길 최대 건수(요약 json · md) — 나머지는 건수만 */
 export const DEFERRED_MAX = 20;
 /**
- * 보류 근거 — 추적표(requirements.json — assign.json 을 trace-extract 가 해석한 결과)에서 배정된 **MS(목업 상태) 행**만(TP120-04) — Map(id → { phase, tasks }).
+ * 보류 근거 — 추적표(requirements.json — assign.json 을 trace-extract 가 해석한 결과)에서 배정된 행 — 종류 무관(MS · META · RBAC · BH …, TPG6F31-01 — ci:e2e futureRowFixme 와 같다) — Map(id → { phase, tasks }).
  * 배정 = trace-lib isAssignedRow. 작업 ID 는 trace:check 와 같은 근거(01-task-list 작업 표 — trace-lib taskIds)로 확인한다: 목록에 없는 작업 ID 가
  * 하나라도 있으면 그 행은 빠진다(TP120-02). 묶음 이름('Pk:…')은 deferredFixme 가 현재 단계와 대조한다. 작업 목록이 없으면(null) 빈 Map = 보류 없음.
  * \param {any} req requirements.json
@@ -243,7 +243,7 @@ export function rowPhasesOf(req, tasks) {
   const m = new Map();
   if (!(tasks instanceof Set)) return m;
   for (const r of req?.rows ?? []) {
-    if (r?.kind !== 'MS' || typeof r.id !== 'string' || !isAssignedRow(r)) continue;
+    if (typeof r?.id !== 'string' || !isAssignedRow(r)) continue;
     if (!r.tasks.every((t) => typeof t === 'string' && (BUNDLE.test(t) || tasks.has(t)))) continue;
     m.set(r.id, { phase: r.phase, tasks: [...r.tasks] });
   }
@@ -529,7 +529,7 @@ export function deferralBasis({ root, meta, readRoot }) {
   const assigned = rowPhasesOf(req, tasks);
   const rowPhases = new Map();
   for (const r of req?.rows ?? []) {
-    if (r?.kind !== 'MS' || typeof r.id !== 'string') continue;
+    if (typeof r?.id !== 'string') continue; // 종류 무관(TPG6F31-01)
     const b = assignBasisOf(assign, r.id, typeof r.screen === 'string' ? r.screen : undefined, tasks);
     if (b.problem) rowPhases.set(r.id, b);
     else if (assigned.has(r.id)) rowPhases.set(r.id, b);
