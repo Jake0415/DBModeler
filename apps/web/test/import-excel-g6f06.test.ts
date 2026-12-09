@@ -197,6 +197,23 @@ describe('고친 항목 묶기', () => {
     expect(g.map((x) => [x.key, x.entity, x.items.length])).toEqual([['a1', '새넷.아이디', 1], ['e1', '기존', 1], ['e2', '새넷', 1], ['e3', '새넷', 1]]);
     expect(editedGroups([])).toEqual([]);
   });
+  it('[BH-import-excel-078][F-742] edited[].entityId(G6F23)가 오면 엔터티 하나 = 행 하나 — 속성 행은 그 엔터티 이름으로(목업 import-excel.html 734 ‘${r.name} 지우기’), 같은 이름 다른 엔터티는 따로', async () => {
+    const { editedGroups } = await import('../src/pages/import-excel/importRules');
+    const g = editedGroups([
+      { itemId: 'a1', entityId: 'e2', name: '새넷.아이디' },
+      { itemId: 'e1', entityId: 'e1', name: '기존' },
+      { itemId: 'a2', entityId: 'e2', name: '새넷.설명' },
+      { itemId: 'a3', entityId: 'e3', name: '새넷.코드' },
+      { itemId: 'a1', entityId: 'e2', name: '새넷.아이디' },
+    ]);
+    expect(g.map((x) => [x.key, x.entity, x.items.map((i) => i.itemId)])).toEqual([
+      ['e2', '새넷', ['a1', 'a2']],
+      ['e1', '기존', ['e1']],
+      ['e3', '새넷', ['a3']],
+    ]);
+    // 엔터티 행이 묶음에 있으면 그 이름(엔터티 이름에 ‘.’이 있어도)
+    expect(editedGroups([{ itemId: 'a9', entityId: 'e9', name: 'A.B.속성' }, { itemId: 'e9', entityId: 'e9', name: 'A.B' }])[0]!.entity).toBe('A.B');
+  });
 });
 
 /** 고친 항목 세 개 — 이름이 겹치는 엔터티(고객 · 고객.이력 · 같은 이름 주문 둘) */

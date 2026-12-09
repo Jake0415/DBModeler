@@ -129,6 +129,26 @@ export async function loadEditors(api: ApiClient, me: Me, today: string, code: s
   return null;
 }
 
+/** 목업 areaActWhy(app.js 289) — 영역 정보 권한 없음 */
+const AREA_INFO_DENIED = '이 영역을 바꿀 권한이 없습니다(담당 모델러 · Admin)';
+/** 후보 500명 넘음(G6F23 truncated) — 목업 근거 없음, 고르기 아래 짧은 안내(T-P2-G6F25 지시) */
+const OWNER_TRUNCATED = '후보가 많아 500명까지만 보입니다';
+type OwnerCandidates = { kind: 'ok'; items: Array<{ id: string; name: string; org: string }>; truncated: boolean } | { kind: 'forbidden' };
+
+/**
+ * 담당 모델러 후보(F-737 — GET /areas/{id}/modeler-candidates, 판정은 서버 담당자 저장과 같음).
+ * 403 = 이 영역 정보 권한 없음(고르기 흐리게 + 이유) · 그 밖 실패 = null(지어내지 않음 — 지금 담당 + 나만)
+ */
+export async function loadOwnerCandidates(api: ApiClient, areaId: string, signal?: AbortSignal): Promise<OwnerCandidates | null> {
+  try {
+    const r = await api.call('areasListModelerCandidates', { path: { areaId }, signal });
+    if (r.ok) return { kind: 'ok', items: r.data.items, truncated: r.data.truncated };
+    return r.status === 403 ? { kind: 'forbidden' } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** 응답 오류 → 세션이면 로그인 · 403 화면으로, 아니면 문구 */
 function useFailHandler() {
   const nav = useNavigate();
@@ -278,14 +298,18 @@ function AreaInfoDialog({ area, system, onClose }: { area: Area; system: System;
   const alive = useAlive();
   const actor = meToActor(me);
   const meCanEdit = canUser(rulesCtxFor(actor, today), actor, 'model.edit', { system: system.code });
-  // 담당 후보 = 이 시스템을 편집할 수 있는 사용자 전체(BH-system-027) — 모르면(null) 지금 담당 + 나
-  const eds = useQuery({
-    queryKey: ['catalog', 'editors', system.code, area.id, me.id],
+  // 담당 후보 = 서버 후보 API(F-737 · G6F23 — 판정은 담당자 저장과 같음, BH-system-027) — 모르면(null) 지금 담당 + 나
+  const cands = useQuery({
+    queryKey: ['catalog', 'modeler-candidates', area.id, me.id],
     retry: false,
     staleTime: 30_000,
-    queryFn: ({ signal }) => loadEditors(api, me, today, system.code, area.id, signal),
+    queryFn: ({ signal }) => loadOwnerCandidates(api, area.id, signal),
   });
-  const opts = ownerOptions(base.owner, me, meCanEdit, eds.data ?? null);
+  const cand = cands.data ?? null;
+  const ownerDim = cand?.kind === 'forbidden';
+  const opts = ownerOptions(base.owner, me, meCanEdit, cand?.kind === 'ok' ? cand.items : null);
+  const ownerMore = cand?.kind === 'ok' && cand.truncated;
+  const ownerDesc = [ownerDim ? 'ae-owner-why' : '', ownerMore ? 'ae-owner-more' : ''].filter(Boolean).join(' ') || undefined;
   /** 409 뒤 — 최신 영역을 읽어 비교 기준 · rev를 바꾸고, 사용자가 고친 칸만 남긴다(나머지 칸은 최신 값으로) */
   const rebase = async () => {
     const r = await api.call('areasGet', { path: { areaId: area.id } });
@@ -380,13 +404,32 @@ function AreaInfoDialog({ area, system, onClose }: { area: Area; system: System;
       </div>
       <div className="field">
         <label htmlFor="ae-owner">담당 모델러</label>
-        <select className="input" id="ae-owner" value={owner} onChange={(e) => setOwner(e.target.value)}>
+        <select
+          className="input"
+          id="ae-owner"
+          value={owner}
+          disabled={ownerDim}
+          aria-disabled={ownerDim ? 'true' : undefined}
+          aria-describedby={ownerDesc}
+          title={ownerDim ? AREA_INFO_DENIED : undefined}
+          onChange={(e) => setOwner(e.target.value)}
+        >
           {opts.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
             </option>
           ))}
         </select>
+        {ownerDim && (
+          <div className="caption muted" id="ae-owner-why">
+            {AREA_INFO_DENIED}
+          </div>
+        )}
+        {ownerMore && (
+          <div className="caption muted" id="ae-owner-more">
+            {OWNER_TRUNCATED}
+          </div>
+        )}
       </div>
       <div className="caption muted">결재 없이 바로 바뀌고 감사 로그에 남습니다. 다른 영역의 참조 · 결재함에는 새 이름이 보이고, 이미 만든 결재 문서 본문과 확정본에는 당시 이름이 남습니다.</div>
     </FormDialog>

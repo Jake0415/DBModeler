@@ -10,7 +10,7 @@ import type { ApprovalDetail } from '@neodb/api-client';
 import { useApi } from '../../../context';
 import { getSnapshot, listSnapshotItems, type SnapshotItemPage, type SnapshotItemRow } from '../../model-confirm/modelVersionsPort';
 import { fmtAt } from '../apprRules';
-import { CELL_KEYS, CHANGE_BADGE, baseIndex, cellText, groupRows, type BaseAttr, type CellKey } from './modelDocRules';
+import { CELL_KEYS, CHANGE_BADGE, baseIndex, cellText, groupRows, needsBase, wasAttr, type BaseAttr, type CellKey } from './modelDocRules';
 import type { ModelDocInfo } from './useModelDocInfo';
 
 class Gone extends Error {}
@@ -55,7 +55,7 @@ export function SnapItemsTab({ d, info }: { d: ApprovalDetail; info: ModelDocInf
   const first = pages[0];
   const rows: SnapshotItemRow[] = pages.flatMap((p) => p.items);
   const base = first ? first.baseVer : info.base;
-  const bq = useBaseIndex(d, base, first?.baseHash ?? info.baseHash, rows.some((r) => r.change === 'change'));
+  const bq = useBaseIndex(d, base, first?.baseHash ?? info.baseHash, needsBase(rows));
   const idx = bq.idx;
   if (iq.error instanceof Gone || info.gone) return <div className="caption muted">볼 수 없는 문서입니다 — 제출 사본 항목을 보여 주지 않습니다.</div>;
   if (info.legacy) return <div className="caption muted">제출 사본 없음(이전 판)</div>;
@@ -70,7 +70,8 @@ export function SnapItemsTab({ d, info }: { d: ApprovalDetail; info: ModelDocInf
   };
   const cell = (r: SnapshotItemRow, k: CellKey) => {
     const v = cellText(r[k]);
-    const b = r.change === 'change' ? idx?.get(r.attrId) : undefined;
+    // 앞 값 = 서버 was(바뀐 칸만, F-748) — 없으면 직전 확정본 사본(목업 approvals.html 588)
+    const b = r.change === 'change' ? (wasAttr(r) ?? idx?.get(r.attrId)) : undefined;
     const ov = b ? cellText(b[k]) : v;
     const ch = !!b && ov !== v;
     const badge = k === 'attr' && CHANGE_BADGE[r.change];

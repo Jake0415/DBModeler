@@ -12,7 +12,7 @@ import { useApi } from '../../../context';
 import { Icon } from '../../../shell/icons';
 import { inertOutside, trapTab } from '../../../shell/modal';
 import { listSnapshotItems, type SnapshotItemPage } from '../../model-confirm/modelVersionsPort';
-import { diffRows, modelHref } from './modelDocRules';
+import { diffRows, modelHref, needsBase } from './modelDocRules';
 import { useBaseIndex } from './SnapItemsTab';
 import type { ModelDocInfo } from './useModelDocInfo';
 
@@ -50,7 +50,7 @@ export function DiffDialog({ d, info, onClose }: { d: ApprovalDetail; info: Mode
   const first = pages[0];
   const rows = pages.flatMap((p) => p.items);
   const base = first ? first.baseVer : info.base;
-  const bq = useBaseIndex(d, base, first ? first.baseHash : info.baseHash, rows.length > 0);
+  const bq = useBaseIndex(d, base, first ? first.baseHash : info.baseHash, needsBase(rows));
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.stopPropagation();
@@ -71,8 +71,8 @@ export function DiffDialog({ d, info, onClose }: { d: ApprovalDetail; info: Mode
     if (!first) return <div className="caption muted">불러오는 중…</div>;
     if (!base) return banner('직전 확정본 사본이 없어 비교할 수 없습니다. 제출 사본은 [ERD로 보기]에서 확인하세요.');
     if (bq.error) return banner(`v${base} 확정본 사본을 읽지 못해 비교할 수 없습니다 — ${bq.error}. 제출 사본은 [ERD로 보기]에서 확인하세요.`);
-    // 앞 값(직전 확정본 사본)을 읽기 전에는 줄을 그리지 않는다 — ‘—’로 잘못 보이지 않게
-    if (!bq.idx && rows.length) return <div className="caption muted">불러오는 중…</div>;
+    // 앞 값(직전 확정본 사본)을 읽기 전에는 줄을 그리지 않는다 — ‘—’로 잘못 보이지 않게. change 행이 모두 서버 was를 가지면 사본을 읽지 않는다(F-748)
+    if (!bq.idx && needsBase(rows)) return <div className="caption muted">불러오는 중…</div>;
     const R = diffRows(rows, bq.idx ?? new Map());
     return (
       <>

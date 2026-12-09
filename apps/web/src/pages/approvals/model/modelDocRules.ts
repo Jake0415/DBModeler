@@ -95,14 +95,27 @@ export const typeText = (x: { type: string | null; len: number | null; scale: nu
   `${x.type ?? ''}${x.len != null ? `(${x.len}${x.scale != null ? `,${x.scale}` : ''})` : ''}`;
 const summary = (x: { attr: string; column: string; type: string | null; len: number | null; scale: number | null }) => [x.attr, x.column, typeText(x)].filter(Boolean).join(' · ');
 
-const KIND: Readonly<Record<Exclude<SnapshotItemChange, 'same'>, string>> = { add: '추가', change: '변경', del: '삭제' };
+/**
+ * 서버가 준 바꾸기 전 값(G6F23 change.was — 보이는 칸 중 직전 확정본과 다른 칸만, F-748 · BH-model-468).
+ * change 행에 칸이 하나라도 있으면 새 값에 그 칸만 되돌린 앞 값, 없으면 null(옛 응답 — 직전 확정본 사본과 견준다)
+ */
+export function wasAttr(r: SnapshotItemRow): BaseAttr | null {
+  const w = r.change === 'change' ? r.was : undefined;
+  if (!w || !Object.keys(w).length) return null;
+  const pick = <K extends CellKey>(k: K): BaseAttr[K] => (k in w ? (w[k] as BaseAttr[K]) : r[k]);
+  return { entity: w.entity ?? r.entity, attr: pick('attr'), column: pick('column'), type: pick('type'), len: pick('len'), scale: pick('scale'), desc: pick('desc') };
+}
+/** 직전 확정본 사본을 읽어야 하는가 — was 없는 change 행이 있을 때만 */
+export const needsBase = (rows: readonly SnapshotItemRow[]): boolean => rows.some((r) => r.change === 'change' && !wasAttr(r));
+
+const KIND: Readonly<Record<Exclude<SnapshotItemChange, 'same'>, string>> ={ add: '추가', change: '변경', del: '삭제' };
 /** MO-26 비교 줄 — [구분, 대상, 앞(v기준), 뒤(v신청)] */
 export function diffRows(rows: readonly SnapshotItemRow[], base: ReadonlyMap<string, BaseAttr>): Array<[string, string, string, string]> {
   return rows
     .filter((r) => r.change !== 'same')
     .map((r) => {
       const k = r.change as Exclude<SnapshotItemChange, 'same'>;
-      const b = base.get(r.attrId);
+      const b = wasAttr(r) ?? base.get(r.attrId);
       const before = k === 'add' ? '—' : b ? summary(b) : k === 'del' ? summary(r) : '—';
       const after = k === 'del' ? '—' : summary(r);
       return [KIND[k], `${r.entity}.${r.attr}`, before, after];

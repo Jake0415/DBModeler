@@ -803,26 +803,77 @@ describe('사용자 바뀜 · 담당 후보 · 무담당 경고(T-P2-G6F07)', ()
       cleanup();
     }
   });
-  it('[BH-system-027] 담당 후보 = 이 시스템을 편집할 수 있는 사용자 전체 — 모델러는 그 영역 참조자 후보 + 나, Admin은 사용자 목록', async () => {
-    const cc: Extra = (p) =>
-      p === '/api/v1/areas/a1/cc-candidates'
-        ? { status: 200, body: { items: [{ id: 'tmodin', name: '시험 모델러(내부)', roles: ['modeler'] }, { id: 'tbiz', name: '시험 업무 담당자', roles: ['biz'] }, { id: 'town', name: '시험 기관 담당자', roles: ['owner'] }], defaultIds: [] } }
-        : undefined;
-    await openWith('tmod', cc);
+  /** 담당 모델러 후보 API(G6F23 — GET /areas/{id}/modeler-candidates) 응답 */
+  const cands =
+    (body: unknown, status = 200): Extra =>
+    (p) =>
+      p === '/api/v1/areas/a1/modeler-candidates' ? { status, body } : undefined;
+  const editA1 = async () => {
     fireEvent.click(document.querySelector('#area-a1 [data-menu-btn]')!);
     fireEvent.click(await screen.findByRole('menuitem', { name: /영역 정보 수정/ }));
-    const sel = await waitFor(() => {
-      const s = document.querySelector<HTMLSelectElement>('#ae-owner')!;
-      expect(s.options.length).toBe(4);
-      return s;
+    await screen.findByRole('dialog', { name: '영역 정보 수정' });
+  };
+  const labels = () => [...document.querySelector<HTMLSelectElement>('#ae-owner')!.options].map((o) => o.textContent);
+  it('[F-737][BH-system-027] 담당 후보 = 후보 API 결과(이름 · 소속) — 모델러 · Admin 같은 길, 참조자 · 사용자 목록은 부르지 않음, 지금 담당 유지', async () => {
+    const body = {
+      items: [
+        { id: 'tmodin', name: '시험 모델러(내부)', org: '정보화팀' },
+        { id: 'tmodmix', name: '시험 겸임(모델러+DA)', org: '' },
+        { id: 'tmod', name: '시험 모델러(외주)', org: '외주' },
+      ],
+      truncated: false,
+    };
+    for (const who of ['tmod', 'tadm']) {
+      await openWith(who, cands(body));
+      await editA1();
+      const last = who === 'tmod' ? '시험 모델러(외주) (나)' : '시험 모델러(외주) · 외주';
+      await waitFor(() => expect(labels()).toEqual(['(정하지 않음)', '시험 모델러(내부) · 정보화팀', '시험 겸임(모델러+DA)', last]));
+      expect(document.querySelector<HTMLSelectElement>('#ae-owner')!.value, who).toBe('tmod');
+      expect(hits.includes('/api/v1/areas/a1/modeler-candidates'), who).toBe(true);
+      expect(hits.some((h) => h === '/api/v1/users' || h.endsWith('/cc-candidates')), `${who} 옛 조회 없음`).toBe(false);
+      expect(document.querySelector('#ae-owner-more'), who).toBeNull();
+      cleanup();
+    }
+    // 지금 담당이 후보 밖이면 값을 지키려 덧붙인다
+    await openWith('tadm', cands({ items: [{ id: 'tmodin', name: '시험 모델러(내부)', org: '' }], truncated: false }));
+    await editA1();
+    await waitFor(() => expect(labels()).toEqual(['(정하지 않음)', '시험 모델러(내부)', 'tmod']));
+    expect(document.querySelector<HTMLSelectElement>('#ae-owner')!.value).toBe('tmod');
+  });
+  it('[F-737][BH-system-027] truncated(500명 넘음) → 고르기 아래 ‘후보가 많아 500명까지만 보입니다’', async () => {
+    await openWith('tadm', cands({ items: [{ id: 'tmodin', name: '시험 모델러(내부)', org: '' }], truncated: true }));
+    await editA1();
+    const note = await waitFor(() => {
+      const n = document.querySelector('#ae-owner-more');
+      expect(n).not.toBeNull();
+      return n!;
     });
-    expect([...sel.options].map((o) => o.textContent)).toEqual(['(정하지 않음)', '시험 모델러(내부)', '시험 업무 담당자', '시험 모델러(외주) (나)']);
+    expect(note.textContent).toBe('후보가 많아 500명까지만 보입니다');
+    expect(document.querySelector('#ae-owner')!.getAttribute('aria-describedby')).toContain('ae-owner-more');
+  });
+  it('[F-737][R-17] 후보 조회 403 → 고르기 흐리게(disabled · aria-disabled) + 이유(목업 app.js 289) · 값은 지금 담당 그대로', async () => {
+    await openWith('tmod', cands({ code: 'FORBIDDEN_SCOPE', message: 'x. y. z' }, 403));
+    await editA1();
+    const why = await waitFor(() => {
+      const n = document.querySelector('#ae-owner-why');
+      expect(n).not.toBeNull();
+      return n!;
+    });
+    const sel = document.querySelector<HTMLSelectElement>('#ae-owner')!;
+    expect(why.textContent).toBe('이 영역을 바꿀 권한이 없습니다(담당 모델러 · Admin)');
+    expect(sel.disabled).toBe(true);
+    expect(sel.getAttribute('aria-disabled')).toBe('true');
+    expect(sel.getAttribute('aria-describedby')).toContain('ae-owner-why');
     expect(sel.value).toBe('tmod');
-    cleanup();
-    await openWith('tadm', users([user('tmodin', '시험 모델러(내부)', ['modeler'], ['ERP'], '정보화팀'), user('tda', '시험 DA', ['da'], ['ERP']), user('tmodmix', '시험 겸임(모델러+DA)', ['modeler', 'da'], ['전체'])]));
-    fireEvent.click(document.querySelector('#area-a1 [data-menu-btn]')!);
-    fireEvent.click(await screen.findByRole('menuitem', { name: /영역 정보 수정/ }));
-    await waitFor(() => expect([...document.querySelector<HTMLSelectElement>('#ae-owner')!.options].map((o) => o.textContent)).toEqual(['(정하지 않음)', '시험 모델러(내부) · 정보화팀', '시험 겸임(모델러+DA)', 'tmod']));
+    expect(screen.getByRole('dialog', { name: '영역 정보 수정' })).toBeTruthy();
+  });
+  it('[F-737] 후보 조회 실패(500) → 지어내지 않음: 지금 담당 + 나만, 흐리게 아님', async () => {
+    await openWith('tmod', cands({ code: 'SERVER_INTERNAL', message: 'x. y. z' }, 500));
+    await editA1();
+    await waitFor(() => expect(hits.includes('/api/v1/areas/a1/modeler-candidates')).toBe(true));
+    expect(labels()).toEqual(['(정하지 않음)', '시험 모델러(외주) (나)']);
+    expect(document.querySelector<HTMLSelectElement>('#ae-owner')!.disabled).toBe(false);
+    expect(document.querySelector('#ae-owner-why')).toBeNull();
   });
 });
 
