@@ -86,7 +86,20 @@ const D0 = { group: '코드', cls: '코드', type: 'C', len: '3', scale: '', all
 const T0 = { name: '', abbr: '', dom: '', desc: '' };
 const E0 = { name: '', abbr: '', desc: '' };
 
-export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () => void; check?: DictCheckPort }) {
+interface PanelProps {
+  uid: string;
+  open: PanelOpen;
+  onClose: () => void;
+  check?: DictCheckPort;
+}
+
+/**
+ * 여는 값 가운데 그것을 연 계정의 것(변경 대상 · 복사 값 · 검색어 · 다시 신청 띠)을 다른 계정에는 넘기지 않는다(TPG6F03-R3-01 · D-056).
+ * mine = 이 열기를 연 계정이 지금 계정인가. 주소가 정하는 열기(폼 종류 · 바구니 먼저 보기)는 계정과 상관없으므로 그대로 둔다.
+ */
+export const openForAccount = (o: PanelOpen, mine: boolean): PanelOpen => (mine || !(o.chg || o.copy || o.name || o.redo) ? o : { kind: 'term', nonce: o.nonce });
+
+function PanelBody(props: PanelProps) {
   const api = useApi();
   const toast = useToast();
   const nav = useNavigate();
@@ -1399,6 +1412,18 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
       </div>
     </aside>
   );
+}
+
+/**
+ * 신청 패널 — 계정마다 새로 만든다(TPG6F03-R3-01 · D-056: 계정이 바뀌면 앞 계정의 상태를 쓰지 않는다).
+ * 같은 주소에서 dict.request가 있는 다른 계정으로 바뀌면 이 자리는 그대로 남는다. key = 계정 id라 안쪽(폼 값 · 열린 변경 폼 · 초안 목록 · 기다리던 응답)은 버려지고 새 계정으로 다시 만들어진다.
+ * 여는 값(open)은 여는 쪽 화면이 들고 있어 계정이 바뀌어도 남는다 — 그 열기(nonce)를 처음 받은 때의 계정을 적어 두고, 다른 계정에는 openForAccount로 그 계정의 것을 뺀다.
+ * 닫힘 · 열림은 바꾸지 않는다(여는 쪽이 정한다). uid는 세션 확인 뒤의 나(useMeData)라 비어 있는 때가 없다 — 로드 전후로 key가 달라져 입력이 사라지는 길이 없다.
+ */
+export function RequestPanel(props: PanelProps) {
+  const owner = useRef({ nonce: props.open.nonce, uid: props.uid });
+  if (owner.current.nonce !== props.open.nonce) owner.current = { nonce: props.open.nonce, uid: props.uid };
+  return <PanelBody key={props.uid} {...props} open={openForAccount(props.open, owner.current.uid === props.uid)} />;
 }
 
 /**
