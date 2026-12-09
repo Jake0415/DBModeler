@@ -128,6 +128,29 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     expect((await scan()).of(a)).toBeUndefined();
   });
 
+  it('[TPG6F11-R1-03][MD-54] 옛 판정 규칙 판(3)으로 만든 fresh 머리 — 원본 · 세대가 그대로여도 worker 한 바퀴 뒤 전체 재구축: 새 건수(엔터티 미지정) · 테이블명 있는 엔터티의 역참조가 채워진다', async () => {
+    const a = await ensureArea(app.pool, { system: 'JA' });
+    await new Work(a, 'JA').entity('e1', '옛판표', 'TB_OLDVER', [at('a1', '고객번호', 'CUST_NO')]).save();
+    await scan();
+    const now = (await head(a))!;
+    expect(now.state).toBe('fresh');
+    // 판 3 때의 모습으로 되돌린다 — 엔터티 미지정 건수 없음 · 엔터티 역참조 없음 · rules_ver 3(원본 순번 · 세대는 그대로)
+    const old = { ...now.counts, total: now.counts.total! - 1, comb: now.counts.comb! - 1, todo: now.counts.todo! - 1, left: now.counts.left! - 1 };
+    await app.pool.query('update model.judge_heads set rules_ver = 3, counts = $2::jsonb where area_id = $1 and ver = 1', [a, JSON.stringify(old)]);
+    await app.pool.query("delete from model.judge_refs where area_id = $1 and item_id = 'e1'", [a]);
+    expect((await head(a))!.rules_ver).toBe(3);
+    const s = await scan();
+    expect(s.of(a)).toMatchObject({ asked: 'full', out: { mode: 'full' } });
+    const h = (await head(a))!;
+    expect([h.state, h.rules_ver]).toEqual(['fresh', JUDGE_RULES_VER]);
+    expect(JUDGE_RULES_VER).toBeGreaterThan(3);
+    expect(h.counts).toMatchObject({ total: now.counts.total, comb: now.counts.comb, left: now.counts.left });
+    const refs = await q<{ ref_kind: string }>("select ref_kind from model.judge_refs where area_id = $1 and item_id = 'e1'", [a]);
+    expect(refs.map((r) => r.ref_kind)).toContain('entity_term');
+    // 다시 훑으면 할 일 없음
+    expect((await scan()).of(a)).toBeUndefined();
+  });
+
   it('[MD-51][ARCH-13.3] 단어 이름 바꿈(사전 한 트랜잭션) — dict 세대 +1 · 그 단어를 품은 항목만 다시 씀 · 머리 세대 올라감', async () => {
     await word('W-P1', '상품', 'PRD'); await word('W-P2', '코드', 'CD'); await word('W-P3', '수량', 'QTY');
     const a = await ensureArea(app.pool, { system: 'JB' });
@@ -642,7 +665,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
   });
 
   it('[TP2602s-05][ARCH-13.3] JUDGE_RULES_VER = 2(문서 표시 확인 규칙) — 이전 판(1) fresh 투영을 기본 훑기가 새 판정으로 다시 짓는다', async () => {
-    expect(JUDGE_RULES_VER).toBe(3); // 3 = F-636 W-UNREG cand(T-P2-CB1) — 판 2 규칙(문서 표시 확인)은 그대로 포함
+    expect(JUDGE_RULES_VER).toBe(4); // 3 = F-636 W-UNREG cand(T-P2-CB1) · 4 = 엔터티 역참조 · 엔터티 사유 건수(TPG6F11-R1-03) — 판 2 규칙(문서 표시 확인)은 그대로 포함
     const a = await ensureArea(app.pool, { system: 'JV' });
     const w = new Work(a, 'JV').entity('e1', '판올림', 'TB_RV2', [at('v1', '판올림칸'), at('v2', '판올림예외')]);
     setAttrStd(w.doc, 'e1', 'v1', { s: 'ok' }); // 같은 이름 용어 없음 → 판 2에서는 표준 아님
