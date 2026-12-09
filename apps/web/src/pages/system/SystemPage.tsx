@@ -148,6 +148,7 @@ function NewAreaDialog({ system, onClose }: { system: System; onClose: () => voi
   const today = useToday();
   const toast = useToast();
   const nav = useNavigate();
+  const qc = useQueryClient();
   const onFail = useFailHandler();
   const [name, setName] = useState('');
   const [err, setErr] = useState('');
@@ -181,6 +182,9 @@ function NewAreaDialog({ system, onClose }: { system: System; onClose: () => voi
     }
     const r = await api.call('areasCreate', { path: { code: system.code }, body: { name: nm }, headers: { 'Idempotency-Key': idem.key(JSON.stringify([system.code, nm])) } });
     if (r.ok) {
+      // 서버 쓰기 성공의 목록 반영은 창이 닫혀도 항상(TPG6F07-R1-01 · 03) — 알림 · 이동만 열린 창일 때
+      void qc.invalidateQueries({ queryKey: areasKey(system.code) });
+      if (!alive.current) return;
       // 잠금 · 멱등 키는 그대로 — 이동까지 같은 생성이 다시 나가지 않게
       // 이 시스템을 편집할 수 있는 사람이 없으면 영역은 만들고 경고(BH-system-014 · 목업 141) — 판정할 수 없으면 띄우지 않는다
       // 서버가 응답 noEditor(G6F18 계약 · F-728)를 주면 그 값, 없으면 읽을 수 있는 목록으로 판정(조정자 A안)
@@ -189,6 +193,7 @@ function NewAreaDialog({ system, onClose }: { system: System; onClose: () => voi
         if (r.data.noEditor) toast(noEditorText(system.name), 'danger');
       } else if (!canUser(rulesCtxFor(actor, today), actor, 'model.edit', { system: system.code })) {
         const eds = await loadEditors(api, me, today, system.code, r.data.id);
+        if (!alive.current) return; // 후보 조회 중 닫힘 — 알림 · 이동 없음(TPG6F07-R1-01)
         if (eds && !eds.length) toast(noEditorText(system.name), 'danger');
       }
       void nav(`/model?area=${encodeURIComponent(r.data.id)}`, { state: flashState(createdText(nm)) });
@@ -314,12 +319,14 @@ function AreaInfoDialog({ area, system, onClose }: { area: Area; system: System;
       return;
     }
     const r = await api.call('areasUpdateInfo', { path: { areaId: area.id }, body: patch, headers: { 'If-Match': String(base.rev) } });
+    // 성공한 저장의 목록 반영은 창이 닫혀도 항상 — 다시 열면 새 값 · 새 rev로 시작(TPG6F07-R1-03 · BH-system-026)
+    const synced = r.ok ? qc.invalidateQueries({ queryKey: areasKey(system.code) }) : null;
     if (!alive.current) return;
     if (!r.ok && r.error.code === 'CONFLICT_STALE_REVISION') await rebase();
     setBusy(false);
     if (r.ok) {
       onClose();
-      await qc.invalidateQueries({ queryKey: areasKey(system.code) });
+      await synced;
       toast(`업무 영역 정보를 바꿨습니다 · ${Object.keys(patch).length}건 · 감사 로그에 기록`, 'success');
       return;
     }

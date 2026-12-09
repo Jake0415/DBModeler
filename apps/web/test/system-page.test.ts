@@ -973,3 +973,92 @@ describe('수정 1 — 리뷰 지적(TPG6F07-01 · 02 · 03)', () => {
     expect(sentOf(f, 'PATCH', '/api/v1/areas/a1')).toHaveLength(2);
   });
 });
+
+describe('수정 2 — 재리뷰 1 지적(TPG6F07-R1-01 · 03): 서버 쓰기 성공의 목록 반영은 창이 닫혀도 항상, 알림 · 이동은 열린 창일 때만', () => {
+  const POSTS = (f: ReturnType<typeof fakeCatalog>) => sentOf(f, 'POST', '/api/v1/systems/ERP/areas').length;
+  const LISTS = (f: ReturnType<typeof fakeCatalog>) => sentOf(f, 'GET', '/api/v1/systems/ERP/areas').length;
+  const nap = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+  /** 영역 쓰기(POST 만들기 · PATCH a1)와 /users를 잡아 둘 수 있는 가짜 서버 */
+  const openH = async (who: string, opt: { method?: string; users?: Promise<void> } = {}) => {
+    const f = fakeCatalog(meOf(who), [ERP, RQMS], AREAS);
+    const w = { hit: 0, go: () => {}, on: !!opt.method };
+    const wait = new Promise<void>((r) => (w.go = r));
+    renderApp('/system?system=ERP', async (url, init) => {
+      const p = new URL(url, 'http://x').pathname;
+      const m = init.method ?? 'GET';
+      if (p === '/api/v1/users') {
+        if (opt.users) await opt.users;
+        return { status: 200, body: { items: [], nextCursor: null } };
+      }
+      if (w.on && m === opt.method && (p === '/api/v1/systems/ERP/areas' || p === '/api/v1/areas/a1')) {
+        w.hit++;
+        await wait;
+      }
+      return f.responder(url, init);
+    });
+    await screen.findByRole('heading', { level: 1, name: '통합ERP' });
+    await waitFor(() => expect(document.querySelector('#areas tr')).not.toBeNull());
+    return { f, w };
+  };
+  const closeDialog = async () => {
+    fireEvent.click(screen.getByRole('button', { name: '취소' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  };
+
+  it('[TPG6F07-R1-03][BH-system-026] 저장(PATCH)을 보낸 뒤 창을 닫아도 성공하면 목록 캐시에 반영 — 다시 열면 새 값 · 새 rev(다음 저장 409 없음), 닫힌 창 알림 없음', async () => {
+    const { f, w } = await openH('tmod', { method: 'PATCH' });
+    fireEvent.click(document.querySelector('#area-a1 [data-menu-btn]')!);
+    fireEvent.click(await screen.findByRole('menuitem', { name: /영역 정보 수정/ }));
+    await screen.findByRole('dialog', { name: '영역 정보 수정' });
+    fireEvent.change(document.querySelector('#ae-desc')!, { target: { value: '닫힌 뒤 저장' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(w.hit).toBe(1));
+    await closeDialog();
+    const lists = LISTS(f);
+    w.on = false;
+    w.go();
+    await waitFor(() => expect(LISTS(f)).toBeGreaterThan(lists));
+    await nap();
+    expect(screen.queryByText(/업무 영역 정보를 바꿨습니다/, { selector: '.toast *' })).toBeNull();
+    fireEvent.click(document.querySelector('#area-a1 [data-menu-btn]')!);
+    fireEvent.click(await screen.findByRole('menuitem', { name: /영역 정보 수정/ }));
+    await screen.findByRole('dialog', { name: '영역 정보 수정' });
+    expect(document.querySelector<HTMLTextAreaElement>('#ae-desc')!.value).toBe('닫힌 뒤 저장');
+    fireEvent.change(document.querySelector('#ae-desc')!, { target: { value: '두 번째' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    expect(await screen.findByText(/업무 영역 정보를 바꿨습니다 · 1건/, { selector: '.toast *' })).toBeTruthy();
+    expect(sentOf(f, 'PATCH', '/api/v1/areas/a1')).toHaveLength(2);
+  });
+  it('[TPG6F07-R1-01][BH-system-011] 만들기(POST)를 보낸 뒤 창을 닫으면 → 성공해도 이동 없음, 목록에는 새 영역 반영', async () => {
+    const { f, w } = await openH('tmod', { method: 'POST' });
+    fireEvent.click(document.querySelector('#add-area')!);
+    await screen.findByRole('dialog', { name: '새 업무 영역' });
+    fireEvent.change(document.querySelector('#ma-name')!, { target: { value: '늦은 성공' } });
+    fireEvent.click(screen.getByRole('button', { name: '만들기' }));
+    await waitFor(() => expect(w.hit).toBe(1));
+    await closeDialog();
+    w.on = false;
+    w.go();
+    await waitFor(() => expect(document.querySelector('#area-a5')).not.toBeNull());
+    await nap();
+    expect(loc()).toBe('/system?system=ERP');
+    expect(POSTS(f)).toBe(1);
+  });
+  it('[TPG6F07-R1-01][BH-system-014] 만들기 성공 뒤 담당 후보 조회 중 창을 닫으면 → 무담당 경고 · 이동 없음, 목록에는 반영', async () => {
+    let go = () => {};
+    const users = new Promise<void>((r) => (go = r));
+    const { f } = await openH('tadm', { users });
+    fireEvent.click(document.querySelector('#add-area')!);
+    await screen.findByRole('dialog', { name: '새 업무 영역' });
+    fireEvent.change(document.querySelector('#ma-name')!, { target: { value: '무담당' } });
+    fireEvent.click(screen.getByRole('button', { name: '만들기' }));
+    await waitFor(() => expect(POSTS(f)).toBe(1));
+    await waitFor(() => expect(document.querySelector('#area-a5')).not.toBeNull());
+    await closeDialog();
+    go();
+    await nap();
+    expect(loc()).toBe('/system?system=ERP');
+    expect(screen.queryByText(/맡은 모델러가 없어/, { selector: '.toast *' })).toBeNull();
+    expect(POSTS(f)).toBe(1);
+  });
+});
