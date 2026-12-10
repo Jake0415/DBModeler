@@ -3,10 +3,13 @@
  * 계약에 없는 칸(신청 시점 준수율 · 미준수 · 예외 목록 · 검사 · 연결 용어 신청)은 문서에 있으면 그리고 없으면 ‘—’(D-042 ②).
  */
 import { Link } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
 import type { ApprovalDetail } from '@neodb/api-client';
+import { useApi } from '../../../context';
 import { Icon } from '../../../shell/icons';
+import { getSnapshot } from '../../model-confirm/modelVersionsPort';
 import { STEP_NAME, fmtAt, isLive, liveLinked } from '../apprRules';
-import { diffLabel, doneLinks, modelHref, modelLinks } from './modelDocRules';
+import { diffLabel, doneLinks, exCount, modelHref, modelLinks } from './modelDocRules';
 import type { ModelDocInfo } from './useModelDocInfo';
 
 export function ModelLinkRow({ d, info, onDiff }: { d: ApprovalDetail; info: ModelDocInfo; onDiff: () => void }) {
@@ -167,12 +170,35 @@ const Tag = ({ k, t }: { k: 'ok' | 'warn' | 'err'; t: string }) => (
   <span className={`badge ${k === 'ok' ? 'b-success' : k === 'warn' ? 'b-warning' : 'b-danger'}`}>{t}</span>
 );
 
-/** 검사 결과 탭(목업 approvals.html 462 ~ 468 · BH-approvals-086) — 신청 시점(문서 check) · 제출 모델 재검사(서버 조회 재검사 recheck — 오늘 검수 기준). 재검사가 없으면 승인 때 서버가 다시 검사한다는 안내 */
-export function ModelChecksTab({ d }: { d: ApprovalDetail }) {
+/** 제출 사본의 표준 예외 속성 수(목업 467 ‘표준 예외 (사유 기록)’ 지금 열) — 사본을 못 읽으면 null(‘—’) */
+function useSnapExCount(d: ApprovalDetail, info: ModelDocInfo | null): number | null {
+  const api = useApi();
+  const on = !!d.area && !!info?.ver && !info.legacy && !info.gone;
+  const q = useQuery({
+    queryKey: ['snap-ex', d.area, info?.ver ?? null, info?.hash ?? null],
+    queryFn: async () => {
+      const r = await getSnapshot(api, d.area ?? '', info!.ver!, { hash: info!.hash });
+      return r.ok ? exCount(r.data.body) : null;
+    },
+    enabled: on,
+    retry: false,
+    staleTime: Infinity,
+  });
+  return on ? (q.data ?? null) : null;
+}
+
+/**
+ * 검사 결과 탭(목업 approvals.html 462 ~ 468 · BH-approvals-086) — 신청 시점(문서 check, 없으면 기존 미준수 집계 bad) · 제출 모델 재검사(서버 조회 재검사 recheck — 오늘 검수 기준).
+ * 재검사가 없으면 승인 때 서버가 다시 검사한다는 안내. 표준 예외 행 = 신청 시점 exList 수 · 제출 사본의 s=ex 속성 수(TP3023-01)
+ */
+export function ModelChecksTab({ d, info = null }: { d: ApprovalDetail; info?: ModelDocInfo | null }) {
   const ck = d.check;
   const re = d.recheck && 'model' in d.recheck ? d.recheck : null;
   const atV = ck?.rulesVer ?? null;
   const curV = re?.rulesVer ?? null;
+  // 신청 시점 막음 — 문서 check, 없으면 기존 미준수 집계(목업 466 atB = ck.block ?? snap.bad)
+  const atB = ck ? ck.block : (d.bad ?? null);
+  const exNow = useSnapExCount(d, info);
   // 반려 · 회수된 연결 용어 신청(목업 reqEnded — ‘엔터티.속성(문서 단계)’)
   const ended = (d.linkedReqs ?? []).filter((x) => x.docId && (x.step === 'rejected' || x.step === 'withdrawn')).map((x) => `${x.item}(${x.docId} ${STEP_NAME[x.step!]})`);
   return (
@@ -185,7 +211,7 @@ export function ModelChecksTab({ d }: { d: ApprovalDetail }) {
             . <b className="u-warning">신청 뒤 기준이 바뀌어 현재 기준으로 다시 검사합니다</b>
           </>
         ) : null}
-        {ck ? '' : ' · 신청 시점 모델 검증 기록이 없습니다'}
+        {ck ? '' : ' · 신청 시점 모델 검증 기록이 없어 기존 미준수 집계로 보입니다'}
       </div>
       <table className="tbl">
         <thead>
@@ -198,7 +224,7 @@ export function ModelChecksTab({ d }: { d: ApprovalDetail }) {
         <tbody>
           <tr>
             <td>모델 검증 막음</td>
-            <td>{ck ? `${ck.block}건` : '—'}</td>
+            <td>{atB != null ? `${atB}건` : '—'}</td>
             {re ? (
               <td>{re.model.block ? <Tag k="err" t={`${re.model.block}건`} /> : <Tag k="ok" t="통과" />}</td>
             ) : (
@@ -239,8 +265,16 @@ export function ModelChecksTab({ d }: { d: ApprovalDetail }) {
               </td>
             </tr>
           )}
+          <tr>
+            <td>표준 예외 (사유 기록)</td>
+            <td>{(d.exList ?? []).length}건</td>
+            <td>{exNow != null ? `${exNow}건` : '—'}</td>
+          </tr>
         </tbody>
       </table>
+      <div className="caption muted u-mt-8">
+        승인은 <b>제출된 모델 사본</b>으로 다시 검사합니다(지금 작업 중인 모델이 아님).
+      </div>
     </div>
   );
 }

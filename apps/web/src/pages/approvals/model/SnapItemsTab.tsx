@@ -10,7 +10,7 @@ import type { ApprovalDetail } from '@neodb/api-client';
 import { useApi } from '../../../context';
 import { getSnapshot, listSnapshotItems, type SnapshotItemPage, type SnapshotItemRow } from '../../model-confirm/modelVersionsPort';
 import { fmtAt } from '../apprRules';
-import { CELL_KEYS, CHANGE_BADGE, baseIndex, cellText, groupRows, needsBase, reRows, wasAttr, type BaseAttr, type CellKey } from './modelDocRules';
+import { CELL_KEYS, CHANGE_BADGE, baseIndex, cellText, groupRows, needsBase, reIndex, wasAttr, type BaseAttr, type CellKey } from './modelDocRules';
 import type { ModelDocInfo } from './useModelDocInfo';
 
 class Gone extends Error {}
@@ -57,10 +57,31 @@ export function SnapItemsTab({ d, info }: { d: ApprovalDetail; info: ModelDocInf
   const base = first ? first.baseVer : info.base;
   const bq = useBaseIndex(d, base, first?.baseHash ?? info.baseHash, needsBase(rows));
   const idx = bq.idx;
+  // 재추가 판정은 찾기 · 변경분만 · 페이지 나누기 전 전체 행으로(TP3023-02 · 목업 566 ~ 591). 지금 보이는 행이 전체면(찾기 없음 · 다음 쪽 없음) 그대로 쓴다
+  const partial = !!q.trim() || only || iq.hasNextPage;
+  const aq = useQuery({
+    queryKey: ['snap-items-all', d.id],
+    queryFn: async () => {
+      const all: SnapshotItemRow[] = [];
+      let cursor: string | null = null;
+      do {
+        const r = await listSnapshotItems(api, d.id, { cursor, limit: 200 });
+        if (!r.ok) return null;
+        all.push(...r.data.items);
+        cursor = r.data.nextCursor;
+      } while (cursor);
+      return reIndex(all);
+    },
+    enabled: partial && !!base && !info.legacy && !info.gone,
+    retry: false,
+    staleTime: Infinity,
+  });
   if (iq.error instanceof Gone || info.gone) return <div className="caption muted">볼 수 없는 문서입니다 — 제출 사본 항목을 보여 주지 않습니다.</div>;
   if (info.legacy) return <div className="caption muted">제출 사본 없음(이전 판)</div>;
   const filtered = !!q.trim() || only;
   const groups = groupRows(rows, idx);
+  // 전체 색인을 읽기 전 · 못 읽으면 보이는 행으로(보이는 행 안의 짝은 맞다)
+  const reI = (partial && aq.data) || reIndex(rows);
   const nE = new Set(rows.map((r) => r.entityId)).size;
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Escape' && q) {
@@ -149,7 +170,7 @@ export function SnapItemsTab({ d, info }: { d: ApprovalDetail; info: ModelDocInf
           </thead>
           {groups.map((g) => {
             const gb = g.change ? CHANGE_BADGE[g.change] : undefined;
-            const reSet = reRows(g);
+            const reSet = reI.attrs;
             return (
               <tbody key={`${g.entityId}-${g.rows[0]!.attrId}`} data-si-g={g.change ?? 'mixed'}>
                 <tr className={`si-e${g.change === 'del' ? ' si-del' : ''}`}>
@@ -169,7 +190,7 @@ export function SnapItemsTab({ d, info }: { d: ApprovalDetail; info: ModelDocInf
                         </span>
                       </>
                     )}
-                    {g.re && (
+                    {reI.ents.has(g.entityId) && (
                       <>
                         {' '}
                         <span className="caption u-warning">같은 테이블명을 지우고 다시 만듦 — 운영 데이터 확인 필요</span>

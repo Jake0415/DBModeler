@@ -631,7 +631,7 @@ function HistTable({ rows }: { rows: ApprovalDetail['history'] }) {
  */
 function useAreaEdit(d: ApprovalDetail | null | undefined, me: Me, today: string): boolean {
   const api = useApi();
-  const areaId = d && d.type === 'dict' && d.step === 'done' && d.area && canNow(me, 'model.edit', today) ? d.area : null;
+  const areaId = d && d.type === 'dict' && d.step === 'done' && d.area && d.req === me.id && canNow(me, 'model.edit', today) ? d.area : null;
   const q = useQuery({
     queryKey: ['approvals', 'area', me.id, areaId ?? ''],
     enabled: !!areaId,
@@ -841,7 +841,7 @@ export function DocPanel(p: DocPanelProps) {
       </div>
       <div className="rp-body">
         {d.type === 'dict' && d.step === 'done' && d.area && areaEdit && (
-          // 업무 영역에서 낸 용어 신청이 끝남 — 다음 할 일(목업 nextStepHtml 679 ~ 681줄, BH-approvals-163)
+          // 업무 영역에서 낸 용어 신청이 끝남 — 신청자 본인에게만 다음 할 일(목업 nextStepHtml 679 ~ 681줄 · 722줄 d.req === ME.id, BH-approvals-163)
           <div className="banner success u-mb-12">
             <Icon name="check" />
             <div className="grow">승인된 용어를 모델에 반영하세요.</div>
@@ -890,7 +890,7 @@ export function DocPanel(p: DocPanelProps) {
               goKey={goKey}
             />
           )}
-          {tab === 'check' && (info ? <ModelChecksTab d={d} /> : <Checks
+          {tab === 'check' && (info ? <ModelChecksTab d={d} info={info} /> : <Checks
                 d={d}
                 marks={m}
                 ck={ck}

@@ -106,6 +106,32 @@ export function baseIndex(body: unknown): Map<string, BaseAttr> {
   return m;
 }
 
+/** 사본 본문의 표준 예외 속성 수(목업 approvals.html 467 — 제출 모델 E[].a[].s === 'ex', 참조 엔터티 제외). 모양이 틀리면 null */
+export function exCount(body: unknown): number | null {
+  const ents = (body as { entities?: unknown } | null)?.entities;
+  if (!Array.isArray(ents)) return null;
+  let n = 0;
+  for (const e of ents as Array<Record<string, unknown>>) {
+    if (!e || e.ref || !Array.isArray(e.attrs)) continue;
+    for (const a of e.attrs as Array<Record<string, unknown>>) if (a?.s === 'ex') n++;
+  }
+  return n;
+}
+
+/**
+ * 재추가 판정 색인(TP3023-02 · 목업 approvals.html 566 ~ 591 siRows — 전체 비교 뒤 찾기 · 변경분만을 적용) — 찾기 · 페이지 나누기 **전** 전체 행에서 구한다.
+ * attrs = ‘재추가’ 배지 줄(attrId), ents = ‘같은 테이블명을 지우고 다시 만듦’ 묶음(entityId)
+ */
+export function reIndex(rows: readonly SnapshotItemRow[]): { attrs: Set<string>; ents: Set<string> } {
+  const attrs = new Set<string>();
+  const ents = new Set<string>();
+  for (const g of groupRows(rows)) {
+    for (const id of reRows(g)) attrs.add(id);
+    if (g.re) ents.add(g.entityId);
+  }
+  return { attrs, ents };
+}
+
 /** 표 칸 — 속성 · 컬럼 · 타입 · 길이 · 소수점 · 설명 */
 export type CellKey = 'attr' | 'column' | 'type' | 'len' | 'scale' | 'desc';
 export const CELL_KEYS: readonly CellKey[] = ['attr', 'column', 'type', 'len', 'scale', 'desc'];

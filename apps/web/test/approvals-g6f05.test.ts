@@ -568,6 +568,14 @@ describe('[TPG6F05-10] 표준 맞추기 띠 — 문서 영역 기준 편집 권�
     await settle();
     expect(panelText()).not.toContain('승인된 용어를 모델에 반영하세요.');
   });
+  it('[TP3023-03][BH-approvals-163] 같은 영역에 model.edit가 있어도 신청자 본인이 아니면 띠를 보이지 않는다(목업 approvals.html 722 d.req === ME.id)', async () => {
+    const { f } = await open('/approvals?doc=REQ-2026-0050', 'tmodin', [{ doc: T, boxes: ['all'] }], [], { area: [{ status: 200, body: { id: AREA, name: '통합', systemCode: 'ERP' } }] });
+    await waitFor(() => expect(panelText()).toContain('고객 단어 신청'));
+    await settle();
+    expect(panelText()).not.toContain('승인된 용어를 모델에 반영하세요.');
+    // 띠를 그리지 않으니 영역도 읽지 않는다
+    expect(sentOf(f, 'GET', `/api/v1/areas/${AREA}`).length).toBe(0);
+  });
 });
 
 /* ---------- 수정 2(재리뷰 1 — 02 · 03) ---------- */

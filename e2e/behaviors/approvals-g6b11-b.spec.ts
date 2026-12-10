@@ -23,7 +23,7 @@ test.setTimeout(300_000);
 const TAG = 'G6B11';
 const ROOT = resolve(__dirname, '../..');
 const STATE_FILE = resolve(ROOT, 'test-results/g6b11-b-state.json');
-type Id = 'tadm' | 'tmod' | 'tda' | 'town';
+type Id = 'tadm' | 'tmod' | 'tda' | 'town' | 'tmodin';
 interface State {
   run: number;
   area?: string;
@@ -72,7 +72,7 @@ test.beforeAll('collab · 계정 컨텍스트 · 이어 쓸 준비 상태', asyn
     }
   }
   collab = await startFixedCollab();
-  for (const id of ['tadm', 'tmod', 'tda', 'town'] as const) P[id] = await login(browser, baseURL, id);
+  for (const id of ['tadm', 'tmod', 'tda', 'town', 'tmodin'] as const) P[id] = await login(browser, baseURL, id);
 });
 test.afterAll(async () => {
   for (const c of clients.splice(0)) c.destroy();
@@ -391,6 +391,9 @@ test('[BH-approvals-086] 검사 결과 탭 · 모델 — 신청 시점(문서에
   expect(linked[1]).toBe('—');
   expect(linked[2]).toContain('반려·회수 1건');
   expect(linked[2]).toContain(S.t3!);
+  // TP3023-01 — 표준 예외 행(신청 시점 exList 수 · 제출 사본 s=ex 수, 영역 C 모델에는 예외 없음) · 제출 사본 재검사 안내(목업 approvals.html 467)
+  await expect.poll(async () => (await rowCells(pane, '표준 예외 (사유 기록)')).slice(1), { message: '표준 예외 — 신청 시점 · 제출 사본 모두 0건' }).toEqual(['0건', '0건']);
+  await expect(pane).toContainText('승인은 제출된 모델 사본으로 다시 검사합니다(지금 작업 중인 모델이 아님).');
 });
 
 /** v1 문서의 제출 사본 항목 탭 */
@@ -538,7 +541,7 @@ test('[BH-approvals-163] 완료된 용어 신청을 신청자(model.edit)가 열
   await ensureV1();
   const cr = await P.tmod.request.post('/api/v1/approvals', {
     headers: idem(),
-    data: { type: 'dict', basket: `std-${randomUUID()}`, title: `${TAG} 표준 맞추기 용어 신청`, why: `${TAG} 표준 맞추기 용어 신청`, area: S.area, items: [{ key: 't1', kind: 'term', op: 'add', name: '구분코드', abbr: 'SE_CD', dom: '코드C2' }] },
+    data: { type: 'dict', basket: `std-${randomUUID()}`, title: `${TAG} 표준 맞추기 용어 신청`, why: `${TAG} 표준 맞추기 용어 신청`, area: S.area, cc: ['tmodin'], items: [{ key: 't1', kind: 'term', op: 'add', name: '구분코드', abbr: 'SE_CD', dom: '코드C2' }] },
   });
   expect(cr.status(), `표준 맞추기 용어 신청 — ${await cr.text()}`).toBe(201);
   const std = ((await cr.json()) as { id: string }).id;
@@ -551,6 +554,11 @@ test('[BH-approvals-163] 완료된 용어 신청을 신청자(model.edit)가 열
   await expect(band).toBeVisible();
   const link = band.getByRole('link', { name: '표준 맞추기에서 반영' });
   await expect(link).toHaveAttribute('href', new RegExp(`/standardize\\?area=${S.area}&f=todo$`));
+  // 숨김 — 남의 문서 · 같은 영역(통합ERP)에 model.edit가 있는 다른 모델러(tmodin — 참조자로 넣어 완료 문서를 본다). 목업 approvals.html 722 d.req === ME.id(TP3023-03)
+  await openDoc(P.tmodin, std);
+  await expect(panelOf(P.tmodin)).toContainText(`${TAG} 표준 맞추기 용어 신청`);
+  await expect(panelOf(P.tmodin).getByText('승인된 용어를 모델에 반영하세요.')).toHaveCount(0);
+  await expect(panelOf(P.tmodin).getByRole('link', { name: '표준 맞추기에서 반영' })).toHaveCount(0);
   // 숨김 — 남의 문서 · model.edit 없음(tda)
   await openDoc(P.tda, std);
   await expect(panelOf(P.tda).getByText('승인된 용어를 모델에 반영하세요.')).toHaveCount(0);
