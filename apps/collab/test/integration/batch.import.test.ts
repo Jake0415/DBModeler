@@ -138,6 +138,15 @@ describe('통합: 서버 묶음 적용 끝점(T-P2-403b)', () => {
     expect(canonicalize(liveItems(a.doc))).toBe(canonicalize(liveItems(b.doc)));
   });
 
+  it('[F-805] TPG6F39-02 영역의 첫 편집이 엑셀 가져오기면 — 작성 상태 기록을 만들지 않는다(목업 import-excel.html 635 · 645 직접 저장 · app.js 707)', async () => {
+    const areaId = await existingArea('가져오기 첫편집');
+    const ib = await importBatch(areaId, ['WT_M']);
+    const r = await post(areaId, await importReq(areaId, ib, { baseSeq: 0 }));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(await w.sql(`select work_st, work_start_at from model.model_versions where area_id = $1 and ver = 1`, [areaId]))
+      .toEqual([{ work_st: null, work_start_at: null }]);
+  });
+
   it('[F-422] 같은 requestKey 두 번 → 묶음 하나 · 두 번째는 replayed(DB 근거)', async () => {
     const areaId = await existingArea('멱등');
     const ib = await importBatch(areaId, ['IDEM_M']);

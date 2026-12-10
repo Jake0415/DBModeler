@@ -209,7 +209,7 @@ describe('[T-P1-18b] 수정 4 — 옵션 · 링크 · 출처', () => {
       }
     }
     expect(existsSync(join(tmp, 'images.json'))).toBe(false); // --out= 이 현재 폴더에 쓰지 않는다
-  });
+  }, 60_000); // 자식 프로세스 25번(단독 약 7초) — 관문 병렬 부하에서 공통 20초도 넘을 수 있어 이 시험만 60초(T-P2-G6F32, F-291)
 
   it('[I-04][D-019][D-023][TP118B-01] 하드 링크 · junction으로 같은 파일을 두 대상이 가리키면 미실행(장치:inode)', () => {
     const hard = rawFolder('hard', { refs: REFS, scan: done(results()) }, { [P[0]!]: grypeDoc() });

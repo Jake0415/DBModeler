@@ -50,6 +50,11 @@ export interface BatchKindHandler {
   batchKind: 'import_excel' | 'restore' | 'bulk';
   /** change_batches.request_key에 req.requestKey를 쓴다(0015 — 멱등 재응답 근거가 그 칸인 종류만: checkpoint_restore · bulk) */
   recordRequestKey?: boolean;
+  /**
+   * 첫 편집 = 작업 중(T-P2-G6F39 · TPG6F39-02) — 이 묶음 커밋에서 작성 상태 기록이 없으면 doing + 시작일을 만든다(store touchWork와 같은 조건 · 감사 없음).
+   * 목업에서 saveData → workTouch를 타는 묶음만: 표준 맞추기 적용(model.html 2763 → 661 → 416). 엑셀 가져오기는 넣지 않는다(import-excel.html 635 · 645 직접 저장 — F-805).
+   */
+  touchWork?: boolean;
   replay(q: DbTx, req: BatchRequest): Promise<BatchReply | null>;
   prepare?(q: Db, req: BatchRequest, ctx: { areaId: string; ver: number }): Promise<unknown>;
   build(doc: Y.Doc, req: BatchRequest, ctx: BatchCtx, prepared?: unknown): BuildResult;

@@ -234,6 +234,30 @@
         "BH-model-245":  { "decision":  "Q-4" },
         "BH-model-462":  { "decision":  "Q-4" },
         "BH-model-476":  { "decision":  "Q-4" },
+        "BH-model-237":  { "decision":  "D-091" },
+        "BH-model-249":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 참조 사본 원본 새 판 갱신(F-757)" ] },
+        "BH-dictionary-127":  { "phase":  "P3", "tasks":  [ "P3:코드 · 코드값(D-091)" ] },
+        "BH-dictionary-174":  { "phase":  "P3", "tasks":  [ "P3:코드 · 코드값(D-091)" ] },
+        "MS-approvals-2":  { "phase":  "P3", "tasks":  [ "P3:엑셀 일괄 문서(D-091)" ] },
+        "MS-dictionary-1":  { "phase":  "P3", "tasks":  [ "P3:사전 최근 변경 계약(D-091)" ] },
+        "MS-dictionary-3":  { "phase":  "P3", "tasks":  [ "P3:사전 엑셀 왕복(D-091)" ] },
+        "BH-model-427":  { "phase":  "P3", "tasks":  [ "P3:collab 회수 이유 나눔(D-091)" ] },
+        "BH-model-531":  { "phase":  "P3", "tasks":  [ "P3:알림(작업 완료 참조 알림 outbox 토픽, D-091)" ] },
+        "BH-model-536":  { "phase":  "P3", "tasks":  [ "P3:삭제 용어 연결 끊김(준수율 · 검사 문맥 · 캔버스 표시, D-091)" ] },
+        "BH-model-537":  { "phase":  "P3", "tasks":  [ "P3:삭제 용어 연결 끊김(준수율 · 검사 문맥 · 캔버스 표시, D-091)" ] },
+        "BH-standardize-068":  { "phase":  "P3", "tasks":  [ "P3:삭제 용어 연결 끊김(판정 문맥 purged, D-091)" ] },
+        "BH-dictionary-213":  { "phase":  "P3", "tasks":  [ "P3:사전 검색 결과 영문명 칸(계약 DictSearchItem eng, D-091)" ] },
+        "BH-model-408":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강(F-756 · D-091)" ] },
+        "BH-model-409":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 트리 FK 만들기(F-756)" ] },
+        "BH-model-410":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 트리 FK 만들기(F-756)" ] },
+        "BH-model-450":  { "phase":  "P3", "tasks":  [ "P3:도메인 그룹 · 검수 기준" ] },
+        "BH-model-500":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 물리 반영(F-454 · F-498)" ] },
+        "BH-model-501":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 물리 반영(F-454 · F-498)" ] },
+        "BH-model-502":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 물리 반영(F-454 · F-498)" ] },
+        "BH-model-508":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 물리 반영(F-454 · F-498)" ] },
+        "BH-model-525":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 물리 반영(F-454 · F-498)" ] },
+        "BH-model-514":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 완전히 지우기(F-529)" ] },
+        "BH-model-516":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 완전히 지우기(F-529)" ] },
         "BH-ops-status-005":  { "decision":  "Q-4" },
         "BH-outputs-026":  { "decision":  "Q-4" },
         "BH-rules-051":  { "decision":  "Q-4" },
@@ -316,9 +340,9 @@
                                            ]
                              },
                  "OUT-R04":  {
-                                 "phase":  "P2",
+                                 "phase":  "P3",
                                  "tasks":  [
-                                               "T-P2-702"
+                                               "T-P2-702", "P3:산출물 테이블 선택(계약 entityIds · worker 시트 거르기 · FE 트리 선택, D-091)"
                                            ]
                              },
                  "PH-R01":  {

@@ -12,7 +12,7 @@ import { SCHEMA_VER, type BatchReply, type BatchRequest, type BatchReviewItem } 
 import { canUser } from '@neodb/rules';
 import { rulesCtx } from '../access.js';
 import { USER_COLUMNS, todayStr, toActor, userFromRow, userRevoked, type UserRow } from '../auth/session.js';
-import { ITEM_CHUNK } from '../store.js';
+import { ITEM_CHUNK, touchWork } from '../store.js';
 import { rowsOf } from './kinds/shared.js';
 import { BatchError, CommitUnknownError, type BatchCtx, type BatchKindHandler, type BuildResult } from './types.js';
 
@@ -95,6 +95,12 @@ export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
     await step();
     const [area] = rowsOf<{ deleted_at: Date | null }>(await tx.execute(sql`select deleted_at from catalog.areas where id = ${areaId} for share`));
     if (!area || area.deleted_at !== null) throw new BatchError('not_found');
+    /*
+     * 첫 편집 = 작업 중(TPG6F39-02) — 버전 행 FOR SHARE 앞에서 조건부 UPDATE로 먼저 배타 잠금을 잡는다(기록이 없을 때만 — 있으면 맞는 행이 없어 잠그지 않음).
+     * FOR SHARE 뒤에 UPDATE하면 공유 → 배타 승격이라 그 행에 FOR UPDATE로 줄 선 PUT …/work와 교착할 수 있다. 순서는 기존 그대로(영역 S → 버전).
+     * 거부(확정 · 결재 중 · 고정 중)는 아래에서 던져 같은 트랜잭션째 되돌린다.
+     */
+    if (o.handler.touchWork) await touchWork(tx, areaId, ver);
     const [v] = rowsOf<{ state: string; frozen: boolean }>(await tx.execute(sql`select state, (frozen_seq is not null and freeze_expires_at > now()) as frozen
       from model.model_versions where area_id = ${areaId} and ver = ${ver} for share`));
     if (!v) throw new BatchError('not_found');
