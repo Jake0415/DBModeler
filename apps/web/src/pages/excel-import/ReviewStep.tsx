@@ -354,18 +354,23 @@ export function ReviewStep(props: ReviewStepProps) {
     return { rows: applied, skipped };
   };
   /**
-   * 되돌리기 — 대상 고르기부터 기록 지우기까지를 저장과 같은 차례 줄에서 처리한다(TP3105-R1-01 · 07 E3 작업별 되돌리기).
-   * 연달아 눌러도 앞 되돌리기가 끝난 뒤의 맨 위 작업을 고르므로, 같은 작업을 두 번 보내거나 앞 작업 기록을 지우지 않는다.
+   * 되돌리기 — 대상 고르기부터 기록 지우기까지를 저장과 같은 차례 줄에서 처리한다(TP3105-R1-01 · R2-01 · 07 E3 작업별 되돌리기).
+   * 대상 고르기 규칙(두 경로):
+   * - 도구 줄 [되돌리기] · Ctrl+Z(target 없음) = 실행 시점의 마지막 작업. 연달아 눌러도 앞 되돌리기가 끝난 뒤의 맨 위 작업을 고르므로
+   *   같은 작업을 두 번 보내거나 앞 작업 기록을 지우지 않는다.
+   * - 토스트 [실행 취소](target = 그 토스트의 작업 ID) = 그 작업만. 누른 뒤 저장 대기 중이던 다른 작업이 먼저 끝나 위에 쌓여도
+   *   그 작업을 되돌리지 않는다. 실행 직전에 대상이 이미 되돌려졌거나 기록에 없으면 아무것도 하지 않는다.
    */
-  const undo = () => {
+  const undo = (target?: number) => {
     if (!canWrite) return roToast();
     if (!undoRef.current.length) return toast('되돌릴 작업이 없습니다', 'info');
     flushWhy();
-    void enqueue(() => undoNow());
+    void enqueue(() => undoNow(target));
   };
-  const undoNow = async () => {
-    const op = undoRef.current[undoRef.current.length - 1];
-    if (!op) return toast('되돌릴 작업이 없습니다', 'info');
+  const undoNow = async (target?: number) => {
+    const st = undoRef.current;
+    const op = target === undefined ? st[st.length - 1] : st.find((o) => o.id === target);
+    if (!op) return target === undefined ? toast('되돌릴 작업이 없습니다', 'info') : undefined;
     if (op.inv.length) {
       const done = await saveNow('undo', op.inv, null);
       if (!done) return;
@@ -379,7 +384,7 @@ export function ReviewStep(props: ReviewStepProps) {
     if (sel != null) focusReq.current = { n: sel };
     toast(`되돌렸습니다 — ${op.label}${undoRef.current.length ? ` · 남은 작업 ${undoRef.current.length}개` : ''}`, 'info');
   };
-  /** 고친 뒤 토스트 + [실행 취소](목업 afterEdit — 마지막 작업만 되돌린다) */
+  /** 고친 뒤 토스트 + [실행 취소](목업 afterEdit — 누를 때 마지막 작업이면 그 작업 ID만 되돌린다, TP3105-R2-01) */
   const afterEdit = (msg: string) => {
     const my = undoSeq.current;
     if (sel != null) focusReq.current = { n: sel };
@@ -390,7 +395,7 @@ export function ReviewStep(props: ReviewStepProps) {
         const i = st.findIndex((o) => o.id === my);
         if (i < 0) return toast('이미 되돌린 작업입니다', 'info');
         if (i !== st.length - 1) return toast(`이 작업 뒤에 ${st.length - 1 - i}개 작업이 더 있습니다 — 도구 줄 [되돌리기]로 최근 작업부터 차례로 되돌리세요`, 'info');
-        void undo();
+        undo(my);
       },
     };
     toast(msg, 'success', [act]);

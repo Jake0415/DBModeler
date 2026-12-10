@@ -900,3 +900,56 @@ describe('수정 2(TP3105-R1) — 늦은 응답 · 연속 되돌리기', () => {
     expect(toasts()).not.toContain('되돌릴 작업이 없습니다');
   });
 });
+
+describe('수정 3(TP3105-R2) — 토스트 [실행 취소]는 그 작업만, 도구 줄 [되돌리기]는 실행 시점 마지막 작업', () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const undos = (f: FakeBatches) => saves(f).filter((b) => b.source === 'undo');
+
+  it('[TP3105-R2-01][BH-excel-import-074] A 토스트 [실행 취소] 뒤 저장 대기 중인 B가 먼저 끝나도 A만 되돌린다', async () => {
+    const f = setup();
+    await toReview();
+    await typeCell(2, 'dom', '연월일C8');
+    await waitFor(() => expect(toasts()).toContain('3행 다시 검증'));
+    const a = toastBtn('실행 취소');
+    let release!: () => void;
+    f.fixGate = new Promise<void>((r) => (release = r));
+    fireEvent.click(rowTr(5));
+    fireEvent.click(await findEl('#pn-row input[name="cf"][value="file"]'));
+    await waitFor(() => expect(saves(f).at(-1)).toEqual({ source: 'choice', edits: [{ n: 5, choice: 'file' }] }));
+    fireEvent.click(a);
+    await act(() => sleep(30));
+    f.fixGate = null;
+    release();
+    await waitFor(() => expect(toasts()).toContain('되돌렸습니다 — 3행 도메인명 고침 · 남은 작업 1개'));
+    await act(() => sleep(50));
+    expect(undos(f)).toEqual([{ source: 'undo', edits: [{ n: 2, values: { dom: '연월일C9' } }] }]);
+    expect($('#undo-btn')!.textContent).toBe('되돌리기 (1)');
+    expect($('#undo-last')!.textContent).toMatch(/^마지막 작업: 6행 충돌 처리 선택 · \d\d:\d\d$/);
+  });
+
+  it('[TP3105-R2-01][BH-excel-import-074] 같은 토스트 [실행 취소]를 두 번 — 그 작업을 한 번만 되돌리고 앞 작업은 건드리지 않는다', async () => {
+    const f = setup();
+    await toReview();
+    await typeCell(2, 'dom', '연월일C8');
+    await waitFor(() => expect($('#undo-btn')!.textContent).toBe('되돌리기 (1)'));
+    await typeCell(3, 'name', '산출물검수일자');
+    await waitFor(() => expect($('#undo-btn')!.textContent).toBe('되돌리기 (2)'));
+    // 토스트는 누르면 닫히므로, 닫히기 전에 두 번 눌린 경우(빠른 두 번 누름)를 단추의 onClick을 두 번 불러 재현한다
+    const b = toastBtn('실행 취소') as HTMLButtonElement & Record<string, { onClick?: () => void }>;
+    const press = b[Object.keys(b).find((k) => k.startsWith('__reactProps'))!]!.onClick!;
+    let release!: () => void;
+    f.fixGate = new Promise<void>((r) => (release = r));
+    act(() => {
+      press();
+      press();
+    });
+    await act(() => sleep(30));
+    f.fixGate = null;
+    release();
+    await waitFor(() => expect(toasts()).toContain('되돌렸습니다 — 4행 용어명 고침 · 남은 작업 1개'));
+    await act(() => sleep(50));
+    expect(undos(f)).toEqual([{ source: 'undo', edits: [{ n: 3, values: { name: '산출물 검수 일자' } }] }]);
+    expect($('#undo-btn')!.textContent).toBe('되돌리기 (1)');
+    expect(toasts()).not.toContain('되돌릴 작업이 없습니다');
+  });
+});
