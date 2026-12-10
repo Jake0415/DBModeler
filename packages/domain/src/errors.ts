@@ -72,6 +72,8 @@ export const ERROR_DEFS = [
   { code: 'ALIGN_BASIS_CHANGED', area: 'conflict', status: 409, key: 'error.align.basisChanged', basis: `${ARCH} §13.3(판정 세대 · 결정은 원본에서 다시 계산) · spec/da-feature-spec/30-metadata-design.md MD-52(확인 후 사전 · 모델이 다시 바뀌면 막음) · 05-api-contract §1(경합 = 409)` },
   // 작업본 시점으로 되돌리기(T-P2-406k · D-053) — 비교 뒤 그사이 저장본이 바뀜(collab plan_changed) 또는 서버가 다시 맞춘 종속 규칙 결과가 보낸 keys와 다름 → 다시 비교. detail = RestorePlanChangedDetail { review, seq }
   { code: 'RESTORE_PLAN_CHANGED', area: 'conflict', status: 409, key: 'error.restore.planChanged', basis: `${ARCH} §13.1 316줄(동료 편집 보호 — baseSeq 뒤 남이 바꾼 항목) · BH-model-521(그사이 저장본이 바뀌면 다시 비교해 보여 주고 멈춤) · 05-api-contract §1(경합 = 409)` },
+  // 사전 엑셀 일괄 신청(T-P3-101) — 검증 토큰(파일 + 기준본 + 사전 세대 + 검수 기준 판 + 보정 판)이 신청 때 다름 → 다시 검증. detail = { what: 'policy' | 'dict' | 'fix', rows?: 달라진 행 순번 }
+  { code: 'DICT_BATCH_CHANGED', area: 'conflict', status: 409, key: 'error.dictBatch.changed', basis: `ux/07 §4(검증 토큰 · 정책 버전) · E2(낡은 제출 차단 — 달라진 행만 다시 확인) · ${ARCH} §13.7 · mockups/excel-import.html 1012줄` },
   // 잠금(고정 중) — 409: 설계 §6 오류 상태에 423이 없다 → 충돌 계열 HTTP, 코드 LOCK_HELD로 구분(조정자 방향 TP103-04)
   { code: 'LOCK_HELD', area: 'lock', status: 409, key: 'error.lock.held', basis: `mockups/assets/app.js 3278줄(‘결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요’) · ${ARCH} §6` },
   // 서버

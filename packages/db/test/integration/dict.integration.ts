@@ -127,6 +127,21 @@ describe('dict 스키마 · 공통표준 판 적재(0003)', () => {
     expect(await pgCode(owner.pool.query(`insert into dict.terms (id, src, name, chosung, domain_id, ver) values ('T-X2', 'org', '가', 'ㄱ', '${dom}', 0)`))).toBe('23514');
   });
 
+  it('[F-693] 0022 적용 범위 — 기존 행은 기관 공통(common · 대상 없음), 시스템 전용은 대상 시스템이 있어야 하고 공통은 없어야 한다(단어 · 도메인 · 용어 · 엔터티 용어)', async () => {
+    for (const t of ['words', 'domains', 'terms', 'entity_terms']) {
+      const r = (await owner.pool.query(`select count(*)::int as n, count(*) filter (where scope = 'common' and target_system is null)::int as c from dict.${t}`)).rows[0];
+      expect(r.c, t).toBe(r.n);
+    }
+    expect(await pgCode(app.pool.query("insert into dict.entity_terms (id, src, name, abbr, chosung, scope) values ('E-S1', 'org', '고객', 'CUST', 'ㄱㄱ', 'system')"))).toBe('23514');
+    expect(await pgCode(app.pool.query("insert into dict.entity_terms (id, src, name, abbr, chosung, target_system) values ('E-S2', 'org', '고객', 'CUST', 'ㄱㄱ', 'HR')"))).toBe('23514');
+    expect(await pgCode(app.pool.query("insert into dict.entity_terms (id, src, name, abbr, chosung, scope, target_system) values ('E-S3', 'org', '고객', 'CUST', 'ㄱㄱ', 'all', null)"))).toBe('23514');
+    await app.pool.query("insert into dict.entity_terms (id, src, name, abbr, chosung, scope, target_system) values ('E-S4', 'org', '고객', 'CUST', 'ㄱㄱ', 'system', 'HR')");
+    expect((await app.pool.query("select scope, target_system from dict.entity_terms where id = 'E-S4'")).rows[0]).toEqual({ scope: 'system', target_system: 'HR' });
+    await app.pool.query("delete from dict.entity_terms where id = 'E-S4'");
+    const ver = (await owner.pool.query("select is_nullable from information_schema.columns where table_schema = 'appr' and table_name = 'documents' and column_name = 'check_ver'")).rows[0];
+    expect(ver).toEqual({ is_nullable: 'YES' });
+  });
+
   it('[ST-R01] 사전은 서버에 하나 — dict 표에 사용자 · 프로젝트 연결 칸이 없다', async () => {
     const r = await owner.pool.query("select count(*)::int as n from information_schema.columns where table_schema = 'dict' and (column_name like '%user%' or column_name like '%project%' or column_name like '%owner%')");
     expect(r.rows[0].n).toBe(0);

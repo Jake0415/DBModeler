@@ -99,4 +99,15 @@ describe('행위자 헤더 · 대상 규칙', () => {
     expect(judgeActor('', 'u-1')).toBe('missing');
     expect(judgeActor('a b', 'u-1')).toBe('missing');
   });
+
+  it('[F-840] 복수 헤더는 거절(missing) — 배열(같은 헤더 여러 번)과 쉼표로 합친 값 모두. 같은 값이 겹쳐도 거절', () => {
+    expect(judgeActor(['u-1', 'u-1'], 'u-1')).toBe('missing');
+    expect(judgeActor(['u-1'], 'u-1')).toBe('missing');
+    expect(judgeActor([], 'u-1')).toBe('missing');
+    expect(judgeActor('u-1,u-1', 'u-1')).toBe('missing');
+    expect(judgeActor('u-1, u-2', 'u-1')).toBe('missing');
+    expect(judgeActor('u-2,u-1', 'u-1')).toBe('missing');
+    expect(isActorId('a,b')).toBe(false);
+    expect(judgeActor('u-1', 'u-1')).toBeNull();
+  });
 });

@@ -189,6 +189,20 @@ describe('[F-721] 쓰기 요청 행위자 헤더(T-P3-001 · D-077)', () => {
     expect(seen.map(sent)).toEqual([null, null, 'u-1']);
   });
 
+  it('[F-839] 공용 · 요청별 headers에 넣은 행위자 값은 지운다 — 대상 쓰기에는 공급 값만, 공급 값이 빈 값 · GET · HEAD · 로그인 · 로그아웃은 헤더 없음', async () => {
+    const { fn, seen } = fakeFetch(() => json(200, {}));
+    const stale = { [H]: 'u-old', 'x-neodb-actor': 'u-old2' } as Record<string, string>;
+    const api = createApiClient({ fetch: fn, actor: () => 'u-1', headers: stale });
+    await api.request('POST', '/api/v1/x', { headers: { [H]: 'u-evil' } });
+    await api.request('GET', '/api/v1/x', { headers: { [H]: 'u-evil' } });
+    await api.request('HEAD', '/api/v1/x');
+    await api.call('authLogin', { body: { loginId: 'a', password: 'b' } });
+    await api.call('authLogout', {} as never);
+    await createApiClient({ fetch: fn, actor: () => null, headers: stale }).request('POST', '/api/v1/x', { headers: { [H]: 'u-evil' } });
+    await createApiClient({ fetch: fn, headers: stale }).request('DELETE', '/api/v1/x');
+    expect(seen.map(sent)).toEqual(['u-1', null, null, null, null, null, null]);
+  });
+
   it('[F-721] 공급 함수는 요청마다 다시 읽는다 — 계정이 바뀌면 바뀐 값이 나간다', async () => {
     const { fn, seen } = fakeFetch(() => json(200, {}));
     let who: string | null = 'u-1';

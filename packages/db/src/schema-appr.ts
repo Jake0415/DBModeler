@@ -1,7 +1,8 @@
 import { sql } from 'drizzle-orm';
-import { bigint, bigserial, boolean, check, foreignKey, index, integer, jsonb, pgSchema, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, bigserial, boolean, check, foreignKey, index, integer, jsonb, pgSchema, primaryKey, smallint, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { dict } from './schema-dict.js';
 import { snapshots } from './schema-snapshots.js';
+import { dictBatches } from './schema-dict-batch.js';
 
 /**
  * appr · outbox 스키마 + dict.item_reservations(T-P2-201, 설계 §4.2 appr 표 · §13.4 전이표 · 사전 항목 예약 · §13.5 outbox · MD-41 결재 정책).
@@ -63,6 +64,8 @@ export const documents = appr.table(
     systemCode: text('system_code'),
     /** 신청 당시 정책 판(appr.org_policies.ver, 정책 저장 전이면 0) */
     policyVer: integer('policy_ver').notNull().default(0),
+    /** 사전: 신청 시점 검수 기준 판(검사 정책 ver — BH-approvals-081 · D-073 · F-693, 0022). 모델 문서는 null(model.snapshots.check_ver를 쓴다) · 0022 전 문서도 null(‘기록 없음’) */
+    checkVer: integer('check_ver'),
     req: text('req').notNull(),
     cc: text('cc').array().notNull().default(sql`'{}'::text[]`),
     /** 업무 키 — @neodb/domain apprDocKey(모델 = model:<영역>, 사전 = dict:<바구니>) */
@@ -94,8 +97,17 @@ export const documents = appr.table(
      * 602(확정 신청)가 문서를 넣을 때 한 번 쓰고, 그 뒤 바꾸기 · 지우기 · 나중에 채우기는 트리거 appr.documents_submit_meta_guard가 막는다(0012 SQL).
      */
     submitMeta: jsonb('submit_meta').$type<Record<string, unknown>>(),
+    /**
+     * 엑셀 일괄 문서(T-P3-101 · 0023) — 사전 문서가 업로드 묶음에서 왔으면 묶음 id · 부분 번호(W1은 0, 07 §4 신청 단위). 있으면 ‘엑셀 일괄’ 문서 종류
+     * (domain APPR_DICT_SOURCES excel — 결재함 표시 · 묶음 숫자 · 업로드 이력 연결), 없으면 바구니(직접 등록). key = dict:batch:<업로드 번호>:<부분>.
+     */
+    batchId: uuid('batch_id'),
+    batchPart: smallint('batch_part'),
   },
   (t) => [
+    foreignKey({ name: 'documents_batch_fk', columns: [t.batchId], foreignColumns: [dictBatches.id] }),
+    index('documents_batch_idx').on(t.batchId),
+    check('documents_batch_ck', sql`(${t.batchId} is null) = (${t.batchPart} is null) and (${t.batchId} is null or (${t.type} = 'dict' and ${t.batchPart} >= 0))`),
     uniqueIndex('documents_key_open_uq').on(t.key).where(sql`${t.step} in ${list(APPR_REVIEW_STEPS_DB)}`),
     index('documents_req_idx').on(t.req),
     index('documents_step_idx').on(t.step, t.createdAt),
