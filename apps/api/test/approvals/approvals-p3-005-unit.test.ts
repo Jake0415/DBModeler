@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { APPR_UNDO_MSG } from '@neodb/domain';
+import { APPR_OP_ID_USED_MSG, APPR_UNDO_MSG } from '@neodb/domain';
 import { canUserSeeDoc } from '@neodb/rules';
-import { undoError, undoRevOf, undoTargetOf } from '../../src/approvals/undo.js';
+import { isOpIdUsedConflict, opIdUsedError, undoError, undoRevOf, undoTargetOf } from '../../src/approvals/undo.js';
 import { parseRecheckBody } from '../../src/approvals/approvals-input.js';
 import { toApprovalDoc, type DocRow, type HistRow } from '../../src/approvals/approvals.sql.js';
 import { CLIENT_AUDIT_MSG, parseClientAuditEvent } from '../../src/audit/client-audit.service.js';
@@ -38,6 +38,21 @@ describe('[F-690] 실행 취소 판정 입력(undoTargetOf)', () => {
     // 다른 사람의 항목 반려, 반려가 아닌 결정은 withItems 없음
     expect(undoTargetOf([h('submit', 'r'), { ...ri, who: 'b' }, ap])!.withItems).toBeUndefined();
     expect(undoTargetOf([h('submit', 'r'), ri, { ...h('reject', 'a', 'da'), opId: op }])!.withItems).toBeUndefined();
+  });
+  it('[TP3004-R2-01] 앞선 결정이 이미 쓴 처리 id의 승인은 처리 id 없음 — 그 처리의 반려 표시를 함께 되돌리지 않는다(결정 행 객체 그대로 판정)', () => {
+    const op = '0b0c0d0e-0000-4000-8000-000000000009';
+    const hist = [h('submit', 'r'), { ...h('reject_items', 'a', 'da'), items: ['k1'], opId: op }, { ...h('approve', 'a', 'da'), opId: op }, h('undo', 'a', 'da'), { ...h('approve', 'a', 'da'), opId: op }];
+    expect(undoTargetOf(hist)).toMatchObject({ code: 'approve', rev: 5 });
+    expect(undoTargetOf(hist)!.withItems).toBeUndefined();
+  });
+  it('[TP3004-R2-01] 처리 id 재사용 — 23505 doc_history_op_uq(감싼 cause 포함)만 409 CONFLICT_STATE · detail.reason OP_ID_USED · 문구 APPR_OP_ID_USED_MSG', () => {
+    expect(isOpIdUsedConflict({ code: '23505', constraint: 'doc_history_op_uq' })).toBe(true);
+    expect(isOpIdUsedConflict({ message: 'x', cause: { code: '23505', constraint: 'doc_history_op_uq' } })).toBe(true);
+    expect(isOpIdUsedConflict({ code: '23505', constraint: 'documents_key_open_uq' })).toBe(false);
+    expect(isOpIdUsedConflict(new Error('x'))).toBe(false);
+    const e = opIdUsedError();
+    expect(e.getStatus()).toBe(409);
+    expect(code(e)).toMatchObject({ code: 'CONFLICT_STATE', message: APPR_OP_ID_USED_MSG, detail: { reason: 'OP_ID_USED' } });
   });
   it('[TP3005-03] 마지막 사용자 결정이 재검사 실패면 그 act(UNDO_NONE) — rev는 rev 행만 센다', () => {
     // DA 승인 → 최종 승인 재검사 실패: 앞 단계 승인을 되돌리지 않는다

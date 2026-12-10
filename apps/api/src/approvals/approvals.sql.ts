@@ -61,7 +61,7 @@ export const liveDecisionSql = (a: SQL) =>
  */
 const liveCountSql = sql`count(*) filter (where h.act = any(${textArr(APPR_PART_ACTS)})
   and (h.act not in ('approve', 'reject') or ${liveDecisionSql(sql`h`)})
-  and (h.act <> 'reject_items' or h.op_id is null or not exists (select 1 from ${H} a where a.doc_id = h.doc_id and a.op_id = h.op_id and a.who = h.who
+  and (h.act <> 'reject_items' or h.op_id is null or not exists (select 1 from ${H} a where a.doc_id = h.doc_id and a.id > h.id and a.op_id = h.op_id and a.who = h.who
     and a.step = h.step and a.act = 'approve' and not (${liveDecisionSql(sql`a`)}))))`;
 
 /** 열람 범위 → WHERE 식(none = 거짓 · 조건 중 하나라도 맞으면 참) */

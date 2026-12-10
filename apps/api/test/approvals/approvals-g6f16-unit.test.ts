@@ -33,7 +33,7 @@ describe('[T-P2-G6F16] 결재 참여 판정(APPR_PART_ACTS)', () => {
     // 실행 취소(T-P3-005 · TP3004-R1-02): 실행 취소되지 않은 결재 행위 수 > 0 — 세는 act는 같은 묶음(APPR_PART_ACTS)만, 승인 · 반려는 다음 rev 행이 undo가 아님,
     // 항목별 반려는 같은 op_id의 승인이 되돌려지지 않음(apprLiveHist와 같은 답)
     expect(q.sql).toMatch(/count\(\*\) filter \(where h\.act = any\(array\[.*\]::text\[\]\)\s+and \(h\.act not in \('approve', 'reject'\) or coalesce/);
-    expect(q.sql).toMatch(/h\.op_id is null or not exists \(select 1 from "appr"\."doc_history" a where a\.doc_id = h\.doc_id and a\.op_id = h\.op_id and a\.who = h\.who/);
+    expect(q.sql).toMatch(/h\.op_id is null or not exists \(select 1 from "appr"\."doc_history" a where a\.doc_id = h\.doc_id and a\.id > h\.id and a\.op_id = h\.op_id and a\.who = h\.who/);
     expect(q.sql).toMatch(/from "appr"\."doc_history" h where h\.doc_id = .* and h\.who = \$\d+\) > 0/);
     expect(q.params).toEqual([...APPR_PART_ACTS, ...APPR_REV_ACTS, 'undo', ...APPR_REV_ACTS, 'undo', 'u1']);
   });

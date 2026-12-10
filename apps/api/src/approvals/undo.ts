@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { DbTx } from '@neodb/db';
-import { APPR_UNDO_DENY_ERROR, APPR_UNDO_MSG, ERRORS, type ApprAct, type ApprUndoDenyReason, type LineStep } from '@neodb/domain';
+import { APPR_OP_ID_USED, APPR_OP_ID_USED_MSG, APPR_UNDO_DENY_ERROR, APPR_UNDO_MSG, ERRORS, type ApprAct, type ApprUndoDenyReason, type LineStep } from '@neodb/domain';
 import { apprUndoWithItems, type ApprUndoTarget } from '@neodb/rules';
 import { AppError } from '../common/errors.js';
 import { APPR_REV_ACTS, type HistRow } from './approvals.sql.js';
@@ -23,7 +23,8 @@ export function undoTargetOf(hist: readonly HistRow[]): (ApprUndoTarget & { id: 
   const h = hist[at]!;
   // 반려 표시와 함께 한 승인(TP3004-R1-02): 같은 처리 id(op_id) · 같은 사람 · 같은 단계의 reject_items 항목 — 따로 끝낸 반려는 넣지 않는다
   const withItems = h.act === 'approve'
-    ? apprUndoWithItems(hist.map((y) => ({ act: y.act, whoId: y.who, step: y.step, opId: y.opId ?? null, items: y.items })), { whoId: h.who, step: h.step, opId: h.opId ?? null })
+    // 결정 행 객체 그대로 넘긴다(ApprOpDecision — R2-01: 이력에서의 자리로 앞선 결정이 그 op_id를 이미 썼는지 본다)
+    ? ((rows) => apprUndoWithItems(rows, rows[at]!))(hist.map((y) => ({ act: y.act, whoId: y.who, step: y.step, opId: y.opId ?? null, items: y.items })))
     : [];
   return {
     forId: h.forId,
@@ -63,4 +64,18 @@ export async function dbNow(tx: DbTx): Promise<Date> {
   const r = await tx.execute<{ now: Date | string }>(sql`select clock_timestamp() as now`);
   const v = r.rows[0]!.now;
   return v instanceof Date ? v : new Date(v);
+}
+
+/** 처리 id 재사용(TP3004-R2-01) — 409 CONFLICT_STATE · detail.reason OP_ID_USED · 문구 APPR_OP_ID_USED_MSG(조각 approvalsApprove · RejectItems 409 예시 opIdUsed) */
+export function opIdUsedError(): AppError {
+  return new AppError(ERRORS.CONFLICT_STATE.status, 'CONFLICT_STATE', APPR_OP_ID_USED_MSG, undefined, { reason: APPR_OP_ID_USED });
+}
+
+/** 결정 행 처리 id 유일 색인 위반(0026 doc_history_op_uq · 23505) — drizzle이 감싼 오류는 cause까지 본다 */
+export function isOpIdUsedConflict(err: unknown): boolean {
+  for (const e of [err, (err as { cause?: unknown } | undefined)?.cause]) {
+    const x = e as { code?: string; constraint?: string } | undefined;
+    if (x?.code === '23505' && x.constraint === 'doc_history_op_uq') return true;
+  }
+  return false;
 }

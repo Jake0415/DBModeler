@@ -18,7 +18,7 @@ import { AFTER_WARN_KEY, beforeFields } from './apply.sql.js';
 import {
   badFormat, docIdOrNull, encodeCursor, parseActBody, parseApprovalCreate, parseCommentBody, parseIfMatch, parseListQuery, parsePolicyUpdate, parseRecheckBody, RECHECK_UNKNOWN_MSG, required, requiredSelect, type ApprListQuery, type DictRequestItemInput,
 } from './approvals-input.js';
-import { dbNow, laterDecisionOf, undoError, undoRevOf, undoTargetOf } from './undo.js';
+import { dbNow, isOpIdUsedConflict, laterDecisionOf, opIdUsedError, undoError, undoRevOf, undoTargetOf } from './undo.js';
 import {
   DOC_COLS, LIST_ORDER, afterCursor, docCounts, handledAnyOf, loadDoc, loadDocSnapshot, loadHist, loadItems, loadPolicy, loadRulesCtx, modelFieldsOf, nextApprDocId, toApprovalDoc, visibilitySql, type DocRow, type HistRow, type ItemRow, type PolicyRow,
 } from './approvals.sql.js';
@@ -757,6 +757,8 @@ export class ApprovalsService {
         const block = act === 'approve' ? this.approveBlockOf(ctx, me, flow, false) : undefined;
         throw denyError(r.reason, { act, ...(block ? { block } : {}), step: d.step, rev: Number(d.rev) });
       }
+      // ④-1 처리 id 한 번(TP3004-R2-01) — 이 문서에서 이미 결정(승인 · 반려) 행이 쓴 opId면 409 OP_ID_USED(쓰기 없음). DB 0026 doc_history_op_uq가 한 번 더 막는다(아래 catch)
+      if (body.opId && hist.some((h) => (h.act === 'approve' || h.act === 'reject') && h.opId === body.opId)) throw opIdUsedError();
       /** 재검사 실패 — 반영 · 전이 없이 이력(recheck_fail) · 감사만 남긴다(단계 · rev 그대로, 목업 ‘재검사 실패. 승인 취소’) */
       const recheckFail = async (problems: ApplyProblem[]) => {
         const why = problems.map((p) => `${p.key}: ${p.message}`).join(' · ').slice(0, 1000) || '재검사 실패';
@@ -795,6 +797,10 @@ export class ApprovalsService {
       await this.write(tx, d, r, me, origin, items, ctx, body.opId);
       const nd = (await loadDoc(tx, d.id))!;
       return { ok: await this.detail(tx, ctx, me, nd, names) };
+    }).catch((e: unknown) => {
+      // 같은 opId 결정이 동시에 둘 — 검사(④-1)를 함께 지난 진 쪽은 0026 doc_history_op_uq 23505 → 같은 409 OP_ID_USED(TP3004-R2-01)
+      if (isOpIdUsedConflict(e)) throw opIdUsedError();
+      throw e;
     });
     if ('recheck' in out) throw fail('CONFLICT_STATE', { action: '승인' }, { detail: { recheck: out.recheck } });
     return out.ok;

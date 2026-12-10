@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eq, like } from 'drizzle-orm';
 import { schema } from '@neodb/db';
-import { APPR_UNDO_MSG, type Role } from '@neodb/domain';
+import { APPR_OP_ID_USED_MSG, APPR_UNDO_MSG, type Role } from '@neodb/domain';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
@@ -264,6 +264,25 @@ describe('통합: 결재 고도화(T-P3-005)', () => {
       expect([bad.status, bad.body.code, bad.body.field]).toEqual([400, 'VALIDATION_FORMAT', 'opId']);
       const rj = await req('POST', `/approvals/${d.id}/reject`, { who: 'tda', ifMatch: d.rev, body: { why: '반려', opId: randomUUID() } });
       expect([rj.status, rj.body.code]).toEqual([400, 'VALIDATION_MALFORMED']);
+    });
+
+    it('[TP3004-R2-01] 이미 결정이 쓴 처리 id로 다시 온 승인 · 반려 표시는 409 CONFLICT_STATE · OP_ID_USED(문서 · 이력 그대로) — 새 처리 id면 된다', async () => {
+      await setPolicy(true, true);
+      const d = await submit('tmod', [word('재사용가'), word('재사용나')]);
+      const [k1] = (await getDoc('tmod', d.id)).items.map((x) => x.key);
+      const op = randomUUID();
+      await act('tda', d.id, 'reject-items', { items: [k1], why: '설명 부족', opId: op });
+      const ap = await act('tda', d.id, 'approve', { opId: op });
+      expect((await undo('tda', d.id, ap.rev)).status).toBe(200);
+      const histN = async () => (await pg.owner.db.select({ id: H.id }).from(H).where(eq(H.docId, d.id))).length;
+      const before = await histN();
+      const rev = (await getDoc('tda', d.id)).rev;
+      for (const [kind, body] of [['approve', { opId: op }], ['reject-items', { items: [k1], why: '다시', opId: op }]] as const) {
+        const r = await req('POST', `/approvals/${d.id}/${kind}`, { who: 'tda', ifMatch: rev, body });
+        expect([r.status, r.body.code, r.body.message, r.body.detail], kind).toEqual([409, 'CONFLICT_STATE', APPR_OP_ID_USED_MSG, { reason: 'OP_ID_USED' }]);
+      }
+      expect([await histN(), (await getDoc('tda', d.id)).rev]).toEqual([before, rev]);
+      expect((await act('tda', d.id, 'approve', { opId: randomUUID() })).step).toBe('final');
     });
 
     it('[TP3005-03] 최종 승인 재검사가 실패한 뒤에는 앞 단계 승인을 되돌리지 않는다 — 409 UNDO_NONE · 단계 그대로', async () => {
