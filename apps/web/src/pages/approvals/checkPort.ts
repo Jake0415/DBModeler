@@ -25,13 +25,18 @@ type CheckIn = DictCheckRequest['items'][number];
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 const strs = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined);
 
-/** 문서 항목 → 검사 입력. 변경은 바뀐 뒤 값(after)으로 — 서버 toCheckItem(dict-check.ctx.ts)이 신청 after를 읽는 방식 그대로 */
-export function toCheckItem(it: ApprovalItem): CheckIn {
+/**
+ * 문서 항목 → 검사 입력. 변경은 바뀐 뒤 값(after)으로 — 서버 toCheckItem(dict-check.ctx.ts)이 신청 after를 읽는 방식 그대로.
+ * curDom = 변경 항목의 지금 도메인(after.dom이 없을 때 — 바뀌지 않은 칸은 원본 값으로 본다, TPG6F34-R1-02).
+ * 상세 재검사는 원본 + 바뀐 칸을 합쳐 판정한다 — POST /dictionary/check는 바뀐 칸 표시(chg)를 받지 않으므로,
+ * 사전 신청 화면(dictionary/request/check toCheckItem · change opRow)처럼 지금 약어 · 도메인을 실어 보낸다.
+ */
+export function toCheckItem(it: ApprovalItem, curDom?: string): CheckIn {
   const a = it.after ?? {};
   const o: CheckIn = { key: it.key, kind: it.kind as CheckIn['kind'], op: it.op, name: str(a.name)?.trim() || it.name };
   if (it.itemId) o.id = it.itemId;
   o.abbr = str(a.abbr)?.trim() || it.abbr;
-  const dom = str(a.dom);
+  const dom = str(a.dom) || (it.op === 'change' ? curDom : undefined);
   if (dom) o.dom = dom;
   const eng = str(a.eng);
   if (eng !== undefined) o.eng = eng;
@@ -57,9 +62,19 @@ export function toCheckItem(it: ApprovalItem): CheckIn {
   return o;
 }
 
-/** 반려되지 않은 항목(rejected = 반려 · 반려 표시 key)만 검사한다 */
-export function checkBody(d: Pick<ApprovalDetail, 'id' | 'items'>, rejected: ReadonlySet<string>): DictCheckRequest {
-  return { docId: d.id, items: d.items.filter((it) => it.status !== 'rejected' && !rejected.has(it.key)).map(toCheckItem) };
+/** 반려되지 않은 항목(rejected = 반려 · 반려 표시 key)만 검사한다. curDom = 항목 key → 지금 도메인(변경 항목, needCurDom) */
+export function checkBody(d: Pick<ApprovalDetail, 'id' | 'items'>, rejected: ReadonlySet<string>, curDom: Readonly<Record<string, string>> = {}): DictCheckRequest {
+  return { docId: d.id, items: d.items.filter((it) => it.status !== 'rejected' && !rejected.has(it.key)).map((it) => toCheckItem(it, curDom[it.key])) };
+}
+
+/** 도메인을 가지는 종류 */
+const HAS_DOM = new Set(['term', 'entity-term']);
+/**
+ * 검사에 지금 도메인이 필요한 항목 — 반려되지 않은 용어 · 엔터티 용어 변경 중 도메인을 바꾸지 않은 것(after.dom 없음).
+ * 이 항목의 지금 도메인은 사전 상세(dictionaryGetItem — relations.domain)에서 읽는다(TPG6F34-R1-02).
+ */
+export function needCurDom(d: Pick<ApprovalDetail, 'items'>, rejected: ReadonlySet<string>): ApprovalItem[] {
+  return d.items.filter((it) => it.status !== 'rejected' && !rejected.has(it.key) && it.op === 'change' && !!it.itemId && HAS_DOM.has(it.kind) && !str(it.after?.dom));
 }
 
 /** 문서 항목마다 검사 결과(항목 순서 그대로) — null = 검사 결과 없음 */
@@ -89,7 +104,6 @@ export function useDictCheck(d: ApprovalDetail | null | undefined, marks: Marks)
   const me = useMeData();
   const on = !!d && d.type === 'dict' && isLive(d.step);
   const rejected = new Set(on ? d.items.filter((it) => it.status === 'rejected' || marks[it.key] != null).map((it) => it.key) : []);
-  const body = on ? checkBody(d, rejected) : null;
   const today = useToday();
   // 검사 API(POST /dictionary/check)는 신청 권한(dict.request)만 부를 수 있다(D-072) — 없으면 부르지 않고 ‘검사 제외’(TPG6F34-06)
   const canCheck = canNow(me, 'dict.request', today);
@@ -99,8 +113,28 @@ export function useDictCheck(d: ApprovalDetail | null | undefined, marks: Marks)
   // 서버가 상세에 조회 재검사(recheck)를 실어 주면 그것이 기준이다 — 검사 API는 권한이 좁아(D-072)
   // 최종 승인자 등 열람자가 부르면 403이 난다(MS-approvals-4).
   const fromDoc = on && !marked && d.recheck && 'items' in d.recheck ? recheckResult(d.recheck) : null;
+  // 서버 검사로 보낼 변경 항목의 지금 도메인(상세 재검사처럼 원본 + 바뀐 칸 — TPG6F34-R1-02). 못 읽으면 검사하지 않는다(틀린 ‘도메인이 비어 있음’ 대신 검사 제외)
+  const need = on && canCheck && !fromDoc ? needCurDom(d, rejected) : [];
+  const cq = useQuery<Record<string, string> | null>({
+    queryKey: ['approvals', 'check-dom', me.id, d?.id ?? '', d?.rev ?? 0, need.map((it) => it.key).join('|')],
+    enabled: need.length > 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) => {
+      const got = await Promise.all(need.map((it) => api.call('dictionaryGetItem', { path: { kind: it.kind as 'term' | 'entity-term', id: it.itemId! }, signal })));
+      if (got.some((r) => !r.ok)) return null;
+      const out: Record<string, string> = {};
+      got.forEach((r, i) => {
+        const nm = r.ok ? r.data.relations.domain?.name : undefined;
+        if (nm) out[need[i]!.key] = nm;
+      });
+      return out;
+    },
+  });
+  const curDom = need.length === 0 ? {} : (cq.data ?? null);
+  const body = on && curDom ? checkBody(d, rejected, curDom) : null;
   const q = useQuery<DictCheckResult | null>({
-    queryKey: ['approvals', 'check', me.id, d?.id ?? '', d?.rev ?? 0, body ? body.items.map((x) => x.key).join('|') : ''],
+    queryKey: ['approvals', 'check', me.id, d?.id ?? '', d?.rev ?? 0, body ? JSON.stringify(body.items) : ''],
     enabled: canCheck && !fromDoc && !!body && body.items.length > 0,
     retry: false,
     refetchOnWindowFocus: false,
@@ -112,7 +146,7 @@ export function useDictCheck(d: ApprovalDetail | null | undefined, marks: Marks)
   if (!on || !d) return NONE;
   // 키가 바뀌어 받는 중이면 앞 묶음 결과(placeholder 없음 — useQuery는 키별)를 쓰지 않는다
   const res = fromDoc ?? (canCheck ? (q.data ?? null) : null);
-  return { R: toItemChecks(d, rejected, res), policyVer: res ? res.policyVer : null, loading: !fromDoc && canCheck && q.isFetching && !res };
+  return { R: toItemChecks(d, rejected, res), policyVer: res ? res.policyVer : null, loading: !fromDoc && canCheck && (q.isFetching || cq.isFetching) && !res };
 }
 
 /** 사전 문서 조회 재검사(ApprovalDetail.recheck) → 검사 결과 꼴 — 판 = 그 재검사에 쓴 오늘의 검수 기준 판 */

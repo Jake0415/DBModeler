@@ -6,6 +6,7 @@ import type { ApprovalDetail, ApprovalItem } from '@neodb/api-client';
 import type { DictKind } from '@neodb/domain';
 import { newRowKey, type BasketRow, type FieldChange } from './basket';
 import { DATA_TYPE_OF } from './values';
+import { textsDiffer } from './drafts';
 
 /** 목업 STEP_NAME(app.js 209줄) */
 export const REDO_STEP_NAME: Readonly<Record<string, string>> = { da: 'DA 승인', biz: '업무 검토', final: '최종 승인', done: '완료', withdrawn: '회수됨', rejected: '반려됨' };
@@ -128,7 +129,8 @@ const rowText = (r: BasketRow) => JSON.stringify(canon(Object.fromEntries(Object
 export function redoArchives(cur: { items: readonly BasketRow[]; reason: string; dupWhy?: string }, docId: string, orig: { items: readonly BasketRow[]; reason: string }): boolean {
   if (cur.items.length === 0) return false;
   if (!cur.items.every((r) => r.backDoc === docId)) return true;
-  if ((cur.reason ?? '') !== (orig.reason ?? '') || (cur.dupWhy ?? '') !== '') return true;
+  // 글 칸은 초안이 보관하는 목록(DRAFT_TEXTS) 그대로 비교한다 — 원본에 없는 칸(중복 허용 사유)은 빈 글(TPG6F34-R1-01)
+  if (textsDiffer(cur, orig)) return true;
   if (cur.items.length !== orig.items.length) return true;
   return cur.items.some((r, i) => rowText(r) !== rowText(orig.items[i]!));
 }

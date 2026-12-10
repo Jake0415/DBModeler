@@ -27,7 +27,7 @@ import { josa, ruleCharsText } from '@neodb/rules';
 import { addBlockText, blocking, CHECK_READ_FAIL, checkBody, checkSig, DEFAULT_CHECK, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
 import { cascadeOf, chgNote, manualText, type CascadeRow, type TermRef } from './cascade';
 import { abbrOwner, ensureDictCtx, invalidateDictCtx, lineView, similarWord, srcName, useDictCtx } from './ctx';
-import { addDraft, nowStr, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
+import { addDraft, draftBasket, nowStr, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
 import type { RedoBanner } from './redo';
 import { pendingDoc } from './sel';
 import { domainName, domainPhys, domainRow, domGuess, DOMAIN_TYPES, entityRow, groupsOf, termRow, TERM_DOMAINS, typeLabel, typeSpec, wordRow, type FormResult } from './forms';
@@ -720,7 +720,7 @@ function PanelBody(props: PanelProps) {
       toast(`초안 ‘${d.name}’${eulReul(d.name)} 불러오지 않았습니다 — ${had ? '지금 바구니를 초안으로 보관하지 못했습니다' : '초안 목록을 저장하지 못했습니다'}(저장 공간 부족). 초안을 정리한 뒤 다시 불러오세요`, 'danger');
       return;
     }
-    upd(() => ({ ...EMPTY_BASKET, items: d.items, reason: d.reason }));
+    upd(() => ({ ...EMPTY_BASKET, ...draftBasket(d) }));
     toast(`초안 ‘${d.name}’${eulReul(d.name)} 불러왔습니다${had ? ' — 지금 바구니는 초안으로 보관했습니다' : ''}`, 'info');
   };
   const drDel = (d: Draft) => {

@@ -99,7 +99,7 @@ describe('초안 — 사용자별 브라우저 저장(MD-18 · 목업 app.js 125
     const b = { ...EMPTY_BASKET, items: [word('제출', 'SBMT')], reason: '사유' };
     const L = addDraft(readDrafts(s, 'u'), '산출물', b, new Date('2026-12-07T00:00:00Z'), 'd1');
     writeDrafts(s, 'u', L);
-    expect(readDrafts(s, 'u')).toEqual([{ id: 'd1', name: '산출물', at: '2026-12-07T00:00:00.000Z', items: b.items, reason: '사유' }]);
+    expect(readDrafts(s, 'u')).toEqual([{ id: 'd1', name: '산출물', at: '2026-12-07T00:00:00.000Z', items: b.items, reason: '사유', dupWhy: '' }]);
     expect(readDrafts(s, 'v')).toEqual([]);
     // 이름이 비면 ‘초안 n’
     expect(addDraft(L, '  ', b, new Date(), 'd2')[0]!.name).toBe('초안 2');
