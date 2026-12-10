@@ -974,3 +974,8 @@
 | F-966 | 낮음 | [속도] T-P3-101 보고 — domain error.import.blocked 문구(‘파일 전체를 막는 오류’) 중립화는 apps/api openapi.json 예시와 함께 바꿔야 함 — 서버 detail.gate는 이미 맞음(F-386), 화면 문구는 gate로 | T-P3-101 | 103 · 303 |
 | F-967 | 중간 | [속도] T-P3-101 판단 — 사전 엑셀 일괄 파일 안 같은 이름 · 코드값 겹침은 ‘앞 행이 이김’(10만 행 스트리밍). 목업 첫 판정은 두 행 모두 오류로 보일 수 있음 → 105 화면 단언에서 차이 나면 조정자 판단 | T-P3-101 | 105 |
 | F-968 | 중간 | [속도] T-P3-008 보고 — 남은 계약 칸: F-400(0003 search_extra_of가 ASCII 공백만 지워 NBSP 금칙어 검색 누락 — 마이그레이션) · F-934 fcha 10자리 이상(계약 maximum ↔ 파서 9자리) · F-935 history after 문구 · F-938 rulesVerAtSubmit 계약 문구(서버는 사전도 실음) | T-P3-008 | 004(다음 계약) |
+| F-969 | 중간 | [속도] T-P3-009 보고 — check-context DictCheckClass에 id가 없어 신규 도메인 분류 id(classId)를 못 보냄. 계약 보강 | T-P3-004(계약) |
+| F-970 | 중간 | [속도] T-P3-009 보고 — MS-dictionary-1 fixme는 states-gen 생성물(P3 배정). 008 · 009 병합 뒤 배정 변경 + e2e:states:gen 재생성 | 조정자 · QA(009 E2E 회차) |
+| F-971 | 높음 | [속도] T-P3-009 — 빈 /dictionary가 최근 변경(8건)이 되어 전체를 기대하던 기존 E2E(dictionary-g6b09 · req-g6b16-a/c · g6b08 · approvals-g6b11 · s18 · dict-request · support.ts · perf · dictionary.spec 513 등)는 ?all=1로 맞춰야 할 수 있음. 008 · 009 병합 뒤 E2E 회차에서 확인 · fixme 해제(g6b09 1285 · 1313 · 1409, p3cov 351 ~ 454) | 009 E2E 회차(008 병합 뒤) |
+| F-972 | 낮음 | [속도] T-P3-009 보고 — p3cov 511 [BH-dictionary-216] 시험 문구 ‘결재함 경고’ ≠ 목업 ‘결재함에 경고가 뜨고’ — 시험 문구 고침 | 009 E2E 회차 |
+| F-973 | 낮음 | [속도] T-P3-009 보고 — 사전 머리 ‘기관 사전 제정 n차(공표)’ 배지(BH-dictionary-001) 공표 자료 계약 없음 | T-P3-004(계약) |
