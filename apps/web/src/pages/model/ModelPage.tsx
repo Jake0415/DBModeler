@@ -93,6 +93,7 @@ import { fmtAt } from './recover/RecoverBand';
 import type { ModelImportHistoryEntry } from '@neodb/api-client';
 import { checkCounts } from '../model-confirm/modelCheckPort';
 import { ModelFlowBand } from './ModelFlowBand';
+import { useStdSettleToast } from './stdSettle';
 import '@xyflow/react/dist/base.css';
 import '../../styles/model.css';
 
@@ -1294,6 +1295,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   }, [open]);
   const hasRole = access.state !== 'hidden';
   const editable = access.state === 'show' && !state.lock;
+  // BH-model-016: 열 때 연결된 용어 신청 결과 알림(편집 가능한 작업 버전만 — 목업 2770 ~ 2778)
+  useStdSettleToast({ api, areaId: area.id, ver: area.version.ver, on: editable && !perf && !demo && area.version.state === 'edit', me: me.id, toast });
   // 523 — 결재 중 · 확정본은 그 문구, 그 밖의 막힘은 406 이유 그대로
   const workWhy =
     access.state === 'dim'

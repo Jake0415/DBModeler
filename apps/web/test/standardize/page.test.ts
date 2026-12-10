@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderApp } from '../render';
 import { meOf } from '../fixtures';
-import { A1, A2, BASIS, ROWS, countsOf, fakeStd, row, stdSentOf, type FakeStd } from './stdServer';
+import { A1, A2, BASIS, ROWS, countsOf, defaultPreview, fakeStd, row, stdSentOf, type FakeStd } from './stdServer';
 import { area } from '../catalogServer';
 import { CheckpointError, installCheckpointPort, type Checkpoint, type RestoreReq, type RestoreResult } from '../../src/pages/model/history/checkpointPort';
 
@@ -29,6 +29,18 @@ async function open(path: string, who = 'tmodin', setup?: (f: FakeStd) => void) 
   return { f, view };
 }
 const sentBody = (f: FakeStd, op: string, i = 0) => stdSentOf(f, op)[i]!.body as { picks: Array<Record<string, unknown>>; basis?: unknown };
+/**
+ * 승인 띠 [반영]의 첫 미리보기에 ‘분석 뒤 바뀐 대상(changed)’을 하나 싣는다 — 바뀐 대상이 있어야 적용 창(재검토)이 뜬다(목업 471 ~ 490 · F-860).
+ * 적용 창 경로의 불변식 시험이 창을 여는 데 쓴다. ids = 띠의 승인 행 전부(보내는 picks와 같은 순서), changed = 그중 바뀐 행
+ */
+const queueChangedBand = (f: FakeStd, ids: string[], changed: string) => {
+  const pv = defaultPreview(
+    f,
+    ids.map((id) => ({ itemId: id, kind: 'attr' as const, action: 'apply_term' })),
+  );
+  pv.review.push({ itemId: changed, kind: 'attr', why: 'changed', fields: { name: { before: changed, after: `${changed}x` } } });
+  f.stdQueue.preview = [{ status: 200, body: pv }, ...(f.stdQueue.preview ?? [])];
+};
 
 describe('머리 · 칩 · 표', () => {
   it('[SC-34][BH-standardize-001][BH-standardize-002][BH-standardize-003] 경로 · 영역 메뉴(표준 맞추기 눌림) · 범위 배지 · 제목', async () => {
@@ -467,13 +479,35 @@ describe('띠', () => {
     await open('/standardize?area=a1&from=import&imp=zz');
     expect($('#from-import-t').textContent).toBe('가져오기가 끝나 열었습니다. 가져온 구조를 ‘인사관리’ 영역 v4 기준으로 분석했습니다.');
   });
-  it('[BH-standardize-057] 승인된 용어(T-DONE) 띠 — [반영]은 그 행만 적용 창에(화면의 선택은 그대로)', async () => {
+  it('[BH-standardize-057] 승인된 용어(T-DONE) 띠 — [반영]은 그 행만 보내고, 바뀐 대상이 없으면 창 없이 바로 모델로(목업 standardize.html 471 ~ 490 · F-860)', async () => {
     const { f } = await open('/standardize?area=a1', 'tmodin', (f) => f.rows.push(row({ itemId: 'd1', st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: 'T-9', name: 'd1', phys: 'D1', domainId: null } })));
     expect($('#done-band-t').textContent).toBe('승인된 용어 1건 반영 가능 — 신청한 용어가 결재를 마쳤습니다. 모델에 반영하면 표준이 됩니다.');
+    expect($('#sd-n').textContent).toBe('4건 선택');
+    fireEvent.click($('#done-apply'));
+    await waitFor(() => expect(stdSentOf(f, 'apply')).toHaveLength(1));
+    expect(sentBody(f, 'preview').picks.map((p) => p.itemId)).toEqual(['d1']);
+    // 화면에서 고른 4건은 보내지 않는다 — 승인 행만
+    expect((stdSentOf(f, 'apply')[0]!.body as { picks: Array<{ itemId: string }> }).picks.map((p) => p.itemId)).toEqual(['d1']);
+    expect(document.querySelector('#mo-apply')).toBeNull();
+    await waitFor(() => expect(loc()).toBe('/model?area=a1'));
+  });
+  it('[BH-standardize-057] 승인된 용어 [반영] — 분석 뒤 바뀐 대상이 있으면 바로 반영하지 않고 확인을 받는다(적용 창 · 재검토)', async () => {
+    const { f } = await open('/standardize?area=a1', 'tmodin', (f) => f.rows.push(row({ itemId: 'd1', st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: 'T-9', name: 'd1', phys: 'D1', domainId: null } })));
+    f.stdQueue.preview = [
+      {
+        status: 200,
+        body: {
+          basis: BASIS,
+          changes: [{ itemId: 'd1', kind: 'attr', entityId: 'E1', action: 'apply_term', fields: {}, was: { name: 'd1x' } }],
+          summary: { modelChanges: 1, dictRequests: 0, candidates: 0, left: 0, physChanges: 0 },
+          review: [{ itemId: 'd1', kind: 'attr', why: 'changed', fields: { name: { before: 'd1', after: 'd1x' } } }],
+        },
+      },
+    ];
     fireEvent.click($('#done-apply'));
     await waitFor(() => expect(document.querySelector('#mo-apply')).not.toBeNull());
-    expect(sentBody(f, 'preview').picks.map((p) => p.itemId)).toEqual(['d1']);
-    expect($('#sd-n').textContent).toBe('4건 선택');
+    expect(stdSentOf(f, 'apply')).toHaveLength(0);
+    expect(loc()).toBe('/standardize?area=a1');
   });
   it('[BH-standardize-061] 사전에 없는 것은 없고 검수 위반만 — ‘검수 기준 위반 N건’ + [행 보기]', async () => {
     await open('/standardize?area=a1', 'tmodin', (f) => (f.rows = f.rows.filter((r) => r.st !== 'comb' && r.st !== 'unreg')));
@@ -594,15 +628,14 @@ describe('수정 1(TP2504-01 · 02 · 05 · 06 · 07)', () => {
     expect(await screen.findByText(/확정 결재 중이라 고칠 수 없습니다/)).toBeTruthy();
     expect(document.querySelector('#sd-bar')).toBeNull();
   });
-  it('[TP2504-07][BH-standardize-057] 승인된 용어 [반영] → 그 행만 미리보기 → 적용 창 → 적용(동료 편집 재검토 경로)', async () => {
+  it('[TP2504-07][BH-standardize-057] 승인된 용어 [반영] → 그 행만 미리보기 → 바뀐 대상 없음 → 적용(동료 편집 재검토 경로 · 같은 적용 순서) → back으로', async () => {
     const { f } = await open('/standardize?area=a1&back=%2Fmypage', 'tmodin', (x) => x.rows.push(row({ itemId: 'd1', st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: 'T-9', name: 'd1', phys: 'D1', domainId: null } })));
     fireEvent.click($('#done-apply'));
-    await waitFor(() => expect(document.querySelector('#mo-apply')).not.toBeNull());
-    expect(sentBody(f, 'preview').picks).toEqual([{ itemId: 'd1', kind: 'attr', action: 'apply_term', termId: 'T-9' }]);
-    fireEvent.click($('#ap-go'));
     await waitFor(() => expect(stdSentOf(f, 'apply')).toHaveLength(1));
+    expect(sentBody(f, 'preview').picks).toEqual([{ itemId: 'd1', kind: 'attr', action: 'apply_term', termId: 'T-9' }]);
     expect((stdSentOf(f, 'apply')[0]!.body as { picks: Array<{ itemId: string }> }).picks.map((p) => p.itemId)).toEqual(['d1']);
     expect(stdSentOf(f, 'preview')).toHaveLength(2);
+    await waitFor(() => expect(loc()).toBe('/mypage'));
   });
   it('[TP2504-07] [반영] 미리보기가 409 LOCK_HELD → 알림 + 조회 전용(권한 · 잠금 재확인)', async () => {
     const { f } = await open('/standardize?area=a1', 'tmodin', (x) => x.rows.push(row({ itemId: 'd1', st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: 'T-9', name: 'd1', phys: 'D1', domainId: null } })));
@@ -659,6 +692,7 @@ describe('수정 2(TP2504-01 · 06 · R1-02)', () => {
     fireEvent.change($('#sx-why'), { target: { value: '외부 연계' } });
     fireEvent.click($('#sx-go'));
     await waitFor(() => expect(trOf('at4').textContent).toContain('사유: 외부 연계'));
+    queueChangedBand(f, ['d1'], 'd1');
     fireEvent.click($('#done-apply'));
     await waitFor(() => expect(document.querySelector('#mo-apply')).not.toBeNull());
     expect(sentBody(f, 'preview').picks).toEqual([{ itemId: 'd1', kind: 'attr', action: 'apply_term', termId: 'T-9' }]);
@@ -743,6 +777,7 @@ describe('수정 3(불변식 — TP2504-01 · 03 · 06 · R2-01)', () => {
 
   it('[TP2504-R2-01][ST-R07] 승인 띠 적용 창을 띄운 뒤 목록 갱신에서 승인 행이 사라지면 — 보관한 표시 정보로 그대로 그리고 그 행은 재검토(지워짐) · 적용 대상에서 뺌', async () => {
     const { f } = await open('/standardize?area=a1', 'tmodin', (x) => x.rows.push(doneRow()));
+    queueChangedBand(f, ['d1'], 'd1');
     fireEvent.click($('#done-apply'));
     await waitFor(() => expect(document.querySelector('#mo-apply')).not.toBeNull());
     f.rows = f.rows.filter((r) => r.itemId !== 'd1');
@@ -843,6 +878,7 @@ describe('수정 4(입력 전부 · 경로 전부 — TP2504-01 · 03 · R2-01)'
 
   it('[TP2504-R2-01][ST-R07] 승인 띠 적용 중 사라진 행은 기준 바뀜 자동 재미리보기에도 보내지 않음', async () => {
     const { f } = await open('/standardize?area=a1', 'tmodin', (x) => x.rows.push(doneRow('d1'), doneRow('d2')));
+    queueChangedBand(f, ['d1', 'd2'], 'd1');
     fireEvent.click($('#done-apply'));
     await waitFor(() => expect(document.querySelector('#mo-apply')).not.toBeNull());
     f.rows = f.rows.filter((r) => r.itemId !== 'd1');
@@ -905,11 +941,10 @@ describe('수정 5(요청은 최신 행에서 — TP2504-01 · R4-01)', () => {
       x.rows.push(doneRow('d1'));
       wrap(x);
     });
-    fireEvent.click($('#done-apply'));
-    await waitFor(() => expect(document.querySelector('#mo-apply')).not.toBeNull());
+    // 바뀐 대상이 없는 승인 띠 [반영]은 창 없이 바로 적용을 보낸다(F-860) — 그 적용이 409로 돌아오는 경로
     f.stdQueue.apply = [{ status: 409, body: { code: 'ALIGN_BASIS_CHANGED', message: 'x', detail: { changed: ['dict'], basis: BASIS } } }];
     h.on = true;
-    fireEvent.click($('#ap-go'));
+    fireEvent.click($('#done-apply'));
     await waitFor(() => expect(h.held).toBe(true));
     f.rows = f.rows.filter((r) => r.itemId !== 'd1');
     await relist(f);
@@ -1053,9 +1088,11 @@ describe('수정 5(요청은 최신 행에서 — TP2504-01 · R4-01)', () => {
   it('[TP2504-R5-04][ST-R07] 적용을 기다리는 사이 목록이 판정 생성 중(building)이 되면 409 자동 재미리보기는 보류 — 삭제로 표시하지 않고 창을 닫지 않음', async () => {
     const { h, wrap } = holder((m, p) => m === 'POST' && p.endsWith('/std-align/apply'));
     const { f } = await open('/standardize?area=a1', 'tmodin', (x) => {
-      x.rows.push(doneRow('d1'));
+      x.rows.push(doneRow('d1'), doneRow('d2'));
       wrap(x);
     });
+    // 창 경로 — d2가 분석 뒤 바뀌어 적용 창이 뜬다(F-860). d1만 적용으로 보낸다(d2는 확인 전)
+    queueChangedBand(f, ['d1', 'd2'], 'd2');
     fireEvent.click($('#done-apply'));
     await waitFor(() => expect(document.querySelector('#mo-apply')).not.toBeNull());
     f.stdQueue.apply = [{ status: 409, body: { code: 'ALIGN_BASIS_CHANGED', message: 'x', detail: { changed: ['dict'], basis: BASIS } } }];

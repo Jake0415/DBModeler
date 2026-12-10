@@ -429,6 +429,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     };
   }, [menu]);
   const [preview, setPreview] = useState<StdAlignPreview | null>(null);
+  const previewNow = preview;
   const flowRef = useRef<FlowState>(newFlowState());
   const [, bump] = useState(0);
   const [reqWhy, setReqWhy] = useState('');
@@ -688,22 +689,30 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     seedReview(st, r.data);
     flowRef.current = st;
     setApplySet({ ...s, pin });
+    // 승인 용어 [반영](목업 standardize.html 471 ~ 490 · F-860): 분석 뒤 바뀐 대상 · 빠질 대상이 없으면 창 없이 바로 같은 적용 순서로 반영한다.
+    // 바뀐 대상이 있으면 적용 창(재검토)에서 확인을 받는다 — 목업의 ‘바뀌지 않은 것만 / 확인함’ 선택과 같은 자리
+    if (src === 'band' && !r.data.review.length && !st.review.size && !st.skips.size) {
+      await doApply({ set: { ...s, pin }, preview: r.data });
+      return;
+    }
     setPreview(r.data);
   };
 
   /** 적용 진입 잠금 — 첫 비동기 호출(authGetMe) 전에 건다. busy(상태)는 그 뒤에야 켜져 두 번 누름을 못 막는다(TPG6F06-05) */
   const entering = useRef(false);
-  const doApply = async () => {
+  /** direct = 창 없이 바로 반영(승인 용어 [반영]) — 상태(applySet · preview)가 아직 그려지기 전이라 값을 직접 넘긴다 */
+  const doApply = async (direct?: { set: ApplySet; preview: StdAlignPreview }) => {
     if (entering.current) return;
     entering.current = true;
     try {
-      await applyOnce();
+      await applyOnce(direct);
     } finally {
       entering.current = false;
     }
   };
-  const applyOnce = async () => {
-    const set = applySet;
+  const applyOnce = async (direct?: { set: ApplySet; preview: StdAlignPreview }) => {
+    const set = direct?.set ?? applySet;
+    const preview = direct?.preview ?? previewNow;
     if (!preview || !set || busy) return;
     // 다른 탭에서 로그인 사용자가 바뀌었으면(같은 세션 쿠키) 적용하지 않는다(BH-standardize-045 · 목업 435 liveRoleChanged → staleRoleToast). 창은 그대로
     const who = await api.call('authGetMe', {});
