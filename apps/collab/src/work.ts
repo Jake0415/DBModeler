@@ -72,6 +72,15 @@ export async function recordWork(tx: DbTx, areaId: string, ver: number, v: Locke
   return true;
 }
 
+/**
+ * 이미 작업 중인가 — 잠그지 않고 본다(TP3013-05). 작업 중이면 저장이 기록할 것이 없어 버전 행을 잠그지 않는다.
+ * 갱신을 넣은 **뒤**의 값은 확실하다: ydoc_updates의 외래 키 확인(FOR KEY SHARE)이 커밋까지 PUT …/work(FOR UPDATE)를 막는다.
+ */
+export async function isDoing(tx: DbTx, areaId: string, ver: number): Promise<boolean> {
+  const [r] = await tx.select({ st: MV.workSt }).from(MV).where(and(eq(MV.areaId, areaId), eq(MV.ver, ver)));
+  return r?.st === 'doing';
+}
+
 /** 잠그고 기록 — 손 편집 저장(Store.saveBatch). 트랜잭션의 첫 문장이어야 한다(잠금 순서) */
 export async function touchWork(tx: DbTx, areaId: string, ver: number, by: string): Promise<boolean> {
   const v = await lockVersion(tx, areaId, ver);

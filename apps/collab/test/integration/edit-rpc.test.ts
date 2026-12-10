@@ -29,9 +29,9 @@ describe('통합: 완전히 지우기 · 물리에 반영(T-P3-013)', () => {
   const work = async (areaId: string) => (await w.sql<{ st: string | null; rev: string }>('select work_st as st, work_rev as rev from model.model_versions where area_id = $1', [areaId]))[0]!;
   /** 편집하고 서버에 저장될 때까지 */
   async function edit(c: TestClient, fn: (doc: Y.Doc) => void) {
-    const n = c.acked;
+    const s = c.lastAckSeq; // ACK 수로 기다리면 늦게 온 첫 동기화 ACK(내용 없음)를 저장으로 센다
     c.doc.transact(() => fn(c.doc));
-    await waitFor(() => c.acked > n, 10_000, '저장');
+    await waitFor(() => c.lastAckSeq > s, 10_000, '저장');
   }
   async function rpc(p: string, body: unknown, secret = SECRET) {
     const res = await fetch(`${srv.rpcUrl}${p}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-neodb-rpc-secret': secret }, body: JSON.stringify(body) });

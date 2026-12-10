@@ -23,9 +23,9 @@ describe('통합: 역할 변경 · 작성 상태 · 전체 되돌리기 알림(T
   const open = async (areaId: string, who = 'mod', tok = w.tok[who]!) => { const c = await TestClient.open({ url: srv.url, name: docName(areaId, 1), cookie: tok }); clients.push(c); return c; };
   const outbox = async (topic: string, areaId: string) => (await w.sql<{ payload: Record<string, unknown> }>(`select payload from outbox.events where topic = $1 and payload->>'areaId' = $2 order by id`, [topic, areaId])).map((r) => r.payload);
   async function edit(c: TestClient, id: string) {
-    const n = c.acked;
+    const s = c.lastAckSeq;
     addEntity(c.doc, { id, name: id });
-    await waitFor(() => c.acked > n, 10_000, '저장');
+    await waitFor(() => c.lastAckSeq > s, 10_000, '저장');
   }
   const notifyUser = (id: string) => w.sql(`select pg_notify('iam_sess_rev', $1)`, [JSON.stringify({ userId: id, rev: 0 })]);
   const setDone = (areaId: string) => w.sql(`update model.model_versions set work_st = 'done', work_rev = 3, work_start_at = now(), work_done_at = now(), work_done_by = 'mod2' where area_id = $1`, [areaId]);
@@ -78,6 +78,71 @@ describe('통합: 역할 변경 · 작성 상태 · 전체 되돌리기 알림(T
     expect(c.closeReasons.find((r) => r !== '')).toBe('role-changed');
     expect(await w.sql('select 1 from model.ydoc_updates where area_id = $1', [areaId])).toHaveLength(0);
     await w.sql(`delete from iam.user_roles where user_id = 'mod3' and role = 'da'`);
+  });
+
+  // 리뷰 1 TP3013-02 — 쓰기 차례(서버 묶음의 쓰기 문 · 쓰기 구간)를 기다리던 갱신은 그사이 회수되면 이전 권한으로 반영하지 않는다
+  for (const wait of ['쓰기 문', '쓰기 구간'] as const) {
+    for (const why of ['role-changed', 'session-revoked'] as const) {
+      it(`[F-804][BH-model-427] TP3013-02 ${wait}에서 기다리던 편집 — 그사이 회수되면 버린다 · 닫힘 ${why}`, async () => {
+        const areaId = await w.newArea('HR', `${wait} ${why}`);
+        const c = await open(areaId, 'mod3', await w.newSession('mod3'));
+        const ctl = srv.ctls.get(docName(areaId, 1))!;
+        let free: () => void;
+        if (wait === '쓰기 문') free = await ctl.batchBegin(Date.now() + 30_000);
+        else { const h = await ctl.enter(null as never); free = () => ctl.leave(h); }
+        try {
+          addEntity(c.doc, { id: 'held', name: '기다림' });
+          await new Promise((r) => setTimeout(r, 400)); // 메시지가 차례를 기다리는 곳까지
+          if (why === 'role-changed') await w.sql(`insert into iam.user_roles (user_id, role) values ('mod3', 'da')`);
+          await w.sql(`update iam.users set sess_rev = sess_rev + 1 where id = 'mod3'`);
+          await notifyUser('mod3');
+          await waitFor(() => c.closeReasons.some((r) => r !== ''), 5000, '닫힘');
+        } finally {
+          free();
+          await w.sql(`delete from iam.user_roles where user_id = 'mod3' and role = 'da'`);
+        }
+        await new Promise((r) => setTimeout(r, 400));
+        await ctl.flush();
+        expect(await w.sql('select 1 from model.ydoc_updates where area_id = $1', [areaId])).toHaveLength(0);
+        expect(entitiesMap(ctl.document).has('held')).toBe(false);
+        expect(c.closeReasons.filter((r) => r !== '')[0]).toBe(why);
+      });
+    }
+  }
+
+  it('[F-804] TP3013-02 쓰기 문에서 기다리는 중 로그아웃(세션 행 삭제 · 알림 없음) → 버리고 session-revoked', async () => {
+    const areaId = await w.newArea('HR', '대기 로그아웃');
+    const c = await open(areaId, 'mod3', await w.newSession('mod3'));
+    const ctl = srv.ctls.get(docName(areaId, 1))!;
+    const free = await ctl.batchBegin(Date.now() + 30_000);
+    try {
+      addEntity(c.doc, { id: 'held', name: '기다림' });
+      await new Promise((r) => setTimeout(r, 400));
+      await w.sql(`delete from iam.sessions where user_id = 'mod3'`);
+    } finally {
+      free();
+    }
+    await waitFor(() => c.closeReasons.some((r) => r !== ''), 5000, '닫힘').catch(() => undefined);
+    await ctl.flush();
+    expect(await w.sql('select 1 from model.ydoc_updates where area_id = $1', [areaId])).toHaveLength(0);
+    expect(c.closeReasons.find((r) => r !== '')).toBe('session-revoked');
+  });
+
+  it('[F-804] TP3013-02 회수가 없으면 — 쓰기 문 · 쓰기 구간에서 기다린 편집은 그대로 저장된다', async () => {
+    const areaId = await w.newArea('HR', '대기 정상');
+    const c = await open(areaId);
+    const ctl = srv.ctls.get(docName(areaId, 1))!;
+    const end = await ctl.batchBegin(Date.now() + 30_000);
+    addEntity(c.doc, { id: 'k1', name: 'k1' });
+    await new Promise((r) => setTimeout(r, 300));
+    end();
+    await waitFor(() => c.lastAckSeq >= 1, 5000, '문 뒤 저장');
+    const h = await ctl.enter(null as never);
+    addEntity(c.doc, { id: 'k2', name: 'k2' });
+    await new Promise((r) => setTimeout(r, 300));
+    ctl.leave(h);
+    await waitFor(() => c.lastAckSeq >= 2, 5000, '구간 뒤 저장');
+    expect(c.closeReasons.filter((r) => r !== '')).toEqual([]);
   });
 
   it('[F-716][BH-model-534] 첫 손 편집 저장 → outbox model.work doing · touch · rev 1 한 건 + worker 깨우기, 두 번째 저장은 없음', async () => {

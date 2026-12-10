@@ -108,10 +108,10 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       for (const c of ctl.connections()) {
         if (c.context.userId !== s.userId) continue;
         const why = closeReason(c.context, ctl.systemCode, today);
-        if (why) { c.close({ code: 4401, reason: why }); continue; }
+        if (why) { ctl.closeConn(c, 4401, why); continue; }
         // 역할 · 담당 변경 — 다음 판정부터
         if (s.user) c.context.actor = toActor(s.user);
-        if (!canView(c.context.actor, ctl.systemCode, today)) { c.close({ code: 4404, reason: 'not-found' }); continue; }
+        if (!canView(c.context.actor, ctl.systemCode, today)) { ctl.closeConn(c, 4404, 'not-found'); continue; }
         touched = true;
       }
       if (touched) ctl.sweep(today);
@@ -256,7 +256,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
   function closeSession(sessionId: string): void {
     goneSessions.add(sessionId);
     sessionChecked.delete(sessionId);
-    for (const ctl of ctls.values()) for (const c of ctl.connections()) if (c.context.sessionId === sessionId) c.close({ code: 4401, reason: 'session-revoked' });
+    for (const ctl of ctls.values()) for (const c of ctl.connections()) if (c.context.sessionId === sessionId) ctl.closeConn(c, 4401, 'session-revoked');
   }
   async function sessionStillThere(sessionId: string, userId: string): Promise<boolean> {
     if (goneSessions.has(sessionId)) return false;
@@ -269,6 +269,18 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     }
     sessionChecked.set(sessionId, Date.now());
     return true;
+  }
+  /**
+   * 쓰기 차례(쓰기 문 · 쓰기 구간)를 기다린 뒤 적용 바로 앞의 재판정(TP3013-02) — 동기(메모리만). 기다리는 사이 서버가 닫았거나 세션 · 역할이 회수됐으면 던진다.
+   * 사용자가 스스로 끊은 연결은 자격이 그대로면 버리지 않는다(이미 보낸 편집). 그런 연결은 알림이 actor를 고치지 못하므로 최신 역할 · 담당을 여기서 맞춘다.
+   */
+  function assertLive(ctl: DocCtl, c: Conn, ctx: Ctx, today: string): void {
+    const why = ctl.closedReason(c) ?? closeReason(ctx, ctl.systemCode, today)
+      ?? (goneSessions.has(ctx.sessionId) ? 'session-revoked' : ctx.expiresAt <= Date.now() ? 'session-expired' : null);
+    if (why) { ctl.countReject(why); throw deny(why, 4401); }
+    const u = users.get(ctx.userId)?.user;
+    if (u) ctx.actor = toActor(u);
+    if (!canView(ctx.actor, ctl.systemCode, today)) { ctl.countReject('not-found'); throw deny('not-found', 4404); }
   }
   const sessionTimer = setInterval(() => {
     const ids = new Map<string, string>();
@@ -446,7 +458,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       if (ctl.dead) throw deny('owner-conflict', 4409);
       // 최종 판정(§13.2 · TP2602c-R1-01 · 02) — 동기화 응답을 만들기 전 마지막 기다림 자리. 이 뒤 읽기(SyncStep1) 응답까지 기다림이 없다
       await admit(ctl, c, ctx);
-      const today = todayStr();
+      let today = todayStr();
       if (type === SYNC_STEP1) {
         c.readOnly = ctl.blockReason(ctx, today) !== null;
         seqAfterSync.add(c); // 동기화 응답(SyncStep2) 뒤 afterHandleMessage가 반영 순번을 보낸다(T-P2-406s)
@@ -457,12 +469,19 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
         throw deny('unsupported-sync-type', 4400);
       }
       // 서버 묶음 중이면 끝날 때까지 기다린다(T-P2-403b — 묶음 기한 안에 열린다). 기다린 뒤 문서가 내려갔으면 닫는다
-      for (let g = ctl.writeGate; g !== null; g = ctl.writeGate) await g;
+      // 기다렸으면 세션 행을 다시 본다(알림 없는 로그아웃 — TP3013-02). 그 조회 동안 다음 묶음이 문을 닫았으면 다시 기다린다
+      while (ctl.writeGate !== null) {
+        await ctl.writeGate;
+        if (ctl.dead) throw deny('owner-conflict', 4409);
+        if (!(await sessionStillThere(ctx.sessionId, ctx.userId))) throw deny(ctl.closedReason(c) ?? closeReason(ctx, ctl.systemCode, todayStr()) ?? 'session-revoked', 4401);
+      }
       if (ctl.dead) throw deny('owner-conflict', 4409);
       const entering = ctl.enter(c);
       const hold = entering instanceof Promise ? await entering : entering;
+      today = todayStr();
       try {
         if (!ctl.keep(hold, document)) throw deny('load-failed', 4500);
+        assertLive(ctl, c, ctx, today); // 마지막 기다림 뒤 — 여기부터 적용까지 기다림이 없다
         // 새 내용이 없는 동기화 응답(SyncStep2)은 쓰기가 아니다 — 판정 · 빈도에 세지 않는다
         if (type === SYNC_STEP2 && Y.snapshotContainsUpdate(Y.snapshot(document), payload)) {
           c.readOnly = ctl.blockReason(ctx, today) !== null;

@@ -5,7 +5,7 @@ import { sql } from 'drizzle-orm';
 import { appendYdocUpdates, insertAudit, latestCheckpoint, schema, updatesAfter, type Db, type DbTx, type YdocCheckpoint, type YdocUpdate } from '@neodb/db';
 import { MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice, type CheckpointStats, type ModelCheckpointKind } from '@neodb/domain';
 import type { DocTarget } from './access.js';
-import { touchWork } from './work.js';
+import { isDoing, touchWork } from './work.js';
 
 /** 버전 행 + 고정 칸(0009) */
 export interface VersionRow {
@@ -150,8 +150,12 @@ export class Store {
     await this.db.transaction(async (tx) => {
       // 버전 행 잠금을 가장 먼저 잡는다(잠금 순서) — 작성 상태 기록(work.ts). 사람의 편집이 없는 저장(서버 보정만)은 기록하지 않는다
       const by = rows.findLast((r) => r.userId !== null)?.userId;
-      if (by) await touchWork(tx, areaId, ver, by);
+      // 이미 작업 중이면 잠그지 않는다(TP3013-05)
+      const doing = by ? await isDoing(tx, areaId, ver) : false;
+      if (by && !doing) await touchWork(tx, areaId, ver, by);
       await appendYdocUpdates(tx, rows.map((r) => ({ areaId, ver, seq: r.seq, userId: r.userId, batchId: r.batchId, update: Buffer.from(r.update) })));
+      // 위에서 본 뒤 갱신을 넣기까지 사이에 작업 완료로 커밋됐으면(넣기가 그 커밋을 기다림) 여기서 돌린다 — 이 뒤로는 커밋까지 바뀌지 않는다
+      if (by && doing && !(await isDoing(tx, areaId, ver))) await touchWork(tx, areaId, ver, by);
       const items = rows.flatMap((r) => [...new Set(r.keys)].map((itemKey) => ({ areaId, ver, itemKey, seq: r.seq, userId: r.userId, batchId: r.batchId })));
       for (let i = 0; i < items.length; i += ITEM_CHUNK) await tx.insert(schema.itemChanges).values(items.slice(i, i + ITEM_CHUNK));
       if (cp) await tx.insert(schema.ydocCheckpoints).values(this.cpValues(areaId, ver, cp)).onConflictDoNothing();

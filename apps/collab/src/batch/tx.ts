@@ -157,7 +157,9 @@ export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
     // 업무 상태 → 감사(같은 트랜잭션 — §13.5)
     await step();
     await o.handler.businessTx(tx, req, { ...o.ctx, seqFrom: o.seq, seqTo: o.seq });
-    try {
+    // 문서를 바꾸지 않은 묶음(대상이 모두 건너뛰어짐 — applied 0)은 작성 상태를 건드리지 않는다: 작업 완료를 풀지 않고 그 감사 · outbox도 없다(TP3013-04)
+    const wrote = o.keys.length > 0 || (o.built.applied ?? 0) > 0;
+    if (wrote) try {
       await recordWork(tx, areaId, ver, v, { id: req.actor.id, name: req.actor.name, ip: req.origin.ip });
     } catch (e) {
       throw e instanceof AuditFailedError ? new BatchError('audit_failed', {}, e.message) : e;

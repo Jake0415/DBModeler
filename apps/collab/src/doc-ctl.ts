@@ -266,9 +266,13 @@ export class DocCtl implements VersionGate {
     };
   }
 
-  /** 서버가 연결을 닫는다 — 닫는 중에 이미 받은 메시지가 처리되지 않게 사유를 남긴다(closedReason) */
+  /**
+   * 서버가 연결을 닫는다 — 닫는 중에 이미 받은 메시지가 처리되지 않게 사유를 남기고(closedReason — 처음 것) 조회 전용으로 둔다
+   * (쓰기 판정 직후 Hocuspocus가 반영하기 전에 닫혀도 반영하지 않게 — TP3013-02)
+   */
   closeConn(c: Conn, code: number, reason: DenyReason): void {
-    this.closed.set(c, reason);
+    if (!this.closed.has(c)) this.closed.set(c, reason);
+    c.readOnly = true;
     c.close({ code, reason });
   }
 
