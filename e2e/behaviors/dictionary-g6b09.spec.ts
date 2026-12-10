@@ -1319,17 +1319,30 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
     await expect(page).toHaveURL(/fcha=8/);
     const q = page.getByLabel('사전 검색', { exact: true });
     const rowsNamed = (n: string) => page.locator('main').getByRole('row').filter({ hasText: n });
-    await q.fill('가계수표'); // 공통 8차(2025-11)
+    // 검색어마다 그 검색어 · fcha=8 응답을 받고 화면에 그 결과가 그려진 것(빈 결과 문구에 그 검색어)을 확인한 뒤 부재를 본다 —
+    // 바꾼 직후 이전 결과가 지워진 틈에 0건 단언이 먼저 통과하지 않게(TP3038-07)
+    const search = async (v: string) => {
+      const resp = page.waitForResponse((r) => {
+        const u = new URL(r.url());
+        return u.pathname === '/api/v1/dictionary/search' && u.searchParams.get('q') === v && u.searchParams.get('fcha') === '8';
+      });
+      await q.fill(v);
+      expect((await resp).ok(), `검색 ${v} 응답`).toBe(true);
+    };
+    await search('가계수표'); // 공통 8차(2025-11)
     await expect(rowsNamed('가계수표').first()).toBeVisible();
-    await q.fill('감가상각'); // 공통 7차(2024-11)
-    await expect(rowsNamed('감가상각')).toHaveCount(0);
-    await q.fill('가족관계'); // 행정표준코드 — 차수 없음
-    await expect(rowsNamed('가족관계')).toHaveCount(0);
-    await q.fill(ORG.word); // 기관 — 아직 공표 차수 없음
-    await expect(rowsNamed(ORG.word)).toHaveCount(0);
-    // 조건을 빼면 다시 보임(같은 검색어)
-    await page.goto(`/dictionary?q=${encodeURIComponent('감가상각')}`);
-    await expect(rowsNamed('감가상각').first()).toBeVisible();
+    // 이름이 정확히 그 검색어인 행(‘감가상각’ 검색은 8차 용어 ‘감가상각연월’ 등도 걸린다 — 그 행은 남아야 맞다)
+    const rowExact = (n: string) => page.locator('main table').first().locator('tbody tr[data-id]').filter({ has: page.locator('td b', { hasText: new RegExp(`^${n}$`) }) });
+    for (const v of ['감가상각' /* 공통 7차(2024-11) */, '가족관계' /* 행정표준코드 — 차수 없음 */, ORG.word /* 기관 — 아직 공표 차수 없음 */]) {
+      await search(v);
+      await expect(page.locator('#lh'), `${v} 결과가 그려짐(결과 줄에 그 검색어)`).toContainText(`‘${v}’`);
+      await expect(rowExact(v), `${v} 빠짐`).toHaveCount(0);
+    }
+    // 조건을 빼면 같은 검색어로 다시 보임 — 위 부재가 검색어 탓이 아니라 차수 조건 탓
+    for (const v of ['감가상각', '가족관계', ORG.word]) {
+      await page.goto(`/dictionary?q=${encodeURIComponent(v)}`);
+      await expect(rowExact(v), `${v} 조건 없이 보임`).toHaveCount(1);
+    }
   });
 
   test('[BH-dictionary-201] ?redo=회수한 내 문서 — 그 문서의 항목 · 사유로 바구니가 채워지고 보완 안내', async ({ page }) => {

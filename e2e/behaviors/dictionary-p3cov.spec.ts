@@ -6,11 +6,13 @@
 // - 실제 API · 실제 DB. 파일 시작에 worktree DB를 시드 TEMPLATE으로 되돌린다(behaviors = chromium-db 프로젝트, 차례로).
 // - 시험 자료는 API로만 만든다(DB 직접 쓰기 없음): tmod 신청 → 결재선 승인 → 반영, 사용처는 엑셀 정의서 가져오기(새 영역).
 import type { ChildProcess } from 'node:child_process';
-import type { Page } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import type { APIRequestContext, Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import {
   acct,
+  apiLogin,
   basketRows,
   daysAgo,
   detailOf,
@@ -18,6 +20,7 @@ import {
   gotoIdle,
   importModel,
   makeSystem,
+  ok,
   pageAs,
   requestDict,
   search,
@@ -28,6 +31,8 @@ import {
   type Item,
 } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import { stopCollab } from '../scenarios/collab-server';
+import { collabEnvProblem, startFixedCollab } from '../scenarios/support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 
@@ -56,6 +61,11 @@ const RECENT_FILL = [
   { name: '삼공팔나', abbr: 'SGPB' },
   { name: '삼공팔다', abbr: 'SGPC' },
 ];
+const WS = { name: `${M}사`, abbr: 'SGIS' }; // 통합ERP(SYS) 전용 단어
+const WO = { name: `${M}아`, abbr: 'SGIO' }; // 다른 시스템(SYS2) 전용 단어
+const SYS2 = { code: 'HRM', name: '인사관리' };
+// 최근 변경 8건 — 한 건씩 반영(변경 시점이 다름), 접두 ‘삼공구’라 ‘삼공일’ 검색에 안 섞임
+const RECENT8 = Array.from({ length: 8 }, (_, i) => ({ name: `삼공구${'가나다라마바사아'[i]}`, abbr: `SGQ${'ABCDEFGH'[i]}` }));
 const P3 = (why: string) => test.fixme(true, `F-837 P3 미룸: ${why}`);
 const DEFECT = (why: string) => test.fixme(true, `F-837 제품 결함: ${why}`);
 
@@ -90,6 +100,14 @@ test.beforeAll(async () => {
   await makeSystem(base(), SYS, '통합ERP');
   await importModel(base(), SYS, AREA, [{ table_name: ENT.phys, table_logical_name: ENT.name, column_name: TU.abbr, column_logical_name: TU.name, data_type: 'VARCHAR2(20)' }]);
   await waitUsage(base(), find(TU.name));
+  // 적용 범위(BH-dictionary-041, TP3038-04): 대상 시스템(통합ERP) 전용 · 다른 시스템(인사관리) 전용 단어 — 기관 공통은 WA
+  await makeSystem(base(), SYS2.code, SYS2.name);
+  await requestDict(base(), 'P3COV 적용 범위', [
+    { ...word('s', WS), after: { scope: 'system', targetSystem: SYS } },
+    { ...word('o', WO), after: { scope: 'system', targetSystem: SYS2.code } },
+  ]);
+  // 최근 변경 8건(BH-dictionary-031, TP3038-02): 한 건씩 따로 반영해 변경 시점이 모두 다르다 — 마지막에 반영한 것이 맨 위
+  for (const [i, w] of RECENT8.entries()) await requestDict(base(), `P3COV 최근 변경 ${i + 1}`, [word(`q${i}`, w)]);
 });
 
 // ── 화면 도우미 ──
@@ -119,6 +137,73 @@ async function columnValues(p: Page, head: string): Promise<string[]> {
   const i = heads.findIndex((h) => h.trim() === head);
   if (i < 0) throw new Error(`열 없음: ${head} (${heads.join(' | ')})`);
   return rowsOf(p).locator(`td:nth-child(${i + 1})`).allInnerTexts();
+}
+/** 결과 줄 ‘n건’의 n(건수가 없으면 NaN) */
+async function resultCount(p: Page): Promise<number> {
+  return Number(/(\d[\d,]*)건/.exec(await resultLine(p).innerText())?.[1]?.replace(/,/g, '') ?? NaN);
+}
+/** 결과 표 ‘이름’ 열의 이름(굵은 글씨 — 배지 · 보조 글씨 제외), 그려진 순서대로 */
+async function nameValues(p: Page): Promise<string[]> {
+  const heads = await main(p).locator('table').first().locator('thead th').allInnerTexts();
+  const i = heads.findIndex((h) => h.trim() === '이름');
+  if (i < 0) throw new Error(`열 없음: 이름 (${heads.join(' | ')})`);
+  return (await rowsOf(p).locator(`td:nth-child(${i + 1}) b`).allInnerTexts()).map((s) => s.trim());
+}
+// ── 모델 확정 신청 · 승인(API — dictionary-p3cov-b · model-g6b02와 같은 꼴) ──
+type Ver = { ver: number; rev: number; state: string };
+async function versionsOf(req: APIRequestContext, area: string): Promise<Ver[]> {
+  return (await ok<{ items: Ver[] }>(await req.get(`/api/v1/areas/${area}/versions`), '버전 목록')).items;
+}
+/** 작업 버전 확정 신청 — 반환 = 결재 문서 id. 저장 순번은 모르니 0, 409 frozenSeq면 그 순번으로 한 번 더 */
+async function submitArea(req: APIRequestContext, area: string, why: string): Promise<string> {
+  const post = async (seq: number) => {
+    const v = (await versionsOf(req, area)).find((x) => x.state === 'edit');
+    if (!v) throw new Error(`작업 버전 없음: ${area}`);
+    return req.post(`/api/v1/areas/${area}/versions/${v.ver}/submit`, { headers: { 'idempotency-key': randomUUID() }, data: { expectedRev: v.rev, expectedSeq: seq, title: why, why } });
+  };
+  let r = await post(0);
+  if (r.status() === 409) {
+    const b = (await r.json()) as { detail?: { frozenSeq?: number } };
+    if (typeof b.detail?.frozenSeq === 'number') r = await post(b.detail.frozenSeq);
+  }
+  return (await ok<{ docId: string }>(r, `확정 신청 ${why}`)).docId;
+}
+/** 표준 맞추기(API) — 작업 버전의 ‘사전에 있음’(okapply) 속성에 그 용어를 적용(조회 → 미리보기 → 적용). 가져온 속성은 이걸 거쳐야 확정 검증의 표준 판정을 통과한다 */
+async function alignArea(req: APIRequestContext, area: string): Promise<void> {
+  const v = (await versionsOf(req, area)).find((x) => x.state === 'edit');
+  if (!v) throw new Error(`작업 버전 없음: ${area}`);
+  const path = `/api/v1/areas/${area}/versions/${v.ver}/std-align`;
+  type Row = { itemId: string; kind: string; st: string; termId: string | null; proposal?: { termId?: string } | null };
+  // 목록은 worker 판정 투영이 그 영역을 돈 뒤에 채워진다 — 행이 잡힐 때까지 기다린다(60초 상한)
+  let all: Row[] = [];
+  let rows: Row[] = [];
+  for (let i = 0; i < 60 && !rows.length; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 1_000));
+    all = (await ok<{ items: Row[] }>(await req.get(`${path}?limit=200`), '표준 맞추기 목록')).items;
+    rows = all.filter((r) => r.kind === 'attr' && r.st === 'okapply');
+  }
+  if (!rows.length) throw new Error(`표준 맞추기: 60초 뒤에도 ‘사전에 있음’ 속성 없음(${area}) — ${JSON.stringify(all).slice(0, 600)}`);
+  const picks = rows.map((r) => ({ itemId: r.itemId, kind: r.kind, action: 'apply_term', termId: r.termId ?? r.proposal?.termId }));
+  const pv = await ok<{ basis: unknown; changes: Array<{ itemId: string; was: unknown }> }>(await req.post(`${path}/preview`, { data: { picks } }), '표준 맞추기 미리보기');
+  const was = new Map(pv.changes.map((c) => [c.itemId, c.was]));
+  await ok(
+    await req.post(`${path}/apply`, { headers: { 'idempotency-key': randomUUID() }, data: { basis: pv.basis, picks: picks.map((p) => ({ ...p, was: was.get(p.itemId) })) } }),
+    '표준 맞추기 적용',
+  );
+}
+/** 결재선 끝까지 승인(da · biz · final) */
+async function approveAll(docId: string): Promise<void> {
+  const who: Record<string, string> = { da: 'tda', biz: 'tbiz', final: 'town' };
+  for (let i = 0; i < 5; i++) {
+    const da = await apiLogin(base(), 'tda');
+    const d = await ok<{ step: string; rev: number }>(await da.get(`/api/v1/approvals/${docId}`), `문서 ${docId}`).finally(() => da.dispose());
+    if (d.step === 'done') return;
+    const id = who[d.step];
+    if (!id) throw new Error(`${docId}: 모르는 단계 ${d.step}`);
+    const a = await apiLogin(base(), id);
+    await ok(await a.post(`/api/v1/approvals/${docId}/approve`, { headers: { 'If-Match': String(d.rev) }, data: { why: 'P3COV 준비 승인' } }), `${docId} ${d.step} 승인`).finally(() => a.dispose());
+  }
+  throw new Error(`${docId} 결재가 끝나지 않음`);
 }
 /** 이름이 name인 결과 행의 head 열 칸 */
 async function cellOf(p: Page, name: string, head: string) {
@@ -358,10 +443,14 @@ test.describe('결과 줄 · 필터 팝오버', () => {
     await open(page, accountAuth, 'tmod', '/dictionary');
     await expect(resultLine(page)).toContainText('검색어가 없어 기관 사전 최근 변경을 보여 줍니다');
     await expect(resultLine(page).getByRole('button', { name: '전체 보기' })).toBeVisible();
-    // 시험 자료로 기관 항목이 8개 넘게 바뀌었다(단어 4 · 용어 2 + 시드 기관 항목) — 8건만, 모두 기관, 변경일 내림차순
+    // 시험 자료로 기관 항목이 8개 넘게 바뀌었고, 마지막 8건(RECENT8)은 한 건씩 반영해 변경 시점이 모두 다르다 —
+    // 최근 변경 8건 = 마지막에 반영한 것부터 RECENT8 역순(항목 · 순서를 함께 — 같은 날짜 비교만으로는 임의 8건 · 잘못된 순서도 통과, TP3038-02)
     await expect(rowsOf(page)).toHaveCount(8);
+    expect(await nameValues(page), '최근 변경 8건 · 변경 시점 내림차순').toEqual(RECENT8.map((w) => w.name).reverse());
     const dates = await columnValues(page, '변경일');
     expect(dates, '변경일 내림차순').toEqual([...dates].sort().reverse());
+    // 그 전에 바뀐 기관 항목(시험 단어 WA 등)은 9번째 이후라 빠진다
+    await expect(rowOf(page, WA.name)).toHaveCount(0);
     const srcs = await columnValues(page, '출처');
     expect(srcs.every((s) => s.includes('기관')), `출처가 모두 기관: ${srcs.join(',')}`).toBe(true);
   });
@@ -398,41 +487,95 @@ test.describe('결과 줄 · 필터 팝오버', () => {
   });
 
   test('[BH-dictionary-040] 도메인 그룹 — 도메인 그룹 · 분류 화면의 그룹 목록에서 고르고 그 그룹 항목만', async ({ page, accountAuth }) => {
-    const doms = await search(base(), '', '&kind=domain&src=common');
-    await open(page, accountAuth, 'tmod', `/dictionary?kind=domain&q=${encodeURIComponent(doms[0]!.name)}`);
-    const a = await page.request.get(`/api/v1/dictionary/domain/${doms[0]!.id}`);
-    const g = ((await a.json()) as { domain?: { group?: string } }).domain?.group ?? '';
+    // 같은 검색(‘N15’ — 여러 그룹의 공통 도메인이 걸림)에서 그룹이 다른 도메인 둘을 고른다(TP3038-03)
+    const Q = 'N15';
+    const da = await apiLogin(base(), 'tda');
+    const withGroup: Array<{ name: string; group: string }> = [];
+    let groups: string[] = [];
+    try {
+      for (const d of await search(base(), Q, '&kind=domain&src=common')) {
+        const r = await ok<{ domain?: { group?: string } }>(await da.get(`/api/v1/dictionary/domain/${d.id}`), `도메인 ${d.name}`);
+        if (r.domain?.group) withGroup.push({ name: d.name, group: r.domain.group });
+      }
+      // 도메인 그룹 · 분류 화면과 같은 그룹 저장소(사전 검사 문맥 groups)
+      groups = (await ok<{ groups: Array<{ name: string }> }>(await da.get('/api/v1/dictionary/check-context'), '검사 문맥')).groups.map((g) => g.name);
+    } finally {
+      await da.dispose();
+    }
+    const A = withGroup[0];
+    const B = withGroup.find((x) => A && x.group !== A.group);
+    if (!A || !B) throw new Error(`준비: ‘${Q}’ 검색에 그룹이 다른 공통 도메인 둘이 있어야 한다(${JSON.stringify(withGroup)})`);
+    await open(page, accountAuth, 'tmod', `/dictionary?kind=domain&q=${Q}`);
+    await expect(rowOf(page, A.name)).toHaveCount(1);
+    await expect(rowOf(page, B.name)).toHaveCount(1);
     await openFilter(page);
     const pick = filterPop(page).getByLabel('도메인 그룹');
-    expect(await pick.locator('option').allInnerTexts()).toContain(g);
-    await pick.selectOption({ label: g });
-    await expect(rowOf(page, doms[0]!.name)).toHaveCount(1);
-    const other = (await pick.locator('option').allInnerTexts()).find((x) => x && x !== g && !/전체|모두/.test(x));
-    if (!other) throw new Error('다른 도메인 그룹이 없다');
-    await pick.selectOption({ label: other });
-    await expect(rowOf(page, doms[0]!.name)).toHaveCount(0);
+    // 그룹 저장소(문맥)는 팝오버를 연 뒤 읽힌다 — 읽힐 때까지 기다린다(순서는 저장소 순서를 따르지 않아도 된다 — 목록만 대조)
+    const opts = async () => (await pick.locator('option').allInnerTexts()).map((x) => x.trim()).slice(1).sort();
+    await expect.poll(opts, { message: '선택지 = 도메인 그룹 · 분류 화면의 그룹 목록(첫 칸 ‘전체’ 다음)' }).toEqual([...groups].sort());
+    // 양방향 — A 그룹이면 A만, B 그룹이면 B만
+    for (const [on, off] of [[A, B], [B, A]] as const) {
+      await pick.selectOption({ label: on.group });
+      await expect(rowOf(page, on.name), `${on.group} — ${on.name} 보임`).toHaveCount(1);
+      await expect(rowOf(page, off.name), `${on.group} — ${off.name}(${off.group}) 빠짐`).toHaveCount(0);
+    }
   });
 
   test('[BH-dictionary-041] 적용 범위 — ‘{시스템} 전용 + 기관 공통’ · ‘시스템 전용만’', async ({ page, accountAuth }) => {
-    await open(page, accountAuth, 'tmod', `/dictionary?q=${encodeURIComponent(M)}`);
+    // tda(DA — 모든 시스템 조회) — 시스템 선택지에 대상 · 다른 시스템이 함께 있어야 두 시스템을 대조할 수 있다
+    await open(page, accountAuth, 'tda', `/dictionary?q=${encodeURIComponent(M)}`);
     await openFilter(page);
+    // 같은 검색에 대상 시스템 전용(WS) · 다른 시스템 전용(WO) · 기관 공통(WA)이 모두 걸린다 — 옵션마다 셋의 포함 · 제외를 대조(TP3038-04)
+    for (const w of [WS, WO, WA]) await expect(rowOf(page, w.name), `조건 전 ${w.name}`).toHaveCount(1);
     const pick = filterPop(page).getByLabel('적용 범위');
-    await pick.selectOption({ label: '통합ERP 전용 + 기관 공통' });
-    await expect(rowOf(page, TU.name)).toHaveCount(1); // 기관 공통 항목
-    await pick.selectOption({ label: '시스템 전용만' });
-    await expect(rowOf(page, TU.name)).toHaveCount(0);
+    // 선택지 = 시스템마다 ‘{시스템} 전용 + 기관 공통’ + ‘시스템 전용만’(목업 dictionary.html 239)
+    await expect
+      .poll(async () => (await pick.locator('option').allInnerTexts()).map((x) => x.trim()), { message: '적용 범위 선택지' })
+      .toEqual(expect.arrayContaining(['통합ERP 전용 + 기관 공통', `${SYS2.name} 전용 + 기관 공통`, '시스템 전용만']));
+    const cases: Array<[string, Array<{ name: string }>, Array<{ name: string }>]> = [
+      ['통합ERP 전용 + 기관 공통', [WS, WA], [WO]],
+      [`${SYS2.name} 전용 + 기관 공통`, [WO, WA], [WS]],
+      ['시스템 전용만', [WS, WO], [WA]],
+    ];
+    for (const [label, on, off] of cases) {
+      await pick.selectOption({ label });
+      for (const w of on) await expect(rowOf(page, w.name), `${label} — ${w.name} 보임`).toHaveCount(1);
+      for (const w of off) await expect(rowOf(page, w.name), `${label} — ${w.name} 빠짐`).toHaveCount(0);
+    }
   });
 
-  test('[BH-dictionary-042] 변경일(최근 7일 · 최근 30일) — 오늘 기준 그 기간 안에 바뀐 항목만', async ({ page, accountAuth }) => {
-    await open(page, accountAuth, 'tmod', `/dictionary?kind=word&q=${encodeURIComponent(M)}` /* 시드 공통 단어도 오늘 바뀐 것이라 수천 건 — 시험 단어가 가상 표 화면 안에 들도록 시험 접두로 좁힌다 */);
+  // 변경일 필터는 포함(오늘 바뀐 항목)과 제외(7일 · 30일 밖)를 함께 봐야 조건을 무시하는 앱을 가른다(TP3038-05).
+  // 제외 쪽 자료(8 ~ 30일 · 30일 초과에 바뀐 항목)는 만들 수 없다 — 서버가 지금 시각으로 판정(apps/api/src/dict/dict.service.ts 75 · dict.sql.ts 156),
+  // 날짜를 되돌리는 API가 없고, 시드 사전 항목의 변경일은 모두 시드 시각(오늘)이다. 그래서 포함 쪽만 보는 시험은 추적 태그 없이 두고,
+  // 태그 시험은 자료가 생길 때까지 fixme로 둔다(조정자 보고 — 시드에 지난 변경일 기관 항목 필요).
+  test('변경일(최근 7일 · 최근 30일) 포함 쪽 — 오늘 바뀐 시험 단어가 보이고, 요청에 since가 실린다', async ({ page, accountAuth }) => {
+    await open(page, accountAuth, 'tmod', `/dictionary?kind=word&q=${encodeURIComponent(M)}`);
     await openFilter(page);
     for (const [label, n] of [['최근 7일', 7], ['최근 30일', 30]] as const) {
+      const resp = page.waitForResponse((r) => {
+        const u = new URL(r.url());
+        return u.pathname === '/api/v1/dictionary/search' && u.searchParams.get('since') === String(n) && u.searchParams.get('q') === M;
+      });
       await filterPop(page).getByLabel('변경일').selectOption({ label });
+      expect((await resp).ok()).toBe(true);
       await expect(rowOf(page, WA.name)).toHaveCount(1);
       const dates = await columnValues(page, '변경일');
-      expect(dates.length).toBeGreaterThan(0);
       expect(dates.filter((d) => d.trim() < daysAgo(n)), `${label} 밖의 변경일`).toEqual([]);
     }
+  });
+
+  test('[BH-dictionary-042] 변경일(최근 7일 · 최근 30일) — 오늘 기준 그 기간 안에 바뀐 항목만(8 ~ 30일 · 30일 초과 항목 제외)', async ({ page, accountAuth }) => {
+    test.fixme(true, '시험 자료 없음(TP3038-05): 8 ~ 30일 · 30일 초과에 바뀐 사전 항목을 API · 시드로 만들 수 없다 — 서버 지금 시각 판정(dict.sql.ts 156), 시드 변경일 = 시드 시각. 시드에 지난 변경일 기관 항목이 생기면 OLD7 · OLD30을 채워 푼다');
+    const OLD7 = { name: '' }; // 8 ~ 30일 전에 바뀐 항목(시드 필요)
+    const OLD30 = { name: '' }; // 30일 넘게 전에 바뀐 항목(시드 필요)
+    await open(page, accountAuth, 'tmod', '/dictionary?all=1');
+    await openFilter(page);
+    await filterPop(page).getByLabel('변경일').selectOption({ label: '최근 7일' });
+    await expect(rowOf(page, OLD7.name)).toHaveCount(0);
+    await expect(rowOf(page, OLD30.name)).toHaveCount(0);
+    await filterPop(page).getByLabel('변경일').selectOption({ label: '최근 30일' });
+    await expect(rowOf(page, OLD7.name)).toHaveCount(1);
+    await expect(rowOf(page, OLD30.name)).toHaveCount(0);
   });
 
   test('[BH-dictionary-043] 길이(10 이하 · 11~100 · 101 이상) — 도메인 / 형식의 숫자(길이)가 그 구간인 항목만', async ({ page, accountAuth }) => {
@@ -454,16 +597,26 @@ test.describe('결과 줄 · 필터 팝오버', () => {
   });
 
   test('[BH-dictionary-045] ‘원본 폐기 포함’ 체크 — 공통표준 원문에서 폐기된 항목도 보인다(기본은 숨김)', async ({ page, accountAuth }) => {
-    await open(page, accountAuth, 'tmod', '/dictionary?src=common&kind=word');
-    const before = Number(/(\d[\d,]*)건/.exec(await resultLine(page).innerText())?.[1]?.replace(/,/g, '') ?? NaN);
-    await expect(main(page).getByText('원본 폐기', { exact: false }).locator('xpath=ancestor::tr')).toHaveCount(0);
+    // 알려진 원본 폐기 항목(공통 단어 ‘법정리’ — 시드 원문 ‘2차(2020-12)(폐기)’)이 기본에서 숨고 체크 뒤 나타난다(TP3038-06).
+    // 같은 검색(‘법정’)에 걸리는 유효한 공통 단어가 있어, 기본 상태에서도 결과가 그려진 것을 먼저 확인한 뒤 부재를 본다.
+    const Q = '법정';
+    const DISC = '법정리';
+    const withDisc = await search(base(), Q, '&kind=word&src=common&disc=1');
+    const d = withDisc.find((x) => x.name === DISC);
+    expect(d?.status, `준비: ${DISC}는 공통 원본 폐기(retired)`).toBe('retired');
+    const live = withDisc.filter((x) => x.status !== 'retired' && x.name !== Q).sort((a, b) => b.name.length - a.name.length); // 이름이 검색어와 같은 행은 다른 칸 글씨와 겹쳐 고르지 않는다
+    if (!live[0]) throw new Error(`준비: ‘${Q}’에 걸리는 유효한 공통 단어가 있어야 한다`);
+    await open(page, accountAuth, 'tmod', `/dictionary?src=common&kind=word&q=${encodeURIComponent(Q)}`);
+    await expect(rowOf(page, live[0].name), '기본 — 유효 항목은 보임(결과가 그려짐)').toHaveCount(1);
+    await expect(rowOf(page, DISC), '기본 — 원본 폐기는 숨김').toHaveCount(0);
+    const before = await resultCount(page);
+    expect(before, '기본 결과 줄 건수 = 유효 항목 수').toBe(withDisc.filter((x) => x.status !== 'retired').length);
     await openFilter(page);
     await filterPop(page).getByLabel('원본 폐기 포함').check();
-    // 결과 줄은 다시 받는 동안 건수가 잠시 빈다 — 건수가 다시 그려질 때까지 기다린다
-    const count = async () => Number(/(\d[\d,]*)건/.exec(await resultLine(page).innerText())?.[1]?.replace(/,/g, '') ?? NaN);
-    expect(before).toBeGreaterThan(0);
-    await expect.poll(count).toBeGreaterThan(before);
     await expect(page).toHaveURL((u) => u.searchParams.get('disc') === '1');
+    await expect(rowOf(page, DISC), '체크 뒤 — 원본 폐기 항목이 보임').toHaveCount(1);
+    await expect(rowOf(page, live[0].name)).toHaveCount(1);
+    await expect.poll(() => resultCount(page), { message: '체크 뒤 건수 = 원본 폐기 포함' }).toBe(withDisc.length);
   });
 });
 
@@ -512,15 +665,78 @@ test.describe('모델에서 쓰는 용어', () => {
   });
 
   test('[BH-dictionary-216] 모델에서 쓰는 기관 용어 [삭제 담기] — 확인 창 ‘모델에서 쓰는 용어 삭제’(작업본 · 결재 중 · 확정본 + 안내) · 취소면 그대로 · [경고를 확인하고 담기]면 삭제 행', async ({ page, accountAuth }) => {
-    await open(page, accountAuth, 'tmod', sel(find(TU.name)));
+    DEFECT('삭제 영향 창 ‘결재 중’ 줄이 문서 번호 대신 ‘영역 V{n}’을 보인다 — 목업 app.js 688 r.review.push(x.id) · BH-216 ‘결재 중 {n}(문서 번호)’, 앱 apps/web/src/pages/dictionary/rowView.ts 78 review list = ver(review)(사용처 DictUsage에 결재 문서 번호가 없음 — apps/api/src/dict/dict-usage.ts 25 ~ 26)(T-P3-038 수정 1 재현: 결재 중 영역 확정 신청 REQ-… → 창 ‘결재 중 1 — 삼공일사용처결재 V1’, 문서 번호 없음 · 나머지 단언은 통과)');
+    // 작업본 · 결재 중 · 확정본을 모두 준비한다(TP3038-08): 이 시험 전용 용어 TZ를 영역 셋에 넣고 —
+    // 작업본 영역은 그대로, 결재 중 영역은 확정 신청만, 확정본 영역은 확정 신청 → 결재선 끝까지 승인
+    test.setTimeout(300_000);
+    const TZ = { name: `${WH.name}${WA.name}`, abbr: `${WH.abbr}_${WA.abbr}` };
+    // 확정 신청이 모델 검증에 막히지 않게 — 용어 도메인(공통 ‘명V20’)과 컬럼 타입을 맞추고, 엔터티 · 속성 설명 · PK를 채운다
+    const DZ = '명V20';
+    if (!(await search(base(), DZ, '&kind=domain&src=common')).some((x) => x.name === DZ)) throw new Error(`준비: 공통 도메인 ${DZ} 없음`);
+    await requestDict(base(), 'P3COV 삭제 영향 용어', [{ key: 'z', kind: 'term', op: 'add', name: TZ.name, abbr: TZ.abbr, dom: DZ, parts: [WH.name, WA.name] }]);
+    const tz = (await search(base(), TZ.name, '&kind=term&src=org')).find((x) => x.name === TZ.name);
+    if (!tz) throw new Error(`준비: ${TZ.name} 반영 안 됨`);
+    const ZE = { phys: 'SGI_DEL', name: '삼공일삭제' };
+    const AW = `${AREA}작업`;
+    const AR = `${AREA}결재`;
+    const AC = `${AREA}확정`;
+    const areaIds: Record<string, string> = {};
+    for (const a of [AW, AR, AC]) {
+      areaIds[a] = await importModel(base(), SYS, a, [{ table_name: `${ZE.phys}_${[AW, AR, AC].indexOf(a)}`, table_logical_name: `${ZE.name}${[AW, AR, AC].indexOf(a)}`, column_name: TZ.abbr, column_logical_name: TZ.name, data_type: 'VARCHAR2', length: '20', pk_yn: 'Y', required: 'Y', table_description: '삭제 영향 시험 엔터티', description: '삭제 영향 시험 속성' }]);
+    }
+    await waitUsage(base(), tz);
+    // 확정 신청은 공동 편집 서버(collab)에서 제출 사본을 받는다 — 이 시험 동안만 띄운다(model-g6b02와 같은 고정 collab)
+    const envProblem = collabEnvProblem();
+    expect(envProblem, envProblem ?? '').toBeNull();
+    const collab = await startFixedCollab();
+    const mod = await apiLogin(base(), 'tmod');
+    let reviewDoc = '';
+    const workAreas: string[] = [];
+    try {
+      for (const a of [AR, AC]) await alignArea(mod, areaIds[a]!);
+      reviewDoc = await submitArea(mod, areaIds[AR]!, 'P3COV 삭제 영향 결재 중');
+      const confDoc = await submitArea(mod, areaIds[AC]!, 'P3COV 삭제 영향 확정본');
+      await approveAll(confDoc);
+      const vc = await versionsOf(mod, areaIds[AC]!);
+      expect(vc.find((v) => v.ver === 1)?.state, '준비: 확정본 v1').toBe('confirmed');
+      expect((await versionsOf(mod, areaIds[AR]!)).find((v) => v.ver === 1)?.state, '준비: 결재 중 v1').toBe('review');
+      // 작업본 = 지금 편집 중(edit) 버전이 있는 영역(목업 termImpact modelLock(a).state === 'edit') — 확정 뒤 새 작업 버전이 생기면 확정본 영역도 든다
+      for (const a of [AW, AR, AC]) if ((await versionsOf(mod, areaIds[a]!)).some((v) => v.state === 'edit')) workAreas.push(a);
+    } finally {
+      await mod.dispose();
+      await stopCollab(collab);
+    }
+    expect(workAreas, '준비: 작업본 영역').toContain(AW);
+    // 결재 중 · 확정본 사용처는 worker 판정 투영이 제출 사본을 돈 뒤 잡힌다 — 상세(tmod)의 상태별 수가 잡힐 때까지 기다린다(90초 상한)
+    const m2 = await apiLogin(base(), 'tmod');
+    let split: unknown = null;
+    try {
+      await expect
+        .poll(
+          async () => {
+            const d = await ok<{ usageSplit?: { work: number; review: number; confirmed: number } }>(await m2.get(`/api/v1/dictionary/term/${tz.id}`), '용어 상세');
+            split = d.usageSplit ?? null;
+            return d.usageSplit ? d.usageSplit.review >= 1 && d.usageSplit.confirmed >= 1 : false;
+          },
+          { timeout: 90_000, intervals: [2_000], message: '상세 usageSplit에 결재 중 · 확정본이 잡힘' },
+        )
+        .toBe(true);
+    } finally {
+      await m2.dispose();
+      test.info().annotations.push({ type: 'usageSplit', description: JSON.stringify(split) });
+    }
+    await open(page, accountAuth, 'tmod', sel(tz));
     const del = detailOf(page).getByRole('button', { name: '삭제 담기' });
     const dlg = page.getByRole('dialog', { name: '모델에서 쓰는 용어 삭제' });
     await del.click();
     await expect(dlg).toBeVisible();
-    await expect(dlg).toContainText(/작업본 1/);
-    await expect(dlg).toContainText(`${AREA} › ${ENT.name}`);
-    await expect(dlg).toContainText(/결재 중 0/);
-    await expect(dlg).toContainText(/확정본 0/);
+    await expect(dlg).toContainText(new RegExp(`작업본 ${workAreas.length}(?!\\d)`));
+    for (const a of workAreas) await expect(dlg).toContainText(`${a} › ${ZE.name}${[AW, AR, AC].indexOf(a)}`);
+    await expect(dlg).toContainText(/결재 중 1(?!\d)/);
+    await expect(dlg, `결재 중 — 문서 번호 ${reviewDoc}`).toContainText(reviewDoc);
+    await expect(dlg).toContainText(/확정본 1(?!\d)/);
+    // 목업 ‘영역 v{n}’(app.js 688) — 앱은 ‘V1’(대문자)로 적는다: 글자 크기 차이는 작은 불일치라 대소문자를 가리지 않는다(보고)
+    await expect(dlg).toContainText(new RegExp(`${AC} v1(?!\\d)`, 'i'));
     await expect(dlg).toContainText('작업본은 일괄로 고치지 않고 표준 연결 끊김(재검토)으로 판정');
     await expect(dlg).toContainText('결재 중 문서는 결재함에 경고가 뜨고');
     await expect(dlg).toContainText('확정본은 당시 표준 그대로');
@@ -529,7 +745,7 @@ test.describe('모델에서 쓰는 용어', () => {
     await expect(basketRows(page)).toHaveCount(0);
     await del.click();
     await dlg.getByRole('button', { name: '경고를 확인하고 담기' }).click();
-    await expect(basketRows(page).filter({ hasText: TU.name })).toContainText('삭제');
+    await expect(basketRows(page).filter({ hasText: TZ.name })).toContainText('삭제');
   });
 
   test('[BH-dictionary-109] 변경 폼 — 사용처가 있는 용어의 도메인을 바꾸면 ‘사용처 {n}곳의 타입이 바뀝니다 — 승인 뒤 모델에서 재검토’', async ({ page, accountAuth }) => {

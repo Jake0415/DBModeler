@@ -260,7 +260,12 @@ test.describe('빈 사전 · 검색 규칙(SC-10)', () => {
   });
 
   test('[SC-10][BH-dictionary-036] town — 종류 칩: 칩에 종류별 전체 건수, [용어]는 눌림(aria-pressed) · 주소 kind=term · 용어만, [전체]로 돌아감', async ({ page, accountAuth }) => {
-    const k = await kindCounts(undefined, true);
+    test.fixme(true, 'F-837 제품 결함: 종류 칩 건수가 원본 폐기를 뺀 검색 건수다 — 목업 dictionary.html 299 kc는 필터 전 전체(I = getDict(), 원본 폐기 포함) · BH-036 ‘종류별 전체 건수’, 앱 apps/web/src/pages/dictionary/DictionaryPage.tsx 288 칩 건수 요청에 disc=1이 없어 원본 폐기(공통 retired)가 빠짐(T-P3-038 수정 1 재현: 시드 그대로 /dictionary → 칩 ‘전체 16,639 · 단어 3,282 · 용어 13,171 · 코드 57’, 기대 16,648 · 3,284 · 13,176 · 59)');
+    // 칩 = 필터 전 전체 건수(목업 dictionary.html 299 `I.forEach(i => kc[i.k]++)` — 원본 폐기 포함, BH-036 ‘종류별 전체 건수’),
+    // 결과 줄 = 검색 조건을 적용한 건수(원본 폐기 기본 숨김 — 목업 286 `(disc || !x.it.disc)`). 두 값이 달라야 이 시험이 둘을 가른다(TP3038-01).
+    const k = await kindCounts(undefined, false);
+    const s = await kindCounts(undefined, true);
+    expect(k.term, '준비: 공통 원본 폐기 용어가 있어 칩(전체) ≠ 결과 줄(검색 조건)').toBeGreaterThan(s.term);
     await open(page, accountAuth, 'town', '/dictionary');
     const chips = main(page).getByRole('group', { name: '종류' });
     for (const [label, n] of [['전체', k.all], ['단어', k.word], ['용어', k.term], ['도메인', k.domain], ['코드', k.code]] as const) {
@@ -271,11 +276,15 @@ test.describe('빈 사전 · 검색 규칙(SC-10)', () => {
     await expect(term).toHaveAttribute('aria-pressed', 'true');
     await expect(term).toBeFocused();
     await expect(page).toHaveURL(/[?&]kind=term(&|$)/);
-    await expect(main(page).getByRole('status')).toHaveText(`${fmt(k.term)}건`);
+    await expect(main(page).getByRole('status')).toHaveText(`${fmt(s.term)}건`);
+    // 결과를 받은 뒤에도 칩 건수는 그대로(필터 전 전체)
+    await expect(chips.getByRole('button', { name: `용어 ${fmt(k.term)}`, exact: true })).toBeVisible();
     const kinds = await bodyRows(page).locator(`${await col(page, '종류')}`).allInnerTexts();
     expect(new Set(kinds.map((s) => s.trim()))).toEqual(new Set(['용어']));
     await chips.getByRole('button', { name: `전체 ${fmt(k.all)}`, exact: true }).click();
     await expect(page).not.toHaveURL(/[?&]kind=/);
+    // [전체]로 돌아가면 빈 검색 = 최근 변경(BH-031) — 칩 건수는 여전히 필터 전 전체
+    await expect(chips.getByRole('button', { name: `용어 ${fmt(k.term)}`, exact: true })).toBeVisible();
   });
 
   test('[SC-10][BH-dictionary-051] tda — 맞는 항목이 없으면 안내(L-6) · [모두 지우기]는 검색어를 지우고 전체 사전으로', async ({ page, accountAuth }) => {
