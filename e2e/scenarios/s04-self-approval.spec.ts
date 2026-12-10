@@ -148,7 +148,8 @@ test.describe.serial('S-04 자기 승인 → 최종 승인 자동 부착 · 비�
 
   test('[S-04][R-06] 5. tmulti 단어 2 신청 → 대기함에 없음(내 신청에는 있음) · 상세 승인 버튼 없음 · 승인 API 403(자기 승인 문구)', async () => {
     d2 = await requestWords(multi, [WORD2], 'E2E206C 비허용 신청');
-    await expect(multi.locator('#new-banner')).toContainText('1단계 담당에게 알렸습니다');
+    // 목업 approvals.html 1011줄: ‘1단계 담당 {n}명에게 알렸습니다.’(n = 1단계 처리 가능 인원)
+    await expect(multi.locator('#new-banner')).toContainText(/1단계 담당 [1-9][0-9]*명에게 알렸습니다[.]/);
     expect(await boxIds(multi, 'queue')).not.toContain(d2);
     expect(await boxRows(multi, 'mine')).toContain(d2);
     const pn = await openDoc(multi, d2);

@@ -42,4 +42,11 @@ describe('[T-P1-20][F-233] changedTrackedFiles — git check-ignore -z 로 무�
     expect(changedTrackedFiles(['test-results/한글/a.txt', 'playwright-report/data/b.zip', '.trace/runs/x/meta.json', '.git/index'], root)).toEqual([]);
     expect(changedTrackedFiles([], root)).toEqual([]);
   });
+
+  // F-831 — G6 2회차: 시험이 개발 DB 데이터 폴더(infra/data/pg, 무시 경로)에 수만 개 파일을 써서
+  // check-ignore 출력이 spawnSync 기본 버퍼(1MB)를 넘어 잘렸고(ENOBUFS), 잘린 뒤의 무시 경로가 ‘바뀐 파일’로 남았다
+  it('[F-831] 무시 경로가 수만 개(출력 1MB 넘음)여도 모두 거르고 추적 대상만 남긴다', () => {
+    const many = Array.from({ length: 30000 }, (_, i) => `test-results/pg/18/docker/base/890702/${800000 + i}`);
+    expect(changedTrackedFiles([...many, 'src/b.ts'], root)).toEqual(['src/b.ts']);
+  });
 });

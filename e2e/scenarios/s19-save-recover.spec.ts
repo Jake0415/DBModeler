@@ -386,7 +386,13 @@ test('[S-19][BH-model-505][BH-model-507][BH-mypage-068] ⑦ 복귀 — tmod: 연
     await sx(p.locator(sel), `⑦ [${name}] 보조 버튼(primary 아님 — 목업 2274줄)`).not.toHaveAttribute('class', /\bprimary\b/);
   }
   // BH-507: ?recover=1이면 복구 띠에 초점(적용이 없으면 [비교])
-  await sx(await p.locator('#rec-cmp').evaluate((el) => el === document.activeElement), '⑦ ?recover=1 초점 = [비교](BH-507)').toBe(true);
+  // 초점은 띠를 그린 뒤 옮긴다(목업 1492줄 setTimeout 200 → drawRecover(focus)) — 한 번만 읽지 않고 5초까지 기다린다
+  const cmpFocused = await expect
+    .poll(() => p.locator('#rec-cmp').evaluate((el) => el === document.activeElement), { timeout: 5_000 })
+    .toBe(true)
+    .then(() => true, () => false);
+  const activeDesc = await p.evaluate(() => { const a = document.activeElement; return a ? `${a.tagName}#${a.id}` : '없음'; });
+  await sx(cmpFocused, `⑦ ?recover=1 초점 = [비교](BH-507) — 지금 초점 ${activeDesc}`).toBe(true);
   // 자동 덮어쓰기 없음 — 화면 · 서버본 E2 = tmodin 값
   await expect(node(p, E2_PEER)).toBeVisible();
   const sv = await server();

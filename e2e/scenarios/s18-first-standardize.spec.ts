@@ -533,7 +533,18 @@ test('[S-18][BH-standardize-057][BH-approvals-162] ⑥ 용어 승인 → 반영 
     tv.push(['⑥', '승인 용어 띠 [반영](#done-apply)', `DOM ${vApply}개`]);
     await sx(vApply, '⑥ tview [반영] 없음').toBe(0);
     await p.locator('#done-apply').click();
-    if (await p.locator('#mo-apply').isVisible().catch(() => false)) await p.locator('#ap-go').click();
+    // 목업 standardize.html 471 ~ 490: 바뀐 대상이 없으면 창 없이 바로 모델로(go(backUrl)). 앱은 적용 창(#mo-apply)을 먼저 띄운다(F-834 보고 — 목업과 다름).
+    // 창이 뜨는지는 클릭 직후 한 번만 보면 놓친다(G6 2회차) — 모델 이동 또는 창 중 먼저 오는 쪽을 기다린다
+    // TP3025-01: 둘 다 제한 시간 안에 오지 않으면 실패. 창이 뜨면 목업과 다른 것이므로 gaps 에 실패로 남기고(F-860) 뒤 검증을 위해 창으로 진행한다
+    const via = await Promise.any([
+      p.waitForURL(/\/model\?/, { timeout: 30_000 }).then(() => 'model' as const),
+      p.locator('#mo-apply').waitFor({ state: 'visible', timeout: 30_000 }).then(() => 'dialog' as const),
+    ]).catch(() => 'none' as const);
+    expect(via, '⑥ 승인 용어 [반영] 뒤 30초 안에 모델 이동도 적용 창도 열리지 않음(standardize.html 471 ~ 490)').not.toBe('none');
+    if (via === 'dialog') {
+      gaps.push('⑥ 승인 용어 [반영] — 앱이 적용 창(#mo-apply)을 띄움. 목업 standardize.html 471 ~ 490은 바뀐 대상이 없으면 창 없이 바로 모델로 반영(F-860)');
+      await p.locator('#ap-go').click();
+    }
     allow.push(['⑥', '승인 용어 [반영](std-align/apply)', '모델로 이동']);
   } else {
     // 우회 경로: 사전 바구니 용어가 사전에 들어가 ‘사전에 있음’이 된다 → 선택 적용. 승인 용어 띠 [반영](BH-057) · 완료 상세 링크(BH-162)는 표준 맞추기 신청이 막혀 확인할 수 없다

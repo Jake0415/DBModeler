@@ -69,7 +69,8 @@ test.describe.serial('S-02 사전 신청 → DA 승인 → 최종 승인 → 반
     docId = await requestWords(modin, WORDS, WHY);
     expect(docId).toMatch(/^REQ-/);
     await expect(modin.locator('#new-banner')).toContainText(`${docId} 신청됨`);
-    await expect(modin.locator('#new-banner')).toContainText('1단계 담당에게 알렸습니다');
+    // 목업 approvals.html 1011줄: ‘1단계 담당 {n}명에게 알렸습니다.’(n = 1단계 처리 가능 인원)
+    await expect(modin.locator('#new-banner')).toContainText(/1단계 담당 [1-9][0-9]*명에게 알렸습니다[.]/);
     expect(await boxRows(modin, 'mine')).toContain(docId);
     const pn = await openDoc(modin, docId);
     await expect(pn.locator('.al-step.cur')).toContainText('DA 승인');
@@ -117,7 +118,8 @@ test.describe.serial('S-02 사전 신청 → DA 승인 → 최종 승인 → 반
     await expect(da.getByRole('complementary', { name: '결재 문서' })).toContainText(docId);
     const res = await approveInPanel(da, docId, 'E2E206A DA 승인');
     expect(res.status(), await res.text()).toBe(200);
-    expect(await lastToast(da)).toContain('최종 승인 담당자에게 알렸습니다');
+    // 목업 approvals.html 919줄: ‘{단계} 승인. 최종 승인 담당자 {n}명에게 알렸습니다’
+    expect(await lastToast(da)).toMatch(/최종 승인 담당자 [1-9][0-9]*명에게 알렸습니다/);
     expect(await boxIds(da, 'queue')).not.toContain(docId);
     const { doc } = await getDoc(da, docId);
     expect(doc!.step).toBe('final');

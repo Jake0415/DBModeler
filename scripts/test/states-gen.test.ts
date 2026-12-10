@@ -166,7 +166,12 @@ describe('목업 상태 시험 생성', () => {
       expect(activePhases.has('P3')).toBe(false);
       expect(renderStateSpec(row('MS-uploads-1'), ['tmulti'])).toMatch(/^test\.fixme\(/);
       // 준비한 영역 이름은 mock-data.ts와 같은 파일(e2e/states/mock-names.json)
-      for (const id of Object.keys(mockIds)) expect(row(id)?.phase, id).toBe('P2');
+      // P3 배정 상태(D-091 덧붙임 13 — MS-approvals-2 · MS-dictionary-1)는 데이터만 미리 준비하고 단계 판정으로 fixme
+      for (const id of Object.keys(mockIds)) {
+        const phase = row(id)?.phase;
+        expect(phase, id).toMatch(/^P[23]$/);
+        if (phase === 'P3') expect(renderStateSpec(row(id), ['tmulti']), id).toMatch(/^test\.fixme\(.*"P3 배정/);
+      }
     });
   });
 
@@ -208,14 +213,14 @@ describe('목업 상태 시험 생성', () => {
     expect(source).toBe(generated.replace(/\r\n/g, '\n'));
     expect(decls).toHaveLength(Object.values(roles).flat().length);
     expect(decls).toHaveLength(84);
-    // P1 · P2 상태여도 뒤 단계 기능을 보면 fixme — F-238(MS-term-wizard-*), D-091 덧붙임 13(P3 배정 세 상태)
+    // P1 · P2 상태여도 뒤 단계 기능을 보면 fixme — F-238(MS-term-wizard-*). D-091 덧붙임 13 세 상태는 trace:extract가 P3로 배정해 단계 판정으로 fixme
     const lateAssigned = new Set(['MS-approvals-2', 'MS-dictionary-1', 'MS-dictionary-3']);
     const isActive = (row: { id: string; phase: string }) =>
-      activePhases.has(row.phase) && !row.id.startsWith('MS-term-wizard-') && !lateAssigned.has(row.id);
+      activePhases.has(row.phase) && !row.id.startsWith('MS-term-wizard-');
     const msRows = rows.filter(({ kind }: { kind: string }) => kind === 'MS');
     for (const id of lateAssigned) {
       const row = msRows.find((r: { id: string }) => r.id === id);
-      expect(row?.phase).toMatch(/^P[12]$/);
+      expect(row?.phase).toBe('P3');
       expect(isActive(row)).toBe(false);
     }
     const activeCount = msRows.filter(isActive).reduce((n: number, row: { id: string }) => n + roles[row.id].length, 0);

@@ -129,7 +129,8 @@ test.describe.serial('S-03 반려 · 항목별 반려 · 회수 · 재신청', (
     await expect(row).toContainText('반려');
     await expect(row).toContainText('E2E206B 사 — 약어 다시');
     await pn.locator('#dt-hist').click();
-    await expect(pn.locator('#dp-hist')).toContainText('항목 반려');
+    // 목업 approvals.html 844줄 addHist: ‘항목 {n}건 반려’ — 한 항목만 반려
+    await expect(pn.locator('#dp-hist')).toContainText('항목 1건 반려');
     await expect(pn.locator('#dp-hist')).toContainText('DA 승인');
     await expect(pn.locator('#dp-hist')).toContainText('최종 승인');
     await shot(own, 's03-B-town');
