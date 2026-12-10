@@ -39,7 +39,7 @@ import { createDocView, type DocView } from './docView';
 import * as ed from './edits';
 import { registerModelExtensions } from './ext';
 import { DEMO_RO, ModelHead, demoOf, type WorkHead } from './ModelHead';
-import { CompBar, compOf, firstBad } from './CompBar';
+import { CompBar, compOf, jumpBad } from './CompBar';
 import { STEP_NAME } from '../approvals/apprRules';
 import { BannerBox } from './BannerBox';
 import { CATALOG_KEY } from '../system/useCatalog';
@@ -65,7 +65,7 @@ import {
 import { NEED_MODEL, editAccessOf, lockToast, parseModelSearch, runtimeBlock } from './modelRules';
 import { makePerfSnapshot } from './perfModel';
 import { RightPanel } from './panel/RightPanel';
-import { bannerItems, holdNow, waitHold, hooks, keyHandlers, overlays, toolbarItems, type ModelActions, type ModelCtx, type Tool } from './registry';
+import { arrangeBanners, bannerItems, holdNow, waitHold, hooks, keyHandlers, overlays, toolbarItems, type ModelActions, type ModelCtx, type Tool } from './registry';
 import { ConfirmDialog } from '../../shell/ConfirmDialog';
 import { CheckPanel } from '../model-confirm/CheckPanel';
 import { ConfirmPanel } from '../model-confirm/ConfirmPanel';
@@ -74,8 +74,9 @@ import { useConfirmCtl } from '../model-confirm/useConfirmCtl';
 import { ReviewStat } from '../model-confirm/ReviewStat';
 import { sourceKey, useDocSource } from '../model-confirm/docSource';
 import { markHidden } from '../model-confirm/hiddenGate';
+import { identityEpochNow } from '../../session/sessionIdentity';
 import { useModelG, useViewState } from './views/useModelG';
-import { itemsInView } from './views/viewModel';
+import { drawnItems, itemsInView } from './views/viewModel';
 import { liveItems, snapshotExtraOf } from '@neodb/model-doc';
 import { openDictTab } from '../../shell/treeCmdBus';
 import { pkFollow } from './panel/AttrTab';
@@ -112,12 +113,23 @@ export function ModelPage() {
   const loc = useLocation();
   const search = useMemo(() => parseModelSearch(loc.search), [loc.search]);
   const { area, system, error, retry } = useAreaSystem(search.area);
+  const me = useMeData();
+  /*
+   * F-722(D-056): 같은 사람의 정체(담당 범위 · 역할)만 바뀌면 영역 · 시스템 캐시가 비워져 다시 읽는다 — 그동안 편집기를 내리면 입력 · 간직본이 사라진다.
+   * 마지막으로 그린 영역 · 시스템을 같은 사용자 id · 같은 영역일 때만 다시 읽기가 끝날 때까지 쓴다(다른 사람이면 붙잡지 않음 — 앞 계정 화면 노출 금지).
+   * 다시 읽기가 실패(403 범위 밖 등)하면 아래 오류 갈래가 그대로 처리한다.
+   */
+  const shown = useRef<{ uid: string; area: Area; system: System } | null>(null);
+  if (area && system) shown.current = { uid: me.id, area, system };
+  const held = !area || !system ? (shown.current && shown.current.uid === me.id && shown.current.area.id === search.area ? shown.current : null) : null;
   // 없는 영역(404)과 범위 밖 영역(403)은 같은 처리 — 존재를 구분해 보이지 않고 첫 영역으로 + 안내(D-070 3 · BH-model-001)
   const unknown = !search.area || (error instanceof CatalogError && (error.status === 404 || error.status === 403));
   if (unknown) return <AreaPicker guide={!!search.area} />;
   if (error) return <AreaFail error={error} onRetry={retry} need={NEED_MODEL} what={`${system?.name ?? area?.systemCode ?? '이 시스템'} 모델`} />;
-  if (!area || !system) return <div className="page" id="content" aria-busy="true" />;
-  return <ModelScreen key={area.id} area={area} system={system} />;
+  const a = area && system ? area : held?.area;
+  const s = area && system ? system : held?.system;
+  if (!a || !s) return <div className="page" id="content" aria-busy="true" />;
+  return <ModelScreen key={a.id} area={a} system={s} />;
 }
 
 /**
@@ -193,6 +205,8 @@ function ModelScreen({ area, system }: { area: Area; system: System }) {
   const api = useApi();
   const qc = useQueryClient();
   const [open, setOpen] = useState<OpenDoc | null>(null);
+  /** check=1 이동을 이미 소비했나(location.key) — 편집기 재마운트에도 남게 여기(F-670) */
+  const checkSeen = useRef<string | null>(null);
   const perf = search.perf;
   // T-P2-604f: 사본 · 결재 중 숨김이면 공동 편집 문서 대신 사본 본문(없으면 빈 문서)을 조회 전용으로 연다 — 열린 공동 편집 문서는 닫는다(BH-model-008)
   const src = useDocSource({ areaId: area.id, state: area.version.state, snap: snapOf(loc.search), perf: !!perf, user: me.id });
@@ -254,7 +268,7 @@ function ModelScreen({ area, system }: { area: Area; system: System }) {
   if (!open || open.closed) return <div className="page" id="content" aria-busy="true" />;
   return (
     <ReactFlowProvider>
-      <ModelEditor key={open.session.name + (perf ?? '')} open={open} area={area} system={system} focus={search.focus} focusAttr={search.attr} perf={!!perf} />
+      <ModelEditor key={open.session.name + (perf ?? '')} open={open} area={area} system={system} focus={search.focus} focusAttr={search.attr} perf={!!perf} checkSeen={checkSeen} />
     </ReactFlowProvider>
   );
 }
@@ -292,7 +306,7 @@ export interface OpenDoc {
 }
 
 /* ---------- 편집기 ---------- */
-function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: OpenDoc; area: Area; system: System; focus: string | null; focusAttr: number | null; perf: boolean }) {
+function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: { open: OpenDoc; area: Area; system: System; focus: string | null; focusAttr: number | null; perf: boolean; checkSeen: { current: string | null } }) {
   const me = useMeData();
   const today = useToday();
   const api = useApi();
@@ -351,7 +365,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     setChosenView(id);
   };
   /** 지금 보기에 그릴 것(406g — 전체가 아니면 그 보기에 배치된 엔터티만, 물리 배치는 406c대로 모든 엔터티) */
-  const shown = useMemo(() => (viewId === 'phys' ? items : itemsInView(items, viewId)), [items, viewId]);
+  const shown = useMemo(() => drawnItems(items, viewId), [items, viewId]);
   const [delAsk, setDelAsk] = useState<string | null>(null);
   const [layoutAsk, setLayoutAsk] = useState(false);
   const [layoutBusy, setLayoutBusy] = useState(false);
@@ -496,7 +510,10 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     try {
       const ver = area.version.ver;
       const seq = workSeq.current;
+      // 요청 당시 계정 정체 — 응답 전에 계정이 바뀌었거나(D-056) 이 화면이 닫혔으면 결과(알림 · 화면 값 · 영역 다시 읽기)를 쓰지 않는다(F-733)
+      const ep = identityEpochNow();
       const r = await api.call('modelVersionsSetWork', { path: { areaId: area.id, ver }, body: { st, expectRev: workRevOf(work$.current, ver) } });
+      if (identityEpochNow() !== ep || open.closed) return false;
       /*
        * PUT 성공 · 409 응답 반영 — 보낸 뒤 화면 작성 상태가 그대로면 rev 비교 없이 서버 값 그대로(409 detail.work = null 포함, 계약 F3-07 · TPG6F12C-R3-01).
        * 그 사이 다른 경로(포커스 GET 등)로 화면이 바뀌었으면 applyWork로 — 늦은 응답이 더 새 rev를 되돌리지 않는다(TPG6F12C-R2-05).
@@ -1000,7 +1017,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
          * dt = 도메인 상세 · null = 도메인 없는 용어(타입 · 길이 · 소수점은 그대로) · 'clear' = 화면을 떠나며 조회 없이 반영(타입 · 길이 · 소수점은 비움 — TP2406R3-01).
          * quiet = 개별 안내 생략(떠날 때는 모아서 한 번)
          */
-        const write = (dt: DomainType | null | 'clear', quiet: boolean): 'written' | 'stale' => {
+        const write = (dt: DomainType | null | 'clear', quiet: boolean): 'written' | 'same' | 'stale' => {
           if (aid !== null && ed.attrStamp(doc, eid, aid) !== stamp) {
             if (!quiet) toast(t ? `그 사이 이 속성이 바뀌어 ‘${t.name}’ 용어를 적용하지 않았습니다 — 다시 고르세요` : '그 사이 이 속성이 바뀌어 이름을 바꾸지 않았습니다 — 다시 입력하세요', 'info');
             return 'stale';
@@ -1016,21 +1033,22 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
           const typed: ed.AttrPatch = t ? { phys: t.abbr, ...(isFk ? {} : { dom: t.domainName ?? undefined, ...dtv }) } : {};
           const old = aid === null ? null : (cur.entities.find((x) => x.id === eid)?.attrs.find((x) => x.id === aid) ?? null);
           let kids = 0, kidPhys = '';
+          let changed = true;
           if (aid === null) ed.addAttribute(doc, eid, { name, phys: '', dom: null, ...typed, ...mark, pk, nn: pk } as Parameters<typeof ed.addAttribute>[2]);
           else {
             const p: ed.AttrPatch = { name, ...typed, ...(t || name !== old?.name ? mark : {}) };
             // PK면 상속 칸(물리명 · 타입 · 길이 · 소수점 · 도메인) 전체를 비교해 자식 FK도 — 부모와 한 setAttrs(실행 취소 한 단위 — TPG6F08-01 · 02)
             const next = old ? { ...old, ...Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) } : null;
             const follow = old?.pk && next ? pkFollow(cur, eid, aid, old, next) : null;
-            if (!old) ed.setAttr(doc, eid, aid, p);
-            else ed.setAttrs(doc, [{ eid, aid, patch: p }, ...(follow ?? [])]);
+            // 바뀐 칸이 없으면(같은 값 재확정) 반영 수에 넣지 않는다(F-478)
+            changed = !old ? ed.setAttr(doc, eid, aid, p) : ed.setAttrs(doc, [{ eid, aid, patch: p }, ...(follow ?? [])]) > 0;
             // 자식 FK 수 = 닿은 자식 수(406c 키 동기가 먼저 맞췄으면 바뀐 칸이 없어도 센다)
             if (follow?.length) {
               kids = follow.length;
               kidPhys = next!.phys;
             }
           }
-          if (quiet) return 'written';
+          if (quiet) return changed ? 'written' : 'same';
           if (t) toast(`‘${t.name}’ 용어를 적용했습니다 · ${t.abbr}${isFk ? ' · FK라 타입·도메인은 부모를 따릅니다' : d?.type ? ` · ${d.type}${d.len !== null ? `(${d.len}${d.scale !== null ? `,${d.scale}` : ''})` : ''}` : ''}`, 'success');
           else if (aid === null) toast('용어 없이 입력했습니다 — 미준수로 집계됩니다', 'info');
           if (kids) setTimeout(() => toast(`자식 FK ${kids}개도 ${kidPhys}(으)로 맞췄습니다`, 'info'), 50);
@@ -1081,7 +1099,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
               const res = write(look.s === 'ok' ? look.dt : 'clear', true);
               // 조회 결과 없이 실제로 쓴 용어 속성만 반영 수로 · 건너뛴 것은 따로(TP2406R3-02)
               if (res === 'stale') waited.current.skipped += 1;
-              else if (waiting) waited.current.wrote += 1;
+              else if (waiting && res === 'written') waited.current.wrote += 1;
             },
           };
         };
@@ -1097,7 +1115,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         toast('메모를 삭제했습니다 · Ctrl+Z', 'success');
       },
       // BH-model-163(G6F08 · G6F24): 정확 일치 = 용어명에 입력 포함 30 · 비슷한 용어 = 두 글자 조각 포함 20(목업 1659 ~ 1663) — dictPort.searchTermsForAttr
-      search: (q, similar) => searchTermsForAttr(api, q, similar),
+      search: (q, similar, signal) => searchTermsForAttr(api, q, similar, signal),
       searchEntity: (q) => searchDict(api, q, 'entity-term', 20),
       candidate: (word) => toast(`‘${word}’${jr(word, '은/는')} 사전 화면에서 단어 후보로 등록합니다`, 'info', [{ label: '후보 등록 열기', fn: () => void nav(`/dictionary?q=${encodeURIComponent(word)}`) }]),
     };
@@ -1245,13 +1263,15 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   // 표 보기 판정 갱신 여부 — ACK 순번 · 확인 대기(판정 기준 basis.srcSeq와 비교, TPG6F08-R1-07)
   const gridSave = useMemo(() => ({ seq: state.ackSeq ?? 0, waiting: state.unsaved > 0 || (state.pending ?? 0) > 0 }), [state.ackSeq, state.unsaved, state.pending]);
   // 406g — 다이어그램 보기 · 표 보기 · 사전 탭 · 트리 연동 · 끌어 놓기(views/useModelG)
+  /** 모델 검증 · 확정 신청 패널 닫기 — 트리 명령이 우측 패널을 열 때 그 자리를 비운다(목업 showRP · F-763). confirm은 아래에서 만들어 여기서 이어 둔다 */
+  const closeConfirm = useRef<() => void>(() => {});
   const G = useModelG({
     // 물리 배치(phys)는 모든 엔터티를 그리므로 보기 기능(트리 표시 · 빈 보기 · 배치/빼기)에는 전체 보기로 보인다
     me, today, area, api, doc, items, layout, spread, save: gridSave, access, selected, selAttr, viewId: physView ? ed.ALL_VIEW : chosenView, setViewId, canvas, guard, edited, select,
     toast: (t, type, acts) => toast(t, type, acts),
     selectAttr: setSelAttr,
     // 트리 명령이 쓰는 우측 패널 — 그 자리를 가리는 작업 패널(지운 항목 · 체크포인트)은 닫는다(목업 showRP · TPG6F09-04)
-    openPanel: () => (setWork(null), setPanel((p) => ({ ...p, open: true }))),
+    openPanel: () => (setWork(null), closeConfirm.current(), setPanel((p) => ({ ...p, open: true }))),
     setTool,
     startAttr,
     renameEnt: (id) => nodeActions.renameStart(id),
@@ -1330,10 +1350,13 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   // TPG6F02-09: 작업 패널(지운 항목 · 체크포인트)이 열려 있었으면 닫는다 — 그 자리에 관계 패널이 보이게(목업 1474줄 showRP)
   const confirmRel = (rid: string) => (setWork(null), setSelected(rid), setSelAttr(null), setPanel((p) => ({ ...p, open: true })));
   const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, doc, search: loc.search, demo: perf || !!demo, onFocus: confirmFocus, onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary, edit: confirmEdit, onOpenRelation: confirmRel }));
+  closeConfirm.current = () => {
+    if (confirm.panel) confirm.open(null);
+  };
   reviewDoc.current = confirm.view.kind === 'review' && confirm.view.docId ? `${confirm.view.docId}${confirm.view.step ? ` ${STEP_NAME[confirm.view.step]}` : ''}` : null;
   // BH-model-474: 다른 화면에서 model?area&check=1로 오면 모델 검증 패널을 연다 — 주소는 그대로(목업 1491줄), 같은 이동(location.key)마다 한 번
   const checkQ = new URLSearchParams(loc.search).get('check') === '1';
-  const checkSeen = useRef<string | null>(null);
+  // 소비 상태(이 이동에서 이미 열었나)는 편집기 위(ModelScreen)에 — 버전 · 원본이 바뀌어 편집기가 다시 열려도 같은 이동이면 다시 열지 않는다(F-670)
   const openConfirm = confirm.open;
   useEffect(() => {
     if (!checkQ) {
@@ -1375,12 +1398,13 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     setDoneAsk({ rev: workRevOf(work$.current, area.version.ver), ents: entsNow(), doc: docRev.current });
   };
   const workHead: WorkHead = { badge: wbIn.snap ? null : workBadge(area.version, workRec, own.length), btn: wb ? { ...wb, onClick: onWorkBtn } : null };
-  const verState = confirm.cur && confirm.cur.ver === area.version.ver ? confirm.cur.state : area.version.state;
+  // 실시간 결재 잠금(세션 lock review · confirmed)이 버전 목록 재조회보다 먼저 — 진행 띠 단추를 바로 흐리게(F-669 · BH-model-492)
+  const lockState = state.lock && (state.lock.reason === 'review' || state.lock.reason === 'confirmed') && (state.lock.ver === undefined || state.lock.ver === area.version.ver) ? state.lock.reason : null;
+  const verState = lockState ?? (confirm.cur && confirm.cur.ver === area.version.ver ? confirm.cur.state : area.version.state);
   const ctx: ModelCtx ={ me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions, g: G.g, confirm, attrEdit };
   const regBanners = bannerItems.map((b) => ({ id: b.id, el: b.render(ctx) })).filter((b) => b.el);
-  // 목업 순서: 조회 전용 · 연결 끊김 다음에 복구 띠 · 가져오기 띠
-  const offAt = regBanners.findIndex((b) => b.id === 'off');
-  const banners = [...regBanners.slice(0, offAt + 1), ...[{ id: 'rec', el: rec.band }, { id: 'imp', el: impBand }].filter((b) => b.el), ...regBanners.slice(offAt + 1)];
+  // 목업 BAN 순서(off · rec · lock · view · … · gate · imp · big — F-600) — 복구 띠 · 가져오기 띠도 같은 순번으로
+  const banners = arrangeBanners([...regBanners, ...[{ id: 'rec', el: rec.band }, { id: 'imp', el: impBand }].filter((b) => b.el)]);
   const selEnt = items.entities.find((e) => e.id === selected);
   const delEnt = delAsk ? items.entities.find((e) => e.id === delAsk) : undefined;
   const others = state.others.filter((o) => o.mode === 'edit');
@@ -1393,13 +1417,19 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         <CompBar
           comp={comp}
           areaId={area.id}
-          onJump={() => {
-            const t = firstBad(items, system.dbms, snapshotExtraOf(doc));
-            if (!t) return toast('미준수 항목이 없습니다', 'info');
-            select(t.id);
-            setTimeout(() => canvas.current?.center(t.id), 0);
-            toast(`미준수 속성이 있는 ‘${t.name}’으로 이동했습니다`, 'info');
-          }}
+          onJump={() =>
+            // 보기 밖 대상 = 전체 보기로 바꾼 뒤 가운데에(목업 focusEnt 1651 · TP3017-02)
+            jumpBad({
+              items,
+              dbms: system.dbms,
+              base: snapshotExtraOf(doc),
+              inView: (id) => shown.entities.some((e) => e.id === id),
+              showAll: () => G.g.setView(ed.ALL_VIEW),
+              select,
+              center: (id) => canvas.current?.center(id),
+              toast,
+            })
+          }
         />
         <ReviewStat ctl={confirm} />
         <span className="grow" />

@@ -12,7 +12,7 @@ import { renderConfirm } from './modelConfirmHarness';
 import { AREA, fakeVersions, modelDoc, sentOf, type FakeVersions } from './modelVersionsServer';
 import type { Responder } from './render';
 import type { ConfirmEditHost, ModelConfirmHost } from '../src/pages/model-confirm/types';
-import { judgeBehind, judgeMapOf, overlayDoc, type JudgeList, type JudgeRow } from '../src/pages/model-confirm/stdJudgePort';
+import { JUDGE_IDLE_MS, judgeBehind, judgeMapOf, overlayDoc, type JudgeList, type JudgeRow } from '../src/pages/model-confirm/stdJudgePort';
 import { CHECK_RULES, modelCheck } from '../src/pages/model-confirm/modelCheckPort';
 import { checkFileName, checkSheet, codeBlocks, remainingStd, reviewHead, rowAct, stdHref, stdOfDoc } from '../src/pages/model-confirm/checkView';
 import { colName, crc32, xlsxBytes } from '../src/pages/model-confirm/xlsxLite';
@@ -394,6 +394,94 @@ describe('확정 신청 패널 — 참조자 · 연결된 용어 신청 · 흐�
     fireEvent.click(screen.getByText('확정 신청 패널 열기'));
     await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
   }
+  it.each([
+    [404, 'NOT_FOUND'],
+    [403, 'FORBIDDEN'],
+  ] as const)('[F-688][TP3017-01][BH-model-351] 연결된 용어 신청이 열람 범위 밖(상세 %i)이면 번호 · 링크 · 속성 행 · 건수를 보이지 않는다(존재 노출 금지)', async (status, code) => {
+    const d = clean();
+    const calls: string[] = [];
+    const base = judgeServer({ docs: {} });
+    const f = fakeVersions(meOf('tmod'), { versions: [{ ver: 4, state: 'edit', rev: 4, baseVer: 3, snapshot: null, docId: null, freeze: null } as never] }, async (url, init) => {
+      const p = new URL(url, 'http://x').pathname;
+      if (p.startsWith('/api/v1/approvals/')) {
+        calls.push(p);
+        return { status, body: { code, message: 'x' } };
+      }
+      return base(url, init);
+    });
+    await openConfirm(f, { items: liveItems(d) });
+    await waitFor(() => expect(calls).toContain('/api/v1/approvals/AP-REQ-9'));
+    await settle();
+    // 상세 조회에 성공한 신청만 건수 · 행에 든다 — 0건 · ‘없음’(속성 행도 없음)
+    expect($('#cf-reqn')!.textContent).toBe('0');
+    expect($('#cf-req table')).toBeNull();
+    expect($('#cf-req')!.textContent).toBe('없음');
+    expect($('#cf-req')!.textContent).not.toContain('AP-REQ-9');
+    expect(screen.queryByRole('link', { name: 'AP-REQ-9' })).toBeNull();
+    expect($('#cf-req a[href*="AP-REQ-9"]')).toBeNull();
+  });
+  it.each([
+    ['조회 중', 'pending', '조회 중'],
+    ['5xx 실패', 500, '확인하지 못했습니다'],
+  ] as const)('[TP3017-R1-01][BH-model-351] 연결된 용어 신청 상세가 %s이면 ‘0 · 없음’이 아니라 신청 정보 없이 상태만 보인다', async (_n, mode, text) => {
+    const d = clean();
+    const calls: string[] = [];
+    const base = judgeServer({ docs: {} });
+    const f = fakeVersions(meOf('tmod'), { versions: [{ ver: 4, state: 'edit', rev: 4, baseVer: 3, snapshot: null, docId: null, freeze: null } as never] }, async (url, init) => {
+      const p = new URL(url, 'http://x').pathname;
+      if (p.startsWith('/api/v1/approvals/')) {
+        calls.push(p);
+        if (mode === 'pending') return new Promise<never>(() => {});
+        return { status: mode, body: { code: 'SERVER_INTERNAL', message: 'x' } };
+      }
+      return base(url, init);
+    });
+    await openConfirm(f, { items: liveItems(d) });
+    await waitFor(() => expect(calls).toContain('/api/v1/approvals/AP-REQ-9'));
+    await settle();
+    await waitFor(() => expect($('#cf-req')!.textContent).toContain(text));
+    // ‘없음’ · 0건으로 보이지 않는다 — 신청 번호 · 링크 · 속성 행도 없다
+    expect($('#cf-reqn')!.textContent).not.toBe('0');
+    expect($('#cf-req')!.textContent).not.toBe('없음');
+    expect($('#cf-req table')).toBeNull();
+    expect($('#cf-req')!.textContent).not.toContain('AP-REQ-9');
+    expect($('#cf-req a[href*="AP-REQ-9"]')).toBeNull();
+  });
+  it('[TP3017-R2-01][BH-model-351] 상세 조회에 성공한 뒤 패널을 다시 열어 재조회가 5xx면 이전 신청의 건수 · 링크 · 행을 남기지 않고 상태만 보인다', async () => {
+    const d = clean();
+    const calls: string[] = [];
+    let fail = false;
+    const base = judgeServer({ docs: { 'AP-REQ-9': 'da' } });
+    const f = fakeVersions(meOf('tmod'), { versions: [{ ver: 4, state: 'edit', rev: 4, baseVer: 3, snapshot: null, docId: null, freeze: null } as never] }, async (url, init) => {
+      const p = new URL(url, 'http://x').pathname;
+      if (p.startsWith('/api/v1/approvals/')) {
+        calls.push(p);
+        if (fail) return { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } };
+      }
+      return base(url, init);
+    });
+    await openConfirm(f, { items: liveItems(d) });
+    // 처음 열기: 성공 — 1건 · 신청 링크 · 속성 행
+    await waitFor(() => expect($('#cf-reqn')!.textContent).toBe('1'));
+    expect($('#cf-req table')).not.toBeNull();
+    expect($('#cf-req a[href*="AP-REQ-9"]')).not.toBeNull();
+    // 닫고 다시 열기 — 재조회가 500
+    fireEvent.click($('#pn-confirm button.close[aria-label="닫기"]')!);
+    await waitFor(() => expect($('#pn-confirm')).toBeNull());
+    fail = true;
+    const before = calls.length;
+    fireEvent.click(screen.getByText('확정 신청 패널 열기'));
+    await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
+    await waitFor(() => expect(calls.length).toBeGreaterThan(before));
+    await settle();
+    await waitFor(() => expect($('#cf-req')!.textContent).toContain('확인하지 못했습니다'));
+    // 이전 성공 결과가 남지 않는다 — 건수 ‘—’ · 신청 번호 · 링크 · 속성 행 없음
+    expect($('#cf-reqn')!.textContent).toBe('—');
+    expect($('#cf-req table')).toBeNull();
+    expect($('#cf-req')!.textContent).not.toContain('AP-REQ-9');
+    expect($('#cf-req a[href*="AP-REQ-9"]')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'AP-REQ-9' })).toBeNull();
+  });
   it('[BH-model-353][BH-model-354][BH-model-355][BH-model-357] 참조자 기본 칩 · [+ 참조자] 고르기 · 칩 빼기 · 신청 본문 cc · 알림 ‘1단계 담당 n명에게’', async () => {
     const d = clean();
     const f = fakeVersions(meOf('tmod'), { versions: [{ ver: 4, state: 'edit', rev: 4, baseVer: 3, snapshot: null, docId: null, freeze: null } as never] }, judgeServer({ docs: { 'AP-REQ-9': 'da' }, rows: [{ itemId: 'a1', kind: 'attr', entityId: 'e1', st: 'req', code: 'T-WAIT', cand: null, s: 'req', gone: false, xt: null }] }));
@@ -471,5 +559,75 @@ describe('머리 #b-review(ReviewStat — BH-model-525)', () => {
     cleanup();
     render(createElement(ReviewStat, { ctl: ctlOf(null) }));
     expect($('#b-review')).toBeNull();
+  });
+});
+
+describe('[F-688 ②] 표준 판정(std-align) 다시 읽기 — 패널 닫힘 · 취소', () => {
+  const VERS = { versions: [{ ver: 4, state: 'edit', rev: 4, baseVer: 3, snapshot: null, docId: null, freeze: null } as never] };
+  /** 판정 조회 수(머리 limit=1 읽기는 이 하네스에 없음) */
+  const counted = () => {
+    const n = { j: 0 };
+    const js = judgeServer();
+    const r: Responder = async (u, i) => {
+      if (new URL(u, 'http://x').pathname.endsWith('/std-align')) n.j += 1;
+      return js(u, i);
+    };
+    return { n, r };
+  };
+  it('[F-688][BH-model-453] 패널이 닫혀 있으면 저장 순번이 올라도 곧바로 다시 읽지 않고 · 패널을 열면 지금 순번으로 바로 읽는다', async () => {
+    const d = new Y.Doc();
+    const c = counted();
+    const f = fakeVersions(meOf('tmod'), VERS, c.r);
+    renderConfirm(meOf('tmod', '2026-12-08'), f.responder, { host: { items: liveItems(d) } });
+    await settle();
+    await waitFor(() => expect(c.n.j).toBe(1));
+    for (let i = 0; i < 3; i++) fireEvent.click($('#bump-seq')!);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 200));
+    });
+    expect(c.n.j).toBe(1);
+    fireEvent.click(screen.getByText('모델 검증 열기'));
+    await waitFor(() => expect(c.n.j).toBe(2));
+  });
+  it('[F-688] 패널이 닫힌 채 저장이 멎으면(JUDGE_IDLE_MS) 한 번 다시 읽는다', async () => {
+    const d = new Y.Doc();
+    const c = counted();
+    const f = fakeVersions(meOf('tmod'), VERS, c.r);
+    renderConfirm(meOf('tmod', '2026-12-08'), f.responder, { host: { items: liveItems(d) } });
+    await settle();
+    await waitFor(() => expect(c.n.j).toBe(1));
+    fireEvent.click($('#bump-seq')!);
+    fireEvent.click($('#bump-seq')!);
+    await waitFor(() => expect(c.n.j).toBe(2), { timeout: JUDGE_IDLE_MS + 2000 });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 300));
+    });
+    expect(c.n.j).toBe(2);
+  }, 15_000);
+  it('[F-688] 판정을 읽는 중 저장 순번이 올라 새로 읽으면 앞 요청은 취소 신호로 끊는다', async () => {
+    const d = new Y.Doc();
+    const js = judgeServer();
+    const sigs: Array<AbortSignal | null | undefined> = [];
+    let hold: Promise<void> | null = null;
+    const r: Responder = async (u, i) => {
+      if (new URL(u, 'http://x').pathname.endsWith('/std-align')) {
+        sigs.push(i?.signal);
+        if (hold) await hold;
+      }
+      return js(u, i);
+    };
+    const f = fakeVersions(meOf('tmod'), VERS, r);
+    renderConfirm(meOf('tmod', '2026-12-08'), f.responder, { host: { items: liveItems(d) } });
+    await settle();
+    await waitFor(() => expect(sigs).toHaveLength(1));
+    fireEvent.click(screen.getByText('모델 검증 열기'));
+    await waitFor(() => expect($('#pn-check')).not.toBeNull());
+    hold = new Promise<void>(() => {});
+    fireEvent.click($('#bump-seq')!);
+    await waitFor(() => expect(sigs).toHaveLength(2));
+    expect(sigs[1]!.aborted).toBe(false);
+    fireEvent.click($('#bump-seq')!);
+    await waitFor(() => expect(sigs).toHaveLength(3));
+    await waitFor(() => expect(sigs[1]!.aborted).toBe(true));
   });
 });

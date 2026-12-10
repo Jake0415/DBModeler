@@ -10,7 +10,7 @@ import { complianceJudgeOf, complianceOf, defaultCompliancePolicy, mergeDdlExtra
 import { sampleSnapshot } from './modelFixtures';
 import { FK_PK_WHY, HIDE_LATER, UNPLACE_ALL, UNPLACE_OUT, ariaOf, judgedByName, judgedKey, judgedWaiting, menuOf, stdOf, treeRows, withJudged, type Judged, type Row } from '../src/shell/objTreeRows';
 import type { TreeData } from '../src/shell/treeCmdBus';
-import { CompBar, NA_TITLE, attrBad, compOf, firstBad } from '../src/pages/model/CompBar';
+import { CompBar, NA_TITLE, attrBad, compOf, firstBad, hasBadAttr, jumpBad } from '../src/pages/model/CompBar';
 import { BannerBox, bannerName, bannerToggle } from '../src/pages/model/BannerBox';
 import { DEMO_RO, demoOf } from '../src/pages/model/ModelHead';
 import { pristineOf } from '../src/pages/model/imports/ImportUndo';
@@ -282,6 +282,69 @@ describe('준수율 막대(CompBar) — 목업 updateComp 459 ~ 466', () => {
     expect(firstBad(two, 'Oracle')?.id).toBe('e2');
     // 사본 본문 extra로 b1이 준수가 되면 미준수 속성이 있는 엔터티는 없다(집계와 같은 병합)
     expect(firstBad(two, 'Oracle', { attrs: { b1: { s: 'ok', term: 't9' } } })).toBeUndefined();
+  });
+  it('[F-787][BH-model-065] 엔터티만 미준수(MD-54 — 엔터티 용어 연결 없음)여도 ‘미준수 n’ 이동 대상 — 집계 bad와 같은 판정', () => {
+    const it0 = items();
+    const A = (id: string, name: string, phys: string) => ({ ...it0.entities[0]!.attrs[0]!, id, name, phys, pk: false, s: 'ok' as const, term: 't1' });
+    const good: EntitySnap = { ...it0.entities[0]!, id: 'e1', name: '사원정보', phys: 'TB_EMP', term: 'et1', reqDoc: undefined, ex: undefined, attrs: [A('a1', '사원번호', 'EMP_NO')] };
+    // 속성은 모두 준수 · 엔터티만 용어 연결 없음
+    const entOnly: EntitySnap = { ...good, id: 'e2', name: '부서', phys: 'TB_DEPT', term: undefined, attrs: [A('b1', '부서번호', 'DEPT_NO')] };
+    const two = { ...it0, entities: [good, entOnly], relations: [] };
+    expect(compOf(two, 'Oracle').bad).toBe(1);
+    expect(firstBad(two, 'Oracle')?.id).toBe('e2');
+    // 물리명 없는 엔터티도
+    expect(firstBad({ ...it0, entities: [good, { ...good, id: 'e3', name: '직급', phys: '', attrs: [A('c1', '직급코드', 'GRD_CD')] }] }, 'Oracle')?.id).toBe('e3');
+    // 모두 준수면 없음
+    expect(firstBad({ ...it0, entities: [good] }, 'Oracle')).toBeUndefined();
+    // 토스트 갈래 — 엔터티만 미준수면 속성 미준수 없음(‘미준수 항목이 있는’), 속성 미준수면 있음(목업 jump-bad 문구)
+    expect(hasBadAttr(entOnly, two, 'Oracle')).toBe(false);
+    const attrBadEnt = { ...good, id: 'e4', name: '직위', attrs: [{ ...A('d1', '직위명', 'POS_NM'), s: undefined, term: undefined }] };
+    expect(hasBadAttr(attrBadEnt, { ...it0, entities: [attrBadEnt] }, 'Oracle')).toBe(true);
+  });
+  it('[TP3017-02][BH-model-065] 이동 순서 — 첫 미준수 속성 엔터티가 먼저, 엔터티 자체 미준수는 속성 대상이 없을 때만(목업 jump-bad 2186)', () => {
+    const it0 = items();
+    const A = (id: string, name: string, phys: string, ok = true) => ({ ...it0.entities[0]!.attrs[0]!, id, name, phys, pk: false, s: ok ? ('ok' as const) : undefined, term: ok ? 't1' : undefined });
+    const good: EntitySnap = { ...it0.entities[0]!, id: 'e1', name: '사원정보', phys: 'TB_EMP', term: 'et1', reqDoc: undefined, ex: undefined, attrs: [A('a1', '사원번호', 'EMP_NO')] };
+    const entOnly: EntitySnap = { ...good, id: 'e2', name: '부서', term: undefined, attrs: [A('b1', '부서번호', 'DEPT_NO')] };
+    const attrBadEnt: EntitySnap = { ...good, id: 'e3', name: '직위', attrs: [A('c1', '직위명', 'POS_NM', false)] };
+    // 엔터티 자체 미준수가 앞에 있어도 속성 미준수 엔터티가 대상
+    expect(firstBad({ ...it0, entities: [good, entOnly, attrBadEnt] }, 'Oracle')?.id).toBe('e3');
+    // 속성 대상이 없으면 엔터티 자체 미준수가 대체 대상
+    expect(firstBad({ ...it0, entities: [good, entOnly] }, 'Oracle')?.id).toBe('e2');
+  });
+  it('[TP3017-02][BH-model-065] 대상이 지금 보기 밖이면 전체 보기로 바꾼 뒤 가운데에(목업 focusEnt 1651)', () => {
+    vi.useFakeTimers();
+    try {
+      const it0 = items();
+      const A = (id: string, ok: boolean) => ({ ...it0.entities[0]!.attrs[0]!, id, name: '직위명', phys: 'POS_NM', pk: false, s: ok ? ('ok' as const) : undefined, term: ok ? 't1' : undefined });
+      const good: EntitySnap = { ...it0.entities[0]!, id: 'e1', name: '사원정보', phys: 'TB_EMP', term: 'et1', reqDoc: undefined, ex: undefined, attrs: [A('a1', true)] };
+      const bad: EntitySnap = { ...good, id: 'e3', name: '직위', attrs: [A('c1', false)] };
+      const two = { ...it0, entities: [good, bad] };
+      const order: string[] = [];
+      const deps = (shown: boolean) => ({
+        items: two,
+        dbms: 'Oracle' as const,
+        inView: (id: string) => (order.push(`in:${id}`), shown),
+        showAll: () => order.push('all'),
+        select: (id: string) => order.push(`sel:${id}`),
+        center: (id: string) => order.push(`center:${id}`),
+        toast: (t: string) => order.push(`toast:${t}`),
+      });
+      jumpBad(deps(false));
+      vi.runAllTimers();
+      expect(order).toEqual(['in:e3', 'all', 'sel:e3', 'toast:미준수 속성이 있는 ‘직위’으로 이동했습니다', 'center:e3']);
+      order.length = 0;
+      // 보기 안이면 보기를 바꾸지 않는다
+      jumpBad(deps(true));
+      vi.runAllTimers();
+      expect(order).not.toContain('all');
+      expect(order).toContain('center:e3');
+      order.length = 0;
+      jumpBad({ ...deps(true), items: { ...it0, entities: [good] } });
+      expect(order).toEqual(['toast:미준수 항목이 없습니다']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it('[BH-model-065][BH-model-066] ‘미준수’ 누르면 첫 미준수 엔터티로 · 예외 · 비대상은 표준 맞추기 거르기 · 빈 영역 ‘미산정’', () => {
     const it0 = items();

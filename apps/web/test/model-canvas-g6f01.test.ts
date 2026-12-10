@@ -637,6 +637,47 @@ describe('수정 2 — 실측 배율 · 화면 중앙 왕복 · 셋 이상 배�
     await waitFor(() => expect(Math.abs(vpOf().x - v0.x)).toBeLessThan(1));
     expect(Math.abs(vpOf().y - v0.y)).toBeLessThan(1);
   });
+  it('[F-709 ③][BH-model-102] 화면을 떠나면 그 범위의 통합 배율을 치운다 — 계정 · 프로젝트가 바뀐 뒤 같은 영역 id에 옛 배율이 남지 않음', async () => {
+    open('/model?area=a1');
+    await ready();
+    await toA();
+    await waitFor(() => expect(getSpread(SC)).toEqual({ x: 1.5, y: 1.2 }));
+    cleanup();
+    expect(getSpread(SC)).toEqual(NO_SPREAD);
+  });
+  it('[F-709 ②][BH-model-102] 재는 사본의 폭 = 지금 캔버스 폭(고정 4,000px 아님) — 좁은 캔버스에서도 화면 노드와 같은 조건으로 잰다', async () => {
+    const widths: string[] = [];
+    const proto = HTMLElement.prototype;
+    const was = Object.getOwnPropertyDescriptor(proto, 'clientWidth');
+    Object.defineProperty(proto, 'clientWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains('cv-flow-wrap')) return 700;
+        return was?.get ? (was.get.call(this) as number) : 0;
+      },
+    });
+    restores.push(() => {
+      // clientWidth는 Element.prototype 것 — HTMLElement.prototype에 얹은 가짜를 지우면 원래대로
+      if (was) Object.defineProperty(proto, 'clientWidth', was);
+      else delete (proto as unknown as Record<string, unknown>).clientWidth;
+    });
+    const ow = Object.getOwnPropertyDescriptor(proto, 'offsetWidth')!;
+    Object.defineProperty(proto, 'offsetWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        const m = this.classList.contains('node') ? this.closest<HTMLElement>('.cv-measure') : null;
+        if (m) widths.push(m.style.width);
+        return ow.get!.call(this) as number;
+      },
+    });
+    restores.unshift(() => Object.defineProperty(proto, 'offsetWidth', ow));
+    open('/model?area=a1');
+    await ready();
+    await toA();
+    await waitFor(() => expect(getSpread(SC)).toEqual({ x: 1.5, y: 1.2 }));
+    expect(widths.length).toBeGreaterThan(0);
+    expect(new Set(widths)).toEqual(new Set(['700px']));
+  });
   it('[TPG6F01-R1-02][BH-model-187] 셋 묶음 {A,B,C}에서 A를 D와 다시 묶음 → {B,C}는 그대로(호 · [배타 해제] 유지), {A,D}는 새 묶음 — 갱신 한 번', () => {
     const s = xorSeed('x1');
     const more = (id: string, xg?: string) => ({ id, from: 'e-cust', to: 'e-ord', kind: 'nonid' as const, name: '', card: '0n', opt: 'must', onDelete: 'none', imp: null, fk: [], ...(xg ? { xg } : {}) });
@@ -1284,7 +1325,7 @@ describe('G6F17 — 끄는 도중 범위가 한 번이라도 바뀌면 그 끌�
     expect(viewPos(control, 'all', 'e-ord')).toMatchObject({ x: 400, y: 40 });
     await nextDragSaves(control, z);
   });
-  it('[F-714][BH-model-140] 메모를 끄는 중 물리로 바꿨다 통합으로 돌아와 놓음: 쓰기 0회 · 메모 자리 그대로', async () => {
+  it('[F-714][F-727][BH-model-140] 메모를 끄는 중 물리로 바꿨다 통합으로 돌아와 놓음: 쓰기 0회 · 메모 자리 그대로 · 다시 끌면 정상 저장', async () => {
     const { control } = await openA();
     await waitFor(() => expect($('#m-m-1 .mh')).toBeTruthy());
     const z = vpOf().zoom;
@@ -1300,5 +1341,14 @@ describe('G6F17 — 끄는 도중 범위가 한 번이라도 바뀌면 그 끌�
     });
     expect(n.writes).toBe(0);
     expect(memoPos(control, 'm-1')).toMatchObject({ x: 40, y: 400 });
+    // [F-727 ②] 취소 뒤 같은 메모를 다시 끌면 정상 저장 — 쓰기가 있고 통합 배율(1.5 · 1.2)을 되돌린 논리 좌표로
+    const m = countWrites(control);
+    act(() => {
+      fireEvent.pointerDown($('#m-m-1 .mh')!, { button: 0, clientX: 0, clientY: 0 });
+      fireEvent.pointerMove(window, { clientX: 60 * z, clientY: 96 * z });
+      fireEvent.pointerUp(window);
+    });
+    expect(m.writes).toBeGreaterThan(0);
+    expect(memoPos(control, 'm-1')).toMatchObject({ x: 80, y: 480 });
   });
 });

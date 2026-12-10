@@ -37,6 +37,11 @@ export function itemsInView(items: LiveItems, viewId: string): LiveItems {
   };
 }
 
+/** 캔버스에 실제로 그리는 것 — 물리 배치(예약 보기 phys)는 406c대로 모든 엔터티, 그 밖은 itemsInView(TP3017-R1-02) */
+export function drawnItems(items: LiveItems, viewId: string): LiveItems {
+  return viewId === 'phys' ? items : itemsInView(items, viewId);
+}
+
 /** 이 사용자 · 영역의 마지막 보기 기억 키 */
 export const viewKey = (uid: string, area: string): string => `neodb-model-view-${uid}-${area}`;
 

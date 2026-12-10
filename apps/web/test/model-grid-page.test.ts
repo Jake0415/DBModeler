@@ -70,6 +70,11 @@ async function open(path: string, who = 'tmod', o: GridOpen = {}) {
         const items = Array.from({ length: 80 }, (_, i) => T(`m${i}`, `많음${i}`, `MANY_${i}`, null));
         return { status: 200, body: { items, mode: 'contains', nextCursor: 'c', total: 13000, totalCapped: false } };
       }
+      if (q === '상한') {
+        // 서버 건수 상한(1,000) 도달 — total은 1,000에서 멈추고 totalCapped(F-765)
+        const items = Array.from({ length: 80 }, (_, i) => T(`c${i}`, `상한${i}`, `CAP_${i}`, null));
+        return { status: 200, body: { items, mode: 'contains', nextCursor: 'c', total: 1000, totalCapped: true } };
+      }
       const items = TERMS.filter((t) => !q || t.name.includes(q) || t.abbr.includes(q.toUpperCase()));
       return { status: 200, body: { items, mode: 'contains', nextCursor: null, total: items.length, totalCapped: false } };
     }
@@ -455,7 +460,7 @@ describe('바꾸기 · 일괄 편집', () => {
 });
 
 describe('사전 탭(PN-32)', () => {
-  it('[BH-model-070][BH-model-071][BH-model-072][BH-model-073][BH-model-074][PN-32] 탭 · 초점 · 80건 문구 · 없음 · 배지 · 칩 하나만', async () => {
+  it('[BH-model-070][BH-model-071][BH-model-072][BH-model-073][BH-model-074][PN-32][F-765] 탭 · 초점 · 80건 문구 · 없음 · 배지 · 칩 하나만', async () => {
     await open('/model?area=a1');
     fireEvent.click($('#lt-d')!);
     await waitFor(() => expect($('#dict-q')).toBeTruthy());
@@ -469,6 +474,9 @@ describe('사전 탭(PN-32)', () => {
     fireEvent.change(q, { target: { value: '많음' } });
     await waitFor(() => expect($('.dict-more')!.textContent).toBe('13,000건 중 80건 — 이름이나 약어를 더 입력하세요'));
     expect($$('#dict .dict-item').length).toBe(80);
+    // [F-765] 상한 도달이면 ‘1,000건 중’이 아니라 ‘1,000건 이상 중’
+    fireEvent.change(q, { target: { value: '상한' } });
+    await waitFor(() => expect($('.dict-more')!.textContent).toBe('1,000건 이상 중 80건 — 이름이나 약어를 더 입력하세요'));
     fireEvent.change(q, { target: { value: '없는말' } });
     await waitFor(() => expect($('#dict')!.textContent).toBe('‘없는말’에 맞는 표준 용어가 없습니다 — 아래 [후보 등록]으로 후보 큐에 올리세요.'));
     fireEvent.click(screen.getByRole('button', { name: '단어' }));
@@ -833,6 +841,17 @@ describe('권한 — 9계정(R-17 · 406과 같은 표)', () => {
     fireEvent.click(b);
     expect(toasts()).toContain('담당 시스템이 아니라 편집할 수 없습니다');
   });
+  it('[F-785][BH-model-406] 트리 메뉴의 흐린 항목을 누르면 메뉴는 열린 채 · 그 항목에 초점(목업 app.js 3396 b.focus())', async () => {
+    await open('/model?area=r1', 'tmodin');
+    fireEvent.contextMenu(row('e:e-cust'));
+    const b = $('#tr-ctx [data-cmd="rename"]')!;
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    // 다른 항목에 초점이 있던 상태에서 흐린 항목 클릭(합성 클릭은 초점을 옮기지 않는다)
+    ($('#tr-ctx [data-cmd]:not([aria-disabled])') ?? document.body).focus();
+    fireEvent.click(b);
+    expect($('#tr-ctx')).toBeTruthy();
+    expect(document.activeElement).toBe(b);
+  });
 });
 
 describe('수정 1 — 리뷰 지적(TP2406g-01 ~ 05)', () => {
@@ -1020,6 +1039,15 @@ describe('G6F09 수정 1 — 리뷰 지적(TPG6F09-01 · 04)', () => {
     fireEvent.click(menuCmd('a:a-amt', 'up'));
     await waitFor(() => expect(itemsOf(control).entities.find((e) => e.id === 'e-cust')!.attrs.map((a) => a.id)).toEqual(['a-cno', 'a-amt', 'a-cnm']));
     expect($('#pn-work')).toBeNull();
+    expect($('#rp')).toBeTruthy();
+  });
+  it('[F-763][BH-model-404] 모델 검증 패널이 열린 채 트리 속성 ‘위로’ = 검증 패널을 닫고(목업 showRP) 속성 표의 같은 동작으로 실행', async () => {
+    const { control } = await openC('/model?area=a1&check=1');
+    await waitFor(() => expect($('#pn-check')).toBeTruthy());
+    fireEvent.click(within(row('e:e-cust')).getByRole('button', { name: '속성 펼치기' }));
+    fireEvent.click(menuCmd('a:a-amt', 'up'));
+    await waitFor(() => expect(itemsOf(control).entities.find((e) => e.id === 'e-cust')!.attrs.map((a) => a.id)).toEqual(['a-cno', 'a-amt', 'a-cnm']));
+    expect($('#pn-check')).toBeNull();
     expect($('#rp')).toBeTruthy();
   });
   it('[BH-model-411][TPG6F09-04] 지금 보기에 없는 관계의 관계 삭제 = 전체 보기로 바꾼 뒤 그 관계 패널의 확인 띠', async () => {

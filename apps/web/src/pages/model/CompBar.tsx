@@ -44,8 +44,45 @@ export function firstBad(items: Pick<LiveItems, 'entities'>, dbms: Dbms = 'Oracl
   const extra = judgedExtra(items, base);
   const judge = complianceJudgeOf(extra);
   const pol = defaultCompliancePolicy(dbms);
-  const BAD = new Set(['bad', 'rule', 'gone']);
-  return items.entities.find((e) => !e.ref && e.attrs.some((a) => BAD.has(complianceAttrOf(a as unknown as DdlModel['entities'][number]['attrs'][number], judge, pol))));
+  const own = items.entities.filter((e) => !e.ref);
+  // 첫 미준수 속성 엔터티가 먼저(목업 jump-bad 2186 · BH-model-065) — 엔터티 자체 미준수(물리명 · 엔터티 용어 연결 MD-54)는
+  // 속성 대상이 없을 때의 대체 대상(F-787 · TP3017-02). 판정은 집계와 같은 complianceOf · complianceAttrOf.
+  const byAttr = own.find((e) => e.attrs.some((a) => BAD_ATTR.has(complianceAttrOf(a as unknown as DdlModel['entities'][number]['attrs'][number], judge, pol))));
+  return byAttr ?? own.find((e) => complianceOf({ entities: [e] as unknown as DdlModel['entities'], relations: [], extra }, judge, pol).bad > 0);
+}
+
+const BAD_ATTR = new Set(['bad', 'rule', 'gone']);
+
+export interface JumpDeps {
+  items: Pick<LiveItems, 'entities'>;
+  dbms: Dbms;
+  base?: object;
+  /** 대상이 지금 보기에 있나 */
+  inView(id: string): boolean;
+  /** 전체 보기로 */
+  showAll(): void;
+  select(id: string): void;
+  center(id: string): void;
+  toast(text: string, type: 'info'): void;
+}
+
+/** ‘미준수 n’ 이동 — 대상이 지금 보기 밖이면 전체 보기로 바꾼 뒤 선택 · 가운데(목업 focusEnt 1651 · jump-bad 2186, TP3017-02) */
+export function jumpBad(x: JumpDeps): void {
+  const t = firstBad(x.items, x.dbms, x.base);
+  if (!t) return x.toast('미준수 항목이 없습니다', 'info');
+  if (!x.inView(t.id)) x.showAll();
+  x.select(t.id);
+  setTimeout(() => x.center(t.id), 0);
+  // 속성 미준수 = 목업 jump-bad 문구 · 엔터티만 미준수(F-787) = ‘미준수 항목이 있는’
+  x.toast(`미준수 ${hasBadAttr(t, x.items, x.dbms, x.base) ? '속성' : '항목'}이 있는 ‘${t.name}’으로 이동했습니다`, 'info');
+}
+
+/** 이동한 엔터티의 미준수가 속성에 있나(토스트 문구 — 없으면 엔터티 자체 미준수, F-787) */
+export function hasBadAttr(e: EntitySnap, items: Pick<LiveItems, 'entities'>, dbms: Dbms = 'Oracle', base?: object): boolean {
+  const extra = judgedExtra(items, base);
+  const judge = complianceJudgeOf(extra);
+  const pol = defaultCompliancePolicy(dbms);
+  return e.attrs.some((a) => BAD_ATTR.has(complianceAttrOf(a as unknown as DdlModel['entities'][number]['attrs'][number], judge, pol)));
 }
 
 export const NA_TITLE = '엔터티 · 속성이 없어 준수율을 계산하지 않았습니다';

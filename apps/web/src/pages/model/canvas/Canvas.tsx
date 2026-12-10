@@ -12,7 +12,7 @@ import { MemoNode } from './MemoNode';
 import { RelationEdge } from './RelationEdge';
 import { IeMarkers } from './markers';
 import { LOD_DELAY_MS, LOD_LABEL, SYS_HINT_BELOW, ZOOM_MAX, ZOOM_MIN, boundsOf, clampZoom, fitViewport, initialViewport, lodFor, zoomLabel, zoomStep, type Box, type LodSel } from './lod';
-import { PENDING, getSpread, keepCenter, measuredSpread, setSpread, spreadKey, type EntityNodeData, type Layout, type Spread } from './toFlow';
+import { PENDING, dropSpreads, getSpread, keepCenter, measuredSpread, setSpread, spreadKey, type EntityNodeData, type Layout, type Spread } from './toFlow';
 
 const nodeTypes: NodeTypes = { entity: EntityNode, memo: MemoNode };
 const edgeTypes: EdgeTypes = { rel: RelationEdge };
@@ -243,6 +243,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
   type Sizes = Map<string, { w: number; h: number }>;
   /** 범위(영역 + 보기)마다 잰 것 — 논리 기준 크기(목업 LW · LH) · 엔터티별 크기(선택 엔터티 제자리 계산용) · 잰 때의 키(목업 lKey · aKey) */
   const measured = useRef(new Map<string, { lKey: string; aKey: string; lw: number; lh: number; L: Sizes; A: Sizes }>());
+  // 화면을 떠나면 이 캔버스가 잰 범위의 배율을 치운다 — 범위 키(영역 · 보기 id)가 계정 · 프로젝트가 바뀐 뒤 겹쳐도 옛 배율을 쓰지 않게(F-709 ③)
+  useEffect(() => {
+    const m = measured.current;
+    return () => dropSpreads([...m.keys()]);
+  }, []);
   const docEnts = useMemo(() => ents.filter((d) => d.entity.id !== PENDING), [ents]);
   const sKey = useMemo(() => spreadKey(p.scope, docEnts.map((d) => d.entity)), [p.scope, docEnts]);
   const mst = measured.current.get(p.scope);
@@ -285,8 +290,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
       lastLayout.current = layout;
     }
     // ① 재기 — 재는 사본이 이 커밋에 그려져 있다
-    const host = wrap.current?.querySelector('.cv-measure');
+    const host = wrap.current?.querySelector<HTMLElement>('.cv-measure');
     if (host) {
+      // 재는 사본의 폭 = 지금 캔버스 폭(F-709 ②) — 화면의 노드처럼 같은 폭 안에서 내용에 맞춰 줄어든다(고정 4,000px이면 좁은 캔버스에서 실측과 달라짐)
+      const cw = wrap.current?.clientWidth ?? 0;
+      if (cw > 0) host.style.width = `${cw}px`;
       const st = measured.current.get(p.scope) ?? { lKey: '', aKey: '', lw: 240, lh: 220, L: new Map(), A: new Map() };
       const read = (int: boolean) => {
         const out: Sizes = new Map();

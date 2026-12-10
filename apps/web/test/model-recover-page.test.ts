@@ -1104,6 +1104,45 @@ describe('수정 1 — 저장 증명 전에는 지우지도 놓지도 보관됐�
     expect(loc()).toBe('/model?area=a2');
   });
 
+  it('[F-654][BH-model-503] ACK 대기 중 이동 — 복구 사본 쓰기가 끝나기 전에는 원래 영역(a1)에 머물고, 쓰기가 끝나야 a2로 간다', async () => {
+    const A2 = area({ id: 'a2', name: '급여관리', systemCode: 'ERP', version: { ver: 1, state: 'edit', baseVer: null, rev: 1 } as never });
+    const kv = memoryKv();
+    // 사본 쓰기(put)를 시험이 풀 때까지 붙잡는다
+    let gate: Promise<void> | null = null;
+    let release!: () => void;
+    const put = kv.put.bind(kv);
+    kv.put = async (k: string, v: unknown) => {
+      if (gate) await gate;
+      return put(k, v);
+    };
+    const store = createRecoverStore(kv, { loadId: 'T' });
+    restores.push(installRecoverStore(store));
+    const mp = useMemoryPort({ seed: sampleSnapshot(), ackDelay: 100000 });
+    restores.push(mp.restore);
+    const view = renderApp('/model?area=a1', fakeCatalog(meOf('tmod'), [ERP], [A1(), A2]).responder);
+    await waitFor(() => expect($('#world .react-flow__node')).toBeTruthy());
+    await act(async () => {
+      await store.ready();
+    });
+    gate = new Promise<void>((r) => (release = r));
+    edit(mp.control.session!.doc, 'ACK 대기');
+    expect($('#savest')!.textContent).toBe('저장 중');
+    await view.go('/model?area=a2');
+    // 쓰기 대기 중 — 주소 · 화면 모두 a1 그대로(저장 전 이동 회귀를 잡는다)
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 150));
+    });
+    expect(loc()).toBe('/model?area=a1');
+    expect($('h1.crumb')?.textContent).toBe('인사관리');
+    expect(await store.list('tmod', 'a1')).toHaveLength(0);
+    await act(async () => release());
+    await waitFor(() => expect(loc()).toBe('/model?area=a2'));
+    const L = await store.list('tmod', 'a1');
+    expect(L).toHaveLength(1);
+    expect(L[0]!.copy.entities.find((e) => e.id === 'e-cust')!.desc).toBe('ACK 대기');
+    await waitFor(() => expect($('h1.crumb')?.textContent).toBe('급여관리'));
+  });
+
   it('[TP2406r-01][BH-model-503] 뒤로 가기도 가로챈다', async () => {
     const kv = memoryKv();
     const store = createRecoverStore(kv, { loadId: 'T' });

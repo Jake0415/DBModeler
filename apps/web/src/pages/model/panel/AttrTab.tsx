@@ -147,6 +147,9 @@ export function AttrTab({ ctx, entity: e }: { ctx: ModelCtx; entity: EntitySnap 
   // PN-33 — 열린 엔터티의 서버 판정(속성 상태 점 · 상세의 표준 상태 · [표준 맞추기])
   const jm = useEntityJudge(ctx.area.id, ctx.area.version.ver, e.ref ? null : e.id);
   const stOf = (a: AttrSnap): string | undefined => jm.get(a.id)?.s ?? a.s;
+  /** 최신 서버 판정 — 조회를 기다린 뒤에는 이것으로 다시 본다(조회 시작 때 판정 jm은 옛 값일 수 있음 — F-759) */
+  const jmNow = useRef(jm);
+  jmNow.current = jm;
   const fk = new Set(ctx.items.relations.filter((r) => r.to === e.id).flatMap((r) => r.fk.map((p) => p.child)));
   const sel = e.attrs.find((a) => a.id === ctx.selAttr) ?? null;
   const [pend, setPend] = useState<{ aid: string; why: string; kind?: 'pkoff' | 'del' } | null>(null);
@@ -227,7 +230,7 @@ export function AttrTab({ ctx, entity: e }: { ctx: ModelCtx; entity: EntitySnap 
     const cur = items.entities.find((x) => x.id === e.id)?.attrs.find((x) => x.id === a.id);
     if (!cur) return;
     const isFk = items.relations.some((r) => r.to === e.id && r.fk.some((p) => p.child === a.id));
-    const why2 = domLock(cur, isFk, jm.get(a.id)?.s ?? cur.s);
+    const why2 = domLock(cur, isFk, jmNow.current.get(a.id)?.s ?? cur.s);
     if (why2) return ctx.actions.toast(why2, 'info');
     const patch: ed.AttrPatch = f ? { dom: name, type: f.type ?? cur.type ?? '', len: f.len, scale: f.scale } : { dom: null as unknown as string };
     if (f && !f.type) delete patch.type;

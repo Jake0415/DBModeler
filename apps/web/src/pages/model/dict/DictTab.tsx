@@ -41,7 +41,7 @@ export function DictTab(p: DictTabProps) {
   const nav = useNavigate();
   const [q, setQ] = useState('');
   const [chip, setChip] = useState<(typeof CHIPS)[number]>('용어');
-  const [res, setRes] = useState<{ q: string; items: DictSearchItem[]; total: number } | null>(null);
+  const [res, setRes] = useState<{ q: string; items: DictSearchItem[]; total: number; capped: boolean } | null>(null);
   const [, , updateBasket] = useBasket(p.uid);
   const input = useRef<HTMLInputElement>(null);
   const seen = useRef(0);
@@ -79,7 +79,8 @@ export function DictTab(p: DictTabProps) {
           // 검색은 용어명 또는 약어로만(BH-model-071) — 서버가 설명 · 동의어로 건 용어는 뺀다. 거른 것이 없으면 서버 총수, 있으면 거른 수
           const hit = r.data.items.filter((t) => dictHit(t, v));
           const total = hit.length === r.data.items.length ? r.data.total : hit.length;
-          setRes({ q: v, items: hit.slice(0, DICT_LIMIT), total });
+          // 서버 건수 상한(totalCapped)은 거르지 않은 총수일 때만 — 문구 ‘n건 이상 중’(F-765)
+          setRes({ q: v, items: hit.slice(0, DICT_LIMIT), total, capped: hit.length === r.data.items.length && r.data.totalCapped === true });
         })
         .catch(() => {});
     }, 120);
@@ -113,7 +114,7 @@ export function DictTab(p: DictTabProps) {
   };
 
   const v = res?.q ?? '';
-  const more = res ? dictMoreText(res.total, res.items.length) : null;
+  const more = res ? dictMoreText(res.total, res.items.length, res.capped) : null;
   return (
     <div className="side" id="side">
       <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--border)' }}>

@@ -94,10 +94,12 @@ export function judgeStateOf(l: JudgeList | null | undefined, serverSeq: number)
 }
 
 /** 신청 직전에 판정이 따라오기를 기다리는 횟수 · 간격(시험이 줄인다) */
+/** 패널이 닫혀 있을 때 판정 다시 읽기 — 저장이 이만큼 멎은 뒤 한 번(F-688 ②) */
+export const JUDGE_IDLE_MS = 3000;
 export const JUDGE_WAIT = { tries: 4, ms: 1500 };
 
 /** 투영 목록 전체(최대 20쪽 — 커서가 남으면 complete = false) — 읽지 못하거나 투영이 실패면 null */
-export async function fetchJudge(api: ApiClient, areaId: string, ver: number): Promise<JudgeList | null> {
+export async function fetchJudge(api: ApiClient, areaId: string, ver: number, signal?: AbortSignal): Promise<JudgeList | null> {
   const items: JudgeRow[] = [];
   let cursor: string | null = null;
   let head: JudgeList['head'] | null = null;
@@ -105,6 +107,7 @@ export async function fetchJudge(api: ApiClient, areaId: string, ver: number): P
     const r: ApiResult<JudgeList> = await api.request<JudgeList>('GET', '/api/v1/areas/{areaId}/versions/{ver}/std-align', {
       path: { areaId, ver },
       query: { limit: 500, ...(cursor ? { cursor } : {}) },
+      ...(signal ? { signal } : {}),
     });
     if (!r.ok) return null;
     head ??= r.data.head;

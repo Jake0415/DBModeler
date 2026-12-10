@@ -9,6 +9,7 @@ import { area, fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
 import { installFlowFakes, resetFlowSize, sampleSnapshot, useMemoryPort } from './modelFixtures';
 import { NO_PHYS, physAbbr, physPreviewText } from '../src/pages/model/dict/physPreview';
+import { applyIdentity } from '../src/session/sessionIdentity';
 
 beforeAll(() => installFlowFakes());
 let restores: Array<() => void> = [];
@@ -40,7 +41,8 @@ const ctxOf = (over: Partial<DictCheckContext> = {}): DictCheckContext => ({
 
 type Ans = { status: number; body?: unknown };
 type CtxAnswer = Ans | 'network' | Promise<Ans>;
-function open(answer: CtxAnswer, who = 'tmod') {
+function open(first: CtxAnswer, who = 'tmod') {
+  let answer = first;
   const mp = useMemoryPort({ seed: sampleSnapshot() });
   restores.push(mp.restore);
   const f = fakeCatalog(meOf(who), [ERP], [A1]);
@@ -51,8 +53,8 @@ function open(answer: CtxAnswer, who = 'tmod') {
     if (answer === 'network') throw new TypeError('Failed to fetch');
     return answer;
   };
-  renderApp('/model?area=a1', responder);
-  return { n, control: mp.control };
+  const view = renderApp('/model?area=a1', responder);
+  return { n, control: mp.control, f, view, setAnswer: (a: CtxAnswer) => (answer = a) };
 }
 const ready = () => waitFor(() => expect($('#world .react-flow__node')).toBeTruthy());
 const toMode = async (m: 'L' | 'A' | 'P') => {
@@ -229,5 +231,54 @@ describe('문맥을 못 읽으면 약어를 지어내지 않는다', () => {
       await Promise.resolve();
     });
     await waitFor(() => expect(pvOf(inp)!.textContent).toBe('물리 → CUST_MNG'));
+  });
+});
+
+describe('F-727 ① 계정 전환(D-056) — 문맥 캐시는 계정 epoch별', () => {
+  it('[F-727][BH-model-155][D-056] 앞 계정의 403 기억을 새 계정이 쓰지 않는다 — 전환 뒤 새 문맥을 다시 조회해 미리보기', async () => {
+    const { n, f, view, setAnswer } = open({ status: 403, body: { code: 'FORBIDDEN', message: '권한이 없습니다', detail: { perm: 'dict.request' } } });
+    await ready();
+    await toMode('A');
+    const inp = await newEntity();
+    type(inp, '고객관리');
+    await waitFor(() => expect(n.ctx).toBe(1));
+    await settle();
+    expect(pvOf(inp)!.textContent).toBe('물리명은 이름에서 만듭니다');
+    fireEvent.keyDown(inp, { key: 'Escape' });
+    // 다른 계정으로 바뀜(같은 탭 — /auth/me 정체가 달라짐)
+    setAnswer(OK());
+    f.me = meOf('tmodin');
+    act(() => {
+      applyIdentity(view.queryClient, meOf('tmodin'));
+    });
+    await ready();
+    await toMode('A');
+    const again = await newEntity();
+    type(again, '고객관리');
+    await waitFor(() => expect(n.ctx).toBe(2));
+    await waitFor(() => expect(pvOf(again)!.textContent).toBe('물리 → CUST_MNG'));
+  });
+  it('[F-727][D-056] 앞 계정이 읽은 문맥도 새 계정에서 다시 조회한다(같은 epoch 캐시를 쓰지 않음)', async () => {
+    const { n, f, view, setAnswer } = open(OK());
+    await ready();
+    await toMode('A');
+    const inp = await newEntity();
+    type(inp, '고객관리');
+    await waitFor(() => expect(pvOf(inp)!.textContent).toBe('물리 → CUST_MNG'));
+    expect(n.ctx).toBe(1);
+    fireEvent.keyDown(inp, { key: 'Escape' });
+    // 새 계정은 사전 신청 권한 없음(403) — 앞 계정의 문맥으로 약어를 만들면 안 된다
+    setAnswer({ status: 403, body: { code: 'FORBIDDEN', message: '권한이 없습니다', detail: { perm: 'dict.request' } } });
+    f.me = meOf('tmodin');
+    act(() => {
+      applyIdentity(view.queryClient, meOf('tmodin'));
+    });
+    await ready();
+    await toMode('A');
+    const again = await newEntity();
+    type(again, '고객관리');
+    await waitFor(() => expect(n.ctx).toBe(2));
+    await settle();
+    expect(pvOf(again)!.textContent).toBe('물리명은 이름에서 만듭니다');
   });
 });

@@ -55,15 +55,21 @@ export const snapOf = (search: string): string | null => new URLSearchParams(sea
  * 문서를 받으면 model-doc liveItems로 다시 읽어 넘긴다(BH-model-327 · 338 · 351). 화면 항목 객체마다 한 번만 읽고 같은 객체를 돌려준다
  * (검증 재계산 · 422 리비전 비교가 객체로 한다 — useConfirmCtl).
  */
-const FULL = new WeakMap<object, ModelCheckItems>();
+/**
+ * 캐시 키 = 화면 엔터티 배열 → 관계 배열(F-688 ②). 화면 읽기(docView)는 메모 · 보기만 바뀌면 두 배열을 그대로 두므로
+ * 메모 · 보기 편집에는 문서를 다시 읽지 않고 같은 검증 입력(같은 객체 — 422 리비전 비교도 그대로)을 돌려준다.
+ */
+const FULL = new WeakMap<object, WeakMap<object, ModelCheckItems>>();
 export function checkInputOf(doc: Y.Doc | null | undefined, items: ModelCheckItems | null | undefined): ModelCheckItems | null {
   if (!items) return null;
   if (!doc) return items;
-  let full = FULL.get(items);
+  let byRel = FULL.get(items.entities);
+  if (!byRel) FULL.set(items.entities, (byRel = new WeakMap()));
+  let full = byRel.get(items.relations);
   if (!full) {
     const l = liveItems(doc);
     full = { entities: l.entities, relations: l.relations };
-    FULL.set(items, full);
+    byRel.set(items.relations, full);
   }
   return full;
 }

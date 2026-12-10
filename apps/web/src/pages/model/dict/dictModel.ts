@@ -15,7 +15,8 @@ export const DICT_FETCH = 200;
 /** 검색어에 맞는 용어인가 — 용어명에 들었거나 약어(대문자 비교)에 들었다(목업 renderDict 217: t.n.includes(q) || t.a.includes(q.toUpperCase())) */
 export const dictHit = (t: Pick<DictSearchItem, 'name' | 'abbr'>, q: string): boolean => !q || t.name.includes(q) || (t.abbr ?? '').toUpperCase().includes(q.toUpperCase());
 
-export const dictMoreText = (total: number, shown: number): string | null => (total > shown ? `${total.toLocaleString()}건 중 ${shown}건 — 이름이나 약어를 더 입력하세요` : null);
+/** 더 있을 때 문구(목업 model.html 219) — 서버 건수 상한에 닿았으면(totalCapped) ‘n건 이상 중’(F-765) */
+export const dictMoreText = (total: number, shown: number, capped = false): string | null => (total > shown ? `${total.toLocaleString()}건${capped ? ' 이상' : ''} 중 ${shown}건 — 이름이나 약어를 더 입력하세요` : null);
 export const dictNoneText = (q: string): string => `‘${q}’에 맞는 표준 용어가 없습니다 — 아래 [후보 등록]으로 후보 큐에 올리세요.`;
 export const srcBadge = (t: DictSearchItem): { text: string; cls: string } => (t.src === 'common' ? { text: '공통', cls: 'b-info' } : { text: '기관', cls: 'b-neutral' });
 

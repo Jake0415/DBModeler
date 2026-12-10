@@ -13,7 +13,7 @@ import { checkCounts, modelCheck, type ModelCheckPort } from './modelCheckPort';
 import { listVersions, type ModelVersionList, type ModelVersionSummary } from './modelVersionsPort';
 import type { ConfirmPanelName, ModelConfirmHost } from './types';
 import { useSnapView } from './useSnapView';
-import { JUDGE_WAIT, fetchJudge, judgeBehind, judgeMapOf, judgeStateOf, overlayDoc, type JudgeList, type JudgeState } from './stdJudgePort';
+import { JUDGE_IDLE_MS, JUDGE_WAIT, fetchJudge, judgeBehind, judgeMapOf, judgeStateOf, overlayDoc, type JudgeList, type JudgeState } from './stdJudgePort';
 import { fixPkNn, pkNnOff } from './checkWrites';
 import { listAfterHidden, reviewDocKeyPrefix, useHiddenAt, versionsKey } from './hiddenGate';
 
@@ -112,15 +112,27 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
     enabled: !!host.systemCode,
   });
   // G6F02: 표준 판정 = 서버 판정 투영(std-align 목록) — 저장 순번이 오를 때마다 다시 읽고, 투영이 따라오지 못했으면 잠시 뒤 다시(최대 40번)
-  const seq = host.save.serverSeq;
+  const [panel, setPanel] = useState<ConfirmPanelName>(null);
+  const liveSeq = host.save.serverSeq;
+  /*
+   * F-688 ②: 패널이 닫혀 있으면 저장 순번마다 투영 전체를 읽지 않는다 — 저장이 JUDGE_IDLE_MS 동안 멎으면 한 번(머리 버튼 · 띠의 막음 수용).
+   * 패널이 열리면 지금 순번으로 바로 읽는다. 순번이 바뀌어 버린 조회 · 화면을 떠난 조회는 취소 신호로 끊는다.
+   */
+  const [idleSeq, setIdleSeq] = useState(liveSeq);
+  useEffect(() => {
+    if (panel || idleSeq === liveSeq) return;
+    const t = setTimeout(() => setIdleSeq(liveSeq), JUDGE_IDLE_MS);
+    return () => clearTimeout(t);
+  }, [panel, liveSeq, idleSeq]);
+  const seq = panel ? liveSeq : idleSeq;
   const judgeOn = !!host.items && !host.demo && host.snap === null;
   const judgeKey = useMemo(() => ['model-confirm-judge', host.areaId, host.ver, seq] as const, [host.areaId, host.ver, seq]);
   const jq = useQuery({
     queryKey: judgeKey,
-    queryFn: () => fetchJudge(api, host.areaId, host.ver),
+    queryFn: ({ signal }) => fetchJudge(api, host.areaId, host.ver, signal),
     enabled: judgeOn,
     placeholderData: (prev) => prev,
-    refetchInterval: (q) => (judgeBehind(q.state.data, seq) && q.state.dataUpdateCount < 40 ? 1500 : false),
+    refetchInterval: (q) => (panel && judgeBehind(q.state.data, seq) && q.state.dataUpdateCount < 40 ? 1500 : false),
   });
   const judgeList = jq.data ?? null;
   // TPG6F02-02: 신청 가부에는 ready 판정만. 화면 표시는 끝까지 읽은 마지막 판정(만드는 중이 아니면)을 참고로 보여 준다 — 판정이 오면 행이 다시 그려진다(BH-model-453)
@@ -129,7 +141,6 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
     () => (judgeList && judgeList.head.state !== 'building' && judgeList.complete !== false && host.items ? overlayDoc(judgeMapOf(judgeList.items), host.items) : null),
     [judgeList, host.items],
   );
-  const [panel, setPanel] = useState<ConfirmPanelName>(null);
   const [server, setServer] = useState<{ items: ModelCheckItem[]; rev: unknown } | null>(null);
   const [nonce, setNonce] = useState(0);
   // 603x: 문서가 바뀔 때만(host.items 객체가 바뀔 때) 다시 계산 — 같은 문서면 결과 재사용

@@ -13,6 +13,7 @@ import { emptySnapshot, installFlowFakes, resetFlowSize, sampleSnapshot, useMemo
 import type { MemoryPortOptions } from '../src/pages/model/collabPort';
 import { WORK_FAIL, WORK_PENDING, WORK_STALE } from '../src/pages/model/workRules';
 import { CATALOG_KEY } from '../src/pages/system/useCatalog';
+import { applyIdentity } from '../src/session/sessionIdentity';
 
 beforeAll(() => installFlowFakes());
 let restores: Array<() => void> = [];
@@ -54,7 +55,7 @@ async function open(a1: Area, o: { who?: string; port?: MemoryPortOptions; put?:
   };
   const r = renderApp('/model?area=a1', responder);
   await waitFor(() => expect($('#world .react-flow__node') ?? $('#cv-start')).toBeTruthy());
-  return { puts, control: mp.control, areaReads: () => areaReads, qc: r.queryClient };
+  return { puts, control: mp.control, areaReads: () => areaReads, qc: r.queryClient, f };
 }
 /** arm() 뒤의 영역 GET 응답을 붙잡아 두었다가 open() 때 보낸다(늦게 도착하는 응답). 처음 화면을 여는 GET은 그대로 */
 function gate() {
@@ -192,6 +193,70 @@ describe('PUT 실패 갈래', () => {
     fireEvent.click(btn()!);
     await waitFor(() => expect(toasts()).toContain(WORK_FAIL));
     expect(btn()!.textContent).toBe('작업 완료 풀기');
+  });
+  const heldPut = (reply: Reply) => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    return { release, put: async () => (await held, reply) };
+  };
+  it('[F-733][D-056] 계정이 바뀐 뒤 앞 화면이 보낸 PUT의 늦은 실패(403 · 409 잠김)는 알림을 띄우지 않고 영역을 다시 읽지 않는다', async () => {
+    for (const reply of [
+      { status: 403, body: { code: 'FORBIDDEN_SCOPE', message: 'x' } },
+      { status: 409, body: { code: 'LOCK_HELD', message: 'x', detail: { reason: 'review', state: 'review' } } },
+    ]) {
+      const h = heldPut(reply);
+      const s = await open(A({}, W('done', 2)), { put: h.put });
+      await waitFor(() => expect(btn()!.textContent).toBe('작업 완료 풀기'));
+      fireEvent.click(btn()!);
+      await waitFor(() => expect(s.puts).toHaveLength(1));
+      s.f.me = meOf('tmodin');
+      act(() => {
+        applyIdentity(s.qc, meOf('tmodin'));
+      });
+      await waitFor(() => expect($('#world .react-flow__node') ?? $('#cv-start')).toBeTruthy());
+      const n0 = s.areaReads();
+      await act(async () => {
+        h.release();
+        await new Promise((r) => setTimeout(r, 100));
+      });
+      expect(toasts()).not.toContain(WORK_FAIL);
+      expect(s.areaReads()).toBe(n0);
+      cleanup();
+      restores.forEach((r) => r());
+      restores = [];
+    }
+  });
+  it('[F-733][D-056] 계정이 바뀐 뒤 늦게 온 PUT 성공도 알림(작업 중으로 돌렸습니다)을 띄우지 않는다', async () => {
+    const h = heldPut({ status: 200, body: W('doing', 3) });
+    const s = await open(A({}, W('done', 2)), { put: h.put });
+    await waitFor(() => expect(btn()!.textContent).toBe('작업 완료 풀기'));
+    fireEvent.click(btn()!);
+    await waitFor(() => expect(s.puts).toHaveLength(1));
+    s.f.me = meOf('tmodin');
+    act(() => {
+      applyIdentity(s.qc, meOf('tmodin'));
+    });
+    await act(async () => {
+      h.release();
+      await new Promise((r) => setTimeout(r, 100));
+    });
+    expect(toasts()).not.toContain('작업 중으로 돌렸습니다');
+  });
+  it('[F-733 ②][BH-model-533] 요청 진행 중 [작업 완료 풀기]를 여러 번 눌러도 PUT 1회', async () => {
+    const h = heldPut({ status: 200, body: W('doing', 3) });
+    const s = await open(A({}, W('done', 2)), { put: h.put });
+    await waitFor(() => expect(btn()!.textContent).toBe('작업 완료 풀기'));
+    fireEvent.click(btn()!);
+    fireEvent.click(btn()!);
+    await waitFor(() => expect(s.puts).toHaveLength(1));
+    fireEvent.click(btn()!);
+    await act(async () => {
+      h.release();
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    await waitFor(() => expect(btn()!.textContent).toBe('작업 완료 표시'));
+    expect(s.puts).toEqual([{ st: 'doing', expectRev: 2 }]);
+    expect(toasts().filter((t) => t === '작업 중으로 돌렸습니다')).toHaveLength(1);
   });
 });
 

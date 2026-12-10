@@ -22,6 +22,13 @@ const toastText = () => [...document.querySelectorAll('#toasts [role]')].map((t)
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 /** 풀린 조회 뒤의 단계(판정 → 연결 문서 → POST)가 끝까지 갈 만큼 기다린다 — ‘POST 0건’을 너무 일찍 보지 않게 */
 const idle = () => act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+/** 조회가 서버에 닿을 때까지 · 응답하고 화면 흐름(진행 표시)이 끝날 때까지 직접 기다린다 — 시간 대기에 기대지 않음(F-722 ②) */
+const entered = (s: Srv, k: 'judge' | 'doc') => waitFor(() => expect(s.log).toContain(`${k}>`));
+const answered = async (s: Srv, k: 'judge' | 'doc') => {
+  await waitFor(() => expect(s.log).toContain(`${k}<`));
+  await waitFor(() => expect(goBtn().hasAttribute('aria-busy')).toBe(false));
+  await settle();
+};
 const SUBMIT = `/api/v1/areas/${AREA}/versions/4/submit`;
 /** A = 시험 모델러 */
 const ME = () => meOf('tmod', '2026-12-08');
@@ -49,18 +56,23 @@ function docOf(): Y.Doc {
 }
 const judgeRow = (itemId: string, s: string) => ({ itemId, kind: 'attr', entityId: 'e1', st: s, code: 'X', cand: null, s, gone: false, xt: null });
 
-interface Srv { judgeGate?: Promise<void>; docGate?: Promise<void> }
+/** log = 조회 진입(‘judge>’ · ‘doc>’)과 응답(‘judge<’ · ‘doc<’) 순서 — 시간 대기 대신 이것을 기다린다(F-722 ②) */
+interface Srv { judgeGate?: Promise<void>; docGate?: Promise<void>; log?: string[] }
 /** 표준 판정(순번 128 · 막음 없음) · 참조자 후보(기본값 town) · 진행 중인 연결 문서 REQ-1 — 판정 · 연결 문서 응답은 문(gate)으로 붙잡을 수 있다 */
 function server(s: Srv = {}): Responder {
   return async (url) => {
     const u = new URL(url, 'http://x');
     if (u.pathname === `/api/v1/areas/${AREA}/versions/4/std-align`) {
+      s.log?.push('judge>');
       if (s.judgeGate) await s.judgeGate;
+      s.log?.push('judge<');
       return { status: 200, body: { head: { state: 'fresh', basis: { srcSeq: 128 }, stale: false }, items: [judgeRow('a1', 'ok'), judgeRow('a2', 'req')], nextCursor: null } };
     }
     if (u.pathname === `/api/v1/areas/${AREA}/cc-candidates`) return { status: 200, body: CC };
     if (u.pathname === '/api/v1/approvals/REQ-1') {
+      s.log?.push('doc>');
       if (s.docGate) await s.docGate;
+      s.log?.push('doc<');
       return { status: 200, body: { id: 'REQ-1', type: 'dict', step: 'da', items: [{ kind: 'term', name: '고객지비', status: 'pending' }], stepApprovers: 2 } };
     }
     return { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
@@ -129,6 +141,7 @@ describe('[TPG6F02-R3-01 ①] 계정이 바뀌면 앞 계정의 입력 · 간직
     // B가 사유를 넣기 전 — A의 입력 · 간직본으로는 나가지 않는다
     await clickGo();
     await idle();
+    expect(goBtn().disabled).toBe(true); // 사유가 빈 B — 단추 자체가 막혀 POST가 나갈 수 없다(시간 대기만으로 0건을 보지 않음 — F-722 ②)
     expect(posts(f)).toHaveLength(1);
     typeWhy(WHY_B);
     await clickGo();
@@ -192,7 +205,7 @@ describe('[TPG6F02-R3-01 ②] 요청을 시작한 계정을 POST 바로 앞에�
   ];
   it.each(gates)('[TPG6F02-R3-01][BH-model-359] A가 사유 · 참조자를 넣고 [확정 신청] → %s 조회 중 B로 바뀜 → 조회가 끝남: POST가 나가지 않고 진행 표시가 풀린다', async (_n, gate) => {
     let release!: () => void;
-    const s: Srv = {};
+    const s: Srv = { log: [] };
     const live: Partial<ConfirmLive> = {};
     const f = fakeVersions(ME(), {}, server(s));
     await openConfirm(f, live, { items: liveItems(docOf()) });
@@ -204,9 +217,10 @@ describe('[TPG6F02-R3-01 ②] 요청을 시작한 계정을 POST 바로 앞에�
     });
     await settle();
     expect(goBtn().getAttribute('aria-busy')).toBe('true');
+    await entered(s, gate === 'judgeGate' ? 'judge' : 'doc');
     await becomes(live, OTHER());
     release();
-    await idle();
+    await answered(s, gate === 'judgeGate' ? 'judge' : 'doc');
     expect(posts(f)).toHaveLength(0);
     expect(goBtn().hasAttribute('aria-busy')).toBe(false);
     expect(toastText()).toBe('');
@@ -220,7 +234,7 @@ describe('[TPG6F02-R3-01 ②] 요청을 시작한 계정을 POST 바로 앞에�
   });
   it('[TPG6F02-R3-01][D-056] 연결 문서 조회 중 같은 사람의 정체(담당 범위)가 바뀌어 epoch가 오르면 보내지 않는다 — 안내 없이 끝나고 진행 표시가 풀리며, 다시 누르면 지금 정체로 보낸다', async () => {
     let release!: () => void;
-    const s: Srv = {};
+    const s: Srv = { log: [] };
     const live: Partial<ConfirmLive> = {};
     const f = fakeVersions(ME(), {}, server(s));
     await openConfirm(f, live, { items: liveItems(docOf()) });
@@ -231,9 +245,10 @@ describe('[TPG6F02-R3-01 ②] 요청을 시작한 계정을 POST 바로 앞에�
     });
     await settle();
     expect(goBtn().getAttribute('aria-busy')).toBe('true');
+    await entered(s, 'doc');
     await becomes(live, WIDER());
     release();
-    await idle();
+    await answered(s, 'doc');
     expect(posts(f)).toHaveLength(0);
     expect(toastText()).toBe('');
     expect(goBtn().hasAttribute('aria-busy')).toBe(false);
@@ -247,7 +262,7 @@ describe('[TPG6F02-R3-01 ②] 요청을 시작한 계정을 POST 바로 앞에�
   });
   it('[TPG6F02-R3-01][BH-model-362] 조회 중 같은 사람의 권한이 빠지면(정체 epoch도 오름) 조용히 끝내지 않고 이유를 안내한다 — 보내지 않음', async () => {
     let release!: () => void;
-    const s: Srv = {};
+    const s: Srv = { log: [] };
     const live: Partial<ConfirmLive> = {};
     const f = fakeVersions(ME(), {}, server(s));
     await openConfirm(f, live, { items: liveItems(docOf()) });
@@ -258,11 +273,12 @@ describe('[TPG6F02-R3-01 ②] 요청을 시작한 계정을 POST 바로 앞에�
     });
     await settle();
     const at = identityEpochNow();
+    await entered(s, 'doc');
     await becomes(live, { ...ME(), systems: [] });
     expect(identityEpochNow()).toBe(at + 1);
     release();
     await waitFor(() => expect(toastText()).toContain(T.noPerm));
-    await idle();
+    await answered(s, 'doc');
     expect(posts(f)).toHaveLength(0);
     expect(goBtn().hasAttribute('aria-busy')).toBe(false);
   });
