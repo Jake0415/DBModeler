@@ -47,7 +47,7 @@ export type JudgeAttrRow = Omit<typeof attrIdx.$inferInsert, Basis>;
 export type JudgeEntityRow = Omit<typeof entityIdx.$inferInsert, Basis>;
 export interface JudgeRowsInput { attrs?: readonly JudgeAttrRow[]; entities?: readonly JudgeEntityRow[] }
 /** 역참조 색인 한 줄(@neodb/rules judgeRefs 결과) */
-export interface JudgeRefInput { itemId: string; refKind: 'word' | 'term' | 'domain' | 'entity_term' | 'code'; refKey: string }
+export interface JudgeRefInput { itemId: string; refKind: 'word' | 'term' | 'domain' | 'entity_term' | 'code'; refKey: string; /** 엔터티 id(0028 · F-776) */ entId?: string }
 export interface JudgeWriteResult { written: number; skipped: number; headMoved: boolean }
 
 interface BasisValues { srcSeq: number | null; dictGen: number; typeGen: number; policyGen: number; rulesVer: number }

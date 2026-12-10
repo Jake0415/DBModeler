@@ -1,0 +1,1928 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "NeoDB API — 모델 · 판정 보강 계약 조각(T-P3-011)",
+    "version": "0.0.0",
+    "description": "지운 항목 완전히 지우기(F-529 · BH-model-516) · 물리 반영 기준(F-689 · BH-model-501 · 502 · 525) · 사전 연결 상태(F-809 · F-788 · BH-model-536 · 537) · 작업자 이름(F-530 · BH-model-514) + 이미 있는 응답에 더할 칸(x-adds-to — 014가 그 조각 · 앱 문서에 함께 넣는다). 형 · 파서 = @neodb/domain collab-edit, 판정 = @neodb/rules, 표 = @neodb/db 0028. 서버 = T-P3-014, collab = T-P3-013, 화면 = T-P3-015. 권한 id는 모두 이미 있는 것(PERMS 변경 없음)."
+  },
+  "paths": {
+    "/api/v1/areas/{areaId}/versions/{ver}/trash/purge": {
+      "post": {
+        "operationId": "modelVersionsPurgeTrash",
+        "tags": [
+          "model-versions"
+        ],
+        "summary": "지운 항목 묶음 완전히 지우기 — [완전히 지우기…](BH-model-516)",
+        "description": "지운 항목 묶음(del.grp) 하나를 작업본에서 없앤다 — 되살릴 수 없다(목업 model.html 2505 ~ 2516줄). 누르는 순간의 최신 저장본에 대고 한다: 화면이 확인 창에서 보인 항목 키 전부(itemKeys — @neodb/domain trashItemKey: 종류:id, 속성은 A:엔터티 id:속성 id)가 지금 그 묶음의 항목과 같아야 하고(@neodb/domain trashGroupSame), 다르면 아무것도 지우지 않고 409 CONFLICT_STALE_REVISION detail { reason: changed, group: 지금 묶음 } — 화면은 다시 보여 주고 멈춘다. 묶음이 없으면(이미 되살렸거나 완전히 지움) reason gone · group null. 실행은 collab RPC(@neodb/domain COLLAB_EDIT_RPC_PATHS.purgeTrash)가 한 트랜잭션으로: 버전 잠금 → 실행자 · 버전 상태 · 고정 다시 확인 → 묶음 항목(+ 엔터티가 없어져 홀로 남는 지운 속성)을 맵에서 제거 → 갱신 저장 · change_batches(kind purge · request_key) → 감사(act ‘지운 항목 완전히 지우기’ — trashPurgeAudit) → 커밋 → 방송. 감사를 남기지 못하면 지우지 않는다. 같은 사람이 같은 Idempotency-Key로 다시 보내면 다시 지우지 않는다 — 본문(묶음 · 항목 키, 순서 무관)이 같으면 첫 결과(seq · at · group — 묶음 머리, 항목 키 없음)를, 다르면 409 CONFLICT_DUPLICATE detail { reason: idempotency_key_reused }를 준다. 근거는 지움과 같은 트랜잭션의 change_batches.request_key와 감사 after의 fp(@neodb/rules trashPurgeFingerprint · trashPurgeReplay). 요청 본문 상한은 2MiB(@neodb/domain COLLAB_PURGE_BODY_MAX_BYTES). 시점(되돌리기 목록)은 새로 남기지 않는다. 서버가 지우므로 화면의 실행 취소로 되돌릴 수 없다. 결재 중 LOCK_HELD · 확정본 · 보관된 영역 CONFLICT_STATE · 확정 신청 처리 중 CONFLICT_FROZEN.",
+        "x-perm": "model.edit",
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "FORBIDDEN_STALE_PERMISSION",
+          "NOT_FOUND",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "VALIDATION_REQUIRED_INPUT",
+          "CONFLICT_STALE_REVISION",
+          "CONFLICT_STATE",
+          "CONFLICT_FROZEN",
+          "CONFLICT_DUPLICATE",
+          "LOCK_HELD",
+          "SERVER_AUDIT_FAILED",
+          "SERVER_UNAVAILABLE",
+          "SERVER_INTERNAL"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AreaId"
+          },
+          {
+            "$ref": "#/components/parameters/Ver"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrashPurgeRequest"
+              },
+              "example": {
+                "grp": "b7c1",
+                "itemKeys": [
+                  "E:e-9",
+                  "R:r-3"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "지움 — 지운 묶음의 머리(같은 키 · 같은 본문 재요청도 같은 응답)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashPurgeResult"
+                },
+                "example": {
+                  "seq": 412,
+                  "at": "2026-12-11T00:00:00.000Z",
+                  "group": {
+                    "grp": "b7c1",
+                    "label": "엔터티 삭제 · 산출물이력",
+                    "at": "2026-12-11T00:00:00.000Z",
+                    "by": "kim",
+                    "n": {
+                      "E": 1,
+                      "A": 0,
+                      "R": 1,
+                      "M": 0,
+                      "V": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "입력 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "itemKeys": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. 항목 목록 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요",
+                      "field": "itemKeys"
+                    }
+                  },
+                  "idem": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "Idempotency-Key을(를) 입력하세요",
+                      "field": "Idempotency-Key"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "로그인 필요 · 세션 끝남",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "권한 없음 · 범위 밖(지운 · 없는 영역 포함 — 존재를 드러내지 않는다) · 권한 바뀜 · 출처 다름",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "모델러만 지운 항목을 삭제할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_SCOPE": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "지운 항목을 삭제하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "없음 — 버전이 없음(지운 · 없는 영역은 403)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "충돌 — 묶음이 바뀜 · 없어짐(CONFLICT_STALE_REVISION) · 결재 중(LOCK_HELD) · 확정본 · 보관(CONFLICT_STATE) · 확정 신청 처리 중(CONFLICT_FROZEN) · 같은 키 다른 본문(CONFLICT_DUPLICATE) · 행위자 확인 거절 SESSION_ACTOR_MISMATCH(F-721)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashPurgeConflict"
+                },
+                "examples": {
+                  "changed": {
+                    "value": {
+                      "code": "CONFLICT_STALE_REVISION",
+                      "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요",
+                      "detail": {
+                        "reason": "changed",
+                        "group": {
+                          "grp": "b7c1",
+                          "label": "엔터티 삭제 · 산출물이력",
+                          "at": "2026-12-11T00:00:00.000Z",
+                          "by": "kim",
+                          "n": {
+                            "E": 1,
+                            "A": 0,
+                            "R": 1,
+                            "M": 0,
+                            "V": 0
+                          },
+                          "itemKeys": [
+                            "E:e-9",
+                            "R:r-3"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "gone": {
+                    "value": {
+                      "code": "CONFLICT_STALE_REVISION",
+                      "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요",
+                      "detail": {
+                        "reason": "gone",
+                        "group": null
+                      }
+                    }
+                  },
+                  "review": {
+                    "value": {
+                      "code": "LOCK_HELD",
+                      "message": "결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요",
+                      "detail": {
+                        "reason": "review"
+                      }
+                    }
+                  },
+                  "confirmed": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "삭제하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "not_edit",
+                        "state": "confirmed"
+                      }
+                    }
+                  },
+                  "frozen": {
+                    "value": {
+                      "code": "CONFLICT_FROZEN",
+                      "message": "확정 신청하지 않았습니다. 이 버전의 다른 확정 신청이 처리 중입니다. 잠시 뒤 결재함에서 확인하세요"
+                    }
+                  },
+                  "idem": {
+                    "value": {
+                      "code": "CONFLICT_DUPLICATE",
+                      "message": "등록하지 않았습니다. 같은 요청이(가) 이미 있습니다. 다른 값을 입력하세요",
+                      "field": "Idempotency-Key",
+                      "detail": {
+                        "reason": "idempotency_key_reused"
+                      }
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "mismatch"
+                      }
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH_missing": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "missing"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서버 오류 · 감사 기록 실패(되돌림)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  },
+                  "SERVER_AUDIT_FAILED": {
+                    "value": {
+                      "code": "SERVER_AUDIT_FAILED",
+                      "message": "감사 로그를 남기지 못했습니다 — 바꾸지 않았습니다(원래대로 되돌렸습니다)"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "collab · DB에 닿지 못함 — 바꾸지 않았거나 결과를 모른다(같은 요청을 다시 보내면 안전)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SERVER_UNAVAILABLE": {
+                    "value": {
+                      "code": "SERVER_UNAVAILABLE",
+                      "message": "요청을 처리하지 못했습니다. DB에 연결하지 못했습니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/areas/{areaId}/versions/{ver}/phys-basis": {
+      "get": {
+        "operationId": "modelVersionsGetPhysBasis",
+        "tags": [
+          "model-versions"
+        ],
+        "summary": "물리 반영 기준 — 마지막 [물리에 반영] 때의 모델(BH-model-501 · 502 · 525)",
+        "description": "작업본 문서 pm(model-doc PhysBasis)이 가리키는 스냅샷(@neodb/db model.phys_bases). 화면은 model을 model-doc physModelOf로 바꿔 rules modelCheck opts.phys에 넘겨 물리 반영 대기(sync)를 세고, 물리 보기 · 작업본 DDL도 이 모델을 그린다. 반영한 적이 없으면 basis · model 모두 null(검사 syncBasis none). pm은 있는데 스냅샷이 없으면 basis만 있고 model은 null. 서버의 확정 신청 재검사 · 승인 재검사도 같은 행을 쓴다. 열람 규칙은 modelVersionsGetSnapshot · 모델 화면과 같다(model.view + 조회 범위, 결재 중 버전은 그 결재 문서를 볼 수 있는 사람만 — 아니면 404).",
+        "x-perm": "model.view",
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "NOT_FOUND",
+          "VALIDATION_FORMAT",
+          "SERVER_INTERNAL"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AreaId"
+          },
+          {
+            "$ref": "#/components/parameters/Ver"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "기준",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhysBasisResult"
+                },
+                "examples": {
+                  "some": {
+                    "value": {
+                      "basis": {
+                        "n": 3,
+                        "hash": "4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f",
+                        "at": "2026-12-11T00:00:00.000Z",
+                        "by": "kim"
+                      },
+                      "model": {
+                        "entities": [],
+                        "relations": []
+                      }
+                    }
+                  },
+                  "none": {
+                    "value": {
+                      "basis": null,
+                      "model": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "경로 형식 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "ver": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. 버전 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요",
+                      "field": "ver"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "로그인 필요 · 세션 끝남",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "권한 없음 · 범위 밖(지운 · 없는 영역 포함 — 존재를 드러내지 않는다)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "모델을 볼 수 있는 사용자만 조회할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_SCOPE": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "조회하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "없음 — 버전이 없거나 볼 수 없음",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서버 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "modelVersionsReflectPhys",
+        "tags": [
+          "model-versions"
+        ],
+        "summary": "물리에 반영 — 지금 모델을 물리 기준으로(BH-model-501) · 실행 취소",
+        "description": "지금 저장본을 물리 모델 기준으로 삼는다(목업 model.html syncApply 2640줄). 실행은 collab RPC(COLLAB_EDIT_RPC_PATHS.reflectPhys): 한 트랜잭션에서 physSnapshotOf를 model.phys_bases에 저장하고 문서 pm을 쓴다. expectHash = 화면이 본 지금 기준(없으면 null) — 다르면 409 CONFLICT_STALE_REVISION detail { reason: basis_changed }. 지금 모델이 이미 기준과 같으면 아무것도 쓰지 않고 same true(두 번 누름 · 재시도 안전 — 그래서 Idempotency-Key를 받지 않는다). undoTo가 있으면 반영이 아니라 실행 취소: 그 해시의 기준으로 되돌린다(null = 반영 전, 그 영역에 저장된 기준만 — 아니면 400).",
+        "x-perm": "model.edit",
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "FORBIDDEN_STALE_PERMISSION",
+          "NOT_FOUND",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "CONFLICT_STALE_REVISION",
+          "CONFLICT_STATE",
+          "CONFLICT_FROZEN",
+          "LOCK_HELD",
+          "SERVER_UNAVAILABLE",
+          "SERVER_INTERNAL"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AreaId"
+          },
+          {
+            "$ref": "#/components/parameters/Ver"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhysReflectRequest"
+              },
+              "examples": {
+                "first": {
+                  "value": {
+                    "expectHash": null
+                  }
+                },
+                "undo": {
+                  "value": {
+                    "expectHash": "4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f",
+                    "undoTo": null
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "반영함(또는 이미 같음)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhysReflectResult"
+                },
+                "example": {
+                  "seq": 413,
+                  "basis": {
+                    "n": 3,
+                    "hash": "4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f",
+                    "at": "2026-12-11T00:00:00.000Z",
+                    "by": "kim"
+                  },
+                  "same": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "입력 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "expectHash": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. 물리 기준 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요",
+                      "field": "expectHash"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "로그인 필요 · 세션 끝남",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "권한 없음 · 범위 밖(지운 · 없는 영역 포함 — 존재를 드러내지 않는다) · 권한 바뀜 · 출처 다름",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "모델러만 물리에 반영할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_SCOPE": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "물리에 반영하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "없음 — 버전이 없음(지운 · 없는 영역은 403)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "충돌 — 그사이 기준이 바뀜(CONFLICT_STALE_REVISION) · 결재 중(LOCK_HELD) · 확정본 · 보관(CONFLICT_STATE) · 확정 신청 처리 중(CONFLICT_FROZEN) · 행위자 확인 거절 SESSION_ACTOR_MISMATCH(F-721)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhysReflectConflict"
+                },
+                "examples": {
+                  "basis": {
+                    "value": {
+                      "code": "CONFLICT_STALE_REVISION",
+                      "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요",
+                      "detail": {
+                        "reason": "basis_changed"
+                      }
+                    }
+                  },
+                  "review": {
+                    "value": {
+                      "code": "LOCK_HELD",
+                      "message": "결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요",
+                      "detail": {
+                        "reason": "review"
+                      }
+                    }
+                  },
+                  "confirmed": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "반영하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "not_edit",
+                        "state": "confirmed"
+                      }
+                    }
+                  },
+                  "frozen": {
+                    "value": {
+                      "code": "CONFLICT_FROZEN",
+                      "message": "확정 신청하지 않았습니다. 이 버전의 다른 확정 신청이 처리 중입니다. 잠시 뒤 결재함에서 확인하세요"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "mismatch"
+                      }
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH_missing": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "missing"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서버 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "collab · DB에 닿지 못함 — 바꾸지 않았거나 결과를 모른다(같은 요청을 다시 보내면 안전)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SERVER_UNAVAILABLE": {
+                    "value": {
+                      "code": "SERVER_UNAVAILABLE",
+                      "message": "요청을 처리하지 못했습니다. DB에 연결하지 못했습니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/areas/{areaId}/versions/{ver}/dict-links": {
+      "get": {
+        "operationId": "modelVersionsGetDictLinks",
+        "tags": [
+          "model-versions"
+        ],
+        "summary": "사전 연결 상태 — 사전에서 삭제된 용어 · 엔터티 용어 물리명(BH-model-536 · 537)",
+        "description": "이 버전의 살아 있는 속성 · 엔터티 이름 가운데 지금 사전 기준으로 알아야 할 것. goneTerms = 사전에서 삭제된(삭제 보관 · 영구 삭제, 같은 이름의 살아 있는 용어 없음) 용어 이름 — @neodb/db readJudgeDictRows → rules judgeDictOf → goneTermNames. 작업본이면 그 이름의 표준 속성(s ok)을 ‘연결 끊김’으로 보이고 준수율 · 미준수에 미준수로 센다(rules complianceJudgeByEnt(model, goneTerms)). 확정본 · 결재 중 사본이면 ‘당시 표준 · 지금 삭제됨’ 표시만 하고 준수율은 그대로다. entityTerms = 문서가 연결한 엔터티 용어 id의 지금 물리명 — 사전에 없으면(삭제 포함) 목록에서 빠진다(rules complianceOf entityTerms, F-788). 저장된 문서는 바꾸지 않는다. 열람 규칙은 modelVersionsGetSnapshot · 모델 화면과 같다(model.view + 조회 범위, 결재 중 버전은 그 결재 문서를 볼 수 있는 사람만 — 아니면 404).",
+        "x-perm": "model.view",
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "NOT_FOUND",
+          "VALIDATION_FORMAT",
+          "SERVER_INTERNAL"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AreaId"
+          },
+          {
+            "$ref": "#/components/parameters/Ver"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "연결 상태",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelDictLinks"
+                },
+                "example": {
+                  "dictGen": 41,
+                  "goneTerms": [
+                    "고객등급코드"
+                  ],
+                  "entityTerms": [
+                    {
+                      "id": "ET-12",
+                      "phys": "CUST_M"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "경로 형식 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "ver": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. 버전 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요",
+                      "field": "ver"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "로그인 필요 · 세션 끝남",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "권한 없음 · 범위 밖(지운 · 없는 영역 포함 — 존재를 드러내지 않는다)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "모델을 볼 수 있는 사용자만 조회할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_SCOPE": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "조회하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "없음 — 버전이 없거나 볼 수 없음",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서버 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/areas/{areaId}/versions/{ver}/people": {
+      "get": {
+        "operationId": "modelVersionsListPeople",
+        "tags": [
+          "model-versions"
+        ],
+        "summary": "이 버전을 고친 사람 이름 — 지운 사람 · 작업자(BH-model-514)",
+        "description": "이 버전 문서에 남은 사용자 id(지움 표시 del.by · 변경 묶음 by · 작성 상태 by)의 이름. 다른 id의 이름을 물어볼 수 없다(받는 값 없음 — 사용자 목록을 열지 않는다). id · 이름만 싣는다. 계정이 지워져 이름을 모르는 id는 빠진다(화면 ‘다른 사용자’). 열람 규칙은 modelVersionsGetSnapshot · 모델 화면과 같다(model.view + 조회 범위, 결재 중 버전은 그 결재 문서를 볼 수 있는 사람만 — 아니면 404).",
+        "x-perm": "model.view",
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "NOT_FOUND",
+          "VALIDATION_FORMAT",
+          "SERVER_INTERNAL"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AreaId"
+          },
+          {
+            "$ref": "#/components/parameters/Ver"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "id순",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelPeople"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "kim",
+                      "name": "김모델"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "경로 형식 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "ver": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. 버전 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요",
+                      "field": "ver"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "로그인 필요 · 세션 끝남",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "권한 없음 · 범위 밖(지운 · 없는 영역 포함 — 존재를 드러내지 않는다)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "모델을 볼 수 있는 사용자만 조회할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_SCOPE": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "조회하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "없음 — 버전이 없거나 볼 수 없음",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서버 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "AreaId": {
+        "name": "areaId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "Ver": {
+        "name": "ver",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "description": "model.model_versions.ver"
+      },
+      "ActorId": {
+        "name": "X-NeoDB-Actor",
+        "in": "header",
+        "required": true,
+        "description": "행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[!-~]+$"
+        }
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "description": "같은 요청 재시도를 한 번만 처리하는 키(@neodb/domain isIdempotencyKey)"
+      }
+    },
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "packages/domain ERROR_CODES 중 하나"
+          },
+          "message": {
+            "type": "string",
+            "description": "디자인 가이드 §11.2 형식 문구"
+          },
+          "field": {
+            "type": "string"
+          },
+          "detail": {}
+        }
+      },
+      "SessionActorMismatchError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "detail"
+        ],
+        "description": "409 SESSION_ACTOR_MISMATCH(F-721 · T-P3-001) — 쓰기 요청의 행위자 헤더(X-NeoDB-Actor)가 없거나(missing) 세션 계정과 다르면(mismatch) 쓰기 전에 거절한다. @neodb/domain ACTOR_MISMATCH_REASONS",
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "SESSION_ACTOR_MISMATCH"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "missing",
+                  "mismatch"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "TrashPurgeRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "grp",
+          "itemKeys"
+        ],
+        "properties": {
+          "grp": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "지운 묶음 id(문서 del.grp)"
+          },
+          "itemKeys": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20000,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "^(?:[ERMV]|A:[A-Za-z0-9_.~-]+):[A-Za-z0-9_.~-]+$"
+            },
+            "description": "확인 창을 열 때 본 묶음의 항목 키 전부 — @neodb/domain trashItemKey(종류:id, 속성은 A:엔터티 id:속성 id — 속성 id는 엔터티 안에서만 고유하다)"
+          }
+        }
+      },
+      "TrashGroup": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "grp",
+          "label",
+          "at",
+          "by",
+          "n",
+          "itemKeys"
+        ],
+        "properties": {
+          "grp": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "description": "‘엔터티 삭제 · 산출물이력’"
+          },
+          "at": {
+            "type": "string",
+            "description": "가장 늦게 지운 때(ISO)"
+          },
+          "by": {
+            "type": "string",
+            "description": "지운 사람 id"
+          },
+          "n": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "E",
+              "A",
+              "R",
+              "M",
+              "V"
+            ],
+            "description": "엔터티 · 속성 · 관계 · 메모 · 보기 수",
+            "properties": {
+              "E": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "A": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "R": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "M": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "V": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "itemKeys": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "^(?:[ERMV]|A:[A-Za-z0-9_.~-]+):[A-Za-z0-9_.~-]+$"
+            },
+            "description": "항목 키 전부(@neodb/domain trashItemKey)"
+          }
+        },
+        "description": "지금 묶음 — 409 changed에서 다시 보여 줄 것"
+      },
+      "TrashPurgedGroup": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "grp",
+          "label",
+          "at",
+          "by",
+          "n"
+        ],
+        "description": "지운 묶음의 머리 — 항목 키는 주지 않는다(재응답도 같은 모양)",
+        "properties": {
+          "grp": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "description": "‘엔터티 삭제 · 산출물이력’"
+          },
+          "at": {
+            "type": "string",
+            "description": "가장 늦게 지운 때(ISO)"
+          },
+          "by": {
+            "type": "string",
+            "description": "지운 사람 id"
+          },
+          "n": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "E",
+              "A",
+              "R",
+              "M",
+              "V"
+            ],
+            "description": "엔터티 · 속성 · 관계 · 메모 · 보기 수",
+            "properties": {
+              "E": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "A": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "R": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "M": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "V": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      },
+      "TrashPurgeResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "seq",
+          "at",
+          "group"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "지운 뒤 문서 순번"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "group": {
+            "$ref": "#/components/schemas/TrashPurgedGroup"
+          }
+        }
+      },
+      "TrashStaleConflict": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "CONFLICT_STALE_REVISION"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reason",
+              "group"
+            ],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "changed",
+                  "gone"
+                ]
+              },
+              "group": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/TrashGroup"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "ModelEditConflict": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "CONFLICT_STATE",
+              "CONFLICT_FROZEN",
+              "CONFLICT_DUPLICATE",
+              "LOCK_HELD"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "detail": {},
+          "requestId": {
+            "type": "string"
+          }
+        }
+      },
+      "TrashPurgeConflict": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/TrashStaleConflict"
+          },
+          {
+            "$ref": "#/components/schemas/ModelEditConflict"
+          },
+          {
+            "$ref": "#/components/schemas/SessionActorMismatchError"
+          }
+        ]
+      },
+      "PhysBasis": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "n",
+          "hash",
+          "at",
+          "by"
+        ],
+        "properties": {
+          "n": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "반영 순번"
+          },
+          "hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": "string"
+          }
+        }
+      },
+      "PhysBasisResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "basis",
+          "model"
+        ],
+        "properties": {
+          "basis": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PhysBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "entities",
+                  "relations"
+                ],
+                "properties": {
+                  "entities": {
+                    "type": "array",
+                    "items": {
+                      "type": "object"
+                    }
+                  },
+                  "relations": {
+                    "type": "array",
+                    "items": {
+                      "type": "object"
+                    }
+                  }
+                },
+                "description": "model-doc Snapshot(엔터티 · 관계) — physModelOf에 그대로 넘긴다"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PhysReflectRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectHash"
+        ],
+        "properties": {
+          "expectHash": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "undoTo": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PhysReflectResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "seq",
+          "basis",
+          "same"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "basis": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PhysBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "same": {
+            "type": "boolean",
+            "description": "이미 같아 아무것도 쓰지 않음"
+          }
+        }
+      },
+      "PhysBasisConflict": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "CONFLICT_STALE_REVISION"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "const": "basis_changed"
+              }
+            }
+          }
+        }
+      },
+      "PhysReflectConflict": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/PhysBasisConflict"
+          },
+          {
+            "$ref": "#/components/schemas/ModelEditConflict"
+          },
+          {
+            "$ref": "#/components/schemas/SessionActorMismatchError"
+          }
+        ]
+      },
+      "ModelDictLinks": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "dictGen",
+          "goneTerms",
+          "entityTerms"
+        ],
+        "properties": {
+          "dictGen": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "읽은 때의 사전 세대(model.judge_gens dict)"
+          },
+          "goneTerms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "entityTerms": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "phys"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "phys": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ModelPeople": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "name"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "StdAlignRowExtraFields": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "docId",
+          "candSt",
+          "rule"
+        ],
+        "description": "표준 맞추기 목록 행에 더할 칸(F-637 · F-948 · F-951) — rule = P-RULE 어긴 규칙의 이름 · 문구, X-NA-RULE은 비대상 규칙 이름(msg 빈 글)",
+        "properties": {
+          "docId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "T-WAIT · W-PEND · T-ENDED · T-DONE의 신청 문서 번호 — 이 사람이 볼 수 있는 문서만(아니면 null)"
+          },
+          "candSt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "W-CAND 후보 상태(후보 큐가 생기기 전에는 null)"
+          },
+          "rule": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "msg"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "msg": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "x-adds-to": [
+          "std-align.openapi.json#/components/schemas/StdAlignRow"
+        ]
+      },
+      "StdAlignHeadExtraFields": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "check"
+        ],
+        "description": "표준 맞추기 머리에 더할 칸(F-637 ⑤ 진행 띠 ④단계) — 모델 검증 막음 · 경고 수, 계산 전이면 null",
+        "properties": {
+          "check": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "block",
+                  "warn"
+                ],
+                "properties": {
+                  "block": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "warn": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "x-adds-to": [
+          "std-align.openapi.json#/components/schemas/StdAlignHead"
+        ]
+      },
+      "SystemEditorFields": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "editorCount"
+        ],
+        "description": "시스템 응답에 더할 칸(F-728 · BH-system-014 · 027) — 이 시스템을 편집할 수 있는 사용자 수(rules systemEditorCount). 0이면 ‘맡은 모델러가 없어 아무도 편집할 수 없습니다’. 사람 이름 · id는 싣지 않는다",
+        "properties": {
+          "editorCount": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "x-adds-to": [
+          "catalog.openapi.json#/components/schemas/System"
+        ]
+      }
+    }
+  }
+}

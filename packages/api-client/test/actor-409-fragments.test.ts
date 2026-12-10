@@ -54,9 +54,9 @@ function targets(file: string) {
 const ALL = FILES.flatMap((f) => targets(f).map((t) => ({ file: f, ...t })));
 
 describe('[F-721] 409 응답 스키마가 행위자 확인 거절 본문을 받는다(TP3001-01)', () => {
-  it('[F-721] 대조 대상 — 조각 14개의 행위자 대상 쓰기 operation 42개(T-P3-701 notify 2개 · T-P3-101 dict-batch 8개 · T-P3-004 approvals 실행 취소 · 반려 표시 재검사 + client-audit 1개 추가)', () => {
-    expect(FILES).toHaveLength(14);
-    expect(ALL).toHaveLength(42);
+  it('[F-721] 대조 대상 — 조각 16개의 행위자 대상 쓰기 operation 44개(T-P3-011 model-p3 2개 · T-P3-701 notify 2개 · T-P3-101 dict-batch 8개 · T-P3-004 approvals 실행 취소 · 반려 표시 재검사 + client-audit 1개 추가)', () => {
+    expect(FILES).toHaveLength(16);
+    expect(ALL).toHaveLength(44);
   });
 
   it.each(ALL.map((t) => [`${t.file} ${t.opId}`, t] as const))('[F-721] %s — missing · mismatch 본문이 409 스키마에 맞는다', (_n, t) => {

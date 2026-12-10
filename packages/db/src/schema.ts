@@ -146,3 +146,6 @@ export * from './schema-judge.js';
 
 /** notify — 앱 알림 · 알림 설정(T-P3-701) */
 export * from './schema-notify.js';
+
+/** 물리 반영 기준 스냅샷(T-P3-011) */
+export * from './schema-phys-basis.js';

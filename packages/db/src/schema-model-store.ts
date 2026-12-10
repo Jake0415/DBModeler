@@ -14,7 +14,7 @@ const model = pgSchema('model');
  * 값 목록은 @neodb/domain(MODEL_CHECKPOINT_KINDS · MODEL_BATCH_KINDS)과 같다 — worktree 접합 때문에 import 없이 *_DB로 두고 시험이 비교한다(schema-appr와 같은 이유).
  */
 export const MODEL_CHECKPOINT_KINDS_DB = ['before_import', 'before_bulk', 'before_restore', 'daily_first', 'manual', 'periodic', 'submit'] as const;
-export const MODEL_BATCH_KINDS_DB = ['import_excel', 'import_ddl', 'bulk', 'restore'] as const;
+export const MODEL_BATCH_KINDS_DB = ['import_excel', 'import_ddl', 'bulk', 'restore', 'purge'] as const;
 
 const inList = (xs: readonly string[]) => sql.raw(`(${xs.map((x) => `'${x}'`).join(', ')})`);
 

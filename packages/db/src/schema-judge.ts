@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, boolean, check, customType, foreignKey, index, integer, jsonb, pgSchema, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, customType, foreignKey, index, integer, jsonb, pgSchema, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { modelVersions, systems } from './schema-catalog.js';
 
 // model 스키마 이름만 다시 잡는다(schema-model-store와 같은 이유 — 순환 import에서 평가 중인 값을 즉시 쓰지 않게).
@@ -151,6 +151,8 @@ export const attrIdx = model.table(
     check('attr_idx_reason_ck', sql`${t.reason} is null or ${t.reason} in ${inList(ATTR_REASONS_DB)}`),
     check('attr_idx_s_ck', sql`${t.s} in ${inList(STD_STATUSES_DB)}`),
     check('attr_idx_basis_ck', sql`(${t.srcSeq} is null or ${t.srcSeq} >= 0) and ${t.dictGen} >= 0 and ${t.typeGen} >= 0 and ${t.policyGen} >= 0`),
+    /** (엔터티, 속성) 열쇠 준비(0028 · F-776) — 기본 키는 아직 속성 id. 전환은 worker · judge-store와 함께(014) */
+    uniqueIndex('attr_idx_ent_uq').on(t.areaId, t.ver, t.entId, t.itemId),
     index('attr_idx_st_idx').on(t.areaId, t.ver, t.st),
     index('attr_idx_name_trgm').using('gin', sql`${t.name} gin_trgm_ops`),
     index('attr_idx_phys_trgm').using('gin', sql`${t.phys} gin_trgm_ops`),
@@ -204,12 +206,15 @@ export const judgeRefs = model.table(
     itemId: text('item_id').notNull(),
     refKind: text('ref_kind', { enum: JUDGE_ITEM_REF_KINDS_DB }).notNull(),
     refKey: text('ref_key').notNull(),
+    /** 그 항목의 엔터티 id(0028 · F-776 — 엔터티 행은 자기 id). 새로 쓰는 쪽(rules judgeRefs)이 채운다. null = 옛 행 중 투영 행이 없는 것 */
+    entId: text('ent_id'),
   },
   (t) => [
     primaryKey({ name: 'judge_refs_pkey', columns: [t.areaId, t.ver, t.itemId, t.refKind, t.refKey] }),
     foreignKey({ name: 'judge_refs_head_fk', columns: [t.areaId, t.ver], foreignColumns: [judgeHeads.areaId, judgeHeads.ver] }).onDelete('cascade'),
     check('judge_refs_ref_kind_ck', sql`${t.refKind} in ${inList(JUDGE_ITEM_REF_KINDS_DB)}`),
     index('judge_refs_ref_idx').on(t.refKind, t.refKey),
+    index('judge_refs_ent_idx').on(t.areaId, t.ver, t.entId, t.itemId),
   ],
 );
 
@@ -224,6 +229,8 @@ export const judgeGone = model.table(
     areaId: uuid('area_id').notNull(),
     ver: integer('ver').notNull(),
     itemId: text('item_id').notNull(),
+    /** 지운 항목의 엔터티 id(0028 · F-776) — 아는 쓰기만 채운다(지금 removeItemIds는 속성 id만 받는다 — 014) */
+    entId: text('ent_id'),
     ...rowBasis(),
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
   },

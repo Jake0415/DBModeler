@@ -18,6 +18,6 @@ describe('모델 저장 값 목록', () => {
   });
 
   it('[ARCH-13.1] 변경 묶음 종류 — 가져오기 2 · 일괄 적용 · 되돌리기', () => {
-    expect(MODEL_BATCH_KINDS).toEqual(['import_excel', 'import_ddl', 'bulk', 'restore']);
+    expect(MODEL_BATCH_KINDS).toEqual(['import_excel', 'import_ddl', 'bulk', 'restore', 'purge']);
   });
 });

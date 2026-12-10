@@ -1,7 +1,7 @@
 import { defaultCheckPolicy, type Dbms, type StdStatus } from '@neodb/domain';
 import type { DdlModel, DdlPolicy } from './ddl.js';
 import { entitySuffixRe, modelRuleProblems } from './dict-check.js';
-import { ownGet } from './own-keys.js';
+import { ownDict, ownGet } from './own-keys.js';
 import { STD_NA_RULES, stdNaMatch } from './std-judge.js';
 
 /**
@@ -72,6 +72,28 @@ export function complianceJudgeOf(extra: DdlModel['extra']): Record<string, Comp
   return out;
 }
 
+/**
+ * 판정 맵(엔터티별) — 엔터티 id → 속성 id → 판정(T-P3-011). complianceOf opts.byEnt · complianceAttrOf(byEnt[엔터티 id])에 넘긴다.
+ * - 같은 속성 id가 두 엔터티에 있으면 문서 표시가 어느 쪽 것인지 모르므로 둘 다 표시 없음(F-599 · F-793 — stdJudge dupA와 같은 규칙).
+ * - goneTerms(rules goneTermNames)를 주면 표시 ok인데 이름이 사라진 용어인 속성 = 연결 끊김(gone → 미준수, F-809 · BH-model-536). 작업본만 준다 —
+ *   확정본 · 제출 사본은 당시 표준이라 주지 않는다(BH-model-537). 안 주면 예전 그대로.
+ */
+export function complianceJudgeByEnt(model: DdlModel, goneTerms?: ReadonlySet<string>): Record<string, Record<string, ComplianceJudge>> {
+  const seen = new Set<string>(), dup = new Set<string>();
+  for (const e of model.entities) for (const a of e.attrs) (seen.has(a.id) ? dup : seen).add(a.id);
+  const marks = complianceJudgeOf(model.extra);
+  const out = ownDict<Record<string, ComplianceJudge>>();
+  for (const e of model.entities) {
+    if (e.del || e.ref) continue;
+    const by = (out[e.id] = ownDict<ComplianceJudge>());
+    for (const a of e.attrs) {
+      const j = a.del || dup.has(a.id) ? undefined : ownGet(marks, a.id);
+      if (j) by[a.id] = j.s === 'ok' && goneTerms?.has(a.name) ? { ...j, gone: true } : j;
+    }
+  }
+  return out;
+}
+
 /** 엔터티 용어 id → 물리명(테이블명 비교용 — 사전을 읽을 수 있는 쪽만 준다) */
 export type ComplianceEntityTerms = Readonly<Record<string, { phys: string }>>;
 
@@ -103,7 +125,7 @@ export function complianceAttrOf(a: DdlModel['entities'][number]['attrs'][number
   return 'bad';
 }
 
-export function complianceOf(model: DdlModel, judge: Readonly<Record<string, ComplianceJudge>>, policy?: CompliancePolicy, entityTerms?: ComplianceEntityTerms): ComplianceResult {
+export function complianceOf(model: DdlModel, judge: Readonly<Record<string, ComplianceJudge>>, policy?: CompliancePolicy, entityTerms?: ComplianceEntityTerms, opts: { byEnt?: Readonly<Record<string, Readonly<Record<string, ComplianceJudge>>>> } = {}): ComplianceResult {
   const r: ComplianceResult = { rate: null, bad: 0, ex: 0, na: 0, req: 0, tot: 0, rule: 0, gone: 0, off: offRuleCount(policy) };
   let ok = 0;
   const RB = (kind: 'entity' | 'attr', name: string, phys: string) => ruleBlock(policy, kind, name, phys);
@@ -118,9 +140,11 @@ export function complianceOf(model: DdlModel, judge: Readonly<Record<string, Com
       const t = entityTerms ? ownGet(entityTerms, em.term) : undefined;
       if (entityTerms && !t) { r.bad++; r.gone++; } else if (t?.phys && t.phys !== e.phys) r.bad++; else ok++;
     } else if (em?.reqDoc) { ok++; r.req++; } else r.bad++;
+    // byEnt를 주면 그 엔터티 것만 본다(없는 엔터티 = 판정 없음) — judge(속성 id 키)는 보지 않는다
+    const own = opts.byEnt ? ownGet(opts.byEnt, e.id) ?? {} : judge;
     for (const a of e.attrs) {
       if (a.del) continue;
-      const st = complianceAttrOf(a, judge, policy);
+      const st = complianceAttrOf(a, own, policy);
       if (st === 'na') { r.na++; continue; }
       r.tot++;
       if (st === 'rule') { r.bad++; r.rule++; } else if (st === 'gone') { r.bad++; r.gone++; } else if (st === 'ok') ok++;
