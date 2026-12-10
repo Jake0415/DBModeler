@@ -1676,7 +1676,8 @@ function EntityRes({ a }: { a: Analysis }) {
   const un = a.unknown.join(', ');
   return (
     <>
-      <Parts parts={a.parts} />
+      {/* 엔터티 분석은 승인 전 단어에 번호를 붙이지 않는다(목업 dictionary.html 621줄) */}
+      <Parts parts={a.parts.map(({ doc: _d, ...p }) => p)} />
       {a.sfx ? (
         <>
           {' + '}
