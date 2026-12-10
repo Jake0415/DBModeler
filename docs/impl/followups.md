@@ -849,3 +849,5 @@
 | F-841 | 중간 | [속도] T-P3-023 문의 — BH-approvals-114 처리 이력 재검사 실패 사유가 서버(apps/api approvals.service.ts 622줄 recheckFail — 항목별 key: message 나열)라 목업 895줄 ‘제출 모델 미준수 n건(· 논리 · 물리 미동기화 m건)’과 다름. 모델 문서일 때 why를 알림과 같은 나눔으로(apps/web apprRules 406줄 sync 키 규칙과 같게) → 023이 건 fixme 단독 해제 | T-P3-023 | P3(T-P3-005) |
 | F-842 | 낮음 | [속도] T-P3-023 문의 — BH-approvals-081 사전 문서 ‘신청 시점 vA’: 계약 ApprovalDetail.rulesVerAtSubmit가 사전 문서엔 싣지 않음(검수 기준 저장 표 P4). vA=vB 단언 fixme 단독(023) → 저장 표 작업에서 해제 | T-P3-023 | P4 |
 | F-843 | 중간 | [속도] T-P3-023 문의 — apps/web/src/pages/standardize/flow.ts 294줄 표준 맞추기 용어 신청에 area를 보내지 않아 BH-approvals-163 띠가 실제로 뜰 길이 없음(F-729 FE 몫, 163 시험은 API로 본문 준비하게 고쳐짐) | T-P3-023 | P3(T-P3-018) |
+| F-844 | 중간 | [속도] T-P3-012 리뷰 [TP3012-05] packages/model-doc/src/validate.ts:205 — 이미 지워진 관계를 새로 숨기는 쓰기도 검증 통과. 기존 숨김 보존과 새 숨김 추가 구분 | T-P3-012 리뷰 | P3(T-P3-013 또는 015) |
+| F-845 | 중간 | [속도] T-P3-012 리뷰 [TP3012-06] packages/model-doc/src/view-ops.ts:67 — 동시 편집으로 이웃 보기 ord가 같아지면 그 사이로 옮겨도 같은 값이 기록돼 순서가 안 바뀜. 중간값 불가 시 순번 재배정 | T-P3-012 리뷰 | P3(T-P3-013 또는 015) |
