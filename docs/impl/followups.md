@@ -822,3 +822,5 @@
 | F-814 | 중간 | [속도] BH-dictionary-213 사전 목록 ‘영문명·설명’ 열(목업 dictionary.html 95 · 318 it.eng) — 검색 결과 계약 DictSearchItem에 eng 칸 없음. 계약 + BE + FE + dictionary-g6b09 시험 fixme 풀기 | T-P2-G6F34 | P3 |
 | F-815 | 중간 | 모델 트리 도메인 묶음 — 문서에 도메인 표시가 없으면 51번째부터 도메인 행 누락, 옛 도메인이 사전 값보다 우선(objTreeRows 49 · useModelG 171, 목업 app.js 3087 ~ 3089) — 도메인 조회 나눠 받기 · 사전 값 우선(TPG6F36-03) | T-P2-G6F36 | P3 |
 | F-816 | 중간 | 보기 삭제 토스트가 성공 토스트 — 목업 model.html 3182는 안내(info) + 두 액션, [지운 항목 보기]로 패널 열림 E2E 확인(TPG6F36-06) | T-P2-G6F36 | P3 |
+| F-817 | 중간 | ‘v<기준> 확정본과 비교’ 변경 건수 토스트에 [시점 비교 열기] 동작이 없음 — 목업 model.html 2813. 기준 확정본 상세 비교로 연결 + 시험 | T-P2-G6F35 리뷰 TPG6F35-05 | P3 |
+| F-818 | 중간 | BH-model-278 정규식이 ‘(DBMS 전용)’ · ‘(MySQL 전용)’도 통과 — XML 시드는 Oracle용(model.html 1043 · 1181). ‘(Oracle 전용)’까지 단언 | T-P2-G6F35 리뷰 TPG6F35-07 | P3 |
