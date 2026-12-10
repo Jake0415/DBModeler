@@ -416,7 +416,7 @@ describe('물리 값(physView) · 게이트 A', () => {
     expect(c.rows).toEqual([
       { kind: 'PK', name: 'ORD_PK', cols: 'ORD_NO', note: '인덱스 자동' },
       { kind: 'FK', name: 'ORD_CUST_FK1', cols: 'CUST_NO', note: '→ CUST' },
-      { kind: 'IX', name: 'ORD_IX1', cols: 'CUST_NO', note: 'FK 인덱스' },
+      { kind: 'IX', name: 'ORD_IX01', cols: 'CUST_NO', note: 'FK 인덱스' },
     ]);
     const L2 = { ...L, relations: L.relations.map((r) => ({ ...r, fk: [], onDelete: 'cascade' })) };
     expect(consOf(L2, ord, sysCtx()).rows[1]).toMatchObject({ kind: 'FK', name: 'FK 누락', cols: '—', warn: true });

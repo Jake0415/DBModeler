@@ -9,7 +9,7 @@ describe('physName — 템플릿 치환', () => {
       table: '%(EntityStdName)%(ClassSuffix)',
       pk: '%(TableName)_PK',
       fk: '%(ChildTable)_%(ParentTable)_FK%(Seq)',
-      index: '%(TableName)_IX%(Seq)',
+      index: '%(TableName)_IX%(Seq2)',
     });
     expect(DBMS_NAME_MAX).toEqual({ Oracle: 30, Tibero: 30, PostgreSQL: 63, MySQL: 64 });
   });
@@ -38,6 +38,16 @@ describe('physName — 템플릿 치환', () => {
   });
 });
 
+it('[BH-model-291] Seq2 = 두 자리 순번(1 → 01 · 12 → 12 · 100 → 100), 사용자 템플릿의 %(Seq)는 그대로', () => {
+  expect(physName('%(TableName)_IX%(Seq2)', { tableName: 'ORD', seq: 1 })).toEqual({ name: 'ORD_IX01', warn: null, unknown: [] });
+  expect(physName('%(TableName)_IX%(Seq2)', { tableName: 'ORD', seq: 12 }).name).toBe('ORD_IX12');
+  expect(physName('%(TableName)_IX%(Seq2)', { tableName: 'ORD', seq: 100 }).name).toBe('ORD_IX100');
+  expect(physName('%(TableName)_IX%(Seq)', { tableName: 'ORD', seq: 1 }).name).toBe('ORD_IX1');
+  expect(physName('%(TableName)_IX%(Seq2)', { tableName: 'ORD' }).name).toBe('ORD_IX'); // 순번 없으면 빈 문자열
+  expect(namesFor({ ...DEFAULT_NAMING_TEMPLATE, index: '%(TableName)_IX%(Seq)' }, { entityStdName: 'ORD', indexCount: 2 }).filter((x) => x.kind === 'index').map((x) => x.name)).toEqual(['ORD_IX1', 'ORD_IX2']);
+  expect(namingTemplateErrors(DEFAULT_NAMING_TEMPLATE)).toEqual([]);
+});
+
 describe('namingTemplateErrors — 저장 전 검사', () => {
   it('[PH-R03] 빈 패턴 · 모르는 자리표시를 칸별로 알린다', () => {
     expect(namingTemplateErrors(DEFAULT_NAMING_TEMPLATE)).toEqual([]);
@@ -53,7 +63,7 @@ describe('명명 미리보기 — 바꾸기 전 · 뒤 이름 목록', () => {
 
   it('[PH-R03] namesFor — 목업 미리보기 ‘DLVRBL_M · DLVRBL_M_PK · DLVRBL_M_RQRM_D_FK1’', () => {
     expect(namesFor(DEFAULT_NAMING_TEMPLATE, sample).map((x) => `${x.kind}:${x.name}`)).toEqual([
-      'table:DLVRBL_M', 'pk:DLVRBL_M_PK', 'fk:DLVRBL_M_RQRM_D_FK1', 'index:DLVRBL_M_IX1',
+      'table:DLVRBL_M', 'pk:DLVRBL_M_PK', 'fk:DLVRBL_M_RQRM_D_FK1', 'index:DLVRBL_M_IX01',
     ]);
   });
 
@@ -64,7 +74,7 @@ describe('명명 미리보기 — 바꾸기 전 · 뒤 이름 목록', () => {
       { sample: 0, kind: 'table', before: 'DLVRBL_M', after: 'TB_DLVRBL_M', changed: true, warn: null },
       { sample: 0, kind: 'pk', before: 'DLVRBL_M_PK', after: 'TB_DLVRBL_M_PK', changed: true, warn: null },
       { sample: 0, kind: 'fk', before: 'DLVRBL_M_RQRM_D_FK1', after: 'TB_DLVRBL_M_RQRM_D_FK1', changed: true, warn: null },
-      { sample: 0, kind: 'index', before: 'DLVRBL_M_IX1', after: 'TB_DLVRBL_M_IX1', changed: true, warn: null },
+      { sample: 0, kind: 'index', before: 'DLVRBL_M_IX01', after: 'TB_DLVRBL_M_IX01', changed: true, warn: null },
     ]);
     expect(rows.slice(4)).toEqual([
       { sample: 1, kind: 'table', before: `${'A'.repeat(27)}_D`, after: `TB_${'A'.repeat(27)}_D`, changed: true, warn: '이름 32자 — Oracle 상한 30자를 넘습니다' },

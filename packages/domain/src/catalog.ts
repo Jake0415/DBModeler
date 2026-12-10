@@ -25,16 +25,16 @@ export interface NamingTemplate {
 }
 export const NAMING_FIELDS = ['table', 'pk', 'fk', 'index'] as const satisfies readonly (keyof NamingTemplate)[];
 
-/** 쓸 수 있는 자리표시 — EntityStdName 표준 물리명 · ClassSuffix 분류어 접미(예 _M) · AreaAbbr 주제영역 약어 · TableName 만든 테이블 이름 · ChildTable/ParentTable FK 양쪽 · Seq 순번 */
-export const NAMING_TOKENS = ['EntityStdName', 'ClassSuffix', 'AreaAbbr', 'TableName', 'ChildTable', 'ParentTable', 'Seq'] as const;
+/** 쓸 수 있는 자리표시 — EntityStdName 표준 물리명 · ClassSuffix 분류어 접미(예 _M) · AreaAbbr 주제영역 약어 · TableName 만든 테이블 이름 · ChildTable/ParentTable FK 양쪽 · Seq 순번 · Seq2 두 자리 순번(01 · 02 …, 100 이상은 그대로 — 목업 app.js 789 ORD_IX01) */
+export const NAMING_TOKENS = ['EntityStdName', 'ClassSuffix', 'AreaAbbr', 'TableName', 'ChildTable', 'ParentTable', 'Seq', 'Seq2'] as const;
 export type NamingToken = (typeof NAMING_TOKENS)[number];
 
-/** 기본 템플릿 — 목업 settings.html 104 ~ 105줄(테이블 · PK · FK) + 인덱스(목업에 칸 없음 — PK와 같은 꼴) */
+/** 기본 템플릿 — 목업 settings.html 104 ~ 105줄(테이블 · PK · FK) + 인덱스(목업에 칸 없음 — 순번 두 자리 %(Seq2), 목업 app.js 789 ORD_IX01). FK 순번은 자리 채움 없음(목업 FK1) */
 export const DEFAULT_NAMING_TEMPLATE: Readonly<NamingTemplate> = {
   table: '%(EntityStdName)%(ClassSuffix)',
   pk: '%(TableName)_PK',
   fk: '%(ChildTable)_%(ParentTable)_FK%(Seq)',
-  index: '%(TableName)_IX%(Seq)',
+  index: '%(TableName)_IX%(Seq2)',
 };
 /** 기본 템플릿의 id · 판(catalog.naming_templates 시드 행) */
 export const DEFAULT_NAMING_TEMPLATE_ID = 'default';
