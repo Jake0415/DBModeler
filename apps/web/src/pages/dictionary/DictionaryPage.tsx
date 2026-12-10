@@ -26,8 +26,8 @@ import { headBadge } from '../std-common/edition';
 import { bulkDel, delBlock, forbidNote, pickWhy, pickable, impactLine, termDelHint, termImpact, useView, ymdOf, type TermImpact } from './rowView';
 import { ConfirmDialog } from '../../shell/ConfirmDialog';
 import { FIRST_PAGE, condCount, nextParam, type PageParam, condParams, contextText, countText, highlight, liveText, matchNote, readCond, searchQuery, wordsNote, writeCond, type Cond } from './cond';
-import { FDOM_OPTS, FLEN_OPTS, SINCE_OPTS, ST_KEYS, ST_LABEL, clearKey, condChips, fchaText, filterCount, fscopeText, isRecent, recentQuery, type ChipKey } from './cond';
-import { BASE_CTX, useDictCtx } from './request/ctx';
+import { FDOM_OPTS, FLEN_OPTS, SINCE_OPTS, ST_KEYS, ST_LABEL, clearKey, clearToAll, condChips, fchaText, filterCount, fscopeText, isRecent, recentQuery, type ChipKey } from './cond';
+import { BASE_CTX, ensureDictCtx, useDictCtx } from './request/ctx';
 import { codeValueRows, kvRows, relationRows, relationTotal } from './detail';
 import { ListError, eulReul, failText, retryNextPage } from './fail';
 import { addSaved, loadSaved, removeSaved, savedLink, storeSaved, type Saved } from './saved';
@@ -38,7 +38,8 @@ import { addDraft, readDrafts, writeDrafts } from './request/drafts';
 import { detailLimit } from './limit';
 import { canRedo, redoArchives, redoBanner, redoDenyText, redoMissingText, redoRows } from './request/redo';
 import { lateGuard } from './request/late';
-import { opRow, sameFieldsOf } from './request/change';
+import { opRow, sameFieldsOf, withGroupId } from './request/change';
+import { groupsOf } from './request/forms';
 import { DimButton, ReadOnlyBasket, REQ_PARAM, RequestPanel, type FormKind, type PanelOpen } from './request/RequestPanel';
 import { SameDialog } from './request/SameDialog';
 import { isBareSel, pendingDoc, useResolveSel } from './request/sel';
@@ -380,7 +381,8 @@ export function DictionaryPage() {
   // [필터에 맞는 전체 n건 고르기](목업 drawBulk 330줄 · BH-dictionary-064) — 그린 행을 모두 골랐는데 필터에 맞는 기관 항목이 더 있을 때
   const orgCount = useQuery<number, ListError>({
     queryKey: ['dict', 'org-count', condParams(cond)],
-    enabled: canRequest && allPickedEarly,
+    // 최근 변경 모드는 최근 결과 안에서만 고른다(목업 288 · 329줄 — TP3009-02)
+    enabled: canRequest && allPickedEarly && !recent,
     queryFn: async ({ signal }) => {
       const r = await api.call('dictionarySearchItems', { query: { ...searchQuery(cond), src: 'org', limit: 1 }, signal });
       if (!r.ok) throw new ListError(r.status, r.error);
@@ -501,6 +503,13 @@ export function DictionaryPage() {
   const clear = (k: ChipKey | 'all') => {
     if (k === 'q' || k === 'all') setText('');
     setCond((c) => clearKey(c, k));
+    setSel('');
+    focusAfter.current = true;
+  };
+  /** 빈 결과의 [모두 지우기] — 조건을 지우고 전체 사전(목업 322줄 · TP3009-01) */
+  const clearShow = () => {
+    setText('');
+    setCond(clearToAll());
     setSel('');
     focusAfter.current = true;
   };
@@ -683,9 +692,11 @@ export function DictionaryPage() {
     if (!sameFieldsOf(got.map((x) => x.d)).length) return toast('고른 항목에 공통으로 바꿀 수 있는 칸이 없습니다 — 종류를 맞춰 고르세요', 'info');
     setSame(got);
   };
-  const applySame = (f: string, list: Array<{ it: DictSearchItem; cur: string; next: string }>) => {
+  const applySame = async (f: string, list: Array<{ it: DictSearchItem; cur: string; next: string }>) => {
     let n = 0;
     let skip = 0;
+    // 도메인그룹을 바꾸면 고른 그룹 id도 싣는다(after.groupId — F-398 · TP3009-04). 문맥을 못 읽으면 기본 그룹
+    const gs = f === '도메인그룹' ? groupsOf(await ensureDictCtx(qc, api)).groups : [];
     updateBasket((now) => {
       let b: Basket = { ...now, id: now.id ?? newRowKey() };
       n = 0;
@@ -695,7 +706,7 @@ export function DictionaryPage() {
           skip++;
           continue;
         }
-        b = addRows(b, [opRow(it, 'change', { [f]: [cur, next] })]).basket;
+        b = addRows(b, [withGroupId(opRow(it, 'change', { [f]: [cur, next] }), gs)]).basket;
         n++;
       }
       return b;
@@ -795,7 +806,7 @@ export function DictionaryPage() {
             <span className="et">아직 사전 항목이 없습니다</span>
           )}
           {condCount(cond) ? (
-            <button className="btn sm ghost" type="button" id="clr" onClick={() => clear('all')}>
+            <button className="btn sm ghost" type="button" id="clr" onClick={clearShow}>
               모두 지우기
             </button>
           ) : null}
@@ -876,8 +887,8 @@ export function DictionaryPage() {
                 <Marked text={it.abbr} q={q} />
               </td>
               <td className="mono">{it.domainName ?? ''}</td>
-              {/* 영문명·설명 열(목업 318줄 it.eng · F-814) — 영문명, 없으면 설명 */}
-              <td>{it.eng || it.description}</td>
+              {/* 영문명·설명 열(목업 318줄 it.eng · F-814 · BH-dictionary-213) — 영문명만, 없으면 빈 칸 */}
+              <td>{it.eng}</td>
               <td className="mono">V{it.ver}</td>
               <td className="mono">{ymdOf(it.updatedAt)}</td>
               <td>
@@ -1178,7 +1189,7 @@ export function DictionaryPage() {
           {canRequest && picked.size ? (
             <div className="bulkbar" id="bulk" role="region" aria-label="선택한 항목 일괄 처리">
               <b id="bulk-n">{picked.size}건 선택{hiddenPicked ? `(필터로 숨은 ${hiddenPicked}건 포함)` : ''}</b>
-              {allPicked && allOrg > inFilterPicked.size && inFilterPicked.size < SEARCH_OFFSET_MAX ? (
+              {!recent && allPicked && allOrg > inFilterPicked.size && inFilterPicked.size < SEARCH_OFFSET_MAX ? (
                 <button className="btn ghost sm" type="button" id="bk-allf" onClick={() => void pickAllFiltered()}>
                   필터에 맞는 전체 {allOrg.toLocaleString('en-US')}건 고르기
                 </button>
@@ -1258,7 +1269,7 @@ export function DictionaryPage() {
           />
         ) : null}
         {!canRequest && roBasket ? <ReadOnlyBasket uid={me.id} onClose={closeReq} /> : null}
-        {same ? <SameDialog items={same} onClose={() => setSame(null)} onApply={applySame} /> : null}
+        {same ? <SameDialog items={same} onClose={() => setSame(null)} onApply={(f, l) => void applySame(f, l)} /> : null}
       </div>
     </>
   );
