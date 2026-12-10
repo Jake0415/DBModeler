@@ -25,7 +25,7 @@ export const APPR_DECISION_ACTS_DB = ['approve', 'reject'] as const;
 export const APPR_ITEM_STATUS_DB = ['pending', 'rejected', 'applied'] as const;
 export const DICT_KINDS_DB = ['word', 'domain', 'term', 'entity-term', 'code'] as const;
 export const DICT_ITEM_OPS_DB = ['add', 'change', 'retire', 'delete'] as const;
-export const OUTBOX_TOPICS_DB = ['appr.notify', 'dict.applied', 'intake.read'] as const;
+export const OUTBOX_TOPICS_DB = ['appr.notify', 'dict.applied', 'intake.read', 'model.work', 'model.restore_all', 'job.done'] as const;
 
 const list = (xs: readonly string[]) => sql.raw(`(${xs.map((x) => `'${x}'`).join(', ')})`);
 

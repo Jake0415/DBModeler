@@ -181,7 +181,7 @@ export async function ownerPreflight(db: Queryable): Promise<void> {
        (select string_agg(x, ', ' order by i) from unnest(array['neodb_owner','neodb_app','neodb_ro','neodb_backup']) with ordinality as t(x, i)
          where not exists (select 1 from pg_roles where rolname = x)) as missing,
        (select string_agg(nspname, ', ' order by nspname) from pg_namespace
-         where nspname in ('drizzle','iam','audit','dict','catalog','types','model','appr','outbox','api','intake','outputs') and nspowner <> (select oid from pg_roles where rolname = current_user)) as foreign`);
+         where nspname in ('drizzle','iam','audit','dict','catalog','types','model','appr','outbox','api','intake','outputs','notify') and nspowner <> (select oid from pg_roles where rolname = current_user)) as foreign`);
   const r = rows[0];
   if (!r) throw new Error('사전 점검 결과가 비었습니다');
   if (r.missing) {

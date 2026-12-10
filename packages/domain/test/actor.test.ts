@@ -74,9 +74,9 @@ describe('행위자 헤더 · 대상 규칙', () => {
       expect(o, e.operationId).toBeDefined();
       expect([o!.method, o!.path]).toEqual([e.method, e.path]);
     }
-    // 허용 목록의 쓰기 operation 중 제외가 아닌 것 = 대상(비밀번호 변경)
+    // 허용 목록의 쓰기 operation 중 제외가 아닌 것 = 대상(비밀번호 변경 · 알림 읽음 · 알림 설정 저장)
     const writes = OPEN.operations.filter((o) => isActorMethod(o.method));
-    expect(writes.filter((o) => needsActorHeader(o.method, o.path)).map((o) => o.operationId)).toEqual(['authChangePassword']);
+    expect(writes.filter((o) => needsActorHeader(o.method, o.path)).map((o) => o.operationId)).toEqual(['authChangePassword', 'notifyMarkRead', 'notifySetPrefs']);
     expect(needsActorHeader('GET', '/api/v1/auth/me')).toBe(false);
     expect(needsActorHeader('POST', '/api/v1/auth/login')).toBe(false);
     expect(needsActorHeader('post', '/api/v1/auth/logout')).toBe(false);

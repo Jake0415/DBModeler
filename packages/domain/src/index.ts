@@ -104,6 +104,7 @@ export * from './password.js';
 export * from './dict.js';
 export * from './catalog.js';
 export * from './approval.js';
+export * from './notify.js';
 export * from './dict-check.js';
 export * from './model-store.js';
 export * from './checkpoint-restore.js';
