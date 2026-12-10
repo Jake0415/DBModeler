@@ -63,6 +63,8 @@ const VIEW_ROWS = 30;
 /** 쪽 크기(계약 RowLimit 최대) · 고치기 한 번의 최대 edits(계약 maxItems) */
 export const PAGE = 1000;
 const CHUNK = 1000;
+/** 받는 중인 행을 표에 넣는 간격(ms) — 쪽마다 전체 행을 다시 훑지 않게 묶는다. 첫 쪽 · 마지막 쪽 · 실패는 바로(T-P3-113) */
+const FLUSH_MS = 400;
 
 interface UndoOp {
   id: number;
@@ -117,7 +119,17 @@ export function ReviewStep(props: ReviewStepProps) {
   /* ---- 행 저장소(메모리) ---- */
   const store = useRef<{ rows: DictBatchRow[]; at: Map<number, number> }>({ rows: [], at: new Map() });
   const [ver, setVer] = useState(0);
-  const bump = () => setVer((v) => v + 1);
+  const flushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 행이 바뀌었음을 바로 반영한다(기다리던 묶음 반영도 함께 끝난다) */
+  const bump = () => {
+    if (flushTimer.current) clearTimeout(flushTimer.current);
+    flushTimer.current = null;
+    setVer((v) => v + 1);
+  };
+  /** 받은 쪽을 간격을 두고 묶어 반영한다 */
+  const bumpSoon = () => {
+    flushTimer.current ??= setTimeout(bump, FLUSH_MS);
+  };
   /** 받는 중 · 끝(end) · 실패(fail = 사유 문장, cursor = 실패한 쪽 — [다시 시도]는 그 쪽부터, TP3105-05) */
   const [load, setLoad] = useState<{ done: number; total: number; end: boolean; fail: string | null; cursor: string | null }>({ done: 0, total: 0, end: false, fail: null, cursor: null });
   const [err0, setErr0] = useState<number | null>(null);
@@ -137,6 +149,7 @@ export function ReviewStep(props: ReviewStepProps) {
           const msg = failureSentence('결과 행을 다 받지 못했습니다', r.error);
           if (!props.handleAuth(r.status, r.error)) toast(msg, 'danger');
           setLoad((l) => ({ ...l, end: false, fail: msg, cursor }));
+          bump();
           return;
         }
         const s = store.current;
@@ -146,7 +159,9 @@ export function ReviewStep(props: ReviewStepProps) {
           s.rows.push(row);
         }
         setLoad({ done: s.rows.length, total: Math.max(r.data.total, s.rows.length), end: !r.data.nextCursor, fail: null, cursor: r.data.nextCursor });
-        bump();
+        // 첫 쪽은 바로, 사이 쪽은 묶어서, 마지막 쪽은 완료 표시와 함께
+        if (cursor === null || !r.data.nextCursor) bump();
+        else bumpSoon();
         if (!r.data.nextCursor) return;
         cursor = r.data.nextCursor;
       }
@@ -160,6 +175,8 @@ export function ReviewStep(props: ReviewStepProps) {
     return () => {
       live.current = false;
       loadAc.current?.abort();
+      if (flushTimer.current) clearTimeout(flushTimer.current);
+      flushTimer.current = null;
     };
   }, [id, port]);
   const rows = store.current.rows;
@@ -191,10 +208,14 @@ export function ReviewStep(props: ReviewStepProps) {
   /** 보이는 범위(vis)가 바뀔 때마다 오르는 번호 — 행 수가 같은 다른 범위도 가려낸다(F-1074) */
   const visSeq = useRef({ vis, n: 0 });
   if (visSeq.current.vis !== vis) visSeq.current = { vis, n: visSeq.current.n + 1 };
-  const cur = vis.find((r) => r.n === sel) ?? vis[0] ?? null;
+  const cur = useMemo(() => (sel == null ? undefined : vis.find((r) => r.n === sel)) ?? vis[0] ?? null, [vis, sel]);
   const counts = props.batch.counts;
-  const errN = counts?.err ?? rows.filter((r) => r.st === 'err').length;
-  const left = counts ? leftText(rows, counts) : '';
+  // 전체 행을 훑는 값은 행이 바뀔 때(ver)만 다시 센다 — 스크롤 · 진행 문구로 다시 그릴 때는 훑지 않는다(T-P3-113)
+  const errs = useMemo(() => rows.filter((r) => r.st === 'err'), [rows, ver]);
+  const rules = useMemo(() => errRules(errs), [errs]);
+  const autos = useMemo(() => errs.filter((r) => rowVis(r, vf, lastRows) && suggestFix(kind, r)?.auto), [errs, vf, lastRows, kind]);
+  const errN = counts?.err ?? errs.length;
+  const left = useMemo(() => (counts ? leftText(rows, counts) : ''), [rows, ver, counts]);
   useEffect(() => {
     props.onHint(hint5(canWrite, roReason, errN, left));
   }, [canWrite, roReason, errN, left]);
@@ -215,7 +236,11 @@ export function ReviewStep(props: ReviewStepProps) {
   });
   const rowH = dim.row;
   const head = dim.head;
-  const viewH = () => scroller.current?.clientHeight || VIEW_ROWS * rowH;
+  /** 보이는 높이 — 배치가 어긋나 상자가 전체 행 높이로 늘어나도 창 높이까지만 본다(모든 행을 그리지 않게, T-P3-113) */
+  const viewH = () => {
+    const h = scroller.current?.clientHeight;
+    return h ? Math.min(h, window.innerHeight) : VIEW_ROWS * rowH;
+  };
   const first = Math.max(0, Math.floor(top / rowH) - OVERSCAN);
   const last = Math.min(vis.length, Math.floor(top / rowH) + Math.ceil(viewH() / rowH) + OVERSCAN);
   /** 고른 행이 보이게 스크롤(머리 고정 높이만큼 빼고) */
@@ -560,8 +585,6 @@ export function ReviewStep(props: ReviewStepProps) {
   const [autoItems, setAutoItems] = useState<AutoItem[] | null>(null);
   const [frOpen, setFrOpen] = useState(false);
   const frLast = useRef<FrState>({ find: '', col: '' });
-  const errs = rows.filter((r) => r.st === 'err');
-  const autos = errs.filter((r) => rowVis(r, vf, lastRows) && suggestFix(kind, r)?.auto);
   const openAuto = async () => {
     if (!canWrite) return roToast();
     if (!autos.length) return toast('지금 보이는 행에는 자동 수정 대상이 없습니다 — 필터를 바꿔 보세요', 'info');
@@ -654,7 +677,6 @@ export function ReviewStep(props: ReviewStepProps) {
   const total = counts ? Object.values(counts).reduce((a, n) => a + n, 0) : rows.length;
   const cnt = (k: DictRowState | '') => (k === '' ? total : (counts?.[k] ?? 0));
   const inMore = (CHIP_MORE as readonly string[]).includes(vf.st) && !vf.recent;
-  const rules = errRules(rows);
   const chip = (k: DictRowState | '') => {
     const on = vf.st === k && !vf.recent && !vf.rule;
     return (
