@@ -639,6 +639,11 @@ export class ApprovalsService {
     if (!id) throw notFound();
     try {
       return await this.db.transaction(async (tx) => {
+        // ① 업무 잠금 — 재신청(create · 모델 확정 신청)과 같은 순서(TP3005-01 · 설계 §13.4): 사전 = 예약 키 · 바구니 권고 잠금(정렬) / 모델 반려 = 버전 행 → 그다음 문서 행.
+        //    문서 행을 먼저 잡고 예약 · 버전을 기다리면 같은 바구니 · 영역의 재신청(예약 · 버전 → 문서 고유 색인)과 교착해 409 대신 500이 난다.
+        const pre = await loadDoc(tx, id);
+        if (!pre) throw notFound();
+        const held = await this.undoLocks(tx, pre);
         const d = await loadDoc(tx, id, true);
         if (!d) throw notFound();
         const { ctx, me: fresh, names, denied } = await this.freshActor(tx, actor, origin, ACT_PERMS.approve);
@@ -651,6 +656,8 @@ export class ApprovalsService {
         const later = last && last.whoId === me.id ? await laterDecisionOf(tx, me.id, d.id, last.id) : false;
         const r = apprUndo(ctx, flow, last, { rev }, me, { now: await dbNow(tx), laterDecision: later });
         if (!r.ok) throw undoError(r.reason);
+        // 잠그기 전에 읽은 문서와 지금이 달라 필요한 업무 잠금을 잡지 않았으면(잠금 사이 결정이 바뀜) 그사이 바뀜 — 순서를 거스르는 늦은 잠금은 하지 않는다
+        if (r.effects.includes('model.version_review') && !held.version) throw undoError('UNDO_CHANGED');
         // ① 문서 — 결정 단계로 · rev + 1 · 끝남 시각 지움(반려 되돌림)
         const upd = await tx.update(D).set({ step: r.to, line: r.line, rev: sql`${D.rev} + 1`, updatedAt: sql`now()`, doneAt: null })
           .where(and(eq(D.id, d.id), eq(D.rev, Number(d.rev)))).returning({ rev: D.rev });
@@ -687,14 +694,39 @@ export class ApprovalsService {
     }
   }
 
-  /** 반려로 풀린 예약을 다시 잡는다(반려되지 않은 항목만 — 항목별 반려된 항목은 그때 풀린 그대로). 다른 신청이 잡았으면 UNDO_CHANGED */
+  /**
+   * 실행 취소의 업무 잠금(TP3005-01) — 문서 행보다 먼저, 재신청과 같은 순서로 잡는다.
+   * 사전 문서: 그 문서 모든 항목의 예약 키 + 바구니(doc:{key}) 권고 잠금을 정렬 순서로(create와 같은 문자열 · 같은 정렬 — 교착 없음).
+   *   어떤 결정을 되돌릴지와 관계없이 같은 집합(반려 = 대기 항목 예약 복원, 반려 표시 + 승인 = 그 항목 예약 복원 — 모두 이 문서 항목의 부분집합).
+   * 모델 문서: 마지막 결정이 반려면(되돌리면 버전 edit → review) 버전 행 FOR UPDATE(모델 확정 신청 commitSubmit = 시스템 → 버전 → 문서와 같은 쪽).
+   *   승인 되돌리기는 버전을 건드리지 않으므로 잡지 않는다(진행 중 문서의 다음 결정 act = 문서 → 버전과 엇갈리지 않게).
+   */
+  private async undoLocks(tx: DbTx, d: DocRow): Promise<{ version: boolean }> {
+    if (d.type === 'dict') {
+      const keys = (await loadItems(tx, d.id)).map((x) => reservationLockText(reservationKeys(this.basketItem(x))));
+      for (const t of [...new Set([...keys, `doc:${d.key}`])].sort()) await this.lockText(tx, t);
+      return { version: false };
+    }
+    const hist = (await loadHist(tx, [d.id])).get(d.id) ?? [];
+    if (undoTargetOf(hist)?.code !== 'reject' || !d.area || d.modelVer === null) return { version: false };
+    await tx.execute(sql`select 1 from model.model_versions where area_id = ${d.area}::uuid and ver = ${d.modelVer} for update`);
+    return { version: true };
+  }
+
+  private basketItem(x: ItemRow): DictBasketItem {
+    return { key: x.key, kind: x.kind, op: x.op, name: x.name, abbr: x.abbr, ...(x.itemId ? { id: x.itemId } : {}), ...(x.itemVer ? { ver: x.itemVer } : {}) };
+  }
+
+  /**
+   * 반려로 풀린 예약을 다시 잡는다(반려되지 않은 항목만 — 항목별 반려된 항목은 그때 풀린 그대로). 다른 신청이 잡았으면 UNDO_CHANGED.
+   * 권고 잠금은 undoLocks가 문서 행보다 먼저 잡았다(같은 트랜잭션 — 다시 부르면 바로 통과).
+   */
   private async restoreReservations(tx: DbTx, docId: string, items: readonly ItemRow[], only?: readonly string[]) {
     const keys = items.filter((x) => (only ? only.includes(x.key) : x.status === 'pending')).map((x) => {
-      const it: DictBasketItem = { key: x.key, kind: x.kind, op: x.op, name: x.name, abbr: x.abbr, ...(x.itemId ? { id: x.itemId } : {}), ...(x.itemVer ? { ver: x.itemVer } : {}) };
+      const it = this.basketItem(x);
       return { it, k: reservationKeys(it) };
     });
     if (!keys.length) return;
-    for (const t of [...new Set(keys.map(({ k }) => reservationLockText(k)))].sort()) await this.lockText(tx, t);
     if ((await this.reservedKeys(tx, keys)).length) throw undoError('UNDO_CHANGED');
     await insertReservations(tx, keys.map(({ it, k }) => reservationRow(docId, it.key, k)));
   }
@@ -760,7 +792,7 @@ export class ApprovalsService {
       } else if (r.effects.includes('model.version_edit')) {
         await this.model.backToEdit(tx, this.modelDoc(d), act === 'withdraw' ? 'withdraw' : 'reject');
       }
-      await this.write(tx, d, r, me, origin, items, ctx);
+      await this.write(tx, d, r, me, origin, items, ctx, body.opId);
       const nd = (await loadDoc(tx, d.id))!;
       return { ok: await this.detail(tx, ctx, me, nd, names) };
     });
@@ -773,7 +805,7 @@ export class ApprovalsService {
   }
 
   /** 허용된 전이 쓰기 — 문서(rev 조건) · 항목 · 예약 · 이력(+ 서버 이력 attach_final · biz_unassigned) · 감사 · outbox */
-  private async write(tx: DbTx, d: DocRow, r: Extract<ApprTransitionResult, { ok: true }>, me: Actor, origin: WriteOrigin, items: readonly ItemRow[], ctx: RulesCtx) {
+  private async write(tx: DbTx, d: DocRow, r: Extract<ApprTransitionResult, { ok: true }>, me: Actor, origin: WriteOrigin, items: readonly ItemRow[], ctx: RulesCtx, opId?: string) {
     const done = DONE.has(r.to);
     const upd = await tx.update(D).set({
       step: r.to, line: r.line, rev: sql`${D.rev} + 1`, updatedAt: sql`now()`, doneAt: done ? sql`now()` : null,
@@ -791,7 +823,9 @@ export class ApprovalsService {
       const basket: DictBasketItem[] = items.filter((x) => x.status === 'pending').map((x) => ({ key: x.key, kind: x.kind, op: x.op, name: x.name, abbr: x.abbr, ...(x.dep.length ? { dep: [...x.dep] } : {}) }));
       recheck = recheckTargets(basket, r.rejectedItems);
     }
-    await tx.insert(H).values({ docId: d.id, step: r.from, act: r.act, who: me.id, forId: r.forId, self: r.self, why, items: r.rejectedItems ?? [] });
+    await tx.insert(H).values({ docId: d.id, step: r.from, act: r.act, who: me.id, forId: r.forId, self: r.self, why, items: r.rejectedItems ?? [],
+      // 처리 id(TP3004-R1-02) — 반려 표시 + 승인을 한 번의 처리로 한 두 요청의 같은 opId. 승인 · 항목별 반려만(그 밖은 본문에서 받지 않는다)
+      opId: opId ?? null });
     // 자기 승인으로 최종 단계를 붙였으면 승인 이력 다음에 서버 이력(F-438 · 목업 903줄 — 같은 트랜잭션, step da · who = 승인자)
     if (r.effects.includes('line.attach_final')) {
       await tx.insert(H).values({ docId: d.id, step: 'da', act: 'attach_final', who: me.id, forId: r.forId, self: true, why: APPR_ATTACH_FINAL_WHY });

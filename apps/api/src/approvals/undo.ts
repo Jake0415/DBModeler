@@ -1,37 +1,30 @@
 import { sql } from 'drizzle-orm';
 import type { DbTx } from '@neodb/db';
 import { APPR_UNDO_DENY_ERROR, APPR_UNDO_MSG, ERRORS, type ApprAct, type ApprUndoDenyReason, type LineStep } from '@neodb/domain';
-import type { ApprUndoTarget } from '@neodb/rules';
+import { apprUndoWithItems, type ApprUndoTarget } from '@neodb/rules';
 import { AppError } from '../common/errors.js';
 import { APPR_REV_ACTS, type HistRow } from './approvals.sql.js';
 
 /**
  * 처리 [실행 취소](T-P3-005 · BH-approvals-131 · 132 · F-690 · D-097) — 판정 입력을 이력에서 만든다. 판정은 @neodb/rules apprUndo.
  * 이력에는 rev 칸이 없다 — 문서 rev는 rev 이력 행(APPR_REV_ACTS)만 올리므로(신청 = rev 1) 결정 뒤 rev = 1 + 그 행까지의 rev 행 수.
- * 마지막 rev 행이 승인 · 반려가 아니면(항목별 반려 · 회수 · 실행 취소) 그 act 그대로 넘겨 apprUndo가 UNDO_NONE으로 거른다.
+ * 되돌릴 대상 = 이 문서의 **마지막 사용자 결정**(rev 행 + 재검사 실패 — TP3005-03). 재검사 실패는 rev를 올리지 않지만 사용자 결정이므로,
+ * 마지막이 재검사 실패면(앞 단계 승인 뒤 최종 승인 재검사가 막힘 등) 그 act 그대로 넘겨 apprUndo가 UNDO_NONE으로 거른다(조각 approvalsUndo ‘재검사 실패는 되돌리지 않는다’).
+ * 마지막 결정이 승인 · 반려가 아니면(항목별 반려 · 회수 · 실행 취소)도 같다.
  */
 const REV_ACTS = new Set<string>(APPR_REV_ACTS);
+const USER_DECISION_ACTS = new Set<string>([...APPR_REV_ACTS, 'recheck_fail']);
 
 export function undoTargetOf(hist: readonly HistRow[]): (ApprUndoTarget & { id: number }) | null {
-  let rev = 1;
   let at = -1;
-  hist.forEach((h, i) => {
-    if (!REV_ACTS.has(h.act)) return;
-    rev += 1;
-    at = i;
-  });
+  hist.forEach((h, i) => { if (USER_DECISION_ACTS.has(h.act)) at = i; });
   if (at < 0) return null;
+  const rev = 1 + hist.slice(0, at + 1).filter((h) => REV_ACTS.has(h.act)).length;
   const h = hist[at]!;
-  // 반려 표시와 함께 한 승인(TP3004-02): 승인 바로 앞 사용자 이력(의견 제외)이 같은 사람 · 같은 단계의 reject_items면 그 항목
-  let withItems: string[] = [];
-  if (h.act === 'approve') {
-    for (let k = at - 1; k >= 0; k--) {
-      const y = hist[k]!;
-      if (y.act === 'comment') continue;
-      if (y.act === 'reject_items' && y.who === h.who && y.step === h.step) withItems = [...y.items];
-      break;
-    }
-  }
+  // 반려 표시와 함께 한 승인(TP3004-R1-02): 같은 처리 id(op_id) · 같은 사람 · 같은 단계의 reject_items 항목 — 따로 끝낸 반려는 넣지 않는다
+  const withItems = h.act === 'approve'
+    ? apprUndoWithItems(hist.map((y) => ({ act: y.act, whoId: y.who, step: y.step, opId: y.opId ?? null, items: y.items })), { whoId: h.who, step: h.step, opId: h.opId ?? null })
+    : [];
   return {
     forId: h.forId,
     ...(withItems.length ? { withItems } : {}),

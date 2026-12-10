@@ -104,16 +104,21 @@ export class ModelEffectsService implements ModelEffectsPort {
 
   async backToReview(tx: DbTx, doc: ModelEffectDoc): Promise<boolean> {
     if (!doc.area || doc.modelVer === null || !doc.snapshotId) return false;
-    const { rows } = await tx.execute<{ state: ModelVersionState; snapshot_id: string | null; frozen_seq: string | number | null; snap_seq: string | number | null; max_seq: string | number | null }>(
-      sql`select v.state, v.snapshot_id, v.frozen_seq, s.seq as snap_seq,
-            (select max(u.seq) from model.ydoc_updates u where u.area_id = v.area_id and u.ver = v.ver) as max_seq
-          from model.model_versions v left join model.snapshots s on s.id = ${doc.snapshotId}::uuid
-          where v.area_id = ${doc.area}::uuid and v.ver = ${doc.modelVer} for update of v`,
+    // ① 버전 행 잠금(이 문장만) — 잠금을 기다리는 사이 커밋된 편집을 ②가 보게 한다(TP3005-02: 한 문장이면 문장 시작 시점 스냅숏의 순번으로 판정한다)
+    const { rows } = await tx.execute<{ state: ModelVersionState; snapshot_id: string | null; frozen_seq: string | number | null }>(
+      sql`select v.state, v.snapshot_id, v.frozen_seq from model.model_versions v where v.area_id = ${doc.area}::uuid and v.ver = ${doc.modelVer} for update`,
     );
     const v = rows[0];
-    if (!v || v.state !== 'edit' || v.snapshot_id !== null || v.frozen_seq !== null || v.snap_seq === null) return false;
-    // 반려 뒤 편집이 있었다(사본 순번 뒤 갱신) — 되돌리면 그 편집이 결재 사본과 어긋난다
-    if (v.max_seq !== null && Number(v.max_seq) > Number(v.snap_seq)) return false;
+    if (!v || v.state !== 'edit' || v.snapshot_id !== null || v.frozen_seq !== null) return false;
+    // ② 잠근 뒤 별도 문장(READ COMMITTED — 새 스냅숏)으로 사본 순번 · 최신 편집 순번
+    const { rows: seqs } = await tx.execute<{ snap_seq: string | number | null; max_seq: string | number | null }>(
+      sql`select (select s.seq from model.snapshots s where s.id = ${doc.snapshotId}::uuid) as snap_seq,
+            (select max(u.seq) from model.ydoc_updates u where u.area_id = ${doc.area}::uuid and u.ver = ${doc.modelVer}) as max_seq`,
+    );
+    const q = seqs[0];
+    if (!q || q.snap_seq === null) return false;
+    // 반려 뒤 편집이 있었다(사본 순번 뒤 갱신) — 되돌리면 그 편집이 결재 사본과 어긋난다(부르는 쪽이 UNDO_CHANGED · 전부 롤백)
+    if (q.max_seq !== null && Number(q.max_seq) > Number(q.snap_seq)) return false;
     await tx.execute(sql`update model.model_versions set state = 'review', snapshot_id = ${doc.snapshotId}::uuid, rev = rev + 1, updated_at = now() where area_id = ${doc.area}::uuid and ver = ${doc.modelVer}`);
     await this.notify(tx, doc, doc.area, doc.modelVer, 'review', 'review');
     return true;

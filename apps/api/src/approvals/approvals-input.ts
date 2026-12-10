@@ -137,19 +137,23 @@ export function parseApprovalCreate(v: unknown): ApprovalCreateInput {
 
 /* ---------- 결재 행위 ---------- */
 
-export interface ApprActBodyInput { step?: LineStep; why?: string; items?: string[] }
+/** opId = 처리 id(선택 · TP3004-R1-02 — 반려 표시 + 승인을 한 번의 처리로 할 때 두 요청에 같은 UUID. 이력 op_id로 남긴다 · 소문자) */
+export interface ApprActBodyInput { step?: LineStep; why?: string; items?: string[]; opId?: string }
 
 /**
  * 행위별 본문 — 모양(모르는 칸 · 형식 · 길이)만 여기서 본다. 사유 필수 · 항목 필수는 판정 순서(rev → 끝남 → 단계 → 전이표 → 행위자 → 사유 → 항목)를 지키려고
  * 전이표(apprTransition — REASON_REQUIRED · ITEMS_REQUIRED)가 판정한다. 공백만인 사유는 빈 사유('')로 넘긴다.
  */
 export function parseActBody(act: Exclude<ApprAct, 'recheck_fail'>, v: unknown): ApprActBodyInput {
-  const allowed = act === 'withdraw' ? ['why'] : act === 'reject_items' ? ['step', 'why', 'items'] : ['step', 'why'];
+  const allowed = act === 'withdraw' ? ['why'] : act === 'reject_items' ? ['step', 'why', 'items', 'opId'] : act === 'approve' ? ['step', 'why', 'opId'] : ['step', 'why'];
   const o = body(v ?? {}, allowed);
   const s = step(o);
   const why = str(o, 'why', APPR_REASON_MAX);
   const items = act === 'reject_items' ? strList(o, 'items', 1000) : undefined;
-  return { ...(s ? { step: s } : {}), ...(why !== undefined ? { why } : {}), ...(items ? { items } : {}) };
+  // 처리 id — uuid 형식이 아니면 400 VALIDATION_FORMAT(field opId — 조각 ApprovalActBody · ApprovalRejectItemsBody)
+  if (o.opId !== undefined && (typeof o.opId !== 'string' || !AREA_UUID_RE.test(o.opId))) throw badFormat('opId');
+  const opId = typeof o.opId === 'string' ? o.opId.toLowerCase() : undefined;
+  return { ...(s ? { step: s } : {}), ...(why !== undefined ? { why } : {}), ...(items ? { items } : {}), ...(opId ? { opId } : {}) };
 }
 
 /* ---------- 의견(approvalsComment — T-P2-G6F16) ---------- */

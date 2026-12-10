@@ -27,13 +27,24 @@ describe('[F-690] 실행 취소 판정 입력(undoTargetOf)', () => {
     expect(undoTargetOf([h('submit', 'r'), h('approve', 'a'), h('undo', 'a')])).toMatchObject({ code: 'undo', rev: 3 });
     expect(undoTargetOf([h('submit', 'r'), h('withdraw', 'r')])).toMatchObject({ code: 'withdraw' });
   });
-  it('[TP3004-02][BH-approvals-132] 반려 표시와 함께 한 승인 — 바로 앞(의견 제외) 같은 사람 · 같은 단계 reject_items의 항목 = withItems · 대리면 forId', () => {
-    const ri = { ...h('reject_items', 'a', 'da'), items: ['k1', 'k2'] };
-    const ap = { ...h('approve', 'a', 'da'), forId: 'boss' };
+  it('[TP3004-R1-02][BH-approvals-132] 반려 표시와 함께 한 승인 — 같은 처리 id(op_id) · 같은 사람 · 같은 단계 reject_items의 항목 = withItems · 대리면 forId', () => {
+    const op = '0b0c0d0e-0000-4000-8000-000000000001';
+    const ri = { ...h('reject_items', 'a', 'da'), items: ['k1', 'k2'], opId: op };
+    const ap = { ...h('approve', 'a', 'da'), forId: 'boss', opId: op };
     expect(undoTargetOf([h('submit', 'r'), ri, h('comment', 'a'), ap])).toMatchObject({ code: 'approve', rev: 3, withItems: ['k1', 'k2'], forId: 'boss' });
-    // 다른 사람 · 다른 단계의 항목 반려, 반려가 아닌 결정은 withItems 없음
-    expect(undoTargetOf([h('submit', 'r'), { ...h('reject_items', 'b', 'da'), items: ['k1'] }, h('approve', 'a', 'da')])!.withItems).toBeUndefined();
-    expect(undoTargetOf([h('submit', 'r'), { ...ri }, h('reject', 'a', 'da')])!.withItems).toBeUndefined();
+    // 따로 끝낸 반려(처리 id 없음 · 다름)는 바로 앞 · 같은 사람이어도 되돌리지 않는다
+    expect(undoTargetOf([h('submit', 'r'), { ...ri, opId: null }, { ...ap, opId: null }])!.withItems).toBeUndefined();
+    expect(undoTargetOf([h('submit', 'r'), ri, { ...ap, opId: '0b0c0d0e-0000-4000-8000-000000000002' }])!.withItems).toBeUndefined();
+    // 다른 사람의 항목 반려, 반려가 아닌 결정은 withItems 없음
+    expect(undoTargetOf([h('submit', 'r'), { ...ri, who: 'b' }, ap])!.withItems).toBeUndefined();
+    expect(undoTargetOf([h('submit', 'r'), ri, { ...h('reject', 'a', 'da'), opId: op }])!.withItems).toBeUndefined();
+  });
+  it('[TP3005-03] 마지막 사용자 결정이 재검사 실패면 그 act(UNDO_NONE) — rev는 rev 행만 센다', () => {
+    // DA 승인 → 최종 승인 재검사 실패: 앞 단계 승인을 되돌리지 않는다
+    const t = undoTargetOf([h('submit', 'r'), h('approve', 'a', 'da'), h('recheck_fail', 'f', 'final')]);
+    expect(t).toMatchObject({ code: 'recheck_fail', whoId: 'f', rev: 2 });
+    // 재검사 실패 뒤 다른 결정이 있으면 그 결정
+    expect(undoTargetOf([h('submit', 'r'), h('recheck_fail', 'a', 'da'), h('approve', 'a', 'da')])).toMatchObject({ code: 'approve', rev: 2 });
   });
   it('[F-690] If-Match — 숫자 · 따옴표 · W/ 그대로, 숫자가 아니면 -1(UNDO_CHANGED로 판정)', () => {
     expect(undoRevOf('3')).toBe(3);
@@ -55,9 +66,12 @@ describe('[F-690] 판정 이력에서 실행 취소한 결정을 뺀다(toApprov
     const doc = toApprovalDoc(done, [h('submit', 'r'), h('approve', 'a'), h('undo', 'a'), h('reject', 'b')]);
     expect(doc.hist.map((x) => x.whoId)).toEqual(['b']);
   });
-  it('[TP3004-02] 항목을 함께 되돌린 undo는 그 승인 앞 reject_items도 판정 이력에서 뺀다', () => {
-    const doc = toApprovalDoc(done, [h('submit', 'r'), { ...h('reject_items', 'a'), items: ['k1'] }, h('approve', 'a'), { ...h('undo', 'a'), items: ['k1'] }, h('reject', 'b')]);
+  it('[TP3004-R1-02] 승인을 되돌리면 같은 처리 id의 reject_items도 판정 이력에서 빠지고 · 따로 끝낸 반려는 남는다', () => {
+    const op = '0b0c0d0e-0000-4000-8000-000000000003';
+    const doc = toApprovalDoc(done, [h('submit', 'r'), { ...h('reject_items', 'a'), items: ['k1'], opId: op }, { ...h('approve', 'a'), opId: op }, { ...h('undo', 'a'), items: ['k1'] }, h('reject', 'b')]);
     expect(doc.hist.map((x) => x.whoId)).toEqual(['b']);
+    const apart = toApprovalDoc(done, [h('submit', 'r'), { ...h('reject_items', 'a'), items: ['k1'] }, h('approve', 'a'), h('undo', 'a'), h('reject', 'b')]);
+    expect(apart.hist.map((x) => x.whoId)).toEqual(['a', 'b']);
   });
   it('[BH-approvals-132] 되돌리기만 한 참여자는 끝난 문서의 참여자로 보지 않는다(열람 판정)', () => {
     const ctx = { org: { finalDict: true, selfAppr: true }, users: [], systems: [], areas: [] } as never;

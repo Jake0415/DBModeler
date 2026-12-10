@@ -28,7 +28,7 @@ const anyOf = (col: SQL | typeof D.type, xs: readonly string[]) => (xs.length ? 
 export function clauseSql(c: VisClause): SQL {
   const parts: SQL[] = [];
   if (c.reqIs !== undefined) parts.push(sql`${D.req} = ${c.reqIs}`);
-  // 실행 취소(T-P3-005 · apprLiveHist): undo 한 줄은 그 사람의 승인 · 반려 한 줄을 지운다(items가 있으면 함께 한 reject_items 한 줄도) — 남은 결재 행위가 있으면 살아 있는 참여
+  // 실행 취소(T-P3-005 · apprLiveHist): undo 한 줄은 그 사람의 승인 · 반려 한 줄을 지운다(되돌린 승인과 같은 op_id의 reject_items도) — 남은 결재 행위가 있으면 살아 있는 참여
   if (c.histHas !== undefined) parts.push(sql`(select ${liveCountSql} from ${H} h where h.doc_id = ${D.id} and h.who = ${c.histHas}) > 0`);
   if (c.ccHas !== undefined) parts.push(sql`${c.ccHas} = any(${D.cc})`);
   if (c.types) parts.push(anyOf(sql`${D.type}`, c.types));
@@ -56,11 +56,13 @@ export const liveDecisionSql = (a: SQL) =>
   sql`coalesce((select x.act from ${H} x where x.doc_id = ${a}.doc_id and x.id > ${a}.id and x.act = any(${textArr(APPR_REV_ACTS)}) order by x.id limit 1), '') <> ${APPR_UNDO_HIST_ACT}`;
 
 /**
- * 한 사람 · 한 문서의 살아 있는 결재 행위 수(별칭 h) — 결재 행위 수 − undo 수 − 항목을 함께 되돌린 undo 수(TP3004-02: 그 승인 앞 reject_items도 지운다).
- * 각 undo는 그 사람의 결정 한 줄(+ items면 reject_items 한 줄)을 정확히 지운다(@neodb/rules apprLiveHist와 같은 답).
+ * 한 사람 · 한 문서의 살아 있는 결재 행위 수(별칭 h) — 결재 행위(APPR_PART_ACTS) 중 실행 취소되지 않은 행만 센다(@neodb/rules apprLiveHist와 같은 답):
+ * 승인 · 반려는 liveDecisionSql, 항목별 반려는 같은 처리 id(op_id) · 같은 사람 · 같은 단계의 승인이 되돌려졌으면 뺀다(TP3004-R1-02 — 따로 끝낸 반려 · op_id 없음은 남는다).
  */
-const liveCountSql = sql`(count(*) filter (where h.act = any(${textArr(APPR_PART_ACTS)})) - count(*) filter (where h.act = ${APPR_UNDO_HIST_ACT})
-  - count(*) filter (where h.act = ${APPR_UNDO_HIST_ACT} and cardinality(h.items) > 0))`;
+const liveCountSql = sql`count(*) filter (where h.act = any(${textArr(APPR_PART_ACTS)})
+  and (h.act not in ('approve', 'reject') or ${liveDecisionSql(sql`h`)})
+  and (h.act <> 'reject_items' or h.op_id is null or not exists (select 1 from ${H} a where a.doc_id = h.doc_id and a.op_id = h.op_id and a.who = h.who
+    and a.step = h.step and a.act = 'approve' and not (${liveDecisionSql(sql`a`)}))))`;
 
 /** 열람 범위 → WHERE 식(none = 거짓 · 조건 중 하나라도 맞으면 참) */
 export function visibilitySql(v: DocVisibility): SQL {
@@ -121,7 +123,7 @@ export interface DocRow {
   /** 신청 시각을 DB 정밀도(마이크로초) 그대로 — UTC ISO 'YYYY-MM-DDTHH:MI:SS.ffffffZ'(목록 커서 · 대기함 쪽 나눔. Date는 밀리초로 줄어든다) */
   createdUs: string;
 }
-export interface HistRow { id?: number; docId: string; at: Date; step: Step; act: ApprHistAct | 'submit'; who: string; forId: string | null; self: boolean; why: string; items: string[] }
+export interface HistRow { id?: number; docId: string; at: Date; step: Step; act: ApprHistAct | 'submit'; who: string; forId: string | null; self: boolean; why: string; items: string[]; opId?: string | null }
 export interface ItemRow {
   key: string; seq: number; kind: DictKind; op: DictItemOp; itemId: string | null; itemVer: number | null; name: string; abbr: string;
   after: Record<string, unknown> | null; before: Record<string, unknown> | null; dep: string[]; status: ApprItemStatus; rejectWhy: string | null;
@@ -143,7 +145,7 @@ export async function loadDoc(db: Q, id: string, forUpdate = false): Promise<Doc
 export async function loadHist(db: Q, ids: readonly string[]): Promise<Map<string, HistRow[]>> {
   const out = new Map<string, HistRow[]>(ids.map((i) => [i, []]));
   if (!ids.length) return out;
-  const rows = await db.select({ id: H.id, docId: H.docId, at: H.at, step: H.step, act: H.act, who: H.who, forId: H.forId, self: H.self, why: H.why, items: H.items })
+  const rows = await db.select({ id: H.id, docId: H.docId, at: H.at, step: H.step, act: H.act, who: H.who, forId: H.forId, self: H.self, why: H.why, items: H.items, opId: H.opId })
     .from(H).where(inArray(H.docId, [...ids])).orderBy(H.at, H.id);
   for (const r of rows) out.get(r.docId)!.push(r as HistRow);
   return out;

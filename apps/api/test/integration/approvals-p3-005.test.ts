@@ -1,11 +1,13 @@
 import 'reflect-metadata';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eq, like } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { APPR_UNDO_MSG, type Role } from '@neodb/domain';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
+import { ApprovalsService } from '../../src/approvals/approvals.service.js';
 
 /*
  * T-P3-005 통합 — 결재 고도화(실제 DB · 실제 반영 포트): 처리 [실행 취소](POST /approvals/{id}/undo — 판정 순서 · 효과 · 이력 · 감사 · 알림 · 판정 이력에서 빼기) ·
@@ -183,8 +185,10 @@ describe('통합: 결재 고도화(T-P3-005)', () => {
       await setPolicy(true, true);
       const d = await submit('tmod', [word('표시가'), word('표시나')]);
       const [k1, k2] = (await getDoc('tmod', d.id)).items.map((x) => x.key);
-      await act('tda', d.id, 'reject-items', { items: [k1], why: '설명 부족' });
-      const ap = await act('tda', d.id, 'approve');
+      const op1 = randomUUID();
+      await act('tda', d.id, 'reject-items', { items: [k1], why: '설명 부족', opId: op1 });
+      const ap = await act('tda', d.id, 'approve', { opId: op1 });
+      expect((await pg.owner.db.select({ op: H.opId }).from(H).where(eq(H.docId, d.id))).map((x) => x.op)).toEqual([null, op1, op1]);
       expect(await reservations(d.id)).toEqual([k2]);
       const r = await undo('tda', d.id, ap.rev);
       expect(r.status, r.raw).toBe(200);
@@ -196,8 +200,9 @@ describe('통합: 결재 고도화(T-P3-005)', () => {
       const row = await pg.owner.db.select({ by: schema.docItems.rejectedBy, at: schema.docItems.rejectedAt }).from(schema.docItems).where(eq(schema.docItems.key, k1!));
       expect(row.filter((x) => x.by !== null || x.at !== null)).toEqual([]);
       // 되돌린 항목 반려 · 승인은 판정에서 빠진다 — 같은 DA가 다시 처리할 수 있다
-      await act('tda', d.id, 'reject-items', { items: [k1], why: '다시 반려' });
-      const ap2 = await act('tda', d.id, 'approve');
+      const op2 = randomUUID();
+      await act('tda', d.id, 'reject-items', { items: [k1], why: '다시 반려', opId: op2 });
+      const ap2 = await act('tda', d.id, 'approve', { opId: op2 });
       // 그사이 다른 신청이 반려된 항목(같은 이름 · 약어)을 잡음 → 409 · 전부 롤백
       const x = (await getDoc('tmod', d.id) as unknown as { items: Array<{ key: string; name: string; abbr: string; after: Record<string, unknown> }> }).items.find((i) => i.key === k1)!;
       const other = await req('POST', '/approvals', { who: 'tmod', body: { type: 'dict', basket: `p3005-${++seq}`, title: '같은 항목', why: '같은 항목 신청', items: [{ key: 'w-y', kind: 'word', op: 'add', name: x.name, abbr: x.abbr, after: x.after }] } });
@@ -234,6 +239,124 @@ describe('통합: 결재 고도화(T-P3-005)', () => {
       expect((await undo('tdah', d.id, 2)).status).toBe(200);
       expect(((await req('GET', '/approvals?box=all', { who: 'tdah' })).body as { handledAny: boolean }).handledAny).toBe(false);
       expect(await pg.owner.db.select({ step: D.step }).from(D).where(eq(D.id, d.id))).toEqual([{ step: 'da' }]);
+    });
+
+    it('[TP3004-R1-02] 따로 끝낸 항목별 반려(처리 id 없음 · 다름) 뒤 승인을 되돌리면 승인만 — 반려 항목 · 예약 그대로, 처리함 참여는 남는다', async () => {
+      await setPolicy(true, true);
+      const d = await submit('tmod', [word('따로가'), word('따로나')]);
+      const [k1, k2] = (await getDoc('tmod', d.id)).items.map((x) => x.key);
+      await act('tdah', d.id, 'reject-items', { items: [k1], why: '따로 반려', opId: randomUUID() });
+      const ap = await act('tdah', d.id, 'approve', { opId: randomUUID() });
+      const r = await undo('tdah', d.id, ap.rev);
+      expect(r.status, r.raw).toBe(200);
+      const u = r.body as unknown as Doc & { items: Array<{ key: string; status: string }>; history: Array<{ act: string; items?: string[] }> };
+      expect(u.items.map((x) => [x.key, x.status])).toEqual([[k1, 'rejected'], [k2, 'pending']]);
+      expect([u.history.at(-1)!.act, u.history.at(-1)!.items ?? []]).toEqual(['undo', []]);
+      expect(await reservations(d.id)).toEqual([k2]);
+      // 남은 항목별 반려가 살아 있는 참여 — 처리함 판정(SQL liveCountSql)과 apprLiveHist가 같은 답
+      expect(((await req('GET', '/approvals?box=all', { who: 'tdah' })).body as { handledAny: boolean }).handledAny).toBe(true);
+    });
+
+    it('[TP3004-R1-02] 처리 id 형식이 아니면 400 VALIDATION_FORMAT(field opId) · 반려 · 회수 본문에는 받지 않는다(MALFORMED)', async () => {
+      await setPolicy(true, true);
+      const d = await submit('tmod', [word('처리아이디')]);
+      const bad = await req('POST', `/approvals/${d.id}/approve`, { who: 'tda', ifMatch: d.rev, body: { opId: 'not-uuid' } });
+      expect([bad.status, bad.body.code, bad.body.field]).toEqual([400, 'VALIDATION_FORMAT', 'opId']);
+      const rj = await req('POST', `/approvals/${d.id}/reject`, { who: 'tda', ifMatch: d.rev, body: { why: '반려', opId: randomUUID() } });
+      expect([rj.status, rj.body.code]).toEqual([400, 'VALIDATION_MALFORMED']);
+    });
+
+    it('[TP3005-03] 최종 승인 재검사가 실패한 뒤에는 앞 단계 승인을 되돌리지 않는다 — 409 UNDO_NONE · 단계 그대로', async () => {
+      await setPolicy(true, true);
+      const d = await submit('tmod', [word('재검실패')]);
+      const ap = await act('tda', d.id, 'approve');
+      const svc = api.app.get(ApprovalsService) as unknown as { apply: { applyFinal: (...a: unknown[]) => Promise<unknown> } };
+      const spy = vi.spyOn(svc.apply, 'applyFinal').mockResolvedValue({ ok: false, problems: [{ key: 'w', message: '반영 재검사 실패' }] });
+      try {
+        const f = await req('POST', `/approvals/${d.id}/approve`, { who: 'town', ifMatch: ap.rev, body: {} });
+        expect([f.status, f.body.code], f.raw).toEqual([409, 'CONFLICT_STATE']);
+      } finally {
+        spy.mockRestore();
+      }
+      expect((await pg.owner.db.select({ act: H.act }).from(H).where(eq(H.docId, d.id))).map((x) => x.act)).toEqual(['submit', 'approve', 'recheck_fail']);
+      const r = await undo('tda', d.id, ap.rev);
+      expect([r.status, r.body.code, r.body.detail], r.raw).toEqual([409, 'CONFLICT_STATE', { undo: 'UNDO_NONE' }]);
+      expect((await getDoc('tda', d.id)).step).toBe('final');
+    });
+  });
+
+  describe('실행 취소 잠금 순서(TP3005-01 · 02 — 설계 §13.4)', () => {
+    /** 이 시험 DB에서 잠금을 기다리는 연결이 n개가 될 때까지(최대 15초) */
+    async function waitLockWaiters(n: number) {
+      for (let i = 0; i < 300; i++) {
+        const r = await pg.owner.pool.query<{ n: number }>(`select count(distinct l.pid)::int as n from pg_locks l join pg_stat_activity a on a.pid = l.pid where not l.granted and a.datname = current_database()`);
+        if (r.rows[0]!.n >= n) return;
+        await new Promise((ok) => setTimeout(ok, 50));
+      }
+      throw new Error(`잠금 대기 ${n}개가 되지 않음`);
+    }
+
+    it('[TP3005-01] 사전 반려 되돌리기와 같은 바구니 · 같은 항목 재신청이 겹쳐도 교착 없이 한 건만 성공 · 나머지 409(500 없음)', async () => {
+      await setPolicy(true, true);
+      const basket = `p3005-race-${++seq}`;
+      const w = word('경합복원');
+      const s0 = await req('POST', '/approvals', { who: 'tmod', body: { type: 'dict', basket, title: '경합', why: '경합 시험', items: [w] } });
+      expect(s0.status, s0.raw).toBe(201);
+      const d = s0.body as unknown as Doc;
+      const rj = await act('tda', d.id, 'reject', { why: '보완' });
+      // 신청번호 잠금을 잡아 재신청을 ‘예약 · 바구니 잠금 다음’에 세운 뒤 실행 취소를 보낸다(옛 순서면 실행 취소가 문서 행을 잡고 예약 잠금을 기다려 교착)
+      const c = await pg.owner.pool.connect();
+      try {
+        await c.query('begin');
+        await c.query(`select pg_advisory_xact_lock(hashtextextended('appr:doc-id', 0))`);
+        const again = req('POST', '/approvals', { who: 'tmod', body: { type: 'dict', basket, title: '재신청', why: '다시 신청', items: [w] } });
+        await waitLockWaiters(1);
+        const un = undo('tda', d.id, rj.rev);
+        await waitLockWaiters(2);
+        await c.query('commit');
+        const [a, u] = await Promise.all([again, un]);
+        expect([a.status, u.status], `${a.raw} | ${u.raw}`).toEqual([201, 409]);
+        expect([u.body.code, u.body.detail]).toEqual(['CONFLICT_STALE_REVISION', { undo: 'UNDO_CHANGED' }]);
+      } finally {
+        c.release();
+      }
+      expect((await getDoc('tda', d.id)).step).toBe('rejected');
+    });
+
+    it('[TP3005-02] 모델 반려 되돌리기 — 버전 잠금을 기다리는 사이 편집이 커밋되면 409 UNDO_CHANGED · 버전 edit · 문서 반려 그대로', async () => {
+      await setPolicy(true, true);
+      const area = (await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: `P3005 모델 ${++seq}` } })).body.id as string;
+      await pg.owner.pool.query(`insert into model.model_versions (area_id, ver) values ($1, 1) on conflict do nothing`, [area]);
+      const snap = (await pg.owner.pool.query<{ id: string }>(
+        `insert into model.snapshots (area_id, ver, hash, body, seq, "by", check_ver) values ($1, 1, $2, '{}'::jsonb, 0, 'tmod', 1) returning id`, [area, 'c'.repeat(64)])).rows[0]!.id;
+      await pg.owner.pool.query(`update model.model_versions set state = 'review', snapshot_id = $2 where area_id = $1 and ver = 1`, [area, snap]);
+      const id = 'REQ-2026-9502';
+      await pg.owner.db.insert(D).values({
+        id, type: 'model', step: 'da', line: ['da', 'final'], systemCode: 'ERP', policyVer: 0, req: 'tmod', cc: [], key: `model:${area}:1`, area, modelVer: 1, title: 'P3005 모델 반려', why: '경합 시험',
+        snapshotId: snap, snapshotHash: 'c'.repeat(64), snapshotLegacy: false,
+      } as never);
+      await pg.owner.db.insert(H).values({ docId: id, step: 'da', act: 'submit', who: 'tmod', why: '경합 시험' });
+      const seen = await req('GET', `/approvals/${id}`, { who: 'tda' });
+      expect(seen.status, seen.raw).toBe(200);
+      const rj = await act('tda', id, 'reject', { why: '모델 보완' });
+      const state = async () => (await pg.owner.pool.query<{ state: string }>(`select state from model.model_versions where area_id = $1 and ver = 1`, [area])).rows[0]!.state;
+      expect(await state()).toBe('edit');
+      // 버전 행을 잡은 편집 트랜잭션이 커밋되기 전에 실행 취소를 보낸다 — 잠금이 풀린 뒤 그 편집(사본 순번 뒤)을 봐야 한다
+      const c = await pg.owner.pool.connect();
+      try {
+        await c.query('begin');
+        await c.query('select 1 from model.model_versions where area_id = $1 and ver = 1 for update', [area]);
+        await c.query(`insert into model.ydoc_updates (area_id, ver, seq, user_id, "update") values ($1, 1, 1, 'tmod', decode('00', 'hex'))`, [area]);
+        const un = undo('tda', id, rj.rev);
+        await waitLockWaiters(1);
+        await c.query('commit');
+        const u = await un;
+        expect([u.status, u.body.code, u.body.detail], u.raw).toEqual([409, 'CONFLICT_STALE_REVISION', { undo: 'UNDO_CHANGED' }]);
+      } finally {
+        c.release();
+      }
+      expect(await state()).toBe('edit');
+      expect((await getDoc('tda', id)).step).toBe('rejected');
     });
   });
 

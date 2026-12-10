@@ -91,6 +91,43 @@ describe('[T-P2-G6F23] 사본 변경 행 전 값 was(F-748 · BH-model-468)', ()
     for (const id of ['a6', 'a7', 'a3']) expect(by(id)[0]!, id).not.toHaveProperty('was');
   });
 
+  it('[F-754][T-P3-004] 엔터티 머리 — entityDesc(정의) · entityChange(add · change · same · del) · entityWas(change일 때만 전 값 전체)', () => {
+    const base = { entities: [
+      ent('e1', '사원', [at('a1', '사원번호', 'EMP_NO')], { desc: '옛 정의' }),
+      ent('e2', '부서', [at('b1', '부서코드', 'DEPT_CD')], { desc: '부서' }),
+      ent('e9', '옛표', [at('a9', '값', 'V')], { desc: '지운 엔터티' }),
+    ] };
+    const cur = { entities: [
+      ent('e1', '사원', [at('a1', '사원번호', 'EMP_NO')], { desc: '새 정의' }),
+      ent('e2', '부서', [at('b1', '부서코드', 'DEPT_CD')], { desc: '부서' }),
+      ent('e3', '직급', [at('c1', '직급코드', 'GRD_CD')], { desc: '새 엔터티' }),
+    ] };
+    const rows = snapshotItemRows(cur, base);
+    const of = (id: string) => rows.find((r) => r.entityId === id)!;
+    // 정의만 바뀜 — 속성 행은 same 그대로, 엔터티 머리는 change + 전 값 전체(엔터티명 · 테이블명 · 정의)
+    expect(of('e1')).toMatchObject({ change: 'same', entityDesc: '새 정의', entityChange: 'change', entityWas: { entity: '사원', table: '사원', desc: '옛 정의' } });
+    expect(of('e2')).toMatchObject({ entityDesc: '부서', entityChange: 'same' });
+    expect(of('e3')).toMatchObject({ entityDesc: '새 엔터티', entityChange: 'add' });
+    expect(of('e9')).toMatchObject({ change: 'del', entityDesc: '지운 엔터티', entityChange: 'del' });
+    for (const id of ['e2', 'e3', 'e9']) expect(of(id), id).not.toHaveProperty('entityWas');
+    // 기준이 없으면 모두 add
+    expect(snapshotItemRows(cur, null).every((r) => r.entityChange === 'add')).toBe(true);
+  });
+
+  it('[BH-approvals-166][T-P3-004] 재추가 — 같은 엔터티에서 지운 컬럼과 같은 물리명(대소문자 무시)을 새로 추가하면 readd · 지운 엔터티와 같은 테이블명의 새 엔터티는 모든 행 tableReadd', () => {
+    const base = { entities: [ent('e1', '사원', [at('a1', '사원번호', 'EMP_NO'), at('a2', '옛이름', 'NM')]), ent('e9', '옛표', [at('x1', '값', 'V'), at('x2', '값2', 'V2')], { phys: 'TB_OLD' })] };
+    const cur = { entities: [
+      ent('e1', '사원', [at('a1', '사원번호', 'EMP_NO'), at('a3', '이름', 'nm'), at('a4', '새것', 'NEW')]),
+      ent('e8', '새표', [at('y1', '값', 'V'), at('y2', '다른', 'W')], { phys: 'tb_old' }),
+    ] };
+    const rows = snapshotItemRows(cur, base);
+    const by = (attrId: string) => rows.find((r) => r.attrId === attrId)!;
+    expect(by('a3')).toMatchObject({ change: 'add', readd: true });
+    for (const id of ['a1', 'a4', 'a2']) expect(by(id), id).not.toHaveProperty('readd');
+    for (const id of ['y1', 'y2']) expect(by(id), id).toMatchObject({ change: 'add', tableReadd: true });
+    for (const id of ['a1', 'a3', 'x1']) expect(by(id), id).not.toHaveProperty('tableReadd');
+  });
+
   it('[F-748] 엔터티 이름 · 테이블명이 바뀌면 그 엔터티의 속성 행마다 was.entity · was.table, 바뀐 칸이 보이는 칸 밖(pk 등)뿐이면 was 없음(빈 was 금지)', () => {
     const base = { entities: [ent('e1', '사원', [at('a1', '사원번호', 'EMP_NO'), at('a2', '키', 'K')])] };
     const cur = { entities: [ent('e1', '직원', [at('a1', '사원번호', 'EMP_NO'), at('a2', '키', 'K', { pk: true })], { phys: 'STAFF' })] };
