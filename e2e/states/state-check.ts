@@ -12,7 +12,7 @@ import { XLSX_MIME, badRows, defXlsx } from '../fixtures/model-def-data';
 
 /** 상태 진입 전에 올리는 시험 파일 — 모델 엑셀 가져오기 #xi-file(BH-import-excel-007). bad-def = 막는 오류가 있는 정의서(정상 1 · 타입 빈 1 · 컬럼 겹침 1) */
 const UPLOADS = {
-  'bad-def': { selector: '#xi-file', name: 'MS오류예시.xlsx', file: () => defXlsx(badRows('MSXB')) },
+  'bad-def': { selector: '#xi-file', name: 'MS오류예시.xlsx', file: () => defXlsx(badRows('MSXB')), ready: 'section[data-step="3"] #xi-sum' },
 } as const;
 
 /** 목업 예시 데이터(T-P2-G6F13) — 처음 쓰는 시험에서 collab · worker를 띄우고 API로 만든 뒤, 작업자 프로세스가 끝날 때 끈다 */
@@ -359,6 +359,8 @@ export async function verifyState({ accountAuth, baseURL, browser, page, mockDat
         await expect(b).toBeEnabled({ timeout: 30_000 });
         await b.click();
       }
+      // 올린 파일은 읽기 worker가 읽은 뒤 다음 단계가 그려진다 — 그 화면(ready)이 보일 때까지(상태 기반, 고정 대기 없음)
+      if (state.upload) await expect(statePage.locator(UPLOADS[state.upload].ready)).toBeVisible({ timeout: 90_000 });
       for (const check of state.checks) {
         const filled = fillCheck(check, values);
         await expect.soft(locate(statePage, filled).filter({ visible: true }).first(), String(filled)).toBeVisible();
