@@ -31,11 +31,15 @@
           "CONFLICT_STALE_REVISION",
           "CONFLICT_STATE",
           "SERVER_INTERNAL",
-          "SERVER_AUDIT_FAILED"
+          "SERVER_AUDIT_FAILED",
+          "SESSION_ACTOR_MISMATCH"
         ],
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -179,6 +183,15 @@
                         "gaps": [
                           "final"
                         ]
+                      }
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "mismatch"
                       }
                     }
                   }
@@ -684,7 +697,8 @@
           "CONFLICT_STALE_REVISION",
           "CONFLICT_STATE",
           "SERVER_INTERNAL",
-          "SERVER_AUDIT_FAILED"
+          "SERVER_AUDIT_FAILED",
+          "SESSION_ACTOR_MISMATCH"
         ],
         "parameters": [
           {
@@ -692,6 +706,9 @@
           },
           {
             "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -827,6 +844,15 @@
                         ]
                       }
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "mismatch"
+                      }
+                    }
                   }
                 }
               }
@@ -866,7 +892,8 @@
           "CONFLICT_STALE_REVISION",
           "CONFLICT_STATE",
           "SERVER_INTERNAL",
-          "SERVER_AUDIT_FAILED"
+          "SERVER_AUDIT_FAILED",
+          "SESSION_ACTOR_MISMATCH"
         ],
         "parameters": [
           {
@@ -874,6 +901,9 @@
           },
           {
             "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -989,6 +1019,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "처리하지 않았습니다. 문서가 이미 다음 단계로 넘어갔거나 끝났습니다. 문서를 새로 읽은 뒤 확인하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "mismatch"
+                      }
+                    }
                   }
                 }
               }
@@ -1028,7 +1067,8 @@
           "CONFLICT_STALE_REVISION",
           "CONFLICT_STATE",
           "SERVER_INTERNAL",
-          "SERVER_AUDIT_FAILED"
+          "SERVER_AUDIT_FAILED",
+          "SESSION_ACTOR_MISMATCH"
         ],
         "parameters": [
           {
@@ -1036,6 +1076,9 @@
           },
           {
             "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -1165,6 +1208,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "처리하지 않았습니다. 문서가 이미 다음 단계로 넘어갔거나 끝났습니다. 문서를 새로 읽은 뒤 확인하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "mismatch"
+                      }
+                    }
                   }
                 }
               }
@@ -1203,7 +1255,8 @@
           "CONFLICT_STALE_REVISION",
           "CONFLICT_STATE",
           "SERVER_INTERNAL",
-          "SERVER_AUDIT_FAILED"
+          "SERVER_AUDIT_FAILED",
+          "SESSION_ACTOR_MISMATCH"
         ],
         "parameters": [
           {
@@ -1211,6 +1264,9 @@
           },
           {
             "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -1326,6 +1382,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "처리하지 않았습니다. 문서가 이미 다음 단계로 넘어갔거나 끝났습니다. 문서를 새로 읽은 뒤 확인하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "mismatch"
+                      }
+                    }
                   }
                 }
               }
@@ -1362,11 +1427,15 @@
           "VALIDATION_MALFORMED",
           "CONFLICT_STATE",
           "SERVER_INTERNAL",
-          "SERVER_AUDIT_FAILED"
+          "SERVER_AUDIT_FAILED",
+          "SESSION_ACTOR_MISMATCH"
         ],
         "parameters": [
           {
             "$ref": "#/components/parameters/ApprovalId"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -1490,6 +1559,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "의견은 진행 중인 사전 신청 문서에만 남길 수 있습니다"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "mismatch"
+                      }
+                    }
                   }
                 }
               }
@@ -1585,11 +1663,15 @@
           "VALIDATION_MALFORMED",
           "CONFLICT_STALE_REVISION",
           "SERVER_INTERNAL",
-          "SERVER_AUDIT_FAILED"
+          "SERVER_AUDIT_FAILED",
+          "SESSION_ACTOR_MISMATCH"
         ],
         "parameters": [
           {
             "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -1681,6 +1763,15 @@
                       "code": "CONFLICT_STALE_REVISION",
                       "message": "저장하지 않았습니다. 다른 사람이 먼저 바꿨습니다. 새로 읽은 뒤 다시 하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "mismatch"
+                      }
+                    }
                   }
                 }
               }
@@ -1744,6 +1835,18 @@
           "maxLength": 64
         },
         "description": "신청번호"
+      },
+      "ActorId": {
+        "name": "X-NeoDB-Actor",
+        "in": "header",
+        "required": true,
+        "description": "행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[!-~]+$"
+        }
       }
     },
     "responses": {

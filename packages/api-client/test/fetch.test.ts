@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { formatMessage } from '@neodb/domain';
-import { buildUrl, createApiClient, isRequestId, toApiError } from '../src/fetch.js';
+import { ACTOR_HEADER, actorHeaders, buildUrl, createApiClient, isRequestId, toApiError } from '../src/fetch.js';
 
 interface Seen {
   url: string;
@@ -144,5 +144,77 @@ describe('[T-P1-16f] 오류의 requestId', () => {
     const b = await api.request('GET', '/gw');
     expect(!a.ok && a.error.requestId).toBe('E-20261206-0A1B2C3D');
     expect(!b.ok && b.error.requestId).toBe('E-20261206-FFFFFFFF');
+  });
+});
+
+describe('[F-721] 쓰기 요청 행위자 헤더(T-P3-001 · D-077)', () => {
+  const H = 'X-NeoDB-Actor';
+  const sent = (s: Seen | undefined) => new Headers(s?.init.headers).get(H);
+
+  it('[F-721] 쓰기 4 메서드(POST · PUT · PATCH · DELETE)에는 화면이 아는 계정 id를 헤더로 붙인다', async () => {
+    const { fn, seen } = fakeFetch(() => json(200, {}));
+    const api = createApiClient({ fetch: fn, actor: () => 'u-1' });
+    await api.call('approvalsApprove', { path: { id: 'a1' }, body: {} } as never);
+    await api.call('modelVersionsSetWork', { path: { areaId: 'r1', ver: 3 }, body: { done: true } } as never);
+    await api.call('areasUpdateInfo', { path: { areaId: 'r1' }, body: {} } as never);
+    await api.request('DELETE', '/api/v1/x/{id}', { path: { id: '1' } });
+    expect(seen.map((s) => s.init.method)).toEqual(['POST', 'PUT', 'PATCH', 'DELETE']);
+    expect(seen.map(sent)).toEqual(['u-1', 'u-1', 'u-1', 'u-1']);
+    expect(ACTOR_HEADER).toBe(H);
+  });
+
+  it('[F-721] GET · HEAD에는 붙이지 않는다', async () => {
+    const { fn, seen } = fakeFetch(() => json(200, {}));
+    const api = createApiClient({ fetch: fn, actor: () => 'u-1' });
+    await api.call('authGetMe', {} as never);
+    await api.request('HEAD', '/api/v1/x');
+    expect(seen.map(sent)).toEqual([null, null]);
+  });
+
+  it('[F-721] 공급 함수가 null · undefined · 꼴이 틀린 값을 주거나 없으면 붙이지 않는다(서버가 missing으로 거절)', async () => {
+    const { fn, seen } = fakeFetch(() => json(200, {}));
+    for (const actor of [() => null, () => undefined, () => '', () => 'a b', undefined]) {
+      await createApiClient(actor ? { fetch: fn, actor } : { fetch: fn }).request('POST', '/api/v1/x');
+    }
+    expect(seen.map(sent)).toEqual([null, null, null, null, null]);
+  });
+
+  it('[F-721] 제외 operation(로그인 · 로그아웃)에는 붙이지 않고, 비밀번호 변경에는 붙인다', async () => {
+    const { fn, seen } = fakeFetch(() => json(200, {}));
+    const api = createApiClient({ fetch: fn, actor: () => 'u-1' });
+    await api.call('authLogin', { body: { loginId: 'a', password: 'b' } });
+    await api.call('authLogout', {} as never);
+    await api.call('authChangePassword', { body: {} } as never);
+    expect(seen.map((s) => s.url)).toEqual(['/api/v1/auth/login', '/api/v1/auth/logout', '/api/v1/auth/password']);
+    expect(seen.map(sent)).toEqual([null, null, 'u-1']);
+  });
+
+  it('[F-721] 공급 함수는 요청마다 다시 읽는다 — 계정이 바뀌면 바뀐 값이 나간다', async () => {
+    const { fn, seen } = fakeFetch(() => json(200, {}));
+    let who: string | null = 'u-1';
+    const api = createApiClient({ fetch: fn, actor: () => who });
+    await api.request('POST', '/api/v1/x');
+    who = 'u-2';
+    await api.request('POST', '/api/v1/x');
+    expect(seen.map(sent)).toEqual(['u-1', 'u-2']);
+  });
+
+  it('[F-721] 409 SESSION_ACTOR_MISMATCH 응답은 새 코드로 좁혀진다(toApiError)', async () => {
+    const body = { code: 'SESSION_ACTOR_MISMATCH', message: formatMessage('error.session.actorMismatch'), detail: { reason: 'mismatch' } };
+    expect(toApiError(409, body)).toEqual(body);
+    const { fn } = fakeFetch(() => json(409, body));
+    const r = await createApiClient({ fetch: fn, actor: () => 'u-1' }).request('POST', '/api/v1/x');
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.status).toBe(409);
+    expect(!r.ok && r.error.code).toBe('SESSION_ACTOR_MISMATCH');
+    expect(!r.ok && r.error.detail).toEqual({ reason: 'mismatch' });
+  });
+
+  it('[F-721] 공용 클라이언트 밖 쓰기(FormData 올리기)용 도우미 — 값이 맞으면 같은 헤더 하나, 아니면 빈 객체', () => {
+    expect(actorHeaders('u-1')).toEqual({ [H]: 'u-1' });
+    for (const v of [null, undefined, '', 'a b', 'x'.repeat(129)]) expect(actorHeaders(v)).toEqual({});
+    // fetch에 그대로 펼쳐 넣는다
+    const h = new Headers({ ...actorHeaders('u-9') });
+    expect(h.get(H)).toBe('u-9');
   });
 });

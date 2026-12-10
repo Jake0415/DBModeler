@@ -297,7 +297,7 @@ describe('T-P2-602a 재검사 계약 칸', () => {
 describe('T-P2-602a2 603 계약 공백 — 다음 작업 버전 · 참조자 후보 · 422 detail', () => {
   it('[BH-model-060][BH-model-061][BH-model-062][CX9-04] 다음 작업 버전 시작 — model.edit · Idempotency-Key · 201 만듦 / 200 이미 열린 다음 버전(멱등) · 409 CONFLICT_STATE detail.ver · 403 역할 바뀜', () => {
     const s = op('modelVersionsStartNext');
-    expect((s.parameters ?? []).map((p) => p.$ref)).toEqual(['#/components/parameters/AreaId', '#/components/parameters/Ver', '#/components/parameters/IdempotencyKey']);
+    expect((s.parameters ?? []).map((p) => p.$ref)).toEqual(['#/components/parameters/AreaId', '#/components/parameters/Ver', '#/components/parameters/IdempotencyKey', '#/components/parameters/ActorId']); // F-721(T-P3-001)
     expect(s.requestBody).toBeUndefined();
     expect(Object.keys(s.responses).sort()).toEqual(['200', '201', '400', '401', '403', '404', '409', '500']);
     for (const st of ['200', '201']) expect(s.responses[st]!.content!['application/json']!.schema!.$ref).toBe('#/components/schemas/ModelNextVersionResult');

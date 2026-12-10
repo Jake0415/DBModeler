@@ -42,11 +42,13 @@ export type CheckRun =
   | { ok: false; message: string };
 
 /** 허용 목록 파일을 읽어 문맥에 넣고 계약 검사 — 목록 파일이 없거나 JSON이 아니면 ok: false(종료 코드 2), 목록 모양 위반은 violations */
-export function runCheck(doc: unknown, openFile = OPEN_OPERATIONS_FILE): CheckRun {
+export function runCheck(doc: unknown, openFile = OPEN_OPERATIONS_FILE, input?: string): CheckRun {
   const read = readJson(openFile, '허용 목록 파일');
   if (!read.ok) return read;
   const list = parseOpenOperations(read.doc);
   const ctx: ContractContext = { permIds: PERM_IDS, errorCodes: ERROR_CODES, statusOf: httpStatusOf, openOperations: list.entries };
+  // T-P3-002가 서버 문서에 헤더 · 409 코드를 내보내면 이 분기를 지운다(D-092 덧붙임 2). 서버 문서 입력에서만 C14(행위자 확인)를 끈다 — 조각 · 시험 문서는 항상 적용
+  if (input !== undefined && resolve(input) === DEFAULT_INPUT) ctx.actorRule = null;
   return { ok: true, violations: [...list.violations, ...checkContract(doc, ctx)], openCount: list.entries.length, openFile };
 }
 

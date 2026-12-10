@@ -18,7 +18,7 @@ export async function main(args: readonly string[], opts: { openOperationsFile?:
     console.error(read.message);
     return 2;
   }
-  const run = runCheck(read.doc, opts.openOperationsFile);
+  const run = runCheck(read.doc, opts.openOperationsFile, file);
   if (!run.ok) {
     console.error(run.message);
     return 2;

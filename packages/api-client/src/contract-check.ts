@@ -4,7 +4,9 @@
  * 권한 id(PERMS) · 오류 코드(domain) · 공개/세션 전용 허용 목록은 ctx로 받는다 — 시험에서 바꿔 넣을 수 있게.
  */
 
-export const HTTP_METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as const;
+import { ACTOR_EXEMPT_OPERATIONS, ACTOR_HEADER, ACTOR_METHODS, ACTOR_MISMATCH_CODE } from '@neodb/domain';
+
+export const HTTP_METHODS =['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as const;
 export type HttpMethod = (typeof HTTP_METHODS)[number];
 
 /** 로그인 없이 부르는 엔드포인트(로그인 전 흐름만) — 허용 목록에 있는 operation만 */
@@ -43,7 +45,26 @@ export interface ContractContext {
   statusOf: (code: string) => number;
   /** 공개 · 세션 전용 허용 목록(contract/open-operations.json) — 여기 있는 operation만 "@public" · "@session"을 쓴다 */
   openOperations: readonly OpenOperation[];
+  /**
+   * C14 행위자 확인 규칙(F-721 · T-P3-001) — 비우면 기본(@neodb/domain ACTOR_* — 켬). null = 끔: CLI가 서버 문서(DEFAULT_INPUT) 입력에서만
+   * 넣는다(cli/shared.ts runCheck 한 곳 — T-P3-002가 지운다). 설정 · 환경변수로 끄지 않는다.
+   */
+  actorRule?: ActorRule | null;
 }
+
+/** C14 — 쓰기 operation(제외 목록 밖)이 가져야 하는 행위자 헤더 · 오류 코드 */
+export interface ActorRule {
+  /** 헤더 이름(대소문자 무시) */
+  readonly header: string;
+  /** 대상 메서드(대문자) */
+  readonly methods: readonly string[];
+  /** 거절 오류 코드 — x-errors에 있어야 한다(상태 칸은 C7이 본다) */
+  readonly code: string;
+  /** 제외 operation — 메서드(대문자) · 경로 키 */
+  readonly exempt: readonly { readonly method: string; readonly path: string }[];
+}
+
+export const DEFAULT_ACTOR_RULE: ActorRule = { header: ACTOR_HEADER, methods: ACTOR_METHODS, code: ACTOR_MISMATCH_CODE, exempt: ACTOR_EXEMPT_OPERATIONS };
 
 export interface ContractViolation {
   /** 어디 — `GET /api/v1/x (operationId)` · `경로 /api/v1/x` · `참조 #/…` · `허용 목록` · `문서` */
@@ -344,6 +365,7 @@ export function checkContract(doc: unknown, ctx: ContractContext): ContractViola
   const perms = new Set(ctx.permIds);
   const codes = new Set(ctx.errorCodes);
   const open = new Map(ctx.openOperations.map((e) => [e.operationId, e]));
+  const actorRule = ctx.actorRule === undefined ? DEFAULT_ACTOR_RULE : ctx.actorRule;
 
   if (typeof doc.openapi !== 'string' || !doc.openapi.startsWith('3.1.')) {
     v.push({ where: '문서', reason: `openapi 판이 3.1.x가 아닙니다(받은 값: ${JSON.stringify(doc.openapi ?? null)})` });
@@ -409,6 +431,20 @@ export function checkContract(doc: unknown, ctx: ContractContext): ContractViola
         if (!codes.has(code)) add(`x-errors 「${code}」는 packages/domain 오류 코드가 아닙니다`);
         else if (!hasStatus(responses, ctx.statusOf(code))) add(`x-errors 「${code}」(HTTP ${ctx.statusOf(code)})에 맞는 응답 ${ctx.statusOf(code)}이 responses에 없습니다`);
       }
+    }
+
+    // C14 행위자 확인(F-721) — 쓰기 operation(제외 목록 밖)은 거절 코드 · 헤더 parameter(필수 header)를 가진다
+    if (actorRule && actorRule.methods.includes(method) && !actorRule.exempt.some((e) => e.method === method && e.path === path)) {
+      if (errorList !== undefined && !errorList.has(actorRule.code)) {
+        add(`쓰기 operation은 행위자 확인 거절 코드 「${actorRule.code}」를 x-errors에 가져야 합니다(F-721 — 헤더 계정 ≠ 세션 계정이면 쓰기 전에 거절)`);
+      }
+      const params = Array.isArray(op.parameters) ? op.parameters : [];
+      const header = actorRule.header.toLowerCase();
+      const hasHeader = params.some((p) => {
+        const r = resolve(doc, p);
+        return r.ok && isObj(r.value) && r.value.in === 'header' && r.value.required === true && typeof r.value.name === 'string' && r.value.name.toLowerCase() === header;
+      });
+      if (!hasHeader) add(`쓰기 operation은 행위자 헤더 parameter 「${actorRule.header}」(in: header · required: true — #/components/parameters/ActorId)를 가져야 합니다(F-721)`);
     }
 
     // 성공 응답 · 오류 응답 예시($ref는 끝까지 — 못 푸는 참조는 auditRefs가 알린다)

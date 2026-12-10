@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { ERROR_CODES, httpStatusOf } from '@neodb/domain';
 import { PERM_IDS } from '@neodb/rules';
-import { checkContract, formatViolations, listOperations, parseOpenOperations, type ContractContext } from '../src/contract-check.js';
+import { DEFAULT_ACTOR_RULE, checkContract, formatViolations, listOperations, parseOpenOperations, type ContractContext } from '../src/contract-check.js';
 
-/** 공개 · 세션 전용 허용 목록이 빈 기본 문맥 */
-const ctx: ContractContext = { permIds: PERM_IDS, errorCodes: ERROR_CODES, statusOf: httpStatusOf, openOperations: [] };
+/** 공개 · 세션 전용 허용 목록이 빈 기본 문맥 — 규칙마다 따로 보려고 C14(행위자 확인)는 끈다. C14는 아래 [F-721] 묶음 · 시험용 조각 시험이 켠 문맥(on)으로 본다 */
+const ctx: ContractContext = { permIds: PERM_IDS, errorCodes: ERROR_CODES, statusOf: httpStatusOf, openOperations: [], actorRule: null };
+const on: ContractContext = { ...ctx, actorRule: DEFAULT_ACTOR_RULE };
 type Open = ContractContext['openOperations'][number];
 const entry = (operationId: string, perm: '@public' | '@session', reason = '시험', method: Open['method'] = 'GET', path = '/api/v1/things'): Open => ({
   operationId,
@@ -34,6 +35,7 @@ const reasons = (d: unknown) => checkContract(d, ctx).map((v) => `${v.where} | $
 describe('checkContract — 계약 검사(api:check)', () => {
   it('시험용 조각(로그인 · 목록)은 위반 0건이다', () => {
     expect(checkContract(fixture(), withOpen(...FIXTURE_OPEN))).toEqual([]);
+    expect(checkContract(fixture(), { ...on, openOperations: FIXTURE_OPEN })).toEqual([]); // C14 켬 — 로그인(제외) · 목록(GET)뿐
   });
 
   it('공개 표시(@public) · 로그인만(@session)은 허용 목록에 있으면, 권한 id 배열은 그대로 허용한다', () => {
@@ -401,6 +403,7 @@ describe('[TP102-03] 공개 · 세션 전용 표시 — 허용 목록에 있는 
   it('[TP102-03] 목록 안 operation은 통과한다(시험용 조각 + 그 목록 포함)', () => {
     expect(checkContract(doc({ ...ok, 'x-perm': '@public' }), withOpen(entry('thingsList', '@public')))).toEqual([]);
     expect(checkContract(fixture(), withOpen(...FIXTURE_OPEN))).toEqual([]);
+    expect(checkContract(fixture(), { ...on, openOperations: FIXTURE_OPEN })).toEqual([]); // C14 켬 — 로그인(제외) · 목록(GET)뿐
   });
 
   it('[TP102-03] 목록의 표시와 다르면 거부한다(@session 목록 ↔ @public 문서)', () => {
@@ -545,6 +548,7 @@ describe('[F-112] webhooks · callbacks — 지원 전이라 있으면 실패', 
   it('[F-112] webhooks · callbacks가 둘 다 없으면 통과한다', () => {
     expect(reasons(doc(ok))).toEqual([]);
     expect(checkContract(fixture(), withOpen(...FIXTURE_OPEN))).toEqual([]);
+    expect(checkContract(fixture(), { ...on, openOperations: FIXTURE_OPEN })).toEqual([]); // C14 켬 — 로그인(제외) · 목록(GET)뿐
   });
 });
 
@@ -560,5 +564,71 @@ describe('listOperations · formatViolations', () => {
   it('위반 목록을 한국어 여러 줄로 만든다', () => {
     const text = formatViolations([{ where: 'GET /a (x)', reason: '이유' }]);
     expect(text).toBe('계약 검사 실패 — 1건\n- GET /a (x): 이유');
+  });
+});
+
+describe('[F-721] C14 행위자 확인 — 쓰기 operation은 SESSION_ACTOR_MISMATCH · 409 · 행위자 헤더를 가진다(T-P3-001)', () => {
+  const onOpen = (...e: Open[]): ContractContext => ({ ...on, openOperations: e });
+  const ACTOR_PARAM = { name: 'X-NeoDB-Actor', in: 'header', required: true, schema: { type: 'string' } };
+  const conflict = { description: 'c', content: { 'application/json': { example: { code: 'SESSION_ACTOR_MISMATCH', message: 'm' } } } };
+  type WriteDoc = { paths: Record<string, Record<string, { responses: Record<string, unknown> }>>; components?: Record<string, unknown> };
+  /** 쓰기 operation 하나 — 행위자 규칙을 다 지킨 모양(components.parameters.ActorId를 $ref로) */
+  function writeDoc(method: string, over: Record<string, unknown> = {}, path = '/api/v1/things') {
+    const d = doc({ ...ok, operationId: 'thingsChange', parameters: [{ $ref: '#/components/parameters/ActorId' }], 'x-errors': ['SESSION_ACTOR_MISMATCH'], ...over }, path, method) as WriteDoc;
+    d.paths[path]![method]!.responses['409'] = conflict;
+    d.components = { parameters: { ActorId: ACTOR_PARAM } };
+    return d;
+  }
+  const c14 = (d: unknown, c: ContractContext = on) => checkContract(d, c).map((v) => v.reason).filter((r) => r.includes('행위자'));
+
+  it('[F-721] 헤더 parameter($ref) · x-errors · 409를 모두 가진 쓰기 operation(POST · PUT · PATCH · DELETE)은 통과한다', () => {
+    for (const m of ['post', 'put', 'patch', 'delete']) expect(checkContract(writeDoc(m), on), m).toEqual([]);
+    // 참조 없이 바로 적은 헤더 · 대소문자 다른 이름도 같은 헤더
+    expect(checkContract(writeDoc('post', { parameters: [{ ...ACTOR_PARAM, name: 'x-neodb-actor' }] }), on)).toEqual([]);
+  });
+
+  it('[F-721] x-errors에 SESSION_ACTOR_MISMATCH가 없으면 실패(RED 사례)', () => {
+    const r = c14(writeDoc('put', { 'x-errors': [] }));
+    expect(r).toHaveLength(1);
+    expect(r[0]).toContain('SESSION_ACTOR_MISMATCH');
+  });
+
+  it('[F-721] 행위자 헤더 parameter가 없거나 · 필수가 아니거나 · header가 아니면 실패', () => {
+    for (const parameters of [undefined, [], [{ ...ACTOR_PARAM, required: false }], [{ ...ACTOR_PARAM, in: 'query' }], [{ name: 'X-Other', in: 'header', required: true }]]) {
+      const r = c14(writeDoc('patch', { parameters }));
+      expect(r, JSON.stringify(parameters)).toHaveLength(1);
+      expect(r[0]).toContain('X-NeoDB-Actor');
+    }
+  });
+
+  it('[F-721] x-errors에 넣었는데 409 응답이 없으면 C7로 실패한다', () => {
+    const d = writeDoc('delete');
+    delete d.paths['/api/v1/things']!['delete']!.responses['409'];
+    expect(checkContract(d, on).map((v) => v.reason).join('\n')).toContain('「SESSION_ACTOR_MISMATCH」(HTTP 409)');
+  });
+
+  it('[F-721] GET · 제외 operation(로그인 · 로그아웃)은 헤더 · 코드 없이 통과, 비밀번호 변경은 대상', () => {
+    expect(c14(doc(ok))).toEqual([]);
+    const bare = (operationId: string, path: string) => doc({ ...ok, operationId, 'x-perm': operationId === 'authLogin' ? '@public' : '@session' }, path, 'post');
+    expect(checkContract(bare('authLogin', '/api/v1/auth/login'), onOpen(entry('authLogin', '@public', 'r', 'POST', '/api/v1/auth/login')))).toEqual([]);
+    expect(checkContract(bare('authLogout', '/api/v1/auth/logout'), onOpen(entry('authLogout', '@session', 'r', 'POST', '/api/v1/auth/logout')))).toEqual([]);
+    const pw = c14(bare('authChangePassword', '/api/v1/auth/password'), onOpen(entry('authChangePassword', '@session', 'r', 'POST', '/api/v1/auth/password')));
+    expect(pw).toHaveLength(2);
+  });
+
+  it('[F-721] actorRule: null(서버 문서 입력에서만)이면 C14를 건너뛴다 — 다른 규칙은 그대로', () => {
+    expect(c14(writeDoc('put', { 'x-errors': [], parameters: [] }), { ...on, actorRule: null })).toEqual([]);
+    expect(checkContract(writeDoc('put', { 'x-perm': 'dict.fly' }), { ...on, actorRule: null }).map((v) => v.reason).join()).toContain('dict.fly');
+  });
+});
+
+describe('[F-721] C14 기본값', () => {
+  it('[F-721] 문맥에 actorRule을 비우면 C14가 켜진다(기본 켬 — 끄려면 null을 명시)', () => {
+    const { actorRule: _drop, ...rest } = ctx;
+    const bare = doc({ ...ok, operationId: 'thingsMake' }, '/api/v1/things', 'post');
+    const r = checkContract(bare, rest).map((v) => v.reason);
+    expect(r.some((x) => x.includes('SESSION_ACTOR_MISMATCH'))).toBe(true);
+    expect(r.some((x) => x.includes('X-NeoDB-Actor'))).toBe(true);
+    expect(DEFAULT_ACTOR_RULE.exempt.map((e) => `${e.method} ${e.path}`)).toEqual(['POST /api/v1/auth/login', 'POST /api/v1/auth/logout']);
   });
 });

@@ -31,7 +31,8 @@
           "CONFLICT_STATE",
           "LOCK_HELD",
           "SERVER_AUDIT_FAILED",
-          "SERVER_INTERNAL"
+          "SERVER_INTERNAL",
+          "SESSION_ACTOR_MISMATCH"
         ],
         "parameters": [
           {
@@ -39,6 +40,9 @@
           },
           {
             "$ref": "#/components/parameters/Ver"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -213,7 +217,7 @@
             }
           },
           "409": {
-            "description": "충돌 — 다른 곳에서 바뀜(CONFLICT_STALE_REVISION) · 결재 중(LOCK_HELD) · 확정본 · 보관된 영역(CONFLICT_STATE)",
+            "description": "충돌 — 다른 곳에서 바뀜(CONFLICT_STALE_REVISION) · 결재 중(LOCK_HELD) · 확정본 · 보관된 영역(CONFLICT_STATE) · 행위자 확인 거절 SESSION_ACTOR_MISMATCH(F-721)은 이 스키마가 아닌 공통 ApiError 모양 { code, message, detail: { reason: missing | mismatch } }",
             "content": {
               "application/json": {
                 "schema": {
@@ -325,6 +329,18 @@
           "minimum": 1
         },
         "description": "model.model_versions.ver"
+      },
+      "ActorId": {
+        "name": "X-NeoDB-Actor",
+        "in": "header",
+        "required": true,
+        "description": "행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[!-~]+$"
+        }
       }
     },
     "schemas": {
