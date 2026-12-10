@@ -96,6 +96,8 @@ function refOf(e: YMap): EntityRef | null {
  * 엔터티 맵 하나 → 표준 표시 · 선택 칸까지 형식을 검사해 읽은 값(T-P3-012 F-703 — liveItems와 같은 읽기).
  * 형식이 틀린 선택 칸은 칸 없음, 지운 속성은 빼고 ord · id 순. 지운 엔터티인지는 보지 않는다(readEntityById가 본다).
  */
+/** 생성 순번 칸(F-821 · TP3012-03 같은 꼴) — 칸이 있는 엔터티만(옛 엔터티는 칸 없음 — 해시 호환) */
+const seqOf = (e: YMap): { seq?: number } => { const v = e.get('seq'); return isOrderNum(v) ? { seq: v } : {}; };
 export function readEntity(e: YMap): EntitySnap {
   const attrs = e.get('attrs');
   const list = attrs instanceof Y.Map ? liveMaps(attrs as Y.Map<YMap>).map(attrSnap) : [];
@@ -107,6 +109,7 @@ export function readEntity(e: YMap): EntitySnap {
     attrs: list.map(({ ord: _ord, ...rest }) => rest),
     ...xDiffOf(e),
     ...entityExtra(e, new Set(list.map((a) => a.id))),
+    ...seqOf(e),
   };
 }
 
@@ -239,11 +242,13 @@ export function fromSnapshot(snap: Snapshot): Y.Doc {
     }
     // 순서 칸(T-P3-012): 배열이 id 순이면 칸을 만들지 않는다(옛 문서 그대로), 아니면 1부터 매겨 그 순서를 지킨다
     const seqOn = notIdOrder(snap.entities), ordOn = notIdOrder(snap.views);
+    // 생성 순번 칸이 스냅샷에 있으면 그 값 그대로(TP3012-03 같은 꼴), 칸이 하나도 없으면 옛 규칙
+    const seqKept = snap.entities.some((e) => e.seq !== undefined);
     snap.entities.forEach((e, i) => {
       addEntity(doc, {
         id: e.id, name: e.name, phys: e.phys, desc: e.desc, ref: e.ref, imp: e.imp, xDiff: e.xDiff ?? null,
         reqDoc: e.reqDoc ?? null, term: e.term ?? null, ix: e.ix ?? null, uks: e.uks ?? null, ex: e.ex ?? null, exReason: e.exReason ?? null,
-        cls: e.cls ?? null, sig: e.sig ?? null, seq: seqOn ? i + 1 : null,
+        cls: e.cls ?? null, sig: e.sig ?? null, seq: e.seq !== undefined ? e.seq : !seqKept && seqOn ? i + 1 : null,
       });
       e.attrs.forEach((a, j) => addAttr(doc, e.id, { ...a, ord: j + 1 }));
     });

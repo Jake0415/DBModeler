@@ -74,7 +74,7 @@ interface Items {
   val: Map<string, string>;
 }
 
-const entVal = (e: EntitySnap): Record<string, unknown> => { const { attrs: _a, id: _i, ...rest } = e; return rest; };
+const entVal = (e: EntitySnap): Record<string, unknown> => { const { attrs: _a, id: _i, seq: _s, ...rest } = e; return rest; }; // seq = 생성 순번(되돌리는 값 아님)
 const attrVal = (a: AttrSnap): AttrFields => { const { id: _i, ...rest } = a; return rest; };
 const relVal = (r: RelationSnap): Record<string, unknown> => { const { id: _i, ...rest } = r; return rest; };
 const viewVal = (v: ViewSnap): Record<string, unknown> => ({ name: v.name, imp: v.imp });

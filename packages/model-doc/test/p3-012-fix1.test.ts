@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
   addAttr, addEntity, addRelation, addView, attrsOf, buildImport, canonicalize, checkpointApply, checkpointDiff, createDoc, createRelationFk,
-  createView, entitiesMap, fromSnapshot, liveItems, moveView, readEntityById, refreshRefCopy, relationFkPlan, relationsMap, setPositions,
+  createEntity, createView, entitiesMap, fromSnapshot, nextEntitySeq, liveItems, moveView, readEntityById, refreshRefCopy, relationFkPlan, relationsMap, setPositions,
   toSnapshot, validateUpdate, viewsMap,
   type RefSource,
 } from '../src/index.js';
@@ -147,6 +147,36 @@ describe('[TP3012-03] 보기 ord — 배열이 id 순이어도 스냅샷 왕복�
     const d2 = fromSnapshot(snap);
     expect(ids(liveItems(d2).views)).toEqual(ids(snap.views));
     expect(canonicalize(toSnapshot(d2))).toBe(canonicalize(snap));
+  });
+});
+
+/* ---------------- TP3012-03 같은 꼴 — 엔터티 생성 순번(seq · F-821) ---------------- */
+describe('[TP3012-03][F-821] 엔터티 seq — 배열이 id 순이어도 스냅샷 왕복에서 지킨다', () => {
+  it('[F-821] 순번을 쓰는 문서(id 순 배열) — 스냅샷에 seq · 복원 뒤 같은 값 · 다음 순번 이어짐', () => {
+    const { doc } = sample(); // e-cust · e-ord(순번 없음)
+    createEntity(doc, { id: 'e-x', name: 'x', x: 0, y: 0 });
+    createEntity(doc, { id: 'e-y', name: 'y', x: 0, y: 0 });
+    const snap = toSnapshot(doc);
+    expect(ids(snap.entities)).toEqual(['e-cust', 'e-ord', 'e-x', 'e-y']);
+    expect(snap.entities.map((e) => e.seq)).toEqual([undefined, undefined, 1, 2]);
+    const d2 = fromSnapshot(snap);
+    expect(['e-cust', 'e-ord', 'e-x', 'e-y'].map((id) => entitiesMap(d2).get(id)!.get('seq'))).toEqual([undefined, undefined, 1, 2]);
+    expect(canonicalize(toSnapshot(d2))).toBe(canonicalize(snap));
+    expect(nextEntitySeq(d2)).toBe(3);
+  });
+  it('[F-821] 옛 문서(seq 없음)는 스냅샷에 칸이 없고 복원도 칸 없이(해시 호환)', () => {
+    const { doc } = sample();
+    const snap = toSnapshot(doc);
+    expect(snap.entities.some((e) => 'seq' in e)).toBe(false);
+    const d2 = fromSnapshot(snap);
+    expect([...entitiesMap(d2).values()].some((e) => e.has('seq'))).toBe(false);
+    expect(canonicalize(toSnapshot(d2))).toBe(canonicalize(snap));
+  });
+  it('[F-821] 칸 없는 옛 스냅샷이 id 순이 아니면 옛 규칙대로 1부터 매긴다', () => {
+    const { doc } = sample();
+    const snap = toSnapshot(doc);
+    const d2 = fromSnapshot({ ...snap, entities: [...snap.entities].reverse() });
+    expect(ids(liveItems(d2).entities)).toEqual(['e-ord', 'e-cust']);
   });
 });
 

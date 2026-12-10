@@ -97,6 +97,8 @@ export interface EntitySnap {
   ex?: true; exReason?: string;
   /** T-P3-012: cls 엔터티 분류(목업 e.c) · sig 엔터티 용어 연결 당시 참조 서명(MD-50) */
   cls?: string; sig?: TermSig;
+  /** F-821 생성 순번(그린 순서) — 칸이 있는 엔터티만(TP3012-03 같은 꼴 — 배열이 id 순이어도 왕복에서 지킨다) */
+  seq?: number;
 }
 export interface RelationSnap {
   id: string; from: string; to: string; kind: RelKind; name: string;
