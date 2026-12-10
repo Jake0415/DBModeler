@@ -280,7 +280,11 @@ export function DictionaryPage() {
   }, [cond, sel, loc.pathname, loc.search, loc.hash, nav]);
 
   // 종류 칩의 종류별 전체 건수 + 기관 사전 건수(빈 사전 안내) — 빈 검색 limit 1
-  const countKeys: ReadonlyArray<{ kind?: DictKind; src?: DictSrc }> = [...CHIPS.map(([k]) => (k ? { kind: k } : {})), { src: 'org' as const }];
+  // 칩 건수 = 필터 전 전체, 원본 폐기 포함(목업 299 · F-1068) → disc=1. 기관 사전 건수(orgEmpty)는 기본 조건 그대로.
+  const countKeys: ReadonlyArray<{ kind?: DictKind; src?: DictSrc; disc?: '1' }> = [
+    ...CHIPS.map(([k]) => (k ? { kind: k, disc: '1' as const } : { disc: '1' as const })),
+    { src: 'org' as const },
+  ];
   const counts = useQueries({
     queries: countKeys.map((k) => ({
       queryKey: ['dict', 'count', k],

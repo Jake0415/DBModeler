@@ -260,7 +260,6 @@ test.describe('빈 사전 · 검색 규칙(SC-10)', () => {
   });
 
   test('[SC-10][BH-dictionary-036] town — 종류 칩: 칩에 종류별 전체 건수, [용어]는 눌림(aria-pressed) · 주소 kind=term · 용어만, [전체]로 돌아감', async ({ page, accountAuth }) => {
-    test.fixme(true, 'F-837 제품 결함: 종류 칩 건수가 원본 폐기를 뺀 검색 건수다 — 목업 dictionary.html 299 kc는 필터 전 전체(I = getDict(), 원본 폐기 포함) · BH-036 ‘종류별 전체 건수’, 앱 apps/web/src/pages/dictionary/DictionaryPage.tsx 288 칩 건수 요청에 disc=1이 없어 원본 폐기(공통 retired)가 빠짐(T-P3-038 수정 1 재현: 시드 그대로 /dictionary → 칩 ‘전체 16,639 · 단어 3,282 · 용어 13,171 · 코드 57’, 기대 16,648 · 3,284 · 13,176 · 59)');
     // 칩 = 필터 전 전체 건수(목업 dictionary.html 299 `I.forEach(i => kc[i.k]++)` — 원본 폐기 포함, BH-036 ‘종류별 전체 건수’),
     // 결과 줄 = 검색 조건을 적용한 건수(원본 폐기 기본 숨김 — 목업 286 `(disc || !x.it.disc)`). 두 값이 달라야 이 시험이 둘을 가른다(TP3038-01).
     const k = await kindCounts(undefined, false);
@@ -276,6 +275,7 @@ test.describe('빈 사전 · 검색 규칙(SC-10)', () => {
     await expect(term).toHaveAttribute('aria-pressed', 'true');
     await expect(term).toBeFocused();
     await expect(page).toHaveURL(/[?&]kind=term(&|$)/);
+    // 칩 = 원본 폐기 포함 전체(목업 299), 목록 = 기본 조건으로 원본 폐기 제외(목업 286 `disc || !it.disc` · F-1068)
     await expect(main(page).getByRole('status')).toHaveText(`${fmt(s.term)}건`);
     // 결과를 받은 뒤에도 칩 건수는 그대로(필터 전 전체)
     await expect(chips.getByRole('button', { name: `용어 ${fmt(k.term)}`, exact: true })).toBeVisible();
