@@ -579,7 +579,7 @@ describe('논리 · 물리 · 통합 · 게이트 A', () => {
     fireEvent.click(node('e-ord'));
     await waitFor(() => expect($('#rpt-cons')).toBeTruthy());
     fireEvent.click($('#rpt-cons')!);
-    expect([...document.querySelectorAll('#cons tbody tr')].map((r) => [...r.children].map((c) => c.textContent).join('|'))).toEqual(['PK|ORD_PK|ORD_NO|인덱스 자동', 'FK|ORD_CUST_FK1|CUST_NO|→ CUST', 'IX|ORD_IX1|CUST_NO|FK 인덱스']);
+    expect([...document.querySelectorAll('#cons tbody tr')].map((r) => [...r.children].map((c) => c.textContent).join('|'))).toEqual(['PK|ORD_PK|ORD_NO|인덱스 자동', 'FK|ORD_CUST_FK1|CUST_NO|→ CUST', 'IX|ORD_IX01|CUST_NO|FK 인덱스']);
     fireEvent.click(node('e-u'));
     await waitFor(() => expect($('#rpt-cons')).toBeTruthy());
     fireEvent.click($('#rpt-cons')!);

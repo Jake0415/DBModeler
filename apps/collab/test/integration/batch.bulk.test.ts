@@ -136,6 +136,28 @@ describe('통합: 표준 맞추기 적용 묶음 bulk(T-P2-503c)', () => {
     expect(await count('model.item_changes', 'area_id = $1 and seq = $2 and batch_id = $3', [areaId, base + 1, cb])).toBe(4);
   });
 
+  it('[BH-model-534] TPG6F39-02 영역의 첫 편집이 표준 맞추기 적용이면 — 같은 커밋에 작성 상태 기록 doing · rev 1 · 시작일 · 작성 상태 감사 0 · 두 번째 적용은 그대로', async () => {
+    const areaId = await area('맞추기-첫편집');
+    const a = await open('mod', areaId);
+    const workOf = async () => (await w.sql<{ work_st: string | null; work_rev: string; work_start_at: Date | null }>(
+      `select work_st, work_rev, work_start_at from model.model_versions where area_id = $1 and ver = 1`, [areaId]))[0]!;
+    const workAudits = async () => count('audit.events', `act in ('작업 완료 표시', '작업 완료 풀기')`, []);
+    expect(await workOf()).toMatchObject({ work_st: null, work_start_at: null });
+    const audits0 = await workAudits();
+    const t0 = Date.now();
+    const r = await post(areaId, await bulkReq(areaId, [item(a.doc, 'attr', 'a-tel', 'e-cust', 'mark_na', { s: 'na', why: '감사 열' })]));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const w1 = await workOf();
+    expect(w1).toMatchObject({ work_st: 'doing', work_rev: '1' });
+    expect(w1.work_start_at!.getTime()).toBeGreaterThanOrEqual(t0 - 5_000);
+    expect(await workAudits()).toBe(audits0);
+    await waitFor(() => attr(a.doc, 'e-cust', 'a-tel')?.s === 'na', 10_000, '적용 방송');
+    const r2 = await post(areaId, await bulkReq(areaId, [item(a.doc, 'attr', 'o-no', 'e-ord', 'keep_ex', { s: 'ex', why: '레거시 열' })]));
+    expect(r2.status, JSON.stringify(r2.body)).toBe(200);
+    expect(await workOf()).toEqual(w1);
+    expect(await workAudits()).toBe(audits0);
+  });
+
   it('[ARCH-13.1] 미리보기 뒤 동료가 한 항목의 이름을 바꿈 — 그 항목만 review changed · 나머지 적용 · 200', async () => {
     const areaId = await area('맞추기-이름');
     const a = await open('mod', areaId), peer = await open('mod2', areaId);

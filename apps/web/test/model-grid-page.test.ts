@@ -312,21 +312,46 @@ describe('바꾸기 · 일괄 편집', () => {
     let sig = 'STALE';
     let fail: 'error' | 'empty' | null = null;
     const { control } = await openC('/model?area=a1', 'tmod', { std: [{ itemId: 'a-cnm', entityId: 'e-cust', s: 'ex', sig: () => sig }], stdCalls: calls, stdFail: () => fail });
-    fireEvent.click($('#b-grid')!);
-    const dot = () => $('#grid tr[data-a="a-cnm"] .dot-i')?.getAttribute('title');
-    await waitFor(() => expect(calls.n).toBeGreaterThan(1));
-    // 투영을 다시 짓는 중 — 실패 한 번 · 빈 목록 한 번
-    fail = 'error';
-    const n1 = calls.n;
-    await waitFor(() => expect(calls.n).toBeGreaterThan(n1), { timeout: 5000 });
-    fail = 'empty';
-    const n2 = calls.n;
-    await waitFor(() => expect(calls.n).toBeGreaterThan(n2), { timeout: 5000 });
-    expect(dot()).not.toBe('예외');
-    // 투영이 따라옴 — 기다림이 이어져 있으므로 다음 재조회에서 서버 판정
-    fail = null;
-    sig = docSigs(itemsOf(control)).get('a-cnm')!;
-    await waitFor(() => expect(dot()).toBe('예외'), { timeout: 5000 });
+    // 재조회 간격(3초)을 실제 시간으로 세 번 기다리면 9초 — 부하에서 시험 한도에 닿는다(T-P2-G6F33). TPG6F26-05처럼 가짜 시계로 정해진 만큼만 흘린다
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    try {
+      const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+      /** 가짜 시계를 step씩 흘리며 조건을 본다 — 최대 limit까지 */
+      const until = async (ok: () => boolean, limit: number, step = 100) => {
+        for (let t = 0; t < limit && !ok(); t += step) await tick(step);
+      };
+      // 대기 상한은 옛 시험(실제 시계 waitFor)과 같은 고정값 — 제품 상수(JUDGE_POLL_MS)를 따라 늘지 않는다(TPG6F33-01)
+      const FIRST_LIMIT_MS = 1000; // 옛 waitFor 기본 상한
+      const POLL_LIMIT_MS = 5000; // 옛 waitFor { timeout: 5000 }
+      fireEvent.click($('#b-grid')!);
+      const dot = () => $('#grid tr[data-a="a-cnm"] .dot-i')?.getAttribute('title');
+      await until(() => calls.n > 1, FIRST_LIMIT_MS);
+      expect(calls.n).toBeGreaterThan(1);
+      // 투영을 다시 짓는 중 — 실패 한 번 · 빈 목록 한 번
+      fail = 'error';
+      const n1 = calls.n;
+      await until(() => calls.n > n1, POLL_LIMIT_MS);
+      expect(calls.n).toBeGreaterThan(n1);
+      fail = 'empty';
+      const n2 = calls.n;
+      await until(() => calls.n > n2, POLL_LIMIT_MS);
+      expect(calls.n).toBeGreaterThan(n2);
+      expect(dot()).not.toBe('예외');
+      // 투영이 따라옴 — 기다림이 이어져 있으므로 다음 재조회에서 서버 판정
+      fail = null;
+      sig = docSigs(itemsOf(control)).get('a-cnm')!;
+      await until(() => dot() === '예외', POLL_LIMIT_MS);
+      expect(dot()).toBe('예외');
+    } finally {
+      // 가짜 시계 동안 걸린 타이머가 다음 시험을 막지 않게 — 화면을 내리고 남은 타이머를 비운 뒤 실제 시계로(TPG6F26-05와 같다).
+      // 정리 중 예외가 나도 실제 시계는 반드시 되돌린다(TPG6F33-04)
+      try {
+        cleanup();
+        await vi.runOnlyPendingTimersAsync();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
   }, 25_000);
   it('[TPG6F26-05][F-769] 재조회 상한은 기다림을 시작한 뒤 요청만 센다 — 첫 응답 + 재조회 5번 = 요청 6번에서 멈추고, 창 포커스 때 다시', async () => {
     const calls = { n: 0 };
@@ -362,9 +387,13 @@ describe('바꾸기 · 일괄 편집', () => {
       expect(calls.n - n0).toBeGreaterThanOrEqual(7);
     } finally {
       // 가짜 시계 동안 걸린 타이머(토스트 · 일정 잡기 등 모듈 상태)가 남아 다음 시험을 막지 않게 — 화면을 내리고 남은 타이머를 비운 뒤 실제 시계로
-      cleanup();
-      await vi.runOnlyPendingTimersAsync();
-      vi.useRealTimers();
+      // 정리 중 예외가 나도 실제 시계는 반드시 되돌린다(TPG6F33-04)
+      try {
+        cleanup();
+        await vi.runOnlyPendingTimersAsync();
+      } finally {
+        vi.useRealTimers();
+      }
     }
   }, 40_000);
   it('[BH-model-378][BH-model-383] 도메인 일괄 = 도메인 · 타입 · 길이 한 번에', async () => {

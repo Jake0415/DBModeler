@@ -30,6 +30,20 @@ export function statementCanceled(err: unknown): boolean {
 /** item_changes 한 문장에 넣는 최대 행(매개변수 6개 × 5,000 < 65,535) */
 export const ITEM_CHUNK = 5_000;
 
+/**
+ * 첫 저장 = 작업 중(T-P2-G6F39 · D-091 덧붙임 5 — 목업 model.html 416 saveData 끝 workTouch → app.js 719, @neodb/rules workTouch와 같은 판정).
+ * 작성 상태 기록이 없을 때만 doing · rev 1 · 시작일(이 트랜잭션 시각)을 만든다. 이미 있으면(작업 중 · 작업 완료) 건드리지 않는다.
+ * 목업 workSet과 같이 작업 버전(edit)이고 보관(off) · 삭제되지 않은 영역만(canSetWork). 감사는 남기지 않는다 — 사람이 표시한 것이 아니라 저장에 딸린 기록이다
+ * (PUT …/work의 ‘작업 완료 풀기’로 남기면 감사가 틀린다). 동시 저장 두 번이어도 조건(work_st is null)을 잠금 뒤 다시 보므로 기록 하나.
+ */
+export async function touchWork(tx: DbTx, areaId: string, ver: number): Promise<boolean> {
+  const r = await tx.execute(sql`update model.model_versions v set work_st = 'doing', work_rev = 1, work_start_at = now()
+    from catalog.areas a
+    where v.area_id = ${areaId} and v.ver = ${ver} and v.work_st is null and v.state = 'edit'
+      and a.id = v.area_id and a.deleted_at is null and a.off = false`);
+  return (r.rowCount ?? 0) > 0;
+}
+
 export class Store {
   constructor(readonly db: Db, readonly pool: Pool) {}
 
@@ -147,6 +161,8 @@ export class Store {
   /** 갱신 여러 행 + 항목 변경 + (있으면) 체크포인트를 한 트랜잭션으로. 같은 순번이 이미 있으면 예외(seqConflict로 가린다) */
   async saveBatch(areaId: string, ver: number, rows: readonly UpdateRow[], cp?: CheckpointRow): Promise<void> {
     await this.db.transaction(async (tx) => {
+      // 버전 행 잠금을 가장 먼저 잡는다(기록이 없을 때만 — 있으면 맞는 행이 없어 잠그지 않는다). 묶음 트랜잭션(batch/tx FOR SHARE)과 순서가 뒤집히지 않게
+      await touchWork(tx, areaId, ver);
       await appendYdocUpdates(tx, rows.map((r) => ({ areaId, ver, seq: r.seq, userId: r.userId, batchId: r.batchId, update: Buffer.from(r.update) })));
       const items = rows.flatMap((r) => [...new Set(r.keys)].map((itemKey) => ({ areaId, ver, itemKey, seq: r.seq, userId: r.userId, batchId: r.batchId })));
       for (let i = 0; i < items.length; i += ITEM_CHUNK) await tx.insert(schema.itemChanges).values(items.slice(i, i + ITEM_CHUNK));
