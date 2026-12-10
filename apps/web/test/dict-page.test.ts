@@ -417,7 +417,8 @@ describe('오류 갈래 — 공통 오류 처리', () => {
     await waitFor(() => expect(document.querySelector('#rows tr.er.fail')).toBeNull());
     expect(loadedRows()).toBe(200);
     expect(bad()).toBe(1);
-    expect(location()).toBe('/dictionary?kind=word&all=1');
+    // 주소 다시 쓰기(키 순서)는 효과에서 — 부하에서 늦을 수 있어 기다린다(F-370)
+    await waitFor(() => expect(location()).toBe('/dictionary?kind=word&all=1'));
     act(() => ioCallbacks.at(-1)!());
     await waitFor(() => expect(loadedRows()).toBe(250));
     expect(bad()).toBe(1);
