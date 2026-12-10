@@ -25,7 +25,7 @@ export interface NodeActions {
   attrCancel(eid: string, aid: string | null): void;
   memoCommit(id: string, text: string): void;
   memoDelete(id: string): void;
-  search(q: string, similar: boolean): Promise<DictSearchItem[]>;
+  search(q: string, similar: boolean, signal?: AbortSignal): Promise<DictSearchItem[]>;
   candidate(word: string): void;
   /** 엔터티 용어 검색(이름 입력 칸 제안 — BH-model-149) */
   searchEntity(q: string): Promise<DictSearchItem[]>;

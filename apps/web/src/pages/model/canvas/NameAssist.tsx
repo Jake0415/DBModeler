@@ -35,9 +35,15 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
     ref.current?.focus();
     ref.current?.select();
   }, []);
+  /**
+   * 비슷한 용어 묶음 — 입력 하나에 한 번만 조회해 건수 표시와 목록 열기가 같은 결과를 쓴다(F-770).
+   * 입력이 바뀌거나 화면이 닫히면 진행 중 요청(조각 묶음 전체)을 취소한다.
+   */
+  const simBatch = useRef<{ q: string; p: Promise<DictSearchItem[]> } | null>(null);
   useEffect(() => {
     const q = v.trim();
     simSeq.current += 1;
+    simBatch.current = null;
     setSimilar(null);
     setSimCount(0);
     setOn(0);
@@ -45,13 +51,19 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
     setTerms([]); // 이전 입력의 후보는 바로 비운다(TP2406R1-01)
     if (!q) return;
     let live = true;
+    const ac = new AbortController();
     const t = setTimeout(() => {
-      void act.search(q, false).then((r) => live && setTerms(r.slice(0, 30)));
-      if (q.length >= 2) void act.search(q, true).then((r) => live && setSimCount(r.length));
+      void act.search(q, false, ac.signal).then((r) => live && setTerms(r.slice(0, 30)));
+      if (q.length >= 2) {
+        const p = act.search(q, true, ac.signal);
+        simBatch.current = { q, p };
+        void p.then((r) => live && setSimCount(r.length));
+      }
     }, 120);
     return () => {
       live = false;
       clearTimeout(t);
+      ac.abort();
     };
   }, [v, act]);
   const q = v.trim();
@@ -69,7 +81,9 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
     if (done.current) return;
     if (r?.k === 'similar') {
       const n = ++simSeq.current;
-      void act.search(q, true).then((s) => n === simSeq.current && setSimilar(s.slice(0, 20)));
+      // 건수를 센 같은 묶음을 그대로(F-770) — 없을 때만 새로 조회
+      const p = simBatch.current?.q === q ? simBatch.current.p : act.search(q, true);
+      void p.then((s) => n === simSeq.current && setSimilar(s.slice(0, 20)));
       setOn(0);
       moved.current = false;
       return;

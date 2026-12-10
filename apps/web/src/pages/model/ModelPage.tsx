@@ -193,6 +193,8 @@ function ModelScreen({ area, system }: { area: Area; system: System }) {
   const api = useApi();
   const qc = useQueryClient();
   const [open, setOpen] = useState<OpenDoc | null>(null);
+  /** check=1 이동을 이미 소비했나(location.key) — 편집기 재마운트에도 남게 여기(F-670) */
+  const checkSeen = useRef<string | null>(null);
   const perf = search.perf;
   // T-P2-604f: 사본 · 결재 중 숨김이면 공동 편집 문서 대신 사본 본문(없으면 빈 문서)을 조회 전용으로 연다 — 열린 공동 편집 문서는 닫는다(BH-model-008)
   const src = useDocSource({ areaId: area.id, state: area.version.state, snap: snapOf(loc.search), perf: !!perf, user: me.id });
@@ -254,7 +256,7 @@ function ModelScreen({ area, system }: { area: Area; system: System }) {
   if (!open || open.closed) return <div className="page" id="content" aria-busy="true" />;
   return (
     <ReactFlowProvider>
-      <ModelEditor key={open.session.name + (perf ?? '')} open={open} area={area} system={system} focus={search.focus} focusAttr={search.attr} perf={!!perf} />
+      <ModelEditor key={open.session.name + (perf ?? '')} open={open} area={area} system={system} focus={search.focus} focusAttr={search.attr} perf={!!perf} checkSeen={checkSeen} />
     </ReactFlowProvider>
   );
 }
@@ -292,7 +294,7 @@ export interface OpenDoc {
 }
 
 /* ---------- 편집기 ---------- */
-function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: OpenDoc; area: Area; system: System; focus: string | null; focusAttr: number | null; perf: boolean }) {
+function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: { open: OpenDoc; area: Area; system: System; focus: string | null; focusAttr: number | null; perf: boolean; checkSeen: { current: string | null } }) {
   const me = useMeData();
   const today = useToday();
   const api = useApi();
@@ -1097,7 +1099,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         toast('메모를 삭제했습니다 · Ctrl+Z', 'success');
       },
       // BH-model-163(G6F08 · G6F24): 정확 일치 = 용어명에 입력 포함 30 · 비슷한 용어 = 두 글자 조각 포함 20(목업 1659 ~ 1663) — dictPort.searchTermsForAttr
-      search: (q, similar) => searchTermsForAttr(api, q, similar),
+      search: (q, similar, signal) => searchTermsForAttr(api, q, similar, signal),
       searchEntity: (q) => searchDict(api, q, 'entity-term', 20),
       candidate: (word) => toast(`‘${word}’${jr(word, '은/는')} 사전 화면에서 단어 후보로 등록합니다`, 'info', [{ label: '후보 등록 열기', fn: () => void nav(`/dictionary?q=${encodeURIComponent(word)}`) }]),
     };
@@ -1245,13 +1247,15 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   // 표 보기 판정 갱신 여부 — ACK 순번 · 확인 대기(판정 기준 basis.srcSeq와 비교, TPG6F08-R1-07)
   const gridSave = useMemo(() => ({ seq: state.ackSeq ?? 0, waiting: state.unsaved > 0 || (state.pending ?? 0) > 0 }), [state.ackSeq, state.unsaved, state.pending]);
   // 406g — 다이어그램 보기 · 표 보기 · 사전 탭 · 트리 연동 · 끌어 놓기(views/useModelG)
+  /** 모델 검증 · 확정 신청 패널 닫기 — 트리 명령이 우측 패널을 열 때 그 자리를 비운다(목업 showRP · F-763). confirm은 아래에서 만들어 여기서 이어 둔다 */
+  const closeConfirm = useRef<() => void>(() => {});
   const G = useModelG({
     // 물리 배치(phys)는 모든 엔터티를 그리므로 보기 기능(트리 표시 · 빈 보기 · 배치/빼기)에는 전체 보기로 보인다
     me, today, area, api, doc, items, layout, spread, save: gridSave, access, selected, selAttr, viewId: physView ? ed.ALL_VIEW : chosenView, setViewId, canvas, guard, edited, select,
     toast: (t, type, acts) => toast(t, type, acts),
     selectAttr: setSelAttr,
     // 트리 명령이 쓰는 우측 패널 — 그 자리를 가리는 작업 패널(지운 항목 · 체크포인트)은 닫는다(목업 showRP · TPG6F09-04)
-    openPanel: () => (setWork(null), setPanel((p) => ({ ...p, open: true }))),
+    openPanel: () => (setWork(null), closeConfirm.current(), setPanel((p) => ({ ...p, open: true }))),
     setTool,
     startAttr,
     renameEnt: (id) => nodeActions.renameStart(id),
@@ -1330,10 +1334,13 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   // TPG6F02-09: 작업 패널(지운 항목 · 체크포인트)이 열려 있었으면 닫는다 — 그 자리에 관계 패널이 보이게(목업 1474줄 showRP)
   const confirmRel = (rid: string) => (setWork(null), setSelected(rid), setSelAttr(null), setPanel((p) => ({ ...p, open: true })));
   const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, doc, search: loc.search, demo: perf || !!demo, onFocus: confirmFocus, onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary, edit: confirmEdit, onOpenRelation: confirmRel }));
+  closeConfirm.current = () => {
+    if (confirm.panel) confirm.open(null);
+  };
   reviewDoc.current = confirm.view.kind === 'review' && confirm.view.docId ? `${confirm.view.docId}${confirm.view.step ? ` ${STEP_NAME[confirm.view.step]}` : ''}` : null;
   // BH-model-474: 다른 화면에서 model?area&check=1로 오면 모델 검증 패널을 연다 — 주소는 그대로(목업 1491줄), 같은 이동(location.key)마다 한 번
   const checkQ = new URLSearchParams(loc.search).get('check') === '1';
-  const checkSeen = useRef<string | null>(null);
+  // 소비 상태(이 이동에서 이미 열었나)는 편집기 위(ModelScreen)에 — 버전 · 원본이 바뀌어 편집기가 다시 열려도 같은 이동이면 다시 열지 않는다(F-670)
   const openConfirm = confirm.open;
   useEffect(() => {
     if (!checkQ) {
@@ -1375,7 +1382,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     setDoneAsk({ rev: workRevOf(work$.current, area.version.ver), ents: entsNow(), doc: docRev.current });
   };
   const workHead: WorkHead = { badge: wbIn.snap ? null : workBadge(area.version, workRec, own.length), btn: wb ? { ...wb, onClick: onWorkBtn } : null };
-  const verState = confirm.cur && confirm.cur.ver === area.version.ver ? confirm.cur.state : area.version.state;
+  // 실시간 결재 잠금(세션 lock review · confirmed)이 버전 목록 재조회보다 먼저 — 진행 띠 단추를 바로 흐리게(F-669 · BH-model-492)
+  const lockState = state.lock && (state.lock.reason === 'review' || state.lock.reason === 'confirmed') && (state.lock.ver === undefined || state.lock.ver === area.version.ver) ? state.lock.reason : null;
+  const verState = lockState ?? (confirm.cur && confirm.cur.ver === area.version.ver ? confirm.cur.state : area.version.state);
   const ctx: ModelCtx ={ me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions, g: G.g, confirm, attrEdit };
   const regBanners = bannerItems.map((b) => ({ id: b.id, el: b.render(ctx) })).filter((b) => b.el);
   // 목업 BAN 순서(off · rec · lock · view · … · gate · imp · big — F-600) — 복구 띠 · 가져오기 띠도 같은 순번으로

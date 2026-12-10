@@ -121,8 +121,8 @@ function open(
     if (/^\/api\/v1\/areas\/[^/]+\/versions\/\d+\/snapshot$/.test(u.pathname)) return { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
     return f.responder(url, init);
   };
-  renderApp(path, responder);
-  return { stdCalls, std, control: mp.control };
+  const view = renderApp(path, responder);
+  return { stdCalls, std, control: mp.control, f, view };
 }
 const band = () => waitFor(() => {
   const el = document.querySelector<HTMLElement>('.flowband');
@@ -239,6 +239,23 @@ describe('수정 1 — 리뷰 TP705f-01 · 02 · 03', () => {
     await new Promise((r) => setTimeout(r, 150));
     expect(document.querySelector('.flowband')).toBeNull();
   });
+  it('[F-669][BH-model-492] 실시간 결재 잠금(세션 lock review)이 오면 버전 목록 재조회 전이라도 띠 단추는 흐리게 + 이유', async () => {
+    const { control } = open('/model?area=a1');
+    const b = await band();
+    const link = await within(b).findByRole('link', { name: '표준 맞추기' });
+    expect(link.getAttribute('aria-disabled')).toBeNull();
+    // 버전 목록은 여전히 작업 중(edit) — 세션 잠금만 도착
+    act(() => control.lock('review', 3));
+    await waitFor(() => expect(within(document.querySelector<HTMLElement>('.flowband')!).getByRole('link', { name: '표준 맞추기' }).getAttribute('aria-disabled')).toBe('true'));
+    expect(document.querySelector('.flowband')!.textContent).toContain('확정 결재 중');
+  });
+  it('[F-669][BH-model-492] 실시간 확정 잠금(confirmed)도 띠에 먼저 — 확정본은 띠를 그리지 않으므로(bandShown) 활성 단추가 남지 않는다', async () => {
+    const { control } = open('/model?area=a1');
+    const b = await band();
+    await within(b).findByRole('link', { name: '표준 맞추기' });
+    act(() => control.lock('confirmed', 3));
+    await waitFor(() => expect(document.querySelector('.flowband')).toBeNull());
+  });
   it('[TP705f-03] 열람 판정(버전 목록)을 기다리는 동안은 띠가 없고, 판정이 끝나면(작업본) 나온다', async () => {
     let go!: () => void;
     const hold = new Promise<void>((r) => (go = r));
@@ -256,6 +273,23 @@ describe('check=1', () => {
     open('/model?area=a1&check=1', 'tmod', { areas: [OLD] });
     await waitFor(() => expect(document.querySelector('#pn-check')).toBeTruthy());
     expect(loc()).toBe('/model?area=a1&check=1');
+  });
+  it('[F-670][BH-model-474] check=1로 연 검증 패널을 닫은 뒤 같은 주소에서 편집기가 다시 열려도(버전 바뀜) 패널이 다시 열리지 않는다', async () => {
+    const { f, view } = open('/model?area=a1&check=1', 'tmod', { areas: [OLD], versions: { items: [vrow({ ver: 4 }), vrow({ ver: 3, state: 'confirmed' })], latestConfirmed: 3 } });
+    await waitFor(() => expect(document.querySelector('#pn-check')).toBeTruthy());
+    const world = document.querySelector('#cv');
+    fireEvent.click(within(document.querySelector<HTMLElement>('#pn-check')!).getByRole('button', { name: '닫기' }));
+    await waitFor(() => expect(document.querySelector('#pn-check')).toBeNull());
+    // 서버 버전이 바뀜(v3 → v4) — 편집기(ModelEditor)를 새로 연다
+    f.areas[0]!.version = { ...f.areas[0]!.version, ver: 4 };
+    await act(async () => {
+      await view.queryClient.invalidateQueries();
+    });
+    await waitFor(() => expect(document.querySelector('#cv')).toBeTruthy());
+    await waitFor(() => expect(document.querySelector('#cv')).not.toBe(world));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(loc()).toBe('/model?area=a1&check=1');
+    expect(document.querySelector('#pn-check')).toBeNull();
   });
   it('[BH-model-474] check 없이 열면 모델 검증 패널은 닫혀 있다', async () => {
     open('/model?area=a1', 'tmod', { areas: [OLD] });

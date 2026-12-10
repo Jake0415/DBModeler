@@ -9,8 +9,8 @@ import type { ApiClient, DictSearchItem } from '@neodb/api-client';
  * match — 'contains'면 길이와 상관없이 용어명 · 약어 포함 일치(D-085 · 목업 model.html 217 사전 탭), 'name'이면 용어명 포함 일치만
  * (목업 1659 속성 이름 자동완성 · 1660 비슷한 용어, TPG6F24-02). 기본 auto = 사전 화면과 같은 규칙.
  */
-export async function searchDict(api: ApiClient, q: string, kind: 'term' | 'entity-term', limit: number, match: 'auto' | 'contains' | 'name' = 'auto'): Promise<DictSearchItem[]> {
-  const r = await api.call('dictionarySearchItems', { query: { q, kind, limit, match } }).catch(() => null);
+export async function searchDict(api: ApiClient, q: string, kind: 'term' | 'entity-term', limit: number, match: 'auto' | 'contains' | 'name' = 'auto', signal?: AbortSignal): Promise<DictSearchItem[]> {
+  const r = await api.call('dictionarySearchItems', { query: { q, kind, limit, match }, ...(signal ? { signal } : {}) }).catch(() => null);
   return r && r.ok ? r.data.items : [];
 }
 
@@ -24,15 +24,15 @@ const AC_SIMILAR_MAX = 20;
  * - similar=true: 입력의 모든 인접 두 글자 조각(중복 제거) 중 하나라도 이름에 포함하는 용어, 정확 일치 목록(위 30건)은 빼고 최대 20(TPG6F24-03).
  *   조각마다 이름 포함으로 찾아 조각 순서대로 번갈아 합친다(한 조각이 20자리를 다 차지하지 않게). 조각 하나에서 정확 일치 30건을 빼도 20건이 남도록 50건씩 받는다.
  */
-export async function searchTermsForAttr(api: ApiClient, q: string, similar: boolean): Promise<DictSearchItem[]> {
-  if (!similar) return searchDict(api, q, 'term', AC_HIT_MAX, 'name');
+export async function searchTermsForAttr(api: ApiClient, q: string, similar: boolean, signal?: AbortSignal): Promise<DictSearchItem[]> {
+  if (!similar) return searchDict(api, q, 'term', AC_HIT_MAX, 'name', signal);
   const chars = [...q];
   const grams = [...new Set(chars.slice(0, -1).map((c, i) => c + chars[i + 1]))];
   // 공백이 낀 조각('객 ')은 양끝 공백을 뗀 글자('객')로 조회한다(서버도 검색어 양끝 공백을 지운다) — 비면 건너뛴다(F-771 · TPG6F24-R2-01 · D-087).
   // 한 글자로 넓게 찾은 결과는 아래에서 원래 조각(공백째)을 이름에 포함하는지 다시 걸러 목업 1662와 같게 맞춘다(TPG6F24-R1-04).
   const sendGrams = [...new Set(grams.map((g) => g.trim()).filter(Boolean))];
   if (!sendGrams.length) return [];
-  const [hit, ...lists] = await Promise.all([searchDict(api, q, 'term', AC_HIT_MAX, 'name'), ...sendGrams.map((g) => searchDict(api, g, 'term', AC_HIT_MAX + AC_SIMILAR_MAX, 'name'))]);
+  const [hit, ...lists] = await Promise.all([searchDict(api, q, 'term', AC_HIT_MAX, 'name', signal), ...sendGrams.map((g) => searchDict(api, g, 'term', AC_HIT_MAX + AC_SIMILAR_MAX, 'name', signal))]);
   const seen = new Set(hit!.map((t) => t.id));
   const out: DictSearchItem[] = [];
   for (let i = 0; out.length < AC_SIMILAR_MAX && lists.some((l) => i < l.length); i++) {

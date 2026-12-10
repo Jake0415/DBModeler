@@ -64,6 +64,8 @@ type OpenOpts = {
   termDelay?: (q: string) => Promise<void> | undefined;
   /** 서버 표준 판정(std-align) 속성 행 — 부를 때마다 지금 값(F-759) */
   std?: () => Array<{ itemId: string; entityId: string; s: string }>;
+  /** 속성 용어 검색 요청을 볼 때(검색어 · 취소 신호 — F-770) */
+  termSeen?: (q: string, signal: AbortSignal | null | undefined) => void;
 };
 const ENT_TERMS: DictSearchItem[] = [
   { id: 'et1', name: '배송기본', abbr: 'DLV_B', description: '', domainName: null, kind: 'entity-term', src: 'org', status: 'active', ver: 1 },
@@ -90,7 +92,10 @@ async function open(path: string, who = 'tmod', o: OpenOpts = {}) {
       if (kind === 'domain') return { status: 200, body: { items: DOM_ITEMS, mode: 'all', nextCursor: null, total: DOM_ITEMS.length } };
       if (kind === 'entity-term' && o.entityGate) await o.entityGate;
       if (kind === 'entity-term') await o.entityDelay?.(q);
-      else await o.termDelay?.(q);
+      else {
+        o.termSeen?.(q, init?.signal);
+        await o.termDelay?.(q);
+      }
       const items = kind === 'entity-term' ? ENT_TERMS.filter((t) => t.name.includes(q)) : TERMS.filter((t) => t.name.includes(q));
       return { status: 200, body: { items, mode: 'contains', nextCursor: null, total: items.length } };
     }
@@ -1475,6 +1480,29 @@ describe('수정 3 — 넘김 TP2406R2-02 (F-476)', () => {
     expect(texts.some((t) => t.includes('고객등급'))).toBe(false);
     expect(texts.some((t) => t.includes('돌아가기'))).toBe(false);
     expect(texts).toContain('단어 후보 등록 — ‘거래x’');
+  });
+  it('[F-770][BH-model-168] 비슷한 용어 — 건수를 센 묶음을 목록 열기에 그대로(재조회 없음) · 입력이 바뀌면 진행 중 조각 요청 취소', async () => {
+    const seen: Array<{ q: string; signal: AbortSignal | null | undefined }> = [];
+    const hold = new Promise<void>(() => {});
+    await open('/model?area=a1', 'tmod', { termSeen: (q, signal) => seen.push({ q, signal }), termDelay: (q) => (q === '주문' || q === '문x' ? hold : undefined) });
+    await ready();
+    fireEvent.click(node('e-ord'));
+    key('Enter');
+    const inp = screen.getByRole('combobox', { name: '속성 이름' });
+    fireEvent.change(inp, { target: { value: '고객등급x' } });
+    const lb = () => screen.getByRole('listbox', { name: '용어 제안' });
+    await waitFor(() => expect(within(lb()).getByText('비슷한 용어 2개 보기')).toBeTruthy());
+    const before = seen.length;
+    fireEvent.mouseDown(within(lb()).getByText('비슷한 용어 2개 보기'));
+    await waitFor(() => expect(within(lb()).getByText('← ‘고객등급x’ 포함 용어로 돌아가기')).toBeTruthy());
+    expect(seen.length).toBe(before);
+    // 응답이 오지 않는 조각(‘주문’ · ‘문x’)을 기다리는 사이 입력을 바꾸면 그 요청들은 취소된다
+    fireEvent.change(inp, { target: { value: '주문x' } });
+    await waitFor(() => expect(seen.filter((s) => s.q === '주문' || s.q === '문x').length).toBeGreaterThanOrEqual(2));
+    const slow = seen.filter((s) => s.q === '주문' || s.q === '문x');
+    expect(slow.every((s) => s.signal && !s.signal.aborted)).toBe(true);
+    fireEvent.change(inp, { target: { value: '거래' } });
+    await waitFor(() => expect(slow.every((s) => s.signal?.aborted)).toBe(true));
   });
 });
 

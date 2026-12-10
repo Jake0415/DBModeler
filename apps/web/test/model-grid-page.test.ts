@@ -1030,6 +1030,15 @@ describe('G6F09 수정 1 — 리뷰 지적(TPG6F09-01 · 04)', () => {
     expect($('#pn-work')).toBeNull();
     expect($('#rp')).toBeTruthy();
   });
+  it('[F-763][BH-model-404] 모델 검증 패널이 열린 채 트리 속성 ‘위로’ = 검증 패널을 닫고(목업 showRP) 속성 표의 같은 동작으로 실행', async () => {
+    const { control } = await openC('/model?area=a1&check=1');
+    await waitFor(() => expect($('#pn-check')).toBeTruthy());
+    fireEvent.click(within(row('e:e-cust')).getByRole('button', { name: '속성 펼치기' }));
+    fireEvent.click(menuCmd('a:a-amt', 'up'));
+    await waitFor(() => expect(itemsOf(control).entities.find((e) => e.id === 'e-cust')!.attrs.map((a) => a.id)).toEqual(['a-cno', 'a-amt', 'a-cnm']));
+    expect($('#pn-check')).toBeNull();
+    expect($('#rp')).toBeTruthy();
+  });
   it('[BH-model-411][TPG6F09-04] 지금 보기에 없는 관계의 관계 삭제 = 전체 보기로 바꾼 뒤 그 관계 패널의 확인 띠', async () => {
     await open('/model?area=a1&view=v1');
     await waitFor(() => expect(nodeIds()).toEqual(['e-ord']));
