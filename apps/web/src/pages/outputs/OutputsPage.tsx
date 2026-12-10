@@ -4,7 +4,7 @@
  * 기준별 안내(#o-note). 나머지 카드(용어 · 개인정보 · ERD · 검토 · 변경 이력)는 P3 — [만들기] 흐리게 + 이유.
  * 권한: 보기 model.view(서버 403 FORBIDDEN_SCOPE → 오류 화면), 만들기 · 받기 out.export(못 하면 흐리게 + 이유 — 기준 먼저, 그다음 권한).
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { DdlBasisKind } from '@neodb/domain';
@@ -24,7 +24,31 @@ import { confirmedVerOf, exportAccessOf, hiddenOf } from '../ddl/ddlRules';
 import { ReasonDialog, isReasonRequired } from '../ddl/ReasonDialog';
 import { createExport, downloadExportFile, getCompliance, getExport, listExports, piiCountOf, saveBlob, snapshotDenied, type Compliance, type ExportItem } from '../ddl/outputsPort';
 import type { ExportCreate } from '@neodb/api-client';
-import { DDL_FILE_WHY, OUT_CARDS, cardKeyOf, complianceSummaryOf, ddlCardHref, exportBasisOf, fileWhyOf, goWhyOf, noteOf, recentRowOf, verOptionsOf, type CardKey } from './outputsRules';
+import { meToActor } from '../../session/access';
+import { leaveTree, publishTree, setTreeHandler, type TreeEvent } from '../../shell/treeCmdBus';
+import {
+  DDL_FILE_WHY,
+  OUT_CARDS,
+  PICK_GONE,
+  PICK_WHY,
+  PII_ROLE_WHY,
+  asksReasonFirst,
+  cardKeyOf,
+  complianceSummaryOf,
+  ddlCardHref,
+  erdCaptionOf,
+  erdTitleOf,
+  exportBasisOf,
+  exportBodyOf,
+  fileWhyOf,
+  goWhyOf,
+  noteOf,
+  progressOf,
+  reasonTitleOf,
+  recentRowOf,
+  verOptionsOf,
+  type CardKey,
+} from './outputsRules';
 
 export function OutputsPage() {
   const loc = useLocation();
@@ -72,7 +96,11 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const verOpts = useMemo(() => verOptionsOf(area!.version, verified), [area, verified]);
   const [card, setCard] = useState<CardKey>(() => cardKeyOf(qp.get('k')));
   const [ver, setVer] = useState<string>(() => verOptionsOf(area!.version, null)[0]?.[0] ?? '');
-  const [making, setMaking] = useState<{ id: string; label: string } | null>(null);
+  const [making, setMaking] = useState<{ id: string; label: string; card: CardKey; kind: DdlBasisKind } | null>(null);
+  /** 형식(카드를 바꾸면 그 카드의 첫 형식) · 범위(업무 영역 전체 · 선택한 테이블 — F-808) · 고른 엔터티(트리 · 목록) */
+  const [fmt, setFmt] = useState<string>(() => OUT_CARDS.find((c) => c.k === cardKeyOf(qp.get('k')))!.fmts[0]!);
+  const [scope, setScope] = useState<'area' | 'pick'>('area');
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
   const [ask, setAsk] = useState<{ piiCount: number | null } | null>(null);
   /** 결과가 불명확했던 만들기 요청 — 본문(사유 포함)과 키를 함께 보관해 다시 누르면 그대로 보낸다(F-318 · R1-04) */
@@ -108,7 +136,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const snapPending = !!snap && deniedSnap !== snap && !snapQ.data && !snapQ.error;
   const kind: DdlBasisKind = isSnap ? (snapQ.data?.basis.kind ?? 'review') : kindOfValue(ver.startsWith('snap:') ? 'conf' : ver);
   const access = exportAccessOf(me, today, system!.code);
-  const why = snapPending && card === 'tbl' ? '사본 열람을 확인하는 중' : goWhyOf(card, kind, access);
+  const roles = useMemo(() => meToActor(me).roles, [me]);
   const cardInfo = OUT_CARDS.find((c) => c.k === card)!;
   const verLabel = kind === 'confirmed' ? `v${confVer} 확정본` : kind === 'review' ? `${snap ?? ''} 제출 사본 — 검토용` : `v${area!.version.ver} 작업본`;
 
@@ -120,15 +148,69 @@ function OutputsScreen({ areaId }: { areaId: string }) {
       return r.data.items;
     },
   });
+  /** 준수율(준수검사 카드 미리보기) + 고른 기준의 테이블 목록(entities — 범위 ‘선택한 테이블’ 목록 · 왼쪽 트리, F-808) */
   const compQ = useQuery({
     queryKey: ['outputs', 'compliance', areaId, JSON.stringify(basisQ)],
-    enabled: card === 'cmp',
     queryFn: async ({ signal }) => {
       const r = await getCompliance(api, areaId, basisQ, signal);
       if (!r.ok) throw new OutputsError(r.status, r.error);
       return r.data;
     },
   });
+  const ents = useMemo(() => compQ.data?.entities ?? [], [compQ.data]);
+  /** 보낼 선택 — 지금 기준의 목록에 있는 것만, 목록 차례(기준을 바꿔 없어진 테이블은 빠진다) */
+  const pickIds = useMemo(() => (scope === 'pick' ? ents.filter((e) => picked.has(e.entityId)).map((e) => e.entityId) : null), [scope, ents, picked]);
+  const why = snapPending ? '사본 열람을 확인하는 중' : goWhyOf(card, kind, access, { roles, pickEmpty: !!pickIds && !pickIds.length });
+
+  // 왼쪽 모델 트리 — 고른 기준의 테이블(물리 · 읽기 전용, 목업 treeData mode 'P' · ro). 고르면 범위 = 선택한 테이블 + 그 테이블 · 테이블 정의서 카드(목업 pickEnt)
+  const areaName = area!.name;
+  const sysCode = system!.code;
+  useEffect(() => {
+    if (!compQ.data) return;
+    publishTree({
+      area: areaId,
+      areaName,
+      entities: ents.map((e) => ({ id: e.entityId, name: e.phys || e.name, phys: e.phys ?? '', desc: '', ref: null, imp: null, attrs: [] })),
+      rels: [],
+      views: [],
+      viewId: '',
+      inView: new Set(ents.map((e) => e.entityId)),
+      selected: null,
+      editWhy: 'hidden',
+      user: me.id,
+      system: sysCode,
+    });
+    leaveTree();
+  }, [compQ.data, ents, areaId, areaName, sysCode, me.id]);
+  const show = (k: CardKey) => {
+    setCard(k);
+    // 형식은 그 카드의 첫 형식으로(목업 CX12-33)
+    setFmt(OUT_CARDS.find((c) => c.k === k)!.fmts[0]!);
+    const p = new URLSearchParams(loc.search);
+    p.set('k', k);
+    nav(`${loc.pathname}?${p.toString()}`, { replace: true });
+  };
+  const onTree = useRef<(id: string) => void>(() => {});
+  onTree.current = (id: string) => {
+    if (!ents.some((e) => e.entityId === id)) {
+      toast(PICK_GONE, 'info');
+      return;
+    }
+    setPicked((s) => new Set(s).add(id));
+    setScope('pick');
+    show('tbl');
+  };
+  useEffect(() => {
+    setTreeHandler((ev: TreeEvent) => {
+      if (ev.type !== 'select' || ev.area !== areaId || ev.kind !== 'entity' || !ev.id) return false;
+      onTree.current(ev.id);
+      return true;
+    });
+    return () => {
+      setTreeHandler(null);
+      publishTree(null);
+    };
+  }, [areaId]);
   /** 진행 상태 — 만든 작업이 끝날 때까지 exportsGet */
   const progQ = useQuery({
     queryKey: ['outputs', 'export', making?.id ?? ''],
@@ -168,25 +250,23 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     if (to) return <Navigate to={to.to} state={to.state} replace />;
   }
 
-  const show = (k: CardKey) => {
-    setCard(k);
-    const p = new URLSearchParams(loc.search);
-    p.set('k', k);
-    nav(`${loc.pathname}?${p.toString()}`, { replace: true });
-  };
-
   const onGo = async (reason?: string) => {
     if (busy || making) return;
     if (why) {
-      toast(card !== 'tbl' ? why : kind === 'work' || access === 'scope' ? `${why} — 미리보기는 볼 수 있습니다` : '산출물 내려받기는 모델러 · DA · 기관 담당자 · 감리만 할 수 있습니다 — 조회 전용 계정은 미리보기만', 'info');
+      toast(why === PII_ROLE_WHY || why === PICK_WHY || snapPending ? why : kind === 'work' || access === 'scope' ? `${why} — 미리보기는 볼 수 있습니다` : '산출물 내려받기는 모델러 · DA · 기관 담당자 · 감리만 할 수 있습니다 — 조회 전용 계정은 미리보기만', 'info');
       return;
     }
     // 사유 없이 다시 누른 경우: 같은 기준의 불명확했던 요청이 있으면 그 본문(사유 포함) · 그 키 그대로
-    const fresh: ExportBody = { kind: 'table_def', ...basisQ, ...(reason ? { reason } : {}) };
+    const fresh: ExportBody = exportBodyOf({ card, format: fmt, basis: basisQ, pick: pickIds, ...(reason ? { reason } : {}) });
     const same = (a: ExportBody, b: ExportBody) => JSON.stringify({ ...a, reason: undefined }) === JSON.stringify({ ...b, reason: undefined });
     // 결과 모름 요청은 그 계정 정체에서만 이어받는다 — 정체가 바뀌었으면(D-056 epoch) 본문 · 키를 버린다(TP3003-03)
     const held = unclear && unclear.epoch === identityEpochNow() ? unclear : null;
     const body = reason === undefined && held && same(held.body, fresh) ? held.body : fresh;
+    // 늘 사유가 필요한 종류(개인정보 컬럼 목록)는 요청 전에 사유 상자(목업 askReason · R-14) — 이어받는 본문에 사유가 있으면 그대로
+    if (asksReasonFirst(card) && !body.reason) {
+      setAsk({ piiCount: null });
+      return;
+    }
     const k = { key: held && JSON.stringify(held.body) === JSON.stringify(body) ? held.key : newIdemKey(), epoch: identityEpochNow() };
     setBusy(true);
     try {
@@ -194,7 +274,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
       // 기다리는 사이 정체가 바뀌었으면 앞 계정의 키를 남기지 않는다
       setUnclear(idemOutcome(r) === 'unclear' && k.epoch === identityEpochNow() ? { body, key: k.key, epoch: k.epoch } : null);
       if (r.ok) {
-        setMaking({ id: r.data.id, label: verLabel });
+        setMaking({ id: r.data.id, label: verLabel, card, kind });
         return;
       }
       if (r.status === 401 || isPwChangeOnly(r.status, r.error)) {
@@ -335,11 +415,41 @@ function OutputsScreen({ areaId }: { areaId: string }) {
           <div className="rp-body">
             <div className="field">
               <label htmlFor="o-scope">범위</label>
-              <select className="input" id="o-scope">
-                <option>업무 영역 · {area!.name}</option>
-                <option>선택한 테이블</option>
+              <select className="input" id="o-scope" value={scope} onChange={(e) => setScope(e.target.value === 'pick' ? 'pick' : 'area')}>
+                <option value="area">업무 영역 · {area!.name}</option>
+                <option value="pick">선택한 테이블</option>
               </select>
             </div>
+            {scope === 'pick' ? (
+              <div className="field" id="o-pick" role="group" aria-label="범위에 넣을 테이블">
+                <div className="caption muted u-mb-4" id="o-pick-n">
+                  고른 테이블 {pickIds?.length ?? 0} / {ents.length}
+                </div>
+                <div className="prev gs-list">
+                  {ents.map((e) => (
+                    <label key={e.entityId} className="flex caption">
+                      <input
+                        type="checkbox"
+                        value={e.entityId}
+                        checked={picked.has(e.entityId)}
+                        onChange={(ev) =>
+                          setPicked((s) => {
+                            const n = new Set(s);
+                            if (ev.target.checked) n.add(e.entityId);
+                            else n.delete(e.entityId);
+                            return n;
+                          })
+                        }
+                      />
+                      {e.phys ? <span className="mono">{e.phys}</span> : null}
+                      <span>{e.name}</span>
+                    </label>
+                  ))}
+                  {compQ.data && !ents.length ? <div className="caption muted u-tc">이 버전에는 테이블이 없습니다</div> : null}
+                  {!compQ.data && !compQ.error ? <div className="caption muted u-tc">불러오는 중…</div> : null}
+                </div>
+              </div>
+            ) : null}
             <div className="field-row">
               <div className="field">
                 <label htmlFor="o-ver">기준 버전</label>
@@ -361,8 +471,8 @@ function OutputsScreen({ areaId }: { areaId: string }) {
               </div>
               <div className="field">
                 <label htmlFor="o-fmt">형식</label>
-                <select className="input" id="o-fmt" key={card}>
-                  {(card === 'tbl' ? ['xlsx'] : cardInfo.fmts).map((f) => (
+                <select className="input" id="o-fmt" value={fmt} onChange={(e) => setFmt(e.target.value)}>
+                  {cardInfo.fmts.map((f) => (
                     <option key={f}>{f}</option>
                   ))}
                 </select>
@@ -380,7 +490,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
             </label>
             <div className="section-t">미리보기</div>
             <div className="prev" id="o-prev">
-              <Preview card={card} title={cardInfo.title} verLabel={verLabel} comp={compQ.data} compPending={compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} />
+              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' ? { caption: erdCaptionOf(kind, kind === 'confirmed' ? confVer : area!.version.ver), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: kind === 'confirmed' ? confVer : area!.version.ver, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : snap }) } : null} comp={compQ.data} compPending={compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} />
             </div>
             <div className={`banner u-mt-12${note.tone ? ` ${note.tone}` : ''}`} id="o-note">
               <div>
@@ -400,7 +510,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
                   </button>
                 </>
               ) : making ? (
-                `만드는 중… (${making.label})`
+                progressOf(making.card, making.kind, making.label)
               ) : (
                 ''
               )}
@@ -420,7 +530,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
             </button>
             {ask ? (
               <ReasonDialog
-                title="개인정보 컬럼이 든 테이블 정의서 만들기"
+                title={reasonTitleOf(card)}
                 piiCount={ask.piiCount}
                 onCancel={() => setAsk(null)}
                 onOk={(v) => {
@@ -441,7 +551,31 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   );
 }
 
-function Preview(p: { card: CardKey; title: string; verLabel: string; comp?: Compliance; compPending: boolean; compError: boolean; onRetry: () => void }) {
+function Preview(p: { card: CardKey; title: string; verLabel: string; erd: { caption: string; rows: Array<[string, string]> } | null; comp?: Compliance; compPending: boolean; compError: boolean; onRetry: () => void }) {
+  if (p.erd) {
+    // 공식 ERD — 머리(표기 · 배치 · 용지) + 표제란(목업 P.erd · erdTitle)
+    return (
+      <>
+        <div className="ph">{p.erd.caption}</div>
+        <table>
+          <thead>
+            <tr>
+              <th>표제란</th>
+              <th>값</th>
+            </tr>
+          </thead>
+          <tbody>
+            {p.erd.rows.map(([k, v]) => (
+              <tr key={k}>
+                <td>{k}</td>
+                <td>{v}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </>
+    );
+  }
   if (p.card === 'cmp') {
     const c = p.comp;
     return (
@@ -488,7 +622,7 @@ function Preview(p: { card: CardKey; title: string; verLabel: string; comp?: Com
       <table>
         <tbody>
           <tr className="er none">
-            <td className="caption muted u-tc">{p.card === 'tbl' ? '미리보기는 만든 파일에서 확인하세요 — [만들기]로 기관 양식 파일을 만듭니다' : '이 산출물은 다음 단계에서 만듭니다'}</td>
+            <td className="caption muted u-tc">미리보기는 만든 파일에서 확인하세요 — [만들기]로 기관 양식 파일을 만듭니다</td>
           </tr>
         </tbody>
       </table>

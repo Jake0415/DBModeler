@@ -235,8 +235,13 @@ describe('산출물(SC-38 최소분)', () => {
     expect(goWhyOf('tbl', 'work', 'ok')).toBe('승인된 확정본만 내려받을 수 있습니다');
     expect(goWhyOf('tbl', 'confirmed', 'scope')).toBe('담당 시스템의 산출물만 내려받을 수 있습니다');
     expect(goWhyOf('tbl', 'confirmed', 'role')).toBe('조회 전용 — 내려받기는 모델러 · DA · 기관 담당자 · 감리');
-    expect(goWhyOf('erd', 'confirmed', 'ok')).toBe('이 산출물은 아직 만들 수 없습니다 — 지금은 테이블 정의서만 만듭니다');
-    expect(goWhyOf('cmp', 'confirmed', 'ok')).toBe('이 산출물은 아직 만들 수 없습니다 — 지금은 테이블 정의서만 만듭니다');
+    expect(goWhyOf('erd', 'confirmed', 'ok')).toBe('');
+    expect(goWhyOf('cmp', 'confirmed', 'ok')).toBe('');
+    expect(goWhyOf('sec', 'confirmed', 'ok', { roles: ['modeler'] })).toBe('개인정보 컬럼 목록은 DA · 기관 담당자 · 감리만 내려받을 수 있습니다');
+    expect(goWhyOf('sec', 'confirmed', 'ok', { roles: ['da'] })).toBe('');
+    expect(goWhyOf('sec', 'work', 'scope', { roles: ['modeler'] })).toBe('승인된 확정본만 내려받을 수 있습니다');
+    expect(goWhyOf('tbl', 'confirmed', 'ok', { pickEmpty: true })).toBe('범위에 넣을 테이블을 고르세요 — 왼쪽 트리나 아래 목록에서');
+    expect(goWhyOf('tbl', 'work', 'ok', { pickEmpty: true })).toBe('승인된 확정본만 내려받을 수 있습니다');
   });
   it('[ST-R08] 최근 만든 산출물 행 — 일시 · 이름 · 기준 · 만든 사람', () => {
     expect(recentRowOf(exportItem({ id: uuidOf(1), at: '2026-12-08T09:05:00Z' }), '인사관리')).toEqual({ when: localWhen('2026-12-08T09:05:00Z'), what: '테이블 정의서', basis: '인사관리 · v3 확정본', by: '김모델' });

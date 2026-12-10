@@ -3,7 +3,7 @@
 // 응답 SQL · 점검은 이 안에서 @neodb/rules ddl()로 만든다. 파일 내려받기는 화면이 같은 출처 fetch를 쓰므로 installFetch로 전역 fetch를 이 서버로 돌린다.
 import { vi } from 'vitest';
 import type { Area, DdlBasis, DdlView, Export, Me, System } from '@neodb/api-client';
-import { DDL_ENDED_STEP_NAME, DDL_PRESETS, DDL_SCOPES, DEFAULT_LOGICAL_TYPES, DEFAULT_NAMING_TEMPLATE, ddlFileName, defaultCheckPolicy, type DdlBasisKind, type DdlPreset, type DdlScope } from '@neodb/domain';
+import { DDL_ENDED_STEP_NAME, DDL_PRESETS, DDL_SCOPES, DEFAULT_LOGICAL_TYPES, DEFAULT_NAMING_TEMPLATE, ERD_RENDER_TOKEN_REJECTS, EXPORT_FORMATS, EXPORT_KINDS, EXPORT_SCOPES, canExportKind, checkExportCreate, ddlFileName, defaultCheckPolicy, exportFileName, exportKindSpec, exportNeedsReason, type DdlBasisKind, type DdlPreset, type DdlScope, type ExportCreateInput, type ExportFormat, type ExportKind, type ExportScope } from '@neodb/domain';
 import { complianceOf, ddl, denyCodeOf, type CompliancePolicy, type DdlModel } from '@neodb/rules';
 import { meToActor, rulesCtxFor } from '../src/session/access';
 import type { Responder } from './render';
@@ -82,6 +82,8 @@ export interface FakeOutputs {
   /** 열린 버전에 연결된 사본 ID(702 model_versions.snapshot_id — FakeCopy.snapshotId, 없으면 해시와 대조) — null이면 연결 없음(결재 중 사본을 고르지 않는다, F-496) */
   openSnap: string | null;
   sent: Array<{ url: string; method: string; body: unknown; headers: Headers }>;
+  /** 렌더 입력(501 계약 GET /exports/{id}/render-input?rt= — 세션 없음 · 일회 토큰). running이면 첫 사용에 consumed */
+  renders: Record<string, { rt: string; input: unknown; state: 'running' | 'consumed' | 'queued' }>;
 }
 
 type Reply = { status: number; body: unknown };
@@ -129,7 +131,7 @@ export const exportItem = (o: Partial<Export> & { id: string }): Export => ({
   kind: 'table_def', systemCode: 'ERP', areaId: 'a1', ver: 3, basisKind: 'confirmed', docId: 'AP-2026-0012', snapshotHash: CONF.snapshotHash!,
   fileName: tableDefName('인사관리', o.ver ?? 3, o.basisKind ?? 'confirmed'), by: 'tmodin', byName: '김모델', at: '2026-12-08T09:00:00.000000Z', status: 'done',
   dbms: 'Oracle', preset: null, options: {}, namingTemplate: { id: 'default', ver: 1 }, typeRulesVer: 1, rendererVer: 1,
-  fileSha256: o.status && o.status !== 'done' ? null : 'a'.repeat(64), bytes: o.status && o.status !== 'done' ? null : 4, lineCount: null, piiCols: 0, reason: null, ...o,
+  fileSha256: o.status && o.status !== 'done' ? null : 'a'.repeat(64), bytes: o.status && o.status !== 'done' ? null : 4, lineCount: null, piiCols: 0, reason: null, format: 'xlsx', entityIds: null, renderMeta: null, ...o,
 });
 
 /** 702 compliancePolicy(outputs.service.ts) — 기본 검사 기준 + 시스템 DBMS(F-491) */
@@ -183,6 +185,7 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
     queue: {},
     openSnap: null,
     sent: [],
+    renders: {},
     responder: (url, init) => {
       const method = init.method ?? 'GET';
       const body = json(init);
@@ -323,17 +326,37 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
           comments: (v.comments as boolean | undefined) ?? true, fk: (v.fk as boolean | undefined) ?? true, expectedHash: v.expectedHash as string, reason: reasonOf(v.reason),
         };
       };
-      /** 702 parseCreate */
-      const parseCreate = (v: unknown): Reply | { basis: DdlBasisKind | null; ver: number | null; snap: string | null; reason: string | null } => {
+      /**
+       * 702 parseCreate + 501 계약(ExportCreate — kind 7종 · format · scope · entityIds · fromVer · erd). 모양(타입 · 모르는 칸)은 MALFORMED,
+       * 업무 검사는 @neodb/domain checkExportCreate 그대로(첫 문제 하나 → 400)
+       */
+      const parseCreate = (v: unknown): Reply | { kind: ExportKind; format: ExportFormat; basis: DdlBasisKind | null; ver: number | null; snap: string | null; reason: string | null; entityIds: string[] | null; erd: ExportCreateInput['erd'] } => {
         if (!isObj(v)) return malformed();
-        for (const k of Object.keys(v)) if (!['kind', 'basis', 'ver', 'snap', 'reason'].includes(k)) return malformed(k);
+        for (const k of Object.keys(v)) if (!['kind', 'format', 'basis', 'ver', 'snap', 'scope', 'entityIds', 'reason', 'fromVer', 'erd'].includes(k)) return malformed(k);
         if (v.kind === undefined || v.kind === null) return malformed('kind');
-        if (v.kind !== 'table_def') return badFormat('kind');
+        if (typeof v.kind !== 'string' || !(EXPORT_KINDS as readonly string[]).includes(v.kind) || v.kind === 'ddl') return badFormat('kind');
+        if (v.format !== undefined && (typeof v.format !== 'string' || !(EXPORT_FORMATS as readonly string[]).includes(v.format))) return badFormat('format');
         if (v.basis !== undefined && (typeof v.basis !== 'string' || !KINDS.includes(v.basis))) return badFormat('basis');
         if (v.ver !== undefined && (typeof v.ver !== 'number' || !Number.isInteger(v.ver) || v.ver < 1)) return badFormat('ver');
         if (v.snap !== undefined && v.snap !== null && (typeof v.snap !== 'string' || v.snap.length > 64)) return badFormat('snap');
+        if (v.scope !== undefined && (typeof v.scope !== 'string' || !(EXPORT_SCOPES as readonly string[]).includes(v.scope))) return badFormat('scope');
+        if (v.entityIds !== undefined && (!Array.isArray(v.entityIds) || v.entityIds.some((x) => typeof x !== 'string'))) return malformed('entityIds');
         if (v.reason !== undefined && v.reason !== null && (typeof v.reason !== 'string' || v.reason.length > 500)) return badFormat('reason');
-        return { basis: (v.basis as DdlBasisKind | undefined) ?? null, ver: (v.ver as number | undefined) ?? null, snap: typeof v.snap === 'string' && v.snap ? v.snap : null, reason: reasonOf(v.reason) };
+        const input: ExportCreateInput = {
+          kind: v.kind as ExportKind,
+          ...(v.format !== undefined ? { format: v.format as ExportFormat } : {}),
+          ...(v.scope !== undefined ? { scope: v.scope as ExportScope } : {}),
+          ...(v.entityIds !== undefined ? { entityIds: v.entityIds as string[] } : {}),
+          ...(typeof v.reason === 'string' ? { reason: v.reason } : {}),
+          ...(v.fromVer !== undefined ? { fromVer: v.fromVer as number } : {}),
+          ...(v.erd !== undefined ? { erd: v.erd as ExportCreateInput['erd'] } : {}),
+        };
+        const p = checkExportCreate(input);
+        if (p) return err(400, p.code, '저장하지 않았습니다. 입력 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요', { field: p.detail.field, detail: p.detail });
+        return {
+          kind: input.kind, format: input.format ?? exportKindSpec(input.kind).formats[0]!, basis: (v.basis as DdlBasisKind | undefined) ?? null, ver: (v.ver as number | undefined) ?? null,
+          snap: typeof v.snap === 'string' && v.snap ? v.snap : null, reason: reasonOf(v.reason), entityIds: input.entityIds ? [...input.entityIds] : null, erd: input.erd,
+        };
       };
       /** 내려받기 · 만들기 기준 — 확정본 · 결재 중 제출 사본만(M-7). 작업본 · 반려 · 회수는 409 CONFLICT_STATE detail { reason, step? } */
       const notDownloadable = (c: FakeCopy, action: string): Reply | null =>
@@ -453,9 +476,19 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
         if (isReply(c)) return c;
         const st = notDownloadable(c, '산출물을 만들기');
         if (st) return st;
-        const pii = piiOf(c, 'area', []);
-        if (pii && !b.reason) return err(400, 'VALIDATION_REQUIRED_INPUT', '저장하지 않았습니다. 사유을(를) 입력하지 않았습니다. 사유을(를) 입력하세요', { field: 'reason', detail: { piiCount: pii } });
-        const x = exportItem({ id: uuidOf(f.exports.length + 1), ver: c.basis.ver, basisKind: c.basis.kind as 'confirmed' | 'review', docId: c.basis.docId, snapshotHash: c.basis.snapshotHash!, status: 'queued', fileName: tableDefName(f.area.name, c.basis.ver, c.basis.kind), piiCols: pii, reason: b.reason });
+        // 501: 개인정보 산출물 역할 제한(canExportKind — 403 FORBIDDEN detail.reason piiRole) · 사본에 없는 엔터티(400 unknownEntities)
+        if (!canExportKind(f.me ? meToActor(f.me).roles : [], b.kind)) return err(403, 'FORBIDDEN', '개인정보 컬럼 목록은 DA · 기관 담당자 · 감리만 내려받을 수 있습니다', { detail: { reason: 'piiRole' } });
+        if (b.entityIds) {
+          const have = new Set(live(c.model).map((e) => e.id));
+          const ids = b.entityIds.filter((id) => !have.has(id));
+          if (ids.length) return err(400, 'VALIDATION_FORMAT', '저장하지 않았습니다. 입력 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요', { field: 'entityIds', detail: { field: 'entityIds', reason: 'unknownEntities', ids } });
+        }
+        const pii = piiOf(c, b.entityIds ? 'pick' : 'area', b.entityIds ?? []);
+        if (exportNeedsReason(b.kind, pii, b.erd) && !b.reason) return err(400, 'VALIDATION_REQUIRED_INPUT', '저장하지 않았습니다. 사유을(를) 입력하지 않았습니다. 사유을(를) 입력하세요', { field: 'reason', detail: { piiCount: pii } });
+        const x = exportItem({
+          id: uuidOf(f.exports.length + 1), kind: b.kind, format: b.format, entityIds: b.entityIds, ver: c.basis.ver, basisKind: c.basis.kind as 'confirmed' | 'review', docId: c.basis.docId, snapshotHash: c.basis.snapshotHash!, status: 'queued',
+          fileName: exportFileName({ model: safeFilePart(f.area.name), kind: b.kind, ver: c.basis.ver, basis: c.basis.kind as 'confirmed' | 'review', format: b.format }), piiCols: pii, reason: b.reason,
+        });
         f.exports.unshift(f.autoDone ? { ...x, status: 'done', fileSha256: 'b'.repeat(64), bytes: 4 } : x);
         return { status: 202, body: x };
       }
@@ -486,6 +519,26 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
         if (!UUID_RE.test(id)) return malformed('id');
         const x = f.exports.find((e) => e.id === id);
         return x ? { status: 200, body: x } : notFound;
+      }
+      // 501 exportsRenderInput — 세션을 보지 않는다(security 비움). 검사 순서: rt 없음 401 missing → 토큰 틀림 401 signature → 없음 404 → running 아님 409 notRunning · 이미 씀 409 consumed
+      m = /^\/api\/v1\/exports\/([^/]+)\/render-input$/.exec(path);
+      if (m && method === 'GET') {
+        const r = take('renderInput');
+        if (r) return r;
+        const id = decodeURIComponent(m[1]!);
+        const rt = q.get('rt');
+        const deny = (reason: keyof typeof ERD_RENDER_TOKEN_REJECTS) => {
+          const d = ERD_RENDER_TOKEN_REJECTS[reason];
+          return err(d.status, d.code, '렌더 입력을 줄 수 없습니다', { detail: { reason } });
+        };
+        if (!rt) return deny('missing');
+        const x = f.renders[id];
+        if (x && x.rt !== rt) return deny('signature');
+        if (!x) return deny('notFound');
+        if (x.state === 'consumed') return deny('consumed');
+        if (x.state !== 'running') return deny('notRunning');
+        x.state = 'consumed';
+        return { status: 200, body: x.input };
       }
       m = /^\/api\/v1\/exports\/([^/]+)\/file$/.exec(path);
       if (m && method === 'GET') {
