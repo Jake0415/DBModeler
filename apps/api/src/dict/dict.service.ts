@@ -1,6 +1,6 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { apiError, type Actor, type DictKind, type DictSearchItem } from '@neodb/domain';
-import { canUser, capTotal } from '@neodb/rules';
+import { canUser, capTotal, dictUsageSplit } from '@neodb/rules';
 import type { Pool } from 'pg';
 import { baseCtx } from '../auth/guards.js';
 import { DB, POOL, type Db } from '../common/db.provider.js';
@@ -9,7 +9,7 @@ import { appliedHistory } from '../approvals/apply.sql.js';
 import { AppError, fail } from '../common/errors.js';
 import { encodeDictCursor, type DictSearchQuery } from './dict.query.js';
 import { buildSearchSql, KIND_TABLE, type SearchEnv } from './dict.sql.js';
-import { loadUsages, loadUseCounts, loadUsedRefKeys } from './dict-usage.js';
+import { loadUsageRows, loadUseCounts, loadUsedRefKeys, USAGE_MAX } from './dict-usage.js';
 
 export interface DictSearchPage {
   items: DictSearchItem[];
@@ -189,12 +189,14 @@ export class DictService {
     const r = rows[0];
     if (!r) throw fail('NOT_FOUND');
     const empty: RefList = { items: [], total: 0 };
-    const rel = { words: empty, terms: empty, domain: null as Ref | null, codes: empty };
+    const rel: { words: RefList; terms: RefList; domain: Ref | null; codes: RefList; domains?: RefList } = { words: empty, terms: empty, domain: null, codes: empty };
     let word = null, domain = null, term = null, code = null;
     if (kind === 'word') {
       const cls = r.domain_class_id ? (await this.pool.query<{ name: string }>('select name from dict.domain_classes where id = $1', [r.domain_class_id])).rows[0]?.name ?? null : null;
       word = { isFormat: r.is_format, domainClass: cls, entityWord: r.entity_word, entitySuffix: r.entity_suffix ?? null };
       rel.terms = await this.refs2(await this.refs('term', 'word_ids @> array[$1::text]', id), await this.refs('entity-term', 'word_ids @> array[$1::text]', id));
+      // F-306 — 형식단어면 같은 분류 도메인 전부(여럿일 수 있어 domain 하나가 아니라 domains 목록 — 계약 DictRelations.domains)
+      if (r.is_format && r.domain_class_id) rel.domains = await this.refs('domain', 'class_id = $1', String(r.domain_class_id));
     } else if (kind === 'domain') {
       const names = (await this.pool.query<{ g: string | null; c: string | null }>(
         'select (select name from dict.domain_groups where id = $1) as g, (select name from dict.domain_classes where id = $2) as c', [r.group_id ?? null, r.class_id ?? null])).rows[0]!;
@@ -223,15 +225,23 @@ export class DictService {
       rel.domain = await this.one('domain', r.domain_id as string | null);
     }
     // 사용처 — 지금 DB의 계정 · 지금 판정 입력으로(열람 필터). 상세에는 50건까지, 볼 수 있는 전체 수는 usageTotal(T-P2-G6F16)
-    const usage = await loadUsages(this.db, baseCtx(), actor, kind, { id, name: String(r.name ?? '') });
+    const ur = await loadUsageRows(this.db, baseCtx(), actor, kind, { id, name: String(r.name ?? '') });
+    const usage = { total: ur.current.length, items: ur.current.slice(0, USAGE_MAX) };
+    // 삭제 담기 영향 나눔(F-802 · 계약 usageSplit) — 볼 수 있는 버전 전부를 상태별로(결재 영향 doc-impact와 같은 셈): 작업본 = 사용 컬럼(엔터티 용어는 엔터티) 수 ·
+    // 결재 중 = 결재 중 버전(모델 문서) 수 · 확정본 = 확정본 버전 수
+    const cols = ur.all.filter((u) => u.kind === (kind === 'entity-term' ? 'entity' : 'attr'));
+    const vers = (s: string) => new Set(cols.filter((u) => u.state === s).map((u) => `${u.areaId}:${u.ver}`)).size;
+    const usageSplit = dictUsageSplit(cols, { review: vers('review'), confirmed: vers('confirmed') });
     return {
       id: r.id, kind, src: r.src, editionVer: r.edition_ver ?? null, status: r.status, ver: r.ver, name: r.name, abbr: r.abbr, eng: r.eng, description: r.description,
       synonyms: r.synonyms ?? [], forbidden: r.forbidden ?? [], enactRound: r.enact_round, updatedAt: iso(r.updated_at),
+      // 적용 범위(다섯 종류 모두 — 0022 · D-073 · F-693): 변경 신청 after.scope · targetSystem의 원본
+      scope: r.scope, targetSystem: r.scope === 'system' ? (r.target_system ?? null) : null,
       word, domain, term, code, relations: rel,
       // 사용처 = 판정 투영(attr_idx · entity_idx)에서 이 항목을 쓰는 모델 속성 · 엔터티 — 조회 범위(model.view) 밖 시스템은 뺀다(T-P2-G6F11, dict-usage.ts).
       // 이력 = 반영된 결재 문서 항목(최신 먼저 — 끝난 변경만이라 열람 필터 없음, T-P2-203).
       // 진행 중 신청 = 이 항목을 수정 예약한 결재 중 문서(열람 판정 — 못 보면 visible: false, T-P2-202)
-      usages: usage.items, usageTotal: usage.total, history: await appliedHistory(this.db, kind, id), pending: await pendingForItem(this.db, actor, kind, id),
+      usages: usage.items, usageTotal: usage.total, usageSplit, history: await appliedHistory(this.db, kind, id), pending: await pendingForItem(this.db, actor, kind, id),
     };
   }
 }

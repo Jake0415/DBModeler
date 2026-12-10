@@ -145,6 +145,19 @@ describe('통합: 사전 검색 필터 · 최근 변경 순(T-P3-008)', () => {
     expect(p.items.map((x) => x.id)).toEqual(['W-1', 'W-C2', 'W-C3', 'W-C1']);
   });
 
+  it('[F-693 · BH-dictionary-069] 상세 적용 범위 — 다섯 종류 모두 scope · targetSystem · [F-306] 형식단어는 같은 분류 도메인 전부(relations.domains)', async () => {
+    const w = await req('GET', '/dictionary/word/W-2', 'tmod');
+    expect(w.status, w.raw).toBe(200);
+    expect(w.body).toMatchObject({ scope: 'system', targetSystem: 'ERP' });
+    expect((await req('GET', '/dictionary/term/T-1', 'tmod')).body).toMatchObject({ scope: 'common', targetSystem: null });
+    await owner(`insert into dict.domain_classes (id, src, group_id, name) values ('C-1', 'org', 'G-A', '번호')`);
+    await owner(`update dict.domains set class_id = 'C-1' where id in ('D-1', 'D-2')`);
+    await owner(`insert into dict.words (id, src, name, abbr, chosung, is_format, domain_class_id) values ('W-F', 'org', '번호', 'NO', '', true, 'C-1')`);
+    const f = await req('GET', '/dictionary/word/W-F', 'tmod');
+    expect((f.body.relations as { domains: { items: Array<{ id: string }>; total: number } }).domains).toMatchObject({ total: 2, items: [{ id: 'D-2' }, { id: 'D-1' }] });
+    expect(((await req('GET', '/dictionary/word/W-1', 'tmod')).body.relations as J).domains).toBeUndefined();
+  });
+
   it('[F-305] 필터 400 — 모르는 상태 · 하한 > 상한 · disc 빈 값 · recent + cursor', async () => {
     for (const qs of ['st=x', 'flen=10-1', 'disc=', 'since=3', 'fdom=z']) {
       const b = await req('GET', `/dictionary/search?${qs}`, 'tmod');
