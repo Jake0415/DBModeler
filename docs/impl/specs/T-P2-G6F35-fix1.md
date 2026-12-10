@@ -13,11 +13,11 @@ worktree: 기존 t-p2-g6f35(환경 준비됨). db:up · npm install 금지.
 4. **TPG6F35-04 (높음)** apps/web/src/pages/model-confirm/ConfirmButton.tsx 129줄 ‘v<기준> 확정본과 비교’: 옛 형식 확정 사본(원본 본문 없음 — 마이그레이션 0009_snapshots_exports.sql 97 ~ 105)을 빈 모델로 세어 전부 추가 · 변경 없음으로 안내한다. 고침: 사본의 meta.origin · 본문 형식을 확인해 비교할 수 없는 사본이면 목업 model.html 2811의 읽기 실패 토스트. 단위 시험 RED→GREEN(옛 형식 사본 → 실패 토스트, 비교 결과 안내 없음).
 
 ## 함께 고칠 것(관문 안정)
-5. **TPG6F35-06 (중간)** e2e/fixtures/import-worker.ts 12 ~ 31줄 · model-g6b04.spec.ts 54줄: worker 준비가 시간 초과면 프로세스를 띄운 채 핸들을 돌려주지 않아 종료 훅이 정리하지 못한다. 고침: 준비 실패 시 시작 함수가 자식 프로세스를 끝내고 종료를 확인한 뒤 오류를 던진다. 종료 훅의 worker 정리는 finally로(다른 정리 실패와 무관하게). 관문에서 남는 프로세스가 없게.
+5. **TPG6F35-06 (중간)** e2e/fixtures/import-worker.ts 12 ~ 31줄 · model-g6b04.spec.ts 54줄: worker 준비가 시간 초과면 프로세스를 띄운 채 핸들을 돌려주지 않아 종료 훅이 정리하지 못한다. 고침: **import-worker.ts의 준비 실패 정리(자식 종료 후 다시 던지기)는 G6F36 수정 1이 고친다 — 이 작업에서는 import-worker.ts를 고치지 않는다**(main 병합 뒤 반영 확인). 이 작업은 model-g6b04 등 맡은 파일에서 종료 훅의 worker 정리는 finally로(다른 정리 실패와 무관하게). 관문에서 남는 프로세스가 없게.
 - 중간 05([시점 비교 열기] 토스트 동작) · 07(278 정규식에 ‘(Oracle 전용)’까지 단언)은 followups F-817 · F-818 — 고치지 않아도 된다.
 
 ## 범위
-- apps/web · 맡은 시험 파일(model-g6b01 · model-g6b04 등 원래 지시서의 파일) · e2e/fixtures/import-worker.ts. 다른 공용 도우미 · 목업 · 계약이 필요하면 ask.
+- apps/web · 맡은 시험 파일(model-g6b01 · model-g6b04 등 원래 지시서의 파일) (e2e/fixtures/import-worker.ts는 고치지 않음 — G6F36 몫). 다른 공용 도우미 · 목업 · 계약이 필요하면 ask.
 
 ## 검사(G1 — 고친 범위만)
 - 먼저 main을 병합.
