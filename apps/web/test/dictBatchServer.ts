@@ -161,6 +161,8 @@ function headersOf(init: RequestInit): Record<string, string> {
 
 export function fakeBatches(me: Me): FakeBatches {
   const auth = fakeAuth(me);
+  /** 파일 머리글로 정한 처음 매핑(첫 열 매핑 PUT 때 붙잡음) — 매핑 PUT은 늘 이것에 요청 overrides만 적용 */
+  const baseMap: Partial<Record<DictBatchKind, HeaderMapLite>> = {};
   const f: FakeBatches = {
     state: { batch: null, reads: 0 },
     upload: [],
@@ -237,9 +239,14 @@ export function fakeBatches(me: Me): FakeBatches {
         if (b.status !== 'ready' && b.status !== 'failed') return { status: 409, body: { code: 'CONFLICT_STATE', message: '지금 상태에서는 할 수 없습니다' } };
         const s = stale();
         if (s) return s;
-        if (f.fail?.code === 'HEADER_MISSING') f.fail = null;
         const ov = ((body as { overrides?: Record<string, string | null> } | undefined)?.overrides ?? {}) as Record<string, string | null>;
-        f.headerMap = { [b.kind]: applyOverrides(f.headerMap[b.kind] ?? HEADERS[b.kind], ov) };
+        // 계약(1136줄): 요청 overrides만 mapHeaders에 적용 — 이전 PUT의 선택에 덧씌우지 않고 파일 머리글(처음 매핑)에서 다시 계산(TP3104-R2-01)
+        const base = (baseMap[b.kind] ??= f.headerMap[b.kind] ?? HEADERS[b.kind]);
+        const m = applyOverrides(base, ov);
+        f.headerMap = { [b.kind]: m };
+        // 필수 열이 여전히 없으면 다시 failed(HEADER_MISSING)
+        if (m.missing.length) f.fail = { code: 'HEADER_MISSING', msg: '필수 열이 없습니다' };
+        else if (f.fail?.code === 'HEADER_MISSING') f.fail = null;
         Object.assign(b, { status: 'reading', state: '검증 중', errorCode: null, errorMsg: null, progress: 0, rowsDone: 0, counts: null, rev: b.rev + 1 });
         f.state.reads = 0;
         return { status: 202, body: { ...b } };

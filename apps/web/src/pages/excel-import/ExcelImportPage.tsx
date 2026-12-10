@@ -45,11 +45,13 @@ import {
   mapNote,
   mapOk,
   mapRows,
+  mappingOverrides,
   missingText,
   modeFromParam,
   newBatchToast,
   nextDisabled,
   nextLabel,
+  overridesBody,
   prevDisabled,
   progressText,
   recentRow,
@@ -333,6 +335,15 @@ export function ExcelImportPage() {
     },
     [port, toast],
   );
+  /** 열 매핑 PUT에 보낼 전체 overrides — 미리보기와 같은 함수(mappingOverrides). 머리글을 못 읽었으면 고른 값만 */
+  const fullOv = (picked: Record<number, string | null>): Record<number, string | null> => {
+    if (!hm) return picked;
+    try {
+      return mappingOverrides(kind, hm, picked);
+    } catch {
+      return picked;
+    }
+  };
   const handleAuthRef = useRef(handleAuth);
   handleAuthRef.current = handleAuth;
 
@@ -447,7 +458,8 @@ export function ExcelImportPage() {
             }
           }
           if (b.status !== 'ready' && b.status !== 'failed') return;
-          const r = await port.mapping(b.id, b.rev, Object.fromEntries(Object.entries(ov).map(([i, k]) => [String(i), k])));
+          // 미리보기와 같은 전체 매핑(서버 확정 + 지금 고친 열) — 서버는 요청 overrides만 적용하므로 새 선택만 보내면 앞서 고른 필수 열이 빠진다(TP3104-R2-01)
+          const r = await port.mapping(b.id, b.rev, overridesBody(fullOv(ov)));
           if (!mounted.current) return;
           if (!r.ok) {
             if (!handleAuth(r.status, r.error)) toast(failureSentence('열 매핑을 저장하지 못했습니다', r.error), 'danger');
@@ -513,10 +525,7 @@ export function ExcelImportPage() {
   const preview: HeaderMapLite | null = hm
     ? (() => {
         try {
-          const spec = DICT_BATCH_HEADER_SPECS[kind] as unknown as HeaderSpec;
-          const auto = mapHeaders(headers, spec).columns;
-          const fixed = Object.fromEntries(hm.columns.filter((c) => c.status !== 'duplicate' && (auto[c.index]?.key ?? null) !== c.key).map((c) => [c.index, c.key]));
-          const m = mapHeaders(headers, spec, { ...fixed, ...ov });
+          const m = mapHeaders(headers, DICT_BATCH_HEADER_SPECS[kind] as unknown as HeaderSpec, mappingOverrides(kind, hm, ov));
           return { columns: m.columns, missing: m.missing, req: m.req, legacy: m.legacy };
         } catch {
           return hm;

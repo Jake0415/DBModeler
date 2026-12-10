@@ -18,7 +18,28 @@ import {
   type DictBatchStateLabel,
   type DictRowValues,
 } from '@neodb/domain';
+import { mapHeaders, type HeaderSpec } from '@neodb/rules';
 import type { HeaderMapLite } from './types';
+
+/* ---------- 열 매핑(3단계) ---------- */
+
+/**
+ * 열 매핑 전체 overrides — 미리보기와 열 매핑 PUT이 같은 값을 쓴다(TP3104-R1-01 · R2-01).
+ * 계약(dict-batch PUT mapping): 서버는 요청 overrides만 mapHeaders에 적용한다 — 이전에 고른 열을 기억하지 않는다.
+ * 그래서 서버가 확정한 매핑(머리글만으로 정해지는 연결과 다른 열 = 앞서 고른 열) 위에 지금 고른 값(picked)을 얹어 늘 전체를 보낸다.
+ */
+export function mappingOverrides(kind: DictBatchKind, hm: HeaderMapLite, picked: Record<number, string | null>): Record<number, string | null> {
+  const spec = DICT_BATCH_HEADER_SPECS[kind] as unknown as HeaderSpec;
+  const auto = mapHeaders(
+    hm.columns.map((c) => c.header),
+    spec,
+  ).columns;
+  const fixed = Object.fromEntries(hm.columns.filter((c) => c.status !== 'duplicate' && (auto[c.index]?.key ?? null) !== c.key).map((c) => [c.index, c.key]));
+  return { ...fixed, ...picked };
+}
+
+/** PUT 본문 모양(열 번호 문자열 → 키 | null) */
+export const overridesBody = (ov: Record<number, string | null>): Record<string, string | null> => Object.fromEntries(Object.entries(ov).map(([i, k]) => [String(i), k]));
 
 export const TITLE = '사전 엑셀 일괄';
 export const STEP_NAMES = ['방식·종류', '업로드', '열 매핑', '검증·비교', '결과 검토·보정', '신청'] as const;

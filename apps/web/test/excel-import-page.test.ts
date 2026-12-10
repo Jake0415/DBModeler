@@ -620,6 +620,33 @@ describe('리뷰 1 수정', () => {
     expect(sentTo(f, 'PUT', /\/mapping$/).length).toBe(1);
   });
 
+  it('[BH-excel-import-033] 필수 열을 직접 연결해 검증 → 3단계 재진입 → 다른 열을 고치면 두 번째 PUT도 확정 매핑(필수 열) 포함 — 미리보기와 같은 전체 overrides(TP3104-R2-01)', async () => {
+    const { f } = setup('tmod', '/excel-import', (x) => {
+      x.fail = { code: 'HEADER_MISSING', msg: '필수 열이 없습니다' };
+      x.headerMap.term = { ...NO_DOM, columns: [...NO_DOM.columns, { index: 3, header: '비고', key: null, status: 'ignored' as const }] };
+    });
+    await toMapping();
+    await waitFor(() => expect(f.state.batch!.status).toBe('failed'));
+    fireEvent.change(screen.getByRole('combobox', { name: '담당자 열 매핑' }), { target: { value: 'dom' } });
+    await waitFor(() => expect($<HTMLButtonElement>('#next')!.disabled).toBe(false));
+    next();
+    await waitFor(() => expect(onStep()).toBe('5'), { timeout: 4000 });
+    expect(sentTo(f, 'PUT', /\/mapping$/)[0]!.body).toEqual({ overrides: { '2': 'dom' } });
+    fireEvent.click($('#steps button[data-goto="3"]')!);
+    await waitFor(() => expect(onStep()).toBe('3'));
+    fireEvent.change(screen.getByRole('combobox', { name: '비고 열 매핑' }), { target: { value: 'abbr' } });
+    expect($('#map-warn')).toBeNull();
+    expect($('#map-req')!.textContent).toBe('2/2');
+    expect($<HTMLButtonElement>('#next')!.disabled).toBe(false);
+    next();
+    await waitFor(() => expect(sentTo(f, 'PUT', /\/mapping$/).length).toBe(2));
+    // 미리보기가 쓴 매핑 그대로 — 서버가 확정한 필수 열(담당자 → 도메인명) + 지금 고친 열
+    expect(sentTo(f, 'PUT', /\/mapping$/)[1]!.body).toEqual({ overrides: { '2': 'dom', '3': 'abbr' } });
+    await waitFor(() => expect(onStep()).toBe('5'), { timeout: 4000 });
+    expect(f.state.batch!.errorCode).toBeNull();
+    expect($('#map-warn')).toBeNull();
+  });
+
   it('[BH-excel-import-008] 올리는 중 [이전]으로 종류를 바꾸면 늦게 온 올리기 응답은 반영하지 않는다', async () => {
     const { f } = setup();
     let release!: () => void;

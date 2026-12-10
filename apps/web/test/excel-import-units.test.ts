@@ -15,6 +15,8 @@ import {
   missingText,
   mapOk,
   mapRows,
+  mappingOverrides,
+  overridesBody,
   modeFromParam,
   nextDisabled,
   nextLabel,
@@ -237,5 +239,25 @@ describe('3단계 필수 열 경고(TP3104-02)', () => {
     expect(missingText({ dom: '도메인명 *' }, ['dom'])).toBe('필수 항목 ‘도메인명’이 연결되지 않았습니다 — 표에서 그 열을 고르세요');
     expect(missingText({ dg: '분류', len: '길이' }, ['len', 'dg'])).toBe('필수 항목 ‘길이’·‘분류’가 연결되지 않았습니다 — 표에서 그 열을 고르세요');
     expect(missingText({}, ['grp'])).toBe('필수 항목 ‘grp’이 연결되지 않았습니다 — 표에서 그 열을 고르세요');
+  });
+});
+
+describe('열 매핑 전체 overrides(TP3104-R2-01)', () => {
+  const hm = {
+    columns: [
+      { index: 0, header: '용어명', key: 'name', status: 'auto' as const },
+      { index: 1, header: '용어설명', key: null, status: 'ignored' as const },
+      { index: 2, header: '담당자', key: 'dom', status: 'override' as const },
+      { index: 3, header: '비고', key: null, status: 'ignored' as const },
+    ],
+    missing: [],
+    req: '2/2',
+    legacy: false,
+  };
+  it('서버가 확정한 매핑(머리글만으로 정해지는 연결과 다른 열) + 지금 고른 열 — 지금 고른 값이 앞선다', () => {
+    expect(mappingOverrides('term', hm, {})).toEqual({ 1: null, 2: 'dom' });
+    expect(mappingOverrides('term', hm, { 3: 'abbr' })).toEqual({ 1: null, 2: 'dom', 3: 'abbr' });
+    expect(mappingOverrides('term', hm, { 2: null })).toEqual({ 1: null, 2: null });
+    expect(overridesBody({ 2: 'dom', 3: null })).toEqual({ '2': 'dom', '3': null });
   });
 });
