@@ -628,23 +628,27 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
 
   test('[BH-model-065] ‘미준수 <n>’ 클릭 — 미준수 속성이 있는 첫 엔터티로 이동(캔버스 가운데) · 선택 · 토스트', async ({ browser }) => {
     test.setTimeout(240_000);
-    // 미준수 엔터티 둘 — 모델 순서(그린 순서)의 첫째 = 가엔터티. 목업 model.html 2186줄 E.find(bad) → focusEnt
+    // 미준수 엔터티 둘 — ‘첫 엔터티’ = 모델 순서의 첫째(목업 model.html 2186줄 E.find(bad) → focusEnt).
+    // 제품의 모델 순서 = model-doc liveItems의 엔터티 id 순(snapshot.ts 107 sort(byId)) — id는 무작위라 그린 순서와 다를 수 있다(G6F35 수정 1: 그린 순서를 가정해 반반 확률로 실패하던 원인).
+    // 그래서 그린 뒤 id 순으로 첫째 · 나머지를 정하고, 나머지를 고른 상태에서 시작해 첫째로 ‘옮겨 가는지’ 본다.
     const F = await mkArea('ERP', 'G6B01 미준수 이동 영역');
     const p = await openCtx(browser, 'tmod');
     await openModel(p, `area=${F}`);
-    const a = await drawFirstEntity(p, 'G6B가엔터티');
-    await addAttr(p, a, '비고가');
-    const b = await drawEntityAt(p, 'G6B나엔터티', 0.85, 0.8);
-    await addAttr(p, b, '비고나');
-    // 나엔터티를 고른 상태에서 시작(첫 엔터티로 ‘옮겨 가는지’ 보기 위해)
+    const ga = await drawFirstEntity(p, 'G6B가엔터티');
+    await addAttr(p, ga, '비고가');
+    const na = await drawEntityAt(p, 'G6B나엔터티', 0.85, 0.8);
+    await addAttr(p, na, '비고나');
+    const [a, b] = [ga, na].sort();
+    const aName = a === ga ? 'G6B가엔터티' : 'G6B나엔터티';
     await openModel(p, `area=${F}&focus=${b}`);
     await expect(node(p, b)).toHaveClass(/\bsel\b/);
+    await expect(nodes(p).first(), '캔버스 노드 순서 = 모델 순서(id 순)').toHaveAttribute('id', `n-${a}`);
     // 준수율 막대의 ‘미준수 <n>’(목업 #jump-bad 2186) — 글자로만 찾으면 늦게 그려지는 다른 ‘미준수 n’(진행 띠 등)을 먼저 잡을 때가 있다(G6F35 전체 실행)
     await expect(p.locator('#jump-bad')).toHaveText(/^미준수 \d+$/, { timeout: 10_000 });
     await p.locator('#jump-bad').click();
     await expect(node(p, a)).toHaveClass(/\bsel\b/);
     await expect(node(p, b)).not.toHaveClass(/\bsel\b/);
-    await expect(toasts(p).last()).toContainText('미준수 속성이 있는 ‘G6B가엔터티’으로 이동했습니다');
+    await expect(toasts(p).last()).toContainText(`미준수 속성이 있는 ‘${aName}’으로 이동했습니다`);
     await expect
       .poll(async () => {
         const cb = (await p.locator('#cv').boundingBox())!, nb = (await node(p, a).boundingBox())!;
