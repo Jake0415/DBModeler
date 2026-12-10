@@ -162,6 +162,13 @@
       "when": 1796902102253,
       "tag": "0022_dict_item_scope",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796909451072,
+      "tag": "0023_dict_batch",
+      "breakpoints": true
     }
   ]
 }

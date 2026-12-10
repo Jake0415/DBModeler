@@ -180,9 +180,14 @@ export type ApprBox = (typeof APPR_BOXES)[number];
  */
 export const APPR_HIDDEN_ERROR: Readonly<Record<DocType, ErrorCode>> = { dict: 'NOT_FOUND', model: 'NOT_FOUND' };
 
-/** 같은 key 진행 중 문서는 하나(부분 고유 색인) — 모델 = 영역마다 하나, 사전 = 같은 바구니 · 엑셀 묶음 두 번 제출 막음 */
-export function apprDocKey(k: { type: 'model'; area: string } | { type: 'dict'; basket: string }): string {
-  return k.type === 'model' ? `model:${k.area}` : `dict:${k.basket}`;
+/**
+ * 같은 key 진행 중 문서는 하나(부분 고유 색인) — 모델 = 영역마다 하나, 사전 = 같은 바구니 · 엑셀 묶음 두 번 제출 막음.
+ * 엑셀 일괄(T-P3-101) = `dict:batch:<업로드 번호>:<부분>` — 목업 REQ-2026-0016 key 'batch:UP-2026-0007:0'. W1은 묶음마다 문서 하나(부분 0, 07 §4 신청 단위).
+ * 반려 · 회수 뒤 재신청은 같은 키의 새 문서(진행 중이 아니므로 색인에 걸리지 않음).
+ */
+export function apprDocKey(k: { type: 'model'; area: string } | { type: 'dict'; basket: string } | { type: 'dict'; batch: string; part: number }): string {
+  if (k.type === 'model') return `model:${k.area}`;
+  return 'batch' in k ? `dict:batch:${k.batch}:${k.part}` : `dict:${k.basket}`;
 }
 
 /* ---------- 결재 정책(MD-41) ---------- */
