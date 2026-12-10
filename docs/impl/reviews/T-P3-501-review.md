@@ -12,3 +12,6 @@
 
 ### 조정자 판정
 - 높음 01 ~ 04 채택 → 수정 1(+ D-095 ③ 렌더 입력 API 계약). 중간 05 → F-1014, 06 → F-1015.
+
+## 수정 1 결과 (919fab3a)
+- 높음 01 ~ 04 고침 + 렌더 입력 API. 참고 실패 4건(catalog-fragment · real-contract — apps/api 문서에 새 operation 없음)은 502 몫.
