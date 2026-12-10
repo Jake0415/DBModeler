@@ -108,6 +108,7 @@
 | 수정 3 회차의 effort | G6F01 · G6F03 · G6F04 수정 3은 지시서에 Opus **high**로 적었으나, 같은 작업자 세션에 메시지로 이어 보내서 세션을 처음 띄울 때의 **medium 그대로** 돌았다(G6F04 작업자 보고 — 세션 effort는 메시지로 바꿀 수 없음). 모델 규칙(수정 3부터 high)과 다르게 돈 회차다. 끝난 수정 3은 다시 돌리지 않았고(재리뷰 3은 Sol high로 함), **수정 3부터는 같은 worktree에 새 작업자를 `--effort high`로 띄운다**(G6F01 · G6F03 수정 4부터 적용) | 조정자 처리 — 규칙대로 되돌림 | 아니오 | 사후 검토 대기 |
 | 산출물 계약 T-P3-501(D-095) | 501 · 502 함께 병합, 개인정보 산출물 역할 제한을 domain 상수(PERMS 밖)로, 렌더 입력 API 계약 추가 | 사후 검토 | 아니오 | 조정자 결정(위임 모드) | [D-095](decisions/D-095-p3-501-outputs-contract.md) |
 | 렌더 입력 model 칸 T-P3-502(D-096) | BE 작업 502가 outputs 계약 조각(ErdRenderInput model)을 직접 고침 — 공용 패키지 예외 | 사후 검토 | 아니오 | 조정자 결정(위임 모드) | [D-096](decisions/D-096-p3-502-erd-render-input-model.md) |
+| 실행 취소 제한 T-P3-004(D-097) | 5분 제한 · 최종 반영(done) 되돌림 거부 | 조정자 채택 | 006 화면은 최종 승인 알림에 [실행 취소] 없음 | 사후 검토 | D-097 |
 
 ## 이어서 할 일 (2026-12-02 세션 정리)
 > 새 세션은 이 절부터 읽는다. 기준 커밋은 git log 맨 위.
@@ -381,7 +382,7 @@
 | T-P3-036 | P3 ⓪ UX 정정 묶음 2 | P3 | UX | L2 | 병합 e05b2913 · G4 초록 · push | D-094 | claude-opus-5-5 · medium | [리뷰](reviews/T-P3-036-review.md) |
 | T-P3-024 | P3 ⓪ P2 G6 2회차 남은 실패 — 모델 model-g6b02 · g6b03 · g6b06 17건(F-833) | P3 | FE | L2 | 병합 34365047 · G4 초록 · push | D-093 | claude-opus-5-5 · medium | [지시서](specs/T-P3-024.md) · [리뷰 지시](specs/T-P3-024-review.md) · [리뷰](reviews/T-P3-024-review.md) · [수정 1](specs/T-P3-024-fix1.md) · [재리뷰 1 지시](specs/T-P3-024-rereview1.md) · [수정 2](specs/T-P3-024-fix2.md) · [재리뷰 2 지시](specs/T-P3-024-rereview2.md) |
 | T-P3-705 | P3 ⑦ 셸 나머지(BH-_shell 58 · BH-model-228 · F-652 · F-653 · F-675) | P3 | FE | L2 | 병합 427ebf4e · G4 초록(366 파일) · push | p3-task-list | claude-opus-5-5 · medium | [재리뷰 2 지시서](specs/T-P3-705-rereview2.md) |
-| T-P3-004 | P3 ⓪ 결재 · 감사 계약 보강 + F-1014 | P3 | 계약 | L3 | 진행 | 501 | claude-opus-5-5 · medium | [지시서](specs/T-P3-004.md) |
+| T-P3-004 | P3 ⓪ 결재 · 감사 계약 보강 + F-1014 | P3 | 계약 | L3 | 완료 → 리뷰 1 | 501 | claude-opus-5-5 · medium | [지시서](specs/T-P3-004.md) · D-097 |
 | T-P3-037 | P3 ⓪ QA 묶음 P3-1(F-721 fixme 해제 · F-923 · 924 · 929 · 930 · 931 · 933) | P3 | QA | L2 | 병합 83af2eb6 · G4 초록(366 파일) · push | followups | claude-opus-5-5 · medium | [수정 3 지시서](specs/T-P3-037-fix3.md) · [재리뷰 3](specs/T-P3-037-rereview3.md) |
 | T-P3-038 | P3 ⓪ 사전 E2E 회차(F-970 · F-971 · F-972) | P3 | QA | L2 | 진행 | 009 · 010 | claude-opus-5-5 · medium | [지시서](specs/T-P3-038.md) |
 | T-P3-008 | P3 ⓪ 사전 API 보강 — 007 계약 구현 · contains 순위 · 쪽 상한(007 브랜치 위, 함께 병합) | P3 | BE | L2 | 병합 4a132a44 · G4 초록(통합 포함) | D-091 · D-073 | claude-opus-5-5 · medium | [리뷰 지시서](specs/T-P3-008-review.md) · [리뷰](reviews/T-P3-008-review.md) · [수정 1](specs/T-P3-008-fix1.md) · [재리뷰 1](specs/T-P3-008-rereview1.md) |
