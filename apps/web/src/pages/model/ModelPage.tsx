@@ -53,6 +53,7 @@ import {
   WORK_UNDONE_EDIT,
   isServerPending,
   isWorkDone,
+  needsWorkSync,
   workAskBody,
   workBadge,
   workButton,
@@ -477,6 +478,13 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
       document.removeEventListener('visibilitychange', on);
     };
   }, [perf, snapRO]);
+  // 첫 저장 = 작업 중(T-P2-G6F39) — 저장 ACK 뒤 이 버전 기록이 없으면 서버가 만든 기록(doing + 시작일)을 한 번 읽는다
+  const workSyncedVer = useRef<number | null>(null);
+  useEffect(() => {
+    if (perf || snapRO !== null || !needsWorkSync({ ackSeq: state.ackSeq, work: work$.current, ver: area.version.ver, syncedVer: workSyncedVer.current })) return;
+    workSyncedVer.current = area.version.ver;
+    void workSync$.current();
+  }, [state.ackSeq, area.version.ver, perf, snapRO]);
   const workBusy = useRef(false);
   /** PUT …/work — 성공이면 true. 실패 갈래는 workFailure: 다른 곳에서 바뀜 = 서버 값으로 맞춤 · 잠김 = 영역(버전 상태)을 다시 읽음 · 그 밖 = 실패 알림 */
   const putWork = async (st: WorkSetSt, failText?: string): Promise<boolean> => {

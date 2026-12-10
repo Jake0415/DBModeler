@@ -10,6 +10,7 @@ import {
   WORK_PENDING,
   WORK_STALE,
   isServerPending,
+  needsWorkSync,
   workAskBody,
   workBadge,
   workButton,
@@ -103,5 +104,22 @@ describe('PUT …/work 실패 갈래', () => {
     expect(workFailure({ status: 403, error: { code: 'FORBIDDEN_SCOPE', message: 'x' } })).toEqual({ kind: 'toast', text: WORK_FAIL });
     expect(workFailure({ status: 500, error: { code: 'SERVER_INTERNAL', message: 'x' } })).toEqual({ kind: 'toast', text: WORK_FAIL });
     expect(WORK_FAIL).toBe('작성 상태를 저장하지 못했습니다 — 새로고침한 뒤 다시 하세요');
+  });
+});
+
+describe('첫 저장 = 작업 중(T-P2-G6F39 · 목업 app.js 719 workTouch)', () => {
+  it('[BH-model-528][BH-model-534] 저장 ACK 뒤 이 버전 기록이 없으면 한 번 다시 읽고, 기록이 생기거나 이미 읽었으면 더 부르지 않는다', () => {
+    const doing: WorkState = { ver: 1, st: 'doing', rev: 1, startAt: '2026-12-10T00:00:00.000Z' };
+    // 저장 전(ACK 없음) — 부르지 않음
+    expect(needsWorkSync({ ackSeq: null, work: null, ver: 1, syncedVer: null })).toBe(false);
+    expect(needsWorkSync({ ackSeq: 0, work: null, ver: 1, syncedVer: null })).toBe(false);
+    // 첫 ACK · 기록 없음 — 한 번
+    expect(needsWorkSync({ ackSeq: 1, work: null, ver: 1, syncedVer: null })).toBe(true);
+    // 이미 이 버전에서 읽음(보관 영역처럼 기록이 안 생겨도) — 다음 ACK에서 다시 부르지 않음
+    expect(needsWorkSync({ ackSeq: 2, work: null, ver: 1, syncedVer: 1 })).toBe(false);
+    // 기록이 생김 — 부르지 않음
+    expect(needsWorkSync({ ackSeq: 3, work: doing, ver: 1, syncedVer: null })).toBe(false);
+    // 다른 버전 기록만 있음(v2 작업 버전) — 그 버전에서 한 번
+    expect(needsWorkSync({ ackSeq: 1, work: doing, ver: 2, syncedVer: 1 })).toBe(true);
   });
 });

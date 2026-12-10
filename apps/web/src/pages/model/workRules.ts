@@ -107,6 +107,13 @@ export const isWorkDone = (v: ModelVersion, work: WorkState | null, ents: number
 export const isServerPending = (s: { unsaved: number; save: { kind: string } }): boolean => s.unsaved > 0 || s.save.kind === 'run' || s.save.kind === 'err' || s.save.kind === 'kept';
 
 /* ---------- PUT 실패 갈래 ---------- */
+/**
+ * 첫 저장 = 작업 중(T-P2-G6F39 · 목업 app.js 719 workTouch) — 서버가 첫 저장 커밋에서 기록(doing + 시작일)을 만든다. 화면은 저장 ACK 뒤
+ * 이 버전 기록이 아직 없으면 영역을 한 번 다시 읽는다(버전마다 한 번 — 기록을 만들지 않는 영역(보관)에서 저장마다 다시 읽지 않게).
+ */
+export const needsWorkSync = (i: { ackSeq: number | null | undefined; work: WorkState | null; ver: number; syncedVer: number | null }): boolean =>
+  (i.ackSeq ?? 0) > 0 && i.syncedVer !== i.ver && !(i.work && i.work.ver === i.ver);
+
 export type WorkFailure = { kind: 'stale'; work: WorkState | null; text: string } | { kind: 'locked'; text: string } | { kind: 'toast'; text: string };
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
