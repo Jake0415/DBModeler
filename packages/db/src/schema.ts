@@ -143,3 +143,9 @@ export * from './schema-outputs.js';
 export * from './schema-user-areas.js';
 // T-P2-501 판정 투영(설계 §13.3) — 세대 · 바뀐 참조 · 머리 · attr_idx · entity_idx · 역참조 색인
 export * from './schema-judge.js';
+
+/** notify — 앱 알림 · 알림 설정(T-P3-701) */
+export * from './schema-notify.js';
+
+/** 물리 반영 기준 스냅샷(T-P3-011) */
+export * from './schema-phys-basis.js';

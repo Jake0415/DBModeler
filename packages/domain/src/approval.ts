@@ -334,8 +334,8 @@ export type ReservationKey =
 
 /* ---------- outbox(§13.5) ---------- */
 
-/** topic — 받는 쪽 처리기는 worker outbox.dispatch의 topic별 자리. W1은 처리기 없음(전달 표시만). intake.read = 엑셀 정의서 읽기 작업 넘기기(T-P2-301 수정 2 · 302 처리기) */
-export const OUTBOX_TOPICS = ['appr.notify', 'dict.applied', 'intake.read'] as const;
+/** topic — 받는 쪽 처리기는 worker outbox.dispatch의 topic별 자리. W1은 처리기 없음(전달 표시만). intake.read = 엑셀 정의서 읽기 작업 넘기기(T-P2-301 수정 2 · 302 처리기). model.work · model.restore_all · job.done = 알림(T-P3-701 notify.ts — 본문 · 업무 키 notifyOutbox) */
+export const OUTBOX_TOPICS = ['appr.notify', 'dict.applied', 'intake.read', 'model.work', 'model.restore_all', 'job.done'] as const;
 export type OutboxTopic = (typeof OUTBOX_TOPICS)[number];
 
 /** outbox 행 쓰기 입력 — bizKey가 같으면 두 번째는 쓰지 않는다(중복 억제) */

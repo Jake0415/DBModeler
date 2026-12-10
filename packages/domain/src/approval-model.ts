@@ -41,8 +41,8 @@ export interface ApprovalLinkedReq extends ApprovalLinkedReqAt { step: Step | nu
 export interface ApprovalModelSubmitMeta {
   v: typeof APPROVAL_SUBMIT_META_VER;
   check: ApprovalModelCheckAt;
-  /** 준수율(%) 0 ~ 100 · 미준수 수(model.html 465 ~ 466줄 lastComp) */
-  rate: number;
+  /** 준수율(%) 0 ~ 100 · 미준수 수(model.html 465 ~ 466줄 lastComp). null = 평가 대상 없음(미산정 — F-792, 예전 기록은 100으로 남아 있다) */
+  rate: number | null;
   bad: number;
   exList: ApprovalExItem[];
   linkedReqs: ApprovalLinkedReqAt[];
@@ -105,7 +105,9 @@ export function parseApprovalModelSubmitMeta(v: unknown): ApprovalModelSubmitMet
   if (!o || o.v !== APPROVAL_SUBMIT_META_VER) return null;
   const check = checkOf(o.check);
   if (!check) return null;
-  if (typeof o.rate !== 'number' || !Number.isFinite(o.rate) || o.rate < 0 || o.rate > 100 || !nat(o.bad)) return null;
+  const rate = o.rate;
+  if (rate !== null && (typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0 || rate > 100)) return null;
+  if (!nat(o.bad)) return null;
   if (!Array.isArray(o.exList) || !Array.isArray(o.linkedReqs)) return null;
   const exList: ApprovalExItem[] = [];
   for (const x of o.exList) {
@@ -121,7 +123,7 @@ export function parseApprovalModelSubmitMeta(v: unknown): ApprovalModelSubmitMet
   }
   const diffCount = diffOf(o.diffCount);
   if (diffCount === undefined) return null;
-  return { v: APPROVAL_SUBMIT_META_VER, check, rate: o.rate, bad: o.bad, exList, linkedReqs, diffCount };
+  return { v: APPROVAL_SUBMIT_META_VER, check, rate, bad: o.bad, exList, linkedReqs, diffCount };
 }
 
 /* ---------- ApprovalDetail 모델 칸 ---------- */

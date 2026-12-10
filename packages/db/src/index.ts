@@ -214,5 +214,8 @@ export * from './dict-changes.js';
 export * from './model-store.js';
 export * from './work-state.js';
 export * from './judge-store.js';
+export * from './judge-dict.js';
+export * from './phys-basis.js';
 export * from './user-areas.js';
 export * from './export-render.js';
+export * from './notify.js';

@@ -49,15 +49,22 @@ describe('허용 목록(contract/open-operations.json) — 실제 문서 기준'
     for (const o of openList.operations) expect(o.reason.trim().length).toBeGreaterThan(0);
   });
 
-  it('@session 항목은 경로 · 쿼리 값을 받지 않는다(자기 자신 대상 — 다른 사용자 id 통로 없음)', () => {
+  it('@session 항목은 경로 값을 받지 않고 쿼리는 칩 · 쪽 나눔뿐이다(자기 자신 대상 — 다른 사용자 id 통로 없음)', () => {
     const sessionOps = openList.operations.filter((o) => o.perm === '@session');
-    expect(sessionOps.map((o) => o.operationId)).toEqual(['authChangePassword', 'authGetMe', 'authLogout']);
+    expect(sessionOps.map((o) => o.operationId)).toEqual(['authChangePassword', 'authGetMe', 'authLogout', 'eventsSubscribe', 'notifyGetPrefs', 'notifyList', 'notifyMarkRead', 'notifySetPrefs']);
+    // 허용하는 parameter — header(행위자 확인 F-721 · If-Match · SSE 이어받기)와 알림 목록의 칩 · 쪽 나눔(T-P3-701)
+    const WANT: Record<string, string[]> = {
+      authChangePassword: ['header X-NeoDB-Actor'], eventsSubscribe: ['header Last-Event-ID'], notifyList: ['query chip', 'query cursor', 'query limit'],
+      notifyMarkRead: ['header X-NeoDB-Actor'], notifySetPrefs: ['header If-Match', 'header X-NeoDB-Actor'],
+    };
     for (const o of sessionOps) {
       expect(o.path).not.toMatch(/\{/);
-      const op = doc.paths[o.path]?.[o.method.toLowerCase()] as unknown as { parameters?: unknown[] };
-      // 경로 · 쿼리 parameter는 없다 — header는 행위자 확인(F-721) 참조 하나뿐: 비밀번호 변경(쓰기 · 대상)만 있고, 조회 · 로그아웃(제외)은 없다
-      const want = o.operationId === 'authChangePassword' ? [{ $ref: '#/components/parameters/ActorId' }] : [];
-      expect(op.parameters ?? [], o.operationId).toEqual(want);
+      type Param = { $ref?: string; name?: string; in?: string };
+      const op = doc.paths[o.path]?.[o.method.toLowerCase()] as unknown as { parameters?: Param[] } | undefined;
+      expect(op, `${o.operationId} — 실제 문서에 없음`).toBeDefined();
+      const shared = (doc as unknown as { components: { parameters: Record<string, Param> } }).components.parameters;
+      const got = (op!.parameters ?? []).map((p) => (p.$ref ? shared[p.$ref.split('/').pop()!]! : p)).map((p) => `${p.in} ${p.name}`).sort();
+      expect(got, o.operationId).toEqual(WANT[o.operationId] ?? []);
     }
   });
 
