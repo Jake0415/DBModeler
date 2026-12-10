@@ -1,6 +1,9 @@
 // 표준 사전 변경 내역(SC-16 · T-P2-205b) E2E 자료 — 실제 API로 결재를 반영해 변경 행을 만든다(조정자 결정 2026-12-08: DB 직접 넣기 쓰지 않음).
 // tmod 신청(approvalsCreate) → 단계마다 결재선 계정이 승인(DA = tda · 업무 = tbiz · 최종 = town) → done 때 203 반영 경로가 사전 항목 · 변경 기록을 남긴다.
 // 표지 이름 접두 E2E205B — 사전 이름 규칙(@neodb/domain defaultCheckPolicy: 한글 · 영문 · 숫자만)이 하이픈을 막아 ‘E2E205B-’ 대신 하이픈 없이 쓴다.
+//   근거(F-405): packages/domain/src/dict-check.ts defaultCheckPolicy() fields.word.name = RULE({ chars: ['hangul', 'upper', 'lower', 'digit'] })
+//   — special 비어 있음 · lvl block → 이름에 ‘-’가 들어간 단어 추가는 차단된다. 205b 지시서(T-P2-205b 30 · 43줄)의 ‘E2E205B-’ 문구는 이 규칙과 어긋나며,
+//   하이픈 없는 접두를 조정자가 채택했다(TP2205b-02). 하이픈은 이름이 아닌 곳(결재 basket 키 `${MARK}-<uuid>`)에만 쓴다.
 // 지우기는 spec의 resetScenarioBeforeAll(파일 시작 · 끝에 시드 TEMPLATE에서 DB를 다시 만든다)이 한다.
 import { randomUUID } from 'node:crypto';
 import { request, type APIRequestContext } from '@playwright/test';

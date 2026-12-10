@@ -639,15 +639,20 @@ test.describe('모델에서 쓰는 용어 — 삭제 담기 예외(FB-4)', () =>
       const plan = (await (await mod.get(`/api/v1/model-imports/${id}/plan`)).json()) as { planSeq: number };
       const c = await mod.post(`/api/v1/model-imports/${id}/commit`, { headers: { 'if-match': String(b.rev), 'idempotency-key': randomUUID() }, data: { planSeq: plan.planSeq } });
       if (c.status() !== 200) throw new Error(`가져오기 반영 실패 ${c.status()} ${await c.text()}`);
-      // 사용처 수는 worker 판정 투영(judge)이 끝나야 잡힌다 — 반영 직후 화면을 열면 0으로 보인다. 상세 usageTotal이 잡힐 때까지 기다린다(고정 대기 없음 · 최대 60초)
+      // 사용처 수는 worker 판정 투영(judge)이 끝나야 잡힌다 — 반영 직후 화면을 열면 0으로 보인다. 상세 usageTotal이 잡힐 때까지 기다린다(고정 대기 없음).
+      // F-822: 상한은 횟수가 아니라 전체 경과 시간 60초(응답 시간 포함) — 요청마다 남은 시간만큼만 기다린다.
       const tu = find(TU.name);
+      const JUDGE_LIMIT_MS = 60_000;
+      const t0 = Date.now();
       let use = 0;
-      for (let i = 0; i < 60 && use === 0; i++) {
-        const d = await mod.get(`/api/v1/dictionary/${tu.kind}/${tu.id}`);
+      while (use === 0) {
+        const left = JUDGE_LIMIT_MS - (Date.now() - t0);
+        if (left <= 0) break;
+        const d = await mod.get(`/api/v1/dictionary/${tu.kind}/${tu.id}`, { timeout: left });
         use = d.ok() ? (((await d.json()) as { usageTotal?: number }).usageTotal ?? 0) : 0;
-        if (use === 0) await new Promise((r) => setTimeout(r, 1_000));
+        if (use === 0) await new Promise((r) => setTimeout(r, Math.min(1_000, Math.max(0, JUDGE_LIMIT_MS - (Date.now() - t0)))));
       }
-      if (use === 0) throw new Error(`판정 투영 뒤에도 ${TU.name} 사용처가 0 — 가져오기 반영이 사용처에 잡히지 않음`);
+      if (use === 0) throw new Error(`판정 투영 ${(Date.now() - t0) / 1000}초 뒤에도 ${TU.name} 사용처가 0(상한 ${JUDGE_LIMIT_MS / 1000}초) — 가져오기 반영이 사용처에 잡히지 않음`);
     } finally {
       await mod.dispose();
     }
