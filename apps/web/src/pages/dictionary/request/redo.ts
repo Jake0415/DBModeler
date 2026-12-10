@@ -6,6 +6,7 @@ import type { ApprovalDetail, ApprovalItem } from '@neodb/api-client';
 import type { DictKind } from '@neodb/domain';
 import { newRowKey, type BasketRow, type FieldChange } from './basket';
 import { DATA_TYPE_OF } from './values';
+import { textsDiffer } from './drafts';
 
 /** 목업 STEP_NAME(app.js 209줄) */
 export const REDO_STEP_NAME: Readonly<Record<string, string>> = { da: 'DA 승인', biz: '업무 검토', final: '최종 승인', done: '완료', withdrawn: '회수됨', rejected: '반려됨' };
@@ -75,7 +76,8 @@ function valsOf(after: Record<string, unknown>): Record<string, string> {
 
 /** 문서 항목 → 바구니 행(새 행 키 — 신청하면 새 문서) */
 /** rejWhy = 반려된 문서의 반려 의견(회수 문서는 빈 값) — 항목에 따로 반려 사유가 없으면 모든 항목 줄의 ‘반려되어 돌아옴 · {사유}’(BH-dictionary-175)에 쓴다. 문서 전체 반려는 항목 상태가 바뀌지 않는다 */
-export function redoRows(items: readonly ApprovalItem[], rejWhy = ''): BasketRow[] {
+/** docId = 돌려받은 문서 — 행에 남겨 ?redo 때 ‘그 문서 항목뿐인 바구니’를 가린다(목업 back에 문서 번호가 든 것과 같은 몫) */
+export function redoRows(items: readonly ApprovalItem[], rejWhy = '', docId?: string): BasketRow[] {
   return [...items]
     .sort((a, b) => a.seq - b.seq)
     .map((it) => {
@@ -95,6 +97,40 @@ export function redoRows(items: readonly ApprovalItem[], rejWhy = ''): BasketRow
       else r.why = s(after.why);
       const back = it.rejectWhy || rejWhy;
       if (back) r.back = back;
+      if (docId) r.backDoc = docId;
       return r;
     });
+}
+
+/**
+ * ?redo로 그 문서를 열 때 지금 바구니를 초안으로 보관하나 — 바구니가 비었거나 모두 그 문서에서 돌아온 행이면 보관하지 않는다
+ * (목업 dictionary.html 828 ~ 829줄 — ‘이미 돌아온 항목을 초안으로 보관하면 중복만 생긴다’, BH-dictionary-201)
+ */
+/** 행 내용 비교용 — 행 키 · 화면이 스스로 채우는 칸(pend · use · from)은 뺀다. 칸 순서와 상관없이 같은 글이 되게 키를 정렬한다 */
+const VOLATILE = new Set(['key', 'pend', 'use', 'from']);
+function canon(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(canon);
+  if (v && typeof v === 'object')
+    return Object.fromEntries(
+      Object.entries(v as Record<string, unknown>)
+        .filter(([, x]) => x !== undefined)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([k, x]) => [k, canon(x)]),
+    );
+  return v;
+}
+const rowText = (r: BasketRow) => JSON.stringify(canon(Object.fromEntries(Object.entries(r).filter(([k]) => !VOLATILE.has(k)))));
+
+/**
+ * TPG6F34-01: 예외는 ‘중복 초안 방지’뿐이다 — 바구니가 그 문서에서 돌아온 내용 그대로(행 · 신청 사유 · 중복 허용 사유가 원본과 같음)일 때만 보관하지 않는다.
+ * 돌려받은 뒤 사유나 행을 하나라도 고쳤으면 다시 열 때 덮어쓰기 전에 초안으로 보관한다(데이터 잃음 방지).
+ * orig = 그 문서로 다시 만든 바구니(redoRows · d.why)
+ */
+export function redoArchives(cur: { items: readonly BasketRow[]; reason: string; dupWhy?: string }, docId: string, orig: { items: readonly BasketRow[]; reason: string }): boolean {
+  if (cur.items.length === 0) return false;
+  if (!cur.items.every((r) => r.backDoc === docId)) return true;
+  // 글 칸은 초안이 보관하는 목록(DRAFT_TEXTS) 그대로 비교한다 — 원본에 없는 칸(중복 허용 사유)은 빈 글(TPG6F34-R1-01)
+  if (textsDiffer(cur, orig)) return true;
+  if (cur.items.length !== orig.items.length) return true;
+  return cur.items.some((r, i) => rowText(r) !== rowText(orig.items[i]!));
 }

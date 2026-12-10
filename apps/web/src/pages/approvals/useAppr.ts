@@ -24,7 +24,8 @@ export class ApprError extends Error {
   }
 }
 
-export type BoxList = { items: ApprovalSummary[] };
+/** handledAny = 호출자가 처리한 결재 이력이 있는지(첫 쪽 응답 — 빈 대기함 문구 갈래, BH-approvals-027) */
+export type BoxList = { items: ApprovalSummary[]; handledAny?: boolean };
 
 export const apprKeys = {
   all: ['approvals'] as const,
@@ -44,6 +45,7 @@ export function useBoxList(box: Box, enabled = true, f?: ListFilter) {
       const items: ApprovalSummary[] = [];
       const seen = new Set<string>();
       let cursor: string | null = null;
+      let handledAny = false;
       do {
         const query: ListQuery = { box, limit: PAGE };
         if (cursor) query.cursor = cursor;
@@ -52,11 +54,12 @@ export function useBoxList(box: Box, enabled = true, f?: ListFilter) {
         const r: Awaited<ReturnType<typeof api.call<'approvalsList'>>> = await api.call('approvalsList', { query, signal });
         if (!r.ok) throw new ApprError(r.status, r.error);
         items.push(...r.data.items);
+        if (r.data.handledAny) handledAny = true;
         if (cursor) seen.add(cursor);
         cursor = r.data.nextCursor;
         // 같은 커서가 다시 오면 멈춘다(서버 오류로 끝없이 돌지 않게)
       } while (cursor && !seen.has(cursor));
-      return { items };
+      return { items, handledAny };
     },
   });
 }

@@ -159,6 +159,8 @@ export function ModelItemsTab({ d, info }: { d: ApprovalDetail; info: ModelDocIn
 /** 검사 결과 탭 — 신청 시점(문서 check, 계약에 없으면 ‘—’) · 재검사는 승인 때 서버(검증 규칙이 화면에 없음 — D-036 방식) */
 export function ModelChecksTab({ d }: { d: ApprovalDetail }) {
   const ck = d.check;
+  // 제출 사본 조회 재검사(서버가 오늘 검수 기준으로 다시 돌린 값). 없으면 승인 때 서버가 다시 검사한다는 안내
+  const re = d.recheck && 'model' in d.recheck ? d.recheck : null;
   return (
     <div data-pane-model="check">
       <div className="caption muted u-mb-8">
@@ -170,20 +172,25 @@ export function ModelChecksTab({ d }: { d: ApprovalDetail }) {
           <tr>
             <th>검사</th>
             <th>신청 시점{ck?.rulesVer ? ` (v${ck.rulesVer})` : ''}</th>
-            <th>제출 모델 재검사</th>
+            <th>제출 모델 재검사{re ? ` (현재 v${re.rulesVer})` : ''}</th>
           </tr>
         </thead>
         <tbody>
           <tr>
             <td>모델 검증 막음</td>
             <td>{ck ? `${ck.block}건` : '—'}</td>
-            <td rowSpan={2} className="caption muted">
-              검증 규칙 준비 중 — 승인 때 서버가 제출 사본을 다시 검사합니다
-            </td>
+            {re ? (
+              <td className={re.model.block ? 'u-danger' : ''}>{re.model.block}건</td>
+            ) : (
+              <td rowSpan={2} className="caption muted">
+                검증 규칙 준비 중 — 승인 때 서버가 제출 사본을 다시 검사합니다
+              </td>
+            )}
           </tr>
           <tr>
             <td>모델 검증 경고</td>
             <td>{ck ? `${ck.warn}건` : '—'}</td>
+            {re && <td>{re.model.warn}건</td>}
           </tr>
         </tbody>
       </table>

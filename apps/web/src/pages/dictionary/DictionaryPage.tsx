@@ -23,6 +23,7 @@ import { TabList, TabPanel, type TabDef } from '../../shell/Tabs';
 import { useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
 import { headBadge } from '../std-common/edition';
+import { bulkDel, delBlock, forbidNote, pickWhy, pickable, termDelHint, useView, ymdOf } from './rowView';
 import { DEFAULT_COND, FIRST_PAGE, condCount, nextParam, type PageParam, condParams, contextText, countText, highlight, liveText, matchNote, readCond, searchQuery, wordsNote, writeCond, type Cond } from './cond';
 import { codeValueRows, kvRows, relationRows, relationTotal } from './detail';
 import { ListError, eulReul, failText, retryNextPage } from './fail';
@@ -31,9 +32,10 @@ import { fromDetailHistory, toRow } from '../dict-history/historyRules';
 import { EMPTY_BASKET, addRows, newRowKey, type Basket } from './request/basket';
 import { basketSnapshot, saveBasketNow, useBasket } from './request/basketStore';
 import { addDraft, readDrafts, writeDrafts } from './request/drafts';
-import { canRedo, redoBanner, redoDenyText, redoMissingText, redoRows } from './request/redo';
+import { detailLimit } from './limit';
+import { canRedo, redoArchives, redoBanner, redoDenyText, redoMissingText, redoRows } from './request/redo';
 import { lateGuard } from './request/late';
-import { opRow, sameFields } from './request/change';
+import { opRow, sameFieldsOf } from './request/change';
 import { DimButton, ReadOnlyBasket, REQ_PARAM, RequestPanel, type FormKind, type PanelOpen } from './request/RequestPanel';
 import { SameDialog } from './request/SameDialog';
 import { isBareSel, pendingDoc, useResolveSel } from './request/sel';
@@ -52,14 +54,11 @@ const CHIPS: ReadonlyArray<['' | DictKind, string]> = [
   ['domain', '도메인'],
   ['code', '코드'],
 ];
-const COLS = 8;
+const COLS = 10;
 /** 상태 이름 — 저장 값 사용 · 미사용을 화면에서 유효 · 사용 중지로(BH-dictionary-214) */
 const ST = { active: { t: '유효', c: 'badge b-success' }, retired: { t: '사용 중지', c: 'badge' } } as const;
 
 let opened = 0;
-/** 결과 체크 칸 — 기관 항목만(목업 pickable 276줄). 진행 중 신청은 검색 줄에 없어 상세 · 서버 409로 막는다 */
-const pickable = (it: DictSearchItem) => it.src === 'org';
-const pickWhy = (it: DictSearchItem) => (it.src === 'common' ? '공통 표준은 신청할 수 없습니다' : '고를 수 없는 상태');
 const formKind = (k: DictKind): FormKind => (k === 'code' ? 'term' : k);
 const gridHref = (L: ReadonlyArray<{ kind: DictKind; id: string }>) => `/dict-grid?mode=edit&ids=${L.map((d) => encodeURIComponent(d.id)).join(',')}`;
 /** 주소 → 패널: ?req=<종류>(screen-manifest) · ?basket=1(상단 바 바구니). by = 이 여는 값을 만든 계정(TPG6F03-R4-01) */
@@ -151,7 +150,8 @@ export function DictionaryPage() {
   const [picked, setPicked] = useState<ReadonlyMap<string, DictSearchItem>>(() => new Map());
   /** [필터에 맞는 전체 고르기]로 고른 키 — 어느 필터(condParams)에서 골랐는지와 함께(R1-04: 지금 필터의 선택만 센다) */
   const [fullPick, setFullPick] = useState<{ sig: string; keys: ReadonlySet<string> } | null>(null);
-  const [same, setSame] = useState(false);
+  // 같은 값 일괄 변경 — 고른 항목 + 상세(바꿀 칸 · 지금 값은 상세 기준, BH-dictionary-069). null = 닫힘
+  const [same, setSame] = useState<Array<{ it: DictSearchItem; d: DictItemDetail }> | null>(null);
   const { resolved } = useResolveSel(sel);
   // F-308: ?sel={ID} 단독 — 종류를 찾으면 ‘{종류}/{id}’로 바꿔 연다. 못 찾거나 꼴이 틀리면 ‘찾을 수 없거나 볼 권한이 없습니다’(BH-dictionary-060)
   useEffect(() => {
@@ -207,14 +207,15 @@ export function DictionaryPage() {
         const d = r.data;
         if (!canRedo(d, me.id)) return toast(redoDenyText(d), 'info');
         const cur = basketSnapshot(me.id);
-        if (cur.items.length) {
+        const orig = { items: redoRows(d.items, d.step === 'rejected' ? redoBanner(d).why : '', d.id), reason: d.why };
+        if (redoArchives(cur, d.id, orig)) {
           const now = new Date();
           const L = addDraft(readDrafts(localStorage, me.id), `자동 보관 · ${stamp(now)}`, cur, now, newRowKey());
           // TP2206-01: 보관을 못 하면 지금 바구니 · 사유를 지우지 않는다(목업 829 ~ 831 — 보관한 뒤에만 바구니를 바꾼다)
           if (!writeDrafts(localStorage, me.id, L)) return toast('지금 바구니를 초안으로 보관하지 못해 보완 신청을 열지 않았습니다 — 저장 공간이 부족합니다. 초안을 정리한 뒤 다시 여세요', 'danger');
           toast('보완 신청을 열면서 지금 바구니는 초안으로 보관했습니다', 'info');
         }
-        saveBasketNow(me.id, { ...EMPTY_BASKET, items: redoRows(d.items, d.step === 'rejected' ? redoBanner(d).why : ''), reason: d.why });
+        saveBasketNow(me.id, { ...EMPTY_BASKET, items: orig.items, reason: orig.reason });
         setRq({ kind: 'term', redo: redoBanner(d), nonce: Date.now(), by: me.id });
       } finally {
         clearRedo();
@@ -326,6 +327,25 @@ export function DictionaryPage() {
   }, [pages]);
   // 훅은 조기 return 앞에 — 그린 기관 행을 모두 골랐는가(전체 고르기 건수 질의를 켤 때만)
   const capRows = useMemo(() => rows.slice(0, HEAD_CAP), [rows]);
+  // 일괄 [삭제 담기] 설명 · 흐림 — 고른 단어 · 도메인의 참조(상세 relations)를 읽어 둔다(목업 336 ~ 337줄, BH-dictionary-076)
+  const refQs = useQueries({
+    queries: [...picked.values()]
+      .filter((it) => it.kind === 'word' || it.kind === 'domain')
+      .map((it) => ({
+        queryKey: ['dict', 'item', `${it.kind}/${it.id}`],
+        // TPG6F34-07: 머리 체크로 수백 건을 고르면 상세 요청이 한꺼번에 나간다 — 동시 6건으로 줄 세운다
+        queryFn: ({ signal }: { signal: AbortSignal }) =>
+          detailLimit(async () => {
+            const res = await api.call('dictionaryGetItem', { path: { kind: it.kind, id: it.id }, signal });
+            if (!res.ok) throw new ListError(res.status, res.error);
+            return res.data;
+          }, signal),
+        retry: false,
+        refetchOnWindowFocus: false,
+      })),
+  });
+  const refOf = new Map(refQs.flatMap((q) => (q.data ? [[`${q.data.kind}/${q.data.id}`, delBlock(q.data) !== null] as const] : [])));
+  const bd = bulkDel([...picked.values()], (it) => refOf.get(`${it.kind}/${it.id}`));
   const allPickedEarly = capRows.some(pickable) && capRows.filter(pickable).every((it) => picked.has(selOf(it)));
   // [필터에 맞는 전체 n건 고르기](목업 drawBulk 330줄 · BH-dictionary-064) — 그린 행을 모두 골랐는데 필터에 맞는 기관 항목이 더 있을 때
   const orgCount = useQuery<number, ListError>({
@@ -594,6 +614,25 @@ export function DictionaryPage() {
     setPicked(new Map());
     setRq({ kind: formKind(it.kind), chg: r.data, nonce: Date.now(), by: me.id });
   };
+  /** [같은 값 일괄 변경…] — 고른 항목 상세를 읽고 공통 칸이 있으면 창을 연다. 하나라도 못 읽으면 열지 않는다(지금 값을 모르면 바꿀 수 없다) */
+  const openSame = async () => {
+    const L = pickedItems;
+    const got: Array<{ it: DictSearchItem; d: DictItemDetail }> = [];
+    for (let i = 0; i < L.length; i += 10) {
+      const part = await Promise.all(
+        L.slice(i, i + 10).map(async (it) => {
+          const r = await api.call('dictionaryGetItem', { path: { kind: it.kind, id: it.id } });
+          return r.ok ? { it, d: r.data } : null;
+        }),
+      );
+      for (const x of part) {
+        if (!x) return toast('고른 항목의 지금 값을 읽지 못했습니다 — 다시 시도하세요', 'danger');
+        got.push(x);
+      }
+    }
+    if (!sameFieldsOf(got.map((x) => x.d)).length) return toast('고른 항목에 공통으로 바꿀 수 있는 칸이 없습니다 — 종류를 맞춰 고르세요', 'info');
+    setSame(got);
+  };
   const applySame = (f: string, list: Array<{ it: DictSearchItem; cur: string; next: string }>) => {
     let n = 0;
     let skip = 0;
@@ -611,7 +650,7 @@ export function DictionaryPage() {
       }
       return b;
     });
-    setSame(false);
+    setSame(null);
     setPicked(new Map());
     openReq();
     toast(`${f}${eulReul(f)} ${n}건 바꾸는 변경을 바구니에 담았습니다${skip ? ` · 사용 중지 · 삭제로 담긴 ${skip}건 제외` : ''}`, 'success');
@@ -722,6 +761,8 @@ export function DictionaryPage() {
           const i = s.row;
           const it = rows[i]!;
           const m = matchNote(it, q);
+          const fn = forbidNote(it);
+          const uv = useView(it);
           const k = selOf(it);
           return (
             <tr key={k} className={sel === k ? 'click sel' : 'click'} data-id={k} aria-rowindex={i + 2} tabIndex={0} aria-selected={sel === k} onClick={() => open(it)} onKeyDown={(e) => onRowKey(e, it, i)}>
@@ -740,7 +781,18 @@ export function DictionaryPage() {
                 </td>
               ) : null}
               <td>
+                {it.pendingMine ? (
+                  <>
+                    <span className="badge b-info">내 신청</span>{' '}
+                  </>
+                ) : null}
                 <span className={ST[it.status].c}>{ST[it.status].t}</span>
+                {it.pending ? (
+                  <>
+                    {' '}
+                    <span className="caption muted">신청 중</span>
+                  </>
+                ) : null}
               </td>
               <td>{DICT_KIND_NAME[it.kind]}</td>
               <td>
@@ -750,7 +802,13 @@ export function DictionaryPage() {
                 <b>
                   <Marked text={it.name} q={q} />
                 </b>
-                {m ? <span className="mt">{m}</span> : null}
+                {fn ? <span className="mt">금칙어: {it.forbidHit}</span> : m ? <span className="mt">{m}</span> : null}
+                {fn ? (
+                  <>
+                    {' '}
+                    <span className="caption u-danger">{fn}</span>
+                  </>
+                ) : null}
               </td>
               <td className="mono">
                 <Marked text={it.abbr} q={q} />
@@ -758,6 +816,10 @@ export function DictionaryPage() {
               <td className="mono">{it.domainName ?? ''}</td>
               <td>{it.description}</td>
               <td className="mono">V{it.ver}</td>
+              <td className="mono">{ymdOf(it.updatedAt)}</td>
+              <td>
+                <span className={uv.cls}>{uv.text}</span>
+              </td>
             </tr>
           );
         })}
@@ -959,13 +1021,13 @@ export function DictionaryPage() {
               <button className="btn sm" type="button" id="bk-chg" onClick={() => void bulkChg()}>
                 변경 담기
               </button>
-              <button className="btn sm" type="button" id="bk-same" onClick={() => (sameFields(pickedItems).length ? setSame(true) : toast('고른 항목에 공통으로 바꿀 수 있는 칸이 없습니다 — 종류를 맞춰 고르세요', 'info'))}>
+              <button className="btn sm" type="button" id="bk-same" onClick={() => void openSame()}>
                 같은 값 일괄 변경…
               </button>
               <button className="btn sm" type="button" id="bk-unuse" onClick={() => void basketAct(pickedItems.filter((x) => x.status === 'active'), 'retire', true)}>
                 사용 중지 담기
               </button>
-              <button className="btn sm" type="button" id="bk-del" onClick={() => void basketAct(pickedItems, 'delete', true)}>
+              <button className="btn sm" type="button" id="bk-del" disabled={bd.disabled} title={bd.title || undefined} onClick={() => void basketAct(pickedItems, 'delete', true)}>
                 삭제 담기
               </button>
               <button className="btn ghost sm" type="button" id="bk-clear" onClick={() => setPicked(new Map())}>
@@ -1000,6 +1062,8 @@ export function DictionaryPage() {
                   <th>도메인 / 형식</th>
                   <th>영문명·설명</th>
                   <th>버전</th>
+                  <th>변경일</th>
+                  <th>사용 여부</th>
                 </tr>
               </thead>
               <tbody id="rows" ref={rowsRef} data-loaded={rows.length} onFocus={vr.onFocus} onBlur={vr.onBlur}>
@@ -1024,7 +1088,7 @@ export function DictionaryPage() {
           />
         ) : null}
         {!canRequest && roBasket ? <ReadOnlyBasket uid={me.id} onClose={closeReq} /> : null}
-        {same ? <SameDialog items={pickedItems} onClose={() => setSame(false)} onApply={applySame} /> : null}
+        {same ? <SameDialog items={same} onClose={() => setSame(null)} onApply={applySame} /> : null}
       </div>
     </>
   );
@@ -1313,7 +1377,7 @@ function DetailPanel(props: {
           </span>
         ) : (
           <span className="grow u-flex u-gap-8 u-ai-c" data-slot="request">
-            <DimButton id="del-req" className="btn sm" reason={delBlock(d)} onClick={() => props.onAct(d, 'delete')}>
+            <DimButton id="del-req" className="btn sm" reason={delBlock(d)} hint={termDelHint(d)} onClick={() => props.onAct(d, 'delete')}>
               삭제 담기
             </DimButton>
             {copyBtn}
@@ -1335,15 +1399,6 @@ function DetailPanel(props: {
   );
 }
 
-/** 삭제 담기를 막는 이유(BH-dictionary-097) — 참조가 남은 단어 · 도메인(연관 건수는 서버 응답). 용어는 막지 않음(FB-4) */
-function delBlock(d: DictItemDetail): string | null {
-  if (d.kind !== 'word' && d.kind !== 'domain') return null;
-  const parts = [
-    [d.relations.terms.total, '용어'],
-    [d.relations.codes.total, '코드'],
-  ].filter(([n]) => (n as number) > 0).map(([n, l]) => `${l} ${n}개`);
-  return parts.length ? `${parts.join(' · ')}가 이 ${DICT_KIND_NAME[d.kind]}를 써서 삭제할 수 없습니다(사용 중지를 쓰세요)` : null;
-}
 
 export function CodeValues({ vals }: { vals: ReturnType<typeof codeValueRows> }) {
   return (

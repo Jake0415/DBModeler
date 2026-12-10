@@ -9,7 +9,7 @@
  */
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Navigate, useLocation, useNavigate } from 'react-router';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import type { ApprovalDetail, ApprovalSummary } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
 import { isPwChangeOnly } from '../../session/authError';
@@ -41,7 +41,7 @@ import {
   docLate,
   emptyView,
   filterDocs,
-  fmtDate,
+  fmtAt,
   groupMarks,
   hasQueue,
   isLive,
@@ -470,7 +470,7 @@ export function ApprovalsPage() {
   const filtered = !!(st.q.trim() || st.type || st.step);
   const nF = (st.type ? 1 : 0) + (st.step ? 1 : 0);
   const queueTotal = queueQ.data ? queueQ.data.items.length : null;
-  const empty = emptyView(st.box, queueTotal, filtered);
+  const empty = emptyView(st.box, queueTotal, filtered, queueQ.data?.handledAny === true);
   const clearAll = () => {
     setText('');
     set({ q: '', type: '', step: '' });
@@ -690,7 +690,8 @@ export function ApprovalsPage() {
                   <tr className={`er ${empty.kind}`}>
                     <td colSpan={COLS} style={{ padding: '16px 12px' }} className="caption muted">
                       <span className="et">{empty.head}</span>
-                      {empty.rest}{' '}
+                      {empty.rest}
+                      {empty.mine && <Link to="/approvals?box=mine">내 신청 보기</Link>}{' '}
                       {empty.clear && (
                         <button type="button" className="btn sm ghost" onClick={clearAll}>
                           모두 지우기
@@ -773,9 +774,9 @@ export function ApprovalsPage() {
 const ALL_REJ = '모든 항목이 반려돼 승인할 수 없습니다. 문서 반려로 처리하세요';
 
 /** 신청자 바구니로 돌려보낼 행 — keys = 항목 반려한 key, null = 문서 반려(전부). 사전 문서만(목업 returnRejected 849줄) */
-export function returnRows(d: Pick<ApprovalDetail, 'type' | 'items'>, keys: readonly string[] | null): BasketRow[] {
+export function returnRows(d: Pick<ApprovalDetail, 'id' | 'type' | 'items'>, keys: readonly string[] | null): BasketRow[] {
   if (d.type !== 'dict') return [];
-  return redoRows(keys ? d.items.filter((it) => keys.includes(it.key)) : d.items);
+  return redoRows(keys ? d.items.filter((it) => keys.includes(it.key)) : d.items, '', d.id);
 }
 
 /** 결과 알림의 단추(목업 922 · 947줄) — 누르면 그 주소로 */
@@ -858,8 +859,9 @@ function Row({ d, sel, meId, today, onPick, onKey }: { d: ApprovalSummary; sel: 
           `${age}일`
         )}
       </td>
-      <td className="num faint">—</td>
-      <td className="mono caption">{fmtDate(d.createdAt)}</td>
+      {d.n === undefined ? <td className="num faint">—</td> : <td className="num">{d.n}</td>}
+      {/* 신청일 — 목업 272줄 `<td class="num muted">${d.date}</td>`(MM/DD HH:mm) */}
+      <td className="num muted">{fmtAt(d.createdAt)}</td>
     </tr>
   );
 }

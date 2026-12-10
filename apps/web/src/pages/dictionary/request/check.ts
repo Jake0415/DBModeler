@@ -6,7 +6,7 @@
  * 202b가 병합되면 dictionaryCheckItems 결과로 ctx를 채워 rulesCheckPort(ctx)를 넘긴다.
  */
 import { defaultCheckPolicy, type CheckItem, type CheckProblem } from '@neodb/domain';
-import { checkItem, decomposeName, itemRuleProblems, type CheckCtxInput } from '@neodb/rules';
+import { checkItem, decomposeName, itemRuleProblems, josa, openForKind, type CheckCtxInput } from '@neodb/rules';
 import type { BasketRow } from './basket';
 import { afterOf } from './values';
 
@@ -82,7 +82,8 @@ export function rulesCheckPort(ctx: CheckCtx | null): DictCheckPort {
       if (row.op === 'retire' || row.op === 'delete') return [];
       const it = toCheckItem(row);
       const others = batch.filter((b) => b.key !== row.key).map(toCheckItem);
-      return checkItem(it, { ...ctx, batch: others, ...(row.op === 'add' || !row.id ? {} : { self: row.id }) });
+      // TPG6F34-03: 결재 중 항목은 서버와 같은 종류 필터(openForKind)로 — 동명 다른 종류 문서의 신청번호를 고르지 않는다
+      return checkItem(it, { ...ctx, ...(ctx.open ? { open: openForKind(ctx.open, it.kind) } : {}), batch: others, ...(row.op === 'add' || !row.id ? {} : { self: row.id }) });
     },
     analyze(name, kind, batch) {
       const n = name.trim();
@@ -93,7 +94,12 @@ export function rulesCheckPort(ctx: CheckCtx | null): DictCheckPort {
       const dc = decomposeName(head, { ...ctx, batch: words }, words);
       const sep = pol.naming.sep;
       const inBatch = new Set(words.map((w) => w.name));
-      const parts = dc.parts.map((p) => ({ ...p, ...(inBatch.has(p.w) ? { basket: true } : {}) }));
+      // 승인 전(결재 중 추가) 단어는 그 신청번호를 붙인다 — 목업 analyse ‘{단어}(승인 전 · {문서})’. 볼 수 없는 문서(doc null)는 번호 없이
+      const openDoc = (w: string) => ctx?.open?.find((o) => o.item.kind === 'word' && o.item.name === w && o.doc)?.doc ?? undefined;
+      const parts = dc.parts.map((p) => {
+        const doc = !p.unknown && p.ok === false ? openDoc(p.w) : undefined;
+        return { ...p, ...(inBatch.has(p.w) ? { basket: true } : {}), ...(doc ? { doc } : {}) };
+      });
       const unknown = parts.filter((p) => p.unknown).map((p) => p.w);
       const pending = parts.filter((p) => !p.unknown && p.ok === false).map((p) => p.w);
       const abbr = parts.map((p) => p.abbr || '?').join(sep) + (sfx ? sep + sfx.a : '');
@@ -106,6 +112,15 @@ export function rulesCheckPort(ctx: CheckCtx | null): DictCheckPort {
 export const DEFAULT_CHECK: DictCheckPort = rulesCheckPort(null);
 
 export const blocking = (ps: readonly CheckProblem[]) => ps.filter((p) => p.lvl === 'block');
+
+/**
+ * 담기를 막는 첫 문제 → 알림 문구. 진행 중인 다른 신청과 같은 이름이면 목업 add 593줄 문구(그 신청을 열어 보라는 안내)로 —
+ * 화면 검사(문맥의 결재 중 항목)든 서버 검사든 같은 글(BH-dictionary-131)
+ */
+export function addBlockText(name: string, msg: string): string {
+  const open = /^([^ ]+)에서 같은 이름을 신청 중$/.exec(msg);
+  return open ? `‘${name}’${josa(name, '은/는').slice(name.length)} ${open[1]}에서 신청 중입니다 — 그 신청 내용을 열어 보세요(조회 전용)` : msg;
+}
 export const warnings = (ps: readonly CheckProblem[]) => ps.filter((p) => p.lvl === 'warn');
 
 /* ---------- 서버 미리 검사(dictionaryCheckItems — POST /api/v1/dictionary/check, T-P2-202b) ----------

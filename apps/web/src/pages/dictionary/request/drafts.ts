@@ -11,7 +11,28 @@ export interface Draft {
   at: string;
   items: BasketRow[];
   reason: string;
+  /** 약어 중복 허용 사유(MD-01 📝 — TPG6F34-R1-01). 이 칸이 생기기 전에 보관한 초안에는 없다 */
+  dupWhy?: string;
 }
+
+/**
+ * 바구니에서 사용자가 쓴 글 칸(행 목록 items 밖) — 초안 보관 · 불러오기와 ?redo 자동 보관 판정(redoArchives)이 같은 목록을 쓴다(TPG6F34-R1-01).
+ * 바구니에 사용자 입력 칸이 늘면 여기에 더한다(id · at은 시스템 칸).
+ */
+export const DRAFT_TEXTS = ['reason', 'dupWhy'] as const satisfies ReadonlyArray<keyof Basket>;
+type DraftTexts = Record<(typeof DRAFT_TEXTS)[number], string>;
+const textsOf = (o: Partial<Record<(typeof DRAFT_TEXTS)[number], unknown>>): DraftTexts =>
+  Object.fromEntries(DRAFT_TEXTS.map((k) => [k, typeof o[k] === 'string' ? o[k] : ''])) as DraftTexts;
+
+/** 초안 → 바구니 내용(불러오기) — 행 + 글 칸 전부 */
+export const draftBasket = (d: Draft): Pick<Basket, 'items' | (typeof DRAFT_TEXTS)[number]> => ({ items: d.items, ...textsOf(d) });
+
+/** 글 칸이 하나라도 다르면 true(없는 칸 = 빈 글) */
+export const textsDiffer = (a: Partial<Record<(typeof DRAFT_TEXTS)[number], unknown>>, b: Partial<Record<(typeof DRAFT_TEXTS)[number], unknown>>): boolean => {
+  const x = textsOf(a);
+  const y = textsOf(b);
+  return DRAFT_TEXTS.some((k) => x[k] !== y[k]);
+};
 
 export const draftStorageKey = (uid: string) => `neodb-dict-drafts-${uid}`;
 /** 초안 상한 — 오래된 것부터 밀려난다 */
@@ -41,7 +62,7 @@ export function writeDrafts(storage: Storage, uid: string, list: readonly Draft[
 /** 지금 바구니를 초안으로 — 새 초안이 맨 앞. 이름이 비면 ‘초안 n’ */
 export function addDraft(list: readonly Draft[], name: string, b: Basket, now: Date, id: string): Draft[] {
   const nm = name.trim() || `초안 ${list.length + 1}`;
-  return [{ id, name: nm, at: now.toISOString(), items: b.items, reason: b.reason }, ...list].slice(0, DRAFT_MAX);
+  return [{ id, name: nm, at: now.toISOString(), items: b.items, ...textsOf(b) }, ...list].slice(0, DRAFT_MAX);
 }
 
 /** 초안 시각 글자(목업 nowStr — YYYY-MM-DD HH:mm, 이 브라우저 시각) */

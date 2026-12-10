@@ -131,7 +131,9 @@ describe('[TPG6F03-02] 문맥 캐시 — 계정 세대(D-056) · 비우기', () 
   const pageOf = (items: DictSearchItem[]): DictSearchPage => ({ items, nextCursor: null }) as DictSearchPage;
   const fakeApi = (name: string, log: string[]) =>
     ({
-      call: async (_op: string, arg: { query: { kind: string } }) => {
+      call: async (op: string, arg: { query: { kind: string } }) => {
+        // 검사 문맥 API(G6F14)가 답하지 못하면 쪽 넘김 문맥으로 — 이 시험은 그 길의 캐시를 본다(T-P2-G6F34)
+        if (op === 'dictionaryGetCheckContext') return { ok: false, status: 404, error: { code: 'NOT_FOUND', message: 'x' } };
         log.push(arg.query.kind);
         return { ok: true, data: pageOf(arg.query.kind === 'word' ? [searchItem({ id: 'W-9', kind: 'word', name, abbr: 'X' })] : []) };
       },

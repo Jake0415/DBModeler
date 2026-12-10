@@ -107,6 +107,28 @@ describe('항목 · 검사 결과 탭', () => {
     expect(cells.slice(0, 2)).toEqual(['모델 검증 막음', '0건']);
     expect(panel()).toContain('검증 규칙 준비 중 — 승인 때 서버가 제출 사본을 다시 검사합니다');
   });
+  // T-P2-G6F34 — 서버가 실어 준 조회 재검사(recheck.model)를 요약 줄 · 검사 탭에 쓴다(목업 sumLine 640줄)
+  const G0 = { block: 0, warn: 0 };
+  const groups = { name: G0, std: G0, struct: G0, sync: G0 };
+  it('[BH-approvals-047][BH-approvals-086] 조회 재검사 막음 0 — 요약 줄 ‘검사 통과’, 검사 탭 ‘제출 모델 재검사 (현재 vN)’ 막음 · 경고 수', async () => {
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: { ...LIVE, check: { block: 0, warn: 2, rulesVer: 3 }, recheck: { rulesVer: 4, model: { block: 0, warn: 1, groups } } } as never, boxes: ['mine'] }]);
+    await waitFor(() => expect(document.querySelector('.sumline')?.textContent).toContain('검사 통과'));
+    fireEvent.click(tab('check')!);
+    expect(panel()).toContain('제출 모델 재검사 (현재 v4)');
+    const cells = [...document.querySelectorAll('#pn-doc [data-pane-model="check"] tbody td')].map((t) => t.textContent);
+    expect(cells).toEqual(['모델 검증 막음', '0건', '0건', '모델 검증 경고', '2건', '1건']);
+    expect(panel()).not.toContain('검증 규칙 준비 중');
+  });
+  it('[BH-approvals-047] 조회 재검사 막음 3 — 요약 줄 [검사 실패 3건] → 검사 탭', async () => {
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: { ...LIVE, recheck: { rulesVer: 4, model: { block: 3, warn: 0, groups } } } as never, boxes: ['mine'] }]);
+    const b = await waitFor(() => {
+      const x = [...document.querySelectorAll<HTMLButtonElement>('.sumline button')].find((e) => e.textContent === '검사 실패 3건');
+      expect(x).toBeTruthy();
+      return x!;
+    });
+    fireEvent.click(b);
+    expect(document.querySelector('#pn-doc [data-pane-model="check"]')).not.toBeNull();
+  });
 });
 
 describe('제출 사본 항목 탭(159 ~ 161)', () => {

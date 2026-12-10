@@ -108,7 +108,8 @@ describe('SC-10 검색 → 목록 · 건수 줄', () => {
     renderApp('/dictionary', s.responder);
     await waitFor(() => expect(listhead()).toContain('3건 · 전체 사전'));
     expect(last(listCalls(s))).toEqual({ limit: '200' });
-    expect(rowsText()[0]).toBe('유효용어기관고객번호CUST_NO번호V20고객을 구별하는 번호V3');
+    // 변경일 · 사용 여부(목업 95줄) — 이 가짜 응답에는 updatedAt · use 칸이 없어 ‘—’(T-P2-G6F34)
+    expect(rowsText()[0]).toBe('유효용어기관고객번호CUST_NO번호V20고객을 구별하는 번호V3——');
     expect(rowsText()[2]).toContain('사용 중지');
     expect(rowsText()[2]).toContain('공통');
   });

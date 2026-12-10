@@ -28,6 +28,8 @@ export interface BasketRow {
   chg?: Record<string, FieldChange>;
   /** 사용 중지 · 삭제 사유 */
   why?: string;
+  /** 사용 중지 · 삭제: 담을 때 이 항목을 쓰는 모델 컬럼 수(검색 use · 상세 usageTotal) — 용어 삭제 ‘연결 끊김 경고’(FB-4) */
+  use?: number;
   /** 어디서 왔나(분해: … · 복사 · 직접 등록) — 바구니 줄 아래 흐린 글 */
   from?: string;
   /**
@@ -39,6 +41,10 @@ export interface BasketRow {
   back?: string;
   /** 단어 변경에 따라 자동으로 담긴 용어 변경 행 — 그 단어 항목 ID(목업 it.auto · 단어 행을 빼면 함께 빠짐) */
   auto?: string;
+  /** 자동 행: 그 용어가 다른 신청에서 진행 중이면 그 신청번호(볼 수 없으면 ‘다른 신청’) — 상태 ‘{번호} 진행 중’(목업 504줄) */
+  pend?: string;
+  /** ?redo · 반려 항목 돌려받기로 담긴 행의 원래 문서 번호(목업 back의 문서) */
+  backDoc?: string;
 }
 
 export interface Basket {

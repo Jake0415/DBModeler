@@ -56,14 +56,28 @@ export function chgOf(fields: readonly ChgField[], values: Readonly<Record<strin
 }
 
 /** 대상 항목 → 바구니 행(변경 · 사용 중지 · 삭제). 지금 약어 · 도메인도 싣는다 — 검사(rules checkItem)는 바뀌지 않은 칸을 지금 값으로 본다(목업 mergedOf) */
-export function opRow(d: Pick<DictSearchItem, 'id' | 'kind' | 'name' | 'ver'> & { abbr?: string; domainName?: string | null }, op: 'change' | 'retire' | 'delete', chg?: Record<string, FieldChange>): BasketRow {
+export function opRow(
+  d: Pick<DictSearchItem, 'id' | 'kind' | 'name' | 'ver'> & { abbr?: string; domainName?: string | null; use?: number; usageTotal?: number },
+  op: 'change' | 'retire' | 'delete',
+  chg?: Record<string, FieldChange>,
+): BasketRow {
   const r: BasketRow = { key: newRowKey(), kind: d.kind, op, id: d.id, ver: d.ver, name: d.name };
   if (d.abbr) r.abbr = d.abbr;
   if (d.domainName) r.dom = d.domainName;
   if (op === 'change') r.chg = chg ?? {};
-  else r.why = '';
+  else {
+    r.why = '';
+    const use = d.use ?? d.usageTotal;
+    if (use !== undefined) r.use = use;
+  }
   return r;
 }
+
+/**
+ * 모델에서 쓰는 용어를 삭제로 담은 행 — ‘연결 끊김 경고 · 사용처 n곳’(목업 dictionary.html 502줄 · FB-4).
+ * 목업은 ‘작업본 n곳 · 결재 중 n건 · 확정본 n버전’으로 나누지만 계약에 나눔이 없어 사용처 수만(F-802 · D-091 덧붙임 13)
+ */
+export const delWarn = (r: Pick<BasketRow, 'op' | 'kind' | 'use'>): string | null => (r.op === 'delete' && r.kind === 'term' && (r.use ?? 0) > 0 ? `연결 끊김 경고 · 사용처 ${r.use}곳` : null);
 
 /** 같은 값 일괄 변경에서 고를 수 있는 칸 — 검색 결과 줄에 지금 값이 있는 칸만(설명 · 영문약어명) */
 export function sameFields(L: ReadonlyArray<Pick<DictSearchItem, 'kind'>>): string[] {
@@ -71,3 +85,15 @@ export function sameFields(L: ReadonlyArray<Pick<DictSearchItem, 'kind'>>): stri
   return L.every((x) => x.kind !== 'domain') ? ['설명', '영문약어명'] : ['설명'];
 }
 export const sameCur = (x: Pick<DictSearchItem, 'description' | 'abbr'>, f: string) => (f === '영문약어명' ? x.abbr : x.description);
+
+/**
+ * 같은 값 일괄 변경에서 고를 수 있는 칸 — 고른 항목 상세의 편집 칸(chgFields — 목업 EDIT_FIELDS)의 교집합, 첫 항목 칸 순서(BH-dictionary-069).
+ * 적용 범위는 계약에 칸이 없어 아직 없다(F-801 · D-091 덧붙임 13).
+ */
+export function sameFieldsOf(L: readonly DictItemDetail[]): string[] {
+  if (!L.length) return [];
+  const sets = L.map((d) => new Set(chgFields(d).map((x) => x.l)));
+  return chgFields(L[0]!).map((x) => x.l).filter((l) => sets.every((s) => s.has(l)));
+}
+/** 그 칸의 지금 값(상세 기준) */
+export const sameCurOf = (d: DictItemDetail, f: string): string => chgFields(d).find((x) => x.l === f)?.cur ?? '';

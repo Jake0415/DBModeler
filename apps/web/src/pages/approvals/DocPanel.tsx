@@ -38,7 +38,8 @@ import { useQuery } from '@tanstack/react-query';
 import { canUser } from '@neodb/rules';
 import { useApi } from '../../context';
 import { canNow, meToActor, rulesCtxFor } from '../../session/access';
-import { useDictCheck, type DictCheckView } from './checkPort';
+import { modelRecheckFails, useDictCheck, type DictCheckView } from './checkPort';
+import { ImpactTab, OP_CLS, OP_NAME, hasImpact } from './impact';
 import { DiffDialog } from './model/DiffDialog';
 import { ModelChecksTab, ModelDoneLinks, ModelItemsTab, ModelLinkRow } from './model/ModelDocParts';
 import { SnapItemsTab } from './model/SnapItemsTab';
@@ -66,8 +67,6 @@ export function writeStored(d: DocKey, who: string, s: Stored) {
 }
 export const dropStored = (d: DocKey, who: string) => writeStored(d, who, { m: {}, keep: {} });
 
-const OP_NAME: Readonly<Record<ApprovalItem['op'], string>> = { add: '추가', change: '변경', retire: '사용 중지', delete: '삭제' };
-const OP_CLS: Readonly<Record<ApprovalItem['op'], string>> = { add: 'b-success', change: 'b-info', retire: 'b-warning', delete: 'b-danger' };
 const opKey = (it: ApprovalItem) => (it.op === 'add' ? 'add' : it.op === 'change' ? 'chg' : 'off');
 const IFS = [
   ['all', '전체'],
@@ -636,7 +635,7 @@ export interface DocPanelProps {
   getMarks: () => { m: Marks; keep: Keeps };
   headRef: React.RefObject<HTMLHeadingElement | null>;
 }
-type TabKey = 'items' | 'snapitems' | 'check' | 'hist';
+type TabKey = 'items' | 'snapitems' | 'check' | 'impact' | 'hist';
 
 export function DocPanel(p: DocPanelProps) {
   const [tab, setTab] = useState<TabKey>('items');
@@ -711,6 +710,7 @@ export function DocPanel(p: DocPanelProps) {
   };
   const age = docAge(d, p.today);
   const rj = rejTotal(d, m);
+  const mFail = modelRecheckFails(d);
   const tabs: Array<[TabKey, ReactNode]> = [
     [
       'items',
@@ -720,6 +720,8 @@ export function DocPanel(p: DocPanelProps) {
     ],
     ...(d.type === 'model' ? ([['snapitems', '제출 사본 항목']] as Array<[TabKey, ReactNode]>) : []),
     ['check', '검사 결과'],
+    // 영향 — 항목이 있는 사전 문서만(목업 726줄)
+    ...(hasImpact(d) ? ([['impact', '영향']] as Array<[TabKey, ReactNode]>) : []),
     [
       'hist',
       <>
@@ -754,6 +756,19 @@ export function DocPanel(p: DocPanelProps) {
               <span>
                 확인할 항목 <b>{d.items.length}</b>건{rj ? <span className="muted"> · 반려 {rj}</span> : null}
               </span>
+            )}
+            {info && mFail !== null && (
+              // 모델 확정 — 제출 사본 조회 재검사의 막음 수(목업 sumLine 640줄)
+              <>
+                <span className="sep" aria-hidden="true" />
+                {mFail ? (
+                  <button type="button" className="sumlink err" onClick={() => setTab('check')}>
+                    검사 실패 {mFail}건
+                  </button>
+                ) : (
+                  <span>검사 통과</span>
+                )}
+              </>
             )}
             {R && (
               <>
@@ -843,6 +858,7 @@ export function DocPanel(p: DocPanelProps) {
                   setTab('items');
                 }}
               />)}
+          {tab === 'impact' && hasImpact(d) && <ImpactTab d={d} />}
           {tab === 'hist' && <History d={d} />}
         </div>
       </div>

@@ -1,28 +1,35 @@
 /** 같은 값 일괄 변경 창(목업 #mo-same 208줄 · DX-18) — 고른 항목의 공통 칸 하나를 같은 방식으로 바꾸고, 바뀌는 항목만 바구니에 변경으로 담는다 */
 import { useMemo, useState } from 'react';
-import type { DictSearchItem } from '@neodb/api-client';
+import type { DictItemDetail, DictSearchItem } from '@neodb/api-client';
 import { DICT_KIND_NAME } from '@neodb/domain';
 import { FormDialog } from '../../system/FormDialog';
-import { sameCur, sameFields } from './change';
+import { sameCurOf, sameFieldsOf } from './change';
 import { SAME_MODES, samePreview, type SameMode } from './same';
 import { DimButton } from './RequestPanel';
-import { DEFAULT_CHECK, blocking } from './check';
+import { DEFAULT_CHECK, blocking, rulesCheckPort, type DictCheckPort } from './check';
+import { useDictCtx } from './ctx';
 import { FIELD_KEY } from './submit';
 
 /** 바뀐 값이 칸 규칙(rules itemRuleProblems — 검수 기준)을 어기는가 — 그 칸의 막는 문구들(목업 samePrev: 규칙에 걸린 행은 보이고 빠진다 · TP2204-11) */
-function sameProblems(it: DictSearchItem, f: string, cur: string, next: string): string[] {
+function sameProblems(port: DictCheckPort, it: DictSearchItem, d: DictItemDetail, f: string, cur: string, next: string): string[] {
   const key = FIELD_KEY[f] === 'description' ? 'desc' : (FIELD_KEY[f] ?? f);
-  const ps = DEFAULT_CHECK.check({ key: it.id, kind: it.kind, op: 'change', id: it.id, ver: it.ver, name: it.name, abbr: it.abbr, chg: { [f]: [cur, next] } }, []);
+  const dom = d.kind === 'term' ? d.relations.domain?.name : undefined;
+  const ps = port.check({ key: it.id, kind: it.kind, op: 'change', id: it.id, ver: it.ver, name: it.name, abbr: it.abbr, ...(dom ? { dom } : {}), chg: { [f]: [cur, next] } }, []);
   return blocking(ps).filter((p) => p.f === key).map((p) => p.msg);
 }
 
-export function SameDialog(props: { items: DictSearchItem[]; onClose: () => void; onApply: (field: string, rows: Array<{ it: DictSearchItem; cur: string; next: string }>) => void }) {
-  const F = sameFields(props.items);
+/** items = 고른 항목 + 그 상세(바꿀 칸 · 지금 값은 상세 기준 — BH-dictionary-069) */
+export function SameDialog(props: { items: Array<{ it: DictSearchItem; d: DictItemDetail }>; onClose: () => void; onApply: (field: string, rows: Array<{ it: DictSearchItem; cur: string; next: string }>) => void }) {
+  const F = sameFieldsOf(props.items.map((x) => x.d));
   const [f, setF] = useState(F[0] ?? '설명');
   const [m, setM] = useState<SameMode>('set');
   const [find, setFind] = useState('');
   const [v, setV] = useState('');
-  const all = useMemo(() => samePreview(props.items.map((it) => ({ id: it.id, name: it.name, cur: sameCur(it, f), it })), m, find, v).map((x) => ({ ...x, bad: sameProblems(x.it, f, x.cur, x.next) })), [props.items, f, m, find, v]);
+  // TPG6F34-04: 바뀐 값은 사전 문맥(동명 · 약어 겹침 — 자기 자신 제외)으로도 대조한다(목업 samePrev 749 ~ 755 checkItem(…, { self })). 문맥을 못 읽으면 칸 규칙만
+  const dctx = useDictCtx();
+  const port = useMemo(() => (dctx ? rulesCheckPort(dctx) : DEFAULT_CHECK), [dctx]);
+  const dByKey = useMemo(() => new Map(props.items.map(({ it, d }) => [it.id, d])), [props.items]);
+  const all = useMemo(() => samePreview(props.items.map(({ it, d }) => ({ id: it.id, name: it.name, cur: sameCurOf(d, f), it })), m, find, v).map((x) => ({ ...x, bad: sameProblems(port, x.it, dByKey.get(x.it.id)!, f, x.cur, x.next) })), [props.items, port, dByKey, f, m, find, v]);
   const prev = all.filter((x) => !x.bad.length);
   const out = all.length - prev.length;
   return (
@@ -46,7 +53,7 @@ export function SameDialog(props: { items: DictSearchItem[]; onClose: () => void
       }
     >
       <div className="caption muted u-mb-8" id="same-sub">
-        {props.items.length}건 · {[...new Set(props.items.map((d) => DICT_KIND_NAME[d.kind]))].join(' · ')} — 공통 칸만 고를 수 있습니다
+        {props.items.length}건 · {[...new Set(props.items.map(({ it }) => DICT_KIND_NAME[it.kind]))].join(' · ')} — 공통 칸만 고를 수 있습니다
       </div>
       <div className="field-row">
         <div className="field">

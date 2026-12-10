@@ -278,6 +278,56 @@ test.describe('표준 사전 검색 성능 기준선(T11)', () => {
     const isSearch = (r: { url(): string }) => new URL(r.url()).pathname === '/api/v1/dictionary/search';
     // 목록 요청만 — 종류 칩 건수 요청(limit 1 · kind · src)은 제외
     const isFirstList = (r: { url(): string }) => { const p = new URL(r.url()).searchParams; return isSearch(r) && !p.has('cursor') && !p.get('q') && !p.has('kind') && !p.has('src') && p.get('limit') !== '1'; };
+    const isCursor = (r: { url(): string }) => { const p = new URL(r.url()).searchParams; return isSearch(r) && p.has('cursor') && !p.get('q') && !p.has('kind') && !p.has('src'); };
+    // 받은 건수는 모든 목록 응답(첫 쪽 + 이어 받기)으로 센다 — 신청 권한이 있으면 화면이 머리 체크 대상(그린 앞 500행, 목업 CAP)까지
+    // 스스로 이어 받는다(DictionaryPage 자동 이어 받기). 시험이 내려서 받은 쪽만 세면 그 쪽들이 빠진다(T-P2-G6F34)
+    // TPG6F34-05: 진척은 첫 응답부터 이어지는 커서 사슬(첫 쪽 nextCursor → 그 커서로 받은 쪽의 nextCursor → …)과 그 사슬에서 받은 고유 행 id 수로만 센다.
+    // 첫 쪽을 다시 받은 응답 · 같은 커서를 다시 받은 응답 · 사슬 밖 응답은 세지 않는다(응답 도착 순서와 상관없이 커서로 잇는다)
+    type ListBody = { items: Array<{ kind?: string; id?: string }>; nextCursor: string | null };
+    let chainFirst: ListBody | null = null;
+    const byCursor = new Map<string, ListBody>();
+    const counted: Array<Promise<void>> = [];
+    page.on('response', (r) => {
+      if (!isFirstList(r) && !isCursor(r)) return;
+      const c = isCursor(r) ? new URL(r.url()).searchParams.get('cursor') : null;
+      counted.push(
+        r.json().then(
+          (b: ListBody) => {
+            if (r.status() !== 200) return;
+            if (c === null) chainFirst ??= b;
+            else if (!byCursor.has(c)) byCursor.set(c, b);
+          },
+          () => undefined,
+        ),
+      );
+    });
+    // 사슬을 따라가며 고유 행 수 · 이어 받기 쪽 수 · 사슬 끝의 다음 커서(null = 끝)를 낸다
+    let loaded = 0;
+    let lastNext: string | null = null;
+    let pages = 0;
+    const walk = () => {
+      if (!chainFirst) return;
+      const ids = new Set<string>();
+      const add = (b: ListBody) => b.items.forEach((it) => ids.add(`${it.kind ?? ''}/${it.id ?? ''}`));
+      add(chainFirst);
+      let next = chainFirst.nextCursor;
+      let n = 0;
+      const used = new Set<string>();
+      while (next !== null && byCursor.has(next) && !used.has(next)) {
+        used.add(next);
+        const b = byCursor.get(next)!;
+        add(b);
+        n++;
+        next = b.nextCursor;
+      }
+      loaded = ids.size;
+      lastNext = next;
+      pages = n;
+    };
+    const settle = async () => {
+      await Promise.all(counted);
+      walk();
+    };
     const firstResp = page.waitForResponse(isFirstList);
     await page.goto('/dictionary');
     const first = await firstResp;
@@ -290,19 +340,17 @@ test.describe('표준 사전 검색 성능 기준선(T11)', () => {
     await expect(page.locator('main').getByRole('status')).toHaveText(/[0-9]/);
     const statusText = (await page.locator('main').getByRole('status').innerText()).trim();
     const loadedTotal = Number(statusText.replace(/\D+/g, ''));
-    // 진행 판정(TP2104-02): 이어 받기(cursor) 응답의 nextCursor가 null이 되거나 받은 건수가 전체에 닿을 때까지 — 또는 시간 상한까지 받은 건수.
-    // DOM 결과 행 수는 판정에 쓰지 않고 따로 기록한다(가상화 표는 DOM 행 수가 일정할 수 있다).
-    const isCursor = (r: { url(): string }) => isSearch(r) && new URL(r.url()).searchParams.has('cursor');
-    // 받은 건수는 응답 기준, DOM 행 수는 따로 기록(가상화 표는 받은 건수보다 적게 그린다)
+    // 진행 판정(TP2104-02 · TPG6F34-05): 커서 사슬 끝의 nextCursor가 null이 될 때까지. 받은 건수 = 사슬의 고유 행 수.
+    // DOM 결과 행 수는 내리는 동안 표본을 모아 가상화 판정(≤ 100)에 쓴다.
     const domFirst = await rows(page).count();
     const samplesDom: number[] = [domFirst];
-    let loaded = firstBody.items.length;
-    let pages = 0;
-    let lastNext: string | null = firstBody.nextCursor;
+    await settle();
     let stalled = false;
-    const LIMIT_MS = 240_000;
+    const LIMIT_MS = 480_000;
     const t0 = Date.now();
-    while (Date.now() - t0 < LIMIT_MS && lastNext !== null && loaded < loadedTotal) {
+    let idle = 0;
+    // 끝 = 사슬의 마지막 응답에 다음 커서 없음(받은 건수가 전체에 닿아도 다음 커서가 남으면 계속 받는다)
+    while (Date.now() - t0 < LIMIT_MS && lastNext !== null) {
       samplesDom.push(await rows(page).count());
       // 표 끝까지 내린다 — 응답이 없으면 다시 내려 본다(새로 붙은 행이 아직 안 그려졌을 때 대비, 3번까지)
       let got = null;
@@ -315,13 +363,15 @@ test.describe('표준 사전 검색 성능 기준선(T11)', () => {
       }
       if (!got) { stalled = true; break; }
       expect(got.status(), '이어 받기 응답').toBe(200);
-      const body = (await got.json()) as { items: unknown[]; nextCursor: string | null };
-      loaded += body.items.length;
-      lastNext = body.nextCursor;
-      pages++;
+      const before = `${loaded}|${lastNext}`;
+      await settle();
+      // 받은 응답이 사슬을 잇지 못하면(같은 커서 · 첫 쪽 다시 받기) 진척이 아니다 — 3번 이어지면 끊김
+      idle = before === `${loaded}|${lastNext}` ? idle + 1 : 0;
+      if (idle >= 3) { stalled = true; break; }
     }
+    await settle();
     const elapsed = (Date.now() - t0) / 1000;
-    const reachedEnd = lastNext === null || loaded >= loadedTotal;
+    const reachedEnd = lastNext === null;
     const domNow = await rows(page).count();
     samplesDom.push(domNow);
     const domMax = Math.max(...samplesDom);
@@ -333,7 +383,11 @@ test.describe('표준 사전 검색 성능 기준선(T11)', () => {
     expect(stalled, `이어 받기가 끝 전에 끊기지 않아야 한다 — 받은 행 ${loaded}/${loadedTotal}`).toBe(false);
     expect(firstBody.total, '첫 응답 total = 결과 줄 건수').toBe(loadedTotal);
     expect(pages, '이어 받기를 한 번 이상 함').toBeGreaterThan(0);
-    if (reachedEnd) expect(loaded, '끝까지 받으면 받은 건수 = 전체').toBe(loadedTotal);
+    // TPG6F34-05: 완주 = 사슬 마지막 응답에 다음 커서 없음 + 사슬에서 받은 고유 행 수 = 전체(중복 응답 제외)
+    expect(reachedEnd, `시간 상한 ${LIMIT_MS / 1000}s 안에 끝까지 받아야 한다(사슬 끝 nextCursor 없음) — 받은 행 ${loaded}/${loadedTotal}`).toBe(true);
+    expect(loaded, '끝까지 받으면 고유 행 수 = 전체').toBe(loadedTotal);
+    // 23 §6 #3 — 가상화: 끝까지 내리는 동안 DOM에 그린 결과 행이 받은 행보다 훨씬 적다(그린 행 ≤ 100, 기준 약 40)
+    expect(domMax, `DOM 결과 행 최대 ${domMax} — 가상화(≤ 100)`).toBeLessThanOrEqual(100);
     // (참고) 화면 경로 — 검색어 입력 → 결과 행이 그려질 때까지(디바운스 150ms 포함). 판정에 쓰지 않는다.
     await page.goto('/dictionary');
     await page.waitForLoadState('networkidle');
