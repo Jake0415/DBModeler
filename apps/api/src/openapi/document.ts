@@ -5,11 +5,11 @@ import { fileURLToPath } from 'node:url';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import { ERRORS, MESSAGES, placeholdersOf, formatMessage, type ErrorCode } from '@neodb/domain';
+import { ACTOR_MISMATCH_CODE, ERRORS, MESSAGES, placeholdersOf, formatMessage, type ActorMismatchDetail, type ErrorCode } from '@neodb/domain';
 import { AppModule } from '../app.module.js';
-import { collectRoutes, configureApp, controllersOf, errorStatuses } from './routes.js';
+import { actorChecked, collectRoutes, configureApp, controllersOf, errorStatuses } from './routes.js';
 import { operationIdOf } from './operation-id.js';
-import { SCHEMAS } from './schemas.js';
+import { ACTOR_ID_PARAM, SCHEMAS } from './schemas.js';
 
 /** 내보낸 문서 위치 — `npm run api:check` · `api:generate`의 기본 입력(05 §4) */
 export const OPENAPI_FILE = fileURLToPath(new URL('../../openapi/openapi.json', import.meta.url));
@@ -24,8 +24,13 @@ export { operationIdOf };
 function errorExample(code: ErrorCode) {
   const key = ERRORS[code].key;
   const params = Object.fromEntries(placeholdersOf(MESSAGES[key].text).map((n) => [n, `{${n}}`]));
-  return { value: { code, message: formatMessage(key, params) } };
+  // 행위자 확인 거절은 detail.reason이 필수(계약 SessionActorMismatchError) — 예시도 그 모양으로
+  const detail = code === ACTOR_MISMATCH_CODE ? { detail: { reason: 'mismatch' } satisfies ActorMismatchDetail } : {};
+  return { value: { code, message: formatMessage(key, params), ...detail } };
 }
+
+/** 행위자 헤더 parameter 참조 — 계약 조각 `#/components/parameters/ActorId`와 같은 이름 · 같은 정의(schemas.ts ACTOR_ID_PARAM) */
+const ACTOR_PARAM_REF = { $ref: '#/components/parameters/ActorId' };
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 
@@ -63,6 +68,8 @@ export async function buildOpenApiDocument(module: object = AppModule): Promise<
     if (!op) continue; // 문서에 없는 라우트 — 대조 시험이 잡는다
     if (r.perm !== undefined) op['x-perm'] = r.perm;
     op['x-errors'] = r.errors;
+    // 행위자 확인(F-721) 대상 쓰기 — 필수 header parameter(가드가 보는 것과 같은 판정 actorChecked)
+    if (actorChecked(r.method, r.perm, r.path)) op.parameters = [...((op.parameters as unknown[] | undefined) ?? []), ACTOR_PARAM_REF];
     const responses = (op.responses ??= {}) as Record<string, unknown>;
     const byStatus = new Map<number, ErrorCode[]>();
     for (const c of r.errors) for (const st of errorStatuses(c, r.method)) byStatus.set(st, [...(byStatus.get(st) ?? []), c]);
@@ -78,7 +85,11 @@ export async function buildOpenApiDocument(module: object = AppModule): Promise<
       };
     }
   }
-  doc.components = { ...doc.components, schemas: { ...doc.components?.schemas, ...(SCHEMAS as Record<string, object>) } };
+  doc.components = {
+    ...doc.components,
+    schemas: { ...doc.components?.schemas, ...(SCHEMAS as Record<string, object>) },
+    parameters: { ...doc.components?.parameters, ActorId: ACTOR_ID_PARAM },
+  };
   return sortKeys(doc);
 }
 

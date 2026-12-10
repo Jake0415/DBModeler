@@ -5,7 +5,7 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { hash } from '@node-rs/argon2';
 import { eq } from 'drizzle-orm';
 import { schema, type Db } from '@neodb/db';
-import { apiError, type Role } from '@neodb/domain';
+import { ACTOR_HEADER, apiError, isActorMethod, type Role } from '@neodb/domain';
 import type { Pool, PoolClient } from 'pg';
 import { AppModule } from '../../src/app.module.js';
 import { Public } from '../../src/auth/guards.js';
@@ -27,7 +27,8 @@ export interface TestApi {
   sessions: SessionService;
   revs: SessRevListener;
   pool: Pool;
-  call(method: 'GET' | 'POST' | 'PATCH', url: string, o?: { cookie?: string; body?: unknown }): Promise<Reply>;
+  /** 쓰기 요청이면 로그인으로 알게 된 그 쿠키의 계정 id를 행위자 헤더로 붙인다(공용 클라이언트 흉내 — F-721) — `headers`에 직접 주면 그 값 */
+  call(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, o?: { cookie?: string; body?: unknown; headers?: Record<string, string | string[]> }): Promise<Reply>;
   login(id: string, password: string, cookie?: string): Promise<Reply>;
   me(cookie: string): Promise<Reply>;
   /** fn을 도는 동안 이 인스턴스가 요청 풀에서 연결을 꺼낸 횟수(= DB에 다녀온 횟수) */
@@ -42,8 +43,27 @@ export interface TestApi {
   close(): Promise<void>;
 }
 
+/**
+ * 쿠키 토큰 → 그 쿠키로 로그인한 계정 id(F-721 · T-P3-002). 브라우저의 공용 클라이언트는 `/auth/me`로 아는 계정 id를 쓰기 요청에
+ * 행위자 헤더로 붙인다 — 시험 도우미도 같게, 로그인 응답(call · login)으로 알게 된 쿠키의 계정 id를 쓰기 요청에 붙인다.
+ * 인스턴스끼리 같은 DB · 같은 쿠키를 쓰므로(iam.users.race 등) 모듈 하나에 둔다.
+ */
+const actorOfToken = new Map<string, string>();
+/** 이 쿠키 토큰이 어느 계정 것인지 시험이 직접 알려 준다(로그인 응답을 거치지 않고 세션을 만든 경우) */
+export const rememberActor = (token: string, userId: string) => { actorOfToken.set(token, userId); };
+const ACTOR = ACTOR_HEADER.toLowerCase();
+const tokenOfCookieHeader = (h: string | undefined) => h?.split(';').map((x) => x.trim()).find((x) => x.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1);
+
+export interface StartApiOptions {
+  /**
+   * 기본 true — 헤더 없이 보낸 쓰기 요청(app.inject 직접 포함)에 쿠키 계정의 행위자 헤더를 붙인다(공용 클라이언트 흉내).
+   * 행위자 가드 자체를 시험하는 파일만 false(헤더 없음 · 다른 계정 · 복수 헤더를 그대로 보낸다).
+   */
+  autoActor?: boolean;
+}
+
 /** main.ts와 같은 조립. 포트는 열지 않고 inject로 부른다. DATABASE_URL은 만드는 순간의 값을 쓴다 */
-export async function startApi(databaseUrl: string): Promise<TestApi> {
+export async function startApi(databaseUrl: string, opts: StartApiOptions = {}): Promise<TestApi> {
   const prev = process.env.DATABASE_URL;
   process.env.DATABASE_URL = databaseUrl;
   let app: NestFastifyApplication;
@@ -52,6 +72,14 @@ export async function startApi(databaseUrl: string): Promise<TestApi> {
     // main.ts와 같은 어댑터 옵션(요청 ID genReqId — T-P1-16f) · 같은 조립(configureApp — 쿠키 · 접두어 · X-Request-Id 응답 머리)
     app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter(adapterOptions({})), { logger: false });
     await configureApp(app);
+    if (opts.autoActor !== false) {
+      // 요청이 가드에 닿기 전에 — 헤더가 이미 있으면(시험이 직접 준 값) 그대로 둔다
+      app.getHttpAdapter().getInstance().addHook('onRequest', async (req) => {
+        if (!isActorMethod(req.method) || req.headers[ACTOR] !== undefined) return;
+        const id = actorOfToken.get(tokenOfCookieHeader(req.headers.cookie) ?? '');
+        if (id) req.headers[ACTOR] = id;
+      });
+    }
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
   } finally {
@@ -62,10 +90,13 @@ export async function startApi(databaseUrl: string): Promise<TestApi> {
   const call: TestApi['call'] = async (method, url, o = {}) => {
     const res = await app.inject({
       method, url,
+      ...(o.headers ? { headers: o.headers } : {}),
       ...(o.body !== undefined ? { payload: o.body as object } : {}),
       ...(o.cookie ? { cookies: { [SESSION_COOKIE]: o.cookie } } : {}),
     });
     const set = res.cookies.find((c) => c.name === SESSION_COOKIE);
+    const loginId = (o.body as { id?: unknown } | undefined)?.id;
+    if (set?.value && res.statusCode === 200 && url === '/api/v1/auth/login' && typeof loginId === 'string') actorOfToken.set(set.value, loginId);
     let body: Record<string, unknown> = {};
     try { body = res.json(); } catch { body = { raw: res.body }; }
     return { status: res.statusCode, body, cookie: set ? set.value : null, headers: res.headers as Record<string, unknown>, raw: res.body };

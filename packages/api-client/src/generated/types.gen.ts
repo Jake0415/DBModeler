@@ -19,7 +19,7 @@ export type ApiError = {
     /**
      * packages/domain ERROR_CODES 중 하나
      */
-    code: 'AUTH_REQUIRED' | 'AUTH_INVALID_CREDENTIALS' | 'AUTH_ACCOUNT_LOCKED' | 'AUTH_ACCOUNT_STOPPED' | 'AUTH_ACCOUNT_EXPIRED' | 'AUTH_TEMP_PASSWORD_EXPIRED' | 'AUTH_PASSWORD_MISMATCH' | 'AUTH_PASSWORD_WEAK' | 'AUTH_PASSWORD_SAME' | 'SESSION_EXPIRED' | 'SESSION_REVOKED' | 'SESSION_PASSWORD_CHANGE_REQUIRED' | 'SESSION_ORIGIN_MISMATCH' | 'FORBIDDEN' | 'FORBIDDEN_SCOPE' | 'FORBIDDEN_STALE_PERMISSION' | 'FORBIDDEN_SELF_ROLE_CHANGE' | 'VALIDATION_REQUIRED_INPUT' | 'VALIDATION_REQUIRED_SELECT' | 'VALIDATION_FORMAT' | 'VALIDATION_FILE_TYPE' | 'VALIDATION_FILE_TOO_LARGE' | 'VALIDATION_MALFORMED' | 'NOT_FOUND' | 'CONFLICT_STALE_REVISION' | 'CONFLICT_DUPLICATE' | 'CONFLICT_STATE' | 'IMPORT_PLAN_CHANGED' | 'IMPORT_BLOCKED' | 'CONFLICT_GATE_BLOCKED' | 'CONFLICT_FROZEN' | 'VALIDATION_MODEL_CHECK' | 'ALIGN_BASIS_CHANGED' | 'RESTORE_PLAN_CHANGED' | 'LOCK_HELD' | 'SERVER_INTERNAL' | 'SERVER_UNAVAILABLE' | 'SERVER_AUDIT_FAILED';
+    code: 'AUTH_REQUIRED' | 'AUTH_INVALID_CREDENTIALS' | 'AUTH_ACCOUNT_LOCKED' | 'AUTH_ACCOUNT_STOPPED' | 'AUTH_ACCOUNT_EXPIRED' | 'AUTH_TEMP_PASSWORD_EXPIRED' | 'AUTH_PASSWORD_MISMATCH' | 'AUTH_PASSWORD_WEAK' | 'AUTH_PASSWORD_SAME' | 'SESSION_EXPIRED' | 'SESSION_REVOKED' | 'SESSION_PASSWORD_CHANGE_REQUIRED' | 'SESSION_ORIGIN_MISMATCH' | 'SESSION_ACTOR_MISMATCH' | 'FORBIDDEN' | 'FORBIDDEN_SCOPE' | 'FORBIDDEN_STALE_PERMISSION' | 'FORBIDDEN_SELF_ROLE_CHANGE' | 'VALIDATION_REQUIRED_INPUT' | 'VALIDATION_REQUIRED_SELECT' | 'VALIDATION_FORMAT' | 'VALIDATION_FILE_TYPE' | 'VALIDATION_FILE_TOO_LARGE' | 'VALIDATION_MALFORMED' | 'NOT_FOUND' | 'CONFLICT_STALE_REVISION' | 'CONFLICT_DUPLICATE' | 'CONFLICT_STATE' | 'IMPORT_PLAN_CHANGED' | 'IMPORT_BLOCKED' | 'CONFLICT_GATE_BLOCKED' | 'CONFLICT_FROZEN' | 'VALIDATION_MODEL_CHECK' | 'ALIGN_BASIS_CHANGED' | 'RESTORE_PLAN_CHANGED' | 'LOCK_HELD' | 'SERVER_INTERNAL' | 'SERVER_UNAVAILABLE' | 'SERVER_AUDIT_FAILED';
     /**
      * 화면이 쓰는 추가 값(개인정보 · 내부 경로 금지)
      */
@@ -777,9 +777,9 @@ export type CheckpointRestoreBody = {
 };
 
 /**
- * 409 — 저장본 바뀜(다시 비교) · 멱등 키 충돌 · 상태(결재 중 LOCK_HELD · 확정본 CONFLICT_STATE · 고정 중 CONFLICT_FROZEN)
+ * 409 — 저장본 바뀜(다시 비교) · 멱등 키 충돌 · 상태(결재 중 LOCK_HELD · 확정본 CONFLICT_STATE · 고정 중 CONFLICT_FROZEN) · 행위자 확인 거절(SessionActorMismatchError — SESSION_ACTOR_MISMATCH, F-721)
  */
-export type CheckpointRestoreConflict = RestorePlanChangedError | IdempotencyKeyConflict | RestoreStateConflict;
+export type CheckpointRestoreConflict = RestorePlanChangedError | IdempotencyKeyConflict | RestoreStateConflict | SessionActorMismatchError;
 
 /**
  * @neodb/domain CheckpointRestoreResult
@@ -2652,9 +2652,9 @@ export type ModelImportUpload = {
 };
 
 /**
- * 409 응답 — 상태 충돌과 키 충돌을 따로 검증한다(TP2602a2-04). CONFLICT_STATE = ModelNextVersionStateConflict(detail { reason: stale | not_confirmed, ver, state } 모두 필수 — stale이면 화면이 detail.ver를 연다), CONFLICT_DUPLICATE = IdempotencyKeyConflict(공용 멱등 인터셉터 — field Idempotency-Key, detail.reason = idempotency_key_reused(같은 키 다른 요청) | idempotency_in_progress(같은 키 첫 요청이 아직 처리 중))
+ * 409 응답 — 상태 충돌과 키 충돌을 따로 검증한다(TP2602a2-04). CONFLICT_STATE = ModelNextVersionStateConflict(detail { reason: stale | not_confirmed, ver, state } 모두 필수 — stale이면 화면이 detail.ver를 연다), CONFLICT_DUPLICATE = IdempotencyKeyConflict(공용 멱등 인터셉터 — field Idempotency-Key, detail.reason = idempotency_key_reused(같은 키 다른 요청) | idempotency_in_progress(같은 키 첫 요청이 아직 처리 중)) · 행위자 확인 거절(SessionActorMismatchError — SESSION_ACTOR_MISMATCH, F-721)
  */
-export type ModelNextVersionConflict = ModelNextVersionStateConflict | IdempotencyKeyConflict;
+export type ModelNextVersionConflict = ModelNextVersionStateConflict | IdempotencyKeyConflict | SessionActorMismatchError;
 
 /**
  * 다음 작업 버전(@neodb/domain ModelNextVersionResult) — created = 이번 호출이 행을 만들었는가(false = 이미 열린 다음 버전을 돌려줌: 다른 탭 · 두 번 누름)
@@ -3027,6 +3027,18 @@ export type RestoreStateConflict = {
     requestId?: string;
 };
 
+/**
+ * 409 SESSION_ACTOR_MISMATCH(F-721 · T-P3-001) — 쓰기 요청의 행위자 헤더(X-NeoDB-Actor)가 없거나(missing) 세션 계정과 다르면(mismatch) 쓰기 전에 거절한다. @neodb/domain ACTOR_MISMATCH_REASONS
+ */
+export type SessionActorMismatchError = {
+    code: 'SESSION_ACTOR_MISMATCH';
+    detail: {
+        reason: 'missing' | 'mismatch';
+    };
+    message: string;
+    requestId?: string;
+};
+
 export type SheetMapping = {
     columns: Array<HeaderColumn>;
     data: boolean;
@@ -3111,9 +3123,9 @@ export type SourceAt = {
 export type StdAlignAction = 'apply_term' | 'wait_term' | 'relink' | 'keep_ex' | 'mark_na' | 'request_term' | 'decompose_request' | 'cand_register' | 'wait_prior';
 
 /**
- * 409 — 기준 바뀜 · 멱등 키 충돌 · 상태(결재 중 LOCK_HELD · 확정본 · collab 불가 CONFLICT_STATE · 고정 중 CONFLICT_FROZEN)
+ * 409 — 기준 바뀜 · 멱등 키 충돌 · 상태(결재 중 LOCK_HELD · 확정본 · collab 불가 CONFLICT_STATE · 고정 중 CONFLICT_FROZEN) · 행위자 확인 거절(SessionActorMismatchError — SESSION_ACTOR_MISMATCH, F-721)
  */
-export type StdAlignApplyConflict = AlignBasisChangedError | IdempotencyKeyConflict | StdAlignStateConflict;
+export type StdAlignApplyConflict = AlignBasisChangedError | IdempotencyKeyConflict | StdAlignStateConflict | SessionActorMismatchError;
 
 /**
  * StdAlignPick + was 필수 — 미리보기 응답 change.was 그대로(§13.1 316줄 ‘미리보기 당시 값’). was는 항목 종류 · 처리 방법별 비교 필드(@neodb/domain alignWatch) **전체**를 담아야 한다(값 null 허용 · 키 누락 = 400 VALIDATION_REQUIRED_INPUT, field picks[i].was — domain alignWasMissing). 빈 객체 · 일부 필드만이면 동료 편집을 견줄 수 없다(TP2501-07). 엔터티 apply_term은 doc(신청 연결)도 비교 필드다 — 승인 완료(T-DONE) 행 반영이 신청 연결을 지우므로(D-082 덧붙임 2 · 목업 model.html 2750)
@@ -3261,6 +3273,11 @@ export type StdAlignPreview = {
     review: Array<StdAlignReviewItem>;
     summary: StdAlignSummary;
 };
+
+/**
+ * 409 — 상태(결재 중 LOCK_HELD · 확정본 · collab 불가 CONFLICT_STATE · 고정 중 CONFLICT_FROZEN) · 행위자 확인 거절(SessionActorMismatchError — SESSION_ACTOR_MISMATCH, F-721)
+ */
+export type StdAlignPreviewConflict = StdAlignStateConflict | SessionActorMismatchError;
 
 export type StdAlignPreviewRequest = {
     picks: Array<StdAlignPick>;
@@ -3680,9 +3697,9 @@ export type WorkLockedConflict = {
 export type WorkReviewStep = 'da' | 'biz' | 'final';
 
 /**
- * 409 응답 — rev 다름(WorkStaleConflict) · 잠김(WorkLockedConflict)
+ * 409 응답 — rev 다름(WorkStaleConflict) · 잠김(WorkLockedConflict) · 행위자 확인 거절(SessionActorMismatchError — SESSION_ACTOR_MISMATCH, F-721)
  */
-export type WorkSetConflict = WorkStaleConflict | WorkLockedConflict;
+export type WorkSetConflict = WorkStaleConflict | WorkLockedConflict | SessionActorMismatchError;
 
 /**
  * @neodb/domain WORK_SET_DENY_REASONS 가운데 409로 나가는 것(@neodb/rules canSetWork) — review 결재 중 · confirmed 확정본 · archived 보관(사용 중지)된 영역. deleted(지운 영역)는 403 FORBIDDEN_SCOPE(modelVersionsSetWork — D-071 허용 예외, F-723)
@@ -3759,6 +3776,11 @@ export type WorkVersionFields = {
     work: WorkState | null;
 };
 
+/**
+ * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+ */
+export type ActorId = string;
+
 export type ApprovalsGetPolicyData = {
     body?: never;
     path?: never;
@@ -3799,6 +3821,10 @@ export type ApprovalsUpdatePolicyData = {
          * 읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
          */
         'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path?: never;
     query?: never;
@@ -3819,7 +3845,7 @@ export type ApprovalsUpdatePolicyErrors = {
      */
     403: ApiError;
     /**
-     * 오류 — CONFLICT_STALE_REVISION
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION
      */
     409: ApiError;
     /**
@@ -3900,6 +3926,10 @@ export type ApprovalsCreateData = {
          * 같은 제출 재시도를 한 번만 처리하는 키
          */
         'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path?: never;
     query?: never;
@@ -3920,7 +3950,7 @@ export type ApprovalsCreateErrors = {
      */
     403: ApiError;
     /**
-     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE
      */
     409: ApiError;
     /**
@@ -4057,6 +4087,10 @@ export type ApprovalsApproveData = {
          * 읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
          */
         'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path: {
         /**
@@ -4086,7 +4120,7 @@ export type ApprovalsApproveErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
      */
     409: ApiError;
     /**
@@ -4116,6 +4150,12 @@ export type ApprovalsApproveResponse = ApprovalsApproveResponses[keyof Approvals
 
 export type ApprovalsCommentData = {
     body: ApprovalCommentBody;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
     path: {
         /**
          * 신청번호
@@ -4144,7 +4184,7 @@ export type ApprovalsCommentErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_STATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE
      */
     409: ApiError;
     /**
@@ -4179,6 +4219,10 @@ export type ApprovalsRejectData = {
          * 읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
          */
         'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path: {
         /**
@@ -4208,7 +4252,7 @@ export type ApprovalsRejectErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
      */
     409: ApiError;
     /**
@@ -4243,6 +4287,10 @@ export type ApprovalsRejectItemsData = {
          * 읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
          */
         'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path: {
         /**
@@ -4272,7 +4320,7 @@ export type ApprovalsRejectItemsErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
      */
     409: ApiError;
     /**
@@ -4307,6 +4355,10 @@ export type ApprovalsWithdrawData = {
          * 읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
          */
         'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path: {
         /**
@@ -4336,7 +4388,7 @@ export type ApprovalsWithdrawErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
      */
     409: ApiError;
     /**
@@ -4414,6 +4466,10 @@ export type AreasUpdateInfoData = {
          * 읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
          */
         'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path: {
         areaId: string;
@@ -4440,7 +4496,7 @@ export type AreasUpdateInfoErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE
      */
     409: ApiError;
     /**
@@ -4639,6 +4695,12 @@ export type OutputsGetDdlResponse = OutputsGetDdlResponses[keyof OutputsGetDdlRe
 
 export type OutputsDownloadDdlData = {
     body: DdlDownloadRequest;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
     path: {
         areaId: string;
     };
@@ -4664,7 +4726,7 @@ export type OutputsDownloadDdlErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE · CONFLICT_GATE_BLOCKED
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE · CONFLICT_GATE_BLOCKED
      */
     409: ApiError;
     /**
@@ -4818,6 +4880,10 @@ export type ExportsCreateData = {
          * 같은 제출 재시도를 한 번만 처리하는 키(0006)
          */
         'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path: {
         areaId: string;
@@ -4844,7 +4910,7 @@ export type ExportsCreateErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_DUPLICATE · CONFLICT_STATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE
      */
     409: ApiError;
     /**
@@ -5169,6 +5235,10 @@ export type ModelCheckpointRestoreData = {
          * 같은 되돌리기 재시도를 한 번만 처리하는 키(0006 공용 멱등 + change_batches.request_key = @neodb/rules checkpointRestoreRequestKey)
          */
         'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path: {
         areaId: string;
@@ -5203,7 +5273,7 @@ export type ModelCheckpointRestoreErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_DUPLICATE · CONFLICT_STATE · CONFLICT_FROZEN · RESTORE_PLAN_CHANGED · LOCK_HELD
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE · CONFLICT_FROZEN · RESTORE_PLAN_CHANGED · LOCK_HELD
      */
     409: CheckpointRestoreConflict;
     /**
@@ -5242,6 +5312,10 @@ export type ModelVersionsStartNextData = {
          * 같은 제출 재시도를 한 번만 처리하는 키(0006) — collab 고정 키(freeze_key)로도 쓴다
          */
         'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path: {
         areaId: string;
@@ -5272,7 +5346,7 @@ export type ModelVersionsStartNextErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_DUPLICATE · CONFLICT_STATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE
      */
     409: ModelNextVersionConflict;
     /**
@@ -5434,6 +5508,10 @@ export type StdAlignApplyData = {
          * 같은 적용 재시도를 한 번만 처리하는 키(0006)
          */
         'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path: {
         areaId: string;
@@ -5464,7 +5542,7 @@ export type StdAlignApplyErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_DUPLICATE · CONFLICT_STATE · CONFLICT_FROZEN · ALIGN_BASIS_CHANGED · LOCK_HELD
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE · CONFLICT_FROZEN · ALIGN_BASIS_CHANGED · LOCK_HELD
      */
     409: StdAlignApplyConflict;
     /**
@@ -5498,6 +5576,12 @@ export type StdAlignApplyResponse = StdAlignApplyResponses[keyof StdAlignApplyRe
 
 export type StdAlignJudgeNamesData = {
     body: StdAlignJudgeRequest;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
     path: {
         areaId: string;
         /**
@@ -5526,6 +5610,10 @@ export type StdAlignJudgeNamesErrors = {
      * 오류 — NOT_FOUND
      */
     404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH
+     */
+    409: ApiError;
     /**
      * 오류 — VALIDATION_MALFORMED
      */
@@ -5557,6 +5645,12 @@ export type StdAlignJudgeNamesResponse = StdAlignJudgeNamesResponses[keyof StdAl
 
 export type StdAlignPreviewData = {
     body: StdAlignPreviewRequest;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
     path: {
         areaId: string;
         /**
@@ -5586,9 +5680,9 @@ export type StdAlignPreviewErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_STATE · LOCK_HELD
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE · LOCK_HELD
      */
-    409: StdAlignStateConflict;
+    409: StdAlignPreviewConflict;
     /**
      * 오류 — VALIDATION_MALFORMED
      */
@@ -5625,6 +5719,10 @@ export type ModelVersionsSubmitData = {
          * 같은 제출 재시도를 한 번만 처리하는 키(0006) — collab 고정 키(freeze_key)로도 쓴다
          */
         'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path: {
         areaId: string;
@@ -5655,7 +5753,7 @@ export type ModelVersionsSubmitErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · CONFLICT_FROZEN
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · CONFLICT_FROZEN
      */
     409: ApiError;
     /**
@@ -5693,6 +5791,12 @@ export type ModelVersionsSubmitResponse = ModelVersionsSubmitResponses[keyof Mod
 
 export type ModelVersionsSetWorkData = {
     body: WorkSetRequest;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
     path: {
         areaId: string;
         /**
@@ -5722,7 +5826,7 @@ export type ModelVersionsSetWorkErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE · LOCK_HELD
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE · LOCK_HELD
      */
     409: WorkSetConflict;
     /**
@@ -5929,6 +6033,12 @@ export type AuthGetMeResponse = AuthGetMeResponses[keyof AuthGetMeResponses];
 
 export type AuthChangePasswordData = {
     body: ChangePasswordRequest;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
     path?: never;
     query?: never;
     url: '/api/v1/auth/password';
@@ -5947,6 +6057,10 @@ export type AuthChangePasswordErrors = {
      * 오류 — SESSION_ORIGIN_MISMATCH
      */
     403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH
+     */
+    409: ApiError;
     /**
      * 오류 — VALIDATION_MALFORMED
      */
@@ -6029,6 +6143,12 @@ export type DictionaryListChangesResponse = DictionaryListChangesResponses[keyof
 
 export type DictionaryCheckItemsData = {
     body: DictCheckRequest;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
     path?: never;
     query?: never;
     url: '/api/v1/dictionary/check';
@@ -6047,6 +6167,10 @@ export type DictionaryCheckItemsErrors = {
      * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH
+     */
+    409: ApiError;
     /**
      * 오류 — VALIDATION_MALFORMED
      */
@@ -6367,6 +6491,12 @@ export type ExportsDownloadFileResponse = ExportsDownloadFileResponses[keyof Exp
 
 export type JudgeProjectionRebuildData = {
     body?: JudgeRebuildRequest;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
     path?: never;
     query?: never;
     url: '/api/v1/judge-projection/rebuild';
@@ -6389,6 +6519,10 @@ export type JudgeProjectionRebuildErrors = {
      * 오류 — NOT_FOUND
      */
     404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH
+     */
+    409: ApiError;
     /**
      * 오류 — VALIDATION_MALFORMED
      */
@@ -6467,6 +6601,10 @@ export type ModelImportsUpdateChoicesData = {
          * 읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
          */
         'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path: {
         /**
@@ -6496,7 +6634,7 @@ export type ModelImportsUpdateChoicesErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · LOCK_HELD
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · LOCK_HELD
      */
     409: ApiError;
     /**
@@ -6535,6 +6673,10 @@ export type ModelImportsCommitData = {
          * 읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
          */
         'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path: {
         /**
@@ -6564,7 +6706,7 @@ export type ModelImportsCommitErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · IMPORT_PLAN_CHANGED · IMPORT_BLOCKED · LOCK_HELD
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · IMPORT_PLAN_CHANGED · IMPORT_BLOCKED · LOCK_HELD
      */
     409: ApiError;
     /**
@@ -6599,6 +6741,10 @@ export type ModelImportsDiscardData = {
          * 읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
          */
         'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path: {
         /**
@@ -6628,7 +6774,7 @@ export type ModelImportsDiscardErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
      */
     409: ApiError;
     /**
@@ -6770,6 +6916,10 @@ export type ModelImportsUndoData = {
          * 읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
          */
         'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path: {
         /**
@@ -6799,7 +6949,7 @@ export type ModelImportsUndoErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · IMPORT_PLAN_CHANGED · LOCK_HELD
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · IMPORT_PLAN_CHANGED · LOCK_HELD
      */
     409: ApiError;
     /**
@@ -6877,6 +7027,10 @@ export type CatalogCreateSystemData = {
          * 같은 제출 재시도를 한 번만 처리하는 키
          */
         'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path?: never;
     query?: never;
@@ -6897,7 +7051,7 @@ export type CatalogCreateSystemErrors = {
      */
     403: ApiError;
     /**
-     * 오류 — CONFLICT_DUPLICATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE
      */
     409: ApiError;
     /**
@@ -6978,6 +7132,10 @@ export type CatalogUpdateSystemData = {
          * 읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
          */
         'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path: {
         /**
@@ -7007,7 +7165,7 @@ export type CatalogUpdateSystemErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE
      */
     409: ApiError;
     /**
@@ -7094,6 +7252,10 @@ export type AreasCreateData = {
          * 같은 제출 재시도를 한 번만 처리하는 키
          */
         'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path: {
         /**
@@ -7123,7 +7285,7 @@ export type AreasCreateErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_DUPLICATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE
      */
     409: ApiError;
     /**
@@ -7158,6 +7320,10 @@ export type ModelImportsUploadData = {
          * 같은 제출 재시도를 한 번만 처리하는 키(0006)
          */
         'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path: {
         /**
@@ -7187,7 +7353,7 @@ export type ModelImportsUploadErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_DUPLICATE · CONFLICT_STATE · LOCK_HELD
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE · LOCK_HELD
      */
     409: ApiError;
     /**
@@ -7217,6 +7383,12 @@ export type ModelImportsUploadResponse = ModelImportsUploadResponses[keyof Model
 
 export type CatalogPreviewNamingData = {
     body: NamingPreviewRequest;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
     path: {
         /**
          * 시스템 코드(참조 키) — 영문 대문자로 시작하는 대문자 · 숫자 2 ~ 10자(settings.html 328 · 329줄, 도메인 SYSTEM_CODE_RE · DB systems_code_ck와 같음)
@@ -7244,6 +7416,10 @@ export type CatalogPreviewNamingErrors = {
      * 오류 — NOT_FOUND
      */
     404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH
+     */
+    409: ApiError;
     /**
      * 오류 — VALIDATION_MALFORMED
      */
@@ -7322,6 +7498,10 @@ export type TypesUpdateSystemMapData = {
          * 읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
          */
         'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
     };
     path: {
         /**
@@ -7351,7 +7531,7 @@ export type TypesUpdateSystemMapErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_STALE_REVISION
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION
      */
     409: ApiError;
     /**
@@ -7435,6 +7615,12 @@ export type IamListUsersResponse = IamListUsersResponses[keyof IamListUsersRespo
 
 export type IamCreateUserData = {
     body: CreateUserRequest;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
     path?: never;
     query?: never;
     url: '/api/v1/users';
@@ -7454,7 +7640,7 @@ export type IamCreateUserErrors = {
      */
     403: ApiError;
     /**
-     * 오류 — CONFLICT_DUPLICATE · CONFLICT_STATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE
      */
     409: ApiError;
     /**
@@ -7526,6 +7712,12 @@ export type IamGetUserResponse = IamGetUserResponses[keyof IamGetUserResponses];
 
 export type IamUpdateUserData = {
     body: UpdateUserRequest;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
     path: {
         /**
          * 사용자 ID(로그인 ID)
@@ -7554,7 +7746,7 @@ export type IamUpdateUserErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_DUPLICATE · CONFLICT_STATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE
      */
     409: ApiError;
     /**
@@ -7584,6 +7776,12 @@ export type IamUpdateUserResponse = IamUpdateUserResponses[keyof IamUpdateUserRe
 
 export type IamResetUserPasswordData = {
     body?: never;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
     path: {
         /**
          * 사용자 ID(로그인 ID)
@@ -7612,7 +7810,7 @@ export type IamResetUserPasswordErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_STATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE
      */
     409: ApiError;
     /**
@@ -7642,6 +7840,12 @@ export type IamResetUserPasswordResponse = IamResetUserPasswordResponses[keyof I
 
 export type IamResumeUserData = {
     body?: never;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
     path: {
         /**
          * 사용자 ID(로그인 ID)
@@ -7670,7 +7874,7 @@ export type IamResumeUserErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_STATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE
      */
     409: ApiError;
     /**
@@ -7700,6 +7904,12 @@ export type IamResumeUserResponse = IamResumeUserResponses[keyof IamResumeUserRe
 
 export type IamStopUserData = {
     body: StopUserRequest;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
     path: {
         /**
          * 사용자 ID(로그인 ID)
@@ -7728,7 +7938,7 @@ export type IamStopUserErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_STATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE
      */
     409: ApiError;
     /**
@@ -7758,6 +7968,12 @@ export type IamStopUserResponse = IamStopUserResponses[keyof IamStopUserResponse
 
 export type IamUnlockUserData = {
     body?: never;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
     path: {
         /**
          * 사용자 ID(로그인 ID)
@@ -7786,7 +8002,7 @@ export type IamUnlockUserErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — CONFLICT_STATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE
      */
     409: ApiError;
     /**

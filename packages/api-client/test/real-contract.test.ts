@@ -55,7 +55,9 @@ describe('허용 목록(contract/open-operations.json) — 실제 문서 기준'
     for (const o of sessionOps) {
       expect(o.path).not.toMatch(/\{/);
       const op = doc.paths[o.path]?.[o.method.toLowerCase()] as unknown as { parameters?: unknown[] };
-      expect(op.parameters ?? []).toEqual([]);
+      // 경로 · 쿼리 parameter는 없다 — header는 행위자 확인(F-721) 참조 하나뿐: 비밀번호 변경(쓰기 · 대상)만 있고, 조회 · 로그아웃(제외)은 없다
+      const want = o.operationId === 'authChangePassword' ? [{ $ref: '#/components/parameters/ActorId' }] : [];
+      expect(op.parameters ?? [], o.operationId).toEqual(want);
     }
   });
 
@@ -118,7 +120,12 @@ describe('커밋된 생성물(src/generated) — 실제 문서에서 만든 것'
       "  const me = await api.call('authGetMe', {});",
       "  if (me.ok) { const m: Me = me.data; const can: string[] = me.data.can; void m; void can; }",
       "  await api.call('authLogout', {});",
+      // [F-721] 행위자 헤더는 클라이언트(config.actor)가 붙인다 — 호출자는 X-NeoDB-Actor 없이 쓰기를 부른다(남은 필수 헤더 Idempotency-Key는 그대로 필수)
       "  await api.call('authChangePassword', { body: { current: 'a', next: 'b' } });",
+      "  await api.call('modelVersionsSetWork', { path: { areaId: 'a', ver: 1 }, body: { st: 'doing', expectRev: 0 } });",
+      "  await api.call('catalogCreateSystem', { body: { code: 'A', name: 'a', dbms: 'Oracle', dbmsVersion: '1', schema: 'a' }, headers: { 'Idempotency-Key': 'k' } });",
+      '  // @ts-expect-error — 남은 필수 헤더(Idempotency-Key)는 빼면 안 된다',
+      "  await api.call('catalogCreateSystem', { body: { code: 'A', name: 'a', dbms: 'Oracle', dbmsVersion: '1', schema: 'a' } });",
       '}',
     ].join('\n');
     const src = (p: string) => resolve(REPO_ROOT, 'packages', p, 'src/index.ts');

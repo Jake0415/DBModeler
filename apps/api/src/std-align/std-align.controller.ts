@@ -50,7 +50,7 @@ export class StdAlignController {
   @ApiParam(p('stdAlignPreview').areaId)
   @ApiParam(p('stdAlignPreview').ver)
   @ApiBody({ required: true, schema: ref('StdAlignPreviewRequest') })
-  @ApiResponse({ status: 409, description: '충돌', schema: ref('StdAlignStateConflict') })
+  @ApiResponse({ status: 409, description: '충돌', schema: ref('StdAlignPreviewConflict') })
   @ApiOkResponse({ description: OPS.stdAlignPreview.ok.description, schema: ref('StdAlignPreview') })
   @HttpCode(200)
   @Post('areas/:areaId/versions/:ver/std-align/preview')
