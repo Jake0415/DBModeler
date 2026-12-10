@@ -107,9 +107,225 @@ export type StdStatus = (typeof STD_STATUSES)[number];
 /** 준수로 세는 상태(compOf — ok · ex · req) */
 export const STD_COMPLIANT: readonly StdStatus[] = ['ok', 'ex', 'req'];
 
-/** 산출물 종류 — 지금은 DDL · 테이블 정의서(xlsx). 나머지 산출물(ERD · 코드 정의서 …)은 P3에서 넓힌다 */
-export const EXPORT_KINDS = ['ddl', 'table_def'] as const;
+/**
+ * 산출물 종류(T-P3-501) — DDL + 목업 outputs.html 카드 순서(40 ~ 46줄): 테이블 정의서 · 표준 준수검사 결과 · 용어 사용 현황 · 개인정보 컬럼 목록 ·
+ * ERD(공식 — 서버 렌더) · 모델 검토 결과 · 변경 이력. DB 카탈로그 카드(catm · catc)는 시스템 범위 산출물이라 이 목록 밖(dbcat 계약).
+ */
+export const EXPORT_KINDS = ['ddl', 'table_def', 'compliance', 'term_usage', 'pii_cols', 'erd', 'model_review', 'change_log'] as const;
 export type ExportKind = (typeof EXPORT_KINDS)[number];
+
+/** 산출물 파일 형식 — 확장자와 같다 */
+export const EXPORT_FORMATS = ['sql', 'xlsx', 'pdf', 'png', 'svg', 'html'] as const;
+export type ExportFormat = (typeof EXPORT_FORMATS)[number];
+
+/**
+ * 산출물이 읽는 입력 — model 업무 영역 모델(확정본 ?ver= 또는 결재 중 제출 사본 ?snap=, DDL_DOWNLOADABLE_BASIS) · snap 사본 고르기 ·
+ * dbms 타입 문자열(물리 타입이 들어가는 산출물) · policy 검수 기준(준수 판정) · dict 표준 사전(용어 · 도메인) · prevVer 비교 기준(직전 확정본, 변경 이력).
+ * 시스템은 영역에서 정해진다(따로 받지 않음 — 시스템 범위 산출물은 DB 카탈로그 계약).
+ */
+export const EXPORT_INPUTS = ['model', 'snap', 'dbms', 'policy', 'dict', 'prevVer'] as const;
+export type ExportInput = (typeof EXPORT_INPUTS)[number];
+
+/** 개인정보 컬럼 목록을 내려받을 수 있는 역할(29-rbac-r2 R-14 · 목업 secBlocked) — out.export 권한 위에 덧붙는 종류별 제한(PERMS out.export note) */
+export const PII_EXPORT_ROLES = ['da', 'owner', 'auditor'] as const;
+
+export interface ExportKindSpec {
+  kind: ExportKind;
+  /** 목업 카드 data-k */
+  card: string;
+  /** 산출물 이름(목업 카드 제목 · 감사 act · 파일 이름) */
+  title: string;
+  /** 만들 수 있는 형식 — 첫 값이 기본(목업 FMT) */
+  formats: readonly ExportFormat[];
+  inputs: readonly ExportInput[];
+  /** direct = 요청에 바로 파일(DDL), worker = outputs.exports 작업(202) */
+  via: 'direct' | 'worker';
+  /** 범위 ‘선택한 테이블’(entityIds)을 받는가(F-808) */
+  pick: boolean;
+  /** 사유(R-14) — always 늘 필수 · pii 개인정보 열이 들어가면 필수 · never 개인정보 열이 들어가지 않음 */
+  reason: 'always' | 'pii' | 'never';
+  /** 역할 제한(null = out.export 권한만) */
+  roles: readonly (typeof PII_EXPORT_ROLES)[number][] | null;
+}
+
+export const EXPORT_KIND_SPECS = [
+  { kind: 'ddl', card: 'ddl', title: 'DDL', formats: ['sql'], inputs: ['model', 'snap', 'dbms'], via: 'direct', pick: false, reason: 'pii', roles: null },
+  { kind: 'table_def', card: 'tbl', title: '테이블 정의서', formats: ['xlsx', 'pdf'], inputs: ['model', 'snap', 'dbms'], via: 'worker', pick: true, reason: 'pii', roles: null },
+  { kind: 'compliance', card: 'cmp', title: '표준 준수검사 결과', formats: ['xlsx'], inputs: ['model', 'snap', 'policy'], via: 'worker', pick: true, reason: 'never', roles: null },
+  { kind: 'term_usage', card: 'term', title: '용어 사용 현황', formats: ['xlsx'], inputs: ['model', 'snap', 'dict'], via: 'worker', pick: true, reason: 'never', roles: null },
+  { kind: 'pii_cols', card: 'sec', title: '개인정보 컬럼 목록', formats: ['xlsx', 'pdf'], inputs: ['model', 'snap', 'dict'], via: 'worker', pick: true, reason: 'always', roles: PII_EXPORT_ROLES },
+  { kind: 'erd', card: 'erd', title: 'ERD', formats: ['pdf', 'png', 'svg'], inputs: ['model', 'snap', 'dbms'], via: 'worker', pick: true, reason: 'never', roles: null },
+  { kind: 'model_review', card: 'rev', title: '모델 검토 결과', formats: ['xlsx'], inputs: ['model', 'snap', 'dbms'], via: 'worker', pick: true, reason: 'never', roles: null },
+  { kind: 'change_log', card: 'chg', title: '변경 이력', formats: ['xlsx', 'html'], inputs: ['model', 'snap', 'prevVer'], via: 'worker', pick: true, reason: 'never', roles: null },
+] as const satisfies readonly ExportKindSpec[];
+
+export function exportKindSpec(kind: ExportKind): ExportKindSpec {
+  return EXPORT_KIND_SPECS.find((s) => s.kind === kind)!;
+}
+
+/** 종류 · 형식 짝(DB exports_format_ck와 같다) */
+export const EXPORT_KIND_FORMATS: readonly (readonly [ExportKind, ExportFormat])[] = EXPORT_KIND_SPECS.flatMap((s) => s.formats.map((f) => [s.kind, f] as const));
+
+/** 범위 ‘선택한 테이블’ 상한(F-808 — 시스템 하나의 큰 영역도 넉넉히, 요청 본문 · options 크기를 묶는다) */
+export const EXPORT_PICK_MAX = 2000;
+/** 엔터티 id 길이 상한(model-doc 안정 id) */
+export const EXPORT_ENTITY_ID_MAX = 64;
+/** 내려받기 사유 상한(기존 ExportCreate · DdlDownloadRequest reason maxLength) */
+export const EXPORT_REASON_MAX = 500;
+
+/** 범위 — area 업무 영역 전체(entityIds 보내지 않음) · pick 선택한 테이블(entityIds 1 ~ EXPORT_PICK_MAX) */
+export const EXPORT_SCOPES = ['area', 'pick'] as const;
+export type ExportScope = (typeof EXPORT_SCOPES)[number];
+
+/** ERD 용지 · 방향 · 표기(논리 · 물리) — 목업 erd 미리보기 ‘논리 ERD · A3 가로 1쪽’ */
+export const ERD_PAPERS = ['A4', 'A3', 'A2', 'A1'] as const;
+export type ErdPaper = (typeof ERD_PAPERS)[number];
+export const ERD_ORIENTS = ['landscape', 'portrait'] as const;
+export type ErdOrient = (typeof ERD_ORIENTS)[number];
+export const ERD_NOTATIONS = ['logical', 'physical'] as const;
+export type ErdNotation = (typeof ERD_NOTATIONS)[number];
+/** 용지 짧은 변 · 긴 변(mm, ISO 216) */
+export const ERD_PAPER_MM: Readonly<Record<ErdPaper, readonly [number, number]>> = { A4: [210, 297], A3: [297, 420], A2: [420, 594], A1: [594, 841] };
+export interface ErdRenderOptions { paper: ErdPaper; orient: ErdOrient; notation: ErdNotation }
+export const ERD_RENDER_DEFAULTS: ErdRenderOptions = { paper: 'A3', orient: 'landscape', notation: 'logical' };
+
+export function erdPageMm(paper: ErdPaper, orient: ErdOrient): { widthMm: number; heightMm: number } {
+  const [s, l] = ERD_PAPER_MM[paper];
+  return orient === 'landscape' ? { widthMm: l, heightMm: s } : { widthMm: s, heightMm: l };
+}
+
+/** ExportCreate 본문(계약 조각 ExportCreate와 같은 칸) */
+export interface ExportCreateInput {
+  kind: ExportKind;
+  format?: ExportFormat;
+  basis?: DdlBasisKind;
+  ver?: number;
+  snap?: string;
+  scope?: ExportScope;
+  entityIds?: readonly string[];
+  reason?: string;
+  /** 변경 이력 비교 기준 버전(없으면 직전 확정본) */
+  fromVer?: number;
+  erd?: Partial<ErdRenderOptions>;
+}
+
+export interface ExportCreateProblem {
+  code: 'VALIDATION_FORMAT' | 'VALIDATION_REQUIRED_SELECT' | 'VALIDATION_REQUIRED_INPUT';
+  detail: { field: string; reason?: string; max?: number; allowed?: readonly string[] };
+}
+
+/**
+ * ExportCreate 본문 업무 검사(스키마 검사 뒤, DB를 읽기 전) — 첫 문제 하나, 없으면 null. 502가 400 응답으로 바꾼다.
+ * 모델에 없는 entityIds(400 VALIDATION_FORMAT detail { field: 'entityIds', reason: 'unknownEntities', ids })와
+ * 개인정보 열이 들어간 산출물의 사유(exportNeedsReason)는 사본을 읽은 뒤 502가 본다.
+ */
+export function checkExportCreate(x: ExportCreateInput): ExportCreateProblem | null {
+  const fmt = (field: string, reason: string, extra: Partial<ExportCreateProblem['detail']> = {}): ExportCreateProblem => ({ code: 'VALIDATION_FORMAT', detail: { field, reason, ...extra } });
+  const s = exportKindSpec(x.kind);
+  if (s.via === 'direct') return fmt('kind', 'ddlDownload');
+  if (x.format !== undefined && !s.formats.includes(x.format)) return fmt('format', 'format', { allowed: s.formats });
+  const scope = x.scope ?? 'area';
+  if (scope === 'area' && x.entityIds !== undefined) return fmt('entityIds', 'scopeArea');
+  if (scope === 'pick') {
+    const ids = x.entityIds ?? [];
+    if (!ids.length) return { code: 'VALIDATION_REQUIRED_SELECT', detail: { field: 'entityIds' } };
+    if (ids.length > EXPORT_PICK_MAX) return fmt('entityIds', 'tooMany', { max: EXPORT_PICK_MAX });
+    if (ids.some((id) => !id.trim())) return fmt('entityIds', 'blank');
+    if (ids.some((id) => id.length > EXPORT_ENTITY_ID_MAX)) return fmt('entityIds', 'tooLong', { max: EXPORT_ENTITY_ID_MAX });
+    if (new Set(ids).size !== ids.length) return fmt('entityIds', 'duplicate');
+  }
+  if (x.fromVer !== undefined && !s.inputs.includes('prevVer')) return fmt('fromVer', 'kind');
+  if (x.erd !== undefined && x.kind !== 'erd') return fmt('erd', 'kind');
+  if (x.reason !== undefined && x.reason.length > EXPORT_REASON_MAX) return fmt('reason', 'tooLong', { max: EXPORT_REASON_MAX });
+  if (s.reason === 'always' && !x.reason?.trim()) return { code: 'VALIDATION_REQUIRED_INPUT', detail: { field: 'reason' } };
+  return null;
+}
+
+/** 사유가 필요한가(R-14) — piiCols = 이 산출물에 들어가는 개인정보 컬럼 수(범위 · 사본 기준) */
+export function exportNeedsReason(kind: ExportKind, piiCols: number): boolean {
+  const r = exportKindSpec(kind).reason;
+  return r === 'always' || (r === 'pii' && piiCols > 0);
+}
+
+/** 이 역할들로 그 종류를 만들 · 내려받을 수 있는가 — out.export 권한 판정(@neodb/rules canUser) 뒤에 덧붙는 종류별 제한. 아니면 403 FORBIDDEN detail.reason 'piiRole' */
+export function canExportKind(roles: readonly string[], kind: ExportKind): boolean {
+  const r = exportKindSpec(kind).roles;
+  return !r || roles.some((x) => (r as readonly string[]).includes(x));
+}
+
+/**
+ * 감사 operation(R-14 · 설계 §5.5 ‘모든 내려받기는 outputs.exports + 감사’) — act = ‘<operation> — <산출물>( (검토용))’.
+ * create = 작업을 만든 요청(POST …/exports, 사유를 받은 때) · download = 파일을 받은 때(GET /exports/{id}/file · DDL 내려받기 — 받을 때마다).
+ * 역할 제한(403 piiRole) · 사유 없음(400)으로 거절한 시도는 result 'denied'로 같은 act에 남긴다(AUDIT_TX_RULE — 자기 트랜잭션).
+ */
+export const EXPORT_AUDIT_OPS = { create: '산출물 만들기', download: '내려받기' } as const;
+export type ExportAuditOp = keyof typeof EXPORT_AUDIT_OPS;
+
+export function exportAuditAct(op: ExportAuditOp, kind: ExportKind, basis: 'confirmed' | 'review'): string {
+  return `${EXPORT_AUDIT_OPS[op]} — ${exportKindSpec(kind).title}${basis === 'review' ? ' (검토용)' : ''}`;
+}
+
+/** 감사 after 칸(사유 · 종류 · 범위) — why 칸에는 사유(있으면)를 앞에 둔 기존 exportWhy 문장을 그대로 쓴다 */
+export interface ExportAuditFields {
+  kind: ExportKind; format: ExportFormat; entityIds: readonly string[] | null; piiCols: number; reason: string | null;
+  basis: 'confirmed' | 'review'; ver: number; docId: string | null; snapshotHash: string;
+}
+
+export function exportAuditAfter(f: ExportAuditFields): Record<string, string | number | null | string[]> {
+  const pick = !!f.entityIds && f.entityIds.length > 0;
+  return {
+    kind: f.kind, format: f.format, scope: pick ? 'pick' : 'area', entityCount: pick ? f.entityIds!.length : null,
+    ...(pick ? { entityIds: [...f.entityIds!] } : {}),
+    piiCols: f.piiCols, reason: f.reason?.trim() || null, basis: f.basis, ver: f.ver, docId: f.docId, snapshotHash: f.snapshotHash,
+  };
+}
+
+/** 파일 이름 — <모델>_<산출물>_v<버전>(_검토용).<형식>(목업 outputs.html [만들기] fname). 경로 문자(/ \)는 _ */
+export function exportFileName(o: { model: string; kind: ExportKind; ver: number; basis: 'confirmed' | 'review'; format: ExportFormat }): string {
+  const safe = (v: string) => v.replace(/[\\/]/g, '_');
+  return `${safe(o.model)}_${exportKindSpec(o.kind).title}_v${o.ver}${o.basis === 'review' ? '_검토용' : ''}.${o.format}`;
+}
+
+/**
+ * 공식 ERD 렌더(T-P3-502 worker · 503 web) — worker가 헤드리스 Chromium(playwright-core)으로 web 인쇄 전용 경로를 열어 PDF · PNG · SVG를 만든다.
+ * 경로 = ERD_PRINT_PATH(exportId 자리) + ?rt=<일회 토큰>. 인쇄 화면은 세션 없이 토큰으로 렌더 입력(ErdRenderInput)을 받아 그린 뒤
+ * window.__erdReady = ErdRenderMeta(쪽 수 등)를 세운다 — worker는 그것을 기다려 page.pdf · screenshot · SVG 직렬화.
+ * 토큰 추천안: API가 HMAC(서버 비밀)로 서명한 { exportId, exp } — 그 export 행이 running인 동안만 · ERD_RENDER_TOKEN_TTL_SEC 안에서 유효(행이 done · failed가 되면 끝 = 일회).
+ */
+export const ERD_PRINT_PATH = '/print/erd/:exportId';
+export const ERD_RENDER_TOKEN_PARAM = 'rt';
+export const ERD_RENDER_TOKEN_TTL_SEC = 120;
+/** ERD 렌더러 판(§13.7 — 같은 사본 · 같은 옵션 · 같은 판이면 같은 그림) */
+export const ERD_RENDERER_VER = 1;
+
+/** 인쇄 화면이 받는 렌더 입력 */
+export interface ErdRenderInput {
+  exportId: string;
+  areaId: string;
+  ver: number;
+  basis: 'confirmed' | 'review';
+  /** 결재 문서 id(제출 사본 · 확정본 결재 문서) — 없으면 null */
+  docId: string | null;
+  snapshotHash: string;
+  /** 선택한 테이블(null = 영역 전체) */
+  entityIds: readonly string[] | null;
+  format: 'pdf' | 'png' | 'svg';
+  options: ErdRenderOptions;
+  /** 표제란(목업 erdTitle — 시스템 › 영역 · 버전 · 승인) */
+  titleBlock: readonly (readonly [string, string])[];
+}
+
+/** 렌더 결과 메타(outputs.exports.render_meta) — PDF는 쪽 수 · 용지, PNG · SVG는 픽셀 크기도 */
+export interface ErdRenderMeta {
+  pages: number;
+  paper: ErdPaper;
+  orient: ErdOrient;
+  widthMm: number;
+  heightMm: number;
+  widthPx: number | null;
+  heightPx: number | null;
+  rendererVer: number;
+}
 
 /** 산출물 만들기 상태(worker 작업) */
 export const EXPORT_STATUSES = ['queued', 'running', 'done', 'failed'] as const;

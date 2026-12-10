@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import {
+  ERD_NOTATIONS, ERD_ORIENTS, ERD_PAPERS, ERROR_CODES, EXPORT_AUDIT_OPS, EXPORT_ENTITY_ID_MAX, EXPORT_FORMATS, EXPORT_KINDS, EXPORT_KIND_SPECS, EXPORT_PICK_MAX,
+  EXPORT_REASON_MAX, EXPORT_SCOPES, checkExportCreate, type ExportCreateInput,
+} from '@neodb/domain';
+import { PACKAGE_ROOT } from '../src/cli/shared.js';
+
+/**
+ * T-P3-501 — outputs 계약 조각의 산출물 나머지 종류 · 테이블 선택(F-808) · 개인정보 사유 감사(R-14) · ERD 렌더 메타.
+ * 값 목록은 @neodb/domain 한 곳(EXPORT_KIND_SPECS)과 같아야 한다. 예시 · 스키마 일반 규칙은 outputs-fragment.test.ts가 본다.
+ */
+type Schema = {
+  $ref?: string; type?: string | string[]; enum?: unknown[]; required?: string[]; properties?: Record<string, Schema>; items?: Schema;
+  additionalProperties?: boolean | Schema; minItems?: number; maxItems?: number; uniqueItems?: boolean; minLength?: number; maxLength?: number;
+  minimum?: number; oneOf?: Schema[]; description?: string;
+};
+type Media = { schema?: Schema; example?: unknown; examples?: Record<string, { value?: unknown }> };
+type Op = { operationId: string; description?: string; 'x-errors': string[]; requestBody?: { content: Record<string, Media> }; responses: Record<string, { content?: Record<string, Media> }> };
+const doc = JSON.parse(readFileSync(resolve(PACKAGE_ROOT, 'contract/fragments/outputs.openapi.json'), 'utf8')) as {
+  paths: Record<string, Record<string, Op>>; components: { schemas: Record<string, Schema> };
+};
+const S = doc.components.schemas;
+const deref = (s: Schema): Schema => (s.$ref ? deref(S[s.$ref.replace('#/components/schemas/', '')]!) : s);
+const op = (id: string) => Object.values(doc.paths).flatMap((p) => Object.values(p)).find((o) => o.operationId === id)!;
+const examples = (id: string, st: string) => Object.entries(op(id).responses[st]!.content!['application/json']!.examples!).map(([k, e]) => [k, e.value as { code: string; field?: string; detail?: Record<string, unknown> }] as const);
+
+describe('산출물 종류 · 형식 — domain EXPORT_KIND_SPECS와 같다', () => {
+  it('[OUT-R04] ExportKind = EXPORT_KINDS · ExportCreate.kind = worker 종류(DDL 제외) · ExportFormat = EXPORT_FORMATS', () => {
+    expect(S.ExportKind!.enum).toEqual([...EXPORT_KINDS]);
+    expect(deref(S.ExportCreate!.properties!.kind!).enum).toEqual(EXPORT_KIND_SPECS.filter((s) => s.via === 'worker').map((s) => s.kind));
+    expect(S.ExportFormat!.enum).toEqual([...EXPORT_FORMATS]);
+    expect(deref(S.ExportCreate!.properties!.format!).enum).toEqual([...EXPORT_FORMATS]);
+    expect(deref(S.Export!.properties!.format!).enum).toEqual([...EXPORT_FORMATS]);
+  });
+
+  it('[OUT-R04] 종류별 형식 표가 설명에 그대로 — 종류 · 형식 짝 밖이면 400 VALIDATION_FORMAT', () => {
+    const d = S.ExportCreate!.properties!.format!.description ?? '';
+    for (const s of EXPORT_KIND_SPECS.filter((x) => x.via === 'worker')) expect(d, s.kind).toContain(`${s.kind} = ${s.formats.join(' · ')}`);
+    expect(d).toMatch(/VALIDATION_FORMAT/);
+  });
+});
+
+describe('ExportCreate — 테이블 선택(F-808) · 사유(R-14) · ERD 옵션 · 비교 기준', () => {
+  it('[OUT-R04][F-808] scope(area · pick) · entityIds 1 ~ 2,000 · 중복 없음 · id 1 ~ 64자', () => {
+    const p = S.ExportCreate!.properties!;
+    expect(p.scope!.enum).toEqual([...EXPORT_SCOPES]);
+    const ids = p.entityIds!;
+    expect(ids.type).toBe('array');
+    expect(ids.minItems).toBe(1);
+    expect(ids.maxItems).toBe(EXPORT_PICK_MAX);
+    expect(ids.uniqueItems).toBe(true);
+    expect(ids.items).toMatchObject({ type: 'string', minLength: 1, maxLength: EXPORT_ENTITY_ID_MAX });
+    expect(ids.description).toMatch(/scope = pick/);
+    expect(ids.description).toMatch(/unknownEntities/);
+    expect(p.reason!.maxLength).toBe(EXPORT_REASON_MAX);
+    expect(S.ExportCreate!.required).toEqual(['kind']);
+  });
+
+  it('[OUT-R04] ERD 옵션(용지 · 방향 · 표기) · 변경 이력 비교 기준 fromVer', () => {
+    const erd = deref(S.ExportCreate!.properties!.erd!);
+    expect(erd.additionalProperties).toBe(false);
+    expect(erd.properties!.paper!.enum).toEqual([...ERD_PAPERS]);
+    expect(erd.properties!.orient!.enum).toEqual([...ERD_ORIENTS]);
+    expect(erd.properties!.notation!.enum).toEqual([...ERD_NOTATIONS]);
+    expect(S.ExportCreate!.properties!.fromVer).toMatchObject({ type: 'integer', minimum: 1 });
+  });
+
+  it('[OUT-R04][F-808][R-14] 400 예시 — 선택 없음 · 전체 범위에 entityIds · 모델에 없는 id · 개인정보 사유 없음, x-errors에 있다', () => {
+    const xs = op('exportsCreate')['x-errors'];
+    for (const c of ['VALIDATION_REQUIRED_SELECT', 'VALIDATION_FORMAT', 'VALIDATION_REQUIRED_INPUT', 'FORBIDDEN']) { expect(xs).toContain(c); expect(ERROR_CODES as readonly string[]).toContain(c); }
+    const ex = examples('exportsCreate', '400');
+    const by = (r: string) => ex.find(([, v]) => v.detail?.reason === r)?.[1];
+    expect(ex.some(([, v]) => v.code === 'VALIDATION_REQUIRED_SELECT' && v.detail?.field === 'entityIds')).toBe(true);
+    expect(by('scopeArea')?.code).toBe('VALIDATION_FORMAT');
+    expect(by('unknownEntities')).toMatchObject({ code: 'VALIDATION_FORMAT', detail: { field: 'entityIds', ids: expect.any(Array) } });
+    expect(ex.some(([, v]) => v.code === 'VALIDATION_REQUIRED_INPUT' && v.field === 'reason')).toBe(true);
+  });
+
+  it('[OUT-R04][F-808] 요청 예시가 domain checkExportCreate를 통과한다(선택한 테이블 · 개인정보 · ERD)', () => {
+    const m = op('exportsCreate').requestBody!.content['application/json']!;
+    const vals = Object.values(m.examples ?? {}).map((e) => e.value as ExportCreateInput);
+    expect(vals.map((v) => v.kind)).toEqual(expect.arrayContaining(['table_def', 'pii_cols', 'erd']));
+    expect(vals.some((v) => v.scope === 'pick' && (v.entityIds?.length ?? 0) > 0)).toBe(true);
+    for (const v of vals) expect(checkExportCreate(v), JSON.stringify(v)).toBeNull();
+  });
+
+  it('[OUT-R04][R-14] 개인정보 컬럼 목록 — 역할 제한 403 FORBIDDEN detail.reason piiRole(만들기 · 받기) · 감사 operation 이름 · 기록 칸', () => {
+    for (const id of ['exportsCreate', 'exportsDownloadFile']) {
+      expect(examples(id, '403').some(([, v]) => v.code === 'FORBIDDEN' && v.detail?.reason === 'piiRole'), id).toBe(true);
+      expect(op(id).description, id).toMatch(/piiRole/);
+    }
+    const d = op('exportsCreate').description!;
+    expect(d).toContain(`‘${EXPORT_AUDIT_OPS.create} — <산출물>’`);
+    expect(d).toMatch(/after = kind · format · scope · entityCount · entityIds · piiCols · reason · basis · ver · docId · snapshotHash/);
+    expect(op('exportsDownloadFile').description).toContain(`‘${EXPORT_AUDIT_OPS.download} — <산출물>’`);
+  });
+});
+
+describe('Export 응답 — 형식 · 선택한 테이블 · ERD 렌더 메타', () => {
+  it('[OUT-R04] Export.format · entityIds(null = 업무 영역 전체) · renderMeta(ERD만, 그 밖 null) 필수 칸', () => {
+    expect(S.Export!.required).toEqual(expect.arrayContaining(['format', 'entityIds', 'renderMeta']));
+    expect(S.Export!.properties!.entityIds!.type).toEqual(['array', 'null']);
+    const rm = S.Export!.properties!.renderMeta!;
+    expect(rm.oneOf!.map((x) => x.$ref ?? x.type)).toEqual(['#/components/schemas/ErdRenderMeta', 'null']);
+    const m = S.ErdRenderMeta!;
+    expect(m.required).toEqual(['pages', 'paper', 'orient', 'widthMm', 'heightMm', 'widthPx', 'heightPx', 'rendererVer']);
+    expect(m.properties!.paper!.enum).toEqual([...ERD_PAPERS]);
+    expect(m.properties!.orient!.enum).toEqual([...ERD_ORIENTS]);
+    expect(m.properties!.pages!.minimum).toBe(1);
+  });
+});
