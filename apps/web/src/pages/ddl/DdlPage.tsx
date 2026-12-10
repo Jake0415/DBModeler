@@ -315,7 +315,7 @@ function DdlScreen({ areaId }: { areaId: string }) {
         return;
       }
       const f = downloadFailOf(r.status, r.error, view.basis);
-      toast(f.text, 'danger');
+      if (!f.quiet) toast(f.text, 'danger'); // quiet = 행위자 거절(셸이 안내 — TP3003-02)
       // 상태 · 권한이 바뀐 것 — 미리보기 · 점검과 함께 계정(권한 근거)과 영역 버전(기준 선택지)도 다시 읽는다(TP2703-03)
       if (f.reload) {
         void qc.invalidateQueries({ queryKey: ['outputs'] });

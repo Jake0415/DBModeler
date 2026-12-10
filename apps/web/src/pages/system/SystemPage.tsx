@@ -154,6 +154,7 @@ function useFailHandler() {
   const nav = useNavigate();
   const loc = useLocation();
   return (f: AreaFailure, r: { status: number; error: { code: string; message: string } } | undefined): string | null => {
+    if (f.kind === 'actor') return null; // 행위자 거절 — 셸이 안내(TP3003-02)
     if (f.kind !== 'session') return f.text;
     const to = r && authRedirect(r.status, r.error, safeReturnTo(loc.pathname + loc.search));
     void nav(to ? to.to : '/login', { replace: true, state: to?.state ?? null });

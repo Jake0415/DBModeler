@@ -243,6 +243,7 @@ function Security({ me }: { me: Me }) {
       return;
     }
     const f = myPwFailure(r);
+    if (f.kind === 'actor') return; // 행위자 거절 — 셸이 다시 확인 · 안내(TP3003-02)
     if (f.kind === 'session') {
       clearAll();
       void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });

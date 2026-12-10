@@ -3,7 +3,8 @@
  * @neodb/api-client fetch.ts는 본문을 늘 JSON으로 보내 FormData를 못 싣는다(F-435 — 계약 담당 P3). 그 전까지 같은 출처 fetch + FormData로 보내고,
  * 응답 타입은 생성된 CallData<'modelImportsUpload'>, 오류는 api-client toApiError로 좁혀 공통 오류 처리에 넘긴다. F-435가 붙으면 이 함수만 api.call로 바꾼다.
  */
-import { OPERATIONS, buildUrl, toApiError, type ApiResult, type CallData, type ImportTarget } from '@neodb/api-client';
+import { currentActor, watchActorFetch } from '../../session/actor';
+import { OPERATIONS, actorHeaders, buildUrl, toApiError, type ApiResult, type CallData, type ImportTarget } from '@neodb/api-client';
 import { apiError } from '@neodb/domain';
 
 export interface UploadInput {
@@ -27,11 +28,13 @@ export async function uploadModelImport(input: UploadInput, fetchFn: typeof fetc
   if (input.target === 'existing_area' && input.areaId !== undefined) fd.append('areaId', input.areaId);
   fd.append('file', input.file, input.file.name);
   // content-type은 브라우저가 경계(boundary)와 함께 붙인다
-  const init: RequestInit = { method: op.method, credentials: 'same-origin', body: fd, headers: { accept: 'application/json', 'idempotency-key': input.idempotencyKey } };
+  // 행위자 헤더 = 화면이 아는 계정 id(보낼 때 읽음 — F-721 · session/actor), 거절(409 SESSION_ACTOR_MISMATCH)은 셸에 알린다
+  const headers = { accept: 'application/json', 'idempotency-key': input.idempotencyKey, ...actorHeaders(currentActor()) };
+  const init: RequestInit = { method: op.method, credentials: 'same-origin', body: fd, headers };
   if (input.signal) init.signal = input.signal;
   let res: Response;
   try {
-    res = await fetchFn(buildUrl('', op.url, { code: input.system }), init);
+    res = await watchActorFetch(fetchFn)(buildUrl('', op.url, { code: input.system }), init);
   } catch (e) {
     if (e instanceof Error && e.name === 'AbortError') throw e;
     return { ok: false, status: 0, error: apiError('SERVER_INTERNAL', undefined, { detail: { reason: 'network' } }) };

@@ -67,7 +67,7 @@ export function ConfirmButton({ ctl }: { ctl: ConfirmCtl }) {
       const r = await api.call('modelVersionsStartNext', { path: { areaId, ver }, headers: { 'Idempotency-Key': idem.key(`next:${areaId}:${ver}`) } });
       const out = nextOutcome(r, ver);
       idem.settle(out.ok || out.settled ? { ok: true, status: 200 } : { ok: false, status: 0 });
-      toast(out.text, out.type);
+      if (out.ok || !out.quiet) toast(out.text, out.type); // quiet = 행위자 거절(셸이 안내)
       if (out.ok || out.refetch) await ctl.refresh();
       if (out.go) {
         // 영역 조회의 version(세션을 열 버전)을 새로 받은 뒤 옮긴다 — 옛 확정 버전 캐시로 세션을 열지 않게

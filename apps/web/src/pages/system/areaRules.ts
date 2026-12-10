@@ -12,6 +12,7 @@ import { TONE_CLS, dayOf } from '../model/workRules';
 import { accessFor, meToActor, rulesCtxFor, type Access } from '../../session/access';
 import { isPwChangeOnly, rawCodeOf, type Failed } from '../../session/authError';
 import { failureSentence } from '../../session/failure';
+import { actorRefused } from '../../session/actor';
 
 /* ---------- 문구(목업 그대로) ---------- */
 /** 실행 시점에 권한 없음 — 만들기(BH-system-013) */
@@ -219,7 +220,8 @@ export function infoPatch(a: { name: string; description: string; owner: string 
 
 /* ---------- 오류 갈래 ---------- */
 export type AreaAction = 'create' | 'save';
-export type AreaFailure = { kind: 'session' } | { kind: 'field'; text: string } | { kind: 'toast'; text: string };
+/** actor = 행위자 거절(409 SESSION_ACTOR_MISMATCH) — 셸이 다시 확인 · 안내, 화면은 보이지 않는다(TP3003-02) */
+export type AreaFailure = { kind: 'session' } | { kind: 'actor' } | { kind: 'field'; text: string } | { kind: 'toast'; text: string };
 const HEAD: Record<AreaAction, string> = { create: '만들지 않았습니다', save: '저장하지 않았습니다' };
 
 /** domain code의 문구(자리 값 없이 쓸 수 있을 때만) — 소문자 · 모르는 code는 undefined(일시적 오류 문구로) */
@@ -239,6 +241,7 @@ export function areaFailure(r: Failed | undefined, action: AreaAction): AreaFail
   if (!r) return fail();
   const { status, error: e } = r;
   if (status === 401 || isPwChangeOnly(status, e)) return { kind: 'session' };
+  if (actorRefused(r)) return { kind: 'actor' };
   if (e.code === 'FORBIDDEN_STALE_PERMISSION') return { kind: 'toast', text: formatMessage('error.permission.changed') };
   if (status === 403) return { kind: 'toast', text: action === 'create' ? CREATE_DENY : AREA_INFO_DENY };
   if (e.code === 'CONFLICT_DUPLICATE') return { kind: 'field', text: AREA_DUP };

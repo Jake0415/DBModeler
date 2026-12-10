@@ -8,9 +8,11 @@
 import { ROLE_NAME, formatMessage, type ApiError, type Role } from '@neodb/domain';
 import { isPwChangeOnly, rawCodeOf, type Failed } from './authError';
 import { failureSentence } from './failure';
+import { actorRefused } from './actor';
 
 export type IamAction = 'create' | 'save' | 'reset' | 'unlock' | 'resume' | 'stop' | 'load';
-export type IamFailure = { kind: 'session' } | { kind: 'stale'; text: string } | { kind: 'text'; text: string } | { kind: 'field'; field: FormField; text: string };
+/** actor = 행위자 거절(409 SESSION_ACTOR_MISMATCH) — 셸이 다시 확인 · 안내, 화면은 보이지 않는다(TP3003-02) */
+export type IamFailure = { kind: 'session' } | { kind: 'actor' } | { kind: 'stale'; text: string } | { kind: 'text'; text: string } | { kind: 'field'; field: FormField; text: string };
 
 /** 양식 칸 — settings 화면의 uf-* 칸 이름 */
 export type FormField = 'company' | 'org' | 'name' | 'phone' | 'mail' | 'id' | 'kind' | 'until' | 'scwhy' | 'roles' | 'systems' | 'areas';
@@ -81,6 +83,8 @@ export function iamFailure(r: Failed | undefined, action: IamAction): IamFailure
   const { status, error: e } = r;
   // 상태 401(무슨 code든) 또는 상태 403 + 정확한 변경 전용 코드만 — 500 등에 코드가 섞여도 세션 갈래가 아니다(TP109-19)
   if (status === 401 || isPwChangeOnly(status, e)) return { kind: 'session' };
+  // 업무 409(마지막 관리자 · 중복 등)보다 앞에서
+  if (actorRefused(r)) return { kind: 'actor' };
   const raw = rawCodeOf(e);
   if (raw !== null) return raw === 'forbidden' || status === 403 ? { kind: 'stale', text: formatMessage('error.permission.changed') } : fail();
   if (e.code === 'SERVER_INTERNAL' && isRecord(e.detail) && e.detail.reason === 'network') return fail();

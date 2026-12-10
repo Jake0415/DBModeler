@@ -63,7 +63,7 @@ export function WithdrawDialog({ target, onClose }: { target: WithdrawTarget; on
       }
       if (!ticket.current()) return settleStale();
       const out = withdrawOutcome(r.ok ? { ok: true, status: r.status } : { ok: false, status: r.status, error: r.error }, docId);
-      toast(out.text, out.ok ? 'info' : 'danger');
+      if (!out.quiet) toast(out.text, out.ok ? 'info' : 'danger'); // quiet = 행위자 거절(셸이 안내)
       onClose();
       await qc.invalidateQueries({ queryKey: versionsKey(target.areaId), refetchType: 'all' });
     } finally {

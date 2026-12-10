@@ -510,6 +510,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         return true;
       }
       const f = workFailure(r);
+      if (f.kind === 'actor') return false; // 행위자 거절 — 셸이 안내(TP3003-02)
       if (f.kind === 'stale') {
         fromPut(f.work);
         toast(f.text, 'info');

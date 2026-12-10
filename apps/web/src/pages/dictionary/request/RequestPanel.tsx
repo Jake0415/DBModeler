@@ -658,6 +658,7 @@ function PanelBody(props: PanelProps) {
       goLogin(r.status, r.error);
       return;
     }
+    if (f.quiet) return; // 행위자 거절 — 셸이 다시 확인 · 안내(TP3003-02)
     setMarks(f.marks);
     toast(f.text, 'danger');
     if (f.field === 'why') {

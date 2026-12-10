@@ -7,6 +7,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { formatMessage, type ApiError } from '@neodb/domain';
 import { authRedirect, forbiddenPath } from '../../session/authRedirect';
 import { isPwChangeOnly } from '../../session/authError';
+import { actorRefused } from '../../session/actor';
 import { safeReturnTo } from '../../session/returnTo';
 import { ME_QUERY_KEY } from '../../session/SessionGate';
 import { useToast } from '../../shell/Toast';
@@ -26,6 +27,8 @@ export function useImportFail() {
       void nav(to ? to.to : '/login', { replace: true, state: to?.state ?? null });
       return true;
     }
+    // 행위자 거절 — 업무 409(잠김 · 상태 · 낡은 리비전)로 해석하지 않고 안내도 내지 않는다. 셸이 다시 확인 · 안내(TP3003-02)
+    if (actorRefused(r)) return true;
     // 범위 밖(시스템 · 영역 열람 범위)은 쓰기도 공통 403 화면으로(TP2303-04)
     if (r.error.code === 'FORBIDDEN_SCOPE') {
       void nav(forbiddenPath(IMPORT_NEED, IMPORT_WHAT), { replace: true });

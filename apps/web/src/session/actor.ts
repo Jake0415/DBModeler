@@ -1,0 +1,123 @@
+/**
+ * 쓰기 요청 행위자 확인(F-721 · D-077 · T-P3-003) — 화면 쪽 한 곳.
+ * - 공급: 쓰기 요청(POST · PUT · PATCH · DELETE, 로그인 · 로그아웃 제외 — 판정은 @neodb/api-client)에 붙일 ‘화면이 아는 계정 id’를
+ *   **요청마다** 읽는다. 셸이 확인한 나(/auth/me 캐시)의 id가 먼저, 없으면 로그인 화면이 아는 계정(임시 비밀번호 변경 단계 — /auth/me 전)이다.
+ *   둘 다 없으면(로그인 전 · 로그아웃 뒤) 빈 값 → 헤더를 붙이지 않는다.
+ * - 감지: 응답이 409 SESSION_ACTOR_MISMATCH면 구독자(셸의 ActorMismatchWatch)에 알린다. 공용 클라이언트와 공용 클라이언트 밖 fetch(올리기 ·
+ *   내려받기)가 같은 감싸기를 지난다. 응답은 그대로 돌려준다(화면은 자기 실패 처리를 그대로 한다).
+ * - 다시 확인: /auth/me로 지금 계정을 읽어 계정이 바뀌었는지 가른다(recheckActor). 바뀌었으면 D-056 계정 정체 바뀜 처리(applyIdentity —
+ *   나 밖 캐시를 비우고 정체 epoch를 올림 → 계정별 패널의 간직본 · 멱등 키가 버려진다).
+ * 권한(403)과는 섞지 않는다 — 권한표 행이 아니다.
+ */
+import type { QueryClient } from '@tanstack/react-query';
+import { createApiClient, type ApiClient, type Me } from '@neodb/api-client';
+import { ACTOR_MISMATCH_CODE } from '@neodb/domain';
+import { applyIdentity, ME_QUERY_KEY, switchIdentity } from './sessionIdentity';
+
+type Source = () => string | null;
+
+let loginActor: string | null = null;
+
+/** 로그인 화면이 아는 계정(임시 비밀번호 변경 단계) — 단계를 떠나거나 화면을 떠나면 null로 지운다 */
+export function setLoginActor(id: string | null): void {
+  loginActor = id;
+}
+
+/** 나 캐시(/auth/me) id → 없으면 로그인 화면이 아는 계정 → 없으면 null */
+export function actorSource(qc: QueryClient): Source {
+  return () => qc.getQueryData<Me>(ME_QUERY_KEY)?.id ?? loginActor;
+}
+
+let source: Source = () => loginActor;
+
+/** 지금 화면이 아는 계정 id — 공용 클라이언트 밖 쓰기(FormData 올리기 · 파일 내려받기)가 actorHeaders()에 넘긴다 */
+export function currentActor(): string | null {
+  return source();
+}
+
+const listeners = new Set<() => void>();
+
+/** 행위자 거절을 받을 때마다 부른다 — 끊는 함수를 돌려준다 */
+export function onActorMismatch(f: () => void): () => void {
+  listeners.add(f);
+  return () => {
+    listeners.delete(f);
+  };
+}
+
+/**
+ * 받은 실패가 행위자 거절(409 SESSION_ACTOR_MISMATCH)인가 — 화면의 실패 해석이 **업무 409(상태 충돌 · 중복 등)보다 앞에서** 거르는 공용 판별(TP3003-02).
+ * 거절 안내 · 계정 바뀜 처리는 셸(ActorMismatchWatch)이 한 번만 한다 — 화면은 자기 안내를 내지 않는다(셸 밖인 로그인 화면만 직접 처리).
+ * 서버가 처리하지 않은 요청이라 멱등 키는 확정(버림)으로 다룬다 — 같은 키를 다시 보내지 않는다.
+ */
+export function actorRefused(r: { status?: number; error?: { code?: unknown } | null } | null | undefined): boolean {
+  return !!r && r.status === 409 && r.error?.code === ACTOR_MISMATCH_CODE;
+}
+
+/** 응답이 행위자 거절(409 SESSION_ACTOR_MISMATCH)인가 — 본문은 복사본으로 읽는다(원래 응답 본문은 그대로) */
+async function isActorMismatch(res: Response): Promise<boolean> {
+  if (res.status !== 409) return false;
+  try {
+    const body = (await res.clone().json()) as unknown;
+    return typeof body === 'object' && body !== null && (body as { code?: unknown }).code === ACTOR_MISMATCH_CODE;
+  } catch {
+    return false;
+  }
+}
+
+/** fetch 감싸기 — 행위자 거절이면 구독자에 알리고 응답은 그대로 */
+export function watchActorFetch(fetchFn: typeof fetch = (...a) => globalThis.fetch(...a)): typeof fetch {
+  return async (input, init) => {
+    const res = await fetchFn(input, init);
+    if (await isActorMismatch(res)) listeners.forEach((f) => f());
+    return res;
+  };
+}
+
+/**
+ * 앱 API — 행위자 공급 + 거절 감지를 붙인 공용 클라이언트(main.tsx · 시험이 같은 것을 쓴다).
+ * 공용 클라이언트 밖 쓰기가 같은 계정을 읽도록 currentActor()의 공급원도 이 queryClient로 묶는다.
+ */
+export function createAppApi(qc: QueryClient, fetchFn?: typeof fetch): ApiClient {
+  source = actorSource(qc);
+  return createApiClient({ actor: source, fetch: watchActorFetch(fetchFn) });
+}
+
+export type ActorRecheck = { kind: 'changed'; me: Me } | { kind: 'same' } | { kind: 'failed' };
+
+/**
+ * 거절 뒤 다시 확인 — /auth/me로 지금 계정을 읽는다.
+ * - 실패(401 · 403 · 네트워크): 나 조회를 무효화한다 → 세션 확인(SessionGate)이 로그인 · 오류 화면 갈래로 보낸다.
+ * - 계정 id가 바뀜: D-056 처리(applyIdentity → 나 밖 캐시 비움 · epoch 올림) 뒤 나 캐시를 새 계정으로.
+ * - 같은 계정(헤더 빠짐 등): 정체(역할 · 범위)만 맞추고 'same'.
+ */
+export async function recheckActor(
+  api: ApiClient,
+  qc: QueryClient,
+  opts: { prevId?: string; signal?: AbortSignal } = {},
+): Promise<ActorRecheck> {
+  // 앞 계정 = 나 캐시, 없으면(로그인 화면은 캐시를 비운 채 셸 밖) 호출부가 아는 계정(TP3003-R1-01)
+  const prevId = qc.getQueryData<Me>(ME_QUERY_KEY)?.id ?? opts.prevId;
+  // 신호가 없으면 던지지 않는다 — 네트워크 실패도 ok: false(api-client). 신호로 끊으면 호출부가 받는다
+  const r = await api.call('authGetMe', opts.signal ? { signal: opts.signal } : {});
+  // 응답이 도착한 뒤 · 처리 전에 끊겼으면(화면을 떠남) 무효화 · 계정 전환 · 캐시 기록 전에 끝낸다(TP3003-R2-01 · TP108-03).
+  // 끊긴 요청과 같이 AbortError로 던진다 — 호출부는 결과를 쓰지 않는다
+  opts.signal?.throwIfAborted();
+  if (!r.ok) {
+    void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
+    return { kind: 'failed' };
+  }
+  const changed = !prevId || prevId !== r.data.id;
+  // 계정이 바뀌었으면 나 캐시 유무와 상관없이 정체 전환(epoch 올림) — 같으면 정체(역할 · 범위)만 맞춘다
+  if (changed) switchIdentity(qc);
+  else applyIdentity(qc, r.data);
+  qc.setQueryData(ME_QUERY_KEY, r.data);
+  return changed ? { kind: 'changed', me: r.data } : { kind: 'same' };
+}
+
+/** 계정이 바뀌어 첫 화면으로 보낼 때의 안내(디자인 가이드 §11.2 실패 형식 — ‘다른 탭’ 표현을 쓰지 않는다, TP103-01) */
+export const actorChangedText = (me: Pick<Me, 'id' | 'name'>): string =>
+  `요청을 처리하지 않았습니다. 로그인한 계정이 바뀌었습니다(지금 계정: ${me.name} · ${me.id}). 첫 화면에서 다시 시작하세요`;
+
+/** 같은 계정인데 거절됨(헤더 빠짐 등) */
+export const ACTOR_SAME_TEXT = '요청을 처리하지 않았습니다. 요청에 계정 확인 정보가 없습니다. 화면을 새로 고친 뒤 다시 하세요';

@@ -258,6 +258,7 @@ export function ApprovalsPage() {
   const onActFail = async (r: NonNullable<Parameters<typeof transitionFailure>[0]>, kind: ActKind, d: ApprovalDetail, self?: boolean, force = false) => {
     const pre = transitionFailure(r, { kind, self, doc: d, me, nowStep: d.step });
     if (pre.kind === 'session') return sessionNav(r);
+    if (pre.kind === 'actor') return; // 행위자 거절 — 셸이 다시 확인 · 안내(TP3003-02)
     let text = pre.text;
     if (pre.refetch || force || r.status === 0 || r.status >= 500) {
       const fresh = await refetchDoc(d.id);

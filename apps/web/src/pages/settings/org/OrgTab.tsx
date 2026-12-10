@@ -197,6 +197,8 @@ export function OrgTab({
       setSync(null);
       return toLogin(r);
     }
+    // 행위자 거절 — 정책 충돌(409) 복구로 가지 않는다 · 안내는 셸(TP3003-02)
+    if (x.kind === 'actor') return setSync(null);
     toast(x.text, 'danger');
     if (r.status !== 409) return setSync(null);
     await resync(p, draft);

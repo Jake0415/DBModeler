@@ -11,6 +11,7 @@ import type { ModelImportHistoryEntry, ModelImportUndoResult } from '@neodb/api-
 import { useApi } from '../../../context';
 import { newIdemKey, useIdempotency } from '../../../lib/idempotency';
 import { failureSentence } from '../../../session/failure';
+import { actorRefused } from '../../../session/actor';
 import { useToast } from '../../../shell/Toast';
 import { historyKey } from '../../import-excel/Done';
 import { T } from '../../import-excel/importRules';
@@ -120,6 +121,7 @@ export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryE
   const id = p.batch.id;
 
   const bad = (status: number, error: { code: string; message: string }) => {
+    if (actorRefused({ status, error })) return; // 행위자 거절 — 잠김(409) 아님 · 셸이 안내(TP3003-02)
     if (status === 403 || status === 404 || error.code === 'LOCK_HELD' || error.code === 'CONFLICT_STATE') {
       toast(T.undoLocked, 'danger');
       p.onClose();

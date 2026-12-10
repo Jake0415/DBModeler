@@ -6,6 +6,7 @@
 import { STD_JUDGE_LABEL, STD_JUDGE_TODO, type StdAlignAction, type StdAlignValues, type StdJudgeCounts, type StdJudgeState } from '@neodb/domain';
 import type { DictRequestItem } from '@neodb/api-client';
 import type { StdAlignRow } from './port';
+import { actorRefused } from '../../session/actor';
 
 export type ChipKey = '' | 'todo' | StdJudgeState;
 
@@ -274,7 +275,9 @@ export function lockText(now: { docId: string | null; step: string | null; state
 }
 
 /** 상태 · 권한 실패(목업 437줄 잠금 재확인 · liveRoleChanged) — 알림 + 조회 전용. 그 밖은 null */
-export function stateFailure(status: number, e: { code: string; message: string }): { text: string; readOnly: true } | null {
+export function stateFailure(status: number, e: { code: string; message: string }): { text: string; readOnly: true; quiet?: true } | null {
+  // 행위자 거절은 잠김 · 확정본(409)이 아니다 — 셸이 안내(TP3003-02)
+  if (actorRefused({ status, error: e })) return { text: '', readOnly: true, quiet: true };
   if (status === 409 && e.code === 'LOCK_HELD') return { text: '지금은 적용할 수 없습니다 — 결재 중입니다. 선택은 그대로 두었습니다', readOnly: true };
   if (status === 409 && e.code === 'CONFLICT_STATE') return { text: '지금은 적용할 수 없습니다 — 확정본이라 고칠 수 없습니다. 선택은 그대로 두었습니다', readOnly: true };
   if (status === 409 && e.code === 'CONFLICT_FROZEN') return { text: '지금은 적용할 수 없습니다 — 확정 신청이 처리 중입니다. 선택은 그대로 두었습니다', readOnly: true };

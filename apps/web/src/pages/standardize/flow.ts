@@ -20,6 +20,7 @@ import type { ApprovalCreate } from '@neodb/api-client';
 import type { StdAlignItemKind, StdAlignValues } from '@neodb/domain';
 import type { PortResult, StdAlignApplyPick, StdAlignPick, StdAlignPreview, StdAlignResult, JudgeBasis } from './port';
 import { isRequest, termRequestItems, wasDiff } from './rules';
+import { identityEpochNow } from '../../session/sessionIdentity';
 
 export interface FlowDeps {
   preview(picks: StdAlignPick[]): Promise<PortResult<StdAlignPreview>>;
@@ -58,9 +59,20 @@ export interface FlowState {
   keys: Map<string, string>;
   /** 결과를 모르는 적용 — 다음 시도에서 이 본문 · 키 그대로 다시 보낸다 */
   pending: { basis: JudgeBasis; picks: StdAlignApplyPick[]; key: string; preview?: StdAlignPreview | null } | null;
+  /** 키 · 결과 모름 본문을 만든 계정 정체 epoch(D-056) — 바뀌면 dropStaleKeys가 버린다(TP3003-03) */
+  epoch: number;
 }
 
-export const newFlowState = (): FlowState => ({ docs: new Map(), requested: 0, confirmed: new Map(), review: new Map(), skips: new Map(), keys: new Map(), pending: null });
+export const newFlowState = (): FlowState => ({ docs: new Map(), requested: 0, confirmed: new Map(), review: new Map(), skips: new Map(), keys: new Map(), pending: null, epoch: identityEpochNow() });
+
+/** 계정 정체가 바뀌었으면 앞 계정의 멱등 키 · 결과 모름 본문을 버린다 — 새 계정이 같은 키로 다시 보내지 않게(TP3003-03). 보내기 전에 부른다 */
+export function dropStaleKeys(st: FlowState): void {
+  const now = identityEpochNow();
+  if (st.epoch === now) return;
+  st.keys.clear();
+  st.pending = null;
+  st.epoch = now;
+}
 
 /** 완료에서 빠진 행과 까닭(gone = 삭제됨 · changed = 그사이 바뀜(확인 안 함) · 그 밖 = 서버 skip 코드) — TP2504-03 */
 export interface Excluded {

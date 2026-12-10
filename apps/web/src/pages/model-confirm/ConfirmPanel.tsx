@@ -217,6 +217,13 @@ function ConfirmPanelBody({ ctl }: { ctl: ConfirmCtl }) {
         throw e;
       }
       const out = submitOutcome(r, { systemName: h.systemName });
+      // 행위자 거절 — 서버가 처리하지 않았다: 키를 버리고(다음은 새 키) 화면 안내는 내지 않는다 — 셸이 계정을 다시 확인 · 안내(TP3003-02)
+      if (out.kind === 'actor') {
+        idem.settle({ ok: true, status: 200 });
+        unsettled.current = null;
+        if (!ticket.current()) return settleStale(t.areaId);
+        return;
+      }
       // 키는 결과가 확정됐을 때만 버린다 — 응답을 받았으면 화면이 무효화됐어도(닫음 · 대상 바뀜) 같다. 결과 모름(네트워크 · 5xx · 처리 중 409)은 같은 키 유지
       if (out.kind === 'ok') idem.settle(r);
       else if (out.settled) idem.settle({ ok: true, status: 200 });

@@ -9,6 +9,7 @@ import { formatMessage, type ModelCheckItem, type ModelNextVersionResult, type M
 import { canUser, type PermId, type RulesCtx } from '@neodb/rules';
 import { REASON_PW_TEMP, meToActor, type Access } from '../../session/access';
 import { failureSentence } from '../../session/failure';
+import { actorRefused } from '../../session/actor';
 import { STEP_NAME } from '../approvals/apprRules';
 import { josaM } from '../system/areaRules';
 import { checkItemsOf, type ModelSnapshot, type ModelVersionSummary, type PortResult } from './modelVersionsPort';
@@ -309,6 +310,8 @@ export function submitTarget(
 /* ---------- 신청 · 회수 결과 ---------- */
 export type SubmitOutcome =
   | { kind: 'ok'; text: string; docId: string }
+  /** 행위자 거절(409 SESSION_ACTOR_MISMATCH) — 셸이 다시 확인 · 안내한다. 화면은 보이지 않고 키는 확정(새 키)(TP3003-02) */
+  | { kind: 'actor' }
   /** settled = 결과 확정(새 키) · false = 결과 모름(같은 키로 다시 — F-318) */
   | { kind: 'toast'; text: string; action: 'check' | 'reload' | null; items: ModelCheckItem[] | null; refetch: boolean; settled: boolean };
 
@@ -393,6 +396,8 @@ export function reviewDupOf(r: PortResult<unknown>): boolean {
 
 export function submitOutcome(r: PortResult<ModelSubmitResult>, o: { systemName?: string } = {}): SubmitOutcome {
   if (r.ok) return { kind: 'ok', docId: r.data.docId, text: submitOkText(r.data.docId, null) };
+  // 업무 409(중복 · 낡은 리비전 · 상태)보다 앞에서
+  if (actorRefused(r)) return { kind: 'actor' };
   const e = r.error;
   const toast = (text: string, o: Partial<Extract<SubmitOutcome, { kind: 'toast' }>> = {}): SubmitOutcome => ({ kind: 'toast', text, action: null, items: null, refetch: false, settled: true, ...o });
   if (r.status === 0 || r.status >= 500) return toast(failureSentence('확정 신청하지 않았습니다', r.status >= 500 && r.status !== 503 ? undefined : r.status === 503 ? e : undefined), { settled: false });
@@ -423,7 +428,8 @@ export function submitOutcome(r: PortResult<ModelSubmitResult>, o: { systemName?
  * 둘 다 그 영역 작업본으로 옮긴다(go). 409 stale(다른 탭에서 더 새 버전 — detail.ver = 최신)은 목업 startNextVersion { ok: false, ver }처럼 ‘이미 v<최신> …’ 안내 후 옮긴다(TPG6F10-R1-03).
  * 그 밖의 실패는 이유를 알리고 옮기지 않는다 — 결과를 모름(네트워크 · 5xx)이면 settled false(같은 키로 다시).
  */
-export type NextOutcome = { ok: true; go: true; type: 'success' | 'info'; text: string } | { ok: false; go: boolean; type: 'danger' | 'info'; text: string; settled: boolean; refetch: boolean };
+/** quiet = 행위자 거절 — 셸이 안내하므로 화면은 글을 보이지 않는다(TP3003-02) */
+export type NextOutcome = { ok: true; go: true; type: 'success' | 'info'; text: string } | { ok: false; go: boolean; type: 'danger' | 'info'; text: string; settled: boolean; refetch: boolean; quiet?: true };
 export function nextOutcome(r: PortResult<ModelNextVersionResult>, from: number): NextOutcome {
   if (r.ok) {
     return r.data.created
@@ -431,6 +437,7 @@ export function nextOutcome(r: PortResult<ModelNextVersionResult>, from: number)
       : { ok: true, go: true, type: 'info', text: `이미 v${r.data.ver} 작업 버전이 시작돼 있습니다 — 그 버전을 엽니다` };
   }
   const no = (text: string, o: { settled?: boolean; refetch?: boolean; type?: 'danger' | 'info' } = {}): NextOutcome => ({ ok: false, go: false, type: o.type ?? 'danger', text, settled: o.settled ?? true, refetch: o.refetch ?? false });
+  if (actorRefused(r)) return { ok: false, go: false, type: 'danger', text: '', settled: true, refetch: false, quiet: true };
   const e = r.error;
   if (r.status === 0 || r.status >= 500) return no(failureSentence('작업 버전을 시작하지 않았습니다', r.status === 503 ? e : undefined), { settled: false });
   const reason = (e.detail as { reason?: unknown } | undefined)?.reason;
@@ -444,8 +451,10 @@ export function nextOutcome(r: PortResult<ModelNextVersionResult>, from: number)
   return no(e.message.split(/\.\s+/).length >= 3 ? e.message : failureSentence('작업 버전을 시작하지 않았습니다', e));
 }
 
-export function withdrawOutcome(r: { ok: boolean; status: number; error?: { code: string; message: string } }, docId: string): { ok: boolean; text: string } {
+export function withdrawOutcome(r: { ok: boolean; status: number; error?: { code: string; message: string } }, docId: string): { ok: boolean; text: string; quiet?: true } {
   if (r.ok) return { ok: true, text: `${docId} 확정 신청을 회수했습니다 — 다시 편집할 수 있습니다` };
+  // 행위자 거절은 ‘회수할 수 없음’(409)이 아니다 — 셸이 안내(TP3003-02)
+  if (actorRefused(r)) return { ok: false, text: '', quiet: true };
   if (r.error?.code === 'FORBIDDEN_STALE_PERMISSION') return { ok: false, text: formatMessage('error.permission.changed') };
   if (r.status === 404 || r.status === 409 || r.status === 403) return { ok: false, text: T.notWithdrawable };
   return { ok: false, text: failureSentence('회수하지 않았습니다') };

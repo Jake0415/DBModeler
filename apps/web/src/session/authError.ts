@@ -7,6 +7,7 @@
  */
 import { ERRORS, formatMessage, type ApiError } from '@neodb/domain';
 import { failureSentence, failureText } from './failure';
+import { actorRefused } from './actor';
 import { myPwRuleText, pwRuleText } from './pwRules';
 
 export type Failed = { status: number; error: ApiError };
@@ -98,7 +99,8 @@ export function isPwChangeOnly(status: number, e: { code: string }): boolean {
 }
 
 /** 마이페이지 비밀번호 변경 실패 — session = 나를 다시 읽어 SessionGate 갈래로, show = #s-err 문구(+ 포커스할 칸) */
-export type MyPwFailure = { kind: 'session' } | { kind: 'show'; text: string; field?: 'cur' | 'n1' };
+/** actor = 행위자 거절(409 SESSION_ACTOR_MISMATCH) — 셸이 다시 확인 · 안내, 화면은 보이지 않는다(TP3003-02) */
+export type MyPwFailure = { kind: 'session' } | { kind: 'actor' } | { kind: 'show'; text: string; field?: 'cur' | 'n1' };
 
 /**
  * 마이페이지 비밀번호 변경 실패 해석(목업 mypage.html 139 ~ 143줄) — 임시 비밀번호 단계(changeFailure)와 뜻이 다르다:
@@ -110,6 +112,7 @@ export function myPwFailure(r?: Failed): MyPwFailure {
   const { status, error: e } = r;
   // 상태 401(무슨 code든) 또는 상태 403 + 정확한 변경 전용 코드만 — 500 등에 코드가 섞여도 세션 갈래가 아니다(TP109-19)
   if (status === 401 || isPwChangeOnly(status, e)) return { kind: 'session' };
+  if (actorRefused(r)) return { kind: 'actor' };
   const raw = rawCodeOf(e);
   switch (raw ?? e.code) {
     case 'AUTH_PASSWORD_MISMATCH':

@@ -182,6 +182,7 @@ function SystemPane({ system, drafts, onSaved }: { system: System; drafts: SysDr
     drafts.fail(system.code);
     const x = sysFailure(r, 'save');
     if (x.kind === 'session') return onSession(r);
+    if (x.kind === 'actor') return; // 행위자 거절 — 셸이 안내(TP3003-02)
     toast(x.text, 'danger');
   };
 

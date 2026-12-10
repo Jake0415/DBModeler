@@ -141,7 +141,7 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
     // 세션 오류(401 · 변경 전용 세션)를 받으면 발급 보관소도 폐기한다(TP109-16)
     if (f.kind === 'session') vault.dispose();
     if (f.kind === 'field') showProblems({ [f.field]: f.text });
-    else if (f.kind !== 'session') toast(f.text, 'danger');
+    else if (f.kind !== 'session' && f.kind !== 'actor') toast(f.text, 'danger'); // actor = 행위자 거절(셸이 안내 — TP3003-02)
   };
   const call = async <T,>(run: () => Promise<T>): Promise<T | undefined> => {
     setBusy(true);
