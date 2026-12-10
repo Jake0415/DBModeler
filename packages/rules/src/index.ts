@@ -38,3 +38,6 @@ export * from './judge-dict.js';
 export * from './global-search.js';
 export * from './collab-close.js';
 export * from './plan-context.js';
+export * from './candidates.js';
+export * from './dict-publish.js';
+export * from './dict-related.js';
