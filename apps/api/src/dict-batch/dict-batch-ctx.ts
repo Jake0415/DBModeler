@@ -8,7 +8,7 @@
  */
 import { sql } from 'drizzle-orm';
 import type { DbTx } from '@neodb/db';
-import { canUserSeeDoc, domainNameOf, pairDictRow, parseDomName, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput, type DictRowValuesR, type RulesCtx } from '@neodb/rules';
+import { canUserSeeDoc, classifyDictRows, domainNameOf, pairDictRow, parseDomName, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput, type DictRowJudgement, type DictRowValuesR, type RulesCtx } from '@neodb/rules';
 import { defaultCheckPolicy, type Actor, type CheckDictEntry, type CheckItem, type CheckType } from '@neodb/domain';
 import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
@@ -29,6 +29,26 @@ export async function currentBasis(q: Q, o: { lock?: boolean } = {}): Promise<{ 
     ? sql`select gen from model.judge_gens_share() where kind = 'dict'`
     : sql`select gen from model.judge_gens where kind = 'dict'`));
   return { checkVer: defaultCheckPolicy().ver, dictRev: Number(g?.gen ?? 0) };
+}
+
+/**
+ * 사전 세대 gen 뒤에 바뀐 항목(TP3103-R1-04 — 409 rows의 ‘검증 시점 버전’ 비교). 묶음 행에는 검증 때 현재 버전 칸이 없으므로, 사전 표 트리거(0013 judge_touch)가
+ * 세대마다 남기는 바뀐 항목 기록(model.judge_dirty — id:<항목 ID> · 이름 키)으로 검증 세대 뒤 버전이 바뀐 항목을 찾는다.
+ * 돌려주는 것: 바뀐 항목 ID · 바뀐 이름(넘긴 이름 중). 기록이 정리돼(worker judge 스캔이 투영 워터마크 이하를 지운다) gen 뒤를 다 볼 수 없거나
+ * 전체 표시(*)가 있으면 null — 부르는 쪽은 모든 행을 바뀐 것으로 본다(보수적으로).
+ */
+export async function changedSince(q: Q, kind: DictBatchKindR, gen: number, ids: readonly string[], names: readonly string[]): Promise<{ ids: Set<string>; names: Set<string> } | null> {
+  const [m] = rowsOf<{ lo: string | null; cur: string | null }>(await q.execute(
+    sql`select (select min(gen) from model.judge_dirty where kind = 'dict') as lo, (select gen from model.judge_gens where kind = 'dict') as cur`));
+  if (Number(m?.cur ?? 0) <= gen) return { ids: new Set(), names: new Set() };
+  if (m?.lo == null || Number(m.lo) > gen + 1) return null;
+  const dirty = sql`select d.ref_key from model.judge_dirty d where d.kind = 'dict' and d.ref_kind = ${kind} and d.gen > ${gen}`;
+  const [star] = rowsOf<{ n: number }>(await q.execute(sql`select count(*)::int as n from (${dirty} and d.ref_key = '*') s`));
+  if (Number(star?.n ?? 0) > 0) return null;
+  const rs = rowsOf<{ t: string; v: string }>(await q.execute(sql`
+    select 'id' as t, substr(x.ref_key, 4) as v from (${dirty} and d.ref_key = any(${tarr(ids.map((i) => `id:${i}`))})) x
+    union select 'name' as t, n.x as v from unnest(${tarr(names)}) as n(x) where model.judge_name_key(n.x) in (${dirty})`));
+  return { ids: new Set(rs.filter((r) => r.t === 'id').map((r) => r.v)), names: new Set(rs.filter((r) => r.t === 'name').map((r) => r.v)) };
 }
 
 /** 판정에 넘길 저장 행 — dict_batch_rows에서 읽은 칸 */
@@ -69,27 +89,55 @@ async function loadCurrent(q: Q, kind: DictBatchKindR, ids: readonly string[], n
  * 코드 이름 → 사전 코드(코드값 파일 판정 — 길이 · 도메인 · 저장 값). id · ver는 결재 항목(코드 변경)에 쓴다.
  * 저장 값은 사용 중인 값만(worker와 같은 갈래 — 미사용 값은 판정 · 신청 목록에 넣지 않는다, TP3103-02). parents = 저장 값의 상위 코드값(신청 목록 병합 때 보존).
  */
-async function loadCodes(q: Q, grps: readonly string[]): Promise<{ codes: Record<string, DictCodeMeta>; ids: Record<string, { id: string; ver: number }>; parents: Record<string, Record<string, string | null>> }> {
+async function loadCodes(q: Q, grps: readonly string[]): Promise<{ codes: Record<string, DictCodeMeta>; ids: Record<string, { id: string; ver: number }>; parents: Record<string, Record<string, string | null>>; retired: RetiredVals }> {
   const codes: Record<string, DictCodeMeta> = {};
   const ids: Record<string, { id: string; ver: number }> = {};
   const parents: Record<string, Record<string, string | null>> = {};
-  if (!grps.length) return { codes, ids, parents };
+  const retired = new Map<string, Map<string, string>>();
+  if (!grps.length) return { codes, ids, parents, retired };
   const cs = rowsOf<{ id: string; ver: number; name: string; dom: string | null; len: number | null }>(await q.execute(
     sql`select c.id, c.ver, c.name, m.name as dom, m.length as len from dict.codes c left join dict.domains m on m.id = c.domain_id where c.name = any(${tarr(grps)}) and c.status = 'active' order by c.id`));
+  // 미사용 값도 읽는다(TP3103-R1-02) — 판정 저장 값(vals)에는 사용 중인 값만, 미사용 값은 retired로 따로(judgeBatchRows가 신규로 두지 않는다)
   const vals = cs.length
-    ? rowsOf<{ code_id: string; value: string; meaning: string; sort: number; parent_value: string | null }>(await q.execute(
-      sql`select code_id, value, meaning, sort, parent_value from dict.code_values where code_id = any(${tarr(cs.map((c) => c.id))}) and status = 'active' order by code_id, sort, value`))
+    ? rowsOf<{ code_id: string; value: string; meaning: string; sort: number; parent_value: string | null; status: string }>(await q.execute(
+      sql`select code_id, value, meaning, sort, parent_value, status from dict.code_values where code_id = any(${tarr(cs.map((c) => c.id))}) order by code_id, sort, value`))
     : [];
   const byCode = new Map<string, typeof vals>();
   for (const v of vals) { const a = byCode.get(v.code_id) ?? []; a.push(v); byCode.set(v.code_id, a); }
   for (const c of cs) {
     if (codes[c.name]) continue;
-    const vs = byCode.get(c.id) ?? [];
+    const all = byCode.get(c.id) ?? [];
+    const vs = all.filter((v) => v.status === 'active');
     codes[c.name] = { id: c.id, len: c.len ?? null, ...(c.dom ? { dom: c.dom } : {}), vals: vs.map((v) => ({ v: v.value, nm: v.meaning, ord: Number(v.sort) })) };
     ids[c.name] = { id: c.id, ver: Number(c.ver) };
     parents[c.name] = Object.fromEntries(vs.map((v) => [v.value, v.parent_value ?? null]));
+    const off = all.filter((v) => v.status !== 'active');
+    if (off.length) retired.set(c.name, new Map(off.map((v) => [v.value, v.meaning])));
   }
-  return { codes, ids, parents };
+  return { codes, ids, parents, retired };
+}
+
+/** 코드 이름 → 미사용 코드값(값 → 코드값명) */
+export type RetiredVals = ReadonlyMap<string, ReadonlyMap<string, string>>;
+
+/**
+ * 행 판정(rules classifyDictRows) + 미사용 코드값(TP3103-R1-02 · 07 §7.2 — 명시적 재활성화만). 옛 파일에 남은 미사용 값은 rules가 저장 값에서 못 찾아
+ * 신규로 판정하고, 신청되면 반영(apply codeValues)이 다시 사용 중으로 바꾼다. 그래서 그런 행은 신청 대상에서 뺀다: 코드값명이 같으면 동일(바뀐 것 없음),
+ * 다르면 오류(코드값 칸 — 미사용 값은 다시 쓰려면 사전에서 재활성화). 이미 오류(길이 · 중복 등)인 행은 그대로.
+ */
+export function judgeBatchRows(inputs: readonly DictRowInput[], ctx: DictBatchCtx, retired: RetiredVals = new Map()): DictRowJudgement[] {
+  const js = classifyDictRows(inputs, ctx);
+  if (!retired.size) return js;
+  return js.map((j, i) => {
+    const x = inputs[i]!;
+    if (x.kind !== 'code' || j.st === 'err') return j;
+    const nm = retired.get((x.values.grp ?? '').trim())?.get((x.values.v ?? '').trim());
+    if (nm === undefined) return j;
+    const base = { ...j, old: null, three: null, cands: null, probs: null, warn: null, waitDoc: null, doc: null, word: null };
+    return nm === (x.values.nm ?? '')
+      ? { ...base, st: 'same', rule: null, bad: null, why: '미사용 코드값 — 바뀐 것 없음(신청하지 않음, 다시 쓰려면 사전에서 재활성화)' }
+      : { ...base, st: 'err', rule: 'X-CHECK', bad: 'v', why: `미사용 코드값 '${(x.values.v ?? '').trim()}' — 다시 쓰려면 사전에서 재활성화한 뒤 고치세요` };
+  });
 }
 
 /** 같은 항목 ID의 수정 예약(TP3101-01) — 자기 문서(excludeDocId)는 뺀다. 번호는 실행자가 그 문서를 볼 수 있을 때만 */
@@ -109,14 +157,24 @@ async function loadEdits(q: Q, me: Actor, rctx: RulesCtx, kind: DictBatchKindR, 
 /**
  * 버전 충돌 base(TP3103-01) — 기준본 버전(파일 숨김 열 itemVer)의 값. 반영 이력(appr.doc_items applied)에서 반영 직전 값 before의 ver가 기준본 버전인 항목을 찾는다
  * (반영 뒤 item_ver는 새 버전이라 그 칸으로는 찾지 않는다). 비교 칸을 모두 before에서 복원한다 — 단어 이름 · 약어 · 영문명 · 설명, 도메인 이름에서 계산한 칸 · 설명,
- * 용어 이름 · 약어 · 도메인(before.domainId → 이름) · 설명. 이력이 없으면 base 없음(3방향 병합을 하지 않는다).
+ * 용어 이름 · 약어 · 도메인(before.domainId → 기준본 시점 이름, TP3103-R1-01) · 설명. 이력이 없으면 base 없음(3방향 병합을 하지 않는다).
  */
 async function loadBases(q: Q, kind: DictBatchKindR, want: ReadonlyArray<{ id: string; ver: number }>, types: readonly CheckType[]): Promise<Map<string, DictRowValuesR>> {
   const out = new Map<string, DictRowValuesR>();
   if (!want.length || kind === 'code') return out;
+  // 용어의 도메인 이름은 기준본 시점 값(TP3103-R1-01): 그 용어 변경이 반영된 뒤 처음 반영된 그 도메인 변경의 before.name(= 그때 이름).
+  // 같은 문서에서 함께 바뀌었으면 그 문서의 도메인 before가 먼저(반영 직전 값). 그 뒤 도메인 변경이 없으면 지금 이름. 현재 이름만 쓰면 개명 뒤
+  // 옛 이름을 다른 도메인이 다시 쓸 때 파일이 건드리지 않은 도메인 칸이 ‘바뀜’으로 보여 다른 도메인을 가리키게 된다.
   const rs = rowsOf<{ item_id: string; bver: number; before: Record<string, unknown>; name: string; abbr: string; dom: string | null }>(await q.execute(
-    sql`select i.item_id, (i.before->>'ver')::int as bver, i.before, i.name, i.abbr, (select d.name from dict.domains d where d.id = i.before->>'domainId') as dom
-      from appr.doc_items i join unnest(${tarr(want.map((w) => w.id))}, ${sql.param(want.map((w) => w.ver))}::int[]) as w(id, ver)
+    sql`select i.item_id, (i.before->>'ver')::int as bver, i.before, i.name, i.abbr,
+        coalesce(
+          (select di.before->>'name' from appr.doc_items di join appr.documents dd on dd.id = di.doc_id
+            where di.kind = 'domain' and di.item_id = i.before->>'domainId' and di.status = 'applied' and di.before is not null
+              and (di.doc_id = i.doc_id or dd.done_at > td.done_at)
+            order by (di.doc_id = i.doc_id) desc, dd.done_at, di.doc_id limit 1),
+          (select d.name from dict.domains d where d.id = i.before->>'domainId')) as dom
+      from appr.doc_items i join appr.documents td on td.id = i.doc_id
+        join unnest(${tarr(want.map((w) => w.id))}, ${sql.param(want.map((w) => w.ver))}::int[]) as w(id, ver)
         on i.item_id = w.id and (i.before->>'ver')::int = w.ver
       where i.kind = ${kind} and i.status = 'applied' and i.before is not null`));
   for (const g of rs) {
@@ -140,7 +198,7 @@ export const rowName = (kind: DictBatchKindR, v: DictRowValuesR): string => ((ki
 export async function loadBatchJudge(
   q: Q, me: Actor, rctx: RulesCtx, kind: DictBatchKindR, rows: readonly StoredRow[],
   o: { excludeDocId?: string; changed?: ReadonlyMap<number, ReadonlySet<string>>; extraIds?: readonly string[] } = {},
-): Promise<{ ctx: DictBatchCtx; inputs: DictRowInput[]; codeIds: Record<string, { id: string; ver: number }>; codeParents: Record<string, Record<string, string | null>>; cur: Map<string, DictRowCurrent> }> {
+): Promise<{ ctx: DictBatchCtx; inputs: DictRowInput[]; codeIds: Record<string, { id: string; ver: number }>; codeParents: Record<string, Record<string, string | null>>; retired: RetiredVals; cur: Map<string, DictRowCurrent> }> {
   const checks: CheckItem[] = rows.map((r) => ({ kind, name: rowName(kind, r.values), abbr: (r.values.abbr ?? '').trim() }));
   const env = await loadCheckEnv(q, me, rctx, checks);
   const ids = [...new Set([...rows.map((r) => r.itemId).filter((x): x is string => !!x), ...(o.extraIds ?? [])])];
@@ -148,7 +206,9 @@ export async function loadBatchJudge(
   const curRows = kind === 'code' ? [] : await loadCurrent(q, kind, ids, names, env.ctx.types ?? []);
   const entries: CheckDictEntry[] = curRows.map((c) => ({ id: c.id, kind, name: c.name, abbr: c.abbr, ver: c.ver, status: c.status as 'active' | 'retired' }));
   const curById = new Map(curRows.map((c) => [c.id, { id: c.id, ver: c.ver, values: c.values } satisfies DictRowCurrent]));
-  const { codes, ids: codeIds, parents: codeParents } = kind === 'code' ? await loadCodes(q, [...new Set(rows.map((r) => (r.values.grp ?? '').trim()).filter(Boolean))]) : { codes: {}, ids: {}, parents: {} };
+  const { codes, ids: codeIds, parents: codeParents, retired } = kind === 'code'
+    ? await loadCodes(q, [...new Set(rows.map((r) => (r.values.grp ?? '').trim()).filter(Boolean))])
+    : { codes: {}, ids: {}, parents: {}, retired: new Map() as RetiredVals };
   const edits = await loadEdits(q, me, rctx, kind, [...curById.keys()], o.excludeDocId);
   const paired = rows.map((r) => (kind === 'code' ? null : pairDictRow({ kind, itemId: r.itemId, values: r.values }, entries).entry));
   const bases = await loadBases(q, kind, rows.flatMap((r, i) => {
@@ -165,5 +225,5 @@ export async function loadBatchJudge(
     };
   });
   const ctx: DictBatchCtx = { ...env.ctx, dict: [...env.ctx.dict, ...entries.filter((e) => !env.ctx.dict.some((d) => d.id === e.id && d.kind === e.kind))], codes, edits };
-  return { ctx, inputs, codeIds, codeParents, cur: curById };
+  return { ctx, inputs, codeIds, codeParents, retired, cur: curById };
 }

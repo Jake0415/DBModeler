@@ -15,14 +15,14 @@ import {
   type DictRowValues,
 } from '@neodb/domain';
 import {
-  canUser, classifyDictRow, classifyDictRows, dictBatchDocSub, dictBatchItems, dictBatchPlan, type DictBatchItem, type DictPlanRow, type DictRowJudgement, type RulesCtx,
+  canUser, classifyDictRow, dictBatchDocSub, dictBatchItems, dictBatchPlan, type DictBatchItem, type DictPlanRow, type DictRowJudgement, type RulesCtx,
 } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { fail } from '../common/errors.js';
 import { ApprovalsService } from '../approvals/approvals.service.js';
 import type { DictRequestItemInput } from '../approvals/approvals-input.js';
-import { currentBasis, loadBatchJudge, rowName, type StoredRow } from './dict-batch-ctx.js';
+import { changedSince, currentBasis, judgeBatchRows, loadBatchJudge, rowName, type StoredRow } from './dict-batch-ctx.js';
 import {
   encodeListCursor, parseBasket, parseFixes, parseListQuery, parseMapping, parseRevalidate, parseRowsQuery, parseSubmit, type FixEdit,
 } from './dict-batch-input.js';
@@ -186,8 +186,8 @@ export class DictBatchService {
         const stored = live.map((w): StoredRow => ({
           ...toStored(w.row), values: w.values, pick: pickOf(w), choice: w.edit.choice !== undefined ? w.edit.choice : w.row.choice,
         }));
-        const { ctx, inputs } = await loadBatchJudge(tx, me, rctx, b.kind, stored, { changed: new Map(live.map((w) => [w.row.n, w.changed])) });
-        const js = classifyDictRows(inputs, ctx).map((j, i) => keepPick(j, inputs[i]!.pick ?? null, live[i]!.row.cands));
+        const { ctx, inputs, retired } = await loadBatchJudge(tx, me, rctx, b.kind, stored, { changed: new Map(live.map((w) => [w.row.n, w.changed])) });
+        const js = judgeBatchRows(inputs, ctx, retired).map((j, i) => keepPick(j, inputs[i]!.pick ?? null, live[i]!.row.cands));
         // 고치지 않은 행과의 겹침(파일 안 같은 이름 · 같은 코드값) — 묶음 안 다른 행을 본다
         const others = await otherKeys(tx, b.id, b.kind, live.map((w) => w.row.n));
         js.forEach((j, i) => {
@@ -249,8 +249,8 @@ export class DictBatchService {
     const live = rows.filter((r) => r.st !== 'missing');
     const missing = rows.filter((r) => r.st === 'missing');
     const stored = live.map(toStored);
-    const { ctx, inputs, codeIds, codeParents, cur } = await loadBatchJudge(q, me, rctx, b.kind, stored, { excludeDocId, extraIds: missing.map((r) => r.itemId!).filter(Boolean) });
-    const js = classifyDictRows(inputs, ctx).map((j, i) => keepPick(j, stored[i]!.pick, live[i]!.cands));
+    const { ctx, inputs, codeIds, codeParents, retired, cur } = await loadBatchJudge(q, me, rctx, b.kind, stored, { excludeDocId, extraIds: missing.map((r) => r.itemId!).filter(Boolean) });
+    const js = judgeBatchRows(inputs, ctx, retired).map((j, i) => keepPick(j, stored[i]!.pick, live[i]!.cands));
     const plan: PlanRow[] = js.map((j, i) => ({
       n: j.n, r: j.r, st: j.st, itemId: j.itemId, itemVer: j.itemVer, curVer: j.curVer, parts: j.parts, values: j.values,
       choice: stored[i]!.choice, pick: stored[i]!.pick, unuseWhy: stored[i]!.unuseWhy, warn: j.warn, waitDoc: j.waitDoc, word: j.word,
@@ -264,7 +264,29 @@ export class DictBatchService {
     plan.sort((a, c) => a.n - c.n);
     // 저장 판정(검증 · 보정 때)과 지금 재판정이 다른 행(TP3103-04 · 05) — 분류 · 신청 값(병합 값 포함) · 현재 사전 값(old — 현재 버전이 바뀌면 달라진다)
     const changedRows = live.filter((r, i) => judgementChanged(b.kind, r, js[i]!)).map((r) => r.n).sort((a, c) => a - c);
-    return { plan, js, codeIds, codeParents, ctx, changedRows };
+    // 행마다 짝지은 사전 항목 ID(TP3103-R1-04 — 검증 세대 뒤 버전이 바뀐 행 찾기): 코드값은 코드 그룹의 코드 ID, 빠짐 행은 저장 항목 ID
+    const itemOf = new Map<number, string>();
+    live.forEach((r, i) => {
+      const id = b.kind === 'code' ? codeIds[(r.grp ?? '').trim()]?.id : inputs[i]!.cur?.id;
+      if (id) itemOf.set(r.n, id);
+    });
+    for (const r of missing) if (r.itemId) itemOf.set(r.n, r.itemId);
+    return { plan, js, codeIds, codeParents, ctx, changedRows, itemOf };
+  }
+
+  /**
+   * 사전이 바뀌어 409일 때 rows(TP3103-R1-04) — 저장 판정과 재판정이 다른 행 + 검증 세대(b.dictRev) 뒤 짝지은 항목(또는 이름)이 바뀐 행.
+   * 값이 그대로여도 현재 버전(결재 기대 버전)이 바뀌면 신청 내용이 달라지므로 담는다. 파일에서 빠진 행도 저장 항목 ID로 본다.
+   */
+  private async staleRows(q: Db | DbTx, b: BatchRow, judged: { plan: readonly PlanRow[]; changedRows: readonly number[]; itemOf: ReadonlyMap<number, string> }): Promise<number[]> {
+    const names = [...new Set(judged.plan.filter((r) => !judged.itemOf.has(r.n)).map((r) => rowName(b.kind, r.values)).filter(Boolean))];
+    const dirty = await changedSince(q, b.kind, Number(b.dictRev), [...new Set(judged.itemOf.values())], names);
+    const out = new Set(judged.changedRows);
+    for (const r of judged.plan) {
+      const id = judged.itemOf.get(r.n);
+      if (dirty === null || (id ? dirty.ids.has(id) : dirty.names.has(rowName(b.kind, r.values)))) out.add(r.n);
+    }
+    return [...out].sort((a, c) => a - c);
   }
 
   async getPlan(actor: Actor, id: string) {
@@ -299,14 +321,13 @@ export class DictBatchService {
       if (!reopenable(b, docs0)) throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { status: b.status } });
       assertRev(b, ifMatch);
       // ① 토큰 — 검증 뒤 기준(검수 기준 판 · 사전 세대)이 바뀌었거나, 계획을 받은 뒤 보정이 저장됐으면 409(달라진 행만 다시 확인 — 07 E2)
-      //    사전 세대는 공유 잠금으로 읽는다(TP3103-04 — model.judge_gens_share, 0016): 이 트랜잭션이 커밋할 때까지 사전 반영(judge_bump)이 기다리므로
-      //    토큰 확인 · 재판정 · 문서 쓰기가 같은 사전 세대에서 일어난다.
-      const basis = await currentBasis(tx, { lock: true });
+      //    여기서는 사전 세대를 잠그지 않고 읽는다. 공유 잠금은 ③ 뒤(사전 행 잠금 뒤)에 — 아래 ③-1(TP3103-R1-03 잠금 순서).
+      const basis = await currentBasis(tx);
       const stale = dictBatchStale({ checkVer: b.checkVer, dictRev: Number(b.dictRev) }, basis);
       const judged = await this.judgeAll(tx, me, rctx, b);
       if (stale) {
         const ft = stale.what === 'policy' ? { from: b.checkVer, to: basis.checkVer } : { from: Number(b.dictRev), to: basis.dictRev };
-        throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: stale.what, ...ft, rows: judged.changedRows } });
+        throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: stale.what, ...ft, rows: stale.what === 'policy' ? judged.changedRows : await this.staleRows(tx, b, judged) } });
       }
       if (input.token !== batchToken(b, basis)) throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'fix', to: b.fixRev, rows: [] } });
       // ①-1 세대는 같아도 판정이 달라진 행(TP3103-04 — 앞선 신청 회수 · 반려로 보류 행이 신청 대상이 되는 등, 사전 표 밖의 결재 상태 변화) → 409, 그 행만 다시 확인
@@ -323,12 +344,18 @@ export class DictBatchService {
         type: 'dict', basket: b.no, title: dictBatchDocTitle(b.kind, n, b.fileName, items.length), why: input.why, cc: input.cc, area: null,
         items: toRequestItems(b.kind, items, plan.sub.concat(plan.unuse) as PlanRow[], judged.ctx.codes ?? {}, judged.codeParents),
       }, origin, { docKey: apprDocKey({ type: 'dict', batch: b.no, part: 0 }), dupLabel: '엑셀 일괄 신청', dupField: 'batch', batch: { id: b.id, part: 0, sub: { ...dictBatchDocSub(plan) } }, tx });
-      // ④ 보류 행 — 앞선 문서가 끝나면 worker가 wait_doc으로 찾는다(볼 수 없는 문서도 문서 ID)
-      await tx.delete(HD).where(eq(HD.batchId, b.id));
-      const holds = (plan.hold as PlanRow[]).filter((h) => (h.st === 'waitDiff' ? !!h.waitDoc : !!h.word));
-      if (holds.length) {
-        await tx.insert(HD).values(holds.map((h) => ({ batchId: b.id, n: h.n, reason: h.st as 'waitDiff' | 'pre', waitDoc: h.waitDoc, waitWord: h.st === 'pre' ? h.word : null })));
+      // ③-1 사전 세대 확인(TP3103-04 · R1-03) — 공유 잠금(model.judge_gens_share, 0016)은 사전 행 잠금(③ 결재 신청의 수정 대상 FOR SHARE) 뒤에 건다.
+      //    최종 승인 반영은 사전 행 FOR UPDATE → 사전 고침(트리거 judge_bump = 세대 행 FOR UPDATE) 순서라, 신청이 세대를 먼저 잡고 사전 행을 기다리면 교착이 된다
+      //    (§13.4 — 행 잠금 → 세대). 처음 읽은 세대와 같으면 그사이 사전 반영이 커밋되지 않았고, 이 잠금 뒤의 반영은 이 신청이 커밋할 때까지 세대를 못 올린다.
+      const fin = await currentBasis(tx, { lock: true });
+      if (fin.dictRev !== basis.dictRev) {
+        throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'dict', from: Number(b.dictRev), to: fin.dictRev, rows: await this.staleRows(tx, b, judged) } });
       }
+      // ④ 보류 행 — 앞선 문서가 끝나면 worker가 wait_doc으로 찾는다(볼 수 없는 문서도 문서 ID). 1,000행씩(TP3103-R1-05 — 매개변수 한도 65,535)
+      await tx.delete(HD).where(eq(HD.batchId, b.id));
+      const holds = (plan.hold as PlanRow[]).filter((h) => (h.st === 'waitDiff' ? !!h.waitDoc : !!h.word))
+        .map((h) => ({ batchId: b.id, n: h.n, reason: h.st as 'waitDiff' | 'pre', waitDoc: h.waitDoc, waitWord: h.st === 'pre' ? h.word : null }));
+      for (let i = 0; i < holds.length; i += 1000) await tx.insert(HD).values(holds.slice(i, i + 1000));
       const now = new Date();
       const [nb] = await tx.update(BT).set({ status: 'submitted', submittedAt: now, updatedAt: now, rev: Number(b.rev) + 1, lastStep: 6 }).where(eq(BT.id, b.id)).returning();
       await auditBatch(tx, me, origin, {

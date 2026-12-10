@@ -9,7 +9,9 @@ import { dictUploadKey, displayName, editSheet, rowSig, sniffType } from '../../
 import { batchToken, judgementChanged, keepPick, toRequestItems } from '../../src/dict-batch/dict-batch.service.js';
 import type { RowRow } from '../../src/dict-batch/dict-batch.sql.js';
 import { attachment, colName, writeXlsx, xlsxParts } from '../../src/dict-batch/xlsx-write.js';
-import type { DictRowJudgement } from '@neodb/rules';
+import type { DictBatchCtx, DictRowInput, DictRowJudgement } from '@neodb/rules';
+import { defaultCheckPolicy } from '@neodb/domain';
+import { judgeBatchRows } from '../../src/dict-batch/dict-batch-ctx.js';
 
 /** 던진 오류의 code · field */
 function err(fn: () => unknown): { code: string; field?: string } {
@@ -196,5 +198,22 @@ describe('결재 항목 → 신청 항목 · 고른 후보 · 토큰', () => {
     expect(batchToken({ ...b, fixRev: 1 }, { checkVer: 3, dictRev: 10 })).not.toBe(t);
     expect(batchToken(b, { checkVer: 3, dictRev: 11 })).not.toBe(t);
     expect(batchToken(b, { checkVer: 4, dictRev: 10 })).not.toBe(t);
+  });
+});
+
+describe('[TP3103-R1-02] judgeBatchRows — 미사용 코드값은 신규로 두지 않는다(07 §7.2 명시적 재활성화만)', () => {
+  const ctx = { dict: [], policy: defaultCheckPolicy(), classes: [], groups: [], types: [], open: [], codes: { 등급: { id: 'C-1', len: 1, vals: [{ v: 'A', nm: '에이', ord: 1 }] } } } as unknown as DictBatchCtx;
+  const code = (n: number, v: string, nm: string): DictRowInput => ({ kind: 'code', n, r: n + 1, values: { grp: '등급', v, nm, ord: String(n) } });
+  const retired = new Map([['등급', new Map([['X', '엑스'], ['Y', '와이']])]]);
+  it('같은 이름 = 동일(신청 안 함) · 다른 이름 = 오류(코드값 칸) · 사용 중 값 · 없는 값은 rules 판정 그대로', () => {
+    const js = judgeBatchRows([code(1, 'A', '에이2'), code(2, 'X', '엑스'), code(3, 'Y', '와이2'), code(4, 'Z', '제트')], ctx, retired);
+    expect(js.map((j) => j.st)).toEqual(['chg', 'same', 'err', 'new']);
+    expect(js[1]).toMatchObject({ rule: null, bad: null, old: null });
+    expect(js[2]).toMatchObject({ rule: 'X-CHECK', bad: 'v' });
+    expect(js[2]!.why).toContain('재활성화');
+  });
+  it('이미 오류(길이)인 행은 그대로 · 미사용 목록이 없으면 rules 결과 그대로', () => {
+    expect(judgeBatchRows([code(1, 'XX', '엑스')], ctx, new Map([['등급', new Map([['XX', '엑스']])]]))[0]).toMatchObject({ st: 'err', rule: 'CV-LEN' });
+    expect(judgeBatchRows([code(1, 'X', '엑스')], ctx)[0]!.st).toBe('new');
   });
 });
