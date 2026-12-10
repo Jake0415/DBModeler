@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { Actor, Role, Step, WorkState } from '@neodb/domain';
-import { planWorkSet, type RulesCtx } from '@neodb/rules';
+import { planWorkSet, workDoneNotices, type RulesCtx } from '@neodb/rules';
 import { workOfRow } from '@neodb/db';
 import type { DocRow, HistRow } from '../../src/approvals/approvals.sql.js';
 import { AppError } from '../../src/common/errors.js';
-import { liveTables, reviewInfoOf, tablesBasisOf, workDoneNotifyTo, workSetOutcome } from '../../src/model-versions/work-state.js';
+import { liveTables, reviewInfoOf, tablesBasisOf, workSetOutcome } from '../../src/model-versions/work-state.js';
 import type { DocWithHist } from '../../src/model-versions/visible-doc.js';
 
 /*
@@ -95,7 +95,6 @@ describe('[BH-system-076][TP2G6F12-01][ARCH-13.2] 테이블 수 — 호출자 �
 const u = (id: string, roles: Role[], systems: string[]): Actor => ({ id, name: id, roles, systems, areas: [], status: 'active', kind: 'in' } as Actor);
 const users: Actor[] = [u('tmod', ['modeler'], ['ERP']), u('tmod2', ['modeler'], ['ERP']), u('tda', ['da'], ['ERP']), u('tda2', ['da'], ['RQMS']), u('town', ['owner'], ['ERP']), u('tview', [], [])];
 const ctx: RulesCtx = { today: '2026-12-09', org: { finalDict: true, finalModel: {}, selfAppr: true }, users, systemOfArea: (a) => (a === AREA ? 'ERP' : null) };
-const me = (id: string) => users.find((x) => x.id === id)!;
 function doc(o: { step: Step; at: string; id: string; approved?: boolean }): DocWithHist {
   const row = {
     id: o.id, type: 'model', step: o.step, line: ['da', 'final'], systemCode: 'ERP', policyVer: 0, req: 'tmod', cc: [], key: `model:${AREA}`,
@@ -123,14 +122,16 @@ describe('[BH-system-019][BH-system-077] 영역 읽기 칸 — 결재 단계 · 
   });
 });
 
+// T-P3-702 — 받는 사람 규칙은 @neodb/rules workDoneNotices 하나로(worker가 부른다). 예전 이 앱의 규칙과 같은 답 + 열람 거르기
 describe('[BH-model-534] 작업 완료 표시 알림 — 받는 사람', () => {
+  const to = (owner: string | null) => workDoneNotices(ctx, { areaId: AREA, areaName: '인사', systemCode: 'ERP', ver: 1, by: 'tmod', byName: 'tmod', owner }).flatMap((d) => d.to);
   it('[BH-model-534] 그 시스템의 DA 결재자 + 영역 담당, 표시한 본인은 뺀다', () => {
-    expect(workDoneNotifyTo(ctx, { area: AREA, systemCode: 'ERP', owner: 'tmod2', me: me('tmod') }).sort()).toEqual(['tda', 'tmod2']);
+    expect(to('tmod2')).toEqual(['tda', 'tmod2']);
   });
 
   it('[BH-model-534] 담당이 본인이거나 없거나 계정이 없으면 담당 몫은 없다 — DA만', () => {
-    expect(workDoneNotifyTo(ctx, { area: AREA, systemCode: 'ERP', owner: 'tmod', me: me('tmod') })).toEqual(['tda']);
-    expect(workDoneNotifyTo(ctx, { area: AREA, systemCode: 'ERP', owner: null, me: me('tmod') })).toEqual(['tda']);
-    expect(workDoneNotifyTo(ctx, { area: AREA, systemCode: 'ERP', owner: 'gone', me: me('tmod') })).toEqual(['tda']);
+    expect(to('tmod')).toEqual(['tda']);
+    expect(to(null)).toEqual(['tda']);
+    expect(to('gone')).toEqual(['tda']);
   });
 });

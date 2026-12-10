@@ -1,5 +1,5 @@
-import { WORK_STALE_CODE, type Actor, type ApprovalDoc, type ModelVersionState, type WorkReviewStep, type WorkSetSt, type WorkState } from '@neodb/domain';
-import { approversFor, type RulesCtx, type WorkSetPlan } from '@neodb/rules';
+import { WORK_STALE_CODE, type ModelVersionState, type WorkReviewStep, type WorkSetSt, type WorkState } from '@neodb/domain';
+import type { WorkSetPlan } from '@neodb/rules';
 import type { DocRow } from '../approvals/approvals.sql.js';
 import { fail } from '../common/errors.js';
 import { REVIEW_STEPS, confirmingDocOf, type DocWithHist } from './visible-doc.js';
@@ -61,16 +61,4 @@ export function reviewInfoOf(state: ModelVersionState, docs: readonly DocWithHis
   }
   if (state === 'confirmed') return { reviewStep: null, submittedAt: at(confirmingDocOf(docs) ?? newest(docs.filter((x) => x.row.step === 'done'))), reviewDoc: null };
   return { reviewStep: null, submittedAt: null, reviewDoc: null };
-}
-
-/**
- * ‘작업 완료 표시’ 알림을 받을 사람 — DA 승인 단계 결재자(@neodb/rules approversFor — 지금 신청하면 받을 사람) + 영역 담당(계정이 있을 때), 표시한 본인 제외
- * (목업 model.html 343: approversFor({ type: 'model', area, req: 나, step: 'da' }, 'da') ∪ 담당 − 나).
- */
-export function workDoneNotifyTo(ctx: RulesCtx, o: { area: string; systemCode: string; owner: string | null; me: Actor }): string[] {
-  const d: ApprovalDoc = { id: '', type: 'model', step: 'da', req: o.me.id, area: o.area, sysAt: { code: o.systemCode } };
-  const to = new Set(approversFor(ctx, d, 'da').map((u) => u.id));
-  if (o.owner && ctx.users.some((u) => u.id === o.owner)) to.add(o.owner);
-  to.delete(o.me.id);
-  return [...to].sort();
 }

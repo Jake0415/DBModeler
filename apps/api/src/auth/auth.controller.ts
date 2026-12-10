@@ -131,7 +131,7 @@ export class AuthController implements OnModuleInit {
   @HttpCode(200)
   async logout(@Req() req: FastifyRequest, @Res({ passthrough: true }) res: FastifyReply) {
     const token = req.cookies?.[SESSION_COOKIE];
-    if (token) await this.sessions.destroy(token);
+    if (token) await this.sessions.logout(token);
     res.clearCookie(SESSION_COOKIE, { path: '/' });
     return { ok: true };
   }

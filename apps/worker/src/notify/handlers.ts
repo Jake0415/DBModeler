@@ -1,0 +1,63 @@
+// 알림 만들기(T-P3-702, 설계 §13.5) — outbox 토픽 → 받는 사람(@neodb/rules 초안) → 열람 · 설정으로 거름(finishNotices) → 행 쓰기(@neodb/db writeNotifications).
+// 멱등(F-338): (받는 사람, 업무 키 + 종류) 고유 색인이 막는다 — 다시 전달 · 겹친 처리에서도 한 번. 처리기 하나 = 트랜잭션 하나(행 + 신호가 함께 커밋).
+// 본문 모양이 틀리면 던진다 → 재시도 뒤 실패 목록.
+import { writeNotifications, type Db, type DbTx } from '@neodb/db';
+import { parseNotifyPayload, type NotifyPayloads, type NotifyTopic } from '@neodb/domain';
+import { apprNotices, finishNotices, jobNotices, restoreAllNotices, workDoneNotices, type NotifyDraft, type RulesCtx } from '@neodb/rules';
+import type { OutboxEvent, OutboxHandler } from '../jobs/outbox.js';
+import { apprEventOf } from './appr-event.js';
+import { loadApprDoc, loadArea, loadNotifyCtx, loadPrefs } from './context.js';
+import { signalChanged } from './signal.js';
+
+/** 같은 토픽의 처리기를 모두 부른다 — 하나가 실패해도 나머지를 부르고 첫 오류를 던진다(모두 멱등이라 재시도 때 다시 불려도 된다) */
+export const chainHandlers = (...hs: readonly OutboxHandler[]): OutboxHandler => async (e, ctx) => {
+  const errs: unknown[] = [];
+  for (const h of hs) { try { await h(e, ctx); } catch (err) { errs.push(err); } }
+  if (errs.length) throw errs[0];
+};
+
+async function store(tx: DbTx, ctx: RulesCtx, drafts: readonly NotifyDraft[], bizKey: string): Promise<void> {
+  const prefs = await loadPrefs(tx, [...new Set(drafts.flatMap((d) => d.to))]);
+  await writeNotifications(tx, finishNotices(ctx, drafts, bizKey, prefs));
+}
+
+const nameOf = (ctx: RulesCtx, id: string) => ctx.users.find((u) => u.id === id)?.name ?? id;
+
+const MAKE: { [T in NotifyTopic]: (tx: DbTx, p: NotifyPayloads[T], bizKey: string) => Promise<void> } = {
+  'appr.notify': async (tx, p, bizKey) => {
+    const d = await loadApprDoc(tx, p.docId);
+    if (!d) throw new Error(`결재 문서가 없습니다(${p.docId})`);
+    const ctx = await loadNotifyCtx(tx);
+    const ev = apprEventOf(p, bizKey, { req: d.doc.req, batchId: d.batchId }, d.hist, d.items, new Map(ctx.users.map((u) => [u.id, u.name])));
+    await store(tx, ctx, apprNotices(ctx, d.doc, ev), bizKey);
+    await signalChanged(tx, 'approvals', p.docId);
+  },
+  'model.work': async (tx, p, bizKey) => {
+    const area = await loadArea(tx, p.areaId);
+    if (!area) return; // 지운 영역 — 알릴 곳이 없다
+    if (p.st === 'done' && p.cause === 'set') {
+      const ctx = await loadNotifyCtx(tx);
+      await store(tx, ctx, workDoneNotices(ctx, { ...area, ver: p.ver, by: p.by, byName: nameOf(ctx, p.by), bad: p.bad, block: p.block }), bizKey);
+    }
+    await signalChanged(tx, 'work', p.areaId);
+  },
+  'model.restore_all': async (tx, p, bizKey) => {
+    const area = await loadArea(tx, p.areaId);
+    if (!area) return;
+    const ctx = await loadNotifyCtx(tx);
+    await store(tx, ctx, restoreAllNotices(ctx, { ...area, ver: p.ver, by: p.by, byName: nameOf(ctx, p.by), label: p.label, applied: p.applied }), bizKey);
+  },
+  'job.done': async (tx, p, bizKey) => {
+    const ctx = await loadNotifyCtx(tx);
+    await store(tx, ctx, jobNotices(ctx, p), bizKey);
+  },
+};
+
+export function createNotifyHandlers(o: { getDb: () => Db }): Record<NotifyTopic, OutboxHandler> {
+  const on = <T extends NotifyTopic>(topic: T): OutboxHandler => async (e: OutboxEvent) => {
+    const p = parseNotifyPayload(topic, e.payload);
+    if (!p) throw new Error(`${topic} 본문 모양이 틀립니다(${e.bizKey})`);
+    await o.getDb().transaction((tx) => MAKE[topic](tx, p, e.bizKey));
+  };
+  return { 'appr.notify': on('appr.notify'), 'model.work': on('model.work'), 'model.restore_all': on('model.restore_all'), 'job.done': on('job.done') };
+}

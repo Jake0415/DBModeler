@@ -1,6 +1,7 @@
 import { Global, Inject, Logger, Module, type OnApplicationShutdown } from '@nestjs/common';
 import { appDbUrl, createDb, type Db } from '@neodb/db';
 import { Client, type Pool } from 'pg';
+import { EVENTS_APP_NAME, EVENTS_CONNECT } from '../notify/signal.js';
 import { SESS_REV_APP_NAME, SESS_REV_CONNECT, type SessRevConn, type SessRevConnect } from './sess-rev.listener.js';
 
 export const DB = Symbol('DB');
@@ -23,9 +24,9 @@ function openPool() {
  * 끊김('error' · 'end')은 onClose로 한 번 알린다 — 다시 붙기는 SessRevListener가 한다.
  * 주소 규칙은 요청 풀과 같다 — 앱 계정의 DATABASE_URL만(appDbUrl), 없으면 같은 이유로 멈춘다(리뷰 TP117-01).
  */
-export function pgSessRevConnect(url: string = appDbUrl()): SessRevConnect {
+export function pgSessRevConnect(url: string = appDbUrl(), appName: string = SESS_REV_APP_NAME): SessRevConnect {
   return async (): Promise<SessRevConn> => {
-    const client = new Client({ connectionString: url, application_name: SESS_REV_APP_NAME, connectionTimeoutMillis: 5_000, keepAlive: true });
+    const client = new Client({ connectionString: url, application_name: appName, connectionTimeoutMillis: 5_000, keepAlive: true });
     let gone: { err?: Error } | null = null;
     const closeCbs: Array<(err?: Error) => void> = [];
     const lost = (err?: Error) => {
@@ -70,8 +71,10 @@ export function pgSessRevConnect(url: string = appDbUrl()): SessRevConnect {
     { provide: DB, useFactory: (c: ReturnType<typeof createDb>) => c.db, inject: [CONN] },
     { provide: POOL, useFactory: (c: ReturnType<typeof createDb>) => c.pool, inject: [CONN] },
     { provide: SESS_REV_CONNECT, useFactory: () => pgSessRevConnect() },
+    // SSE 신호 수신 연결(T-P3-702) — 회수 수신과 같은 방식의 전용 연결 하나 더
+    { provide: EVENTS_CONNECT, useFactory: () => pgSessRevConnect(appDbUrl(), EVENTS_APP_NAME) },
   ],
-  exports: [DB, POOL, SESS_REV_CONNECT],
+  exports: [DB, POOL, SESS_REV_CONNECT, EVENTS_CONNECT],
 })
 export class DbModule implements OnApplicationShutdown {
   constructor(@Inject(POOL) private readonly pool: Pool) {}

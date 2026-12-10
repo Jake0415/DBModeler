@@ -56,6 +56,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
     const got = ops(built).map((o) => `${o.method} ${o.path} ${o.op.operationId}`).sort();
     expect(got).toEqual([
       'GET /api/v1/approval-policy approvalsGetPolicy',
+      'GET /api/v1/approval-stats approvalsGetStats',
       'GET /api/v1/approvals approvalsList',
       'GET /api/v1/approvals/{docId}/snapshot/items approvalsListSnapshotItems',
       'GET /api/v1/approvals/{id} approvalsGet',
@@ -80,12 +81,15 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/dictionary/common-editions dictionaryListCommonEditions',
       'GET /api/v1/dictionary/search dictionarySearchItems',
       'GET /api/v1/dictionary/{kind}/{id} dictionaryGetItem',
+      'GET /api/v1/events eventsSubscribe',
       'GET /api/v1/exports/{id} exportsGet',
       'GET /api/v1/exports/{id}/file exportsDownloadFile',
       'GET /api/v1/exports/{id}/render-input exportsRenderInput',
       'GET /api/v1/model-imports/{id} modelImportsGet',
       'GET /api/v1/model-imports/{id}/issues modelImportsListIssues',
       'GET /api/v1/model-imports/{id}/plan modelImportsGetPlan',
+      'GET /api/v1/notifications notifyList',
+      'GET /api/v1/notify-prefs notifyGetPrefs',
       'GET /api/v1/systems catalogListSystems',
       'GET /api/v1/systems/{code} catalogGetSystem',
       'GET /api/v1/systems/{code}/areas areasList',
@@ -120,6 +124,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/model-imports/{id}/commit modelImportsCommit',
       'POST /api/v1/model-imports/{id}/discard modelImportsDiscard',
       'POST /api/v1/model-imports/{id}/undo modelImportsUndo',
+      'POST /api/v1/notifications/read notifyMarkRead',
       'POST /api/v1/systems catalogCreateSystem',
       'POST /api/v1/systems/{code}/areas areasCreate',
       'POST /api/v1/systems/{code}/model-imports modelImportsUpload',
@@ -132,6 +137,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'PUT /api/v1/approval-policy approvalsUpdatePolicy',
       'PUT /api/v1/areas/{areaId}/versions/{ver}/work modelVersionsSetWork',
       'PUT /api/v1/model-imports/{id}/choices modelImportsUpdateChoices',
+      'PUT /api/v1/notify-prefs notifySetPrefs',
       'PUT /api/v1/systems/{code}/type-map typesUpdateSystemMap',
     ]);
   });
@@ -223,7 +229,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(78);
+    expect(routes.filter((r) => !r.excluded).length).toBe(84);
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -257,6 +263,12 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'POST /api/v1/approvals/{id}/comments': ['dict.view', 'model.view'],
       'POST /api/v1/approvals/{id}/undo': ['appr.da', 'appr.biz', 'appr.final'],
       'POST /api/v1/approvals/{id}/recheck': ['dict.view'],
+      'GET /api/v1/approval-stats': ['appr.da', 'appr.final', 'settings'],
+      'GET /api/v1/notifications': '@session',
+      'POST /api/v1/notifications/read': '@session',
+      'GET /api/v1/notify-prefs': '@session',
+      'PUT /api/v1/notify-prefs': '@session',
+      'GET /api/v1/events': '@session',
       'GET /api/v1/approval-policy': 'settings',
       'PUT /api/v1/approval-policy': 'settings',
       'GET /api/v1/systems/{code}/areas': 'model.view',
@@ -401,7 +413,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(78);
+      expect(await writeOpenApiDocument(file)).toBe(84);
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

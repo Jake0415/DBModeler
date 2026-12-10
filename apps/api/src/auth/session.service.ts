@@ -4,6 +4,7 @@ import { and, eq, exists, getTableName, lt, ne, or, sql } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import type { Actor, ErrorCode, Role } from '@neodb/domain';
 import { InjectDb, type Db } from '../common/db.provider.js';
+import { sendEventsSignal } from '../notify/signal.js';
 import { SESS_REV_CHANNEL, SessRevListener, encodeSessRev } from '../common/sess-rev.listener.js';
 
 export const SESSION_COOKIE = 'neodb_sid';
@@ -37,7 +38,9 @@ export type Resolved = { session: SessionInfo } | { reason: SessionDenied };
 export type LoginStart = { token: string } | { refused: 'locked'; lockUntil: Date } | { refused: 'stale' };
 
 const U = schema.users, UR = schema.userRoles, US = schema.userSystems;
-interface Seen { userId: string; rev: number; expiresAt: number; lastSeen: number }
+/** 세션의 시각 값 — 절대 만료 · 마지막 사용(ms) */
+export interface PeekState { expiresAt: number; lastSeen: number }
+interface Seen extends PeekState { userId: string; rev: number }
 /** 시각만으로 아직 살아 있을 수 있는 세션인가 — resolve의 만료 판정(절대 · 유휴)과 같은 식 */
 const liveAt = (k: Pick<Seen, 'expiresAt' | 'lastSeen'>, now: number) => k.expiresAt >= now && now - k.lastSeen <= IDLE_MIN * 60 * 1000;
 type UserRow = typeof U.$inferSelect;
@@ -96,6 +99,16 @@ export class SessionService {
     await tx.delete(schema.sessions).where(eq(schema.sessions.id, id));
   }
 
+  /** 로그아웃 — 이 세션을 지우고 그 사람의 열린 SSE 연결이 세션을 다시 보게 한다(모든 프로세스, 커밋될 때 — T-P3-702) */
+  async logout(token: string): Promise<void> {
+    const id = sha(token);
+    this.seen.delete(id);
+    await this.db.transaction(async (tx) => {
+      const [s] = await tx.delete(schema.sessions).where(eq(schema.sessions.id, id)).returning({ userId: schema.sessions.userId });
+      if (s) await sendEventsSignal(tx, { t: 'session', userId: s.userId });
+    });
+  }
+
   /**
    * 매 요청 — 유휴 · 절대 만료 · 회수(rev) · 계정 상태 · 사용 기한을 함께 본다.
    * 1) 회수 알림을 이미 받은 세션은 DB를 읽지 않고 거부한다(다른 프로세스의 회수가 바로 듣는다).
@@ -106,7 +119,7 @@ export class SessionService {
    * 회수 알림을 받은 기억으로 거부하는 것도 그 세션이 시각으로 아직 살아 있을 때만이다 — 만료로 청소된 뒤에 온 회수를 회수로 답하지 않는다.
    * 행이 지워진 뒤에는 회수 · 만료를 구분할 수 없다(판정 ①에서 받아들인 한계 — F-176).
    */
-  async resolve(token: string | undefined): Promise<Resolved> {
+  async resolve(token: string | undefined, o: { /** false면 마지막 사용 시각을 늘리지 않는다(passive-session.ts) */ touch?: boolean } = {}): Promise<Resolved> {
     if (!token) return { reason: 'AUTH_REQUIRED' };
     const id = sha(token);
     const known = this.seen.get(id);
@@ -142,12 +155,26 @@ export class SessionService {
       return { reason: revoked ? 'SESSION_REVOKED' : 'SESSION_EXPIRED' };
     }
     let lastSeen = s.lastSeen;
-    if (now - s.lastSeen.getTime() > 60 * 1000) {
+    if (o.touch !== false && now - s.lastSeen.getTime() > 60 * 1000) {
       lastSeen = new Date(now);
       await this.db.update(schema.sessions).set({ lastSeen }).where(eq(schema.sessions.id, id));
     }
     this.remember(id, u.id, { ...s, lastSeen });
     return { session: { actor: toActor(u, row.roles, row.systems), sessionId: id, pwChangeOnly: s.pwChangeOnly, rev: s.rev } };
+  }
+
+  /**
+   * 열려 있는 연결(SSE — T-P3-702)의 세션이 아직 살아 있는가 — 읽기만 한다(유휴 시각을 늘리지도, 행을 지우지도 않는다).
+   * known = 이 연결이 앞서 확인한 시각 값. 세션 행이 없어졌을 때 그 값으로도 이미 만료면 만료 청소, 아니면 로그아웃(AUTH_REQUIRED)으로 본다.
+   */
+  async peek(c: { userId: string; sessionId: string; rev: number }, known: PeekState | null): Promise<PeekState | { reason: SessionDenied }> {
+    const [row] = await this.db.select({ rev: U.sessRev, status: U.status, until: U.until, s: schema.sessions })
+      .from(U).leftJoin(schema.sessions, eq(schema.sessions.id, c.sessionId)).where(eq(U.id, c.userId));
+    const now = Date.now();
+    if (!row || row.status === 'stopped' || (row.until && row.until < todayStr()) || row.rev !== c.rev) return { reason: 'SESSION_REVOKED' };
+    if (!row.s) return { reason: known && !liveAt(known, now) ? 'SESSION_EXPIRED' : 'AUTH_REQUIRED' };
+    const st: PeekState = { expiresAt: row.s.expiresAt.getTime(), lastSeen: row.s.lastSeen.getTime() };
+    return liveAt(st, now) ? st : { reason: 'SESSION_EXPIRED' };
   }
 
   private remember(id: string, userId: string, s: { rev: number; expiresAt: Date; lastSeen: Date }) {
