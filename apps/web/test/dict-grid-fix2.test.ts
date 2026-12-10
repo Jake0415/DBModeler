@@ -225,7 +225,13 @@ describe('[TPG6F04-R1-09] 서버 상한을 넘는 표도 정상 행은 처리한
     await ready();
     await waitFor(() => expect($('#b-send-t')!.textContent).toBe('정상 행 바구니에 담기 (501)'), { timeout: 20_000 });
     fireEvent.click($('#b-send')!);
-    await waitFor(() => expect(bk()).toHaveLength(501), { timeout: 20_000 });
+    // F-761 · F-830: 부하에서 500/501로 한 번씩 실패(재현 안 됨 — 동시 4 web 전체 · 이 파일 반복 모두 통과). 담기는 한 번에 동기로
+    //   쓰이므로(addRows → localStorage) 빠진 1건은 그 순간 ‘err’ · ‘sent’ 판정이었다는 뜻 — 다음 실패에서 원인이 보이게 빠진 행 · 알림 · 검사 요청 크기를 남긴다.
+    const missing = () => {
+      const got = new Set(bk().map((x) => x.name));
+      return Array.from({ length: 501 }, (_, i) => `대량${i}`).filter((n) => !got.has(n));
+    };
+    await waitFor(() => expect(bk(), `빠진 행 ${missing().slice(0, 5).join(',')} · 알림 ${toastText()} · 검사 요청 ${sizes.join('/')}`).toHaveLength(501), { timeout: 20_000 });
     expect(Math.max(...sizes)).toBeLessThanOrEqual(500);
   });
   it('[TPG6F04-R1-09][SC-11][BH-dict-grid-078][BH-dict-grid-079] 상한을 넘는 행은 보내지 않고 그 행만 오류 — 정상 행은 담긴다', async () => {

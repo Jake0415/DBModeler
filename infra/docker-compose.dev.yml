@@ -7,7 +7,12 @@ services:
     image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     container_name: neodb-dev-postgres
     # 설정 파일: 운영 값은 postgres/postgresql.conf(§6.1), 개발은 같은 키에 낮춘 값(postgres/postgresql.dev.conf)
-    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+    # 연결 수(F-810, T-P3-020): 공유 개발 DB만 300 — 동시 worktree 4 ~ 5개 × (api 풀 10 · collab 8 · worker pg-boss 10 + 작업 풀 2 · 4 · 동시 수)
+    #   ≈ 36개씩 + 시험 스크립트 · psql · 관문 DB라 100이면 sqlstate 53300(too many clients). 연결당 수 MB라 개발 PC 부담은 작다.
+    #   설정 파일(postgresql.dev.conf)은 통합 시험 컨테이너와 같이 쓰므로 100 그대로 두고 여기 명령 인자로만 올린다(운영 postgresql.conf도 100).
+    #   적용: main 체크아웃에서 작업자 0명일 때 `docker compose -f infra/docker-compose.dev.yml up -d db`(인자가 바뀌어 컨테이너를 다시 만든다 — 데이터는 ./data/pg 그대로)
+    #   → 확인 `docker exec neodb-dev-postgres psql -U neodb -Atc "show max_connections"` = 300.
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf", "-c", "max_connections=300"]
     environment:
       POSTGRES_DB: neodb
       POSTGRES_USER: neodb
