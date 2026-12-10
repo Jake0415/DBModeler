@@ -162,7 +162,8 @@ const VISIBLE: Record<DictBatchKind, ReadonlyArray<keyof DictRowValues>> = {
 const HIDDEN = ['_id', '_ver', '_bl', '_sig'] as const;
 const label = (kind: DictBatchKind, k: string): string => (DICT_BATCH_HEADER_SPECS[kind].labels as Record<string, string>)[k] ?? k;
 
-export interface EditRow { values: DictRowValues; id: string | null; ver: number | null; pending?: string }
+/** domId = 용어의 도메인 ID(같은 행 조회 값 — 기준본 도메인 이름 맵, D-101) */
+export interface EditRow { values: DictRowValues; id: string | null; ver: number | null; pending?: string; domId?: string | null }
 /** 편집용 시트 — 보이는 열 + ‘진행 중 신청’ + 숨김 열(_id · _ver · _bl · _sig) */
 export function editSheet(kind: DictBatchKind, rows: readonly EditRow[], bl: string | null, name = DICT_BATCH_KIND_NAME[kind]): XlsxSheet {
   const vis = VISIBLE[kind];
@@ -288,10 +289,12 @@ export class DictBatchFilesService {
     if (input.scope !== 'blank') {
       bl = await this.db.transaction(async (tx) => {
         const basis = await currentBasis(tx);
+        // 용어: 파일에 쓰는 바로 그 행 값으로 { 도메인 ID: 도메인 칸 } — 다시 조회하지 않는다(TP3103-R3-01 · D-101). 병합 기준값은 이 값만 쓴다
+        const domNames = input.kind === 'term' ? Object.fromEntries(items.filter((r) => r.domId).map((r) => [r.domId!, r.values.dom ?? ''])) : null;
         // 기준본 항목 = 항목 ID · 버전(코드값 파일은 코드 단위 — 같은 코드의 값 행은 한 번). 기준본 행은 앱 계정이 고칠 수 없다(0023 — INSERT만) → 건수를 먼저 센다
         const uniq = new Map(items.filter((r) => r.id && r.ver != null).map((r) => [r.id!, r.ver!]));
         const list = [...uniq.entries()];
-        const id = await insertBaseline(tx, now, { kind: input.kind, scope: { scope: input.scope, q: input.q, filters: input.filters, ...basis }, by: me.id, itemsN: list.length, fileName: file });
+        const id = await insertBaseline(tx, now, { kind: input.kind, scope: { scope: input.scope, q: input.q, filters: input.filters, ...basis, ...(domNames ? { domNames } : {}) }, by: me.id, itemsN: list.length, fileName: file });
         for (let i = 0; i < list.length; i += 1000) await tx.insert(BLI).values(list.slice(i, i + 1000).map(([itemId, ver]) => ({ baselineId: id, itemId, ver })));
         if (o.origin) await auditBatch(tx, me, o.origin, { act: '사전 편집용 내려받기', target: `${kindName} ${list.length}건(${id})`, why: input.scope, after: { baselineId: id, scope: input.scope, q: input.q } });
         return id;
@@ -328,16 +331,16 @@ async function loadOrgItems(db: Db, me: Actor, kind: DictBatchKind, q: string | 
     like ? sql`(${sql.raw(col)} ilike ${like} or t.abbr ilike ${like})` : sql`true`,
     only ? sql`t.id = any(${sql.param([...only])}::text[])` : sql`true`,
   ], sql` and `);
-  type R = { id: string; ver: number; name: string; abbr: string; eng?: string; description?: string; dom?: string | null; dg?: string | null; data_type?: string; length?: number | null; scale?: number | null; v?: string; nm?: string; ord?: number };
+  type R = { id: string; ver: number; name: string; abbr: string; eng?: string; description?: string; dom?: string | null; did?: string | null; dg?: string | null; data_type?: string; length?: number | null; scale?: number | null; v?: string; nm?: string; ord?: number };
   const base = sql`t.src = 'org' and t.status = 'active'`;
   const qq = kind === 'word' ? sql`select t.id, t.ver, t.name, t.abbr, t.eng, t.description from dict.words t where ${base} and ${nameCond('t.name')} order by t.name, t.id`
     : kind === 'domain' ? sql`select t.id, t.ver, t.name, t.abbr, t.description, g.name as dg, t.data_type, t.length, t.scale from dict.domains t left join dict.domain_groups g on g.id = t.group_id where ${base} and ${nameCond('t.name')} order by t.name, t.id`
-      : kind === 'term' ? sql`select t.id, t.ver, t.name, t.abbr, t.description, m.name as dom from dict.terms t left join dict.domains m on m.id = t.domain_id where ${base} and ${nameCond('t.name')} order by t.name, t.id`
+      : kind === 'term' ? sql`select t.id, t.ver, t.name, t.abbr, t.description, m.name as dom, t.domain_id as did from dict.terms t left join dict.domains m on m.id = t.domain_id where ${base} and ${nameCond('t.name')} order by t.name, t.id`
         : sql`select t.id, t.ver, t.name, t.abbr, v.value as v, v.meaning as nm, v.sort as ord from dict.codes t join dict.code_values v on v.code_id = t.id where ${base} and ${nameCond('t.name')} order by t.name, v.sort, v.value`;
   const rs = (await db.execute(qq)) as unknown as { rows: R[] };
   const s = (x: unknown) => (x === null || x === undefined ? '' : String(x));
   const rows = rs.rows.map((r): EditRow => ({
-    id: r.id, ver: Number(r.ver),
+    id: r.id, ver: Number(r.ver), ...(kind === 'term' ? { domId: r.did ?? null } : {}),
     values: kind === 'word' ? { name: r.name, abbr: r.abbr, eng: s(r.eng), desc: s(r.description) }
       : kind === 'domain' ? { name: r.name, dg: s(r.dg), type: s(r.data_type), len: s(r.length), scale: s(r.scale), desc: s(r.description) }
         : kind === 'term' ? { name: r.name, abbr: r.abbr, dom: s(r.dom), desc: s(r.description) }

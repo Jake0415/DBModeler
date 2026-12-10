@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import ExcelJS from 'exceljs';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eq, like, sql, type SQL } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { type DictRowValues, type Role } from '@neodb/domain';
@@ -699,10 +699,10 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect(vs).toEqual([{ v: 'A', nm: '에이에이', st: 'active' }, { v: 'X', nm: '엑스', st: 'retired' }, { v: 'Y', nm: '와이', st: 'retired' }]);
   });
 
-  /** 다른 연결이 잡은 잠금을 기다리는 세션이 생길 때까지(sleep 대신 — pg_locks의 허가 안 된 잠금, TP3103-R2-02) */
-  async function untilLockWait(): Promise<void> {
+  /** 이 시험이 잡은 잠금(holder 세션)을 기다리는 세션이 생길 때까지(sleep 대신 — pg_blocking_pids, TP3103-R2-02 · F-1079: 다른 대기는 세지 않는다) */
+  async function untilLockWait(holder: number): Promise<void> {
     for (let i = 0; i < 200; i++) {
-      const [w] = (await pg.owner.db.execute(sql`select count(*)::int as n from pg_locks where not granted`) as unknown as { rows: Array<{ n: number }> }).rows;
+      const [w] = (await pg.owner.db.execute(sql`select count(*)::int as n from pg_stat_activity where ${holder}::int = any(pg_blocking_pids(pid))`) as unknown as { rows: Array<{ n: number }> }).rows;
       if (Number(w?.n ?? 0) > 0) return;
       await new Promise((r) => setTimeout(r, 50));
     }
@@ -722,8 +722,9 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     // 최종 승인 반영과 같은 순서: 사전 행 FOR UPDATE → (신청이 그 행을 기다리는 것을 확인한 뒤) 사전 행 고침 = 세대 올리기(judge_bump) → 커밋 → 잠금 풂
     await pg.owner.db.transaction(async (t) => {
       await t.execute(sql`select 1 from dict.codes where id = 'C-9' for update`);
+      const holder = Number((await t.execute(sql`select pg_backend_pid() as pid`) as unknown as { rows: Array<{ pid: number }> }).rows[0]!.pid);
       pending = req('POST', `/dict-batches/${id}/submit`, { who: 'tmod', ifMatch: rev, idem: `sr3-${id}`, body: { token: plan.body.token, why: '신청', ackWarn: true } });
-      await untilLockWait();
+      await untilLockWait(holder);
       await t.execute(sql`update dict.codes set ver = ver + 1 where id = 'C-9'`);
     }).catch((e: unknown) => { applyErr = e; });
     const sb = await pending!;
@@ -862,5 +863,91 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     const gone = await submit('sr6b');
     expect(gone.status, JSON.stringify(gone.body)).toBe(409);
     expect(gone.body).toMatchObject({ code: 'DICT_BATCH_CHANGED', detail: { what: 'dict', rows: [1, 2, 3] } });
+  });
+
+  /* ---------- 수정 4(재리뷰 3 TP3103-R3-01 — D-101: 내보낼 때 파일에 쓴 도메인 이름을 기준본에 저장) ---------- */
+
+  /**
+   * 용어 기준본 도메인 시나리오: 도메인 개명 A→B → 내려받기(파일 도메인 칸 B) → B→A → 용어 V1→V2(설명) → 다른 도메인이 B를 씀 →
+   * 설명만 고친 기준본 파일(도메인 칸 B 그대로). race = 내려받기 시각(기준본 at)이 A→B 반영보다 앞서고 행 조회는 그 뒤(개명된 값)인 경우.
+   * legacy = 맵 없는 옛 기준본(이번 수정 전 기록).
+   */
+  async function termDomCase(t: { n: number; word: [string, string]; term: [string, string]; a: string; b: string }, o: { race?: boolean; legacy?: boolean } = {}): Promise<{ rows: J[]; items: J[]; m: Record<string, string> | null }> {
+    const d1 = `D-${t.n}1`;
+    const tid = `T-${t.n}`;
+    await W(`W-${t.n}`, t.word[0], t.word[1]);
+    await pg.owner.db.insert(schema.domains).values({ id: d1, src: 'org', name: t.a, chosung: '', dataType: 'V', length: 2 } as never);
+    await pg.owner.db.insert(schema.terms).values({ id: tid, src: 'org', name: t.term[0], abbr: t.term[1], chosung: '', domainId: d1, description: '설명1' } as never);
+    const rename = async (key: string, ver: number, name: string, length: number): Promise<string> => {
+      const r = await req('POST', '/approvals', {
+        who: 'tmod2', idem: key,
+        body: { type: 'dict', basket: key, title: '도메인 개명', why: '길이', items: [{ key: 'a', kind: 'domain', op: 'change', itemId: d1, itemVer: ver, name, abbr: '', after: { name, length } }] },
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      await finish(r.body.id as string);
+      return r.body.id as string;
+    };
+    const docAB = await rename(`bk-${t.n}a`, 1, t.b, 3);
+    const doneAt = (await pg.db.execute(sql`select done_at as at from appr.documents where id = ${docAB}`) as unknown as { rows: Array<{ at: string | Date }> }).rows[0]!.at;
+    const doExport = () => api.app.inject({ method: 'POST', url: '/api/v1/dict-exports', payload: { kind: 'term', scope: 'org' }, cookies: { neodb_sid: ck.tmod! } });
+    let ex: Awaited<ReturnType<typeof doExport>>;
+    if (o.race) {
+      // 내려받기 시각(now)은 행 조회보다 먼저 잡힌다 — 그 사이에 A→B가 반영된 경우: 기준본 at < A→B 반영 시각, 파일 도메인 칸은 B
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(new Date(doneAt).getTime() - 2000));
+      try { ex = await doExport(); } finally { vi.useRealTimers(); }
+    } else ex = await doExport();
+    expect(ex.statusCode, ex.body.slice(0, 300)).toBe(200);
+    const bl = String(ex.headers['x-baseline-id']);
+    const [b0] = (await pg.db.execute(sql`select at, scope->'domNames' as m from intake.dict_baselines where id = ${bl}`) as unknown as { rows: Array<{ at: string | Date; m: Record<string, string> | null }> }).rows;
+    if (o.race) expect(new Date(b0!.at).getTime()).toBeLessThan(new Date(doneAt).getTime());
+    if (o.legacy) await pg.owner.db.execute(sql`update intake.dict_baselines set scope = scope - 'domNames' where id = ${bl}`);
+    await rename(`bk-${t.n}b`, 2, t.a, 2);
+    const t2 = await req('POST', '/approvals', {
+      who: 'tmod2', idem: `bk-${t.n}t`,
+      body: { type: 'dict', basket: `bk-${t.n}t`, title: '용어 고침', why: '설명', items: [{ key: 'a', kind: 'term', op: 'change', itemId: tid, itemVer: 1, name: t.term[0], abbr: t.term[1], after: { description: '설명2' } }] },
+    });
+    expect(t2.status, JSON.stringify(t2.body)).toBe(201);
+    await finish(t2.body.id as string);
+    expect((await pg.db.select().from(schema.domains).where(eq(schema.domains.id, d1)))[0]).toMatchObject({ name: t.a });
+    // 다른 도메인이 파일에 쓰인 이름(B)을 씀
+    await pg.owner.db.insert(schema.domains).values({ id: `D-${t.n}2`, src: 'org', name: t.b, chosung: '', dataType: 'V', length: 3 } as never);
+    const u = await upload('tmod', { kind: 'term', baselineId: bl }, { name: `용어_기준본_${t.n}.xlsx`, data: await xlsxOf(['이름'], [['x']]) });
+    expect(u.status, JSON.stringify(u.body)).toBe(202);
+    const id = u.body.id as string;
+    const rev = await fakeRead(id, [{
+      v: { name: t.term[0], abbr: t.term[1], dom: t.b, desc: '설명3' }, st: 'conflict', itemId: tid, itemVer: 1, why: '내려받은 뒤 설명 변경(V1 → V2)',
+      three: [{ field: 'desc', base: '설명1', cur: '설명2', file: '설명3' }],
+    }]);
+    const fx = await req('POST', `/dict-batches/${id}/fixes`, { who: 'tmod', ifMatch: rev, body: { source: 'choice', edits: [{ n: 1, choice: 'file' }] } });
+    expect(fx.status, JSON.stringify(fx.body)).toBe(200);
+    const plan = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
+    return { rows: fx.body.rows as J[], items: plan.body.items as J[], m: b0!.m };
+  }
+
+  it('[T-P3-103][TP3103-R3-01] 용어 기준본의 도메인 = 파일에 쓴 값(D-101) — 내려받기 시각 기록과 행 조회 사이에 A→B 개명이 반영돼도, B→A 뒤 다른 도메인이 B를 쓸 때 설명만 고친 파일은 원래 도메인을 유지한다', async () => {
+    const r = await termDomCase({ n: 301, word: ['등급', 'GRD'], term: ['고객등급', 'CUST_GRD'], a: '등급V2', b: '등급V3' }, { race: true });
+    // 파일이 건드리지 않은 도메인 칸(B = 기준값)은 지금 값(D-3011의 지금 이름 A) — B(이제 D-3012)로 바뀌지 않는다
+    expect(r.rows).toEqual([expect.objectContaining({ values: expect.objectContaining({ dom: '등급V2', desc: '설명3' }) })]);
+    expect(r.items).toEqual([expect.objectContaining({ op: 'change', id: 'T-301', dom: '등급V2', desc: '설명3' })]);
+    // 기준본에 파일에 쓴 바로 그 값(도메인 ID → 파일의 도메인 칸 B)
+    expect(r.m).toMatchObject({ 'D-3011': '등급V3' });
+  });
+
+  it('[T-P3-103][TP3103-R3-01] A→B 개명 뒤 내려받기 → B→A → 다른 도메인이 B를 씀 — 설명만 고친 파일은 원래 도메인을 유지한다', async () => {
+    const r = await termDomCase({ n: 302, word: ['순위', 'RNK'], term: ['고객순위', 'CUST_RNK'], a: '순위V2', b: '순위V3' });
+    expect(r.rows).toEqual([expect.objectContaining({ values: expect.objectContaining({ dom: '순위V2', desc: '설명3' }) })]);
+    expect(r.items).toEqual([expect.objectContaining({ op: 'change', id: 'T-302', dom: '순위V2', desc: '설명3' })]);
+    // 기준본에 파일에 쓴 바로 그 값(도메인 ID → 파일의 도메인 칸 B)
+    expect(r.m).toMatchObject({ 'D-3021': '순위V3' });
+  });
+
+  it('[T-P3-103][TP3103-R3-01] 맵 없는 옛 기준본 — 이력 방식(기준본 시각 뒤 처음 반영된 도메인 변경의 before.name)으로 기준값을 만든다', async () => {
+    const r = await termDomCase({ n: 303, word: ['단계', 'STG'], term: ['고객단계', 'CUST_STG'], a: '단계V2', b: '단계V3' }, { legacy: true });
+    // 이력 방식 기준값 = B→A의 before.name(B) = 파일 값 → 도메인 칸은 지금 값(A). 기준값이 없으면(3방향 병합 안 함) 파일 값 B로 바뀐다
+    expect(r.rows).toEqual([expect.objectContaining({ values: expect.objectContaining({ dom: '단계V2', desc: '설명3' }) })]);
+    expect(r.items).toEqual([expect.objectContaining({ op: 'change', id: 'T-303', dom: '단계V2', desc: '설명3' })]);
+    // 기준본에 파일에 쓴 바로 그 값(도메인 ID → 파일의 도메인 칸 B)
+    expect(r.m).toMatchObject({ 'D-3031': '단계V3' });
   });
 });

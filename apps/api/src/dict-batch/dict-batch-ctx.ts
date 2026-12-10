@@ -162,21 +162,24 @@ async function loadEdits(q: Q, me: Actor, rctx: RulesCtx, kind: DictBatchKindR, 
 async function loadBases(q: Q, kind: DictBatchKindR, want: ReadonlyArray<{ id: string; ver: number }>, types: readonly CheckType[], baselineId: string | null): Promise<Map<string, DictRowValuesR>> {
   const out = new Map<string, DictRowValuesR>();
   if (!want.length || kind === 'code') return out;
-  // 용어의 도메인 이름은 기준본 시각의 값(TP3103-R1-01 · R2-01 — 07 §E2 칸 단위 병합): 기준본 시각 뒤 처음 반영된 그 도메인 변경의 before.name(= 그 시각 이름),
-  // 그 뒤 도메인 변경이 없으면 지금 이름. 기준본 시각 = 내려받기 기록(intake.dict_baselines.at — 파일의 도메인 칸이 쓰인 때).
-  // 용어 변경의 반영 시각으로 고르면 그보다 앞선 개명(내려받기 → 개명 → 용어 V2)을 버려, 옛 이름을 다른 도메인이 다시 쓸 때 파일이 건드리지 않은
-  // 도메인 칸이 ‘바뀜’으로 보여 다른 도메인을 가리키게 된다. 기준본 기록이 없는 묶음(숨김 열 기준본 없음)만 용어 변경 반영 직전(그 문서의 도메인 before 먼저)으로 본다.
+  // 용어의 도메인 이름 기준값 = 내려받을 때 파일에 쓴 값(TP3103-R3-01 · D-101 — 07 §E2 칸 단위 병합). 기준본 기록의 scope.domNames
+  // { 도메인 ID: 파일의 도메인 칸 }을 기준본 버전의 before.domainId로 찾는다. 이력에서 다시 만들지 않는다(내려받기 시각 기록과 행 조회 사이의 개명 ·
+  // 이름 재사용에도 파일 값과 같다). 맵에 그 도메인이 없으면(파일 행과 맞지 않는 버전) 기준값 없음 — 3방향 병합을 하지 않는다.
+  const domNames = kind === 'term' && baselineId ? await loadDomNames(q, baselineId) : null;
+  // 맵 없는 옛 기준본(D-101 전 기록)만 이력 방식(TP3103-R1-01 · R2-01): 기준본 시각 뒤 처음 반영된 그 도메인 변경의 before.name(= 그 시각 이름),
+  // 그 뒤 도메인 변경이 없으면 지금 이름. 기준본 시각 = 내려받기 기록(intake.dict_baselines.at).
+  // 기준본 기록이 없는 묶음(숨김 열 기준본 없음)만 용어 변경 반영 직전(그 문서의 도메인 before 먼저)으로 본다.
   const after = baselineId
     ? sql`dd.done_at > (select bl.at from intake.dict_baselines bl where bl.id = ${baselineId})`
     : sql`(di.doc_id = i.doc_id or dd.done_at > td.done_at)`;
   const order = baselineId ? sql`dd.done_at, di.doc_id` : sql`(di.doc_id = i.doc_id) desc, dd.done_at, di.doc_id`;
-  const rs = rowsOf<{ item_id: string; bver: number; before: Record<string, unknown>; name: string; abbr: string; dom: string | null }>(await q.execute(
-    sql`select i.item_id, (i.before->>'ver')::int as bver, i.before, i.name, i.abbr,
-        coalesce(
+  const histDom = sql`coalesce(
           (select di.before->>'name' from appr.doc_items di join appr.documents dd on dd.id = di.doc_id
             where di.kind = 'domain' and di.item_id = i.before->>'domainId' and di.status = 'applied' and di.before is not null and ${after}
             order by ${order} limit 1),
-          (select d.name from dict.domains d where d.id = i.before->>'domainId')) as dom
+          (select d.name from dict.domains d where d.id = i.before->>'domainId'))`;
+  const rs = rowsOf<{ item_id: string; bver: number; before: Record<string, unknown>; name: string; abbr: string; dom: string | null }>(await q.execute(
+    sql`select i.item_id, (i.before->>'ver')::int as bver, i.before, i.name, i.abbr, ${domNames ? sql`null::text` : histDom} as dom
       from appr.doc_items i join appr.documents td on td.id = i.doc_id
         join unnest(${tarr(want.map((w) => w.id))}, ${sql.param(want.map((w) => w.ver))}::int[]) as w(id, ver)
         on i.item_id = w.id and (i.before->>'ver')::int = w.ver
@@ -184,12 +187,26 @@ async function loadBases(q: Q, kind: DictBatchKindR, want: ReadonlyArray<{ id: s
   for (const g of rs) {
     const b = g.before;
     const name = str(b.name) || g.name;
+    let dom = g.dom ?? '';
+    if (domNames) {
+      const did = str(b.domainId);
+      if (did && !Object.hasOwn(domNames, did)) continue;
+      dom = did ? domNames[did]! : '';
+    }
     const v: DictRowValuesR = kind === 'word' ? { name, abbr: str(b.abbr) || g.abbr, eng: str(b.eng), desc: str(b.description) }
       : kind === 'domain' ? domainValues(name, str(b.description), types)
-        : { name, abbr: str(b.abbr) || g.abbr, dom: g.dom ?? '', desc: str(b.description) };
+        : { name, abbr: str(b.abbr) || g.abbr, dom, desc: str(b.description) };
     out.set(`${g.item_id}:${Number(g.bver)}`, v);
   }
   return out;
+}
+
+/** 기준본 기록의 용어 도메인 이름 맵(scope.domNames — 내려받을 때 파일에 쓴 값, D-101). 없으면(옛 기준본) null */
+async function loadDomNames(q: Q, baselineId: string): Promise<Record<string, string> | null> {
+  const [r] = rowsOf<{ m: unknown }>(await q.execute(sql`select scope->'domNames' as m from intake.dict_baselines where id = ${baselineId}`));
+  const m = r?.m;
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return null;
+  return Object.fromEntries(Object.entries(m as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string'));
 }
 
 /** 이름(짝짓기 · 이름 검사) — 도메인은 계산 이름, 코드는 코드 이름 */
