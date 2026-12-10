@@ -70,6 +70,8 @@ export function fieldAfter(label: string, v: string): AfterValues {
     case '보안 속성':
       return secAfter(v);
     case '적용 범위':
+    case '대상 시스템':
+      // 대상 시스템(코드 — 빈 값 = 공통 코드)도 같은 scope · targetSystem(D-073 · R1-01)
       return scopeAfter(v);
     default:
       return {};
@@ -109,6 +111,9 @@ export function afterOf(r: BasketRow): AfterValues | undefined {
   let o: AfterValues = {};
   if (r.op === 'change') {
     for (const [l, [, v]] of Object.entries(r.chg ?? {})) o = { ...o, ...fieldAfter(l, v) };
+    // 적용 범위와 대상 시스템을 함께 바꾸면 대상 시스템이 정한다(목업: 시스템 코드의 그 시스템 — R1-01)
+    const sys = r.chg?.['대상 시스템'];
+    if (sys) o = { ...o, ...scopeAfter(sys[1]) };
     // 도메인그룹 변경 — 고른 그룹 id(change.ts withGroupId가 vals.gid에 싣는다, F-398 · TP3009-04)
     if (r.chg?.['도메인그룹'] && r.vals?.gid) o.groupId = r.vals.gid;
   } else if (r.op === 'add') {

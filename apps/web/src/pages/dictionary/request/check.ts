@@ -169,6 +169,13 @@ export function autoAbbr(cur: string, prevAuto: string, next: string | null): { 
   if (cur.trim() && cur !== prevAuto) return { abbr: cur, auto: prevAuto };
   return { abbr: next ?? '', auto: next ?? '' };
 }
+/**
+ * 이름이 바뀌는 그 자리에서 이전 자동 약어를 비운다(R1-04 — 목업 656 tm-name input: 약어 빈칸 · ‘분석 중…’). 사람이 고쳐 쓴 약어는 둔다.
+ * 분해 응답이 오면 autoAbbr가 지금 이름의 약어로 다시 채운다 — 그 전에 [바구니에 담기]해도 이전 이름의 약어로 검사하지 않는다
+ */
+export function renameAbbr(cur: string, prevAuto: string): { abbr: string; auto: string } {
+  return prevAuto && cur === prevAuto ? { abbr: '', auto: '' } : { abbr: cur, auto: prevAuto };
+}
 /** 같은 바구니면 같은 서명 — 서버 결과가 지금 바구니의 것인지 가린다. 행 사유(why) · 판(ver)까지 넣어 제출 직전 비교에도 쓴다(R1-02) */
 export const checkSig = (rows: readonly BasketRow[]): string => JSON.stringify(checkBody(rows).items.map((it, i) => [it, rows[i]!.why ?? '', rows[i]!.ver ?? null]));
 

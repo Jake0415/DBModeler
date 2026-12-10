@@ -20,11 +20,11 @@ import { Icon } from '../../../shell/icons';
 import { Reason } from '../../../shell/Reason';
 import { useToast } from '../../../shell/Toast';
 import { eulReul } from '../fail';
-import { addRows, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, type Basket, type BasketRow } from './basket';
+import { addRows, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, replaceChg, type Basket, type BasketRow } from './basket';
 import { basketSnapshot, updateBasketNow, useBasket } from './basketStore';
-import { chgFields, chgOf, delWarn, opRow, SCOPE_COMMON, scopeOptions, SEC_OPTIONS, valuesOfRow, withGroupId } from './change';
+import { chgFields, chgOf, delWarn, opRow, SCOPE_COMMON, scopeOptions, SEC_OPTIONS, sysOptions, valuesOfRow, withGroupId } from './change';
 import { josa, ruleCharsText } from '@neodb/rules';
-import { addBlockText, autoAbbr, blocking, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, DEFAULT_CHECK, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
+import { addBlockText, autoAbbr, renameAbbr, blocking, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, DEFAULT_CHECK, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
 import { cascadeOf, chgNote, manualText, type CascadeRow, type TermRef } from './cascade';
 import { abbrOwner, ensureDictCtx, invalidateDictCtx, lineView, similarWord, srcName, useDictCtx } from './ctx';
 import { addDraft, draftBasket, nowStr, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
@@ -500,7 +500,8 @@ function PanelBody(props: PanelProps) {
     if (!fresh()) return;
     upd((now) => {
       const cur = now.items.find((x) => x.id === d0.id && x.op === 'change');
-      let items = cur ? now.items.map((x) => (x === cur ? { ...x, chg: changed } : x)) : [...now.items, nrow];
+      // 기존 행을 고치면 바뀐 칸과 함께 그룹 id도 새 값으로(R1-02)
+      let items = cur ? now.items.map((x) => (x === cur ? replaceChg(x, nrow) : x)) : [...now.items, nrow];
       // 이 단어가 만든 자동 행은 새 계산으로 바꾼다(손으로 고친 행 — auto 없음 — 은 그대로)
       items = items.filter((x) => x.auto !== d0.id || casc.some((c) => c.ref.id === x.id));
       for (const c of casc) {
@@ -991,6 +992,14 @@ function PanelBody(props: PanelProps) {
                           </option>
                         ))}
                       </select>
+                    ) : f.ui === 'sys' ? (
+                      <select className="input" id={`cf-${i}`} value={v} onChange={(e) => on(e.target.value)}>
+                        {(v === '' || systems.some((s) => s.code === v) ? sysOptions(systems) : [...sysOptions(systems), [v, v] as [string, string]]).map(([val, t]) => (
+                          <option key={val} value={val}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
                     ) : f.ui === 'yn' ? (
                       <select className="input" id={`cf-${i}`} value={v} onChange={(e) => on(e.target.value)}>
                         <option value="N">아니오</option>
@@ -1032,7 +1041,16 @@ function PanelBody(props: PanelProps) {
         <div className="rq-form" data-rq="entity" hidden={!showForm('entity-term')} onInput={onForm}>
           <div className="field">
             <label htmlFor="en-name">엔터티명 *</label>
-            <input className="input" id="en-name" aria-invalid={inv('en-name')} value={en.name} onFocus={selAll} onChange={(e) => setEn({ ...en, name: e.target.value })} />
+            <input className="input" id="en-name" aria-invalid={inv('en-name')} value={en.name}
+              onFocus={selAll}
+              onChange={(e) => {
+                // 이름이 바뀌는 즉시 이전 자동 약어를 비운다(목업 625 · 644 · R1-04)
+                const n = renameAbbr(en.abbr, enAuto.current);
+                enAuto.current = n.auto;
+                setEn({ ...en, name: e.target.value, abbr: n.abbr });
+                setEnDone(''); // 분석을 처음부터(같은 이름으로 돌아와도 다시 채운다 — 목업 analysed = '')
+              }}
+            />
             <span className="help">마지막 단어가 엔터티 분류어(기본 · 내역 · 이력 · 관계)이면 물리명 접미가 정해집니다 — 예: 산출물기본 → DLVRBL_M</span>
           </div>
           <div className="card u-bg2 u-mb-12">
@@ -1263,7 +1281,13 @@ function PanelBody(props: PanelProps) {
               aria-invalid={inv('tm-name')}
               value={tm.name}
               onFocus={selAll}
-              onChange={(e) => setTm({ ...tm, name: e.target.value })}
+              onChange={(e) => {
+                // 이름이 바뀌는 즉시 이전 자동 약어를 비운다(목업 656 · R1-04)
+                const n = renameAbbr(tm.abbr, tmAuto.current);
+                tmAuto.current = n.auto;
+                setTm({ ...tm, name: e.target.value, abbr: n.abbr });
+                setTmDone(''); // 분석을 처음부터(같은 이름으로 돌아와도 다시 채운다 — 목업 analysed = '')
+              }}
             />
             <span className="help">입력을 멈추면 자동으로 분석합니다</span>
           </div>

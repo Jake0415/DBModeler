@@ -11,8 +11,13 @@ export interface ChgField {
   cur: string;
   /** 여러 줄 입력 · 고르기 */
   /** scope = 적용 범위 고르기(기관 공통 · 시스템 — 목업 SCOPES) */
-  ui?: 'area' | 'yn' | 'sec' | 'scope';
+  /** sys = 코드 대상 시스템 고르기(‘(없음 — 공통 코드)’ · 시스템 — 목업 dictionary.html 541) */
+  ui?: 'area' | 'yn' | 'sec' | 'scope' | 'sys';
 }
+
+export const SYS_LABEL = '대상 시스템';
+/** 대상 시스템 선택지 — [값, 글자](목업 openChg 541줄: 빈 값 = 공통 코드) */
+export const sysOptions = (systems: ReadonlyArray<{ code: string; name: string }>): Array<[string, string]> => [['', '(없음 — 공통 코드)'], ...systems.map((s): [string, string] => [s.code, s.name])];
 
 export const SCOPE_LABEL = '적용 범위';
 /** 적용 범위 ‘기관 공통’의 폼 값(목업 SCOPES ['공통', '기관 공통']) */
@@ -48,8 +53,8 @@ export function chgFields(d: DictItemDetail): ChgField[] {
   if (d.kind === 'term') return [nm, abbr, { l: '도메인', cur: d.relations.domain?.name ?? '' }, eng, scope, desc];
   if (d.kind === 'entity-term') return [nm, abbr, eng, scope, desc];
   if (d.kind === 'domain') return [nm, { l: '물리 타입', cur: physOf(d) }, { l: '허용 값', cur: d.domain?.allowed ?? '' }, { l: '도메인그룹', cur: d.domain?.group ?? '' }, { l: '보안 속성', cur: secOf(d), ui: 'sec' }, scope, desc];
-  // 코드(목업 EDIT_FIELDS code — 코드명 · 영문명 · 설명 · 적용 범위 · 대상 시스템, TP3009-03). 대상 시스템은 적용 범위 고르기의 시스템 코드
-  return [nm, eng, desc, scope];
+  // 코드(목업 EDIT_FIELDS code — 코드명 · 영문명 · 설명 · 적용 범위 · 대상 시스템, TP3009-03 · R1-01). 대상 시스템만 바꿔도 scope · targetSystem(values.ts)
+  return [nm, eng, desc, scope, { l: SYS_LABEL, cur: d.scope === 'system' && d.targetSystem ? d.targetSystem : '', ui: 'sys' }];
 }
 
 /**

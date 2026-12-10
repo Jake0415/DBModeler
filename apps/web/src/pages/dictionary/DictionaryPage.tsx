@@ -161,6 +161,8 @@ export function DictionaryPage() {
   const [fullPick, setFullPick] = useState<{ sig: string; keys: ReadonlySet<string> } | null>(null);
   // 같은 값 일괄 변경 — 고른 항목 + 상세(바꿀 칸 · 지금 값은 상세 기준, BH-dictionary-069). null = 닫힘
   const [same, setSame] = useState<Array<{ it: DictSearchItem; d: DictItemDetail }> | null>(null);
+  /** 지금 열린 같은 값 창(취소 · 닫기면 null) — 문맥을 기다린 뒤 담기 전에 같은 창의 요청인지 확인한다(R1-03 · SameDialog 취소) */
+  const sameOpen = useRef<object | null>(null);
   const { resolved } = useResolveSel(sel);
   // F-308: ?sel={ID} 단독 — 종류를 찾으면 ‘{종류}/{id}’로 바꿔 연다. 못 찾거나 꼴이 틀리면 ‘찾을 수 없거나 볼 권한이 없습니다’(BH-dictionary-060)
   useEffect(() => {
@@ -675,13 +677,21 @@ export function DictionaryPage() {
       }
     }
     if (!sameFieldsOf(got.map((x) => x.d)).length) return toast('고른 항목에 공통으로 바꿀 수 있는 칸이 없습니다 — 종류를 맞춰 고르세요', 'info');
+    sameOpen.current = got;
     setSame(got);
+  };
+  const closeSame = () => {
+    sameOpen.current = null;
+    setSame(null);
   };
   const applySame = async (f: string, list: Array<{ it: DictSearchItem; cur: string; next: string }>) => {
     let n = 0;
     let skip = 0;
+    const mine = sameOpen.current;
     // 도메인그룹을 바꾸면 고른 그룹 id도 싣는다(after.groupId — F-398 · TP3009-04). 문맥을 못 읽으면 기본 그룹
     const gs = f === '도메인그룹' ? groupsOf(await ensureDictCtx(qc, api)).groups : [];
+    // 기다리는 사이 [취소] · 닫기 · 다른 창이면 담지 않는다(SameDialog 취소 = 바구니 그대로 — R1-03)
+    if (!mine || sameOpen.current !== mine) return;
     updateBasket((now) => {
       let b: Basket = { ...now, id: now.id ?? newRowKey() };
       n = 0;
@@ -696,7 +706,7 @@ export function DictionaryPage() {
       }
       return b;
     });
-    setSame(null);
+    closeSame();
     setPicked(new Map());
     openReq();
     toast(`${f}${eulReul(f)} ${n}건 바꾸는 변경을 바구니에 담았습니다${skip ? ` · 사용 중지 · 삭제로 담긴 ${skip}건 제외` : ''}`, 'success');
@@ -1254,7 +1264,7 @@ export function DictionaryPage() {
           />
         ) : null}
         {!canRequest && roBasket ? <ReadOnlyBasket uid={me.id} onClose={closeReq} /> : null}
-        {same ? <SameDialog items={same} onClose={() => setSame(null)} onApply={(f, l) => void applySame(f, l)} /> : null}
+        {same ? <SameDialog items={same} onClose={closeSame} onApply={(f, l) => void applySame(f, l)} /> : null}
       </div>
     </>
   );

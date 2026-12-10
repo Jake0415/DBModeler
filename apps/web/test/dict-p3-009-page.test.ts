@@ -294,4 +294,95 @@ describe('신청 패널 — 적용 범위 폼 · 분해 약어 채움(F-801 · F
     await waitFor(() => expect($<HTMLInputElement>('#en-abbr')!.value).toBe('CUST_INFO'), { timeout: 5000 });
     expect(s.r.checks.some((b) => b.items.some((x) => x.key === '_en' && x.kind === 'entity-term' && x.name === '고객정보'))).toBe(true);
   });
+  it('[F-373] R1-04 — 이름을 바꾸는 즉시 이전 자동 약어를 비운다(분해 응답 전 · 이름을 비워도 — 목업 656), 사람이 쓴 약어는 둔다', async () => {
+    const s = reqServer({ ctxFail: true });
+    s.r.check = (body: DictCheckRequest) => ({
+      status: 200,
+      body: { policyVer: 1, blocking: false, results: body.items.map((x) => ({ key: x.key, problems: [], decomp: x.name === '고객번호' || x.name === '고객정보' ? { abbr: x.name === '고객번호' ? 'CUST_NO' : 'CUST_INFO', parts: [], sus: false, unknown: [] } : null })) },
+    });
+    renderApp('/dictionary?all=1&req=term', s.responder);
+    const name = await waitFor(() => {
+      const el = $<HTMLInputElement>('#tm-name');
+      if (!el) throw new Error('용어 폼 없음');
+      return el;
+    });
+    fireEvent.change(name, { target: { value: '고객번호' } });
+    await waitFor(() => expect($<HTMLInputElement>('#tm-abbr')!.value).toBe('CUST_NO'), { timeout: 5000 });
+    // 바꾸는 그 자리에서(0.5초 분석 · 응답 전) 옛 약어가 빠진다
+    fireEvent.change(name, { target: { value: '고객명' } });
+    expect($<HTMLInputElement>('#tm-abbr')!.value).toBe('');
+    fireEvent.change(name, { target: { value: '고객번호' } });
+    await waitFor(() => expect($<HTMLInputElement>('#tm-abbr')!.value).toBe('CUST_NO'), { timeout: 5000 });
+    fireEvent.change(name, { target: { value: '' } });
+    expect($<HTMLInputElement>('#tm-abbr')!.value).toBe('');
+    // 사람이 쓴 약어는 이름을 바꿔도 둔다
+    fireEvent.change($<HTMLInputElement>('#tm-abbr')!, { target: { value: 'MY_AB' } });
+    fireEvent.change(name, { target: { value: '고객명' } });
+    expect($<HTMLInputElement>('#tm-abbr')!.value).toBe('MY_AB');
+    // 엔터티 용어도 같다
+    const en = $<HTMLInputElement>('#en-name')!;
+    fireEvent.change(en, { target: { value: '고객정보' } });
+    await waitFor(() => expect($<HTMLInputElement>('#en-abbr')!.value).toBe('CUST_INFO'), { timeout: 5000 });
+    fireEvent.change(en, { target: { value: '고객정' } });
+    expect($<HTMLInputElement>('#en-abbr')!.value).toBe('');
+  });
+});
+
+describe('코드 변경 폼 — 대상 시스템(R1-01 · 목업 app.js 1104 · dictionary.html 541)', () => {
+  it('[BH-dictionary-069][BH-dictionary-105] 대상 시스템만 바꿔 담으면 신청 값 scope=system · targetSystem', async () => {
+    const C1 = [searchItem({ id: 'C-1', kind: 'code', name: '성별코드', abbr: 'SEX_CD', ver: 1 })];
+    const d = fakeDict(fakeAuth(meOf('tmod')), C1, [detailOf('code', { id: 'C-1', name: '성별코드', abbr: 'SEX_CD', ver: 1 })]);
+    renderApp('/dictionary?all=1', (url, init) => {
+      if (new URL(url, 'http://x').pathname === '/api/v1/systems') return { status: 200, body: { items: [{ code: 'ERP', name: '통합ERP' }], total: 1, nextCursor: null } };
+      return d.responder(url, init);
+    });
+    // 코드는 상세에 [변경 담기]가 없다 — 목록에서 고른 뒤 선택 막대 [변경 담기](하나면 변경 폼)
+    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(1));
+    fireEvent.click(document.querySelector('[data-ck="code/C-1"]')!);
+    fireEvent.click(await screen.findByRole('button', { name: '변경 담기' }));
+    await screen.findByText('바구니에 반영');
+    const sel = document.querySelector('#chg-body [data-l="대상 시스템"] select') as HTMLSelectElement;
+    await waitFor(() => expect([...sel.options].map((o) => o.text)).toEqual(['(없음 — 공통 코드)', '통합ERP']));
+    expect(sel.value).toBe('');
+    fireEvent.change(sel, { target: { value: 'ERP' } });
+    fireEvent.click(document.querySelector('#cf-ok')!);
+    await waitFor(() => expect(readBasket(localStorage, 'tmod').items).toHaveLength(1));
+    const it = readBasket(localStorage, 'tmod').items[0]!;
+    expect(it.chg).toEqual({ '대상 시스템': ['', 'ERP'] });
+    expect(afterOf(it)).toEqual({ scope: 'system', targetSystem: 'ERP' });
+  });
+});
+
+describe('같은 값 일괄 변경 — 문맥 조회 중 취소(R1-03 · SameDialog 취소)', () => {
+  it('[BH-dictionary-070] 도메인그룹 일괄 변경을 담는 중(문맥 조회 대기) [취소]하면 늦게 온 응답이 바구니에 담지 않는다', async () => {
+    const dom = (id: string, name: string) => detailOf('domain', { id, name });
+    const D: DictSearchItem[] = [searchItem({ id: 'D-1', kind: 'domain', name: '금액N15', abbr: '' }), searchItem({ id: 'D-2', kind: 'domain', name: '금액N20', abbr: '' })];
+    const f = fakeDict(fakeAuth(meOf('tmod')), D, [dom('D-1', '금액N15'), dom('D-2', '금액N20')]);
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>((res) => (open = res));
+    const CX = { dict: [], open: [], classes: [], groups: [{ id: 'G1', name: '번호', active: true }], types: [], sysName: {} };
+    renderApp('/dictionary?all=1', async (url, init) => {
+      const u = new URL(url, 'http://x');
+      if (u.pathname === '/api/v1/systems') return { status: 200, body: { items: [], total: 0, nextCursor: null } };
+      if (u.pathname === '/api/v1/dictionary/check-context') {
+        await gate;
+        return { status: 200, body: CX };
+      }
+      return f.responder(url, init);
+    });
+    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(2));
+    fireEvent.click(document.querySelector('[data-ck="domain/D-1"]')!);
+    fireEvent.click(document.querySelector('[data-ck="domain/D-2"]')!);
+    fireEvent.click(screen.getByRole('button', { name: '같은 값 일괄 변경…' }));
+    const dlg = await screen.findByRole('dialog', { name: '같은 값 일괄 변경' });
+    fireEvent.change(document.querySelector('#same-f')!, { target: { value: '도메인그룹' } });
+    fireEvent.change(document.querySelector('#same-v')!, { target: { value: '번호' } });
+    await waitFor(() => expect(document.querySelector('#same-n')!.textContent).toBe('2'));
+    fireEvent.click(document.querySelector('#same-go')!);
+    fireEvent.click(within(dlg).getByRole('button', { name: '취소' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '같은 값 일괄 변경' })).toBeNull());
+    open();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(readBasket(localStorage, 'tmod').items).toEqual([]);
+  });
 });
