@@ -1,0 +1,162 @@
+/**
+ * 엑셀 일괄 묶음 — 표 · 응답 모양(계약 DictBatch · DictBatchRow · DictBatchDoc) · 볼 수 있는 묶음 판정 · 재검사 · 감사(T-P3-103).
+ * 볼 수 있는 묶음 = 자기가 올린 것, 다른 사람 것은 excel.viewall(DA) — 못 보는 묶음은 404(있는지 알리지 않음). 고치기 · 신청 · 버리기는 올린 사람만.
+ * 서비스 재검사: 지금 DB의 계정으로 권한(PERMS canUser — 기관 범위) · 쓰기는 세션 rev까지(approvals freshActor와 같은 판정).
+ */
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import { insertAudit, schema, type DbTx } from '@neodb/db';
+import {
+  dictBatchHoldLeft, dictBatchProgress, dictBatchState, type Actor, type AuditValues, type DictBatchCounts, type DictBatchDocSub, type DictBatchKind,
+  type DictBatchMode, type DictBatchStatus, type DictRowValues,
+} from '@neodb/domain';
+import { canUser, type PermId } from '@neodb/rules';
+import { baseCtx } from '../auth/guards.js';
+import type { Db } from '../common/db.provider.js';
+import { fail } from '../common/errors.js';
+import { loadRulesCtx } from '../approvals/approvals.sql.js';
+import { batchDocSubs } from './dict-batch.refs.js';
+
+export const BT = schema.dictBatches, RW = schema.dictBatchRows, HD = schema.dictBatchHolds, BL = schema.dictBaselines, BLI = schema.dictBaselineItems;
+const D = schema.documents, U = schema.users;
+type Q = Db | DbTx;
+export type BatchRow = typeof BT.$inferSelect;
+export type RowRow = typeof RW.$inferSelect;
+
+/** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev */
+export interface WriteOrigin { ip: string | null; rev: number | null }
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const notFound = () => fail('NOT_FOUND');
+
+/** 지금 DB의 실행자 — 권한 하나라도 없으면 403 FORBIDDEN_STALE_PERMISSION(가드 뒤 회수) */
+export async function freshMe(q: Q, actor: Actor, pids: readonly PermId[]) {
+  const { ctx, users } = await loadRulesCtx(q);
+  const me = users.get(actor.id);
+  if (!me || !pids.every((p) => canUser(baseCtx(), me, p))) throw fail('FORBIDDEN_STALE_PERMISSION');
+  return { rctx: ctx, me, names: new Map([...users.values()].map((u) => [u.id, u.name])) };
+}
+
+/** 쓰기 재검사 — 실행자 행을 잡고 세션 rev(다르면 401 SESSION_REVOKED) · 권한 */
+export async function freshWriter(tx: DbTx, actor: Actor, origin: WriteOrigin, pids: readonly PermId[]) {
+  await tx.select({ id: U.id }).from(U).where(eq(U.id, actor.id)).for('share');
+  const { ctx, users } = await loadRulesCtx(tx);
+  const me = users.get(actor.id);
+  if (!me || origin.rev === null || me.sessRev !== origin.rev) throw fail('SESSION_REVOKED', undefined, { detail: { reason: 'stale' } });
+  if (!pids.every((p) => canUser(baseCtx(), me, p))) throw fail('FORBIDDEN_STALE_PERMISSION');
+  return { rctx: ctx, me };
+}
+
+/** 묶음 읽기 — view = 자기 것 또는 excel.viewall, own = 올린 사람만. 잠금(for update)은 쓰기 트랜잭션에서 */
+export async function batchFor(q: Q, me: Actor, id: string, mode: 'view' | 'own', lock = false): Promise<BatchRow> {
+  if (!UUID_RE.test(id)) throw notFound();
+  const sel = q.select().from(BT).where(eq(BT.id, id));
+  const [b] = lock ? await sel.for('update') : await sel;
+  if (!b) throw notFound();
+  if (b.by !== me.id && (mode === 'own' || !canUser(baseCtx(), me, 'excel.viewall'))) throw notFound();
+  return b;
+}
+
+/** If-Match = 묶음 rev(따옴표 허용). 없거나 꼴이 틀리면 400 VALIDATION_MALFORMED, 다르면 409 CONFLICT_STALE_REVISION(detail.rev = 지금 rev) */
+export function assertRev(b: BatchRow, ifMatch: string | undefined): void {
+  const v = (ifMatch ?? '').trim().replace(/^W\//, '').replace(/^"|"$/g, '');
+  if (!/^\d+$/.test(v)) throw fail('VALIDATION_MALFORMED', undefined, { field: 'If-Match' });
+  if (Number(v) !== Number(b.rev)) throw fail('CONFLICT_STALE_REVISION', undefined, { detail: { rev: Number(b.rev) } });
+}
+
+/** 상태가 맞지 않으면 409 CONFLICT_STATE(detail.status) */
+export function assertStatus(b: BatchRow, ok: readonly DictBatchStatus[]): void {
+  if (!ok.includes(b.status)) throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { status: b.status } });
+}
+
+/** 감사(업무 변경과 같은 트랜잭션) — 실패하면 그대로 던져 업무도 되돌린다(이 경로 x-errors에는 SERVER_AUDIT_FAILED가 없어 500) */
+export async function auditBatch(tx: DbTx, me: Actor, origin: WriteOrigin, a: { act: string; target: string; why: string; before?: AuditValues | null; after?: AuditValues | null }): Promise<void> {
+  await insertAudit(tx, { actor: { id: me.id, name: me.name }, ip: origin.ip, kind: 'work', act: a.act, target: a.target, why: a.why, sysCode: null, before: a.before ?? null, after: a.after ?? null });
+}
+
+/* ---------- 응답 모양 ---------- */
+
+export interface DictBatchDocDto { id: string; step: string; title: string; part: number; n: number; sub: DictBatchDocSub }
+export interface DictBatchDto {
+  id: string; no: string; kind: DictBatchKind; mode: DictBatchMode; status: DictBatchStatus; state: string; by: string; byName: string;
+  createdAt: string; updatedAt: string; expiresAt: string | null; submittedAt: string | null; rowsTotal: number; rowsDone: number; progress: number;
+  counts: DictBatchCounts | null; holdLeft: number; errorCode: string | null; errorMsg: string | null; rev: number; fixRev: number; lastStep: number;
+  fileName: string; fileSha256: string; fileBytes: number; fileType: string; encoding: string | null; baselineId: string | null; checkVer: number; dictRev: number;
+  parentId: string | null; holdNext: string | null; basketN: number | null; roundTripAt: string | null; docs: DictBatchDocDto[];
+}
+export interface DictBatchRowDto {
+  n: number; r: number | null; itemId: string | null; itemVer: number | null; values: DictRowValues; st: string; rule: string | null; bad: string | null; why: string;
+  probs: string[] | null; doc: string | null; warn: string | null; word: string | null; old: DictRowValues | null; three: Array<{ field: string; base: string; cur: string; file: string }> | null;
+  cands: string[] | null; pick: number | null; choice: 'keep' | 'file' | 'unuse' | null; unuseWhy: string | null; fixed: DictRowValues | null;
+}
+
+const iso = (d: Date | string | null | undefined): string | null => (d ? (d instanceof Date ? d : new Date(d)).toISOString() : null);
+
+/** 묶음 → 연결 결재 문서(신청 순) — 건수 n = 결재 항목 수, 행 숫자 sub는 묶음 행에서 */
+export async function loadDocs(q: Q, ids: readonly string[]): Promise<Map<string, DictBatchDocDto[]>> {
+  const out = new Map<string, DictBatchDocDto[]>();
+  if (!ids.length) return out;
+  const docs = await q.select({ id: D.id, step: D.step, title: D.title, batchId: D.batchId, part: D.batchPart, n: sql<number>`(select count(*)::int from appr.doc_items i where i.doc_id = ${D.id})` })
+    .from(D).where(inArray(D.batchId, [...ids])).orderBy(D.createdAt, D.id);
+  const subs = await batchDocSubs(q, [...new Set(docs.map((d) => d.batchId!))]);
+  for (const d of docs) {
+    const list = out.get(d.batchId!) ?? [];
+    list.push({ id: d.id, step: d.step, title: d.title, part: Number(d.part ?? 0), n: Number(d.n), sub: subs.get(d.batchId!) ?? { new: 0, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 0 } });
+    out.set(d.batchId!, list);
+  }
+  return out;
+}
+
+export function toBatchDto(b: BatchRow, byName: string, docs: readonly DictBatchDocDto[]): DictBatchDto {
+  const state = dictBatchState({ status: b.status, docs });
+  const counts = (b.counts as DictBatchCounts | null) ?? null;
+  return {
+    id: b.id, no: b.no, kind: b.kind, mode: b.mode, status: b.status, state, by: b.by, byName,
+    createdAt: iso(b.createdAt)!, updatedAt: iso(b.updatedAt)!, expiresAt: iso(b.expiresAt), submittedAt: iso(b.submittedAt),
+    rowsTotal: b.rowsTotal, rowsDone: b.rowsDone, progress: b.status === 'reading' ? dictBatchProgress(b.rowsDone, b.rowsTotal) : 100,
+    counts, holdLeft: dictBatchHoldLeft({ counts, holdNext: b.holdNext, state }), errorCode: b.errorCode, errorMsg: b.errorMsg,
+    rev: Number(b.rev), fixRev: b.fixRev, lastStep: b.lastStep, fileName: b.fileName, fileSha256: b.fileSha256, fileBytes: Number(b.fileBytes), fileType: b.fileType,
+    encoding: b.encoding, baselineId: b.baselineId, checkVer: b.checkVer, dictRev: Number(b.dictRev), parentId: b.parentId, holdNext: b.holdNext, basketN: b.basketN,
+    roundTripAt: iso(b.roundTripAt), docs: [...docs],
+  };
+}
+
+/** 묶음 하나의 응답(연결 문서 · 올린 사람 이름까지 읽는다). 트랜잭션 연결 하나에서도 쓰므로 질의는 차례로 */
+export async function batchDto(q: Q, b: BatchRow): Promise<DictBatchDto> {
+  const docs = await loadDocs(q, [b.id]);
+  const [u] = await q.select({ name: U.name }).from(U).where(eq(U.id, b.by));
+  return toBatchDto(b, u?.name ?? b.by, docs.get(b.id) ?? []);
+}
+
+/** 행 값 칸(desc는 DB 칸 descr) */
+export function rowValues(r: Pick<RowRow, 'name' | 'abbr' | 'eng' | 'dom' | 'dg' | 'type' | 'len' | 'scale' | 'descr' | 'grp' | 'v' | 'nm' | 'ord'>): DictRowValues {
+  const v: DictRowValues = {};
+  const put = (k: keyof DictRowValues, x: string | null) => { if (x !== null && x !== undefined) v[k] = x; };
+  put('name', r.name); put('abbr', r.abbr); put('eng', r.eng); put('dom', r.dom); put('dg', r.dg); put('type', r.type); put('len', r.len); put('scale', r.scale);
+  put('desc', r.descr); put('grp', r.grp); put('v', r.v); put('nm', r.nm); put('ord', r.ord);
+  return v;
+}
+/** 값 → DB 칸(없는 칸은 null) */
+export const valueCols = (v: DictRowValues) => ({
+  name: v.name ?? null, abbr: v.abbr ?? null, eng: v.eng ?? null, dom: v.dom ?? null, dg: v.dg ?? null, type: v.type ?? null, len: v.len ?? null, scale: v.scale ?? null,
+  descr: v.desc ?? null, grp: v.grp ?? null, v: v.v ?? null, nm: v.nm ?? null, ord: v.ord ?? null,
+});
+
+export function toRowDto(r: RowRow): DictBatchRowDto {
+  return {
+    n: r.n, r: r.r, itemId: r.itemId, itemVer: r.itemVer, values: rowValues(r), st: r.st, rule: r.rule, bad: r.bad, why: r.why, probs: r.probs ?? null, doc: r.doc, warn: r.warn,
+    word: r.word, old: (r.old as DictRowValues | null) ?? null, three: (r.three as DictBatchRowDto['three']) ?? null, cands: r.cands ?? null, pick: r.pick, choice: r.choice,
+    unuseWhy: r.unuseWhy, fixed: (r.fixed as DictRowValues | null) ?? null,
+  };
+}
+
+/** 분류별 행 수(묶음 counts — 결과 화면 · 이력 · 문서가 같은 값) */
+export async function countRows(q: Q, batchId: string): Promise<DictBatchCounts> {
+  const rs = await q.select({ st: RW.st, n: sql<number>`count(*)::int` }).from(RW).where(eq(RW.batchId, batchId)).groupBy(RW.st);
+  const c = { new: 0, chg: 0, same: 0, waitSame: 0, waitDiff: 0, conflict: 0, pick: 0, pre: 0, err: 0, missing: 0 } as DictBatchCounts;
+  for (const x of rs) c[x.st] = Number(x.n);
+  return c;
+}
+
+/** 행 몇 개(순번) */
+export const rowsByN = (q: Q, batchId: string, ns: readonly number[]) => q.select().from(RW).where(and(eq(RW.batchId, batchId), inArray(RW.n, [...ns]))).orderBy(RW.n);
+export const allRows = (q: Q, batchId: string) => q.select().from(RW).where(eq(RW.batchId, batchId)).orderBy(RW.n);

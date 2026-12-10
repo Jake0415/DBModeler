@@ -16,7 +16,7 @@ import { KIND_TABLE } from '../dict/dict.sql.js';
 import { APPR_APPLY, type ApplyProblem, type ApprApplyPort } from './apply.port.js';
 import { AFTER_WARN_KEY, beforeFields } from './apply.sql.js';
 import {
-  badFormat, docIdOrNull, encodeCursor, parseActBody, parseApprovalCreate, parseCommentBody, parseIfMatch, parseListQuery, parsePolicyUpdate, requiredSelect, type ApprListQuery, type DictRequestItemInput,
+  badFormat, docIdOrNull, encodeCursor, parseActBody, parseApprovalCreate, parseCommentBody, parseIfMatch, parseListQuery, parsePolicyUpdate, requiredSelect, type ApprListQuery, type ApprovalCreateInput, type DictRequestItemInput,
 } from './approvals-input.js';
 import {
   DOC_COLS, LIST_ORDER, afterCursor, docCounts, handledAnyOf, loadDoc, loadDocSnapshot, loadHist, loadItems, loadPolicy, loadRulesCtx, modelFieldsOf, nextApprDocId, toApprovalDoc, visibilitySql, type DocRow, type HistRow, type ItemRow, type PolicyRow,
@@ -26,6 +26,7 @@ import { APPR_MODEL_EFFECTS, type ModelEffectDoc, type ModelEffectsPort } from '
 import { docImpact, type DocImpact } from './doc-impact.js';
 import { markDictDocHeadsStale } from './judge-stale.js';
 import { checkModelOf, runModelCheck } from '../model-versions/model-check.ctx.js';
+import { loadBatchRefs, type ApprovalBatchRefDto } from '../dict-batch/dict-batch.refs.js';
 
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(세션이 없으면 null) */
 export interface WriteOrigin { ip: string | null; rev: number | null }
@@ -40,6 +41,8 @@ export interface ApprovalSummaryDto {
   line: { steps: string[]; systemCode: string | null; policyVer: number }; area: string | null; createdAt: string; doneAt: string | null; rev: number; myTurn: boolean;
   /** 건수 — 사전 = 신청 항목 수 · 모델 = 제출 사본의 엔터티 수(T-P2-G6F16) */
   n: number;
+  /** 엑셀 일괄 문서의 묶음(T-P3-103 · 계약 ApprovalBatchRef) — 바구니 · 모델 문서는 칸 없음 */
+  batch?: ApprovalBatchRefDto | null;
 }
 export interface ApprovalHistoryDto { at: string; step: Step; act: string; label: string; who: string; whoName?: string; forId: string | null; self: boolean; why: string; items: string[] }
 /** 조회 재검사(ApprovalDetail.recheck) — 사전 문서 = items, 모델 문서 = model(둘을 함께 싣지 않는다) */
@@ -235,7 +238,7 @@ export class ApprovalsService {
     return { ...toApprovalDoc(d, hist), rev: d.rev, items: items.map((x) => ({ key: x.key, status: x.status })) };
   }
 
-  private summary(ctx: RulesCtx, me: Actor, d: DocRow, hist: readonly HistRow[], names: Map<string, string>, n: number): ApprovalSummaryDto {
+  private summary(ctx: RulesCtx, me: Actor, d: DocRow, hist: readonly HistRow[], names: Map<string, string>, n: number, batch?: ApprovalBatchRefDto): ApprovalSummaryDto {
     const doc = toApprovalDoc(d, hist);
     const reqName = names.get(d.req);
     return {
@@ -244,6 +247,7 @@ export class ApprovalsService {
       createdAt: iso(d.createdAt)!, doneAt: iso(d.doneAt), rev: Number(d.rev),
       myTurn: (APPR_REVIEW_STEPS as readonly Step[]).includes(d.step) && canUserAct(ctx, me, doc, d.step),
       n,
+      ...(batch ? { batch } : {}),
     };
   }
 
@@ -275,7 +279,7 @@ export class ApprovalsService {
       ? { warnAtSubmit: warnAtSubmitOf(items), ...(items.length ? { impact: await docImpact(q, ctx, me, items) } : {}) }
       : { rulesVerAtSubmit: snap?.checkVer ?? null };
     return {
-      ...this.summary(ctx, me, d, hist, names, n),
+      ...this.summary(ctx, me, d, hist, names, n, (await loadBatchRefs(q, [d])).get(d.id)),
       ...model,
       ...extra,
       ...(recheck ? { recheck } : {}),
@@ -365,6 +369,18 @@ export class ApprovalsService {
 
   async create(actor: Actor, raw: unknown, origin: WriteOrigin): Promise<ApprovalDetailDto> {
     const input = parseApprovalCreate(raw);
+    return this.createDict(actor, input, origin, { docKey: apprDocKey({ type: 'dict', basket: input.basket }), dupLabel: '바구니 신청', dupField: 'basket' });
+  }
+
+  /**
+   * 사전 신청 한 건(공개 명령 — 설계 §13.4 · §13.5: 결재 문서는 approval 소유). 바구니 신청(create)과 엑셀 일괄 신청(T-P3-103 dict-batch submit)이 같이 쓴다.
+   * o.tx가 있으면 부르는 쪽 트랜잭션 안에서(엑셀 일괄 — 묶음을 잠그고 토큰 · 재판정을 끝낸 뒤) 같은 잠금 · 재검사 · 예약 · 쓰기를 한다.
+   * o.batch = appr.documents batch_id · batch_part(엑셀 일괄 문서), o.docKey = 같은 키 진행 중 문서 하나(domain apprDocKey).
+   */
+  async createDict(
+    actor: Actor, input: ApprovalCreateInput, origin: WriteOrigin,
+    o: { docKey: string; dupLabel: string; dupField: string; batch?: { id: string; part: number }; tx?: DbTx },
+  ): Promise<ApprovalDetailDto> {
     const ordered = basketOrder(input.items.map((it): DictBasketItem => ({
       key: it.key, kind: it.kind, op: it.op, name: it.name, abbr: it.abbr,
       ...(it.itemId ? { id: it.itemId } : {}), ...(it.itemVer ? { ver: it.itemVer } : {}), ...(it.dom ? { dom: it.dom } : {}), ...(it.parts ? { parts: it.parts } : {}),
@@ -378,11 +394,10 @@ export class ApprovalsService {
       if (seen.has(t)) throw badFormat('items', `같은 항목을 두 번 신청했습니다 — ${seen.get(t)} · ${it.key}`);
       seen.set(t, it.key);
     }
-    const docKey = apprDocKey({ type: 'dict', basket: input.basket });
+    const docKey = o.docKey;
     const locks = [...new Set([...keys.map(({ k }) => reservationLockText(k)), `doc:${docKey}`])].sort();
 
-    try {
-      return await this.db.transaction(async (tx) => {
+    const run = async (tx: DbTx): Promise<ApprovalDetailDto> => {
         // ① 업무 잠금 — 예약 키(정렬 순서 — 교착 없음) → 바구니 → 신청번호. 실행자 행을 잡기 전에(고유 색인 대기 중 IAM 회수를 막지 않게 — 404 수정 2)
         for (const t of locks) await this.lockText(tx, t);
         await this.lockText(tx, 'appr:doc-id');
@@ -399,7 +414,7 @@ export class ApprovalsService {
         }
         // ④ 같은 바구니 진행 중
         const [open] = await tx.select({ id: D.id }).from(D).where(and(eq(D.key, docKey), inArray(D.step, [...APPR_REVIEW_STEPS])));
-        if (open) throw fail('CONFLICT_DUPLICATE', { label: '바구니 신청' }, { field: 'basket' });
+        if (open) throw fail('CONFLICT_DUPLICATE', { label: o.dupLabel }, { field: o.dupField });
         // ⑤ 다른 진행 중 신청이 예약한 항목 · 수정 항목 버전
         //    예약 겹침은 바로 던지지 않는다 — ⑥의 형식 · 규칙 막음과 함께 판정한다(TPG6F11-04, 목업 dictionary.html 693 ~ 702줄: 막음이 먼저, 충돌은 그 다음)
         const dup = await this.reservedKeys(tx, keys);
@@ -432,7 +447,7 @@ export class ApprovalsService {
         const warns = warnsOf(checked);
         // ⑦ 쓰기 — 문서 · 항목 · 예약 · 신청 이력 · 감사 · 알림 outbox(한 트랜잭션)
         const id = await this.nextDocId(tx);
-        await tx.insert(D).values({ id, type: 'dict', step: 'da', line, systemCode: null, policyVer: policy.ver, req: me.id, cc: input.cc, key: docKey, area: input.area, title: input.title, why: input.why });
+        await tx.insert(D).values({ id, type: 'dict', step: 'da', line, systemCode: null, policyVer: policy.ver, req: me.id, cc: input.cc, key: docKey, area: input.area, title: input.title, why: input.why, ...(o.batch ? { batchId: o.batch.id, batchPart: o.batch.part } : {}) });
         await tx.insert(I).values(ordered.map((it, i) => {
           const src = byKey.get(it.key)!;
           return {
@@ -451,11 +466,13 @@ export class ApprovalsService {
         await writeOutbox(tx, { bizKey: `appr:${id}:1:notify`, topic: 'appr.notify', payload: { docId: id, act: 'submit', from: null, to: 'da', rev: 1, req: me.id } });
         const d = (await loadDoc(tx, id))!;
         return this.detail(tx, ctx, me, d, names);
-      });
+    };
+    try {
+      return o.tx ? await run(o.tx) : await this.db.transaction(run);
     } catch (e) {
       if (e instanceof AppError) throw e;
       // 잠금 밖 경합(다른 경로가 같은 키를 예약)의 마지막 방어 — DB 고유 제약 · 버전 트리거
-      if (isOpenDocKeyConflict(e)) throw fail('CONFLICT_DUPLICATE', { label: '바구니 신청' }, { field: 'basket' });
+      if (isOpenDocKeyConflict(e)) throw fail('CONFLICT_DUPLICATE', { label: o.dupLabel }, { field: o.dupField });
       const c = reservationConflict(e);
       if (c === 'duplicate') throw fail('CONFLICT_DUPLICATE', { label: '진행 중 신청 항목' }, { field: 'items', detail: { items: [] } });
       if (c === 'stale') throw fail('CONFLICT_STALE_REVISION', undefined, { field: 'items', detail: { items: [] } });
@@ -513,9 +530,9 @@ export class ApprovalsService {
     if (q.box !== 'queue') {
       const rows = (await this.db.select(DOC_COLS).from(D).where(and(...where, ...(q.cursor ? [afterCursor(q.cursor)] : []))).orderBy(...LIST_ORDER).limit(q.limit + 1)) as DocRow[];
       const page = rows.slice(0, q.limit);
-      const [hist, counts] = await Promise.all([loadHist(this.db, page.map((r) => r.id)), docCounts(this.db, page.map((r) => r.id))]);
+      const [hist, counts, refs] = await Promise.all([loadHist(this.db, page.map((r) => r.id)), docCounts(this.db, page.map((r) => r.id)), loadBatchRefs(this.db, page)]);
       const last = page[page.length - 1];
-      return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names, counts.get(d.id) ?? 0)), nextCursor: rows.length > q.limit && last ? encodeCursor(last.createdUs, last.id) : null, handledAny };
+      return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names, counts.get(d.id) ?? 0, refs.get(d.id))), nextCursor: rows.length > q.limit && last ? encodeCursor(last.createdUs, last.id) : null, handledAny };
     }
     // 대기함 = 지금 단계를 내가 처리할 수 있는 문서(canUserAct — 위임 · 자기 승인 정책 포함, R-06). SQL로 열람 · 결재 중을 거른 뒤 판정 → 쪽 나눔
     const rows = (await this.db.select(DOC_COLS).from(D).where(and(...where)).orderBy(...LIST_ORDER)) as DocRow[];
@@ -530,8 +547,8 @@ export class ApprovalsService {
     }
     const page = mine.slice(from, from + q.limit);
     const last = page[page.length - 1];
-    const counts = await docCounts(this.db, page.map((r) => r.id));
-    return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names, counts.get(d.id) ?? 0)), nextCursor: from + q.limit < mine.length && last ? encodeCursor(last.createdUs, last.id) : null, handledAny };
+    const [counts, refs] = await Promise.all([docCounts(this.db, page.map((r) => r.id)), loadBatchRefs(this.db, page)]);
+    return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names, counts.get(d.id) ?? 0, refs.get(d.id))), nextCursor: from + q.limit < mine.length && last ? encodeCursor(last.createdUs, last.id) : null, handledAny };
   }
 
   /** 목록 WHERE — 모든 탭이 열람 범위(docVisibility → SQL) 안에서. 볼 수 없는 문서는 빠지고 건수에도 안 센다(목업 BOX 188줄) */

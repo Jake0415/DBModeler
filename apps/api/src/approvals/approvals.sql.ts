@@ -99,6 +99,8 @@ export interface DocRow {
   key: string; area: string | null; title: string; why: string; rev: number; createdAt: Date; doneAt: Date | null;
   /** 모델: 제출한 모델 버전 · 제출 사본(부수 효과 포트 — model-effects.ts). 사전: null */
   modelVer: number | null; snapshotId: string | null; snapshotHash: string | null;
+  /** 엑셀 일괄 문서(T-P3-103) — 묶음 · 부분. 바구니 문서는 null */
+  batchId?: string | null; batchPart?: number | null;
   /** 신청 시각을 DB 정밀도(마이크로초) 그대로 — UTC ISO 'YYYY-MM-DDTHH:MI:SS.ffffffZ'(목록 커서 · 대기함 쪽 나눔. Date는 밀리초로 줄어든다) */
   createdUs: string;
 }
@@ -111,7 +113,7 @@ export interface ItemRow {
 export const DOC_COLS = {
   id: D.id, type: D.type, step: D.step, line: D.line, systemCode: D.systemCode, policyVer: D.policyVer, req: D.req, cc: D.cc,
   key: D.key, area: D.area, title: D.title, why: D.why, rev: D.rev, createdAt: D.createdAt, doneAt: D.doneAt,
-  modelVer: D.modelVer, snapshotId: D.snapshotId, snapshotHash: D.snapshotHash,
+  modelVer: D.modelVer, snapshotId: D.snapshotId, snapshotHash: D.snapshotHash, batchId: D.batchId, batchPart: D.batchPart,
   createdUs: sql<string>`to_char(${D.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
 };
 

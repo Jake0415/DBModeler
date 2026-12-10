@@ -53,6 +53,9 @@ export function toCheckItem(r: { key: string; kind: CheckKind; op: DictItemOp; i
   const syn = strs(a.synonyms); if (syn) out.syn = syn;
   const forbid = strs(a.forbidden); if (forbid) out.forbid = forbid;
   if (typeof a.isFormat === 'boolean') out.isFormat = a.isFormat;
+  // 고른 분해(T-P3-101 TP3101-02 · 103) — 결재 재검사 checkItem이 엑셀 판정과 같은 분해로 판정한다. 항목 칸 parts가 먼저, 없으면 신청 값 after.parts
+  const parts = r.parts ?? strs(a.parts);
+  if ((r.kind === 'term' || r.kind === 'entity-term') && parts?.length) out.parts = [...parts];
   if (r.kind === 'code') {
     const scope = s(a.scope)?.trim();
     if (scope === 'common' || scope === 'system') out.codeScope = scope;
@@ -168,7 +171,7 @@ export async function loadCheckEnv(db: Q, me: Actor, rctx: RulesCtx, items: read
   const nameCond = names.length ? sql`(${I.name} = any(${tarr(names)}) or ${I.kind} = 'word')` : sql`${I.kind} = 'word'`;
   const open = (await loadOpenItems(db, me, rctx, nameCond))
     .filter((x) => !(excludeDocId && x.docId === excludeDocId && x.seen))
-    .map((x): CheckOpenItem => ({ doc: x.seen ? x.docId : null, item: x.item }));
+    .map((x): CheckOpenItem => ({ doc: x.seen ? x.docId : null, docId: x.docId, item: x.item }));
 
   return { ctx: { dict, open, policy: defaultCheckPolicy(), classes, groups, types, sysName }, common, orig: await loadOriginals(db, items) };
 }

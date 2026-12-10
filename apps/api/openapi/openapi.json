@@ -102,6 +102,7 @@
               "VALIDATION_MODEL_CHECK",
               "ALIGN_BASIS_CHANGED",
               "RESTORE_PLAN_CHANGED",
+              "DICT_BATCH_CHANGED",
               "LOCK_HELD",
               "SERVER_INTERNAL",
               "SERVER_UNAVAILABLE",
@@ -168,6 +169,88 @@
           "reject",
           "rejectItems",
           "withdraw"
+        ],
+        "type": "object"
+      },
+      "ApprovalBatchRef": {
+        "additionalProperties": false,
+        "description": "엑셀 일괄 문서(T-P3-101 · appr.documents.batch_id) — 결재함 표시 · 업로드 이력 연결 · 행 숫자(domain DictBatchDocSub — 결과 화면 · 알림과 같은 값). 바구니 문서는 batch 칸이 null",
+        "properties": {
+          "fileName": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "word",
+              "domain",
+              "term",
+              "code"
+            ],
+            "type": "string"
+          },
+          "no": {
+            "pattern": "^UP-\\d{4}-\\d{4,}$",
+            "type": "string"
+          },
+          "part": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sub": {
+            "additionalProperties": false,
+            "properties": {
+              "chg": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "conflict": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "ex": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "hold": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "new": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pick": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "unuse": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "new",
+              "chg",
+              "pick",
+              "conflict",
+              "unuse",
+              "hold",
+              "ex"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "no",
+          "part",
+          "kind",
+          "fileName",
+          "sub"
         ],
         "type": "object"
       },
@@ -314,6 +397,17 @@
             "type": [
               "integer",
               "null"
+            ]
+          },
+          "batch": {
+            "description": "엑셀 일괄 문서면 묶음(선택 칸 — 없거나 null이면 바구니 문서)",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalBatchRef"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "cc": {
@@ -1281,6 +1375,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "batch": {
+            "description": "엑셀 일괄 문서면 묶음(선택 칸 — 없거나 null이면 바구니 문서)",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalBatchRef"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "createdAt": {
@@ -2559,6 +2664,1128 @@
         ],
         "type": "object"
       },
+      "DictBatch": {
+        "additionalProperties": false,
+        "properties": {
+          "baselineId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "basketN": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "by": {
+            "type": "string"
+          },
+          "byName": {
+            "type": "string"
+          },
+          "checkVer": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "counts": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DictBatchCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "dictRev": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "docs": {
+            "items": {
+              "$ref": "#/components/schemas/DictBatchDoc"
+            },
+            "type": "array"
+          },
+          "encoding": {
+            "enum": [
+              "utf8",
+              "utf8bom",
+              "cp949",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errorCode": {
+            "description": "failed 이유 — IMPORT_ISSUE_CODES(FILE_* · HEADER_MISSING · CSV_ENCODING_BROKEN · FILE_TOO_MANY_ROWS)",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errorMsg": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fileBytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "fileSha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "fileType": {
+            "enum": [
+              "xlsx",
+              "xls",
+              "csv"
+            ],
+            "type": "string"
+          },
+          "fixRev": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "holdLeft": {
+            "description": "domain dictBatchHoldLeft — ‘보류 n 남음’",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "holdNext": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DictBatchKind"
+          },
+          "lastStep": {
+            "maximum": 6,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/DictBatchMode"
+          },
+          "no": {
+            "pattern": "^UP-\\d{4}-\\d{4,}$",
+            "type": "string"
+          },
+          "parentId": {
+            "description": "보류 행 다시 검증으로 만든 묶음이면 원래 묶음",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "progress": {
+            "description": "domain dictBatchProgress(rowsDone, rowsTotal)",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rev": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "roundTripAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rowsDone": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rowsTotal": {
+            "maximum": 100000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DictBatchState"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DictBatchStatus"
+          },
+          "submittedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "no",
+          "kind",
+          "mode",
+          "status",
+          "state",
+          "by",
+          "byName",
+          "createdAt",
+          "updatedAt",
+          "expiresAt",
+          "submittedAt",
+          "rowsTotal",
+          "rowsDone",
+          "progress",
+          "counts",
+          "holdLeft",
+          "errorCode",
+          "errorMsg",
+          "rev",
+          "fixRev",
+          "lastStep",
+          "fileName",
+          "fileSha256",
+          "fileBytes",
+          "fileType",
+          "encoding",
+          "baselineId",
+          "checkVer",
+          "dictRev",
+          "parentId",
+          "holdNext",
+          "basketN",
+          "roundTripAt",
+          "docs"
+        ],
+        "type": "object"
+      },
+      "DictBatchBasket": {
+        "additionalProperties": false,
+        "properties": {
+          "n": {
+            "description": "바구니에 담은 항목 수",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "n"
+        ],
+        "type": "object"
+      },
+      "DictBatchChangedDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "type": "integer"
+          },
+          "rows": {
+            "description": "다시 확인할 행 순번(달라진 행만)",
+            "items": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "to": {
+            "type": "integer"
+          },
+          "what": {
+            "enum": [
+              "policy",
+              "dict",
+              "fix"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "what",
+          "rows"
+        ],
+        "type": "object"
+      },
+      "DictBatchCounts": {
+        "additionalProperties": false,
+        "properties": {
+          "chg": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "conflict": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "err": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "missing": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "new": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pick": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pre": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "same": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "waitDiff": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "waitSame": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "new",
+          "chg",
+          "same",
+          "waitSame",
+          "waitDiff",
+          "conflict",
+          "pick",
+          "pre",
+          "err",
+          "missing"
+        ],
+        "type": "object"
+      },
+      "DictBatchDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "batch": {
+            "$ref": "#/components/schemas/DictBatch"
+          },
+          "headerMap": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HeaderMap"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stale": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DictBatchStale"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "batch",
+          "headerMap",
+          "stale"
+        ],
+        "type": "object"
+      },
+      "DictBatchDoc": {
+        "additionalProperties": false,
+        "description": "이 묶음에서 만든 결재 문서(appr.documents.batch_id) — 오래된 것부터",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "n": {
+            "description": "신청 행 수(제목의 n건) — 결재 항목 수는 doc_items(코드값은 코드 그룹 수)",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "part": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "step": {
+            "enum": [
+              "da",
+              "biz",
+              "final",
+              "done",
+              "rejected",
+              "withdrawn"
+            ],
+            "type": "string"
+          },
+          "sub": {
+            "$ref": "#/components/schemas/DictBatchDocSub"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "step",
+          "title",
+          "part",
+          "n",
+          "sub"
+        ],
+        "type": "object"
+      },
+      "DictBatchDocSub": {
+        "additionalProperties": false,
+        "description": "domain DictBatchDocSub · rules dictBatchDocSub — 결과 화면 · 결재 문서 · 알림이 같은 값",
+        "properties": {
+          "chg": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "conflict": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ex": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "hold": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "new": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pick": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unuse": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "new",
+          "chg",
+          "pick",
+          "conflict",
+          "unuse",
+          "hold",
+          "ex"
+        ],
+        "type": "object"
+      },
+      "DictBatchEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "choice": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DictRowChoice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "n": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "pick": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "unuseWhy": {
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "values": {
+            "$ref": "#/components/schemas/DictRowValues"
+          }
+        },
+        "required": [
+          "n"
+        ],
+        "type": "object"
+      },
+      "DictBatchFixResult": {
+        "additionalProperties": false,
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/DictBatchCounts"
+          },
+          "fixRev": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rev": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/DictBatchRow"
+            },
+            "type": "array"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/DictBatchSkip"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "rev",
+          "fixRev",
+          "counts",
+          "rows",
+          "skipped"
+        ],
+        "type": "object"
+      },
+      "DictBatchFixes": {
+        "additionalProperties": false,
+        "properties": {
+          "edits": {
+            "items": {
+              "$ref": "#/components/schemas/DictBatchEdit"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "type": "array"
+          },
+          "preview": {
+            "default": false,
+            "description": "true = 저장하지 않고 판정만(자동 수정 · 찾아 바꾸기 미리보기의 서버 검증)",
+            "type": "boolean"
+          },
+          "source": {
+            "description": "칸 입력 · 수정 제안 · 자동 수정 · 찾아 바꾸기 · 후보 선택 · 충돌/빠짐 선택 · 되돌리기 — 모두 같은 재판정(rules classifyDictRow)",
+            "enum": [
+              "cell",
+              "suggest",
+              "auto",
+              "replace",
+              "pick",
+              "choice",
+              "undo"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "edits"
+        ],
+        "type": "object"
+      },
+      "DictBatchItem": {
+        "additionalProperties": false,
+        "description": "rules dictBatchItems — 결재 항목(바구니로 보내기 · 신청이 같은 항목). 한 문서 안에서 단어 · 도메인 · 용어는 행 하나 = 항목 하나(key r<행>), 코드값은 코드 그룹 하나 = 항목 하나(key code:<코드 이름> · vals · rows = 그 그룹의 파일 행들).",
+        "properties": {
+          "abbr": {
+            "type": "string"
+          },
+          "desc": {
+            "type": "string"
+          },
+          "dom": {
+            "type": "string"
+          },
+          "eng": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DictBatchKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "op": {
+            "enum": [
+              "add",
+              "change",
+              "retire"
+            ],
+            "type": "string"
+          },
+          "parts": {
+            "description": "용어: 판정에 쓴 분해(단어 이름 순서 — 고른 분해 후보 MD-09 또는 기본 분해). 결재 항목 parts로 실어 결재 재검사(rules checkItem)가 같은 분해로 판정한다(TP3101-02)",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 30,
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "vals": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "nm": {
+                  "type": "string"
+                },
+                "ord": {
+                  "type": "integer"
+                },
+                "v": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "v",
+                "nm",
+                "ord"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "ver": {
+            "description": "변경 · 미사용의 기대 버전 = 판정 때 현재 사전 버전(rules 판정 curVer — 파일 숨김 열의 기준본 버전이 아님, TP3101-03). 코드 그룹은 그 코드의 현재 버전",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "kind",
+          "op",
+          "name",
+          "rows"
+        ],
+        "type": "object"
+      },
+      "DictBatchKind": {
+        "description": "domain DICT_BATCH_KINDS — 단어 · 도메인 · 용어 · 코드값(엔터티 용어는 대상 아님)",
+        "enum": [
+          "word",
+          "domain",
+          "term",
+          "code"
+        ],
+        "type": "string"
+      },
+      "DictBatchMapping": {
+        "additionalProperties": false,
+        "properties": {
+          "overrides": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "열 번호(0부터) → 키 | null(가져오지 않음) — rules mapHeaders overrides",
+            "type": "object"
+          }
+        },
+        "required": [
+          "overrides"
+        ],
+        "type": "object"
+      },
+      "DictBatchMode": {
+        "description": "roundtrip = 편집용 파일 → 차이 비교(기본) · init = 초기 적재(기관 사전이 빈 상태 — 신규만)",
+        "enum": [
+          "roundtrip",
+          "init"
+        ],
+        "type": "string"
+      },
+      "DictBatchPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DictBatch"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "DictBatchPlan": {
+        "additionalProperties": false,
+        "description": "신청 계획(rules dictBatchPlan) — 6단계 · 바구니로 보내기. 신청하면 이 items가 결재 문서 하나의 항목이 된다(코드값은 코드 그룹 하나 = 항목 하나 — 화면 ‘결재 항목 n건’ = items 길이, 목업 957). sub의 숫자는 행 단위",
+        "properties": {
+          "blocks": {
+            "description": "신청을 막는 이유(목업 blk — 비면 신청 가능, 사유 · 경고 확인은 화면)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DictBatchItem"
+            },
+            "type": "array"
+          },
+          "sub": {
+            "$ref": "#/components/schemas/DictBatchDocSub"
+          },
+          "token": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sub",
+          "items",
+          "blocks",
+          "token"
+        ],
+        "type": "object"
+      },
+      "DictBatchRevalidate": {
+        "additionalProperties": false,
+        "properties": {
+          "holds": {
+            "default": false,
+            "description": "true = 보류 행만 새 묶음으로(이어서 — parentId)",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "DictBatchRow": {
+        "additionalProperties": false,
+        "properties": {
+          "bad": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cands": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "choice": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DictRowChoice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "doc": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fixed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DictRowValues"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "itemId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemVer": {
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "n": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "old": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DictRowValues"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pick": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "probs": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "r": {
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "rule": {
+            "description": "규칙 ID(domain DICT_BATCH_RULES — 라벨 · 고치는 법)",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "st": {
+            "$ref": "#/components/schemas/DictRowState"
+          },
+          "three": {
+            "items": {
+              "$ref": "#/components/schemas/DictBatchThree"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "unuseWhy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "values": {
+            "$ref": "#/components/schemas/DictRowValues"
+          },
+          "warn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "why": {
+            "type": "string"
+          },
+          "word": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "n",
+          "r",
+          "itemId",
+          "itemVer",
+          "values",
+          "st",
+          "rule",
+          "bad",
+          "why",
+          "probs",
+          "doc",
+          "warn",
+          "word",
+          "old",
+          "three",
+          "cands",
+          "pick",
+          "choice",
+          "unuseWhy",
+          "fixed"
+        ],
+        "type": "object"
+      },
+      "DictBatchRowPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DictBatchRow"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "total"
+        ],
+        "type": "object"
+      },
+      "DictBatchSkip": {
+        "additionalProperties": false,
+        "properties": {
+          "n": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "n",
+          "why"
+        ],
+        "type": "object"
+      },
+      "DictBatchStale": {
+        "additionalProperties": false,
+        "description": "domain dictBatchStale — 검증 뒤 검수 기준 · 사전이 바뀜(다시 검증 배너)",
+        "properties": {
+          "msg": {
+            "type": "string"
+          },
+          "what": {
+            "enum": [
+              "policy",
+              "dict"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "what",
+          "msg"
+        ],
+        "type": "object"
+      },
+      "DictBatchState": {
+        "description": "화면 상태 — domain dictBatchState(마지막 연결 문서가 이긴다, 목업 batchState). 보완 = 반려·회수 — 보완 필요",
+        "enum": [
+          "검증 중",
+          "임시 저장",
+          "취소",
+          "신청됨",
+          "반영됨",
+          "보완"
+        ],
+        "type": "string"
+      },
+      "DictBatchStatus": {
+        "description": "저장 상태(domain DICT_BATCH_STATUSES)",
+        "enum": [
+          "reading",
+          "ready",
+          "failed",
+          "submitted",
+          "discarded"
+        ],
+        "type": "string"
+      },
+      "DictBatchSubmit": {
+        "additionalProperties": false,
+        "properties": {
+          "ackWarn": {
+            "description": "경고 행을 확인함(경고 행이 있으면 true여야)",
+            "type": "boolean"
+          },
+          "cc": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "token": {
+            "description": "GET …/plan의 token — 다르면 409 DICT_BATCH_CHANGED",
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "why": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "why",
+          "ackWarn"
+        ],
+        "type": "object"
+      },
+      "DictBatchSubmitResult": {
+        "additionalProperties": false,
+        "properties": {
+          "batch": {
+            "$ref": "#/components/schemas/DictBatch"
+          },
+          "docs": {
+            "items": {
+              "$ref": "#/components/schemas/DictBatchDoc"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "batch",
+          "docs"
+        ],
+        "type": "object"
+      },
+      "DictBatchThree": {
+        "additionalProperties": false,
+        "properties": {
+          "base": {
+            "type": "string"
+          },
+          "cur": {
+            "type": "string"
+          },
+          "field": {
+            "enum": [
+              "name",
+              "abbr",
+              "eng",
+              "dom",
+              "dg",
+              "type",
+              "len",
+              "scale",
+              "desc",
+              "grp",
+              "v",
+              "nm",
+              "ord"
+            ],
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "base",
+          "cur",
+          "file"
+        ],
+        "type": "object"
+      },
+      "DictBatchUpload": {
+        "additionalProperties": false,
+        "properties": {
+          "baselineId": {
+            "description": "편집용 파일의 기준본 ID(숨김 열 _bl과 같음 — 비우면 파일 안 값을 서명 확인 뒤 쓴다)",
+            "pattern": "^BL-\\d{8}-\\d{4}(-[0-9a-z]{1,8})?$",
+            "type": "string"
+          },
+          "file": {
+            "description": ".xlsx · .xls · .csv(UTF-8 · CP949 자동 판별), 20971520바이트(20MB) 이하",
+            "format": "binary",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DictBatchKind"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/DictBatchMode"
+          }
+        },
+        "required": [
+          "file",
+          "kind"
+        ],
+        "type": "object"
+      },
       "DictChange": {
         "properties": {
           "act": {
@@ -3802,6 +5029,36 @@
         ],
         "type": "object"
       },
+      "DictExportRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "filters": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DictBatchKind"
+          },
+          "q": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "scope": {
+            "description": "filter = 사전 목록 필터 그대로 · org = 기관 사전 전체 · blank = 빈 양식(기준본 없음)",
+            "enum": [
+              "filter",
+              "org",
+              "blank"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "scope"
+        ],
+        "type": "object"
+      },
       "DictFieldRule": {
         "additionalProperties": false,
         "description": "@neodb/domain FieldRule",
@@ -4222,6 +5479,77 @@
           "op",
           "name"
         ],
+        "type": "object"
+      },
+      "DictRowChoice": {
+        "description": "conflict: keep(현재 값 유지, 기본) · file(파일 값으로 변경 신청) / missing: unuse(미사용 신청 — unuseWhy 필요)",
+        "enum": [
+          "keep",
+          "file",
+          "unuse"
+        ],
+        "type": "string"
+      },
+      "DictRowState": {
+        "description": "행 분류(domain DICT_ROW_STATES · 라벨 · 색은 DICT_ROW_STATE_META)",
+        "enum": [
+          "new",
+          "chg",
+          "same",
+          "waitSame",
+          "waitDiff",
+          "conflict",
+          "pick",
+          "pre",
+          "err",
+          "missing"
+        ],
+        "type": "string"
+      },
+      "DictRowValues": {
+        "additionalProperties": false,
+        "description": "domain DICT_ROW_FIELDS — 종류마다 쓰는 칸만(용어 abbr · 도메인 name은 계산 값)",
+        "properties": {
+          "abbr": {
+            "type": "string"
+          },
+          "desc": {
+            "type": "string"
+          },
+          "dg": {
+            "type": "string"
+          },
+          "dom": {
+            "type": "string"
+          },
+          "eng": {
+            "type": "string"
+          },
+          "grp": {
+            "type": "string"
+          },
+          "len": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "nm": {
+            "type": "string"
+          },
+          "ord": {
+            "type": "string"
+          },
+          "scale": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "v": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "DictRuleLevel": {
@@ -5076,6 +6404,37 @@
           "header",
           "key",
           "status"
+        ],
+        "type": "object"
+      },
+      "HeaderMap": {
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/HeaderColumn"
+            },
+            "type": "array"
+          },
+          "legacy": {
+            "type": "boolean"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "req": {
+            "pattern": "^\\d+/\\d+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "columns",
+          "missing",
+          "req",
+          "legacy"
         ],
         "type": "object"
       },
@@ -19427,6 +20786,3657 @@
           "SERVER_INTERNAL"
         ],
         "x-perm": "@session"
+      }
+    },
+    "/api/v1/dict-batches": {
+      "get": {
+        "description": "권한: dict.view. who = me(기본 — 자기가 올린 것) · all(excel.viewall 필요 — 없으면 403 FORBIDDEN). 행마다 화면 상태(state — 연결 문서에서 계산) · 집계 · 보류 남음 · 연결 신청번호(docs). 키셋 커서(created_at, id).",
+        "operationId": "dictBatchesList",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "앞 페이지 응답의 nextCursor. 첫 페이지는 비운다",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/DictBatchKind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "who",
+            "required": false,
+            "schema": {
+              "default": "me",
+              "enum": [
+                "me",
+                "all"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "items": [
+                    {
+                      "baselineId": "BL-20261116-0905",
+                      "basketN": null,
+                      "by": "tmod",
+                      "byName": "김모델",
+                      "checkVer": 3,
+                      "counts": {
+                        "chg": 4,
+                        "conflict": 0,
+                        "err": 4,
+                        "missing": 0,
+                        "new": 112,
+                        "pick": 4,
+                        "pre": 0,
+                        "same": 4,
+                        "waitDiff": 0,
+                        "waitSame": 0
+                      },
+                      "createdAt": "2026-11-16T00:12:00Z",
+                      "dictRev": 120,
+                      "docs": [
+                        {
+                          "id": "REQ-2026-0016",
+                          "n": 120,
+                          "part": 0,
+                          "step": "da",
+                          "sub": {
+                            "chg": 4,
+                            "conflict": 0,
+                            "ex": 8,
+                            "hold": 0,
+                            "new": 112,
+                            "pick": 4,
+                            "unuse": 0
+                          },
+                          "title": "엑셀 일괄 — 용어 120건 (요구사항_용어_1차.xlsx)"
+                        }
+                      ],
+                      "encoding": null,
+                      "errorCode": null,
+                      "errorMsg": null,
+                      "expiresAt": "2026-12-16T00:19:00Z",
+                      "fileBytes": 48213,
+                      "fileName": "요구사항_용어_1차.xlsx",
+                      "fileSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                      "fileType": "xlsx",
+                      "fixRev": 1,
+                      "holdLeft": 0,
+                      "holdNext": null,
+                      "id": "5b2f0c1e-8a7d-4c3b-9e21-6d4f8a0b7c19",
+                      "kind": "term",
+                      "lastStep": 6,
+                      "mode": "roundtrip",
+                      "no": "UP-2026-0007",
+                      "parentId": null,
+                      "progress": 100,
+                      "rev": 3,
+                      "roundTripAt": null,
+                      "rowsDone": 128,
+                      "rowsTotal": 128,
+                      "state": "신청됨",
+                      "status": "submitted",
+                      "submittedAt": "2026-11-16T00:20:00Z",
+                      "updatedAt": "2026-11-16T00:19:00Z"
+                    }
+                  ],
+                  "nextCursor": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DictBatchPage"
+                }
+              }
+            },
+            "description": "업로드 묶음 쪽"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "업로드 이력(SC-15) — 최근 것부터",
+        "tags": [
+          "dict-batches"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "dict.view"
+      },
+      "post": {
+        "description": "권한: dict.view — 조회 전용 역할도 올려 오류를 확인하고 가이드를 내려받는다(목업 excel-import.html 조회 전용 배너). 고치기 · 신청은 dict.request. 파일: .xlsx · .xls · .csv(400 VALIDATION_FILE_TYPE), 20971520바이트(20MB)를 넘으면 413 VALIDATION_FILE_TOO_LARGE(업로드 단계 — 목업 585줄 문구). 데이터 행(머리글 제외 — F-418)이 100000을 넘거나 압축 해제 104857600 · 셀 2000000 · 처리 시간 300000ms를 넘으면 읽는 중에 묶음을 failed로(errorCode FILE_TOO_MANY_ROWS · FILE_UNZIP_TOO_LARGE · FILE_TOO_MANY_CELLS · FILE_READ_TIMEOUT), 필수 열이 없으면 HEADER_MISSING, CSV 글자가 깨지면 CSV_ENCODING_BROKEN. 서버가 sha256을 계산해 uploads/<yyyy>/<mm>/<sha256>.<확장자>(불변 키)에 저장하고 업로드 번호(UP-yyyy-nnnn — intake.dict_batch_no_seq)를 매긴다. 검증(worker T-P3-102): 스트리밍 읽기 → 공용 헤더 매핑(rules mapHeaders · domain DICT_BATCH_HEADER_SPECS) → 짝짓기(항목 ID — 행 서명이 맞을 때만, 아니면 이름+약어) → rules classifyDictRows(결재 재검사와 같은 checkItem) → dict_batch_rows COPY → 진행률(rows_done)만 묶음 한 행에 갱신 → 끝나면 counts · token · status ready(임시 저장, 30일). 진행률은 GET /api/v1/dict-batches/{id}를 1000ms마다 본다(SSE는 T-P3-701 뒤). 멱등(0006): 요청 지문 = domain dictBatchUploadFingerprintBody(서버가 계산한 파일 해시 + kind · mode · baselineId) — 같은 키 + 같은 지문은 같은 묶음(202 재생), 다른 파일은 409 CONFLICT_DUPLICATE.",
+        "operationId": "dictBatchesUpload",
+        "parameters": [
+          {
+            "description": "같은 제출 재시도를 한 번만 처리하는 키(0006)",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/DictBatchUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "baselineId": "BL-20261116-0905",
+                  "basketN": null,
+                  "by": "tmod",
+                  "byName": "김모델",
+                  "checkVer": 3,
+                  "counts": null,
+                  "createdAt": "2026-11-16T00:12:00Z",
+                  "dictRev": 120,
+                  "docs": [],
+                  "encoding": null,
+                  "errorCode": null,
+                  "errorMsg": null,
+                  "expiresAt": "2026-12-16T00:19:00Z",
+                  "fileBytes": 48213,
+                  "fileName": "요구사항_용어_1차.xlsx",
+                  "fileSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "fileType": "xlsx",
+                  "fixRev": 0,
+                  "holdLeft": 0,
+                  "holdNext": null,
+                  "id": "5b2f0c1e-8a7d-4c3b-9e21-6d4f8a0b7c19",
+                  "kind": "term",
+                  "lastStep": 4,
+                  "mode": "roundtrip",
+                  "no": "UP-2026-0007",
+                  "parentId": null,
+                  "progress": 31,
+                  "rev": 1,
+                  "roundTripAt": null,
+                  "rowsDone": 40,
+                  "rowsTotal": 128,
+                  "state": "검증 중",
+                  "status": "reading",
+                  "submittedAt": null,
+                  "updatedAt": "2026-11-16T00:19:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DictBatch"
+                }
+              }
+            },
+            "description": "묶음을 만들었고 검증하는 중"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FILE_TYPE": {
+                    "value": {
+                      "code": "VALIDATION_FILE_TYPE",
+                      "message": "‘{file}’ — .xlsx 파일만 올릴 수 있습니다. 엑셀에서 ‘Excel 통합 문서(*.xlsx)’로 저장하세요"
+                    }
+                  },
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "VALIDATION_REQUIRED_INPUT": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "{label}을(를) 입력하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_FILE_TYPE · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_DUPLICATE": {
+                    "value": {
+                      "code": "CONFLICT_DUPLICATE",
+                      "message": "등록하지 않았습니다. 같은 {label}이(가) 이미 있습니다. 다른 값을 입력하세요"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FILE_TOO_LARGE": {
+                    "value": {
+                      "code": "VALIDATION_FILE_TOO_LARGE",
+                      "message": "‘{file}’ — 10MB를 넘습니다. 불필요한 시트를 지워 주세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_FILE_TOO_LARGE · VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "사전 엑셀 올리기 — 묶음을 만들고 검증을 시작한다(202)",
+        "tags": [
+          "dict-batches"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_REQUIRED_INPUT",
+          "VALIDATION_FORMAT",
+          "VALIDATION_FILE_TYPE",
+          "VALIDATION_FILE_TOO_LARGE",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "CONFLICT_DUPLICATE",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "dict.view"
+      }
+    },
+    "/api/v1/dict-batches/{id}": {
+      "get": {
+        "description": "권한: dict.view. 볼 수 있는 묶음 = 자기가 올린 것, 다른 사람 것은 excel.viewall(DA) — 못 보는 묶음은 404 NOT_FOUND(있는지 알리지 않음). stale = 검증 뒤 검수 기준 판 · 사전 세대가 바뀜(domain dictBatchStale — 다시 검증 배너). 이어서 작업: status ready면 lastStep으로 돌아간다. ETag = rev.",
+        "operationId": "dictBatchesGet",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "batch": {
+                    "baselineId": "BL-20261116-0905",
+                    "basketN": null,
+                    "by": "tmod",
+                    "byName": "김모델",
+                    "checkVer": 3,
+                    "counts": {
+                      "chg": 4,
+                      "conflict": 0,
+                      "err": 4,
+                      "missing": 0,
+                      "new": 112,
+                      "pick": 4,
+                      "pre": 0,
+                      "same": 4,
+                      "waitDiff": 0,
+                      "waitSame": 0
+                    },
+                    "createdAt": "2026-11-16T00:12:00Z",
+                    "dictRev": 120,
+                    "docs": [],
+                    "encoding": null,
+                    "errorCode": null,
+                    "errorMsg": null,
+                    "expiresAt": "2026-12-16T00:19:00Z",
+                    "fileBytes": 48213,
+                    "fileName": "요구사항_용어_1차.xlsx",
+                    "fileSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                    "fileType": "xlsx",
+                    "fixRev": 1,
+                    "holdLeft": 0,
+                    "holdNext": null,
+                    "id": "5b2f0c1e-8a7d-4c3b-9e21-6d4f8a0b7c19",
+                    "kind": "term",
+                    "lastStep": 5,
+                    "mode": "roundtrip",
+                    "no": "UP-2026-0007",
+                    "parentId": null,
+                    "progress": 100,
+                    "rev": 3,
+                    "roundTripAt": null,
+                    "rowsDone": 128,
+                    "rowsTotal": 128,
+                    "state": "임시 저장",
+                    "status": "ready",
+                    "submittedAt": null,
+                    "updatedAt": "2026-11-16T00:19:00Z"
+                  },
+                  "headerMap": {
+                    "columns": [
+                      {
+                        "header": "용어명",
+                        "index": 0,
+                        "key": "name",
+                        "status": "auto"
+                      },
+                      {
+                        "header": "표준도메인",
+                        "index": 1,
+                        "key": "dom",
+                        "status": "auto"
+                      },
+                      {
+                        "header": "담당자",
+                        "index": 2,
+                        "key": null,
+                        "status": "ignored"
+                      }
+                    ],
+                    "legacy": false,
+                    "missing": [],
+                    "req": "2/2"
+                  },
+                  "stale": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DictBatchDetail"
+                }
+              }
+            },
+            "description": "묶음"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "묶음 하나 — 진행률 폴링 · 이어서 작업 · 열 매핑 · 다시 검증 필요 여부",
+        "tags": [
+          "dict-batches"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "dict.view"
+      }
+    },
+    "/api/v1/dict-batches/{id}/basket": {
+      "post": {
+        "description": "권한: dict.request(자기 묶음). 화면이 GET …/plan의 items를 바구니에 담은 뒤 건수를 남긴다(업로드 이력 표시 — 목업 to-basket). rev + 1.",
+        "operationId": "dictBatchesMarkBasket",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DictBatchBasket"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "baselineId": "BL-20261116-0905",
+                  "basketN": 116,
+                  "by": "tmod",
+                  "byName": "김모델",
+                  "checkVer": 3,
+                  "counts": {
+                    "chg": 4,
+                    "conflict": 0,
+                    "err": 4,
+                    "missing": 0,
+                    "new": 112,
+                    "pick": 4,
+                    "pre": 0,
+                    "same": 4,
+                    "waitDiff": 0,
+                    "waitSame": 0
+                  },
+                  "createdAt": "2026-11-16T00:12:00Z",
+                  "dictRev": 120,
+                  "docs": [],
+                  "encoding": null,
+                  "errorCode": null,
+                  "errorMsg": null,
+                  "expiresAt": "2026-12-16T00:19:00Z",
+                  "fileBytes": 48213,
+                  "fileName": "요구사항_용어_1차.xlsx",
+                  "fileSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "fileType": "xlsx",
+                  "fixRev": 1,
+                  "holdLeft": 0,
+                  "holdNext": null,
+                  "id": "5b2f0c1e-8a7d-4c3b-9e21-6d4f8a0b7c19",
+                  "kind": "term",
+                  "lastStep": 5,
+                  "mode": "roundtrip",
+                  "no": "UP-2026-0007",
+                  "parentId": null,
+                  "progress": 100,
+                  "rev": 4,
+                  "roundTripAt": null,
+                  "rowsDone": 128,
+                  "rowsTotal": 128,
+                  "state": "임시 저장",
+                  "status": "ready",
+                  "submittedAt": null,
+                  "updatedAt": "2026-11-16T00:19:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DictBatch"
+                }
+              }
+            },
+            "description": "기록함"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_STALE_REVISION": {
+                    "value": {
+                      "code": "CONFLICT_STALE_REVISION",
+                      "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요"
+                    }
+                  },
+                  "CONFLICT_STATE": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "바구니로 보낸 건수 기록(MD-38)",
+        "tags": [
+          "dict-batches"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "CONFLICT_STALE_REVISION",
+          "CONFLICT_STATE",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "dict.request"
+      }
+    },
+    "/api/v1/dict-batches/{id}/discard": {
+      "post": {
+        "description": "권한: dict.view(자기 묶음 — 올린 사람만). 신청됨(진행 중 문서가 있음)이면 409 CONFLICT_STATE — 결재함에서 회수한다. status discarded · rev + 1.",
+        "operationId": "dictBatchesDiscard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "baselineId": "BL-20261116-0905",
+                  "basketN": null,
+                  "by": "tmod",
+                  "byName": "김모델",
+                  "checkVer": 3,
+                  "counts": {
+                    "chg": 4,
+                    "conflict": 0,
+                    "err": 4,
+                    "missing": 0,
+                    "new": 112,
+                    "pick": 4,
+                    "pre": 0,
+                    "same": 4,
+                    "waitDiff": 0,
+                    "waitSame": 0
+                  },
+                  "createdAt": "2026-11-16T00:12:00Z",
+                  "dictRev": 120,
+                  "docs": [],
+                  "encoding": null,
+                  "errorCode": null,
+                  "errorMsg": null,
+                  "expiresAt": "2026-12-16T00:19:00Z",
+                  "fileBytes": 48213,
+                  "fileName": "요구사항_용어_1차.xlsx",
+                  "fileSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "fileType": "xlsx",
+                  "fixRev": 1,
+                  "holdLeft": 0,
+                  "holdNext": null,
+                  "id": "5b2f0c1e-8a7d-4c3b-9e21-6d4f8a0b7c19",
+                  "kind": "term",
+                  "lastStep": 5,
+                  "mode": "roundtrip",
+                  "no": "UP-2026-0007",
+                  "parentId": null,
+                  "progress": 100,
+                  "rev": 4,
+                  "roundTripAt": null,
+                  "rowsDone": 128,
+                  "rowsTotal": 128,
+                  "state": "취소",
+                  "status": "discarded",
+                  "submittedAt": null,
+                  "updatedAt": "2026-11-16T00:19:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DictBatch"
+                }
+              }
+            },
+            "description": "취소함"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_STALE_REVISION": {
+                    "value": {
+                      "code": "CONFLICT_STALE_REVISION",
+                      "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요"
+                    }
+                  },
+                  "CONFLICT_STATE": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "묶음 취소(이력에 ‘취소’로 남는다 — 지우지 않음)",
+        "tags": [
+          "dict-batches"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "CONFLICT_STALE_REVISION",
+          "CONFLICT_STATE",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "dict.view"
+      }
+    },
+    "/api/v1/dict-batches/{id}/files/{variant}": {
+      "get": {
+        "description": "권한: dict.view(볼 수 있는 묶음 = 자기가 올린 것, 다른 사람 것은 excel.viewall(DA) — 못 보는 묶음은 404 NOT_FOUND(있는지 알리지 않음)). variant: original = 올린 원본(불변 키) · fixed = 보정본(고친 값 + ‘변경점’ 시트, 숨김 열 갱신 — 07 E4) · guide = 오류 · 수정 가이드(domain dictBatchGuideRows — 원본 행 번호 · 오류 칸 · 규칙 · 고치는 법, MD-38) · applied = 반영본(반영된 새 버전 · ID가 들어간 편집용 엑셀 — 연결 문서가 done이 아니면 409 CONFLICT_STATE). 내려받기 감사는 worker · api가 남긴다.",
+        "operationId": "dictBatchesDownload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "variant",
+            "required": true,
+            "schema": {
+              "enum": [
+                "original",
+                "fixed",
+                "guide",
+                "applied"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "text/csv; charset=utf-8": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "파일",
+            "headers": {
+              "Content-Disposition": {
+                "description": "attachment; filename*=UTF-8''요구사항_용어_1차_오류가이드.xlsx",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_STATE": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — CONFLICT_STATE"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "파일 — 원본 · 보정본 · 오류 가이드 · 반영본",
+        "tags": [
+          "dict-batches"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "CONFLICT_STATE",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "dict.view"
+      }
+    },
+    "/api/v1/dict-batches/{id}/fixes": {
+      "post": {
+        "description": "권한: dict.request(자기 묶음 — 남의 묶음은 고칠 수 없다, 404). 모든 고치기는 같은 재판정(rules classifyDictRow — 결재 재검사 checkItem · 용어는 다시 분해, 07 E3). preview = true면 저장 없이 판정만 돌려준다(자동 수정 · 찾아 바꾸기 미리보기의 서버 검증). 건너뛴 행(skipped): 결재 대기 · 충돌 · 빠짐 행의 값 · 계산 칸 · 짝짓기 키(ID가 있는 행의 이름 · 사전에 있는 코드값) · 바꾼 뒤 규칙에 맞지 않는 칸(목업 FR_SKIP). 저장하면 fixed(파일 값)를 남기고 fix_rev + 1 · rev + 1 · counts 갱신 · 임시 저장 만료 30일 연장. 상태가 ready가 아니면 409 CONFLICT_STATE.",
+        "operationId": "dictBatchesFix",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DictBatchFixes"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "counts": {
+                    "chg": 4,
+                    "conflict": 0,
+                    "err": 3,
+                    "missing": 0,
+                    "new": 113,
+                    "pick": 4,
+                    "pre": 0,
+                    "same": 4,
+                    "waitDiff": 0,
+                    "waitSame": 0
+                  },
+                  "fixRev": 2,
+                  "rev": 4,
+                  "rows": [
+                    {
+                      "bad": null,
+                      "cands": null,
+                      "choice": null,
+                      "doc": null,
+                      "fixed": {
+                        "dom": "연월일C9"
+                      },
+                      "itemId": null,
+                      "itemVer": null,
+                      "n": 11,
+                      "old": null,
+                      "pick": null,
+                      "probs": null,
+                      "r": 12,
+                      "rule": null,
+                      "st": "new",
+                      "three": null,
+                      "unuseWhy": null,
+                      "values": {
+                        "abbr": "PRJ_END_YMD",
+                        "desc": "프로젝트 종료 날짜",
+                        "dom": "연월일C8",
+                        "name": "프로젝트종료일자"
+                      },
+                      "warn": null,
+                      "why": "신규",
+                      "word": null
+                    }
+                  ],
+                  "skipped": []
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DictBatchFixResult"
+                }
+              }
+            },
+            "description": "다시 판정한 행"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_STALE_REVISION": {
+                    "value": {
+                      "code": "CONFLICT_STALE_REVISION",
+                      "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요"
+                    }
+                  },
+                  "CONFLICT_STATE": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "보정 저장 · 자동 수정 · 찾아 바꾸기 · 후보 선택 · 충돌/빠짐 선택(같은 재판정)",
+        "tags": [
+          "dict-batches"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "CONFLICT_STALE_REVISION",
+          "CONFLICT_STATE",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "dict.request"
+      }
+    },
+    "/api/v1/dict-batches/{id}/mapping": {
+      "put": {
+        "description": "권한: dict.view(볼 수 있는 묶음 = 자기가 올린 것, 다른 사람 것은 excel.viewall(DA) — 못 보는 묶음은 404 NOT_FOUND(있는지 알리지 않음)). overrides = 열 번호 → 키 | null(rules mapHeaders overrides — 명세에 없는 키는 400 VALIDATION_FORMAT). 필수 열이 여전히 없으면 묶음 failed(HEADER_MISSING). 상태가 ready · failed가 아니면 409 CONFLICT_STATE. rev가 다르면 409 CONFLICT_STALE_REVISION.",
+        "operationId": "dictBatchesUpdateMapping",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DictBatchMapping"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "baselineId": "BL-20261116-0905",
+                  "basketN": null,
+                  "by": "tmod",
+                  "byName": "김모델",
+                  "checkVer": 3,
+                  "counts": null,
+                  "createdAt": "2026-11-16T00:12:00Z",
+                  "dictRev": 120,
+                  "docs": [],
+                  "encoding": null,
+                  "errorCode": null,
+                  "errorMsg": null,
+                  "expiresAt": "2026-12-16T00:19:00Z",
+                  "fileBytes": 48213,
+                  "fileName": "요구사항_용어_1차.xlsx",
+                  "fileSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "fileType": "xlsx",
+                  "fixRev": 0,
+                  "holdLeft": 0,
+                  "holdNext": null,
+                  "id": "5b2f0c1e-8a7d-4c3b-9e21-6d4f8a0b7c19",
+                  "kind": "term",
+                  "lastStep": 4,
+                  "mode": "roundtrip",
+                  "no": "UP-2026-0007",
+                  "parentId": null,
+                  "progress": 31,
+                  "rev": 1,
+                  "roundTripAt": null,
+                  "rowsDone": 40,
+                  "rowsTotal": 128,
+                  "state": "검증 중",
+                  "status": "reading",
+                  "submittedAt": null,
+                  "updatedAt": "2026-11-16T00:19:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DictBatch"
+                }
+              }
+            },
+            "description": "다시 읽는 중"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_STALE_REVISION": {
+                    "value": {
+                      "code": "CONFLICT_STALE_REVISION",
+                      "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요"
+                    }
+                  },
+                  "CONFLICT_STATE": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "열 매핑 고치기(3단계) — 다시 읽는다(202)",
+        "tags": [
+          "dict-batches"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "CONFLICT_STALE_REVISION",
+          "CONFLICT_STATE",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "dict.view"
+      }
+    },
+    "/api/v1/dict-batches/{id}/plan": {
+      "get": {
+        "description": "권한: dict.view(볼 수 있는 묶음 = 자기가 올린 것, 다른 사람 것은 excel.viewall(DA) — 못 보는 묶음은 404 NOT_FOUND(있는지 알리지 않음)). rules dictBatchPlan · dictBatchDocSub · dictBatchItems. blocks = 신청을 막는 이유(검증 뒤 기준 바뀜 · 사용 중지 사유 없음 · 신청할 행 없음 — 목업 blk). token = 지금 입력 지문(domain dictBatchTokenBody의 sha256) — 신청 때 그대로 보낸다. 바구니로 보내기(MD-38 · DX-16)는 화면이 items를 바구니에 담고 POST …/basket으로 건수만 남긴다.",
+        "operationId": "dictBatchesGetPlan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "blocks": [],
+                  "items": [
+                    {
+                      "abbr": "DLVRBL_APRV_YMD",
+                      "desc": "발주처가 산출물을 승인한 날짜",
+                      "dom": "연월일C8",
+                      "key": "r2",
+                      "kind": "term",
+                      "name": "산출물승인일자",
+                      "op": "add",
+                      "parts": [
+                        "산출물",
+                        "승인",
+                        "일자"
+                      ],
+                      "rows": [
+                        2
+                      ]
+                    },
+                    {
+                      "abbr": "DLVRBL_SBMTR_NM",
+                      "desc": "산출물을 제출한 사람의 이름",
+                      "dom": "명V100",
+                      "id": "T-0425",
+                      "key": "r4",
+                      "kind": "term",
+                      "name": "산출물제출자명",
+                      "op": "change",
+                      "rows": [
+                        4
+                      ],
+                      "ver": 2
+                    }
+                  ],
+                  "sub": {
+                    "chg": 4,
+                    "conflict": 0,
+                    "ex": 8,
+                    "hold": 0,
+                    "new": 112,
+                    "pick": 4,
+                    "unuse": 0
+                  },
+                  "token": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DictBatchPlan"
+                }
+              }
+            },
+            "description": "신청 계획"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "신청 계획(6단계) · 바구니로 보내기 항목",
+        "tags": [
+          "dict-batches"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "dict.view"
+      }
+    },
+    "/api/v1/dict-batches/{id}/revalidate": {
+      "post": {
+        "description": "권한: dict.request(자기 묶음). holds = false: 같은 묶음을 현재 사전 · 검수 기준으로 다시 판정(고친 값 유지 — 목업 revalidate) → 202 묶음(reading). holds = true: 보류 행(dict_batch_holds 중 풀리지 않은 것)을 새 묶음(parentId = 이 묶음)으로 옮겨 검증하고 이 묶음 holdNext를 채운다 → 202 새 묶음. 앞선 신청이 끝나면 worker가 wait_doc으로 찾아 알림을 보낸다(07 E2). 보류 행이 없으면 409 CONFLICT_STATE.",
+        "operationId": "dictBatchesRevalidate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "같은 제출 재시도를 한 번만 처리하는 키(0006)",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "description": "읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DictBatchRevalidate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "baselineId": "BL-20261116-0905",
+                  "basketN": null,
+                  "by": "tmod",
+                  "byName": "김모델",
+                  "checkVer": 3,
+                  "counts": null,
+                  "createdAt": "2026-11-16T00:12:00Z",
+                  "dictRev": 120,
+                  "docs": [],
+                  "encoding": null,
+                  "errorCode": null,
+                  "errorMsg": null,
+                  "expiresAt": "2026-12-16T00:19:00Z",
+                  "fileBytes": 48213,
+                  "fileName": "요구사항_용어_1차.xlsx",
+                  "fileSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "fileType": "xlsx",
+                  "fixRev": 0,
+                  "holdLeft": 0,
+                  "holdNext": null,
+                  "id": "5b2f0c1e-8a7d-4c3b-9e21-6d4f8a0b7c19",
+                  "kind": "term",
+                  "lastStep": 4,
+                  "mode": "roundtrip",
+                  "no": "UP-2026-0007",
+                  "parentId": null,
+                  "progress": 31,
+                  "rev": 1,
+                  "roundTripAt": null,
+                  "rowsDone": 40,
+                  "rowsTotal": 128,
+                  "state": "검증 중",
+                  "status": "reading",
+                  "submittedAt": null,
+                  "updatedAt": "2026-11-16T00:19:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DictBatch"
+                }
+              }
+            },
+            "description": "검증하는 중"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_DUPLICATE": {
+                    "value": {
+                      "code": "CONFLICT_DUPLICATE",
+                      "message": "등록하지 않았습니다. 같은 {label}이(가) 이미 있습니다. 다른 값을 입력하세요"
+                    }
+                  },
+                  "CONFLICT_STALE_REVISION": {
+                    "value": {
+                      "code": "CONFLICT_STALE_REVISION",
+                      "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요"
+                    }
+                  },
+                  "CONFLICT_STATE": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "다시 검증 — 현재 기준으로(고친 값 유지) · 보류 행만 새 묶음으로(이어서)",
+        "tags": [
+          "dict-batches"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "CONFLICT_STALE_REVISION",
+          "CONFLICT_DUPLICATE",
+          "CONFLICT_STATE",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "dict.request"
+      }
+    },
+    "/api/v1/dict-batches/{id}/rows": {
+      "get": {
+        "description": "권한: dict.view. 볼 수 있는 묶음 = 자기가 올린 것, 다른 사람 것은 excel.viewall(DA) — 못 보는 묶음은 404 NOT_FOUND(있는지 알리지 않음). st = 분류 필터(여러 개), q = 이름 · 약어 · 코드값 포함 검색(찾아 바꾸기 ‘보이는 행’). 키셋 커서 = 마지막 순번 n(domain encodeRowsCursor) — 10만 행도 OFFSET 없이. limit 기본 200 · 최대 1000. total = 필터에 맞는 행 수. 읽는 중(reading)이면 이미 적재된 행까지.",
+        "operationId": "dictBatchesListRows",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "앞 쪽 응답의 nextCursor(마지막 순번 n). 첫 쪽은 비운다",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "pattern": "^\\d{1,9}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "st",
+            "required": false,
+            "schema": {
+              "items": {
+                "$ref": "#/components/schemas/DictRowState"
+              },
+              "type": "array"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "items": [
+                    {
+                      "bad": null,
+                      "cands": null,
+                      "choice": null,
+                      "doc": null,
+                      "fixed": null,
+                      "itemId": null,
+                      "itemVer": null,
+                      "n": 1,
+                      "old": null,
+                      "pick": null,
+                      "probs": null,
+                      "r": 2,
+                      "rule": null,
+                      "st": "new",
+                      "three": null,
+                      "unuseWhy": null,
+                      "values": {
+                        "abbr": "DLVRBL_APRV_YMD",
+                        "desc": "발주처가 산출물을 승인한 날짜",
+                        "dom": "연월일C8",
+                        "name": "산출물승인일자"
+                      },
+                      "warn": null,
+                      "why": "신규",
+                      "word": null
+                    },
+                    {
+                      "bad": null,
+                      "cands": null,
+                      "choice": null,
+                      "doc": null,
+                      "fixed": null,
+                      "itemId": "T-0425",
+                      "itemVer": 2,
+                      "n": 3,
+                      "old": {
+                        "desc": "제출자 이름"
+                      },
+                      "pick": null,
+                      "probs": null,
+                      "r": 4,
+                      "rule": null,
+                      "st": "chg",
+                      "three": null,
+                      "unuseWhy": null,
+                      "values": {
+                        "abbr": "DLVRBL_SBMTR_NM",
+                        "desc": "산출물을 제출한 사람의 이름",
+                        "dom": "명V100",
+                        "name": "산출물제출자명"
+                      },
+                      "warn": null,
+                      "why": "변경",
+                      "word": null
+                    },
+                    {
+                      "bad": null,
+                      "cands": [
+                        "검사+결과+의견+내용 · INSP_RSLT_OPNN_CN",
+                        "검+사결과+의견+내용 · GM_SRSLT_OPNN_CN"
+                      ],
+                      "choice": null,
+                      "doc": null,
+                      "fixed": null,
+                      "itemId": null,
+                      "itemVer": null,
+                      "n": 9,
+                      "old": null,
+                      "pick": null,
+                      "probs": null,
+                      "r": 10,
+                      "rule": null,
+                      "st": "pick",
+                      "three": null,
+                      "unuseWhy": null,
+                      "values": {
+                        "desc": "검사 결과에 대한 의견",
+                        "dom": "내용V1000",
+                        "name": "검사결과의견내용"
+                      },
+                      "warn": null,
+                      "why": "분해 후보 2개(MD-09)",
+                      "word": null
+                    },
+                    {
+                      "bad": "dom",
+                      "cands": null,
+                      "choice": null,
+                      "doc": null,
+                      "fixed": null,
+                      "itemId": null,
+                      "itemVer": null,
+                      "n": 11,
+                      "old": null,
+                      "pick": null,
+                      "probs": null,
+                      "r": 12,
+                      "rule": "D-NOTFOUND",
+                      "st": "err",
+                      "three": null,
+                      "unuseWhy": null,
+                      "values": {
+                        "abbr": "PRJ_END_YMD",
+                        "desc": "프로젝트 종료 날짜",
+                        "dom": "연월일C9",
+                        "name": "프로젝트종료일자"
+                      },
+                      "warn": null,
+                      "why": "도메인 '연월일C9'이 사전에 없음",
+                      "word": null
+                    },
+                    {
+                      "bad": null,
+                      "cands": null,
+                      "choice": null,
+                      "doc": null,
+                      "fixed": null,
+                      "itemId": "T-0201",
+                      "itemVer": 3,
+                      "n": 8,
+                      "old": null,
+                      "pick": null,
+                      "probs": null,
+                      "r": 9,
+                      "rule": null,
+                      "st": "conflict",
+                      "three": [
+                        {
+                          "base": "수주한 금액",
+                          "cur": "계약 수주 금액(부가세 포함)",
+                          "field": "desc",
+                          "file": "계약 수주 금액"
+                        }
+                      ],
+                      "unuseWhy": null,
+                      "values": {
+                        "abbr": "WINCON_AMT",
+                        "desc": "계약 수주 금액",
+                        "dom": "금액N15",
+                        "name": "수주금액"
+                      },
+                      "warn": null,
+                      "why": "내려받은 뒤 설명 변경(V3 → V4)",
+                      "word": null
+                    }
+                  ],
+                  "nextCursor": "11",
+                  "total": 128
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DictBatchRowPage"
+                }
+              }
+            },
+            "description": "행 쪽"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "결과 행 쪽 — 분류 필터 · 키셋(가상화 표)",
+        "tags": [
+          "dict-batches"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "dict.view"
+      }
+    },
+    "/api/v1/dict-batches/{id}/submit": {
+      "post": {
+        "description": "권한: dict.request(자기 묶음). 한 트랜잭션(설계 §13.4 · approval 소유): 토큰 다시 계산 → 다르면 409 DICT_BATCH_CHANGED(detail.what · rows — 달라진 행만 다시 확인, 07 E2) → 신청 행을 rules classifyDictRow로 다시 판정 → 항목 예약(dict.item_reservations) → appr.documents(type dict, batch_id · batch_part 0, key = domain apprDocKey({ type: 'dict', batch: no, part: 0 }), title = domain dictBatchDocTitle(kind, 신청 행 수, file, 결재 항목 수)) + doc_items(= rules dictBatchItems — 계획의 items와 같은 항목, parts · ver 포함) → 보류 행을 dict_batch_holds에(wait_doc = 판정 waitDoc — 볼 수 없는 문서도 문서 ID) → 묶음 status submitted. 묶음마다 문서 하나(batch_part 0 — 코드 그룹마다 문서를 나누지 않는다). 그 문서 안에서 단어 · 도메인 · 용어는 행 하나 = 결재 항목 하나, 코드값은 코드 그룹 하나 = 결재 항목 하나(목업 excel-import 957 · 07 §4). 변경 · 미사용 항목의 ver = 판정 때 현재 사전 버전(기준본 버전이 아님 — 병합 결과를 결재 버전 검사가 받는다). 같은 항목 ID에 다른 문서의 수정 예약이 있는 행은 판정에서 보류(waitDiff)라 신청에 들어가지 않는다. 경고 행이 있는데 ackWarn이 아니면 400 VALIDATION_REQUIRED_INPUT(field ackWarn), 사유 없으면 field why. 신청할 행이 없거나 상태가 ready가 아니면 409 CONFLICT_STATE. 같은 묶음 진행 중 문서가 있으면 409 CONFLICT_DUPLICATE(documents_key_open_uq). 반려 · 회수 뒤에는 같은 묶음을 고쳐 다시 신청 → 새 신청번호(MD-21).",
+        "operationId": "dictBatchesSubmit",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "같은 제출 재시도를 한 번만 처리하는 키(0006)",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "description": "읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DictBatchSubmit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "batch": {
+                    "baselineId": "BL-20261116-0905",
+                    "basketN": null,
+                    "by": "tmod",
+                    "byName": "김모델",
+                    "checkVer": 3,
+                    "counts": {
+                      "chg": 4,
+                      "conflict": 0,
+                      "err": 4,
+                      "missing": 0,
+                      "new": 112,
+                      "pick": 4,
+                      "pre": 0,
+                      "same": 4,
+                      "waitDiff": 0,
+                      "waitSame": 0
+                    },
+                    "createdAt": "2026-11-16T00:12:00Z",
+                    "dictRev": 120,
+                    "docs": [
+                      {
+                        "id": "REQ-2026-0016",
+                        "n": 120,
+                        "part": 0,
+                        "step": "da",
+                        "sub": {
+                          "chg": 4,
+                          "conflict": 0,
+                          "ex": 8,
+                          "hold": 0,
+                          "new": 112,
+                          "pick": 4,
+                          "unuse": 0
+                        },
+                        "title": "엑셀 일괄 — 용어 120건 (요구사항_용어_1차.xlsx)"
+                      }
+                    ],
+                    "encoding": null,
+                    "errorCode": null,
+                    "errorMsg": null,
+                    "expiresAt": "2026-12-16T00:19:00Z",
+                    "fileBytes": 48213,
+                    "fileName": "요구사항_용어_1차.xlsx",
+                    "fileSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                    "fileType": "xlsx",
+                    "fixRev": 1,
+                    "holdLeft": 0,
+                    "holdNext": null,
+                    "id": "5b2f0c1e-8a7d-4c3b-9e21-6d4f8a0b7c19",
+                    "kind": "term",
+                    "lastStep": 6,
+                    "mode": "roundtrip",
+                    "no": "UP-2026-0007",
+                    "parentId": null,
+                    "progress": 100,
+                    "rev": 4,
+                    "roundTripAt": null,
+                    "rowsDone": 128,
+                    "rowsTotal": 128,
+                    "state": "신청됨",
+                    "status": "submitted",
+                    "submittedAt": "2026-11-16T00:20:00Z",
+                    "updatedAt": "2026-11-16T00:19:00Z"
+                  },
+                  "docs": [
+                    {
+                      "id": "REQ-2026-0016",
+                      "n": 120,
+                      "part": 0,
+                      "step": "da",
+                      "sub": {
+                        "chg": 4,
+                        "conflict": 0,
+                        "ex": 8,
+                        "hold": 0,
+                        "new": 112,
+                        "pick": 4,
+                        "unuse": 0
+                      },
+                      "title": "엑셀 일괄 — 용어 120건 (요구사항_용어_1차.xlsx)"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DictBatchSubmitResult"
+                }
+              }
+            },
+            "description": "신청함"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "VALIDATION_REQUIRED_INPUT": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "{label}을(를) 입력하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_DUPLICATE": {
+                    "value": {
+                      "code": "CONFLICT_DUPLICATE",
+                      "message": "등록하지 않았습니다. 같은 {label}이(가) 이미 있습니다. 다른 값을 입력하세요"
+                    }
+                  },
+                  "CONFLICT_STALE_REVISION": {
+                    "value": {
+                      "code": "CONFLICT_STALE_REVISION",
+                      "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요"
+                    }
+                  },
+                  "CONFLICT_STATE": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
+                    }
+                  },
+                  "DICT_BATCH_CHANGED": {
+                    "value": {
+                      "code": "DICT_BATCH_CHANGED",
+                      "message": "신청하지 않았습니다. 검증한 뒤 기준이 바뀌었습니다. [다시 검증]한 뒤 신청하세요"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · DICT_BATCH_CHANGED"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "엑셀 일괄 신청 — 결재 문서(엑셀 일괄 종류)를 만든다",
+        "tags": [
+          "dict-batches"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_REQUIRED_INPUT",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "CONFLICT_STALE_REVISION",
+          "CONFLICT_DUPLICATE",
+          "CONFLICT_STATE",
+          "DICT_BATCH_CHANGED",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "dict.request"
+      }
+    },
+    "/api/v1/dict-exports": {
+      "post": {
+        "description": "권한: dict.view. 07 E1: 시트 안내 · 종류 · 목록, 각 행에 숨김 · 보호 열(항목 ID · 버전 · 기준본 · 행 서명 — domain DICT_BATCH_HIDDEN_KEYS · dictRowSigBody의 HMAC), 계산 칸 잠금, 진행 중 신청은 승인된 값 + ‘진행 중 신청 REQ-…’ 열. 기관 사전만(공통은 참고 시트). scope filter · org면 intake.dict_baselines + dict_baseline_items(항목 ID · 버전)에 기록하고 X-Baseline-Id 헤더 · 파일 이름에 기준 시각(KDA표준사전_용어_20261118-0930_기준.xlsx), blank(빈 양식)는 기록 없음.",
+        "operationId": "dictExportsCreate",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DictExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "편집용 엑셀",
+            "headers": {
+              "Content-Disposition": {
+                "description": "attachment; filename*=UTF-8''KDA표준사전_용어_20261118-0930_기준.xlsx",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Baseline-Id": {
+                "description": "기록한 기준본 ID(blank면 없음)",
+                "schema": {
+                  "pattern": "^BL-\\d{8}-\\d{4}(-[0-9a-z]{1,8})?$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "편집용 내려받기 — 기준본을 기록하고 편집용 엑셀을 돌려준다",
+        "tags": [
+          "dict-batches"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "dict.view"
       }
     },
     "/api/v1/dictionary/changes": {

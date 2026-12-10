@@ -16,6 +16,8 @@ import { ModelVersionsModule } from '../model-versions/model-versions.module.js'
 @Module({
   imports: [ModelVersionsModule],
   controllers: [ApprovalsController],
+  // 엑셀 일괄 신청(T-P3-103 dict-batch)이 같은 트랜잭션에서 사전 신청 공개 명령(createDict)을 부른다(§13.4 · §13.5)
+  exports: [ApprovalsService],
   providers: [ApprovalsService, { provide: APPR_APPLY, useClass: ApplyService }, { provide: APPR_ITEM_CHECK, useClass: RulesItemCheck }, { provide: APPR_MODEL_EFFECTS, useClass: ModelEffectsService }],
 })
 export class ApprovalsModule {}
