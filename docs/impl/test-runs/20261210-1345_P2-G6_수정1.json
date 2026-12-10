@@ -1,0 +1,900 @@
+{
+ "schema": 2,
+ "file": "20261210-1345_P2-G6_수정1",
+ "run": "2026-12-10T04-45-55-138Z",
+ "at": "2026-12-10T04:45:55.141Z",
+ "finishedAt": "2026-12-10T06:53:53.487Z",
+ "durationSec": 7678.3,
+ "commit": "30548326ad890ea991a133650621e2e8efe59011",
+ "dirty": false,
+ "changedDuringRun": true,
+ "inputsHash": "32a0557da5df873f9b29776cce5d1b19b6e2540c3a297cdf61ed81677ba054a9",
+ "gate": "G6",
+ "task": null,
+ "phase": "P2",
+ "round": "1",
+ "model": "조정자 claude-opus-5-5 · high",
+ "currentPhase": "P2",
+ "strictSkip": false,
+ "deferredOff": null,
+ "verdict": "실패",
+ "totals": {
+  "passed": 8823,
+  "failed": 65,
+  "skipped": 30,
+  "notRun": 0,
+  "flaky": 0,
+  "deferred": 79
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 1,
+   "result": true,
+   "passed": 6673,
+   "failed": 2,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "integration": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 936,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "playwright": {
+   "exitCode": 1,
+   "result": true,
+   "passed": 1214,
+   "failed": 63,
+   "skipped": 30,
+   "notRun": 0,
+   "flaky": 0,
+   "deferred": 79
+  }
+ },
+ "failures": [
+  {
+   "runner": "vitest",
+   "title": "목업 상태 시험 생성 › 목업 예시 데이터 상태(T-P2-G6F13) › 준비 데이터를 쓰는 P2 상태는 실행하고 뒤 단계는 fixme로 남긴다",
+   "ids": [],
+   "file": "scripts/test/states-gen.test.ts",
+   "message": "AssertionError: MS-approvals-2: expected 'P3' to be 'P2' // Object.is equality"
+  },
+  {
+   "runner": "vitest",
+   "title": "목업 상태 시험 생성 › 추적 수집기가 전체 상태의 기대 계정과 활성·fixme 선언을 인식한다",
+   "ids": [],
+   "file": "scripts/test/states-gen.test.ts",
+   "message": "AssertionError: expected '// 자동 생성. npm run e2e:states:gen\\nimp…' to be '// 자동 생성. npm run e2e:states:gen\\nimp…' // Object.is equality"
+  },
+  {
+   "runner": "playwright",
+   "title": "표준 사전 검색 성능 기준선(T11) › [SC-10][ST-R03][F-333] 시드 1.66만 건 — 검색 종류별 API p50 · p95 · DB 실행 시간 · 실행 계획(23 §6 #1)",
+   "ids": [
+    "SC-10",
+    "ST-R03",
+    "F-333"
+   ],
+   "file": "perf/dict-search-perf.spec.ts",
+   "message": "SyntaxError: The requested module '@neodb/domain' does not provide an export named 'ALL_SYSTEMS'"
+  },
+  {
+   "runner": "playwright",
+   "title": "표준 사전 검색 성능 기준선(T11) › [SC-10][ST-R03][F-297][F-302][F-333] 합성 기관 용어를 더한 50,000건 — 같은 검색어 · 같은 측정",
+   "ids": [
+    "SC-10",
+    "ST-R03",
+    "F-297",
+    "F-302",
+    "F-333"
+   ],
+   "file": "perf/dict-search-perf.spec.ts",
+   "message": "SyntaxError: The requested module '@neodb/domain' does not provide an export named 'ALL_SYSTEMS'"
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-077] 항목 탭 · 모델 — ‘연결된 용어 신청 n’ 표(속성 · 신청 링크 · 단계) · DA 단계(최종 있음) 안내",
+   "ids": [
+    "BH-approvals-077"
+   ],
+   "file": "behaviors/approvals-g6b11-b.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-167] 모델 확정 신청 상세 · 결재 중 — ‘결재 중에는 이 업무 영역의 편집 · 가져오기 취소 · 작업본 되돌리기가 막힙니다 …’",
+   "ids": [
+    "BH-approvals-167"
+   ],
+   "file": "behaviors/approvals-g6b11-b.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-086] 검사 결과 탭 · 모델 — 신청 시점(문서에 고정한 check) · 제출 모델 재검사(오늘 판정) 두 열 실제 값 · 경고 · 묶음별 막음 · 연결 신청 행",
+   "ids": [
+    "BH-approvals-086"
+   ],
+   "file": "behaviors/approvals-g6b11-b.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-160] 제출 사본 항목 탭 — 직전 확정본(vN-1)이 없으면 ‘v0 확정본 사본이 없어 변경 표시는 하지 않습니다.’",
+   "ids": [
+    "BH-approvals-160"
+   ],
+   "file": "behaviors/approvals-g6b11-b.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-165] 제출 사본 · 항목 표는 지운 항목(지운 엔터티)을 보이지 않음",
+   "ids": [
+    "BH-approvals-165"
+   ],
+   "file": "behaviors/approvals-g6b11-b.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-161] 제출 사본 항목 탭 · 거르기 — 물리명으로 줄 거름 · 포커스 유지 · 개수 줄 ‘· 보이는 행 n · 검색: …’ · Esc 지움 · 없음 문구 · 직전 확정본 없으면 변경분만 흐림 + 툴팁",
+   "ids": [
+    "BH-approvals-161"
+   ],
+   "file": "behaviors/approvals-g6b11-b.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-159] 제출 사본 항목 탭(처음 열 때) — ‘제출 사본(일시)의 항목입니다 — 조회 전용.’ · 엔터티 묶음 줄 · 속성 · 컬럼 · 타입 · 길이 · 소수점 · 설명 표 · 개수 줄 ‘엔터티 n · 속성 m · 변경 k’",
+   "ids": [
+    "BH-approvals-159"
+   ],
+   "file": "behaviors/approvals-g6b11-b.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-134] 변경 비교 창 — 직전 확정본 사본이 없으면 ‘v0 확정본 사본이 없어 비교할 수 없습니다. 제출 사본은 [ERD로 보기]에서 확인하세요.’",
+   "ids": [
+    "BH-approvals-134"
+   ],
+   "file": "behaviors/approvals-g6b11-b.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-136] 변경 비교 창 — ×는 창을 닫고 · ‘ERD로 보기’는 model?area=…&snap=ID로 이동",
+   "ids": [
+    "BH-approvals-136"
+   ],
+   "file": "behaviors/approvals-g6b11-b.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-102][BH-approvals-103] 승인 창 · 진행 중 연결 용어 신청 — 확인 체크(열 때마다 해제) · 체크 없이 승인하면 오류 · 승인 안 됨",
+   "ids": [
+    "BH-approvals-102",
+    "BH-approvals-103"
+   ],
+   "file": "behaviors/approvals-g6b11-b.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-095][BH-approvals-113] 확정 단계 · 연결 용어 신청 진행 중 — 바닥 빨간 글 · 반려 · 흐린 승인(툴팁) · 승인 실행하면 오류 + ‘REQ 열기’",
+   "ids": [
+    "BH-approvals-095",
+    "BH-approvals-113"
+   ],
+   "file": "behaviors/approvals-g6b11-b.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-163] 완료된 용어 신청을 신청자(model.edit)가 열면 초록 띠 ‘승인된 용어를 모델에 반영하세요.’ + 표준 맞추기에서 반영 · model.edit 없는 사람은 숨김",
+   "ids": [
+    "BH-approvals-163"
+   ],
+   "file": "behaviors/approvals-g6b11-b.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-119] 모델 확정의 마지막 단계 승인 — 확정본(vN) · ‘최종 승인. 확정본(vN)이 만들어졌습니다 …’ + 이 확정본으로 DDL",
+   "ids": [
+    "BH-approvals-119"
+   ],
+   "file": "behaviors/approvals-g6b11-b.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-097] 완료 모델 문서 바닥 — ‘완료 · 일시 이름’ + ‘이 확정본으로 DDL’(ddl?area&snap) · ‘vN 확정본 보기’(model?area&snap)",
+   "ids": [
+    "BH-approvals-097"
+   ],
+   "file": "behaviors/approvals-g6b11-b.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-166] 확정본 비교 — 같은 물리명을 지우고 다시 만든 테이블 ‘같은 테이블명을 지우고 다시 만듦 — 운영 데이터 확인 필요’ · 컬럼은 ‘재추가’ 배지",
+   "ids": [
+    "BH-approvals-166"
+   ],
+   "file": "behaviors/approvals-g6b11-b.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-161] 제출 사본 항목 탭 · 변경분만 — 켜고 끔(aria-pressed) · 추가 · 변경 · 삭제 줄만 · 개수 줄 ‘· 변경분만’",
+   "ids": [
+    "BH-approvals-161"
+   ],
+   "file": "behaviors/approvals-g6b11-b.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-160] 제출 사본 항목 탭(직전 확정본 있음) — ‘추가’ · ‘변경’ · ‘삭제’ 배지 · 바뀐 칸 새 값 + 툴팁 ‘v1: 값’ · 지운 속성은 취소선 줄",
+   "ids": [
+    "BH-approvals-160"
+   ],
+   "file": "behaviors/approvals-g6b11-b.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-133] 변경 비교 창 — 링크 ‘v1 대비 변경’ → 제목 ‘v1 확정본 대비 변경 · v2 (ID)’ · 구분 · 대상 · v1 · v2 표",
+   "ids": [
+    "BH-approvals-133"
+   ],
+   "file": "behaviors/approvals-g6b11-b.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-114] 승인 실행 · 모델 · 최종 단계 — DA 승인 뒤 연결 신청이 반려된 제출 사본을 최종 승인에서도 재검사 → 실패 알림 · 이력(같은 나눔)",
+   "ids": [
+    "BH-approvals-114"
+   ],
+   "file": "behaviors/approvals-g6b11-b.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-114] 승인 실행 · 모델 · DA 단계 — 반려된 연결 신청이 있는 제출 사본 재검사 실패 → 이력 ‘재검사 실패. 승인 취소’ + 오류(같은 나눔)",
+   "ids": [
+    "BH-approvals-114"
+   ],
+   "file": "behaviors/approvals-g6b11-b.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-081] 검사 결과 탭 — ‘검수 기준: 신청 시점 vA · 현재 vB’(같은 판이면 두 값 같고 ‘바뀌어’ 안내 · 비교 링크 없음) · [기준 보기] 링크",
+   "ids": [
+    "BH-approvals-081"
+   ],
+   "file": "behaviors/approvals-g6b11.spec.ts",
+   "message": "Error: expect(locator).toContainText(expected) failed"
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-087] 영향 탭(사전) — 합계 줄 ‘모델 컬럼 · 기대는 항목 · 주의’ · 신규 ‘사용하는 모델 컬럼 0곳’ · 단어를 쓰는 용어 n건과 이름",
+   "ids": [
+    "BH-approvals-087"
+   ],
+   "file": "behaviors/approvals-g6b11.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-088] 영향 탭(사전) — 기존 항목의 약어가 바뀌는 변경 신청이면 ‘이름·약어·규격이 바뀜 — 사용처 다시 판정 필요’ 경고",
+   "ids": [
+    "BH-approvals-088"
+   ],
+   "file": "behaviors/approvals-g6b11.spec.ts",
+   "message": "Error: expect(locator).toContainText(expected) failed"
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-117] DA 승인(최종 있는 결재선) — 최종 승인 단계로 · ‘DA 승인. 최종 승인 담당자 n명에게 알렸습니다’",
+   "ids": [
+    "BH-approvals-117"
+   ],
+   "file": "behaviors/approvals-g6b11.spec.ts",
+   "message": "Error: expect(received).toBe(expected) // Object.is equality"
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-131] 대기함 연속 처리 — 다음 문서 자동 열기 · 합친 알림 ‘(결과) · 다음 문서(ID)를 열었습니다’ + 실행 취소 · 포커스 선택 행",
+   "ids": [
+    "BH-approvals-131"
+   ],
+   "file": "behaviors/approvals-g6b11.spec.ts",
+   "message": "Error: expect(locator).toBeVisible() failed"
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-131] 대기함 — 필터에 맞는 마지막 문서 처리 — ‘… · 필터에 맞는 대기 문서가 없습니다 · 남은 대기 n건’(또는 ‘대기함을 모두 처리했습니다’) + 실행 취소",
+   "ids": [
+    "BH-approvals-131"
+   ],
+   "file": "behaviors/approvals-g6b11.spec.ts",
+   "message": "Error: expect(locator).toBeVisible() failed"
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-132] 대기함 알림의 ‘실행 취소’ — 그 결정 전 상태로 되돌리고 그 문서를 다시 엶",
+   "ids": [
+    "BH-approvals-132"
+   ],
+   "file": "behaviors/approvals-g6b11.spec.ts",
+   "message": "TimeoutError: locator.click: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-132] 실행 취소 거부 · 이후에 다른 결재를 처리함 — ‘이후에 다른 결재를 처리해 이 결정은 되돌릴 수 없습니다’ · 앞 결정 그대로",
+   "ids": [
+    "BH-approvals-132"
+   ],
+   "file": "behaviors/approvals-g6b11.spec.ts",
+   "message": "TimeoutError: locator.click: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-132] 실행 취소 거부 · 그사이 다른 화면에서 같은 데이터가 바뀜 — ‘그사이 다른 화면에서 바뀐 내용이 있어 되돌리지 않았습니다’ · 최신 상태 그대로",
+   "ids": [
+    "BH-approvals-132"
+   ],
+   "file": "behaviors/approvals-g6b11.spec.ts",
+   "message": "TimeoutError: locator.click: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-108] 신청자가 아닌 최종 승인자가 없을 때 자기 승인 — ‘자기 승인은 신청자가 아닌 최종 승인자가 있을 때만 할 수 있습니다 …’ · 승인 안 됨",
+   "ids": [
+    "BH-approvals-108"
+   ],
+   "file": "behaviors/approvals-g6b11.spec.ts",
+   "message": "TimeoutError: locator.click: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-090] 의견 남기기 — 빈 값은 포커스만(최대 200자) · 저장 → 이력 ‘의견’ · ‘의견을 남겼습니다. 처리 이력에 보이며 결재에는 영향이 없습니다’",
+   "ids": [
+    "BH-approvals-090"
+   ],
+   "file": "behaviors/approvals-g6b11.spec.ts",
+   "message": "Error: expect(locator).toBeVisible() failed"
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-approvals-158] 의견 저장 직후 ‘처리 이력’ 탭이 열리고 포커스가 의견 입력 칸으로",
+   "ids": [
+    "BH-approvals-158"
+   ],
+   "file": "behaviors/approvals-g6b11.spec.ts",
+   "message": "TimeoutError: locator.fill: Timeout 15000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "사전 패널(PN-32) — [바구니에 담기] · [후보 등록] › [BH-model-081][BH-model-083][BH-model-084] tmod: 빈 검색창 → 안내 · 이미 사전에 있는 용어 · 새 용어 바구니 담기(이미 담김)",
+   "ids": [
+    "BH-model-081",
+    "BH-model-083",
+    "BH-model-084"
+   ],
+   "file": "behaviors/model-g6b02.spec.ts",
+   "message": "Error: 084 — 신청 유형 ‘추가’"
+  },
+  {
+   "runner": "playwright",
+   "title": "사전 패널(PN-32) — [바구니에 담기] · [후보 등록] › [BH-model-079] tview · taud(편집 권한 없음): [후보 등록] → 등록하지 않고 편집 불가 이유 토스트",
+   "ids": [
+    "BH-model-079"
+   ],
+   "file": "behaviors/model-g6b02.spec.ts",
+   "message": "Error: 079 tview 편집 불가 이유"
+  },
+  {
+   "runner": "playwright",
+   "title": "도구 막대 — 도구 · 관계 종류 · 보기 · 논리/물리/통합(tmod · 편집 가능) › [BH-model-102] [통합] · Alt+3 → 게이트 창 없이 통합 — 속성 한 줄 ‘논리명 │ 물리명 │ 타입’ · 논리 배치를 가로 · 세로로 펼침 · 토스트 · 범례",
+   "ids": [
+    "BH-model-102"
+   ],
+   "file": "behaviors/model-g6b02.spec.ts",
+   "message": "Error: 102 한 줄 ‘부서코드 │ DEPT_CD │ <타입>’"
+  },
+  {
+   "runner": "playwright",
+   "title": "도구 막대 — 도구 · 관계 종류 · 보기 · 논리/물리/통합(tmod · 편집 가능) › [BH-model-099] [논리] · Alt+1 → 논리 캔버스 · 선택한 엔터티 제자리 · 토스트 · 마지막 보기 기억",
+   "ids": [
+    "BH-model-099"
+   ],
+   "file": "behaviors/model-g6b02.spec.ts",
+   "message": "Error: 099 준비 — 엔터티 선택"
+  },
+  {
+   "runner": "playwright",
+   "title": "시스템 전체 ERD(tmod) › [BH-model-108] [시스템 전체] — 들어가기 전 켠 도구 · 선택이 풀림 · 띠 · 영역 카드 · 공통 카드 · 범례 · 카드 전체 맞춤 · 다시 누르면 복귀",
+   "ids": [
+    "BH-model-108"
+   ],
+   "file": "behaviors/model-g6b02.spec.ts",
+   "message": "Error: 108 엔터티 수 · 미준수 수 · 상태(model.html 2689)"
+  },
+  {
+   "runner": "playwright",
+   "title": "시스템 전체 ERD(tmod) › [BH-model-108] [표] 보기를 연 채 [시스템 전체] → 표 보기가 풀림",
+   "ids": [
+    "BH-model-108"
+   ],
+   "file": "behaviors/model-g6b02.spec.ts",
+   "message": "Error: 108 표 보기 풀림"
+  },
+  {
+   "runner": "playwright",
+   "title": "캔버스 — 선택 · 이동 · 끌기 · 확대(tmod) › [BH-model-137][BH-model-138] 엔터티 클릭 → 선택 · 엔터티 패널 · 트리 따라 선택 · 최근 본 엔터티 / 빈 곳 클릭 → 선택 풀림 · 영역 요약 · 끌면 이동",
+   "ids": [
+    "BH-model-137",
+    "BH-model-138"
+   ],
+   "file": "behaviors/model-g6b02.spec.ts",
+   "message": "Error: 137 최근 본 엔터티로 기록"
+  },
+  {
+   "runner": "playwright",
+   "title": "새 엔터티 · 엔터티 이름(tmod) › [BH-model-157][BH-model-158][BH-model-159] 제목 두 번 클릭 · F2 → 이름 칸(전체 선택) · Enter/칸 밖 → 바뀜 · 토스트 · 같은 이름/빈 값 그대로 · Esc → 원래 이름",
+   "ids": [
+    "BH-model-157",
+    "BH-model-158",
+    "BH-model-159"
+   ],
+   "file": "behaviors/model-g6b02.spec.ts",
+   "message": "Error: 157 이름 입력 칸"
+  },
+  {
+   "runner": "playwright",
+   "title": "통합 보기 — 새 엔터티 미리보기 · 처음 옮김 안내(tmod) › [BH-model-141] 통합 보기에서 엔터티를 처음 옮길 때 안내 토스트(사용자당 한 번)",
+   "ids": [
+    "BH-model-141"
+   ],
+   "file": "behaviors/model-g6b02.spec.ts",
+   "message": "Error: 141 준비 — 처음 옮김(머리 끌기 — 137 결함이면 실패)"
+  },
+  {
+   "runner": "playwright",
+   "title": "FK · PK 속성 이름을 용어로 바꾸기 › [BH-model-167] PK 이름을 바꿔 물리명 · 타입이 달라지면 자식 FK도 같은 물리명 · 타입 · 도메인으로 + 토스트 ‘자식 FK <n>개도 <물리명>(으)로 맞췄습니다’(model.html 1695–1696)",
+   "ids": [
+    "BH-model-167"
+   ],
+   "file": "behaviors/model-g6b03.spec.ts",
+   "message": "Error: 토스트"
+  },
+  {
+   "runner": "playwright",
+   "title": "엔터티 표시 — 논리 · 통합 › [BH-model-175] 논리 엔터티 — 머리 분류(K/M/A) · 논리명 · 물리명, PK 구역(줄 앞 ‘PK’ — ‘#’ 없음), 상태 점 · 비표준 글자 배지, FK ‘(FK)’, 오른쪽 물리명",
+   "ids": [
+    "BH-model-175"
+   ],
+   "file": "behaviors/model-g6b03.spec.ts",
+   "message": "\"beforeAll\" hook timeout of 300000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "관계 만들기 · 관계선(185 · 189 · 191 ~ 194 · 196) › [BH-model-189] 관계선 클릭 → 엔터티 선택이 풀리고 우측 패널이 ‘관계’ 패널로",
+   "ids": [
+    "BH-model-189"
+   ],
+   "file": "behaviors/model-g6b03.spec.ts",
+   "message": "Error: expect(locator).toBeVisible() failed"
+  },
+  {
+   "runner": "playwright",
+   "title": "메모(211 ~ 215) › [BH-model-211] 메모 도구로 빈 곳 클릭 → ‘메모 · <내 이름>’ 메모 + 본문 포커스 — 통합 보기에서 만든 메모는 논리 메모",
+   "ids": [
+    "BH-model-211"
+   ],
+   "file": "behaviors/model-g6b03.spec.ts",
+   "message": "Error: 머리 ‘메모 · <내 이름>’"
+  },
+  {
+   "runner": "playwright",
+   "title": "캔버스 키보드(220 ~ 222 · 226 · 227 · 229) › [BH-model-226] Esc → 열린 작은 창 · 메뉴를 닫고 선택 도구로(해소 창이면 그 창의 취소)",
+   "ids": [
+    "BH-model-226"
+   ],
+   "file": "behaviors/model-g6b03.spec.ts",
+   "message": "Error: 머리 [내보내기] 단추"
+  },
+  {
+   "runner": "playwright",
+   "title": "엔터티 용어 신청 중인 엔터티(181) › [BH-model-181] 엔터티 용어 신청 중인 엔터티 → 머리에 조합 색 점(툴팁 ‘엔터티 용어 신청 중’ — model.html 597 dot-i s-comb)",
+   "ids": [
+    "BH-model-181"
+   ],
+   "file": "behaviors/model-g6b03.spec.ts",
+   "message": "\"beforeAll\" hook timeout of 180000ms exceeded."
+  },
+  {
+   "runner": "playwright",
+   "title": "[BH-model-391] 캔버스 선택을 바꾸면 트리도 같은 엔터티를 선택 표시 · 트리에서 고른 속성은 유지",
+   "ids": [
+    "BH-model-391"
+   ],
+   "file": "behaviors/model-g6b06.spec.ts",
+   "message": "Error: 트리에서 고른 속성 유지"
+  },
+  {
+   "runner": "playwright",
+   "title": "표준 맞추기 · 확정 신청 · 확정본 DDL · 산출물(각 시험이 자기 영역을 준비) › [ST-R07] 표준 맞추기 — 4상태 칩 · 진단 열, 사전에 있음 행을 모두 골라 미리보기(적용 창 · 모델 변경 n건) → [적용] → ‘적용 n건 · 재검토로 남김 0건’ 알림 · 사전에 있음 0",
+   "ids": [
+    "ST-R07"
+   ],
+   "file": "behaviors/req-g6b16-c.spec.ts",
+   "message": "Error: expect(locator).toBeVisible() failed"
+  },
+  {
+   "runner": "playwright",
+   "title": "앱 셸 — 상단 바 · 좌측 내비 › [SC-00][BH-_shell-001][BH-_shell-004][BH-_shell-006][BH-_shell-007] 주 메뉴를 누르면 — 표준 사전 드롭다운(항목 · 첫 항목 포커스 · 지금 화면 강조) · 모델 → 시스템 홈 · 결재함 → 결재함 · 로고 → 홈",
+   "ids": [
+    "SC-00",
+    "BH-_shell-001",
+    "BH-_shell-004",
+    "BH-_shell-006",
+    "BH-_shell-007"
+   ],
+   "file": "behaviors/shell.spec.ts",
+   "message": "Error: expect(locator).toBeVisible() failed"
+  },
+  {
+   "runner": "playwright",
+   "title": "기존 영역 › [BH-import-excel-070][BH-import-excel-004] 기존 영역 [가져오기] — 개수는 같고 추가 · 제외 대상만 바뀌면 추가 계획 탭 · 초점 · 토스트로 멈춤(저장 없음), 다시 누르면 새 테이블만 추가(수정 번호 +1) → ④ · 감사 로그, ④에서 고정 줄 버튼 숨김",
+   "ids": [
+    "BH-import-excel-070",
+    "BH-import-excel-004"
+   ],
+   "file": "behaviors/std-import-g6b14-b.spec.ts",
+   "message": "Error: expect(locator).toContainText(expected) failed"
+  },
+  {
+   "runner": "playwright",
+   "title": "작성 · 결재 상태 배지 · 칩 › [BH-system-076] 상태 열 — 작성 · 결재 상태를 한 배지로(작업 전 · 작업 중 · 검토 중(단계) · 확정 v1), 검토 중이면 문서 번호, 아래에 완료 {월-일}",
+   "ids": [
+    "BH-system-076"
+   ],
+   "file": "behaviors/system-g6b12.spec.ts",
+   "message": "Error: 검토 중 — 문서 번호"
+  },
+  {
+   "runner": "playwright",
+   "title": "영역 정보 수정 창 · 창 공통 › [BH-system-027] ‘영역 정보 수정’ — 이름 · 설명 · 담당 모델러(편집 가능한 사용자 + ‘(정하지 않음)’)가 지금 값, 이름 칸 포커스",
+   "ids": [
+    "BH-system-027"
+   ],
+   "file": "behaviors/system-g6b12.spec.ts",
+   "message": "Error: 담당 후보 시험 모델러(내부) — 지금 목록 (정하지 않음) / 시험 모델러(외주) (나)"
+  },
+  {
+   "runner": "playwright",
+   "title": "실행 시점 권한 다시 판정 › [BH-system-013][BH-system-032] 열어 둔 창에서 권한이 회수된 뒤 [만들기] · [저장] — 로그인 화면(로그아웃 안내) · 만들기 · 저장 반영 안 됨",
+   "ids": [
+    "BH-system-013",
+    "BH-system-032"
+   ],
+   "file": "behaviors/system-g6b12.spec.ts",
+   "message": "Error: 013 [만들기] — 로그인 화면"
+  },
+  {
+   "runner": "playwright",
+   "title": "S-02 사전 신청 → DA 승인 → 최종 승인 → 반영 › [S-02][MD-20] 1. tmodin 바구니에 새 단어 2개 → 사유 → 신청: 201 · 새 신청 띠 · 내 신청 · 결재선 DA 차례",
+   "ids": [
+    "S-02",
+    "MD-20"
+   ],
+   "file": "scenarios/s02-dict-approve.spec.ts",
+   "message": "Error: expect(locator).toContainText(expected) failed"
+  },
+  {
+   "runner": "playwright",
+   "title": "S-03 반려 · 항목별 반려 · 회수 · 재신청 › [S-03][MD-28] B. 문서 ② 신청 → tda 한 항목 항목 반려 → 나머지 승인 → town 승인: 남은 2개만 반영 · 항목 탭 반려 표시 · 처리 이력",
+   "ids": [
+    "S-03",
+    "MD-28"
+   ],
+   "file": "scenarios/s03-dict-reject-withdraw.spec.ts",
+   "message": "Error: expect(locator).toContainText(expected) failed"
+  },
+  {
+   "runner": "playwright",
+   "title": "S-04 자기 승인 → 최종 승인 자동 부착 · 비허용이면 대기함에 없음 › [S-04][R-06] 5. tmulti 단어 2 신청 → 대기함에 없음(내 신청에는 있음) · 상세 승인 버튼 없음 · 승인 API 403(자기 승인 문구)",
+   "ids": [
+    "S-04",
+    "R-06"
+   ],
+   "file": "scenarios/s04-self-approval.spec.ts",
+   "message": "Error: expect(locator).toContainText(expected) failed"
+  },
+  {
+   "runner": "playwright",
+   "title": "S-06 확정 신청 → DA → 최종 → 확정본 잠금 · 결재 중 비결재선 열람 전환 › [S-06] ① 열린 세션 — tmod가 A v2를 편집(메모 추가) · tview가 같은 영역 모델 화면을 연 채로 둔다(공동 편집 접속 확인)",
+   "ids": [
+    "S-06"
+   ],
+   "file": "scenarios/s06-confirm-lock.spec.ts",
+   "message": "Error: expect(locator).toHaveText(expected) failed"
+  },
+  {
+   "runner": "playwright",
+   "title": "[S-18][BH-standardize-057][BH-approvals-162] ⑥ 용어 승인 → 반영 — tda 승인 · tmodin: 승인 용어 [반영] → 모델 · 띠 ③ 끝 · tview: 승인 · 반영 불가",
+   "ids": [
+    "S-18",
+    "BH-standardize-057",
+    "BH-approvals-162"
+   ],
+   "file": "scenarios/s18-first-standardize.spec.ts",
+   "message": "Error: expect(page).toHaveURL(expected) failed"
+  },
+  {
+   "runner": "playwright",
+   "title": "[S-19] 목업 · 문서 대조 판정 — 앞 단계에서 모은 차이가 없어야 한다",
+   "ids": [
+    "S-19"
+   ],
+   "file": "scenarios/s19-save-recover.spec.ts",
+   "message": "Error: ⑦ ?recover=1 초점 = [비교](BH-507) — Expected: true / Received: false"
+  },
+  {
+   "runner": "playwright",
+   "title": "S-25 업무 검토 결재(FB-7) — 신청 → DA → 업무 검토 → 최종 → 확정본 · 거부 경로 › [S-25][FB-7] ⑦ 업무 담당자는 수정만 — tbiz 인사관리 모델(회수 뒤 v2 작업본): 편집 도구 있음(model.edit) · [확정 신청] DOM 없음(model.submit 역할 없음 R-17) · 신청 API 403",
+   "ids": [
+    "S-25",
+    "FB-7"
+   ],
+   "file": "scenarios/s25-biz-review.spec.ts",
+   "message": "Error: 확정 신청 버튼은 숨김(흐리게 아님)"
+  }
+ ],
+ "flakyAttempts": [],
+ "deferred": {
+  "count": 79,
+  "items": [
+   {
+    "runner": "playwright",
+    "title": "[MS-approvals-2] 결재함 · 문서 상세 · 자기 승인 · 반려 — 엑셀 문서 @tmulti",
+    "ids": [
+     "MS-approvals-2"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P3"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-audit-1] 감사 로그 — DA로 보기 @tda",
+    "ids": [
+     "MS-audit-1"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P4"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-candidates-1] 후보 큐 — DA로 보기 @tda",
+    "ids": [
+     "MS-candidates-1"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P3"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-candidates-2] 후보 큐 — 모델러로 보기 @tmod",
+    "ids": [
+     "MS-candidates-2"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P3"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-datatypes-1] 데이터 타입 · 축약명 — DA(이데이터) @tda",
+    "ids": [
+     "MS-datatypes-1"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P3"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-datatypes-2] 데이터 타입 · 축약명 — 모델러(요청) @tmod",
+    "ids": [
+     "MS-datatypes-2"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P3"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-datatypes-3] 데이터 타입 · 축약명 — 요청 처리 @tda",
+    "ids": [
+     "MS-datatypes-3"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P3"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-db-catalog-1] DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 수집(모델러 김모델) @tmulti",
+    "ids": [
+     "MS-db-catalog-1"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P5"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-db-catalog-2] DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 수집 이력 @tmulti",
+    "ids": [
+     "MS-db-catalog-2"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P5"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-db-catalog-3] DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 테이블 · 컬럼 @tmulti",
+    "ids": [
+     "MS-db-catalog-3"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P5"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-db-catalog-4] DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — Admin(이데이터) — 원천 관리 @tadm",
+    "ids": [
+     "MS-db-catalog-4"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P5"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-db-catalog-5] DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 기관 담당자(이현업) — 보기만 @town",
+    "ids": [
+     "MS-db-catalog-5"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P5"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-db-catalog-6] DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 판 없음(통합ERP) @tmulti",
+    "ids": [
+     "MS-db-catalog-6"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P5"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-db-catalog-7] DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 모델 비교(확정본) @tmulti",
+    "ids": [
+     "MS-db-catalog-7"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P5"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-db-catalog-8] DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 모델 비교(작업본 · 다름만) @tmulti",
+    "ids": [
+     "MS-db-catalog-8"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P5"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-db-catalog-9] DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 표준 준수 @tmulti",
+    "ids": [
+     "MS-db-catalog-9"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P5"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-dict-history-1] 표준 사전 변경 내역 · 공표 — 전체 @tmulti",
+    "ids": [
+     "MS-dict-history-1"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P3"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-dict-history-1] 표준 사전 변경 내역 · 공표 — 전체 @tview",
+    "ids": [
+     "MS-dict-history-1"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P3"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-dict-history-2] 표준 사전 변경 내역 · 공표 — 미공표만 @tmulti",
+    "ids": [
+     "MS-dict-history-2"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P3"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-dictionary-1] 표준 사전 통합 검색 · 상세 · 등록 신청 — 기본(최근 변경) @tmulti",
+    "ids": [
+     "MS-dictionary-1"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P3"
+    ]
+   }
+  ]
+ },
+ "problems": [
+  "러너 실패 — vitest 종료 코드 1",
+  "러너 실패 — playwright 종료 코드 1",
+  "실패 시험 65",
+  "건너뛴 시험 30",
+  "실행 중 입력 · 커밋 변경(changedDuringRun)"
+ ]
+}

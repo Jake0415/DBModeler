@@ -784,7 +784,7 @@
 | F-776 | 중간 | G6F26 수정 1(D-086 덧붙임 3) — 판정 투영 기본 키 (area_id, ver, item_id)에 ent_id가 없어 여러 엔터티의 같은 속성 id는 첫 엔터티 행만 투영 · 나머지는 서버 판정 없음. 기본 키 (area_id, ver, ent_id, item_id) 변경 + judge-store gone · refs · 증분 키 변경 검토 | T-P2-G6F26 | P3 |
 | F-777 | 낮음 | G6F25 재리뷰 2 [TPG6F25-R2-02] ImportExcelPage.tsx 45 Done 인터페이스에 지운 entities 칸 설명 주석이 남음 | T-P2-G6F25 | P3 |
 | F-778 | 중간 | G6F26 재리뷰 2 [TPG6F26-R2-03] sig 없는 행의 신선도 추적이 속성 id만 씀 — 두 엔터티가 같은 속성 id를 쓸 때 둘째 행만 고쳐도 저장 확인 전 첫 행 서버 판정이 잠깐 빠짐(gridModel.ts 165 · 187). D-086 덧붙임 3 행 구분을 신선도 추적에도 | T-P2-G6F26 | P3(F-776과 함께) |
-| F-779 | 높음 | G6F28 보고 — MD-41: 설정 › 기관의 기관 사전 이름이 readOnly(apps/web OrgTab.tsx 219) · SMTP 서버 · 발신 주소 칸 없음(목업 settings.html 59 · 91은 입력 칸). 시험이 맞고 구현이 다름 | T-P2-G6F28 | G6 1회차 결과 보고 배정(FE) — G6F29 확인: 계약에 기관 정보 · SMTP 저장 경로 없음(기관 탭 저장은 /api/v1/approval-policy뿐) → 계약 · BE · FE 작업 필요, 처리 시점 P3 |
+| F-779 | 높음 | G6F28 보고 — MD-41: 설정 › 기관의 기관 사전 이름이 readOnly(apps/web OrgTab.tsx 219) · SMTP 서버 · 발신 주소 칸 없음(목업 settings.html 59 · 91은 입력 칸). 시험이 맞고 구현이 다름 | T-P2-G6F28 | G6 1회차 결과 보고 배정(FE) — G6F29 확인: 계약에 기관 정보 · SMTP 저장 경로 없음(기관 탭 저장은 /api/v1/approval-policy뿐) → 계약 · BE · FE 작업 필요, 처리 시점 P3 → **P4**(D-092 11 — 설정 › 기관 · 메일 묶음) |
 | F-780 | 높음 | G6F28 보고 — ST-R08: 산출물 요약 준수율 25% · 미준수 3(MD-54 · D-074)인데 모델 화면 #rate는 50%(목업 옛 식) — 화면마다 준수율이 다름(D-074 판정은 한 곳 위반) | T-P2-G6F28 | G6 1회차 결과 보고 배정(FE) — 닫음 G6F29 병합 |
 | F-781 | 높음 | G6F28 보고 — req-g6b16-c beforeAll의 std-align 판정 대기가 building에서 90초 안에 끝나지 않음(작업자 재시작 뒤 · 단독 실행 2회) → R-18 · 뒤 14건 실행 안 됨. worker 판정 작업 멈춤 원인 미확인 | T-P2-G6F28 | G6 1회차에서 재현 확인 — 원인(G6F27 보고): worktree가 main node_modules의 @neodb/db를 써서, main에 G6F26(sig 칸 · 0021)이 들어온 뒤 마이그레이션 안 된 옛 worktree DB는 판정 투영 짓기가 실패 → building 멈춤. 해결: 그 worktree에서 worktree-env.ps1 -Reset -Seed(+ e2e 스냅샷). G6 실행 DB는 마이그레이션 최신이면 해당 없음 |
 | F-782 | 중간 | G6F28 보고 — F-725 ③ 신청자 사전 화면의 반려 항목 바구니 복원(D-072 G6F03 다음 회차)이 main에 없음 → BH-approvals-123 · 127 바구니 복원 단언 못 붙임 | T-P2-G6F28 | P3 |
@@ -836,3 +836,10 @@
 | F-828 | 높음 | 결재 반려 표시 재검사를 서버로 — 재검사 API가 제외 항목 목록을 받아 원본 + 변경 칸으로 판정, 웹 checkPort 묶음 재구성 · 상세 조회 제거(D-091 덧붙임 25). 함께: 반려 표시 변경 때 진행 중이던 GET이 직후 실패하면 재시도 안 됨(재리뷰 4 R4-01) — 서버 이전 때 이 순서 검증 | T-P2-G6F34 수정 3 원인 점검 | P3 |
 | F-829 | 낮음 | 결재 검사 탭 — 도메인 조회 대기 중 문구 ‘검사하는 중’ vs ‘검사 제외’ 맞추기(DocPanel.tsx 529) | T-P2-G6F34 재리뷰 3 R3-02 | P3 |
 | F-830 | 중간 | 흔들리는 단위 시험 — dict-grid-fix2 [BH-dict-grid-078] 501행이 전체 vitest(부하)에서 500/501로 한 번 실패, 단독 재실행 통과(G4 12-10 G6F37 병합 · G6F34 작업자도 같은 흔들림 보고). 나눠 검사 뒤 담기 순서 경합 의심 — 원인 확인 | G4(T-P2-G6F37 병합) | P3 |
+| F-831 | 중간 | [속도] trace:test `changedDuringRun`이 git 무시 경로 `infra/data/pg`(개발 DB 데이터 파일 — 시험이 DB에 쓴 것)를 바뀐 입력으로 셈 → 관문 기록이 늘 ‘실행 중 변경’(scripts/trace-test.mjs 107줄 changedFiles에서 무시 경로 제외) | P2 G6 2회차 D-093 | P3(T-P3-025) |
+| F-832 | 높음 | [속도] G6 2회차 Playwright approvals-g6b11 · g6b11-b 32건 실패 — 대부분 `locator.fill` 15초 시간 초과(공통 원인 의심) | P2 G6 2회차 D-093 | P3(T-P3-023) |
+| F-833 | 높음 | [속도] G6 2회차 Playwright model-g6b02 · g6b03 · g6b06 17건 실패(행별 단언 · beforeAll 시간 초과 2) | P2 G6 2회차 D-093 | P3(T-P3-024) |
+| F-834 | 높음 | [속도] G6 2회차 Playwright 시나리오 s02 · s03 · s04 · s06 · s18 · s19 · s25 7건(뒤따라 건너뜀 26) · system-g6b12 3 · shell 1 · req-g6b16-c 1 · std-import-g6b14-b 1 실패 | P2 G6 2회차 D-093 | P3(T-P3-025) |
+| F-835 | 높음 | [속도] G6 2회차 perf/dict-search-perf 2건 — `@neodb/domain`에 `ALL_SYSTEMS` 내보내기 없음(가져오기 오류로 시험 못 돎) | P2 G6 2회차 D-093 | P3(T-P3-025) |
+| F-836 | 높음 | [속도] G6 2회차 vitest states-gen 2건 — trace:extract가 P3 배정 세 상태(MS-approvals-2 · MS-dictionary-1 · MS-dictionary-3)를 P3로 바꿔 생성물 · 시험 기대가 어긋남(재생성 · 시험 정리) | P2 G6 2회차 D-093 | P3(T-P3-025) |
+| F-837 | 높음 | [속도] P2 G6 2회차 추적 — P1 ~ P2 행 중 시험 없음 123 · 단위 시험만(E2E 없음) 22 | P2 G6 2회차 D-093 | P3(T-P3-026) |

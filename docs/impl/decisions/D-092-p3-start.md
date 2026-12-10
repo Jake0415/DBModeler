@@ -1,0 +1,26 @@
+# D-092 — P3 시작: 작업 나눔 · 확인 항목 결정 (2026-12-10, 조정자 · 위임 모드)
+
+## 배경
+- P2 G6 2회차 뒤 P3(W1 마무리, 설계 B2)로 넘어간다. 작업 나눔: [p3-task-list.md](../p3-task-list.md) — 작업 78(G6 남은 실패 023 ~ 026 포함, 계약 13 · 공동 편집 4 · BE 15 · FE 26 · UX 1 · QA 11 · 역할 시나리오 3 · 권한 감사 1), P3 추적 893행 = 배정 877 + 제외 16(미배정 0), P3 열린 followups 211 = 배정 208 + 조정자 몫 2 + F-779.
+- P2 정리(사용자 요청 2026-12-10 ‘불필요한 것 삭제’): 병합된 worktree 98개 제거(접합은 비재귀로 떼고 `-Drop` 뒤 `orca worktree rm`, main node_modules 610 그대로 확인), worktree DB · 템플릿 모두 삭제(남은 DB = neodb · neodb_gate · neodb_gate_tpl), 작업자 터미널 0. 브랜치는 남김(모두 main에 병합됨).
+
+## 결정(추천안)
+1. **followups 셈 기준**: 처리 시점 칸 또는 상태 칸에 P3가 있는 열린 행 전부(211)를 P3 관문에서 센다(더 엄격한 쪽).
+2. **공동 편집 012 동시 진행**: 허용. ‘공용 패키지는 하나씩’은 잠금 파일(package.json · package-lock) 충돌을 막는 규칙 — 012가 package.json · 잠금 파일을 바꾸지 않는 동안 계약 줄과 함께 돈다. 바꿔야 하면 계약 줄 차례를 기다린다.
+3. **Chromium 의존성**: package.json · 잠금 파일 변경은 계약 담당(501). `infra/`(글꼴 · 이미지 · nginx F-392)는 BE(502, 도구 · 운영 성격 — 수정 2회 규칙).
+4. **전체 검색 API(708)**: 지시서에서 먼저 있는지 확인하게 하고, 없으면 `orca orchestration ask` → 조정자가 계약 작업(801 또는 901 뒤)에 덧붙인다.
+5. **BH-approvals-131 · 132(F-690)**: 작업 시작 때 assign.json · requirements.json으로 배정 단계를 확인해 004/005 지시서에 넣는다.
+6. **공식 ERD 인쇄 기준**: outputs.html ERD 카드 + erd.html 화면을 함께 기준으로, UX 019가 추적 행이 0인 이유를 확인해 필요하면 동작 목록에 넣는다.
+7. **새 시나리오 S-26(타입 요청) · S-27(새 판 충돌) · S-28(알림)**: 채택.
+8. **E2E 작성 주체**: P2 관행대로 지시서마다 정한다(구현자가 맡은 E2E 파일 · QA는 시나리오 · 관문 보강).
+9. **성능 F-372 · F-466**: 952에서 다시 잰다. 기준을 넘으면 결정 기록 뒤 P6(속도 규칙 3).
+10. **UX 019 쓰기 범위**: `docs/impl/trace/behaviors/*.json` 수정 허용(계획 §15 — UX가 동작 목록을 고치고 조정자가 trace:extract). 이 작업에 한한 범위 예외.
+11. **F-779(높음, 설정 › 기관 · SMTP)**: 화면 · 메일 묶음이 P4 → 처리 시점을 P4로 넘긴다(followups 행에 `D-092 → P4`).
+
+## 되돌리기
+- 각 항목은 지시서 · followups 문구만 바꾸면 되돌릴 수 있다. 권한표 변경(301 `rules.edit`)은 그 작업 때 따로 결정 기록 + `npm run rbac:matrix` 차이를 붙인다.
+
+## 덧붙임 1 (12-10) — 첫 묶음 지시서의 확인 항목
+12. **T-P3-016 시험 파일 쓰기 범위 예외**: `packages/db/test/integration/judge.integration.ts`(F-563 · F-564) · `apps/collab/test/integration/batch.bulk.test.ts`(F-613 · F-623) · `apps/collab/test/integration/work-touch.test.ts`(F-806) 세 파일만 BE가 고친다(선례 D-091 덧붙임 5). 제품 코드는 범위 그대로.
+13. **F-388**(`packages/domain`): 016에서 빼고 계약 작업 T-P3-007에 덧붙인다.
+- 그 밖의 확인 필요(001 openapi.json 검사 범위 · 012 SCHEMA_VER · 016 F-521 정책 · 017 F-722 · F-733 겹침 · 019 erd 동작 목록 스크립트)는 작업자가 `orca orchestration ask`로 물으면 조정자가 그때 정한다.
