@@ -75,7 +75,8 @@ export const CATALOG_SCHEMAS = {
       "naming",
       "namingRef",
       "finalModel",
-      "rev"
+      "rev",
+      "editorCount"
     ],
     "properties": {
       "code": {
@@ -110,6 +111,10 @@ export const CATALOG_SCHEMAS = {
       "rev": {
         "type": "integer",
         "minimum": 1
+      },
+      "editorCount": {
+        "type": "integer",
+        "minimum": 0
       }
     }
   },
@@ -332,7 +337,7 @@ export const CATALOG_SCHEMAS = {
       },
       "noEditor": {
         "type": "boolean",
-        "description": "선택 칸(T-P2-G6F18 · F-728 · BH-system-014) — areasCreate 201 응답에만 싣는다(다른 응답은 칸 없음). true = 만든 시점에 이 시스템을 편집할 수 있는 활성 계정(stopped 아님 · 기한 안 · rules canUser(model.edit, { system }))이 하나도 없다 — 목업 system.html 141줄 ma-go: 영역은 만들고 토스트 ‘<시스템>을 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다’. 받는 사람은 areasCreate를 부를 수 있는 호출자 — 권한 id area.create(@neodb/rules PERMS, 범위 sys — 그 시스템 범위 안. 어떤 역할이 가졌는지는 PERMS가 정한다)를 가진 계정뿐이라 수 · 이름을 드러내지 않고 있음/없음 한 비트만 준다(시스템 응답 editorCount를 두지 않은 이유 — 열람 역할 전체에 편집 가능 계정 수가 보이고 만든 뒤 바뀌는 값이라 낡는다)"
+        "description": "선택 칸(T-P2-G6F18 · F-728 · BH-system-014) — areasCreate 201 응답에만 싣는다(다른 응답은 칸 없음). true = 만든 시점에 이 시스템을 편집할 수 있는 활성 계정(stopped 아님 · 기한 안 · rules canUser(model.edit, { system }))이 하나도 없다 — 목업 system.html 141줄 ma-go: 영역은 만들고 토스트 ‘<시스템>을 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다’. 받는 사람은 areasCreate를 부를 수 있는 호출자 — 권한 id area.create(@neodb/rules PERMS, 범위 sys — 그 시스템 범위 안. 어떤 역할이 가졌는지는 PERMS가 정한다)를 가진 계정뿐이라 수 · 이름을 드러내지 않고 있음/없음 한 비트만 준다(지금 편집할 수 있는 계정 수는 시스템 응답 editorCount — T-P3-011)"
       },
       "reviewDocId": {
         "type": "string",

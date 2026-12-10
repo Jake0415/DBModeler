@@ -685,7 +685,7 @@ export type Area = {
     id: string;
     name: string;
     /**
-     * 선택 칸(T-P2-G6F18 · F-728 · BH-system-014) — areasCreate 201 응답에만 싣는다(다른 응답은 칸 없음). true = 만든 시점에 이 시스템을 편집할 수 있는 활성 계정(stopped 아님 · 기한 안 · rules canUser(model.edit, { system }))이 하나도 없다 — 목업 system.html 141줄 ma-go: 영역은 만들고 토스트 ‘<시스템>을 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다’. 받는 사람은 areasCreate를 부를 수 있는 호출자 — 권한 id area.create(@neodb/rules PERMS, 범위 sys — 그 시스템 범위 안. 어떤 역할이 가졌는지는 PERMS가 정한다)를 가진 계정뿐이라 수 · 이름을 드러내지 않고 있음/없음 한 비트만 준다(시스템 응답 editorCount를 두지 않은 이유 — 열람 역할 전체에 편집 가능 계정 수가 보이고 만든 뒤 바뀌는 값이라 낡는다)
+     * 선택 칸(T-P2-G6F18 · F-728 · BH-system-014) — areasCreate 201 응답에만 싣는다(다른 응답은 칸 없음). true = 만든 시점에 이 시스템을 편집할 수 있는 활성 계정(stopped 아님 · 기한 안 · rules canUser(model.edit, { system }))이 하나도 없다 — 목업 system.html 141줄 ma-go: 영역은 만들고 토스트 ‘<시스템>을 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다’. 받는 사람은 areasCreate를 부를 수 있는 호출자 — 권한 id area.create(@neodb/rules PERMS, 범위 sys — 그 시스템 범위 안. 어떤 역할이 가졌는지는 PERMS가 정한다)를 가진 계정뿐이라 수 · 이름을 드러내지 않고 있음/없음 한 비트만 준다(지금 편집할 수 있는 계정 수는 시스템 응답 editorCount — T-P3-011)
      */
     noEditor?: boolean;
     off: boolean;
@@ -3045,6 +3045,44 @@ export type GateBFinding = {
     relId?: string;
 };
 
+export type GlobalSearchDocHit = {
+    id: string;
+    step: 'da' | 'biz' | 'final' | 'done' | 'rejected' | 'withdrawn';
+    title: string;
+    type: 'dict' | 'model';
+};
+
+export type GlobalSearchDocPage = {
+    items: Array<GlobalSearchDocHit>;
+    nextCursor: string | null;
+};
+
+export type GlobalSearchModelHit = {
+    areaId: string;
+    areaName: string;
+    /**
+     * null = 엔터티 줄
+     */
+    attrId: string | null;
+    attrName: string | null;
+    attrPhys: string | null;
+    entityId: string;
+    entityName: string;
+    entityPhys: string;
+    systemCode: string;
+    ver: number;
+};
+
+export type GlobalSearchModelPage = {
+    items: Array<GlobalSearchModelHit>;
+    nextCursor: string | null;
+};
+
+export type GlobalSearchResult = {
+    docs: GlobalSearchDocPage | null;
+    models: GlobalSearchModelPage | null;
+};
+
 /**
  * @neodb/rules mapHeaders 열 하나
  */
@@ -3441,6 +3479,18 @@ export type ModelDefPlanView = {
     target: ImportTarget;
 };
 
+export type ModelDictLinks = {
+    /**
+     * 읽은 때의 사전 세대(model.judge_gens dict)
+     */
+    dictGen: number;
+    entityTerms: Array<{
+        id: string;
+        phys: string;
+    }>;
+    goneTerms: Array<string>;
+};
+
 /**
  * 비교 수(@neodb/domain ModelDiffCount · rules modelDiffCount — 목업 docDiffCount). total = 아홉 칸의 합. 문구는 rules modelDiffText
  */
@@ -3455,6 +3505,14 @@ export type ModelDiffCount = {
     delE: number;
     delR: number;
     total: number;
+};
+
+export type ModelEditConflict = {
+    code: 'CONFLICT_STATE' | 'CONFLICT_FROZEN' | 'CONFLICT_DUPLICATE' | 'LOCK_HELD';
+    detail?: unknown;
+    field?: string;
+    message: string;
+    requestId?: string;
 };
 
 /**
@@ -3664,6 +3722,13 @@ export type ModelNextVersionStateConflict = {
     };
     message: string;
     requestId?: string;
+};
+
+export type ModelPeople = {
+    items: Array<{
+        id: string;
+        name: string;
+    }>;
 };
 
 export type ModelSnapshot = {
@@ -3943,6 +4008,53 @@ export type NullableCheckpointStats = CheckpointStats | null;
 
 export type Ok = {
     ok: true;
+};
+
+export type PhysBasis = {
+    at: string;
+    by: string;
+    hash: string;
+    /**
+     * 반영 순번
+     */
+    n: number;
+};
+
+export type PhysBasisConflict = {
+    code: 'CONFLICT_STALE_REVISION';
+    detail: {
+        reason: 'basis_changed';
+    };
+    message: string;
+    requestId?: string;
+};
+
+export type PhysBasisResult = {
+    basis: PhysBasis | null;
+    model: {
+        entities: Array<{
+            [key: string]: unknown;
+        }>;
+        relations: Array<{
+            [key: string]: unknown;
+        }>;
+    } | null;
+};
+
+export type PhysReflectConflict = PhysBasisConflict | ModelEditConflict | SessionActorMismatchError;
+
+export type PhysReflectRequest = {
+    expectHash: string | null;
+    undoTo?: string | null;
+};
+
+export type PhysReflectResult = {
+    basis: PhysBasis | null;
+    /**
+     * 이미 같아 아무것도 쓰지 않음
+     */
+    same: boolean;
+    seq: number;
 };
 
 /**
@@ -4550,6 +4662,7 @@ export type System = {
     dbms: Dbms;
     dbmsVersion: string;
     description: string;
+    editorCount: number;
     /**
      * 모델 확정 최종 승인(기관 담당자) 사용 — 시스템 단위(MD-40 · §13.4)
      */
@@ -4605,6 +4718,100 @@ export type TempPasswordResult = {
      */
     tempPassword: string;
     user: UserItem;
+};
+
+/**
+ * 지금 묶음 — 409 changed에서 다시 보여 줄 것
+ */
+export type TrashGroup = {
+    /**
+     * 가장 늦게 지운 때(ISO)
+     */
+    at: string;
+    /**
+     * 지운 사람 id
+     */
+    by: string;
+    grp: string;
+    /**
+     * 항목 키 전부(@neodb/domain trashItemKey)
+     */
+    itemKeys: Array<string>;
+    /**
+     * ‘엔터티 삭제 · 산출물이력’
+     */
+    label: string;
+    /**
+     * 엔터티 · 속성 · 관계 · 메모 · 보기 수
+     */
+    n: {
+        A: number;
+        E: number;
+        M: number;
+        R: number;
+        V: number;
+    };
+};
+
+export type TrashPurgeConflict = TrashStaleConflict | ModelEditConflict | SessionActorMismatchError;
+
+export type TrashPurgeRequest = {
+    /**
+     * 지운 묶음 id(문서 del.grp)
+     */
+    grp: string;
+    /**
+     * 확인 창을 열 때 본 묶음의 항목 키 전부 — @neodb/domain trashItemKey(종류:id, 속성은 A:엔터티 id:속성 id — 속성 id는 엔터티 안에서만 고유하다)
+     */
+    itemKeys: Array<string>;
+};
+
+export type TrashPurgeResult = {
+    at: string;
+    group: TrashPurgedGroup;
+    /**
+     * 지운 뒤 문서 순번
+     */
+    seq: number;
+};
+
+/**
+ * 지운 묶음의 머리 — 항목 키는 주지 않는다(재응답도 같은 모양)
+ */
+export type TrashPurgedGroup = {
+    /**
+     * 가장 늦게 지운 때(ISO)
+     */
+    at: string;
+    /**
+     * 지운 사람 id
+     */
+    by: string;
+    grp: string;
+    /**
+     * ‘엔터티 삭제 · 산출물이력’
+     */
+    label: string;
+    /**
+     * 엔터티 · 속성 · 관계 · 메모 · 보기 수
+     */
+    n: {
+        A: number;
+        E: number;
+        M: number;
+        R: number;
+        V: number;
+    };
+};
+
+export type TrashStaleConflict = {
+    code: 'CONFLICT_STALE_REVISION';
+    detail: {
+        group: TrashGroup | null;
+        reason: 'changed' | 'gone';
+    };
+    message: string;
+    requestId?: string;
 };
 
 export type TypeMapUpdate = {
@@ -6573,6 +6780,53 @@ export type ModelCheckpointRestoreResponses = {
 
 export type ModelCheckpointRestoreResponse = ModelCheckpointRestoreResponses[keyof ModelCheckpointRestoreResponses];
 
+export type ModelVersionsGetDictLinksData = {
+    body?: never;
+    path: {
+        areaId: string;
+        /**
+         * model.model_versions.ver
+         */
+        ver: number;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/versions/{ver}/dict-links';
+};
+
+export type ModelVersionsGetDictLinksErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelVersionsGetDictLinksError = ModelVersionsGetDictLinksErrors[keyof ModelVersionsGetDictLinksErrors];
+
+export type ModelVersionsGetDictLinksResponses = {
+    /**
+     * 연결 상태
+     */
+    200: ModelDictLinks;
+};
+
+export type ModelVersionsGetDictLinksResponse = ModelVersionsGetDictLinksResponses[keyof ModelVersionsGetDictLinksResponses];
+
 export type ModelVersionsStartNextData = {
     body?: never;
     headers: {
@@ -6645,6 +6899,169 @@ export type ModelVersionsStartNextResponses = {
 };
 
 export type ModelVersionsStartNextResponse = ModelVersionsStartNextResponses[keyof ModelVersionsStartNextResponses];
+
+export type ModelVersionsListPeopleData = {
+    body?: never;
+    path: {
+        areaId: string;
+        /**
+         * model.model_versions.ver
+         */
+        ver: number;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/versions/{ver}/people';
+};
+
+export type ModelVersionsListPeopleErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelVersionsListPeopleError = ModelVersionsListPeopleErrors[keyof ModelVersionsListPeopleErrors];
+
+export type ModelVersionsListPeopleResponses = {
+    /**
+     * id순
+     */
+    200: ModelPeople;
+};
+
+export type ModelVersionsListPeopleResponse = ModelVersionsListPeopleResponses[keyof ModelVersionsListPeopleResponses];
+
+export type ModelVersionsGetPhysBasisData = {
+    body?: never;
+    path: {
+        areaId: string;
+        /**
+         * model.model_versions.ver
+         */
+        ver: number;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/versions/{ver}/phys-basis';
+};
+
+export type ModelVersionsGetPhysBasisErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelVersionsGetPhysBasisError = ModelVersionsGetPhysBasisErrors[keyof ModelVersionsGetPhysBasisErrors];
+
+export type ModelVersionsGetPhysBasisResponses = {
+    /**
+     * 기준
+     */
+    200: PhysBasisResult;
+};
+
+export type ModelVersionsGetPhysBasisResponse = ModelVersionsGetPhysBasisResponses[keyof ModelVersionsGetPhysBasisResponses];
+
+export type ModelVersionsReflectPhysData = {
+    body: PhysReflectRequest;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        areaId: string;
+        /**
+         * model.model_versions.ver
+         */
+        ver: number;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/versions/{ver}/phys-basis';
+};
+
+export type ModelVersionsReflectPhysErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE · CONFLICT_FROZEN · LOCK_HELD
+     */
+    409: PhysReflectConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+    /**
+     * 오류 — SERVER_UNAVAILABLE
+     */
+    503: ApiError;
+};
+
+export type ModelVersionsReflectPhysError = ModelVersionsReflectPhysErrors[keyof ModelVersionsReflectPhysErrors];
+
+export type ModelVersionsReflectPhysResponses = {
+    /**
+     * 반영함(또는 이미 같음)
+     */
+    200: PhysReflectResult;
+};
+
+export type ModelVersionsReflectPhysResponse = ModelVersionsReflectPhysResponses[keyof ModelVersionsReflectPhysResponses];
 
 export type ModelVersionsGetSnapshotData = {
     body?: never;
@@ -7056,6 +7473,79 @@ export type ModelVersionsSubmitResponses = {
 };
 
 export type ModelVersionsSubmitResponse = ModelVersionsSubmitResponses[keyof ModelVersionsSubmitResponses];
+
+export type ModelVersionsPurgeTrashData = {
+    body: TrashPurgeRequest;
+    headers: {
+        /**
+         * 같은 요청 재시도를 한 번만 처리하는 키(@neodb/domain isIdempotencyKey)
+         */
+        'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        areaId: string;
+        /**
+         * model.model_versions.ver
+         */
+        ver: number;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/versions/{ver}/trash/purge';
+};
+
+export type ModelVersionsPurgeTrashErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · CONFLICT_FROZEN · LOCK_HELD
+     */
+    409: TrashPurgeConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+    /**
+     * 오류 — SERVER_UNAVAILABLE
+     */
+    503: ApiError;
+};
+
+export type ModelVersionsPurgeTrashError = ModelVersionsPurgeTrashErrors[keyof ModelVersionsPurgeTrashErrors];
+
+export type ModelVersionsPurgeTrashResponses = {
+    /**
+     * 지움 — 지운 묶음의 머리(같은 키 · 같은 본문 재요청도 같은 응답)
+     */
+    200: TrashPurgeResult;
+};
+
+export type ModelVersionsPurgeTrashResponse = ModelVersionsPurgeTrashResponses[keyof ModelVersionsPurgeTrashResponses];
 
 export type ModelVersionsSetWorkData = {
     body: WorkSetRequest;
@@ -9377,6 +9867,48 @@ export type NotifySetPrefsResponses = {
 };
 
 export type NotifySetPrefsResponse = NotifySetPrefsResponses[keyof NotifySetPrefsResponses];
+
+export type SearchGlobalData = {
+    body?: never;
+    path?: never;
+    query: {
+        cursor?: string;
+        limit?: number;
+        group?: 'doc' | 'model';
+        q: string;
+    };
+    url: '/api/v1/search';
+};
+
+export type SearchGlobalErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type SearchGlobalError = SearchGlobalErrors[keyof SearchGlobalErrors];
+
+export type SearchGlobalResponses = {
+    /**
+     * 결과
+     */
+    200: GlobalSearchResult;
+};
+
+export type SearchGlobalResponse = SearchGlobalResponses[keyof SearchGlobalResponses];
 
 export type CatalogListSystemsData = {
     body?: never;

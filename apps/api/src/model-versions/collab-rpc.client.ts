@@ -63,30 +63,35 @@ export class HttpCollabRpc implements CollabRpc {
     return v;
   }
 
-  private async post(op: 'freeze' | 'unfreeze', body: unknown, requestId: string): Promise<unknown> {
-    const secret = readRpcSecret(this.secretFile);
-    if (!secret) throw new CollabRpcError({ kind: 'network' });
-    const ac = new AbortController();
-    const t = setTimeout(() => ac.abort(), this.timeout[op]);
+  private post(op: 'freeze' | 'unfreeze', body: unknown, requestId: string): Promise<unknown> {
+    return postCollabRpc({ url: this.url, secretFile: this.secretFile, path: COLLAB_RPC_PATHS[op], timeoutMs: this.timeout[op] }, body, requestId);
+  }
+}
+
+/** RPC 한 번 — 200 본문(JSON)을 돌려준다. 그 밖(비밀 없음 · 연결 실패 · 시간 초과 · 200 아님 · JSON 아님)은 CollabRpcError. 고정 · 편집(collab-edit.client) RPC가 함께 쓴다 */
+export async function postCollabRpc(o: { url: string; secretFile: string; path: string; timeoutMs: number }, body: unknown, requestId: string): Promise<unknown> {
+  const secret = readRpcSecret(o.secretFile);
+  if (!secret) throw new CollabRpcError({ kind: 'network' });
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), o.timeoutMs);
+  try {
+    const res = await fetch(`${o.url}${o.path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', [COLLAB_RPC_SECRET_HEADER]: secret, [COLLAB_RPC_REQUEST_ID_HEADER]: requestId },
+      body: JSON.stringify(body),
+      signal: ac.signal,
+    });
+    if (res.status !== 200) throw new CollabRpcError({ kind: 'http', status: res.status });
     try {
-      const res = await fetch(`${this.url}${COLLAB_RPC_PATHS[op]}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', [COLLAB_RPC_SECRET_HEADER]: secret, [COLLAB_RPC_REQUEST_ID_HEADER]: requestId },
-        body: JSON.stringify(body),
-        signal: ac.signal,
-      });
-      if (res.status !== 200) throw new CollabRpcError({ kind: 'http', status: res.status });
-      try {
-        return await res.json();
-      } catch {
-        if (ac.signal.aborted) throw new CollabRpcError({ kind: 'timeout' });
-        throw new CollabRpcError({ kind: 'malformed' });
-      }
-    } catch (e) {
-      if (e instanceof CollabRpcError) throw e;
-      throw new CollabRpcError({ kind: ac.signal.aborted ? 'timeout' : 'network' });
-    } finally {
-      clearTimeout(t);
+      return await res.json();
+    } catch {
+      if (ac.signal.aborted) throw new CollabRpcError({ kind: 'timeout' });
+      throw new CollabRpcError({ kind: 'malformed' });
     }
+  } catch (e) {
+    if (e instanceof CollabRpcError) throw e;
+    throw new CollabRpcError({ kind: ac.signal.aborted ? 'timeout' : 'network' });
+  } finally {
+    clearTimeout(t);
   }
 }

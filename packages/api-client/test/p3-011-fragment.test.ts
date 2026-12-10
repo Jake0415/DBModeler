@@ -108,14 +108,20 @@ describe('T-P3-011 계약 조각', () => {
     expect(parseGlobalSearchQuery({ q: '고객', group: 'doc', limit: String(P.limit!.maximum) }).ok).toBe(true);
   });
 
-  it('[BH-system-014] 이미 있는 응답에 더할 칸(x-adds-to)은 실제 조각의 스키마를 가리키고, 아직 없는 이름이다', () => {
+  it('[BH-system-014] 이미 있는 응답에 더할 칸(x-adds-to)은 실제 조각의 스키마를 가리키고, 더한 칸은 같은 형 · 필수로 있으며 아직 안 더한 칸은 없는 이름이다', () => {
+    const ADDED = ['SystemEditorFields']; // 014a. StdAlign 둘은 014b
     const adds = Object.entries(DOCS['model-p3'].components.schemas).filter(([, s]) => Array.isArray(s['x-adds-to']));
     expect(adds.map(([n]) => n)).toEqual(['StdAlignRowExtraFields', 'StdAlignHeadExtraFields', 'SystemEditorFields']);
     for (const [n, s] of adds) for (const t of s['x-adds-to'] as string[]) {
       const [f, p] = t.split('#/components/schemas/') as [string, string];
-      const target = load(f.replace('.openapi.json', '')).components.schemas[p] as { properties?: Json } | undefined;
+      const target = load(f.replace('.openapi.json', '')).components.schemas[p] as { properties?: Json; required?: string[] } | undefined;
       expect(target, `${n} → ${t}`).toBeDefined();
-      for (const k of Object.keys(s.properties as Json)) expect(Object.keys(target!.properties ?? {}), `${t}.${k}`).not.toContain(k);
+      for (const [k, v] of Object.entries(s.properties as Json)) {
+        if (ADDED.includes(n)) {
+          expect(target!.properties?.[k], `${t}.${k}`).toEqual(v);
+          expect(target!.required, `${t}.${k}`).toContain(k);
+        } else expect(Object.keys(target!.properties ?? {}), `${t}.${k}`).not.toContain(k);
+      }
     }
   });
 });
