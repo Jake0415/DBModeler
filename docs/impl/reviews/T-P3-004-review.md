@@ -29,3 +29,9 @@
 - 치명 0 · 높음 1 · 중간 0 · 낮음 0. R1-01 고쳐짐, R1-02 남음.
 - TP3004-R2-01 높음 · packages/rules/src/appr-undo.ts:186 — 이미 소비된 처리 id(opId)의 반려 이력도 새 승인의 복원 대상에 들어간다(목업 approvals.html:830 ~ 836 · 903 ~ 910).
 - 조정자 판정: 막는 실패(이전 지적 남음) → 수정 3(Opus high, 재리뷰 Sol high). 결정당 opId 1회 + (doc_id, op_id) 부분 유일 색인 0026, 서버 409는 005.
+
+## 재리뷰 3 (gpt-6.2-sol · high)
+- 치명 0 · 높음 1 · outcome failed
+- TP3004-R3-01 높음 · packages/rules/src/appr-undo.ts:210 — 같은 사람 · 단계 · opId의 새 승인이 이력에 없으면 기존 승인으로 인식해 그 승인의 반려 항목을 돌려준다(R2-01 남음).
+- followup 후보: 0026 적용 전 같은 (doc_id, op_id) 중복 점검 → 수정 4에 함께 넣음
+- 조정자 판정: 같은 부류가 세 번째 → 수정 4(high)에서 결정을 이력 행 id로 찾도록 바꾼다(specs/T-P3-004-fix4.md).
