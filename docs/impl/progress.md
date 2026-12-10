@@ -111,6 +111,7 @@
 | 실행 취소 제한 T-P3-004(D-097) | 5분 제한 · 최종 반영(done) 되돌림 거부 | 조정자 채택 | 006 화면은 최종 승인 알림에 [실행 취소] 없음 | 사후 검토 | D-097 |
 | 인쇄 rt Referer T-P3-503(D-098) | 같은 출처 자산 요청 Referer에 rt — 같은 출처 · 일회 토큰 · 120초라 수용 | 조정자 채택 | fragment 전환은 F-1054 P6 | 사후 검토 | D-098 |
 | 50x 병합 순서 · 범위 예외(D-099) | 501 · 502 · 503 G4 실패 → main 되돌림. 503 통합 수정에서 apps/api openapi.test 기대 목록까지 고침(범위 예외). 101 + 103 뒤 병합 | 조정자 채택 | 통합 수정 → 103 통과 → 병합 · G4I | 사후 검토 | D-099 |
+| F-1069 한 작업 처리(D-100) | 계약 · BE · FE를 T-P3-040 한 작업에서(범위 예외) | 조정자 채택 | 리뷰 한 번 · 하위 호환 선택 칸 | 사후 검토 | D-100 |
 
 ## 이어서 할 일 (2026-12-02 세션 정리)
 > 새 세션은 이 절부터 읽는다. 기준 커밋은 git log 맨 위.
@@ -390,6 +391,7 @@
 | T-P3-037 | P3 ⓪ QA 묶음 P3-1(F-721 fixme 해제 · F-923 · 924 · 929 · 930 · 931 · 933) | P3 | QA | L2 | 병합 83af2eb6 · G4 초록(366 파일) · push | followups | claude-opus-5-5 · medium | [수정 3 지시서](specs/T-P3-037-fix3.md) · [재리뷰 3](specs/T-P3-037-rereview3.md) |
 | T-P3-038 | P3 ⓪ 사전 E2E 회차(F-970 · F-971 · F-972) | P3 | QA | L2 | 병합 d0dc58e2 · G4 초록 · push | 009 · 010 | claude-opus-5-5 · medium | [지시서](specs/T-P3-038.md) · [리뷰](reviews/T-P3-038-review.md) · F-1068 ~ F-1071 · [수정 2](specs/T-P3-038-fix2.md) |
 | T-P3-039 | P3 ⓪ 사전 종류 칩 원본 폐기 포함(F-1068 DEFECT) | P3 | FE | L1 | 완료(b70c7048) → 리뷰 1 | 038 | claude-opus-5-5 · medium | [지시서](specs/T-P3-039.md) |
+| T-P3-040 | P3 ⓪ 삭제 영향 창 결재 문서 번호(F-1069 DEFECT, 계약 + BE + FE) | P3 | 계약 | L2 | 진행 중 | 038 | claude-opus-5-5 · medium | [지시서](specs/T-P3-040.md) · D-100 |
 | T-P3-008 | P3 ⓪ 사전 API 보강 — 007 계약 구현 · contains 순위 · 쪽 상한(007 브랜치 위, 함께 병합) | P3 | BE | L2 | 병합 4a132a44 · G4 초록(통합 포함) | D-091 · D-073 | claude-opus-5-5 · medium | [리뷰 지시서](specs/T-P3-008-review.md) · [리뷰](reviews/T-P3-008-review.md) · [수정 1](specs/T-P3-008-fix1.md) · [재리뷰 1](specs/T-P3-008-rereview1.md) |
 | T-P3-009 | P3 ⓪ 사전 화면 계약 연결 | P3 | FE | L2 | 완료 · 병합 b9912445 · G4 초록(7084 통과) | 007 계약(병합 대기 브랜치 합침) | claude-opus-5-5 · medium | [지시서](specs/T-P3-009.md) · [리뷰 지시](specs/T-P3-009-review.md) · [리뷰](reviews/T-P3-009-review.md) · [수정 1](specs/T-P3-009-fix1.md) · [재리뷰 1 지시](specs/T-P3-009-rereview1.md) · [수정 2](specs/T-P3-009-fix2.md) · [재리뷰 2 지시](specs/T-P3-009-rereview2.md) · [수정 3](specs/T-P3-009-fix3.md) · [재리뷰 3 지시](specs/T-P3-009-rereview3.md) |
 | T-P3-101 | P3 ① 사전 엑셀 일괄 계약 | P3 | 계약 | L3 | 병합 시도 c6c72ff7 → G4 실패(apps/api 계약 사본 · openapi — 103 몫) → 되돌림, 103 수정 1 뒤 101 + 103 함께 병합 | 007 계약(병합 대기 브랜치 합침) | claude-opus-5-5 · medium | [리뷰 지시서](specs/T-P3-101-review.md) · [리뷰](reviews/T-P3-101-review.md) · [수정 1](specs/T-P3-101-fix1.md) · [재리뷰 1](specs/T-P3-101-rereview1.md) |
