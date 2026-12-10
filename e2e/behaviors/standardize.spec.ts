@@ -148,7 +148,8 @@ test.describe('처음 표준화 진행 띠', () => {
         const l = (await (await mod.get(`/api/v1/areas/${bandArea}/versions/1/std-align`)).json()) as { head: { state: string; counts: { comb: number; unreg: number; okapply: number } } };
         return `${l.head.state} comb ${l.head.counts.comb} unreg ${l.head.counts.unreg} okapply ${l.head.counts.okapply}`;
       }, { timeout: 90_000 })
-      .toBe('fresh comb 2 unreg 1 okapply 0');
+      // 조합 가능 3 = 속성 T-COMB 2 + 엔터티 행 ‘띠시험’ E-NAME 1(MD-54 엔터티 판정 — G6F29 · D-089, 목업 app.js 1889 띠 숫자 = 표준 맞추기 칩 건수)
+      .toBe('fresh comb 3 unreg 1 okapply 0');
     await mod.dispose();
   });
   test.afterAll('worker 끄기', () => stopImportWorker(worker));
@@ -157,7 +158,7 @@ test.describe('처음 표준화 진행 띠', () => {
     await open(page, accountAuth, 'tmod', `/standardize?area=${bandArea}`);
     const band = page.locator('#flow-slot .flowband');
     await expect(band).toHaveAttribute('aria-label', '처음 표준화 진행 — 지금 3단계 남은 용어');
-    await expect(band.locator('li')).toHaveText([/모델 등록 끝남엔터티 1 · 속성 3/, /표준 입히기 끝남사전에 있음 0/, /남은 용어조합 가능 2 · 미등록 단어 · 기준 위반 1/, /검증 · 신청/]);
+    await expect(band.locator('li')).toHaveText([/모델 등록 끝남엔터티 1 · 속성 3/, /표준 입히기 끝남사전에 있음 0/, /남은 용어조합 가능 3 · 미등록 단어 · 기준 위반 1/, /검증 · 신청/]);
     await expect(band.locator('li.cur')).toHaveAttribute('aria-current', 'step');
     const wiz = band.locator('a[data-flow-act="wiz"]');
     await expect(wiz).toHaveText('용어 자동분석');

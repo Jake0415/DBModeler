@@ -31,6 +31,15 @@ export function lastChangeText(p: Pick<ApprovalPolicy, 'updatedAt' | 'updatedBy'
   return `마지막 변경: ${p.updatedBy ? nameOf(p.updatedBy) : '—'} · ${ymd}`;
 }
 
+/** 저장한 결재 정책 변경 문장(목업 settings.html 493 ~ 495줄 — ‘자기 승인: 허용 → 비허용’ · ‘결재선: 사전 최종 승인 켬’) */
+export function orgChanges(before: OrgPolicy, after: OrgPolicy): string[] {
+  const out: string[] = [];
+  const yn = (on: boolean) => (on ? '허용' : '비허용');
+  if (before.selfAppr !== after.selfAppr) out.push(`자기 승인: ${yn(before.selfAppr)} → ${yn(after.selfAppr)}`);
+  if (before.finalDict !== after.finalDict) out.push(`결재선: 사전 최종 승인 ${after.finalDict ? '켬' : '끔'}`);
+  return out;
+}
+
 /** 저장하지 않은 변경 수 — draft null = 편집 없음 */
 export function orgDirtyN(base: OrgPolicy, draft: OrgDraft | null): number {
   if (!draft) return 0;

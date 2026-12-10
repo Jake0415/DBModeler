@@ -122,6 +122,19 @@ export function infoPatch(s: InfoForm, f: InfoForm): Partial<InfoForm> | null {
 }
 
 /* ---------- 오류 갈래 ---------- */
+/**
+ * 저장 성공 알림(목업 settings.html 499줄 saveAll toast) — changes = 결재 정책 변경 문장(있으면 ‘다음 신청부터 적용 · 감사 로그’),
+ * 없으면 바뀐 탭 이름. 저장 바 ‘저장됨 · 시각’(429줄 showSaved)과 함께 띄운다
+ */
+export function savedToastText(changes: readonly string[], tabs: readonly string[]): string {
+  if (changes.length) return `저장했습니다 — ${changes.join(' · ')}. 다음 신청부터 적용되고 감사 로그에 남았습니다`;
+  return tabs.length ? `저장했습니다 — ${tabs.join(', ')}` : '바뀐 설정이 없습니다';
+}
+/** 시스템 탭 저장 — 모델 확정 최종 승인을 바꿨으면 결재선 문장(목업 495줄 ‘결재선: … 모델 최종 승인’), 명명 템플릿만이면 탭 이름 */
+export function sysSavedToast(sent: { finalModel?: boolean }): string {
+  return savedToastText(sent.finalModel === undefined ? [] : [`결재선: 모델 확정 최종 승인 ${sent.finalModel ? '켬' : '끔'}`], ['시스템']);
+}
+
 export type SysAction = 'reg' | 'info' | 'save';
 export type SysFailure = { kind: 'session' } | { kind: 'field'; field: RegField; text: string } | { kind: 'toast'; text: string };
 const HEAD: Record<SysAction, string> = { reg: '등록하지 않았습니다', info: '저장하지 않았습니다', save: '저장하지 않았습니다' };

@@ -149,14 +149,20 @@ export const mockIds = {
   'MS-model-1': { area: 'rq' }, 'MS-model-2': { area: 'risk' }, 'MS-model-3': { area: 'rq', snap: 'rq-v4' }, 'MS-model-4': { area: 'rq' },
   'MS-standardize-1': { area: 'rq' }, 'MS-standardize-2': { area: 'rq' }, 'MS-standardize-3': { area: 'rq' }, 'MS-standardize-4': { area: 'risk' },
   'MS-system-1': {}, 'MS-dictionary-1': {}, 'MS-dictionary-4': {},
+  // 모델 엑셀 가져오기 — 담당 시스템(ERP)이 준비된 뒤에 연다(앞 상태 시험이 만든 시스템에 기대지 않음, D-091 덧붙임 21)
+  'MS-import-excel-1': {}, 'MS-import-excel-2': {},
   // 목업 예시 자료(rq 영역)를 스스로 준비 — 앞 상태가 만든 영역에 기대지 않게(D-091 덧붙임 8)
   'MS-ddl-1': { area: 'rq' },
 };
 
 const entry = {
-  'MS-import-excel-2': ['오류가 있는 예시', '다음: 검사 · 미리보기'],
+  // D-091 덧붙임 21: 목업 [오류가 있는 예시]는 데모 전용(BH-import-excel-013 exempt) — 실제 경로로 막는 오류가 있는 파일을 올린 뒤(upload) [다음]
+  'MS-import-excel-2': ['다음: 검사 · 미리보기'],
   'MS-db-catalog-4': ['원천 관리'],
 };
+
+// 진입 전에 올릴 시험 파일(e2e/states/state-check.ts UPLOADS) — 막는 오류가 있는 정의서(e2e/fixtures/model-def-data.ts badRows)
+const upload = { 'MS-import-excel-2': 'bad-def' };
 
 // 목업 RQMS 상태를 ERP로 바꿔 여는 행(모델 · 표준 맞추기는 mockIds가 준비한 같은 이름 영역을 연다 — TPG6B15-08)
 const erpEquivalent = new Set([
@@ -218,7 +224,7 @@ export function stateCases(row, accounts, baseline) {
   return [...accounts].sort().map((account) => ({
     account, anonymous, url: withQuery(appUrl(row.url, account, equivalent, ids), query), baseline,
     heading: options.heading ?? heading, accountHeading: screen === 'mypage', checks, error: screen === 'error' || forbidden, forbidden,
-    login: screen === 'login', entry: entry[row.id] ?? [], actions: screenActions, system,
+    login: screen === 'login', entry: entry[row.id] ?? [], upload: upload[row.id], actions: screenActions, system,
     tab, panel: tab && catalogPanels[tab], setup, history, links, loginReturn,
     ids, scoped, pressed, absent, blocked, currentStep, rows,
   }));

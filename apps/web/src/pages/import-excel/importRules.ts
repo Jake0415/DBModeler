@@ -2,7 +2,7 @@
  * 엑셀 정의서 가져오기(SC-36a) 순수 규칙 — 목업 docs/ux/mockups/import-excel.html.
  * 검사 규칙은 서버가 판정한다(문제 문구 = 서버 msg 그대로). 화면은 서버 요약 · 계획 · 적용 가능 판정(commitGate)을 목업 문구로 옮길 뿐이다.
  */
-import type { Area, ImportIssue, ImportIssueLevel, ImportTarget, Me, ModelImportPlan, PlanTable } from '@neodb/api-client';
+import type { Area, ImportIssue, ImportStdEst, ImportIssueLevel, ImportTarget, Me, ModelImportPlan, PlanTable } from '@neodb/api-client';
 import { canUser } from '@neodb/rules';
 import { accessFor, meToActor, rulesCtxFor, type Access } from '../../session/access';
 
@@ -307,4 +307,18 @@ export function editedGroups<T extends { itemId: string; name: string; entityId?
     out.push(n);
   }
   return out.map(({ key, entity, items }) => ({ key, entity, items }));
+}
+
+/* ---------- ③ 사전 기준 표준 예상 띠(BH-import-excel-090 — 목업 import-excel.html 486 ~ 493 drawStd) ---------- */
+/** 표준률이 이 값 미만이면 경고 + [사전 엑셀 일괄](목업 LOW_STD) */
+export const LOW_STD = 50;
+export type StdEstView =
+  | { kind: 'stop' }
+  | { kind: 'est'; rate: number; low: boolean; cols: number; term: number; comb: number; unreg: number; words: string; more: boolean; pend: number };
+/** 계획 summary.stdEst → 띠. 막는 오류로 멈춘 계획 = ‘막힘’, 값이 없거나(옛 계획) 가져올 컬럼이 0이면 띠 없음(null) */
+export function stdEstView(est: ImportStdEst | undefined, stop: boolean): StdEstView | null {
+  if (stop) return { kind: 'stop' };
+  if (!est || est.cols <= 0) return null;
+  const rate = Math.round((est.term * 100) / est.cols);
+  return { kind: 'est', rate, low: rate < LOW_STD, cols: est.cols, term: est.term, comb: est.comb, unreg: est.unreg, words: est.unregWords.join(', '), more: est.unreg > est.unregWords.length, pend: est.pend };
 }

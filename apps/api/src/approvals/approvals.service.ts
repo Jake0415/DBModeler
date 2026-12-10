@@ -14,7 +14,7 @@ import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { KIND_TABLE } from '../dict/dict.sql.js';
 import { APPR_APPLY, type ApplyProblem, type ApprApplyPort } from './apply.port.js';
-import { AFTER_WARN_KEY } from './apply.sql.js';
+import { AFTER_WARN_KEY, beforeFields } from './apply.sql.js';
 import {
   badFormat, docIdOrNull, encodeCursor, parseActBody, parseApprovalCreate, parseCommentBody, parseIfMatch, parseListQuery, parsePolicyUpdate, requiredSelect, type ApprListQuery, type DictRequestItemInput,
 } from './approvals-input.js';
@@ -403,7 +403,11 @@ export class ApprovalsService {
         // ⑤ 다른 진행 중 신청이 예약한 항목 · 수정 항목 버전
         //    예약 겹침은 바로 던지지 않는다 — ⑥의 형식 · 규칙 막음과 함께 판정한다(TPG6F11-04, 목업 dictionary.html 693 ~ 702줄: 막음이 먼저, 충돌은 그 다음)
         const dup = await this.reservedKeys(tx, keys);
-        const { stale, before } = await this.editState(tx, keys.filter(({ k }) => k.res === 'edit').map(({ it, k }) => ({ key: it.key, k: k as Extract<ReservationKey, { res: 'edit' }> })));
+        const { stale, before } = await this.editState(tx, keys.filter(({ k }) => k.res === 'edit').map(({ it, k }) => {
+          const src = byKey.get(it.key);
+          const fields = [...Object.keys(src?.after ?? {}), ...(src?.dom ? ['dom'] : [])];
+          return { key: it.key, op: it.op, k: k as Extract<ReservationKey, { res: 'edit' }>, fields };
+        }));
         if (stale.length && !dup.length) throw fail('CONFLICT_STALE_REVISION', undefined, { field: 'items', detail: { items: stale } });
         // ⑥ 신청 검사(D-036 · T-P2-202b — rules checkItem, 미리 검사와 같은 ctx · 같은 트랜잭션). 예약 겹침 · 버전(409, 계약 그대로) 뒤에 —
         //    막음이면 400 VALIDATION_FORMAT(field items, detail.items = 항목별 문제 — approvalsCreate x-errors 안, 새 코드 없음)
@@ -470,19 +474,20 @@ export class ApprovalsService {
     return keys.filter(({ k }) => taken.has(k.res === 'edit' ? `edit:${k.kind}:${k.itemId}` : `new:${k.kind}:${k.nameKey}:${k.abbrKey}`)).map(({ it }) => it.key);
   }
 
-  /** 수정 항목의 지금 버전 — 다르거나 없으면 stale, 같으면 이전 값(before: 이름 · 약어 · 버전 · 상태) */
-  private async editState(tx: DbTx, edits: ReadonlyArray<{ key: string; k: Extract<ReservationKey, { res: 'edit' }> }>) {
+  /** 수정 항목의 지금 버전 — 다르거나 없으면 stale, 같으면 이전 값(before: 이름 · 약어 · 버전 · 상태 + 신청 값에 든 칸의 지금 값 — G6F37 PN-21) */
+  private async editState(tx: DbTx, edits: ReadonlyArray<{ key: string; op: string; k: Extract<ReservationKey, { res: 'edit' }>; fields: readonly string[] }>) {
     const stale: string[] = [];
     const before = new Map<string, Record<string, unknown>>();
     for (const kind of [...new Set(edits.map((e) => e.k.kind))]) {
       const group = edits.filter((e) => e.k.kind === kind);
-      const { rows } = await tx.execute<{ id: string; ver: number; name: string; abbr: string; status: string }>(
-        sql`select id, ver, name, abbr, status from ${sql.raw(`dict.${KIND_TABLE[kind].table}`)} where id = any(${sql`array[${sql.join(group.map((g) => sql`${g.k.itemId}`), sql`, `)}]::text[]`}) for share`);
+      const { rows } = await tx.execute<{ id: string; ver: number; name: string; abbr: string; status: string; j: Record<string, unknown>; dom_name: string | null }>(
+        sql`select t.id, t.ver, t.name, t.abbr, t.status, to_jsonb(t) as j, (select dd.name from dict.domains dd where dd.id = to_jsonb(t)->>'domain_id') as dom_name
+            from ${sql.raw(`dict.${KIND_TABLE[kind].table}`)} t where t.id = any(${sql`array[${sql.join(group.map((g) => sql`${g.k.itemId}`), sql`, `)}]::text[]`}) for share of t`);
       const cur = new Map(rows.map((r) => [r.id, r]));
       for (const g of group) {
         const r = cur.get(g.k.itemId);
         if (!r || Number(r.ver) !== g.k.expectedVer) stale.push(g.key);
-        else before.set(g.key, { name: r.name, abbr: r.abbr, ver: Number(r.ver), status: r.status });
+        else before.set(g.key, { name: r.name, abbr: r.abbr, ver: Number(r.ver), status: r.status, ...beforeFields(kind, g.op, g.fields, r.j ?? {}, r.dom_name) });
       }
     }
     return { stale, before };

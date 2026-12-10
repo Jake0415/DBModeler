@@ -91,9 +91,21 @@ async function submit(p: Page, why: string) {
   const created = p.waitForResponse(isApprPost);
   const go = p.locator('#rq-go');
   await expect(go).toBeEnabled({ timeout: 15_000 });
-  await go.click();
-  await p.waitForTimeout(500);
-  if ((await go.isVisible()) && (await go.textContent())?.includes('경고 확인')) await go.click();
+  // 경고가 있으면 첫 누름은 신청을 보내지 않고 버튼이 ‘경고 확인 후 신청하기’로 바뀐다(목업 rq-go) — 고정 대기 대신
+  // 신청 POST가 시작되거나 · 경고 확인 상태가 될 때까지 본다(POST 뒤 결재함으로 옮겨 버튼이 사라져도 기다리지 않음)
+  let posted = false;
+  const onReq = (q: { method(): string; url(): string }) => {
+    if (q.method() === 'POST' && new URL(q.url()).pathname === '/api/v1/approvals') posted = true;
+  };
+  p.on('request', onReq);
+  try {
+    await go.click();
+    const warned = async () => /경고 확인/.test((await go.textContent({ timeout: 1_000 }).catch(() => '')) ?? '');
+    await expect.poll(async () => posted || (await warned()), { timeout: 30_000, message: '신청 POST 시작 또는 경고 확인 상태' }).toBe(true);
+    if (!posted) await go.click();
+  } finally {
+    p.off('request', onReq);
+  }
   const res = await created;
   const body = res.request().postDataJSON() as { items: Array<{ kind: string; op: string; name: string; itemId?: string; after?: Record<string, unknown> }>; cc?: string[] };
   return { res, body };
@@ -282,15 +294,17 @@ test.describe('사전 신청 패널 · 바구니(PN-12 · MD-01 ~ 07 · MD-13 ·
     await expect(f.locator('#tm-abbr')).toHaveAttribute('readonly', '');
   });
 
-  test('[MD-06] tmod — 분해 의심: 등록 단어로만 분해되지만 1음절(층)을 품으면 ‘? 의심 · 1음절’ 배지 · 약어를 자동 적용하지 않는다', async ({ page }) => {
+  test('[MD-06] tmod — 분해 의심: 등록 단어로만 분해되지만 1음절(층)을 품으면 ‘? 의심 · 1음절’ 배지 · 결합 약어(CUST_FLR)는 채운다(dictionary.html 649)', async ({ page }) => {
     await signIn(page, 'tmod');
     const f = await chip(page, 'term');
     // 고객(CUST) + 층(공통 1음절 단어) — 둘 다 공통표준 단어
     await f.locator('#tm-name').fill('고객층');
     await expect(page.locator('#tm-cands')).toContainText('고객', { timeout: 10_000 });
     await expect(page.locator('#tm-cands')).toContainText('의심 · 1음절');
-    // 30-metadata-design MD-06: 자동 적용 안 함 — 약어 칸이 비어 있다(사용자가 확인하거나 단어 신청)
-    await expect(f.locator('#tm-abbr')).toHaveValue('');
+    // D-091 덧붙임 9: 목업 dictionary.html 649(`$('tm-abbr').value = dc.ok ? dc.abbr : ''`)를 따른다 — 의심이어도 분해가 되면 약어 칸은 결합값,
+    // 의심은 배지로 알린다(설계 MD-06 ‘자동 적용 안 함’과의 차이 = F-798 UX)
+    await expect(f.locator('#tm-abbr')).toHaveValue('CUST_FLR');
+    await expect(page.locator('#tm-cands .cand.on .mono')).toHaveText('CUST_FLR');
   });
 
   // D-074(F-698 ⑤): MD-07 복합어 규칙은 목업 · 설계에 근거 줄이 없어 P3(P3:용어 자동분석 · 공통표준 새 판)로 재배정 — 그 작업 때 fixme를 풀고 근거에 맞춰 다시 본다.
@@ -505,13 +519,15 @@ test.describe('직접 등록 · 검색 · 사전 보기(SC-11 · MD-36 · ST-R01
     await page.goto('/dict-grid');
     await expect(page.locator('#crumb')).toContainText('기관 사전');
     await page.getByRole('tab', { name: /단어/ }).click();
-    await page.locator('input[aria-label="1행 단어명"]:visible').fill('보강표말');
-    await page.locator('input[aria-label="1행 영문약어명"]:visible').fill('GRIDQ');
-    await page.locator('input[aria-label="1행 영문명"]:visible').fill('Gbsx Grid');
+    await page.locator('input[aria-label="단어명 1행"]:visible').fill('보강표말');
+    await page.locator('input[aria-label="영문약어명 1행"]:visible').fill('GRIDQ');
+    await page.locator('input[aria-label="영문명 1행"]:visible').fill('Gbsx Grid');
     await page.keyboard.press('Tab');
     await expect(page.locator('#cnt')).toContainText('정상 1');
     await expect(page.locator('#b-send')).toContainText('정상 행 바구니에 담기 (1)');
     await page.locator('#b-send').click();
+    // 담기는 최신 서버 검사가 끝난 뒤에 된다(TPG6F04-06) — 목업 dict-grid.html 909 알림 ‘n건을 바구니에 담았습니다’를 본 뒤 옮긴다
+    await expect(page.locator('.toast').last()).toContainText('1건을 바구니에 담았습니다');
     await page.goto('/dictionary');
     await openPanel(page);
     await expect(qRows(page).filter({ hasText: '보강표말' })).toHaveCount(1);
@@ -658,10 +674,11 @@ test.describe('결재(SC-20 · MD-22 · MD-23 · PN-21 · MO-22 · MO-23 · MD-2
     await expect(d.locator('.ev')).toHaveCount(2);
     await expect(d.locator('.ev').first()).toContainText('V2');
     await expect(d.locator('.ev').last()).toContainText('V1');
-    // 변경 내역(목업 dict-history.html 73 · 95): ‘설명: 이전 → 이후’ · 버전 V2
+    // 변경 내역(목업 dict-history.html 74): 화면은 ‘설명: <span class="old-v">이전</span>이후’(이전 값 = 취소선, app.css 789) — ‘→’는 보고서 글(95줄)에만 · 버전 V2
     await page.goto(`/dict-history?q=${encodeURIComponent('보강버전말')}`);
     const row = page.locator('#cb tr').filter({ hasText: '보강버전말' }).filter({ hasText: '변경' }).first();
-    await expect(row).toContainText('설명: MD-23 이전 설명 → MD-23 이후 설명');
+    await expect(row).toContainText('설명: MD-23 이전 설명MD-23 이후 설명');
+    await expect(row.locator('.old-v')).toHaveText('MD-23 이전 설명');
     await expect(row).toContainText('V2');
   });
 
@@ -678,9 +695,10 @@ test.describe('결재(SC-20 · MD-22 · MD-23 · PN-21 · MO-22 · MO-23 · MD-2
     expect((await getDoc(page, id)).doc!.step).toBe('rejected');
   });
 
-  test('[MD-41] 기관 사전 설정 — Admin이 기관 사전 이름 · 메일(SMTP · 발신 주소) · 사전 신청 최종 승인 사용 여부를 저장하면 다시 열어도 그 값, DA는 정책 저장 403', async ({ page, browser }) => {
+  test('[MD-41] 기관 사전 설정 — Admin이 사전 신청 최종 승인 사용 여부를 저장하면 다시 열어도 그 값, DA는 정책 저장 403', async ({ page, browser }) => {
     test.setTimeout(150_000);
     // D-074(F-698 ①): P2는 토글 저장 · 다시 열어 확인까지 — 결재선 템플릿 두 장 · 단계별 문구는 P4 배정이라 단언하지 않는다.
+    // D-091 덧붙임 9(F-799): 기관 사전 이름(G6F07 — 설치 때 정함 · 읽기 전용) · 메일(SMTP · 발신 주소 — P4 알림)은 저장 계약이 없어 P4에서 다시 넣는다.
     // 기관 공용 최종 승인 설정은 시험이 어디서 실패해도 시작 값으로 되돌린다(finally)
     await signIn(page, 'tadm');
     const start = await readPolicy(page);
@@ -688,28 +706,22 @@ test.describe('결재(SC-20 · MD-22 · MD-23 · PN-21 · MO-22 · MO-23 · MD-2
     try {
       await page.goto('/settings#org');
       const pane = page.locator('#st-pane-org');
-      // settings.html 59 · 64 · 90
-      const DICT = `G6B16 표준사전 ${Date.now() % 10000}`;
-      await pane.getByLabel('기관 사전 이름').fill(DICT);
-      await pane.getByLabel('SMTP 서버').fill('mail.g6b16.test:587');
-      await pane.getByLabel('발신 주소').fill('neodb@g6b16.test');
-      // 사전 신청 최종 승인 사용 여부(settings.html 64)를 지금 값의 반대로 바꿔 함께 저장한다
+      // 기관 정보 · 기관 사전 이름은 읽기 전용(settings.html 59 — G6F07)
+      await expect(pane).toContainText('기관 사전 이름');
+      // 사전 신청 최종 승인 사용 여부(settings.html 64)를 지금 값의 반대로 바꿔 저장한다
       const fin = page.locator('#fin-dict');
       await expect(fin).toBeVisible();
       const was = await fin.isChecked();
       await fin.setChecked(!was);
       await page.locator('#sb-save').click();
+      // 계약이 사유를 요구해 저장할 때 사유 창을 한 번 묻는다(OrgTab — 목업 저장 바에는 사유 칸 없음)
       const dlg = page.getByRole('dialog');
-      if (await dlg.isVisible().catch(() => false)) {
-        await dlg.getByLabel(/사유/).fill('G6B16 기관 사전 설정');
-        await dlg.getByRole('button', { name: '저장', exact: true }).click();
-      }
-      await expect(page.locator('.toast').last()).toContainText(/저장/);
+      await expect(dlg).toBeVisible();
+      await dlg.getByLabel(/사유/).fill('G6B16 기관 사전 설정');
+      await dlg.getByRole('button', { name: '저장', exact: true }).click();
+      // 목업 settings.html 499: ‘저장했습니다 — 결재선: 사전 최종 승인 켬|끔. …’
+      await expect(page.locator('.toast').last()).toContainText(`저장했습니다 — 결재선: 사전 최종 승인 ${was ? '끔' : '켬'}`);
       await page.reload();
-      const re = page.locator('#st-pane-org');
-      await expect(re.getByLabel('기관 사전 이름')).toHaveValue(DICT);
-      await expect(re.getByLabel('SMTP 서버')).toHaveValue('mail.g6b16.test:587');
-      await expect(re.getByLabel('발신 주소')).toHaveValue('neodb@g6b16.test');
       // 다시 열어도 최종 승인 사용 여부가 저장한 값(서버 정책도 같은 값)
       await expect(page.locator('#fin-dict')).toBeChecked({ checked: !was });
       expect((await readPolicy(page)).finalDict, '저장된 사전 신청 최종 승인').toBe(!was);

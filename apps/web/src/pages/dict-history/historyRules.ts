@@ -114,6 +114,10 @@ export interface ChangeView {
   by: string | null;
   byName: string | null;
   pub: number | null;
+  /** 상세 history의 처리 사유(D-091 덧붙임 24 — 목록에는 없음) */
+  why?: string | null;
+  /** 상세 history의 원래 이전 값 — 빈 문자열 · NULL 구분용(목업 dictionary.html 377, 목록에는 없음) */
+  rawBefore?: Record<string, unknown> | null;
 }
 
 export function fromListChange(c: DictChange): ChangeView {
@@ -146,6 +150,8 @@ export function fromDetailHistory(h: Record<string, unknown>, kind: DictKind): C
     by: str(h.by),
     byName: str(h.byName),
     pub: null,
+    why: str(h.why),
+    rawBefore: before,
   };
 }
 
@@ -163,6 +169,8 @@ export interface HistoryRowView {
   doc: { text: string; href: string | null };
   by: string;
   pub: string;
+  /** 처리 사유(없으면 빈 문자열) */
+  why: string;
 }
 
 /** 변경 배지 — 목업 78줄(사용 중지 회색 · 그 밖 초록), delete는 목업에 없어 조정자 결정(‘삭제’ · 위험 배지) */
@@ -176,6 +184,19 @@ const BADGE: Readonly<Record<DictChange['act'], { text: string; cls: string }>> 
 const ORIGIN: Readonly<Record<DictChange['origin'], string>> = { approved: '사용자 변경 승인', direct: '데이터 보완' };
 const EMPTY_VALUE = '(빈 값)';
 
+/**
+ * 이전 값 글자 — 상세 history는 원래 값으로 빈 문자열 ‘(빈 문자열)’ · NULL ‘(NULL)’을 구분한다(목업 dictionary.html 377, BH-dictionary-085).
+ * 원래 값이 없으면(목록 DictChange) 예전처럼 ‘(빈 값)’.
+ */
+function beforeText(raw: Record<string, unknown> | null | undefined, f: DictChangeField): string {
+  if (raw && Object.prototype.hasOwnProperty.call(raw, f.field)) {
+    const v = raw[f.field];
+    if (v === null) return '(NULL)';
+    if (v === '') return '(빈 문자열)';
+  }
+  return f.before === '' ? EMPTY_VALUE : f.before;
+}
+
 /** 보기 모델 → 화면 칸. 값은 바꾸지 않고 글자로만(BH-022 — 그리는 쪽도 JSX 글자) */
 export function toRow(v: ChangeView): HistoryRowView {
   return {
@@ -186,10 +207,11 @@ export function toRow(v: ChangeView): HistoryRowView {
     badge: BADGE[v.act],
     origin: v.origin ? ORIGIN[v.origin] : '—',
     ver: v.ver === null ? '—' : `V${v.ver}`,
-    fields: v.fields.map((f) => ({ label: f.label, before: f.before === '' ? EMPTY_VALUE : f.before, after: f.after === '' ? EMPTY_VALUE : f.after })),
+    fields: v.fields.map((f) => ({ label: f.label, before: beforeText(v.rawBefore, f), after: f.after === '' ? EMPTY_VALUE : f.after })),
     empty: '—',
     doc: v.docId ? { text: v.docId, href: `/approvals?doc=${encodeURIComponent(v.docId)}` } : { text: '—', href: null },
     by: v.byName ?? v.by ?? '—',
     pub: v.pub ? `${v.pub}차` : '미공표',
+    why: v.why ?? '',
   };
 }

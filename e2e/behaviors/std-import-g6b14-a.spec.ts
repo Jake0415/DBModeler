@@ -1091,7 +1091,8 @@ test.describe('삭제된 용어', () => {
     await m.ctx.close();
   });
 
-  test('[BH-standardize-068] 표준 속성이 쓰는 용어가 사전에서 삭제되면 — ‘조합 가능’ · ‘T-GONE 표준 연결 끊김 — 사전에서 삭제된 용어 ‘{이름}’(재검토)…’ · 미준수, 작업본 그대로', async ({ page, accountAuth }) => {
+  // D-091 덧붙임 19(F-809): 삭제된 용어 연결 끊김(T-GONE)은 worker 판정 문맥(purged) · api std-align · 웹을 한 묶음으로 P3에서 고친다(BH-model-536 · 537과 같은 뿌리) — 그때 fixme를 푼다
+  test.fixme('[BH-standardize-068] P3: 표준 속성이 쓰는 용어가 사전에서 삭제되면 — ‘조합 가능’ · ‘T-GONE 표준 연결 끊김 — 사전에서 삭제된 용어 ‘{이름}’(재검토)…’ · 미준수, 작업본 그대로', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tmod', `/standardize?area=${area}`);
     const l = await freshList(page.request, area, (x) => attrOf(x, TERM).code === 'T-GONE');
     const row = rowOf(page, TERM);

@@ -2,7 +2,7 @@
 // 엑셀 정의서 가져오기 보강(T-P2-G6F06) — 담당 시스템 기본(R-18) · 사용자 바뀜 [새로고침] · ①로 돌아가도 읽는 중 · 다른 영역 참조 기본 체크 ·
 // 다시 검사 뒤 초점 · 가져오기 취소 고친 항목 목록(함께 지우기).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createElement } from 'react';
 import type { Area } from '@neodb/api-client';
 import { renderApp } from './render';
@@ -71,6 +71,19 @@ describe('기본 시스템 · 사용자 바뀜', () => {
 });
 
 describe('읽기 · 미리보기', () => {
+  it('[BH-import-excel-090] ③ 요약 아래 ‘사전 기준 표준 예상’ 띠 — 계획 summary.stdEst 그대로, 50% 미만 경고 + [사전 엑셀 일괄](G6F37)', async () => {
+    setup('tmod', { prep: (f) => (f.plan = planOf({ tables: [ptable({ phys: 'EMP_M' })], summary: { stdEst: { cols: 3, term: 1, comb: 1, unreg: 1, unregWords: ['빙글'], pend: 1 } } })) });
+    await pick(xlsx());
+    await waitFor(() => expect(stepNow()).toContain('가져올 위치'));
+    next();
+    await waitFor(() => expect(stepNow()).toContain('검사 · 미리보기'));
+    const b = await waitFor(() => $('#xi-std')!);
+    expect(b.className).toContain('warning');
+    expect(b.textContent).toContain('사전 기준 표준 예상 33%(가져올 컬럼 3개 중 1개가 사전 용어) · 사전에 없는 용어(단어는 있음) 1개 · 미등록 단어 1개(빙글) — 가져온 뒤 표준 맞추기 → 용어 자동분석');
+    expect(b.textContent).toContain('결재 중인 단어 · 용어 추가 신청 1건 — 승인 뒤 표준이 늘어납니다');
+    expect(b.textContent).toContain('예상 표준률이 50% 미만입니다');
+    expect(within(b).getByRole('link', { name: '사전 엑셀 일괄' })).toBeTruthy();
+  });
   it('[BH-import-excel-011] 읽는 중 ②→① — 올리기 영역에 ‘‘<파일>’ 읽는 중…’, 다 읽어도 ①에 머문다 · 같은 파일로 다시 [다음]이면 ③', async () => {
     const { imp } = setup('tmod', { prep: (f) => (f.readsLeft = 2) });
     await pick(xlsx('앞.xlsx'));
