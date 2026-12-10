@@ -83,11 +83,11 @@ describe('[F-721] 통합: 쓰기 요청 행위자 확인 — 헤더 계정 ≠ �
     expect(await systemRows('SAME')).toBe(1);
   });
 
-  it('[F-840] 복수 헤더(배열 · 쉼표로 합친 값)는 같은 계정 값이 들어 있어도 409 mismatch', async () => {
+  it('[F-840 · F-873] 복수 헤더(배열 · 쉼표로 합친 값)는 같은 계정 값이 들어 있어도 409 — reason missing(domain judgeActor · 계약 문구)', async () => {
     for (const v of [['adm-a', 'adm-a'], ['adm-a', 'adm-b'], 'adm-a, adm-a', 'adm-a,adm-b']) {
       const r = await write('adm-a', SYSTEMS, sysBody('MULTI'), { [ACTOR_HEADER]: v, 'idempotency-key': 'multi-1' });
       expect(r.statusCode, JSON.stringify(v)).toBe(409);
-      expect(r.json()).toEqual(MISMATCH);
+      expect(r.json()).toEqual(MISSING);
     }
     expect(await systemRows('MULTI')).toBe(0);
   });

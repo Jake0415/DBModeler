@@ -68,6 +68,9 @@ describe('[T-P2-102] 사전 검색 입력 판정(parseSearchQuery)', () => {
     expect(errOf(() => parseSearchQuery({ page: '201', limit: '50' })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'page' });
     expect(errOf(() => parseSearchQuery({ limit: '201' })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'limit' });
     expect(errOf(() => parseSearchQuery({ page: '0' })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'page' });
+    // [F-406][T-P3-008] 쪽 상한만 detail { reason: 'pageCap', cap } — 일반 쪽 형식 오류(page=0)에는 없다
+    expect(errOf(() => parseSearchQuery({ page: '201', limit: '50' })).body).toMatchObject({ detail: { reason: 'pageCap', cap: 10000 } });
+    expect((errOf(() => parseSearchQuery({ page: '0' })).body as { detail?: unknown }).detail).toBeUndefined();
   });
 
   it('모르는 kind · src → 400 VALIDATION_FORMAT field kind · src', () => {

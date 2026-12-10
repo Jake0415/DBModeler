@@ -108,6 +108,9 @@ describe('[T-P2-202b] 변경 내역 질의', () => {
     expect(err(() => parseChangesQuery({ per: 'x' }))).toMatchObject({ field: 'per', message: '목록을 불러오지 않았습니다. 기간 값이 올바르지 않습니다. 7 · 30 · pub · all 중에서 고르세요' });
     expect(err(() => parseChangesQuery({ page: '51', limit: '200' }))).toMatchObject({ field: 'page', message: '목록을 불러오지 않았습니다. 10,000건 뒤 쪽은 볼 수 없습니다. 기간이나 검색어로 좁혀 보세요' });
     expect(err(() => parseChangesQuery({ page: '0' }))).toMatchObject({ field: 'page' });
+    // [F-406][T-P3-008] 쪽 상한(10,000건)만 detail { reason: 'pageCap', cap } — 화면이 일반 쪽 형식 오류와 상한 안내를 가른다
+    expect(err(() => parseChangesQuery({ page: '51', limit: '200' }))).toMatchObject({ detail: { reason: 'pageCap', cap: 10000 } });
+    expect((err(() => parseChangesQuery({ page: '0' })) as { detail?: unknown }).detail).toBeUndefined();
     expect(err(() => parseChangesQuery({ limit: '201' }))).toMatchObject({ field: 'limit' });
     expect(err(() => parseChangesQuery({ q: ['a', 'b'] }))).toMatchObject({ field: 'q' });
   });

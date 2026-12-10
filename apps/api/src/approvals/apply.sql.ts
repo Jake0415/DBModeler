@@ -1,7 +1,7 @@
 import { eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
 import type { DictItemOp, DictKind } from '@neodb/domain';
-import { chosungOf, DICT_AFTER_FIELDS, dictAfterFieldOk, reserveNorm } from '@neodb/rules';
+import { chosungOf, DICT_AFTER_FIELDS, dictAfterFieldOk, reserveNorm, SEARCH_SPACE_CLASS } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { KIND_TABLE } from '../dict/dict.sql.js';
 import { dupKey, factKey, finalNameAbbr, type ApplyFacts, type CurrentRow, type ItemFinal, type RecheckItem } from './apply-recheck.js';
@@ -213,7 +213,7 @@ export async function loadFacts(tx: DbTx, items: readonly RecheckItem[]): Promis
     }
     if (!names.size) continue;
     const got = await rowsOf<{ id: string; name: string; abbr: string }>(tx.execute(sql`select id, name, abbr from ${ident(KIND_TABLE_NAME[kind])}
-      where status = 'active' and upper(regexp_replace(normalize(name, NFKC), '\\s+', '', 'g')) in ${[...names]} order by id`));
+      where status = 'active' and upper(regexp_replace(normalize(name, NFKC), ${SEARCH_SPACE_CLASS}, '', 'g')) in ${[...names]} order by id`));
     for (const r of got) if (!facts.liveDup.has(dupKey(kind, r.name, r.abbr))) facts.liveDup.set(dupKey(kind, r.name, r.abbr), r.id);
   }
   const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map((x) => x.trim()) : []);

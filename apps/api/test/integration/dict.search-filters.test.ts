@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { schema } from '@neodb/db';
 import type { Role } from '@neodb/domain';
+import { SEARCH_SPACE_CLASS } from '@neodb/rules';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
@@ -156,6 +157,11 @@ describe('통합: 사전 검색 필터 · 최근 변경 순(T-P3-008)', () => {
     const f = await req('GET', '/dictionary/word/W-F', 'tmod');
     expect((f.body.relations as { domains: { items: Array<{ id: string }>; total: number } }).domains).toMatchObject({ total: 2, items: [{ id: 'D-2' }, { id: 'D-1' }] });
     expect(((await req('GET', '/dictionary/word/W-1', 'tmod')).body.relations as J).domains).toBeUndefined();
+  });
+
+  it('[F-371 · F-400] 금칙어 순위 SQL의 공백 지우기 = 목업 JS \\s 집합(SEARCH_SPACE_CLASS) — PostgreSQL 18(en_US)에서도 NBSP · U+3000 · U+FEFF를 지운다', async () => {
+    const r = await pg.pool.query<{ v: string }>(`select regexp_replace('초기' || chr(160) || '값' || chr(12288) || '수' || chr(65279) || '치 끝', $1, '', 'g') as v`, [SEARCH_SPACE_CLASS]);
+    expect(r.rows[0]!.v).toBe('초기값수치끝');
   });
 
   it('[F-305] 필터 400 — 모르는 상태 · 하한 > 상한 · disc 빈 값 · recent + cursor', async () => {

@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { describe, expect, it } from 'vitest';
-import { encodeSearchCursor } from '@neodb/rules';
+import { encodeSearchCursor, SEARCH_SPACE_CLASS } from '@neodb/rules';
 import { dictCursorKey, encodeDictCursor, parseSearchQuery } from '../../src/dict/dict.query.js';
 import { buildSearchSql, rankSql } from '../../src/dict/dict.sql.js';
 
@@ -126,11 +126,12 @@ describe('[T-P2-102] 사전 검색 SQL 조립', () => {
 
   it('[F-298 · TP2102-01 · F-310] 순위 — 금칙어 0(이름 · 약어 · 영문 · 설명 · 이음동의어에서 먼저 맞지 않음) → 이름 · 약어 정확 1 → 앞부분 2 → 부분 3', () => {
     const r = rank('고객번호');
-    const one = (c: string) => `replace(coalesce(h.${c}, ''), ' ', '') ilike $3`;
+    // F-371 · F-400 — 공백은 목업 JS \s 집합(SEARCH_SPACE_CLASS, $4)으로 지운다(NBSP 포함)
+    const one = (c: string) => `regexp_replace(coalesce(h.${c}, ''), $4, '', 'g') ilike $3`;
     expect(r.text).toBe(
-      `case when (exists (select 1 from unnest(h.forbidden) v where replace(v, ' ', '') ilike $3) and not (${['name', 'abbr', 'eng', 'description'].map(one).join(' or ')} or exists (select 1 from unnest(h.synonyms) v where replace(v, ' ', '') ilike $3))) then 0 when h.name ilike $1 or h.abbr ilike $1 then 1 when h.name ilike $2 or h.abbr ilike $2 then 2 else 3 end`, // F-767 — 부분 일치는 순위도 ILIKE
+      `case when (exists (select 1 from unnest(h.forbidden) v where regexp_replace(v, $4, '', 'g') ilike $3) and not (${['name', 'abbr', 'eng', 'description'].map(one).join(' or ')} or exists (select 1 from unnest(h.synonyms) v where regexp_replace(v, $4, '', 'g') ilike $3))) then 0 when h.name ilike $1 or h.abbr ilike $1 then 1 when h.name ilike $2 or h.abbr ilike $2 then 2 else 3 end`, // F-767 — 부분 일치는 순위도 ILIKE
     );
-    expect(r.values).toEqual(['고객번호', '고객번호%', '%고객번호%']); // 같은 값은 같은 자리표시(한글은 대문자로 바꿔도 같다)
+    expect(r.values).toEqual(['고객번호', '고객번호%', '%고객번호%', SEARCH_SPACE_CLASS]); // 같은 값은 같은 자리표시(한글은 대문자로 바꿔도 같다)
     expect(rank('cust').values).toContain('CUST'); // 약어는 대문자로 비교
   });
 

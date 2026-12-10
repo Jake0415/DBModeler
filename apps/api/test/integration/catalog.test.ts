@@ -104,6 +104,9 @@ describe('통합: catalog API(T-P2-404)', () => {
       await bad(sysBody('NEW1', { schema: '' }), 'VALIDATION_REQUIRED_INPUT', 'schema');
       await bad({ code: 'NEW1', name: 'n', schema: 's' }, 'VALIDATION_REQUIRED_SELECT', 'dbms');
       await bad(sysBody('NEW1', { dbms: 'DB2' }), 'VALIDATION_FORMAT', 'dbms');
+      // [F-415][T-P3-008] 기본 스키마 = DDL 식별자 규칙(따옴표 없는 식별자 · Oracle 30바이트 · 예약어)
+      await bad(sysBody('NEW1', { schema: 'my schema' }), 'VALIDATION_FORMAT', 'schema');
+      await bad(sysBody('NEW1', { dbms: 'Oracle', schema: 's'.repeat(31) }), 'VALIDATION_FORMAT', 'schema');
       await bad(sysBody('NEW1', { extra: 1 }), 'VALIDATION_MALFORMED', 'extra');
       expect(await pg.db.select().from(SYS).where(eq(SYS.code, 'NEW1'))).toHaveLength(0);
     });
@@ -134,6 +137,8 @@ describe('통합: catalog API(T-P2-404)', () => {
       const rev = g.body.rev as number;
       expect((await req('PATCH', '/systems/HR', { who: 'tadm', ifMatch: rev, body: { dbms: 'Oracle' } })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'dbms' });
       expect((await req('PATCH', '/systems/HR', { who: 'tadm', body: { name: 'x' } })).body).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'If-Match' });
+      // [F-415][T-P3-008] 스키마 수정도 그 시스템 DBMS의 식별자 규칙으로
+      expect((await req('PATCH', '/systems/HR', { who: 'tadm', ifMatch: rev, body: { schema: 'hr db' } })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'schema' });
       const same = await req('PATCH', '/systems/HR', { who: 'tadm', ifMatch: rev, body: { name: '인사' } });
       expect(same.status).toBe(200);
       expect(same.body.rev).toBe(rev);

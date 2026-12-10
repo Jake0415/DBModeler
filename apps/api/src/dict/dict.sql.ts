@@ -1,5 +1,5 @@
 import { APPR_REVIEW_STEPS, DICT_KINDS, type DictKind } from '@neodb/domain';
-import { dictChangeSince, escapeLike, type SearchClause, type SearchMatch, type SearchPlan } from '@neodb/rules';
+import { compactSpaces, dictChangeSince, escapeLike, SEARCH_SPACE_CLASS, type SearchClause, type SearchMatch, type SearchPlan } from '@neodb/rules';
 import type { DictCursorKey, DictSearchQuery } from './dict.query.js';
 
 /**
@@ -50,9 +50,11 @@ const clauseSql = (cl: SearchClause, ph: (v: unknown) => string, h: string): str
  */
 function forbiddenSql(cl: SearchClause, ph: (v: unknown) => string, h: string): string | null {
   if (cl.mode !== 'contains' || cl.any.some((m) => m.col === 'chosung')) return null;
-  const p = ph(`%${escapeLike(cl.word.replace(/\s+/g, ''))}%`);
-  const one = (col: string) => `replace(coalesce(${h}.${col}, ''), ' ', '') ilike ${p}`;
-  const arr = (col: string) => `exists (select 1 from unnest(${h}.${col}) v where replace(v, ' ', '') ilike ${p})`;
+  const p = ph(`%${escapeLike(compactSpaces(cl.word))}%`);
+  // 공백 = 목업 JS \s와 같은 집합(F-371 · F-400 — @neodb/rules SEARCH_SPACE_CLASS: NBSP · U+3000 등 포함, PostgreSQL \s는 로캘에 따라 NBSP를 뺀다)
+  const sp = ph(SEARCH_SPACE_CLASS);
+  const one = (col: string) => `regexp_replace(coalesce(${h}.${col}, ''), ${sp}, '', 'g') ilike ${p}`;
+  const arr = (col: string) => `exists (select 1 from unnest(${h}.${col}) v where regexp_replace(v, ${sp}, '', 'g') ilike ${p})`;
   // 금칙어 배열을 먼저 본다(T-P2-102b) — 대부분 빈 배열이라 바로 거짓으로 끝난다. 부작용 없는 참 · 거짓(널 없음) AND라 결과는 같다
   return `(${arr('forbidden')} and not (${['name', 'abbr', 'eng', 'description'].map(one).join(' or ')} or ${arr('synonyms')}))`;
 }

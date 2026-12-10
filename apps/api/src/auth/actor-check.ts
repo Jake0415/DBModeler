@@ -15,23 +15,20 @@ export const MULTIPLE_ACTOR: unique symbol = Symbol('multiple-actor');
 const docPath = (url: string) => url.replace(/:(\w+)/g, '{$1}');
 
 /**
- * 요청의 행위자 헤더 값 — 하나뿐일 때만 그 값. 같은 헤더가 여러 개(배열 · 원본 헤더에 둘 이상)이거나
- * 쉼표로 합쳐진 값(Node는 같은 이름 헤더를 ', '로 합친다)은 어느 계정인지 하나로 정할 수 없으므로 MULTIPLE_ACTOR(F-840).
+ * 요청의 행위자 헤더 값 — 요청 헤더 값 그대로(string | string[] — F-873: 배열을 원소 하나로 풀지 않는다). 판정은 domain judgeActor가 한다
+ * (배열 · 쉼표 결합형 = 복수 헤더 → missing, F-840). 원본 헤더에 같은 이름이 둘 이상이면(Node가 합치거나 하나만 남겨도) MULTIPLE_ACTOR.
  */
-export function actorHeaderOf(req: Pick<FastifyRequest, 'headers' | 'raw'>): string | undefined | typeof MULTIPLE_ACTOR {
+export function actorHeaderOf(req: Pick<FastifyRequest, 'headers' | 'raw'>): string | readonly string[] | undefined | typeof MULTIPLE_ACTOR {
   const raw = req.raw?.rawHeaders ?? [];
   let seen = 0;
   for (let i = 0; i < raw.length; i += 2) if (raw[i]!.toLowerCase() === HEADER) seen++;
   if (seen > 1) return MULTIPLE_ACTOR;
-  const v = req.headers[HEADER];
-  if (Array.isArray(v)) return v.length === 1 ? v[0] : MULTIPLE_ACTOR;
-  if (typeof v === 'string' && v.includes(',')) return MULTIPLE_ACTOR;
-  return v;
+  return req.headers[HEADER];
 }
 
 /**
  * 이 요청을 거절할 이유 — 통과면 null. 대상 아님(GET · HEAD · 제외 operation)이면 null.
- * 헤더 없음 · 꼴 틀림 = missing, 다름 · 복수 = mismatch(detail.reason — 계정 id는 싣지 않는다).
+ * 헤더 없음 · 꼴 틀림 · 복수 헤더 = missing(F-840 계약 — 값이 같아도), 다름 = mismatch(detail.reason — 계정 id는 싣지 않는다).
  */
 export function actorRejectReason(req: Pick<FastifyRequest, 'method' | 'headers' | 'raw' | 'routeOptions' | 'url'>, sessionUserId: string): ActorMismatchReason | null {
   if (!isActorMethod(req.method)) return null; // GET · HEAD · OPTIONS — 대상 아님
@@ -39,6 +36,6 @@ export function actorRejectReason(req: Pick<FastifyRequest, 'method' | 'headers'
   const path = docPath(req.routeOptions?.url ?? (req.url ?? '').split('?')[0]!);
   if (!needsActorHeader(req.method, path)) return null;
   const v = actorHeaderOf(req);
-  if (v === MULTIPLE_ACTOR) return 'mismatch';
+  if (v === MULTIPLE_ACTOR) return 'missing';
   return judgeActor(v, sessionUserId);
 }

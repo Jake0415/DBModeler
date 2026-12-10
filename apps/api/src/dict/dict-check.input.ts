@@ -1,6 +1,7 @@
 import { HttpStatus } from '@nestjs/common';
 import type { ErrorCode } from '@neodb/domain';
 import type { CheckInput } from './dict-check.ctx.js';
+import { PAGE_CAP_DETAIL } from './dict.query.js';
 import { parseDictChangeQuery, type DictChangeQuery } from '@neodb/rules';
 import { AppError } from '../common/errors.js';
 
@@ -67,8 +68,8 @@ export function parseCheckRequest(body: unknown): DictCheckInput {
 
 /* ---------- 변경 내역 질의 ---------- */
 
-const listFail = (field: string, reason: string, next: string) =>
-  new AppError(HttpStatus.BAD_REQUEST, 'VALIDATION_FORMAT', `목록을 불러오지 않았습니다. ${reason}. ${next}`, field);
+const listFail = (field: string, reason: string, next: string, detail?: unknown) =>
+  new AppError(HttpStatus.BAD_REQUEST, 'VALIDATION_FORMAT', `목록을 불러오지 않았습니다. ${reason}. ${next}`, field, detail);
 const LIST_NEXT: Record<string, [string, string]> = {
   act: ['변경 종류 값이 올바르지 않습니다', 'all · add · change · retire · publish 중에서 고르세요'],
   per: ['기간 값이 올바르지 않습니다', '7 · 30 · pub · all 중에서 고르세요'],
@@ -84,7 +85,8 @@ export function parseChangesQuery(raw: Record<string, unknown>): DictChangeQuery
   };
   const r = parseDictChangeQuery({ q: one('q'), act: one('act'), per: one('per'), page: one('page'), limit: one('limit') });
   if (r.ok) return r;
-  if (r.field === 'page' && /건 뒤/u.test(r.reason)) throw listFail('page', '10,000건 뒤 쪽은 볼 수 없습니다', '기간이나 검색어로 좁혀 보세요');
+  // 쪽 상한만 detail로 가른다(F-406 — 화면은 상한 응답에만 ‘10,000건까지’ 안내, 일반 쪽 형식 오류는 그 안내 없이)
+  if (r.field === 'page' && /건 뒤/u.test(r.reason)) throw listFail('page', '10,000건 뒤 쪽은 볼 수 없습니다', '기간이나 검색어로 좁혀 보세요', PAGE_CAP_DETAIL);
   const [reason, next] = LIST_NEXT[r.field] ?? [r.reason, '조건을 고쳐 다시 불러오세요'];
   throw listFail(r.field, reason, next);
 }

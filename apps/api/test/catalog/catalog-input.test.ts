@@ -4,7 +4,7 @@ import { actorOf, denyCodeOf, lookupDenyCode, matrixCtx, visibleSystems, type Pe
 import { AppError } from '../../src/common/errors.js';
 import {
   areaIdOrNull, encodeCursor, parseAreaCreate, parseAreaUpdate, parseIfMatch, parseListQuery, parseNamingPreview, parseSystemCreate, parseSystemUpdate,
-  parseTypeMapUpdate, systemCodeOrNull,
+  parseTypeMapUpdate, schemaFormatFail, systemCodeOrNull,
 } from '../../src/catalog/catalog-input.js';
 
 /** 던진 오류의 { code, field } */
@@ -48,6 +48,22 @@ describe('[T-P2-404] 입력 해석 — 시스템', () => {
     expect(err(() => parseSystemUpdate({ naming: 'x' }))).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'naming' });
     expect(err(() => parseSystemUpdate({ name: '' }))).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'name' });
     expect(parseSystemUpdate({ name: ' 새 ', finalModel: false, description: 'd', dbmsVersion: '19c', schema: 's', naming: NAMING })).toEqual({ name: '새', finalModel: false, description: 'd', dbmsVersion: '19c', schema: 's', naming: NAMING });
+  });
+});
+
+describe('[F-415][T-P3-008] 시스템 기본 스키마 = DDL 식별자 규칙(@neodb/rules identProblem — 따옴표 없는 식별자 · DBMS 길이 · 예약어)', () => {
+  it('등록: 식별자 꼴 · 길이(Oracle 30바이트 · PostgreSQL 63바이트 · MySQL 64자) · 예약어가 틀리면 400 field schema + 이유', () => {
+    expect(parseSystemCreate(sys({ schema: 'erp_main' })).schema).toBe('erp_main');
+    expect(err(() => parseSystemCreate(sys({ schema: '1erp' })))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'schema', reason: expect.stringContaining('식별자') });
+    expect(err(() => parseSystemCreate(sys({ schema: 'erp main' })))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'schema' });
+    expect(err(() => parseSystemCreate(sys({ schema: 'a'.repeat(31) })))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'schema', reason: expect.stringContaining('30') });
+    expect(parseSystemCreate(sys({ dbms: 'PostgreSQL', schema: 'a'.repeat(63) })).schema).toHaveLength(63);
+    expect(err(() => parseSystemCreate(sys({ schema: '가'.repeat(11) })))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'schema' }); // 33바이트
+    expect(err(() => parseSystemCreate(sys({ schema: 'select' })))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'schema', reason: expect.stringContaining('예약어') });
+  });
+  it('수정: 지금 DBMS로 같은 판정(schemaFormatFail — 서비스가 시스템 DBMS를 넣어 부른다)', () => {
+    expect(schemaFormatFail('erp', 'Oracle')).toBeNull();
+    expect(schemaFormatFail('123', 'MySQL')).toMatchObject({ response: expect.objectContaining({ field: 'schema' }) });
   });
 });
 

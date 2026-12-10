@@ -1,5 +1,5 @@
 import { HttpStatus } from '@nestjs/common';
-import { SEARCH_WORDS_MAX, type DictKind, type DictSearchKind, type DictSearchSrc, type ErrorCode } from '@neodb/domain';
+import { SEARCH_OFFSET_MAX, SEARCH_WORDS_MAX, type DictKind, type DictSearchKind, type DictSearchSrc, type ErrorCode } from '@neodb/domain';
 import { encodeSearchCursor, normalizeSearchQuery, parseDictKind, parseSearchConditions, parseSearchFilters, planPage, planSearch, type PagePlan, type RuleFail, type SearchConditions, type SearchPlan } from '@neodb/rules';
 import { AppError } from '../common/errors.js';
 
@@ -37,9 +37,12 @@ function nextStep(field: string, reason: string): string {
   if (field === 'cursor') return '처음 쪽부터 다시 검색하세요';
   return '조건을 고쳐 다시 검색하세요';
 }
-const searchFail = (code: ErrorCode, field: string, reason: string) =>
-  new AppError(HttpStatus.BAD_REQUEST, code, `검색하지 않았습니다. ${reason}. ${nextStep(field, reason)}`, field);
-const fromRule = (f: RuleFail) => searchFail(f.code, f.field, f.reason);
+const searchFail = (code: ErrorCode, field: string, reason: string, detail?: unknown) =>
+  new AppError(HttpStatus.BAD_REQUEST, code, `검색하지 않았습니다. ${reason}. ${nextStep(field, reason)}`, field, detail);
+/** 쪽 상한(10,000건) 오류인가 — 일반 쪽 형식 오류와 갈라 detail로 싣는다(F-406: 화면은 상한 응답에만 상한 안내) */
+export const isPageCapFail = (f: RuleFail): boolean => f.field === 'page' && /건 뒤/u.test(f.reason);
+export const PAGE_CAP_DETAIL = { reason: 'pageCap', cap: SEARCH_OFFSET_MAX } as const;
+const fromRule = (f: RuleFail) => searchFail(f.code, f.field, f.reason, isPageCapFail(f) ? PAGE_CAP_DETAIL : undefined);
 
 /** 질의 값 하나 — 문자열 · 없음만. 같은 칸을 여러 번 주면(배열) 400 VALIDATION_MALFORMED */
 function one(raw: Record<string, unknown>, key: string): string | undefined {
