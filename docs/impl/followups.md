@@ -1019,7 +1019,7 @@
 | F-1011 | 중간 | 불안정 시험 — packages/db audit-partition.integration.ts ‘다음 달 파티션 두 번 불러도 안전’이 101 병합 G4 통합에서 events_y2032m06 already exists(42P07)로 실패 — 병렬 시험 간 같은 파티션 생성 경합 추정. 다시 나면 시험 격리(고유 날짜) · ensure 함수 IF NOT EXISTS | 다음 G4I · 계약 담당 |
 | F-1012 | 낮음 | [속도] TP3102 재리뷰 1 후보 — dict-batch-judge.test.ts 132 용어 사례가 미등록 단어에서 병합 전에 끝남 → 분해 가능한 파일 이름으로 병합 뒤 후보 누락 검증 | T-P3-102 후속 · G6 |
 | F-1013 | 낮음 | [속도] D-095 — 개인정보 산출물 역할 제한(PII_EXPORT_ROLES · canExportKind)이 PERMS 밖 domain 상수 → packages/rules로 옮기기 | P6 |
-| F-1014 | 중간 | [속도] TP3501-05 — 0024 exports_erd_meta_ck가 완료 ERD에 JSON null · 빈 객체를 허용하고 진행 중 행 메타도 허용 → 완료 상태 필수 필드 검사 | 502 |
+| F-1014 | 중간 | [속도] TP3501-05 — 0024 exports_erd_meta_ck가 완료 ERD에 JSON null · 빈 객체를 허용하고 진행 중 행 메타도 허용 → 완료 상태 필수 필드 검사 | 004 |
 | F-1015 | 중간 | [속도] TP3501-06 — 감사 after에 선택 ID 최대 2,000개 · 자유 입력 사유 복제 → after는 범위 · 개수, 사유는 why에 한 번 | 502 |
 | F-1016 | 높음 | [속도] T-P3-103 수정 1 보고 — 사전 엑셀 일괄 10만 항목 신청 시 예약 키마다 권고 잠금 10만 개 → PostgreSQL 잠금 표(max_locks_per_transaction) 초과 ‘out of shared memory’(예전 코드도 같음 · 설계 한계). 추천: 묶음 신청 잠금을 버킷(해시 mod N)으로 묶기 — BE 작업 하나 | 묶음 ① 끝(105 · 106과 함께) |
 | F-1017 | 중간 | [속도] T-P3-103 수정 1 보고 — 102(worker) · 103(API) 판정 일치 약속: 기준본 찾기(API before.ver ↔ worker item_ver = ver + 1) 한 갈래로, 판정 행 old는 rules 판정 그대로(빈 칸 null), 도메인 현재 값 parseDomName, 코드값 사용 중만, 분해 후보 rules 순서 — 어긋나면 신청 409 | 101 + 103 + 102 병합 뒤 E2E(105) |
@@ -1029,3 +1029,4 @@
 | F-1021 | 낮음 | [속도] T-P3-107 보고 — 결재함 엑셀 문서 둘째 줄 ‘기준본 {ID}’: ApprovalBatchRef에 기준본 없음 → 계약에 baselineId | 105 · 106 묶음 계약 |
 | F-1022 | 낮음 | [속도] T-P3-107 보고 — dict-batch 연산이 생성 클라이언트에 없어 api.request · 화면 쪽 타입 사용 → 103 병합 · api:generate 뒤 api.call로 | 105 |
 | F-1023 | 낮음 | [속도] T-P3-107 — 정의서 가져오기 매핑 줄(MapSum)은 목업 import-excel.html에 없는 표시(지시서 4번) → UX 목업 반영 여부 확인 · 104 병합 뒤 공용 자리로 | UX · 105 |
+| F-1024 | 중간 | [속도] T-P3-502 — 공식 ERD 렌더용 Chromium · 한글 글꼴의 docker 이미지 · 오프라인 설치 묶음 포함(release-bundle 시험 대상) — 개발 · 시험은 설치된 Playwright Chromium · OS 글꼴 | P6 |

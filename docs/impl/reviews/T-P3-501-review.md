@@ -15,3 +15,7 @@
 
 ## 수정 1 결과 (919fab3a)
 - 높음 01 ~ 04 고침 + 렌더 입력 API. 참고 실패 4건(catalog-fragment · real-contract — apps/api 문서에 새 operation 없음)은 502 몫.
+
+## 재리뷰 1 (gpt-6.2-sol · medium, fda125a3..919fab3a)
+- 치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과. 01 ~ 04 고쳐짐. 렌더 입력 계약은 위조 토큰을 조회 전 401, render_nonce 응답 · 감사 노출 없음.
+- 조정자 판정: 통과 → 502와 함께 병합(D-095).

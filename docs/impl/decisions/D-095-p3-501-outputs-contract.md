@@ -12,5 +12,5 @@
 - 2: PERMS에 `out.export.pii` 같은 권한 id를 새로 두고 `canExportKind`가 그것을 보게 바꾸면 된다(rbac:matrix 재생성).
 
 ## 덧붙임 (2026-12-11, 501 수정 1)
-- 렌더 입력 API `GET /api/v1/exports/{id}/render-input?rt=`는 `x-perm @public` · `security []`로 둔다. docs/arch 05-api-contract §1-1의 ‘@public = 로그인 전 흐름만’과 다르지만, 이 경로는 세션 대신 **일회 서명 토큰**(HMAC { exportId, nonce, exp } · 120초 · running일 때 render_nonce 원자 소비)으로 보호되는 worker 전용 경로라 예외로 채택한다. 문서 §1-1에 ‘일회 토큰 경로’ 예외 한 줄을 다음 계약 작업(502)에서 넣는다.
+- 렌더 입력 API `GET /api/v1/exports/{id}/render-input?rt=`는 `x-perm @public` · `security []`로 둔다. docs/arch 05-api-contract §1-1의 ‘@public = 로그인 전 흐름만’과 다르지만, 이 경로는 세션 대신 **일회 서명 토큰**(HMAC { exportId, nonce, exp } · 120초 · running일 때 render_nonce 원자 소비)으로 보호되는 worker 전용 경로라 예외로 채택한다. 문서 §1-1에 ‘일회 토큰 경로’ 예외 한 줄을 다음 계약 작업(004)에서 넣는다.
 - 되돌리는 방법: 내부 서비스 계정 세션을 worker에 주고 x-perm을 out.export로 바꾸면 된다.
