@@ -2,12 +2,13 @@
  * 시스템 전체 ERD(영역 묶음 보기 — 목업 #sysview 127줄 · b-sys 2674 ~ 2690 · sysFit 2083 · miniSys 2045) · ?sys=1 로 바로 열림(BH-model-010).
  * 영역 카드(이름 · ‘지금 영역’ · 담당 · 상태) — 3열 격자로 겹치지 않게 놓고, 두 번 클릭 · ‘열기’ = 그 영역 모델 화면(109). 조회 전용 — 편집 키 · 편집 단추는 토스트(112).
  * 확대 막대(30 ~ 200% · ×1.2 · 배율 글 = 100% · 맞춤 = 모든 카드 경계 기준 — 113) · 휠 = 이동 · Ctrl+휠 = 포인터 기준 확대 · 미니맵(카드 · 보이는 범위, 누르면 그 점으로 · Home = 맞춤).
- * 카드 머리 ‘엔터티 <n> · <상태>’(n = 지금 영역은 작업본 라이브 엔터티 수(참조 제외) · 다른 영역은 영역 목록 tables — 목업 2713). 미준수 수는 영역 목록에 칸이 없어 아직 없다(서버 칸 필요 — T-P3-014).
+ * 카드 머리 ‘엔터티 <n> · <상태>’(n = 지금 영역은 작업본 라이브 엔터티 수(참조 제외 — 사본 보기 ?snap=이면 서버 집계) · 다른 영역은 영역 목록 tables — 목업 2713). 미준수 수는 영역 목록에 칸이 없어 아직 없다(서버 칸 필요 — T-P3-014).
  * 공통 카드(.sys-common — 목업 2714) = 머리 · 설명만. 카드 안 공통 엔터티 목록 · [참조로 가져오기]는 601 대기(다른 영역 확정본 조회 API 없음).
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
+import { snapOf } from '../../model-confirm/host';
 import type { ModelCtx } from '../registry';
 import { useAreas } from '../../system/useCatalog';
 import { useRel } from '../relations/relStore';
@@ -27,8 +28,10 @@ function SysBody({ ctx }: { ctx: ModelCtx }) {
   const nav = useNavigate();
   const areas = (useAreas(ctx.system.code).data ?? []).filter((a) => !a.off);
   // 지금 영역 카드 = 작업본의 라이브 엔터티 수(참조 제외 — 목업 2713 mo.E.filter(x => !x.ref)) · 저장 전 추가 · 삭제도 바로. 다른 영역 = 서버 목록 tables
+  // 사본 보기(?snap=)는 ctx.items가 과거 사본이라 세지 않고 현재 버전의 서버 집계(목업 2713 — !snapDoc일 때만 화면 E · TP3024-R1-01)
+  const snapView = snapOf(useLocation().search) !== null;
   const liveN = ctx.items.entities.filter((e) => !e.ref).length;
-  const countOf = (a: { id: string; tables: number }) => (a.id === ctx.area.id ? liveN : a.tables);
+  const countOf = (a: { id: string; tables: number }) => (a.id === ctx.area.id && !snapView ? liveN : a.tables);
   // 맞춤 · 미니맵은 공통 카드까지 모든 카드 기준(목업 sysFit — .grp 전체)
   const boxes = [...areas.map((_, i) => cardBox(i)), commonBox(areas.length)];
   const common = boxes[areas.length]!;
