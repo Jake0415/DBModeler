@@ -414,9 +414,9 @@ test.describe('표준 맞추기 · 확정 신청 · 확정본 DDL · 산출물(�
     await p.context().close();
   });
 
-  // D-091 덧붙임 16(F-808): ‘선택한 테이블’ 범위는 계약(ExportCreate entityIds) · worker 시트 거르기 · FE 트리 선택이 필요해 P3 재배정 — 그 작업 때 fixme를 푼다.
+  // D-091 덧붙임 16(F-808): ‘선택한 테이블’ 범위 — P3에서 구현(T-P3-501 ~ 503), T-P3-504에서 fixme 해제.
   // 카드 전환 · 선택 표시 · 패널 제목(P2에서 되는 부분)은 활성 SC-38이 단언한다(TPG6F37-01) — 여기는 선택 테이블 산출만
-  test.fixme('[OUT-R04] P3: 정의서 산출 범위 별도(선택한 테이블 — 주문 하나) → 만든 파일에 주문 테이블 시트만(유형 전환은 SC-38)', async ({ browser }) => {
+  test('[OUT-R04] 정의서 산출 범위 별도(선택한 테이블 — 주문 하나) → 만든 파일에 주문 테이블 시트만(유형 전환은 SC-38)', async ({ browser }) => {
     test.setTimeout(300_000);
     // 이 시험만의 확정 영역(G16O) — SC-38이 만든 산출물 행과 섞이지 않는다
     const area = await confirmedArea(browser, 'G16O');
