@@ -366,7 +366,11 @@ describe('T-P2-G6F15 dict 조각 — 검색 응답 칸 · 적용 범위', () => 
     for (const n of ['DictWordFields', 'DictDomainFields', 'DictTermFields']) expect(Object.keys(D[n]!.properties!), n).not.toContain('scope');
     expect(Object.keys(D.DictItemDetail!.properties!)).toEqual(expect.arrayContaining(['scope', 'targetSystem']));
     const after = A.DictRequestItem!.properties!.after!;
-    expect(after.additionalProperties).toBe(true);
+    // T-P3-004 · F-387: 종류별 after 스키마(DictAfter*) — 표 밖 키는 받되 반영하지 않는다(additionalProperties true), 적용 범위 칸은 다섯 종류 모두
+    for (const n of ['DictAfterWord', 'DictAfterDomain', 'DictAfterTerm', 'DictAfterEntityTerm', 'DictAfterCode']) {
+      expect(A[n]!.additionalProperties, n).toBe(true);
+      expect(Object.keys(A[n]!.properties!), n).toEqual(expect.arrayContaining(['scope', 'targetSystem']));
+    }
     expect(after.description).toMatch(/scope/);
     expect(after.description).toMatch(/targetSystem/);
     expect(after.description).toMatch(/다섯 종류 모두/);

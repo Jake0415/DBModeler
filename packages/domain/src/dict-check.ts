@@ -63,6 +63,11 @@ export interface CheckItem {
   vals?: Array<{ v: string; nm: string }>;
   codeScope?: 'common' | 'system';
   sys?: string;
+  /**
+   * 용어 · 엔터티 용어: 고른 분해(단어 이름 순서 — 결재 항목 parts, MD-09 분해 후보 · T-P3-101 TP3101-02). 이어 붙여 이름(엔터티 분류어를 뗀 것)과 같고
+   * 모두 아는 단어일 때만 그 분해로 판정한다 — 아니면 무시하고 앞에서 가장 긴 단어 순.
+   */
+  parts?: readonly string[];
 }
 
 /** 검사 ctx의 사전 항목 — 판정에 쓰는 칸만. status archived = 삭제 보관(목업 '삭제 보관' — 같은 이름 · 약어 판정에서 빠진다) */
@@ -115,6 +120,11 @@ export interface CheckType {
  */
 export interface CheckOpenItem {
   doc: string | null;
+  /**
+   * 서버 안에서만(T-P3-101 TP3101-01): 그 문서의 ID — 볼 수 없는 문서도 채운다. 엑셀 일괄 보류(dict_batch_holds.wait_doc)를 그 문서가 끝날 때 풀려고 쓴다.
+   * 화면 · 응답에는 싣지 않는다(번호 노출은 doc만).
+   */
+  docId?: string;
   item: CheckItem;
 }
 

@@ -36,8 +36,14 @@ export type ApprSysAct = (typeof APPR_SYS_ACTS)[number];
  */
 export const APPR_NOTE_ACTS = ['comment'] as const;
 export type ApprNoteAct = (typeof APPR_NOTE_ACTS)[number];
+/**
+ * 처리 [실행 취소] 이력 act(T-P3-004 · BH-approvals-132 · F-690) — POST /approvals/{id}/undo가 남긴다. 전이표(APPR_TRANSITIONS)에 없고
+ * 판정은 @neodb/rules apprUndo. step = 되돌려 돌아간 단계(그 결정의 단계) · who = 되돌린 사람(= 그 결정을 한 사람) · why = 되돌린 결정 문구(apprActLabel).
+ * 되돌린 결정 행은 지우지 않는다(이력은 추가만) — 판정에 쓰는 이력은 @neodb/rules apprLiveHist로 undo 행과 그 결정 행을 함께 뺀다.
+ */
+export const APPR_UNDO_HIST_ACT = 'undo' as const;
 /** 결재 이력 act 전체(appr.doc_history.act — DB는 신청 submit 하나 더) */
-export const APPR_HIST_ACTS = [...APPR_ACTS, ...APPR_SYS_ACTS, ...APPR_NOTE_ACTS] as const;
+export const APPR_HIST_ACTS = [...APPR_ACTS, ...APPR_SYS_ACTS, ...APPR_NOTE_ACTS, APPR_UNDO_HIST_ACT] as const;
 export type ApprHistAct = (typeof APPR_HIST_ACTS)[number];
 /**
  * 결재 참여로 세는 이력 act(T-P2-G6F15 수정 1 · TPG6F15-01 · 07) — 사용자가 결재 행위로 남긴 행만.
@@ -99,7 +105,68 @@ export function apprActLabel(step: Step | undefined, act: ApprHistAct): string {
       return '최종 승인 담당자 없음 — 담당 지정 필요';
     case 'comment':
       return '의견';
+    case 'undo':
+      return '실행 취소'; // ‘취소’가 들어 있어 rules NOT_STEP_APPROVAL이 단계 승인에서 거른다
   }
+}
+
+/* ---------- 처리 [실행 취소](T-P3-004 · BH-approvals-131 · 132 · F-690 · F-358) ---------- */
+
+/** 되돌릴 수 있는 결정 — 대기함에서 한 승인 · 반려(목업 approvals.html 948줄). 항목별 반려 · 회수 · 재검사 실패는 되돌리지 않는다 */
+export const APPR_UNDO_ACTS = ['approve', 'reject'] as const satisfies readonly ApprAct[];
+export type ApprUndoAct = (typeof APPR_UNDO_ACTS)[number];
+/**
+ * 결정 뒤 되돌릴 수 있는 시간(초). 목업은 알림이 떠 있는 동안만 버튼이 있고 시간 제한 문구가 없다 —
+ * 서버는 오래된 결정을 되돌리지 않도록 5분으로 막는다(T-P3-004 결정 — 조정자 확인 필요로 보고).
+ */
+export const APPR_UNDO_WINDOW_SEC = 300;
+
+/**
+ * 실행 취소 거부 이유(@neodb/rules apprUndo 판정 순서)
+ *   UNDO_NONE        이 문서의 마지막 결정이 승인 · 반려가 아님(되돌릴 결정 없음)
+ *   UNDO_NOT_DECIDER 그 결정을 한 사람이 아님
+ *   UNDO_LATER       이후에 다른 결재를 처리함(목업 832줄 — 마지막 결정만 되돌린다)
+ *   UNDO_CHANGED     그사이 문서 · 같은 데이터가 바뀜(If-Match · 결정 뒤 rev · 예약 다시 잡기 충돌 · 모델 버전이 edit에서 바뀜 — 목업 834줄)
+ *   UNDO_EXPIRED     APPR_UNDO_WINDOW_SEC가 지남
+ *   UNDO_APPLIED     마지막 승인으로 반영된 문서(done — 사전 반영 · 모델 확정은 되돌리지 않는다)
+ */
+export const APPR_UNDO_DENY_REASONS = ['UNDO_NONE', 'UNDO_NOT_DECIDER', 'UNDO_LATER', 'UNDO_CHANGED', 'UNDO_EXPIRED', 'UNDO_APPLIED'] as const;
+export type ApprUndoDenyReason = (typeof APPR_UNDO_DENY_REASONS)[number];
+export const APPR_UNDO_DENY_ERROR: Readonly<Record<ApprUndoDenyReason, ErrorCode>> = {
+  UNDO_NONE: 'CONFLICT_STATE',
+  UNDO_NOT_DECIDER: 'FORBIDDEN',
+  UNDO_LATER: 'CONFLICT_STATE',
+  UNDO_CHANGED: 'CONFLICT_STALE_REVISION',
+  UNDO_EXPIRED: 'CONFLICT_STATE',
+  UNDO_APPLIED: 'CONFLICT_STATE',
+};
+/** 거부 문구 — UNDO_LATER · UNDO_CHANGED는 목업 approvals.html 832 · 834줄 글자 그대로(화면은 받은 message를 알림으로 보인다) */
+export const APPR_UNDO_MSG: Readonly<Record<ApprUndoDenyReason, string>> = {
+  UNDO_NONE: '되돌릴 결정이 없습니다 — 문서를 새로 읽은 뒤 확인하세요',
+  UNDO_NOT_DECIDER: '이 결정을 처리한 사람만 실행 취소할 수 있습니다',
+  UNDO_LATER: '이후에 다른 결재를 처리해 이 결정은 되돌릴 수 없습니다',
+  UNDO_CHANGED: '그사이 다른 화면에서 바뀐 내용이 있어 되돌리지 않았습니다',
+  UNDO_EXPIRED: '실행 취소할 수 있는 시간(5분)이 지나 되돌리지 않았습니다',
+  UNDO_APPLIED: '최종 승인으로 이미 반영된 결정은 되돌릴 수 없습니다',
+};
+
+/* ---------- 반영 영향(F-366 — MD-11) ---------- */
+
+/**
+ * 사전 반영 때의 영향 한 줄(막지 않음 — MD-11) — 쓰는 용어가 있는 단어 · 도메인의 변경 · 사용 중지. 반영 포트(ApplyResult.impacts)가 돌려주고
+ * 감사 · dict.applied outbox에 담는다(apps/api apply-recheck ApplyImpact와 같은 칸 — T-P3-005가 그 타입을 이것으로 바꾼다).
+ */
+export interface DictApplyImpact {
+  /** 문서 안 항목 키 */
+  key: string;
+  kind: DictKind;
+  /** 반영된 사전 항목 ID */
+  itemId: string;
+  name: string;
+  /** 이 항목에 기대는 항목 수 */
+  dependents: number;
+  /** 기대는 항목 이름(앞 몇 개) */
+  names: string[];
 }
 
 /**
@@ -112,6 +179,10 @@ export function apprActLabel(step: Step | undefined, act: ApprHistAct): string {
  *   model.version_edit        모델 버전 review → edit(반려 · 회수 — versionTransition과 같은 결과)
  *   line.attach_final         자기 승인 → 최종 단계 자동 부착(29 R-02)
  *   notify                    알림 outbox 행(topic appr.notify)
+ * 실행 취소(T-P3-004 — @neodb/rules apprUndo가 돌려준다):
+ *   line.detach_final         자기 승인으로 붙인 최종 단계를 뗀다(line.attach_final의 반대)
+ *   reservations.restore      반려로 풀린 사전 항목 예약을 다시 잡는다(충돌하면 UNDO_CHANGED — 트랜잭션 롤백)
+ *   model.version_review      모델 버전 edit → review(반려 되돌림 — 그사이 버전이 바뀌었으면 UNDO_CHANGED)
  */
 export const APPR_EFFECTS = [
   'dict.apply',
@@ -122,6 +193,9 @@ export const APPR_EFFECTS = [
   'model.version_edit',
   'line.attach_final',
   'notify',
+  'line.detach_final',
+  'reservations.restore',
+  'model.version_review',
 ] as const;
 export type ApprEffect = (typeof APPR_EFFECTS)[number];
 
@@ -180,9 +254,14 @@ export type ApprBox = (typeof APPR_BOXES)[number];
  */
 export const APPR_HIDDEN_ERROR: Readonly<Record<DocType, ErrorCode>> = { dict: 'NOT_FOUND', model: 'NOT_FOUND' };
 
-/** 같은 key 진행 중 문서는 하나(부분 고유 색인) — 모델 = 영역마다 하나, 사전 = 같은 바구니 · 엑셀 묶음 두 번 제출 막음 */
-export function apprDocKey(k: { type: 'model'; area: string } | { type: 'dict'; basket: string }): string {
-  return k.type === 'model' ? `model:${k.area}` : `dict:${k.basket}`;
+/**
+ * 같은 key 진행 중 문서는 하나(부분 고유 색인) — 모델 = 영역마다 하나, 사전 = 같은 바구니 · 엑셀 묶음 두 번 제출 막음.
+ * 엑셀 일괄(T-P3-101) = `dict:batch:<업로드 번호>:<부분>` — 목업 REQ-2026-0016 key 'batch:UP-2026-0007:0'. W1은 묶음마다 문서 하나(부분 0, 07 §4 신청 단위).
+ * 반려 · 회수 뒤 재신청은 같은 키의 새 문서(진행 중이 아니므로 색인에 걸리지 않음).
+ */
+export function apprDocKey(k: { type: 'model'; area: string } | { type: 'dict'; basket: string } | { type: 'dict'; batch: string; part: number }): string {
+  if (k.type === 'model') return `model:${k.area}`;
+  return 'batch' in k ? `dict:batch:${k.batch}:${k.part}` : `dict:${k.basket}`;
 }
 
 /* ---------- 결재 정책(MD-41) ---------- */
