@@ -55,7 +55,7 @@ describe('approvals 계약 조각 — operation · x-perm · x-errors', () => {
     expect(body.properties?.type?.enum).toEqual(['dict']);
     expect(body.additionalProperties).toBe(false);
     expect(c['x-errors']).toEqual(expect.arrayContaining(['CONFLICT_DUPLICATE', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_REQUIRED_SELECT']));
-    expect(codesOf('approvalsCreate', '409').sort()).toEqual(['CONFLICT_DUPLICATE', 'CONFLICT_DUPLICATE', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE']);
+    expect(codesOf('approvalsCreate', '409').sort()).toEqual(['CONFLICT_DUPLICATE', 'CONFLICT_DUPLICATE', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'SESSION_ACTOR_MISMATCH']); // F-721 행위자 확인(T-P3-001)
     expect(c.description).toMatch(/reservationKeys/);
     expect(c.description).toMatch(/basketOrder/);
   });

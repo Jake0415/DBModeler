@@ -90,11 +90,15 @@
           "CONFLICT_DUPLICATE",
           "VALIDATION_MALFORMED",
           "SERVER_INTERNAL",
-          "SERVER_AUDIT_FAILED"
+          "SERVER_AUDIT_FAILED",
+          "SESSION_ACTOR_MISMATCH"
         ],
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -173,6 +177,15 @@
                       "code": "CONFLICT_DUPLICATE",
                       "message": "등록하지 않았습니다. 다른 시스템의 코드와 같은 이름은 쓸 수 없습니다. 다른 이름을 입력하세요",
                       "field": "name"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "mismatch"
+                      }
                     }
                   }
                 }
@@ -301,7 +314,8 @@
           "CONFLICT_STALE_REVISION",
           "VALIDATION_MALFORMED",
           "SERVER_INTERNAL",
-          "SERVER_AUDIT_FAILED"
+          "SERVER_AUDIT_FAILED",
+          "SESSION_ACTOR_MISMATCH"
         ],
         "parameters": [
           {
@@ -309,6 +323,9 @@
           },
           {
             "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -412,6 +429,15 @@
                       "code": "CONFLICT_DUPLICATE",
                       "message": "저장하지 않았습니다. 다른 시스템의 코드와 같은 이름은 쓸 수 없습니다. 다른 이름을 입력하세요",
                       "field": "name"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "mismatch"
+                      }
                     }
                   }
                 }
@@ -537,7 +563,8 @@
           "CONFLICT_DUPLICATE",
           "VALIDATION_MALFORMED",
           "SERVER_INTERNAL",
-          "SERVER_AUDIT_FAILED"
+          "SERVER_AUDIT_FAILED",
+          "SESSION_ACTOR_MISMATCH"
         ],
         "parameters": [
           {
@@ -545,6 +572,9 @@
           },
           {
             "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -610,7 +640,7 @@
             "$ref": "#/components/responses/Error"
           },
           "409": {
-            "description": "충돌",
+            "description": "충돌 · 행위자 확인 거절 SESSION_ACTOR_MISMATCH(F-721) — 이 409 스키마(공통 ApiError) 모양 { code, message, detail: { reason: missing | mismatch } }",
             "content": {
               "application/json": {
                 "schema": {
@@ -745,7 +775,8 @@
           "CONFLICT_DUPLICATE",
           "VALIDATION_MALFORMED",
           "SERVER_INTERNAL",
-          "SERVER_AUDIT_FAILED"
+          "SERVER_AUDIT_FAILED",
+          "SESSION_ACTOR_MISMATCH"
         ],
         "parameters": [
           {
@@ -753,6 +784,9 @@
           },
           {
             "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -835,6 +869,15 @@
                     "value": {
                       "code": "CONFLICT_DUPLICATE",
                       "message": "저장하지 않았습니다. 이 시스템에 같은 이름의 업무 영역이 있습니다. 다른 이름을 입력하세요"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "mismatch"
+                      }
                     }
                   }
                 }
@@ -1063,7 +1106,8 @@
           "CONFLICT_STALE_REVISION",
           "VALIDATION_MALFORMED",
           "SERVER_INTERNAL",
-          "SERVER_AUDIT_FAILED"
+          "SERVER_AUDIT_FAILED",
+          "SESSION_ACTOR_MISMATCH"
         ],
         "parameters": [
           {
@@ -1071,6 +1115,9 @@
           },
           {
             "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -1136,7 +1183,7 @@
             "$ref": "#/components/responses/Error"
           },
           "409": {
-            "description": "충돌",
+            "description": "충돌 · 행위자 확인 거절 SESSION_ACTOR_MISMATCH(F-721) — 이 409 스키마(공통 ApiError) 모양 { code, message, detail: { reason: missing | mismatch } }",
             "content": {
               "application/json": {
                 "schema": {
@@ -1176,11 +1223,15 @@
           "NOT_FOUND",
           "SESSION_ORIGIN_MISMATCH",
           "VALIDATION_MALFORMED",
-          "SERVER_INTERNAL"
+          "SERVER_INTERNAL",
+          "SESSION_ACTOR_MISMATCH"
         ],
         "parameters": [
           {
             "$ref": "#/components/parameters/SystemCode"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -1244,6 +1295,27 @@
                 "example": {
                   "code": "NOT_FOUND",
                   "message": "찾을 수 없습니다. 주소를 확인하세요"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "충돌 — 화면을 연 뒤 로그인한 계정이 바뀜(행위자 헤더 ≠ 세션 계정 또는 헤더 없음, F-721). 쓰지 않는다",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "mismatch"
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -1313,6 +1385,18 @@
         "schema": {
           "type": "string",
           "format": "uuid"
+        }
+      },
+      "ActorId": {
+        "name": "X-NeoDB-Actor",
+        "in": "header",
+        "required": true,
+        "description": "행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[!-~]+$"
         }
       }
     },

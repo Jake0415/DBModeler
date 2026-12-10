@@ -245,7 +245,7 @@ describe('T-P2-G6F15 approvals 조각 — 이력 act · 의견 남기기', () =>
     expect(op.operationId).toBe('approvalsComment');
     expect(op['x-perm']).toEqual(detailGet['x-perm']);
     for (const p of op['x-perm'] as string[]) expect(PERM_IDS).toContain(p);
-    expect((op.parameters ?? []).map((p) => p.$ref)).toEqual(['#/components/parameters/ApprovalId']);
+    expect((op.parameters ?? []).map((p) => p.$ref)).toEqual(['#/components/parameters/ApprovalId', '#/components/parameters/ActorId']); // F-721 행위자 헤더(T-P3-001)
     expect(op.description).toMatch(/canUserSeeDoc/);
     expect(op.description).toMatch(/rev/);
     expect(op.description).toContain('에 의견이 달렸습니다'); // 신청자 알림(목업 774줄)
@@ -289,7 +289,7 @@ describe('T-P2-G6F15 approvals 조각 — 이력 act · 의견 남기기', () =>
     for (const e of Object.values(examplesOf(op, '400'))) expect(e.value.field).toBe('text');
     expect(codesOf(op, '404')).toEqual(['NOT_FOUND']);
     expect(examplesOf(op, '404').hidden!.value.message).toBe(examplesOf(detailGet, '404').hidden?.value.message ?? examplesOf(op, '404').hidden!.value.message);
-    expect(codesOf(op, '409')).toEqual(['CONFLICT_STATE', 'CONFLICT_STATE']);
+    expect(codesOf(op, '409')).toEqual(['CONFLICT_STATE', 'CONFLICT_STATE', 'SESSION_ACTOR_MISMATCH']); // F-721(T-P3-001)
     expect(op.responses['409']!.description).toMatch(/끝난 문서/);
     expect(op.responses['409']!.description).toMatch(/모델 문서/);
   });

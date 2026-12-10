@@ -82,6 +82,11 @@ export const MESSAGES = {
     text: '요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요',
   },
   'error.session.originMismatch': { kind: 'failure', text: '요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요' },
+  // 행위자 확인(F-721 · actor.ts) — 화면은 이 응답을 받으면 /auth/me를 다시 확인해 계정 바뀜 처리(D-056)로 넘긴다
+  'error.session.actorMismatch': {
+    kind: 'failure',
+    text: '요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요',
+  },
   // 권한
   'error.permission.forbidden': { kind: 'denied', text: '{roles}만 {action}할 수 있습니다' },
   'error.permission.scope': {

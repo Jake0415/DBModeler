@@ -5,7 +5,7 @@
  *   (모르는 코드 · JSON이 아닌 본문 · 네트워크 실패 → SERVER_INTERNAL + detail에 받은 것)
  * 규칙: docs/arch/05-api-contract.md §2
  */
-import { apiError, isErrorCode, type ApiError } from '@neodb/domain';
+import { ACTOR_HEADER, apiError, isActorId, isErrorCode, needsActorHeader, type ApiError } from '@neodb/domain';
 import { OPERATIONS, type OperationId, type OperationTypes } from './generated/operations.gen.js';
 
 /**
@@ -42,6 +42,21 @@ export interface ClientConfig {
   fetch?: typeof fetch;
   /** 모든 요청에 붙일 헤더(요청 ID 등) */
   headers?: Record<string, string>;
+  /**
+   * 화면이 알고 있는 계정 id(`/auth/me`의 id) — 쓰기 요청(POST · PUT · PATCH · DELETE, 제외 operation 밖)에 ACTOR_HEADER로 붙인다(F-721 · T-P3-001).
+   * 요청마다 다시 부른다. null · undefined · 꼴이 틀린 값이면 붙이지 않는다(서버가 409 SESSION_ACTOR_MISMATCH로 거절).
+   */
+  actor?: () => string | null | undefined;
+}
+
+export { ACTOR_HEADER };
+
+/**
+ * 공용 클라이언트 밖 쓰기(FormData 올리기 — F-435 uploadPort 등)에 붙일 행위자 헤더 — 값이 맞으면 `{ 'X-NeoDB-Actor': id }`, 아니면 `{}`.
+ * 쓰기 요청에만 쓴다(GET에는 붙이지 않는다). 예: `fetch(url, { method: 'POST', body: form, headers: { ...actorHeaders(me?.id) } })`
+ */
+export function actorHeaders(actor: string | null | undefined): Record<string, string> {
+  return isActorId(actor) ? { [ACTOR_HEADER]: actor } : {};
 }
 
 type Data<K extends OperationId> = OperationTypes[K]['data'];
@@ -102,6 +117,10 @@ export function createApiClient(config: ClientConfig = {}) {
     if (opts.body !== undefined) headers.set('content-type', 'application/json');
     if (opts.ifMatch !== undefined) headers.set('if-match', String(opts.ifMatch));
     if (opts.idempotencyKey !== undefined) headers.set('idempotency-key', opts.idempotencyKey);
+    // 행위자 확인(F-721) — url은 계약의 경로 키(call)라 제외 operation을 메서드 · 경로로 가른다
+    if (config.actor && needsActorHeader(method, url)) {
+      for (const [k, v] of Object.entries(actorHeaders(config.actor()))) headers.set(k, v);
+    }
     const init: RequestInit = { method, headers, credentials: 'same-origin' };
     if (opts.body !== undefined) init.body = JSON.stringify(opts.body);
     if (opts.signal) init.signal = opts.signal;

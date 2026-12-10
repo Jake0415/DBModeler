@@ -51,8 +51,8 @@ describe('model-work 계약 조각 — operation · 권한 · 오류', () => {
     const ops = Object.entries(doc.paths).flatMap(([p, item]) => Object.entries(item).map(([m, o]) => `${m.toUpperCase()} ${p} ${o.operationId} ${o['x-perm']}`));
     expect(ops).toEqual([`PUT ${PATH} modelVersionsSetWork model.edit`]);
     expect(PERM_IDS as readonly string[]).toContain(op['x-perm']);
-    expect(op.parameters.map((p) => schemaName({ $ref: p.$ref }))).toEqual(['AreaId', 'Ver']);
-    expect(Object.keys(doc.components.parameters)).toEqual(['AreaId', 'Ver']);
+    expect(op.parameters.map((p) => schemaName({ $ref: p.$ref }))).toEqual(['AreaId', 'Ver', 'ActorId']); // F-721 행위자 헤더(T-P3-001)
+    expect(Object.keys(doc.components.parameters)).toEqual(['AreaId', 'Ver', 'ActorId']);
   });
 
   it('[BH-model-532][BH-model-533] x-errors — rev 다름 409 CONFLICT_STALE_REVISION · 결재 중 409 LOCK_HELD · 확정 · 보관 409 CONFLICT_STATE · 범위 밖 403 · 감사 실패 500', () => {
@@ -73,7 +73,10 @@ describe('model-work 계약 조각 — operation · 권한 · 오류', () => {
         expect(typeof e.value.message, `${st} ${e.name}`).toBe('string');
       }
     }
+    // SESSION_ACTOR_MISMATCH(F-721)도 409 WorkSetConflict의 oneOf 분기(SessionActorMismatchError)라 예시를 가진다(T-P3-001 수정 1 · TP3001-01)
     expect([...seen].sort()).toEqual([...op['x-errors']].sort());
+    expect(op['x-errors']).toContain('SESSION_ACTOR_MISMATCH');
+    expect(op.responses['409']!.description).toContain('SESSION_ACTOR_MISMATCH');
   });
 
   it('[BH-model-534] 설명 — 판정 함수 · 감사 act 두 개 · 알림 · 화면 몫이 적혀 있다', () => {
@@ -138,9 +141,17 @@ describe('model-work 계약 조각 — 값 목록 · 요청 · 응답 모양', (
 
   it('[BH-model-532][BH-model-533] 409 = WorkSetConflict — rev 다름은 지금 기록(또는 null), 잠김은 이유 · 상태. 예시가 모두 스키마에 맞는다', () => {
     expect(schemaName(media('409').schema)).toBe('WorkSetConflict');
-    expect(S.WorkSetConflict!.oneOf!.map(schemaName)).toEqual(['WorkStaleConflict', 'WorkLockedConflict']);
+    expect(S.WorkSetConflict!.oneOf!.map(schemaName)).toEqual(['WorkStaleConflict', 'WorkLockedConflict', 'SessionActorMismatchError']); // F-721 행위자 거절 분기(TP3001-01)
     const ex = examples('409');
-    expect(ex.map((e) => `${e.name}:${String(e.value.code)}`)).toEqual(['stale:CONFLICT_STALE_REVISION', 'staleNone:CONFLICT_STALE_REVISION', 'review:LOCK_HELD', 'confirmed:CONFLICT_STATE', 'archived:CONFLICT_STATE']);
+    expect(ex.map((e) => `${e.name}:${String(e.value.code)}`)).toEqual([
+      'stale:CONFLICT_STALE_REVISION',
+      'staleNone:CONFLICT_STALE_REVISION',
+      'review:LOCK_HELD',
+      'confirmed:CONFLICT_STATE',
+      'archived:CONFLICT_STATE',
+      'SESSION_ACTOR_MISMATCH:SESSION_ACTOR_MISMATCH',
+      'SESSION_ACTOR_MISMATCH_missing:SESSION_ACTOR_MISMATCH',
+    ]);
     for (const e of ex) expect(valid('WorkSetConflict', e.value), e.name).toBe(true);
     const stale = planWorkSet(doing, live, { st: 'done', expectRev: 9 }, ctx) as { kind: 'stale'; work: WorkState | null };
     expect(valid('WorkStaleConflict', { code: WORK_STALE_CODE, message: 'm', detail: { work: stale.work } })).toBe(true);
@@ -150,7 +161,7 @@ describe('model-work 계약 조각 — 값 목록 · 요청 · 응답 모양', (
   });
 
   it('[BH-model-532] 잠김 예시의 이유 ↔ 코드 — review는 LOCK_HELD, confirmed · archived는 CONFLICT_STATE(rules planWorkSet deny 이유와 같은 값)', () => {
-    const byReason = Object.fromEntries(examples('409').filter((e) => e.value.code !== WORK_STALE_CODE).map((e) => [(e.value.detail as { reason: string }).reason, e.value.code]));
+    const byReason = Object.fromEntries(examples('409').filter((e) => e.value.code !== WORK_STALE_CODE && e.value.code !== 'SESSION_ACTOR_MISMATCH').map((e) => [(e.value.detail as { reason: string }).reason, e.value.code]));
     expect(byReason).toEqual({ review: 'LOCK_HELD', confirmed: 'CONFLICT_STATE', archived: 'CONFLICT_STATE' });
     expect(planWorkSet(doing, { ...live, state: 'review' }, { st: 'done', expectRev: 1 }, ctx)).toEqual({ kind: 'deny', reason: 'review' });
     expect(planWorkSet(doing, { ...live, state: 'confirmed' }, { st: 'done', expectRev: 1 }, ctx)).toEqual({ kind: 'deny', reason: 'confirmed' });
@@ -235,5 +246,16 @@ describe('model-work 계약 조각 — 읽기 칸(버전 · 영역)', () => {
       expect(valid('WorkVersionFields', { work: version.work }), text).toBe(true);
       expect(label(r)).toMatchObject({ st, text });
     }
+  });
+});
+
+describe('[F-723] WorkSetDenyReason 설명 — 지운 영역은 403 FORBIDDEN_SCOPE(D-071 허용 예외는 modelVersionsSetWork 하나)', () => {
+  it('[F-723] 설명에 ‘404 NOT_FOUND’가 남아 있지 않고 deleted는 403 FORBIDDEN_SCOPE로 적혀 있다 — 연산 응답 · x-errors와 같다', () => {
+    const d = S.WorkSetDenyReason!.description!;
+    expect(d).not.toMatch(/404|NOT_FOUND/);
+    expect(d).toMatch(/deleted\(지운 영역\)는 403 FORBIDDEN_SCOPE/);
+    expect(d).toContain('modelVersionsSetWork');
+    expect(op['x-errors']).toContain('FORBIDDEN_SCOPE');
+    expect(op.responses['404']!.description).toContain('지운 · 없는 영역은 403 FORBIDDEN_SCOPE');
   });
 });
