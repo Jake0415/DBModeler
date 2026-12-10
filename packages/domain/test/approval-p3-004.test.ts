@@ -30,11 +30,11 @@ describe('결재 처리 [실행 취소] 계약(F-690 · F-358)', () => {
   });
 
   it('[BH-approvals-132] 되돌릴 때의 부수 효과 이름 — 최종 단계 떼기 · 예약 다시 잡기 · 모델 버전 review로', () => {
-    expect(APPR_EFFECTS).toEqual(expect.arrayContaining(['line.detach_final', 'reservations.restore', 'model.version_review']));
+    expect(APPR_EFFECTS).toEqual(expect.arrayContaining(['line.detach_final', 'reservations.restore', 'model.version_review', 'items.restore', 'reservations.restore_items']));
   });
 
   it('[BH-approvals-132] 거부 이유 → 오류 코드 · 문구(목업 832 · 834줄 글자 그대로)', () => {
-    expect([...APPR_UNDO_DENY_REASONS]).toEqual(['UNDO_NONE', 'UNDO_NOT_DECIDER', 'UNDO_LATER', 'UNDO_CHANGED', 'UNDO_EXPIRED', 'UNDO_APPLIED']);
+    expect([...APPR_UNDO_DENY_REASONS]).toEqual(['UNDO_NONE', 'UNDO_NOT_DECIDER', 'UNDO_FORBIDDEN', 'UNDO_LATER', 'UNDO_CHANGED', 'UNDO_EXPIRED', 'UNDO_APPLIED']);
     for (const r of APPR_UNDO_DENY_REASONS) {
       expect(ERROR_CODES).toContain(APPR_UNDO_DENY_ERROR[r]);
       expect(APPR_UNDO_MSG[r].length).toBeGreaterThan(0);
@@ -42,6 +42,7 @@ describe('결재 처리 [실행 취소] 계약(F-690 · F-358)', () => {
     expect(APPR_UNDO_MSG.UNDO_LATER).toBe('이후에 다른 결재를 처리해 이 결정은 되돌릴 수 없습니다');
     expect(APPR_UNDO_MSG.UNDO_CHANGED).toBe('그사이 다른 화면에서 바뀐 내용이 있어 되돌리지 않았습니다');
     expect(APPR_UNDO_DENY_ERROR.UNDO_NOT_DECIDER).toBe('FORBIDDEN');
+    expect(APPR_UNDO_DENY_ERROR.UNDO_FORBIDDEN).toBe('FORBIDDEN');
     expect(APPR_UNDO_DENY_ERROR.UNDO_CHANGED).toBe('CONFLICT_STALE_REVISION');
     expect(APPR_UNDO_DENY_ERROR.UNDO_LATER).toBe('CONFLICT_STATE');
   });

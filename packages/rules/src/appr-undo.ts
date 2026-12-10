@@ -13,6 +13,7 @@ import {
   type ModelVersionState,
   type Step,
 } from '@neodb/domain';
+import { actingFor, canUserAct, delegatorsOf, type RulesCtx } from './access.js';
 import type { ApprFlowDoc } from './approval-flow.js';
 
 /**
@@ -28,11 +29,19 @@ export interface ApprUndoTarget {
   /** 결정한 단계(돌아갈 단계) */
   step: LineStep;
   whoId: string;
+  /** 대리로 결정했으면 원 담당자(이력 for_id) — 되돌릴 때 같은 원 담당자의 위임이 아직 살아 있어야 한다(TP3004-01) */
+  forId?: string | null;
   at: Date;
   /** 결정 뒤 문서 rev(그 전이가 만든 rev) */
   rev: number;
   /** 그 결정(자기 승인)이 최종 단계를 붙였다(같은 트랜잭션의 attach_final 행이 있다) */
   attachedFinal: boolean;
+  /**
+   * 반려 표시와 함께 한 승인(TP3004-02 · 목업 approvals.html 903 ~ 910줄) — 같은 처리에서 반려한 항목 키.
+   * 화면은 반려 표시가 있으면 reject-items 다음 approve를 잇달아 보낸다. 서버가 찾는다: 결정(approve) 이력 바로 앞의 사용자 이력(의견 comment 제외)이
+   * 같은 사람 · 같은 단계의 reject_items면 그 행의 items. 없으면 빈 배열(또는 생략). 승인이 아닌 결정 · 모델 문서에서는 무시한다.
+   */
+  withItems?: readonly string[];
 }
 
 export interface ApprUndoInput {
@@ -47,6 +56,8 @@ export interface ApprUndoHist {
   whoId: string;
   /** 되돌린 결정 문구(apprActLabel — 예 ‘DA 승인’) */
   why: string;
+  /** 함께 되돌린 항목별 반려의 항목 키(이력 items — apprLiveHist가 같은 처리의 reject_items 행도 뺀다) */
+  items?: string[];
 }
 
 export type ApprUndoResult =
@@ -62,35 +73,70 @@ export type ApprUndoResult =
       hist: ApprUndoHist;
       /** 모델 반려 되돌림: 버전 상태(edit → review) */
       modelVersion?: ModelVersionState;
+      /** 반려 표시와 함께 한 승인 되돌림: 대기(pending)로 되돌릴 항목 — items.restore · reservations.restore_items 대상 */
+      restoredItems?: string[];
     }
   | { ok: false; reason: ApprUndoDenyReason };
 
 const no = (reason: ApprUndoDenyReason): ApprUndoResult => ({ ok: false, reason });
 
 /**
- * 실행 취소 판정. 순서: ① 되돌릴 결정 없음(마지막 결정이 승인 · 반려가 아님) UNDO_NONE → ② 결정한 사람 아님 UNDO_NOT_DECIDER
- * → ③ 이후 다른 결재를 처리함(o.laterDecision — 서버가 그 사람의 더 늦은 결정 이력이 있는지 본다) UNDO_LATER
- * → ④ 문서가 바뀜(If-Match ≠ 지금 rev 또는 결정 뒤 rev ≠ 지금 rev) UNDO_CHANGED → ⑤ 시간 지남 UNDO_EXPIRED → ⑥ 반영된 문서(done) UNDO_APPLIED.
- * ③ · ④는 목업 832 · 834줄 순서 그대로. 예약 다시 잡기 · 모델 버전 충돌은 실행 때 UNDO_CHANGED(트랜잭션 롤백).
+ * 원래 결정 단계를 지금도 처리할 수 있는가(TP3004-01 · 설계 §13.2 · §13.4) — 되돌린 뒤 문서(단계 = 결정 단계 · 결재선)로 canUserAct를 다시 본다.
+ * 대리로 결정했으면 같은 원 담당자(forId)가 지금도 이 사람에게 위임 중이고 그 원 담당자가 이 단계를 처리할 수 있어야 한다.
+ * 직접 결정했으면 지금도 직접 처리할 수 있어야 한다(다른 사람의 위임으로 바뀐 자격으로는 되돌리지 않는다).
+ * 단계 독립성(daIds · bizIds)은 앞 단계 이력으로만 정해지므로 문서 이력을 그대로 쓴다(자기 결정 행은 그 단계 판정에 쓰이지 않는다).
  */
-export function apprUndo(doc: ApprFlowDoc, last: ApprUndoTarget | null, input: ApprUndoInput, actor: Actor, o: { now: Date; laterDecision: boolean }): ApprUndoResult {
+function mayStillAct(ctx: RulesCtx, doc: ApprFlowDoc, last: ApprUndoTarget, line: LineStep[], actor: Actor): boolean {
+  const d = { ...doc, step: last.step, line };
+  if (!canUserAct(ctx, actor, d, last.step)) return false;
+  if (!last.forId) return actingFor(ctx, actor, d, last.step) === null;
+  const orig = delegatorsOf(ctx, actor).find((x) => x.id === last.forId);
+  return !!orig && canUserAct(ctx, orig, d, last.step);
+}
+
+/**
+ * 실행 취소 판정. 순서: ① 되돌릴 결정 없음(마지막 결정이 승인 · 반려가 아님) UNDO_NONE → ② 결정한 사람 아님 UNDO_NOT_DECIDER
+ * → ③ 지금은 원래 결정 단계를 처리할 수 없음(권한 · 범위 · 위임 — mayStillAct) UNDO_FORBIDDEN
+ * → ④ 이후 다른 결재를 처리함(o.laterDecision — 서버가 그 사람의 더 늦은 결정 이력이 있는지 본다) UNDO_LATER
+ * → ⑤ 문서가 바뀜(If-Match ≠ 지금 rev · 결정 뒤 rev ≠ 지금 rev · 함께 반려한 항목이 지금 반려가 아님) UNDO_CHANGED → ⑥ 시간 지남 UNDO_EXPIRED
+ * → ⑦ 반영된 문서(done) UNDO_APPLIED.
+ * ④ · ⑤는 목업 832 · 834줄 순서 그대로. 예약 다시 잡기 · 모델 버전 충돌은 실행 때 UNDO_CHANGED(트랜잭션 롤백).
+ * ctx는 트랜잭션 안에서 읽은 지금 사용자 · 위임 · 기관 정책(apprTransition과 같은 것).
+ */
+export function apprUndo(
+  ctx: RulesCtx,
+  doc: ApprFlowDoc,
+  last: ApprUndoTarget | null,
+  input: ApprUndoInput,
+  actor: Actor,
+  o: { now: Date; laterDecision: boolean },
+): ApprUndoResult {
   if (!last || !(APPR_UNDO_ACTS as readonly string[]).includes(last.code)) return no('UNDO_NONE');
   if (last.whoId !== actor.id) return no('UNDO_NOT_DECIDER');
-  if (o.laterDecision) return no('UNDO_LATER');
-  if (input.rev !== doc.rev || last.rev !== doc.rev) return no('UNDO_CHANGED');
-  if (o.now.getTime() - last.at.getTime() > APPR_UNDO_WINDOW_SEC * 1000) return no('UNDO_EXPIRED');
-  if (doc.step === 'done') return no('UNDO_APPLIED');
 
   const undone = last.code as ApprUndoAct;
   let line: LineStep[] = [...(doc.line ?? ['da', 'final'])];
+  if (undone === 'approve' && last.attachedFinal) line = line.filter((s) => s !== 'final');
+  if (!mayStillAct(ctx, doc, last, line, actor)) return no('UNDO_FORBIDDEN');
+
+  if (o.laterDecision) return no('UNDO_LATER');
+  if (input.rev !== doc.rev || last.rev !== doc.rev) return no('UNDO_CHANGED');
+  const withItems = undone === 'approve' && doc.type === 'dict' ? [...new Set(last.withItems ?? [])] : [];
+  if (withItems.length) {
+    const rejected = new Set((doc.items ?? []).filter((x) => x.status === 'rejected').map((x) => x.key));
+    if (withItems.some((k) => !rejected.has(k))) return no('UNDO_CHANGED');
+  }
+  if (o.now.getTime() - last.at.getTime() > APPR_UNDO_WINDOW_SEC * 1000) return no('UNDO_EXPIRED');
+  if (doc.step === 'done') return no('UNDO_APPLIED');
+
   let effects: ApprEffect[];
   let modelVersion: ModelVersionState | undefined;
   if (undone === 'approve') {
-    effects = ['notify'];
-    if (last.attachedFinal) {
-      line = line.filter((s) => s !== 'final');
-      effects = ['line.detach_final', ...effects];
-    }
+    effects = [
+      ...(last.attachedFinal ? (['line.detach_final'] as const) : []),
+      ...(withItems.length ? (['items.restore', 'reservations.restore_items'] as const) : []),
+      'notify',
+    ];
   } else if (doc.type === 'dict') {
     effects = ['reservations.restore', 'notify'];
   } else {
@@ -105,27 +151,46 @@ export function apprUndo(doc: ApprFlowDoc, last: ApprUndoTarget | null, input: A
     line,
     rev: doc.rev + 1,
     effects,
-    hist: { step: last.step, act: apprActLabel(last.step, APPR_UNDO_HIST_ACT), code: APPR_UNDO_HIST_ACT, whoId: actor.id, why: apprActLabel(last.step, undone) },
+    hist: {
+      step: last.step,
+      act: apprActLabel(last.step, APPR_UNDO_HIST_ACT),
+      code: APPR_UNDO_HIST_ACT,
+      whoId: actor.id,
+      why: apprActLabel(last.step, undone),
+      ...(withItems.length ? { items: withItems } : {}),
+    },
     ...(modelVersion ? { modelVersion } : {}),
+    ...(withItems.length ? { restoredItems: withItems } : {}),
   };
 }
 
+const isDecision = (act: string) => (APPR_UNDO_ACTS as readonly string[]).includes(act);
+
 /**
  * 되돌린 결정을 뺀 이력 — undo 행마다 그 사람의 바로 앞(아직 빼지 않은) 승인 · 반려 행을 함께 뺀다. undo 행 자신도 뺀다.
+ * undo 행에 items가 있으면(반려 표시와 함께 한 승인 되돌림 — TP3004-02) 그 승인 바로 앞의 사용자 이력(의견 comment 제외)이
+ * 같은 사람 · 같은 단계의 reject_items일 때 그 행도 뺀다.
  * 열람 판정(onLine — 처리한 사람) · 단계 승인자(daIds · bizIds) · 결재함 ‘처리함’에 넣기 전에 이것으로 거른다(T-P3-005).
  * 입력 act = DB 값(code). 화면 처리 이력 표시는 거르지 않은 전체 이력을 보인다.
  */
-export function apprLiveHist<T extends { act: string; whoId?: string }>(rows: readonly T[]): T[] {
+export function apprLiveHist<T extends { act: string; whoId?: string; step?: string; items?: readonly string[] }>(rows: readonly T[]): T[] {
   const drop = new Set<number>();
   rows.forEach((r, i) => {
     if (r.act !== APPR_UNDO_HIST_ACT) return;
     drop.add(i);
     for (let j = i - 1; j >= 0; j--) {
       const x = rows[j]!;
-      if (!drop.has(j) && x.whoId === r.whoId && (APPR_UNDO_ACTS as readonly string[]).includes(x.act)) {
-        drop.add(j);
-        break;
+      if (drop.has(j) || x.whoId !== r.whoId || !isDecision(x.act)) continue;
+      drop.add(j);
+      if (r.items?.length && x.act === 'approve') {
+        for (let k = j - 1; k >= 0; k--) {
+          const y = rows[k]!;
+          if (drop.has(k) || y.act === 'comment') continue;
+          if (y.act === 'reject_items' && y.whoId === x.whoId && y.step === x.step) drop.add(k);
+          break;
+        }
       }
+      break;
     }
   });
   return rows.filter((_, i) => !drop.has(i));
