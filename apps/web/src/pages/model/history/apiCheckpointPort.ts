@@ -21,6 +21,10 @@ export const CP_MSG = {
   notFound: '그 시점을 찾지 못했습니다 — 보관 기간이 지났거나 지워졌습니다',
   review: '결재 중에는 되돌릴 수 없습니다 — 신청을 회수한 뒤 하세요',
   confirmed: '확정본은 고칠 수 없습니다 — 다음 작업 버전에서 하세요',
+  /** 일시 고정(확정 신청 처리 중 — CONFLICT_FROZEN) = 잠시 뒤 재시도(F-622) */
+  frozen: '확정 신청을 처리하는 중이라 지금은 되돌릴 수 없습니다 — 잠시 후 다시 시도하세요',
+  /** 서버 적용 대기(CONFLICT_STATE collab_apply_pending — 공동 편집 적용 포트 없음, F-622) */
+  applyPending: '지금은 서버에서 되돌리기를 적용할 수 없습니다 — 잠시 후 다시 시도하세요',
   noEdit: '이 영역을 편집할 권한이 없습니다(모델러 · 담당 시스템) — 권한이 바뀌었으면 새로고침하세요',
   noView: '이 영역을 볼 권한이 없습니다 — 권한이 바뀌었으면 새로고침하세요',
   idem: '되돌리지 않았습니다. 같은 되돌리기 요청이 처리 중이거나 이미 다른 내용으로 처리됐습니다. 다시 비교한 뒤 되돌리세요',
@@ -48,8 +52,15 @@ export function restoreErrorOf(status: number, e: ClientError): { why: string; a
   if (status === 404) return { why: CP_MSG.notFound };
   if (status === 409) {
     if (e.code === 'RESTORE_PLAN_CHANGED') return { why: formatMessage('error.restore.planChanged'), again: true, plan: true };
-    if (e.code === 'LOCK_HELD' || e.code === 'CONFLICT_FROZEN') return { why: CP_MSG.review };
-    if (e.code === 'CONFLICT_STATE') return { why: CP_MSG.confirmed };
+    if (e.code === 'LOCK_HELD') return { why: CP_MSG.review };
+    if (e.code === 'CONFLICT_FROZEN') return { why: CP_MSG.frozen };
+    if (e.code === 'CONFLICT_STATE') {
+      // 사유별(F-622) — 확정본(confirmed · 사유 없음) · 서버 적용 대기 · 그 밖은 서버 문구
+      const reason = (e.detail as { reason?: unknown } | undefined)?.reason;
+      if (reason === undefined || reason === 'confirmed') return { why: CP_MSG.confirmed };
+      if (reason === 'collab_apply_pending') return { why: CP_MSG.applyPending };
+      return { why: knownText(e) };
+    }
     if (e.code === 'CONFLICT_DUPLICATE') return { why: CP_MSG.idem, again: true };
   }
   if (e.code === 'FORBIDDEN_STALE_PERMISSION') return { why: formatMessage('error.permission.changed') };

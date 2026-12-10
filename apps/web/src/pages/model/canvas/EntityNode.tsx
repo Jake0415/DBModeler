@@ -44,7 +44,8 @@ function Title({ id, name }: { id: string; name: string }) {
     setList([]);
     if (!q || q === name) return;
     let live = true;
-    const t = setTimeout(() => void act.searchEntity(q).then((r) => live && setList(r.slice(0, 20))), 120);
+    // 폐기된 엔터티 용어는 제안하지 않는다 — 골라도 약어를 쓰지 않으므로(BH-model-151) 목록에서 뺀다(F-475)
+    const t = setTimeout(() => void act.searchEntity(q).then((r) => live && setList(r.filter((x) => x.status !== 'retired').slice(0, 20))), 120);
     return () => {
       live = false;
       clearTimeout(t);

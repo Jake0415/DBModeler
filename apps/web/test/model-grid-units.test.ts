@@ -151,6 +151,8 @@ describe('사전 칸(PN-32)', () => {
     expect(DICT_LIMIT).toBe(80);
     expect(dictMoreText(13000, 80)).toBe('13,000건 중 80건 — 이름이나 약어를 더 입력하세요');
     expect(dictMoreText(80, 80)).toBeNull();
+    // [F-765] 상한 도달
+    expect(dictMoreText(1000, 80, true)).toBe('1,000건 이상 중 80건 — 이름이나 약어를 더 입력하세요');
     expect(dictNoneText('없는말')).toBe('‘없는말’에 맞는 표준 용어가 없습니다 — 아래 [후보 등록]으로 후보 큐에 올리세요.');
     expect(srcBadge(T({ src: 'common' }))).toEqual({ text: '공통', cls: 'b-info' });
     expect(srcBadge(T())).toEqual({ text: '기관', cls: 'b-neutral' });

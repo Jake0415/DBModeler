@@ -199,7 +199,8 @@ describe('실제 작업본 기록 포트 — 되돌리기', () => {
     const cases: Array<[number, string, { why: string; again?: boolean; plan?: boolean }]> = [
       [409, 'RESTORE_PLAN_CHANGED', { why: '되돌리지 않았습니다. 그사이 저장본이 바뀌었습니다. 다시 비교한 뒤 되돌리세요', again: true, plan: true }],
       [409, 'LOCK_HELD', { why: '결재 중에는 되돌릴 수 없습니다 — 신청을 회수한 뒤 하세요' }],
-      [409, 'CONFLICT_FROZEN', { why: '결재 중에는 되돌릴 수 없습니다 — 신청을 회수한 뒤 하세요' }],
+      // F-622: 일시 고정(확정 신청 처리 중)은 회수 안내가 아니라 잠시 뒤 재시도
+      [409, 'CONFLICT_FROZEN', { why: CP_MSG.frozen }],
       [409, 'CONFLICT_STATE', { why: '확정본은 고칠 수 없습니다 — 다음 작업 버전에서 하세요' }],
       [409, 'CONFLICT_DUPLICATE', { why: CP_MSG.idem, again: true }],
       [403, 'FORBIDDEN', { why: CP_MSG.noEdit }],
@@ -213,6 +214,16 @@ describe('실제 작업본 기록 포트 — 되돌리기', () => {
       const { api } = fakeApi({ modelCheckpointRestore: fail(status, code) });
       const r = await apiCheckpointPort(api).restore({ area: 'a1', ver: 3, cp: cpOf(), baseSeq: 42, keys: ['E:e-cust'], doc: new Y.Doc(), by: 'u1' });
       expect([code, r]).toEqual([code, { ok: false, ...want }]);
+    }
+    // [F-622] CONFLICT_STATE는 detail.reason별 — 확정본(confirmed) · 서버 적용 대기(collab_apply_pending) · 모르는 사유는 서버 message
+    expect(CP_MSG.frozen).toBe('확정 신청을 처리하는 중이라 지금은 되돌릴 수 없습니다 — 잠시 후 다시 시도하세요');
+    expect(restoreErrorOf(409, { code: 'CONFLICT_STATE', message: 'm', detail: { reason: 'confirmed', state: 'confirmed' } } as never)).toEqual({ why: CP_MSG.confirmed });
+    expect(restoreErrorOf(409, { code: 'CONFLICT_STATE', message: 'm', detail: { reason: 'collab_apply_pending' } } as never)).toEqual({ why: CP_MSG.applyPending });
+    expect(CP_MSG.applyPending).toBe('지금은 서버에서 되돌리기를 적용할 수 없습니다 — 잠시 후 다시 시도하세요');
+    expect(restoreErrorOf(409, { code: 'CONFLICT_STATE', message: '서버 상태 문구', detail: { reason: 'other' } } as never)).toEqual({ why: '서버 상태 문구' });
+    for (const code of ['LOCK_HELD', 'CONFLICT_FROZEN', 'CONFLICT_STATE']) {
+      const why = restoreErrorOf(409, { code, message: 'm', detail: code === 'CONFLICT_STATE' ? { reason: 'collab_apply_pending' } : { reason: 'frozen' } } as never).why;
+      if (code !== 'LOCK_HELD') expect(why).not.toContain('회수');
     }
     // 자리 값이 필요한 문구 · 모르는 코드는 서버 message
     expect(restoreErrorOf(400, { code: 'VALIDATION_FORMAT', message: '서버 형식 오류' } as never).why).toBe('서버 형식 오류');

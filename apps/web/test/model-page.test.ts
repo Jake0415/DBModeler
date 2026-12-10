@@ -62,6 +62,8 @@ type OpenOpts = {
   failDomains?: Set<string>;
   /** 속성 용어 검색 응답을 늦출 때(검색어마다 — TP2406R2-02) */
   termDelay?: (q: string) => Promise<void> | undefined;
+  /** 서버 표준 판정(std-align) 속성 행 — 부를 때마다 지금 값(F-759) */
+  std?: () => Array<{ itemId: string; entityId: string; s: string }>;
 };
 const ENT_TERMS: DictSearchItem[] = [
   { id: 'et1', name: '배송기본', abbr: 'DLV_B', description: '', domainName: null, kind: 'entity-term', src: 'org', status: 'active', ver: 1 },
@@ -80,6 +82,8 @@ async function open(path: string, who = 'tmod', o: OpenOpts = {}) {
   const base = f.responder;
   const responder: typeof base = async (url, init) => {
     const u = new URL(url, 'http://x');
+    if (o.std && u.pathname.endsWith('/std-align'))
+      return { status: 200, body: { head: { state: 'fresh', basis: null, stale: false }, items: o.std().map((x) => ({ ...x, kind: 'attr', st: x.s, code: 'X', cand: null, gone: false, xt: null })), nextCursor: null } };
     if (u.pathname === '/api/v1/dictionary/search') {
       const q = u.searchParams.get('q') ?? '';
       const kind = u.searchParams.get('kind');
@@ -242,6 +246,16 @@ describe('권한 — 9계정(R-17)', () => {
     fireEvent.click(b);
     await waitFor(() => expect(toasts()).toContain('담당 시스템에 요구사항관리가 없어 조회만 할 수 있습니다'));
     expect($('[role="dialog"]')).toBeNull();
+  });
+  it('[F-600] 안내 띠 순서 = 목업 BAN(연결 끊김 → 조회 전용) — 끊김 띠가 조회 전용 띠보다 위', async () => {
+    const { control } = await open('/model?area=r1', 'tmodin');
+    await ready();
+    await waitFor(() => expect($('#ban-view')).toBeTruthy());
+    act(() => control.setConn('offline'));
+    await waitFor(() => expect($('#ban-off')).toBeTruthy());
+    const ids = [...document.querySelectorAll('.banner[id^="ban-"]')].map((b) => b.id);
+    expect(ids.indexOf('ban-off')).toBeGreaterThanOrEqual(0);
+    expect(ids.indexOf('ban-off')).toBeLessThan(ids.indexOf('ban-view'));
   });
   it('[BH-model-003][BH-model-095] 사용 중지 영역 — 열 때 토스트 · 도구 흐리게(이유)', async () => {
     await open('/model?area=a0', 'tmod');
@@ -1008,7 +1022,8 @@ describe('수정 1 — 리뷰 TP2406-01 ~ 07', () => {
     const inp = await waitFor(() => screen.getByRole('combobox', { name: '엔터티 이름' }));
     fireEvent.change(inp, { target: { value: '배송' } });
     const lb = await waitFor(() => screen.getByRole('listbox', { name: '엔터티 용어 제안' }));
-    expect(within(lb).getAllByRole('option').map((o) => o.textContent)).toEqual(['배송기본DLV_B', '배송이력DLV_H', '배송폐기DLV_X']);
+    // F-475: 폐기된 엔터티 용어(배송폐기)는 제안 목록에서 뺀다
+    expect(within(lb).getAllByRole('option').map((o) => o.textContent)).toEqual(['배송기본DLV_B', '배송이력DLV_H']);
     fireEvent.keyDown(inp, { key: 'ArrowDown' });
     fireEvent.keyDown(inp, { key: 'ArrowDown' });
     fireEvent.keyDown(inp, { key: 'Enter' });
@@ -1064,13 +1079,17 @@ describe('수정 2 — 재리뷰 TP2406R1-01 ~ 03', () => {
     expect(e).toMatchObject({ name: '주문', phys: '' });
     expect(liveItems(docOf(control)).entities.some((x) => x.phys === 'DLV_B')).toBe(false);
   });
-  it('[TP2406R1-01][BH-model-151] 폐기된 엔터티 용어를 골라도 약어를 저장하지 않는다', async () => {
+  it('[TP2406R1-01][BH-model-151][F-475] 폐기된 엔터티 용어는 제안에 없고 · 같은 이름을 입력해도 약어를 저장하지 않는다', async () => {
     const { control } = await open('/model?area=a1');
     await ready();
     fireEvent.doubleClick($('.react-flow__pane')!);
     const inp = await waitFor(() => screen.getByRole('combobox', { name: '엔터티 이름' }));
     fireEvent.change(inp, { target: { value: '배송폐기' } });
-    await waitFor(() => screen.getByRole('listbox', { name: '엔터티 용어 제안' }));
+    // 응답(120ms 지연 뒤)이 와도 폐기 용어만 있으면 목록을 열지 않는다
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 300));
+    });
+    expect(screen.queryByRole('listbox', { name: '엔터티 용어 제안' })).toBeNull();
     fireEvent.keyDown(inp, { key: 'Enter' });
     await waitFor(() => expect(liveItems(docOf(control)).entities.some((x) => x.name === '배송폐기')).toBe(true));
     expect(liveItems(docOf(control)).entities.find((x) => x.name === '배송폐기')!.phys).toBe('');
@@ -1502,6 +1521,26 @@ describe('수정 4 — 재리뷰 3 TP2406R3-01 · 02', () => {
     expect(ts).toContain('기다리는 사이 다른 편집이 있던 속성 1개는 반영하지 않았습니다 — 다시 입력하세요');
     slow.release();
   });
+  it('[F-478] 값이 이미 모두 같은 속성에 같은 용어를 다시 확정 · 조회 중 떠남 = 바뀐 것이 없으면 반영 수에 넣지 않는다', async () => {
+    const slow = gateOf();
+    const a2 = area({ id: 'a2', name: '급여', systemCode: 'ERP' });
+    const { control, view } = await open('/model?area=a1', 'tmod', { areas: [A1, a2], domainDelay: (id) => (id === 'd-code2' ? slow.p : undefined) });
+    await ready();
+    const old = docOf(control);
+    // 떠날 때 쓰는 값(이름 · 물리명 · 도메인 이름 · 표준 표시, 타입 · 길이 · 소수점 비움)과 이미 똑같게
+    act(() =>
+      control.remote((d) => {
+        const a = ((d.getMap('entities').get('e-cust') as import('yjs').Map<unknown>).get('attrs') as import('yjs').Map<import('yjs').Map<unknown>>).get('a-amt')!;
+        for (const [k, v] of Object.entries({ name: '고객등급', phys: 'CUST_GRD', dom: '코드C2', type: null, len: null, scale: null, s: 'ok', term: 't1' })) a.set(k, v);
+      }),
+    );
+    await pickOnAmt('고객등급', 'CUST_GRD');
+    await view.go('/model?area=a2');
+    await waitFor(() => expect($('h1')!.textContent).toBe('급여'));
+    expect(liveItems(old).entities[0]!.attrs.find((a) => a.id === 'a-amt')).toMatchObject({ name: '고객등급', phys: 'CUST_GRD', type: null });
+    expect(toasts().some((t) => t!.startsWith('도메인을 기다리던 속성'))).toBe(false);
+    slow.release();
+  });
 });
 
 describe('시스템 바꾸기 — 영역 주소(TP2407f-R1-03)', () => {
@@ -1589,6 +1628,25 @@ describe('G6F08 수정 1 — PK 전파 한 단위 · 조회 뒤 최신 문서', 
     await waitFor(() => expect(toasts()).toContain('그 사이 ‘고객번호’ 속성이 바뀌어 도메인을 바꾸지 않았습니다 — 다시 고르세요'));
     expect(at(control, 'e-cust', 'a-cno')).toMatchObject({ dom: '번호V10', len: 12 });
     expect(at(control, 'e-ord', 'a-ocno')).toMatchObject({ dom: '번호V10', len: 10 });
+  });
+  it('[F-759][BH-model-262] 도메인 조회 중 서버 판정만 표준(ok)으로 바뀌면 응답 뒤 최신 판정으로 막는다(조회 시작 때 판정을 쓰지 않음)', async () => {
+    const slow = gate();
+    let rows: Array<{ itemId: string; entityId: string; s: string }> = [{ itemId: 'a-cno', entityId: 'e-cust', s: 'unreg' }];
+    const { control, view } = await open('/model?area=a1&focus=e-cust&attr=1', 'tmod', { std: () => rows, domainDelay: (id) => (id === 'd-name100' ? slow.p : undefined) });
+    await ready();
+    const s = (await waitFor(() => $('#ag-dom'))) as HTMLSelectElement;
+    await waitFor(() => expect([...s.options].map((o) => o.value)).toContain('명V100'));
+    fireEvent.change(s, { target: { value: '명V100' } });
+    // 조회를 기다리는 사이 서버 판정만 바뀜(문서는 그대로) — 판정 다시 읽기
+    rows = [{ itemId: 'a-cno', entityId: 'e-cust', s: 'ok' }];
+    await act(async () => {
+      await view.queryClient.invalidateQueries({ queryKey: ['std-align'] });
+    });
+    // 새 판정이 화면(속성 행 점)에 그려진 뒤 응답을 푼다
+    await waitFor(() => expect(document.querySelector('.dot-i.s-ok')).toBeTruthy());
+    await act(async () => slow.release());
+    await waitFor(() => expect(toasts()).toContain('표준 용어가 도메인을 정합니다 — 바꾸려면 용어를 바꾸거나 예외로 등록하세요'));
+    expect(at(control, 'e-cust', 'a-cno')).toMatchObject({ dom: '번호V10', type: 'V', len: 10 });
   });
 });
 

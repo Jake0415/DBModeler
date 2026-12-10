@@ -11,7 +11,7 @@ import { SecTab } from '../panel/SecTab';
 import { AreaSummary, EntityInfoTab, EntityPanel } from '../panel/RightPanel';
 import { SnapBanner } from '../../model-confirm/SnapBanner';
 import { snapBanner } from '../../model-confirm/confirmRules';
-import { registerBanner, registerEntityTab, registerPanel, registerToolbar, useHold, type ModelCtx, type Tool } from '../registry';
+import { BAN_ORDER, registerBanner, registerEntityTab, registerPanel, registerToolbar, useHold, type ModelCtx, type Tool } from '../registry';
 
 /** 편집 도구 단추 — 숨김 · 흐리게는 판정(access) 그대로 */
 export function EditButton(p: { ctx: ModelCtx; id?: string; title: string; on?: boolean; label?: string; onClick(): void; children: ReactNode; disabled?: boolean }) {
@@ -94,10 +94,10 @@ export function registerBuiltin() {
   });
 
   // 603 잠금 띠(#ban-lock — 확정본 · 제출 사본 보기 · 검토 중, 603w)
-  registerBanner({ id: 'lock', order: 5, render: (ctx) => (ctx.confirm && snapBanner(ctx.confirm.view) ? <SnapBanner ctl={ctx.confirm} /> : null) });
+  registerBanner({ id: 'lock', order: BAN_ORDER.lock, render: (ctx) => (ctx.confirm && snapBanner(ctx.confirm.view) ? <SnapBanner ctl={ctx.confirm} /> : null) });
   registerBanner({
     id: 'view',
-    order: 30,
+    order: BAN_ORDER.view,
     render: (ctx) =>
       ctx.access.state === 'dim' && ctx.access.banner ? (
         <div className="banner" id="ban-view" style={{ display: 'flex' }}>
@@ -109,7 +109,7 @@ export function registerBuiltin() {
   });
   registerBanner({
     id: 'off',
-    order: 40,
+    order: BAN_ORDER.off,
     render: (ctx) =>
       ctx.state.conn === 'offline' ? (
         <div className="banner danger" id="ban-off" style={{ display: 'flex' }}>
@@ -128,7 +128,7 @@ export function registerBuiltin() {
   });
   registerBanner({
     id: 'big',
-    order: 90,
+    order: BAN_ORDER.big,
     render: (ctx) => {
       const t = bigBanner(ctx.items.entities.length);
       return t ? (

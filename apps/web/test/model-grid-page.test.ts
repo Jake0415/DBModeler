@@ -70,6 +70,11 @@ async function open(path: string, who = 'tmod', o: GridOpen = {}) {
         const items = Array.from({ length: 80 }, (_, i) => T(`m${i}`, `많음${i}`, `MANY_${i}`, null));
         return { status: 200, body: { items, mode: 'contains', nextCursor: 'c', total: 13000, totalCapped: false } };
       }
+      if (q === '상한') {
+        // 서버 건수 상한(1,000) 도달 — total은 1,000에서 멈추고 totalCapped(F-765)
+        const items = Array.from({ length: 80 }, (_, i) => T(`c${i}`, `상한${i}`, `CAP_${i}`, null));
+        return { status: 200, body: { items, mode: 'contains', nextCursor: 'c', total: 1000, totalCapped: true } };
+      }
       const items = TERMS.filter((t) => !q || t.name.includes(q) || t.abbr.includes(q.toUpperCase()));
       return { status: 200, body: { items, mode: 'contains', nextCursor: null, total: items.length, totalCapped: false } };
     }
@@ -455,7 +460,7 @@ describe('바꾸기 · 일괄 편집', () => {
 });
 
 describe('사전 탭(PN-32)', () => {
-  it('[BH-model-070][BH-model-071][BH-model-072][BH-model-073][BH-model-074][PN-32] 탭 · 초점 · 80건 문구 · 없음 · 배지 · 칩 하나만', async () => {
+  it('[BH-model-070][BH-model-071][BH-model-072][BH-model-073][BH-model-074][PN-32][F-765] 탭 · 초점 · 80건 문구 · 없음 · 배지 · 칩 하나만', async () => {
     await open('/model?area=a1');
     fireEvent.click($('#lt-d')!);
     await waitFor(() => expect($('#dict-q')).toBeTruthy());
@@ -469,6 +474,9 @@ describe('사전 탭(PN-32)', () => {
     fireEvent.change(q, { target: { value: '많음' } });
     await waitFor(() => expect($('.dict-more')!.textContent).toBe('13,000건 중 80건 — 이름이나 약어를 더 입력하세요'));
     expect($$('#dict .dict-item').length).toBe(80);
+    // [F-765] 상한 도달이면 ‘1,000건 중’이 아니라 ‘1,000건 이상 중’
+    fireEvent.change(q, { target: { value: '상한' } });
+    await waitFor(() => expect($('.dict-more')!.textContent).toBe('1,000건 이상 중 80건 — 이름이나 약어를 더 입력하세요'));
     fireEvent.change(q, { target: { value: '없는말' } });
     await waitFor(() => expect($('#dict')!.textContent).toBe('‘없는말’에 맞는 표준 용어가 없습니다 — 아래 [후보 등록]으로 후보 큐에 올리세요.'));
     fireEvent.click(screen.getByRole('button', { name: '단어' }));

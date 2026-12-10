@@ -39,7 +39,7 @@ import { createDocView, type DocView } from './docView';
 import * as ed from './edits';
 import { registerModelExtensions } from './ext';
 import { DEMO_RO, ModelHead, demoOf, type WorkHead } from './ModelHead';
-import { CompBar, compOf, firstBad } from './CompBar';
+import { CompBar, compOf, firstBad, hasBadAttr } from './CompBar';
 import { STEP_NAME } from '../approvals/apprRules';
 import { BannerBox } from './BannerBox';
 import { CATALOG_KEY } from '../system/useCatalog';
@@ -65,7 +65,7 @@ import {
 import { NEED_MODEL, editAccessOf, lockToast, parseModelSearch, runtimeBlock } from './modelRules';
 import { makePerfSnapshot } from './perfModel';
 import { RightPanel } from './panel/RightPanel';
-import { bannerItems, holdNow, waitHold, hooks, keyHandlers, overlays, toolbarItems, type ModelActions, type ModelCtx, type Tool } from './registry';
+import { arrangeBanners, bannerItems, holdNow, waitHold, hooks, keyHandlers, overlays, toolbarItems, type ModelActions, type ModelCtx, type Tool } from './registry';
 import { ConfirmDialog } from '../../shell/ConfirmDialog';
 import { CheckPanel } from '../model-confirm/CheckPanel';
 import { ConfirmPanel } from '../model-confirm/ConfirmPanel';
@@ -999,7 +999,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
          * dt = 도메인 상세 · null = 도메인 없는 용어(타입 · 길이 · 소수점은 그대로) · 'clear' = 화면을 떠나며 조회 없이 반영(타입 · 길이 · 소수점은 비움 — TP2406R3-01).
          * quiet = 개별 안내 생략(떠날 때는 모아서 한 번)
          */
-        const write = (dt: DomainType | null | 'clear', quiet: boolean): 'written' | 'stale' => {
+        const write = (dt: DomainType | null | 'clear', quiet: boolean): 'written' | 'same' | 'stale' => {
           if (aid !== null && ed.attrStamp(doc, eid, aid) !== stamp) {
             if (!quiet) toast(t ? `그 사이 이 속성이 바뀌어 ‘${t.name}’ 용어를 적용하지 않았습니다 — 다시 고르세요` : '그 사이 이 속성이 바뀌어 이름을 바꾸지 않았습니다 — 다시 입력하세요', 'info');
             return 'stale';
@@ -1015,21 +1015,22 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
           const typed: ed.AttrPatch = t ? { phys: t.abbr, ...(isFk ? {} : { dom: t.domainName ?? undefined, ...dtv }) } : {};
           const old = aid === null ? null : (cur.entities.find((x) => x.id === eid)?.attrs.find((x) => x.id === aid) ?? null);
           let kids = 0, kidPhys = '';
+          let changed = true;
           if (aid === null) ed.addAttribute(doc, eid, { name, phys: '', dom: null, ...typed, ...mark, pk, nn: pk } as Parameters<typeof ed.addAttribute>[2]);
           else {
             const p: ed.AttrPatch = { name, ...typed, ...(t || name !== old?.name ? mark : {}) };
             // PK면 상속 칸(물리명 · 타입 · 길이 · 소수점 · 도메인) 전체를 비교해 자식 FK도 — 부모와 한 setAttrs(실행 취소 한 단위 — TPG6F08-01 · 02)
             const next = old ? { ...old, ...Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) } : null;
             const follow = old?.pk && next ? pkFollow(cur, eid, aid, old, next) : null;
-            if (!old) ed.setAttr(doc, eid, aid, p);
-            else ed.setAttrs(doc, [{ eid, aid, patch: p }, ...(follow ?? [])]);
+            // 바뀐 칸이 없으면(같은 값 재확정) 반영 수에 넣지 않는다(F-478)
+            changed = !old ? ed.setAttr(doc, eid, aid, p) : ed.setAttrs(doc, [{ eid, aid, patch: p }, ...(follow ?? [])]) > 0;
             // 자식 FK 수 = 닿은 자식 수(406c 키 동기가 먼저 맞췄으면 바뀐 칸이 없어도 센다)
             if (follow?.length) {
               kids = follow.length;
               kidPhys = next!.phys;
             }
           }
-          if (quiet) return 'written';
+          if (quiet) return changed ? 'written' : 'same';
           if (t) toast(`‘${t.name}’ 용어를 적용했습니다 · ${t.abbr}${isFk ? ' · FK라 타입·도메인은 부모를 따릅니다' : d?.type ? ` · ${d.type}${d.len !== null ? `(${d.len}${d.scale !== null ? `,${d.scale}` : ''})` : ''}` : ''}`, 'success');
           else if (aid === null) toast('용어 없이 입력했습니다 — 미준수로 집계됩니다', 'info');
           if (kids) setTimeout(() => toast(`자식 FK ${kids}개도 ${kidPhys}(으)로 맞췄습니다`, 'info'), 50);
@@ -1080,7 +1081,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
               const res = write(look.s === 'ok' ? look.dt : 'clear', true);
               // 조회 결과 없이 실제로 쓴 용어 속성만 반영 수로 · 건너뛴 것은 따로(TP2406R3-02)
               if (res === 'stale') waited.current.skipped += 1;
-              else if (waiting) waited.current.wrote += 1;
+              else if (waiting && res === 'written') waited.current.wrote += 1;
             },
           };
         };
@@ -1377,9 +1378,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const verState = confirm.cur && confirm.cur.ver === area.version.ver ? confirm.cur.state : area.version.state;
   const ctx: ModelCtx ={ me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions, g: G.g, confirm, attrEdit };
   const regBanners = bannerItems.map((b) => ({ id: b.id, el: b.render(ctx) })).filter((b) => b.el);
-  // 목업 순서: 조회 전용 · 연결 끊김 다음에 복구 띠 · 가져오기 띠
-  const offAt = regBanners.findIndex((b) => b.id === 'off');
-  const banners = [...regBanners.slice(0, offAt + 1), ...[{ id: 'rec', el: rec.band }, { id: 'imp', el: impBand }].filter((b) => b.el), ...regBanners.slice(offAt + 1)];
+  // 목업 BAN 순서(off · rec · lock · view · … · gate · imp · big — F-600) — 복구 띠 · 가져오기 띠도 같은 순번으로
+  const banners = arrangeBanners([...regBanners, ...[{ id: 'rec', el: rec.band }, { id: 'imp', el: impBand }].filter((b) => b.el)]);
   const selEnt = items.entities.find((e) => e.id === selected);
   const delEnt = delAsk ? items.entities.find((e) => e.id === delAsk) : undefined;
   const others = state.others.filter((o) => o.mode === 'edit');
@@ -1397,7 +1397,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
             if (!t) return toast('미준수 항목이 없습니다', 'info');
             select(t.id);
             setTimeout(() => canvas.current?.center(t.id), 0);
-            toast(`미준수 속성이 있는 ‘${t.name}’으로 이동했습니다`, 'info');
+            // 속성 미준수 = 목업 jump-bad 문구 · 엔터티만 미준수(F-787) = ‘미준수 항목이 있는’
+            toast(`미준수 ${hasBadAttr(t, items, system.dbms, snapshotExtraOf(doc)) ? '속성' : '항목'}이 있는 ‘${t.name}’으로 이동했습니다`, 'info');
           }}
         />
         <ReviewStat ctl={confirm} />

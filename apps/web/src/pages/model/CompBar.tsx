@@ -44,8 +44,16 @@ export function firstBad(items: Pick<LiveItems, 'entities'>, dbms: Dbms = 'Oracl
   const extra = judgedExtra(items, base);
   const judge = complianceJudgeOf(extra);
   const pol = defaultCompliancePolicy(dbms);
-  const BAD = new Set(['bad', 'rule', 'gone']);
-  return items.entities.find((e) => !e.ref && e.attrs.some((a) => BAD.has(complianceAttrOf(a as unknown as DdlModel['entities'][number]['attrs'][number], judge, pol))));
+  // 엔터티 하나씩 집계와 같은 complianceOf로 — 엔터티 자체 미준수(물리명 · 엔터티 용어 연결 MD-54)도 대상(F-787)
+  return items.entities.find((e) => !e.ref && complianceOf({ entities: [e] as unknown as DdlModel['entities'], relations: [], extra }, judge, pol).bad > 0);
+}
+
+/** 이동한 엔터티의 미준수가 속성에 있나(토스트 문구 — 없으면 엔터티 자체 미준수, F-787) */
+export function hasBadAttr(e: EntitySnap, items: Pick<LiveItems, 'entities'>, dbms: Dbms = 'Oracle', base?: object): boolean {
+  const extra = judgedExtra(items, base);
+  const judge = complianceJudgeOf(extra);
+  const pol = defaultCompliancePolicy(dbms);
+  return e.attrs.some((a) => ['bad', 'rule', 'gone'].includes(complianceAttrOf(a as unknown as DdlModel['entities'][number]['attrs'][number], judge, pol)));
 }
 
 export const NA_TITLE = '엔터티 · 속성이 없어 준수율을 계산하지 않았습니다';

@@ -283,6 +283,20 @@ describe('준수율 막대(CompBar) — 목업 updateComp 459 ~ 466', () => {
     // 사본 본문 extra로 b1이 준수가 되면 미준수 속성이 있는 엔터티는 없다(집계와 같은 병합)
     expect(firstBad(two, 'Oracle', { attrs: { b1: { s: 'ok', term: 't9' } } })).toBeUndefined();
   });
+  it('[F-787][BH-model-065] 엔터티만 미준수(MD-54 — 엔터티 용어 연결 없음)여도 ‘미준수 n’ 이동 대상 — 집계 bad와 같은 판정', () => {
+    const it0 = items();
+    const A = (id: string, name: string, phys: string) => ({ ...it0.entities[0]!.attrs[0]!, id, name, phys, pk: false, s: 'ok' as const, term: 't1' });
+    const good: EntitySnap = { ...it0.entities[0]!, id: 'e1', name: '사원정보', phys: 'TB_EMP', term: 'et1', reqDoc: undefined, ex: undefined, attrs: [A('a1', '사원번호', 'EMP_NO')] };
+    // 속성은 모두 준수 · 엔터티만 용어 연결 없음
+    const entOnly: EntitySnap = { ...good, id: 'e2', name: '부서', phys: 'TB_DEPT', term: undefined, attrs: [A('b1', '부서번호', 'DEPT_NO')] };
+    const two = { ...it0, entities: [good, entOnly], relations: [] };
+    expect(compOf(two, 'Oracle').bad).toBe(1);
+    expect(firstBad(two, 'Oracle')?.id).toBe('e2');
+    // 물리명 없는 엔터티도
+    expect(firstBad({ ...it0, entities: [good, { ...good, id: 'e3', name: '직급', phys: '', attrs: [A('c1', '직급코드', 'GRD_CD')] }] }, 'Oracle')?.id).toBe('e3');
+    // 모두 준수면 없음
+    expect(firstBad({ ...it0, entities: [good] }, 'Oracle')).toBeUndefined();
+  });
   it('[BH-model-065][BH-model-066] ‘미준수’ 누르면 첫 미준수 엔터티로 · 예외 · 비대상은 표준 맞추기 거르기 · 빈 영역 ‘미산정’', () => {
     const it0 = items();
     expect(firstBad(it0)?.id).toBe('e-cust');
