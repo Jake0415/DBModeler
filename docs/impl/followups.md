@@ -816,3 +816,4 @@
 | F-808 | 높음 | [속도] OUT-R04 산출물 범위 ‘선택한 테이블’ — 계약 ExportCreate에 테이블 선택 칸 없음 · 웹 #o-scope 미연결 · 목업 outputs.html 118 ~ 127 트리 선택(pickEnt). 계약(entityIds) + worker 시트 거르기 + FE 트리 선택 + req-g6b16-c 394 시험 fixme 풀기 | T-P2-G6F37 | P3 |
 | F-809 | 높음 | [속도] BH-model-536 · 537 삭제 승인된 용어 = 연결 끊김 — 서버 준수율(basis=work)이 삭제 용어를 미준수로 세기, modelCheck 입력(사전 검사 문맥)에 삭제 용어 정보, 웹 캔버스 속성 행 연결 끊김 표시 · 툴팁(목업). api/rules + 계약 + 웹 | T-P2-G6F36 | P3 |
 | F-810 | 중간 | 동시 worktree가 많을 때 개발 DB 연결 수 초과(sqlstate 53300) — max_connections · 풀 크기 점검(관문 2회차 전에는 작업자 수를 줄여 피함) | T-P2-G6F36 | P3 |
+| F-811 | 높음 | [속도] BH-model-522 작업본 전체 되돌리기 뒤 공동 편집자 알림(목업 model.html 2582 pushNotif) — 서버 알림 통로 없음(531과 같은 원인). P2 시험에서 알림 단언만 빼 둠 → P3 알림 묶음에서 model-g6b07-b 1024 시험에 알림 단언 복원 | T-P2-G6F36 | P3 |
