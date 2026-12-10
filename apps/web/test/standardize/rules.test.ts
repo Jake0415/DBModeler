@@ -14,6 +14,7 @@ import {
   stateFailure,
   termRequestItems,
   wasDiff,
+  listWasDiff,
 } from '../../src/pages/standardize/rules';
 import { ROWS, countsOf, row } from './stdServer';
 
@@ -124,6 +125,11 @@ describe('was 비교(재검토)', () => {
     expect(wasDiff({ name: 'a', phys: 'X' }, { name: 'a', phys: 'Y', s: 'ok' })).toEqual({ phys: { before: 'X', after: 'Y' } });
     expect(wasDiff({ name: 'a', s: null }, { name: 'a', s: null })).toBeNull();
     expect(wasDiff({ name: 'a' }, { name: 'a', doc: 'R1' })).toBeNull();
+  });
+  it('[TP3018-01] 목록 당시 값 ↔ 첫 미리보기 was — 이름 · 물리명 · 타입 · 길이 · 소수만, 빈 값 = null, was에 없는 필드 · 판정 칸은 견주지 않음', () => {
+    const r = row({ itemId: 'd1', phys: '', len: 20 });
+    expect(listWasDiff(r, { name: 'd1', phys: null, t: 'V', len: 20, scale: null, s: 'req', term: 'T-1', domain: 'D-1', doc: 'R1', cand: true })).toBeNull();
+    expect(listWasDiff(r, { name: 'd1x', len: 30 })).toEqual({ name: { before: 'd1', after: 'd1x' }, len: { before: 20, after: 30 } });
   });
 });
 

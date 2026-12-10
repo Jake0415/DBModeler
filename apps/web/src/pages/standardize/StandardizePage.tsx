@@ -18,7 +18,7 @@ import { flashState, useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
 import { AreaCrumbs, AreaFail, AreaNav, NEED_VIEW, useAreaSystem } from '../ddl/AreaHead';
 import { josa } from '../system/areaRules';
-import { confirmRow, docIdsOf, dropStaleKeys, excludedOf, livePicks, markGone, newFlowState, rebase, runApply, seedReview, type FlowState } from './flow';
+import { confirmRow, docIdsOf, dropStaleKeys, excludedOf, livePicks, markGone, newFlowState, rebase, runApply, seedListDiff, seedReview, type FlowState } from './flow';
 import { actorRefused } from '../../session/actor';
 import { checkpointPort } from '../model/history/checkpointPort';
 import { UNDO_LABEL, undoStdApply } from './undo';
@@ -666,8 +666,15 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     if (preview && applySet && syncGone(applySet)) bump((x) => x + 1);
   });
 
+  /** 창 없이 바로 반영한 승인 용어 [반영]의 흐름 값(TP3018-02) — 결과 불명이면 [다시 시도] · 다시 [반영]이 이 값으로 보관한 본문 · 키를 재전송한다 */
+  const directRun = useRef<{ set: ApplySet; preview: StdAlignPreview } | null>(null);
   const openApply = async (m: ReadonlyMap<string, Sel> = picksMap, src: ApplySet['src'] = 'screen') => {
     if (!m.size || readOnly) return;
+    // TP3018-02(ST-R07 · flow runApply pending): 창 없는 [반영]의 결과 불명 시도가 남아 있으면 새 흐름(새 키)을 만들지 않고 같은 본문 · 같은 키로 재전송
+    if (src === 'band' && directRun.current && flowRef.current.pending) {
+      await doApply(directRun.current);
+      return;
+    }
     // F-626: 계약 picks maxItems 2,000 — 넘으면 보내지 않고 나눠 고르라고 알린다(선택은 그대로)
     if (m.size > MAX_PICKS) {
       toast(`한 번에 적용할 수 있는 행은 ${MAX_PICKS.toLocaleString('ko-KR')}건까지입니다 — 지금 ${m.size.toLocaleString('ko-KR')}건을 골랐습니다. 나눠서 고른 뒤 적용하세요`, 'danger');
@@ -694,14 +701,19 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     // 미리보기를 기다리는 사이 바뀌었으면 창을 열지 않는다
     if (stopped(s, pin, st)) return;
     seedReview(st, r.data);
+    // TP3018-01: 승인 용어 [반영] — 서버 첫 미리보기는 gone만 재검토로 주므로, 목록 당시 값(s.rows — 누른 때의 목록 행)과 첫 미리보기 was를 대조해
+    // 목록을 본 뒤 바뀐 대상을 재검토(확인 전 적용 제외)에 올린다(목업 standardize.html 476 ~ 490 wcDiffAll)
+    if (src === 'band') seedListDiff(st, s.rows, r.data);
     flowRef.current = st;
     setApplySet({ ...s, pin });
     // 승인 용어 [반영](목업 standardize.html 471 ~ 490 · F-860): 분석 뒤 바뀐 대상 · 빠질 대상이 없으면 창 없이 바로 같은 적용 순서로 반영한다.
     // 바뀐 대상이 있으면 적용 창(재검토)에서 확인을 받는다 — 목업의 ‘바뀌지 않은 것만 / 확인함’ 선택과 같은 자리
     if (src === 'band' && !r.data.review.length && !st.review.size && !st.skips.size) {
-      await doApply({ set: { ...s, pin }, preview: r.data });
+      directRun.current = { set: { ...s, pin }, preview: r.data };
+      await doApply(directRun.current);
       return;
     }
+    directRun.current = null;
     setPreview(r.data);
   };
 
@@ -852,7 +864,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
           toast('용어 신청 권한이 없습니다', 'danger');
           return;
         }
-        return failed(out.status, out.error, out.stage === 'request' ? '용어 신청' : out.stage === 'preview' ? '미리보기' : '적용', out.retry ? () => void doApply() : undefined);
+        return failed(out.status, out.error, out.stage === 'request' ? '용어 신청' : out.stage === 'preview' ? '미리보기' : '적용', out.retry ? () => void doApply(direct) : undefined); // TP3018-02: 창 없는 [반영]은 같은 흐름 값으로 재시도
     }
   };
 

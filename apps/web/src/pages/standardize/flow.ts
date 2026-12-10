@@ -18,8 +18,8 @@
  */
 import type { ApprovalCreate } from '@neodb/api-client';
 import type { StdAlignItemKind, StdAlignValues } from '@neodb/domain';
-import type { PortResult, StdAlignApplyPick, StdAlignPick, StdAlignPreview, StdAlignResult, JudgeBasis } from './port';
-import { isRequest, termRequestItems, wasDiff } from './rules';
+import type { PortResult, StdAlignApplyPick, StdAlignPick, StdAlignPreview, StdAlignResult, StdAlignRow, JudgeBasis } from './port';
+import { isRequest, listWasDiff, termRequestItems, wasDiff } from './rules';
 import { identityEpochNow } from '../../session/sessionIdentity';
 
 export interface FlowDeps {
@@ -191,6 +191,21 @@ function compare(st: FlowState, base: StdAlignPreview, next: StdAlignPreview): n
     if (d && putChanged(st, c.itemId, c.kind, d)) fresh++;
   }
   return fresh;
+}
+
+/**
+ * 목록 당시 값(rows — 흐름을 연 때의 목록 행 사본) 대비 첫 미리보기 was에서 바뀐 대상을 재검토에 올린다(TP3018-01 · 목업 standardize.html 476 ~ 490).
+ * 서버 첫 미리보기는 gone만 재검토로 주므로 승인 용어 [반영]은 여기서 ‘목록을 본 뒤 바뀐 대상’을 찾는다 — 올린 행은 확인 전 적용에서 빠진다. 올린 수
+ */
+export function seedListDiff(st: FlowState, rows: ReadonlyMap<string, StdAlignRow>, p: StdAlignPreview): number {
+  let n = 0;
+  for (const c of p.changes) {
+    if (c.skip === 'gone') continue;
+    const r = rows.get(c.itemId);
+    const d = r ? listWasDiff(r, c.was) : null;
+    if (d && putChanged(st, c.itemId, c.kind, d)) n++;
+  }
+  return n;
 }
 
 /** 고른 행 중 적용되지 않은 행과 까닭 — 재검토(gone · 확인 안 한 변경) · 미리보기 건너뜀(skips)에서 읽는다(TP2504-03) */
