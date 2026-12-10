@@ -806,3 +806,7 @@
 | F-798 | 중간 | [MD-06] 1음절 의심이면 약어 자동 적용 안 함(30-metadata-design) vs 목업 dictionary.html 649(결합 약어 채움) — 목업 기준으로 구현 · 시험. UX가 목업 수정 여부 판단(D-091 덧붙임 9) | T-P2-G6F37 | P3 |
 | F-799 | 중간 | [속도] MD-41 · SC-40 시험에서 지운 P4 단언(기관 사전 이름 · SMTP · 발신 주소 · 결재선 템플릿 · 메일 알림 · 도메인 그룹 · 분류 절) — P4에서 해당 행 시험에 다시 넣기(D-091 덧붙임 9, D-074 선례) | T-P2-G6F37 | P4 |
 | F-800 | 중간 | [속도] G6F33 재리뷰 [TPG6F33-R1-05] allure-vitest-dom-safe toJSON이 DOM 노드마다 호출 스택을 만듦(6프레임) — Allure 직렬화 경계에서 한 번 판별하게 | T-P2-G6F33 | P3 |
+| F-801 | 높음 | [속도] 사전 변경 · 일괄 변경 폼 ‘적용 범위’(단어 · 용어 · 도메인) — 계약 · 상세 · 신청 after에 칸 없음(목업 app.js 1100 EDIT_FIELDS). 계약 + BE + FE + 시험(BH-dictionary-105 · 069 단언에 적용 범위 다시 넣기) | T-P2-G6F34 | P3 |
+| F-802 | 중간 | [속도] 삭제 담기 영향 나눔(작업본 n곳 · 결재 중 n건 · 확정본 n버전, 목업 dictionary.html 502 · app.js 689 termImpact) — 상세 계약에 usageTotal만. 계약 + BE + FE | T-P2-G6F34 | P3 |
+| F-803 | 높음 | E2E 파일 안 한 시험 실패로 작업 프로세스가 다시 뜨면 scenario-db beforeAll(초기화) 30초 초과 → DB 없음(3D000) · 잠금 유실로 나머지 did not run 연쇄 — G6F40 | T-P2-G6F34 | G6 2회차 전 |
+| F-804 | 중간 | [속도] BH-model-427 역할 일부 변경(모델러 남음)을 세션 회수와 가르기 — collab deny role-changed(계약 DenyReason) + 웹 목업 app.js 2449 문구 | T-P2-G6F36 | P3 |
