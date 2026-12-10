@@ -91,9 +91,21 @@ async function submit(p: Page, why: string) {
   const created = p.waitForResponse(isApprPost);
   const go = p.locator('#rq-go');
   await expect(go).toBeEnabled({ timeout: 15_000 });
-  await go.click();
-  await p.waitForTimeout(500);
-  if ((await go.isVisible()) && (await go.textContent())?.includes('경고 확인')) await go.click();
+  // 경고가 있으면 첫 누름은 신청을 보내지 않고 버튼이 ‘경고 확인 후 신청하기’로 바뀐다(목업 rq-go) — 고정 대기 대신
+  // 신청 POST가 시작되거나 · 경고 확인 상태가 될 때까지 본다(POST 뒤 결재함으로 옮겨 버튼이 사라져도 기다리지 않음)
+  let posted = false;
+  const onReq = (q: { method(): string; url(): string }) => {
+    if (q.method() === 'POST' && new URL(q.url()).pathname === '/api/v1/approvals') posted = true;
+  };
+  p.on('request', onReq);
+  try {
+    await go.click();
+    const warned = async () => /경고 확인/.test((await go.textContent({ timeout: 1_000 }).catch(() => '')) ?? '');
+    await expect.poll(async () => posted || (await warned()), { timeout: 30_000, message: '신청 POST 시작 또는 경고 확인 상태' }).toBe(true);
+    if (!posted) await go.click();
+  } finally {
+    p.off('request', onReq);
+  }
   const res = await created;
   const body = res.request().postDataJSON() as { items: Array<{ kind: string; op: string; name: string; itemId?: string; after?: Record<string, unknown> }>; cc?: string[] };
   return { res, body };
