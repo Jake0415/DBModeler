@@ -51,3 +51,9 @@
 - TP3103-R3-01 치명 · dict-batch-ctx.ts:170 — 내보내기 시각 기록과 행 조회 사이에 도메인이 A→B로 개명되면, 파일에는 B가 들어가지만 병합 기준값은 A가 된다. 그 뒤 B→A로 돌아가고 다른 도메인이 B를 쓰면, 설명만 고친 파일이 다른 도메인을 가리키게 병합될 수 있다(dict-batch-files.ts:283 ~ 294, 왕복 §E2).
 - followup 후보: dict-batch.test.ts:705 잠금 시험이 모든 대기를 세서 대상 신청의 대기를 보장하지 않는다(pg_blocking_pids) → F-1079
 - 조정자 판정: 같은 부류(기준본 도메인 이름) 세 번째 → 원인 점검 D-101 → 수정 4(high).
+
+## 재리뷰 4 (gpt-6.2-sol · high)
+- 치명 0 · 높음 0 · outcome succeeded — R3-01 고쳐짐(D-101: scope.domNames 맵만으로 병합, 구 기준본은 이력 경로 유지). F-1079 잠금 시험 고쳐짐
+- followup 후보: 용어 버전이 그대로인 채 도메인만 개명되고 옛 이름이 재사용되면 버전 조건이 병합을 건너뛴다(dict-batch-ctx.ts:237) → F-1087
+- followup 후보: 회귀 시험이 도메인 값을 직접 주입 — 내려받은 엑셀 셀과 scope.domNames 대조 시험(dict-batch.test.ts:918) → F-1088
+- 조정자 판정: 통과. 101과 함께 병합한다.
