@@ -13,6 +13,10 @@ import { defineConfig, devices } from '@playwright/test';
 import { applyCollabEnv, playwrightReporters, serverEnv } from './scripts/playwright-reporters.mjs';
 // 관문 실행 막기(TP113-08): 확인용 강제 실패 변수(NEODB_E2E_FAIL_AT)가 CI · ci:e2e · trace:test · test:record 실행에 있으면 시작 전에 거부
 import { gateRunProblems } from './e2e/fixtures/e2e-guard';
+import { installActorHeader } from './e2e/fixtures/actor-header';
+
+// 시험이 API로 직접 보내는 쓰기에 행위자 헤더(X-NeoDB-Actor)를 붙인다 — 설정 파일은 작업자 프로세스마다 읽힌다(T-P3-027 · e2e/fixtures/actor-header.ts)
+installActorHeader();
 
 // 루트 package.json 에 type: module 이 없어 Playwright 가 이 파일을 CommonJS 로 읽는다 — import.meta 대신 __dirname
 const envFile = join(__dirname, '.env');
@@ -50,6 +54,8 @@ export default defineConfig({
   forbidOnly: true,
   // 실행 끝 시드 확인(TP113-03): 모든 작업자가 끝난 뒤 시나리오 DB 가 TEMPLATE(시드)과 같은지 — 다르면 전역 오류(결과 JSON errors · ci:e2e ‘전역 오류’)
   globalTeardown: './e2e/fixtures/seed-teardown.ts',
+  // 행위자 헤더 장치 자체 점검(T-P3-027 · TP3027-01): request · page.request에 헤더가 실제로 붙지 않으면 호환성 오류로 실행 중단
+  globalSetup: './e2e/fixtures/actor-header-setup.ts',
   retries: 0,
   reporter: playwrightReporters(process.env),
   use: {
