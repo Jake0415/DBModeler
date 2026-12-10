@@ -1,9 +1,9 @@
 // 사전 엑셀 일괄 가짜 서버 — 화면 시험용(MSW 없음). 응답 모양은 계약 조각 packages/api-client/contract/fragments/dict-batch.openapi.json(T-P3-101) 그대로.
 // 묶음: 올리기(202 reading) → GET마다 진행(readSteps번) → ready(임시 저장 · counts) | failed(fail 코드). 쓰기(매핑 · 취소)는 If-Match = rev(다르면 409).
-import { DICT_BATCH_HEADER_SPECS, type DictBatchCounts, type DictBatchKind, type DictBatchMode } from '@neodb/domain';
+import { DICT_BATCH_HEADER_SPECS, DICT_ROW_STATES, type DictBatchCounts, type DictBatchKind, type DictBatchMode } from '@neodb/domain';
 import { mapHeaders, type HeaderSpec } from '@neodb/rules';
 import type { Me } from '@neodb/api-client';
-import type { DictBatch, DictBatchRow, HeaderMapLite } from '../src/pages/excel-import/types';
+import type { DictBatch, DictBatchEdit, DictBatchFixes, DictBatchRow, HeaderMapLite } from '../src/pages/excel-import/types';
 import { fakeAuth } from './authServer';
 import type { Responder } from './render';
 
@@ -140,6 +140,8 @@ export interface FakeBatches {
   fail: { code: string; msg: string | null } | null;
   /** 검증이 끝날 때의 fixRev(이어서 고친 묶음 흉내) */
   readyFixRev: number;
+  /** 검증이 끝날 때 counts를 rows에서 센다(5단계 시험) — 아니면 COUNTS */
+  countRows: boolean;
   /** 최근 업로드 목록 */
   recent: DictBatch[];
   /** 목록 응답을 바꿈(예: 500) */
@@ -151,6 +153,23 @@ export interface FakeBatches {
   uploadGate: Promise<void> | null;
   /** 종류별 머리글 매핑을 바꿈(예: 필수 열 빠짐) — 열 매핑 PUT 뒤에는 고른 열을 반영한 매핑으로 */
   headerMap: Partial<Record<DictBatchKind, HeaderMapLite>>;
+  /**
+   * 5단계 고치기 재판정(서버 rules classifyDictRow 흉내) — 값을 얹은 행을 받아 판정한 행을 돌려준다.
+   * 없으면 기본: 오류 칸을 고치면 신규, 값이 'BAD'로 시작하면 오류(그 칸 · ‘규칙 위반 — …’)
+   */
+  judge: ((next: DictBatchRow, prev: DictBatchRow, source: DictBatchFixes['source']) => DictBatchRow) | null;
+  /** 고치기 응답을 차례로 정함(없으면 판정 — null 칸도 판정) */
+  fixAnswer: Array<Answer | null>;
+  /** 고치기에서 서버가 건너뛸 행(사유) — 저장하지 않고 skipped로 돌려준다 */
+  skip: ((e: DictBatchFixes['edits'][number]) => string | null) | null;
+  /** 있으면 고치기 응답을 이 약속이 풀릴 때까지 늦춘다(겹친 요청 시험) — 판정은 풀린 뒤 도착 순서대로 */
+  fixGate: Promise<void> | null;
+  /** 결과 행 쪽(limit 1000) 응답을 차례로 정함(null = 보통 응답) */
+  rowsAnswer: Array<Answer | null>;
+  /** 있으면 둘째 쪽부터(cursor 있음) 응답을 이 약속이 풀릴 때까지 늦춘다(받는 중 시험) */
+  rowsGate: Promise<void> | null;
+  /** 파일 응답(없으면 200 XLSX) */
+  fileAnswer: Answer | null;
   /** 보낸 요청 */
   sent: Array<{ url: string; method: string; body: unknown; headers: Record<string, string>; form?: Record<string, string> }>;
 }
@@ -172,10 +191,18 @@ export function fakeBatches(me: Me): FakeBatches {
     readSteps: 2,
     fail: null,
     readyFixRev: 0,
+    countRows: false,
     recent: [],
     listAnswer: null,
     rows: [rowOf({ n: 1 }), rowOf({ n: 2, st: 'err', rule: 'D-NOTFOUND', bad: 'dom', why: "도메인 '연월일C9' 없음", values: { name: '프로젝트종료일자', dom: '연월일C9' } })],
     discard: [],
+    judge: null,
+    fixAnswer: [],
+    skip: null,
+    fixGate: null,
+    rowsAnswer: [],
+    rowsGate: null,
+    fileAnswer: null,
     uploadGate: null,
     headerMap: {},
     sent: [],
@@ -222,7 +249,7 @@ export function fakeBatches(me: Me): FakeBatches {
         if (f.listAnswer) return f.listAnswer;
         return { status: 200, body: { items: f.recent, nextCursor: null } };
       }
-      const m = /^\/api\/v1\/dict-batches\/([^/]+)(\/[a-z]+)?$/.exec(p);
+      const m = /^\/api\/v1\/dict-batches\/([^/]+)(\/[a-z]+)?(?:\/(?:original|fixed|guide|applied))?$/.exec(p);
       if (!m || !b || m[1] !== b.id) return { status: 404, body: { code: 'NOT_FOUND', message: '찾을 수 없습니다' } };
       const sub = m[2] ?? '';
       if (sub === '' && method === 'GET') {
@@ -231,12 +258,56 @@ export function fakeBatches(me: Me): FakeBatches {
           const pct = Math.min(100, Math.round((100 * f.state.reads) / f.readSteps));
           if (f.state.reads >= f.readSteps) {
             if (f.fail) Object.assign(b, { status: 'failed', state: '검증 중', errorCode: f.fail.code, errorMsg: f.fail.msg, rev: b.rev + 1 });
-            else Object.assign(b, { status: 'ready', state: '임시 저장', progress: 100, rowsDone: b.rowsTotal, counts: COUNTS, fixRev: f.readyFixRev, rev: b.rev + 1, updatedAt: '2026-11-16T00:21:00Z' });
+            else Object.assign(b, { status: 'ready', state: '임시 저장', progress: 100, rowsDone: b.rowsTotal, counts: f.countRows ? countsOf(f.rows) : COUNTS, fixRev: f.readyFixRev, rev: b.rev + 1, updatedAt: '2026-11-16T00:21:00Z' });
           } else Object.assign(b, { progress: pct, rowsDone: Math.round((b.rowsTotal * pct) / 100) });
         }
         return { status: 200, body: { batch: { ...b }, headerMap: f.headerMap[b.kind] ?? HEADERS[b.kind], stale: null } };
       }
-      if (sub === '/rows' && method === 'GET') return { status: 200, body: { items: f.rows, nextCursor: null, total: f.rows.length } };
+      if (sub === '/rows' && method === 'GET') {
+        if (f.rowsGate && u.searchParams.get('cursor')) return f.rowsGate.then(() => rowsPage());
+        return rowsPage();
+      }
+      function rowsPage(): Answer {
+        // 키셋 쪽 — st 거르기 · cursor(마지막 순번 n) 뒤 limit개(계약 RowLimit 최대 1000)
+        if (u.searchParams.get('limit') === '1000') {
+          const ra = f.rowsAnswer.shift();
+          if (ra) return ra;
+        }
+        const st = u.searchParams.getAll('st');
+        const after = Number(u.searchParams.get('cursor') ?? 0);
+        const limit = Math.min(1000, Number(u.searchParams.get('limit') ?? 200));
+        const all = st.length ? f.rows.filter((r) => st.includes(r.st)) : f.rows;
+        const from = after ? all.findIndex((r) => r.n > after) : 0;
+        const items = from < 0 ? [] : all.slice(from, from + limit);
+        const more = from >= 0 && from + limit < all.length;
+        return { status: 200, body: { items, nextCursor: more ? String(items[items.length - 1]!.n) : null, total: all.length } };
+      }
+      if (sub === '/fixes' && method === 'POST') {
+        const fb = b;
+        if (f.fixGate) return f.fixGate.then(() => fixes(fb));
+        return fixes(fb);
+      }
+      function fixes(b: DictBatch): Answer {
+        const q = f.fixAnswer.shift();
+        if (q) return { status: q.status, body: q.body };
+        if (b.status !== 'ready') return { status: 409, body: { code: 'CONFLICT_STATE', message: '지금 상태에서는 할 수 없습니다' } };
+        const s = stale();
+        if (s) return s;
+        const req = body as DictBatchFixes;
+        const skipped = f.skip ? req.edits.flatMap((e) => { const why = f.skip!(e); return why ? [{ n: e.n, why }] : []; }) : [];
+        const out = req.edits.filter((e) => !skipped.some((x) => x.n === e.n)).map((e) => fixRow(f, e, req.source));
+        if (!req.preview) {
+          for (const r of out) f.rows[f.rows.findIndex((x) => x.n === r.n)] = r;
+          Object.assign(b, { rev: b.rev + 1, fixRev: b.fixRev + 1, counts: countsOf(f.rows) });
+        }
+        return { status: 200, body: { rev: b.rev, fixRev: b.fixRev, counts: req.preview ? b.counts : countsOf(f.rows), rows: out, skipped } };
+      }
+      if (sub === '/files') {
+        if (f.fileAnswer) return f.fileAnswer;
+        const v = p.split('/').pop();
+        const name = `${b.fileName.replace(/\.[^.]+$/, '')}_${v === 'guide' ? '오류가이드' : '보정본'}.xlsx`;
+        return new Response(new Blob(['PK']), { status: 200, headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}` } });
+      }
       if (sub === '/mapping' && method === 'PUT') {
         // 계약: ready · failed가 아니면 409 CONFLICT_STATE(읽는 중에는 매핑을 바꾸지 않는다)
         if (b.status !== 'ready' && b.status !== 'failed') return { status: 409, body: { code: 'CONFLICT_STATE', message: '지금 상태에서는 할 수 없습니다' } };
@@ -274,6 +345,49 @@ export function fakeBatches(me: Me): FakeBatches {
     },
   };
   return f;
+}
+
+/** 분류별 건수 */
+export function countsOf(rows: readonly DictBatchRow[]): DictBatchCounts {
+  const c = Object.fromEntries(DICT_ROW_STATES.map((s) => [s, 0])) as DictBatchCounts;
+  for (const r of rows) c[r.st]++;
+  return c;
+}
+
+/** 고치기 한 건 — 값 · 후보 · 선택을 얹고(파일 값은 fixed에) 판정 */
+const ORIG = new WeakMap<FakeBatches, Map<number, DictBatchRow>>();
+/** 처음 판정(되돌려 파일 값이 되면 그 판정으로) */
+function origOf(f: FakeBatches, r: DictBatchRow): DictBatchRow {
+  const m = ORIG.get(f) ?? new Map<number, DictBatchRow>();
+  ORIG.set(f, m);
+  if (!m.has(r.n)) m.set(r.n, r);
+  return m.get(r.n)!;
+}
+function fixRow(f: FakeBatches, e: DictBatchEdit, source: DictBatchFixes['source']): DictBatchRow {
+  const prev = f.rows.find((r) => r.n === e.n)!;
+  origOf(f, prev);
+  const fixed: Record<string, string> = { ...(prev.fixed ?? {}) };
+  const values = { ...prev.values } as Record<string, string>;
+  for (const [k, v] of Object.entries(e.values ?? {})) {
+    if (!(k in fixed)) fixed[k] = values[k] ?? '';
+    values[k] = v as string;
+    if (fixed[k] === v) delete fixed[k];
+  }
+  let next: DictBatchRow = {
+    ...prev,
+    values,
+    fixed: Object.keys(fixed).length ? fixed : null,
+    ...(e.pick !== undefined ? { pick: e.pick } : {}),
+    ...(e.choice !== undefined ? { choice: e.choice } : {}),
+    ...(e.unuseWhy !== undefined ? { unuseWhy: e.unuseWhy } : {}),
+  };
+  if (f.judge) return f.judge(next, prev, source);
+  const touched = Object.keys(e.values ?? {});
+  const bad = touched.find((k) => values[k]!.startsWith('BAD'));
+  if (bad) next = { ...next, st: 'err', rule: 'X-CHECK', bad, why: `규칙 위반 — ${values[bad]}` };
+  else if (prev.st === 'err' && prev.bad && touched.includes(prev.bad)) next = { ...next, st: 'new', rule: null, bad: null, why: '신규' };
+  else if (source === 'undo' && Object.keys(fixed).length === 0) next = { ...origOf(f, prev), pick: next.pick, choice: next.choice, unuseWhy: next.unuseWhy };
+  return next;
 }
 
 export const sentTo = (f: FakeBatches, method: string, path: RegExp) => f.sent.filter((s) => s.method === method && path.test(new URL(s.url, 'http://x').pathname));

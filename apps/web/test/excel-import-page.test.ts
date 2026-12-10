@@ -419,11 +419,12 @@ describe('4단계 — 검증·비교', () => {
     await toResult();
     await waitFor(() => expect(toasts()).toContain('검증·비교 완료 — UP-2026-0007로 임시 저장했습니다'));
     await waitFor(() => expect(document.activeElement?.id).toBe('chips'));
-    const chips = [...document.querySelectorAll('#chips .chip')].map((c) => c.textContent);
-    expect(chips).toEqual(['전체 16', '오류 4', '충돌 1', '후보 선택 1', '신규 3', '변경 2', '동일 1', '같은 내용 결재 중 1', '다른 내용 결재 중 1', '선행 승인 1', '빠짐 1']);
-    await waitFor(() => expect(document.querySelectorAll('#grid-body tr').length).toBe(2));
-    const r2 = [...document.querySelectorAll('#grid-body tr')[1]!.querySelectorAll('td')].map((td) => td.textContent);
-    expect(r2).toEqual(['3', '오류', '프로젝트종료일자', '', '연월일C9', '', "D-NOTFOUND · 도메인 '연월일C9' 없음"]);
+    const chips = [...document.querySelectorAll('#chips [role="group"] .chip')].map((c) => c.textContent);
+    expect(chips).toEqual(['전체 16', '오류 4', '충돌 1', '후보 선택 1', '신규 3', '변경 2']);
+    expect([...document.querySelectorAll('#more-f option')].map((o) => o.textContent)).toEqual(['더보기…', '동일 1', '같은 내용 결재 중 1', '다른 내용 결재 중 1', '선행 승인 1', '빠짐 1']);
+    await waitFor(() => expect(document.querySelectorAll('#grid-body tr[data-n]').length).toBe(2));
+    const r2 = [...document.querySelectorAll('#grid-body tr[data-n]')[1]!.querySelectorAll('td')].map((td) => td.textContent);
+    expect(r2).toEqual(['3', '오류', '프로젝트종료일자', '', '연월일C9', '', "D-NOTFOUND 도메인 '연월일C9' 없음"]);
     expect($('#saved')!.textContent).toMatch(/^UP-2026-0007 · 임시 저장 \d\d:\d\d$/);
     expect($('#crumb')!.textContent).toBe('기관 사전 · 표준용어 · UP-2026-0007');
     expect($('#next')!.textContent).toBe('신청 준비');
