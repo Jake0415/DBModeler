@@ -372,7 +372,7 @@
 | T-P3-030 | P3 ⓪ P1 ~ P2 행 시험 ② 시스템 · 로그인 43(026 나눔) | P3 | QA | L1 | 병합 4c14f128 · G4 통과 · push | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-030.md) |
 | T-P3-031 | P3 ⓪ P1 ~ P2 행 시험 ③ 사전 · 결재 · 표준 43(026 나눔) | P3 | QA | L1 | 병합 885beb5b · G4 통과 · push | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-031.md) |
 | T-P3-032 | P3 ⓪ 목업 줄 번호 기대 갱신(019 병합 뒤 vitest 8) | P3 | QA | L1 | 병합 8c09831d · G4 초록 · push | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-028.md) |
-| T-P3-022 | P3 ⓪ 모델 공동 편집 · 버전 · 시스템 후속 정리 + F-858 · F-859 · F-860 일부 | P3 | FE | L2 | 리뷰 높음 2(01 막음 · 02 → 015) · 수정 1 07be14be · 재리뷰 1 진행 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-022.md) · [리뷰](reviews/T-P3-022-review.md) · [수정 1](specs/T-P3-022-fix1.md) · [재리뷰 1](specs/T-P3-022-rereview1.md) |
+| T-P3-022 | P3 ⓪ 모델 공동 편집 · 버전 · 시스템 후속 정리 + F-858 · F-859 · F-860 일부 | P3 | FE | L2 | 재리뷰 1 통과 · 병합 진행 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-022.md) · [리뷰](reviews/T-P3-022-review.md) · [수정 1](specs/T-P3-022-fix1.md) · [재리뷰 1](specs/T-P3-022-rereview1.md) |
 | T-P3-007 | P3 ⓪ 사전 계약 보강 + 행위자 계약(F-838 ~ F-840) | P3 | 계약 | L3 | 리뷰 높음 2 · 수정 1 진행(task_56121c4eae6c) | D-091 | claude-opus-5-5 · medium | [지시서](specs/T-P3-007.md) · [리뷰](reviews/T-P3-007-review.md) · [수정 1](specs/T-P3-007-fix1.md) |
 | T-P3-035 | P3 ⓪ 추적 배정 정리 — trace-lib P3 ID · D-094 배정 반영(도구) | P3 | QA | L2 | 병합 2cba4fba · 554e1e5f(R1-01 조정자 정정) · 499ce5ff(생성물) · G4 초록 · push | D-094 | claude-opus-5-5 · medium | [지시서](specs/T-P3-035.md) |
 | T-P3-018 | P3 ⓪ 표준 맞추기 · 엑셀 정의서 · 결재 모델 문서 후속 정리 + F-860 일부 · BH-model-016 | P3 | FE | L2 | 완료 3e0eafaf · 리뷰 진행 | D-094 | claude-opus-5-5 · medium | [지시서](specs/T-P3-018.md) · [리뷰 지시서](specs/T-P3-018-review.md) |

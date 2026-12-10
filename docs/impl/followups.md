@@ -943,4 +943,5 @@
 | F-936 | 중간 | [속도] TP3007-05 — 공개 request에 쿼리 문자열이 붙은 로그인 · 로그아웃 URL을 넘기면 경로 완전 일치 제외가 안 돼 행위자 헤더가 붙음(fetch.ts 134 · actor.ts 80 ~ 88) → 경로 부분으로 판정 + 공개 request 시험 | T-P3-007 리뷰 | 계약 담당 다음 차례(004) |
 | F-937 | 중간 | [속도] TP3007-06 — judgeActor는 배열 · 쉼표 결합형을 거절하나 OpenAPI ActorId 패턴은 쉼표 허용 → 공통 헤더 정의에 쉼표 금지 · 복수 값 409 명시 | T-P3-007 리뷰 | 계약 담당 다음 차례(004) |
 | F-938 | 중간 | [속도] TP3007-07 — 0022가 사전 문서 check_ver를 추가했으나 rulesVerAtSubmit 계약은 저장 칸 없어 P4까지 생략이라 적음(approvals.openapi.json 2444 · BH-approvals-081) → 사전 문서 값 출처 · 기록 없는 행 응답 정의 | T-P3-007 리뷰 | 계약 담당 다음 차례(004) |
+| F-939 | 낮음 | [속도] TP3022-R1-01 — session.ts 477 잠금 분기에서 마지막 ACK가 와도 held가 남을 수 있음(keepSource()는 null) → 잠금 상태 unsaved === 0일 때 held 정리 여부 확인 | T-P3-022 재리뷰 1 | T-P3-015 |
 | F-825 | 낮음 | (처리 시점 바꿈) apps/web/test/dict-limit.test.ts — QA E2E 작업 021이 아닌 FE 사전 작업에서 | T-P3-021 배정 | P3(009) |
