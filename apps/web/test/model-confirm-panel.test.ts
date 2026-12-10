@@ -51,14 +51,17 @@ describe('머리 [확정 신청] — 9계정(F-014 · R-17)', () => {
     await waitFor(() => expect(toastText()).toContain('담당 시스템이 아니라 확정 신청할 수 없습니다'));
     expect($('#pn-confirm')).toBeNull();
   });
-  it('[BH-model-057][D-070] 역할 없음(tbiz · tda · town · taud · tview · tadm) = 흐리게 + 이유 ‘확정 신청은 모델러 역할만 할 수 있습니다’', async () => {
+  it('[BH-model-057][R-17][F-858] model.submit 역할 없음(tbiz · tda · town · taud · tview · tadm) = 머리 [확정 신청] 숨김(D-092 덧붙임 5)', async () => {
     for (const who of ['tbiz', 'tda', 'town', 'taud', 'tview', 'tadm']) {
       const f = fakeVersions(meOf(who));
       await open(who, f);
-      await waitFor(() => expect(btn()?.getAttribute('aria-disabled'), who).toBe('true'));
-      expect(btn()!.getAttribute('data-tip'), who).toBe('확정 신청은 모델러 역할만 할 수 있습니다');
-      fireEvent.click(btn()!);
-      expect(toastText(), who).toContain('확정 신청은 모델러 역할만 할 수 있습니다');
+      // 버전 목록을 읽고 머리(.head)가 그려진 뒤에도 버튼이 DOM에 없다 — 흐리게 남긴 것도 아니다
+      expect(sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions`).length, who).toBeGreaterThan(0);
+      expect($('.head #open-check'), who).not.toBeNull();
+      expect(btn(), who).toBeNull();
+      expect(document.querySelectorAll('#confirm-btn'), who).toHaveLength(0);
+      expect(screen.queryByRole('button', { name: /^확정 신청( \(|$)/ }), who).toBeNull();
+      expect(toastText(), who).not.toContain('확정 신청은 모델러 역할만 할 수 있습니다');
       cleanup();
     }
   });
