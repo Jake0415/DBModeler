@@ -9,7 +9,7 @@ import { newId } from './schema.js';
 
 /** 미리보기 당시 관계 — 적용 직전 문서와 다르면 stale(TP3012-02). keys = 부모 PK 속성 id(PK 순서) */
 export interface RelationFkBasis { relation: string; from: string; to: string; kind: string; keys: string[] }
-/** relationFkPlan이 만든 계획 — basis를 함께 담는다(없는 계획도 createRelationFk가 받는다 — 그때는 지금 문서로만 대조) */
+/** relationFkPlan이 만든 계획 — basis를 함께 담는다(기존 관계 행에 basis가 없으면 createRelationFk가 쓰지 않고 stale — TP3012-R1-02) */
 export interface RelationFkPlan extends FkPlan { basis?: RelationFkBasis[] }
 
 export type RelationFkPlanResult =
@@ -102,17 +102,19 @@ const sameSet = (a: readonly string[], b: readonly string[]): boolean => a.lengt
 
 /**
  * 관계가 미리보기 뒤 바뀌었는가(TP3012-02 — §13.1 동료 편집 보호) — 바뀌었으면 이유, 아니면 null.
- * 지금 문서: M:N이 됨 · 부모 PK 집합 ≠ 계획 행의 부모 키 · 식별 여부 ≠ 행의 PK 묶음 표시. basis가 있으면 양 끝 · 종류 · 부모 PK 집합도 그때와 같아야 한다.
+ * 지금 문서: M:N이 됨 · 부모 PK 집합 ≠ 계획 행의 부모 키 · 식별 여부 ≠ 행의 PK 묶음 표시. basis(필수 — 없으면 근거 없음 이유)의 양 끝 · 종류 · 부모 PK 집합도 그때와 같아야 한다.
  * 관계가 없거나 지웠으면 null(applyFkPlan이 gone으로 거절).
  */
 function relationChanged(doc: Y.Doc, relationId: string, rows: readonly FkPlanRow[], basis: RelationFkBasis | undefined): string | null {
   const r = relationsMap(doc).get(relationId);
   if (!isLive(r)) return null;
+  // 기존 관계는 미리보기 근거 필수(TP3012-R1-02) — 근거 없는 계획으로는 자식 끝 · nonid↔one 변경을 대조할 수 없다
+  if (!basis) return '미리보기 근거(관계 정보)가 없습니다';
   const from = String(r.get('from')), to = String(r.get('to')), kind = String(r.get('kind'));
-  if (basis && (basis.from !== from || basis.to !== to)) return '관계의 양 끝이 그사이 바뀌었습니다';
-  if (kind === 'mn' || (basis && basis.kind !== kind)) return '관계 종류가 그사이 바뀌었습니다';
+  if (basis.from !== from || basis.to !== to) return '관계의 양 끝이 그사이 바뀌었습니다';
+  if (kind === 'mn' || basis.kind !== kind) return '관계 종류가 그사이 바뀌었습니다';
   const keys = liveAttrList(doc, from).filter((a) => a.get('pk') === true).map((a) => String(a.get('id')));
-  if (!sameSet(keys, rows.map((x) => x.parent.attr)) || (basis && !sameSet(keys, basis.keys))) return '부모 키(PK) 구성이 그사이 바뀌었습니다';
+  if (!sameSet(keys, rows.map((x) => x.parent.attr)) || !sameSet(keys, basis.keys)) return '부모 키(PK) 구성이 그사이 바뀌었습니다';
   const idr = kind === 'id' && from !== to;
   if (rows.some((x) => (x.pk === true) !== idr)) return '관계의 식별 여부가 그사이 바뀌었습니다';
   return null;

@@ -47,6 +47,26 @@ export interface RefreshOptions { by: string; at?: string; grp?: string; newId?:
 
 const norm = (v: unknown): string => String(v ?? '').trim().toLowerCase();
 
+/** 짝 짓기 입력 — 갱신 전 살아 있는 사본 속성(id · 이름 · 물리명 · 순번) */
+export interface RefAttrKey { id: string; name: unknown; phys: unknown; ord: unknown }
+/** 짝 짓기 결과 — pairs[i] = 원본 i번째 속성과 짝인 사본 속성 id(없으면 null — 새 속성), removed = 짝이 없는 사본 속성 id(지울 대상) */
+export interface RefAttrMatch { pairs: (string | null)[]; removed: string[] }
+
+/**
+ * 원본 새 판 속성 ↔ 사본 속성 짝 짓기(갱신 함수와 쓰기 검증이 함께 쓰는 하나의 규칙 — TP3012-R1-01).
+ * 사본 속성을 ord · id 순으로 두고, 원본 순서대로 남은 사본 속성 중 물리명이 같은 것 → 없으면 논리명이 같은 것(대소문자 · 앞뒤 공백 무시).
+ */
+export function matchRefAttrs(live: readonly RefAttrKey[], src: readonly Pick<RefSourceAttr, 'name' | 'phys'>[]): RefAttrMatch {
+  const free = [...live].sort((x, y) => Number(x.ord ?? 0) - Number(y.ord ?? 0) || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
+  const pairs = src.map((s) => {
+    const p = norm(s.phys), n = norm(s.name);
+    let i = p ? free.findIndex((a) => norm(a.phys) === p) : -1;
+    if (i < 0) i = free.findIndex((a) => norm(a.name) === n);
+    return i < 0 ? null : free.splice(i, 1)[0]!.id;
+  });
+  return { pairs, removed: free.map((a) => a.id) };
+}
+
 /**
  * 참조 사본을 원본 새 판으로 통째 바꾼다(한 Y 트랜잭션 · 실패하면 문서 그대로).
  * - 엔터티 이름 · 물리명 · 설명 = 원본, ref.ver = 새 판.
@@ -66,14 +86,9 @@ export function refreshRefCopy(doc: Y.Doc, entityId: string, src: RefSource, opt
   return transactAtomic(doc, (w) => {
     const ent = entitiesMap(w).get(entityId)!;
     const attrs = attrsOf(w, entityId)!;
-    const live: YMap[] = [];
-    attrs.forEach((a) => { if (isLive(a)) live.push(a); });
-    live.sort((x, y) => Number(x.get('ord') ?? 0) - Number(y.get('ord') ?? 0) || (String(x.get('id')) < String(y.get('id')) ? -1 : 1));
-    const free = new Set(live);
-    const pick = (s: RefSourceAttr): YMap | undefined => {
-      const p = norm(s.phys), n = norm(s.name);
-      return (p ? [...free].find((a) => norm(a.get('phys')) === p) : undefined) ?? [...free].find((a) => norm(a.get('name')) === n);
-    };
+    const live = new Map<string, YMap>();
+    attrs.forEach((a) => { if (isLive(a)) live.set(String(a.get('id')), a); });
+    const match = matchRefAttrs([...live.values()].map((a) => ({ id: String(a.get('id')), name: a.get('name'), phys: a.get('phys'), ord: a.get('ord') })), src.entity.attrs);
     const kept: string[] = [], made: string[] = [], removed: string[] = [];
     ent.set('name', src.entity.name);
     ent.set('phys', src.entity.phys);
@@ -84,9 +99,9 @@ export function refreshRefCopy(doc: Y.Doc, entityId: string, src: RefSource, opt
         name: s.name, phys: s.phys, type: s.type ?? null, len: s.len ?? null, scale: s.scale ?? null,
         pk: s.pk === true, nn: s.nn === true, dom: s.dom ?? null, desc: s.desc ?? '', ord: i + 1,
       };
-      const a = pick(s);
+      const pid = match.pairs[i];
+      const a = pid != null ? live.get(pid) : undefined;
       if (a) {
-        free.delete(a);
         for (const [k, v] of Object.entries(fields)) if (a.get(k) !== v) a.set(k, v);
         if (s.defaultValue) a.set('defaultValue', s.defaultValue); else if (a.has('defaultValue')) a.delete('defaultValue');
         kept.push(String(a.get('id')));
@@ -97,7 +112,7 @@ export function refreshRefCopy(doc: Y.Doc, entityId: string, src: RefSource, opt
       }
     });
     const mark: DelMark = { at: opts.at ?? new Date().toISOString(), by: opts.by, grp: opts.grp ?? mk() };
-    for (const a of free) { a.set('del', mark); removed.push(String(a.get('id'))); }
+    for (const rid of match.removed) { live.get(rid)!.set('del', mark); removed.push(rid); }
     let fkRemoved = 0;
     if (removed.length) {
       const gone = new Set(removed);

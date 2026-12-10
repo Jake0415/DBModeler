@@ -5,7 +5,7 @@
 import * as Y from 'yjs';
 import { REL_KINDS, TOP, isDocStdStatus } from './schema.js';
 import { HIDE_PREFIX, isIndexList, isOrderNum, isPhysBasis, isRefVer, isTermSig, isUkList } from './mark-values.js';
-import { refSourceMatches, type RefSource } from './ref-refresh.js';
+import { matchRefAttrs, refSourceMatches, type RefAttrKey, type RefSource } from './ref-refresh.js';
 
 export type IssueCode = 'format' | 'missing-field' | 'missing-id' | 'dangling-relation' | 'dangling-fk' | 'ref-modified';
 /**
@@ -111,6 +111,8 @@ export function checkStructure(doc: Y.Doc): Issue[] {
     c.opt(m, 'area', isStr, 'meta');
     c.opt(m, 'ver', isNum, 'meta');
     c.opt(m, 'pm', isPmOrNull, 'meta');
+    c.opt(m, 'seqAuto', isBool, 'meta'); // TP3012-R1-03 — 옛 스냅샷에서 매긴 순번(스냅샷에 내지 않음)
+    c.opt(m, 'ordAuto', isBool, 'meta');
   }
   // 숨긴 관계선이 가리킬 수 있는 관계(지운 관계 포함 — 동시에 지워도 숨김이 거부되지 않게, 스냅샷은 살아 있는 관계만)
   const relKeys = new Set<string>(tops.relations ? [...tops.relations.keys()] : []);
@@ -301,7 +303,32 @@ function refreshAttrsAllowed(before: Map<string, string> | undefined, a: Y.Map<u
   return ords.sort((x, y) => x - y).every((o, i) => o === i + 1);
 }
 
-/** 참조 사본 고침이 원본 새 판 갱신인가 — 같은 원본 · 판이 올라감 · 내용 밖 칸 그대로(엔터티 · 속성 모두) · 근거(RefSource)와 내용이 같음 */
+/**
+ * 갱신 뒤 속성 id ↔ 원본 열 대응이 갱신 함수의 짝 짓기와 같은가(TP3012-R1-01 — §13.1 안정 id: 기존 FK가 다른 열을 가리키지 않게).
+ * 갱신 전 살아 있는 속성으로 matchRefAttrs(refreshRefCopy와 같은 함수)를 다시 돌려 유지 · 추가 · 삭제 대상을 정하고,
+ * 원본 i번째 열 = 순번 i+1의 살아 있는 속성이 짝 속성(없으면 갱신 전에 없던 새 속성)인지, 짝 없는 속성은 지웠는지 본다.
+ */
+function refreshPairsAllowed(before: Map<string, string> | undefined, a: Y.Map<unknown>, src: RefSource): boolean {
+  if (!before) return false;
+  const prev: RefAttrKey[] = [];
+  for (const [aid, s] of before) {
+    const p = JSON.parse(s) as Record<string, unknown>;
+    if (p.del == null) prev.push({ id: aid, name: p.name, phys: p.phys, ord: p.ord });
+  }
+  const { pairs, removed } = matchRefAttrs(prev, src.entity.attrs);
+  const after = attrJsons(a);
+  const byOrd = new Map<number, string>();
+  for (const [aid, j] of after) if (j.del == null) byOrd.set(Number(j.ord), aid);
+  if (byOrd.size !== pairs.length) return false;
+  for (let i = 0; i < pairs.length; i++) {
+    const aid = byOrd.get(i + 1);
+    if (aid === undefined) return false;
+    if (pairs[i] === null ? before.has(aid) : aid !== pairs[i]) return false;
+  }
+  return removed.every((rid) => after.get(rid)?.del != null);
+}
+
+/** 참조 사본 고침이 원본 새 판 갱신인가 — 같은 원본 · 판이 올라감 · 내용 밖 칸 그대로(엔터티 · 속성 모두) · 근거(RefSource)와 내용 · 속성 대응이 같음 */
 function refreshAllowed(base: StructureBaseline, id: string, a: Y.Map<unknown>, sources: readonly RefSource[] | undefined): boolean {
   const orig = base.refOrig?.get(id);
   if (!orig || !sources?.length) return false;
@@ -309,7 +336,7 @@ function refreshAllowed(base: StructureBaseline, id: string, a: Y.Map<unknown>, 
   if (!r || typeof r !== 'object' || r.area !== orig.area || r.id !== orig.id || !isRefVer(r.ver) || r.ver <= orig.ver) return false;
   if (restPrint(a) !== orig.rest) return false;
   if (!refreshAttrsAllowed(orig.attrs, a)) return false;
-  return sources.some((s) => refSourceMatches(a, s));
+  return sources.some((s) => refSourceMatches(a, s) && refreshPairsAllowed(orig.attrs, a, s));
 }
 
 /**
