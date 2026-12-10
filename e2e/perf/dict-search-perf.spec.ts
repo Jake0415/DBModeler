@@ -341,12 +341,15 @@ test.describe('표준 사전 검색 성능 기준선(T11)', () => {
     const statusText = (await page.locator('main').getByRole('status').innerText()).trim();
     const loadedTotal = Number(statusText.replace(/\D+/g, ''));
     // 진행 판정(TP2104-02 · TPG6F34-05): 커서 사슬 끝의 nextCursor가 null이 될 때까지. 받은 건수 = 사슬의 고유 행 수.
-    // DOM 결과 행 수는 내리는 동안 표본을 모아 가상화 판정(≤ 100)에 쓴다.
+    // DOM 결과 행 수는 내리는 동안 표본을 모아 가상화 판정(≤ DOM_MAX — 23 §6 #3 약 40행)에 쓴다.
     const domFirst = await rows(page).count();
     const samplesDom: number[] = [domFirst];
     await settle();
     let stalled = false;
+    // F-824: 480초는 반복 진입 조건이 아니라 전체 경과 판정이다 — 마지막 이어 받기가 상한을 넘겨 끝나도 통과로 세지 않는다(아래 elapsed 단언).
     const LIMIT_MS = 480_000;
+    // F-824: 23 §6 #3 ‘화면에 그리는 행은 약 40개’(§4 실측 41행 — 32px 행 · 1080px 화면). 약 40에 20% 여유 = 48(가상화 아님 = 받은 행 전부라 수천 행).
+    const DOM_MAX = 48;
     const t0 = Date.now();
     let idle = 0;
     // 끝 = 사슬의 마지막 응답에 다음 커서 없음(받은 건수가 전체에 닿아도 다음 커서가 남으면 계속 받는다)
@@ -355,7 +358,7 @@ test.describe('표준 사전 검색 성능 기준선(T11)', () => {
       // 표 끝까지 내린다 — 응답이 없으면 다시 내려 본다(새로 붙은 행이 아직 안 그려졌을 때 대비, 3번까지)
       let got = null;
       for (let i = 0; i < 3 && !got; i++) {
-        const next = page.waitForResponse(isCursor, { timeout: 5_000 }).catch(() => null);
+        const next = page.waitForResponse(isCursor, { timeout: Math.max(1, Math.min(5_000, LIMIT_MS - (Date.now() - t0))) }).catch(() => null);
         // 다시 내릴 때는 위로 조금 올렸다가 내린다(끝 감시 행이 계속 보이면 교차 관찰이 다시 일어나지 않으므로)
         if (i > 0) await page.locator('main table').first().locator('tbody tr').nth(Math.max(0, (await rows(page).count()) - 60)).scrollIntoViewIfNeeded();
         await page.locator('main table').first().locator('tbody tr').last().scrollIntoViewIfNeeded();
@@ -375,7 +378,7 @@ test.describe('표준 사전 검색 성능 기준선(T11)', () => {
     const domNow = await rows(page).count();
     samplesDom.push(domNow);
     const domMax = Math.max(...samplesDom);
-    const virtual = domMax <= 100 ? '가상화(그린 행 ≤ 100)' : '가상화 아님(받은 행을 모두 그림)';
+    const virtual = domMax <= DOM_MAX ? `가상화(그린 행 ≤ ${DOM_MAX})` : '가상화 아님(받은 행을 모두 그림)';
     const progress = reachedEnd ? `끝까지 받음(nextCursor ${lastNext === null ? '소진' : '남음'})` : stalled ? '이어 받기 끊김' : `시간 상한 ${LIMIT_MS / 1000}s까지`;
     console.log(`[가상화 표] 받은 행 ${loaded} / 전체 ${loadedTotal}(첫 응답 total ${firstBody.total}) · 첫 쪽 받은 ${firstBody.items.length} · DOM ${domFirst} · 이어 받기 ${pages}번 · ${progress} · ${elapsed}s · DOM 결과 행 최대 ${domMax} · 마지막 ${domNow} · ${virtual}`);
     test.info().annotations.push({ type: 'perf virtual', description: `받은 행 ${loaded}/${loadedTotal}(첫 응답 total ${firstBody.total}) · 첫 쪽 받은 ${firstBody.items.length} · DOM ${domFirst} · 이어 받기 ${pages}번 · ${progress} · ${elapsed}s · DOM 결과 행 최대 ${domMax} · 마지막 ${domNow} · 기준(23 §6 #3) 약 40 · ${virtual}` });
@@ -384,10 +387,11 @@ test.describe('표준 사전 검색 성능 기준선(T11)', () => {
     expect(firstBody.total, '첫 응답 total = 결과 줄 건수').toBe(loadedTotal);
     expect(pages, '이어 받기를 한 번 이상 함').toBeGreaterThan(0);
     // TPG6F34-05: 완주 = 사슬 마지막 응답에 다음 커서 없음 + 사슬에서 받은 고유 행 수 = 전체(중복 응답 제외)
+    expect(elapsed, `끝까지 받기 전체 경과 ${elapsed}s — 상한 ${LIMIT_MS / 1000}s 이내`).toBeLessThanOrEqual(LIMIT_MS / 1000);
     expect(reachedEnd, `시간 상한 ${LIMIT_MS / 1000}s 안에 끝까지 받아야 한다(사슬 끝 nextCursor 없음) — 받은 행 ${loaded}/${loadedTotal}`).toBe(true);
     expect(loaded, '끝까지 받으면 고유 행 수 = 전체').toBe(loadedTotal);
-    // 23 §6 #3 — 가상화: 끝까지 내리는 동안 DOM에 그린 결과 행이 받은 행보다 훨씬 적다(그린 행 ≤ 100, 기준 약 40)
-    expect(domMax, `DOM 결과 행 최대 ${domMax} — 가상화(≤ 100)`).toBeLessThanOrEqual(100);
+    // 23 §6 #3 — 가상화: 끝까지 내리는 동안 DOM에 그린 결과 행이 약 40개(≤ DOM_MAX)
+    expect(domMax, `DOM 결과 행 최대 ${domMax} — 가상화(23 §6 #3 약 40행 · ≤ ${DOM_MAX})`).toBeLessThanOrEqual(DOM_MAX);
     // (참고) 화면 경로 — 검색어 입력 → 결과 행이 그려질 때까지(디바운스 150ms 포함). 판정에 쓰지 않는다.
     await page.goto('/dictionary');
     await page.waitForLoadState('networkidle');

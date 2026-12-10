@@ -91,10 +91,38 @@ test('[SC-34] tmod(외주 · 범위 밖 영역) — 403 화면', async ({ page, 
   await page.waitForURL(/\/error\?code=403/);
 });
 
-test('[BH-standardize-006][BH-import-excel-074] 가져오기 완료 주소(&from=import&imp=) — 경로가 열리고 가져오기 띠', async ({ page, accountAuth }) => {
-  await open(page, accountAuth, 'tmod', `/standardize?area=${erpArea}&from=import&imp=3e9f5d41-9a4c-4c6d-8d84-5ca04f2a7e43`);
-  await expect(page.locator('h1')).toHaveText('표준 맞추기');
-  await expect(page.locator('#from-import-t')).toContainText('가져오기가 끝나 열었습니다.');
+// F-605: 주소를 직접 열지 않고 엑셀 가져오기 ④ 완료 화면의 주 버튼 [표준 맞추기]로 들어온다(BH-import-excel-074 — 완료 → 표준 맞추기 연결).
+//   가져오기는 화면(/import-excel)에서 실제 API · 읽기 worker로 한다(이 시험이 worker를 띄우고 끈다).
+test('[BH-standardize-006][BH-import-excel-074] 가져오기 완료 화면 [표준 맞추기] — 주소(&from=import&imp=)로 이동 · 경로가 열리고 가져오기 띠', async ({ page, accountAuth }) => {
+  test.setTimeout(180_000);
+  const rows: DefRow[] = [
+    { table_name: 'S504I_TB', table_logical_name: '연결시험', column_name: 'CUST_NO', column_logical_name: '고객번호', data_type: 'VARCHAR2', length: '10', pk_yn: 'Y', required: 'Y' },
+    { table_name: 'S504I_TB', table_logical_name: '연결시험', column_name: 'CUST_NM', column_logical_name: '고객명', data_type: 'VARCHAR2', length: '50' },
+  ];
+  const w = await startImportWorker();
+  try {
+    await open(page, accountAuth, 'tmod', '/import-excel?system=ERP');
+    await page.locator('#xi-file').setInputFiles({ name: '연결시험.xlsx', mimeType: XLSX_MIME, buffer: await defXlsx(rows) });
+    await expect(page.locator('#xi-new')).toHaveValue('연결시험');
+    await page.locator('#xi-next').click();
+    await expect(page.locator('#steps [aria-current="step"]')).toContainText('검사 · 미리보기', { timeout: 60_000 });
+    await page.locator('#xi-next').click();
+    await expect(page.locator('#xi-done-t')).toHaveText('가져왔습니다 — 연결시험 v1 작업 중', { timeout: 30_000 });
+    const std = page.getByRole('link', { name: '표준 맞추기', exact: true });
+    await expect(std).toHaveClass(/\bprimary\b/); // 주 버튼은 [표준 맞추기](BH-import-excel-074)
+    const href = await std.getAttribute('href');
+    expect(href).toMatch(/^\/standardize\?area=[^&]+&from=import&imp=[^&]+$/);
+    await std.click();
+    await page.waitForURL((u) => u.pathname === '/standardize');
+    expect(`${new URL(page.url()).pathname}${new URL(page.url()).search}`).toBe(href);
+    await expect(page.locator('h1')).toHaveText('표준 맞추기');
+    await expect(page.locator('#crumb-sys')).toHaveText('통합ERP');
+    await expect(page.locator('#crumb-area')).toHaveText('연결시험');
+    // BH-standardize-006 — 완료 화면이 남긴 기록과 영역 · imp 짝이 맞으면 엑셀 출처 문구(테이블 1 · 컬럼 2)
+    await expect(page.locator('#from-import-t')).toContainText('엑셀 정의서 가져오기가 끝나 열었습니다 — 테이블 1 · 컬럼 2');
+  } finally {
+    stopImportWorker(w);
+  }
 });
 
 test('[BH-standardize-018][BH-standardize-017] 목록 — 칩 열 개 · 빈 영역 문구(또는 판정 만드는 중)', async ({ page, accountAuth }) => {

@@ -5,7 +5,7 @@ import { expect, type Page } from '@playwright/test';
 import pg from 'pg';
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import { test } from '../fixtures/account-auth';
-import { ORG_ITEMS, insertOrgItems, removeMarked } from '../fixtures/dict-data';
+import { ORG_ITEMS, insertOrgItems } from '../fixtures/dict-data';
 import { databaseUrl, resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
@@ -37,9 +37,8 @@ const NEW_DESC = '실제 API 흐름으로 바꾼 설명';
 test.beforeAll(async () => {
   await insertOrgItems();
 });
-test.afterAll(async () => {
-  await removeMarked();
-});
+// 표지 행 정리는 resetScenarioBeforeAll의 종료 정리(시드 TEMPLATE에서 DB를 다시 만듦 — 초기화 잠금 아래)가 한다(F-403).
+//   따로 지우지 않는다 — 예전 removeMarked afterAll은 그 정리 뒤 · 잠금 해제 뒤에 잠금 없이 DB에 썼고, 초기화가 실패했을 때도 돌았다.
 
 test.describe('사전 신청 → 승인 → 반영(실제 API)', () => {
   test('[TP2204-03] tmod 단어 추가(이음동의어 2 · 금칙어 1 · 형식단어 Y) + 기존 단어 설명 변경 → tda 승인 → town 마지막 승인 → 사전 상세에 배열 · boolean 그대로', async ({ page, accountAuth }) => {
@@ -74,9 +73,13 @@ test.describe('사전 신청 → 승인 → 반영(실제 API)', () => {
     const go = page.locator('#rq-go');
     await expect(go).toBeEnabled({ timeout: 15_000 });
     await go.click();
-    // 경고가 있으면 버튼이 ‘경고 확인 후 신청하기’로 바뀐다 — 한 번 더 누른다(목업 rq-go)
-    await page.waitForTimeout(500);
-    if ((await go.isVisible()) && (await go.textContent())?.includes('경고 확인')) await go.click();
+    // 경고가 있으면 미리 검사 뒤 버튼이 ‘경고 확인 후 신청하기’로 바뀐다 — 한 번 더 누른다(목업 rq-go).
+    // F-404: 고정 대기(500ms) 대신 POST 응답과 경고 확인 버튼 중 먼저 오는 쪽으로 가른다(미리 검사가 늦게 끝나도 놓치지 않게).
+    const first = await Promise.race([
+      created.then(() => 'posted' as const),
+      expect(go).toContainText('경고 확인', { timeout: 30_000 }).then(() => 'warn' as const, () => 'none' as const),
+    ]);
+    if (first === 'warn') await go.click();
     const res = await created;
     const sent = res.request().postDataJSON() as { items: Array<{ kind: string; op: string; name: string; itemId?: string; after?: Record<string, unknown> }> };
     expect(res.status(), await res.text()).toBe(201);
