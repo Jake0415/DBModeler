@@ -69,3 +69,13 @@ export function snapshotDocAccess(
   const access = snapshotAccess(ctx, me, kind, kind === 'review' ? o.docs.filter((d) => REVIEW_STEPS.includes(d.row.step)) : o.docs);
   return access ? { kind, docId: access.docId } : null;
 }
+
+/**
+ * 목록 docVisible(F-741 · T-P3-005 — 계약 ModelVersionSummary.docVisible): 호출자가 응답 docId 문서를 볼 수 있나(@neodb/rules canUserSeeDoc — 결재 상세와 같은 판정).
+ * docId는 D-063 규칙(snapshotAccess) 그대로 두고 링크 여부만 이것으로 — 화면이 문서마다 approvalsGet(200/404)으로 판정하던 것을 대신한다. docId가 null이면 false.
+ */
+export function docVisibleOf(ctx: RulesCtx, me: Actor | undefined, docs: readonly DocWithHist[], docId: string | null): boolean {
+  if (!docId) return false;
+  const d = docs.find((x) => x.row.id === docId);
+  return !!d && canUserSeeDoc(ctx, me, toApprovalDoc(d.row, d.hist));
+}

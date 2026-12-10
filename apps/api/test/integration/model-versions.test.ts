@@ -436,7 +436,7 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
     it('[ARCH-13.1][TP2601-04] v2 신청 — 비교 기준 v1 해시 · 신청 시점 diffCount · 항목 add · change · del', async () => {
       await edit(eHr, 2, (doc) => {
         initDoc(doc, { systemCode: 'ERP', area: eHr, ver: 2 });
-        addEntity(doc, { id: 'e1', name: '사원정보', phys: 'TB_EMP', desc: '사원의 기본 정보를 담는 엔터티', attrs: [
+        addEntity(doc, { id: 'e1', name: '사원정보', phys: 'TB_EMP', desc: '사원의 기본 정보와 소속을 담는 엔터티', attrs: [
           { id: 'a1', name: '등록일시', phys: 'REG_DT', type: 'D', pk: true, nn: true, desc: '행을 등록한 일시(변경)' },
           { id: 'a3', name: '등록자ID', phys: 'REG_ID', type: 'V', len: 20, desc: '행을 등록한 사람' },
         ] });
@@ -457,6 +457,10 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect((chAll.body.items as Array<{ attr: string; change: string; was?: unknown }>).map((x) => [x.attr, x.change, x.was])).toEqual([
         ['등록일시', 'change', { desc: '행을 등록한 일시' }], ['등록자ID', 'add', undefined], ['수정일시', 'del', undefined],
       ]);
+      // [F-754][T-P3-004] 엔터티 머리 — 정의만 바뀐 엔터티: 행마다 entityDesc = 새 정의 · entityChange change · entityWas = v1 전 값 전체
+      for (const x of chAll.body.items as Array<Record<string, unknown>>) {
+        expect(x, String(x.attr)).toMatchObject({ entityDesc: '사원의 기본 정보와 소속을 담는 엔터티', entityChange: 'change', entityWas: { entity: '사원정보', table: 'TB_EMP', desc: '사원의 기본 정보를 담는 엔터티' } });
+      }
       // 회수 → 같은 내용 두 번째 신청: 새 사본 행(해시 같음 · 순번 다름)
       const w = await req('POST', `/approvals/${r.body.docId as string}/withdraw`, { who: 'tmod', ifMatch: 1, body: { why: '다시 신청' } });
       expect(w.status, JSON.stringify(w.body)).toBe(200);

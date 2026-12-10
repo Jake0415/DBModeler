@@ -12,11 +12,19 @@ export interface SnapshotItemRow {
   type: string | null; len: number | null; scale: number | null; desc: string; change: 'add' | 'change' | 'del' | 'same';
   /** 바꾸기 전 값(F-748 · 계약 SnapshotItemRow.was) — change 행에만, 직전 확정본 짝과 다른 보이는 칸만. 다른 칸이 없으면(보이지 않는 칸만 바뀜) 싣지 않는다 */
   was?: SnapshotItemWas;
+  /** 같은 컬럼명을 지우고 다시 추가(T-P3-004 · BH-approvals-166) — add 행인데 같은 엔터티 기준 쪽에 짝 없는 같은 물리명(대소문자 무시) 컬럼이 있다. 없으면 칸 없음 */
+  readd?: true;
+  /** 같은 테이블명을 지우고 다시 만듦(T-P3-004) — 새 엔터티인데 짝 없는 기준 엔터티에 같은 테이블명(대소문자 무시). 그 엔터티 모든 행 */
+  tableReadd?: true;
+  /** 엔터티 머리(F-754 · 목업 approvals.html 589줄) — 이 행 엔터티의 정의 · 엔터티 자체의 비교 결과 · change일 때 기준 짝 엔터티의 전 값 전체 */
+  entityDesc: string;
+  entityChange: 'add' | 'change' | 'del' | 'same';
+  entityWas?: { entity: string; table: string; desc: string };
 }
 export type SnapshotItemWas = Partial<Pick<SnapshotItemRow, 'entity' | 'table' | 'attr' | 'column' | 'type' | 'len' | 'scale' | 'desc'>>;
 
 type O = Record<string, unknown>;
-interface Ent { id: string; name: string; phys: string; ref: boolean; attrs: O[] }
+interface Ent { id: string; name: string; phys: string; desc: string; ref: boolean; attrs: O[] }
 
 const s = (v: unknown) => (typeof v === 'string' ? v : '');
 const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -25,7 +33,7 @@ const live = (x: unknown): x is O => !!x && typeof x === 'object' && ((x as O).d
 function entitiesOf(body: O | null | undefined): Ent[] {
   const list = Array.isArray(body?.entities) ? (body!.entities as unknown[]) : [];
   return list.filter(live).map((e) => ({
-    id: s(e.id), name: s(e.name), phys: s(e.phys), ref: !!e.ref,
+    id: s(e.id), name: s(e.name), phys: s(e.phys), desc: s(e.desc), ref: !!e.ref,
     attrs: (Array.isArray(e.attrs) ? (e.attrs as unknown[]) : []).filter(live),
   }));
 }
@@ -44,10 +52,13 @@ const extraAttrs = (body: O | null | undefined): Record<string, O> => {
   return (ex && typeof ex.attrs === 'object' && ex.attrs ? ex.attrs : {}) as Record<string, O>;
 };
 
-const rowOf = (e: Ent, a: O, change: SnapshotItemRow['change']): SnapshotItemRow => ({
+type EntHead = Pick<SnapshotItemRow, 'entityChange' | 'entityWas' | 'tableReadd'>;
+const rowOf = (e: Ent, a: O, change: SnapshotItemRow['change'], head: EntHead = { entityChange: 'same' }): SnapshotItemRow => ({
   entityId: e.id, entity: e.name, table: e.phys, attrId: s(a.id), attr: s(a.name), column: s(a.phys),
   type: typeof a.type === 'string' && a.type ? a.type : null, len: n(a.len), scale: n(a.scale), desc: s(a.desc), change,
+  ...(head.tableReadd ? { tableReadd: true as const } : {}), entityDesc: e.desc, entityChange: head.entityChange, ...(head.entityWas ? { entityWas: head.entityWas } : {}),
 });
+const lc = (v: string) => v.toLowerCase();
 
 /**
  * 전 값(F-748) — 짝(기준) 줄과 다른 보이는 칸만. 타입 · 길이 · 소수는 표기 정규화(typeStr)가 같으면 싣지 않는다(V(10) ↔ V + 10은 같은 값).
@@ -70,22 +81,31 @@ export function snapshotItemRows(body: O | null | undefined, base: O | null | un
   const prev = new Map(entitiesOf(base).filter((e) => !e.ref).map((e) => [e.id, e]));
   const xc = extraAttrs(body), xb = extraAttrs(base);
   const out: SnapshotItemRow[] = [];
-  const ents = [...cur, ...[...prev.values()].filter((p) => !cur.some((c) => c.id === p.id))].sort(byName);
+  const gone = [...prev.values()].filter((p) => !cur.some((c) => c.id === p.id));
+  const ents = [...cur, ...gone].sort(byName);
   for (const e of ents) {
     const c = cur.find((x) => x.id === e.id);
     const p = prev.get(e.id);
-    if (!c) { for (const a of p!.attrs) out.push(rowOf(p!, a, 'del')); continue; }
+    if (!c) { for (const a of p!.attrs) out.push(rowOf(p!, a, 'del', { entityChange: 'del' })); continue; }
     const pAttrs = new Map((p?.attrs ?? []).map((a) => [s(a.id), a]));
     const entChanged = !!p && (p.name !== c.name || p.phys !== c.phys);
+    // 엔터티 머리(F-754): 정의까지 견준다(속성 행 change 판정은 이름 · 테이블명만 — 줄에 보이는 칸)
+    const head: EntHead = !hasBase || !p ? { entityChange: 'add' }
+      : entChanged || p.desc !== c.desc ? { entityChange: 'change', entityWas: { entity: p.name, table: p.phys, desc: p.desc } } : { entityChange: 'same' };
+    // 같은 테이블명을 지우고 다시 만듦 — 새 엔터티 + 짝 없는(지운) 기준 엔터티에 같은 테이블명
+    if (hasBase && !p && c.phys && gone.some((g) => lc(g.phys) === lc(c.phys))) head.tableReadd = true;
+    const ids = new Set(c.attrs.map((a) => s(a.id)));
+    // 짝 없는(지운) 기준 컬럼의 물리명 — 같은 물리명을 새로 추가하면 재추가
+    const goneCols = new Set((p?.attrs ?? []).filter((b) => !ids.has(s(b.id)) && s(b.phys)).map((b) => lc(s(b.phys))));
     for (const a of c.attrs) {
       const b = pAttrs.get(s(a.id));
       const change = !hasBase || !b ? 'add' : entChanged || attrSig(a, xc[s(a.id)]) !== attrSig(b, xb[s(b.id)]) ? 'change' : 'same';
-      const row = rowOf(c, a, change);
+      const row = rowOf(c, a, change, head);
       const was = change === 'change' ? wasOf(row, rowOf(p!, b!, 'same')) : undefined;
-      out.push(was ? { ...row, was } : row);
+      const readd = change === 'add' && !!p && goneCols.has(lc(s(a.phys)));
+      out.push({ ...row, ...(was ? { was } : {}), ...(readd ? { readd: true as const } : {}) });
     }
-    const ids = new Set(c.attrs.map((a) => s(a.id)));
-    for (const b of p?.attrs ?? []) if (!ids.has(s(b.id))) out.push(rowOf(c, b, 'del'));
+    for (const b of p?.attrs ?? []) if (!ids.has(s(b.id))) out.push(rowOf(c, b, 'del', head));
   }
   return out;
 }

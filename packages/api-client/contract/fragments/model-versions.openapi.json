@@ -1815,6 +1815,10 @@
               }
             ],
             "description": "작성 상태 기록 — 없으면 null(기록 없음)"
+          },
+          "docVisible": {
+            "type": "boolean",
+            "description": "(선택 · T-P3-004 · F-741) 호출자가 docId 결재 문서를 열람할 수 있는가(@neodb/rules canUserSeeDoc — 결재 상세와 같은 판정). docId는 D-063 규칙 그대로 두고 링크 여부만 이 칸으로 — 화면이 문서마다 approvalsGet(200/404)으로 판정하던 것을 대신한다. docId가 null이면 false"
           }
         }
       },
@@ -2049,6 +2053,43 @@
                   "integer",
                   "null"
                 ]
+              },
+              "desc": {
+                "type": "string"
+              }
+            }
+          },
+          "readd": {
+            "type": "boolean",
+            "description": "(선택 · T-P3-004 · BH-approvals-166) 같은 컬럼명을 지우고 다시 추가 — change = add 행인데 같은 엔터티(안정 id 짝) 기준 쪽에 짝 없는 같은 물리명 컬럼(대소문자 무시)이 있다. 화면 ‘재추가’ 배지(운영 데이터 확인 필요). 칸 없음 = false"
+          },
+          "tableReadd": {
+            "type": "boolean",
+            "description": "(선택 · T-P3-004 · BH-approvals-166) 같은 테이블명을 지우고 다시 만듦 — 이 행의 엔터티가 기준 쪽에 짝이 없는데(새 엔터티) 짝 없는 기준 엔터티에 같은 테이블명이 있다. 화면 엔터티 머리 ‘같은 테이블명을 지우고 다시 만듦 — 운영 데이터 확인 필요’. 같은 엔터티의 모든 행이 같은 값. 칸 없음 = false"
+          },
+          "entityDesc": {
+            "type": "string",
+            "description": "(선택 · T-P3-004 · F-754) 이 행 엔터티의 정의(설명) — 엔터티 머리 줄(목업 approvals.html 589줄)"
+          },
+          "entityChange": {
+            "$ref": "#/components/schemas/SnapshotItemChange",
+            "description": "(선택 · T-P3-004 · F-754) 엔터티 자체의 비교 결과 — add(새 엔터티) · change(엔터티명 · 테이블명 · 정의 중 바뀜) · same · del(기준에만 있음 — 그 엔터티의 del 행)"
+          },
+          "entityWas": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "entity",
+              "table",
+              "desc"
+            ],
+            "description": "(선택 · T-P3-004 · F-754) 엔터티 행 전 값 전체 — entityChange = change일 때만 싣는다(비교 기준 짝 엔터티의 엔터티명 · 테이블명 · 정의). 화면은 바뀐 칸만 골라 ‘엔터티명 · 테이블명 · 정의 바뀜 (v(N-1): …)’로 보인다(목업 589줄)",
+            "properties": {
+              "entity": {
+                "type": "string"
+              },
+              "table": {
+                "type": "string"
               },
               "desc": {
                 "type": "string"

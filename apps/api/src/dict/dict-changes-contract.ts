@@ -401,6 +401,10 @@ export const DICT_CHANGES_SCHEMAS = {
           "null"
         ],
         "description": "실린 공표 차수 — 공표 기록(P3) 전까지 null(미공표)"
+      },
+      "docVisible": {
+        "type": "boolean",
+        "description": "(선택 · T-P3-004 · F-437) 호출자가 그 결재 문서(docId)를 열람할 수 있는가(@neodb/rules canUserSeeDoc). false면 신청번호만 보이고 링크하지 않는다(번호는 사전 변경 내역 공개 범위 — F-437 판정 ‘번호만 허용’)"
       }
     }
   },

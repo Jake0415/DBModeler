@@ -12,7 +12,7 @@ import { PACKAGE_ROOT } from '../src/cli/shared.js';
  * api:check에는 조각 모드가 없어(F-285) 빈 허용 목록으로 C1 ~ C13을 돌린다.
  */
 const FRAGMENT = resolve(PACKAGE_ROOT, 'contract/fragments/outputs.openapi.json');
-const EMPTY_OPEN = resolve(PACKAGE_ROOT, 'test/fixtures/empty.open-operations.json');
+const OUTPUTS_OPEN = resolve(PACKAGE_ROOT, 'test/fixtures/outputs.open-operations.json');
 type Schema = {
   $ref?: string; type?: string | string[]; enum?: unknown[]; required?: string[]; properties?: Record<string, Schema>; items?: Schema;
   additionalProperties?: boolean | Schema; pattern?: string; minimum?: number; maximum?: number; minLength?: number; maxLength?: number;
@@ -84,15 +84,18 @@ describe('outputs 계약 조각 — operation · x-perm · x-errors', () => {
       'GET /api/v1/areas/{areaId}/exports exportsList "model.view"',
       'GET /api/v1/exports/{id} exportsGet "model.view"',
       'GET /api/v1/exports/{id}/file exportsDownloadFile "out.export"',
+      'GET /api/v1/exports/{id}/render-input exportsRenderInput "@public"',
       'POST /api/v1/areas/{areaId}/ddl/download outputsDownloadDdl "out.export"',
       'POST /api/v1/areas/{areaId}/exports exportsCreate "out.export"',
     ]);
-    for (const o of ops) for (const p of [o['x-perm']].flat()) expect(PERM_IDS as readonly string[]).toContain(p);
+    // 렌더 입력만 @public(토큰 전용 — 허용 목록 contract/open-operations.json, D-095 ③). 나머지는 PERMS 권한 id
+    for (const o of ops.filter((x) => x.operationId !== 'exportsRenderInput')) for (const p of [o['x-perm']].flat()) expect(PERM_IDS as readonly string[]).toContain(p);
   });
 
   it('[OUT-R02] x-errors ⊂ domain 오류 코드 — 범위 밖 403 FORBIDDEN_SCOPE · 내려받기 409(상태 · 해시 · 게이트 차단) · 권한 바뀜 · 개인정보 사유', () => {
     for (const o of ops) for (const c of o['x-errors']) expect(ERROR_CODES as readonly string[], `${o.operationId} ${c}`).toContain(c);
-    for (const o of ops) expect(o['x-errors'], o.operationId).toContain('FORBIDDEN_SCOPE');
+    // 렌더 입력(토큰 전용)은 사용자 범위 검사가 없다 — 토큰이 그 작업 하나에 묶인다
+    for (const o of ops.filter((x) => x.operationId !== 'exportsRenderInput')) expect(o['x-errors'], o.operationId).toContain('FORBIDDEN_SCOPE');
     expect(op('outputsDownloadDdl')['x-errors']).toEqual(expect.arrayContaining(['CONFLICT_STATE', 'CONFLICT_STALE_REVISION', 'CONFLICT_GATE_BLOCKED', 'FORBIDDEN_STALE_PERMISSION', 'VALIDATION_REQUIRED_INPUT']));
     expect(op('exportsCreate')['x-errors']).toEqual(expect.arrayContaining(['CONFLICT_STATE', 'VALIDATION_REQUIRED_INPUT']));
     expect(op('exportsDownloadFile')['x-errors']).toEqual(expect.arrayContaining(['CONFLICT_STATE', 'FORBIDDEN_STALE_PERMISSION']));
@@ -159,10 +162,10 @@ describe('outputs 계약 조각 — operation · x-perm · x-errors', () => {
     const out: string[] = [];
     const l = vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => void out.push(a.join(' ')));
     const e = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void out.push(a.join(' ')));
-    const code = await checkMain([FRAGMENT], { openOperationsFile: EMPTY_OPEN });
+    const code = await checkMain([FRAGMENT], { openOperationsFile: OUTPUTS_OPEN });
     l.mockRestore();
     e.mockRestore();
-    expect(out.join('\n')).toContain('계약 검사 통과 — operation 8개');
+    expect(out.join('\n')).toContain('계약 검사 통과 — operation 9개');
     expect(code).toBe(0);
   });
 });

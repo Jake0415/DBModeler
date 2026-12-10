@@ -411,4 +411,85 @@ describe('통합: 작성 상태(T-P2-G6F12b)', () => {
       expect((await put('tmod', aWork, 9, { st: 'done', expectRev: 0 })).body.code).toBe('NOT_FOUND');
     });
   });
+
+  describe('T-P3-005 — 감사 sysCode · 멱등 재생 열람 재확인 · 모델 반려 실행 취소 · 클라이언트 사건 감사', () => {
+    it('[F-718][ARCH-13.6] 작성 상태 감사 행 — kind work · 시스템 코드 = 영역 시스템 · 전후 값', async () => {
+      const a = await mkArea('감사코드영역');
+      expect((await put('tmod', a, 1, { st: 'done', expectRev: 0 })).status).toBe(200);
+      const rows = await pg.db.select({ act: AE.act, kind: AE.kind, sysCode: AE.sysCode, before: AE.before, after: AE.after }).from(AE).where(eq(AE.target, '감사코드영역 v1'));
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ act: '작업 완료 표시', kind: 'work', sysCode: 'ERP' });
+      expect([rows[0]!.before, rows[0]!.after]).toEqual([{ st: null, rev: 0 }, { st: 'done', rev: 1 }]);
+    });
+
+    it('[F-724] 영역 만들기 멱등 재생 — 그사이 model.view 범위를 잃은 Admin에게는 저장된 모델 칸(ownerName 등)을 지금 판정대로 가린다 · 범위가 있으면 그대로', async () => {
+      const key = `k-${randomUUID()}`;
+      const body = { name: `재생영역-${randomUUID().slice(0, 6)}`, owner: 'tother' };
+      const first = await req('POST', '/systems/RQMS/areas', { who: 'tadm2', key, body });
+      expect(first.status, JSON.stringify(first.body)).toBe(201);
+      expect(first.body).toMatchObject({ ownerName: '시험 tother' });
+      const again = await req('POST', '/systems/RQMS/areas', { who: 'tadm2', key, body });
+      expect([again.status, again.body.id, again.body.ownerName]).toEqual([201, first.body.id, '시험 tother']);
+      await pg.db.delete(schema.userSystems).where(and(eq(schema.userSystems.userId, 'tadm2'), eq(schema.userSystems.systemCode, 'RQMS')));
+      try {
+        const hidden = await req('POST', '/systems/RQMS/areas', { who: 'tadm2', key, body });
+        expect(hidden.status, JSON.stringify(hidden.body)).toBe(201);
+        expect(hidden.body).toMatchObject({ id: first.body.id, owner: 'tother', tables: 0, ownerName: null, reviewStep: null, submittedAt: null, version: { work: null } });
+      } finally {
+        await pg.db.insert(schema.userSystems).values({ userId: 'tadm2', systemCode: 'RQMS' });
+      }
+    });
+
+    it('[F-690][BH-approvals-132] 모델 반려 실행 취소 — 버전 edit → review · 사본 복원 · 이력 undo / 반려 뒤 편집이 있으면 409 UNDO_CHANGED(전부 롤백)', async () => {
+      const a = await mkArea('취소영역');
+      await edit(a, 1, (doc) => { initDoc(doc, { systemCode: 'ERP', area: a, ver: 1 }); addEntity(doc, entity('e1', '주문정보', 'TB_ORD')); });
+      const d = await submit('tmod', a, 1);
+      const snap = (await verRow(a)).snapshotId;
+      expect(snap).toBeTruthy();
+      const rej = await req('POST', `/approvals/${d}/reject`, { who: 'tda', ifMatch: 1, body: { why: '엔터티 정의 보완' } });
+      expect(rej.status, JSON.stringify(rej.body)).toBe(200);
+      expect(await verRow(a)).toMatchObject({ state: 'edit', snapshotId: null });
+      const un = await req('POST', `/approvals/${d}/undo`, { who: 'tda', ifMatch: 2 });
+      expect(un.status, JSON.stringify(un.body)).toBe(200);
+      expect(un.body).toMatchObject({ step: 'da', rev: 3, doneAt: null });
+      expect(un.headers.etag).toBe('3');
+      expect((un.body.history as Array<{ act: string; label: string; why: string }>).at(-1)).toMatchObject({ act: 'undo', label: '실행 취소', why: 'DA 반려' });
+      expect(await verRow(a)).toMatchObject({ state: 'review', snapshotId: snap });
+      // [F-741] 버전 목록 docVisible — 신청자는 문서 링크 true, 결재선 밖 모델러는 docId · docVisible 없음(false)
+      const v1 = async (who: string) => ((await req('GET', `/areas/${a}/versions`, { who })).body.items as Array<{ ver: number; docId: string | null; docVisible: boolean }>).find((x) => x.ver === 1)!;
+      expect(await v1('tmod')).toMatchObject({ docId: d, docVisible: true });
+      expect(await v1('tmod2')).toMatchObject({ docId: null, docVisible: false });
+      // 다시 반려 → 반려 뒤 편집 → 실행 취소는 409(문서 · 버전 그대로)
+      expect((await req('POST', `/approvals/${d}/reject`, { who: 'tda', ifMatch: 3, body: { why: '다시 보완' } })).status).toBe(200);
+      await edit(a, 1, (doc) => { addEntity(doc, entity('e2', '배송정보', 'TB_DLV')); });
+      const no = await req('POST', `/approvals/${d}/undo`, { who: 'tda', ifMatch: 4 });
+      expect([no.status, no.body.code, no.body.detail]).toEqual([409, 'CONFLICT_STALE_REVISION', { undo: 'UNDO_CHANGED' }]);
+      expect(await verRow(a)).toMatchObject({ state: 'edit', snapshotId: null });
+      expect((await req('GET', `/approvals/${d}`, { who: 'tda' })).body).toMatchObject({ step: 'rejected', rev: 4 });
+    });
+
+    it('[F-642][BH-model-504] 클라이언트 사건 감사 — 204 · 감사 글은 서버가(시스템 · 모델 이름 = DB) · sysCode · 권한 403 · 범위 밖 404 · 횟수 제한 409 reason rate', async () => {
+      const a = await mkArea('사건영역');
+      const ev = (who: string, body: Record<string, unknown>) => req('POST', '/audit/client-events', { who, body });
+      const ok = await ev('tmod', { event: 'model.discard_leave', areaId: a, ver: 1, unsaved: 0, keepWhy: '  브라우저 저장소 가득  ' });
+      expect(ok.status, ok.raw).toBe(204);
+      const rows = await pg.db.select({ act: AE.act, target: AE.target, why: AE.why, kind: AE.kind, sysCode: AE.sysCode, actorId: AE.actorId }).from(AE).where(eq(AE.target, 'ERP 시스템 · 사건영역 v1'));
+      expect(rows).toEqual([{ act: '저장 안 된 편집 버리고 이동', target: 'ERP 시스템 · 사건영역 v1', why: '편집 1건 · 브라우저 저장소 가득', kind: 'work', sysCode: 'ERP', actorId: 'tmod' }]);
+      // 입력 이름 칸은 받지 않는다(감사 위조 방지) · 모르는 사건 400
+      expect((await ev('tmod', { event: 'model.discard_leave', areaId: a, ver: 1, unsaved: 2, sys: '가짜' })).body.code).toBe('VALIDATION_MALFORMED');
+      expect((await ev('tmod', { event: 'model.delete_all', areaId: a, ver: 1, unsaved: 2 })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'event' });
+      // 권한 — 조회자(역할 없음) 가드 403 · 다른 시스템 모델러(외주 — 조회 범위 밖) 404 · 없는 버전 404
+      expect((await ev('tview', { event: 'model.discard_leave', areaId: a, ver: 1, unsaved: 1 })).body.code).toBe('FORBIDDEN');
+      expect((await ev('tother', { event: 'model.discard_leave', areaId: a, ver: 1, unsaved: 1 })).body.code).toBe('NOT_FOUND');
+      expect((await ev('tmod', { event: 'model.discard_leave', areaId: a, ver: 9, unsaved: 1 })).body.code).toBe('NOT_FOUND');
+      expect((await ev('tmod', { event: 'model.discard_leave', areaId: randomUUID(), ver: 1, unsaved: 1 })).body.code).toBe('NOT_FOUND');
+      // 횟수 제한 — 같은 사람 · 같은 사건 60초에 30건(앞의 1건 포함), 31번째는 409 · 기록하지 않음
+      for (let i = 0; i < 29; i++) expect((await ev('tmod', { event: 'model.discard_leave', areaId: a, ver: 1, unsaved: i })).status).toBe(204);
+      const over = await ev('tmod', { event: 'model.discard_leave', areaId: a, ver: 1, unsaved: 1 });
+      expect([over.status, over.body.code, over.body.detail]).toEqual([409, 'CONFLICT_STATE', { reason: 'rate' }]);
+      expect((await pg.db.select({ id: AE.id }).from(AE).where(eq(AE.target, 'ERP 시스템 · 사건영역 v1'))).length).toBe(30);
+      // 다른 사람은 따로 센다
+      expect((await ev('tmod2', { event: 'model.discard_leave', areaId: a, ver: 1, unsaved: 1 })).status).toBe(204);
+    });
+  });
 });

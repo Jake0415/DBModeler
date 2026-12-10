@@ -12,7 +12,7 @@ import type { ApplyProblem } from './apply.port.js';
  *
  * 전제 조건(부르는 쪽 = approvals.service가 보장 — apply.port.ts와 같은 꼴):
  *   1. 같은 트랜잭션 핸들(tx) — 포트는 트랜잭션을 열거나 커밋하지 않는다. 포트가 던지면 문서 전이 · 이력 · 감사 · outbox까지 모두 롤백된다.
- *   2. 문서 행 업무 잠금을 이미 잡았다(appr.documents FOR UPDATE) → 그다음 버전 행을 잠근다(잠금 순서: 문서 → 버전 — 교착 없음).
+ *   2. 업무 잠금을 이미 잡았다 — 버전 행(FOR UPDATE) → 문서 행(appr.documents FOR UPDATE), 설계 §13.4 한 순서(approvals.service 클래스 주석 · TP3005-R1-01). 포트가 버전 행을 다시 잠가도 바로 통과.
  *   3. 실행자 재검사 · apprTransition 판정이 끝났다(허용). 문서는 아직 쓰지 않았다(step · rev 그대로).
  *
  * 나눔:
@@ -47,6 +47,11 @@ export interface ModelEffectsPort {
   confirm(tx: DbTx, doc: ModelEffectDoc): Promise<{ ver: number }>;
   /** model.version_edit — 반려 · 회수: 버전 review → edit · snapshot_id 비움 + NOTIFY edit(편집 재개) */
   backToEdit(tx: DbTx, doc: ModelEffectDoc, act: 'reject' | 'withdraw'): Promise<{ ver: number }>;
+  /**
+   * model.version_review — 모델 반려 [실행 취소](T-P3-005 · F-690): 버전 edit → review · snapshot_id = 문서 사본 + NOTIFY review(편집 잠금 복원).
+   * 반려 뒤 그대로일 때만 — 버전이 edit · 사본 없음 · 묶기(freeze) 없음 · 사본 순번 뒤 갱신 없음. 아니면 false(부르는 쪽이 UNDO_CHANGED — 전부 롤백).
+   */
+  backToReview(tx: DbTx, doc: ModelEffectDoc): Promise<boolean>;
 }
 
 const conflict = (reason: string, detail: Record<string, unknown> = {}) => fail('CONFLICT_STATE', { action: '처리' }, { detail: { reason, ...detail } });
@@ -95,6 +100,28 @@ export class ModelEffectsService implements ModelEffectsPort {
     await tx.execute(sql`update model.model_versions set state = ${t.to}, snapshot_id = null, rev = rev + 1, updated_at = now() where area_id = ${area}::uuid and ver = ${ver}`);
     await this.notify(tx, doc, area, ver, 'edit', t.to);
     return { ver };
+  }
+
+  async backToReview(tx: DbTx, doc: ModelEffectDoc): Promise<boolean> {
+    if (!doc.area || doc.modelVer === null || !doc.snapshotId) return false;
+    // ① 버전 행 잠금(이 문장만) — 잠금을 기다리는 사이 커밋된 편집을 ②가 보게 한다(TP3005-02: 한 문장이면 문장 시작 시점 스냅숏의 순번으로 판정한다)
+    const { rows } = await tx.execute<{ state: ModelVersionState; snapshot_id: string | null; frozen_seq: string | number | null }>(
+      sql`select v.state, v.snapshot_id, v.frozen_seq from model.model_versions v where v.area_id = ${doc.area}::uuid and v.ver = ${doc.modelVer} for update`,
+    );
+    const v = rows[0];
+    if (!v || v.state !== 'edit' || v.snapshot_id !== null || v.frozen_seq !== null) return false;
+    // ② 잠근 뒤 별도 문장(READ COMMITTED — 새 스냅숏)으로 사본 순번 · 최신 편집 순번
+    const { rows: seqs } = await tx.execute<{ snap_seq: string | number | null; max_seq: string | number | null }>(
+      sql`select (select s.seq from model.snapshots s where s.id = ${doc.snapshotId}::uuid) as snap_seq,
+            (select max(u.seq) from model.ydoc_updates u where u.area_id = ${doc.area}::uuid and u.ver = ${doc.modelVer}) as max_seq`,
+    );
+    const q = seqs[0];
+    if (!q || q.snap_seq === null) return false;
+    // 반려 뒤 편집이 있었다(사본 순번 뒤 갱신) — 되돌리면 그 편집이 결재 사본과 어긋난다(부르는 쪽이 UNDO_CHANGED · 전부 롤백)
+    if (q.max_seq !== null && Number(q.max_seq) > Number(q.snap_seq)) return false;
+    await tx.execute(sql`update model.model_versions set state = 'review', snapshot_id = ${doc.snapshotId}::uuid, rev = rev + 1, updated_at = now() where area_id = ${doc.area}::uuid and ver = ${doc.modelVer}`);
+    await this.notify(tx, doc, doc.area, doc.modelVer, 'review', 'review');
+    return true;
   }
 
   /** 문서의 (영역, 버전) 행을 잠그고 review인지 — 없거나 다른 상태면 409(전부 롤백) */

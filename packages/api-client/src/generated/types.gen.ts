@@ -19,7 +19,7 @@ export type ApiError = {
     /**
      * packages/domain ERROR_CODES 중 하나
      */
-    code: 'AUTH_REQUIRED' | 'AUTH_INVALID_CREDENTIALS' | 'AUTH_ACCOUNT_LOCKED' | 'AUTH_ACCOUNT_STOPPED' | 'AUTH_ACCOUNT_EXPIRED' | 'AUTH_TEMP_PASSWORD_EXPIRED' | 'AUTH_PASSWORD_MISMATCH' | 'AUTH_PASSWORD_WEAK' | 'AUTH_PASSWORD_SAME' | 'SESSION_EXPIRED' | 'SESSION_REVOKED' | 'SESSION_PASSWORD_CHANGE_REQUIRED' | 'SESSION_ORIGIN_MISMATCH' | 'SESSION_ACTOR_MISMATCH' | 'FORBIDDEN' | 'FORBIDDEN_SCOPE' | 'FORBIDDEN_STALE_PERMISSION' | 'FORBIDDEN_SELF_ROLE_CHANGE' | 'VALIDATION_REQUIRED_INPUT' | 'VALIDATION_REQUIRED_SELECT' | 'VALIDATION_FORMAT' | 'VALIDATION_FILE_TYPE' | 'VALIDATION_FILE_TOO_LARGE' | 'VALIDATION_MALFORMED' | 'NOT_FOUND' | 'CONFLICT_STALE_REVISION' | 'CONFLICT_DUPLICATE' | 'CONFLICT_STATE' | 'IMPORT_PLAN_CHANGED' | 'IMPORT_BLOCKED' | 'CONFLICT_GATE_BLOCKED' | 'CONFLICT_FROZEN' | 'VALIDATION_MODEL_CHECK' | 'ALIGN_BASIS_CHANGED' | 'RESTORE_PLAN_CHANGED' | 'LOCK_HELD' | 'SERVER_INTERNAL' | 'SERVER_UNAVAILABLE' | 'SERVER_AUDIT_FAILED';
+    code: 'AUTH_REQUIRED' | 'AUTH_INVALID_CREDENTIALS' | 'AUTH_ACCOUNT_LOCKED' | 'AUTH_ACCOUNT_STOPPED' | 'AUTH_ACCOUNT_EXPIRED' | 'AUTH_TEMP_PASSWORD_EXPIRED' | 'AUTH_PASSWORD_MISMATCH' | 'AUTH_PASSWORD_WEAK' | 'AUTH_PASSWORD_SAME' | 'SESSION_EXPIRED' | 'SESSION_REVOKED' | 'SESSION_PASSWORD_CHANGE_REQUIRED' | 'SESSION_ORIGIN_MISMATCH' | 'SESSION_ACTOR_MISMATCH' | 'FORBIDDEN' | 'FORBIDDEN_SCOPE' | 'FORBIDDEN_STALE_PERMISSION' | 'FORBIDDEN_SELF_ROLE_CHANGE' | 'VALIDATION_REQUIRED_INPUT' | 'VALIDATION_REQUIRED_SELECT' | 'VALIDATION_FORMAT' | 'VALIDATION_FILE_TYPE' | 'VALIDATION_FILE_TOO_LARGE' | 'VALIDATION_MALFORMED' | 'NOT_FOUND' | 'CONFLICT_STALE_REVISION' | 'CONFLICT_DUPLICATE' | 'CONFLICT_STATE' | 'IMPORT_PLAN_CHANGED' | 'IMPORT_BLOCKED' | 'CONFLICT_GATE_BLOCKED' | 'CONFLICT_FROZEN' | 'VALIDATION_MODEL_CHECK' | 'ALIGN_BASIS_CHANGED' | 'RESTORE_PLAN_CHANGED' | 'DICT_BATCH_CHANGED' | 'LOCK_HELD' | 'SERVER_INTERNAL' | 'SERVER_UNAVAILABLE' | 'SERVER_AUDIT_FAILED';
     /**
      * 화면이 쓰는 추가 값(개인정보 · 내부 경로 금지)
      */
@@ -54,6 +54,26 @@ export type ApprovalActions = {
     reject: boolean;
     rejectItems: boolean;
     withdraw: boolean;
+};
+
+/**
+ * 엑셀 일괄 문서(T-P3-101 · appr.documents.batch_id) — 결재함 표시 · 업로드 이력 연결 · 행 숫자(domain DictBatchDocSub — 결과 화면 · 알림과 같은 값). 바구니 문서는 batch 칸이 null
+ */
+export type ApprovalBatchRef = {
+    fileName: string;
+    id: string;
+    kind: 'word' | 'domain' | 'term' | 'code';
+    no: string;
+    part: number;
+    sub: {
+        chg: number;
+        conflict: number;
+        ex: number;
+        hold: number;
+        new: number;
+        pick: number;
+        unuse: number;
+    };
 };
 
 /**
@@ -130,6 +150,10 @@ export type ApprovalDetail = {
      * 모델 문서: 신청 시점 미준수 수 — 기록 없으면 null
      */
     bad?: number | null;
+    /**
+     * 엑셀 일괄 문서면 묶음(선택 칸 — 없거나 null이면 바구니 문서)
+     */
+    batch?: ApprovalBatchRef | null;
     cc: Array<string>;
     /**
      * 모델 문서: 신청 시점 모델 검증 — 기록 없으면 null(화면 ‘신청 시점 기록 없음’)
@@ -235,9 +259,9 @@ export type ApprovalExItem = {
 
 export type ApprovalHistoryEntry = {
     /**
-     * 이력 act. submit = 신청, approve · reject · reject_items · withdraw · recheck_fail = 사용자 요청 행위(전이표). 서버가 남기는 이력(요청 act로는 받지 않음 — T-P2-605a): attach_final = 자기 승인으로 최종 단계를 붙임 — 그 자기 승인 승인과 같은 트랜잭션, step da · who = 승인자 · why = 자기 승인한 문서는 최종 승인을 거칩니다(R-02) · label 자기 승인 — 최종 승인 단계 추가(F-438). biz_unassigned = 업무 검토 단계로 넘어갔는데 결재할 수 있는 할당자(approversFor biz)가 0명 — 그 전이와 같은 트랜잭션, step biz · who = 그 전이를 만든 승인자 · label 업무 검토 담당자 없음 — 할당 필요(FB-7). final_unassigned = 최종 승인 단계로 넘어갔는데 결재할 수 있는 사람(approversFor final)이 0명 — 그 전이를 만든 승인과 같은 트랜잭션, step final · who = 그 승인자 · label 최종 승인 담당자 없음 — 담당 지정 필요(목업 approvals.html 917줄, BH-approvals-118 · T-P2-G6F15). comment = 의견(POST /approvals/{id}/comments — 결재에 영향 없음: 단계 · 상태 · rev를 바꾸지 않는다. step = 그때 문서 단계 · who = 쓴 사람 · why = 의견 글 · label 의견, 목업 699 · 731줄, BH-approvals-090). act comment 행은 상세 · 목록의 결재 참여(열람) 판정과 ‘처리함’ 목록에서 세지 않는다 — 참여로 세는 행은 @neodb/domain APPR_PART_ACTS(approve · reject · reject_items · withdraw · recheck_fail)뿐이다(신청 submit · 서버 이력 attach_final · biz_unassigned · final_unassigned도 세지 않는다). 서버는 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)에 넣는 이력(ApprovalDoc.hist)과 목록 SQL의 ‘이미 처리한 사람’ 조건을 이 묶음의 행으로만 만든다(목업: 의견은 d.comments에 따로 두고 열람 판정은 d.hist만 본다 — approvals.html 699 · 773줄, app.js 1679줄).
+     * 이력 act. submit = 신청, approve · reject · reject_items · withdraw · recheck_fail = 사용자 요청 행위(전이표). 서버가 남기는 이력(요청 act로는 받지 않음 — T-P2-605a): attach_final = 자기 승인으로 최종 단계를 붙임 — 그 자기 승인 승인과 같은 트랜잭션, step da · who = 승인자 · why = 자기 승인한 문서는 최종 승인을 거칩니다(R-02) · label 자기 승인 — 최종 승인 단계 추가(F-438). biz_unassigned = 업무 검토 단계로 넘어갔는데 결재할 수 있는 할당자(approversFor biz)가 0명 — 그 전이와 같은 트랜잭션, step biz · who = 그 전이를 만든 승인자 · label 업무 검토 담당자 없음 — 할당 필요(FB-7). final_unassigned = 최종 승인 단계로 넘어갔는데 결재할 수 있는 사람(approversFor final)이 0명 — 그 전이를 만든 승인과 같은 트랜잭션, step final · who = 그 승인자 · label 최종 승인 담당자 없음 — 담당 지정 필요(목업 approvals.html 917줄, BH-approvals-118 · T-P2-G6F15). comment = 의견(POST /approvals/{id}/comments — 결재에 영향 없음: 단계 · 상태 · rev를 바꾸지 않는다. step = 그때 문서 단계 · who = 쓴 사람 · why = 의견 글 · label 의견, 목업 699 · 731줄, BH-approvals-090). act comment 행은 상세 · 목록의 결재 참여(열람) 판정과 ‘처리함’ 목록에서 세지 않는다 — 참여로 세는 행은 @neodb/domain APPR_PART_ACTS(approve · reject · reject_items · withdraw · recheck_fail)뿐이다(신청 submit · 서버 이력 attach_final · biz_unassigned · final_unassigned도 세지 않는다). 서버는 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)에 넣는 이력(ApprovalDoc.hist)과 목록 SQL의 ‘이미 처리한 사람’ 조건을 이 묶음의 행으로만 만든다(목업: 의견은 d.comments에 따로 두고 열람 판정은 d.hist만 본다 — approvals.html 699 · 773줄, app.js 1679줄). · undo = 처리 [실행 취소](T-P3-004 — why = 되돌린 결정 문구, 되돌린 결정 행은 그대로 남는다)
      */
-    act: 'submit' | 'approve' | 'reject' | 'reject_items' | 'withdraw' | 'recheck_fail' | 'attach_final' | 'biz_unassigned' | 'final_unassigned' | 'comment';
+    act: 'submit' | 'approve' | 'reject' | 'reject_items' | 'withdraw' | 'recheck_fail' | 'attach_final' | 'biz_unassigned' | 'final_unassigned' | 'comment' | 'undo';
     at: string;
     /**
      * 대리 처리면 원 담당자
@@ -403,6 +427,16 @@ export type ApprovalPolicyUpdate = {
     why: string;
 };
 
+/**
+ * 반려 표시 재검사 요청(F-828) — 검사에서 뺄 항목 키(화면의 반려 · 반려 표시 항목)
+ */
+export type ApprovalRecheckBody = {
+    /**
+     * 뺄 항목 키(ApprovalItem.key) — 빈 배열 = 반려되지 않은 항목 전부
+     */
+    exclude: Array<string>;
+};
+
 export type ApprovalRecheckCount = {
     block: number;
     warn: number;
@@ -534,6 +568,10 @@ export type ApprovalStep = 'da' | 'biz' | 'final' | 'done' | 'rejected' | 'withd
 
 export type ApprovalSummary = {
     area: string | null;
+    /**
+     * 엑셀 일괄 문서면 묶음(선택 칸 — 없거나 null이면 바구니 문서)
+     */
+    batch?: ApprovalBatchRef | null;
     createdAt: string;
     doneAt: string | null;
     /**
@@ -807,6 +845,32 @@ export type CheckpointStats = {
     relations: number;
 };
 
+/**
+ * 클라이언트 사건 — 사건 이름 + 대상(업무 영역 · 버전) + 건수 · 보관 못 한 이유. 감사 글은 서버가 만든다(clientAuditRow)
+ */
+export type ClientAuditEvent = {
+    /**
+     * 업무 영역
+     */
+    areaId: string;
+    /**
+     * @neodb/domain CLIENT_AUDIT_EVENTS 키
+     */
+    event: 'model.discard_leave';
+    /**
+     * 서버 저장 · 브라우저 보관을 못 한 이유(빈 값 · 없음 = ‘서버 미저장’)
+     */
+    keepWhy?: string;
+    /**
+     * 버린 편집 건수(0이면 1건으로 적는다 — 목업 Math.max(unsaved, 1))
+     */
+    unsaved: number;
+    /**
+     * 편집하던 모델 버전
+     */
+    ver: number;
+};
+
 export type CommonEdition = {
     baseDate: string;
     codes: number;
@@ -1066,6 +1130,182 @@ export type DdlView = {
     tables?: Array<DdlTable>;
 };
 
+/**
+ * code 신청 값(F-387 · T-P3-004) — 반영 칸 = @neodb/rules DICT_AFTER_FIELDS['code'](신청 검사 · 반영이 같은 표 · 같은 형식 dictAfterProblems). 표 밖 키는 반영하지 않는다(받아도 무시 — 옛 화면 호환으로 거부하지 않음).
+ */
+export type DictAfterCode = {
+    /**
+     * 변경: 바뀐 영문약어
+     */
+    abbr?: string;
+    allowedRaw?: string;
+    codeType?: string;
+    description?: string;
+    eng?: string;
+    forbidden?: Array<string>;
+    /**
+     * 변경: 바뀐 이름
+     */
+    name?: string;
+    orgName?: string;
+    /**
+     * 적용 범위 — 'common' · 'system' · 빈 값 · null(최종 값 = @neodb/rules finalDictScope)
+     */
+    scope?: string | null;
+    structure?: 'flat' | 'tree';
+    synonyms?: Array<string>;
+    targetSystem?: string | null;
+    /**
+     * 코드값(참조 — 서버가 따로 푼다)
+     */
+    values?: Array<{
+        [key: string]: unknown;
+    }>;
+    /**
+     * 미사용 · 삭제 사유 메모(반영 칸 아님)
+     */
+    why?: string;
+    [key: string]: unknown;
+};
+
+/**
+ * domain 신청 값(F-387 · T-P3-004) — 반영 칸 = @neodb/rules DICT_AFTER_FIELDS['domain'](신청 검사 · 반영이 같은 표 · 같은 형식 dictAfterProblems). 표 밖 키는 반영하지 않는다(받아도 무시 — 옛 화면 호환으로 거부하지 않음).
+ */
+export type DictAfterDomain = {
+    /**
+     * 변경: 바뀐 영문약어
+     */
+    abbr?: string;
+    allowed?: string;
+    classId?: string | null;
+    dataType?: string;
+    description?: string;
+    encryptMethod?: string | null;
+    encrypted?: boolean;
+    eng?: string;
+    forbidden?: Array<string>;
+    groupId?: string | null;
+    length?: number | null;
+    /**
+     * 변경: 바뀐 이름
+     */
+    name?: string;
+    personal?: boolean;
+    protectLevel?: string | null;
+    scale?: number | null;
+    /**
+     * 적용 범위 — 'common' · 'system' · 빈 값 · null(최종 값 = @neodb/rules finalDictScope)
+     */
+    scope?: string | null;
+    showFmt?: string;
+    storeFmt?: string;
+    synonyms?: Array<string>;
+    targetSystem?: string | null;
+    unit?: string;
+    /**
+     * 미사용 · 삭제 사유 메모(반영 칸 아님)
+     */
+    why?: string;
+    [key: string]: unknown;
+};
+
+/**
+ * entity-term 신청 값(F-387 · T-P3-004) — 반영 칸 = @neodb/rules DICT_AFTER_FIELDS['entity-term'](신청 검사 · 반영이 같은 표 · 같은 형식 dictAfterProblems). 표 밖 키는 반영하지 않는다(받아도 무시 — 옛 화면 호환으로 거부하지 않음).
+ */
+export type DictAfterEntityTerm = {
+    /**
+     * 변경: 바뀐 영문약어
+     */
+    abbr?: string;
+    description?: string;
+    eng?: string;
+    forbidden?: Array<string>;
+    /**
+     * 변경: 바뀐 이름
+     */
+    name?: string;
+    parts?: Array<string>;
+    /**
+     * 적용 범위 — 'common' · 'system' · 빈 값 · null(최종 값 = @neodb/rules finalDictScope)
+     */
+    scope?: string | null;
+    synonyms?: Array<string>;
+    targetSystem?: string | null;
+    /**
+     * 미사용 · 삭제 사유 메모(반영 칸 아님)
+     */
+    why?: string;
+    [key: string]: unknown;
+};
+
+/**
+ * term 신청 값(F-387 · T-P3-004) — 반영 칸 = @neodb/rules DICT_AFTER_FIELDS['term'](신청 검사 · 반영이 같은 표 · 같은 형식 dictAfterProblems). 표 밖 키는 반영하지 않는다(받아도 무시 — 옛 화면 호환으로 거부하지 않음).
+ */
+export type DictAfterTerm = {
+    /**
+     * 변경: 바뀐 영문약어
+     */
+    abbr?: string;
+    allowed?: string;
+    description?: string;
+    /**
+     * 도메인 이름(참조 — 서버가 따로 푼다)
+     */
+    dom?: string;
+    eng?: string;
+    forbidden?: Array<string>;
+    /**
+     * 변경: 바뀐 이름
+     */
+    name?: string;
+    parts?: Array<string>;
+    /**
+     * 적용 범위 — 'common' · 'system' · 빈 값 · null(최종 값 = @neodb/rules finalDictScope)
+     */
+    scope?: string | null;
+    showFmt?: string;
+    storeFmt?: string;
+    synonyms?: Array<string>;
+    targetSystem?: string | null;
+    /**
+     * 미사용 · 삭제 사유 메모(반영 칸 아님)
+     */
+    why?: string;
+    [key: string]: unknown;
+};
+
+/**
+ * word 신청 값(F-387 · T-P3-004) — 반영 칸 = @neodb/rules DICT_AFTER_FIELDS['word'](신청 검사 · 반영이 같은 표 · 같은 형식 dictAfterProblems). 표 밖 키는 반영하지 않는다(받아도 무시 — 옛 화면 호환으로 거부하지 않음).
+ */
+export type DictAfterWord = {
+    /**
+     * 변경: 바뀐 영문약어
+     */
+    abbr?: string;
+    description?: string;
+    dupReason?: string | null;
+    eng?: string;
+    entitySuffix?: string | null;
+    entityWord?: boolean;
+    forbidden?: Array<string>;
+    isFormat?: boolean;
+    /**
+     * 변경: 바뀐 이름
+     */
+    name?: string;
+    /**
+     * 적용 범위 — 'common' · 'system' · 빈 값 · null(최종 값 = @neodb/rules finalDictScope)
+     */
+    scope?: string | null;
+    synonyms?: Array<string>;
+    targetSystem?: string | null;
+    /**
+     * 미사용 · 삭제 사유 메모(반영 칸 아님)
+     */
+    why?: string;
+    [key: string]: unknown;
+};
+
 export type DictChange = {
     act: 'add' | 'change' | 'retire' | 'delete';
     /**
@@ -1081,6 +1321,10 @@ export type DictChange = {
      * 신청번호
      */
     docId: string;
+    /**
+     * (선택 · T-P3-004 · F-437) 호출자가 그 결재 문서(docId)를 열람할 수 있는가(@neodb/rules canUserSeeDoc). false면 신청번호만 보이고 링크하지 않는다(번호는 사전 변경 내역 공개 범위 — F-437 판정 ‘번호만 허용’)
+     */
+    docVisible?: boolean;
     fields: Array<DictChangeField>;
     /**
      * 항목 이름(반영 뒤)
@@ -1688,6 +1932,10 @@ export type DictHistoryEntry = {
      */
     docId: string;
     /**
+     * (선택 · T-P3-004 · F-437) 호출자가 그 결재 문서(docId)를 열람할 수 있는가(@neodb/rules canUserSeeDoc). false면 신청번호만 보이고 링크하지 않는다
+     */
+    docVisible?: boolean;
+    /**
      * 반영 동작
      */
     op: 'add' | 'change' | 'retire' | 'delete';
@@ -1865,14 +2113,12 @@ export type DictRelations = {
     words: DictRelationList;
 };
 
-export type DictRequestItem = {
+export type DictRequestItem = unknown & {
     abbr?: string;
     /**
-     * 신청 값(영문명 · 설명 · 이음동의어 · 금칙어 · 타입 등 — 신청 검사가 본다, 키 = 사전 상세와 같은 camelCase). 반영 칸 표 = @neodb/rules DICT_AFTER_FIELDS(신청 검사 · 반영이 같은 표 — 표에 없는 키는 반영하지 않는다), 칸 형식 = dictAfterProblems(정수 칸은 0 ~ 2147483647 — F-402). 적용 범위(BH-dictionary-069 · 105 · 118, D-073 · F-693 · F-801): 다섯 종류 모두(단어 · 용어 · 엔터티 용어 · 도메인 · 코드) scope(common | system) · targetSystem(시스템 코드 — system이면 필수, common이면 null)을 싣는다 — 각 표의 scope · target_system(0022)에 반영된다. 최종 값 = @neodb/rules finalDictScope(빈 값 → 신규 common · 변경은 원본), 판정 = dictScopeProblems(신청 · 반영 같은 함수 — F-414). 도메인은 groupId · classId(도메인 그룹 · 분류 id — F-398)도 반영 칸이다.
+     * 신청 값(영문명 · 설명 · 이음동의어 · 금칙어 · 타입 등 — 신청 검사가 본다, 키 = 사전 상세와 같은 camelCase). 반영 칸 표 = @neodb/rules DICT_AFTER_FIELDS(신청 검사 · 반영이 같은 표 — 표에 없는 키는 반영하지 않는다), 칸 형식 = dictAfterProblems(정수 칸은 0 ~ 2147483647 — F-402). 적용 범위(BH-dictionary-069 · 105 · 118, D-073 · F-693 · F-801): 다섯 종류 모두(단어 · 용어 · 엔터티 용어 · 도메인 · 코드) scope(common | system) · targetSystem(시스템 코드 — system이면 필수, common이면 null)을 싣는다 — 각 표의 scope · target_system(0022)에 반영된다. 최종 값 = @neodb/rules finalDictScope(빈 값 → 신규 common · 변경은 원본), 판정 = dictScopeProblems(신청 · 반영 같은 함수 — F-414). 도메인은 groupId · classId(도메인 그룹 · 분류 id — F-398)도 반영 칸이다. 종류별 칸 · 형식(F-387 · T-P3-004): kind에 맞는 DictAfter* 스키마(allOf if/then — 다른 종류의 칸은 그 종류에서 보지 않는다).
      */
-    after?: {
-        [key: string]: unknown;
-    };
+    after?: DictAfterWord | DictAfterDomain | DictAfterTerm | DictAfterEntityTerm | DictAfterCode;
     /**
      * 용어: 도메인 이름
      */
@@ -2942,6 +3188,10 @@ export type ModelVersionSummary = {
      */
     docId: string | null;
     /**
+     * (선택 · T-P3-004 · F-741) 호출자가 docId 결재 문서를 열람할 수 있는가(@neodb/rules canUserSeeDoc — 결재 상세와 같은 판정). docId는 D-063 규칙 그대로 두고 링크 여부만 이 칸으로 — 화면이 문서마다 approvalsGet(200/404)으로 판정하던 것을 대신한다. docId가 null이면 false
+     */
+    docVisible?: boolean;
+    /**
      * edit에서 고정 중(또는 만료 해제 전)일 때만
      */
     freeze: ModelFreeze | null;
@@ -3216,10 +3466,34 @@ export type SnapshotItemRow = unknown & {
     column: string;
     desc: string;
     entity: string;
+    /**
+     * (선택 · T-P3-004 · F-754) 엔터티 자체의 비교 결과 — add(새 엔터티) · change(엔터티명 · 테이블명 · 정의 중 바뀜) · same · del(기준에만 있음 — 그 엔터티의 del 행)
+     */
+    entityChange?: SnapshotItemChange;
+    /**
+     * (선택 · T-P3-004 · F-754) 이 행 엔터티의 정의(설명) — 엔터티 머리 줄(목업 approvals.html 589줄)
+     */
+    entityDesc?: string;
     entityId: string;
+    /**
+     * (선택 · T-P3-004 · F-754) 엔터티 행 전 값 전체 — entityChange = change일 때만 싣는다(비교 기준 짝 엔터티의 엔터티명 · 테이블명 · 정의). 화면은 바뀐 칸만 골라 ‘엔터티명 · 테이블명 · 정의 바뀜 (v(N-1): …)’로 보인다(목업 589줄)
+     */
+    entityWas?: {
+        desc: string;
+        entity: string;
+        table: string;
+    };
     len: number | null;
+    /**
+     * (선택 · T-P3-004 · BH-approvals-166) 같은 컬럼명을 지우고 다시 추가 — change = add 행인데 같은 엔터티(안정 id 짝) 기준 쪽에 짝 없는 같은 물리명 컬럼(대소문자 무시)이 있다. 화면 ‘재추가’ 배지(운영 데이터 확인 필요). 칸 없음 = false
+     */
+    readd?: boolean;
     scale: number | null;
     table: string;
+    /**
+     * (선택 · T-P3-004 · BH-approvals-166) 같은 테이블명을 지우고 다시 만듦 — 이 행의 엔터티가 기준 쪽에 짝이 없는데(새 엔터티) 짝 없는 기준 엔터티에 같은 테이블명이 있다. 화면 엔터티 머리 ‘같은 테이블명을 지우고 다시 만듦 — 운영 데이터 확인 필요’. 같은 엔터티의 모든 행이 같은 값. 칸 없음 = false
+     */
+    tableReadd?: boolean;
     /**
      * 논리 타입 축약(V · N · D …)
      */
@@ -4342,6 +4616,70 @@ export type ApprovalsCommentResponses = {
 
 export type ApprovalsCommentResponse = ApprovalsCommentResponses[keyof ApprovalsCommentResponses];
 
+export type ApprovalsRecheckData = {
+    body: ApprovalRecheckBody;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 신청번호
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/approvals/{id}/recheck';
+};
+
+export type ApprovalsRecheckErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ApprovalsRecheckError = ApprovalsRecheckErrors[keyof ApprovalsRecheckErrors];
+
+export type ApprovalsRecheckResponses = {
+    /**
+     * 항목별 문제(신청 순서 · 검사한 항목만)
+     */
+    200: ApprovalRecheckDict;
+};
+
+export type ApprovalsRecheckResponse = ApprovalsRecheckResponses[keyof ApprovalsRecheckResponses];
+
 export type ApprovalsRejectData = {
     body: ApprovalRejectBody;
     headers: {
@@ -4477,6 +4815,74 @@ export type ApprovalsRejectItemsResponses = {
 };
 
 export type ApprovalsRejectItemsResponse = ApprovalsRejectItemsResponses[keyof ApprovalsRejectItemsResponses];
+
+export type ApprovalsUndoData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 신청번호
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/approvals/{id}/undo';
+};
+
+export type ApprovalsUndoErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type ApprovalsUndoError = ApprovalsUndoErrors[keyof ApprovalsUndoErrors];
+
+export type ApprovalsUndoResponses = {
+    /**
+     * 되돌림 — 결정 전 단계의 문서
+     */
+    200: ApprovalDetail;
+};
+
+export type ApprovalsUndoResponse = ApprovalsUndoResponses[keyof ApprovalsUndoResponses];
 
 export type ApprovalsWithdrawData = {
     body: ApprovalWithdrawBody;
@@ -5983,6 +6389,65 @@ export type ModelVersionsSetWorkResponses = {
 };
 
 export type ModelVersionsSetWorkResponse = ModelVersionsSetWorkResponses[keyof ModelVersionsSetWorkResponses];
+
+export type AuditClientEventData = {
+    body: ClientAuditEvent;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/audit/client-events';
+};
+
+export type AuditClientEventErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type AuditClientEventError = AuditClientEventErrors[keyof AuditClientEventErrors];
+
+export type AuditClientEventResponses = {
+    /**
+     * 감사에 남김
+     */
+    204: void;
+};
+
+export type AuditClientEventResponse = AuditClientEventResponses[keyof AuditClientEventResponses];
 
 export type AuditLogListEventsData = {
     body?: never;

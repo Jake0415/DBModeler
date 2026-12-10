@@ -102,17 +102,39 @@ export const delegActive = (x: Actor, today: string): boolean =>
 export const delegatorsOf = (ctx: RulesCtx, u: Actor): Actor[] =>
   ctx.users.filter((x) => x.id !== u.id && delegActive(x, ctx.today) && x.deleg!.to === u.id);
 
+/** 이 사람이 자기 자격으로(위임 없이) 이 문서의 이 단계를 처리할 수 있는가 — 자기 승인 정책 · 독립성 포함 */
+export function canUserActDirect(ctx: RulesCtx, u: Actor | undefined, d: ApprovalDoc, step: Step): boolean {
+  return usable(u, ctx.today) && actSelf(ctx, u, d, step);
+}
+
+/** 대리인 자신의 조건: 같은 결재 역할 · 임시 비밀번호 아님 · 업무 검토면 그 영역 할당(F7-02) */
+function agentOk(ctx: RulesCtx, u: Actor, d: ApprovalDoc, step: Step): boolean {
+  const role = (STEP_ROLE as Record<string, 'da' | 'biz' | 'owner' | undefined>)[step];
+  if (u.pwTemp || !role || !u.roles.includes(role)) return false;
+  return step !== 'biz' || canUser(ctx, u, 'appr.biz', { doc: d });
+}
+
+/** 위임한 사람 x(이미 이 사람에게 위임 중)의 직접 자격으로 대리할 수 있는가 — 자기 신청 아님 · 최종 단계 독립성 */
+const viaDelegator = (ctx: RulesCtx, u: Actor, x: Actor, d: ApprovalDoc, step: Step): boolean =>
+  actSelf(ctx, x, d, step) && d.req !== u.id && (step === 'da' || !daIds(d).includes(u.id)) && (step !== 'final' || !bizIds(d).includes(u.id));
+
+/**
+ * 이 사람이 바로 그 원 담당자(origId)의 위임으로 이 단계를 대리할 수 있는가 — 원 담당자가 지금 이 사람에게 위임 중이고
+ * 원 담당자 자신이 직접 처리할 수 있어야 한다(원 담당자가 받은 다른 위임 · 대리인 자신의 직접 자격은 세지 않는다 — TP3004-R1-01 · 29 R-08).
+ */
+export function canUserActFor(ctx: RulesCtx, u: Actor | undefined, origId: string, d: ApprovalDoc, step: Step): boolean {
+  if (!usable(u, ctx.today) || !agentOk(ctx, u, d, step)) return false;
+  const orig = delegatorsOf(ctx, u).find((x) => x.id === origId);
+  return !!orig && viaDelegator(ctx, u, orig, d, step);
+}
+
 /** 이 사람이 이 문서의 이 단계를 처리할 수 있는가 — 자기 승인 정책 · 위임 · 독립성 포함 (29 R-02 · R-06 · R-08) */
 export function canUserAct(ctx: RulesCtx, u: Actor | undefined, d: ApprovalDoc, step: Step): boolean {
   if (!usable(u, ctx.today)) return false;
   if (actSelf(ctx, u, d, step)) return true;
   // 대리: 같은 결재 역할 · 임시 비밀번호 아님 · 자기 신청 아님 · 최종 단계 독립성
-  const role = (STEP_ROLE as Record<string, 'da' | 'biz' | 'owner' | undefined>)[step];
-  if (u.pwTemp || !role || !u.roles.includes(role)) return false;
-  if (step === 'biz' && !canUser(ctx, u, 'appr.biz', { doc: d })) return false; // 업무 검토 대리인도 그 영역 할당 (F7-02)
-  return delegatorsOf(ctx, u).some(
-    (x) => actSelf(ctx, x, d, step) && d.req !== u.id && (step === 'da' || !daIds(d).includes(u.id)) && (step !== 'final' || !bizIds(d).includes(u.id)),
-  );
+  if (!agentOk(ctx, u, d, step)) return false;
+  return delegatorsOf(ctx, u).some((x) => viaDelegator(ctx, u, x, d, step));
 }
 
 /** 대리로 처리하면 원 담당자, 직접이면 null */

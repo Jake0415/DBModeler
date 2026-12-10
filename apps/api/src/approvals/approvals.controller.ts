@@ -1,8 +1,8 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Post, Put, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, Post, Put, Query, Req, Res, SetMetadata } from '@nestjs/common';
 import { ApiBody, ApiCreatedResponse, ApiHeader, ApiOkResponse, ApiOperation, ApiParam, ApiQuery } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Actor } from '@neodb/domain';
-import { Can, CurrentActor } from '../auth/guards.js';
+import { CAN, Can, CurrentActor } from '../auth/guards.js';
 import { Errors } from '../common/error-meta.js';
 import { ref } from '../openapi/schemas.js';
 import { APPROVALS_OPS as OPS } from './approvals-contract.js';
@@ -159,6 +159,35 @@ export class ApprovalsController {
   @Post('approvals/:id/comments')
   comment(@CurrentActor() me: Actor, @Param('id') id: string, @Body() body: unknown, @Req() req: FastifyRequest) {
     return this.svc.comment(me, id, body, origin(req));
+  }
+
+  // 처리 [실행 취소](T-P3-005 · BH-approvals-131 · 132 · F-690 · D-097) — 결재 권한 묶음(승인 · 반려와 같은 가드). 그 결정을 한 사람 · 5분 · done 거부는 서비스(apprUndo)
+  @Can('appr.da', 'appr.biz', 'appr.final')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'NOT_FOUND', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_MALFORMED', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
+  @ApiOperation({ tags: ['approvals'], summary: OPS.approvalsUndo.summary, description: OPS.approvalsUndo.description })
+  @ApiParam(OPS.approvalsUndo.params.id)
+  @ApiHeader(OPS.approvalsUndo.params['If-Match'])
+  @ApiOkResponse({ description: '되돌림 — 결정 전 단계의 문서', schema: ref('ApprovalDetail') })
+  @HttpCode(200)
+  @Post('approvals/:id/undo')
+  undo(
+    @CurrentActor() me: Actor, @Param('id') id: string, @Headers('if-match') ifMatch: string | undefined,
+    @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    return withEtag(reply, this.svc.undo(me, id, ifMatch, origin(req)));
+  }
+
+  // 반려 표시 재검사(T-P3-005 · F-828) — 읽기 전용(본문이 있어 POST). 열람 권한 dict.view + 문서 열람 판정(볼 수 없으면 404)
+  @SetMetadata(CAN, ['dict.view']) // 계약 x-perm이 배열 [dict.view](사전 문서 열람 묶음) — @Can 하나는 글자로 내보내므로 배열 그대로 둔다
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'NOT_FOUND', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'CONFLICT_STATE', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['approvals'], summary: OPS.approvalsRecheck.summary, description: OPS.approvalsRecheck.description })
+  @ApiParam(OPS.approvalsRecheck.params.id)
+  @ApiBody({ schema: ref('ApprovalRecheckBody') })
+  @ApiOkResponse({ description: '항목별 문제(신청 순서 · 검사한 항목만)', schema: ref('ApprovalRecheckDict') })
+  @HttpCode(200)
+  @Post('approvals/:id/recheck')
+  recheck(@CurrentActor() me: Actor, @Param('id') id: string, @Body() body: unknown) {
+    return this.svc.recheck(me, id, body);
   }
 
   @Can('settings')

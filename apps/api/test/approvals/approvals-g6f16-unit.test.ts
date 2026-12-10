@@ -2,7 +2,7 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 import { APPR_PART_ACTS, type Actor } from '@neodb/domain';
 import { canUserSeeDoc, type RulesCtx } from '@neodb/rules';
-import { clauseSql, toApprovalDoc, type DocRow, type HistRow } from '../../src/approvals/approvals.sql.js';
+import { APPR_REV_ACTS, clauseSql, toApprovalDoc, type DocRow, type HistRow } from '../../src/approvals/approvals.sql.js';
 
 // T-P2-G6F16 단위 — 열람 판정의 ‘참여’는 결재 행위 행(APPR_PART_ACTS)만(조각 approvalsGet · approvalsList · approvalsComment 설명 문장)
 const render = (s: ReturnType<typeof clauseSql>) => new PgDialect().sqlToQuery(s);
@@ -30,8 +30,12 @@ describe('[T-P2-G6F16] 결재 참여 판정(APPR_PART_ACTS)', () => {
 
   it('[BH-approvals-090][TPG6F15-01] 목록 SQL의 ‘이미 처리한 사람’ 조건도 같은 묶음의 act만', () => {
     const q = render(clauseSql({ histHas: 'u1' }));
-    expect(q.sql).toMatch(/h\.who = \$1 and h\.act = any\(/);
-    expect(q.params).toEqual(['u1', ...APPR_PART_ACTS]);
+    // 실행 취소(T-P3-005 · TP3004-R1-02): 실행 취소되지 않은 결재 행위 수 > 0 — 세는 act는 같은 묶음(APPR_PART_ACTS)만, 승인 · 반려는 다음 rev 행이 undo가 아님,
+    // 항목별 반려는 같은 op_id의 승인이 되돌려지지 않음(apprLiveHist와 같은 답)
+    expect(q.sql).toMatch(/count\(\*\) filter \(where h\.act = any\(array\[.*\]::text\[\]\)\s+and \(h\.act not in \('approve', 'reject'\) or coalesce/);
+    expect(q.sql).toMatch(/h\.op_id is null or not exists \(select 1 from "appr"\."doc_history" a where a\.doc_id = h\.doc_id and a\.id > h\.id and a\.op_id = h\.op_id and a\.who = h\.who/);
+    expect(q.sql).toMatch(/from "appr"\."doc_history" h where h\.doc_id = .* and h\.who = \$\d+\) > 0/);
+    expect(q.params).toEqual([...APPR_PART_ACTS, ...APPR_REV_ACTS, 'undo', ...APPR_REV_ACTS, 'undo', 'u1']);
   });
 });
 

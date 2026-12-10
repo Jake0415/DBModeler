@@ -11,7 +11,7 @@ import { pickAfter } from './apply.sql.js';
 const LABEL: Record<string, string> = {
   type: '문서 종류', basket: '바구니', title: '제목', why: '사유', cc: '참조자', items: '항목', step: '단계', finalDict: '사전 신청 최종 승인', selfAppr: '자기 승인',
   key: '항목 키', kind: '항목 종류', op: '신청 동작', itemId: '항목 ID', itemVer: '항목 버전', name: '이름', abbr: '영문약어', dom: '도메인', parts: '구성 단어',
-  dupReason: '중복 허용 사유', after: '신청 값', 'If-Match': 'If-Match', 'Idempotency-Key': 'Idempotency-Key', box: '결재함', cursor: '커서', limit: '건수',
+  dupReason: '중복 허용 사유', after: '신청 값', exclude: '제외 항목', 'If-Match': 'If-Match', 'Idempotency-Key': 'Idempotency-Key', box: '결재함', cursor: '커서', limit: '건수',
 };
 const label = (f: string) => LABEL[f.replace(/^items\[\d+\]\./, '')] ?? f;
 export const malformed = (field?: string) => fail('VALIDATION_MALFORMED', undefined, field ? { field } : {});
@@ -137,19 +137,23 @@ export function parseApprovalCreate(v: unknown): ApprovalCreateInput {
 
 /* ---------- 결재 행위 ---------- */
 
-export interface ApprActBodyInput { step?: LineStep; why?: string; items?: string[] }
+/** opId = 처리 id(선택 · TP3004-R1-02 — 반려 표시 + 승인을 한 번의 처리로 할 때 두 요청에 같은 UUID. 이력 op_id로 남긴다 · 소문자) */
+export interface ApprActBodyInput { step?: LineStep; why?: string; items?: string[]; opId?: string }
 
 /**
  * 행위별 본문 — 모양(모르는 칸 · 형식 · 길이)만 여기서 본다. 사유 필수 · 항목 필수는 판정 순서(rev → 끝남 → 단계 → 전이표 → 행위자 → 사유 → 항목)를 지키려고
  * 전이표(apprTransition — REASON_REQUIRED · ITEMS_REQUIRED)가 판정한다. 공백만인 사유는 빈 사유('')로 넘긴다.
  */
 export function parseActBody(act: Exclude<ApprAct, 'recheck_fail'>, v: unknown): ApprActBodyInput {
-  const allowed = act === 'withdraw' ? ['why'] : act === 'reject_items' ? ['step', 'why', 'items'] : ['step', 'why'];
+  const allowed = act === 'withdraw' ? ['why'] : act === 'reject_items' ? ['step', 'why', 'items', 'opId'] : act === 'approve' ? ['step', 'why', 'opId'] : ['step', 'why'];
   const o = body(v ?? {}, allowed);
   const s = step(o);
   const why = str(o, 'why', APPR_REASON_MAX);
   const items = act === 'reject_items' ? strList(o, 'items', 1000) : undefined;
-  return { ...(s ? { step: s } : {}), ...(why !== undefined ? { why } : {}), ...(items ? { items } : {}) };
+  // 처리 id — uuid 형식이 아니면 400 VALIDATION_FORMAT(field opId — 조각 ApprovalActBody · ApprovalRejectItemsBody)
+  if (o.opId !== undefined && (typeof o.opId !== 'string' || !AREA_UUID_RE.test(o.opId))) throw badFormat('opId');
+  const opId = typeof o.opId === 'string' ? o.opId.toLowerCase() : undefined;
+  return { ...(s ? { step: s } : {}), ...(why !== undefined ? { why } : {}), ...(items ? { items } : {}), ...(opId ? { opId } : {}) };
 }
 
 /* ---------- 의견(approvalsComment — T-P2-G6F16) ---------- */
@@ -170,6 +174,23 @@ export function parseCommentBody(v: unknown): string {
   const text = apprCommentText(raw);
   if (text === null) throw commentFail(raw.length > APPR_COMMENT_MAX ? `의견은 ${APPR_COMMENT_MAX}자까지 입력할 수 있습니다` : '의견을 입력해야 합니다');
   return text;
+}
+
+/* ---------- 반려 표시 재검사(F-828 · 조각 ApprovalRecheckBody) ---------- */
+
+/** 검사하지 않았습니다 — 조각 approvalsRecheck 400 예시 문구 */
+export const RECHECK_UNKNOWN_MSG = '검사하지 않았습니다. 문서에 없는 항목이 있습니다. 문서를 새로 읽은 뒤 다시 하세요';
+const RECHECK_EXCLUDE_MAX = 1000;
+const RECHECK_KEY_MAX = 64;
+/** { exclude: string[] } — 배열 아님 · 칸 · 길이 · 중복 · 개수 위반은 400 VALIDATION_FORMAT(field exclude), 본문 모양이 틀리면 VALIDATION_MALFORMED */
+export function parseRecheckBody(v: unknown): string[] {
+  const o = body(v, ['exclude']);
+  const ex = o.exclude;
+  if (ex === undefined) throw badFormat('exclude');
+  if (!Array.isArray(ex) || ex.length > RECHECK_EXCLUDE_MAX) throw badFormat('exclude');
+  if (ex.some((k) => typeof k !== 'string' || !k || k.length > RECHECK_KEY_MAX || k.includes('\u0000'))) throw badFormat('exclude');
+  if (new Set(ex).size !== ex.length) throw badFormat('exclude', '같은 항목 키가 두 번 있습니다');
+  return ex as string[];
 }
 
 /* ---------- 결재 정책 ---------- */

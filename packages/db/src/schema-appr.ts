@@ -1,7 +1,8 @@
 import { sql } from 'drizzle-orm';
-import { bigint, bigserial, boolean, check, foreignKey, index, integer, jsonb, pgSchema, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, bigserial, boolean, check, foreignKey, index, integer, jsonb, pgSchema, primaryKey, smallint, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { dict } from './schema-dict.js';
 import { snapshots } from './schema-snapshots.js';
+import { dictBatches } from './schema-dict-batch.js';
 
 /**
  * appr · outbox 스키마 + dict.item_reservations(T-P2-201, 설계 §4.2 appr 표 · §13.4 전이표 · 사전 항목 예약 · §13.5 outbox · MD-41 결재 정책).
@@ -18,7 +19,9 @@ export const APPR_DOC_TYPES_DB = ['dict', 'model'] as const;
 export const APPR_STEPS_DB = ['da', 'biz', 'final', 'done', 'rejected', 'withdrawn'] as const;
 export const APPR_REVIEW_STEPS_DB = ['da', 'biz', 'final'] as const;
 /** 이력 act — domain APPR_HIST_ACTS(사용자 요청 행위 + 서버 이력 attach_final · biz_unassigned(T-P2-605a) · final_unassigned + 의견 comment(T-P2-G6F15 · 0018)) + 신청 submit */
-export const APPR_ACTS_DB = ['approve', 'reject', 'reject_items', 'withdraw', 'recheck_fail', 'attach_final', 'biz_unassigned', 'final_unassigned', 'comment', 'submit'] as const;
+export const APPR_ACTS_DB = ['approve', 'reject', 'reject_items', 'withdraw', 'recheck_fail', 'attach_final', 'biz_unassigned', 'final_unassigned', 'comment', 'undo', 'submit'] as const;
+/** 결정 행 act — 처리 id(op_id)를 문서마다 한 번만 쓰는 행(0026 doc_history_op_uq · domain APPR_UNDO_ACTS와 같은 값 — TP3004-R2-01) */
+export const APPR_DECISION_ACTS_DB = ['approve', 'reject'] as const;
 export const APPR_ITEM_STATUS_DB = ['pending', 'rejected', 'applied'] as const;
 export const DICT_KINDS_DB = ['word', 'domain', 'term', 'entity-term', 'code'] as const;
 export const DICT_ITEM_OPS_DB = ['add', 'change', 'retire', 'delete'] as const;
@@ -96,8 +99,17 @@ export const documents = appr.table(
      * 602(확정 신청)가 문서를 넣을 때 한 번 쓰고, 그 뒤 바꾸기 · 지우기 · 나중에 채우기는 트리거 appr.documents_submit_meta_guard가 막는다(0012 SQL).
      */
     submitMeta: jsonb('submit_meta').$type<Record<string, unknown>>(),
+    /**
+     * 엑셀 일괄 문서(T-P3-101 · 0023) — 사전 문서가 업로드 묶음에서 왔으면 묶음 id · 부분 번호(W1은 0, 07 §4 신청 단위). 있으면 ‘엑셀 일괄’ 문서 종류
+     * (domain APPR_DICT_SOURCES excel — 결재함 표시 · 묶음 숫자 · 업로드 이력 연결), 없으면 바구니(직접 등록). key = dict:batch:<업로드 번호>:<부분>.
+     */
+    batchId: uuid('batch_id'),
+    batchPart: smallint('batch_part'),
   },
   (t) => [
+    foreignKey({ name: 'documents_batch_fk', columns: [t.batchId], foreignColumns: [dictBatches.id] }),
+    index('documents_batch_idx').on(t.batchId),
+    check('documents_batch_ck', sql`(${t.batchId} is null) = (${t.batchPart} is null) and (${t.batchId} is null or (${t.type} = 'dict' and ${t.batchPart} >= 0))`),
     uniqueIndex('documents_key_open_uq').on(t.key).where(sql`${t.step} in ${list(APPR_REVIEW_STEPS_DB)}`),
     index('documents_req_idx').on(t.req),
     index('documents_step_idx').on(t.step, t.createdAt),
@@ -146,6 +158,8 @@ export const docItems = appr.table(
   },
   (t) => [
     primaryKey({ name: 'doc_items_pkey', columns: [t.docId, t.key] }),
+    // F-366(T-P3-004 · 0025): 항목별 변경 내역 · 그 항목의 진행 중 신청 찾기 — (종류, 사전 항목 ID). 신규(add) 행은 item_id가 없어 뺀다
+    index('doc_items_item_idx').on(t.kind, t.itemId).where(sql`${t.itemId} is not null`),
     check('doc_items_kind_ck', sql`${t.kind} in ${list(DICT_KINDS_DB)}`),
     check('doc_items_op_ck', sql`${t.op} in ${list(DICT_ITEM_OPS_DB)}`),
     check('doc_items_status_ck', sql`${t.status} in ${list(APPR_ITEM_STATUS_DB)}`),
@@ -170,10 +184,17 @@ export const docHistory = appr.table(
     why: text('why').notNull().default(''),
     /** 항목별 반려 대상 항목 키 */
     items: text('items').array().notNull().default(sql`'{}'::text[]`),
+    /**
+     * 처리 id(0025 · TP3004-R1-02) — 한 번의 처리(반려 표시 + 승인)로 남긴 행들이 같은 uuid(요청 본문 opId). 단독 처리 · 0025 전 행은 NULL.
+     * 실행 취소는 되돌릴 승인과 같은 op_id의 reject_items만 복원한다(@neodb/rules apprUndoWithItems · apprLiveHist — 되돌릴 결정은 이 표의 id로 찾는다 · TP3004-R3-01).
+     * 한 처리 id는 결정 하나에만(0026 · TP3004-R2-01) — 결정 행(approve · reject)의 (doc_id, op_id)는 유일(doc_history_op_uq · 위반 23505 → 서버 409 CONFLICT_STATE · OP_ID_USED).
+     */
+    opId: uuid('op_id'),
   },
   (t) => [
     index('doc_history_doc_idx').on(t.docId, t.at),
     index('doc_history_who_idx').on(t.who),
+    uniqueIndex('doc_history_op_uq').on(t.docId, t.opId).where(sql`${t.opId} is not null and ${t.act} in ${list(APPR_DECISION_ACTS_DB)}`),
     check('doc_history_step_ck', sql`${t.step} in ${list(APPR_STEPS_DB)}`),
     check('doc_history_act_ck', sql`${t.act} in ${list(APPR_ACTS_DB)}`),
   ],

@@ -39,7 +39,7 @@ const NINE = ['tadm', 'tda', 'tda2', 'tmod', 'tmodin', 'town', 'taud', 'tview', 
 /** 시험용 반영 포트(T-P2-203 대신) — 받은 입력을 기록하고 정한 결과를 돌려준다 */
 class FakeApply implements ApprApplyPort {
   calls: ApplyInput[] = [];
-  next: ApplyResult = { ok: true, applied: [] };
+  next: ApplyResult = { ok: true, applied: [], impacts: [] };
   async applyFinal(_tx: unknown, input: ApplyInput): Promise<ApplyResult> { this.calls.push(input); return this.next; }
   /** 마지막이 아닌 승인의 재검사(T-P2-G6F11) — 이 가짜는 늘 통과 */
   async recheck(): Promise<[]> { return []; }
@@ -399,7 +399,7 @@ describe('통합: 결재 API(T-P2-202)', () => {
         expect(r.status).toBe(409);
         expect(r.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { recheck: [{ key: 'w-재검사단어' }] } });
       } finally {
-        fake.next = { ok: true, applied: [] };
+        fake.next = { ok: true, applied: [], impacts: [] };
       }
       expect(await docRow(d.id)).toMatchObject({ step: 'final', rev: 2 });
       expect((await histOf(d.id)).at(-1)).toMatchObject({ act: 'recheck_fail', step: 'final', who: 'town', why: 'w-재검사단어: 같은 이름이 이미 반영됨' });

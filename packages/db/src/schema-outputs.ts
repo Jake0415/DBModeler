@@ -13,13 +13,41 @@ import { snapshots } from './schema-snapshots.js';
  */
 export const outputs = pgSchema('outputs');
 
-export const EXPORT_KINDS_DB = ['ddl', 'table_def'] as const;
+export const EXPORT_KINDS_DB = ['ddl', 'table_def', 'compliance', 'term_usage', 'pii_cols', 'erd', 'model_review', 'change_log'] as const;
+/** T-P3-501 전에 있던 종류 — format 칸을 비워 둘 수 있다(기존 행 · 기존 API 코드, 비우면 그 종류의 첫 형식) */
+export const EXPORT_LEGACY_KINDS_DB = ['ddl', 'table_def'] as const;
+export const EXPORT_FORMATS_DB = ['sql', 'xlsx', 'pdf', 'png', 'svg', 'html'] as const;
+/** 종류:형식 짝(@neodb/domain EXPORT_KIND_FORMATS — 목업 FMT) */
+export const EXPORT_KIND_FORMATS_DB = [
+  'ddl:sql', 'table_def:xlsx', 'table_def:pdf', 'compliance:xlsx', 'term_usage:xlsx', 'pii_cols:xlsx', 'pii_cols:pdf',
+  'erd:pdf', 'erd:png', 'erd:svg', 'model_review:xlsx', 'change_log:xlsx', 'change_log:html',
+] as const;
+/** 선택한 테이블 상한 · 사유 길이 상한(@neodb/domain EXPORT_PICK_MAX · EXPORT_REASON_MAX) */
+export const EXPORT_PICK_MAX_DB = 2000;
+export const EXPORT_REASON_MAX_DB = 500;
 export const EXPORT_STATUSES_DB = ['queued', 'running', 'done', 'failed'] as const;
 export const EXPORT_BASIS_KINDS_DB = ['confirmed', 'review'] as const;
 export const DDL_PRESETS_DB = ['create', 'alter'] as const;
 export const EXPORT_DBMS_DB = ['Oracle', 'Tibero', 'PostgreSQL', 'MySQL'] as const;
-/** 앱 계정이 UPDATE할 수 있는 칸(0009 GRANT UPDATE(…)) */
-export const EXPORT_UPDATABLE_COLS = ['status', 'file_key', 'file_sha256', 'bytes', 'line_count'] as const;
+/** 앱 계정이 UPDATE할 수 있는 칸(0009 GRANT UPDATE(…) + 0024 render_meta · render_nonce) */
+export const EXPORT_UPDATABLE_COLS = ['status', 'file_key', 'file_sha256', 'bytes', 'line_count', 'render_meta', 'render_nonce'] as const;
+/** 렌더 일회 토큰 nonce 모양(@neodb/domain ERD_RENDER_NONCE_RE — base64url 22 ~ 64자) */
+export const ERD_RENDER_NONCE_PATTERN_DB = '^[A-Za-z0-9_-]{22,64}$';
+/**
+ * 렌더 메타 칸 → jsonb 형식(F-1014 · T-P3-004 — @neodb/domain ErdRenderMeta · ERD_RENDER_META_KEYS와 같다, 시험이 비교).
+ * 완료 ERD 행은 이 칸이 모두 있어야 하고 쪽 수는 1 이상, 그 밖 행(진행 중 · 실패 · 다른 종류)에는 새 render_meta를 쓸 수 없다.
+ * DB 검사는 트리거 outputs.exports_erd_meta(0025 — 새 메타 기록 · 완료 전환만, 0024 기간 진행 중 행의 기존 메타는 그대로 둔 갱신 허용).
+ */
+export const ERD_RENDER_META_TYPES_DB = {
+  pages: ['number'],
+  paper: ['string'],
+  orient: ['string'],
+  widthMm: ['number'],
+  heightMm: ['number'],
+  widthPx: ['number', 'null'],
+  heightPx: ['number', 'null'],
+  rendererVer: ['number'],
+} as const;
 
 const inList = (xs: readonly string[]) => sql.raw(`(${xs.map((x) => `'${x}'`).join(', ')})`);
 
@@ -56,6 +84,17 @@ export const outputExports = outputs.table(
     /** 개인정보 컬럼 목록(29 R-14 — 있으면 사유 필수). API piiCols = 개수 */
     piiCols: text('pii_cols').array().notNull().default(sql`'{}'::text[]`),
     reason: text('reason'),
+    /** T-P3-501 — 파일 형식(EXPORT_FORMATS_DB). 비어 있으면 그 종류의 첫 형식(T-P3-501 전 종류만 — exports_format_ck) */
+    format: text('format', { enum: EXPORT_FORMATS_DB }),
+    /** T-P3-501 범위 ‘선택한 테이블’(F-808) — 엔터티 id 목록, 빈 배열 = 업무 영역 전체 */
+    entityIds: text('entity_ids').array().notNull().default(sql`'{}'::text[]`),
+    /** T-P3-501 ERD 렌더 결과 메타(@neodb/domain ErdRenderMeta — 쪽 수 · 크기). worker가 done으로 바꿀 때 채운다 */
+    renderMeta: jsonb('render_meta').$type<Record<string, unknown>>(),
+    /**
+     * TP3501-01 렌더 일회 토큰 nonce(ERD만) — worker가 running으로 바꾸는 UPDATE에서 넣고, 렌더 입력 API가 첫 사용 때
+     * ERD_RENDER_CONSUME_SQL 한 줄로 비운다(1행 = 통과, 0행 = 이미 소비 · 다른 export · running 아님). API에 내보내지 않는다
+     */
+    renderNonce: text('render_nonce'),
     by: text('by').notNull(),
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
     status: text('status', { enum: EXPORT_STATUSES_DB }).notNull().default('queued'),
@@ -81,6 +120,16 @@ export const outputExports = outputs.table(
     check('exports_done_ck', sql`${t.status} <> 'done' or (${t.fileSha256} is not null and ${t.bytes} is not null)`),
     check('exports_file_name_ck', sql`length(btrim(${t.fileName})) between 1 and 255`),
     check('exports_by_ck', sql`length(btrim(${t.by})) > 0`),
+    check(
+      'exports_format_ck',
+      sql`(${t.format} is null and ${t.kind} in ${inList(EXPORT_LEGACY_KINDS_DB)}) or (${t.kind} || ':' || coalesce(${t.format}, '')) in ${inList(EXPORT_KIND_FORMATS_DB)}`,
+    ),
+    check('exports_entity_ids_ck', sql`cardinality(${t.entityIds}) <= ${sql.raw(String(EXPORT_PICK_MAX_DB))} and array_position(${t.entityIds}, null) is null`),
+    check('exports_pii_kind_reason_ck', sql`${t.kind} <> 'pii_cols' or length(btrim(coalesce(${t.reason}, ''))) > 0`),
+    // 사유 길이(EXPORT_REASON_MAX_DB)는 표 CHECK가 아니라 INSERT 트리거 outputs.exports_reason_len(0024 — TP3501-03): 0009가 허용한 긴 옛 사유가 있어도 적용 · 상태 전이가 막히지 않게
+    check('exports_render_nonce_ck', sql`${t.renderNonce} is null or (${t.kind} = 'erd' and ${t.renderNonce} ~ ${sql.raw(`'${ERD_RENDER_NONCE_PATTERN_DB}'`)})`),
+    // F-1014 렌더 메타(exports_erd_meta_ck)는 표 CHECK가 아니라 트리거 outputs.exports_erd_meta(0025 — TP3004-03): CHECK는 OLD를 볼 수 없어
+    // 0024 기간에 메타가 들어간 진행 중 행의 nonce 갱신 · 실패 전환까지 막는다. 트리거는 새 메타 기록 · 완료 전환만 검사(ERD_RENDER_META_TYPES_DB와 같은 칸 · 형식)
   ],
 );
 
@@ -89,12 +138,14 @@ export const outputExports = outputs.table(
  * 바꿔 쓰는 칸: snapshotHash = 'sha256:' + snapshot_hash(@neodb/domain snapHashLabel) · namingTemplate = { id: naming_template_id, ver: naming_template_ver } ·
  * piiCols = cardinality(pii_cols)(목록은 감사 · 사유 판단에 쓰고 응답은 개수) · at = ISO 시각 ·
  * byName(선택 칸, F-439) = by로 iam 사용자를 조인해 얻는 이름(표 칸이 아님 — 원천 칸 by, 계정이 지워졌으면 생략).
+ * T-P3-501: format = coalesce(format, 그 종류의 첫 형식) · entityIds = entity_ids(빈 배열이면 null — 업무 영역 전체) · renderMeta = render_meta.
  */
 export const EXPORT_API_COLUMNS = {
   id: ['id'], kind: ['kind'], systemCode: ['system_code'], areaId: ['area_id'], ver: ['ver'], basisKind: ['basis_kind'], docId: ['doc_id'],
   snapshotHash: ['snapshot_hash'], dbms: ['dbms'], preset: ['preset'], options: ['options'], typeRulesVer: ['type_rules_ver'],
   namingTemplate: ['naming_template_id', 'naming_template_ver'], rendererVer: ['renderer_ver'], fileName: ['file_name'], fileSha256: ['file_sha256'],
   bytes: ['bytes'], lineCount: ['line_count'], piiCols: ['pii_cols'], reason: ['reason'], by: ['by'], byName: ['by'], at: ['at'], status: ['status'],
+  format: ['format'], entityIds: ['entity_ids'], renderMeta: ['render_meta'],
 } as const satisfies Record<string, readonly string[]>;
 /** API에 내보내지 않는 칸 — 스냅샷 id(해시와 짝 · 외래 키) · 파일 저장 키(내부 경로) */
-export const EXPORT_INTERNAL_COLUMNS = ['snapshot_id', 'file_key'] as const;
+export const EXPORT_INTERNAL_COLUMNS = ['snapshot_id', 'file_key', 'render_nonce'] as const;

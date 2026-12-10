@@ -50,10 +50,10 @@ const OPS = ALL_OPS.filter((o) => !PENDING_OPS.includes(String(o.op.operationId)
 const got = (o: { path: string; method: string }) => paths(exported)[o.path]?.[o.method];
 
 describe('[T-P2-202] approvals 계약 조각 ↔ 내보낸 OpenAPI 문서', () => {
-  it('조각의 operation 10개가 같은 경로 · 메서드 · operationId · x-perm으로 문서에 있다', () => {
+  it('[F-690][F-828] 조각의 operation 12개(실행 취소 · 반려 표시 재검사 포함)가 같은 경로 · 메서드 · operationId · x-perm으로 문서에 있다', () => {
     expect(OPS.map((o) => o.op.operationId)).toEqual([
       'approvalsCreate', 'approvalsList', 'approvalsGet', 'approvalsApprove', 'approvalsReject', 'approvalsRejectItems', 'approvalsWithdraw', 'approvalsComment',
-      'approvalsGetPolicy', 'approvalsUpdatePolicy',
+      'approvalsGetPolicy', 'approvalsUpdatePolicy', 'approvalsUndo', 'approvalsRecheck',
     ]);
     expect(ALL_OPS.map((o) => String(o.op.operationId)).filter((id) => !OPS.some((o) => o.op.operationId === id))).toEqual(PENDING_OPS);
     for (const o of OPS) {

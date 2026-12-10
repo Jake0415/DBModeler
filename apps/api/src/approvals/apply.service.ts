@@ -12,7 +12,7 @@ import { AFTER_WARN_KEY, addValues, allocOrgIds, applyBizKey, changeSet, codeVal
 const I = schema.docItems, R = schema.itemReservations, D = schema.documents, CV = schema.codeValues;
 const OP_NAME = { add: '추가', change: '변경', retire: '사용 중지', delete: '삭제' } as const;
 
-export type ApplyOk = Extract<ApplyResult, { ok: true }> & { impacts: ApplyImpact[] };
+export type ApplyOk = Extract<ApplyResult, { ok: true }>;
 
 /**
  * 반영 포트 구현(T-P2-203 — APPR_APPLY, 설계 §5.1 · §13.4 · §13.5). 사전 문서 마지막 승인의 ‘재검사 · 반영 · 변경 내역 · 예약 해제 · 감사 · outbox’.

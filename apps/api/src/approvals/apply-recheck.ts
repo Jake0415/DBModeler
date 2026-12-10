@@ -1,4 +1,4 @@
-import { DICT_KIND_NAME, type DictItemOp, type DictKind } from '@neodb/domain';
+import { DICT_KIND_NAME, type DictApplyImpact, type DictItemOp, type DictKind } from '@neodb/domain';
 import { dictScopeProblems, finalDictScope, reserveNorm } from '@neodb/rules';
 import type { CheckProblem } from '@neodb/domain';
 import type { ApplyProblem } from './apply.port.js';
@@ -57,14 +57,8 @@ export interface ApplyFacts {
   dependents: Map<string, { n: number; names: string[] }>;
 }
 
-export interface ApplyImpact {
-  key: string;
-  kind: DictKind;
-  itemId: string;
-  name: string;
-  dependents: number;
-  names: string[];
-}
+/** 반영 영향 한 줄(F-366 · T-P3-005) — 계약 @neodb/domain DictApplyImpact 그대로(칸을 따로 두지 않는다) */
+export type ApplyImpact = DictApplyImpact;
 
 export const factKey = (...parts: string[]): string => parts.join('\u0000');
 /** 신규 · 이름 변경 중복 키 — @neodb/rules reserveNorm(예약 키와 같은 정규화) */

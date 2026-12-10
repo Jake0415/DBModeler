@@ -36,7 +36,7 @@ describe('결재 계약 상수', () => {
   it('[F-438][FB-7][R-02] 서버가 남기는 이력 act는 사용자 요청 행위와 나뉜다 — 전이표 · 요청 act에 없다', () => {
     expect(APPR_SYS_ACTS).toEqual(['attach_final', 'biz_unassigned', 'final_unassigned']);
     expect(APPR_NOTE_ACTS).toEqual(['comment']);
-    expect(APPR_HIST_ACTS).toEqual([...APPR_ACTS, ...APPR_SYS_ACTS, ...APPR_NOTE_ACTS]);
+    expect(APPR_HIST_ACTS).toEqual([...APPR_ACTS, ...APPR_SYS_ACTS, ...APPR_NOTE_ACTS, 'undo']); // T-P3-004 처리 [실행 취소] 이력
     for (const a of APPR_NOTE_ACTS) expect((APPR_ACTS as readonly string[]).includes(a), a).toBe(false);
     for (const a of APPR_SYS_ACTS) expect((APPR_ACTS as readonly string[]).includes(a), a).toBe(false);
   });

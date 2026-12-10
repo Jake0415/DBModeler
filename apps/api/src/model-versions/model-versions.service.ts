@@ -22,7 +22,7 @@ import {
 } from './model-versions.sql.js';
 import { filterItemRows, snapshotItemRows, type SnapshotItemRow } from './snapshot-items.js';
 import { runSubmit } from './submit-flow.js';
-import { snapshotDocAccess } from './visible-doc.js';
+import { docVisibleOf, snapshotDocAccess } from './visible-doc.js';
 import { WORK_ACTION, WORK_AUDIT_WHY, workDoneNotifyTo, workSetOutcome } from './work-state.js';
 
 /** 쓰기 요청 출처 — 감사 IP · 세션 rev · 요청 id(collab RPC X-Request-Id) */
@@ -41,6 +41,8 @@ export interface ModelVersionSummaryDto {
   ver: number; state: ModelVersionState; baseVer: number | null; rev: number;
   freeze: { state: 'open' | 'frozen' | 'expired'; seq: number; at: string; by: string; expiresAt: string } | null;
   snapshot: ModelSnapshotMeta | null; docId: string | null;
+  /** 호출자가 docId 문서를 열람할 수 있나(F-741 · 계약 ModelVersionSummary.docVisible) */
+  docVisible: boolean;
   /** 작성 상태 기록 — 없으면 null(계약 조각 model-work WorkVersionFields) */
   work: WorkState | null;
 }
@@ -129,9 +131,10 @@ export class ModelVersionsService {
     await this.area(this.db, ctx, me, areaId, pid, pid === 'model.submit' ? '확정 신청' : '작업 버전을 시작');
   }
 
-  private async audit(tx: DbTx, me: Actor, ip: string | null, a: { act: string; target: string; why: string; before?: AuditValues | null; after?: AuditValues | null }, verb: string) {
+  /** sysCode = 그 영역의 시스템 코드(F-718 · 설계 §13.6 — 감사 행에 시스템 범위). 모든 버전 동작 감사가 영역을 안다 */
+  private async audit(tx: DbTx, me: Actor, ip: string | null, a: { act: string; target: string; why: string; sysCode: string; before?: AuditValues | null; after?: AuditValues | null }, verb: string) {
     try {
-      await insertAudit(tx, { actor: { id: me.id, name: me.name }, for: null, ip, kind: 'work', act: a.act, target: a.target, why: a.why, sysCode: null, before: a.before ?? null, after: a.after ?? null });
+      await insertAudit(tx, { actor: { id: me.id, name: me.name }, for: null, ip, kind: 'work', act: a.act, target: a.target, why: a.why, sysCode: a.sysCode, before: a.before ?? null, after: a.after ?? null });
     } catch {
       throw fail('SERVER_AUDIT_FAILED', { verb });
     }
@@ -153,11 +156,14 @@ export class ModelVersionsService {
         : null;
       const base = { ver: v.ver, state: v.state, baseVer: v.baseVer, rev: Number(v.rev), freeze, work: workOfRow(v) };
       const s = v.snapshotId ? byId.get(v.snapshotId) : undefined;
-      if (!s) return { ...base, snapshot: null, docId: null };
+      if (!s) return { ...base, snapshot: null, docId: null, docVisible: false };
       // 사본 조회(getSnapshot)와 같은 규칙(TP2602-05 — snapshotDocAccess): 결재 중 제출 사본은 그 문서를 볼 수 있는 사람에게만(그 밖은 null — 화면은 마지막 확정본, §13.2 324),
       // 확정본은 모델 열람 범위로 사본 메타 · docId는 연결 문서 중 볼 수 있는 가장 최근 것(F-449)
       const access = snapshotDocAccess(ctx, me, { snapshotId: s.id, version: v, docs: docs.get(s.id) ?? [] });
-      return access ? { ...base, snapshot: metaOf(s), docId: access.docId } : { ...base, snapshot: null, docId: null };
+      // docVisible(F-741) — 그 docId 문서를 호출자가 열람할 수 있나(링크 여부)
+      return access
+        ? { ...base, snapshot: metaOf(s), docId: access.docId, docVisible: docVisibleOf(ctx, me, docs.get(s.id) ?? [], access.docId) }
+        : { ...base, snapshot: null, docId: null, docVisible: false };
     });
     const conf = vs.find((v) => v.state === 'confirmed');
     return { items, latestConfirmed: conf?.ver ?? null };
@@ -254,7 +260,7 @@ export class ModelVersionsService {
       if (r.kind === 'open') return { ver: r.ver, baseVer: r.baseVer, state: r.state, rev: Number(latest.rev), created: false };
       if (r.kind === 'create') {
         await tx.insert(MV).values({ areaId: area.id, ver: r.ver, state: r.state, baseVer: r.baseVer });
-        await this.audit(tx, me, origin.ip, { act: NEXT_VERSION_ACT, target: `${area.name} v${r.ver}`, why: `확정본 v${r.baseVer}에서 다음 작업 버전을 시작`, after: { ver: r.ver, baseVer: r.baseVer } }, '작업 버전 시작');
+        await this.audit(tx, me, origin.ip, { sysCode: area.systemCode, act: NEXT_VERSION_ACT, target: `${area.name} v${r.ver}`, why: `확정본 v${r.baseVer}에서 다음 작업 버전을 시작`, after: { ver: r.ver, baseVer: r.baseVer } }, '작업 버전 시작');
         return { ver: r.ver, baseVer: r.baseVer, state: r.state, rev: 1, created: true };
       }
       throw fail('CONFLICT_STATE', { action: '작업 버전 시작' }, { detail: { reason: r.kind, ver: r.ver, state: r.state } });
@@ -302,7 +308,7 @@ export class ModelVersionsService {
       if (!out.write) return { work: out.work, notify: [] as string[], area };
       await tx.update(MV).set(workColsOf(out.work)).where(and(eq(MV.areaId, area.id), eq(MV.ver, ver)));
       await this.audit(tx, me, origin.ip, {
-        act: workAuditAct(req.st), target: `${area.name} v${ver}`, why: WORK_AUDIT_WHY[req.st],
+        sysCode: area.systemCode, act: workAuditAct(req.st), target: `${area.name} v${ver}`, why: WORK_AUDIT_WHY[req.st],
         before: { st: workOfRow(v)?.st ?? null, rev: v.workRev }, after: { st: out.work.st, rev: out.work.rev },
       }, WORK_ACTION);
       const notify = req.st === 'done' ? workDoneNotifyTo(ctx, { area: area.id, systemCode: area.systemCode, owner: a?.owner ?? null, me }) : [];
@@ -396,7 +402,7 @@ export class ModelVersionsService {
       if (!row) return false;
       await notifyVersion(tx, { areaId: p.area.id, ver: p.v.ver, event: 'frozen', state: 'edit', seq: row.seq === null ? null : Number(row.seq), hash: row.hash, docId: null });
       await this.audit(tx, p.me, p.origin.ip, {
-        act: TAKEOVER_ACT, target: `${p.area.name} v${p.v.ver}`, why: '같은 Idempotency-Key 재시도가 중단된 이전 신청 시도의 고정을 이어받음', after: { seq: row.seq === null ? null : Number(row.seq), by: 'retry_takeover' },
+        sysCode: p.area.systemCode, act: TAKEOVER_ACT, target: `${p.area.name} v${p.v.ver}`, why: '같은 Idempotency-Key 재시도가 중단된 이전 신청 시도의 고정을 이어받음', after: { seq: row.seq === null ? null : Number(row.seq), by: 'retry_takeover' },
       }, '고정 이어받기');
       return true;
     });
@@ -452,7 +458,7 @@ export class ModelVersionsService {
           .where(and(eq(MV.areaId, p.area.id), eq(MV.ver, p.v.ver), eq(MV.freezeKey, p.fkey))).returning({ ver: MV.ver });
         if (upd.length) await notifyVersion(tx, { areaId: p.area.id, ver: p.v.ver, event: 'unfrozen', state: 'edit', seq: null, hash: null, docId: null });
         await this.audit(tx, p.me, p.origin.ip, {
-          act: SUBMIT_FAIL_ACT, target: `${p.area.name} v${p.v.ver}`, why: `${UNFREEZE_WHY[reason]} (${code})`, after: { reason, code },
+          sysCode: p.area.systemCode, act: SUBMIT_FAIL_ACT, target: `${p.area.name} v${p.v.ver}`, why: `${UNFREEZE_WHY[reason]} (${code})`, after: { reason, code },
         }, '신청 실패 기록');
         if (upd.length) return undefined;
         // 칸이 다른 신청 시도 것이면(같은 키 재시도가 이어받음) collab 고정도 그 시도 것 — unfreeze를 보내지 않는다
@@ -515,7 +521,7 @@ export class ModelVersionsService {
           rev: sql`${MV.rev} + 1`, updatedAt: sql`now()`,
         }).where(and(eq(MV.areaId, p.area.id), eq(MV.ver, v.ver)));
         await this.audit(tx, me, p.origin.ip, {
-          act: SUBMIT_ACT, target: `${p.input.title}(${id})`, why: p.input.why,
+          sysCode: p.area.systemCode, act: SUBMIT_ACT, target: `${p.input.title}(${id})`, why: p.input.why,
           after: { type: 'model', area: p.area.id, ver: v.ver, seq: f.seq, hash: snapHashLabel(b.hash), line: line.join(' → '), policyVer: policy.ver, checkVer: c.run.policy.ver },
         }, '확정 신청');
         await writeOutbox(tx, { bizKey: `appr:${id}:1:notify`, topic: 'appr.notify', payload: { docId: id, act: 'submit', from: null, to: 'da', rev: 1, req: me.id } });

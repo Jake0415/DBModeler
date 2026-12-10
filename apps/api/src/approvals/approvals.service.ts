@@ -2,11 +2,11 @@ import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { insertAudit, insertReservations, isOpenDocKeyConflict, reservationConflict, reservationRow, schema, writeOutbox, type DbTx } from '@neodb/db';
 import {
-  APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, type ApprovalModelFields, APPR_DONE_STEPS, APPR_REVIEW_STEPS, ERRORS, MODEL_CHECK_GROUPS, apprActLabel, apprDocKey, defaultCheckPolicy, type Actor, type ApprAct, type ApprApproveBlock,
+  APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, APPR_UNDO_HIST_ACT, type ApprovalModelFields, APPR_DONE_STEPS, APPR_REVIEW_STEPS, ERRORS, MODEL_CHECK_GROUPS, apprActLabel, apprDocKey, defaultCheckPolicy, type Actor, type ApprAct, type ApprApproveBlock,
   type ApprDenyReason, type AuditValues, type CheckProblem, type Dbms, type DictBasketItem, type ModelCheckGroup, type ReservationKey, type Step,
 } from '@neodb/domain';
 import {
-  apprTransition, approversFor, basketOrder, canUser, canUserAct, canUserSeeDoc, docVisibility, lineFor, lineGaps, recheckTargets, reservationKeys, reservationKeyText,
+  apprRecheckKeys, apprTransition, apprUndo, approversFor, basketOrder, canUser, canUserAct, canUserSeeDoc, docVisibility, lineFor, lineGaps, recheckTargets, reservationKeys, reservationKeyText,
   selfApprovalHasFinal, type ApprFlowDoc, type ApprTransitionResult, type PermId, type RulesCtx,
 } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
@@ -16,8 +16,9 @@ import { KIND_TABLE } from '../dict/dict.sql.js';
 import { APPR_APPLY, type ApplyProblem, type ApprApplyPort } from './apply.port.js';
 import { AFTER_WARN_KEY, beforeFields } from './apply.sql.js';
 import {
-  badFormat, docIdOrNull, encodeCursor, parseActBody, parseApprovalCreate, parseCommentBody, parseIfMatch, parseListQuery, parsePolicyUpdate, requiredSelect, type ApprListQuery, type DictRequestItemInput,
+  badFormat, docIdOrNull, encodeCursor, parseActBody, parseApprovalCreate, parseCommentBody, parseIfMatch, parseListQuery, parsePolicyUpdate, parseRecheckBody, RECHECK_UNKNOWN_MSG, required, requiredSelect, type ApprListQuery, type DictRequestItemInput,
 } from './approvals-input.js';
+import { dbNow, isDeadlock, isOpIdUsedConflict, laterDecisionOf, opIdUsedError, undoError, undoRevOf, undoTargetOf } from './undo.js';
 import {
   DOC_COLS, LIST_ORDER, afterCursor, docCounts, handledAnyOf, loadDoc, loadDocSnapshot, loadHist, loadItems, loadPolicy, loadRulesCtx, modelFieldsOf, nextApprDocId, toApprovalDoc, visibilitySql, type DocRow, type HistRow, type ItemRow, type PolicyRow,
 } from './approvals.sql.js';
@@ -103,6 +104,10 @@ export function recheckInputOf(x: Pick<ItemRow, 'key' | 'kind' | 'op' | 'itemId'
     ...(x.itemId ? { itemId: x.itemId } : {}), ...(x.itemVer ? { itemVer: x.itemVer } : {}), ...(dom ? { dom } : {}), ...(parts.length ? { parts } : {}), ...(dupReason ? { dupReason } : {}),
   };
 }
+/** 실행 취소 감사 act(조각 approvalsUndo 설명 — ‘결재 실행 취소’) */
+export const UNDO_AUDIT_ACT = '결재 실행 취소';
+/** 반려 표시 재검사 409 — 조각 approvalsRecheck 예시 문구 */
+export const RECHECK_STATE_MSG = '검사하지 않았습니다. 결재 중인 사전 신청 문서만 다시 검사할 수 있습니다';
 /** 자기 승인 감사 종류(목업 approvals.html 143줄 — ‘사유는 결재 이력과 감사 로그에 ‘자기 승인’으로 남습니다’) */
 export const SELF_APPROVE_AUDIT = '자기 승인';
 /** doc_items.after에만 두는 서버 칸 — 응답 after에는 싣지 않는다(닫힌 계약. 최상위 warnAtSubmit 노출은 계약 작업 G6F15 뒤) */
@@ -172,7 +177,13 @@ export const reservationLockText = (k: ReservationKey) => `res:${k.kind}:${reser
 
 /**
  * 결재(T-P2-202) — 상태 머신 · 트랜잭션 주인(설계 §13.5): 전이 · 이력 · 감사 · outbox · 예약 해제를 한 트랜잭션.
- * 쓰기 순서(T-P2-404 수정 2 교훈): 업무 잠금(문서 행 FOR UPDATE · 예약 키 권고 잠금) → 실행자 재검사(사용자 행 FOR SHARE 뒤 다시 읽기) → 판정 → 쓰기.
+ * 쓰기 순서(T-P2-404 수정 2 교훈): 업무 잠금 → 실행자 재검사(사용자 행 FOR SHARE 뒤 다시 읽기) → 판정 → 쓰기.
+ * 업무 잠금 순서 — 설계 §13.4, 결재 문서를 건드리는 모든 경로(신청 · 재신청 · 모델 확정 신청 · 승인 · 반려 · 항목별 반려 · 회수 · 실행 취소)가 이 한 순서(TP3005-01 · R1-01):
+ *   ① 사전 예약 키 · 바구니(doc:{key}) 권고 잠금(정렬 순서) → ② 시스템 행(FOR SHARE — 모델 확정 신청) → ③ 모델 버전 행(FOR UPDATE) → ④ 신청번호(appr:doc-id) · 결재 문서 행(FOR UPDATE)
+ *   → ⑤ 그 뒤 반영 포트 · 모델 효과 포트의 잠금(사전 행 · 판정 머리 — 이미 잡은 버전 행은 다시 잡아도 바로 통과).
+ *   문서 행을 쥔 채 앞 단계(예약 · 버전)를 기다리지 않는다 — 그러면 앞 단계를 쥔 채 문서를 기다리는 쪽과 교착해 409 대신 500이 난다.
+ *   그래서 전이 · 실행 취소는 잠그지 않고 문서를 한 번 읽어(어느 버전 · 바구니인지) 앞 단계를 먼저 잡은 뒤 문서 행을 잠근다.
+ *   안전망: 그래도 교착(40P01)이 나면 500이 아니라 계약의 409(전이 = CONFLICT_STALE_REVISION, 실행 취소 = UNDO_CHANGED)로 — 전부 롤백이라 다시 하면 된다.
  * 볼 수 없는 문서는 404(APPR_HIDDEN_ERROR). 마지막 승인의 사전 반영은 반영 포트(APPR_APPLY — 203)가 같은 트랜잭션에서.
  */
 @Injectable()
@@ -316,9 +327,11 @@ export class ApprovalsService {
    * 검사 API(POST /dictionary/check)의 권한은 넓히지 않는다 — 이 문서의 결과만, 이 문서를 볼 수 있는 사람에게(D-072). 다른 진행 중 문서의 번호는 포트가 호출자 열람 판정으로 가린다.
    * 항목별 반려된 항목은 뺀다(목업 checkDictDoc). 항목이 없는 문서는 칸을 내지 않는다. 읽기만(이력 · 상태를 바꾸지 않는다).
    */
-  private async dictRecheck(q: Db | DbTx, ctx: RulesCtx, me: Actor, d: DocRow, items: readonly ItemRow[]): Promise<ApprovalRecheckDto | undefined> {
+  private async dictRecheck(q: Db | DbTx, ctx: RulesCtx, me: Actor, d: DocRow, items: readonly ItemRow[], keys?: readonly string[]): Promise<ApprovalRecheckDto | undefined> {
     if (!items.length) return undefined;
-    const live = items.filter((x) => x.status !== 'rejected');
+    // keys = 반려 표시 재검사(F-828)가 고른 항목(apprRecheckKeys — 반려되지 않고 제외 목록에 없는 항목, 문서 순서)
+    const pick = keys ? new Set(keys) : null;
+    const live = items.filter((x) => (pick ? pick.has(x.key) : x.status !== 'rejected'));
     const res = live.length ? await this.itemCheck.checkAll(q as DbTx, me, ctx, live.map(recheckInputOf), d.id) : [];
     const by = new Map(res.map((r) => [r.key, r.problems]));
     return { rulesVer: defaultCheckPolicy().ver, items: live.map((x) => ({ key: x.key, problems: (by.get(x.key) ?? []).map(problemOf) })) };
@@ -594,6 +607,140 @@ export class ApprovalsService {
     });
   }
 
+  /* ---------- 반려 표시 재검사(approvalsRecheck — F-828) ---------- */
+
+  /**
+   * 제외 항목(화면의 반려 · 반려 표시)을 뺀 나머지 항목을 지금 사전 기준으로 다시 검사 — 상세 조회 재검사(dictRecheck)와 같은 포트 · 같은 입력(원본 = 사전 지금 값 + 변경 칸 = 신청 after).
+   * 판정 순서: 400 본문 모양 → 401 · 403(지금 DB 계정 — dict.view) → 404(없음 · 볼 수 없음) → 409(모델 · 끝난 문서) → 400(문서에 없는 키, field exclude). 읽기만(이력 · 감사 없음).
+   */
+  async recheck(actor: Actor, rawId: string, raw: unknown): Promise<ApprovalRecheckDto> {
+    const exclude = parseRecheckBody(raw);
+    const id = docIdOrNull(rawId);
+    const { ctx, users } = await loadRulesCtx(this.db);
+    const me = users.get(actor.id);
+    if (!me || !canUser(baseCtx(), me, 'dict.view')) throw fail('FORBIDDEN_STALE_PERMISSION');
+    const d = id ? await loadDoc(this.db, id) : undefined;
+    if (!d) throw notFound();
+    const hist = (await loadHist(this.db, [d.id])).get(d.id) ?? [];
+    if (!canUserSeeDoc(ctx, me, toApprovalDoc(d, hist))) throw notFound();
+    if (d.type !== 'dict' || DONE.has(d.step)) throw new AppError(ERRORS.CONFLICT_STATE.status, 'CONFLICT_STATE', RECHECK_STATE_MSG, undefined, { reason: d.type !== 'dict' ? 'NOT_ALLOWED' : 'FINISHED', step: d.step });
+    const items = await loadItems(this.db, d.id);
+    const k = apprRecheckKeys(items, exclude);
+    if (!k.ok) throw new AppError(ERRORS.VALIDATION_FORMAT.status, 'VALIDATION_FORMAT', RECHECK_UNKNOWN_MSG, 'exclude', { unknown: k.unknown });
+    return (await this.dictRecheck(this.db, ctx, me, d, items, k.keys)) ?? { rulesVer: defaultCheckPolicy().ver, items: [] };
+  }
+
+  /* ---------- 처리 [실행 취소](approvalsUndo — BH-approvals-131 · 132 · F-690 · D-097) ---------- */
+
+  /**
+   * 내가 방금 한 승인 · 반려를 결정 전 단계로 — ‘앞으로 가는 변경’(rev + 1 · 이력 undo 한 줄 · 지운 행 없음). 판정 = @neodb/rules apprUndo(5분 · done 거부).
+   * 쓰기 순서는 전이(act)와 같다: 업무 잠금(§13.4 한 순서 — 클래스 주석) → 실행자 재검사(결재 권한 묶음) → 열람 판정(못 보면 404) → 판정 → 쓰기.
+   * 효과: 승인 = 알림(자기 승인으로 붙인 최종 단계 떼기 — line), 사전 반려 = 예약 다시 잡기(충돌 · 버전 바뀜이면 UNDO_CHANGED · 롤백),
+   * 모델 반려 = 버전 edit → review(그사이 편집 · 다시 신청이면 UNDO_CHANGED · 롤백). 같은 바구니 · 영역 문서가 그사이 열렸으면(documents_key_open_uq) UNDO_CHANGED.
+   */
+  async undo(actor: Actor, rawId: string, ifMatch: string | undefined, origin: WriteOrigin): Promise<ApprovalDetailDto> {
+    const id = docIdOrNull(rawId);
+    if (ifMatch === undefined || !ifMatch.trim()) throw required('If-Match');
+    const rev = undoRevOf(ifMatch!);
+    if (!id) throw notFound();
+    try {
+      return await this.db.transaction(async (tx) => {
+        // ① 업무 잠금 — 재신청(create · 모델 확정 신청)과 같은 순서(TP3005-01 · 설계 §13.4): 사전 = 예약 키 · 바구니 권고 잠금(정렬) / 모델 = 버전 행(되돌릴 결정과 관계없이 — 전이 act와 같은 쪽, TP3005-R1-01) → 그다음 문서 행.
+        //    문서 행을 먼저 잡고 예약 · 버전을 기다리면 같은 바구니 · 영역의 재신청(예약 · 버전 → 문서 고유 색인)과 교착해 409 대신 500이 난다.
+        const pre = await loadDoc(tx, id);
+        if (!pre) throw notFound();
+        const held = await this.undoLocks(tx, pre);
+        const d = await loadDoc(tx, id, true);
+        if (!d) throw notFound();
+        const { ctx, me: fresh, names, denied } = await this.freshActor(tx, actor, origin, ACT_PERMS.approve);
+        const [hist, items] = await Promise.all([loadHist(tx, [d.id]).then((m) => m.get(d.id) ?? []), loadItems(tx, d.id)]);
+        const flow = this.flowDoc(d, hist, items);
+        if (!fresh || !canUserSeeDoc(ctx, fresh, flow)) throw notFound();
+        if (denied) throw denied;
+        const me = fresh;
+        const last = undoTargetOf(hist);
+        const later = last && last.whoId === me.id ? await laterDecisionOf(tx, me.id, d.id, last.id) : false;
+        const r = apprUndo(ctx, flow, last, { rev }, me, { now: await dbNow(tx), laterDecision: later });
+        if (!r.ok) throw undoError(r.reason);
+        // 잠그기 전에 읽은 문서와 지금이 달라 필요한 업무 잠금을 잡지 않았으면(잠금 사이 결정이 바뀜) 그사이 바뀜 — 순서를 거스르는 늦은 잠금은 하지 않는다
+        if (r.effects.includes('model.version_review') && !held.version) throw undoError('UNDO_CHANGED');
+        // ① 문서 — 결정 단계로 · rev + 1 · 끝남 시각 지움(반려 되돌림)
+        const upd = await tx.update(D).set({ step: r.to, line: r.line, rev: sql`${D.rev} + 1`, updatedAt: sql`now()`, doneAt: null })
+          .where(and(eq(D.id, d.id), eq(D.rev, Number(d.rev)))).returning({ rev: D.rev });
+        if (!upd.length) throw undoError('UNDO_CHANGED');
+        // ② 효과
+        if (r.effects.includes('reservations.restore')) await this.restoreReservations(tx, d.id, items);
+        // 반려 표시와 함께 한 승인 되돌림(TP3004-02): 같은 처리에서 반려한 항목을 대기로(사유 · 사람 · 때 비움) + 그 항목 예약만 다시
+        const back = r.restoredItems ?? [];
+        if (r.effects.includes('items.restore') && back.length) {
+          await tx.update(I).set({ status: 'pending', rejectWhy: null, rejectedBy: null, rejectedAt: null }).where(and(eq(I.docId, d.id), inArray(I.key, back)));
+        }
+        if (r.effects.includes('reservations.restore_items') && back.length) await this.restoreReservations(tx, d.id, items, back);
+        if (r.effects.includes('model.version_review') && !(await this.model.backToReview(tx, this.modelDoc(d)))) throw undoError('UNDO_CHANGED');
+        // 사전 문서가 다시 진행 중 — 그 이름을 참조하는 영역 판정 투영을 stale로(반려 때와 같은 함수, F-704)
+        if (d.type === 'dict' && (r.undone === 'reject' || back.length)) await markDictDocHeadsStale(tx, items);
+        // ③ 이력 · 감사 · 알림
+        await tx.insert(H).values({ docId: d.id, step: r.hist.step, act: r.hist.code, who: me.id, why: r.hist.why, items: r.hist.items ?? [] });
+        await this.audit(tx, me, origin, {
+          act: UNDO_AUDIT_ACT, target: `${d.title}(${d.id})`, why: r.hist.why,
+          before: { step: d.step, rev: Number(d.rev), line: d.line.join(' → ') },
+          after: { step: r.to, rev: r.rev, line: r.line.join(' → '), undone: r.undone, ...(r.effects.includes('line.detach_final') ? { detachFinal: true } : {}), ...(back.length ? { items: back.join(', ') } : {}) },
+        }, '실행 취소');
+        if (r.effects.includes('notify')) {
+          await writeOutbox(tx, { bizKey: `appr:${d.id}:${r.rev}:notify`, topic: 'appr.notify', payload: { docId: d.id, act: APPR_UNDO_HIST_ACT, undone: r.undone, from: r.from, to: r.to, rev: r.rev, req: d.req } });
+        }
+        const nd = (await loadDoc(tx, d.id))!;
+        return this.detail(tx, ctx, me, nd, names);
+      });
+    } catch (e) {
+      if (e instanceof AppError) throw e;
+      // 잠금 밖 경합의 마지막 방어 — 같은 바구니 · 영역의 다른 진행 중 문서 · 예약 고유 제약 · 수정 항목 버전 트리거
+      // 교착(40P01)도 — 잠금 순서(§13.4) 밖 경합의 안전망(TP3005-R1-01). 전부 롤백
+      if (isOpenDocKeyConflict(e) || reservationConflict(e) || isDeadlock(e)) throw undoError('UNDO_CHANGED');
+      throw e;
+    }
+  }
+
+  /**
+   * 실행 취소의 업무 잠금(TP3005-01) — 문서 행보다 먼저, 재신청과 같은 순서로 잡는다.
+   * 사전 문서: 그 문서 모든 항목의 예약 키 + 바구니(doc:{key}) 권고 잠금을 정렬 순서로(create와 같은 문자열 · 같은 정렬 — 교착 없음).
+   *   어떤 결정을 되돌릴지와 관계없이 같은 집합(반려 = 대기 항목 예약 복원, 반려 표시 + 승인 = 그 항목 예약 복원 — 모두 이 문서 항목의 부분집합).
+   * 모델 문서: 버전 행 FOR UPDATE(되돌릴 결정과 관계없이 — 전이 act · 모델 확정 신청 commitSubmit과 같은 버전 → 문서 순서, TP3005-R1-01).
+   */
+  private async undoLocks(tx: DbTx, d: DocRow): Promise<{ version: boolean }> {
+    if (d.type === 'dict') {
+      const keys = (await loadItems(tx, d.id)).map((x) => reservationLockText(reservationKeys(this.basketItem(x))));
+      for (const t of [...new Set([...keys, `doc:${d.key}`])].sort()) await this.lockText(tx, t);
+      return { version: false };
+    }
+    return { version: await this.lockModelVersion(tx, d) };
+  }
+
+  /** 모델 문서의 (영역, 버전) 행 FOR UPDATE — 문서 행보다 먼저(§13.4 ③). 모델 문서가 아니거나 버전이 없으면 잡지 않는다(false) */
+  private async lockModelVersion(tx: DbTx, d: DocRow): Promise<boolean> {
+    if (d.type !== 'model' || !d.area || d.modelVer === null) return false;
+    await tx.execute(sql`select 1 from model.model_versions where area_id = ${d.area}::uuid and ver = ${d.modelVer} for update`);
+    return true;
+  }
+
+  private basketItem(x: ItemRow): DictBasketItem {
+    return { key: x.key, kind: x.kind, op: x.op, name: x.name, abbr: x.abbr, ...(x.itemId ? { id: x.itemId } : {}), ...(x.itemVer ? { ver: x.itemVer } : {}) };
+  }
+
+  /**
+   * 반려로 풀린 예약을 다시 잡는다(반려되지 않은 항목만 — 항목별 반려된 항목은 그때 풀린 그대로). 다른 신청이 잡았으면 UNDO_CHANGED.
+   * 권고 잠금은 undoLocks가 문서 행보다 먼저 잡았다(같은 트랜잭션 — 다시 부르면 바로 통과).
+   */
+  private async restoreReservations(tx: DbTx, docId: string, items: readonly ItemRow[], only?: readonly string[]) {
+    const keys = items.filter((x) => (only ? only.includes(x.key) : x.status === 'pending')).map((x) => {
+      const it = this.basketItem(x);
+      return { it, k: reservationKeys(it) };
+    });
+    if (!keys.length) return;
+    if ((await this.reservedKeys(tx, keys)).length) throw undoError('UNDO_CHANGED');
+    await insertReservations(tx, keys.map(({ it, k }) => reservationRow(docId, it.key, k)));
+  }
+
   /* ---------- 전이(승인 · 반려 · 항목별 반려 · 회수) ---------- */
 
   async act(actor: Actor, rawId: string, act: ActKind, ifMatch: string | undefined, raw: unknown, origin: WriteOrigin): Promise<ApprovalDetailDto> {
@@ -602,7 +749,11 @@ export class ApprovalsService {
     const body = parseActBody(act, raw);
     if (!id) throw notFound();
     const out = await this.db.transaction(async (tx): Promise<{ ok: ApprovalDetailDto } | { recheck: ApplyProblem[] }> => {
-      // ① 업무 잠금 — 문서 행
+      // ① 업무 잠금 — §13.4 한 순서(클래스 주석): 모델 문서는 버전 행 → 문서 행(TP3005-R1-01 — 실행 취소 · 모델 확정 신청과 같은 쪽).
+      //    문서 행을 먼저 잡고 모델 효과 포트에서 버전을 기다리면, 버전을 쥔 채 문서를 기다리는 실행 취소와 교착한다
+      const pre = await loadDoc(tx, id);
+      if (!pre) throw notFound();
+      await this.lockModelVersion(tx, pre);
       const d = await loadDoc(tx, id, true);
       if (!d) throw notFound();
       // ② 실행자 재검사(잠금 뒤 — 대기 중 권한 회수 · 세션 회수가 보인다). 거부는 ③ 열람 판정 뒤에 던진다
@@ -620,6 +771,8 @@ export class ApprovalsService {
         const block = act === 'approve' ? this.approveBlockOf(ctx, me, flow, false) : undefined;
         throw denyError(r.reason, { act, ...(block ? { block } : {}), step: d.step, rev: Number(d.rev) });
       }
+      // ④-1 처리 id 한 번(TP3004-R2-01) — 이 문서에서 이미 결정(승인 · 반려) 행이 쓴 opId면 409 OP_ID_USED(쓰기 없음). DB 0026 doc_history_op_uq가 한 번 더 막는다(아래 catch)
+      if (body.opId && hist.some((h) => (h.act === 'approve' || h.act === 'reject') && h.opId === body.opId)) throw opIdUsedError();
       /** 재검사 실패 — 반영 · 전이 없이 이력(recheck_fail) · 감사만 남긴다(단계 · rev 그대로, 목업 ‘재검사 실패. 승인 취소’) */
       const recheckFail = async (problems: ApplyProblem[]) => {
         const why = problems.map((p) => `${p.key}: ${p.message}`).join(' · ').slice(0, 1000) || '재검사 실패';
@@ -655,9 +808,15 @@ export class ApprovalsService {
       } else if (r.effects.includes('model.version_edit')) {
         await this.model.backToEdit(tx, this.modelDoc(d), act === 'withdraw' ? 'withdraw' : 'reject');
       }
-      await this.write(tx, d, r, me, origin, items, ctx);
+      await this.write(tx, d, r, me, origin, items, ctx, body.opId);
       const nd = (await loadDoc(tx, d.id))!;
       return { ok: await this.detail(tx, ctx, me, nd, names) };
+    }).catch((e: unknown) => {
+      // 같은 opId 결정이 동시에 둘 — 검사(④-1)를 함께 지난 진 쪽은 0026 doc_history_op_uq 23505 → 같은 409 OP_ID_USED(TP3004-R2-01)
+      if (isOpIdUsedConflict(e)) throw opIdUsedError();
+      // 안전망(TP3005-R1-01): 잠금 순서 밖 경합으로 교착이 나도 500이 아니라 409 — 전부 롤백됐으니 다시 읽고 하면 된다
+      if (isDeadlock(e)) throw fail('CONFLICT_STALE_REVISION');
+      throw e;
     });
     if ('recheck' in out) throw fail('CONFLICT_STATE', { action: '승인' }, { detail: { recheck: out.recheck } });
     return out.ok;
@@ -668,7 +827,7 @@ export class ApprovalsService {
   }
 
   /** 허용된 전이 쓰기 — 문서(rev 조건) · 항목 · 예약 · 이력(+ 서버 이력 attach_final · biz_unassigned) · 감사 · outbox */
-  private async write(tx: DbTx, d: DocRow, r: Extract<ApprTransitionResult, { ok: true }>, me: Actor, origin: WriteOrigin, items: readonly ItemRow[], ctx: RulesCtx) {
+  private async write(tx: DbTx, d: DocRow, r: Extract<ApprTransitionResult, { ok: true }>, me: Actor, origin: WriteOrigin, items: readonly ItemRow[], ctx: RulesCtx, opId?: string) {
     const done = DONE.has(r.to);
     const upd = await tx.update(D).set({
       step: r.to, line: r.line, rev: sql`${D.rev} + 1`, updatedAt: sql`now()`, doneAt: done ? sql`now()` : null,
@@ -686,7 +845,9 @@ export class ApprovalsService {
       const basket: DictBasketItem[] = items.filter((x) => x.status === 'pending').map((x) => ({ key: x.key, kind: x.kind, op: x.op, name: x.name, abbr: x.abbr, ...(x.dep.length ? { dep: [...x.dep] } : {}) }));
       recheck = recheckTargets(basket, r.rejectedItems);
     }
-    await tx.insert(H).values({ docId: d.id, step: r.from, act: r.act, who: me.id, forId: r.forId, self: r.self, why, items: r.rejectedItems ?? [] });
+    await tx.insert(H).values({ docId: d.id, step: r.from, act: r.act, who: me.id, forId: r.forId, self: r.self, why, items: r.rejectedItems ?? [],
+      // 처리 id(TP3004-R1-02) — 반려 표시 + 승인을 한 번의 처리로 한 두 요청의 같은 opId. 승인 · 항목별 반려만(그 밖은 본문에서 받지 않는다)
+      opId: opId ?? null });
     // 자기 승인으로 최종 단계를 붙였으면 승인 이력 다음에 서버 이력(F-438 · 목업 903줄 — 같은 트랜잭션, step da · who = 승인자)
     if (r.effects.includes('line.attach_final')) {
       await tx.insert(H).values({ docId: d.id, step: 'da', act: 'attach_final', who: me.id, forId: r.forId, self: true, why: APPR_ATTACH_FINAL_WHY });

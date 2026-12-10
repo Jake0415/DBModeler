@@ -374,6 +374,21 @@ export class CatalogService {
     return modelerCandidatesOf(ctx, [...users.values()].map((u) => ({ ...u, org: orgs.get(u.id) ?? '' })), a.systemCode);
   }
 
+  /**
+   * 영역 만들기 멱등 재생 본문(F-724 · T-P3-005) — 저장된 201 본문의 영역 칸은 그대로, 모델에서 나온 칸(tables · ownerName · reviewStep · submittedAt · reviewDocId ·
+   * 작성 상태)은 지금 호출자의 model.view 판정(areasOut과 같은 areaWorkFields)으로 다시. 영역 행이 지워졌으면 저장된 값으로 판정한다(볼 수 없으면 가린다).
+   */
+  async replayArea(actor: Actor, body: unknown): Promise<unknown> {
+    const b = body as AreaDto | null;
+    if (!b || typeof b !== 'object' || typeof b.id !== 'string' || !b.version) return body;
+    const [r] = await this.db.select(AREA_COLS).from(AREA).where(eq(AREA.id, b.id));
+    const cur = r as AreaRow | undefined;
+    const version = cur ? { ver: Number(cur.version.ver), state: cur.version.state, snapshotId: cur.version.snapshotId } : { ver: b.version.ver, state: b.version.state, snapshotId: null };
+    const { visible, ...x } = (await areaWorkFields(this.db, actor, [{ id: b.id, owner: cur ? cur.owner : b.owner, version }])).get(b.id)!;
+    const { reviewDocId: _drop, ...rest } = b;
+    return { ...rest, ...x, version: visible ? b.version : { ...b.version, work: null } };
+  }
+
   private async findArea(db: Db | DbTx, actor: Actor, id: string): Promise<AreaDto> {
     const [r] = await db.select(AREA_COLS).from(AREA).where(and(eq(AREA.id, id), isNull(AREA.deletedAt)));
     if (!r) throw notFound();
