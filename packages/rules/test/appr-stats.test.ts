@@ -4,7 +4,7 @@ import { apprStats, apprStatsFrom, type ApprStatDoc } from '@neodb/rules';
 // T-P3-701 결재함 집계(MD-37 · DX-21) — 목업 approvals.html 275 ~ 336 drawStats · app.js 2703 ~ 2705 docAge · docLate.
 const NOW = new Date('2026-12-11T03:00:00Z'); // 금요일 12:00 KST
 let n = 0;
-const doc = (o: Partial<ApprStatDoc> = {}): ApprStatDoc => ({ id: `REQ-${++n}`, title: '제목', type: 'dict', step: 'da', req: 'a', reqName: '가', line: ['da', 'final'], createdAt: '2026-12-10T01:00:00Z', doneAt: null, hist: [], items: [], ...o });
+const doc = (o: Partial<ApprStatDoc> = {}): ApprStatDoc => ({ id: `REQ-${++n}`, title: '제목', type: 'dict', step: 'da', req: 'a', reqName: '가', line: ['da', 'final'], n: o.items?.length ?? 0, createdAt: '2026-12-10T01:00:00Z', doneAt: null, hist: [], items: [], ...o });
 const run = (docs: ApprStatDoc[], o: Partial<Parameters<typeof apprStats>[1]> = {}) => apprStats(docs, { period: 'all', type: '', now: NOW, slaDays: 3, ...o });
 
 describe('[MD-37] 신청 · 결재 집계', () => {
@@ -32,6 +32,15 @@ describe('[MD-37] 신청 · 결재 집계', () => {
 
   it('[MD-37] 문서 유형으로 거르면 전체 기간 건수도 그 유형만', () => {
     expect(run([doc(), doc({ type: 'model' })], { type: 'model' })).toMatchObject({ total: 1, totalAll: 1 });
+  });
+
+  it('[MD-37] 처리 항목 — 사전은 항목 수, 모델은 제출 사본 엔터티 수(문서별 건수 n)를 더한다(TP3701-04)', () => {
+    const docs = [doc({ n: 2, items: [{ status: 'pending', why: null }, { status: 'rejected', why: '중복' }] }), doc({ type: 'model', n: 37, req: 'b', reqName: '나' }), doc({ type: 'model', n: 5 })];
+    const s = run(docs);
+    expect(s.items).toBe(44);
+    expect(s.itemRejected).toBe(1);
+    expect(Object.fromEntries(s.requesters.map((r) => [r.id, r.items]))).toEqual({ a: 7, b: 37 });
+    expect(run(docs, { type: 'model' }).items).toBe(42);
   });
 
   it('[MD-37] 어디서 기다리나 — 단계별 건수 · 기한 넘김, 앞 단계 승인부터 센다. 업무 검토 줄은 결재선에 있을 때만', () => {

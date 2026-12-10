@@ -26,10 +26,19 @@ import { approversFor, canUser, canUserSeeDoc, expired, inReview, type RulesCtx 
  * 열람 권한이 없는 사람에게는 보내지 않는다(설계 §13.2): 보낼 때(finishNotices)와 볼 때(목록 · 개수 · SSE) 모두 canSeeNotifyTarget 하나로 판정한다.
  * 문구는 @neodb/domain notify, 저장은 @neodb/db writeNotifications.
  */
+/**
+ * 지금 살아 있는 영역(설계 §13.2) — 부르는 쪽이 **판정하는 때마다** DB에서 읽는다(catalog.areas deleted_at is null). 지워졌거나 없으면 null.
+ * systemCode = 지금 소속 시스템(areas.system_code). 알림 행에 저장된 system_code는 보낼 때의 기록일 뿐 판정에 쓰지 않는다.
+ */
+export interface NotifyLiveArea {
+  systemCode: string;
+}
+
 export type NotifyTarget =
   /** 결재 문서 — null = 문서를 찾지 못함(아무도 못 봄) */
   | { t: 'doc'; doc: ApprovalDoc | null }
-  | { t: 'area'; areaId: string; systemCode: string }
+  /** 업무 영역 — live null = 지워졌거나 없음(아무도 못 봄) */
+  | { t: 'area'; areaId: string; live: NotifyLiveArea | null }
   /** 받는 사람 자신의 일(내가 올린 파일 · 내 산출물) */
   | { t: 'own' }
   /** 로그인한 모두 */
@@ -58,7 +67,7 @@ const usable = (ctx: RulesCtx, u: Actor | undefined): u is Actor => !!u && u.sta
 export function canSeeNotifyTarget(ctx: RulesCtx, u: Actor | undefined, target: NotifyTarget): boolean {
   if (!usable(ctx, u)) return false;
   if (target.t === 'doc') return !!target.doc && canUserSeeDoc(ctx, u, target.doc);
-  if (target.t === 'area') return canUser(ctx, u, 'model.view', { system: target.systemCode });
+  if (target.t === 'area') return !!target.live && canUser(ctx, u, 'model.view', { system: target.live.systemCode });
   return true;
 }
 
@@ -136,7 +145,8 @@ export function apprNotices(ctx: RulesCtx, doc: NotifyApprDoc, ev: NotifyApprEve
 export interface NotifyArea {
   areaId: string;
   areaName: string;
-  systemCode: string;
+  /** 전달하는 때의 영역 — 지워졌으면 null(알림 없음) */
+  live: NotifyLiveArea | null;
   ver: number;
   /** 한 사람 */
   by: string;
@@ -148,18 +158,24 @@ const seers = (ctx: RulesCtx, ids: Iterable<string>, target: NotifyTarget): stri
 
 /** 작업 완료 표시 → 지금 신청하면 DA 승인 차례가 될 사람 + 영역 담당 − 본인(목업 model.html 363). ctx.systemOfArea 없이도 되게 시스템을 문서에 싣는다 */
 export function workDoneNotices(ctx: RulesCtx, o: NotifyArea & { owner: string | null; bad?: number; block?: number }): NotifyDraft[] {
-  const target: NotifyTarget = { t: 'area', areaId: o.areaId, systemCode: o.systemCode };
-  const d: ApprovalDoc = { id: '', type: 'model', step: 'da', req: o.by, area: o.areaId, sysAt: { code: o.systemCode } };
+  if (!o.live) return [];
+  const target: NotifyTarget = { t: 'area', areaId: o.areaId, live: o.live };
+  const d: ApprovalDoc = { id: '', type: 'model', step: 'da', req: o.by, area: o.areaId, sysAt: { code: o.live.systemCode } };
   const ids = new Set(approversFor(ctx, d, 'da').map((u) => u.id));
   if (o.owner) ids.add(o.owner);
   ids.delete(o.by);
   return draft(seers(ctx, ids, target), 'cc', target, workDoneText(o));
 }
 
-/** 작업본 전체 되돌리기 → 그 시스템을 편집할 수 있는 다른 모델러(목업 model.html 2609 — 역할이 모델러이고 model.edit) */
-export function restoreAllNotices(ctx: RulesCtx, o: NotifyArea & { label: string; applied: number }): NotifyDraft[] {
-  const target: NotifyTarget = { t: 'area', areaId: o.areaId, systemCode: o.systemCode };
-  const ids = ctx.users.filter((u) => u.id !== o.by && u.roles.includes('modeler') && canUser(ctx, u, 'model.edit', { system: o.systemCode })).map((u) => u.id);
+/**
+ * 작업본 전체 되돌리기 → 그때 **접속 중이던 공동 편집자**(editors — 설계 §13.1 311줄) 가운데 지금 편집 권한(model.edit)이 있는 사람 − 본인.
+ * 목업 model.html 2609는 접속을 흉내 낼 수 없어 편집 가능한 모델러 전원이었다 — 설계가 우선.
+ */
+export function restoreAllNotices(ctx: RulesCtx, o: NotifyArea & { editors: readonly string[]; label: string; applied: number }): NotifyDraft[] {
+  if (!o.live) return [];
+  const { systemCode } = o.live;
+  const target: NotifyTarget = { t: 'area', areaId: o.areaId, live: o.live };
+  const ids = ctx.users.filter((u) => u.id !== o.by && o.editors.includes(u.id) && canUser(ctx, u, 'model.edit', { system: systemCode })).map((u) => u.id);
   return draft(seers(ctx, ids, target), 'rev', target, restoreAllText(o));
 }
 
@@ -189,7 +205,7 @@ export function finishNotices(ctx: RulesCtx, drafts: readonly NotifyDraft[], biz
         targetKind: d.target.t,
         docId: d.target.t === 'doc' ? (d.target.doc?.id ?? null) : null,
         areaId: d.target.t === 'area' ? d.target.areaId : null,
-        systemCode: d.target.t === 'area' ? d.target.systemCode : d.target.t === 'doc' ? (d.target.doc?.sysAt?.code ?? null) : null,
+        systemCode: d.target.t === 'area' ? (d.target.live?.systemCode ?? null) : d.target.t === 'doc' ? (d.target.doc?.sysAt?.code ?? null) : null,
       })),
   );
 }

@@ -147,6 +147,8 @@ export interface RestoreAllPayload {
   by: string;
   label: string;
   applied: number;
+  /** 되돌리기를 커밋할 때 그 문서에 접속 중이던 사람 id(collab이 채운다 — 조회만 하는 연결이 들어도 된다, 편집 권한은 받는 쪽이 거른다). 없으면 빈 배열 */
+  editors: string[];
 }
 export const NOTIFY_JOBS = ['dict_batch', 'model_def', 'export'] as const;
 export type NotifyJob = (typeof NOTIFY_JOBS)[number];
@@ -190,7 +192,7 @@ const oneOf = (v: unknown, xs: readonly unknown[]) => xs.includes(v);
 const PAYLOAD_OK: Record<NotifyTopic, (p: Record<string, unknown>) => boolean> = {
   'appr.notify': (p) => str(p.docId) && oneOf(p.act, ['submit', ...APPR_HIST_ACTS]) && (p.from === null || oneOf(p.from, APPR_STEPS)) && oneOf(p.to, APPR_STEPS) && int(p.rev, 1) && str(p.req),
   'model.work': (p) => uuid(p.areaId) && int(p.ver, 1) && int(p.rev, 1) && oneOf(p.st, ['doing', 'done']) && str(p.by) && oneOf(p.cause, ['set', 'touch']) && optInt(p.bad) && optInt(p.block),
-  'model.restore_all': (p) => uuid(p.areaId) && int(p.ver, 1) && str(p.changeBatchId) && str(p.by) && typeof p.label === 'string' && int(p.applied, 1),
+  'model.restore_all': (p) => uuid(p.areaId) && int(p.ver, 1) && str(p.changeBatchId) && str(p.by) && typeof p.label === 'string' && int(p.applied, 1) && Array.isArray(p.editors) && p.editors.every(str),
   'job.done': (p) =>
     oneOf(p.job, NOTIFY_JOBS) && str(p.id) && str(p.by) && typeof p.ok === 'boolean' && str(p.name) && int(p.run, 1) &&
     (p.counts === undefined || (isObj(p.counts) && Object.values(p.counts).every((n) => int(n, 0)))) && (p.error === undefined || typeof p.error === 'string'),
@@ -289,6 +291,11 @@ export const SSE_EVENTS = ['ready', 'notification', 'read', 'changed', 'bye'] as
 export type SseEvent = (typeof SSE_EVENTS)[number];
 /** changed.what — 다시 읽을 것(결재함 · 작성 상태 · 모델 잠금) */
 export const SSE_CHANGED = ['approvals', 'work', 'model'] as const;
+/**
+ * ready를 받을 때마다(처음 · 다시 붙음 · 서버 LISTEN 복구) 화면이 다시 읽을 것 — changed는 id가 없어 다시 보내지 않으므로
+ * 끊긴 사이의 변경은 이것으로만 따라잡는다. 화면에 떠 있는 것만 읽으면 된다
+ */
+export const SSE_REFETCH = ['notifications', ...SSE_CHANGED] as const;
 
 /** 서버가 끊는 이유(bye.code) — reconnect false면 화면은 EventSource를 닫는다(세션이 끝난 이유는 로그인 화면으로) */
 export const SSE_BYE = {

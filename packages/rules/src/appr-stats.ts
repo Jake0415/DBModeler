@@ -21,6 +21,9 @@ export interface ApprStatDoc {
   doneAt: string | null;
   /** act = DB 값(approve · reject …), 오래된 것부터 */
   hist: ReadonlyArray<{ step: Step; act: string; at: string; why: string }>;
+  /** 문서 건수(목록 ApprovalSummary.n과 같은 값 — apps/api docCounts) — 사전 = 신청 항목 수, 모델 = 제출 사본의 엔터티 수(지운 것 제외) */
+  n: number;
+  /** 사전 문서의 항목 — 항목 반려 수 · 사유용(모델은 빈 배열) */
   items: ReadonlyArray<{ status: string; why: string | null }>;
 }
 
@@ -92,7 +95,7 @@ export function apprStats(docs: readonly ApprStatDoc[], o: { period: ApprStatsPe
     done: xs.filter((d) => d.step === 'done').length,
     rejected: xs.filter((d) => d.step === 'rejected').length,
     withdrawn: xs.filter((d) => d.step === 'withdrawn').length,
-    items: xs.reduce((n, d) => n + d.items.length, 0),
+    items: xs.reduce((n, d) => n + d.n, 0),
   });
   const c = count(D);
   const times = D.filter((d) => !isLive(d) && d.doneAt).map((d) => Date.parse(d.doneAt!) - Date.parse(d.createdAt)).filter((x) => x >= 0);

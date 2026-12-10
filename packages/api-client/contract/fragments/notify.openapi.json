@@ -905,7 +905,7 @@
         ],
         "operationId": "eventsSubscribe",
         "summary": "실시간 이벤트(SSE) — 알림 · 다시 읽기 신호",
-        "description": "설계 §6의 실시간 통로 하나(공동 편집은 WebSocket). 값은 domain SSE_EVENTS · SSE_LIMITS · SSE_BYE, 모양은 x-sse.\n\n**응답** Content-Type text/event-stream; charset=utf-8 · Cache-Control no-cache, no-transform · X-Accel-Buffering: no(nginx가 모아 보내지 않게). 첫 줄 retry: 3000. data는 한 줄 JSON.\n\n**이벤트** ready(붙자마자 한 번 — 세션 사용자 id · 안 읽음 수 · 목록을 다시 읽어야 하는가) · notification(id: 알림 id) · read(다른 탭에서 읽음) · changed(결재함 · 작성 상태 · 모델 잠금이 바뀜 — 내용 없이 다시 읽으라는 신호, 같은 대상은 1초로 묶음) · bye(끊기 직전). 모르는 이벤트 이름은 화면이 무시한다.\n\n**전파** worker가 알림을 넣은 트랜잭션이 커밋되면 pg_notify neodb_notify{userId, id}(@neodb/db writeNotifications) → api 프로세스마다 LISTEN(전용 연결 하나) → 그 사람의 연결에만. 신호는 믿지 않고 그 행을 DB에서 다시 읽는다. LISTEN 연결이 끊겼다 붙으면 모든 연결에 ready(resync: true)를 다시 보낸다.\n\n**열람** 보내기 직전에 canSeeNotifyTarget(알림) · canUserSeeDoc(changed approvals) · model.view(changed work · model)로 다시 판정하고, 볼 수 없으면 보내지 않는다(그런 변경이 있었다는 신호도 없다).\n\n**재연결** Last-Event-ID가 있으면 ready 다음에 그보다 큰 id의 내 알림을 오래된 것부터 최대 200건 다시 보내고, 더 있으면 보내지 않고 ready.resync = true. 알림 id는 커밋 순서와 다를 수 있으므로 화면은 다시 붙을 때마다 목록(GET /notifications)을 다시 읽고 id로 겹침을 없앤다 — 다시 보내기는 빠른 표시용이다.\n\n**하트비트** 25초마다 주석 줄(: hb). 세션의 유휴 시간을 늘리지 않는다(SSE 연결 · 하트비트는 활동이 아니다 — 30분 입력 없음이면 그대로 만료).\n\n**세션** 붙을 때 세션 검사(실패면 스트림을 열지 않고 401 · 403 JSON — EventSource는 200이 아니면 다시 붙지 않는다. 비밀번호 변경 전용 세션은 403). 붙어 있는 동안 ① 회수(로그아웃 · 중지 · 기한 만료 · 권한 변경 · 비밀번호 초기화 — iam_sess_rev 신호) ② 60초마다 + 이벤트를 보내기 직전 세션 재확인. 끝났으면 bye{code: SESSION_REVOKED | SESSION_EXPIRED | AUTH_REQUIRED(로그아웃), reconnect: false}를 보내고 바로 닫는다 — 그 뒤에는 아무것도 보내지 않는다. 화면은 bye를 받으면 EventSource.close() 뒤 로그인 화면 흐름(같은 세션을 쓰는 다른 탭의 새 로그인과 겹치면 ready.userId가 화면의 계정과 다를 때 새로 고침).\n\n**여러 탭** 탭마다 연결 하나(브라우저 HTTP/1.1 한도 때문에 화면은 탭 사이에 나눠 써도 된다). 한 사람 10개(프로세스마다)를 넘으면 가장 오래된 연결에 bye TOO_MANY를 보내고 닫는다 — 그 탭은 다시 붙지 않고 화면을 다시 볼 때 목록을 읽는다.\n\n**서버 종료** bye SHUTDOWN(reconnect: true) 뒤 닫는다 — 3초 뒤 다시 붙는다.\n\n@session 근거: 자기 자신 대상 — 세션 사용자에게 온 것만 보내고, 헤더 Last-Event-ID는 자기 알림에서 어디부터 다시 받을지 정하는 값(다른 사용자나 자원을 고르지 못한다). 쿼리 · 경로 값 없음.",
+        "description": "설계 §6의 실시간 통로 하나(공동 편집은 WebSocket). 값은 domain SSE_EVENTS · SSE_LIMITS · SSE_BYE, 모양은 x-sse.\n\n**응답** Content-Type text/event-stream; charset=utf-8 · Cache-Control no-cache, no-transform · X-Accel-Buffering: no(nginx가 모아 보내지 않게). 첫 줄 retry: 3000. data는 한 줄 JSON.\n\n**이벤트** ready(붙자마자, 그리고 서버 LISTEN 복구 때 다시 — 세션 사용자 id · 안 읽음 수 · 목록을 다시 읽어야 하는가) · notification(id: 알림 id) · read(다른 탭에서 읽음) · changed(결재함 · 작성 상태 · 모델 잠금이 바뀜 — 내용 없이 다시 읽으라는 신호, 같은 대상은 1초로 묶음) · bye(끊기 직전). 모르는 이벤트 이름은 화면이 무시한다.\n\n**전파** worker가 알림을 넣은 트랜잭션이 커밋되면 pg_notify neodb_notify{userId, id}(@neodb/db writeNotifications) → api 프로세스마다 LISTEN(전용 연결 하나) → 그 사람의 연결에만. 신호는 믿지 않고 그 행을 DB에서 다시 읽는다. LISTEN 연결(neodb_notify와 changed를 만드는 채널 모두)이 끊겼다 붙으면 모든 연결에 ready(resync: true)를 다시 보낸다.\n\n**열람** 보내기 직전에 canSeeNotifyTarget(알림) · canUserSeeDoc(changed approvals) · model.view(changed work · model)로 다시 판정하고, 볼 수 없으면 보내지 않는다(그런 변경이 있었다는 신호도 없다).\n\n**재연결** 화면은 **ready를 받을 때마다**(처음 · 다시 붙음 · 서버 LISTEN 복구, resync 값과 상관없이) 알림 목록 · 안 읽음 수와 함께 changed 대상 — 결재함(approvals) · 작성 상태(work) · 모델 잠금(model) — 가운데 화면에 떠 있는 것을 모두 다시 조회한다(domain SSE_REFETCH · x-sse.refetchOnReady). changed는 다시 보내지 않으므로(id가 없다) 끊긴 사이의 변경은 이 조회로만 따라잡는다. 빈틈이 없도록 서버는 이 연결을 받는 사람 목록에 올린 **뒤에** ready를 보낸다(먼저 온 이벤트는 ready 다음에). 알림은 여기에 더해: Last-Event-ID가 있으면 ready 다음에 그보다 큰 id의 내 알림을 오래된 것부터 최대 200건 다시 보내고, 더 있으면 보내지 않고 ready.resync = true. 알림 id는 커밋 순서와 다를 수 있으므로 화면은 다시 붙을 때마다 목록(GET /notifications)을 다시 읽고 id로 겹침을 없앤다 — 다시 보내기는 빠른 표시용이다.\n\n**하트비트** 25초마다 주석 줄(: hb). 세션의 유휴 시간을 늘리지 않는다(SSE 연결 · 하트비트는 활동이 아니다 — 30분 입력 없음이면 그대로 만료).\n\n**세션** 붙을 때 세션 검사(실패면 스트림을 열지 않고 401 · 403 JSON — EventSource는 200이 아니면 다시 붙지 않는다. 비밀번호 변경 전용 세션은 403). 붙어 있는 동안 ① 회수(로그아웃 · 중지 · 기한 만료 · 권한 변경 · 비밀번호 초기화 — iam_sess_rev 신호) ② 60초마다 + 이벤트를 보내기 직전 세션 재확인. 끝났으면 bye{code: SESSION_REVOKED | SESSION_EXPIRED | AUTH_REQUIRED(로그아웃), reconnect: false}를 보내고 바로 닫는다 — 그 뒤에는 아무것도 보내지 않는다. 화면은 bye를 받으면 EventSource.close() 뒤 로그인 화면 흐름(같은 세션을 쓰는 다른 탭의 새 로그인과 겹치면 ready.userId가 화면의 계정과 다를 때 새로 고침).\n\n**여러 탭** 탭마다 연결 하나(브라우저 HTTP/1.1 한도 때문에 화면은 탭 사이에 나눠 써도 된다). 한 사람 10개(프로세스마다)를 넘으면 가장 오래된 연결에 bye TOO_MANY를 보내고 닫는다 — 그 탭은 다시 붙지 않고 화면을 다시 볼 때 목록을 읽는다.\n\n**서버 종료** bye SHUTDOWN(reconnect: true) 뒤 닫는다 — 3초 뒤 다시 붙는다.\n\n@session 근거: 자기 자신 대상 — 세션 사용자에게 온 것만 보내고, 헤더 Last-Event-ID는 자기 알림에서 어디부터 다시 받을지 정하는 값(다른 사용자나 자원을 고르지 못한다). 쿼리 · 경로 값 없음.",
         "x-perm": "@session",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -977,6 +977,12 @@
               }
             }
           },
+          "refetchOnReady": [
+            "notifications",
+            "approvals",
+            "work",
+            "model"
+          ],
           "bye": {
             "SESSION_REVOKED": {
               "reconnect": false
@@ -1384,7 +1390,7 @@
           },
           "resync": {
             "type": "boolean",
-            "description": "true면 화면이 목록 · 결재함 숫자를 다시 읽는다"
+            "description": "true = 놓친 알림을 다 다시 보내지 못했거나 서버가 신호를 놓쳤다. 화면은 이 값과 상관없이 ready마다 다시 읽는다"
           }
         }
       },
