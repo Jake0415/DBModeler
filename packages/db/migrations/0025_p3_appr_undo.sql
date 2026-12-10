@@ -1,0 +1,16 @@
+-- T-P3-004 결재 · 산출물 계약 보강. 지우는 변경 없음(행 · 칸 그대로 — 제약 두 개를 같은 이름으로 DROP · ADD, 색인 하나 추가).
+-- ① doc_history_act_ck에 undo(처리 [실행 취소] 이력 — BH-approvals-132 · F-690). 허용 값을 넓히기만 — 기존 행은 모두 새 제약을 만족.
+-- ② doc_items_item_idx (kind, item_id) WHERE item_id is not null — 항목별 변경 내역 · 그 항목의 진행 중 신청 찾기(F-366).
+-- ③ exports_erd_meta_ck 조임(F-1014 · TP3501-05): 완료 ERD = 필수 칸(@neodb/domain ERD_RENDER_META_KEYS)이 모두 맞는 JSON 객체 · 쪽 수 1 이상, 그 밖 행 = render_meta 없음.
+--    NOT VALID — 0024 기간에 쌓인 행(완료 행은 exports_guard가 고정)은 검사하지 않는다. 새로 넣거나 바꾸는 행만 막힌다. 렌더 메타는 완료로 바꾸는 같은 UPDATE에서 채운다.
+-- 되돌리기(제약 · 색인만 — 행은 지우지 않는다. NOT VALID라 이미 쌓인 undo 행은 남고 새로 넣는 것만 막힌다):
+--   ALTER TABLE "appr"."doc_history" DROP CONSTRAINT "doc_history_act_ck";
+--   ALTER TABLE "appr"."doc_history" ADD CONSTRAINT "doc_history_act_ck" CHECK ("appr"."doc_history"."act" in ('approve', 'reject', 'reject_items', 'withdraw', 'recheck_fail', 'attach_final', 'biz_unassigned', 'final_unassigned', 'comment', 'submit')) NOT VALID;
+--   DROP INDEX "appr"."doc_items_item_idx";
+--   ALTER TABLE "outputs"."exports" DROP CONSTRAINT "exports_erd_meta_ck";
+--   ALTER TABLE "outputs"."exports" ADD CONSTRAINT "exports_erd_meta_ck" CHECK ("outputs"."exports"."kind" <> 'erd' or "outputs"."exports"."status" <> 'done' or "outputs"."exports"."render_meta" is not null) NOT VALID;
+ALTER TABLE "appr"."doc_history" DROP CONSTRAINT "doc_history_act_ck";--> statement-breakpoint
+ALTER TABLE "outputs"."exports" DROP CONSTRAINT "exports_erd_meta_ck";--> statement-breakpoint
+CREATE INDEX "doc_items_item_idx" ON "appr"."doc_items" USING btree ("kind","item_id") WHERE "appr"."doc_items"."item_id" is not null;--> statement-breakpoint
+ALTER TABLE "appr"."doc_history" ADD CONSTRAINT "doc_history_act_ck" CHECK ("appr"."doc_history"."act" in ('approve', 'reject', 'reject_items', 'withdraw', 'recheck_fail', 'attach_final', 'biz_unassigned', 'final_unassigned', 'comment', 'undo', 'submit'));--> statement-breakpoint
+ALTER TABLE "outputs"."exports" ADD CONSTRAINT "exports_erd_meta_ck" CHECK (coalesce(case when "outputs"."exports"."kind" = 'erd' and "outputs"."exports"."status" = 'done' then jsonb_typeof("outputs"."exports"."render_meta") = 'object' and "outputs"."exports"."render_meta" ?& array['pages', 'paper', 'orient', 'widthMm', 'heightMm', 'widthPx', 'heightPx', 'rendererVer'] and jsonb_typeof("outputs"."exports"."render_meta"->'pages') in ('number') and jsonb_typeof("outputs"."exports"."render_meta"->'paper') in ('string') and jsonb_typeof("outputs"."exports"."render_meta"->'orient') in ('string') and jsonb_typeof("outputs"."exports"."render_meta"->'widthMm') in ('number') and jsonb_typeof("outputs"."exports"."render_meta"->'heightMm') in ('number') and jsonb_typeof("outputs"."exports"."render_meta"->'widthPx') in ('number', 'null') and jsonb_typeof("outputs"."exports"."render_meta"->'heightPx') in ('number', 'null') and jsonb_typeof("outputs"."exports"."render_meta"->'rendererVer') in ('number') and case when jsonb_typeof("outputs"."exports"."render_meta"->'pages') = 'number' then ("outputs"."exports"."render_meta"->>'pages')::numeric >= 1 else false end else "outputs"."exports"."render_meta" is null end, false)) NOT VALID;
