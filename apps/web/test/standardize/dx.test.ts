@@ -8,6 +8,8 @@ describe('진단 문구', () => {
     expect(dxText(row({ itemId: 'a', code: 'T-HAVE', proposal: { termId: 'T-C01120', name: '고객번호', phys: 'CUST_NO', domainId: null } }))).toBe('사전에 있음 T-C01120');
     expect(dxText(row({ itemId: 'a', code: 'T-HAVE' }))).toBe('사전에 있음');
     expect(dxText(row({ itemId: 'a', code: 'T-WAIT' }))).toBe('용어 신청 진행 중');
+    // F-637 ②: 볼 수 있는 진행 중 신청 문서 id가 행에 있으면 목업 178줄처럼 ‘<문서> 진행 중 — 기다림’
+    expect(dxText(row({ itemId: 'a', code: 'T-WAIT', doc: 'REQ-2026-0017' }))).toBe('REQ-2026-0017 진행 중 — 기다림');
     expect(dxText(row({ itemId: 'a', code: 'T-SUS' }))).toBe('1음절 단어 포함 — 분해 확인');
     expect(dxText(row({ itemId: 'a', code: 'T-COMB' }))).toBe('단어 조합 가능 — 용어 신청');
   });

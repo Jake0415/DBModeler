@@ -36,7 +36,7 @@ describe('진단 문구 · 미등록 표시', () => {
   it('[BH-standardize-012] 판정 칸 — 코드 + 목업 진단 문구(사유 라벨 아님)', async () => {
     await open('/standardize?area=a1');
     expect(trOf('at1').querySelector('.dx')!.textContent).toBe('T-HAVE 사전에 있음 T-000123');
-    expect(trOf('at7').querySelector('.dx')!.textContent).toBe('T-WAIT 용어 신청 진행 중');
+    expect(trOf('at7').querySelector('.dx')!.textContent).toBe('T-WAIT REQ-2026-0007 진행 중 — 기다림');
     expect(trOf('E2').querySelector('.dx')!.textContent).toBe('E-NAME 테이블명 미정 — 엔터티 용어 신청');
     expect(trOf('at1').querySelector('.dx')!.textContent).not.toContain('용어 미지정');
   });
