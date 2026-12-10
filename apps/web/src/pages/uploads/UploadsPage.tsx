@@ -13,6 +13,7 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import type { ApiError } from '@neodb/domain';
 import { useApi, useMeData, useToday } from '../../context';
 import { accessFor, canNow } from '../../session/access';
+import { actorRefused, recheckActor } from '../../session/actor';
 import { authRedirect } from '../../session/authRedirect';
 import { failureSentence } from '../../session/failure';
 import { safeReturnTo } from '../../session/returnTo';
@@ -65,6 +66,18 @@ class LoadError extends Error {
 }
 const failOf = (status: number, error: ApiError) => (status >= 500 || status === 0 ? undefined : error);
 
+/**
+ * 보류 행 다시 검증 409 CONFLICT_STATE의 detail — holds = 풀리지 않은 보류 행 수 · ready = 지금 다시 검증할 수 있는 행 수.
+ * 그사이 묶음 상태가 바뀐 충돌(detail.status — 계약 예시)이면 null(서버 문구로 안내).
+ * 계약 조각은 이 detail 모양을 아직 적지 않았다 — 보강 요청은 완료 보고 · followups.
+ */
+function holdConflict(d: unknown): { holds: number; ready: number } | null {
+  if (d && typeof d === 'object' && 'status' in d) return null;
+  const o = (d ?? {}) as { holds?: unknown; ready?: unknown };
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+  return { holds: num(o.holds), ready: num(o.ready) };
+}
+
 let opened = 0;
 
 export function UploadsPage() {
@@ -91,10 +104,22 @@ export function UploadsPage() {
   const who = canNow(me, 'excel.viewall', today) ? 'all' : 'me';
   const reqAccess = accessFor(me, 'dict.request', today);
 
-  // L-3: 이 화면 키만 replace로 맞춘다(b=는 sel로 옮김)
+  // L-3: 이 화면 키만 replace로 맞춘다(b=는 sel로 옮김).
+  // 주소가 밖에서 바뀌면(상세의 원 묶음 · 후속 묶음 링크 — BH-uploads-031, 뒤로 가기) 덮어쓰지 않고 그 주소를 상태로 받는다
+  const synced = useRef(loc.search);
   useEffect(() => {
+    if (loc.search !== synced.current) {
+      synced.current = loc.search;
+      const a = readAddr(loc.search);
+      setText(a.q);
+      setF(a.f);
+      setSel(a.sel);
+      return;
+    }
     const next = writeAddr(loc.search, { q: text, f, sel });
-    if (next !== loc.search) void nav({ pathname: loc.pathname, search: next, hash: loc.hash }, { replace: true });
+    if (next === loc.search) return;
+    synced.current = next;
+    void nav({ pathname: loc.pathname, search: next, hash: loc.hash }, { replace: true });
   }, [text, f, sel, loc.pathname, loc.search, loc.hash, nav]);
 
   const list = useInfiniteQuery<DictBatchPage, LoadError>({
@@ -217,13 +242,29 @@ export function UploadsPage() {
     if (busy) return;
     setBusy(true);
     try {
+      // BH-uploads-030: 보내기 전에 /auth/me로 지금 계정을 다시 확인(공용 recheckActor — 바뀌었으면 D-056 계정 전환 처리) — 바뀌었으면 POST 없이 안내
+      const who = await recheckActor(api, qc);
+      if (who.kind === 'changed') {
+        toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.me.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
+        return;
+      }
+      // 확인 실패(401 · 403 · 네트워크) — 나 조회를 무효화했으므로 세션 확인이 갈래를 정한다. 여기서는 보내지 않는다
+      if (who.kind === 'failed') {
+        toast(failureSentence('다시 검증하지 못했습니다'), 'danger');
+        return;
+      }
       const r = await api.request<DictBatch>('POST', `${ONE}/revalidate`, { path: { id: b.id }, body: { holds: true }, ifMatch: b.rev, idempotencyKey: newIdemKey() });
       if (!r.ok) {
         if (r.status === 401) {
           const to = authRedirect(r.status, r.error, here);
           if (to) return void nav(to.to, { replace: true, state: to.state });
         }
-        if (r.status === 409 && r.error.code === 'CONFLICT_STATE') toast('이 묶음에는 다시 검증할 보류 행이 없습니다', 'info');
+        // 행위자 거절 안내 · 계정 바뀜 처리는 셸(ActorMismatchWatch)이 한 번만 — 화면은 자기 안내를 내지 않는다
+        if (actorRefused(r)) return;
+        const hold = r.status === 409 && r.error.code === 'CONFLICT_STATE' ? holdConflict(r.error.detail) : null;
+        // BH-uploads-028: 보류 행이 있으나 모두 아직 앞선 신청을 기다림 · 029: 다시 검증할 보류 행이 없음
+        if (hold && hold.holds > 0 && hold.ready === 0) toast(`보류 ${hold.holds}행 모두 아직 앞선 신청이 진행 중입니다 — 끝나면 다시 검증하세요`, 'info');
+        else if (hold) toast('이 묶음에는 다시 검증할 보류 행이 없습니다', 'info');
         else if (r.status === 403) toast(r.error.message, 'danger');
         else toast(failureSentence('다시 검증하지 못했습니다', failOf(r.status, r.error)), 'danger');
         return;
@@ -239,9 +280,24 @@ export function UploadsPage() {
     }
   };
 
+  // L-7: 이어 받기 꼬리 — 실패면 [다시 시도], 다음 쪽이 남아 있으면 끝 감시 행
+  const tail = (
+    <>
+      {list.isFetchNextPageError ? <FailRow error={list.error} onRetry={() => void fetchNextPage()} /> : null}
+      {hasNextPage ? (
+        <tr ref={sentinel} aria-hidden="true">
+          <td colSpan={COLS} className="caption muted u-tc">
+            {isFetchingNextPage ? '불러오는 중' : ''}
+          </td>
+        </tr>
+      ) : null}
+    </>
+  );
   let body: ReactNode;
   if (list.isError && !list.isFetchNextPageError) body = <FailRow error={list.error} onRetry={() => void list.refetch()} />;
   else if (!list.data) body = <Skeleton />;
+  // 받은 쪽에 맞는 행이 없어도 다음 쪽이 남아 있으면(또는 이어 받기 실패) 빈 안내 대신 꼬리를 둔다 — 맞는 행이 뒤쪽에만 있을 수 있다(TP3107-01)
+  else if (!shown.length && (hasNextPage || list.isFetchNextPageError)) body = tail;
   else if (!shown.length)
     body =
       all.length && filtered ? (
@@ -328,14 +384,7 @@ export function UploadsPage() {
             </tr>
           );
         })}
-        {list.isFetchNextPageError ? <FailRow error={list.error} onRetry={() => void fetchNextPage()} /> : null}
-        {hasNextPage ? (
-          <tr ref={sentinel} aria-hidden="true">
-            <td colSpan={COLS} className="caption muted u-tc">
-              {isFetchingNextPage ? '불러오는 중' : ''}
-            </td>
-          </tr>
-        ) : null}
+        {tail}
       </>
     );
 

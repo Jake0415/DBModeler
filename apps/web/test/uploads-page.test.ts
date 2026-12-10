@@ -5,8 +5,9 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import type { Me } from '@neodb/api-client';
 import { renderApp, type Responder } from './render';
 import { fakeAuth } from './authServer';
-import { denyTextOf, meOf } from './fixtures';
+import { TODAY, denyTextOf, meOf } from './fixtures';
 import type { DictBatch, DictBatchPage } from '../src/pages/uploads/uploadsRules';
+import { canNow } from '../src/session/access';
 
 const ID7 = '5b2f0c1e-8a7d-4c3b-9e21-6d4f8a0b7c19';
 /** 계약 예시(dictBatchesList 200) 그대로 + 덮어쓰기 */
@@ -55,6 +56,7 @@ const other = (o: Partial<DictBatch> = {}) => batch({ id: 'b9-id', no: 'UP-2026-
 type Reply = { status: number; body?: unknown } | Response;
 interface Srv {
   responder: Responder;
+  auth: ReturnType<typeof fakeAuth>;
   lists: URLSearchParams[];
   gets: string[];
   files: string[];
@@ -70,7 +72,7 @@ function server(
   } = {},
 ): Srv {
   const auth = fakeAuth(me);
-  const s: Srv = { responder: () => ({ status: 500 }), lists: [], gets: [], files: [], posts: [] };
+  const s: Srv = { responder: () => ({ status: 500 }), auth, lists: [], gets: [], files: [], posts: [] };
   const page = (items: DictBatch[], nextCursor: string | null = null): DictBatchPage => ({ items, nextCursor });
   s.responder = (url, init) => {
     const u = new URL(url, 'http://x');
@@ -92,7 +94,8 @@ function server(
       s.gets.push(id);
       if (o.get) return o.get(id);
       const all = [batch(), draft(), other()];
-      const b = all.find((x) => x.id === id);
+      // 계약: 볼 수 없는 묶음(남의 묶음 · excel.viewall 없음)은 있는지 알리지 않고 404(BH-uploads-018)
+      const b = all.find((x) => x.id === id && (x.by === me.id || canNow(me, 'excel.viewall', TODAY)));
       return b ? { status: 200, body: { batch: b, headerMap: null, stale: null } } : { status: 404, body: { code: 'NOT_FOUND', message: '요청을 처리하지 않았습니다. 찾는 대상이 없습니다' } };
     }
     return auth.responder(url, init);
@@ -242,6 +245,37 @@ describe('[SC-15] 업로드 이력 — 화면 틀 · 목록', () => {
     act(() => cb!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
     await waitFor(() => expect(rowsText().join()).toContain('UP-2026-0008'));
     expect(s.lists[1]!.get('cursor')).toBe('c2');
+  });
+
+  it('[SC-15][L-7] 받은 쪽에 검색 · 상태와 맞는 행이 0개여도 다음 쪽이 남아 있으면 감시 행 · 실패 [다시 시도]를 유지 — 맞는 행은 둘째 쪽에만', async () => {
+    let cb: IntersectionObserverCallback | null = null;
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(c: IntersectionObserverCallback) {
+        cb = c;
+      }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    });
+    let n = 0;
+    const s = server(meOf('tmod'), {
+      list: (q) => {
+        if (!q.get('cursor')) return { status: 200, body: { items: [draft()], nextCursor: 'c2' } };
+        return ++n === 1 ? { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } } : { status: 200, body: { items: [batch()], nextCursor: null } };
+      },
+    });
+    renderApp('/uploads?q=REQ-2026-0016', s.responder);
+    // 첫 쪽(UP-2026-0008)은 검색과 맞지 않는다 — 빈 안내 대신 감시 행만
+    await waitFor(() => expect(s.lists).toHaveLength(1));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(rowsText().join()).not.toContain('필터에 맞는 업로드가 없습니다');
+    expect(rows()[0]!.getAttribute('aria-hidden')).toBe('true');
+    act(() => cb!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+    // 둘째 쪽 실패 — [다시 시도]가 남는다
+    await waitFor(() => expect(rowsText().join()).toContain('불러오지 못했습니다'));
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(rowsText().join()).toContain('UP-2026-0007'));
+    expect(s.lists.map((q) => q.get('cursor'))).toEqual([null, 'c2', 'c2']);
   });
 });
 
@@ -434,6 +468,41 @@ describe('[SC-15] 상세 패널', () => {
     expect(panel().textContent).toContain('원 묶음 b9-id의 보류 행입니다.');
     expect(panel().textContent).toMatch(/왕복 완료 — 반영본 재업로드 128행 모두 동일 \(\d\d\/\d\d \d\d:\d\d\)/);
   });
+
+  it('[BH-uploads-031] 후속 묶음 · 원 묶음 링크를 누르면 주소 sel이 바뀌고 그 묶음 상세가 열린다', async () => {
+    const b = batch({ state: '반영됨', holdNext: 'b8-id' });
+    const nb = draft({ parentId: ID7 });
+    const s = server(meOf('tmod'), {
+      list: () => ({ status: 200, body: { items: [b, nb], nextCursor: null } }),
+      get: (id) => ({ status: 200, body: { batch: id === ID7 ? b : nb, headerMap: null, stale: null } }),
+    });
+    renderApp('/uploads?sel=' + ID7, s.responder);
+    fireEvent.click(await inPanel('link', { name: 'UP-2026-0008' }));
+    await waitFor(() => expect(location()).toBe('/uploads?sel=b8-id'));
+    await waitFor(() => expect(panel().querySelector('.rp-head')?.textContent).toContain('UP-2026-0008'));
+    expect(panel().textContent).toContain('단어_2차.xlsx');
+    expect(rows().find((r) => r.dataset.b === 'b8-id')!.className).toContain('sel');
+    expect(s.gets).toContain('b8-id');
+    // 거꾸로 — 원 묶음 링크
+    fireEvent.click(within(panel()).getByRole('link', { name: 'UP-2026-0007' }));
+    await waitFor(() => expect(location()).toBe(`/uploads?sel=${ID7}`));
+    await waitFor(() => expect(panel().textContent).toContain('요구사항_용어_1차.xlsx'));
+  });
+
+  it('[BH-uploads-018] excel.viewall 없는 사람이 실제로 있는 남의 묶음 ID로 열면 — 서버 404 → ‘찾을 수 없습니다’(내용 없음)', async () => {
+    const s = server(meOf('tmod'), { list: () => ({ status: 200, body: { items: [batch()], nextCursor: null } }) });
+    renderApp('/uploads?sel=b9-id', s.responder);
+    await waitFor(() => expect(panel().querySelector('.banner.danger')?.textContent).toBe('b9-id 업로드를 찾을 수 없습니다.'));
+    expect(s.gets).toEqual(['b9-id']);
+    expect(panel().textContent).not.toContain('남의파일.xlsx');
+    expect(panel().textContent).not.toContain('박업무');
+  });
+
+  it('[BH-uploads-018] 상세 조회 403 — 빈 패널이 아니라 권한 안내 화면으로', async () => {
+    const s = server(meOf('tmod'), { get: () => ({ status: 403, body: { code: 'FORBIDDEN', message: denyTextOf('excel.viewall') } }) });
+    renderApp('/uploads?sel=b9-id', s.responder);
+    await waitFor(() => expect(location()).toMatch(/^\/error\?code=403/));
+  });
 });
 
 describe('[SC-15] 보류 행 다시 검증(dictBatchesRevalidate holds)', () => {
@@ -458,12 +527,38 @@ describe('[SC-15] 보류 행 다시 검증(dictBatchesRevalidate holds)', () => 
     await waitFor(() => expect(location()).toBe('/excel-import?resume=nb-id'));
   });
 
-  it('[BH-uploads-028] 다시 검증할 행이 없으면(409) 새 묶음 없이 안내', async () => {
-    const s = server(meOf('tmod'), { list: () => ({ status: 200, body: { items: [held()], nextCursor: null } }), get: () => ({ status: 200, body: { batch: held(), headerMap: null, stale: null } }) });
+  const heldSrv = (revalidate: (id: string) => Reply) =>
+    server(meOf('tmod'), { list: () => ({ status: 200, body: { items: [held()], nextCursor: null } }), get: () => ({ status: 200, body: { batch: held(), headerMap: null, stale: null } }), revalidate });
+
+  it('[BH-uploads-028] 보류 행이 모두 아직 대기(409 CONFLICT_STATE · detail holds n · ready 0) — 새 묶음 없이 대기 이유 안내', async () => {
+    const s = heldSrv(() => ({ status: 409, body: { code: 'CONFLICT_STATE', message: '…', detail: { holds: 3, ready: 0 } } }));
+    renderApp('/uploads?sel=' + ID7, s.responder);
+    fireEvent.click(await inPanel('button', { name: '보류 행 다시 검증' }));
+    await waitFor(() => expect(toastText()).toContain('보류 3행 모두 아직 앞선 신청이 진행 중입니다 — 끝나면 다시 검증하세요'));
+    expect(toastText()).not.toContain('다시 검증할 보류 행이 없습니다');
+    expect(s.posts).toHaveLength(1);
+    expect(location()).toBe(`/uploads?sel=${ID7}`);
+  });
+
+  it('[BH-uploads-029] 다시 검증할 보류 행이 없음(409 CONFLICT_STATE · detail holds 0) — 새 묶음 없이 안내', async () => {
+    const s = heldSrv(() => ({ status: 409, body: { code: 'CONFLICT_STATE', message: '…', detail: { holds: 0, ready: 0 } } }));
     renderApp('/uploads?sel=' + ID7, s.responder);
     fireEvent.click(await inPanel('button', { name: '보류 행 다시 검증' }));
     await waitFor(() => expect(toastText()).toContain('이 묶음에는 다시 검증할 보류 행이 없습니다'));
+    expect(toastText()).not.toContain('앞선 신청이 진행 중');
     expect(location()).toBe(`/uploads?sel=${ID7}`);
+  });
+
+  it('[BH-uploads-030] 다른 탭에서 계정이 바뀐 뒤 — POST 없이 ‘사용자가 바뀌었습니다(지금 {이름})’ + [새로고침]', async () => {
+    const s = heldSrv(() => ({ status: 202, body: draft({ id: 'nb-id' }) }));
+    renderApp('/uploads?sel=' + ID7, s.responder);
+    const btn = await inPanel('button', { name: '보류 행 다시 검증' });
+    const them = meOf('tda');
+    s.auth.state.me = them;
+    fireEvent.click(btn);
+    await waitFor(() => expect(toastText()).toContain(`다른 탭에서 사용자가 바뀌었습니다(지금 ${them.name}) — 새로고침한 뒤 다시 처리하세요`));
+    expect(screen.getByRole('button', { name: '새로고침' })).toBeTruthy();
+    expect(s.posts).toHaveLength(0);
   });
 
   it('[BH-uploads-026] 남의 묶음(DA가 봄)에는 배너만 · 단추 없음(DOM 0)', async () => {
