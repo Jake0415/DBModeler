@@ -1021,3 +1021,5 @@
 | F-1013 | 낮음 | [속도] D-095 — 개인정보 산출물 역할 제한(PII_EXPORT_ROLES · canExportKind)이 PERMS 밖 domain 상수 → packages/rules로 옮기기 | P6 |
 | F-1014 | 중간 | [속도] TP3501-05 — 0024 exports_erd_meta_ck가 완료 ERD에 JSON null · 빈 객체를 허용하고 진행 중 행 메타도 허용 → 완료 상태 필수 필드 검사 | 502 |
 | F-1015 | 중간 | [속도] TP3501-06 — 감사 after에 선택 ID 최대 2,000개 · 자유 입력 사유 복제 → after는 범위 · 개수, 사유는 why에 한 번 | 502 |
+| F-1016 | 높음 | [속도] T-P3-103 수정 1 보고 — 사전 엑셀 일괄 10만 항목 신청 시 예약 키마다 권고 잠금 10만 개 → PostgreSQL 잠금 표(max_locks_per_transaction) 초과 ‘out of shared memory’(예전 코드도 같음 · 설계 한계). 추천: 묶음 신청 잠금을 버킷(해시 mod N)으로 묶기 — BE 작업 하나 | 묶음 ① 끝(105 · 106과 함께) |
+| F-1017 | 중간 | [속도] T-P3-103 수정 1 보고 — 102(worker) · 103(API) 판정 일치 약속: 기준본 찾기(API before.ver ↔ worker item_ver = ver + 1) 한 갈래로, 판정 행 old는 rules 판정 그대로(빈 칸 null), 도메인 현재 값 parseDomName, 코드값 사용 중만, 분해 후보 rules 순서 — 어긋나면 신청 409 | 101 + 103 + 102 병합 뒤 E2E(105) |
