@@ -35,7 +35,13 @@ export function changedTrackedFiles(touched, cwd = root) {
   const candidates = [...touched].filter((f) => !/^(\.git|\.trace|node_modules)(\/|$)/.test(f) && !/(^|\/)node_modules\//.test(f));
   if (!candidates.length) return [];
   // F-233 — 입력 · 출력 모두 NUL 구분(-z) + quotepath 끔: 한글 경로를 따옴표 · 8진수로 감싸지 않아 그대로 맞춘다
-  const ig = spawnSync('git', ['-c', 'core.quotepath=false', 'check-ignore', '-z', '--stdin'], { cwd, encoding: 'utf8', input: `${candidates.join('\0')}\0` });
+  // F-831 — 무시 경로가 수만 개면(시험이 쓴 개발 DB 데이터 infra/data/pg) 출력이 기본 버퍼 1MB를 넘어 잘린다(ENOBUFS) → 버퍼를 넉넉히,
+  // 그래도 git 이 실패하면(잘린 출력으로 판정하지 않는다) 오류로 멈춘다
+  const ig = spawnSync('git', ['-c', 'core.quotepath=false', 'check-ignore', '-z', '--stdin'], { cwd, encoding: 'utf8', input: `${candidates.join('\0')}\0`, maxBuffer: 1 << 30 });
+  // check-ignore 종료 코드: 0 = 하나 이상 무시, 1 = 무시 없음, 그 밖 = 오류
+  if (ig.error || (ig.status !== 0 && ig.status !== 1)) {
+    throw new Error(`git check-ignore 실패(${ig.error?.message ?? `종료 코드 ${ig.status}`}) — 실행 중 바뀐 파일을 판정하지 못했다: ${String(ig.stderr ?? '').trim()}`);
+  }
   const ignored = new Set(String(ig.stdout ?? '').split('\0').filter(Boolean));
   return candidates.filter((f) => !ignored.has(f));
 }
@@ -94,7 +100,9 @@ async function main() {
   if (traceFix.attachments) console.log(`Allure trace 첨부 ${traceFix.attachments}건을 일반 zip 첨부로 바꿨다(F-069)`);
   await new Promise((ok) => setTimeout(ok, 500)); // 늦게 오는 감시 이벤트
   watcher.close();
-  const changedFiles = changedTrackedFiles(touched);
+  // 판정 실패는 실행 결과(meta.json)를 잃지 않게 잡아서 ‘바뀜’으로 남긴다(이유를 changedFiles 첫 줄에)
+  let changedFiles;
+  try { changedFiles = changedTrackedFiles(touched); } catch (e) { console.error(e.message); changedFiles = [`(판정 실패) ${e.message}`]; }
   const afterCommit = git('rev-parse', 'HEAD');
   const runnerResults = Object.fromEntries(Object.keys(runners).map((k) => [k, existsSync(join(dir, `${k}.json`))]));
   const verdict = runnerVerdict(runners, runnerResults);
