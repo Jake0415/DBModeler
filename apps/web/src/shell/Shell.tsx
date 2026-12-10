@@ -12,6 +12,7 @@ import { canNow } from '../session/access';
 import { ModelTree } from './ModelTree';
 import { OpenedSystemContext } from './openedSystem';
 import { FlashFromNav, ToastProvider, Toasts } from './Toast';
+import { ActorMismatchWatch } from '../session/ActorMismatchWatch';
 import { TopBar } from './TopBar';
 import { defaultTreeMin, useTreeMin, viewportWidth } from './treeMin';
 
@@ -43,6 +44,7 @@ export function Shell({ children }: { children?: ReactNode } = {}) {
         </main>
         <Toasts />
         <FlashFromNav />
+        <ActorMismatchWatch />
       </div>
       </OpenedSystemContext.Provider>
     </ToastProvider>

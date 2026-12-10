@@ -5,6 +5,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { createApiClient, type ApiClient } from '@neodb/api-client';
 import { RouterProvider, createMemoryRouter, useLocation, useNavigate, type NavigateFunction } from 'react-router';
 import { AppProviders, AppRoutes } from '../src/App';
+import { createAppApi } from '../src/session/actor';
 
 /**
  * 가짜 서버 응답 — 던지면 fetch가 거부된 것(네트워크 실패)으로 본다. Response를 그대로 돌려주면 그대로 쓴다(본문 읽기 실패 등).
@@ -44,7 +45,8 @@ export function renderApp(
   today = '2026-12-03',
   wrapApi: (api: ApiClient) => ApiClient = (a) => a,
   /** strict = main.tsx처럼 StrictMode로 감싼다(effect 두 번 실행 확인) */
-  opts: { strict?: boolean } = {},
+  /** appApi = main.tsx와 같은 앱 API(행위자 헤더 공급 + 409 SESSION_ACTOR_MISMATCH 감지 — session/actor createAppApi) */
+  opts: { strict?: boolean; appApi?: boolean } = {},
 ) {
   const calls: Array<{ url: string; method: string }> = [];
   const fetchFn: typeof fetch = async (input, init = {}) => {
@@ -54,8 +56,8 @@ export function renderApp(
     if (r instanceof Response) return r;
     return new Response(r.body === undefined ? null : JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json' } });
   };
-  const api = wrapApi(createApiClient({ fetch: fetchFn }));
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const api = wrapApi(opts.appApi ? createAppApi(queryClient, fetchFn) : createApiClient({ fetch: fetchFn }));
   const handle: { go: NavigateFunction | null } = { go: null };
   const router = createMemoryRouter(
     [

@@ -26,6 +26,7 @@ import { STATE_CHANGED, changeFailure, loginFailure } from '../session/authError
 import { AUTH_DEFAULTS, pwProblems, pwRuleText } from '../session/pwRules';
 import { returnName, safeReturnTo } from '../session/returnTo';
 import { TransientSecret } from '../session/transientSecret';
+import { setLoginActor } from '../session/actor';
 import { useDocTitle } from './useDocTitle';
 import { ORG_NAME, versionLine } from '../lib/buildInfo';
 
@@ -86,6 +87,7 @@ export function LoginPage() {
       inflight.current?.abort();
       inflight.current = null;
       secret.clear();
+      setLoginActor(null); // 화면을 떠나면 로그인 화면이 아는 계정도 버린다(F-721)
     };
   }, [secret]);
   // 로그인 화면에 왔다 = 지금 캐시의 세션을 더는 믿지 않는다(만료 · 회수 · 로그아웃 · 변경 전용 세션 뒤) — TP108-01
@@ -154,6 +156,8 @@ export function LoginPage() {
       clearTree(); // 이전 세션의 모델 트리 자료 · 이어받을 명령도(TP2406g-R1-01)
       if (r.data.pwChangeRequired) {
         secret.set(pw);
+        // 변경 단계의 비밀번호 변경(쓰기)에 붙일 계정 — /auth/me 전이라 로그인한 ID(= 사용자 id)를 화면이 안다(F-721 · session/actor)
+        setLoginActor(id);
         setWho(id);
         setCerr(null);
         setStage('change');
@@ -168,6 +172,7 @@ export function LoginPage() {
 
   const backToLogin = (text: string) => {
     secret.clear();
+    setLoginActor(null);
     clear('n1', 'n2');
     setCerr(null);
     setStage('login');

@@ -6,7 +6,9 @@
  * 오류 detail은 계약이 unknown이라 여기서 좁힌다(702 실제 꼴): 403 FORBIDDEN { reason: 'snapshot', step? } · 409 CONFLICT_STATE { reason, step? } |
  * { status } · 409 CONFLICT_STALE_REVISION { kind, snapshotHash } · 409 CONFLICT_GATE_BLOCKED { block } · 400 VALIDATION_REQUIRED_INPUT(field reason) { piiCount }.
  */
+import { currentActor, watchActorFetch } from '../../session/actor';
 import {
+  actorHeaders,
   toApiError,
   type ApiClient,
   type ApiResult,
@@ -148,7 +150,8 @@ export function fileNameOf(header: string | null, fallback: string): string {
 async function fetchFile(url: string, init: RequestInit, fallback: string): Promise<FileResult> {
   let res: Response;
   try {
-    res = await globalThis.fetch(url, { credentials: 'same-origin', ...init });
+    // 행위자 거절(409 SESSION_ACTOR_MISMATCH)은 셸에 알린다(F-721 · session/actor)
+    res = await watchActorFetch()(url, { credentials: 'same-origin', ...init });
   } catch {
     return { ok: false, status: 0, error: apiError('SERVER_INTERNAL', undefined, { detail: { reason: 'network' } }) };
   }
@@ -169,7 +172,7 @@ async function fetchFile(url: string, init: RequestInit, fallback: string): Prom
 export type DdlDownloadBody = DdlDownloadRequest;
 
 export function downloadDdl(areaId: string, body: DdlDownloadBody, fallback: string): Promise<FileResult> {
-  return fetchFile(`/api/v1/areas/${enc(areaId)}/ddl/download`, { method: 'POST', headers: { accept: 'application/sql, application/json', 'content-type': 'application/json' }, body: JSON.stringify(body) }, fallback);
+  return fetchFile(`/api/v1/areas/${enc(areaId)}/ddl/download`, { method: 'POST', headers: { accept: 'application/sql, application/json', 'content-type': 'application/json', ...actorHeaders(currentActor()) }, body: JSON.stringify(body) }, fallback);
 }
 
 export function downloadExportFile(id: string, fallback: string): Promise<FileResult> {
