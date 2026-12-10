@@ -1,6 +1,6 @@
 {
  "note": "자동 생성 — node scripts/trace-extract.mjs. 직접 고치지 말고 출처 문서 · assign.json · behaviors/*.json 을 고친다.",
- "inputsHash": "8d3a58591a51fe0356a47e1a1f2145398f885354ff7e2389bd61eeb0943205a3",
+ "inputsHash": "32a0557da5df873f9b29776cce5d1b19b6e2540c3a297cdf61ed81677ba054a9",
  "rows": [
   {
    "id": "DG-R01",
@@ -247,9 +247,10 @@
    "stage": "S6",
    "wave": "W1",
    "source": "docs/spec/da-feature-spec/20-priority.md",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-702"
+    "T-P2-702",
+    "P3:산출물 테이블 선택(계약 entityIds · worker 시트 거르기 · FE 트리 선택, D-091)"
    ],
    "verify": "test"
   },
@@ -2662,10 +2663,9 @@
    "screen": "approvals.html",
    "url": "approvals.html?doc=REQ-2026-0016",
    "source": "docs/impl/screen-manifest.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-205",
-    "T-P2-603",
+    "P3:엑셀 일괄 문서(D-091)",
     "T-P1-16"
    ],
    "verify": "test"
@@ -3008,10 +3008,9 @@
    "screen": "dictionary.html",
    "url": "dictionary.html",
    "source": "docs/impl/screen-manifest.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-103",
-    "T-P2-204",
+    "P3:사전 최근 변경 계약(D-091)",
     "T-P1-16"
    ],
    "verify": "test"
@@ -3038,10 +3037,9 @@
    "screen": "dictionary.html",
    "url": "dictionary.html#download",
    "source": "docs/impl/screen-manifest.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-103",
-    "T-P2-204",
+    "P3:사전 엑셀 왕복(D-091)",
     "T-P1-16"
    ],
    "verify": "test"
@@ -19017,10 +19015,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/dictionary.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-103",
-    "T-P2-204"
+    "P3:코드 · 코드값(D-091)"
    ]
   },
   {
@@ -20005,10 +20002,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/dictionary.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-103",
-    "T-P2-204"
+    "P3:코드 · 코드값(D-091)"
    ]
   },
   {
@@ -20814,10 +20810,9 @@
    ],
    "verify": "unit",
    "source": "docs/impl/trace/behaviors/dictionary.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-103",
-    "T-P2-204"
+    "P3:사전 검색 결과 영문명 칸(계약 DictSearchItem eng, D-091)"
    ]
   },
   {
@@ -20952,10 +20947,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/dictionary.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-103",
-    "T-P2-204"
+    "P3:사전 필터 팝오버 제정 차수 · ?fcha(검색 계약 차수 질의 칸, F-305 · D-091)"
    ]
   },
   {
@@ -30454,12 +30448,15 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
     "T-P2-406",
     "T-P2-504",
-    "T-P2-603"
-   ]
+    "T-P2-603",
+    "T-P2-702",
+    "P3:산출물 테이블 선택(계약 entityIds · worker 시트 거르기 · FE 트리 선택, D-091)"
+   ],
+   "note": "단계를 OUT-R04(P3)에 맞춤"
   },
   {
    "id": "BH-model-049",
@@ -30560,12 +30557,15 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
     "T-P2-406",
     "T-P2-504",
-    "T-P2-603"
-   ]
+    "T-P2-603",
+    "T-P2-702",
+    "P3:산출물 테이블 선택(계약 entityIds · worker 시트 거르기 · FE 트리 선택, D-091)"
+   ],
+   "note": "단계를 OUT-R04(P3)에 맞춤"
   },
   {
    "id": "BH-model-054",
@@ -34452,7 +34452,8 @@
     "T-P2-406",
     "T-P2-504",
     "T-P2-603"
-   ]
+   ],
+   "decision": "D-091"
   },
   {
    "id": "BH-model-238",
@@ -34699,11 +34700,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-406",
-    "T-P2-504",
-    "T-P2-603"
+    "P3:모델 계약 보강 — 참조 사본 원본 새 판 갱신(F-757)"
    ]
   },
   {
@@ -35465,12 +35464,15 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
     "T-P2-406",
     "T-P2-504",
-    "T-P2-603"
-   ]
+    "T-P2-603",
+    "T-P2-702",
+    "P3:산출물 테이블 선택(계약 entityIds · worker 시트 거르기 · FE 트리 선택, D-091)"
+   ],
+   "note": "단계를 OUT-R04(P3)에 맞춤"
   },
   {
    "id": "BH-model-286",
@@ -38001,11 +38003,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-406",
-    "T-P2-504",
-    "T-P2-603"
+    "P3:모델 계약 보강(F-756 · D-091)"
    ]
   },
   {
@@ -38023,11 +38023,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-406",
-    "T-P2-504",
-    "T-P2-603"
+    "P3:모델 계약 보강 — 트리 FK 만들기(F-756)"
    ]
   },
   {
@@ -38045,11 +38043,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-406",
-    "T-P2-504",
-    "T-P2-603"
+    "P3:모델 계약 보강 — 트리 FK 만들기(F-756)"
    ]
   },
   {
@@ -38399,11 +38395,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-406",
-    "T-P2-504",
-    "T-P2-603"
+    "P3:collab 회수 이유 나눔(D-091)"
    ]
   },
   {
@@ -38888,11 +38882,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-406",
-    "T-P2-504",
-    "T-P2-603"
+    "P3:도메인 그룹 · 검수 기준"
    ]
   },
   {
@@ -39965,11 +39957,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-406",
-    "T-P2-504",
-    "T-P2-603"
+    "P3:모델 계약 보강 — 물리 반영(F-454 · F-498)"
    ]
   },
   {
@@ -39987,11 +39977,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-406",
-    "T-P2-504",
-    "T-P2-603"
+    "P3:모델 계약 보강 — 물리 반영(F-454 · F-498)"
    ]
   },
   {
@@ -40009,11 +39997,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-406",
-    "T-P2-504",
-    "T-P2-603"
+    "P3:모델 계약 보강 — 물리 반영(F-454 · F-498)"
    ]
   },
   {
@@ -40138,11 +40124,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-406",
-    "T-P2-504",
-    "T-P2-603"
+    "P3:모델 계약 보강 — 물리 반영(F-454 · F-498)"
    ]
   },
   {
@@ -40271,11 +40255,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-406",
-    "T-P2-504",
-    "T-P2-603"
+    "P3:모델 계약 보강 — 완전히 지우기(F-529)"
    ]
   },
   {
@@ -40315,11 +40297,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-406",
-    "T-P2-504",
-    "T-P2-603"
+    "P3:모델 계약 보강 — 완전히 지우기(F-529)"
    ]
   },
   {
@@ -40513,11 +40493,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-406",
-    "T-P2-504",
-    "T-P2-603"
+    "P3:모델 계약 보강 — 물리 반영(F-454 · F-498)"
    ]
   },
   {
@@ -40645,11 +40623,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-406",
-    "T-P2-504",
-    "T-P2-603"
+    "P3:알림(작업 완료 참조 알림 outbox 토픽, D-091)"
    ]
   },
   {
@@ -40756,11 +40732,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-406",
-    "T-P2-504",
-    "T-P2-603"
+    "P3:삭제 용어 연결 끊김(준수율 · 검사 문맥 · 캔버스 표시, D-091)"
    ]
   },
   {
@@ -40778,11 +40752,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-406",
-    "T-P2-504",
-    "T-P2-603"
+    "P3:삭제 용어 연결 끊김(준수율 · 검사 문맥 · 캔버스 표시, D-091)"
    ]
   },
   {
@@ -49490,9 +49462,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/standardize.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-504"
+    "P3:삭제 용어 연결 끊김(판정 문맥 purged, D-091)"
    ]
   },
   {
