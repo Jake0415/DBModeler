@@ -125,7 +125,7 @@ describe('[TP2204-04] 미리 검사 401 · 403', () => {
     const { r } = page('/dictionary?all=1&basket=1', { check: () => ({ status: 403, body: { code: 'FORBIDDEN', message: 'x. y. z' } }) });
     await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
     fireEvent.click($('#rq-go')!);
-    await waitFor(() => expect(toastText()).toContain(denyTextOf('dict.request')));
+    await waitFor(() => expect([...document.querySelectorAll('.toast .tx')].map((t) => t.textContent)).toContain(denyTextOf('dict.request')));
     expect(r.sent).toHaveLength(0);
   });
 });

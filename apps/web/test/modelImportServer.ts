@@ -104,6 +104,8 @@ export interface FakeImports {
   planChangeOnCommit: ModelImportPlan | null;
   /** 업로드 응답을 이 약속이 풀릴 때까지 늦춘다(늦게 온 응답 시험) */
   uploadGate: Promise<void> | null;
+  /** 묶음 상세의 시트별 머리글 매핑(rules mapHeaders — 서버 읽기 결과). 기본 빈 목록 */
+  sheets: SheetMapping[];
 }
 
 const conflict = (code: string, message: string, detail?: unknown): Answer => ({ status: 409, body: { code, message, ...(detail === undefined ? {} : { detail }) } });

@@ -3,7 +3,7 @@
 //  R4-01: ‘불러온 이름’의 단어 조회가 성공으로 끝나기 전에는 언제나 미정이다 — 단어 탭에 같은 단어를 써서 분해 결과가 바뀌어도 미정이 풀리지 않는다.
 //         조회가 끝났는지는 표의 단어를 빼고 분해한 조각(사전 조회 대상)으로 본다. 판별에 쓰는 자동값은 표 단어 + 사전 — 약어가 빈 단어 행은 아는 단어로 치지 않는다.
 //  R4-02(기각): 따라감으로 판별된 용어는 단어 탭에서 그 단어의 약어를 바꾸면 함께 바뀐다 — 목업 compute(426 ~ 429)가 사양이다.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, configure, fireEvent, screen, waitFor } from '@testing-library/react';
 import { defaultCheckPolicy } from '@neodb/domain';
 import type { DictItemDetail, DictSearchItem } from '@neodb/api-client';
@@ -257,5 +257,35 @@ describe('[F-715] 재리뷰에서 넘긴 직접 등록 표 지적(G6F04 R4-03 ·
     await tick(WORD_RETRY_MS + 50);
     type('설명', 'abcd');
     await waitFor(() => expect(o.asked.length).toBeGreaterThan(n0));
+  });
+  it('[F-1009][F-715][TPG6F04-R4-04] 가짜 시계 — 실패 응답 뒤 999ms의 입력은 다시 묻지 않고, 1000ms가 지난 뒤 입력에서 다시 묻는다', async () => {
+    expect(WORD_RETRY_MS).toBe(1000);
+    let fail = true;
+    putBasket([term('t1', '고객번호', 'CUST_NO')]);
+    const gate = later();
+    const o = open('/dict-grid?mode=basket&tab=term', { hold: gate.p, fail: () => fail });
+    await screen.findByText('바구니 1건을 표로 열었습니다');
+    await waitFor(() => expect(o.asked.length).toBeGreaterThan(0));
+    // 단어 검색은 붙잡혀 있다 — 이제 시계를 가짜로 바꾼 뒤 실패 응답을 내보낸다(재시도 타이머가 가짜 시계에 걸린다)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const flush = () => act(() => new Promise<void>((r) => setImmediate(r)));
+      const before = vi.getTimerCount();
+      await act(async () => gate.open());
+      for (let i = 0; i < 50 && vi.getTimerCount() <= before; i++) await flush();
+      expect(vi.getTimerCount()).toBeGreaterThan(before);
+      const n0 = o.asked.length;
+      fail = false;
+      await act(() => vi.advanceTimersByTimeAsync(WORD_RETRY_MS - 1));
+      type('설명', 'a');
+      await flush();
+      expect(o.asked.length).toBe(n0);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      type('설명', 'ab');
+      await flush();
+      expect(o.asked.length).toBeGreaterThan(n0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

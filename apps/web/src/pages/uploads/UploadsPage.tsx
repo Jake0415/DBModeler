@@ -52,6 +52,8 @@ export const UPLOADS_WHAT = '업로드 이력';
 const COLS = 9;
 const LIST = '/api/v1/dict-batches';
 const ONE = '/api/v1/dict-batches/{id}';
+/** 업로드 번호(domain DICT_BATCH_NO_RE와 같은 꼴) */
+const NO_RE = /^UP-\d{4}-\d{4,}$/;
 
 class LoadError extends Error {
   constructor(
@@ -113,23 +115,32 @@ export function UploadsPage() {
   });
   useEffect(() => () => void qc.cancelQueries({ queryKey: ['dict-batches', 'list'], predicate: (q) => q.queryKey[4] === visit }), [qc, visit]);
 
+
+  const all = useMemo(() => (list.data ? list.data.pages.flatMap((p) => p.items) : []), [list.data]);
+  // sel = 묶음 id(uuid). 목업 · 알림 주소는 업로드 번호(?b=UP-2026-0007) — 받은 목록에서 번호로 찾아 그 id로 상세를 받는다(API는 id만 받음)
+  const byNo = !!sel && NO_RE.test(sel);
+  const listed = sel ? all.find((b) => b.id === sel || b.no === sel) : undefined;
+  const selId = listed?.id ?? (byNo ? null : sel);
   const detail = useQuery<DictBatchDetail | null, LoadError>({
-    queryKey: ['dict-batches', 'get', me.id, sel],
-    enabled: !!sel,
+    queryKey: ['dict-batches', 'get', me.id, selId],
+    enabled: !!selId,
     retry: false,
     refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => {
-      const r = await api.request<DictBatchDetail>('GET', ONE, { path: { id: sel! }, signal });
+      const r = await api.request<DictBatchDetail>('GET', ONE, { path: { id: selId! }, signal });
       if (r.ok) return r.data;
       if (r.status === 404) return null;
       throw new LoadError(r.status, r.error);
     },
   });
-
-  const all = useMemo(() => (list.data ? list.data.pages.flatMap((p) => p.items) : []), [list.data]);
   const shown = useMemo(() => visibleRows(all, { q: text, f }), [all, text, f]);
   const filtered = !!(f || text.trim());
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
+  // 번호로 온 묶음이 받은 쪽에 없으면 끝까지 이어 받으며 찾는다(실패가 보이면 멈춤)
+  const seeking = byNo && !listed && !!list.data && !!hasNextPage && !isFetchNextPageError;
+  useEffect(() => {
+    if (seeking && !isFetchingNextPage) void fetchNextPage();
+  }, [seeking, isFetchingNextPage, fetchNextPage]);
 
   // L-7: 끝 감시 행에 닿으면 다음 쪽 — 이어 받기 실패가 보이는 동안은 [다시 시도]로만
   useEffect(() => {
@@ -185,10 +196,9 @@ export function UploadsPage() {
     }
   };
 
-  const listed = sel ? all.find((b) => b.id === sel) : undefined;
   const det = detail.data;
   const cur: DictBatch | undefined = det ? det.batch : listed;
-  const stale = det && det.batch.id === sel ? det.stale : null;
+  const stale = det && det.batch.id === selId ? det.stale : null;
   const noOf = (id: string) => all.find((b) => b.id === id)?.no ?? id;
 
   const download = async (b: DictBatch, v: FileVariant) => {
@@ -262,7 +272,7 @@ export function UploadsPage() {
           return (
             <tr
               key={b.id}
-              className={`click ${sel === b.id ? 'sel' : ''}`}
+              className={`click ${selId === b.id ? 'sel' : ''}`}
               data-b={b.id}
               tabIndex={0}
               onClick={(e) => {
@@ -306,7 +316,7 @@ export function UploadsPage() {
                     </span>
                   </>
                 ) : null}
-                {b.id === sel && needsRecheck(b, stale) ? (
+                {b.id === selId && needsRecheck(b, stale) ? (
                   <>
                     {' '}
                     <span className="badge b-warning" title="검증 뒤 검수 기준·사전이 바뀜">
@@ -426,7 +436,7 @@ export function UploadsPage() {
             <Panel
               sel={sel}
               b={cur}
-              loading={!cur && detail.isFetching}
+              loading={!cur && (detail.isFetching || seeking || (byNo && !list.data))}
               failed={detail.isError}
               stale={stale}
               meId={me.id}
@@ -434,9 +444,9 @@ export function UploadsPage() {
               busy={busy}
               noOf={noOf}
               onClose={() => {
-                const back = sel;
+                const back = selId;
                 setSel(null);
-                rowOf(back)?.focus();
+                if (back) rowOf(back)?.focus();
               }}
               onRetry={() => void detail.refetch()}
               onFile={(b, v) => void download(b, v)}

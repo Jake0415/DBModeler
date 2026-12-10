@@ -338,6 +338,22 @@ describe('[SC-15] 상세 패널', () => {
     expect(rows()[0]!.className).toContain('sel');
   });
 
+  it('[MS-uploads-2][BH-uploads-016] 업로드 번호 주소(?b=UP-2026-0007 — 목업 · 알림 링크)도 연다 — 받은 쪽에 없으면 이어 받아 찾고 그 id로 상세', async () => {
+    const s = server(meOf('tmod'), { list: (q) => ({ status: 200, body: q.get('cursor') ? { items: [batch()], nextCursor: null } : { items: [draft()], nextCursor: 'c2' } }) });
+    renderApp('/uploads?b=UP-2026-0007', s.responder);
+    await waitFor(() => expect(panel().textContent).toContain('요구사항_용어_1차.xlsx'));
+    expect(s.lists.map((q) => q.get('cursor'))).toEqual([null, 'c2']);
+    await waitFor(() => expect(s.gets).toEqual([ID7]));
+    expect(rows().find((r) => r.dataset.b === ID7)!.className).toContain('sel');
+  });
+
+  it('[BH-uploads-017] 없는 업로드 번호 — 끝까지 찾아도 없으면 ‘찾을 수 없습니다’(상세 요청 없음)', async () => {
+    const s = server(meOf('tmod'));
+    renderApp('/uploads?b=UP-2026-0999', s.responder);
+    await waitFor(() => expect(panel().querySelector('.banner.danger')?.textContent).toBe('UP-2026-0999 업로드를 찾을 수 없습니다.'));
+    expect(s.gets).toEqual([]);
+  });
+
   it('[BH-uploads-013][BH-uploads-020] 행 클릭 · Enter → 선택 · 주소 sel / 닫기 → 선택 해제 · 포커스는 그 행', async () => {
     const s = server(meOf('tmod'));
     renderApp('/uploads', s.responder);
@@ -474,7 +490,7 @@ describe('[SC-15] 보류 행 다시 검증(dictBatchesRevalidate holds)', () => 
     });
     renderApp('/uploads?sel=' + ID7, s.responder);
     fireEvent.click(await inPanel('button', { name: '보류 행 다시 검증' }));
-    await waitFor(() => expect(toastText()).toContain(denyTextOf('dict.request')));
+    await waitFor(() => expect([...document.querySelectorAll('.toast .tx')].map((t) => t.textContent)).toContain(denyTextOf('dict.request')));
   });
 });
 

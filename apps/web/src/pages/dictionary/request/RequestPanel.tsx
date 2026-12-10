@@ -425,6 +425,11 @@ function PanelBody(props: PanelProps) {
   // 단어 폼 칸 오류는 그 칸 값이 그때 그대로일 때만(F-382 — 고치면 사라진다 · F-407 — 다른 칸을 고쳐도 남는다)
   const errKey = err?.field.startsWith('wd-') ? (err.field.slice(3) as keyof typeof w) : null;
   const wdErr = err && errKey && errW && errW[errKey] === w[errKey] ? err : null;
+  /** 단어 폼 칸을 사용자가 고치면 그 칸의 담기 오류는 그 순간 지운다(F-1007 — 값을 채웠다 다시 비워도 지난 오류가 돌아오지 않게). 다른 칸 오류는 남긴다(F-407) */
+  const setWf = (k: keyof typeof w, v: string) => {
+    setW((x) => ({ ...x, [k]: v }));
+    if (err?.field === `wd-${k}`) setErr(null);
+  };
   const inv = (id: string) => ((id.startsWith('wd-') ? wdErr : err)?.field === id ? true : undefined);
   // 입력하는 동안 칸 규칙(rules — 검수 기준)을 폼 아래에 바로(TP2204-10 · BH-dictionary-137). 담기 때의 판정과 같은 포트
   const wordLive = useMemo(() => {
@@ -563,9 +568,12 @@ function PanelBody(props: PanelProps) {
     }
     if (r.op !== 'add') return;
     setFirst(false);
-    setTimeout(() => bodyRef.current?.querySelector<HTMLElement>('.rq-form:not([hidden]) input:not([readonly]):not([disabled]), .rq-form:not([hidden]) select')?.focus(), 0);
-    upd((cur) => removeRow(cur, r.key));
     const k = r.kind as FormKind;
+    // F-1004: 커밋 뒤 효과로 첫 편집 칸에 — 바구니 저장(바깥 저장소)이 종류를 바꾸기 전 한 번 따로 그려질 수 있어, 그 종류의 폼으로 좁혀 옛 폼 칸을 잡지 않는다
+    const f = `.rq-form[data-rq="${k === 'entity-term' ? 'entity' : k}"]:not([hidden])`;
+    focusSel.current = `${f} input:not([readonly]):not([disabled]), ${f} select`;
+    focusNow((n) => n + 1);
+    upd((cur) => removeRow(cur, r.key));
     setKind(k);
     setChg(null);
     const v = r.vals ?? {};
@@ -1191,23 +1199,23 @@ function PanelBody(props: PanelProps) {
           <div className="field-row">
             <div className="field">
               <label htmlFor="wd-name">단어명 *</label>
-              <input className="input" id="wd-name" aria-invalid={inv('wd-name')} value={w.name} onFocus={selAll} onChange={(e) => setW({ ...w, name: e.target.value })} />
+              <input className="input" id="wd-name" aria-invalid={inv('wd-name')} value={w.name} onFocus={selAll} onChange={(e) => setWf('name', e.target.value)} />
             </div>
             <div className="field">
               <label htmlFor="wd-abbr">
                 영문약어명 * <span className="faint" id="wd-lim">{wordAbbrLimit()}</span>
               </label>
-              <input className="input mono" id="wd-abbr" aria-invalid={inv('wd-abbr')} value={w.abbr} onFocus={selAll} onChange={(e) => setW({ ...w, abbr: e.target.value })} />
+              <input className="input mono" id="wd-abbr" aria-invalid={inv('wd-abbr')} value={w.abbr} onFocus={selAll} onChange={(e) => setWf('abbr', e.target.value)} />
             </div>
           </div>
           <div className="field-row">
             <div className="field">
               <label htmlFor="wd-eng">영문명</label>
-              <input className="input" id="wd-eng" value={w.eng} onFocus={selAll} onChange={(e) => setW({ ...w, eng: e.target.value })} />
+              <input className="input" id="wd-eng" value={w.eng} onFocus={selAll} onChange={(e) => setWf('eng', e.target.value)} />
             </div>
             <div className="field">
               <label htmlFor="wd-fmt">형식단어</label>
-              <select className="input" id="wd-fmt" value={w.fmt} onChange={(e) => setW({ ...w, fmt: e.target.value })}>
+              <select className="input" id="wd-fmt" value={w.fmt} onChange={(e) => setWf('fmt', e.target.value)}>
                 <option value="N">아니오</option>
                 <option value="Y">예 — 용어의 끝에 오는 분류어</option>
               </select>
@@ -1233,18 +1241,18 @@ function PanelBody(props: PanelProps) {
               <label htmlFor="wd-syn">
                 이음동의어 <span className="faint">쉼표로 구분 · 검색하면 이 단어로 안내</span>
               </label>
-              <input className="input" id="wd-syn" value={w.syn} onChange={(e) => setW({ ...w, syn: e.target.value })} />
+              <input className="input" id="wd-syn" value={w.syn} onChange={(e) => setWf('syn', e.target.value)} />
             </div>
             <div className="field">
               <label htmlFor="wd-forbid">
                 금칙어 <span className="faint">쓰면 안 되는 표기</span>
               </label>
-              <input className="input" id="wd-forbid" value={w.forbid} onChange={(e) => setW({ ...w, forbid: e.target.value })} />
+              <input className="input" id="wd-forbid" value={w.forbid} onChange={(e) => setWf('forbid', e.target.value)} />
             </div>
           </div>
           <div className="field">
             <label htmlFor="wd-desc">설명</label>
-            <input className="input" id="wd-desc" value={w.desc} onChange={(e) => setW({ ...w, desc: e.target.value })} />
+            <input className="input" id="wd-desc" value={w.desc} onChange={(e) => setWf('desc', e.target.value)} />
           </div>
           <div className="caption u-danger u-mb-8" id="wd-err" role="status">
             {/* 실시간 칸 규칙이 먼저, 없을 때만 담기 때의 필수 입력 오류(F-382) */}

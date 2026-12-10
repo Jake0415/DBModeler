@@ -6,6 +6,7 @@ import type { DictChange, DictChangePage, Me } from '@neodb/api-client';
 import { renderApp, type Responder } from './render';
 import { fakeAuth } from './authServer';
 import { meOf } from './fixtures';
+import { ME_QUERY_KEY, applyIdentity } from '../src/session/sessionIdentity';
 
 type Reply = { status: number; body?: unknown } | 'network' | Promise<{ status: number; body?: unknown }>;
 const change = (o: Partial<DictChange> = {}): DictChange => ({
@@ -41,7 +42,7 @@ function server(me: Me, answer: (q: URLSearchParams) => Reply = () => ok(page([c
     }
     return auth.responder(url, init);
   };
-  return { responder, calls };
+  return { responder, calls, auth };
 }
 
 const location = () => screen.getByTestId('location').textContent ?? '';
@@ -330,6 +331,98 @@ describe('[SC-16] 늦은 응답 · 이어 받기(L-7) · 상한', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(s.calls.slice(n).map((c) => c.get('page'))).toEqual(['1']);
     expect((document.querySelector('#cb')!.closest('.scroll') as HTMLElement).scrollTop).toBe(0);
+  });
+
+  /** 3쪽(50 · 50 · 1건)을 다 받고 스크롤을 내린 상태까지 — 행의 신청 링크는 실제 결재 주소 */
+  const threePages = (failP2: () => boolean) => (q: URLSearchParams): Reply => {
+    const p = q.get('page');
+    if (p === '1') return ok(page(Array.from({ length: 50 }, (_, i) => change({ docId: `REQ-A${i}` })), 101));
+    if (p === '2') return failP2() ? 'network' : ok(page(Array.from({ length: 50 }, (_, i) => change({ docId: `REQ-B${i}` })), 101));
+    return ok(page([change({ docId: 'REQ-C0', item: '마지막' })], 101));
+  };
+  async function loadAll(view: ReturnType<typeof renderApp>, top: number) {
+    await waitFor(() => expect(rowsText().length).toBe(51));
+    await act(async () => ioCallbacks.forEach((f) => f()));
+    await waitFor(() => expect(rowsText().some((t) => t.includes('REQ-B0'))).toBe(true));
+    await act(async () => ioCallbacks.forEach((f) => f()));
+    await waitFor(() => expect(rowsText().some((t) => t.includes('마지막'))).toBe(true));
+    const sc = document.querySelector('#cb')!.closest('.scroll') as HTMLElement;
+    sc.scrollTop = top;
+    fireEvent.scroll(sc);
+    return view;
+  }
+  const scroller = () => document.querySelector('#cb')!.closest('.scroll') as HTMLElement;
+
+  it('[F-1006][F-408] 실제 신청 링크(→ /approvals?doc=)로 갔다 뒤로 오면 받았던 3쪽까지 다시 받고 위치를 되살린다', async () => {
+    const s = server(meOf('tda'), threePages(() => false));
+    const view = await loadAll(renderApp('/dict-history', s.responder), 2345);
+    const link = screen.getByRole('link', { name: 'REQ-A3' });
+    expect(link.getAttribute('href')).toBe('/approvals?doc=REQ-A3');
+    fireEvent.click(link);
+    await waitFor(() => expect(location()).toBe('/approvals?doc=REQ-A3'));
+    await new Promise((r) => setTimeout(r, 100));
+    const n = s.calls.length;
+    await view.go(-1);
+    await new Promise((r) => setTimeout(r, 300));
+    await waitFor(() => expect(location().startsWith('/dict-history')).toBe(true));
+    await waitFor(() => expect(rowsText().some((t) => t.includes('마지막'))).toBe(true));
+    expect(s.calls.slice(n).map((c) => c.get('page'))).toEqual(['1', '2', '3']);
+    await waitFor(() => expect(scroller().scrollTop).toBe(2345));
+  });
+
+  it('[F-1006] 다른 계정으로 바뀐 뒤 뒤로 오면 되살리지 않는다 — 첫 쪽 · 맨 위', async () => {
+    const s = server(meOf('tda'), threePages(() => false));
+    const view = await loadAll(renderApp('/dict-history', s.responder), 2345);
+    fireEvent.click(screen.getByRole('link', { name: 'REQ-A3' }));
+    await waitFor(() => expect(location()).toBe('/approvals?doc=REQ-A3'));
+    s.auth.state.me = meOf('tview');
+    await act(async () => {
+      applyIdentity(view.queryClient, meOf('tview'));
+      view.queryClient.setQueryData(ME_QUERY_KEY, meOf('tview'));
+    });
+    const n = s.calls.length;
+    await view.go(-1);
+    await waitFor(() => expect(location().startsWith('/dict-history')).toBe(true));
+    await waitFor(() => expect(rowsText().length).toBe(51));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(s.calls.slice(n).map((c) => c.get('page'))).toEqual(['1']);
+    expect(scroller().scrollTop).toBe(0);
+  });
+
+  it('[F-1006] 조건이 다른 목록을 거쳐 뒤로 오면 되살리지 않는다 — 첫 쪽 · 맨 위', async () => {
+    const s = server(meOf('tda'), threePages(() => false));
+    const view = await loadAll(renderApp('/dict-history', s.responder), 2345);
+    // 다른 화면 → 다른 조건(검색어)의 변경 내역 → 그 화면에서 떠남 → 처음 목록까지 뒤로
+    await view.go('/dictionary');
+    await view.go('/dict-history?q=%EA%B3%84%EC%A2%8C');
+    await waitFor(() => expect(location()).toBe('/dict-history?q=%EA%B3%84%EC%A2%8C'));
+    await waitFor(() => expect(rowsText().length).toBe(51));
+    await view.go('/dictionary');
+    const n = s.calls.length;
+    await view.go(-3);
+    await waitFor(() => expect(location()).toBe('/dict-history'));
+    await waitFor(() => expect(rowsText().length).toBe(51));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(s.calls.slice(n).map((c) => c.get('page'))).toEqual(['1']);
+    expect(scroller().scrollTop).toBe(0);
+  });
+
+  it('[F-1005][F-408] 되살리는 중 이어 받기가 실패해도 목표를 지우지 않는다 — [다시 시도]가 성공하면 남은 쪽까지 받고 위치를 되살린다', async () => {
+    let failP2 = false;
+    const s = server(meOf('tda'), threePages(() => failP2));
+    const view = await loadAll(renderApp('/dict-history', s.responder), 2345);
+    await view.go('/dictionary');
+    failP2 = true;
+    await view.go(-1);
+    await waitFor(() => expect(screen.getByRole('button', { name: '다시 시도' })).toBeTruthy());
+    // 실패한 동안은 받은 1쪽에서 옛 위치로 뛰지 않는다
+    expect(scroller().scrollTop).toBe(0);
+    failP2 = false;
+    const n = s.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(rowsText().some((t) => t.includes('마지막'))).toBe(true));
+    expect(s.calls.slice(n).map((c) => c.get('page'))).toEqual(['2', '3']);
+    await waitFor(() => expect(scroller().scrollTop).toBe(2345));
   });
 
   it('다음 쪽 실패 → 목록 유지 + 끝에 [다시 시도], 누르면 그 쪽을 다시', async () => {
