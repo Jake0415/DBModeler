@@ -63,7 +63,8 @@ test.describe('앱 셸 — 상단 바 · 좌측 내비', () => {
     // 항목을 누르면 그 화면으로 이동, 다시 열면 지금 화면 항목이 강조된다
     await drop.getByRole('link', { name: '통합 검색' }).click();
     await expect(page).toHaveURL(/\/dictionary(\?|$)/);
-    await expect(page.getByRole('heading', { level: 1, name: '표준 사전 통합 검색' })).toBeVisible();
+    // 사전 화면 제목은 ‘표준 사전’(목업 dictionary.html 44줄 <h1>표준 사전</h1>) — 메뉴 항목 이름 ‘통합 검색’과 다르다
+    await expect(page.getByRole('heading', { level: 1, name: '표준 사전', exact: true })).toBeVisible();
     await expect(drop).toBeHidden();
     await dict.click();
     await expect(drop.getByRole('link', { name: '통합 검색' })).toHaveAttribute('aria-current', 'page');
@@ -72,7 +73,12 @@ test.describe('앱 셸 — 상단 바 · 좌측 내비', () => {
     // 모델 → 시스템 홈(트리 있음)
     await menu.getByRole('link', { name: '모델', exact: true }).click();
     await expect(page).toHaveURL(/\/system(\?|$)/);
-    await expect(page.getByRole('heading', { level: 1, name: '시스템 홈' })).toBeVisible();
+    // 시스템 홈 제목은 시스템 이름(목업 system.html 22줄 <h1 id="sys-name">) — ‘시스템 홈’은 트리 링크 이름. 시스템이 없으면 빈 안내(DB를 바꾸지 않는 시험)
+    const sys = await page.request.get('/api/v1/systems');
+    expect(sys.status(), '시스템 목록').toBe(200);
+    const sysNames = ((await sys.json()) as { items: Array<{ name: string }> }).items.map((s) => s.name);
+    if (sysNames.length) await expect(page.getByRole('heading', { level: 1 })).toHaveText(new RegExp(`^(${sysNames.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})$`));
+    else await expect(page.getByRole('main')).toContainText('등록된 시스템이 없습니다');
     await expect(page.getByRole('navigation', { name: '모델 트리' })).toBeVisible();
     // 결재함 → 결재함
     await menu.getByRole('link', { name: /^결재함/ }).click();

@@ -560,6 +560,8 @@ test.describe('기존 영역', () => {
     await collabEdit(page, area, (w) => {
       deleteEntity(w, ent!.entityId, { by: 'tmod' });
     });
+    // 다시 검사는 서버 판정 투영을 읽는다 — collab ACK 뒤 투영이 지운 엔터티를 반영할 때까지 기다린 뒤 누른다(F-834)
+    await itemsOf(page.request, area, (xs) => !xs.some((r) => r.entityName === '기존가'));
     await page.locator('#xi-recheck').click();
     await expect(toastOf(page, '같은 파일을 지금 모델 기준으로 다시 검사했습니다')).toBeVisible({ timeout: 30_000 });
     await expect(page.locator('#xt-tbl')).toHaveAttribute('aria-selected', 'true');

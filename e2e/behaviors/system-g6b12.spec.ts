@@ -631,10 +631,14 @@ test.describe('영역 정보 수정 창 · 창 공통', () => {
     await expect(d.getByLabel('설명')).toHaveValue(HR_DESC);
     const owner = d.getByLabel('담당 모델러');
     await expect(owner).toHaveValue('tmod');
-    const labels = (await owner.locator('option').allTextContents()).map((t) => t.trim());
+    // 후보는 창을 연 뒤 GET /areas/{id}/modeler-candidates로 채운다(SystemPage loadOwnerCandidates) — 응답 전에는 ‘지금 담당 + 나’만 있으니 채워질 때까지 기다린다
+    const want = ['시험 모델러(외주)', '시험 모델러(내부)', '시험 겸임(모델러+DA)', '시험 업무 담당자'];
+    const labelsNow = async () => (await owner.locator('option').allTextContents()).map((t) => t.trim());
+    await expect.poll(async () => { const l = await labelsNow(); return want.filter((nm) => !l.some((x) => x.startsWith(nm))); }, { message: '담당 후보 — 빠진 사용자' }).toEqual([]);
+    const labels = await labelsNow();
     expect(labels[0]).toBe('(정하지 않음)');
     // 통합ERP를 편집할 수 있는 사용자(model.edit — 모델러 · 업무 담당자)가 모두 나온다(system.html 197)
-    for (const nm of ['시험 모델러(외주)', '시험 모델러(내부)', '시험 겸임(모델러+DA)', '시험 업무 담당자']) expect.soft(labels.some((l) => l.startsWith(nm)), `담당 후보 ${nm} — 지금 목록 ${labels.join(' / ')}`).toBe(true);
+    for (const nm of want) expect.soft(labels.some((l) => l.startsWith(nm)), `담당 후보 ${nm} — 지금 목록 ${labels.join(' / ')}`).toBe(true);
     await d.getByRole('button', { name: '취소', exact: true }).click();
   });
 

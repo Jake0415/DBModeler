@@ -260,7 +260,8 @@ test.describe.serial('S-06 확정 신청 → DA → 최종 → 확정본 잠금 
     const g = gaps['①'];
     await openModel(mod, areaA);
     await addMemo(mod, M2);
-    await expect(mod.locator('#ver')).toHaveText(/^v2 작업 중/);
+    // 목업 model.html 332줄 drawWorkBar: ‘v{n} · {작성 상태}’(편집 중 작업본은 2803줄 값을 덮어씀)
+    await expect(mod.locator('#ver')).toHaveText('v2 · 작업 중');
     await openModel(view, areaA);
     // tview(역할 없음): 작업본을 조회 전용으로 — 새 메모가 실시간으로 보임(접속 확인) · 편집 도구 숨김 · [확정 신청] DOM 없음(model.submit 없음)
     await expect.poll(() => memoTexts(view), { message: 'tview에 tmod의 새 메모가 보임(공동 편집 접속)', timeout: 30_000 }).toContain(M2);
