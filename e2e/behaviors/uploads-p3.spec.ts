@@ -168,7 +168,7 @@ test('[BH-uploads-010][BH-uploads-012][BH-uploads-022][BH-uploads-026][BH-upload
 });
 
 test('[BH-uploads-028] [보류 행 다시 검증] — 모두 아직 대기면 새 묶음을 만들지 않는다', async ({ page, accountAuth, baseURL }) => {
-  test.fixme(true, '제품 결함: 앞선 신청이 진행 중이어도 서버가 새 묶음을 만든다(apps/api/src/dict-batch/dict-batch.service.ts revalidate — 남은 보류가 있으면 무조건 새 묶음)');
+  test.fixme(true, '제품 결함(T-P3-111에서 고치는 중): 앞선 신청이 진행 중이어도 서버가 새 묶음을 만든다(apps/api/src/dict-batch/dict-batch.service.ts revalidate — 남은 보류가 있으면 무조건 새 묶음)');
   const a = await apiLogin(baseURL!, 'tmodin');
   const b = await readyBatch(a, 'word', '모두대기.xlsx', await withHold('대기', 'WJE'));
   await submitApi(a, b.id, '모두 대기');
@@ -181,7 +181,7 @@ test('[BH-uploads-028] [보류 행 다시 검증] — 모두 아직 대기면 �
 });
 
 test('[BH-uploads-027] [보류 행 다시 검증] 새 묶음에는 보류 행만 들어간다', async ({ baseURL }) => {
-  test.fixme(true, '제품 결함: 새 묶음의 worker 읽기가 원본 파일 전체를 다시 읽어 보류 1행이 아니라 파일 3행이 모두 들어간다 — 이미 신청한 행도 다시 들어가고, 순번이 어긋난 고친 값이 다른 행에 씌워진다(apps/api dict-batch.service.ts revalidate holds 갈래 + apps/worker/src/jobs/dict-batch.ts 2차 읽기)');
+  test.fixme(true, '제품 결함(T-P3-111에서 고치는 중): 새 묶음의 worker 읽기가 원본 파일 전체를 다시 읽어 보류 1행이 아니라 파일 3행이 모두 들어간다 — 이미 신청한 행도 다시 들어가고, 순번이 어긋난 고친 값이 다른 행에 씌워진다(apps/api dict-batch.service.ts revalidate holds 갈래 + apps/worker/src/jobs/dict-batch.ts 2차 읽기)');
   const a = await apiLogin(baseURL!, 'tmodin');
   const b = await readyBatch(a, 'word', '보류만.xlsx', await withHold('보만', 'WJF'));
   await submitApi(a, b.id, '보류만');
@@ -195,7 +195,7 @@ test('[BH-uploads-027] [보류 행 다시 검증] 새 묶음에는 보류 행만
 });
 
 test('[BH-uploads-027][BH-uploads-031] 앞선 신청이 끝난 뒤 [보류 행 다시 검증]으로 새 묶음을 이어 받는다', async ({ page, accountAuth, baseURL }) => {
-  test.fixme(true, '제품 결함: 앞선 신청이 끝나면 worker가 보류를 스스로 풀어(dict_batch_holds.released_at) 보류 수가 0이 되고 [보류 행 다시 검증]이 사라진다 — 신청된 묶음은 조회 전용이라 그 행을 이어서 신청할 길이 없다(apps/worker/src/jobs/dict-batch-holds.ts releaseBatch · apps/web uploadsRules.holdRows)');
+  test.fixme(true, '제품 결함(T-P3-111에서 고치는 중): 앞선 신청이 끝나면 worker가 보류를 스스로 풀어(dict_batch_holds.released_at) 보류 수가 0이 되고 [보류 행 다시 검증]이 사라진다 — 신청된 묶음은 조회 전용이라 그 행을 이어서 신청할 길이 없다(apps/worker/src/jobs/dict-batch-holds.ts releaseBatch · apps/web uploadsRules.holdRows)');
   const a = await apiLogin(baseURL!, 'tmodin');
   const b = await readyBatch(a, 'word', '이어받기.xlsx', await withHold('이어', 'WJL'));
   expect(b.counts?.waitDiff).toBe(1);
