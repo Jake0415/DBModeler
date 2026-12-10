@@ -336,9 +336,9 @@
                                            ]
                              },
                  "OUT-R04":  {
-                                 "phase":  "P2",
+                                 "phase":  "P3",
                                  "tasks":  [
-                                               "T-P2-702"
+                                               "T-P2-702", "P3:산출물 테이블 선택(계약 entityIds · worker 시트 거르기 · FE 트리 선택, D-091)"
                                            ]
                              },
                  "PH-R01":  {
