@@ -53,6 +53,28 @@ describe('[TP2203b-02] 변경은 원본 대비 바뀐 칸 · 연동 칸의 새 �
   });
 });
 
+describe('[TP3112-04] 묶음 색인으로 좁혀도 서버 판정(runChecks)이 그대로다', () => {
+  it('[TP3112-04] 같은 묶음에서 이름을 바꾼 단어 — 옛 이름은 분해에서 빠져 그 이름을 쓰는 용어가 미등록 단어로 막힌다', () => {
+    const dict = [W('W-1', '고객', 'CUST'), W('W-2', '번호', 'NO'), { id: 'D-1', kind: 'domain' as const, name: '번호V10', abbr: '', ver: 1, status: 'active' as const }];
+    const term = toCheckItem({ key: 't', kind: 'term', op: 'add', name: '고객번호', abbr: 'CUST_NO', dom: '번호V10' });
+    const ren = toCheckItem({ key: 'w', kind: 'word', op: 'change', itemId: 'W-1', name: '고객', abbr: 'CUST', after: { name: '수요자' } });
+    const e = env(dict, [['word:W-1', { kind: 'word', id: 'W-1', name: '고객', abbr: 'CUST' }]]);
+    const msg = '미등록 단어: 고객 — 단어를 같이 작성하세요';
+    const of = (items: Parameters<typeof runChecks>[0]) => runChecks(items, e).find((x) => x.key === 't')!.problems.map((p) => p.msg);
+    expect(of([term])).not.toContain(msg);
+    expect(of([ren, term])).toContain(msg);
+    expect(of([term, ren])).toContain(msg);
+  });
+
+  it('[TP3112-04] 열람할 수 없는 같은 이름 신청 — 번호 없는 문구, 볼 수 있으면 번호 · 다른 종류의 같은 이름 문서 번호는 새지 않는다', () => {
+    const item = toCheckItem({ key: 'w', kind: 'word', op: 'add', name: '고객', abbr: 'CUST' });
+    const open = (doc: string | null) => [{ doc: 'REQ-2026-0009', item: { kind: 'term' as const, name: '고객' } }, { doc, item: { kind: 'word' as const, op: 'add' as const, name: '고객', abbr: 'CST' } }];
+    const run = (doc: string | null) => blocks(runChecks([item], { ...env([]), ctx: { ...env([]).ctx, open: open(doc) } }))[0];
+    expect(run(null)).toEqual(['같은 이름으로 다른 신청이 진행 중입니다']);
+    expect(run('REQ-2026-0001')).toEqual(['REQ-2026-0001에서 같은 이름을 신청 중']);
+  });
+});
+
 describe('[TP2203b-04] 코드값은 저장과 같은 정규화 값(앞뒤 공백 정리)으로 검사', () => {
   it('[TP2203b-04] 앞뒤 공백이 붙은 코드값 → 정리된 값으로 도메인 길이 판정(막지 않음)', () => {
     const c = toCheckItem({ key: 'c', kind: 'code', op: 'add', name: '상태코드', abbr: 'STAT_CD', dom: '시험C2', after: { values: [{ value: ' 01 ', meaning: ' 접수 ' }] } });

@@ -501,3 +501,94 @@ export function checkItems(items: readonly CheckItem[], ctx: Omit<CheckCtxInput,
 
 /** 막는 문제가 있는가 — 제출 · 승인 직전 재검사의 판정 */
 export const hasBlocking = (ps: readonly CheckProblem[]): boolean => ps.some((p) => p.lvl === 'block');
+
+/* ---------- 묶음 검사 색인(T-P3-112) ---------- */
+
+/** 항목 하나의 판정에 쓰이는 줄만 추린 ctx — 순서는 원래 배열 그대로 */
+export interface NarrowedCheckCtx<D, O, B> { dict: D[]; open: O[]; batch: B[] }
+
+/**
+ * 많은 항목을 한 번에 검사할 때 쓰는 색인 — checkItem은 항목마다 ctx.dict · open · batch 전체를 훑어 10만 항목이면 제곱으로 돈다.
+ * 한 번 만들어 두고 항목마다 ‘그 항목의 판정이 볼 수 있는 줄’만 추려 checkItem에 그대로 넘긴다(판정 규칙은 checkItem 하나 — 여기서는 줄만 고른다).
+ * 추리는 기준은 checkItem · decomposeName이 보는 것 전부를 넉넉히 담는다(남는 줄은 결과를 바꾸지 않는다 — 같은 순서라 find · some의 첫 줄도 같다):
+ *   같은 이름(종류 무관) · 그 이름을 금칙어로 둔 단어 · 단어의 약어 앞 4자 · 동의어/금칙어 겹침 · 도메인 · 형식단어 이름 ·
+ *   용어 · 엔터티 용어는 이름의 모든 부분 글자와 같은 이름(분해 · 형식단어) + 묶음의 이름 바꾸는 단어는 사전의 옛 이름으로도.
+ * checkItem이 보는 줄을 늘리면 여기도 함께 늘린다 — dict-check-narrow.test.ts가 전체를 넘긴 결과와 견준다.
+ */
+export function checkCtxNarrower<D extends CheckDictEntry, O extends CheckOpenItem, B extends CheckItem>(
+  src: { dict: readonly D[]; open?: readonly O[]; batch?: readonly B[] },
+): (it: CheckItemP) => NarrowedCheckCtx<D, O, B> {
+  const { dict, open = [], batch = [] } = src;
+  type Idx = Map<string, number[]>;
+  const put = (m: Idx, k: string, i: number) => {
+    const l = m.get(k);
+    if (l) l.push(i);
+    else m.set(k, [i]);
+  };
+  const dName: Idx = new Map(), dForbid: Idx = new Map(), dSyn: Idx = new Map(), dAbbr4: Idx = new Map(), dAbbr3: Idx = new Map();
+  const dFirstId = new Map<string, number>();
+  const oName: Idx = new Map(), bName: Idx = new Map(), bTrim: Idx = new Map(), bAbbr: Idx = new Map(), bOld: Idx = new Map();
+  const bClass: number[] = [];
+  let maxLen = 0;
+  dict.forEach((x, i) => {
+    put(dName, x.name, i);
+    maxLen = Math.max(maxLen, x.name.length);
+    if (!dFirstId.has(x.id)) dFirstId.set(x.id, i);
+    if (!isWordEntry(x)) return;
+    for (const f of new Set(x.forbid ?? [])) put(dForbid, f, i);
+    for (const s of new Set(x.syn ?? [])) put(dSyn, s, i);
+    const a = x.abbr ?? '';
+    put(dAbbr4, a.slice(0, 4), i);
+    put(dAbbr3, a.slice(0, 3), i);
+  });
+  open.forEach((x, i) => {
+    put(oName, x.item.name, i);
+    maxLen = Math.max(maxLen, (x.item.name ?? '').length);
+  });
+  batch.forEach((x, i) => {
+    const name = x.name || '';
+    put(bName, name, i);
+    put(bTrim, name.trim(), i);
+    maxLen = Math.max(maxLen, name.length);
+    if (x.kind === 'class') bClass.push(i);
+    if (x.kind !== 'word') return;
+    if (x.abbr) put(bAbbr, x.abbr, i);
+    const d = x.id ? dFirstId.get(x.id) : undefined;
+    if (d !== undefined) put(bOld, dict[d]!.name, i); // 이름 바꾸는 단어 — 옛 이름은 분해에서 빠진다(옛 이름은 dict에도 있어 maxLen에 이미 들어 있다)
+  });
+
+  return (it) => {
+    const name = (it.name || '').trim();
+    const abbr = (it.abbr || '').trim();
+    const ds = new Set<number>(), os = new Set<number>(), bs = new Set<number>();
+    const add = (to: Set<number>, l: readonly number[] | undefined) => { for (const i of l ?? []) to.add(i); };
+    const addName = (n: string) => { add(ds, dName.get(n)); add(os, oName.get(n)); add(bs, bName.get(n)); add(bs, bOld.get(n)); };
+    addName(name);
+    add(bs, bTrim.get(name));
+    add(ds, dForbid.get(name));
+    if (it.kind === 'word') {
+      for (const s of [...(it.syn ?? []), ...(it.forbid ?? [])]) { add(ds, dName.get(s)); add(ds, dSyn.get(s)); add(ds, dForbid.get(s)); }
+      if (abbr) {
+        add(bs, bAbbr.get(abbr));
+        // 같은 약어 · 비슷한 약어(앞 4자 — 사전 약어가 4자보다 짧으면 그 약어 전체가 앞부분)
+        for (let n = 0; n <= Math.min(4, abbr.length); n++) add(ds, dAbbr4.get(abbr.slice(0, n)));
+        if (abbr.length === 3) add(ds, dAbbr3.get(abbr));
+      }
+    }
+    const dm = (it.dom || '').trim();
+    if (dm) addName(dm);
+    if (it.fw) addName(it.fw);
+    if (it.kind === 'domain') add(bs, bClass);
+    if (it.kind === 'term' || it.kind === 'entity-term') {
+      for (let i = 0; i < name.length; i++) for (let j = i + 1; j <= Math.min(name.length, i + maxLen); j++) addName(name.slice(i, j));
+    }
+    // 묶음 단어가 가리키는 사전 항목(분해가 ID로 첫 항목을 찾는다)
+    for (const i of bs) {
+      const id = batch[i]!.id;
+      const d = id ? dFirstId.get(id) : undefined;
+      if (d !== undefined) ds.add(d);
+    }
+    const pick = <T>(from: readonly T[], s: Set<number>) => [...s].sort((a, b) => a - b).map((i) => from[i]!);
+    return { dict: pick(dict, ds), open: pick(open, os), batch: pick(batch, bs) };
+  };
+}

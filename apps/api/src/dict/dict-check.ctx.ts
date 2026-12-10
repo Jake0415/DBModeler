@@ -5,7 +5,7 @@ import {
   APPR_REVIEW_STEPS, defaultCheckPolicy, type Actor, type CheckClass, type CheckDictEntry, type CheckGroup, type CheckItem, type CheckKind, type CheckOpenItem,
   type CheckProblem, type CheckType, type DictItemOp, type LineStep,
 } from '@neodb/domain';
-import { approversFor, canUserSeeDoc, checkItem, decompSummary, openForKind, type CheckCtxInput, type DecompSummary, type RulesCtx } from '@neodb/rules';
+import { approversFor, canUserSeeDoc, checkCtxNarrower, checkItem, decompSummary, openForKind, type CheckCtxInput, type DecompSummary, type RulesCtx } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
 import { KIND_TABLE } from './dict.sql.js';
@@ -405,6 +405,8 @@ export function runChecks(items: readonly CheckInput[], env: CheckEnv): Array<{ 
   const origOf = origOfIn(env);
   // batch도 최종값으로(같이 작성 중인 행과 이름 겹침 · 분해 입력) — checkItem은 batch에서 자기 자신을 참조로 뺀다
   const eff = finalItems(items, env);
+  // 항목마다 사전 · 결재 중 · 묶음 전체를 훑지 않게 그 항목이 볼 줄만 추린다(T-P3-112 — 10만 항목, 판정은 같은 checkItem)
+  const narrow = checkCtxNarrower({ dict: env.ctx.dict, open, batch: eff });
   return items.map((it, i) => {
     const op = opOf(it);
     const lock: CheckProblem[] = op !== 'add' && it.id && env.common.has(`${it.kind}:${it.id}`)
@@ -416,12 +418,14 @@ export function runChecks(items: readonly CheckInput[], env: CheckEnv): Array<{ 
     const orig = origOf(it);
     // 변경 + 원본: 원본 적용 범위를 ctx.orig로(rules finalDictScope — 반영과 같은 판정, TP3007-01)
     const scopeOrig = orig && it.kind !== 'class' ? { orig: { ...(orig.codeScope ? { scope: orig.codeScope } : {}), targetSystem: orig.sys ?? null } } : {};
-    const problems = checkItem(cur, { ...env.ctx, open: openFor(open, cur), batch: eff, self, ...scopeOrig });
+    const nc = narrow(cur);
+    const problems = checkItem(cur, { ...env.ctx, dict: nc.dict, open: openFor(nc.open, cur), batch: nc.batch, self, ...scopeOrig });
     // 서버 막음은 신청 값 자체의 문제라 원본 비교 없이 늘 싣는다
     const server = serverProblems(it, env);
     if (!orig) return { key: it.key ?? '', problems: [...lock, ...problems, ...server] };
     const fields = changedFields(it.kind, it.chg!);
-    const before = new Set(checkItem(orig, { ...env.ctx, open: openFor(open, orig), batch: [], self }).filter((p) => p.lvl === 'block').map(sigOf));
+    const no = narrow(orig);
+    const before = new Set(checkItem(orig, { ...env.ctx, dict: no.dict, open: openFor(no.open, orig), batch: [], self }).filter((p) => p.lvl === 'block').map(sigOf));
     // 실제로 이름이 바뀌면 새 이름의 충돌은 원본 막음 비교와 따로 본다(목업 app.js 1329 ~ 1331 G5 — 원본도 동명 충돌이면 sig가 같아 놓치므로, TP2203b-R1-01)
     const renamed = (cur.name || '').trim() !== (orig.name || '').trim();
     const fresh = (p: CheckProblem) => renamed && p.f === 'name' && NAME_CLASH.test(p.msg);

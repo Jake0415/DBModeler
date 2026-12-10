@@ -28,6 +28,7 @@ import { docImpact, type DocImpact } from './doc-impact.js';
 import { loadStatDocs, parseStatsQuery } from './appr-stats.sql.js';
 import { putOutbox } from '../common/outbox.js';
 import { markDictDocHeadsStale } from './judge-stale.js';
+import { lockBuckets, RESERVE_LOCK_CLASS } from './lock-buckets.js';
 import { checkModelOf, runModelCheck } from '../model-versions/model-check.ctx.js';
 import { loadBatchRefs, type ApprovalBatchRefDto } from '../dict-batch/dict-batch.refs.js';
 
@@ -185,7 +186,7 @@ export const reservationLockText = (k: ReservationKey) => `res:${k.kind}:${reser
  * 결재(T-P2-202) — 상태 머신 · 트랜잭션 주인(설계 §13.5): 전이 · 이력 · 감사 · outbox · 예약 해제를 한 트랜잭션.
  * 쓰기 순서(T-P2-404 수정 2 교훈): 업무 잠금 → 실행자 재검사(사용자 행 FOR SHARE 뒤 다시 읽기) → 판정 → 쓰기.
  * 업무 잠금 순서 — 설계 §13.4, 결재 문서를 건드리는 모든 경로(신청 · 재신청 · 모델 확정 신청 · 승인 · 반려 · 항목별 반려 · 회수 · 실행 취소)가 이 한 순서(TP3005-01 · R1-01):
- *   ① 사전 예약 키 · 바구니(doc:{key}) 권고 잠금(정렬 순서) → ② 시스템 행(FOR SHARE — 모델 확정 신청) → ③ 모델 버전 행(FOR UPDATE) → ④ 신청번호(appr:doc-id) · 결재 문서 행(FOR UPDATE)
+ *   ① 사전 예약 키 · 바구니(doc:{key}) 권고 잠금(버킷 — 버킷 번호 순서) → ② 시스템 행(FOR SHARE — 모델 확정 신청) → ③ 모델 버전 행(FOR UPDATE) → ④ 신청번호(appr:doc-id) · 결재 문서 행(FOR UPDATE)
  *   → ⑤ 그 뒤 반영 포트 · 모델 효과 포트의 잠금(사전 행 · 판정 머리 — 이미 잡은 버전 행은 다시 잡아도 바로 통과).
  *   문서 행을 쥔 채 앞 단계(예약 · 버전)를 기다리지 않는다 — 그러면 앞 단계를 쥔 채 문서를 기다리는 쪽과 교착해 409 대신 500이 난다.
  *   그래서 전이 · 실행 취소는 잠그지 않고 문서를 한 번 읽어(어느 버전 · 바구니인지) 앞 단계를 먼저 잡은 뒤 문서 행을 잠근다.
@@ -239,10 +240,9 @@ export class ApprovalsService {
   private async lockText(tx: DbTx, text: string) {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${text}, 0))`);
   }
-  /** 업무 잠금 여러 개 — 넘긴 순서대로 한 문장에서(TP3103-06: 엑셀 일괄 10만 항목도 왕복 한 번 · 매개변수 하나). 순서는 부르는 쪽이 정렬한다(교착 없음) */
-  private async lockTexts(tx: DbTx, texts: readonly string[]) {
-    if (!texts.length) return;
-    await tx.execute(sql`select count(pg_advisory_xact_lock(hashtextextended(s.t, 0))) from (select t from unnest(${sql.param([...texts])}::text[]) with ordinality u(t, o) order by o) s`);
+  /** 예약 키 · 바구니 업무 잠금 — 버킷으로 묶어 한 문장에서(F-1016: 10만 항목도 잠금 LOCK_BUCKETS개까지). 신청 · 실행 취소가 같은 버킷을 쓴다. 한 트랜잭션에서 한 번만 부른다(교착 없음) */
+  private async lockReservations(tx: DbTx, keys: ReadonlyArray<ReservationKey>, docKey: string) {
+    await lockBuckets(tx, RESERVE_LOCK_CLASS, [...keys.map(reservationLockText), `doc:${docKey}`]);
   }
 
   private async audit(tx: DbTx, actor: Actor, origin: WriteOrigin, a: { act: string; target: string; why: string; forId?: string | null; kind?: 'admin' | 'work'; before?: AuditValues | null; after?: AuditValues | null }, verb: string) {
@@ -419,11 +419,10 @@ export class ApprovalsService {
       seen.set(t, it.key);
     }
     const docKey = o.docKey;
-    const locks = [...new Set([...keys.map(({ k }) => reservationLockText(k)), `doc:${docKey}`])].sort();
 
     const run = async (tx: DbTx): Promise<ApprovalDetailDto> => {
-        // ① 업무 잠금 — 예약 키(정렬 순서 — 교착 없음) → 바구니 → 신청번호. 실행자 행을 잡기 전에(고유 색인 대기 중 IAM 회수를 막지 않게 — 404 수정 2)
-        await this.lockTexts(tx, locks);
+        // ① 업무 잠금 — 예약 키 · 바구니(버킷 번호 순서 — 교착 없음) → 신청번호. 실행자 행을 잡기 전에(고유 색인 대기 중 IAM 회수를 막지 않게 — 404 수정 2)
+        await this.lockReservations(tx, keys.map(({ k }) => k), docKey);
         await this.lockText(tx, 'appr:doc-id');
         // ② 실행자 재검사
         const { ctx, me, policy, names } = await this.recheckActor(tx, actor, origin, ['dict.request']);
@@ -458,14 +457,16 @@ export class ApprovalsService {
         //   이때 예약만 겹친 항목(수정 대상 — 신청 검사에는 안 잡힌다)도 같은 400의 항목 목록에 ‘다른 신청이 먼저’ 이유로 싣는다(TPG6F11-R1-02 — 화면이 항목마다 이유를 보인다)
         if (blocked.some((b) => b.problems.some((p) => p.lvl === 'block' && !isOpenClash(p)))) {
           const byBlocked = new Map(blocked.map((b) => [b.key, b]));
+          const dupSet = new Set(dup);
           throw itemCheckFail(input.items.flatMap((x) => {
             const b = byBlocked.get(x.key);
             if (b) return [b];
-            return dup.includes(x.key) ? [{ key: x.key, problems: [{ f: 'name', msg: RESERVED_CLASH_MSG, lvl: 'block' as const }] }] : [];
+            return dupSet.has(x.key) ? [{ key: x.key, problems: [{ f: 'name', msg: RESERVED_CLASH_MSG, lvl: 'block' as const }] }] : [];
           }));
         }
         // 남은 막음은 모두 ‘다른 신청이 먼저’ — 예약 겹침(같은 이름 · 약어 / 같은 수정 대상) + 같은 이름 신청 중. 항목 순서대로 한 번씩
-        const clashKeys = input.items.map((x) => x.key).filter((k) => dup.includes(k) || blocked.some((b) => b.key === k));
+        const clashSet = new Set([...dup, ...blocked.map((b) => b.key)]);
+        const clashKeys = input.items.map((x) => x.key).filter((k) => clashSet.has(k));
         if (clashKeys.length) throw submitClash(clashKeys.map((k) => byKey.get(k)?.name ?? k), clashKeys);
         if (stale.length) throw fail('CONFLICT_STALE_REVISION', undefined, { field: 'items', detail: { items: stale } });
         // 신청 시점 경고(막음 없이 통과한 항목의 경고 — BH-dictionary-197). 문서 항목 after.warnAtSubmit에 남긴다(마이그레이션 없음 — dupReason과 같은 자리)
@@ -485,8 +486,7 @@ export class ApprovalsService {
           };
         });
         for (let c = 0; c < itemRows.length; c += 1000) await tx.insert(I).values(itemRows.slice(c, c + 1000));
-        const resRows = keys.map(({ it, k }) => reservationRow(id, it.key, k));
-        for (let c = 0; c < resRows.length; c += 1000) await insertReservations(tx, resRows.slice(c, c + 1000));
+        await this.writeReservations(tx, id, keys);
         await tx.insert(H).values({ docId: id, step: 'da', act: 'submit', who: me.id, why: input.why });
         await this.audit(tx, me, origin, {
           act: '신청', target: `${input.title}(${id})`, why: input.why,
@@ -751,14 +751,13 @@ export class ApprovalsService {
 
   /**
    * 실행 취소의 업무 잠금(TP3005-01) — 문서 행보다 먼저, 재신청과 같은 순서로 잡는다.
-   * 사전 문서: 그 문서 모든 항목의 예약 키 + 바구니(doc:{key}) 권고 잠금을 정렬 순서로(create와 같은 문자열 · 같은 정렬 — 교착 없음).
+   * 사전 문서: 그 문서 모든 항목의 예약 키 + 바구니(doc:{key}) 권고 잠금(lockReservations — create와 같은 버킷 · 같은 순서, 교착 없음).
    *   어떤 결정을 되돌릴지와 관계없이 같은 집합(반려 = 대기 항목 예약 복원, 반려 표시 + 승인 = 그 항목 예약 복원 — 모두 이 문서 항목의 부분집합).
    * 모델 문서: 버전 행 FOR UPDATE(되돌릴 결정과 관계없이 — 전이 act · 모델 확정 신청 commitSubmit과 같은 버전 → 문서 순서, TP3005-R1-01).
    */
   private async undoLocks(tx: DbTx, d: DocRow): Promise<{ version: boolean }> {
     if (d.type === 'dict') {
-      const keys = (await loadItems(tx, d.id)).map((x) => reservationLockText(reservationKeys(this.basketItem(x))));
-      for (const t of [...new Set([...keys, `doc:${d.key}`])].sort()) await this.lockText(tx, t);
+      await this.lockReservations(tx, (await loadItems(tx, d.id)).map((x) => reservationKeys(this.basketItem(x))), d.key);
       return { version: false };
     }
     return { version: await this.lockModelVersion(tx, d) };
@@ -786,7 +785,13 @@ export class ApprovalsService {
     });
     if (!keys.length) return;
     if ((await this.reservedKeys(tx, keys)).length) throw undoError('UNDO_CHANGED');
-    await insertReservations(tx, keys.map(({ it, k }) => reservationRow(docId, it.key, k)));
+    await this.writeReservations(tx, docId, keys);
+  }
+
+  /** 예약 쓰기(신청 · 실행 취소) — 1,000개씩(TP3103-06 · TP3112-03 — 항목이 많아도 매개변수 한도 안에서) */
+  private async writeReservations(tx: DbTx, docId: string, keys: ReadonlyArray<{ it: DictBasketItem; k: ReservationKey }>) {
+    const rows = keys.map(({ it, k }) => reservationRow(docId, it.key, k));
+    for (let c = 0; c < rows.length; c += 1000) await insertReservations(tx, rows.slice(c, c + 1000));
   }
 
   /* ---------- 전이(승인 · 반려 · 항목별 반려 · 회수) ---------- */

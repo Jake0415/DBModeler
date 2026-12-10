@@ -1,10 +1,11 @@
-import { eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { eq, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
 import type { DictItemOp, DictKind } from '@neodb/domain';
 import { chosungOf, DICT_AFTER_FIELDS, dictAfterFieldOk, reserveNorm, SEARCH_SPACE_CLASS } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { KIND_TABLE } from '../dict/dict.sql.js';
 import { dupKey, factKey, finalNameAbbr, type ApplyFacts, type CurrentRow, type ItemFinal, type RecheckItem } from './apply-recheck.js';
+import { APPLY_LOCK_CLASS, lockBuckets } from './lock-buckets.js';
 
 /**
  * 사전 반영 SQL · 값(T-P2-203) — 반영 포트(apply.service)가 같은 트랜잭션 핸들로 부른다.
@@ -162,18 +163,23 @@ export function beforeFields(kind: DictKind, op: string, fields: readonly string
 /* ---------- DB 읽기 · 쓰기(같은 트랜잭션) ---------- */
 
 const ident = (t: string) => sql.raw(`dict.${t}`);
+/** 글자 목록에 드는가 — 배열 매개변수 하나로(TP3112-02: in 목록은 값마다 매개변수라 65,535개를 넘지 못한다) */
+const inList = (x: SQLWrapper, list: readonly string[]): SQL => sql`${x} = any(${sql.param(list)}::text[])`;
 type Rows<T> = { rows: T[] };
 const rowsOf = async <T>(q: Promise<unknown>): Promise<T[]> => ((await q) as Rows<T>).rows;
 
 /**
  * 잠금 순서 규칙(TP2203-03 — 반영 트랜잭션은 모두 이 순서로만 잠근다, 202의 문서 행 잠금 · 실행자 재검사 다음):
- *   ① 권고 잠금 — applyLockKeys(채번 종류 dict.org_id:* · 반영 뒤 최종 키 dict.final:*)를 정렬된 순서로 모두(lockApply)
+ *   ① 권고 잠금 — applyLockKeys(채번 종류 dict.org_id:* · 반영 뒤 최종 키 dict.final:*)를 모두(lockApply — 최종 키는 버킷 번호 순서로 한 번에, 그다음 채번 종류를 정렬 순서로)
  *   ② 사전 행 잠금 — 수정 대상(FOR UPDATE)과 새로 참조하는 단어 · 도메인(FOR KEY SHARE — 외래 키 검사가 잡을 잠금을 미리)을 한 목록으로 (종류 순위, id) 순서대로(loadFacts)
  *   ③ 쓰기 — 이미 잡은 잠금 안에서만(채번 allocOrgIds의 권고 잠금은 ①에서 잡은 것을 다시 잡을 뿐 — 기다리지 않는다)
  * 권고 잠금이 행 잠금보다 먼저라, 행 잠금을 쥔 채 권고 잠금을 기다리는 일이 없다(옛 순서: 행 FOR UPDATE → 채번 잠금 → 외래 키 잠금 = 교착).
  */
 export async function lockApply(tx: DbTx, keys: readonly string[]): Promise<void> {
-  for (const k of keys) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${k}))`);
+  // 최종 키는 항목 수만큼 있어 버킷으로 묶는다(F-1016 — 잠금 표 초과 방지). 채번 키는 종류 수(5) 이하라 그대로 — allocOrgIds가 같은 키를 다시 잡는다
+  const isOrgId = (k: string) => k.startsWith('dict.org_id:');
+  await lockBuckets(tx, APPLY_LOCK_CLASS, keys.filter((k) => !isOrgId(k)));
+  for (const k of keys.filter(isOrgId).sort()) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${k}))`);
 }
 
 
@@ -195,7 +201,7 @@ export async function loadFacts(tx: DbTx, items: readonly RecheckItem[]): Promis
     if (!ids.length) continue;
     const t = DICT_TABLES[kind];
     // 전체 행(drizzle 칸 이름 — 이미 잠근 행) — 반영 전 값(before)으로도 쓴다
-    const got = await tx.select().from(t).where(inArray(t.id, ids)).orderBy(t.id);
+    const got = await tx.select().from(t).where(inList(t.id, ids)).orderBy(t.id);
     for (const r of got as Array<Record<string, unknown>>) {
       const id = String(r.id);
       facts.current.set(factKey(kind, id), {
@@ -217,19 +223,19 @@ export async function loadFacts(tx: DbTx, items: readonly RecheckItem[]): Promis
     }
     if (!names.size) continue;
     const got = await rowsOf<{ id: string; name: string; abbr: string }>(tx.execute(sql`select id, name, abbr from ${ident(KIND_TABLE_NAME[kind])}
-      where status = 'active' and upper(regexp_replace(normalize(name, NFKC), ${SEARCH_SPACE_CLASS}, '', 'g')) in ${[...names]} order by id`));
+      where status = 'active' and ${inList(sql`upper(regexp_replace(normalize(name, NFKC), ${SEARCH_SPACE_CLASS}, '', 'g'))`, [...names])} order by id`));
     for (const r of got) if (!facts.liveDup.has(dupKey(kind, r.name, r.abbr))) facts.liveDup.set(dupKey(kind, r.name, r.abbr), r.id);
   }
   const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map((x) => x.trim()) : []);
   const wordNames = [...new Set(items.flatMap((x) => (x.kind === 'term' || x.kind === 'entity-term' ? strs(x.after?.parts) : [])))];
   if (wordNames.length) {
-    for (const r of await rowsOf<{ id: string; name: string }>(tx.execute(sql`select id, name from dict.words where status = 'active' and name in ${wordNames} order by id`))) {
+    for (const r of await rowsOf<{ id: string; name: string }>(tx.execute(sql`select id, name from dict.words where status = 'active' and ${inList(sql`name`, wordNames)} order by id`))) {
       if (!facts.words.has(r.name)) facts.words.set(r.name, r.id);
     }
   }
   const domNames = [...new Set(items.flatMap((x) => (typeof x.after?.dom === 'string' && x.after.dom.trim() ? [x.after.dom.trim()] : [])))];
   if (domNames.length) {
-    for (const r of await rowsOf<{ id: string; name: string }>(tx.execute(sql`select id, name from dict.domains where status = 'active' and name in ${domNames} order by id`))) {
+    for (const r of await rowsOf<{ id: string; name: string }>(tx.execute(sql`select id, name from dict.domains where status = 'active' and ${inList(sql`name`, domNames)} order by id`))) {
       if (!facts.domains.has(r.name)) facts.domains.set(r.name, r.id);
     }
   }
