@@ -7,9 +7,14 @@ import { applyFkPlan, attrExpect, type ApplyResult, type FkPlan, type FkPlanRow 
 import { isLive } from './snapshot.js';
 import { newId } from './schema.js';
 
+/** 미리보기 당시 관계 — 적용 직전 문서와 다르면 stale(TP3012-02). keys = 부모 PK 속성 id(PK 순서) */
+export interface RelationFkBasis { relation: string; from: string; to: string; kind: string; keys: string[] }
+/** relationFkPlan이 만든 계획 — basis를 함께 담는다(없는 계획도 createRelationFk가 받는다 — 그때는 지금 문서로만 대조) */
+export interface RelationFkPlan extends FkPlan { basis?: RelationFkBasis[] }
+
 export type RelationFkPlanResult =
   /** clashes = 자식에 이름 · 물리명이 같은 속성이 있어 해소한 행 번호(use = 그 속성을 FK로 · new = 새 이름) — 화면이 해소 창을 띄울 근거 */
-  | { ok: true; plan: FkPlan; clashes: number[] }
+  | { ok: true; plan: RelationFkPlan; clashes: number[] }
   /** gone 관계 · 끝 엔터티가 없거나 지움 · mn M:N 관계(FK 없음) · has-fk 이미 FK 짝이 있음 · no-key 부모에 식별자(PK)가 없음 */
   | { ok: false; reason: 'gone' | 'mn' | 'has-fk' | 'no-key' };
 
@@ -89,18 +94,45 @@ export function relationFkPlan(doc: Y.Doc, relationId: string, opts: { newId?: (
     names.add(norm(nn)); if (p !== null) physes.add(norm(np));
     rows.push({ ...base, choice: 'new', make: { id: mk(), name: nn, phys: np } });
   });
-  return { ok: true, plan: { rows }, clashes };
+  const basis: RelationFkBasis = { relation: relationId, from, to, kind: String(r.get('kind')), keys: keys.map((a) => String(a.get('id'))) };
+  return { ok: true, plan: { rows, basis: [basis] }, clashes };
+}
+
+const sameSet = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && [...a].sort().join('\u0000') === [...b].sort().join('\u0000');
+
+/**
+ * 관계가 미리보기 뒤 바뀌었는가(TP3012-02 — §13.1 동료 편집 보호) — 바뀌었으면 이유, 아니면 null.
+ * 지금 문서: M:N이 됨 · 부모 PK 집합 ≠ 계획 행의 부모 키 · 식별 여부 ≠ 행의 PK 묶음 표시. basis가 있으면 양 끝 · 종류 · 부모 PK 집합도 그때와 같아야 한다.
+ * 관계가 없거나 지웠으면 null(applyFkPlan이 gone으로 거절).
+ */
+function relationChanged(doc: Y.Doc, relationId: string, rows: readonly FkPlanRow[], basis: RelationFkBasis | undefined): string | null {
+  const r = relationsMap(doc).get(relationId);
+  if (!isLive(r)) return null;
+  const from = String(r.get('from')), to = String(r.get('to')), kind = String(r.get('kind'));
+  if (basis && (basis.from !== from || basis.to !== to)) return '관계의 양 끝이 그사이 바뀌었습니다';
+  if (kind === 'mn' || (basis && basis.kind !== kind)) return '관계 종류가 그사이 바뀌었습니다';
+  const keys = liveAttrList(doc, from).filter((a) => a.get('pk') === true).map((a) => String(a.get('id')));
+  if (!sameSet(keys, rows.map((x) => x.parent.attr)) || (basis && !sameSet(keys, basis.keys))) return '부모 키(PK) 구성이 그사이 바뀌었습니다';
+  const idr = kind === 'id' && from !== to;
+  if (rows.some((x) => (x.pk === true) !== idr)) return '관계의 식별 여부가 그사이 바뀌었습니다';
+  return null;
 }
 
 /**
  * FK 만들기 실행 — 계획의 관계마다 아직 FK 짝이 없는지 다시 보고(동료가 그새 FK를 만들었으면 ‘exists’), applyFkPlan으로 한 Y 트랜잭션 적용.
  * 부모 키 · 사용할 속성이 미리보기 뒤 바뀌었으면 stale, 지워졌으면 gone — 어느 경우든 문서는 그대로다.
  */
-export function createRelationFk(doc: Y.Doc, plan: FkPlan, origin?: unknown): ApplyResult {
+export function createRelationFk(doc: Y.Doc, plan: FkPlan | RelationFkPlan, origin?: unknown): ApplyResult {
   const seen = new Set<string>();
+  const made = new Set((plan.relations ?? []).map((x) => x.id));
+  const basis = (plan as RelationFkPlan).basis ?? [];
   for (const row of plan.rows) {
     if (seen.has(row.relation)) continue;
     seen.add(row.relation);
+    if (!made.has(row.relation)) {
+      const why = relationChanged(doc, row.relation, plan.rows.filter((x) => x.relation === row.relation), basis.find((b) => b.relation === row.relation));
+      if (why) return { ok: false, issues: [{ row: plan.rows.indexOf(row), code: 'stale', path: 'relation', message: `${why} — 다시 확인하세요` }] };
+    }
     const r = relationsMap(doc).get(row.relation);
     if (isLive(r) && liveFkCount(doc, r) > 0) {
       return { ok: false, issues: [{ row: plan.rows.indexOf(row), code: 'exists', path: 'relation', message: `관계 ${row.relation}에 그사이 FK가 생겼습니다 — 다시 확인하세요` }] };

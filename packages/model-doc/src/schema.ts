@@ -105,7 +105,8 @@ export interface RelationSnap {
   xg?: string; noFk?: string;
 }
 /** hide = 이 보기에서 숨긴 관계선(살아 있는 관계 id만 · id 순, T-P3-012 BH-model-408) — 없으면 칸 없음 */
-export interface ViewSnap { id: string; name: string; imp: string | null; pos: ViewPos[]; hide?: string[] }
+/** ord = 보기 순서 칸(T-P3-012 F-694 · TP3012-03) — 칸이 있는 보기만(옛 보기는 칸 없음 — 해시 호환) */
+export interface ViewSnap { id: string; name: string; imp: string | null; pos: ViewPos[]; hide?: string[]; ord?: number }
 /** by = 메모 작성자(T-P3-012 F-467 — 목업 m.by) — 없으면 칸 없음 */
 export interface MemoSnap { id: string; text: string; view: string | null; x: number; y: number; imp: string | null; by?: string }
 

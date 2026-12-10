@@ -66,7 +66,7 @@ export interface BuiltImport {
 
 const numOrNull = (s: string | null): number | null => (s != null && /^\d+$/.test(s) ? Number(s) : null);
 const getOf = <T>(m: Readonly<Record<string, T>> | ReadonlyMap<string, T> | undefined, k: string): T | undefined =>
-  m === undefined ? undefined : m instanceof Map ? m.get(k) : (m as Readonly<Record<string, T>>)[k];
+  m === undefined ? undefined : m instanceof Map ? m.get(k) : Object.prototype.hasOwnProperty.call(m, k) ? (m as Readonly<Record<string, T>>)[k] : undefined; // TP3012-07 — 자체 키만(F-561)
 
 /** 초안 컬럼 → 속성 입력(F-417 — 기본값 · FK 후보 포함) */
 function attrInput(c: ImportColumn, id: string, imp: string, ord: number): AttrInput {

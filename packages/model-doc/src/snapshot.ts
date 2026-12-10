@@ -177,7 +177,9 @@ export function liveItems(doc: Y.Doc): LiveItems {
     hide.sort();
     const snap: ViewSnap = { id: str(v.get('id')), name: str(v.get('name')), imp: strOrNull(v.get('imp')), pos };
     if (hide.length) snap.hide = hide;
-    return { id: snap.id, s: snap, o: orderOf(v, 'ord') };
+    const o = orderOf(v, 'ord');
+    if (o !== null) snap.ord = o; // TP3012-03 — 배열이 id 순이어도 순서 칸을 왕복에서 지킨다
+    return { id: snap.id, s: snap, o };
   });
   const views: ViewSnap[] = viewList.sort(byOrder((x) => x.o)).map((x) => x.s);
   const memos: MemoSnap[] = liveMaps(memosMap(doc)).map((m) => ({
@@ -246,7 +248,9 @@ export function fromSnapshot(snap: Snapshot): Y.Doc {
       e.attrs.forEach((a, j) => addAttr(doc, e.id, { ...a, ord: j + 1 }));
     });
     for (const r of snap.relations) addRelation(doc, r);
-    snap.views.forEach((v, i) => addView(doc, { ...v, ord: ordOn ? i + 1 : null }));
+    // 보기 순서 칸이 스냅샷에 있으면 그 값 그대로(TP3012-03), 칸이 하나도 없으면 옛 규칙(배열이 id 순이 아닐 때만 1부터)
+    const ordKept = snap.views.some((v) => v.ord !== undefined);
+    snap.views.forEach((v, i) => addView(doc, { ...v, ord: v.ord !== undefined ? v.ord : !ordKept && ordOn ? i + 1 : null }));
     for (const m of snap.memos) addMemo(doc, m);
   });
   return doc;

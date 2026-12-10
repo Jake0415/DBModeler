@@ -48,7 +48,7 @@ function patch(m: YMap, fields: Record<string, unknown>): boolean {
 function posMap(w: Y.Doc, viewId: string): Y.Map<{ x: number; y: number }> {
   let v = viewsMap(w).get(viewId);
   if (!(v instanceof Y.Map)) {
-    const name = RESERVED_VIEWS[viewId];
+    const name = Object.prototype.hasOwnProperty.call(RESERVED_VIEWS, viewId) ? RESERVED_VIEWS[viewId] : undefined; // TP3012-07 — 자체 키만(F-561)
     if (!name) throw new Error(`보기 ${viewId}가 없습니다`);
     addView(w, { id: viewId, name });
     v = viewsMap(w).get(viewId)!;

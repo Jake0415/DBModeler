@@ -255,13 +255,60 @@ function restPrint(e: Y.Map<unknown>): string {
   return stable(j);
 }
 
-/** 참조 사본 고침이 원본 새 판 갱신인가 — 같은 원본 · 판이 올라감 · 내용 밖 칸 그대로 · 근거(RefSource)와 내용이 같음 */
+/** 원본 새 판 갱신이 쓰는 속성 칸(refreshRefCopy) — 이 밖의 칸(term · s · sig · reqDoc · 표시 등)은 갱신 전과 같아야 한다(TP3012-01) */
+const REFRESH_ATTR_KEYS = ['name', 'phys', 'type', 'len', 'scale', 'pk', 'nn', 'dom', 'desc', 'defaultValue', 'ord', 'del'];
+const attrJsons = (e: Y.Map<unknown>): Map<string, Record<string, unknown>> => {
+  const m = e.get('attrs');
+  const out = new Map<string, Record<string, unknown>>();
+  if (m instanceof Y.Map) (m as Y.Map<unknown>).forEach((a, aid) => { if (a instanceof Y.Map) out.set(aid, a.toJSON() as Record<string, unknown>); });
+  return out;
+};
+const without = (j: Record<string, unknown>, keys: readonly string[]): string => {
+  const c = { ...j };
+  for (const k of keys) delete c[k];
+  return stable(c);
+};
+/** 갱신 전 속성 지문(속성 id → 모든 칸) */
+function attrPrints(e: Y.Map<unknown>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [aid, j] of attrJsons(e)) out.set(aid, stable(j));
+  return out;
+}
+/**
+ * 속성이 원본 새 판 갱신이 만든 모양뿐인가(TP3012-01) — 비교 밖 칸에 손편집이 섞이지 않게.
+ * · 갱신 전 속성은 맵에 그대로 남는다(항목을 없애지 않음). 이미 지운 속성은 모든 칸 그대로.
+ * · 갱신이 지운 속성(del이 새로 붙음)은 del 밖 모든 칸 그대로 · 짝 지은 속성은 갱신 칸 밖 모든 칸 그대로.
+ * · 새 속성은 갱신 칸 + id · imp(null)뿐. 살아 있는 속성의 순번은 1, 2, …(갱신이 매기는 값).
+ */
+function refreshAttrsAllowed(before: Map<string, string> | undefined, a: Y.Map<unknown>): boolean {
+  if (!before) return false;
+  const after = attrJsons(a);
+  const ords: number[] = [];
+  for (const [aid, prev] of before) {
+    const j = after.get(aid);
+    if (!j) return false;
+    const p = JSON.parse(prev) as Record<string, unknown>;
+    if (p.del != null) { if (stable(j) !== prev) return false; continue; }
+    if (j.del != null) { if (without(j, ['del']) !== without(p, ['del'])) return false; continue; }
+    if (without(j, REFRESH_ATTR_KEYS) !== without(p, REFRESH_ATTR_KEYS)) return false;
+    ords.push(Number(j.ord));
+  }
+  for (const [aid, j] of after) {
+    if (before.has(aid)) continue;
+    if (j.del != null || without(j, REFRESH_ATTR_KEYS) !== stable({ id: aid, imp: null })) return false;
+    ords.push(Number(j.ord));
+  }
+  return ords.sort((x, y) => x - y).every((o, i) => o === i + 1);
+}
+
+/** 참조 사본 고침이 원본 새 판 갱신인가 — 같은 원본 · 판이 올라감 · 내용 밖 칸 그대로(엔터티 · 속성 모두) · 근거(RefSource)와 내용이 같음 */
 function refreshAllowed(base: StructureBaseline, id: string, a: Y.Map<unknown>, sources: readonly RefSource[] | undefined): boolean {
   const orig = base.refOrig?.get(id);
   if (!orig || !sources?.length) return false;
   const r = refOf(a) as { area?: unknown; id?: unknown; ver?: unknown } | null;
   if (!r || typeof r !== 'object' || r.area !== orig.area || r.id !== orig.id || !isRefVer(r.ver) || r.ver <= orig.ver) return false;
   if (restPrint(a) !== orig.rest) return false;
+  if (!refreshAttrsAllowed(orig.attrs, a)) return false;
   return sources.some((s) => refSourceMatches(a, s));
 }
 
@@ -273,7 +320,7 @@ function refreshAllowed(base: StructureBaseline, id: string, a: Y.Map<unknown>, 
 export interface StructureBaseline {
   keys: Set<string>; refs: Map<string, string | null>;
   /** T-P3-012: 참조 사본의 원본(area · id · ver)과 내용 밖 칸 지문 — 원본 새 판 갱신 허용 판단용(없으면 갱신을 허용하지 않음) */
-  refOrig?: Map<string, { area: unknown; id: unknown; ver: number; rest: string }>;
+  refOrig?: Map<string, { area: unknown; id: unknown; ver: number; rest: string; attrs?: Map<string, string> }>;
 }
 
 /** T-P3-012 쓰기 검증 선택 — refSources = 서버가 원본 확정본에서 읽은 원본 새 판(이것과 같은 내용으로 바꾸는 참조 사본 갱신만 허용) */
@@ -281,12 +328,12 @@ export interface ValidateOptions { refSources?: readonly RefSource[] }
 
 export function structureBaseline(doc: Y.Doc): StructureBaseline {
   const refs = new Map<string, string | null>();
-  const refOrig = new Map<string, { area: unknown; id: unknown; ver: number; rest: string }>();
+  const refOrig = new Map<string, { area: unknown; id: unknown; ver: number; rest: string; attrs?: Map<string, string> }>();
   doc.getMap('entities').forEach((e, id) => {
     if (!(e instanceof Y.Map)) return;
     const r = refOf(e) as { area?: unknown; id?: unknown; ver?: unknown } | null;
     refs.set(id, r !== null ? entityPrint(e) : null);
-    if (r && typeof r === 'object') refOrig.set(id, { area: r.area, id: r.id, ver: isRefVer(r.ver) ? r.ver : 0, rest: restPrint(e) });
+    if (r && typeof r === 'object') refOrig.set(id, { area: r.area, id: r.id, ver: isRefVer(r.ver) ? r.ver : 0, rest: restPrint(e), attrs: attrPrints(e) });
   });
   return { keys: new Set(checkStructure(doc).map(key)), refs, refOrig };
 }
