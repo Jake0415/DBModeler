@@ -125,6 +125,10 @@ window.pageInit = function () {
   if (FROM) $('xi-cancel').href = `model.html?area=${FROM}`;
   $('to-ddl').onclick = () => { location.href = 'import.html' + (FROM ? `?area=${FROM}` : ''); };
   const canImport = can('model.edit', { system: SYS.code });
+  /* F-459 · R-17 (15-rbac 25줄 ‘역할이 없으면 편집 도구를 숨김’ · F-014): model.edit 역할이 아예 없는 계정(기관 담당자 · Admin 단독 · 감리 · 조회만)은
+     올리기 영역(끌어 놓기 · 파일 없이 시험)을 숨기고 조회 전용 안내만 — 역할은 있는데 담당 시스템이 아니면 지금처럼 보이고 마지막 단계에서 흐리게 + 이유 */
+  const MEP = PERMS.find(p => p.id === 'model.edit') || { roles: [] }, noEditRole = !MEP.roles.some(r => ME.roles.includes(r));
+  if (noEditRole) { const c = $('xi-drop').closest('.xi-card'); c.hidden = true; c.insertAdjacentHTML('afterend', `<div class="xi-card" id="xi-ro"><h3 class="card-t">2. 파일 올리기</h3><div class="banner"><i data-ic=info></i><div>조회 전용 — ERD 엑셀 가져오기는 담당 시스템의 ${MEP.roles.map(r => ROLE_NAME[r]).join(' · ')}만 할 수 있습니다. 양식은 내려받을 수 있습니다.</div></div></div>`); }
   const XL = window.XLSX || null;
   /* WR-09: every write (import · undo) asks the stored state right now — area archived (off) or deleted (30일 보관), approval · version, the current account's role and systems (liveCanEdit) */
   const offWhy = id => { const m = getAllModels()[id]; return !m ? '업무 영역 없음' : m.del ? '삭제됨 · 30일 보관' : m.off ? '사용 중지 · 보관 중' : ''; };

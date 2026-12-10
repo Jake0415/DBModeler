@@ -131,7 +131,7 @@ window.pageInit = function () {
   const NOT_DA = '도메인 그룹 직접 관리 권한(DA)이 필요합니다';
   const COMMON_RO = '공통(행안부) 표준은 조회 전용입니다';
   const COMMON_CLS = '공통표준 원문 — 공통표준 관리에서 새 판 신청';
-  const NO_REQ = '사전 신청 권한이 없습니다 — 모델러 · DA만 신청할 수 있습니다';
+  const NO_REQ = '사전 신청 권한이 없습니다 — 모델러 · 업무 담당자 · DA만 신청할 수 있습니다';
   let q = '', fSrc = '', fSt = '', sel = null, open = null;   // sel = {t:'g'|'c'|'p', id}
   let cMode = null;   // class panel inline form: null | 'chg' | 'unuse' (for sel.id)
 
@@ -318,7 +318,7 @@ window.pageInit = function () {
     } else if (c.src === '공통') {
       foot = `<span class="why grow">${esc(COMMON_CLS)}</span>`;
     } else if (!CAN_REQ) {   // 29 R-17: 역할이 없으면 버튼을 숨긴다
-      foot = '<span class="caption muted grow">조회 전용 — 분류 변경 · 사용 중지 신청은 모델러 · DA만 할 수 있습니다</span>';
+      foot = '<span class="caption muted grow">조회 전용 — 분류 변경 · 사용 중지 신청은 모델러 · 업무 담당자 · DA만 할 수 있습니다</span>';
     } else {
       const why = S.chg || (S.unuse ? `사용 중지: ${S.unuse}` : '');
       foot = `<span class="why grow">${esc(why || '')}</span>

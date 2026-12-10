@@ -268,7 +268,7 @@ window.pageInit = function () {
   let lodTimer = null, lodHinted = false;
   let SX = 1, SY = 1, LW = 240, LH = 220, spreadBusy = false, needSpread = true, needL = true, aKey = '', lKey = '';
   let PX = 1, needP = true, pKey = '';   /* M-8: 테이블 ERD 노드는 넓다(최대 약 560) — the saved physical layout (made for 320) is shown spread sideways by PX, measured like the 통합 spread; saved positions stay as they are */
-  const spreadKey = () => curView + ':' + E.length + ':' + E.reduce((n, e) => n + e.a.length + (e.n || '').length, 0);   /* 28 §7-1: 통합 spreads the logical layout by SX · SY, measured per area */
+  const spreadKey = () => curView + ':' + E.length + ':' + E.reduce((n, e) => n + e.a.length + (e.n || '').length + e.a.reduce((m, a) => m + (a.n || '').length + (a.p || '').length, 0), 0);   /* 28 §7-1: 통합 spreads the logical layout by SX · SY, measured per area — F-709 ①: 속성 이름 · 물리명 길이도 재료(그것만 길게 고쳐도 노드 폭이 바뀌니 다시 잰다) */
   let mode = 'L', tool = 'select', relType = 'nonid', zoom = 1, panX = 40, panY = 50, sel = null, relSrc = null, lodForce = 'auto', kbNode = false;
   let gateSeen = false, offline = false, remoteSel = 'rqrm', renaming = null, xorPick = [];
   const STATE = q.get('state') || '';          // only a data preset now (applied / resolved) — never the lock
@@ -289,7 +289,7 @@ window.pageInit = function () {
   window.addEventListener('storage', e => { if (e.key === 'dbm-dict' || e.key === 'dbm-purge') { goneReset(); try { render(); updateComp(); } catch (er) {} } });   // F4-08: 배지 · 상세 · 준수율을 최신 판정으로
   const GONE0 = (() => { try { return goneTerms(); } catch (er) { return new Set(); } })();   // FB-4: 이 화면을 연 때의 삭제된 용어
   const VER = LOCK.model.ver, BASE = LOCK.model.base;
-  if (!can('model.view', { area: AREA })) { location.replace('error.html?code=403&need=' + encodeURIComponent('이 시스템 조회 범위(내 담당 시스템)') + '&what=' + encodeURIComponent(sysOfArea(AREA) + ' 모델')); return; }   /* R-11: 외주 · 감리는 담당 시스템만 */
+  if (!can('model.view', { area: AREA })) { location.replace('error.html?code=403&need=' + encodeURIComponent('이 시스템 조회 범위(내 담당 시스템)') + '&what=' + encodeURIComponent(sysOfArea(AREA) + ' 모델') + '&scope=' + encodeURIComponent(sysCodeOfArea(AREA))); return; }   /* R-11: 외주 · 감리는 담당 시스템만 */
   const viewOnly = !can('model.edit', { area: AREA }) || AREA_OFF;   // modeler AND this system is one of theirs (15)
   const EDIT_ROLES = PERMS.find(p => p.id === 'model.edit').roles, editRole = EDIT_ROLES.some(r => ME.has(r));   // F-541: PERMS model.edit = 모델러 · 업무 담당자(FB-7a)
   const NO_EDIT_ROLE = `모델 편집은 ${EDIT_ROLES.map(r => ROLE_NAME[r]).join(' · ')} 역할만 할 수 있습니다`;   // 권한 거부 문구(디자인 가이드 §11.2) — 역할 이름은 권한표에서
@@ -459,7 +459,8 @@ window.pageInit = function () {
   function updateComp() {
     let tot = 0, okc = 0, bad = 0, exc = 0, nac = 0, reqc = 0;
     const pol = getPolicy(), RB = ps => ps.some(p => p.lvl === 'block');   /* Q2 (31): same counting as compOf — items stay in the denominator, judged by the rules that are on */
-    E.forEach(e => { if (e.ref) return; tot++; if (e.p === '—' || RB(entRuleProblems(e, pol))) bad++; else okc++;
+    const TM = entTermMap();   /* F-699 · MD-54: 엔터티는 compOf와 같은 entComp로 — 엔터티 용어에 연결되지 않은 엔터티는 미준수(테이블명이 있어도) */
+    E.forEach(e => { if (e.ref) return; tot++; { const j = entComp(e, pol, TM); if (j === 'bad' || j === 'rule') bad++; else { okc++; if (j === 'ex') exc++; else if (j === 'req') reqc++; } }
       e.a.forEach(a => { if (a.edit) return; if (a.s === 'na') { nac++; return; } tot++;
         if ((a.s === 'ok' || a.s === 'req') && RB(attrRuleProblems(a, pol))) bad++; else if (a.s === 'ok' && goneTerms().has(a.n)) bad++; /* FB-4: 연결 끊김 = 미준수(compOf와 같게) */ else if (a.s === 'ok') okc++; else if (a.s === 'ex') { okc++; exc++; } else if (a.s === 'req') { okc++; reqc++; } else bad++; }); });
     const rate = tot ? Math.floor(okc / tot * 100) : 0;
@@ -1996,7 +1997,7 @@ window.pageInit = function () {
     const e = ent(n.id.slice(2)); if (guard() || refGuard(e)) return;
     const t = TERMS[+ti]; snap();
     e.a.push(fromTerm(t)); sel = e.id; showRP(); render();
-    toast(`‘${t.n}’을(를) ${e.n}에 속성으로 추가했습니다 · ${t.p}${t.sec ? ' · 개인정보 상속' : ''}`);
+    toast(`‘${t.n}’${josaAlt(t.n, '을/를').slice(String(t.n).length)} ${e.n}에 속성으로 추가했습니다 · ${t.p}${t.sec ? ' · 개인정보 상속' : ''}`);
   });
   cv.addEventListener('wheel', ev => { viewTouched = true;
     if (ev.target.closest('#grid')) return;
@@ -2018,7 +2019,7 @@ window.pageInit = function () {
   const FOLD_KEY = 'dbm-cv-fold-' + ME.id;
   let fold = (() => { try { return JSON.parse(dbmStore.get(FOLD_KEY, '{}')) || {}; } catch (e) { return {}; } })(), miniPeek = false;
   function applyFold() {
-    const narrow = cv.clientWidth < 760, lgOff = !!fold.lg, miniOff = !!fold.mini || (narrow && !miniPeek);
+    const narrow = cv.clientWidth < 900, lgOff   /* F-797: 760은 1600에서 지키는 캔버스 최소 폭(03 §화면 기준)과 같아 생기지 않았다 — 넓은 작업 패널 · 넓힌 트리로 캔버스가 900 아래(최소 약 840)가 되면 접는다 */ = !!fold.lg, miniOff = !!fold.mini || (narrow && !miniPeek);
     cv.classList.toggle('lg-off', lgOff); cv.classList.toggle('mini-off', miniOff);
     $('lg-fold').setAttribute('aria-expanded', String(!lgOff)); $('lg-open').setAttribute('aria-expanded', String(!lgOff)); $('lg-open').title = lgOff ? '범례 열기 — 상태 점 · 미니맵 색' : '범례 닫기';
     $('mini-x').setAttribute('aria-expanded', String(!miniOff)); $('mini-open').setAttribute('aria-expanded', String(!miniOff));
@@ -2877,7 +2878,7 @@ window.pageInit = function () {
     document.querySelectorAll('.cv-toolbar .tb[data-edit]').forEach(b => { b.setAttribute('aria-disabled', 'true'); b.tabIndex = -1; b.title = (b.title ? b.title + ' — ' : '') + (AREA_OFF ? '사용 중지한 업무 영역이라 편집할 수 없습니다' : outOfScope ? '담당 시스템이 아니라 편집할 수 없습니다' : NO_EDIT_ROLE); });
     if (!document.body.classList.contains('locked')) { setSave('run', '조회 전용'); $('savest').title = `조회 전용 — ${NO_EDIT_ROLE} · 지금 역할: ${ME.roles.map(r => ROLE_NAME[r]).join(' · ') || '없음'}`; /* F-541: 구현(modelRules editAccessOf)과 같은 꼴 */ }
     if ($('ban-view-r')) $('ban-view-r').textContent = ME.roles.map(r => ROLE_NAME[r]).join(', ') || '조회만';
-    if (outOfScope) $('ban-view').querySelector('.grow').innerHTML = `<b>조회 전용</b> — 내 담당 시스템(${hx(sysNames(ME.systems) || '없음')})에 <b>${hx(sysOfArea(AREA))}</b>${josa(sysOfArea(AREA), '이/가').slice(-1)} 없습니다. <a href="mypage.html?req=sys&sys=${encodeURIComponent(sysOfArea(AREA))}">담당 시스템 추가 요청</a>`;
+    if (outOfScope) $('ban-view').querySelector('.grow').innerHTML = `<b>조회 전용</b> — 내 담당 시스템(${hx(sysNames(ME.systems) || '없음')})에 <b>${hx(sysOfArea(AREA))}</b>${josa(sysOfArea(AREA), '이/가').slice(-1)} 없습니다. <a href="mypage.html?req=sys&sys=${encodeURIComponent(sysCodeOfArea(AREA))}">담당 시스템 추가 요청</a>`;   /* F-672: 링크의 sys는 시스템 코드(이름이 바뀌어도 그대로 — mypage는 sysCodeOf로 이름 · 코드 둘 다 받음), 띠 글자는 이름 */
   }
   drawParticipants();
   if (q.get('focus') && ent(q.get('focus'))) setTimeout(() => { focusEnt(q.get('focus')); if (q.get('attr')) { treeOrigin = true; treeAttr = +q.get('attr'); render(); hlAttr(treeAttr); } }, 120);
@@ -2932,7 +2933,7 @@ window.pageInit = function () {
   }
   // 1:1 and 0..1 are kept unique by a UK on the FK columns — unless the child PK is exactly those columns (identifying 1:1 with no other key column)
   function syncUk(r) { const c = ent(r.t); if (!c) return 0; const rc = relCols(r), cols = rc.map(a => a.p).join(', ');
-    const pkOnly = c.a.filter(a => a.pk).every(a => rc.includes(a));
+    const pks = c.a.filter(a => a.pk), pkOnly = pks.length > 0 && pks.every(a => rc.includes(a));   /* F-784 (18 §29줄): PK가 대신하는 것은 자식 PK가 FK 컬럼뿐일 때만 — PK 없는 자식은 UK를 붙인다 */
     if (['1', '01'].includes(relOf(r).card) && cols && !pkOnly) { c.uk = c.uk || []; if (r.uk && r.uk !== cols) c.uk = c.uk.filter(x => x !== r.uk); if (!c.uk.includes(cols)) c.uk.push(cols); r.uk = cols; return 1; }
     if (r.uk) { c.uk = (c.uk || []).filter(x => x !== r.uk); delete r.uk; return -1; } return 0; }
   // SET NULL needs every FK column of this relation to accept NULL — not a PK, not NOT NULL (post-review C3)
@@ -3192,7 +3193,7 @@ window.pageInit = function () {
     if (curView === 'all') { sel = eid; showRP(); render(); toast('전체 보기에는 모든 엔터티가 있습니다 — 다른 보기를 열고 끌어 놓으면 그 보기에 배치됩니다', 'info'); return; }
     const v = vCur(); if ((v.ents || []).includes(eid)) { sel = eid; showRP(); render(); toast(`‘${e.n}’은(는) 이미 이 보기에 있습니다`, 'info'); return; }
     if (guard()) return; snap(); v.ents = v.ents || []; v.ents.push(eid); v.pos = v.pos || {}; const x = Math.round(at.x / 8) * 8, y = Math.round(at.y / 8) * 8; v.pos[eid] = [x, y, x, y];
-    sel = eid; showRP(); render(); toast(`‘${e.n}’을(를) ‘${v.n}’ 보기에 배치했습니다 · 엔터티는 하나라 어느 보기에서 고쳐도 같이 바뀝니다`, 'success', undoAction()); }
+    sel = eid; showRP(); render(); toast(`‘${e.n}’${josaAlt(e.n, '을/를').slice(String(e.n).length)} ‘${v.n}’ 보기에 배치했습니다 · 엔터티는 하나라 어느 보기에서 고쳐도 같이 바뀝니다`, 'success', undoAction()); }
   function unplace(eid) { const e = ent(eid); if (!e) return; if (curView === 'all') { toast('전체 보기에서는 뺄 수 없습니다 — 엔터티를 지우려면 [삭제]를 쓰세요', 'info'); return; }
     const v = vCur(); if (!(v.ents || []).includes(eid)) { toast('이 보기에 없습니다', 'info'); return; } if (guard()) return;
     snap(); v.ents.splice(v.ents.indexOf(eid), 1); if (v.pos) delete v.pos[eid]; if (sel === eid) sel = null; render(); toast(`‘${e.n}’을(를) ‘${v.n}’ 보기에서 뺐습니다 · 엔터티와 관계는 그대로입니다`, 'info', undoAction()); }

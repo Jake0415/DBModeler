@@ -388,7 +388,7 @@ window.pageInit = function () {
         <div class="pane" data-pane="use">${usageHtml(it)}</div>
         <div class="pane" data-pane="req">${it.pending ? `<div class="banner info"><i data-ic=info></i><div class="grow"><b>${it.pending}</b> 진행 중 — 같은 항목의 새 신청은 막힙니다(MD-10). 신청 내용은 누구나 읽을 수 있습니다.</div><a class="btn sm" href="approvals.html?doc=${it.pending}">신청 내용 보기</a></div>` : '<div class="caption muted">진행 중 신청이 없습니다.</div>'}</div>
       </div>
-      <div class="rp-foot">${!can('dict.request') && it.st !== '삭제 보관' ? '<span class="caption muted">조회 전용 — 사전 품의(변경 · 사용 중지 · 삭제 · 복사해서 신규)는 모델러 · DA만 올릴 수 있습니다</span>'   // review: the footer actions used to stay live for read-only roles
+      <div class="rp-foot">${!can('dict.request') && it.st !== '삭제 보관' ? '<span class="caption muted">조회 전용 — 사전 품의(변경 · 사용 중지 · 삭제 · 복사해서 신규)는 모델러 · 업무 담당자 · DA만 올릴 수 있습니다</span>'   // review: the footer actions used to stay live for read-only roles
         : common ? `<span class="caption muted">공통 표준은 신청할 수 없습니다</span><span class="grow"></span><button class="btn sm" id="copy-new" title="이 항목 값으로 새 기관 항목 신청을 시작합니다"><i data-ic=copy data-s=12></i>복사해서 신규</button>`
         : it.st === '삭제 보관' ? (can('dict.purge') ? `<span class="caption muted">V0 삭제 보관 — 복원 없음</span><span class="grow"></span><button class="btn sm danger" id="purge">영구 삭제</button>` : '<span class="caption muted">V0 삭제 보관 — 영구 삭제는 DA만</span>')
         : it.pending ? `<span class="caption muted">${it.pending} 진행 중이라 새 신청 불가</span><span class="grow"></span><button class="btn sm" id="copy-new"><i data-ic=copy data-s=12></i>복사해서 신규</button>`
@@ -637,16 +637,17 @@ window.pageInit = function () {
   // DX-15: typing in a form without adding it is protected when leaving the page
   document.querySelectorAll('#pn-request .rq-form').forEach(f => f.addEventListener('input', () => { if (f.dataset.rq !== 'chg') formDirty = true; }));
   window.addEventListener('beforeunload', e => { if (formDirty) { e.preventDefault(); e.returnValue = ''; } });
-  let analysed = '';
+  let analysed = '', susHold = false;   // susHold: 1음절 의심 후보를 아직 확인하지 않음(F-798)
   const domGuess = n => n.endsWith('일자') ? '연월일C8' : n.endsWith('명') ? '명V100' : n.endsWith('ID') ? 'ID V10' : n.endsWith('코드') ? '코드C2' : n.endsWith('내용') ? '내용V1000' : n.endsWith('금액') ? '금액N15' : n.endsWith('순번') ? '일련번호N10' : n.endsWith('여부') ? '여부C1' : '명V100';
   function analyse() {
     const n = $('tm-name').value.trim(); analysed = n;
-    if (!n) { $('tm-cands').innerHTML = ''; $('tm-n').textContent = '—'; $('tm-abbr').value = ''; return; }
+    if (!n) { susHold = false; $('tm-cands').innerHTML = ''; $('tm-n').textContent = '—'; $('tm-abbr').value = ''; return; }
     const dc = withBasket(decompose(n));
     const parts = dc.parts.map(p => p.unknown ? `<b class="u-danger">${ex(p.w)}?</b>` : p.basket ? `<span class="u-accent">${ex(p.w)}(바구니)</span>` : p.ok ? ex(p.w) : `<span class="u-warning">${ex(p.w)}(승인 전${p.doc ? ' · ' + ex(p.doc) : ''})</span>`).join(' + ');
     $('tm-n').textContent = dc.ok ? '후보 1' : '확인 필요';
-    $('tm-cands').innerHTML = `<div class="cand on"><input type="radio" checked aria-label="분해 결과"><div class="grow">${parts}</div><span class="mono">${dc.ok ? dc.abbr : '—'}</span>${dc.ok ? (dc.sus ? '<span class="badge b-warning">? 의심 · 1음절</span>' : '<i data-ic=check></i>') : dc.unknown.length ? '<span class="badge b-danger">미등록 단어</span>' : '<span class="badge b-warning">구성 단어 승인 전</span>'}</div>${!dc.ok ? `<div class="caption u-mt-4">${dc.unknown.length ? `‘${dc.unknown.map(p => p.w).join(', ')}’${jo(dc.unknown.map(p => p.w).join(', '), '은/는')} 사전에 없는 단어입니다 — 단어부터 신청하세요.` : `‘${dc.pending.map(p => p.w).join(', ')}’ 단어가 아직 승인 전입니다 — 승인 뒤 다시 분석됩니다.`}</div>` : ''}`;
-    $('tm-abbr').value = dc.ok ? dc.abbr : ''; $('tm-abbr-h').textContent = dc.ok ? `구성 단어 약어를 _로 결합 · ${dc.abbr.length}/30자` : '분석이 끝나야 정해집니다';
+    const hold = susHold = dc.ok && dc.sus;   /* F-798 · MD-06: 1음절 분해 의심이면 자동 적용 안 함 — 후보를 고르지 않은 채 두고 영문약어를 비운다. 분해 결과를 눌러 확인하면 채운다 */
+    $('tm-cands').innerHTML = `<div class="cand${hold ? '' : ' on'}"><input type="radio"${hold ? '' : ' checked'} aria-label="분해 결과"><div class="grow">${parts}</div><span class="mono">${dc.ok ? dc.abbr : '—'}</span>${dc.ok ? (dc.sus ? '<span class="badge b-warning">? 의심 · 1음절</span>' : '<i data-ic=check></i>') : dc.unknown.length ? '<span class="badge b-danger">미등록 단어</span>' : '<span class="badge b-warning">구성 단어 승인 전</span>'}</div>${!dc.ok ? `<div class="caption u-mt-4">${dc.unknown.length ? `‘${dc.unknown.map(p => p.w).join(', ')}’${jo(dc.unknown.map(p => p.w).join(', '), '은/는')} 사전에 없는 단어입니다 — 단어부터 신청하세요.` : `‘${dc.pending.map(p => p.w).join(', ')}’ 단어가 아직 승인 전입니다 — 승인 뒤 다시 분석됩니다.`}</div>` : ''}`;
+    $('tm-abbr').value = dc.ok && !hold ? dc.abbr : ''; $('tm-abbr-h').textContent = hold ? '1음절 분해 의심 — 자동으로 채우지 않습니다. 분해 결과가 맞으면 눌러 확인하고, 아니면 단어부터 신청하세요' : dc.ok ? `구성 단어 약어를 _로 결합 · ${dc.abbr.length}/30자` : '분석이 끝나야 정해집니다';
     setTmDom(domGuess(n));
   }
   // a domain that is not in the short list (e.g. a common-standard 번호V15 brought back from the basket) is added instead of leaving the select blank
@@ -655,8 +656,10 @@ window.pageInit = function () {
   $('tm-name').addEventListener('input', () => { analysed = ''; $('tm-n').textContent = '분석 중…'; $('tm-abbr').value = ''; clearTimeout(atimer); atimer = setTimeout(analyse, 500); });
   // the chosen decomposition decides the abbreviation (CL9-17)
   const pickAbbr = () => { const c = document.querySelector('#pn-request [data-rq="term"] .cand.on .mono'); return c ? c.textContent.trim() : $('tm-abbr').value; };
-  document.querySelector('#pn-request [data-rq="term"]').addEventListener('click', e => { if (e.target.closest('.cand')) setTimeout(() => { $('tm-abbr').value = pickAbbr(); }, 0); });
-  $('add-term').onclick = () => { if (analysed !== $('tm-name').value.trim() || !$('tm-abbr').value) { toast('용어명을 바꾼 뒤 분석이 끝나지 않았거나 분해할 수 없습니다 — 분석 결과를 확인하세요', 'danger'); return; } add0(); };
+  document.querySelector('#pn-request .rq-form[data-rq="term"]').addEventListener('click', e => {   // .rq-form: the 종류 칩도 data-rq="term"이라 앞의 선택자는 칩에 붙었다(F-798에서 발견) const c = e.target.closest('.cand'); if (!c) return; c.classList.add('on'); susHold = false; const r = c.querySelector('input[type=radio]'); if (r) r.checked = true;   /* F-798: 의심 후보도 눌러 확인하면 그 약어를 쓴다 */
+    setTimeout(() => { $('tm-abbr').value = pickAbbr(); const v = $('tm-abbr').value; if (v && v !== '—') $('tm-abbr-h').textContent = `구성 단어 약어를 _로 결합 · ${v.length}/30자`; else $('tm-abbr').value = ''; }, 0); });
+  $('add-term').onclick = () => { if (susHold && analysed === $('tm-name').value.trim()) { toast('1음절 분해 의심 — 분해 결과를 눌러 확인한 뒤 담으세요(맞지 않으면 단어부터 신청)', 'danger'); return; }
+    if (analysed !== $('tm-name').value.trim() || !$('tm-abbr').value) { toast('용어명을 바꾼 뒤 분석이 끝나지 않았거나 분해할 수 없습니다 — 분석 결과를 확인하세요', 'danger'); return; } add0(); };
   const add0 = () => add({ k: 'term', name: $('tm-name').value.trim(), abbr: pickAbbr(), dom: $('tm-dom').value, desc: $('tm-desc').value.trim(), from: '분해: ' + ((document.querySelector('#pn-request [data-rq="term"] .cand.on .grow') || {}).textContent || '') });
   // similar-standard banner from the same rule as the duplicate-reason check (CL12-11)
   ['wd-name', 'wd-abbr'].forEach(id => $(id).addEventListener('input', () => { const it = { k: 'word', name: $('wd-name').value.trim(), abbr: abbrCase($('wd-abbr').value.trim(), 'word') }; const sm = it.abbr.length >= 3 && I.find(x => x.k === 'word' && x.abbr !== it.abbr && (x.abbr.startsWith(it.abbr.slice(0, 4)) || it.abbr.startsWith(x.abbr.slice(0, 4)))); $('wd-sim').hidden = !sm; if (sm) $('wd-sim-t').innerHTML = `비슷한 표준이 있습니다: <b>${sm.name} ${sm.abbr}</b>(${sm.src}). 같은 뜻이면 기존 단어를 쓰세요. 다르면 바구니에서 중복 허용 사유를 적습니다.`; }));
@@ -686,7 +689,7 @@ window.pageInit = function () {
   $('rq-go').onclick = () => {
     if ($('rq-go').disabled) return;
     if (liveRoleChanged()) { staleRoleToast(); return; }
-    if (!can('dict.request')) { toast('사전 신청 권한이 없습니다 — 모델러 · DA만 올릴 수 있습니다', 'danger'); return; }
+    if (!can('dict.request')) { toast('사전 신청 권한이 없습니다 — 모델러 · 업무 담당자 · DA만 올릴 수 있습니다', 'danger'); return; }
     const items = itemsOut();
     // review fix: submit check = approval re-check. Blocking problems can NOT be submitted (they would fail at the DA); only warnings take a second press (DX-15)
     const probs = checkDictDoc({ id: '(작성 중)', items }).filter(r => r.problems.length);
@@ -777,7 +780,7 @@ window.pageInit = function () {
   document.addEventListener('basket', () => { if (getBasket().items.length !== queue.length) { queue.splice(0, queue.length, ...getBasket().items); } });
   drawQueue();
   // review fix: without request rights the basket is read-only (the reason is on the panel and the header button)
-  if (!can('dict.request')) { panel.querySelector('.rp-body').insertAdjacentHTML('afterbegin', '<div class="banner u-mb-12"><i data-ic=info></i><div>조회 전용 — 사전 신청은 모델러 · DA만 올릴 수 있습니다.</div></div>');
+  if (!can('dict.request')) { panel.querySelector('.rp-body').insertAdjacentHTML('afterbegin', '<div class="banner u-mb-12"><i data-ic=info></i><div>조회 전용 — 사전 신청은 모델러 · 업무 담당자 · DA만 올릴 수 있습니다.</div></div>');
     panel.querySelectorAll('.rp-body button, .rp-foot button:not([data-close]), #dr-save, #dr-open').forEach(b => { b.hidden = true; });
     // 29 R-17 · 권한표: 역할이 없으면 신청 도구를 숨긴다(흐리게는 역할이 있는데 지금만 못 할 때)
     ['b-req', 'bk-grid', 'bk-chg', 'bk-same', 'bk-unuse', 'bk-del'].forEach(id => { $(id).hidden = true; }); }

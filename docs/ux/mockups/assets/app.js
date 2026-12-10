@@ -1786,7 +1786,13 @@
     m.E.forEach(e => { if (!e.st || !e.reqDoc) return; const d = docs.find(x => x.id === e.reqDoc); if (d && ['rejected', 'withdrawn'].includes(d.step)) out.push(`${e.n} 엔터티 용어(${d.id} ${STEP_NAME[d.step]})`); }); return out; };
   /* compliance of a model copy — the model screen, system ERD and outputs use this one formula (CX15-04/05) */
   /* Q2 (31): compliance counts items — the denominator stays; each item is judged by the rules that are ON (an 'off' rule neither passes nor fails it) */
-  window.compOf = m => { m = liveModel(m); let tot = 0, ok = 0, bad = 0, ex = 0, na = 0, req = 0, rule = 0, gone = 0; const G = goneTerms(), pol = getPolicy(), RB = ps => ps.some(p => p.lvl === 'block'); (m ? m.E : []).forEach(e => { if (e.ref) return; tot++; if (e.p === '—') bad++; else if (RB(entRuleProblems(e, pol))) { bad++; rule++; } else ok++; e.a.forEach(a => { if (a.edit) return; if (a.s === 'na') { na++; return; } tot++; if ((a.s === 'ok' || a.s === 'req') && RB(attrRuleProblems(a, pol))) { bad++; rule++; } else if (a.s === 'ok' && G.has(a.n)) { bad++; gone++; } else if (a.s === 'ok') ok++; else if (a.s === 'ex') { ok++; ex++; } else if (a.s === 'req') { ok++; req++; } else bad++; }); }); return { rate: tot ? Math.floor(ok / tot * 100) : 0, bad, ex, na, req, tot, rule, gone, off: offRules(pol).length }; };   // FB-4: 연결 끊김 = 미준수
+  /* MD-54 (F-699 · D-074 — 2026-12-10 변경 기록 03-erd-editor): 엔터티 판정 — 테이블명 없음 = 미준수 · 검수 기준 block 위반 = 미준수(rule) 다음에
+     ① 엔터티 표준 예외(e.ex) = 준수(ex) ② 엔터티 용어 연결(이름이 같은 사용 중 엔터티 용어) = 준수 — 테이블명 ≠ 그 용어 물리명이면 미준수
+     ③ 엔터티 용어 신청 중(e.st · e.reqDoc) = 준수(req) ④ 그 밖(엔터티 용어 미지정) = 미준수. 테이블명이 있다는 것만으로 준수가 아니다(rules compliance.ts와 같은 식) */
+  window.entTermMap = () => new Map(getDict().filter(x => x.kn === '엔터티 용어' && x.st === '사용' && x.ver > 0).map(x => [x.name, x]));
+  window.entComp = (e, pol, TM) => { if (e.p === '—') return 'bad'; if (entRuleProblems(e, pol).some(p => p.lvl === 'block')) return 'rule'; if (e.ex) return 'ex';
+    const t = (TM || entTermMap()).get(e.n); if (t) return t.abbr && t.abbr !== e.p ? 'bad' : 'ok'; return e.st || e.reqDoc ? 'req' : 'bad'; };
+  window.compOf = m => { m = liveModel(m); let tot = 0, ok = 0, bad = 0, ex = 0, na = 0, req = 0, rule = 0, gone = 0; const G = goneTerms(), pol = getPolicy(), RB = ps => ps.some(p => p.lvl === 'block'), TM = entTermMap(); (m ? m.E : []).forEach(e => { if (e.ref) return; tot++; { const j = entComp(e, pol, TM); if (j === 'rule') { bad++; rule++; } else if (j === 'bad') bad++; else { ok++; if (j === 'ex') ex++; else if (j === 'req') req++; } } e.a.forEach(a => { if (a.edit) return; if (a.s === 'na') { na++; return; } tot++; if ((a.s === 'ok' || a.s === 'req') && RB(attrRuleProblems(a, pol))) { bad++; rule++; } else if (a.s === 'ok' && G.has(a.n)) { bad++; gone++; } else if (a.s === 'ok') ok++; else if (a.s === 'ex') { ok++; ex++; } else if (a.s === 'req') { ok++; req++; } else bad++; }); }); return { rate: tot ? Math.floor(ok / tot * 100) : 0, bad, ex, na, req, tot, rule, gone, off: offRules(pol).length }; };   // FB-4: 연결 끊김 = 미준수
   /* '영역 화면' menu (resolution-tree-menu): the one place to move between the area's four screens — next to the path in the page head.
      links (navigation, not toggles) with icon + label; the current screen is shown pressed + aria-current="page"; the 미준수 badge counts the
      WORK COPY (the 표준 맞추기 target) and hides at 0; snapshots keep &snap= on 모델 · DDL · 산출물 */
@@ -2690,11 +2696,11 @@
     'dictionary.html': { n: '통합 검색', d: '표준 단어 · 용어 · 도메인 · 코드를 찾아보고, 고칠 항목을 바구니에 모아 신청합니다.',
       s: ['이름 · 영문약어 · 동의어 · 금칙어 · 초성으로 찾습니다', '행을 열어 정의 · 사용처 · 변경 이력을 봅니다', '[바구니에 담기] 후 [바구니 · 신청]에서 한 번에 신청합니다'],
       when: '새 항목을 만들기 전, 이미 표준에 있는지 확인할 때', l: [['dict-grid.html', '몇 건 새로 → 직접 등록'], ['excel-import.html', '많은 건 → 사전 엑셀 일괄']],
-      v: [{ if: () => !can('dict.request'), s: ['이름 · 영문약어 · 동의어 · 금칙어 · 초성으로 찾습니다', '행을 열어 정의 · 사용처 · 변경 이력을 봅니다', '필요하면 엑셀로 내려받습니다'], who: '찾기 · 내려받기만 가능 — 신청은 모델러 · DA', l: [] }] },
+      v: [{ if: () => !can('dict.request'), s: ['이름 · 영문약어 · 동의어 · 금칙어 · 초성으로 찾습니다', '행을 열어 정의 · 사용처 · 변경 이력을 봅니다', '필요하면 엑셀로 내려받습니다'], who: '찾기 · 내려받기만 가능 — 신청은 모델러 · 업무 담당자 · DA', l: [] }] },
     'excel-import.html': { n: '사전 엑셀 일괄', d: '종류 하나를 골라 엑셀 파일로 여러 건을 한꺼번에 추가 · 변경 신청합니다.',
       s: ['(1~2단계) 방식 · 종류를 고르고 파일을 올립니다', '(3~5단계) 자동 검사 결과에서 오류 행을 고칩니다', '(6단계) 정상 행을 [신청]하거나 [바구니로 보내기]로 묶습니다'],
       when: '수십 ~ 수천 건을 한 번에 올리거나 고칠 때', note: '올린 파일은 30일 보관', l: [['uploads.html', '지난 업로드 → 업로드 이력'], ['dict-grid.html', '몇 건뿐 → 직접 등록']],
-      v: [{ if: () => !can('dict.request'), d: '엑셀 파일을 올려 사전 등록 전 자동 검사 결과를 봅니다.', s: ['(1~2단계) 방식 · 종류를 고르고 파일을 올립니다', '(3~5단계) 자동 검사 결과와 오류를 봅니다', '고치기 · 신청은 모델러 · DA에게 요청합니다'], who: '검사 결과 보기까지만 — 고치기 · 신청은 모델러 · DA', ro: 1, l: [['uploads.html', '지난 업로드 → 업로드 이력']] }] },
+      v: [{ if: () => !can('dict.request'), d: '엑셀 파일을 올려 사전 등록 전 자동 검사 결과를 봅니다.', s: ['(1~2단계) 방식 · 종류를 고르고 파일을 올립니다', '(3~5단계) 자동 검사 결과와 오류를 봅니다', '고치기 · 신청은 모델러 · 업무 담당자 · DA에게 요청합니다'], who: '검사 결과 보기까지만 — 고치기 · 신청은 모델러 · 업무 담당자 · DA', ro: 1, l: [['uploads.html', '지난 업로드 → 업로드 이력']] }] },
     'db-catalog.html': { n: 'DB 카탈로그', d: '운영 · 개발 DB의 구조 정보(테이블 · 컬럼 · 키 · 코멘트)를 파일로 모아 판으로 보관하고, 판끼리 비교합니다.',
       s: ['[수집] 탭에서 추출 SQL을 내려받아 DBA에게 전달합니다', 'DBA가 실행해 만든 CSV 3개(테이블 · 컬럼 · 제약)를 올리고 미리보기에서 막는 문제 · 경고를 확인합니다', '[판으로 저장]하면 [수집 이력]에서 이전 판과 비교하고 [테이블 · 컬럼]에서 찾아봅니다', '[모델 비교]에서 모델(확정본 · 작업본)과의 일치율 · 다른 항목을 보고 ALTER 초안을, [표준 준수]에서 실제 컬럼명의 표준 준수 진단을 내려받습니다'],
       when: '운영 DB가 실제로 어떻게 생겼는지 확인하거나, 구조 변경 · 모델과의 차이 · 현행 DB의 표준 준수를 진단할 때', note: '구조 정보만 모읍니다(데이터 값 없음) · 판은 저장 뒤 바뀌지 않음 · 저장은 감사 로그에 남음', l: [['system.html', '시스템 홈으로']],
@@ -2706,7 +2712,7 @@
     'dict-grid.html': { n: '직접 등록', d: '표에 몇 건을 바로 써서 등록을 신청합니다. [기존 항목 고치기]로 변경도 신청합니다.',
       s: ['종류 탭을 1 도메인분류부터 번호 순서로 고릅니다', '한 줄에 한 건씩 씁니다(엑셀 표를 붙여 넣어도 됩니다)', '[정상 행 바구니에 담기] 후 바구니에서 한 번에 신청합니다'],
       when: '몇 건 ~ 수십 건을 바로 등록하거나 고칠 때', note: '쓰던 내용은 이 브라우저에 자동 저장 · 단축키는 표 위 [⌨ 단축키]', l: [['excel-import.html', '많은 건 → 사전 엑셀 일괄'], ['dictionary.html', '있는지 먼저 → 통합 검색']],
-      v: [{ if: () => !can('dict.request'), d: '표에 써서 사전 등록을 신청하는 화면입니다.', s: ['종류 탭을 골라 작성 양식을 봅니다', '어떤 칸을 써야 하는지 확인합니다', '등록이 필요하면 모델러 · DA에게 요청합니다'], who: '보기만 가능 — 신청은 모델러 · DA(사전 신청 권한 필요)', ro: 1, note: '', l: [['dictionary.html', '있는지 먼저 → 통합 검색']] }] },
+      v: [{ if: () => !can('dict.request'), d: '표에 써서 사전 등록을 신청하는 화면입니다.', s: ['종류 탭을 골라 작성 양식을 봅니다', '어떤 칸을 써야 하는지 확인합니다', '등록이 필요하면 모델러 · 업무 담당자 · DA에게 요청합니다'], who: '보기만 가능 — 신청은 모델러 · 업무 담당자 · DA(사전 신청 권한 필요)', ro: 1, note: '', l: [['dictionary.html', '있는지 먼저 → 통합 검색']] }] },
     'candidates.html': { n: '후보 큐', d: '모델에서 사전에 없는 단어 · 용어를 쓰면 \'후보\'로 올라옵니다. DA가 검토해 사전에 넣을지 정합니다.',
       s: ['대기 후보를 열어 발생 위치(어느 모델의 어느 속성)와 비슷한 표준어 경고를 봅니다', '아래 세 가지 처리 중 하나를 고릅니다', '처리 결과는 요청자에게 앱 알림으로 가고, 상태 칩이 바뀝니다'],
       x: [{ h: '후보란?', items: [['어디서 오나', '모델러가 모델 · 표준 맞추기에서 사전에 없는 단어를 [후보 등록]하면 여기로 옵니다'], ['같은 이름', '여러 모델에서 올라와도 한 행으로 묶고, 발생 위치를 모두 보여 줍니다'], ['그동안', '사전에 등록되기 전까지 그 속성은 모델에서 미준수로 셉니다']] },
@@ -2719,8 +2725,8 @@
       when: '변경 이유를 추적하거나 공표를 준비할 때', who: '[공표]는 DA만 — 기관 사전의 제정 차수를 올립니다', l: [['approvals.html', '진행 중인 신청 → 결재함']] },
     'domain-groups.html': { n: '도메인 그룹 · 분류', d: '도메인을 묶는 상위 체계(도메인 그룹 → 도메인분류)를 관리합니다. 사전을 만들 때 가장 먼저 정합니다.',
       s: ['[그룹 추가]로 도메인 그룹을 만듭니다 — 결재 없이 사유만 남깁니다', '그룹 아래 [분류 추가 신청]으로 도메인분류를 신청합니다', '이어서 직접 등록에서 단어 → 도메인 → 용어 순서로 씁니다'],
-      when: '사전을 처음 만들거나 새 업무 분야가 생길 때', who: '그룹 추가는 DA만, 분류 신청은 모델러 · DA', note: '공통(행안부) 그룹 · 분류는 조회 전용 — 그 아래 기관 분류는 신청 가능', l: [['dict-grid.html', '단어 · 도메인 · 용어 쓰기 → 직접 등록']],
-      v: [{ if: () => !can('dict.request') && !can('dict.group'), s: ['도메인그룹과 그 아래 도메인분류를 봅니다', '분류를 눌러 연결된 형식단어와 도메인을 봅니다', '추가 · 변경이 필요하면 DA에게 요청합니다'], who: '보기만 가능 — 그룹은 DA · Admin, 분류 신청은 모델러 · DA', l: [] }] },
+      when: '사전을 처음 만들거나 새 업무 분야가 생길 때', who: '그룹 추가는 DA만, 분류 신청은 모델러 · 업무 담당자 · DA', note: '공통(행안부) 그룹 · 분류는 조회 전용 — 그 아래 기관 분류는 신청 가능', l: [['dict-grid.html', '단어 · 도메인 · 용어 쓰기 → 직접 등록']],
+      v: [{ if: () => !can('dict.request') && !can('dict.group'), s: ['도메인그룹과 그 아래 도메인분류를 봅니다', '분류를 눌러 연결된 형식단어와 도메인을 봅니다', '추가 · 변경이 필요하면 DA에게 요청합니다'], who: '보기만 가능 — 그룹은 DA · Admin, 분류 신청은 모델러 · 업무 담당자 · DA', l: [] }] },
     'rules.html': { n: '검수 기준', d: '사전 항목 · 모델 이름의 길이 · 허용 문자 · 특수문자 · 위반 시 처리와 명명 규칙(단어 구분자 · 엔터티 분류어 등)입니다. 신청 · 엑셀 검사 · 표준 맞추기 · 준수율 · DDL이 이 기준으로 판정합니다.',
       s: ['규칙의 [수정]을 눌러 허용 문자 · 특수문자 · 최대 길이 · 위반 시 처리를 정하고 [값 검사]로 결과를 확인합니다', '[저장]하면 영향(신규 차단 · 재검사 대상)을 확인한 뒤 검수 기준 버전이 올라갑니다', '모델러는 규칙의 [제안]으로 DA에게 변경을 요청합니다'],
       when: '신청이 차단된 이유를 확인하거나 기관 표준을 정할 때', who: 'DA · Admin 수정 · 모두 조회 · 모델러 제안', note: '설정에 있던 검수 기준을 표준 사전으로 옮겼습니다 — 설정은 Admin 화면' },
@@ -3485,7 +3491,7 @@
       const setTab = (v, focus, expand) => { ST.tab = v; save(); nav.querySelectorAll('[data-lt]').forEach(b => { const on = b.dataset.lt === v; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; }); nav.querySelector('#tp-model').hidden = v !== 'm'; dp.hidden = v !== 'd'; if (minned() && (focus || expand)) { app.classList.remove('treemin'); store.set('dbm-tree-min-' + ME.id, '0'); syncMin(); } if (focus) (v === 'd' ? document.getElementById('dict-q') : qIn).focus(); };
       nav.querySelector('.ltabs').addEventListener('click', e => { const b = e.target.closest('[data-lt]'); if (b) setTab(b.dataset.lt, true); });
       nav.querySelector('.ltabs').addEventListener('keydown', e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); const v = ST.tab === 'm' ? 'd' : 'm'; setTab(v, false); nav.querySelector(`[data-lt="${v}"]`).focus(); } });
-      document.addEventListener('keydown', e => { if (e.altKey && (e.key === '1' || e.key === '2')) { e.preventDefault(); setTab(e.key === '1' ? 'm' : 'd', true); } });
+      /* F-671 (2026-12-10): 트리 탭의 Alt+1 · 2를 뺐다 — 모델 화면의 Alt+1 · 2 · 3(논리 · 물리 · 통합, 28 §7-5)과 겹쳤다. 탭은 클릭 · ← →로 바꾼다 */
       document.addEventListener('click', e => { const t = e.target.closest('[data-toggle="side"]'); if (!t) return; e.stopPropagation(); e.preventDefault(); setTab('d', true); }, true);
       window.openDictTab = (q0, focus) => { setTab('d', !!focus, true); const i = document.getElementById('dict-q'); if (i && q0 != null) { i.value = q0; i.dispatchEvent(new Event('input')); } };
       setTab(ST.tab === 'd' && !qs.has('tree') ? 'd' : 'm', false);   // arriving from a tree row shows the model tab
