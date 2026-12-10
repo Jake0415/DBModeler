@@ -4,11 +4,23 @@ import { parseEnv } from 'node:util';
 import { expect } from '@playwright/test';
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import { test } from '../fixtures/account-auth';
-import { resetScenarioBeforeAll, restoreSeed } from '../fixtures/scenario-db';
+import { RESET_HOOK_TIMEOUT_MS, readSeedState, resetScenarioBeforeAll, seedState } from '../fixtures/scenario-db';
 
 // TP3037-R1-01(T-P3-037 수정 2): 가드가 회귀해 비밀번호가 실제로 바뀌면 API로 되돌려도 해시 · 변경 시각 · 세션 리비전이 남아 시드 지문이 달라진다 —
-// 그래서 시드 복원 절차(파일 시작 · 끝 TEMPLATE에서 다시 만들기 + 지문 비교)로 격리하고, 실패 경로는 그 자리에서 restoreSeed()로 되돌린다.
-resetScenarioBeforeAll();
+// 그래서 시드 복원 절차(파일 시작 · 끝 TEMPLATE에서 다시 만들기 + 지문 비교)로 격리한다.
+// TP3037-R2-01(수정 3): 시험 본문에서는 복원하지 않는다 — 본문 시간 제한을 넘긴 복원이 종료 정리의 복원과 같은 DB DROP/CREATE로 겹칠 수 있다.
+//   본문은 실패 경로에 들어갔다는 표시만 남기고, 복원 + 지문 비교는 종료 정리(afterAll — resetScenarioBeforeAll이 등록) 한 곳에서 한 번만 한다:
+//   시작 초기화가 아직 돌면 끝날 때까지 기다린 뒤(startWork) restoreSeed() → 시작 지문과 다르면 던짐. 그 훅의 시간 제한 = RESET_HOOK_TIMEOUT_MS × 3(540초) > 복원 실측 32 ~ 40초.
+//   지문 읽기를 감싸 실패 경로 뒤 종료 정리가 읽은 지문을 로그로 남긴다(증거 — 읽기만, DB를 바꾸지 않음).
+let failedPath = false;
+resetScenarioBeforeAll({
+  timeoutMs: RESET_HOOK_TIMEOUT_MS,
+  read: async (url) => {
+    const s = await readSeedState(url);
+    if (failedPath) console.log(`[TP3037-R2-01] 종료 정리 지문 읽기 — ${s.fingerprint} / 시작 지문 ${seedState().fingerprint}`);
+    return s;
+  },
+});
 
 // 쓰기 요청 행위자 확인(F-721 · D-077 · T-P3-003) — 두 탭 E2E.
 // 탭 A가 계정 A로 로그인해 있는 동안 같은 브라우저의 세션 쿠키가 계정 B로 바뀐 뒤(다른 컨텍스트에서 B로 로그인해 쿠키를 옮김),
@@ -72,10 +84,11 @@ test('[F-721] 탭 A 로그인 뒤 쿠키가 계정 B로 바뀌면 A의 쓰기는
     verified = true;
   } finally {
     await check.close();
-    // 실패 경로 격리(TP3037-R1-01) — 단언이 하나라도 실패했으면(비밀번호 · 실패 횟수 · 세션이 바뀌었을 수 있음) 시드 TEMPLATE에서 다시 만들고 시작 지문과 비교한다(다르면 던짐)
+    // 실패 경로 격리(TP3037-R1-01 · R2-01) — 단언이 하나라도 실패했으면(비밀번호 · 실패 횟수 · 세션이 바뀌었을 수 있음) 표시만 남긴다.
+    // 시드 TEMPLATE에서 다시 만들기 + 시작 지문 비교는 종료 정리(afterAll)가 한 번 한다(위 설명).
     if (!verified) {
-      const now = await restoreSeed();
-      console.log(`[TP3037-R1-01] 실패 경로 시드 복원 — 지문 ${now.fingerprint} = 시작 지문`);
+      failedPath = true;
+      console.log('[TP3037-R2-01] 실패 경로 — 복원 · 지문 비교는 종료 정리(afterAll) 한 번에서');
     }
   }
 });
