@@ -288,13 +288,18 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
     }
   } else if (kind === 'term' && cur) values.abbr = cur.values.abbr ?? '';
 
+  /** 버전 충돌에서 파일 값을 고른 행의 문구 — 검사를 통과하면 분류는 충돌 그대로(신청은 dictBatchPlan이 choice로 넣는다) */
+  let picked: string | null = null;
   if (cur) {
     const fields = kind === 'term' ? [...DICT_BATCH_CMP_R.term, 'abbr' as const] : DICT_BATCH_CMP_R[kind];
     if (input.itemVer != null && input.itemVer < cur.ver && input.base) {
       const { merged, clash } = threeWay(input.base, cur.values, values, fields);
-      if (clash.length && input.choice !== 'file') {
-        const three = clash.map((f) => ({ field: f, base: input.base![f] ?? '', cur: cur.values[f] ?? '', file: values[f] ?? '' }));
-        return { ...out, st: 'conflict', three, why: `내려받은 뒤 ${clash.map((f) => LABEL[f] ?? f).join('·')} 변경(V${input.itemVer} → V${cur.ver})` };
+      if (clash.length) {
+        // 파일 값을 골라도 3방향 값은 남긴다 — 고른 뒤에도 선택을 바꿀 수 있다(목업 670 · 698, T-P3-111)
+        out.three = clash.map((f) => ({ field: f, base: input.base![f] ?? '', cur: cur.values[f] ?? '', file: values[f] ?? '' }));
+        const why = `내려받은 뒤 ${clash.map((f) => LABEL[f] ?? f).join('·')} 변경(V${input.itemVer} → V${cur.ver})`;
+        if (input.choice !== 'file') return { ...out, st: 'conflict', why };
+        picked = `${why} — 파일 값으로 변경 신청`;
       }
       for (const f of fields) if (!clash.includes(f)) values[f] = merged[f] ?? '';
     }
@@ -331,7 +336,7 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
     return { ...out, st: 'pre', word: pend, doc, waitDoc: o ? (o.docId ?? o.doc) : null, why: `단어 ‘${pend}’ 승인 후 재검증${doc ? `(${doc})` : ''}` };
   }
   const warns = probs.filter((p) => p.lvl === 'warn' && !NOT_BLOCK.test(p.msg));
-  const res: DictRowJudgement = { ...out, st: cur ? 'chg' : 'new', why: cur ? '변경' : '신규' };
+  const res: DictRowJudgement = { ...out, st: picked ? 'conflict' : cur ? 'chg' : 'new', why: picked ?? (cur ? '변경' : '신규') };
   if (warns.length) {
     res.warn = warns.map((p) => p.msg).join(' · ');
     if (warns.some((p) => /비슷한 약어/.test(p.msg))) res.rule = 'W-SIMABBR';

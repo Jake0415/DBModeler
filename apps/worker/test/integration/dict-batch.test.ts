@@ -423,6 +423,120 @@ describe('사전 일괄 검증 — 수정 2(재리뷰 1 높음 · 교착)', () =
   }, 40_000);
 });
 
+describe('T-P3-111 보류 행 다시 신청 — 신청이 끝난 묶음은 그대로 · 이어 간 묶음은 복사해 온 행만', () => {
+  const ORDR = (desc: string) => ['주문일자', '일자C8', desc, 'ORDR_YMD', 'T-2', 2, BL, sig('T-2', 2)];
+  /** API 다시 검증 {holds:true}와 같은 복사 — 보류 행을 새 묶음(parent_id)으로, 순번은 1부터 */
+  async function carry(parent: string): Promise<string> {
+    const id = randomUUID();
+    await q(`insert into intake.dict_batches (id, no, kind, mode, status, by, rows_total, file_name, file_key, file_sha256, file_bytes, file_type, encoding, header_map, baseline_id, parent_id)
+      select $1, $2, kind, mode, 'reading', by, (select count(*) from intake.dict_batch_holds where batch_id = $3 and released_at is null), file_name, file_key, file_sha256, file_bytes, file_type, encoding, header_map, baseline_id, id
+      from intake.dict_batches where id = $3`, [id, `UP-2026-${String(++no).padStart(4, '0')}`, parent]);
+    const cols = (await q<{ c: string }>("select column_name as c from information_schema.columns where table_schema = 'intake' and table_name = 'dict_batch_rows' and column_name not in ('batch_id', 'n')")).map((x) => x.c).join(', ');
+    await q(`insert into intake.dict_batch_rows (batch_id, n, ${cols}) select $1, row_number() over (order by n), ${cols} from intake.dict_batch_rows
+      where batch_id = $2 and n in (select n from intake.dict_batch_holds where batch_id = $2 and released_at is null)`, [id, parent]);
+    await q('update intake.dict_batch_holds set released_at = now(), next_batch_id = $1 where batch_id = $2 and released_at is null', [id, parent]);
+    await q('update intake.dict_batches set hold_next = $1 where id = $2', [id, parent]);
+    return id;
+  }
+  const submitted = (id: string) => q("update intake.dict_batches set status = 'submitted', submitted_at = now() where id = $1", [id]);
+  async function parentOf(doc: string, n: number, desc: string): Promise<string> {
+    await q("delete from dict.item_reservations where item_id = 'T-2'");
+    await reserve(doc, n);
+    const f = await writeBook(t.file(), { 용어: [TERM_HEAD, ['주문고객번호', '번호V20', '', '', '', '', '', ''], ORDR(desc)] });
+    const id = await newBatch(f, { baselineId: BL });
+    expect(await runDictBatch(deps(), id)).toBe('ready');
+    expect((await holds(id)).map((h) => [h.n, h.wait_doc])).toEqual([[2, doc]]);
+    return id;
+  }
+
+  it('[T-P3-111] (가) 알림이 먼저 — 신청이 끝난 묶음의 행 · 집계 · 보류 · rev는 앞선 신청이 끝나도 그대로다', async () => {
+    const id = await parentOf('DR-111', 111, '바꾼 설명 가');
+    await submitted(id);
+    const snap = async () => [await batch(id), await rows(id), await holds(id)];
+    const before = await snap();
+    await withdraw('DR-111');
+    expect(await releaseHoldsForDoc(app.db, 'DR-111')).toEqual({ batches: 0, rejudged: 0, released: 0 });
+    expect(await snap()).toEqual(before);
+    // 그래서 [보류 행 다시 검증]을 누를 수 있고, 새 묶음에는 보류 행만 — 지금은 변경
+    const kid = await carry(id);
+    expect(await runDictBatch(deps(), kid)).toBe('ready');
+    expect((await rows(kid)).map((r) => [r.n, r.r, r.st, r.name, r.descr])).toEqual([[1, 3, 'chg', '주문일자', '바꾼 설명 가']]);
+  });
+
+  it('[T-P3-111] 잠금을 기다리는 사이 신청이 끝나도(ready → submitted) 보류를 건드리지 않는다', async () => {
+    const id = await parentOf('DR-112', 112, '바꾼 설명 나');
+    await withdraw('DR-112');
+    const db = hooked(app.db, 'for update', async () => { await submitted(id); });
+    expect(await releaseHoldsForDoc(db, 'DR-112')).toEqual({ batches: 0, rejudged: 0, released: 0 });
+    expect((await holds(id))[0]!.released_at).toBeNull();
+  });
+
+  it('[T-P3-111] (나) 알림보다 먼저 이어 가도 — 파일 전체가 아니라 복사해 온 행만, 고친 값 · 파일 행 번호 · 열 매핑 유지, 기준본의 빠진 항목을 만들지 않고 파일이 없어도 된다', async () => {
+    const id = await parentOf('DR-113', 113, '파일 설명');
+    await q("update intake.dict_batch_rows set descr = '고친 설명', fixed = '{\"desc\":\"파일 설명\"}' where batch_id = $1 and n = 2", [id]);
+    await submitted(id);
+    const kid = await carry(id);
+    const map = (await batch(id)).header_map;
+    await withdraw('DR-113');
+    fs.rmSync(path.join(t.dir, String((await batch(kid)).file_key)));
+    expect(await runDictBatch(deps(), kid)).toBe('ready');
+    const one = [[1, 3, 'chg', 'T-2', '고친 설명', { desc: '파일 설명' }]];
+    const view = async () => (await rows(kid)).map((r) => [r.n, r.r, r.st, r.item_id, r.descr, r.fixed]);
+    expect(await view()).toEqual(one);
+    expect(await batch(kid)).toMatchObject({ rows_total: 1, rows_done: 1, counts: expect.objectContaining({ chg: 1, new: 0, missing: 0 }), header_map: map });
+    // 늦게 온 알림 — 원래 묶음도 새 묶음도 바뀌지 않는다
+    expect(await releaseHoldsForDoc(app.db, 'DR-113')).toEqual({ batches: 0, rejudged: 0, released: 0 });
+    // 이어 간 묶음의 다음 다시 검증 {holds:false}도 같은 행만
+    await q("update intake.dict_batches set status = 'reading', fix_rev = fix_rev + 1 where id = $1", [kid]);
+    expect(await runDictBatch(deps(), kid)).toBe('ready');
+    expect(await view()).toEqual(one);
+  });
+
+  it('[T-P3-111] 앞선 신청이 아직 결재 중이면 새 묶음에서도 보류 — 작성 중이면 자동으로 풀리고, 신청하면 또 이어 간다(사슬)', async () => {
+    const id = await parentOf('DR-114', 114, '사슬 설명');
+    await submitted(id);
+    const kid = await carry(id);
+    expect(await runDictBatch(deps(), kid)).toBe('ready');
+    expect([(await rows(kid))[0]!.st, await holds(kid)]).toEqual(['waitDiff', [{ n: 1, reason: 'waitDiff', wait_doc: 'DR-114', wait_word: null, released_at: null }]]);
+    await submitted(kid);
+    const third = await carry(kid);
+    expect(await runDictBatch(deps(), third)).toBe('ready');
+    expect((await holds(third)).map((h) => [h.n, h.wait_doc, h.released_at])).toEqual([[1, 'DR-114', null]]);
+    await withdraw('DR-114');
+    expect(await releaseHoldsForDoc(app.db, 'DR-114')).toEqual({ batches: 1, rejudged: 1, released: 1 });
+    expect([(await rows(id))[1]!.st, (await rows(kid))[0]!.st, (await rows(third))[0]!.st]).toEqual(['waitDiff', 'waitDiff', 'chg']);
+  });
+
+  it('[T-P3-111] 보류 1,200행(쪽 크기보다 많음) — 순번 · 값 · 집계가 모두 이어진다, 충돌 선택도 유지', async () => {
+    const id = await parentOf('DR-115', 115, '많은 설명');
+    await submitted(id);
+    const kid = await carry(id);
+    await q(`insert into intake.dict_batch_rows (batch_id, n, r, name, dom, descr, st, choice) select $1, g, g + 1, '묶음' || g || '번호', '번호V20', 'd' || g, 'waitDiff', case when g = 700 then 'file' end from generate_series(2, 1200) g`, [kid]);
+    await withdraw('DR-115');
+    expect(await runDictBatch(deps({ chunkRows: 500 }), kid)).toBe('ready');
+    const r = await rows(kid);
+    expect(r.map((x) => x.n)).toEqual(Array.from({ length: 1200 }, (_, i) => i + 1));
+    expect([r[0]!.descr, r[699]!.descr, r[699]!.choice, r[1199]!.r, r[1199]!.st]).toEqual(['많은 설명', 'd700', 'file', 1201, 'err']);
+    expect(await batch(kid)).toMatchObject({ rows_total: 1200, rows_done: 1200, counts: expect.objectContaining({ chg: 1, err: 1199 }) });
+  });
+});
+
+describe('T-P3-111 열 매핑 — 머리글을 읽은 즉시 저장', () => {
+  it('[T-P3-111] 검증이 끝나기 전(행 판정 전)에 header_map이 보이고 rev는 그대로, 필수 열이 없어 실패해도 읽은 머리글이 남는다', async () => {
+    const id = await newBatch(await writeBook(t.file(), { 용어: [['용어명', '도메인명', '설명'], ['주문고객번호', '번호V20', '']] }));
+    await q("update intake.dict_batches set header_map = '{\"overrides\":{\"2\":null}}' where id = $1", [id]);
+    let mid: Record<string, unknown> = {};
+    const db = hooked(app.db, 'set rows_total =', async () => { mid = await batch(id); });
+    expect(await runDictBatch(deps({ db }), id)).toBe('ready');
+    expect(mid).toMatchObject({ status: 'reading', rev: '1', header_map: { columns: [expect.objectContaining({ key: 'name' }), expect.objectContaining({ key: 'dom' }), expect.anything()], overrides: { 2: null } } });
+    expect((await batch(id)).header_map).toEqual(mid.header_map);
+
+    const bad = await newBatch(await writeBook(t.file(), { 용어: [['용어명', '모르는열'], ['주문고객번호', 'x']] }));
+    expect(await runDictBatch(deps(), bad)).toBe('failed');
+    expect(await batch(bad)).toMatchObject({ error_code: 'HEADER_MISSING', header_map: { missing: ['dom'] } });
+  });
+});
+
 describe('사전 일괄 검증 — 10만 행 · 20MB', () => {
   it('[T-P3-102] 데이터 10만 행 — 스트리밍(메모리 상한) · 시간 기록 · 진행률 갱신 간격', async () => {
     // 단어 50개(2음절) — 용어 = 단어 셋 + 번호(형식단어) → 서로 다른 이름 125,000개 중 10만

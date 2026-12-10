@@ -8,7 +8,7 @@
 //  ③ 숨김 열(07 E1) — 서명(HMAC-SHA256, dictRowSigBody)이 맞을 때만 항목 ID · 버전을 믿는다.
 //  ④ 파일 규칙 X-ZERO(엑셀이 앞자리 0을 지운 흔적) — 읽기에서 fileRule로.
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { dictRowSigBody, type CheckDictEntry } from '@neodb/domain';
+import { DICT_ROW_FIELDS, dictRowSigBody, type CheckDictEntry } from '@neodb/domain';
 import {
   classifyDictRow, DICT_BATCH_CMP_R, domainNameOf, pairDictRow, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput,
   type DictRowJudgement, type DictRowValuesR,
@@ -109,6 +109,27 @@ export const pairNameOf = (kind: DictBatchKindR, v: DictRowValuesR): string =>
 /** 짝짓기 — 색인으로 후보를 좁혀 rules pairDictRow(같은 결과) */
 export function pairWithIndex(idx: DictIndex, kind: DictBatchKindR, itemId: string | null, v: DictRowValuesR): CheckDictEntry | null {
   return pairDictRow({ kind, itemId, values: v }, idx.pairCands(itemId, pairNameOf(kind, v))).entry;
+}
+
+/** 저장 행(dict_batch_rows — desc는 descr 칸)의 값 */
+export function storedValues(r: Readonly<Record<string, unknown>>): DictRowValuesR {
+  const values: Record<string, string> = {};
+  for (const f of DICT_ROW_FIELDS) { const v = r[f === 'desc' ? 'descr' : f]; if (v != null) values[f] = String(v); }
+  return values as DictRowValuesR;
+}
+
+/** 저장 행 → 판정 입력(보류 해제 · 이어 간 묶음 — 파일을 다시 읽지 않는다). 고친 값 · 고른 값은 행 칸 그대로, base = 판정 기준본의 같은 버전 값 */
+export function storedRowInput(kind: DictBatchKindR, r: Readonly<Record<string, unknown>>, env: { index: DictIndex; cur: ReadonlyMap<string, DictRowCurrent> },
+  baseOf: ReadonlyMap<string, { ver: number; values: DictRowValuesR }>): DictRowInput {
+  const values = storedValues(r);
+  const itemId = (r.item_id as string | null) ?? null;
+  const itemVer = r.item_ver == null ? null : Number(r.item_ver);
+  const e = pairWithIndex(env.index, kind, itemId, values);
+  const bl = itemId ? baseOf.get(itemId) : undefined;
+  return {
+    kind, n: Number(r.n), r: r.r == null ? null : Number(r.r), values, itemId, itemVer, cur: e ? env.cur.get(e.id) ?? null : null, base: bl && bl.ver === itemVer ? bl.values : null,
+    choice: (r.choice as DictRowInput['choice']) ?? null, pick: r.pick == null ? null : Number(r.pick),
+  };
 }
 
 /* ---------- ② 흘려 판정 ---------- */

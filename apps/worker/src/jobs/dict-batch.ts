@@ -6,6 +6,7 @@
 //      (COPY 대신 — pg-copy-streams 의존 없음, 조정자 결정) → 묶음 한 행의 rows_done만 갱신(1초 · 5% 간격).
 //   ④ 마감(③의 묶음 INSERT와 한 트랜잭션 — 중간 실패면 행이 남지 않음): 빠진 행 · 보류(dict_batch_holds — wait_doc = 판정 waitDoc) · counts · token(sha256 dictBatchTokenBody) · status ready · expires_at 30일.
 // 다시 검증 = API가 status를 reading으로 되돌리고 같은 outbox — 사용자가 보정한 칸(fixed — 보정 값은 행 칸) · 선택(choice · pick · unuse_why)을 파일 행은 순번(n), 빠진 행은 항목 ID로 이어 받는다. 마감 뒤 이미 끝난 대기 문서는 바로 보류 해제.
+// 이어 간 묶음(parent_id — 보류 행 다시 검증)은 파일을 읽지 않는다: API가 복사해 둔 행(고친 값 · 고른 값 포함)만 지금 사전 · 검수 기준으로 판정한다(T-P3-111).
 // 파일 오류 = status failed · error_code(IMPORT_ISSUE_CODES) · error_msg. 멱등: reading이 아니면 아무것도 하지 않는다.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -20,7 +21,7 @@ import { CsvReadError, streamCsvRows, type CsvEncoding } from '../intake/csv-rea
 import { streamXlsxRows, XlsxReadError } from '../intake/xlsx-reader.js';
 import { loadDictBatchEnvSnapshot, type DictBatchJudgeEnv } from './dict-batch-ctx.js';
 import { releaseFinishedWaits } from './dict-batch-holds.js';
-import { collectDupIds, DictJudgeStream, pairWithIndex, rowDictFor, trustedHidden, zeroRule } from './dict-batch-judge.js';
+import { collectDupIds, DictJudgeStream, pairWithIndex, rowDictFor, storedRowInput, storedValues, trustedHidden, zeroRule } from './dict-batch-judge.js';
 import { defineJob, sendJob, type JobDefinition, type JobSender } from './registry.js';
 
 export const DICT_BATCH_JOB = 'intake.dict_batch';
@@ -65,6 +66,10 @@ const UPSERT_SET = sql.raw(ROW_COLS.filter((c) => c !== 'batch_id' && c !== 'n')
 
 /** 다시 검증 때 이어 받는 사용자 입력(순번별) */
 interface Keep { fixed: Record<string, string> | null; vals: DictRowValuesR; choice: 'keep' | 'file' | 'unuse' | null; pick: number | null; unuseWhy: string | null }
+
+const keepOf = (r: Record<string, unknown>): Keep => ({
+  fixed: (r.fixed as Record<string, string> | null) ?? null, vals: storedValues(r), choice: (r.choice as Keep['choice']) ?? null, pick: r.pick == null ? null : Number(r.pick), unuseWhy: (r.unuse_why as string | null) ?? null,
+});
 
 /** 읽기 — 파일 종류별 스트리밍(행마다 cb, cells = 열 번호별 값, num = 숫자 셀 열) */
 async function readRows(file: string, b: { fileType: string; encoding: string | null }, limits: DictBatchLimits, signal: AbortSignal | undefined,
@@ -141,32 +146,47 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
   const spec = DICT_BATCH_HEADER_SPECS[kind];
   const t0 = now();
   try {
+    const carried = b.parentId != null;
     const file = keyPath(deps.filesDir, b.fileKey);
-    if (!fs.existsSync(file)) throw fileFail('FILE_UNREADABLE');
-
-    // ① 1차 — 머리글 · 행 수 · 같은 ID · 서명이 맞는 기준본(_bl)
-    let map: HeaderMap | null = null;
     let total = 0;
     let headerN = 0;
+    let hm: HeaderMap | null = null;
     const dup = collectDupIds();
     const fileBls = new Set<string>();
     const overrides = storedOverrides(b.headerMap);
-    await readRows(file, b, limits, o.signal, (r) => {
-      if (!map) {
-        headerN = r.n;
-        try { map = mapHeaders(r.cells, spec, overrides); } catch { map = mapHeaders(r.cells, spec); }
-        if (map.missing.length) throw new BatchFail('HEADER_MISSING', fill(IMPORT_ISSUE_CODES.HEADER_MISSING.msg, { label: (spec.labels as Record<string, string>)[map.missing[0]!] ?? map.missing[0]! }));
-        return;
+    // 이어 간 묶음의 빠진 행 — 새로 만들지 않고 있는 것만 그대로 둔다(보류 행만 옮기므로 보통 0)
+    let keptMissing = 0;
+    if (carried) {
+      const ids = (await db.execute(sql`select n, r, item_id from intake.dict_batch_rows where batch_id = ${batchId} and st <> 'missing' order by n`)).rows as Array<{ n: number; r: number | null; item_id: string | null }>;
+      total = ids.length;
+      for (const x of ids) if (x.item_id) dup.add(x.item_id, x.n, x.r);
+      const [m] = (await db.execute(sql`select count(*)::int as c from intake.dict_batch_rows where batch_id = ${batchId} and st = 'missing'`)).rows as Array<{ c: number }>;
+      keptMissing = m?.c ?? 0;
+    } else {
+      if (!fs.existsSync(file)) throw fileFail('FILE_UNREADABLE');
+
+      // ① 1차 — 머리글 · 행 수 · 같은 ID · 서명이 맞는 기준본(_bl)
+      let map: HeaderMap | null = null;
+      await readRows(file, b, limits, o.signal, (r) => {
+        if (!map) {
+          headerN = r.n;
+          try { map = mapHeaders(r.cells, spec, overrides); } catch { map = mapHeaders(r.cells, spec); }
+          const m: HeaderMap = map;
+          // 머리글을 읽은 즉시 저장(T-P3-111) — 검증이 끝나기 전에 열 매핑을 확인하게. 이 읽기의 회차(rev)일 때만, rev는 올리지 않는다(진행률과 같음)
+          return db.execute(sql`update intake.dict_batches set header_map = ${JSON.stringify({ ...m, overrides })}::jsonb, updated_at = now() where id = ${batchId} and status = 'reading' and rev = ${Number(b.rev)}`).then(() => {
+            if (m.missing.length) throw new BatchFail('HEADER_MISSING', fill(IMPORT_ISSUE_CODES.HEADER_MISSING.msg, { label: (spec.labels as Record<string, string>)[m.missing[0]!] ?? m.missing[0]! }));
+          });
+        }
+        total += 1;
+        const picked = pickRow(r.cells, map);
+        const h = trustedHidden(picked, deps.sigKey);
+        if (h.itemId) { dup.add(h.itemId, total, r.n); fileBls.add((picked._bl ?? '').trim()); }
+      });
+      if (!map) throw new BatchFail('HEADER_MISSING', fill(IMPORT_ISSUE_CODES.HEADER_MISSING.msg, { label: (spec.labels as Record<string, string>)[spec.required[0]!] ?? '' }));
+      hm = map as HeaderMap;
+      if (isOverRowLimit({ readRows: total + 1, headerRows: 1 }, limits.rows)) {
+        throw new BatchFail('FILE_TOO_MANY_ROWS', fill(IMPORT_ISSUE_CODES.FILE_TOO_MANY_ROWS.msg, { rows: total.toLocaleString('en-US'), size: `${(Number(b.fileBytes) / MB).toFixed(1)}MB` }));
       }
-      total += 1;
-      const picked = pickRow(r.cells, map);
-      const h = trustedHidden(picked, deps.sigKey);
-      if (h.itemId) { dup.add(h.itemId, total, r.n); fileBls.add((picked._bl ?? '').trim()); }
-    });
-    if (!map) throw new BatchFail('HEADER_MISSING', fill(IMPORT_ISSUE_CODES.HEADER_MISSING.msg, { label: (spec.labels as Record<string, string>)[spec.required[0]!] ?? '' }));
-    const hm: HeaderMap = map;
-    if (isOverRowLimit({ readRows: total + 1, headerRows: 1 }, limits.rows)) {
-      throw new BatchFail('FILE_TOO_MANY_ROWS', fill(IMPORT_ISSUE_CODES.FILE_TOO_MANY_ROWS.msg, { rows: total.toLocaleString('en-US'), size: `${(Number(b.fileBytes) / MB).toFixed(1)}MB` }));
     }
     const readMs = now() - t0;
 
@@ -179,9 +199,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
     const kept = (await db.execute(sql`select * from intake.dict_batch_rows where batch_id = ${batchId}
       and (fixed is not null or choice is not null or pick is not null or unuse_why is not null)`)).rows as Array<Record<string, unknown>>;
     for (const k of kept) {
-      const vals: DictRowValuesR = {};
-      for (const f of DICT_ROW_FIELDS) if (k[colOf(f)] != null) (vals as Record<string, string>)[f] = String(k[colOf(f)]);
-      const one: Keep = { fixed: (k.fixed as Record<string, string> | null) ?? null, vals, choice: (k.choice as Keep['choice']) ?? null, pick: k.pick == null ? null : Number(k.pick), unuseWhy: (k.unuse_why as string | null) ?? null };
+      const one = keepOf(k);
       if (k.st !== 'missing') keep.set(Number(k.n), one);
       else if (k.item_id) keepMissing.set(String(k.item_id), one);
     }
@@ -196,7 +214,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
     const counts = Object.fromEntries((['new', 'chg', 'same', 'waitSame', 'waitDiff', 'conflict', 'pick', 'pre', 'err', 'missing'] as DictRowStateR[]).map((s) => [s, 0])) as Record<DictRowStateR, number>;
     const holds: Array<{ n: number; reason: 'waitDiff' | 'pre'; waitDoc: string | null; waitWord: string | null }> = [];
     const keyOfCol = new Map<number, string>();
-    for (const c of hm.columns) if (c.key && (c.status === 'auto' || c.status === 'override')) keyOfCol.set(c.index, c.key);
+    for (const c of hm?.columns ?? []) if (c.key && (c.status === 'auto' || c.status === 'override')) keyOfCol.set(c.index, c.key);
     let n = 0, writes = 0;
     const token = (dictRev: number) => createHash('sha256').update(dictBatchTokenBody({
       fileSha256: b.fileSha256, kind: b.kind as DictBatchKind, mode: b.mode as DictBatchMode, baselineId, checkVer: env.checkVer, dictRev, fixRev: b.fixRev,
@@ -204,10 +222,10 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
     const done = await db.transaction(async (tx) => {
       let buf: Record<string, unknown>[] = [];
       let lastAt = now(), lastPct = 0;
-      const take = (j: DictRowJudgement) => {
+      const take = (j: DictRowJudgement, k?: Keep) => {
         counts[j.st] += 1;
         if (j.st === 'waitDiff' || j.st === 'pre') holds.push({ n: j.n, reason: j.st, waitDoc: j.waitDoc, waitWord: j.word });
-        buf.push(rowRecord(batchId, j, j.st === 'missing' ? (j.itemId ? keepMissing.get(j.itemId) : undefined) : keep.get(j.n)));
+        buf.push(rowRecord(batchId, j, k ?? (j.st === 'missing' ? (j.itemId ? keepMissing.get(j.itemId) : undefined) : keep.get(j.n))));
       };
       const flush = async (force: boolean) => {
         if (!buf.length || (!force && buf.length < chunk)) return;
@@ -221,32 +239,51 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
           deps.onProgressWrite?.(Math.min(n, total), total);
         }
       };
-      let seenHeader = false;
-      await readRows(file, b, limits, o.signal, async (r) => {
-        if (!seenHeader && r.n === headerN) { seenHeader = true; return; }
-        n += 1;
-        const picked = pickRow(r.cells, hm);
-        const values: DictRowValuesR = {};
-        for (const f of DICT_ROW_FIELDS) if (picked[f] !== undefined) (values as Record<string, string>)[f] = picked[f]!;
-        const k = keep.get(n);
-        // 보정한 칸은 보정 값(행 칸)으로 — fixed에는 그 칸의 파일 값이 남아 있다
-        if (k?.fixed) for (const f of Object.keys(k.fixed)) (values as Record<string, string>)[f] = (k.vals as Record<string, string>)[f] ?? '';
-        const h = trustedHidden(picked, deps.sigKey);
-        const e = pairWithIndex(env.index, kind, h.itemId, values);
-        const cur = e ? env.cur.get(e.id) ?? null : null;
-        const numeric = new Set<string>();
-        for (const i of r.num ?? []) { const key = keyOfCol.get(i); if (key) numeric.add(key); }
-        const zero = zeroRule(kind, values, { numeric, cur, code: kind === 'code' ? env.ctx.codes?.[(values.grp ?? '').trim()] ?? null : null });
-        // 3방향 비교 base는 판정 기준본에 서명된 행만(다른 기준본의 버전과 섞지 않는다)
-        const bl = h.itemId && (picked._bl ?? '').trim() === baselineId ? baseOf.get(h.itemId) : undefined;
-        const input: DictRowInput = {
-          kind, n, r: r.n, values, itemId: h.itemId, itemVer: h.itemVer, cur,
-          base: bl && bl.ver === h.itemVer ? bl.values : null, choice: k?.choice ?? null, pick: k?.pick ?? null, fileRule: zero,
-        };
-        take(stream.judge(input));
-        await flush(false);
-      });
-      for (const j of stream.missing()) take(j);
+      if (carried) {
+        // 이어 간 묶음 — 복사해 온 행만(쪽으로 나눠 읽는다). 값은 행 칸(고친 값 포함)이라 다시 덮지 않는다
+        for (let after = 0; ;) {
+          const page = (await tx.execute(sql`select * from intake.dict_batch_rows where batch_id = ${batchId} and st <> 'missing' and n > ${after} order by n limit ${chunk}`)).rows as Array<Record<string, unknown>>;
+          if (!page.length) break;
+          after = Number(page[page.length - 1]!.n);
+          for (const r of page) {
+            o.signal?.throwIfAborted();
+            const input = storedRowInput(kind, r, env, baseOf);
+            input.fileRule = zeroRule(kind, input.values, { numeric: new Set(), cur: input.cur ?? null, code: null });
+            n += 1;
+            take(stream.judge(input), keepOf(r));
+          }
+          await flush(false);
+        }
+        counts.missing = keptMissing;
+      } else {
+        let seenHeader = false;
+        const cols = hm!;
+        await readRows(file, b, limits, o.signal, async (r) => {
+          if (!seenHeader && r.n === headerN) { seenHeader = true; return; }
+          n += 1;
+          const picked = pickRow(r.cells, cols);
+          const values: DictRowValuesR = {};
+          for (const f of DICT_ROW_FIELDS) if (picked[f] !== undefined) (values as Record<string, string>)[f] = picked[f]!;
+          const k = keep.get(n);
+          // 보정한 칸은 보정 값(행 칸)으로 — fixed에는 그 칸의 파일 값이 남아 있다
+          if (k?.fixed) for (const f of Object.keys(k.fixed)) (values as Record<string, string>)[f] = (k.vals as Record<string, string>)[f] ?? '';
+          const h = trustedHidden(picked, deps.sigKey);
+          const e = pairWithIndex(env.index, kind, h.itemId, values);
+          const cur = e ? env.cur.get(e.id) ?? null : null;
+          const numeric = new Set<string>();
+          for (const i of r.num ?? []) { const key = keyOfCol.get(i); if (key) numeric.add(key); }
+          const zero = zeroRule(kind, values, { numeric, cur, code: kind === 'code' ? env.ctx.codes?.[(values.grp ?? '').trim()] ?? null : null });
+          // 3방향 비교 base는 판정 기준본에 서명된 행만(다른 기준본의 버전과 섞지 않는다)
+          const bl = h.itemId && (picked._bl ?? '').trim() === baselineId ? baseOf.get(h.itemId) : undefined;
+          const input: DictRowInput = {
+            kind, n, r: r.n, values, itemId: h.itemId, itemVer: h.itemVer, cur,
+            base: bl && bl.ver === h.itemVer ? bl.values : null, choice: k?.choice ?? null, pick: k?.pick ?? null, fileRule: zero,
+          };
+          take(stream.judge(input));
+          await flush(false);
+        });
+        for (const j of stream.missing()) take(j);
+      }
       n = total;
       await flush(true);
       const maxN = total + counts.missing;
@@ -254,7 +291,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
       // ④ 마감
       const [cur] = (await tx.execute(sql`select status from intake.dict_batches where id = ${batchId} for update`)).rows as Array<{ status: string }>;
       if (!cur || cur.status !== 'reading') throw new NotReading();
-      await tx.execute(sql`delete from intake.dict_batch_rows where batch_id = ${batchId} and n > ${maxN}`);
+      if (!carried) await tx.execute(sql`delete from intake.dict_batch_rows where batch_id = ${batchId} and n > ${maxN}`);
       await tx.execute(sql`delete from intake.dict_batch_holds where batch_id = ${batchId} and released_at is null`);
       for (let i = 0; i < holds.length; i += chunk) {
         const part = holds.slice(i, i + chunk).map((h) => ({ batch_id: batchId, n: h.n, reason: h.reason, wait_doc: h.waitDoc, wait_word: h.waitWord }));
@@ -263,7 +300,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
           select batch_id, n, reason, wait_doc, wait_word from jsonb_populate_recordset(null::intake.dict_batch_holds, ${JSON.stringify(part)}::jsonb)
           on conflict (batch_id, n) do update set reason = excluded.reason, wait_doc = excluded.wait_doc, wait_word = excluded.wait_word, released_at = null`);
       }
-      const headerMap = { ...hm, overrides };
+      const headerMap = hm ? { ...hm, overrides } : b.headerMap;
       await tx.execute(sql`update intake.dict_batches set status = 'ready', rows_total = ${maxN}, rows_done = ${maxN}, counts = ${JSON.stringify(counts)}::jsonb, token = ${token(env.dictRev)},
         baseline_id = ${baselineId}, dict_rev = ${env.dictRev}, check_ver = ${env.checkVer}, header_map = ${JSON.stringify(headerMap)}::jsonb, error_code = null, error_msg = null,
         expires_at = now() + make_interval(days => ${DICT_BATCH_DRAFT_DAYS}), rev = rev + 1, updated_at = now() where id = ${batchId}`);

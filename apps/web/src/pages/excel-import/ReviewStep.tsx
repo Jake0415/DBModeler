@@ -1045,7 +1045,8 @@ function RowPanel(props: {
       (r.itemId ?? `(없음 — ${kind === 'term' ? '이름+약어로' : `${DICT_BATCH_KIND_NAME[kind]}명으로`} 짝짓기)`)
     );
   const parts: ReactNode[] = [];
-  const three = r.st === 'conflict' && r.three?.length ? r.three : null;
+  // 파일 값을 고른 뒤 그 값이 규칙에 막히거나(오류) 보류여도 선택을 되돌릴 수 있게 — 3방향 값이 있으면 늘 보인다
+  const three = r.three?.length ? r.three : null;
   if (three) {
     parts.push(
       <div key="three">

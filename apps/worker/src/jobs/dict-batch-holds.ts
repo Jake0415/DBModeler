@@ -1,19 +1,18 @@
 // 사전 엑셀 일괄 보류 해제(T-P3-102 — 07 E2 ‘앞선 신청이 끝나면 보류 행 다시 검증’). outbox appr.notify(payload docId)를 판정 훑기와 함께 받아:
 //  ① 문서가 결재 중(da · biz · final)이면 아무것도 하지 않는다(아직 기다림).
 //  ② 끝난 문서(반영 · 반려 · 회수 등)를 wait_doc으로 기다리는 보류(dict_batch_holds — released_at 없음, 부분 색인 dict_batch_holds_doc_idx)를 찾는다.
-//  ③ 묶음마다 판정 문맥을 새로 읽고(지금 사전 · 결재 중) 그 행만 rules classifyDictRow로 다시 판정 — 행 칸 갱신.
+//  ③ 작성 중(ready)인 묶음마다 판정 문맥을 새로 읽고(지금 사전 · 결재 중) 그 행만 rules classifyDictRow로 다시 판정 — 행 칸 갱신.
 //     보류가 아니게 되면 released_at, 여전히 보류면 새 이유 · 기다리는 문서로 바꾼다. 묶음 counts를 다시 센다(숫자 단일 출처 — 07 R2).
 // 멱등: 같은 행이 다시 와도 이미 풀린 보류는 다시 보지 않는다. 알림 보내기는 알림 계약 뒤(followups).
 import { sql } from 'drizzle-orm';
 import type { Db } from '@neodb/db';
-import { APPR_REVIEW_STEPS, DICT_ROW_FIELDS } from '@neodb/domain';
-import { classifyDictRow, type DictBatchKindR, type DictRowInput, type DictRowStateR, type DictRowValuesR } from '@neodb/rules';
+import { APPR_REVIEW_STEPS } from '@neodb/domain';
+import { classifyDictRow, type DictBatchKindR, type DictRowStateR } from '@neodb/rules';
 import type { OutboxHandler } from './outbox.js';
 import { loadDictBatchEnvSnapshot } from './dict-batch-ctx.js';
-import { pairWithIndex, rowDictFor } from './dict-batch-judge.js';
+import { rowDictFor, storedRowInput } from './dict-batch-judge.js';
 
 const rowsOf = <T>(r: { rows: unknown[] }) => r.rows as T[];
-const colOf = (f: string) => (f === 'desc' ? 'descr' : f);
 const HELD = new Set<DictRowStateR>(['waitDiff', 'pre']);
 
 export interface ReleaseResult { batches: number; rejudged: number; released: number }
@@ -36,7 +35,8 @@ export async function releaseHoldsForDoc(db: Db, docId: string): Promise<Release
 /** 묶음 회차가 문맥을 읽은 뒤 바뀌면 다시 읽는 횟수 — 넘으면 건너뛴다(다음 다시 검증 마감 · 알림이 잡는다) */
 const RECHECK_TRIES = 3;
 type BatchRound = { status: string; fix_rev: number; baseline_id: string | null };
-const busy = (s: string | undefined) => !s || s === 'discarded' || s === 'reading';
+/** 작성 중(ready) 묶음만 다시 판정한다 — 신청이 끝난 묶음의 행 · 집계 · 보류는 이력이고, 보류는 사람이 [보류 행 다시 검증]으로 새 묶음에 옮길 때까지 남는다(T-P3-111) */
+const busy = (s: string | undefined) => s !== 'ready';
 
 /**
  * 묶음 하나의 보류 행 다시 판정. 잠금 순서는 묶음 → 행(TP3102-R1-02): 묶음을 FOR UPDATE로 잠근 뒤 상태 · 회차(fix_rev · 기준본)를 다시 보고,
@@ -56,17 +56,7 @@ async function releaseBatch(db: Db, docId: string, batchId: string, out: Release
       const rows = rowsOf<Record<string, unknown>>(await tx.execute(sql`select r.* from intake.dict_batch_rows r join intake.dict_batch_holds h on h.batch_id = r.batch_id and h.n = r.n
         where h.batch_id = ${batchId} and h.wait_doc = ${docId} and h.released_at is null order by r.n`));
       for (const r of rows) {
-        const values: DictRowValuesR = {};
-        for (const f of DICT_ROW_FIELDS) if (r[colOf(f)] != null) (values as Record<string, string>)[f] = String(r[colOf(f)]);
-        const itemId = (r.item_id as string | null) ?? null;
-        const itemVer = r.item_ver == null ? null : Number(r.item_ver);
-        const e = pairWithIndex(env.index, b.kind, itemId, values);
-        const cur = e ? env.cur.get(e.id) ?? null : null;
-        const bl = itemId ? baseOf.get(itemId) : undefined;
-        const input: DictRowInput = {
-          kind: b.kind, n: Number(r.n), r: r.r == null ? null : Number(r.r), values, itemId, itemVer, cur, base: bl && bl.ver === itemVer ? bl.values : null,
-          choice: (r.choice as 'keep' | 'file' | 'unuse' | null) ?? null, pick: r.pick == null ? null : Number(r.pick),
-        };
+        const input = storedRowInput(b.kind, r, env, baseOf);
         const j = classifyDictRow(input, { ...env.ctx, dict: rowDictFor(env.index, input) });
         out.rejudged += 1;
         await tx.execute(sql`update intake.dict_batch_rows set st = ${j.st}, rule = ${j.rule}, bad = ${j.bad}, why = ${j.why}, doc = ${j.doc}, warn = ${j.warn}, word = ${j.word},

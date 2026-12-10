@@ -53,12 +53,12 @@ const toStored = (r: RowRow): StoredRow => ({
 /**
  * 고른 분해 후보 — 후보 목록은 앞 판정 것을 남긴다(고른 뒤 classifyDictRow는 cands를 돌려주지 않는다). 이름을 바꿔 후보가 없어졌으면 그대로 둔다.
  * 연산과 후보 선택은 따로(TP3103-03): 신규 용어는 분류 pick(rules dictBatchPlan이 st pick && pick != null을 ‘고른 후보’ 신청으로 센다),
- * 기존 용어(변경 chg)는 분류 chg 그대로 — 결재 항목이 변경(기존 ID · 현재 버전 curVer)으로 남고, 고른 분해는 판정 parts · pick 칸에 남는다.
+ * 기존 용어(변경 chg · 파일 값을 고른 충돌 conflict)는 분류 그대로 — 결재 항목이 변경(기존 ID · 현재 버전 curVer)으로 남고, 고른 분해는 판정 parts · pick 칸에 남는다.
  */
 export const keepPick = (j: DictRowJudgement, pick: number | null, cands: string[] | null): DictRowJudgement => {
   if (pick == null || !cands || cands.length < 2 || j.cands) return j;
   if (j.st === 'new') return { ...j, st: 'pick', cands };
-  if (j.st === 'chg') return { ...j, cands };
+  if (j.st === 'chg' || j.st === 'conflict') return { ...j, cands };
   return j;
 };
 
@@ -134,6 +134,8 @@ export class DictBatchService {
       const b = await batchFor(tx, me, id, 'view', true);
       const overrides = parseMapping(raw, b.kind);
       assertStatus(b, ['ready', 'failed']);
+      // 이어 간 묶음(보류 행 다시 검증)은 파일을 읽지 않는다 — 열 매핑을 바꾸면 복사해 온 행이 지워져 되살릴 수 없으므로 막는다(T-P3-111)
+      if (b.parentId) throw fail('CONFLICT_STATE', { action: '열 매핑' }, { detail: { status: b.status, reason: 'holdsOnly' } });
       assertRev(b, ifMatch);
       const rev = Number(b.rev) + 1;
       // 다시 읽는다 — 앞 판정 행 · 보류를 지우고 worker가 새 매핑으로 다시 적재한다
@@ -388,7 +390,7 @@ export class DictBatchService {
         await auditBatch(tx, me, origin, { act: '엑셀 일괄 다시 검증', target: `${b.no}(${b.fileName})`, why: '현재 사전 · 검수 기준으로 다시 판정' });
         return batchDto(tx, nb!);
       }
-      // 보류 행을 새 묶음으로(parentId = 이 묶음) — 같은 파일 · 기준본, 고친 값 유지
+      // 보류 행을 새 묶음으로(parentId = 이 묶음) — 같은 기준본, 고친 값 · 고른 값 유지. worker는 parentId가 있으면 파일을 다시 읽지 않고 여기서 복사한 행만 판정한다
       const holds = await tx.select().from(HD).where(and(eq(HD.batchId, b.id), sql`${HD.releasedAt} is null`)).orderBy(HD.n);
       if (!holds.length || b.holdNext) throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { status: b.status, reason: 'noHolds' } });
       const rows = await rowsByN(tx, b.id, holds.map((h) => h.n));
@@ -461,7 +463,7 @@ function skipWhy(kind: DictBatchKind, row: RowRow, e: FixEdit): string | null {
     if (row.itemId && kind !== 'code' && k === 'name' && (e.values!.name ?? '') !== (row.name ?? '')) return '항목 ID가 있는 행의 이름(짝짓기 키)은 고치지 않습니다';
     if (kind === 'code' && (k === 'v' || k === 'grp') && ['same', 'chg'].includes(row.st) && (e.values![k] ?? '') !== (row[k] ?? '')) return '사전에 있는 코드값은 고치지 않습니다';
   }
-  if (e.choice !== undefined && e.choice !== null && !(row.st === 'conflict' ? ['keep', 'file'] : row.st === 'missing' ? ['unuse', 'keep'] : []).includes(e.choice)) return '이 행에는 그 선택이 없습니다';
+  if (e.choice !== undefined && e.choice !== null && !(row.st === 'conflict' || row.three?.length ? ['keep', 'file'] : row.st === 'missing' ? ['unuse', 'keep'] : []).includes(e.choice)) return '이 행에는 그 선택이 없습니다';
   if (e.pick !== undefined && e.pick !== null && row.st !== 'pick' && !(row.cands?.length)) return '분해 후보가 없는 행입니다';
   if (e.pick != null && row.cands && e.pick >= row.cands.length) return '없는 후보입니다';
   return null;
