@@ -1,0 +1,309 @@
+// 업로드 이력(SC-15) · 엑셀 일괄 결재 E2E — T-P3-109. 실제 API · worker · DB.
+// 기대 = 목업 docs/ux/mockups/uploads.html + docs/impl/trace/behaviors/uploads.json · approvals.json 문장.
+// 자료는 API · 화면으로만. 제품이 사양과 다르게 하는 행은 단언을 낮추지 않고 test.fixme(이유)로 둔다.
+import type { ChildProcess } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { expect, type Page } from '@playwright/test';
+import { test } from '../fixtures/account-auth';
+import { M, W, approveAll, changeWord, getBatch, getRows, readyBatch, seedWords, settled, submitApi, type Batch, type Seed } from '../fixtures/dict-batch-data';
+import { WORD_HEAD, readXlsx, smallXlsx } from '../fixtures/dict-batch-xlsx';
+import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
+import { acct, apiLogin, gotoIdle, ok, toastWith } from '../fixtures/p3cov-data';
+import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+
+test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
+test.describe.configure({ mode: 'serial' });
+
+let worker: ChildProcess | null = null;
+let seed: Seed;
+test.afterAll('worker 끄기', () => {
+  stopImportWorker(worker);
+  worker = null;
+});
+resetScenarioBeforeAll();
+test.beforeAll('worker · 기관 단어', async ({ baseURL }) => {
+  test.setTimeout(240_000);
+  worker = await startImportWorker();
+  seed = await seedWords(baseURL!);
+});
+test.beforeEach(() => test.setTimeout(150_000));
+
+const login = async (page: Page, auth: { login: (a: ReturnType<typeof acct>) => Promise<unknown> }, id: string) => {
+  await page.context().clearCookies();
+  await auth.login(acct(id));
+  await page.waitForURL((u) => !u.pathname.startsWith('/login'));
+};
+const one = (name: string, abbr: string) => smallXlsx(WORD_HEAD, [[`${M}${name}`, abbr, `${abbr} word`, `${name} 설명`]]);
+/** 보류 1행(다른 내용 결재 중) + 신청할 새 단어 2행 — 보류 행은 파일 3행(묶음 순번 2) */
+const withHold = (p: string, ab: string) =>
+  smallXlsx(WORD_HEAD, [
+    [`${M}${p}하나`, `${ab}A`, 'one word', '첫째'],
+    [W.wait.name, W.wait.abbr, `${W.wait.abbr} word`, '보류될 설명'],
+    [`${M}${p}둘`, `${ab}B`, 'two word', '둘째'],
+  ]);
+const tr = (page: Page, b: Pick<Batch, 'id'>) => page.locator(`#ub tr[data-b="${b.id}"]`);
+const pn = (page: Page) => page.locator('#pn-up');
+
+test('[SC-15][BH-uploads-001][BH-uploads-015] 올린 것이 없으면 빈 안내와 [사전 엑셀 일괄]', async ({ page, accountAuth }) => {
+  await login(page, accountAuth, 'tmodin');
+  await page.goto('/uploads');
+  await expect(page).toHaveTitle('업로드 이력 · NeoDB');
+  await expect(page.locator('#ub')).toContainText('아직 업로드가 없습니다');
+  await expect(page.locator('#ub')).toContainText('사전에서 편집용 엑셀을 내려받아 고친 뒤 올리면 여기에 묶음으로 남습니다.');
+  await expect(page.locator('#ub').getByRole('link', { name: '사전 엑셀 일괄' })).toBeVisible();
+  await page.locator('.page-header').getByRole('link', { name: '사전 엑셀 일괄' }).click();
+  await expect(page).toHaveURL(/\/excel-import/);
+});
+
+let mine: Batch;
+let others: Batch;
+test('[BH-uploads-002][BH-uploads-003][BH-uploads-009][BH-uploads-017] 내 묶음만 · DA는 전체 · 없는 ID', async ({ page, accountAuth, baseURL }) => {
+  const a = await apiLogin(baseURL!, 'tmodin');
+  mine = await readyBatch(a, 'word', '내것.xlsx', await one('내것', 'WJAA'));
+  const m = await apiLogin(baseURL!, 'tmod');
+  others = await readyBatch(m, 'word', '남의것.xlsx', await one('남의것', 'WJBA'));
+  // 남의 묶음은 404, 전체 조회는 403(excel.viewall 없음)
+  expect((await a.get(`/api/v1/dict-batches/${others.id}`)).status()).toBe(404);
+  expect((await a.get('/api/v1/dict-batches?who=all')).status()).toBe(403);
+  await a.dispose();
+  await m.dispose();
+  await login(page, accountAuth, 'tmodin');
+  await page.goto('/uploads');
+  await expect(tr(page, mine)).toContainText(mine.no);
+  await expect(tr(page, mine).locator('td')).toHaveText([new RegExp(mine.no), '내것.xlsx', '단어', '시험 모델러(내부)', '—', '1', '신규 1 · 변경 0 · 후보 0 · 동일 0 · 보류 0 · 오류 0', '—', '임시 저장']);
+  await expect(tr(page, others)).toHaveCount(0);
+  await page.goto('/uploads?b=UP-1999-0001');
+  await expect(pn(page)).toContainText('UP-1999-0001 업로드를 찾을 수 없습니다.');
+  await login(page, accountAuth, 'tda');
+  await page.goto('/uploads');
+  await expect(tr(page, mine)).toBeVisible();
+  await expect(tr(page, others)).toBeVisible();
+  // 최근 업로드 순
+  expect(await page.locator('#ub tr[data-b]').evaluateAll((t) => t.map((x) => x.getAttribute('data-b')))).toEqual([others.id, mine.id]);
+});
+
+test('[BH-uploads-018] 볼 권한 없는 남의 묶음 ID — ‘다른 사람이 올린 업로드입니다’ 안내', async ({ page, accountAuth }) => {
+  test.fixme(true, '제품 결함: 남의 묶음 ID로 열면 ‘… 업로드를 찾을 수 없습니다’로 나온다 — 사양은 ‘다른 사람이 올린 업로드입니다 — 올린 사람과 DA만 볼 수 있습니다.’(서버 404가 있음을 숨기는 판단이면 동작 목록 정정 필요, UploadsPage.tsx Panel)');
+  await login(page, accountAuth, 'tmodin');
+  await page.goto(`/uploads?b=${others.id}`);
+  await expect(pn(page)).toContainText('다른 사람이 올린 업로드입니다 — 올린 사람과 DA만 볼 수 있습니다.');
+});
+
+test('[BH-uploads-004][BH-uploads-005][BH-uploads-006][BH-uploads-007][BH-uploads-008][BH-uploads-013][BH-uploads-014][BH-uploads-016][BH-uploads-019][BH-uploads-020][BH-uploads-021][BH-uploads-023][BH-uploads-033] 검색 · 상태 칩 · 상세 패널', async ({ page, accountAuth, baseURL }) => {
+  const a = await apiLogin(baseURL!, 'tmodin');
+  const gone = await readyBatch(a, 'word', '버린것.xlsx', await one('버린것', 'WJCA'));
+  await ok(await a.post(`/api/v1/dict-batches/${gone.id}/discard`, { headers: { 'If-Match': String(gone.rev) } }), '버리기');
+  await a.dispose();
+  await login(page, accountAuth, 'tmodin');
+  await page.goto('/uploads');
+  await expect(page.locator('#ulh')).toHaveText(/^2건 · 최근 업로드 순/);
+  await expect(pn(page)).not.toHaveClass(/open/);
+  // 상세
+  await tr(page, mine).click();
+  await expect(page).toHaveURL(new RegExp(`sel=${mine.id}`));
+  await expect(pn(page).getByRole('heading')).toHaveText('내것.xlsx');
+  await expect(pn(page).locator('.rp-sub')).toHaveText(/^시험 모델러\(내부\) · \d\d\/\d\d \d\d:\d\d · 기준본 없음$/);
+  await expect(pn(page).locator('dl')).toContainText('신규1');
+  await expect(pn(page).locator('dt')).toHaveText(['신규', '변경', '동일', '동일 내용 대기', '다른 내용 대기(보류)', '버전 충돌', '후보 선택', '선행 승인(보류)', '오류', '파일에서 빠짐']);
+  await expect(pn(page)).toContainText('아직 신청하지 않았습니다');
+  await expect(pn(page).getByRole('link', { name: '이어서 작업' })).toHaveAttribute('href', `/excel-import?resume=${mine.id}`);
+  await page.getByRole('button', { name: '상세 닫기 — 묶음은 그대로' }).click();
+  await expect(page).not.toHaveURL(/sel=/);
+  await expect(tr(page, mine)).toBeFocused();
+  await page.waitForLoadState('networkidle');
+  // 검색
+  const q = page.locator('#uq');
+  await q.fill('내것');
+  await expect(page.locator('#ulh')).toContainText('2건 중 1건');
+  await expect(page).toHaveURL(/q=/);
+  await expect(page.locator('#ulh')).toContainText('검색: 내것');
+  await q.press('ArrowDown');
+  await expect(tr(page, mine)).toBeFocused();
+  await tr(page, mine).press('Enter');
+  await expect(pn(page)).toHaveClass(/open/);
+  await q.focus();
+  await q.press('Escape');
+  await expect(q).toHaveValue('');
+  // 상태 칩 — 선택이 풀린다
+  await page.locator('[data-uf="취소"]').click();
+  await expect(page).toHaveURL(/f=/);
+  await expect(page.locator('#ub tr[data-b]')).toHaveCount(1);
+  await expect(tr(page, gone)).toContainText('취소');
+  await expect(pn(page)).not.toHaveClass(/open/);
+  await page.locator('[data-uf="반영됨"]').click();
+  await expect(page.locator('#ub')).toContainText('필터에 맞는 업로드가 없습니다');
+  await page.locator('#ub [data-uclr="all"]').click();
+  await expect(page.locator('#ub tr[data-b]')).toHaveCount(2);
+  await expect(q).toBeFocused();
+  // 주소 b= 별칭(업로드 번호)
+  await page.goto(`/uploads?b=${mine.no}`);
+  await expect(pn(page).getByRole('heading')).toHaveText('내것.xlsx');
+});
+
+let held: Batch;
+test('[BH-uploads-010][BH-uploads-012][BH-uploads-022][BH-uploads-026][BH-uploads-034][BH-uploads-035] 신청한 묶음 — 보류 · 연결 신청 · 원본 · 보정본', async ({ page, accountAuth, baseURL }) => {
+  const a = await apiLogin(baseURL!, 'tmodin');
+  held = await readyBatch(a, 'word', '보류.xlsx', await withHold('보류', 'WJD'));
+  expect(held.counts).toMatchObject({ new: 2, waitDiff: 1 });
+  const doc = await submitApi(a, held.id, '보류 시험');
+  await a.dispose();
+  await login(page, accountAuth, 'tmodin');
+  await page.goto(`/uploads?sel=${held.id}`);
+  await expect(tr(page, held)).toContainText('신청됨');
+  await expect(tr(page, held).getByText('보류 1 남음')).toHaveAttribute('title', '앞선 신청이 끝나면 업로드 이력에서 [보류 행 다시 검증]으로 이어서 신청');
+  await expect(tr(page, held).getByRole('link', { name: doc })).toHaveAttribute('href', `/approvals?doc=${doc}`);
+  await expect(pn(page)).toContainText('신규 2 · 변경 0 · 후보 0 · 사용 중지 0 — 보류 1 · 제외 0');
+  await expect(pn(page)).toContainText('보류 1행 — 앞선 신청이 끝나면 다시 검증해 새 업로드 묶음으로 이어서 신청합니다.');
+  await expect(page.locator('#hold-re')).toBeVisible();
+  const [o] = await Promise.all([page.waitForEvent('download'), pn(page).getByRole('button', { name: '원본' }).click()]);
+  expect(o.suggestedFilename()).toBe('보류.xlsx');
+  expect((await readXlsx(readFileSync(await o.path())))['단어']).toHaveLength(4);
+  const [f] = await Promise.all([page.waitForEvent('download'), pn(page).getByRole('button', { name: '보정본' }).click()]);
+  expect(Object.keys(await readXlsx(readFileSync(await f.path())))).toContain('변경점');
+  // 다른 사람(DA)에게는 [보류 행 다시 검증]이 없다
+  await login(page, accountAuth, 'tda');
+  await page.goto(`/uploads?sel=${held.id}`);
+  await expect(pn(page)).toContainText('보류 1행');
+  await expect(page.locator('#hold-re')).toHaveCount(0);
+});
+
+test('[BH-uploads-028] [보류 행 다시 검증] — 모두 아직 대기면 새 묶음을 만들지 않는다', async ({ page, accountAuth, baseURL }) => {
+  test.fixme(true, '제품 결함: 앞선 신청이 진행 중이어도 서버가 새 묶음을 만든다(apps/api/src/dict-batch/dict-batch.service.ts revalidate — 남은 보류가 있으면 무조건 새 묶음)');
+  const a = await apiLogin(baseURL!, 'tmodin');
+  const b = await readyBatch(a, 'word', '모두대기.xlsx', await withHold('대기', 'WJE'));
+  await submitApi(a, b.id, '모두 대기');
+  await login(page, accountAuth, 'tmodin');
+  await page.goto(`/uploads?sel=${b.id}`);
+  await page.locator('#hold-re').click();
+  await expect(toastWith(page, '보류 1행 모두 아직 앞선 신청이 진행 중입니다 — 끝나면 다시 검증하세요')).toBeVisible();
+  expect((await getBatch(a, b.id)).holdNext).toBeNull();
+  await a.dispose();
+});
+
+test('[BH-uploads-027] [보류 행 다시 검증] 새 묶음에는 보류 행만 들어간다', async ({ baseURL }) => {
+  test.fixme(true, '제품 결함: 새 묶음의 worker 읽기가 원본 파일 전체를 다시 읽어 보류 1행이 아니라 파일 3행이 모두 들어간다 — 이미 신청한 행도 다시 들어가고, 순번이 어긋난 고친 값이 다른 행에 씌워진다(apps/api dict-batch.service.ts revalidate holds 갈래 + apps/worker/src/jobs/dict-batch.ts 2차 읽기)');
+  const a = await apiLogin(baseURL!, 'tmodin');
+  const b = await readyBatch(a, 'word', '보류만.xlsx', await withHold('보만', 'WJF'));
+  await submitApi(a, b.id, '보류만');
+  const cur = await getBatch(a, b.id);
+  const r = await a.post(`/api/v1/dict-batches/${b.id}/revalidate`, { headers: { 'If-Match': String(cur.rev), 'idempotency-key': `t109-${b.id}` }, data: { holds: true } });
+  const nb = await settled(a, (await ok<Batch>(r, '보류 다시 검증')).id);
+  const rows = await getRows(a, nb.id);
+  expect(rows.map((x) => x.values.name)).toEqual([W.wait.name]);
+  expect(nb.rowsTotal).toBe(1);
+  await a.dispose();
+});
+
+test('[BH-uploads-027][BH-uploads-031] 앞선 신청이 끝난 뒤 [보류 행 다시 검증]으로 새 묶음을 이어 받는다', async ({ page, accountAuth, baseURL }) => {
+  test.fixme(true, '제품 결함: 앞선 신청이 끝나면 worker가 보류를 스스로 풀어(dict_batch_holds.released_at) 보류 수가 0이 되고 [보류 행 다시 검증]이 사라진다 — 신청된 묶음은 조회 전용이라 그 행을 이어서 신청할 길이 없다(apps/worker/src/jobs/dict-batch-holds.ts releaseBatch · apps/web uploadsRules.holdRows)');
+  const a = await apiLogin(baseURL!, 'tmodin');
+  const b = await readyBatch(a, 'word', '이어받기.xlsx', await withHold('이어', 'WJL'));
+  expect(b.counts?.waitDiff).toBe(1);
+  await submitApi(a, b.id, '이어 받기');
+  await approveAll(baseURL!, seed.waitDoc.id);
+  await expect.poll(async () => (await getBatch(a, b.id)).counts?.waitDiff, { timeout: 60_000 }).toBe(0);
+  await login(page, accountAuth, 'tmodin');
+  await page.goto(`/uploads?sel=${b.id}`);
+  await page.locator('#hold-re').click({ timeout: 10_000 });
+  const t = toastWith(page, '보류 1행 다시 검증 — 신청 가능 1 · 아직 대기 0. 새 묶음');
+  await expect(t).toContainText('에서 이어서 신청하세요');
+  const next = (await getBatch(a, b.id)).holdNext!;
+  await expect(page).toHaveURL(new RegExp(`sel=${next}`));
+  await expect(pn(page)).toContainText('의 보류 행입니다.');
+  await t.getByRole('button', { name: '이어서 작업' }).click();
+  await expect(page).toHaveURL(new RegExp(`/excel-import\\?resume=${next}`));
+  await a.dispose();
+});
+
+test('[BH-approvals-049][BH-approvals-100][BH-uploads-025] 반려된 엑셀 일괄 — 보완 배너 · 이어서 작업 · 결재함에서 다시 신청', async ({ page, accountAuth, baseURL }) => {
+  const a = await apiLogin(baseURL!, 'tmodin');
+  const b = await readyBatch(a, 'word', '반려될것.xlsx', await one('반려', 'WJGA'));
+  const doc = await submitApi(a, b.id, '반려될 신청');
+  const d = await apiLogin(baseURL!, 'tda');
+  const cur = await ok<{ rev: number }>(await d.get(`/api/v1/approvals/${doc}`), doc);
+  await ok(await d.post(`/api/v1/approvals/${doc}/reject`, { headers: { 'If-Match': String(cur.rev) }, data: { why: '보완 필요' } }), '반려');
+  await d.dispose();
+  await login(page, accountAuth, 'tmodin');
+  await page.goto(`/uploads?sel=${b.id}`);
+  await expect(tr(page, b)).toContainText('반려·회수 — 보완 필요');
+  await expect(pn(page)).toContainText('반려·회수됐습니다. 이어서 보정한 뒤 다시 신청하면 새 신청번호가 만들어지고 이 묶음에 연결됩니다.');
+  await page.goto(`/approvals?doc=${doc}`);
+  await expect(page.locator('#batch-sum').getByRole('link', { name: b.no })).toHaveAttribute('href', `/uploads?sel=${b.id}`);
+  await page.getByRole('link', { name: '보완해서 다시 신청' }).or(page.getByRole('button', { name: '보완해서 다시 신청' })).click();
+  await expect(page).toHaveURL(new RegExp(`/excel-import\\?resume=${b.id}`));
+  await expect(page.locator('#resume-banner')).toContainText('보완해서 다시 신청하면 새 신청번호가 만들어집니다');
+  // 다시 신청 — 새 신청번호
+  const doc2 = await submitApi(a, b.id, '보완해 다시 신청');
+  expect(doc2).not.toBe(doc);
+  expect((await getBatch(a, b.id)).docs.map((x) => x.id)).toEqual([doc, doc2]);
+  await a.dispose();
+});
+
+test('[BH-approvals-122][BH-approvals-163][BH-uploads-036][BH-uploads-037][BH-excel-import-139] 일괄 결정 — 결재 화면에서 승인 · 최종 승인 → 반영됨, 반영본 내려받기', async ({ page, accountAuth, baseURL }) => {
+  const a = await apiLogin(baseURL!, 'tmodin');
+  const b = await readyBatch(a, 'word', '결정.xlsx', await smallXlsx(WORD_HEAD, [1, 2, 3].map((i) => [`${M}결정${'가나다'[i - 1]}`, `WJH${'ABC'[i - 1]}`, `decide ${i}`, `결정 ${i}`])));
+  const doc = await submitApi(a, b.id, '일괄 결정');
+  // 한 문서의 3건을 한 번에 결정 — DA → (업무 검토) → 최종
+  for (const [step, who] of [['da', 'tda'], ['biz', 'tbiz'], ['final', 'town']] as const) {
+    const now = await ok<{ step: string }>(await a.get(`/api/v1/approvals/${doc}`), doc);
+    if (now.step !== step) continue;
+    await login(page, accountAuth, who);
+    await gotoIdle(page, `/approvals?doc=${doc}`);
+    await page.locator('#btn-apr').click();
+    const dlg = page.locator('#mo-apr');
+    await expect(dlg).toBeVisible();
+    const [res] = await Promise.all([
+      page.waitForResponse((r) => new URL(r.url()).pathname === `/api/v1/approvals/${doc}/approve` && r.request().method() === 'POST'),
+      dlg.getByRole('button', { name: '승인', exact: true }).click(),
+    ]);
+    expect(res.status(), await res.text()).toBe(200);
+  }
+  const done = await ok<{ step: string; items: Array<{ status: string }> }>(await a.get(`/api/v1/approvals/${doc}`), doc);
+  expect(done.step).toBe('done');
+  expect(done.items.map((i) => i.status)).toEqual(['applied', 'applied', 'applied']);
+  // 신청자 — 완료 띠 · 업로드 이력 · 반영본
+  await login(page, accountAuth, 'tmodin');
+  await page.goto(`/approvals?doc=${doc}`);
+  await expect(page.locator('#batch-next')).toContainText('사전이 준비됐습니다 — 이제 모델을 가져오세요.');
+  await page.goto(`/uploads?sel=${b.id}`);
+  await expect(tr(page, b)).toContainText('반영됨');
+  const [d] = await Promise.all([page.waitForEvent('download'), pn(page).getByRole('button', { name: '반영본', exact: true }).click()]);
+  const sheet = (await readXlsx(readFileSync(await d.path())))['단어']!;
+  expect(sheet.slice(1).map((r) => r[0])).toEqual([1, 2, 3].map((i) => `${M}결정${'가나다'[i - 1]}`));
+  expect(sheet.slice(1).every((r) => !!r[sheet[0]!.indexOf('항목 ID')]), '새 항목 ID').toBe(true);
+  await pn(page).getByRole('link', { name: '반영본 다시 올려 확인' }).click();
+  await expect(page).toHaveURL(new RegExp(`/excel-import\\?verify=${b.id}`));
+  await expect(page.locator('#resume-banner')).toContainText('사전이 준비됐습니다 — 이제 모델을 가져오세요.');
+  await a.dispose();
+});
+
+test('[BH-uploads-011][BH-uploads-024] 검증 뒤 사전이 바뀐 임시 저장 묶음 — 재검증 필요', async ({ page, accountAuth, baseURL }) => {
+  await changeWord(baseURL!, seed.found.stale, '재검증을 부르는 변경');
+  await login(page, accountAuth, 'tmodin');
+  await page.goto(`/uploads?sel=${mine.id}`);
+  await expect(tr(page, mine).getByText('재검증 필요')).toHaveAttribute('title', '검증 뒤 검수 기준·사전이 바뀜');
+  await expect(pn(page)).toContainText('검증 뒤 검수 기준 또는 사전이 바뀌었습니다 — [이어서 작업]에서 다시 검증해야 신청할 수 있습니다. 화면에서 고친 값은 유지됩니다.');
+});
+
+test('[BH-approvals-162] 신청 직후 결재함 — 다음 단계 ‘사전이 준비되면(승인 뒤) 모델을 가져오세요.’', async ({ page, accountAuth, baseURL }) => {
+  test.fixme(true, '제품 미구현: 신청 완료 띠(?new=1) 아래 다음 단계 안내가 결재함에 없다(apps/web/src/pages/approvals — 완료 뒤 띠 #batch-next만 있음)');
+  const a = await apiLogin(baseURL!, 'tmodin');
+  const b = await readyBatch(a, 'word', '다음단계.xlsx', await one('다음단계', 'WJKA'));
+  const doc = await submitApi(a, b.id, '다음 단계');
+  await a.dispose();
+  await login(page, accountAuth, 'tmodin');
+  await page.goto(`/approvals?new=1&doc=${doc}`);
+  await expect(page.getByText('사전이 준비되면(승인 뒤) 모델을 가져오세요.')).toBeVisible();
+});
+
+test('검색창에 연달아 빠르게 쳐도 글자가 남는다(결함 재현 — 추적 태그 없음)', async ({ page, accountAuth }) => {
+  test.fixme(true, '제품 결함: 글자를 잇달아 넣으면(지연 0 — 붙여 치기 · 자동 입력) 주소 동기화가 앞 주소를 ‘밖에서 바뀐 주소’로 잘못 읽어 검색어를 지운다(apps/web/src/pages/uploads/UploadsPage.tsx synced 효과). 80ms 간격은 정상');
+  await login(page, accountAuth, 'tmodin');
+  await gotoIdle(page, '/uploads');
+  const q = page.locator('#uq');
+  for (let i = 0; i < 5; i++) {
+    await q.fill('');
+    await q.pressSequentially('abcdefghij0123456789');
+    await expect(q).toHaveValue('abcdefghij0123456789');
+  }
+});
