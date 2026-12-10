@@ -84,7 +84,11 @@ export function parseCreate(v: unknown): CreateInput {
   if (o.fromVer !== undefined && !isInt1(o.fromVer)) throw badFormat('fromVer');
   if (o.erd !== undefined) {
     if (!o.erd || typeof o.erd !== 'object' || Array.isArray(o.erd)) throw badFormat('erd');
-    for (const [k, val] of Object.entries(o.erd as Record<string, unknown>)) if (!ERD_KEYS[k] || typeof val !== 'string' || !ERD_KEYS[k]!.includes(val)) throw badFormat('erd');
+    // 허용 목록의 자체 키만(TP3502-01) — __proto__ · constructor · toString 같은 상속 이름은 400
+    for (const [k, val] of Object.entries(o.erd as Record<string, unknown>)) {
+      const allowed = Object.hasOwn(ERD_KEYS, k) ? ERD_KEYS[k] : undefined;
+      if (!allowed || typeof val !== 'string' || !allowed.includes(val)) throw badFormat('erd');
+    }
   }
   const x: ExportCreateInput = {
     kind: o.kind as ExportKind,

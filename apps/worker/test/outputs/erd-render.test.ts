@@ -15,8 +15,8 @@ import {
 const PRINT = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><style>body{margin:0;font-family:'Malgun Gothic','Noto Sans KR',sans-serif}</style></head><body>
 <svg data-erd-root xmlns="http://www.w3.org/2000/svg" width="800" height="400" viewBox="0 0 800 400"><rect x="10" y="10" width="200" height="80" fill="#fff" stroke="#333"/><text x="20" y="50">사원 EMP_NO 주문관리</text></svg>
 <p>표제란 — 요구사항관리 › 주문</p>
-<script>setTimeout(() => { window.__erdReady = { pages: 1 }; }, 50);</script></body></html>`;
-const FAIL = `<!doctype html><html><body><script>window.__erdError = '모델을 그리지 못했습니다';</script></body></html>`;
+<script>setTimeout(() => { window.__erdReady = { pages: 1, paper: 'A3', orient: 'landscape', widthMm: 420, heightMm: 297, widthPx: null, heightPx: null, rendererVer: 1 }; }, 50);</script></body></html>`;
+const FAIL = `<!doctype html><html><body><script>window.__erdError = { status: 409, reason: 'consumed', secret: 'rt=SHOULD_NOT_LEAK' };</script></body></html>`;
 
 let dir: string;
 let browser: Browser;
@@ -73,7 +73,11 @@ describe('[OUT-R04] T-P3-502 공식 ERD 렌더(헤드리스 Chromium)', () => {
 
   it('[OUT-R04] 인쇄 화면이 오류를 알리거나(window.__erdError) 시간 안에 준비되지 않으면 실패 — 빈 파일을 만들지 않는다', async () => {
     await expect(renderErd(browser, { url: pathToFileURL(path.join(dir, 'fail.html')).href, format: 'pdf', options: { paper: 'A3', orient: 'landscape', notation: 'logical' } }))
-      .rejects.toThrow('모델을 그리지 못했습니다');
+      .rejects.toThrow(/^인쇄 화면 오류: consumed \(409\)$/);
+    // 문자열 오류(옛 모양)도 이유로 읽는다 · 객체의 다른 칸은 메시지에 싣지 않는다
+    fs.writeFileSync(path.join(dir, 'fail2.html'), `<!doctype html><html><body><script>window.__erdError = { reason: 'noModel' };</script></body></html>`);
+    await expect(renderErd(browser, { url: pathToFileURL(path.join(dir, 'fail2.html')).href, format: 'png', options: { paper: 'A3', orient: 'landscape', notation: 'logical' } }))
+      .rejects.toThrow(/^인쇄 화면 오류: noModel$/);
     fs.writeFileSync(path.join(dir, 'never.html'), '<!doctype html><html><body>준비 안 됨</body></html>');
     await expect(renderErd(browser, { url: pathToFileURL(path.join(dir, 'never.html')).href, format: 'png', options: { paper: 'A3', orient: 'landscape', notation: 'logical' }, timeoutMs: 500 }))
       .rejects.toThrow(/준비|Timeout/);

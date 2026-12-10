@@ -257,16 +257,18 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
     const [sys] = await d.db.select({ name: SYS.name }).from(SYS).where(eq(SYS.code, row.systemCode));
     const [types, tm, doms] = await Promise.all([
       logicalTypes(d.db), systemTypeMap(d.db, row.systemCode, row.dbms),
-      d.db.select({ id: DOM.id, name: DOM.name, personal: DOM.personal, encrypted: DOM.encrypted }).from(DOM),
+      d.db.select({ id: DOM.id, name: DOM.name, personal: DOM.personal, encrypted: DOM.encrypted, encryptMethod: DOM.encryptMethod }).from(DOM),
     ]);
     // TP2702-06 — 타입이 들어가는 산출물(입력 dbms): 행에 적힌 판 = 지금 타입 매핑 판이어야 그 판으로 만든 것이다. 그사이 바뀌었으면 failed(다시 만들기)
     const applied = tm.rev ?? 0;
     if (spec.inputs.includes('dbms') && applied !== row.typeRulesVer) throw new Error(`타입 규칙 판이 바뀌었습니다(행 ${row.typeRulesVer} · 지금 ${applied}) — 다시 만드세요`);
     const domName = new Map(doms.flatMap((x) => [[x.id, x.name] as const, [x.name, x.name] as const]));
     const both = (f: (x: (typeof doms)[number]) => boolean) => new Set(doms.filter(f).flatMap((x) => [x.id, x.name]));
-    const ctx: GenCtx = { dbms: row.dbms, domainName: (x) => domName.get(x) ?? null, personal: both((x) => x.personal), encrypted: both((x) => x.encrypted) };
+    const ctx: GenCtx = { dbms: row.dbms, domainName: (x) => domName.get(x) ?? null, personal: both((x) => x.personal),
+      encrypted: new Map(doms.filter((x) => x.encrypted).flatMap((x) => [[x.id, x.encryptMethod] as const, [x.name, x.encryptMethod] as const])) };
     const ids = row.entityIds.length ? row.entityIds : null;
-    const model = pickModel(genModelOf(s.body as Record<string, unknown>), ids);
+    const full = genModelOf(s.body as Record<string, unknown>);
+    const model = pickModel(full, ids);
     const title = exportTitle(row, sys?.name);
     await fs.mkdir(path.dirname(file), { recursive: true });
     let meta: ErdRenderMeta | null = null;
@@ -289,7 +291,7 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
       case 'compliance': await out(complianceSheets(model, ctx)); break;
       case 'term_usage': await out(termUsageSheets(model, ctx)); break;
       case 'pii_cols': await out(piiSheets(model, ctx)); break;
-      case 'model_review': await out(modelReviewSheets(model, ctx)); break;
+      case 'model_review': await out(modelReviewSheets(full, ctx, ids)); break; // TP3502-03 — 전체 사본으로 검토 → 결과 행을 선택으로 거른다
       case 'change_log': {
         const fromVer = (row.options as { fromVer?: number | null }).fromVer ?? null;
         let prev: GenModel | null = null;

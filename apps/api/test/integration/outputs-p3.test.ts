@@ -34,7 +34,10 @@ const ent = (id: string, phys: string, attrs: unknown[]) => ({ id, name: `${phys
 const body = (entities: unknown[], extra?: unknown) => ({ schemaVer: SCHEMA_VER, meta: {}, entities, relations: [], views: [{ id: 'v1', name: '전체', imp: null, pos: [] }], memos: [], ...(extra ? { extra } : {}) });
 const M_V1 = body([ent('e1', 'EMP', [attr('a1', 'EMP_NO', { type: 'N', pk: true }), attr('a2', 'EMP_NM')]), ent('e2', 'DEPT', [attr('b1', 'DEPT_NO', { type: 'N', pk: true })])], { attrs: { a1: { s: 'ok', term: 't1' }, a2: { s: 'unreg' } } });
 const M_V2 = body([ent('e1', 'EMP', [attr('a1', 'EMP_NO', { type: 'N', pk: true }), attr('a3', 'EMP_TEL')])], { attrs: { a1: { s: 'ok', term: 't1' }, a3: { s: 'ok', term: 't3' } } });
-const M_PII = body([ent('p1', 'CUST', [attr('c1', 'CUST_NO', { type: 'N', pk: true }), attr('c2', 'RRN', { dom: 'DOM_PII' })]), ent('p2', 'ADDR', [attr('d1', 'ADDR_NO', { type: 'N', pk: true })])]);
+/** TP3502-03 — 선택한 ORD는 범위 밖 ORD_ITEM과 관계가 있다(‘관계 없음’이 아니어야), LONE은 관계 없음 */
+const M_REL = { ...body([ent('q1', 'ORD', [attr('x1', 'ORD_NO', { type: 'N', pk: true })]), ent('q2', 'ORD_ITEM', [attr('x2', 'ITEM_NO', { type: 'N', pk: true })]), ent('q3', 'LONE', [attr('x3', 'LONE_NO', { type: 'N', pk: true })])]),
+  relations: [{ id: 'rq', from: 'q1', to: 'q2', kind: 'id', name: '', card: '', opt: '', onDelete: '', imp: null, fk: [] }] };
+const M_PII = body([ent('p1', 'CUST', [attr('c1', 'CUST_NO', { type: 'N', pk: true }), attr('c2', 'RRN', { dom: 'DOM_PII' }), { ...attr('c3', 'REQ_NM'), sec: '개인정보', secReason: '대외 연계' }]), ent('p2', 'ADDR', [attr('d1', 'ADDR_NO', { type: 'N', pk: true })])]);
 
 /** 시험용 인쇄 화면 — 503 화면과 같은 약속: rt로 render-input을 부르고(두 번째 부름은 409 consumed여야 한다) svg[data-erd-root]를 그린 뒤 window.__erdReady */
 const PRINT = `<!doctype html><html lang="ko"><head><meta charset="utf-8"></head><body><script>
@@ -42,14 +45,14 @@ const PRINT = `<!doctype html><html lang="ko"><head><meta charset="utf-8"></head
   try {
     const id = location.pathname.split('/').pop(), rt = new URLSearchParams(location.search).get('rt');
     const u = '/api/v1/exports/' + id + '/render-input?rt=' + encodeURIComponent(rt);
-    const r = await fetch(u); const inp = await r.json(); if (!r.ok) throw new Error(r.status + ' ' + inp.code);
+    const r = await fetch(u); const inp = await r.json(); if (!r.ok) throw { status: r.status, reason: inp.detail && inp.detail.reason || inp.code };
     const again = await fetch(u); window.__again = again.status + ' ' + (await again.json()).detail.reason;
     const ents = inp.model.entities.filter((e) => !inp.entityIds || inp.entityIds.includes(e.id));
     const t = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
     document.body.innerHTML = '<svg data-erd-root xmlns="http://www.w3.org/2000/svg" width="640" height="320"><text x="10" y="24">' + t(inp.titleBlock[0][1]) + '</text>'
       + ents.map((e, i) => '<text x="10" y="' + (50 + i * 20) + '">' + t(e.name) + ' ' + t(e.phys) + '</text>').join('') + '</svg>';
-    window.__erdReady = { pages: 1 };
-  } catch (e) { window.__erdError = String(e && e.message || e); }
+    window.__erdReady = { pages: 1, paper: inp.options.paper, orient: inp.options.orient, widthMm: 0, heightMm: 0, widthPx: null, heightPx: null, rendererVer: 1 };
+  } catch (e) { window.__erdError = { status: e && e.status || 0, reason: String(e && e.reason || 'render') }; }
 })();
 </script></body></html>`;
 
@@ -104,7 +107,7 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
     for (const id of Object.keys(ACCOUNTS)) { const r = await api.login(id, PW); expect(r.status).toBe(200); ck[id] = r.cookie!; }
     const s = await req('POST', '/systems', { who: 'tadm', body: { code: 'ERP', name: 'ERP 시스템', dbms: 'Oracle', dbmsVersion: '19c', schema: 'ERP' }, idem: 's-ERP' });
     expect(s.status, JSON.stringify(s.body)).toBe(201);
-    await pg.owner.db.insert(schema.domains).values({ id: 'DOM_PII', src: 'org', name: '주민등록번호', chosung: 'ㅈㅁㄷㄹㅂㅎ', dataType: 'VARCHAR', length: 13, personal: true, encrypted: true });
+    await pg.owner.db.insert(schema.domains).values({ id: 'DOM_PII', src: 'org', name: '주민등록번호', chosung: 'ㅈㅁㄷㄹㅂㅎ', dataType: 'VARCHAR', length: 13, personal: true, encrypted: true, encryptMethod: '양방향(ARIA)' });
     const area = async (name: string) => {
       const r = await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name }, idem: `a-${randomUUID()}` });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -130,6 +133,8 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
     await doc('RQ-A2', A.a, 2, await version(A.a, 2, 'review', M_V2), 'da');
     A.p = await area('고객');
     await version(A.p, 1, 'confirmed', M_PII);
+    A.r = await area('주문');
+    await version(A.r, 1, 'confirmed', M_REL);
     // 시험용 인쇄 화면 + 같은 출처의 /api → 앱(inject). 세션 쿠키 없이 부른다
     srv = http.createServer((rq, rs) => {
       void (async () => {
@@ -197,6 +202,12 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
     expect(rowsOf(await sheets(t.file.raw), '용어 사용 현황')).toEqual([['EMPNO', 'EMP_NO', '—', '1']]);
     const r = await made('tmod', A.a, { kind: 'model_review' });
     expect(rowsOf(await sheets(r.file.raw), '모델 검토 결과').every((x) => x.length === 3)).toBe(true);
+    // TP3502-03 — 선택(ORD · LONE) 검토는 전체 사본으로 돌린 뒤 행을 거른다: ORD는 범위 밖 ORD_ITEM과 관계가 있으므로 ‘관계 없음’이 아니다
+    const rp = await made('tmod', A.r, { kind: 'model_review', scope: 'pick', entityIds: ['q1', 'q3'] });
+    const rr = rowsOf(await sheets(rp.file.raw), '모델 검토 결과');
+    expect(rr.filter((x) => x[0] === '관계' && String(x[2]).includes('관계 없음')).map((x) => x[1])).toEqual(['LONE표']);
+    expect(rr.some((x) => String(x[1]).startsWith('ORD_ITEM표'))).toBe(false);
+    expect(rr.some((x) => String(x[1]).startsWith('ORD표'))).toBe(true);
     const ch = await made('tmod', A.a, { kind: 'change_log', snap: 'RQ-A2' });
     expect(ch.dto.options).toMatchObject({ fromVer: 1 });
     const rows = rowsOf(await sheets(ch.file.raw), '변경 이력');
@@ -218,8 +229,8 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
     ]));
     expect(denied.every((d) => /거절: (역할 제한|사유 없음)/.test(d.why))).toBe(true);
     const ok = await made('tda', A.p, { kind: 'pii_cols', reason: '감리 제출' });
-    expect(ok.dto).toMatchObject({ piiCols: 1, reason: '감리 제출' });
-    expect(rowsOf(await sheets(ok.file.raw), '개인정보 컬럼')).toEqual([['CUST.RRN', '개인정보', '암호화', '도메인 상속(주민등록번호)']]);
+    expect(ok.dto).toMatchObject({ piiCols: 2, reason: '감리 제출' });
+    expect(rowsOf(await sheets(ok.file.raw), '개인정보 컬럼')).toEqual([['CUST.RRN', '개인정보', '양방향(ARIA)', '도메인 상속(주민등록번호)'], ['CUST.REQ_NM', '개인정보', '없음', '직접 지정 · 사유 있음']]);
     const okAudit = (await auditRows(ok.dto.fileName as string)).filter((x) => x.result === 'ok' && x.act.startsWith('산출물 만들기'));
     expect(okAudit).toHaveLength(1);
     expect(okAudit[0]!.why.split('감리 제출').length - 1).toBe(1); // 사유는 why에 한 번

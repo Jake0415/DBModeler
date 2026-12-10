@@ -30,6 +30,11 @@ describe('[OUT-R04][R-14] T-P3-502 ExportCreate 본문(parseCreate)', () => {
     expect(err(() => parseCreate({ kind: 'erd', entityIds: 'e1', scope: 'pick' }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'entityIds' });
     expect(err(() => parseCreate({ kind: 'erd', erd: { paper: 'B5' } }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'erd' });
     expect(err(() => parseCreate({ kind: 'erd', erd: { paper: 'A3', zoom: 2 } }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'erd' });
+    // TP3502-01 — 상속 속성 이름(__proto__ · constructor · toString · hasOwnProperty)도 500이 아니라 400 VALIDATION_FORMAT
+    for (const k of ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'valueOf']) {
+      expect(err(() => parseCreate(JSON.parse(`{"kind":"erd","erd":{"${k}":"A3"}}`)))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'erd' });
+    }
+    expect(err(() => parseCreate(JSON.parse('{"kind":"erd","erd":{"paper":"constructor"}}')))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'erd' });
     expect(err(() => parseCreate({ kind: 'change_log', fromVer: 0 }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'fromVer' });
     expect(err(() => parseCreate({ kind: 'table_def', scope: 'all' }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'scope' });
   });

@@ -56,13 +56,25 @@ export async function personalDomains(db: Q): Promise<Set<string>> {
   return new Set(rows.flatMap((r) => [r.id, r.name]));
 }
 
+/**
+ * 개인정보 출처 판정(TP3502-02 — 목업 app.js secL: 도메인 상속 / 직접 지정) — 'dom' = 개인정보 도메인(id · 이름) 상속,
+ * 'direct' = 속성 자체 지정(자기 키 sec가 비지 않은 글자 또는 true), 아니면 null. 도메인 상속이 먼저.
+ * worker 개인정보 컬럼 목록(apps/worker/src/outputs/generators.ts piiSourceOf)과 같은 규칙 — 두 쪽 시험이 같은 고정 입력으로 같은 결과를 단언한다.
+ */
+export function piiSourceOf(a: object, personal: ReadonlySet<string>): 'dom' | 'direct' | null {
+  const own = (k: string) => (Object.hasOwn(a, k) ? (a as Record<string, unknown>)[k] : undefined);
+  const dom = own('dom');
+  if (typeof dom === 'string' && dom && personal.has(dom)) return 'dom';
+  const sec = own('sec');
+  return sec === true || (typeof sec === 'string' && sec.trim() !== '') ? 'direct' : null;
+}
+
 /** 개인정보 컬럼 — `<테이블 물리명>.<컬럼 물리명>`(물리명이 없으면 논리명) 목록, 테이블 · 컬럼 순 */
 export function piiColumns(entities: readonly BasisModel['entities'][number][], personal: ReadonlySet<string>): string[] {
   const out: string[] = [];
   for (const e of entities) for (const a of e.attrs) {
     if (a.del) continue;
-    const dom = (a as { dom?: string | null }).dom;
-    if (dom && personal.has(dom)) out.push(`${e.phys || e.name}.${a.phys || a.name}`);
+    if (piiSourceOf(a, personal)) out.push(`${e.phys || e.name}.${a.phys || a.name}`);
   }
   return out;
 }

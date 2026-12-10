@@ -5,7 +5,7 @@
 import ExcelJS from 'exceljs';
 import { defaultCheckPolicy, type Dbms } from '@neodb/domain';
 import { toDdlExtra } from '@neodb/model-doc';
-import { complianceAttrOf, complianceJudgeOf, complianceOf, defaultCompliancePolicy, modelCheck, typeStr, type DdlExtra, type DdlModel } from '@neodb/rules';
+import { complianceAttrOf, complianceJudgeOf, complianceOf, defaultCompliancePolicy, modelCheck, modelDiffCount, typeStr, type DdlExtra, type DdlModel } from '@neodb/rules';
 
 /* ---------- 입력 모양(스냅샷 본문의 구조적 부분집합) ---------- */
 
@@ -17,9 +17,9 @@ export interface GenCtx {
   dbms: 'Oracle' | 'Tibero' | 'PostgreSQL' | 'MySQL';
   /** 도메인 id · 이름 → 표시 이름(없으면 null) */
   domainName: (dom: string) => string | null;
-  /** 개인정보 도메인(id · 이름) · 암호화 도메인(id · 이름) */
+  /** 개인정보 도메인(id · 이름) · 암호화 도메인(id · 이름) → 암호화 방식(사전 encrypt_method, 없으면 null) */
   personal: ReadonlySet<string>;
-  encrypted: ReadonlySet<string>;
+  encrypted: ReadonlyMap<string, string | null>;
 }
 /** 시트 하나 — 이름 · 열 머리 · 행(글자). caption은 표지 줄 뒤에 붙는 설명 */
 export interface OutSheet { name: string; caption?: string; headers: readonly string[]; rows: string[][] }
@@ -118,12 +118,37 @@ export function termUsageSheets(m: GenModel, c: GenCtx): OutSheet[] {
 
 /* ---------- 개인정보 컬럼 목록 ---------- */
 
-/** 개인정보 도메인 컬럼(API piiColumns와 같은 기준 · 같은 이름 꼴 `<테이블>.<컬럼>`) */
+const ownOf = (a: object, k: string): unknown => (Object.hasOwn(a, k) ? (a as Record<string, unknown>)[k] : undefined);
+const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+
+/**
+ * 개인정보 출처 판정(TP3502-02 — 목업 app.js secL: 도메인 상속 / 직접 지정) — 'dom' = 개인정보 도메인(id · 이름) 상속,
+ * 'direct' = 속성 자체 지정(자기 키 sec가 비지 않은 글자 또는 true), 아니면 null. 도메인 상속이 먼저.
+ * API 개인정보 집계(apps/api/src/outputs/outputs.sql.ts piiSourceOf · piiColumns)와 같은 규칙 — 두 쪽 시험이 같은 고정 입력(PII_SAME)으로 같은 열을 단언한다.
+ */
+export function piiSourceOf(a: object, personal: ReadonlySet<string>): 'dom' | 'direct' | null {
+  const dom = ownOf(a, 'dom');
+  if (typeof dom === 'string' && dom && personal.has(dom)) return 'dom';
+  const sec = ownOf(a, 'sec');
+  return sec === true || text(sec) ? 'direct' : null;
+}
+
+/** 개인정보 컬럼(API piiColumns와 같은 판정 · 같은 이름 꼴 `<테이블>.<컬럼>`) — 암호화 = 도메인 방식(직접 지정은 속성 enc), 출처 = 도메인 상속 / 직접 지정 */
 export function piiSheets(m: GenModel, c: GenCtx): OutSheet[] {
   const rows: string[][] = [];
   for (const e of liveEnts(m)) for (const a of e.attrs) {
-    if (!a.dom || !c.personal.has(a.dom)) continue;
-    rows.push([`${tbl(e)}.${a.phys || a.name}`, '개인정보', c.encrypted.has(a.dom) ? '암호화' : '없음', `도메인 상속(${c.domainName(a.dom) ?? a.dom})`]);
+    const src = piiSourceOf(a, c.personal);
+    if (!src) continue;
+    const col = `${tbl(e)}.${a.phys || a.name}`;
+    const kind = text(ownOf(a, 'sec')) ?? '개인정보';
+    if (src === 'dom') {
+      const dom = a.dom as string;
+      const enc = c.encrypted.has(dom) ? (text(c.encrypted.get(dom)) ?? '암호화') : '없음';
+      rows.push([col, '개인정보', enc, `도메인 상속(${c.domainName(dom) ?? dom})`]);
+    } else {
+      const enc = text(ownOf(a, 'enc'));
+      rows.push([col, kind, enc && enc !== '없음' ? enc : '없음', text(ownOf(a, 'secReason')) ? '직접 지정 · 사유 있음' : '직접 지정']);
+    }
   }
   return [{ name: '개인정보 컬럼', caption: `개인정보 ${rows.length} · 암호화 ${rows.filter((r) => r[2] !== '없음').length}`, headers: GEN_HEADERS.pii_cols, rows }];
 }
@@ -133,10 +158,15 @@ export function piiSheets(m: GenModel, c: GenCtx): OutSheet[] {
 const GRP_LABEL: Record<string, string> = { std: '표준', name: '명칭', struct: '구조', sync: '동기화' };
 const CODE_LABEL: Record<string, string> = { mn: '관계', fkMiss: '관계', fkType: '관계', noPk: '식별자', phys: '물리 정보', xtype: '물리 정보', noRel: '관계', entDef: '미입력', attrDef: '미입력' };
 
-/** rules modelCheck(검수 기준 기본값 — 표준 판정 · 동기화 없이) 항목 → [구분, 위치, 내용] */
-export function modelReviewSheets(m: GenModel, _c: GenCtx): OutSheet[] {
+/**
+ * rules modelCheck(검수 기준 기본값 — 표준 판정 · 동기화 없이) 항목 → [구분, 위치, 내용].
+ * TP3502-03 — 검토는 **거르지 않은 전체 사본**으로 돌리고, 선택한 테이블(ids)이 있으면 결과 행을 그 엔터티(item.e)로 거른다
+ * (먼저 거르면 범위 밖 테이블과의 관계가 잘려 ‘관계 없음’으로 잘못 보고된다).
+ */
+export function modelReviewSheets(m: GenModel, _c: GenCtx, ids: readonly string[] | null = null): OutSheet[] {
   const r = modelCheck({ ...(ddlOf(m, judgedExtra(m)) as object), relations: m.relations } as never, { policy: defaultCheckPolicy() });
-  const rows = r.items.map((i) => [
+  const want = ids ? new Set(ids) : null;
+  const rows = r.items.filter((i) => !want || (i.e != null && want.has(i.e))).map((i) => [
     CODE_LABEL[i.code] ?? GRP_LABEL[i.grp] ?? i.grp,
     i.en ? `${i.en}${i.a ? `.${i.a}` : ''}` : '—',
     `${i.code === 'mn' ? 'M:N 미해소 — ' : ''}${i.msg}${i.lvl === 'block' ? ' (막음)' : ''}`,
@@ -148,12 +178,24 @@ export function modelReviewSheets(m: GenModel, _c: GenCtx): OutSheet[] {
 
 const ENT_F: [string, string][] = [['name', '논리명'], ['phys', '물리명'], ['desc', '설명']];
 const ATTR_F: [string, string][] = [['name', '논리명'], ['phys', '물리명'], ['type', '타입'], ['pk', 'PK'], ['nn', '필수'], ['dom', '도메인'], ['desc', '설명']];
+/** extra.attrs[id] 칸 중 변경 이력에 이름으로 적는 것(테이블 정의서 ‘기본값’ 열과 같은 칸) */
+const ATTR_XF: [string, string][] = [['def', '기본값']];
 const show = (v: unknown) => (v === true ? 'Y' : v === false ? 'N' : v == null || v === '' ? '—' : String(v));
 const attrVal = (a: GenAttr, k: string) => (k === 'type' ? (a.type == null ? null : typeStr(a)) : a[k]);
+type Sec = 'attrs' | 'entities' | 'relations';
+const xOf = (x: DdlExtra | undefined, sec: Sec, id: string) => ((x as Record<string, Record<string, Record<string, unknown>> | undefined> | undefined)?.[sec]?.[id]);
+const xOne = (x: DdlExtra | undefined, sec: Sec, id: string) => { const v = xOf(x, sec, id); return v ? { [sec]: { [id]: v } } : {}; };
+type DiffIn = Parameters<typeof modelDiffCount>[0];
+const diffOf = (a: unknown, b: unknown) => modelDiffCount(a as DiffIn, b as DiffIn);
 
-/** prev(비교 기준 확정본) → cur 변경 — 안정 id로 짝(rules modelDiffCount와 같은 규칙: 지운 항목 · 어느 쪽에서든 참조인 엔터티 제외). prev 없으면 안내 한 줄 */
+/**
+ * prev(비교 기준 확정본) → cur 변경 — 안정 id로 짝(rules modelDiffCount와 같은 규칙: 지운 항목 · 어느 쪽에서든 참조인 엔터티 제외).
+ * TP3502-04 — ‘바뀌었는가’는 짝마다 rules modelDiffCount(공용 비교 기준 — 모든 칸 · extra(기본값 등) · 타입 정규화)로 판정하고,
+ * 이름이 있는 칸(논리명 · 타입 · 기본값 …)은 그 칸 변경을 적는다. 이름 없는 칸만 바뀌었으면 ‘속성 변경’ 한 줄. prev 없으면 안내 한 줄.
+ */
 export function changeLogSheets(prev: GenModel | null, cur: GenModel, fromVer: number | null): OutSheet[] {
   if (!prev) return [{ name: '변경 이력', caption: '비교할 이전 확정본 없음', headers: GEN_HEADERS.change_log, rows: [['—', '—', '비교할 이전 확정본 없음']] }];
+  const xA = judgedExtra(prev), xB = judgedExtra(cur);
   const refs = new Set([...prev.entities, ...cur.entities].filter((e) => e.ref && !e.del).map((e) => e.id));
   const ents = (m: GenModel) => new Map(liveEnts(m).filter((e) => !refs.has(e.id)).map((e) => [e.id, e] as const));
   const A = ents(prev), B = ents(cur);
@@ -161,13 +203,26 @@ export function changeLogSheets(prev: GenModel | null, cur: GenModel, fromVer: n
   for (const [id, e] of B) {
     const p = A.get(id);
     if (!p) { rows.push(['추가', e.name, '엔터티 추가']); continue; }
-    const pv = (k: string) => show((p as Record<string, unknown>)[k]), ev = (k: string) => show((e as Record<string, unknown>)[k]);
-    for (const [k, l] of ENT_F) if (pv(k) !== ev(k)) rows.push(['변경', e.name, `${l} ${pv(k)} → ${ev(k)}`]);
+    if (diffOf({ entities: [{ ...p, attrs: [] }], relations: [], extra: xOne(xA, 'entities', id) }, { entities: [{ ...e, attrs: [] }], relations: [], extra: xOne(xB, 'entities', id) }).chgE) {
+      const pv = (k: string) => show((p as Record<string, unknown>)[k]), ev = (k: string) => show((e as Record<string, unknown>)[k]);
+      const n = rows.length;
+      for (const [k, l] of ENT_F) if (pv(k) !== ev(k)) rows.push(['변경', e.name, `${l} ${pv(k)} → ${ev(k)}`]);
+      if (rows.length === n) rows.push(['변경', e.name, '엔터티 변경']);
+    }
     const pa = new Map(p.attrs.map((a) => [a.id, a] as const));
     for (const a of e.attrs) {
       const o = pa.get(a.id);
       if (!o) { rows.push(['추가', `${e.name}.${a.name}`, '속성 추가']); continue; }
-      for (const [k, l] of ATTR_F) if (show(attrVal(o, k)) !== show(attrVal(a, k))) rows.push(['변경', `${e.name}.${a.name}`, `${l} ${show(attrVal(o, k))} → ${show(attrVal(a, k))}`]);
+      const shell = { ...e, attrs: [] };
+      if (!diffOf({ entities: [{ ...shell, attrs: [o] }], relations: [], extra: xOne(xA, 'attrs', a.id) }, { entities: [{ ...shell, attrs: [a] }], relations: [], extra: xOne(xB, 'attrs', a.id) }).chgA) continue;
+      const at = `${e.name}.${a.name}`;
+      const n = rows.length;
+      for (const [k, l] of ATTR_F) if (show(attrVal(o, k)) !== show(attrVal(a, k))) rows.push(['변경', at, `${l} ${show(attrVal(o, k))} → ${show(attrVal(a, k))}`]);
+      for (const [k, l] of ATTR_XF) {
+        const was = show(xOf(xA, 'attrs', a.id)?.[k]), now = show(xOf(xB, 'attrs', a.id)?.[k]);
+        if (was !== now) rows.push(['변경', at, `${l} ${was} → ${now}`]);
+      }
+      if (rows.length === n) rows.push(['변경', at, '속성 변경']);
     }
     const now = new Set(e.attrs.map((a) => a.id));
     for (const o of p.attrs) if (!now.has(o.id)) rows.push(['삭제', `${e.name}.${o.name}`, '속성 삭제']);
@@ -177,11 +232,10 @@ export function changeLogSheets(prev: GenModel | null, cur: GenModel, fromVer: n
   const rels = (m: GenModel) => new Map(m.relations.filter((r) => !r.del && !refs.has(r.from) && !refs.has(r.to)).map((r) => [r.id, r] as const));
   const RA = rels(prev), RB = rels(cur);
   const relName = (r: GenRelation) => `${nameOf(r.from)} → ${nameOf(r.to)}${r.name ? ` (${r.name})` : ''}`;
-  const relSig = (r: GenRelation) => JSON.stringify([r.from, r.to, r.kind, r.name ?? '', r.fk]);
   for (const [id, r] of RB) {
     const p = RA.get(id);
     if (!p) rows.push(['추가', relName(r), '관계 추가']);
-    else if (relSig(p) !== relSig(r)) rows.push(['변경', relName(r), '관계 변경']);
+    else if (diffOf({ entities: [], relations: [p], extra: xOne(xA, 'relations', id) }, { entities: [], relations: [r], extra: xOne(xB, 'relations', id) }).chgR) rows.push(['변경', relName(r), '관계 변경']);
   }
   for (const [id, p] of RA) if (!RB.has(id)) rows.push(['삭제', relName(p), '관계 삭제']);
   return [{ name: '변경 이력', caption: `${fromVer ? `v${fromVer} 확정본` : '직전 확정본'} 대비 ${rows.length}건`, headers: GEN_HEADERS.change_log, rows }];

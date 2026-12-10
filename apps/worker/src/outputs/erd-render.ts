@@ -3,8 +3,9 @@
 //
 // 인쇄 화면 약속(503 web /print/erd/:exportId?rt= — D-095 ③ · D-096):
 //  1. 화면은 쿼리 rt를 그대로 GET /api/v1/exports/{exportId}/render-input?rt=<rt>(세션 없음)에 실어 ErdRenderInput(모델 본문 model 포함)을 받는다. rt는 한 번만 쓸 수 있다(다시 부르면 409).
-//  2. 다 그리면 window.__erdReady = { pages } (ErdRenderMeta의 pages — 나머지 칸은 worker가 채운다)를 세운다. 실패하면 window.__erdError = '<이유>'.
-//  3. SVG 형식은 그린 그림의 뿌리 요소를 <svg data-erd-root>로 둔다 — worker가 그 요소를 XMLSerializer로 직렬화한다(width · height 속성 = 픽셀 크기).
+//  2. 다 그리면 window.__erdReady = ErdRenderMeta(503 화면이 채운 값 — worker는 pages만 그 값에서 읽고 나머지 칸은 자기 계산으로 채운다)를 세운다.
+//     실패하면 window.__erdError = { status, reason }(객체 — F-1035). worker 기록 · 실패 사유에는 reason · status만 싣는다(다른 칸 · 주소 · 토큰은 싣지 않는다).
+//  3. SVG 형식은 그린 그림의 뿌리 요소를 <svg data-erd-root>로 둔다(503은 id="erd" svg에 이 속성을 더한다) — worker가 그 요소를 XMLSerializer로 직렬화한다(width · height 속성 = 픽셀 크기).
 //  4. 인쇄 CSS는 화면이 맡는다(@page는 worker가 page.pdf width · height(mm)로 덮어쓴다).
 import { createHash, createHmac } from 'node:crypto';
 import { chromium, type Browser, type LaunchOptions } from 'playwright-core';
@@ -65,6 +66,13 @@ export function pngSize(png: Buffer): { width: number; height: number } {
 
 const MM_PX = 96 / 25.4;
 
+/** 인쇄 화면 오류 { status, reason } → 기록용 글자 — reason(짧게 자른 글자)과 status(정수)만 */
+export function erdErrorText(e: { status?: unknown; reason?: unknown }): string {
+  const reason = typeof e.reason === 'string' && e.reason.trim() ? e.reason.trim().slice(0, 120) : 'unknown';
+  const status = typeof e.status === 'number' && Number.isInteger(e.status) && e.status > 0 ? e.status : null;
+  return status ? `${reason} (${status})` : reason;
+}
+
 export interface ErdRenderJob { url: string; format: 'pdf' | 'png' | 'svg'; options: ErdRenderOptions; timeoutMs?: number }
 
 /** 인쇄 화면을 열어 준비(window.__erdReady)를 기다린 뒤 형식대로 만든다 — 오류 · 시간 초과면 예외(파일 없음) */
@@ -76,15 +84,19 @@ export async function renderErd(browser: Browser, job: ErdRenderJob): Promise<{ 
     await page.goto(job.url, { waitUntil: 'load', timeout: job.timeoutMs ?? 60_000 });
     const h = await page.waitForFunction(() => {
       const w = globalThis as unknown as { __erdReady?: unknown; __erdError?: unknown };
-      return w.__erdError ? { error: String(w.__erdError) } : w.__erdReady ? { ready: w.__erdReady } : null;
+      const er = w.__erdError as { status?: unknown; reason?: unknown } | string | undefined | null;
+      if (er) return typeof er === 'object' ? { error: { status: er.status, reason: er.reason } } : { error: { reason: er } };
+      const rd = w.__erdReady as { pages?: unknown } | undefined | null;
+      return rd ? { ready: { pages: typeof rd === 'object' ? rd.pages : undefined } } : null;
     }, undefined, { timeout: job.timeoutMs ?? 60_000 }).catch((e: Error) => { throw new Error(`인쇄 화면이 준비되지 않았습니다: ${e.message}`); });
-    const got = (await h.jsonValue()) as { error?: string; ready?: { pages?: unknown } };
-    if (got.error) throw new Error(`인쇄 화면 오류: ${got.error}`);
+    const got = (await h.jsonValue()) as { error?: { status?: unknown; reason?: unknown }; ready?: { pages?: unknown } };
+    if (got.error) throw new Error(`인쇄 화면 오류: ${erdErrorText(got.error)}`);
     const said = Number(got.ready?.pages);
     const base = { paper: job.options.paper, orient: job.options.orient, widthMm, heightMm, rendererVer: ERD_RENDERER_VER };
     if (job.format === 'pdf') {
       const bytes = await page.pdf({ width: `${widthMm}mm`, height: `${heightMm}mm`, printBackground: true, margin: { top: '0', right: '0', bottom: '0', left: '0' } });
-      const pages = pdfPageCount(bytes) || (Number.isInteger(said) && said > 0 ? said : 1);
+      // pages는 __erdReady(ErdRenderMeta)에서 읽는다(F-1035) — 없거나 틀리면 PDF 쪽 수
+      const pages = Number.isInteger(said) && said > 0 ? said : pdfPageCount(bytes) || 1;
       return { bytes, meta: { ...base, pages, widthPx: null, heightPx: null } };
     }
     if (job.format === 'png') {
