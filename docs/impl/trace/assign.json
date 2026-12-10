@@ -187,6 +187,9 @@
                                         }
                 },
     "rows":  {
+        "BH-dictionary-068":  { "verify":  "exempt", "decision":  "D-094", "exemptReason":  "도달 불가 — 모든 종류에 공통 칸 ‘설명’이 있어 공통 칸이 없는 경우를 만들 수 없음(D-094 덧붙임 2)" },
+        "BH-dictionary-216":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "D-094 덧붙임 2 — 제품 결함(F-802 계약은 T-P3-007)" },
+        "BH-dictionary-109":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "D-094 덧붙임 2 — 제품 결함(F-802 계약은 T-P3-007)" },
         "BH-ddl-042":  { "phase":  "P3", "tasks":  [ "T-P3-014", "T-P3-015" ], "note":  "D-094 덧붙임 1 — DDL 물리 미반영 띠 · 주석(F-434)" },
         "BH-ddl-044":  { "phase":  "P3", "tasks":  [ "T-P3-014", "T-P3-015" ], "note":  "D-094 덧붙임 1 — DDL 물리 미반영 띠 · 주석(F-434)" },
         "BH-model-228":  { "phase":  "P3", "tasks":  [ "T-P3-705" ], "note":  "D-094 덧붙임 1 — 단축키 도움말 · 한 글자 단축키(F-675)" },
@@ -281,7 +284,7 @@
         "BH-model-429":  { "verify":  "unit", "decision":  "D-094", "note":  "D-094 덧붙임 1 — unit 유지(E2E로 상황을 만들 수 없음 · 032 · 429는 collab 병합이라 의도된 차이)" },
         "BH-import-excel-006":  { "verify":  "exempt", "decision":  "D-094", "exemptReason":  "설계 차이 — 서버가 엑셀을 읽음(D-094 덧붙임 1 · 장부 G6B14)" },
         "BH-dictionary-002":  { "phase":  "P3", "tasks":  [ "T-P3-204" ], "note":  "장부 G6B08 — 공표(SC-16)" },
-        "BH-dictionary-003":  { "phase":  "P3", "tasks":  [ "T-P3-204" ], "note":  "장부 G6B08 — 공표(SC-16)" },
+        "BH-dictionary-003":  { "phase":  "P3", "tasks":  [ "T-P3-204" ], "note":  "D-094 덧붙임 2 — 공표 SC-16(TP3031-01)" },
         "BH-dictionary-004":  { "phase":  "P3", "tasks":  [ "T-P3-204" ], "note":  "장부 G6B08 — 공표(SC-16)" },
         "BH-dictionary-005":  { "phase":  "P3", "tasks":  [ "T-P3-204" ], "note":  "장부 G6B08 — 공표(SC-16)" },
         "BH-dictionary-006":  { "phase":  "P3", "tasks":  [ "T-P3-204" ], "note":  "장부 G6B08 — 공표(SC-16)" },
@@ -304,28 +307,28 @@
         "BH-dictionary-042":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "장부 G6B08 — F-305 필터 팝오버 · 최근 변경 계약" },
         "BH-dictionary-043":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "장부 G6B08 — F-305 필터 팝오버 · 최근 변경 계약" },
         "BH-dictionary-045":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "장부 G6B08 — F-305 필터 팝오버 · 최근 변경 계약" },
-        "BH-dictionary-040":  { "phase":  "P3", "tasks":  [ "T-P3-009", "T-P3-303" ], "note":  "장부 G6B08 — 필터 팝오버 도메인 그룹" },
+        "BH-dictionary-040":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "D-094 덧붙임 2 — 필터 팝오버 · 최근 변경" },
         "BH-dictionary-069":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "D-073 — 적용 범위 칸(F-693 · F-801)" },
         "BH-dictionary-118":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "D-073 — 적용 범위 칸(F-693 · F-801)" },
         "BH-dictionary-117":  { "phase":  "P3", "tasks":  [ "T-P3-903" ], "note":  "장부 G6B08 수정 1 — 코드 · 코드값 칩" },
         "BH-dictionary-155":  { "phase":  "P3", "tasks":  [ "T-P3-403" ], "note":  "장부 G6B09 — 시스템 전용 논리 타입(데이터 타입 화면)" },
         "BH-dictionary-144":  { "phase":  "P3", "tasks":  [ "T-P3-303" ], "note":  "장부 G6B09 — 도메인 그룹 · 분류 화면" },
-        "BH-approvals-005":  { "phase":  "P3", "tasks":  [ "T-P3-703" ], "note":  "장부 G6B10 · G6B11 — 결재 집계(MD-37) · 모델러 전원 알림" },
-        "BH-approvals-121":  { "phase":  "P3", "tasks":  [ "T-P3-703" ], "note":  "장부 G6B10 · G6B11 — 결재 집계(MD-37) · 모델러 전원 알림" },
-        "BH-approvals-049":  { "phase":  "P3", "tasks":  [ "T-P3-107" ], "note":  "장부 G6B10 · G6B11 — 엑셀 일괄 문서 · 반영본" },
-        "BH-approvals-075":  { "phase":  "P3", "tasks":  [ "T-P3-107" ], "note":  "장부 G6B10 · G6B11 — 엑셀 일괄 문서 · 반영본" },
-        "BH-approvals-122":  { "phase":  "P3", "tasks":  [ "T-P3-107" ], "note":  "장부 G6B10 · G6B11 — 엑셀 일괄 문서 · 반영본" },
-        "BH-approvals-055":  { "verify":  "exempt", "decision":  "D-094", "exemptReason":  "항목 없는 사전 문서는 만들 수 없음 — POST items [] → 400(장부 G6B10)" },
-        "BH-approvals-173":  { "phase":  "P3", "tasks":  [ "T-P3-204" ], "note":  "장부 G6B11 — 신청 뒤 삭제된 표준 · 삭제 영향(삭제 보관 · 영구 삭제, F-047)" },
+        "BH-approvals-005":  { "phase":  "P3", "tasks":  [ "T-P3-006" ], "note":  "D-094 덧붙임 2 — 결재 집계(결재 고도화)" },
+        "BH-approvals-121":  { "phase":  "P3", "tasks":  [ "T-P3-006" ], "note":  "D-094 덧붙임 2 — 알림 통로(결재 고도화)" },
+        "BH-approvals-049":  { "phase":  "P3", "tasks":  [ "T-P3-006" ], "note":  "D-094 덧붙임 2 — 엑셀 일괄 문서(결재 고도화)" },
+        "BH-approvals-075":  { "phase":  "P3", "tasks":  [ "T-P3-006" ], "note":  "D-094 덧붙임 2 — 엑셀 일괄 문서(결재 고도화)" },
+        "BH-approvals-122":  { "phase":  "P3", "tasks":  [ "T-P3-006" ], "note":  "D-094 덧붙임 2 — 엑셀 일괄 문서(결재 고도화)" },
+        "BH-approvals-055":  { "verify":  "exempt", "decision":  "D-094", "exemptReason":  "항목 없는 사전 문서는 만들 수 없음 — POST items [] → 400(장부 G6B10 · D-094 덧붙임 2)" },
+        "BH-approvals-173":  { "phase":  "P3", "tasks":  [ "T-P3-015" ], "note":  "D-094 덧붙임 2 — 삭제 용어 연결 끊김" },
         "BH-approvals-174":  { "phase":  "P3", "tasks":  [ "T-P3-204" ], "note":  "장부 G6B11 — 신청 뒤 삭제된 표준 · 삭제 영향(삭제 보관 · 영구 삭제, F-047)" },
         "BH-approvals-131":  { "phase":  "P3", "tasks":  [ "T-P3-006" ], "note":  "장부 G6B11 — 실행 취소 · 재추가 종류(D-072 · F-690)" },
         "BH-approvals-132":  { "phase":  "P3", "tasks":  [ "T-P3-006" ], "note":  "장부 G6B11 — 실행 취소 · 재추가 종류(D-072 · F-690)" },
         "BH-approvals-166":  { "phase":  "P3", "tasks":  [ "T-P3-006" ], "note":  "장부 G6B11 — 실행 취소 · 재추가 종류(D-072 · F-690)" },
         "BH-standardize-056":  { "phase":  "P3", "tasks":  [ "T-P3-603" ], "note":  "장부 G6B14 — 용어 자동분석 마법사" },
         "BH-standardize-058":  { "phase":  "P3", "tasks":  [ "T-P3-603" ], "note":  "장부 G6B14 — 용어 자동분석 마법사" },
-        "BH-standardize-035":  { "phase":  "P3", "tasks":  [ "T-P3-304" ], "note":  "장부 G6B14 — 표준 제외 규칙 신청 받는 곳(검수 기준)" },
-        "BH-dict-grid-013":  { "phase":  "P3", "tasks":  [ "T-P3-303" ], "note":  "장부 G6B13 — 도메인분류 탭(domain-groups)" },
-        "BH-dict-grid-014":  { "phase":  "P3", "tasks":  [ "T-P3-303" ], "note":  "장부 G6B13 — 도메인분류 탭(domain-groups)" },
+        "BH-standardize-035":  { "phase":  "P3", "tasks":  [ "T-P3-018" ], "note":  "D-094 덧붙임 2 — 제품 결함" },
+        "BH-dict-grid-013":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "D-094 덧붙임 2 — 제품 결함" },
+        "BH-dict-grid-014":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "D-094 덧붙임 2 — 제품 결함" },
         "BH-ddl-024":  { "phase":  "P4", "tasks":  [ "P4:사업 · 두 사람 확인" ], "note":  "장부 G6B15 — 담당 시스템 밖 모델러(담당 넓히기 두 사람 확인)" },
         "MS-mypage-1":  { "phase":  "P4", "tasks":  [ "P4:위임 · 조회 범위 · 감리" ] },
         "MS-mypage-2":  { "phase":  "P4", "tasks":  [ "P4:위임 · 조회 범위 · 감리" ] },
@@ -1683,12 +1686,7 @@
                                             "T-P2-605"
                                         ]
                           },
-                 "BH-approvals-172":  {
-                              "phase":  "P2",
-                              "tasks":  [
-                                            "T-P2-605"
-                                        ]
-                          },
+                 "BH-approvals-172":  { "phase":  "P3", "tasks":  [ "T-P3-006" ], "note":  "D-094 덧붙임 2 — 결재 집계(결재 고도화)" },
                  "BH-settings-155":  {
                               "phase":  "P2",
                               "tasks":  [

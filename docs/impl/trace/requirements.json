@@ -1,6 +1,6 @@
 {
  "note": "자동 생성 — node scripts/trace-extract.mjs. 직접 고치지 말고 출처 문서 · assign.json · behaviors/*.json 을 고친다.",
- "inputsHash": "94ce404e74f5f2a977b940a611f1a14880267a16aa57edee246380a079a6f762",
+ "inputsHash": "2c4a2291ee8386722eed4b332647aa1e5789f4822637e7f19cb5933c872e8ec1",
  "rows": [
   {
    "id": "DG-R01",
@@ -6197,9 +6197,9 @@
    "source": "docs/impl/trace/behaviors/approvals.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-703"
+    "T-P3-006"
    ],
-   "note": "장부 G6B10 · G6B11 — 결재 집계(MD-37) · 모델러 전원 알림"
+   "note": "D-094 덧붙임 2 — 결재 집계(결재 고도화)"
   },
   {
    "id": "BH-approvals-006",
@@ -7059,9 +7059,9 @@
    "source": "docs/impl/trace/behaviors/approvals.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-107"
+    "T-P3-006"
    ],
-   "note": "장부 G6B10 · G6B11 — 엑셀 일괄 문서 · 반영본"
+   "note": "D-094 덧붙임 2 — 엑셀 일괄 문서(결재 고도화)"
   },
   {
    "id": "BH-approvals-050",
@@ -7173,7 +7173,7 @@
     "approvals.html"
    ],
    "verify": "exempt",
-   "exemptReason": "항목 없는 사전 문서는 만들 수 없음 — POST items [] → 400(장부 G6B10)",
+   "exemptReason": "항목 없는 사전 문서는 만들 수 없음 — POST items [] → 400(장부 G6B10 · D-094 덧붙임 2)",
    "source": "docs/impl/trace/behaviors/approvals.json",
    "phase": "P2",
    "tasks": [
@@ -7554,9 +7554,9 @@
    "source": "docs/impl/trace/behaviors/approvals.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-107"
+    "T-P3-006"
    ],
-   "note": "장부 G6B10 · G6B11 — 엑셀 일괄 문서 · 반영본"
+   "note": "D-094 덧붙임 2 — 엑셀 일괄 문서(결재 고도화)"
   },
   {
    "id": "BH-approvals-076",
@@ -8469,9 +8469,9 @@
    "source": "docs/impl/trace/behaviors/approvals.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-703"
+    "T-P3-006"
    ],
-   "note": "장부 G6B10 · G6B11 — 결재 집계(MD-37) · 모델러 전원 알림"
+   "note": "D-094 덧붙임 2 — 알림 통로(결재 고도화)"
   },
   {
    "id": "BH-approvals-122",
@@ -8487,9 +8487,9 @@
    "source": "docs/impl/trace/behaviors/approvals.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-107"
+    "T-P3-006"
    ],
-   "note": "장부 G6B10 · G6B11 — 엑셀 일괄 문서 · 반영본"
+   "note": "D-094 덧붙임 2 — 엑셀 일괄 문서(결재 고도화)"
   },
   {
    "id": "BH-approvals-123",
@@ -9485,10 +9485,11 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/approvals.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-605"
-   ]
+    "T-P3-006"
+   ],
+   "note": "D-094 덧붙임 2 — 결재 집계(결재 고도화)"
   },
   {
    "id": "BH-approvals-173",
@@ -9508,9 +9509,9 @@
    "source": "docs/impl/trace/behaviors/approvals.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-204"
+    "T-P3-015"
    ],
-   "note": "장부 G6B11 — 신청 뒤 삭제된 표준 · 삭제 영향(삭제 보관 · 영구 삭제, F-047)"
+   "note": "D-094 덧붙임 2 — 삭제 용어 연결 끊김"
   },
   {
    "id": "BH-approvals-174",
@@ -14531,9 +14532,9 @@
    "source": "docs/impl/trace/behaviors/dict-grid.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-009"
    ],
-   "note": "장부 G6B13 — 도메인분류 탭(domain-groups)"
+   "note": "D-094 덧붙임 2 — 제품 결함"
   },
   {
    "id": "BH-dict-grid-014",
@@ -14552,9 +14553,9 @@
    "source": "docs/impl/trace/behaviors/dict-grid.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-009"
    ],
-   "note": "장부 G6B13 — 도메인분류 탭(domain-groups)"
+   "note": "D-094 덧붙임 2 — 제품 결함"
   },
   {
    "id": "BH-dict-grid-015",
@@ -16431,7 +16432,7 @@
    "tasks": [
     "T-P3-204"
    ],
-   "note": "장부 G6B08 — 공표(SC-16)"
+   "note": "D-094 덧붙임 2 — 공표 SC-16(TP3031-01)"
   },
   {
    "id": "BH-dictionary-004",
@@ -17189,10 +17190,9 @@
    "source": "docs/impl/trace/behaviors/dictionary.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-009",
-    "T-P3-303"
+    "T-P3-009"
    ],
-   "note": "장부 G6B08 — 필터 팝오버 도메인 그룹"
+   "note": "D-094 덧붙임 2 — 필터 팝오버 · 최근 변경"
   },
   {
    "id": "BH-dictionary-041",
@@ -17764,13 +17764,15 @@
    "states": [
     "dictionary.html?q=산출"
    ],
-   "verify": "e2e",
+   "verify": "exempt",
+   "exemptReason": "도달 불가 — 모든 종류에 공통 칸 ‘설명’이 있어 공통 칸이 없는 경우를 만들 수 없음(D-094 덧붙임 2)",
    "source": "docs/impl/trace/behaviors/dictionary.json",
    "phase": "P2",
    "tasks": [
     "T-P2-103",
     "T-P2-204"
-   ]
+   ],
+   "decision": "D-094"
   },
   {
    "id": "BH-dictionary-069",
@@ -18654,11 +18656,11 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/dictionary.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-103",
-    "T-P2-204"
-   ]
+    "T-P3-009"
+   ],
+   "note": "D-094 덧붙임 2 — 제품 결함(F-802 계약은 T-P3-007)"
   },
   {
    "id": "BH-dictionary-110",
@@ -20891,11 +20893,11 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/dictionary.json",
-   "phase": "P2",
+   "phase": "P3",
    "tasks": [
-    "T-P2-103",
-    "T-P2-204"
-   ]
+    "T-P3-009"
+   ],
+   "note": "D-094 덧붙임 2 — 제품 결함(F-802 계약은 T-P3-007)"
   },
   {
    "id": "BH-dictionary-217",
@@ -48914,9 +48916,9 @@
    "source": "docs/impl/trace/behaviors/standardize.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-304"
+    "T-P3-018"
    ],
-   "note": "장부 G6B14 — 표준 제외 규칙 신청 받는 곳(검수 기준)"
+   "note": "D-094 덧붙임 2 — 제품 결함"
   },
   {
    "id": "BH-standardize-036",
