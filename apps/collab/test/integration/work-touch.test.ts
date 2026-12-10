@@ -3,8 +3,11 @@
 // 이미 기록이 있으면(작업 중 · 작업 완료) 그대로, 감사는 남기지 않는다(‘작업 완료 풀기’ 아님). 보관 · 삭제 영역은 기록하지 않는다(canSetWork).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { docName, addEntity } from '@neodb/model-doc';
+import { defaultCheckPolicy } from '@neodb/domain';
+import { sql } from 'drizzle-orm';
+import { insertSnapshot } from '../../../../packages/db/test/integration/snapshot-fixture.js';
 import { startCollab, type CollabServer } from '../../src/server.js';
-import type { UpdateRow } from '../../src/store.js';
+import { touchWork, type UpdateRow } from '../../src/store.js';
 import { TestClient, waitFor } from './client.js';
 import { startWorld, type World } from './setup.js';
 
@@ -80,6 +83,63 @@ describe('첫 저장 = 작업 중(T-P2-G6F39)', () => {
     const w1 = await workOf(area);
     expect(w1.work_st).toBe('doing');
     expect(w1.work_rev).toBe('1');
+  });
+
+  it('[F-806][BH-model-528] 삭제(보관 30일)된 영역 · 결재 중(review) 잠금 · 확정본(confirmed) 버전의 저장 → 기록하지 않는다', async () => {
+    const gone = await w.newArea('HR', '삭제저장');
+    await w.sql(`update catalog.areas set deleted_at = now(), purge_at = now() + interval '30 days' where id = $1`, [gone]);
+    await app.store.saveBatch(gone, 1, [row(1)]);
+    expect((await workOf(gone)).work_st).toBeNull();
+    for (const state of ['review', 'confirmed'] as const) {
+      const area = await w.newArea('HR', `${state}저장`);
+      const snap = await insertSnapshot(w.pg.owner.pool, { areaId: area, ver: 1, by: 'mod', checkVer: defaultCheckPolicy().ver });
+      await w.sql(`update model.model_versions set state = $2, snapshot_id = $3 where area_id = $1 and ver = 1`, [area, state, snap.id]);
+      await app.store.saveBatch(area, 1, [row(1)]);
+      expect((await w.sql<{ n: string }>('select count(*)::text n from model.ydoc_updates where area_id = $1', [area]))[0]!.n, state).toBe('1');
+      expect((await workOf(area)).work_st, state).toBeNull();
+    }
+    expect(await workAudits('')).toBe('0');
+  });
+
+  it('[F-806][BH-model-528] 동시 저장 두 트랜잭션 — 조건부 갱신(work_st is null)이 성공한 트랜잭션은 하나: 첫 트랜잭션 커밋 전에는 둘째가 행 잠금을 기다리고(pg_locks) 커밋 뒤 0행', async () => {
+    const area = await w.newArea('HR', '동시기록');
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let touched!: (pid: number) => void;
+    const firstTouched = new Promise<number>((r) => { touched = r; });
+    const first = app.store.db.transaction(async (tx) => {
+      const ok = await touchWork(tx, area, 1);
+      touched(Number(((await tx.execute(sql`select pg_backend_pid() as p`)).rows[0] as { p: number }).p));
+      await gate;
+      return ok;
+    });
+    let second: Promise<boolean> | undefined;
+    try {
+      const pid = await Promise.race([firstTouched, first.then(() => { throw new Error('첫 트랜잭션이 보류 전에 끝남'); })]);
+      second = app.store.db.transaction((tx) => touchWork(tx, area, 1));
+      const t0 = Date.now();
+      while (!(await w.sql<{ pid: number }>('select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [pid])).length) {
+        if (Date.now() - t0 > 10_000) throw new Error('둘째 트랜잭션의 잠금 대기를 보지 못함');
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    } finally {
+      release();
+    }
+    expect([await first, await second!]).toEqual([true, false]);
+    const w1 = await workOf(area);
+    expect([w1.work_st, w1.work_rev]).toEqual(['doing', '1']);
+  });
+
+  it('[F-806][BH-model-534] 조회 전용 권한(model.view만 — DA · 담당 밖) 연결의 편집 → read-only 거부 · 저장 없음 · 기록 없음', async () => {
+    const area = await w.newArea('HR', '조회전용');
+    const c = await TestClient.open({ url: app.url, name: docName(area, 1), cookie: w.tok.viewer, origin: `http://127.0.0.1:${app.port}` });
+    open.push(c);
+    expect(c.readOnly).toBe(true);
+    addEntity(c.doc, { id: 'e-v', name: '몰래' });
+    await waitFor(() => c.of('reject').length > 0, 5000, '거부 알림');
+    expect(c.of('reject')[0]).toMatchObject({ reason: 'read-only' });
+    expect((await w.sql<{ n: string }>('select count(*)::text n from model.ydoc_updates where area_id = $1', [area]))[0]!.n).toBe('0');
+    expect((await workOf(area)).work_st).toBeNull();
   });
 
   it('[BH-model-534] 실제 편집(웹소켓) 한 번 → 커밋 ACK 뒤 기록 doing + 시작일', async () => {

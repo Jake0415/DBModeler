@@ -138,7 +138,7 @@ export interface InstallResult {
 
 /** pg-boss 예약 API 중 설치가 쓰는 것 — 시험은 가짜로 */
 export interface ScheduleBoss {
-  schedule(name: string, cron: string, data: object, options: { tz: string }): Promise<void>;
+  schedule(name: string, cron: string, data: object, options: { tz: string; singletonKey?: string }): Promise<void>;
   unschedule(name: string): Promise<void>;
   getSchedules(): Promise<Array<{ name: string; key?: string; cron?: string }>>;
 }
@@ -152,7 +152,9 @@ export async function syncSchedules(boss: ScheduleBoss, registry: JobRegistry): 
   const scheduled: string[] = [];
   for (const d of registry.list()) {
     if (!d.cron) continue;
-    await boss.schedule(d.name, d.cron, {}, { tz: 'UTC' });
+    // 예약이 넣는 작업({})도 다른 경로로 보낸 작업과 같은 singletonKey(F-570 — exclusive 큐에서 겹치지 않게)
+    const key = d.dedupeKey?.({} as never);
+    await boss.schedule(d.name, d.cron, {}, { tz: 'UTC', ...(key ? { singletonKey: key } : {}) });
     scheduled.push(d.name);
   }
   const plain = new Set(registry.list().filter((d) => !d.cron).map((d) => d.name));

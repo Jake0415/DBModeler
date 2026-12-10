@@ -28,7 +28,7 @@ import { WORK_ACTION, WORK_AUDIT_WHY, workDoneNotifyTo, workSetOutcome } from '.
 /** 쓰기 요청 출처 — 감사 IP · 세션 rev · 요청 id(collab RPC X-Request-Id) */
 export interface WriteOrigin { ip: string | null; rev: number | null; requestId: string }
 
-const MV = schema.modelVersions, SNAP = schema.snapshots, D = schema.documents, H = schema.docHistory, U = schema.users, TM = schema.typeMaps, AREA = schema.areas;
+const MV = schema.modelVersions, SNAP = schema.snapshots, D = schema.documents, H = schema.docHistory, U = schema.users, TM = schema.typeMaps, AREA = schema.areas, SYS = schema.systems;
 
 /**
  * 내부 고정 키(TP2602-02) — collab 고정 · DB freeze_key의 소유자 = 사용자 + 신청 시도. HTTP Idempotency-Key는 사용자별 범위라 원문을 그대로 쓰면
@@ -417,9 +417,12 @@ export class ModelVersionsService {
   /** ③ 고정 칸 기록 + NOTIFY frozen(짧은 트랜잭션 — 조건부: edit · rev = expectedRev(TP2602-01 — 그사이 신청 · 회수) · 칸이 비었거나 같은 시도 · 만료) */
   private async recordFreeze(p: Pre, f: ModelFreezeResult): Promise<void> {
     const at = new Date(f.at);
+    // 칸이 이미 이 시도 키면(이전 시도의 고정을 이어받음 — takeOver) DB 만료를 그대로 둔다(F-565 — 중단 · 재시도 사이 TTL이 바뀌어도 같은 고정의 만료는 움직이지 않음)
+    const exp = freezeExpiresAt(at, this.ttlSec).toISOString();
     await this.db.transaction(async (tx) => {
       const upd = await tx.update(MV).set({
-        frozenSeq: f.seq, frozenHash: f.hash, frozenAt: at, frozenBy: p.me.id, freezeKey: p.fkey, freezeExpiresAt: freezeExpiresAt(at, this.ttlSec),
+        frozenSeq: f.seq, frozenHash: f.hash, frozenAt: at, frozenBy: p.me.id, freezeKey: p.fkey,
+        freezeExpiresAt: sql`case when ${MV.freezeKey} = ${p.fkey} and ${MV.freezeExpiresAt} is not null then ${MV.freezeExpiresAt} else ${exp}::timestamptz end`,
       }).where(and(eq(MV.areaId, p.area.id), eq(MV.ver, p.v.ver), eq(MV.state, 'edit'), eq(MV.rev, p.input.expectedRev),
         sql`(${MV.freezeKey} is null or ${MV.freezeKey} = ${p.fkey} or ${MV.freezeExpiresAt} <= now())`)).returning({ ver: MV.ver });
       if (!upd.length) {
@@ -489,9 +492,11 @@ export class ModelVersionsService {
         const baseS = baseV?.state === 'confirmed' && baseV.snapshotId ? await snapRow(tx, baseV.snapshotId) : null;
         // 적용한 타입 규칙 판(TP2602-06) = 지금 시스템 타입 매핑 rev(저장한 매핑이 없으면 기본 규칙 0) — outputs appliedTypeRulesVer와 같은 규칙
         const [tm] = await tx.select({ rev: TM.rev }).from(TM).where(eq(TM.systemCode, p.area.systemCode));
+        // 사본 스키마 = 저장 트랜잭션 시점 시스템 스키마(F-746 — 미리 검사 때 읽은 값은 고정 ~ 저장 사이 변경과 어긋난다). FOR SHARE로 커밋까지 붙든다
+        const [sysNow] = await tx.select({ schemaName: SYS.schemaName }).from(SYS).where(eq(SYS.code, p.area.systemCode)).for('share');
         const [snap] = await tx.insert(SNAP).values({
           areaId: p.area.id, ver: v.ver, hash: b.hash, body: b.body, seq: f.seq, typeRulesVer: appliedTypeRulesVer(tm ? Number(tm.rev) : null),
-          namingTemplateId: p.system.namingTemplateId, namingTemplateVer: p.system.namingTemplateVer, schemaName: p.system.schemaName,
+          namingTemplateId: p.system.namingTemplateId, namingTemplateVer: p.system.namingTemplateVer, schemaName: sysNow?.schemaName ?? p.system.schemaName,
           baseVer: baseS ? baseS.ver : null, baseHash: baseS ? baseS.hash : null, origin: 'submit', checkVer: c.run.policy.ver, by: me.id,
         }).returning({ id: SNAP.id });
         const baseModel = baseS ? checkModelOf(baseS.body) : null;

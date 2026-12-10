@@ -530,11 +530,15 @@ export class ModelImportsService {
       const purgeAt = sql`now() + interval '30 days'`;
       await tx.update(AREA).set({ deletedAt: sql`now()`, deletedBy: actor.id, purgeAt, rev: (area?.rev ?? 1) + 1 }).where(eq(AREA.id, cb.areaId));
       await tx.update(B).set({ status: 'undone', rev: b.rev + 1, updatedAt: new Date() }).where(eq(B.id, b.id));
+      // F-421 — 영역째 취소도 restore 묶음(문서 쓰기 없음 — 순번 그대로)을 남기고 원래 묶음 undone_by에 적는다(항목 단위 취소 · collab restore와 같은 기록)
+      const restoreId = randomUUID();
+      await tx.insert(CB).values({ id: restoreId, areaId: cb.areaId, ver: cb.ver, kind: 'restore', by: actor.id, seqFrom: Math.max(1, seq), seqTo: Math.max(1, seq) });
+      await tx.update(CB).set({ undoneBy: restoreId }).where(and(eq(CB.id, cb.id), isNull(CB.undoneBy)));
       await audit(tx, actor, origin, {
         act: '모델 엑셀 가져오기 취소', target: `${area?.name ?? ''} (${cb.areaId})`, sysCode: b.systemCode,
-        why: `${b.fileName} · 새 업무 영역째 삭제됨(30일 보관 — 영역 id는 다시 쓰지 않음)`, before: { deletedAt: null }, after: { areaDeleted: true },
+        why: `${b.fileName} · 새 업무 영역째 삭제됨(30일 보관 — 영역 id는 다시 쓰지 않음)`, before: { deletedAt: null }, after: { areaDeleted: true, changeBatchId: restoreId },
       }, '취소하');
-      return { kind: 'done', result: { ...result, areaDeleted: true } };
+      return { kind: 'done', result: { ...result, areaDeleted: true, changeBatchId: restoreId } };
     }).catch(async (e: unknown): Promise<Out> => {
       // 처음 읽을 때는 applied였는데 그사이 원래 RPC가 취소를 커밋했으면 잠금 뒤 최신 상태로 그 취소의 결과(TP2403b-07)
       const done = !p.dryRun && isStale(e) ? await this.undoneResult(actor, origin, b0.id, rev) : null;

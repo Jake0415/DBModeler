@@ -97,6 +97,12 @@ describe('통합: 가져오기 적용 · 취소 — collab 묶음 끝점 이음�
     return areaId;
   }
 
+  /** 그 영역 작업본의 살아 있는 항목 id 전체(엔터티 · 속성 · 관계) */
+  async function liveIdsOf(areaId: string): Promise<Set<string>> {
+    const live = liveItems((await loadDoc(pg.db, areaId, 1))!.doc);
+    return new Set([...live.entities.flatMap((e) => [e.id, ...e.attrs.map((a) => a.id)]), ...live.relations.map((r) => r.id)]);
+  }
+
   /** 다른 DB 연결로 — 그 버전에 갱신 넣기(외래 키 → FOR KEY SHARE) · 버전 행 · 가져오기 묶음 행 FOR UPDATE NOWAIT(lock_timeout 2s) */
   async function probe(areaId: string, ver: number, batchId: string): Promise<Probe> {
     const c = await pg.owner.pool.connect();
@@ -269,7 +275,10 @@ describe('통합: 가져오기 적용 · 취소 — collab 묶음 끝점 이음�
   it('[F-427][F-443][RV-R02] 취소 — 미리 보기 edited[] · alsoRemove로 고른 항목만 함께 지움 · collab에 removeIds를 그대로 넘김(미리 보기와 같은 집합) · 순번이 달라도 판정은 collab', async () => {
     const areaId = await existingArea('취소');
     const { id, rev, t } = await uploadReady(areaId);
+    const pre = await liveIdsOf(areaId);
     expect((await req('POST', `/model-imports/${id}/commit`, { body: { planSeq: 0 }, ifMatch: rev, idem: `c-${id}` })).status).toBe(200);
+    // 가져오기가 만든 항목 전체(엔터티 · 속성 · 관계) — 취소가 지울 후보(F-658)
+    const imported = [...(await liveIdsOf(areaId))].filter((x) => !pre.has(x));
     // 가져온 뒤 동료가 EMP_M의 속성 둘을 고친다(collab이 쓴 것처럼 갱신 · 항목 변경)
     const cur = (await loadDoc(pg.db, areaId, 1))!;
     const emp = liveItems(cur.doc).entities.find((e) => e.phys === t)!;
@@ -300,6 +309,8 @@ describe('통합: 가져오기 적용 · 취소 — collab 묶음 끝점 이음�
     expect(p.removeIds).toContain(a2!.id);
     expect(p.removeIds).not.toContain(a1!.id); // 고친 항목(고르지 않음)은 남김 — collab은 이 집합만 지운다(F-427)
     expect(p.removeIds).not.toContain(emp.id); // 남는 속성의 엔터티도 남김
+    // F-658 — 넘긴 집합 = 가져오기가 만든 항목 전체에서 남기는 것(고르지 않은 고친 속성 a1 · 그 엔터티)만 뺀 것(엔터티 수만이 아니라 id 전체)
+    expect([...p.removeIds].sort()).toEqual(imported.filter((x) => x !== a1!.id && x !== emp.id).sort());
     // F-648: 요약의 지울 것 = 지우는 집합 중 엔터티 수
     const ents = new Set(entitiesMap((await loadDoc(pg.db, areaId, 1))!.doc).keys());
     expect(p.removeIds.filter((x) => ents.has(x)).length).toBe(dry2.body.remove);
@@ -443,7 +454,9 @@ describe('통합: 가져오기 적용 · 취소 — collab 묶음 끝점 이음�
   it('[TP2403b-04][F-427] 작업본을 순번 N에서 읽은 뒤 동료의 N+1 편집 기록이 보여도 — 삭제 집합은 N까지의 문서 · 편집으로(미리 보기와 같은 집합을 collab에 넘김)', async () => {
     const areaId = await existingArea('같은 순번 집합');
     const { id, rev, t } = await uploadReady(areaId);
+    const pre = await liveIdsOf(areaId);
     expect((await req('POST', `/model-imports/${id}/commit`, { body: { planSeq: 0 }, ifMatch: rev, idem: `c-${id}` })).status).toBe(200);
+    const imported = [...(await liveIdsOf(areaId))].filter((x) => !pre.has(x));
     const r2 = (await req('GET', `/model-imports/${id}`)).body.batch as { rev: number };
     const dry = await req('POST', `/model-imports/${id}/undo`, { body: { dryRun: true, alsoRemove: [] }, ifMatch: r2.rev, idem: `d-${id}` });
     expect(dry.status, JSON.stringify(dry.body)).toBe(200);
@@ -462,6 +475,8 @@ describe('통합: 가져오기 적용 · 취소 — collab 묶음 끝점 이음�
     const ents = new Set(liveItems(cur.doc).entities.map((e) => e.id));
     expect(p.removeIds.filter((x) => ents.has(x)).length).toBe(dry.body.remove);
     expect(p.removeIds).toEqual(expect.arrayContaining([emp.id, emp.attrs[0]!.id]));
+    // F-658 — N까지 편집이 없으니 가져오기가 만든 항목 전체(엔터티 · 속성 · 관계 id)를 그대로 넘긴다
+    expect([...p.removeIds].sort()).toEqual([...imported].sort());
     expect(run.body).toMatchObject({ remove: dry.body.remove, seq: dry.body.seq });
   });
 });
