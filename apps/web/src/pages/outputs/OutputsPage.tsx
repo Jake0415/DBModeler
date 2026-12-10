@@ -24,6 +24,9 @@ import { confirmedVerOf, exportAccessOf, hiddenOf } from '../ddl/ddlRules';
 import { ReasonDialog, isReasonRequired } from '../ddl/ReasonDialog';
 import { createExport, downloadExportFile, getCompliance, getExport, listExports, piiCountOf, saveBlob, snapshotDenied, type Compliance, type ExportItem } from '../ddl/outputsPort';
 import type { ExportCreate } from '@neodb/api-client';
+import type { EntitySnap } from '@neodb/model-doc';
+import { typeStr } from '@neodb/rules';
+import { getSnapshot } from '../model-confirm/modelVersionsPort';
 import { meToActor } from '../../session/access';
 import { leaveTree, publishTree, setTreeHandler, type TreeEvent } from '../../shell/treeCmdBus';
 import {
@@ -160,6 +163,20 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     },
   });
   const ents = useMemo(() => compQ.data?.entities ?? [], [compQ.data]);
+  /**
+   * 트리에서 누른 테이블의 시트 본문(목업 P.tbl — 컬럼 6개까지) — 고른 기준의 사본(기존 조회 modelVersionsGetSnapshot · 버전 + 해시, TP3503-R1-02).
+   * 작업본은 사본이 없어(공동 편집 문서) 조회하지 않고 안내만 보인다
+   */
+  const sheetBasis = compQ.data?.basis ?? null;
+  const sheetQ = useQuery({
+    queryKey: ['outputs', 'sheet', areaId, sheetBasis?.ver ?? 0, sheetBasis?.snapshotHash ?? ''],
+    enabled: card === 'tbl' && !!sheet && !!sheetBasis && sheetBasis.kind !== 'work' && !!sheetBasis.snapshotHash,
+    queryFn: async () => {
+      const r = await getSnapshot(api, areaId, sheetBasis!.ver, { hash: sheetBasis!.snapshotHash });
+      if (!r.ok) throw new OutputsError(r.status, r.error);
+      return (r.data.body as { entities?: EntitySnap[] }).entities ?? [];
+    },
+  });
   /** 보낼 선택 — 지금 기준의 목록에 있는 것만, 목록 차례(기준을 바꿔 없어진 테이블은 빠진다) */
   const pickIds = useMemo(() => (scope === 'pick' ? ents.filter((e) => picked.has(e.entityId)).map((e) => e.entityId) : null), [scope, ents, picked]);
   const why = snapPending ? '사본 열람을 확인하는 중' : goWhyOf(card, kind, access, { roles, pickN: pickIds ? pickIds.length : null });
@@ -496,7 +513,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
             </label>
             <div className="section-t">미리보기</div>
             <div className="prev" id="o-prev">
-              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' ? { caption: erdCaptionOf(kind, kind === 'confirmed' ? confVer : area!.version.ver), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: kind === 'confirmed' ? confVer : area!.version.ver, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : snap }) } : null} comp={compQ.data} compPending={compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} sheet={card === 'tbl' ? sheetLabelOf(ents, sheet) : ''} />
+              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' ? { caption: erdCaptionOf(kind, kind === 'confirmed' ? confVer : area!.version.ver), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: kind === 'confirmed' ? confVer : area!.version.ver, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : snap }) } : null} comp={compQ.data} compPending={compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} sheet={card === 'tbl' ? sheetLabelOf(ents, sheet) : ''} cols={card === 'tbl' && sheetLabelOf(ents, sheet) ? sheetColsOf(sheetBasis?.kind === 'work' ? 'work' : sheetQ.data ? sheetQ.data : sheetQ.error ? 'error' : 'loading', sheet!) : null} onColsRetry={() => void sheetQ.refetch()} />
             </div>
             <div className={`banner u-mt-12${note.tone ? ` ${note.tone}` : ''}`} id="o-note">
               <div>
@@ -565,7 +582,18 @@ function sheetLabelOf(ents: ReadonlyArray<{ entityId: string; name: string; phys
   return `시트 ${i + 1}/${ents.length} · ${e.phys ? `${e.phys} ` : ''}${e.name}`;
 }
 
-function Preview(p: { card: CardKey; title: string; verLabel: string; sheet?: string; erd: { caption: string; rows: Array<[string, string]> } | null; comp?: Compliance; compPending: boolean; compError: boolean; onRetry: () => void }) {
+/** 시트 본문 칸(목업 P.tbl 머리) */
+const SHEET_HEAD = ['컬럼명', '논리명', '타입', 'PK', '필수', '기본값', '도메인', '정의'] as const;
+type SheetCols = 'work' | 'loading' | 'error' | string[][];
+
+/** 고른 테이블의 컬럼 줄(목업 P.tbl — 6개까지: 컬럼명 · 논리명 · 타입 · PK · 필수(PK면 Y) · 기본값 · 도메인 · 정의) */
+function sheetColsOf(src: 'work' | 'loading' | 'error' | ReadonlyArray<EntitySnap>, id: string): SheetCols {
+  if (typeof src === 'string') return src;
+  const e = src.find((x) => x.id === id);
+  return (e?.attrs ?? []).slice(0, 6).map((a) => [a.phys || '—', a.name, typeStr(a) || '—', a.pk ? 'Y' : '', a.nn || a.pk ? 'Y' : '', a.defaultValue ?? '', a.dom || '—', a.desc || '']);
+}
+
+function Preview(p: { card: CardKey; title: string; verLabel: string; sheet?: string; cols?: SheetCols | null; onColsRetry?: () => void; erd: { caption: string; rows: Array<[string, string]> } | null; comp?: Compliance; compPending: boolean; compError: boolean; onRetry: () => void }) {
   if (p.erd) {
     // 공식 ERD — 머리(표기 · 배치 · 용지) + 표제란(목업 P.erd · erdTitle)
     return (
@@ -634,13 +662,71 @@ function Preview(p: { card: CardKey; title: string; verLabel: string; sheet?: st
         {p.title} · {p.verLabel}
         {p.sheet ? ` · ${p.sheet}` : ''}
       </div>
-      <table>
-        <tbody>
-          <tr className="er none">
-            <td className="caption muted u-tc">미리보기는 만든 파일에서 확인하세요 — [만들기]로 기관 양식 파일을 만듭니다</td>
-          </tr>
-        </tbody>
-      </table>
+      {p.cols ? (
+        <SheetBody cols={p.cols} onRetry={p.onColsRetry} />
+      ) : (
+        <table>
+          <tbody>
+            <tr className="er none">
+              <td className="caption muted u-tc">미리보기는 만든 파일에서 확인하세요 — [만들기]로 기관 양식 파일을 만듭니다</td>
+            </tr>
+          </tbody>
+        </table>
+      )}
     </>
+  );
+}
+
+/** 트리에서 누른 테이블의 시트 본문(목업 P.tbl) — 불러오는 중 · 실패([다시 시도]) · 작업본 안내 · 컬럼 줄 */
+function SheetBody(p: { cols: SheetCols; onRetry?: (() => void) | undefined }) {
+  const c = p.cols;
+  return (
+    <table>
+      <thead>
+        <tr>
+          {SHEET_HEAD.map((h) => (
+            <th key={h}>{h}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {c === 'loading' ? (
+          <tr className="er none">
+            <td colSpan={SHEET_HEAD.length} className="caption muted u-tc">
+              불러오는 중…
+            </td>
+          </tr>
+        ) : c === 'error' ? (
+          <tr className="er none">
+            <td colSpan={SHEET_HEAD.length} className="caption muted u-tc" role="alert">
+              {failureSentence('컬럼을 불러오지 못했습니다')}{' '}
+              <button type="button" className="btn sm ghost" onClick={p.onRetry}>
+                다시 시도
+              </button>
+            </td>
+          </tr>
+        ) : c === 'work' ? (
+          <tr className="er none">
+            <td colSpan={SHEET_HEAD.length} className="caption muted u-tc">
+              작업본은 컬럼 미리보기가 없습니다 — 컬럼은 모델 화면에서 확인하고, [만들기]로 만든 파일에서 확인하세요
+            </td>
+          </tr>
+        ) : c.length === 0 ? (
+          <tr className="er none">
+            <td colSpan={SHEET_HEAD.length} className="caption muted u-tc">
+              컬럼 없음
+            </td>
+          </tr>
+        ) : (
+          c.map((r, i) => (
+            <tr key={`${r[0]}-${i}`}>
+              {r.map((v, j) => (
+                <td key={SHEET_HEAD[j]}>{v}</td>
+              ))}
+            </tr>
+          ))
+        )}
+      </tbody>
+    </table>
   );
 }

@@ -269,6 +269,55 @@ describe('범위 ‘선택한 테이블’(F-808)', () => {
     await waitFor(() => expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(1));
     expect(sentOf(f, 'POST', EXPORTS)[0]!.body).toMatchObject({ scope: 'pick', entityIds: ['e1'] });
   });
+  it('[TP3503-R1-02] 트리에서 A → B — 미리보기 본문은 B의 컬럼(목업 P.tbl 칸), A의 컬럼은 없다 · 사본은 기존 조회(modelVersionsGetSnapshot)', async () => {
+    const f = await open('/outputs?area=a1');
+    await waitFor(() => expect(bridgeState().data?.entities.length).toBe(2));
+    act(() => {
+      sendTree({ type: 'select', area: 'a1', kind: 'entity', id: 'e1' });
+    });
+    await waitFor(() => expect($('#o-prev tbody').textContent).toContain('EMP_NM'));
+    expect([...document.querySelectorAll('#o-prev thead th')].map((t) => t.textContent)).toEqual(['컬럼명', '논리명', '타입', 'PK', '필수', '기본값', '도메인', '정의']);
+    act(() => {
+      sendTree({ type: 'select', area: 'a1', kind: 'entity', id: 'e2' });
+    });
+    await waitFor(() => expect($('#o-prev .ph').textContent).toContain('DEPT 부서'));
+    await waitFor(() => expect($('#o-prev tbody').textContent).toContain('DEPT_NO'));
+    const body = $('#o-prev tbody').textContent!;
+    expect(body).not.toContain('EMP_NO');
+    expect(body).not.toContain('사원명');
+    const row = [...document.querySelectorAll('#o-prev tbody tr')].map((r) => [...r.querySelectorAll('td')].map((d) => d.textContent));
+    expect(row).toEqual([['DEPT_NO', '부서번호', 'N(4)', 'Y', 'Y', '', '—', '']]);
+    // 확정본 v3 사본 조회 — 해시로 같은 사본(새 API 없음)
+    const snaps = f.sent.filter((s) => new URL(s.url, 'http://x').pathname === '/api/v1/areas/a1/versions/3/snapshot');
+    expect(snaps.length).toBeGreaterThanOrEqual(1);
+    expect(new URL(snaps[0]!.url, 'http://x').searchParams.get('hash')).toMatch(/^sha256:/);
+  });
+
+  it('[TP3503-R1-02] 사본 조회가 실패하면 안내 + [다시 시도] → 컬럼', async () => {
+    await open('/outputs?area=a1', 'tmodin', (f) => {
+      f.queue.snapshot = [{ status: 503, body: { code: 'UNAVAILABLE', message: 'x' } }];
+    });
+    await waitFor(() => expect(bridgeState().data?.entities.length).toBe(2));
+    act(() => {
+      sendTree({ type: 'select', area: 'a1', kind: 'entity', id: 'e2' });
+    });
+    const alert = await screen.findByText(/컬럼을 불러오지 못했습니다/);
+    fireEvent.click(within(alert).getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect($('#o-prev tbody').textContent).toContain('DEPT_NO'));
+  });
+
+  it('[TP3503-R1-02] 작업본 기준이면 사본 조회 없이 안내(작업본 컬럼은 모델 화면에서)', async () => {
+    const f = await open('/outputs?area=a1');
+    fireEvent.change($('#o-ver'), { target: { value: 'work' } });
+    await waitFor(() => expect(bridgeState().data?.entities.length).toBe(2));
+    act(() => {
+      sendTree({ type: 'select', area: 'a1', kind: 'entity', id: 'e2' });
+    });
+    await waitFor(() => expect($('#o-prev .ph').textContent).toContain('DEPT 부서'));
+    expect($('#o-prev tbody').textContent).toContain('작업본');
+    expect(f.sent.some((s) => new URL(s.url, 'http://x').pathname.endsWith('/snapshot'))).toBe(false);
+  });
+
   it('[OUT-R04] 트리에서 고른 테이블이 지금 고른 버전에 없으면 안내만(목업 ‘이 테이블은 지금 고른 버전에 없습니다’)', async () => {
     await open('/outputs?area=a1');
     await waitFor(() => expect(bridgeState().data?.entities.length).toBe(2));

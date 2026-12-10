@@ -439,6 +439,19 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
         f.exports.unshift(exportItem({ id, kind: 'ddl', ver: c.basis.ver, basisKind: c.basis.kind as 'confirmed' | 'review', docId: c.basis.docId, snapshotHash: c.basis.snapshotHash!, fileName: name, preset: b.preset, piiCols: pii, reason: b.reason }));
         return new Response(String.fromCharCode(0xfeff) + d.text, { status: 200, headers: { 'content-type': 'application/sql; charset=utf-8', 'content-disposition': contentDisposition(name), 'x-export-id': id } });
       }
+      // 602 modelVersionsGetSnapshot — 그 버전 · 해시의 확정본 · 제출 사본(작업본은 사본이 없음). body = model-doc Snapshot(엔터티 · 속성)
+      const snapM = /^\/api\/v1\/areas\/([^/]+)\/versions\/([0-9]+)\/snapshot$/.exec(path);
+      if (snapM && snapM[1] === f.area.id && method === 'GET') {
+        const r = take('snapshot');
+        if (r) return r;
+        const ver = Number(snapM[2]);
+        const hash = q.get('hash');
+        const c = Object.values(f.copies).find((x) => x.basis.kind !== 'work' && x.basis.ver === ver && (!hash || x.basis.snapshotHash === hash));
+        if (!c) return notFound;
+        if (c.hidden) return forbiddenCopy(c.hidden.step);
+        const entities = live(c.model).map((e) => ({ ...e, ref: null, imp: null, attrs: e.attrs.filter((a) => !a.del).map((a) => ({ dom: null, imp: null, ...a })) }));
+        return { status: 200, body: { body: { schemaVer: 1, entities, relations: [], views: [], memos: [] }, docId: c.basis.docId, kind: c.basis.kind === 'confirmed' ? 'confirmed' : 'review', meta: { areaId: f.area.id, at: '2026-12-01T00:00:00.000Z', baseHash: null, baseVer: null, by: 'u1' } } };
+      }
       if (path === `/api/v1/areas/${f.area.id}/compliance` && method === 'GET') {
         const r = take('compliance');
         if (r) return r;
