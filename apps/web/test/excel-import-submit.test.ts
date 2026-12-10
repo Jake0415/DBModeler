@@ -36,6 +36,10 @@ let onCommit: (() => void) | undefined;
 /** 다음 /auth/me 한 번을 이 약속이 풀릴 때 tda로 답한다(엑셀 계정 확인을 붙잡아 둠 — TP3106-R3-02). 받은 요청의 취소 신호를 적는다 */
 let meHold: Promise<void> | null = null;
 let meHoldSignal: AbortSignal | null | undefined;
+/** meNow 계정의 역할을 바꿔 답한다(같은 id · 역할 변경 — TP3106-R4-02) */
+let rolesNow: Me['roles'] | null = null;
+/** 있으면 최근 업로드 ‘내 것’ 응답을 이 약속이 풀릴 때까지 늦춘다 */
+let listMeHold: Promise<void> | null = null;
 /** 2단계 — 엑셀 파일 고르기 */
 async function pickXlsx() {
   const input = await findEl<HTMLInputElement>('#file-in');
@@ -60,10 +64,17 @@ function setup(meId = 'tmod', path = '/excel-import?resume=b-7', prep?: (f: Fake
       const h = meHold;
       meHold = null;
       meHoldSignal = init?.signal;
-      return h.then(() => ({ status: 200, body: meOf('tda') }));
+      const roles = rolesNow ?? meOf('tda').roles;
+      return h.then(() => ({ status: 200, body: { ...meOf('tda'), roles } }));
     }
-    if (p === '/api/v1/auth/me' && meNow) return { status: 200, body: meOf(meNow) };
-    return f.responder(url, init);
+    if (p === '/api/v1/auth/me' && meNow) return { status: 200, body: { ...meOf(meNow), ...(rolesNow ? { roles: rolesNow } : {}) } };
+    const listed = f.responder(url, init);
+    // 최근 업로드 ‘내 것’ — 서버처럼 내 묶음만, listMeHold가 있으면 풀릴 때까지 늦춘다
+    if (p === '/api/v1/dict-batches' && (init?.method ?? 'GET') === 'GET' && new URL(url, 'http://x').searchParams.get('who') === 'me') {
+      const mine = { status: 200, body: { items: f.recent.filter((b) => b.by === meId), nextCursor: null } };
+      return listMeHold ? listMeHold.then(() => mine) : mine;
+    }
+    return listed;
   }, undefined, undefined, { appApi, ...(onCommit ? { onCommit } : {}) });
   return f;
 }
@@ -101,6 +112,8 @@ beforeEach(() => {
   onCommit = undefined;
   meHold = null;
   meHoldSignal = undefined;
+  rolesNow = null;
+  listMeHold = null;
 });
 afterEach(() => {
   cleanup();
@@ -458,6 +471,82 @@ describe('6단계 — 신청 · 바구니로 보내기 · 실패', () => {
     expect(loc()).toBe('/dictionary');
     expect(submits(f).length).toBe(0);
     expect(toasts()).not.toContain('다른 탭에서 사용자가 바뀌었습니다');
+  });
+
+  /** DA(excel.viewall)가 자기 묶음을 이어서 작업 — 최근 업로드에 남의 묶음도 보인다. 6단계까지 */
+  async function daReady6() {
+    const f = setup('tda', undefined, (x) => {
+      x.state.batch = ready({ by: 'tda', byName: '시험 DA' });
+      x.recent = [x.state.batch, batchOf({ id: 'b-9', no: 'UP-2026-0099', status: 'ready', state: '임시 저장', by: 'tmodin', fileName: '남의_용어.xlsx' })];
+    });
+    await waitFor(() => expect(lists(f)).toEqual(['all']));
+    return ready6(f);
+  }
+  const lists = (f: FakeBatches) => sentTo(f, 'GET', /^\/api\/v1\/dict-batches$/).map((s) => new URL(s.url, 'http://x').searchParams.get('who'));
+  /** 1단계(방식 · 종류)로 돌아가 최근 업로드 표를 연다 */
+  const openRecent = async () => {
+    fireEvent.click(await findEl('[data-goto="1"]'));
+    return findEl('#recent');
+  };
+
+  it('[TP3106-R4-02] 같은 id의 excel.viewall이 회수되면 신청 전 확인 뒤 다른 사람의 최근 업로드가 바로 사라지고(목록 응답 전) 권한을 새 역할로 판정한다', async () => {
+    const f = await daReady6();
+    view!.queryClient.setQueryData(['probe'], 'DA');
+    meNow = 'tda';
+    rolesNow = ['modeler'];
+    let release!: () => void;
+    listMeHold = new Promise<void>((r) => (release = r));
+    fireEvent.click($('#to-basket')!);
+    await waitFor(() => expect(view!.queryClient.getQueryData<Me>(ME_QUERY_KEY)!.roles).toEqual(['modeler']));
+    await waitFor(() => expect(lists(f)).toEqual(['all', 'me']));
+    // 목록 응답이 아직 없어도 이전 권한(전체 보기)의 목록은 남지 않는다
+    expect((await openRecent()).textContent).not.toContain('UP-2026-0099');
+    // 공용 처리(D-056) — 나 밖 캐시를 비운다
+    expect(view!.queryClient.getQueryData(['probe'])).toBeUndefined();
+    release();
+    await waitFor(() => expect($('#recent')!.textContent).toContain('UP-2026-0007'));
+    expect($('#recent')!.textContent).not.toContain('UP-2026-0099');
+    // 계정은 그대로 — 사용자 바뀜 화면이 아니고, 사전 신청 권한이 남아 보내던 일은 이어진다
+    expect($('#actor-gone')).toBeNull();
+    await waitFor(() => expect(toasts()).toContain('바구니에 2건 담음'));
+  });
+
+  it('[TP3106-R4-02] 같은 id의 사전 신청 권한이 회수되면 신청 전 확인에서 멈춘다 — 신청 · 바구니를 보내지 않고 조회 전용', async () => {
+    const f = await daReady6();
+    meNow = 'tda';
+    rolesNow = ['auditor'];
+    fireEvent.click(nextBtn());
+    await waitFor(() => expect(toasts()).toContain('조회 전용'));
+    expect(submits(f).length).toBe(0);
+    expect($('#actor-gone')).toBeNull();
+    expect((await openRecent()).textContent).not.toContain('UP-2026-0099');
+    expect(readBasket(localStorage, 'tda').items).toEqual([]);
+  });
+
+  it('[TP3106-R4-02] 신청 전 확인의 정체(id · 역할 · 범위)가 그대로면 공용 캐시를 비우지 않고 그대로 신청한다', async () => {
+    const f = await daReady6();
+    view!.queryClient.setQueryData(['probe'], 'DA');
+    meNow = 'tda';
+    f.submitAnswer = [{ status: 500, body: { code: 'INTERNAL', message: '오류' } }];
+    fireEvent.click(nextBtn());
+    await waitFor(() => expect(submits(f).length).toBe(1));
+    expect(view!.queryClient.getQueryData(['probe'])).toBe('DA');
+    expect(lists(f)).toEqual(['all']);
+    expect((await openRecent()).textContent).toContain('UP-2026-0099');
+  });
+
+  it('[TP3106-R4-02] 역할이 바뀐 확인 응답도 엑셀을 떠난 뒤에 오면 버린다 — 공용 나 캐시 그대로', async () => {
+    await daReady6();
+    let release!: () => void;
+    meHold = new Promise<void>((r) => (release = r));
+    rolesNow = ['modeler']; // 붙잡아 둔 확인 응답만 새 역할 — 떠난 뒤의 세션 확인은 보통 응답(DA)
+    fireEvent.click(nextBtn());
+    await waitFor(() => expect(meHold).toBeNull());
+    view!.go('/dictionary');
+    expect(meHoldSignal?.aborted).toBe(true);
+    release();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(view!.queryClient.getQueryData<Me>(ME_QUERY_KEY)!.roles).toEqual(['da']);
   });
 
   it('[BH-excel-import-126][TP3106-R3-03] 사용 중지 사유 저장을 기다리는 중 계정이 바뀌어 검토 단계가 내려가도 사유를 보내지 않는다', async () => {

@@ -140,24 +140,27 @@ export function createAppApi(qc: QueryClient, fetchFn?: typeof fetch): ApiClient
 
 export type ActorRecheck = { kind: 'changed'; me: Me } | { kind: 'same' } | { kind: 'failed' };
 
+/** 거절된 요청들에 실어 보낸 계정 id — 헤더가 없던 요청은 null */
+type SentActors = ReadonlyArray<string | null>;
+
 /**
  * 거절 뒤 다시 확인 — /auth/me로 지금 계정을 읽는다.
  * - 실패(401 · 403 · 네트워크): 나 조회를 무효화한다 → 세션 확인(SessionGate)이 로그인 · 오류 화면 갈래로 보낸다.
  * - 계정 id가 바뀜: D-056 처리(applyIdentity → 나 밖 캐시 비움 · epoch 올림) 뒤 나 캐시를 새 계정으로.
  * - 같은 계정(헤더 빠짐 등): 정체(역할 · 범위)만 맞추고 'same'.
- * 바뀜 판정의 앞 계정: sent(거절된 요청들에 실어 보낸 계정 id — 셸) → 없으면 나 캐시 → 없으면 prevId(호출부가 아는 계정).
+ * 바뀜 판정의 앞 계정: sent(거절된 요청들에 실어 보낸 계정 id — 셸) 전체, 하나라도 지금 계정과 다르면 바뀜.
+ * 헤더가 없던 요청(null) · sent가 없는 호출은 확인을 시작할 때의 나 캐시 → 없으면 prevId(호출부가 아는 계정)로 본다.
+ * sent는 **응답을 받은 뒤** 읽는다 — 기다리는 사이 묶인 거절도 판정에 든다(TP3106-R4-01). 함수면 그때 한 번 부른다(셸이 묶음을 닫는 자리).
  * 보낸 계정 기준이라, 다른 확인이 나 캐시를 먼저 새 계정으로 바꿔 둔 뒤 도착한 늦은 거절도 ‘바뀜’이다(TP3106-R3-02 · T-P3-003 · D-056).
  * 정체 전환(나 밖 캐시 비움 · epoch)은 나 캐시 기준 — 캐시가 이미 새 계정이면 다시 비우지 않는다.
  */
 export async function recheckActor(
   api: ApiClient,
   qc: QueryClient,
-  opts: { prevId?: string; sent?: ReadonlyArray<string | null>; signal?: AbortSignal } = {},
+  opts: { prevId?: string; sent?: SentActors | (() => SentActors); signal?: AbortSignal } = {},
 ): Promise<ActorRecheck> {
-  // 앞 계정 = 보낸 계정, 없으면 나 캐시, 없으면(로그인 화면은 캐시를 비운 채 셸 밖) 호출부가 아는 계정(TP3003-R1-01)
-  const cached = qc.getQueryData<Me>(ME_QUERY_KEY)?.id;
-  const sent = (opts.sent ?? []).filter((x): x is string => !!x);
-  const before = sent.length ? sent : [cached ?? opts.prevId].filter((x): x is string => !!x);
+  // 보낸 계정을 모르는 거절의 앞 계정 = 나 캐시, 없으면(로그인 화면은 캐시를 비운 채 셸 밖) 호출부가 아는 계정(TP3003-R1-01)
+  const prevId = qc.getQueryData<Me>(ME_QUERY_KEY)?.id ?? opts.prevId;
   // 신호가 없으면 던지지 않는다 — 네트워크 실패도 ok: false(api-client). 신호로 끊으면 호출부가 받는다
   const r = await api.call('authGetMe', opts.signal ? { signal: opts.signal } : {});
   // 응답이 도착한 뒤 · 처리 전에 끊겼으면(화면을 떠남) 무효화 · 계정 전환 · 캐시 기록 전에 끝낸다(TP3003-R2-01 · TP108-03).
@@ -167,7 +170,8 @@ export async function recheckActor(
     void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
     return { kind: 'failed' };
   }
-  const changed = !before.length || before.some((id) => id !== r.data.id);
+  const sent = typeof opts.sent === 'function' ? opts.sent() : opts.sent;
+  const changed = (sent?.length ? sent : [null]).some((id) => (id || prevId) !== r.data.id);
   // 나 캐시가 다른 계정이면(캐시가 없으면 판정대로) 정체 전환(epoch 올림) — 같으면 정체(역할 · 범위)만 맞춘다
   const cachedNow = qc.getQueryData<Me>(ME_QUERY_KEY)?.id;
   const cacheMoved = cachedNow ? cachedNow !== r.data.id : changed;

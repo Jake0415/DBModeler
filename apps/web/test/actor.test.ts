@@ -243,6 +243,26 @@ describe('③ 거절 감지 · 다시 확인', () => {
     expect(got).toEqual(['tmodin', null]);
   });
 
+  it('[TP3106-R4-01] recheckActor — /auth/me를 기다리는 사이 묶인 거절의 계정까지 응답을 받은 뒤 판정한다(하나라도 다르면 changed) · 헤더 없는 거절은 확인을 시작할 때의 나 캐시 기준', async () => {
+    const run = async (cached: string, sent: Array<string | null>, late: string | null) => {
+      const qc = new QueryClient();
+      qc.setQueryData(ME_QUERY_KEY, meOf(cached));
+      const api = createAppApi(qc, async () => {
+        sent.push(late); // 확인 대기 중에 다른 거절이 도착
+        return json(200, meOf('tda'));
+      });
+      return (await recheckActor(api, qc, { sent })).kind;
+    };
+    // 첫 거절은 헤더 없음 · 나 캐시는 이미 새 계정 — 뒤따른 거절의 계정이 다르다
+    expect(await run('tda', [null], 'tmodin')).toBe('changed');
+    expect(await run('tda', ['tda'], 'tmodin')).toBe('changed');
+    // 첫 거절(헤더 없음)은 앞 계정 화면의 것 — 뒤따른 거절이 지금 계정이어도 바뀜
+    expect(await run('tmodin', [null], 'tda')).toBe('changed');
+    // 모두 지금 계정이면 같은 계정
+    expect(await run('tda', [null], 'tda')).toBe('same');
+    expect(await run('tda', [null], null)).toBe('same');
+  });
+
   it('[TP3106-R3-02] recheckActor — 판정은 거절된 요청을 보낸 때의 계정 id 기준: 나 캐시가 이미 새 계정이어도 changed(캐시는 다시 비우지 않음)', async () => {
     const qc = new QueryClient();
     const api = createAppApi(qc, async () => json(200, meOf('tda')));
@@ -313,6 +333,35 @@ describe('③ 화면 흐름 — 셸(ActorMismatchWatch)', () => {
     // 안내는 셸 한 번만 — 화면 자체 실패 문구(서버 문구 · ‘바꾸지 않았습니다’)를 함께 내지 않는다(TP3003-02)
     expect(screen.queryByText(/이 화면을 연 뒤 로그인한 계정이 바뀌었습니다/)).toBeNull();
     expect(screen.getAllByText(ACTOR_SAME_TEXT)).toHaveLength(1);
+  });
+
+  it('[TP3106-R4-01] 확인을 기다리는 중 다른 계정의 두 번째 409가 도착하면(첫 거절은 헤더 없음) 첫 화면 이동 · 계정 변경 안내', async () => {
+    const f = fakeAuth(meOf('tda'));
+    let hold: Promise<void> | null = null;
+    let asked = 0;
+    const responder: Responder = (url, init) => {
+      if (hold && url.endsWith('/auth/me')) {
+        asked++;
+        return hold.then(() => ({ status: 200, body: meOf('tda') }));
+      }
+      return f.responder(url, init);
+    };
+    renderApp('/mypage#security', responder, undefined, undefined, { appApi: true });
+    await screen.findByLabelText('지금 비밀번호');
+    let release!: () => void;
+    hold = new Promise<void>((r) => (release = r));
+    const refused = watchActorFetch(async () => json(409, MISMATCH));
+    // 첫 거절 — 헤더 없음 → 다시 확인 시작(응답 대기)
+    await refused('/api/v1/x', { method: 'POST' });
+    await waitFor(() => expect(asked).toBe(1));
+    // 기다리는 사이 앞 계정(tmodin)으로 보낸 요청의 거절
+    await refused('/api/v1/y', { method: 'POST', headers: { [ACTOR_HEADER]: 'tmodin' } });
+    expect(asked).toBe(1);
+    hold = null;
+    release();
+    await waitFor(() => expect(location()).toBe('/'));
+    expect(await screen.findByText(actorChangedText(meOf('tda')))).toBeTruthy();
+    expect(screen.queryByText(ACTOR_SAME_TEXT)).toBeNull();
   });
 });
 

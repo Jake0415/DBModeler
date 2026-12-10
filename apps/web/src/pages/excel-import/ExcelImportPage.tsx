@@ -9,6 +9,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragE
 import { Navigate, useLocation, useNavigate } from 'react-router';
 import { DICT_BATCH_HEADER_SPECS, DICT_BATCH_NO_RE, DICT_BATCH_POLL_MS, type DictBatchKind, type DictBatchMode, type DictRowValues } from '@neodb/domain';
 import { mapHeaders, type HeaderSpec } from '@neodb/rules';
+import type { Me } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
 import { canNow } from '../../session/access';
 import { authRedirect } from '../../session/authRedirect';
@@ -93,7 +94,7 @@ import { addRows } from '../dictionary/request/basket';
 import { updateBasketNow } from '../dictionary/request/basketStore';
 import { useQueryClient } from '@tanstack/react-query';
 import { actorRefused, holdActorChange } from '../../session/actor';
-import { ME_QUERY_KEY } from '../../session/sessionIdentity';
+import { identityOf, ME_QUERY_KEY } from '../../session/sessionIdentity';
 import { pageReload } from '../../shell/reload';
 import './excel-import.css';
 
@@ -178,7 +179,9 @@ export function ExcelImportPage() {
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState<string | null>(null);
   const [redirect, setRedirect] = useState<string | null>(null);
-  const [recent, setRecent] = useState<DictBatch[] | null>(null);
+  /** 최근 업로드 + 받은 범위(전체 보기였나) — 지금 권한(viewAll)과 다른 범위로 받은 목록은 그리지 않는다(권한 회수 때 남의 묶음이 남지 않게, TP3106-R4-02) */
+  const [recentOf, setRecent] = useState<{ all: boolean; items: DictBatch[] } | null>(null);
+  const recent = recentOf && recentOf.all === viewAll ? recentOf.items : null;
   const fileIn = useRef<HTMLInputElement>(null);
   const pollGen = useRef(0);
   const mounted = useRef(true);
@@ -217,7 +220,7 @@ export function ExcelImportPage() {
     let live = true;
     void port.list(viewAll ? 'all' : 'me', 4).then((r) => {
       if (!live) return;
-      setRecent(r.ok ? r.data.items.slice(0, 4) : []);
+      setRecent({ all: viewAll, items: r.ok ? r.data.items.slice(0, 4) : [] });
     });
     return () => {
       live = false;
@@ -622,7 +625,8 @@ export function ExcelImportPage() {
   /**
    * 신청 · 바구니로 보내기 전 — 다른 탭에서 계정이 바뀌었으면 사용자 바뀜 상태로(BH-126 — 목업 liveRoleChanged). true면 보내지 않는다.
    * 이 확인은 공용 나 캐시를 직접 바꾸지 않는다(TP3106-R3-02): 바뀜을 알면 이 화면을 잠그고 나 조회를 무효화해, 계정 전환(D-056 — 나 밖 캐시 비움 ·
-   * epoch)은 세션 확인 한 곳(useMe → applyIdentity)이 한다. 화면을 떠나면 진행 중인 확인을 취소하고(meCheck) 늦은 응답은 버린다.
+   * epoch)은 세션 확인 한 곳(useMe → applyIdentity)이 한다. 같은 id의 역할 · 범위 변경도 같은 길로 맞춘다(TP3106-R4-02).
+   * 화면을 떠나면 진행 중인 확인을 취소하고(meCheck) 늦은 응답은 버린다.
    */
   const meCheck = useRef<AbortController | null>(null);
   const actorMoved = async (): Promise<boolean> => {
@@ -639,9 +643,25 @@ export function ExcelImportPage() {
       void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
       return false;
     }
-    if (r.data.id === openedBy) return false;
-    enterGone(r.data, true);
-    void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
+    if (r.data.id !== openedBy) {
+      enterGone(r.data, true);
+      void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
+      return true;
+    }
+    // 정체 서명(id · 역할 · 담당 시스템 · 구분 — 공용 처리와 같은 비교)까지 같으면 그대로 보낸다
+    if (identityOf(r.data) === identityOf(qc.getQueryData<Me>(ME_QUERY_KEY) ?? me)) return false;
+    // 같은 계정인데 역할 · 범위가 바뀜 — 공용 세션 재확인(useMe → applyIdentity)을 마친 뒤 새 역할로 다시 판정한다(TP3106-R4-02)
+    await qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
+    if (!mounted.current || goneRef.current) return true;
+    const st = qc.getQueryState<Me>(ME_QUERY_KEY);
+    // 재확인 실패 — 세션 확인 갈래(로그인 · 오류 화면)로 간다
+    if (!st?.data || st.status === 'error') return true;
+    if (st.data.id !== openedBy) {
+      enterGone(st.data, true);
+      return true;
+    }
+    if (canNow(st.data, 'dict.request', today)) return false;
+    toast(`조회 전용 — ${RO_REASON}`, 'info');
     return true;
   };
   /** 다른 탭에서 이 묶음이 바뀜(BH-125) — 지금 상태를 읽어 알린다 */
