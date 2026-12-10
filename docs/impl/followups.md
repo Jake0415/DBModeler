@@ -971,3 +971,6 @@
 | F-963 | 낮음 | [속도] T-P3-018 재리뷰 4 followup 후보 — apps/web/test/standardize/page.test.ts 660 고정 30ms 대기 대신 목록 반영 · 보관 미리보기 호출 수 증가를 기다려 재보관을 직접 검증 | T-P3-018 재리뷰 4 | 표준 맞추기 다음 FE |
 | F-964 | 중간 | [속도] T-P3-705 재리뷰 1 TP3705-R1-02 — e2e/behaviors/shell-p3.spec.ts 171 정리 루프가 앞 시험이 만든 문서 밖 시드 문서도 승인할 수 있음 → BH-_shell-009 시험이 직접 준비한 문서만 바꾸게 격리 | T-P3-705 재리뷰 1 | 706 |
 | F-965 | 낮음 | [속도] T-P3-036 수정 3 — 목업 줄 번호로 문구를 읽는 시험(packages/domain messages-mockup · work-state, messages.ts mockup.line)은 목업이 바뀔 때마다 깨짐 → 줄 번호 대신 근거 문자열 · 표지로 찾고 글자 단위 비교는 유지 | T-P3-036 수정 3 | P6 |
+| F-966 | 낮음 | [속도] T-P3-101 보고 — domain error.import.blocked 문구(‘파일 전체를 막는 오류’) 중립화는 apps/api openapi.json 예시와 함께 바꿔야 함 — 서버 detail.gate는 이미 맞음(F-386), 화면 문구는 gate로 | T-P3-101 | 103 · 303 |
+| F-967 | 중간 | [속도] T-P3-101 판단 — 사전 엑셀 일괄 파일 안 같은 이름 · 코드값 겹침은 ‘앞 행이 이김’(10만 행 스트리밍). 목업 첫 판정은 두 행 모두 오류로 보일 수 있음 → 105 화면 단언에서 차이 나면 조정자 판단 | T-P3-101 | 105 |
+| F-968 | 중간 | [속도] T-P3-008 보고 — 남은 계약 칸: F-400(0003 search_extra_of가 ASCII 공백만 지워 NBSP 금칙어 검색 누락 — 마이그레이션) · F-934 fcha 10자리 이상(계약 maximum ↔ 파서 9자리) · F-935 history after 문구 · F-938 rulesVerAtSubmit 계약 문구(서버는 사전도 실음) | T-P3-008 | 004(다음 계약) |
