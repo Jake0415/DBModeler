@@ -17,12 +17,14 @@ import { useToast } from '../../shell/Toast';
 import { useIdempotency } from '../../lib/idempotency';
 import { useDocTitle } from '../useDocTitle';
 import { DICT_NEED } from '../dictionary/DictionaryPage';
+import { saveBlob } from '../ddl/outputsPort';
 import { dictBatchPort } from './dictBatchPort';
 import {
   CANCELLED,
   CHIP_ORDER,
   DROP_LATE,
   KINDS,
+  MISSING_HINT,
   MODE_LOCKED,
   RO_REASON,
   STAGES,
@@ -43,6 +45,7 @@ import {
   mapNote,
   mapOk,
   mapRows,
+  missingText,
   modeFromParam,
   newBatchToast,
   nextDisabled,
@@ -112,13 +115,18 @@ export function ExcelImportPage() {
   const fileIn = useRef<HTMLInputElement>(null);
   const pollGen = useRef(0);
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
+  // StrictMode는 effect를 정리 → 다시 설정한다 — 설정 때 true로 되돌려야 응답을 버리지 않는다(TP3104-01)
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
       mounted.current = false;
       pollGen.current++;
-    },
-    [],
-  );
+    };
+  }, []);
+  /** 지금 고른 파일 · 종류 · 방식 — 늦게 온 올리기 응답을 가려낸다(TP3104-04) */
+  const nowRef = useRef({ file, kind, mode });
+  nowRef.current = { file, kind, mode };
+  const [cancelling, setCancelling] = useState(false);
   /** 저장된 묶음(검증을 마친 임시 저장) — 방식 · 종류를 바꾸지 않는다 */
   const saved = batch && batch.status === 'ready' ? batch : null;
 
@@ -230,7 +238,8 @@ export function ExcelImportPage() {
   /* ---- 방식 · 종류 ---- */
   const chooseMode = (m: DictBatchMode) => {
     if (m === mode) return;
-    if (saved && canWrite) {
+    // 저장된 묶음의 방식은 권한과 상관없이 잠근다(그 묶음을 다시 쓰므로 — TP3104-07)
+    if (saved) {
       toast(MODE_LOCKED, 'info');
       return;
     }
@@ -272,6 +281,16 @@ export function ExcelImportPage() {
     setHm(null);
     setCur(2);
   };
+  /** failed 처리 — 필수 열 빠짐(HEADER_MISSING)은 매핑으로 고칠 수 있어 파일을 두고 3단계에서 고친다(계약 PUT mapping은 failed에서도 받음) */
+  const failed = (b: DictBatch, h: HeaderMapLite | null) => {
+    if (b.errorCode === 'HEADER_MISSING' && h) {
+      setBatch(b);
+      setHm(h);
+      setCur(3);
+      return;
+    }
+    fail(b);
+  };
   /** 올리기(202) — 실패면 배너 · 공통 화면, 성공이면 묶음 */
   const upload = async (): Promise<DictBatch | null> => {
     if (!file) return null;
@@ -279,6 +298,9 @@ export function ExcelImportPage() {
     const r = await port.upload({ file, kind, mode, idempotencyKey: key });
     uploadIdem.settle(r);
     if (!mounted.current) return null;
+    // 기다리는 사이 파일 · 종류 · 방식을 바꿨으면 그 응답은 버린다
+    const now = nowRef.current;
+    if (now.file !== file || now.kind !== kind || now.mode !== mode) return null;
     if (r.ok) {
       setBatch(r.data);
       return r.data;
@@ -324,7 +346,7 @@ export function ExcelImportPage() {
         if (h) setHm(h);
       },
     );
-    if (res?.b.status === 'failed') fail(res.b);
+    if (res?.b.status === 'failed') failed(res.b, res.h);
   };
   /** ④ 검증이 끝날 때까지 → ⑤ */
   const validate = async (b: DictBatch) => {
@@ -335,7 +357,7 @@ export function ExcelImportPage() {
     );
     if (!res || curRef.current !== 4) return;
     if (res.b.status === 'failed') {
-      fail(res.b);
+      failed(res.b, res.h);
       return;
     }
     setCur(5);
@@ -367,8 +389,10 @@ export function ExcelImportPage() {
   /* ---- 단계 이동 ---- */
   const [focusHead, setFocusHead] = useState(0);
   const headRef = useRef<HTMLHeadingElement | null>(null);
+  const curStepRef = useRef<HTMLSpanElement | null>(null);
+  // 제목이 없는 단계(2단계 등)면 단계 막대의 현재 단계 표시로(TP3104-06)
   useEffect(() => {
-    if (focusHead) headRef.current?.focus();
+    if (focusHead) (headRef.current ?? curStepRef.current)?.focus();
   }, [focusHead]);
   const goto = (k: XStep) => {
     pollGen.current++;
@@ -387,7 +411,8 @@ export function ExcelImportPage() {
       setBusy(true);
       try {
         const b = batch ?? (await upload());
-        if (!b) return;
+        // 기다리는 사이 [이전] 등으로 단계를 떠났으면 넘기지 않는다
+        if (!b || curRef.current !== 2) return;
         setCur(3);
         if (!hm) await readHeaders(b);
       } finally {
@@ -399,8 +424,19 @@ export function ExcelImportPage() {
       setBusy(true);
       try {
         let b = batch && batch.status !== 'discarded' ? batch : await upload();
-        if (!b) return;
-        if (Object.keys(ov).length && b.status !== 'failed') {
+        if (!b || curRef.current !== 3) return;
+        if (Object.keys(ov).length) {
+          // 계약: 열 매핑은 ready · failed에서만(읽는 중이면 409) — 읽기가 끝날 때까지 기다린 뒤 보낸다
+          if (b.status === 'reading') {
+            const res = await poll(b.id, (x) => x.status !== 'reading', (x) => setBatch(x));
+            if (!res || curRef.current !== 3) return;
+            b = res.b;
+            if (b.status === 'failed' && b.errorCode !== 'HEADER_MISSING') {
+              fail(b);
+              return;
+            }
+          }
+          if (b.status !== 'ready' && b.status !== 'failed') return;
           const r = await port.mapping(b.id, b.rev, Object.fromEntries(Object.entries(ov).map(([i, k]) => [String(i), k])));
           if (!mounted.current) return;
           if (!r.ok) {
@@ -410,7 +446,7 @@ export function ExcelImportPage() {
           b = r.data;
           setBatch(b);
           setOv({});
-        }
+        } else if (b.status === 'failed') return; // 필수 열을 고르기 전에는 검증하지 않는다(단추도 흐리게)
         setCur(4);
         focusChips.current = true;
         setBusy(false);
@@ -422,13 +458,37 @@ export function ExcelImportPage() {
     }
     if (cur === 5 && canWrite) setCur(6);
   };
+  /** [취소] — 서버가 이미 끝냈어도 취소를 보내고, 응답을 받은 뒤에만 알리고 돌아간다. 거절(409 · 403)이면 이유를 보이고 검증을 계속 지켜본다(TP3104-03) */
   const cancelValidate = async () => {
-    pollGen.current++;
+    if (cancelling) return;
     const b = batch;
-    setCur(3);
-    setBatch(null);
-    toast(CANCELLED, 'info');
-    if (b && b.status === 'reading') await port.discard(b.id, b.rev);
+    const back = () => {
+      setCur(3);
+      setBatch(null);
+      toast(CANCELLED, 'info');
+    };
+    pollGen.current++;
+    if (!b || b.status === 'discarded') return back();
+    setCancelling(true);
+    const r = await port.discard(b.id, b.rev);
+    if (!mounted.current) return;
+    setCancelling(false);
+    if (r.ok) return back();
+    if (r.status !== 403 && handleAuth(r.status, r.error)) return;
+    toast(failureSentence('검증을 취소하지 못했습니다', r.error), 'danger');
+    if (curRef.current === 4) void validate(b);
+  };
+  /** [빈 양식] — 고른 종류의 빈 양식 XLSX(계약 dict-exports scope blank) */
+  const downloadBlank = async () => {
+    const r = await port.blank(kind);
+    if (!mounted.current) return;
+    if (!r.ok) {
+      if (!handleAuth(r.status, r.error)) toast(failureSentence('빈 양식을 내려받지 못했습니다', r.error), 'danger');
+      return;
+    }
+    const name = r.fileName ?? blankFormName(kind);
+    saveBlob(r.data, name);
+    toast(`${name} 내려받음 — 안내·목록 시트 포함`, 'success');
   };
 
   if (redirect) return <Navigate to={redirect} replace />;
@@ -461,6 +521,8 @@ export function ExcelImportPage() {
   const gridCols = kind === 'term' ? (['name', 'abbr', 'dom', 'desc'] as const) : cols;
   const calc = DICT_BATCH_CALC[kind] as readonly string[];
   const showNext = !(cur >= 5 && !canWrite) && cur !== 6;
+  // 3단계 — 필수 열이 연결되지 않으면 [검증 시작] 흐리게 + 이유(TP3104-02)
+  const mapBlocked = cur === 3 && !!preview && preview.missing.length > 0;
 
   const step = (k: XStep, body: ReactNode, cls = 'pad') => (
     <section className={`stepview${cur === k ? ' on' : ''}`} data-step={k}>
@@ -507,7 +569,11 @@ export function ExcelImportPage() {
                     {inner}
                   </button>
                 ) : (
-                  <span className={`step ${s.state}`.trim()} aria-current={s.state === 'cur' ? 'step' : undefined}>
+                  <span
+                    className={`step ${s.state}`.trim()}
+                    aria-current={s.state === 'cur' ? 'step' : undefined}
+                    {...(s.state === 'cur' ? { ref: curStepRef, tabIndex: -1 } : {})}
+                  >
                     {inner}
                   </span>
                 )}
@@ -617,7 +683,7 @@ export function ExcelImportPage() {
                   <Icon name="down" />
                   편집용 엑셀 (사전에서)
                 </a>
-                <button className="btn sm ghost" type="button" id="dl-blank" onClick={() => toast(`${blankFormName(kind)}. 안내·목록 시트 포함`, 'info')}>
+                <button className="btn sm ghost" type="button" id="dl-blank" onClick={() => void downloadBlank()}>
                   <Icon name="down" />빈 양식
                 </button>
               </div>
@@ -833,7 +899,12 @@ export function ExcelImportPage() {
                   ))}
                 </tbody>
               </table>
-              {hm ? (
+              {hm && mapBlocked ? (
+                <div className="banner warning u-mt-12" role="alert">
+                  <Icon name="warn" />
+                  <div id="map-warn">{missingText(labels, preview!.missing)}</div>
+                </div>
+              ) : hm ? (
                 <div className="banner success u-mt-12">
                   <Icon name="check" />
                   <div id="map-ok">
@@ -856,7 +927,7 @@ export function ExcelImportPage() {
                 <div className="progress grow" id="prog-bar" role="progressbar" aria-label="검증 진행률" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
                   <i id="prog" style={{ width: `${pct}%` }} />
                 </div>
-                <button className="btn sm" type="button" id="cancel-val" title="검증을 멈추고 열 매핑 단계로 돌아갑니다" onClick={() => void cancelValidate()}>
+                <button className="btn sm" type="button" id="cancel-val" title="검증을 멈추고 열 매핑 단계로 돌아갑니다" disabled={cancelling} onClick={() => void cancelValidate()}>
                   취소
                 </button>
               </div>
@@ -945,10 +1016,10 @@ export function ExcelImportPage() {
             </span>
             <span className="grow" />
             <span className="caption muted" id="hint" aria-live="polite">
-              {hintText(cur, !!file)}
+              {mapBlocked ? MISSING_HINT : hintText(cur, !!file)}
             </span>
             {showNext ? (
-              <button className="btn primary" type="button" id="next" disabled={nextDisabled(cur, !!file) || busy} onClick={() => void onNext()}>
+              <button className="btn primary" type="button" id="next" disabled={nextDisabled(cur, !!file) || busy || mapBlocked} title={mapBlocked ? MISSING_HINT : undefined} onClick={() => void onNext()}>
                 {nextLabel(cur)}
               </button>
             ) : null}

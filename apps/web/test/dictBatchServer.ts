@@ -130,6 +130,12 @@ export interface FakeBatches {
   /** 목록 응답을 바꿈(예: 500) */
   listAnswer: Answer | null;
   rows: DictBatchRow[];
+  /** 취소 응답을 차례로 정함(없으면 200 discarded) */
+  discard: Answer[];
+  /** 있으면 올리기 응답을 이 약속이 풀릴 때까지 늦춘다(늦은 응답 시험) */
+  uploadGate: Promise<void> | null;
+  /** 종류별 머리글 매핑을 바꿈(예: 필수 열 빠짐) — 열 매핑 PUT 뒤에는 기본(HEADERS)으로 */
+  headerMap: Partial<Record<DictBatchKind, HeaderMapLite>>;
   /** 보낸 요청 */
   sent: Array<{ url: string; method: string; body: unknown; headers: Record<string, string>; form?: Record<string, string> }>;
 }
@@ -152,12 +158,15 @@ export function fakeBatches(me: Me): FakeBatches {
     recent: [],
     listAnswer: null,
     rows: [rowOf({ n: 1 }), rowOf({ n: 2, st: 'err', rule: 'D-NOTFOUND', bad: 'dom', why: "도메인 '연월일C9' 없음", values: { name: '프로젝트종료일자', dom: '연월일C9' } })],
+    discard: [],
+    uploadGate: null,
+    headerMap: {},
     sent: [],
     responder: (url, init) => {
       const method = init.method ?? 'GET';
       const u = new URL(url, 'http://x');
       const p = u.pathname;
-      if (!p.startsWith('/api/v1/dict-batches')) return auth.responder(url, init);
+      if (!p.startsWith('/api/v1/dict-batches') && p !== '/api/v1/dict-exports') return auth.responder(url, init);
       let form: Record<string, string> | undefined;
       let body: unknown;
       if (init.body instanceof FormData) {
@@ -169,14 +178,28 @@ export function fakeBatches(me: Me): FakeBatches {
       const b = f.state.batch;
       const stale = (): Answer | null => (b && headers['if-match'] !== String(b.rev) ? { status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: '다른 곳에서 바뀌었습니다' } } : null);
 
+      if (p === '/api/v1/dict-exports' && method === 'POST') {
+        const k = (body as { kind?: DictBatchKind } | undefined)?.kind ?? 'term';
+        const name = `빈 양식_${({ term: '표준용어', word: '표준단어', domain: '표준도메인', code: '코드값' } as const)[k]}_양식v2.xlsx`;
+        return new Response(new Blob(['PK']), {
+          status: 200,
+          headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}` },
+        });
+      }
       if (p === '/api/v1/dict-batches' && method === 'POST') {
+        const gate = f.uploadGate;
+        f.uploadGate = null;
         const q = f.upload.shift();
-        if (q) return q;
-        const kind = (form?.kind ?? 'term') as DictBatchKind;
-        const fileName = (form?.file ?? 'file:x.xlsx').slice(5);
-        f.state.batch = batchOf({ kind, mode: (form?.mode ?? 'roundtrip') as DictBatchMode, fileName, baselineId: form?.mode === 'init' ? null : 'BL-20261116-0905' });
-        f.state.reads = 0;
-        return { status: 202, body: f.state.batch };
+        let ans: Answer;
+        if (q) ans = q;
+        else {
+          const kind = (form?.kind ?? 'term') as DictBatchKind;
+          const fileName = (form?.file ?? 'file:x.xlsx').slice(5);
+          f.state.batch = batchOf({ kind, mode: (form?.mode ?? 'roundtrip') as DictBatchMode, fileName, baselineId: form?.mode === 'init' ? null : 'BL-20261116-0905' });
+          f.state.reads = 0;
+          ans = { status: 202, body: f.state.batch };
+        }
+        return gate ? gate.then(() => ans) : ans;
       }
       if (p === '/api/v1/dict-batches' && method === 'GET') {
         if (f.listAnswer) return f.listAnswer;
@@ -194,17 +217,23 @@ export function fakeBatches(me: Me): FakeBatches {
             else Object.assign(b, { status: 'ready', state: '임시 저장', progress: 100, rowsDone: b.rowsTotal, counts: COUNTS, fixRev: f.readyFixRev, rev: b.rev + 1, updatedAt: '2026-11-16T00:21:00Z' });
           } else Object.assign(b, { progress: pct, rowsDone: Math.round((b.rowsTotal * pct) / 100) });
         }
-        return { status: 200, body: { batch: { ...b }, headerMap: HEADERS[b.kind], stale: null }, };
+        return { status: 200, body: { batch: { ...b }, headerMap: f.headerMap[b.kind] ?? HEADERS[b.kind], stale: null } };
       }
       if (sub === '/rows' && method === 'GET') return { status: 200, body: { items: f.rows, nextCursor: null, total: f.rows.length } };
       if (sub === '/mapping' && method === 'PUT') {
+        // 계약: ready · failed가 아니면 409 CONFLICT_STATE(읽는 중에는 매핑을 바꾸지 않는다)
+        if (b.status !== 'ready' && b.status !== 'failed') return { status: 409, body: { code: 'CONFLICT_STATE', message: '지금 상태에서는 할 수 없습니다' } };
         const s = stale();
         if (s) return s;
-        Object.assign(b, { status: 'reading', state: '검증 중', progress: 0, rowsDone: 0, counts: null, rev: b.rev + 1 });
+        if (f.fail?.code === 'HEADER_MISSING') f.fail = null;
+        f.headerMap = {};
+        Object.assign(b, { status: 'reading', state: '검증 중', errorCode: null, errorMsg: null, progress: 0, rowsDone: 0, counts: null, rev: b.rev + 1 });
         f.state.reads = 0;
         return { status: 202, body: { ...b } };
       }
       if (sub === '/discard' && method === 'POST') {
+        const q = f.discard.shift();
+        if (q) return q;
         const s = stale();
         if (s) return s;
         Object.assign(b, { status: 'discarded', state: '취소', rev: b.rev + 1 });

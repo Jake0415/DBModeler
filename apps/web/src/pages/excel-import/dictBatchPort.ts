@@ -47,6 +47,10 @@ export function dictBatchPort(api: ApiClient) {
     discard(id: string, rev: number): Promise<ApiResult<DictBatch>> {
       return api.request<DictBatch>('POST', `${BASE}/{id}/discard`, { path: { id }, ifMatch: rev });
     },
+    /** POST /dict-exports(scope blank) — 고른 종류의 빈 양식 XLSX(기준본 없음, 권한 dict.view). 파일 이름은 Content-Disposition */
+    blank(kind: DictBatchKind): Promise<ApiResult<Blob>> {
+      return api.request<Blob>('POST', '/api/v1/dict-exports', { body: { kind, scope: 'blank' }, responseType: 'blob' });
+    },
   };
 }
 export type DictBatchPort = ReturnType<typeof dictBatchPort>;

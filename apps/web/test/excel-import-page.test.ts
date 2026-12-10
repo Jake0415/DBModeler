@@ -7,11 +7,11 @@ import { renderApp } from './render';
 import { meOf } from './fixtures';
 import { batchOf, fakeBatches, sentTo, type FakeBatches } from './dictBatchServer';
 
-function setup(meId = 'tmod', path = '/excel-import', prep?: (f: FakeBatches) => void) {
+function setup(meId = 'tmod', path = '/excel-import', prep?: (f: FakeBatches) => void, strict = false) {
   const f = fakeBatches(meOf(meId));
   f.readSteps = 1;
   prep?.(f);
-  const r = renderApp(path, f.responder);
+  const r = renderApp(path, f.responder, undefined, undefined, { strict });
   return { f, r };
 }
 
@@ -207,16 +207,14 @@ describe('1단계 — 방식 · 종류', () => {
     expect($('#fc-name')!.textContent).toBe('a.xlsx');
   });
 
-  it('[BH-excel-import-013][BH-excel-import-018][BH-excel-import-014] 편집용 엑셀(사전에서) · 업로드 이력 전체 링크 · 빈 양식', async () => {
+  it('[BH-excel-import-013][BH-excel-import-018] 편집용 엑셀(사전에서) · 업로드 이력 전체 링크', async () => {
     setup();
     const dl = await waitFor(() => screen.getByRole('link', { name: '편집용 엑셀 (사전에서)' }));
     expect(dl.getAttribute('href')).toBe('/dictionary#download');
     expect(screen.getByRole('link', { name: '업로드 이력 전체' }).getAttribute('href')).toBe('/uploads');
-    fireEvent.click(screen.getByRole('button', { name: '빈 양식' }));
-    await waitFor(() => expect(toasts()).toContain('빈 양식_표준용어_양식v2.xlsx. 안내·목록 시트 포함'));
   });
 
-  it('[BH-excel-import-015][BH-excel-import-016] 최근 업로드 4개 — 상태 배지 · 보류 배지 · 연결 신청 · 이어서 작업 / 보기', async () => {
+  it('[BH-excel-import-015] 최근 업로드 4개 — 상태 배지 · 보류 배지 · 연결 신청 · 이어서 작업 / 보기', async () => {
     const { f } = setup('tmod', '/excel-import', (x) => {
       x.recent = [
         batchOf({ id: 'b1', no: 'UP-2026-0009', state: '임시 저장', status: 'ready', rowsTotal: 14 }),
@@ -416,7 +414,7 @@ describe('4단계 — 검증·비교', () => {
     expect($('#val-note')!.textContent).toContain('검증은 서버에서 계속됩니다');
   });
 
-  it('[BH-excel-import-037][BH-excel-import-040] 검증 완료 = 5단계 · 토스트 · 상태 칩에 포커스 · 분류 건수와 표 · 저장 표시 · 머리 배지', async () => {
+  it('[BH-excel-import-037] 검증 완료 = 5단계 · 토스트 · 상태 칩에 포커스 · 분류 건수와 표 · 저장 표시 · 머리 배지', async () => {
     setup();
     await toResult();
     await waitFor(() => expect(toasts()).toContain('검증·비교 완료 — UP-2026-0007로 임시 저장했습니다'));
@@ -463,7 +461,7 @@ describe('4단계 — 검증·비교', () => {
 });
 
 describe('권한(dict.view 올리기 · dict.request 고치기 · 신청)', () => {
-  it('[SC-13][BH-excel-import-040] 사전 신청 권한 없는 역할(기관 담당자) — 조회 전용 배너, 올려 오류 확인은 됨, 신청 쪽 단추 숨김(DOM 0) · ‘조회 전용’ 저장 표시', async () => {
+  it('[SC-13] 사전 신청 권한 없는 역할(기관 담당자) — 조회 전용 배너, 올려 오류 확인은 됨, 신청 쪽 단추 숨김(DOM 0) · ‘조회 전용’ 저장 표시', async () => {
     const { f } = setup('town');
     const ban = await findEl('#ro-banner');
     expect(ban.textContent).toContain('조회 전용 — 시험 기관 담당자님 역할은 사전 신청 권한이 없어 검증 결과 보기까지만 할 수 있습니다. 파일을 올려 오류를 확인하고 가이드를 내려받을 수는 있지만, 고치기와 신청은 할 수 없습니다.');
@@ -489,5 +487,162 @@ describe('권한(dict.view 올리기 · dict.request 고치기 · 신청)', () =
     next();
     await waitFor(() => expect(screen.getByTestId('location').textContent).toMatch(/^\/error\?code=403/));
     expect(new URLSearchParams(screen.getByTestId('location').textContent!.split('?')[1]).get('what')).toBe('사전 엑셀 일괄');
+  });
+});
+
+/* ---- 리뷰 1 수정(TP3104-01 ~ 07) ---- */
+const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** 필수 열(도메인명)이 빠진 용어 파일 머리글 */
+const NO_DOM = {
+  columns: [
+    { index: 0, header: '용어명', key: 'name', status: 'auto' as const },
+    { index: 1, header: '용어설명', key: 'desc', status: 'auto' as const },
+    { index: 2, header: '담당자', key: null, status: 'ignored' as const },
+  ],
+  missing: ['dom'],
+  req: '1/2',
+  legacy: false,
+};
+
+describe('리뷰 1 수정', () => {
+  it('[BH-excel-import-032] StrictMode(main.tsx와 같은 감싸기)에서도 올리기 응답이 반영돼 열 매핑으로 간다', async () => {
+    setup('tmod', '/excel-import', undefined, true);
+    await toMapping();
+    expect($('#map-file')!.textContent).toBe('요구사항관리_용어_2차.xlsx');
+    expect($('#next')!.textContent).toBe('검증 시작');
+  });
+
+  it('[BH-excel-import-033] 읽는 중(reading)에 고른 매핑은 읽기가 끝난 뒤에 보낸다 — 409 없이 검증까지', async () => {
+    const { f } = setup();
+    f.readSteps = 3;
+    await toMapping();
+    expect(f.state.batch!.status).toBe('reading');
+    fireEvent.change(await findEl<HTMLSelectElement>('#map-body select'), { target: { value: 'desc' } });
+    next();
+    await waitFor(() => expect(sentTo(f, 'PUT', /\/mapping$/).length).toBe(1), { timeout: 6000 });
+    await waitFor(() => expect(onStep()).toBe('5'), { timeout: 8000 });
+    expect(sentTo(f, 'PUT', /\/mapping$/)[0]!.headers['if-match']).toBe('2');
+    expect(toasts()).not.toContain('열 매핑을 저장하지 못했습니다');
+  }, 20000);
+
+  it('[BH-excel-import-032][BH-excel-import-033] 필수 열이 빠지면(HEADER_MISSING) 파일을 지우지 않고 3단계 — 경고 · [검증 시작] 흐리게 + 이유, 열을 고르면 보낸다', async () => {
+    const { f } = setup('tmod', '/excel-import', (x) => {
+      x.fail = { code: 'HEADER_MISSING', msg: '필수 열이 없습니다' };
+      x.headerMap.term = NO_DOM;
+    });
+    await toMapping();
+    await waitFor(() => expect(f.state.batch!.status).toBe('failed'));
+    expect(onStep()).toBe('3');
+    expect($('#map-ok')).toBeNull();
+    await waitFor(() => expect($('#map-warn')!.textContent).toBe('필수 항목 ‘도메인명’이 연결되지 않았습니다 — 표에서 그 열을 고르세요'));
+    expect($('#map-req')!.textContent).toBe('1/2');
+    const nx = $<HTMLButtonElement>('#next')!;
+    expect(nx.disabled).toBe(true);
+    expect($('#hint')!.textContent).toBe('필수 항목을 모두 연결하세요');
+    fireEvent.change(screen.getByRole('combobox', { name: '담당자 열 매핑' }), { target: { value: 'dom' } });
+    await waitFor(() => expect($<HTMLButtonElement>('#next')!.disabled).toBe(false));
+    expect($('#map-ok')).not.toBeNull();
+    next();
+    await waitFor(() => expect(sentTo(f, 'PUT', /\/mapping$/).length).toBe(1));
+    expect(sentTo(f, 'PUT', /\/mapping$/)[0]!.body).toEqual({ overrides: { '2': 'dom' } });
+    await waitFor(() => expect(onStep()).toBe('5'), { timeout: 4000 });
+  });
+
+  it('[BH-excel-import-038] 서버가 이미 끝났어도(ready) [취소]는 취소 요청을 보내고, 응답을 받은 뒤 3단계 · 토스트', async () => {
+    const { f } = setup();
+    await toResult();
+    fireEvent.click($('#steps button[data-goto="3"]')!);
+    await waitFor(() => expect(onStep()).toBe('3'));
+    next();
+    expect(onStep()).toBe('4');
+    fireEvent.click($('#cancel-val')!);
+    await waitFor(() => expect(sentTo(f, 'POST', /\/discard$/).length).toBe(1));
+    await waitFor(() => expect(toasts()).toContain('검증을 취소했습니다 — 열 매핑으로 돌아왔습니다(저장한 것 없음)'));
+    expect(onStep()).toBe('3');
+  });
+
+  it('[BH-excel-import-038] 취소가 거절되면(409 · 403) 이유를 보이고 성공 토스트 · 복귀 없음', async () => {
+    const { f } = setup();
+    f.readSteps = 50;
+    f.discard.push(
+      { status: 409, body: { code: 'CONFLICT_STATE', message: '취소하지 않았습니다. 이미 신청한 묶음입니다. 결재함에서 회수하세요' } },
+      { status: 403, body: { code: 'FORBIDDEN', message: '취소하지 않았습니다. 올린 사람만 취소할 수 있습니다. 올린 사람에게 요청하세요' } },
+    );
+    await toMapping();
+    next();
+    await waitFor(() => expect(onStep()).toBe('4'));
+    fireEvent.click($('#cancel-val')!);
+    await waitFor(() => expect(toasts()).toContain('검증을 취소하지 못했습니다. 이미 신청한 묶음입니다. 결재함에서 회수하세요'));
+    expect(toasts()).not.toContain('검증을 취소했습니다');
+    expect(onStep()).toBe('4');
+    fireEvent.click($('#cancel-val')!);
+    await waitFor(() => expect(toasts()).toContain('검증을 취소하지 못했습니다. 올린 사람만 취소할 수 있습니다. 올린 사람에게 요청하세요'));
+    expect(screen.getByTestId('location').textContent).toBe('/excel-import');
+    expect(toasts()).not.toContain('검증을 취소했습니다');
+    expect(onStep()).toBe('4');
+  });
+
+  it('[BH-excel-import-008] 올리는 중 [이전]으로 종류를 바꾸면 늦게 온 올리기 응답은 반영하지 않는다', async () => {
+    const { f } = setup();
+    let release!: () => void;
+    f.uploadGate = new Promise<void>((r) => (release = r));
+    await findEl('#next');
+    next();
+    await pick(xlsx());
+    await waitFor(() => expect($<HTMLButtonElement>('#next')!.disabled).toBe(false));
+    next();
+    await waitFor(() => expect(sentTo(f, 'POST', /^\/api\/v1\/dict-batches$/).length).toBe(1));
+    fireEvent.click($('#prev')!);
+    await waitFor(() => expect(stepNow()).toBe('1방식·종류'));
+    fireEvent.click(screen.getByRole('button', { name: '코드값' }));
+    await waitFor(() => expect(toasts()).toContain('종류를 코드값으로 바꿨습니다'));
+    release();
+    await pause(300);
+    expect(onStep()).toBe('1');
+    expect($('#crumb')!.textContent).toBe('기관 사전 · 코드값');
+    expect(sentTo(f, 'GET', /^\/api\/v1\/dict-batches\/b-new$/).length).toBe(0);
+  });
+
+  it('[BH-excel-import-014] [빈 양식] = 고른 종류의 빈 양식 XLSX를 내려받는다(POST dict-exports · scope blank)', async () => {
+    const created: Blob[] = [];
+    const U = URL as unknown as Record<string, unknown>;
+    U.createObjectURL = (b: Blob) => (created.push(b), 'blob:x');
+    U.revokeObjectURL = () => {};
+    const saved: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push(this.download);
+    });
+    try {
+      const { f } = setup('tmod', '/excel-import?kind=단어');
+      fireEvent.click(await waitFor(() => screen.getByRole('button', { name: '빈 양식' })));
+      await waitFor(() => expect(saved).toEqual(['빈 양식_표준단어_양식v2.xlsx']));
+      const req = sentTo(f, 'POST', /^\/api\/v1\/dict-exports$/);
+      expect(req.length).toBe(1);
+      expect(req[0]!.body).toEqual({ kind: 'word', scope: 'blank' });
+      expect(created.length).toBe(1);
+      await waitFor(() => expect(toasts()).toContain('빈 양식_표준단어_양식v2.xlsx 내려받음 — 안내·목록 시트 포함'));
+    } finally {
+      delete U.createObjectURL;
+      delete U.revokeObjectURL;
+    }
+  });
+
+  it('[BH-excel-import-002] 단계 막대로 제목 없는 2단계에 돌아와도 현재 단계 표시에 포커스', async () => {
+    setup();
+    await toMapping();
+    fireEvent.click($('#steps button[data-goto="2"]')!);
+    await waitFor(() => expect(onStep()).toBe('2'));
+    await waitFor(() => expect(document.activeElement).toBe($('#steps [aria-current="step"]')));
+    expect(document.activeElement?.textContent).toBe('2업로드');
+  });
+
+  it('[BH-excel-import-005] 조회 전용 계정도 저장된 묶음의 방식은 바꾸지 않는다', async () => {
+    setup('town');
+    await toResult();
+    fireEvent.click($('#steps button[data-goto="1"]')!);
+    const cards = await waitFor(() => [...document.querySelectorAll<HTMLElement>('.modecard')]);
+    fireEvent.click(cards[1]!);
+    await waitFor(() => expect(toasts()).toContain('이미 저장된 묶음은 방식을 바꿀 수 없습니다 — 새 업로드로 시작하세요'));
+    expect(cards[0]!.className).toContain('on');
   });
 });

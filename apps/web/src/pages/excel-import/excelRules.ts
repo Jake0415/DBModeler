@@ -85,6 +85,19 @@ export const modeFromParam = (p: string | null): DictBatchMode => (p === 'init' 
 export const crumbText = (k: DictBatchKind, no?: string | null): string => `기관 사전 · ${kindDef(k).label}${no ? ` · ${no}` : ''}`;
 export const blankFormName = (k: DictBatchKind): string => `빈 양식_${kindDef(k).sheet}_양식v2.xlsx`;
 
+/** 받침이 있으면 ‘이’, 없으면 ‘가’(한글이 아니면 ‘이’) */
+const iGa = (w: string): string => {
+  const c = w.charCodeAt(w.length - 1) - 0xac00;
+  return c >= 0 && c <= 11171 && c % 28 === 0 ? '가' : '이';
+};
+/** 3단계 — 필수 열이 연결되지 않았을 때 경고(HEADER_MISSING은 매핑으로 고친다) */
+export function missingText(labels: Readonly<Record<string, string>>, missing: readonly string[]): string {
+  const names = missing.map((k) => (labels[k] ?? k).replace(/\s*\*$/, ''));
+  const last = names[names.length - 1] ?? '';
+  return `필수 항목 ${names.map((n) => `‘${n}’`).join('·')}${iGa(last)} 연결되지 않았습니다 — 표에서 그 열을 고르세요`;
+}
+export const MISSING_HINT = '필수 항목을 모두 연결하세요';
+
 /** 2단계 기준본 배너(목업 drawBL) — 기준본은 파일의 숨김 열에서 서버가 읽는다(올리기 전에는 아직 모름) */
 export function blText(mode: DictBatchMode, baselineId: string | null): string {
   if (mode === 'init') return '<b>초기 적재</b> — 기준본 없이 새 항목만 등록합니다. 빠짐·충돌 판정은 하지 않습니다.';

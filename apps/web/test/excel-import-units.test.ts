@@ -12,6 +12,7 @@ import {
   kindFromParam,
   KINDS,
   mapNote,
+  missingText,
   mapOk,
   mapRows,
   modeFromParam,
@@ -228,5 +229,13 @@ describe('최근 업로드 · 조회 전용', () => {
     expect(roBanner('시험 기관 담당자', '사전 신청 권한이 없어 검증 결과 보기까지만 할 수 있습니다')).toBe(
       '<b>조회 전용</b> — 시험 기관 담당자님 역할은 사전 신청 권한이 없어 검증 결과 보기까지만 할 수 있습니다. 파일을 올려 오류를 확인하고 가이드를 내려받을 수는 있지만, 고치기와 신청은 할 수 없습니다. 신청은 DA·모델러에게 요청하세요.',
     );
+  });
+});
+
+describe('3단계 필수 열 경고(TP3104-02)', () => {
+  it('[BH-excel-import-032] 빠진 필수 항목 이름 · 조사(이/가) · 별표 떼기', () => {
+    expect(missingText({ dom: '도메인명 *' }, ['dom'])).toBe('필수 항목 ‘도메인명’이 연결되지 않았습니다 — 표에서 그 열을 고르세요');
+    expect(missingText({ dg: '분류', len: '길이' }, ['len', 'dg'])).toBe('필수 항목 ‘길이’·‘분류’가 연결되지 않았습니다 — 표에서 그 열을 고르세요');
+    expect(missingText({}, ['grp'])).toBe('필수 항목 ‘grp’이 연결되지 않았습니다 — 표에서 그 열을 고르세요');
   });
 });
