@@ -637,7 +637,9 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
     // 나엔터티를 고른 상태에서 시작(첫 엔터티로 ‘옮겨 가는지’ 보기 위해)
     await openModel(p, `area=${F}&focus=${b}`);
     await expect(node(p, b)).toHaveClass(/\bsel\b/);
-    await p.getByText(/^미준수 \d+$/).first().click({ timeout: 10_000 });
+    // 준수율 막대의 ‘미준수 <n>’(목업 #jump-bad 2186) — 글자로만 찾으면 늦게 그려지는 다른 ‘미준수 n’(진행 띠 등)을 먼저 잡을 때가 있다(G6F35 전체 실행)
+    await expect(p.locator('#jump-bad')).toHaveText(/^미준수 \d+$/, { timeout: 10_000 });
+    await p.locator('#jump-bad').click();
     await expect(node(p, a)).toHaveClass(/\bsel\b/);
     await expect(node(p, b)).not.toHaveClass(/\bsel\b/);
     await expect(toasts(p).last()).toContainText('미준수 속성이 있는 ‘G6B가엔터티’으로 이동했습니다');
