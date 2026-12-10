@@ -15,7 +15,7 @@
 .err .foot { margin-top:40px; font:400 12px var(--font-mono); color:var(--fg-2); }
 
 /* 홈(SC-55) — 목업 home.html 12 ~ 45줄 <style> 그대로(필요한 것만) */
-/* 홈 전용(목업은 home.html 안 <style>) — 모델 속성 표 선택 행 tr.hl까지 grid로 바뀌지 않게 #home 안으로 좁힌다(G6F35 · BH-model-265) */
+/* 홈 전용(목업은 home.html 안 <style>) — 모델 속성 표의 선택 행(클래스 hl)까지 grid로 바뀌지 않게 #home 안으로 좁힌다(G6F35 · BH-model-265) */
 #home > .hl { container:hl / inline-size; display:grid; grid-template-columns:minmax(0, 8fr) minmax(0, 4fr); gap:32px; padding:24px 32px 32px; }
 #home > .hl.lf { grid-template-columns:minmax(0, 4fr) minmax(0, 8fr); }
 #home > .hl > div { min-width:0; }
