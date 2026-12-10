@@ -37,6 +37,9 @@ export const ERROR_DEFS = [
   { code: 'SESSION_REVOKED', area: 'session', status: 401, key: 'error.session.revoked', basis: `${ARCH} §13.6(회수 · 중지 · 기한 만료 · 초기화 전파) · mypage 세션 로그아웃` },
   { code: 'SESSION_PASSWORD_CHANGE_REQUIRED', area: 'session', status: 403, key: 'error.session.passwordChangeRequired', basis: `${ARCH} §13.6(변경 전용 세션) · apps/api guards.ts 49줄` },
   { code: 'SESSION_ORIGIN_MISMATCH', area: 'session', status: 403, key: 'error.session.originMismatch', basis: `${ARCH} §13.6(CSRF · Origin 검사) · apps/api guards.ts 43줄` },
+  // 행위자 확인(actor.ts) — 쓰기 요청 헤더 계정 ≠ 세션 계정(또는 헤더 없음). 409: 인증은 됐고(401이면 화면이 새 계정 세션을 버리고 로그인으로 감)
+  // 권한 문제도 아니다(403이면 권한 거부로 오인) — 화면 상태(계정)가 서버 상태와 어긋난 충돌이라 화면이 다시 읽는다
+  { code: 'SESSION_ACTOR_MISMATCH', area: 'session', status: 409, key: 'error.session.actorMismatch', basis: `D-077 · F-721(다른 탭 계정 바뀜 뒤 쓰기) · ${ARCH} §13.6` },
   // 권한 — 403
   { code: 'FORBIDDEN', area: 'permission', status: 403, key: 'error.permission.forbidden', basis: `${ARCH} 190줄 · 디자인 가이드 §11.2 권한 거부 · apps/api guards.ts 54줄` },
   { code: 'FORBIDDEN_SCOPE', area: 'permission', status: 403, key: 'error.permission.scope', basis: `${ARCH} 190줄(범위 밖 대상은 404가 아닌 403)` },
