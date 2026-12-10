@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Browser, type Locator, type Page } from '@playwright/test';
 import type * as Y from 'yjs';
-import { addEntity, addRelation, addView, transactAtomic, viewsMap, type AttrInput, type EntityInput } from '../../packages/model-doc/src/index';
+import { addEntity, addRelation, addView, liveItems, transactAtomic, viewsMap, type AttrInput, type EntityInput } from '../../packages/model-doc/src/index';
 import { apiAs } from '../fixtures/dict-changes-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
@@ -81,6 +81,17 @@ async function seedDoc(p: Page, area: string, fn: (d: Y.Doc) => void): Promise<v
     transactAtomic(ws.doc, fn);
     await waitUntil(() => ws.acked > before || ws.of('reject').length > 0, 20_000, '공동 편집 저장 ACK');
     expect(ws.of('reject').map((x) => x.reason), '공동 편집 쓰기 거부 없음').toEqual([]);
+  } finally {
+    ws.destroy();
+  }
+}
+/** 서버본 — 새 공동 편집 접속이 받은 문서(edit 버전은 …/snapshot API가 404 — collab-permissions serverItems와 같은 방법). 반영 순번 알림까지 기다린다 */
+async function serverItems(p: Page, area: string) {
+  const ver = await editVer(p, area);
+  const ws = await CollabClient.open({ url: collab!.url, name: `model:${area}:${ver}`, sid: await sidOf(p.context()) });
+  try {
+    await waitUntil(() => ws.of('seq').length > 0, 15_000, '서버본 반영 순번');
+    return liveItems(ws.doc);
   } finally {
     ws.destroy();
   }
@@ -195,20 +206,39 @@ test.describe('DDL 출력', () => {
     expect(r.status(), `tmodin 담당 시스템 바꾸기 — ${await r.text()}`).toBe(200);
     try {
     const p = await newPage(browser, 'tmodin');
+    await p.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
     await openDdl(p, `area=${area}`);
     const dl = p.locator('#dl');
+    const WHY = '담당 시스템의 DDL만 내려받을 수 있습니다';
     await expect(dl).toHaveAttribute('aria-disabled', 'true');
-    await expect(p.locator('#dl-why')).toContainText('담당 시스템의 DDL만 내려받을 수 있습니다');
-    // 미리보기 · 복사는 가능
-    await expect(p.locator('#copy')).not.toHaveAttribute('aria-disabled', 'true');
-    await expect(p.locator('#sql')).toBeVisible();
+    // 툴팁(목업 ddl 311 — $('dl').title = dlWhy()) = 이유 문구 그대로 · 패널 아래 이유 줄
+    await expect(dl, '내려받기 툴팁 = 이유').toHaveAttribute('title', WHY);
+    await expect(p.locator('#dl-why')).toContainText(WHY);
+    // 미리보기 = 준비한 확정본의 테이블 · 열(cleanModel DO — 부모 DO_PRNT(DO_PRNT_NO) · 자식 DO_CHLD(DO_CHLD_NO · DO_PRNT_NO))
+    const sql = p.locator('#sql');
+    await expect(sql).toBeVisible();
+    await expect(sql).toContainText(/CREATE TABLE\s+\S*DO_PRNT\b/);
+    await expect(sql).toContainText(/CREATE TABLE\s+\S*DO_CHLD\b/);
+    await expect(sql).toContainText('DO_PRNT_NO');
+    await expect(sql).toContainText('DO_CHLD_NO');
+    // 복사는 됨 — [복사]를 누르면 클립보드 = 미리보기 SQL(줄 번호 뺀 각 줄, 목업 sqlText 313) · 토스트 ‘SQL n줄을 클립보드에 복사했습니다’(목업 314)
+    const copy = p.locator('#copy');
+    await expect(copy).not.toHaveAttribute('aria-disabled', 'true');
+    const preview = await sql.locator('.ln').evaluateAll((ls) => ls.map((l) => { const c = l.cloneNode(true) as HTMLElement; c.querySelector('i')?.remove(); return c.textContent ?? ''; }));
+    expect(preview.length, '미리보기 줄 있음').toBeGreaterThan(2);
+    await p.evaluate(() => navigator.clipboard.writeText(''));
+    await copy.click();
+    await expect(toast(p, `SQL ${preview.length}줄을 클립보드에 복사했습니다`)).toBeVisible();
+    // Windows 시스템 클립보드는 읽을 때 줄바꿈을 CRLF로 돌려준다 — 줄바꿈만 맞추고 내용은 그대로 비교
+    const clip = (await p.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n');
+    expect(clip, '클립보드 = 미리보기 SQL').toBe(preview.join('\n'));
     // 눌러도 내려받지 않고 같은 이유
     let posted = 0;
     p.on('request', (r) => {
       if (r.method() === 'POST' && r.url().includes('/ddl/download')) posted++;
     });
     await dl.click({ force: true });
-    await expect(toast(p, '담당 시스템의 DDL만 내려받을 수 있습니다')).toBeVisible();
+    await expect(toast(p, WHY)).toBeVisible();
     expect(posted, '내려받기 요청 없음').toBe(0);
     } finally {
       await adm!.patch('/api/v1/users/tmodin', { headers: { 'idempotency-key': randomUUID() }, data: { systems: [SYS] } });
@@ -265,7 +295,7 @@ test.describe('머리 — 확정 신청 · 저장 상태', () => {
     await expect(p.locator('#pn-confirm #cf-t')).toHaveText('모델 확정 신청');
   });
 
-  test('[BH-model-036] 중복 속성 해소 창이 열린 동안 저장하지 않고 상태 ‘저장 대기 · 중복 속성 확인 중’ — 취소하면 저장 상태로 돌아감', async ({ browser }) => {
+  test('[BH-model-036] 중복 속성 해소 창이 열린 동안 저장하지 않고 상태 ‘저장 대기 · 중복 속성 확인 중’(서버본 그대로) — 취소하면 그대로 · 확정하면 관계와 FK를 한꺼번에 저장', async ({ browser }) => {
     const area = await mkArea('해소창저장');
     const p = await newPage(browser, 'tmod');
     const P = `e-up-${RUN}`, C = `e-uc-${RUN}`;
@@ -282,9 +312,29 @@ test.describe('머리 — 확정 신청 · 저장 상태', () => {
     const dw = p.locator('#dw');
     await expect(dw).toBeVisible();
     await expect(p.locator('#savest')).toContainText('저장 대기 · 중복 속성 확인 중');
+    // 창이 열린 동안 서버본은 그대로 — 관계 없음 · 자식 속성에 FK 없음(목업 model.html 860 holdSave)
+    const fkOf = (it: Awaited<ReturnType<typeof serverItems>>) => it.relations.filter((r) => r.from === P && r.to === C);
+    await p.waitForTimeout(1_500); // 편집 저장 주기(디바운스)보다 길게 — 열린 동안 쓰기가 나가지 않았음을 본다
+    const open1 = await serverItems(p, area);
+    expect(fkOf(open1), '창이 열린 동안 — 서버본에 관계 없음').toEqual([]);
+    expect(open1.entities.find((e) => e.id === C)?.attrs.map((a) => a.id).sort(), '창이 열린 동안 — 자식 속성 그대로').toEqual(['a-uc0', 'a-uc1']);
+    // 취소(Esc) → 아무것도 저장하지 않고 저장 상태로 돌아감(목업 970 close · cancel)
     await p.keyboard.press('Escape');
     await expect(dw).toHaveCount(0);
     await expect(p.locator('#savest')).not.toContainText('중복 속성 확인 중');
+    expect(fkOf(await serverItems(p, area)), '취소 뒤 — 서버본에 관계 없음').toEqual([]);
+    // 다시 만들고 [확정 (Enter)] → 관계와 FK가 한 번에 저장(서버본에 둘 다 — 관계의 fk 짝이 부모 키 a-up1을 가리키고 그 자식 속성이 자식 엔터티에 있음)
+    await linkNonId(p, P, '재고');
+    await expect(dw).toBeVisible();
+    await dw.getByRole('button', { name: '확정 (Enter)' }).click();
+    await expect(dw).toHaveCount(0);
+    await expect(p.locator('#savest')).toContainText('저장됨(서버)', { timeout: 30_000 });
+    const done = await serverItems(p, area);
+    const rel = fkOf(done);
+    expect(rel.length, '확정 뒤 — 서버본에 관계 하나').toBe(1);
+    expect(rel[0]!.fk.map((x) => x.parent), '확정 뒤 — 같은 관계에 FK 짝(부모 키 상품번호)').toEqual(['a-up1']);
+    const child = done.entities.find((e) => e.id === C)!.attrs.find((a) => a.id === rel[0]!.fk[0]!.child);
+    expect(child?.phys, '확정 뒤 — FK 자식 속성이 자식 엔터티에 있음').toBe('PRD_NO');
   });
 });
 
@@ -307,14 +357,17 @@ test.describe('참조 엔터티(다른 영역 원본)', () => {
     );
   });
 
-  test('[BH-model-435] 참조 엔터티 고치기 시도(속성 추가 Enter) → 토스트 ‘‘공통코드’은(는) 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다’ · 속성 칸 안 열림', async () => {
-    test.fixme(true, 'F-837 제품 결함(문구): 참조 엔터티에 속성 추가(Enter · startAttr) 때 토스트가 ‘‘공통코드’는 공통 영역의 …’(조사 자동 — 2026-12-10 실행에서 확인) — 목업 refGuard(model.html 550)와 이름 바꾸기 경로(BH-model-157)는 ‘‘공통코드’은(는) …’. 이름 바꾸기 시도는 model-g6b02 [BH-model-157][BH-model-435]가 통과로 덮음');
-    await openModel(p, area);
+  test('[BH-model-435] 참조 엔터티 고치기 시도(이름 · 속성 · 삭제 외 편집 — 제약·인덱스 탭 [+ 인덱스]) → 토스트 ‘‘공통코드’은(는) 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다’ · 인덱스 안 생김', async () => {
+    test.fixme(true, 'F-837 제품 결함: 참조 엔터티의 제약·인덱스 탭에서 [+ 인덱스](#ix-add)가 숨겨져(ConstraintTab ro = entity.ref) 누를 수 없어 차단 토스트가 나오지 않음 — 목업 model.html 1265는 버튼을 두고 누르면 refGuard 토스트(550). 제품의 다른 ‘이름 · 속성 · 삭제 외’ 편집 경로에도 참조 차단 토스트가 없음(2026-12-10 실행 확인)');
+    await openModel(p, area, '&mode=P');
     await selectEntity(p, REF);
-    await p.locator('#cv').focus();
-    await p.keyboard.press('Enter');
+    await p.locator('#rp').getByRole('tab', { name: '제약·인덱스' }).click();
+    const rows = p.locator('#cons tr[data-kind="IX"]');
+    await expect(rows).toHaveCount(0);
+    await p.locator('#ix-add').click();
+    // 문구는 목업 refGuard(550) 그대로 — 조사(‘은(는)’ · 자동 ‘는’) 차이는 F-911
     await expect(toast(p, '‘공통코드’은(는) 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다')).toBeVisible();
-    await expect(node(p, REF).locator('.attr-in')).toHaveCount(0);
+    await expect(rows, '인덱스 안 생김').toHaveCount(0);
   });
 
   test('[BH-model-197] 관계 만들기 — 자식이 다른 영역의 참조 엔터티면 만들지 않고 토스트 ‘다른 영역에서 참조한 엔터티는 자식이 될 수 없습니다 — 원본 영역에서 수정하세요’', async () => {
