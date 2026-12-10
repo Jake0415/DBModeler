@@ -29,7 +29,7 @@ const ACCOUNTS: Record<string, MkUser> = {
   tviewe: { roles: [], systems: ['ERP'], kind: 'out' },
 };
 type Usage = { kind: string; systemCode: string; areaId: string; areaName: string; ver: number; state: string; entityId: string; entityName: string; itemId: string; name: string; phys: string };
-type Detail = { usages: Usage[]; relations: { terms: { items: Array<{ id: string; name: string }>; total: number } } };
+type Detail = { usages: Usage[]; usageSplit?: { work: number; review: number; confirmed: number }; relations: { terms: { items: Array<{ id: string; name: string }>; total: number } } };
 
 describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
   let pg: TestPg;
@@ -143,6 +143,21 @@ describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
     expect((await detail('tda', 'word', 'W-9')).usages).toEqual([]);
   });
 
+  it('[F-802][T-P3-008] 상세 usageSplit — 작업본 = 사용 컬럼 수(영역마다 한 곳이 아니라 컬럼마다) · 결재 중 · 확정본 버전 수, 조회 범위 밖은 세지 않는다', async () => {
+    expect((await detail('tda', 'term', 'T-1')).usageSplit).toEqual({ work: 2, review: 0, confirmed: 0 });
+    expect((await detail('tmod', 'term', 'T-1')).usageSplit).toEqual({ work: 1, review: 0, confirmed: 0 });
+    expect((await detail('tda', 'term', 'T-9')).usageSplit).toEqual({ work: 0, review: 0, confirmed: 0 });
+    expect((await detail('tda', 'entity-term', 'ET-1')).usageSplit).toEqual({ work: 2, review: 0, confirmed: 0 });
+  });
+
+  it('[F-305][T-P3-008] 검색 st=unused(안 씀) — 볼 수 있는 모델에서 쓰는 용어(id · 이름 키)는 빠지고 안 쓰는 용어만', async () => {
+    const r = await req('GET', '/dictionary/search?st=unused&kind=term', 'tda');
+    expect(r.status, r.raw).toBe(200);
+    const got = (r.body as { items: Array<{ id: string }> }).items.map((x) => x.id);
+    expect(got).toContain('T-9');
+    expect(got).not.toContain('T-1');
+  });
+
   it('[BH-dictionary-075][BH-dictionary-076] 범위 밖 시스템의 사용처는 숨긴다(존재 누설 없음) — 담당 시스템만 보는 계정은 자기 시스템 행만, 건수도 그만큼', async () => {
     const mod = await detail('tmod', 'term', 'T-1');
     expect(mod.usages.map((u) => u.systemCode)).toEqual(['ERP']);
@@ -200,6 +215,8 @@ describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
     const d = await detail('tda', 'term', 'T-1');
     expect(d.usages.map((u) => u.systemCode)).toEqual(['ERP']);
     expect((await detail('tda', 'word', 'W-2')).usages.filter((u) => u.systemCode === 'RQMS').map((u) => [u.ver, u.name])).toEqual([[2, '주문번호']]);
+    // [F-802] 나눔은 볼 수 있는 버전 전부 — RQMS v1 확정본은 남고 v2 작업본에서는 빠짐
+    expect(d.usageSplit).toEqual({ work: 1, review: 0, confirmed: 1 });
   });
 
   /** 영역의 v(ver)를 결재 중으로 — 제출 사본 + 진행 중 모델 결재 문서(신청자 tmod · 결재선 da → final) */

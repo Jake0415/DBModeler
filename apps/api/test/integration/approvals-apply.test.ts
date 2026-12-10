@@ -617,4 +617,24 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
     expect(f.status, JSON.stringify(f.body)).toBe(200);
     expect((await owner(`select scope, target_system, org_name from dict.codes where id = 'C-X1102'`)).rows[0]).toEqual({ scope: 'system', target_system: 'ERP', org_name: '기관3' });
   });
+
+  it('[F-693 · F-801 · F-952 · F-398][T-P3-008] 적용 범위(단어 · 도메인) · 도메인 그룹 · 분류 반영 — 신청 검사와 같은 최종값(finalDictScope)으로 쓴다', async () => {
+    await orgWord('W-X1201', '범위단어');
+    const { f } = await flow([
+      { key: 'w', kind: 'word', op: 'add', name: '전용말', abbr: 'SYSWD', after: { scope: 'system', targetSystem: 'ERP' } },
+      { key: 'c', kind: 'word', op: 'change', itemId: 'W-X1201', itemVer: 1, name: '범위단어', abbr: 'WX1201', after: { scope: 'system', targetSystem: ' ERP ' } },
+      { key: 'd', kind: 'domain', op: 'add', name: '시험C5', abbr: '', after: { dataType: 'CHAR', length: 5, groupId: 'G-X1', classId: 'DC-X2' } },
+    ]);
+    expect(f.status, JSON.stringify(f.body)).toBe(200);
+    expect((await owner(`select scope, target_system from dict.words where name = '전용말'`)).rows[0]).toEqual({ scope: 'system', target_system: 'ERP' });
+    expect((await owner(`select scope, target_system from dict.words where id = 'W-X1201'`)).rows[0]).toEqual({ scope: 'system', target_system: 'ERP' });
+    expect((await owner(`select group_id, class_id, scope from dict.domains where name = '시험C5'`)).rows[0]).toEqual({ group_id: 'G-X1', class_id: 'DC-X2', scope: 'common' });
+    // common으로 바꾸며 대상 생략 → 대상 없음(F-952 — 옛 코드 판정은 원본 대상을 남겼다)
+    const g = await flow([{ key: 'c', kind: 'word', op: 'change', itemId: 'W-X1201', itemVer: 2, name: '범위단어', abbr: 'WX1201', after: { scope: 'common' } }]);
+    expect(g.f.status, JSON.stringify(g.f.body)).toBe(200);
+    expect((await owner(`select scope, target_system from dict.words where id = 'W-X1201'`)).rows[0]).toEqual({ scope: 'common', target_system: null });
+    // 상세에도 적용 범위(다섯 종류)
+    const det = await req('GET', '/dictionary/word/W-X1201', { who: 'tmod' });
+    expect(det.body).toMatchObject({ scope: 'common', targetSystem: null });
+  });
 });

@@ -50,7 +50,7 @@ export const DICT_OPS = {
       "match": {
         "name": "match",
         "required": false,
-        "description": "일치 방식(D-085) — auto(기본) = 붙여 쓴 검색어 2글자 이하 앞부분 · 3글자 이상 부분 일치(목업 dictionary.html isShort, 사전 화면). contains = 길이와 상관없이 이름 · 영문약어(대문자로 비교) 포함 일치만 — 초성 · 영문 · 설명 · 이음동의어 · 금칙어(search_extra)는 보지 않고 금칙어 순위(0)도 없다(목업 model.html 217 사전 탭). name = 길이와 상관없이 이름 포함 일치만(약어 · 초성 · search_extra 없음, 순위 이름 정확 → 앞부분 → 포함 — 목업 model.html 1659 속성 이름 자동완성 · 1660 비슷한 용어, TPG6F24-02). 모르는 값 = VALIDATION_FORMAT field match",
+        "description": "일치 방식(D-085) — auto(기본) = 붙여 쓴 검색어 2글자 이하 앞부분 · 3글자 이상 부분 일치(목업 dictionary.html isShort, 사전 화면). contains = 길이와 상관없이 이름 · 영문약어(대문자로 비교) 포함 일치만 — 초성 · 영문 · 설명 · 이음동의어 · 금칙어(search_extra)는 보지 않고 금칙어 순위(0)도 없다(목업 model.html 217 사전 탭). name = 길이와 상관없이 이름 포함 일치만(약어 · 초성 · search_extra 없음, 순위 이름 정확 → 앞부분 → 포함 — 목업 model.html 1659 속성 이름 자동완성 · 1660 비슷한 용어, TPG6F24-02). 모르는 값 = VALIDATION_FORMAT field match. 빈 값(match=)은 생략과 다르다 — VALIDATION_FORMAT field match(F-766, 생략만 기본값 auto · @neodb/rules parseSearchFilters)",
         "schema": {
           "type": "string",
           "enum": [
@@ -59,6 +59,108 @@ export const DICT_OPS = {
             "name"
           ],
           "default": "auto"
+        }
+      },
+      "st": {
+        "name": "st",
+        "required": false,
+        "description": "상태 칩(목업 dictionary.html f-pop data-st · F-305, @neodb/rules parseSearchConditions) — pending = 신청 중(진행 중 신청이 걸린 항목 — 검색 항목 pending) · mine = 내 신청 중(pendingMine) · needFix = 보완 필요(내 신청 중 반려 표시가 걸린 항목) · retired = 사용 중지(status retired) · unused = 안 씀(유효인데 모델에서 쓰지 않음 — use 0). 비우면 전체. 모르는 값 = VALIDATION_FORMAT field st",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "mine",
+            "needFix",
+            "retired",
+            "unused"
+          ]
+        }
+      },
+      "dg": {
+        "name": "dg",
+        "required": false,
+        "description": "도메인 그룹 id(dict.domain_groups.id — 목업 dg) — 그 그룹의 도메인 · 그 도메인을 쓰는 용어 · 코드. 비우면 전체. 꼴이 틀리면 VALIDATION_FORMAT field dg",
+        "schema": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[!-~]+$"
+        }
+      },
+      "fscope": {
+        "name": "fscope",
+        "required": false,
+        "description": "적용 범위(목업 fscope · scopeOk, @neodb/rules scopeFilterMatches) — 시스템 코드 = 그 시스템 전용 + 기관 공통, only-sys = 시스템 전용만. 비우면 전체. 꼴이 틀리면 VALIDATION_FORMAT field fscope",
+        "schema": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[!-~]+$"
+        }
+      },
+      "fcha": {
+        "name": "fcha",
+        "required": false,
+        "description": "제정 차수(목업 fcha · chaN, F-819 · BH-dictionary-219) — 제정차수 원문(enactRound) 앞의 숫자가 n인 항목(@neodb/rules enactRoundNo — 숫자가 없는 항목은 빠진다). 1 이상 정수가 아니면(빈 값 포함) VALIDATION_FORMAT field fcha",
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "since": {
+        "name": "since",
+        "required": false,
+        "description": "변경일 — 최근 7 · 30일 안에 바뀐 항목(updatedAt — 한국 날짜로 n일 전 0시부터, @neodb/rules dictChangeSince와 같은 셈). 비우면 전체. 그 밖의 값 = VALIDATION_FORMAT field since",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "7",
+            "30"
+          ]
+        }
+      },
+      "flen": {
+        "name": "flen",
+        "required": false,
+        "description": "길이 범위 ‘하한-상한’(양끝 포함 — 목업 0-10 · 11-100 · 101-99999). 도메인 길이(용어 · 코드는 그 도메인의 길이) 기준, 길이 없는 항목은 빠진다. 하한 > 상한 · 꼴이 틀리면 VALIDATION_FORMAT field flen",
+        "schema": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,8})-(0|[1-9][0-9]{0,8})$"
+        }
+      },
+      "fdom": {
+        "name": "fdom",
+        "required": false,
+        "description": "도메인 연결(용어만 남는다 — 목업 fdom) — y = 용어의 도메인이 사전에 있음 · n = 없음. 비우면 전체. 그 밖의 값 = VALIDATION_FORMAT field fdom",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "y",
+            "n"
+          ]
+        }
+      },
+      "disc": {
+        "name": "disc",
+        "required": false,
+        "description": "원본 폐기 항목 포함(목업 fdisc) — 1 = 포함, 0 · 생략 = 뺀다. 그 밖의 값 = VALIDATION_FORMAT field disc",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "0",
+            "1"
+          ]
+        }
+      },
+      "sort": {
+        "name": "sort",
+        "required": false,
+        "description": "정렬 — rank(기본) = 검색 순위(검색어가 없으면 이름 · 종류 · id 순) · recent = 최근 변경 순(updatedAt 내림차순 · id — 목업 빈 검색 ‘최근 변경’ 8건, BH-dictionary-031 · 032: 화면은 sort=recent&src=org&limit=8). recent는 cursor를 쓰지 않는다(page로 — cursor와 함께면 VALIDATION_FORMAT field cursor). 모르는 값 = VALIDATION_FORMAT field sort",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "rank",
+            "recent"
+          ],
+          "default": "rank"
         }
       },
       "page": {

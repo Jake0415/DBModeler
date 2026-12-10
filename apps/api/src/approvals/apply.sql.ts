@@ -1,7 +1,7 @@
 import { eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
 import type { DictItemOp, DictKind } from '@neodb/domain';
-import { chosungOf, reserveNorm } from '@neodb/rules';
+import { chosungOf, DICT_AFTER_FIELDS, dictAfterFieldOk, reserveNorm, SEARCH_SPACE_CLASS } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { KIND_TABLE } from '../dict/dict.sql.js';
 import { dupKey, factKey, finalNameAbbr, type ApplyFacts, type CurrentRow, type ItemFinal, type RecheckItem } from './apply-recheck.js';
@@ -37,29 +37,15 @@ export const applyBizKey = (docId: string): string => `dict.applied:${docId}`;
 
 /* ---------- 신청 값 → 사전 칸 ---------- */
 
-type Kind = 'str' | 'strN' | 'int' | 'bool' | 'strArr' | 'scope' | 'structure';
-const COMMON: Record<string, Kind> = { eng: 'str', description: 'str', synonyms: 'strArr', forbidden: 'strArr' };
-/** 신청 값 키(사전 상세 응답과 같은 camelCase) → 칸 형식. dom · parts · values는 참조라 따로 */
-const FIELDS: Record<DictKind, Record<string, Kind>> = {
-  word: { ...COMMON, isFormat: 'bool', entityWord: 'bool', entitySuffix: 'strN', dupReason: 'strN' },
-  domain: { ...COMMON, dataType: 'str', length: 'int', scale: 'int', unit: 'str', allowed: 'str', storeFmt: 'str', showFmt: 'str', personal: 'bool', protectLevel: 'strN', encrypted: 'bool', encryptMethod: 'strN' },
-  term: { ...COMMON, allowed: 'str', storeFmt: 'str', showFmt: 'str' },
-  'entity-term': { ...COMMON },
-  code: { ...COMMON, scope: 'scope', targetSystem: 'strN', structure: 'structure', codeType: 'str', orgName: 'str', allowedRaw: 'str' },
-};
-
-const okType = (k: Kind, v: unknown): boolean => {
-  switch (k) {
-    case 'str': return typeof v === 'string';
-    case 'strN': return v === null || typeof v === 'string';
-    case 'int': return v === null || (Number.isInteger(v) && (v as number) >= 0);
-    case 'bool': return typeof v === 'boolean';
-    case 'strArr': return Array.isArray(v) && v.every((x) => typeof x === 'string');
-    // 공백 · 빈 문자열 · null은 기본값으로 정규화(apply-recheck finalScope) — 쓰는 값은 최종 값
-    case 'scope': return v === null || (typeof v === 'string' && ['', 'common', 'system'].includes(v.trim()));
-    case 'structure': return v === 'flat' || v === 'tree';
-  }
-};
+/**
+ * 신청 값 키(사전 상세 응답과 같은 camelCase) → 칸 형식 = @neodb/rules DICT_AFTER_FIELDS · dictAfterFieldOk(T-P3-007 — 신청 입력 검사와 같은 표 · 같은 판정).
+ * 정수 칸은 PostgreSQL integer 상한까지(F-402), 적용 범위(scope · targetSystem)는 다섯 종류 모두(0022), 도메인 그룹 · 분류(groupId · classId — F-398).
+ * dom · parts · values는 참조라 따로.
+ */
+const FIELDS = DICT_AFTER_FIELDS;
+const okType = dictAfterFieldOk;
+/** 참조 id 칸 — 빈 값은 참조 없음(null, FK) */
+const REF_ID_FIELDS: ReadonlySet<string> = new Set(['groupId', 'classId']);
 
 export interface CodeValueIn { value: string; meaning: string; sort: number; parentValue: string | null }
 export interface PickedAfter { fields: Record<string, unknown>; values?: CodeValueIn[]; problems: string[] }
@@ -71,7 +57,7 @@ export function pickAfter(kind: DictKind, after: Record<string, unknown> | null 
   for (const [k, t] of Object.entries(FIELDS[kind])) {
     if (!(k in after)) continue;
     const v = after[k];
-    if (okType(t, v)) out.fields[k] = typeof v === 'string' ? v.trim() : v;
+    if (okType(t, v)) out.fields[k] = typeof v === 'string' ? (REF_ID_FIELDS.has(k) && !v.trim() ? null : v.trim()) : v;
     else out.problems.push(k);
   }
   if (kind === 'code' && 'values' in after) {
@@ -105,7 +91,8 @@ export function addValues(kind: DictKind, after: Record<string, unknown> | null,
   const v: Record<string, unknown> = {
     id, src: 'org', editionVer: null, status: 'active', ver: 1, name, abbr: fin.nameAbbr?.abbr ?? '', chosung: chosungOf(name), ...plainFields(kind, after),
   };
-  if (kind === 'code') Object.assign(v, { scope: fin.scope, targetSystem: fin.targetSystem ?? null });
+  // 적용 범위 — 다섯 종류 모두 최종 값(finalDictScope — 0022 · D-073)
+  Object.assign(v, { scope: fin.scope ?? 'common', targetSystem: fin.targetSystem ?? null });
   if (kind === 'term' || kind === 'code') v.domainId = refs.domainId;
   if (kind === 'term' || kind === 'entity-term') v.wordIds = refs.wordIds;
   return v;
@@ -123,10 +110,9 @@ export function changeSet(kind: DictKind, after: Record<string, unknown> | null,
   if (na && typeof a.name === 'string' && a.name.trim()) Object.assign(set, { name: na.name, chosung: chosungOf(na.name) });
   if (na && typeof a.abbr === 'string') set.abbr = na.abbr;
   Object.assign(set, plainFields(kind, a));
-  if (kind === 'code' && 'scope' in a) set.scope = fin.scope;
-  if (kind === 'code' && 'targetSystem' in a) set.targetSystem = fin.targetSystem ?? null;
-  // F-383 — 범위만 바꾸고 대상 시스템을 생략했을 때 최종 대상 시스템이 없음(사전 원본 빈 문자열 → null 정규화)이면 저장 값도 null로(codes_scope_ck)
-  else if (kind === 'code' && 'scope' in a && (fin.targetSystem ?? null) === null) set.targetSystem = null;
+  // 적용 범위 — 다섯 종류 모두, 범위 · 대상 시스템 중 하나라도 신청에 있으면 둘 다 최종 값으로 쓴다(finalDictScope — *_scope_ck: 범위 = system ⇔ 대상 있음).
+  // F-383 · F-952 — 범위만 common으로 바꾸고 대상을 생략하면 최종 대상 = 없음 → null도 함께 쓴다
+  if ('scope' in a || 'targetSystem' in a) Object.assign(set, { scope: fin.scope, targetSystem: fin.targetSystem ?? null });
   if ((kind === 'term' || kind === 'code') && typeof a.dom === 'string' && a.dom.trim()) set.domainId = refs.domainId;
   if ((kind === 'term' || kind === 'entity-term') && Array.isArray(a.parts)) set.wordIds = refs.wordIds;
   return set;
@@ -210,7 +196,8 @@ export async function loadFacts(tx: DbTx, items: readonly RecheckItem[]): Promis
       const id = String(r.id);
       facts.current.set(factKey(kind, id), {
         id, kind, ver: Number(r.ver), status: r.status as CurrentRow['status'], name: String(r.name), abbr: String(r.abbr),
-        ...(kind === 'code' ? { scope: r.scope as 'common' | 'system', targetSystem: (r.targetSystem as string | null) ?? null } : {}),
+        // 적용 범위 원본 — 다섯 종류 모두(0022)
+        scope: r.scope as 'common' | 'system', targetSystem: (r.targetSystem as string | null) ?? null,
       });
       rows.set(factKey(kind, id), r);
     }
@@ -226,7 +213,7 @@ export async function loadFacts(tx: DbTx, items: readonly RecheckItem[]): Promis
     }
     if (!names.size) continue;
     const got = await rowsOf<{ id: string; name: string; abbr: string }>(tx.execute(sql`select id, name, abbr from ${ident(KIND_TABLE_NAME[kind])}
-      where status = 'active' and upper(regexp_replace(normalize(name, NFKC), '\\s+', '', 'g')) in ${[...names]} order by id`));
+      where status = 'active' and upper(regexp_replace(normalize(name, NFKC), ${SEARCH_SPACE_CLASS}, '', 'g')) in ${[...names]} order by id`));
     for (const r of got) if (!facts.liveDup.has(dupKey(kind, r.name, r.abbr))) facts.liveDup.set(dupKey(kind, r.name, r.abbr), r.id);
   }
   const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map((x) => x.trim()) : []);

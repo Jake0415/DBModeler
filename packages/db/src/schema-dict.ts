@@ -68,6 +68,18 @@ const itemCols = () => ({
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+/**
+ * 적용 범위 칸(T-P3-007 · D-073 · F-693, 0022) — 단어 · 도메인 · 용어 · 엔터티 용어. 코드(codes)의 scope · target_system과 같은 모양 · 같은 제약.
+ * 목업 결정 Q3(기관 사전 하나, 항목마다 ‘기관 공통’ 또는 시스템 전용). 이름 · 약어 유일 판정에는 영향이 없다(표시 · 필터 · 검사 칸).
+ * 신청 · 반영 값 규칙은 @neodb/rules finalDictScope · dictScopeProblems 한 곳.
+ */
+const scopeCols = () => ({
+  scope: text('scope', { enum: ['common', 'system'] }).notNull().default('common'),
+  targetSystem: text('target_system'),
+});
+const scopeCheck = (p: string, t: { scope: AnyPgColumn; targetSystem: AnyPgColumn }) =>
+  check(`${p}_scope_ck`, sql`${t.scope} in ('common', 'system') and (${t.scope} = 'system') = (${t.targetSystem} is not null)`);
+
 type ItemTable = { id: AnyPgColumn; src: AnyPgColumn; status: AnyPgColumn; editionVer: AnyPgColumn; ver: AnyPgColumn; name: AnyPgColumn; abbr: AnyPgColumn; chosung: AnyPgColumn; searchExtra: AnyPgColumn };
 
 /** 검색 색인 7개(+ search_extra trigram — D-030) + 항목 공통 제약 — 공통 항목은 판이 있고 기관 항목은 판이 없다 · 버전은 1 이상 */
@@ -122,6 +134,7 @@ export const words = dict.table(
   {
     ...itemCols(),
     /** 형식단어 — 도메인 분류를 정하는 단어 */
+    ...scopeCols(),
     isFormat: boolean('is_format').notNull().default(false),
     domainClassId: text('domain_class_id').references(() => domainClasses.id),
     /** 엔터티 분류어 · 접미(_M · _D · _R) — 30 §2.1 Q-6 */
@@ -130,13 +143,14 @@ export const words = dict.table(
     /** 같은 이름 허용 사유(동음이의어) */
     dupReason: text('dup_reason'),
   },
-  (t) => itemExtras('words', t),
+  (t) => [...itemExtras('words', t), scopeCheck('words', t)],
 );
 
 export const domains = dict.table(
   'domains',
   {
     ...itemCols(),
+    ...scopeCols(),
     groupId: text('group_id').references(() => domainGroups.id),
     classId: text('class_id').references(() => domainClasses.id),
     /** 데이터타입 원문(NUMERIC · CHAR · VARCHAR · DATETIME 등) */
@@ -155,6 +169,7 @@ export const domains = dict.table(
   },
   (t) => [
     ...itemExtras('domains', t),
+    scopeCheck('domains', t),
     check('domains_len_ck', sql`(${t.length} is null or ${t.length} > 0) and (${t.scale} is null or ${t.scale} >= 0)`),
     check('domains_encrypt_ck', sql`${t.encrypted} or ${t.encryptMethod} is null`),
   ],
@@ -202,6 +217,7 @@ export const terms = dict.table(
   'terms',
   {
     ...itemCols(),
+    ...scopeCols(),
     domainId: text('domain_id').notNull().references(() => domains.id),
     /** 구성 단어 id(순서) — 원본에서 풀리지 않으면 빈 배열 */
     wordIds: text('word_ids').array().notNull().default(sql`'{}'::text[]`),
@@ -211,7 +227,7 @@ export const terms = dict.table(
     /** 행정표준코드 연결 */
     codeId: text('code_id').references(() => codes.id),
   },
-  (t) => [...itemExtras('terms', t), index('terms_domain_idx').on(t.domainId), index('terms_code_idx').on(t.codeId), index('terms_word_ids_gin').using('gin', t.wordIds)],
+  (t) => [...itemExtras('terms', t), scopeCheck('terms', t), index('terms_domain_idx').on(t.domainId), index('terms_code_idx').on(t.codeId), index('terms_word_ids_gin').using('gin', t.wordIds)],
 );
 
 /** 엔터티 용어 — 도메인 칸이 없다(ST-R06) */
@@ -219,7 +235,8 @@ export const entityTerms = dict.table(
   'entity_terms',
   {
     ...itemCols(),
+    ...scopeCols(),
     wordIds: text('word_ids').array().notNull().default(sql`'{}'::text[]`),
   },
-  (t) => [...itemExtras('entity_terms', t), index('entity_terms_word_ids_gin').using('gin', t.wordIds)],
+  (t) => [...itemExtras('entity_terms', t), scopeCheck('entity_terms', t), index('entity_terms_word_ids_gin').using('gin', t.wordIds)],
 );

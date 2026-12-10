@@ -144,12 +144,22 @@ export const DICT_CHANGES_SCHEMAS = {
         "enum": [
           "common",
           "system"
-        ]
+        ],
+        "description": "적용 범위 — 다섯 종류 모두(단어 · 도메인 · 용어 · 엔터티 용어 · 코드, F-693 · F-801). 신규는 비우면 기관 공통. 판정 = @neodb/rules finalDictScope → dictScopeProblems(신청 · 반영 같은 함수): 공통인데 sys가 있거나(F-414) 시스템인데 sys가 없으면 막음"
       },
       "sys": {
         "type": "string",
         "maxLength": 64,
-        "description": "코드: 대상 시스템(codeScope system이면 필수 — 없으면 결과에 막음)"
+        "description": "대상 시스템 코드 — 다섯 종류 모두(codeScope system이면 필수, common이면 비움 — 어기면 결과에 막음)"
+      },
+      "chg": {
+        "type": "array",
+        "maxItems": 50,
+        "items": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "description": "바뀐 칸(F-409 — 변경 항목만, 신청 값 키: name · abbr · eng · description · synonyms · forbidden · dom · parts · scope · targetSystem · isFormat · group · fw 등). 주면 원본 대비 새 위반만 막음으로 본다(신청 검사와 같은 기준 — 분류(class) 변경도). 비우면 전체 검사. 선택 칸(T-P3-007)"
       }
     }
   },
@@ -249,6 +259,17 @@ export const DICT_CHANGES_SCHEMAS = {
               "items": {
                 "$ref": "#/components/schemas/DictCheckProblem"
               }
+            },
+            "decomp": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/DictDecomp"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "분해 결과(F-373 — 용어 · 엔터티 약어 자동 채움 MD-06 · 07 · ST-R05). 용어 · 엔터티 용어만, 그 밖은 null(@neodb/rules decompSummary — 같은 묶음 단어 포함, naming.compose와 같은 결합 약어). 선택 칸(T-P3-007)"
             }
           }
         }
@@ -413,6 +434,60 @@ export const DICT_CHANGES_SCHEMAS = {
         ],
         "format": "date-time",
         "description": "기간 시작(null = 제한 없음)"
+      }
+    }
+  },
+  "DictDecomp": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "parts",
+      "abbr",
+      "unknown",
+      "sus"
+    ],
+    "description": "이름 분해 요약(@neodb/rules DecompSummary)",
+    "properties": {
+      "parts": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "w",
+            "abbr",
+            "ok"
+          ],
+          "properties": {
+            "w": {
+              "type": "string",
+              "description": "단어"
+            },
+            "abbr": {
+              "type": "string",
+              "description": "단어 약어"
+            },
+            "ok": {
+              "type": "boolean",
+              "description": "승인된 단어인가(false = 신청 · 같은 묶음의 단어)"
+            }
+          }
+        }
+      },
+      "abbr": {
+        "type": "string",
+        "description": "결합 약어(구분자 = 검수 기준 naming.sep, 엔터티 용어는 분류어 접미 포함 — 모르는 조각은 ?)"
+      },
+      "unknown": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "사전 · 신청 · 묶음 어디에도 없는 글자 묶음"
+      },
+      "sus": {
+        "type": "boolean",
+        "description": "1음절 분해 의심"
       }
     }
   }

@@ -1,5 +1,5 @@
-import { DBMS_LIST, NAMING_FIELDS, SYSTEM_CODE_RE, type Dbms, type NamingTemplate, type TypeMap, type TypeRule } from '@neodb/domain';
-import { namingTemplateErrors, type NamingSample } from '@neodb/rules';
+import { DBMS_LIST, DBMS_NAME_MAX, NAMING_FIELDS, SYSTEM_CODE_RE, type Dbms, type NamingTemplate, type TypeMap, type TypeRule } from '@neodb/domain';
+import { identProblem, namingTemplateErrors, type NamingSample } from '@neodb/rules';
 import { fail } from '../common/errors.js';
 
 /**
@@ -54,10 +54,29 @@ export function parseSystemCreate(v: unknown): SystemCreateInput {
   if (!SYSTEM_CODE_RE.test(code)) throw badFormat('code', '코드는 영문 대문자로 시작하는 2~10자입니다');
   if (o.dbms === undefined || o.dbms === '') throw fail('VALIDATION_REQUIRED_SELECT', { label: label('dbms') }, { field: 'dbms' });
   if (typeof o.dbms !== 'string' || !(DBMS_LIST as readonly string[]).includes(o.dbms)) throw badFormat('dbms');
+  const schema = need(o, 'schema', 63);
+  const bad = schemaFormatFail(schema, o.dbms as Dbms);
+  if (bad) throw bad;
   return {
     code, name, description: str(o, 'description', 1000) ?? '', dbms: o.dbms as Dbms, dbmsVersion: str(o, 'dbmsVersion', 50) ?? '',
-    schema: need(o, 'schema', 63), finalModel: bool(o, 'finalModel') ?? true,
+    schema, finalModel: bool(o, 'finalModel') ?? true,
   };
+}
+
+const SCHEMA_REASON = {
+  ident: '따옴표 없는 식별자(글자로 시작 · 글자 · 숫자 · _ 등, 빈칸 없음)여야 합니다',
+  length: '', // DBMS마다 — 아래에서 만든다
+  reserved: 'DBMS 예약어는 쓸 수 없습니다',
+} as const;
+/**
+ * 기본 스키마 판정(F-415) — DDL 판정과 같은 규칙(@neodb/rules identProblem: 따옴표 없는 식별자 · 길이 — Oracle · Tibero 30 · PostgreSQL 63 UTF-8 바이트, MySQL 64자 · 예약어).
+ * 통과면 null, 아니면 400 VALIDATION_FORMAT field schema + 이유. 등록은 본문 DBMS로, 수정은 서비스가 시스템의 지금 DBMS로 부른다.
+ */
+export function schemaFormatFail(schema: string, dbms: Dbms) {
+  const p = identProblem(schema, dbms);
+  if (!p) return null;
+  const reason = p === 'length' ? `${dbms} 스키마 이름은 ${DBMS_NAME_MAX[dbms]}${dbms === 'MySQL' ? '자' : '바이트'}까지입니다` : SCHEMA_REASON[p];
+  return badFormat('schema', reason);
 }
 
 export function parseNamingTemplate(v: unknown, field: string): NamingTemplate {

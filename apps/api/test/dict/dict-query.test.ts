@@ -68,6 +68,9 @@ describe('[T-P2-102] 사전 검색 입력 판정(parseSearchQuery)', () => {
     expect(errOf(() => parseSearchQuery({ page: '201', limit: '50' })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'page' });
     expect(errOf(() => parseSearchQuery({ limit: '201' })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'limit' });
     expect(errOf(() => parseSearchQuery({ page: '0' })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'page' });
+    // [F-406][T-P3-008] 쪽 상한만 detail { reason: 'pageCap', cap } — 일반 쪽 형식 오류(page=0)에는 없다
+    expect(errOf(() => parseSearchQuery({ page: '201', limit: '50' })).body).toMatchObject({ detail: { reason: 'pageCap', cap: 10000 } });
+    expect((errOf(() => parseSearchQuery({ page: '0' })).body as { detail?: unknown }).detail).toBeUndefined();
   });
 
   it('모르는 kind · src → 400 VALIDATION_FORMAT field kind · src', () => {
@@ -82,6 +85,30 @@ describe('[T-P2-102] 사전 검색 입력 판정(parseSearchQuery)', () => {
     expect(parseSearchQuery({ q: '번호', match: 'contains' }).plan).toMatchObject({ mode: 'contains', match: 'contains', countCap: 1000 });
     expect(errOf(() => parseSearchQuery({ match: 'prefix' })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'match' });
     expect(errOf(() => parseSearchQuery({ match: ['contains', 'auto'] })).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'match' });
+  });
+
+  it('[T-P3-008 · F-305 · F-819] 필터 팝오버 조건 — 생략 = 전체 · disc 기본 뺀다 · sort 기본 rank', () => {
+    expect(parseSearchQuery({}).cond).toEqual({ st: null, dg: null, fscope: null, fcha: null, since: null, flen: null, fdom: null, disc: false, sort: 'rank' });
+    expect(parseSearchQuery({ st: 'mine', dg: 'G1', fscope: 'only-sys', fcha: '8', since: '30', flen: '0-10', fdom: 'n', disc: '1', sort: 'recent' }).cond).toEqual({
+      st: 'mine', dg: 'G1', fscope: 'only-sys', fcha: 8, since: 30, flen: { lo: 0, hi: 10 }, fdom: 'n', disc: true, sort: 'recent',
+    });
+  });
+
+  it('[T-P3-008] 필터 조건 틀린 값 → 400 VALIDATION_FORMAT field 그 칸 · 두 번 주면 VALIDATION_MALFORMED', () => {
+    for (const [k, v] of [['st', 'x'], ['fcha', '0'], ['fcha', ''], ['since', '9'], ['flen', '10-1'], ['fdom', 'x'], ['disc', '2'], ['sort', 'name'], ['dg', 'a b']] as const) {
+      expect(errOf(() => parseSearchQuery({ [k]: v })).body, `${k}=${v}`).toMatchObject({ code: 'VALIDATION_FORMAT', field: k });
+    }
+    expect(errOf(() => parseSearchQuery({ fcha: ['1', '2'] })).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'fcha' });
+  });
+
+  it('[F-934] disc 빈 값은 계약대로 400(0 · 1 · 생략만) — 규칙 파서는 빈 값을 생략으로 보지만 서버는 계약을 따른다', () => {
+    expect(errOf(() => parseSearchQuery({ disc: '' })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'disc' });
+    expect(parseSearchQuery({ disc: '0' }).cond.disc).toBe(false);
+  });
+
+  it('[T-P3-008] sort=recent + cursor → 400 VALIDATION_FORMAT field cursor(최근 변경 순은 page로만)', () => {
+    const cursor = encodeSearchCursor({ name: '고객', id: 'term:T-1' });
+    expect(errOf(() => parseSearchQuery({ sort: 'recent', cursor })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'cursor' });
   });
 
   it('같은 칸을 두 번 주면(배열) → 400 VALIDATION_MALFORMED field 그 칸', () => {

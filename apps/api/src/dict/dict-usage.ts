@@ -186,3 +186,31 @@ export async function loadUseCounts(db: Db | DbTx, ctx: RulesCtx, actor: Actor, 
     return out;
   });
 }
+
+/**
+ * 호출자가 볼 수 있는 모델에서 쓰는 참조 키 전부(검색 필터 st=unused — T-P3-008) — ‘역참조 종류|키’(예 term|id:T-1 · term|name:고객번호).
+ * loadUseCounts와 같은 규칙: 볼 수 있는 버전 → 영역마다 가장 새 버전 → 속성 · 엔터티 색인에 있는 역참조만. 사전 종류(단어 · 도메인 · 용어 · 엔터티 용어 · 코드)만.
+ */
+export async function loadUsedRefKeys(db: Db | DbTx, ctx: RulesCtx, actor: Actor): Promise<string[]> {
+  return inSnapshot(db, async (q) => {
+    const vers = await visibleVersions(q, ctx, actor);
+    const newest = new Map<string, VisibleVersion>();
+    for (const v of vers) if ((newest.get(v.areaId)?.ver ?? 0) < v.ver) newest.set(v.areaId, v);
+    const cur = [...newest.values()];
+    if (!cur.length) return [];
+    const r = await q.execute(sql`
+      with vis as (
+        select t.a::uuid as area_id, t.v as ver
+        from unnest(${sql.param(cur.map((x) => x.areaId))}::text[], ${sql.param(cur.map((x) => x.ver))}::int[], ${sql.param(cur.map((x) => x.state))}::text[]) as t(a, v, s)
+          join model.model_versions mv on mv.area_id = t.a::uuid and mv.ver = t.v and mv.state = t.s
+        where ${SRC_OK}
+      )
+      select distinct r.ref_kind || '|' || r.ref_key as k
+      from model.judge_refs r join vis on vis.area_id = r.area_id and vis.ver = r.ver
+      where r.ref_kind = any(${sql.param(DICT_REF_KINDS)}::text[])
+        and (exists (select 1 from model.attr_idx a where a.area_id = r.area_id and a.ver = r.ver and a.item_id = r.item_id)
+          or exists (select 1 from model.entity_idx e where e.area_id = r.area_id and e.ver = r.ver and e.item_id = r.item_id))`);
+    return (r as unknown as { rows: Array<{ k: string }> }).rows.map((x) => x.k);
+  });
+}
+const DICT_REF_KINDS = (['word', 'domain', 'term', 'entity-term', 'code'] as const).map(refKind);

@@ -1310,9 +1310,16 @@ export type DictCheckHiddenWord = {
 export type DictCheckItem = {
     abbr?: string;
     /**
+     * 바뀐 칸(F-409 — 변경 항목만, 신청 값 키: name · abbr · eng · description · synonyms · forbidden · dom · parts · scope · targetSystem · isFormat · group · fw 등). 주면 원본 대비 새 위반만 막음으로 본다(신청 검사와 같은 기준 — 분류(class) 변경도). 비우면 전체 검사. 선택 칸(T-P3-007)
+     */
+    chg?: Array<string>;
+    /**
      * 단어: 연결 도메인분류 이름
      */
     cls?: string;
+    /**
+     * 적용 범위 — 다섯 종류 모두(단어 · 도메인 · 용어 · 엔터티 용어 · 코드, F-693 · F-801). 신규는 비우면 기관 공통. 판정 = @neodb/rules finalDictScope → dictScopeProblems(신청 · 반영 같은 함수): 공통인데 sys가 있거나(F-414) 시스템인데 sys가 없으면 막음
+     */
     codeScope?: 'common' | 'system';
     desc?: string;
     /**
@@ -1360,7 +1367,7 @@ export type DictCheckItem = {
     scope?: string;
     syn?: Array<string>;
     /**
-     * 코드: 대상 시스템(codeScope system이면 필수 — 없으면 결과에 막음)
+     * 대상 시스템 코드 — 다섯 종류 모두(codeScope system이면 필수, common이면 비움 — 어기면 결과에 막음)
      */
     sys?: string;
     vals?: Array<{
@@ -1507,6 +1514,10 @@ export type DictCheckResult = {
      */
     policyVer: number;
     results: Array<{
+        /**
+         * 분해 결과(F-373 — 용어 · 엔터티 약어 자동 채움 MD-06 · 07 · ST-R05). 용어 · 엔터티 용어만, 그 밖은 null(@neodb/rules decompSummary — 같은 묶음 단어 포함, naming.compose와 같은 결합 약어). 선택 칸(T-P3-007)
+         */
+        decomp?: DictDecomp | null;
         key: string;
         problems: Array<DictCheckProblem>;
     }>;
@@ -1573,6 +1584,38 @@ export type DictCodeValue = {
     value: string;
 };
 
+/**
+ * 이름 분해 요약(@neodb/rules DecompSummary)
+ */
+export type DictDecomp = {
+    /**
+     * 결합 약어(구분자 = 검수 기준 naming.sep, 엔터티 용어는 분류어 접미 포함 — 모르는 조각은 ?)
+     */
+    abbr: string;
+    parts: Array<{
+        /**
+         * 단어 약어
+         */
+        abbr: string;
+        /**
+         * 승인된 단어인가(false = 신청 · 같은 묶음의 단어)
+         */
+        ok: boolean;
+        /**
+         * 단어
+         */
+        w: string;
+    }>;
+    /**
+     * 1음절 분해 의심
+     */
+    sus: boolean;
+    /**
+     * 사전 · 신청 · 묶음 어디에도 없는 글자 묶음
+     */
+    unknown: Array<string>;
+};
+
 export type DictDomainFields = {
     /**
      * 허용값
@@ -1615,6 +1658,61 @@ export type DictFieldRule = {
     special: Array<string> | 'all';
 };
 
+/**
+ * 사전 상세 이력 한 줄(F-823 · F-401 — 원천 appr.doc_items status applied · appr.documents.done_at). 끝난 변경만이라 열람 필터가 없다(결재 중 내용은 pending)
+ */
+export type DictHistoryEntry = {
+    /**
+     * 반영 뒤 값(신청 값 — before와 같은 규칙: 빈 문자열 ≠ null ≠ 칸 없음). 내부 표시 칸은 뺀다
+     */
+    after: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * 반영 시각(문서 done_at)
+     */
+    at: string;
+    /**
+     * 반영 전 값(사전 상세와 같은 camelCase 칸). 칸 값의 빈 문자열("")과 null은 다르다 — 빈 문자열 = 값을 비운 칸, null = 값 없음(NULL 열), 칸이 없음 = 그 칸은 바뀌지 않음. 추가는 null
+     */
+    before: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * 처리자 ID(마지막 승인)
+     */
+    by: string | null;
+    byName: string | null;
+    /**
+     * 신청번호
+     */
+    docId: string;
+    /**
+     * 반영 동작
+     */
+    op: 'add' | 'change' | 'retire' | 'delete';
+    /**
+     * 반영 구분 — 사용자 변경 승인 · 데이터 보완(변경 내역 DictChange.origin과 같음). 선택 칸
+     */
+    origin?: 'approved' | 'direct';
+    /**
+     * 실린 공표 차수 — 공표 기록(P3) 전까지 null. 선택 칸
+     */
+    pub?: number | null;
+    /**
+     * 문서 제목
+     */
+    title: string;
+    /**
+     * 반영 때 항목 버전(신청 기대 버전 — 없으면 after.ver)
+     */
+    ver: number | null;
+    /**
+     * 처리 사유 — 처리자(마지막 승인) 행의 사유, 비었으면 null(목업 dictionary.html 377 ‘· 사유: …’, D-091 덧붙임 24)
+     */
+    why: string | null;
+};
+
 export type DictItemDetail = {
     abbr: string;
     /**
@@ -1643,11 +1741,9 @@ export type DictItemDetail = {
      */
     forbidden: Array<string>;
     /**
-     * 변경 이력 — 지금 빈 배열. T-P2-201(dict.changes)이 채운다
+     * 변경 이력 — 이 항목에 반영된 사전 문서 항목(최신 먼저 50건, F-823 · F-401). 처리 사유 why(D-091 덧붙임 24)
      */
-    history: Array<{
-        [key: string]: unknown;
-    }>;
+    history: Array<DictHistoryEntry>;
     id: string;
     kind: DictKind;
     name: string;
@@ -1658,6 +1754,10 @@ export type DictItemDetail = {
         [key: string]: unknown;
     }>;
     relations: DictRelations;
+    /**
+     * 적용 범위(다섯 종류 모두 — BH-dictionary-069 · 105 · 118, D-073 · F-693). common = 기관 공통 · system = 시스템 전용. 코드는 code.scope와 같은 값. 변경 신청 after.scope · targetSystem의 원본(@neodb/rules finalDictScope). 선택 칸(T-P3-007)
+     */
+    scope?: 'common' | 'system';
     src: DictSrc;
     status: DictStatus;
     /**
@@ -1665,10 +1765,31 @@ export type DictItemDetail = {
      */
     synonyms: Array<string>;
     /**
+     * 대상 시스템 코드 — scope = system이면 값, common이면 null(코드는 code.targetSystem과 같은 값). 선택 칸(T-P3-007)
+     */
+    targetSystem?: string | null;
+    /**
      * kind = term일 때만(엔터티 용어는 null — 도메인 · 허용값이 없다)
      */
     term: DictTermFields | null;
     updatedAt: string;
+    /**
+     * 삭제 담기 영향 나눔(목업 dictionary.html 502 · app.js 689 termImpact — ‘작업본 n곳 · 결재 중 n건 · 확정본 n버전’, F-802). usageTotal과 같은 조회 범위(model.view 밖 시스템은 세지 않는다). 선택 칸(T-P3-007)
+     */
+    usageSplit?: {
+        /**
+         * 이 항목을 쓰는 확정본 모델 버전 수(영역 · 버전마다 하나)
+         */
+        confirmed: number;
+        /**
+         * 이 항목을 쓰는 모델을 담은 결재 중 모델 문서 수
+         */
+        review: number;
+        /**
+         * 작업본(편집 중 버전)에서 이 항목을 쓰는 사용 컬럼 수 — 컬럼(속성)마다 한 곳, 같은 영역의 두 컬럼 = 2(영역 수가 아님, 목업 app.js 686 ~ 689 termImpact · F-802). 엔터티 용어는 엔터티마다 한 곳. 계산 = @neodb/rules dictUsageSplit
+         */
+        work: number;
+    };
     /**
      * 호출자가 볼 수 있는 사용처 전체 수(usages는 50건까지 — 넘으면 이 수로 ‘외 n건’). 조회 범위 밖 시스템은 세지 않는다. 검색 항목의 use와 같은 규칙. 선택 칸(T-P2-G6F15 수정 1)
      */
@@ -1734,11 +1855,12 @@ export type DictRelationList = {
 };
 
 /**
- * 연관 — 단어: 그 단어를 쓰는 용어 · 형식단어면 같은 분류 도메인 / 용어 · 엔터티 용어: 구성 단어(순서) · 도메인 · 연결 코드 / 도메인: 그 도메인의 용어 · 코드 / 코드: 연결 용어 · 도메인
+ * 연관 — 단어: 그 단어를 쓰는 용어 · 형식단어면 같은 분류 도메인 / 용어 · 엔터티 용어: 구성 단어(순서) · 도메인 · 연결 코드 / 도메인: 그 도메인의 용어 · 코드 / 코드: 연결 용어 · 도메인 · domains(선택 칸 — F-306): 형식단어의 같은 분류 도메인 전부(여럿일 수 있어 domain 하나로는 못 싣는다 — 단어 상세는 domain = null, 이 목록에 싣는다)
  */
 export type DictRelations = {
     codes: DictRelationList;
     domain: DictItemRef | null;
+    domains?: DictRelationList;
     terms: DictRelationList;
     words: DictRelationList;
 };
@@ -1746,7 +1868,7 @@ export type DictRelations = {
 export type DictRequestItem = {
     abbr?: string;
     /**
-     * 신청 값(영문명 · 설명 · 이음동의어 · 금칙어 · 타입 등 — 신청 검사가 본다) 적용 범위(BH-dictionary-105): 코드(kind = code)만 scope(common | system) · targetSystem(시스템 코드 — system이면 필수, common이면 null)을 싣는다 — dict.codes.scope · target_system에 반영된다. 단어 · 용어 · 엔터티 용어 · 도메인은 적용 범위 저장 칸이 없어 실어도 반영되지 않는다(설계 30 Q3 ‘항목별 적용 범위’ — 설계 확인 필요, T-P2-G6F15).
+     * 신청 값(영문명 · 설명 · 이음동의어 · 금칙어 · 타입 등 — 신청 검사가 본다, 키 = 사전 상세와 같은 camelCase). 반영 칸 표 = @neodb/rules DICT_AFTER_FIELDS(신청 검사 · 반영이 같은 표 — 표에 없는 키는 반영하지 않는다), 칸 형식 = dictAfterProblems(정수 칸은 0 ~ 2147483647 — F-402). 적용 범위(BH-dictionary-069 · 105 · 118, D-073 · F-693 · F-801): 다섯 종류 모두(단어 · 용어 · 엔터티 용어 · 도메인 · 코드) scope(common | system) · targetSystem(시스템 코드 — system이면 필수, common이면 null)을 싣는다 — 각 표의 scope · target_system(0022)에 반영된다. 최종 값 = @neodb/rules finalDictScope(빈 값 → 신규 common · 변경은 원본), 판정 = dictScopeProblems(신청 · 반영 같은 함수 — F-414). 도메인은 groupId · classId(도메인 그룹 · 분류 id — F-398)도 반영 칸이다.
      */
     after?: {
         [key: string]: unknown;
@@ -1793,6 +1915,14 @@ export type DictSearchItem = {
      */
     domainName: string | null;
     /**
+     * 제정차수 원문(목업 cha — 기관 제정 차수 배지 · 필터 fcha, BH-dictionary-001 · 219 · F-819). 원문 그대로(숫자는 @neodb/rules enactRoundNo). 선택 칸(T-P3-007)
+     */
+    enactRound?: string;
+    /**
+     * 영문명(목록 ‘영문명·설명’ 열 — 목업 dictionary.html 95 · 318줄 it.eng, BH-dictionary-213 · F-814). 선택 칸(T-P3-007)
+     */
+    eng?: string;
+    /**
      * 검색어가 이 항목의 금칙어와 일치하면 그 금칙어, 아니면 null(검색어 없음 포함) — 화면 문구 ‘‘{금칙어}’ 대신 이 표준을 쓰세요’(빨간 글씨), 일치한 표준은 목록 맨 위(목업 318줄 m.t === 금칙어, BH-dictionary-025 · MD-01). 선택 칸(T-P2-G6F15)
      */
     forbidHit?: string | null;
@@ -1812,13 +1942,13 @@ export type DictSearchItem = {
      */
     pendingMine?: boolean;
     /**
-     * 적용 범위 — 코드(kind = code)만 싣는다(dict.codes.scope). system이면 ‘{시스템} 전용’ 배지(목업 318줄, BH-dictionary-058). 단어 · 용어 · 엔터티 용어 · 도메인은 적용 범위 저장 칸이 없어 이 칸이 없다(설계 확인 필요). 선택 칸(T-P2-G6F15)
+     * 적용 범위 — 다섯 종류 모두(단어 · 용어 · 엔터티 용어 · 도메인 — 0022, 코드 — dict.codes.scope · D-073 · F-693). common = 기관 공통 · system = 시스템 전용(‘{시스템} 전용’ 배지 — 목업 318줄, BH-dictionary-058 · 069). 선택 칸(T-P2-G6F15 · T-P3-007)
      */
     scope?: 'common' | 'system';
     src: DictSrc;
     status: DictStatus;
     /**
-     * 적용 범위가 system일 때 대상 시스템 코드(dict.codes.target_system) — 코드만, common이면 null. 선택 칸(T-P2-G6F15)
+     * 적용 범위가 system일 때 대상 시스템 코드, common이면 null(다섯 종류 모두 — target_system). 선택 칸(T-P2-G6F15 · T-P3-007)
      */
     targetSystem?: string | null;
     /**
@@ -6294,7 +6424,43 @@ export type DictionarySearchItemsData = {
          */
         page?: number;
         /**
-         * 일치 방식(D-085) — auto(기본) = 붙여 쓴 검색어 2글자 이하 앞부분 · 3글자 이상 부분 일치(목업 dictionary.html isShort, 사전 화면). contains = 길이와 상관없이 이름 · 영문약어(대문자로 비교) 포함 일치만 — 초성 · 영문 · 설명 · 이음동의어 · 금칙어(search_extra)는 보지 않고 금칙어 순위(0)도 없다(목업 model.html 217 사전 탭). name = 길이와 상관없이 이름 포함 일치만(약어 · 초성 · search_extra 없음, 순위 이름 정확 → 앞부분 → 포함 — 목업 model.html 1659 속성 이름 자동완성 · 1660 비슷한 용어, TPG6F24-02). 모르는 값 = VALIDATION_FORMAT field match
+         * 정렬 — rank(기본) = 검색 순위(검색어가 없으면 이름 · 종류 · id 순) · recent = 최근 변경 순(updatedAt 내림차순 · id — 목업 빈 검색 ‘최근 변경’ 8건, BH-dictionary-031 · 032: 화면은 sort=recent&src=org&limit=8). recent는 cursor를 쓰지 않는다(page로 — cursor와 함께면 VALIDATION_FORMAT field cursor). 모르는 값 = VALIDATION_FORMAT field sort
+         */
+        sort?: 'rank' | 'recent';
+        /**
+         * 원본 폐기 항목 포함(목업 fdisc) — 1 = 포함, 0 · 생략 = 뺀다. 그 밖의 값 = VALIDATION_FORMAT field disc
+         */
+        disc?: '0' | '1';
+        /**
+         * 도메인 연결(용어만 남는다 — 목업 fdom) — y = 용어의 도메인이 사전에 있음 · n = 없음. 비우면 전체. 그 밖의 값 = VALIDATION_FORMAT field fdom
+         */
+        fdom?: 'y' | 'n';
+        /**
+         * 길이 범위 ‘하한-상한’(양끝 포함 — 목업 0-10 · 11-100 · 101-99999). 도메인 길이(용어 · 코드는 그 도메인의 길이) 기준, 길이 없는 항목은 빠진다. 하한 > 상한 · 꼴이 틀리면 VALIDATION_FORMAT field flen
+         */
+        flen?: string;
+        /**
+         * 변경일 — 최근 7 · 30일 안에 바뀐 항목(updatedAt — 한국 날짜로 n일 전 0시부터, @neodb/rules dictChangeSince와 같은 셈). 비우면 전체. 그 밖의 값 = VALIDATION_FORMAT field since
+         */
+        since?: '7' | '30';
+        /**
+         * 제정 차수(목업 fcha · chaN, F-819 · BH-dictionary-219) — 제정차수 원문(enactRound) 앞의 숫자가 n인 항목(@neodb/rules enactRoundNo — 숫자가 없는 항목은 빠진다). 1 이상 정수가 아니면(빈 값 포함) VALIDATION_FORMAT field fcha
+         */
+        fcha?: number;
+        /**
+         * 적용 범위(목업 fscope · scopeOk, @neodb/rules scopeFilterMatches) — 시스템 코드 = 그 시스템 전용 + 기관 공통, only-sys = 시스템 전용만. 비우면 전체. 꼴이 틀리면 VALIDATION_FORMAT field fscope
+         */
+        fscope?: string;
+        /**
+         * 도메인 그룹 id(dict.domain_groups.id — 목업 dg) — 그 그룹의 도메인 · 그 도메인을 쓰는 용어 · 코드. 비우면 전체. 꼴이 틀리면 VALIDATION_FORMAT field dg
+         */
+        dg?: string;
+        /**
+         * 상태 칩(목업 dictionary.html f-pop data-st · F-305, @neodb/rules parseSearchConditions) — pending = 신청 중(진행 중 신청이 걸린 항목 — 검색 항목 pending) · mine = 내 신청 중(pendingMine) · needFix = 보완 필요(내 신청 중 반려 표시가 걸린 항목) · retired = 사용 중지(status retired) · unused = 안 씀(유효인데 모델에서 쓰지 않음 — use 0). 비우면 전체. 모르는 값 = VALIDATION_FORMAT field st
+         */
+        st?: 'pending' | 'mine' | 'needFix' | 'retired' | 'unused';
+        /**
+         * 일치 방식(D-085) — auto(기본) = 붙여 쓴 검색어 2글자 이하 앞부분 · 3글자 이상 부분 일치(목업 dictionary.html isShort, 사전 화면). contains = 길이와 상관없이 이름 · 영문약어(대문자로 비교) 포함 일치만 — 초성 · 영문 · 설명 · 이음동의어 · 금칙어(search_extra)는 보지 않고 금칙어 순위(0)도 없다(목업 model.html 217 사전 탭). name = 길이와 상관없이 이름 포함 일치만(약어 · 초성 · search_extra 없음, 순위 이름 정확 → 앞부분 → 포함 — 목업 model.html 1659 속성 이름 자동완성 · 1660 비슷한 용어, TPG6F24-02). 모르는 값 = VALIDATION_FORMAT field match. 빈 값(match=)은 생략과 다르다 — VALIDATION_FORMAT field match(F-766, 생략만 기본값 auto · @neodb/rules parseSearchFilters)
          */
         match?: 'auto' | 'contains' | 'name';
         /**
