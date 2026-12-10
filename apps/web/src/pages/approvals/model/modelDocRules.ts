@@ -118,15 +118,18 @@ export function exCount(body: unknown): number | null {
   return n;
 }
 
+/** 재추가 색인 키 — 속성 id는 엔터티별(validate.ts:125)이라 (엔터티, 속성)으로 묶는다(TP3023-R1-01 · 목업 approvals.html 572 ~ 575 같은 엔터티 안 판정) */
+export const reKey = (entityId: string, attrId: string): string => `${entityId}\u0000${attrId}`;
+
 /**
  * 재추가 판정 색인(TP3023-02 · 목업 approvals.html 566 ~ 591 siRows — 전체 비교 뒤 찾기 · 변경분만을 적용) — 찾기 · 페이지 나누기 **전** 전체 행에서 구한다.
- * attrs = ‘재추가’ 배지 줄(attrId), ents = ‘같은 테이블명을 지우고 다시 만듦’ 묶음(entityId)
+ * attrs = ‘재추가’ 배지 줄(reKey(entityId, attrId)), ents = ‘같은 테이블명을 지우고 다시 만듦’ 묶음(entityId)
  */
 export function reIndex(rows: readonly SnapshotItemRow[]): { attrs: Set<string>; ents: Set<string> } {
   const attrs = new Set<string>();
   const ents = new Set<string>();
   for (const g of groupRows(rows)) {
-    for (const id of reRows(g)) attrs.add(id);
+    for (const id of reRows(g)) attrs.add(reKey(g.entityId, id));
     if (g.re) ents.add(g.entityId);
   }
   return { attrs, ents };

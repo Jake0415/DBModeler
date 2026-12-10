@@ -10,7 +10,7 @@ import type { ApprovalDetail } from '@neodb/api-client';
 import { useApi } from '../../../context';
 import { getSnapshot, listSnapshotItems, type SnapshotItemPage, type SnapshotItemRow } from '../../model-confirm/modelVersionsPort';
 import { fmtAt } from '../apprRules';
-import { CELL_KEYS, CHANGE_BADGE, baseIndex, cellText, groupRows, needsBase, reIndex, wasAttr, type BaseAttr, type CellKey } from './modelDocRules';
+import { CELL_KEYS, CHANGE_BADGE, baseIndex, cellText, groupRows, needsBase, reIndex, reKey, wasAttr, type BaseAttr, type CellKey } from './modelDocRules';
 import type { ModelDocInfo } from './useModelDocInfo';
 
 class Gone extends Error {}
@@ -200,7 +200,7 @@ export function SnapItemsTab({ d, info }: { d: ApprovalDetail; info: ModelDocInf
                 </tr>
                 {g.rows.map((r) => (
                   <tr key={r.attrId} className={r.change === 'del' ? 'si-del' : ''} data-st={r.change}>
-                    {CELL_KEYS.map((k) => cell(r, k, reSet.has(r.attrId)))}
+                    {CELL_KEYS.map((k) => cell(r, k, reSet.has(reKey(g.entityId, r.attrId))))}
                   </tr>
                 ))}
               </tbody>

@@ -9,7 +9,7 @@ import { meOf } from './fixtures';
 import { AREA, body, fakeVersions, hash, meta, modelDoc, row, sentOf, snapshot, ver, queryOf, type FakeVersions } from './modelVersionsServer';
 import { resultText } from '../src/pages/approvals/ApprovalsPage';
 import { footView } from '../src/pages/approvals/apprRules';
-import { groupRows, reRows } from '../src/pages/approvals/model/modelDocRules';
+import { groupRows, reIndex, reKey, reRows } from '../src/pages/approvals/model/modelDocRules';
 
 afterEach(() => {
   cleanup();
@@ -210,6 +210,18 @@ describe('[BH-approvals-166] 지우고 다시 만듦 — groupRows', () => {
     expect(reRows(g[0]!)).toEqual(new Set(['a9']));
     // 다른 엔터티 · 통째 추가 묶음의 줄은 재추가가 아니다(테이블 경고로 충분 — 목업 re는 짝 엔터티 o가 있을 때만)
     expect(reRows(g[2]!).size).toBe(0);
+  });
+  it('[BH-approvals-166] 재추가 색인 키 = (엔터티, 속성) — 다른 엔터티의 같은 attrId 줄에는 배지가 붙지 않는다(TP3023-R1-01)', () => {
+    // 속성 id는 엔터티별(validate.ts:125) — 목업 approvals.html 572 ~ 575도 같은 엔터티 안에서만 판정
+    const rows = [
+      row({ entityId: 'e1', attrId: 'a1', attr: '부서코드', column: 'DEPT_CD', change: 'del' }),
+      row({ entityId: 'e1', attrId: 'a9', attr: '부서코드', column: 'DEPT_CD', change: 'add' }),
+      row({ entityId: 'e2', entity: '사원', table: 'TB_EMP', attrId: 'a9', attr: '사원명', column: 'EMP_NM', change: 'add' }),
+    ];
+    const ix = reIndex(rows);
+    expect([...ix.attrs]).toEqual([reKey('e1', 'a9')]);
+    expect(ix.attrs.has(reKey('e2', 'a9'))).toBe(false);
+    expect(reKey('e1', 'a9')).not.toBe(reKey('e2', 'a9'));
   });
 });
 
