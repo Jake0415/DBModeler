@@ -3,7 +3,7 @@
 //
 // 인쇄 화면 약속(503 web /print/erd/:exportId?rt= — D-095 ③ · D-096):
 //  1. 화면은 쿼리 rt를 그대로 GET /api/v1/exports/{exportId}/render-input?rt=<rt>(세션 없음)에 실어 ErdRenderInput(모델 본문 model 포함)을 받는다. rt는 한 번만 쓸 수 있다(다시 부르면 409).
-//  2. 다 그리면 window.__erdReady = ErdRenderMeta(503 화면이 채운 값 — worker는 pages만 그 값에서 읽고 나머지 칸은 자기 계산으로 채운다)를 세운다.
+//  2. 다 그리면 window.__erdReady = ErdRenderMeta(503 화면이 채운 값 — worker는 pages만 읽어 실제 PDF 쪽 수와 견주고(다르면 실패) 모든 칸은 자기 계산으로 채운다)를 세운다.
 //     실패하면 window.__erdError = { status, reason }(객체 — F-1035). worker 기록 · 실패 사유에는 reason · status만 싣는다(다른 칸 · 주소 · 토큰은 싣지 않는다).
 //  3. SVG 형식은 그린 그림의 뿌리 요소를 <svg data-erd-root>로 둔다(503은 id="erd" svg에 이 속성을 더한다) — worker가 그 요소를 XMLSerializer로 직렬화한다(width · height 속성 = 픽셀 크기).
 //  4. 인쇄 CSS는 화면이 맡는다(@page는 worker가 page.pdf width · height(mm)로 덮어쓴다).
@@ -95,8 +95,9 @@ export async function renderErd(browser: Browser, job: ErdRenderJob): Promise<{ 
     const base = { paper: job.options.paper, orient: job.options.orient, widthMm, heightMm, rendererVer: ERD_RENDERER_VER };
     if (job.format === 'pdf') {
       const bytes = await page.pdf({ width: `${widthMm}mm`, height: `${heightMm}mm`, printBackground: true, margin: { top: '0', right: '0', bottom: '0', left: '0' } });
-      // pages는 __erdReady(ErdRenderMeta)에서 읽는다(F-1035) — 없거나 틀리면 PDF 쪽 수
-      const pages = Number.isInteger(said) && said > 0 ? said : pdfPageCount(bytes) || 1;
+      // pages = 실제 PDF 쪽 수. 화면이 알린 값(__erdReady.pages — F-1035)과 다르면 빈 쪽 · 잘린 쪽이 있는 파일이라 실패로 남긴다(T-P3-505)
+      const pages = pdfPageCount(bytes);
+      if (Number.isInteger(said) && said > 0 && said !== pages) throw new Error(`공식 ERD 쪽 수가 다릅니다: 화면 ${said} · PDF ${pages}`);
       return { bytes, meta: { ...base, pages, widthPx: null, heightPx: null } };
     }
     if (job.format === 'png') {

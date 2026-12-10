@@ -40,10 +40,22 @@ describe('[OUT-R04] T-P3-502 산출물 생성기 — 목업 카드 열 순서', 
     const s = complianceSheets(MODEL, ctx);
     expect(s.map((x) => x.name)).toEqual(['요약', '엔터티별', '속성별', '예외 사유']);
     expect(s[0]!.rows[0]![0]).toMatch(/^준수율 \d+%/);
-    expect(s[1]!.rows).toEqual([['부서', '2', '1', '0', '0', '50%'], ['사원', '3', '0', '1', '0', '100%']]);
+    // 엔터티 자신도 센다(목업 outputs.html 168 compOf({ E: [e] })) — 두 엔터티 모두 표준 용어 없음 = 미준수 1
+    expect(s[1]!.rows).toEqual([['부서', '3', '2', '0', '0', '33%'], ['사원', '4', '1', '1', '0', '75%']]);
     expect(s[2]!.rows.map((r) => r.slice(0, 4))).toContainEqual(['사원', '주민번호', 'RRN', '예외']);
     expect(s[2]!.rows.map((r) => r[1])).not.toContain('지운칸');
     expect(s[3]!.rows).toEqual([['사원', '주민번호', 'RRN', '기관 예외']]);
+  });
+
+  it('[OUT-R04] 표준 준수검사 결과 — 엔터티별 대상 · 미준수 · 예외 · 비대상의 합 = 요약(엔터티 예외 · 속성 비대상 포함)', () => {
+    const m: GenModel = { ...MODEL, extra: { attrs: { ...(MODEL.extra!.attrs as object), b1: { s: 'na', naReason: '임시' } }, entities: { e1: { ex: true } } } };
+    const s = complianceSheets(m, ctx);
+    expect(s[1]!.rows).toEqual([['부서', '2', '1', '0', '1', '50%'], ['사원', '4', '0', '2', '0', '100%']]);
+    const n = (i: number) => s[1]!.rows.reduce((a, r) => a + Number(r[i]), 0);
+    const sum = s[0]!.rows.flat().join('\n');
+    expect(sum).toContain(`미준수 ${n(2)}, 예외 ${n(3)},`);
+    expect(sum).toContain(`비대상 ${n(4)}`);
+    expect(sum).toContain(`대상 ${n(1)} ·`);
   });
 
   it('[OUT-R04] 용어 사용 현황 — 표준(ok) 속성을 용어별로, 사용 위치 수 많은 순 + 사용 위치 시트', () => {
