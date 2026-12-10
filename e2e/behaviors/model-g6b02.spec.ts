@@ -9,7 +9,7 @@
 //   동작 문장 docs/impl/trace/behaviors/model.json(BH-model-079 ~ 159), 권한 packages/rules PERMS(model.edit = modeler · biz, dict.request = modeler · biz · da).
 // 데이터: 화면 · API로만(DB 직접 쓰기 없음). tadm이 시스템 · 영역(API), tmod가 엑셀 정의서 가져오기(API)로 엔터티, 사전 신청 · 확정 신청 · 승인은 API.
 //   describe마다 자기 영역(고유 이름)을 만든다. collab · 가져오기 작업자는 이 파일이 띄우고 끈다.
-// 구현이 기대와 다르면 시험은 실패로 남긴다(skip · fixme 없음).
+// 구현이 기대와 다르면 시험은 실패로 남긴다(skip · fixme 없음). 예외: [PH-R02] 논리 변경 대기 띠 하나 — 제품에 기능이 없어 fixme(T-P3-030 · F-904).
 import { randomUUID } from 'node:crypto';
 import type { ChildProcess } from 'node:child_process';
 import { expect, request, test, type APIRequestContext, type Browser, type Locator, type Page } from '@playwright/test';
@@ -545,7 +545,9 @@ test.describe('게이트 A · 다음 미매핑 · 물리 메모(tmod)', () => {
     p = await pageAs(browser, BASE, 'tmod');
   });
 
-  test('[BH-model-100][BH-model-131][BH-model-134][BH-model-132][BH-model-133] 처음 [물리] — 게이트 A 창 · [경고 확인 후 계속] · 경고 띠 · [점검 보기] · 통합 [다음 미매핑으로] · 물리 메모', async () => {
+  test('[BH-model-100][BH-model-131][BH-model-134][BH-model-132][BH-model-133][PH-R02] 처음 [물리] — 게이트 A 창 · [경고 확인 후 계속] · 경고 띠 · [점검 보기] · 통합 [다음 미매핑으로] · 물리 메모', async () => {
+    // PH-R02 덮는 범위(T-P3-030 수정 1 · D-094 5): 게이트 A — 미매핑 · 타입 미정 경고와 그 수(창 · aria-live · 경고 띠)만.
+    //   ‘논리 → 물리 변경 로그’(model.html 109 #ban-sync · 2631 ~ 2640)는 아래 fixme 시험 [PH-R02] 논리 변경 대기 띠가 맡는다(F-904).
     await openModel(p, area);
     // 미매핑(물리명 · 타입 없음) 엔터티 둘 — 화면으로 그림(사전에 없는 이름)
     await drawEntity(p, '게이트점검가', await emptySpot(p, 0.3, 0.4));
@@ -603,6 +605,29 @@ test.describe('게이트 A · 다음 미매핑 · 물리 메모(tmod)', () => {
     await expect(p.locator('#lp button[data-v="P"]'), '133 물리 보기로 전환').toHaveAttribute('aria-pressed', 'true');
     // 물리에서는 [다음 미매핑으로] 숨김
     await expect(p.locator('#b-nextum'), '132 통합에서만 보임').toBeHidden();
+    await p.locator('#lp button[data-v="L"]').click();
+  });
+
+  // PH-R02 ‘논리 → 물리 변경 로그’ — 목업 model.html 109(#ban-sync · [변경 보기] · [물리에 반영]) · 2631 ~ 2640(drawSync · syncApply).
+  // 제품에 논리 변경 대기 띠가 없다 — 20-priority.md 58(PH-R02) · g6b-ledger.md 233(G6B16 PH-R02 → P3 ‘논리 변경 대기 띠’, D-071 4) 보류.
+  test('[PH-R02] 논리 → 물리 변경 로그 — 물리를 연 뒤 논리에서 바꾸면 ‘논리 변경 n건 대기’ 띠 · [물리에 반영] → 토스트 · 띠 사라짐', async () => {
+    test.fixme(true, 'F-904 제품 결함: 논리 변경 대기 띠(#ban-sync · 물리에 반영)가 없음 — 20-priority.md 58 · g6b-ledger.md 233 P3 보류(D-094 5)');
+    await openModel(p, area);
+    // 앞 시험에서 게이트 A를 지나 물리를 한 번 열었다(물리 기준 = 그때 모델). 논리에서 엔터티 하나를 더 그린다.
+    await p.locator('#lp button[data-v="L"]').click();
+    await drawEntity(p, '게이트변경로그', await emptySpot(p, 0.45, 0.6));
+    await expect(p.locator('#savest')).toContainText('저장됨', { timeout: 30_000 });
+    // 논리 보기에서는 띠가 없다(drawSync — mode === 'L'이면 빈 목록)
+    await expect(p.locator('#ban-sync'), '논리 보기 — 띠 없음').toBeHidden();
+    await p.locator('#lp button[data-v="P"]').click();
+    await expect(p.locator('#lp button[data-v="P"]')).toHaveAttribute('aria-pressed', 'true');
+    const band = p.locator('#ban-sync');
+    await expect(band, '물리 — 논리 변경 대기 띠').toBeVisible();
+    await expect(band).toContainText(/^논리 변경 1건 대기 — 물리에 자동 반영하지 않습니다\(엔터티 1\)\. 반영 전에는 확정 신청이 막힙니다\./);
+    await expect(band.getByRole('button', { name: '변경 보기', exact: true })).toBeVisible();
+    await band.getByRole('button', { name: '물리에 반영', exact: true }).click();
+    await expect(toast(p, '논리 변경 1건을 물리에 반영했습니다 — 물리 보기 · DDL이 지금 논리 모델과 같습니다'), '반영 토스트').toBeVisible();
+    await expect(band, '반영 뒤 띠 사라짐').toBeHidden();
     await p.locator('#lp button[data-v="L"]').click();
   });
 
