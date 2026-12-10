@@ -58,6 +58,34 @@ describe('[OUT-R04] T-P3-502 공식 ERD 렌더(헤드리스 Chromium)', () => {
     expect(r.bytes.toString('latin1')).toMatch(/ToUnicode/);
   }, 60_000);
 
+  // T-P3-505 A — 인쇄 화면(PrintErdPage)과 같은 마크업(#root 안 mm 크기 인라인 svg) + 실제 print-erd.css. svg 아래 글줄 여백이 남으면 PDF가 2쪽 · PNG가 4px 크다
+  const printPage = (name: string, wMm: number, hMm: number, saidPages: number, extra = '') => {
+    const css = fs.readFileSync(new URL('../../../web/src/styles/print-erd.css', import.meta.url), 'utf8');
+    const px = (mm: number) => Math.round((mm * 96) / 25.4);
+    fs.writeFileSync(path.join(dir, name), `<!doctype html><html lang="ko"><head><meta charset="utf-8"><style>${css}</style></head><body><div id="root"><svg data-erd-root="" xmlns="http://www.w3.org/2000/svg" width="${wMm}mm" height="${hMm}mm" viewBox="0 0 ${px(wMm)} ${px(hMm)}"><text x="20" y="50">사원</text></svg>${extra}</div><script>window.__erdReady = { pages: ${saidPages} };</script></body></html>`);
+    return pathToFileURL(path.join(dir, name)).href;
+  };
+
+  it.each([
+    ['A3', 'landscape', 420, 297], ['A3', 'portrait', 297, 420], ['A4', 'landscape', 297, 210], ['A4', 'portrait', 210, 297],
+  ] as const)('[OUT-R04] 인쇄 화면 스타일(print-erd.css) — %s %s: PDF 1쪽 · PNG = 용지 96dpi 크기', async (paper, orient, wMm, hMm) => {
+    const u = printPage(`p-${paper}-${orient}.html`, wMm, hMm, 1);
+    const options = { paper, orient, notation: 'logical' } as const;
+    const pdf = await renderErd(browser, { url: u, format: 'pdf', options });
+    expect(pdfPageCount(pdf.bytes)).toBe(1);
+    expect(pdf.meta.pages).toBe(1);
+    const png = await renderErd(browser, { url: u, format: 'png', options });
+    expect(pngSize(png.bytes)).toEqual({ width: Math.round((wMm * 96) / 25.4), height: Math.round((hMm * 96) / 25.4) });
+  }, 60_000);
+
+  it('[OUT-R04] 화면이 알린 쪽 수와 실제 PDF 쪽 수가 다르면 실패 — 같으면 그 수, 알리지 않으면 실제 쪽 수', async () => {
+    const options = { paper: 'A3', orient: 'landscape', notation: 'logical' } as const;
+    const two = '<p>둘째 쪽</p>';
+    await expect(renderErd(browser, { url: printPage('two-said1.html', 420, 297, 1, two), format: 'pdf', options })).rejects.toThrow(/^공식 ERD 쪽 수가 다릅니다: 화면 1 · PDF 2$/);
+    expect((await renderErd(browser, { url: printPage('two-said2.html', 420, 297, 2, two), format: 'pdf', options })).meta.pages).toBe(2);
+    expect((await renderErd(browser, { url: printPage('two-none.html', 420, 297, 0, two), format: 'pdf', options })).meta.pages).toBe(2);
+  }, 60_000);
+
   it('[OUT-R04] PNG — 화면 그림 · 픽셀 크기(IHDR) · SVG — svg[data-erd-root] 직렬화(한글 글자 그대로)', async () => {
     const png = await renderErd(browser, { url, format: 'png', options: { paper: 'A4', orient: 'portrait', notation: 'logical' } });
     expect(png.bytes.subarray(1, 4).toString()).toBe('PNG');

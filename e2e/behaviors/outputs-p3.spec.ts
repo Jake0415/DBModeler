@@ -253,9 +253,8 @@ test.describe('나머지 카드 — 만들기 → 완료 → 내려받기 → �
     expect(s['엔터티별']!.slice(2).map((r) => r[0])).toEqual(['고객', '주문', '주문이력']);
   });
 
-  // 결함(T-P3-504): apps/worker/src/outputs/generators.ts complianceSheets 88 ~ 92줄 — 엔터티별 행에서 엔터티 자신(full − none)을 뺀다.
-  // 목업 outputs.html 168은 compOf({ E: [e] })로 엔터티 자신을 대상 · 미준수에 센다(app.js 1833 tot++). 실제: 요약 ‘72% · 미준수 3 · 대상 11’인데 엔터티별은 모두 ‘미준수 0 · 100%’(합 8 · 0)
-  test.fixme('표준 준수검사 결과 — 엔터티별 대상 · 미준수 · 예외 · 비대상의 합 = 요약(엔터티 자신도 센다)', async ({ browser }) => {
+  // T-P3-505 — 목업 outputs.html 168 compOf({ E: [e] }): 엔터티 자신도 대상 · 미준수에 센다
+  test('표준 준수검사 결과 — 엔터티별 대상 · 미준수 · 예외 · 비대상의 합 = 요약(엔터티 자신도 센다)', async ({ browser }) => {
     const { s, c } = await complianceSums(browser);
     const n = (i: number) => s['엔터티별']!.slice(2).reduce((a, r) => a + Number(r[i]), 0);
     expect([n(1), n(2), n(3), n(4)]).toEqual([c.tot, c.bad, c.ex, c.na]);
@@ -491,9 +490,8 @@ test.describe('공식 ERD(논리 · A3 가로) — 한글 글꼴 렌더', () => 
     await p.context().close();
   });
 
-  // 결함(T-P3-504): 인쇄 화면 높이가 용지보다 5px 크다 — PDF가 2쪽(둘째 쪽은 빈 쪽)인데 renderMeta.pages는 화면이 알린 1(apps/worker/src/outputs/erd-render.ts 106줄이 실제 쪽 수를 보지 않음),
-  // PNG는 1587 × 1128(A3 가로 96dpi = 1123). 짐작 원인: apps/web/src/styles/print-erd.css에 svg display:block이 없어 인라인 svg 아래 글줄 여백이 남음(확인 안 함)
-  test.fixme('PDF는 A3 가로 1쪽 · PNG는 A3 가로 96dpi(1587 × 1123) — 목업 ‘A3 가로 1쪽’', async ({ browser }) => {
+  // T-P3-505 — 인라인 svg 글줄 여백(4px)으로 PDF가 2쪽 · PNG가 1128px이던 결함
+  test('PDF는 A3 가로 1쪽 · PNG는 A3 가로 96dpi(1587 × 1123) — 목업 ‘A3 가로 1쪽’', async ({ browser }) => {
     const p = await openOutputs(browser, 'tmod');
     await pickCard(p, 'ERD', 'pdf');
     const pdf = await makeAndGet(p, /ERD \(공식\)/, `${AREA}_ERD_v2.pdf`);

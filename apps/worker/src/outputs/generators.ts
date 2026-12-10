@@ -71,11 +71,10 @@ export function complianceSheets(m: GenModel, c: GenCtx): OutSheet[] {
   const policy = defaultCompliancePolicy(c.dbms as Dbms);
   const all = complianceOf(ddlOf(m, extra), judge, policy);
   const ents = liveEnts(m).sort((a, b) => cmp(a.name, b.name) || cmp(a.id, b.id));
-  const one = (e: GenEntity, attrs: GenAttr[]) => complianceOf(ddlOf({ entities: [{ ...e, attrs }], relations: [] }, extra), judge, policy);
+  // 엔터티 하나만 든 모델로 같은 계산(목업 compOf({ E: [e] })) — 엔터티 자신도 대상이라 열의 합이 요약과 같다
   const perEnt = ents.map((e) => {
-    const none = one(e, []), full = one(e, e.attrs);
-    const tot = full.tot - none.tot, bad = full.bad - none.bad;
-    return [e.name, String(tot), String(bad), String(full.ex - none.ex), String(full.na - none.na), tot ? `${Math.floor(((tot - bad) / tot) * 100)}%` : '—'];
+    const r = complianceOf(ddlOf({ entities: [e], relations: [] }, extra), judge, policy);
+    return [e.name, String(r.tot), String(r.bad), String(r.ex), String(r.na), `${r.rate ?? '—'}%`];
   });
   const perAttr: string[][] = [], exc: string[][] = [];
   for (const e of ents) for (const a of e.attrs) {
