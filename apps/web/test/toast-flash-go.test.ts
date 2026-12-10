@@ -131,3 +131,21 @@ describe('단추 있는 토스트(F-646 — 목업 app.js 3728 · 3733)', () => 
     expect($('#toasts .toast')).toBeNull();
   });
 });
+
+describe('[외 n건 보기] 전체 목록 토스트(F-617)', () => {
+  it('[F-617] 이동 뒤 토스트에서 연 전체 목록 토스트도 도착 화면을 떠나면 닫힌다', async () => {
+    const router = createMemoryRouter(
+      [
+        { path: '/', element: createElement(Shell) },
+        { path: '/mypage', element: createElement(Shell) },
+      ],
+      { initialEntries: [{ pathname: '/', state: flashState('적용 3건 · 재검토로 남김 5건', 'info', { label: '외 2건 보기', text: '전체 목록: 가 · 나 · 다 · 라 · 마' }) }] },
+    );
+    render(createElement(RouterProvider, { router }));
+    const more = [...document.querySelectorAll<HTMLButtonElement>('#toasts .toast button')].find((x) => x.textContent === '외 2건 보기')!;
+    fireEvent.click(more);
+    expect([...document.querySelectorAll('#toasts .toast .tx')].map((x) => x.textContent)).toContain('전체 목록: 가 · 나 · 다 · 라 · 마');
+    await act(async () => void (await router.navigate('/mypage')));
+    expect([...document.querySelectorAll('#toasts .toast .tx')].map((x) => x.textContent)).toEqual([]);
+  });
+});

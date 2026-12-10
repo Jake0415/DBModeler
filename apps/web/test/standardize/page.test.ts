@@ -384,15 +384,57 @@ describe('미리보기 → 적용', () => {
 
 describe('머리 상태', () => {
   it('[SC-34] building — 빈 상태 ‘판정을 만드는 중’ + ‘판정 갱신 중’ · 3초 간격 다시 읽기', async () => {
+    // F-606: 실제 3초 타이머 대신 가짜 시계
+    vi.useFakeTimers();
+    const tick = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
     const f = fakeStd(meOf('tmodin'));
     f.state = 'building';
     renderApp('/standardize?area=a1', f.responder);
-    expect(await screen.findByText('판정을 만드는 중입니다 — 잠시 뒤 자동으로 다시 읽습니다.')).toBeTruthy();
+    for (let i = 0; i < 50 && !screen.queryByText('판정을 만드는 중입니다 — 잠시 뒤 자동으로 다시 읽습니다.'); i++) await tick(10);
+    expect(screen.getByText('판정을 만드는 중입니다 — 잠시 뒤 자동으로 다시 읽습니다.')).toBeTruthy();
     expect($('#head-stale').textContent).toBe('판정 갱신 중');
     f.state = 'fresh';
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(8), { timeout: 4500 });
+    await tick(3_000);
+    expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(8);
     expect(document.querySelector('#head-stale')).toBeNull();
   });
+  it('[SC-34][F-606] building 다시 읽기 — 가짜 시계로 3초 간격 · 최대 10회 뒤 멈춤', async () => {
+    vi.useFakeTimers();
+    const f = fakeStd(meOf('tmodin'));
+    f.state = 'building';
+    renderApp('/standardize?area=a1', f.responder);
+    const tick = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    for (let i = 0; i < 50 && !screen.queryByText('판정을 만드는 중입니다 — 잠시 뒤 자동으로 다시 읽습니다.'); i++) await tick(10);
+    expect(screen.getByText('판정을 만드는 중입니다 — 잠시 뒤 자동으로 다시 읽습니다.')).toBeTruthy();
+    const lists = () => stdSentOf(f, 'list').length;
+    const n0 = lists();
+    expect(n0).toBeGreaterThan(0);
+    // 3초가 되기 전에는 다시 읽지 않는다
+    await tick(2_400);
+    expect(lists()).toBe(n0);
+    await tick(600);
+    expect(lists()).toBe(n0 + 1);
+    const seq: number[] = [];
+    for (let i = 2; i <= 10; i++) {
+      await tick(3_000);
+      seq.push(lists() - n0);
+    }
+    expect(seq).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    // 10회 뒤에는 더 읽지 않는다(계속 building이어도)
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(lists()).toBe(n0 + 10);
+  });
+  it('[F-626] 일괄 선택이 2,000건을 넘으면 미리보기를 보내지 않고 나눠 적용하라고 안내(계약 picks maxItems 2,000)', async () => {
+    const many = Array.from({ length: 2001 }, (_, i) => row({ itemId: `m${i}`, entityId: 'E9', entityName: '대량', name: `속성${i}`, phys: `ATTR_${i}`, st: 'okapply', code: 'T-HAVE', actions: ['apply_term'], proposal: { termId: `T-m${i}`, name: `속성${i}`, phys: `ATTR_${i}`, domainId: null } }));
+    const { f } = await open('/standardize?area=a1&f=apply', 'tmodin', (x) => (x.rows = many));
+    fireEvent.click($('#sd-clear'));
+    fireEvent.click($('#sd-all'));
+    await waitFor(() => expect($('#sd-n').textContent).toBe('2001건 선택'));
+    fireEvent.click($('#sd-apply'));
+    expect(await screen.findByText('한 번에 적용할 수 있는 행은 2,000건까지입니다 — 지금 2,001건을 골랐습니다. 나눠서 고른 뒤 적용하세요')).toBeTruthy();
+    expect(stdSentOf(f, 'preview')).toHaveLength(0);
+    expect(document.querySelector('#mo-apply')).toBeNull();
+  }, 30_000);
   it('[SC-34] stale — 행은 그대로 + ‘판정 갱신 중’ · failed — 오류 띠 + [다시 시도]', async () => {
     await open('/standardize?area=a1', 'tmodin', (x) => (x.state = 'stale'));
     expect($('#head-stale').textContent).toBe('판정 갱신 중');

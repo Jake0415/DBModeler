@@ -38,6 +38,8 @@ import { getCompliance } from '../ddl/outputsPort';
 export const STD_KEY = ['std-align'] as const;
 const POLL_MS = 3000;
 const POLL_MAX = 10;
+/** 미리보기 · 적용 한 번의 행 한도(계약 std-align StdAlignPreviewRequest · ApplyRequest picks maxItems) */
+const MAX_PICKS = 2000;
 
 class ListError extends Error {
   constructor(
@@ -206,7 +208,8 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   const verKnown = v.state === 'edit' || versQ.isSuccess;
 
   // ---- 목록 ----
-  const polls = useRef(0);
+  /** 다시 읽기 횟수 기준점 — building · stale을 처음 본 때의 dataUpdateCount(F-606: refetchInterval은 한 번 읽을 때 여러 번 불려 부른 횟수로 세면 10회 전에 멈춤) */
+  const polls = useRef<number | null>(null);
   const listQ = useQuery({
     queryKey: [...STD_KEY, areaId, ver, search.imp ?? ''],
     enabled: verKnown && !hidden,
@@ -218,12 +221,11 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     refetchInterval: (q) => {
       const h = q.state.data?.head;
       if (!h || (h.state !== 'building' && !h.stale) || h.state === 'failed') {
-        polls.current = 0;
+        polls.current = null;
         return false;
       }
-      if (polls.current >= POLL_MAX) return false;
-      polls.current++;
-      return POLL_MS;
+      polls.current ??= q.state.dataUpdateCount;
+      return q.state.dataUpdateCount - polls.current >= POLL_MAX ? false : POLL_MS;
     },
   });
   // 열람 판정 대기 · 열람 제한이면 같은 버전의 캐시 행 · 집계 · 칩도 그리지 않는다(목업 145 areaView.hidden · TPG6F06-04)
@@ -666,6 +668,11 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
 
   const openApply = async (m: ReadonlyMap<string, Sel> = picksMap, src: ApplySet['src'] = 'screen') => {
     if (!m.size || readOnly) return;
+    // F-626: 계약 picks maxItems 2,000 — 넘으면 보내지 않고 나눠 고르라고 알린다(선택은 그대로)
+    if (m.size > MAX_PICKS) {
+      toast(`한 번에 적용할 수 있는 행은 ${MAX_PICKS.toLocaleString('ko-KR')}건까지입니다 — 지금 ${m.size.toLocaleString('ko-KR')}건을 골랐습니다. 나눠서 고른 뒤 적용하세요`, 'danger');
+      return;
+    }
     const sels = new Map(m);
     const rows = new Map([...m.keys()].map((id) => [id, rowsById.get(id)!] as const));
     // 흐름 행 고정 — 이 흐름이 다루는 행 전체(목록 행 객체 · 지금 입력)를 깊은 사본으로 잡는다. 보내는 본문은 언제나 이 사본에서(pinPicks)
@@ -877,7 +884,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   const [reBusy, setReBusy] = useState(false);
   const reanalyze = () => {
     setRecorded(new Map());
-    polls.current = 0;
+    polls.current = null;
     setReBusy(true);
     void listQ.refetch().finally(() => setReBusy(false));
   };
