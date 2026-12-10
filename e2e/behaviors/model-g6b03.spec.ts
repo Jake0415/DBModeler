@@ -752,7 +752,7 @@ test.describe('엔터티 표시 — 논리 · 통합', () => {
     const ids = () => p.locator('g[data-rel]').evaluateAll((gs) => gs.map((g) => g.getAttribute('data-rel') ?? ''));
     await expect(edges(p)).toHaveCount(1);
     const okId = (await ids())[0]!;
-    // 누락 상태 준비 — 식별자 없는 부모(쀍무키) → 주문: FK 대기(app.js 767 ‘<부모> PK 없음’)
+    // 누락 상태 준비 — 엔터티 용어 · 식별자 없는 부모(쀍무키) → 주문: FK 누락(app.js 766 ‘<부모> 테이블 물리명 없음’)
     if (!(await ent(p, '쀍무키').count())) await draw(p, { name: '쀍무키', x: 880, y: 140 });
     await link(p, 'nonid', '쀍무키', '주문');
     await expect.poll(async () => (await ids()).length).toBe(2);
@@ -776,7 +776,7 @@ test.describe('엔터티 표시 — 논리 · 통합', () => {
     // 누락 — ‘FK 누락’ + 이유 툴팁(<title>)
     const missLabel = p.locator(`g[data-rel="${missId}"] text`).filter({ hasText: 'FK 누락' });
     await expect.soft(missLabel, '누락 관계선 = ‘FK 누락’').toHaveCount(1);
-    await expect.soft(missLabel.locator('title'), '이유 툴팁').toHaveText(/쀍무키 PK 없음/);
+    await expect.soft(missLabel.locator('title'), '이유 툴팁').toHaveText('쀍무키 테이블 물리명 없음'); // 목업 fkOf는 테이블 물리명(766)을 PK(767)보다 먼저 본다 — 쀍무키는 엔터티 용어가 없어 물리명도 없다(PK 없음 경로 = 단위 시험 model-rel-units BH-model-188)
     // ‘FK 제외’(관계 noFk): 구현에 FK 제외를 정하는 화면이 없어 준비 경로가 없다(보고에 ‘준비 경로 없음’)
     await p.locator('#lp button[data-v="L"]').click();
   });
