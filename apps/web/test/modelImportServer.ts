@@ -34,7 +34,7 @@ export const ptable = (o: Partial<PlanTable> & { phys: string }): PlanTable => (
 const SUM0 = { blocking: 0, columns: 0, dup: 0, errors: 0, excluded: 0, ok: 0, relations: 0, revived: 0, skipped: 0, warns: 0 };
 
 /** 계획 응답 — tables · 요약 일부만 주면 나머지는 0 · 빈 값. 초안은 테이블마다 논리명 · 컬럼 2개(첫 컬럼 PK) */
-export function planOf(o: { tables?: PlanTable[]; summary?: Partial<typeof SUM0>; gate?: ModelImportPlan['commitGate']; target?: 'new_area' | 'existing_area'; areaId?: string | null; relations?: ModelImportPlan['plan']['relations']; planSeq?: number; hiddenRelations?: number } = {}): ModelImportPlan {
+export function planOf(o: { tables?: PlanTable[]; summary?: Partial<ModelImportPlan['plan']['summary']>; gate?: ModelImportPlan['commitGate']; target?: 'new_area' | 'existing_area'; areaId?: string | null; relations?: ModelImportPlan['plan']['relations']; planSeq?: number; hiddenRelations?: number } = {}): ModelImportPlan {
   const tables = o.tables ?? [ptable({ phys: 'EMP_M' }), ptable({ phys: 'DEPT_M' })];
   const col = (phys: string, pk: boolean) => ({ at: { sheet: '테이블 설계', row: 2 }, defaultValue: null, desc: null, fkCand: null, len: '10', logical: phys, phys, pk, required: pk, scale: null, t: 'VARCHAR2' });
   return {
