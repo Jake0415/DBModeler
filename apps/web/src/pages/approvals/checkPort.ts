@@ -5,7 +5,8 @@
  * - 요청: 문서 ID(docId — 이 문서 자신의 결재 중 항목은 겹침 판정에서 빠진다) + 반려되지 않은 항목(반려 · 반려 표시는 뺀다, 목업 withMarks)
  * - 결과가 없으면(받는 중 · 실패 · 권한 없음) null — 요약 줄 검사 칸을 그리지 않고 표는 ‘검사 제외’ + 이유
  */
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ApprovalDetail, ApprovalItem, ApprovalRecheckDict, DictCheckRequest, DictCheckResult } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
 import { canNow } from '../../session/access';
@@ -84,7 +85,7 @@ export function curDomIds(need: readonly ApprovalItem[]): string[] {
 }
 
 /**
- * 조회 결과(ID 순서 그대로, 받기 전 = undefined · 확정 못 함 = null) → 항목 key → 지금 도메인.
+ * 조회 결과(ID 순서 그대로, 받기 전 · 실패 = undefined 또는 null · 확정 못 함 = null) → 항목 key → 지금 도메인.
  * 하나라도 받는 중이거나 확정하지 못했으면(실패 · 200인데 도메인 이름 없음) null — 그 재검사는 검사 제외(TPG6F34-R2-01)
  */
 export function curDomMap(need: readonly ApprovalItem[], ids: readonly string[], got: ReadonlyArray<string | null | undefined>): Record<string, string> | null {
@@ -130,6 +131,7 @@ const NONE: DictCheckView = { R: null, policyVer: null, loading: false };
 /** 진행 중 사전 문서의 현재 사전 기준 검사 — 문서 rev · 반려 표시가 바뀌면 다시 받는다 */
 export function useDictCheck(d: ApprovalDetail | null | undefined, marks: Marks): DictCheckView {
   const api = useApi();
+  const qc = useQueryClient();
   const me = useMeData();
   const on = !!d && d.type === 'dict' && isLive(d.step);
   const rejected = new Set(on ? d.items.filter((it) => it.status === 'rejected' || marks[it.key] != null).map((it) => it.key) : []);
@@ -147,20 +149,32 @@ export function useDictCheck(d: ApprovalDetail | null | undefined, marks: Marks)
   // 반려 표시를 바꿔 빠진 항목의 조회는 react-query가 취소한다(signal) — 차례를 기다리던 조회는 시작하지 않는다
   const need = on && canCheck && !fromDoc ? needCurDom(d, rejected) : [];
   const ids = curDomIds(need);
+  const meId = me.id;
+  const docId = d?.id ?? '';
+  const docRev = d?.rev ?? 0;
   const dq = useQueries({
     queries: ids.map((id) => ({
-      queryKey: ['approvals', 'cur-dom', me.id, d?.id ?? '', d?.rev ?? 0, id],
+      queryKey: ['approvals', 'cur-dom', meId, docId, docRev, id],
       retry: false,
       refetchOnWindowFocus: false,
       staleTime: Infinity,
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         domLimit(async (): Promise<string | null> => {
           const r = await api.call('dictionaryGetItem', { path: { kind: 'term', id }, signal });
-          // 200이어도 도메인 이름이 없으면 확정하지 못한 것이다(null — 검사 제외, TPG6F34-R2-01)
-          return (r.ok && r.data.relations.domain?.name) || null;
+          // 실패(4xx · 5xx · 네트워크)는 성공값으로 캐시하지 않는다 — 오류로 두고 다음 반려 표시 변경 때 다시 조회한다(TPG6F34-R3-01)
+          if (!r.ok) throw new Error(`cur-dom ${id}`);
+          // 200인데 도메인 이름이 없음은 서버가 확정한 값이다 — 다시 물어도 같은 답이라 null을 캐시한다(검사 제외, TPG6F34-R2-01).
+          // 문서 rev가 바뀌면 키가 바뀌어 다시 조회한다.
+          return r.data.relations.domain?.name || null;
         }, signal),
     })),
   });
+  // 반려 표시가 바뀌면 실패했던 지금 도메인 조회만 다시 한다(확정한 이름은 그대로 다시 쓴다 — TPG6F34-R3-01).
+  // 지금 필요한 조회(active)만 · 받는 중인 조회는 끊지 않는다(cancelRefetch: false)
+  const rejSig = [...rejected].sort().join('\n');
+  useEffect(() => {
+    void qc.refetchQueries({ queryKey: ['approvals', 'cur-dom', meId, docId, docRev], type: 'active', predicate: (x) => x.state.status === 'error' }, { cancelRefetch: false });
+  }, [qc, meId, docId, docRev, rejSig]);
   const curDom = curDomMap(
     need,
     ids,
