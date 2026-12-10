@@ -1,5 +1,5 @@
-import { DICT_KINDS, type DictKind } from '@neodb/domain';
-import { escapeLike, type SearchClause, type SearchMatch } from '@neodb/rules';
+import { APPR_REVIEW_STEPS, DICT_KINDS, type DictKind } from '@neodb/domain';
+import { dictChangeSince, escapeLike, type SearchClause, type SearchMatch, type SearchPlan } from '@neodb/rules';
 import type { DictCursorKey, DictSearchQuery } from './dict.query.js';
 
 /**
@@ -71,11 +71,17 @@ export function rankSql(q: DictSearchQuery, ph: (v: unknown) => string, h = 'h')
   const chosungOnly = first.any.length === 1 && first.any[0]!.col === 'chosung';
   const pre = `${escapeLike(word)}%`;
   if (chosungOnly) return `case when ${h}.chosung = ${ph(word)} then 1 when ${h}.chosung like ${ph(pre)} then 2 else 3 end`;
+  // F-767 — 부분 일치(mode contains)는 ILIKE로 찾으므로 순위도 대소문자 무시로 본다(정확 = ILIKE 이스케이프 값, 앞부분 = ILIKE 값%).
+  // 대소문자만 다른 정확 · 앞부분 일치가 포함 순위(3)로 내려가지 않게. 앞부분 일치 검색(mode prefix — LIKE)은 그대로
+  const ci = q.plan.mode === 'contains';
+  const eq = ci ? 'ilike' : '=';
+  const lk = ci ? 'ilike' : 'like';
+  const exactPat = (s: string) => (ci ? escapeLike(s) : s);
   // match=name(TPG6F24-02)은 이름만 보므로 순위도 이름만 — 정확 → 앞부분 → 포함
-  if (q.plan.match === 'name') return `case when ${h}.name = ${ph(word)} then 1 when ${h}.name like ${ph(pre)} then 2 else 3 end`;
+  if (q.plan.match === 'name') return `case when ${h}.name ${eq} ${ph(exactPat(word))} then 1 when ${h}.name ${lk} ${ph(pre)} then 2 else 3 end`;
   const up = word.toUpperCase();
-  const exact = `${h}.name = ${ph(word)} or ${h}.abbr = ${ph(up)}`;
-  const prefix = `${h}.name like ${ph(pre)} or ${h}.abbr like ${ph(`${escapeLike(up)}%`)}`;
+  const exact = `${h}.name ${eq} ${ph(exactPat(word))} or ${h}.abbr ${eq} ${ph(exactPat(up))}`;
+  const prefix = `${h}.name ${lk} ${ph(pre)} or ${h}.abbr ${lk} ${ph(`${escapeLike(up)}%`)}`;
   // match=contains(D-085)는 이름 · 약어만 보므로 금칙어로 맞을 수 없다 — 정확 → 앞부분 → 포함
   if (q.plan.mode === 'prefix' || q.plan.match === 'contains') return `case when ${exact} then 1 when ${prefix} then 2 else 3 end`;
   const fbWhole = forbiddenSql(first, ph, h);
@@ -90,11 +96,75 @@ export function rankSql(q: DictSearchQuery, ph: (v: unknown) => string, h = 'h')
 
 const kindsOf = (q: DictSearchQuery): readonly DictKind[] => (q.kind === 'all' ? DICT_KINDS : [q.kind]);
 
-/** 표 하나의 행 — 목록 칸 + 순위에 쓰는 칸(초성 · 금칙어) */
-function selectOf(kind: DictKind, where: string[], rankCols = false): string {
+/**
+ * 검색 문맥(T-P3-008) — 필터 조건 중 호출자 · 시각 · 사용처에 따라 갈리는 값.
+ * me = 내 신청(st mine · needFix) · now = 변경일(since) 기준 시각 · used = 호출자가 볼 수 있는 모델에서 쓰는 참조 키(‘역참조 종류|키’ — st unused, dict-usage loadUsedRefKeys)
+ */
+export interface SearchEnv { me: string; now: Date; used: readonly string[] }
+export const NO_SEARCH_ENV: SearchEnv = { me: '', now: new Date(0), used: [] };
+
+/** 결재 중 단계(상수 — SQL 글자로 넣는다) */
+const REVIEW_STEPS = `(${APPR_REVIEW_STEPS.map((s) => `'${s}'`).join(', ')})`;
+/** 역참조 종류(model.judge_refs.ref_kind — dict-usage refKind와 같음) */
+const refKindOf = (kind: DictKind): string => (kind === 'entity-term' ? 'entity_term' : kind);
+/** 이름 참조 키(@neodb/domain judgeNameKey와 같은 정규화 — NFC · 앞뒤 공백 · 탭 · 줄바꿈 제거 · 라틴 대문자만 소문자) */
+const nameKeySql = (t: string): string =>
+  `translate(btrim(normalize(${t}.name, NFC), E' \\t\\n\\r'), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')`;
+
+/**
+ * 필터 팝오버 조건(T-P3-008 · F-305 · F-819 — 목업 dictionary.html 283 ~ 287줄 필터, @neodb/rules parseSearchConditions 결과) → 표 하나의 조건.
+ * null = 이 종류는 조건에 맞는 항목이 없다(표를 고르지 않는다 — dg · flen은 도메인 · 용어 · 코드만, fdom은 용어만).
+ * 숫자 값은 글자로 넘겨 형을 붙인다(같은 값의 쪽 · 건수 자리표시와 형 추론이 엇갈리지 않게).
+ */
+export function condSql(kind: DictKind, q: DictSearchQuery, env: SearchEnv, ph: (v: unknown) => string): string[] | null {
+  const c = q.cond;
+  const { table: t, domainCol } = KIND_TABLE[kind];
+  const out: string[] = [];
+  // 원본 폐기(목업 fdisc · it.disc = 공통표준 원본에서 미사용 — 공통 항목의 retired) — 기본은 뺀다(계약 disc 0 · 생략)
+  if (!c.disc) out.push(`not (${t}.src = 'common' and ${t}.status = 'retired')`);
+  const viaDomain = (cond: string): string | null =>
+    kind === 'domain' ? cond.replaceAll('dd.', `${t}.`) : domainCol ? `exists (select 1 from dict.domains dd where dd.id = ${t}.${domainCol} and ${cond})` : null;
+  if (c.dg) {
+    const s = viaDomain(`dd.group_id = ${ph(c.dg)}`);
+    if (!s) return null;
+    out.push(s);
+  }
+  if (c.flen) {
+    const s = viaDomain(`dd.length between ${ph(String(c.flen.lo))}::int and ${ph(String(c.flen.hi))}::int`);
+    if (!s) return null;
+    out.push(s);
+  }
+  if (c.fdom) {
+    if (kind !== 'term') return null;
+    out.push(`${c.fdom === 'y' ? '' : 'not '}exists (select 1 from dict.domains dd where dd.id = ${t}.domain_id)`);
+  }
+  // 적용 범위(@neodb/rules scopeFilterMatches) — only-sys = 시스템 전용만, 시스템 코드 = 그 시스템 전용 + 기관 공통
+  if (c.fscope) out.push(c.fscope === 'only-sys' ? `${t}.scope = 'system'` : `(${t}.scope = 'common' or ${t}.target_system = ${ph(c.fscope)})`);
+  // 제정 차수(@neodb/rules enactRoundNo — 원문 앞 숫자, 0 · 숫자 없음은 빠진다: n ≥ 1이라 같음으로 충분)
+  if (c.fcha !== null) out.push(`substring(${t}.enact_round from '^[0-9]+')::numeric = ${ph(String(c.fcha))}::numeric`);
+  if (c.since) out.push(`${t}.updated_at >= ${ph(dictChangeSince(String(c.since) as '7' | '30', env.now)!.toISOString())}::timestamptz`);
+  const pend = (more: string) =>
+    `exists (select 1 from dict.item_reservations rr join appr.documents ad on ad.id = rr.doc_id where rr.res = 'edit' and rr.kind = '${kind}' and rr.item_id = ${t}.id and ad.step in ${REVIEW_STEPS}${more})`;
+  if (c.st === 'retired') out.push(`${t}.status = 'retired'`);
+  else if (c.st === 'pending') out.push(pend(''));
+  else if (c.st === 'mine') out.push(pend(` and ad.req = ${ph(env.me)}`));
+  else if (c.st === 'needFix') {
+    out.push(`exists (select 1 from appr.doc_items di join appr.documents ad on ad.id = di.doc_id where di.kind = '${kind}' and di.item_id = ${t}.id and di.status = 'rejected' and ad.req = ${ph(env.me)} and ad.step in ${REVIEW_STEPS})`);
+  } else if (c.st === 'unused') {
+    // 안 씀 = 유효인데 호출자가 볼 수 있는 모델에서 쓰지 않음(검색 항목 use 0과 같은 규칙 — 용어 · 엔터티 용어는 이름 키도)
+    const rk = refKindOf(kind);
+    const u = ph(env.used);
+    const byName = kind === 'term' || kind === 'entity-term' ? ` or '${rk}|name:' || ${nameKeySql(t)} = any(${u}::text[])` : '';
+    out.push(`${t}.status = 'active' and not ('${rk}|id:' || ${t}.id = any(${u}::text[])${byName})`);
+  }
+  return out;
+}
+
+/** 표 하나의 행 — 목록 칸 + 순위에 쓰는 칸(초성 · 금칙어) · 최근 변경 순이면 변경일 */
+function selectOf(kind: DictKind, where: string[], rankCols = false, updated = false): string {
   const { table, domainCol } = KIND_TABLE[kind];
   const w = where.length ? ` where ${where.join(' and ')}` : '';
-  const extra = rankCols ? ', eng, synonyms, search_extra' : '';
+  const extra = (rankCols ? ', eng, synonyms, search_extra' : '') + (updated ? ', updated_at' : '');
   return `select '${kind}'::text as kind, id, src, status, name, abbr, chosung, forbidden${extra}, ${domainCol ?? 'null::text'} as domain_id, description, ver from dict.${table}${w}`;
 }
 
@@ -168,20 +238,28 @@ p as (select c.*, row_number() over (order by c.rk, c.nlen, c.name, c.id) as rn
  *   표마다 (name, id) 색인(*_sort)이 있어 가지별 LIMIT + UNION ALL + ORDER BY + LIMIT이 색인 순서 병합(Merge Append)으로 끝나고, 종류 정렬은 작은 창 안에서만(pageWindow).
  * - 검색어: hits(5개 표 UNION ALL — 계획의 OR/AND 조건) → 건수는 (상한 + 1)건까지만 · 한 쪽은 순위 순 OFFSET(총건수 상한 안 — 그 뒤는 빈 쪽, rankedPage).
  */
-export function buildSearchSql(q: DictSearchQuery): SqlText {
+export function buildSearchSql(q: DictSearchQuery, env: SearchEnv = NO_SEARCH_ENV): SqlText {
   const { values, ph } = binder();
   const srcCond = q.src === 'all' ? [] : [`src = ${ph(q.src)}`];
-  const kinds = kindsOf(q);
+  // 종류마다 필터 조건(T-P3-008) — 조건에 맞을 수 없는 종류는 표를 고르지 않는다. 남은 종류가 없으면 빈 결과
+  const picked = kindsOf(q).map((k) => [k, condSql(k, q, env, ph)] as const).filter((x): x is readonly [DictKind, string[]] => x[1] !== null);
+  if (!picked.length) return { text: `select 0 as counted, '[]'::json as rows`, values: [] };
+  const kinds = picked.map(([k]) => k);
+  const condOf = new Map(picked);
+  if (q.cond.sort === 'recent') return recentSql(q, picked, srcCond, values, ph);
   if (q.plan.mode === 'all') {
-    const count = kinds.map((k) => `select 1 from dict.${KIND_TABLE[k].table}${srcCond.length ? ` where ${srcCond.join(' and ')}` : ''}`).join(' union all ');
+    const count = kinds.map((k) => {
+      const w = [...srcCond, ...condOf.get(k)!];
+      return `select 1 from dict.${KIND_TABLE[k].table}${w.length ? ` where ${w.join(' and ')}` : ''}`;
+    }).join(' union all ');
     const after = q.after;
-    const branches = kinds.map((k) => selectOf(k, [...srcCond, ...(after ? [keysetOf(k, after, ph)] : [])]));
+    const branches = kinds.map((k) => selectOf(k, [...srcCond, ...condOf.get(k)!, ...(after ? [keysetOf(k, after, ph)] : [])]));
     const inner = pageWindow(branches,q.page.kind === 'offset' ? q.page.offset : 0, q.page.limit + 1, kinds.length, ph);
     return { text: `select (select count(*)::int from (${count}) c) as counted, ${pageRows(inner, 'x.name, x.id, x.kind')} as rows`, values };
   }
   const plan = q.plan;
-  const where = plan.anyOf.map((conj) => `(${conj.map((cl) => `(${cl.any.map((m) => matchSql(m, ph)).join(' or ')})`).join(' and ')})`).join(' or ');
-  const union = kinds.map((k) => selectOf(k, [`(${where})`, ...srcCond], true)).join('\n  union all ');
+  const where = planWhere(plan, ph);
+  const union = kinds.map((k) => selectOf(k, [`(${where})`, ...srcCond, ...condOf.get(k)!], true)).join('\n  union all ');
   const offset = q.page.kind === 'offset' ? q.page.offset : 0;
   // 총건수 상한 안에서만 넘긴다 — 상한 뒤 쪽은 빈 목록(D-032)
   const limit = Math.max(0, Math.min(q.page.limit, plan.countCap - offset));
@@ -189,5 +267,26 @@ export function buildSearchSql(q: DictSearchQuery): SqlText {
   const page = rankedPage(() => rankSql(q, ph), offset, limit, ph);
   const text = `with hits as (\n  ${union}\n)${page.ctes}
 select (select count(*)::int from (select 1 from hits limit ${capPh}) c) as counted, ${page.rows} as rows`;
+  return { text, values };
+}
+
+/** 검색어 계획의 조건 — 갈래(anyOf) OR · 갈래 안 단어 AND · 단어 안 열 비교 OR */
+const planWhere = (plan: Extract<SearchPlan, { anyOf: unknown }>, ph: (v: unknown) => string): string =>
+  plan.anyOf.map((conj) => `(${conj.map((cl) => `(${cl.any.map((m) => matchSql(m, ph)).join(' or ')})`).join(' and ')})`).join(' or ');
+
+/**
+ * 최근 변경 순(sort=recent — T-P3-008, 목업 빈 검색 ‘최근 변경’ · BH-dictionary-031 · 032): 변경일 내림차순 · id · 종류, OFFSET 쪽(cursor 없음 — nextCursor null).
+ * 건수 = 빈 검색은 정확히 · 검색어가 있으면 상한 + 1건까지(순위 검색과 같음). 필터 · 출처 조건은 같은 것을 쓴다.
+ */
+function recentSql(q: DictSearchQuery, picked: ReadonlyArray<readonly [DictKind, string[]]>, srcCond: string[], values: unknown[], ph: (v: unknown) => string): SqlText {
+  const plan = q.plan.mode === 'all' ? null : q.plan;
+  const where = plan ? [`(${planWhere(plan, ph)})`] : [];
+  const union = picked.map(([k, cond]) => selectOf(k, [...where, ...srcCond, ...cond], false, true)).join('\n  union all ');
+  const offset = q.page.kind === 'offset' ? q.page.offset : 0;
+  const limit = plan ? Math.max(0, Math.min(q.page.limit, plan.countCap - offset)) : q.page.limit;
+  const counted = plan ? `select 1 from hits limit ${ph(plan.countCap + 1)}` : 'select 1 from hits';
+  const inner = `select * from hits order by updated_at desc, id, kind offset ${ph(offset)} limit ${ph(limit)}`;
+  const text = `with hits as (\n  ${union}\n)
+select (select count(*)::int from (${counted}) c) as counted, ${pageRows(inner, 'x.updated_at desc, x.id, x.kind')} as rows`;
   return { text, values };
 }

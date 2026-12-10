@@ -8,8 +8,8 @@ import { loadRulesCtx, pendingForItem, pendingForItems } from '../approvals/appr
 import { appliedHistory } from '../approvals/apply.sql.js';
 import { AppError, fail } from '../common/errors.js';
 import { encodeDictCursor, type DictSearchQuery } from './dict.query.js';
-import { buildSearchSql, KIND_TABLE } from './dict.sql.js';
-import { loadUsages, loadUseCounts } from './dict-usage.js';
+import { buildSearchSql, KIND_TABLE, type SearchEnv } from './dict.sql.js';
+import { loadUsages, loadUseCounts, loadUsedRefKeys } from './dict-usage.js';
 
 export interface DictSearchPage {
   items: DictSearchItem[];
@@ -22,10 +22,12 @@ type SearchRow = { counted: number; rows: DictSearchItem[] };
 /** 검색 항목의 선택 칸(조각 DictSearchItem — T-P2-G6F15) */
 export interface DictSearchExtra {
   updatedAt: string; use: number; pending: boolean; pendingDoc: string | null; pendingMine: boolean; forbidHit: string | null;
-  /** 코드만 */
+  /** 적용 범위 — 다섯 종류 모두(T-P3-007 · 0022) */
   scope?: 'common' | 'system'; targetSystem?: string | null;
+  /** 영문명(F-814) · 제정차수 원문(F-819) */
+  eng?: string; enactRound?: string;
 }
-type BaseRow = { id: string; updated_at: Date | string; name: string; abbr: string; eng: string | null; description: string | null; synonyms: string[] | null; forbidden: string[] | null; scope?: string | null; target_system?: string | null };
+type BaseRow = { id: string; updated_at: Date | string; name: string; abbr: string; eng: string | null; description: string | null; synonyms: string[] | null; forbidden: string[] | null; enact_round: string | null; scope?: string | null; target_system?: string | null };
 /** 금칙어 비교(목업 has · dict.sql forbiddenSql과 같은 비교) — 대소문자 무시 · 공백을 지운 값 */
 const norm = (v: string | null | undefined) => String(v ?? '').replace(/\s+/g, '').toLowerCase();
 /**
@@ -69,12 +71,15 @@ export class DictService {
 
   async search(actor: Actor, q: DictSearchQuery): Promise<DictSearchPage> {
     this.recheck(actor);
-    const { text, values } = buildSearchSql(q);
-    const row = q.plan.mode === 'all' ? await this.sortedByIndex(text, values) : (await this.pool.query<SearchRow>(text, values)).rows[0]!;
+    // 필터 문맥(T-P3-008) — 내 신청(st mine · needFix) · 변경일 기준 시각 · 안 씀(st unused)이면 볼 수 있는 사용 키
+    const env: SearchEnv = { me: actor.id, now: new Date(), used: q.cond.st === 'unused' ? await this.usedKeys(actor) : [] };
+    const { text, values } = buildSearchSql(q, env);
+    const byIndex = q.plan.mode === 'all' && q.cond.sort === 'rank';
+    const row = byIndex ? await this.sortedByIndex(text, values) : (await this.pool.query<SearchRow>(text, values)).rows[0]!;
     const { total, totalCapped } = capTotal(row.counted, q.plan.countCap);
     let items = row.rows;
     let nextCursor: string | null = null;
-    if (q.plan.mode === 'all') {
+    if (byIndex) {
       // 빈 검색은 한 쪽 + 1건을 읽었다 — 넘친 1건이 있으면 마지막 행의 (이름, id, 종류)가 다음 쪽 cursor(TP2102-02)
       if (items.length > q.page.limit) {
         items = items.slice(0, q.page.limit);
@@ -98,7 +103,7 @@ export class DictService {
     for (const kind of [...new Set(items.map((x) => x.kind))]) {
       const ids = items.filter((x) => x.kind === kind).map((x) => x.id);
       const { rows } = await this.pool.query<BaseRow>(
-        `select id, updated_at, name, abbr, eng, description, synonyms, forbidden${kind === 'code' ? ', scope, target_system' : ''} from dict.${KIND_TABLE[kind].table} where id = any($1::text[])`, [ids]);
+        `select id, updated_at, name, abbr, eng, description, synonyms, forbidden, enact_round, scope, target_system from dict.${KIND_TABLE[kind].table} where id = any($1::text[])`, [ids]);
       for (const r of rows) base.set(`${kind}:${r.id}`, r);
     }
     const [use, pend] = await Promise.all([loadUseCounts(this.db, ctx, me, items), pendingForItems(this.db, ctx, me, items)]);
@@ -106,9 +111,17 @@ export class DictService {
       const k = `${it.kind}:${it.id}`;
       const b = base.get(k);
       const p = pend.get(k) ?? { pending: false, pendingDoc: null, pendingMine: false };
-      const scope = it.kind === 'code' && (b?.scope === 'common' || b?.scope === 'system') ? { scope: b.scope as 'common' | 'system', targetSystem: b.scope === 'system' ? b.target_system ?? null : null } : {};
-      return { ...it, updatedAt: iso(b?.updated_at ?? new Date(0)), use: use.get(k) ?? 0, ...p, forbidHit: q && b ? forbidHitOf(q, b) : null, ...scope };
+      // 적용 범위 — 다섯 종류 모두(0022 · F-693), 영문명 · 제정차수 원문(F-814 · F-819)
+      const scope = b?.scope === 'common' || b?.scope === 'system' ? { scope: b.scope as 'common' | 'system', targetSystem: b.scope === 'system' ? b.target_system ?? null : null } : {};
+      const more = b ? { eng: b.eng ?? '', enactRound: b.enact_round ?? '' } : {};
+      return { ...it, updatedAt: iso(b?.updated_at ?? new Date(0)), use: use.get(k) ?? 0, ...p, forbidHit: q && b ? forbidHitOf(q, b) : null, ...scope, ...more };
     });
+  }
+
+  /** 안 씀 필터(st unused)의 사용 키 — 검색 항목 use와 같은 열람 규칙(지금 DB의 계정 · 판정 입력) */
+  private async usedKeys(actor: Actor): Promise<string[]> {
+    const { ctx, users } = await loadRulesCtx(this.db);
+    return loadUsedRefKeys(this.db, ctx, users.get(actor.id) ?? actor);
   }
 
   /**

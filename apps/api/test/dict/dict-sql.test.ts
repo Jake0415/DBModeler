@@ -14,7 +14,8 @@ const rank = (q: string) => {
 
 describe('[T-P2-102] 사전 검색 SQL 조립', () => {
   it('[ST-R03 · TP2102-02] 빈 검색 — 5개 표 정확한 건수(상한 없음) + 이름 · id · 종류 순 한 쪽(limit + 1) — 색인 순 창(앞 0 · 뒤 4건 여유) 안에서만 종류 정렬 · [T-P2-102b] 가지마다 창 끝까지 LIMIT', () => {
-    const { text, values } = build({});
+    // disc=1 — 원본 폐기 조건(T-P3-008 기본 뺌)을 빼고 구조만 본다(기본 조건은 아래 T-P3-008 시험)
+    const { text, values } = build({ disc: '1' });
     expect(text).toContain('select (select count(*)::int from (select 1 from dict.words union all select 1 from dict.domains union all select 1 from dict.terms union all select 1 from dict.entity_terms union all select 1 from dict.codes) c)');
     expect(text).toContain('order by name, id limit $1) w order by name, id, kind limit $2');
     // 가지(표)마다 (name, id) 순 창 끝(0 + 51 + 4)까지만 — 색인 순서 병합(Merge Append)
@@ -22,18 +23,18 @@ describe('[T-P2-102] 사전 검색 SQL 조립', () => {
     expect(text).not.toContain('hits'); // 상한 집계 없음
     expect(values).toEqual([55, 51]);
     // 3쪽(OFFSET 100) — 창은 96부터 59건(앞 4 + 51 + 뒤 4), 창 안에서 4건 뒤부터 51건
-    const p3 = build({ page: '3', limit: '50' });
+    const p3 = build({ page: '3', limit: '50', disc: '1' });
     expect(p3.text).toContain('from dict.terms order by name, id limit $1) union all');
     expect(p3.text).toContain('order by name, id offset $2 limit $3) w order by name, id, kind offset $4 limit $5');
     expect(p3.values).toEqual([155, 96, 59, 4, 51]); // 가지 창 끝 = 100 + 51 + 4
     // 종류 하나(표 하나)면 묶음이 없어 여유분 0
-    const one = build({ page: '3', limit: '50', kind: 'term' });
+    const one = build({ page: '3', limit: '50', kind: 'term', disc: '1' });
     expect(one.text).toContain('from dict.terms order by name, id offset $1 limit $2) w order by name, id, kind limit $2'); // 표 하나 — 병합이 없어 가지 LIMIT 없음
     expect(one.values).toEqual([100, 51]);
   });
 
   it('[TP2102-02] 빈 검색 + cursor — 키셋 (name, id, kind): 뒤 종류 (name, id) >= · 같거나 앞 종류 (name, id) >, OFFSET 없음', () => {
-    const { text, values } = build({ cursor: encodeDictCursor({ name: '고객', kind: 'term', id: 'T-C00009' }) });
+    const { text, values } = build({ cursor: encodeDictCursor({ name: '고객', kind: 'term', id: 'T-C00009' }), disc: '1' });
     expect(text).toContain('from dict.words where (name, id) >= ($1, $2) order by name, id limit $3)'); // word > term — 가지마다 키셋 + 창 끝 LIMIT
     expect(text).toContain('from dict.domains where (name, id) > ($1, $2)'); // domain < term
     expect(text).toContain('from dict.terms where (name, id) > ($1, $2)');
@@ -93,7 +94,8 @@ describe('[T-P2-102] 사전 검색 SQL 조립', () => {
     expect(build({ q: '1%', match: 'contains' }).values[0]).toBe('%1\\%%');
     const values: unknown[] = [];
     const text = rankSql(parseSearchQuery({ q: '고객번호', match: 'contains' }), (v) => { const i = values.indexOf(v); if (i < 0) values.push(v); return `$${i < 0 ? values.length : i + 1}`; });
-    expect(text).toBe('case when h.name = $1 or h.abbr = $1 then 1 when h.name like $2 or h.abbr like $2 then 2 else 3 end');
+    // F-767 — 부분 일치는 순위도 대소문자 무시(ILIKE)
+    expect(text).toBe('case when h.name ilike $1 or h.abbr ilike $1 then 1 when h.name ilike $2 or h.abbr ilike $2 then 2 else 3 end');
     // [TPG6F24-02] match=name — 이름 포함만(약어 열 없음) · 순위도 이름만 정확 → 앞부분 → 포함
     const n = build({ q: 'cust', match: 'name' });
     expect(n.text).toContain('(name ilike $1)');
@@ -101,7 +103,7 @@ describe('[T-P2-102] 사전 검색 SQL 조립', () => {
     expect(n.text).not.toContain('search_extra ilike');
     const nv: unknown[] = [];
     const nt = rankSql(parseSearchQuery({ q: '고객번호', match: 'name' }), (v) => { const i = nv.indexOf(v); if (i < 0) nv.push(v); return `$${i < 0 ? nv.length : i + 1}`; });
-    expect(nt).toBe('case when h.name = $1 then 1 when h.name like $2 then 2 else 3 end');
+    expect(nt).toBe('case when h.name ilike $1 then 1 when h.name ilike $2 then 2 else 3 end'); // F-767
     // 기본(auto) 3글자 이상은 그대로 search_extra · 금칙어 순위(사전 화면 회귀 없음)
     expect(build({ q: '고객번호' }).text).toContain('search_extra ilike');
     expect(rank('고객번호').text).toContain('then 0');
@@ -126,7 +128,7 @@ describe('[T-P2-102] 사전 검색 SQL 조립', () => {
     const r = rank('고객번호');
     const one = (c: string) => `replace(coalesce(h.${c}, ''), ' ', '') ilike $3`;
     expect(r.text).toBe(
-      `case when (exists (select 1 from unnest(h.forbidden) v where replace(v, ' ', '') ilike $3) and not (${['name', 'abbr', 'eng', 'description'].map(one).join(' or ')} or exists (select 1 from unnest(h.synonyms) v where replace(v, ' ', '') ilike $3))) then 0 when h.name = $1 or h.abbr = $1 then 1 when h.name like $2 or h.abbr like $2 then 2 else 3 end`,
+      `case when (exists (select 1 from unnest(h.forbidden) v where replace(v, ' ', '') ilike $3) and not (${['name', 'abbr', 'eng', 'description'].map(one).join(' or ')} or exists (select 1 from unnest(h.synonyms) v where replace(v, ' ', '') ilike $3))) then 0 when h.name ilike $1 or h.abbr ilike $1 then 1 when h.name ilike $2 or h.abbr ilike $2 then 2 else 3 end`, // F-767 — 부분 일치는 순위도 ILIKE
     );
     expect(r.values).toEqual(['고객번호', '고객번호%', '%고객번호%']); // 같은 값은 같은 자리표시(한글은 대문자로 바꿔도 같다)
     expect(rank('cust').values).toContain('CUST'); // 약어는 대문자로 비교
@@ -150,4 +152,88 @@ describe('[T-P2-102] 사전 검색 SQL 조립', () => {
     expect(rank('고객 번호').values).toContain('고객번호');
     expect(rankSql(parseSearchQuery({}), () => '$1')).toBe('0');
   });
+
+describe('[T-P3-008] 사전 검색 필터 팝오버 조건 · 최근 변경 순 SQL', () => {
+  const env = { me: 'u-me', now: new Date('2026-12-10T03:00:00Z'), used: ['term|id:T-1', 'term|name:고객번호'] };
+  const b = (raw: Record<string, string>) => buildSearchSql(parseSearchQuery(raw), env);
+
+  it('[F-305] 원본 폐기 — 기본은 공통 retired를 뺀다(표마다) · disc=1이면 조건 없음', () => {
+    const d = b({});
+    expect(d.text.match(/not \(\w+\.src = 'common' and \w+\.status = 'retired'\)/g)!.length).toBe(10); // 건수 5 + 한 쪽 5
+    expect(b({ disc: '1' }).text).not.toContain("status = 'retired'");
+  });
+
+  it('[F-305] 도메인 그룹 · 길이 — 도메인은 제 칸, 용어 · 코드는 그 도메인, 단어 · 엔터티 용어는 표를 고르지 않는다', () => {
+    const g = b({ dg: 'G-01', disc: '1' });
+    expect(g.text).toContain('from dict.domains where domains.group_id = $1');
+    expect(g.text).toContain('exists (select 1 from dict.domains dd where dd.id = terms.domain_id and dd.group_id = $1)');
+    expect(g.text).toContain('dd.id = codes.domain_id');
+    expect(g.text).not.toContain('dict.words');
+    expect(g.text).not.toContain('dict.entity_terms');
+    expect(g.values[0]).toBe('G-01');
+    const l = b({ flen: '0-10', disc: '1', kind: 'domain' });
+    expect(l.text).toContain('domains.length between $1::int and $2::int');
+    expect(l.values.slice(0, 2)).toEqual(['0', '10']);
+    // 단어만 고르고 도메인 그룹을 주면 표가 없다 — 빈 결과
+    expect(b({ dg: 'G-01', kind: 'word' })).toEqual({ text: `select 0 as counted, '[]'::json as rows`, values: [] });
+  });
+
+  it('[F-305] 도메인 연결 — 용어만(y = 도메인이 사전에 있음 · n = 없음)', () => {
+    const y = b({ fdom: 'y', disc: '1' });
+    expect(y.text).toContain('from dict.terms where exists (select 1 from dict.domains dd where dd.id = terms.domain_id)');
+    expect(y.text).not.toContain('dict.codes');
+    expect(b({ fdom: 'n', disc: '1' }).text).toContain('not exists (select 1 from dict.domains dd where dd.id = terms.domain_id)');
+  });
+
+  it('[F-305 · D-073] 적용 범위 — only-sys = 시스템 전용만 · 시스템 코드 = 그 시스템 전용 + 기관 공통(다섯 종류 모두)', () => {
+    expect(b({ fscope: 'only-sys', disc: '1' }).text.match(/\w+\.scope = 'system'/g)!.length).toBe(10);
+    const s = b({ fscope: 'ERP', disc: '1' });
+    expect(s.text).toContain("(words.scope = 'common' or words.target_system = $1)");
+    expect(s.values[0]).toBe('ERP');
+  });
+
+  it('[F-819] 제정 차수 — 원문 앞 숫자(numeric 비교) · [F-305] 변경일 — 한국 날짜 n일 전 0시(dictChangeSince)', () => {
+    const c = b({ fcha: '8', disc: '1' });
+    expect(c.text).toContain("substring(words.enact_round from '^[0-9]+')::numeric = $1::numeric");
+    expect(c.values[0]).toBe('8');
+    const s = b({ since: '7', disc: '1' });
+    expect(s.text).toContain('terms.updated_at >= $1::timestamptz');
+    expect(s.values[0]).toBe('2026-12-02T15:00:00.000Z'); // 12-10 KST 0시 − 7일
+  });
+
+  it('[F-305] 상태 칩 — retired · 신청 중(편집 예약 + 결재 중) · 내 신청 중(신청자 = 나) · 보완 필요(내 신청의 반려 항목) · 안 씀(볼 수 있는 사용 키에 없음)', () => {
+    expect(b({ st: 'retired', disc: '1' }).text).toContain("words.status = 'retired'");
+    const p = b({ st: 'pending', disc: '1' }).text;
+    expect(p).toContain("rr.res = 'edit' and rr.kind = 'entity-term' and rr.item_id = entity_terms.id and ad.step in ('da', 'biz', 'final')");
+    const m = b({ st: 'mine', disc: '1' });
+    expect(m.text).toContain('and ad.req = $1)');
+    expect(m.values[0]).toBe('u-me');
+    const f = b({ st: 'needFix', disc: '1' });
+    expect(f.text).toContain("di.item_id = codes.id and di.status = 'rejected' and ad.req = $1 and ad.step in ('da', 'biz', 'final')");
+    const u = b({ st: 'unused', disc: '1' });
+    expect(u.text).toContain("words.status = 'active' and not ('word|id:' || words.id = any($1::text[]))");
+    expect(u.text).toContain("'entity_term|name:' || translate(btrim(normalize(entity_terms.name, NFC)");
+    expect(u.values[0]).toEqual(env.used);
+  });
+
+  it('[BH-dictionary-031] 최근 변경 순 — 변경일 내림차순 · id · 종류, OFFSET 한 쪽(limit건 — cursor 없음), 빈 검색은 정확한 건수', () => {
+    const r = b({ sort: 'recent', src: 'org', limit: '8' });
+    expect(r.text).toContain('select * from hits order by updated_at desc, id, kind offset $2 limit $3');
+    expect(r.text).toContain('(select count(*)::int from (select 1 from hits) c)');
+    expect(r.text).toContain(', updated_at, null::text as domain_id');
+    expect(r.values).toEqual(['org', 0, 8]);
+    const q = b({ sort: 'recent', q: '고객번호', page: '2', limit: '10' });
+    expect(q.text).toContain('search_extra ilike');
+    expect(q.text).toContain('select 1 from hits limit $');
+    expect(q.values.slice(-2)).toEqual([1001, 10]); // 쪽 OFFSET 10 · limit 10 — 같은 값은 같은 자리표시
+  });
+
+  it('[F-767] 부분 일치 순위는 ILIKE(대소문자 무시)로 정확 · 앞부분을 본다 — 앞부분 일치 검색(LIKE)은 그대로', () => {
+    const values: unknown[] = [];
+    const ph = (v: unknown) => { const i = values.indexOf(v); if (i < 0) values.push(v); return `$${i < 0 ? values.length : i + 1}`; };
+    expect(rankSql(parseSearchQuery({ q: 'cust', match: 'contains' }), ph)).toBe('case when h.name ilike $1 or h.abbr ilike $2 then 1 when h.name ilike $3 or h.abbr ilike $4 then 2 else 3 end');
+    expect(values).toEqual(['cust', 'CUST', 'cust%', 'CUST%']);
+    expect(rank('번호').text).toBe('case when h.name = $1 or h.abbr = $1 then 1 when h.name like $2 or h.abbr like $2 then 2 else 3 end');
+  });
+});
 });
