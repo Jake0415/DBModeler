@@ -237,6 +237,8 @@
         "BH-model-237":  { "decision":  "D-091" },
         "BH-model-249":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 참조 사본 원본 새 판 갱신(F-757)" ] },
         "BH-model-408":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강(F-756 · D-091)" ] },
+        "BH-model-409":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 트리 FK 만들기(F-756)" ] },
+        "BH-model-410":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 트리 FK 만들기(F-756)" ] },
         "BH-model-450":  { "phase":  "P3", "tasks":  [ "P3:도메인 그룹 · 검수 기준" ] },
         "BH-model-500":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 물리 반영(F-454 · F-498)" ] },
         "BH-model-501":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 물리 반영(F-454 · F-498)" ] },
