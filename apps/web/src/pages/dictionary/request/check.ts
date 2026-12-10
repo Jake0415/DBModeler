@@ -60,6 +60,10 @@ export function toCheckItem(r: BasketRow): CheckItem {
   const forbid = strs(a.forbidden);
   if (forbid) o.forbid = forbid;
   if (typeof a.isFormat === 'boolean') o.isFormat = a.isFormat;
+  // 적용 범위(F-414 · F-801) — 신청 값 그대로 codeScope · sys(rules가 finalDictScope → dictScopeProblems로 판정), 도메인 전용 타입 판정은 scope = 시스템 코드
+  if (a.scope === 'common' || a.scope === 'system') o.codeScope = a.scope;
+  if ('targetSystem' in a) o.sys = str(a.targetSystem) ?? '';
+  if (r.kind === 'domain' && a.scope) o.scope = a.scope === 'system' ? (str(a.targetSystem) ?? '') : '공통';
   if (r.kind === 'domain') {
     const dg = r.chg?.['도메인그룹']?.[1] ?? r.vals?.group;
     if (dg) o.dg = dg;
@@ -129,9 +133,33 @@ export const warnings = (ps: readonly CheckProblem[]) => ps.filter((p) => p.lvl 
  */
 import type { DictCheckRequest, DictCheckResult } from '@neodb/api-client';
 
-/** 요청 본문 — 바구니 행 그대로(변경 행은 바뀐 뒤 값) */
+/**
+ * 변경 행의 바뀐 칸(F-409 — 계약 DictCheckItem.chg: 신청 값 키). 신청 값(afterOf)의 키 + 서버 칸이 없는 도메인그룹은 group.
+ * 주면 서버가 원본 대비 새 위반만 막음으로 본다(신청 검사와 같은 기준). 신규 · 사용 중지 · 삭제는 없음
+ */
+export function chgKeysOf(r: BasketRow): string[] | undefined {
+  if (r.op !== 'change') return undefined;
+  const keys = Object.keys(afterOf(r) ?? {});
+  if (r.chg?.['도메인그룹']) keys.push('group');
+  return keys;
+}
+/** 요청 본문 — 바구니 행 그대로(변경 행은 바뀐 뒤 값 + 바뀐 칸 chg) */
 export function checkBody(rows: readonly BasketRow[]): DictCheckRequest {
-  return { items: rows.map(toCheckItem) as DictCheckRequest['items'] };
+  return {
+    items: rows.map((r) => {
+      const chg = chgKeysOf(r);
+      return chg ? { ...toCheckItem(r), chg } : toCheckItem(r);
+    }) as DictCheckRequest['items'],
+  };
+}
+
+/**
+ * 미리 검사 분해 결과(F-373 — 계약 results[].decomp)의 결합 약어 — 용어 · 엔터티 약어 자동 채움(MD-06 · ST-R05).
+ * 모르는 조각이 있으면 null(채우지 않음). 1음절 의심(sus)이어도 채운다 — 목업 dictionary.html 649줄 기준(F-798 · D-091 덧붙임 9)
+ */
+export function decompAbbr(res: DictCheckResult, key: string): string | null {
+  const d = res.results.find((r) => r.key === key)?.decomp;
+  return d && !d.unknown.length && d.abbr ? d.abbr : null;
 }
 /** 같은 바구니면 같은 서명 — 서버 결과가 지금 바구니의 것인지 가린다. 행 사유(why) · 판(ver)까지 넣어 제출 직전 비교에도 쓴다(R1-02) */
 export const checkSig = (rows: readonly BasketRow[]): string => JSON.stringify(checkBody(rows).items.map((it, i) => [it, rows[i]!.why ?? '', rows[i]!.ver ?? null]));

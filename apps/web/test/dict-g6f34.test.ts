@@ -147,14 +147,14 @@ describe('사전 검사 문맥 = GET /dictionary/check-context(T-P2-G6F14)', () 
   });
 });
 
-describe('같은 값 일괄 변경 — 바꿀 칸(목업 app.js 1100줄 EDIT_FIELDS, 적용 범위는 F-801 P3)', () => {
+describe('같은 값 일괄 변경 — 바꿀 칸(목업 app.js 1100줄 EDIT_FIELDS, 적용 범위 — F-801 · T-P3-009)', () => {
   const w = detailOf('word', { id: 'W-1', name: '고객', abbr: 'CUST', description: '고객 설명' });
   const t = detailOf('term', { id: 'T-1', name: '고객명', abbr: 'CUST_NM', description: '용어 설명' });
   const dm = detailOf('domain', { id: 'D-1' });
   it('[BH-dictionary-069] 고른 항목 종류의 공통 편집 칸 — 단어만이면 단어 칸 전부, 섞이면 교집합', () => {
-    expect([...sameFieldsOf([w, w])].sort()).toEqual(['금칙어', '단어명', '설명', '영문명', '영문약어명', '이음동의어', '형식단어'].sort());
-    expect([...sameFieldsOf([w, t])].sort()).toEqual(['설명', '영문명', '영문약어명'].sort());
-    expect(sameFieldsOf([w, t, dm])).toEqual(['설명']);
+    expect([...sameFieldsOf([w, w])].sort()).toEqual(['금칙어', '단어명', '설명', '영문명', '영문약어명', '이음동의어', '적용 범위', '형식단어'].sort());
+    expect([...sameFieldsOf([w, t])].sort()).toEqual(['설명', '영문명', '영문약어명', '적용 범위'].sort());
+    expect(sameFieldsOf([w, t, dm])).toEqual(['적용 범위', '설명']);
     expect(sameFieldsOf([])).toEqual([]);
   });
   it('[BH-dictionary-069] 지금 값 = 상세의 그 칸 값', () => {
@@ -221,7 +221,7 @@ describe('목록 행', () => {
   ];
   const open = async (who = 'tmod') => {
     const f = fakeDict(fakeAuth(meOf(who)), ITEMS, [detailOf('word', { id: 'W-1' })]);
-    renderApp('/dictionary', f.responder);
+    renderApp('/dictionary?all=1', f.responder);
     await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(3));
   };
   // 행 키 = 종류/ID

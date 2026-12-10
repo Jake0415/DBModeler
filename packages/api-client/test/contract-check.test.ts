@@ -615,6 +615,22 @@ describe('[F-721] C14 행위자 확인 — 쓰기 operation은 SESSION_ACTOR_MIS
     expect(checkContract(d, on).map((v) => v.reason).join('\n')).toContain('「SESSION_ACTOR_MISMATCH」(HTTP 409)');
   });
 
+  it('[F-838] 409 칸을 직접 확인한다 — 4XX · default 범위 응답만 있으면 C14 실패(범위 응답은 행위자 거절 본문을 정하지 않는다)', () => {
+    for (const range of ['4XX', 'default']) {
+      const d = writeDoc('post');
+      const rs = d.paths['/api/v1/things']!['post']!.responses;
+      delete rs['409'];
+      rs[range] = conflict;
+      const r = checkContract(d, on).filter((v) => v.rule === 'C14').map((v) => v.reason);
+      expect(r, range).toHaveLength(1);
+      expect(r[0], range).toContain("responses['409']");
+    }
+    // 409와 범위 응답이 함께 있으면 통과
+    const both = writeDoc('put');
+    both.paths['/api/v1/things']!['put']!.responses['4XX'] = conflict;
+    expect(checkContract(both, on).filter((v) => v.rule === 'C14')).toEqual([]);
+  });
+
   it('[F-721] GET · 제외 operation(로그인 · 로그아웃)은 헤더 · 코드 없이 통과, 비밀번호 변경은 대상', () => {
     expect(c14(doc(ok))).toEqual([]);
     const bare = (operationId: string, path: string) => doc({ ...ok, operationId, 'x-perm': operationId === 'authLogin' ? '@public' : '@session' }, path, 'post');

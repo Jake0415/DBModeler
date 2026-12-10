@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
 import { codes, codeValues, commonEditions, domainClasses, domainGroups, domains, entityTerms, terms, words } from '../src/schema-dict.js';
+import { documents } from '../src/schema-appr.js';
 
 // T-P2-101 dict 스키마 계약(drizzle 정의) — 마이그레이션 SQL(0003)은 이 정의에서 생성된다. DB 동작은 integration/dict.integration.ts.
 const cfg = (t: PgTable) => getTableConfig(t);
@@ -65,5 +66,21 @@ describe('dict 스키마 정의', () => {
     expect(fk(terms)).toEqual(['codes', 'common_editions', 'domains']);
     expect(fk(entityTerms)).toEqual(['common_editions']);
     expect(cfg(codeValues).foreignKeys[0]!.onDelete).toBe('cascade');
+  });
+
+  it('[F-693] 적용 범위 칸 — 단어 · 도메인 · 용어 · 엔터티 용어도 코드와 같은 scope(기본 common · 필수) · target_system(선택) · 짝 제약', () => {
+    for (const [t, p] of [[words, 'words'], [domains, 'domains'], [terms, 'terms'], [entityTerms, 'entity_terms'], [codes, 'codes']] as const) {
+      const col = (n: string) => cfg(t).columns.find((c) => c.name === n);
+      expect(col('scope')?.notNull, p).toBe(true);
+      expect(col('scope')?.default, p).toBe('common');
+      expect(col('target_system')?.notNull, p).toBe(false);
+      expect(cfg(t).checks.map((c) => c.name), p).toContain(`${p}_scope_ck`);
+    }
+  });
+
+  it('[F-693] 사전 문서의 신청 시점 검수 기준 판 — appr.documents.check_ver(선택 정수, 모델 문서는 null)', () => {
+    const c = cfg(documents).columns.find((x) => x.name === 'check_ver');
+    expect(c?.notNull).toBe(false);
+    expect(c?.columnType).toBe('PgInteger');
   });
 });

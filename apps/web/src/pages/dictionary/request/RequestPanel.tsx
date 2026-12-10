@@ -22,9 +22,9 @@ import { useToast } from '../../../shell/Toast';
 import { eulReul } from '../fail';
 import { addRows, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, type Basket, type BasketRow } from './basket';
 import { basketSnapshot, updateBasketNow, useBasket } from './basketStore';
-import { chgFields, chgOf, delWarn, opRow, SEC_OPTIONS, valuesOfRow } from './change';
+import { chgFields, chgOf, delWarn, opRow, SCOPE_COMMON, scopeOptions, SEC_OPTIONS, valuesOfRow } from './change';
 import { josa, ruleCharsText } from '@neodb/rules';
-import { addBlockText, blocking, CHECK_READ_FAIL, checkBody, checkSig, DEFAULT_CHECK, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
+import { addBlockText, blocking, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, DEFAULT_CHECK, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
 import { cascadeOf, chgNote, manualText, type CascadeRow, type TermRef } from './cascade';
 import { abbrOwner, ensureDictCtx, invalidateDictCtx, lineView, similarWord, srcName, useDictCtx } from './ctx';
 import { addDraft, draftBasket, nowStr, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
@@ -353,6 +353,21 @@ function PanelBody(props: PanelProps) {
   }, [tmName]);
   const tmBusy = !!tmName && tmDone !== tmName;
   const analysis = !tmBusy && tmName ? check.analyze(tmName, 'term', b.items) : null;
+  // F-373: 사전 문맥을 못 읽어 화면 분석이 없으면(check.ready false) 서버 미리 검사의 분해 결과(decomp)로 약어를 채운다 — 약어 칸이 비었을 때만
+  useEffect(() => {
+    if (check.ready || !tmDone) return;
+    let live = true;
+    void api
+      .call('dictionaryCheckItems', { body: { items: [{ key: '_tm', kind: 'term', op: 'add', name: tmDone, abbr: '' }] } })
+      .then((r) => {
+        const a = live && r.ok ? decompAbbr(r.data, '_tm') : null;
+        if (a) setTm((x) => (x.name.trim() === tmDone && !x.abbr.trim() ? { ...x, abbr: a } : x));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [tmDone, check.ready, api]);
   // 엔터티 용어 분석(목업 anEntity — 0.4초)
   const [enDone, setEnDone] = useState('');
   const enName = en.name.trim();
@@ -937,6 +952,14 @@ function PanelBody(props: PanelProps) {
                           <option key={o}>{o}</option>
                         ))}
                       </select>
+                    ) : f.ui === 'scope' ? (
+                      <select className="input" id={`cf-${i}`} value={v} onChange={(e) => on(e.target.value)}>
+                        {(systems.some((s) => s.code === v) || v === SCOPE_COMMON ? scopeOptions(systems) : [...scopeOptions(systems), [v, v] as [string, string]]).map(([val, t]) => (
+                          <option key={val} value={val}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
                     ) : f.ui === 'yn' ? (
                       <select className="input" id={`cf-${i}`} value={v} onChange={(e) => on(e.target.value)}>
                         <option value="N">아니오</option>
@@ -1112,7 +1135,7 @@ function PanelBody(props: PanelProps) {
           </div>
           <div className="flex">
             <span className="grow" />
-            <button className="btn" type="button" id="add-domain" onClick={() => void add(domainRow({ ...dm, len: tspec.lenOn ? dm.len : '', scale: tspec.scOn ? dm.scale : '' }), () => setDm(D0))}>
+            <button className="btn" type="button" id="add-domain" onClick={() => void add(domainRow({ ...dm, gid: gc.groups.find((g) => g.name === dm.group)?.id ?? '', len: tspec.lenOn ? dm.len : '', scale: tspec.scOn ? dm.scale : '' }), () => setDm(D0))}>
               바구니에 담기
             </button>
           </div>

@@ -63,6 +63,8 @@ export const documents = appr.table(
     systemCode: text('system_code'),
     /** 신청 당시 정책 판(appr.org_policies.ver, 정책 저장 전이면 0) */
     policyVer: integer('policy_ver').notNull().default(0),
+    /** 사전: 신청 시점 검수 기준 판(검사 정책 ver — BH-approvals-081 · D-073 · F-693, 0022). 모델 문서는 null(model.snapshots.check_ver를 쓴다) · 0022 전 문서도 null(‘기록 없음’) */
+    checkVer: integer('check_ver'),
     req: text('req').notNull(),
     cc: text('cc').array().notNull().default(sql`'{}'::text[]`),
     /** 업무 키 — @neodb/domain apprDocKey(모델 = model:<영역>, 사전 = dict:<바구니>) */
