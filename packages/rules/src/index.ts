@@ -15,6 +15,7 @@ export * from './dict-scope.js';
 export * from './dict-values.js';
 export * from './dict-usage.js';
 export * from './header-map.js';
+export * from './dict-batch.js';
 export * from './model-def-check.js';
 export * from './model-def-plan.js';
 export * from './ddl.js';

@@ -33,7 +33,7 @@ describe('outputs 상수(T-P2-701)', () => {
     expect(DDL_DOWNLOADABLE_BASIS).toEqual(['confirmed', 'review']);
     expect(STD_STATUSES).toEqual(['ok', 'ex', 'req', 'comb', 'unreg', 'na']);
     expect(STD_COMPLIANT).toEqual(['ok', 'ex', 'req']);
-    expect(EXPORT_KINDS).toEqual(['ddl', 'table_def']);
+    expect(EXPORT_KINDS).toEqual(['ddl', 'table_def', 'compliance', 'term_usage', 'pii_cols', 'erd', 'model_review', 'change_log']);
     expect(Number.isInteger(DDL_RENDERER_VER) && DDL_RENDERER_VER >= 1).toBe(true);
   });
 
