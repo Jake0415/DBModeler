@@ -6,7 +6,7 @@ import type { DictSearchItem } from '@neodb/api-client';
 import { renderApp } from './render';
 import { fakeAuth } from './authServer';
 import { meOf } from './fixtures';
-import { fakeDict, searchItem } from './dictServer';
+import { fakeDict, scrollRowsTo, searchItem } from './dictServer';
 import { scrollFor, segments, windowRange } from '../src/pages/dictionary/virtual';
 
 configure({ asyncUtilTimeout: 8000 });
@@ -196,6 +196,37 @@ describe('수정 1(TP2103d-01 ~ 04)', () => {
     await waitFor(() => expect(f.searches.filter((q) => q.get('cursor') === '200').length).toBe(1));
     await waitFor(() => expect(document.querySelector('#rows tr[data-id="term/T-250"]')).not.toBeNull());
     expect(dataRows().length).toBeLessThanOrEqual(60);
+  });
+  it('[F-429][TP2103d-01] 표 몸통 안 결과 행 밖 요소(이어 받기 [다시 시도])로 포커스를 옮기면 이전 행 고정을 푼다', async () => {
+    const f = setup();
+    await waitFor(() => expect(dataRows().length).toBeGreaterThan(0));
+    f.queue.search = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }];
+    await waitFor(() => expect(ioCallbacks.length).toBeGreaterThan(0));
+    act(() => ioCallbacks.forEach((fire) => fire()));
+    await waitFor(() => expect(document.querySelector('#rows tr.er.fail button')).not.toBeNull());
+    const retry = document.querySelector<HTMLButtonElement>('#rows tr.er.fail button')!;
+    const r0 = document.querySelector<HTMLElement>('#rows tr[data-id="term/T-0"]')!;
+    r0.focus();
+    expect(document.activeElement).toBe(r0);
+    retry.focus();
+    expect(document.activeElement).toBe(retry);
+    scrollRowsTo(150 * 36);
+    await waitFor(() => expect(dataRows().map(idxOf)).toContain(150));
+    // 고정이 풀려 창 밖의 첫 행은 그리지 않는다
+    expect(document.querySelector('#rows tr[data-id="term/T-0"]')).toBeNull();
+  });
+  it('[F-430] 끝까지 내린 뒤 새 검색을 하면 결과 상자를 맨 위로 — 새 결과의 첫 행부터 그린다', async () => {
+    const f = setup();
+    await waitFor(() => expect(dataRows().length).toBeGreaterThan(0));
+    scrollRowsTo(190 * 36);
+    await waitFor(() => expect(dataRows().map(idxOf)).toContain(190));
+    const n = f.searches.length;
+    const box = screen.getByRole('textbox', { name: '사전 검색' });
+    fireEvent.change(box, { target: { value: '용어0001' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(f.searches.length).toBeGreaterThan(n));
+    await waitFor(() => expect(scroller().scrollTop).toBe(0));
+    await waitFor(() => expect(dataRows()[0]?.dataset.id).toBe('term/T-10'));
   });
   it('[TP2103d-04] 이어 받기가 실패해도 받은 행으로 검색칸 ↓ · Enter가 동작', async () => {
     const f = setup();

@@ -7,7 +7,7 @@ import { searchCapMessage } from '@neodb/domain';
 import { renderApp } from './render';
 import { fakeAuth } from './authServer';
 import { meOf } from './fixtures';
-import { commonEdition, detailOf, fakeDict, loadedRows, searchItem } from './dictServer';
+import { commonEdition, detailOf, fakeDict, drawnFrom, loadedRows, searchItem } from './dictServer';
 import { SAVED_MAX, savedKey } from '../src/pages/dictionary/saved';
 
 const location = () => screen.getByTestId('location').textContent ?? '';
@@ -225,8 +225,11 @@ describe('SC-10 검색 → 목록 · 건수 줄', () => {
     act(() => ioCallbacks.at(-1)!());
     await waitFor(() => expect(loadedRows()).toBe(400));
     expect(last(listCalls(s)).cursor).toBe('200');
+    // F-426: 이어 받은 구간으로 스크롤해 새 행이 실제로 그려지는지 · 순서까지
+    expect(drawnFrom(200).slice(0, 5)).toEqual(['X-200', 'X-201', 'X-202', 'X-203', 'X-204'].map((x) => `term/${x}`));
     act(() => ioCallbacks.at(-1)!());
     await waitFor(() => expect(loadedRows()).toBe(450));
+    expect(drawnFrom(420)).toEqual(Array.from({ length: 30 }, (_, i) => `term/X-${420 + i}`));
   });
 });
 
@@ -241,6 +244,7 @@ describe('많은 행 — 검색어가 있을 때(D-032)', () => {
     expect(last(listCalls(s))).toEqual({ q: '고객', limit: '200', page: '2' });
     act(() => ioCallbacks.at(-1)!());
     await waitFor(() => expect(loadedRows()).toBe(450));
+    expect(drawnFrom(420)).toEqual(Array.from({ length: 30 }, (_, i) => `term/X-${420 + i}`));
     expect(listCalls(s).some((x) => x.get('cursor'))).toBe(false);
     expect(document.querySelector('#rows tr.er.fail')).toBeNull();
   });
@@ -413,7 +417,8 @@ describe('오류 갈래 — 공통 오류 처리', () => {
     await waitFor(() => expect(document.querySelector('#rows tr.er.fail')).toBeNull());
     expect(loadedRows()).toBe(200);
     expect(bad()).toBe(1);
-    expect(location()).toBe('/dictionary?kind=word&all=1');
+    // 주소 다시 쓰기(키 순서)는 효과에서 — 부하에서 늦을 수 있어 기다린다(F-370)
+    await waitFor(() => expect(location()).toBe('/dictionary?kind=word&all=1'));
     act(() => ioCallbacks.at(-1)!());
     await waitFor(() => expect(loadedRows()).toBe(250));
     expect(bad()).toBe(1);

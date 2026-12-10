@@ -5,6 +5,7 @@
 import type { CommonEdition, DictItemDetail, DictSearchItem, DictSearchPage, Me } from '@neodb/api-client';
 import type { DictKind } from '@neodb/domain';
 import type { Responder } from './render';
+import { fireEvent } from '@testing-library/react';
 
 export type Canned = { status: number; body?: unknown } | 'network' | Promise<{ status: number; body?: unknown }>;
 
@@ -194,4 +195,22 @@ export function fakeDict(auth: { responder: Responder; me?: Me | null }, items: 
 export function loadedRows(): number {
   const pad = [...document.querySelectorAll<HTMLElement>('#rows tr.vpad td')].reduce((t, td) => t + (parseFloat(td.style.height) || 0), 0);
   return document.querySelectorAll('#rows tr[data-id]').length + Math.round(pad / 36);
+}
+
+/** 결과 상자를 맞춰 스크롤(행 높이 36 — jsdom 기본값). 값을 넣을 수 있게 둔다(새 검색 때 화면이 맨 위로 되돌린다 — F-430) */
+export function scrollRowsTo(px: number): void {
+  const sc = document.querySelector('#rows')!.closest('.scroll') as HTMLElement;
+  Object.defineProperty(sc, 'scrollTop', { configurable: true, writable: true, value: px });
+  fireEvent.scroll(sc);
+}
+
+/**
+ * F-426: 이어 받은 새 구간이 실제로 그려지는지 — 그 행(index)으로 스크롤한 뒤 그 자리부터 그려진 결과 행의 키를 순서대로.
+ * loadedRows()는 여유 칸 높이로 건수를 복원하므로 행이 그려지지 않는 회귀를 놓칠 수 있다.
+ */
+export function drawnFrom(index: number): string[] {
+  scrollRowsTo(index * 36);
+  return [...document.querySelectorAll<HTMLElement>('#rows tr[data-id]')]
+    .filter((tr) => Number(tr.getAttribute('aria-rowindex')) - 2 >= index)
+    .map((tr) => tr.dataset.id ?? '');
 }

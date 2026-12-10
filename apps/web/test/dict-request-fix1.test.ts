@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
 // T-P2-204 수정 1(Sol 리뷰) — 막는 실패 9건의 회귀 시험: 바구니 경합(01) · 제출 이중 누름(02) · 미리 검사 401/403(04) · 변경 행 다시 고치기(06) ·
 // 선택 건수와 일괄 대상(07) · 일괄 대상 제한(08) · 바구니 표 편집(09) · 입력 중 즉시 검사(10) · 같은 값 일괄 변경 검사(11)
-import { requestDenyText } from '../src/pages/dictionary/request/submit';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { DictCheckRequest, DictSearchItem } from '@neodb/api-client';
 import { renderApp, type Responder } from './render';
 import { fakeAuth } from './authServer';
-import { meOf } from './fixtures';
+import { denyTextOf, meOf } from './fixtures';
 import { detailOf, fakeDict, loadedRows, searchItem } from './dictServer';
 import { fakeRequest } from './dictRequestServer';
 import { renderPanel } from './panelHarness';
@@ -126,7 +125,7 @@ describe('[TP2204-04] 미리 검사 401 · 403', () => {
     const { r } = page('/dictionary?all=1&basket=1', { check: () => ({ status: 403, body: { code: 'FORBIDDEN', message: 'x. y. z' } }) });
     await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
     fireEvent.click($('#rq-go')!);
-    await waitFor(() => expect(toastText()).toContain(requestDenyText()));
+    await waitFor(() => expect(toastText()).toContain(denyTextOf('dict.request')));
     expect(r.sent).toHaveLength(0);
   });
 });

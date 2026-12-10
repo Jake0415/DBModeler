@@ -83,6 +83,7 @@ import {
   type GridKind,
   type GridRow,
   type GridState,
+  WORD_RETRY_MS,
   type Lookup,
   type Mode,
   type Prob,
@@ -314,7 +315,9 @@ function DictGridInner() {
     if (todo.length)
       void Promise.all(todo.map((s) => search({ q: s, kind: 'word' }).then((r) => ({ s, items: r ? r.items.filter((x) => x.kind === 'word' && x.name.startsWith(s)) : null })))).then((LL) => {
         // 실패한 검색어는 ‘찾은 것’으로 치지 않는다 — 다음에(표 · 사전 지식이 바뀔 때) 다시 찾는다. 그때까지 그 이름의 약어 잠금은 미정(R3-01)
-        for (const x of LL) if (!x.items) asked.current.delete(`w:${x.s}`);
+        // 다시 묻기는 재시도 간격 뒤부터 — 그 안의 표 입력마다 같은 검색어를 다시 보내지 않는다(F-715 · R4-04)
+        const failed = LL.filter((x) => !x.items).map((x) => `w:${x.s}`);
+        if (failed.length) setTimeout(() => failed.forEach((key) => asked.current.delete(key)), WORD_RETRY_MS);
         const ok = LL.filter((x) => x.items);
         const add = ok.flatMap((x) => x.items ?? []);
         if (add.length)
@@ -839,7 +842,13 @@ function DictGridInner() {
     const el = e.target as HTMLElement;
     if (!el.classList.contains('gi') || RO) return;
     const body = (e.clipboardData.getData('text/plain') || e.clipboardData.getData('text') || '').replace(/\r/g, '').replace(/\n+$/, '');
-    if (!/[\t\n]/.test(body)) return;
+    if (!/[\t\n]/.test(body)) {
+      // 한 칸 붙여넣기는 입력 칸이 받는다 — 값이 같으면 change가 생기지 않으니 용어 약어 칸은 여기서 직접 입력으로 기록한다(F-715 · R4-03)
+      const c = cols[Number(el.dataset.c)];
+      const row = !isEdit && k === 'term' && c?.f === 'abbr' ? (D.rows.term[Number(el.dataset.r)] as GridRow | undefined) : undefined;
+      if (row && c && body === (el as HTMLInputElement).value) setCell(row.rid, c, body, true);
+      return;
+    }
     e.preventDefault();
     const s = clone(SR.current);
     const Dx = s.mode === 'basket' && s.bk ? s.bk : s;

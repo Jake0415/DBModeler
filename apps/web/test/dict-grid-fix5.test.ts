@@ -13,7 +13,7 @@ import { meOf } from './fixtures';
 import { detailOf, fakeDict, searchItem } from './dictServer';
 import { fakeRequest } from './dictRequestServer';
 import { EMPTY_BASKET, writeBasket, type BasketRow } from '../src/pages/dictionary/request/basket';
-import { autoAbbr, ldKeys, ldStep, rowFromItem, rowSig, type GridState, type Lookup } from '../src/pages/dict-grid/grid';
+import { autoAbbr, ldKeys, ldStep, rowFromItem, rowSig, WORD_RETRY_MS, type GridState, type Lookup } from '../src/pages/dict-grid/grid';
 
 configure({ asyncUtilTimeout: 4000 });
 afterEach(() => cleanup());
@@ -31,7 +31,7 @@ const ITEMS: DictSearchItem[] = [
 const DETAILS: DictItemDetail[] = [detailOf('word', { id: 'W-1', name: '고객', abbr: 'CUST', ver: 2 }), detailOf('word', { id: 'W-2', ver: 1 })];
 const SEARCH = '/api/v1/dictionary/search';
 /** 단어 찾기를 붙잡는(hold) 서버 — 도착 시점을 시험이 정한다. asked = 서버가 받은 단어 검색어 */
-function open(path: string, o: { hold?: Promise<void> } = {}) {
+function open(path: string, o: { hold?: Promise<void>; fail?: () => boolean } = {}) {
   const d = fakeDict(fakeAuth(meOf('tmod')), ITEMS, DETAILS);
   const r = fakeRequest(d.responder);
   r.check = (b) => ({ status: 200, body: { results: b.items.map((it) => ({ key: it.key, problems: [] })) } });
@@ -41,6 +41,7 @@ function open(path: string, o: { hold?: Promise<void> } = {}) {
     const wordSearch = u.pathname === SEARCH && u.searchParams.get('kind') === 'word';
     if (wordSearch) asked.push(u.searchParams.get('q') ?? '');
     if (wordSearch && o.hold) await o.hold;
+    if (wordSearch && o.fail?.()) return { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } };
     return r.responder(url, init);
   };
   return { d, r, asked, view: renderApp(path, wrapped) };
@@ -76,13 +77,12 @@ describe('[TPG6F04-R4-01] 불러온 이름의 단어 조회가 끝나기 전에�
     // 조회 성공 — 약어 없는 단어 행은 아는 단어로 치지 않고 사전 값(CUST)으로 판별한다: 따라감(잠금 없음)
     await act(async () => slow.open());
     await waitFor(() => expect(storedTerms().map((x) => [x.ld, x.abbrT])).toEqual([[null, false]]));
-    // 판별 뒤로는 새로 쓴 행과 같다 — 잠기지 않은 약어는 지금 표의 단어 조합을 따라간다(목업 compute 426 ~ 429, R4-02 고정 시험).
-    // 사용자가 단어 탭에 약어 없이 써 둔 ‘고객’은 지금 구현의 분해(decomp)에서 ‘약어 미입력 · 작성 중’ 조각이라 조합이 ?가 된다(판별이 바꾼 값이 아니다)
-    await waitFor(() => expect(storedTerms()).toEqual([{ abbr: '?', ld: null, abbrT: false }]));
-    expect(cell('영문약어명').value).toBe('?');
+    // F-719: 단어 탭에 약어 없이 써 둔 ‘고객’은 승인된 사전 단어(고객/CUST)가 있으면 사전 값을 쓴다(목업 decomp dict-grid.html 228)
+    await waitFor(() => expect(storedTerms()).toEqual([{ abbr: 'CUST', ld: null, abbrT: false }]));
+    expect(cell('영문약어명').value).toBe('CUST');
     // 이름을 고치면 새 자동값
     type('용어명', '고객번호');
-    await waitFor(() => expect(cell('영문약어명').value).toBe('?_NO'));
+    await waitFor(() => expect(cell('영문약어명').value).toBe('CUST_NO'));
     // 단어 탭에서 그 단어의 약어를 채우면 따라간다 — 잠기지 않았다
     tab('word');
     type('영문약어명', 'CLNT');
@@ -216,5 +216,46 @@ describe('[TPG6F04-R4-01] 약어 잠금 판별 — 조회 대상은 표의 단�
     expect(autoAbbr(r(), OTHER, full, SEP, DONE)).toBeNull();
     // 불러온 행이 아니면 판별할 것이 없다
     expect(ldStep({ rid: 'n', v: { name: '고객' } }, BLANK, full, SEP, DONE)).toBe('none');
+  });
+});
+
+describe('[F-715] 재리뷰에서 넘긴 직접 등록 표 지적(G6F04 R4-03 · R4-04)', () => {
+  const paste = (el: HTMLElement, text: string) => fireEvent.paste(el, { clipboardData: { getData: () => text } });
+  it('[F-715][TPG6F04-R4-03][BH-dict-grid-021] 불러온 약어 칸에 같은 값을 한 칸으로 붙여넣어도 직접 입력으로 잠근다 — 조회가 끝나도 따라가지 않는다', async () => {
+    putBasket([term('t1', '고객', 'CUST')]);
+    const slow = later();
+    open('/dict-grid?mode=basket&tab=term', { hold: slow.p });
+    await screen.findByText('바구니 1건을 표로 열었습니다');
+    expect(storedTerms()).toEqual(WAIT);
+    paste(cell('영문약어명'), 'CUST');
+    await waitFor(() => expect(storedTerms()).toEqual([{ abbr: 'CUST', ld: null, abbrT: true }]));
+    await act(async () => slow.open());
+    // 잠갔으니 이름을 고쳐도 약어는 그대로
+    type('용어명', '고객번호');
+    await tick(500);
+    expect(cell('영문약어명').value).toBe('CUST');
+    expect(storedTerms()).toEqual([{ abbr: 'CUST', ld: null, abbrT: true }]);
+  });
+  it('[F-715][TPG6F04-R4-04] 단어 검색이 실패하면 입력마다 같은 검색어를 다시 묻지 않는다 — 재시도 간격(WORD_RETRY_MS)이 지난 뒤 다음 입력에서 다시 묻는다', async () => {
+    let fail = true;
+    putBasket([term('t1', '고객번호', 'CUST_NO')]);
+    const o = open('/dict-grid?mode=basket&tab=term', { fail: () => fail });
+    await screen.findByText('바구니 1건을 표로 열었습니다');
+    await waitFor(() => expect(o.asked.length).toBeGreaterThan(0));
+    await tick(50);
+    const n0 = o.asked.length;
+    // 같은 이름에 다른 칸을 여러 번 고친다 — 표가 바뀌어도 실패한 검색어를 곧바로 다시 묻지 않는다
+    type('설명', 'a');
+    await tick(50);
+    type('설명', 'ab');
+    await tick(50);
+    type('설명', 'abc');
+    await tick(50);
+    expect(o.asked.length).toBe(n0);
+    // 간격이 지나면 다음 입력에서 다시 묻는다
+    fail = false;
+    await tick(WORD_RETRY_MS + 50);
+    type('설명', 'abcd');
+    await waitFor(() => expect(o.asked.length).toBeGreaterThan(n0));
   });
 });

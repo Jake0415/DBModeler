@@ -1,8 +1,19 @@
 // 시험용 Me — packages/domain TEST_ACCOUNTS(시드와 같은 목록)에서 만든다. 서버(authGetMe)가 주는 모양 그대로.
 import type { AuditListItem, Me, UserItem } from '@neodb/api-client';
-import { TEST_ACCOUNTS } from '@neodb/domain';
+import { ROLE_NAME, TEST_ACCOUNTS } from '@neodb/domain';
+import { PERMS } from '@neodb/rules';
 
 export const TODAY = '2026-12-03';
+
+/**
+ * 권한 안내(조회 전용 · 403) 기대 문구 — 구현 함수가 아니라 PERMS 행 · ROLE_NAME에서 따로 만든다(F-705).
+ * 허용 역할이 더해지거나 빠지면 전체 비교가 깨진다.
+ */
+export function denyTextOf(permId: string): string {
+  const p = PERMS.find((x) => x.id === permId);
+  if (!p) throw new Error(`PERMS에 ${permId}가 없습니다`);
+  return `‘${p.n}’ 권한이 없습니다 — ${p.roles.map((r) => (r === '*' ? r : ROLE_NAME[r])).join(' · ')}만 할 수 있습니다`;
+}
 
 const addDays = (ymd: string, days: number): string => {
   const d = new Date(`${ymd}T00:00:00Z`);

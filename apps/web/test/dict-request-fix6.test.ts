@@ -4,11 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, configure, fireEvent, screen, waitFor } from '@testing-library/react';
 import { applyIdentity } from '../src/session/sessionIdentity';
 import type { DictCheckRequest, DictItemDetail, DictSearchItem, DictSearchPage } from '@neodb/api-client';
-import { ROLE_NAME } from '@neodb/domain';
-import { permOf } from '@neodb/rules';
 import { renderApp, type Responder } from './render';
 import { fakeAuth } from './authServer';
-import { meOf } from './fixtures';
+import { denyTextOf, meOf } from './fixtures';
 import { detailOf, fakeDict, searchItem } from './dictServer';
 import { fakeRequest } from './dictRequestServer';
 import { readBasket, writeBasket, EMPTY_BASKET } from '../src/pages/dictionary/request/basket';
@@ -313,11 +311,10 @@ describe('수정 2 — 재리뷰 R1-05 · R1-08 · R1-10', () => {
     expect(note).not.toContain('함께 담깁니다');
   });
   it('[TPG6F03-R1-08][BH-dictionary-192][BH-dictionary-198] 권한 안내는 한 함수 — PERMS dict.request의 이름 · 역할에서, 조회 전용과 403이 같은 글', async () => {
-    const p = permOf('dict.request');
-    const text = requestDenyText();
-    expect(text).toContain(p.n);
-    for (const r of p.roles) expect(text).toContain(ROLE_NAME[r as keyof typeof ROLE_NAME]);
-    expect(text).toContain('업무 담당자');
+    // 기대 문구는 PERMS 행 · ROLE_NAME에서 따로 만든다(F-705) — 허용 역할이 늘거나 줄면 전체 비교가 깨진다
+    const text = denyTextOf('dict.request');
+    expect(requestDenyText()).toBe(text);
+    expect(text).toBe('‘사전 신청 · 사전 엑셀 일괄 · 후보 등록’ 권한이 없습니다 — 모델러 · 업무 담당자 · DA만 할 수 있습니다');
     expect(submitFailure(403, { code: 'FORBIDDEN', message: 'x' } as never, []).text).toBe(text);
     const s = server('tview');
     renderApp('/dictionary?all=1&basket=1', s.responder);
@@ -329,7 +326,7 @@ describe('수정 2 — 재리뷰 R1-05 · R1-08 · R1-10', () => {
     s.r.check = () => ({ status: 403, body: { code: 'FORBIDDEN', message: 'a. b. c' } });
     fillWord('제출', 'SBMT');
     fireEvent.click($('#add-word')!);
-    await waitFor(() => expect(toastText()).toContain(requestDenyText()));
+    await waitFor(() => expect(toastText()).toContain(denyTextOf('dict.request')));
   });
 
   const termRef = { id: 'T-1', kind: 'term' as const, name: '고객번호', abbr: 'CUST_NO' };
@@ -560,8 +557,8 @@ describe('[TPG6F03-08] dict.request가 없으면 조회 전용 바구니(목업 
     const s = server(id);
     renderApp('/dictionary?all=1&basket=1', s.responder);
     const p = await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
-    expect(requestDenyText()).toContain('업무 담당자');
-    expect(p.textContent).toContain(`조회 전용 — ${requestDenyText()}`);
+    expect(requestDenyText()).toBe(denyTextOf('dict.request'));
+    expect(p.textContent).toContain(`조회 전용 — ${denyTextOf('dict.request')}`);
     expect(p.textContent).toContain('남은말');
     expect($('#rq-go')).toBeNull();
     expect($('#dr-save')).toBeNull();

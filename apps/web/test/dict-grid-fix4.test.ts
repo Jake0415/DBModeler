@@ -13,7 +13,7 @@ import { meOf } from './fixtures';
 import { detailOf, fakeDict, searchItem } from './dictServer';
 import { fakeRequest } from './dictRequestServer';
 import { EMPTY_BASKET, writeBasket, type BasketRow } from '../src/pages/dictionary/request/basket';
-import { autoAbbr, bkSetOf, freshState, ldStep, lookupKeys, rowFromItem, rowSig, type GridRow, type GridState, type Lookup } from '../src/pages/dict-grid/grid';
+import { autoAbbr, bkSetOf, freshState, ldStep, lookupKeys, rowFromItem, rowSig, WORD_RETRY_MS, type GridRow, type GridState, type Lookup } from '../src/pages/dict-grid/grid';
 
 configure({ asyncUtilTimeout: 4000 });
 afterEach(() => cleanup());
@@ -106,7 +106,8 @@ describe('[TPG6F04-R3-01] 약어 잠금은 불러온 이름의 단어 조회가 
       [true, false],
       [true, false],
     ]);
-    // 서버가 돌아온 뒤 다음 조회(이름을 다시 고칠 때)에서 판별한다
+    // 서버가 돌아온 뒤 다음 조회(재시도 간격 WORD_RETRY_MS가 지난 뒤 이름을 다시 고칠 때 — F-715 R4-04)에서 판별한다
+    await tick(WORD_RETRY_MS);
     down.on = false;
     type('용어명', '번호');
     await waitFor(() => expect(cell('영문약어명').value).toBe('NO'));
