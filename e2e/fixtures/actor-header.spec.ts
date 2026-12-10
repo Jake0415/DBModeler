@@ -6,11 +6,30 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import { expect, request, test, type APIRequestContext } from '@playwright/test';
-import { ACTOR_EXEMPT, ACTOR_HEADER, ACTOR_METHODS, actorHeaderInstalled, needsActorHeader, SESSION_COOKIE, setActorHeaderAuto } from './actor-header';
+import {
+  ACTOR_EXEMPT,
+  ACTOR_HEADER,
+  ACTOR_METHODS,
+  actorHeaderInstalled,
+  muteActorHeaderListenerForTest,
+  needsActorHeader,
+  SESSION_COOKIE,
+  setActorHeaderAuto,
+  uninstallActorHeaderForTest,
+  verifyActorHeader,
+} from './actor-header';
 
 let server: Server;
 let base = '';
 let meHits = 0;
+/** /auth/me가 돌려주는 id 끝에 붙인다 — 같은 쿠키 값이라도 다른 계정으로 답하게(캐시 격리 시험) */
+let meSuffix = '';
+const pwVersion = (JSON.parse(readFileSync(require.resolve('playwright-core/package.json'), 'utf8')) as { version: string }).version;
+
+/** 요청 문맥에 같은 세션 쿠키 값을 넣는다 — 시험 서버의 로그인이 그 값을 Set-Cookie로 돌려준다 */
+async function addCookie(ctx: APIRequestContext, value: string) {
+  expect((await ctx.post('/api/v1/auth/login', { data: { sid: value } })).status()).toBe(200);
+}
 
 const sidOf = (req: IncomingMessage) => /(?:^|;\s*)neodb_sid=([^;]+)/.exec(req.headers.cookie ?? '')?.[1] ?? null;
 
@@ -22,8 +41,8 @@ test.beforeAll(async () => {
       const path = new URL(req.url ?? '/', 'http://x').pathname;
       res.setHeader('content-type', 'application/json');
       if (req.method === 'POST' && path === '/api/v1/auth/login') {
-        const id = (JSON.parse(body || '{}') as { id?: string }).id ?? 'nobody';
-        res.setHeader('set-cookie', `${SESSION_COOKIE}=sid-${id}; Path=/`);
+        const b = JSON.parse(body || '{}') as { id?: string; sid?: string };
+        res.setHeader('set-cookie', `${SESSION_COOKIE}=${b.sid ?? `sid-${b.id ?? 'nobody'}`}; Path=/`);
         res.end(JSON.stringify({ ok: true, actor: req.headers[ACTOR_HEADER.toLowerCase()] ?? null }));
         return;
       }
@@ -35,7 +54,7 @@ test.beforeAll(async () => {
           res.end('{}');
           return;
         }
-        res.end(JSON.stringify({ id: sid.replace(/^sid-/, '') }));
+        res.end(JSON.stringify({ id: sid.replace(/^sid-/, '') + meSuffix }));
         return;
       }
       res.end(JSON.stringify({ method: req.method, actor: req.headers[ACTOR_HEADER.toLowerCase()] ?? null }));
@@ -136,6 +155,63 @@ test('[T-P3-027] 끄기 옵션 — setActorHeaderAuto(ctx, false)인 문맥만 �
   } finally {
     await a.dispose();
     await b.dispose();
+  }
+});
+
+test('[T-P3-027][TP3027-02] 캐시는 문맥별 — 같은 쿠키 값을 가진 두 문맥이 각각 /auth/me로 조회한다', async () => {
+  const a = await request.newContext({ baseURL: base });
+  const b = await request.newContext({ baseURL: base });
+  try {
+    meHits = 0;
+    meSuffix = '';
+    await addCookie(a, 'sid-same');
+    expect(await sent(await a.post('/api/v1/things'))).toBe('same');
+    // 같은 쿠키 값이지만 다른 문맥 — 서버가 다른 계정으로 답하면 그 계정이어야 한다(앞 문맥의 id 재사용 금지)
+    meSuffix = '-b';
+    await addCookie(b, 'sid-same');
+    expect(await sent(await b.post('/api/v1/things'))).toBe('same-b');
+    expect(meHits).toBe(2);
+    // 각 문맥 안에서는 캐시를 그대로 쓴다
+    expect(await sent(await a.post('/api/v1/things'))).toBe('same');
+    expect(meHits).toBe(2);
+  } finally {
+    meSuffix = '';
+    await a.dispose();
+    await b.dispose();
+  }
+});
+
+test('[T-P3-027][TP3027-01] 자체 점검 — 정상이면 request · page.request 모두 헤더가 붙어 통과한다', async () => {
+  await expect(verifyActorHeader()).resolves.toBeUndefined();
+});
+
+test('[T-P3-027][TP3027-01] 자체 점검 — 계측 콜백이 불리지 않으면 Playwright 판과 원인을 담은 호환성 오류로 중단한다', async () => {
+  const ctx = await request.newContext({ baseURL: base });
+  try {
+    // 콜백 이름 · 호출 경로가 바뀐 Playwright를 흉내: 리스너가 아무것도 하지 않고, 감싼 fetch도 없다
+    muteActorHeaderListenerForTest(true);
+    uninstallActorHeaderForTest(ctx);
+    expect(actorHeaderInstalled()).toBe(false);
+    const err = await verifyActorHeader().then(
+      () => null,
+      (e: unknown) => e as Error,
+    );
+    expect(err).not.toBeNull();
+    expect(err!.message).toContain('호환성 오류');
+    expect(err!.message).toContain(`Playwright ${pwVersion}`);
+    expect(err!.message).toContain('request');
+  } finally {
+    muteActorHeaderListenerForTest(false);
+    await ctx.dispose();
+  }
+  // 되살리면 새 문맥에서 다시 감싸 붙는다
+  const again = await request.newContext({ baseURL: base });
+  try {
+    expect(actorHeaderInstalled()).toBe(true);
+    await loginAs(again, 'tmod');
+    expect(await sent(await again.post('/api/v1/things'))).toBe('tmod');
+  } finally {
+    await again.dispose();
   }
 });
 

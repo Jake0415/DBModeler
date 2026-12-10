@@ -10,7 +10,12 @@
 // - 끄기: 쿠키 바꿔치기 · 헤더 없음 거절을 일부러 시험할 때 setActorHeaderAuto(ctx, false) — 그 문맥의 자동 헤더만 끈다.
 // - 화면(apps/web)이 공용 클라이언트로 보내는 쓰기는 이 장치와 상관없다(브라우저 fetch — T-P3-003).
 // 이 파일 이름에 .spec. · .test.을 쓰지 않는다(F-080).
+// - 자체 점검(TP3027-01): 실행 시작 때 globalSetup(actor-header-setup.ts)이 verifyActorHeader()로 request · page.request에 헤더가 실제로 붙는지 확인하고,
+//   안 붙으면 호환성 오류로 시험 실행을 중단한다(작업자도 같은 playwright-core 파일을 쓴다).
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
+import type { AddressInfo } from 'node:net';
+import { chromium, request } from '@playwright/test';
 import type { APIRequestContext, BrowserContext, Request } from '@playwright/test';
 
 /** 계약 이름(@neodb/domain ACTOR_HEADER) — actor-header.spec.ts가 packages/domain/src/actor.ts와 같은지 시험한다(F-397: worktree dist에 없을 수 있어 복사) */
@@ -47,8 +52,16 @@ type FetchOptions = Parameters<APIRequestContext['fetch']>[1];
 type Fetch = (this: APIRequestContext, urlOrRequest: string | Request, options?: FetchOptions) => ReturnType<APIRequestContext['fetch']>;
 
 const off = new WeakSet<APIRequestContext>();
-/** 세션 쿠키 값 → 계정 id */
-const actorBySid = new Map<string, string>();
+/** 문맥별 캐시(TP3027-02): 요청 문맥 → (API 출처 + 세션 쿠키 값 → 계정 id). 다른 문맥 · 다른 출처는 같은 쿠키 값이어도 따로 조회한다. */
+const actorCache = new WeakMap<APIRequestContext, Map<string, string>>();
+/** 캐시 키의 출처 — 상대 주소면 그 문맥의 baseURL 하나뿐이라 빈 값으로 둔다 */
+function originOf(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return '';
+  }
+}
 let origFetch: Fetch | null = null;
 
 /** 이 문맥의 자동 헤더를 켜고 끈다 — 끄면 시험이 넣은 헤더만 나간다(쿠키 바꿔치기 · 헤더 없음 거절 시험) */
@@ -72,11 +85,14 @@ async function sidOf(ctx: APIRequestContext, url: string): Promise<string | null
   return (same ?? sids[0]).value;
 }
 
-/** 지금 세션 쿠키의 계정 id — 쿠키 값마다 /auth/me 한 번. 세션이 없거나 실패하면 null */
+/** 지금 세션 쿠키의 계정 id — 문맥 · 출처 · 쿠키 값마다 /auth/me 한 번. 세션이 없거나 실패하면 null */
 export async function currentActorId(ctx: APIRequestContext, url = ME_PATH): Promise<string | null> {
   const sid = await sidOf(ctx, url);
   if (!sid) return null;
-  const known = actorBySid.get(sid);
+  let cache = actorCache.get(ctx);
+  if (!cache) actorCache.set(ctx, (cache = new Map()));
+  const key = `${originOf(url)} ${sid}`;
+  const known = cache.get(key);
   if (known) return known;
   let meUrl = ME_PATH;
   try {
@@ -89,7 +105,7 @@ export async function currentActorId(ctx: APIRequestContext, url = ME_PATH): Pro
   if (!r.ok()) return null;
   const id = ((await r.json()) as { id?: unknown }).id;
   if (typeof id !== 'string' || !id) return null;
-  actorBySid.set(sid, id);
+  cache.set(key, id);
   return id;
 }
 
@@ -126,6 +142,80 @@ interface Instrumentation {
   addListener(listener: Record<string, (...a: never[]) => Promise<void> | void>): void;
 }
 let installed = false;
+/** 장치 시험용: 리스너를 아무것도 하지 않게 — 계측 콜백 이름 · 호출 경로가 바뀐 Playwright를 흉내 낸다 */
+let listenerMuted = false;
+export function muteActorHeaderListenerForTest(on: boolean): void {
+  listenerMuted = on;
+}
+
+/** 설치된 playwright-core 판(호환성 오류 메시지용) */
+function playwrightVersion(): string {
+  try {
+    return (createRequire(__filename)('playwright-core/package.json') as { version: string }).version;
+  } catch {
+    return '판 알 수 없음';
+  }
+}
+
+const PROBE_ACTOR = 'actor-header-probe';
+
+/**
+ * 자체 점검(TP3027-01): 장치가 실제로 헤더를 붙이는지 — request 문맥과 브라우저 문맥의 page.request 각각으로 쓰기 요청 하나를
+ * 이 프로세스 안에서 띄운 작은 서버(127.0.0.1, 서버 · DB에 닿지 않음)에 보내 받은 헤더를 확인한다.
+ * 안 붙으면 Playwright 판과 원인을 담은 호환성 오류를 던진다 — e2e/fixtures/actor-header-setup.ts(globalSetup)가 불러 시험 실행을 중단한다.
+ * Playwright가 콜백 이름 · 호출 경로를 바꾸면 설치는 성공해도 헤더가 조용히 빠지기 때문(설치 단계 검사만으로는 못 잡는다).
+ */
+export async function verifyActorHeader(): Promise<void> {
+  const server = createServer((req, res) => {
+    const path = new URL(req.url ?? '/', 'http://x').pathname;
+    res.setHeader('content-type', 'application/json');
+    if (req.method === 'GET' && path === ME_PATH) {
+      const hasSid = new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=`).test(req.headers.cookie ?? '');
+      res.statusCode = hasSid ? 200 : 401;
+      res.end(JSON.stringify(hasSid ? { id: PROBE_ACTOR } : {}));
+      return;
+    }
+    req.resume();
+    res.end(JSON.stringify({ actor: req.headers[ACTOR_HEADER.toLowerCase()] ?? null }));
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const probeUrl = `${base}/api/v1/actor-header-probe`;
+  const actorOf = async (ctx: APIRequestContext): Promise<string> => {
+    const r = await ctx.post(probeUrl, { data: {} });
+    return String(((await r.json()) as { actor: unknown }).actor ?? '없음');
+  };
+  const problems: string[] = [];
+  try {
+    const cookie = { name: SESSION_COOKIE, value: 'sid-probe', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: false, secure: false, sameSite: 'Lax' as const };
+    const rc = await request.newContext({ storageState: { cookies: [cookie], origins: [] } });
+    try {
+      const got = await actorOf(rc);
+      if (got !== PROBE_ACTOR) problems.push(`request 문맥의 쓰기에 ${ACTOR_HEADER}가 붙지 않음(받은 값 ${got})`);
+    } finally {
+      await rc.dispose();
+    }
+    const browser = await chromium.launch();
+    try {
+      const bc = await browser.newContext();
+      await bc.addCookies([{ name: SESSION_COOKIE, value: 'sid-probe', url: base }]);
+      const page = await bc.newPage();
+      const got = await actorOf(page.request);
+      if (got !== PROBE_ACTOR) problems.push(`page.request의 쓰기에 ${ACTOR_HEADER}가 붙지 않음(받은 값 ${got})`);
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    await new Promise<void>((ok) => server.close(() => ok()));
+  }
+  if (problems.length) {
+    throw new Error(
+      `행위자 헤더 장치 호환성 오류 — Playwright ${playwrightVersion()}: ${problems.join(' / ')}. ` +
+        `원인: playwright-core 계측 콜백(runAfterCreateRequestContext · runAfterCreateBrowserContext)이 불리지 않았거나 ` +
+        `APIRequestContext.fetch 호출 경로가 바뀜(fetch 감쌈 ${origFetch ? '있음' : '없음'}) — e2e/fixtures/actor-header.ts를 이 판에 맞출 것. 시험 실행을 중단한다.`,
+    );
+  }
+}
 
 /**
  * 이 작업자 프로세스의 Playwright 클라이언트에 장치를 단다 — playwright.config.ts에서 한 번 부른다(여러 번 불러도 한 번).
@@ -137,7 +227,11 @@ export function installActorHeader(): void {
   const pw = createRequire(__filename)('playwright-core') as { _instrumentation?: Instrumentation };
   if (!pw._instrumentation) throw new Error('playwright-core 계측(_instrumentation)이 없음 — Playwright 판이 바뀌었으면 actor-header.ts를 맞출 것');
   pw._instrumentation.addListener({
-    runAfterCreateRequestContext: async (ctx: APIRequestContext) => patch(ctx),
-    runAfterCreateBrowserContext: async (ctx: BrowserContext) => patch(ctx.request),
+    runAfterCreateRequestContext: async (ctx: APIRequestContext) => {
+      if (!listenerMuted) patch(ctx);
+    },
+    runAfterCreateBrowserContext: async (ctx: BrowserContext) => {
+      if (!listenerMuted) patch(ctx.request);
+    },
   });
 }
