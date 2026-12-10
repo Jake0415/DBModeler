@@ -60,8 +60,13 @@ export class DictIndex {
    * 행 하나 판정에 쓰일 수 있는 항목(원래 순서) — rules checkItem(같은 이름 · 금칙어 · 약어 중복 · 비슷한 약어 · 형식단어 · 아는 도메인) ·
    * decomposeName / decomposeCandidates(이름 안의 단어) · classifyDictRow(짝지은 항목 = self)가 보는 범위.
    */
-  rowDict(kind: DictBatchKindR, v: DictRowValuesR, selfId: string | null): CheckDictEntry[] {
+  rowDict(kind: DictBatchKindR, v: DictRowValuesR | readonly DictRowValuesR[], selfId: string | null): CheckDictEntry[] {
     const s = new Set<number>();
+    for (const one of Array.isArray(v) ? v : [v]) this.collect(kind, one as DictRowValuesR, selfId, s);
+    return this.pick(s);
+  }
+
+  private collect(kind: DictBatchKindR, v: DictRowValuesR, selfId: string | null, s: Set<number>): void {
     const add = (xs: readonly number[] | undefined) => { if (xs) for (const i of xs) s.add(i); };
     const name = (kind === 'domain' ? domainNameOf(v) : (v.name ?? '')).trim();
     if (selfId) add(this.byId.get(selfId));
@@ -82,12 +87,19 @@ export class DictIndex {
         }
       add(this.byName.get((v.dom ?? '').trim()));
     }
-    return this.pick(s);
   }
 
   private pick(s: Set<number>): CheckDictEntry[] {
     return [...s].sort((a, b) => a - b).map((i) => this.entries[i]!);
   }
+}
+
+/**
+ * 행 판정 입력 → 좁힌 사전(TP3102-01). rules classifyDictRow는 3방향 병합(threeWay)으로 칸마다 파일 · 지금 · 기준본 값 중 하나를 고른 뒤 검사한다 —
+ * 색인 후보는 칸마다 따로 고르므로(이름 · 약어 · 도메인) 세 값의 후보를 합치면 어떤 병합 결과든 덮는다.
+ */
+export function rowDictFor(idx: DictIndex, x: DictRowInput): CheckDictEntry[] {
+  return idx.rowDict(x.kind, x.cur ? [x.values, x.cur.values, ...(x.base ? [x.base] : [])] : x.values, x.cur?.id ?? null);
 }
 
 /** 짝짓기 이름(rules pairDictRow와 같은 칸) */

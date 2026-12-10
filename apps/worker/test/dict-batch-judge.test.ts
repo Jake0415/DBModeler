@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { defaultCheckPolicy, type CheckDictEntry } from '@neodb/domain';
 import { classifyDictRows, pairDictRow, type DictBatchCtx, type DictBatchKindR, type DictRowInput } from '@neodb/rules';
 import {
-  collectDupIds, DictIndex, DictJudgeStream, dictRowSig, pairNameOf, pairWithIndex, trustedHidden, zeroRule,
+  collectDupIds, DictIndex, DictJudgeStream, dictRowSig, pairNameOf, pairWithIndex, rowDictFor, trustedHidden, zeroRule,
 } from '../src/jobs/dict-batch-judge.js';
 
 // T-P3-102 — worker 흘려 판정 · 사전 색인이 rules classifyDictRows(전체 사전 · 전체 행)와 같은 판정을 내는가.
@@ -98,7 +98,7 @@ function streamed(rows: readonly DictRowInput[], ctx: DictBatchCtx, narrow: bool
   const d = collectDupIds();
   for (const x of rows) if (x.itemId) d.add(x.itemId, x.n, x.r);
   const idx = new DictIndex(ctx.dict);
-  const s = new DictJudgeStream(ctx, d.map, narrow ? (x) => ({ ...ctx, dict: idx.rowDict(x.kind, x.values, x.cur?.id ?? null) }) : undefined);
+  const s = new DictJudgeStream(ctx, d.map, narrow ? (x) => ({ ...ctx, dict: rowDictFor(idx, x) }) : undefined);
   return [...rows.map((x) => s.judge(x)), ...s.missing()];
 }
 
@@ -113,6 +113,35 @@ describe('흘려 판정 = rules classifyDictRows', () => {
       expect(new Set(want.map((j) => j.st)).size).toBeGreaterThanOrEqual(kind === 'term' ? 6 : 3);
     });
   }
+
+  it('[T-P3-102] TP3102-01 3방향 병합 뒤 값(지금 사전의 이름 · 약어)도 색인 후보에 — 병합된 이름의 금칙어 · 비슷한 약어 · 이름 안 단어가 전체 사전 판정과 같다', () => {
+    // 파일 값 = 기준본 값인 칸은 병합에서 지금 값으로 바뀐다 — 파일 값으로만 좁히면 지금 값 쪽 후보가 빠진다
+    const dict = [...DICT, W('W-20', '손님', 'GST', { ver: 2 }), W('W-21', '방문', 'CUSTO', { ver: 3 }),
+      { id: 'T-20', kind: 'term' as const, name: '고객주문번호', abbr: 'CUST_ORDR_NO', ver: 2, status: 'active' as const }];
+    const ctx: DictBatchCtx = { ...CTX, dict, baseline: [] };
+    const rows: DictRowInput[] = [
+      // 이름: 기준본 = 파일 '방문객', 지금 '손님'(W-13의 금칙어) → 병합 이름 '손님'
+      { kind: 'word', n: 1, r: 2, values: { name: '방문객', abbr: 'GST', eng: 'Guest', desc: '바꿈' }, itemId: 'W-20', itemVer: 1,
+        cur: { id: 'W-20', ver: 2, values: { name: '손님', abbr: 'GST', eng: 'Guest', desc: '' } }, base: { name: '방문객', abbr: 'GST', eng: 'Guest', desc: '' } },
+      // 약어: 기준본 = 파일 'VST', 지금 'CUSTO'(W-13 CUST와 비슷) → 병합 약어 'CUSTO'
+      { kind: 'word', n: 2, r: 3, values: { name: '방문', abbr: 'VST', eng: 'Visit2', desc: '' }, itemId: 'W-21', itemVer: 1,
+        cur: { id: 'W-21', ver: 3, values: { name: '방문', abbr: 'CUSTO', eng: 'Visit', desc: '' } }, base: { name: '방문', abbr: 'VST', eng: 'Visit', desc: '' } },
+    ];
+    const terms: DictRowInput[] = [
+      // 용어 이름: 기준본 = 파일 '모름이름', 지금 '고객주문번호' → 병합 이름의 단어(고객 · 주문 · 번호)
+      { kind: 'term', n: 1, r: 2, values: { name: '모름이름', dom: '번호V20', desc: '새 설명' }, itemId: 'T-20', itemVer: 1,
+        cur: { id: 'T-20', ver: 2, values: { name: '고객주문번호', abbr: 'CUST_ORDR_NO', dom: '번호V20', desc: '' } }, base: { name: '모름이름', abbr: 'CUST_ORDR_NO', dom: '번호V20', desc: '' } },
+    ];
+    for (const rs of [rows, terms]) {
+      const want = classifyDictRows(rs, ctx);
+      expect(streamed(rs, ctx, true)).toEqual(want);
+    }
+    // 시험이 약하지 않게 — 병합 값 때문에 막히거나 경고가 붙는다
+    const w = classifyDictRows(rows, ctx);
+    expect(w[0]!.st).toBe('err');
+    expect(w[0]!.why).toContain('금칙어');
+    expect(JSON.stringify(w[1]!.probs ?? w[1]!.warn)).toContain('CUST');
+  });
 
   it('[T-P3-102] 같은 항목 ID 두 행 — 첫 행은 둘째 행을, 셋째 행 이후는 첫 행을 가리킨다(X-DUPID)', () => {
     const rows = [1, 2, 3].map((n) => row('term', n, { name: '산출물제출자명', dom: '명V100', desc: '' }, { itemId: 'T-1', itemVer: 2 }));

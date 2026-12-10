@@ -215,6 +215,136 @@ describe('사전 일괄 검증 — 다른 종류 · 파일 오류', () => {
   });
 });
 
+/** db 대리 — SQL 문장에 needle이 든 질의 직전에 한 번 hook(트랜잭션 안 질의 포함). 사이에 끼어드는 반영 · 실패를 흉내 낸다 */
+function hooked(db: Db, needle: string, hook: () => Promise<void>): Db {
+  let fired = false;
+  const dialect = (db as unknown as { dialect: { sqlToQuery(s: unknown): { sql: string } } }).dialect;
+  const text = (x: unknown) => { try { return dialect.sqlToQuery(x).sql; } catch { return ''; } };
+  const wrap = <T extends object>(t: T): T => new Proxy(t, {
+    get(o, p) {
+      const v = Reflect.get(o, p, o) as unknown;
+      if (p === 'execute') return async (x: unknown) => { if (!fired && text(x).includes(needle)) { fired = true; await hook(); } return (v as (y: unknown) => unknown).call(o, x); };
+      if (p === 'transaction') return (fn: (tx: object) => unknown, cfg?: unknown) => (v as (f: unknown, c?: unknown) => unknown).call(o, (tx: object) => fn(wrap(tx)), cfg);
+      return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(o) : v;
+    },
+  });
+  return wrap(db);
+}
+const boom = async () => { throw new Error('마감 실패(시험)'); };
+const reserve = async (doc: string, n: number) => {
+  await q(`insert into appr.documents (id, type, line, req, key, why) values ($1, 'dict', '{da}', 'treq', $2, '시험')`, [doc, `dict:${doc}`]);
+  await q(`insert into appr.doc_items (doc_id, key, seq, kind, op, item_id, item_ver, name, abbr, after) values ($1, $2, 1, 'term', 'change', 'T-2', 2, '주문일자', 'ORDR_YMD', '{"description":"딴 설명"}')`, [doc, `k${n}`]);
+  await q(`insert into dict.item_reservations (doc_id, item_key, res, kind, item_id, expected_ver) values ($1, $2, 'edit', 'term', 'T-2', 2)`, [doc, `k${n}`]);
+};
+const withdraw = async (doc: string) => {
+  await q("update appr.documents set step = 'withdrawn', done_at = now() where id = $1", [doc]);
+  await q('delete from dict.item_reservations where doc_id = $1', [doc]);
+};
+
+describe('사전 일괄 검증 — 수정 1(리뷰 1 높음)', () => {
+  it('[T-P3-102] TP3102-02 업로드 기준본이 비어도 서명이 맞는 _bl로 기준본을 서버 기록에서 읽는다 — 빠진 행 · 토큰 · 묶음 baseline_id가 같은 ID, 업로드 값과 다르면 파일 값 + 경고', async () => {
+    const f = await writeBook(t.file(), { 용어: [TERM_HEAD, ['고객번호', '번호V20', '고객 0012 번호', 'CUST_NO', 'T-1', 1, BL, sig('T-1', 1)]] });
+    const id = await newBatch(f);
+    expect(await runDictBatch(deps(), id)).toBe('ready');
+    const r = await rows(id);
+    expect(r.map((x) => [x.n, x.st, x.item_id])).toEqual([[1, 'same', 'T-1'], [2, 'missing', 'T-3']]);
+    const b = await batch(id);
+    expect(b.baseline_id).toBe(BL);
+    const tok = createHash('sha256').update(dictBatchTokenBody({ fileSha256: String(b.file_sha256), kind: 'term', mode: 'roundtrip', baselineId: BL, checkVer: Number(b.check_ver), dictRev: Number(b.dict_rev), fixRev: 0 })).digest('hex');
+    expect(b.token).toBe(tok);
+    // 업로드 값이 다른 기준본 — 서명이 맞는 파일 값을 쓰고 경고(파일 오류 아님)
+    await q(`insert into intake.dict_baselines (id, kind, by, file_name, items_n) values ('BL-20261202-0900', 'term', 'tmod', '용어2.xlsx', 0)`);
+    const warns: string[] = [];
+    const id2 = await newBatch(f, { baselineId: 'BL-20261202-0900' });
+    expect(await runDictBatch(deps({ log: { info: () => {}, warn: (m) => warns.push(m) } }), id2)).toBe('ready');
+    expect((await batch(id2)).baseline_id).toBe(BL);
+    expect((await rows(id2)).map((x) => x.st)).toEqual(['same', 'missing']);
+    expect(warns.join('\n')).toContain('기준본');
+  });
+
+  it('[T-P3-102] TP3102-04 사전과 세대를 같은 스냅샷에서 읽는다 — 문맥을 읽는 사이 반영이 끝나도 판정 사전과 dict_rev가 어긋나지 않는다', async () => {
+    const gen0 = Number((await q<{ gen: string }>("select gen from model.judge_gens where kind = 'dict'"))[0]!.gen);
+    const f = await writeBook(t.file(), { 단어: [['단어명', '영문약어명', '영문명'], ['배달', 'DLVY', 'Delivery']] });
+    const id = await newBatch(f, { kind: 'word' });
+    // 세대를 읽기 직전에 반영이 끝난다(단어 추가 + 세대 올림 — 한 트랜잭션)
+    const db = hooked(app.db, 'judge_gens', async () => {
+      await q("with w as (insert into dict.words (id, src, name, abbr, chosung) values ('W-90', 'org', '배달', 'DLVY', 'ㅂ') returning 1) update model.judge_gens set gen = gen + 1 where kind = 'dict'");
+    });
+    expect(await runDictBatch(deps({ db }), id)).toBe('ready');
+    // 반영 전 사전으로 판정했으면 세대도 반영 전 — 신규 · gen0
+    expect([Number((await batch(id)).dict_rev), (await rows(id))[0]!.st]).toEqual([gen0, 'new']);
+  });
+
+  it('[T-P3-102] TP3102-05 마감이 실패하면 신규 묶음에 행이 남지 않는다(묶음 INSERT가 먼저 커밋되지 않음) — 재시도를 다 쓴 실패도 행 없음', async () => {
+    const f = await writeBook(t.file(), { 단어: [['단어명', '영문약어명', '영문명'], ['수령', 'RCV', 'Receive'], ['발송', 'SND', 'Send'], ['반송', 'RTN', 'Return']] });
+    const id = await newBatch(f, { kind: 'word' });
+    await expect(runDictBatch(deps({ db: hooked(app.db, "status = 'ready'", boom), chunkRows: 1 }), id)).rejects.toThrow('마감 실패');
+    expect(await rows(id)).toEqual([]);
+    expect((await batch(id)).status).toBe('reading');
+    expect(await runDictBatch(deps({ db: hooked(app.db, "status = 'ready'", boom), chunkRows: 1 }), id, { lastTry: true })).toBe('failed');
+    expect(await rows(id)).toEqual([]);
+  });
+
+  describe('빠진 행 선택 승계 · 다시 검증 실패', () => {
+    let id = '';
+    it('[T-P3-102] TP3102-07 빠진 행의 미사용 선택 · 사유는 item_id로 이어 받는다 — 보정으로 빠진 항목 목록이 바뀌어도 다른 항목에 붙지 않는다', async () => {
+      const f = await writeBook(t.file(), { 용어: [TERM_HEAD, ['고객번오', '번호V20', '고객 0012 번호', '', '', '', '', '']] });
+      id = await newBatch(f, { baselineId: BL });
+      expect(await runDictBatch(deps(), id)).toBe('ready');
+      expect((await rows(id)).map((x) => [x.n, x.st, x.item_id])).toEqual([[1, (await rows(id))[0]!.st, null], [2, 'missing', 'T-1'], [3, 'missing', 'T-3']]);
+      await q("update intake.dict_batch_rows set choice = 'unuse', unuse_why = '가' where batch_id = $1 and n = 2", [id]);
+      await q("update intake.dict_batch_rows set choice = 'unuse', unuse_why = '나' where batch_id = $1 and n = 3", [id]);
+      // 1행 이름 · 약어 보정 → T-1과 짝(빠진 항목은 T-3 하나로 줄어 순번 2가 된다)
+      await q(`update intake.dict_batch_rows set name = '고객번호', abbr = 'CUST_NO', fixed = '{"name":"고객번오","abbr":""}' where batch_id = $1 and n = 1`, [id]);
+      await q("update intake.dict_batches set status = 'reading', fix_rev = fix_rev + 1 where id = $1", [id]);
+      expect(await runDictBatch(deps(), id)).toBe('ready');
+      const r = await rows(id);
+      expect(r.map((x) => [x.n, x.st, x.item_id, x.choice, x.unuse_why])).toEqual([[1, 'same', 'T-1', null, null], [2, 'missing', 'T-3', 'unuse', '나']]);
+    });
+
+    it('[T-P3-102] TP3102-05 다시 검증의 마감이 실패하면 이전 결과 · 보정 값 · 선택이 그대로다', async () => {
+      // 설명을 보정 — 다시 검증이 성공했다면 1행이 동일 → 변경으로 바뀐다(실패면 이전 판정 그대로)
+      await q("update intake.dict_batch_rows set descr = '고친 설명', fixed = fixed || '{\"desc\":\"고객 0012 번호\"}' where batch_id = $1 and n = 1", [id]);
+      const before = await rows(id);
+      expect(before[0]!.st).toBe('same');
+      await q("update intake.dict_batches set status = 'reading', fix_rev = fix_rev + 1 where id = $1", [id]);
+      await expect(runDictBatch(deps({ db: hooked(app.db, "status = 'ready'", boom), chunkRows: 1 }), id)).rejects.toThrow('마감 실패');
+      expect(await rows(id)).toEqual(before);
+    });
+  });
+
+  describe('보류 — 마감 때 문서 상태 · 다시 보류', () => {
+    let id = '';
+    it('[T-P3-102] TP3102-06 결재 종료 알림이 보류 저장보다 먼저 와도 — 마감 때 대기 문서가 이미 끝났으면 바로 다시 판정(보류 해제)', async () => {
+      await reserve('DR-2', 2);
+      const f = await writeBook(t.file(), { 용어: [TERM_HEAD, ['주문일자', '일자C8', '또 바꾼 설명', 'ORDR_YMD', 'T-2', 2, BL, sig('T-2', 2)]] });
+      id = await newBatch(f, { baselineId: BL });
+      // 보류를 쓰기 직전에 DR-2가 회수되고 알림 처리(보류가 아직 없어 아무것도 못 함)
+      const db = hooked(app.db, 'insert into intake.dict_batch_holds', async () => {
+        await withdraw('DR-2');
+        expect(await releaseHoldsForDoc(app.db, 'DR-2')).toEqual({ batches: 0, rejudged: 0, released: 0 });
+      });
+      expect(await runDictBatch(deps({ db }), id)).toBe('ready');
+      const h = await holds(id);
+      expect([h[0]!.wait_doc, h[0]!.released_at == null]).toEqual(['DR-2', false]);
+      expect((await rows(id))[0]!.st).toBe('chg');
+      expect((await batch(id)).counts).toMatchObject({ waitDiff: 0, chg: 1 });
+    });
+
+    it('[T-P3-102] TP3102-06 이미 풀린 같은 순번이 다시 보류되면 wait_doc을 새 문서로 · released_at 비움', async () => {
+      // 앞 시험의 보류가 풀린 상태에서 시작(멱등)
+      await releaseHoldsForDoc(app.db, 'DR-2');
+      expect((await holds(id))[0]!.released_at).not.toBeNull();
+      await reserve('DR-3', 3);
+      await q("update intake.dict_batches set status = 'reading', fix_rev = fix_rev + 1 where id = $1", [id]);
+      expect(await runDictBatch(deps(), id)).toBe('ready');
+      expect(await holds(id)).toEqual([{ n: 1, reason: 'waitDiff', wait_doc: 'DR-3', wait_word: null, released_at: null }]);
+      await withdraw('DR-3');
+      expect(await releaseHoldsForDoc(app.db, 'DR-3')).toEqual({ batches: 1, rejudged: 1, released: 1 });
+    });
+  });
+});
+
 describe('사전 일괄 검증 — 10만 행 · 20MB', () => {
   it('[T-P3-102] 데이터 10만 행 — 스트리밍(메모리 상한) · 시간 기록 · 진행률 갱신 간격', async () => {
     // 단어 50개(2음절) — 용어 = 단어 셋 + 번호(형식단어) → 서로 다른 이름 125,000개 중 10만

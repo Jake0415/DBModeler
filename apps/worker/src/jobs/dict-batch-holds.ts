@@ -7,10 +7,10 @@
 import { sql } from 'drizzle-orm';
 import type { Db } from '@neodb/db';
 import { APPR_REVIEW_STEPS, DICT_ROW_FIELDS } from '@neodb/domain';
-import { classifyDictRow, type DictBatchKindR, type DictRowStateR, type DictRowValuesR } from '@neodb/rules';
+import { classifyDictRow, type DictBatchKindR, type DictRowInput, type DictRowStateR, type DictRowValuesR } from '@neodb/rules';
 import type { OutboxHandler } from './outbox.js';
-import { loadDictBatchEnv } from './dict-batch-ctx.js';
-import { pairWithIndex } from './dict-batch-judge.js';
+import { loadDictBatchEnvSnapshot } from './dict-batch-ctx.js';
+import { pairWithIndex, rowDictFor } from './dict-batch-judge.js';
 
 const rowsOf = <T>(r: { rows: unknown[] }) => r.rows as T[];
 const colOf = (f: string) => (f === 'desc' ? 'descr' : f);
@@ -27,8 +27,9 @@ export async function releaseHoldsForDoc(db: Db, docId: string): Promise<Release
   for (const { batch_id: batchId } of held) {
     const [b] = rowsOf<{ kind: DictBatchKindR; by: string; baseline_id: string | null; status: string }>(
       await db.execute(sql`select kind, by, baseline_id, status from intake.dict_batches where id = ${batchId}`));
-    if (!b || b.status === 'discarded') continue;
-    const env = await loadDictBatchEnv(db, { batchId, kind: b.kind, by: b.by, baselineId: b.baseline_id });
+    // 검증 중(reading)인 묶음은 건너뛴다 — 마감이 보류를 새로 쓰고 끝난 문서를 다시 확인한다(releaseFinishedWaits)
+    if (!b || b.status === 'discarded' || b.status === 'reading') continue;
+    const env = await loadDictBatchEnvSnapshot(db, { batchId, kind: b.kind, by: b.by, baselineId: b.baseline_id });
     const baseOf = new Map((env.ctx.baseline ?? []).map((x) => [x.itemId, x] as const));
     await db.transaction(async (tx) => {
       await tx.execute(sql`select id from intake.dict_batches where id = ${batchId} for update`);
@@ -42,10 +43,11 @@ export async function releaseHoldsForDoc(db: Db, docId: string): Promise<Release
         const e = pairWithIndex(env.index, b.kind, itemId, values);
         const cur = e ? env.cur.get(e.id) ?? null : null;
         const bl = itemId ? baseOf.get(itemId) : undefined;
-        const j = classifyDictRow({
+        const input: DictRowInput = {
           kind: b.kind, n: Number(r.n), r: r.r == null ? null : Number(r.r), values, itemId, itemVer, cur, base: bl && bl.ver === itemVer ? bl.values : null,
           choice: (r.choice as 'keep' | 'file' | 'unuse' | null) ?? null, pick: r.pick == null ? null : Number(r.pick),
-        }, { ...env.ctx, dict: env.index.rowDict(b.kind, values, cur?.id ?? null) });
+        };
+        const j = classifyDictRow(input, { ...env.ctx, dict: rowDictFor(env.index, input) });
         out.rejudged += 1;
         await tx.execute(sql`update intake.dict_batch_rows set st = ${j.st}, rule = ${j.rule}, bad = ${j.bad}, why = ${j.why}, doc = ${j.doc}, warn = ${j.warn}, word = ${j.word},
           old = ${j.old ? JSON.stringify(j.old) : null}::jsonb, three = ${j.three ? JSON.stringify(j.three) : null}::jsonb, cands = ${j.cands ? JSON.stringify(j.cands) : null}::jsonb,
@@ -65,6 +67,21 @@ export async function releaseHoldsForDoc(db: Db, docId: string): Promise<Release
       await tx.execute(sql`update intake.dict_batches set counts = ${JSON.stringify(counts)}::jsonb, rev = rev + 1, updated_at = now() where id = ${batchId}`);
     });
     out.batches += 1;
+  }
+  return out;
+}
+
+/**
+ * 마감 직후(TP3102-06) — 이 묶음 보류가 기다리는 문서 중 이미 끝난 것은 바로 다시 판정한다.
+ * 결재 종료 알림이 보류 저장보다 먼저 처리되면(그때는 보류가 없어 아무것도 못 함) 행이 계속 대기하지 않게. 마감 커밋 뒤에 보므로 그 뒤에 끝나는 문서는 알림이 잡는다.
+ */
+export async function releaseFinishedWaits(db: Db, batchId: string): Promise<ReleaseResult> {
+  const out: ReleaseResult = { batches: 0, rejudged: 0, released: 0 };
+  const docs = rowsOf<{ id: string }>(await db.execute(sql`select distinct d.id from intake.dict_batch_holds h join appr.documents d on d.id = h.wait_doc
+    where h.batch_id = ${batchId} and h.released_at is null and not (d.step = any(array[${sql.join(APPR_REVIEW_STEPS.map((x) => sql`${x}`), sql`, `)}]::text[])) order by d.id`));
+  for (const d of docs) {
+    const r = await releaseHoldsForDoc(db, d.id);
+    out.batches += r.batches; out.rejudged += r.rejudged; out.released += r.released;
   }
   return out;
 }

@@ -184,6 +184,14 @@ export async function loadDictBatchEnv(db: Q, b: LoadEnvInput): Promise<DictBatc
   return { ctx, index: new DictIndex(dict), cur, dictRev: Number(gen[0]?.gen ?? 0), checkVer: policy.ver };
 }
 
+/**
+ * 판정 문맥을 한 DB 스냅샷에서(TP3102-04) — REPEATABLE READ 읽기 전용 트랜잭션. 사전 · 결재 중 · 기준본 · 세대(judge_gens)를 읽는 사이에
+ * 반영이 끝나도 ‘이전 사전으로 판정 + 새 세대로 토큰’이 되지 않는다(07 E2 낡은 제출 차단은 세대로 잡힌다).
+ */
+export function loadDictBatchEnvSnapshot(db: Db, b: LoadEnvInput): Promise<DictBatchJudgeEnv> {
+  return db.transaction((tx) => loadDictBatchEnv(tx, b), { isolationLevel: 'repeatable read', accessMode: 'read only' });
+}
+
 /** 기준본 버전 값(3방향 비교 base) — 키 `${id}:${ver}`. 반영 이력(doc_items applied · item_ver = ver + 1)의 before(drizzle 칸 이름) */
 async function baseValues(db: Q, kind: DictBatchKindR, baselineId: string, types: readonly CheckType[]): Promise<Map<string, DictRowValuesR>> {
   const out = new Map<string, DictRowValuesR>();
