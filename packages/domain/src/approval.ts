@@ -125,16 +125,19 @@ export const APPR_UNDO_WINDOW_SEC = 300;
  * 실행 취소 거부 이유(@neodb/rules apprUndo 판정 순서)
  *   UNDO_NONE        이 문서의 마지막 결정이 승인 · 반려가 아님(되돌릴 결정 없음)
  *   UNDO_NOT_DECIDER 그 결정을 한 사람이 아님
+ *   UNDO_FORBIDDEN   지금은 원래 결정 단계를 처리할 수 없음 — 권한 · 담당 범위 · 위임(대리였으면 같은 원 담당자의 위임, 직접이었으면 직접 자격)을
+ *                    트랜잭션 안에서 다시 검사(@neodb/rules canUserAct · TP3004-01 · 설계 §13.2 · §13.4). 문서를 계속 볼 수 있어도 403
  *   UNDO_LATER       이후에 다른 결재를 처리함(목업 832줄 — 마지막 결정만 되돌린다)
- *   UNDO_CHANGED     그사이 문서 · 같은 데이터가 바뀜(If-Match · 결정 뒤 rev · 예약 다시 잡기 충돌 · 모델 버전이 edit에서 바뀜 — 목업 834줄)
+ *   UNDO_CHANGED     그사이 문서 · 같은 데이터가 바뀜(If-Match · 결정 뒤 rev · 함께 반려한 항목이 지금 반려가 아님 · 예약 다시 잡기 충돌 · 모델 버전이 edit에서 바뀜 — 목업 834줄)
  *   UNDO_EXPIRED     APPR_UNDO_WINDOW_SEC가 지남
  *   UNDO_APPLIED     마지막 승인으로 반영된 문서(done — 사전 반영 · 모델 확정은 되돌리지 않는다)
  */
-export const APPR_UNDO_DENY_REASONS = ['UNDO_NONE', 'UNDO_NOT_DECIDER', 'UNDO_LATER', 'UNDO_CHANGED', 'UNDO_EXPIRED', 'UNDO_APPLIED'] as const;
+export const APPR_UNDO_DENY_REASONS = ['UNDO_NONE', 'UNDO_NOT_DECIDER', 'UNDO_FORBIDDEN', 'UNDO_LATER', 'UNDO_CHANGED', 'UNDO_EXPIRED', 'UNDO_APPLIED'] as const;
 export type ApprUndoDenyReason = (typeof APPR_UNDO_DENY_REASONS)[number];
 export const APPR_UNDO_DENY_ERROR: Readonly<Record<ApprUndoDenyReason, ErrorCode>> = {
   UNDO_NONE: 'CONFLICT_STATE',
   UNDO_NOT_DECIDER: 'FORBIDDEN',
+  UNDO_FORBIDDEN: 'FORBIDDEN',
   UNDO_LATER: 'CONFLICT_STATE',
   UNDO_CHANGED: 'CONFLICT_STALE_REVISION',
   UNDO_EXPIRED: 'CONFLICT_STATE',
@@ -144,6 +147,7 @@ export const APPR_UNDO_DENY_ERROR: Readonly<Record<ApprUndoDenyReason, ErrorCode
 export const APPR_UNDO_MSG: Readonly<Record<ApprUndoDenyReason, string>> = {
   UNDO_NONE: '되돌릴 결정이 없습니다 — 문서를 새로 읽은 뒤 확인하세요',
   UNDO_NOT_DECIDER: '이 결정을 처리한 사람만 실행 취소할 수 있습니다',
+  UNDO_FORBIDDEN: '지금은 이 결재 단계를 처리할 권한이 없어 되돌릴 수 없습니다',
   UNDO_LATER: '이후에 다른 결재를 처리해 이 결정은 되돌릴 수 없습니다',
   UNDO_CHANGED: '그사이 다른 화면에서 바뀐 내용이 있어 되돌리지 않았습니다',
   UNDO_EXPIRED: '실행 취소할 수 있는 시간(5분)이 지나 되돌리지 않았습니다',
@@ -183,6 +187,9 @@ export interface DictApplyImpact {
  *   line.detach_final         자기 승인으로 붙인 최종 단계를 뗀다(line.attach_final의 반대)
  *   reservations.restore      반려로 풀린 사전 항목 예약을 다시 잡는다(충돌하면 UNDO_CHANGED — 트랜잭션 롤백)
  *   model.version_review      모델 버전 edit → review(반려 되돌림 — 그사이 버전이 바뀌었으면 UNDO_CHANGED)
+ *   items.restore             반려 표시와 함께 한 승인 되돌림: 같은 처리에서 반려한 항목(restoredItems)을 대기(pending)로 — 반려 사유 · 반려한 사람 · 때를 비운다
+ *                             (목업 approvals.html 830 ~ 836 · 903 ~ 910줄 — 결정 전 상태 전체 복원, TP3004-02)
+ *   reservations.restore_items 그 항목들의 예약만 다시 잡는다(reservations.release_items의 반대 — 그사이 다른 신청이 잡았으면 UNDO_CHANGED · 롤백)
  */
 export const APPR_EFFECTS = [
   'dict.apply',
@@ -196,6 +203,8 @@ export const APPR_EFFECTS = [
   'line.detach_final',
   'reservations.restore',
   'model.version_review',
+  'items.restore',
+  'reservations.restore_items',
 ] as const;
 export type ApprEffect = (typeof APPR_EFFECTS)[number];
 

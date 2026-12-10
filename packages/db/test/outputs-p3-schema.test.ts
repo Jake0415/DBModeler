@@ -34,7 +34,9 @@ describe('outputs.exports — T-P3-501 칸', () => {
   });
 
   it('[OUT-R04][R-14] 검사 제약 — 형식 짝 · 선택 상한 · 개인정보 목록 사유 · 사유 길이 · ERD 완료면 렌더 메타', () => {
-    expect(checks).toEqual(expect.arrayContaining(['exports_format_ck', 'exports_entity_ids_ck', 'exports_pii_kind_reason_ck', 'exports_erd_meta_ck', 'exports_render_nonce_ck']));
+    expect(checks).toEqual(expect.arrayContaining(['exports_format_ck', 'exports_entity_ids_ck', 'exports_pii_kind_reason_ck', 'exports_render_nonce_ck']));
+    // TP3004-03 — ERD 렌더 메타는 표 CHECK가 아니라 트리거(0025 outputs.exports_erd_meta — 새 메타 기록 · 완료 전환만, p3-004-schema 시험)
+    expect(checks).not.toContain('exports_erd_meta_ck');
     const sql = mig.map((f) => readFileSync(new URL(f, dir), 'utf8')).join('\n');
     expect(sql).toContain(`cardinality("outputs"."exports"."entity_ids") <= ${EXPORT_PICK_MAX}`);
     // TP3501-03 — 사유 길이는 새 행(INSERT)만: 표 CHECK로 두면 0009가 허용한 긴 옛 사유 때문에 적용 · 상태 전이(UPDATE)가 막힌다

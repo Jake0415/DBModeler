@@ -58,6 +58,17 @@ describe('결재 [실행 취소] operation(BH-approvals-131 · 132 · F-690 · F
     expect(examples(o, '403').map((x) => x.message)).toContain(APPR_UNDO_MSG.UNDO_NOT_DECIDER);
     expect(o['x-errors']).toEqual(expect.arrayContaining(['CONFLICT_STATE', 'CONFLICT_STALE_REVISION', 'FORBIDDEN', 'NOT_FOUND', 'SESSION_ACTOR_MISMATCH']));
   });
+  it('[ARCH-13.2] 원래 결정 단계의 권한 · 범위 · 위임을 트랜잭션 안에서 다시 검사 — 잃었으면 403(UNDO_FORBIDDEN · TP3004-01)', () => {
+    expect(examples(o, '403').map((x) => x.message)).toContain(APPR_UNDO_MSG.UNDO_FORBIDDEN);
+    expect(o.description).toMatch(/UNDO_FORBIDDEN/);
+    expect(o.description).toMatch(/canUserAct/);
+    expect(o.description).toMatch(/위임/);
+  });
+  it('[BH-approvals-131] 반려 표시와 함께 한 승인 — 같은 처리에서 반려한 항목 · 풀린 예약도 되돌린다(TP3004-02)', () => {
+    expect(o.description).toMatch(/items\.restore/);
+    expect(o.description).toMatch(/reservations\.restore_items/);
+    expect(o.description).toMatch(/withItems/);
+  });
   it('[BH-approvals-132] 이력 act에 undo', () => {
     const act = (A.components.schemas.ApprovalHistoryEntry!.properties!.act as { enum: string[] }).enum;
     expect(act).toEqual(['submit', ...APPR_HIST_ACTS]);
