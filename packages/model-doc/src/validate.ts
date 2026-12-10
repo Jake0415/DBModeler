@@ -4,7 +4,8 @@
 // ‘거부’ = 반영 · 브로드캐스트 안 함 + 재동기화(§13.1). 유효한 갱신끼리 합쳐져 생긴 손상의 보정 트랜잭션은 collab(T-P2-403) 몫.
 import * as Y from 'yjs';
 import { REL_KINDS, TOP, isDocStdStatus } from './schema.js';
-import { isIndexList, isRefVer, isUkList } from './mark-values.js';
+import { HIDE_PREFIX, isIndexList, isOrderNum, isPhysBasis, isRefVer, isTermSig, isUkList } from './mark-values.js';
+import { matchRefAttrs, refSourceMatches, type RefAttrKey, type RefSource } from './ref-refresh.js';
 
 export type IssueCode = 'format' | 'missing-field' | 'missing-id' | 'dangling-relation' | 'dangling-fk' | 'ref-modified';
 /**
@@ -68,6 +69,10 @@ const isUksOrNull = (v: unknown) => v === null || isUkList(v);
 const isStrList = (v: unknown) => Array.isArray(v) && v.every(isStr);
 const isXDiff = (v: unknown) => v === null || (!!v && typeof v === 'object' && isStrList((v as { n: unknown }).n) && isStrList((v as { d: unknown }).d));
 const isFkCand = (v: unknown) => v === null || (!!v && typeof v === 'object' && isStr((v as { table: unknown }).table) && isStrOrNull((v as { column?: unknown }).column ?? null));
+/** T-P3-012 선택 칸 형식(null은 칸 없음으로 읽는다) */
+const isSigOrNull = (v: unknown) => v === null || isTermSig(v);
+const isOrderOrNull = (v: unknown) => v === null || isOrderNum(v);
+const isPmOrNull = (v: unknown) => v === null || isPhysBasis(v);
 const isPoint = (v: unknown) => !!v && typeof v === 'object' && isNum((v as { x: unknown }).x) && isNum((v as { y: unknown }).y);
 const live = (m: YMap) => m.get('del') === undefined || m.get('del') === null;
 
@@ -105,7 +110,10 @@ export function checkStructure(doc: Y.Doc): Issue[] {
     c.opt(m, 'systemCode', isStr, 'meta');
     c.opt(m, 'area', isStr, 'meta');
     c.opt(m, 'ver', isNum, 'meta');
+    c.opt(m, 'pm', isPmOrNull, 'meta');
   }
+  // 숨긴 관계선이 가리킬 수 있는 관계(지운 관계 포함 — 동시에 지워도 숨김이 거부되지 않게, 스냅샷은 살아 있는 관계만)
+  const relKeys = new Set<string>(tops.relations ? [...tops.relations.keys()] : []);
 
   // 엔터티 id → (살아 있음, 속성 id 집합)
   const ents = new Map<string, { live: boolean; attrs: Set<string> }>();
@@ -122,6 +130,10 @@ export function checkStructure(doc: Y.Doc): Issue[] {
       c.opt(v, 'ex', isFlagOrNull, p);
       c.opt(v, 'ix', isIxOrNull, p);
       c.opt(v, 'uks', isUksOrNull, p);
+      c.opt(v, 'seq', isOrderOrNull, p);
+      c.opt(v, 'autoSeq', isOrderOrNull, p); // TP3012-R2-01 — 옛 스냅샷 복원 때 매긴 자동 순번(AUTO_SEQ)
+      c.opt(v, 'cls', isStrOrNull, p);
+      c.opt(v, 'sig', isSigOrNull, p);
       const attrIds = new Set<string>();
       ents.set(key, { live: live(v), attrs: attrIds });
       const attrs = v.get('attrs');
@@ -147,6 +159,7 @@ export function checkStructure(doc: Y.Doc): Issue[] {
         c.opt(a, 's', isStdOrNull, ap);
         for (const k of ['reqDoc', 'exReason', 'term', 'naReason']) c.opt(a, k, isStrOrNull, ap);
         c.opt(a, 'cand', isFlagOrNull, ap);
+        c.opt(a, 'sig', isSigOrNull, ap);
       }
     }
   }
@@ -186,6 +199,13 @@ export function checkStructure(doc: Y.Doc): Issue[] {
       const p = `views.${key}`;
       if (!item(c, key, v, p)) continue;
       c.opt(v, 'name', isStr, p);
+      c.opt(v, 'ord', isOrderOrNull, p);
+      c.opt(v, 'autoOrd', isOrderOrNull, p); // TP3012-R2-01 — 자동 순번(AUTO_ORD)
+      for (const [hk, hv] of [...v.entries()].filter(([k]) => k.startsWith(HIDE_PREFIX)).sort(([a], [b]) => (a < b ? -1 : 1))) {
+        const rid = hk.slice(HIDE_PREFIX.length);
+        if (hv !== true && hv !== null) c.add('format', `${p}.${hk}`);
+        else if (hv === true && !relKeys.has(rid)) c.add('dangling-relation', `${p}.${hk}`, `숨긴 관계 ${rid} 없음`, `hide:${rid}`);
+      }
       const pos = v.get('pos');
       if (pos === undefined) { c.add('missing-field', `${p}.pos`); continue; }
       if (!(pos instanceof Y.Map)) { c.add('format', `${p}.pos`); continue; }
@@ -201,6 +221,7 @@ export function checkStructure(doc: Y.Doc): Issue[] {
       c.opt(m, 'view', isStrOrNull, p);
       c.opt(m, 'x', isNum, p);
       c.opt(m, 'y', isNum, p);
+      c.opt(m, 'by', isStrOrNull, p);
     }
   }
   return c.issues;
@@ -229,31 +250,134 @@ function entityPrint(e: Y.Map<unknown>): string {
   return stable(j);
 }
 const refOf = (e: Y.Map<unknown>) => e.get('ref') ?? null;
+/** 원본 새 판 갱신이 바꾸지 않는 엔터티 칸 지문(이름 · 물리명 · 설명 · ref · 속성 · del 밖) — 갱신에 손편집이 섞이지 않게 */
+function restPrint(e: Y.Map<unknown>): string {
+  const j = e.toJSON() as Record<string, unknown>;
+  for (const k of ['del', 'name', 'phys', 'desc', 'ref', 'attrs']) delete j[k];
+  return stable(j);
+}
+
+/** 원본 새 판 갱신이 쓰는 속성 칸(refreshRefCopy) — 이 밖의 칸(term · s · sig · reqDoc · 표시 등)은 갱신 전과 같아야 한다(TP3012-01) */
+const REFRESH_ATTR_KEYS = ['name', 'phys', 'type', 'len', 'scale', 'pk', 'nn', 'dom', 'desc', 'defaultValue', 'ord', 'del'];
+const attrJsons = (e: Y.Map<unknown>): Map<string, Record<string, unknown>> => {
+  const m = e.get('attrs');
+  const out = new Map<string, Record<string, unknown>>();
+  if (m instanceof Y.Map) (m as Y.Map<unknown>).forEach((a, aid) => { if (a instanceof Y.Map) out.set(aid, a.toJSON() as Record<string, unknown>); });
+  return out;
+};
+const without = (j: Record<string, unknown>, keys: readonly string[]): string => {
+  const c = { ...j };
+  for (const k of keys) delete c[k];
+  return stable(c);
+};
+/** 갱신 전 속성 지문(속성 id → 모든 칸) */
+function attrPrints(e: Y.Map<unknown>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [aid, j] of attrJsons(e)) out.set(aid, stable(j));
+  return out;
+}
+/**
+ * 속성이 원본 새 판 갱신이 만든 모양뿐인가(TP3012-01) — 비교 밖 칸에 손편집이 섞이지 않게.
+ * · 갱신 전 속성은 맵에 그대로 남는다(항목을 없애지 않음). 이미 지운 속성은 모든 칸 그대로.
+ * · 갱신이 지운 속성(del이 새로 붙음)은 del 밖 모든 칸 그대로 · 짝 지은 속성은 갱신 칸 밖 모든 칸 그대로.
+ * · 새 속성은 갱신 칸 + id · imp(null)뿐. 살아 있는 속성의 순번은 1, 2, …(갱신이 매기는 값).
+ */
+function refreshAttrsAllowed(before: Map<string, string> | undefined, a: Y.Map<unknown>): boolean {
+  if (!before) return false;
+  const after = attrJsons(a);
+  const ords: number[] = [];
+  for (const [aid, prev] of before) {
+    const j = after.get(aid);
+    if (!j) return false;
+    const p = JSON.parse(prev) as Record<string, unknown>;
+    if (p.del != null) { if (stable(j) !== prev) return false; continue; }
+    if (j.del != null) { if (without(j, ['del']) !== without(p, ['del'])) return false; continue; }
+    if (without(j, REFRESH_ATTR_KEYS) !== without(p, REFRESH_ATTR_KEYS)) return false;
+    ords.push(Number(j.ord));
+  }
+  for (const [aid, j] of after) {
+    if (before.has(aid)) continue;
+    if (j.del != null || without(j, REFRESH_ATTR_KEYS) !== stable({ id: aid, imp: null })) return false;
+    ords.push(Number(j.ord));
+  }
+  return ords.sort((x, y) => x - y).every((o, i) => o === i + 1);
+}
+
+/**
+ * 갱신 뒤 속성 id ↔ 원본 열 대응이 갱신 함수의 짝 짓기와 같은가(TP3012-R1-01 — §13.1 안정 id: 기존 FK가 다른 열을 가리키지 않게).
+ * 갱신 전 살아 있는 속성으로 matchRefAttrs(refreshRefCopy와 같은 함수)를 다시 돌려 유지 · 추가 · 삭제 대상을 정하고,
+ * 원본 i번째 열 = 순번 i+1의 살아 있는 속성이 짝 속성(없으면 갱신 전에 없던 새 속성)인지, 짝 없는 속성은 지웠는지 본다.
+ */
+function refreshPairsAllowed(before: Map<string, string> | undefined, a: Y.Map<unknown>, src: RefSource): boolean {
+  if (!before) return false;
+  const prev: RefAttrKey[] = [];
+  for (const [aid, s] of before) {
+    const p = JSON.parse(s) as Record<string, unknown>;
+    if (p.del == null) prev.push({ id: aid, name: p.name, phys: p.phys, ord: p.ord });
+  }
+  const { pairs, removed } = matchRefAttrs(prev, src.entity.attrs);
+  const after = attrJsons(a);
+  const byOrd = new Map<number, string>();
+  for (const [aid, j] of after) if (j.del == null) byOrd.set(Number(j.ord), aid);
+  if (byOrd.size !== pairs.length) return false;
+  for (let i = 0; i < pairs.length; i++) {
+    const aid = byOrd.get(i + 1);
+    if (aid === undefined) return false;
+    if (pairs[i] === null ? before.has(aid) : aid !== pairs[i]) return false;
+  }
+  return removed.every((rid) => after.get(rid)?.del != null);
+}
+
+/** 참조 사본 고침이 원본 새 판 갱신인가 — 같은 원본 · 판이 올라감 · 내용 밖 칸 그대로(엔터티 · 속성 모두) · 근거(RefSource)와 내용 · 속성 대응이 같음 */
+function refreshAllowed(base: StructureBaseline, id: string, a: Y.Map<unknown>, sources: readonly RefSource[] | undefined): boolean {
+  const orig = base.refOrig?.get(id);
+  if (!orig || !sources?.length) return false;
+  const r = refOf(a) as { area?: unknown; id?: unknown; ver?: unknown } | null;
+  if (!r || typeof r !== 'object' || r.area !== orig.area || r.id !== orig.id || !isRefVer(r.ver) || r.ver <= orig.ver) return false;
+  if (restPrint(a) !== orig.rest) return false;
+  if (!refreshAttrsAllowed(orig.attrs, a)) return false;
+  return sources.some((s) => refSourceMatches(a, s) && refreshPairsAllowed(orig.attrs, a, s));
+}
 
 /**
  * 검증 기준선 — 갱신 전 문서의 손상 키와 엔터티별 참조 사본 지문(보통 엔터티는 null).
  * collab은 작업용 사본에서 이 기준선을 한 번 떠 두고, 사본에 갱신을 적용해 본 뒤 newIssuesSince로 새 손상만 본다(문서 복제 없이).
  * 주의: 최상위 공유 타입을 만들 수 있으므로(getMap) 원본이 아닌 사본에서 부른다(TP2402-02).
  */
-export interface StructureBaseline { keys: Set<string>; refs: Map<string, string | null> }
+export interface StructureBaseline {
+  keys: Set<string>; refs: Map<string, string | null>;
+  /** T-P3-012: 참조 사본의 원본(area · id · ver)과 내용 밖 칸 지문 — 원본 새 판 갱신 허용 판단용(없으면 갱신을 허용하지 않음) */
+  refOrig?: Map<string, { area: unknown; id: unknown; ver: number; rest: string; attrs?: Map<string, string> }>;
+}
+
+/** T-P3-012 쓰기 검증 선택 — refSources = 서버가 원본 확정본에서 읽은 원본 새 판(이것과 같은 내용으로 바꾸는 참조 사본 갱신만 허용) */
+export interface ValidateOptions { refSources?: readonly RefSource[] }
 
 export function structureBaseline(doc: Y.Doc): StructureBaseline {
   const refs = new Map<string, string | null>();
-  doc.getMap('entities').forEach((e, id) => { if (e instanceof Y.Map) refs.set(id, refOf(e) !== null ? entityPrint(e) : null); });
-  return { keys: new Set(checkStructure(doc).map(key)), refs };
+  const refOrig = new Map<string, { area: unknown; id: unknown; ver: number; rest: string; attrs?: Map<string, string> }>();
+  doc.getMap('entities').forEach((e, id) => {
+    if (!(e instanceof Y.Map)) return;
+    const r = refOf(e) as { area?: unknown; id?: unknown; ver?: unknown } | null;
+    refs.set(id, r !== null ? entityPrint(e) : null);
+    if (r && typeof r === 'object') refOrig.set(id, { area: r.area, id: r.id, ver: isRefVer(r.ver) ? r.ver : 0, rest: restPrint(e), attrs: attrPrints(e) });
+  });
+  return { keys: new Set(checkStructure(doc).map(key)), refs, refOrig };
 }
 
 /**
  * 기준선 뒤에 새로 생긴 손상 — 구조 · 참조 무결성(checkStructure의 새 키) + 참조 사본 수정(§13.1 273줄):
  * 기준선에 있던 엔터티 가운데 ① 참조 사본의 내용(이름 · 물리명 · 설명 · ref · 속성)이 바뀜 ② 보통 엔터티가 참조 사본으로 바뀜.
  * 지우기(del) · 새 참조 사본 더하기는 고침이 아니다.
+ * 예외(T-P3-012 F-757): opts.refSources의 원본 새 판으로 통째 바꾸고 ref.ver를 올린 갱신(refreshRefCopy)은 ① 이 아니다 — 다른 칸 손편집이 섞이면 그대로 거절.
  */
-export function newIssuesSince(base: StructureBaseline, after: Y.Doc): Issue[] {
+export function newIssuesSince(base: StructureBaseline, after: Y.Doc, opts: ValidateOptions = {}): Issue[] {
   const c = new Collector();
   const ents = after.getMap('entities');
   for (const id of [...base.refs.keys()].sort()) {
     const a = ents.get(id), print = base.refs.get(id) ?? null;
     if (!(a instanceof Y.Map)) continue;
+    if (print !== null && entityPrint(a) !== print && refreshAllowed(base, id, a, opts.refSources)) continue; // T-P3-012 원본 새 판 갱신(F-757)
     if ((print !== null && entityPrint(a) !== print) || (print === null && refOf(a) !== null)) c.add('ref-modified', `entities.${id}`);
   }
   return [...checkStructure(after).filter((i) => !base.keys.has(key(i))), ...c.issues];
@@ -263,7 +387,7 @@ export function newIssuesSince(base: StructureBaseline, after: Y.Doc): Issue[] {
  * 갱신 하나를 문서 사본에 적용해 보고, 그 갱신이 **새로 만든** 손상만 돌려준다(이미 있던 손상 때문에 문서가 잠기지 않게).
  * 원래 문서는 바꾸지 않는다. ok면 collab이 원래 문서에 적용 · 브로드캐스트한다.
  */
-export function validateUpdate(doc: Y.Doc, update: Uint8Array): ValidateResult {
+export function validateUpdate(doc: Y.Doc, update: Uint8Array, opts: ValidateOptions = {}): ValidateResult {
   // 원본에서 getMap을 부르면 최상위 공유 타입이 생기거나 구체화된다 — 기준 검사도 분리된 사본에서 한다(TP2402-02).
   const state = Y.encodeStateAsUpdate(doc);
   const base = new Y.Doc();
@@ -277,6 +401,6 @@ export function validateUpdate(doc: Y.Doc, update: Uint8Array): ValidateResult {
   } catch (e) {
     return { ok: false, issues: [{ code: 'format', path: '', message: `${MSG.format} — 갱신을 읽을 수 없습니다(${(e as Error).message})` }] };
   }
-  const issues = newIssuesSince(before, trial);
+  const issues = newIssuesSince(before, trial, opts);
   return { ok: issues.length === 0, issues };
 }

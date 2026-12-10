@@ -74,7 +74,7 @@ interface Items {
   val: Map<string, string>;
 }
 
-const entVal = (e: EntitySnap): Record<string, unknown> => { const { attrs: _a, id: _i, ...rest } = e; return rest; };
+const entVal = (e: EntitySnap): Record<string, unknown> => { const { attrs: _a, id: _i, seq: _s, ...rest } = e; return rest; }; // seq = 생성 순번(되돌리는 값 아님)
 const attrVal = (a: AttrSnap): AttrFields => { const { id: _i, ...rest } = a; return rest; };
 const relVal = (r: RelationSnap): Record<string, unknown> => { const { id: _i, ...rest } = r; return rest; };
 const viewVal = (v: ViewSnap): Record<string, unknown> => ({ name: v.name, imp: v.imp });
@@ -424,11 +424,12 @@ const OPT = <T>(v: T | undefined): T | undefined => v;
 const entFields = (e: EntitySnap): Record<string, unknown> => ({
   name: e.name, phys: e.phys, desc: e.desc, ref: e.ref, imp: e.imp,
   xDiff: OPT(e.xDiff), reqDoc: OPT(e.reqDoc), term: OPT(e.term), ix: OPT(e.ix), uks: OPT(e.uks), ex: OPT(e.ex), exReason: OPT(e.exReason),
+  cls: OPT(e.cls), sig: OPT(e.sig), // TP3012-04 — 비교가 보여 주는 칸은 적용도 쓴다(그 시점에 없으면 뗀다)
 });
 const attrFields = (a: AttrSnap): Record<string, unknown> => ({
   name: a.name, phys: a.phys, type: a.type, len: a.len, scale: a.scale, pk: a.pk, nn: a.nn, dom: a.dom, desc: a.desc, imp: a.imp,
   defaultValue: OPT(a.defaultValue), fkCand: OPT(a.fkCand), s: OPT(a.s), reqDoc: OPT(a.reqDoc), exReason: OPT(a.exReason), term: OPT(a.term),
-  cand: OPT(a.cand), naReason: OPT(a.naReason),
+  cand: OPT(a.cand), naReason: OPT(a.naReason), sig: OPT(a.sig), // TP3012-04
 });
 const relFields = (r: RelationSnap): Record<string, unknown> => ({
   from: r.from, to: r.to, kind: r.kind, name: r.name, card: r.card, opt: r.opt, onDelete: r.onDelete, imp: r.imp, xg: OPT(r.xg), noFk: OPT(r.noFk),
