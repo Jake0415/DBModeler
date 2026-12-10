@@ -987,7 +987,11 @@
        window.SYS_REDIRECT = { from, fromName, to, toName, why: 'deleted' | 'stopped' }를 남기고(없으면 null), 화면을 연 뒤 토스트로 알린다. 쓰는 화면(가져오기 …)은 이 값이 있으면 **요청한 시스템이 아니다** — 쓰기를 막고 이유를 보여 준다 */
     window.SYS_REDIRECT = null; { const rq = sy && !ar ? SYSLIST.find(s => s.code === sy) : null; if (rq && rq.off && !can('settings')) { const to = curSys(); window.SYS_REDIRECT = { from: rq.code, fromName: rq.name, to: to.code, toName: to.name, why: rq.del ? 'deleted' : 'stopped' }; } } }
   /* R-11: an area or system outside my view scope opened by address → say so (never quietly show another area) */
-  { const ar = qs.get('area'), sy = qs.get('system'), pg0 = location.pathname; if (!/error.html|login.html/.test(pg0) && ((ar && getAllModels()[ar] && !can('model.view', { area: ar })) || (sy && SYSLIST.some(s => s.code === sy) && !can('model.view', { system: sy })))) { location.replace('error.html?code=403&need=' + encodeURIComponent('이 시스템 조회 범위 — 외주 · 감리는 담당 시스템만') + '&what=' + encodeURIComponent((ar ? sysOfArea(ar) : (SYSLIST.find(s => s.code === sy) || {}).name) || '이 시스템')); } }
+  /* TP3019-05 (2026-12-10 변경 기록 15-rbac): ① 모델 화면(model.html)의 범위 밖 ?area=는 403이 아니라 모르는 영역과 같게 — 편집할 수 있는 첫 영역 + 안내(D-084 ① · D-070 3 · BH-model-001, 존재 숨김 F-469).
+     model.html이 curSys()의 대체 시스템에서 첫 영역을 고르고 안내한다. ② 그 밖(DDL · 산출물 … · ?system=)은 403 + &scope=<시스템 코드> — error.html이 [담당 시스템 추가 요청]을 그 시스템으로 채운다(F-458 · BH-error-022) */
+  { const ar = qs.get('area'), sy = qs.get('system'), pg0 = location.pathname;
+    const arOut = !!(ar && getAllModels()[ar] && !can('model.view', { area: ar })), syOut = !!(sy && SYSLIST.some(s => s.code === sy) && !can('model.view', { system: sy }));
+    if (!/error.html|login.html/.test(pg0) && (syOut || (arOut && !/(^|\/)model\.html$/.test(pg0)))) { location.replace('error.html?code=403&need=' + encodeURIComponent('이 시스템 조회 범위 — 외주 · 감리는 담당 시스템만') + '&what=' + encodeURIComponent((syOut ? (SYSLIST.find(s => s.code === sy) || {}).name : sysOfArea(ar)) || '이 시스템') + '&scope=' + encodeURIComponent(syOut ? sy : sysCodeOfArea(ar))); } }
   /* R-18: with no system in the address, a modeler starts in a system they are in charge of */
   if (!qs.get('system') && !qs.get('area') && !qs.get('doc') && ME.has('modeler')) { const c0 = store.get('dbm-sys', 'ERP'); if (!inScope(USERS[ME.id] || ME, c0)) { const mine = SYSLIST.find(s => !s.off && inScope(USERS[ME.id] || ME, s.code)); if (mine) store.set('dbm-sys', mine.code); } }
   // views belong to the area's model data (they follow its version and approval); seed views until the area is saved
@@ -995,7 +999,7 @@
   // a reference is stale when its source area has a newer confirmed copy than the one it points at
   window.relKey = r => `${r.f}>${r.t}>${r.g || r.name || ''}`;   // a relation's name in a view's hidden-line list (positions change, ends don't)
   window.refStale = e => { if (!e || !e.ref || !e.refArea) return 0; const m = getAllModels()[e.refArea]; return m && m.base && m.base > (e.refVer || 0) ? m.base : 0; };
-  window.modelSeed = area => { const s = clone(MODEL_SEED[area] || (J('dbm-area-seed-' + area, null)) || { E: [], R: [], M: [] }); if (!s.V) s.V = clone(VIEWS0[area] || [{ id: 'all', n: '전체' }]); return ensureIds(s, area); };   // seed views travel with the seed structure (approval comparison sees them)
+  window.modelSeed = area => { const s = clone(MODEL_SEED[area] || (J('dbm-area-seed-' + area, null)) || { E: [], R: [], M: [] }); if (!s.V) s.V = clone(VIEWS0[area] || [{ id: 'all', n: '전체' }]); return entTermSeedLink(ensureIds(s, area)); };   // seed views travel with the seed structure (approval comparison sees them)
   /* the structure of an area+version as the screens should see it: saved working data → seed */
   window.modelOf = (area, ver) => { const d = getModelData(area, ver); return d ? clone(d) : modelSeed(area); };
   window.getComp = area => J('dbm-comp-' + area, null);
@@ -1787,12 +1791,19 @@
   /* compliance of a model copy — the model screen, system ERD and outputs use this one formula (CX15-04/05) */
   /* Q2 (31): compliance counts items — the denominator stays; each item is judged by the rules that are ON (an 'off' rule neither passes nor fails it) */
   /* MD-54 (F-699 · D-074 — 2026-12-10 변경 기록 03-erd-editor): 엔터티 판정 — 테이블명 없음 = 미준수 · 검수 기준 block 위반 = 미준수(rule) 다음에
-     ① 엔터티 표준 예외(e.ex) = 준수(ex) ② 엔터티 용어 연결(이름이 같은 사용 중 엔터티 용어) = 준수 — 테이블명 ≠ 그 용어 물리명이면 미준수
-     ③ 엔터티 용어 신청 중(e.st · e.reqDoc) = 준수(req) ④ 그 밖(엔터티 용어 미지정) = 미준수. 테이블명이 있다는 것만으로 준수가 아니다(rules compliance.ts와 같은 식) */
-  window.entTermMap = () => new Map(getDict().filter(x => x.kn === '엔터티 용어' && x.st === '사용' && x.ver > 0).map(x => [x.name, x]));
+     ① 엔터티 표준 예외(e.ex) = 준수(ex) ② 엔터티 용어 연결(e.term = 엔터티 용어 id) = 준수 — 그 용어가 사용 중이 아니면 미준수(gone) · 테이블명 ≠ 그 용어 물리명이면 미준수
+     ③ 엔터티 용어 신청 연결(e.reqDoc) = 준수(req) ④ 그 밖(엔터티 용어 미지정) = 미준수. 테이블명이 있다는 것만으로 준수가 아니다.
+     TP3019-03 (2026-12-10): rules compliance.ts(extra.entities[id].term · reqDoc)와 같은 데이터 의미 — 판정 때 이름으로 찾지 않고 연결 id만 본다. e.st는 ‘신청 중’ 표시일 뿐 판정 재료가 아니다.
+     연결은 데이터에 남긴다: entTermLink(e, 용어명?) = 그 이름의 사용 중 엔터티 용어를 연결(없으면 그대로 — 엔터티 만들기 · 이름 바꾸기 · 표준 맞추기 적용),
+     entTermSeedLink(doc) = 연결 칸이 아직 없는 사본(시드 · 이 변경 전에 저장한 작업본)만 한 번 옮겨 적는다 — **시드 사전(DICT0)** 기준: 시드 데이터가 처음부터 가진 연결만이다.
+     나중에 사전에 생긴(승인된) 같은 이름의 용어로 저절로 연결되지 않는다 — 연결은 위 동작으로만 */
+  window.entTermMap = () => new Map(getDict().filter(x => x.kn === '엔터티 용어' && x.st === '사용' && x.ver > 0).map(x => [x.id, x]));
+  window.entTermLink = (e, name) => { const t = e ? getDict().find(x => x.kn === '엔터티 용어' && x.st === '사용' && x.ver > 0 && x.name === (name || e.n)) : null; if (t) e.term = t.id; return t || null; };
+  window.entTermSeedLink = doc => { if (!doc || !Array.isArray(doc.E) || doc.E.some(e => e && 'term' in e)) return doc; const by = new Map(DICT0.filter(x => x.kn === '엔터티 용어' && x.st === '사용' && x.ver > 0).map(x => [x.name, x.id]));
+    doc.E.forEach(e => { if (e && !e.ref) e.term = by.get(e.n) || null; }); return doc; };
   window.entComp = (e, pol, TM) => { if (e.p === '—') return 'bad'; if (entRuleProblems(e, pol).some(p => p.lvl === 'block')) return 'rule'; if (e.ex) return 'ex';
-    const t = (TM || entTermMap()).get(e.n); if (t) return t.abbr && t.abbr !== e.p ? 'bad' : 'ok'; return e.st || e.reqDoc ? 'req' : 'bad'; };
-  window.compOf = m => { m = liveModel(m); let tot = 0, ok = 0, bad = 0, ex = 0, na = 0, req = 0, rule = 0, gone = 0; const G = goneTerms(), pol = getPolicy(), RB = ps => ps.some(p => p.lvl === 'block'), TM = entTermMap(); (m ? m.E : []).forEach(e => { if (e.ref) return; tot++; { const j = entComp(e, pol, TM); if (j === 'rule') { bad++; rule++; } else if (j === 'bad') bad++; else { ok++; if (j === 'ex') ex++; else if (j === 'req') req++; } } e.a.forEach(a => { if (a.edit) return; if (a.s === 'na') { na++; return; } tot++; if ((a.s === 'ok' || a.s === 'req') && RB(attrRuleProblems(a, pol))) { bad++; rule++; } else if (a.s === 'ok' && G.has(a.n)) { bad++; gone++; } else if (a.s === 'ok') ok++; else if (a.s === 'ex') { ok++; ex++; } else if (a.s === 'req') { ok++; req++; } else bad++; }); }); return { rate: tot ? Math.floor(ok / tot * 100) : 0, bad, ex, na, req, tot, rule, gone, off: offRules(pol).length }; };   // FB-4: 연결 끊김 = 미준수
+    if (e.term) { const t = (TM || entTermMap()).get(e.term); if (!t) return 'gone'; return t.abbr && t.abbr !== e.p ? 'bad' : 'ok'; } return e.reqDoc ? 'req' : 'bad'; };
+  window.compOf = m => { m = liveModel(m); let tot = 0, ok = 0, bad = 0, ex = 0, na = 0, req = 0, rule = 0, gone = 0; const G = goneTerms(), pol = getPolicy(), RB = ps => ps.some(p => p.lvl === 'block'), TM = entTermMap(); (m ? m.E : []).forEach(e => { if (e.ref) return; tot++; { const j = entComp(e, pol, TM); if (j === 'rule') { bad++; rule++; } else if (j === 'gone') { bad++; gone++; } else if (j === 'bad') bad++; else { ok++; if (j === 'ex') ex++; else if (j === 'req') req++; } } e.a.forEach(a => { if (a.edit) return; if (a.s === 'na') { na++; return; } tot++; if ((a.s === 'ok' || a.s === 'req') && RB(attrRuleProblems(a, pol))) { bad++; rule++; } else if (a.s === 'ok' && G.has(a.n)) { bad++; gone++; } else if (a.s === 'ok') ok++; else if (a.s === 'ex') { ok++; ex++; } else if (a.s === 'req') { ok++; req++; } else bad++; }); }); return { rate: tot ? Math.floor(ok / tot * 100) : 0, bad, ex, na, req, tot, rule, gone, off: offRules(pol).length }; };   // FB-4: 연결 끊김 = 미준수
   /* '영역 화면' menu (resolution-tree-menu): the one place to move between the area's four screens — next to the path in the page head.
      links (navigation, not toggles) with icon + label; the current screen is shown pressed + aria-current="page"; the 미준수 badge counts the
      WORK COPY (the 표준 맞추기 target) and hides at 0; snapshots keep &snap= on 모델 · DDL · 산출물 */
@@ -2525,7 +2536,7 @@
       (e.a || []).forEach(a => { const y = o.a.find(z => z.n === a.n) || o.a.find(z => a.p && a.p !== '—' && z.p === a.p); if (!y) return; if (!a.id && y.id) a.id = y.id; if (!a.desc && y.desc) { a.desc = y.desc; n++; } }); });
     return n; };
   /* 02-contract §0 · §3: getModelData(area, ver) = 지운 항목을 뺀 문서(모든 화면의 기본) · { del: 1 } = 지운 항목까지(제자리 del 표시 그대로). id 없는 항목은 읽을 때 채운다(ensureIds — 저장하지 않음) */
-  window.getModelData = (area, ver, opt) => { const raw = tidyModel(J(`dbm-mdata-${area}-v${ver}`, null)); if (!raw) return confSeed(area, ver); ensureIds(raw, area); return opt && opt.del ? raw : liveModel(raw); };
+  window.getModelData = (area, ver, opt) => { const raw = tidyModel(J(`dbm-mdata-${area}-v${ver}`, null)); if (!raw) return confSeed(area, ver); ensureIds(raw, area); entTermSeedLink(raw); return opt && opt.del ? raw : liveModel(raw); };
   // a screen that does not know about 지운 항목 writes back what it read: the deleted items that were stored (and are not in the incoming copy, by id) are kept
   const keepDel = (data, old) => { if (!data || !old || !Array.isArray(old.E) || !Array.isArray(data.E)) return data;
     const has = old.E.some(e => e && (isDel(e) || (e.a || []).some(a => a && isDel(a)))) || (old.R || []).some(r => r && isDel(r)) || (old.M || []).some(m => m && isDel(m)) || (old.V || []).some(v => v && isDel(v)); if (!has) return data;

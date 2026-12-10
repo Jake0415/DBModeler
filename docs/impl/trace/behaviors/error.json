@@ -262,7 +262,7 @@
     {
       "id": "BH-error-021",
       "where": "403 · 조회 범위 밖",
-      "trigger": "?code=403&what=<시스템> <화면>&scope=<시스템 코드>(모델 · DDL · 산출물을 조회 범위 밖 시스템으로 열 때)",
+      "trigger": "?code=403&what=<시스템>[ <화면>]&scope=<시스템 코드>(DDL · 산출물 등을 ?area=로, 또는 아무 화면을 ?system=으로 조회 범위 밖 시스템에서 열 때 — 공통 진입 검사(app.js R-11)와 화면 검사가 같은 주소를 만든다. 모델 화면의 범위 밖 ?area=는 403이 아니라 첫 영역 + 안내(BH-model-001 · D-084 ①))",
       "expected": "‘403 · 권한 없음’ · ‘이 화면을 볼 권한이 없습니다’ · ‘{대상}은/는 내 조회 범위 밖이라 볼 수 없습니다. 조회 범위: 내 담당 시스템({목록|없음}).’ — 역할 문구(‘… 역할이 필요합니다’)와 [역할 변경 요청]은 보이지 않음(15-rbac 변경 기록 2026-12-10 F-458)",
       "roles": "조회 범위 밖 사용자(외주 · 감리의 담당 밖 시스템 등)",
       "refs": [
@@ -270,7 +270,7 @@
         "R-11"
       ],
       "states": [
-        "error.html?code=403&need=%EC%9D%B4%20%EC%8B%9C%EC%8A%A4%ED%85%9C%20%EC%A1%B0%ED%9A%8C%20%EB%B2%94%EC%9C%84&what=RQMS%20%EB%AA%A8%EB%8D%B8&scope=RQMS"
+        "error.html?code=403&need=%EC%9D%B4%20%EC%8B%9C%EC%8A%A4%ED%85%9C%20%EC%A1%B0%ED%9A%8C%20%EB%B2%94%EC%9C%84%20%E2%80%94%20%EC%99%B8%EC%A3%BC%20%C2%B7%20%EA%B0%90%EB%A6%AC%EB%8A%94%20%EB%8B%B4%EB%8B%B9%20%EC%8B%9C%EC%8A%A4%ED%85%9C%EB%A7%8C&what=%EC%9A%94%EA%B5%AC%EC%82%AC%ED%95%AD%EA%B4%80%EB%A6%AC&scope=RQMS&as=jung"
       ],
       "verify": "e2e"
     },
@@ -278,14 +278,14 @@
       "id": "BH-error-022",
       "where": "403 · 조회 범위 밖",
       "trigger": "주 버튼 ‘담당 시스템 추가 요청’ 클릭",
-      "expected": "mypage.html?req=sys&sys=<시스템 코드>로 이동 — 마이페이지에서 그 시스템 담당 요청이 미리 채워짐(툴팁 ‘담당 시스템에 {시스템} 추가를 요청합니다’)",
+      "expected": "mypage.html?req=sys&sys=<시스템 코드>로 이동 — 마이페이지에서 그 시스템 담당 요청이 미리 채워짐(요청 종류 ‘담당 시스템 추가 — {시스템}’ · 사유 ‘{시스템} 모델 편집 필요’ · 창 열림, 툴팁 ‘담당 시스템에 {시스템} 추가를 요청합니다’). 예시 상태는 RQMS를 담당하지 않는 정업무(as=jung — 담당 통합ERP)",
       "roles": "조회 범위 밖 사용자",
       "refs": [
         "R-11",
         "SC-51"
       ],
       "states": [
-        "error.html?code=403&need=%EC%9D%B4%20%EC%8B%9C%EC%8A%A4%ED%85%9C%20%EC%A1%B0%ED%9A%8C%20%EB%B2%94%EC%9C%84&what=RQMS%20%EB%AA%A8%EB%8D%B8&scope=RQMS"
+        "error.html?code=403&need=%EC%9D%B4%20%EC%8B%9C%EC%8A%A4%ED%85%9C%20%EC%A1%B0%ED%9A%8C%20%EB%B2%94%EC%9C%84%20%E2%80%94%20%EC%99%B8%EC%A3%BC%20%C2%B7%20%EA%B0%90%EB%A6%AC%EB%8A%94%20%EB%8B%B4%EB%8B%B9%20%EC%8B%9C%EC%8A%A4%ED%85%9C%EB%A7%8C&what=%EC%9A%94%EA%B5%AC%EC%82%AC%ED%95%AD%EA%B4%80%EB%A6%AC&scope=RQMS&as=jung"
       ],
       "verify": "e2e"
     }

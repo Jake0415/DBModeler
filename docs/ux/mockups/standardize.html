@@ -382,7 +382,7 @@ window.pageInit = function () {
   // F-05: the model after this apply, made the way the model screen applies a hand-off, judged by stdJudge → { todo, noDict, have, rule, req, next }
   // next: 'std' (사전에 있음 남음 → 표준 맞추기) · 'wiz' (사전에 없음 → 용어 자동분석) · 'check' (없음 → 모델 검증)
   function leftAfter(rowsOut, docId, base, ho) { ho = ho || handoff; const m = JSON.parse(JSON.stringify(base || model)), fa = x => { const e = m.E.find(y => y.id === x.e); return e ? e.a.find(a => a.n === x.a || a.orig === x.a) : null; };
-    rowsOut.forEach(x => { if (x.entRow) { const e = m.E.find(y => y.id === x.e); if (e && x.phys) e.p = x.phys; if (e && (String(x.proc).includes('용어 신청') || x.wait)) { e.st = 1; e.reqDoc = String(x.proc).includes('용어 신청') && docId ? docId : x.wait || e.reqDoc; } return; }
+    rowsOut.forEach(x => { if (x.entRow) { const e = m.E.find(y => y.id === x.e); if (e && x.phys) e.p = x.phys; if (e && x.phys && !String(x.proc).includes('용어 신청') && !x.wait) entTermLink(e, x.term);   /* TP3019-03 */ if (e && (String(x.proc).includes('용어 신청') || x.wait)) { e.st = 1; e.reqDoc = String(x.proc).includes('용어 신청') && docId ? docId : x.wait || e.reqDoc; } return; }
       const a = fa(x); if (!a) return; if (x.proc === '예외로 유지') { a.s = 'ex'; return; } if (x.proc === '후보 등록' || x.proc === '선행 승인 대기') { a.cand = 1; return; }
       if (x.term && x.term !== a.n) { a.orig = a.orig || a.n; a.n = x.term; } if (x.phys) a.p = x.phys; if (x.t) a.t = x.t;
       if (x.proc === '용어 적용') a.s = 'ok'; else if (String(x.proc).includes('용어 신청') && docId) { a.s = 'req'; a.reqDoc = docId; } else if (x.wait) { a.s = 'req'; a.reqDoc = x.wait; } });

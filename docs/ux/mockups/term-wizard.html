@@ -806,7 +806,7 @@ window.pageInit = function () {
     wizClear();   // the analysis is finished — nothing to resume
     // U-15: the model as the reserved hand-off will make it (the same edits the model screen applies) — the band shows the result, with '반영 대기 n건'
     const sim = (() => { const m = JSON.parse(JSON.stringify(wcLatest() || model)), fa = x => { const e = m.E.find(y => y.id === x.e); return e ? e.a.find(a => a.n === x.a || a.orig === x.a) : null; };
-      rowsOut.forEach(x => { if (x.entRow) { const e = m.E.find(y => y.id === x.e); if (e && x.phys) e.p = x.phys; if (e && (String(x.proc || '').includes('용어 신청') || x.wait)) { e.st = 1; e.reqDoc = x.wait || (lastDoc && lastDoc.id) || e.reqDoc; } return; }
+      rowsOut.forEach(x => { if (x.entRow) { const e = m.E.find(y => y.id === x.e); if (e && x.phys) e.p = x.phys; if (e && x.phys && !String(x.proc || '').includes('용어 신청') && !x.wait) entTermLink(e, x.term);   /* TP3019-03 */ if (e && (String(x.proc || '').includes('용어 신청') || x.wait)) { e.st = 1; e.reqDoc = x.wait || (lastDoc && lastDoc.id) || e.reqDoc; } return; }
         const a = fa(x); if (!a) return; if (x.term && x.term !== a.n) { a.orig = a.orig || a.n; a.n = x.term; } if (x.phys) a.p = x.phys; if (x.t) a.t = x.t;
         if (x.proc === '용어 적용') a.s = 'ok'; else if (String(x.proc || '').includes('용어 신청') && lastDoc) { a.s = 'req'; a.reqDoc = lastDoc.id; } else if (x.wait) { a.s = 'req'; a.reqDoc = x.wait; } });
       na.forEach(x => { const a = fa(x); if (a) a.s = 'na'; }); return m; })();

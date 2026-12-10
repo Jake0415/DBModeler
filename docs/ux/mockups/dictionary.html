@@ -588,8 +588,8 @@ window.pageInit = function () {
     if (it.k === 'entity' && (!it.abbr || it.abbr.includes('?'))) return fail('엔터티명을 단어로 분해할 수 없습니다 — 모르는 단어를 먼저 담으세요', 'en-name');
     if (it.k === 'code') { if (!it.abbr) return fail('영문 코드명을 입력하세요', 'cd-abbr'); const bad = codeProblems(it); if (bad.length) return fail(bad[0], 'cd-vals'); }
     if (queue.some(q => q.name === it.name && q.k === it.k)) { toast(`‘${ex(it.name)}’${jo(it.name, '은/는')} 이미 바구니에 있습니다`, 'info'); return; }
-    const ex = getDict().find(x => x.name === it.name && (x.k === it.k || (it.k === 'entity' && x.k === 'term')) && x.ver > 0);
-    if (ex) return fail(`‘${it.name}’${jo(it.name, '은/는')} 이미 ${ex.src} 사전에 있습니다(${ex.id}) — ${ex.src === '기관' ? '[변경 담기]를 쓰세요' : '공통 표준을 쓰세요'}`);
+    const have = getDict().find(x => x.name === it.name && (x.k === it.k || (it.k === 'entity' && x.k === 'term')) && x.ver > 0);   // TP3019-01 확인 중 발견: 지역 이름 ex가 이스케이프 함수 ex를 가려 담은 뒤 알림에서 오류가 났다
+    if (have) return fail(`‘${it.name}’${jo(it.name, '은/는')} 이미 ${have.src} 사전에 있습니다(${have.id}) — ${have.src === '기관' ? '[변경 담기]를 쓰세요' : '공통 표준을 쓰세요'}`);
     const op = openItems().find(x => x.it.name === it.name && opOf(x.it) === '추가');
     if (op) return fail(`‘${it.name}’${jo(it.name, '은/는')} ${op.doc}에서 신청 중입니다 — 그 신청 내용을 열어 보세요(조회 전용)`);
     ['tm-name', 'wd-name', 'wd-abbr', 'dm-len', 'en-name', 'cd-name', 'cd-vals'].forEach(id => $(id) && $(id).setAttribute('aria-invalid', 'false'));
@@ -656,7 +656,8 @@ window.pageInit = function () {
   $('tm-name').addEventListener('input', () => { analysed = ''; $('tm-n').textContent = '분석 중…'; $('tm-abbr').value = ''; clearTimeout(atimer); atimer = setTimeout(analyse, 500); });
   // the chosen decomposition decides the abbreviation (CL9-17)
   const pickAbbr = () => { const c = document.querySelector('#pn-request [data-rq="term"] .cand.on .mono'); return c ? c.textContent.trim() : $('tm-abbr').value; };
-  document.querySelector('#pn-request .rq-form[data-rq="term"]').addEventListener('click', e => {   // .rq-form: the 종류 칩도 data-rq="term"이라 앞의 선택자는 칩에 붙었다(F-798에서 발견) const c = e.target.closest('.cand'); if (!c) return; c.classList.add('on'); susHold = false; const r = c.querySelector('input[type=radio]'); if (r) r.checked = true;   /* F-798: 의심 후보도 눌러 확인하면 그 약어를 쓴다 */
+  document.querySelector('#pn-request .rq-form[data-rq="term"]').addEventListener('click', e => {   /* .rq-form: the 종류 칩도 data-rq="term"이라 앞의 선택자는 칩에 붙었다(F-798에서 발견) · TP3019-01: 줄 주석(//)이 뒤 문장을 지워 블록 주석으로 */
+    const c = e.target.closest('.cand'); if (!c) return; c.classList.add('on'); susHold = false; const r = c.querySelector('input[type=radio]'); if (r) r.checked = true;   /* F-798: 의심 후보도 눌러 확인하면 그 약어를 쓴다 */
     setTimeout(() => { $('tm-abbr').value = pickAbbr(); const v = $('tm-abbr').value; if (v && v !== '—') $('tm-abbr-h').textContent = `구성 단어 약어를 _로 결합 · ${v.length}/30자`; else $('tm-abbr').value = ''; }, 0); });
   $('add-term').onclick = () => { if (susHold && analysed === $('tm-name').value.trim()) { toast('1음절 분해 의심 — 분해 결과를 눌러 확인한 뒤 담으세요(맞지 않으면 단어부터 신청)', 'danger'); return; }
     if (analysed !== $('tm-name').value.trim() || !$('tm-abbr').value) { toast('용어명을 바꾼 뒤 분석이 끝나지 않았거나 분해할 수 없습니다 — 분석 결과를 확인하세요', 'danger'); return; } add0(); };

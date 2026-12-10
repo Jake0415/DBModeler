@@ -242,6 +242,8 @@ window.pageInit = function () {
   // ---- business area: seed structure comes from the shared state layer (app.js modelSeed)
   const AREA = getModels()[q.get('area')] ? q.get('area') : (getAllModels()[q.get('area')] && getAllModels()[q.get('area')].off ? q.get('area') : defArea());
   const AREA_OFF = !!getModel(AREA).off;   /* 25 X-09: archived — read-only, kept for its documents and references */
+  /* TP3019-05 · D-084 ① · D-070 3 (BH-model-001): 없는 영역과 조회 범위 밖 영역을 구분하지 않고(존재 숨김 F-469) 첫 영역을 연 뒤 알린다 — 주소의 area도 연 영역으로 바꾼다(요청한 영역 이름은 화면에 남기지 않음) */
+  if (q.get('area') && q.get('area') !== AREA && !q.get('snap')) { const u = new URL(location.href); u.searchParams.set('area', AREA); history.replaceState(history.state, '', u.pathname.split('/').pop() + u.search + u.hash); setTimeout(() => toast(`주소의 업무 영역을 열 수 없어(없거나 내 조회 범위 밖) ‘${getModel(AREA).name}’ 영역을 열었습니다`, 'info'), 0); }
   if (AREA_OFF) setTimeout(() => toast(getModel(AREA).del ? `삭제한 업무 영역입니다(30일 보관${getModel(AREA).purgeAt ? ' · ' + getModel(AREA).purgeAt + ' 영구 삭제' : ''}) — 조회 전용 · 되살리려면 시스템 홈 보관함에서 [되살리기]` : '사용 중지한 업무 영역입니다 — 조회 전용 · 다시 쓰려면 시스템 홈 보관함에서 [다시 사용]', 'info'), 0);   // W-6: 삭제(30일 보관)한 영역도 사용 중지처럼 조회 전용
   // context hand-off (D4): the entity · attribute travel to standardize / term-wizard, which highlight that row and come back with &focus=
   const ctxQ = (e, a) => e ? `&e=${encodeURIComponent(e.id)}${a ? '&a=' + encodeURIComponent(a.n) : ''}` : '';
@@ -455,14 +457,19 @@ window.pageInit = function () {
   }
   let exTarget = null;   // { e: entity id, a: attribute name } for the single-exception dialog
   window.__openEx = (eid, aname) => { exTarget = { e: eid, a: aname }; $('ex-target').textContent = `${ent(eid).n}.${aname}`; $('mo-ex').classList.add('open'); $('ex-why').focus(); };
+  /* TP3019-04: 준수율 집계(updateComp)와 [미준수 n] 이동(jump-bad)이 쓰는 판정 하나 — 엔터티는 entComp(용어 미지정 · 끊김 · 검수 기준), 속성은 attrComp.
+     function 선언(끌어올림) — updateComp가 먼저 불려도 쓸 수 있게 */
+  function notOk(j) { return j === 'bad' || j === 'rule' || j === 'gone'; }
+  function attrComp(a, pol, G) { if (a.s === 'na') return 'na'; if ((a.s === 'ok' || a.s === 'req') && attrRuleProblems(a, pol).some(p => p.lvl === 'block')) return 'rule'; if (a.s === 'ok') return G.has(a.n) ? 'gone' : 'ok'; return a.s === 'ex' || a.s === 'req' ? a.s : 'bad'; }
+  function entBadN(e, pol, TM, G) { if (e.ref) return 0; return (notOk(entComp(e, pol, TM)) ? 1 : 0) + e.a.filter(a => !a.edit && notOk(attrComp(a, pol, G))).length; }
   // compliance recalculated from data on every render (CX-21)
   function updateComp() {
     let tot = 0, okc = 0, bad = 0, exc = 0, nac = 0, reqc = 0;
     const pol = getPolicy(), RB = ps => ps.some(p => p.lvl === 'block');   /* Q2 (31): same counting as compOf — items stay in the denominator, judged by the rules that are on */
-    const TM = entTermMap();   /* F-699 · MD-54: 엔터티는 compOf와 같은 entComp로 — 엔터티 용어에 연결되지 않은 엔터티는 미준수(테이블명이 있어도) */
-    E.forEach(e => { if (e.ref) return; tot++; { const j = entComp(e, pol, TM); if (j === 'bad' || j === 'rule') bad++; else { okc++; if (j === 'ex') exc++; else if (j === 'req') reqc++; } }
-      e.a.forEach(a => { if (a.edit) return; if (a.s === 'na') { nac++; return; } tot++;
-        if ((a.s === 'ok' || a.s === 'req') && RB(attrRuleProblems(a, pol))) bad++; else if (a.s === 'ok' && goneTerms().has(a.n)) bad++; /* FB-4: 연결 끊김 = 미준수(compOf와 같게) */ else if (a.s === 'ok') okc++; else if (a.s === 'ex') { okc++; exc++; } else if (a.s === 'req') { okc++; reqc++; } else bad++; }); });
+    const TM = entTermMap(), G = goneTerms();   /* F-699 · MD-54: 엔터티는 compOf와 같은 entComp로 — 엔터티 용어에 연결되지 않은 엔터티는 미준수(테이블명이 있어도) */
+    E.forEach(e => { if (e.ref) return; tot++; { const j = entComp(e, pol, TM); if (notOk(j)) bad++; else { okc++; if (j === 'ex') exc++; else if (j === 'req') reqc++; } }
+      e.a.forEach(a => { if (a.edit) return; const j = attrComp(a, pol, G); if (j === 'na') { nac++; return; } tot++;   /* FB-4: 연결 끊김(gone) = 미준수(compOf와 같게) */
+        if (notOk(j)) bad++; else { okc++; if (j === 'ex') exc++; else if (j === 'req') reqc++; } }); });
     const rate = tot ? Math.floor(okc / tot * 100) : 0;
     if (tot) $('rate').textContent = rate + '%'; else $('rate').innerHTML = '<span class="badge b-warning" title="엔터티 · 속성이 없어 준수율을 계산하지 않았습니다">미산정</span>';   /* F-016: 빈 영역은 0%가 아니라 미산정(홈과 같은 말) */ { let o = $('rate-off'); if (!o) { $('rate').insertAdjacentHTML('afterend', '<span id="rate-off"></span>'); o = $('rate-off'); } o.innerHTML = offRulesHtml(pol) ? ' · ' + offRulesHtml(pol) : ''; } $('c-bad').textContent = bad; $('c-ex').textContent = exc; $('c-na').textContent = nac;
     const exList = []; E.forEach(e => e.a.forEach(a => { if (a.s === 'ex') exList.push([e.p !== '—' ? e.p : e.n, a.p !== '—' ? a.p : a.n, a.exReason || '—']); }));
@@ -608,7 +615,9 @@ window.pageInit = function () {
     const sx = Math.min(2.4, Math.max(1, (mw + 48) / (LW + 48))), sy = Math.min(1.8, Math.max(1, (mh + 40) / (LH + 40)));
     if (Math.abs(sx - SX) > 0.04 || Math.abs(sy - SY) > 0.04) { SX = sx; SY = sy; spreadBusy = true; try { render(); } finally { spreadBusy = false; } }
   }
-  { const r0 = render; render = function () { const out = r0.apply(this, arguments); spreadAfter(); return out; }; }
+  /* TP3019-02 (28 §7-1 · BH-model-538): 편집으로 다시 그릴 때도 재료(spreadKey)가 바뀌었는지 본다 — 통합 보기에서 속성 이름만 길게 고쳐도 다시 잰다(보기 전환 때만 보던 것을 보탬) */
+  const spreadDirty = () => { if (spreadBusy) return; const sk = spreadKey(); if (mode === 'A' && sk !== aKey) { needSpread = true; aKey = sk; } else if (mode === 'L' && sk !== lKey) { needL = true; lKey = sk; } else if (mode === 'P' && sk !== pKey) { needP = true; pKey = sk; } };
+  { const r0 = render; render = function () { const out = r0.apply(this, arguments); spreadDirty(); spreadAfter(); return out; }; }
   const memoXY = m => mode === 'A' && m.mode === 'L' ? { x: Math.round(m.x * SX), y: Math.round(m.y * SY) } : { x: m.x, y: m.y };
   function renderMemos() {
     $('memos').innerHTML = M.filter(m => m.mode === mode || (mode === 'A' && m.mode === 'L')).map(m => `<div class="memo" id="m-${m.id}" style="left:${memoXY(m).x}px;top:${memoXY(m).y}px"><div class="mh" data-mdrag="${m.id}">메모${mode === 'A' ? ' <span class="mtag">논리</span>' : ''} · ${hx(m.by)}<button data-mdel="${m.id}" title="메모 삭제" aria-label="메모 삭제"><i data-ic=x></i></button></div><div class="mb" contenteditable="${canEdit()}" data-mid="${m.id}">${hx(m.text)}</div></div>`).join('');
@@ -1713,12 +1722,12 @@ window.pageInit = function () {
       if (!ok || !v || v === '새엔터티') { E.splice(E.indexOf(e), 1); V.forEach(x => { if (x.ents) x.ents = x.ents.filter(i => i !== e.id); }); if (sel === e.id) sel = null; dirty = true; render(); toast('엔터티 추가를 취소했습니다', 'info'); return; }
       delete e.fresh; e.n = v;
       const t = getDict().find(x => x.kn === '엔터티 용어' && x.name === v && ['사용', '신청 중'].includes(x.st));
-      if (t && t.st === '사용' && t.ver > 0 && t.abbr) e.p = t.abbr;
+      if (t && t.st === '사용' && t.ver > 0 && t.abbr) { e.p = t.abbr; e.term = t.id; } else e.term = null;   /* TP3019-03: 엔터티 용어 연결은 id로 남긴다 */
       e.a.forEach(a => delete a.edit); e.a.push({ n: '', p: '—', t: '—', s: 'na', pk: 1, nn: 1, edit: 1 }); sel = e.id; dirty = true; render();
       toast(t ? (t.st === '사용' ? `엔터티 용어 ‘${v}’를 적용했습니다 · ${t.abbr} — 식별자를 입력하세요` : `‘${v}’는 엔터티 용어 신청 중입니다(${t.pending || '결재 중'}) — 식별자를 입력하세요`) : `‘${v}’ 엔터티를 만들었습니다 — 식별자를 입력하세요 · 엔터티 용어는 [표준 맞추기]에서 신청합니다`, 'info');
       return;
     }
-    if (ok && inp.value.trim() && inp.value.trim() !== e.n) { snap(); e.n = inp.value.trim(); toast('이름을 바꿨습니다 · 엔터티 용어를 다시 확인합니다', 'info'); }
+    if (ok && inp.value.trim() && inp.value.trim() !== e.n) { snap(); e.n = inp.value.trim(); e.term = null; entTermLink(e);   /* TP3019-03: 이름을 바꾸면 그 이름의 엔터티 용어로 다시 연결(없으면 미지정) */ toast('이름을 바꿨습니다 · 엔터티 용어를 다시 확인합니다', 'info'); }
     render();
   }
 
@@ -2184,7 +2193,8 @@ window.pageInit = function () {
   };
   if (AREA === 'risk') remoteSel = 'rsp';
   if (remoteSel && !ent(remoteSel)) { const o = E.find(e => !e.ref && e.c === 'A') || E.find(e => !e.ref); remoteSel = o ? o.id : null; }   // other areas (ERP): the co-editor works on one of this area's entities
-  $('jump-bad').onclick = ev => { ev.preventDefault(); const t = E.find(bad); if (!t) { toast('미준수 항목이 없습니다', 'info'); return; } focusEnt(t.id); toast(`미준수 속성이 있는 ‘${t.n}’으로 이동했습니다`, 'info'); };
+  /* TP3019-04 (BH-model-065): 이동 대상도 집계와 같은 판정(entBadN) — 용어 미지정 엔터티 · 검수 기준 위반 · 끊긴 용어도 대상(‘미준수 1’인데 ‘없습니다’가 나오지 않게) */
+  $('jump-bad').onclick = ev => { ev.preventDefault(); const pol = getPolicy(), TM = entTermMap(), G = goneTerms(); const t = E.find(e => entBadN(e, pol, TM, G) > 0); if (!t) { toast('미준수 항목이 없습니다', 'info'); return; } focusEnt(t.id); toast(`미준수 항목이 있는 ‘${t.n}’${josaAlt(t.n, '으로/로').slice(String(t.n).length)} 이동했습니다`, 'info'); };
   let quietMode = false;
   function setMode(v) {
     const keep = typeof sel === 'string' && ent(sel) ? sel : null, b0 = keep && $('n-' + keep) ? $('n-' + keep).getBoundingClientRect() : null, vr = viewRect(), scx = (vr.left + vr.right) / 2, scy = (vr.top + vr.bottom) / 2 - world.offsetTop;   /* 28 §7-1: the selection (or the canvas centre) stays where it is */
@@ -2774,7 +2784,7 @@ window.pageInit = function () {
       if (x.entRow && x.proc === '예외로 유지') { entEx(x); return; }
       if (x.proc === '예외로 유지') { const a = findAttr(x); if (a) { if (!seenOk(x, a)) return; a.s = 'ex'; a.exReason = x.why; delete a.cand; done.push(x.key); } else miss.push(x.key); return; }
       // generic hand-off (CX13-04): the analysis sends the proposed term / physical name / type with each row
-      if (x.entRow) { const e = E.find(y => y.id === x.e); if (!e) { miss.push(x.key); return; } if (!seenOk(x, e)) return; if (x.phys) e.p = x.phys; if (x.proc.includes('용어 신청') || x.wait) { e.st = 1; e.reqDoc = x.proc.includes('용어 신청') && applied.doc ? applied.doc : x.wait || e.reqDoc; } done.push(x.key); return; }
+      if (x.entRow) { const e = E.find(y => y.id === x.e); if (!e) { miss.push(x.key); return; } if (!seenOk(x, e)) return; if (x.phys) e.p = x.phys; if (x.proc.includes('용어 신청') || x.wait) {} else if (x.phys) entTermLink(e, x.term);   /* TP3019-03: 있는 엔터티 용어를 적용하면 그 용어 id로 연결 */ if (x.proc.includes('용어 신청') || x.wait) { e.st = 1; e.reqDoc = x.proc.includes('용어 신청') && applied.doc ? applied.doc : x.wait || e.reqDoc; } done.push(x.key); return; }
       const a = findAttr(x); if (!a) { miss.push(x.key); return; } if (!seenOk(x, a)) return;   // resolve before the rename — never by fixed position
       if (x.proc === '후보 등록' || x.proc === '선행 승인 대기') { a.cand = 1; done.push(x.key); return; }   // stays unregistered, now linked to the candidate
       if (x.proc === '결재 대기 유지') { done.push(x.key); return; }
