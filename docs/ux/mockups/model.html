@@ -311,8 +311,8 @@ window.pageInit = function () {
   const noEditRole = viewOnly && !editRole && !AREA_OFF;   /* R-17: no editing role at all (역할 없음 포함) → editing tools are hidden, not just dimmed */
   const outOfScope = editRole && viewOnly;
   const submitRole = PERMS.find(p => p.id === 'model.submit').roles.some(r => ME.has(r));   /* F-858 · D-092 덧붙임 5 (29 R-17): model.submit 역할이 없으면(업무 담당자 · 조회 전용) 머리 [확정 신청]을 숨긴다 — 담당 시스템 밖 모델러는 흐리게 + 이유 */
-  // TP3036-03: 숨김 = DOM 0 — 버튼은 권한 판정 뒤에만 만든다(역할이 있거나, 잠긴 사본에서 [회수] · [작업 버전 열기]로 쓰일 때)
-  if (submitRole || locked) $('work-done').insertAdjacentHTML('afterend', '<button class="btn primary" id="confirm-btn">확정 신청</button>');
+  // TP3036-03 · R1-02: 숨김 = DOM 0 — 버튼은 권한 판정 뒤에만 만든다. 잠긴 사본은 잠금 분기(mkBtn)에서 보여 줄 액션([회수] · [작업 버전 열기] · [다음 작업 시작])이 정해질 때만 만든다
+  if (submitRole && !locked)$('work-done').insertAdjacentHTML('afterend', '<button class="btn primary" id="confirm-btn">확정 신청</button>');
   const singleKeys = () => dbmStore.get('dbm-single-keys', '1') === '1';
   // a view other than 전체 keeps its own positions ([x, y, px, py]); without one the entity's own position is used
   const pos = e => { const v = curView !== 'all' && vCur(), p = v && v.pos && v.pos[e.id]; const l = p ? { x: p[0], y: p[1] } : { x: e.x, y: e.y };
@@ -2851,19 +2851,18 @@ window.pageInit = function () {
   if (locked) {
     document.body.classList.add('locked'); $('ban-lock').style.display = 'flex'; setSave('run', LOCK.state === 'confirmed' && !SNAP ? `v${VER} 확정본 · 조회 전용` : '검토 중 · 조회 전용');
     remoteSel = null; $('avcap').textContent = '3명 접속 · 모두 조회 전용';
-    const b = $('confirm-btn'); b.classList.remove('disabled', 'has-tip', 'primary'); b.removeAttribute('data-tip');
+    let b = null; const mkBtn = () => { if (!b) { $('work-done').insertAdjacentHTML('afterend', '<button class="btn" id="confirm-btn"></button>'); b = $('confirm-btn'); } return b; };   // TP3036-R1-02: 액션이 정해진 분기에서만 만든다 — 볼 수 없는 · 액션 없는 잠긴 사본은 DOM 0
     const D = SNAP ? getDocs().find(x => x.id === SNAP) : LOCK.doc;
     const did = D ? D.id : '';
     $('ban-lock-a').href = `approvals.html?doc=${did}`;
     if (REVIEW_HIDDEN) {
-      b.style.display = 'none';
       $('ver').textContent = LOCK.model.base ? `v${LOCK.model.base} 확정본` : '열람 제한';
       $('ban-lock').className = 'banner info';
       $('ban-lock-t').innerHTML = `<b>${josa('v' + VER, '은/는')} 결재 중</b>이라 신청자와 결재 담당자만 볼 수 있습니다. ${LOCK.model.base ? `마지막 확정본 <b>v${LOCK.model.base}</b>을 조회 전용으로 보여 줍니다.` : '아직 확정본이 없어 보여 줄 내용이 없습니다.'}`;
       $('ban-lock-a').style.display = 'none';
     } else if (SNAP_BAD || SNAP_HIDDEN) {
       // D-061 · F-615: 볼 수 없는 제출 사본(결재 중 · 반려 · 회수)은 없는 문서와 같은 문구 — 이름 · 상태를 알려 주지 않는다(API 404 존재 숨김)
-      $('ver').textContent = '열 수 없음'; b.style.display = 'none';
+      $('ver').textContent = '열 수 없음';
       $('ban-lock').className = 'banner danger'; $('ban-lock-t').innerHTML = `<b>${hx(SNAP)}</b> — 이 업무 영역의 모델 확정 문서가 아니거나, 없거나 볼 수 없는 문서입니다. 작업본을 대신 보여 주지 않습니다.`;
       $('ban-lock-a').href = 'approvals.html'; $('ban-lock-a').textContent = '결재함';
     } else if (review) {
@@ -2871,11 +2870,10 @@ window.pageInit = function () {
       $('ver').textContent = SNAP ? `v${D.ver} ${isDone ? '확정본' : '제출 사본'}` : `v${VER} · ${workLabel(AREA).t}`;   // F3-09: 시스템 홈과 같은 배지 이름
       $('ban-lock-t').innerHTML = SNAP ? `<b>${did} · v${D.ver} ${isDone ? '확정본' : `제출 사본 (${STEP_NAME[D.step]})`}</b> — ${D.model ? '신청 시점에 저장된 사본 그대로' : '제출 사본이 없는 목업 시드 문서라 이 영역의 기본 구조를'} 조회 전용으로 보여 줍니다.${D.ver !== VER ? ` 지금 작업 버전은 v${VER}입니다.` : ''}`
         : `<b>검토 중 · ${did}</b> (${D ? STEP_NAME[D.step] : ''}) — 확정 신청으로 이 업무 영역은 모든 접속자에게 조회 전용입니다.`;
-      if (!SNAP && D && D.req === ME.id) { b.textContent = '회수'; b.onclick = () => { $('wd-t').textContent = `확정 신청 회수 · ${did}`; $('wd-desc').textContent = `${did} 결재가 취소되고, 이 업무 영역의 잠금이 풀려 모든 접속자가 다시 편집할 수 있습니다.`; $('mo-wd').classList.add('open'); }; }
+      if (!SNAP && D && D.req === ME.id) { mkBtn().textContent = '회수'; b.onclick = () => { $('wd-t').textContent = `확정 신청 회수 · ${did}`; $('wd-desc').textContent = `${did} 결재가 취소되고, 이 업무 영역의 잠금이 풀려 모든 접속자가 다시 편집할 수 있습니다.`; $('mo-wd').classList.add('open'); }; }
       // the confirmed copy opened from the approvals box leads on to the next version (CX11-01)
       else if (isDone && LOCK.state === 'confirmed' && LOCK.doc && LOCK.doc.id === D.id) nextBtn();
-      else if (isDone && D.ver < VER) { b.textContent = `v${VER} 작업 버전 열기`; b.onclick = () => { go(`model.html?area=${AREA}`); }; }
-      else b.style.display = 'none';
+      else if (isDone && D.ver < VER) { mkBtn().textContent =`v${VER} 작업 버전 열기`; b.onclick = () => { go(`model.html?area=${AREA}`); }; }
     } else {
       $('ver').textContent = workLabel(AREA).t;   // F3-09: ‘확정 v{n}’
       $('ban-lock-t').innerHTML = `<b>v${VER} 확정본 · ${did}</b> — 확정된 모델은 고칠 수 없습니다. 이어서 작업하려면 다음 작업 버전을 여세요.`;
@@ -2883,7 +2881,7 @@ window.pageInit = function () {
       nextBtn();
     }
     function nextBtn() {
-      b.textContent = `v${VER + 1} 작업 시작`; b.classList.add('primary');
+      mkBtn().textContent = `v${VER + 1} 작업 시작`; b.classList.add('primary');
       b.onclick = () => {
         if (viewOnly) { guard(); return; }
         if (liveRoleChanged()) { staleRoleToast(); return; }

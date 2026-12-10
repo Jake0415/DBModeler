@@ -189,7 +189,7 @@ window.pageInit = function () {
         if (j.entRow && j.code === 'T-HAVE') { const hv = window.entTermHave(model.E.find(x => x.id === j.e), PROPOSAL);   /* TP3036-01: 판정(stdJudge)과 같은 엔터티 용어 조회 */ if (hv) { r.have = hv; r.pr = Object.assign({}, r.pr, { phys: hv.abbr }); r.dx = ['T-HAVE', `사전에 있음 ${hv.id}`]; } }   // an entity term the dictionary has: its abbreviation becomes the table name
         r.code = j.code; return r; }
       const e = model.E.find(x => x.id === j.e) || {}, have = j.entRow ? window.entTermHave(e, PROPOSAL) : null;
-      return { key: j.key, e: j.e, ent: j.ent, a: j.a, entRow: !!j.entRow, cur: e.p || '—', st: j.st, code: j.code, pr: { term: e.n, phys: have ? have.abbr : (e.p && e.p !== '—' ? e.p : ''), dom: '엔터티' }, have, dx: [j.code, (j.code === 'T-DONE' && e.reqDoc ? e.reqDoc + ' ' : '') + (DXT[j.code] || j.code)] }; });
+      return { key: j.key, e: j.e, ent: j.ent, a: j.a, entRow: !!j.entRow, cur: e.p || '—', st: j.st, code: j.code, pr: { term: e.n, phys: have ? have.abbr : (e.p && e.p !== '—' ? e.p : ''), dom: '엔터티' }, have, dx: j.code === 'T-HAVE' && have ? ['T-HAVE', `사전에 있음 ${have.id}`] : [j.code, (j.code === 'T-DONE' && e.reqDoc ? e.reqDoc + ' ' : '') + (DXT[j.code] || j.code)] }; });   // TP3036-R1-01: 공용 판정에서 추가된 행도 조회한 엔터티 용어 id를 진단에(BH-standardize-069)
     rows.length = 0; rows.push(...out, ...own.values()); } catch (e) {} }
   // ---- WC-02 동료 편집 보호 (work-cycle 01-plan P0): 각 행은 대상의 안정 id와 이 분석(미리보기) 당시 값을 기억한다(wb). [적용] 직전 최신 작업본을 다시 읽어
   //      id로 비교하고(이름 짝짓기 아님), 그사이 바뀌거나 사라진 대상은 자동 적용하지 않고 ‘바뀐 대상만 재검토’(기본 해제)로 보여 준다. 바뀌지 않은 대상만 적용.
