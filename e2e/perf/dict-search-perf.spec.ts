@@ -329,7 +329,7 @@ test.describe('표준 사전 검색 성능 기준선(T11)', () => {
       walk();
     };
     const firstResp = page.waitForResponse(isFirstList);
-    await page.goto('/dictionary');
+    await page.goto('/dictionary?all=1'); // 빈 /dictionary는 기관 사전 최근 변경 8건(목업 isRecent · T-P3-009) — 전체를 끝까지 내리는 측정은 [전체 보기](all=1)
     const first = await firstResp;
     expect(first.status(), '첫 목록 응답').toBe(200);
     const firstBody = (await first.json()) as { items: unknown[]; total: number; nextCursor: string | null };

@@ -29,6 +29,7 @@ export interface Found {
   abbr: string;
   ver: number;
   src: string;
+  status?: string;
 }
 export interface Doc {
   id: string;

@@ -84,7 +84,7 @@ test.describe('사전 신청 → 승인 → 반영(실제 API)', () => {
     const sent = res.request().postDataJSON() as { items: Array<{ kind: string; op: string; name: string; itemId?: string; after?: Record<string, unknown> }> };
     expect(res.status(), await res.text()).toBe(201);
     const docId = ((await res.json()) as { id: string }).id;
-    expect(sent.items.find((x) => x.op === 'add')!.after).toEqual({ eng: NEW.eng, isFormat: true, synonyms: NEW.syn, forbidden: NEW.forbid });
+    expect(sent.items.find((x) => x.op === 'add')!.after).toEqual({ eng: NEW.eng, isFormat: true, synonyms: NEW.syn, forbidden: NEW.forbid, scope: 'common', targetSystem: null }); // 적용 범위 기본 ‘기관 공통’(목업 신청 폼 적용 범위 · T-P3-009 after.scope)
     expect(sent.items.find((x) => x.op === 'change')!.after).toEqual({ description: NEW_DESC });
 
     // ── 4. tda 승인(1단계) → town 마지막 승인 ──

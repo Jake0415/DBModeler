@@ -444,11 +444,11 @@ test.describe('체크 칸 · 일괄 처리 막대(MD-16)', () => {
 
   test('[BH-dictionary-069] tmod — [같은 값 일괄 변경…]: 창 · ‘{n}건 · {종류} — 공통 칸만 고를 수 있습니다’ · 바꿀 칸 = 고른 종류의 공통 편집 칸 · 값 칸 포커스', async ({ page, accountAuth }) => {
     // 목업 app.js 1100줄 EDIT_FIELDS — 바꿀 칸 = 고른 종류 편집 칸의 교집합(코드값 제외, dictionary.html 746줄 sameFields)
-    // 목업 app.js 1100줄 EDIT_FIELDS — ‘적용 범위’는 계약에 칸이 없어 P3(F-801 · D-091 덧붙임 13)라 뺀다
+    // 목업 app.js 1104줄 EDIT_FIELDS 그대로 — ‘적용 범위’는 T-P3-008 · 009로 계약(after.scope) · 화면이 생겨 다시 넣었다(F-801 · T-P3-038)
     const EDIT = {
-      word: ['단어명', '영문약어명', '영문명', '형식단어', '설명', '이음동의어', '금칙어'],
-      term: ['용어명', '영문약어명', '도메인', '영문명', '설명'],
-      domain: ['도메인명', '물리 타입', '허용 값', '도메인그룹', '보안 속성', '설명'],
+      word: ['단어명', '영문약어명', '영문명', '형식단어', '적용 범위', '설명', '이음동의어', '금칙어'],
+      term: ['용어명', '영문약어명', '도메인', '영문명', '적용 범위', '설명'],
+      domain: ['도메인명', '물리 타입', '허용 값', '도메인그룹', '보안 속성', '적용 범위', '설명'],
     };
     const inter = (...sets: string[][]) => sets[0]!.filter((f) => sets.every((s) => s.includes(f))).sort();
     const cases: Array<{ names: string[]; sub: string; want: string[] }> = [

@@ -180,8 +180,8 @@ async function orgWord(P: Record<Id, Page>, n: string): Promise<NewWord & { id: 
 }
 /** 사전 화면 — 항목 상세 [변경 담기] → 영문약어명 바꿈 → 바구니에 반영(신청은 하지 않음) */
 async function basketChange(p: Page, w: NewWord, newAbbr: string): Promise<void> {
-  await p.goto('/dictionary');
-  await p.locator('#q').fill(w.name);
+  // 검색어를 주소로 연다 — 빈 /dictionary(최근 변경 8건)에 같은 이름 행이 먼저 보여, 검색 결과가 오기 전에 그 행을 누르면 선택이 풀린다(F-971)
+  await p.goto(`/dictionary?q=${encodeURIComponent(w.name)}`);
   await p.getByRole('row', { name: new RegExp(w.name) }).first().click();
   await p.locator('#chg-req').click();
   await p.locator('.chgrow[data-l="영문약어명"]').locator('input').fill(newAbbr);
@@ -404,8 +404,7 @@ test('[BH-approvals-088] 영향 탭(사전) — 기존 항목의 약어가 바�
   expect(await approveApi(P.town, d1, `${TAG} 준비 최종`)).toBe(200);
   expect(await dictHas(P.tmod, term)).toMatchObject({ status: 'active' });
   // 사전 화면 — 항목 상세 [변경 담기] → 영문약어명 바꿈 → 바구니에 반영 → 신청
-  await P.tmod.goto('/dictionary');
-  await P.tmod.locator('#q').fill(w.name);
+  await P.tmod.goto(`/dictionary?q=${encodeURIComponent(w.name)}`); // 최근 변경 목록의 같은 이름 행을 누르지 않게 검색어를 주소로(F-971)
   await P.tmod.getByRole('row', { name: new RegExp(w.name) }).filter({ hasNotText: term }).first().click(); // 단어 행(같은 이름으로 시작하는 용어 행 제외)
   await P.tmod.locator('#chg-req').click();
   await P.tmod.locator('.chgrow[data-l="영문약어명"]').locator('input').fill(`${w.abbr}X`);

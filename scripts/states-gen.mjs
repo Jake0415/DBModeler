@@ -116,7 +116,7 @@ const stateOptions = {
   'MS-error-7': { query: { rid: 'E-20261118-7F3A' } },
   // ── 목업 예시 데이터 상태(T-P2-G6F13 — e2e/states/mock-data.ts가 API로 만든다) ──
   // 결재 문서는 상세 패널(aside ‘결재 문서’) 안에서 종류 · 단계 · 상태를 본다. 없는 문서 안내에도 번호가 나오므로 그 안내가 없음도 본다(TPG6B15-07)
-  // D-091 덧붙임 13 — P3 배정 기능을 보는 상태(사전 엑셀 일괄 · 최근 변경 · 편집용 내려받기)는 fixme
+  // D-091 덧붙임 13 — P3 배정 기능을 보는 상태(사전 엑셀 일괄 · 편집용 내려받기)는 fixme — 최근 변경(MS-dictionary-1)은 T-P3-009 병합으로 실행(F-970)
   'MS-approvals-2': { scoped: [[docPanel, ['{doc}', '사전 신청', '엑셀 일괄']]], absent: [docGone] },
   // 결재선의 현재 단계(aria-current="step")가 3은 DA 승인, 4는 최종 승인(TPG6F13-01)
   'MS-approvals-3': { scoped: [[docPanel, ['{doc}', '모델 확정', MOCK.risk, 'v2 모델 보기', '내 차례']]], currentStep: [docPanel, 'DA 승인'], absent: [docGone] },
@@ -198,6 +198,19 @@ function withQuery(path, query) {
 }
 
 export const activePhases = new Set(['P1', 'P2']);
+// 활성 단계가 아니어도 배정 작업(그 단계 작업)이 모두 main에 병합된 상태는 실행한다(F-970 · T-P3-038).
+// main에 병합된 P3 작업만 적는다 — 새 P3 작업이 병합되면 여기에 더하고 `npm run e2e:states:gen`으로 다시 만든다.
+export const mergedTasks = new Set([
+  'T-P3-001', 'T-P3-002', 'T-P3-003', 'T-P3-007', 'T-P3-008', 'T-P3-009', 'T-P3-010', 'T-P3-012',
+  'T-P3-016', 'T-P3-017', 'T-P3-018', 'T-P3-019', 'T-P3-020', 'T-P3-021', 'T-P3-022', 'T-P3-023',
+  'T-P3-024', 'T-P3-025', 'T-P3-027', 'T-P3-029', 'T-P3-030', 'T-P3-031', 'T-P3-032', 'T-P3-035',
+  'T-P3-036', 'T-P3-037', 'T-P3-705',
+]);
+/** 상태 행의 배정 단계 작업이 하나 이상 있고 모두 병합됐는가(앞 단계 작업 — 예: T-P1-16 — 은 이미 끝난 단계라 보지 않는다) */
+export function phaseTasksMerged(row) {
+  const own = row.tasks.filter((t) => t.startsWith(`T-${row.phase}-`));
+  return own.length > 0 && own.every((t) => mergedTasks.has(t));
+}
 
 export function stateCases(row, accounts, baseline) {
   const screen = row.screen.slice(0, -5);
@@ -250,7 +263,8 @@ export function renderStateSpec(row, accounts, baseline, seen = new Map()) {
     const body = `async ({ accountAuth, baseURL, browser, page, mockData }, info) => verifyState({ accountAuth, baseURL, browser, page, mockData }, info, ${data})`;
     const fixme = stateOptions[row.id]?.fixme;
     // P1 · P2 상태는 실행한다(P2는 T-P2-G6F13 — 목업 예시 데이터를 API로 준비). 뒤 단계는 배정 단계 · 작업을 적어 fixme
-    if (activePhases.has(row.phase) && !fixme) return `test(${title}, ${body});`;
+    // 뒤 단계라도 배정 작업이 모두 main에 병합됐으면 실행한다(F-970)
+    if ((activePhases.has(row.phase) || phaseTasksMerged(row)) && !fixme) return `test(${title}, ${body});`;
     const reason = [`${row.phase} 배정`, ...row.tasks, fixme].filter(Boolean).join(' · ');
     return `test.fixme(${title}, { annotation: { type: 'fixme', description: ${JSON.stringify(reason)} } }, ${body});`;
   }).join('\n');
