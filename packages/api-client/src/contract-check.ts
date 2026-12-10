@@ -438,6 +438,11 @@ export function checkContract(doc: unknown, ctx: ContractContext): ContractViola
       if (errorList !== undefined && !errorList.has(actorRule.code)) {
         addC14(`쓰기 operation은 행위자 확인 거절 코드 「${actorRule.code}」를 x-errors에 가져야 합니다(F-721 — 헤더 계정 ≠ 세션 계정이면 쓰기 전에 거절)`);
       }
+      // F-838 — 거절 본문을 받을 응답은 409 칸 그 자체여야 한다(4XX · default 범위 응답은 C7 hasStatus를 통과하지만 거절 본문을 정하지 않는다)
+      const status = String(ctx.statusOf(actorRule.code));
+      if (errorList?.has(actorRule.code) && !Object.prototype.hasOwnProperty.call(responses, status)) {
+        addC14(`쓰기 operation은 행위자 확인 거절 응답 responses['${status}']를 직접 가져야 합니다(F-838 — 4XX · default 범위 응답만으로는 안 됨)`);
+      }
       const params = Array.isArray(op.parameters) ? op.parameters : [];
       const header = actorRule.header.toLowerCase();
       const hasHeader = params.some((p) => {

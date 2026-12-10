@@ -58,6 +58,11 @@ const HALF = String.fromCharCode(...Array.from({ length: 94 }, (_, i) => 0x21 + 
  * 비교 칸 정규화(TP2201b-R1-01) — 검색어와 같은 규칙(@neodb/rules changeSearchNorm · 목업 listMatch normQ): NFC → 전각 → 반각 → 소문자.
  * 칸에 같은 정규화를 해야 전각으로 저장된 값(예 처리자 이름 ＡＢＣ)을 전각 · 반각 입력 둘 다로 찾는다.
  */
+/**
+ * 공백 글자 대괄호 식(F-371 · F-400) — @neodb/rules SEARCH_SPACE_CLASS와 같은 값(목업 JS \s 집합: NBSP · U+1680 · U+2000 ~ 200A · U+2028 · 2029 · 202F · 205F · 3000 · FEFF 포함).
+ * PostgreSQL `\s`는 로캘에 따라 NBSP를 빼므로 글자를 직접 나열해 매개변수로 넘긴다. 같음은 test/dict-changes.test.ts가 확인한다.
+ */
+export const SPACE_CLASS_DB = `[${String.fromCharCode(0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0xa0, 0x1680, ...Array.from({ length: 11 }, (_, i) => 0x2000 + i), 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff)}]`;
 const normCol = (c: SQL): SQL => sql`lower(translate(normalize(${c}, NFC), ${FULL}, ${HALF}))`;
 
 /** 목록 한 쪽 + total(필터 뒤 건수) + base(기간만 적용한 건수 — 목업 ‘base건 중 R건’). 정렬 = 반영 시각 · 신청번호 · 항목 순서 내림차순(최근 순) */
@@ -85,7 +90,7 @@ export async function listDictChanges(db: Db | DbTx, f: DictChangeFilterDb): Pro
     return sql`(${sql.join(
       fields.map((c) => {
         const n = normCol(c);
-        return sql`${n} like ${pat} or regexp_replace(${n}, '\\s', '', 'g') like ${pat}`;
+        return sql`${n} like ${pat} or regexp_replace(${n}, ${SPACE_CLASS_DB}, '', 'g') like ${pat}`;
       }),
       sql` or `,
     )})`;

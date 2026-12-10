@@ -361,15 +361,16 @@ describe('T-P2-G6F15 dict 조각 — 검색 응답 칸 · 적용 범위', () => 
     expect(valid('dict', 'DictSearchItem', { ...base, kind: 'code', scope: 'CRM' })).not.toBe(true);
   });
 
-  it('[BH-dictionary-069][BH-dictionary-118] 저장 칸이 없는 종류(단어 · 용어 · 엔터티 용어 · 도메인)는 적용 범위 칸을 만들지 않았다 — 상세 · 신청 after 설명에 ‘코드만’으로 적는다', () => {
+  it('[BH-dictionary-069][BH-dictionary-118] 적용 범위는 다섯 종류 모두(T-P3-007 · D-073 · F-693 — 0022) — 상세 맨 위 칸 · 신청 after 설명', () => {
+    // 종류별 칸 묶음이 아니라 상세 맨 위 칸(scope · targetSystem)에 싣는다(코드는 code.scope와 같은 값)
     for (const n of ['DictWordFields', 'DictDomainFields', 'DictTermFields']) expect(Object.keys(D[n]!.properties!), n).not.toContain('scope');
-    expect(Object.keys(D.DictItemDetail!.properties!)).not.toContain('scope');
+    expect(Object.keys(D.DictItemDetail!.properties!)).toEqual(expect.arrayContaining(['scope', 'targetSystem']));
     const after = A.DictRequestItem!.properties!.after!;
     expect(after.additionalProperties).toBe(true);
     expect(after.description).toMatch(/scope/);
     expect(after.description).toMatch(/targetSystem/);
-    expect(after.description).toMatch(/코드/);
-    expect(after.description).toMatch(/저장 칸이 없/);
+    expect(after.description).toMatch(/다섯 종류 모두/);
+    expect(after.description).not.toMatch(/저장 칸이 없/);
   });
 });
 
