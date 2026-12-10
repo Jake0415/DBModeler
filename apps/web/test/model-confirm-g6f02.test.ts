@@ -394,19 +394,28 @@ describe('확정 신청 패널 — 참조자 · 연결된 용어 신청 · 흐�
     fireEvent.click(screen.getByText('확정 신청 패널 열기'));
     await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
   }
-  it('[F-688][BH-model-351] 연결된 용어 신청이 열람 범위 밖(상세 404)이면 신청 번호 · 링크를 보이지 않는다(존재 노출 금지)', async () => {
+  it.each([
+    [404, 'NOT_FOUND'],
+    [403, 'FORBIDDEN'],
+  ] as const)('[F-688][TP3017-01][BH-model-351] 연결된 용어 신청이 열람 범위 밖(상세 %i)이면 번호 · 링크 · 속성 행 · 건수를 보이지 않는다(존재 노출 금지)', async (status, code) => {
     const d = clean();
     const calls: string[] = [];
     const base = judgeServer({ docs: {} });
     const f = fakeVersions(meOf('tmod'), { versions: [{ ver: 4, state: 'edit', rev: 4, baseVer: 3, snapshot: null, docId: null, freeze: null } as never] }, async (url, init) => {
       const p = new URL(url, 'http://x').pathname;
-      if (p.startsWith('/api/v1/approvals/')) calls.push(p);
+      if (p.startsWith('/api/v1/approvals/')) {
+        calls.push(p);
+        return { status, body: { code, message: 'x' } };
+      }
       return base(url, init);
     });
     await openConfirm(f, { items: liveItems(d) });
     await waitFor(() => expect(calls).toContain('/api/v1/approvals/AP-REQ-9'));
     await settle();
-    expect($('#cf-reqn')!.textContent).toBe('1');
+    // 상세 조회에 성공한 신청만 건수 · 행에 든다 — 0건 · ‘없음’(속성 행도 없음)
+    expect($('#cf-reqn')!.textContent).toBe('0');
+    expect($('#cf-req table')).toBeNull();
+    expect($('#cf-req')!.textContent).toBe('없음');
     expect($('#cf-req')!.textContent).not.toContain('AP-REQ-9');
     expect(screen.queryByRole('link', { name: 'AP-REQ-9' })).toBeNull();
     expect($('#cf-req a[href*="AP-REQ-9"]')).toBeNull();

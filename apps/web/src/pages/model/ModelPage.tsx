@@ -39,7 +39,7 @@ import { createDocView, type DocView } from './docView';
 import * as ed from './edits';
 import { registerModelExtensions } from './ext';
 import { DEMO_RO, ModelHead, demoOf, type WorkHead } from './ModelHead';
-import { CompBar, compOf, firstBad, hasBadAttr } from './CompBar';
+import { CompBar, compOf, jumpBad } from './CompBar';
 import { STEP_NAME } from '../approvals/apprRules';
 import { BannerBox } from './BannerBox';
 import { CATALOG_KEY } from '../system/useCatalog';
@@ -1416,14 +1416,19 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
         <CompBar
           comp={comp}
           areaId={area.id}
-          onJump={() => {
-            const t = firstBad(items, system.dbms, snapshotExtraOf(doc));
-            if (!t) return toast('미준수 항목이 없습니다', 'info');
-            select(t.id);
-            setTimeout(() => canvas.current?.center(t.id), 0);
-            // 속성 미준수 = 목업 jump-bad 문구 · 엔터티만 미준수(F-787) = ‘미준수 항목이 있는’
-            toast(`미준수 ${hasBadAttr(t, items, system.dbms, snapshotExtraOf(doc)) ? '속성' : '항목'}이 있는 ‘${t.name}’으로 이동했습니다`, 'info');
-          }}
+          onJump={() =>
+            // 보기 밖 대상 = 전체 보기로 바꾼 뒤 가운데에(목업 focusEnt 1651 · TP3017-02)
+            jumpBad({
+              items,
+              dbms: system.dbms,
+              base: snapshotExtraOf(doc),
+              inView: (id) => itemsInView(items, viewId).entities.some((e) => e.id === id),
+              showAll: () => G.g.setView(ed.ALL_VIEW),
+              select,
+              center: (id) => canvas.current?.center(id),
+              toast,
+            })
+          }
         />
         <ReviewStat ctl={confirm} />
         <span className="grow" />

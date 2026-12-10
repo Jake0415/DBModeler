@@ -74,6 +74,8 @@ function ConfirmPanelBody({ ctl }: { ctl: ConfirmCtl }) {
     })),
   });
   const docOf = (id: string) => docQs[docIds.indexOf(id)]?.data ?? null;
+  // 상세 조회에 성공한 신청만 건수 · 행에 넣는다 — 404 · 403(열람 범위 밖) · 조회 중은 빼서 신청 존재를 드러내지 않음(F-688 ① · TP3017-01)
+  const seen = links.filter((l) => docOf(l.docId) !== null);
   // 362: 지금 못 하는 이유(권한 · 잠금) — 흐리게 + 누르면 토스트. 권한이 빠졌으면(역할 회수 잠금 포함) 목업 문구 ‘확정 신청 권한이 없습니다 …’
   const revoked = (h.lockKey ?? '').startsWith('revoked');
   const dimWhy = ctl.access.state !== 'show' || revoked ? T.noPerm : ctl.lock;
@@ -315,10 +317,10 @@ function ConfirmPanelBody({ ctl }: { ctl: ConfirmCtl }) {
           </tbody>
         </table>
         <div className="section-t">
-          연결된 용어 신청 <span className="badge b-info" id="cf-reqn">{links.length}</span> <span className="caption muted">신청 중 용어로 준수에 들어간 속성 — 결재자가 확인합니다</span>
+          연결된 용어 신청 <span className="badge b-info" id="cf-reqn">{seen.length}</span> <span className="caption muted">신청 중 용어로 준수에 들어간 속성 — 결재자가 확인합니다</span>
         </div>
         <div id="cf-req">
-          {links.length ? (
+          {seen.length ? (
             <>
               <table className="tbl">
                 <thead>
@@ -329,21 +331,16 @@ function ConfirmPanelBody({ ctl }: { ctl: ConfirmCtl }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {links.map((l) => {
-                    const doc = docOf(l.docId);
-                    const st = doc?.step ?? null;
+                  {seen.map((l) => {
+                    // seen = 상세 조회에 성공한 신청뿐(F-688 ①)
+                    const st = docOf(l.docId)?.step ?? null;
                     return (
                       <tr key={`${l.key}-${l.docId}`}>
                         <td>{l.key}</td>
                         <td>
-                          {/* 상세 조회가 성공했을 때만 번호 · 링크(열람 범위 밖 신청의 존재를 드러내지 않음 — F-688 ①) */}
-                          {doc ? (
-                            <Link className="mono" to={`/approvals?doc=${encodeURIComponent(l.docId)}`}>
-                              {l.docId}
-                            </Link>
-                          ) : (
-                            '—'
-                          )}
+                          <Link className="mono" to={`/approvals?doc=${encodeURIComponent(l.docId)}`}>
+                            {l.docId}
+                          </Link>
                         </td>
                         <td>{st ? (STEP_NAME[st] ?? st) : '—'}</td>
                       </tr>
