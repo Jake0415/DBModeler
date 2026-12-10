@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Browser, type Locator, type Page } from '@playwright/test';
 import type * as Y from 'yjs';
 import { addEntity, addRelation, addView, liveItems, transactAtomic, viewsMap, type AttrInput, type EntityInput } from '../../packages/model-doc/src/index';
+import { DEFAULT_TYPE_RULES } from '../../packages/domain/src/catalog';
 import { apiAs } from '../fixtures/dict-changes-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
@@ -228,8 +229,17 @@ test.describe('DDL 출력', () => {
     const prntBody = body('DO_PRNT'), chldBody = body('DO_CHLD');
     expect(prntBody, '부모 CREATE TABLE 본문 있음').not.toBe('');
     expect(chldBody, '자식 CREATE TABLE 본문 있음').not.toBe('');
-    expect(prntBody, '부모 본문에 DO_PRNT_NO').toMatch(/\bDO_PRNT_NO\b/);    expect(chldBody, '자식 본문에 DO_CHLD_NO').toMatch(/\bDO_CHLD_NO\b/);
-    expect(chldBody, '자식 본문에 DO_PRNT_NO(FK 열)').toMatch(/\bDO_PRNT_NO\b/);
+    // F-933: 열 줄 형식(목업 ddl.html 287 ~ 291 — `  <열 이름><공백><자료형>`) — 줄 시작 열 이름 + 자료형을 함께.
+    // 자료형은 시험 시스템의 DBMS로 정확히(TP3037-03): 준비(beforeAll)의 Oracle 설정 확인 → 논리 V 10 = Oracle 규칙 VARCHAR2(n)(packages/domain catalog.ts ORACLE_RULES)
+    const sysInfo = await adm!.get(`/api/v1/systems/${SYS}`);
+    expect(sysInfo.status(), `시스템 ${SYS} 읽기`).toBe(200);
+    expect(((await sysInfo.json()) as { dbms: string }).dbms, `시험 시스템 ${SYS} DBMS`).toBe('Oracle');
+    const vType = DEFAULT_TYPE_RULES.Oracle.V[0].t.replace('(n)', '(10)');
+    expect(vType, 'Oracle 논리 V 10 = VARCHAR2(10)').toBe('VARCHAR2(10)');
+    const col = (name: string) => new RegExp(`^\\s+${name}\\s+${vType.replace(/[()]/g, '\\$&')}`, 'm');
+    expect(prntBody, '부모 본문 열 줄 DO_PRNT_NO VARCHAR2(10)').toMatch(col('DO_PRNT_NO'));
+    expect(chldBody, '자식 본문 열 줄 DO_CHLD_NO VARCHAR2(10)').toMatch(col('DO_CHLD_NO'));
+    expect(chldBody, '자식 본문 열 줄 DO_PRNT_NO VARCHAR2(10)(FK 열)').toMatch(col('DO_PRNT_NO'));
     // 복사는 됨 — [복사]를 누르면 클립보드 = 미리보기 SQL(줄 번호 뺀 각 줄, 목업 sqlText 313) · 토스트 ‘SQL n줄을 클립보드에 복사했습니다’(목업 314)
     const copy = p.locator('#copy');
     await expect(copy).not.toHaveAttribute('aria-disabled', 'true');
