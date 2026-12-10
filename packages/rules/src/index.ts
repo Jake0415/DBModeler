@@ -37,4 +37,5 @@ export * from './cc-candidates.js';
 export * from './judge-dict.js';
 export * from './global-search.js';
 export * from './collab-close.js';
+export * from './trash-purge.js';
 export * from './plan-context.js';

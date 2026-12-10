@@ -20,8 +20,26 @@ export type TrashKind = (typeof TRASH_KINDS)[number];
 export type TrashCounts = Record<TrashKind, number>;
 export const TRASH_KIND_LABEL: Readonly<Record<TrashKind, string>> = { E: '엔터티', A: '속성', R: '관계', M: '메모', V: '보기' };
 
-/** 지금 저장본의 지운 묶음 하나 — label은 목업 delGroups 문구(‘엔터티 삭제 · 산출물이력’). by = 사용자 id(이름은 화면이 modelVersionsListPeople로) */
-export interface TrashGroupNow { grp: string; label: string; at: string; by: string; n: TrashCounts; itemIds: string[] }
+/** 지운 묶음의 머리 — label은 목업 delGroups 문구(‘엔터티 삭제 · 산출물이력’). by = 사용자 id(이름은 화면이 modelVersionsListPeople로). 지움 응답 · 재응답은 이것만 준다(항목 키 없음) */
+export interface TrashPurgedGroup { grp: string; label: string; at: string; by: string; n: TrashCounts }
+/** 지금 저장본의 지운 묶음 하나 — itemKeys = 항목마다 trashItemKey */
+export interface TrashGroupNow extends TrashPurgedGroup { itemKeys: string[] }
+
+/** 항목 키 최대 길이(글자 = 바이트 — ASCII만). 개수 상한과 곱해도 COLLAB_PURGE_BODY_MAX_BYTES를 넘지 않는 값 */
+export const TRASH_ITEM_KEY_MAX = 100;
+/** 항목 키 꼴 — 종류:id, 속성만 A:엔터티 id:속성 id */
+export const TRASH_ITEM_KEY_RE = /^(?:[ERMV]|A:[A-Za-z0-9_.~-]+):[A-Za-z0-9_.~-]+$/;
+/** id 조각 — 안정 id(UUID)는 그대로, 구분자 · ASCII 밖 글자는 ~ + 16진수 4자리(서로 다른 id가 같은 키가 되지 않게) */
+const keyPart = (id: string): string => id.replace(/[^A-Za-z0-9_.-]/g, (c) => `~${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+/**
+ * 지운 항목의 키(TP3011-02) — **화면 · api · collab이 모두 이 함수로 만든다.** 속성 id는 엔터티 안에서만 고유해(model-doc) 소속 엔터티 id를 함께 담는다.
+ * eid = 속성의 소속 엔터티 id(다른 종류는 보지 않는다).
+ */
+export function trashItemKey(it: { kind: TrashKind; id: string; eid: string | null }): string {
+  if (it.kind !== 'A') return `${it.kind}:${keyPart(it.id)}`;
+  if (!it.eid) throw new Error('지운 속성의 항목 키에는 소속 엔터티 id가 있어야 합니다');
+  return `A:${keyPart(it.eid)}:${keyPart(it.id)}`;
+}
 
 /** ‘엔터티 1 · 관계 2’ — 없으면 ‘—’(목업 model.html 2451 cnt4) */
 export const trashCountText = (n: TrashCounts): string => TRASH_KINDS.filter((k) => n[k] > 0).map((k) => `${TRASH_KIND_LABEL[k]} ${n[k]}`).join(' · ') || '—';
@@ -29,24 +47,23 @@ export const trashCountText = (n: TrashCounts): string => TRASH_KINDS.filter((k)
 /** 한 묶음에서 한 번에 지울 항목 상한 */
 export const TRASH_PURGE_MAX_ITEMS = 20_000;
 const GRP_MAX = 200;
-const ITEM_ID_MAX = 100;
 
-/** 공개 요청 본문 — itemIds = 확인 창을 열 때 화면이 본 묶음의 항목 id 전부(그사이 바뀌었는지 견준다) */
-export interface TrashPurgeBody { grp: string; itemIds: string[] }
+/** 공개 요청 본문 — itemKeys = 확인 창을 열 때 화면이 본 묶음의 항목 키(trashItemKey) 전부(그사이 바뀌었는지 견준다) */
+export interface TrashPurgeBody { grp: string; itemKeys: string[] }
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 const text = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim().length > 0 && v.length <= max;
-const idList = (v: unknown): v is string[] => Array.isArray(v) && v.length >= 1 && v.length <= TRASH_PURGE_MAX_ITEMS && v.every((x) => text(x, ITEM_ID_MAX)) && new Set(v).size === v.length;
+const keyList = (v: unknown): v is string[] => Array.isArray(v) && v.length >= 1 && v.length <= TRASH_PURGE_MAX_ITEMS && v.every((x) => text(x, TRASH_ITEM_KEY_MAX) && TRASH_ITEM_KEY_RE.test(x)) && new Set(v).size === v.length;
 
 export function checkTrashPurgeBody(v: unknown): { ok: true; body: TrashPurgeBody } | { ok: false; field: string } {
   const o = obj(v);
   if (!o || !text(o.grp, GRP_MAX)) return { ok: false, field: 'grp' };
-  if (!idList(o.itemIds)) return { ok: false, field: 'itemIds' };
-  const extra = Object.keys(o).find((k) => k !== 'grp' && k !== 'itemIds');
-  return extra ? { ok: false, field: extra } : { ok: true, body: { grp: o.grp, itemIds: [...o.itemIds] } };
+  if (!keyList(o.itemKeys)) return { ok: false, field: 'itemKeys' };
+  const extra = Object.keys(o).find((k) => k !== 'grp' && k !== 'itemKeys');
+  return extra ? { ok: false, field: extra } : { ok: true, body: { grp: o.grp, itemKeys: [...o.itemKeys] } };
 }
 
-/** 화면이 본 묶음 = 지금 묶음인가(항목 집합이 같음). 다르면 아무것도 지우지 않고 다시 보여 준다 */
+/** 화면이 본 묶음 = 지금 묶음인가(항목 키 집합이 같음). 다르면 아무것도 지우지 않고 다시 보여 준다 */
 export const trashGroupSame = (seen: readonly string[], now: readonly string[]): boolean => {
   const a = new Set(seen), b = new Set(now);
   return a.size === b.size && [...a].every((x) => b.has(x));
@@ -55,14 +72,27 @@ export const trashGroupSame = (seen: readonly string[], now: readonly string[]):
 /** 감사 act(목업 model.html 2515) */
 export const TRASH_PURGE_ACT = '지운 항목 완전히 지우기';
 
-/** 감사 행 — collab이 같은 트랜잭션에 쓴다(실행자 · IP는 부르는 쪽이 더한다). label · 개수는 요청이 아니라 **지운 문서에서** 만든 값 */
-export function trashPurgeAudit(o: { sysCode: string; sysName: string; areaName: string; ver: number; group: TrashGroupNow; changeBatchId: string; requestKey: string }): Omit<AuditWriteInput, 'actor'> {
+/**
+ * 감사 행 — collab이 같은 트랜잭션에 쓴다(실행자 · IP는 부르는 쪽이 더한다). label · 개수는 요청이 아니라 **지운 문서에서** 만든 값.
+ * after는 같은 Idempotency-Key 재응답의 근거이기도 하다(TP3011-01): 묶음 머리 + fp(요청 본문 지문 — rules trashPurgeFingerprint). 항목 키 목록은 넣지 않는다(최대 2만 개).
+ */
+export function trashPurgeAudit(o: { sysCode: string; sysName: string; areaName: string; ver: number; group: TrashPurgedGroup; changeBatchId: string; requestKey: string; fingerprint: string }): Omit<AuditWriteInput, 'actor'> {
   const n: Record<string, number> = {};
   for (const k of TRASH_KINDS) if (o.group.n[k] > 0) n[k] = o.group.n[k];
   return {
     act: TRASH_PURGE_ACT, kind: 'work', target: `${o.sysName} · ${o.areaName} v${o.ver}`, why: `${o.group.label} · ${trashCountText(o.group.n)}`, sysCode: o.sysCode,
-    before: null, after: { grp: o.group.grp, n, changeBatchId: o.changeBatchId, requestKey: o.requestKey },
+    before: null, after: { grp: o.group.grp, label: o.group.label, at: o.group.at, by: o.group.by, n, changeBatchId: o.changeBatchId, requestKey: o.requestKey, fp: o.fingerprint },
   };
+}
+
+/** 완전히 지우기의 첫 결과 기록(감사 after에서 되읽음) */
+export interface TrashPurgeRecord { group: TrashPurgedGroup; fingerprint: string }
+/** 감사 after → 첫 결과 기록 — 모양이 틀리면 null(rules trashPurgeReplay가 ‘모름’으로 답한다) */
+export function trashPurgeRecordOf(after: unknown): TrashPurgeRecord | null {
+  const o = obj(after), n = obj(o?.n);
+  if (!o || !n || !hash(o.fp)) return null;
+  const group = purgedOf({ ...o, n: { ...Object.fromEntries(TRASH_KINDS.map((k) => [k, 0])), ...n } });
+  return group ? { group, fingerprint: o.fp } : null;
 }
 
 /* ---------- collab 내부 RPC ---------- */
@@ -71,7 +101,7 @@ export const COLLAB_EDIT_RPC_PATHS = { purgeTrash: `${COLLAB_RPC_PREFIX}/purge-t
 export type CollabEditRpcOp = keyof typeof COLLAB_EDIT_RPC_PATHS;
 /** 호출 시간 제한(ms). 넘으면 api는 503 — 완전히 지우기는 같은 Idempotency-Key로 다시 부르면 첫 결과를 돌려받는다(requestKey) */
 export const COLLAB_EDIT_RPC_TIMEOUT_MS = { purgeTrash: 15_000, reflectPhys: 15_000 } as const;
-/** 완전히 지우기 요청 본문 상한(바이트) — 항목 id 상한만큼. 물리에 반영은 collab-rpc COLLAB_RPC_BODY_MAX_BYTES */
+/** 완전히 지우기 요청 본문 상한(바이트) — 항목 키 상한(TRASH_PURGE_MAX_ITEMS × TRASH_ITEM_KEY_MAX)을 담는다. **공개 API 본문 상한도 이 값**(014). 물리에 반영은 collab-rpc COLLAB_RPC_BODY_MAX_BYTES */
 export const COLLAB_PURGE_BODY_MAX_BYTES = 2 * 1024 * 1024;
 
 /** 실행자 — sessRev = 요청을 보낸 세션의 회수 번호(지금 사용자 회수 번호와 다르면 revoked) */
@@ -79,21 +109,24 @@ export interface CollabEditActor { id: string; name: string; sessRev: number }
 export interface CollabEditOrigin { ip: string | null; ua: string | null; requestId: string | null }
 
 /**
- * 완전히 지우기 — requestKey = api가 `purge:<areaId>:<ver>:<sha256(실행자 id:Idempotency-Key) 앞 32자>`로 만든다.
- * 멱등 근거 = model.change_batches.request_key(kind 'purge' · 부분 고유 색인): 같은 키의 행이 있으면 다시 지우지 않고 replayed: true(group은 감사 after에서).
+ * 완전히 지우기 — requestKey = api가 @neodb/rules trashPurgeRequestKey로 만든다(본문은 넣지 않는다 — 본문이 다른지는 지문으로 가른다).
+ * 멱등 근거 = model.change_batches.request_key(kind 'purge' · 부분 고유 색인) + 그 묶음의 감사 after(trashPurgeRecordOf), 지움과 같은 트랜잭션.
+ * 같은 키의 행이 있으면 실행자 확인 다음, **버전 상태 · 묶음을 보기 전에** rules trashPurgeReplay(기록, 요청)로 가른다:
+ *  replay → 다시 지우지 않고 replayed: true(group = 기록, seq = change_batches.seq_to, at = change_batches.at) · reused(본문이 다름) → 거절 key_reused ·
+ *  unknown(기록을 못 읽음) → 지우지 않고 500(api는 503).
  * 시점(before_*)은 남기지 않는다 — 지운 것을 되살릴 새 시점을 만들지 않는다(이미 있던 시점은 그대로).
  */
-export interface CollabPurgeRequest { areaId: string; ver: number; grp: string; itemIds: string[]; requestKey: string; actor: CollabEditActor; origin: CollabEditOrigin; audit: { sysName: string; areaName: string } }
+export interface CollabPurgeRequest { areaId: string; ver: number; grp: string; itemKeys: string[]; requestKey: string; actor: CollabEditActor; origin: CollabEditOrigin; audit: { sysName: string; areaName: string } }
 
 const COMMON_REFUSALS = ['not_found', 'not_edit', 'review', 'frozen', 'revoked', 'forbidden'] as const;
-/** group_gone 그 묶음이 없음(이미 되살렸거나 완전히 지움) · group_changed 항목이 달라짐(지금 묶음을 함께) */
-export const COLLAB_PURGE_REFUSALS = [...COMMON_REFUSALS, 'group_gone', 'group_changed'] as const;
+/** key_reused 같은 요청 키로 본문이 다른 요청(api는 detail.reason idempotency_key_reused) · group_gone 그 묶음이 없음(이미 되살렸거나 완전히 지움) · group_changed 항목이 달라짐(지금 묶음을 함께) */
+export const COLLAB_PURGE_REFUSALS = [...COMMON_REFUSALS, 'key_reused', 'group_gone', 'group_changed'] as const;
 /** basis_changed 지금 물리 기준이 화면이 본 것(expectHash)과 다름 */
 export const COLLAB_REFLECT_REFUSALS = [...COMMON_REFUSALS, 'basis_changed'] as const;
 export type CollabPurgeRefusal = (typeof COLLAB_PURGE_REFUSALS)[number];
 export type CollabReflectRefusal = (typeof COLLAB_REFLECT_REFUSALS)[number];
 export type CollabPurgeReply =
-  | { ok: true; seq: number; at: string; changeBatchId: string; group: TrashGroupNow; replayed: boolean }
+  | { ok: true; seq: number; at: string; changeBatchId: string; group: TrashPurgedGroup; replayed: boolean }
   | { ok: false; reason: CollabPurgeRefusal; group: TrashGroupNow | null };
 
 /** 물리 반영 기준(model-doc PhysBasis와 같은 칸) — hash = 반영 시점 스냅샷(@neodb/db model.phys_bases) */
@@ -108,7 +141,7 @@ export type CollabReflectReply = { ok: true; seq: number; basis: PhysBasisInfo |
 
 const REFUSAL_ERROR: Readonly<Record<CollabPurgeRefusal | CollabReflectRefusal, ErrorCode>> = {
   not_found: 'NOT_FOUND', not_edit: 'CONFLICT_STATE', review: 'LOCK_HELD', frozen: 'CONFLICT_FROZEN', revoked: 'SESSION_REVOKED', forbidden: 'FORBIDDEN_STALE_PERMISSION',
-  group_gone: 'CONFLICT_STALE_REVISION', group_changed: 'CONFLICT_STALE_REVISION', basis_changed: 'CONFLICT_STALE_REVISION',
+  key_reused: 'CONFLICT_DUPLICATE', group_gone: 'CONFLICT_STALE_REVISION', group_changed: 'CONFLICT_STALE_REVISION', basis_changed: 'CONFLICT_STALE_REVISION',
 };
 /** 거부 사유 → API 오류. 그 밖(시간 초과 · 연결 실패 · 200 아님 · 모양 틀림)은 503 SERVER_UNAVAILABLE(collab-rpc collabRpcErrorOf와 같음) */
 export const collabEditErrorOf = (r: CollabPurgeRefusal | CollabReflectRefusal): ErrorCode => REFUSAL_ERROR[r];
@@ -134,22 +167,27 @@ function originOf(v: unknown): CollabEditOrigin | null {
 export function parseCollabPurgeRequest(v: unknown): CollabPurgeRequest | null {
   const o = obj(v), actor = actorOf(o?.actor), origin = originOf(o?.origin), audit = obj(o?.audit);
   if (!o || !actor || !origin || !audit || typeof audit.sysName !== 'string' || typeof audit.areaName !== 'string') return null;
-  if (!uuid(o.areaId) || !ver(o.ver) || !text(o.grp, GRP_MAX) || !idList(o.itemIds) || !text(o.requestKey, 300)) return null;
-  return { areaId: o.areaId, ver: o.ver, grp: o.grp, itemIds: o.itemIds, requestKey: o.requestKey, actor, origin, audit: { sysName: audit.sysName, areaName: audit.areaName } };
+  if (!uuid(o.areaId) || !ver(o.ver) || !text(o.grp, GRP_MAX) || !keyList(o.itemKeys) || !text(o.requestKey, 300)) return null;
+  return { areaId: o.areaId, ver: o.ver, grp: o.grp, itemKeys: o.itemKeys, requestKey: o.requestKey, actor, origin, audit: { sysName: audit.sysName, areaName: audit.areaName } };
 }
 
-function groupOf(v: unknown): TrashGroupNow | null {
+function purgedOf(v: unknown): TrashPurgedGroup | null {
   const o = obj(v), n = obj(o?.n);
-  if (!o || !n || !text(o.grp, GRP_MAX) || typeof o.label !== 'string' || typeof o.at !== 'string' || typeof o.by !== 'string' || !TRASH_KINDS.every((k) => count(n[k])) || !idList(o.itemIds)) return null;
-  return { grp: o.grp, label: o.label, at: o.at, by: o.by, n: Object.fromEntries(TRASH_KINDS.map((k) => [k, n[k]])) as TrashCounts, itemIds: o.itemIds };
+  if (!o || !n || !text(o.grp, GRP_MAX) || typeof o.label !== 'string' || typeof o.at !== 'string' || typeof o.by !== 'string' || !TRASH_KINDS.every((k) => count(n[k]))) return null;
+  return { grp: o.grp, label: o.label, at: o.at, by: o.by, n: Object.fromEntries(TRASH_KINDS.map((k) => [k, n[k]])) as TrashCounts };
+}
+function groupOf(v: unknown): TrashGroupNow | null {
+  const g = purgedOf(v), keys = obj(v)?.itemKeys;
+  return g && keyList(keys) ? { ...g, itemKeys: keys } : null;
 }
 
 export function parseCollabPurgeReply(v: unknown): CollabPurgeReply | null {
   const o = obj(v);
   if (!o) return null;
-  const group = groupOf(o.group);
-  if (o.ok === true) return group && count(o.seq) && iso(o.at) && uuid(o.changeBatchId) && typeof o.replayed === 'boolean' ? { ok: true, seq: o.seq, at: o.at, changeBatchId: o.changeBatchId, group, replayed: o.replayed } : null;
+  const purged = o.ok === true ? purgedOf(o.group) : null;
+  if (o.ok === true) return purged && count(o.seq) && iso(o.at) && uuid(o.changeBatchId) && typeof o.replayed === 'boolean' ? { ok: true, seq: o.seq, at: o.at, changeBatchId: o.changeBatchId, group: purged, replayed: o.replayed } : null;
   if (o.ok !== false || !inList(COLLAB_PURGE_REFUSALS, o.reason)) return null;
+  const group = groupOf(o.group);
   return o.reason === 'group_changed' && !group ? null : { ok: false, reason: o.reason, group };
 }
 

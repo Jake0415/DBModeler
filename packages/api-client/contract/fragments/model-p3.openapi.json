@@ -13,7 +13,7 @@
           "model-versions"
         ],
         "summary": "지운 항목 묶음 완전히 지우기 — [완전히 지우기…](BH-model-516)",
-        "description": "지운 항목 묶음(del.grp) 하나를 작업본에서 없앤다 — 되살릴 수 없다(목업 model.html 2505 ~ 2516줄). 누르는 순간의 최신 저장본에 대고 한다: 화면이 확인 창에서 보인 항목 id 전부(itemIds)가 지금 그 묶음의 항목과 같아야 하고(@neodb/domain trashGroupSame), 다르면 아무것도 지우지 않고 409 CONFLICT_STALE_REVISION detail { reason: changed, group: 지금 묶음 } — 화면은 다시 보여 주고 멈춘다. 묶음이 없으면(이미 되살렸거나 완전히 지움) reason gone · group null. 실행은 collab RPC(@neodb/domain COLLAB_EDIT_RPC_PATHS.purgeTrash)가 한 트랜잭션으로: 버전 잠금 → 실행자 · 버전 상태 · 고정 다시 확인 → 묶음 항목(+ 엔터티가 없어져 홀로 남는 지운 속성)을 맵에서 제거 → 갱신 저장 · change_batches(kind purge · request_key) → 감사(act ‘지운 항목 완전히 지우기’ — trashPurgeAudit) → 커밋 → 방송. 감사를 남기지 못하면 지우지 않는다. 같은 Idempotency-Key로 다시 보내면 다시 지우지 않고 첫 결과를 준다. 시점(되돌리기 목록)은 새로 남기지 않는다. 서버가 지우므로 화면의 실행 취소로 되돌릴 수 없다. 결재 중 LOCK_HELD · 확정본 · 보관된 영역 CONFLICT_STATE · 확정 신청 처리 중 CONFLICT_FROZEN.",
+        "description": "지운 항목 묶음(del.grp) 하나를 작업본에서 없앤다 — 되살릴 수 없다(목업 model.html 2505 ~ 2516줄). 누르는 순간의 최신 저장본에 대고 한다: 화면이 확인 창에서 보인 항목 키 전부(itemKeys — @neodb/domain trashItemKey: 종류:id, 속성은 A:엔터티 id:속성 id)가 지금 그 묶음의 항목과 같아야 하고(@neodb/domain trashGroupSame), 다르면 아무것도 지우지 않고 409 CONFLICT_STALE_REVISION detail { reason: changed, group: 지금 묶음 } — 화면은 다시 보여 주고 멈춘다. 묶음이 없으면(이미 되살렸거나 완전히 지움) reason gone · group null. 실행은 collab RPC(@neodb/domain COLLAB_EDIT_RPC_PATHS.purgeTrash)가 한 트랜잭션으로: 버전 잠금 → 실행자 · 버전 상태 · 고정 다시 확인 → 묶음 항목(+ 엔터티가 없어져 홀로 남는 지운 속성)을 맵에서 제거 → 갱신 저장 · change_batches(kind purge · request_key) → 감사(act ‘지운 항목 완전히 지우기’ — trashPurgeAudit) → 커밋 → 방송. 감사를 남기지 못하면 지우지 않는다. 같은 사람이 같은 Idempotency-Key로 다시 보내면 다시 지우지 않는다 — 본문(묶음 · 항목 키, 순서 무관)이 같으면 첫 결과(seq · at · group — 묶음 머리, 항목 키 없음)를, 다르면 409 CONFLICT_DUPLICATE detail { reason: idempotency_key_reused }를 준다. 근거는 지움과 같은 트랜잭션의 change_batches.request_key와 감사 after의 fp(@neodb/rules trashPurgeFingerprint · trashPurgeReplay). 요청 본문 상한은 2MiB(@neodb/domain COLLAB_PURGE_BODY_MAX_BYTES). 시점(되돌리기 목록)은 새로 남기지 않는다. 서버가 지우므로 화면의 실행 취소로 되돌릴 수 없다. 결재 중 LOCK_HELD · 확정본 · 보관된 영역 CONFLICT_STATE · 확정 신청 처리 중 CONFLICT_FROZEN.",
         "x-perm": "model.edit",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -61,9 +61,9 @@
               },
               "example": {
                 "grp": "b7c1",
-                "itemIds": [
-                  "e-9",
-                  "r-3"
+                "itemKeys": [
+                  "E:e-9",
+                  "R:r-3"
                 ]
               }
             }
@@ -71,7 +71,7 @@
         },
         "responses": {
           "200": {
-            "description": "지움 — 지운 묶음",
+            "description": "지움 — 지운 묶음의 머리(같은 키 · 같은 본문 재요청도 같은 응답)",
             "content": {
               "application/json": {
                 "schema": {
@@ -91,11 +91,7 @@
                       "R": 1,
                       "M": 0,
                       "V": 0
-                    },
-                    "itemIds": [
-                      "e-9",
-                      "r-3"
-                    ]
+                    }
                   }
                 }
               }
@@ -109,11 +105,11 @@
                   "$ref": "#/components/schemas/ApiError"
                 },
                 "examples": {
-                  "itemIds": {
+                  "itemKeys": {
                     "value": {
                       "code": "VALIDATION_FORMAT",
                       "message": "저장하지 않았습니다. 항목 목록 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요",
-                      "field": "itemIds"
+                      "field": "itemKeys"
                     }
                   },
                   "idem": {
@@ -249,9 +245,9 @@
                             "M": 0,
                             "V": 0
                           },
-                          "itemIds": [
-                            "e-9",
-                            "r-3"
+                          "itemKeys": [
+                            "E:e-9",
+                            "R:r-3"
                           ]
                         }
                       }
@@ -1293,7 +1289,7 @@
         "additionalProperties": false,
         "required": [
           "grp",
-          "itemIds"
+          "itemKeys"
         ],
         "properties": {
           "grp": {
@@ -1302,7 +1298,7 @@
             "maxLength": 200,
             "description": "지운 묶음 id(문서 del.grp)"
           },
-          "itemIds": {
+          "itemKeys": {
             "type": "array",
             "minItems": 1,
             "maxItems": 20000,
@@ -1310,9 +1306,10 @@
             "items": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 100
+              "maxLength": 100,
+              "pattern": "^(?:[ERMV]|A:[A-Za-z0-9_.~-]+):[A-Za-z0-9_.~-]+$"
             },
-            "description": "확인 창을 열 때 본 묶음의 항목 id 전부"
+            "description": "확인 창을 열 때 본 묶음의 항목 키 전부 — @neodb/domain trashItemKey(종류:id, 속성은 A:엔터티 id:속성 id — 속성 id는 엔터티 안에서만 고유하다)"
           }
         }
       },
@@ -1325,7 +1322,7 @@
           "at",
           "by",
           "n",
-          "itemIds"
+          "itemKeys"
         ],
         "properties": {
           "grp": {
@@ -1377,11 +1374,79 @@
               }
             }
           },
-          "itemIds": {
+          "itemKeys": {
             "type": "array",
             "minItems": 1,
             "items": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "^(?:[ERMV]|A:[A-Za-z0-9_.~-]+):[A-Za-z0-9_.~-]+$"
+            },
+            "description": "항목 키 전부(@neodb/domain trashItemKey)"
+          }
+        },
+        "description": "지금 묶음 — 409 changed에서 다시 보여 줄 것"
+      },
+      "TrashPurgedGroup": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "grp",
+          "label",
+          "at",
+          "by",
+          "n"
+        ],
+        "description": "지운 묶음의 머리 — 항목 키는 주지 않는다(재응답도 같은 모양)",
+        "properties": {
+          "grp": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "description": "‘엔터티 삭제 · 산출물이력’"
+          },
+          "at": {
+            "type": "string",
+            "description": "가장 늦게 지운 때(ISO)"
+          },
+          "by": {
+            "type": "string",
+            "description": "지운 사람 id"
+          },
+          "n": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "E",
+              "A",
+              "R",
+              "M",
+              "V"
+            ],
+            "description": "엔터티 · 속성 · 관계 · 메모 · 보기 수",
+            "properties": {
+              "E": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "A": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "R": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "M": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "V": {
+                "type": "integer",
+                "minimum": 0
+              }
             }
           }
         }
@@ -1405,7 +1470,7 @@
             "format": "date-time"
           },
           "group": {
-            "$ref": "#/components/schemas/TrashGroup"
+            "$ref": "#/components/schemas/TrashPurgedGroup"
           }
         }
       },

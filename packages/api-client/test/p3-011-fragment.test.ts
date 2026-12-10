@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormatsMod from 'ajv-formats';
 import {
-  ERROR_CODES, GLOBAL_SEARCH_GROUPS, GLOBAL_SEARCH_LIMITS, TRASH_KINDS, TRASH_PURGE_ACT, TRASH_PURGE_MAX_ITEMS, checkTrashPurgeBody, httpStatusOf, parseCollabPurgeReply, parseGlobalSearchQuery,
+  ERROR_CODES, GLOBAL_SEARCH_GROUPS, GLOBAL_SEARCH_LIMITS, TRASH_ITEM_KEY_MAX, TRASH_ITEM_KEY_RE, TRASH_KINDS, TRASH_PURGE_ACT, TRASH_PURGE_MAX_ITEMS, checkTrashPurgeBody, httpStatusOf, parseCollabPurgeReply, parseGlobalSearchQuery,
 } from '@neodb/domain';
 import { PERM_IDS, PERMS } from '@neodb/rules';
 import { main as checkMain } from '../src/cli/check.js';
@@ -82,12 +82,16 @@ describe('T-P3-011 계약 조각', () => {
     const req = op.requestBody!.content['application/json']!;
     expect(checkTrashPurgeBody(req.example)).toMatchObject({ ok: true });
     const valid = validator(d);
-    for (const bad of [{ grp: 'g', itemIds: [] }, { grp: 'g', itemIds: ['a', 'a'] }, { grp: 'g', itemIds: ['a'], x: 1 }, { grp: '', itemIds: ['a'] }]) {
+    for (const bad of [{ grp: 'g', itemKeys: [] }, { grp: 'g', itemKeys: ['E:a', 'E:a'] }, { grp: 'g', itemKeys: ['E:a'], x: 1 }, { grp: '', itemKeys: ['E:a'] }, { grp: 'g', itemKeys: ['a'] }, { grp: 'g', itemKeys: ['A:a'] }, { grp: 'g', itemIds: ['a'] }]) {
       expect(valid(req.schema, bad)).not.toBe(true);
       expect(checkTrashPurgeBody(bad).ok).toBe(false);
     }
     const S = d.components.schemas as Record<string, { properties: Record<string, Json> }>;
-    expect(S.TrashPurgeRequest!.properties.itemIds!.maxItems).toBe(TRASH_PURGE_MAX_ITEMS);
+    expect(S.TrashPurgeRequest!.properties.itemKeys).toMatchObject({ maxItems: TRASH_PURGE_MAX_ITEMS, items: { maxLength: TRASH_ITEM_KEY_MAX, pattern: TRASH_ITEM_KEY_RE.source } });
+    // 지움 응답은 항목 키가 없는 묶음(재응답도 같은 모양), 409 changed만 지금 묶음의 항목 키를 준다
+    expect(S.TrashPurgeResult!.properties.group).toEqual({ $ref: '#/components/schemas/TrashPurgedGroup' });
+    expect(Object.keys(S.TrashPurgedGroup!.properties)).toEqual(['grp', 'label', 'at', 'by', 'n']);
+    expect(Object.keys(S.TrashGroup!.properties)).toEqual(['grp', 'label', 'at', 'by', 'n', 'itemKeys']);
     expect(Object.keys(S.TrashGroup!.properties.n!.properties as Json)).toEqual([...TRASH_KINDS]);
     const ok = op.responses['200']!.content['application/json']!.example as Json;
     expect(parseCollabPurgeReply({ ok: true, ...ok, changeBatchId: '0b0f6a52-3c2b-4b5e-9d55-0c3a0f4f7a01', replayed: false })).not.toBeNull();
@@ -100,6 +104,7 @@ describe('T-P3-011 계약 조각', () => {
     const P = Object.fromEntries(op.parameters.map((p) => [p.name, p.schema!]));
     expect(P.group!.enum).toEqual([...GLOBAL_SEARCH_GROUPS]);
     expect([P.q!.maxLength, P.limit!.maximum, P.cursor!.maxLength]).toEqual([GLOBAL_SEARCH_LIMITS.q, GLOBAL_SEARCH_LIMITS.max, GLOBAL_SEARCH_LIMITS.cursor]);
+    expect(op.description).toContain('쪽 제한 · nextCursor 계산 **전에**'); // TP3011-05
     expect(parseGlobalSearchQuery({ q: '고객', group: 'doc', limit: String(P.limit!.maximum) }).ok).toBe(true);
   });
 

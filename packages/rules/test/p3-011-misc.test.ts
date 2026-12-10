@@ -1,13 +1,44 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_IMPORT_CHOICES, DEFAULT_LOGICAL_TYPES, MODEL_DEF_HEADER_SPEC, type Actor, type Dbms, type LogicalType, type TypeMap } from '@neodb/domain';
 import {
-  checkModelDef, collabCloseReason, defaultTypeRules, globalSearchLike, globalSearchMatches, physArea, physAttrConv, planModelDef, planModelDefCtx, searchVersionOf, systemEditorCount,
+  checkModelDef, collabCloseReason, defaultTypeRules, globalSearchLike, globalSearchMatches, physArea, physAttrConv, planModelDef, planModelDefCtx, searchVersionOf, systemEditorCount, trashPurgeFingerprint, trashPurgeReplay, trashPurgeRequestKey,
   type ModelDefPlanInput, type PlanArea, type PlanAttr, type RulesCtx,
 } from '../src/index.js';
 
 /** T-P3-011 — 전체 검색 판정(708) · role-changed(F-804) · 시스템 편집자 수(F-728) · 가져오기 계획 문맥 공용화(F-758) */
 const ctx: RulesCtx = { today: '2026-12-11', org: { finalDict: true, finalModel: {} }, users: [], systemOfArea: () => null };
 const actor = (o: Partial<Actor> = {}): Actor => ({ id: 'kim', name: '김', roles: ['modeler'], systems: ['HR'], status: 'active', kind: 'in', ...o }) as Actor;
+
+describe('완전히 지우기 — 같은 Idempotency-Key(TP3011-01)', () => {
+  const group = { grp: 'g1', label: '엔터티 삭제 · 고객', at: '2026-12-11T00:00:00.000Z', by: 'kim', n: { E: 1, A: 0, R: 1, M: 0, V: 0 } };
+  const body = { grp: 'g1', itemKeys: ['E:e1', 'R:r1'] };
+  const rec = { group, fingerprint: trashPurgeFingerprint(body) };
+
+  it('[BH-model-516] 같은 본문 · 순서만 다른 본문 = 재응답, 본문이 다르면 거절, 기록을 못 읽으면 모름', () => {
+    expect(trashPurgeReplay(rec, body)).toEqual({ kind: 'replay', group });
+    expect(trashPurgeReplay(rec, { grp: 'g1', itemKeys: ['R:r1', 'E:e1'] })).toEqual({ kind: 'replay', group });
+    for (const other of [{ ...body, grp: 'g2' }, { ...body, itemKeys: ['E:e1'] }, { ...body, itemKeys: ['E:e1', 'R:r2'] }, { ...body, itemKeys: ['A:e1:x', 'E:e1'] }])
+      expect(trashPurgeReplay(rec, other)).toEqual({ kind: 'reused' });
+    expect(trashPurgeReplay({ ...rec, fingerprint: trashPurgeFingerprint({ grp: 'g', itemKeys: ['A:e1:x'] }) }, { grp: 'g', itemKeys: ['A:e2:x'] })).toEqual({ kind: 'reused' });
+    expect(trashPurgeReplay(null, body)).toEqual({ kind: 'unknown' });
+  });
+
+  it('[BH-model-516] 지문은 64자 해시 · 받은 배열을 바꾸지 않는다 · 묶음 id와 항목의 경계가 섞이지 않는다', () => {
+    const keys = ['R:r1', 'E:e1'];
+    expect(trashPurgeFingerprint({ grp: 'g1', itemKeys: keys })).toMatch(/^[0-9a-f]{64}$/);
+    expect(keys).toEqual(['R:r1', 'E:e1']);
+    expect(trashPurgeFingerprint({ grp: 'g","E:a', itemKeys: ['E:b'] })).not.toBe(trashPurgeFingerprint({ grp: 'g', itemKeys: ['E:a', 'E:b'] }));
+  });
+
+  it('[BH-model-516] 요청 키 — 같은 사람의 같은 키만 같다(본문은 넣지 않는다), 빈 값 · 틀린 버전은 던진다', () => {
+    const k = trashPurgeRequestKey('a1', 2, 'kim', 'idem');
+    expect(k).toMatch(/^purge:a1:2:[0-9a-f]{32}$/);
+    expect(trashPurgeRequestKey('a1', 2, 'kim', 'idem')).toBe(k);
+    expect(new Set([k, trashPurgeRequestKey('a1', 2, 'lee', 'idem'), trashPurgeRequestKey('a1', 3, 'kim', 'idem'), trashPurgeRequestKey('a1', 2, 'kim', 'idem2')]).size).toBe(4);
+    expect(() => trashPurgeRequestKey('a1', 2, '', 'idem')).toThrow();
+    expect(() => trashPurgeRequestKey('a1', 0, 'kim', 'idem')).toThrow();
+  });
+});
 
 describe('전체 검색 — 일치 규칙', () => {
   it('[BH-_shell-023] 2글자 이하는 앞부분 일치(대소문자 무시) · 3글자 이상은 포함', () => {

@@ -96,6 +96,25 @@ describe('stdJudge 엔터티 행 — entityTerms를 줄 때(F-711 · MD-54)', ()
   });
 });
 
+describe('엔터티에 신청 연결과 예외 표시가 함께 있을 때(TP3011-03)', () => {
+  const et: StdAlignTerm = { id: 't1', kind: 'entity-term', name: '고객', abbr: 'CUST_M', domainId: null, ver: 1, status: 'active' };
+  const model = { entities: [E('e1', '고객', 'CUST_M', [])], relations: [], extra: { entities: { e1: { ex: true, exReason: '외부 표', reqDoc: 'D1' } } } };
+  const run = (step: string, entityTerms?: StdAlignTerm[]) =>
+    stdJudge(model, { entries: [] }, { policy, docs: { D1: { step, items: [{ kind: 'entity-term', name: '고객' }] } }, ...(entityTerms ? { entityTerms } : {}) }).map((r) => `${r.st}/${r.code}`);
+
+  it('[F-711] 판정 행은 신청 먼저 — 목업 app.js stdJudge 1898줄(신청이 연결되면 다른 것보다 먼저 행), entityTerms가 있든 없든 같다', () => {
+    for (const terms of [undefined, [et]]) {
+      expect(run('da', terms)).toEqual(['req/T-WAIT']);
+      expect(run('done', terms)).toEqual(['ok/T-DONE']);
+      expect(run('rejected', terms)).toEqual(['comb/T-ENDED']);
+    }
+  });
+
+  it('[F-711] 준수율은 예외 먼저 — 목업 app.js entComp 1830줄', () => {
+    expect(complianceOf(model as DdlModel, {})).toMatchObject({ ex: 1, req: 0, bad: 0 });
+  });
+});
+
 describe('modelCheckHead — 머리 ‘신청 전 풀 것 n · 경고 n’(BH-model-525)', () => {
   const model = (phys: string): ModelCheckModel => ({ entities: [E('e1', '고객', phys, [A('a1', '고객번호', 'CUST_NO', 'V', 10, { pk: true, nn: true, desc: '고객을 구분하는 번호입니다' })], { desc: '고객의 기본 정보를 담습니다' })], relations: [] });
 

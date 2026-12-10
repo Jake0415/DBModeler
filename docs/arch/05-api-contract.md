@@ -162,11 +162,11 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 
 | operation | 경로 | 표시 | 핵심 규칙 |
 |---|---|---|---|
-| `modelVersionsPurgeTrash` | `POST …/versions/{ver}/trash/purge` | model.edit | 완전히 지우기 — 화면이 본 항목 id 전부(`itemIds`)가 지금 묶음과 같을 때만. 다르면 409(`changed` · `gone`)로 아무것도 지우지 않음. Idempotency-Key |
+| `modelVersionsPurgeTrash` | `POST …/versions/{ver}/trash/purge` | model.edit | 완전히 지우기 — 화면이 본 항목 키 전부(`itemKeys` — domain `trashItemKey`, 속성은 소속 엔터티 id 포함)가 지금 묶음과 같을 때만. 다르면 409(`changed` · `gone`)로 아무것도 지우지 않음. Idempotency-Key — 같은 본문은 첫 결과, 다른 본문은 409 `CONFLICT_DUPLICATE`(근거 = 감사 after `fp`, rules `trashPurgeReplay`) |
 | `modelVersionsGetPhysBasis` · `modelVersionsReflectPhys` | `GET · POST …/versions/{ver}/phys-basis` | model.view · model.edit | 물리 반영 기준 읽기 · [물리에 반영] · 실행 취소(`undoTo`). `expectHash`로 그사이 바뀜 확인 |
 | `modelVersionsGetDictLinks` | `GET …/versions/{ver}/dict-links` | model.view | 사전에서 삭제된 용어 이름 · 엔터티 용어 물리명(화면의 연결 끊김 · 준수율) |
 | `modelVersionsListPeople` | `GET …/versions/{ver}/people` | model.view | 지운 사람 · 작업자 이름. id를 받지 않는다 |
-| `searchGlobal` | `GET /api/v1/search` | model.view | 결재 문서 5 · 모델 8, 묶음 하나는 커서로 다음 쪽. 볼 수 있는 문서 · 영역만 |
+| `searchGlobal` | `GET /api/v1/search` | model.view | 결재 문서 5 · 모델 8, 묶음 하나는 커서로 다음 쪽. 볼 수 있는 문서 · 영역만(쪽 제한 · `nextCursor` 계산 전에 거른다) |
 
 - **구현 전까지**: 두 조각은 서버 문서(`openapi.json`)에 아직 없다 — 앱 대조 시험이 읽지 않는 새 파일이라 011만 병합해도 시험이 그대로다. 014가 앱 문서 · `api:export` · `api:generate`까지 한다. 이미 있는 응답에 더할 칸은 조각의 `x-adds-to`(표준 맞추기 행 · 머리, 시스템 `editorCount`) — 014가 그 조각과 앱 문서에 함께 옮긴다.
 - **문서를 고치는 둘**(완전히 지우기 · 물리에 반영)은 collab 내부 RPC(domain `COLLAB_EDIT_RPC_PATHS`)로 한다 — 형 · 파서는 `collab-edit.ts`.
@@ -195,5 +195,5 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - 2026-12-02 T-P1-02 수정 2(재리뷰 TP102-04 · 05): Path Item 참조 연쇄의 모든 자리에서 `$ref` + operation 병기 위반(§1 참조 행 · C12) · 하위를 거쳐 돌아오는 순환(재귀 스키마)도 순환으로 위반(§1 참조 행 · C11) — 재귀 스키마는 허용하지 않는다(기존 ‘순환 금지’ 그대로, 뜻만 분명히).
 - 2026-12-02 T-P1-F114(F-114 · F-112): 허용 목록 항목에 `method` · `path` 필수 — operationId · 메서드 · 경로 · 표시 넷을 대조(§1-1-1 · C10, 목록 모양 · 예시 갱신) · `webhooks` · `callbacks`가 있으면 ‘지원 전’으로 위반(C13 신설). 허용 목록 내용은 그대로(`authLogin` `@public` 하나, `POST /api/v1/auth/login`).
 - 2026-12-03 T-P1-02c: 허용 목록을 실제 문서 기준으로(@session 3건 추가 — 권한 영향 있음) · 실제 문서로 생성물 커밋 · `api:verify`(T5)를 루트 스크립트와 `ci`(build 뒤)에 이음(§4-2).
-- 2026-12-11 T-P3-011: 모델 · 판정 보강 · 전체 검색 조각(§4-4) — 허용 목록 · PERMS 변경 없음.
+- 2026-12-11 T-P3-011: 모델 · 판정 보강 · 전체 검색 조각(§4-4) — 허용 목록 · PERMS 변경 없음. 수정 1: 완전히 지우기 항목 키(`itemIds` → `itemKeys`) · 같은 키 재요청 근거(`fp`) · 지움 응답에서 항목 목록 뺌 · 검색 열람 필터 순서.
 - 2026-12-11 T-P3-701: 알림 · SSE · 결재 집계(§4-3) · 허용 목록 @session 5건 추가(`eventsSubscribe` · `notifyGetPrefs` · `notifyList` · `notifyMarkRead` · `notifySetPrefs` — 권한 영향 있음, PERMS 그대로).
