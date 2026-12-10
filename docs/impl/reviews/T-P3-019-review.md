@@ -69,3 +69,22 @@ E2E 기대 변경 BH ID — `BH-model-001`, `BH-model-005`, `BH-standardize-057`
 
 ### 조정자 판정
 - 높음 2(R2-01 남음 · R3-02 이번 수정의 회귀) → 막는 실패. 수정 3 뒤 원인 점검(D-092 덧붙임 8): 사양 모호 → 식별자 연결 규칙 확정 · 추정 규칙 삭제. 수정 4(high, specs/T-P3-019-fix4.md).
+
+## 재리뷰 4 (8940b427 · Sol high)
+
+치명 0 · 높음 3 · 중간 0 · 낮음 0
+
+- **TP3019-R4-01 · 높음** — 표준 맞추기에서 이름과 약어가 같은 테이블명 행과 속성 행을 함께 신청하면 수정 4부터 두 항목이 만들어집니다. BH-standardize-042는 한 항목을 요구하며, 승인 반영에서는 두 유형이 같은 사전 키를 써 두 번째 항목이 실패합니다. 신청 항목을 합칠 때 엔터티의 `ent`도 보존하세요. [standardize.html:453](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-019/docs/ux/mockups/standardize.html:453)
+- **TP3019-R4-02 · 높음** — 승인 띠를 연 뒤 모델에서 신청 반영을 실행 취소하면, 이름이 같은 행은 재검토를 통과하고 `reqDoc`이 없어도 적용 건수에 들어갑니다. BH-standardize-057에 맞춰 모델에서 실제 연결이 완료된 행으로 토스트 건수를 계산하세요. [standardize.html:488](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-019/docs/ux/mockups/standardize.html:488)
+- **TP3019-R4-03 · 높음** — 조회 가능한 보관 영역 B의 사본을 `area=A&snap=<B 문서>`로 열면, 현재 영역 값은 B가 되지만 트리 목록에서 B를 빼므로 `aria-current`가 사라집니다. BH-model-005와 트리 계획 §9.5에 맞춰 트리를 그리기 전에 조회 가능한 사본 영역을 트리 목록에도 반영하세요. [app.js:3021](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-019/docs/ux/mockups/assets/app.js:3021)
+
+- **TP3019-R3-01 남음** — 세 경로가 같은 `ent → termId` 정리 함수를 사용하며, 이 함수는 삭제된 용어나 식별자가 빠진 승인 문서의 신청 표시를 유지합니다. 시드는 `ent`를 기록하지만, 신청 묶음과 적용 집계에 위 지적이 남습니다.
+- **TP3019-R3-02 남음** — 같은 시스템의 활성 B에는 `aria-current`가 표시됩니다. 범위 밖 영역과 잘못된 `snap`의 기존 분기는 유지되며, 조회 가능한 보관 B에는 위 지적이 남습니다.
+- **followup 후보** — 자동분석은 같은 제안명으로 행을 묶을 때 속성 행이 먼저면 일반 용어로 분류해, 함께 묶인 테이블명 행의 `ent`를 누락합니다. [term-wizard.html:680](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-019/docs/ux/mockups/term-wizard.html:680)
+- **followup 후보** — `term` 필드가 없는 기존 작업본을 읽을 때 이름과 물리명으로 연결을 복원하는 경로가 신청 중 엔터티에도 적용됩니다. [app.js:1808](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-019/docs/ux/mockups/assets/app.js:1808)
+
+`outcome: failed` · 지정 diff를 정적으로 검토했습니다. E2E는 실행하지 않았습니다.  
+E2E 기대 변경 — `BH-model-001`, `BH-model-005`, `BH-standardize-057`
+
+### 조정자 판정
+- 높음 3(R4-01 이번 수정의 회귀 · R4-02 토스트 건수 남음 · R4-03 보관 영역 트리 남음) → 마지막 수정 5(high, specs/T-P3-019-fix5.md). 재리뷰 5 뒤 남는 것은 조정자 결정(채택 · 범위 축소). followup 후보 2 → F-883 · F-884.

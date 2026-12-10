@@ -22,3 +22,18 @@ F-836 생성물은 활성 32건·`fixme` 52건을 유지합니다. F-835의 과�
 
 ### 조정자 판정
 - 높음 3 → 수정 1(docs/impl/specs/T-P3-025-fix1.md, 조정자 추가 1건 — includeSlow 관문 판정).
+
+## 재리뷰 1 (66402f53 · Sol medium)
+
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+
+- **TP3025-01 고쳐짐** · `s18-first-standardize.spec.ts:539` — 적용 창이 뜨면 `gaps`에 기록되어 최종 단언이 실패한다. 두 경로가 모두 30초 안에 나타나지 않으면 `Promise.any`가 거절되고 `none` 단언에서 실패한다.
+- **TP3025-02 고쳐짐** · `std-import-g6b14-b.spec.ts:596`, `req-g6b16-c.spec.ts:232` — 070은 첫 클릭 전에 B의 새 물리명이 최신 판정에 반영되기를 기다린다. ST-R07은 `표준 ≥ 1` → `사전에 있음 0` → `#head-stale` 숨김 순으로 기다린 뒤 두 칩을 재확인한다. D-093에서 실패한 단언의 기대값은 그대로다.
+- **TP3025-03 고쳐짐** · `scripts/trace-test.mjs:62`, `scripts/trace-check.mjs:193` — 시작 `git status` 실패는 즉시 중단한다. 실행 기록의 Git 오류는 `meta.gitErrors`에 남아 end 관문을 막는다. G6·G7은 메타가 없거나 이전 기록에 `includeSlow: true`가 없어도 실패한다.
+- **TP3025-R1-01 followup 후보** · `std-import-g6b14-b.spec.ts:607` — 두 번째 클릭 뒤 `완료` 단언이 연속으로 중복된다. 한 번만 확인하면 된다.
+- **TP3025-R1-02 followup 후보** · `scripts/test/trace-test-git.test.ts:13` — Git 실패·실행 오류와 느린 시험 설정의 참·거짓·누락은 헬퍼 단위 시험으로 덮는다. 시작 중단, 메타 기록, 메타 파일이 없는 end 관문은 호출부까지 연결하는 시험으로 보강할 수 있다.
+
+`a7f79773..66402f53`과 관련 기록을 정적으로 검토했다. 시험 미실행. **outcome `succeeded`**.
+
+### 조정자 판정
+- 통과. followup 후보 R1-01 · 02 → F-880 · F-881.
