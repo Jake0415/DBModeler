@@ -28,3 +28,16 @@
 
 ### 조정자 판정
 - R1-01은 이번 수정(작업본 ctx.items 집계)이 사본 보기에 만든 회귀(높음) → 막는 실패. 수정 2.
+
+## 재리뷰 2 (gpt-6.2-sol · medium, 수정 2 3cc91e97)
+
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과  
+TP3024-R1-01 · TP3024-01 고쳐짐. [SystemView.tsx:34](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-024/apps/web/src/pages/model/system/SystemView.tsx:34)는 사본 보기에서 현재 버전의 서버 집계를, 작업본에서 `ctx.items`의 참조 제외 엔터티 수를 표시합니다. 목업 `model.html:2713`과 일치합니다.  
+[model-confirm-wire.test.ts:435](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-024/apps/web/test/model-confirm-wire.test.ts:435)는 서버 집계 5개, 사본 2개, 작업본 1개를 설정하고 두 화면에 각각 5개와 1개가 표시되는지 확인해 집계 경로를 구분합니다.  
+TP3024-02 · TP3024-03 고쳐짐. 재리뷰 1의 판정을 유지합니다.  
+TP3024-04 남음 · 기존 followup F-989(미준수 수 시험).  
+TP3024-05 남음 · 기존 followup F-990(후보 등록 안내).  
+결과 `succeeded` · `ac4df012..3cc91e97` 정적 리뷰 기준, 시험 미실행.
+
+### 조정자 판정
+- 통과. 101 병합 G4 뒤 병합.
