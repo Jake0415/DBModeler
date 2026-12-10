@@ -747,6 +747,22 @@ describe('수정 1(TP3105) — skipped · 부분 저장 · 차례 저장 · 밀�
     expect(u.edits[0]).toEqual({ n: 1, values: { name: '용어 0' } });
   }, 30_000);
 
+  it('[TP3106-R1-03][BH-excel-import-125] 1000행씩 저장하다 둘째 요청이 409(다른 탭 변경)면 저장된 n행 안내 + 충돌 안내, 저장 표시는 일부 저장', async () => {
+    const N = 1500;
+    const f = setup('tmod', (x) => (x.rows = many(N, () => true)));
+    await toReview(N);
+    f.fixAnswer = [null, null, null, { status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: '그사이 바뀜', detail: { rev: 9 } } }];
+    await openFr(' ');
+    await waitFor(() => expect($('#fr-go')!.textContent).toBe('1500칸 바꾸기'));
+    fireEvent.click($('#fr-go')!);
+    await waitFor(() => expect(toasts()).toContain('다른 탭에서 바뀌었습니다('));
+    expect(toasts()).toContain('1500행 중 1000행만 저장했습니다 — 나머지 500행은 저장하지 않았습니다');
+    expect(toasts()).not.toContain('이 탭의 내용은 저장하지 않았습니다');
+    expect(toastBtn('새로고침')).toBeTruthy();
+    expect($('#saved')!.textContent).toBe('일부 저장(1000행) · 다른 탭 변경');
+    expect($('#undo-btn')!.textContent).toBe('되돌리기 (1)');
+  }, 30_000);
+
   it('[TP3105-03][BH-excel-import-090] 사유 저장과 다른 고치기가 겹쳐도 차례로 보낸다(If-Match 충돌 없음)', async () => {
     const f = setup();
     await toReview();

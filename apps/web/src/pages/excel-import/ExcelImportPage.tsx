@@ -1,13 +1,15 @@
 /**
  * 사전 엑셀 일괄(SC-13) 1 ~ 4단계 — 목업 docs/ux/mockups/excel-import.html. 경로 /excel-import[?kind=단어|도메인|용어|코드][&mode=init].
  * ① 방식 · 종류 → ② 올리기(형식 · 20MB는 화면, 10만 행은 서버) → [열 매핑 확인] = 올리기(202) · 머리글 읽기 → ③ 열 매핑(공용 mapHeaders 미리보기)
- * → [검증 시작] = (바꾼 매핑이면 PUT mapping) + 묶음 폴링(DICT_BATCH_POLL_MS) → ④ 진행률 → ready면 ⑤ 자리(분류 건수 · 첫 쪽 표). ⑤ 보정 · ⑥ 신청은 다음 작업(T-P3-105 · 106).
+ * → [검증 시작] = (바꾼 매핑이면 PUT mapping) + 묶음 폴링(DICT_BATCH_POLL_MS) → ④ 진행률 → ready면 ⑤ 결과 검토 · 보정(ReviewStep — T-P3-105) → ⑥ 신청(SubmitView · 바구니로 보내기 — T-P3-106).
+ * 주소: ?resume={묶음 ID · UP-번호}(이어서 작업 · 신청된 묶음 열람) · ?verify=(반영본 확인) · ?step=(예시) — 배너 · 조회 전용은 submitRules entryBanner · roReasonOf.
  * 권한: 화면 · 올리기 dict.view(경로 가드), 고치기 · 신청 dict.request(canNow — 없으면 조회 전용 배너, 신청 쪽 단추 숨김).
  */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { Navigate, useLocation } from 'react-router';
-import { DICT_BATCH_HEADER_SPECS, DICT_BATCH_POLL_MS, type DictBatchKind, type DictBatchMode, type DictRowValues } from '@neodb/domain';
+import { Navigate, useLocation, useNavigate } from 'react-router';
+import { DICT_BATCH_HEADER_SPECS, DICT_BATCH_NO_RE, DICT_BATCH_POLL_MS, type DictBatchKind, type DictBatchMode, type DictRowValues } from '@neodb/domain';
 import { mapHeaders, type HeaderSpec } from '@neodb/rules';
+import type { Me } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
 import { canNow } from '../../session/access';
 import { authRedirect } from '../../session/authRedirect';
@@ -63,19 +65,52 @@ import {
   type FileProblem,
   type XStep,
 } from './excelRules';
-import type { DictBatch, HeaderMapLite } from './types';
+import type { DictBatch, DictBatchDetail, HeaderMapLite } from './types';
 import { ReviewStep } from './ReviewStep';
+import { Rich, SubmitView, useSubmitData } from './SubmitStep';
+import {
+  BASKET_EMPTY,
+  REVALIDATED,
+  SAVED_ACTOR,
+  SAVED_TAB,
+  actorChangedToast,
+  basketRows,
+  basketToast,
+  changedToast,
+  entryBanner,
+  roReasonOf,
+  staleBanner,
+  submitBlock,
+  submitLabel,
+  summary,
+  tabChangedToast,
+  tabChangedPartToast,
+  savedPart,
+  ACTOR_GONE,
+  type Entry,
+} from './submitRules';
+import { useDictCtx } from '../dictionary/request/ctx';
+import { addRows } from '../dictionary/request/basket';
+import { updateBasketNow } from '../dictionary/request/basketStore';
+import { useQueryClient } from '@tanstack/react-query';
+import { actorRefused, holdActorChange } from '../../session/actor';
+import { identityOf, ME_QUERY_KEY } from '../../session/sessionIdentity';
+import { pageReload } from '../../shell/reload';
 import './excel-import.css';
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-/** 문구 안 <b>…</b>만 굵게(HTML로 넣지 않음) */
-function Rich({ text }: { text: string }) {
-  const parts = text.split(/<b>(.*?)<\/b>/g);
-  return (
-    <>
-      {parts.map((p, i) => (i % 2 ? <b key={i}>{p}</b> : <Fragment key={i}>{p}</Fragment>))}
-    </>
-  );
+const RELOAD = { label: '새로고침', fn: () => pageReload.run() };
+/** 주소의 들어온 길(목업 466 ~ 508줄) — 빈 ?resume= · ?verify=는 ‘(빈 값)’(없는 ID), ?step=은 예시. 묶음을 읽기 전이면 null */
+function entryOfUrl(sp: URLSearchParams): Entry | null {
+  const id = sp.has('resume') ? sp.get('resume') : sp.has('verify') ? sp.get('verify') : null;
+  if (id === '') return { kind: 'missing', id: '(빈 값)' };
+  if (id !== null) return null;
+  return sp.has('step') ? { kind: 'demo' } : { kind: 'new' };
+}
+/** ?step=n → 1 ~ 6(그 밖이면 1) */
+function demoStep(sp: URLSearchParams): XStep {
+  const n = parseInt(sp.get('step') ?? '1', 10);
+  return (n >= 1 && n <= 6 ? n : 1) as XStep;
 }
 const hasFiles = (e: { dataTransfer: DataTransfer | null }) => !!e.dataTransfer && [...(e.dataTransfer.types ?? [])].includes('Files');
 
@@ -83,6 +118,7 @@ export function ExcelImportPage() {
   useDocTitle(`${TITLE} · NeoDB`);
   const api = useApi();
   const port = useMemo(() => dictBatchPort(api), [api]);
+  const qc = useQueryClient();
   const me = useMeData();
   const today = useToday();
   const toast = useToast();
@@ -90,13 +126,42 @@ export function ExcelImportPage() {
   const uploadIdem = useIdempotency();
   const sp = new URLSearchParams(loc.search);
 
+  const navigate = useNavigate();
+  const submitIdem = useIdempotency();
+  const revalIdem = useIdempotency();
+
+  /* ---- 들어온 길(새 업로드 · 예시 · 이어서 작업 · 반영본 확인) ---- */
+  const [entry, setEntry] = useState<Entry | null>(() => entryOfUrl(sp));
+
   /* ---- 권한 ---- */
-  const canWrite = canNow(me, 'dict.request', today);
+  /** 역할 권한(사전 신청) — 조회 전용 배너(BH-135)는 이것으로 */
+  const canReq = canNow(me, 'dict.request', today);
+  /** 이 화면에서 고치기 · 신청을 할 수 있나 — 예시 · 반영본 확인 · 신청된 묶음 · 다른 사람 것 · 없는 ID면 조회 전용(목업 canWrite 511줄) */
+  /**
+   * 사용자 바뀜 — 새로고침 전(BH-126 · TP3106-R2-01 ~ 03). 이 화면의 사용자 바뀜 처리는 모두 이 한 상태로 모은다:
+   * 알게 되면(셸 제자리 처리 · 신청 전 확인 · 나 계정 id 바뀜) 즉시 묶음 · 행 · 편집 상태 · 미리보기 · 고른 파일 · 최근 업로드를 비우고
+   * 안내 + [새로고침]만 남긴다. 새로고침할 때까지 업로드를 포함한 모든 쓰기를 막는다(goneRef — 그리기 전 클릭 · 늦은 응답도).
+   * note = 하단 저장 표시(‘저장 안 함 · 사용자 바뀜’ · ‘일부 저장(n행) · 사용자 바뀜’)
+   */
+  const [gone, setGone] = useState<{ name: string; note: string } | null>(null);
+  const goneRef = useRef(false);
+  /**
+   * 이 화면(묶음)을 연 계정 id — 새로고침할 때까지 바뀌지 않는다. 판정은 **렌더 중 동기 계산 한 곳**(TP3106-R3-01):
+   * 지금 나 계정 id가 이것과 다르면 그 렌더부터 묶음 · 행 · 미리보기를 그리지 않고(안내 + [새로고침]만) 쓰기를 막는다 — 효과(비우기)를 기다리지 않는다
+   */
+  const [openedBy] = useState(me.id);
+  const idMoved = me.id !== openedBy;
+  // 쓰기 막음도 같은 렌더에서 — 이 렌더가 내리는 하위 화면의 정리 함수 · 늦은 응답이 보지 않게(goneRef는 되돌리지 않는다)
+  if (idMoved) goneRef.current = true;
+  const isGone = !!gone || idMoved;
+  const roWhy = isGone ? ACTOR_GONE : entry ? roReasonOf(entry, canReq) : RO_REASON;
+  const canWrite = !!entry && !roWhy;
   const viewAll = canNow(me, 'excel.viewall', today);
 
   /* ---- 상태 ---- */
-  const [cur, setCurState] = useState<XStep>(1);
-  const curRef = useRef<XStep>(1);
+  // 예시(?step=n)는 요청한 단계로 연다(목업 cur = parseInt(step) — BH-134, TP3106-01)
+  const [cur, setCurState] = useState<XStep>(() => (entry?.kind === 'demo' ? demoStep(sp) : 1));
+  const curRef = useRef<XStep>(cur);
   const setCur = (s: XStep) => {
     curRef.current = s;
     setCurState(s);
@@ -114,7 +179,9 @@ export function ExcelImportPage() {
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState<string | null>(null);
   const [redirect, setRedirect] = useState<string | null>(null);
-  const [recent, setRecent] = useState<DictBatch[] | null>(null);
+  /** 최근 업로드 + 받은 범위(전체 보기였나) — 지금 권한(viewAll)과 다른 범위로 받은 목록은 그리지 않는다(권한 회수 때 남의 묶음이 남지 않게, TP3106-R4-02) */
+  const [recentOf, setRecent] = useState<{ all: boolean; items: DictBatch[] } | null>(null);
+  const recent = recentOf && recentOf.all === viewAll ? recentOf.items : null;
   const fileIn = useRef<HTMLInputElement>(null);
   const pollGen = useRef(0);
   const mounted = useRef(true);
@@ -124,21 +191,36 @@ export function ExcelImportPage() {
     return () => {
       mounted.current = false;
       pollGen.current++;
+      // 진행 중인 신청 전 계정 확인 — 떠난 뒤 늦은 응답이 아무것도 바꾸지 않게 끊는다(TP3106-R3-02)
+      meCheck.current?.abort();
+      meCheck.current = null;
     };
   }, []);
+  /** 응답을 받아 이어 갈 수 있나 — 화면을 떠났거나 사용자가 바뀌었으면(새로고침 전) 버린다 */
+  const live = () => mounted.current && !goneRef.current;
   /** 지금 고른 파일 · 종류 · 방식 — 늦게 온 올리기 응답을 가려낸다(TP3104-04) */
   const nowRef = useRef({ file, kind, mode });
   nowRef.current = { file, kind, mode };
   const [cancelling, setCancelling] = useState(false);
-  /** 저장된 묶음(검증을 마친 임시 저장) — 방식 · 종류를 바꾸지 않는다 */
-  const saved = batch && batch.status === 'ready' ? batch : null;
+  /** 저장된 묶음(검증을 마친 임시 저장 · 신청된 묶음 열람) — 방식 · 종류를 바꾸지 않는다 */
+  const saved = batch && (batch.status === 'ready' || batch.status === 'submitted') ? batch : null;
+  /** 검증 뒤 기준이 바뀜(GET 묶음 stale — 다시 검증 배너 BH-136) · 신청 409 DICT_BATCH_CHANGED(BH-122) */
+  const [stale, setStale] = useState<DictBatchDetail['stale']>(null);
+  const [staleHit, setStaleHit] = useState(false);
+  /** 저장 표시 덮어쓰기 — ‘저장 안 함 · 다른 탭 변경’ · ‘저장 안 함 · 사용자 바뀜’(BH-125 · 126) */
+  const [savedNote, setSavedNote] = useState<string | null>(null);
+  /** 다시 검증 뒤 5단계 행 · 6단계 계획을 새로 읽는다 */
+  const [reload, setReload] = useState(0);
+  const [why6, setWhy6] = useState('');
+  const [ack6, setAck6] = useState(false);
+  const [revalidating, setRevalidating] = useState(false);
 
   /* ---- 최근 업로드 ---- */
   useEffect(() => {
     let live = true;
     void port.list(viewAll ? 'all' : 'me', 4).then((r) => {
       if (!live) return;
-      setRecent(r.ok ? r.data.items.slice(0, 4) : []);
+      setRecent({ all: viewAll, items: r.ok ? r.data.items.slice(0, 4) : [] });
     });
     return () => {
       live = false;
@@ -299,11 +381,22 @@ export function ExcelImportPage() {
   };
   /** 올리기(202) — 실패면 배너 · 공통 화면, 성공이면 묶음 */
   const upload = async (): Promise<DictBatch | null> => {
-    if (!file) return null;
+    // 사용자 바뀜 — 새로고침 전에는 남은 파일을 새 계정으로 올리지 않는다(TP3106-R2-03)
+    if (!file || goneRef.current) return null;
+    // 예시 화면은 아무것도 저장하지 않는다 — 올리기(묶음 만들기)도 보내지 않는다(TP3106-01)
+    if (entry?.kind === 'demo') {
+      toast(`조회 전용 — ${roWhy}`, 'info');
+      return null;
+    }
     const key = uploadIdem.key(JSON.stringify([file.name, file.size, file.lastModified, kind, mode]));
     const r = await port.upload({ file, kind, mode, idempotencyKey: key });
     uploadIdem.settle(r);
-    if (!mounted.current) return null;
+    if (!live()) return null;
+    // 행위자 거절(사용자 불일치) — 고른 파일을 비워 [다음]으로 다시 올리지 못하게 한다. 안내 · 계정 다시 확인은 셸(제자리 처리 → 사용자 바뀜 상태)이 한다(TP3106-R2-03)
+    if (actorRefused(r)) {
+      setFile(null);
+      return null;
+    }
     // 기다리는 사이 파일 · 종류 · 방식을 바꿨으면 그 응답은 버린다
     const now = nowRef.current;
     if (now.file !== file || now.kind !== kind || now.mode !== mode) return null;
@@ -326,7 +419,7 @@ export function ExcelImportPage() {
       const gen = ++pollGen.current;
       for (;;) {
         const r = await port.get(id);
-        if (gen !== pollGen.current || !mounted.current) return null;
+        if (gen !== pollGen.current || !live()) return null;
         if (!r.ok) {
           if (!handleAuthRef.current(r.status, r.error)) toast(failureSentence('검증 상태를 받지 못했습니다', r.error), 'danger');
           return null;
@@ -334,7 +427,7 @@ export function ExcelImportPage() {
         onTick(r.data.batch, r.data.headerMap);
         if (r.data.batch.status === 'failed' || until(r.data.batch, r.data.headerMap)) return { b: r.data.batch, h: r.data.headerMap };
         await sleep(DICT_BATCH_POLL_MS);
-        if (gen !== pollGen.current || !mounted.current) return null;
+        if (gen !== pollGen.current || !live()) return null;
       }
     },
     [port, toast],
@@ -386,8 +479,322 @@ export function ExcelImportPage() {
       return;
     }
     setCur(5);
+    // 새 업로드도 이 묶음을 주소에 둔다 — [새로고침] · 다시 열기가 같은 묶음(이어서 작업)으로 온다(TP3106-03)
+    if (entry?.kind === 'new') navigate(`${loc.pathname}?resume=${encodeURIComponent(res.b.id)}`, { replace: true });
     toast(doneToast(res.b.no), 'info');
   };
+  /* ---- 이어서 작업 · 반영본 확인(?resume= · ?verify=) — 묶음을 한 번 읽어 단계 · 배너를 정한다(목업 466 ~ 528줄) ---- */
+  /** 업로드 번호(UP-…)면 업로드 이력 쪽을 넘겨 찾는다(계약에 번호로 여는 길이 없음) — 없거나 볼 수 없으면 null */
+  const findBatch = async (id: string): Promise<DictBatchDetail | null> => {
+    let uid = id;
+    if (DICT_BATCH_NO_RE.test(id)) {
+      let cursor: string | null = null;
+      let hit: string | null = null;
+      for (let i = 0; i < 50 && !hit; i++) {
+        const l = await port.listPage(viewAll ? 'all' : 'me', cursor, 200);
+        if (!l.ok) {
+          handleAuthRef.current(l.status, l.error);
+          return null;
+        }
+        hit = l.data.items.find((x) => x.no === id)?.id ?? null;
+        cursor = l.data.nextCursor;
+        if (!cursor) break;
+      }
+      if (!hit) return null;
+      uid = hit;
+    }
+    const g = await port.get(uid);
+    if (g.ok) return g.data;
+    if (g.status !== 404 && !handleAuthRef.current(g.status, g.error)) toast(failureSentence('업로드를 열지 못했습니다', g.error), 'danger');
+    return null;
+  };
+  const openedRef = useRef(false);
+  useEffect(() => {
+    if (openedRef.current || entry) return;
+    openedRef.current = true;
+    const verify = !sp.has('resume');
+    const id = (verify ? sp.get('verify') : sp.get('resume')) ?? '';
+    void (async () => {
+      const d = await findBatch(id);
+      if (!live()) return;
+      const b = d?.batch;
+      // 취소 · 실패한 묶음은 이어서 할 것이 없다 — 없는 ID와 같게(아무것도 저장하지 않음)
+      if (!d || !b || b.status === 'discarded' || b.status === 'failed') return setEntry({ kind: 'missing', id });
+      setBatch(b);
+      setKind(b.kind);
+      setMode(b.mode);
+      if (d.headerMap) setHm(d.headerMap);
+      if (verify) {
+        setEntry({ kind: 'verify', b });
+        setCur(5);
+        return;
+      }
+      setEntry({ kind: 'resume', b, mine: b.by === me.id });
+      setStale(d.stale);
+      if (b.status === 'reading') {
+        setCur(4);
+        await validate(b);
+        return;
+      }
+      setCur(5);
+    })();
+    // 처음 한 번만(주소로 들어온 길)
+  }, []);
+
+  /* ---- 다시 검증(BH-136 · 137) — 고친 값은 두고 현재 기준으로 다시 판정 ---- */
+  const revalidate = async () => {
+    const b = saved;
+    if (!b || revalidating || !canWrite || goneRef.current) return;
+    setRevalidating(true);
+    try {
+      const r = await port.revalidate(b.id, b.rev, revalIdem.key(`${b.id}:${b.rev}`));
+      revalIdem.settle(r);
+      if (!live()) return;
+      if (!r.ok) {
+        if (!actorRefused(r) && !handleAuth(r.status, r.error)) toast(failureSentence('다시 검증하지 못했습니다', r.error), 'danger');
+        return;
+      }
+      setBatch(r.data);
+      const res = await poll(r.data.id, (x) => x.status !== 'reading', (x) => setBatch(x));
+      if (!res || res.b.status !== 'ready') return;
+      setStale(null);
+      setStaleHit(false);
+      setReload((n) => n + 1);
+      toast(REVALIDATED, 'success');
+    } finally {
+      if (mounted.current) setRevalidating(false);
+    }
+  };
+
+  /* ---- 6단계 신청 · 바구니로 보내기 ---- */
+  const sub6 = useSubmitData(port, saved, cur === 6 && canWrite, reload, (f) => {
+    if (!handleAuth(f.status, f.error)) toast(failureSentence('신청 계획을 받지 못했습니다', f.error), 'danger');
+  });
+  const sum6 = useMemo(() => (sub6 ? summary(kind, sub6.rows) : null), [sub6, kind]);
+  const staleNow = (!!stale && canWrite) || staleHit;
+  const block6 = sub6 && sum6 ? submitBlock({ stale: staleNow, unuseNoWhy: sum6.unuseNoWhy, n: sum6.sub + sum6.unuse, warnN: sum6.warn.length, acked: ack6, server: sub6.plan.blocks, why: why6 }) : '';
+  const isDa = canNow(me, 'appr.da', today);
+  const canSettings = canNow(me, 'settings', today);
+  const dctx = useDictCtx(!(cur === 6 && canWrite));
+  const final6 = dctx?.linePreview ? dctx.linePreview.final : null;
+  const [selfAppr, setSelfAppr] = useState<boolean | null>(null);
+  // 자기 승인 허용 여부 — 결재 정책은 설정 권한만 읽는다(못 읽으면 기본값 허용 문구)
+  useEffect(() => {
+    if (cur !== 6 || !isDa || !canSettings) return;
+    let live = true;
+    void api.call('approvalsGetPolicy', {}).then((r) => {
+      if (live && r.ok) setSelfAppr(r.data.selfAppr);
+    });
+    return () => {
+      live = false;
+    };
+  }, [cur, isDa, canSettings, api]);
+  /** 사용자 바뀜 전에 이미 저장된 행 수(부분 저장) — 셸이 계정을 다시 확인해 넘겨 주면 저장 표시에 쓴다 */
+  const actorPart = useRef(0);
+  /** 사용자 바뀜 안내 토스트는 한 번만(셸 제자리 처리 · 신청 전 확인이 겹쳐도) */
+  const goneSaid = useRef(false);
+  /** 이전 계정의 상태를 비웠나(한 번만) — 쓰기 막음(goneRef)은 렌더 중에도 켜지므로 따로 센다 */
+  const goneCleared = useRef(false);
+  /**
+   * 사용자 바뀜 — 새로고침 전 상태로(BH-126 · TP3106-R2-01). 즉시 쓰기를 막고(goneRef) 폴링을 멈춘 뒤 이전 계정의 묶음 · 행 · 편집 상태 ·
+   * 열 매핑 미리보기 · 예시 값 · 고른 파일 · 최근 업로드를 비운다 — 그리기는 안내 + [새로고침]만(excel.viewall이 없는 새 계정에 남의 묶음이 드러나지 않게).
+   * say = 토스트 안내(셸 제자리 처리 · 신청 전 확인). 나 계정 id가 바뀐 것만 본 경우(셸이 첫 화면으로 옮기는 중일 수 있음)는 토스트 없이 화면만.
+   */
+  const enterGone = (who: { name: string }, say: boolean) => {
+    if (say && !goneSaid.current) {
+      goneSaid.current = true;
+      toast(actorChangedToast(who.name), 'danger', [RELOAD]);
+    }
+    goneRef.current = true;
+    if (goneCleared.current) return;
+    goneCleared.current = true;
+    pollGen.current++;
+    setGone({ name: who.name, note: actorPart.current ? savedPart(actorPart.current, '사용자 바뀜') : SAVED_ACTOR });
+    actorPart.current = 0;
+    setBatch(null);
+    setHm(null);
+    setOv({});
+    setExample({});
+    setFile(null);
+    setFerr(null);
+    setRecent(null);
+    setStale(null);
+    setStaleHit(false);
+    setWhy6('');
+    setAck6(false);
+    setHint5('');
+    setSavedNote(null);
+  };
+  const enterGoneRef = useRef(enterGone);
+  enterGoneRef.current = enterGone;
+  /**
+   * 신청 · 바구니로 보내기 전 — 다른 탭에서 계정이 바뀌었으면 사용자 바뀜 상태로(BH-126 — 목업 liveRoleChanged). true면 보내지 않는다.
+   * 이 확인은 공용 나 캐시를 직접 바꾸지 않는다(TP3106-R3-02): 바뀜을 알면 이 화면을 잠그고 나 조회를 무효화해, 계정 전환(D-056 — 나 밖 캐시 비움 ·
+   * epoch)은 세션 확인 한 곳(useMe → applyIdentity)이 한다. 같은 id의 역할 · 범위 변경도 같은 길로 맞춘다(TP3106-R4-02).
+   * 화면을 떠나면 진행 중인 확인을 취소하고(meCheck) 늦은 응답은 버린다.
+   */
+  const meCheck = useRef<AbortController | null>(null);
+  const actorMoved = async (): Promise<boolean> => {
+    if (goneRef.current) return true;
+    meCheck.current?.abort();
+    const ac = new AbortController();
+    meCheck.current = ac;
+    // 끊기면(화면을 떠남) 던진다 — 보내지 않는다
+    const r = await api.call('authGetMe', { signal: ac.signal }).catch(() => null);
+    if (!r || ac.signal.aborted || !mounted.current || goneRef.current) return true;
+    if (meCheck.current === ac) meCheck.current = null;
+    if (!r.ok) {
+      // 확인 실패(401 등) — 세션 확인 갈래(로그인 · 오류 화면)로 넘긴다. 보낼 요청은 그대로 진행해 제 실패 처리를 한다
+      void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
+      return false;
+    }
+    if (r.data.id !== openedBy) {
+      enterGone(r.data, true);
+      void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
+      return true;
+    }
+    // 정체 서명(id · 역할 · 담당 시스템 · 구분 — 공용 처리와 같은 비교)까지 같으면 그대로 보낸다
+    if (identityOf(r.data) === identityOf(qc.getQueryData<Me>(ME_QUERY_KEY) ?? me)) return false;
+    // 같은 계정인데 역할 · 범위가 바뀜 — 공용 세션 재확인(useMe → applyIdentity)을 마친 뒤 새 역할로 다시 판정한다(TP3106-R4-02)
+    await qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
+    if (!mounted.current || goneRef.current) return true;
+    const st = qc.getQueryState<Me>(ME_QUERY_KEY);
+    // 재확인 실패 — 세션 확인 갈래(로그인 · 오류 화면)로 간다
+    if (!st?.data || st.status === 'error') return true;
+    if (st.data.id !== openedBy) {
+      enterGone(st.data, true);
+      return true;
+    }
+    if (canNow(st.data, 'dict.request', today)) return false;
+    toast(`조회 전용 — ${RO_REASON}`, 'info');
+    return true;
+  };
+  /** 다른 탭에서 이 묶음이 바뀜(BH-125) — 지금 상태를 읽어 알린다 */
+  const tabChanged = async (b: DictBatch, part?: { n: number; head: string }) => {
+    const g = await port.get(b.id);
+    if (!live()) return;
+    const st = g.ok ? g.data.batch.state : b.state;
+    // 앞 요청이 저장된 부분 저장이면 저장된 행 안내와 충돌 안내를 함께, 저장 표시도 실제대로(TP3106-R1-03)
+    toast(part ? tabChangedPartToast(part.head, b.no, st) : tabChangedToast(b.no, st), 'danger', [RELOAD]);
+    setSavedNote(part ? savedPart(part.n, '다른 탭 변경') : SAVED_TAB);
+  };
+  /** 5단계 저장 충돌(행 저장 · 사용 중지 사유) — 사용자 바뀜 · 다른 탭 변경 안내와 하단 저장 표시(BH-125 · 126, TP3106-05) */
+  const saveConflict = (r: { status: number; error: { code: string; message: string } }, part?: { n: number; head: string }): boolean => {
+    if (actorRefused(r)) {
+      // 사용자 바뀜 안내 · [새로고침]은 셸이 계정을 다시 확인한 뒤 이 화면이 낸다(holdActorChange). 여기서는 저장된 행만 알린다
+      actorPart.current = part?.n ?? 0;
+      if (part) toast(part.head, 'danger');
+      setSavedNote(part ? savedPart(part.n, '사용자 바뀜') : SAVED_ACTOR);
+      return true;
+    }
+    const code = String(r.error.code);
+    if (r.status === 409 && saved && (code === 'CONFLICT_STALE_REVISION' || code === 'CONFLICT_STATE' || code === 'DICT_BATCH_CHANGED')) {
+      void tabChanged(saved, part);
+      return true;
+    }
+    return false;
+  };
+  /**
+   * 이 화면이 보낸 쓰기가 행위자 거절이고 셸이 다시 확인해 계정이 바뀌었으면(BH-126 — 목업 staleRoleToast):
+   * 첫 화면으로 옮기지 않고 사용자 바뀜 상태로(안내 + [새로고침]만). 셸은 시작 화면 = 지금 화면(이 등록)일 때만 넘긴다(TP3106-R2-02).
+   * 화면을 떠나면 등록을 끊는다(effect 정리). 세션 전환(나 밖 캐시 비움 · epoch 올림)은 셸이 그대로 한다(TP3106-R1-02)
+   */
+  useEffect(
+    () =>
+      holdActorChange((who) => {
+        if (mounted.current) enterGoneRef.current(who, true);
+      }),
+    [],
+  );
+  /**
+   * 나 계정 id가 이 화면을 연 계정과 달라지면 이전 계정의 상태(묶음 · 행 · 편집 · 미리보기 · 폴링)를 비운다(TP3106-R2-01).
+   * 그리기 · 쓰기 막음은 이 효과를 기다리지 않는다 — 렌더 중 판정(idMoved)이 그 렌더부터 한다(TP3106-R3-01). 여기서는 남은 상태 정리만
+   */
+  useEffect(() => {
+    if (idMoved) enterGoneRef.current(me, false);
+  }, [idMoved, me]);
+  /** [반영본 내려받기] — 반영 완료 묶음의 편집용 엑셀(계약 files/applied — TP3106-02) */
+  const downloadApplied = async () => {
+    const b = saved;
+    if (!b) return;
+    const r = await port.file(b.id, 'applied');
+    if (!live()) return;
+    if (!r.ok) {
+      if (!handleAuth(r.status, r.error)) toast(failureSentence('반영본을 내려받지 못했습니다', r.error), 'danger');
+      return;
+    }
+    const name = r.fileName ?? `${b.fileName.replace(/\.[^.]+$/, '')}_반영본.xlsx`;
+    saveBlob(r.data, name);
+    toast(`${name} 내려받았습니다 — 반영된 새 버전 · ID가 들어간 편집용 엑셀`, 'success');
+  };
+  const submit6 = async () => {
+    const b = saved;
+    if (!b || !sub6 || !sum6 || block6 || busy || !canWrite) return;
+    setBusy(true);
+    try {
+      if (await actorMoved()) return;
+      const body = { token: sub6.plan.token, why: why6.trim(), ackWarn: sum6.warn.length > 0 && ack6 };
+      const r = await port.submit(b.id, b.rev, body, submitIdem.key(JSON.stringify([b.id, b.rev, body])));
+      submitIdem.settle(r);
+      if (!live()) return;
+      if (r.ok) {
+        const d = r.data.docs[r.data.docs.length - 1];
+        navigate(d ? `/approvals?new=1&doc=${encodeURIComponent(d.id)}` : '/approvals');
+        return;
+      }
+      if (actorRefused(r)) {
+        setSavedNote(SAVED_ACTOR);
+        return;
+      }
+      if (handleAuth(r.status, r.error)) return;
+      const code = String(r.error.code);
+      const det = (r.error.detail ?? {}) as { what?: string; from?: number; to?: number };
+      if (code === 'DICT_BATCH_CHANGED' && (det.what === 'policy' || det.what === 'dict')) {
+        const msg = changedToast({ what: det.what, ...(det.from != null ? { from: det.from } : {}), ...(det.to != null ? { to: det.to } : {}) });
+        setStaleHit(true);
+        // 다시 검증 배너(BH-136)로 바로 이어지게 — 새로고침하지 않아도 [다시 검증](TP3106-03)
+        setStale({ what: det.what, msg });
+        toast(msg, 'danger', [RELOAD]);
+        return;
+      }
+      if (code === 'DICT_BATCH_CHANGED' || code === 'CONFLICT_STALE_REVISION' || code === 'CONFLICT_STATE') return void (await tabChanged(b));
+      toast(failureSentence('신청하지 않았습니다', r.error), 'danger');
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+  const toBasket = async () => {
+    const b = saved;
+    if (!b || !sub6 || !canWrite || busy) return;
+    setBusy(true);
+    try {
+      if (await actorMoved()) return;
+      const byRow = new Map(sub6.rows.filter((r) => r.r != null).map((r) => [r.r!, r] as const));
+      const rows = basketRows(b.kind, sub6.plan.items, byRow, b.fileName, b.no);
+      if (!rows.length) {
+        toast(BASKET_EMPTY, 'info');
+        return;
+      }
+      let a = 0;
+      let s = 0;
+      updateBasketNow(me.id, (now) => {
+        const x = addRows(now, rows);
+        a = x.added;
+        s = x.skipped + x.merged;
+        return x.basket;
+      });
+      if (a) {
+        const r = await port.basket(b.id, b.rev, a);
+        if (!live()) return;
+        if (r.ok) setBatch(r.data);
+        else if (!actorRefused(r) && !handleAuth(r.status, r.error)) toast(failureSentence('바구니로 보낸 건수를 기록하지 못했습니다', r.error), 'danger');
+      }
+      toast(basketToast(a, s), a ? 'success' : 'info', [{ label: '바구니 열기', fn: () => void navigate('/dictionary?basket=1') }]);
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+
   // 예시 값 — 행이 저장된 뒤(읽기를 마친 묶음)의 첫 행
   useEffect(() => {
     if (!batch || batch.status !== 'ready' || Object.keys(example).length) return;
@@ -428,7 +835,8 @@ export function ExcelImportPage() {
     setCur(cur === 5 ? 3 : ((cur - 1) as XStep));
   };
   const onNext = async () => {
-    if (busy || nextDisabled(cur, !!file)) return;
+    if (cur === 6) return void (await submit6());
+    if (busy || goneRef.current || nextDisabled(cur, !!file)) return;
     if (cur === 1) return setCur(2);
     if (cur === 2) {
       setBusy(true);
@@ -462,7 +870,7 @@ export function ExcelImportPage() {
           if (b.status !== 'ready' && b.status !== 'failed') return;
           // 미리보기와 같은 전체 매핑(서버 확정 + 지금 고친 열) — 서버는 요청 overrides만 적용하므로 새 선택만 보내면 앞서 고른 필수 열이 빠진다(TP3104-R2-01)
           const r = await port.mapping(b.id, b.rev, overridesBody(fullOv(ov)));
-          if (!mounted.current) return;
+          if (!live()) return;
           if (!r.ok) {
             if (!handleAuth(r.status, r.error)) toast(failureSentence('열 매핑을 저장하지 못했습니다', r.error), 'danger');
             return;
@@ -484,7 +892,7 @@ export function ExcelImportPage() {
   };
   /** [취소] — 서버가 이미 끝냈어도 취소를 보내고, 응답을 받은 뒤에만 알리고 돌아간다. 거절(409 · 403)이면 이유를 보이고 검증을 계속 지켜본다(TP3104-03) */
   const cancelValidate = async () => {
-    if (cancelling) return;
+    if (cancelling || goneRef.current) return;
     const b = batch;
     const back = () => {
       setCur(3);
@@ -495,7 +903,7 @@ export function ExcelImportPage() {
     if (!b || b.status === 'discarded') return back();
     setCancelling(true);
     const r = await port.discard(b.id, b.rev);
-    if (!mounted.current) return;
+    if (!live()) return;
     setCancelling(false);
     if (r.ok) return back();
     if (r.status !== 403 && handleAuth(r.status, r.error)) return;
@@ -507,7 +915,7 @@ export function ExcelImportPage() {
   /** [빈 양식] — 고른 종류의 빈 양식 XLSX(계약 dict-exports scope blank) */
   const downloadBlank = async () => {
     const r = await port.blank(kind);
-    if (!mounted.current) return;
+    if (!live()) return;
     if (!r.ok) {
       if (!handleAuth(r.status, r.error)) toast(failureSentence('빈 양식을 내려받지 못했습니다', r.error), 'danger');
       return;
@@ -518,6 +926,39 @@ export function ExcelImportPage() {
   };
 
   if (redirect) return <Navigate to={redirect} replace />;
+  // 사용자 바뀜 — 새로고침 전(BH-126 · TP3106-R2-01): 이전 계정의 묶음 ID · 파일 · 행 · 단계를 그리지 않는다. 안내 + [새로고침]과 저장 표시만
+  // 렌더 중 판정(idMoved)이 먼저 — 비우기 효과 전의 첫 렌더부터 안내만(TP3106-R3-01)
+  const goneView = gone ?? (idMoved ? { name: me.name, note: actorPart.current ? savedPart(actorPart.current, '사용자 바뀜') : SAVED_ACTOR } : null);
+  if (goneView)
+    return (
+      <div className="xi2" id="xi2">
+        <div className="page-header">
+          <h1>{TITLE}</h1>
+        </div>
+        <div className="page-body">
+          <div className="main">
+            <div className="pad">
+              <div className="banner danger" id="actor-gone" role="alert">
+                <Icon name="warn" />
+                <div className="grow">
+                  {actorChangedToast(goneView.name)}
+                  <div className="u-mt-8">
+                    <button type="button" className="btn sm" onClick={RELOAD.fn}>
+                      {RELOAD.label}
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div className="caption muted u-mt-8">
+                <span className="savest" id="saved" aria-live="polite">
+                  {goneView.note}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
 
   /* ---- 그리기 값 ---- */
   const K = kindDef(kind);
@@ -542,7 +983,19 @@ export function ExcelImportPage() {
   const pct = batch?.progress ?? 0;
   const pickKeys = (DICT_BATCH_HEADER_SPECS[kind].keys as readonly string[]).filter((k) => !k.startsWith('_'));
   const labels = DICT_BATCH_HEADER_SPECS[kind].labels as Record<string, string>;
-  const showNext = !(cur >= 5 && !canWrite) && cur !== 6;
+  const showNext = !(cur >= 5 && !canWrite);
+  const eb = entry ? entryBanner(entry, canNow(me, 'model.edit', today)) : null;
+  const staleOn = !!stale && canWrite && !!saved;
+  // 반영 완료(연결 문서 done) 묶음 — 반영본 내려받기(계약: done이 아니면 409라 단추를 내지 않는다)
+  const appliedOk = !!saved && saved.docs[saved.docs.length - 1]?.step === 'done' && (entry?.kind === 'verify' || entry?.kind === 'resume');
+  const demoEmpty = (
+    <div className="caption muted" id="demo-empty">
+      예시 화면이라 결과 표 · 신청 계획이 없습니다 — 파일을 올려 검증한 묶음에서 보입니다.
+    </div>
+  );
+  // 6단계 [신청] — 막는 이유가 있거나 계획을 읽는 중이면 흐리게(목업 setBlock · updateNeeds)
+  const nextOff6 = cur === 6 && (!!block6 || !sub6 || busy);
+  const label6 = sum6 ? submitLabel(kind, sum6) : '신청';
   // 3단계 — 필수 열이 연결되지 않으면 [검증 시작] 흐리게 + 이유(TP3104-02)
   const mapBlocked = cur === 3 && !!preview && preview.missing.length > 0;
 
@@ -607,7 +1060,54 @@ export function ExcelImportPage() {
 
       <div className="page-body">
         <div className="main">
-          {!canWrite ? (
+          {eb || staleOn ? (
+            <div className="pad u-pb-0" id="resume-banner">
+              {eb ? (
+                <div className={`banner ${eb.tone}`}>
+                  <Icon name={eb.tone === 'danger' ? 'warn' : 'info'} />
+                  <div className="grow">
+                    <Rich text={eb.html} />
+                    {eb.model ? (
+                      <div className="u-mt-8">
+                        {eb.model}{' '}
+                        <a className="btn sm" href="/import-excel">
+                          모델 엑셀 가져오기
+                        </a>
+                      </div>
+                    ) : null}
+                  </div>
+                  {eb.links.includes('uploads') ? (
+                    <a className="btn sm" href="/uploads">
+                      업로드 이력
+                    </a>
+                  ) : null}
+                  {eb.links.includes('new') ? (
+                    <a className="btn sm" href="/excel-import">
+                      새 업로드
+                    </a>
+                  ) : null}
+                  {appliedOk ? (
+                    <button className="btn sm" type="button" id="dl-applied" onClick={() => void downloadApplied()}>
+                      <Icon name="down" />
+                      반영본 내려받기
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+              {staleOn ? (
+                <div className={`banner warning${eb ? ' u-mt-8' : ''}`} id="stale-banner">
+                  <Icon name="warn" />
+                  <div className="grow">
+                    <Rich text={staleBanner(stale!)} />
+                  </div>
+                  <button className="btn sm primary" type="button" id="revalidate" disabled={revalidating} onClick={() => void revalidate()}>
+                    다시 검증
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          {!canReq && entry?.kind === 'new' ? (
             <div className="pad u-pb-0">
               <div className="banner info" id="ro-banner">
                 <Icon name="info" />
@@ -973,37 +1473,85 @@ export function ExcelImportPage() {
           )}
 
           <section className={`stepview${cur === 5 ? ' on' : ''}`} data-step={5}>
-            {cur === 5 && saved ? (
+            {cur === 5 && saved && entry?.kind !== 'verify' ? (
               <ReviewStep
+                key={reload}
                 kind={saved.kind}
                 batch={saved}
                 port={port}
                 canWrite={canWrite}
-                roReason={RO_REASON}
+                roReason={roWhy || RO_REASON}
                 onBatch={takeReviewBatch}
                 onHint={setHint5}
                 handleAuth={handleAuth}
+                onConflict={saveConflict}
+                stopped={() => goneRef.current}
                 chipsRef={chipsRef}
               />
             ) : null}
+            {cur === 5 && entry?.kind === 'demo' ? <div className="pad">{demoEmpty}</div> : null}
           </section>
 
-          {step(6, h2('신청'))}
+          {step(
+            6,
+            <>
+              {h2('신청')}
+              {sum6 ? (
+                <SubmitView
+                  kind={kind}
+                  sum={sum6}
+                  isDa={isDa}
+                  selfAppr={selfAppr}
+                  final={final6}
+                  why={why6}
+                  onWhy={setWhy6}
+                  ack={ack6}
+                  onAck={setAck6}
+                  whyBad={!why6.trim()}
+                />
+              ) : entry?.kind === 'demo' ? (
+                demoEmpty
+              ) : (
+                <div className="caption muted" aria-live="polite">
+                  신청 계획을 읽는 중…
+                </div>
+              )}
+            </>,
+          )}
 
           <div className="rp-foot xfoot u-bg">
+            {cur === 6 && block6 ? (
+              <span className="needs-msg" data-btn="next" role="status">
+                {block6}
+              </span>
+            ) : null}
             <button className="btn" type="button" id="prev" disabled={prevDisabled(cur)} onClick={onPrev}>
               이전
             </button>
             <span className="savest" id="saved" aria-live="polite">
-              {savedText(saved, canWrite)}
+              {savedNote ?? (entry?.kind === 'demo' || entry?.kind === 'verify' ? '예시 · 저장 안 함' : savedText(saved, canWrite))}
             </span>
             <span className="grow" />
             <span className="caption muted" id="hint" aria-live="polite">
               {mapBlocked ? MISSING_HINT : cur === 5 ? hint5 : hintText(cur, !!file)}
             </span>
+            {cur === 6 && canWrite ? (
+              <button className="btn" type="button" id="to-basket" disabled={busy || !sub6} onClick={() => void toBasket()}>
+                <Icon name="basket" />
+                바구니로 보내기
+              </button>
+            ) : null}
             {showNext ? (
-              <button className="btn primary" type="button" id="next" disabled={nextDisabled(cur, !!file) || busy || mapBlocked} title={mapBlocked ? MISSING_HINT : undefined} onClick={() => void onNext()}>
-                {nextLabel(cur)}
+              <button
+                className="btn primary"
+                type="button"
+                id="next"
+                disabled={nextDisabled(cur, !!file) || busy || mapBlocked || nextOff6}
+                aria-disabled={cur === 6 ? (nextOff6 ? 'true' : 'false') : undefined}
+                title={mapBlocked ? MISSING_HINT : cur === 6 && block6 ? block6 : undefined}
+                onClick={() => void onNext()}
+              >
+                {cur === 6 ? label6 : nextLabel(cur)}
               </button>
             ) : null}
           </div>

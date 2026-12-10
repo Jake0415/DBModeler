@@ -96,7 +96,15 @@ export interface ReviewStepProps {
   onHint: (t: string) => void;
   /** 401 · 403(공통 화면) — 처리했으면 true */
   handleAuth: (status: number, error: { code: string; message: string }) => boolean;
+  /** 저장 충돌(409 다른 탭 변경 · 행위자 거절) — 페이지가 처리했으면 true(BH-125 · 126) */
+  /** part = 앞 요청에서 이미 저장된 행(n) · 부분 저장 안내(head) — 충돌 안내와 함께 보이고 저장 표시도 일부 저장으로(TP3106-R1-03) */
+  onConflict?: (r: { status: number; error: { code: string; message: string } }, part?: { n: number; head: string }) => boolean;
   chipsRef: RefObject<HTMLDivElement | null>;
+  /**
+   * 쓰기를 멈췄나(사용자 바뀜 — 새로고침 전, BH-126) — 요청을 보내기 직전에 다시 읽는다. true면 기다리던 입력(사용 중지 사유)을 보내지 않고 버린다.
+   * 페이지가 계정 바뀜으로 이 단계를 내릴 때 정리 함수가 보내지 않게(TP3106-R3-03)
+   */
+  stopped?: () => boolean;
 }
 
 export function ReviewStep(props: ReviewStepProps) {
@@ -275,7 +283,10 @@ export function ReviewStep(props: ReviewStepProps) {
     batchRef.current = b;
     propsRef.current.onBatch(b);
   };
-  const fail = (head0: string, r: { status: number; error: { code: string; message: string } }) => {
+  const fail = (head0: string, r: { status: number; error: { code: string; message: string } }, part?: { n: number; head: string }) => {
+    // 저장 충돌(다른 탭 변경 · 사용자 바뀜)은 페이지가 안내하고 하단 저장 표시를 바꾼다(BH-125 · 126 — TP3106-05).
+    // 앞 요청이 저장된 부분 저장이면 저장된 행 수도 함께 넘겨 충돌 안내가 부분 저장 안내를 삼키지 않게 한다(TP3106-R1-03)
+    if (propsRef.current.onConflict?.(r, part)) return;
     if (r.status !== 403 && props.handleAuth(r.status, r.error)) return;
     toast(r.status === 403 && r.error.message.trim() && r.error.message.split(/\.\s+/).length < 3 ? `${head0}. ${r.error.message}` : failureSentence(head0, r.error), 'danger');
   };
@@ -332,12 +343,15 @@ export function ReviewStep(props: ReviewStepProps) {
     const applied: DictBatchRow[] = [];
     const skipped: SaveOut['skipped'] = [];
     for (let i = 0; i < edits.length; i += CHUNK) {
+      // 차례(또는 앞 묶음 응답)를 기다리는 사이 사용자가 바뀌어 잠겼으면 보내지 않는다 — 저장 · 되돌리기 공통(BH-126)
+      if (propsRef.current.stopped?.()) return null;
       const r = await port.fixes(id, batchRef.current.rev, { source, edits: edits.slice(i, i + CHUNK) });
       if (!r.ok) {
         if (!live.current) return null;
         put(applied);
         if (label) record(label, before, applied);
-        fail(applied.length ? `${edits.length}행 중 ${applied.length}행만 저장했습니다 — 나머지 ${edits.length - applied.length}행은 저장하지 않았습니다${applied.length && label ? '(저장된 행은 [되돌리기]로 되돌릴 수 있습니다)' : ''}` : '저장하지 않았습니다', r);
+        const head = applied.length ? `${edits.length}행 중 ${applied.length}행만 저장했습니다 — 나머지 ${edits.length - applied.length}행은 저장하지 않았습니다${label ? '(저장된 행은 [되돌리기]로 되돌릴 수 있습니다)' : ''}` : '저장하지 않았습니다';
+        fail(head, r, applied.length ? { n: applied.length, head } : undefined);
         return null;
       }
       const sk = r.data.skipped ?? [];
@@ -372,6 +386,8 @@ export function ReviewStep(props: ReviewStepProps) {
     void enqueue(() => undoNow(target));
   };
   const undoNow = async (target?: number) => {
+    // 차례를 기다리는 사이 사용자가 바뀌어 잠겼으면 판정 · 안내도 하지 않는다(BH-126)
+    if (propsRef.current.stopped?.()) return;
     const st = undoRef.current;
     const at = target === undefined ? st.length - 1 : st.findIndex((o) => o.id === target);
     const op = st[at];
@@ -415,6 +431,12 @@ export function ReviewStep(props: ReviewStepProps) {
     if (v === val(r, f)) {
       if (pending?.n === n && pending.f === f) setPending(null);
       return;
+    }
+    // 편집 중에 처리가 막혔으면(사용자 바뀜 등 — TP3106-R1-02) 미리보기도 보내지 않고 칸을 되돌린다
+    if (!canWrite) {
+      td.textContent = val(r, f);
+      if (pending?.n === n && pending.f === f) setPending(null);
+      return roToast();
     }
     committing.current = true;
     try {
@@ -509,7 +531,11 @@ export function ReviewStep(props: ReviewStepProps) {
     const p = whyPend.current;
     if (!p) return;
     whyPend.current = null;
+    // 사용자 바뀜(새로고침 전)이면 기다리던 사유는 버린다 — 이전 계정의 입력이다(TP3106-R3-03 · BH-126)
+    if (propsRef.current.stopped?.()) return;
     void enqueue(async () => {
+      // 차례를 기다리는 사이 바뀌었을 수 있다 — 보내기 직전에 다시 확인
+      if (propsRef.current.stopped?.()) return;
       const r = await port.fixes(id, batchRef.current.rev, { source: 'choice', edits: [{ n: p.n, unuseWhy: p.v }] });
       if (!r.ok) return fail('사용 중지 사유를 저장하지 않았습니다', r);
       if (live.current) put(r.data.rows);

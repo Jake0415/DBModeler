@@ -6,7 +6,7 @@
  */
 import type { ApiClient, ApiResult } from '@neodb/api-client';
 import type { DictBatchKind, DictBatchMode } from '@neodb/domain';
-import type { DictBatch, DictBatchDetail, DictBatchFixes, DictBatchFixResult, DictBatchPage, DictBatchRowPage } from './types';
+import type { DictBatch, DictBatchDetail, DictBatchFixes, DictBatchFixResult, DictBatchPage, DictBatchPlan, DictBatchRowPage, DictBatchSubmit, DictBatchSubmitResult } from './types';
 
 const BASE = '/api/v1/dict-batches';
 
@@ -58,6 +58,26 @@ export function dictBatchPort(api: ApiClient) {
     /** POST /dict-batches/{id}/discard — 검증 취소(묶음은 이력에 ‘취소’로 남는다) */
     discard(id: string, rev: number): Promise<ApiResult<DictBatch>> {
       return api.request<DictBatch>('POST', `${BASE}/{id}/discard`, { path: { id }, ifMatch: rev });
+    },
+    /** GET /dict-batches — 쪽 넘김(이어서 작업 주소의 업로드 번호 UP-… 찾기) */
+    listPage(who: 'me' | 'all', cursor: string | null, limit: number): Promise<ApiResult<DictBatchPage>> {
+      return api.request<DictBatchPage>('GET', BASE, { query: { who, limit, ...(cursor ? { cursor } : {}) } });
+    },
+    /** GET /dict-batches/{id}/plan — 6단계 신청 계획 · 바구니 항목 · 막는 이유 · token */
+    plan(id: string): Promise<ApiResult<DictBatchPlan>> {
+      return api.request<DictBatchPlan>('GET', `${BASE}/{id}/plan`, { path: { id } });
+    },
+    /** POST /dict-batches/{id}/submit(201) — 엑셀 일괄 결재 문서를 만든다. token = plan의 token(다르면 409 DICT_BATCH_CHANGED) */
+    submit(id: string, rev: number, body: DictBatchSubmit, idempotencyKey: string): Promise<ApiResult<DictBatchSubmitResult>> {
+      return api.request<DictBatchSubmitResult>('POST', `${BASE}/{id}/submit`, { path: { id }, ifMatch: rev, body, idempotencyKey });
+    },
+    /** POST /dict-batches/{id}/revalidate(202) — 현재 기준으로 다시 검증(고친 값 유지) */
+    revalidate(id: string, rev: number, idempotencyKey: string): Promise<ApiResult<DictBatch>> {
+      return api.request<DictBatch>('POST', `${BASE}/{id}/revalidate`, { path: { id }, ifMatch: rev, body: { holds: false }, idempotencyKey });
+    },
+    /** POST /dict-batches/{id}/basket — 바구니에 담은 항목 수 기록(MD-38) */
+    basket(id: string, rev: number, n: number): Promise<ApiResult<DictBatch>> {
+      return api.request<DictBatch>('POST', `${BASE}/{id}/basket`, { path: { id }, ifMatch: rev, body: { n } });
     },
     /** POST /dict-exports(scope blank) — 고른 종류의 빈 양식 XLSX(기준본 없음, 권한 dict.view). 파일 이름은 Content-Disposition */
     blank(kind: DictBatchKind): Promise<ApiResult<Blob>> {

@@ -139,3 +139,49 @@ export interface DictBatchRowPage {
   nextCursor: string | null;
   total: number;
 }
+
+/** 6단계 — 결재 항목(rules dictBatchItems · 계약 DictBatchItem). 단어 · 도메인 · 용어는 행 하나 = 항목 하나, 코드값은 코드 그룹 하나 = 항목 하나 */
+export interface DictBatchItem {
+  key: string;
+  kind: DictBatchKind;
+  op: 'add' | 'change' | 'retire';
+  id?: string;
+  ver?: number;
+  name: string;
+  abbr?: string;
+  eng?: string;
+  dom?: string;
+  desc?: string;
+  why?: string;
+  parts?: string[];
+  vals?: Array<{ v: string; nm: string; ord: number }>;
+  rows: number[];
+}
+/** 결재 문서 행 숫자(domain DictBatchDocSub) */
+export interface DictBatchDocSub {
+  new: number;
+  chg: number;
+  pick: number;
+  conflict: number;
+  unuse: number;
+  hold: number;
+  ex: number;
+}
+/** GET /dict-batches/{id}/plan — 신청 계획(목업 plan) · 바구니로 보내기 항목 · 막는 이유 · 입력 지문 */
+export interface DictBatchPlan {
+  sub: DictBatchDocSub;
+  items: DictBatchItem[];
+  blocks: string[];
+  token: string;
+}
+/** POST /dict-batches/{id}/submit 본문 */
+export interface DictBatchSubmit {
+  token: string;
+  why: string;
+  ackWarn: boolean;
+  cc?: string[];
+}
+export interface DictBatchSubmitResult {
+  batch: DictBatch;
+  docs: DictBatchDoc[];
+}
