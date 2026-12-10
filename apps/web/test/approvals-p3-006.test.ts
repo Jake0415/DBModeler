@@ -225,6 +225,8 @@ describe('순수 함수 — 실행 취소 · 확인 조회 순번', () => {
     expect(undoFailure(e(409, 'CONFLICT_STATE', '실행 취소할 수 있는 시간(5분)이 지나 되돌리지 않았습니다', { undo: 'UNDO_EXPIRED' }))).toEqual({ kind: 'toast', text: '실행 취소할 수 있는 시간(5분)이 지나 되돌리지 않았습니다', type: 'danger' });
     expect(undoFailure(e(409, 'CONFLICT_STATE', 'x', { undo: 'UNDO_LATER' }))).toMatchObject({ type: 'info' });
     expect(undoFailure(e(403, 'FORBIDDEN', '이 결정을 처리한 사람만 실행 취소할 수 있습니다'))).toMatchObject({ kind: 'toast', text: '이 결정을 처리한 사람만 실행 취소할 수 있습니다' });
+    // 004 수정 1 — 원래 단계 권한을 잃으면 403(UNDO_FORBIDDEN) · 서버 문구 그대로
+    expect(undoFailure(e(403, 'FORBIDDEN', '지금은 이 결재 단계를 처리할 권한이 없어 되돌릴 수 없습니다', { undo: 'UNDO_FORBIDDEN' }))).toEqual({ kind: 'toast', text: '지금은 이 결재 단계를 처리할 권한이 없어 되돌릴 수 없습니다', type: 'danger' });
     expect(undoFailure(e(401, 'AUTH_REQUIRED', 'x'))).toEqual({ kind: 'session' });
     expect(undoFailure(e(409, 'SESSION_ACTOR_MISMATCH', 'x'))).toEqual({ kind: 'actor' });
     const s = undoFailure(e(500, 'SERVER_INTERNAL', '내부'));
