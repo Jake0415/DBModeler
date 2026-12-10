@@ -67,13 +67,16 @@ const DEL_NOTE: Record<string, string> = { cascade: 'CASCADE', setnull: 'SET NUL
  * 부모 · 자식 테이블 물리명, 부모 PK 물리명, 자식 FK 컬럼 물리명 중 하나라도 없으면 ‘FK 누락’. null = 성립.
  */
 export function physFkMissing(items: LiveItems, r: RelationSnap): string | null {
-  const why = fkMissing(items, r);
-  if (why || r.kind === 'mn') return why;
+  if (r.kind === 'mn') return null;
   const p = items.entities.find((x) => x.id === r.from), c = items.entities.find((x) => x.id === r.to);
   if (!p || !c) return null;
+  // 목업 fkOf 순서(app.js 766 ~ 768): 테이블 물리명 → 부모 PK 없음 → 부모 PK 물리명 → 짝(BH-model-188)
   if (!p.phys || !c.phys) return `${c.phys ? p.name : c.name} 테이블 물리명 없음`;
   const pk = p.attrs.filter((a) => a.pk);
+  if (!pk.length) return `${p.name} PK 없음`;
   if (pk.some((a) => !a.phys)) return `${p.name} PK 물리명 없음`;
+  const why = fkMissing(items, r);
+  if (why) return why;
   const cols = pk.map((k) => c.attrs.find((a) => a.id === r.fk.find((f) => f.parent === k.id)?.child));
   const have = cols.filter((a) => a?.phys).length;
   if (have === pk.length) return null;

@@ -646,6 +646,13 @@ describe('[TP2406c-09] 물리 FK 성립 판정 — 부모 테이블 · 부모 PK
     expect(consOf(t, ordOf(t), sysCtx()).rows.find((x) => x.kind === 'FK')).toMatchObject({ name: 'FK 누락', note: '고객 테이블 물리명 없음' });
     expect(physFkMissing(L(), L().relations[0]!)).toBeNull();
   });
+  it('[BH-model-188] 부모 식별자 없음 → ‘<부모> PK 없음’(목업 app.js 767 fkOf) · 테이블 물리명 없음이 먼저(766)', () => {
+    const noPk = withAttr(L(), 'e-cust', 'a-cno', { pk: false });
+    expect(physFkMissing(noPk, noPk.relations[0]!)).toBe('고객 PK 없음');
+    expect(consOf(noPk, ordOf(noPk), sysCtx()).rows.find((x) => x.kind === 'FK')).toMatchObject({ name: 'FK 누락', note: '고객 PK 없음', warn: true });
+    const both = withEnt(noPk, 'e-ord', { phys: '' });
+    expect(physFkMissing(both, both.relations[0]!)).toBe('주문 테이블 물리명 없음');
+  });
 });
 
 describe('[TP2406c-02 수정 2] FK 짝 바꾸기 손자 전파 — 미리보기 타입 = 확정 때 적용 타입(변경 후)', () => {

@@ -10,6 +10,7 @@ import { MiniMap, ReactFlow, useReactFlow, type Edge, type Node, type NodeTypes,
 import { EntityBody, EntityNode } from './EntityNode';
 import { MemoNode } from './MemoNode';
 import { RelationEdge } from './RelationEdge';
+import { useRel } from '../relations/relStore';
 import { IeMarkers } from './markers';
 import { LOD_DELAY_MS, LOD_LABEL, SYS_HINT_BELOW, ZOOM_MAX, ZOOM_MIN, boundsOf, clampZoom, fitViewport, initialViewport, lodFor, zoomLabel, zoomStep, type Box, type LodSel } from './lod';
 import { PENDING, dropSpreads, getSpread, keepCenter, measuredSpread, setSpread, spreadKey, type EntityNodeData, type Layout, type Spread } from './toFlow';
@@ -90,6 +91,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
   const [lodZoom, setLodZoom] = useState(1);
   const [width, setWidth] = useState(0);
   const [legend, setLegend] = useState(() => remember(`neodb-legend-${p.uid}`) ?? false);
+  const sysOn = useRel().sys;
   const [mini, setMini] = useState(() => remember(`neodb-mini-${p.uid}`) ?? true);
   const told = useRef(false);
   const lgBtn = useRef<HTMLButtonElement>(null);
@@ -458,19 +460,26 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
           }}
         >
           {/* 목업 131줄 — 통합 · 물리 보기 줄(lg-int · lg-phys)은 그 보기에서만, 본문 = 상태 점 · 미니맵 색 / 관계 끝 · 선 · 키 / 재귀 · 배타 */}
-          {layout === 'A' && (
+          {layout === 'A' && !sysOn && (
             <span className="lg-row lg-introw" id="lg-int">
               통합 한 줄 = 논리명 │ <span className="mono">물리명</span> │ 타입 <span className="lg-sep" aria-hidden="true" />
               <i>— 미매핑</i> 물리 이름 없음 · <i>— 타입 미정</i> 도메인 없음
             </span>
           )}
-          {layout === 'P' && (
+          {layout === 'P' && !sysOn && (
             <span className="lg-row lg-physrow" id="lg-phys">
               테이블 ERD 한 줄 = <span className="mono">PK/FK</span> │ <span className="mono">컬럼명</span> │ 타입 │ 길이 │ 소수점 │ 속성명 <span className="lg-sep" aria-hidden="true" />
               표시 ‘키만’에서는 타입 ~ 속성명을 숨깁니다
             </span>
           )}
           <span className="lg-body" id="lg-body">
+            {/* 시스템 전체 보기(영역 묶음)에서는 그 보기의 범례 — 나가면 상태 범례(목업 model.html 2708 ~ 2710 · BH-model-108) */}
+            {sysOn ? (
+              <span className="lg-row" id="lg-sys">
+                영역 묶음 보기 <span className="dot-i s-cur" />지금 영역 <span className="dot-i s-na" />다른 영역 · 카드를 두 번 누르면 그 업무 영역을 엽니다
+              </span>
+            ) : (
+              <>
             <span className="lg-row">
               상태 <span className="dot-i s-ok" />표준 <span className="dot-i s-comb" />조합 가능 <span className="dot-i s-unreg" />미등록 단어 <span className="dot-i s-ex" />예외 <span className="dot-i s-na" />비대상{' '}
               <span className="lg-sep" aria-hidden="true" />미니맵 <span className="lg-sw lg-w" />미준수 있음 <span className="lg-sw lg-p" />함께 편집 중
@@ -488,6 +497,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
               </svg>
               재귀 <LgLine w={26} d="M2 11Q13 -3 24 11" violet />배타
             </span>
+              </>
+            )}
           </span>
           <button type="button" className="iconbtn u-w-28 u-h-28" aria-label="범례 닫기" onClick={closeLegend}>
             ×

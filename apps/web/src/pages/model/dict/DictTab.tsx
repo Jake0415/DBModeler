@@ -29,6 +29,8 @@ export interface DictTabProps {
   /** 검색어 요청(트리 용어 · 도메인 행 — 번호가 바뀌면 받는다) */
   request: { q: string | null; focus: boolean; n: number };
   toast(text: string, type?: 'success' | 'info' | 'danger', actions?: ToastAction[]): void;
+  /** 편집 실행 시점 확인 — 막으면 이유 토스트를 띄우고 false(목업 model.html 223 guard — BH-model-079) */
+  guard(): boolean;
   /** 끄는 중(캔버스 놓기 상태) */
   onDrag(on: boolean): void;
   /** 키보드 대안 — 선택한 엔터티에 추가 */
@@ -90,6 +92,12 @@ export function DictTab(p: DictTabProps) {
     };
   }, [q]);
 
+  // [후보 등록](목업 model.html 221 ~ 224): 빈 검색창 = 안내(078) · 조회 전용 = guard 이유(079) · 그 밖 = 후보 큐 미연결 이유(080 — 계약 없음)
+  const cand = () => {
+    if (!q.trim()) return p.toast('후보로 올릴 단어를 검색창에 입력하세요', 'info');
+    if (!p.guard()) return;
+    p.toast(NO_CAND, 'info');
+  };
   const basket = async () => {
     const v = q.trim();
     if (!v) return p.toast('담을 용어를 검색창에 입력하세요', 'info');
@@ -175,7 +183,7 @@ export function DictTab(p: DictTabProps) {
       <div style={{ padding: '10px 12px', borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div className="caption muted">용어를 엔터티에 끌어 놓으면 속성으로 추가됩니다</div>
         <div className="flex">
-          <button type="button" className="btn sm grow" id="dict-cand" aria-disabled="true" style={{ opacity: 0.45 }} title={NO_CAND} onClick={() => p.toast(NO_CAND, 'info')}>
+          <button type="button" className="btn sm grow" id="dict-cand" aria-disabled="true" style={{ opacity: 0.45 }} title={NO_CAND} onClick={cand}>
             후보 등록
           </button>
           <button type="button" className="btn sm grow" id="dict-bk" title="검색어를 용어 신청으로 내 바구니에 담습니다 — 사전 화면에서 한 번에 신청" onClick={() => void basket()}>
