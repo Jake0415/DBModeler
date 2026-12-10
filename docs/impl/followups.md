@@ -930,4 +930,5 @@
 | F-923 | 중간 | [속도] T-P3-022 보고 — s19 ⑦ BH-model-507 초점 확인이 openBanners()([자세히] #ban-toggle 클릭) 뒤라 초점을 빼앗김 → 초점 확인을 openBanners 앞으로(e2e/scenarios/s19-save-recover.spec.ts 374 → 389). 제품은 정상(F-859) | T-P3-022 | QA 묶음(P3) |
 | F-924 | 낮음 | [속도] T-P3-022 보고 — F-665 고침(SystemView data-sys)으로 s05 F-517 미니맵 시험을 원래 강도로 되돌림 | T-P3-022 | QA 묶음(P3) |
 | F-925 | 중간 | [속도] F-860 ③ — 가져오기 직후 모델 진행 띠(BH-model-472)가 늦게 뜨거나 안 뜸(표준 판정 building 중 그리지 않음). 띠가 뜨는 시점 측정 · 판정 중에도 ① 건수로 먼저 그릴지 결정 | T-P3-022 | T-P3-015 |
+| F-926 | 낮음 | [속도] TP3035 재리뷰 1 후보 — BH-std-common-027이 T-P3-903(코드값 보완)에 배정됐으나 T-P3-604 범위에도 BH-std-common-*가 명시 → 작업표 범위 정리 | T-P3-035 재리뷰 1 | T-P3-604 · 903 시작 전 |
 | F-825 | 낮음 | (처리 시점 바꿈) apps/web/test/dict-limit.test.ts — QA E2E 작업 021이 아닌 FE 사전 작업에서 | T-P3-021 배정 | P3(009) |
