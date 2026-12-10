@@ -38,3 +38,13 @@
 - BH-approvals-114(처리 이력 재검사 사유, 2건): 서버 why 나눔이 목업과 다름 → BE 몫 T-P3-005(F-841). 단언은 목업 895줄 그대로 두고 fixme 단독.
 
 - 이유: 뒤 단계 기능을 FE 시험에서 기다리지 않고 G1을 닫는다. 판정 기준은 낮추지 않음 — 해제 작업 지시서에 fixme 해제를 넣고 P3 끝 G6에서 확인. 163 standardize area 미전송은 F-843(T-P3-018).
+
+## 덧붙임 4 (12-10) — T-P3-001 · 002 함께 병합
+
+- 001(계약)만 main에 넣으면 apps/api 계약 대조 시험 4개(model-work · model-versions · model-checkpoints · std-align -contract.test)가 조각 ↔ 앱 문서 차이로 실패해 G4가 빨개진다(001 수정 1 보고). 그래서 **001은 재리뷰 통과 뒤 병합하지 않고 대기**, 002(BE)는 main + Jake0415/t-p3-001을 합친 worktree에서 시작해 앱 문서 · 대조 시험 · C14 서버 문서 분기 삭제 · api:export · api:generate까지 한다. 병합은 001 → 002 연속, G4(G4I=1)는 둘 다 넣은 뒤 한 번.
+
+- 범위 예외: 002가 packages/api-client/src/cli/shared.ts의 DEFAULT_INPUT 분기 한 곳만 지움(덧붙임 2 마무리) · 생성물(api:generate) 커밋.
+
+- 영향: 계약 줄 다음(007)은 001 병합 뒤 시작한다(같은 contract-check · domain을 건드림, F-838 · F-839를 007에 붙임). 그동안 계약 자리는 비워 둔다.
+
+- 되돌리기: 001만 먼저 병합하려면 apps/api 대조 시험 4개를 002 몫으로 넘기는 fixme 결정이 필요 — 하지 않음.
