@@ -898,4 +898,10 @@
 | F-890 | 중간 | [속도] TP3021-03 — e2e/behaviors/dictionary-g6b08.spec.ts:651 양수 usageTotal 확인 시점에 60초 마감 미검사 | T-P3-021 리뷰 | P3 묶음 끝 |
 | F-891 | 중간 | [속도] TP3021-04 — e2e/perf/dict-search-perf.spec.ts:353 첫 settle 뒤 시계 시작 — 측정 구간과 완주 판정 불일치 → 첫 목록 요청 전에 시작 | T-P3-021 리뷰 | G6 전 |
 | F-892 | 낮음 | [속도] TP3023-R2-01 — approvals-model.test.ts:214 같은 attrId 두 엔터티에서 화면 배지가 한쪽만인지 렌더 시험 | T-P3-023 재리뷰 2 | P3 묶음 끝 |
+| F-893 | 중간 | [속도] TP3003 재리뷰 2 후보 — apps/web/src/session/actor.ts backToLogin이 loginActor만 비우고 같은 계정 확인으로 채운 me 캐시를 남김 → 로그인 단계 복귀 때 함께 비움 + 시험 | T-P3-003 재리뷰 2 | P3 묶음 끝 |
+| F-894 | 낮음 | [속도] TP3019-R5-F01 — standardize.html:466 모델 복귀 토스트 ‘용어 신청 N건’이 선택 행 수(신청 문서는 합친 항목 수) → 문서 건수 전달(BH-standardize-042) | T-P3-019 재리뷰 5 | UX 정정 묶음 2 |
+| F-895 | 낮음 | [속도] TP3003 재리뷰 3 후보 — apps/web/test/actor.test.ts:324 · 339 취소가 응답 Promise 생성 전 — 응답 이행 직후 · recheckActor 재개 전 취소로 TP108-03 시점 직접 검증 | T-P3-003 재리뷰 3 | P3 묶음 끝 |
+| F-896 | 낮음 | [속도] TP3027 재리뷰 1 후보 — e2e/fixtures/actor-header.ts echo 서버 listen 오류를 Promise 거부로 전달(바인딩 실패도 설정 오류로) | T-P3-027 재리뷰 1 | P3 묶음 끝 |
+| F-897 | 낮음 | [속도] TP3027 재리뷰 1 후보 — actor-header.ts 같은 API 출처의 상대 · 절대 URL이 다른 캐시 키 → 실제 출처로 정규화 | T-P3-027 재리뷰 1 | P3 묶음 끝 |
+| F-898 | 중간 | [속도] trace:extract(019 병합 뒤) — docs/ux/02-flows.md 변경 기록 행의 ‘MO-26 변경 창’ 언급이 제목 · 단계 없는 MO-26 행을 만듦(단계 없음 1행) → 02-flows 화면 목록에 MO-26 정의를 넣거나(UX) 추출기가 변경 기록 언급을 무시(도구). G6 전 확인 | T-P3-019 병합 | P3 G6 전(F-871과 함께) |
 | F-825 | 낮음 | (처리 시점 바꿈) apps/web/test/dict-limit.test.ts — QA E2E 작업 021이 아닌 FE 사전 작업에서 | T-P3-021 배정 | P3(009) |

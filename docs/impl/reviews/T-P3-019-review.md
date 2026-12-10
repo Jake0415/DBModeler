@@ -88,3 +88,18 @@ E2E 기대 변경 — `BH-model-001`, `BH-model-005`, `BH-standardize-057`
 
 ### 조정자 판정
 - 높음 3(R4-01 이번 수정의 회귀 · R4-02 토스트 건수 남음 · R4-03 보관 영역 트리 남음) → 마지막 수정 5(high, specs/T-P3-019-fix5.md). 재리뷰 5 뒤 남는 것은 조정자 결정(채택 · 범위 축소). followup 후보 2 → F-883 · F-884.
+
+## 재리뷰 5 (6d49452e · Sol high)
+
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+
+- **TP3019-R4-01 고쳐짐** — 이름과 약어가 같은 테이블명·속성 행은 한 신청 항목으로 합쳐집니다. 테이블명 행이 있으면 엔터티 용어로 등록하고 `ent`를 보존해 승인 후 `termId`로 연결합니다. [standardize.html](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-019/docs/ux/mockups/standardize.html:455)
+- **TP3019-R4-02 고쳐짐** — 승인 토스트는 연결 정리가 완료되거나 이미 해당 `termId`에 연결된 엔터티를 셉니다. 신청 반영을 실행 취소해 연결이 없는 엔터티는 적용 건수에서 빠집니다. [standardize.html](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-019/docs/ux/mockups/standardize.html:490)
+- **TP3019-R4-03 고쳐짐** — 조회 가능한 보관 영역 B가 트리를 그리기 전에 목록에 들어가며, 펼친 트리와 접힌 레일에 `(보관)`과 `aria-current`가 표시됩니다. 잘못된 `snap`과 조회 범위 밖 분기도 확인했습니다. [app.js](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-019/docs/ux/mockups/assets/app.js:3019)
+- **followup 후보 TP3019-R5-F01** — 신청 문서 제목은 중복을 합친 항목 수를 표시하지만, 모델 복귀 토스트의 ‘용어 신청 N건’은 기존 방식대로 선택 행 수를 표시합니다. `BH-standardize-042`의 신청 항목 수와 맞추려면 문서의 건수를 전달하면 됩니다. [standardize.html](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-019/docs/ux/mockups/standardize.html:466)
+
+`outcome: succeeded` · 지정 diff를 정적으로 검토했습니다. 동작 목록과 변경 기록에서 세 수정 사항을 확인했습니다. E2E는 미실행입니다.  
+E2E 기대 변경 — `BH-standardize-042`, `BH-standardize-057`, `BH-model-005`
+
+### 조정자 판정
+- 통과 → 병합 · trace:extract. R5-F01(모델 복귀 토스트 건수) → F-894.

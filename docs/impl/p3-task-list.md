@@ -79,7 +79,10 @@
 | T-P3-023 | P2 G6 2회차 남은 실패 — 결재 approvals-g6b11 · g6b11-b 32건(locator.fill 시간 초과 공통 원인 먼저) | ⓪ | FE | L2 | 없음 | `apps/web/src/pages/approvals` · `e2e/behaviors/approvals-g6b11*.spec.ts` | P2 행 재통과 | F-832 |
 | T-P3-024 | P2 G6 2회차 남은 실패 — 모델 model-g6b02 · g6b03 · g6b06 17건 | ⓪ | FE | L2 | 017 | `apps/web/src/pages/model` · `e2e/behaviors/model-g6b0{2,3,6}.spec.ts` | P2 행 재통과 | F-833 |
 | T-P3-025 | P2 G6 2회차 남은 실패 — 시나리오 7 · system · shell · req · std-import 6 · perf 가져오기 · states-gen 재생성 · changedDuringRun 도구 결함 | ⓪ | QA | L2 | 없음 | `e2e/scenarios` · `e2e/behaviors` · `e2e/perf` · `scripts/states-gen.mjs` · `scripts/trace-test.mjs` | P2 행 재통과 | F-831 · F-834 · F-835 · F-836 |
-| T-P3-026 | P1 ~ P2 추적 행 시험 채우기 — 시험 없음 123 · 단위만 22(coverage.md 목록) | ⓪ | QA | L2 | 025 | `e2e/behaviors` · `e2e/states` | P1 ~ P2 145행 | F-837 |
+| T-P3-026 | (029 · 030 · 031로 나눔 — 2026-12-10) P1 ~ P2 추적 행 시험 채우기 — 시험 없음 123 · 단위만 22(coverage.md 목록) | ⓪ | QA | L2 | 025 | `e2e/behaviors` · `e2e/states` | P1 ~ P2 145행 | F-837 |
+| T-P3-029 | P1 ~ P2 추적 행 시험 채우기 ① 모델 · DDL · 가져오기 59행(026 나눔) | ⓪ | QA | L2 | 025 | `e2e/behaviors/model-p3cov*.spec.ts` · 기존 시험 태그 | 59행 시험 · 분류표 | F-837 |
+| T-P3-030 | P1 ~ P2 추적 행 시험 채우기 ② 시스템 · 로그인 43행(026 나눔) | ⓪ | QA | L2 | 025 | `e2e/behaviors/system-p3cov*.spec.ts` · 기존 시험 태그 | 43행 시험 · 분류표 | F-837 |
+| T-P3-031 | P1 ~ P2 추적 행 시험 채우기 ③ 사전 · 결재 · 표준 맞추기 43행(026 나눔) | ⓪ | QA | L2 | 025 | `e2e/behaviors/dictionary-p3cov*.spec.ts` · 기존 시험 태그 | 43행 시험 · 분류표 | F-837 |
 
 ### ① 사전 엑셀 일괄(왕복) — SC-13 · SC-15, 10만 행 · 보류 · 재검증
 | 작업 ID | 제목 | 묶음 | 역할 | 난이도 | 선행 | 주요 파일 · 경로 | 닫는 추적 행 | 넣은 followups |
