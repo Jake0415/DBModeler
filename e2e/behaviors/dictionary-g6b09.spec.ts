@@ -1319,15 +1319,20 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
     await expect(page).toHaveURL(/fcha=8/);
     const q = page.getByLabel('사전 검색', { exact: true });
     const rowsNamed = (n: string) => page.locator('main').getByRole('row').filter({ hasText: n });
-    // 검색어마다 그 검색어 · fcha=8 응답을 받고 화면에 그 결과가 그려진 것(빈 결과 문구에 그 검색어)을 확인한 뒤 부재를 본다 —
-    // 바꾼 직후 이전 결과가 지워진 틈에 0건 단언이 먼저 통과하지 않게(TP3038-07)
+    // 검색어마다 그 검색어 · fcha=8 응답을 받고, 그 응답이 화면에 그려진 것(결과 줄 ‘{응답 total}건 · ‘검색어’’)을 확인한 뒤 부재를 본다 —
+    // 새 응답을 기다리는 동안 이전 결과(placeholderData)가 남아 있어 그 틈에 0건 단언이 먼저 통과하지 않게(TP3038-07 · TP3038-R1-01).
+    // 결과 줄 건수는 이전 결과를 보이는 동안 비워 두고(DictionaryPage ct — refetching이면 null) 새 응답의 total로만 채운다
     const search = async (v: string) => {
       const resp = page.waitForResponse((r) => {
         const u = new URL(r.url());
         return u.pathname === '/api/v1/dictionary/search' && u.searchParams.get('q') === v && u.searchParams.get('fcha') === '8';
       });
       await q.fill(v);
-      expect((await resp).ok(), `검색 ${v} 응답`).toBe(true);
+      const r = await resp;
+      expect(r.ok(), `검색 ${v} 응답`).toBe(true);
+      const total = Number(((await r.json()) as { total?: number }).total);
+      expect(Number.isFinite(total), `검색 ${v} 응답 total`).toBe(true);
+      await expect(page.locator('#lh'), `${v} 결과가 그려짐(결과 줄 ‘${total}건 · ‘${v}’’)`).toContainText(`${total.toLocaleString('en-US')}건 · ‘${v}’`);
     };
     await search('가계수표'); // 공통 8차(2025-11)
     await expect(rowsNamed('가계수표').first()).toBeVisible();
@@ -1335,7 +1340,6 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
     const rowExact = (n: string) => page.locator('main table').first().locator('tbody tr[data-id]').filter({ has: page.locator('td b', { hasText: new RegExp(`^${n}$`) }) });
     for (const v of ['감가상각' /* 공통 7차(2024-11) */, '가족관계' /* 행정표준코드 — 차수 없음 */, ORG.word /* 기관 — 아직 공표 차수 없음 */]) {
       await search(v);
-      await expect(page.locator('#lh'), `${v} 결과가 그려짐(결과 줄에 그 검색어)`).toContainText(`‘${v}’`);
       await expect(rowExact(v), `${v} 빠짐`).toHaveCount(0);
     }
     // 조건을 빼면 같은 검색어로 다시 보임 — 위 부재가 검색어 탓이 아니라 차수 조건 탓
