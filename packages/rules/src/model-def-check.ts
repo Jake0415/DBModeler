@@ -12,30 +12,24 @@ import type { ImportIssueDef, ModelDefDraft, ModelDefDraftColumn, ModelDefDraftT
 import { josa } from './dict-check.js';
 import { mapHeaders, normalizeHeader, pickRow, type HeaderColumn } from './header-map.js';
 
-/** ‘관계 없이 컬럼만’ 꼬리(목업 279줄 NOREL) */
+/** ‘관계 없이 컬럼만’ 꼬리(목업 279줄 NOREL) — domain IMPORT_NOREL과 같은 글자(시험이 비교) */
 export const NOREL = '관계 없이 컬럼만 가져옵니다(모델 검증에서 ‘관계 없는 FK 후보’로 다시 봅니다)';
 
 /**
- * domain IMPORT_ISSUE_CODES에 없는 목업 문구(조정자 판단 2026-12-08 — domain으로 옮기는 일은 F-396, 계약 담당).
- * 이름은 domain 코드와 겹치지 않는다(시험이 본다). 모두 경고 — 참조 문제는 관계 없이 컬럼만 가져오고 fkCand를 남긴다(목업 374 ~ 397줄).
+ * F-396 — 참조 경고 9종 · PK 없음은 domain IMPORT_ISSUE_CODES로 옮겼다(문구 · 코드 그대로, rules 보조 표 없음). 이름 목록만 둔다:
+ * worktree에서는 @neodb/domain이 main 체크아웃 dist로 접합돼 새 키가 타입에 보이지 않으므로(header-map과 같은 이유) 코드 타입을 이 목록으로 넓힌다.
  */
-export const MODEL_DEF_EXTRA_ISSUES = {
-  NO_PK_TABLE: { lv: 'warn', whole: false, msg: '{table}에 PK가 없습니다', basis: 'mockups/import-excel.html 333줄' },
-  REF_PAIR_INCOMPLETE: { lv: 'warn', whole: false, msg: `참조 테이블과 참조 컬럼을 함께 입력하세요 — ${NOREL}`, basis: 'mockups/import-excel.html 374줄' },
-  REF_TABLE_NOT_FOUND: { lv: 'warn', whole: false, msg: `참조 테이블 {table} 이 파일에도{inTarget} 같은 시스템의 다른 영역에도 없습니다 — ${NOREL}`, basis: 'mockups/import-excel.html 376줄 — table = ‘이름’ + 조사, inTarget = 기존 영역이면 ‘ 대상 영역에도’' },
-  REF_COLUMN_NOT_FOUND: { lv: 'warn', whole: false, msg: `참조 컬럼 {column} ‘{parent}’에 없습니다 — ${NOREL}`, basis: 'mockups/import-excel.html 377줄 — column = ‘이름’ + 조사' },
-  REF_NOT_PK: { lv: 'warn', whole: false, msg: `참조 대상 {ref} PK가 아닙니다 — ${NOREL}`, basis: 'mockups/import-excel.html 378줄 — ref = ‘표.컬럼’ + 조사' },
-  REF_TYPE_MISMATCH: { lv: 'warn', whole: false, msg: `참조 컬럼과 타입이 맞지 않습니다({type} / {parentType}) — ${NOREL}`, basis: 'mockups/import-excel.html 379줄' },
-  REF_TYPE_UNKNOWN: { lv: 'warn', whole: false, msg: `참조 컬럼과 타입 계열을 판정할 수 없습니다({type} / {parentType}) — ${NOREL}`, basis: 'mockups/import-excel.html 380줄(R2-16)' },
-  REF_PARTIAL_PK: { lv: 'warn', whole: false, msg: `‘{parent}’의 PK {count}개 중 일부만 참조합니다(빠진 키: {missing}) — ${NOREL}`, basis: 'mockups/import-excel.html 384줄(Z-07)' },
-  REF_OTHER_UNAVAILABLE: { lv: 'warn', whole: false, msg: `{why} — ${NOREL}`, basis: 'mockups/import-excel.html 368 · 390줄 — 다른 영역 확정본 없음' },
-  REF_OTHER_NOT_TAKEN: { lv: 'warn', whole: false, msg: `{area} › {parent}을(를) 참조로 가져오지 않습니다 — ${NOREL}`, basis: 'mockups/import-excel.html 391줄' },
-} as const satisfies Record<string, ImportIssueDef>;
+export const MODEL_DEF_MOVED_CODES = [
+  'NO_PK_TABLE', 'REF_PAIR_INCOMPLETE', 'REF_TABLE_NOT_FOUND', 'REF_COLUMN_NOT_FOUND', 'REF_NOT_PK', 'REF_TYPE_MISMATCH', 'REF_TYPE_UNKNOWN', 'REF_PARTIAL_PK',
+  'REF_OTHER_UNAVAILABLE', 'REF_OTHER_NOT_TAKEN',
+] as const;
 
-export type ModelDefIssueCode = keyof typeof IMPORT_ISSUE_CODES | keyof typeof MODEL_DEF_EXTRA_ISSUES;
+export type ModelDefIssueCode = keyof typeof IMPORT_ISSUE_CODES | (typeof MODEL_DEF_MOVED_CODES)[number];
 
 export function modelDefIssueDef(code: ModelDefIssueCode): ImportIssueDef {
-  return (IMPORT_ISSUE_CODES as Record<string, ImportIssueDef>)[code] ?? (MODEL_DEF_EXTRA_ISSUES as Record<string, ImportIssueDef>)[code]!;
+  const d = (IMPORT_ISSUE_CODES as Record<string, ImportIssueDef>)[code];
+  if (!d) throw new Error(`문제 코드가 domain IMPORT_ISSUE_CODES에 없습니다: ${code}`);
+  return d;
 }
 
 /** 문구 채우기 — `{이름}` 자리표시를 params로(없는 값은 빈칸) */
