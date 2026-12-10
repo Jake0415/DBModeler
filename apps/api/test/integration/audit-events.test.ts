@@ -6,6 +6,8 @@ import { createDb, type Db } from '@neodb/db';
 import type { Actor, Role } from '@neodb/domain';
 import type { Pool, PoolClient } from 'pg';
 import { AuditLogController } from '../../src/audit/audit-log.controller.js';
+import { AuditController } from '../../src/audit/client-audit.controller.js';
+import { ClientAuditService } from '../../src/audit/client-audit.service.js';
 import { AuditLogModule } from '../../src/audit/audit-log.module.js';
 import { AuditLogService, type AuditListPage } from '../../src/audit/audit-log.service.js';
 import { auditorVisibleAct } from '../../src/audit/kinds.js';
@@ -420,8 +422,8 @@ describe('[T-P1-06] 감사 조회 API — 실제 파티션 표 · 앱 계정(neo
   });
 
   it('컨트롤러(GET /api/v1/audit/events 처리기) — 질의 문자열을 해석해 같은 서비스로, 틀린 질의(NUL 검색어 포함)는 DB 전에 400', async () => {
-    expect(Reflect.getMetadata('controllers', AuditLogModule)).toEqual([AuditLogController]);
-    expect(Reflect.getMetadata('providers', AuditLogModule)).toEqual([AuditLogService]);
+    expect(Reflect.getMetadata('controllers', AuditLogModule)).toEqual([AuditLogController, AuditController]); // T-P3-005 — 클라이언트 사건 감사(POST /audit/client-events) 컨트롤러가 같은 모듈
+    expect(Reflect.getMetadata('providers', AuditLogModule)).toEqual([AuditLogService, ClientAuditService]);
     const ctl = new AuditLogController(svc);
     // 컨트롤러는 실제 서버 시각을 쓴다 — 넣은 기록은 (2099년 행 빼고) 1년보다 오래됐으므로 전체 기간으로 본다
     const p = await ctl.listEvents(ADMIN, { period: 'all', kind: 'role', limit: '2' });
