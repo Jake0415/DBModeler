@@ -14,7 +14,7 @@ import { useApi, useToday } from '../../context';
 import { useIdempotency } from '../../lib/idempotency';
 import { useToast } from '../../shell/Toast';
 import { areaKey } from '../ddl/AreaHead';
-import { baseCompareText, itemsOfBody } from './baseCompare';
+import { baseCompareText, comparableSnapshot, itemsOfBody } from './baseCompare';
 import { buttonView, editAccess, nextOutcome } from './confirmRules';
 import { getSnapshot } from './modelVersionsPort';
 import type { ConfirmCtl } from './useConfirmCtl';
@@ -126,7 +126,7 @@ export function ConfirmMoreItems({ ctl, close }: { ctl: ConfirmCtl; close?: () =
     close?.();
     const cur = items;
     const r = cur ? await getSnapshot(api, areaId, base, { snapshotId: b.snapshot?.id ?? null }) : null;
-    if (!cur || !r?.ok) return void toast(`v${base} 확정본을 읽을 수 없습니다`, 'info');
+    if (!cur || !r?.ok || !comparableSnapshot(r.data)) return void toast(`v${base} 확정본을 읽을 수 없습니다`, 'info');
     toast(baseCompareText(base, itemsOfBody(r.data.body), cur), 'info');
   };
   return (

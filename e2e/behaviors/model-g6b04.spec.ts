@@ -32,16 +32,21 @@ const RUN = Date.now().toString(36).slice(-5);
 
 // worker — 표준 판정 투영(std-align 머리)을 만든다. 없으면 머리가 building에 머물러 ‘처음 표준화’ 진행 띠가 그려지지 않는다(BH-model-232 — Playwright webServer에는 worker가 없음, s18과 같은 방식)
 let worker: ChildProcess | null = null;
+// 정리는 서로 막지 않게 finally로 겹친다 — 컨텍스트 · API 정리나 collab 끄기가 실패해도 worker는 늘 끈다(TPG6F35-06: 남은 worker가 DB 복원 · 다음 파일과 겹치지 않게)
 test.afterAll('collab · worker 끄기 · 컨텍스트 닫기', async () => {
-  stopImportWorker(worker);
-  worker = null;
   try {
-    for (const p of pages.values()) await p.context().close().catch(() => undefined);
-    await adm?.dispose();
+    try {
+      for (const p of pages.values()) await p.context().close().catch(() => undefined);
+      await adm?.dispose();
+    } finally {
+      const h = collab;
+      collab = null;
+      await stopCollab(h);
+    }
   } finally {
-    const h = collab;
-    collab = null;
-    await stopCollab(h);
+    const w = worker;
+    worker = null;
+    stopImportWorker(w);
   }
 });
 resetScenarioBeforeAll();

@@ -14,6 +14,16 @@ function modelOf(items: ModelCheckItems): ModelCheckModel {
   return { entities, relations: items.relations, extra: toDdlExtra({ entities, relations: items.relations }) } as unknown as ModelCheckModel;
 }
 
+/**
+ * 비교할 수 있는 사본인가(TPG6F35-04) — 0009 이전 판(origin legacy · body.legacy: 원본 본문 없이 빈 모델로 채운 자리 — 마이그레이션 0009 97 ~ 105줄)이나
+ * 본문 형식이 다른 사본(entities · relations 배열 아님)은 빈 모델로 세지 않는다 → 부르는 쪽이 목업 2811줄 ‘v<n> 확정본을 읽을 수 없습니다’
+ */
+export function comparableSnapshot(s: { meta?: { origin?: string } | null; body?: Record<string, unknown> | null }): boolean {
+  const b = s.body;
+  if (s.meta?.origin !== 'submit' || !b || b.legacy != null) return false;
+  return Array.isArray(b.entities) && Array.isArray(b.relations);
+}
+
 /** 사본 본문(body) → 작업본 꼴(엔터티 · 관계) */
 export function itemsOfBody(body: Record<string, unknown> | null | undefined): ModelCheckItems {
   return { entities: arr(body?.entities), relations: arr(body?.relations) };

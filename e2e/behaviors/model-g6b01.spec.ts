@@ -541,8 +541,10 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
     await expect(mod).toHaveURL((u) => u.pathname === '/import' && u.searchParams.get('area') === W);
   });
 
-  // DDL 가져오기 화면(import.html · SC-36)은 P5 W2(01-task-list 37줄 · §6 Q-1 사용자 확정 2026-11-25 · g6b-ledger 68줄 ‘P5 W2이면 P5로’) — 지금은 자리 화면
-  test.fixme('[BH-model-041] P5: 가져오기 화면 ‘기존 업무 영역에 추가’가 이 영역 · [취소]는 이 모델로', async () => {
+  // DDL 가져오기 화면(import.html · SC-36)은 P5 W2(01-task-list 37줄 · §6 Q-1 사용자 확정 2026-11-25 · g6b-ledger 68줄 ‘P5 W2이면 P5로’) — 지금은 자리 화면.
+  // D-090 보류 예외: 제목의 행 태그가 모두 뒤 단계여야 한다 — 가져오기 화면 단언은 P5 행(BH-import-015 들어온 영역 미리 선택 · BH-import-022 [취소] → model?area=)으로 건다.
+  // BH-model-041(메뉴 이동)은 위 시험이 덮는다.
+  test.fixme('[BH-import-015][BH-import-022] P5: 가져오기 화면 ‘기존 업무 영역에 추가’가 이 영역 · [취소]는 이 모델로', async () => {
     await openModel(mod, `area=${W}`);
     await (await openMore(mod)).getByRole('menuitem', { name: 'DDL 가져오기' }).click();
     await expect(mod).toHaveURL((u) => u.pathname === '/import' && u.searchParams.get('area') === W);
@@ -955,12 +957,19 @@ test.describe('확정 · 검토 · 사본', () => {
   });
 
   test('[BH-model-063] 이전 확정본 사본을 보는 중 · 더 새 작업 버전 — [v2 작업 버전 열기] → 작업본 주소', async () => {
+    // 준비(앞 시험에 기대지 않음) — D v2 작업본에 엔터티가 없으면(063만 골라 실행) 화면으로 하나 그려 저장한다.
+    // 엔터티가 있고 작성 기록이 없으면 ‘작업 중’(app.js workState 706 · workLabel 713)
+    await openModel(mod, `area=${D}`);
+    await waitSaved(mod);
+    await expect(nodes(mod).first().or(mod.locator('#cv-start-draw')), '캔버스 그림 또는 시작 안내').toBeVisible({ timeout: 30_000 });
+    if ((await nodes(mod).count()) === 0) await drawFirstEntity(mod, 'G6B063엔터티');
+    await expect(nodes(mod).first()).toBeVisible();
     await openModel(mod, `area=${D}&snap=${docD1}`);
     const b = mod.locator('#confirm-btn');
     await expect(b).toHaveText('v2 작업 버전 열기', { timeout: 30_000 });
     await b.click();
     await expect(mod).toHaveURL((u) => u.pathname === '/model' && u.searchParams.get('area') === D && !u.searchParams.has('snap'));
-    // D v2는 043이 엔터티를 더해 저장했다 — 엔터티가 있으면 작업 중(app.js workState 706)
+    // 위 준비로 D v2에는 엔터티가 있다 — 엔터티가 있으면 작업 중(app.js workState 706)
     await expect(mod.locator('#ver')).toHaveText('v2 · 작업 중');
   });
 
