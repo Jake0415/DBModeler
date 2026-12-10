@@ -242,10 +242,15 @@ window.pageInit = function () {
   // ---- business area: seed structure comes from the shared state layer (app.js modelSeed)
   /* TP3019-R1-03 · D-084 ① · BH-model-001 (2026-12-10 변경 기록 03-erd-editor): 보관 영역 선택 · 버전 사본(snap) 이동 **전에** 조회 범위를 본다.
      범위 밖 영역(보관 영역 포함)이나 범위 밖 영역의 버전 사본(?snap=)은 없는 영역과 같게(존재 숨김 F-469) — 첫 허용 영역의 작업본을 열고 한 번 안내한다.
-     주소는 연 영역으로 바꾸고 snap을 뺀다(되돌아가 다시 옮겨 가는 반복 이동 없음) */
+     주소는 연 영역으로 바꾸고 snap을 뺀다(되돌아가 다시 옮겨 가는 반복 이동 없음)
+     TP3019-R2-02 (BH-model-001 · 005 — 2026-12-10 변경 기록 03-erd-editor): 유효한 snap(있는 영역의 모델 문서)이 있으면 주소의 area가 아니라 **문서 영역의 조회 범위**로 판단한다 —
+     문서 영역이 범위 안이면 주소의 area가 범위 밖이어도 문서 영역으로 이동(주소 area를 문서 영역으로 바꿈 · 안내 없음), 문서 영역도 범위 밖일 때만 첫 허용 영역 + 안내 한 번 + snap 제거.
+     유효한 snap이 없으면(없음 · 모르는 문서) 주소의 area만 본다 */
   const areaInView = a => !!a && can('model.view', { area: a }); let areaOut = false;
-  { const ra = q.get('area'), sd = q.get('snap') ? getDocs().find(x => x.id === q.get('snap') && x.type === 'model') : null;
-    if ((ra && getAllModels()[ra] && !areaInView(ra)) || (sd && getAllModels()[sd.area] && !areaInView(sd.area))) { q.delete('snap'); q.delete('area'); areaOut = true; } }
+  { const ra = q.get('area'), sd = q.get('snap') ? getDocs().find(x => x.id === q.get('snap') && x.type === 'model') : null, sdOk = !!sd && !!getAllModels()[sd.area];
+    if (sdOk) { if (!areaInView(sd.area)) { q.delete('snap'); q.delete('area'); areaOut = true; }
+      else if (ra !== sd.area) { q.set('area', sd.area); const u = new URL(location.href); u.searchParams.set('area', sd.area); history.replaceState(history.state, '', u.pathname.split('/').pop() + u.search + u.hash); } }
+    else if (ra && getAllModels()[ra] && !areaInView(ra)) { q.delete('snap'); q.delete('area'); areaOut = true; } }
   const firstArea = () => { const ks = Object.keys(getModels()); return ks.find(a => can('model.edit', { area: a })) || ks.find(areaInView) || defArea(); };
   const AREA = getModels()[q.get('area')] && areaInView(q.get('area')) ? q.get('area') : (getAllModels()[q.get('area')] && getAllModels()[q.get('area')].off && areaInView(q.get('area')) ? q.get('area') : firstArea());
   const AREA_OFF = !!getModel(AREA).off;   /* 25 X-09: archived — read-only, kept for its documents and references */

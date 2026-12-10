@@ -1810,9 +1810,17 @@
   window.entTermSeedLink = doc => { if (!doc || !Array.isArray(doc.E)) return doc; doc.E.forEach(e => { if (e && !e.ref && !('term' in e)) e.term = entTermLegacy(e); }); return doc; };
   /* TP3019-R1-01 (MD-54 · BH-standardize-057): 엔터티 용어 신청이 끝났을 때의 정리 — 모델 열기 · 되살린 뒤 다시 판정(stdRejudge)이 이 함수 하나를 쓴다.
      승인(done) = **승인된 엔터티 용어 id를 먼저 저장(e.term)** 한 뒤 신청 표시(st · reqDoc)를 지운다 — 승인 직후에도 준수(연결) 그대로.
-     반려 · 회수(ended) = 미승인 물리명을 비우고 신청 표시를 지운다(미지정 — 다시 맞춘다). → 'done' | 'ended' | null(진행 중 · 문서 없음) */
+     반려 · 회수(ended) = 미승인 물리명을 비우고 신청 표시를 지운다(미지정 — 다시 맞춘다). → 'done' | 'ended' | null(진행 중 · 문서 없음 · 승인 용어를 확정하지 못함)
+     TP3019-R2-01 (2026-12-10 변경 기록 03-erd-editor): 승인된 용어는 **이름이 아니라 그 문서의 사전 반영 이력**으로 찾는다(entTermOfDoc) — 승인 뒤 용어 이름이 바뀌어도
+     같은 id로 연결되고, 옛 이름으로 새로 등록된 다른 용어(다른 문서가 추가)는 연결되지 않는다. 확정하지 못하면(반영 이력이 없거나 여럿 중 고를 수 없음) 신청 표시를 남긴다 */
+  /* entTermOfDoc(e, doc) → 사전 항목 | null: 그 문서가 사전에 추가한 엔터티 용어(hist { doc: 문서 id, act: '추가' } — applyDictDoc이 남기는 반영 이력) 가운데
+     ① 추가될 때의 이름(이름을 바꿨으면 지난 이름 old[0], 아니면 지금 이름)이 엔터티 이름과 같은 하나 ② 그런 것이 없고 문서가 반려 항목 없이 엔터티 용어 하나만 추가했으면 그 하나 ③ 그 밖에는 null */
+  window.entTermOfDoc = (e, doc) => { if (!e || !doc) return null;
+    const C = getDict().filter(x => x.kn === '엔터티 용어' && (x.hist || []).some(h => h.doc === doc.id && h.act === '추가'));
+    const born = x => (Array.isArray(x.old) && x.old.length ? x.old[0] : x.name), byName = C.filter(x => born(x) === e.n);
+    if (byName.length === 1) return byName[0]; if (!byName.length && C.length === 1 && !(doc.items || []).some(it => it.rej)) return C[0]; return null; };
   window.entReqSettle = e => { if (!e || e.ref || !e.reqDoc) return null; const L = linkState(e.reqDoc, e.n); if (!L.d) return null;
-    if (L.s === 'done') { if (!entTermLink(e)) e.term = e.term || null; delete e.st; delete e.reqDoc; delete e.reqNote; return 'done'; }
+    if (L.s === 'done') { const t = entTermOfDoc(e, L.d); if (!t) return null; e.term = t.id; delete e.st; delete e.reqDoc; delete e.reqNote; return 'done'; }
     if (L.s === 'ended') { e.reqNote = `${e.reqDoc} ${STEP_NAME[L.d.step] || '반려'} — 미승인 물리명 ${e.p}`; e.p = '—'; delete e.st; delete e.reqDoc; return 'ended'; }
     return null; };
   window.entComp = (e, pol, TM) => { if (e.p === '—') return 'bad'; if (entRuleProblems(e, pol).some(p => p.lvl === 'block')) return 'rule'; if (e.ex) return 'ex';
