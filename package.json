@@ -40,7 +40,7 @@
     "dev:worker": "npm run dev -w @neodb/worker",
     "dev:collab": "npm run dev -w @neodb/collab",
     "worker:install": "tsc -b apps/worker && node --env-file-if-exists=.env apps/worker/dist/install-cli.js",
-    "test:coverage": "vitest run --coverage",
+    "test:coverage": "vitest run --coverage --exclude scripts/test/release-bundle.test.ts",
     "api:generate": "tsc -b packages/api-client && node packages/api-client/dist/cli/generate.js",
     "api:check": "tsc -b packages/api-client && node packages/api-client/dist/cli/check.js",
     "api:export": "tsc -b apps/api && node apps/api/dist/openapi/export.js",

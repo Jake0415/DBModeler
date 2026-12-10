@@ -133,4 +133,15 @@ describe('[F-263][T-P3-020] 느린 시험(설치 묶음) 분리 — 기본 실�
     const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { scripts: Record<string, string> };
     expect(pkg.scripts['test:slow']).toBe('vitest run -c vitest.slow.config.ts');
   });
+
+  it('[TP3020-R1-01] 관문용이 아닌 기본 설정 vitest 스크립트는 설치 묶음 시험을 명시적으로 제외', async () => {
+    const { readFileSync } = await import('node:fs');
+    const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { scripts: Record<string, string> };
+    // -c 로 다른 설정(integration · slow)을 쓰는 스크립트는 include 범위가 따로 정해져 있어 대상이 아니다
+    const plain = Object.entries(pkg.scripts).filter(([, cmd]) => /(^|\s|&&\s*)vitest\s/.test(cmd) && !/\s-c\s/.test(cmd));
+    expect(plain.map(([name]) => name).sort()).toEqual(['test', 'test:coverage']);
+    for (const [name, cmd] of plain) {
+      expect(cmd, name).toContain('--exclude scripts/test/release-bundle.test.ts');
+    }
+  });
 });
