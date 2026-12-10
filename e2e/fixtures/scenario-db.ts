@@ -11,6 +11,8 @@
 //   시험마다 시작 전(beforeEach)에도 확인한다 — 잃었으면 그 파일의 나머지 시험 · 종료 정리는 DB 를 건드리지 않고 실패한다.
 // - 수정 5(TP113-10 · 06): 초기화 · 지문 읽기는 대상 DB 이름이 잠근 DB(키)와 같아야 한다(다르면 실행 전에 던짐 — ./db-lock.ts assertLockTarget).
 //   지문은 읽은 뒤에도 잠금을 확인한다 — 읽는 사이 잃었으면 그 지문을 믿지 않고 던진다(afterAll 실패). 남는 한계는 ./db-lock.ts 머리 주석(D-013).
+// - F-803(T-P2-G6F40): 시작 · 종료 훅 시간 제한을 실측 근거로 따로 둔다(RESET_HOOK_TIMEOUT_MS). 시작 훅이 시간 초과돼도 종료 정리는 그 초기화가
+//   끝날 때까지 잠금을 쥐고, 도중에 끊긴 초기화는 한 번 다시 만든다. 회귀 시험: ./scenario-db-restart.spec.ts(작업 프로세스 재시작 재현).
 import { readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
@@ -128,23 +130,67 @@ const heldLock = (): DbLock => {
 /** 시드 상태로 되돌리고(TEMPLATE에서 다시 만들기) 시작 때 지문과 같은지 확인한다 — 다르면 던진다. 종료 정리와 시나리오 본문이 같이 쓴다. */
 export async function restoreSeed(): Promise<SeedState> {
   const l = heldLock();
-  await resetDbUnder(l);
-  const now = await readSeedUnder(l);
+  await resetTracked(l);
+  const now = await readSeedUnder(l, targetUrl(), hookOpts.read);
   assertSeed('시드로 되돌린 뒤', now, seedState());
   return now;
 }
 
+// F-803(T-P2-G6F40): 초기화 훅 시간 제한 — 시험 시간 제한(기본 30초)과 따로 둔다.
+// 근거(2026-12-10 실측, 개발 Postgres 18 · DB 176개 · 8.6GB, 여러 worktree 가 동시에 초기화): scripts/e2e-db-reset.mjs 한 번 17.8 · 32.5 · 39.6초 —
+//   DROP DATABASE … WITH (FORCE) 단계만 26초(체크포인트 대기 — CHECKPOINT 한 번 9 ~ 11초), TEMPLATE 복제 7초. 시작 훅은 잠금 대기(acquireDbLock 최대 15초)
+//   + 초기화 + 지문 읽기라 30초를 자주 넘겼다 → 시간 초과 · 그 파일 나머지 시험 did not run(G6F34 — dictionary-g6b09 66건).
+//   실측 최대(40초) + 잠금 대기의 약 3배로 잡는다 — 넘으면 그대로 시간 초과 실패(판정은 그대로).
+export const RESET_HOOK_TIMEOUT_MS = 180_000;
+
+export interface ScenarioHookOptions {
+  /** 대상 DB 주소(기본 = 이 체크아웃의 시나리오 DB) — 회귀 시험은 시험용 이름을 쓴다 */
+  url?: string;
+  /** 대체 초기화 명령(기본 = scripts/e2e-db-reset.mjs) — 회귀 시험용 */
+  reset?: Pick<ResetOptions, 'cmd' | 'args'>;
+  /** 대체 지문 읽기(기본 = readSeedState) — 회귀 시험용 */
+  read?: (url: string) => Promise<SeedState>;
+  /** 시작 훅 시간 제한(기본 RESET_HOOK_TIMEOUT_MS). 종료 정리는 그 두 배(실행 중인 시작 초기화를 기다린 뒤 자기 초기화). */
+  timeoutMs?: number;
+}
+let hookOpts: ScenarioHookOptions = {};
+const targetUrl = () => hookOpts.url ?? databaseUrl();
+/** 시작 훅이 돌리는 일(잠금 · 초기화 · 지문) — 시간 초과로 Playwright 가 기다리기를 멈춰도 계속 돈다. 종료 정리는 이것이 끝난 뒤에 잠금을 푼다. */
+let startWork: Promise<void> | null = null;
+/** 마지막 초기화가 끝까지 돌았는지 — 도중 실패 · 시간 초과면 DB 가 지워진 채(3D000)일 수 있다 */
+let dbWhole = true;
+/** 이 파일에서 시험이 하나라도 시작했는지(시작 훅이 성공해야 시험이 돈다) */
+let testsRan = false;
+
+/** 잠금 아래 초기화 — 끝까지 돌았는지 dbWhole 에 적는다 */
+async function resetTracked(l: DbLock): Promise<void> {
+  dbWhole = false;
+  await resetDbUnder(l, { url: targetUrl(), ...hookOpts.reset });
+  dbWhole = true;
+}
+
 // 시나리오 파일 맨 위에서 한 번 등록한다. 시작 · 끝 모두 DB를 다시 만든다(같은 DB를 쓰는 묶음은 workers 1 프로젝트에서 차례로).
-export function resetScenarioBeforeAll(): void {
+// F-803: 앞 시험이 실패하면 Playwright 는 그 작업 프로세스의 종료 정리(afterAll)가 끝난 뒤 새 프로세스를 띄워 이 파일의 나머지를 돌린다 —
+//   새 프로세스는 시작 훅에서 잠금을 다시 잡고 · 초기화를 끝내고 · 시드 지문을 읽은 뒤에만 시험을 시작한다(시간 제한은 위 근거).
+export function resetScenarioBeforeAll(opts: ScenarioHookOptions = {}): void {
+  hookOpts = opts;
+  const timeoutMs = opts.timeoutMs ?? RESET_HOOK_TIMEOUT_MS;
   test.beforeAll('시나리오 DB를 시드 TEMPLATE에서 복원', async ({}, info) => {
+    info.setTimeout(timeoutMs);
     seedAtStart = null;
-    const url = databaseUrl();
-    lock ??= await acquireDbLock({ url, db: dbName(url), owner: basename(info.file) });
-    await resetDbUnder(lock);
-    seedAtStart = await readSeedUnder(lock);
+    testsRan = false;
+    const work = (async () => {
+      const url = targetUrl();
+      lock ??= await acquireDbLock({ url, db: dbName(url), owner: basename(info.file) });
+      await resetTracked(lock);
+      seedAtStart = await readSeedUnder(lock, url, hookOpts.read);
+    })();
+    startWork = work.catch(() => {}); // 오류는 아래 await 가 보고한다 — 종료 정리는 끝나기만 기다린다
+    await work;
   });
 
   test.beforeEach('초기화 잠금이 아직 내 것인지(TP113-06)', async () => {
+    testsRan = true;
     await heldLock().assertHeld('시험 시작');
   });
 
@@ -158,12 +204,22 @@ export function resetScenarioBeforeAll(): void {
     });
   }
 
-  test.afterAll('종료 정리 — 시드 계정 상태로 되돌리고 스스로 확인', async () => {
+  test.afterAll('종료 정리 — 시드 계정 상태로 되돌리고 스스로 확인', async ({}, info) => {
+    // 실행 중인 시작 초기화를 기다린 뒤 자기 초기화 — 그래서 시작 훅의 두 배
+    info.setTimeout(timeoutMs * 2);
     try {
-      if (!seedAtStart) return; // 시작 초기화가 실패했다 — 그 오류가 이미 보고됐다
+      // F-803: 시작 훅이 시간 초과로 끝났어도 그 초기화는 아직 돈다 — 끝나기 전에 잠금을 풀면 자식 명령이 끊겨(잠금 유실) DB 가 반쯤 지워진 채(3D000) 남는다
+      await startWork;
+      startWork = null;
+      if (!testsRan) {
+        // 시작이 실패해 시험이 하나도 돌지 않았다 — 그 오류는 이미 보고됐다. 초기화가 도중에 끊겼으면 다음 파일 · 실행 끝을 위해 한 번 다시 만든다.
+        if (lock && !dbWhole) await resetTracked(lock);
+        return;
+      }
+      if (!seedAtStart) return; // 시험이 돌았다면 시작 지문이 있다(방어)
       await restoreSeed();
       // 되돌림과 따로: 이 파일이 다음 파일 · 실행 끝에 넘기는 DB 가 시드와 같은지 스스로 본다(다르면 afterAll 실패)
-      assertSeed('종료 정리(afterAll) 뒤 DB', await readSeedUnder(heldLock()), seedAtStart);
+      assertSeed('종료 정리(afterAll) 뒤 DB', await readSeedUnder(heldLock(), targetUrl(), hookOpts.read), seedAtStart);
     } finally {
       const l = lock;
       lock = null;
