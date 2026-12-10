@@ -28,13 +28,13 @@ const afterOfKey = (k: string) => requestBody(ROWS, '사유', '', 'bk').items.fi
 
 describe('신청 값(after) 모양 — 서버 반영 칸 이름 · 형식(D-039)', () => {
   it('[TP2204-03] 단어 추가 — 이음동의어 · 금칙어는 쉼표로 나눈 배열, 형식단어 Y는 isFormat true', () => {
-    expect(afterOfKey('w')).toEqual({ eng: 'submit', description: '내는 것', isFormat: true, synonyms: ['내다', '제출하다'], forbidden: ['제출함'] });
+    expect(afterOfKey('w')).toEqual({ eng: 'submit', description: '내는 것', isFormat: true, synonyms: ['내다', '제출하다'], forbidden: ['제출함'], scope: 'common', targetSystem: null });
   });
   it('[TP2204-03] 단어 변경 — 바뀐 칸만, 이름은 name · 비운 이음동의어는 빈 배열 · 형식단어 N은 false', () => {
     expect(afterOfKey('c')).toEqual({ description: '새 설명', isFormat: false, synonyms: [], forbidden: ['고갱', '손놈'], name: '고객님' });
   });
   it('[TP2204-03] 도메인 추가 — 논리 타입은 dataType 표기, 길이 정수, 보안 속성은 personal · encrypted · encryptMethod, 그룹 · 분류는 보내지 않음', () => {
-    expect(afterOfKey('d')).toEqual({ description: '이름', dataType: 'VARCHAR', length: 100, allowed: 'A,B', personal: true, encrypted: true, encryptMethod: '단방향' });
+    expect(afterOfKey('d')).toEqual({ description: '이름', dataType: 'VARCHAR', length: 100, allowed: 'A,B', personal: true, encrypted: true, encryptMethod: '단방향', scope: 'common', targetSystem: null });
   });
   it('[TP2204-03] 도메인 변경 — 물리 타입은 dataType · length · scale로, 보안 없음은 false · null, 도메인그룹은 보내지 않음', () => {
     expect(afterOfKey('e')).toEqual({ dataType: 'NUMERIC', length: 12, scale: 3, personal: false, encrypted: false, encryptMethod: null, allowed: '0~' });
@@ -60,6 +60,13 @@ describe('신청 값(after) 모양 — 서버 반영 칸 이름 · 형식(D-039)
       const pick = (o: object) => {
         // dg = 화면 규칙 전용(서버 칸 없음) · chg(바뀐 칸 목록) · scopeRaw(범위 칸 원문) = 서버 판정 조립 전용(T-P2-203b 수정 1 · 2) — 검사 값 칸은 그대로 같아야 함
         const { dg: _dg, chg: _chg, scopeRaw: _scopeRaw, ...rest } = o as Record<string, unknown>;
+        // 코드가 아닌 항목의 codeScope · sys는 화면 규칙 전용 — 서버 toCheckItem은 코드에서만 읽는다(신규 공통 명시 TP3009-09 뒤 비코드 행에도 생김)
+        if (r.kind !== 'code') {
+          delete rest.codeScope;
+          delete rest.sys;
+        }
+        // 도메인 scope ‘공통’ = 없을 때와 같은 판정(rules dict-check 400줄 `it.scope || '공통'`)
+        if (rest.scope === '공통') delete rest.scope;
         return rest;
       };
       expect(pick(fromCheck), r.key).toEqual(pick(fromSubmit));
@@ -100,7 +107,7 @@ describe('값 해석 도우미', () => {
   });
   it('신규 도메인 — 약어가 표에 없으면 그대로, 길이가 정수가 아니면 보내지 않음 · 보안 없음(빈 값)은 보내지 않음', () => {
     const r: BasketRow = { key: 'x', kind: 'domain', op: 'add', name: 'X', abbr: '', vals: { dataType: 'XML', len: 'a' } };
-    expect(requestBody([r], 's', '', 'b').items[0]!.after).toEqual({ dataType: 'XML' });
+    expect(requestBody([r], 's', '', 'b').items[0]!.after).toEqual({ dataType: 'XML', scope: 'common', targetSystem: null });
   });
   it('사용 중지 사유는 why로, 빈 변경 · 빈 사유는 after 없음', () => {
     const b = requestBody([{ key: 'r', kind: 'word', op: 'retire', id: 'W', ver: 1, name: 'a', why: ' 안 씀 ' }, { key: 'q', kind: 'word', op: 'delete', id: 'W2', ver: 1, name: 'b', why: '' }], 's', '', 'b');

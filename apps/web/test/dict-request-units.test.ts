@@ -5,7 +5,8 @@ import { APPR_REASON_MAX } from '@neodb/domain';
 import { idemKeyFor, idemOutcome, idemSettle, type IdemState } from '../src/lib/idempotency';
 import { addRows, basketBlock, basketStorageKey, EMPTY_BASKET, orderRows, readBasket, removeRow, writeBasket, type BasketRow } from '../src/pages/dictionary/request/basket';
 import { addDraft, readDrafts, removeDraft, writeDrafts } from '../src/pages/dictionary/request/drafts';
-import { checkReason, requestBody, requestDenyText, requestTitle, submitFailure } from '../src/pages/dictionary/request/submit';
+import { checkReason, requestBody, requestTitle, submitFailure } from '../src/pages/dictionary/request/submit';
+import { denyTextOf } from './fixtures';
 import { domainName, domainRow, entityRow, termRow, wordRow } from '../src/pages/dictionary/request/forms';
 import { applySame, samePreview } from '../src/pages/dictionary/request/same';
 import { pendingDoc } from '../src/pages/dictionary/request/sel';
@@ -161,7 +162,7 @@ describe('신청 본문 · 제목(목업 686 ~ 710줄)', () => {
     const b = requestBody(rows, '  산출물 관리  ', '', 'bk-1');
     expect(b).toMatchObject({ type: 'dict', basket: 'bk-1', title: '단어·용어 제출 외 2건 등록 · 변경', why: '산출물 관리' });
     expect(b.items.map((x) => x.key)).toEqual(['w', 'c', 'r']);
-    expect(b.items[0]).toEqual({ key: 'w', kind: 'word', op: 'add', name: '제출', abbr: 'SBMT', after: { eng: 'Submit' } });
+    expect(b.items[0]).toEqual({ key: 'w', kind: 'word', op: 'add', name: '제출', abbr: 'SBMT', after: { eng: 'Submit', scope: 'common', targetSystem: null } });
     expect(b.items[1]).toEqual({ key: 'c', kind: 'term', op: 'change', itemId: 'T-1', itemVer: 4, name: '고객명', after: { description: '새', eng: 'B' } });
     expect(b.items[2]).toEqual({ key: 'r', kind: 'word', op: 'retire', itemId: 'W-1', itemVer: 2, name: '구분', after: { why: '안 씀' } });
   });
@@ -208,7 +209,7 @@ describe('신청 실패 해석 — 400 · 401 · 403 · 409 세 가지 · 네트
     expect(g.marks).toEqual({ [rows[0]!.key]: '단어명과 약어가 모두 기존 단어와 같습니다' });
   });
   it('[PN-12][BH-dictionary-198] 403 — 목업 문구(신청 권한 없음)', () => {
-    expect(submitFailure(403, err('FORBIDDEN', 'x'), rows).text).toBe(requestDenyText());
+    expect(submitFailure(403, err('FORBIDDEN', 'x'), rows).text).toBe(denyTextOf('dict.request'));
   });
   it('[F-318][BH-dictionary-199] 네트워크 · 5xx — 같은 키로 다시 시도(retry)', () => {
     const f = submitFailure(0, err('SERVER_INTERNAL', 'x', { detail: { reason: 'network' } }), rows);

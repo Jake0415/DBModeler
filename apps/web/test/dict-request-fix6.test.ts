@@ -4,11 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, configure, fireEvent, screen, waitFor } from '@testing-library/react';
 import { applyIdentity } from '../src/session/sessionIdentity';
 import type { DictCheckRequest, DictItemDetail, DictSearchItem, DictSearchPage } from '@neodb/api-client';
-import { ROLE_NAME } from '@neodb/domain';
-import { permOf } from '@neodb/rules';
 import { renderApp, type Responder } from './render';
 import { fakeAuth } from './authServer';
-import { meOf } from './fixtures';
+import { denyTextOf, meOf } from './fixtures';
 import { detailOf, fakeDict, searchItem } from './dictServer';
 import { fakeRequest } from './dictRequestServer';
 import { readBasket, writeBasket, EMPTY_BASKET } from '../src/pages/dictionary/request/basket';
@@ -55,7 +53,7 @@ const type = (id: string, v: string) => fireEvent.change($(`#${id}`)!, { target:
 const ok = (body: DictCheckRequest) => ({ status: 200, body: { policyVer: 3, blocking: false, results: body.items.map((x) => ({ key: x.key, problems: [] })) } });
 const ctxAsks = (s: ReturnType<typeof server>) => s.d.searches.filter((q) => q.get('kind') === 'word' && q.get('limit') === '200').length;
 
-async function openPanel(s = server(), path = '/dictionary') {
+async function openPanel(s = server(), path = '/dictionary?all=1') {
   renderApp(path, s.responder);
   await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]').length).toBeGreaterThan(0));
   if (!$('#pn-request')) fireEvent.click($('#b-req')!);
@@ -257,7 +255,7 @@ describe('[TPG6F03-05] 연쇄 용어 변경 — 구성 단어 기준(목업 app.
 describe('[TPG6F03-05 · 06] 변경 반영 — 참조가 잘렸으면 완료로 알리지 않고, 자동 행은 버전을 확인한 뒤에만', () => {
   const termRef = { id: 'T-1', kind: 'term' as const, name: '고객번호', abbr: 'CUST_NO' };
   async function openChg(s: ReturnType<typeof server>) {
-    renderApp('/dictionary?sel=word%2FW-1', s.responder);
+    renderApp('/dictionary?all=1&sel=word%2FW-1', s.responder);
     fireEvent.click(await screen.findByRole('button', { name: '변경 담기' }));
     await screen.findByText('바구니에 반영');
     fireEvent.change(screen.getByLabelText('영문약어명', { selector: '#chg-body *' }), { target: { value: 'CSTM' } });
@@ -313,14 +311,13 @@ describe('수정 2 — 재리뷰 R1-05 · R1-08 · R1-10', () => {
     expect(note).not.toContain('함께 담깁니다');
   });
   it('[TPG6F03-R1-08][BH-dictionary-192][BH-dictionary-198] 권한 안내는 한 함수 — PERMS dict.request의 이름 · 역할에서, 조회 전용과 403이 같은 글', async () => {
-    const p = permOf('dict.request');
-    const text = requestDenyText();
-    expect(text).toContain(p.n);
-    for (const r of p.roles) expect(text).toContain(ROLE_NAME[r as keyof typeof ROLE_NAME]);
-    expect(text).toContain('업무 담당자');
+    // 기대 문구는 PERMS 행 · ROLE_NAME에서 따로 만든다(F-705) — 허용 역할이 늘거나 줄면 전체 비교가 깨진다
+    const text = denyTextOf('dict.request');
+    expect(requestDenyText()).toBe(text);
+    expect(text).toBe('‘사전 신청 · 사전 엑셀 일괄 · 후보 등록’ 권한이 없습니다 — 모델러 · 업무 담당자 · DA만 할 수 있습니다');
     expect(submitFailure(403, { code: 'FORBIDDEN', message: 'x' } as never, []).text).toBe(text);
     const s = server('tview');
-    renderApp('/dictionary?basket=1', s.responder);
+    renderApp('/dictionary?all=1&basket=1', s.responder);
     const pane = await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
     expect(pane.textContent).toContain(`조회 전용 — ${text}`);
   });
@@ -329,7 +326,7 @@ describe('수정 2 — 재리뷰 R1-05 · R1-08 · R1-10', () => {
     s.r.check = () => ({ status: 403, body: { code: 'FORBIDDEN', message: 'a. b. c' } });
     fillWord('제출', 'SBMT');
     fireEvent.click($('#add-word')!);
-    await waitFor(() => expect(toastText()).toContain(requestDenyText()));
+    await waitFor(() => expect(toastText()).toContain(denyTextOf('dict.request')));
   });
 
   const termRef = { id: 'T-1', kind: 'term' as const, name: '고객번호', abbr: 'CUST_NO' };
@@ -411,7 +408,7 @@ describe('수정 2 — 재리뷰 R1-05 · R1-08 · R1-10', () => {
   const CUT = '이 단어를 쓰는 용어 60건 중 읽은 1건만 확인했습니다 — 나머지 용어는 직접 변경을 담으세요';
   const MAN1 = '분해하지 못한 용어 1건(고객번호)은 자동으로 바꾸지 않았습니다 — 직접 확인하세요';
   async function applyAbbr(s: ReturnType<typeof server>) {
-    renderApp('/dictionary?sel=word%2FW-1', s.responder);
+    renderApp('/dictionary?all=1&sel=word%2FW-1', s.responder);
     fireEvent.click(await screen.findByRole('button', { name: '변경 담기' }));
     await screen.findByText('바구니에 반영');
     fireEvent.change(abbrBox(), { target: { value: 'CSTM' } });
@@ -467,7 +464,7 @@ describe('수정 2 — 재리뷰 R1-05 · R1-08 · R1-10', () => {
     }
   });
   async function openWordChg(f: ReturnType<typeof slowTerm>) {
-    lastView = renderApp('/dictionary?sel=word%2FW-1', f.responder);
+    lastView = renderApp('/dictionary?all=1&sel=word%2FW-1', f.responder);
     fireEvent.click(await screen.findByRole('button', { name: '변경 담기' }));
     await screen.findByText('바구니에 반영');
     fireEvent.change(abbrBox(), { target: { value: 'CSTM' } });
@@ -515,7 +512,7 @@ describe('수정 2 — 재리뷰 R1-05 · R1-08 · R1-10', () => {
 describe('수정 1 E2E 재확인에서 나온 것', () => {
   it('[BH-dictionary-208][BH-dictionary-176] 따라 바뀔 용어가 없는 변경은 기다림 없이 바로 담긴다(문맥 · 버전 조회를 기다리지 않음)', async () => {
     const s = server('tmod');
-    renderApp('/dictionary?sel=word%2FW-1', s.responder);
+    renderApp('/dictionary?all=1&sel=word%2FW-1', s.responder);
     fireEvent.click(await screen.findByRole('button', { name: '변경 담기' }));
     await screen.findByText('바구니에 반영');
     fireEvent.change(screen.getByLabelText('설명', { selector: '#chg-body *' }), { target: { value: '바꾼 설명' } });
@@ -538,7 +535,7 @@ describe('[TPG6F03-07] 머리 체크 — 이미 그린 앞 500행만(목업 326 
   const loaded = () => Number($('#rows')?.getAttribute('data-loaded') ?? document.querySelectorAll('#rows tr[data-id]').length);
   it('[TPG6F03-07][BH-dictionary-062][BH-dictionary-064] 목록을 그릴 때 앞 500행까지 이어 읽고, 머리 체크는 요청 없이 그 500행만 고른다', async () => {
     const s = server('tmod', { items: many(705) });
-    renderApp('/dictionary', s.responder);
+    renderApp('/dictionary?all=1', s.responder);
     const all = await screen.findByRole('checkbox', { name: '보이는 기관 항목 모두 선택' });
     // 그리는 단계에서 3쪽(600행)까지 — 누르기 전에 끝난다
     await waitFor(() => expect(s.d.searches.filter((q) => q.get('limit') === '200' && !q.get('kind')).length).toBe(3));
@@ -558,10 +555,10 @@ describe('[TPG6F03-08] dict.request가 없으면 조회 전용 바구니(목업 
   it.each(['tview', 'taud', 'town'])('[TPG6F03-08][BH-dictionary-192] %s — ?basket=1: 조회 전용 안내(PERMS 권한 역할) · 신청 · 초안 · 담기 없음 · [취소] · [닫기], 서버 검사 · 문맥 요청 없음', async (id) => {
     writeBasket(localStorage, id, { ...EMPTY_BASKET, items: [{ key: 'k', kind: 'word', op: 'add', name: '남은말', abbr: 'NM' }] }, new Date());
     const s = server(id);
-    renderApp('/dictionary?basket=1', s.responder);
+    renderApp('/dictionary?all=1&basket=1', s.responder);
     const p = await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
-    expect(requestDenyText()).toContain('업무 담당자');
-    expect(p.textContent).toContain(`조회 전용 — ${requestDenyText()}`);
+    expect(requestDenyText()).toBe(denyTextOf('dict.request'));
+    expect(p.textContent).toContain(`조회 전용 — ${denyTextOf('dict.request')}`);
     expect(p.textContent).toContain('남은말');
     expect($('#rq-go')).toBeNull();
     expect($('#dr-save')).toBeNull();
@@ -580,7 +577,7 @@ describe('[TPG6F03-08] dict.request가 없으면 조회 전용 바구니(목업 
 describe('[TPG6F03-09] 바구니 먼저 보기에서 [고치기] — 접힌 폼을 펼치고 첫 칸으로(목업 665 ~ 676 · 840 ~ 842줄)', () => {
   it('[TPG6F03-09][BH-dictionary-119][BH-dictionary-176] 신규 행 [폼으로 불러와 고치기] → 폼 펼침 · 단어명에 포커스', async () => {
     writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [{ key: 'k', kind: 'word', op: 'add', name: '제출', abbr: 'SBMT' }] }, new Date());
-    await openPanel(server(), '/dictionary?basket=1');
+    await openPanel(server(), '/dictionary?all=1&basket=1');
     expect($('#pn-request')!.className).toContain('bk-first');
     fireEvent.click(screen.getByRole('button', { name: '제출 폼으로 불러와 고치기' }));
     await waitFor(() => expect($('#pn-request')!.className).not.toContain('bk-first'));
@@ -589,7 +586,7 @@ describe('[TPG6F03-09] 바구니 먼저 보기에서 [고치기] — 접힌 폼�
   });
   it('[TPG6F03-09][BH-dictionary-180] 변경 행 [고치기] → 변경 폼이 보이고 첫 편집 칸으로', async () => {
     writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [{ key: 'c', kind: 'word', op: 'change', id: 'W-1', ver: 2, name: '고객', abbr: 'CUST', chg: { 설명: ['사람', '손님'] } }] }, new Date());
-    await openPanel(server(), '/dictionary?basket=1');
+    await openPanel(server(), '/dictionary?all=1&basket=1');
     expect($('#pn-request')!.className).toContain('bk-first');
     fireEvent.click(screen.getByRole('button', { name: '고객 고치기' }));
     await waitFor(() => expect($('#chg-body')).not.toBeNull());

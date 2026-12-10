@@ -161,6 +161,15 @@ describe('직접 등록 표 — 단어 분해', () => {
     expect(abbrOf(p, SEP)).toBe(`SBMT${SEP}DT`);
     expect(decomp('고객', bw, lkOf())[0]).toMatchObject({ w: '고객', abbr: 'CUST', ok: false });
   });
+  it('[F-719][BH-dict-grid-021] 표에 약어 없이 쓴 단어가 승인된 사전 단어와 같으면 사전 값 — 승인 전이면 표 단어(빈 약어), 약어를 쓰면 표 값(목업 decomp 228)', () => {
+    const bw2 = batchWords([row({ name: '제출', abbr: '' }), row({ name: '고객', abbr: '' }), row({ name: '번호', abbr: 'nb' })]);
+    // 제출 = 승인 사전 단어 → 사전 값
+    expect(decomp('제출', bw2, lkOf())).toEqual([{ w: '제출', abbr: 'SBMT', ok: true }]);
+    // 고객 = 승인 전 사전 단어 → 표 단어(약어 없음 · 작성 중)
+    expect(decomp('고객', bw2, lkOf())).toEqual([{ w: '고객', abbr: '', ok: true, nw: true }]);
+    // 약어를 쓴 표 단어는 그대로 표 값
+    expect(decomp('번호', bw2, lkOf())).toEqual([{ w: '번호', abbr: 'NB', ok: true, nw: true }]);
+  });
   it('[SC-11][BH-dict-grid-022][BH-dict-grid-023] 모르는 조각은 미등록, 약어 없이 쓴 단어도 조각으로', () => {
     const p = decomp('제출가나순번', bw, lkOf());
     expect(p.map((x) => [x.w, !!x.unknown, !!x.nw])).toEqual([

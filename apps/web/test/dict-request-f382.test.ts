@@ -30,4 +30,21 @@ describe('[F-382] 단어 폼 오류 문구 우선순위', () => {
     fireEvent.change($('#wd-abbr')!, { target: { value: 'SBMT' } });
     await waitFor(() => expect($('#wd-err')!.textContent).toBe(''));
   });
+
+  it('[F-407] 영문약어명 없이 담은 뒤 다른 칸(설명)만 고치면 약어명 필수 문구 · aria-invalid가 남는다', async () => {
+    writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [], reason: '사유' }, new Date());
+    const f = fakeRequest((url) => (new URL(url, 'http://x').pathname === '/api/v1/auth/me' ? { status: 200, body: meOf('tmod') } : { status: 404, body: { code: 'NOT_FOUND', message: 'x' } }));
+    renderPanel('tmod', f.responder, rulesCheckPort(null));
+    fireEvent.change(await waitFor(() => $('#wd-name')!), { target: { value: '제출' } });
+    fireEvent.click($('#add-word')!);
+    await waitFor(() => expect($('#wd-err')!.textContent).toBe('영문약어명을 입력하세요'));
+    fireEvent.change($('#wd-desc')!, { target: { value: '제출하는 일' } });
+    expect(($('#wd-desc') as HTMLTextAreaElement).value).toBe('제출하는 일');
+    expect($('#wd-err')!.textContent).toBe('영문약어명을 입력하세요');
+    expect($('#wd-abbr')!.getAttribute('aria-invalid')).toBe('true');
+    // 그 칸을 고치면 사라진다
+    fireEvent.change($('#wd-abbr')!, { target: { value: 'SBMT' } });
+    await waitFor(() => expect($('#wd-abbr')!.getAttribute('aria-invalid')).toBeNull());
+    expect($('#wd-err')!.textContent).not.toContain('영문약어명을 입력하세요');
+  });
 });

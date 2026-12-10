@@ -1,6 +1,7 @@
 // 사전 신청 — 검사 문맥 연결(202b) · 단어 변경 따라가기 · 도메인 폼 선택지 · 초안 시각 · 반려 사유(T-P2-G6F03)의 순수 함수 시험.
 import { describe, expect, it } from 'vitest';
 import type { DictSearchItem, DictSearchPage } from '@neodb/api-client';
+import { defaultCheckPolicy } from '@neodb/domain';
 import { searchItem } from './dictServer';
 import { abbrOwner, loadDictCtx, similarWord, srcName, toDictEntry } from '../src/pages/dictionary/request/ctx';
 import { chgNote, wordCascade, type TermRef } from '../src/pages/dictionary/request/cascade';
@@ -102,8 +103,13 @@ describe('단어 변경 → 쓰는 용어(cascade.ts — 목업 wordCascade)', (
     expect(c[1]!.chg).toEqual({ 엔터티명: ['고객기본', '손님기본'] });
     expect(wordCascade(word, terms, '고객', 'CUST', CO)).toEqual([]);
     expect(wordCascade(word, terms, ' ', ' ', CO)).toEqual([]);
-    // 구분자 없음 — 조합 약어는 새 구분자로 다시 잇는다
-    expect(wordCascade(word, [terms[0]!], '', 'CSTM', { ...CO, sep: '' })[0]!.chg).toEqual({ 영문약어명: ['CUST_NO', 'CSTMNO'] });
+    // 구분자 없음 — 분석 포트(검수 기준 naming.sep)와 연쇄 변경에 같은 빈 구분자를 준다(F-705 R2-04)
+    const pol0 = defaultCheckPolicy();
+    const pol = { ...pol0, naming: { ...pol0.naming, sep: '' } };
+    const cport0 = rulesCheckPort({ dict: [W('W-1', '고객', 'CUST'), W('W-2', '번호', 'NO')].map(toDictEntry), policy: pol });
+    expect(cport0.analyze('고객번호', 'term', [])?.abbr).toBe('CUSTNO');
+    const CO0 = { sep: '', analyze: (n: string, k: 'term' | 'entity-term') => cport0.analyze(n, k, []) };
+    expect(wordCascade(word, [{ id: 'T-1', kind: 'term', name: '고객번호', abbr: 'CUSTNO' }], '', 'CSTM', CO0)[0]!.chg).toEqual({ 영문약어명: ['CUSTNO', 'CSTMNO'] });
   });
   const eunNeun = (w: string) => (w.endsWith('객') ? '은' : '는');
   it('[BH-dictionary-110][BH-dictionary-114] 변경 폼 칸 안내 — 과거 이름 · 함께 담김 · 이미 있음 · 형식단어', () => {

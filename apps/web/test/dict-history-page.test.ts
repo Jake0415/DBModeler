@@ -287,6 +287,51 @@ describe('[SC-16] 늦은 응답 · 이어 받기(L-7) · 상한', () => {
     expect(listhead()).toContain('51건');
   });
 
+  it('[F-408] 여러 쪽 받은 뒤 신청 상세에 갔다 뒤로 오면 받았던 쪽까지 다시 받고 스크롤 위치를 되살린다(목록 표준 L-3)', async () => {
+    const s = server(meOf('tda'), (q) =>
+      q.get('page') === '1' ? ok(page(Array.from({ length: 50 }, (_, i) => change({ docId: `REQ-A${i}` })), 51)) : ok(page([change({ docId: 'REQ-B', item: '마지막' })], 51)),
+    );
+    const view = renderApp('/dict-history', s.responder);
+    await waitFor(() => expect(rowsText().length).toBe(51));
+    await act(async () => ioCallbacks.forEach((f) => f()));
+    await waitFor(() => expect(rowsText().some((t) => t.includes('마지막'))).toBe(true));
+    const sc = document.querySelector('#cb')!.closest('.scroll') as HTMLElement;
+    sc.scrollTop = 1234;
+    fireEvent.scroll(sc);
+    // 다른 화면(신청 상세 자리 — 결재 화면은 따로 주소를 다루므로 단순한 화면으로)으로 갔다가
+    expect(screen.getByRole('link', { name: 'REQ-A3' }).getAttribute('href')).toContain('REQ-A3');
+    await view.go('/dictionary');
+    await waitFor(() => expect(location().startsWith('/dictionary')).toBe(true));
+    const n = s.calls.length;
+    // 뒤로 오면
+    await view.go(-1);
+    await waitFor(() => expect(location().startsWith('/dict-history')).toBe(true));
+    await waitFor(() => expect(rowsText().some((t) => t.includes('마지막'))).toBe(true));
+    expect(s.calls.slice(n).map((c) => c.get('page'))).toEqual(['1', '2']);
+    const sc2 = document.querySelector('#cb')!.closest('.scroll') as HTMLElement;
+    await waitFor(() => expect(sc2.scrollTop).toBe(1234));
+  });
+
+  it('[F-408] 메뉴로 새로 열면(뒤로 가기가 아니면) 첫 쪽 맨 위부터', async () => {
+    const s = server(meOf('tda'), (q) =>
+      q.get('page') === '1' ? ok(page(Array.from({ length: 50 }, (_, i) => change({ docId: `REQ-A${i}` })), 51)) : ok(page([change({ docId: 'REQ-B', item: '마지막' })], 51)),
+    );
+    const view = renderApp('/dict-history', s.responder);
+    await waitFor(() => expect(rowsText().length).toBe(51));
+    await act(async () => ioCallbacks.forEach((f) => f()));
+    await waitFor(() => expect(rowsText().some((t) => t.includes('마지막'))).toBe(true));
+    const sc = document.querySelector('#cb')!.closest('.scroll') as HTMLElement;
+    sc.scrollTop = 500;
+    fireEvent.scroll(sc);
+    await view.go('/dictionary');
+    const n = s.calls.length;
+    await view.go('/dict-history');
+    await waitFor(() => expect(rowsText().length).toBe(51));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(s.calls.slice(n).map((c) => c.get('page'))).toEqual(['1']);
+    expect((document.querySelector('#cb')!.closest('.scroll') as HTMLElement).scrollTop).toBe(0);
+  });
+
   it('다음 쪽 실패 → 목록 유지 + 끝에 [다시 시도], 누르면 그 쪽을 다시', async () => {
     let fail = true;
     const s = server(meOf('tda'), (q) => (q.get('page') === '1' ? ok(page(Array.from({ length: 50 }, (_, i) => change({ docId: `REQ-A${i}` })), 60)) : fail ? 'network' : ok(page([change({ item: '다음쪽' })], 60))));

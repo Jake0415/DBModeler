@@ -1,14 +1,13 @@
 // @vitest-environment jsdom
 // 사전 신청 화면(T-P2-204 — PN-12 · SC-11): 권한(9계정 — 숨김 · 보임, s14 조건 ①②③) · 바구니 담기/빼기 · 배지 · 폼 · 변경 · 복사해서 신규 ·
 // 일괄 처리 · 같은 값 일괄 변경 · 초안 · 신청 제출(201 · 400 · 401 · 403 · 409 세 가지 · 네트워크 같은 키) · 주소(?req · ?basket · ?sel 단독) · 직접 등록.
-import { requestDenyText } from '../src/pages/dictionary/request/submit';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { DictSearchItem } from '@neodb/api-client';
 import { permOf } from '@neodb/rules';
 import { renderApp, type Responder } from './render';
 import { fakeAuth } from './authServer';
-import { meOf } from './fixtures';
+import { denyTextOf, meOf } from './fixtures';
 import { detailOf, fakeDict, searchItem } from './dictServer';
 import { fakeRequest } from './dictRequestServer';
 import { basketStorageKey, readBasket, writeBasket, EMPTY_BASKET } from '../src/pages/dictionary/request/basket';
@@ -53,7 +52,7 @@ const qRows = () => [...document.querySelectorAll('#q-body tr[data-key]')];
 const toastText = () => [...document.querySelectorAll('.toast')].map((t) => t.textContent ?? '').join(' | ');
 const type = (id: string, v: string) => fireEvent.change($(`#${id}`)!, { target: { value: v } });
 
-async function openPanel(id = 'tmod', path = '/dictionary', opts = {}) {
+async function openPanel(id = 'tmod', path = '/dictionary?all=1', opts = {}) {
   const s = server(id, opts);
   const view = renderApp(path, s.responder);
   await rowsReady();
@@ -74,7 +73,7 @@ describe('권한 — dict.request(modeler · biz · da) 보임, 나머지 숨김
   const HIDE = ['tadm', 'town', 'town2', 'taud', 'tview'];
   it.each(SHOW)('[PN-12][MD-13][BH-dictionary-093][F-344] %s — [바구니 · 신청] · 결과 체크 칸 · 기관 상세 하단 data-slot 정확히 1개(s14 ①) · 공통은 0개(s14 ③)', async (id) => {
     const s = server(id);
-    renderApp('/dictionary?sel=word%2FW-1', s.responder);
+    renderApp('/dictionary?all=1&sel=word%2FW-1', s.responder);
     await rowsReady();
     expect($('#b-req')).not.toBeNull();
     expect($('#btn-basket')).not.toBeNull();
@@ -86,13 +85,13 @@ describe('권한 — dict.request(modeler · biz · da) 보임, 나머지 숨김
     expect(within(slot).getByRole('button', { name: '삭제 담기' })).toBeTruthy();
     expect(within(slot).getByRole('button', { name: '복사해서 신규' })).toBeTruthy();
     cleanup();
-    renderApp('/dictionary?sel=code%2FC-1', server(id).responder);
+    renderApp('/dictionary?all=1&sel=code%2FC-1', server(id).responder);
     await screen.findByText('공통 표준은 신청할 수 없습니다');
     expect(document.querySelectorAll('[data-slot]').length).toBe(0);
   });
   it.each(HIDE)('[R-17][F-40][BH-dictionary-093][F-344] %s — 머리 · 상단 바 바구니 · 체크 칸 · 일괄 막대 · data-slot이 DOM에 없다(s14 ②)', async (id) => {
     const s = server(id);
-    renderApp('/dictionary?sel=word%2FW-1', s.responder);
+    renderApp('/dictionary?all=1&sel=word%2FW-1', s.responder);
     await rowsReady();
     await screen.findByText(/조회 전용 — 사전 품의/);
     expect(document.querySelectorAll('[data-slot="request"], [data-slot="basket"], #btn-basket, #b-req, #ck-all, [data-ck], #bulk').length).toBe(0);
@@ -153,7 +152,7 @@ describe('바구니 · 폼(PN-12 · MD-13)', () => {
     // 사전에 도메인 ‘연월일C8’이 있어야 용어가 담긴다(rules — 도메인이 사전에 없으면 막힘)
     const s = server();
     s.d.items = [...s.d.items, searchItem({ id: 'D-9', kind: 'domain', src: 'common', name: '연월일C8', abbr: '' })];
-    renderApp('/dictionary', s.responder);
+    renderApp('/dictionary?all=1', s.responder);
     await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(4));
     fireEvent.click($('#b-req')!);
     await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
@@ -173,7 +172,7 @@ describe('바구니 · 폼(PN-12 · MD-13)', () => {
   });
   it('[PN-12][BH-dictionary-144][BH-dictionary-146][BH-dictionary-151] 도메인 — ?req=domain으로 열고, 그룹 · 분류는 선택 목록 · 이름은 분류 + 축약 + 길이 · 타입별 길이 칸', async () => {
     const s = server();
-    renderApp('/dictionary?req=domain', s.responder);
+    renderApp('/dictionary?all=1&req=domain', s.responder);
     await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
     expect($('[data-rq="domain"].rq-form')!.hasAttribute('hidden')).toBe(false);
     expect($('#dm-grp')!.tagName).toBe('SELECT');
@@ -223,7 +222,7 @@ describe('바구니 · 폼(PN-12 · MD-13)', () => {
   });
   it('[MD-13][BH-dictionary-012] 다른 탭이 바구니를 바꾸면 배지가 따라간다(storage 이벤트)', async () => {
     const s = server();
-    renderApp('/dictionary', s.responder);
+    renderApp('/dictionary?all=1', s.responder);
     await rowsReady();
     act(() => {
       writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [{ key: 'x', kind: 'word', op: 'add', name: '다른탭', abbr: 'OT' }] }, new Date());
@@ -232,10 +231,10 @@ describe('바구니 · 폼(PN-12 · MD-13)', () => {
     await waitFor(() => expect($('#bk-n')?.textContent).toBe('1'));
   });
   it('[BH-_shell-027][PN-12] ?basket=1(상단 바 바구니)로 패널이 열린다 · 닫으면 주소에서 빠진다', async () => {
-    renderApp('/dictionary?basket=1', server().responder);
+    renderApp('/dictionary?all=1&basket=1', server().responder);
     await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
     fireEvent.click(screen.getByRole('button', { name: '바구니 닫기 — 담은 항목은 그대로' }));
-    await waitFor(() => expect(loc()).toBe('/dictionary'));
+    await waitFor(() => expect(loc()).toBe('/dictionary?all=1'));
   });
   it('[BH-dictionary-049][F-349] 빈 결과 — [‘{검색어}’ 등록 신청]이 용어 폼을 그 이름으로 연다', async () => {
     renderApp('/dictionary?q=%EC%97%86%EB%8A%94%EB%A7%90', server().responder);
@@ -249,7 +248,7 @@ describe('바구니 · 폼(PN-12 · MD-13)', () => {
 describe('상세 하단 · 변경 · 복사(MD-10 · MD-15 · MD-17 · MD-19)', () => {
   it('[MD-15][BH-dictionary-105][BH-dictionary-109] [변경 담기] → 변경 폼(지금 값) → 바뀐 칸만 바구니에 반영', async () => {
     const s = server();
-    renderApp('/dictionary?sel=word%2FW-1', s.responder);
+    renderApp('/dictionary?all=1&sel=word%2FW-1', s.responder);
     fireEvent.click(await screen.findByRole('button', { name: '변경 담기' }));
     await screen.findByText('바꾸고 싶은 칸만 고치세요 — 바뀐 칸만 신청에 담깁니다.');
     const desc = within($('#chg-body')!).getByLabelText('설명');
@@ -262,7 +261,7 @@ describe('상세 하단 · 변경 · 복사(MD-10 · MD-15 · MD-17 · MD-19)', 
   });
   it('[MD-17][BH-dictionary-184] [사용 중지 담기] → 사유 칸, 사유가 없으면 신청 흐리게 + 이유', async () => {
     const s = server();
-    renderApp('/dictionary?sel=word%2FW-1', s.responder);
+    renderApp('/dictionary?all=1&sel=word%2FW-1', s.responder);
     fireEvent.click(await screen.findByRole('button', { name: '사용 중지 담기' }));
     await waitFor(() => expect(qRows()).toHaveLength(1));
     type('rq-why', '정리');
@@ -274,7 +273,7 @@ describe('상세 하단 · 변경 · 복사(MD-10 · MD-15 · MD-17 · MD-19)', 
     await waitFor(() => expect($('#rq-go')!.getAttribute('aria-disabled')).toBeNull());
   });
   it('[MD-19][DG-R05][BH-dictionary-099] [복사해서 신규] → 같은 종류 폼에 값 · 이름 칸 선택 · 알림(공통 항목도)', async () => {
-    renderApp('/dictionary?sel=word%2FW-1', server().responder);
+    renderApp('/dictionary?all=1&sel=word%2FW-1', server().responder);
     fireEvent.click(await screen.findByRole('button', { name: /복사해서 신규/ }));
     await waitFor(() => expect($<HTMLInputElement>('#wd-name')?.value).toBe('고객'));
     expect($<HTMLInputElement>('#wd-abbr')!.value).toBe('CUST');
@@ -282,7 +281,7 @@ describe('상세 하단 · 변경 · 복사(MD-10 · MD-15 · MD-17 · MD-19)', 
     expect(toastText()).toContain('‘고객’ 값으로 새 신청을 시작합니다');
   });
   it('[MD-10][BH-dictionary-092][BH-dictionary-095] 진행 중 신청이 있는 항목 — 하단 ‘… 진행 중이라 새 신청 불가’ · 탭에 문서 링크', async () => {
-    renderApp('/dictionary?sel=word%2FW-P', server().responder);
+    renderApp('/dictionary?all=1&sel=word%2FW-P', server().responder);
     await screen.findByText('REQ-2026-0009 진행 중이라 새 신청 불가');
     expect(screen.queryByRole('button', { name: '변경 담기' })).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: '진행 중 신청 1' }));
@@ -290,15 +289,15 @@ describe('상세 하단 · 변경 · 복사(MD-10 · MD-15 · MD-17 · MD-19)', 
     expect(a.getAttribute('href')).toBe('/approvals?doc=REQ-2026-0009');
   });
   it('[F-308][BH-dictionary-060] ?sel={ID} 단독 — 종류를 찾아 그 항목 상세를 연다', async () => {
-    renderApp('/dictionary?sel=W-1', server().responder);
-    await waitFor(() => expect(loc()).toBe('/dictionary?sel=word%2FW-1'));
+    renderApp('/dictionary?all=1&sel=W-1', server().responder);
+    await waitFor(() => expect(loc()).toBe('/dictionary?all=1&sel=word%2FW-1'));
     expect(await screen.findByRole('heading', { level: 2, name: '고객' })).toBeTruthy();
   });
 });
 
 describe('일괄 처리 막대 · 같은 값(MD-16)', () => {
   it('[MD-16][BH-dictionary-061][BH-dictionary-062][BH-dictionary-063] 기관 항목만 고르기 · 머리 체크 칸 · 막대 건수 · 선택 해제', async () => {
-    renderApp('/dictionary', server().responder);
+    renderApp('/dictionary?all=1', server().responder);
     await rowsReady();
     const common = $<HTMLInputElement>('[data-ck="code/C-1"]')!;
     expect(common.disabled).toBe(true);
@@ -309,7 +308,7 @@ describe('일괄 처리 막대 · 같은 값(MD-16)', () => {
     await waitFor(() => expect($('#bulk')).toBeNull());
   });
   it('[MD-16][MD-17][BH-dictionary-067] 고른 항목 [삭제 담기] → 삭제 행 2건 · 알림', async () => {
-    renderApp('/dictionary', server().responder);
+    renderApp('/dictionary?all=1', server().responder);
     await rowsReady();
     fireEvent.click($('#ck-all')!);
     fireEvent.click(await screen.findByRole('button', { name: '삭제 담기' }));
@@ -317,7 +316,7 @@ describe('일괄 처리 막대 · 같은 값(MD-16)', () => {
     expect(toastText()).toContain('삭제 2건을 바구니에 담았습니다');
   });
   it('[MD-16][BH-dictionary-069][BH-dictionary-071][BH-dictionary-073] 같은 값 일괄 변경 — 미리보기 · 바뀌는 항목만 변경으로', async () => {
-    renderApp('/dictionary', server().responder);
+    renderApp('/dictionary?all=1', server().responder);
     await rowsReady();
     fireEvent.click($('#ck-all')!);
     fireEvent.click(await screen.findByRole('button', { name: '같은 값 일괄 변경…' }));
@@ -333,7 +332,7 @@ describe('일괄 처리 막대 · 같은 값(MD-16)', () => {
     expect(toastText()).toContain('설명을 2건 바꾸는 변경을 바구니에 담았습니다');
   });
   it('[MD-16][BH-dict-grid-074] [표에서 고치기] → 직접 등록 기존 항목 고치기(?mode=edit&ids=)', async () => {
-    renderApp('/dictionary', server().responder);
+    renderApp('/dictionary?all=1', server().responder);
     await rowsReady();
     fireEvent.click($('#ck-all')!);
     fireEvent.click(await screen.findByRole('button', { name: '표에서 고치기' }));
@@ -381,7 +380,7 @@ describe('머리 체크 — 그린 행 최대 500(목업 297 · 326 ~ 330줄 CAP
   it('[BH-dictionary-062][BH-dictionary-064] 고를 수 있는 결과 510건 — 머리 체크는 앞 500행만, [필터에 맞는 전체 510건 고르기]가 나머지까지 · 풀면 모두 풀림', async () => {
     const s = server();
     s.d.items = Array.from({ length: 510 }, (_, i) => searchItem({ id: `W-${String(i).padStart(4, '0')}`, kind: 'word', src: 'org', name: `대량${String(i).padStart(4, '0')}`, abbr: `BK${i}`, ver: 1 }));
-    renderApp('/dictionary', s.responder);
+    renderApp('/dictionary?all=1', s.responder);
     const all = await screen.findByRole('checkbox', { name: '보이는 기관 항목 모두 선택' });
     await waitFor(() => expect((all as HTMLInputElement).disabled).toBe(false));
     fireEvent.click(all);
@@ -397,7 +396,7 @@ describe('머리 체크 — 그린 행 최대 500(목업 297 · 326 ~ 330줄 CAP
 
 describe('신청 제출(approvalsCreate — 목업 686 ~ 710줄)', () => {
   async function ready(opts = {}) {
-    const s = await openPanel('tmod', '/dictionary', opts);
+    const s = await openPanel('tmod', '/dictionary?all=1', opts);
     await addWord();
     type('rq-why', '산출물 관리');
     return s;
@@ -462,7 +461,7 @@ describe('신청 제출(approvalsCreate — 목업 686 ~ 710줄)', () => {
     s.r.queue.push({ status: 409, body: { code: 'CONFLICT_STATE', message: 'x. y. z', detail: { gaps: ['da'] } } });
     fireEvent.click($('#rq-go')!);
     await waitFor(() => expect(toastText()).toContain('다른 DA가 없어 결재가 멈춥니다'));
-    expect(loc()).toBe('/dictionary');
+    expect(loc()).toBe('/dictionary?all=1');
   });
   it('[PN-12] 400 field why — 사유 칸 아래 서버 문구 · 포커스', async () => {
     const s = await ready();
@@ -475,7 +474,7 @@ describe('신청 제출(approvalsCreate — 목업 686 ~ 710줄)', () => {
     const s = await ready();
     s.r.queue.push({ status: 403, body: { code: 'FORBIDDEN', message: 'x. y. z' } });
     fireEvent.click($('#rq-go')!);
-    await waitFor(() => expect(toastText()).toContain(requestDenyText()));
+    await waitFor(() => expect(toastText()).toContain(denyTextOf('dict.request')));
   });
   it('[PN-12] 401 — 로그인으로(돌아올 주소 포함)', async () => {
     const s = await ready();
@@ -602,7 +601,7 @@ describe('보강 — 바구니 줄 고치기 · 초안 합치기 · 고치기 �
     await waitFor(() => expect(qRows()).toHaveLength(2));
   });
   it('[MD-15] 변경 폼 [닫기] · 바뀐 칸 없이 [바구니에 반영] → 담지 않음', async () => {
-    renderApp('/dictionary?sel=term%2FT-1', server().responder);
+    renderApp('/dictionary?all=1&sel=term%2FT-1', server().responder);
     fireEvent.click(await screen.findByRole('button', { name: '변경 담기' }));
     await screen.findByText('바구니에 반영');
     fireEvent.click($('#cf-ok')!);

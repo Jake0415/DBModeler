@@ -5,7 +5,7 @@
  * - 화면은 거르지 않는다(검색 정규화 · 종류 · 기간 모두 서버) — q는 앞뒤 공백만 뗀다
  * - F-367: 사전 상세 history 항목과 목록 DictChange를 한 보기 모델(ChangeView)로 — 행 그리기는 하나
  */
-import type { DictChange, DictChangePage, DictionaryListChangesData, DictKind } from '@neodb/api-client';
+import type { DictChange, DictChangePage, DictHistoryEntry, DictionaryListChangesData, DictKind } from '@neodb/api-client';
 import { DICT_CHANGE_LIMIT_DEFAULT, DICT_CHANGE_PERIOD_NAME, DICT_KIND_NAME, SEARCH_OFFSET_MAX, type DictChangeField, type DictChangePeriod } from '@neodb/domain';
 import { dictChangeFields } from '@neodb/rules';
 import { fmtAt } from '../audit/rows';
@@ -125,32 +125,29 @@ export function fromListChange(c: DictChange): ChangeView {
 }
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
-const obj = (v: unknown): Record<string, unknown> | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
-const OPS: ReadonlyArray<DictChange['act']> = ['add', 'change', 'retire', 'delete'];
 
 /**
- * 사전 상세(dictionaryGetItem) history 항목 → 보기 모델(F-367). 계약이 이 항목을 타입 없는 object로 두어 칸마다 모양을 확인해 읽는다.
+ * 사전 상세(dictionaryGetItem) history 항목(생성 타입 DictHistoryEntry — F-823) → 보기 모델(F-367).
  * op → act · before/after → fields(@neodb/rules dictChangeFields — 목록과 같은 규칙) · item = after.name(없으면 before.name) · itemId = after.id ?? before.id.
+ * before · after 스냅샷 안의 칸은 계약이 자유 object라 이름 · id만 글자인지 본다.
  */
-export function fromDetailHistory(h: Record<string, unknown>, kind: DictKind): ChangeView {
-  const before = obj(h.before);
-  const after = obj(h.after);
-  const op = str(h.op);
+export function fromDetailHistory(h: DictHistoryEntry, kind: DictKind): ChangeView {
+  const { before, after } = h;
   return {
-    at: str(h.at) ?? '',
-    act: OPS.find((o) => o === op) ?? 'change',
+    at: h.at,
+    act: h.op,
     item: str(after?.name) ?? str(before?.name) ?? '',
     itemId: str(after?.id) ?? str(before?.id),
     kind,
-    origin: null,
-    ver: typeof h.ver === 'number' ? h.ver : null,
+    origin: h.origin ?? null,
+    ver: h.ver,
     fields: dictChangeFields(before, after),
-    docId: str(h.docId) ?? '',
-    title: str(h.title),
-    by: str(h.by),
-    byName: str(h.byName),
-    pub: null,
-    why: str(h.why),
+    docId: h.docId,
+    title: h.title,
+    by: h.by,
+    byName: h.byName,
+    pub: h.pub ?? null,
+    why: h.why,
     rawBefore: before,
   };
 }

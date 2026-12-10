@@ -2,7 +2,7 @@
 // T-P2-204 수정 2(재리뷰 1) — 수정 1이 덜 막은 경로의 회귀 시험: 제출 성공 뒤 사유 · 직접 등록 담기(R1-01) · 마지막 대기 뒤 서명 재비교(R1-02) ·
 // 미리 검사 상태 목록 · 자동 검사 401(R1-03) · 필터 안 선택 건수 · 10,000건 상한(R1-04) · 상세 확인 실패 제외(R1-05) · 바구니 반영 경합 · 규칙(R1-06)
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { act, cleanup, configure, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { DictCheckRequest, DictSearchItem } from '@neodb/api-client';
 import { renderApp, type Responder } from './render';
 import { fakeAuth } from './authServer';
@@ -130,7 +130,7 @@ describe('[R1-02] 마지막 대기 뒤 최신 바구니로 다시 비교', () =>
 describe('[R1-03] 미리 검사 응답 상태', () => {
   it('[TP2204-04] 409 · 400은 일시 장애가 아니다 — 응답 문구로 막고 올리지 않는다', async () => {
     writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [word('a', '에이')], reason: '사유' }, new Date());
-    const { r: f } = page('/dictionary?basket=1', { check: () => ({ status: 409, body: { code: 'CONFLICT_STATE', message: '검사 정책이 바뀌었습니다. 다시 여세요' } }) });
+    const { r: f } = page('/dictionary?all=1&basket=1', { check: () => ({ status: 409, body: { code: 'CONFLICT_STATE', message: '검사 정책이 바뀌었습니다. 다시 여세요' } }) });
     await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
     fireEvent.click($('#rq-go')!);
     await waitFor(() => expect(toastText()).toContain('검사 정책이 바뀌었습니다. 다시 여세요'));
@@ -138,7 +138,7 @@ describe('[R1-03] 미리 검사 응답 상태', () => {
     expect(f.sent).toHaveLength(0);
   });
   it('[TP2204-04] 담기 검사 400 — 담지 않고 응답 문구', async () => {
-    page('/dictionary?req=word', { check: () => ({ status: 400, body: { code: 'VALIDATION_FORMAT', message: '검사 요청 형식이 틀렸습니다' } }) });
+    page('/dictionary?all=1&req=word', { check: () => ({ status: 400, body: { code: 'VALIDATION_FORMAT', message: '검사 요청 형식이 틀렸습니다' } }) });
     await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
     fireEvent.change($('#wd-name')!, { target: { value: '에이' } });
     fireEvent.change($('#wd-abbr')!, { target: { value: 'AA' } });
@@ -148,7 +148,7 @@ describe('[R1-03] 미리 검사 응답 상태', () => {
   });
   it('[TP2204-04][PN-12] 자동 미리 검사(입력 멈춤 뒤)가 401이면 누르지 않아도 세션 종료 흐름', async () => {
     writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [word('a', '에이')], reason: '사유' }, new Date());
-    const { r, view } = page('/dictionary?basket=1', { check: () => ({ status: 401, body: { code: 'SESSION_EXPIRED', message: 'x. y. z' } }) });
+    const { r, view } = page('/dictionary?all=1&basket=1', { check: () => ({ status: 401, body: { code: 'SESSION_EXPIRED', message: 'x. y. z' } }) });
     await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
     await waitFor(() => expect(loc()).toMatch(/^\/login\?/));
     expect((view.router.state.location.state as { sessionExit?: boolean } | null)?.sessionExit).toBe(true);
@@ -161,7 +161,7 @@ describe('[R1-04] 필터에 맞는 전체 고르기', () => {
   it('[TP2204-07][BH-dictionary-064] 다른 필터에서 고른 항목은 세지 않는다 — 버튼이 숨지 않는다', async () => {
     const terms = Array.from({ length: 10 }, (_, i) => searchItem({ id: `T-${100 + i}`, kind: 'term', name: `용어${i}`, abbr: `T${i}` }));
     const words = Array.from({ length: 505 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));
-    page('/dictionary', { items: [...terms, ...words] });
+    page('/dictionary?all=1', { items: [...terms, ...words] });
     await rowsReady(200);
     fireEvent.click(screen.getByRole('button', { name: /^용어/ }));
     await rowsReady(10);
@@ -171,9 +171,28 @@ describe('[R1-04] 필터에 맞는 전체 고르기', () => {
     fireEvent.click($('#ck-all')!);
     await screen.findByRole('button', { name: '필터에 맞는 전체 505건 고르기' });
   });
+  it('[F-384][TP2204-07][BH-dictionary-064] 두 출처에서 기관 항목을 모두 고른 뒤 출처를 기관으로 좁혀도 — 같은 기관 결과이므로 선택을 세고 버튼이 다시 보이지 않는다', async () => {
+    const common = Array.from({ length: 5 }, (_, i) => searchItem({ id: `C-${100 + i}`, kind: 'word', name: `공통${i}`, abbr: `C${i}`, src: 'common' }));
+    const words = Array.from({ length: 505 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));
+    page('/dictionary?all=1', { items: [...common, ...words] });
+    await rowsReady(200);
+    fireEvent.click($('#ck-all')!);
+    fireEvent.click(await screen.findByRole('button', { name: '필터에 맞는 전체 505건 고르기' }));
+    await waitFor(() => expect($('#bulk-n')!.textContent).toMatch(/^505건 선택/));
+    expect($('#bk-allf')).toBeNull();
+    // 출처를 기관으로 좁힌다
+    fireEvent.click(screen.getByRole('button', { name: '필터' }));
+    const pop = screen.getByRole('dialog', { name: '상세 필터' });
+    fireEvent.click(within(pop).getByRole('button', { name: '공통' }));
+    await waitFor(() => expect(loc()).toContain('src=%EA%B8%B0%EA%B4%80'));
+    await rowsReady(200);
+    await waitFor(() => expect($('#bulk-n')!.textContent).toMatch(/^505건 선택/));
+    await new Promise((r) => setTimeout(r, 100));
+    expect($('#bk-allf')).toBeNull();
+  });
   it('[TP2204-07][BH-dictionary-064] 20쪽에서 멈추지 않고 10,000건 상한까지 — 상한이면 안내', async () => {
     const many = Array.from({ length: 10_050 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));
-    page('/dictionary', { items: many });
+    page('/dictionary?all=1', { items: many });
     await rowsReady(200);
     fireEvent.click($('#ck-all')!);
     fireEvent.click(await screen.findByRole('button', { name: '필터에 맞는 전체 10,050건 고르기' }));
@@ -184,7 +203,7 @@ describe('[R1-04] 필터에 맞는 전체 고르기', () => {
 
 describe('[R1-05] 일괄 사용 중지 · 삭제 상세 확인 실패', () => {
   it('[TP2204-08][BH-dictionary-061] 상세를 못 읽은 항목은 담지 않고 ‘확인 실패’로 제외', async () => {
-    page('/dictionary');
+    page('/dictionary?all=1');
     await waitFor(() => expect(loadedRows()).toBe(3));
     fireEvent.click($('[data-ck="word/W-3"]')!); // 상세 없음(404)
     fireEvent.click($('[data-ck="term/T-1"]')!);

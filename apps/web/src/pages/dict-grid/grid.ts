@@ -149,6 +149,8 @@ export interface Part {
   nw?: boolean;
   unknown?: boolean;
 }
+/** 단어 검색이 실패한 검색어를 다시 묻기까지 기다리는 시간(ms) — 그 안의 표 입력은 같은 검색어를 다시 보내지 않는다(F-715 · TPG6F04-R4-04) */
+export const WORD_RETRY_MS = 1000;
 /** 표에 쓴 단어 — 이름 → 약어(빈 약어 포함) */
 export function batchWords(words: readonly GridRow[]): Map<string, string> {
   const m = new Map<string, string>();
@@ -165,7 +167,10 @@ export function decomp(name: string, bw: ReadonlyMap<string, string>, lk: Lookup
   const out: Part[] = [];
   for (const p of decomposeName(name, { dict, batch: extra }, extra).parts as Part[]) {
     if (!p.unknown) {
-      out.push(bw.has(p.w) ? { w: p.w, abbr: bw.get(p.w) ?? '', ok: true, nw: true } : { w: p.w, abbr: p.abbr, ok: p.ok !== false });
+      // 목업 decomp(dict-grid.html 228): 약어를 쓴 표 단어 > 승인된 사전 단어 > 약어 없이 쓴 표 단어(F-719)
+      const ba = bw.get(p.w);
+      const useBatch = ba !== undefined && (ba !== '' || p.ok === false);
+      out.push(useBatch ? { w: p.w, abbr: ba, ok: true, nw: true } : { w: p.w, abbr: p.abbr, ok: p.ok !== false });
       continue;
     }
     let i = 0;

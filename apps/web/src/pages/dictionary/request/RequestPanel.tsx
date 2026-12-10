@@ -22,9 +22,9 @@ import { useToast } from '../../../shell/Toast';
 import { eulReul } from '../fail';
 import { addRows, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, type Basket, type BasketRow } from './basket';
 import { basketSnapshot, updateBasketNow, useBasket } from './basketStore';
-import { chgFields, chgOf, delWarn, opRow, SEC_OPTIONS, valuesOfRow } from './change';
+import { chgFields, chgOf, delWarn, opRow, SCOPE_COMMON, scopeOptions, SEC_OPTIONS, valuesOfRow, withGroupId } from './change';
 import { josa, ruleCharsText } from '@neodb/rules';
-import { addBlockText, blocking, CHECK_READ_FAIL, checkBody, checkSig, DEFAULT_CHECK, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
+import { addBlockText, autoAbbr, blocking, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, DEFAULT_CHECK, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
 import { cascadeOf, chgNote, manualText, type CascadeRow, type TermRef } from './cascade';
 import { abbrOwner, ensureDictCtx, invalidateDictCtx, lineView, similarWord, srcName, useDictCtx } from './ctx';
 import { addDraft, draftBasket, nowStr, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
@@ -147,6 +147,20 @@ function PanelBody(props: PanelProps) {
   const [whyErr, setWhyErr] = useState('');
   const idem = useIdempotency();
   const bodyRef = useRef<HTMLDivElement>(null);
+  /**
+   * [고치기] 뒤 첫 편집 칸 — 폼이 실제로 그려진 뒤(커밋 뒤 효과)에 옮긴다. setTimeout(0)은 부하에서 커밋보다 먼저 돌아 칸을 못 찾았다(F-370).
+   * 찾을 때까지 남겨 두고 찾으면 지운다
+   */
+  const focusSel = useRef<string | null>(null);
+  const [, focusNow] = useState(0);
+  useEffect(() => {
+    const s = focusSel.current;
+    if (!s) return;
+    const el = bodyRef.current?.querySelector<HTMLElement>(s) ?? document.querySelector<HTMLElement>(s);
+    if (!el) return;
+    focusSel.current = null;
+    el.focus();
+  });
 
   // 여는 쪽이 바꾼 것(폼 종류 · 변경 대상 · 복사 값) 적용 — 복사는 이름 칸을 골라 둔다(DG-R05 · 목업 copyNew)
   const { nonce } = props.open;
@@ -353,6 +367,29 @@ function PanelBody(props: PanelProps) {
   }, [tmName]);
   const tmBusy = !!tmName && tmDone !== tmName;
   const analysis = !tmBusy && tmName ? check.analyze(tmName, 'term', b.items) : null;
+  // F-373: 사전 문맥을 못 읽어 화면 분석이 없으면(check.ready false) 서버 미리 검사의 분해 결과(decomp)로 약어를 채운다 —
+  // 약어 칸이 비었거나 앞서 자동으로 채운 값 그대로일 때만, 이름을 고치면 지금 이름의 분해로 다시(TP3009-05 · autoAbbr)
+  const tmAuto = useRef('');
+  useEffect(() => {
+    if (check.ready || !tmDone) return;
+    let live = true;
+    void api
+      .call('dictionaryCheckItems', { body: { items: [{ key: '_tm', kind: 'term', op: 'add', name: tmDone, abbr: '' }] } })
+      .then((r) => {
+        if (!live) return;
+        const a = r.ok ? decompAbbr(r.data, '_tm') : null;
+        setTm((x) => {
+          if (x.name.trim() !== tmDone) return x;
+          const n = autoAbbr(x.abbr, tmAuto.current, a);
+          tmAuto.current = n.auto;
+          return n.abbr === x.abbr ? x : { ...x, abbr: n.abbr };
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [tmDone, check.ready, api]);
   // 엔터티 용어 분석(목업 anEntity — 0.4초)
   const [enDone, setEnDone] = useState('');
   const enName = en.name.trim();
@@ -360,11 +397,34 @@ function PanelBody(props: PanelProps) {
     const t = setTimeout(() => setEnDone(enName), enName ? 400 : 0);
     return () => clearTimeout(t);
   }, [enName]);
+  // 엔터티 용어도 같은 미리 검사 자동 채움(목업 anEntity 615줄 · TP3009-05)
+  const enAuto = useRef('');
+  useEffect(() => {
+    if (check.ready || !enDone) return;
+    let live = true;
+    void api
+      .call('dictionaryCheckItems', { body: { items: [{ key: '_en', kind: 'entity-term', op: 'add', name: enDone, abbr: '' }] } })
+      .then((r) => {
+        if (!live) return;
+        const a = r.ok ? decompAbbr(r.data, '_en') : null;
+        setEn((x) => {
+          if (x.name.trim() !== enDone) return x;
+          const n = autoAbbr(x.abbr, enAuto.current, a);
+          enAuto.current = n.auto;
+          return n.abbr === x.abbr ? x : { ...x, abbr: n.abbr };
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [enDone, check.ready, api]);
   const enAnalysis = enName && enDone === enName ? check.analyze(enName, 'entity-term', b.items) : null;
   // 비슷한 표준(목업 wd-sim)
   const sim = kind === 'word' ? similarWord(dctx, w.abbr) : null;
-  // 단어 폼 칸 오류는 그때 값 그대로일 때만(F-382 — 고치면 사라진다)
-  const wdErr = err && err.field.startsWith('wd-') && errW === w ? err : null;
+  // 단어 폼 칸 오류는 그 칸 값이 그때 그대로일 때만(F-382 — 고치면 사라진다 · F-407 — 다른 칸을 고쳐도 남는다)
+  const errKey = err?.field.startsWith('wd-') ? (err.field.slice(3) as keyof typeof w) : null;
+  const wdErr = err && errKey && errW && errW[errKey] === w[errKey] ? err : null;
   const inv = (id: string) => ((id.startsWith('wd-') ? wdErr : err)?.field === id ? true : undefined);
   // 입력하는 동안 칸 규칙(rules — 검수 기준)을 폼 아래에 바로(TP2204-10 · BH-dictionary-137). 담기 때의 판정과 같은 포트
   const wordLive = useMemo(() => {
@@ -406,7 +466,8 @@ function PanelBody(props: PanelProps) {
       toast(`‘${d0.name}’은(는) 이미 바구니에 ${OP_LABEL[other.op]}(으)로 있습니다 — 먼저 빼세요`, 'info');
       return;
     }
-    const nrow = opRow({ ...d0, domainName: d0.relations.domain?.name ?? null }, 'change', changed);
+    // 도메인그룹을 바꾸면 고른 그룹 id도(after.groupId — F-398 · TP3009-04)
+    const nrow = withGroupId(opRow({ ...d0, domainName: d0.relations.domain?.name ?? null }, 'change', changed), groupsOf(dctx).groups);
     // 단어 이름 · 약어 변경 → 쓰는 용어 변경 행 자동(목업 wordCascade · syncCascade — ‘변경 · 자동’). 구성 단어 기준이라 문맥을 기다린다
     let casc: CascadeRow[] = [];
     let manual: TermRef[] = [];
@@ -496,7 +557,8 @@ function PanelBody(props: PanelProps) {
       setCv(valuesOfRow(r));
       // 바구니 먼저 보기에서 접힌 폼을 펼치고 첫 편집 칸으로(목업 840 ~ 842줄)
       setFirst(false);
-      setTimeout(() => document.querySelector<HTMLElement>('#chg-body input, #chg-body textarea, #chg-body select')?.focus(), 0);
+      focusSel.current = '#chg-body input, #chg-body textarea, #chg-body select';
+      focusNow((n) => n + 1);
       return;
     }
     if (r.op !== 'add') return;
@@ -937,6 +999,14 @@ function PanelBody(props: PanelProps) {
                           <option key={o}>{o}</option>
                         ))}
                       </select>
+                    ) : f.ui === 'scope' ? (
+                      <select className="input" id={`cf-${i}`} value={v} onChange={(e) => on(e.target.value)}>
+                        {(systems.some((s) => s.code === v) || v === SCOPE_COMMON ? scopeOptions(systems) : [...scopeOptions(systems), [v, v] as [string, string]]).map(([val, t]) => (
+                          <option key={val} value={val}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
                     ) : f.ui === 'yn' ? (
                       <select className="input" id={`cf-${i}`} value={v} onChange={(e) => on(e.target.value)}>
                         <option value="N">아니오</option>
@@ -1112,7 +1182,7 @@ function PanelBody(props: PanelProps) {
           </div>
           <div className="flex">
             <span className="grow" />
-            <button className="btn" type="button" id="add-domain" onClick={() => void add(domainRow({ ...dm, len: tspec.lenOn ? dm.len : '', scale: tspec.scOn ? dm.scale : '' }), () => setDm(D0))}>
+            <button className="btn" type="button" id="add-domain" onClick={() => void add(domainRow({ ...dm, gid: gc.groups.find((g) => g.name === dm.group)?.id ?? '', len: tspec.lenOn ? dm.len : '', scale: tspec.scOn ? dm.scale : '' }), () => setDm(D0))}>
               바구니에 담기
             </button>
           </div>
