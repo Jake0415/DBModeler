@@ -51,3 +51,18 @@
 
 `seq`를 체크포인트 수정 비교에서 제외한 판단은 타당하다. 기존 엔터티의 생성 순번을 유지하고, 항목을 새로 복원할 때는 저장된 `seq`를 보존한다.  
 `outcome: failed` · `bfa09e98..29fcac19` 정적 검토. 테스트 미실행.
+
+## 재리뷰 2 (b5d53cdc)
+
+치명 0 · 높음 1 · 중간 0 · 낮음 0
+
+[TP3012-R2-01] 높음 · [snapshot.ts:267](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-012/packages/model-doc/src/snapshot.ts:267)  
+문제 · `seqAuto`와 `ordAuto`는 스냅샷 JSON에 직접 포함되지 않지만, 공유 Y.Doc 메타에 저장되어 협업 동기화로 다른 클라이언트에 전달된다. 문서 전체에 적용되는 표시라서 옛 스냅샷을 복원한 뒤 새로 만든 엔터티와 보기에 명시된 `seq`와 `ord`도 다음 스냅샷에서 빠진다.  
+근거 · 수정 지시서 §3, 백엔드 설계 §13.1, [snapshot.ts:151](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-012/packages/model-doc/src/snapshot.ts:151), [doc-ctl.ts:204](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-012/apps/collab/src/doc-ctl.ts:204), [server.ts:483](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-012/apps/collab/src/server.ts:483).  
+제안 · 호환 처리를 공유 Y.Doc 밖에 두고, 복원 시 자동으로 매긴 순번만 생략한다. 협업 동기화와 복원 후 새 항목의 직렬화를 회귀 시험에 추가한다.
+
+- TP3012-R1-01 고쳐짐. `matchRefAttrs`를 공유하며 속성 ID 맞바꿈과 재사용을 `ref-modified`로 거절한다.
+- TP3012-R1-02 고쳐짐. 기존 관계에 `basis`가 없으면 쓰기 전에 `stale`을 반환하고, 있으면 종류·양 끝·부모 PK 집합을 대조한다.
+- TP3012-R1-03 남음. 옛 스냅샷의 왕복 해시는 유지되고 명시적 순번이 있는 스냅샷의 직접 복원은 보존된다. 복원 후 협업 동기화와 새 항목 직렬화에는 위 회귀가 남아 있다.
+
+`p3-012-fix2.test.ts` 11개 통과. `outcome: failed`

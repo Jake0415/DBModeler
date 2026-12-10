@@ -24,3 +24,17 @@
 **TP3020-07 · 중간 · `e2e/fixtures/scenario-db.ts:217`** — T-P3-020 §6(F-813)이 요구한 종료 훅 540초의 실측 근거가 없습니다. T-P3-025 담당과 조율해 초기화 대기·복원·지문 확인 시간을 기록하세요.
 
 outcome `failed` · `30905aae` 정적 리뷰. 시험 실행 없이 판정했습니다.
+
+## 재리뷰 1 (7aa9019b)
+
+치명 0 · 높음 1 · 중간 0 · 낮음 0
+
+TP3020-01 고쳐짐. `trace:test`의 Vitest 인자에 제외 옵션이 없고, `vitest list`에서 기본 설정은 설치 묶음 시험을 포함하며 `VITEST_EXCLUDE_SLOW=1` 또는 명시적 `--exclude`로 제외됨을 확인했습니다. `npm test`와 G4는 같은 `--exclude`를 사용합니다.
+`meta.json`의 `vitestLimits.includeSlow` 기록 경로와 기본값·제외값·러너 인자를 검증하는 단위 시험을 코드로 확인했습니다. 검증은 `vitest list`와 코드 검토로 수행했습니다.
+
+[TP3020-R1-01] 높음 · `package.json:43`
+- 문제 — `npm run test:coverage`가 수정 전에는 제외하던 약 30분짜리 설치 묶음 시험을 기본으로 포함합니다. `vitest list --coverage`에서 확인했습니다.
+- 근거 — `T-P3-020.md:12` F-263 및 `docs/impl/03-test-plan.md:111`은 설치 묶음 시험의 실행 범위를 별도로 제한합니다.
+- 제안 — `test:coverage`에도 `--exclude scripts/test/release-bundle.test.ts`를 명시합니다.
+
+outcome `failed`
