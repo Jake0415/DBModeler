@@ -63,6 +63,8 @@ function originOf(url: string): string {
   }
 }
 let origFetch: Fetch | null = null;
+/** 감싼 원형(APIRequestContext.prototype) — 자체 점검이 경로마다 초기 상태로 되돌릴 때 쓴다 */
+let patchedProto: { fetch: Fetch } | null = null;
 
 /** 이 문맥의 자동 헤더를 켜고 끈다 — 끄면 시험이 넣은 헤더만 나간다(쿠키 바꿔치기 · 헤더 없음 거절 시험) */
 export function setActorHeaderAuto(ctx: APIRequestContext, on: boolean): void {
@@ -111,10 +113,13 @@ export async function currentActorId(ctx: APIRequestContext, url = ME_PATH): Pro
 
 /** APIRequestContext.fetch를 감싼다(원형에 한 번) */
 function patch(ctx: APIRequestContext): void {
-  const proto = Object.getPrototypeOf(ctx) as { fetch: Fetch };
+  patchProto(Object.getPrototypeOf(ctx) as { fetch: Fetch });
+}
+function patchProto(proto: { fetch: Fetch }): void {
   if (origFetch) return;
   const orig = proto.fetch;
   origFetch = orig;
+  patchedProto = proto;
   proto.fetch = async function (this: APIRequestContext, urlOrRequest: string | Request, options: FetchOptions = {}) {
     const req = typeof urlOrRequest === 'string' ? null : urlOrRequest;
     const url = req ? req.url() : (urlOrRequest as string);
@@ -128,11 +133,20 @@ function patch(ctx: APIRequestContext): void {
   };
 }
 
+/** 감싼 원형을 원래 fetch로 되돌린다 — 다음 문맥이 만들어질 때 계측 콜백이 다시 감싼다(초기 설치 상태) */
+function unpatch(): void {
+  if (!origFetch || !patchedProto) return;
+  patchedProto.fetch = origFetch;
+  origFetch = null;
+  patchedProto = null;
+}
+
 /** 원래 fetch로 되돌린다(장치 시험용) */
 export function uninstallActorHeaderForTest(ctx: APIRequestContext): void {
   if (!origFetch) return;
   (Object.getPrototypeOf(ctx) as { fetch: Fetch }).fetch = origFetch;
   origFetch = null;
+  patchedProto = null;
 }
 
 /** 장치가 감싼 상태인가(장치 시험용) */
@@ -143,9 +157,11 @@ interface Instrumentation {
 }
 let installed = false;
 /** 장치 시험용: 리스너를 아무것도 하지 않게 — 계측 콜백 이름 · 호출 경로가 바뀐 Playwright를 흉내 낸다 */
-let listenerMuted = false;
-export function muteActorHeaderListenerForTest(on: boolean): void {
-  listenerMuted = on;
+const listenerMuted = { request: false, browser: false };
+/** which를 주면 그 콜백만(request = runAfterCreateRequestContext, browser = runAfterCreateBrowserContext), 안 주면 둘 다 */
+export function muteActorHeaderListenerForTest(on: boolean, which?: 'request' | 'browser'): void {
+  if (!which || which === 'request') listenerMuted.request = on;
+  if (!which || which === 'browser') listenerMuted.browser = on;
 }
 
 /** 설치된 playwright-core 판(호환성 오류 메시지용) */
@@ -186,33 +202,50 @@ export async function verifyActorHeader(): Promise<void> {
     return String(((await r.json()) as { actor: unknown }).actor ?? '없음');
   };
   const problems: string[] = [];
+  // 경로마다 초기 설치 상태(공용 fetch 원형을 감싸지 않은 상태)에서 독립적으로 점검한다(TP3027-R1-01) —
+  // 앞 경로의 콜백이 원형을 감싸 둔 것이 뒤 경로 콜백이 빠진 것을 가리지 않게. 끝나면 점검 전 감쌈 상태로 되돌린다.
+  const before = patchedProto;
+  /** 한 경로 점검: 감쌈을 풀고 → 그 경로의 문맥을 새로 만들어(그 경로의 콜백만 감쌀 수 있음) → 쓰기 하나 → 헤더 확인 */
+  const probe = async (label: string, callback: string, run: () => Promise<{ got: string; wrapped: boolean }>) => {
+    unpatch();
+    const { got, wrapped } = await run();
+    if (got !== PROBE_ACTOR)
+      problems.push(
+        `${label}의 쓰기에 ${ACTOR_HEADER}가 붙지 않음(받은 값 ${got}) — 원인: playwright-core 계측 콜백 ${callback}이 불리지 않았거나 ` +
+          `APIRequestContext.fetch 호출 경로가 바뀜(문맥을 만든 뒤 fetch 감쌈 ${wrapped ? '있음' : '없음'})`,
+      );
+  };
   try {
     const cookie = { name: SESSION_COOKIE, value: 'sid-probe', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: false, secure: false, sameSite: 'Lax' as const };
-    const rc = await request.newContext({ storageState: { cookies: [cookie], origins: [] } });
-    try {
-      const got = await actorOf(rc);
-      if (got !== PROBE_ACTOR) problems.push(`request 문맥의 쓰기에 ${ACTOR_HEADER}가 붙지 않음(받은 값 ${got})`);
-    } finally {
-      await rc.dispose();
-    }
+    await probe('request 문맥', 'runAfterCreateRequestContext', async () => {
+      const rc = await request.newContext({ storageState: { cookies: [cookie], origins: [] } });
+      try {
+        const wrapped = origFetch !== null;
+        return { got: await actorOf(rc), wrapped };
+      } finally {
+        await rc.dispose();
+      }
+    });
     const browser = await chromium.launch();
     try {
-      const bc = await browser.newContext();
-      await bc.addCookies([{ name: SESSION_COOKIE, value: 'sid-probe', url: base }]);
-      const page = await bc.newPage();
-      const got = await actorOf(page.request);
-      if (got !== PROBE_ACTOR) problems.push(`page.request의 쓰기에 ${ACTOR_HEADER}가 붙지 않음(받은 값 ${got})`);
+      await probe('브라우저 문맥 page.request', 'runAfterCreateBrowserContext', async () => {
+        const bc = await browser.newContext();
+        const wrapped = origFetch !== null;
+        await bc.addCookies([{ name: SESSION_COOKIE, value: 'sid-probe', url: base }]);
+        const page = await bc.newPage();
+        return { got: await actorOf(page.request), wrapped };
+      });
     } finally {
       await browser.close();
     }
   } finally {
+    if (before && !origFetch) patchProto(before);
     await new Promise<void>((ok) => server.close(() => ok()));
   }
   if (problems.length) {
     throw new Error(
       `행위자 헤더 장치 호환성 오류 — Playwright ${playwrightVersion()}: ${problems.join(' / ')}. ` +
-        `원인: playwright-core 계측 콜백(runAfterCreateRequestContext · runAfterCreateBrowserContext)이 불리지 않았거나 ` +
-        `APIRequestContext.fetch 호출 경로가 바뀜(fetch 감쌈 ${origFetch ? '있음' : '없음'}) — e2e/fixtures/actor-header.ts를 이 판에 맞출 것. 시험 실행을 중단한다.`,
+        `e2e/fixtures/actor-header.ts를 이 판에 맞출 것. 시험 실행을 중단한다.`,
     );
   }
 }
@@ -228,10 +261,10 @@ export function installActorHeader(): void {
   if (!pw._instrumentation) throw new Error('playwright-core 계측(_instrumentation)이 없음 — Playwright 판이 바뀌었으면 actor-header.ts를 맞출 것');
   pw._instrumentation.addListener({
     runAfterCreateRequestContext: async (ctx: APIRequestContext) => {
-      if (!listenerMuted) patch(ctx);
+      if (!listenerMuted.request) patch(ctx);
     },
     runAfterCreateBrowserContext: async (ctx: BrowserContext) => {
-      if (!listenerMuted) patch(ctx.request);
+      if (!listenerMuted.browser) patch(ctx.request);
     },
   });
 }

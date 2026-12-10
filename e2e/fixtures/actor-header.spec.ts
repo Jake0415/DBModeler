@@ -215,6 +215,51 @@ test('[T-P3-027][TP3027-01] 자체 점검 — 계측 콜백이 불리지 않으�
   }
 });
 
+/** 자체 점검을 돌려 오류를 받는다(통과하면 null) — 끝나면 콜백을 모두 되살린다 */
+async function verifyError(): Promise<Error | null> {
+  try {
+    return await verifyActorHeader().then(
+      () => null,
+      (e: unknown) => e as Error,
+    );
+  } finally {
+    muteActorHeaderListenerForTest(false);
+  }
+}
+
+/** 장치가 이미 공용 fetch 원형을 감싼 상태를 만든다(작업자에서 앞 시험들이 문맥을 만든 뒤와 같음) — 이 상태가 점검을 통과시키면 안 된다 */
+async function wrapSharedFetch(): Promise<void> {
+  const warm = await request.newContext({ baseURL: base });
+  await warm.dispose();
+  expect(actorHeaderInstalled()).toBe(true);
+}
+
+test('[T-P3-027][TP3027-R1-01] 자체 점검 — request 문맥 콜백만 빠져도(브라우저 콜백은 정상) request 경로 이름 · 판 · 원인을 담아 중단한다', async () => {
+  await wrapSharedFetch();
+  muteActorHeaderListenerForTest(true, 'request');
+  const err = await verifyError();
+  expect(err).not.toBeNull();
+  expect(err!.message).toContain('호환성 오류');
+  expect(err!.message).toContain(`Playwright ${pwVersion}`);
+  expect(err!.message).toContain('request 문맥');
+  expect(err!.message).toContain('runAfterCreateRequestContext');
+  expect(err!.message).not.toContain('page.request');
+  expect(err!.message).not.toContain('runAfterCreateBrowserContext');
+});
+
+test('[T-P3-027][TP3027-R1-01] 자체 점검 — 브라우저 문맥 콜백만 빠져도(request 콜백은 정상) page.request 경로 이름 · 판 · 원인을 담아 중단한다', async () => {
+  await wrapSharedFetch();
+  muteActorHeaderListenerForTest(true, 'browser');
+  const err = await verifyError();
+  expect(err).not.toBeNull();
+  expect(err!.message).toContain('호환성 오류');
+  expect(err!.message).toContain(`Playwright ${pwVersion}`);
+  expect(err!.message).toContain('page.request');
+  expect(err!.message).toContain('runAfterCreateBrowserContext');
+  expect(err!.message).not.toContain('request 문맥');
+  expect(err!.message).not.toContain('runAfterCreateRequestContext');
+});
+
 test('[T-P3-027] page.request(브라우저 문맥 쿠키)도 같은 규칙으로 붙인다', async ({ page, context }) => {
   await context.addCookies([{ name: SESSION_COOKIE, value: 'sid-town', url: base }]);
   expect(await sent(await page.request.put(`${base}/api/v1/things/1`))).toBe('town');
