@@ -490,11 +490,11 @@ describe('T-P2-G6F15 수정 1 — 리뷰 지적(TPG6F15-01 ~ 07) · 조정자 �
     expect(d).not.toMatch(/승인 · 반려 · 항목 반려 — 신청 · 회수 · 의견 제외/); // 옛 정의(회수 제외)
   });
 
-  it('[BH-dictionary-058] 사용처 항목 DictUsage — 닫힌 객체 11칸(G6F11 dict-usage.ts와 같은 모양) · 상세 usages가 이 스키마를 쓴다', () => {
+  it('[BH-dictionary-058] 사용처 항목 DictUsage — 닫힌 객체 필수 11칸 + 선택 docId(G6F11 dict-usage.ts와 같은 모양) · 상세 usages가 이 스키마를 쓴다', () => {
     const U = D.DictUsage!;
     const keys = ['kind', 'systemCode', 'areaId', 'areaName', 'ver', 'state', 'entityId', 'entityName', 'itemId', 'name', 'phys'];
     expect(U.required).toEqual(keys);
-    expect(Object.keys(U.properties!)).toEqual(keys);
+    expect(Object.keys(U.properties!)).toEqual([...keys, 'docId']);
     expect(U.additionalProperties).toBe(false);
     expect(U.properties!.kind!.enum).toEqual(['attr', 'entity']);
     expect(U.properties!.state!.enum).toEqual(['edit', 'review', 'confirmed']);
@@ -514,6 +514,18 @@ describe('T-P2-G6F15 수정 1 — 리뷰 지적(TPG6F15-01 ~ 07) · 조정자 �
     expect(optional(D.DictItemDetail!, 'usageTotal')).toBe(true);
     expect(D.DictItemDetail!.properties!.usageTotal).toMatchObject({ type: 'integer', minimum: 0 });
     expect(D.DictItemDetail!.properties!.usageTotal!.description).toMatch(/볼 수 있는/);
+  });
+  it('[BH-dictionary-216][F-1069] DictUsage.docId — 선택 · string | null(approvals 연결 용어 신청 docId와 같은 모양) · 결재 중 행의 결재 문서 번호, 가림 규칙 설명', () => {
+    const U = D.DictUsage!;
+    expect(optional(U, 'docId')).toBe(true);
+    expect(U.properties!.docId!.type).toEqual(['string', 'null']);
+    expect(U.properties!.docId!.type).toEqual(A.ApprovalLinkedReq!.properties!.docId!.type);
+    for (const w of ['review', '결재 문서 번호', 'null']) expect(U.properties!.docId!.description, w).toContain(w);
+    const row = { kind: 'attr', systemCode: 'ERP', areaId: '0b0e7a52-6c1f-4d55-9a53-0d6a6f0d3c11', areaName: '인사관리', ver: 2, state: 'review', entityId: 'e1', entityName: '사원', itemId: 'a1', name: '사원번호', phys: 'EMP_NO' };
+    expect(valid('dict', 'DictUsage', { ...row, docId: 'REQ-2026-0101' })).toBe(true);
+    expect(valid('dict', 'DictUsage', { ...row, state: 'edit', docId: null })).toBe(true);
+    expect(valid('dict', 'DictUsage', row)).toBe(true);
+    expect(valid('dict', 'DictUsage', { ...row, docId: 7 })).not.toBe(true);
   });
 });
 
