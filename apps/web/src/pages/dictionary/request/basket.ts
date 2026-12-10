@@ -149,7 +149,9 @@ export function addRows(b: Basket, rows: readonly BasketRow[]): { basket: Basket
   for (const r of rows) {
     const same = items.find((x) => sameRow(r, x));
     if (same && r.id && same.op === 'change' && r.op === 'change') {
-      items[items.indexOf(same)] = withGid({ ...same, chg: mergeChg(same.chg, r.chg) }, r);
+      // 코드 그룹의 코드값 · 순번은 바뀐 칸(코드값)과 한 몸 — 뒤 변경이 코드값을 가지면 함께 이긴다(DX-16 · TP3106-R1-01)
+      const codeVals = r.codeVals ?? same.codeVals;
+      items[items.indexOf(same)] = withGid({ ...same, chg: mergeChg(same.chg, r.chg), ...(codeVals ? { codeVals: codeVals.map((v) => ({ ...v })) } : {}) }, r);
       merged++;
     } else if (same) skipped++;
     else {

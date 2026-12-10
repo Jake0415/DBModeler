@@ -9,6 +9,7 @@ import { meOf } from './fixtures';
 import { batchOf, fakeBatches, rowOf, sentTo, type FakeBatches } from './dictBatchServer';
 import type { DictBatch, DictBatchRow, DictBatchSubmit } from '../src/pages/excel-import/types';
 import { readBasket } from '../src/pages/dictionary/request/basket';
+import { pageReload } from '../src/shell/reload';
 
 const ROWS = (): DictBatchRow[] => [
   rowOf({ n: 1, values: { name: '산출물승인일자', abbr: 'DLVRBL_APRV_YMD', dom: '연월일C8', desc: '승인한 날짜' } }),
@@ -22,6 +23,8 @@ const ready = (o: Partial<DictBatch> = {}) => batchOf({ id: 'b-7', status: 'read
 let lp: { da: number; final: boolean; finalN: number } | null = null;
 let policy: { selfAppr: boolean } | null = null;
 let meNow: string | null = null;
+/** main.tsx와 같은 앱 API(행위자 거절 감지 → 셸 ActorMismatchWatch) */
+let appApi = false;
 function setup(meId = 'tmod', path = '/excel-import?resume=b-7', prep?: (f: FakeBatches) => void) {
   const f = fakeBatches(meOf(meId));
   f.readSteps = 1;
@@ -36,7 +39,7 @@ function setup(meId = 'tmod', path = '/excel-import?resume=b-7', prep?: (f: Fake
     if (p === '/api/v1/approval-policy') return policy ? { status: 200, body: { ver: 1, finalDict: true, updatedAt: null, updatedBy: null, ...policy } } : { status: 403, body: { code: 'FORBIDDEN', message: '설정 권한' } };
     if (p === '/api/v1/auth/me' && meNow) return { status: 200, body: meOf(meNow) };
     return f.responder(url, init);
-  });
+  }, undefined, undefined, { appApi });
   return f;
 }
 const $ = <E extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<E>(sel);
@@ -69,6 +72,7 @@ beforeEach(() => {
   lp = null;
   policy = null;
   meNow = null;
+  appApi = false;
 });
 afterEach(() => {
   cleanup();
@@ -239,6 +243,35 @@ describe('6단계 — 신청 · 바구니로 보내기 · 실패', () => {
     expect(toastBtn('새로고침')).toBeTruthy();
     expect($('#saved')!.textContent).toBe('저장 안 함 · 다른 탭 변경');
     expect(toasts()).not.toContain('저장하지 않았습니다 —');
+  });
+
+  it('[BH-excel-import-126][TP3106-R1-02] 5단계 저장 응답이 사용자 바뀜(셸 계정 다시 확인 → 바뀜)이면 첫 화면으로 옮기지 않고 안내 + [새로고침], 처리는 막힘', async () => {
+    appApi = true;
+    const reload = vi.fn();
+    vi.spyOn(pageReload, 'run').mockImplementation(reload);
+    const f = setup();
+    await findEl('#grid-body tr[data-n="4"]');
+    meNow = 'tda';
+    f.fixAnswer = Array.from({ length: 4 }, () => ({ status: 409, body: { code: 'SESSION_ACTOR_MISMATCH', message: '다른 사용자' } }));
+    const td = await findEl('#grid-body tr[data-n="4"] td[data-f="dom"]');
+    td.focus();
+    td.textContent = '연월일C8';
+    fireEvent.keyDown(td, { key: 'Enter' });
+    await waitFor(() => expect(toasts()).toContain('다른 탭에서 사용자가 바뀌었습니다(지금 시험 DA) — 새로고침한 뒤 다시 처리하세요'));
+    expect(loc()).toBe('/excel-import?resume=b-7');
+    expect($('#saved')!.textContent).toBe('저장 안 함 · 사용자 바뀜');
+    expect(toasts()).not.toContain('첫 화면에서 다시 시작하세요');
+    fireEvent.click(toastBtn('새로고침'));
+    expect(reload).toHaveBeenCalledTimes(1);
+    // 새로고침 전까지 이 화면의 고치기는 보내지 않는다(목업 liveCan — 사용자 바뀜이면 처리 막힘)
+    const n = sentTo(f, 'POST', /\/fixes$/).length;
+    const td2 = await findEl('#grid-body tr[data-n="4"] td[data-f="dom"]');
+    td2.focus();
+    td2.textContent = '연월일C8';
+    fireEvent.keyDown(td2, { key: 'Enter' });
+    await waitFor(() => expect(toasts()).toContain('조회 전용 — 다른 탭에서 사용자가 바뀌었습니다'));
+    expect(sentTo(f, 'POST', /\/fixes$/).length).toBe(n);
+    expect(toasts()).not.toContain('계정 확인 정보가 없습니다');
   });
 
   it('[BH-excel-import-126][TP3106-05] 5단계 사용 중지 사유 저장이 행위자 거절(409 SESSION_ACTOR_MISMATCH)이면 저장 표시 ‘저장 안 함 · 사용자 바뀜’', async () => {

@@ -83,16 +83,20 @@ import {
   submitLabel,
   summary,
   tabChangedToast,
+  tabChangedPartToast,
+  savedPart,
+  ACTOR_GONE,
   type Entry,
 } from './submitRules';
 import { useDictCtx } from '../dictionary/request/ctx';
 import { addRows } from '../dictionary/request/basket';
 import { updateBasketNow } from '../dictionary/request/basketStore';
-import { actorRefused } from '../../session/actor';
+import { actorRefused, holdActorChange } from '../../session/actor';
+import { pageReload } from '../../shell/reload';
 import './excel-import.css';
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-const RELOAD = { label: '새로고침', fn: () => window.location.reload() };
+const RELOAD = { label: '새로고침', fn: () => pageReload.run() };
 /** 주소의 들어온 길(목업 466 ~ 508줄) — 빈 ?resume= · ?verify=는 ‘(빈 값)’(없는 ID), ?step=은 예시. 묶음을 읽기 전이면 null */
 function entryOfUrl(sp: URLSearchParams): Entry | null {
   const id = sp.has('resume') ? sp.get('resume') : sp.has('verify') ? sp.get('verify') : null;
@@ -129,7 +133,9 @@ export function ExcelImportPage() {
   /** 역할 권한(사전 신청) — 조회 전용 배너(BH-135)는 이것으로 */
   const canReq = canNow(me, 'dict.request', today);
   /** 이 화면에서 고치기 · 신청을 할 수 있나 — 예시 · 반영본 확인 · 신청된 묶음 · 다른 사람 것 · 없는 ID면 조회 전용(목업 canWrite 511줄) */
-  const roWhy = entry ? roReasonOf(entry, canReq) : RO_REASON;
+  /** 사용자 바뀜(BH-126) — 새로고침할 때까지 이 화면의 처리를 막는다(목업 liveCan) */
+  const [actorGone, setActorGone] = useState(false);
+  const roWhy = actorGone ? ACTOR_GONE : entry ? roReasonOf(entry, canReq) : RO_REASON;
   const canWrite = !!entry && !roWhy;
   const viewAll = canNow(me, 'excel.viewall', today);
 
@@ -555,25 +561,50 @@ export function ExcelImportPage() {
     return true;
   };
   /** 다른 탭에서 이 묶음이 바뀜(BH-125) — 지금 상태를 읽어 알린다 */
-  const tabChanged = async (b: DictBatch) => {
+  const tabChanged = async (b: DictBatch, part?: { n: number; head: string }) => {
     const g = await port.get(b.id);
     if (!mounted.current) return;
-    toast(tabChangedToast(b.no, g.ok ? g.data.batch.state : b.state), 'danger', [RELOAD]);
-    setSavedNote(SAVED_TAB);
+    const st = g.ok ? g.data.batch.state : b.state;
+    // 앞 요청이 저장된 부분 저장이면 저장된 행 안내와 충돌 안내를 함께, 저장 표시도 실제대로(TP3106-R1-03)
+    toast(part ? tabChangedPartToast(part.head, b.no, st) : tabChangedToast(b.no, st), 'danger', [RELOAD]);
+    setSavedNote(part ? savedPart(part.n, '다른 탭 변경') : SAVED_TAB);
   };
+  /** 사용자 바뀜 전에 이미 저장된 행 수(부분 저장) — 셸이 계정을 다시 확인해 넘겨 주면 저장 표시에 쓴다 */
+  const actorPart = useRef(0);
   /** 5단계 저장 충돌(행 저장 · 사용 중지 사유) — 사용자 바뀜 · 다른 탭 변경 안내와 하단 저장 표시(BH-125 · 126, TP3106-05) */
-  const saveConflict = (r: { status: number; error: { code: string; message: string } }): boolean => {
+  const saveConflict = (r: { status: number; error: { code: string; message: string } }, part?: { n: number; head: string }): boolean => {
     if (actorRefused(r)) {
-      setSavedNote(SAVED_ACTOR);
+      // 사용자 바뀜 안내 · [새로고침]은 셸이 계정을 다시 확인한 뒤 이 화면이 낸다(holdActorChange). 여기서는 저장된 행만 알린다
+      actorPart.current = part?.n ?? 0;
+      if (part) toast(part.head, 'danger');
+      setSavedNote(part ? savedPart(part.n, '사용자 바뀜') : SAVED_ACTOR);
       return true;
     }
     const code = String(r.error.code);
     if (r.status === 409 && saved && (code === 'CONFLICT_STALE_REVISION' || code === 'CONFLICT_STATE' || code === 'DICT_BATCH_CHANGED')) {
-      void tabChanged(saved);
+      void tabChanged(saved, part);
       return true;
     }
     return false;
   };
+  /**
+   * 쓰기 응답이 행위자 거절이고 셸이 다시 확인해 계정이 바뀌었으면(BH-126 — 목업 staleRoleToast):
+   * 첫 화면으로 옮기지 않고 이 화면에 남아 안내 + [새로고침], 저장 표시 ‘저장 안 함 · 사용자 바뀜’, 새로고침할 때까지 처리를 막는다.
+   * 세션 전환(나 밖 캐시 비움 · epoch 올림)은 셸이 그대로 한다(TP3106-R1-02)
+   */
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
+  useEffect(
+    () =>
+      holdActorChange((who) => {
+        if (!mounted.current) return;
+        toastRef.current(actorChangedToast(who.name), 'danger', [RELOAD]);
+        setSavedNote(actorPart.current ? savedPart(actorPart.current, '사용자 바뀜') : SAVED_ACTOR);
+        actorPart.current = 0;
+        setActorGone(true);
+      }),
+    [],
+  );
   /** [반영본 내려받기] — 반영 완료 묶음의 편집용 엑셀(계약 files/applied — TP3106-02) */
   const downloadApplied = async () => {
     const b = saved;

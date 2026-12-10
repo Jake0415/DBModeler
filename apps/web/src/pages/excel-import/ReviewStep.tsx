@@ -95,7 +95,8 @@ export interface ReviewStepProps {
   /** 401 · 403(공통 화면) — 처리했으면 true */
   handleAuth: (status: number, error: { code: string; message: string }) => boolean;
   /** 저장 충돌(409 다른 탭 변경 · 행위자 거절) — 페이지가 처리했으면 true(BH-125 · 126) */
-  onConflict?: (r: { status: number; error: { code: string; message: string } }) => boolean;
+  /** part = 앞 요청에서 이미 저장된 행(n) · 부분 저장 안내(head) — 충돌 안내와 함께 보이고 저장 표시도 일부 저장으로(TP3106-R1-03) */
+  onConflict?: (r: { status: number; error: { code: string; message: string } }, part?: { n: number; head: string }) => boolean;
   chipsRef: RefObject<HTMLDivElement | null>;
 }
 
@@ -275,9 +276,10 @@ export function ReviewStep(props: ReviewStepProps) {
     batchRef.current = b;
     propsRef.current.onBatch(b);
   };
-  const fail = (head0: string, r: { status: number; error: { code: string; message: string } }) => {
-    // 저장 충돌(다른 탭 변경 · 사용자 바뀜)은 페이지가 안내하고 하단 저장 표시를 바꾼다(BH-125 · 126 — TP3106-05)
-    if (propsRef.current.onConflict?.(r)) return;
+  const fail = (head0: string, r: { status: number; error: { code: string; message: string } }, part?: { n: number; head: string }) => {
+    // 저장 충돌(다른 탭 변경 · 사용자 바뀜)은 페이지가 안내하고 하단 저장 표시를 바꾼다(BH-125 · 126 — TP3106-05).
+    // 앞 요청이 저장된 부분 저장이면 저장된 행 수도 함께 넘겨 충돌 안내가 부분 저장 안내를 삼키지 않게 한다(TP3106-R1-03)
+    if (propsRef.current.onConflict?.(r, part)) return;
     if (r.status !== 403 && props.handleAuth(r.status, r.error)) return;
     toast(r.status === 403 && r.error.message.trim() && r.error.message.split(/\.\s+/).length < 3 ? `${head0}. ${r.error.message}` : failureSentence(head0, r.error), 'danger');
   };
@@ -336,7 +338,8 @@ export function ReviewStep(props: ReviewStepProps) {
           if (!live.current) return null;
           put(applied);
           if (label) record(label, before, applied);
-          fail(applied.length ? `${edits.length}행 중 ${applied.length}행만 저장했습니다 — 나머지 ${edits.length - applied.length}행은 저장하지 않았습니다${applied.length && label ? '(저장된 행은 [되돌리기]로 되돌릴 수 있습니다)' : ''}` : '저장하지 않았습니다', r);
+          const head = applied.length ? `${edits.length}행 중 ${applied.length}행만 저장했습니다 — 나머지 ${edits.length - applied.length}행은 저장하지 않았습니다${label ? '(저장된 행은 [되돌리기]로 되돌릴 수 있습니다)' : ''}` : '저장하지 않았습니다';
+          fail(head, r, applied.length ? { n: applied.length, head } : undefined);
           return null;
         }
         const sk = r.data.skipped ?? [];
@@ -400,6 +403,12 @@ export function ReviewStep(props: ReviewStepProps) {
     if (v === val(r, f)) {
       if (pending?.n === n && pending.f === f) setPending(null);
       return;
+    }
+    // 편집 중에 처리가 막혔으면(사용자 바뀜 등 — TP3106-R1-02) 미리보기도 보내지 않고 칸을 되돌린다
+    if (!canWrite) {
+      td.textContent = val(r, f);
+      if (pending?.n === n && pending.f === f) setPending(null);
+      return roToast();
     }
     committing.current = true;
     try {

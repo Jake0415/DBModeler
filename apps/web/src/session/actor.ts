@@ -46,6 +46,26 @@ export function onActorMismatch(f: () => void): () => void {
   };
 }
 
+const holders: Array<(me: Me) => void> = [];
+
+/**
+ * 계정 바뀜을 화면이 제자리에서 처리한다(엑셀 일괄 BH-126 — 목업 staleRoleToast: 화면에 남아 안내 + [새로고침], 처리는 막힘).
+ * 등록한 화면이 있으면 셸(ActorMismatchWatch)은 세션 전환(나 밖 캐시 비움 · epoch 올림)만 하고 첫 화면으로 옮기지 않는다.
+ * 끊는 함수를 돌려준다(마지막에 등록한 것이 받는다).
+ */
+export function holdActorChange(f: (me: Me) => void): () => void {
+  holders.push(f);
+  return () => {
+    const i = holders.lastIndexOf(f);
+    if (i >= 0) holders.splice(i, 1);
+  };
+}
+
+/** 제자리 처리할 화면 — 없으면 undefined */
+export function actorChangeHolder(): ((me: Me) => void) | undefined {
+  return holders[holders.length - 1];
+}
+
 /**
  * 받은 실패가 행위자 거절(409 SESSION_ACTOR_MISMATCH)인가 — 화면의 실패 해석이 **업무 409(상태 충돌 · 중복 등)보다 앞에서** 거르는 공용 판별(TP3003-02).
  * 거절 안내 · 계정 바뀜 처리는 셸(ActorMismatchWatch)이 한 번만 한다 — 화면은 자기 안내를 내지 않는다(셸 밖인 로그인 화면만 직접 처리).

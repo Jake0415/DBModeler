@@ -22,6 +22,7 @@ import {
 import { RO_REASON } from '../src/pages/excel-import/excelRules';
 import type { DictBatch, DictBatchItem, DictBatchRow } from '../src/pages/excel-import/types';
 import { afterOf } from '../src/pages/dictionary/request/values';
+import { addRows } from '../src/pages/dictionary/request/basket';
 import { batchOf, rowOf } from './dictBatchServer';
 
 const ROWS: DictBatchRow[] = [
@@ -116,6 +117,26 @@ describe('바구니 · 실패 문구', () => {
     expect(Object.keys(out[1]!.chg ?? {})).toEqual(['코드값']);
     expect(afterOf(out[0]!)?.values).toEqual([{ value: '01', meaning: '작성', sort: 1 }, { value: '02', meaning: '승인', sort: 2 }]);
     expect(afterOf(out[1]!)?.values).toEqual([{ value: 'F', meaning: '여', sort: 2 }, { value: 'M', meaning: '남', sort: 1 }]);
+  });
+  it('[TP3106-R1-01] 같은 코드 그룹 변경을 두 번 담음 — 신청 본문의 chg · codeVals · 순번이 최신 값(DX-16 addRows 최신 우선)', () => {
+    const g = (vals: DictBatchItem['vals']): DictBatchItem[] => [{ key: 'g2', kind: 'code', op: 'change', id: 'C-O001', ver: 3, name: '성별코드', vals, rows: [4, 5] }];
+    const first = basketRows('code', g([{ v: 'F', nm: '여', ord: 2 }, { v: 'M', nm: '남', ord: 1 }]), new Map(), '코드.xlsx', 'UP-2026-0009');
+    const next = basketRows('code', g([{ v: 'F', nm: '여성', ord: 1 }, { v: 'M', nm: '남성', ord: 2 }, { v: 'X', nm: '기타', ord: 3 }]), new Map(), '코드.xlsx', 'UP-2026-0010');
+    const b1 = addRows({ items: [], reason: '', dupWhy: '', at: '' }, first).basket;
+    const r = addRows(b1, next);
+    expect(r.merged).toBe(1);
+    const row = r.basket.items[0]!;
+    expect(row.chg).toEqual(next[0]!.chg);
+    expect(row.codeVals).toEqual([{ value: 'F', meaning: '여성', sort: 1 }, { value: 'M', meaning: '남성', sort: 2 }, { value: 'X', meaning: '기타', sort: 3 }]);
+    expect(afterOf(row)?.values).toEqual([{ value: 'F', meaning: '여성', sort: 1 }, { value: 'M', meaning: '남성', sort: 2 }, { value: 'X', meaning: '기타', sort: 3 }]);
+    // 앞에 코드값 없이 담긴 같은 그룹(사전 화면 변경)에 엑셀 변경을 담으면 코드값을 빠뜨리지 않는다
+    const plain = { key: 'p', kind: 'code' as const, op: 'change' as const, id: 'C-O001', ver: 3, name: '성별코드', chg: { 설명: ['옛', '새'] as const } };
+    const r2 = addRows({ items: [plain], reason: '', dupWhy: '', at: '' }, next).basket.items[0]!;
+    expect(r2.chg).toMatchObject({ 설명: ['옛', '새'], 코드값: next[0]!.chg!['코드값'] });
+    expect(afterOf(r2)?.values).toHaveLength(3);
+    // 뒤 변경에 코드값이 없으면 앞 코드값을 그대로 둔다
+    const r3 = addRows(b1, [{ ...plain, key: 'q' }]).basket.items[0]!;
+    expect(r3.codeVals).toEqual(first[0]!.codeVals);
   });
   it('기준 바뀜(409 DICT_BATCH_CHANGED) · 다른 탭 변경 문구', () => {
     expect(changedToast({ what: 'policy', from: 3, to: 4 })).toBe('검증한 뒤 검수 기준이 v3 → v4로 바뀌었습니다 — 새로고침해서 [다시 검증]한 뒤 신청하세요');
