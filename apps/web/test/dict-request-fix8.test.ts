@@ -127,14 +127,54 @@ function watch(...vals: string[]) {
   };
   const mo = new MutationObserver(take);
   mo.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+  // 입력 값은 DOM 변경 기록에 남지 않는다 — 값을 넣는 그 순간마다 본다(F-715 ⑦ · TPG6F03-R5-01: 넣었다가 지운 값도 놓치지 않는다).
+  // 패널 안 칸이거나 아직 화면에 붙기 전(패널을 만드는 중)인 칸만
+  const restore: Array<() => void> = [];
+  for (const proto of [HTMLInputElement.prototype, HTMLTextAreaElement.prototype]) {
+    const d = Object.getOwnPropertyDescriptor(proto, 'value')!;
+    Object.defineProperty(proto, 'value', {
+      ...d,
+      set(this: HTMLInputElement, v: string) {
+        d.set!.call(this, v);
+        if (!this.isConnected || inPanel(this)) look(String(v));
+      },
+    });
+    restore.push(() => Object.defineProperty(proto, 'value', d));
+  }
   return {
     seen: () => {
       take(mo.takeRecords());
       return [...seen];
     },
-    stop: () => mo.disconnect(),
+    stop: () => {
+      mo.disconnect();
+      restore.forEach((f) => f());
+    },
   };
 }
+
+describe('[F-715] 관찰기(watch) — 입력 값을 넣는 순간마다 본다(TPG6F03-R5-01)', () => {
+  it('[F-715][TPG6F03-R5-01] 패널 칸에 값을 넣었다가 관찰기 콜백 전에 지워도 본 것으로 남는다 — 패널 밖 칸은 보지 않는다', () => {
+    const pn = document.createElement('div');
+    pn.id = 'pn-request';
+    const inp = document.createElement('input');
+    const out = document.createElement('input');
+    pn.append(inp);
+    document.body.append(pn, out);
+    const w = watch('잠깐값', '밖값');
+    inp.value = '잠깐값';
+    inp.value = '';
+    out.value = '밖값';
+    out.value = '';
+    expect(w.seen()).toEqual(['잠깐값']);
+    w.stop();
+    // 멈춘 뒤에는 원래 값 넣기 그대로
+    inp.value = '뒤';
+    expect(inp.value).toBe('뒤');
+    pn.remove();
+    out.remove();
+  });
+});
 
 describe('[TPG6F03-R4-01] 늦은 다시 신청 응답 — 앞 계정에서 시작한 조회가 계정이 바뀐 뒤 끝나면 버린다(D-056)', () => {
   it('[TPG6F03-R4-01][MD-21] A가 다시 신청 → 응답 전에 B로 바뀜 → 응답 도착: B 화면에 A의 문서 번호 · 반려 의견 · 띠가 한 번도 그려지지 않고 어느 바구니도 바뀌지 않는다', async () => {

@@ -9,7 +9,7 @@
  * - 저장한 검색: 사용자별 브라우저 저장(saved.ts) · 상세 하단은 dict.request가 없으면 ‘조회 전용’ 안내, 있으면 버튼 자리(동작은 T-P2-204)
  * - 401 · 403은 공통 갈래(session/authRedirect). 신청 · 바구니 · 일괄 · 공표 · 내려받기는 다른 작업 몫이라 그리지 않는다.
  */
-import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, UNSAFE_DataRouterContext, useLocation, useNavigate } from 'react-router';
 import type { CommonEditionList, DictItemDetail, DictSearchItem, DictSearchPage } from '@neodb/api-client';
@@ -81,6 +81,8 @@ const HEAD_CAP = 500;
 /** 자동 보관 초안 이름의 시각 — 목업 nowStr(YYYY-MM-DD HH:mm) */
 const stamp = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 const selOf = (it: { kind: DictKind; id: string }) => `${it.kind}/${it.id}`;
+/** [필터에 맞는 전체 고르기] 서명 — 실제로 보내는 검색 조건(출처 = 기관) 기준(F-384) */
+const fullSig = (c: Cond) => JSON.stringify(condParams({ ...c, src: 'org' }));
 function parseSel(sel: string): { kind: DictKind; id: string } | null {
   const i = sel.indexOf('/');
   if (i <= 0 || i === sel.length - 1) return null;
@@ -389,6 +391,18 @@ export function DictionaryPage() {
   const refetching = list.isPlaceholderData;
   // T-P2-103d: 결과 표는 창 가상화 — 보이는 행 + 위아래 여유분만 그린다
   const vr = useVirtualRows(rows.length, scrollRef, rowsRef, (i) => (rows[i] ? selOf(rows[i]) : undefined));
+  // F-430: 검색 조건이 바뀌면 결과 상자를 맨 위로 — 옛 스크롤 위치가 남아 새 결과 끝(이어 받기 감시 행)이 바로 보이면 내리지 않아도 다음 쪽을 받는다
+  const searchSig = JSON.stringify(condParams(cond));
+  const prevSig = useRef(searchSig);
+  useLayoutEffect(() => {
+    if (prevSig.current === searchSig) return;
+    prevSig.current = searchSig;
+    const sc = scrollRef.current;
+    if (sc && sc.scrollTop) {
+      sc.scrollTop = 0;
+      sc.dispatchEvent(new Event('scroll'));
+    }
+  }, [searchSig]);
   // ?sel로 연(또는 고른) 항목을 받은 행에서 처음 찾았을 때 한 번 보이도록 스크롤 — 뒤 쪽에서 들어와도 찾은 그때(TP2103d-03). 찾은 뒤에는 다시 끌어오지 않는다
   const revealed = useRef<string | null>(null);
   useEffect(() => {
@@ -543,7 +557,7 @@ export function DictionaryPage() {
    * 나머지는 [필터에 맞는 전체 n건 고르기]로 따로. 풀 때는 받은 행 전부 + 이 필터에서 [전체 고르기]로 고른 것까지 푼다.
    */
   const pickAll = (on: boolean) => {
-    const sig = JSON.stringify(condParams(cond));
+    const sig = fullSig(cond);
     setPicked((x) => {
       const n = new Map(x);
       if (on) for (const it of capRows.filter(pickable)) n.set(selOf(it), it);
@@ -556,7 +570,8 @@ export function DictionaryPage() {
   };
   const allOrg = orgCount.data ?? 0;
   // 지금 필터에 맞는 선택만 센다 — 그린 행 중 고른 것 + 이 필터에서 [전체 고르기]로 고른 것(다른 필터에서 고른 항목은 빼고, R1-04)
-  const condSig = JSON.stringify(condParams(cond));
+  // F-384: [전체 고르기]는 출처를 기관으로 둔 실제 검색 조건으로 받으므로, 출처만 다른 필터(전체 ↔ 기관)는 같은 결과 키 — 서명도 그 조건으로
+  const condSig = fullSig(cond);
   const inFilterPicked = new Set(drawnPickable.filter((k) => picked.has(k)));
   if (fullPick && fullPick.sig === condSig) for (const k of fullPick.keys) if (picked.has(k)) inFilterPicked.add(k);
   const pickAllFiltered = async () => {

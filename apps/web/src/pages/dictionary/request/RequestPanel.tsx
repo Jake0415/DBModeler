@@ -147,6 +147,20 @@ function PanelBody(props: PanelProps) {
   const [whyErr, setWhyErr] = useState('');
   const idem = useIdempotency();
   const bodyRef = useRef<HTMLDivElement>(null);
+  /**
+   * [고치기] 뒤 첫 편집 칸 — 폼이 실제로 그려진 뒤(커밋 뒤 효과)에 옮긴다. setTimeout(0)은 부하에서 커밋보다 먼저 돌아 칸을 못 찾았다(F-370).
+   * 찾을 때까지 남겨 두고 찾으면 지운다
+   */
+  const focusSel = useRef<string | null>(null);
+  const [, focusNow] = useState(0);
+  useEffect(() => {
+    const s = focusSel.current;
+    if (!s) return;
+    const el = bodyRef.current?.querySelector<HTMLElement>(s) ?? document.querySelector<HTMLElement>(s);
+    if (!el) return;
+    focusSel.current = null;
+    el.focus();
+  });
 
   // 여는 쪽이 바꾼 것(폼 종류 · 변경 대상 · 복사 값) 적용 — 복사는 이름 칸을 골라 둔다(DG-R05 · 목업 copyNew)
   const { nonce } = props.open;
@@ -378,8 +392,9 @@ function PanelBody(props: PanelProps) {
   const enAnalysis = enName && enDone === enName ? check.analyze(enName, 'entity-term', b.items) : null;
   // 비슷한 표준(목업 wd-sim)
   const sim = kind === 'word' ? similarWord(dctx, w.abbr) : null;
-  // 단어 폼 칸 오류는 그때 값 그대로일 때만(F-382 — 고치면 사라진다)
-  const wdErr = err && err.field.startsWith('wd-') && errW === w ? err : null;
+  // 단어 폼 칸 오류는 그 칸 값이 그때 그대로일 때만(F-382 — 고치면 사라진다 · F-407 — 다른 칸을 고쳐도 남는다)
+  const errKey = err?.field.startsWith('wd-') ? (err.field.slice(3) as keyof typeof w) : null;
+  const wdErr = err && errKey && errW && errW[errKey] === w[errKey] ? err : null;
   const inv = (id: string) => ((id.startsWith('wd-') ? wdErr : err)?.field === id ? true : undefined);
   // 입력하는 동안 칸 규칙(rules — 검수 기준)을 폼 아래에 바로(TP2204-10 · BH-dictionary-137). 담기 때의 판정과 같은 포트
   const wordLive = useMemo(() => {
@@ -511,12 +526,14 @@ function PanelBody(props: PanelProps) {
       setCv(valuesOfRow(r));
       // 바구니 먼저 보기에서 접힌 폼을 펼치고 첫 편집 칸으로(목업 840 ~ 842줄)
       setFirst(false);
-      setTimeout(() => document.querySelector<HTMLElement>('#chg-body input, #chg-body textarea, #chg-body select')?.focus(), 0);
+      focusSel.current = '#chg-body input, #chg-body textarea, #chg-body select';
+      focusNow((n) => n + 1);
       return;
     }
     if (r.op !== 'add') return;
     setFirst(false);
-    setTimeout(() => bodyRef.current?.querySelector<HTMLElement>('.rq-form:not([hidden]) input:not([readonly]):not([disabled]), .rq-form:not([hidden]) select')?.focus(), 0);
+    focusSel.current = '.rq-form:not([hidden]) input:not([readonly]):not([disabled]), .rq-form:not([hidden]) select';
+    focusNow((n) => n + 1);
     upd((cur) => removeRow(cur, r.key));
     const k = r.kind as FormKind;
     setKind(k);

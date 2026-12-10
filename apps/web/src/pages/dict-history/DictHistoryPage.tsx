@@ -8,7 +8,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, Navigate, useLocation, useNavigate } from 'react-router';
+import { Link, Navigate, useLocation, useNavigate, useNavigationType } from 'react-router';
 import type { DictChangePage } from '@neodb/api-client';
 import { ERRORS, formatMessage, type ApiError } from '@neodb/domain';
 import { useApi, useMeData } from '../../context';
@@ -70,6 +70,9 @@ function failText(e: unknown): string {
 
 const COLS = 10;
 let opened = 0;
+/** F-408(목록 표준 L-3): 떠날 때의 목록 — 뒤로 오면 같은 계정 · 같은 조건일 때 받았던 쪽까지 다시 받고 스크롤 위치를 되살린다 */
+type Kept = { uid: string; key: string; pages: number; top: number };
+const keptBy = new WeakMap<object, Kept>(); // 앱(QueryClient)마다 — 새로 연 앱(새로고침 · 다른 시험)에는 남지 않는다
 
 function FailRow({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const [head, ...rest] = failText(error).split('. ');
@@ -105,6 +108,7 @@ export function DictHistoryPage() {
   const me = useMeData();
   const loc = useLocation();
   const nav = useNavigate();
+  const navType = useNavigationType();
   // 여는 때 한 번만 읽는다(목업 45줄) — 그 뒤 주소는 화면 상태를 따라 쓴다
   const [init] = useState(() => readHistory(loc.search));
   const [text, setText] = useState(init.q);
@@ -154,6 +158,39 @@ export function DictHistoryPage() {
   const refetching = list.isPlaceholderData || (list.isFetching && !list.isFetchingNextPage && !!pages);
   const live = useLiveCount(first && !refetching ? `${first.total}건` : null);
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
+
+  // F-408: 떠날 때 받은 쪽 수 · 스크롤 위치를 남기고, 뒤로(POP) 오면 같은 조건이면 그 쪽까지 이어 받은 뒤 위치를 되살린다
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const top = useRef(0);
+  const [restore] = useState(() => {
+    const k = keptBy.get(qc);
+    return navType === 'POP' && k && k.uid === me.id && k.key === key ? k : null;
+  });
+  const restoring = useRef(restore);
+  const leave = useRef({ uid: me.id, key, pages: 0 });
+  leave.current = { uid: me.id, key, pages: pages?.length ?? 0 };
+  useEffect(
+    () => () => {
+      if (leave.current.pages) keptBy.set(qc, { ...leave.current, top: top.current });
+      else keptBy.delete(qc);
+    },
+    [],
+  );
+  useEffect(() => {
+    const want = restoring.current;
+    if (!want || !pages || list.isFetching) return;
+    if (want.key !== key) {
+      restoring.current = null;
+      return;
+    }
+    if (pages.length < want.pages && hasNextPage && !isFetchNextPageError) {
+      void fetchNextPage();
+      return;
+    }
+    restoring.current = null;
+    if (scrollRef.current) scrollRef.current.scrollTop = want.top;
+    top.current = want.top;
+  }, [pages, key, list.isFetching, hasNextPage, isFetchNextPageError, fetchNextPage]);
 
   // L-7: 표 끝 감시 행에 닿으면 다음 쪽 — 이어 받기 실패가 보이는 동안은 멈춘다([다시 시도]로만)
   useEffect(() => {
@@ -334,7 +371,7 @@ export function DictHistoryPage() {
       <div className="sr-only" role="status">
         {live}
       </div>
-      <div className="scroll u-flex-1">
+      <div className="scroll u-flex-1" ref={scrollRef} onScroll={(e) => (top.current = e.currentTarget.scrollTop)}>
         <table className="tbl">
           <thead>
             <tr>

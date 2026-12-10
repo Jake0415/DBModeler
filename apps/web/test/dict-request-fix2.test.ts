@@ -2,7 +2,7 @@
 // T-P2-204 수정 2(재리뷰 1) — 수정 1이 덜 막은 경로의 회귀 시험: 제출 성공 뒤 사유 · 직접 등록 담기(R1-01) · 마지막 대기 뒤 서명 재비교(R1-02) ·
 // 미리 검사 상태 목록 · 자동 검사 401(R1-03) · 필터 안 선택 건수 · 10,000건 상한(R1-04) · 상세 확인 실패 제외(R1-05) · 바구니 반영 경합 · 규칙(R1-06)
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { act, cleanup, configure, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { DictCheckRequest, DictSearchItem } from '@neodb/api-client';
 import { renderApp, type Responder } from './render';
 import { fakeAuth } from './authServer';
@@ -170,6 +170,25 @@ describe('[R1-04] 필터에 맞는 전체 고르기', () => {
     await rowsReady(200);
     fireEvent.click($('#ck-all')!);
     await screen.findByRole('button', { name: '필터에 맞는 전체 505건 고르기' });
+  });
+  it('[F-384][TP2204-07][BH-dictionary-064] 두 출처에서 기관 항목을 모두 고른 뒤 출처를 기관으로 좁혀도 — 같은 기관 결과이므로 선택을 세고 버튼이 다시 보이지 않는다', async () => {
+    const common = Array.from({ length: 5 }, (_, i) => searchItem({ id: `C-${100 + i}`, kind: 'word', name: `공통${i}`, abbr: `C${i}`, src: 'common' }));
+    const words = Array.from({ length: 505 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));
+    page('/dictionary?all=1', { items: [...common, ...words] });
+    await rowsReady(200);
+    fireEvent.click($('#ck-all')!);
+    fireEvent.click(await screen.findByRole('button', { name: '필터에 맞는 전체 505건 고르기' }));
+    await waitFor(() => expect($('#bulk-n')!.textContent).toMatch(/^505건 선택/));
+    expect($('#bk-allf')).toBeNull();
+    // 출처를 기관으로 좁힌다
+    fireEvent.click(screen.getByRole('button', { name: '필터' }));
+    const pop = screen.getByRole('dialog', { name: '상세 필터' });
+    fireEvent.click(within(pop).getByRole('button', { name: '공통' }));
+    await waitFor(() => expect(loc()).toContain('src=%EA%B8%B0%EA%B4%80'));
+    await rowsReady(200);
+    await waitFor(() => expect($('#bulk-n')!.textContent).toMatch(/^505건 선택/));
+    await new Promise((r) => setTimeout(r, 100));
+    expect($('#bk-allf')).toBeNull();
   });
   it('[TP2204-07][BH-dictionary-064] 20쪽에서 멈추지 않고 10,000건 상한까지 — 상한이면 안내', async () => {
     const many = Array.from({ length: 10_050 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));

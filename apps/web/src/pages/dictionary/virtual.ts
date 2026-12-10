@@ -167,7 +167,11 @@ export function useVirtualRows(n: number, scrollRef: RefObject<HTMLElement | nul
   // 포커스가 표 몸통 행(또는 그 안의 체크 칸)에 들어오면 그 행을 고정, 몸통 밖으로 나가면 푼다
   const onFocus = useCallback((e: { target: EventTarget | null }) => {
     const tr = e.target instanceof Element ? e.target.closest<HTMLElement>('tr[aria-rowindex][data-id]') : null;
-    if (!tr) return;
+    // 몸통 안이지만 결과 행 밖(이어 받기 [다시 시도] 등)이면 고정을 푼다(F-429)
+    if (!tr) {
+      setActive(null);
+      return;
+    }
     const idx = Number(tr.getAttribute('aria-rowindex')) - 2;
     const key = tr.dataset.id ?? '';
     setActive((p) => (p && p.idx === idx && p.key === key ? p : { idx, key }));

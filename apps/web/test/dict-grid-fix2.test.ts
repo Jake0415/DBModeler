@@ -234,6 +234,42 @@ describe('[TPG6F04-R1-09] 서버 상한을 넘는 표도 정상 행은 처리한
     await waitFor(() => expect(bk(), `빠진 행 ${missing().slice(0, 5).join(',')} · 알림 ${toastText()} · 검사 요청 ${sizes.join('/')}`).toHaveLength(501), { timeout: 20_000 });
     expect(Math.max(...sizes)).toBeLessThanOrEqual(500);
   });
+  it('[F-701][TPG6F04-R1-09][SC-11][BH-dict-grid-078] 501행 — 한 묶음만 실패해도 담지 않고, 두 번째 묶음의 막음 판정은 그 행에 붙어 그 행만 남는다', { timeout: 40_000 }, async () => {
+    const s = freshState();
+    for (let i = 0; i < 501; i++) s.rows.word.push(wrow(`r${i}`, `대량${i}`, `BK${i}`));
+    store('tmod', s);
+    let mode: 'fail' | 'block' = 'fail';
+    const calls: Array<{ n: number; ok: boolean }> = [];
+    open('/dict-grid', {
+      check: (b) => {
+        const second = b.items.some((it) => it.key === 'r500');
+        // 첫 묶음(500건)은 늘 통과, 두 번째 묶음(1건 — r500)만 실패하거나 막음 판정
+        const fail = second && mode === 'fail';
+        calls.push({ n: b.items.length, ok: !fail });
+        if (fail) return { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } };
+        if (second) return { status: 200, body: { results: b.items.map((it) => ({ key: it.key, problems: it.key === 'r500' ? [{ f: 'name', lvl: 'block', msg: '두 번째 묶음 막음' }] : [] })) } };
+        return PASS(b);
+      },
+    });
+    await ready();
+    await waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(2), { timeout: 20_000 });
+    fireEvent.click($('#b-send')!);
+    // 한 묶음만 실패 — 성공한 묶음(500건)도 담지 않는다
+    await waitFor(() => expect(toastText()).toContain('사전 검사를 하지 못했습니다 — 다시 시도하세요'), { timeout: 20_000 });
+    const bad = calls.filter((c) => !c.ok).map((c) => c.n);
+    expect(bad.length).toBeGreaterThanOrEqual(2); // 배경 검사 · 담기 때 검사 — 실패는 언제나 두 번째 묶음(1건)뿐
+    expect(bad.every((n) => n === 1)).toBe(true);
+    expect(calls.filter((c) => c.ok).every((c) => c.n === 500)).toBe(true);
+    expect(bk()).toHaveLength(0);
+    // 이번에는 두 번째 묶음이 r500을 막는다 — 그 행만 남고 나머지 500건은 담긴다
+    mode = 'block';
+    fireEvent.click($('#b-send')!);
+    await waitFor(() => expect(bk()).toHaveLength(500), { timeout: 20_000 });
+    expect(bk().map((x) => x.name)).not.toContain('대량500');
+    expect(toastText()).toContain('500건을 바구니에 담았습니다 · 오류 1행은 남겨 두었습니다');
+    await waitFor(() => expect($$('#gb tr.gr td.c-st').map((x) => x.textContent).filter((t) => t?.startsWith('오류'))).toEqual(['오류 1']));
+    expect($('#gb .msg.er')!.textContent).toContain('두 번째 묶음 막음');
+  });
   it('[TPG6F04-R1-09][SC-11][BH-dict-grid-078][BH-dict-grid-079] 상한을 넘는 행은 보내지 않고 그 행만 오류 — 정상 행은 담긴다', async () => {
     const long = 'x'.repeat(201);
     const s = freshState();

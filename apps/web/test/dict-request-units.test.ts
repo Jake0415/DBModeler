@@ -5,7 +5,8 @@ import { APPR_REASON_MAX } from '@neodb/domain';
 import { idemKeyFor, idemOutcome, idemSettle, type IdemState } from '../src/lib/idempotency';
 import { addRows, basketBlock, basketStorageKey, EMPTY_BASKET, orderRows, readBasket, removeRow, writeBasket, type BasketRow } from '../src/pages/dictionary/request/basket';
 import { addDraft, readDrafts, removeDraft, writeDrafts } from '../src/pages/dictionary/request/drafts';
-import { checkReason, requestBody, requestDenyText, requestTitle, submitFailure } from '../src/pages/dictionary/request/submit';
+import { checkReason, requestBody, requestTitle, submitFailure } from '../src/pages/dictionary/request/submit';
+import { denyTextOf } from './fixtures';
 import { domainName, domainRow, entityRow, termRow, wordRow } from '../src/pages/dictionary/request/forms';
 import { applySame, samePreview } from '../src/pages/dictionary/request/same';
 import { pendingDoc } from '../src/pages/dictionary/request/sel';
@@ -208,7 +209,7 @@ describe('신청 실패 해석 — 400 · 401 · 403 · 409 세 가지 · 네트
     expect(g.marks).toEqual({ [rows[0]!.key]: '단어명과 약어가 모두 기존 단어와 같습니다' });
   });
   it('[PN-12][BH-dictionary-198] 403 — 목업 문구(신청 권한 없음)', () => {
-    expect(submitFailure(403, err('FORBIDDEN', 'x'), rows).text).toBe(requestDenyText());
+    expect(submitFailure(403, err('FORBIDDEN', 'x'), rows).text).toBe(denyTextOf('dict.request'));
   });
   it('[F-318][BH-dictionary-199] 네트워크 · 5xx — 같은 키로 다시 시도(retry)', () => {
     const f = submitFailure(0, err('SERVER_INTERNAL', 'x', { detail: { reason: 'network' } }), rows);
