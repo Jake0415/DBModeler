@@ -157,11 +157,39 @@ export function ExcelImportPage() {
   const roWhy = isGone ? ACTOR_GONE : entry ? roReasonOf(entry, canReq) : RO_REASON;
   const canWrite = !!entry && !roWhy;
   /**
-   * 신청 전 확인(actorMoved)의 첫 /auth/me가 알려 준 같은 계정의 새 권한 — 공용 재확인이 셸의 나(me)를 바꾸기 전까지 좁히는 쪽으로만 쓴다(F-1090 · D-104).
-   * of = 그때의 나. 셸의 나가 바뀌면 이 값은 저절로 쓰이지 않는다
+   * 전체 보기 회수를 앎(F-1090 · D-104 · TP3110-01) — 셸의 나(me)가 무엇이든 전체 보기를 끈다.
+   * 그보다 먼저 시작한 /auth/me가 늦게 와 나를 옛 권한으로 되돌려도 그대로이고, 안 뒤에 시작한 확인이 excel.viewall을 다시 알릴 때만 푼다.
    */
-  const [seenMe, setSeenMe] = useState<{ of: Me; now: Me } | null>(null);
-  const viewAll = canNow(me, 'excel.viewall', today) && (seenMe?.of !== me || canNow(seenMe.now, 'excel.viewall', today));
+  const [allOff, setAllOff] = useState(false);
+  /** 회수를 안 횟수 — 신청 전 확인이 시작할 때와 같아야(그 사이 새로 안 회수가 없어야) 푼다 */
+  const lossSeq = useRef(0);
+  /** 회수를 안 때 이미 진행 중이던 공용 조회가 있나 — 그 답으로는 풀지 않는다 */
+  const oldFetch = useRef(false);
+  const loseAll = () => {
+    lossSeq.current++;
+    oldFetch.current = qc.getQueryState(ME_QUERY_KEY)?.fetchStatus !== 'idle';
+    setAllOff(true);
+  };
+  const loseAllRef = useRef(loseAll);
+  loseAllRef.current = loseAll;
+  useEffect(
+    () =>
+      qc.getQueryCache().subscribe((e) => {
+        if (e.type !== 'updated' || e.action.type !== 'success' || e.query !== qc.getQueryCache().find({ queryKey: ME_QUERY_KEY })) return;
+        const has = canNow(e.query.state.data as Me, 'excel.viewall', today);
+        // 직접 쓴 값(setQueryData — 행위자 거절 다시 확인)은 언제 시작한 확인인지 모른다 — 좁히는 쪽으로만 쓴다
+        if (e.action.manual) {
+          if (!has) loseAllRef.current();
+          return;
+        }
+        const old = oldFetch.current;
+        oldFetch.current = false;
+        if (!has) loseAllRef.current();
+        else if (!old) setAllOff(false);
+      }),
+    [qc, today],
+  );
+  const viewAll = canNow(me, 'excel.viewall', today) && !allOff;
 
   /* ---- 상태 ---- */
   // 예시(?step=n)는 요청한 단계로 연다(목업 cur = parseInt(step) — BH-134, TP3106-01)
@@ -646,8 +674,9 @@ export function ExcelImportPage() {
     meCheck.current?.abort();
     const ac = new AbortController();
     meCheck.current = ac;
+    const seq = lossSeq.current;
     // 끊기면(화면을 떠남) 던진다 — 보내지 않는다
-    const r = await api.call('authGetMe', { signal: ac.signal }).catch(() => null);
+    const r =await api.call('authGetMe', { signal: ac.signal }).catch(() => null);
     if (!r || ac.signal.aborted || !mounted.current || goneRef.current) return true;
     if (meCheck.current === ac) meCheck.current = null;
     if (!r.ok) {
@@ -660,11 +689,14 @@ export function ExcelImportPage() {
       void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
       return true;
     }
+    // 회수를 알면 공용 재확인을 기다리지 않고 바로 전체 보기를 끈다(F-1090). 회수를 안 뒤에 시작한 확인이면 푼다(TP3110-01)
+    if (!canNow(r.data, 'excel.viewall', today)) loseAll();
+    else if (seq === lossSeq.current) setAllOff(false);
     // 정체 서명(id · 역할 · 담당 시스템 · 구분 — 공용 처리와 같은 비교)까지 같으면 그대로 보낸다
     if (identityOf(r.data) === identityOf(qc.getQueryData<Me>(ME_QUERY_KEY) ?? me)) return false;
     // 같은 계정인데 역할 · 범위가 바뀜 — 공용 세션 재확인(useMe → applyIdentity)을 마친 뒤 새 역할로 다시 판정한다(TP3106-R4-02)
-    // 기다리는 동안에도 회수된 전체 보기는 바로 끈다(F-1090)
-    setSeenMe({ of: me, now: r.data });
+    // 무효화는 진행 중이던 조회를 그 자리에서 끊고 새로 시작한다 — 다음 공용 조회의 답은 지금보다 뒤에 시작한 것
+    oldFetch.current = false;
     await qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
     if (!mounted.current || goneRef.current) return true;
     const st = qc.getQueryState<Me>(ME_QUERY_KEY);
@@ -674,8 +706,6 @@ export function ExcelImportPage() {
       enterGone(st.data, true);
       return true;
     }
-    // 재확인에서 전체 보기가 다시 있으면 좁힌 것을 푼다(나가 그대로라 of 비교로는 풀리지 않는 경우)
-    if (canNow(st.data, 'excel.viewall', today)) setSeenMe(null);
     if (canNow(st.data, 'dict.request', today)) return false;
     toast(`조회 전용 — ${RO_REASON}`, 'info');
     return true;
