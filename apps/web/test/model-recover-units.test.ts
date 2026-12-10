@@ -4,7 +4,7 @@ import * as Y from 'yjs';
 import { addEntity, deleteEntity, entitiesMap, fromSnapshot, liveItems, toSnapshot, type Snapshot } from '@neodb/model-doc';
 import { sampleSnapshot } from './modelFixtures';
 import { RECOVER_DAYS, createRecoverStore, idbKv, installRecoverStore, memoryKv, recoverState, recoverStore, recoveryKey } from '../src/pages/model/recover/store';
-import { confirmSaveOf } from '../src/pages/model/collab/session';
+import { confirmSaveOf, heldUpdate } from '../src/pages/model/collab/session';
 
 /** 원시 IndexedDB 흉내(저장소 하나 · get · put · delete · getAllKeys(범위)) — fake-indexeddb 의존 없이 어댑터 경로만 확인 */
 function fakeIdb(o: { failOpen?: boolean } = {}): IDBFactory {
@@ -294,7 +294,8 @@ describe('수정 1 — 보관 증명 · 만료 근거 · 이동 판정(TP2406r-0
         subs.add(fn);
         return () => subs.delete(fn);
       },
-      keepSource: () => (q.length ? { base: toSnapshot(base), update: Y.encodeStateAsUpdate(ui, Y.encodeStateVector(base)) } : null),
+      // 실제 세션과 같이 ui − base(확인된 삭제를 뺀 삭제 집합 — session heldUpdate)
+      keepSource: () => (q.length ? { base: toSnapshot(base), update: heldUpdate(ui, base) } : null),
       markKept(k: boolean) {
         keptOn = k && q.length > 0;
         set({});
@@ -472,6 +473,47 @@ describe('수정 1 — 보관 증명 · 만료 근거 · 이동 판정(TP2406r-0
     expect(L).toHaveLength(1);
     expect(L[0]!.base.entities.find((e) => e.id === 'e-cust')!.desc).toBe('X=1');
     expect(compareRows(L[0]!.base, L[0]!.copy, P.base()).map((r) => r.key)).toContain('E:e-cust');
+    k.destroy();
+  });
+
+  it('[F-628][TP2406r2-01][BH-model-505] 부분 ACK — 확인된 편집(Y · e-ord)의 항목은 다른 편집(X · e-cust) ACK가 남아도 잡은 항목(touched)에서 빠진다', async () => {
+    const store = createRecoverStore(memoryKv(), { loadId: 'K' });
+    const P = partialSession();
+    const k = attachKeep(P.s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+    await tick();
+    P.editOf('e-ord', 'Y=1');
+    P.editOf('e-cust', 'X=1');
+    P.ackOne(); // Y=1만 확인 — X=1은 미확인
+    expect(P.s.getState().unsaved).toBe(1);
+    expect(await k.flush('이동 전 보관')).toBe(1);
+    await k.settle();
+    const L = await store.list('u1');
+    expect(L).toHaveLength(1);
+    expect(L[0]!.touched).toEqual(['E:e-cust']);
+    // 동료가 확인된 항목(e-ord)을 고쳐도 복구 비교에 되돌릴 후보로 나오지 않는다
+    const server = P.base();
+    server.entities.find((e) => e.id === 'e-ord')!.desc = '동료가 고침';
+    expect(compareRows(L[0]!.base, L[0]!.copy, server, L[0]!.touched).map((r) => r.key)).toEqual(['E:e-cust']);
+    k.destroy();
+  });
+  it('[F-628] 지우기만 한 미확인 편집도 잡은 항목에 남는다(확인 전) · 확인되면 빠진다', async () => {
+    const store = createRecoverStore(memoryKv(), { loadId: 'K' });
+    const P = partialSession();
+    const k = attachKeep(P.s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+    await tick();
+    expect(P.baseDesc()).not.toBe(''); // 지울 설명이 있다
+    P.s.doc.transact(() => (P.s.doc.getMap('entities').get('e-cust') as Y.Map<unknown>).delete('desc')); // 지우기만(구조를 만들지 않음)
+    P.editOf('e-ord', 'Y=1');
+    expect(await k.flush('이동 전 보관')).toBe(2);
+    await k.settle();
+    expect((await store.list('u1'))[0]!.touched).toEqual(['E:e-cust', 'E:e-ord']);
+    P.ackOne(); // 지우기 확인
+    expect(P.s.getState().unsaved).toBe(1);
+    expect(await k.flush('이동 전 보관')).toBe(1);
+    await k.settle();
+    const L = await store.list('u1');
+    expect(L).toHaveLength(1);
+    expect(L[0]!.touched).toEqual(['E:e-ord']);
     k.destroy();
   });
 

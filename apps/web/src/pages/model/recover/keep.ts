@@ -16,7 +16,7 @@
  * - 재연결 뒤 ACK로 서버 저장이 끝나면(미확인 0) 그 보관본을 지운다 — takeClear()가 결과(목업 setOffline 1738 꼬리).
  * - 거부된 편집을 저장소에서 다시 보내지 않는다(D-040 ②) — 되살림은 복구 띠 [비교] · [적용]뿐.
  */
-import type * as Y from 'yjs';
+import * as Y from 'yjs';
 import { liveItems, toSnapshot, type LiveItems, type Snapshot } from '@neodb/model-doc';
 import { LOCAL, type ModelSession, type SessionState } from '../collabPort';
 import { docItems, itemKeysOfTx, keptCount } from './items';
@@ -73,6 +73,33 @@ interface Cap {
   n: number;
 }
 
+/** 로컬 트랜잭션 하나 — 잡은 항목 키 · 만든 구조 범위([client, from, to)) · 지운 범위(F-628) */
+interface TxMark {
+  keys: string[];
+  ins: Array<[number, number, number]>;
+  del: Array<[number, number, number]>;
+}
+function markOf(tr: Y.Transaction, keys: string[]): TxMark {
+  const ins: TxMark['ins'] = [];
+  tr.afterState.forEach((to, client) => {
+    const from = tr.beforeState.get(client) ?? 0;
+    if (to > from) ins.push([client, from, to]);
+  });
+  const del: TxMark['del'] = [];
+  tr.deleteSet.clients.forEach((items, client) => items.forEach((d) => del.push([client, d.clock, d.clock + d.len])));
+  return { keys, ins, del };
+}
+/**
+ * 아직 확인되지 않은 트랜잭션 — 만든 구조가 있으면 그 구조가 보관 바이트에 남았나(같은 트랜잭션의 지우기는 같은 갱신으로 함께 확인된다),
+ * 지우기만 했으면 그 지운 범위가 보관 바이트의 삭제 집합에 남았나.
+ */
+function unconfirmed(marks: readonly TxMark[], held: ReturnType<typeof Y.decodeUpdate>): TxMark[] {
+  const overlap = (a: number, b: number, c: number, d: number) => a < d && c < b;
+  const hasIns = ([client, from, to]: [number, number, number]) => held.structs.some((s) => s.id.client === client && overlap(from, to, s.id.clock, s.id.clock + s.length));
+  const hasDel = ([client, from, to]: [number, number, number]) => (held.ds.clients.get(client) ?? []).some((d) => overlap(from, to, d.clock, d.clock + d.len));
+  return marks.filter((m) => (m.ins.length ? m.ins.some(hasIns) : m.del.some(hasDel)));
+}
+
 export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
   const key = recoveryKey(ctx.user, ctx.area, ctx.ver, `${ctx.store.loadId}${(++openSeq).toString(36)}`);
   /** 화면 내용 서명 — 삭제(del 표식) 포함 살아 있는 항목 전체 */
@@ -83,6 +110,11 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
   let dropping = 0;
   /** 미확인 편집이 실제로 바꾼 항목 키 — 이 탭의 로컬 트랜잭션마다 더하고, 미확인 편집 0이면 비운다(TP2406r2-01 · 수정 3 R1-01 · R2-01) */
   const tkeys = new Set<string>();
+  /**
+   * 트랜잭션마다 잡은 항목 키와 그 트랜잭션이 만든 구조 범위 · 지운 범위(F-628) — 부분 ACK로 확인된 트랜잭션의 키는 잡은 항목에서 뺀다.
+   * 확인 여부 = 그 범위가 아직 보관 바이트(keepSource.update = ui − 서버 확인 기준본)에 있나.
+   */
+  let marks: TxMark[] = [];
   /** 저장소를 쓸 수 있나 — 확인 전 null */
   let usable: boolean | null = null;
   let dead = false;
@@ -109,7 +141,17 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
     return touchedOf().every((k) => h.touched.has(k));
   };
   /** 지금 미확인 편집이 잡은 항목 키 — 트랜잭션이 실제로 바꾼 키만(추가 뒤 지워 기준본 · 화면에 없는 항목 · 지운 배치 키 포함, 같은 보기의 다른 배치는 빼고) */
-  const touchedOf = (): string[] => [...tkeys].sort();
+  const touchedOf = (): string[] => {
+    const src = session.keepSource?.();
+    if (!src || !marks.length) return [...tkeys].sort();
+    let live: TxMark[];
+    try {
+      live = unconfirmed(marks, Y.decodeUpdate(src.update));
+    } catch {
+      return [...tkeys].sort(); // 읽을 수 없으면 줄이지 않는다(되돌릴 후보를 잃지 않게)
+    }
+    return [...new Set(live.flatMap((m) => m.keys))].sort();
+  };
 
   /** 직렬 큐 — 쓰기 · 삭제 · ACK 정리를 들어온 차례대로 하나씩 */
   let queue: Promise<unknown> = Promise.resolve();
@@ -238,7 +280,11 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
   session.doc.on('update', onDocUpdate);
   /** 이 탭의 로컬 편집이 실제로 바꾼 항목 키(원격 · 서버 반영은 빼고) — 원자 편집(transactAtomic)은 LOCAL 출처의 applyUpdate라 tr.local이 거짓이어서 출처로도 본다 */
   const onTr = (tr: Y.Transaction) => {
-    if (!dead && (tr.local || tr.origin === LOCAL)) for (const k of itemKeysOfTx(tr)) tkeys.add(k);
+    if (dead || !(tr.local || tr.origin === LOCAL)) return;
+    const keys = itemKeysOfTx(tr);
+    if (!keys.length) return;
+    for (const k of keys) tkeys.add(k);
+    marks.push(markOf(tr, keys));
   };
   session.doc.on('afterTransaction', onTr);
   let lastSig = '';
@@ -266,7 +312,11 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
       purgeP = purge();
       return;
     }
-    if (s.unsaved === 0) tkeys.clear(); // 미확인 편집 0 — 잡은 항목을 비운다
+    if (s.unsaved === 0) {
+      // 미확인 편집 0 — 잡은 항목을 비운다
+      tkeys.clear();
+      marks = [];
+    }
     if (dead || !session.keepSource || !usable) return;
     if (stuck(s)) {
       // 같은 상태 · 같은 화면이면 다시 쓰지 않는다(markKept가 부르는 갱신 포함)

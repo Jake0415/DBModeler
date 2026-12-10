@@ -10,7 +10,7 @@
  */
 import * as Y from 'yjs';
 import { MODEL_CHECKPOINT_LISTED, type ModelCheckpointListed } from '@neodb/domain';
-import { allPick, checkpointApply, checkpointDiff, checkpointPick, defaultPick, entitiesMap, liveItems, memosMap, newId, relationsMap, viewsMap, type CheckpointRow, type LiveItems, type Snapshot } from '@neodb/model-doc';
+import { allPick, canonicalize, checkpointApply, checkpointDiff, checkpointPick, defaultPick, entitiesMap,liveItems, memosMap, newId, relationsMap, viewsMap, type CheckpointRow, type LiveItems, type Snapshot } from '@neodb/model-doc';
 import type { Row } from '../recover/compare';
 import { docItems, type ItemKind } from '../recover/items';
 
@@ -196,10 +196,12 @@ function keptItems(doc: Y.Doc): Record<string, string> {
 /**
  * 행 서명 — 종류 · 남이 바꿈 · 보관값 · 대상 없음 · 이름 · 칸 + 그 시점 값 · 지금 값.
  * 덮기 행(W:)의 ‘지금 값’은 살아 있는 항목이 아니라 비교에 쓴 보관값(지운 항목 포함 — 목업 app.js 2271 · model.html 2535, TP2406r2-R1-03).
+ * 값은 비교(model-doc checkpointDiff itemsOf)와 같은 정규화 값(canonicalize — 키 정렬 · NFC)으로 — 유니코드 표현만 바뀌어도 선택이 풀리지 않게(F-631).
  */
 function rowSigs(rows: readonly CheckpointRow[], cp: Snapshot, doc: Y.Doc): Map<string, string> {
-  const C = docItems(cp), S = docItems(liveItems(doc));
-  const T = rows.some((r) => r.key.startsWith('W:')) ? keptItems(doc) : {};
+  const canon = (o: Record<string, string>): Record<string, string> => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, canonicalize(JSON.parse(v))]));
+  const C = canon(docItems(cp)), S = canon(docItems(liveItems(doc)));
+  const T = rows.some((r) => r.key.startsWith('W:')) ? canon(keptItems(doc)) : {};
   return new Map(
     rows.map((r) => {
       const w = r.key.startsWith('W:');

@@ -128,7 +128,18 @@ function DefaultArea() {
     setI((n) => n + 1);
   }, [settled, pick, more, areas.data, denied]);
   if (sys.error || (cands && !cands.length)) return <Navigate to="/error?code=404" replace />;
-  if (failed && !seen.first) return <AreaFail error={areas.error} onRetry={() => void areas.refetch()} what="표준 맞추기" />;
+  if (failed && !seen.first) {
+    // F-744: 영역 목록 404 = 시스템 목록을 읽은 뒤 그 시스템이 지워짐 — 오류 화면이 아니라 [다시 시도], 다시 시도는 시스템 목록부터 다시 읽어 처음 후보부터
+    const gone = areas.error instanceof CatalogError && areas.error.status === 404;
+    const retry = gone
+      ? () => {
+          setSeen({ first: null, denied: false });
+          setI(0);
+          void sys.refetch().then(() => areas.refetch());
+        }
+      : () => void areas.refetch();
+    return <AreaFail error={areas.error} onRetry={retry} what="표준 맞추기" retry404 />;
+  }
   if (!failed && (!settled || (!pick && more))) return <div className="caption muted u-tc u-p-24">불러오는 중…</div>;
   const last = areas.data ? viewable(areas.data) : undefined;
   const id = pick?.id ?? seen.first ?? last?.id ?? null;

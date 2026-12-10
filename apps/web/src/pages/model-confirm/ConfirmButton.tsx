@@ -70,8 +70,13 @@ export function ConfirmButton({ ctl }: { ctl: ConfirmCtl }) {
       if (out.ok || !out.quiet) toast(out.text, out.type); // quiet = 행위자 거절(셸이 안내)
       if (out.ok || out.refetch) await ctl.refresh();
       if (out.go) {
-        // 영역 조회의 version(세션을 열 버전)을 새로 받은 뒤 옮긴다 — 옛 확정 버전 캐시로 세션을 열지 않게
-        await qc.invalidateQueries({ queryKey: areaKey(areaId) });
+        // 영역 조회의 version(세션을 열 버전)을 새로 받은 뒤 옮긴다 — 옛 확정 버전 캐시로 세션을 열지 않게.
+        // F-747: 다시 읽기 실패를 삼키지 않는다 — 알리고 옮기지 않는다(옛 버전 세션으로 열리지 않게 · 버튼으로 다시 시도)
+        const fresh = await qc.refetchQueries({ queryKey: areaKey(areaId), type: 'all' }, { throwOnError: true }).then(
+          () => true,
+          () => false,
+        );
+        if (!fresh) return void toast('업무 영역 정보를 다시 읽지 못해 작업 버전을 열지 못했습니다 — 잠시 뒤 다시 누르세요', 'danger');
         navigate(`/model?area=${encodeURIComponent(areaId)}`);
       }
     } finally {
