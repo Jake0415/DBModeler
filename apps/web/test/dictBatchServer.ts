@@ -1,0 +1,216 @@
+// 사전 엑셀 일괄 가짜 서버 — 화면 시험용(MSW 없음). 응답 모양은 계약 조각 packages/api-client/contract/fragments/dict-batch.openapi.json(T-P3-101) 그대로.
+// 묶음: 올리기(202 reading) → GET마다 진행(readSteps번) → ready(임시 저장 · counts) | failed(fail 코드). 쓰기(매핑 · 취소)는 If-Match = rev(다르면 409).
+import type { DictBatchCounts, DictBatchKind, DictBatchMode } from '@neodb/domain';
+import type { Me } from '@neodb/api-client';
+import type { DictBatch, DictBatchRow, HeaderMapLite } from '../src/pages/excel-import/types';
+import { fakeAuth } from './authServer';
+import type { Responder } from './render';
+
+type Answer = { status: number; body?: unknown };
+
+export const COUNTS: DictBatchCounts = { new: 3, chg: 2, same: 1, waitSame: 1, waitDiff: 1, conflict: 1, pick: 1, pre: 1, err: 4, missing: 1 };
+
+export function batchOf(o: Partial<DictBatch> = {}): DictBatch {
+  return {
+    id: 'b-new',
+    no: 'UP-2026-0007',
+    kind: 'term',
+    mode: 'roundtrip',
+    status: 'reading',
+    state: '검증 중',
+    by: 'tmod',
+    byName: '시험 모델러(외주)',
+    createdAt: '2026-11-16T00:12:00Z',
+    updatedAt: '2026-11-16T00:19:00Z',
+    expiresAt: null,
+    submittedAt: null,
+    rowsTotal: 128,
+    rowsDone: 0,
+    progress: 0,
+    counts: null,
+    holdLeft: 0,
+    errorCode: null,
+    errorMsg: null,
+    rev: 1,
+    fixRev: 0,
+    lastStep: 4,
+    fileName: '요구사항관리_용어_2차.xlsx',
+    fileSha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    fileBytes: 38000,
+    fileType: 'xlsx',
+    encoding: null,
+    baselineId: 'BL-20261116-0905',
+    checkVer: 3,
+    dictRev: 120,
+    parentId: null,
+    holdNext: null,
+    basketN: null,
+    roundTripAt: null,
+    docs: [],
+    ...o,
+  };
+}
+
+/** 종류별 머리글 매핑(목업 KC.map 예시) */
+export const HEADERS: Record<DictBatchKind, HeaderMapLite> = {
+  term: {
+    columns: [
+      { index: 0, header: '용어명', key: 'name', status: 'auto' },
+      { index: 1, header: '표준도메인', key: 'dom', status: 'auto' },
+      { index: 2, header: '용어설명', key: 'desc', status: 'auto' },
+      { index: 3, header: '영문약어', key: 'abbr', status: 'auto' },
+      { index: 4, header: '항목ID', key: '_id', status: 'auto' },
+      { index: 5, header: '담당자', key: null, status: 'ignored' },
+    ],
+    missing: [],
+    req: '2/2',
+    legacy: false,
+  },
+  word: {
+    columns: [
+      { index: 0, header: '단어명', key: 'name', status: 'auto' },
+      { index: 1, header: '영문약어', key: 'abbr', status: 'auto' },
+      { index: 2, header: '영문명', key: 'eng', status: 'auto' },
+    ],
+    missing: [],
+    req: '3/3',
+    legacy: false,
+  },
+  domain: {
+    columns: [
+      { index: 0, header: '도메인분류명', key: 'dg', status: 'auto' },
+      { index: 1, header: '데이터타입', key: 'type', status: 'auto' },
+      { index: 2, header: '데이터길이', key: 'len', status: 'auto' },
+      { index: 3, header: '소수점길이', key: 'scale', status: 'auto' },
+      { index: 4, header: '도메인명', key: 'name', status: 'auto' },
+    ],
+    missing: [],
+    req: '3/3',
+    legacy: false,
+  },
+  code: {
+    columns: [
+      { index: 0, header: '코드ID', key: 'grp', status: 'auto' },
+      { index: 1, header: '코드값', key: 'v', status: 'auto' },
+      { index: 2, header: '코드값명', key: 'nm', status: 'auto' },
+    ],
+    missing: [],
+    req: '3/3',
+    legacy: false,
+  },
+};
+
+export const rowOf = (o: Partial<DictBatchRow> & { n: number }): DictBatchRow => ({
+  r: o.n + 1,
+  itemId: null,
+  itemVer: null,
+  values: { name: '산출물제출일자', dom: '연월일C8', desc: '산출물을 제출한 날짜', abbr: 'DLVRBL_SBMT_YMD' },
+  st: 'new',
+  rule: null,
+  bad: null,
+  why: '신규',
+  doc: null,
+  warn: null,
+  ...o,
+});
+
+export interface FakeBatches {
+  responder: Responder;
+  state: { batch: DictBatch | null; reads: number };
+  /** 올리기 응답을 차례로 정함(없으면 202 새 묶음) */
+  upload: Answer[];
+  /** 읽는 중 → 끝까지 GET 횟수 */
+  readSteps: number;
+  /** 끝날 때 failed로(errorCode · errorMsg) */
+  fail: { code: string; msg: string | null } | null;
+  /** 최근 업로드 목록 */
+  recent: DictBatch[];
+  /** 목록 응답을 바꿈(예: 500) */
+  listAnswer: Answer | null;
+  rows: DictBatchRow[];
+  /** 보낸 요청 */
+  sent: Array<{ url: string; method: string; body: unknown; headers: Record<string, string>; form?: Record<string, string> }>;
+}
+
+function headersOf(init: RequestInit): Record<string, string> {
+  const h = new Headers(init.headers);
+  const o: Record<string, string> = {};
+  h.forEach((v, k) => (o[k] = v));
+  return o;
+}
+
+export function fakeBatches(me: Me): FakeBatches {
+  const auth = fakeAuth(me);
+  const f: FakeBatches = {
+    state: { batch: null, reads: 0 },
+    upload: [],
+    readSteps: 2,
+    fail: null,
+    recent: [],
+    listAnswer: null,
+    rows: [rowOf({ n: 1 }), rowOf({ n: 2, st: 'err', rule: 'D-NOTFOUND', bad: 'dom', why: "도메인 '연월일C9' 없음", values: { name: '프로젝트종료일자', dom: '연월일C9' } })],
+    sent: [],
+    responder: (url, init) => {
+      const method = init.method ?? 'GET';
+      const u = new URL(url, 'http://x');
+      const p = u.pathname;
+      if (!p.startsWith('/api/v1/dict-batches')) return auth.responder(url, init);
+      let form: Record<string, string> | undefined;
+      let body: unknown;
+      if (init.body instanceof FormData) {
+        form = {};
+        for (const [k, v] of init.body.entries()) form[k] = typeof v === 'string' ? v : `file:${(v as File).name}`;
+      } else if (typeof init.body === 'string') body = JSON.parse(init.body) as unknown;
+      const headers = headersOf(init);
+      f.sent.push({ url, method, body, headers, ...(form ? { form } : {}) });
+      const b = f.state.batch;
+      const stale = (): Answer | null => (b && headers['if-match'] !== String(b.rev) ? { status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: '다른 곳에서 바뀌었습니다' } } : null);
+
+      if (p === '/api/v1/dict-batches' && method === 'POST') {
+        const q = f.upload.shift();
+        if (q) return q;
+        const kind = (form?.kind ?? 'term') as DictBatchKind;
+        const fileName = (form?.file ?? 'file:x.xlsx').slice(5);
+        f.state.batch = batchOf({ kind, mode: (form?.mode ?? 'roundtrip') as DictBatchMode, fileName, baselineId: form?.mode === 'init' ? null : 'BL-20261116-0905' });
+        f.state.reads = 0;
+        return { status: 202, body: f.state.batch };
+      }
+      if (p === '/api/v1/dict-batches' && method === 'GET') {
+        if (f.listAnswer) return f.listAnswer;
+        return { status: 200, body: { items: f.recent, nextCursor: null } };
+      }
+      const m = /^\/api\/v1\/dict-batches\/([^/]+)(\/[a-z]+)?$/.exec(p);
+      if (!m || !b || m[1] !== b.id) return { status: 404, body: { code: 'NOT_FOUND', message: '찾을 수 없습니다' } };
+      const sub = m[2] ?? '';
+      if (sub === '' && method === 'GET') {
+        if (b.status === 'reading') {
+          f.state.reads++;
+          const pct = Math.min(100, Math.round((100 * f.state.reads) / f.readSteps));
+          if (f.state.reads >= f.readSteps) {
+            if (f.fail) Object.assign(b, { status: 'failed', state: '검증 중', errorCode: f.fail.code, errorMsg: f.fail.msg, rev: b.rev + 1 });
+            else Object.assign(b, { status: 'ready', state: '임시 저장', progress: 100, rowsDone: b.rowsTotal, counts: COUNTS, rev: b.rev + 1, updatedAt: '2026-11-16T00:21:00Z' });
+          } else Object.assign(b, { progress: pct, rowsDone: Math.round((b.rowsTotal * pct) / 100) });
+        }
+        return { status: 200, body: { batch: { ...b }, headerMap: HEADERS[b.kind], stale: null }, };
+      }
+      if (sub === '/rows' && method === 'GET') return { status: 200, body: { items: f.rows, nextCursor: null, total: f.rows.length } };
+      if (sub === '/mapping' && method === 'PUT') {
+        const s = stale();
+        if (s) return s;
+        Object.assign(b, { status: 'reading', state: '검증 중', progress: 0, rowsDone: 0, counts: null, rev: b.rev + 1 });
+        f.state.reads = 0;
+        return { status: 202, body: { ...b } };
+      }
+      if (sub === '/discard' && method === 'POST') {
+        const s = stale();
+        if (s) return s;
+        Object.assign(b, { status: 'discarded', state: '취소', rev: b.rev + 1 });
+        return { status: 200, body: { ...b } };
+      }
+      return { status: 404, body: { code: 'NOT_FOUND', message: '찾을 수 없습니다' } };
+    },
+  };
+  return f;
+}
+
+export const sentTo = (f: FakeBatches, method: string, path: RegExp) => f.sent.filter((s) => s.method === method && path.test(new URL(s.url, 'http://x').pathname));
