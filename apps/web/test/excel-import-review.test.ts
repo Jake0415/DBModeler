@@ -269,7 +269,7 @@ describe('되돌리기', () => {
     expect($('#undo-btn')!.textContent).toBe('되돌리기 (1)');
   });
 
-  it('[BH-excel-import-074] 토스트 [실행 취소] — 마지막 작업이면 되돌림, 뒤에 작업이 있으면 안내, 이미 되돌렸으면 안내', async () => {
+  it('[BH-excel-import-074][TP3105-R4-01] 토스트 [실행 취소] — 뒤 작업이 저장을 끝냈어도 다른 칸이면 그 작업만 되돌림(D-102), 남은 작업은 Ctrl+Z', async () => {
     const f = setup();
     await toReview();
     await typeCell(2, 'dom', '연월일C8');
@@ -277,13 +277,15 @@ describe('되돌리기', () => {
     const first = toastBtn('실행 취소');
     await typeCell(3, 'name', '산출물검수일자');
     await waitFor(() => expect(toasts()).toContain('4행 다시 검증'));
+    await waitFor(() => expect($('#undo-btn')!.textContent).toBe('되돌리기 (2)'));
     fireEvent.click(first);
-    await waitFor(() => expect(toasts()).toContain('이 작업 뒤에 1개 작업이 더 있습니다 — 도구 줄 [되돌리기]로 최근 작업부터 차례로 되돌리세요'));
-    const second = toastBtn('실행 취소');
-    fireEvent.click(second);
-    await waitFor(() => expect(toasts()).toContain('되돌렸습니다 — 4행 용어명 고침 · 남은 작업 1개'));
+    await waitFor(() => expect(toasts()).toContain('되돌렸습니다 — 3행 도메인명 고침 · 남은 작업 1개'));
+    expect(toasts()).not.toContain('이 작업 뒤에');
+    expect(saves(f).filter((b) => b.source === 'undo')).toEqual([{ source: 'undo', edits: [{ n: 2, values: { dom: '연월일C9' } }] }]);
+    expect($('#undo-last')!.textContent).toMatch(/^마지막 작업: 4행 용어명 고침 · \d\d:\d\d$/);
     fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
-    await waitFor(() => expect(toasts()).toContain('되돌렸습니다 — 3행 도메인명 고침'));
+    await waitFor(() => expect(toasts()).toContain('되돌렸습니다 — 4행 용어명 고침'));
+    expect($('#undo-btn')!.textContent).toBe('되돌리기 (0)');
     expect(saves(f).filter((b) => b.source === 'undo').length).toBe(2);
   });
 
@@ -854,4 +856,234 @@ describe('수정 1(TP3105) — skipped · 부분 저장 · 차례 저장 · 밀�
     await waitFor(() => expect($('#fr-go')!.textContent).toBe('501칸 바꾸기'));
     expect(fixes(f).filter((b) => b.preview).at(-1)!.edits.length).toBe(501);
   }, 30_000);
+});
+
+describe('수정 2(TP3105-R1) — 늦은 응답 · 연속 되돌리기', () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it('[TP3105-R1-02][BH-excel-import-090] 사유 저장 응답이 늦어도 5단계를 떠나 [파일 바꾸기]로 비운 묶음을 되살리지 않는다', async () => {
+    const f = setup();
+    await toReview();
+    fireEvent.click(rowTr(9));
+    fireEvent.click(await findEl('#pn-row input[value="unuse"]'));
+    const why = await findEl<HTMLInputElement>('#ms-why');
+    await waitFor(() => expect(saves(f).length).toBe(1));
+    let release!: () => void;
+    f.fixGate = new Promise<void>((r) => (release = r));
+    fireEvent.change(why, { target: { value: '늦은 응답' } });
+    fireEvent.click($('#prev')!);
+    await waitFor(() => expect(onStep()).toBe('3'));
+    await waitFor(() => expect(saves(f).at(-1)).toEqual({ source: 'choice', edits: [{ n: 9, unuseWhy: '늦은 응답' }] }));
+    fireEvent.click(await findEl('#map-repick'));
+    await waitFor(() => expect(onStep()).toBe('2'));
+    fireEvent.click(await findEl('#repick'));
+    await waitFor(() => expect($('#filecard')).toBeNull());
+    const crumb = $('#crumb')!.textContent;
+    expect(crumb).not.toMatch(/ · [A-Z]+-/);
+    f.fixGate = null;
+    release();
+    await waitFor(() => expect(f.rows.find((r) => r.n === 9)!.unuseWhy).toBe('늦은 응답'));
+    await act(() => sleep(50));
+    expect($('#crumb')!.textContent).toBe(crumb);
+    const input = await findEl<HTMLInputElement>('#file-in');
+    Object.defineProperty(input, 'files', { value: [xlsx()], configurable: true });
+    fireEvent.change(input);
+    await waitFor(() => expect($<HTMLButtonElement>('#next')!.disabled).toBe(false));
+    next();
+    await waitFor(() => expect(sentTo(f, 'POST', /^\/api\/v1\/dict-batches$/).length).toBe(2));
+  });
+
+  it('[TP3105-R1-01][BH-excel-import-045] [되돌리기]를 연달아 두 번 — 작업별로 한 번씩 보내고 기록도 하나씩 지운다', async () => {
+    const f = setup();
+    await toReview();
+    await typeCell(2, 'dom', '연월일C8');
+    await waitFor(() => expect($('#undo-btn')!.textContent).toBe('되돌리기 (1)'));
+    await typeCell(3, 'name', '산출물검수일자');
+    await waitFor(() => expect($('#undo-btn')!.textContent).toBe('되돌리기 (2)'));
+    let release!: () => void;
+    f.fixGate = new Promise<void>((r) => (release = r));
+    fireEvent.click($('#undo-btn')!);
+    fireEvent.click($('#undo-btn')!);
+    await act(() => sleep(50));
+    f.fixGate = null;
+    release();
+    await waitFor(() => expect($('#undo-btn')!.textContent).toBe('되돌리기 (0)'));
+    await act(() => sleep(50));
+    expect(saves(f).filter((b) => b.source === 'undo')).toEqual([
+      { source: 'undo', edits: [{ n: 3, values: { name: '산출물 검수 일자' } }] },
+      { source: 'undo', edits: [{ n: 2, values: { dom: '연월일C9' } }] },
+    ]);
+    expect(toasts()).toContain('되돌렸습니다 — 4행 용어명 고침 · 남은 작업 1개');
+    expect(toasts()).toContain('되돌렸습니다 — 3행 도메인명 고침');
+    expect(toasts()).not.toContain('되돌릴 작업이 없습니다');
+  });
+});
+
+describe('수정 3(TP3105-R2) — 토스트 [실행 취소]는 그 작업만, 도구 줄 [되돌리기]는 실행 시점 마지막 작업', () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const undos = (f: FakeBatches) => saves(f).filter((b) => b.source === 'undo');
+
+  it('[TP3105-R2-01][BH-excel-import-074] A 토스트 [실행 취소] 뒤 저장 대기 중인 B가 먼저 끝나도 A만 되돌린다', async () => {
+    const f = setup();
+    await toReview();
+    await typeCell(2, 'dom', '연월일C8');
+    await waitFor(() => expect(toasts()).toContain('3행 다시 검증'));
+    const a = toastBtn('실행 취소');
+    let release!: () => void;
+    f.fixGate = new Promise<void>((r) => (release = r));
+    fireEvent.click(rowTr(5));
+    fireEvent.click(await findEl('#pn-row input[name="cf"][value="file"]'));
+    await waitFor(() => expect(saves(f).at(-1)).toEqual({ source: 'choice', edits: [{ n: 5, choice: 'file' }] }));
+    fireEvent.click(a);
+    await act(() => sleep(30));
+    f.fixGate = null;
+    release();
+    await waitFor(() => expect(toasts()).toContain('되돌렸습니다 — 3행 도메인명 고침 · 남은 작업 1개'));
+    await act(() => sleep(50));
+    expect(undos(f)).toEqual([{ source: 'undo', edits: [{ n: 2, values: { dom: '연월일C9' } }] }]);
+    expect($('#undo-btn')!.textContent).toBe('되돌리기 (1)');
+    expect($('#undo-last')!.textContent).toMatch(/^마지막 작업: 6행 충돌 처리 선택 · \d\d:\d\d$/);
+  });
+
+  it('[TP3105-R2-01][BH-excel-import-074] 같은 토스트 [실행 취소]를 두 번 — 그 작업을 한 번만 되돌리고 앞 작업은 건드리지 않는다', async () => {
+    const f = setup();
+    await toReview();
+    await typeCell(2, 'dom', '연월일C8');
+    await waitFor(() => expect($('#undo-btn')!.textContent).toBe('되돌리기 (1)'));
+    await typeCell(3, 'name', '산출물검수일자');
+    await waitFor(() => expect($('#undo-btn')!.textContent).toBe('되돌리기 (2)'));
+    // 토스트는 누르면 닫히므로, 닫히기 전에 두 번 눌린 경우(빠른 두 번 누름)를 단추의 onClick을 두 번 불러 재현한다
+    const b = toastBtn('실행 취소') as HTMLButtonElement & Record<string, { onClick?: () => void }>;
+    const press = b[Object.keys(b).find((k) => k.startsWith('__reactProps'))!]!.onClick!;
+    let release!: () => void;
+    f.fixGate = new Promise<void>((r) => (release = r));
+    act(() => {
+      press();
+      press();
+    });
+    await act(() => sleep(30));
+    f.fixGate = null;
+    release();
+    await waitFor(() => expect(toasts()).toContain('되돌렸습니다 — 4행 용어명 고침 · 남은 작업 1개'));
+    await act(() => sleep(50));
+    expect(undos(f)).toEqual([{ source: 'undo', edits: [{ n: 3, values: { name: '산출물 검수 일자' } }] }]);
+    expect($('#undo-btn')!.textContent).toBe('되돌리기 (1)');
+    expect(toasts()).not.toContain('되돌릴 작업이 없습니다');
+  });
+});
+
+describe('수정 4(TP3105-R3 · D-102) — 토스트 [실행 취소]는 뒤 작업이 같은 칸을 다시 바꿨으면 막는다', () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const undos = (f: FakeBatches) => saves(f).filter((b) => b.source === 'undo');
+  const BLOCKED = '뒤에 같은 칸을 다시 바꿔 이 작업만 되돌릴 수 없습니다 — [되돌리기]로 최근 작업부터 되돌리세요';
+  const dom2 = (f: FakeBatches) => f.rows.find((r) => r.n === 2)!.values.dom;
+  /**
+   * A = 3행 도메인 칸 고침(연월일X7). B = 찾아 바꾸기로 3행의 col 칸을 find → rep(1칸). B 저장이 대기 중일 때 A 토스트 [실행 취소]를 누르고 B를 끝낸다.
+   */
+  async function aThenB(f: FakeBatches, col: string, find: string, rep: string) {
+    await typeCell(2, 'dom', '연월일X7');
+    await waitFor(() => expect($('#undo-btn')!.textContent).toBe('되돌리기 (1)'));
+    const a = toastBtn('실행 취소');
+    fireEvent.click($('#fr-open')!);
+    await findEl('#mo-fr .overlay.open');
+    fireEvent.change($('#fr-col')!, { target: { value: col } });
+    fireEvent.change($('#fr-find')!, { target: { value: find } });
+    fireEvent.change($('#fr-rep')!, { target: { value: rep } });
+    await waitFor(() => expect($('#fr-go')!.textContent).toBe('1칸 바꾸기'));
+    let release!: () => void;
+    f.fixGate = new Promise<void>((r) => (release = r));
+    fireEvent.click($('#fr-go')!);
+    await waitFor(() => expect(saves(f).at(-1)!.source).toBe('replace'));
+    expect(a.isConnected).toBe(true);
+    fireEvent.click(a);
+    await act(() => sleep(30));
+    f.fixGate = null;
+    release();
+    await waitFor(() => expect(toasts()).toContain('찾아 바꾸기 — 1칸(1행) 바꿨습니다'));
+  }
+
+  it('[TP3105-R3-01][BH-excel-import-074] 같은 칸 A → B, B 저장 대기 중 A 토스트 — 요청 없음 · 알림 · B 값 · 기록 2건 유지, 도구 줄 [되돌리기] 두 번 = B → A 차례로 원래 값', async () => {
+    const f = setup();
+    await toReview();
+    await aThenB(f, 'dom', '연월일X7', '연월일X6');
+    await waitFor(() => expect(toasts()).toContain(BLOCKED));
+    await act(() => sleep(50));
+    expect(undos(f)).toEqual([]);
+    expect(dom2(f)).toBe('연월일X6');
+    expect($('#undo-btn')!.textContent).toBe('되돌리기 (2)');
+    expect(toasts()).not.toContain('되돌렸습니다');
+    fireEvent.click($('#undo-btn')!);
+    await waitFor(() => expect(toasts()).toContain('되돌렸습니다 — 찾아 바꾸기 1칸 · 남은 작업 1개'));
+    expect(dom2(f)).toBe('연월일X7');
+    fireEvent.click($('#undo-btn')!);
+    await waitFor(() => expect($('#undo-btn')!.textContent).toBe('되돌리기 (0)'));
+    expect(undos(f)).toEqual([
+      { source: 'undo', edits: [{ n: 2, values: { dom: '연월일X7' } }] },
+      { source: 'undo', edits: [{ n: 2, values: { dom: '연월일C9' } }] },
+    ]);
+    expect(dom2(f)).toBe('연월일C9');
+  });
+
+  it('[TP3105-R3-01][BH-excel-import-074] 같은 행의 다른 칸 A · B — A만 되돌리고 B 값 · B 기록은 그대로', async () => {
+    const f = setup();
+    await toReview();
+    await aThenB(f, 'name', '프로젝트종료', '과제종료');
+    await waitFor(() => expect(toasts()).toContain('되돌렸습니다 — 3행 도메인명 고침 · 남은 작업 1개'));
+    await act(() => sleep(50));
+    expect(undos(f)).toEqual([{ source: 'undo', edits: [{ n: 2, values: { dom: '연월일C9' } }] }]);
+    expect(toasts()).not.toContain(BLOCKED);
+    expect(f.rows.find((r) => r.n === 2)!.values.name).toBe('과제종료일자');
+    expect($('#undo-btn')!.textContent).toBe('되돌리기 (1)');
+    expect($('#undo-last')!.textContent).toMatch(/^마지막 작업: 찾아 바꾸기 1칸 · \d\d:\d\d$/);
+  });
+});
+
+describe('수정 5(TP3105-R4) — 토스트 [실행 취소] 판정은 차례 줄 안 실행 직전 한 곳(D-102)', () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const undos = (f: FakeBatches) => saves(f).filter((b) => b.source === 'undo');
+  const BLOCKED = '뒤에 같은 칸을 다시 바꿔 이 작업만 되돌릴 수 없습니다 — [되돌리기]로 최근 작업부터 되돌리세요';
+  const OLD = '이 작업 뒤에';
+  /** A = 3행 도메인 칸 고침(연월일X7). B = 찾아 바꾸기로 3행의 col 칸 find → rep(1칸). B 저장이 **끝난 뒤** A 토스트 [실행 취소]를 누른다. */
+  async function aThenBDone(f: FakeBatches, col: string, find: string, rep: string) {
+    await typeCell(2, 'dom', '연월일X7');
+    await waitFor(() => expect($('#undo-btn')!.textContent).toBe('되돌리기 (1)'));
+    const a = toastBtn('실행 취소');
+    fireEvent.click($('#fr-open')!);
+    await findEl('#mo-fr .overlay.open');
+    fireEvent.change($('#fr-col')!, { target: { value: col } });
+    fireEvent.change($('#fr-find')!, { target: { value: find } });
+    fireEvent.change($('#fr-rep')!, { target: { value: rep } });
+    await waitFor(() => expect($('#fr-go')!.textContent).toBe('1칸 바꾸기'));
+    fireEvent.click($('#fr-go')!);
+    await waitFor(() => expect(toasts()).toContain('찾아 바꾸기 — 1칸(1행) 바꿨습니다'));
+    await waitFor(() => expect($('#undo-btn')!.textContent).toBe('되돌리기 (2)'));
+    expect(a.isConnected).toBe(true);
+    fireEvent.click(a);
+  }
+
+  it('[TP3105-R4-01][BH-excel-import-074] B 저장이 끝난 뒤 A 토스트, 같은 칸 — D-102 알림 · 요청 없음 · 기록 2건 유지(옛 안내 없음)', async () => {
+    const f = setup();
+    await toReview();
+    await aThenBDone(f, 'dom', '연월일X7', '연월일X6');
+    await waitFor(() => expect(toasts()).toContain(BLOCKED));
+    await act(() => sleep(50));
+    expect(toasts()).not.toContain(OLD);
+    expect(undos(f)).toEqual([]);
+    expect(f.rows.find((r) => r.n === 2)!.values.dom).toBe('연월일X6');
+    expect($('#undo-btn')!.textContent).toBe('되돌리기 (2)');
+  });
+
+  it('[TP3105-R4-01][BH-excel-import-074] B 저장이 끝난 뒤 A 토스트, 다른 칸 — A만 되돌리고 B 값 · B 기록은 그대로', async () => {
+    const f = setup();
+    await toReview();
+    await aThenBDone(f, 'name', '프로젝트종료', '과제종료');
+    await waitFor(() => expect(toasts()).toContain('되돌렸습니다 — 3행 도메인명 고침 · 남은 작업 1개'));
+    await act(() => sleep(50));
+    expect(toasts()).not.toContain(OLD);
+    expect(toasts()).not.toContain(BLOCKED);
+    expect(undos(f)).toEqual([{ source: 'undo', edits: [{ n: 2, values: { dom: '연월일C9' } }] }]);
+    expect(f.rows.find((r) => r.n === 2)!.values.name).toBe('과제종료일자');
+    expect($('#undo-btn')!.textContent).toBe('되돌리기 (1)');
+    expect($('#undo-last')!.textContent).toMatch(/^마지막 작업: 찾아 바꾸기 1칸 · \d\d:\d\d$/);
+  });
 });

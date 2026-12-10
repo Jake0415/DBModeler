@@ -11,6 +11,7 @@ import {
   frScopeLine,
   hint5,
   inverseEdit,
+  laterTouches,
   isKey,
   leftText,
   needsLook,
@@ -189,5 +190,25 @@ describe('찾아 바꾸기(frMatches)', () => {
   it('[BH-excel-import-101] 범위 문구 — 필터 · 건너뛸 행 · 계산 칸 · 짝짓기 키', () => {
     expect(frScope('term', 5, 2, true)).toBe('지금 표에 보이는 5행이 대상입니다(필터 적용 중). 결재 중·충돌·파일에서 빠짐 2행은 바꾸지 않습니다. 약어는 계산 값이라 바꾸지 않습니다. 항목 ID가 있는 행의 이름은 짝짓기 키라 바꾸지 않습니다.');
     expect(frScope('code', 3, 0, false)).toBe('지금 표에 보이는 3행이 대상입니다. 사전에 있는 코드값(동일·변경 행)은 짝짓기 키라 바꾸지 않습니다.');
+  });
+});
+
+describe('토스트 [실행 취소] 겹친 칸 판정(D-102)', () => {
+  const A = { inv: [{ n: 2, values: { dom: '연월일C9', abbr: 'PRJ_END_YMD' } }] };
+  it('[TP3105-R3-01] 뒤 작업이 같은 행 · 칸을 다시 바꿨으면 true, 같은 행 다른 칸 · 다른 행이면 false', () => {
+    expect(laterTouches('term', [A, { inv: [{ n: 2, values: { dom: '연월일X7' } }] }], 0)).toBe(true);
+    expect(laterTouches('term', [A, { inv: [{ n: 2, values: { name: '프로젝트종료일자' } }] }, { inv: [{ n: 3, values: { dom: 'X' } }] }], 0)).toBe(false);
+    // 앞 작업은 보지 않는다 — 뒤 작업만
+    expect(laterTouches('term', [{ inv: [{ n: 2, values: { dom: 'Y' } }] }, A], 1)).toBe(false);
+  });
+  it('[TP3105-R3-01] 계산 칸(용어 약어)은 다른 칸을 따라 바뀌므로 겹침으로 세지 않고, 후보 · 선택은 한 칸으로 센다', () => {
+    expect(laterTouches('term', [A, { inv: [{ n: 2, values: { name: 'X', abbr: 'Y' } }] }], 0)).toBe(false);
+    expect(laterTouches('term', [{ inv: [{ n: 5, pick: null }] }, { inv: [{ n: 5, pick: 1 }] }], 0)).toBe(true);
+    expect(laterTouches('term', [{ inv: [{ n: 5, choice: null }] }, { inv: [{ n: 5, pick: 1 }] }], 0)).toBe(false);
+    expect(laterTouches('term', [{ inv: [{ n: 5, choice: null }] }, { inv: [{ n: 5, choice: 'file' }] }], 0)).toBe(true);
+  });
+  it('[TP3105-R3-01] 바꾼 칸이 없거나 기록에 없는 위치면 false', () => {
+    expect(laterTouches('term', [{ inv: [] }, A], 0)).toBe(false);
+    expect(laterTouches('term', [A], 3)).toBe(false);
   });
 });

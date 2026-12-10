@@ -563,6 +563,103 @@ describe('6단계 — 신청 · 바구니로 보내기 · 실패', () => {
     expect(sentTo(f, 'POST', /\/fixes$/).length).toBe(0);
   });
 
+  /* T-P3-105 + 106 통합 — 저장 · 되돌리기는 한 차례 줄(saveNow · undoNow)이라, 줄에서 기다리던 것도 잠금 뒤에는 보내지 않아야 한다 */
+  describe('통합(T-P3-105 · 106) — 사용자 바뀜으로 잠긴 뒤 차례 줄', () => {
+    const all = (f: FakeBatches) => sentTo(f, 'POST', /\/fixes$/).length;
+    const withConflict = (x: FakeBatches) =>
+      x.rows.push(rowOf({ n: 6, st: 'conflict', itemId: 'T-0201', why: '같은 칸을 서로 고침', three: [{ field: 'desc', base: '가', cur: '나', file: '다' }], values: { name: '수주금액', abbr: 'WINCON_AMT', dom: '금액N15', desc: '다' } }));
+    const radio = (v: string) => findEl(`#pn-row input[name="cf"][value="${v}"]`);
+    /** 작업 두 건(충돌 선택 · 도메인 칸)을 저장해 되돌리기 (2)로 */
+    async function twoOps() {
+      fireEvent.click(await findEl('#grid-body tr[data-n="6"]'));
+      fireEvent.click(await radio('file'));
+      await waitFor(() => expect($('#undo-btn')!.textContent).toBe('되돌리기 (1)'));
+      const td = await findEl('#grid-body tr[data-n="4"] td[data-f="dom"]');
+      td.focus();
+      td.textContent = '연월일C8';
+      fireEvent.keyDown(td, { key: 'Enter' });
+      await waitFor(() => expect($('#undo-btn')!.textContent).toBe('되돌리기 (2)'));
+    }
+    const hold = (f: FakeBatches) => {
+      let release!: () => void;
+      f.fixGate = new Promise<void>((r) => (release = r));
+      return () => {
+        f.fixGate = null;
+        release();
+      };
+    };
+    const switchActor = async () => {
+      await act(async () => {
+        view!.queryClient.setQueryData(ME_QUERY_KEY, meOf('tda'));
+      });
+      await waitFor(() => expect($('#actor-gone')).not.toBeNull());
+    };
+    const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 100)));
+
+    it('[BH-excel-import-126] 앞 되돌리기가 끝나기를 기다리던 다음 되돌리기는 보내지 않는다', async () => {
+      const f = setup('tmod', undefined, withConflict);
+      await twoOps();
+      const n0 = all(f);
+      const release = hold(f);
+      fireEvent.click($('#undo-btn')!);
+      fireEvent.click($('#undo-btn')!);
+      await waitFor(() => expect(all(f)).toBe(n0 + 1));
+      await switchActor();
+      release();
+      await settle();
+      expect(all(f)).toBe(n0 + 1);
+      expect(toasts()).not.toContain('되돌렸습니다');
+    });
+
+    it('[BH-excel-import-126] 차례를 기다리던 저장은 보내지 않는다', async () => {
+      const f = setup('tmod', undefined, withConflict);
+      await twoOps();
+      fireEvent.click(await findEl('#grid-body tr[data-n="6"]'));
+      const cur = await radio('keep');
+      const n0 = all(f);
+      const release = hold(f);
+      fireEvent.click($('#undo-btn')!);
+      fireEvent.click(cur);
+      await waitFor(() => expect(all(f)).toBe(n0 + 1));
+      await switchActor();
+      release();
+      await settle();
+      expect(all(f)).toBe(n0 + 1);
+    });
+
+    it('[BH-excel-import-126] 1000행씩 저장하는 중이면 다음 묶음을 보내지 않는다', async () => {
+      const f = setup('tmod', undefined, (x) => {
+        x.rows = Array.from({ length: 1500 }, (_, i) => rowOf({ n: i + 1, values: { name: `용어 ${i}`, abbr: '—', dom: '연월일C8', desc: '날짜' } }));
+      });
+      await findEl('#grid-body tr[data-n="1"]');
+      await waitFor(() => expect($('#rows-loading')).toBeNull());
+      fireEvent.click($('#fr-open')!);
+      await findEl('#mo-fr .overlay.open');
+      fireEvent.change($('#fr-col')!, { target: { value: 'name' } });
+      fireEvent.change($('#fr-find')!, { target: { value: ' ' } });
+      await waitFor(() => expect($('#fr-go')!.textContent).toBe('1500칸 바꾸기'));
+      const n0 = all(f);
+      const release = hold(f);
+      fireEvent.click($('#fr-go')!);
+      await waitFor(() => expect(all(f)).toBe(n0 + 1));
+      await switchActor();
+      release();
+      await settle();
+      expect(all(f)).toBe(n0 + 1);
+    }, 30_000);
+
+    it('[BH-excel-import-125] 되돌리기가 409(다른 탭 변경)여도 충돌 안내 · 저장 표시가 나오고 기록은 남는다', async () => {
+      const f = setup('tmod', undefined, withConflict);
+      await twoOps();
+      f.fixAnswer = [{ status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: '그사이 바뀜', detail: { rev: 9 } } }];
+      fireEvent.click($('#undo-btn')!);
+      await waitFor(() => expect(toasts()).toContain('가 다른 탭에서 바뀌었습니다('));
+      expect($('#saved')!.textContent).toBe('저장 안 함 · 다른 탭 변경');
+      expect($('#undo-btn')!.textContent).toBe('되돌리기 (2)');
+      expect(toasts()).not.toContain('되돌렸습니다');
+    });
+  });
+
   it('[BH-excel-import-120] 담을 정상 행이 없으면 ‘바구니에 담을 정상 행이 없습니다’', async () => {
     setup('tmod', undefined, (f) => (f.rows = f.rows.filter((r) => r.st !== 'new' && r.st !== 'chg')));
     await toSubmit();

@@ -31,6 +31,7 @@ import {
   FR_SKIP,
   hint5,
   inverseEdit,
+  laterTouches,
   leftText,
   needsLook,
   oneSyllable,
@@ -42,6 +43,7 @@ import {
   ruleHref,
   ruleLabel,
   suggestFix,
+  UNDO_OVERLAP,
   val,
   verdict,
   type ViewFilter,
@@ -333,65 +335,86 @@ export function ReviewStep(props: ReviewStepProps) {
     }
     if (!edits.length) return Promise.resolve(null);
     flushWhy();
-    return enqueue(async () => {
-      const before = new Map(edits.map((e) => [e.n, rowOf(e.n)]));
-      const applied: DictBatchRow[] = [];
-      const skipped: SaveOut['skipped'] = [];
-      for (let i = 0; i < edits.length; i += CHUNK) {
-        const r = await port.fixes(id, batchRef.current.rev, { source, edits: edits.slice(i, i + CHUNK) });
-        if (!r.ok) {
-          if (!live.current) return null;
-          put(applied);
-          if (label) record(label, before, applied);
-          const head = applied.length ? `${edits.length}행 중 ${applied.length}행만 저장했습니다 — 나머지 ${edits.length - applied.length}행은 저장하지 않았습니다${label ? '(저장된 행은 [되돌리기]로 되돌릴 수 있습니다)' : ''}` : '저장하지 않았습니다';
-          fail(head, r, applied.length ? { n: applied.length, head } : undefined);
-          return null;
-        }
-        const sk = r.data.skipped ?? [];
-        const skipSet = new Set(sk.map((s) => s.n));
-        skipped.push(...sk);
-        applied.push(...r.data.rows.filter((x) => !skipSet.has(x.n)));
-        takeBatch(r.data);
-      }
-      if (!live.current) return null;
-      put(applied);
-      if (label) record(label, before, applied);
-      if (!applied.length && skipped.length) {
-        toast(`바꾸지 않았습니다 — ${skipNote(skipped).slice(3)}`, 'info');
+    return enqueue(() => saveNow(source, edits, label));
+  };
+  /** 저장 본문 — 차례 줄 안에서만 부른다(save · undo) */
+  const saveNow = async (source: DictBatchFixSource, edits: DictBatchEdit[], label: Label | null): Promise<SaveOut | null> => {
+    const before = new Map(edits.map((e) => [e.n, rowOf(e.n)]));
+    const applied: DictBatchRow[] = [];
+    const skipped: SaveOut['skipped'] = [];
+    for (let i = 0; i < edits.length; i += CHUNK) {
+      // 차례(또는 앞 묶음 응답)를 기다리는 사이 사용자가 바뀌어 잠겼으면 보내지 않는다 — 저장 · 되돌리기 공통(BH-126)
+      if (propsRef.current.stopped?.()) return null;
+      const r = await port.fixes(id, batchRef.current.rev, { source, edits: edits.slice(i, i + CHUNK) });
+      if (!r.ok) {
+        if (!live.current) return null;
+        put(applied);
+        if (label) record(label, before, applied);
+        const head = applied.length ? `${edits.length}행 중 ${applied.length}행만 저장했습니다 — 나머지 ${edits.length - applied.length}행은 저장하지 않았습니다${label ? '(저장된 행은 [되돌리기]로 되돌릴 수 있습니다)' : ''}` : '저장하지 않았습니다';
+        fail(head, r, applied.length ? { n: applied.length, head } : undefined);
         return null;
       }
-      return { rows: applied, skipped };
-    });
+      const sk = r.data.skipped ?? [];
+      const skipSet = new Set(sk.map((s) => s.n));
+      skipped.push(...sk);
+      applied.push(...r.data.rows.filter((x) => !skipSet.has(x.n)));
+      takeBatch(r.data);
+    }
+    if (!live.current) return null;
+    put(applied);
+    if (label) record(label, before, applied);
+    if (!applied.length && skipped.length) {
+      toast(`바꾸지 않았습니다 — ${skipNote(skipped).slice(3)}`, 'info');
+      return null;
+    }
+    return { rows: applied, skipped };
   };
-  const undo = async () => {
+  /**
+   * 되돌리기 — 대상 고르기부터 기록 지우기까지를 저장과 같은 차례 줄에서 처리한다(TP3105-R1-01 · R2-01 · 07 E3 작업별 되돌리기).
+   * 대상 고르기 규칙(두 경로):
+   * - 도구 줄 [되돌리기] · Ctrl+Z(target 없음) = 실행 시점의 마지막 작업. 연달아 눌러도 앞 되돌리기가 끝난 뒤의 맨 위 작업을 고르므로
+   *   같은 작업을 두 번 보내거나 앞 작업 기록을 지우지 않는다.
+   * - 토스트 [실행 취소](target = 그 토스트의 작업 ID) = 그 작업만. 판정은 차례 줄 안 실행 직전에만, 이 차례로 한다(D-102 · TP3105-R3-01 · R4-01):
+   *   1) 대상이 이미 되돌려졌거나 기록에 없음 → 아무것도 하지 않는다.
+   *   2) 뒤 작업(누를 때 저장 대기 · 이미 저장 끝 모두)이 그 작업이 바꾼 칸을 다시 바꿨음 → 보내지 않고 알림만, 기록은 그대로.
+   *   3) 그 밖 → 그 작업만 되돌린다(뒤에 다른 칸 작업이 있어도).
+   */
+  const undo = (target?: number) => {
     if (!canWrite) return roToast();
-    const op = undoRef.current[undoRef.current.length - 1];
-    if (!op) return toast('되돌릴 작업이 없습니다', 'info');
+    if (target === undefined && !undoRef.current.length) return toast('되돌릴 작업이 없습니다', 'info');
+    flushWhy();
+    void enqueue(() => undoNow(target));
+  };
+  const undoNow = async (target?: number) => {
+    // 차례를 기다리는 사이 사용자가 바뀌어 잠겼으면 판정 · 안내도 하지 않는다(BH-126)
+    if (propsRef.current.stopped?.()) return;
+    const st = undoRef.current;
+    const at = target === undefined ? st.length - 1 : st.findIndex((o) => o.id === target);
+    const op = st[at];
+    if (!op) return target === undefined ? toast('되돌릴 작업이 없습니다', 'info') : undefined;
+    // 토스트 [실행 취소]: 뒤 작업(누른 뒤 끝난 저장 대기 작업 포함)이 같은 칸을 다시 바꿨으면 막고 기록은 그대로 둔다(D-102)
+    if (target !== undefined && laterTouches(kind, st, at)) return toast(UNDO_OVERLAP, 'info');
     if (op.inv.length) {
-      const done = await save('undo', op.inv, null);
+      const done = await saveNow('undo', op.inv, null);
       if (!done) return;
     }
-    undoRef.current.pop();
+    const i = undoRef.current.findIndex((o) => o.id === op.id);
+    if (i >= 0) undoRef.current.splice(i, 1);
+    if (!live.current) return;
     setUndoN(undoRef.current.length);
     setPending(null);
     setLastRows(new Set(op.rows));
     if (sel != null) focusReq.current = { n: sel };
     toast(`되돌렸습니다 — ${op.label}${undoRef.current.length ? ` · 남은 작업 ${undoRef.current.length}개` : ''}`, 'info');
   };
-  /** 고친 뒤 토스트 + [실행 취소](목업 afterEdit — 마지막 작업만 되돌린다) */
+  /**
+   * 고친 뒤 토스트 + [실행 취소](목업 afterEdit — 그 작업 ID만 되돌린다, TP3105-R2-01).
+   * 누를 때는 미리 판정하지 않는다 — 판정은 차례 줄 안 실행 직전 한 곳(undoNow, D-102 · TP3105-R4-01).
+   */
   const afterEdit = (msg: string) => {
     const my = undoSeq.current;
     if (sel != null) focusReq.current = { n: sel };
-    const act: ToastAction = {
-      label: '실행 취소',
-      fn: () => {
-        const st = undoRef.current;
-        const i = st.findIndex((o) => o.id === my);
-        if (i < 0) return toast('이미 되돌린 작업입니다', 'info');
-        if (i !== st.length - 1) return toast(`이 작업 뒤에 ${st.length - 1 - i}개 작업이 더 있습니다 — 도구 줄 [되돌리기]로 최근 작업부터 차례로 되돌리세요`, 'info');
-        void undo();
-      },
-    };
+    const act: ToastAction = { label: '실행 취소', fn: () => undo(my) };
     toast(msg, 'success', [act]);
   };
 
