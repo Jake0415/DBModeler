@@ -855,3 +855,4 @@
 | F-847 | 중간 | [속도] T-P3-019 리뷰 [TP3019-07] docs/ux/mockups/assets/app.js:2727 ‘그룹은 DA · Admin’이 dict.group DA 전용 규칙과 어긋남 · BH-dictionary-124 역할 ‘모델러 · DA’ 잔존 — PERMS · 29-rbac-r2 F-39에 맞춤 | T-P3-019 리뷰 | P3(UX 정정 묶음 2 · FE 009 전) |
 | F-848 | 중간 | [속도] T-P3-019 리뷰 [TP3019-08] docs/ux/mockups/import-excel.html:416 — 담당 범위 밖 업무 담당자가 미리보기까지 가면 ‘모델러가 담당 시스템에서만…’ 문구. model.edit · 29-rbac-r2 F-541대로 범위 막힘 이유 안내 + BH-import-excel-060 | T-P3-019 리뷰 | P3(UX 정정 묶음 2 · FE 104 전) |
 | F-849 | 낮음 | [속도] T-P3-019 리뷰 [TP3019-10] docs/ux/03-erd-editor.md:54 미니맵 자동 접힘 본문 760px ↔ 변경 기록 · BH-model-237 900px — 본문 900px로 · BH-model-237 재배정 검토(D-091 E2E 제외 행) | T-P3-019 리뷰 | P3(UX 정정 묶음 2) |
+| F-850 | 낮음 | [속도] T-P3-019 수정 1 작업자 — 목업: 테이블명은 있으나 용어 연결 안 된 엔터티는 stdJudge에 엔터티 행이 없어 표준 맞추기 목록에 안 나옴 | T-P3-019 | P3(UX 정정 묶음 2 · FE 018 전) |
