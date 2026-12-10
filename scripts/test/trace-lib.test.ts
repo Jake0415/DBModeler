@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
-import { decisionStatus, inputFiles, inputsHash, isApproval, MOCKUP_DIR, taskIds } from '../trace-lib.mjs';
+import { decisionStatus, flowsScreenRows, inputFiles, inputsHash, isApproval, MOCKUP_DIR, taskIds } from '../trace-lib.mjs';
 
 const made: string[] = [];
 afterEach(() => { for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -164,6 +164,76 @@ describe('추적 공용 함수 — 작업 ID · 사람 결정', () => {
       ].join('\r\n'),
     });
     expect([...taskIds(base)].sort()).toEqual(['T-P0-01', 'T-P1-11a']);
+  });
+
+  it('[F-871] 단계별 작업 목록(docs/impl/p<n>-task-list.md)의 ‘작업 ID’ 열도 작업 ID로 읽는다', () => {
+    const base = fixture({
+      'docs/impl/01-task-list.md': ['| ID | 작업 |', '|---|---|', '| T-P2-01 | 하나 |'].join('\n'),
+      'docs/impl/p3-task-list.md': [
+        '설명 문장의 T-P3-999 는 작업이 아니다.',
+        '| 작업 ID | 제목 | 묶음 |', '|---|---|---|', '| T-P3-001 | 계약 | ⓪ |', '| T-P3-705 | 단축키 | ⑦ |',
+        '', '| 항목 | 값 |', '|---|---|', '| T-P3-998 | ID 열 없음 |',
+      ].join('\r\n'),
+      'docs/impl/p3-task-list.draft.md': ['| 작업 ID | 제목 |', '|---|---|', '| T-P3-997 | 이름 형식 밖 |'].join('\n'),
+    });
+    expect([...taskIds(base)].sort()).toEqual(['T-P2-01', 'T-P3-001', 'T-P3-705']);
+    // 단계 작업 목록도 추적 입력 — 바뀌면 지문이 바뀐다
+    expect(inputFiles(base)).toContain('docs/impl/p3-task-list.md');
+    expect(inputFiles(base)).not.toContain('docs/impl/p3-task-list.draft.md');
+  });
+
+  it('[TP3035-01] 단계별 작업 목록은 ‘작업 ID’ 열만 — 일반 ‘ID’ 열 표 · HTML 주석 안의 표는 읽지 않는다', () => {
+    const base = fixture({
+      'docs/impl/01-task-list.md': ['| ID | 작업 |', '|---|---|', '| T-P2-01 | 하나 |', '<!--', '| ID | 작업 |', '|---|---|', '| T-P2-99 | 주석 |', '-->'].join('\n'),
+      'docs/impl/p3-task-list.md': [
+        '| 작업 ID | 제목 |', '|---|---|', '| T-P3-001 | 계약 |',
+        '', '| ID | 참고 |', '|---|---|', '| T-P3-996 | 일반 ID 열 |',
+        '', '<!-- 옛 표', '| 작업 ID | 제목 |', '|---|---|', '| T-P3-995 | 주석 안 |', '-->',
+        '<!-- | 작업 ID | 한 줄 주석 | -->',
+      ].join('\r\n'),
+    });
+    expect([...taskIds(base)].sort()).toEqual(['T-P2-01', 'T-P3-001']);
+  });
+
+  it('[F-871] 단계별 작업 목록이 없으면 01-task-list만 읽는다', () => {
+    const base = fixture({ 'docs/impl/01-task-list.md': ['| ID | 작업 |', '|---|---|', '| T-P1-01 | 하나 |'].join('\n') });
+    expect([...taskIds(base)]).toEqual(['T-P1-01']);
+  });
+
+  it('[F-898] 02-flows 화면 행은 ‘1. 화면 목록’ 표의 정의 행에서만 — 변경 기록 표 · 본문 언급은 행을 만들지 않는다', () => {
+    const md = [
+      '# 흐름', '본문에서 MO-99 를 말한다.',
+      '## 1. 화면 목록', '',
+      '| ID | 화면 | 형태 |', '|---|---|---|',
+      '| **SC-10** | 사전 — 통합 검색 | 목록 |',
+      '| PN-50 · **SC-51** | 사용자 메뉴 · 마이페이지 | 패널 |',
+      '| PN-31G | 표 보기 | 패널 |',
+      '| MD-20 | 결재선 모델 | 규칙 |',
+      '', '**뺀 화면**: SC-77 은 W2', '',
+      '## 3. 사전 관리 흐름', '### 3.1 SC-10 통합 검색 → PN-11 상세',
+      '| SC-12 사용자 | 설명 |', '|---|---|', '| SC-13 가져오기 | 단계 |',
+      '## 변경 기록 — P3 목업 정정 묶음', '| 무엇 | 왜 | 영향 화면 |', '|---|---|---|', '| 변경 창 제목 | 근거 | MO-26 변경 창 |',
+      '| SC-36a 앞뒤 잇기 | 근거 | SC-36a |',
+    ].join('\r\n');
+    expect(flowsScreenRows(md)).toEqual([
+      { id: 'SC-10', title: '사전 — 통합 검색' },
+      { id: 'PN-50', title: '사용자 메뉴 · 마이페이지' },
+      { id: 'SC-51', title: '사용자 메뉴 · 마이페이지' },
+      { id: 'PN-31G', title: '표 보기' },
+      { id: 'UI-MD-20', title: '결재선 모델' },
+    ]);
+  });
+
+  it('[TP3035-02] 화면 목록 절 안의 별도 표 설명 셀 · HTML 주석은 행을 만들지 않는다 — 화면 목록 표(머리 줄 ~ 표 끝)의 ID 열만', () => {
+    const md = [
+      '## 1. 화면 목록', '',
+      '| ID | 화면 | 형태 |', '|---|---|---|',
+      '| SC-10 | 사전 — 통합 검색 | 목록 |',
+      '| 설명 SC-97 | 첫 칸 ID 아님 | 목록 |',
+      '', '<!--', '| SC-98 | 주석 안 화면 | 목록 |', '-->',
+      '', '| 항목 | 설명 |', '|---|---|', '| 참고 SC-99 언급 | 별도 표 설명 셀 |', '| SC-96 | 별도 표 첫 칸 |',
+    ].join('\n');
+    expect(flowsScreenRows(md)).toEqual([{ id: 'SC-10', title: '사전 — 통합 검색' }]);
   });
 
   it('사람 결정 상태 — 없음 · 계획 절 · Q-n 응답 칸 · D-nnn 응답 줄 · 모르는 형식', () => {
