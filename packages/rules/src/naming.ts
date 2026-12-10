@@ -20,7 +20,8 @@ const TOKEN_VAL: Record<NamingToken, (c: NamingCtx) => string> = {
   EntityStdName: (c) => c.entityStdName ?? '', ClassSuffix: (c) => c.classSuffix ?? '', AreaAbbr: (c) => c.areaAbbr ?? '', TableName: (c) => c.tableName ?? '',
   ChildTable: (c) => c.childTable ?? '', ParentTable: (c) => c.parentTable ?? '', Seq: (c) => seqOf(c, 1), Seq2: (c) => seqOf(c, 2),
 };
-const TOKEN_RE = /%\(([A-Za-z][A-Za-z0-9]*)\)/g;
+/** 자리표시 문법 — 예전 문법([A-Za-z]+)은 그대로 두고 Seq2만 더 알아본다(TPG6F38-01: %(Table1) 같은 예전 템플릿은 글자 그대로) */
+const TOKEN_RE = /%\((Seq2|[A-Za-z]+)\)/g;
 const isToken = (s: string): s is NamingToken => (NAMING_TOKENS as readonly string[]).includes(s);
 
 export interface PhysNameResult {
