@@ -43,6 +43,8 @@ export interface BasketRow {
   auto?: string;
   /** 자동 행: 그 용어가 다른 신청에서 진행 중이면 그 신청번호(볼 수 없으면 ‘다른 신청’) — 상태 ‘{번호} 진행 중’(목업 504줄) */
   pend?: string;
+  /** ?redo · 반려 항목 돌려받기로 담긴 행의 원래 문서 번호(목업 back의 문서) */
+  backDoc?: string;
 }
 
 export interface Basket {

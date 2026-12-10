@@ -93,7 +93,12 @@ export function rulesCheckPort(ctx: CheckCtx | null): DictCheckPort {
       const dc = decomposeName(head, { ...ctx, batch: words }, words);
       const sep = pol.naming.sep;
       const inBatch = new Set(words.map((w) => w.name));
-      const parts = dc.parts.map((p) => ({ ...p, ...(inBatch.has(p.w) ? { basket: true } : {}) }));
+      // 승인 전(결재 중 추가) 단어는 그 신청번호를 붙인다 — 목업 analyse ‘{단어}(승인 전 · {문서})’. 볼 수 없는 문서(doc null)는 번호 없이
+      const openDoc = (w: string) => ctx?.open?.find((o) => o.item.kind === 'word' && o.item.name === w && o.doc)?.doc ?? undefined;
+      const parts = dc.parts.map((p) => {
+        const doc = !p.unknown && p.ok === false ? openDoc(p.w) : undefined;
+        return { ...p, ...(inBatch.has(p.w) ? { basket: true } : {}), ...(doc ? { doc } : {}) };
+      });
       const unknown = parts.filter((p) => p.unknown).map((p) => p.w);
       const pending = parts.filter((p) => !p.unknown && p.ok === false).map((p) => p.w);
       const abbr = parts.map((p) => p.abbr || '?').join(sep) + (sfx ? sep + sfx.a : '');

@@ -13,6 +13,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { ensureDictCtx, fromCheckContext, lineView, srcName, srcOfId } from '../src/pages/dictionary/request/ctx';
 import { addBlockText, rulesCheckPort } from '../src/pages/dictionary/request/check';
 import { delWarn, opRow, sameCurOf, sameFieldsOf } from '../src/pages/dictionary/request/change';
+import { redoArchives, redoRows } from '../src/pages/dictionary/request/redo';
 import type { DictCheckContext } from '@neodb/api-client';
 
 configure({ asyncUtilTimeout: 4000 });
@@ -116,6 +117,14 @@ describe('사전 검사 문맥 = GET /dictionary/check-context(T-P2-G6F14)', () 
     expect(c!.dict.map((e) => e.name)).toEqual(['경로', '고객']);
     expect(ops).toEqual(['dictionaryGetCheckContext']);
   });
+  it('[BH-dictionary-122] 분석 — 결재 중 추가 단어는 ‘승인 전 · {신청번호}’(문맥 open의 문서), 볼 수 없는 문서면 번호 없이', () => {
+    const open = (doc: string | null) => ({ ...CX, open: [{ doc, item: { kind: 'word', op: 'add', name: '대기말', abbr: 'DGM' } }] }) as unknown as DictCheckContext;
+    const a = rulesCheckPort(fromCheckContext(open('REQ-2026-0006'))).analyze('고객대기말', 'term', []);
+    const p = a!.parts.find((x) => x.w === '대기말');
+    expect(p).toMatchObject({ ok: false, doc: 'REQ-2026-0006' });
+    const b = rulesCheckPort(fromCheckContext(open(null))).analyze('고객대기말', 'term', []);
+    expect(b!.parts.find((x) => x.w === '대기말')!.doc).toBeUndefined();
+  });
   it('[BH-dictionary-140][BH-dictionary-141] 문맥의 금칙어 · 이음동의어로 단어 폼이 막힌다', () => {
     const port = rulesCheckPort(fromCheckContext(CX));
     const msgs = (o: { name: string; abbr: string; vals?: Record<string, string> }) => port.check({ key: 'n', kind: 'word', op: 'add', ...o }, []).map((p) => p.msg);
@@ -158,6 +167,18 @@ describe('담기 막힘 문구(목업 add 593줄)', () => {
   it('[BH-dictionary-131] 진행 중 신청과 같은 이름 — 화면 검사 · 서버 검사 어느 쪽에서 막혀도 ‘‘{이름}’은 {신청번호}에서 신청 중입니다 — 그 신청 내용을 열어 보세요(조회 전용)’', () => {
     expect(addBlockText('지투진말', 'REQ-2026-0002에서 같은 이름을 신청 중')).toBe('‘지투진말’은 REQ-2026-0002에서 신청 중입니다 — 그 신청 내용을 열어 보세요(조회 전용)');
     expect(addBlockText('고객', '영문약어명이 비어 있음')).toBe('영문약어명이 비어 있음');
+  });
+});
+
+describe('?redo — 그 문서에서 돌아온 항목뿐인 바구니는 초안으로 보관하지 않음(목업 dictionary.html 828 ~ 829줄)', () => {
+  const item = { key: 'w1', kind: 'word', op: 'add', name: '지투항말', abbr: 'GTHG', seq: 1, dep: [], itemId: null, itemVer: null, rejectWhy: null, status: 'pending' } as never;
+  it('[BH-dictionary-201] 돌아온 행에 문서 번호를 남기고, 바구니가 모두 그 문서 행이면 보관하지 않는다', () => {
+    const rows = redoRows([item], '사유', 'REQ-2026-0009');
+    expect(rows[0]!.backDoc).toBe('REQ-2026-0009');
+    expect(redoArchives(rows, 'REQ-2026-0009')).toBe(false);
+    expect(redoArchives(rows, 'REQ-2026-0010')).toBe(true);
+    expect(redoArchives([...rows, { key: 'x', kind: 'word', op: 'add', name: '다른말' }], 'REQ-2026-0009')).toBe(true);
+    expect(redoArchives([], 'REQ-2026-0009')).toBe(false);
   });
 });
 

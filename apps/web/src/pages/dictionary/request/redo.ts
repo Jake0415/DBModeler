@@ -75,7 +75,8 @@ function valsOf(after: Record<string, unknown>): Record<string, string> {
 
 /** 문서 항목 → 바구니 행(새 행 키 — 신청하면 새 문서) */
 /** rejWhy = 반려된 문서의 반려 의견(회수 문서는 빈 값) — 항목에 따로 반려 사유가 없으면 모든 항목 줄의 ‘반려되어 돌아옴 · {사유}’(BH-dictionary-175)에 쓴다. 문서 전체 반려는 항목 상태가 바뀌지 않는다 */
-export function redoRows(items: readonly ApprovalItem[], rejWhy = ''): BasketRow[] {
+/** docId = 돌려받은 문서 — 행에 남겨 ?redo 때 ‘그 문서 항목뿐인 바구니’를 가린다(목업 back에 문서 번호가 든 것과 같은 몫) */
+export function redoRows(items: readonly ApprovalItem[], rejWhy = '', docId?: string): BasketRow[] {
   return [...items]
     .sort((a, b) => a.seq - b.seq)
     .map((it) => {
@@ -95,6 +96,13 @@ export function redoRows(items: readonly ApprovalItem[], rejWhy = ''): BasketRow
       else r.why = s(after.why);
       const back = it.rejectWhy || rejWhy;
       if (back) r.back = back;
+      if (docId) r.backDoc = docId;
       return r;
     });
 }
+
+/**
+ * ?redo로 그 문서를 열 때 지금 바구니를 초안으로 보관하나 — 바구니가 비었거나 모두 그 문서에서 돌아온 행이면 보관하지 않는다
+ * (목업 dictionary.html 828 ~ 829줄 — ‘이미 돌아온 항목을 초안으로 보관하면 중복만 생긴다’, BH-dictionary-201)
+ */
+export const redoArchives = (items: readonly BasketRow[], docId: string): boolean => items.length > 0 && !items.every((r) => r.backDoc === docId);

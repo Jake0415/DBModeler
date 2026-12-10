@@ -31,7 +31,7 @@ import { addSaved, loadSaved, removeSaved, savedLink, storeSaved, type Saved } f
 import { EMPTY_BASKET, addRows, newRowKey, type Basket } from './request/basket';
 import { basketSnapshot, saveBasketNow, useBasket } from './request/basketStore';
 import { addDraft, readDrafts, writeDrafts } from './request/drafts';
-import { canRedo, redoBanner, redoDenyText, redoMissingText, redoRows } from './request/redo';
+import { canRedo, redoArchives, redoBanner, redoDenyText, redoMissingText, redoRows } from './request/redo';
 import { lateGuard } from './request/late';
 import { opRow, sameFieldsOf } from './request/change';
 import { DimButton, ReadOnlyBasket, REQ_PARAM, RequestPanel, type FormKind, type PanelOpen } from './request/RequestPanel';
@@ -205,14 +205,14 @@ export function DictionaryPage() {
         const d = r.data;
         if (!canRedo(d, me.id)) return toast(redoDenyText(d), 'info');
         const cur = basketSnapshot(me.id);
-        if (cur.items.length) {
+        if (redoArchives(cur.items, d.id)) {
           const now = new Date();
           const L = addDraft(readDrafts(localStorage, me.id), `자동 보관 · ${stamp(now)}`, cur, now, newRowKey());
           // TP2206-01: 보관을 못 하면 지금 바구니 · 사유를 지우지 않는다(목업 829 ~ 831 — 보관한 뒤에만 바구니를 바꾼다)
           if (!writeDrafts(localStorage, me.id, L)) return toast('지금 바구니를 초안으로 보관하지 못해 보완 신청을 열지 않았습니다 — 저장 공간이 부족합니다. 초안을 정리한 뒤 다시 여세요', 'danger');
           toast('보완 신청을 열면서 지금 바구니는 초안으로 보관했습니다', 'info');
         }
-        saveBasketNow(me.id, { ...EMPTY_BASKET, items: redoRows(d.items, d.step === 'rejected' ? redoBanner(d).why : ''), reason: d.why });
+        saveBasketNow(me.id, { ...EMPTY_BASKET, items: redoRows(d.items, d.step === 'rejected' ? redoBanner(d).why : '', d.id), reason: d.why });
         setRq({ kind: 'term', redo: redoBanner(d), nonce: Date.now(), by: me.id });
       } finally {
         clearRedo();

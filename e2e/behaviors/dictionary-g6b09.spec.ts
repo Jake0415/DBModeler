@@ -1309,7 +1309,8 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
     await expect(menu.getByRole('button', { name: new RegExp(`^${nm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} 링크`) })).toHaveCount(1);
   });
 
-  test('[BH-dictionary-219] 필터 팝오버에서 ‘제정 차수’ 고르기 — 그 차수에 제정된 항목만, 다른 차수 · 차수 없는 항목(기관 미공표 · 행정코드)은 빠짐', async ({ page }) => {
+  // D-091 덧붙임 23 — 제정 차수 필터는 검색 계약에 차수 칸이 없어 P3(F-819 · F-305 필터 팝오버). P3에서 fixme를 푼다
+  test.fixme('[BH-dictionary-219] 필터 팝오버에서 ‘제정 차수’ 고르기 — 그 차수에 제정된 항목만, 다른 차수 · 차수 없는 항목(기관 미공표 · 행정코드)은 빠짐', async ({ page }) => {
     await page.goto('/dictionary');
     await page.getByRole('button', { name: /^필터/ }).click();
     await expect(page.getByLabel('제정 차수')).toBeVisible();
@@ -1353,7 +1354,10 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
     const r = await da.request.post(`/api/v1/approvals/${bd}/reject-items`, { headers: { 'if-match': verOf(d) }, data: { why: '항목 반려 시험', items: [itemKey] } });
     expect(r.status(), await r.text()).toBe(200);
     await da.context().close();
-    await openPanel(page);
+    // 바구니는 브라우저에 있어 서버가 반려 항목을 밀어 넣을 수 없다 — 제품은 반려 알림의 ?redo 링크로 돌려받는다(목업 approvals.html 857 back과 같은 결과).
+    // 그 링크로 바구니를 ‘그 문서 항목뿐’으로 만든 뒤(T-P2-G6F34), 다시 ?redo를 열 때 초안으로 보관하지 않는지 본다
+    await page.goto(`/dictionary?redo=${encodeURIComponent(bd)}`);
+    await expect(panelOf(page)).toBeVisible();
     await expect(rowOf(page, '지투항말')).toContainText('반려되어 돌아옴');
     const draftsBefore = (await page.locator('#dr-n').textContent())?.trim() ?? '';
     await page.goto(`/dictionary?redo=${encodeURIComponent(bd)}`);
@@ -1401,7 +1405,8 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
 
 // ───────── 필터 — 제정 차수 ─────────
 test.describe('필터 팝오버 — 제정 차수(FB-6)', () => {
-  test('[BH-dictionary-219] ?fcha=8 — ‘8차에 제정’ 항목만, 조건 칩 ‘제정 차수: 8차에 제정’, 주소에 fcha', async ({ page, accountAuth }) => {
+  // D-091 덧붙임 23 — 제정 차수 필터는 검색 계약에 차수 칸이 없어 P3(F-819 · F-305 필터 팝오버). P3에서 fixme를 푼다
+  test.fixme('[BH-dictionary-219] ?fcha=8 — ‘8차에 제정’ 항목만, 조건 칩 ‘제정 차수: 8차에 제정’, 주소에 fcha', async ({ page, accountAuth }) => {
     await loginAs(page, accountAuth, 'tview');
     await page.goto('/dictionary');
     const status = page.locator('main').getByRole('status');

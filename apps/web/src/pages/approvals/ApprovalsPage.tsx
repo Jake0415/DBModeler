@@ -774,9 +774,9 @@ export function ApprovalsPage() {
 const ALL_REJ = '모든 항목이 반려돼 승인할 수 없습니다. 문서 반려로 처리하세요';
 
 /** 신청자 바구니로 돌려보낼 행 — keys = 항목 반려한 key, null = 문서 반려(전부). 사전 문서만(목업 returnRejected 849줄) */
-export function returnRows(d: Pick<ApprovalDetail, 'type' | 'items'>, keys: readonly string[] | null): BasketRow[] {
+export function returnRows(d: Pick<ApprovalDetail, 'id' | 'type' | 'items'>, keys: readonly string[] | null): BasketRow[] {
   if (d.type !== 'dict') return [];
-  return redoRows(keys ? d.items.filter((it) => keys.includes(it.key)) : d.items);
+  return redoRows(keys ? d.items.filter((it) => keys.includes(it.key)) : d.items, '', d.id);
 }
 
 /** 결과 알림의 단추(목업 922 · 947줄) — 누르면 그 주소로 */
