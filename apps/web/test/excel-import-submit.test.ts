@@ -140,6 +140,25 @@ describe('6단계 신청 — 요약 · 바구니 안내 · 결재선 · 막는 �
     expect(nextBtn().textContent).toBe('2건 신청');
   });
 
+  it('[F-1072][BH-excel-import-111] 요약 행이 30개를 넘으면 ‘외 n행’ + [모두 보기]로 나머지까지 보이고 [접기]로 되돌린다(30개 이하면 단추 없음)', async () => {
+    setup('tmod', undefined, (x) => (x.rows = [...Array.from({ length: 33 }, (_, i) => rowOf({ n: i + 1, values: { name: `용어${i + 1}` } })), rowOf({ n: 34, st: 'err', values: { name: '오류용어' } })]));
+    await toSubmit();
+    const names = () => sumRow('신청 대상').cells[2]!;
+    const more = () => names().querySelector<HTMLButtonElement>('button');
+    expect(names().textContent).toContain('31행 용어30 외 3행');
+    expect(names().textContent).not.toContain('34행 용어33');
+    expect(more()!.textContent).toBe('모두 보기');
+    expect(more()!.getAttribute('aria-expanded')).toBe('false');
+    expect(sumRow('오류로 제외').querySelector('button')).toBeNull();
+    fireEvent.click(more()!);
+    expect(names().textContent).toContain('31행 용어30, 32행 용어31, 33행 용어32, 34행 용어33');
+    expect(names().textContent).not.toContain('외 3행');
+    expect(more()!.textContent).toBe('접기');
+    expect(more()!.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(more()!);
+    expect(names().textContent).toContain('외 3행');
+  });
+
   it('[BH-excel-import-116] 기관 설정에서 사전 최종 승인이 꺼져 있으면 ‘최종 승인 없음 · DA 승인으로 완료(기관 설정)’', async () => {
     lp = { da: 2, final: false, finalN: 0 };
     setup();
@@ -395,6 +414,29 @@ describe('6단계 — 신청 · 바구니로 보내기 · 실패', () => {
     expect(loc()).toBe('/excel-import');
   });
 
+  it('[F-1084] 늦게 온 업로드 사용자 불일치(409)는 그 사이 고른 새 파일을 비우지 않는다', async () => {
+    let release!: () => void;
+    const f = setup('tmod', '/excel-import', (x) => {
+      x.upload.push({ status: 409, body: { code: 'SESSION_ACTOR_MISMATCH', message: '다른 사용자' } });
+      x.uploadGate = new Promise<void>((r) => (release = r));
+    });
+    await findEl('#next');
+    fireEvent.click(nextBtn());
+    await pickXlsx();
+    await waitFor(() => expect(nextBtn().disabled).toBe(false));
+    fireEvent.click(nextBtn());
+    await waitFor(() => expect(sentTo(f, 'POST', /\/dict-batches$/).length).toBe(1));
+    // 응답을 기다리는 사이 다른 파일로 바꾼다
+    const input = await findEl<HTMLInputElement>('#file-in');
+    Object.defineProperty(input, 'files', { value: [new File(['y'], '새로_고른_용어.csv', { type: 'text/csv' })], configurable: true });
+    fireEvent.change(input);
+    await waitFor(() => expect($('#xi2')!.textContent).toContain('새로_고른_용어.csv'));
+    release();
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect($('#xi2')!.textContent).toContain('새로_고른_용어.csv');
+    await waitFor(() => expect(nextBtn().disabled).toBe(false));
+  });
+
   it('[BH-excel-import-126][TP3106-05] 5단계 사용 중지 사유 저장이 행위자 거절(409 SESSION_ACTOR_MISMATCH)이면 저장 표시 ‘저장 안 함 · 사용자 바뀜’', async () => {
     const f = setup('tmod', undefined, (x) => x.rows.push(rowOf({ n: 9, r: null, st: 'missing', choice: 'unuse', unuseWhy: '', itemId: 'T-0300', values: { name: '산출물ID' } })));
     const tr = await findEl('#grid-body tr[data-n="9"]');
@@ -509,6 +551,55 @@ describe('6단계 — 신청 · 바구니로 보내기 · 실패', () => {
     // 계정은 그대로 — 사용자 바뀜 화면이 아니고, 사전 신청 권한이 남아 보내던 일은 이어진다
     expect($('#actor-gone')).toBeNull();
     await waitFor(() => expect(toasts()).toContain('바구니에 2건 담음'));
+  });
+
+  it('[F-1090] 신청 전 확인의 첫 /auth/me로 excel.viewall 회수를 알면 공용 재확인(두 번째 /auth/me)을 기다리는 사이에도 다른 사람 업로드를 가리고 내 업로드는 그대로 보인다', async () => {
+    const f = await daReady6();
+    rolesNow = ['modeler'];
+    let first!: () => void;
+    let second!: () => void;
+    let listed!: () => void;
+    const secondGate = new Promise<void>((r) => (second = r));
+    listMeHold = new Promise<void>((r) => (listed = r));
+    meHold = new Promise<void>((r) => (first = r));
+    fireEvent.click($('#to-basket')!);
+    await waitFor(() => expect(meHold).toBeNull());
+    // 두 번째 /auth/me(공용 재확인)를 붙잡아 둔다
+    meHold = secondGate;
+    first();
+    await waitFor(() => expect(meHold).toBeNull());
+    const recent = await openRecent();
+    expect(view!.queryClient.getQueryData<Me>(ME_QUERY_KEY)!.roles).toEqual(['da']);
+    expect(recent.textContent).not.toContain('UP-2026-0099');
+    // 내 목록 응답 전에도 이미 받은 내 업로드는 보인다 · 전체 보기가 꺼져 ‘내 것’만 묻는다
+    expect(recent.textContent).toContain('UP-2026-0007');
+    expect(lists(f)).toEqual(['all', 'me']);
+    listed();
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect($('#recent')!.textContent).toContain('UP-2026-0007');
+    expect($('#recent')!.textContent).not.toContain('UP-2026-0099');
+    second();
+    await waitFor(() => expect(view!.queryClient.getQueryData<Me>(ME_QUERY_KEY)!.roles).toEqual(['modeler']));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect($('#recent')!.textContent).toContain('UP-2026-0007');
+    expect($('#recent')!.textContent).not.toContain('UP-2026-0099');
+    expect(lists(f)).toEqual(['all', 'me']);
+  });
+
+  it('[F-1090] 첫 확인 뒤 공용 재확인에서 excel.viewall이 그대로면(다시 부여) 전체 보기로 돌아온다', async () => {
+    const f = await daReady6();
+    rolesNow = ['modeler'];
+    let first!: () => void;
+    meHold = new Promise<void>((r) => (first = r));
+    fireEvent.click($('#to-basket')!);
+    await waitFor(() => expect(meHold).toBeNull());
+    rolesNow = ['da'];
+    meNow = 'tda';
+    first();
+    await waitFor(() => expect(toasts()).toContain('바구니에 2건 담음'));
+    const recent = await openRecent();
+    await waitFor(() => expect(recent.textContent).toContain('UP-2026-0099'));
+    expect(lists(f).at(-1)).toBe('all');
   });
 
   it('[TP3106-R4-02] 같은 id의 사전 신청 권한이 회수되면 신청 전 확인에서 멈춘다 — 신청 · 바구니를 보내지 않고 조회 전용', async () => {
@@ -741,6 +832,41 @@ describe('다시 검증 · 반영본 확인 · 예시 · 조회 전용', () => {
     expect(sentTo(f, 'POST', /\/revalidate$/)[0]!.body).toEqual({ holds: false });
     expect($('#stale-banner')).toBeNull();
     await waitFor(() => expect(nextBtn().disabled).toBe(false));
+  });
+
+  it('[F-1073][BH-excel-import-136][BH-excel-import-137] 5단계에서 [다시 검증] — 새 기준으로 다시 나눈 행을 새로 읽어 그리고, 화면에서 고친 값은 유지 · 6단계 요약도 새 분류', async () => {
+    const f = setup('tmod', undefined, (x) => {
+      x.stale = { what: 'policy', msg: '검증한 뒤 검수 기준이 v3 → v4로 바뀌었습니다' };
+      const inner = x.responder;
+      x.responder = (url, init) => {
+        // 서버의 재분류 — 새 기준에서 1행은 오류로, 4행(고친 값)은 그대로 신규
+        if (init.method === 'POST' && /\/revalidate$/.test(url)) x.rows = x.rows.map((r) => (r.n === 1 ? { ...r, st: 'err' as const, rule: 'T-UNKWORD', bad: 'name', why: '미등록 단어(v4)' } : r));
+        return inner(url, init);
+      };
+    });
+    const td = await findEl('#grid-body tr[data-n="4"] td[data-f="dom"]');
+    td.focus();
+    td.textContent = '연월일C8';
+    fireEvent.keyDown(td, { key: 'Enter' });
+    await waitFor(() => expect($('#grid-body tr[data-n="4"] .badge')!.textContent).toBe('신규'));
+    expect(f.rows.find((r) => r.n === 4)!.fixed).toEqual({ dom: '연월일C9' });
+    expect($('#grid-body tr[data-n="1"] .badge')!.textContent).toBe('신규');
+    fireEvent.click($('#revalidate')!);
+    await waitFor(() => expect(toasts()).toContain('현재 기준으로 다시 검증했습니다 — 고친 값은 유지'));
+    // 재분류
+    await waitFor(() => expect($('#grid-body tr[data-n="1"] .badge')!.textContent).toBe('오류'));
+    expect($('#grid-body tr[data-n="1"]')!.textContent).toContain('T-UNKWORD 미등록 단어(v4)');
+    await waitFor(() => expect($('#chips [data-f="err"]')!.textContent).toBe('오류 1'));
+    // 고친 값 유지 — 칸은 보정 값, 상세 패널에 파일 원본과 보정 값이 함께
+    expect($('#grid-body tr[data-n="4"] td[data-f="dom"], #grid-body tr[data-n="4"]')!.textContent).toContain('연월일C8');
+    expect($('#grid-body tr[data-n="4"] .badge')!.textContent).toBe('신규');
+    fireEvent.click($('#grid-body tr[data-n="4"]')!);
+    await waitFor(() => expect($('#pn-row')!.textContent).toContain('연월일C9'));
+    expect($('#pn-row')!.textContent).toContain('연월일C8');
+    await toSubmit();
+    expect(sumRow('신청 대상').cells[1]!.textContent).toBe('2');
+    expect(sumRow('신청 대상').cells[2]!.textContent).toBe('3행 산출물제출자명, 5행 프로젝트종료일자');
+    expect(sumRow('오류로 제외').cells[2]!.textContent).toBe('2행 산출물승인일자');
   });
 
   it('[BH-excel-import-136] 다른 사람 묶음 · 조회 전용이면 다시 검증 배너를 띄우지 않는다', async () => {

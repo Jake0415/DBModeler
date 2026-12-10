@@ -6,7 +6,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import type { DictBatchKind } from '@neodb/domain';
 import type { DictBatchPort } from './dictBatchPort';
-import { ackText, finalStep, selfNote, type Summary } from './submitRules';
+import { ackText, finalStep, selfNote, type Summary, type SumRow } from './submitRules';
 import type { DictBatch, DictBatchPlan, DictBatchRow } from './types';
 import { Icon } from '../../shell/icons';
 
@@ -16,6 +16,20 @@ export function Rich({ text }: { text: string }) {
   return (
     <>
       {parts.map((p, i) => (i % 2 ? <b key={i}>{p}</b> : <Fragment key={i}>{p}</Fragment>))}
+    </>
+  );
+}
+
+/** 요약 목록 — 30개를 넘으면 ‘외 n행’과 [모두 보기] · [접기](목업은 전부 적음 — F-1072) */
+function Names({ row }: { row: SumRow }) {
+  const [open, setOpen] = useState(false);
+  if (!row.all) return row.names;
+  return (
+    <>
+      {open ? row.all : row.names}{' '}
+      <button type="button" className="linkbtn" aria-expanded={open} aria-label={`${row.head} 목록 ${open ? '접기' : '모두 보기'}`} onClick={() => setOpen(!open)}>
+        {open ? '접기' : '모두 보기'}
+      </button>
     </>
   );
 }
@@ -110,7 +124,9 @@ export function SubmitView(p: SubmitViewProps) {
                   r.n
                 )}
               </td>
-              <td className="caption">{r.names}</td>
+              <td className="caption">
+                <Names row={r} />
+              </td>
             </tr>
           ))}
         </tbody>

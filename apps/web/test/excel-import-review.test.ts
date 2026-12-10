@@ -2,11 +2,16 @@
 // 사전 엑셀 일괄 5단계 결과 검토 · 보정(SC-13) — 가상화 표 · 칸 보정 · 되돌리기 · 행 상세 · 자동 수정 미리보기 · 찾아 바꾸기 · 내려받기.
 // 가짜 서버(dictBatchServer.ts — 계약 조각 dict-batch.openapi.json 모양: rows 키셋 쪽 · POST fixes 재판정 · files). 기준: docs/ux/mockups/excel-import.html data-step="5".
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { createElement, createRef } from 'react';
+import { MemoryRouter } from 'react-router';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { renderApp } from './render';
 import { meOf } from './fixtures';
-import { fakeBatches, rowOf, sentTo, type FakeBatches } from './dictBatchServer';
-import type { DictBatchFixes, DictBatchRow } from '../src/pages/excel-import/types';
+import { batchOf, fakeBatches, rowOf, sentTo, type FakeBatches } from './dictBatchServer';
+import { ReviewStep } from '../src/pages/excel-import/ReviewStep';
+import type { DictBatchPort } from '../src/pages/excel-import/dictBatchPort';
+import { ToastProvider } from '../src/shell/Toast';
+import type { DictBatch, DictBatchFixes, DictBatchRow } from '../src/pages/excel-import/types';
 
 const ROWS = (): DictBatchRow[] => [
   rowOf({ n: 1, values: { name: '산출물승인일자', abbr: 'DLVRBL_APRV_YMD', dom: '연월일C8', desc: '승인한 날짜' } }),
@@ -856,6 +861,58 @@ describe('수정 1(TP3105) — skipped · 부분 저장 · 차례 저장 · 밀�
     await waitFor(() => expect($('#fr-go')!.textContent).toBe('501칸 바꾸기'));
     expect(fixes(f).filter((b) => b.preview).at(-1)!.edits.length).toBe(501);
   }, 30_000);
+
+  it('[F-1074][BH-excel-import-102] 찾아 바꾸기를 연 채 범위가 같은 행 수의 다른 행으로 바뀌면 이전 미리보기를 버리고 그 행을 다시 판정', async () => {
+    const f = setup('tmod', (x) => (x.skip = (e) => (e.n === 4 && e.values ? SKIP : null)));
+    await toReview();
+    fireEvent.click($('#chips [data-f="new"]')!);
+    await waitFor(() => expect(gridNs()).toEqual([1]));
+    // 설명 칸 — 변경 행의 용어명은 짝짓기 키라 원래 건너뛴다
+    await openFr('한 ');
+    fireEvent.change($('#fr-col')!, { target: { value: 'desc' } });
+    fireEvent.change($('#fr-rep')!, { target: { value: '한 그 ' } });
+    await waitFor(() => expect($('#fr-go')!.textContent).toBe('1칸 바꾸기'));
+    const previews = () => fixes(f).filter((b) => b.preview).map((b) => b.edits.map((e) => e.n));
+    expect(previews().at(-1)).toEqual([1]);
+    // 신규 1행 → 변경 1행 — 행 수 · 행 내용 · 묶음 버전은 그대로
+    fireEvent.click($('#chips [data-f="chg"]')!);
+    await waitFor(() => expect(gridNs()).toEqual([4]));
+    expect($<HTMLButtonElement>('#fr-go')!.disabled).toBe(true);
+    await waitFor(() => expect(previews().at(-1)).toEqual([4]));
+    await waitFor(() => expect($('#mo-fr')!.textContent).toContain(SKIP));
+    expect($<HTMLButtonElement>('#fr-go')!.disabled).toBe(true);
+  });
+
+  it('[F-1074][BH-excel-import-102] 행은 그대로이고 묶음 버전만 바뀌어도 이전 미리보기를 버리고 새 버전으로 다시 판정', async () => {
+    const calls: number[] = [];
+    const row = rowOf({ n: 1 });
+    const port = {
+      rowsPage: () => Promise.resolve({ ok: true, status: 200, data: { items: [row], nextCursor: null, total: 1 } }),
+      fixes: (_id: string, rev: number) => {
+        calls.push(rev);
+        // 새 버전에서는 서버가 그 행을 건너뛴다
+        return Promise.resolve({ ok: true, status: 200, data: { rev, fixRev: 0, counts: null, rows: rev === 1 ? [row] : [], skipped: rev === 1 ? [] : [{ n: 1, why: SKIP }] } });
+      },
+    } as unknown as DictBatchPort;
+    const batch = batchOf({ id: 'b-7', status: 'ready', state: '임시 저장', rev: 1 });
+    const chipsRef = createRef<HTMLDivElement>();
+    const tree = (b: DictBatch) =>
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(ToastProvider, null, createElement(ReviewStep, { kind: 'term', batch: b, port, canWrite: true, roReason: '', onBatch: () => {}, onHint: () => {}, handleAuth: () => false, chipsRef })),
+      );
+    const r = render(tree(batch));
+    await waitFor(() => expect(gridNs()).toEqual([1]));
+    await openFr('산출물');
+    await waitFor(() => expect($('#fr-go')!.textContent).toBe('1칸 바꾸기'));
+    expect(calls).toEqual([1]);
+    r.rerender(tree({ ...batch, rev: 2 }));
+    expect($<HTMLButtonElement>('#fr-go')!.disabled).toBe(true);
+    await waitFor(() => expect(calls).toEqual([1, 2]));
+    await waitFor(() => expect($('#mo-fr')!.textContent).toContain(SKIP));
+    expect($<HTMLButtonElement>('#fr-go')!.disabled).toBe(true);
+  });
 });
 
 describe('수정 2(TP3105-R1) — 늦은 응답 · 연속 되돌리기', () => {
@@ -1044,7 +1101,7 @@ describe('수정 5(TP3105-R4) — 토스트 [실행 취소] 판정은 차례 줄
   const BLOCKED = '뒤에 같은 칸을 다시 바꿔 이 작업만 되돌릴 수 없습니다 — [되돌리기]로 최근 작업부터 되돌리세요';
   const OLD = '이 작업 뒤에';
   /** A = 3행 도메인 칸 고침(연월일X7). B = 찾아 바꾸기로 3행의 col 칸 find → rep(1칸). B 저장이 **끝난 뒤** A 토스트 [실행 취소]를 누른다. */
-  async function aThenBDone(f: FakeBatches, col: string, find: string, rep: string) {
+  async function aThenBDone(f: FakeBatches, col: string, find: string, rep: string, before?: () => Promise<void>) {
     await typeCell(2, 'dom', '연월일X7');
     await waitFor(() => expect($('#undo-btn')!.textContent).toBe('되돌리기 (1)'));
     const a = toastBtn('실행 취소');
@@ -1057,6 +1114,7 @@ describe('수정 5(TP3105-R4) — 토스트 [실행 취소] 판정은 차례 줄
     fireEvent.click($('#fr-go')!);
     await waitFor(() => expect(toasts()).toContain('찾아 바꾸기 — 1칸(1행) 바꿨습니다'));
     await waitFor(() => expect($('#undo-btn')!.textContent).toBe('되돌리기 (2)'));
+    await before?.();
     expect(a.isConnected).toBe(true);
     fireEvent.click(a);
   }
@@ -1071,6 +1129,30 @@ describe('수정 5(TP3105-R4) — 토스트 [실행 취소] 판정은 차례 줄
     expect(undos(f)).toEqual([]);
     expect(f.rows.find((r) => r.n === 2)!.values.dom).toBe('연월일X6');
     expect($('#undo-btn')!.textContent).toBe('되돌리기 (2)');
+  });
+
+  it('[F-1086][BH-excel-import-074][BH-excel-import-090] 막힌 [실행 취소]는 입력 중이던 사용 중지 사유 저장을 앞당기지 않는다 — 사유는 입력이 멈춘 뒤(400ms) 저장', async () => {
+    const f = setup();
+    await toReview();
+    // 사유 저장 기다림(400ms)만 1.5초로 늘린다 — 느린 실행에서도 ‘아직 기다리는 중’을 확인할 수 있게
+    const real = globalThis.setTimeout;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => real(fn, ms === 400 ? 1500 : ms)) as typeof setTimeout);
+    await aThenBDone(f, 'dom', '연월일X7', '연월일X6', async () => {
+      // 찾아 바꾸기 뒤 ‘방금 바꾼 행만’ 거르기를 풀고 빠짐 행의 사유를 입력하는 중
+      fireEvent.click($('#chips [data-f="all"]') ?? $('#chips .chip')!);
+      await waitFor(() => expect(gridNs()).toContain(9));
+      fireEvent.click(rowTr(9));
+      fireEvent.click(await findEl('#pn-row input[value="unuse"]'));
+      await waitFor(() => expect($('#undo-btn')!.textContent).toBe('되돌리기 (3)'));
+      fireEvent.change(await findEl('#ms-why'), { target: { value: '더 쓰지 않음' } });
+    });
+    const whys = () => saves(f).filter((b) => b.edits.some((e) => e.unuseWhy !== undefined));
+    await waitFor(() => expect(toasts()).toContain(BLOCKED));
+    await act(() => sleep(20));
+    expect(whys()).toEqual([]);
+    expect(undos(f)).toEqual([]);
+    await waitFor(() => expect(whys()).toEqual([{ source: 'choice', edits: [{ n: 9, unuseWhy: '더 쓰지 않음' }] }]));
+    expect($('#undo-btn')!.textContent).toBe('되돌리기 (3)');
   });
 
   it('[TP3105-R4-01][BH-excel-import-074] B 저장이 끝난 뒤 A 토스트, 다른 칸 — A만 되돌리고 B 값 · B 기록은 그대로', async () => {

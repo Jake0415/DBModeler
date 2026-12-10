@@ -15,7 +15,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import { useApi } from '../context';
 import { flashState, useToast } from '../shell/Toast';
-import { ACTOR_SAME_TEXT, actorChangeHolderFor, actorChangedText, onActorMismatch, recheckActor, type ActorHolder } from './actor';
+import { ACTOR_SAME_TEXT, actorChangeHolderFor, actorChangedText, onActorMismatch, recheckActor, refusedActor, type ActorHolder } from './actor';
 import { exitState } from './sessionExit';
 
 export function ActorMismatchWatch() {
@@ -23,11 +23,13 @@ export function ActorMismatchWatch() {
   const qc = useQueryClient();
   const nav = useNavigate();
   const toast = useToast();
-  /** 지금 다시 확인에 묶인 거절들 — 시작 화면(origins) · 실어 보낸 계정 id(sents — 없으면 null). 확인 중이 아니면 null */
+  /** 지금 다시 확인에 묶인 거절들 — 시작 화면(origins) · 판정 기준 계정 id(sents — refusedActor). 확인 중이 아니면 null */
   const open = useRef<{ origins: Array<ActorHolder | undefined>; sents: Array<string | null> } | null>(null);
   useEffect(
     () =>
-      onActorMismatch((origin, sent) => {
+      onActorMismatch((origin, sentId) => {
+        // 헤더 없는 거절은 도착한 지금의 나 캐시 계정으로 본다 — 겹친 묶음의 시작 때 계정을 씌우지 않는다(F-1091)
+        const sent = refusedActor(qc, sentId);
         // 확인을 기다리는 중에 겹쳐 온 거절은 그 묶음에 더한다 — 판정은 응답을 받은 뒤 묶음 전체로(TP3106-R4-01)
         if (open.current) {
           open.current.origins.push(origin);

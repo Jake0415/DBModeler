@@ -156,7 +156,12 @@ export function ExcelImportPage() {
   const isGone = !!gone || idMoved;
   const roWhy = isGone ? ACTOR_GONE : entry ? roReasonOf(entry, canReq) : RO_REASON;
   const canWrite = !!entry && !roWhy;
-  const viewAll = canNow(me, 'excel.viewall', today);
+  /**
+   * 신청 전 확인(actorMoved)의 첫 /auth/me가 알려 준 같은 계정의 새 권한 — 공용 재확인이 셸의 나(me)를 바꾸기 전까지 좁히는 쪽으로만 쓴다(F-1090 · D-104).
+   * of = 그때의 나. 셸의 나가 바뀌면 이 값은 저절로 쓰이지 않는다
+   */
+  const [seenMe, setSeenMe] = useState<{ of: Me; now: Me } | null>(null);
+  const viewAll = canNow(me, 'excel.viewall', today) && (seenMe?.of !== me || canNow(seenMe.now, 'excel.viewall', today));
 
   /* ---- 상태 ---- */
   // 예시(?step=n)는 요청한 단계로 연다(목업 cur = parseInt(step) — BH-134, TP3106-01)
@@ -179,9 +184,10 @@ export function ExcelImportPage() {
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState<string | null>(null);
   const [redirect, setRedirect] = useState<string | null>(null);
-  /** 최근 업로드 + 받은 범위(전체 보기였나) — 지금 권한(viewAll)과 다른 범위로 받은 목록은 그리지 않는다(권한 회수 때 남의 묶음이 남지 않게, TP3106-R4-02) */
+  /** 최근 업로드 + 받은 범위(전체 보기였나) — 지금 권한(viewAll)과 다른 범위로 받은 목록은 그리지 않는다(권한 회수 때 남의 묶음이 남지 않게, TP3106-R4-02). 전체 보기가 꺼졌으면 새 목록이 올 때까지 받아 둔 것 중 내 것만(F-1090) */
   const [recentOf, setRecent] = useState<{ all: boolean; items: DictBatch[] } | null>(null);
-  const recent = recentOf && recentOf.all === viewAll ? recentOf.items : null;
+  const recentMine = recentOf?.all && !viewAll ? recentOf.items.filter((b) => b.by === me.id) : null;
+  const recent = recentOf?.all === viewAll ? recentOf.items : recentMine?.length ? recentMine : null;
   const fileIn = useRef<HTMLInputElement>(null);
   const pollGen = useRef(0);
   const mounted = useRef(true);
@@ -393,8 +399,9 @@ export function ExcelImportPage() {
     uploadIdem.settle(r);
     if (!live()) return null;
     // 행위자 거절(사용자 불일치) — 고른 파일을 비워 [다음]으로 다시 올리지 못하게 한다. 안내 · 계정 다시 확인은 셸(제자리 처리 → 사용자 바뀜 상태)이 한다(TP3106-R2-03)
+    // 응답을 기다리는 사이 다른 파일로 바꿨으면 그 파일은 그대로 둔다(F-1084)
     if (actorRefused(r)) {
-      setFile(null);
+      setFile((f) => (f === file ? null : f));
       return null;
     }
     // 기다리는 사이 파일 · 종류 · 방식을 바꿨으면 그 응답은 버린다
@@ -656,6 +663,8 @@ export function ExcelImportPage() {
     // 정체 서명(id · 역할 · 담당 시스템 · 구분 — 공용 처리와 같은 비교)까지 같으면 그대로 보낸다
     if (identityOf(r.data) === identityOf(qc.getQueryData<Me>(ME_QUERY_KEY) ?? me)) return false;
     // 같은 계정인데 역할 · 범위가 바뀜 — 공용 세션 재확인(useMe → applyIdentity)을 마친 뒤 새 역할로 다시 판정한다(TP3106-R4-02)
+    // 기다리는 동안에도 회수된 전체 보기는 바로 끈다(F-1090)
+    setSeenMe({ of: me, now: r.data });
     await qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
     if (!mounted.current || goneRef.current) return true;
     const st = qc.getQueryState<Me>(ME_QUERY_KEY);
@@ -665,6 +674,8 @@ export function ExcelImportPage() {
       enterGone(st.data, true);
       return true;
     }
+    // 재확인에서 전체 보기가 다시 있으면 좁힌 것을 푼다(나가 그대로라 of 비교로는 풀리지 않는 경우)
+    if (canNow(st.data, 'excel.viewall', today)) setSeenMe(null);
     if (canNow(st.data, 'dict.request', today)) return false;
     toast(`조회 전용 — ${RO_REASON}`, 'info');
     return true;
