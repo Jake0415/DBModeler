@@ -4,8 +4,13 @@
 export const DEFAULT_MAX_WORKERS = 3;
 export const TEST_TIMEOUT_MS = 20_000;
 
-// 느린 시험(설치 묶음 약 30분, F-263, T-P3-020) — 기본 실행(npm test · npx vitest run)에서 빼고 npm run test:slow 로 따로 돈다.
+// 느린 시험(설치 묶음 약 30분, F-263, T-P3-020).
+// TP3020-01: 기본 설정은 느린 시험을 **넣는다** — 관문(trace:test · G6 · G7)에서 조용히 빠지지 않게.
+// 빼는 것은 명시적으로만: VITEST_EXCLUDE_SLOW=1 · npm test(--exclude) · G4 명령(--exclude) · G1(바뀐 경로만 지정).
 export const SLOW_TESTS = ['scripts/test/release-bundle.test.ts'];
+
+/** 느린 시험 포함 여부 — VITEST_EXCLUDE_SLOW 가 정확히 '1' 일 때만 뺀다(그 밖의 값은 포함). */
+export const includeSlowTests = (env = process.env) => env.VITEST_EXCLUDE_SLOW !== '1';
 
 /**
  * 실제 동시 상한과 같은 우선순위(F-794, T-P3-020):
@@ -14,14 +19,16 @@ export const SLOW_TESTS = ['scripts/test/release-bundle.test.ts'];
  * 2. VITEST_MAX_FORKS(양의 정수) — 이 저장소 규칙.
  * 3. 없거나 잘못된 값이면 3.
  * source 는 meta.json 에서 어느 값이 쓰였는지 보이게 한다.
+ * includeSlow 는 느린 시험(SLOW_TESTS)이 이 실행에 들어갔는지 — meta.json vitestLimits.includeSlow 로 관문 판정에서 보인다(TP3020-01).
  */
 export function vitestRunLimits(env = process.env) {
+  const includeSlow = includeSlowTests(env);
   const workersRaw = env.VITEST_MAX_WORKERS;
   if (workersRaw) {
     const w = Number.parseInt(workersRaw);
-    if (Number.isInteger(w) && w >= 1) return { maxWorkers: w, testTimeout: TEST_TIMEOUT_MS, source: 'VITEST_MAX_WORKERS' };
+    if (Number.isInteger(w) && w >= 1) return { maxWorkers: w, testTimeout: TEST_TIMEOUT_MS, source: 'VITEST_MAX_WORKERS', includeSlow };
   }
   const raw = String(env.VITEST_MAX_FORKS ?? '').trim();
-  if (/^[1-9]\d*$/.test(raw)) return { maxWorkers: Number(raw), testTimeout: TEST_TIMEOUT_MS, source: 'VITEST_MAX_FORKS' };
-  return { maxWorkers: DEFAULT_MAX_WORKERS, testTimeout: TEST_TIMEOUT_MS, source: 'default' };
+  if (/^[1-9]\d*$/.test(raw)) return { maxWorkers: Number(raw), testTimeout: TEST_TIMEOUT_MS, source: 'VITEST_MAX_FORKS', includeSlow };
+  return { maxWorkers: DEFAULT_MAX_WORKERS, testTimeout: TEST_TIMEOUT_MS, source: 'default', includeSlow };
 }
