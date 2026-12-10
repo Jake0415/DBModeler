@@ -766,7 +766,7 @@ test.describe('엔터티 표시 — 논리 · 통합', () => {
     await p.getByRole('tab', { name: '제약·인덱스' }).click();
     const fkRow = p.locator('#cons tr[data-kind="FK"]').filter({ hasNotText: '누락' }).first();
     await expect.soft(fkRow, '제약 탭에 정상 FK 행(이름 = 명명 템플릿)').toHaveCount(1);
-    const okTexts = (await p.locator(`g[data-rel="${okId}"] text`).allInnerTexts()).map((t) => t.trim());
+    const okTexts = (await p.locator(`g[data-rel="${okId}"] text`).allTextContents()).map((t) => t.trim()); // SVG text에는 innerText가 없다 — 글자 내용으로
     if (await fkRow.count()) {
       const fkName = (await fkRow.locator('td').nth(1).innerText()).trim();
       expect.soft(okTexts, '정상 관계선 = FK 제약 이름').toContain(fkName);
@@ -1555,7 +1555,8 @@ test.describe('메모(211 ~ 215)', () => {
   test('[BH-model-215] 보기 전환 — 메모는 만든 보기(논리/물리)에만, 통합에서는 논리 메모가 ‘논리’ 태그와 함께 · 조회 전용이면 본문을 고칠 수 없음', async () => {
     const p = mod!;
     await openModel(p, area);
-    const m = await newMemo(p, 700, 650);
+    // 빈 자리(앞 시험 메모 · 통합에서 만든 논리 메모와 겹치지 않는 곳 — 겹치면 메모 위를 눌러 새 메모가 생기지 않는다)
+    const m = await newMemo(p, 300, 400);
     await m.getByRole('textbox', { name: '메모 본문' }).fill('보기전환 논리메모');
     await m.getByRole('textbox', { name: '메모 본문' }).press('Escape');
     await savedServer(p);
