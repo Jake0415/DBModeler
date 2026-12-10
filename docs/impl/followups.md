@@ -810,3 +810,4 @@
 | F-802 | 중간 | [속도] 삭제 담기 영향 나눔(작업본 n곳 · 결재 중 n건 · 확정본 n버전, 목업 dictionary.html 502 · app.js 689 termImpact) — 상세 계약에 usageTotal만. 계약 + BE + FE | T-P2-G6F34 | P3 |
 | F-803 | 높음 | E2E 파일 안 한 시험 실패로 작업 프로세스가 다시 뜨면 scenario-db beforeAll(초기화) 30초 초과 → DB 없음(3D000) · 잠금 유실로 나머지 did not run 연쇄 — G6F40 | T-P2-G6F34 | G6 2회차 전 |
 | F-804 | 중간 | [속도] BH-model-427 역할 일부 변경(모델러 남음)을 세션 회수와 가르기 — collab deny role-changed(계약 DenyReason) + 웹 목업 app.js 2449 문구 | T-P2-G6F36 | P3 |
+| F-805 | 낮음 | 묶음 경로(엑셀 가져오기 · 일괄 편집)는 첫 저장 작성 상태 기록을 넣지 않음(버전 행 FOR SHARE 잠금 설계) — 가져오기만 하고 손 편집이 없으면 기록 없음 | T-P2-G6F39 | P3 |

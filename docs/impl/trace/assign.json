@@ -242,6 +242,7 @@
         "MS-dictionary-1":  { "phase":  "P3", "tasks":  [ "P3:사전 최근 변경 계약(D-091)" ] },
         "MS-dictionary-3":  { "phase":  "P3", "tasks":  [ "P3:사전 엑셀 왕복(D-091)" ] },
         "BH-model-427":  { "phase":  "P3", "tasks":  [ "P3:collab 회수 이유 나눔(D-091)" ] },
+        "BH-model-531":  { "phase":  "P3", "tasks":  [ "P3:알림(작업 완료 참조 알림 outbox 토픽, D-091)" ] },
         "BH-model-408":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강(F-756 · D-091)" ] },
         "BH-model-409":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 트리 FK 만들기(F-756)" ] },
         "BH-model-410":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 트리 FK 만들기(F-756)" ] },
