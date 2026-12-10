@@ -1,5 +1,5 @@
 import type { DbTx } from '@neodb/db';
-import type { Actor, ApprItemStatus, DictItemOp, DictKind } from '@neodb/domain';
+import type { Actor, ApprItemStatus, DictApplyImpact, DictItemOp, DictKind } from '@neodb/domain';
 import type { RulesCtx } from '@neodb/rules';
 
 /**
@@ -71,7 +71,8 @@ export interface ApplyProblem {
 }
 
 export type ApplyResult =
-  | { ok: true; applied: Array<{ key: string; itemId: string; ver: number }> }
+  // impacts = 반영 영향(F-366 · MD-11 — 막지 않음 · 감사 · dict.applied outbox에 담는다. 칸 = @neodb/domain DictApplyImpact)
+  | { ok: true; applied: Array<{ key: string; itemId: string; ver: number }>; impacts: DictApplyImpact[] }
   | { ok: false; reason: 'recheck_fail'; problems: ApplyProblem[] };
 
 export interface ApprApplyPort {

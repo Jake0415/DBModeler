@@ -79,7 +79,8 @@ describe('[T-P2-202][R-07] docVisibility → SQL(appr-visibility.ts 대응표)',
   it('조건별 SQL — reqIs · histHas · ccHas · types · steps · systems(known/배열) · areas · lineHas · reqNot · lastApproverNot', () => {
     const q = (c: Parameters<typeof clauseSql>[0]) => render(clauseSql(c));
     expect(q({ reqIs: 'u1' })).toMatchObject({ sql: expect.stringMatching(/"req" = \$1/), params: ['u1'] });
-    expect(q({ histHas: 'u1' }).sql).toMatch(/exists \(select 1 from "appr"\."doc_history" h where h\.doc_id = "appr"\."documents"\."id" and h\.who = \$1 and h\.act = any\(array\[/); // 결재 행위 행만(T-P2-G6F16)
+    // 결재 행위 행만(T-P2-G6F16) · 실행 취소한 결정은 빼고 센다(T-P3-005 — 행위 수 − undo 수 > 0)
+    expect(q({ histHas: 'u1' }).sql).toMatch(/\(select count\(\*\) filter \(where h\.act = any\(array\[.*\]::text\[\]\)\) - count\(\*\) filter \(where h\.act = \$\d+\) from "appr"\."doc_history" h where h\.doc_id = "appr"\."documents"\."id" and h\.who = \$\d+\) > 0/);
     expect(q({ ccHas: 'u1' }).sql).toMatch(/\$1 = any\("appr"\."documents"\."cc"\)/);
     expect(q({ types: ['dict'] })).toMatchObject({ sql: expect.stringMatching(/"type" = any\(array\[\$1\]::text\[\]\)/), params: ['dict'] });
     expect(q({ types: [] }).sql).toMatch(/false/);
@@ -90,8 +91,9 @@ describe('[T-P2-202][R-07] docVisibility → SQL(appr-visibility.ts 대응표)',
     expect(q({ lineHas: 'final' })).toMatchObject({ sql: expect.stringMatching(/\$1 = any\("appr"\."documents"\."line"\)/), params: ['final'] });
     expect(q({ reqNot: ['u1', 'u2'] }).sql).toMatch(/"req" <> all\(array\[\$1, \$2\]::text\[\]\)/);
     const la = q({ lastApproverNot: [{ step: 'da', ids: ['u1'] }] });
-    expect(la.sql).toMatch(/not exists \(select 1 from \(select h\.who, h\.for_id from "appr"\."doc_history" h where h\.doc_id = .* and h\.step = \$1 and h\.act = 'approve'\s+order by h\.at desc, h\.id desc limit 1\) la where la\.who = any/);
-    expect(la.params).toEqual(['da', 'u1', 'u1']);
+    expect(la.sql).toMatch(/not exists \(select 1 from \(select h\.who, h\.for_id from "appr"\."doc_history" h where h\.doc_id = .* and h\.step = \$1 and h\.act = 'approve' and coalesce\(\(select x\.act from "appr"\."doc_history" x where x\.doc_id = h\.doc_id and x\.id > h\.id and x\.act = any\(array\[.*\]::text\[\]\) order by x\.id limit 1\), ''\) <> \$\d+\s+order by h\.at desc, h\.id desc limit 1\) la where la\.who = any/);
+    // 실행 취소한 승인은 ‘마지막 승인’에서 뺀다(T-P3-005 — 바로 다음 rev 이력 행이 undo)
+    expect(la.params).toEqual(['da', 'approve', 'reject', 'reject_items', 'withdraw', 'undo', 'undo', 'u1', 'u1']);
     expect(q({}).sql).toBe('true');
   });
   it('none = false · 조건 묶음 = OR(조건 안은 AND) — 사용 중지 계정은 아무 문서도 못 봄', () => {

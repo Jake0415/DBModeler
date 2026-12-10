@@ -47,6 +47,11 @@ export interface ModelEffectsPort {
   confirm(tx: DbTx, doc: ModelEffectDoc): Promise<{ ver: number }>;
   /** model.version_edit — 반려 · 회수: 버전 review → edit · snapshot_id 비움 + NOTIFY edit(편집 재개) */
   backToEdit(tx: DbTx, doc: ModelEffectDoc, act: 'reject' | 'withdraw'): Promise<{ ver: number }>;
+  /**
+   * model.version_review — 모델 반려 [실행 취소](T-P3-005 · F-690): 버전 edit → review · snapshot_id = 문서 사본 + NOTIFY review(편집 잠금 복원).
+   * 반려 뒤 그대로일 때만 — 버전이 edit · 사본 없음 · 묶기(freeze) 없음 · 사본 순번 뒤 갱신 없음. 아니면 false(부르는 쪽이 UNDO_CHANGED — 전부 롤백).
+   */
+  backToReview(tx: DbTx, doc: ModelEffectDoc): Promise<boolean>;
 }
 
 const conflict = (reason: string, detail: Record<string, unknown> = {}) => fail('CONFLICT_STATE', { action: '처리' }, { detail: { reason, ...detail } });
@@ -95,6 +100,23 @@ export class ModelEffectsService implements ModelEffectsPort {
     await tx.execute(sql`update model.model_versions set state = ${t.to}, snapshot_id = null, rev = rev + 1, updated_at = now() where area_id = ${area}::uuid and ver = ${ver}`);
     await this.notify(tx, doc, area, ver, 'edit', t.to);
     return { ver };
+  }
+
+  async backToReview(tx: DbTx, doc: ModelEffectDoc): Promise<boolean> {
+    if (!doc.area || doc.modelVer === null || !doc.snapshotId) return false;
+    const { rows } = await tx.execute<{ state: ModelVersionState; snapshot_id: string | null; frozen_seq: string | number | null; snap_seq: string | number | null; max_seq: string | number | null }>(
+      sql`select v.state, v.snapshot_id, v.frozen_seq, s.seq as snap_seq,
+            (select max(u.seq) from model.ydoc_updates u where u.area_id = v.area_id and u.ver = v.ver) as max_seq
+          from model.model_versions v left join model.snapshots s on s.id = ${doc.snapshotId}::uuid
+          where v.area_id = ${doc.area}::uuid and v.ver = ${doc.modelVer} for update of v`,
+    );
+    const v = rows[0];
+    if (!v || v.state !== 'edit' || v.snapshot_id !== null || v.frozen_seq !== null || v.snap_seq === null) return false;
+    // 반려 뒤 편집이 있었다(사본 순번 뒤 갱신) — 되돌리면 그 편집이 결재 사본과 어긋난다
+    if (v.max_seq !== null && Number(v.max_seq) > Number(v.snap_seq)) return false;
+    await tx.execute(sql`update model.model_versions set state = 'review', snapshot_id = ${doc.snapshotId}::uuid, rev = rev + 1, updated_at = now() where area_id = ${doc.area}::uuid and ver = ${doc.modelVer}`);
+    await this.notify(tx, doc, doc.area, doc.modelVer, 'review', 'review');
+    return true;
   }
 
   /** 문서의 (영역, 버전) 행을 잠그고 review인지 — 없거나 다른 상태면 409(전부 롤백) */

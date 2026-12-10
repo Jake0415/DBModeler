@@ -11,7 +11,7 @@ import { pickAfter } from './apply.sql.js';
 const LABEL: Record<string, string> = {
   type: '문서 종류', basket: '바구니', title: '제목', why: '사유', cc: '참조자', items: '항목', step: '단계', finalDict: '사전 신청 최종 승인', selfAppr: '자기 승인',
   key: '항목 키', kind: '항목 종류', op: '신청 동작', itemId: '항목 ID', itemVer: '항목 버전', name: '이름', abbr: '영문약어', dom: '도메인', parts: '구성 단어',
-  dupReason: '중복 허용 사유', after: '신청 값', 'If-Match': 'If-Match', 'Idempotency-Key': 'Idempotency-Key', box: '결재함', cursor: '커서', limit: '건수',
+  dupReason: '중복 허용 사유', after: '신청 값', exclude: '제외 항목', 'If-Match': 'If-Match', 'Idempotency-Key': 'Idempotency-Key', box: '결재함', cursor: '커서', limit: '건수',
 };
 const label = (f: string) => LABEL[f.replace(/^items\[\d+\]\./, '')] ?? f;
 export const malformed = (field?: string) => fail('VALIDATION_MALFORMED', undefined, field ? { field } : {});
@@ -170,6 +170,23 @@ export function parseCommentBody(v: unknown): string {
   const text = apprCommentText(raw);
   if (text === null) throw commentFail(raw.length > APPR_COMMENT_MAX ? `의견은 ${APPR_COMMENT_MAX}자까지 입력할 수 있습니다` : '의견을 입력해야 합니다');
   return text;
+}
+
+/* ---------- 반려 표시 재검사(F-828 · 조각 ApprovalRecheckBody) ---------- */
+
+/** 검사하지 않았습니다 — 조각 approvalsRecheck 400 예시 문구 */
+export const RECHECK_UNKNOWN_MSG = '검사하지 않았습니다. 문서에 없는 항목이 있습니다. 문서를 새로 읽은 뒤 다시 하세요';
+const RECHECK_EXCLUDE_MAX = 1000;
+const RECHECK_KEY_MAX = 64;
+/** { exclude: string[] } — 배열 아님 · 칸 · 길이 · 중복 · 개수 위반은 400 VALIDATION_FORMAT(field exclude), 본문 모양이 틀리면 VALIDATION_MALFORMED */
+export function parseRecheckBody(v: unknown): string[] {
+  const o = body(v, ['exclude']);
+  const ex = o.exclude;
+  if (ex === undefined) throw badFormat('exclude');
+  if (!Array.isArray(ex) || ex.length > RECHECK_EXCLUDE_MAX) throw badFormat('exclude');
+  if (ex.some((k) => typeof k !== 'string' || !k || k.length > RECHECK_KEY_MAX || k.includes('\u0000'))) throw badFormat('exclude');
+  if (new Set(ex).size !== ex.length) throw badFormat('exclude', '같은 항목 키가 두 번 있습니다');
+  return ex as string[];
 }
 
 /* ---------- 결재 정책 ---------- */

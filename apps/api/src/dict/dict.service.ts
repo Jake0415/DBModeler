@@ -4,7 +4,7 @@ import { canUser, capTotal, dictUsageSplit } from '@neodb/rules';
 import type { Pool } from 'pg';
 import { baseCtx } from '../auth/guards.js';
 import { DB, POOL, type Db } from '../common/db.provider.js';
-import { loadRulesCtx, pendingForItem, pendingForItems } from '../approvals/approvals.sql.js';
+import { docsVisibleTo, loadRulesCtx, pendingForItem, pendingForItems } from '../approvals/approvals.sql.js';
 import { appliedHistory } from '../approvals/apply.sql.js';
 import { AppError, fail } from '../common/errors.js';
 import { encodeDictCursor, type DictSearchQuery } from './dict.query.js';
@@ -241,7 +241,14 @@ export class DictService {
       // 사용처 = 판정 투영(attr_idx · entity_idx)에서 이 항목을 쓰는 모델 속성 · 엔터티 — 조회 범위(model.view) 밖 시스템은 뺀다(T-P2-G6F11, dict-usage.ts).
       // 이력 = 반영된 결재 문서 항목(최신 먼저 — 끝난 변경만이라 열람 필터 없음, T-P2-203).
       // 진행 중 신청 = 이 항목을 수정 예약한 결재 중 문서(열람 판정 — 못 보면 visible: false, T-P2-202)
-      usages: usage.items, usageTotal: usage.total, usageSplit, history: await appliedHistory(this.db, kind, id), pending: await pendingForItem(this.db, actor, kind, id),
+      usages: usage.items, usageTotal: usage.total, usageSplit, history: await this.historyOf(actor, kind, id), pending: await pendingForItem(this.db, actor, kind, id),
     };
+  }
+
+  /** 이력 + docVisible(F-437 · T-P3-005) — 문서 번호는 그대로, 호출자가 그 결재 문서를 볼 수 있을 때만 링크(결재 상세와 같은 판정) */
+  private async historyOf(actor: Actor, kind: DictKind, id: string) {
+    const rows = await appliedHistory(this.db, kind, id);
+    const seen = await docsVisibleTo(this.db, actor.id, rows.map((r) => r.docId));
+    return rows.map((r) => ({ ...r, docVisible: seen.get(r.docId) === true }));
   }
 }

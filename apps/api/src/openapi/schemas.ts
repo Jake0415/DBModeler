@@ -11,6 +11,7 @@ import { MODEL_VERSIONS_SCHEMAS } from '../model-versions/model-versions-contrac
 import { MODEL_WORK_SCHEMAS } from '../model-versions/model-work-contract.js';
 import { STD_ALIGN_SCHEMAS } from '../std-align/std-align-contract.js';
 import { MODEL_CHECKPOINTS_SCHEMAS } from '../model-checkpoints/model-checkpoints-contract.js';
+import { CLIENT_AUDIT_SCHEMAS } from '../audit/client-audit-contract.js';
 
 /**
  * OpenAPI components/schemas — 요청 · 응답 본문 모양(05 §1: PascalCase 이름 · camelCase 속성 · 없을 수 있는 값은 null 형식).
@@ -227,6 +228,8 @@ export const SCHEMAS = {
   ...STD_ALIGN_SCHEMAS,
   // ---- 작업본 시점 목록 · 조회 · 되돌리기(T-P2-406kb) — 계약 조각 model-checkpoints.openapi.json 그대로(공유 IdempotencyKeyConflict · ModelVersionState는 model-versions 것)
   ...MODEL_CHECKPOINTS_SCHEMAS,
+  // ---- 클라이언트 사건 감사(T-P3-005 · F-642) — 계약 조각 client-audit.openapi.json 그대로
+  ...CLIENT_AUDIT_SCHEMAS,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMAS;

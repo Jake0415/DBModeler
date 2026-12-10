@@ -128,6 +128,14 @@ export const IdempotencyScope = (check: IdempotencyScopeCheck) => SetMetadata(ID
 export const idempotencyScopeCheck = (reflector: Reflector, handler: object): IdempotencyScopeCheck | undefined =>
   reflector.get<IdempotencyScopeCheck | undefined>(IDEMPOTENCY_SCOPE_CHECK, handler as never);
 
+/**
+ * 재생 응답 다시 판정(F-724 · T-P3-005): 저장된 성공 본문을 돌려주기 전에 지금 호출자의 열람 판정을 다시 적용한다(예: 영역 만들기 — 그사이 model.view 범위가 좁아졌으면
+ * 모델에서 나온 칸(ownerName 등)을 지금 판정대로 가린다). 범위 검사(@IdempotencyScope)는 ‘다시 받을 수 있나’, 이것은 ‘받는 본문의 칸’ — 둘 다 차지 · 재생 쪽에서.
+ */
+export type IdempotencyReplayFn = (c: { actor: Actor; moduleRef: ModuleRef; body: unknown }) => Promise<unknown>;
+export const IDEMPOTENCY_REPLAY = 'neodb:idempotencyReplay';
+export const IdempotencyReplay = (fn: IdempotencyReplayFn) => SetMetadata(IDEMPOTENCY_REPLAY, fn);
+
 /** 다시 줄 응답 머리 — 생성 응답이 다는 것만 */
 const REPLAY_HEADERS = ['location', 'etag'] as const;
 
@@ -180,7 +188,8 @@ export class IdempotencyInterceptor implements NestInterceptor {
         if (claim.kind === 'replay') {
           for (const [k, v] of Object.entries(claim.response.headers)) void reply.header(k, v);
           void reply.status(claim.response.status);
-          return of(claim.response.body);
+          const replay = this.reflector.get<IdempotencyReplayFn | undefined>(IDEMPOTENCY_REPLAY, handler as never);
+          return replay ? from(replay({ actor, moduleRef: this.moduleRef, body: claim.response.body })) : of(claim.response.body);
         }
         if (claim.kind === 'conflict') throw duplicate('idempotency_key_reused');
         if (claim.kind === 'in_progress') throw duplicate('idempotency_in_progress');

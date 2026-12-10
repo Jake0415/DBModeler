@@ -1,10 +1,10 @@
 import { and, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { latestApprovalPolicy, schema, type DbTx } from '@neodb/db';
 import {
-  APPR_PART_ACTS, APPR_REVIEW_STEPS, apprActLabel, isApprPartAct, approvalModelFields, parseApprovalModelSubmitMeta, type Actor, type ApprovalModelFields, type ApprHistAct, type ApprItemStatus, type ApprovalDoc, type ApprovalPolicy, type DictItemOp, type DictKind,
+  APPR_PART_ACTS, APPR_REVIEW_STEPS, APPR_UNDO_HIST_ACT, apprActLabel, isApprPartAct, approvalModelFields, parseApprovalModelSubmitMeta, type Actor, type ApprovalModelFields, type ApprHistAct, type ApprItemStatus, type ApprovalDoc, type ApprovalPolicy, type DictItemOp, type DictKind,
   type DocHistoryEntry, type DocType, type LineStep, type Role, type Step,
 } from '@neodb/domain';
-import { canUserSeeDoc, orgPolicyOf, type DocVisibility, type RulesCtx, type VisClause } from '@neodb/rules';
+import { apprLiveHist, canUserSeeDoc, orgPolicyOf, type DocVisibility, type RulesCtx, type VisClause } from '@neodb/rules';
 import { todayStr } from '../auth/session.service.js';
 import type { Db } from '../common/db.provider.js';
 
@@ -28,7 +28,8 @@ const anyOf = (col: SQL | typeof D.type, xs: readonly string[]) => (xs.length ? 
 export function clauseSql(c: VisClause): SQL {
   const parts: SQL[] = [];
   if (c.reqIs !== undefined) parts.push(sql`${D.req} = ${c.reqIs}`);
-  if (c.histHas !== undefined) parts.push(sql`exists (select 1 from ${H} h where h.doc_id = ${D.id} and h.who = ${c.histHas} and h.act = any(${textArr(APPR_PART_ACTS)}))`);
+  // 실행 취소(T-P3-005 · apprLiveHist): undo 한 줄은 그 사람의 승인 · 반려 한 줄을 지운다 — 결재 행위 수 − undo 수 > 0이면 살아 있는 참여
+  if (c.histHas !== undefined) parts.push(sql`(select count(*) filter (where h.act = any(${textArr(APPR_PART_ACTS)})) - count(*) filter (where h.act = ${APPR_UNDO_HIST_ACT}) from ${H} h where h.doc_id = ${D.id} and h.who = ${c.histHas}) > 0`);
   if (c.ccHas !== undefined) parts.push(sql`${c.ccHas} = any(${D.cc})`);
   if (c.types) parts.push(anyOf(sql`${D.type}`, c.types));
   if (c.steps) parts.push(anyOf(sql`${D.step}`, c.steps));
@@ -39,11 +40,20 @@ export function clauseSql(c: VisClause): SQL {
   if (c.reqNot?.length) parts.push(sql`${D.req} <> all(${textArr(c.reqNot)})`);
   for (const l of c.lastApproverNot ?? []) {
     if (!l.ids.length) continue;
-    parts.push(sql`not exists (select 1 from (select h.who, h.for_id from ${H} h where h.doc_id = ${D.id} and h.step = ${l.step} and h.act = 'approve'
+    parts.push(sql`not exists (select 1 from (select h.who, h.for_id from ${H} h where h.doc_id = ${D.id} and h.step = ${l.step} and h.act = 'approve' and ${liveDecisionSql(sql`h`)}
       order by h.at desc, h.id desc limit 1) la where la.who = any(${textArr(l.ids)}) or la.for_id = any(${textArr(l.ids)}))`);
   }
   return parts.length ? sql`(${sql.join(parts, sql` and `)})` : sql`true`;
 }
+
+/** rev를 바꾸는 이력 act — 사용자 결정 · 실행 취소(신청 submit은 rev 1). 결정 뒤 rev = 1 + 그 행까지 이 act 행 수(문서 rev는 이 행들만 올린다 — approvals.service write · undo) */
+export const APPR_REV_ACTS = ['approve', 'reject', 'reject_items', 'withdraw', APPR_UNDO_HIST_ACT] as const;
+/**
+ * 실행 취소되지 않은 결정 행(별칭 a) — 바로 다음 rev 이력 행이 undo가 아니다. 실행 취소는 문서의 마지막 결정만(결정 뒤 rev = 지금 rev) 되돌리므로
+ * 되돌린 결정 바로 다음 rev 행이 늘 그 undo다(@neodb/rules apprLiveHist와 같은 답 — 겹친 실행 취소는 생기지 않는다).
+ */
+export const liveDecisionSql = (a: SQL) =>
+  sql`coalesce((select x.act from ${H} x where x.doc_id = ${a}.doc_id and x.id > ${a}.id and x.act = any(${textArr(APPR_REV_ACTS)}) order by x.id limit 1), '') <> ${APPR_UNDO_HIST_ACT}`;
 
 /** 열람 범위 → WHERE 식(none = 거짓 · 조건 중 하나라도 맞으면 참) */
 export function visibilitySql(v: DocVisibility): SQL {
@@ -104,7 +114,7 @@ export interface DocRow {
   /** 신청 시각을 DB 정밀도(마이크로초) 그대로 — UTC ISO 'YYYY-MM-DDTHH:MI:SS.ffffffZ'(목록 커서 · 대기함 쪽 나눔. Date는 밀리초로 줄어든다) */
   createdUs: string;
 }
-export interface HistRow { docId: string; at: Date; step: Step; act: ApprHistAct | 'submit'; who: string; forId: string | null; self: boolean; why: string; items: string[] }
+export interface HistRow { id?: number; docId: string; at: Date; step: Step; act: ApprHistAct | 'submit'; who: string; forId: string | null; self: boolean; why: string; items: string[] }
 export interface ItemRow {
   key: string; seq: number; kind: DictKind; op: DictItemOp; itemId: string | null; itemVer: number | null; name: string; abbr: string;
   after: Record<string, unknown> | null; before: Record<string, unknown> | null; dep: string[]; status: ApprItemStatus; rejectWhy: string | null;
@@ -126,7 +136,7 @@ export async function loadDoc(db: Q, id: string, forUpdate = false): Promise<Doc
 export async function loadHist(db: Q, ids: readonly string[]): Promise<Map<string, HistRow[]>> {
   const out = new Map<string, HistRow[]>(ids.map((i) => [i, []]));
   if (!ids.length) return out;
-  const rows = await db.select({ docId: H.docId, at: H.at, step: H.step, act: H.act, who: H.who, forId: H.forId, self: H.self, why: H.why, items: H.items })
+  const rows = await db.select({ id: H.id, docId: H.docId, at: H.at, step: H.step, act: H.act, who: H.who, forId: H.forId, self: H.self, why: H.why, items: H.items })
     .from(H).where(inArray(H.docId, [...ids])).orderBy(H.at, H.id);
   for (const r of rows) out.get(r.docId)!.push(r as HistRow);
   return out;
@@ -158,7 +168,8 @@ export const toApprovalDoc = (d: DocRow, hist: readonly HistRow[]): ApprovalDoc 
   id: d.id, type: d.type, step: d.step, req: d.req, cc: [...d.cc], line: [...d.line],
   ...(d.area ? { area: d.area } : {}),
   ...(d.systemCode ? { sysAt: { code: d.systemCode } } : {}),
-  hist: hist.filter((h) => isApprPartAct(h.act)).map(histEntry),
+  // 실행 취소한 결정(undo 행과 되돌린 승인 · 반려)은 판정에서 뺀다(@neodb/rules apprLiveHist — T-P3-005)
+  hist: apprLiveHist(hist.map((h) => ({ ...h, whoId: h.who }))).filter((h) => isApprPartAct(h.act)).map(histEntry),
 });
 
 /** 목록 정렬 — 신청 시각 최신 → 신청번호 큰 것. 커서 = 그 페이지 마지막 (시각 — 마이크로초 그대로(createdUs), 번호). 키셋 비교도 (시각, 번호) */
@@ -237,9 +248,25 @@ export async function docCounts(db: Q, ids: readonly string[]): Promise<Map<stri
   return out;
 }
 
+/**
+ * 목록 docVisible(F-437 · F-741 · T-P3-005): 문서 번호마다 호출자가 그 결재 문서를 열람할 수 있나(@neodb/rules canUserSeeDoc — 결재 상세와 같은 판정 · 지금 DB의 계정).
+ * 번호는 그대로 보이고(F-437 판정 ‘번호만 허용’) 링크 여부만 이것으로. 없는 문서 · 계정 행 없음 = false. 판정 입력은 한 번만 읽는다.
+ */
+export async function docsVisibleTo(db: Q, viewerId: string, ids: readonly (string | null | undefined)[]): Promise<Map<string, boolean>> {
+  const uniq = [...new Set(ids.filter((x): x is string => !!x))];
+  const out = new Map<string, boolean>(uniq.map((i) => [i, false]));
+  if (!uniq.length) return out;
+  const [{ ctx, users }, docs, hist] = await Promise.all([loadRulesCtx(db), db.select(DOC_COLS).from(D).where(inArray(D.id, uniq)), loadHist(db, uniq)]);
+  const me = users.get(viewerId);
+  for (const d of docs as DocRow[]) out.set(d.id, !!me && canUserSeeDoc(ctx, me, toApprovalDoc(d, hist.get(d.id) ?? [])));
+  return out;
+}
+
 /** 이 계정이 처리한 문서가 하나라도 있는지(ApprovalPage.handledAny — 결재 행위 행 APPR_PART_ACTS만, 대리 처리는 실제 처리한 사람 who) — EXISTS 한 번 */
 export async function handledAnyOf(db: Q, userId: string): Promise<boolean> {
-  const r = await db.execute(sql`select exists (select 1 from appr.doc_history h where h.who = ${userId} and h.act = any(${textArr(APPR_PART_ACTS)})) as any`);
+  // 실행 취소(T-P3-005): 문서마다 결재 행위 수 − undo 수 > 0인 문서가 있을 때만
+  const r = await db.execute(sql`select exists (select 1 from appr.doc_history h where h.who = ${userId} group by h.doc_id
+    having count(*) filter (where h.act = any(${textArr(APPR_PART_ACTS)})) > count(*) filter (where h.act = ${APPR_UNDO_HIST_ACT})) as any`);
   return rowsOf<{ any: boolean }>(r)[0]?.any === true;
 }
 

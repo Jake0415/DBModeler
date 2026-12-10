@@ -100,7 +100,7 @@ export const APPROVALS_SCHEMAS = {
         "type": "string",
         // 이력 act 값 목록 = 신청 submit + @neodb/domain APPR_HIST_ACTS(단일 출처 — T-P2-605a)
         "enum": ["submit", ...APPR_HIST_ACTS],
-        "description": "이력 act. submit = 신청, approve · reject · reject_items · withdraw · recheck_fail = 사용자 요청 행위(전이표). 서버가 남기는 이력(요청 act로는 받지 않음 — T-P2-605a): attach_final = 자기 승인으로 최종 단계를 붙임 — 그 자기 승인 승인과 같은 트랜잭션, step da · who = 승인자 · why = 자기 승인한 문서는 최종 승인을 거칩니다(R-02) · label 자기 승인 — 최종 승인 단계 추가(F-438). biz_unassigned = 업무 검토 단계로 넘어갔는데 결재할 수 있는 할당자(approversFor biz)가 0명 — 그 전이와 같은 트랜잭션, step biz · who = 그 전이를 만든 승인자 · label 업무 검토 담당자 없음 — 할당 필요(FB-7). final_unassigned = 최종 승인 단계로 넘어갔는데 결재할 수 있는 사람(approversFor final)이 0명 — 그 전이를 만든 승인과 같은 트랜잭션, step final · who = 그 승인자 · label 최종 승인 담당자 없음 — 담당 지정 필요(목업 approvals.html 917줄, BH-approvals-118 · T-P2-G6F15). comment = 의견(POST /approvals/{id}/comments — 결재에 영향 없음: 단계 · 상태 · rev를 바꾸지 않는다. step = 그때 문서 단계 · who = 쓴 사람 · why = 의견 글 · label 의견, 목업 699 · 731줄, BH-approvals-090). act comment 행은 상세 · 목록의 결재 참여(열람) 판정과 ‘처리함’ 목록에서 세지 않는다 — 참여로 세는 행은 @neodb/domain APPR_PART_ACTS(approve · reject · reject_items · withdraw · recheck_fail)뿐이다(신청 submit · 서버 이력 attach_final · biz_unassigned · final_unassigned도 세지 않는다). 서버는 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)에 넣는 이력(ApprovalDoc.hist)과 목록 SQL의 ‘이미 처리한 사람’ 조건을 이 묶음의 행으로만 만든다(목업: 의견은 d.comments에 따로 두고 열람 판정은 d.hist만 본다 — approvals.html 699 · 773줄, app.js 1679줄)."
+        "description": "이력 act. submit = 신청, approve · reject · reject_items · withdraw · recheck_fail = 사용자 요청 행위(전이표). 서버가 남기는 이력(요청 act로는 받지 않음 — T-P2-605a): attach_final = 자기 승인으로 최종 단계를 붙임 — 그 자기 승인 승인과 같은 트랜잭션, step da · who = 승인자 · why = 자기 승인한 문서는 최종 승인을 거칩니다(R-02) · label 자기 승인 — 최종 승인 단계 추가(F-438). biz_unassigned = 업무 검토 단계로 넘어갔는데 결재할 수 있는 할당자(approversFor biz)가 0명 — 그 전이와 같은 트랜잭션, step biz · who = 그 전이를 만든 승인자 · label 업무 검토 담당자 없음 — 할당 필요(FB-7). final_unassigned = 최종 승인 단계로 넘어갔는데 결재할 수 있는 사람(approversFor final)이 0명 — 그 전이를 만든 승인과 같은 트랜잭션, step final · who = 그 승인자 · label 최종 승인 담당자 없음 — 담당 지정 필요(목업 approvals.html 917줄, BH-approvals-118 · T-P2-G6F15). comment = 의견(POST /approvals/{id}/comments — 결재에 영향 없음: 단계 · 상태 · rev를 바꾸지 않는다. step = 그때 문서 단계 · who = 쓴 사람 · why = 의견 글 · label 의견, 목업 699 · 731줄, BH-approvals-090). act comment 행은 상세 · 목록의 결재 참여(열람) 판정과 ‘처리함’ 목록에서 세지 않는다 — 참여로 세는 행은 @neodb/domain APPR_PART_ACTS(approve · reject · reject_items · withdraw · recheck_fail)뿐이다(신청 submit · 서버 이력 attach_final · biz_unassigned · final_unassigned도 세지 않는다). 서버는 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)에 넣는 이력(ApprovalDoc.hist)과 목록 SQL의 ‘이미 처리한 사람’ 조건을 이 묶음의 행으로만 만든다(목업: 의견은 d.comments에 따로 두고 열람 판정은 d.hist만 본다 — approvals.html 699 · 773줄, app.js 1679줄). · undo = 처리 [실행 취소](T-P3-004 — why = 되돌린 결정 문구, 되돌린 결정 행은 그대로 남는다)"
       },
       "label": {
         "type": "string",
@@ -289,6 +289,17 @@ export const APPROVALS_SCHEMAS = {
         "type": "integer",
         "minimum": 0,
         "description": "건수(목록 ‘건수’ 열 — 목업 approvals.html 272줄 d.n, BH-approvals-023). 사전 문서 = 신청 항목 수(항목별 반려 포함). 모델 문서 = 제출 모델의 엔터티 수(목업 model.html 1524줄 n: E.length — 제출 사본에서 센다, 지운 엔터티 제외. 제출 사본이 없는 옛 문서는 0). 변경 수는 diffCount를 쓴다(TPG6F15-06). 선택 칸(T-P2-G6F15)"
+      },
+      "batch": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ApprovalBatchRef"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "엑셀 일괄 문서면 묶음(선택 칸 — 없거나 null이면 바구니 문서)"
       }
     }
   },
@@ -544,6 +555,17 @@ export const APPROVALS_SCHEMAS = {
         ],
         "minimum": 1,
         "description": "신청 시점 검수 기준 판(‘검수 기준: 신청 시점 vA · 현재 vB’ — BH-approvals-081 · 086). 모델 문서 = 제출 사본의 판(model.snapshots.check_ver — check.rulesVer와 같은 값, 0009 이전 문서는 null). 사전 문서는 신청 시점 판을 저장하는 자리가 아직 없어 이 칸을 싣지 않는다(화면 ‘신청 시점 기록 없음’ — 검수 기준 저장 표는 P4, 그때 채운다). 선택 칸(T-P2-G6F15)"
+      },
+      "batch": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ApprovalBatchRef"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "엑셀 일괄 문서면 묶음(선택 칸 — 없거나 null이면 바구니 문서)"
       }
     }
   },
@@ -631,11 +653,123 @@ export const APPROVALS_SCHEMAS = {
         "description": "이름 · 약어 한쪽만 중복일 때 허용 사유(MD-01 📝)"
       },
       "after": {
-        "type": "object",
-        "additionalProperties": true,
-        "description": "신청 값(영문명 · 설명 · 이음동의어 · 금칙어 · 타입 등 — 신청 검사가 본다, 키 = 사전 상세와 같은 camelCase). 반영 칸 표 = @neodb/rules DICT_AFTER_FIELDS(신청 검사 · 반영이 같은 표 — 표에 없는 키는 반영하지 않는다), 칸 형식 = dictAfterProblems(정수 칸은 0 ~ 2147483647 — F-402). 적용 범위(BH-dictionary-069 · 105 · 118, D-073 · F-693 · F-801): 다섯 종류 모두(단어 · 용어 · 엔터티 용어 · 도메인 · 코드) scope(common | system) · targetSystem(시스템 코드 — system이면 필수, common이면 null)을 싣는다 — 각 표의 scope · target_system(0022)에 반영된다. 최종 값 = @neodb/rules finalDictScope(빈 값 → 신규 common · 변경은 원본), 판정 = dictScopeProblems(신청 · 반영 같은 함수 — F-414). 도메인은 groupId · classId(도메인 그룹 · 분류 id — F-398)도 반영 칸이다."
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/DictAfterWord"
+          },
+          {
+            "$ref": "#/components/schemas/DictAfterDomain"
+          },
+          {
+            "$ref": "#/components/schemas/DictAfterTerm"
+          },
+          {
+            "$ref": "#/components/schemas/DictAfterEntityTerm"
+          },
+          {
+            "$ref": "#/components/schemas/DictAfterCode"
+          }
+        ],
+        "description": "신청 값(영문명 · 설명 · 이음동의어 · 금칙어 · 타입 등 — 신청 검사가 본다, 키 = 사전 상세와 같은 camelCase). 반영 칸 표 = @neodb/rules DICT_AFTER_FIELDS(신청 검사 · 반영이 같은 표 — 표에 없는 키는 반영하지 않는다), 칸 형식 = dictAfterProblems(정수 칸은 0 ~ 2147483647 — F-402). 적용 범위(BH-dictionary-069 · 105 · 118, D-073 · F-693 · F-801): 다섯 종류 모두(단어 · 용어 · 엔터티 용어 · 도메인 · 코드) scope(common | system) · targetSystem(시스템 코드 — system이면 필수, common이면 null)을 싣는다 — 각 표의 scope · target_system(0022)에 반영된다. 최종 값 = @neodb/rules finalDictScope(빈 값 → 신규 common · 변경은 원본), 판정 = dictScopeProblems(신청 · 반영 같은 함수 — F-414). 도메인은 groupId · classId(도메인 그룹 · 분류 id — F-398)도 반영 칸이다. 종류별 칸 · 형식(F-387 · T-P3-004): kind에 맞는 DictAfter* 스키마(allOf if/then — 다른 종류의 칸은 그 종류에서 보지 않는다)."
       }
-    }
+    },
+    "allOf": [
+      {
+        "if": {
+          "properties": {
+            "kind": {
+              "const": "word"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        "then": {
+          "properties": {
+            "after": {
+              "$ref": "#/components/schemas/DictAfterWord"
+            }
+          }
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "kind": {
+              "const": "domain"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        "then": {
+          "properties": {
+            "after": {
+              "$ref": "#/components/schemas/DictAfterDomain"
+            }
+          }
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "kind": {
+              "const": "term"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        "then": {
+          "properties": {
+            "after": {
+              "$ref": "#/components/schemas/DictAfterTerm"
+            }
+          }
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "kind": {
+              "const": "entity-term"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        "then": {
+          "properties": {
+            "after": {
+              "$ref": "#/components/schemas/DictAfterEntityTerm"
+            }
+          }
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "kind": {
+              "const": "code"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        "then": {
+          "properties": {
+            "after": {
+              "$ref": "#/components/schemas/DictAfterCode"
+            }
+          }
+        }
+      }
+    ]
   },
   "ApprovalCreate": {
     "type": "object",
@@ -943,25 +1077,6 @@ export const APPROVALS_SCHEMAS = {
         "std",
         "name"
       ]
-    }
-  },
-  "ApprovalModelCheckCount": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-      "block",
-      "warn"
-    ],
-    "description": "묶음 하나의 신청 시점 수 — 막음 · 경고",
-    "properties": {
-      "block": {
-        "type": "integer",
-        "minimum": 0
-      },
-      "warn": {
-        "type": "integer",
-        "minimum": 0
-      }
     }
   },
   "ApprovalExItem": {
@@ -1383,6 +1498,511 @@ export const APPROVALS_SCHEMAS = {
         "description": "의견(1 ~ 200자 — 목업 approvals.html 732줄 maxlength 200). 서버는 앞뒤 공백을 뺀 글을 저장한다 — 공백만이면 빈 값(400 VALIDATION_REQUIRED_INPUT · field text). 판정 = @neodb/domain apprCommentText"
       }
     }
+  },
+  "ApprovalModelCheckCount": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "block",
+      "warn"
+    ],
+    "description": "묶음 하나의 신청 시점 수 — 막음 · 경고",
+    "properties": {
+      "block": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "warn": {
+        "type": "integer",
+        "minimum": 0
+      }
+    }
+  },
+  "ApprovalBatchRef": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "no",
+      "part",
+      "kind",
+      "fileName",
+      "sub"
+    ],
+    "description": "엑셀 일괄 문서(T-P3-101 · appr.documents.batch_id) — 결재함 표시 · 업로드 이력 연결 · 행 숫자(domain DictBatchDocSub — 결과 화면 · 알림과 같은 값). 바구니 문서는 batch 칸이 null",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "no": {
+        "type": "string",
+        "pattern": "^UP-\\d{4}-\\d{4,}$"
+      },
+      "part": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "word",
+          "domain",
+          "term",
+          "code"
+        ]
+      },
+      "fileName": {
+        "type": "string"
+      },
+      "sub": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "new",
+          "chg",
+          "pick",
+          "conflict",
+          "unuse",
+          "hold",
+          "ex"
+        ],
+        "properties": {
+          "new": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "chg": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pick": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "conflict": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unuse": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hold": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ex": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  },
+  "ApprovalRecheckBody": {
+    "type": "object",
+    "required": [
+      "exclude"
+    ],
+    "additionalProperties": false,
+    "description": "반려 표시 재검사 요청(F-828) — 검사에서 뺄 항목 키(화면의 반려 · 반려 표시 항목)",
+    "properties": {
+      "exclude": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "uniqueItems": true,
+        "maxItems": 1000,
+        "description": "뺄 항목 키(ApprovalItem.key) — 빈 배열 = 반려되지 않은 항목 전부"
+      }
+    }
+  },
+  "DictAfterWord": {
+    "type": "object",
+    "additionalProperties": true,
+    "description": "word 신청 값(F-387 · T-P3-004) — 반영 칸 = @neodb/rules DICT_AFTER_FIELDS['word'](신청 검사 · 반영이 같은 표 · 같은 형식 dictAfterProblems). 표 밖 키는 반영하지 않는다(받아도 무시 — 옛 화면 호환으로 거부하지 않음).",
+    "properties": {
+      "eng": {
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      },
+      "synonyms": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "forbidden": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "scope": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^\\s*(common|system)?\\s*$",
+        "description": "적용 범위 — 'common' · 'system' · 빈 값 · null(최종 값 = @neodb/rules finalDictScope)"
+      },
+      "targetSystem": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "isFormat": {
+        "type": "boolean"
+      },
+      "entityWord": {
+        "type": "boolean"
+      },
+      "entitySuffix": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "dupReason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "name": {
+        "type": "string",
+        "description": "변경: 바뀐 이름"
+      },
+      "abbr": {
+        "type": "string",
+        "description": "변경: 바뀐 영문약어"
+      },
+      "why": {
+        "type": "string",
+        "description": "미사용 · 삭제 사유 메모(반영 칸 아님)"
+      }
+    }
+  },
+  "DictAfterDomain": {
+    "type": "object",
+    "additionalProperties": true,
+    "description": "domain 신청 값(F-387 · T-P3-004) — 반영 칸 = @neodb/rules DICT_AFTER_FIELDS['domain'](신청 검사 · 반영이 같은 표 · 같은 형식 dictAfterProblems). 표 밖 키는 반영하지 않는다(받아도 무시 — 옛 화면 호환으로 거부하지 않음).",
+    "properties": {
+      "eng": {
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      },
+      "synonyms": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "forbidden": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "scope": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^\\s*(common|system)?\\s*$",
+        "description": "적용 범위 — 'common' · 'system' · 빈 값 · null(최종 값 = @neodb/rules finalDictScope)"
+      },
+      "targetSystem": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "groupId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "classId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "dataType": {
+        "type": "string"
+      },
+      "length": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 0,
+        "maximum": 2147483647
+      },
+      "scale": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 0,
+        "maximum": 2147483647
+      },
+      "unit": {
+        "type": "string"
+      },
+      "allowed": {
+        "type": "string"
+      },
+      "storeFmt": {
+        "type": "string"
+      },
+      "showFmt": {
+        "type": "string"
+      },
+      "personal": {
+        "type": "boolean"
+      },
+      "protectLevel": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "encrypted": {
+        "type": "boolean"
+      },
+      "encryptMethod": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "name": {
+        "type": "string",
+        "description": "변경: 바뀐 이름"
+      },
+      "abbr": {
+        "type": "string",
+        "description": "변경: 바뀐 영문약어"
+      },
+      "why": {
+        "type": "string",
+        "description": "미사용 · 삭제 사유 메모(반영 칸 아님)"
+      }
+    }
+  },
+  "DictAfterTerm": {
+    "type": "object",
+    "additionalProperties": true,
+    "description": "term 신청 값(F-387 · T-P3-004) — 반영 칸 = @neodb/rules DICT_AFTER_FIELDS['term'](신청 검사 · 반영이 같은 표 · 같은 형식 dictAfterProblems). 표 밖 키는 반영하지 않는다(받아도 무시 — 옛 화면 호환으로 거부하지 않음).",
+    "properties": {
+      "eng": {
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      },
+      "synonyms": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "forbidden": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "scope": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^\\s*(common|system)?\\s*$",
+        "description": "적용 범위 — 'common' · 'system' · 빈 값 · null(최종 값 = @neodb/rules finalDictScope)"
+      },
+      "targetSystem": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "allowed": {
+        "type": "string"
+      },
+      "storeFmt": {
+        "type": "string"
+      },
+      "showFmt": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string",
+        "description": "변경: 바뀐 이름"
+      },
+      "abbr": {
+        "type": "string",
+        "description": "변경: 바뀐 영문약어"
+      },
+      "why": {
+        "type": "string",
+        "description": "미사용 · 삭제 사유 메모(반영 칸 아님)"
+      },
+      "dom": {
+        "type": "string",
+        "description": "도메인 이름(참조 — 서버가 따로 푼다)"
+      },
+      "parts": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "DictAfterEntityTerm": {
+    "type": "object",
+    "additionalProperties": true,
+    "description": "entity-term 신청 값(F-387 · T-P3-004) — 반영 칸 = @neodb/rules DICT_AFTER_FIELDS['entity-term'](신청 검사 · 반영이 같은 표 · 같은 형식 dictAfterProblems). 표 밖 키는 반영하지 않는다(받아도 무시 — 옛 화면 호환으로 거부하지 않음).",
+    "properties": {
+      "eng": {
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      },
+      "synonyms": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "forbidden": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "scope": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^\\s*(common|system)?\\s*$",
+        "description": "적용 범위 — 'common' · 'system' · 빈 값 · null(최종 값 = @neodb/rules finalDictScope)"
+      },
+      "targetSystem": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "name": {
+        "type": "string",
+        "description": "변경: 바뀐 이름"
+      },
+      "abbr": {
+        "type": "string",
+        "description": "변경: 바뀐 영문약어"
+      },
+      "why": {
+        "type": "string",
+        "description": "미사용 · 삭제 사유 메모(반영 칸 아님)"
+      },
+      "parts": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "DictAfterCode": {
+    "type": "object",
+    "additionalProperties": true,
+    "description": "code 신청 값(F-387 · T-P3-004) — 반영 칸 = @neodb/rules DICT_AFTER_FIELDS['code'](신청 검사 · 반영이 같은 표 · 같은 형식 dictAfterProblems). 표 밖 키는 반영하지 않는다(받아도 무시 — 옛 화면 호환으로 거부하지 않음).",
+    "properties": {
+      "eng": {
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      },
+      "synonyms": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "forbidden": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "scope": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^\\s*(common|system)?\\s*$",
+        "description": "적용 범위 — 'common' · 'system' · 빈 값 · null(최종 값 = @neodb/rules finalDictScope)"
+      },
+      "targetSystem": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "structure": {
+        "type": "string",
+        "enum": [
+          "flat",
+          "tree"
+        ]
+      },
+      "codeType": {
+        "type": "string"
+      },
+      "orgName": {
+        "type": "string"
+      },
+      "allowedRaw": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string",
+        "description": "변경: 바뀐 이름"
+      },
+      "abbr": {
+        "type": "string",
+        "description": "변경: 바뀐 영문약어"
+      },
+      "why": {
+        "type": "string",
+        "description": "미사용 · 삭제 사유 메모(반영 칸 아님)"
+      },
+      "values": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "description": "코드값(참조 — 서버가 따로 푼다)"
+      }
+    }
   }
 } as const;
 
@@ -1400,6 +2020,18 @@ export const APPROVALS_OPS = {
           "maxLength": 128
         },
         "description": "같은 제출 재시도를 한 번만 처리하는 키"
+      },
+      "X-NeoDB-Actor": {
+        "name": "X-NeoDB-Actor",
+        "in": "header",
+        "required": true,
+        "description": "행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[!-~]+$"
+        }
       }
     }
   },
@@ -1500,6 +2132,18 @@ export const APPROVALS_OPS = {
           "type": "string"
         },
         "description": "읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION"
+      },
+      "X-NeoDB-Actor": {
+        "name": "X-NeoDB-Actor",
+        "in": "header",
+        "required": true,
+        "description": "행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[!-~]+$"
+        }
       }
     }
   },
@@ -1526,6 +2170,18 @@ export const APPROVALS_OPS = {
           "type": "string"
         },
         "description": "읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION"
+      },
+      "X-NeoDB-Actor": {
+        "name": "X-NeoDB-Actor",
+        "in": "header",
+        "required": true,
+        "description": "행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[!-~]+$"
+        }
       }
     }
   },
@@ -1552,6 +2208,18 @@ export const APPROVALS_OPS = {
           "type": "string"
         },
         "description": "읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION"
+      },
+      "X-NeoDB-Actor": {
+        "name": "X-NeoDB-Actor",
+        "in": "header",
+        "required": true,
+        "description": "행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[!-~]+$"
+        }
       }
     }
   },
@@ -1578,6 +2246,18 @@ export const APPROVALS_OPS = {
           "type": "string"
         },
         "description": "읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION"
+      },
+      "X-NeoDB-Actor": {
+        "name": "X-NeoDB-Actor",
+        "in": "header",
+        "required": true,
+        "description": "행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[!-~]+$"
+        }
       }
     }
   },
@@ -1595,6 +2275,18 @@ export const APPROVALS_OPS = {
           "maxLength": 64
         },
         "description": "신청번호"
+      },
+      "X-NeoDB-Actor": {
+        "name": "X-NeoDB-Actor",
+        "in": "header",
+        "required": true,
+        "description": "행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[!-~]+$"
+        }
       }
     }
   },
@@ -1615,6 +2307,85 @@ export const APPROVALS_OPS = {
           "type": "string"
         },
         "description": "읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION"
+      },
+      "X-NeoDB-Actor": {
+        "name": "X-NeoDB-Actor",
+        "in": "header",
+        "required": true,
+        "description": "행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[!-~]+$"
+        }
+      }
+    }
+  },
+  "approvalsUndo": {
+    "summary": "처리 [실행 취소] — 내가 방금 한 승인 · 반려를 결정 전 단계로 되돌린다(BH-approvals-131 · 132)",
+    "description": "대기함에서 승인 · 반려한 직후 알림의 [실행 취소](목업 approvals.html 827 ~ 837 · 948 ~ 958줄). 판정은 @neodb/rules apprUndo — 순서: 되돌릴 결정 없음(이 문서의 마지막 사용자 결정이 승인 · 반려가 아님 — 항목별 반려 · 회수 · 재검사 실패는 되돌리지 않는다) 409 CONFLICT_STATE → 그 결정을 한 사람이 아님 403 FORBIDDEN → 이후에 다른 결재를 처리함(그 사람의 더 늦은 결정 이력이 있음 — 목업 832줄) 409 CONFLICT_STATE → 그사이 바뀜(If-Match ≠ 지금 rev · 결정 뒤 rev ≠ 지금 rev — 목업 834줄) 409 CONFLICT_STALE_REVISION → 결정 뒤 APPR_UNDO_WINDOW_SEC(5분) 지남 409 CONFLICT_STATE → 최종 승인으로 반영된 문서(done — 사전 반영 · 모델 확정은 되돌리지 않는다) 409 CONFLICT_STATE. 문구 = @neodb/domain APPR_UNDO_MSG(화면은 받은 message를 알림으로 보인다). 실행(T-P3-005): 같은 트랜잭션에서 UPDATE … WHERE id = $1 AND rev = $expected → 단계 = 결정 단계 · rev + 1 · 이력 undo 한 줄(step = 돌아간 단계 · who = 나 · why = 되돌린 결정 문구 — 지운 행 없음) · 효과(apprUndo effects): 승인 = 알림(자기 승인으로 붙인 최종 단계면 line.detach_final), 사전 반려 = reservations.restore(예약 다시 잡기 — 그사이 다른 신청이 잡았으면 409 CONFLICT_STALE_REVISION · 롤백), 모델 반려 = model.version_review(버전 edit → review — 그사이 버전이 바뀌었으면 409 CONFLICT_STALE_REVISION · 롤백) · 감사(act ‘결재 실행 취소’). 판정에 쓰는 이력(열람 onLine · 단계 승인자 daIds · bizIds · 처리함)은 @neodb/rules apprLiveHist로 undo 행과 되돌린 결정 행을 뺀다. 화면 처리 이력은 전체를 보인다. 볼 수 없는 문서는 404 NOT_FOUND(결재와 같은 열람 판정).",
+    "params": {
+      "id": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "description": "신청번호"
+      },
+      "If-Match": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION"
+      },
+      "X-NeoDB-Actor": {
+        "name": "X-NeoDB-Actor",
+        "in": "header",
+        "required": true,
+        "description": "행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[!-~]+$"
+        }
+      }
+    }
+  },
+  "approvalsRecheck": {
+    "summary": "반려 표시 재검사 — 제외 항목(반려 · 반려 표시)을 뺀 나머지 항목을 지금 사전 기준으로 다시 검사(F-828)",
+    "description": "결재함 상세의 검사 결과 탭 · 요약 줄 ‘검사 실패 n건’ · 항목 거르기 ‘검사 실패’(목업 approvals.html withMarks · checkDictDoc). 화면이 사전 상세를 따로 읽어 신청 값을 다시 만들던 것(checkPort — 지금 도메인 조회)을 서버로 옮긴다: 서버가 문서 항목의 원본(사전 지금 값) + 변경 칸(신청 after)을 합쳐 판정한다 — 승인 때 재검사(apply-recheck)와 같은 판정 · 문구, 결과 꼴은 상세 조회 재검사(ApprovalDetail.recheck)와 같은 ApprovalRecheckDict. 검사할 항목 = @neodb/rules apprRecheckKeys(반려되지 않고 exclude에 없는 항목, 문서 순서) — exclude에 문서에 없는 키가 있으면 400 VALIDATION_FORMAT(field exclude). 이미 반려된 항목 키를 넣어도 된다. exclude가 비면 상세 조회 재검사와 같다. 사전 문서 · 진행 중만(모델 문서 · 끝난 문서는 409 CONFLICT_STATE). 읽기 전용(저장 · 감사 · 이력 없음) — 본문이 있어 POST. 볼 수 없는 문서는 404 NOT_FOUND(결재 상세와 같은 열람 판정).",
+    "params": {
+      "id": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "description": "신청번호"
+      },
+      "X-NeoDB-Actor": {
+        "name": "X-NeoDB-Actor",
+        "in": "header",
+        "required": true,
+        "description": "행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[!-~]+$"
+        }
       }
     }
   }

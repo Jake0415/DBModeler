@@ -30,8 +30,9 @@ describe('[T-P2-G6F16] 결재 참여 판정(APPR_PART_ACTS)', () => {
 
   it('[BH-approvals-090][TPG6F15-01] 목록 SQL의 ‘이미 처리한 사람’ 조건도 같은 묶음의 act만', () => {
     const q = render(clauseSql({ histHas: 'u1' }));
-    expect(q.sql).toMatch(/h\.who = \$1 and h\.act = any\(/);
-    expect(q.params).toEqual(['u1', ...APPR_PART_ACTS]);
+    // 실행 취소(T-P3-005): 결재 행위 수 − undo 수 > 0 — 세는 act는 같은 묶음(APPR_PART_ACTS)만
+    expect(q.sql).toMatch(/count\(\*\) filter \(where h\.act = any\(array\[.*\]::text\[\]\)\) - count\(\*\) filter \(where h\.act = \$\d+\) from "appr"\."doc_history" h where h\.doc_id = .* and h\.who = \$\d+\) > 0/);
+    expect(q.params).toEqual([...APPR_PART_ACTS, 'undo', 'u1']);
   });
 });
 
