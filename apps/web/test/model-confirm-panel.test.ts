@@ -421,6 +421,22 @@ describe('회수(MO — #mo-wd)', () => {
       snapshots: [{ snap: snapshot({ meta: meta({ ver: 4, id: 'aaaaaaaa-1f0e-4d9c-8b7a-000000000004' }), kind: 'review', docId: 'AP-2026-0031' }) }],
       docs: [{ doc: modelDoc({ id: 'AP-2026-0031', req: 'tmod', rev: 2, actions: { approve: false, reject: false, rejectItems: false, withdraw: true } }), visible: true }],
     });
+  it('[F-764][MS-model-4][BH-model-434] 예시 화면 — 내 신청이라도 [회수]를 눌러도 회수 창 없음 · 이유 안내 · approvalsWithdraw 요청 0건', async () => {
+    const f = REVIEW();
+    await open('tmod', f, { host: { demo: true } });
+    await waitFor(() => expect(btn()?.textContent).toBe('회수'));
+    expect(btn()!.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(btn()!);
+    await settle();
+    expect($('#mo-wd')).toBeNull();
+    expect(toastText()).toContain('예시 화면에서는 회수할 수 없습니다');
+    // Enter 키로 눌러도 같다
+    fireEvent.keyDown(btn()!, { key: 'Enter' });
+    fireEvent.click(btn()!);
+    await settle();
+    expect($('#mo-wd')).toBeNull();
+    expect(sentOf(f, 'POST', '/api/v1/approvals/AP-2026-0031/withdraw')).toHaveLength(0);
+  });
   it('[BH-model-058][BH-model-365][BH-model-366][BH-model-367] [회수] → 창 문구 · 사유 빔 비활성 → If-Match rev → 알림 · 다시 편집', async () => {
     const f = REVIEW();
     await open('tmod', f);

@@ -1284,7 +1284,7 @@ describe('G6F17 — 끄는 도중 범위가 한 번이라도 바뀌면 그 끌�
     expect(viewPos(control, 'all', 'e-ord')).toMatchObject({ x: 400, y: 40 });
     await nextDragSaves(control, z);
   });
-  it('[F-714][BH-model-140] 메모를 끄는 중 물리로 바꿨다 통합으로 돌아와 놓음: 쓰기 0회 · 메모 자리 그대로', async () => {
+  it('[F-714][F-727][BH-model-140] 메모를 끄는 중 물리로 바꿨다 통합으로 돌아와 놓음: 쓰기 0회 · 메모 자리 그대로 · 다시 끌면 정상 저장', async () => {
     const { control } = await openA();
     await waitFor(() => expect($('#m-m-1 .mh')).toBeTruthy());
     const z = vpOf().zoom;
@@ -1300,5 +1300,14 @@ describe('G6F17 — 끄는 도중 범위가 한 번이라도 바뀌면 그 끌�
     });
     expect(n.writes).toBe(0);
     expect(memoPos(control, 'm-1')).toMatchObject({ x: 40, y: 400 });
+    // [F-727 ②] 취소 뒤 같은 메모를 다시 끌면 정상 저장 — 쓰기가 있고 통합 배율(1.5 · 1.2)을 되돌린 논리 좌표로
+    const m = countWrites(control);
+    act(() => {
+      fireEvent.pointerDown($('#m-m-1 .mh')!, { button: 0, clientX: 0, clientY: 0 });
+      fireEvent.pointerMove(window, { clientX: 60 * z, clientY: 96 * z });
+      fireEvent.pointerUp(window);
+    });
+    expect(m.writes).toBeGreaterThan(0);
+    expect(memoPos(control, 'm-1')).toMatchObject({ x: 80, y: 480 });
   });
 });
