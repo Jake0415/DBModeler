@@ -6,11 +6,11 @@
 // 멱등: 같은 행이 다시 와도 이미 풀린 보류는 다시 보지 않는다. 알림 보내기는 알림 계약 뒤(followups).
 import { sql } from 'drizzle-orm';
 import type { Db } from '@neodb/db';
-import { APPR_REVIEW_STEPS } from '@neodb/domain';
-import { classifyDictRow, type DictBatchKindR, type DictRowStateR } from '@neodb/rules';
+import { APPR_REVIEW_STEPS, DICT_ROW_FIELDS } from '@neodb/domain';
+import { classifyDictRow, packThree, type DictBatchKindR, type DictRowStateR } from '@neodb/rules';
 import type { OutboxHandler } from './outbox.js';
 import { loadDictBatchEnvSnapshot } from './dict-batch-ctx.js';
-import { rowDictFor, storedRowInput } from './dict-batch-judge.js';
+import { colOf, rowDictFor, storedRowInput } from './dict-batch-judge.js';
 
 const rowsOf = <T>(r: { rows: unknown[] }) => r.rows as T[];
 const HELD = new Set<DictRowStateR>(['waitDiff', 'pre']);
@@ -58,10 +58,14 @@ async function releaseBatch(db: Db, docId: string, batchId: string, out: Release
       for (const r of rows) {
         const input = storedRowInput(b.kind, r, env, baseOf);
         const j = classifyDictRow(input, { ...env.ctx, dict: rowDictFor(env.index, input) });
+        const three = packThree(j);
+        const vals = j.values as Record<string, string | undefined>;
+        // 판정 뒤 값(약어 · 병합 값)을 모두 — 병합 기록(three)과 값 칸이 어긋나지 않게(TP3111-01)
+        const cols = sql.join(DICT_ROW_FIELDS.map((f) => sql`${sql.raw(colOf(f))} = ${vals[f] ?? null}`), sql`, `);
         out.rejudged += 1;
         await tx.execute(sql`update intake.dict_batch_rows set st = ${j.st}, rule = ${j.rule}, bad = ${j.bad}, why = ${j.why}, doc = ${j.doc}, warn = ${j.warn}, word = ${j.word},
-          old = ${j.old ? JSON.stringify(j.old) : null}::jsonb, three = ${j.three ? JSON.stringify(j.three) : null}::jsonb, cands = ${j.cands ? JSON.stringify(j.cands) : null}::jsonb,
-          probs = ${j.probs ? JSON.stringify(j.probs) : null}::jsonb, abbr = ${j.values.abbr ?? null}, name = ${j.values.name ?? null}
+          old = ${j.old ? JSON.stringify(j.old) : null}::jsonb, three = ${three ? JSON.stringify(three) : null}::jsonb, cands = ${j.cands ? JSON.stringify(j.cands) : null}::jsonb,
+          probs = ${j.probs ? JSON.stringify(j.probs) : null}::jsonb, ${cols}
           where batch_id = ${batchId} and n = ${j.n}`);
         if (HELD.has(j.st) && (j.st === 'pre' ? j.word : j.waitDoc)) {
           await tx.execute(sql`update intake.dict_batch_holds set reason = ${j.st}, wait_doc = ${j.waitDoc}, wait_word = ${j.st === 'pre' ? j.word : null}

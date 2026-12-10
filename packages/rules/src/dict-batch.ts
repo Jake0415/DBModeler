@@ -86,6 +86,46 @@ export function threeWay(base: DictRowValuesR, cur: DictRowValuesR, file: DictRo
   return { merged, clash };
 }
 
+/* ---------- 자동 병합 기록(TP3111-01) ---------- */
+
+/** 3방향 비교 한 칸 */
+export interface DictThreeR { field: DictRowFieldR; base: string; cur: string; file: string }
+/**
+ * 3방향 비교에서 파일이 안 바꿔 현재 사전 값으로 채운 칸은 행 값 칸이 병합 값으로 덮인다. 그 값을 다음 판정이 ‘파일 값’으로 읽으면
+ * 사전이 되돌아왔을 때 아무도 안 고친 칸이 변경이 된다 — 그래서 병합한 칸을 행의 three 칸(jsonb)에 auto 표시로 함께 저장하고,
+ * 다음 판정 앞에서 resumeMerged로 되살린다. 충돌 칸(auto 없음)만 화면 · 응답의 three다(unpackThree).
+ */
+export function packThree(j: { three: DictThreeR[] | null; merged?: readonly DictThreeR[] }): Array<Record<string, string>> | null {
+  const out: Array<Record<string, string>> = [...(j.three ?? []).map((x) => ({ ...x })), ...(j.merged ?? []).map((x) => ({ ...x, auto: '1' }))];
+  return out.length ? out : null;
+}
+/** 저장한 three 칸 → 충돌 칸(three) · 자동 병합한 칸(merged) */
+export function unpackThree(col: unknown): { three: DictThreeR[] | null; merged: DictThreeR[] } {
+  const all = Array.isArray(col) ? (col as Array<Record<string, string>>) : [];
+  const one = (x: Record<string, string>): DictThreeR => ({ field: x.field as DictRowFieldR, base: x.base ?? '', cur: x.cur ?? '', file: x.file ?? '' });
+  const three = all.filter((x) => !x.auto).map(one);
+  return { three: three.length ? three : null, merged: all.filter((x) => x.auto).map(one) };
+}
+/** 자동 병합한 칸 중 사람이 그 뒤 고치지 않은 것(행 값 = 병합 값) */
+export const liveMerged = (values: DictRowValuesR, col: unknown): DictThreeR[] => unpackThree(col).merged.filter((m) => (values[m.field] ?? '') === m.cur);
+/** 저장한 행의 병합 값을 파일 값으로 되돌린 값 */
+export function fileValuesOf(values: DictRowValuesR, col: unknown): DictRowValuesR {
+  const out: DictRowValuesR = { ...values };
+  for (const m of liveMerged(values, col)) out[m.field] = m.file;
+  return out;
+}
+/** 저장한 행으로 만든 판정 입력 — 자동 병합한 칸은 파일이 안 바꾼 칸이므로 지금 사전 값을 따른다(짝지은 항목이 없으면 파일 값). cur를 채운 뒤 부른다 */
+export function resumeMerged(input: DictRowInput, col: unknown): DictRowInput {
+  const live = liveMerged(input.values, col);
+  if (!live.length) return input;
+  const cur = input.cur;
+  if (!cur) return { ...input, values: fileValuesOf(input.values, col) };
+  const merged = live.map((m) => ({ ...m, cur: cur.values[m.field] ?? '' }));
+  const values: DictRowValuesR = { ...input.values };
+  for (const m of merged) values[m.field] = m.cur;
+  return { ...input, values, merged };
+}
+
 /* ---------- 분해 후보(MD-09) ---------- */
 
 export interface DecomposeCandidate {
@@ -155,6 +195,8 @@ export interface DictRowInput {
   cur?: DictRowCurrent | null;
   base?: DictRowValuesR | null;
   choice?: 'keep' | 'file' | 'unuse' | null;
+  /** 앞 판정에서 자동 병합한 칸(resumeMerged — 값은 이미 지금 사전 값) */
+  merged?: readonly DictThreeR[];
   /** MD-09 고른 후보 번호 */
   pick?: number | null;
   /** 파일 규칙(X-ZERO · X-DUPID) — 그 칸을 고칠 때까지 남는다 */
@@ -207,7 +249,9 @@ export interface DictRowJudgement {
   /** 선행 승인 단어 */
   word: string | null;
   old: DictRowValuesR | null;
-  three: Array<{ field: DictRowFieldR; base: string; cur: string; file: string }> | null;
+  three: DictThreeR[] | null;
+  /** 자동 병합한 칸(파일 값 → 현재 값) — 저장은 packThree로 three 칸에 함께(TP3111-01) */
+  merged?: DictThreeR[];
   cands: string[] | null;
   /** 판정 뒤 값(용어 약어 · 도메인명 계산, 버전 충돌 병합) */
   values: DictRowValuesR;
@@ -238,10 +282,12 @@ function judgeCode(input: DictRowInput, ctx: DictBatchCtx, dupOf: { r: number | 
   const v = (input.values.v ?? '').trim();
   const nm = input.values.nm ?? '';
   const meta = ctx.codes?.[(input.values.grp ?? '').trim()];
-  if (meta?.len && v.length !== meta.len)
+  // 엑셀에는 영문 코드명 열이 없어 새 코드 그룹은 신청할 수 없다 — 신청에서 막히기 전에 검증에서 알린다(T-P3-111)
+  if (!meta?.id) return err(out, 'X-CHECK', 'grp', '사전에 없는 코드입니다 — 새 코드는 [표준 신청]에서 먼저 신청하세요');
+  if (meta.len && v.length !== meta.len)
     return err(out, 'CV-LEN', 'v', `코드값 '${v}'는 ${v.length}자리 — ${meta.dom ? `도메인 ${meta.dom}은` : '도메인 길이는'} ${meta.len}자리`);
   if (dupOf) return err(out, 'CV-DUP', 'v', `코드값 '${v}'가 ${dupOf.r ?? '—'}행(${dupOf.nm})에도 있음 — 한 코드 안에서 한 번만`);
-  const stored = meta ? storedVals(meta).get(v) : undefined;
+  const stored = storedVals(meta).get(v);
   if (stored && String(stored.nm) !== nm) return { ...out, st: 'chg', old: { nm: stored.nm }, why: '코드값명 변경' };
   return { ...out, st: stored ? 'same' : 'new', why: stored ? '바뀐 것 없음(현재 사전과 같음)' : '새 코드값' };
 }
@@ -262,6 +308,7 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
   const out: DictRowJudgement = {
     n: input.n, r: input.r, itemId: input.itemId ?? cur?.id ?? null, itemVer: input.itemVer ?? null, curVer: cur?.ver ?? null, st: 'new', rule: null, bad: null, why: '',
     probs: null, doc: null, waitDoc: null, parts: null, warn: null, word: null, old: null, three: null, cands: null, values,
+    ...(input.merged?.length ? { merged: [...input.merged] } : {}),
   };
   if (input.fileRule) return err(out, input.fileRule.rule, input.fileRule.bad, input.fileRule.why);
   if (kind === 'code') return judgeCode(input, ctx, codeDup, out);
@@ -301,7 +348,13 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
         if (input.choice !== 'file') return { ...out, st: 'conflict', why };
         picked = `${why} — 파일 값으로 변경 신청`;
       }
-      for (const f of fields) if (!clash.includes(f)) values[f] = merged[f] ?? '';
+      for (const f of fields) {
+        if (clash.includes(f)) continue;
+        const was = values[f] ?? '';
+        const now = merged[f] ?? '';
+        if (now !== was) out.merged = [...(out.merged ?? []).filter((m) => m.field !== f), { field: f, base: input.base[f] ?? '', cur: now, file: was }];
+        values[f] = now;
+      }
     }
     const old: DictRowValuesR = {};
     for (const f of fields) if ((values[f] ?? '') !== (cur.values[f] ?? '')) old[f] = cur.values[f] ?? '';

@@ -15,7 +15,7 @@ import {
   type DictRowValues,
 } from '@neodb/domain';
 import {
-  canUser, classifyDictRow, dictBatchDocSub, dictBatchItems, dictBatchPlan, type DictBatchItem, type DictPlanRow, type DictRowJudgement, type RulesCtx,
+  canUser, classifyDictRow, dictBatchDocSub, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, unpackThree, type DictBatchItem, type DictPlanRow, type DictRowJudgement, type RulesCtx,
 } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
@@ -46,7 +46,7 @@ export async function queueRead(tx: DbTx, batchId: string, rev: number): Promise
 }
 
 const toStored = (r: RowRow): StoredRow => ({
-  n: r.n, r: r.r, itemId: r.itemId, itemVer: r.itemVer, values: rowValues(r), st: r.st, rule: r.rule, bad: r.bad, why: r.why, pick: r.pick, choice: r.choice, unuseWhy: r.unuseWhy,
+  n: r.n, r: r.r, itemId: r.itemId, itemVer: r.itemVer, values: rowValues(r), st: r.st, rule: r.rule, bad: r.bad, why: r.why, pick: r.pick, choice: r.choice, unuseWhy: r.unuseWhy, three: r.three,
 });
 
 /** 판정 → 행 칸(값 · 분류 · 문구) */
@@ -64,7 +64,7 @@ export const keepPick = (j: DictRowJudgement, pick: number | null, cands: string
 
 export const judgedCols = (j: DictRowJudgement) => ({
   ...valueCols(j.values), st: j.st, rule: j.rule, bad: j.bad, why: j.why, probs: j.probs, doc: j.doc, warn: j.warn, word: j.word,
-  old: (j.old as Record<string, string> | null) ?? null, three: (j.three as Array<Record<string, string>> | null) ?? null, cands: j.cands,
+  old: (j.old as Record<string, string> | null) ?? null, three: packThree(j), cands: j.cands,
 });
 
 /** 계획 행(판정 + 저장 선택) */
@@ -169,12 +169,14 @@ export class DictBatchService {
         const why = skipWhy(b.kind, row, e);
         if (why) { skipped.push({ n: e.n, why }); continue; }
         const values = { ...rowValues(row) };
+        // 자동 병합한 칸의 파일 값(TP3111-01) — fixed(파일 값)에 병합 값이 아니라 파일 값을 남긴다
+        const fileVals = fileValuesOf(values, row.three);
         const fixed: Record<string, string> = { ...((row.fixed as Record<string, string> | null) ?? {}) };
         const changed = new Set<string>();
         for (const [k, v] of Object.entries(e.values ?? {}) as Array<[keyof DictRowValues, string]>) {
           const before = values[k] ?? '';
           if (before === v) continue;
-          const orig = k in fixed ? fixed[k]! : before;
+          const orig = k in fixed ? fixed[k]! : (fileVals[k] ?? '');
           if (orig === v) delete fixed[k]; else fixed[k] = orig;
           values[k] = v;
           changed.add(k);
@@ -383,9 +385,10 @@ export class DictBatchService {
       assertRev(b, ifMatch);
       if (!input.holds) {
         const docs = (await loadDocs(tx, [b.id])).get(b.id) ?? [];
-        if (!reopenable(b, docs)) throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { status: b.status } });
+        // 이어 간 묶음의 검증이 끝내 실패하면 — 원본은 이미 이어 갔고(holdNext) 열 매핑도 못 하므로, 복사해 온 행을 그대로 다시 검증하게 연다(TP3111-02)
+        if (!reopenable(b, docs) && !(b.status === 'failed' && b.parentId)) throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { status: b.status } });
         const rev = Number(b.rev) + 1;
-        const [nb] = await tx.update(BT).set({ status: 'reading', rowsDone: 0, rev, updatedAt: new Date() }).where(eq(BT.id, b.id)).returning();
+        const [nb] = await tx.update(BT).set({ status: 'reading', rowsDone: 0, errorCode: null, errorMsg: null, rev, updatedAt: new Date() }).where(eq(BT.id, b.id)).returning();
         await queueRead(tx, b.id, rev);
         await auditBatch(tx, me, origin, { act: '엑셀 일괄 다시 검증', target: `${b.no}(${b.fileName})`, why: '현재 사전 · 검수 기준으로 다시 판정' });
         return batchDto(tx, nb!);
@@ -463,7 +466,7 @@ function skipWhy(kind: DictBatchKind, row: RowRow, e: FixEdit): string | null {
     if (row.itemId && kind !== 'code' && k === 'name' && (e.values!.name ?? '') !== (row.name ?? '')) return '항목 ID가 있는 행의 이름(짝짓기 키)은 고치지 않습니다';
     if (kind === 'code' && (k === 'v' || k === 'grp') && ['same', 'chg'].includes(row.st) && (e.values![k] ?? '') !== (row[k] ?? '')) return '사전에 있는 코드값은 고치지 않습니다';
   }
-  if (e.choice !== undefined && e.choice !== null && !(row.st === 'conflict' || row.three?.length ? ['keep', 'file'] : row.st === 'missing' ? ['unuse', 'keep'] : []).includes(e.choice)) return '이 행에는 그 선택이 없습니다';
+  if (e.choice !== undefined && e.choice !== null && !(row.st === 'conflict' || unpackThree(row.three).three ? ['keep', 'file'] : row.st === 'missing' ? ['unuse', 'keep'] : []).includes(e.choice)) return '이 행에는 그 선택이 없습니다';
   if (e.pick !== undefined && e.pick !== null && row.st !== 'pick' && !(row.cands?.length)) return '분해 후보가 없는 행입니다';
   if (e.pick != null && row.cands && e.pick >= row.cands.length) return '없는 후보입니다';
   return null;

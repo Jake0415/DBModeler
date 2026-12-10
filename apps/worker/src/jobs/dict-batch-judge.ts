@@ -10,7 +10,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { DICT_ROW_FIELDS, dictRowSigBody, type CheckDictEntry } from '@neodb/domain';
 import {
-  classifyDictRow, DICT_BATCH_CMP_R, domainNameOf, pairDictRow, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput,
+  classifyDictRow, DICT_BATCH_CMP_R, domainNameOf, pairDictRow, resumeMerged, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput,
   type DictRowJudgement, type DictRowValuesR,
 } from '@neodb/rules';
 
@@ -111,10 +111,13 @@ export function pairWithIndex(idx: DictIndex, kind: DictBatchKindR, itemId: stri
   return pairDictRow({ kind, itemId, values: v }, idx.pairCands(itemId, pairNameOf(kind, v))).entry;
 }
 
+/** 행 칸 이름(DB) — desc는 예약어라 descr */
+export const colOf = (f: string) => (f === 'desc' ? 'descr' : f);
+
 /** 저장 행(dict_batch_rows — desc는 descr 칸)의 값 */
 export function storedValues(r: Readonly<Record<string, unknown>>): DictRowValuesR {
   const values: Record<string, string> = {};
-  for (const f of DICT_ROW_FIELDS) { const v = r[f === 'desc' ? 'descr' : f]; if (v != null) values[f] = String(v); }
+  for (const f of DICT_ROW_FIELDS) { const v = r[colOf(f)]; if (v != null) values[f] = String(v); }
   return values as DictRowValuesR;
 }
 
@@ -126,10 +129,11 @@ export function storedRowInput(kind: DictBatchKindR, r: Readonly<Record<string, 
   const itemVer = r.item_ver == null ? null : Number(r.item_ver);
   const e = pairWithIndex(env.index, kind, itemId, values);
   const bl = itemId ? baseOf.get(itemId) : undefined;
-  return {
+  // 앞 판정이 자동 병합한 칸은 파일이 안 바꾼 칸 — 저장된 병합 값을 파일 값으로 읽지 않고 지금 사전 값을 따른다(TP3111-01)
+  return resumeMerged({
     kind, n: Number(r.n), r: r.r == null ? null : Number(r.r), values, itemId, itemVer, cur: e ? env.cur.get(e.id) ?? null : null, base: bl && bl.ver === itemVer ? bl.values : null,
     choice: (r.choice as DictRowInput['choice']) ?? null, pick: r.pick == null ? null : Number(r.pick),
-  };
+  }, r.three);
 }
 
 /* ---------- ② 흘려 판정 ---------- */

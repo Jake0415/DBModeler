@@ -15,13 +15,13 @@ import { createDb, schema, type Db, type DbTx } from '@neodb/db';
 import {
   DICT_BATCH_DRAFT_DAYS, DICT_BATCH_HEADER_SPECS, DICT_BATCH_LIMITS, DICT_ROW_FIELDS, IMPORT_ISSUE_CODES, dictBatchTokenBody, isOverRowLimit, type DictBatchKind, type DictBatchMode,
 } from '@neodb/domain';
-import { mapHeaders, pickRow, type DictBatchKindR, type DictRowInput, type DictRowJudgement, type DictRowStateR, type DictRowValuesR, type HeaderMap } from '@neodb/rules';
+import { fileValuesOf, mapHeaders, packThree, pickRow, type DictBatchKindR, type DictRowInput, type DictRowJudgement, type DictRowStateR, type DictRowValuesR, type HeaderMap } from '@neodb/rules';
 import { keyPath } from '../intake/read-model-def.js';
 import { CsvReadError, streamCsvRows, type CsvEncoding } from '../intake/csv-reader.js';
 import { streamXlsxRows, XlsxReadError } from '../intake/xlsx-reader.js';
 import { loadDictBatchEnvSnapshot, type DictBatchJudgeEnv } from './dict-batch-ctx.js';
 import { releaseFinishedWaits } from './dict-batch-holds.js';
-import { collectDupIds, DictJudgeStream, pairWithIndex, rowDictFor, storedRowInput, storedValues, trustedHidden, zeroRule } from './dict-batch-judge.js';
+import { colOf, collectDupIds, DictJudgeStream, pairWithIndex, rowDictFor, storedRowInput, storedValues, trustedHidden, zeroRule } from './dict-batch-judge.js';
 import { defineJob, sendJob, type JobDefinition, type JobSender } from './registry.js';
 
 export const DICT_BATCH_JOB = 'intake.dict_batch';
@@ -59,8 +59,6 @@ const fileFail = (code: Exclude<FailCode, 'HEADER_MISSING' | 'FILE_TOO_MANY_ROWS
 const GUIDE = /안내|가이드|guide|readme/i;
 export const pickSheet = (names: string[]): number => { const i = names.findIndex((n) => !GUIDE.test(n)); return i < 0 ? 0 : i; };
 
-/** 행 칸 이름(DB) — desc는 예약어라 descr */
-const colOf = (f: string) => (f === 'desc' ? 'descr' : f);
 const ROW_COLS = ['batch_id', 'n', 'r', 'item_id', 'item_ver', ...DICT_ROW_FIELDS.map(colOf), 'st', 'rule', 'bad', 'why', 'doc', 'warn', 'word', 'choice', 'pick', 'unuse_why', 'fixed', 'old', 'three', 'cands', 'probs'] as const;
 const UPSERT_SET = sql.raw(ROW_COLS.filter((c) => c !== 'batch_id' && c !== 'n').map((c) => `${c} = excluded.${c}`).join(', '));
 
@@ -68,7 +66,8 @@ const UPSERT_SET = sql.raw(ROW_COLS.filter((c) => c !== 'batch_id' && c !== 'n')
 interface Keep { fixed: Record<string, string> | null; vals: DictRowValuesR; choice: 'keep' | 'file' | 'unuse' | null; pick: number | null; unuseWhy: string | null }
 
 const keepOf = (r: Record<string, unknown>): Keep => ({
-  fixed: (r.fixed as Record<string, string> | null) ?? null, vals: storedValues(r), choice: (r.choice as Keep['choice']) ?? null, pick: r.pick == null ? null : Number(r.pick), unuseWhy: (r.unuse_why as string | null) ?? null,
+  fixed: (r.fixed as Record<string, string> | null) ?? null, // 자동 병합한 칸은 파일 값으로(TP3111-01) — 보정한 칸이 병합 값이면 병합 값을 보정 값으로 읽지 않는다
+  vals: fileValuesOf(storedValues(r), r.three), choice: (r.choice as Keep['choice']) ?? null, pick: r.pick == null ? null : Number(r.pick), unuseWhy: (r.unuse_why as string | null) ?? null,
 });
 
 /** 읽기 — 파일 종류별 스트리밍(행마다 cb, cells = 열 번호별 값, num = 숫자 셀 열) */
@@ -89,7 +88,7 @@ async function readRows(file: string, b: { fileType: string; encoding: string | 
 function rowRecord(batchId: string, j: DictRowJudgement, k: Keep | undefined): Record<string, unknown> {
   const r: Record<string, unknown> = {
     batch_id: batchId, n: j.n, r: j.r, item_id: j.itemId, item_ver: j.itemVer, st: j.st, rule: j.rule, bad: j.bad, why: j.why, doc: j.doc, warn: j.warn, word: j.word,
-    choice: k?.choice ?? null, pick: k?.pick ?? null, unuse_why: k?.unuseWhy ?? null, fixed: k?.fixed ?? null, old: j.old, three: j.three, cands: j.cands, probs: j.probs,
+    choice: k?.choice ?? null, pick: k?.pick ?? null, unuse_why: k?.unuseWhy ?? null, fixed: k?.fixed ?? null, old: j.old, three: packThree(j), cands: j.cands, probs: j.probs,
   };
   for (const f of DICT_ROW_FIELDS) { const v = (j.values as Record<string, string | undefined>)[f]; r[colOf(f)] = v === undefined ? null : v; }
   return r;

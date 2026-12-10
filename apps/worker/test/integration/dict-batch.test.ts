@@ -507,6 +507,60 @@ describe('T-P3-111 보류 행 다시 신청 — 신청이 끝난 묶음은 그�
     expect([(await rows(id))[1]!.st, (await rows(kid))[0]!.st, (await rows(third))[0]!.st]).toEqual(['waitDiff', 'waitDiff', 'chg']);
   });
 
+  it('[T-P3-111][TP3111-01] 자동 병합한 값이 다음 검증에서 파일 값이 되지 않는다 — 사전 A → B(병합) → A로 되돌아오면 변경이 아니라 동일', async () => {
+    await q("delete from dict.item_reservations where item_id = 'T-1'");
+    const was = (await q("select ver, description from dict.terms where id = 'T-1'"))[0]!;
+    const dict = (ver: number, d: string) => q("update dict.terms set ver = $1, description = $2 where id = 'T-1'", [ver, d]);
+    const bl = 'BL-20261201-0111';
+    await q("insert into intake.dict_baselines (id, kind, by, file_name, items_n) values ($1, 'term', 'tmod', '용어.xlsx', 1)", [bl]);
+    await q("insert into intake.dict_baseline_items (baseline_id, item_id, ver) values ($1, 'T-1', 1)", [bl]);
+    // 기준본 V1의 값 = 반영 이력 before(설명 A)
+    await q("insert into appr.documents (id, type, line, req, key, why, step, done_at) values ('DR-116', 'dict', '{da}', 'treq', 'dict:dr116', '시험', 'done', now())");
+    await q(`insert into appr.doc_items (doc_id, key, seq, kind, op, item_id, item_ver, name, abbr, after, before, status) values ('DR-116', 'k1', 1, 'term', 'change', 'T-1', 2, '고객번호', 'CUST_NO', '{}', '{"ver":1,"name":"고객번호","abbr":"CUST_NO","domainId":"D-1","description":"설명 A"}', 'applied')`);
+    await dict(2, '설명 B');
+    const id = await newBatch(await writeBook(t.file(), { 용어: [TERM_HEAD, ['고객번호', '번호V20', '설명 A', 'CUST_NO', 'T-1', 1, bl, dictRowSig(KEY, { baselineId: bl, itemId: 'T-1', ver: 1 })]] }), { baselineId: bl });
+    expect(await runDictBatch(deps(), id)).toBe('ready');
+    const view = async (x: string) => (await rows(x)).map((r) => [r.st, r.descr]);
+    expect(await view(id)).toEqual([['same', '설명 B']]);
+    // 이어 간 묶음(복사한 행만 다시 판정)
+    await q("insert into intake.dict_batch_holds (batch_id, n, reason, wait_doc) values ($1, 1, 'waitDiff', 'DR-116')", [id]);
+    await submitted(id);
+    const kid = await carry(id);
+    await dict(3, '설명 A');
+    expect(await runDictBatch(deps(), kid)).toBe('ready');
+    expect(await view(kid)).toEqual([['same', '설명 A']]);
+    // 여러 번 바뀌어도, 사람이 다른 칸을 고친 뒤에도
+    for (const [ver, d] of [[4, '설명 C'], [5, '설명 A']] as const) {
+      await dict(ver, d);
+      await q("update intake.dict_batches set status = 'reading', fix_rev = fix_rev + 1 where id = $1", [kid]);
+      expect(await runDictBatch(deps(), kid)).toBe('ready');
+      expect(await view(kid)).toEqual([['same', d]]);
+    }
+    await dict(Number(was.ver), String(was.description));
+  });
+
+  it('[T-P3-111][TP3111-01] 보류 해제 재판정도 — 병합한 칸은 지금 사전 값, 사람이 고친 칸만 변경(행 칸 · 판정이 함께 저장된다)', async () => {
+    await q("delete from dict.item_reservations where item_id = 'T-1'");
+    const was = (await q("select ver, description, domain_id from dict.terms where id = 'T-1'"))[0]!;
+    const bl = 'BL-20261201-0111';
+    await q("update dict.terms set ver = 2, description = '설명 B' where id = 'T-1'");
+    await q("insert into appr.documents (id, type, line, req, key, why) values ('DR-117', 'dict', '{da}', 'treq', 'dict:dr117', '시험')");
+    await q("insert into appr.doc_items (doc_id, key, seq, kind, op, item_id, item_ver, name, abbr, after) values ('DR-117', 'k1', 1, 'term', 'change', 'T-1', 2, '고객번호', 'CUST_NO', '{}')");
+    await q("insert into dict.item_reservations (doc_id, item_key, res, kind, item_id, expected_ver) values ('DR-117', 'k1', 'edit', 'term', 'T-1', 2)");
+    // 파일은 도메인만 고침(설명은 그대로 A) — 설명은 B로 병합, 도메인은 파일 값, 같은 항목 결재 중이라 보류
+    const id = await newBatch(await writeBook(t.file(), { 용어: [TERM_HEAD, ['고객번호', '일자C8', '설명 A', 'CUST_NO', 'T-1', 1, bl, dictRowSig(KEY, { baselineId: bl, itemId: 'T-1', ver: 1 })]] }), { baselineId: bl });
+    expect(await runDictBatch(deps(), id)).toBe('ready');
+    const one = async () => { const r = (await rows(id))[0]!; return [r.st, r.dom, r.descr, r.old]; };
+    const first = await one();
+    expect([first[2], first[1]]).toEqual(['설명 B', '일자C8']);
+    await q("insert into intake.dict_batch_holds (batch_id, n, reason, wait_doc) values ($1, 1, 'waitDiff', 'DR-117') on conflict do nothing", [id]);
+    await q("update dict.terms set ver = 3, description = '설명 A' where id = 'T-1'");
+    await withdraw('DR-117');
+    expect(await releaseHoldsForDoc(app.db, 'DR-117')).toMatchObject({ batches: 1, rejudged: 1 });
+    expect((await one()).slice(1, 3)).toEqual(['일자C8', '설명 A']);
+    await q("update dict.terms set ver = $1, description = $2 where id = 'T-1'", [was.ver, was.description]);
+  });
+
   it('[T-P3-111] 보류 1,200행(쪽 크기보다 많음) — 순번 · 값 · 집계가 모두 이어진다, 충돌 선택도 유지', async () => {
     const id = await parentOf('DR-115', 115, '많은 설명');
     await submitted(id);

@@ -551,6 +551,143 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect((await submitNow(kid, 's-b-kid')).status).toBe(201);
   });
 
+  it('[T-P3-111][TP3111-02] 이어 간 묶음의 검증이 끝내 실패하면 — 복사한 행(고친 값 포함)을 그대로 다시 검증할 수 있다(파일이 없어도), 이어 가지 않은 묶음의 파일 오류는 그대로 409', async () => {
+    const { id, doc } = await heldCase('QHC', '다보류어', '다나머지');
+    const kid = (await again(id, 'h-c1', { holds: true })).body.id as string;
+    expect((await act('tda', doc, 'reject', { why: '반려' })).status).toBe(200);
+    expect(await work(kid)).toBe('ready');
+    const fx = await req('POST', `/dict-batches/${kid}/fixes`, { who: 'tmod', ifMatch: await batchRev(kid), idem: 'fx-c', body: { source: 'cell', edits: [{ n: 1, values: { eng: 'corrected' } }] } });
+    expect(fx.status, JSON.stringify(fx.body)).toBe(200);
+    const kept = (await rowsOf(kid)).items;
+    expect((await again(kid, 'h-c2', { holds: false })).status).toBe(202);
+    // 검증 도중 멈춤 · 재시도를 다 씀 → failed
+    const stop = new AbortController();
+    stop.abort();
+    expect(await runDictBatch(deps111(), kid, { signal: stop.signal, lastTry: true })).toBe('failed');
+    expect((await req('GET', `/dict-batches/${kid}`, { who: 'tmod' })).body.batch).toMatchObject({ status: 'failed', errorCode: 'FILE_UNREADABLE' });
+    expect((await rowsOf(kid)).items).toEqual(kept);
+    expect((await again(kid, 'h-c3', { holds: false }, 'tmod2')).status).toBe(404);
+    const rv = await again(kid, 'h-c4', { holds: false });
+    expect(rv.status, JSON.stringify(rv.body)).toBe(202);
+    expect(rv.body).toMatchObject({ id: kid, parentId: id, status: 'reading', errorCode: null, errorMsg: null });
+    expect((await pg.db.select().from(OB).where(eq(OB.bizKey, `dictbatch:${kid}:read:${rv.body.rev as number}`))).length).toBe(1);
+    const [b] = await pg.db.select().from(BT).where(eq(BT.id, kid));
+    fs.rmSync(path.join(files, b!.fileKey), { force: true });
+    expect(await work(kid)).toBe('ready');
+    expect((await rowsOf(kid)).items).toEqual(kept);
+    expect(kept).toEqual([expect.objectContaining({ n: 1, r: 2, st: 'new', values: expect.objectContaining({ name: '다보류어', eng: 'corrected' }), fixed: { eng: 'second' } })]);
+    expect((await submitNow(kid, 's-c-kid')).status).toBe(201);
+    // 이어 가지 않은 묶음 — 파일을 다시 읽어도 같은 오류라 지금처럼 409(열 매핑 · 다시 올리기)
+    const u = await upload('tmod', { kind: 'word' }, { name: 'bad.xlsx', data: await xlsxOf(['모르는열'], [['x']]) });
+    expect(await work(u.body.id as string)).toBe('failed');
+    const no = await again(u.body.id as string, 'h-c5', { holds: false });
+    expect([no.status, no.body.code]).toEqual([409, 'CONFLICT_STATE']);
+  });
+
+  it('[T-P3-111][TP3111-03] 보류 1,200행 이어 가기 — 실제 업로드 · 신청 · 다시 검증으로: 복사 중간 실패는 모두 되돌려지고, 행 수 · 값이 원본 보류와 같고, 같은 멱등 키 재전송은 자식을 둘 만들지 않는다', async () => {
+    const N = 1200;
+    const L = (k: number) => String.fromCharCode(65 + k);
+    const abc = (i: number) => L(Math.floor(i / 676) % 26) + L(Math.floor(i / 26) % 26) + L(i % 26);
+    const nameOf = (i: number) => `겹${String.fromCharCode(0xac00 + i * 7)}어`;
+    const head = ['단어명', '영문약어명', '영문명', '설명'];
+    // 앞선 신청(tmod2) — 새 단어 1,200개, 결재 중
+    const ua = await upload('tmod2', { kind: 'word', mode: 'init' }, { name: 'many-a.xlsx', data: await xlsxOf(head, Array.from({ length: N }, (_, i) => [nameOf(i), `KA${abc(i)}`, 'first', ''])) });
+    expect(await work(ua.body.id as string)).toBe('ready');
+    const get2 = async (u: string) => (await req('GET', `/dict-batches/${ua.body.id as string}${u}`, { who: 'tmod2' })).body;
+    const pa = await get2('/plan');
+    const sa = await req('POST', `/dict-batches/${ua.body.id as string}/submit`, { who: 'tmod2', ifMatch: ((await get2('')).batch as { rev: number }).rev, idem: 's-many-a', body: { token: pa.token, why: '먼저', ackWarn: true } });
+    expect(sa.status, JSON.stringify(sa.body).slice(0, 400)).toBe(201);
+    // 뒤 묶음(tmod) — 같은 단어를 다른 약어로(보류 1,200) + 신규 1(2번째 행)
+    const mine = Array.from({ length: N }, (_, i) => [nameOf(i), `KB${abc(i)}`, `eng ${i}`, `설명 ${i}`]);
+    mine.splice(1, 0, ['겹나머지', 'KCREST', 'rest', '']);
+    const ub = await upload('tmod', { kind: 'word', mode: 'init' }, { name: 'many-b.xlsx', data: await xlsxOf(head, mine) });
+    const id = ub.body.id as string;
+    expect(await work(id)).toBe('ready');
+    const sb = await submitNow(id, 's-many-b');
+    expect(sb.status, JSON.stringify(sb.body).slice(0, 400)).toBe(201);
+    const HD = schema.dictBatchHolds;
+    const holdRows = () => pg.db.select().from(HD).where(eq(HD.batchId, id)).orderBy(HD.n);
+    const heldN = (await holdRows()).map((h) => h.n);
+    expect(heldN).toHaveLength(N);
+    const kids = () => pg.db.select().from(BT).where(eq(BT.parentId, id));
+    const parent = async () => (await pg.db.select().from(BT).where(eq(BT.id, id)))[0]!;
+    const audits = async () => (await pg.db.select({ n: sql<number>`count(*)::int` }).from(AE).where(eq(AE.act, '엑셀 일괄 보류 행 다시 검증')))[0]!.n;
+    const before = [await parent(), await holdRows(), await audits()];
+    // 복사 중간(1,001번째 행 — 둘째 INSERT)에서 실패 → 묶음 · 행 · 보류 · outbox · 감사 모두 그대로
+    await pg.owner.db.execute(sql.raw("create function public.t111_boom() returns trigger language plpgsql as $$ begin raise exception 't111 boom'; end $$"));
+    await pg.owner.db.execute(sql.raw('create trigger t111_boom before insert on intake.dict_batch_rows for each row when (new.n = 1001) execute function public.t111_boom()'));
+    const rowsAll = async () => (await pg.db.select({ n: sql<number>`count(*)::int` }).from(RW))[0]!.n;
+    const reads = async () => (await pg.db.select({ n: sql<number>`count(*)::int` }).from(OB).where(eq(OB.topic, 'intake.read')))[0]!.n;
+    const total = [await rowsAll(), await reads()];
+    try {
+      expect((await again(id, 'h-many-x', { holds: true })).status).toBe(500);
+    } finally {
+      await pg.owner.db.execute(sql.raw('drop trigger t111_boom on intake.dict_batch_rows'));
+      await pg.owner.db.execute(sql.raw('drop function public.t111_boom()'));
+    }
+    expect(await kids()).toEqual([]);
+    expect([await parent(), await holdRows(), await audits()]).toEqual(before);
+    expect([await rowsAll(), await reads()]).toEqual(total);
+    // 이어 가기 + 같은 멱등 키 · 같은 본문 재전송(응답을 못 받은 경우)
+    const rev = await batchRev(id);
+    const send = () => req('POST', `/dict-batches/${id}/revalidate`, { who: 'tmod', ifMatch: rev, idem: 'h-many', body: { holds: true } });
+    const rv = await send();
+    expect(rv.status, JSON.stringify(rv.body)).toBe(202);
+    const kid = rv.body.id as string;
+    const re = await send();
+    expect([re.status, re.body.id]).toEqual([202, kid]);
+    expect((await kids()).map((k) => k.id)).toEqual([kid]);
+    expect(rv.body).toMatchObject({ parentId: id, rowsTotal: N });
+    // 원본 보류 = 자식 행(수 · 파일 행 번호 · 값)
+    const all = async (b: string) => pg.db.select().from(RW).where(eq(RW.batchId, b)).orderBy(RW.n);
+    const pick = (r: typeof RW.$inferSelect) => [r.r, r.name, r.abbr, r.eng, r.descr];
+    const src = (await all(id)).filter((r) => heldN.includes(r.n));
+    const copied = await all(kid);
+    expect(copied.map((r) => r.n)).toEqual(Array.from({ length: N }, (_, i) => i + 1));
+    expect(copied.map(pick)).toEqual(src.map(pick));
+    expect(copied.map(pick)).toEqual(Array.from({ length: N }, (_, i) => [i === 0 ? 2 : i + 3, nameOf(i), `KB${abc(i)}`, `eng ${i}`, `설명 ${i}`]));
+    expect((await holdRows()).filter((h) => h.nextBatchId === kid && h.releasedAt)).toHaveLength(N);
+    // 검증 뒤에도 같은 행 · 같은 값, 앞선 신청이 결재 중이라 다시 보류 1,200
+    expect(await work(kid)).toBe('ready');
+    expect((await all(kid)).map(pick)).toEqual(src.map(pick));
+    expect((await req('GET', `/dict-batches/${kid}`, { who: 'tmod' })).body.batch).toMatchObject({ rowsTotal: N, counts: { waitDiff: N, new: 0, missing: 0 } });
+    expect((await act('tmod2', docIdOf(sa), 'withdraw', { why: '정리' })).status).toBe(200);
+  }, 300_000);
+
+  it('[T-P3-111][TP3111-01] 자동 병합한 칸 — 응답의 three에는 나오지 않고, 다른 칸을 고쳐 다시 판정해도 · 사전이 되돌아와도 변경으로 나가지 않는다', async () => {
+    await W('W-112', '병합어', 'MRGWD', { ver: 2, description: 'B', eng: 'e' });
+    const hist = await req('POST', '/approvals', { who: 'tmod2', idem: 'bk-mg', body: { type: 'dict', basket: 'bk-mg', title: 'x', why: 'x', items: [{ key: 'a', kind: 'word', op: 'add', name: '병합이력', abbr: 'MRGHS', after: { eng: 'x' } }] } });
+    expect(hist.status, JSON.stringify(hist.body)).toBe(201);
+    await pg.owner.db.update(I).set({ status: 'applied', op: 'change', itemId: 'W-112', itemVer: 2, name: '병합어', abbr: 'MRGWD', before: { ver: 1, name: '병합어', abbr: 'MRGWD', eng: 'e', description: 'A' } } as never).where(eq(I.docId, hist.body.id as string));
+    await pg.owner.db.update(D).set({ step: 'done', doneAt: new Date() } as never).where(eq(D.id, hist.body.id as string));
+    // worker가 저장한 행 — 파일 설명 A(안 고침)를 현재 B로 병합
+    const { id } = await readyBatch('tmod', 'word', [{ v: { name: '병합어', abbr: 'MRGWD', eng: 'e', desc: 'B' }, st: 'same', itemId: 'W-112', itemVer: 1, three: [{ field: 'desc', base: 'A', cur: 'B', file: 'A', auto: '1' }], why: '' }]);
+    expect((await rowsOf(id)).items[0]).toMatchObject({ three: null, values: { desc: 'B' } });
+    const fix = async (values: J) => req('POST', `/dict-batches/${id}/fixes`, { who: 'tmod', ifMatch: await batchRev(id), idem: `mg-${Math.random()}`, body: { source: 'cell', edits: [{ n: 1, values }] } });
+    // 사전이 A로 되돌아옴(V3) → 영문명만 고쳐 다시 판정 — 설명은 지금 값 A, 변경은 영문명뿐
+    await pg.owner.db.update(schema.words).set({ ver: 3, description: 'A' } as never).where(eq(schema.words.id, 'W-112'));
+    const f1 = await fix({ eng: 'e2' });
+    expect(f1.status, JSON.stringify(f1.body)).toBe(200);
+    expect(f1.body.rows).toEqual([expect.objectContaining({ st: 'chg', three: null, old: { eng: 'e' }, values: expect.objectContaining({ eng: 'e2', desc: 'A' }), fixed: { eng: 'e' } })]);
+    // 그 칸을 사람이 고치면 사람 값 — 되돌릴 값(fixed)은 병합 값이 아니라 파일 값
+    expect((await fix({ desc: '고침' })).body.rows).toEqual([expect.objectContaining({ values: expect.objectContaining({ desc: '고침' }), fixed: { eng: 'e', desc: 'A' } })]);
+    const back = await fix({ desc: 'A' });
+    expect(back.body.rows).toEqual([expect.objectContaining({ old: { eng: 'e' }, values: expect.objectContaining({ desc: 'A' }), fixed: { eng: 'e' } })]);
+  });
+
+  it('[T-P3-111][MD-38] 사전에 없는 코드(새 코드 그룹)의 엑셀 — 검증에서 오류 행(코드 그룹 칸), 신청 대상이 아니다', async () => {
+    await pg.owner.db.insert(schema.codes).values({ id: 'C-111', src: 'org', name: '있는상태', chosung: '' } as never);
+    const u = await upload('tmod', { kind: 'code', mode: 'init' }, { name: 'code.csv', data: Buffer.from('코드명,코드값,코드값명,순서\n있는상태,A,가,1\n없는상태,A,가,1\n') });
+    expect(u.status, JSON.stringify(u.body)).toBe(202);
+    const id = u.body.id as string;
+    expect(await work(id), JSON.stringify((await req('GET', `/dict-batches/${id}`, { who: 'tmod' })).body.batch)).toBe('ready');
+    expect((await rowsOf(id)).items.map((r) => [r.values.grp, r.st, r.rule, r.bad, r.why])).toEqual([
+      ['있는상태', 'new', null, null, '새 코드값'], ['없는상태', 'err', 'X-CHECK', 'grp', '사전에 없는 코드입니다 — 새 코드는 [표준 신청]에서 먼저 신청하세요'],
+    ]);
+    const plan = (await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' })).body;
+    expect(plan).toMatchObject({ sub: { new: 1, ex: 1 }, blocks: [], items: [{ name: '있는상태', op: 'change' }] });
+  });
+
   it('[T-P3-111] 충돌에서 파일 값을 고른 뒤 — 분류는 충돌 그대로, 다시 검증 · 계획 값은 변경, 현재 값 유지로 되돌리면 신청에서 빠진다', async () => {
     await W('W-111', '충돌어', 'CNFLT', { ver: 2, description: '현재', eng: 'e' });
     const hist = await req('POST', '/approvals', { who: 'tmod2', idem: 'bk-cf', body: { type: 'dict', basket: 'bk-cf', title: 'x', why: 'x', items: [{ key: 'a', kind: 'word', op: 'add', name: '이력어', abbr: 'HSTWD', after: { eng: 'x' } }] } });
