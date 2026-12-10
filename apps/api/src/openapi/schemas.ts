@@ -1,4 +1,4 @@
-import { ERROR_CODES, ROLES } from '@neodb/domain';
+import { ACTOR_HEADER, ACTOR_ID_MAX, ACTOR_MISMATCH_CODE, ACTOR_MISMATCH_REASONS, ERROR_CODES, ROLES } from '@neodb/domain';
 import { AUDIT_LIST_KINDS } from '../audit/kinds.js';
 import { APPROVALS_SCHEMAS } from '../approvals/approvals-contract.js';
 import { CATALOG_SCHEMAS } from '../catalog/catalog-contract.js';
@@ -20,6 +20,18 @@ const str = { type: 'string' } as const;
 const bool = { type: 'boolean' } as const;
 const strOrNull = { type: ['string', 'null'] } as const;
 
+/**
+ * 행위자 헤더 parameter(F-721 · T-P3-002) — 계약 조각 `#/components/parameters/ActorId`와 같은 정의(이름 · 위치 · 필수 · 꼴은 @neodb/domain 상수).
+ * 문서 내보내기가 행위자 확인 대상 쓰기 operation마다 `$ref`로 붙인다(document.ts).
+ */
+export const ACTOR_ID_PARAM = {
+  name: ACTOR_HEADER,
+  in: 'header',
+  required: true,
+  description: '행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다',
+  schema: { type: 'string', minLength: 1, maxLength: ACTOR_ID_MAX, pattern: '^[!-~]+$' },
+} as const;
+
 export const SCHEMAS = {
   ApiError: {
     type: 'object',
@@ -30,6 +42,19 @@ export const SCHEMAS = {
       field: { type: 'string', description: '입력 검증의 칸 이름' },
       detail: { description: '화면이 쓰는 추가 값(개인정보 · 내부 경로 금지)' },
       requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,64}$', description: '요청 ID — 5xx에만(응답 헤더 X-Request-Id와 같은 값). 오류 화면의 ‘오류 ID’' },
+    },
+  },
+  /** 409 행위자 확인 거절 — 계약 조각(model-work · model-versions · std-align · model-checkpoints)의 SessionActorMismatchError 그대로(409 전용 스키마의 oneOf 분기) */
+  SessionActorMismatchError: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['code', 'message', 'detail'],
+    description: '409 SESSION_ACTOR_MISMATCH(F-721 · T-P3-001) — 쓰기 요청의 행위자 헤더(X-NeoDB-Actor)가 없거나(missing) 세션 계정과 다르면(mismatch) 쓰기 전에 거절한다. @neodb/domain ACTOR_MISMATCH_REASONS',
+    properties: {
+      code: { type: 'string', const: ACTOR_MISMATCH_CODE },
+      message: { type: 'string' },
+      requestId: { type: 'string' },
+      detail: { type: 'object', additionalProperties: false, required: ['reason'], properties: { reason: { type: 'string', enum: [...ACTOR_MISMATCH_REASONS] } } },
     },
   },
   Ok: { type: 'object', required: ['ok'], properties: { ok: { const: true } } },

@@ -61,8 +61,19 @@ export function actorHeaders(actor: string | null | undefined): Record<string, s
 
 type Data<K extends OperationId> = OperationTypes[K]['data'];
 type Responses<K extends OperationId> = OperationTypes[K]['responses'];
-/** call()의 인자 — 생성된 요청 타입에서 url만 뺀 것 + If-Match 등 */
-export type CallArgs<K extends OperationId> = Omit<Data<K>, 'url'> & CallOptions;
+type HeadersOf<D> = D extends { headers?: infer H } ? NonNullable<H> : never;
+type NonActorHeaders<D> = Omit<HeadersOf<D>, typeof ACTOR_HEADER>;
+/**
+ * 행위자 헤더(ACTOR_HEADER)는 클라이언트가 config.actor로 붙인다(F-721) — 호출자 인자에서는 뺀다.
+ * 남은 헤더에 필수 칸(Idempotency-Key 등)이 있으면 headers는 필수, 없으면(선택 칸만 · 빈) headers 칸을 비워도 된다.
+ */
+type WithoutActor<D> = D extends { headers?: unknown }
+  ? Partial<NonActorHeaders<D>> extends NonActorHeaders<D>
+    ? Omit<D, 'headers'> & { headers?: NonActorHeaders<D> }
+    : Omit<D, 'headers'> & { headers: NonActorHeaders<D> }
+  : D;
+/** call()의 인자 — 생성된 요청 타입에서 url만 뺀 것(행위자 헤더는 클라이언트가 붙임) + If-Match 등 */
+export type CallArgs<K extends OperationId> = Omit<WithoutActor<Data<K>>, 'url'> & CallOptions;
 /** call()의 성공 본문 — 2xx 응답 본문 합집합 */
 export type CallData<K extends OperationId> = Responses<K>[keyof Responses<K>];
 

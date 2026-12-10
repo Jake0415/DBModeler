@@ -1,5 +1,19 @@
 {
   "components": {
+    "parameters": {
+      "ActorId": {
+        "description": "행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다",
+        "in": "header",
+        "name": "X-NeoDB-Actor",
+        "required": true,
+        "schema": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[!-~]+$",
+          "type": "string"
+        }
+      }
+    },
     "schemas": {
       "AlignBasisChangedError": {
         "additionalProperties": false,
@@ -66,6 +80,7 @@
               "SESSION_REVOKED",
               "SESSION_PASSWORD_CHANGE_REQUIRED",
               "SESSION_ORIGIN_MISMATCH",
+              "SESSION_ACTOR_MISMATCH",
               "FORBIDDEN",
               "FORBIDDEN_SCOPE",
               "FORBIDDEN_STALE_PERMISSION",
@@ -1872,7 +1887,7 @@
         "type": "object"
       },
       "CheckpointRestoreConflict": {
-        "description": "409 — 저장본 바뀜(다시 비교) · 멱등 키 충돌 · 상태(결재 중 LOCK_HELD · 확정본 CONFLICT_STATE · 고정 중 CONFLICT_FROZEN)",
+        "description": "409 — 저장본 바뀜(다시 비교) · 멱등 키 충돌 · 상태(결재 중 LOCK_HELD · 확정본 CONFLICT_STATE · 고정 중 CONFLICT_FROZEN) · 행위자 확인 거절(SessionActorMismatchError — SESSION_ACTOR_MISMATCH, F-721)",
         "oneOf": [
           {
             "$ref": "#/components/schemas/RestorePlanChangedError"
@@ -1882,6 +1897,9 @@
           },
           {
             "$ref": "#/components/schemas/RestoreStateConflict"
+          },
+          {
+            "$ref": "#/components/schemas/SessionActorMismatchError"
           }
         ]
       },
@@ -6782,13 +6800,16 @@
         "type": "object"
       },
       "ModelNextVersionConflict": {
-        "description": "409 응답 — 상태 충돌과 키 충돌을 따로 검증한다(TP2602a2-04). CONFLICT_STATE = ModelNextVersionStateConflict(detail { reason: stale | not_confirmed, ver, state } 모두 필수 — stale이면 화면이 detail.ver를 연다), CONFLICT_DUPLICATE = IdempotencyKeyConflict(공용 멱등 인터셉터 — field Idempotency-Key, detail.reason = idempotency_key_reused(같은 키 다른 요청) | idempotency_in_progress(같은 키 첫 요청이 아직 처리 중))",
+        "description": "409 응답 — 상태 충돌과 키 충돌을 따로 검증한다(TP2602a2-04). CONFLICT_STATE = ModelNextVersionStateConflict(detail { reason: stale | not_confirmed, ver, state } 모두 필수 — stale이면 화면이 detail.ver를 연다), CONFLICT_DUPLICATE = IdempotencyKeyConflict(공용 멱등 인터셉터 — field Idempotency-Key, detail.reason = idempotency_key_reused(같은 키 다른 요청) | idempotency_in_progress(같은 키 첫 요청이 아직 처리 중)) · 행위자 확인 거절(SessionActorMismatchError — SESSION_ACTOR_MISMATCH, F-721)",
         "oneOf": [
           {
             "$ref": "#/components/schemas/ModelNextVersionStateConflict"
           },
           {
             "$ref": "#/components/schemas/IdempotencyKeyConflict"
+          },
+          {
+            "$ref": "#/components/schemas/SessionActorMismatchError"
           }
         ]
       },
@@ -7867,6 +7888,44 @@
         ],
         "type": "object"
       },
+      "SessionActorMismatchError": {
+        "additionalProperties": false,
+        "description": "409 SESSION_ACTOR_MISMATCH(F-721 · T-P3-001) — 쓰기 요청의 행위자 헤더(X-NeoDB-Actor)가 없거나(missing) 세션 계정과 다르면(mismatch) 쓰기 전에 거절한다. @neodb/domain ACTOR_MISMATCH_REASONS",
+        "properties": {
+          "code": {
+            "const": "SESSION_ACTOR_MISMATCH",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "enum": [
+                  "missing",
+                  "mismatch"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "detail"
+        ],
+        "type": "object"
+      },
       "SheetMapping": {
         "additionalProperties": false,
         "properties": {
@@ -8127,7 +8186,7 @@
         "type": "string"
       },
       "StdAlignApplyConflict": {
-        "description": "409 — 기준 바뀜 · 멱등 키 충돌 · 상태(결재 중 LOCK_HELD · 확정본 · collab 불가 CONFLICT_STATE · 고정 중 CONFLICT_FROZEN)",
+        "description": "409 — 기준 바뀜 · 멱등 키 충돌 · 상태(결재 중 LOCK_HELD · 확정본 · collab 불가 CONFLICT_STATE · 고정 중 CONFLICT_FROZEN) · 행위자 확인 거절(SessionActorMismatchError — SESSION_ACTOR_MISMATCH, F-721)",
         "oneOf": [
           {
             "$ref": "#/components/schemas/AlignBasisChangedError"
@@ -8137,6 +8196,9 @@
           },
           {
             "$ref": "#/components/schemas/StdAlignStateConflict"
+          },
+          {
+            "$ref": "#/components/schemas/SessionActorMismatchError"
           }
         ]
       },
@@ -9125,6 +9187,17 @@
           "review"
         ],
         "type": "object"
+      },
+      "StdAlignPreviewConflict": {
+        "description": "409 — 상태(결재 중 LOCK_HELD · 확정본 · collab 불가 CONFLICT_STATE · 고정 중 CONFLICT_FROZEN) · 행위자 확인 거절(SessionActorMismatchError — SESSION_ACTOR_MISMATCH, F-721)",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/StdAlignStateConflict"
+          },
+          {
+            "$ref": "#/components/schemas/SessionActorMismatchError"
+          }
+        ]
       },
       "StdAlignPreviewRequest": {
         "additionalProperties": false,
@@ -10322,13 +10395,16 @@
         "type": "string"
       },
       "WorkSetConflict": {
-        "description": "409 응답 — rev 다름(WorkStaleConflict) · 잠김(WorkLockedConflict)",
+        "description": "409 응답 — rev 다름(WorkStaleConflict) · 잠김(WorkLockedConflict) · 행위자 확인 거절(SessionActorMismatchError — SESSION_ACTOR_MISMATCH, F-721)",
         "oneOf": [
           {
             "$ref": "#/components/schemas/WorkStaleConflict"
           },
           {
             "$ref": "#/components/schemas/WorkLockedConflict"
+          },
+          {
+            "$ref": "#/components/schemas/SessionActorMismatchError"
           }
         ]
       },
@@ -10615,6 +10691,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -10743,6 +10822,15 @@
                       "code": "CONFLICT_STALE_REVISION",
                       "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -10750,7 +10838,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STALE_REVISION"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION"
           },
           "413": {
             "content": {
@@ -10807,6 +10895,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_STALE_PERMISSION",
           "VALIDATION_REQUIRED_INPUT",
@@ -11016,6 +11105,9 @@
               "maxLength": 128,
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -11162,6 +11254,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -11169,7 +11270,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE"
           },
           "413": {
             "content": {
@@ -11226,6 +11327,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_STALE_PERMISSION",
           "VALIDATION_REQUIRED_INPUT",
@@ -11618,6 +11720,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -11770,6 +11875,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -11777,7 +11891,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE"
           },
           "413": {
             "content": {
@@ -11834,6 +11948,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_STALE_PERMISSION",
           "VALIDATION_REQUIRED_INPUT",
@@ -11867,6 +11982,9 @@
               "minLength": 1,
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -12007,6 +12125,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -12014,7 +12141,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STATE"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE"
           },
           "413": {
             "content": {
@@ -12071,6 +12198,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_STALE_PERMISSION",
           "VALIDATION_REQUIRED_INPUT",
@@ -12110,6 +12238,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -12262,6 +12393,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -12269,7 +12409,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE"
           },
           "413": {
             "content": {
@@ -12326,6 +12466,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_STALE_PERMISSION",
           "VALIDATION_REQUIRED_INPUT",
@@ -12368,6 +12509,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -12526,6 +12670,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -12533,7 +12686,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE"
           },
           "413": {
             "content": {
@@ -12590,6 +12743,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_STALE_PERMISSION",
           "VALIDATION_REQUIRED_INPUT",
@@ -12632,6 +12786,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -12784,6 +12941,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -12791,7 +12957,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE"
           },
           "413": {
             "content": {
@@ -12848,6 +13014,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_STALE_PERMISSION",
           "VALIDATION_REQUIRED_INPUT",
@@ -13043,6 +13210,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -13201,6 +13371,15 @@
                       "code": "CONFLICT_STALE_REVISION",
                       "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -13208,7 +13387,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE"
           },
           "413": {
             "content": {
@@ -13265,6 +13444,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "FORBIDDEN_STALE_PERMISSION",
@@ -13911,6 +14091,9 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -14090,6 +14273,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -14097,7 +14289,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE · CONFLICT_GATE_BLOCKED"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE · CONFLICT_GATE_BLOCKED"
           },
           "413": {
             "content": {
@@ -14148,6 +14340,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "FORBIDDEN_STALE_PERMISSION",
@@ -14621,6 +14814,9 @@
               "maxLength": 128,
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -14779,6 +14975,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -14786,7 +14991,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_DUPLICATE · CONFLICT_STATE"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE"
           },
           "413": {
             "content": {
@@ -14837,6 +15042,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "FORBIDDEN_STALE_PERMISSION",
@@ -15959,6 +16165,9 @@
               "maxLength": 128,
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -16135,6 +16344,15 @@
                       "code": "RESTORE_PLAN_CHANGED",
                       "message": "되돌리지 않았습니다. 그사이 저장본이 바뀌었습니다. 다시 비교한 뒤 되돌리세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -16142,7 +16360,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_DUPLICATE · CONFLICT_STATE · CONFLICT_FROZEN · RESTORE_PLAN_CHANGED · LOCK_HELD"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE · CONFLICT_FROZEN · RESTORE_PLAN_CHANGED · LOCK_HELD"
           },
           "413": {
             "content": {
@@ -16217,6 +16435,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "FORBIDDEN_STALE_PERMISSION",
@@ -16269,6 +16488,9 @@
               "maxLength": 128,
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "responses": {
@@ -16421,6 +16643,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -16428,7 +16659,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_DUPLICATE · CONFLICT_STATE"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE"
           },
           "413": {
             "content": {
@@ -16479,6 +16710,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "FORBIDDEN_STALE_PERMISSION",
@@ -16983,6 +17215,9 @@
               "maxLength": 128,
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -17159,6 +17394,15 @@
                       "code": "LOCK_HELD",
                       "message": "결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -17166,7 +17410,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_DUPLICATE · CONFLICT_STATE · CONFLICT_FROZEN · ALIGN_BASIS_CHANGED · LOCK_HELD"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE · CONFLICT_FROZEN · ALIGN_BASIS_CHANGED · LOCK_HELD"
           },
           "413": {
             "content": {
@@ -17241,6 +17485,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "FORBIDDEN_STALE_PERMISSION",
@@ -17283,6 +17528,9 @@
               "minimum": 1,
               "type": "integer"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -17426,6 +17674,27 @@
             },
             "description": "오류 — NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH"
+          },
           "413": {
             "content": {
               "application/json": {
@@ -17493,6 +17762,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "FORBIDDEN_STALE_PERMISSION",
@@ -17529,6 +17799,9 @@
               "minimum": 1,
               "type": "integer"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -17687,14 +17960,23 @@
                       "code": "LOCK_HELD",
                       "message": "결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
-                  "$ref": "#/components/schemas/StdAlignStateConflict"
+                  "$ref": "#/components/schemas/StdAlignPreviewConflict"
                 }
               }
             },
-            "description": "오류 — CONFLICT_STATE · LOCK_HELD"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE · LOCK_HELD"
           },
           "413": {
             "content": {
@@ -17763,6 +18045,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "FORBIDDEN_STALE_PERMISSION",
@@ -17811,6 +18094,9 @@
               "maxLength": 128,
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -17989,6 +18275,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -17996,7 +18291,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · CONFLICT_FROZEN"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · CONFLICT_FROZEN"
           },
           "413": {
             "content": {
@@ -18089,6 +18384,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "FORBIDDEN_STALE_PERMISSION",
@@ -18131,6 +18427,9 @@
               "minimum": 1,
               "type": "integer"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -18289,6 +18588,15 @@
                       "code": "LOCK_HELD",
                       "message": "결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -18296,7 +18604,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE · LOCK_HELD"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE · LOCK_HELD"
           },
           "413": {
             "content": {
@@ -18353,6 +18661,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "FORBIDDEN_STALE_PERMISSION",
@@ -18925,7 +19234,11 @@
     "/api/v1/auth/password": {
       "post": {
         "operationId": "authChangePassword",
-        "parameters": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -19037,6 +19350,27 @@
             },
             "description": "오류 — SESSION_ORIGIN_MISMATCH"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH"
+          },
           "413": {
             "content": {
               "application/json": {
@@ -19088,6 +19422,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "VALIDATION_MALFORMED",
           "SERVER_INTERNAL"
         ],
@@ -19287,7 +19622,11 @@
       "post": {
         "description": "화면(204)이 행을 고칠 때 · 제출 전에 부른다. 서버가 DB에서 검사 ctx를 채우고(@neodb/rules CheckCtxInput — 단어 전부 · 요청 항목 이름과 같은 이름의 항목 · 도메인 전부 · 도메인분류 · 그룹 · 데이터 타입 · 결재 진행 중(da · biz · final) 사전 문서의 반려되지 않은 항목(docId 문서는 뺀다) · 검수 기준(저장 표 P4 전까지 defaultCheckPolicy())) checkItems로 판정한다: 항목마다 나머지 요청 항목이 바구니(ctx.batch), 변경 · 미사용 · 삭제 항목은 자기 자신(id)을 비교에서 뺀다(ctx.self). 읽기만 한다 — 문서 · 예약 · 감사 기록을 만들지 않고 Idempotency-Key도 받지 않는다(같은 요청은 같은 답). 신청(approvalsCreate)과 최종 반영(203)은 같은 규칙으로 서버에서 다시 검사한다 — 이 응답은 화면 안내용이고 막는 판정의 근거가 아니다. 기존 검색 API(dictionarySearchItems)로 대신하지 않는 이유: 쪽 단위 앞부분 · 부분 일치 검색이라 분해(모든 단어 — 가장 긴 단어부터)와 약어 겹침 · 금칙어 · 이음동의어 판정에 필요한 단어 전부를 한 번에 주지 못하고, 결재 중 신규 항목(appr — 신청자 · 결재선만 열람)은 검색에 나오지 않는다. 결재 중 문서 정보는 열람 판정을 거친다(TP2201b-01 — 202 pendingForItem과 같은 기준): 서버는 결재 중 항목마다 canUserSeeDoc(검사하는 사람, 문서)을 보고, 볼 수 있는 문서만 신청번호를 ctx.open[].doc에 넣는다 — 문구 ‘REQ-…에서 같은 이름을 신청 중’. 볼 수 없는 문서는 doc null — 겹침 판정(막음)은 그대로이고 문구는 번호 없이 ‘같은 이름으로 다른 신청이 진행 중입니다’, 신청자 · 단계 등 그 문서에서 나온 다른 정보도 응답에 넣지 않는다. 신청 권한(dict.request)이 없는 계정은 403 — 화면은 신청 진입점 자체를 숨긴다(29-rbac-r2 F-40).",
         "operationId": "dictionaryCheckItems",
-        "parameters": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -19399,6 +19738,27 @@
             },
             "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH"
+          },
           "413": {
             "content": {
               "application/json": {
@@ -19448,6 +19808,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_STALE_PERMISSION",
           "VALIDATION_FORMAT",
@@ -20498,7 +20859,11 @@
       "post": {
         "description": "설계 §13.3 ‘전체 재구축 명령’. 범위(전체 · 영역 · 버전)의 투영 머리를 stale로 표시하고 재구축 작업을 큐에 넣는다 — 처리(stdJudge 계산 · writeJudgeRows full)는 502 worker. 판정 규칙 판(JUDGE_RULES_VER)을 올린 배포 뒤에도 쓴다. 화면 없음. 권한: settings(Admin — 조정자 판단, 확인 필요 ④). 감사 남김.",
         "operationId": "judgeProjectionRebuild",
-        "parameters": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -20628,6 +20993,27 @@
             },
             "description": "오류 — NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH"
+          },
           "413": {
             "content": {
               "application/json": {
@@ -20683,6 +21069,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_STALE_PERMISSION",
           "VALIDATION_FORMAT",
@@ -20877,6 +21264,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -21047,6 +21437,15 @@
                       "code": "LOCK_HELD",
                       "message": "결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -21054,7 +21453,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · LOCK_HELD"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · LOCK_HELD"
           },
           "413": {
             "content": {
@@ -21105,6 +21504,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "FORBIDDEN_STALE_PERMISSION",
@@ -21154,6 +21554,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -21336,6 +21739,15 @@
                       "code": "LOCK_HELD",
                       "message": "결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -21343,7 +21755,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · IMPORT_PLAN_CHANGED · IMPORT_BLOCKED · LOCK_HELD"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · IMPORT_PLAN_CHANGED · IMPORT_BLOCKED · LOCK_HELD"
           },
           "413": {
             "content": {
@@ -21400,6 +21812,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "FORBIDDEN_STALE_PERMISSION",
@@ -21442,6 +21855,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "responses": {
@@ -21584,6 +22000,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -21591,7 +22016,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE"
           },
           "413": {
             "content": {
@@ -21642,6 +22067,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "FORBIDDEN_STALE_PERMISSION",
@@ -22055,6 +22481,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -22231,6 +22660,15 @@
                       "code": "LOCK_HELD",
                       "message": "결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -22238,7 +22676,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · IMPORT_PLAN_CHANGED · LOCK_HELD"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · IMPORT_PLAN_CHANGED · LOCK_HELD"
           },
           "413": {
             "content": {
@@ -22295,6 +22733,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "FORBIDDEN_STALE_PERMISSION",
@@ -22469,6 +22908,9 @@
               "maxLength": 128,
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -22603,6 +23045,15 @@
                       "code": "CONFLICT_DUPLICATE",
                       "message": "등록하지 않았습니다. 같은 {label}이(가) 이미 있습니다. 다른 값을 입력하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -22610,7 +23061,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_DUPLICATE"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE"
           },
           "413": {
             "content": {
@@ -22667,6 +23118,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_STALE_PERMISSION",
           "VALIDATION_REQUIRED_INPUT",
@@ -22861,6 +23313,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -23013,6 +23468,15 @@
                       "code": "CONFLICT_STALE_REVISION",
                       "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -23020,7 +23484,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE"
           },
           "413": {
             "content": {
@@ -23077,6 +23541,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_STALE_PERMISSION",
           "VALIDATION_REQUIRED_INPUT",
@@ -23292,6 +23757,9 @@
               "maxLength": 128,
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -23444,6 +23912,15 @@
                       "code": "CONFLICT_DUPLICATE",
                       "message": "등록하지 않았습니다. 같은 {label}이(가) 이미 있습니다. 다른 값을 입력하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -23451,7 +23928,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_DUPLICATE"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE"
           },
           "413": {
             "content": {
@@ -23508,6 +23985,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "FORBIDDEN_STALE_PERMISSION",
@@ -23546,6 +24024,9 @@
               "maxLength": 128,
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -23716,6 +24197,15 @@
                       "code": "LOCK_HELD",
                       "message": "결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -23723,7 +24213,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_DUPLICATE · CONFLICT_STATE · LOCK_HELD"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE · LOCK_HELD"
           },
           "413": {
             "content": {
@@ -23782,6 +24272,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "FORBIDDEN_STALE_PERMISSION",
@@ -23813,6 +24304,9 @@
               "pattern": "^[A-Z][A-Z0-9]{1,9}$",
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -23950,6 +24444,27 @@
             },
             "description": "오류 — NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH"
+          },
           "413": {
             "content": {
               "application/json": {
@@ -23999,6 +24514,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "VALIDATION_REQUIRED_INPUT",
@@ -24190,6 +24706,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -24342,6 +24861,15 @@
                       "code": "CONFLICT_STALE_REVISION",
                       "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -24349,7 +24877,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STALE_REVISION"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION"
           },
           "413": {
             "content": {
@@ -24406,6 +24934,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "FORBIDDEN_STALE_PERMISSION",
@@ -24589,7 +25118,11 @@
       },
       "post": {
         "operationId": "iamCreateUser",
-        "parameters": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -24728,6 +25261,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -24735,7 +25277,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_DUPLICATE · CONFLICT_STATE"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE"
           },
           "413": {
             "content": {
@@ -24791,6 +25333,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_STALE_PERMISSION",
           "VALIDATION_REQUIRED_INPUT",
@@ -24946,6 +25489,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -25110,6 +25656,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -25117,7 +25672,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_DUPLICATE · CONFLICT_STATE"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE"
           },
           "413": {
             "content": {
@@ -25173,6 +25728,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_STALE_PERMISSION",
           "FORBIDDEN_SELF_ROLE_CHANGE",
@@ -25201,6 +25757,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "responses": {
@@ -25331,6 +25890,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -25338,7 +25906,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STATE"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE"
           },
           "413": {
             "content": {
@@ -25394,6 +25962,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_STALE_PERMISSION",
           "FORBIDDEN_SELF_ROLE_CHANGE",
@@ -25418,6 +25987,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "responses": {
@@ -25548,6 +26120,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -25555,7 +26136,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STATE"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE"
           },
           "413": {
             "content": {
@@ -25611,6 +26192,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_STALE_PERMISSION",
           "FORBIDDEN_SELF_ROLE_CHANGE",
@@ -25635,6 +26217,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -25787,6 +26372,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -25794,7 +26388,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STATE"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE"
           },
           "413": {
             "content": {
@@ -25850,6 +26444,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_STALE_PERMISSION",
           "FORBIDDEN_SELF_ROLE_CHANGE",
@@ -25876,6 +26471,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "responses": {
@@ -26006,6 +26604,15 @@
                       "code": "CONFLICT_STATE",
                       "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
                     }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
                   }
                 },
                 "schema": {
@@ -26013,7 +26620,7 @@
                 }
               }
             },
-            "description": "오류 — CONFLICT_STATE"
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE"
           },
           "413": {
             "content": {
@@ -26069,6 +26676,7 @@
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_STALE_PERMISSION",
           "FORBIDDEN_SELF_ROLE_CHANGE",

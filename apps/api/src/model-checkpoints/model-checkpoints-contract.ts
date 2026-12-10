@@ -508,9 +508,12 @@ export const MODEL_CHECKPOINTS_SCHEMAS = {
       },
       {
         "$ref": "#/components/schemas/RestoreStateConflict"
+      },
+      {
+        "$ref": "#/components/schemas/SessionActorMismatchError"
       }
     ],
-    "description": "409 — 저장본 바뀜(다시 비교) · 멱등 키 충돌 · 상태(결재 중 LOCK_HELD · 확정본 CONFLICT_STATE · 고정 중 CONFLICT_FROZEN)"
+    "description": "409 — 저장본 바뀜(다시 비교) · 멱등 키 충돌 · 상태(결재 중 LOCK_HELD · 확정본 CONFLICT_STATE · 고정 중 CONFLICT_FROZEN) · 행위자 확인 거절(SessionActorMismatchError — SESSION_ACTOR_MISMATCH, F-721)"
   }
 } as const;
 

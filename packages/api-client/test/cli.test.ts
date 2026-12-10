@@ -205,18 +205,17 @@ describe('api:generate 명령', () => {
   });
 });
 
-describe('[F-721] C14 끄는 분기 — 서버 문서(DEFAULT_INPUT) 입력에서만(T-P3-002가 지운다)', () => {
+describe('[F-721] C14는 입력과 상관없이 적용 — 서버 문서(DEFAULT_INPUT)만 빼던 분기는 T-P3-002가 지웠다(D-092 덧붙임 2)', () => {
   const bad = {
     openapi: '3.1.0',
     info: { title: 't', version: '0' },
     paths: { '/api/v1/things': { post: { operationId: 'thingsMake', 'x-perm': 'dict.view', 'x-errors': [], responses: { '200': { description: 'ok' } } } } },
   };
-  it('[F-721] 서버 문서 입력이면 C14를 건너뛰고, 다른 입력(조각 · 시험 문서)이면 적용한다', () => {
-    const skip = runCheck(bad, EMPTY_OPEN_FILE, DEFAULT_INPUT);
+  it('[F-721] 서버 문서 입력 · 조각 · 입력 없음 모두 C14 위반(거절 코드 · 행위자 헤더 없음)을 알린다', () => {
+    const server = runCheck(bad, EMPTY_OPEN_FILE, DEFAULT_INPUT);
     const apply = runCheck(bad, EMPTY_OPEN_FILE, resolve(PACKAGE_ROOT, 'contract/fragments/x.openapi.json'));
     const noInput = runCheck(bad, EMPTY_OPEN_FILE);
-    expect(skip.ok && skip.violations).toEqual([]);
-    for (const r of [apply, noInput]) {
+    for (const r of [server, apply, noInput]) {
       expect(r.ok).toBe(true);
       const reasons = r.ok ? r.violations.map((v) => v.reason) : [];
       expect(reasons.some((x) => x.includes('SESSION_ACTOR_MISMATCH'))).toBe(true);

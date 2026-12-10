@@ -202,8 +202,15 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
     const op = opOf(built, 'POST', '/api/v1/auth/password')!;
     expect(op['x-errors']).toEqual([
       'AUTH_REQUIRED', 'AUTH_TEMP_PASSWORD_EXPIRED', 'AUTH_PASSWORD_MISMATCH', 'AUTH_PASSWORD_WEAK', 'AUTH_PASSWORD_SAME',
-      'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_ORIGIN_MISMATCH', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL',
+      'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_ORIGIN_MISMATCH', 'SESSION_ACTOR_MISMATCH', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL',
     ]);
+    // 비밀번호 변경은 행위자 확인 대상(F-721 — domain 제외 목록 밖) · 로그인 · 로그아웃은 제외
+    expect(op.parameters).toContainEqual({ $ref: '#/components/parameters/ActorId' });
+    for (const p of ['/api/v1/auth/login', '/api/v1/auth/logout']) {
+      const o = opOf(built, 'POST', p)!;
+      expect(o['x-errors'], p).not.toContain('SESSION_ACTOR_MISMATCH');
+      expect(JSON.stringify(o.parameters ?? []), p).not.toContain('ActorId');
+    }
     // 401 응답 칸의 예시에도 그 코드가 있다(오류 응답 칸은 x-errors에서 만든다)
     expect(Object.values(op.responses['401']!.content!).flatMap((c) => Object.values(c.examples ?? {}).map((x) => x.value.code))).toContain('AUTH_TEMP_PASSWORD_EXPIRED');
   });
@@ -337,15 +344,19 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
     });
     it('@Errors · 가드에서 x-errors를 만든다(쓰기 요청은 출처 검사 · 변경 전용 세션 허용이면 변경 요구 없음)', () => {
       const ErrController = fakeController('e', { x: [PwChangeAllowed(), SessionOnly(), Errors('CONFLICT_STATE', 'AUTH_PASSWORD_WEAK'), Post()] });
-      expect(collectRoutes([ErrController])[0]!.errors).toEqual(['AUTH_REQUIRED', 'AUTH_PASSWORD_WEAK', 'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_ORIGIN_MISMATCH', 'VALIDATION_MALFORMED', 'CONFLICT_STATE', 'SERVER_INTERNAL']);
+      expect(collectRoutes([ErrController])[0]!.errors).toEqual(['AUTH_REQUIRED', 'AUTH_PASSWORD_WEAK', 'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_ORIGIN_MISMATCH', 'SESSION_ACTOR_MISMATCH', 'VALIDATION_MALFORMED', 'CONFLICT_STATE', 'SERVER_INTERNAL']);
+      // 공개 쓰기는 세션이 없으므로 행위자 확인도 없다
+      const PubController = fakeController('pub', { x: [Public(), Post()] });
+      expect(collectRoutes([PubController])[0]!.errors).not.toContain('SESSION_ACTOR_MISMATCH');
     });
   });
 
   it('가드가 같은 메타데이터로 판정한다 — 세션 없음 → 공개만 통과 · 권한 없는 세션 → 권한 id만 403 · 변경 전용 세션 → 변경 허용만', async () => {
     const actor = { id: 'u1', name: '시험', roles: [], systems: [], status: 'active' } as unknown as Actor;
-    const run = async (r: RouteInfo, session: unknown) => {
+    // 쓰기 요청은 공용 클라이언트처럼 세션 계정의 행위자 헤더를 붙인다(F-721) — 헤더 없는 경우는 아래에서 따로
+    const run = async (r: RouteInfo, session: unknown, headers: Record<string, string> = { 'x-neodb-actor': actor.id }) => {
       const guard = new AppGuard(new Reflector(), { resolve: async () => (session ? { session } : { reason: 'SESSION_EXPIRED' }) } as never);
-      const req = { method: r.method, headers: {}, cookies: { neodb_sid: 't' } };
+      const req = { method: r.method, url: r.path, headers, cookies: { neodb_sid: 't' } };
       const ctx = { switchToHttp: () => ({ getRequest: () => req }), getHandler: () => r.handler, getClass: () => r.controller } as never;
       try { return await guard.canActivate(ctx); } catch (e) { return (e as HttpException).getStatus(); }
     };
@@ -354,6 +365,15 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       expect(await run(r, { actor, pwChangeOnly: false, sessionId: 's' })).toBe(r.perm === '@public' || r.perm === '@session' || permIdsOf(r.perm).some((p) => canUser(baseCtx(), actor, p)) ? true : 403); // 역할 *(dict.view)은 역할 없는 계정도 허용
       const pwOk = readPermMeta(new Reflector(), [r.handler, r.controller]).pwChangeAllowed;
       if (r.perm !== '@public') expect(await run(r, { actor, pwChangeOnly: true, sessionId: 's' })).toBe(pwOk ? (r.perm === '@session' ? true : 403) : 403);
+      // [F-721] 문서가 행위자 확인을 적은 라우트(x-errors SESSION_ACTOR_MISMATCH)만 가드가 헤더 없음 · 다른 계정을 409로 — 변경 전용 · 권한보다 먼저
+      const checked = r.errors.includes('SESSION_ACTOR_MISMATCH');
+      for (const headers of [{}, { 'x-neodb-actor': 'u2' }]) {
+        for (const pwChangeOnly of [false, true]) {
+          const got = await run(r, { actor, pwChangeOnly, sessionId: 's' }, headers);
+          if (checked) expect(got, `${r.method} ${r.path}`).toBe(409);
+          else if (r.perm !== '@public') expect(got, `${r.method} ${r.path}`).not.toBe(409);
+        }
+      }
     }
   });
 });

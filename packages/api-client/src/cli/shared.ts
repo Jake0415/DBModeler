@@ -42,17 +42,14 @@ export type CheckRun =
   | { ok: false; message: string };
 
 /** 허용 목록 파일을 읽어 문맥에 넣고 계약 검사 — 목록 파일이 없거나 JSON이 아니면 ok: false(종료 코드 2), 목록 모양 위반은 violations */
-export function runCheck(doc: unknown, openFile = OPEN_OPERATIONS_FILE, input?: string): CheckRun {
+// C14(행위자 확인)는 입력과 상관없이 늘 적용한다 — 서버 문서(DEFAULT_INPUT)만 빼던 분기는 T-P3-002가 서버 문서에 헤더 · 409를 내보내며 지웠다(D-092 덧붙임 2).
+// 세 번째 인자(입력 파일)는 부르는 쪽(check · generate) 모양을 지키려고 남겨 둔다 — 판정에 쓰지 않는다
+export function runCheck(doc: unknown, openFile = OPEN_OPERATIONS_FILE, _input?: string): CheckRun {
   const read = readJson(openFile, '허용 목록 파일');
   if (!read.ok) return read;
   const list = parseOpenOperations(read.doc);
   const ctx: ContractContext = { permIds: PERM_IDS, errorCodes: ERROR_CODES, statusOf: httpStatusOf, openOperations: list.entries };
-  const found = checkContract(doc, ctx);
-  // T-P3-002가 서버 문서에 헤더 · 409 코드를 내보내면 이 분기를 지운다(D-092 덧붙임 2). C14(행위자 확인)를 빼는 곳은 여기 한 곳 —
-  // 입력 파일이 서버 문서(DEFAULT_INPUT)일 때만. 조각 · 시험 문서 · 문맥 값으로는 끄지 못한다
-  const serverDoc = input !== undefined && resolve(input) === DEFAULT_INPUT;
-  const kept = serverDoc ? found.filter((x) => x.rule !== 'C14') : found;
-  return { ok: true, violations: [...list.violations, ...kept], openCount: list.entries.length, openFile };
+  return { ok: true, violations: [...list.violations, ...checkContract(doc, ctx)], openCount: list.entries.length, openFile };
 }
 
 export const USAGE = (cmd: string) => `쓰는 법: npm run ${cmd} -- [OpenAPI 문서 파일(JSON)] — 비우면 ${DEFAULT_INPUT}`;
