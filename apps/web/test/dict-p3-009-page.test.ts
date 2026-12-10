@@ -190,7 +190,7 @@ describe('삭제 담기 영향 나눔(F-802 · BH-dictionary-216)', () => {
     expect(dlg.textContent).toContain('용어 ‘고객번호’를 모델에서 씁니다. 삭제가 승인되면:');
     expect(dlg.textContent).toContain('작업본 1 — 회계 › 전표');
     expect(dlg.textContent).toContain('결재 중 0');
-    expect(dlg.textContent).toContain('확정본 1 — 인사 V2');
+    expect(dlg.textContent).toContain('확정본 1 — 인사 v2');
     expect(dlg.textContent).toContain('작업본은 일괄로 고치지 않고 표준 연결 끊김(재검토)으로 판정됩니다');
     fireEvent.click(within(dlg).getByRole('button', { name: '취소' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '모델에서 쓰는 용어 삭제' })).toBeNull());
