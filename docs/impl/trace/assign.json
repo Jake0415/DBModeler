@@ -187,6 +187,15 @@
                                         }
                 },
     "rows":  {
+        "BH-_shell-008":  { "phase":  "P3", "tasks":  [ "T-P1-07", "T-P3-705" ], "note":  "F-958 — p3-task-list 705 결재함 숫자(집계 API는 703)" },
+        "BH-_shell-009":  { "phase":  "P3", "tasks":  [ "T-P1-07", "T-P3-705" ], "note":  "F-958 — p3-task-list 705 결재함 숫자(집계 API는 703)" },
+        "BH-_shell-010":  { "phase":  "P3", "tasks":  [ "T-P1-07", "T-P3-705" ], "note":  "F-958 — p3-task-list 705 결재함 숫자(집계 API는 703)" },
+        "BH-_shell-021":  { "phase":  "P3", "tasks":  [ "T-P1-07", "T-P3-708" ], "note":  "F-958 — p3-task-list 708 전체 검색 창" },
+        "BH-_shell-022":  { "phase":  "P3", "tasks":  [ "T-P1-07", "T-P3-708" ], "note":  "F-958 — p3-task-list 708 전체 검색 창" },
+        "BH-_shell-023":  { "phase":  "P3", "tasks":  [ "T-P1-07", "T-P3-708" ], "note":  "F-958 — p3-task-list 708 전체 검색 창" },
+        "BH-_shell-024":  { "phase":  "P3", "tasks":  [ "T-P1-07", "T-P3-708" ], "note":  "F-958 — p3-task-list 708 전체 검색 창" },
+        "BH-_shell-025":  { "phase":  "P3", "tasks":  [ "T-P1-07", "T-P3-708" ], "note":  "F-958 — p3-task-list 708 전체 검색 창" },
+        "BH-_shell-026":  { "phase":  "P3", "tasks":  [ "T-P1-07", "T-P3-708" ], "note":  "F-958 — p3-task-list 708 전체 검색 창" },
         "BH-dictionary-068":  { "verify":  "exempt", "decision":  "D-094", "exemptReason":  "도달 불가 — 모든 종류에 공통 칸 ‘설명’이 있어 공통 칸이 없는 경우를 만들 수 없음(D-094 덧붙임 2)" },
         "BH-dictionary-216":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "D-094 덧붙임 2 — 제품 결함(F-802 계약은 T-P3-007)" },
         "BH-dictionary-109":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "D-094 덧붙임 2 — 제품 결함(F-802 계약은 T-P3-007)" },
