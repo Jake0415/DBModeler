@@ -356,7 +356,7 @@
 | T-P2-G6F40 | P2 G6 1회차 뒤 — E2E 파일 초기화(scenario-db) 연쇄 실패 막기(F-803, D-091 덧붙임 13) | P2 | QA | L2 | 병합됨 | D-091 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F40.md) |
 | T-P2-G6F41 | P2 G6 1회차 뒤 — G6F34 병합 G4 실패: states-gen 단위 시험 fixme 기대 수(48 → 52, D-091 덧붙임 13) | P2 | QA | L1 | 병합됨 | D-091 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F41.md) |
 | T-P3-001 | P3 ⓪ 행위자 확인 계약(F-721 치명 · F-723) | P3 | 계약 | L3 | 수정 1 진행 중 task_cb26aaab7b18 · ctx_8263ba98f0b1(리뷰 높음 2) | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-001.md) |
-| T-P3-012 | P3 ⓪ 모델 문서 구조 보강(model-doc, 잠금 파일 안 바꿈 — D-092 2) | P3 | 공동 편집 | L4 | 리뷰 중 bfa09e98 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-012.md) |
+| T-P3-012 | P3 ⓪ 모델 문서 구조 보강(model-doc, 잠금 파일 안 바꿈 — D-092 2) | P3 | 공동 편집 | L4 | 수정 1 진행 중 task_51944539b8e5 · ctx_9d10d552e8e2(리뷰 치명 1 · 높음 3) | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-012.md) |
 | T-P3-019 | P3 ⓪ 목업 정정 · 동작 목록(D-092 6 · 10) | P3 | UX | L2 | 리뷰 중 fdae2966 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-019.md) |
 | T-P3-023 | P3 ⓪ G6 남은 실패 — 결재 g6b11 · g6b11-b 32건(F-832) | P3 | FE | L2 | 진행 중 task_898439b6d32c · ctx_6341d58aa9f2 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-023.md) |
 | T-P3-025 | P3 ⓪ G6 남은 실패 — 시나리오 · 기타 · perf · states-gen · 도구(F-831 · F-834 ~ F-836) | P3 | QA | L2 | 진행 중 task_f8096ead6f01 · ctx_ab4769d972c0 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-025.md) |
