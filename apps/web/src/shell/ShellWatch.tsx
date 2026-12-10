@@ -62,8 +62,10 @@ export function CrossTabWatch() {
       onCrossTab((m) => {
         if (m.kind === 'actor') {
           if (m.sig !== undefined ? m.sig === sig : m.id === me.id) return;
-          // 기존 세션 재확인 경로 — /auth/me를 다시 물어 정체가 바뀌었으면 SessionGate(useMe → applyIdentity)가 캐시를 비우고 epoch를 올린다
-          void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
+          // 같은 id의 역할 · 담당 시스템 변경만 세션을 다시 확인한다 — /auth/me를 다시 물어 SessionGate(useMe → applyIdentity)가 캐시를 비우고 epoch를 올린다.
+          // 다른 id 로그인은 다시 묻지 않는다(TP3705-R1-01 · BH-_shell-062): 세션 캐시 id(= 쓰기 행위자 헤더, session/actor.ts)를 옛 계정으로 두어
+          // 새로고침 전까지 이 탭의 쓰기는 서버가 행위자 불일치(409)로 막는다.
+          if (m.id === me.id) void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
         }
         if (shown.current) return;
         shown.current = true;

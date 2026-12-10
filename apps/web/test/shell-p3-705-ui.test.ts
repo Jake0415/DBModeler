@@ -12,7 +12,7 @@ import { appHref } from '../src/shell/PageGuide';
 import { QueryClient } from '@tanstack/react-query';
 import type { Me } from '@neodb/api-client';
 import { identityOf } from '../src/session/sessionIdentity';
-import { createAppApi, watchActorFetch } from '../src/session/actor';
+import { createAppApi, currentActor, watchActorFetch } from '../src/session/actor';
 
 const CROSS_ACTOR = '다른 탭에서 사용자가 바뀌었습니다 — 이 화면의 처리 버튼은 새로고침할 때까지 막힙니다';
 
@@ -210,6 +210,31 @@ describe('다른 탭 알림', () => {
     const t = await screen.findByText(CROSS_ACTOR);
     expect(t.closest('[role="alert"]')).toBeTruthy();
     await waitFor(() => expect(meCalls).toBeGreaterThan(before));
+    bc.close();
+  });
+
+  it('[BH-_shell-062][TP3705-R1-01] 다른 계정 id 로그인 알림은 세션을 다시 묻지 않는다 — 새로고침 전까지 쓰기 행위자는 옛 id(서버가 거절)', async () => {
+    let meCalls = 0;
+    let who = 'tda';
+    const base = server('tda');
+    const responder: Responder = (url, init) => {
+      if (url.endsWith('/api/v1/auth/me')) {
+        meCalls += 1;
+        // 다른 탭이 로그인한 뒤에는 쿠키가 새 계정 — /auth/me를 다시 물으면 새 계정이 온다
+        return { status: 200, body: meOf(who) };
+      }
+      return base(url, init);
+    };
+    renderApp('/', responder, undefined, undefined, { appApi: true });
+    await userBtn();
+    const before = meCalls;
+    who = 'tmodin';
+    const bc = new BroadcastChannel('neodb-cross-tab');
+    bc.postMessage({ kind: 'actor', id: 'tmodin', sig: identityOf(meOf('tmodin')) });
+    await screen.findByText(CROSS_ACTOR);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(meCalls, '다른 id = 세션 재확인 없음').toBe(before);
+    expect(currentActor(), '쓰기 행위자 헤더는 옛 id 그대로').toBe('tda');
     bc.close();
   });
 
