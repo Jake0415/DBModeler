@@ -263,6 +263,11 @@ export function ExcelImportPage() {
       toast(kindChangedToast(k), 'info');
     }
   };
+  /**
+   * 5단계가 돌려준 묶음(고친 뒤 rev · counts) — 지금 묶음과 같은 묶음일 때만 받는다(TP3105-R1-02).
+   * 5단계를 떠난 뒤 늦게 온 응답이 [파일 바꾸기]로 비운 묶음이나 새 묶음을 덮어쓰지 않게 한다.
+   */
+  const takeReviewBatch = useCallback((b: DictBatch) => setBatch((cur0) => (cur0 && cur0.id === b.id ? b : cur0)), []);
   const repick = () => {
     if (batch && canWrite && batch.fixRev > 0) toast(newBatchToast(batch.no), 'info');
     setBatch(null);
@@ -975,7 +980,7 @@ export function ExcelImportPage() {
                 port={port}
                 canWrite={canWrite}
                 roReason={RO_REASON}
-                onBatch={setBatch}
+                onBatch={takeReviewBatch}
                 onHint={setHint5}
                 handleAuth={handleAuth}
                 chipsRef={chipsRef}

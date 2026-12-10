@@ -839,3 +839,64 @@ describe('수정 1(TP3105) — skipped · 부분 저장 · 차례 저장 · 밀�
     expect(fixes(f).filter((b) => b.preview).at(-1)!.edits.length).toBe(501);
   }, 30_000);
 });
+
+describe('수정 2(TP3105-R1) — 늦은 응답 · 연속 되돌리기', () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it('[TP3105-R1-02][BH-excel-import-090] 사유 저장 응답이 늦어도 5단계를 떠나 [파일 바꾸기]로 비운 묶음을 되살리지 않는다', async () => {
+    const f = setup();
+    await toReview();
+    fireEvent.click(rowTr(9));
+    fireEvent.click(await findEl('#pn-row input[value="unuse"]'));
+    const why = await findEl<HTMLInputElement>('#ms-why');
+    await waitFor(() => expect(saves(f).length).toBe(1));
+    let release!: () => void;
+    f.fixGate = new Promise<void>((r) => (release = r));
+    fireEvent.change(why, { target: { value: '늦은 응답' } });
+    fireEvent.click($('#prev')!);
+    await waitFor(() => expect(onStep()).toBe('3'));
+    await waitFor(() => expect(saves(f).at(-1)).toEqual({ source: 'choice', edits: [{ n: 9, unuseWhy: '늦은 응답' }] }));
+    fireEvent.click(await findEl('#map-repick'));
+    await waitFor(() => expect(onStep()).toBe('2'));
+    fireEvent.click(await findEl('#repick'));
+    await waitFor(() => expect($('#filecard')).toBeNull());
+    const crumb = $('#crumb')!.textContent;
+    expect(crumb).not.toMatch(/ · [A-Z]+-/);
+    f.fixGate = null;
+    release();
+    await waitFor(() => expect(f.rows.find((r) => r.n === 9)!.unuseWhy).toBe('늦은 응답'));
+    await act(() => sleep(50));
+    expect($('#crumb')!.textContent).toBe(crumb);
+    const input = await findEl<HTMLInputElement>('#file-in');
+    Object.defineProperty(input, 'files', { value: [xlsx()], configurable: true });
+    fireEvent.change(input);
+    await waitFor(() => expect($<HTMLButtonElement>('#next')!.disabled).toBe(false));
+    next();
+    await waitFor(() => expect(sentTo(f, 'POST', /^\/api\/v1\/dict-batches$/).length).toBe(2));
+  });
+
+  it('[TP3105-R1-01][BH-excel-import-045] [되돌리기]를 연달아 두 번 — 작업별로 한 번씩 보내고 기록도 하나씩 지운다', async () => {
+    const f = setup();
+    await toReview();
+    await typeCell(2, 'dom', '연월일C8');
+    await waitFor(() => expect($('#undo-btn')!.textContent).toBe('되돌리기 (1)'));
+    await typeCell(3, 'name', '산출물검수일자');
+    await waitFor(() => expect($('#undo-btn')!.textContent).toBe('되돌리기 (2)'));
+    let release!: () => void;
+    f.fixGate = new Promise<void>((r) => (release = r));
+    fireEvent.click($('#undo-btn')!);
+    fireEvent.click($('#undo-btn')!);
+    await act(() => sleep(50));
+    f.fixGate = null;
+    release();
+    await waitFor(() => expect($('#undo-btn')!.textContent).toBe('되돌리기 (0)'));
+    await act(() => sleep(50));
+    expect(saves(f).filter((b) => b.source === 'undo')).toEqual([
+      { source: 'undo', edits: [{ n: 3, values: { name: '산출물 검수 일자' } }] },
+      { source: 'undo', edits: [{ n: 2, values: { dom: '연월일C9' } }] },
+    ]);
+    expect(toasts()).toContain('되돌렸습니다 — 4행 용어명 고침 · 남은 작업 1개');
+    expect(toasts()).toContain('되돌렸습니다 — 3행 도메인명 고침');
+    expect(toasts()).not.toContain('되돌릴 작업이 없습니다');
+  });
+});

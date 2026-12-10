@@ -322,44 +322,57 @@ export function ReviewStep(props: ReviewStepProps) {
     }
     if (!edits.length) return Promise.resolve(null);
     flushWhy();
-    return enqueue(async () => {
-      const before = new Map(edits.map((e) => [e.n, rowOf(e.n)]));
-      const applied: DictBatchRow[] = [];
-      const skipped: SaveOut['skipped'] = [];
-      for (let i = 0; i < edits.length; i += CHUNK) {
-        const r = await port.fixes(id, batchRef.current.rev, { source, edits: edits.slice(i, i + CHUNK) });
-        if (!r.ok) {
-          if (!live.current) return null;
-          put(applied);
-          if (label) record(label, before, applied);
-          fail(applied.length ? `${edits.length}행 중 ${applied.length}행만 저장했습니다 — 나머지 ${edits.length - applied.length}행은 저장하지 않았습니다${applied.length && label ? '(저장된 행은 [되돌리기]로 되돌릴 수 있습니다)' : ''}` : '저장하지 않았습니다', r);
-          return null;
-        }
-        const sk = r.data.skipped ?? [];
-        const skipSet = new Set(sk.map((s) => s.n));
-        skipped.push(...sk);
-        applied.push(...r.data.rows.filter((x) => !skipSet.has(x.n)));
-        takeBatch(r.data);
-      }
-      if (!live.current) return null;
-      put(applied);
-      if (label) record(label, before, applied);
-      if (!applied.length && skipped.length) {
-        toast(`바꾸지 않았습니다 — ${skipNote(skipped).slice(3)}`, 'info');
+    return enqueue(() => saveNow(source, edits, label));
+  };
+  /** 저장 본문 — 차례 줄 안에서만 부른다(save · undo) */
+  const saveNow = async (source: DictBatchFixSource, edits: DictBatchEdit[], label: Label | null): Promise<SaveOut | null> => {
+    const before = new Map(edits.map((e) => [e.n, rowOf(e.n)]));
+    const applied: DictBatchRow[] = [];
+    const skipped: SaveOut['skipped'] = [];
+    for (let i = 0; i < edits.length; i += CHUNK) {
+      const r = await port.fixes(id, batchRef.current.rev, { source, edits: edits.slice(i, i + CHUNK) });
+      if (!r.ok) {
+        if (!live.current) return null;
+        put(applied);
+        if (label) record(label, before, applied);
+        fail(applied.length ? `${edits.length}행 중 ${applied.length}행만 저장했습니다 — 나머지 ${edits.length - applied.length}행은 저장하지 않았습니다${applied.length && label ? '(저장된 행은 [되돌리기]로 되돌릴 수 있습니다)' : ''}` : '저장하지 않았습니다', r);
         return null;
       }
-      return { rows: applied, skipped };
-    });
+      const sk = r.data.skipped ?? [];
+      const skipSet = new Set(sk.map((s) => s.n));
+      skipped.push(...sk);
+      applied.push(...r.data.rows.filter((x) => !skipSet.has(x.n)));
+      takeBatch(r.data);
+    }
+    if (!live.current) return null;
+    put(applied);
+    if (label) record(label, before, applied);
+    if (!applied.length && skipped.length) {
+      toast(`바꾸지 않았습니다 — ${skipNote(skipped).slice(3)}`, 'info');
+      return null;
+    }
+    return { rows: applied, skipped };
   };
-  const undo = async () => {
+  /**
+   * 되돌리기 — 대상 고르기부터 기록 지우기까지를 저장과 같은 차례 줄에서 처리한다(TP3105-R1-01 · 07 E3 작업별 되돌리기).
+   * 연달아 눌러도 앞 되돌리기가 끝난 뒤의 맨 위 작업을 고르므로, 같은 작업을 두 번 보내거나 앞 작업 기록을 지우지 않는다.
+   */
+  const undo = () => {
     if (!canWrite) return roToast();
+    if (!undoRef.current.length) return toast('되돌릴 작업이 없습니다', 'info');
+    flushWhy();
+    void enqueue(() => undoNow());
+  };
+  const undoNow = async () => {
     const op = undoRef.current[undoRef.current.length - 1];
     if (!op) return toast('되돌릴 작업이 없습니다', 'info');
     if (op.inv.length) {
-      const done = await save('undo', op.inv, null);
+      const done = await saveNow('undo', op.inv, null);
       if (!done) return;
     }
-    undoRef.current.pop();
+    const i = undoRef.current.findIndex((o) => o.id === op.id);
+    if (i >= 0) undoRef.current.splice(i, 1);
+    if (!live.current) return;
     setUndoN(undoRef.current.length);
     setPending(null);
     setLastRows(new Set(op.rows));
