@@ -110,6 +110,8 @@ const DATA: DefRow[] = [
   col('STK', '재고', 'PRD_ID', '상품아이디', fk('PRD', 'PRD_ID')),
   col('ODT', '주문상세', 'ODT_ID', '주문상세아이디', PK),
   col('ODT', '주문상세', 'PRD_ID', '상품아이디', fk('PRD', 'PRD_ID')),
+  // 416: 실행 시점 대상 없음 — 이 시험이 지우는 자기 엔터티(443이 쓰는 투입이력을 지우지 않게 — 시험끼리 엔터티를 나눔)
+  col('DELT', '삭제대상', 'DEL_ID', '삭제아이디', PK),
 ];
 
 /* ---------------- 도우미 ---------------- */
@@ -918,18 +920,18 @@ test('[BH-model-414] 보기 ‘열기’는 편집 권한 없는 사용자(tda)�
 test('[BH-model-416] 명령 실행 시점에 대상을 찾지 못하면 실행하지 않고 토스트(이름으로 다시 찾음)', async ({ browser }) => {
   const p = page!;
   await openModel(p);
-  // 같은 사용자 다른 탭에서 ‘투입이력’을 지우는 사이 이 탭의 트리 메뉴는 열려 있다
-  await openMenu(p, trow(p, '투입이력'));
+  // 같은 사용자 다른 탭에서 ‘삭제대상’을 지우는 사이 이 탭의 트리 메뉴는 열려 있다
+  await openMenu(p, trow(p, '삭제대상'));
   await expect(menuItem(p, '이름 바꾸기')).toBeVisible();
   const q = await p.context().newPage();
   extra.push(q);
   await openModel(q);
-  await selectNode(q, '투입이력');
+  await selectNode(q, '삭제대상');
   await q.keyboard.press('Delete');
-  const ok = q.locator('[role="dialog"], [role="alertdialog"], .ag-pend').filter({ hasText: '투입이력' }).getByRole('button', { name: /삭제/ });
+  const ok = q.locator('[role="dialog"], [role="alertdialog"], .ag-pend').filter({ hasText: '삭제대상' }).getByRole('button', { name: /삭제/ });
   if (await ok.count()) await ok.first().click();
-  await expect(node(q, '투입이력')).toHaveCount(0);
-  await expect(node(p, '투입이력')).toHaveCount(0, { timeout: 15_000 });
+  await expect(node(q, '삭제대상')).toHaveCount(0);
+  await expect(node(p, '삭제대상')).toHaveCount(0, { timeout: 15_000 });
   // 메뉴가 닫혔으면 대상이 이미 사라진 것 — 다시 열 수 없으니 그대로 두고, 열려 있으면 실행
   await expect(menuItem(p, '이름 바꾸기'), '열어 둔 트리 메뉴').toBeVisible();
   await menuItem(p, '이름 바꾸기').click();
