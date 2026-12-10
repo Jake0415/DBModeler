@@ -427,6 +427,10 @@ describe('편집 — 엔터티 · 속성 · 메모 · 되돌리기', () => {
     expect($('#hint')!.textContent).toBe('메모를 놓을 곳을 클릭하세요');
     fireEvent.click($('.react-flow__pane')!);
     await waitFor(() => expect(liveItems(docOf(control)).memos).toHaveLength(2));
+    // 211 — 새 메모 머리 ‘메모 · <내 이름>’(목업 model.html 636 · 1905 by: ME.name) — 작성자는 문서 메모 by 칸에
+    const made = liveItems(docOf(control)).memos.find((m) => m.id !== 'm-1')!;
+    expect(made.by).toBe(meOf('tmod').name);
+    expect($(`#m-${made.id} .mh`)!.textContent).toContain(`메모 · ${meOf('tmod').name}`);
     const body = within($('#m-m-1')!).getByRole('textbox', { name: '메모 본문' });
     fireEvent.change(body, { target: { value: '검토 메모 수정' } });
     fireEvent.blur(body);

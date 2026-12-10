@@ -677,6 +677,11 @@ describe('모델 트리 연동 · 끌어 놓기', () => {
     fireEvent.click(row('a:a-cnm'));
     await waitFor(() => expect($('.rpanel tr[data-a="a-cnm"]')?.className).toBe('hl'));
     expect(row('a:a-cnm').getAttribute('aria-selected')).toBe('true');
+    // 391 — 캔버스에서 같은 엔터티(고객)를 고르면 트리에서 고른 속성은 그대로(목업 app.js 3479)
+    fireEvent.click($('#n-e-cust')!);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(row('a:a-cnm').getAttribute('aria-selected')).toBe('true');
+    expect($('.rpanel tr[data-a="a-cnm"]')?.className).toBe('hl');
     fireEvent.click($('#n-e-prod')!);
     await waitFor(() => expect(row('e:e-prod').getAttribute('aria-selected')).toBe('true'));
   });

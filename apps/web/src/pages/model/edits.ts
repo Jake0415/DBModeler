@@ -188,7 +188,8 @@ export function deleteAttr(doc: Y.Doc, eid: string, aid: string, by: string): st
 }
 
 /* ---------- 메모 ---------- */
-export function createMemo(doc: Y.Doc, input: { text: string; x: number; y: number; view: string | null }): string {
+/** by = 작성자 이름(머리 ‘메모 · <이름>’ — 목업 model.html 636 · 1905 by: ME.name, BH-model-211) */
+export function createMemo(doc: Y.Doc, input: { text: string; x: number; y: number; view: string | null; by?: string | null }): string {
   return run(doc, (w) => addMemo(w, input));
 }
 function memoOf(w: Y.Doc, id: string): YMap {

@@ -1,6 +1,6 @@
 /**
  * 메모 — 목업 renderMemos(BH-model-211 ~ 215). 머리를 끌면 옮기고 놓으면 저장, × = 지움(del 표시), 본문은 바뀌었을 때만 칸 밖에서 저장 · Esc는 입력을 끝냄.
- * model-doc 메모에는 쓴 사람 칸이 없어 머리는 ‘메모’만(목업 ‘메모 · <이름>’ — 계약 후보로 보고). 조회 전용이면 본문을 고칠 수 없다.
+ * 머리 = ‘메모[논리] · <쓴 사람>’(목업 renderMemos 636 — 문서 메모 by 칸, 없던 옛 메모는 ‘메모’만). 조회 전용이면 본문을 고칠 수 없다.
  */
 import { memo, useEffect, useRef, useState } from 'react';
 import type { NodeProps } from '@xyflow/react';
@@ -34,6 +34,7 @@ function MemoNodeView({ data }: NodeProps) {
         메모
         {/* 통합 보기에 보이는 논리 메모(목업 renderMemos 613줄 — BH-model-215) */}
         {layout === 'A' && <span className="mtag">논리</span>}
+        {m.by ? ` · ${m.by}` : ''}
         {!ro && (
           <button type="button" className="nodrag" title="메모 삭제" aria-label="메모 삭제" onClick={() => act.memoDelete(m.id)}>
             ×

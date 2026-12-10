@@ -136,7 +136,11 @@ function readViews(doc: Y.Doc, ents: ReadonlyMap<string, EntitySnap>): ViewSnap[
 }
 function readMemos(doc: Y.Doc): MemoSnap[] {
   return liveOf(memosMap(doc))
-    .map((m) => ({ id: str(m.get('id')), text: str(m.get('text')), view: strOrNull(m.get('view')), x: num(m.get('x')), y: num(m.get('y')), imp: strOrNull(m.get('imp')) }))
+    // by = 작성자(메모 머리 ‘메모 · <이름>’ — BH-model-211) — 없는 옛 메모는 칸 없음(model-doc toLiveItems와 같은 모양)
+    .map((m) => {
+      const by = m.get('by');
+      return { id: str(m.get('id')), text: str(m.get('text')), view: strOrNull(m.get('view')), x: num(m.get('x')), y: num(m.get('y')), imp: strOrNull(m.get('imp')), ...(typeof by === 'string' && by ? { by } : {}) };
+    })
     .sort(byId);
 }
 

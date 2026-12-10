@@ -579,6 +579,7 @@ export function useModelG(d: GDeps) {
         canRequest={canRequest}
         request={br.dictQ}
         toast={(t, ty, a) => L.current.toast(t, ty, a)}
+        guard={() => L.current.guard()}
         onDrag={(on) => setDrop(on ? 'dict' : false)}
         onPick={(t) => {
           const x = L.current;

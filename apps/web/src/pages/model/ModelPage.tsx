@@ -583,6 +583,11 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     setSelAttr(null);
     if (narrow) setPanel((p) => (id ? { ...p, open: true } : p.pinned ? p : { ...p, open: false }));
   };
+  /** 캔버스에서 엔터티 고르기 — 이미 고른 엔터티면 그 안에서 고른 속성(트리 · 표 · 패널)은 그대로 둔다(목업 app.js 3479 — BH-model-391) */
+  const pickOnCanvas = (id: string) => {
+    if (id === selected && selAttr) return;
+    select(id);
+  };
   const setTool = (t: Tool) => {
     if (t !== 'select' && !guard()) return setToolRaw('select');
     setToolRaw(t);
@@ -862,8 +867,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
    * 저장소 값(getSpread)을 다시 읽지 않는다: 저장소가 먼저 바뀌고 아직 다시 그려지지 않은 동안에는 화면에 보이는 자리가 기준이다(TPG6F01-R3-01).
    */
   const spread = useSpread(scope);
-  const live$ = useRef({ items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId, layout, spread, scope });
-  live$.current = { items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId, layout, spread, scope };
+  const live$ = useRef({ items, canEdit, tool, guard, writeBlock, select, pickOnCanvas, startAttr, edited, attrEdit, rename, pending, open, step, viewId, layout, spread, scope });
+  live$.current = { items, canEdit, tool, guard, writeBlock, select, pickOnCanvas, startAttr, edited, attrEdit, rename, pending, open, step, viewId, layout, spread, scope };
   // 끌기 범위(영역 + 보기 + 배치)가 바뀐 횟수 — 바꿨다 돌아와도 번호는 다르다(F-714 · D-075 R5-01)
   const scopeTurn$ = useRef({ key: '', n: 0 });
   if (scopeTurn$.current.key !== `${scope}|${layout}`) scopeTurn$.current = { key: `${scope}|${layout}`, n: scopeTurn$.current.n + 1 };
@@ -964,11 +969,11 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
         });
       },
       focusEntity: (id) => {
-        if (id !== PENDING) L().select(id);
+        if (id !== PENDING) L().pickOnCanvas(id);
       },
       clickEntity: (id) => {
         if (id !== PENDING && hooks.entityClick?.(id)) return;
-        if (id !== PENDING && L().tool === 'select') L().select(id);
+        if (id !== PENDING && L().tool === 'select') L().pickOnCanvas(id);
       },
       renameStart: (id) => {
         const e = entityOf(id);
@@ -1505,7 +1510,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
                   if (!guard()) return;
                   // 통합에서 만든 메모 = 논리 메모(목업 1882줄 — 자리는 논리 좌표로, BH-model-211)
                   const at = unspreadPos(p, layout, spread);
-                  ed.createMemo(doc, { text: '', x: snap(at.x), y: snap(at.y), view: viewId });
+                  ed.createMemo(doc, { text: '', x: snap(at.x), y: snap(at.y), view: viewId, by: me.name });
                   setToolRaw('select');
                   setHint('');
                   return;

@@ -299,8 +299,8 @@ test.describe('사전 패널(PN-32) — [바구니에 담기] · [후보 등록]
     await expect(p, '084 — 사전 화면 바구니로 이동').toHaveURL(/\/dictionary\?.*basket=1/);
     const row = p.locator('tr, [role="row"], li').filter({ hasText: term }).first();
     await expect(row, '084 — 바구니에 그 용어 행').toBeVisible({ timeout: 15_000 });
-    await expect.soft(row, '084 — 신청 유형 ‘추가’').toContainText('추가');
-    await expect.soft(row, '084 — 용어 종류').toContainText('용어');
+    // ‘추가’ 신청(저장 값)은 바구니 행에 ‘신규 · <종류>’로 표시한다(목업 dictionary.html 507 — R(i, `신규 · ${KN(it)}`))
+    await expect.soft(row, '084 — 신청 유형 ‘추가’ = 표시 ‘신규 · 용어’').toContainText('신규 · 용어');
     await expect.soft(row, '084 — 분해한 약어').toContainText('CUST_MNG_NM');
     await expect.soft(row, '084 — 분류어(명) 기준 도메인').toContainText(/명V\d+/);
   });
@@ -440,7 +440,12 @@ test.describe('도구 막대 — 도구 · 관계 종류 · 보기 · 논리/물
     await expect(toast(p, '논리 · 물리 통합를 함께 봅니다 · 배치는 논리 배치를 펼쳐 보여 줍니다'), '102 토스트(model.html 2199)').toBeVisible();
     await expect(p.locator('#pn-check'), '102 게이트 A 창 없음').toBeHidden();
     // 세 필드 한 줄(model.html 2190 ~ 2199) — 값이 알려진 속성: 부서코드 · DEPT_CD · 타입(가져온 정의서는 타입이 비어 ‘—’일 수 있음)
-    await expect.soft(node(p, '부서').first(), '102 한 줄 ‘부서코드 │ DEPT_CD │ <타입>’').toContainText(/부서코드 │ DEPT_CD │ (VARCHAR2\(10\)|—)/);
+    // 목업 model.html 600: 한 줄은 칸 세 개(.n 논리명 · .pp 물리명 · 타입 — 타입이 없으면 ‘— 타입 미정’), ‘│’는 범례(131) 표기일 뿐 행 글자가 아니다
+    const r102 = node(p, '부서').first().locator('.ar').filter({ has: p.locator('.n', { hasText: /^부서코드$/ }) });
+    await expect.soft(r102, '102 한 줄 — 부서코드 행 하나').toHaveCount(1);
+    await expect.soft(r102.locator('.n'), '102 한 줄 ① 논리명').toHaveText('부서코드');
+    await expect.soft(r102.locator('.pp'), '102 한 줄 ② 물리명').toHaveText('DEPT_CD');
+    await expect.soft(r102.locator('.p'), '102 한 줄 ③ 타입(없으면 ‘— 타입 미정’ — model.html 600)').toHaveText(/^(VARCHAR2\(10\)|— 타입 미정)$/);
     // 논리 배치를 펼침(model.html 299 ~ 301 — 통합 위치 = 논리 위치 × SX · SY)
     const [d1, e1] = [await flowXY('부서'), await flowXY('사원')];
     const dx0 = Math.abs(e0.x - d0.x), dy0 = Math.abs(e0.y - d0.y), dx1 = Math.abs(e1.x - d1.x), dy1 = Math.abs(e1.y - d1.y);
@@ -684,8 +689,12 @@ test.describe('시스템 전체 ERD(tmod)', () => {
     await expect.soft(sv.locator('.sys-ban, #sys-ban').first(), '108 띠(model.html 2688)').toContainText(`시스템 전체 ERD · 조회 전용 — ${ERP.name}의 모든 업무 영역.`);
     const cardA = sv.locator('.sys-area').filter({ hasText: 'G6B02전체가' });
     await expect(cardA, '108 지금 영역 배지').toContainText('지금 영역');
-    await expect.soft(cardA, '108 엔터티 수 · 미준수 수 · 상태(model.html 2689)').toContainText(/엔터티 2 · 미준수 \d+ · v1 작업 중/);
-    await expect.soft(sv.locator('.sys-area').filter({ hasText: 'G6B02전체나' }), '108 다른 영역 카드').toContainText(/엔터티 0 · 미준수 \d+ · v1 작업 중/);
+    // 미준수 수는 영역 목록에 서버 칸이 없어 아래 fixme 시험으로 뗐다(T-P3-014) — 여기서는 엔터티 수 · 상태(model.html 2713)
+    await expect.soft(cardA, '108 엔터티 수(model.html 2713)').toContainText('엔터티 2');
+    await expect.soft(cardA, '108 상태(model.html 2713)').toContainText('v1 작업 중');
+    const cardB = sv.locator('.sys-area').filter({ hasText: 'G6B02전체나' });
+    await expect.soft(cardB, '108 다른 영역 카드 엔터티 수').toContainText('엔터티 0');
+    await expect.soft(cardB, '108 다른 영역 카드 상태').toContainText('v1 작업 중');
     await expect.soft(sv.locator('.sys-common'), '108 공통 카드').toBeVisible();
     await p.locator('#lg-open').click();
     await expect.soft(p.locator('#cv-legend'), '108 범례 ‘영역 묶음 보기 …’').toContainText('영역 묶음 보기');
@@ -695,6 +704,16 @@ test.describe('시스템 전체 ERD(tmod)', () => {
     await expect(sv, '108 다시 누르면 복귀').toBeHidden();
     await expect(node(p, '부서').first(), '108 캔버스 복귀').toBeVisible();
     await expect(node(p, '부서').first().locator('.node'), '108 선택 풀림').not.toHaveClass(/sel/);
+  });
+
+  // 영역 카드 미준수 수(model.html 2713 compOf(mo).bad) — 영역 목록 API에 미준수 수 칸이 없다(서버 칸 필요 · T-P3-014). 칸이 생기면 fixme를 푼다(T-P3-024 조정자 결정)
+  test.fixme('[BH-model-108] [시스템 전체] 영역 카드 ‘엔터티 n · 미준수 n · 상태’(미준수 수 서버 칸 없음 · T-P3-014)', async () => {
+    await openModel(p, areaA);
+    await p.locator('#b-sys').click();
+    const sv = p.locator('#sysview');
+    await expect(sv.locator('.sys-area').filter({ hasText: 'G6B02전체가' }), '108 엔터티 수 · 미준수 수 · 상태').toContainText(/엔터티 2 · 미준수 \d+ · v1 작업 중/);
+    await expect(sv.locator('.sys-area').filter({ hasText: 'G6B02전체나' }), '108 다른 영역 카드').toContainText(/엔터티 0 · 미준수 \d+ · v1 작업 중/);
+    await p.locator('#b-sys').click();
   });
 
   test('[BH-model-108] [표] 보기를 연 채 [시스템 전체] → 표 보기가 풀림', async () => {
@@ -973,7 +992,6 @@ test.describe('캔버스 — 선택 · 이동 · 끌기 · 확대(tmod)', () => 
     await expect(n.locator('.node'), '137 선택 표시').toHaveClass(/sel/);
     await expect(p.locator('#rp-title'), '137 우측 패널 = 엔터티 패널').toContainText('부서');
     await expect(p.getByRole('navigation', { name: '모델 트리' }).locator('[aria-selected="true"]').filter({ hasText: '부서' }).first(), '137 모델 트리도 같은 엔터티 선택').toBeVisible();
-    await expect(p.getByRole('navigation', { name: '모델 트리' }), '137 최근 본 엔터티로 기록').toContainText(/최근 연 엔터티[\s\S]*부서/);
     // 138 — 빈 곳 클릭
     const spot = await emptySpot(p, 0.8, 0.8);
     await p.mouse.click(spot.x, spot.y);
@@ -983,6 +1001,13 @@ test.describe('캔버스 — 선택 · 이동 · 끌기 · 확대(tmod)', () => 
     const v0 = await viewport(p);
     await drag(p, spot, -120, -80);
     await expect.poll(() => viewport(p), { message: '138 빈 곳 끌기 → 화면 이동' }).not.toBe(v0);
+  });
+
+  // 최근 본 엔터티 기록(목업 app.js 3001 ~ 3003 noteRecent · 3227 #tr-rec · model.html 815)은 아직 없다 — 모델 트리(셸) 작업 T-P3-706에서 구현 뒤 fixme를 푼다(T-P3-024 조정자 결정)
+  test.fixme('[BH-model-137] 엔터티 클릭 → 모델 트리 ‘최근 연 엔터티’에 기록(미구현 — #tr-rec · T-P3-706)', async () => {
+    await openModel(p, area);
+    await clickAt(node(p, '부서').first().locator('.nh'));
+    await expect(p.getByRole('navigation', { name: '모델 트리' }).locator('#tr-rec'), '137 최근 본 엔터티로 기록').toContainText('부서');
   });
 
   test('[BH-model-139][BH-model-140] 엔터티 몸통 끌기 → 화면 이동(엔터티 그대로) / 머리 끌기 → 8px 격자 이동 · 관계선 따라옴 · 저장 · 되돌리기 한 건', async ({ browser }) => {
@@ -1184,11 +1209,13 @@ test.describe('새 엔터티 · 엔터티 이름(tmod)', () => {
   });
 
   test('[BH-model-157][BH-model-158][BH-model-159] 제목 두 번 클릭 · F2 → 이름 칸(전체 선택) · Enter/칸 밖 → 바뀜 · 토스트 · 같은 이름/빈 값 그대로 · Esc → 원래 이름', async () => {
+    // 이름 칸이 열리면 머리(.nh)에 이름 글자가 없어(입력 값) node(이름)으로는 못 찾는다 — 엔터티 묶음의 접근 이름(‘<이름>, 속성 …’)으로 찾는다
+    const ren = (name: string) => p.locator(`#cv [role="group"][aria-label^="${name},"] .ren-in`);
     await openModel(p, area);
     await drawEntity(p, '이름바꿀것', await emptySpot(p, 0.3, 0.8));
     const n = node(p, '이름바꿀것').first();
     await clickAt(n.locator('.nh'), true);
-    const inp = n.locator('.ren-in');
+    const inp = ren('이름바꿀것');
     await expect(inp, '157 이름 입력 칸').toBeVisible();
     expect(await inp.evaluate((e) => [(e as HTMLInputElement).selectionStart, (e as HTMLInputElement).selectionEnd, (e as HTMLInputElement).value.length]), '157 전체 선택').toEqual([0, 5, 5]);
     // 159 — Esc
@@ -1199,17 +1226,17 @@ test.describe('새 엔터티 · 엔터티 이름(tmod)', () => {
     // 157 — 선택 후 F2
     await clickAt(n.locator('.nh'));
     await p.keyboard.press('F2');
-    await expect(node(p, '이름바꿀것').locator('.ren-in'), '157 F2 → 이름 입력 칸').toBeVisible();
-    expect(await node(p, '이름바꿀것').locator('.ren-in').evaluate((e) => [(e as HTMLInputElement).selectionStart, (e as HTMLInputElement).selectionEnd]), '157 F2 전체 선택').toEqual([0, 5]);
+    await expect(ren('이름바꿀것'), '157 F2 → 이름 입력 칸').toBeVisible();
+    expect(await ren('이름바꿀것').evaluate((e) => [(e as HTMLInputElement).selectionStart, (e as HTMLInputElement).selectionEnd]), '157 F2 전체 선택').toEqual([0, 5]);
     // 158 — Enter
-    await node(p, '이름바꿀것').locator('.ren-in').fill('이름바꾼것');
-    await node(p, '이름바꿀것').locator('.ren-in').press('Enter');
+    await ren('이름바꿀것').fill('이름바꾼것');
+    await ren('이름바꿀것').press('Enter');
     await expect(node(p, '이름바꾼것'), '158 이름 바뀜').toHaveCount(1);
     await expect(toast(p, '이름을 바꿨습니다 · 엔터티 용어를 다시 확인합니다'), '158 토스트(model.html 1720)').toBeVisible();
     // 158 — 칸 밖 클릭
     const m = node(p, '이름바꾼것').first();
     await clickAt(m.locator('.nh'), true);
-    await m.locator('.ren-in').fill('칸밖이름');
+    await ren('이름바꾼것').fill('칸밖이름');
     const sp = await emptySpot(p, 0.85, 0.2);
     await p.mouse.click(sp.x, sp.y);
     await expect(node(p, '칸밖이름'), '158 칸 밖 클릭 → 바뀜').toHaveCount(1);
@@ -1217,11 +1244,11 @@ test.describe('새 엔터티 · 엔터티 이름(tmod)', () => {
     const cnt = await p.locator('.toast').filter({ hasText: '이름을 바꿨습니다' }).count();
     const k = node(p, '칸밖이름').first();
     await clickAt(k.locator('.nh'), true);
-    await k.locator('.ren-in').fill('칸밖이름');
-    await k.locator('.ren-in').press('Enter');
+    await ren('칸밖이름').fill('칸밖이름');
+    await ren('칸밖이름').press('Enter');
     await clickAt(k.locator('.nh'), true);
-    await k.locator('.ren-in').fill('');
-    await k.locator('.ren-in').press('Enter');
+    await ren('칸밖이름').fill('');
+    await ren('칸밖이름').press('Enter');
     await expect(node(p, '칸밖이름'), '158 같은 이름 · 빈 값 → 그대로').toHaveCount(1);
     expect(await p.locator('.toast').filter({ hasText: '이름을 바꿨습니다' }).count(), '158 바꾸지 않았으니 토스트 없음').toBeLessThanOrEqual(cnt);
   });
