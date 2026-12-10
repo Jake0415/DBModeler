@@ -6,6 +6,7 @@ import type { ApprovalDetail, ApprovalItem } from '@neodb/api-client';
 import type { DictKind } from '@neodb/domain';
 import { newRowKey, type BasketRow, type FieldChange } from './basket';
 import { DATA_TYPE_OF } from './values';
+import { SCOPE_COMMON, SCOPE_LABEL, SYS_LABEL } from './change';
 import { textsDiffer } from './drafts';
 
 /** 목업 STEP_NAME(app.js 209줄) */
@@ -51,7 +52,20 @@ function chgOf(kind: DictKind, before: Record<string, unknown>, after: Record<st
   for (const [k, l] of Object.entries(one)) if (k in after) put(l, s(before[k]), s(after[k]));
   if ('dataType' in after || 'length' in after || 'scale' in after) put('물리 타입', 'dataType' in before ? physText(before) : '', physText(after));
   if ('personal' in after || 'encrypted' in after) put('보안 속성', 'personal' in before ? secText(before) : '', secText(after));
+  // 적용 범위 · 대상 시스템(코드값 — values.ts scopeAfter의 역, TP3006-02). 코드는 대상 시스템 칸(빈 값 = 공통 코드), 나머지는 적용 범위(‘공통’)
+  if ('scope' in after || 'targetSystem' in after) {
+    const has = (o: Record<string, unknown>) => 'scope' in o || 'targetSystem' in o;
+    put(kind === 'code' ? SYS_LABEL : SCOPE_LABEL, has(before) ? scopeText(kind, before) : '', scopeText(kind, after));
+  }
+  // 도메인 그룹 id(F-398 — values.ts afterOf가 vals.gid로 싣는다. 칸 글은 id 그대로 — 한글 이름은 F-1057)
+  if ('groupId' in after) put('도메인그룹', s(before.groupId), s(after.groupId));
   return out;
+}
+
+/** 저장값 scope · targetSystem → 폼 값(change.ts scopeOptions · sysOptions 값) */
+function scopeText(kind: DictKind, a: Record<string, unknown>): string {
+  if (a.scope === 'system' && a.targetSystem) return s(a.targetSystem);
+  return kind === 'code' ? '' : SCOPE_COMMON;
 }
 
 /** 신규 after → 폼 값(values.ts addAfter의 역 — forms.ts vals 칸 이름) */
@@ -71,6 +85,7 @@ function valsOf(after: Record<string, unknown>): Record<string, string> {
   put('scale', after.scale);
   put('allow', after.allowed);
   if ('personal' in after && after.personal) o.sec = secText(after);
+  put('gid', after.groupId);
   return o;
 }
 
@@ -93,8 +108,12 @@ export function redoRows(items: readonly ApprovalItem[], rejWhy = '', docId?: st
         if (Array.isArray(after.parts) && after.parts.length) r.parts = after.parts.map(String);
         const v = valsOf(after);
         if (Object.keys(v).length) r.vals = v;
-      } else if (it.op === 'change') r.chg = chgOf(it.kind, (it.before ?? {}) as Record<string, unknown>, after);
-      else r.why = s(after.why);
+        // 새 항목 적용 범위 · 코드 대상 시스템(TP3006-02) — 시스템이면 그 코드(이름은 모르므로 코드 그대로), 공통이면 칸 없음(afterOf가 common을 싣는다)
+        if (after.scope === 'system' && typeof after.targetSystem === 'string' && after.targetSystem) r.scope = { code: after.targetSystem, name: after.targetSystem };
+      } else if (it.op === 'change') {
+        r.chg = chgOf(it.kind, (it.before ?? {}) as Record<string, unknown>, after);
+        if (typeof after.groupId === 'string' && after.groupId) r.vals = { gid: after.groupId };
+      } else r.why = s(after.why);
       const back = it.rejectWhy || rejWhy;
       if (back) r.back = back;
       if (docId) r.backDoc = docId;
@@ -119,7 +138,7 @@ function canon(v: unknown): unknown {
     );
   return v;
 }
-const rowText = (r: BasketRow) => JSON.stringify(canon(Object.fromEntries(Object.entries(r).filter(([k]) => !VOLATILE.has(k)))));
+export const rowText = (r: BasketRow) => JSON.stringify(canon(Object.fromEntries(Object.entries(r).filter(([k]) => !VOLATILE.has(k)))));
 
 /**
  * TPG6F34-01: 예외는 ‘중복 초안 방지’뿐이다 — 바구니가 그 문서에서 돌아온 내용 그대로(행 · 신청 사유 · 중복 허용 사유가 원본과 같음)일 때만 보관하지 않는다.

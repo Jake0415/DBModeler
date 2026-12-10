@@ -20,6 +20,7 @@ import {
   STEP_STATE,
   TYPE_NAME,
   allRejected,
+  changedFields,
   depsOf,
   docAge,
   docLate,
@@ -222,16 +223,12 @@ function ItemCard({ it, i, p, editing, setEditing, flash, onCancel }: { it: Appr
       cancel();
     }
   };
-  const fields =
-    it.op === 'change' && it.before && it.after
-      ? Object.keys(it.after)
-          .filter((k) => show(it.before![k]) !== show(it.after![k]))
-          .map((k) => (
-            <div key={k}>
-              <span className="fk">{k}</span> <span className="diff-old">{show(it.before![k]) || '(빈 값)'}</span> → <b className="diff-new">{show(it.after![k])}</b>
-            </div>
-          ))
-      : [];
+  // 바뀐 칸 이름은 목업 칸 이름(한글 — F-820)
+  const fields = changedFields(it).map((c) => (
+    <div key={c.label}>
+      <span className="fk">{c.label}</span> <span className="diff-old">{c.before || '(빈 값)'}</span> → <b className="diff-new">{c.after}</b>
+    </div>
+  ));
   const spec = [it.abbr, show(it.after?.dom ?? it.after?.domain), show(it.after?.eng)].filter(Boolean).join(' · ');
   // 반려자 · 단계 — 서버 칸을 따로 두지 않고 처리 이력의 항목 반려 행에서 만든다(목업 447 rejBy · rejStep, BH-approvals-057)
   const rejH = rej ? [...p.d.history].reverse().find((h) => h.act === 'reject_items' && h.items.includes(it.key)) : undefined;
@@ -629,12 +626,15 @@ function HistTable({ rows }: { rows: ApprovalDetail['history'] }) {
  * 문서의 업무 영역을 지금 편집할 수 있나(목업 679줄 can('model.edit', { area })) — 영역의 시스템을 읽어 canUser로 판정한다.
  * 영역을 읽지 못하면(범위 밖 403 · 없음 · 통신) false — 띠의 동작을 보이지 않는다(TPG6F05-10).
  */
+export const AREA_FRESH_MS = 5 * 60_000;
 function useAreaEdit(d: ApprovalDetail | null | undefined, me: Me, today: string): boolean {
   const api = useApi();
   const areaId = d && d.type === 'dict' && d.step === 'done' && d.area && d.req === me.id && canNow(me, 'model.edit', today) ? d.area : null;
   const q = useQuery({
     queryKey: ['approvals', 'area', me.id, areaId ?? ''],
     enabled: !!areaId,
+    // 영역의 시스템은 거의 바뀌지 않는다 — 상세를 다시 열 때마다 조회하지 않게 5분 신선(F-702 낮음)
+    staleTime: AREA_FRESH_MS,
     retry: false,
     refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => {

@@ -81,7 +81,7 @@ import { liveItems, snapshotExtraOf } from '@neodb/model-doc';
 import { openDictTab } from '../../shell/treeCmdBus';
 import { pkFollow } from './panel/AttrTab';
 import { attachKeep, type Keeper } from './recover/keep';
-import { LeaveGuard } from './recover/leave';
+import { LeaveGuard, postDiscardLeave } from './recover/leave';
 import { useRecoverBand } from './recover/RecoverBand';
 import { recoverStore } from './recover/store';
 import { ImportBand, ImportUndoDialog, undoableInVersion, useImportBatches } from './imports/ImportUndo';
@@ -1589,7 +1589,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
       {G.portal}
       {rec.dialog}
       {undoOf && <ImportUndoDialog areaId={area.id} batch={undoOf} canRun={guard} onClose={() => setUndoOf(null)} imported={items.entities.filter((e) => e.imp === undoOf.id)} />}
-      {!perf && <LeaveGuard session={session} keeper={open.keeper ?? null} place={`${area.name} · v${area.version.ver}`} areaName={(id) => (id === area.id ? area.name : undefined)} beforeLeave={() => [...open.beforeClose].forEach((fn) => fn())} pendingInput={() => attrQ.pending() > 0} />}
+      {!perf && <LeaveGuard session={session} keeper={open.keeper ?? null} place={`${area.name} · v${area.version.ver}`} areaName={(id) => (id === area.id ? area.name : undefined)} beforeLeave={() => [...open.beforeClose].forEach((fn) => fn())} pendingInput={() => attrQ.pending() > 0} onDiscard={(x) => void postDiscardLeave(api, { areaId: area.id, ver: area.version.ver, ...x })} />}
       {delEnt && (
         <DeleteEntityDialog
           entity={delEnt}

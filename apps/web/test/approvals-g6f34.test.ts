@@ -27,7 +27,8 @@ const open = async (path: string, who: string, docs: FakeDoc[], handledAny?: boo
   await waitFor(() => expect($('#boxes')?.children.length).toBeGreaterThan(0));
   return f;
 };
-const checkCalls = (f: { sent: Array<{ url: string }> }) => f.sent.filter((s) => s.url.includes('/dictionary/check')).length;
+// 반려 표시 재검사 요청 수(approvalsRecheck — F-828에서 /dictionary/check를 대신함)
+const checkCalls = (f: { sent: Array<{ url: string }> }) => f.sent.filter((s) => s.url.endsWith('/recheck')).length;
 
 const W1 = item({ key: 'k1', name: '고객', abbr: 'CUST', after: { name: '고객', abbr: 'CUST' } });
 const T1 = item({ key: 'k2', name: '고객명', abbr: 'CUST_NM', kind: 'term', seq: 2, after: { name: '고객명', abbr: 'CUST_NM', dom: '명V100' } });
@@ -129,7 +130,7 @@ describe('결재함 화면', () => {
 });
 
 describe('[TPG6F34-02][TPG6F34-06] 반려 표시 · 권한과 사전 검사', () => {
-  const checkOk = (results: Array<{ key: string; problems: Array<{ f: string; lvl: string; msg: string }> }>) => ({ status: 200, body: { policyVer: 4, blocking: results.some((r) => r.problems.some((p) => p.lvl === 'block')), results } });
+  const checkOk = (results: Array<{ key: string; problems: Array<{ f: string; lvl: string; msg: string }> }>) => ({ status: 200, body: { rulesVer: 4, items: results } });
   const pass = { rulesVer: 4, items: [{ key: 'k1', problems: [] }, { key: 'k2', problems: [] }] };
   const mark = async (key: string) => {
     fireEvent.click($(`[data-rej="${key}"]`)!);
@@ -140,33 +141,36 @@ describe('[TPG6F34-02][TPG6F34-06] 반려 표시 · 권한과 사전 검사', ()
   it('[BH-approvals-085] 신규 단어에 반려 표시 — 서버 재검사(반려 전 통과)를 버리고 반려 표시를 반영한 묶음으로 다시 검사한다', async () => {
     const d = doc({ id: 'REQ-2026-0021', myTurn: true, actions: { ...DECIDE }, items: [W1, T1], recheck: pass });
     const f = fakeAppr(meOf('tda'), [{ doc: d, boxes: ['queue'] }]);
-    f.queue.check = [checkOk([{ key: 'k2', problems: [{ f: 'name', lvl: 'block', msg: '단어 고객이 사전에 없음' }] }])];
+    f.queue.recheck = [checkOk([{ key: 'k2', problems: [{ f: 'name', lvl: 'block', msg: '단어 고객이 사전에 없음' }] }])];
     renderApp('/approvals?sel=REQ-2026-0021', f.responder, '2026-12-07');
     await waitFor(() => expect($('.sumline')?.textContent).toContain('검사 통과'));
     expect(checkCalls(f)).toBe(0);
     await mark('k1');
     await waitFor(() => expect($('.sumline')?.textContent).toContain('검사 실패 1건'));
-    const sent = f.sent.filter((s) => s.url.includes('/dictionary/check'));
+    const sent = f.sent.filter((s) => s.url.endsWith('/recheck'));
     expect(sent.length).toBe(1);
-    expect(JSON.stringify(sent[0])).not.toContain('"k1"');
+    expect(sent[0]!.body).toEqual({ exclude: ['k1'] });
   });
   it('[BH-approvals-085] 반려 표시 뒤 다시 검사를 못 받으면 옛 통과 표시를 지운다', async () => {
     const d = doc({ id: 'REQ-2026-0022', myTurn: true, actions: { ...DECIDE }, items: [W1, T1], recheck: pass });
     const f = fakeAppr(meOf('tda'), [{ doc: d, boxes: ['queue'] }]);
-    f.queue.check = [{ status: 500, body: { code: 'INTERNAL', message: '오류' } }];
+    f.queue.recheck = [{ status: 500, body: { code: 'INTERNAL', message: '오류' } }];
     renderApp('/approvals?sel=REQ-2026-0022', f.responder, '2026-12-07');
     await waitFor(() => expect($('.sumline')?.textContent).toContain('검사 통과'));
     await mark('k1');
     await waitFor(() => expect(checkCalls(f)).toBe(1));
     await waitFor(() => expect($('.sumline')?.textContent).not.toMatch(/검사 (통과|실패)/));
   });
-  it('[BH-approvals-046] 신청 권한(dict.request)이 없는 열람자 · 재검사 칸 없음 — POST /dictionary/check 0회 · 표는 ‘검사 제외’', async () => {
+  it('[BH-approvals-046] 신청 권한(dict.request)이 없는 열람자 · 재검사 칸 없음 — 서버 재검사(POST /recheck)가 거절되면 표는 ‘검사 제외’, /dictionary/check는 부르지 않는다', async () => {
     const d = doc({ id: 'REQ-2026-0023', step: 'final', myTurn: true, actions: { ...DECIDE }, items: [W1, T1] });
-    const f = await open('/approvals?sel=REQ-2026-0023', 'town', [{ doc: d, boxes: ['queue'] }]);
+    const f = fakeAppr(meOf('town'), [{ doc: d, boxes: ['queue'] }]);
+    f.queue.recheck = [{ status: 403, body: { code: 'FORBIDDEN', message: '권한 없음' } }];
+    renderApp('/approvals?sel=REQ-2026-0023', f.responder, '2026-12-07');
     await waitFor(() => expect($('#pn-doc')?.textContent).toContain('확인할 항목 2건'));
     fireEvent.click($('#pn-doc [data-tab="check"]')!);
     await waitFor(() => expect($('#dp-check tbody')?.textContent).toContain('검사 제외'));
     expect($('.sumline')?.textContent).not.toMatch(/검사 (통과|실패)/);
-    expect(checkCalls(f)).toBe(0);
+    expect(checkCalls(f)).toBe(1);
+    expect(f.sent.some((s) => s.url.includes('/dictionary/check'))).toBe(false);
   });
 });

@@ -5,7 +5,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { renderApp } from './render';
 import { DECIDE, FORBIDDEN, doc, fakeAppr, hist, item, sentOf, type Canned, type FakeDoc } from './apprServer';
 import { meOf } from './fixtures';
-import { checkBody, toCheckItem, toItemChecks } from '../src/pages/approvals/checkPort';
+import { excludeKeys, toItemChecks } from '../src/pages/approvals/checkPort';
 
 afterEach(() => {
   cleanup();
@@ -16,10 +16,11 @@ afterEach(() => {
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s);
 const panelText = () => $('#pn-doc')?.textContent ?? '';
 const prob = (msg: string, lvl: 'block' | 'warn' = 'block') => ({ f: 'name', lvl, msg });
-const checkOk = (results: Array<{ key: string; problems: unknown[] }>, policyVer = 3): Canned => ({ status: 200, body: { policyVer, blocking: results.some((r) => (r.problems as Array<{ lvl: string }>).some((p) => p.lvl === 'block')), results } });
+// 반려 표시 재검사 응답(approvalsRecheck — ApprovalRecheckDict, F-828)
+const checkOk = (results: Array<{ key: string; problems: unknown[] }>, policyVer = 3): Canned => ({ status: 200, body: { rulesVer: policyVer, items: results } });
 const open = async (path: string, who: string, docs: FakeDoc[], checks: Canned[] = [], extra: Record<string, Canned[]> = {}) => {
   const f = fakeAppr(meOf(who), docs);
-  f.queue.check = checks;
+  f.queue.recheck = checks;
   Object.assign(f.queue, extra);
   const view = renderApp(path, f.responder, '2026-12-07');
   await waitFor(() => expect($('#boxes')?.children.length).toBeGreaterThan(0));
@@ -34,16 +35,10 @@ const A = doc({ id: 'REQ-2026-0016', title: '고객 단어 신청', myTurn: true
 const q = (d = A): FakeDoc[] => [{ doc: d, boxes: ['queue'] }];
 
 describe('검사 결과 포트(D-036) — 순수 함수', () => {
-  it('[BH-approvals-079] 항목 → 검사 입력: 바뀐 뒤 값(after) · 대상 ID · 용어 도메인(after.dom)', () => {
-    expect(toCheckItem(T1)).toEqual({ key: 'k3', kind: 'term', op: 'add', name: '고객명', abbr: 'CUST_NM', dom: '명V100' });
-    const chg = item({ key: 'c', name: '고객', abbr: 'CUST', op: 'change', itemId: 'W-1', after: { abbr: ' CST ', eng: 'Cust', description: '설명', synonyms: ['손님'], forbidden: ['거래처'], isFormat: true } });
-    expect(toCheckItem(chg)).toEqual({ key: 'c', kind: 'word', op: 'change', id: 'W-1', name: '고객', abbr: 'CST', eng: 'Cust', desc: '설명', syn: ['손님'], forbid: ['거래처'], isFormat: true });
-  });
-  it('[BH-approvals-079][BH-approvals-085] 요청 본문 — 문서 ID(자기 문서의 결재 중 항목 제외) + 반려 · 반려 표시 항목은 뺀다', () => {
+  it('[BH-approvals-085] 재검사 제외 항목 — 반려된 항목 · 반려 표시 key(문서 순서). 신청 값은 서버가 원본 + 바뀐 칸으로 만든다(F-828 — 화면은 검사 입력을 만들지 않는다)', () => {
     const d = { ...A, items: [W1, { ...W2, status: 'rejected' as const }, T1] };
-    const b = checkBody(d, new Set(['k3']));
-    expect(b.docId).toBe('REQ-2026-0016');
-    expect(b.items.map((x) => x.key)).toEqual(['k1']);
+    expect(excludeKeys(d, { k3: '사유' })).toEqual(['k2', 'k3']);
+    expect(excludeKeys(d, {})).toEqual(['k2']);
   });
   it('[BH-approvals-079][BH-approvals-082] 서버 결과 → 항목 순서 그대로 막는 문제 · 경고, 결과가 없으면 null', () => {
     const res = { policyVer: 3, blocking: true, results: [{ key: 'k1', problems: [prob('같은 약어 CUST가 이미 있음'), prob('형식단어 분류 없음', 'warn')] }, { key: 'k3', problems: [] }] };
@@ -61,9 +56,9 @@ describe('검사 결과 탭 · 요약 줄 — 서버 미리 검사 연결', () =
     const { f } = await open('/approvals', 'tda', q(), [checkOk([{ key: 'k1', problems: [] }, { key: 'k2', problems: [] }, { key: 'k3', problems: [] }])]);
     await waitFor(() => expect($('.sumline')?.textContent).toContain('검사 통과'));
     expect($('.sumline')?.textContent).toContain('확인할 항목 3건');
-    const sent = sentOf(f, 'POST', '/api/v1/dictionary/check');
-    expect((sent[0]!.body as { docId: string; items: Array<{ key: string }> }).docId).toBe('REQ-2026-0016');
-    expect((sent[0]!.body as { items: Array<{ key: string }> }).items.map((x) => x.key)).toEqual(['k1', 'k2', 'k3']);
+    const sent = sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0016/recheck');
+    expect(sent.length).toBe(1);
+    expect(sent[0]!.body).toEqual({ exclude: [] });
     tab('check');
     const tds = [...document.querySelectorAll('#dp-check tbody tr')].map((tr) => tr.querySelectorAll('td')[2]!.textContent);
     expect(tds).toEqual(['통과', '통과', '통과']);
@@ -111,7 +106,7 @@ describe('검사 결과 탭 · 요약 줄 — 서버 미리 검사 연결', () =
     await waitFor(() => expect($('[data-unrej="k1"]')).not.toBeNull());
     tab('check');
     expect($('#dp-check')?.textContent).toBe('검사할 항목이 없습니다.');
-    expect(sentOf(f, 'POST', '/api/v1/dictionary/check').length).toBe(1);
+    expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0016/recheck').length).toBe(1);
   });
   it('[BH-approvals-046] 검사 권한이 없는 결재자(403) — 요약 줄에 검사 칸을 그리지 않고 표는 ‘검사 제외’ + 이유(‘준비 중’ 문구 없음)', async () => {
     await open('/approvals', 'town', q(), [FORBIDDEN]);
@@ -537,12 +532,6 @@ describe('[TPG6F05-04] 자기 승인으로 붙는 최종 단계', () => {
 });
 
 describe('[TPG6F05-05][TPG6F05-06] 검사 요청 · 응답', () => {
-  it('[BH-approvals-079] 코드 신청 — 코드값 · 적용 범위 · 대상 시스템을 검사 계약 모양으로 싣는다', () => {
-    const c = item({ key: 'c1', name: '상태코드', abbr: 'STAT_CD', kind: 'code', after: { name: '상태코드', abbr: 'STAT_CD', scope: ' system ', targetSystem: ' ERP ', values: [{ value: ' 01 ', meaning: ' 정상 ' }, { value: '02' }, { nope: 1 }] } });
-    expect(toCheckItem(c)).toEqual({ key: 'c1', kind: 'code', op: 'add', name: '상태코드', abbr: 'STAT_CD', codeScope: 'system', sys: 'ERP', vals: [{ v: '01', nm: '정상' }, { v: '02', nm: '' }] });
-    // 코드가 아닌 종류에는 싣지 않는다
-    expect(toCheckItem(item({ key: 'w', name: '단어', after: { scope: 'system', values: [{ value: '1' }] } }))).toEqual({ key: 'w', kind: 'word', op: 'add', name: '단어', abbr: '' });
-  });
   it('[BH-approvals-046][BH-approvals-079] 응답에 없는 항목은 ‘통과’가 아니다 — 행은 ‘검사 결과 없음’, 요약 줄에 ‘검사 통과’를 쓰지 않는다', async () => {
     expect(toItemChecks(A, new Set(), { policyVer: 3, blocking: false, results: [{ key: 'k1', problems: [] }] } as never)!.map((r) => r.missing)).toEqual([false, true, true]);
     await open('/approvals', 'tda', q(), [checkOk([])]);
@@ -598,7 +587,8 @@ describe('[TPG6F05-R1-02] 처리 요청 직전 확인', () => {
     w.go({ status: 200, body: meOf('tda') });
     await settle();
     expect(aprSent(f)).toBe(0);
-    expect(f.sent.filter((s) => s.method === 'POST' && s.url.includes('/approvals/')).length).toBe(0);
+    // 반려 표시 재검사(읽기 전용 POST /recheck)는 처리 요청이 아니다
+    expect(f.sent.filter((s) => s.method === 'POST' && s.url.includes('/approvals/') && !s.url.endsWith('/recheck')).length).toBe(0);
   });
   it('[BH-approvals-112] /auth/me가 200이어도 pwChangeRequired면 처리 요청을 보내지 않고 비밀번호 변경 흐름(로그인)으로 넘긴다', async () => {
     const { f } = await open('/approvals', 'tda', q());
