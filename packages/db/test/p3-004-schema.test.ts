@@ -23,14 +23,18 @@ describe('0025 — 결재 · 산출물 계약 보강', () => {
     expect(sql).toMatch(/CREATE INDEX "doc_items_item_idx" ON "appr"\."doc_items" USING btree \("kind","item_id"\) WHERE "appr"\."doc_items"\."item_id" is not null/);
   });
 
-  it('[F-1014] ERD 렌더 메타 — 완료 ERD만 · JSON 객체 · 필수 칸 모두 · 쪽 수 1 이상, 기존 행은 검사하지 않음(NOT VALID)', () => {
+  it('[F-1014] ERD 렌더 메타 — 완료 ERD만 · JSON 객체 · 필수 칸 모두 · 쪽 수 1 이상, 새 메타 기록 · 완료 전환만 검사(트리거 — TP3004-03)', () => {
     expect(ERD_RENDER_META_KEYS).toEqual(['pages', 'paper', 'orient', 'widthMm', 'heightMm', 'widthPx', 'heightPx', 'rendererVer']);
     expect(Object.keys(ERD_RENDER_META_TYPES_DB)).toEqual([...ERD_RENDER_META_KEYS]);
-    // drizzle 정의의 제약 이름이 그대로(0025 SQL은 이 정의에서 생성 — NOT VALID만 손으로 붙임)
-    expect(getTableConfig(outputExports).checks.map((c) => c.name)).toContain('exports_erd_meta_ck');
+    // 표 CHECK는 OLD를 볼 수 없어 기존 메타를 그대로 두는 갱신까지 막는다 → 0025는 CHECK를 지우고 트리거로 검사(오류 모양은 CHECK와 같게)
+    expect(getTableConfig(outputExports).checks.map((c) => c.name)).not.toContain('exports_erd_meta_ck');
     expect(sql).toMatch(/DROP CONSTRAINT "exports_erd_meta_ck"/);
-    expect(sql).toMatch(/ADD CONSTRAINT "exports_erd_meta_ck" CHECK[\s\S]*NOT VALID/);
-    for (const k of ERD_RENDER_META_KEYS) expect(sql).toContain(`'${k}'`);
+    const body = sql.split('\n').filter((l) => !l.startsWith('--')).join('\n'); // 머리 주석의 되돌리기 문장은 빼고
+    expect(body).not.toMatch(/ADD CONSTRAINT "exports_erd_meta_ck"/);
+    expect(sql).toMatch(/CREATE TRIGGER exports_erd_meta BEFORE INSERT OR UPDATE ON outputs\.exports/);
+    expect(sql).toMatch(/ERRCODE = 'check_violation', CONSTRAINT = 'exports_erd_meta_ck'/);
+    expect(sql).toMatch(/OLD\.render_meta/);
+    for (const [k, ts] of Object.entries(ERD_RENDER_META_TYPES_DB)) expect(sql).toContain(`jsonb_typeof(m->'${k}') in (${ts.map((t) => `'${t}'`).join(', ')})`);
     expect(sql).not.toMatch(/\b(DELETE FROM|TRUNCATE|DROP TABLE|DROP COLUMN)\b/i);
   });
 });

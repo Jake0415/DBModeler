@@ -44,6 +44,8 @@ describe('0024 → 0025 결재 · 산출물 계약 보강', () => {
   let area: string;
   let snap: { id: string; hash: string };
   let oldDone: string;
+  const legacy: Record<string, string> = {};
+  const NONCE = (n: number) => `nonce${n}`.padEnd(24, 'x');
 
   const row = (o: Record<string, unknown> = {}) => ({
     kind: 'erd', format: 'pdf', system_code: 'SNAP', area_id: area, ver: 1, basis_kind: 'confirmed', doc_id: null, dbms: 'Oracle', preset: null,
@@ -74,6 +76,12 @@ describe('0024 → 0025 결재 · 산출물 계약 보강', () => {
     const { rows } = await ins(app, row());
     oldDone = rows[0]!.id;
     expect(await pgErr(done(oldDone, {}))).toBe('ok');
+    // 0024 기간에 메타가 들어간 진행 중 ERD 행(TP3004-03) — 0024 제약은 진행 중 행의 메타를 막지 않았다
+    for (const [k, m] of [['validMeta', META], ['emptyMeta', {}], ['badMeta', { pages: 0 }], ['failMeta', {}]] as const) {
+      const { rows: r } = await ins(app, row());
+      legacy[k] = r[0]!.id;
+      expect(await pgErr(app.pool.query("update outputs.exports set status = 'running', render_meta = $2, render_nonce = $3 where id = $1", [legacy[k], JSON.stringify(m), NONCE(0)]))).toBe('ok');
+    }
     await migrate(owner.db, { migrationsFolder: migrations });
   });
   afterAll(async () => {
@@ -110,6 +118,30 @@ describe('0024 → 0025 결재 · 산출물 계약 보강', () => {
     expect(await pgErr(done(await id(), { ...META, widthPx: '10' }))).toBe(CK);
     expect(await pgErr(done(await id(), META))).toBe('ok');
     expect(await pgErr(done(await id(), { ...META, widthPx: 1200, heightPx: 800 }))).toBe('ok');
+  });
+
+  it('[F-1014] 0024 때 메타가 들어간 진행 중 ERD — 기존 메타를 그대로 두는 nonce 갱신 · 실패 전환은 막지 않는다(TP3004-03)', async () => {
+    const nonce = "update outputs.exports set render_nonce = $2 where id = $1";
+    expect(await pgErr(app.pool.query(nonce, [legacy.validMeta, NONCE(1)]))).toBe('ok');
+    expect(await pgErr(app.pool.query(nonce, [legacy.emptyMeta, NONCE(2)]))).toBe('ok');
+    expect(await pgErr(app.pool.query("update outputs.exports set status = 'failed', render_nonce = null where id = $1", [legacy.failMeta]))).toBe('ok');
+    const r = await owner.pool.query<{ m: unknown; st: string }>('select render_meta m, status st from outputs.exports where id = $1', [legacy.failMeta]);
+    expect(r.rows[0]).toEqual({ m: {}, st: 'failed' }); // 기존 메타는 지우지 않는다
+  });
+
+  it('[F-1014] 0024 때 메타가 들어간 진행 중 ERD — 새 메타 기록 · 완료 전환은 검사한다(TP3004-03)', async () => {
+    const CK = '23514 exports_erd_meta_ck';
+    // 진행 중에 메타를 다른 값으로 바꾸면 막힌다(새 메타 기록)
+    expect(await pgErr(app.pool.query('update outputs.exports set render_meta = $2 where id = $1', [legacy.emptyMeta, JSON.stringify(META)]))).toBe(CK);
+    // 완료 전환: 기존 메타가 틀렸으면 그대로 두어도 막힌다 · 맞는 새 메타로 바꾸면 통과
+    const doneKeep = "update outputs.exports set status = 'done', file_key = 'out/e.pdf', file_sha256 = $2, bytes = 10 where id = $1";
+    expect(await pgErr(app.pool.query(doneKeep, [legacy.badMeta, hashOf('e')]))).toBe(CK);
+    expect(await pgErr(done(legacy.badMeta!, { ...META, pages: 0 }))).toBe(CK);
+    expect(await pgErr(done(legacy.badMeta!, META))).toBe('ok');
+    // 기존 메타가 맞으면 그대로 두고 완료로 바꿀 수 있다
+    expect(await pgErr(app.pool.query(doneKeep, [legacy.validMeta, hashOf('e')]))).toBe('ok');
+    // 빈 객체 메타를 그대로 다시 써서 완료로 바꾸는 것도 막힌다
+    expect(await pgErr(done(legacy.emptyMeta!, {}))).toBe(CK);
   });
 
   it('[F-1014] 진행 중 · 실패 행과 ERD가 아닌 종류에는 렌더 메타를 둘 수 없다', async () => {

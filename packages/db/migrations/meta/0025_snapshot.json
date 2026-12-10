@@ -7233,10 +7233,6 @@
         "exports_render_nonce_ck": {
           "name": "exports_render_nonce_ck",
           "value": "\"outputs\".\"exports\".\"render_nonce\" is null or (\"outputs\".\"exports\".\"kind\" = 'erd' and \"outputs\".\"exports\".\"render_nonce\" ~ '^[A-Za-z0-9_-]{22,64}$')"
-        },
-        "exports_erd_meta_ck": {
-          "name": "exports_erd_meta_ck",
-          "value": "coalesce(case when \"outputs\".\"exports\".\"kind\" = 'erd' and \"outputs\".\"exports\".\"status\" = 'done' then jsonb_typeof(\"outputs\".\"exports\".\"render_meta\") = 'object' and \"outputs\".\"exports\".\"render_meta\" ?& array['pages', 'paper', 'orient', 'widthMm', 'heightMm', 'widthPx', 'heightPx', 'rendererVer'] and jsonb_typeof(\"outputs\".\"exports\".\"render_meta\"->'pages') in ('number') and jsonb_typeof(\"outputs\".\"exports\".\"render_meta\"->'paper') in ('string') and jsonb_typeof(\"outputs\".\"exports\".\"render_meta\"->'orient') in ('string') and jsonb_typeof(\"outputs\".\"exports\".\"render_meta\"->'widthMm') in ('number') and jsonb_typeof(\"outputs\".\"exports\".\"render_meta\"->'heightMm') in ('number') and jsonb_typeof(\"outputs\".\"exports\".\"render_meta\"->'widthPx') in ('number', 'null') and jsonb_typeof(\"outputs\".\"exports\".\"render_meta\"->'heightPx') in ('number', 'null') and jsonb_typeof(\"outputs\".\"exports\".\"render_meta\"->'rendererVer') in ('number') and case when jsonb_typeof(\"outputs\".\"exports\".\"render_meta\"->'pages') = 'number' then (\"outputs\".\"exports\".\"render_meta\"->>'pages')::numeric >= 1 else false end else \"outputs\".\"exports\".\"render_meta\" is null end, false)"
         }
       },
       "isRLSEnabled": false
