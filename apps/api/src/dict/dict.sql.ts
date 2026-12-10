@@ -22,13 +22,21 @@ const OPS = new Set(['like', 'ilike']);
 
 export interface SqlText { text: string; values: unknown[] }
 
-/** 자리표시 — 같은 값은 같은 번호(참고 SQL과 같음) */
+/** 자리표시 — 값을 묶어 번호를 돌려준다. cast = 그 자리의 SQL 형(::numeric 등 — 글자 비교와 다른 형으로 쓰는 자리) */
+export type Ph = (v: unknown, cast?: string) => string;
+
+/**
+ * 자리표시 — 같은 값 · 같은 형은 같은 번호(참고 SQL과 같음).
+ * 형이 다르면 같은 글자여도 따로 묶는다(TP3008-01 — q=8&fcha=8이 한 $n을 like(글자) · ::numeric으로 함께 쓰면 PostgreSQL 연산자 오류).
+ */
 function binder() {
   const values: unknown[] = [];
-  const ph = (v: unknown): string => {
-    const i = values.indexOf(v);
+  const casts: string[] = [];
+  const ph: Ph = (v, cast = '') => {
+    const i = values.findIndex((x, j) => x === v && casts[j] === cast);
     if (i >= 0) return `$${i + 1}`;
     values.push(v);
+    casts.push(cast);
     return `$${values.length}`;
   };
   return { values, ph };
@@ -118,7 +126,7 @@ const nameKeySql = (t: string): string =>
  * null = 이 종류는 조건에 맞는 항목이 없다(표를 고르지 않는다 — dg · flen은 도메인 · 용어 · 코드만, fdom은 용어만).
  * 숫자 값은 글자로 넘겨 형을 붙인다(같은 값의 쪽 · 건수 자리표시와 형 추론이 엇갈리지 않게).
  */
-export function condSql(kind: DictKind, q: DictSearchQuery, env: SearchEnv, ph: (v: unknown) => string): string[] | null {
+export function condSql(kind: DictKind, q: DictSearchQuery, env: SearchEnv, ph: Ph): string[] | null {
   const c = q.cond;
   const { table: t, domainCol } = KIND_TABLE[kind];
   const out: string[] = [];
@@ -132,19 +140,20 @@ export function condSql(kind: DictKind, q: DictSearchQuery, env: SearchEnv, ph: 
     out.push(s);
   }
   if (c.flen) {
-    const s = viaDomain(`dd.length between ${ph(String(c.flen.lo))}::int and ${ph(String(c.flen.hi))}::int`);
+    const s = viaDomain(`dd.length between ${ph(String(c.flen.lo), 'int')}::int and ${ph(String(c.flen.hi), 'int')}::int`);
     if (!s) return null;
     out.push(s);
   }
   if (c.fdom) {
     if (kind !== 'term') return null;
-    out.push(`${c.fdom === 'y' ? '' : 'not '}exists (select 1 from dict.domains dd where dd.id = ${t}.domain_id)`);
+    // 연결 = 반영된 사용 중 도메인(목업 dictionary.html 284 · app.js 1648 knownDomains — ver > 0 · 사용, TP3008-03): 사용 중지 도메인을 참조하면 미연결
+    out.push(`${c.fdom === 'y' ? '' : 'not '}exists (select 1 from dict.domains dd where dd.id = ${t}.domain_id and dd.status = 'active')`);
   }
   // 적용 범위(@neodb/rules scopeFilterMatches) — only-sys = 시스템 전용만, 시스템 코드 = 그 시스템 전용 + 기관 공통
   if (c.fscope) out.push(c.fscope === 'only-sys' ? `${t}.scope = 'system'` : `(${t}.scope = 'common' or ${t}.target_system = ${ph(c.fscope)})`);
   // 제정 차수(@neodb/rules enactRoundNo — 원문 앞 숫자, 0 · 숫자 없음은 빠진다: n ≥ 1이라 같음으로 충분)
-  if (c.fcha !== null) out.push(`substring(${t}.enact_round from '^[0-9]+')::numeric = ${ph(String(c.fcha))}::numeric`);
-  if (c.since) out.push(`${t}.updated_at >= ${ph(dictChangeSince(String(c.since) as '7' | '30', env.now)!.toISOString())}::timestamptz`);
+  if (c.fcha !== null) out.push(`substring(${t}.enact_round from '^[0-9]+')::numeric = ${ph(String(c.fcha), 'numeric')}::numeric`);
+  if (c.since) out.push(`${t}.updated_at >= ${ph(dictChangeSince(String(c.since) as '7' | '30', env.now)!.toISOString(), 'timestamptz')}::timestamptz`);
   const pend = (more: string) =>
     `exists (select 1 from dict.item_reservations rr join appr.documents ad on ad.id = rr.doc_id where rr.res = 'edit' and rr.kind = '${kind}' and rr.item_id = ${t}.id and ad.step in ${REVIEW_STEPS}${more})`;
   if (c.st === 'retired') out.push(`${t}.status = 'retired'`);

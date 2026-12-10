@@ -209,6 +209,23 @@ describe('통합: 사전 미리 검사 · 변경 내역(T-P2-202b)', () => {
       expect((await check('tmod', [{ ...base, chg: 'description' }])).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'items[0].chg' });
     });
 
+    it('[TP3008-02 · F-373] 분해 결과(decomp)도 검사와 같은 최종 행 · 같은 묶음 — 같은 묶음에서 단어 이름만 바꾸고 약어를 생략해도 원본 약어로 자동 채움', async () => {
+      await W('W-RN', '옛구성', 'RNWD');
+      const items = [
+        { key: 'w', kind: 'word', op: 'change', id: 'W-RN', name: '새구성', chg: ['name'] },
+        { key: 't', kind: 'term', op: 'add', name: '새구성번호', abbr: 'RNWD_NO', dom: '번호V20' },
+      ];
+      const r = await check('tmod', items);
+      expect(r.status, r.raw).toBe(200);
+      const res = r.body.results as Array<{ key: string; problems: Array<{ f: string; lvl: string; msg: string }>; decomp: { abbr: string; parts: Array<{ w: string; abbr: string }>; unknown: string[] } | null }>;
+      // 고치기 전: 검사는 원본 약어(RNWD)를 합친 행으로 보는데 decomp는 요청 본문(약어 없음)이라 '?_NO'
+      expect(res[1]!.decomp).toMatchObject({ abbr: 'RNWD_NO', unknown: [] });
+      expect(res[1]!.decomp!.parts[0]).toMatchObject({ w: '새구성', abbr: 'RNWD' });
+      // 검사도 같은 약어를 기대한다 — 신청 약어 RNWD_NO에 약어 불일치 · 미등록 막음이 없다
+      expect(res[1]!.problems.filter((p) => p.lvl === 'block')).toEqual([]);
+      expect(res[0]!.decomp).toBeNull();
+    });
+
     it('[TP3007-01 · F-414 · F-398 · F-402][T-P3-008] 신청 검사 = 반영 판정 — 대상 명시적 비움 · 모르는 시스템 · 없는 그룹 id · 정수 상한은 신청에서 400', async () => {
       await W('W-SYS', '전용단어', 'SYSW', { scope: 'system', targetSystem: 'ERP' });
       const chgItem = (after: J) => ({ key: 'c', kind: 'word', op: 'change', itemId: 'W-SYS', itemVer: 1, name: '전용단어', abbr: 'SYSW', after });

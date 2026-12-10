@@ -164,6 +164,32 @@ describe('통합: 사전 검색 필터 · 최근 변경 순(T-P3-008)', () => {
     expect(r.rows[0]!.v).toBe('초기값수치끝');
   });
 
+  it('[TP3008-01] 검색어 + 숫자 필터가 같은 값 — 자리표시를 공유하지 않는다(fcha · flen 경계값)', async () => {
+    // 고치기 전: q=8&fcha=8이 같은 $n을 글자(like) · 숫자(::numeric)로 함께 써 PostgreSQL 연산자 오류(500)
+    expect(ids(await search({ q: '8', fcha: '8' }))).toEqual([]);
+    expect(ids(await search({ q: '12', fcha: '12' }))).toEqual([]);
+    expect(ids(await search({ q: '8', fcha: '8', match: 'contains' }))).toEqual([]);
+    // 경계값 — 하한 · 상한이 검색어와 같은 글자(포함 검색: 번호V10 · 금액N50)
+    expect(ids(await search({ q: '10', flen: '10-10', match: 'contains' }))).toEqual(['D-1']);
+    expect(ids(await search({ q: '50', flen: '50-50', match: 'contains' }))).toEqual(['D-2']);
+    expect(ids(await search({ q: '50', flen: '10-50', match: 'contains' }))).toEqual(['D-2']);
+    expect(ids(await search({ q: '10', flen: '11-50', match: 'contains' }))).toEqual([]);
+    expect(ids(await search({ q: '10', flen: '1-10', fcha: '10' }))).toEqual([]);
+  });
+
+  it('[TP3008-03] 도메인 연결 — 반영된 사용 중 도메인만 연결로 본다(목업 dictionary.html 284 · app.js 1648 knownDomains)', async () => {
+    await owner(`insert into dict.domains (id, src, name, chosung, group_id, data_type, length) values ('D-9', 'org', '중지V9', '', 'G-A', 'VARCHAR', 9)`);
+    await owner(`update dict.domains set status = 'retired' where id = 'D-9'`);
+    await owner(`insert into dict.terms (id, src, name, abbr, chosung, domain_id, word_ids) values ('T-9', 'org', '중지용어', 'STOP_TRM', '', 'D-9', '{W-3}')`);
+    try {
+      expect(ids(await search({ fdom: 'y' }))).toEqual(['T-1', 'T-2']);
+      expect(ids(await search({ fdom: 'n' }))).toEqual(['T-9']);
+    } finally {
+      await owner(`delete from dict.terms where id = 'T-9'`);
+      await owner(`delete from dict.domains where id = 'D-9'`);
+    }
+  });
+
   it('[F-305] 필터 400 — 모르는 상태 · 하한 > 상한 · disc 빈 값 · recent + cursor', async () => {
     for (const qs of ['st=x', 'flen=10-1', 'disc=', 'since=3', 'fdom=z']) {
       const b = await req('GET', `/dictionary/search?${qs}`, 'tmod');

@@ -5,7 +5,7 @@ import {
   APPR_REVIEW_STEPS, defaultCheckPolicy, type Actor, type CheckClass, type CheckDictEntry, type CheckGroup, type CheckItem, type CheckKind, type CheckOpenItem,
   type CheckProblem, type CheckType, type DictItemOp, type LineStep,
 } from '@neodb/domain';
-import { approversFor, canUserSeeDoc, checkItem, openForKind, type CheckCtxInput, type RulesCtx } from '@neodb/rules';
+import { approversFor, canUserSeeDoc, checkItem, decompSummary, openForKind, type CheckCtxInput, type DecompSummary, type RulesCtx } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
 import { KIND_TABLE } from './dict.sql.js';
@@ -377,11 +377,30 @@ function changedFields(kind: CheckKind, chg: readonly string[]): Set<string> {
  *   변경 + 원본(env.orig) + 바뀐 칸(chg — 신청 · 반영 입력)(TP2203b-02): 최종값 = 원본 + 바뀐 칸, 바뀐 칸 · 연동 칸의 문제 중 원본에 없던 것만.
  *   그 밖(추가 · 미리 검사 입력처럼 바뀐 칸 정보가 없는 변경): rules checkItem 결과 전체.
  */
+/** 변경 + 원본 + 바뀐 칸이면 그 원본(최종값을 만들고 원본 대비 새 위반만 볼 때) */
+const origOfIn = (env: CheckEnv) => (it: CheckInput): CheckItem | undefined =>
+  opOf(it) === 'change' && it.id && it.chg ? env.orig?.get(`${it.kind}:${it.id}`) : undefined;
+
+/**
+ * 검사 묶음의 최종 행(TP3008-02) — 변경 + 원본 + 바뀐 칸이면 원본 위에 바뀐 칸만(mergeChange · requestScope), 그 밖은 요청 행 그대로.
+ * 검사(runChecks)와 분해 결과(checkDecomps)가 같은 행 · 같은 묶음을 쓴다 — 단어 이름만 바꾸고 약어를 생략해도 원본 약어로 분해한다.
+ */
+export function finalItems(items: readonly CheckInput[], env: CheckEnv): CheckItem[] {
+  const origOf = origOfIn(env);
+  return items.map((it) => { const o = origOf(it); return o ? requestScope(mergeChange(o, it, it.chg!), it) : it; });
+}
+
+/** 분해 결과(F-373 — 용어 · 엔터티 용어 약어 자동 채움, 그 밖은 null): 검사와 같은 최종 행 · 같은 묶음 · 결재 중 단어(checkItem과 같은 분해 입력) */
+export function checkDecomps(items: readonly CheckInput[], env: CheckEnv): Array<DecompSummary | null> {
+  const eff = finalItems(items, env);
+  return eff.map((it) => decompSummary(it, { ...env.ctx, open: openFor(env.ctx.open ?? [], it), batch: eff }));
+}
+
 export function runChecks(items: readonly CheckInput[], env: CheckEnv): Array<{ key: string; problems: CheckProblem[] }> {
   const open = env.ctx.open ?? [];
-  const origOf = (it: CheckInput) => (opOf(it) === 'change' && it.id && it.chg ? env.orig?.get(`${it.kind}:${it.id}`) : undefined);
+  const origOf = origOfIn(env);
   // batch도 최종값으로(같이 작성 중인 행과 이름 겹침 · 분해 입력) — checkItem은 batch에서 자기 자신을 참조로 뺀다
-  const eff = items.map((it) => { const o = origOf(it); return o ? requestScope(mergeChange(o, it, it.chg!), it) : it; });
+  const eff = finalItems(items, env);
   return items.map((it, i) => {
     const op = opOf(it);
     const lock: CheckProblem[] = op !== 'add' && it.id && env.common.has(`${it.kind}:${it.id}`)

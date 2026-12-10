@@ -2,12 +2,12 @@ import { createHash } from 'node:crypto';
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { apiError, type Actor, type DictChangeRow } from '@neodb/domain';
 import { listDictChanges } from '@neodb/db';
-import { canUser, decompSummary, dictChangeFields, dictChangeSince, hasBlocking, openForKind, type PermId } from '@neodb/rules';
+import { canUser, dictChangeFields, dictChangeSince, hasBlocking, type PermId } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { DB, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { loadRulesCtx } from '../approvals/approvals.sql.js';
-import { loadCheckContext, loadCheckEnv, runChecks, type CheckContext } from './dict-check.ctx.js';
+import { checkDecomps, loadCheckContext, loadCheckEnv, runChecks, type CheckContext } from './dict-check.ctx.js';
 import { parseChangesQuery, parseCheckRequest } from './dict-check.input.js';
 
 const forbidden = (code: 'FORBIDDEN' | 'FORBIDDEN_STALE_PERMISSION', perm: PermId, roles: string, action: string) => {
@@ -45,11 +45,9 @@ export class DictCheckService {
     const me = users.get(actor.id);
     if (!me || !canUser(rctx, me, 'dict.request')) throw forbidden('FORBIDDEN_STALE_PERMISSION', 'dict.request', '모델러 · 업무 담당자 · DA', '사전 신청');
     const env = await loadCheckEnv(this.db, me, rctx, input.items, input.docId);
-    const results = runChecks(input.items, env).map((r, i) => {
-      // 분해 결과(F-373 — 용어 · 엔터티 용어 약어 자동 채움): 같이 검사하는 행 · 결재 중 단어까지(checkItem과 같은 분해 입력), 그 밖은 null
-      const it = input.items[i]!;
-      return { ...r, decomp: decompSummary(it, { ...env.ctx, open: openForKind(env.ctx.open ?? [], it.kind), batch: input.items }) };
-    });
+    // 분해 결과(F-373)는 검사와 같은 최종 행 · 같은 묶음으로(TP3008-02 — dict-check.ctx finalItems)
+    const decomps = checkDecomps(input.items, env);
+    const results = runChecks(input.items, env).map((r, i) => ({ ...r, decomp: decomps[i] ?? null }));
     return { policyVer: env.ctx.policy!.ver, blocking: results.some((r) => hasBlocking(r.problems)), results };
   }
 

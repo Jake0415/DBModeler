@@ -349,11 +349,11 @@ describe('[T-P2-203 수정 3] 쓰기 · 신규 중복 재검사 · scope도 최�
     expect(changeSet('code', c.after, fin.get(c.key)!, refs0)).toEqual({ scope: 'system', targetSystem: 'ERP' }); // 범위 칸이 있으면 범위 · 대상 둘 다 최종 값으로(T-P3-008)
     // 정규화로도 맞출 수 없는 값은 형식 오류(recheck_fail — 500 아님)
     const bad = it0({ kind: 'code', op: 'add', name: '틀린범위', abbr: 'BAD', after: { scope: 'global' } });
-    // T-P3-008 — 적용 범위 판정(dictScopeProblems)도 모르는 값을 막는다(신청 검사와 같은 문구)
-    expect(recheckApply([bad], facts()).problems).toEqual(expect.arrayContaining([
-      { key: bad.key, message: '신청 값 형식이 맞지 않음: scope' },
+    // T-P3-008 — 적용 범위 판정(dictScopeProblems)도 모르는 값을 막는다(신청 검사와 같은 문구). 목록 전체를 정확히(TP3008-06 · D-091 — 단언 약화 금지)
+    expect(recheckApply([bad], facts()).problems).toEqual([
       { key: bad.key, message: '적용 범위는 기관 공통(common) · 시스템 전용(system) 중 하나' },
-    ]));
+      { key: bad.key, message: '신청 값 형식이 맞지 않음: scope' },
+    ]);
   });
 
   it('[R2-01] 부분 변경 — 갱신 칸 목록은 요청에 있는 칸만, 그 칸의 값은 최종 값(이름만 바꾸면 약어 칸은 쓰지 않는다)', () => {

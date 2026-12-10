@@ -179,11 +179,22 @@ describe('[T-P3-008] 사전 검색 필터 팝오버 조건 · 최근 변경 순 
     expect(b({ dg: 'G-01', kind: 'word' })).toEqual({ text: `select 0 as counted, '[]'::json as rows`, values: [] });
   });
 
-  it('[F-305] 도메인 연결 — 용어만(y = 도메인이 사전에 있음 · n = 없음)', () => {
+  it('[F-305] 도메인 연결 — 용어만(y = 반영된 사용 중 도메인 · n = 없거나 사용 중지, TP3008-03)', () => {
     const y = b({ fdom: 'y', disc: '1' });
-    expect(y.text).toContain('from dict.terms where exists (select 1 from dict.domains dd where dd.id = terms.domain_id)');
+    expect(y.text).toContain("from dict.terms where exists (select 1 from dict.domains dd where dd.id = terms.domain_id and dd.status = 'active')");
     expect(y.text).not.toContain('dict.codes');
-    expect(b({ fdom: 'n', disc: '1' }).text).toContain('not exists (select 1 from dict.domains dd where dd.id = terms.domain_id)');
+    expect(b({ fdom: 'n', disc: '1' }).text).toContain("not exists (select 1 from dict.domains dd where dd.id = terms.domain_id and dd.status = 'active')");
+  });
+
+  it('[TP3008-01] 검색어와 숫자 필터가 같은 글자여도 자리표시를 따로 — 형이 다른 자리(::numeric · ::int)는 같은 번호를 쓰지 않는다', () => {
+    const r = b({ q: '8', fcha: '8', match: 'contains', disc: '1' });
+    const num = /::numeric = \$(\d+)::numeric/.exec(r.text)!;
+    expect(r.values[Number(num[1]) - 1]).toBe('8');
+    expect(r.text).not.toMatch(new RegExp(`(like|=) \\$${num[1]}(?!\\d|::)`));
+    const l = b({ q: '10', flen: '10-10', match: 'contains', disc: '1' });
+    const [, lo, hi] = /between \$(\d+)::int and \$(\d+)::int/.exec(l.text)!;
+    expect(lo).toBe(hi); // 같은 형 · 같은 값은 같은 번호
+    expect(l.text).not.toMatch(new RegExp(`ilike \\$${lo}(?!\\d)`));
   });
 
   it('[F-305 · D-073] 적용 범위 — only-sys = 시스템 전용만 · 시스템 코드 = 그 시스템 전용 + 기관 공통(다섯 종류 모두)', () => {
