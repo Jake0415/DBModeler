@@ -536,13 +536,15 @@ describe('띠', () => {
     const done = (id: string) => row({ itemId: id, st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: `T-${id}`, name: id, phys: id.toUpperCase(), domainId: null } });
     const { f } = await open('/standardize?area=a1', 'tmodin', (f) => f.rows.push(done('d1'), done('d2')));
     // 실제 서버 미리보기 형태(apps/api std-align · rules alignChanges): review는 gone만, was = 비교 필드(alignWatch apply_term)의 지금 값.
-    // 목록을 본 뒤 다른 사람이 d1 이름을 바꿨다 — 첫 미리보기 was.name만 다르다(review는 비어 있음)
+    // 목록을 본 뒤 다른 사람이 d1 이름을 바꿨다 — 첫 미리보기 was.name만 다르다(review는 비어 있음). 승인 대기 연결 원본(s req · 신청 문서 ID)은 목록 당시와 같다
+    await waitFor(() => expect(stdSentOf(f, 'preview')).toHaveLength(1));
+    const rowAt = (id: string) => f.rows.find((x) => x.itemId === id)!;
     const pv = (): StdAlignPreview => ({
       basis: BASIS,
       changes: ['d1', 'd2'].map((id) => ({
         itemId: id, kind: 'attr' as const, entityId: 'E1', action: 'apply_term' as const,
         fields: { phys: { before: null, after: id.toUpperCase() }, term: { before: null, after: `T-${id}` } },
-        was: { name: id === 'd1' ? 'd1x' : id, phys: null, t: 'V', len: 20, scale: null, domain: null, term: null, s: 'ok', doc: null, cand: null },
+        was: { name: id === 'd1' ? 'd1x' : id, phys: rowAt(id).phys, t: rowAt(id).t, len: rowAt(id).len, scale: rowAt(id).scale, domain: rowAt(id).domainId, term: rowAt(id).termId, s: 'req', doc: `REQ-${id}`, cand: null },
       })),
       summary: { modelChanges: 2, dictRequests: 0, candidates: 0, left: 0, physChanges: 2 },
       review: [],
@@ -563,14 +565,48 @@ describe('띠', () => {
     await waitFor(() => expect(stdSentOf(f, 'apply')).toHaveLength(1));
     expect((stdSentOf(f, 'apply')[0]!.body as { picks: Array<{ itemId: string }> }).picks.map((p) => p.itemId)).toEqual(['d2']);
   });
-  it('[BH-standardize-057][TP3018-01] 승인된 용어 [반영] — 목록 값과 첫 미리보기 was가 같으면(빈 값 · null은 같음) 창 없이 바로 반영', async () => {
+  it.each([
+    ['신청 문서(doc)', { doc: 'REQ-d9' }, 'doc', '신청 문서 REQ-d1 → REQ-d9'],
+    ['후보 연결(cand)', { cand: true }, 'cand', null],
+    ['표준 상태(s)', { s: 'ok' }, 's', null],
+  ] as const)('[BH-standardize-057][TP3018-R1-01] 승인된 용어 [반영] — 목록을 본 뒤 %s만 바뀌어도 바로 반영하지 않고 적용 창(재검토)에서 확인', async (_, raw, k, text) => {
     const { f } = await open('/standardize?area=a1', 'tmodin', (f) => f.rows.push(row({ itemId: 'd1', st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: 'T-9', name: 'd1', phys: 'D1', domainId: null } })));
+    // 목록을 받은 때 승인 행의 원본 값(용어 적용 미리보기 was — 실제 서버 형태: s 'req' · 신청 문서 REQ-d1)을 받아 둔다
+    await waitFor(() => expect(stdSentOf(f, 'preview')).toHaveLength(1));
+    expect((sentBody(f, 'preview').picks as Array<{ itemId: string; action: string }>).map((p) => [p.itemId, p.action])).toEqual([['d1', 'apply_term']]);
+    // 목록을 본 뒤 서버 모델에서 그 칸만 바뀜(목록 행 칸 — 이름 · 물리명 · 타입 — 은 그대로)
+    f.raw.d1 = raw;
+    fireEvent.click($('#done-apply'));
+    await waitFor(() => expect(document.querySelector('#mo-apply')).not.toBeNull());
+    expect(stdSentOf(f, 'apply')).toHaveLength(0);
+    const wc = document.querySelector<HTMLInputElement>('[data-wc="d1"]')!;
+    expect(wc.checked).toBe(false);
+    const line = wc.closest('tr')!.querySelector(`[data-wf="${k}"]`);
+    expect(line).not.toBeNull();
+    if (text) expect(line!.textContent).toBe(text);
+    expect(wc.closest('tr')!.querySelectorAll('[data-wf]')).toHaveLength(1);
+  });
+  it('[BH-standardize-057][TP3018-R1-01] 승인된 용어 [반영] — 목록 당시 원본 값(s · doc · cand)과 첫 미리보기 was가 같으면 창 없이 바로 반영', async () => {
+    const { f } = await open('/standardize?area=a1', 'tmodin', (f) => f.rows.push(row({ itemId: 'd1', st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: 'T-9', name: 'd1', phys: 'D1', domainId: null } })));
+    await waitFor(() => expect(stdSentOf(f, 'preview')).toHaveLength(1));
+    fireEvent.click($('#done-apply'));
+    await waitFor(() => expect(stdSentOf(f, 'apply')).toHaveLength(1));
+    expect(document.querySelector('#mo-apply')).toBeNull();
+    await waitFor(() => expect(loc()).toBe('/model?area=a1'));
+  });
+  it('[BH-standardize-057][TP3018-01] 승인된 용어 [반영] — 목록 당시 원본 값을 받지 못했으면 목록 행 칸과 첫 미리보기 was를 견주고, 같으면(빈 값 · null은 같음) 창 없이 바로 반영', async () => {
+    const { f } = await open('/standardize?area=a1', 'tmodin', (f) => {
+      f.rows.push(row({ itemId: 'd1', st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: 'T-9', name: 'd1', phys: 'D1', domainId: null } }));
+      // 목록을 받은 때의 원본 값 미리보기가 실패 — [반영]은 목록 행 칸(이름 · 물리명 · 타입 · 길이 · 소수)으로 견준다
+      f.stdQueue.preview = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }];
+    });
+    await waitFor(() => expect(stdSentOf(f, 'preview')).toHaveLength(1));
     f.stdQueue.preview = [
       {
         status: 200,
         body: {
           basis: BASIS,
-          changes: [{ itemId: 'd1', kind: 'attr', entityId: 'E1', action: 'apply_term', fields: { phys: { before: null, after: 'D1' } }, was: { name: 'd1', phys: null, t: 'V', len: 20, scale: null, domain: null, term: null, s: 'ok', doc: null, cand: null } }],
+          changes: [{ itemId: 'd1', kind: 'attr', entityId: 'E1', action: 'apply_term', fields: { phys: { before: null, after: 'D1' } }, was: { name: 'd1', phys: null, t: 'V', len: 20, scale: null, domain: null, term: null, s: 'req', doc: 'REQ-d1', cand: null } }],
           summary: { modelChanges: 1, dictRequests: 0, candidates: 0, left: 0, physChanges: 1 },
           review: [],
         },
@@ -595,7 +631,7 @@ describe('띠', () => {
     const sent = stdSentOf(f, 'apply');
     expect(sent[1]!.headers.get('Idempotency-Key')).toBe(sent[0]!.headers.get('Idempotency-Key'));
     expect(sent[1]!.body).toEqual(sent[0]!.body);
-    expect(stdSentOf(f, 'preview')).toHaveLength(2);
+    expect(stdSentOf(f, 'preview')).toHaveLength(3); // 목록 당시 원본 값(TP3018-R1-01) + 첫 미리보기 + 적용 직전
     await waitFor(() => expect(loc()).toBe('/model?area=a1'));
   });
   it('[ST-R07][TP3018-02] 창 없는 [반영]에서 적용 응답을 잃은 뒤 [반영]을 다시 눌러도 보관한 시도를 지우지 않고 같은 본문 · 같은 키로 재전송', async () => {
@@ -609,7 +645,25 @@ describe('띠', () => {
     const sent = stdSentOf(f, 'apply');
     expect(sent[1]!.headers.get('Idempotency-Key')).toBe(sent[0]!.headers.get('Idempotency-Key'));
     expect(sent[1]!.body).toEqual(sent[0]!.body);
-    expect(stdSentOf(f, 'preview')).toHaveLength(2);
+    expect(stdSentOf(f, 'preview')).toHaveLength(3); // 목록 당시 원본 값(TP3018-R1-01) + 첫 미리보기 + 적용 직전
+    await waitFor(() => expect(loc()).toBe('/model?area=a1'));
+  });
+  it('[ST-R07][TP3018-R1-02] 창 없는 [반영] 응답 유실 → 다른 [선택 적용] 창을 열었다 취소해도 이전 [다시 시도]는 그 시도의 본문 · 키로 재전송', async () => {
+    const { f } = await open('/standardize?area=a1', 'tmodin', (f) => f.rows.push(row({ itemId: 'd1', st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: 'T-9', name: 'd1', phys: 'D1', domainId: null } })));
+    f.stdQueue.apply = [{ status: 0, body: { code: 'NETWORK', message: 'x' } }];
+    fireEvent.click($('#done-apply'));
+    const retry = await screen.findByRole('button', { name: '다시 시도' });
+    expect(stdSentOf(f, 'apply')).toHaveLength(1);
+    // 다른 흐름 — 화면의 [선택 적용] 창을 열었다 취소(flowRef가 새 흐름으로 바뀜)
+    fireEvent.click($('#sd-apply'));
+    await waitFor(() => expect(document.querySelector('#mo-apply')).not.toBeNull());
+    fireEvent.click(within($('#mo-apply')).getByRole('button', { name: '취소' }));
+    await waitFor(() => expect(document.querySelector('#mo-apply')).toBeNull());
+    fireEvent.click(retry);
+    await waitFor(() => expect(stdSentOf(f, 'apply')).toHaveLength(2));
+    const sent = stdSentOf(f, 'apply');
+    expect(sent[1]!.headers.get('Idempotency-Key')).toBe(sent[0]!.headers.get('Idempotency-Key'));
+    expect(sent[1]!.body).toEqual(sent[0]!.body);
     await waitFor(() => expect(loc()).toBe('/model?area=a1'));
   });
   it('[BH-standardize-061] 사전에 없는 것은 없고 검수 위반만 — ‘검수 기준 위반 N건’ + [행 보기]', async () => {
@@ -737,7 +791,7 @@ describe('수정 1(TP2504-01 · 02 · 05 · 06 · 07)', () => {
     await waitFor(() => expect(stdSentOf(f, 'apply')).toHaveLength(1));
     expect(sentBody(f, 'preview').picks).toEqual([{ itemId: 'd1', kind: 'attr', action: 'apply_term', termId: 'T-9' }]);
     expect((stdSentOf(f, 'apply')[0]!.body as { picks: Array<{ itemId: string }> }).picks.map((p) => p.itemId)).toEqual(['d1']);
-    expect(stdSentOf(f, 'preview')).toHaveLength(2);
+    expect(stdSentOf(f, 'preview')).toHaveLength(3); // 목록 당시 원본 값(TP3018-R1-01) + 첫 미리보기 + 적용 직전
     await waitFor(() => expect(loc()).toBe('/mypage'));
   });
   it('[TP2504-07] [반영] 미리보기가 409 LOCK_HELD → 알림 + 조회 전용(권한 · 잠금 재확인)', async () => {
@@ -995,9 +1049,11 @@ describe('수정 4(입력 전부 · 경로 전부 — TP2504-01 · 03 · R2-01)'
     fireEvent.click($('#ap-go'));
     await screen.findByText('그사이 사전이나 모델이 바뀌었습니다 — 다시 미리보기했습니다. 확인하고 다시 [적용]을 누르세요');
     const pvs = stdSentOf(f, 'preview');
-    expect(pvs).toHaveLength(3);
-    expect((pvs[1]!.body as { picks: Array<{ itemId: string }> }).picks.map((p) => p.itemId)).toEqual(['d2']);
+    // 목록 당시 원본 값(TP3018-R1-01 — 목록을 받을 때마다: 처음 d1 · d2, 다시 분석 뒤 d2) · 첫 미리보기 · 적용 직전 · 기준 바뀜 재미리보기
+    expect(pvs).toHaveLength(5);
     expect((pvs[2]!.body as { picks: Array<{ itemId: string }> }).picks.map((p) => p.itemId)).toEqual(['d2']);
+    expect((pvs[3]!.body as { picks: Array<{ itemId: string }> }).picks.map((p) => p.itemId)).toEqual(['d2']);
+    expect((pvs[4]!.body as { picks: Array<{ itemId: string }> }).picks.map((p) => p.itemId)).toEqual(['d2']);
   });
 });
 
@@ -1056,7 +1112,7 @@ describe('수정 5(요청은 최신 행에서 — TP2504-01 · R4-01)', () => {
     h.on = false;
     h.release();
     expect(await screen.findByText('보낼 행이 없어 미리보기를 보내지 않았습니다 — 빠진 행 1건: 고객기본.d1(삭제됨)')).toBeTruthy();
-    expect(stdSentOf(f, 'preview')).toHaveLength(2);
+    expect(stdSentOf(f, 'preview')).toHaveLength(3); // 목록 당시 원본 값(TP3018-R1-01) + 첫 미리보기 + 적용 직전
     await waitFor(() => expect(document.querySelector('#mo-apply')).toBeNull());
   });
 
@@ -1212,7 +1268,7 @@ describe('수정 5(요청은 최신 행에서 — TP2504-01 · R4-01)', () => {
     expect(screen.queryByText(/삭제됨/)).toBeNull();
     expect(document.querySelector('[data-wc="d1"]')).toBeNull();
     expect(document.querySelector('#mo-apply')).not.toBeNull();
-    expect(stdSentOf(f, 'preview')).toHaveLength(2);
+    expect(stdSentOf(f, 'preview')).toHaveLength(3); // 목록 당시 원본 값(TP3018-R1-01) + 첫 미리보기 + 적용 직전
   });
 
   it('[TP2504r-01][TP2504-04][ST-R07] 적용 응답을 잃은 뒤 목록 갱신으로 같은 행 칸(길이)이 바뀌어도 [다시 시도]는 행 대조 전에 같은 본문 · 같은 키로 재전송', async () => {

@@ -195,14 +195,17 @@ function compare(st: FlowState, base: StdAlignPreview, next: StdAlignPreview): n
 
 /**
  * 목록 당시 값(rows — 흐름을 연 때의 목록 행 사본) 대비 첫 미리보기 was에서 바뀐 대상을 재검토에 올린다(TP3018-01 · 목업 standardize.html 476 ~ 490).
- * 서버 첫 미리보기는 gone만 재검토로 주므로 승인 용어 [반영]은 여기서 ‘목록을 본 뒤 바뀐 대상’을 찾는다 — 올린 행은 확인 전 적용에서 빠진다. 올린 수
+ * 서버 첫 미리보기는 gone만 재검토로 주므로 승인 용어 [반영]은 여기서 ‘목록을 본 뒤 바뀐 대상’을 찾는다 — 올린 행은 확인 전 적용에서 빠진다. 올린 수.
+ * base = 목록을 받은 때 받아 둔 그 행의 원본 값(같은 처리의 미리보기 was — TP3018-R1-01): 있으면 was의 모든 필드(s · doc · cand 포함 — 목업 wcF ‘용어 적용’)를
+ * 견주고, 없는 행만 목록 행 칸(이름 · 물리명 · 타입 · 길이 · 소수)으로 견준다
  */
-export function seedListDiff(st: FlowState, rows: ReadonlyMap<string, StdAlignRow>, p: StdAlignPreview): number {
+export function seedListDiff(st: FlowState, rows: ReadonlyMap<string, StdAlignRow>, p: StdAlignPreview, base?: ReadonlyMap<string, StdAlignValues> | null): number {
   let n = 0;
   for (const c of p.changes) {
     if (c.skip === 'gone') continue;
+    const b = base?.get(c.itemId);
     const r = rows.get(c.itemId);
-    const d = r ? listWasDiff(r, c.was) : null;
+    const d = b ? wasDiff(b, c.was) : r ? listWasDiff(r, c.was) : null;
     if (d && putChanged(st, c.itemId, c.kind, d)) n++;
   }
   return n;

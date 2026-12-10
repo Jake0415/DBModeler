@@ -8,7 +8,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { canUser, inScope } from '@neodb/rules';
-import type { StdAlignAction } from '@neodb/domain';
+import type { StdAlignAction, StdAlignValues } from '@neodb/domain';
 import type { Area } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
 import { meToActor, rulesCtxFor } from '../../session/access';
@@ -147,6 +147,15 @@ interface ApplySet {
   sels: ReadonlyMap<string, Sel>;
   rows: ReadonlyMap<string, StdAlignRow>;
   pin: Pin;
+}
+/**
+ * 창 없이 바로 반영한 승인 용어 [반영]의 시도(TP3018-02 · R1-02) — 흐름 상태(st: 멱등 키 · 결과 불명 본문)를 시도에 묶는다.
+ * 그 뒤 다른 창이 flowRef를 바꿔도 이 시도의 [다시 시도]는 이 st로 같은 본문 · 같은 키를 재전송한다(ST-R07 · flow runApply pending)
+ */
+interface DirectRun {
+  set: ApplySet;
+  preview: StdAlignPreview;
+  st: FlowState;
 }
 const NA_WHY = '비대상으로 지정할 행을 먼저 고르세요';
 const rowLabel = (r: StdAlignRow) => (r.kind === 'entity' ? r.entityName : `${r.entityName}.${r.name}`);
@@ -667,11 +676,30 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   });
 
   /** 창 없이 바로 반영한 승인 용어 [반영]의 흐름 값(TP3018-02) — 결과 불명이면 [다시 시도] · 다시 [반영]이 이 값으로 보관한 본문 · 키를 재전송한다 */
-  const directRun = useRef<{ set: ApplySet; preview: StdAlignPreview } | null>(null);
+  const directRun = useRef<DirectRun | null>(null);
+  /**
+   * 승인 용어(T-DONE) 행의 목록 당시 원본 값(TP3018-R1-01 · 목업 standardize.html 213 ~ 219 wcWas = 분석 당시 값 · 476 ~ 490 wcDiffAll).
+   * 목록 행의 s · cand는 판정 값이고 승인 행에는 신청 문서(doc)가 실리지 않아, 목록만으로는 ‘용어 적용’이 쓰는 원본(s · doc · cand — rules std-align 124)을 모른다.
+   * 그래서 목록을 받은 때 그 행의 ‘용어 적용’ 미리보기 was를 한 번 받아 둔다 — [반영]은 이 값과 첫 미리보기 was를 견준다. 못 받으면 null(목록 행 대조로)
+   */
+  const doneWas = useRef<{ of: StdAlignList; p: Promise<ReadonlyMap<string, StdAlignValues> | null> } | null>(null);
+  const doneSels = (list: readonly StdAlignRow[]) => new Map(list.filter((r) => r.code === 'T-DONE').map((r) => [r.itemId, { action: 'apply_term' as const }]));
+  useEffect(() => {
+    if (!data || readOnly || data.head.state === 'building' || doneWas.current?.of === data) return;
+    const sels = doneSels(data.items);
+    if (!sels.size || sels.size > MAX_PICKS) return;
+    const byId = new Map(data.items.map((r) => [r.itemId, r]));
+    const picks = pinPicks(pinRows([...sels].map(([id, sel]) => [id, { row: byId.get(id)!, input: inputOf(id, sel) }] as const), ''));
+    const p = previewStd(api, areaId, ver, picks).then(
+      (r) => (r.ok ? new Map(r.data.changes.filter((c) => c.skip !== 'gone').map((c) => [c.itemId, c.was] as const)) : null),
+      () => null,
+    );
+    doneWas.current = { of: data, p };
+  });
   const openApply = async (m: ReadonlyMap<string, Sel> = picksMap, src: ApplySet['src'] = 'screen') => {
     if (!m.size || readOnly) return;
     // TP3018-02(ST-R07 · flow runApply pending): 창 없는 [반영]의 결과 불명 시도가 남아 있으면 새 흐름(새 키)을 만들지 않고 같은 본문 · 같은 키로 재전송
-    if (src === 'band' && directRun.current && flowRef.current.pending) {
+    if (src === 'band' && directRun.current?.st.pending) {
       await doApply(directRun.current);
       return;
     }
@@ -696,6 +724,8 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     const all = pinPicks(pin);
     const picks = livePicks(st, all);
     if (!picks.length) return tellEmpty(s, st, all);
+    // R1-01: 승인 행의 목록 당시 원본 값 — 첫 미리보기 전에 받아 둔다(아직 오는 중이면 기다림)
+    const base = src === 'band' ? await doneWas.current?.p : undefined;
     const r = await previewStd(api, areaId, ver, picks);
     if (!r.ok) return failed(r.status, r.error, '미리보기', () => void openApply(m, src));
     // 미리보기를 기다리는 사이 바뀌었으면 창을 열지 않는다
@@ -703,24 +733,25 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     seedReview(st, r.data);
     // TP3018-01: 승인 용어 [반영] — 서버 첫 미리보기는 gone만 재검토로 주므로, 목록 당시 값(s.rows — 누른 때의 목록 행)과 첫 미리보기 was를 대조해
     // 목록을 본 뒤 바뀐 대상을 재검토(확인 전 적용 제외)에 올린다(목업 standardize.html 476 ~ 490 wcDiffAll)
-    if (src === 'band') seedListDiff(st, s.rows, r.data);
+    if (src === 'band') seedListDiff(st, s.rows, r.data, base);
     flowRef.current = st;
     setApplySet({ ...s, pin });
     // 승인 용어 [반영](목업 standardize.html 471 ~ 490 · F-860): 분석 뒤 바뀐 대상 · 빠질 대상이 없으면 창 없이 바로 같은 적용 순서로 반영한다.
     // 바뀐 대상이 있으면 적용 창(재검토)에서 확인을 받는다 — 목업의 ‘바뀌지 않은 것만 / 확인함’ 선택과 같은 자리
     if (src === 'band' && !r.data.review.length && !st.review.size && !st.skips.size) {
-      directRun.current = { set: { ...s, pin }, preview: r.data };
+      directRun.current = { set: { ...s, pin }, preview: r.data, st };
       await doApply(directRun.current);
       return;
     }
-    directRun.current = null;
+    // 화면의 다른 창(screen)은 창 없는 [반영]의 결과 불명 시도를 지우지 않는다(R1-02) — 띠의 새 흐름이 창을 열 때만 바꾼다
+    if (src === 'band') directRun.current = null;
     setPreview(r.data);
   };
 
   /** 적용 진입 잠금 — 첫 비동기 호출(authGetMe) 전에 건다. busy(상태)는 그 뒤에야 켜져 두 번 누름을 못 막는다(TPG6F06-05) */
   const entering = useRef(false);
   /** direct = 창 없이 바로 반영(승인 용어 [반영]) — 상태(applySet · preview)가 아직 그려지기 전이라 값을 직접 넘긴다 */
-  const doApply = async (direct?: { set: ApplySet; preview: StdAlignPreview }) => {
+  const doApply = async (direct?: DirectRun) => {
     if (entering.current) return;
     entering.current = true;
     try {
@@ -729,7 +760,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
       entering.current = false;
     }
   };
-  const applyOnce = async (direct?: { set: ApplySet; preview: StdAlignPreview }) => {
+  const applyOnce = async (direct?: DirectRun) => {
     const set = direct?.set ?? applySet;
     const preview = direct?.preview ?? previewNow;
     if (!preview || !set || busy) return;
@@ -739,7 +770,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
       toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
       return;
     }
-    const st = flowRef.current;
+    const st = direct?.st ?? flowRef.current;
     // 계정 정체가 바뀌었으면 앞 계정의 멱등 키 · 결과 모름 본문을 다시 보내지 않는다(TP3003-03)
     dropStaleKeys(st);
     // 창을 연 미리보기의 고정 사본과 대조 — 다르면 보내지 않고 창을 닫고 다시 고르기. ‘예외로 유지’ 공통 사유(ap-exwhy)는 이 창에서 받는 입력이라 아직 보지 않는다

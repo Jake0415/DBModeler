@@ -2,9 +2,9 @@
 // 첫 미리보기 was와 비교(달라지면 멈추고 재검토) → stdAlignApply(같은 시도 = 같은 키) · 409 ALIGN_BASIS_CHANGED · 적용 0건 재검토.
 import { describe, expect, it } from 'vitest';
 import type { ApprovalCreate } from '@neodb/api-client';
-import { confirmField, confirmRow, fieldConfirmed, isConfirmed, livePicks, markGone, newFlowState, rebase, runApply, seedReview, type FlowDeps } from '../../src/pages/standardize/flow';
+import { confirmField, confirmRow, fieldConfirmed, isConfirmed, livePicks, markGone, newFlowState, rebase, runApply, seedListDiff, seedReview, type FlowDeps } from '../../src/pages/standardize/flow';
 import type { StdAlignApplyPick, StdAlignPick, StdAlignPreview } from '../../src/pages/standardize/port';
-import { BASIS, countsOf, ROWS } from './stdServer';
+import { BASIS, countsOf, row, ROWS } from './stdServer';
 
 const ch = (itemId: string, action: StdAlignPick['action'], was: Record<string, unknown>, extra: Partial<StdAlignPreview['changes'][number]> = {}) =>
   ({ itemId, kind: 'attr', entityId: 'E1', action, fields: { s: { before: null, after: 'ok' } }, was, ...extra }) as StdAlignPreview['changes'][number];
@@ -522,5 +522,23 @@ describe('T-P2-504r(흐름 행 고정 규칙 — 보내기 직전마다 문 하�
     expect(log.preview[1]!.map((p) => p.itemId)).toEqual(['E2']);
     expect(log.apply[0]!.picks.map((p) => p.itemId)).toEqual(['E2']);
     expect(out).toMatchObject({ kind: 'done', excluded: [{ itemId: 'at1', kind: 'attr', why: 'gone' }] });
+  });
+});
+
+describe('seedListDiff — 승인 용어 [반영]의 목록 당시 값 대조(TP3018-01 · R1-01)', () => {
+  const was = (o: Record<string, unknown> = {}) => ({ name: 'd1', phys: 'D1', t: 'V', len: 20, scale: null, domain: null, term: null, s: 'req', doc: 'REQ-d1', cand: null, ...o });
+  it('목록 당시 원본 값(base)이 있으면 was 전 필드(s · doc · cand 포함)를 견준다 — 같으면 0건', () => {
+    const rows = new Map([['d1', row({ itemId: 'd1', name: 'd1', phys: 'D1' })]]);
+    const st = newFlowState();
+    expect(seedListDiff(st, rows, pv([ch('d1', 'apply_term', was())]), new Map([['d1', was()]]))).toBe(0);
+    expect(st.review.size).toBe(0);
+    expect(seedListDiff(st, rows, pv([ch('d1', 'apply_term', was({ doc: 'REQ-d9', cand: true }))]), new Map([['d1', was()]]))).toBe(1);
+    expect(Object.keys(st.review.get('d1')!.fields ?? {}).sort()).toEqual(['cand', 'doc']);
+  });
+  it('base에 없는 행은 목록 행 칸(이름 · 물리명 · 타입 · 길이 · 소수)으로 — s · doc은 견주지 않음 · gone은 건너뜀', () => {
+    const rows = new Map([['d1', row({ itemId: 'd1', name: 'd1', phys: 'D1', t: 'V', len: 20, scale: null })]]);
+    const st = newFlowState();
+    expect(seedListDiff(st, rows, pv([ch('d1', 'apply_term', was({ doc: 'REQ-d9' })), ch('d2', 'apply_term', {}, { skip: 'gone' })]), null)).toBe(0);
+    expect(seedListDiff(st, rows, pv([ch('d1', 'apply_term', was({ name: 'd1x' }))]), new Map())).toBe(1);
   });
 });
