@@ -169,6 +169,9 @@ export function clearKey(c: Cond, k: ChipKey | 'all'): Cond {
   return n;
 }
 
+/** 빈 결과의 [모두 지우기](목업 dictionary.html 322줄 clearAll + showAll) — 조건을 지우고 전체 사전(all=1), 최근 변경이 아니다 */
+export const clearToAll = (): Cond => ({ ...DEFAULT_COND, all: true });
+
 /** 조건 · 선택 → 주소 검색 부분. 이 목록 키만 다시 쓰고 다른 키(as · ret · 해시 등)는 둔다 */
 export function writeCond(search: string, c: Cond, sel: string): string {
   const p = new URLSearchParams(search);

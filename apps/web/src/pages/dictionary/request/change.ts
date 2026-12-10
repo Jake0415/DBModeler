@@ -48,7 +48,19 @@ export function chgFields(d: DictItemDetail): ChgField[] {
   if (d.kind === 'term') return [nm, abbr, { l: '도메인', cur: d.relations.domain?.name ?? '' }, eng, scope, desc];
   if (d.kind === 'entity-term') return [nm, abbr, eng, scope, desc];
   if (d.kind === 'domain') return [nm, { l: '물리 타입', cur: physOf(d) }, { l: '허용 값', cur: d.domain?.allowed ?? '' }, { l: '도메인그룹', cur: d.domain?.group ?? '' }, { l: '보안 속성', cur: secOf(d), ui: 'sec' }, scope, desc];
-  return [nm, eng, desc];
+  // 코드(목업 EDIT_FIELDS code — 코드명 · 영문명 · 설명 · 적용 범위 · 대상 시스템, TP3009-03). 대상 시스템은 적용 범위 고르기의 시스템 코드
+  return [nm, eng, desc, scope];
+}
+
+/**
+ * 도메인그룹을 바꾼 변경 행에 고른 그룹 id(vals.gid)를 싣는다 — 신청 after.groupId(F-398 · TP3009-04).
+ * 그룹 이름을 문맥 그룹에서 못 찾으면 싣지 않는다(서버 칸 groupId가 없으면 그룹은 바뀌지 않는다).
+ */
+export function withGroupId(r: BasketRow, groups: ReadonlyArray<{ id: string; name: string }>): BasketRow {
+  const next = r.chg?.['도메인그룹']?.[1]?.trim();
+  if (!next) return r;
+  const gid = groups.find((g) => g.name === next)?.id;
+  return gid ? { ...r, vals: { ...r.vals, gid } } : r;
 }
 
 /** 바구니에 담긴 변경 행의 바뀐 값 → 폼 값(다시 열면 앞서 담은 변경을 그대로 — TP2204-06) */

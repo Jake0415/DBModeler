@@ -109,10 +109,12 @@ export function afterOf(r: BasketRow): AfterValues | undefined {
   let o: AfterValues = {};
   if (r.op === 'change') {
     for (const [l, [, v]] of Object.entries(r.chg ?? {})) o = { ...o, ...fieldAfter(l, v) };
+    // 도메인그룹 변경 — 고른 그룹 id(change.ts withGroupId가 vals.gid에 싣는다, F-398 · TP3009-04)
+    if (r.chg?.['도메인그룹'] && r.vals?.gid) o.groupId = r.vals.gid;
   } else if (r.op === 'add') {
     o = addAfter(r.kind, r.vals ?? {});
-    // 새 항목 적용 범위(rq-scope) — 시스템을 골랐을 때만. 없으면 기관 공통(서버 finalDictScope 기본)
-    if (r.scope) o = { ...o, ...scopeAfter(r.scope.code) };
+    // 새 항목 적용 범위(rq-scope) — 시스템이면 scope=system · targetSystem, 기관 공통이면 scope=common · targetSystem=null을 명시(D-073 · TP3009-09)
+    o = { ...o, ...scopeAfter(r.scope?.code ?? '') };
   } else if ((r.why ?? '').trim()) o.why = r.why!.trim();
   return Object.keys(o).length ? o : undefined;
 }

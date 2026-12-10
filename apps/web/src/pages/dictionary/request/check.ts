@@ -161,6 +161,14 @@ export function decompAbbr(res: DictCheckResult, key: string): string | null {
   const d = res.results.find((r) => r.key === key)?.decomp;
   return d && !d.unknown.length && d.abbr ? d.abbr : null;
 }
+/**
+ * 분해 약어 자동 채움(TP3009-05 — 목업 615 · 649: 이름이 바뀌면 지금 이름의 분해로). 약어 칸이 비었거나 앞서 자동으로 채운 값 그대로면
+ * 새 분해 약어로 바꾸고(분해가 없으면 비움 — 옛 약어가 남지 않게), 사람이 고쳐 쓴 약어는 둔다. auto = 다음 비교에 쓸 자동 값
+ */
+export function autoAbbr(cur: string, prevAuto: string, next: string | null): { abbr: string; auto: string } {
+  if (cur.trim() && cur !== prevAuto) return { abbr: cur, auto: prevAuto };
+  return { abbr: next ?? '', auto: next ?? '' };
+}
 /** 같은 바구니면 같은 서명 — 서버 결과가 지금 바구니의 것인지 가린다. 행 사유(why) · 판(ver)까지 넣어 제출 직전 비교에도 쓴다(R1-02) */
 export const checkSig = (rows: readonly BasketRow[]): string => JSON.stringify(checkBody(rows).items.map((it, i) => [it, rows[i]!.why ?? '', rows[i]!.ver ?? null]));
 

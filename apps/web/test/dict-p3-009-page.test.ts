@@ -57,6 +57,20 @@ afterEach(() => {
 });
 
 describe('빈 검색 = 기관 사전 최근 변경(BH-dictionary-031 · 032)', () => {
+  it('[BH-dictionary-064] TP3009-02 — 최근 변경 결과를 모두 골라도 [필터에 맞는 전체 고르기]가 없다(최근 결과 안에서만 — 목업 288 · 329)', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));
+    const f = fakeDict(fakeAuth(meOf('tmod')), many, []);
+    renderApp('/dictionary', f.responder);
+    await waitFor(() => expect(listhead()).toContain('검색어가 없어 기관 사전 최근 변경을 보여 줍니다'));
+    await waitFor(() => expect(rowsText()).toHaveLength(8));
+    const before = f.searches.length;
+    fireEvent.click(document.querySelector('#ck-all')!);
+    await waitFor(() => expect(document.querySelector('#bulk-n')?.textContent).toBe('8건 선택'));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(document.querySelector('#bk-allf')).toBeNull();
+    // 모두 골라도 화면 밖 기관 건수(src=org · limit=1)를 묻지 않는다
+    expect(f.searches.slice(before).some((q) => q.get('src') === 'org' && q.get('limit') === '1')).toBe(false);
+  });
   it('[BH-dictionary-031] 조건 없이 열면 sort=recent&src=org&limit=8 · ‘검색어가 없어 기관 사전 최근 변경을 보여 줍니다’ + [전체 보기]', async () => {
     const s = server();
     renderApp('/dictionary', s.responder);
@@ -146,13 +160,13 @@ describe('필터 팝오버(F-305 · F-819)', () => {
 });
 
 describe('목록 행 — 영문명 · 적용 범위 배지(F-814 · F-801)', () => {
-  it('[BH-dictionary-213] 영문명·설명 열은 영문명(없으면 설명) · 시스템 전용 항목은 종류 옆 ‘{시스템} 전용’', async () => {
+  it('[BH-dictionary-213] 영문명·설명 열은 영문명(없으면 빈 칸 — 목업 318 it.eng, TP3009-08) · 시스템 전용 항목은 종류 옆 ‘{시스템} 전용’', async () => {
     renderApp('/dictionary?all=1', server().responder);
     await waitFor(() => expect(rowsText()).toHaveLength(3));
     const [t, w] = rowsText();
     expect(t).toContain('Customer Number');
     expect(t).not.toContain('고객을 구별하는 번호');
-    expect(w).toContain('설명만');
+    expect(w).not.toContain('설명만');
     await waitFor(() => expect(rowsText()[1]).toContain('통합ERP 전용'));
   });
 });
@@ -249,5 +263,35 @@ describe('신청 패널 — 적용 범위 폼 · 분해 약어 채움(F-801 · F
     fireEvent.change(name, { target: { value: '고객번호' } });
     await waitFor(() => expect($<HTMLInputElement>('#tm-abbr')!.value).toBe('CUST_NO'), { timeout: 5000 });
     expect(s.r.checks.some((b) => b.items.some((x) => x.key === '_tm' && x.name === '고객번호'))).toBe(true);
+  });
+  it('[F-373] TP3009-05 — 이름을 고치면 채운 약어를 지금 이름의 분해로 다시 채우고, 엔터티 용어도 같은 자동 채움(목업 615 · 649)', async () => {
+    const s = reqServer({ ctxFail: true });
+    const AB: Record<string, string> = { 고객번호: 'CUST_NO', 고객명: 'CUST_NM', 고객정보: 'CUST_INFO' };
+    s.r.check = (body: DictCheckRequest) => ({
+      status: 200,
+      body: {
+        policyVer: 1,
+        blocking: false,
+        results: body.items.map((x) => ({ key: x.key, problems: [], decomp: AB[x.name] ? { abbr: AB[x.name]!, parts: [], sus: false, unknown: [] } : { abbr: '?', parts: [], sus: false, unknown: [x.name] } })),
+      },
+    });
+    renderApp('/dictionary?all=1&req=term', s.responder);
+    const name = await waitFor(() => {
+      const el = $<HTMLInputElement>('#tm-name');
+      if (!el) throw new Error('용어 폼 없음');
+      return el;
+    });
+    fireEvent.change(name, { target: { value: '고객번호' } });
+    await waitFor(() => expect($<HTMLInputElement>('#tm-abbr')!.value).toBe('CUST_NO'), { timeout: 5000 });
+    fireEvent.change(name, { target: { value: '고객명' } });
+    await waitFor(() => expect($<HTMLInputElement>('#tm-abbr')!.value).toBe('CUST_NM'), { timeout: 5000 });
+    // 분해가 없는 이름이면 옛 약어를 남기지 않는다
+    fireEvent.change(name, { target: { value: '모름말' } });
+    await waitFor(() => expect($<HTMLInputElement>('#tm-abbr')!.value).toBe(''), { timeout: 5000 });
+    // 엔터티 용어 폼 — 같은 미리 검사 자동 채움(_en)
+    const en = $<HTMLInputElement>('#en-name')!;
+    fireEvent.change(en, { target: { value: '고객정보' } });
+    await waitFor(() => expect($<HTMLInputElement>('#en-abbr')!.value).toBe('CUST_INFO'), { timeout: 5000 });
+    expect(s.r.checks.some((b) => b.items.some((x) => x.key === '_en' && x.kind === 'entity-term' && x.name === '고객정보'))).toBe(true);
   });
 });

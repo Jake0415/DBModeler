@@ -22,9 +22,9 @@ import { useToast } from '../../../shell/Toast';
 import { eulReul } from '../fail';
 import { addRows, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, type Basket, type BasketRow } from './basket';
 import { basketSnapshot, updateBasketNow, useBasket } from './basketStore';
-import { chgFields, chgOf, delWarn, opRow, SCOPE_COMMON, scopeOptions, SEC_OPTIONS, valuesOfRow } from './change';
+import { chgFields, chgOf, delWarn, opRow, SCOPE_COMMON, scopeOptions, SEC_OPTIONS, valuesOfRow, withGroupId } from './change';
 import { josa, ruleCharsText } from '@neodb/rules';
-import { addBlockText, blocking, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, DEFAULT_CHECK, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
+import { addBlockText, autoAbbr, blocking, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, DEFAULT_CHECK, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
 import { cascadeOf, chgNote, manualText, type CascadeRow, type TermRef } from './cascade';
 import { abbrOwner, ensureDictCtx, invalidateDictCtx, lineView, similarWord, srcName, useDictCtx } from './ctx';
 import { addDraft, draftBasket, nowStr, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
@@ -353,15 +353,23 @@ function PanelBody(props: PanelProps) {
   }, [tmName]);
   const tmBusy = !!tmName && tmDone !== tmName;
   const analysis = !tmBusy && tmName ? check.analyze(tmName, 'term', b.items) : null;
-  // F-373: 사전 문맥을 못 읽어 화면 분석이 없으면(check.ready false) 서버 미리 검사의 분해 결과(decomp)로 약어를 채운다 — 약어 칸이 비었을 때만
+  // F-373: 사전 문맥을 못 읽어 화면 분석이 없으면(check.ready false) 서버 미리 검사의 분해 결과(decomp)로 약어를 채운다 —
+  // 약어 칸이 비었거나 앞서 자동으로 채운 값 그대로일 때만, 이름을 고치면 지금 이름의 분해로 다시(TP3009-05 · autoAbbr)
+  const tmAuto = useRef('');
   useEffect(() => {
     if (check.ready || !tmDone) return;
     let live = true;
     void api
       .call('dictionaryCheckItems', { body: { items: [{ key: '_tm', kind: 'term', op: 'add', name: tmDone, abbr: '' }] } })
       .then((r) => {
-        const a = live && r.ok ? decompAbbr(r.data, '_tm') : null;
-        if (a) setTm((x) => (x.name.trim() === tmDone && !x.abbr.trim() ? { ...x, abbr: a } : x));
+        if (!live) return;
+        const a = r.ok ? decompAbbr(r.data, '_tm') : null;
+        setTm((x) => {
+          if (x.name.trim() !== tmDone) return x;
+          const n = autoAbbr(x.abbr, tmAuto.current, a);
+          tmAuto.current = n.auto;
+          return n.abbr === x.abbr ? x : { ...x, abbr: n.abbr };
+        });
       })
       .catch(() => undefined);
     return () => {
@@ -375,6 +383,28 @@ function PanelBody(props: PanelProps) {
     const t = setTimeout(() => setEnDone(enName), enName ? 400 : 0);
     return () => clearTimeout(t);
   }, [enName]);
+  // 엔터티 용어도 같은 미리 검사 자동 채움(목업 anEntity 615줄 · TP3009-05)
+  const enAuto = useRef('');
+  useEffect(() => {
+    if (check.ready || !enDone) return;
+    let live = true;
+    void api
+      .call('dictionaryCheckItems', { body: { items: [{ key: '_en', kind: 'entity-term', op: 'add', name: enDone, abbr: '' }] } })
+      .then((r) => {
+        if (!live) return;
+        const a = r.ok ? decompAbbr(r.data, '_en') : null;
+        setEn((x) => {
+          if (x.name.trim() !== enDone) return x;
+          const n = autoAbbr(x.abbr, enAuto.current, a);
+          enAuto.current = n.auto;
+          return n.abbr === x.abbr ? x : { ...x, abbr: n.abbr };
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [enDone, check.ready, api]);
   const enAnalysis = enName && enDone === enName ? check.analyze(enName, 'entity-term', b.items) : null;
   // 비슷한 표준(목업 wd-sim)
   const sim = kind === 'word' ? similarWord(dctx, w.abbr) : null;
@@ -421,7 +451,8 @@ function PanelBody(props: PanelProps) {
       toast(`‘${d0.name}’은(는) 이미 바구니에 ${OP_LABEL[other.op]}(으)로 있습니다 — 먼저 빼세요`, 'info');
       return;
     }
-    const nrow = opRow({ ...d0, domainName: d0.relations.domain?.name ?? null }, 'change', changed);
+    // 도메인그룹을 바꾸면 고른 그룹 id도(after.groupId — F-398 · TP3009-04)
+    const nrow = withGroupId(opRow({ ...d0, domainName: d0.relations.domain?.name ?? null }, 'change', changed), groupsOf(dctx).groups);
     // 단어 이름 · 약어 변경 → 쓰는 용어 변경 행 자동(목업 wordCascade · syncCascade — ‘변경 · 자동’). 구성 단어 기준이라 문맥을 기다린다
     let casc: CascadeRow[] = [];
     let manual: TermRef[] = [];

@@ -4,9 +4,9 @@ import type { DictCheckResult, DictHistoryEntry, DictItemDetail } from '@neodb/a
 import { DEFAULT_COND, PAGE_LIMIT, RECENT_LIMIT, condChips, condCount, filterCount, isRecent, nextParam, readCond, recentQuery, searchQuery, writeCond, type Cond } from '../src/pages/dictionary/cond';
 import { fromDetailHistory, toRow } from '../src/pages/dict-history/historyRules';
 import { impactLine, termImpact } from '../src/pages/dictionary/rowView';
-import { chgFields } from '../src/pages/dictionary/request/change';
+import { chgFields, opRow, sameFieldsOf, withGroupId } from '../src/pages/dictionary/request/change';
 import { afterOf, fieldAfter } from '../src/pages/dictionary/request/values';
-import { checkBody, decompAbbr, toCheckItem } from '../src/pages/dictionary/request/check';
+import { autoAbbr, checkBody, decompAbbr, toCheckItem } from '../src/pages/dictionary/request/check';
 import type { BasketRow } from '../src/pages/dictionary/request/basket';
 import { detailOf } from './dictServer';
 
@@ -134,6 +134,11 @@ describe('적용 범위 · 도메인 신청 값(F-801 · F-693 · F-398)', () =>
     expect(chgFields(det({ kind: 'term' })).map((f) => f.l)).toEqual(['용어명', '영문약어명', '도메인', '영문명', '적용 범위', '설명']);
     expect(chgFields(det({ kind: 'entity-term' })).map((f) => f.l)).toEqual(['엔터티명', '영문약어명', '영문명', '적용 범위', '설명']);
     expect(chgFields(det({ kind: 'domain' })).map((f) => f.l)).toEqual(['도메인명', '물리 타입', '허용 값', '도메인그룹', '보안 속성', '적용 범위', '설명']);
+    // TP3009-03: 코드도 적용 범위(목업 app.js 1104 code — 코드명 · 영문명 · 설명 · 적용 범위). 대상 시스템은 같은 고르기의 시스템 코드
+    expect(chgFields(det({ kind: 'code' })).map((f) => f.l)).toEqual(['코드명', '영문명', '설명', '적용 범위']);
+    expect(chgFields(det({ kind: 'code', scope: 'system', targetSystem: 'ERP' })).find((f) => f.l === '적용 범위')).toMatchObject({ cur: 'ERP', ui: 'scope' });
+    // 같은 값 일괄 변경도 코드끼리면 적용 범위를 고를 수 있다
+    expect(sameFieldsOf([det({ kind: 'code' }), det({ kind: 'code', id: 'C-2' })])).toContain('적용 범위');
     const sc = (d: DictItemDetail) => chgFields(d).find((f) => f.l === '적용 범위')!;
     expect(sc(det({ kind: 'word' }))).toMatchObject({ cur: '공통', ui: 'scope' });
     expect(sc(det({ kind: 'word', scope: 'system', targetSystem: 'ERP' })).cur).toBe('ERP');
@@ -145,12 +150,25 @@ describe('적용 범위 · 도메인 신청 값(F-801 · F-693 · F-398)', () =>
   it('[BH-dictionary-118] 새 항목 적용 범위(rq-scope)는 신규 after에 scope=system · targetSystem, 없으면 싣지 않는다(기관 공통 기본)', () => {
     const r: BasketRow = { key: 'k', kind: 'word', op: 'add', name: '고객', abbr: 'CUST', scope: { code: 'ERP', name: '통합ERP' } };
     expect(afterOf(r)).toEqual({ scope: 'system', targetSystem: 'ERP' });
-    expect(afterOf({ ...r, scope: undefined })).toBeUndefined();
+    // TP3009-09: 기관 공통을 고르면(scope 없음) 공통을 명시한다 — scope=common · targetSystem=null(D-073)
+    expect(afterOf({ ...r, scope: undefined })).toEqual({ scope: 'common', targetSystem: null });
   });
   it('[F-398] 신규 도메인 — dataType은 dictDataTypeOfAb 표준 이름, 그룹은 groupId(문맥 id)', () => {
     const a = afterOf({ key: 'd', kind: 'domain', op: 'add', name: '금액N15', abbr: '', vals: { group: '금액', gid: 'G5', cls: '금액', dataType: 'N', len: '15' } });
     expect(a).toMatchObject({ dataType: 'NUMERIC', length: 15, groupId: 'G5' });
-    expect(afterOf({ key: 'd', kind: 'domain', op: 'add', name: 'x', abbr: '', vals: { dataType: 'Q' } })).toEqual({ dataType: 'Q' });
+    expect(afterOf({ key: 'd', kind: 'domain', op: 'add', name: 'x', abbr: '', vals: { dataType: 'Q' } })).toEqual({ dataType: 'Q', scope: 'common', targetSystem: null });
+  });
+  it('[F-398] TP3009-04 — 변경으로 도메인그룹을 바꿔 담으면 after.groupId(고른 그룹 id)', () => {
+    const groups = [
+      { id: 'G1', name: '번호' },
+      { id: 'G5', name: '금액' },
+    ];
+    const row = withGroupId(opRow({ id: 'D-1', kind: 'domain', name: '금액N15', ver: 1 }, 'change', { 도메인그룹: ['번호', '금액'] }), groups);
+    expect(afterOf(row)).toEqual({ groupId: 'G5' });
+    // 그룹을 바꾸지 않은 변경 · 모르는 그룹 이름이면 groupId 없음
+    const other = withGroupId(opRow({ id: 'D-1', kind: 'domain', name: '금액N15', ver: 1 }, 'change', { 설명: ['', '새 설명'] }), groups);
+    expect(afterOf(other)).toEqual({ description: '새 설명' });
+    expect(afterOf(withGroupId(opRow({ id: 'D-1', kind: 'domain', name: 'x', ver: 1 }, 'change', { 도메인그룹: ['번호', '없는그룹'] }), groups))).toBeUndefined();
   });
   it('[F-414] 검사 입력에 적용 범위 — codeScope · sys(신청 · 반영과 같은 finalDictScope 판정), 도메인은 scope=시스템 코드', () => {
     const it1 = toCheckItem({ key: 'k', kind: 'domain', op: 'change', id: 'D-1', name: '금액', abbr: '', chg: { '적용 범위': ['공통', 'ERP'] } });
@@ -167,6 +185,12 @@ describe('미리 검사 — 분해 결과 · 바뀐 칸(F-373 · F-798 · F-409)
     expect(decompAbbr(res({ abbr: 'CUST_?', parts: [], sus: false, unknown: ['뭐'] }), 'k')).toBeNull();
     expect(decompAbbr(res(null), 'k')).toBeNull();
     expect(decompAbbr(res(undefined), 'zz')).toBeNull();
+  });
+  it('[F-373] TP3009-05 — 미리 검사로 채운 약어는 이름을 고치면 새 분해로 바뀌고, 사람이 쓴 약어는 두며, 분해가 없으면 옛 자동 약어를 비운다', () => {
+    expect(autoAbbr('', '', 'CUST_NO')).toEqual({ abbr: 'CUST_NO', auto: 'CUST_NO' });
+    expect(autoAbbr('CUST_NO', 'CUST_NO', 'CUST_NM')).toEqual({ abbr: 'CUST_NM', auto: 'CUST_NM' });
+    expect(autoAbbr('CUST_NO', 'CUST_NO', null)).toEqual({ abbr: '', auto: '' });
+    expect(autoAbbr('MY_AB', 'CUST_NO', 'CUST_NM')).toEqual({ abbr: 'MY_AB', auto: 'CUST_NO' });
   });
   it('[MD-06] F-798 — 1음절 의심(sus)이어도 목업(dictionary.html 649)대로 결합 약어를 채운다', () => {
     expect(decompAbbr(res({ abbr: 'A_B', parts: [], sus: true, unknown: [] }), 'k')).toBe('A_B');

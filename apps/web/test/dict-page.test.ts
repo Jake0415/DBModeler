@@ -109,7 +109,7 @@ describe('SC-10 검색 → 목록 · 건수 줄', () => {
     await waitFor(() => expect(listhead()).toContain('3건 · 전체 사전'));
     expect(last(listCalls(s))).toEqual({ limit: '200' });
     // 변경일 · 사용 여부(목업 95줄) — 이 가짜 응답에는 updatedAt · use 칸이 없어 ‘—’(T-P2-G6F34)
-    expect(rowsText()[0]).toBe('유효용어기관고객번호CUST_NO번호V20고객을 구별하는 번호V3——');
+    expect(rowsText()[0]).toBe('유효용어기관고객번호CUST_NO번호V20V3——'); // 영문명이 없으면 영문명·설명 칸은 빈 칸(목업 318 it.eng · TP3009-08)
     expect(rowsText()[2]).toContain('사용 중지');
     expect(rowsText()[2]).toContain('공통');
   });
@@ -160,7 +160,9 @@ describe('SC-10 검색 → 목록 · 건수 줄', () => {
     await screen.findByText('‘없는말’에 맞는 표준이 없습니다');
     expect(screen.getByText('필터를 지우고 다시 찾거나, 없으면 등록 신청하세요.')).toBeTruthy();
     fireEvent.click(document.querySelector('#clr')!);
-    await waitFor(() => expect(listhead()).toContain('검색어가 없어 기관 사전 최근 변경을 보여 줍니다') /* 모두 지우기 = 빈 검색 → 최근 변경(목업 405 · 280줄) */);
+    // 모두 지우기 = 조건을 지우고 전체 사전(목업 dictionary.html 322줄 clearAll + showAll — TP3009-01)
+    await waitFor(() => expect(location()).toBe('/dictionary?all=1'));
+    await waitFor(() => expect(listhead()).toContain('전체 사전(원본 폐기 · V0 삭제 보관 제외)'));
     expect(search().value).toBe('');
   });
   it('[BH-dictionary-036] 종류 칩 — 종류별 전체 건수, 누르면 aria-pressed · 주소 kind · 그 종류만 요청', async () => {
