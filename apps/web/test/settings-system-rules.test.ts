@@ -12,7 +12,9 @@ import {
   normalizeCode,
   previewLine,
   regErrors,
+  savedToastText,
   sysFailure,
+  sysSavedToast,
   typeMapSummary,
   verSchema,
 } from '../src/pages/settings/system/sysRules';
@@ -22,6 +24,19 @@ const L = [
   { code: 'ERP', name: '통합ERP' },
 ];
 const ok = { name: '산출물관리', code: 'DLV', description: '', dbms: 'Oracle', dbmsVersion: '19c', schema: 'DLV', ok: true };
+
+describe('저장 알림(목업 settings.html 499)', () => {
+  it('정책 변경이 있으면 문장 + 적용 안내, 없으면 탭 이름, 둘 다 없으면 바뀐 설정 없음', () => {
+    expect(savedToastText(['자기 승인: 허용 → 비허용'], ['기관'])).toBe('저장했습니다 — 자기 승인: 허용 → 비허용. 다음 신청부터 적용되고 감사 로그에 남았습니다');
+    expect(savedToastText([], ['기관', '시스템'])).toBe('저장했습니다 — 기관, 시스템');
+    expect(savedToastText([], [])).toBe('바뀐 설정이 없습니다');
+  });
+  it('시스템 탭 — 모델 확정 최종 승인을 보냈으면 결재선 문장(켬 · 끔), 명명 템플릿만이면 ‘시스템’', () => {
+    expect(sysSavedToast({ finalModel: true })).toBe('저장했습니다 — 결재선: 모델 확정 최종 승인 켬. 다음 신청부터 적용되고 감사 로그에 남았습니다');
+    expect(sysSavedToast({ finalModel: false })).toContain('모델 확정 최종 승인 끔');
+    expect(sysSavedToast({})).toBe('저장했습니다 — 시스템');
+  });
+});
 
 describe('시스템 등록 창 — 입력 검사', () => {
   it('[BH-settings-055] 코드 — 영문 대문자 · 숫자만 남기고 대문자로, 10자로 자름', () => {

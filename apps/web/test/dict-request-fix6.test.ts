@@ -266,7 +266,8 @@ describe('[TPG6F03-05 · 06] 변경 반영 — 참조가 잘렸으면 완료로 
     fireEvent.click($('#cf-ok')!);
     await waitFor(() => expect(readBasket(localStorage, 'tmod').items).toHaveLength(2));
     const auto = readBasket(localStorage, 'tmod').items.find((x) => x.id === 'T-1')!;
-    expect(auto).toMatchObject({ op: 'change', auto: 'W-1', ver: 7, chg: { 영문약어명: ['CUST_NO', 'CSTM_NO'] } });
+    // G6F37(MD-51): 자동 행도 용어의 지금 도메인을 싣는다 — 없으면 검사가 ‘도메인이 비어 있음’으로 신청을 막는다(손으로 담는 변경 행 opRow와 같게)
+    expect(auto).toMatchObject({ op: 'change', auto: 'W-1', ver: 7, dom: '번호V20', chg: { 영문약어명: ['CUST_NO', 'CSTM_NO'] } });
     expect(toastText()).toContain('이 단어를 쓰는 용어 1건도 함께 담김');
   });
   it('[TPG6F03-06][BH-dictionary-114] 용어 버전을 읽지 못하면 아무것도 담지 않고 다시 시도 안내 — 변경 폼은 그대로', async () => {

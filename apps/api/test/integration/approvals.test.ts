@@ -216,12 +216,17 @@ describe('통합: 결재 API(T-P2-202)', () => {
 
     it('수정 항목 — 기대 버전이 지금과 다르면 409 CONFLICT_STALE_REVISION(detail.items) · 맞으면 before 값 · 예약(edit)', async () => {
       await insertWord('W-STALE', '버전단어', 3, 'WSTALE');
+      await pg.owner.db.update(schema.words).set({ description: '옛 설명', eng: 'Version Word' } as never).where(eq(schema.words.id, 'W-STALE'));
       const bad = await req('POST', '/approvals', { who: 'tmod', body: newBody([{ key: 'c', kind: 'word', op: 'change', itemId: 'W-STALE', itemVer: 2, name: '버전단어' }]) });
       expect(bad.status).toBe(409);
       expect(bad.body).toMatchObject({ code: 'CONFLICT_STALE_REVISION', detail: { items: ['c'] } });
       const ok = await submit('tmod', [{ key: 'c', kind: 'word', op: 'change', itemId: 'W-STALE', itemVer: 3, name: '버전단어', abbr: 'WSTALE', after: { description: '새 설명' } }]);
       const d = await req('GET', `/approvals/${ok.id}`, { who: 'tmod' });
       expect((d.body.items as J[])[0]).toMatchObject({ op: 'change', itemId: 'W-STALE', itemVer: 3, before: { name: '버전단어', ver: 3 }, after: { description: '새 설명' } });
+      // G6F37(PN-21): before에 바뀌는 칸의 지금 값(이전 값) — 결재 문서 상세 ‘이전 → 이후’. 바꾸지 않는 칸(eng)은 싣지 않는다
+      const b = (d.body.items as J[])[0]!.before as J;
+      expect(b.description).toBe('옛 설명');
+      expect(b).not.toHaveProperty('eng');
       const dup = await req('POST', '/approvals', { who: 'tmodin', body: newBody([{ key: 'r', kind: 'word', op: 'retire', itemId: 'W-STALE', itemVer: 3, name: '버전단어' }]) });
       expect(dup.body).toMatchObject({ code: 'CONFLICT_DUPLICATE', detail: { items: ['r'] } });
     });

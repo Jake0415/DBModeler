@@ -19,9 +19,9 @@ import { safeReturnTo } from '../../../session/returnTo';
 import { inertOutside, trapTab } from '../../../shell/modal';
 import { useToast } from '../../../shell/Toast';
 import { reasonError } from '../../approvals/apprRules';
-import { sysFailure } from '../system/sysRules';
+import { savedToastText, sysFailure } from '../system/sysRules';
 import { useAllUsers } from '../useUsers';
-import { finText, lastChangeText, orgDirtyN, orgEdit, orgRebase, orgView, type OrgDraft, type OrgSync } from './orgRules';
+import { finText, lastChangeText, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView, type OrgDraft, type OrgSync } from './orgRules';
 
 export const POLICY_KEY = ['approvals', 'policy'] as const;
 /** 기관 사전 이름 — 기관 사전은 하나(화면 전체가 ‘기관 사전’으로 부름) */
@@ -189,6 +189,7 @@ export function OrgTab({
       setDraft(null);
       setSync(null);
       setSaved(hhmm());
+      toast(savedToastText(orgChanges(p, r.data), ['기관']), 'success');
       return;
     }
     const x = sysFailure(r, 'save');

@@ -23,7 +23,7 @@ import { CatalogFail } from '../../system/CatalogFail';
 import { identityEpochNow } from '../../../session/sessionIdentity';
 import { putSystemInList, useAreas, useSystems, useTypeMap } from '../../system/useCatalog';
 import { SystemInfoDialog, SystemRegDialog } from './SystemDialogs';
-import { DBMS_OPTIONS, T, namingChanges, previewLine, sysFailure, typeMapSummary, verSchema } from './sysRules';
+import { DBMS_OPTIONS, T, namingChanges, previewLine, sysFailure, sysSavedToast, typeMapSummary, verSchema } from './sysRules';
 import { valOf, type SysDrafts } from './sysDrafts';
 
 /** 미리보기 표본 — 목업 105줄 ‘산출물기본 → 요구사항내역’ */
@@ -176,6 +176,7 @@ function SystemPane({ system, drafts, onSaved }: { system: System; drafts: SysDr
       onSaved(r.data, ep);
       drafts.settle(r.data);
       setSaved(hhmm());
+      toast(sysSavedToast(body), 'success');
       return;
     }
     drafts.fail(system.code);

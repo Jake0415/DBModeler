@@ -296,6 +296,25 @@ describe('주소 복원(MD-36) · 상세(PN-11)', () => {
     await waitFor(() => expect(location()).toBe('/dictionary'));
     expect(document.querySelector('#pn-detail')).toBeNull();
   });
+  it('[MD-23][ST-R10] 이력 탭 — 판마다 한 줄(.ev): 버전 · 변경 배지 · 시각 · 처리자 · 문서 링크, 바뀐 칸 이전 → 이후 표(목업 dictionary.html 377)', async () => {
+    const H = [
+      { docId: 'REQ-2', title: '설명 변경', op: 'change', ver: 2, at: '2026-12-02T01:00:00.000Z', by: 'tda', byName: '이데이터', before: { name: '고객', description: '옛 설명' }, after: { name: '고객', description: '새 설명' } },
+      { docId: 'REQ-1', title: '단어 추가', op: 'add', ver: 1, at: '2026-12-01T01:00:00.000Z', by: 'tda', byName: '이데이터', before: null, after: { name: '고객', abbr: 'CUST' } },
+    ];
+    const s = fakeDict(fakeAuth(meOf('tda')), ITEMS, [detailOf('word', { id: 'W-1', name: '고객', abbr: 'CUST', ver: 2, history: H })]);
+    renderApp('/dictionary?sel=word%2FW-1', s.responder);
+    fireEvent.click(await screen.findByRole('tab', { name: '이력 2' }));
+    const ev = panel().querySelectorAll('.tl .ev');
+    expect(ev).toHaveLength(2);
+    expect(ev[0]!.textContent).toContain('V2');
+    expect(ev[0]!.textContent).toContain('변경');
+    expect(ev[0]!.textContent).toContain('이데이터');
+    expect(within(ev[0] as HTMLElement).getByRole('link', { name: 'REQ-2' }).getAttribute('href')).toBe('/approvals?doc=REQ-2');
+    expect(within(ev[0] as HTMLElement).getByRole('table').textContent).toContain('옛 설명');
+    expect(within(ev[0] as HTMLElement).getByRole('table').textContent).toContain('새 설명');
+    expect(ev[1]!.textContent).toContain('V1');
+    expect(ev[1]!.textContent).toContain('추가');
+  });
   it('[BH-dictionary-087][BH-dictionary-088] 연관 탭 — 관계 · 항목, 이름을 누르면 그 항목 상세로', async () => {
     const s = server();
     renderApp('/dictionary?sel=term%2FT-1', s.responder);

@@ -27,6 +27,7 @@ import { DEFAULT_COND, FIRST_PAGE, condCount, nextParam, type PageParam, condPar
 import { codeValueRows, kvRows, relationRows, relationTotal } from './detail';
 import { ListError, eulReul, failText, retryNextPage } from './fail';
 import { addSaved, loadSaved, removeSaved, savedLink, storeSaved, type Saved } from './saved';
+import { fromDetailHistory, toRow } from '../dict-history/historyRules';
 import { EMPTY_BASKET, addRows, newRowKey, type Basket } from './request/basket';
 import { basketSnapshot, saveBasketNow, useBasket } from './request/basketStore';
 import { addDraft, readDrafts, writeDrafts } from './request/drafts';
@@ -1036,6 +1037,61 @@ const TABS = (d: DictItemDetail): TabDef[] => [
   { id: 'req', label: `진행 중 신청 ${d.pending.length}` },
 ];
 
+/**
+ * 이력 탭(MD-23 · ST-R10) — 판마다 한 줄(목업 dictionary.html 377 .tl .ev): 버전 · 변경 배지 · 시각, 처리자 · 결재 문서 링크, 바뀐 칸 이전 → 이후 표.
+ * 항목 모양 읽기 · 칸 이름 · 빈 값 표시는 변경 내역 화면과 같은 규칙(dict-history fromDetailHistory · toRow)
+ */
+function HistTimeline({ d }: { d: DictItemDetail }) {
+  return (
+    <div className="tl">
+      {d.history.map((h, i) => {
+        const r = toRow(fromDetailHistory(h, d.kind));
+        return (
+          <div className="ev" key={`${r.doc.text}-${i}`}>
+            <div className="flex">
+              <b>{r.ver}</b>
+              <span className={r.badge.cls}>{r.badge.text}</span>
+              <span className="grow" />
+              <span className="caption mono">{r.at}</span>
+            </div>
+            <div className="caption muted">
+              {r.by}
+              {r.doc.href ? (
+                <>
+                  {' · '}
+                  <Link to={r.doc.href}>{r.doc.text}</Link>
+                </>
+              ) : null}
+            </div>
+            {r.fields.length ? (
+              <table className="tbl u-mt-4">
+                <thead>
+                  <tr>
+                    <th>칸</th>
+                    <th>이전</th>
+                    <th>이후</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {r.fields.map((f) => (
+                    <tr key={f.label}>
+                      <td>{f.label}</td>
+                      <td>
+                        <span className="old-v">{f.before}</span>
+                      </td>
+                      <td>{f.after}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function DetailPanel(props: {
   sel: string;
   known: boolean;
@@ -1186,7 +1242,7 @@ function DetailPanel(props: {
         ) : null}
         <TabList scope="pn11" label="항목 상세" tabs={TABS(d)} current={tab} onSelect={setTab} />
         <TabPanel scope="pn11" id={tab}>
-          {tab === 'hist' ? <div className="caption muted">{d.history.length ? `이력 ${d.history.length}건` : '이력이 없습니다.'}</div> : null}
+          {tab === 'hist' ? d.history.length ? <HistTimeline d={d} /> : <div className="caption muted">이력이 없습니다.</div> : null}
           {tab === 'rel' ? (
             rel.length ? (
               <table className="tbl">

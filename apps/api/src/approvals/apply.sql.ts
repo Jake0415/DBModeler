@@ -143,6 +143,26 @@ export function snap(row: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+/** before에 싣지 않는 신청 값 키 — 참조(구성 단어 · 코드값) · 서버 칸 · 머리 칸(name · abbr · ver · status는 따로 싣는다) */
+const BEFORE_SKIP = new Set(['parts', 'values', AFTER_WARN_KEY, 'id', 'name', 'abbr', 'ver', 'status']);
+/**
+ * 수정 신청의 before — 신청 값(after)에 든 칸마다 지금 값(G6F37 PN-21: 결재 문서 상세 ‘이전 → 이후’).
+ * row = 사전 표 한 행(to_jsonb — snake_case 칸), domName = 그 행 domain_id의 도메인 이름(after.dom의 지금 값). 표에 없는 칸은 싣지 않는다
+ */
+export function beforeFields(fields: readonly string[], row: Record<string, unknown>, domName: string | null): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const f of fields) {
+    if (BEFORE_SKIP.has(f)) continue;
+    if (f === 'dom') {
+      out.dom = domName ?? '';
+      continue;
+    }
+    const col = f.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+    if (Object.prototype.hasOwnProperty.call(row, col)) out[f] = row[col];
+  }
+  return out;
+}
+
 /* ---------- DB 읽기 · 쓰기(같은 트랜잭션) ---------- */
 
 const ident = (t: string) => sql.raw(`dict.${t}`);

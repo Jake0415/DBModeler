@@ -408,6 +408,8 @@ function PanelBody(props: PanelProps) {
     let casc: CascadeRow[] = [];
     let manual: TermRef[] = [];
     const vers = new Map<string, number>();
+    /** 자동 행 용어의 지금 도메인 — 손으로 담는 변경 행(opRow domainName)과 같게 싣는다(G6F37 MD-51: 없으면 ‘도메인이 비어 있음’으로 막힘) */
+    const doms = new Map<string, string>();
     /**
      * 응답을 반영해도 되나 — 패널이 살아 있고 · 계정이 같고 · 열린 폼의 대상 · 입력값이 요청 때와 같을 때만.
      * 폼을 닫는 길: 폼 [닫기](서명 '') · 다른 항목 [고치기] / 다른 변경 담기(서명 다름) · [바구니 닫기] / 다른 화면으로 이동(패널 사라짐) · 계정 바뀜(epoch).
@@ -436,7 +438,10 @@ function PanelBody(props: PanelProps) {
         return;
       }
       got.forEach((r, i) => {
-        if (r.ok) vers.set(casc[i]!.ref.id, r.data.ver);
+        if (!r.ok) return;
+        vers.set(casc[i]!.ref.id, r.data.ver);
+        const dn = r.data.relations.domain?.name;
+        if (dn) doms.set(casc[i]!.ref.id, dn);
       });
     }
     // 반영 직전 한 번 더 — 기다림이 없던 길도 같은 판정(사라진 패널 · 바뀐 폼이면 담지 않는다)
@@ -449,6 +454,8 @@ function PanelBody(props: PanelProps) {
       for (const c of casc) {
         const ex = items.find((x) => x.id === c.ref.id);
         const row: BasketRow = { key: ex?.key ?? newRowKey(), kind: c.ref.kind, op: 'change', id: c.ref.id, ver: vers.get(c.ref.id)!, name: c.ref.name, abbr: c.ref.abbr, chg: c.chg, auto: d0.id, from: `단어 ‘${d0.name}’ 변경에 따름` };
+        const dom = doms.get(c.ref.id);
+        if (dom) row.dom = dom;
         if (!ex) items.push(row);
         else if (ex.auto === d0.id) items = items.map((x) => (x === ex ? row : x));
       }

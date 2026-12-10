@@ -6,7 +6,7 @@ import type { ApprovalPolicy } from '@neodb/api-client';
 import { renderApp, type Responder } from './render';
 import { fakeAppr, sentOf } from './apprServer';
 import { meOf, userItem } from './fixtures';
-import { finText, lastChangeText, orgDirtyN, orgEdit, orgRebase, orgView } from '../src/pages/settings/org/orgRules';
+import { finText, lastChangeText, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView } from '../src/pages/settings/org/orgRules';
 
 afterEach(() => cleanup());
 
@@ -38,6 +38,11 @@ describe('순수 함수', () => {
   it('[BH-settings-024] 마지막 변경 — 이름 · 날짜, 기록이 없으면 빈 글', () => {
     expect(lastChangeText(POLICY, (id) => (id === 'tadm' ? '시험 Admin' : id))).toBe('마지막 변경: 시험 Admin · 2026-12-01');
     expect(lastChangeText({ ...POLICY, updatedAt: null, updatedBy: null }, (id) => id)).toBe('');
+  });
+  it('[SC-40] 저장 알림 문장 — 바뀐 칸만(목업 settings.html 493 ~ 495)', () => {
+    expect(orgChanges(POLICY, POLICY)).toEqual([]);
+    expect(orgChanges(POLICY, { finalDict: false, selfAppr: true })).toEqual(['자기 승인: 비허용 → 허용', '결재선: 사전 최종 승인 끔']);
+    expect(orgChanges({ finalDict: false, selfAppr: true }, POLICY)).toEqual(['자기 승인: 허용 → 비허용', '결재선: 사전 최종 승인 켬']);
   });
   it('[BH-settings-039] 바뀐 것 수 — 같으면 0', () => {
     expect(orgDirtyN(POLICY, null)).toBe(0);
@@ -280,6 +285,8 @@ describe('기관 탭 · 결재', () => {
     expect(s.headers.get('if-match')).toBe('3');
     expect(s.body).toEqual({ finalDict: true, selfAppr: true, why: '겸임자 업무 지원' });
     await waitFor(() => expect($('#sb-msg')?.textContent).toMatch(/저장됨 · \d\d:\d\d/));
+    // 목업 settings.html 499: 저장 바 ‘저장됨’과 함께 바뀐 결재 정책을 알림으로(G6F37 — MD-41 · SC-40)
+    expect(await screen.findByText('저장했습니다 — 자기 승인: 비허용 → 허용. 다음 신청부터 적용되고 감사 로그에 남았습니다', { selector: '.toast *' })).toBeTruthy();
     expect($<HTMLInputElement>('#self-on')!.checked).toBe(true);
     expect(f.policy.ver).toBe(4);
   });

@@ -168,7 +168,8 @@ test.describe('모델 화면 · 엔터티 패널', () => {
     await openModel(p, hrArea);
     await selectEnt(p, '사원');
     const rp = p.locator('#rp');
-    await expect(rp.getByRole('tab')).toHaveText([/^속성\s*5/, /^엔터티/, /^관계\s*1/]);
+    // 목업 model.html 1229: 논리 모드 탭 = 속성 n · 보안 · 엔터티 · 관계 n(물리 · 함께는 제약·인덱스가 속성 다음)
+    await expect(rp.getByRole('tab')).toHaveText([/^속성\s*5/, /^보안$/, /^엔터티/, /^관계\s*1/]);
     const grid = rp.getByRole('table', { name: /속성 편집/ });
     await expect(grid.locator('thead th')).toHaveText([/상태/, 'PK', /속성명/, '도메인', '필수']);
     // 상태 배지 — 판정 이름이 제목(목업 995 dot-i s-<상태> title)
@@ -181,7 +182,8 @@ test.describe('모델 화면 · 엔터티 패널', () => {
     await p.getByRole('button', { name: '물리', exact: true }).click();
     if (await p.locator('#gate-go').isVisible().catch(() => false)) await p.locator('#gate-go').click();
     await selectEnt(p, 'G16_EMP_M');
-    await expect(rp.getByRole('tab')).toHaveText([/^속성|^컬럼/, /^제약·인덱스/, /^엔터티|^테이블/, /^관계/]);
+    // 목업 model.html 1229: 물리 모드 = 컬럼 · 제약·인덱스 · 보안 · 테이블 · 관계
+    await expect(rp.getByRole('tab')).toHaveText([/^속성|^컬럼/, /^제약·인덱스/, /^보안$/, /^엔터티|^테이블/, /^관계/]);
     await p.context().close();
   });
 
@@ -425,7 +427,8 @@ test.describe('관계 · 보기 · 표 보기 · 사전 패널', () => {
     // 사유는 그 속성 상세에 ‘표준 비대상 — <사유>’로 남는다(목업 1033)
     await selectEnt(p, '사원');
     await p.locator('#rp').getByRole('row', { name: /급여금액/ }).click(); // 패널 속성 표 행(‘.ar’은 캔버스 노드 행)
-    await expect(p.locator('#rp')).toContainText('표준 비대상 — G6B16 급여는 표준 대상 아님');
+    // 패널 상태는 서버 판정이 먼저(D-086 · AttrTab stOf) — 저장 → 재판정(worker)이 끝나 지문이 맞을 때까지 기다린다
+    await expect(p.locator('#rp')).toContainText('표준 비대상 — G6B16 급여는 표준 대상 아님', { timeout: 60_000 });
     await p.context().close();
   });
 

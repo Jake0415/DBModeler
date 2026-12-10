@@ -89,6 +89,7 @@ describe('명명 템플릿 · 최종 승인 · 저장 바', () => {
     expect($('#sb-msg').textContent).toBe('저장하지 않은 변경 1건 · 시스템');
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
     await waitFor(() => expect($('#sb-msg').textContent).toMatch(/^저장됨 · \d\d:\d\d$/));
+    expect(await screen.findByText('저장했습니다 — 시스템', { selector: '.toast *' })).toBeTruthy();
     const s = sentOf(f, 'PATCH', '/api/v1/systems/ERP')[0]!;
     expect(s.headers.get('if-match')).toBe('3');
     expect(s.body).toEqual({ naming: { ...ERP.naming, pk: 'PK_%(TableName)' } });
@@ -118,6 +119,8 @@ describe('명명 템플릿 · 최종 승인 · 저장 바', () => {
     await waitFor(() => expect(sentOf(f, 'PATCH', '/api/v1/systems/ERP')).toHaveLength(1));
     expect(sentOf(f, 'PATCH', '/api/v1/systems/ERP')[0]!.body).toEqual({ finalModel: false });
     await waitFor(() => expect(f.systems[0]!.finalModel).toBe(false));
+    // 목업 settings.html 499: 저장 바 ‘저장됨’과 함께 바뀐 결재선을 알림으로(G6F37 — MD-40)
+    expect(await screen.findByText('저장했습니다 — 결재선: 모델 확정 최종 승인 끔. 다음 신청부터 적용되고 감사 로그에 남았습니다', { selector: '.toast *' })).toBeTruthy();
   });
   it('[BH-settings-075] 저장 순간 403 → ‘Admin만 할 수 있습니다’ · 409 rev → 다시 불러오라는 안내', async () => {
     const { f } = await open();

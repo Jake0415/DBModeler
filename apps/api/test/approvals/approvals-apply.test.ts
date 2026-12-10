@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyLockKeys, computeFinals, dupKey, finalNameAbbr, lockPlan, lockPlanCovers, recheckApply, factKey, type ApplyFacts, type ItemFinal, type RecheckItem } from '../../src/approvals/apply-recheck.js';
-import { ORG_ID, addValues, applyBizKey, changeSet, nextOrgIdSql, orgId, pickAfter, snap } from '../../src/approvals/apply.sql.js';
+import { ORG_ID, addValues, applyBizKey, changeSet, nextOrgIdSql, orgId, pickAfter, snap, beforeFields } from '../../src/approvals/apply.sql.js';
 
 // T-P2-203 단위 — 반영 직전 재검사 판정(설계 §13.4 · 목업 app.js checkDictDoc 1283 ~ 1338줄) · 사전 반영 값 만들기(종류 5개 × add · change · retire · delete)
 
@@ -115,6 +115,12 @@ describe('[T-P2-203] 반영 직전 재검사(recheckApply)', () => {
 });
 
 describe('[T-P2-203] 사전 반영 값(apply.sql)', () => {
+  it('[PN-21] 수정 신청 before — 신청 값에 든 칸만 지금 값(camelCase ← 표 snake_case) · dom은 도메인 이름 · 참조 · 머리 칸은 빼기(G6F37)', () => {
+    const row = { id: 'T-1', name: '고객번호', abbr: 'CUST_NO', description: '옛 설명', store_fmt: '9', eng: 'Customer No', domain_id: 'D-1' };
+    expect(beforeFields(['description', 'storeFmt', 'dom', 'parts', 'name', 'warnAtSubmit', 'nope'], row, '번호V20')).toEqual({ description: '옛 설명', storeFmt: '9', dom: '번호V20' });
+    expect(beforeFields(['dom'], row, null)).toEqual({ dom: '' });
+    expect(beforeFields([], row, null)).toEqual({});
+  });
   it('[ARCH-13.4] 기관 항목 id — 종류별 접두어 · 자리 수(공통 W-C0001 · D-C001 · T-C00001 · C-S001과 같은 모양, 기관 = O)', () => {
     expect(['word', 'domain', 'term', 'entity-term', 'code'].map((k) => orgId(k as never, 7))).toEqual(['W-O0007', 'D-O007', 'T-O00007', 'E-O00007', 'C-O007']);
     expect(nextOrgIdSql('term')).toMatchObject({ table: 'terms', pattern: '^T-O[0-9]+$', prefixLen: 3 });
