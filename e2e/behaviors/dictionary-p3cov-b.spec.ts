@@ -14,6 +14,12 @@ import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 
+// afterAll은 등록 순서대로 돈다 — 워커 종료를 DB 복원(resetScenarioBeforeAll)보다 먼저 등록한다(ddl-ms-g6b15 방식, TP3031-04)
+let worker: ChildProcess | null = null;
+test.afterAll('가져오기 워커 끄기', () => {
+  stopImportWorker(worker);
+  worker = null;
+});
 resetScenarioBeforeAll();
 
 // ── 시험 자료(이름 접두 ‘삼공비’ = T-P3-031 b) ──
@@ -44,7 +50,6 @@ const find = (name: string) => {
 };
 const base = () => test.info().project.use.baseURL!;
 
-let worker: ChildProcess | null = null;
 test.beforeAll(async () => {
   test.setTimeout(300_000);
   const dom = (await search(base(), '', '&kind=domain&src=common'))[0]?.name;
@@ -66,10 +71,6 @@ test.beforeAll(async () => {
   area2 = await importModel(base(), SYS, AREA2, [{ table_name: 'SGB_CF', table_logical_name: '삼공비확정', column_name: TU2.abbr, column_logical_name: TU2.name, data_type: 'VARCHAR2(20)' }]);
   area3 = await importModel(base(), SYS, AREA3, [{ table_name: 'SGB_ST', table_logical_name: '삼공비통계', column_name: TU3.abbr, column_logical_name: TU3.name, data_type: 'VARCHAR2(20)' }]);
   for (const t of [TU, TU2, TU3]) await waitUsage(base(), find(t.name));
-});
-test.afterAll(() => {
-  stopImportWorker(worker);
-  worker = null;
 });
 
 // ── 화면 도우미 ──
@@ -220,8 +221,16 @@ test.describe('결재함', () => {
     const doc = await requestDict(base(), 'P3COVB 사용 중 용어 삭제', [{ key: 'd', kind: 'term', op: 'delete', name: t.name, abbr: t.abbr, itemId: t.id, itemVer: t.ver }], 'none');
     await open(page, accountAuth, 'tda', `/approvals?doc=${doc.id}`);
     const pane = await docTab(page, /^영향/);
-    await expect(pane).toContainText('삭제되면 작업본 1곳 · 결재 중 0건 · 확정본 0버전 — 작업본은 표준 연결 끊김(재검토)으로 바뀌고 확정본은 그대로');
-    await expect(pane).not.toContainText('사용 중지 대상인데 아직 쓰는 곳이 있음');
+    // 해당 용어의 삭제 행 안에서 본다(TP3031-03) — 목업 approvals.html 494 문구 전체
+    const row = pane.getByRole('listitem').filter({ has: page.locator('.it-nm').getByText(t.name, { exact: true }) });
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText(`용어 삭제`);
+    const warns = row.locator('.u-warning');
+    await expect(warns).toHaveCount(1);
+    await expect(warns.first()).toBeVisible();
+    await expect(warns.first()).toHaveText('삭제되면 작업본 1곳 · 결재 중 0건 · 확정본 0버전 — 작업본은 표준 연결 끊김(재검토)으로 바뀌고 확정본은 그대로(FB-4)');
+    // 일반 삭제 경고는 함께 나오지 않는다
+    await expect(row).not.toContainText('삭제 대상인데 아직 쓰는 곳이 있음');
   });
 
   test('[BH-approvals-173] 모델 확정 문서 — 제출 사본이 신청 뒤 삭제된 용어를 쓰면 항목 탭 위 ‘신청 뒤 삭제된 표준 1건 — {엔터티.속성} … 표준 연결 끊김(미준수)’ 경고 · 재검사 미준수 수에 포함', async ({ page, accountAuth }) => {

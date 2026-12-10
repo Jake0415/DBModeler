@@ -31,6 +31,12 @@ import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 
+// afterAll은 등록 순서대로 돈다 — 워커 종료를 DB 복원(resetScenarioBeforeAll)보다 먼저 등록한다(ddl-ms-g6b15 방식, TP3031-04)
+let worker: ChildProcess | null = null;
+test.afterAll('가져오기 워커 끄기', () => {
+  stopImportWorker(worker);
+  worker = null;
+});
 resetScenarioBeforeAll();
 
 // ── 시험 자료(이름 접두 ‘삼공일’ = T-P3-031) ──
@@ -58,7 +64,6 @@ const find = (name: string) => {
 };
 const base = () => test.info().project.use.baseURL!;
 
-let worker: ChildProcess | null = null;
 test.beforeAll(async () => {
   test.setTimeout(300_000);
   const doms = await search(base(), '', '&kind=domain&src=common');
@@ -78,10 +83,6 @@ test.beforeAll(async () => {
   await makeSystem(base(), SYS, '통합ERP');
   await importModel(base(), SYS, AREA, [{ table_name: ENT.phys, table_logical_name: ENT.name, column_name: TU.abbr, column_logical_name: TU.name, data_type: 'VARCHAR2(20)' }]);
   await waitUsage(base(), find(TU.name));
-});
-test.afterAll(() => {
-  stopImportWorker(worker);
-  worker = null;
 });
 
 // ── 화면 도우미 ──
@@ -112,6 +113,14 @@ async function columnValues(p: Page, head: string): Promise<string[]> {
   if (i < 0) throw new Error(`열 없음: ${head} (${heads.join(' | ')})`);
   return rowsOf(p).locator(`td:nth-child(${i + 1})`).allInnerTexts();
 }
+/** 이름이 name인 결과 행의 head 열 칸 */
+async function cellOf(p: Page, name: string, head: string) {
+  await expect(rowOf(p, name), `결과 행 ${name}`).toHaveCount(1);
+  const heads = await main(p).locator('table').first().locator('thead th').allInnerTexts();
+  const i = heads.findIndex((h) => h.trim() === head);
+  if (i < 0) throw new Error(`열 없음: ${head} (${heads.join(' | ')})`);
+  return rowOf(p, name).locator(`td:nth-child(${i + 1})`);
+}
 /** 공표 창 제목의 n+1 */
 async function nextCha(p: Page): Promise<number> {
   const t = (await pubDlg(p).getByRole('heading').first().innerText()).trim();
@@ -128,7 +137,12 @@ test.describe('머리 · 공표', () => {
     await expect(pubBtn(page)).toBeVisible();
   });
 
-  test('[BH-dictionary-003] dict.publish가 없는 tmod · town · taud · tview — 사전 머리에 [공표] 버튼이 없다', async ({ page, accountAuth }) => {
+  test('[BH-dictionary-003] dict.publish가 없는 tmod · town · taud · tview — 사전 머리에 [공표] 버튼이 없다(권한 있는 tda에게는 보임)', async ({ page, accountAuth }) => {
+    // 화면에 [공표]가 아예 없으면 ‘숨김’ 단언이 저절로 통과한다(TP3031-01) — 공표 구현까지 보류하고, 보임 · 숨김을 함께 본다
+    P3('공표(제정차수) — g6b-ledger G6B08 배정 재검토 · 01-task-list SC-16 공표 P3(dictionary 화면 머리에 [공표] 없음 → 숨김 단언이 저절로 통과)');
+    await open(page, accountAuth, 'tda', '/dictionary');
+    await expect(main(page).getByRole('heading', { name: '표준 사전' })).toBeVisible();
+    await expect(pubBtn(page), 'tda(dict.publish)에게 [공표]').toBeVisible();
     for (const id of ['tmod', 'town', 'taud', 'tview']) {
       await open(page, accountAuth, id, '/dictionary');
       await expect(main(page).getByRole('heading', { name: '표준 사전' })).toBeVisible();
@@ -464,8 +478,9 @@ test.describe('모델에서 쓰는 용어', () => {
   test('[BH-dictionary-215] ‘사용 여부’ 열 = 저장된 작업 모델을 읽어 센 수 — 목록 · 사용처 탭 숫자가 같고, 모델에서 안 쓰는 용어는 ‘안 씀’, 다른 시스템 DA(tda2)도 같은 수', async ({ page, accountAuth }) => {
     for (const id of ['tmod', 'tda2']) {
       await open(page, accountAuth, id, `/dictionary?q=${encodeURIComponent(M)}`);
-      await expect(rowOf(page, TU.name), `${id} — ${TU.name} 사용 여부`).toContainText('사용 중 1');
-      await expect(rowOf(page, TERM.name), `${id} — ${TERM.name} 사용 여부`).toContainText('안 씀');
+      // 셀 값을 정확히(‘사용 중 11’ 같은 값은 통과하지 않게, TP3031-02)
+      await expect(await cellOf(page, TU.name, '사용 여부'), `${id} — ${TU.name} 사용 여부`).toHaveText('사용 중 1');
+      await expect(await cellOf(page, TERM.name, '사용 여부'), `${id} — ${TERM.name} 사용 여부`).toHaveText('안 씀');
       await gotoIdle(page, sel(find(TU.name)));
       const use = detailOf(page).getByRole('tab', { name: /^사용처/ });
       await expect(use).toHaveText('사용처 1');
@@ -473,6 +488,23 @@ test.describe('모델에서 쓰는 용어', () => {
       // 탭 안의 수도 목록 · 탭 머리와 같다
       await expect(detailOf(page).getByRole('tabpanel')).toContainText('사용처 1곳');
     }
+  });
+
+  test('[BH-dictionary-215] 사용처 탭 = 실제 사용처 목록(영역 › 엔터티.컬럼) · ‘안 씀(모델에서)’ 필터에 모델에서 안 쓰는 용어만', async ({ page, accountAuth }) => {
+    // 행 전체를 위 시험 하나로 통과로 세지 않게 화면에 없는 부분을 나눴다(TP3031-02). 삭제 막힘 · 경고는 BH-dictionary-216 · 102, 표에서 고치기 수는 dict-grid-013 · 014가 본다.
+    test.fixme(true, 'F-837 빠진 기능: 사용처 탭이 ‘사용처 n곳’ 수만 보이고 위치 · 엔터티 · 컬럼 목록이 없음(DictionaryPage 사용처 탭) · 상태 필터에 ‘안 씀(모델에서)’ 칩 없음');
+    await open(page, accountAuth, 'tmod', sel(find(TU.name)));
+    await detailOf(page).getByRole('tab', { name: /^사용처/ }).click();
+    const list = detailOf(page).getByRole('tabpanel').getByRole('listitem');
+    await expect(list).toHaveCount(1);
+    await expect(list.first()).toContainText(`${AREA} › ${ENT.name}.${TU.name}`);
+    // ‘안 씀(모델에서)’ 필터 — 모델에서 안 쓰는 용어는 들어가고 쓰는 용어는 빠진다
+    await gotoIdle(page, `/dictionary?q=${encodeURIComponent(M)}`);
+    await openFilter(page);
+    await filterPop(page).getByRole('button', { name: '안 씀(모델에서)', exact: true }).click();
+    await page.waitForLoadState('networkidle');
+    await expect(rowOf(page, TERM.name)).toHaveCount(1);
+    await expect(rowOf(page, TU.name)).toHaveCount(0);
   });
 
   test('[BH-dictionary-216] 모델에서 쓰는 기관 용어 [삭제 담기] — 확인 창 ‘모델에서 쓰는 용어 삭제’(작업본 · 결재 중 · 확정본 + 안내) · 취소면 그대로 · [경고를 확인하고 담기]면 삭제 행', async ({ page, accountAuth }) => {
