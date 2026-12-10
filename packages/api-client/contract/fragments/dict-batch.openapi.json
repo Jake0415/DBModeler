@@ -1733,6 +1733,11 @@
                       "abbr": "DLVRBL_APRV_YMD",
                       "dom": "연월일C8",
                       "desc": "발주처가 산출물을 승인한 날짜",
+                      "parts": [
+                        "산출물",
+                        "승인",
+                        "일자"
+                      ],
                       "rows": [
                         2
                       ]
@@ -1888,7 +1893,7 @@
         ],
         "operationId": "dictBatchesSubmit",
         "summary": "엑셀 일괄 신청 — 결재 문서(엑셀 일괄 종류)를 만든다",
-        "description": "권한: dict.request(자기 묶음). 한 트랜잭션(설계 §13.4 · approval 소유): 토큰 다시 계산 → 다르면 409 DICT_BATCH_CHANGED(detail.what · rows — 달라진 행만 다시 확인, 07 E2) → 신청 행을 rules classifyDictRow로 다시 판정 → 항목 예약(dict.item_reservations) → appr.documents(type dict, batch_id · batch_part 0, key = domain apprDocKey({ type: 'dict', batch: no, part: 0 }), title = domain dictBatchDocTitle) + doc_items → 보류 행을 dict_batch_holds에 → 묶음 status submitted. W1은 묶음마다 문서 하나(07 §4 — 코드값은 코드 그룹 하나가 항목 하나). 경고 행이 있는데 ackWarn이 아니면 400 VALIDATION_REQUIRED_INPUT(field ackWarn), 사유 없으면 field why. 신청할 행이 없거나 상태가 ready가 아니면 409 CONFLICT_STATE. 같은 묶음 진행 중 문서가 있으면 409 CONFLICT_DUPLICATE(documents_key_open_uq). 반려 · 회수 뒤에는 같은 묶음을 고쳐 다시 신청 → 새 신청번호(MD-21).",
+        "description": "권한: dict.request(자기 묶음). 한 트랜잭션(설계 §13.4 · approval 소유): 토큰 다시 계산 → 다르면 409 DICT_BATCH_CHANGED(detail.what · rows — 달라진 행만 다시 확인, 07 E2) → 신청 행을 rules classifyDictRow로 다시 판정 → 항목 예약(dict.item_reservations) → appr.documents(type dict, batch_id · batch_part 0, key = domain apprDocKey({ type: 'dict', batch: no, part: 0 }), title = domain dictBatchDocTitle(kind, 신청 행 수, file, 결재 항목 수)) + doc_items(= rules dictBatchItems — 계획의 items와 같은 항목, parts · ver 포함) → 보류 행을 dict_batch_holds에(wait_doc = 판정 waitDoc — 볼 수 없는 문서도 문서 ID) → 묶음 status submitted. 묶음마다 문서 하나(batch_part 0 — 코드 그룹마다 문서를 나누지 않는다). 그 문서 안에서 단어 · 도메인 · 용어는 행 하나 = 결재 항목 하나, 코드값은 코드 그룹 하나 = 결재 항목 하나(목업 excel-import 957 · 07 §4). 변경 · 미사용 항목의 ver = 판정 때 현재 사전 버전(기준본 버전이 아님 — 병합 결과를 결재 버전 검사가 받는다). 같은 항목 ID에 다른 문서의 수정 예약이 있는 행은 판정에서 보류(waitDiff)라 신청에 들어가지 않는다. 경고 행이 있는데 ackWarn이 아니면 400 VALIDATION_REQUIRED_INPUT(field ackWarn), 사유 없으면 field why. 신청할 행이 없거나 상태가 ready가 아니면 409 CONFLICT_STATE. 같은 묶음 진행 중 문서가 있으면 409 CONFLICT_DUPLICATE(documents_key_open_uq). 반려 · 회수 뒤에는 같은 묶음을 고쳐 다시 신청 → 새 신청번호(MD-21).",
         "x-perm": "dict.request",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -3766,7 +3771,8 @@
           },
           "n": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "신청 행 수(제목의 n건) — 결재 항목 수는 doc_items(코드값은 코드 그룹 수)"
           },
           "sub": {
             "$ref": "#/components/schemas/DictBatchDocSub"
@@ -4598,7 +4604,7 @@
           "name",
           "rows"
         ],
-        "description": "rules dictBatchItems — 결재 항목(바구니로 보내기 · 신청이 같은 항목)",
+        "description": "rules dictBatchItems — 결재 항목(바구니로 보내기 · 신청이 같은 항목). 한 문서 안에서 단어 · 도메인 · 용어는 행 하나 = 항목 하나(key r<행>), 코드값은 코드 그룹 하나 = 항목 하나(key code:<코드 이름> · vals · rows = 그 그룹의 파일 행들).",
         "properties": {
           "key": {
             "type": "string"
@@ -4619,7 +4625,8 @@
           },
           "ver": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "description": "변경 · 미사용의 기대 버전 = 판정 때 현재 사전 버전(rules 판정 curVer — 파일 숨김 열의 기준본 버전이 아님, TP3101-03). 코드 그룹은 그 코드의 현재 버전"
           },
           "name": {
             "type": "string"
@@ -4638,6 +4645,14 @@
           },
           "why": {
             "type": "string"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 30,
+            "description": "용어: 판정에 쓴 분해(단어 이름 순서 — 고른 분해 후보 MD-09 또는 기본 분해). 결재 항목 parts로 실어 결재 재검사(rules checkItem)가 같은 분해로 판정한다(TP3101-02)"
           },
           "vals": {
             "type": "array",
@@ -4680,7 +4695,7 @@
           "blocks",
           "token"
         ],
-        "description": "신청 계획(rules dictBatchPlan) — 6단계 · 바구니로 보내기",
+        "description": "신청 계획(rules dictBatchPlan) — 6단계 · 바구니로 보내기. 신청하면 이 items가 결재 문서 하나의 항목이 된다(코드값은 코드 그룹 하나 = 항목 하나 — 화면 ‘결재 항목 n건’ = items 길이, 목업 957). sub의 숫자는 행 단위",
         "properties": {
           "sub": {
             "$ref": "#/components/schemas/DictBatchDocSub"

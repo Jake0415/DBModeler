@@ -141,6 +141,17 @@ describe('dict-batch 계약 조각 — operation · 권한 · 오류', () => {
     expect(deref(S.DictBatchSubmit!).required).toEqual(['token', 'why', 'ackWarn']);
   });
 
+  it('[TP3101-02 · 03 · 04] 묶음 하나 = 문서 하나, 코드값은 코드 그룹 하나 = 항목 하나 · 항목은 고른 분해(parts)와 현재 버전(ver)을 싣는다', () => {
+    const o = op('dictBatchesSubmit');
+    expect(o.description).toContain('batch_part 0 — 코드 그룹마다 문서를 나누지 않는다');
+    expect(o.description).toContain('코드값은 코드 그룹 하나 = 결재 항목 하나');
+    expect(o.description).toContain('wait_doc = 판정 waitDoc');
+    const item = deref(S.DictBatchItem!);
+    expect(item.properties!.parts).toMatchObject({ type: 'array', maxItems: 30 });
+    expect(item.properties!.ver!.description).toContain('현재 사전 버전');
+    expect(deref(S.DictBatchPlan!).description).toContain('코드 그룹 하나 = 항목 하나');
+  });
+
   it('[MD-09][MD-38] 보정 — 같은 재판정 · 미리보기(preview) · 후보 선택 · 충돌 선택, 오류 가이드 · 보정본 · 반영본 파일, 편집용 내려받기는 기준본 기록', () => {
     expect(deref(S.DictBatchFixes!).properties!.source!.enum).toEqual(['cell', 'suggest', 'auto', 'replace', 'pick', 'choice', 'undo']);
     expect(op('dictBatchesFix').description).toContain('classifyDictRow');

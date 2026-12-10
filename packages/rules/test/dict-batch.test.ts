@@ -4,7 +4,7 @@ import {
   type CheckDictEntry,
 } from '@neodb/domain';
 import {
-  DICT_BATCH_CMP_R, DICT_BATCH_FILE_RULES_R, DICT_BATCH_HELD_R, DICT_ROW_STATES_R, classifyDictRow, classifyDictRows, decomposeCandidates, dictBatchCounts, dictBatchDocSub,
+  DICT_BATCH_CMP_R, DICT_BATCH_FILE_RULES_R, DICT_BATCH_HELD_R, DICT_ROW_STATES_R, checkItem, classifyDictRow, decompSummary, classifyDictRows, decomposeCandidates, dictBatchCounts, dictBatchDocSub,
   dictBatchItems, dictBatchPlan, dictBatchRuleOf, dictRowRuleField, domainLen, domainNameOf, mapHeaders, pairDictRow, pickRow, threeWay,
   type DictBatchCtx, type DictRowInput,
 } from '@neodb/rules';
@@ -188,8 +188,8 @@ describe('파일 단위 판정(classifyDictRows)', () => {
 });
 
 describe('집계 · 신청 계획 · 결재 항목(목업 plan · buildItems)', () => {
-  const R = (st: (typeof DICT_ROW_STATES)[number], o: Record<string, unknown> = {}) => ({ n: 1, r: 2, st, itemId: null, itemVer: null, values: { name: 'x' }, choice: null, pick: null, unuseWhy: null, ...o });
-  const rows = [R('new'), R('chg', { itemId: 'T-1', itemVer: 2 }), R('same'), R('waitDiff'), R('pre'), R('err'), R('pick'), R('pick', { pick: 0 }), R('conflict', { choice: 'file', itemId: 'T-2', itemVer: 3 }), R('conflict', { choice: 'keep' }), R('missing', { choice: 'unuse', itemId: 'T-3', itemVer: 1, unuseWhy: '' }), R('missing')];
+  const R = (st: (typeof DICT_ROW_STATES)[number], o: Record<string, unknown> = {}) => ({ n: 1, r: 2, st, itemId: null, itemVer: null, curVer: null, values: { name: 'x' }, choice: null, pick: null, unuseWhy: null, ...o });
+  const rows = [R('new'), R('chg', { itemId: 'T-1', itemVer: 2, curVer: 2 }), R('same'), R('waitDiff'), R('pre'), R('err'), R('pick'), R('pick', { pick: 0 }), R('conflict', { choice: 'file', itemId: 'T-2', itemVer: 3, curVer: 3 }), R('conflict', { choice: 'keep' }), R('missing', { choice: 'unuse', itemId: 'T-3', itemVer: 1, curVer: 1, unuseWhy: '' }), R('missing')];
   it('[ST-R04] 집계는 행 단위 분류 수', () => {
     expect(dictBatchCounts(rows)).toEqual({ ...emptyDictBatchCounts(), new: 1, chg: 1, same: 1, waitDiff: 1, pre: 1, err: 1, pick: 2, conflict: 2, missing: 2 });
   });
@@ -207,4 +207,108 @@ describe('집계 · 신청 계획 · 결재 항목(목업 plan · buildItems)', 
     const items = dictBatchItems('code', dictBatchPlan([c('A', '상태'), c('B', '상태'), c('C', '구분')]), { 상태: { id: 'C-1', ver: 4 } });
     expect(items.map((x) => [x.name, x.op, x.id ?? null, x.vals?.map((v) => v.v)])).toEqual([['상태', 'change', 'C-1', ['A', 'B']], ['구분', 'add', null, ['C']]]);
   });
+});
+
+/* ---------- 리뷰 1 수정(TP3101-01 · 02 · 03 · 05) ---------- */
+
+const CUR = (o: Record<string, string> = {}, ver = 2) => ({ id: 'T-0425', ver, values: { name: '산출물제출자명', abbr: 'DLVRBL_SBMTR_NM', dom: '명V100', desc: '제출자 이름', ...o } });
+const asPlan = (j: ReturnType<typeof classifyDictRow>, o: Record<string, unknown> = {}) => ({ ...j, choice: null, pick: null, unuseWhy: null, ...o });
+
+describe('[TP3101-01] 같은 항목의 변경 신청이 진행 중이면 보류', () => {
+  const row = term(3, { name: '산출물제출자명', dom: '명V100', desc: '새 설명' }, { itemId: 'T-0425', itemVer: 2, cur: CUR() });
+  it('볼 수 있는 문서 — 신청번호 표시 · 보류 해제용 문서 ID를 따로', () => {
+    const j = classifyDictRow(row, { ...CTX, edits: { 'T-0425': { docId: 'REQ-2026-0021', doc: 'REQ-2026-0021' } } });
+    expect(j).toMatchObject({ st: 'waitDiff', doc: 'REQ-2026-0021', waitDoc: 'REQ-2026-0021', why: 'REQ-2026-0021 진행 중(같은 항목의 다른 변경) — 고친 값 보류' });
+    expect(dictBatchPlan([asPlan(j)]).hold.length).toBe(1);
+  });
+  it('볼 수 없는 문서 — 번호는 숨기고(doc null) 해제용 ID는 남긴다', () => {
+    const j = classifyDictRow(row, { ...CTX, edits: { 'T-0425': { docId: 'REQ-2026-0022', doc: null } } });
+    expect(j).toMatchObject({ st: 'waitDiff', doc: null, waitDoc: 'REQ-2026-0022', why: '다른 신청 진행 중(같은 항목의 다른 변경) — 고친 값 보류' });
+  });
+  it('값이 같으면 예약과 상관없이 동일 · 다른 막는 문제가 있으면 오류(예약 문구 포함)', () => {
+    const ctx: DictBatchCtx = { ...CTX, edits: { 'T-0425': { docId: 'REQ-2026-0021', doc: 'REQ-2026-0021' } } };
+    expect(classifyDictRow(term(3, { name: '산출물제출자명', dom: '명V100', desc: '제출자 이름' }, { itemId: 'T-0425', itemVer: 2, cur: CUR() }), ctx).st).toBe('same');
+    const bad = classifyDictRow(term(3, { name: '산출물제출자명', dom: '명V999', desc: '제출자 이름' }, { itemId: 'T-0425', itemVer: 2, cur: CUR() }), ctx);
+    expect(bad).toMatchObject({ st: 'err', rule: 'D-NOTFOUND', waitDoc: null });
+    expect(bad.probs).toContain('REQ-2026-0021에서 같은 항목을 신청 중');
+  });
+  it('신규 이름이 볼 수 없는 문서에 진행 중 — 보류 해제용 ID는 open.docId', () => {
+    const ctx: DictBatchCtx = { ...CTX, open: [{ doc: null, docId: 'REQ-2026-0013', item: { kind: 'word', name: '품질검토', abbr: 'QLTRVW' } }] };
+    const j = classifyDictRow({ kind: 'word', n: 1, r: 2, values: { name: '품질검토', abbr: 'QLRV', eng: 'quality review', desc: '' } }, ctx);
+    expect(j).toMatchObject({ st: 'waitDiff', doc: null, waitDoc: 'REQ-2026-0013', why: '다른 신청 진행 중(다른 내용: QLTRVW) — 고친 값 보류' });
+  });
+  it('선행 승인 — 단어 신청 문서 ID를 보류 해제용으로', () => {
+    const ctx: DictBatchCtx = { ...CTX, open: [{ doc: 'REQ-2026-0014', docId: 'REQ-2026-0014', item: { kind: 'word', name: '품질검토', abbr: 'QLTRVW' } }] };
+    expect(classifyDictRow(term(11, { name: '품질검토일자', dom: '연월일C8' }), ctx)).toMatchObject({ st: 'pre', waitDoc: 'REQ-2026-0014' });
+  });
+});
+
+describe('[TP3101-02] 고른 분해 후보가 결재 입력까지 — 공용 checkItem이 같은 분해로 판정', () => {
+  const row = term(10, { name: '검사결과의견내용', dom: '내용V1000' }, { pick: 1 });
+  it('판정은 고른 분해(parts)를 싣고, 결재 항목도 그 분해를 싣는다', () => {
+    const j = classifyDictRow(row, CTX);
+    expect(j).toMatchObject({ st: 'new', parts: ['검', '사결과', '의견', '내용'], values: { abbr: 'GM_SRSLT_OPNN_CN' } });
+    const [it0] = dictBatchItems('term', dictBatchPlan([asPlan(j, { pick: 1 })]));
+    expect(it0).toMatchObject({ abbr: 'GM_SRSLT_OPNN_CN', parts: ['검', '사결과', '의견', '내용'] });
+    // 결재 재검사 — 같은 항목 그대로 공용 checkItem
+    const re = checkItem({ kind: 'term', name: it0!.name, abbr: it0!.abbr, dom: it0!.dom, parts: it0!.parts }, CTX);
+    expect(re.filter((p) => p.lvl === 'block')).toEqual([]);
+  });
+  it('분해를 싣지 않으면 앞에서 긴 단어 순 분해로 판정(약어 조합 오류) — 엑셀은 이 오류를 건너뛰지 않는다', () => {
+    expect(checkItem({ kind: 'term', name: '검사결과의견내용', abbr: 'GM_SRSLT_OPNN_CN', dom: '내용V1000' }, CTX).some((p) => p.rule === 'naming.compose' && p.lvl === 'block')).toBe(true);
+  });
+  it('이름과 맞지 않거나 모르는 단어가 낀 분해는 무시하고 기본 분해', () => {
+    for (const parts of [['검사', '결과'], ['검사결', '과의견내용'], ['검사', '결과', '의견', '내', '용']]) {
+      const ps = checkItem({ kind: 'term', name: '검사결과의견내용', abbr: 'INSP_RSLT_OPNN_CN', dom: '내용V1000', parts }, CTX);
+      expect(ps.filter((p) => p.lvl === 'block'), parts.join('+')).toEqual([]);
+    }
+  });
+  it('decompSummary도 고른 분해를 보인다', () => {
+    expect(decompSummary({ kind: 'term', name: '검사결과의견내용', parts: ['검', '사결과', '의견', '내용'] }, CTX)?.abbr).toBe('GM_SRSLT_OPNN_CN');
+  });
+});
+
+describe('[TP3101-03] 기준본 버전(파일)과 신청 버전(현재)을 따로', () => {
+  it('V2 파일 + 현재 V3 병합 → 판정은 itemVer 2 · curVer 3, 결재 항목의 기대 버전은 3', () => {
+    const cur = CUR({ dom: '명V100', desc: '처음 설명' }, 3);
+    const base = { name: '산출물제출자명', dom: '명V50', desc: '처음 설명' };
+    const j = classifyDictRow(term(9, { name: '산출물제출자명', dom: '명V50', desc: '새 설명' }, { itemId: 'T-0425', itemVer: 2, cur, base }), CTX);
+    expect(j).toMatchObject({ st: 'chg', itemVer: 2, curVer: 3, values: { dom: '명V100', desc: '새 설명' } });
+    const items = dictBatchItems('term', dictBatchPlan([asPlan(j)]));
+    expect(items.map((x) => [x.op, x.id, x.ver])).toEqual([['change', 'T-0425', 3]]);
+  });
+  it('파일 값을 고른 충돌도 현재 버전으로 · 빠짐(미사용)은 기준본의 현재 버전으로', () => {
+    const cur = CUR({ desc: '계약 수주 금액(부가세 포함)' }, 4);
+    const j = classifyDictRow(term(9, { name: '산출물제출자명', dom: '명V100', desc: '계약 수주 금액' }, { itemId: 'T-0425', itemVer: 3, cur, base: { name: '산출물제출자명', dom: '명V100', desc: '수주한 금액' }, choice: 'file' }), CTX);
+    expect(j).toMatchObject({ st: 'chg', itemVer: 3, curVer: 4 });
+    const out = classifyDictRows([], { ...CTX, baseline: [{ itemId: 'T-0425', ver: 2, curVer: 5, values: { name: '산출물제출자명' } }] });
+    expect(out[0]).toMatchObject({ st: 'missing', itemVer: 2, curVer: 5 });
+    const items = dictBatchItems('term', dictBatchPlan([asPlan(out[0]!, { choice: 'unuse', unuseWhy: '안 씀' })]));
+    expect(items.map((x) => [x.op, x.ver])).toEqual([['retire', 5]]);
+  });
+});
+
+describe('[TP3101-05] 10만 행 — 같은 ID 반복 · 한 코드 그룹 몰림도 선형', () => {
+  const sameId = (n: number): DictRowInput[] => Array.from({ length: n }, (_, i) => term(i + 1, { name: '산출물제출자명', dom: '명V100', desc: String(i) }, { itemId: 'T-0425', itemVer: 2, cur: CUR() }));
+  const oneGroup = (n: number): DictRowInput[] => Array.from({ length: n }, (_, i) => ({ kind: 'code', n: i + 1, r: i + 2, values: { grp: '상태', v: String(i), nm: `값${i}`, ord: String(i) } }));
+  const run = (n: number) => {
+    const t0 = performance.now();
+    const a = classifyDictRows(sameId(n), CTX);
+    const c = classifyDictRows(oneGroup(n), CTX);
+    const items = dictBatchItems('code', dictBatchPlan(c.map((x) => asPlan(x))));
+    const ms = performance.now() - t0;
+    return { ms, a, c, items };
+  };
+  it('행 수 10배 → 시간 10배 안팎(제곱이면 100배)', () => {
+    run(2_000);
+    const small = run(10_000);
+    const big = run(100_000);
+    expect(big.a.every((x) => x.rule === 'X-DUPID')).toBe(true);
+    expect(big.a[1]!.why).toBe('같은 항목 ID(T-0425)가 2행에도 있음 — 행 복사?');
+    expect(big.a[0]!.why).toBe('같은 항목 ID(T-0425)가 3행에도 있음 — 행 복사?');
+    expect(big.items).toHaveLength(1);
+    expect(big.items[0]!.vals).toHaveLength(100_000);
+    expect(big.items[0]!.rows).toHaveLength(100_000);
+    expect(big.ms / Math.max(small.ms, 1)).toBeLessThan(30);
+  }, 60_000);
 });
