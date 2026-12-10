@@ -26,7 +26,10 @@ import type { HeaderMapLite } from './types';
 /**
  * 열 매핑 전체 overrides — 미리보기와 열 매핑 PUT이 같은 값을 쓴다(TP3104-R1-01 · R2-01).
  * 계약(dict-batch PUT mapping): 서버는 요청 overrides만 mapHeaders에 적용한다 — 이전에 고른 열을 기억하지 않는다.
- * 그래서 서버가 확정한 매핑(머리글만으로 정해지는 연결과 다른 열 = 앞서 고른 열) 위에 지금 고른 값(picked)을 얹어 늘 전체를 보낸다.
+ * 그래서 서버가 확정한 매핑(앞서 고른 열) 위에 지금 고른 값(picked)을 얹어 늘 전체를 보낸다.
+ * 확정 매핑은 키가 아니라 열(머리글 위치) 기준으로 되살린다(TP3104-R3-01) — 같은 키 후보 열이 둘(도메인명 · 표준도메인)이어도
+ * 서버가 override로 돌려준 열은 그대로 override, ignored인데 머리글로는 연결되는 열은 null, 키가 머리글 연결과 다른 열은 그 키.
+ * 지금 고른 키를 확정 매핑의 다른 열이 쥐고 있으면 그 열의 확정은 푼다 — 지금 고른 열이 앞선다(mapHeaders 수동 연결 우선과 같은 결과).
  */
 export function mappingOverrides(kind: DictBatchKind, hm: HeaderMapLite, picked: Record<number, string | null>): Record<number, string | null> {
   const spec = DICT_BATCH_HEADER_SPECS[kind] as unknown as HeaderSpec;
@@ -34,7 +37,16 @@ export function mappingOverrides(kind: DictBatchKind, hm: HeaderMapLite, picked:
     hm.columns.map((c) => c.header),
     spec,
   ).columns;
-  const fixed = Object.fromEntries(hm.columns.filter((c) => c.status !== 'duplicate' && (auto[c.index]?.key ?? null) !== c.key).map((c) => [c.index, c.key]));
+  const fixed: Record<number, string | null> = {};
+  for (const c of hm.columns) {
+    const autoKey = auto[c.index]?.key ?? null;
+    if (c.status === 'override') fixed[c.index] = c.key;
+    else if (c.status === 'ignored') {
+      if (autoKey !== null) fixed[c.index] = null;
+    } else if ((c.key ?? null) !== autoKey) fixed[c.index] = c.key;
+  }
+  const taken = new Set(Object.values(picked).filter((k): k is string => k !== null));
+  for (const [i, k] of Object.entries(fixed)) if (k !== null && taken.has(k) && !Object.hasOwn(picked, i)) delete fixed[Number(i)];
   return { ...fixed, ...picked };
 }
 

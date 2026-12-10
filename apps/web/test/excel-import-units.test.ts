@@ -1,5 +1,7 @@
 // 사전 엑셀 일괄(SC-13) 1 ~ 4단계 순수 규칙 — 목업 docs/ux/mockups/excel-import.html 그대로의 문구 · 단계 · 상태.
 import { describe, expect, it } from 'vitest';
+import { DICT_BATCH_HEADER_SPECS } from '@neodb/domain';
+import { mapHeaders, pickRow, type HeaderSpec } from '@neodb/rules';
 import {
   STEP_NAMES,
   batchFail,
@@ -259,5 +261,29 @@ describe('열 매핑 전체 overrides(TP3104-R2-01)', () => {
     expect(mappingOverrides('term', hm, { 3: 'abbr' })).toEqual({ 1: null, 2: 'dom', 3: 'abbr' });
     expect(mappingOverrides('term', hm, { 2: null })).toEqual({ 1: null, 2: null });
     expect(overridesBody({ 2: 'dom', 3: null })).toEqual({ '2': 'dom', '3': null });
+  });
+
+  it('같은 키 후보 열이 둘(도메인명 · 표준도메인) — 뒤 열을 직접 고른 확정 매핑은 키가 아니라 열 기준으로 남는다(TP3104-R3-01)', () => {
+    const spec = DICT_BATCH_HEADER_SPECS.term as unknown as HeaderSpec;
+    const headers = ['용어명', '도메인명', '표준도메인', '비고'];
+    const cells = ['용어A', '앞도메인', '뒤도메인', 'ABBR'];
+    const lite = (ov: Record<number, string | null>) => {
+      const m = mapHeaders(headers, spec, ov);
+      return { columns: m.columns, missing: m.missing, req: m.req, legacy: m.legacy };
+    };
+    // 서버가 확정한 매핑: 뒤 열 = dom(override), 앞 열은 duplicate
+    const back = lite({ 2: 'dom' });
+    expect(back.columns.map((c) => c.status)).toEqual(['auto', 'duplicate', 'override', 'ignored']);
+    expect(mappingOverrides('term', back, {})).toEqual({ 2: 'dom' });
+    // 다른 열(비고)을 고쳐도 뒤 열 = dom — 미리보기(같은 overrides로 mapHeaders)도 뒤 열 값을 읽는다
+    const ov = mappingOverrides('term', back, { 3: 'abbr' });
+    expect(ov).toEqual({ 2: 'dom', 3: 'abbr' });
+    expect(pickRow(cells, mapHeaders(headers, spec, ov))).toMatchObject({ name: '용어A', dom: '뒤도메인', abbr: 'ABBR' });
+    // 지금 앞 열을 dom으로 고르면 지금 고른 열이 앞선다(뒤 열의 확정 연결은 풀림)
+    expect(pickRow(cells, mapHeaders(headers, spec, mappingOverrides('term', back, { 1: 'dom' })))).toMatchObject({ dom: '앞도메인' });
+    // 거꾸로 — 앞 열을 직접 고른 확정 매핑에서 뒤 열을 고르면 뒤 열(수동 연결 우선 · 지금 고른 값이 앞섬)
+    const front = lite({ 1: 'dom' });
+    expect(mappingOverrides('term', front, { 2: 'dom' })).toEqual({ 2: 'dom' });
+    expect(pickRow(cells, mapHeaders(headers, spec, mappingOverrides('term', front, { 2: 'dom' })))).toMatchObject({ dom: '뒤도메인' });
   });
 });

@@ -1,6 +1,7 @@
 // 사전 엑셀 일괄 가짜 서버 — 화면 시험용(MSW 없음). 응답 모양은 계약 조각 packages/api-client/contract/fragments/dict-batch.openapi.json(T-P3-101) 그대로.
 // 묶음: 올리기(202 reading) → GET마다 진행(readSteps번) → ready(임시 저장 · counts) | failed(fail 코드). 쓰기(매핑 · 취소)는 If-Match = rev(다르면 409).
-import type { DictBatchCounts, DictBatchKind, DictBatchMode } from '@neodb/domain';
+import { DICT_BATCH_HEADER_SPECS, type DictBatchCounts, type DictBatchKind, type DictBatchMode } from '@neodb/domain';
+import { mapHeaders, type HeaderSpec } from '@neodb/rules';
 import type { Me } from '@neodb/api-client';
 import type { DictBatch, DictBatchRow, HeaderMapLite } from '../src/pages/excel-import/types';
 import { fakeAuth } from './authServer';
@@ -9,15 +10,17 @@ import type { Responder } from './render';
 /** then — 그 응답을 돌려준 뒤 서버 상태를 바꿈(예: 취소 거절 뒤 묶음이 submitted) */
 type Answer = { status: number; body?: unknown; then?: (b: DictBatch | null) => void };
 
-/** 열 매핑 PUT — 서버가 고른 열을 머리글 매핑에 반영(status override · ignored, 빠진 필수 열 · req 다시 계산) */
-function applyOverrides(hm: HeaderMapLite, ov: Record<string, string | null>): HeaderMapLite {
-  const columns = hm.columns.map((c) =>
-    Object.hasOwn(ov, String(c.index)) ? { ...c, key: ov[String(c.index)] ?? null, status: ov[String(c.index)] ? ('override' as const) : ('ignored' as const) } : c,
+/**
+ * 열 매핑 PUT — 실제 서버처럼 파일 머리글에 요청 overrides만 rules mapHeaders로 적용(계약 1136줄).
+ * 복사 구현을 두지 않는다 — 중복 머리글 우선순위(수동 연결 우선) · 필수 열 해제 누락을 서버와 같게 계산(TP3104-R3-01).
+ */
+function applyOverrides(kind: DictBatchKind, hm: HeaderMapLite, ov: Record<string, string | null>): HeaderMapLite {
+  const m = mapHeaders(
+    hm.columns.map((c) => c.header),
+    DICT_BATCH_HEADER_SPECS[kind] as unknown as HeaderSpec,
+    Object.fromEntries(Object.entries(ov).map(([i, k]) => [Number(i), k])),
   );
-  const used = new Set(columns.map((c) => c.key).filter(Boolean));
-  const total = Number(hm.req.split('/')[1] ?? 0);
-  const missing = hm.missing.filter((k) => !used.has(k));
-  return { ...hm, columns, missing, req: `${total - missing.length}/${total}` };
+  return { columns: m.columns, missing: m.missing, req: m.req, legacy: m.legacy };
 }
 
 export const COUNTS: DictBatchCounts = { new: 3, chg: 2, same: 1, waitSame: 1, waitDiff: 1, conflict: 1, pick: 1, pre: 1, err: 4, missing: 1 };
@@ -242,7 +245,12 @@ export function fakeBatches(me: Me): FakeBatches {
         const ov = ((body as { overrides?: Record<string, string | null> } | undefined)?.overrides ?? {}) as Record<string, string | null>;
         // 계약(1136줄): 요청 overrides만 mapHeaders에 적용 — 이전 PUT의 선택에 덧씌우지 않고 파일 머리글(처음 매핑)에서 다시 계산(TP3104-R2-01)
         const base = (baseMap[b.kind] ??= f.headerMap[b.kind] ?? HEADERS[b.kind]);
-        const m = applyOverrides(base, ov);
+        let m: HeaderMapLite;
+        try {
+          m = applyOverrides(b.kind, base, ov);
+        } catch (e) {
+          return { status: 400, body: { code: 'VALIDATION', message: (e as Error).message } };
+        }
         f.headerMap = { [b.kind]: m };
         // 필수 열이 여전히 없으면 다시 failed(HEADER_MISSING)
         if (m.missing.length) f.fail = { code: 'HEADER_MISSING', msg: '필수 열이 없습니다' };

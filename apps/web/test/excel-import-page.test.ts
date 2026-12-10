@@ -647,6 +647,45 @@ describe('리뷰 1 수정', () => {
     expect($('#map-warn')).toBeNull();
   });
 
+  it('[BH-excel-import-033] 같은 키 후보 열이 둘(도메인명 · 표준도메인)인 파일 — 뒤 열을 dom으로 고른 뒤 재진입해 다른 열을 고쳐도 두 번째 PUT · 서버 매핑 모두 뒤 열 = dom(TP3104-R3-01)', async () => {
+    const DUP = {
+      columns: [
+        { index: 0, header: '용어명', key: 'name', status: 'auto' as const },
+        { index: 1, header: '도메인명', key: 'dom', status: 'auto' as const },
+        { index: 2, header: '표준도메인', key: 'dom', status: 'duplicate' as const },
+        { index: 3, header: '비고', key: null, status: 'ignored' as const },
+      ],
+      missing: [],
+      req: '2/2',
+      legacy: false,
+    };
+    const { f } = setup('tmod', '/excel-import', (x) => {
+      x.headerMap.term = DUP;
+    });
+    await toMapping();
+    fireEvent.change(screen.getByRole('combobox', { name: '표준도메인 열 매핑' }), { target: { value: 'dom' } });
+    next();
+    await waitFor(() => expect(onStep()).toBe('5'), { timeout: 4000 });
+    expect(sentTo(f, 'PUT', /\/mapping$/)[0]!.body).toEqual({ overrides: { '2': 'dom' } });
+    // 가짜 서버도 rules mapHeaders로 계산 — 뒤 열 override, 앞 열 duplicate
+    expect(f.headerMap.term!.columns.map((c) => c.status)).toEqual(['auto', 'duplicate', 'override', 'ignored']);
+    fireEvent.click($('#steps button[data-goto="3"]')!);
+    await waitFor(() => expect(onStep()).toBe('3'));
+    fireEvent.change(screen.getByRole('combobox', { name: '비고 열 매핑' }), { target: { value: 'abbr' } });
+    expect($('#map-req')!.textContent).toBe('2/2');
+    next();
+    await waitFor(() => expect(sentTo(f, 'PUT', /\/mapping$/).length).toBe(2));
+    // 미리보기와 같은 전체 overrides — 확정된 뒤 열 = dom이 열 기준으로 남는다
+    expect(sentTo(f, 'PUT', /\/mapping$/)[1]!.body).toEqual({ overrides: { '2': 'dom', '3': 'abbr' } });
+    await waitFor(() => expect(onStep()).toBe('5'), { timeout: 4000 });
+    expect(f.headerMap.term!.columns.map((c) => [c.key, c.status])).toEqual([
+      ['name', 'auto'],
+      ['dom', 'duplicate'],
+      ['dom', 'override'],
+      ['abbr', 'override'],
+    ]);
+  });
+
   it('[BH-excel-import-008] 올리는 중 [이전]으로 종류를 바꾸면 늦게 온 올리기 응답은 반영하지 않는다', async () => {
     const { f } = setup();
     let release!: () => void;
