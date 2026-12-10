@@ -46,3 +46,28 @@ describe('0025 — 결재 · 산출물 계약 보강', () => {
     expect(sql).not.toMatch(/\b(DELETE FROM|TRUNCATE|DROP TABLE|DROP COLUMN)\b/i);
   });
 });
+
+// T-P3-004 수정 3(TP3004-R2-01) — 한 처리 id는 결정(승인 · 반려) 하나에만. DB 동작은 integration/p3-004-op.integration.ts.
+describe('0026 — 결정 행 처리 id 한 번', () => {
+  const sql26 = readdirSync(dir).filter((f) => /^0026_.*\.sql$/.test(f)).map((f) => readFileSync(new URL(f, dir), 'utf8')).join('\n');
+
+  it('[BH-approvals-131] (doc_id, op_id) 부분 유일 색인 — op_id 있는 결정 행(approve · reject)만', () => {
+    const i = getTableConfig(docHistory).indexes.find((x) => x.config.name === 'doc_history_op_uq');
+    expect(i?.config.unique).toBe(true);
+    expect(i?.config.columns.map((c) => (c as { name: string }).name)).toEqual(['doc_id', 'op_id']);
+    expect(i?.config.where).toBeDefined();
+    expect(sql26).toMatch(
+      /CREATE UNIQUE INDEX "doc_history_op_uq" ON "appr"\."doc_history" USING btree \("doc_id","op_id"\) WHERE "appr"\."doc_history"\."op_id" is not null and "appr"\."doc_history"\."act" in \('approve', 'reject'\)/,
+    );
+  });
+
+  it('[BH-approvals-131] 수정 2 전 0025를 적용한 DB에도 op_id 칸을 맞춘다(IF NOT EXISTS — 새 DB는 그대로)', () => {
+    expect(sql26).toMatch(/ALTER TABLE "appr"\."doc_history" ADD COLUMN IF NOT EXISTS "op_id" uuid;/);
+    expect(sql26.indexOf('ADD COLUMN IF NOT EXISTS')).toBeLessThan(sql26.indexOf('CREATE UNIQUE INDEX'));
+  });
+
+  it('[BH-approvals-131] 지우는 문장 없음(칸 보강 · 색인 하나만 추가)', () => {
+    const body = sql26.split('\n').filter((l) => !l.startsWith('--')).join('\n');
+    expect(body).not.toMatch(/\b(DELETE FROM|TRUNCATE|DROP TABLE|DROP COLUMN|DROP INDEX|UPDATE)\b/i);
+  });
+});
