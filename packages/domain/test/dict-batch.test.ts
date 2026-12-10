@@ -198,4 +198,8 @@ describe('엑셀 일괄 결재 문서 종류', () => {
     expect(dictBatchDocTitle('term', 120, '요구사항_용어_1차.xlsx')).toBe('엑셀 일괄 — 용어 120건 (요구사항_용어_1차.xlsx)');
     expect(dictBatchDocTitle('code', 3, 'a.csv')).toBe('엑셀 일괄 — 코드값 3건 (a.csv)');
   });
+  it('[TP3101-04] 코드값은 한 문서 안에서 코드 그룹 하나 = 결재 항목 하나 — 행 수와 항목 수가 다르면 제목에 (항목 m)(목업 1025)', () => {
+    expect(dictBatchDocTitle('code', 5, 'a.csv', 2)).toBe('엑셀 일괄 — 코드값 5건(항목 2) (a.csv)');
+    expect(dictBatchDocTitle('term', 3, 'a.csv', 3)).toBe('엑셀 일괄 — 용어 3건 (a.csv)');
+  });
 });

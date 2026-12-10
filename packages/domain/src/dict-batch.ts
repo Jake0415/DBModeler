@@ -363,5 +363,9 @@ export interface DictBatchDocSub {
   ex: number;
 }
 
-/** 문서 제목 — ‘엑셀 일괄 — 용어 120건 (파일)’ */
-export const dictBatchDocTitle = (kind: DictBatchKind, n: number, file: string): string => `엑셀 일괄 — ${DICT_BATCH_KIND_NAME[kind]} ${n}건 (${file})`;
+/**
+ * 문서 제목 — ‘엑셀 일괄 — 용어 120건 (파일)’. n = 신청 행 수, items = 결재 항목 수(rules dictBatchItems — 코드값은 한 문서 안에서 코드 그룹 하나 = 항목 하나).
+ * 둘이 다르면 ‘코드값 5건(항목 2)’(목업 excel-import 1025 · 957 — 문서는 묶음마다 하나, 코드 그룹마다 나누지 않는다).
+ */
+export const dictBatchDocTitle = (kind: DictBatchKind, n: number, file: string, items: number = n): string =>
+  `엑셀 일괄 — ${DICT_BATCH_KIND_NAME[kind]} ${n}건${items !== n ? `(항목 ${items})` : ''} (${file})`;

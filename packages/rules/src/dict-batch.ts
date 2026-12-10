@@ -8,8 +8,8 @@
  *
  * 10만 행: 파일 안 겹침(항목 ID · 이름 · 코드값)은 Map으로 한 번에 보고, checkItem에는 같이 작성 중 행(batch)을 넘기지 않는다(행마다 전체 행을 훑지 않게 — 첫 행이 이긴다).
  */
-import type { CheckDictEntry, CheckItem, CheckProblem, DictItemOp } from '@neodb/domain';
-import { checkItem, decomposeName, type CheckCtxInput } from './dict-check.js';
+import type { CheckDictEntry, CheckOpenItem, CheckProblem, DictItemOp } from '@neodb/domain';
+import { checkItem, decomposeName, type CheckCtxInput, type CheckItemP } from './dict-check.js';
 
 /* ---------- domain 사본(시험이 비교) ---------- */
 
@@ -169,22 +169,40 @@ export interface DictCodeMeta {
   vals: ReadonlyArray<{ v: string; nm: string; ord: number }>;
 }
 export interface DictBatchCtx extends CheckCtxInput {
+  /** 결재 중 항목 + 문서 ID(domain CheckOpenItem.docId — 보류 해제용, 볼 수 없는 문서도. worktree 접합 때문에 여기서 한 번 더 적는다) */
+  open?: ReadonlyArray<CheckOpenItem & { docId?: string }>;
   /** 코드값 파일: 코드 이름 → 사전의 코드 */
   codes?: Readonly<Record<string, DictCodeMeta>>;
-  /** 기준본 범위(서버 내려받기 기록) — 파일에 없는 항목은 ‘파일에서 빠짐’ */
-  baseline?: ReadonlyArray<{ itemId: string; ver: number; values: DictRowValuesR }>;
+  /**
+   * 기준본 범위(서버 내려받기 기록) — 파일에 없는 항목은 ‘파일에서 빠짐’. ver = 기준본(내려받은) 버전, curVer = 지금 사전 버전(미사용 신청의 기대 버전 — TP3101-03,
+   * 없으면 ver).
+   */
+  baseline?: ReadonlyArray<{ itemId: string; ver: number; curVer?: number | null; values: DictRowValuesR }>;
+  /**
+   * 같은 항목 ID의 수정 예약(TP3101-01 — dict.item_reservations res = edit: 결재 진행 중인 변경 · 미사용 · 삭제, 자기 묶음 문서는 뺀다). 키 = 항목 ID.
+   * docId = 그 문서 ID(보류 해제용 — 항상), doc = 화면 신청번호(판정하는 사람이 볼 수 있을 때만 — canUserSeeDoc, 아니면 null).
+   */
+  edits?: Readonly<Record<string, { docId: string; doc: string | null }>>;
 }
 export interface DictRowJudgement {
   n: number;
   r: number | null;
   itemId: string | null;
+  /** 기준본(파일 숨김 열) 버전 — 3방향 비교 · 화면 ‘V2 → V3’ */
   itemVer: number | null;
+  /** 신청에 쓰는 현재 사전 버전(TP3101-03 — 결재 기대 버전). 짝지은 항목이 없으면 null */
+  curVer: number | null;
   st: DictRowStateR;
   rule: string | null;
   bad: string | null;
   why: string;
   probs: string[] | null;
+  /** 화면 신청번호(볼 수 있는 문서만) */
   doc: string | null;
+  /** 보류 해제용 문서 ID(dict_batch_holds.wait_doc — 볼 수 없는 문서도, TP3101-01). 결재 대기 · 선행 승인 외에는 null */
+  waitDoc: string | null;
+  /** 용어: 판정에 쓴 분해(고른 후보 또는 기본 분해 — 결재 항목 parts, TP3101-02). 분해하지 않았으면 null */
+  parts: string[] | null;
   warn: string | null;
   /** 선행 승인 단어 */
   word: string | null;
@@ -199,12 +217,21 @@ const NOT_BLOCK = /승인 전 단어|구성 단어 미승인/;
 const gridF = (kind: DictBatchKindR, f: string | undefined): string | null => (!f ? null : kind === 'term' && f === 'abbr' ? 'name' : f);
 
 /** 행 값 → 결재 검사 항목(목업 rowItem) */
-function rowItem(kind: DictBatchKindR, v: DictRowValuesR, cur: DictRowCurrent | null): CheckItem {
-  const base: CheckItem = { kind, name: (v.name ?? '').trim(), abbr: (v.abbr ?? '').trim(), desc: v.desc ?? '' };
+function rowItem(kind: DictBatchKindR, v: DictRowValuesR, cur: DictRowCurrent | null, parts: string[] | null): CheckItemP {
+  const base: CheckItemP = { kind, name: (v.name ?? '').trim(), abbr: (v.abbr ?? '').trim(), desc: v.desc ?? '' };
   if (cur) Object.assign(base, { op: 'change', id: cur.id });
   if (kind === 'term') base.dom = (v.dom ?? '').trim();
+  if (kind === 'term' && parts) base.parts = parts;
   if (kind === 'word') base.eng = v.eng ?? '';
   return base;
+}
+
+/** 코드의 저장 값 → Map(한 번만 — 한 그룹에 몰린 10만 행이 행마다 값 목록을 훑지 않게, TP3101-05) */
+const VALS = new WeakMap<DictCodeMeta, Map<string, { v: string; nm: string; ord: number }>>();
+function storedVals(meta: DictCodeMeta): Map<string, { v: string; nm: string; ord: number }> {
+  let m = VALS.get(meta);
+  if (!m) VALS.set(meta, (m = new Map(meta.vals.map((x) => [x.v, x] as const))));
+  return m;
 }
 
 function judgeCode(input: DictRowInput, ctx: DictBatchCtx, dupOf: { r: number | null; nm: string } | null, out: DictRowJudgement): DictRowJudgement {
@@ -214,7 +241,7 @@ function judgeCode(input: DictRowInput, ctx: DictBatchCtx, dupOf: { r: number | 
   if (meta?.len && v.length !== meta.len)
     return err(out, 'CV-LEN', 'v', `코드값 '${v}'는 ${v.length}자리 — ${meta.dom ? `도메인 ${meta.dom}은` : '도메인 길이는'} ${meta.len}자리`);
   if (dupOf) return err(out, 'CV-DUP', 'v', `코드값 '${v}'가 ${dupOf.r ?? '—'}행(${dupOf.nm})에도 있음 — 한 코드 안에서 한 번만`);
-  const stored = meta?.vals.find((x) => x.v === v);
+  const stored = meta ? storedVals(meta).get(v) : undefined;
   if (stored && String(stored.nm) !== nm) return { ...out, st: 'chg', old: { nm: stored.nm }, why: '코드값명 변경' };
   return { ...out, st: stored ? 'same' : 'new', why: stored ? '바뀐 것 없음(현재 사전과 같음)' : '새 코드값' };
 }
@@ -233,17 +260,16 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
   const cur = input.cur ?? null;
   const values: DictRowValuesR = { ...input.values };
   const out: DictRowJudgement = {
-    n: input.n, r: input.r, itemId: input.itemId ?? cur?.id ?? null, itemVer: input.itemVer ?? null, st: 'new', rule: null, bad: null, why: '', probs: null, doc: null,
-    warn: null, word: null, old: null, three: null, cands: null, values,
+    n: input.n, r: input.r, itemId: input.itemId ?? cur?.id ?? null, itemVer: input.itemVer ?? null, curVer: cur?.ver ?? null, st: 'new', rule: null, bad: null, why: '',
+    probs: null, doc: null, waitDoc: null, parts: null, warn: null, word: null, old: null, three: null, cands: null, values,
   };
   if (input.fileRule) return err(out, input.fileRule.rule, input.fileRule.bad, input.fileRule.why);
   if (kind === 'code') return judgeCode(input, ctx, codeDup, out);
   if (kind === 'domain') values.name = domainNameOf(values);
   const name = (values.name ?? '').trim();
 
-  // 용어 약어는 계산 값 — 이름이 저장된 것과 다르면 다시 나눈다
+  // 용어 약어는 계산 값 — 이름이 저장된 것과 다르면 다시 나눈다. 쓴 분해는 결재 항목 parts로 실어 결재 재검사(checkItem)가 같은 분해로 판정한다(TP3101-02)
   let pend: string | null = null;
-  let picked = false;
   if (kind === 'term' && name && (!cur || name !== cur.values.name)) {
     const cs = decomposeCandidates(name, ctx);
     if (cs.length > 1) {
@@ -251,13 +277,14 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
       if (!c) return { ...out, st: 'pick', cands: cs.map(candText), why: `분해 후보 ${cs.length}개(MD-09)` };
       values.abbr = c.abbr;
       pend = c.pending[0] ?? null;
-      picked = true;
+      out.parts = [...c.parts];
     } else {
       const dc = decomposeName(name, ctx, []);
       const unk = dc.parts.filter((p) => p.unknown).map((p) => p.w);
       if (unk.length) return err(out, 'T-UNKWORD', 'name', `미등록 단어: ${unk.join(', ')} — 단어부터 등록하세요`);
       values.abbr = dc.parts.map((p) => p.abbr ?? '').join(ctx.policy?.naming.sep ?? '_');
       pend = dc.parts.find((p) => !p.ok)?.w ?? null;
+      out.parts = dc.parts.map((p) => p.w);
     }
   } else if (kind === 'term' && cur) values.abbr = cur.values.abbr ?? '';
 
@@ -282,25 +309,26 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
     const o = (ctx.open ?? []).find((x) => x.item.kind === kind && x.item.name === name && (x.item.op ?? 'add') === 'add');
     if (o) {
       const same = !o.item.abbr || o.item.abbr === (values.abbr ?? '');
-      const doc = o.doc ?? '';
-      return { ...out, st: same ? 'waitSame' : 'waitDiff', doc: o.doc, why: `${doc} 진행 중(${same ? '같은 내용' : `다른 내용: ${o.item.abbr}`})${same ? '' : ' — 고친 값 보류'}` };
+      const why = `${o.doc ?? '다른 신청'} 진행 중(${same ? '같은 내용' : `다른 내용: ${o.item.abbr}`})${same ? '' : ' — 고친 값 보류'}`;
+      return { ...out, st: same ? 'waitSame' : 'waitDiff', doc: o.doc, waitDoc: same ? null : (o.docId ?? o.doc), why };
     }
   }
 
-  const probs: CheckProblem[] = checkItem(rowItem(kind, values, cur), { ...ctx, batch: [], ...(cur ? { self: cur.id } : {}) });
-  const blocks = probs.filter((p) => p.lvl === 'block' && !NOT_BLOCK.test(p.msg) && !(picked && p.rule === 'naming.compose'));
-  if (cur && blocks.length === 1 && /같은 항목을 신청 중/.test(blocks[0]!.msg)) {
-    const doc = /REQ-\d{4}-\d{4,}/.exec(blocks[0]!.msg)?.[0] ?? null;
-    return { ...out, st: 'waitDiff', doc, why: `${doc ?? '다른 신청'} 진행 중(같은 항목의 다른 변경) — 고친 값 보류` };
-  }
+  const probs: CheckProblem[] = checkItem(rowItem(kind, values, cur, out.parts), { ...ctx, batch: [], ...(cur ? { self: cur.id } : {}) });
+  const blocks = probs.filter((p) => p.lvl === 'block' && !NOT_BLOCK.test(p.msg));
+  // 같은 항목 ID를 다른 신청이 고치는 중(수정 예약) — 결재 때 예약 충돌로 막히는 대신 보류(목업 rejudge 371 · 07 E2). 다른 막는 문제가 있으면 오류에 함께
+  const ed = cur ? ctx.edits?.[cur.id] : undefined;
+  if (ed && !blocks.length) return { ...out, st: 'waitDiff', doc: ed.doc, waitDoc: ed.docId, why: `${ed.doc ?? '다른 신청'} 진행 중(같은 항목의 다른 변경) — 고친 값 보류` };
   if (blocks.length) {
     const msgs = blocks.map((p) => p.msg);
+    if (ed) msgs.push(ed.doc ? `${ed.doc}에서 같은 항목을 신청 중` : '같은 항목으로 다른 신청이 진행 중입니다');
     const rule = dictBatchRuleOf(msgs[0]!);
     return err(out, rule, gridF(kind, blocks[0]!.f ?? RULE_FIELD[rule]), msgs[0]! + (msgs.length > 1 ? ` 외 ${msgs.length - 1}건` : ''), msgs);
   }
   if (pend) {
-    const doc = (ctx.open ?? []).find((x) => x.item.kind === 'word' && x.item.name === pend)?.doc ?? null;
-    return { ...out, st: 'pre', word: pend, doc, why: `단어 ‘${pend}’ 승인 후 재검증${doc ? `(${doc})` : ''}` };
+    const o = (ctx.open ?? []).find((x) => x.item.kind === 'word' && x.item.name === pend);
+    const doc = o?.doc ?? null;
+    return { ...out, st: 'pre', word: pend, doc, waitDoc: o ? (o.docId ?? o.doc) : null, why: `단어 ‘${pend}’ 승인 후 재검증${doc ? `(${doc})` : ''}` };
   }
   const warns = probs.filter((p) => p.lvl === 'warn' && !NOT_BLOCK.test(p.msg));
   const res: DictRowJudgement = { ...out, st: cur ? 'chg' : 'new', why: cur ? '변경' : '신규' };
@@ -317,16 +345,22 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
  * 행마다 classifyDictRow, 끝에 기준본 범위에서 빠진 항목을 ‘파일에서 빠짐’ 행으로 붙인다(순번 이어서 · 파일 행 번호 없음).
  */
 export function classifyDictRows(rows: readonly DictRowInput[], ctx: DictBatchCtx): DictRowJudgement[] {
-  const byId = new Map<string, DictRowInput[]>();
-  for (const x of rows) if (x.itemId) byId.set(x.itemId, [...(byId.get(x.itemId) ?? []), x]);
+  // 항목 ID별 처음 두 행만(TP3101-05 — 같은 ID가 10만 번 반복돼도 누적 배열을 복사하지 않는다). 첫 행은 둘째 행을, 나머지는 첫 행을 가리킨다
+  const byId = new Map<string, { first: DictRowInput; second: DictRowInput | null }>();
+  for (const x of rows) {
+    if (!x.itemId) continue;
+    const t = byId.get(x.itemId);
+    if (!t) byId.set(x.itemId, { first: x, second: null });
+    else if (!t.second) t.second = x;
+  }
   const names = new Set<string>();
   const codeSeen = new Map<string, { r: number | null; nm: string }>();
   const out: DictRowJudgement[] = [];
   for (const x of rows) {
-    const twins = x.itemId ? byId.get(x.itemId)! : [];
+    const twins = x.itemId ? byId.get(x.itemId)! : null;
     let fileRule = x.fileRule ?? null;
-    if (!fileRule && twins.length > 1) {
-      const other = twins.find((t) => t !== x)!;
+    if (!fileRule && twins?.second) {
+      const other = twins.first === x ? twins.second : twins.first;
       fileRule = { rule: 'X-DUPID', bad: 'id', why: `같은 항목 ID(${x.itemId})가 ${other.r ?? '—'}행에도 있음 — 행 복사?` };
     }
     if (x.kind === 'code') {
@@ -349,13 +383,16 @@ export function classifyDictRows(rows: readonly DictRowInput[], ctx: DictBatchCt
   let n = rows.reduce((m, x) => Math.max(m, x.n), 0);
   for (const b of ctx.baseline ?? []) {
     if (seen.has(b.itemId)) continue;
-    out.push({ ...classifyBase({ kind: 'term', n: ++n, r: null, values: b.values, itemId: b.itemId, itemVer: b.ver }), st: 'missing', why: '기준본에 있었는데 파일에 없음', values: { ...b.values } });
+    out.push({
+      ...classifyBase({ kind: 'term', n: ++n, r: null, values: b.values, itemId: b.itemId, itemVer: b.ver }), curVer: b.curVer ?? b.ver, st: 'missing', why: '기준본에 있었는데 파일에 없음',
+      values: { ...b.values },
+    });
   }
   return out;
 }
 const classifyBase = (x: DictRowInput): DictRowJudgement => ({
-  n: x.n, r: x.r, itemId: x.itemId ?? x.cur?.id ?? null, itemVer: x.itemVer ?? null, st: 'new', rule: null, bad: null, why: '', probs: null, doc: null, warn: null, word: null,
-  old: null, three: null, cands: null, values: x.values,
+  n: x.n, r: x.r, itemId: x.itemId ?? x.cur?.id ?? null, itemVer: x.itemVer ?? null, curVer: x.cur?.ver ?? null, st: 'new', rule: null, bad: null, why: '', probs: null, doc: null,
+  waitDoc: null, parts: null, warn: null, word: null, old: null, three: null, cands: null, values: x.values,
 });
 
 /* ---------- 집계 · 신청 계획 · 결재 항목 ---------- */
@@ -372,6 +409,10 @@ export interface DictPlanRow {
   st: DictRowStateR;
   itemId: string | null;
   itemVer: number | null;
+  /** 신청 기대 버전(판정 DictRowJudgement.curVer — 기준본 버전 itemVer가 아니다, TP3101-03). 변경 · 미사용 항목의 ver */
+  curVer: number | null;
+  /** 용어: 판정에 쓴 분해(DictRowJudgement.parts) — 결재 항목 parts */
+  parts?: readonly string[] | null;
   values: DictRowValuesR;
   choice: 'keep' | 'file' | 'unuse' | null;
   pick: number | null;
@@ -427,31 +468,41 @@ export interface DictBatchItem {
   /** 미사용 사유 */
   why?: string;
   vals?: Array<{ v: string; nm: string; ord: number }>;
+  /** 용어: 판정에 쓴 분해(TP3101-02 — 결재 재검사 checkItem이 같은 분해로 판정, 결재 항목 parts와 같은 칸) */
+  parts?: string[];
   /** 이 항목이 된 파일 행 */
   rows: number[];
 }
+/**
+ * 결재 항목(목업 buildItems 916줄) — 묶음 하나 = 결재 문서 하나(batch_part 0). 그 문서 안에서 단어 · 도메인 · 용어는 행 하나 = 항목 하나,
+ * 코드값은 코드 그룹 하나 = 항목 하나(목업 957 ‘결재 항목 n건 — 코드 그룹 하나가 결재 항목 하나’ — TP3101-04). 변경 · 미사용의 ver = 현재 버전(curVer, TP3101-03).
+ */
 export function dictBatchItems(kind: DictBatchKindR, p: DictBatchPlan, codeIds: Readonly<Record<string, { id: string; ver: number }>> = {}): DictBatchItem[] {
-  const rn = (x: DictPlanRow) => (x.r == null ? [] : [x.r]);
   if (kind === 'code') {
-    const groups = new Map<string, DictPlanRow[]>();
+    // 그룹 항목에 제자리 추가(TP3101-05 — 한 그룹에 10만 행이 몰려도 배열을 복사하지 않는다)
+    const groups = new Map<string, DictBatchItem>();
     for (const x of p.sub) {
       const g = (x.values.grp ?? '').trim();
-      groups.set(g, [...(groups.get(g) ?? []), x]);
+      let it = groups.get(g);
+      if (!it) {
+        const id = codeIds[g];
+        it = { key: `code:${g}`, kind, op: id ? 'change' : 'add', name: g, vals: [], rows: [] };
+        if (id) Object.assign(it, { id: id.id, ver: id.ver });
+        groups.set(g, it);
+      }
+      it.vals!.push({ v: x.values.v ?? '', nm: x.values.nm ?? '', ord: Number(x.values.ord ?? 0) || 0 });
+      if (x.r != null) it.rows.push(x.r);
     }
-    return [...groups].map(([g, rs]) => {
-      const id = codeIds[g];
-      const it: DictBatchItem = { key: `code:${g}`, kind, op: id ? 'change' : 'add', name: g, vals: rs.map((x) => ({ v: x.values.v ?? '', nm: x.values.nm ?? '', ord: Number(x.values.ord ?? 0) || 0 })), rows: rs.flatMap(rn) };
-      if (id) Object.assign(it, { id: id.id, ver: id.ver });
-      return it;
-    });
+    return [...groups.values()];
   }
   const one = (x: DictPlanRow, op: DictItemOp): DictBatchItem => {
     const v = x.values;
-    const it: DictBatchItem = { key: `r${x.r ?? `n${x.n}`}`, kind, op, name: (v.name ?? '').trim(), rows: rn(x) };
-    if (op !== 'add' && x.itemId) Object.assign(it, { id: x.itemId, ver: x.itemVer ?? undefined });
+    const it: DictBatchItem = { key: `r${x.r ?? `n${x.n}`}`, kind, op, name: (v.name ?? '').trim(), rows: x.r == null ? [] : [x.r] };
+    if (op !== 'add' && x.itemId) Object.assign(it, { id: x.itemId, ver: x.curVer ?? undefined });
     if (v.abbr) it.abbr = v.abbr;
     if (kind === 'word' && v.eng) it.eng = v.eng;
     if (kind === 'term' && v.dom) it.dom = v.dom;
+    if (kind === 'term' && x.parts?.length && op !== 'retire') it.parts = [...x.parts];
     if (v.desc) it.desc = v.desc;
     return it;
   };
