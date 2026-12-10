@@ -1324,7 +1324,7 @@
           "dictionary"
         ],
         "summary": "영구 삭제",
-        "description": "삭제 보관(V0 — 폐기 + 반영된 삭제 항목, rules dictLifeOf) 항목을 지운다. 한 트랜잭션: 항목 잠금 → 상태 · 진행 중 신청 · 참조를 다시 확인(rules purgeBlock) → 이름 확인 → 사전 행 삭제 · 재진단 결과 삭제 → 영구 삭제 로그 → 감사(domain dictPurgeAudit) → outbox dict.applied(업무 키 dict.purged:<종류>:<id>, 본문 rediag — domain dictRediagOutbox). 단어 · 도메인 · 코드는 참조가 남으면 막고, 용어 · 엔터티 용어는 막지 않는다(FB-4 — 작업본은 연결 끊김, 확정본은 그대로). 결재 기록은 지우지 않는다. 지운 id는 다시 쓰지 않는다.",
+        "description": "삭제 보관(V0 — 폐기 + 반영된 삭제 항목, rules dictLifeOf) 항목을 지운다. 한 트랜잭션: 결재 반영이 쓰는 사전 업무 잠금을 같은 순서로(권고 잠금 → 사전 행 FOR UPDATE — API lockApply · lockPlan의 순서) 잡은 뒤 참조를 센다 — 사전 안 참조(단어 배열 · 도메인 · 코드)를 새로 만드는 반영은 이 잠금에서 기다린다. 모델이 지운 항목을 가리키게 되면 연결 끊김으로 보인다(FB-4). 그다음 상태 · 진행 중 신청 · 참조를 다시 확인(rules purgeBlock) → 이름 확인 → 사전 행 삭제 · 재진단 결과 삭제 → 영구 삭제 로그 → 감사(domain dictPurgeAudit) → outbox dict.applied(업무 키 dict.purged:<종류>:<id>, 본문 rediag — domain dictRediagOutbox). 단어 · 도메인 · 코드는 참조가 남으면 막고, 용어 · 엔터티 용어는 막지 않는다(FB-4 — 작업본은 연결 끊김, 확정본은 그대로). 결재 기록은 지우지 않는다. 지운 id는 다시 쓰지 않는다.",
         "x-perm": "dict.purge",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -1627,7 +1627,7 @@
           "dictionary"
         ],
         "summary": "연관 항목 · 재검토 사유",
-        "description": "단어 → 그 단어를 쓰는 용어 · 도메인 → 그 도메인의 용어 · 코드 → 같은 도메인의 코드 용어 · 용어 → 구성 단어 · 도메인(@neodb/rules dictRelated). 재검토가 먼저, 200건까지 싣고 total · bad는 전부 센다. 저장된 결과가 지금 사전 세대면 그대로, 아니면 새로 계산한다.",
+        "description": "단어 → 그 단어를 쓰는 용어 · 도메인 → 그 도메인의 용어 · 코드 → 같은 도메인의 코드 용어 · 용어 → 구성 단어 · 도메인(@neodb/rules dictRelated). 재검토가 먼저, 200건까지 싣고 total · bad는 전부 센다. 저장된 결과가 지금 사전 세대면 그대로, 아니면 새로 계산한다(읽기 · 저장 규칙은 dictionaryRediagnose와 같다).",
         "x-perm": "dict.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -1786,7 +1786,7 @@
           "dictionary"
         ],
         "summary": "재진단",
-        "description": "저장된 결과를 쓰지 않고 다시 계산해 저장한다(@neodb/db saveItemDiag). 단어 → 그 단어를 쓰는 용어 · 도메인 → 그 도메인의 용어 · 코드 → 같은 도메인의 코드 용어 · 용어 → 구성 단어 · 도메인(@neodb/rules dictRelated). 재검토가 먼저, 200건까지 싣고 total · bad는 전부 센다. 몇 번 불러도 같다 — 사전 · 모델은 바꾸지 않으므로 잠금 · 멱등 키 · 감사가 없다.",
+        "description": "저장된 결과를 쓰지 않고 다시 계산해 저장한다. 입력과 사전 세대를 같은 스냅샷에서 읽고(@neodb/db readRediagInput), 저장할 때 대상이 있고 세대가 그대로일 때만 쓴다(saveItemDiag — 아니면 false). 세대가 바뀌었으면 읽기부터 다시 하고(세 번까지, 그래도 바뀌면 마지막 계산을 저장 없이 돌려준다), 대상이 없어졌으면 404. 단어 → 그 단어를 쓰는 용어 · 도메인 → 그 도메인의 용어 · 코드 → 같은 도메인의 코드 용어 · 용어 → 구성 단어 · 도메인(@neodb/rules dictRelated). 재검토가 먼저, 200건까지 싣고 total · bad는 전부 센다. 몇 번 불러도 같다 — 사전 · 모델은 바꾸지 않으므로 잠금 · 멱등 키 · 감사가 없다.",
         "x-perm": "dict.view",
         "x-errors": [
           "AUTH_REQUIRED",

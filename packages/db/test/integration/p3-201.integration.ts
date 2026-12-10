@@ -3,10 +3,10 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type { Pool } from 'pg';
-import { goneTermNames, judgeDictOf, publishSummary, publishTargetHash } from '@neodb/rules';
+import { candState, goneTermNames, judgeDictOf, publishSummary, publishTargetHash } from '@neodb/rules';
 import { startRolePg, type RolePg } from '../../../../apps/api/test/integration/pg.js';
 import {
-  createDb, dictChangePublishOffset, listDictChanges, publishDict, readCandWords, readItemDiag, readJudgeDictRows, readJudgeGens, readPublishState, readUnpublished, saveItemDiag,
+  createDb, dictChangePublishOffset, listDictChanges, publishDict, readCandWords, readItemDiag, readJudgeDictRows, readJudgeGens, readPublishState, readRediagInput, readUnpublished, saveItemDiag,
   type Db, type DictChangeFilterDb,
 } from '../../src/index.js';
 import { ensureArea } from './snapshot-fixture.js';
@@ -85,6 +85,27 @@ describe('0029 후보 큐 · 공표', () => {
       expect(await readCandWords(app.db)).toEqual(['수령자']);
       expect(await pgErr(set("closed = 'rejected', closed_why = '중복', closed_by = 'lee', closed_at = now()"))).toBe('ok');
       expect(await readCandWords(app.db)).toEqual([]);
+    });
+
+    it('판정에 줄 후보 단어는 candState가 대기 · 신청 전환인 것만 — 등록이 끝난 후보는 빠진다', async () => {
+      const gen = (await readJudgeGens(app.db)).dict;
+      const cases = [['결재중', 'da', 'pending'], ['최종중', 'final', 'pending'], ['항목반려', 'da', 'rejected'], ['반영됨', 'done', 'applied'], ['끝났지만반려', 'done', 'rejected'], ['회수됨', 'withdrawn', 'pending'], ['연결없음', null, null]] as const;
+      for (const [i, [name, step, status]] of cases.entries()) {
+        const id = step ? `CW-${i}` : null;
+        if (id) {
+          await q("insert into appr.documents (id, type, line, req, key, why, step, done_at) values ($1, 'dict', '{da}', 'kim', $2, '사유', $3, case when $3::text in ('da', 'biz', 'final') then null else now() end)", [id, `dict:${id}`, step]);
+          await q("insert into appr.doc_items (doc_id, key, seq, kind, op, name, status, reject_why) values ($1, 'a', 1, 'word', 'add', $2, $3, $4)", [id, name, status, status === 'rejected' ? '중복' : null]);
+        }
+        await q("insert into dict.candidates (kind, name, name_key, created_by, doc_id, doc_item_key) values ('word', $1, $1, 'kim', $2, $3)", [name, id, id && 'a']);
+      }
+      const want = cases.filter(([, step, itemStatus]) => ['open', 'converting'].includes(candState({ closed: null, doc: step ? { step, itemStatus } : null }))).map((c) => c[0] as string);
+      expect(want).toEqual(['결재중', '최종중', '항목반려', '끝났지만반려', '회수됨', '연결없음']);
+      expect((await readCandWords(app.db)).sort()).toEqual([...want].sort());
+      // D-109 2 — 후보 등록은 판정 세대를 올리지 않는다
+      expect((await readJudgeGens(app.db)).dict).toBe(gen);
+      // 뒤 시험(공표 대상)에 섞이지 않게
+      await q("update dict.candidates set doc_id = null, doc_item_key = null where doc_id like 'CW-%'");
+      await q("delete from appr.documents where id like 'CW-%'", [], owner);
     });
 
     it('[MD-42] 영역을 영구 삭제해도 발생 위치 기록은 남는다(영역만 빔) · 후보는 앱 계정이 지울 수 없다', async () => {
@@ -177,6 +198,18 @@ describe('0029 후보 큐 · 공표', () => {
       expect(pages.flatMap((p) => p.publishRows.map((x) => x.round))).toEqual([2, 1]);
     });
 
+    it('차수 자리 — 먼저 시작해 시각이 이른 공표가 뒤 차수를 받아도 목록 순서(시각)와 같다', async () => {
+      const f = { ...F, act: 'publish' as const };
+      const back = `insert into dict.publications (round, at, by, by_name, why, changes, items, adds, chgs, rets, target_hash) values (3, (select min(at) - interval '1 hour' from dict.publications), 'lee', 'x', 'x', 1, 1, 0, 1, 0, '${H}')`;
+      await expect(app.db.transaction(async (tx) => {
+        await tx.execute(back);
+        const rows = (await listDictChanges(tx, f)).publishRows;
+        expect(rows.map((p) => p.round)).toEqual([2, 1, 3]);
+        for (const p of rows) expect(await dictChangePublishOffset(tx, f, p.round), String(p.round)).toBe(p.pos);
+        throw new Error('rollback');
+      })).rejects.toThrow('rollback');
+    });
+
     it('차수가 있는 자리(?pub=) — 걸러진 목록에서 몇 번째 줄인가, 없으면 null', async () => {
       expect(await dictChangePublishOffset(app.db, { ...F, act: 'publish' }, 1)).toBe(1);
       expect(await dictChangePublishOffset(app.db, { ...F, act: 'publish' }, 2)).toBe(0);
@@ -207,12 +240,66 @@ describe('0029 후보 큐 · 공표', () => {
       expect(await publish(2)).toMatchObject({ ok: true, round: 3 });
     });
 
-    it('[MD-35] 재진단 결과 — 늦게 끝난 옛 계산이 새 결과를 덮지 않는다', async () => {
-      const d = (dictGen: number, bad: number) => saveItemDiag(app.db, { kind: 'word', itemId: 'W-O1', dictGen, total: 3, bad, rows: [{ relation: '구성 단어' }] });
-      expect([await d(5, 1), await d(4, 2), await d(5, 0)]).toEqual([true, false, true]);
-      expect(await readItemDiag(app.db, 'word', 'W-O1')).toMatchObject({ dictGen: 5, total: 3, bad: 0, rows: [{ relation: '구성 단어' }] });
-      expect(await readItemDiag(app.db, 'word', 'none')).toBeNull();
-      expect(await pgErr(saveItemDiag(app.db, { kind: 'word', itemId: 'W', dictGen: 1, total: 1, bad: 2, rows: [] }))).toBe('23514 item_diags_counts_ck');
+    it('[MD-24] 영구 삭제한 id는 id를 바꾸는 수정으로도, 삭제와 동시에 들어온 추가로도 다시 쓰지 못한다', async () => {
+      await word('W-P1', '지울단어');
+      await word('W-P2', '남는단어');
+      const log = (id: string) => `insert into dict.purge_log (kind, item_id, name, ver, who, who_name, why) values ('word', '${id}', '지울단어', 1, 'lee', '이데이터', '정리')`;
+      // 두 접속 — 지우는 쪽이 커밋하기 전에 넣기가 시작된다(고유 색인에서 기다린다)
+      const c = await app.pool.connect();
+      let insert: Promise<string>;
+      try {
+        await c.query('begin');
+        await c.query("delete from dict.words where id = 'W-P1'");
+        await c.query(log('W-P1'));
+        insert = pgErr(app.pool.query("insert into dict.words (id, src, name, abbr, chosung) values ('W-P1', 'org', '새단어', 'NW', 'ㅅ')"));
+        await expect.poll(async () => (await q("select 1 from pg_stat_activity where wait_event_type = 'Lock' and query like 'insert into dict.words%'")).length, { timeout: 10_000 }).toBe(1);
+        await c.query('commit');
+      } finally { c.release(); }
+      expect(await insert).toBe('23514 dict_purged_id');
+      expect(await pgErr(q("update dict.words set id = 'W-P1' where id = 'W-P2'"))).toBe('23514 dict_purged_id');
+      expect(await pgErr(q("update dict.words set id = 'W-P3' where id = 'W-P2'"))).toBe('ok');
+      expect(await q("select id from dict.words where id like 'W-P%'")).toEqual([{ id: 'W-P3' }]);
+    });
+
+    it('[MD-35] 재진단 — 입력과 세대를 같은 스냅샷에서 읽고, 세대가 그대로이고 대상이 있을 때만 저장한다', async () => {
+      const names = async (tx: Parameters<Parameters<typeof readRediagInput>[2]>[0]) => (await tx.execute<{ name: string }>("select name from dict.words where id = 'W-O1'")).rows[0]!.name;
+      const gen = async () => (await readJudgeGens(app.db)).dict;
+      const save = (dictGen: number, bad: number, itemId = 'W-O1') => saveItemDiag(app.db, { kind: 'word', itemId, dictGen, total: 3, bad, rows: [{ relation: '구성 단어' }] });
+      // 읽는 도중 다른 접속이 사전을 고쳐도 세대 · 입력 모두 고치기 전 것
+      const g0 = await gen();
+      const r = await readRediagInput(app.db, { kind: 'word', itemId: 'W-O1' }, async (tx) => {
+        await q("update dict.words set name = '고객님' where id = 'W-O1'");
+        return names(tx);
+      });
+      expect(r).toEqual({ dictGen: g0, input: '고객' });
+      expect(await gen()).toBe(g0 + 1);
+      expect(await save(r!.dictGen, 1)).toBe(false);
+      expect(await readItemDiag(app.db, 'word', 'W-O1')).toBeNull();
+      const again = await readRediagInput(app.db, { kind: 'word', itemId: 'W-O1' }, names);
+      expect(again).toEqual({ dictGen: g0 + 1, input: '고객님' });
+      expect([await save(again!.dictGen, 1), await save(again!.dictGen, 0), await save(again!.dictGen + 1, 2)]).toEqual([true, true, false]);
+      expect(await readItemDiag(app.db, 'word', 'W-O1')).toMatchObject({ dictGen: g0 + 1, total: 3, bad: 0, rows: [{ relation: '구성 단어' }] });
+      // 대상이 없으면 읽지도 저장하지도 않는다(영구 삭제 뒤 남는 결과 없음)
+      expect(await readRediagInput(app.db, { kind: 'word', itemId: 'W-P1' }, names)).toBeNull();
+      expect(await save(await gen(), 0, 'W-P1')).toBe(false);
+      expect(await readItemDiag(app.db, 'word', 'W-P1')).toBeNull();
+      expect(await pgErr(saveItemDiag(app.db, { kind: 'word', itemId: 'W-O1', dictGen: await gen(), total: 1, bad: 2, rows: [] }))).toBe('23514 item_diags_counts_ck');
+    });
+
+    it('[MD-35] 영구 삭제와 겹친 재진단 저장은 삭제를 기다렸다가 저장하지 않는다', async () => {
+      await word('W-P4', '겹침단어');
+      const dictGen = (await readJudgeGens(app.db)).dict;
+      const c = await app.pool.connect();
+      let saved: Promise<boolean>;
+      try {
+        await c.query('begin');
+        await c.query("delete from dict.words where id = 'W-P4'");
+        saved = saveItemDiag(app.db, { kind: 'word', itemId: 'W-P4', dictGen, total: 0, bad: 0, rows: [] });
+        await expect.poll(async () => (await q("select 1 from pg_stat_activity where wait_event_type = 'Lock' and query like '%for key share%'")).length, { timeout: 10_000 }).toBe(1);
+        await c.query('commit');
+      } finally { c.release(); }
+      expect(await saved).toBe(false);
+      expect(await readItemDiag(app.db, 'word', 'W-P4')).toBeNull();
     });
   });
 });

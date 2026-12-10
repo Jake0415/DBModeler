@@ -3,7 +3,7 @@
   "info": {
     "title": "NeoDB API — 후보 큐 계약 조각(T-P3-201)",
     "version": "0.0.0",
-    "description": "모델링 중 등록한 단어 · 용어 후보(MD-42)와 DA의 처리(MD-43 · SC-14). 후보는 (종류, 정규화한 이름)마다 하나이고 상태는 연결된 결재 문서를 따른다(@neodb/rules candState). 채택은 사전 신청이다 — 화면 /dictionary?cand=<후보>에서 approvalsCreate(candLinks)로 낸다. ‘보류’ 상태는 없다(처리하지 않으면 대기). 서버 T-P3-202 · 화면 T-P3-203."
+    "description": "모델링 중 등록한 단어 · 용어 후보(MD-42)와 DA의 처리(MD-43 · SC-14). 후보는 (종류, 정규화한 이름)마다 하나이고 상태는 연결된 결재 문서를 따른다(@neodb/rules candState). 채택은 사전 신청이다 — 화면 /dictionary?cand=<후보>에서 approvalsCreate(candLinks — cand.decide)로 낸다. 후보의 등록 · 처리는 사전 판정 세대를 올리지 않는다 — 표준 맞추기의 후보 표시는 다음 판정 때 바뀐다(D-109 2). ‘보류’ 상태는 없다(처리하지 않으면 대기). 서버 T-P3-202 · 화면 T-P3-203."
   },
   "paths": {
     "/api/v1/candidates": {
@@ -482,7 +482,7 @@
           "candidates"
         ],
         "summary": "후보 상세",
-        "description": "발생 위치 · 요청자 · 같은 이름의 진행 중 신청 · DA가 닫은 처리. 조회 범위 밖 시스템의 발생 위치는 areaId · areaName · systemName이 null(화면 ‘다른 시스템 › 엔터티’ — BH-candidates-019, rules candPlaceView).",
+        "description": "발생 위치 · 요청자 · 같은 이름의 진행 중 신청 · DA가 닫은 처리. 조회 범위 밖 시스템의 발생 위치는 areaId · areaName · systemName · ver · entId · attrId가 null이고 이름만 온다(화면 ‘다른 시스템 › 엔터티’ — BH-candidates-019, rules candPlaceView).",
         "x-perm": "dict.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -2469,11 +2469,17 @@
             ]
           },
           "ver": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "minimum": 1
           },
           "entId": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "entName": {
             "type": "string"
@@ -2498,7 +2504,7 @@
             "format": "date-time"
           }
         },
-        "description": "areaId가 null이면 열 수 없는 위치(조회 범위 밖 · 지워진 영역)"
+        "description": "areaId가 null이면 열 수 없는 위치(조회 범위 밖 · 지워진 영역) — 그때 areaName · systemName · ver · entId · attrId도 null이고 이름(entName · attrName)만 온다(D-109 3 · rules candPlaceView)"
       },
       "CandidateDetail": {
         "type": "object",
@@ -2625,11 +2631,7 @@
                 ],
                 "properties": {
                   "docId": {
-                    "type": [
-                      "string",
-                      "null"
-                    ],
-                    "description": "볼 수 없는 문서면 null"
+                    "type": "string"
                   },
                   "itemKey": {
                     "type": "string"
@@ -2640,7 +2642,7 @@
                 "type": "null"
               }
             ],
-            "description": "같은 이름을 추가하는 다른 진행 중 신청(없으면 null) — 배너 · [연결]"
+            "description": "같은 이름을 추가하는 다른 진행 중 신청 — 배너 · [연결]. 없거나 호출자가 볼 수 없는 신청이면 null(docId · itemKey를 싣지 않는다)"
           },
           "closed": {
             "oneOf": [
@@ -3075,7 +3077,13 @@
               }
             },
             "maxItems": 100,
-            "description": "이 신청으로 전환하는 후보(/dictionary?cand= — BH-dictionary-200). 신청과 같은 트랜잭션에서 후보를 항목에 잇는다. 권한은 approvalsCreate의 dict.request 그대로(결정은 결재가 한다). 후보가 대기가 아니면 409 CONFLICT_STATE(detail { reason: cand, candId }), 항목이 같은 종류 · 같은 이름의 추가가 아니면(rules candLinkable) 400 VALIDATION_FORMAT(field candLinks) — 화면은 이름을 바꾼 항목의 링크를 빼고 보낸다"
+            "description": "이 신청으로 전환하는 후보(/dictionary?cand= — BH-dictionary-200). 신청과 같은 트랜잭션에서 후보를 항목에 잇는다. 후보 전환은 후보 처리라 비어 있지 않으면 서버가 approvalsCreate의 dict.request에 더해 cand.decide를 다시 검사한다(rules candLinksAllowed — 임시 비밀번호 막음 포함, D-109 1). 아니면 403 FORBIDDEN이고 신청도 만들지 않는다. cand.decide가 없는 사람(모델러)이 ?cand=로 열면 폼만 채워지고, 화면은 candLinks를 빼고 연결 없이 보통 신청을 낸다. 후보가 대기가 아니면 409 CONFLICT_STATE(detail { reason: cand, candId }), 항목이 같은 종류 · 같은 이름의 추가가 아니면(rules candLinkable) 400 VALIDATION_FORMAT(field candLinks) — 화면은 이름을 바꾼 항목의 링크를 빼고 보낸다",
+            "x-perm": "cand.decide",
+            "x-errors": [
+              "FORBIDDEN",
+              "CONFLICT_STATE",
+              "VALIDATION_FORMAT"
+            ]
           }
         },
         "x-adds-to": [

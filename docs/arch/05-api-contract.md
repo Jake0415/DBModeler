@@ -187,11 +187,11 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 | `dictionaryExportChanges` | `GET /api/v1/dictionary/changes/export` | dict.view | CSV + 감사 |
 
 - **구현 전까지**: 두 조각은 서버 문서에 아직 없다(§4-4와 같은 방식). 이미 있는 요청 · 응답에 더할 칸은 `x-adds-to`(신청 `candLinks`, 변경 내역 `publishRows · page · focus · use`, 사전 항목 `life`) — 202가 그 조각과 앱 문서에 함께 옮긴다.
-- **후보 상태는 저장하지 않는다**: DA가 닫은 처리(`closed`)와 연결된 결재 문서 항목의 단계에서 rules `candState`가 계산한다. 채택 = 사전 신청(`approvalsCreate` + `candLinks`)이라 결재 흐름이 하나다.
+- **후보 상태는 저장하지 않는다**: DA가 닫은 처리(`closed`)와 연결된 결재 문서 항목의 단계에서 rules `candState`가 계산한다. 채택 = 사전 신청(`approvalsCreate` + `candLinks`)이라 결재 흐름이 하나다. `candLinks`가 있으면 서버가 cand.decide를 다시 검사한다(403 — rules `candLinksAllowed`). 모델러의 `?cand=` 신청은 연결 없이 낸다(D-109). 후보 변화는 판정 세대를 올리지 않는다. 범위 밖 발생 위치는 이름만, 볼 수 없는 신청은 번호 · 항목 키를 싣지 않는다.
 - **공표는 고정된다**: 차수는 1부터 빈틈없이 오르고, 고치기 · 지우기 · 나중에 끼워 넣기 · 빈 공표를 DB 트리거가 막는다(0029). 되돌리지 않고 다음 공표로만 갱신한다. 기관 항목의 제정차수만 바꾸고 판정 세대는 올리지 않는다.
-- **삭제 보관**은 사전 상태 값이 아니라 ‘폐기 행 + 반영된 삭제 항목’이다(rules `dictLifeOf` — §4-4 연결 끊김과 같은 원천). 영구 삭제한 id는 다시 쓰지 못한다(DB 트리거) — 새 id를 뽑을 때 `dict.purge_log`의 번호까지 센다.
+- **삭제 보관**은 사전 상태 값이 아니라 ‘폐기 행 + 반영된 삭제 항목’이다(rules `dictLifeOf` — §4-4 연결 끊김과 같은 원천). 영구 삭제한 id는 다시 쓰지 못한다(DB 트리거) — 새 id를 뽑을 때 `dict.purge_log`의 번호까지 센다. 영구 삭제는 결재 반영과 같은 순서로 사전 업무 잠금(권고 잠금 → 사전 행 FOR UPDATE)을 잡은 뒤 참조를 센다.
 - **알림**은 새 outbox 토픽 없이 업무 트랜잭션에서 바로 쓴다(rules `cand…Notices` · `dictPublishedNotices` → `finishNotices` → db `writeNotifications`).
-- **재진단**은 `dict.applied` 본문의 `rediag`(바뀐 항목)로 worker가 다시 계산해 `dict.item_diags`에 둔다.
+- **재진단**은 `dict.applied` 본문의 `rediag`(바뀐 항목)로 worker가 다시 계산해 `dict.item_diags`에 둔다. 입력과 세대를 같은 스냅샷에서 읽고(db `readRediagInput`), 대상이 있고 세대가 그대로일 때만 저장한다(`saveItemDiag`).
 
 ## 5. 생성기 선택 — `@hey-api/openapi-ts` **0.99.0**(정확한 판, 루트 devDependencies)
 

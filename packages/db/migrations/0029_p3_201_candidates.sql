@@ -175,20 +175,21 @@ CREATE TRIGGER publication_items_fixed BEFORE UPDATE OR DELETE ON dict.publicati
 CREATE TRIGGER purge_log_fixed BEFORE UPDATE OR DELETE ON dict.purge_log FOR EACH ROW EXECUTE FUNCTION dict.fixed_row();--> statement-breakpoint
 
 -- ② 영구 삭제한 id는 다시 쓰지 않는다 — 새 항목이 옛 결재 기록(이력 · 연결 끊김 판정)과 섞이지 않게. TG_ARGV[0] = 종류
+--    AFTER인 까닭: 같은 id를 지우는 트랜잭션과 겹치면 고유 색인에서 기다린 뒤에 넣어진다. BEFORE는 기다리기 전 스냅샷이라 그 로그를 못 본다. id를 바꾸는 UPDATE도 본다
 CREATE FUNCTION dict.purged_id_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
   SET search_path = pg_catalog, dict AS $$
 BEGIN
   IF EXISTS (SELECT 1 FROM dict.purge_log p WHERE p.kind = TG_ARGV[0] AND p.item_id = NEW.id) THEN
     RAISE EXCEPTION '영구 삭제한 항목의 id는 다시 쓸 수 없습니다: %', NEW.id USING ERRCODE = 'check_violation', CONSTRAINT = 'dict_purged_id';
   END IF;
-  RETURN NEW;
+  RETURN NULL;
 END
 $$;--> statement-breakpoint
-CREATE TRIGGER purged_id_guard BEFORE INSERT ON dict.words FOR EACH ROW EXECUTE FUNCTION dict.purged_id_guard('word');--> statement-breakpoint
-CREATE TRIGGER purged_id_guard BEFORE INSERT ON dict.domains FOR EACH ROW EXECUTE FUNCTION dict.purged_id_guard('domain');--> statement-breakpoint
-CREATE TRIGGER purged_id_guard BEFORE INSERT ON dict.terms FOR EACH ROW EXECUTE FUNCTION dict.purged_id_guard('term');--> statement-breakpoint
-CREATE TRIGGER purged_id_guard BEFORE INSERT ON dict.entity_terms FOR EACH ROW EXECUTE FUNCTION dict.purged_id_guard('entity-term');--> statement-breakpoint
-CREATE TRIGGER purged_id_guard BEFORE INSERT ON dict.codes FOR EACH ROW EXECUTE FUNCTION dict.purged_id_guard('code');--> statement-breakpoint
+CREATE TRIGGER purged_id_guard AFTER INSERT OR UPDATE OF id ON dict.words FOR EACH ROW EXECUTE FUNCTION dict.purged_id_guard('word');--> statement-breakpoint
+CREATE TRIGGER purged_id_guard AFTER INSERT OR UPDATE OF id ON dict.domains FOR EACH ROW EXECUTE FUNCTION dict.purged_id_guard('domain');--> statement-breakpoint
+CREATE TRIGGER purged_id_guard AFTER INSERT OR UPDATE OF id ON dict.terms FOR EACH ROW EXECUTE FUNCTION dict.purged_id_guard('term');--> statement-breakpoint
+CREATE TRIGGER purged_id_guard AFTER INSERT OR UPDATE OF id ON dict.entity_terms FOR EACH ROW EXECUTE FUNCTION dict.purged_id_guard('entity-term');--> statement-breakpoint
+CREATE TRIGGER purged_id_guard AFTER INSERT OR UPDATE OF id ON dict.codes FOR EACH ROW EXECUTE FUNCTION dict.purged_id_guard('code');--> statement-breakpoint
 
 -- ③ 판정 세대 — 제정차수(enact_round)만 바뀐 수정은 세대를 올리지 않는다. 공표가 실린 항목의 차수를 한꺼번에 바꾸면 모든 모델이 다시 판정되고
 --    엑셀 검증 · 표준 맞추기 미리보기가 무효가 되던 것을 막는다(차수는 판정에 쓰지 않는다). 그 밖의 수정(값이 그대로인 수정 포함)은 0013과 같다

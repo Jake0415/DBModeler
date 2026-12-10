@@ -1,6 +1,7 @@
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, or, ne, sql } from 'drizzle-orm';
 import type { DbTx } from './audit.js';
 import type { Db } from './index.js';
+import { readJudgeGens } from './judge-store.js';
 import { docItems, documents } from './schema-appr.js';
 import { candidates } from './schema-candidates.js';
 import { codes, domains, entityTerms, terms, words } from './schema-dict.js';
@@ -77,18 +78,47 @@ export async function publishDict(tx: DbTx, x: PublishInput): Promise<PublishOut
   return { ok: true, round, at: p!.at.toISOString(), summary };
 }
 
-/** 판정 입력의 후보 대기열 단어(@neodb/rules JudgeDictRows.cands) — DA가 닫지 않은 단어 후보 */
+/**
+ * 판정 입력의 후보 대기열 단어(@neodb/rules JudgeDictRows.cands) — @neodb/rules candState가 대기 · 신청 전환인 단어 후보(닫힘 · 등록 완료 제외).
+ * 후보 변화는 사전 세대를 올리지 않는다(D-109 2) — 다음 판정 때 반영된다.
+ */
 export async function readCandWords(db: Q): Promise<string[]> {
-  return (await db.select({ name: candidates.name }).from(candidates).where(and(eq(candidates.kind, 'word'), isNull(candidates.closed))).orderBy(candidates.name)).map((r) => r.name);
+  const rows = await db.select({ name: candidates.name }).from(candidates)
+    .leftJoin(documents, eq(documents.id, candidates.docId))
+    .leftJoin(docItems, and(eq(docItems.docId, candidates.docId), eq(docItems.key, candidates.docItemKey)))
+    .where(and(eq(candidates.kind, 'word'), isNull(candidates.closed), or(isNull(candidates.docId), ne(documents.step, 'done'), ne(docItems.status, 'applied'))))
+    .orderBy(candidates.name);
+  return rows.map((r) => r.name);
 }
 
 export interface ItemDiag { kind: DictKindDb; itemId: string; dictGen: number; total: number; bad: number; rows: Array<Record<string, unknown>> }
-/** 재진단 결과 저장 — 더 새로운 사전 세대로 계산한 결과가 이미 있으면 그대로 두고 false */
-export async function saveItemDiag(db: Q, d: ItemDiag): Promise<boolean> {
-  const set = { dictGen: d.dictGen, total: d.total, bad: d.bad, rows: d.rows, at: sql`now()` };
-  const r = await db.insert(itemDiags).values({ kind: d.kind, itemId: d.itemId, ...set })
-    .onConflictDoUpdate({ target: [itemDiags.kind, itemDiags.itemId], set, setWhere: sql`${itemDiags.dictGen} <= ${d.dictGen}` }).returning({ id: itemDiags.itemId });
-  return r.length > 0;
+/**
+ * 재진단 입력 읽기 — 사전 세대와 입력(read)을 같은 스냅샷(REPEATABLE READ · 읽기 전용)에서 읽는다. 대상이 사전에 없으면 null(read를 부르지 않는다).
+ * 돌려준 dictGen을 그대로 saveItemDiag에 넘긴다 — 세대를 따로 읽으면 옛 입력의 결과가 새 세대로 저장된다.
+ */
+export async function readRediagInput<T>(db: Db, x: { kind: DictKindDb; itemId: string }, read: (tx: DbTx) => Promise<T>): Promise<{ dictGen: number; input: T } | null> {
+  return db.transaction(async (tx) => {
+    const t = TABLE[x.kind], dictGen = (await readJudgeGens(tx)).dict;
+    if ((await tx.select({ id: t.id }).from(t).where(eq(t.id, x.itemId))).length === 0) return null;
+    return { dictGen, input: await read(tx) };
+  }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+}
+
+/**
+ * 재진단 결과 저장 — 대상이 사전에 있고 사전 세대가 계산한 때(dictGen) 그대로일 때만. 아니면 아무것도 쓰지 않고 false(부르는 쪽이 readRediagInput부터 다시).
+ * 잠금 순서 = 사전 행(FOR KEY SHARE — 영구 삭제를 기다린다) → 세대(judge_gens_share 0016 — 커밋까지 세대가 오르지 않는다). 사전 반영과 같은 순서라 교착이 없다.
+ * 그 순서를 지키려고 자기 트랜잭션을 연다(여러 건을 한 트랜잭션에 묶지 않는다).
+ */
+export async function saveItemDiag(db: Db, d: ItemDiag): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const t = TABLE[d.kind];
+    if ((await tx.select({ id: t.id }).from(t).where(eq(t.id, d.itemId)).for('key share')).length === 0) return false;
+    const [g] = (await tx.execute<{ gen: string }>(sql`select gen from model.judge_gens_share() where kind = 'dict'`)).rows;
+    if (Number(g?.gen) !== d.dictGen) return false;
+    const set = { dictGen: d.dictGen, total: d.total, bad: d.bad, rows: d.rows, at: sql`now()` };
+    await tx.insert(itemDiags).values({ kind: d.kind, itemId: d.itemId, ...set }).onConflictDoUpdate({ target: [itemDiags.kind, itemDiags.itemId], set });
+    return true;
+  });
 }
 export async function readItemDiag(db: Q, kind: DictKindDb, itemId: string): Promise<(ItemDiag & { at: string }) | null> {
   const [r] = await db.select().from(itemDiags).where(and(eq(itemDiags.kind, kind), eq(itemDiags.itemId, itemId)));

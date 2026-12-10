@@ -83,11 +83,22 @@ export function similarStandard(c: { kind: CandKind; name: string; abbr: string 
   return hits[0]?.e ?? null;
 }
 
-export interface CandPlaceRow { areaId: string | null; areaName: string | null; systemCode: string | null; systemName: string | null; entName: string; attrName: string | null }
-/** 보는 사람에게 주는 발생 위치 — 조회 범위 밖(또는 지워진 영역)이면 영역 · 시스템을 싣지 않는다(화면은 ‘다른 시스템 › 엔터티’ — BH-candidates-019) */
-export function candPlaceView(ctx: RulesCtx, u: Actor, p: CandPlaceRow): Omit<CandPlaceRow, 'systemCode'> {
+/**
+ * 신청에 후보를 이을 수 있는가(approvalsCreate candLinks) — 후보를 신청으로 전환하는 것은 후보 처리라 cand.decide를 다시 검사한다(D-109 1, 임시 비밀번호 막음 포함).
+ * 아니면 403 FORBIDDEN이고 신청도 만들지 않는다. 연결이 없으면 묻지 않는다 — 모델러의 ?cand= 신청은 연결 없이 보통 신청이다.
+ */
+export const candLinksAllowed = (ctx: RulesCtx, u: Actor | undefined, links: readonly unknown[] | undefined): boolean => !links?.length || canUser(ctx, u, 'cand.decide');
+
+export interface CandPlaceRow {
+  areaId: string | null; areaName: string | null; systemCode: string | null; systemName: string | null;
+  ver: number; entId: string; entName: string; attrId: string | null; attrName: string | null;
+}
+export type CandPlaceSeen = Omit<CandPlaceRow, 'systemCode' | 'ver' | 'entId'> & { ver: number | null; entId: string | null };
+/** 보는 사람에게 주는 발생 위치 — 조회 범위 밖(또는 지워진 영역)이면 영역 · 시스템 · 위치 식별자(버전 · 엔터티 · 속성 id)를 싣지 않는다. 이름만 남는다(화면은 ‘다른 시스템 › 엔터티’ — BH-candidates-019 · D-109 3) */
+export function candPlaceView(ctx: RulesCtx, u: Actor, p: CandPlaceRow): CandPlaceSeen {
   const see = !!p.systemCode && canUser(ctx, u, 'model.view', { system: p.systemCode });
-  return { areaId: see ? p.areaId : null, areaName: see ? p.areaName : null, systemName: see ? p.systemName : null, entName: p.entName, attrName: p.attrName };
+  const { systemCode: _, ...all } = p;
+  return see ? all : { ...all, areaId: null, areaName: null, systemName: null, ver: null, entId: null, attrId: null };
 }
 
 type CandRef = { id: string; kind: CandKind; name: string };

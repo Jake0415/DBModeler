@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CAND_STATES, type Actor } from '@neodb/domain';
 import {
-  candConvertNotices, candDecideNotices, candLinkable, candNewPlaces, candPlaceView, candRegisterNotices, candRequesters, candState, candTransition, dictLifeOf, dictPublishedNotices, dictRefBlock, dictRefText, dictRelated,
+  candConvertNotices, candDecideNotices, candLinkable, candLinksAllowed, candNewPlaces, candPlaceView, candRegisterNotices, candRequesters, candState, candTransition, dictLifeOf, dictPublishedNotices, dictRefBlock, dictRefText, dictRelated,
   finishNotices, judgeDictOf, purgeBlock, publishSummary, publishTargetHash, rediagTargets, similarStandard, type DictRelatedInput, type RulesCtx,
 } from '../src/index.js';
 
@@ -69,11 +69,19 @@ describe('후보 상태', () => {
     expect(similarStandard({ kind: 'term', name: '변경사유내용', abbr: '' }, [e('7', '변경사유내역', 'Y', { kind: 'term' })])).toBeNull();
   });
 
+  it('[MD-43] 신청에 후보를 잇는 것(candLinks)은 cand.decide — 모델러 · 멈춘 DA · 임시 비밀번호 DA는 안 되고, 연결이 없으면 묻지 않는다', () => {
+    const one = [{ candId: 'C', itemKey: 'i1' }];
+    expect(candLinksAllowed(ctx, da, one)).toBe(true);
+    for (const u of [actor(), { ...da, status: 'stopped' as const }, { ...da, pwTemp: true }, undefined]) expect(candLinksAllowed(ctx, u, one), JSON.stringify(u)).toBe(false);
+    for (const none of [undefined, []]) expect(candLinksAllowed(ctx, actor(), none)).toBe(true);
+  });
+
   it('발생 위치 — 볼 수 없는 시스템은 영역 · 시스템을 싣지 않는다', () => {
-    const p = { areaId: 'A', areaName: '요구사항', systemCode: 'HR', systemName: '인사시스템', entName: '교재배부', attrName: '수령자명' };
-    expect(candPlaceView(ctx, actor(), p)).toMatchObject({ areaId: 'A', systemName: '인사시스템' });
-    expect(candPlaceView(ctx, actor({ kind: 'out' }), p)).toEqual({ areaId: null, areaName: null, systemName: null, entName: '교재배부', attrName: '수령자명' });
-    expect(candPlaceView(ctx, actor(), { ...p, areaId: null, systemCode: null, systemName: null })).toMatchObject({ areaId: null, systemName: null });
+    const p = { areaId: 'A', areaName: '요구사항', systemCode: 'HR', systemName: '인사시스템', ver: 3, entId: 'e1', entName: '교재배부', attrId: 'a1', attrName: '수령자명' };
+    expect(candPlaceView(ctx, actor(), p)).toEqual({ areaId: 'A', areaName: '요구사항', systemName: '인사시스템', ver: 3, entId: 'e1', entName: '교재배부', attrId: 'a1', attrName: '수령자명' });
+    const hidden = { areaId: null, areaName: null, systemName: null, ver: null, entId: null, entName: '교재배부', attrId: null, attrName: '수령자명' };
+    expect(candPlaceView(ctx, actor({ kind: 'out' }), p)).toEqual(hidden);
+    expect(candPlaceView(ctx, actor(), { ...p, areaId: null, systemCode: null, systemName: null })).toEqual(hidden);
   });
 
   it('[MD-43] 알림 — 등록은 살아 있는 DA(등록한 사람 제외), 처리는 요청자', () => {

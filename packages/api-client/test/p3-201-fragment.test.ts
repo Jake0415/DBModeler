@@ -114,6 +114,24 @@ describe('T-P3-201 계약 조각', () => {
     expect(P.DictRelated!.properties!.items!.maxItems).toBe(DICT_RELATED_MAX);
   });
 
+  it('[MD-43] D-109 — candLinks는 cand.decide를 다시 검사하고(403), 범위 밖 위치 · 볼 수 없는 신청은 식별자를 싣지 않는다', () => {
+    const S = DOCS.candidates.components.schemas, valid = validator(DOCS.candidates);
+    const links = S.ApprovalCreateCandFields!.properties!.candLinks as Json & { description: string };
+    expect(links['x-perm']).toBe('cand.decide');
+    expect(links['x-errors']).toEqual(['FORBIDDEN', 'CONFLICT_STATE', 'VALIDATION_FORMAT']);
+    for (const t of ['403 FORBIDDEN', 'candLinksAllowed', '연결 없이']) expect(links.description).toContain(t);
+    const create = Object.values(load('approvals').paths).flatMap((o) => Object.values(o)).find((o) => o.operationId === 'approvalsCreate')!;
+    expect(create['x-errors']).toEqual(expect.arrayContaining(links['x-errors'] as string[]));
+    const place = { areaId: null, areaName: null, systemName: null, ver: null, entId: null, entName: '산출물', attrId: null, attrName: '수령자명', by: { id: 'kim', name: null }, at: '2026-12-11T00:00:00Z' };
+    expect(valid(S.CandPlace!, place)).toBe(true);
+    const req = S.CandidateDetail!.properties!.openRequest as Json;
+    expect(valid(req, null)).toBe(true);
+    expect(valid(req, { docId: 'REQ-2026-0012', itemKey: 'i1' })).toBe(true);
+    expect(valid(req, { docId: null, itemKey: 'i1' })).not.toBe(true);
+    const ex = bodies(opOf('candidatesGet').op.responses['200']!.content['application/json']!) as Array<{ places: Json[] }>;
+    for (const p of ex.flatMap((x) => x.places)) if (p.areaId === null) expect([p.areaName, p.systemName, p.ver, p.entId, p.attrId]).toEqual([null, null, null, null, null]);
+  });
+
   it('[MD-42] 이미 있는 응답 · 요청에 더할 칸(x-adds-to)은 실제 조각의 스키마를 가리키고, 아직 없는 이름이다', () => {
     const adds = Object.values(DOCS).flatMap((d) => Object.entries(d.components.schemas).filter(([, s]) => Array.isArray(s['x-adds-to'])));
     expect(adds.map(([n]) => n).sort()).toEqual(['ApprovalCreateCandFields', 'DictChangeExtraFields', 'DictChangePageExtraFields', 'DictDetailLifeFields', 'DictSearchLifeFields']);

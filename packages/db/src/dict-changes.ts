@@ -130,7 +130,7 @@ function changeSources(f: DictChangeFilterDb): { from: SQL; where: SQL; pubFrom:
 export async function dictChangePublishOffset(db: Db | DbTx, f: Omit<DictChangeFilterDb, 'offset' | 'limit'>, round: number): Promise<number | null> {
   const { where, pubWhere } = changeSources({ ...f, offset: 0, limit: 1 });
   const r = await db.execute<{ n: string | null }>(sql`select case when exists (select 1 ${pubWhere} and p.round = ${round}) then
-    (select count(*) ${where} and d.done_at > (select at from dict.publications where round = ${round})) + (select count(*) ${pubWhere} and p.round > ${round}) end as n`);
+    (select count(*) ${where} and d.done_at > (select at from dict.publications where round = ${round})) + (select count(*) ${pubWhere} and (p.at, p.round) > (select at, round from dict.publications where round = ${round})) end as n`);
   const n = r.rows[0]?.n;
   return n === null || n === undefined ? null : Number(n);
 }
