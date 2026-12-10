@@ -189,7 +189,7 @@
     // seed sample: the 120-row upload keeps only 3 representative rows (sample: true) — the UI says so instead of pretending 120 were applied
     { id: 'REQ-2026-0016', type: 'dict', title: '엑셀 일괄 — 용어 120건 (요구사항_용어_1차.xlsx)', req: 'kim', step: 'da', n: 120, sample: true, date: '11/16 09:20', cc: [], reason: '요구사항관리 용어 1차 적재(엑셀 가져오기)', kind: 'excel', batch: 'UP-2026-0007', key: 'batch:UP-2026-0007:0', hist: [], sub: { new: 112, chg: 4, pick: 4, conflict: 0, unuse: 0, hold: 0, ex: 8 }, items: [{ k: 'term', name: '요구사항우선순위', abbr: 'DEMND_MATER_PRIOR', dom: '순위N3', act: '추가', row: 2 }, { k: 'term', name: '요구사항완료일자', abbr: 'DEMND_MATER_CMPTN_YMD', dom: '연월일C8', act: '추가', row: 3 }, { k: 'term', id: 'T-0411', name: '산출물명', act: '변경', chg: { 설명: ['산출물의 이름', '산출물의 공식 명칭'] }, row: 4 }] },
     { id: 'REQ-2026-0014', type: 'dict', title: '산출물제출일자 외 1건 등록', req: 'kim', step: 'da', n: 2, date: '11/17 15:02', cc: ['hyun'], reason: '요구사항관리 산출물 제출 관리 기능 추가', hist: [], items: [{ k: 'term', name: '산출물제출일자', abbr: 'DLVRBL_SBMSN_YMD', dom: '연월일C8', desc: '산출물을 발주처에 제출한 날짜', from: '구성 단어: 산출물 · 제출(공통 SBMSN) · 일자' }, { k: 'word', name: '품질검토', abbr: 'QLTRVW', eng: 'quality review', why: '업무 고유 복합어 — 품질 · 검토를 따로 쓰지 않고 감리 산출물의 품질검토를 한 단어로 관리' }] },
-    { id: 'REQ-2026-0013', type: 'dict', title: "엔터티 용어 '산출물기본' 등록", req: 'kim', step: 'da', n: 1, date: '11/17 14:20', cc: [], reason: '산출물 관리 엔터티 추가', hist: [], items: [{ id: 'T-0430', name: '산출물기본', act: '추가' }] },
+    { id: 'REQ-2026-0013', type: 'dict', title: "엔터티 용어 '산출물기본' 등록", req: 'kim', step: 'da', n: 1, date: '11/17 14:20', cc: [], reason: '산출물 관리 엔터티 추가', hist: [], items: [{ id: 'T-0430', name: '산출물기본', act: '추가', ent: 'rq:dlv' }] },   /* TP3019-R3-01: 신청한 엔터티의 식별자(영역:엔터티 id) */
     { id: 'REQ-2026-0012', type: 'dict', title: "단어 '수령자' 등록 (후보 전환)", req: 'lee', step: 'da', n: 1, date: '11/17 11:05', cc: ['kim'], reason: '후보 큐 4건 발생 — 수령자 RCPNT', key: 'cand:수령자', hist: [], items: [{ k: 'word', name: '수령자', abbr: 'RCPNT', eng: 'recipient', act: '추가', from: '후보 · 발생 위치 4곳' }] },
     { id: 'REQ-2026-0011', type: 'model', area: 'risk', ver: 2, title: '요구사항관리 › 리스크 v2 확정', req: 'park', step: 'da', n: 2, date: '11/16 18:02', cc: ['hyun'], reason: '리스크 등급 코드 추가', hist: [] },
     { id: 'REQ-2026-0010', type: 'dict', title: "도메인 '코드C2' 규격 변경", req: 'lee', step: 'final', n: 1, date: '11/16 17:05', cc: [], reason: '2자리 코드 허용 문자 확대', hist: [{ at: '11/16 17:40', who: '김모델', act: 'DA 승인', why: '', step: 'da' }], items: [{ id: 'D-0031', name: '코드C2', act: '변경', chg: { '허용 값': ['[A-Z]{2}', '[A-Z0-9]{2}'] } }] },
@@ -1409,6 +1409,7 @@
       d.dt = today(); if (d.pending === doc.id) delete d.pending;
       d.hist = d.hist || []; d.hist.unshift({ v: 'V' + d.ver, at, act, doc: doc.id, by: ME.name, why: it.why || doc.reason, diff });
       ch.unshift({ at, item: d.name, kind: d.kn, act, ver: 'V' + d.ver, doc: doc.id, by: ME.name, diff: diff.map(x => `${x[0]}: ${x[1] === '' ? '(빈 값)' : x[1]} → ${x[2]}`).join(' · ') + (doc.batch ? `${diff.length ? ' · ' : ''}업로드 ${doc.batch}` : ''), fields: diff, itemId: d.id, firstVer: op === '추가' });
+      if (op === '추가' && (k0 === 'entity' || d.kn === '엔터티 용어')) it.termId = d.id;   /* TP3019-R3-01: 엔터티 용어 신청 항목에 사전에 추가된 용어 id — 엔터티 연결은 이것(항목의 ent)으로만(entReqSettle) · 호출한 쪽이 문서를 저장 */
       applied.push(d.id);
     });
     saveDict(dict); saveChanges(ch);
@@ -1811,22 +1812,28 @@
   /* TP3019-R1-01 (MD-54 · BH-standardize-057): 엔터티 용어 신청이 끝났을 때의 정리 — 모델 열기 · 되살린 뒤 다시 판정(stdRejudge)이 이 함수 하나를 쓴다.
      승인(done) = **승인된 엔터티 용어 id를 먼저 저장(e.term)** 한 뒤 신청 표시(st · reqDoc)를 지운다 — 승인 직후에도 준수(연결) 그대로.
      반려 · 회수(ended) = 미승인 물리명을 비우고 신청 표시를 지운다(미지정 — 다시 맞춘다). → 'done' | 'ended' | null(진행 중 · 문서 없음 · 승인 용어를 확정하지 못함)
-     TP3019-R2-01 (2026-12-10 변경 기록 03-erd-editor): 승인된 용어는 **이름이 아니라 그 문서의 사전 반영 이력**으로 찾는다(entTermOfDoc) — 승인 뒤 용어 이름이 바뀌어도
-     같은 id로 연결되고, 옛 이름으로 새로 등록된 다른 용어(다른 문서가 추가)는 연결되지 않는다. 확정하지 못하면(반영 이력이 없거나 여럿 중 고를 수 없음) 신청 표시를 남긴다 */
-  /* entTermOfDoc(e, doc) → 사전 항목 | null: 그 문서가 사전에 추가한 엔터티 용어(hist { doc: 문서 id, act: '추가' } — applyDictDoc이 남기는 반영 이력) 가운데
-     ① 추가될 때의 이름(이름을 바꿨으면 지난 이름 old[0], 아니면 지금 이름)이 엔터티 이름과 같은 하나 ② 그런 것이 없고 문서가 반려 항목 없이 엔터티 용어 하나만 추가했으면 그 하나 ③ 그 밖에는 null */
-  window.entTermOfDoc = (e, doc) => { if (!e || !doc) return null;
-    const C = getDict().filter(x => x.kn === '엔터티 용어' && (x.hist || []).some(h => h.doc === doc.id && h.act === '추가'));
-    const born = x => (Array.isArray(x.old) && x.old.length ? x.old[0] : x.name), byName = C.filter(x => born(x) === e.n);
-    if (byName.length === 1) return byName[0]; if (!byName.length && C.length === 1 && !(doc.items || []).some(it => it.rej)) return C[0]; return null; };
-  window.entReqSettle = e => { if (!e || e.ref || !e.reqDoc) return null; const L = linkState(e.reqDoc, e.n); if (!L.d) return null;
-    if (L.s === 'done') { const t = entTermOfDoc(e, L.d); if (!t) return null; e.term = t.id; delete e.st; delete e.reqDoc; delete e.reqNote; return 'done'; }
-    if (L.s === 'ended') { e.reqNote = `${e.reqDoc} ${STEP_NAME[L.d.step] || '반려'} — 미승인 물리명 ${e.p}`; e.p = '—'; delete e.st; delete e.reqDoc; return 'ended'; }
+     TP3019-R3-01 (D-092 덧붙임 8 — 2026-12-10 변경 기록 03-erd-editor): 연결은 **식별자로만** 한다 — 신청할 때 문서 항목에 신청한 엔터티(ent = entReqKey(영역, 엔터티) = '영역:엔터티 id'),
+     승인 반영(applyDictDoc) 때 그 항목으로 사전에 추가된 용어 id(termId)를 남긴다. 정리는 ent가 이 엔터티인 항목의 termId로만 연결한다 — 승인 뒤 용어 · 엔터티 이름이 바뀌어도 같은 id.
+     그 용어가 사전에 없거나(영구 삭제 등) 항목에 ent · termId가 없으면(옛 문서) 연결하지 않고 신청 표시를 남긴다. 이름 비교 · 후보 수로 고르는 추정은 하지 않는다.
+     반려 · 회수도 식별자로 본다: 문서가 반려 · 회수됐거나 이 엔터티의 항목(ent)이 반려됐을 때만 ended — 이름으로 항목을 찾지 않는다 */
+  window.entReqKey = (area, e) => area && e && e.id ? `${area}:${e.id}` : null;
+  /* entReqItem(doc, area, e) → 그 문서에서 이 엔터티를 신청한 항목(ent가 이 엔터티 키 — 한 키 또는 키 배열) | null */
+  window.entReqItem = (doc, area, e) => { const k = entReqKey(area, e); return k && doc ? (doc.items || []).find(it => it && [].concat(it.ent || []).includes(k)) || null : null; };
+  /* entTermOfDoc(e, doc, area) → 사전 항목 | null: 이 엔터티의 신청 항목이 반려되지 않았고, 그 항목의 termId인 엔터티 용어가 지금 사전에 있으면 그것 */
+  window.entTermOfDoc = (e, doc, area) => { const it = entReqItem(doc, area, e); if (!it || it.rej || !it.termId) return null; return getDict().find(x => x.id === it.termId && x.kn === '엔터티 용어') || null; };
+  window.entReqSettle = (e, area) => { if (!e || e.ref || !e.reqDoc) return null; const L = linkState(e.reqDoc); if (!L.d) return null;
+    const it = entReqItem(L.d, area, e), s = it && it.rej ? 'ended' : L.s;
+    if (s === 'done') { const t = entTermOfDoc(e, L.d, area); if (!t) return null; e.term = t.id; delete e.st; delete e.reqDoc; delete e.reqNote; return 'done'; }
+    if (s === 'ended') { e.reqNote = `${e.reqDoc} ${it && it.rej ? '항목 반려 · ' + (it.rejWhy || '항목 반려') : STEP_NAME[L.d.step] || '반려'} — 미승인 물리명 ${e.p}`; e.p = '—'; delete e.st; delete e.reqDoc; return 'ended'; }
     return null; };
   window.entComp = (e, pol, TM) => { if (e.p === '—') return 'bad'; if (entRuleProblems(e, pol).some(p => p.lvl === 'block')) return 'rule'; if (e.ex) return 'ex';
     const tid = 'term' in e ? e.term : entTermLegacy(e);   /* TP3019-R1-02: 연결 칸이 없는 사본(결재 사본 · 옛 작업본)은 기존 적용 근거로 읽는다 */
     if (tid) { const t = (TM || entTermMap()).get(tid); if (!t) return 'gone'; return t.abbr && t.abbr !== e.p ? 'bad' : 'ok'; } return e.reqDoc ? 'req' : 'bad'; };
   window.compOf = m => { m = liveModel(m); let tot = 0, ok = 0, bad = 0, ex = 0, na = 0, req = 0, rule = 0, gone = 0; const G = goneTerms(), pol = getPolicy(), RB = ps => ps.some(p => p.lvl === 'block'), TM = entTermMap(); (m ? m.E : []).forEach(e => { if (e.ref) return; tot++; { const j = entComp(e, pol, TM); if (j === 'rule') { bad++; rule++; } else if (j === 'gone') { bad++; gone++; } else if (j === 'bad') bad++; else { ok++; if (j === 'ex') ex++; else if (j === 'req') req++; } } e.a.forEach(a => { if (a.edit) return; if (a.s === 'na') { na++; return; } tot++; if ((a.s === 'ok' || a.s === 'req') && RB(attrRuleProblems(a, pol))) { bad++; rule++; } else if (a.s === 'ok' && G.has(a.n)) { bad++; gone++; } else if (a.s === 'ok') ok++; else if (a.s === 'ex') { ok++; ex++; } else if (a.s === 'req') { ok++; req++; } else bad++; }); }); return { rate: tot ? Math.floor(ok / tot * 100) : 0, bad, ex, na, req, tot, rule, gone, off: offRules(pol).length }; };   // FB-4: 연결 끊김 = 미준수
+  /* TP3019-R3-02 (BH-model-001 · 005 — 2026-12-10 변경 기록 03-erd-editor): 모델 화면 주소의 snap이 가리키는 버전 사본의 영역 — 있는 영역(보관 포함)의 모델 문서이고 그 영역이 내 조회 범위면 그 영역, 아니면 null.
+     셸(왼쪽 트리 — 그리기 전에)과 모델 화면(대상 영역 확정)이 이 하나로 판단한다 → 트리의 aria-current와 화면이 같은 영역 */
+  window.modelSnapDoc = id => id ? getDocs().find(x => x.id === id && x.type === 'model') || null : null;
+  window.modelSnapArea = id => { const sd = modelSnapDoc(id); return sd && getAllModels()[sd.area] && can('model.view', { area: sd.area }) ? sd.area : null; };
   /* '영역 화면' menu (resolution-tree-menu): the one place to move between the area's four screens — next to the path in the page head.
      links (navigation, not toggles) with icon + label; the current screen is shown pressed + aria-current="page"; the 미준수 badge counts the
      WORK COPY (the 표준 맞추기 target) and hides at 0; snapshots keep &snap= on 모델 · DDL · 산출물 */
@@ -2173,13 +2180,13 @@
       E.forEach(e => { if (!e || isDel(e)) return; (e.a || []).slice().forEach(a => { if (!a || !isDel(a) || !grps.has(a.del.grp) || !a.fkg || !gs.has(a.fkg)) return; if (e.a.some(y => y && y !== a && !isDel(y) && y.id === a.id)) return; const d = a.del; unDel(a); placeAt(e.a, a, d.i); done.push(`A:${e.id}:${a.id}`); }); }); }
     later.forEach(refk);
     if (o.imp) ents.forEach(id => { const e = liveE(id); if (e) e.imp = o.imp; });   // 다시 가져오기가 되살린 엔터티는 새 묶음의 것이 된다(예전 묶음을 취소해도 지워지지 않는다)
-    return { done, skip, ents, rejudged: (opt && opt.rejudge === false) || !ents.length ? 0 : stdRejudge(doc, ents) }; };
+    return { done, skip, ents, rejudged: (opt && opt.rejudge === false) || !ents.length ? 0 : stdRejudge(doc, ents, o.area) }; };
   /* modelPurge(doc, grp | [키]) → 지운 개수 — 완전히 지우기(되돌릴 수 없음: 화면이 확인 창을 띄운다) */
   window.modelPurge = (doc, sel) => { let n = 0; selDel(doc, sel).forEach(x => { const arr = x.kind === 'E' ? doc.E : x.kind === 'A' ? ((doc.E || []).find(y => y && y.id === x.e) || {}).a : x.kind === 'R' ? doc.R : x.kind === 'V' ? doc.V : doc.M, i = arr ? arr.indexOf(x.v) : -1; if (i >= 0) { arr.splice(i, 1); n++; } }); return n; };
-  /* Q-D4: 되살린 엔터티의 표준 상태는 지금 사전 기준으로 다시 — 끝난 용어 신청 · 그사이 사용 중지된 용어 · 승인된 후보 단어. stdRejudge(doc, entIds?) → 바뀐 항목 수 */
-  window.stdRejudge = (doc, entIds) => { if (!doc || !Array.isArray(doc.E)) return 0; let n = 0; const byName = new Map(); getDict().forEach(x => { if (x.k === 'term' && !byName.has(x.name)) byName.set(x.name, x); });
+  /* Q-D4: 되살린 엔터티의 표준 상태는 지금 사전 기준으로 다시 — 끝난 용어 신청 · 그사이 사용 중지된 용어 · 승인된 후보 단어. stdRejudge(doc, entIds?, area) → 바뀐 항목 수 */
+  window.stdRejudge = (doc, entIds, area) => { if (!doc || !Array.isArray(doc.E)) return 0; let n = 0; const byName = new Map(); getDict().forEach(x => { if (x.k === 'term' && !byName.has(x.name)) byName.set(x.name, x); });
     doc.E.forEach(e => { if (!e || isDel(e) || e.ref || (entIds && !entIds.includes(e.id))) return;
-      if (e.reqDoc && entReqSettle(e)) n++;   /* TP3019-R1-01: 승인 = 용어 id 저장 뒤 신청 표시 정리(모델 열기와 같은 함수) */
+      if (e.reqDoc && entReqSettle(e, area)) n++;   /* TP3019-R1-01 · R3-01(area = 이 사본의 업무 영역 — 신청 항목의 ent와 맞춘다): 승인 = 용어 id 저장 뒤 신청 표시 정리(모델 열기와 같은 함수) */
       (e.a || []).forEach(a => { if (!a || isDel(a) || a.edit) return;
         if (a.s === 'req' && a.reqDoc) { const L = linkState(a.reqDoc, a.n); if (L.d && L.s === 'done') { a.s = 'ok'; delete a.reqDoc; n++; } else if (L.d && L.s === 'ended') { a.s = 'comb'; a.reqNote = `${L.d.id} ${L.rej ? '항목 반려 · ' + L.rej : STEP_NAME[L.d.step]}`; delete a.reqDoc; n++; } return; }
         const t = byName.get(a.n);
@@ -3010,7 +3017,8 @@
     const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
     const fam = ['model.html', 'standardize.html', 'ddl.html', 'outputs.html'].includes(file) && !qp.get('sys');
     const models0 = getModels();
-    const famArea = fam ? (models0[qp.get('area')] ? qp.get('area') : defArea()) : null;
+    const snapA = file === 'model.html' && !qp.get('sys') ? modelSnapArea(qp.get('snap')) : null;   /* TP3019-R3-02 (BH-model-001 · 005 · 12-model-tree-plan §9.5): 모델 화면의 유효한 snap(조회 가능한 영역의 모델 문서)은 트리를 그리기 전에 그 문서 영역으로 — 화면(model.html)과 같은 판정 */
+    const famArea = fam ? (snapA || (models0[qp.get('area')] ? qp.get('area') : defArea())) : null;
     if (famArea) store.set('dbm-last-area', famArea);
     const cur = famArea || (models0[store.get('dbm-last-area', '')] ? store.get('dbm-last-area', '') : defArea());
     const canNew = can('area.create', { system: curSys().code });

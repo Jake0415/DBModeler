@@ -247,8 +247,9 @@ window.pageInit = function () {
      문서 영역이 범위 안이면 주소의 area가 범위 밖이어도 문서 영역으로 이동(주소 area를 문서 영역으로 바꿈 · 안내 없음), 문서 영역도 범위 밖일 때만 첫 허용 영역 + 안내 한 번 + snap 제거.
      유효한 snap이 없으면(없음 · 모르는 문서) 주소의 area만 본다 */
   const areaInView = a => !!a && can('model.view', { area: a }); let areaOut = false;
-  { const ra = q.get('area'), sd = q.get('snap') ? getDocs().find(x => x.id === q.get('snap') && x.type === 'model') : null, sdOk = !!sd && !!getAllModels()[sd.area];
-    if (sdOk) { if (!areaInView(sd.area)) { q.delete('snap'); q.delete('area'); areaOut = true; }
+  /* TP3019-R3-02 (BH-model-001 · 005): 조회 가능한 snap의 영역 판정은 app.js modelSnapArea 하나 — 셸이 트리를 그릴 때(DOMContentLoaded, 이 화면보다 먼저) 같은 판정으로 그 영역을 현재로 표시한다 */
+  { const ra = q.get('area'), sd = modelSnapDoc(q.get('snap')), sdOk = !!sd && !!getAllModels()[sd.area];
+    if (sdOk) { if (!modelSnapArea(sd.id)) { q.delete('snap'); q.delete('area'); areaOut = true; }
       else if (ra !== sd.area) { q.set('area', sd.area); const u = new URL(location.href); u.searchParams.set('area', sd.area); history.replaceState(history.state, '', u.pathname.split('/').pop() + u.search + u.hash); } }
     else if (ra && getAllModels()[ra] && !areaInView(ra)) { q.delete('snap'); q.delete('area'); areaOut = true; } }
   const firstArea = () => { const ks = Object.keys(getModels()); return ks.find(a => can('model.edit', { area: a })) || ks.find(areaInView) || defArea(); };
@@ -2494,7 +2495,7 @@ window.pageInit = function () {
     const h = `<b>${hx(impName(b))}</b> — 엔터티 ${b.left}개가 남아 있습니다${b.file ? `(${hx(b.file)})` : ''}. 잘못 가져왔으면 이 가져오기가 만든 것만 되돌릴 수 있습니다 — 이 버전 확정 전까지, 다른 편집을 한 뒤에도.`; if (el.__h !== h) { el.__h = h; $('ban-imp-t').innerHTML = h; }
     $('imp-undo').onclick = () => openImpUndo(b); $('imp-hide').onclick = () => { try { sessionStorage.setItem(impBandKey(), b.id); } catch (er) {} drawImpBand(); toast('안내를 닫았습니다 — 더 보기 › 가져오기 취소에서 언제든 할 수 있습니다', 'info'); }; }
   function trashRestore(grp) { if (guard()) return; const g = trashGroups().find(x => x.grp === grp); if (!g) { toast('지운 항목을 찾지 못했습니다 — 이미 되살렸거나 완전히 지웠습니다', 'info'); if (wkOpen()) drawWork(); return; }
-    const hid = snap(`되살리기 · ${g.label}`), d = docCopy(), r = modelRestore(d, grp);
+    const hid = snap(`되살리기 · ${g.label}`), d = docCopy(), r = modelRestore(d, grp, { area: AREA });
     if (!r.done.length) { dropHist(hid); dirty = false; toast(`되살리지 못했습니다 — ${r.skip.slice(0, 2).map(s => `${s.name}: ${s.why}`).join(' · ') || '대상이 없습니다'}`, 'danger'); return; }
     loadCopy(d); sigReset = true; sel = null; render(); if (wkOpen()) drawWork();
     toast(`<b>${g.label}</b> — ${r.done.length}개 항목을 같은 id로 되살렸습니다${r.ents.length ? (r.rejudged ? ` · 표준 상태 ${r.rejudged}건이 지금 사전 기준으로 바뀌었습니다` : ' · 표준 상태를 지금 사전 기준으로 다시 판정했습니다(바뀐 것 없음)') : ''}${r.skip.length ? ` · ${r.skip.length}개는 되살리지 못했습니다(${r.skip[0].why})` : ''}`, r.skip.length ? 'info' : 'success', [undoAction()].concat(r.ents[0] && ent(r.ents[0]) ? [{ label: '엔터티 보기', fn: () => focusEnt(r.ents[0]) }] : []));
@@ -2597,7 +2598,7 @@ window.pageInit = function () {
       const pre = docCopy();
       const hid = snap(lbl), d = docCopy(), r = checkpointApply(d, cp.doc, keys, { by: ME.id, label: lbl });
       if (!r.done.length) { dropHist(hid); dirty = false; D.msg('되돌린 항목이 없습니다 — 대상이 지금 작업본에 없습니다'); return; }
-      const back = r.done.filter(k => k[0] === 'E' && rows.some(x => x.key === k && x.op === 'add')).map(k => k.slice(2)); let rj = 0; try { rj = back.length ? stdRejudge(d, back) : 0; } catch (er) {}
+      const back = r.done.filter(k => k[0] === 'E' && rows.some(x => x.key === k && x.op === 'add')).map(k => k.slice(2)); let rj = 0; try { rj = back.length ? stdRejudge(d, back, AREA) : 0; } catch (er) {}
       loadCopy(d); sigReset = true; sel = null; const saved = commitRender(); D.close(); if (wkOpen()) drawWork();
       if (!saved) { notSaved(lbl); return; }   // UX-04: 저장이 거부되면 성공 안내 · 알림 · 감사 · ‘직전’ 시점 없이 실패 안내 하나만
       cpAfter('before_restore', `되돌리기 직전 · ${fmtAt(Date.now())}`, pre);
@@ -2770,7 +2771,7 @@ window.pageInit = function () {
     const docsNow = getDocs(); let fin = 0, back = 0;
     E.forEach(e => e.a.forEach(a => { if (a.s !== 'req' || !a.reqDoc) return; const L = linkState(a.reqDoc, a.n), d = L.d; if (!d) return;   // per item: a rejected item inside a finished document goes back
       if (L.s === 'done') { a.s = 'ok'; delete a.reqDoc; fin++; } else if (L.s === 'ended') { a.s = 'comb'; a.reqNote = `${d.id} ${L.rej ? '항목 반려 · ' + L.rej : STEP_NAME[d.step]}`; delete a.reqDoc; back++; } }));
-    E.forEach(e => { if (!e.reqDoc) return; const r = entReqSettle(e); if (r === 'done') fin++; else if (r === 'ended') back++; });   /* TP3019-R1-01 (BH-standardize-057): 승인된 엔터티 용어 id를 저장한 뒤 신청 표시 정리 — stdRejudge와 같은 함수 */
+    E.forEach(e => { if (!e.reqDoc) return; const r = entReqSettle(e, AREA); if (r === 'done') fin++; else if (r === 'ended') back++; });   /* TP3019-R1-01 (BH-standardize-057): 승인된 엔터티 용어 id를 저장한 뒤 신청 표시 정리 — stdRejudge와 같은 함수 */
     // a candidate word that has since been approved makes its attributes combinable again (re-judged in standardize)
     const dictNow = getDict(); const rc = dictNow.find(x => x.name === '수령자' && x.k === 'word' && x.ver > 0 && x.st === '사용');
     let cnd = 0; if (rc) E.forEach(e => e.a.forEach(a => { if (a.cand && a.s === 'unreg') { a.s = 'comb'; delete a.cand; cnd++; } }));
