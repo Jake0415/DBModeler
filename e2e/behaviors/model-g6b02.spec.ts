@@ -463,6 +463,9 @@ test.describe('도구 막대 — 도구 · 관계 종류 · 보기 · 논리/물
     if ((await lp('A').getAttribute('aria-pressed')) !== 'true') await lp('A').click();
     // 099 — 선택한 엔터티가 제자리 · 토스트 · 기억(엔터티 선택은 실제 사용자 지점 클릭 — 137 결함이면 여기서 실패)
     await expect(lp('A')).toHaveAttribute('aria-pressed', 'true');
+    // 통합은 논리 배치를 펼쳐 그린다 — 앞 시험이 남긴 화면 위치에 따라 엔터티가 보이는 범위 밖(트리 밑)에 놓일 수 있어, 누르기 전에 [맞춤]으로 화면 안에 둔다(시험 준비)
+    await p.locator('#zfit').click();
+    await expect(node(p, '부서').first()).toBeInViewport();
     await clickAt(node(p, '부서').first().locator('.nh'));
     await expect(node(p, '부서').first().locator('.node'), '099 준비 — 엔터티 선택').toHaveClass(/sel/);
     const before = await centerOf(node(p, '부서').first());
@@ -996,8 +999,9 @@ test.describe('캔버스 — 선택 · 이동 · 끌기 · 확대(tmod)', () => 
     const spot = await emptySpot(p, 0.8, 0.8);
     await p.mouse.click(spot.x, spot.y);
     await expect(n.locator('.node'), '138 선택 풀림').not.toHaveClass(/sel/);
-    await expect(p.locator('#rp-title'), '138 우측 패널 = 영역 요약').toContainText('G6B02캔버스');
-    await expect(p.locator('#rp'), '138 영역 요약').toContainText('업무 영역 요약');
+    // 목업 model.html 1227: 제목 = ‘업무 영역 요약’, 그 아래 줄(rp-sub) = ‘<영역 이름> · <보기>’
+    await expect(p.locator('#rp-title'), '138 우측 패널 = 영역 요약').toHaveText('업무 영역 요약');
+    await expect(p.locator('#rp .rp-sub').first(), '138 영역 요약 — 영역 이름').toContainText('G6B02캔버스');
     const v0 = await viewport(p);
     await drag(p, spot, -120, -80);
     await expect.poll(() => viewport(p), { message: '138 빈 곳 끌기 → 화면 이동' }).not.toBe(v0);
@@ -1329,6 +1333,9 @@ test.describe('통합 보기 — 새 엔터티 미리보기 · 처음 옮김 안
     await openModel(p, area);
     await p.locator('#lp button[data-v="A"]').click();
     const n = node(p, '부서').first();
+    // 통합은 논리 배치를 펼쳐 그린다 — 앞 시험이 남긴 화면 위치에 따라 엔터티가 보이는 범위 밖(트리 밑)에 놓일 수 있어, 누르기 전에 [맞춤]으로 화면 안에 둔다(시험 준비)
+    await p.locator('#zfit').click();
+    await expect(n).toBeInViewport();
     const aMove = p.locator('.toast').filter({ hasText: '통합에서 옮긴 위치는 논리 배치에도 반영됩니다 · 물리 배치는 그대로입니다' });
     const p0 = await nodePos(n);
     await drag(p, await centerOf(n.locator('.nh')), 64, 32);

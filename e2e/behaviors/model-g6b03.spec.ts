@@ -671,6 +671,8 @@ test.describe('엔터티 표시 — 논리 · 통합', () => {
     // 엔터티 물리명은 엔터티 용어에서 온다 — 시드에 엔터티 용어가 없어 ‘고객’(CUST)을 사전 바구니로 신청하고 결재(API)로 승인해 활성 용어로 만든다
     const doc = await requestEntityTerm(mod!, '고객', 'CUST', 'G6B03 엔터티 머리 물리명 확인');
     await approveAll(doc);
+    // 188: 자식 ‘주문’도 테이블 물리명이 있어야 제약 탭에 FK 행이 나온다(물리명이 없으면 경고 띠만 — 목업 model.html 1203 consRows)
+    await approveAll(await requestEntityTerm(mod!, '주문', 'ORDR', 'G6B03 관계선 FK 제약 이름 확인'));
     area = await mkArea('G6B03 표시');
     await openModel(mod!, area);
     await draw(mod!, { name: '고객', x: 150, y: 140, pk: { name: '고객번호', term: true }, attrs: [{ name: '고객명', term: true }, { name: '쀍미등록' }] });
@@ -1454,11 +1456,15 @@ test.describe('메모(211 ~ 215)', () => {
   });
   const memos = (p: Page) => p.locator('.react-flow__node-memo .memo');
   async function newMemo(p: Page, x: number, y: number): Promise<Locator> {
-    const n0 = await memos(p).count();
+    // 메모는 id 순으로 그려진다(무작위 id) — 마지막 요소가 새 메모라는 보장이 없어, 새로 생긴 메모 id로 집는다
+    const idsOf = () => memos(p).evaluateAll((xs) => xs.map((x) => x.id));
+    const ids0 = await idsOf();
     await p.locator('.cv-toolbar').getByRole('button', { name: /^메모/ }).click();
     await clickCv(p, x, y);
-    await expect(memos(p)).toHaveCount(n0 + 1);
-    return memos(p).last();
+    await expect(memos(p)).toHaveCount(ids0.length + 1);
+    const id = (await idsOf()).find((x) => !ids0.includes(x));
+    expect(id, '새 메모 id').toBeTruthy();
+    return p.locator(`.react-flow__node-memo .memo[id="${id}"]`);
   }
 
   test('[BH-model-211] 메모 도구로 빈 곳 클릭 → ‘메모 · <내 이름>’ 메모 + 본문 포커스 — 통합 보기에서 만든 메모는 논리 메모', async () => {
