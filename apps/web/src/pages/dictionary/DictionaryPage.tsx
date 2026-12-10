@@ -23,8 +23,11 @@ import { TabList, TabPanel, type TabDef } from '../../shell/Tabs';
 import { useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
 import { headBadge } from '../std-common/edition';
-import { bulkDel, delBlock, forbidNote, pickWhy, pickable, termDelHint, useView, ymdOf } from './rowView';
-import { DEFAULT_COND, FIRST_PAGE, condCount, nextParam, type PageParam, condParams, contextText, countText, highlight, liveText, matchNote, readCond, searchQuery, wordsNote, writeCond, type Cond } from './cond';
+import { bulkDel, delBlock, forbidNote, pickWhy, pickable, impactLine, termDelHint, termImpact, useView, ymdOf, type TermImpact } from './rowView';
+import { ConfirmDialog } from '../../shell/ConfirmDialog';
+import { FIRST_PAGE, condCount, nextParam, type PageParam, condParams, contextText, countText, highlight, liveText, matchNote, readCond, searchQuery, wordsNote, writeCond, type Cond } from './cond';
+import { FDOM_OPTS, FLEN_OPTS, SINCE_OPTS, ST_KEYS, ST_LABEL, clearKey, condChips, fchaText, filterCount, fscopeText, isRecent, recentQuery, type ChipKey } from './cond';
+import { BASE_CTX, useDictCtx } from './request/ctx';
 import { codeValueRows, kvRows, relationRows, relationTotal } from './detail';
 import { ListError, eulReul, failText, retryNextPage } from './fail';
 import { addSaved, loadSaved, removeSaved, savedLink, storeSaved, type Saved } from './saved';
@@ -67,6 +70,11 @@ function reqOf(search: string, nonce: number, by: string): PanelOpen | null {
   const r = p.get('req');
   if (r && REQ_PARAM[r]) return { kind: REQ_PARAM[r], nonce, by };
   return p.get('basket') === '1' ? { kind: 'term', nonce, first: true, by } : null;
+}
+/** 패널을 여는 주소 키(req · basket)만의 서명 — 다른 키가 바뀌어도 같다 */
+export function reqSig(search: string): string {
+  const p = new URLSearchParams(search);
+  return `${p.get('req') ?? ''}|${p.get('basket') ?? ''}`;
 }
 /** 머리 체크가 고르는 행 수(목업 CAP — 그린 앞 500행) */
 const HEAD_CAP = 500;
@@ -158,10 +166,11 @@ export function DictionaryPage() {
     if (resolved) setSel(resolved);
   }, [resolved]);
   // ?req=<종류> · ?basket=1(상단 바 바구니) — 같은 화면에서 주소가 바뀌어도 패널을 연다
-  const reqSeen = useRef(loc.search);
+  // 이 목록이 주소를 다시 쓸 때(조건 키 순서 · all=1 등) 패널을 다시 열지 않게 req · basket 값만 본다
+  const reqSeen = useRef(reqSig(loc.search));
   useEffect(() => {
-    if (loc.search === reqSeen.current) return;
-    reqSeen.current = loc.search;
+    if (reqSig(loc.search) === reqSeen.current) return;
+    reqSeen.current = reqSig(loc.search);
     const r = canRequest ? reqOf(loc.search, Date.now(), me.id) : null;
     if (r) setRq(r);
     if (!canRequest && new URLSearchParams(loc.search).get('basket') === '1') setRoBasket(true);
@@ -193,7 +202,7 @@ export function DictionaryPage() {
       const p = new URLSearchParams(l.search);
       p.delete('redo');
       const next = p.toString() ? `?${p.toString()}` : '';
-      reqSeen.current = next;
+      reqSeen.current = reqSig(next);
       void nav({ pathname: l.pathname, search: next, hash: l.hash }, { replace: true });
     };
     void (async () => {
@@ -231,7 +240,8 @@ export function DictionaryPage() {
   useEffect(() => {
     if (text === cond.q) return;
     const t = setTimeout(() => {
-      setCond((c) => ({ ...c, q: text }));
+      // 검색어를 바꾸면 [전체 보기]는 풀린다(목업 418줄 input → showAll = false)
+      setCond((c) => ({ ...c, q: text, all: undefined }));
       setSel('');
     }, 150);
     return () => clearTimeout(t);
@@ -261,17 +271,36 @@ export function DictionaryPage() {
     }
   }, [cond, sel, loc.pathname, loc.search, loc.hash, nav]);
 
-  const listKey = ['dict', 'search', condParams(cond), visit];
+  // 종류 칩의 종류별 전체 건수 + 기관 사전 건수(빈 사전 안내) — 빈 검색 limit 1
+  const countKeys: ReadonlyArray<{ kind?: DictKind; src?: DictSrc }> = [...CHIPS.map(([k]) => (k ? { kind: k } : {})), { src: 'org' as const }];
+  const counts = useQueries({
+    queries: countKeys.map((k) => ({
+      queryKey: ['dict', 'count', k],
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const r = await api.call('dictionarySearchItems', { query: { ...k, limit: 1 }, signal });
+        if (!r.ok) throw new ListError(r.status, r.error);
+        return r.data.total;
+      },
+      retry: false,
+      staleTime: 60_000,
+    })),
+  });
+  const kindCount = (i: number) => counts[i]?.data;
+  const orgEmpty = counts[CHIPS.length]?.data === 0;
+  // 빈 검색 = 기관 사전 최근 변경 8건(목업 288줄 · BH-dictionary-031). 기관 사전이 비었으면 공통표준 전체(빈 사전 안내)
+  const recent = isRecent(cond) && !orgEmpty;
+
+  const listKey = ['dict', 'search', condParams(cond), recent, visit];
   const list = useInfiniteQuery<DictSearchPage, ListError>({
     queryKey: listKey,
     initialPageParam: FIRST_PAGE as PageParam,
     queryFn: async ({ pageParam, signal }) => {
-      const r = await api.call('dictionarySearchItems', { query: searchQuery(cond, pageParam as PageParam), signal });
+      const r = await api.call('dictionarySearchItems', { query: recent ? recentQuery() : searchQuery(cond, pageParam as PageParam), signal });
       if (!r.ok) throw new ListError(r.status, r.error);
       return r.data;
     },
-    // D-032: 빈 검색은 nextCursor, 검색어가 있으면 page + 1
-    getNextPageParam: (p, all, at) => nextParam(cond, p, at as PageParam, all.reduce((n, x) => n + x.items.length, 0)),
+    // D-032: 빈 검색은 nextCursor, 검색어가 있으면 page + 1 · 최근 변경은 한 쪽뿐
+    getNextPageParam: (p, all, at) => nextParam(cond, p, at as PageParam, all.reduce((n, x) => n + x.items.length, 0), recent),
     placeholderData: (prev) => prev,
     retry: false,
     refetchOnWindowFocus: false,
@@ -289,22 +318,21 @@ export function DictionaryPage() {
     retry: false,
     staleTime: 60_000,
   });
-  // 종류 칩의 종류별 전체 건수 + 기관 사전 건수(빈 사전 안내) — 빈 검색 limit 1
-  const countKeys: ReadonlyArray<{ kind?: DictKind; src?: DictSrc }> = [...CHIPS.map(([k]) => (k ? { kind: k } : {})), { src: 'org' as const }];
-  const counts = useQueries({
-    queries: countKeys.map((k) => ({
-      queryKey: ['dict', 'count', k],
-      queryFn: async ({ signal }: { signal: AbortSignal }) => {
-        const r = await api.call('dictionarySearchItems', { query: { ...k, limit: 1 }, signal });
-        if (!r.ok) throw new ListError(r.status, r.error);
-        return r.data.total;
-      },
-      retry: false,
-      staleTime: 60_000,
-    })),
+  // 필터 팝오버 선택지 — 도메인 그룹(신청 문맥, dict.request가 없으면 기본 그룹 목록) · 적용 범위 시스템(시스템 목록, 못 읽으면 ‘시스템 전용만’만)
+  // 문맥은 무거워(사전 단어 · 도메인 전부) 팝오버를 열었거나 주소에 그룹 조건이 있을 때만 읽는다(신청 패널과 같은 캐시)
+  const dictCtx = useDictCtx(!canRequest || !(pop || cond.dg));
+  const groups = dictCtx?.groups ?? BASE_CTX.groups ?? [];
+  const systems = useQuery<Array<{ code: string; name: string }>>({
+    queryKey: ['catalog', 'systems', 'dict-filter'],
+    queryFn: async ({ signal }) => {
+      const r = await api.call('catalogListSystems', { query: { limit: 100 }, signal });
+      return r.ok ? r.data.items.map((s) => ({ code: s.code, name: s.name })) : [];
+    },
+    // 팝오버 · 주소 적용 범위 조건 · 받은 행에 시스템 전용 항목이 있을 때(행 배지 ‘{시스템} 전용’)
+    enabled: pop || !!cond.fscope || !!list.data?.pages.some((p) => p.items.some((it) => it.scope === 'system')),
+    retry: false,
+    staleTime: 60_000,
   });
-  const kindCount = (i: number) => counts[i]?.data;
-  const orgEmpty = counts[CHIPS.length]?.data === 0;
 
   const selKey = parseSel(sel);
   const detail = useQuery<DictItemDetail, ListError>({
@@ -446,7 +474,7 @@ export function DictionaryPage() {
   }, [pop]);
 
   const here = safeReturnTo(loc.pathname + loc.search + loc.hash);
-  for (const e of [list.error, detail.error, editions.error]) {
+  for (const e of [list.error, detail.error, editions.error, ...counts.map((c) => (c.error instanceof ListError ? c.error : null))]) {
     if (!e) continue;
     const r = authRedirect(e.status, e.error, here, { need: DICT_NEED, what: DICT_WHAT });
     if (r) return <Navigate to={r.to} replace state={r.state} />;
@@ -456,11 +484,18 @@ export function DictionaryPage() {
     setCond((c) => ({ ...c, ...patch }));
     setSel('');
   };
-  const clear = (k: 'q' | 'kind' | 'src' | 'all') => {
+  const clear = (k: ChipKey | 'all') => {
     if (k === 'q' || k === 'all') setText('');
-    change(k === 'all' ? DEFAULT_COND : { [k]: '' });
+    setCond((c) => clearKey(c, k));
+    setSel('');
     focusAfter.current = true;
   };
+  /** [필터 초기화](목업 405줄 clearAll) — 출처 · 상태 · 팝오버 필터 · 원본 폐기를 지운다(검색어 · 종류는 둔다) */
+  const resetFilters = () => change({ src: '', st: undefined, dg: undefined, fscope: undefined, fcha: undefined, since: undefined, flen: undefined, fdom: undefined, disc: undefined });
+  /** 상태 칩 — 하나만, 다시 누르면 해제(목업 data-st) */
+  const toggleSt = (s: (typeof ST_KEYS)[number]) => change({ st: cond.st === s ? undefined : s });
+  /** 팝오버 select — 빈 값 = 전체(조건 지움) */
+  const pick = (k: 'dg' | 'fscope' | 'fcha' | 'flen', v: string) => change({ [k]: v || undefined });
   /** 출처 칩 — 켜고 끔. 둘 다 끄려 하면 그대로 두고 알림(목업 349줄) */
   const toggleSrc = (s: DictSrc) => {
     const on = !cond.src || cond.src === s;
@@ -484,7 +519,7 @@ export function DictionaryPage() {
       p.delete('req');
       p.delete('basket');
       const next = p.toString() ? `?${p.toString()}` : '';
-      reqSeen.current = next;
+      reqSeen.current = reqSig(next);
       void nav({ pathname: loc.pathname, search: next, hash: loc.hash }, { replace: true });
     }
     document.getElementById('b-req')?.focus();
@@ -706,12 +741,16 @@ export function DictionaryPage() {
   };
 
   const q = cond.q.trim();
-  const fchips: Array<['q' | 'kind' | 'src', string]> = [];
-  if (q) fchips.push(['q', `검색: ${q}`]);
-  if (cond.kind) fchips.push(['kind', `종류: ${DICT_KIND_NAME[cond.kind]}`]);
-  if (cond.src) fchips.push(['src', `출처: ${DICT_SRC_NAME[cond.src]}`]);
-  const fN = cond.src ? 1 : 0;
-  const ct = first && !refetching ? countText(first) : null;
+  const groupName = Object.fromEntries(groups.map((g) => [g.id, g.name]));
+  const sysName = Object.fromEntries((systems.data ?? []).map((s) => [s.code, s.name]));
+  const fchips = condChips(cond, { groups: groupName, systems: sysName });
+  const fN = filterCount(cond);
+  // 제정 차수 선택지(목업 238줄 — 사전에 있는 차수) — 공통표준 판의 차수 + 받은 행의 제정 차수 + 지금 고른 차수
+  const fchaOpts = [
+    ...new Set([...(editions.data?.items ?? []).map((e) => e.round), ...rows.map((it) => Number(/^(\d+)/.exec(it.enactRound ?? '')?.[1] ?? 0)), ...(cond.fcha ? [Number(cond.fcha)] : [])].filter((n) => n > 0)),
+  ].sort((a, b) => a - b);
+  // 최근 변경은 받은 행 수(목업 313줄 L.length — 8건), 그 밖은 응답 total
+  const ct = first && !refetching ? (recent ? { count: `${rows.length}건`, cap: null } : countText(first)) : null;
   const ctx = !condCount(cond) && orgEmpty ? '기관 사전이 비어 있어 공통표준만 보입니다' : contextText(cond, first?.mode ?? 'all');
   const note = wordsNote(q);
   const cur = editions.data?.items.find((e) => e.current) ?? editions.data?.items[0];
@@ -794,7 +833,15 @@ export function DictionaryPage() {
                   </>
                 ) : null}
               </td>
-              <td>{DICT_KIND_NAME[it.kind]}</td>
+              <td>
+                {DICT_KIND_NAME[it.kind]}
+                {it.scope === 'system' && it.targetSystem ? (
+                  <>
+                    {' '}
+                    <span className="badge">{sysName[it.targetSystem] ?? it.targetSystem} 전용</span>
+                  </>
+                ) : null}
+              </td>
               <td>
                 <span className="muted">{DICT_SRC_NAME[it.src]}</span>
               </td>
@@ -814,7 +861,8 @@ export function DictionaryPage() {
                 <Marked text={it.abbr} q={q} />
               </td>
               <td className="mono">{it.domainName ?? ''}</td>
-              <td>{it.description}</td>
+              {/* 영문명·설명 열(목업 318줄 it.eng · F-814) — 영문명, 없으면 설명 */}
+              <td>{it.eng || it.description}</td>
               <td className="mono">V{it.ver}</td>
               <td className="mono">{ymdOf(it.updatedAt)}</td>
               <td>
@@ -925,8 +973,105 @@ export function DictionaryPage() {
                     })}
                   </span>
                 </div>
+                <div className="frow">
+                  <span className="fl">상태</span>
+                  <span className="fv">
+                    {ST_KEYS.map((s) => (
+                      <button key={s} type="button" className={cond.st === s ? 'chip on' : 'chip'} aria-pressed={cond.st === s} data-st={s} onClick={() => toggleSt(s)}>
+                        {ST_LABEL[s]}
+                      </button>
+                    ))}
+                  </span>
+                </div>
+                <div className="frow">
+                  <label className="fl" htmlFor="dg">
+                    도메인 그룹
+                  </label>
+                  <select className="input" id="dg" value={cond.dg ?? ''} onChange={(e) => pick('dg', e.target.value)}>
+                    <option value="">전체</option>
+                    {groups.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                    {cond.dg && !groupName[cond.dg] ? <option value={cond.dg}>{cond.dg}</option> : null}
+                  </select>
+                </div>
+                <div className="frow">
+                  <label className="fl" htmlFor="fscope">
+                    적용 범위
+                  </label>
+                  <select className="input" id="fscope" value={cond.fscope ?? ''} onChange={(e) => pick('fscope', e.target.value)}>
+                    <option value="">전체</option>
+                    {(systems.data ?? []).map((s) => (
+                      <option key={s.code} value={s.code}>
+                        {fscopeText(s.code, sysName)}
+                      </option>
+                    ))}
+                    {cond.fscope && cond.fscope !== 'only-sys' && !sysName[cond.fscope] ? <option value={cond.fscope}>{fscopeText(cond.fscope)}</option> : null}
+                    <option value="only-sys">{fscopeText('only-sys')}</option>
+                  </select>
+                </div>
+                <div className="frow">
+                  <label className="fl" htmlFor="fcha">
+                    제정 차수
+                  </label>
+                  <select className="input" id="fcha" value={cond.fcha ?? ''} onChange={(e) => pick('fcha', e.target.value)}>
+                    <option value="">전체</option>
+                    {fchaOpts.map((n) => (
+                      <option key={n} value={String(n)}>
+                        {fchaText(n)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="frow">
+                  <label className="fl" htmlFor="since">
+                    변경일
+                  </label>
+                  <select className="input" id="since" value={cond.since ?? ''} onChange={(e) => change({ since: e.target.value === '7' || e.target.value === '30' ? e.target.value : undefined })}>
+                    <option value="">전체</option>
+                    {SINCE_OPTS.map(([v, l]) => (
+                      <option key={v} value={v}>
+                        {l}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="frow">
+                  <label className="fl" htmlFor="flen">
+                    길이
+                  </label>
+                  <select className="input" id="flen" value={cond.flen ?? ''} onChange={(e) => pick('flen', e.target.value)}>
+                    <option value="">전체</option>
+                    {FLEN_OPTS.map(([v, l]) => (
+                      <option key={v} value={v}>
+                        {l}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="frow">
+                  <label className="fl" htmlFor="fdom">
+                    도메인 연결
+                  </label>
+                  <select className="input" id="fdom" value={cond.fdom ?? ''} onChange={(e) => change({ fdom: e.target.value === 'y' || e.target.value === 'n' ? e.target.value : undefined })}>
+                    <option value="">전체</option>
+                    {FDOM_OPTS.map(([v, l]) => (
+                      <option key={v} value={v}>
+                        {l}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="frow">
+                  <span className="fl" />
+                  <label className="flex u-gap-8">
+                    <input type="checkbox" id="fdisc" checked={!!cond.disc} onChange={(e) => change({ disc: e.target.checked || undefined })} /> 원본 폐기 포함
+                  </label>
+                </div>
                 <div className="ffoot">
-                  <button className="btn ghost sm" type="button" id="f-reset" onClick={() => change({ src: '' })}>
+                  <button className="btn ghost sm" type="button" id="f-reset" onClick={resetFilters}>
                     필터 초기화
                   </button>
                   <span className="grow" />
@@ -976,7 +1121,17 @@ export function DictionaryPage() {
             </span>
           </div>
           <div className="listhead" id="lh" ref={headRef}>
-            {ct ? <b className="u-fg">{ct.count}</b> : <b className="u-fg">{list.isFetching ? '불러오는 중' : ''}</b>} · {ctx}
+            {ct ? <b className="u-fg">{ct.count}</b> : <b className="u-fg">{list.isFetching ? '불러오는 중' : ''}</b>} ·{' '}
+            {recent ? (
+              <>
+                검색어가 없어 <b>기관 사전 최근 변경</b>을 보여 줍니다{' '}
+                <button className="btn ghost sm" type="button" id="show-all" onClick={() => change({ all: true })}>
+                  전체 보기
+                </button>
+              </>
+            ) : (
+              ctx
+            )}
             {ct?.cap ? (
               <>
                 {' · '}
@@ -1105,6 +1260,24 @@ const TABS = (d: DictItemDetail): TabDef[] => [
  * 이력 탭(MD-23 · ST-R10) — 판마다 한 줄(목업 dictionary.html 377 .tl .ev): 버전 · 변경 배지 · 시각, 처리자 · 결재 문서 링크, 바뀐 칸 이전 → 이후 표.
  * 항목 모양 읽기 · 칸 이름 · 빈 값 표시는 변경 내역 화면과 같은 규칙(dict-history fromDetailHistory · toRow)
  */
+/** 용어 삭제 영향 본문(목업 termImpactHtml 522줄) — 작업본 · 결재 중 · 확정본 n + 앞 5개, 그리고 처리 안내 */
+function TermImpactBody({ name, im }: { name: string; im: TermImpact }) {
+  const line = (t: string, p: TermImpact['work']) => <div className={p.n ? 'u-mt-4' : 'u-mt-4 muted'}>{impactLine(t, p)}</div>;
+  return (
+    <>
+      <div>
+        용어 ‘{name}’{eulReul(name)} 모델에서 씁니다. 삭제가 승인되면:
+      </div>
+      {line('작업본', im.work)}
+      {line('결재 중', im.review)}
+      {line('확정본', im.conf)}
+      <div className="caption muted u-mt-8">
+        작업본은 일괄로 고치지 않고 <b>표준 연결 끊김(재검토)</b>으로 판정됩니다 — 표준 맞추기에서 다른 용어로 다시 연결하거나 예외로 둡니다. 결재 중 문서는 결재함에 경고가 뜨고, 확정본은 당시 표준 그대로 남습니다.
+      </div>
+    </>
+  );
+}
+
 function HistTimeline({ d }: { d: DictItemDetail }) {
   return (
     <div className="tl">
@@ -1171,6 +1344,14 @@ function DetailPanel(props: {
   const [tab, setTab] = useState('hist');
   const { data: d } = props.q;
   useEffect(() => setTab('hist'), [props.sel]);
+  // 용어 [삭제 담기] — 모델에서 쓰면 영향 확인 창 먼저(목업 397줄 · FB-4 · F-802)
+  const [imp, setImp] = useState<TermImpact | null>(null);
+  useEffect(() => setImp(null), [props.sel]);
+  const delAct = (x: DictItemDetail) => {
+    const im = termImpact(x);
+    if (im) setImp(im);
+    else props.onAct(x, 'delete');
+  };
   const close = (
     <button className="iconbtn close u-w-28 u-h-28" type="button" aria-label="상세 닫기 — 항목은 그대로" title="상세 닫기 — 항목은 그대로" onClick={props.onClose}>
       <Icon name="x" size={16} />
@@ -1377,7 +1558,7 @@ function DetailPanel(props: {
           </span>
         ) : (
           <span className="grow u-flex u-gap-8 u-ai-c" data-slot="request">
-            <DimButton id="del-req" className="btn sm" reason={delBlock(d)} hint={termDelHint(d)} onClick={() => props.onAct(d, 'delete')}>
+            <DimButton id="del-req" className="btn sm" reason={delBlock(d)} hint={termDelHint(d)} onClick={() => delAct(d)}>
               삭제 담기
             </DimButton>
             {copyBtn}
@@ -1395,6 +1576,18 @@ function DetailPanel(props: {
           </span>
         )}
       </div>
+      {imp && d ? (
+        <ConfirmDialog
+          title="모델에서 쓰는 용어 삭제"
+          ok="경고를 확인하고 담기"
+          body={<TermImpactBody name={d.name} im={imp} />}
+          onCancel={() => setImp(null)}
+          onOk={() => {
+            setImp(null);
+            props.onAct(d, 'delete');
+          }}
+        />
+      ) : null}
     </aside>
   );
 }

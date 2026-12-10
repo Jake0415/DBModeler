@@ -55,7 +55,7 @@ describe('[TPG6F34-07] 동시 요청 상한', () => {
     let now = 0;
     let max = 0;
     let seen = 0;
-    renderApp('/dictionary', async (url, init) => {
+    renderApp('/dictionary?all=1', async (url, init) => {
       if (/^\/api\/v1\/dictionary\/word\/W-\d+$/.test(new URL(url, 'http://x').pathname)) {
         seen++;
         now++;

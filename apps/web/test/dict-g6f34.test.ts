@@ -221,7 +221,7 @@ describe('목록 행', () => {
   ];
   const open = async (who = 'tmod') => {
     const f = fakeDict(fakeAuth(meOf(who)), ITEMS, [detailOf('word', { id: 'W-1' })]);
-    renderApp('/dictionary', f.responder);
+    renderApp('/dictionary?all=1', f.responder);
     await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(3));
   };
   // 행 키 = 종류/ID

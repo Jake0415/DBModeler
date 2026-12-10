@@ -114,7 +114,7 @@ const loc = () => screen.getByTestId('location').textContent ?? '';
 describe('[TP2204-04] 미리 검사 401 · 403', () => {
   it('[TP2204-04][PN-12] 401 — 세션 종료 표지와 함께 로그인으로, 신청하지 않음', async () => {
     writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [word('a', '에이')], reason: '사유' }, new Date());
-    const { r, view } = page('/dictionary?basket=1', { check: () => ({ status: 401, body: { code: 'SESSION_EXPIRED', message: 'x. y. z' } }) });
+    const { r, view } = page('/dictionary?all=1&basket=1', { check: () => ({ status: 401, body: { code: 'SESSION_EXPIRED', message: 'x. y. z' } }) });
     await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
     fireEvent.click($('#rq-go')!);
     await waitFor(() => expect(loc()).toMatch(/^\/login\?/));
@@ -123,7 +123,7 @@ describe('[TP2204-04] 미리 검사 401 · 403', () => {
   });
   it('[TP2204-04][PN-12][BH-dictionary-198] 403 — 권한 문구로 막고 신청하지 않음', async () => {
     writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [word('a', '에이')], reason: '사유' }, new Date());
-    const { r } = page('/dictionary?basket=1', { check: () => ({ status: 403, body: { code: 'FORBIDDEN', message: 'x. y. z' } }) });
+    const { r } = page('/dictionary?all=1&basket=1', { check: () => ({ status: 403, body: { code: 'FORBIDDEN', message: 'x. y. z' } }) });
     await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
     fireEvent.click($('#rq-go')!);
     await waitFor(() => expect(toastText()).toContain(requestDenyText()));
@@ -134,14 +134,14 @@ describe('[TP2204-04] 미리 검사 401 · 403', () => {
 describe('[TP2204-06] 변경 행 다시 고치기', () => {
   it('[TP2204-06][MD-15][BH-dictionary-180] 바구니 변경 행 [고치기] → 앞서 담은 값으로 변경 폼', async () => {
     writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [{ key: 'c', kind: 'word', op: 'change', id: 'W-1', ver: 2, name: '고객', abbr: 'CUST', chg: { 설명: ['고객을 구별하는 번호', '손님'] } }] }, new Date());
-    page('/dictionary?basket=1');
+    page('/dictionary?all=1&basket=1');
     fireEvent.click(await screen.findByRole('button', { name: '고객 고치기' }));
     await screen.findByText('바꾸고 싶은 칸만 고치세요 — 바뀐 칸만 신청에 담깁니다.');
     expect(($('#chg-body textarea') as HTMLTextAreaElement).value).toBe('손님');
   });
   it('[TP2204-06][MD-15][BH-dictionary-105] 상세에서 다시 열면 기존 변경값 복원 · 한 칸 더 고쳐도 앞 변경이 남는다', async () => {
     writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [{ key: 'c', kind: 'word', op: 'change', id: 'W-1', ver: 2, name: '고객', abbr: 'CUST', chg: { 설명: ['고객을 구별하는 번호', '손님'] } }] }, new Date());
-    page('/dictionary?sel=word%2FW-1');
+    page('/dictionary?all=1&sel=word%2FW-1');
     fireEvent.click(await screen.findByRole('button', { name: '변경 담기' }));
     await screen.findByText('바꾸고 싶은 칸만 고치세요 — 바뀐 칸만 신청에 담깁니다.');
     expect(($('#chg-body textarea') as HTMLTextAreaElement).value).toBe('손님');
@@ -150,7 +150,7 @@ describe('[TP2204-06] 변경 행 다시 고치기', () => {
     await waitFor(() => expect(Object.keys(readBasket(localStorage, 'tmod').items[0]!.chg ?? {}).sort()).toEqual(['설명', '영문명']));
   });
   it('[TP2204-06][MD-15] 도메인 변경 폼 — 물리 타입 · 보안 속성 칸(목업 EDIT_FIELDS)', async () => {
-    page('/dictionary?sel=domain%2FD-1');
+    page('/dictionary?all=1&sel=domain%2FD-1');
     fireEvent.click(await screen.findByRole('button', { name: '변경 담기' }));
     await screen.findByText('바꾸고 싶은 칸만 고치세요 — 바뀐 칸만 신청에 담깁니다.');
     expect(within($('#chg-body')!).getByLabelText('물리 타입')).toBeTruthy();
@@ -161,7 +161,7 @@ describe('[TP2204-06] 변경 행 다시 고치기', () => {
 describe('[TP2204-07] 선택 건수와 일괄 대상', () => {
   const rowsReady = (n: number) => waitFor(() => expect(loadedRows()).toBe(n));
   it('[TP2204-07][MD-16][BH-dictionary-063][BH-dictionary-067] 필터로 숨은 선택도 일괄 대상 — 표시 건수와 담은 건수가 같다', async () => {
-    page('/dictionary');
+    page('/dictionary?all=1');
     await rowsReady(4);
     fireEvent.click($('[data-ck="word/W-1"]')!);
     fireEvent.click($('[data-ck="term/T-1"]')!);
@@ -174,7 +174,7 @@ describe('[TP2204-07] 선택 건수와 일괄 대상', () => {
   it('[TP2204-07][MD-16][BH-dictionary-064] 보이는 행을 모두 고르면 [필터에 맞는 전체 n건 고르기]', async () => {
     // 머리 체크는 이미 그려진 앞 500행만(목업 326 ~ 335줄 L-10) — 목록을 그릴 때 3쪽 600행까지 읽어 두고, 누른 뒤에는 읽지 않는다(TPG6F03-07)
     const many = Array.from({ length: 705 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));
-    page('/dictionary', { items: many });
+    page('/dictionary?all=1', { items: many });
     await waitFor(() => expect(Number($('#rows')!.getAttribute('data-loaded'))).toBe(600));
     fireEvent.click($('#ck-all')!);
     expect($('#bulk-n')!.textContent).toBe('500건 선택');
@@ -187,7 +187,7 @@ describe('[TP2204-07] 선택 건수와 일괄 대상', () => {
 
 describe('[TP2204-08] 일괄 대상 제한', () => {
   it('[TP2204-08][MD-16][MD-10][BH-dictionary-061][BH-dictionary-097] 참조로 삭제가 막힌 항목 · 진행 중 항목은 빼고 이유를 알린다', async () => {
-    page('/dictionary');
+    page('/dictionary?all=1');
     await waitFor(() => expect(loadedRows()).toBe(4));
     fireEvent.click($('[data-ck="word/W-1"]')!);
     fireEvent.click($('[data-ck="word/W-2"]')!);
@@ -244,7 +244,7 @@ describe('[TP2204-10] 입력 중 즉시 검사', () => {
 
 describe('[TP2204-11] 같은 값 일괄 변경 검사', () => {
   it('[TP2204-11][MD-16][BH-dictionary-070][BH-dictionary-071] 영문약어명 규칙을 어기는 행은 이유와 함께 빼고 통과 행만', async () => {
-    page('/dictionary');
+    page('/dictionary?all=1');
     await waitFor(() => expect(loadedRows()).toBe(4));
     fireEvent.click($('[data-ck="word/W-1"]')!);
     fireEvent.click($('[data-ck="word/W-2"]')!);
@@ -275,7 +275,7 @@ describe('[TP2204-11] 같은 값 일괄 변경 검사', () => {
     const d = fakeDict(fakeAuth(meOf('tmod')), ITEMS, DETAILS);
     const r = fakeRequest(d.responder as Responder);
     const ctxCalls: string[] = [];
-    renderApp('/dictionary', (url, init) => {
+    renderApp('/dictionary?all=1', (url, init) => {
       if (new URL(url, 'http://x').pathname === '/api/v1/dictionary/check-context') return (ctxCalls.push(url), { status: 200, body: CX });
       return r.responder(url, init);
     });

@@ -168,19 +168,20 @@ describe('[F-367] 상세 history ↔ 목록 DictChange 한 보기 모델', () =>
   });
   it('[F-367] 상세 모양 — op → act, before/after → fields(dictChangeFields), item = after.name(없으면 before.name), title은 문서 제목', () => {
     const v = fromDetailHistory(
-      { docId: 'REQ-9', title: '고객 단어 변경', op: 'change', ver: 3, at: '2026-12-02T00:00:00.000Z', by: 'town', byName: '오너', before: { id: 'W-1', name: '고객', description: '' }, after: { id: 'W-1', name: '고객', description: '새 설명' } },
+      { docId: 'REQ-9', title: '고객 단어 변경', op: 'change', ver: 3, at: '2026-12-02T00:00:00.000Z', by: 'town', byName: '오너', why: null, before: { id: 'W-1', name: '고객', description: '' }, after: { id: 'W-1', name: '고객', description: '새 설명' } },
       'word',
     );
     expect(v).toMatchObject({ act: 'change', item: '고객', itemId: 'W-1', docId: 'REQ-9', title: '고객 단어 변경', ver: 3, by: 'town', byName: '오너', kind: 'word', origin: null });
     expect(v.fields).toEqual([{ field: 'description', label: '설명', before: '', after: '새 설명' }]);
-    const add = fromDetailHistory({ docId: 'REQ-8', title: 't', op: 'add', ver: null, at: 'x', by: null, byName: null, before: null, after: { id: 'W-2', name: '신규' } }, 'word');
+    const add = fromDetailHistory({ docId: 'REQ-8', title: 't', op: 'add', ver: null, at: 'x', by: null, byName: null, why: null, before: null, after: { id: 'W-2', name: '신규' } }, 'word');
     expect(add).toMatchObject({ act: 'add', item: '신규', itemId: 'W-2', fields: [], ver: null });
-    const ret = fromDetailHistory({ docId: 'REQ-7', op: 'retire', before: { id: 'W-3', name: '옛이름' }, after: null }, 'word');
+    const ret = fromDetailHistory({ docId: 'REQ-7', title: '', ver: null, at: 'x', by: null, byName: null, why: null, op: 'retire', before: { id: 'W-3', name: '옛이름' }, after: null }, 'word');
     expect(ret).toMatchObject({ act: 'retire', item: '옛이름', itemId: 'W-3' });
   });
-  it('[F-367] 상세 모양의 이상한 값(모르는 op · 문자열 아닌 칸)은 안전한 기본값', () => {
-    const v = fromDetailHistory({ op: 'zzz', docId: 3, by: 5, before: 'x', after: 7 }, 'term');
-    expect(v).toMatchObject({ act: 'change', docId: '', by: null, item: '', fields: [] });
+  // F-823: 상세 history는 생성 타입 DictHistoryEntry — op · docId · by는 계약이 정한 모양이라 typeof 확인을 뺐다. 스냅샷 안 칸만 글자인지 본다
+  it('[F-367][F-823] 스냅샷이 없거나 이름이 글자가 아니면 안전한 기본값', () => {
+    const v = fromDetailHistory({ op: 'retire', docId: 'REQ-9', by: null, byName: null, at: '2026-12-01T00:00:00.000Z', before: { name: 7 }, after: null, title: '', ver: null, why: null }, 'term');
+    expect(v).toMatchObject({ act: 'retire', docId: 'REQ-9', by: null, item: '', itemId: null });
     expect(toRow(v).origin).toBe('—');
   });
 });
