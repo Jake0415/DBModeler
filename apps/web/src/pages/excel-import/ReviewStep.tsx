@@ -31,6 +31,7 @@ import {
   FR_SKIP,
   hint5,
   inverseEdit,
+  laterTouches,
   leftText,
   needsLook,
   oneSyllable,
@@ -42,6 +43,7 @@ import {
   ruleHref,
   ruleLabel,
   suggestFix,
+  UNDO_OVERLAP,
   val,
   verdict,
   type ViewFilter,
@@ -360,6 +362,7 @@ export function ReviewStep(props: ReviewStepProps) {
    *   같은 작업을 두 번 보내거나 앞 작업 기록을 지우지 않는다.
    * - 토스트 [실행 취소](target = 그 토스트의 작업 ID) = 그 작업만. 누른 뒤 저장 대기 중이던 다른 작업이 먼저 끝나 위에 쌓여도
    *   그 작업을 되돌리지 않는다. 실행 직전에 대상이 이미 되돌려졌거나 기록에 없으면 아무것도 하지 않는다.
+   *   실행 직전에 그 작업이 바꾼 칸을 뒤 작업이 다시 바꿨으면 보내지 않고 알림만, 기록은 그대로 둔다(D-102 · TP3105-R3-01).
    */
   const undo = (target?: number) => {
     if (!canWrite) return roToast();
@@ -369,8 +372,11 @@ export function ReviewStep(props: ReviewStepProps) {
   };
   const undoNow = async (target?: number) => {
     const st = undoRef.current;
-    const op = target === undefined ? st[st.length - 1] : st.find((o) => o.id === target);
+    const at = target === undefined ? st.length - 1 : st.findIndex((o) => o.id === target);
+    const op = st[at];
     if (!op) return target === undefined ? toast('되돌릴 작업이 없습니다', 'info') : undefined;
+    // 토스트 [실행 취소]: 뒤 작업(누른 뒤 끝난 저장 대기 작업 포함)이 같은 칸을 다시 바꿨으면 막고 기록은 그대로 둔다(D-102)
+    if (target !== undefined && laterTouches(kind, st, at)) return toast(UNDO_OVERLAP, 'info');
     if (op.inv.length) {
       const done = await saveNow('undo', op.inv, null);
       if (!done) return;

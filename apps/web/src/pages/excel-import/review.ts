@@ -207,6 +207,30 @@ export function inverseEdit(before: DictBatchRow, after: DictBatchRow): DictBatc
   return e.values || 'pick' in e || 'choice' in e ? e : null;
 }
 
+/** 되돌리기 본문이 건드리는 칸 — ‘행:칸’ 열쇠. 계산 칸은 다른 칸을 따라 바뀌므로 빼고, 후보 · 선택도 한 칸으로 센다 */
+const editKeys = (kind: DictBatchKind, e: DictBatchEdit): string[] => [
+  ...Object.keys(e.values ?? {})
+    .filter((k) => !(DICT_BATCH_CALC[kind] as readonly string[]).includes(k))
+    .map((k) => `${e.n}:${k}`),
+  ...('pick' in e ? [`${e.n}:#pick`] : []),
+  ...('choice' in e ? [`${e.n}:#choice`] : []),
+];
+
+/** 토스트 [실행 취소]를 막는 알림(D-102) */
+export const UNDO_OVERLAP = '뒤에 같은 칸을 다시 바꿔 이 작업만 되돌릴 수 없습니다 — [되돌리기]로 최근 작업부터 되돌리세요';
+
+/**
+ * 토스트 [실행 취소] 판정(D-102) — 기록 ops의 i번째 작업이 바꾼 칸(행 · 칸) 중 하나라도 뒤 작업이 다시 바꿨으면 true.
+ * true면 그 작업만 되돌릴 수 없다(역편집이 뒤 작업 값을 덮고, 뒤 작업을 되돌리면 취소한 값이 되살아난다).
+ */
+export function laterTouches(kind: DictBatchKind, ops: ReadonlyArray<{ inv: readonly DictBatchEdit[] }>, i: number): boolean {
+  const op = ops[i];
+  if (!op) return false;
+  const mine = new Set(op.inv.flatMap((e) => editKeys(kind, e)));
+  if (!mine.size) return false;
+  return ops.slice(i + 1).some((o) => o.inv.some((e) => editKeys(kind, e).some((k) => mine.has(k))));
+}
+
 /** 1음절 분해 의심 후보(목업 — ‘검+사+…’처럼 한 글자 단어가 있는 분해) */
 export const oneSyllable = (cand: string): boolean => (cand.split(' · ')[0] ?? '').split('+').some((w) => w.trim().length === 1);
 
