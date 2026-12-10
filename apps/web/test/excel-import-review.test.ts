@@ -54,7 +54,7 @@ const xlsx = () => {
   return f;
 };
 /** 1 → 2 → 파일 → 3 → 4 → 5(결과 검토, 행을 다 받을 때까지) */
-async function toReview(rowsN = ROWS().length) {
+async function toReview(rowsN = ROWS().length, loaded = true) {
   await findEl('#next');
   next();
   const input = await findEl<HTMLInputElement>('#file-in');
@@ -66,7 +66,7 @@ async function toReview(rowsN = ROWS().length) {
   await findEl('#map-body tr');
   next();
   await waitFor(() => expect(onStep()).toBe('5'));
-  await waitFor(() => expect($('#rows-loading')).toBeNull());
+  if (loaded) await waitFor(() => expect($('#rows-loading')).toBeNull());
   await waitFor(() => expect(gridNs().length).toBe(Math.min(rowsN, 35)));
 }
 /** 오류 칸에 값을 넣고 Enter */
@@ -678,4 +678,164 @@ describe('가상화 표(10만 행)', () => {
     expect(drawn()).toBeLessThanOrEqual(41);
     expect(performance.now() - t0).toBeLessThan(60_000);
   }, 90_000);
+});
+
+describe('수정 1(TP3105) — skipped · 부분 저장 · 차례 저장 · 밀도 · 쪽 실패 · 미리보기 무효', () => {
+  const many = (N: number, spaced: (i: number) => boolean) =>
+    Array.from({ length: N }, (_, i) => rowOf({ n: i + 1, values: { name: spaced(i) ? `용어 ${i}` : `용어${i}`, abbr: '—', dom: '연월일C8', desc: '날짜' } }));
+  const SKIP = '다른 행과 이름이 겹쳐 바꾸지 않음';
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const openFr = async (find: string) => {
+    fireEvent.click($('#fr-open')!);
+    await findEl('#mo-fr .overlay.open');
+    fireEvent.change($('#fr-col')!, { target: { value: 'name' } });
+    fireEvent.change($('#fr-find')!, { target: { value: find } });
+  };
+
+  it('[TP3105-01][BH-excel-import-107] 미리보기에서 서버가 건너뛴 행은 서버 사유로 건너뜀 · 대상에서 뺀다', async () => {
+    const f = setup();
+    await toReview();
+    f.skip = (e) => (e.n === 12 ? SKIP : null);
+    await openFr(' ');
+    await waitFor(() => expect($('#fr-go')!.textContent).toBe('1칸 바꾸기'));
+    expect($('#fr-body')!.textContent).toContain(SKIP);
+  });
+
+  it('[TP3105-01][BH-excel-import-110] 저장에서 건너뛴 행은 건수 · 되돌리기에서 빼고 사유를 알린다', async () => {
+    const f = setup();
+    await toReview();
+    f.judge = (n) => (n.st === 'err' ? { ...n, st: 'new', rule: null, bad: null, why: '신규' } : n);
+    await openFr(' ');
+    await waitFor(() => expect($('#fr-go')!.textContent).toBe('2칸 바꾸기'));
+    f.skip = (e) => (e.n === 12 ? SKIP : null);
+    fireEvent.click($('#fr-go')!);
+    await waitFor(() => expect(toasts()).toContain(`찾아 바꾸기 — 1칸(1행) 바꿨습니다 · 1행은 건너뜀(13행 ${SKIP})`));
+    expect($('#undo-last')!.textContent).toContain('찾아 바꾸기 1칸');
+    fireEvent.click($('#undo-btn')!);
+    await waitFor(() => expect(toasts()).toContain('되돌렸습니다 — 찾아 바꾸기 1칸'));
+    expect(saves(f).at(-1)).toEqual({ source: 'undo', edits: [{ n: 3, values: { name: '산출물 검수 일자' } }] });
+  });
+
+  it('[TP3105-01] 칸 보정을 서버가 건너뛰면 칸에 서버 사유를 남기고 저장하지 않는다', async () => {
+    const f = setup();
+    await toReview();
+    f.skip = (e) => (e.n === 2 ? SKIP : null);
+    await typeCell(2, 'dom', '연월일C8');
+    await waitFor(() => expect($('#cellmsg')!.textContent).toContain(SKIP));
+    expect(saves(f)).toEqual([]);
+  });
+
+  it('[TP3105-02][BH-excel-import-099] 1000행씩 저장하다 둘째 요청이 실패하면 저장된 앞 행은 되돌리기 기록 · 부분 저장 알림', async () => {
+    const N = 1500;
+    const f = setup('tmod', (x) => (x.rows = many(N, () => true)));
+    await toReview(N);
+    f.fixAnswer = [null, null, null, { status: 500, body: { code: 'SERVER_INTERNAL', message: '요청을 처리하지 못했습니다. 일시적인 오류입니다' } }];
+    await openFr(' ');
+    await waitFor(() => expect($('#fr-go')!.textContent).toBe('1500칸 바꾸기'));
+    fireEvent.click($('#fr-go')!);
+    await waitFor(() => expect(toasts()).toContain('1500행 중 1000행만 저장했습니다 — 나머지 500행은 저장하지 않았습니다'));
+    expect(saves(f).map((b) => b.edits.length)).toEqual([1000, 500]);
+    expect($('#undo-btn')!.textContent).toBe('되돌리기 (1)');
+    expect($('#undo-last')!.textContent).toContain('찾아 바꾸기 1000칸');
+    fireEvent.click($('#undo-btn')!);
+    await waitFor(() => expect(toasts()).toContain('되돌렸습니다 — 찾아 바꾸기 1000칸'));
+    const u = saves(f).at(-1)!;
+    expect(u.source).toBe('undo');
+    expect(u.edits.length).toBe(1000);
+    expect(u.edits[0]).toEqual({ n: 1, values: { name: '용어 0' } });
+  }, 30_000);
+
+  it('[TP3105-03][BH-excel-import-090] 사유 저장과 다른 고치기가 겹쳐도 차례로 보낸다(If-Match 충돌 없음)', async () => {
+    const f = setup();
+    await toReview();
+    fireEvent.click(rowTr(9));
+    fireEvent.click(await findEl('#pn-row input[value="unuse"]'));
+    const why = await findEl<HTMLInputElement>('#ms-why');
+    await waitFor(() => expect(saves(f).length).toBe(1));
+    let release!: () => void;
+    f.fixGate = new Promise<void>((r) => (release = r));
+    fireEvent.change(why, { target: { value: '더 쓰지 않음' } });
+    fireEvent.click($('#pn-row input[value="ignore"]')!);
+    await act(() => sleep(600));
+    f.fixGate = null;
+    release();
+    await waitFor(() => expect(saves(f).length).toBe(3));
+    expect(saves(f).slice(1)).toEqual([
+      { source: 'choice', edits: [{ n: 9, unuseWhy: '더 쓰지 않음' }] },
+      { source: 'choice', edits: [{ n: 9, choice: null }] },
+    ]);
+    await act(() => sleep(50));
+    expect(toasts()).not.toContain('저장하지 않았습니다');
+    expect(f.rows.find((r) => r.n === 9)!.unuseWhy).toBe('더 쓰지 않음');
+  });
+
+  it('[TP3105-03][BH-excel-import-090] 사유를 입력하자마자 단계를 떠나도 입력을 저장한다', async () => {
+    const f = setup();
+    await toReview();
+    fireEvent.click(rowTr(9));
+    fireEvent.click(await findEl('#pn-row input[value="unuse"]'));
+    const why = await findEl<HTMLInputElement>('#ms-why');
+    await waitFor(() => expect(saves(f).length).toBe(1));
+    fireEvent.change(why, { target: { value: '바로 떠남' } });
+    next();
+    await waitFor(() => expect(onStep()).toBe('6'));
+    await waitFor(() => expect(saves(f).at(-1)).toEqual({ source: 'choice', edits: [{ n: 9, unuseWhy: '바로 떠남' }] }));
+    await waitFor(() => expect(f.rows.find((r) => r.n === 9)!.unuseWhy).toBe('바로 떠남'));
+  });
+
+  it.each([32, 44])('[TP3105-04] 밀도 행 높이 %ipx — 가상화 여백 · 스크롤 · 키보드 이동이 실제 행 높이를 쓴다', async (h) => {
+    vi.spyOn(HTMLTableRowElement.prototype, 'getBoundingClientRect').mockReturnValue({ height: h } as DOMRect);
+    vi.spyOn(HTMLTableSectionElement.prototype, 'getBoundingClientRect').mockReturnValue({ height: h + 1 } as DOMRect);
+    const N = 3000;
+    setup('tmod', (x) => (x.rows = many(N, () => false)));
+    await toReview(N);
+    await waitFor(() => expect($$('#grid-body tr.vpad').at(-1)!.style.height).toBe(`${(N - 35) * h}px`));
+    const sc = $('#grid-scroll')!;
+    act(() => {
+      sc.scrollTop = 1000 * h;
+      fireEvent.scroll(sc);
+    });
+    await waitFor(() => expect(gridNs()[0]).toBe(996));
+    expect($('#grid-body tr.vpad')!.style.height).toBe(`${995 * h}px`);
+    fireEvent.keyDown(rowTr(1001), { key: 'End' });
+    await waitFor(() => expect(document.activeElement).toBe(rowTr(N)));
+    // 끝 행이 머리(h + 1) 아래 화면(30행) 맨 아래에 오도록
+    expect(sc.scrollTop).toBe(N * h - (30 * h - (h + 1)));
+  }, 30_000);
+
+  it('[TP3105-05][BH-excel-import-101] 쪽 조회 실패는 완료가 아니다 — 실패 알림 · 실패한 커서부터 [다시 시도]', async () => {
+    const N = 1500;
+    const f = setup('tmod', (x) => {
+      x.rows = many(N, () => false);
+      x.rowsAnswer = [null, { status: 500, body: { code: 'SERVER_INTERNAL', message: '요청을 처리하지 못했습니다. 일시적인 오류입니다' } }];
+    });
+    await toReview(N, false);
+    const bar = await findEl('#rows-failed');
+    expect(bar.textContent).toContain('1000 / 1500행만 받았습니다');
+    expect($('#rows-loading')).toBeNull();
+    fireEvent.click($('#rows-retry')!);
+    const pages = () => sentTo(f, 'GET', /\/rows$/).map((s) => new URL(s.url, 'http://x').searchParams).filter((q) => q.get('limit') === '1000');
+    await waitFor(() => expect(pages().map((q) => q.get('cursor'))).toEqual([null, '1000', '1000']));
+    await waitFor(() => expect($('#rows-failed')).toBeNull());
+    await waitFor(() => expect($('#rows-loading')).toBeNull());
+    await waitFor(() => expect($$('#grid-body tr.vpad').at(-1)!.style.height).toBe(`${(N - 35) * 36}px`));
+    fireEvent.keyDown(rowTr(1), { key: 'End' });
+    await waitFor(() => expect(document.activeElement).toBe(rowTr(N)));
+  }, 30_000);
+
+  it('[TP3105-05][BH-excel-import-102] 받는 중에 연 찾아 바꾸기 — 새 행이 범위에 들어오면 이전 미리보기를 버리고 다시 판정', async () => {
+    const N = 1500;
+    let release!: () => void;
+    const f = setup('tmod', (x) => {
+      x.rows = many(N, (i) => i === 0 || i >= 1000);
+      x.rowsGate = new Promise<void>((r) => (release = r));
+    });
+    await toReview(N, false);
+    await openFr(' ');
+    await waitFor(() => expect($('#fr-go')!.textContent).toBe('1칸 바꾸기'));
+    release();
+    await waitFor(() => expect($('#rows-loading')).toBeNull());
+    await waitFor(() => expect($('#fr-go')!.textContent).toBe('501칸 바꾸기'));
+    expect(fixes(f).filter((b) => b.preview).at(-1)!.edits.length).toBe(501);
+  }, 30_000);
 });
