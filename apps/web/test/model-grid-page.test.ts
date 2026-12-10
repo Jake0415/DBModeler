@@ -148,6 +148,20 @@ describe('표 보기 열기 · 닫기(PN-31G)', () => {
     fireEvent.click($('#g-close')!);
     await waitFor(() => expect($('#tp-dict')!.hidden).toBe(false));
   });
+  // G6F35: 사전 탭을 되돌리는 것은 상태만 — 초점은 열기 전 위치([표]는 보기 전환 안이라 [다이어그램]) · 사전 검색창이 가져가지 않는다(목업 closeGrid 1591 · 1592)
+  it('[BH-model-370] 사전 탭이 열린 채 [표]로 열고 Esc로 닫으면 사전 탭은 돌아오고 초점은 [다이어그램](사전 검색창 아님)', async () => {
+    await open('/model?area=a1');
+    fireEvent.click($('#lt-d')!);
+    await waitFor(() => expect($('#tp-dict')!.hidden).toBe(false));
+    await act(async () => { await new Promise((r) => requestAnimationFrame(() => r(null))); });
+    $('#b-grid')!.focus();
+    fireEvent.click($('#b-grid')!);
+    await waitFor(() => expect($('#tp-dict')!.hidden).toBe(true));
+    fireEvent.keyDown($('#g-find')!, { key: 'Escape' });
+    await waitFor(() => expect($('#tp-dict')!.hidden).toBe(false));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(document.activeElement).toBe($('#vw [data-v="erd"]'));
+  });
 });
 
 describe('표 보기 — 열 · 찾기 · 거르기 · 300행', () => {
@@ -597,7 +611,9 @@ describe('다이어그램 보기(DG-R01)', () => {
     pop = await waitFor(() => screen.getByRole('dialog', { name: '보기 삭제' }));
     expect(pop.textContent).toContain('‘주문 그림’ 보기를 지울까요?엔터티와 관계는 그대로 남고, 이 보기의 배치(엔터티 1개 · 위치 · 숨긴 관계선)만 지운 항목으로 갑니다 — 이 버전을 확정하기 전까지 되살릴 수 있습니다.');
     fireEvent.click(within(pop).getByRole('button', { name: '보기 삭제' }));
-    await waitFor(() => expect(toasts()).toContain('‘주문 그림’ 보기를 지웠습니다 · 엔터티는 그대로입니다'));
+    await waitFor(() => expect(toasts()).toContain('‘주문 그림’ 보기를 지웠습니다 · 엔터티는 그대로입니다 — 지운 항목에서 되살릴 수 있습니다'));
+    // 목업 3182 — [실행 취소] · [지운 항목 보기]
+    expect([...document.querySelectorAll('#toasts .toast button')].map((b) => b.textContent)).toEqual(expect.arrayContaining(['실행 취소', '지운 항목 보기']));
     expect(itemsOf(control).views.some((v) => v.id === 'v1')).toBe(false);
     expect(($('#viewsel') as HTMLSelectElement).value).toBe('all');
     expect(itemsOf(control).entities.length).toBe(3);

@@ -43,7 +43,17 @@ export function ModelObjTree({ data }: { data: TreeData }) {
   // 캔버스 선택 → 트리 선택 표시(트리에서 고른 속성 · 관계 · 용어 행은 유지 — BH-model-391)
   const pickRow = pick ? rows.find((r) => r.key === pick) : undefined;
   const keepPick = pickRow && (pickRow.kind === 'attr' ? pickRow.e.id === data.selected : pickRow.kind !== 'entity' && pickRow.kind !== 'view' && pickRow.kind !== 'folder');
-  const selKey = keepPick ? pick : data.selected ? `e:${data.selected}` : pick?.startsWith('v:') ? pick : null;
+  // 캔버스 · 표에서 속성을 고르면 그 속성 행(목업 app.js 3431 — ai가 있으면 ‘|a:’ 행), 없으면 엔터티 행(트리에서 고른 그 엔터티 안 행은 유지)
+  const attrKey = data.selected && data.selectedAttr ? `a:${data.selectedAttr}` : null;
+  const selKey = keepPick ? pick : (attrKey ?? (data.selected ? `e:${data.selected}` : pick?.startsWith('v:') ? pick : null));
+  // 속성을 고르면 그 엔터티를 펼친다(목업 3430 autoOpen ‘e:<id>’) — 접기는 사용자가 다시 할 수 있다
+  useEffect(() => {
+    const id = data.selected;
+    if (!id || !data.selectedAttr) return;
+    setOpen((s) => (s.has(id) ? s : new Set(s).add(id)));
+    setPick(null); // 새 속성 선택이 앞서 트리에서 고른 행보다 나중 — 그 행 표시는 놓는다
+
+  }, [data.selected, data.selectedAttr]);
 
   useEffect(() => {
     if (!menu) return;

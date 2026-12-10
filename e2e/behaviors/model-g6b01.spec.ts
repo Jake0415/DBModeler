@@ -507,9 +507,9 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
     await p.context().close();
   });
 
-  test('[BH-model-028] 버전 배지 — 첫 작업 버전 ‘v1 작업 중’ · 툴팁 ‘확정본 없음 — 첫 작업 버전’', async () => {
+  test('[BH-model-028] 버전 배지 — 첫 작업 버전 ‘v1 · 작업 중’(FB-3 머리 배지 — 목업 model.html 331 drawWorkBar `v${VER} · ${L.t}`) · 툴팁 ‘확정본 없음 — 첫 작업 버전’', async () => {
     await openModel(mod, `area=${W}`);
-    await expect(mod.locator('#ver')).toHaveText('v1 작업 중');
+    await expect(mod.locator('#ver')).toHaveText('v1 · 작업 중');
     await expect(mod.locator('#ver')).toHaveAttribute('title', /확정본 없음 — 첫 작업 버전/);
   });
 
@@ -535,7 +535,16 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
     await expect(mod).toHaveURL((u) => u.pathname === '/import-excel' && u.searchParams.get('area') === W);
   });
 
-  test('[BH-model-041] ⋯ ‘DDL 가져오기’ → import?area=<영역> · ‘기존 업무 영역에 추가’가 이 영역 · [취소]는 이 모델로', async () => {
+  test('[BH-model-041] ⋯ ‘DDL 가져오기’ → import?area=<영역>(메뉴 이동 — 가져오기 화면 자체는 P5)', async () => {
+    await openModel(mod, `area=${W}`);
+    await (await openMore(mod)).getByRole('menuitem', { name: 'DDL 가져오기' }).click();
+    await expect(mod).toHaveURL((u) => u.pathname === '/import' && u.searchParams.get('area') === W);
+  });
+
+  // DDL 가져오기 화면(import.html · SC-36)은 P5 W2(01-task-list 37줄 · §6 Q-1 사용자 확정 2026-11-25 · g6b-ledger 68줄 ‘P5 W2이면 P5로’) — 지금은 자리 화면.
+  // D-090 보류 예외: 제목의 행 태그가 모두 뒤 단계여야 한다 — 가져오기 화면 단언은 P5 행(BH-import-015 들어온 영역 미리 선택 · BH-import-022 [취소] → model?area=)으로 건다.
+  // BH-model-041(메뉴 이동)은 위 시험이 덮는다.
+  test.fixme('[BH-import-015][BH-import-022] P5: 가져오기 화면 ‘기존 업무 영역에 추가’가 이 영역 · [취소]는 이 모델로', async () => {
     await openModel(mod, `area=${W}`);
     await (await openMore(mod)).getByRole('menuitem', { name: 'DDL 가져오기' }).click();
     await expect(mod).toHaveURL((u) => u.pathname === '/import' && u.searchParams.get('area') === W);
@@ -619,21 +628,27 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
 
   test('[BH-model-065] ‘미준수 <n>’ 클릭 — 미준수 속성이 있는 첫 엔터티로 이동(캔버스 가운데) · 선택 · 토스트', async ({ browser }) => {
     test.setTimeout(240_000);
-    // 미준수 엔터티 둘 — 모델 순서(그린 순서)의 첫째 = 가엔터티. 목업 model.html 2186줄 E.find(bad) → focusEnt
+    // 미준수 엔터티 둘 — ‘첫 엔터티’ = 모델 순서의 첫째(목업 model.html 2186줄 E.find(bad) → focusEnt).
+    // 제품의 모델 순서 = model-doc liveItems의 엔터티 id 순(snapshot.ts 107 sort(byId)) — id는 무작위라 그린 순서와 다를 수 있다(G6F35 수정 1: 그린 순서를 가정해 반반 확률로 실패하던 원인).
+    // 그래서 그린 뒤 id 순으로 첫째 · 나머지를 정하고, 나머지를 고른 상태에서 시작해 첫째로 ‘옮겨 가는지’ 본다.
     const F = await mkArea('ERP', 'G6B01 미준수 이동 영역');
     const p = await openCtx(browser, 'tmod');
     await openModel(p, `area=${F}`);
-    const a = await drawFirstEntity(p, 'G6B가엔터티');
-    await addAttr(p, a, '비고가');
-    const b = await drawEntityAt(p, 'G6B나엔터티', 0.85, 0.8);
-    await addAttr(p, b, '비고나');
-    // 나엔터티를 고른 상태에서 시작(첫 엔터티로 ‘옮겨 가는지’ 보기 위해)
+    const ga = await drawFirstEntity(p, 'G6B가엔터티');
+    await addAttr(p, ga, '비고가');
+    const na = await drawEntityAt(p, 'G6B나엔터티', 0.85, 0.8);
+    await addAttr(p, na, '비고나');
+    const [a, b] = [ga, na].sort();
+    const aName = a === ga ? 'G6B가엔터티' : 'G6B나엔터티';
     await openModel(p, `area=${F}&focus=${b}`);
     await expect(node(p, b)).toHaveClass(/\bsel\b/);
-    await p.getByText(/^미준수 \d+$/).first().click({ timeout: 10_000 });
+    await expect(nodes(p).first(), '캔버스 노드 순서 = 모델 순서(id 순)').toHaveAttribute('id', `n-${a}`);
+    // 준수율 막대의 ‘미준수 <n>’(목업 #jump-bad 2186) — 글자로만 찾으면 늦게 그려지는 다른 ‘미준수 n’(진행 띠 등)을 먼저 잡을 때가 있다(G6F35 전체 실행)
+    await expect(p.locator('#jump-bad')).toHaveText(/^미준수 \d+$/, { timeout: 10_000 });
+    await p.locator('#jump-bad').click();
     await expect(node(p, a)).toHaveClass(/\bsel\b/);
     await expect(node(p, b)).not.toHaveClass(/\bsel\b/);
-    await expect(toasts(p).last()).toContainText('미준수 속성이 있는 ‘G6B가엔터티’으로 이동했습니다');
+    await expect(toasts(p).last()).toContainText(`미준수 속성이 있는 ‘${aName}’으로 이동했습니다`);
     await expect
       .poll(async () => {
         const cb = (await p.locator('#cv').boundingBox())!, nb = (await node(p, a).boundingBox())!;
@@ -656,9 +671,15 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
     await waitSaved(mod);
     const badge = mod.locator('#confirm-btn .cb-n');
     await expect(badge).toHaveText(/^\d+$/, { timeout: 30_000 });
-    const item = mod.getByText(/모델 검증 막음 \d+ · 경고 \d+/).first();
-    await expect(item, '‘모델 검증 막음 <n> · 경고 <n>’').toBeVisible({ timeout: 10_000 });
-    expect(Number(/막음 (\d+)/.exec((await item.textContent()) ?? '')![1]), '막음 수 = [확정 신청] 배지').toBe(Number(await badge.textContent()));
+    // 목업 model.html 54 · 476 ~ 481줄(W-9 · UX WC-10): 편집 중 머리 글은 ‘모델 검증 신청 전 풀 것 <막음 + 물리 반영 대기> · 경고 <n>’,
+    // 막는 항목 수는 aria-label ‘… 신청 전 풀 것 n건(막는 항목 <막음> · 물리 반영 대기 n) …’ — 그 막음 수가 [확정 신청] 배지와 같다
+    const item = mod.locator('#b-review');
+    await expect(item, '‘모델 검증 신청 전 풀 것 <n> · 경고 <n>’').toHaveText(/^모델 검증 신청 전 풀 것 \d+ · 경고 \d+$/, { timeout: 10_000 });
+    const aria = (await item.getAttribute('aria-label')) ?? '';
+    const m = /신청 전 풀 것 (\d+)건\(막는 항목 (\d+) · 물리 반영 대기 (\d+)\)/.exec(aria);
+    expect(m, `aria-label 형식 — ${aria}`).not.toBeNull();
+    expect(Number(m![2]), '막음 수 = [확정 신청] 배지').toBe(Number(await badge.textContent()));
+    expect(Number(m![1]), '신청 전 풀 것 = 막음 + 물리 반영 대기').toBe(Number(m![2]) + Number(m![3]));
     await item.click();
     await expect(mod.locator('#pn-check')).toBeVisible();
   });
@@ -843,11 +864,11 @@ test.describe('확정 · 검토 · 사본', () => {
   });
 
   // 확정 배지 ‘v<n> 확정본’은 사본(?snap=) 시험(004 · 045 · 005)에서 본다 — 확정하면 서버가 다음 작업 버전을 바로 연다(060 실패 참고)
-  test('[BH-model-028] 버전 배지 — 검토 중 ‘v1 · 검토 중…’(목업 2843줄 v<n> · workLabel) · 다음 작업 ‘v2 작업 중’(툴팁 ‘v1 확정본 기준’)', async () => {
+  test('[BH-model-028] 버전 배지 — 검토 중 ‘v1 · 검토 중…’(목업 2843줄 v<n> · workLabel) · 다음 작업 ‘v2 · 작업 전’(엔터티 0 · 기록 없음 = 작업 전 — app.js workState 706 · workLabel 713, 툴팁 ‘v1 확정본 기준’)', async () => {
     await openModel(mod, `area=${R}`);
     await expect(mod.locator('#ver')).toHaveText(/^v1 · 검토 중/);
     await openModel(mod, `area=${D}`);
-    await expect(mod.locator('#ver')).toHaveText('v2 작업 중');
+    await expect(mod.locator('#ver')).toHaveText('v2 · 작업 전');
     await expect(mod.locator('#ver')).toHaveAttribute('title', /v1 확정본 기준/);
   });
 
@@ -877,12 +898,14 @@ test.describe('확정 · 검토 · 사본', () => {
     await expect(b).toHaveClass(/\bprimary\b/);
   });
 
-  test('[BH-model-062] [v2 작업 시작] — 편집 권한 없는 DA: 시작하지 않고 이유 토스트', async () => {
+  // R-17(29-rbac — 역할상 할 일이 없으면 숨김) · G6F10 판정: model.edit 역할이 없는 DA에게 [v2 작업 시작]은 숨김(조정자 답 2026-12-10).
+  // ‘담당 밖 모델러 = 흐리게 + 이유 토스트 · 보내지 않음’은 단위 시험 apps/web/test/model-confirm-next.test.ts:214가 덮는다(시험 계정에 ERP를 보되 편집 범위 밖인 모델러가 없음).
+  test('[BH-model-062] [v2 작업 시작] — 편집 권한 없는 DA: 버튼이 없고(R-17 숨김) 다음 버전을 시작하지 않음', async () => {
     await openModel(da, `area=${C}`);
-    const b = da.locator('#confirm-btn');
-    await expect(b).toHaveText('v2 작업 시작', { timeout: 30_000 });
-    await b.click();
-    await expect(toasts(da).last()).toContainText('모델 편집은 모델러 · 업무 담당자 역할만 할 수 있습니다');
+    await expect(da.locator('#ver'), '확정본 화면을 다 그림').toHaveText('확정 v1', { timeout: 30_000 });
+    await expect(da.locator('#ban-lock')).toContainText('v1 확정본');
+    await expect(da.locator('#confirm-btn')).toHaveCount(0);
+    await expect(da.getByRole('button', { name: /작업 시작/ })).toHaveCount(0);
     expect((await versions(da.request, C)).map((v) => `${v.ver}:${v.state}`), '다음 버전이 생기지 않음').toEqual(['1:confirmed']);
   });
 
@@ -938,12 +961,20 @@ test.describe('확정 · 검토 · 사본', () => {
   });
 
   test('[BH-model-063] 이전 확정본 사본을 보는 중 · 더 새 작업 버전 — [v2 작업 버전 열기] → 작업본 주소', async () => {
+    // 준비(앞 시험에 기대지 않음) — D v2 작업본에 엔터티가 없으면(063만 골라 실행) 화면으로 하나 그려 저장한다.
+    // 엔터티가 있고 작성 기록이 없으면 ‘작업 중’(app.js workState 706 · workLabel 713)
+    await openModel(mod, `area=${D}`);
+    await waitSaved(mod);
+    await expect(nodes(mod).first().or(mod.locator('#cv-start-draw')), '캔버스 그림 또는 시작 안내').toBeVisible({ timeout: 30_000 });
+    if ((await nodes(mod).count()) === 0) await drawFirstEntity(mod, 'G6B063엔터티');
+    await expect(nodes(mod).first()).toBeVisible();
     await openModel(mod, `area=${D}&snap=${docD1}`);
     const b = mod.locator('#confirm-btn');
     await expect(b).toHaveText('v2 작업 버전 열기', { timeout: 30_000 });
     await b.click();
     await expect(mod).toHaveURL((u) => u.pathname === '/model' && u.searchParams.get('area') === D && !u.searchParams.has('snap'));
-    await expect(mod.locator('#ver')).toHaveText('v2 작업 중');
+    // 위 준비로 D v2에는 엔터티가 있다 — 엔터티가 있으면 작업 중(app.js workState 706)
+    await expect(mod.locator('#ver')).toHaveText('v2 · 작업 중');
   });
 
   test('[BH-model-026] 제출 사본을 보는 중 — 영역 메뉴 DDL · 산출물도 그 사본 기준(&snap=)', async () => {
@@ -987,7 +1018,7 @@ test.describe('확정 · 검토 · 사본', () => {
     await expect(b, '시작할 수 있음(흐리게 아님)').not.toHaveAttribute('aria-disabled', 'true');
     await b.click();
     await expect(toasts(mod).last()).toContainText('v2 작업 버전을 시작했습니다 — v1 확정본을 기준으로 변경을 기록합니다');
-    await expect(mod.locator('#ver')).toHaveText('v2 작업 중', { timeout: 30_000 });
+    await expect(mod.locator('#ver')).toHaveText('v2 · 작업 전', { timeout: 30_000 });
     expect((await versions(mod.request, C)).find((v) => v.ver === 2)?.state).toBe('edit');
   });
 });

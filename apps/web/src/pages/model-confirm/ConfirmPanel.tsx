@@ -15,7 +15,7 @@ import { useApi } from '../../context';
 import { useIdempotency } from '../../lib/idempotency';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
-import { T, dupText, preSubmit, reqEnded, reqEndedText, reqLinks, reviewDupOf, submitOkText, submitOutcome, submitTarget, type ReqDoc } from './confirmRules';
+import { T, dupText, blockOnlyEnded, preSubmit, reqEndedLinks, reqEndedText, reqLinks, reviewDupOf, submitOkText, submitOutcome, submitTarget, type ReqDoc } from './confirmRules';
 import { checkCounts } from './modelCheckPort';
 import { submitVersion } from './modelVersionsPort';
 import { identityEpochNow } from '../../session/sessionIdentity';
@@ -163,11 +163,10 @@ function ConfirmPanelBody({ ctl }: { ctl: ConfirmCtl }) {
           setProblem({ text, action: 'check' });
           return;
         }
-        // POST 직전: 최신 권한 · 잠금 · 저장 상태 + 그 판정의 막음(목업 1508 ~ 1511 — 막음 안내 + [모델 검증 열기]가 먼저, R1-07)
-        if (refused(j.items ? checkCounts(j.items).block : 0)) return;
         // 361 · R1-01: 연결된 용어 신청을 다시 읽는다 — 그 문서에 이 속성과 이름이 같은 용어 항목이 있고 끝났을 때만 막는다(목업 1516)
         const linksNow = live.current.links;
         const ids = [...new Set(linksNow.map((l) => l.docId))];
+        let ended: ReturnType<typeof reqEndedLinks> = [];
         if (ids.length) {
           const fresh = new Map<string, ReqDoc>();
           await Promise.all(
@@ -177,9 +176,14 @@ function ConfirmPanelBody({ ctl }: { ctl: ConfirmCtl }) {
             }),
           );
           if (!ticket.current()) return;
-          const ended = reqEnded(linksNow, (id) => fresh.get(id));
-          if (ended.length) return toast(reqEndedText(ended), 'danger');
+          ended = reqEndedLinks(linksNow, (id) => fresh.get(id));
         }
+        const endedToast = () => toast(reqEndedText(ended.map((x) => x.text)), 'danger');
+        // D-091 덧붙임 12: 막음이 모두 끝난 연결 신청의 그 속성뿐이면(판정이 회수 · 반려를 따라와 막음) 반려·회수 안내가 먼저 — 원인이 더 구체적(목업 1510 ~ 1517 화면 결과)
+        if (ended.length && j.items && blockOnlyEnded(j.items, ended)) return void (refused() || endedToast());
+        // POST 직전: 최신 권한 · 잠금 · 저장 상태 + 그 판정의 막음(목업 1508 ~ 1511 — 다른 막음이 섞이면 막음 안내 + [모델 검증 열기]가 먼저, R1-07)
+        if (refused(j.items ? checkCounts(j.items).block : 0)) return;
+        if (ended.length) return endedToast();
         // TP2603-02: 경로 · expectedRev · expectedSeq가 같은 작업 버전에서 온 값일 때만 보낸다
         const c2 = live.current.ctl;
         const t = submitTarget(c2.host, c2.cur);

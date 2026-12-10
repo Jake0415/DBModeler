@@ -59,3 +59,6 @@ export function nameError(name: string, items: LiveItems, except?: string): stri
 
 /** 새 보기 기본 이름 ‘보기 <n>’(목업 V.length — 전체 포함 보기 수) */
 export const newViewName = (items: LiveItems): string => `보기 ${viewList(items).length}`;
+
+/** 보기 삭제 토스트(목업 model.html 3182 — BH-model-413). 단추는 [실행 취소] · [지운 항목 보기] */
+export const viewDelToast = (name: string): string => `‘${name}’ 보기를 지웠습니다 · 엔터티는 그대로입니다 — 지운 항목에서 되살릴 수 있습니다`;

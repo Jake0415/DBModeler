@@ -103,6 +103,17 @@ describe('관계 도구 · 만들기', () => {
     fireEvent.click(toastBtn('식별자 지정'));
     await waitFor(() => expect($('#rp-title')!.textContent).toBe('상품'));
   });
+  // T-P2-G6F35: 참조 안내 띠는 선택에 따라 생긴다 — 누르는 순간(focus 선택) 캔버스 내용이 밀리면 손을 뗀 곳이 바탕이 되어 선택이 풀렸다(E2E g6f08 217).
+  // 목업 model.css 104(.cv-banner absolute 덧그림) · 26(#world top:0) — 선택에 딸린 띠는 내용을 밀지 않는다
+  it('[BH-model-217] 참조 엔터티를 골라 안내 띠가 생겨도 캔버스 내용 위치(#world top)는 그대로', async () => {
+    const seed = sampleSnapshot({ entities: [...sampleSnapshot().entities, ent('e-ref', '부서', 'DEPT', [at('d1', '부서코드', 'DEPT_CD', { pk: true, nn: true })], { ref: { area: 'r1', id: 'x-dept' } })] });
+    await open('/model?area=a1', 'tmod', seed);
+    await waitFor(() => expect(node('e-ref').querySelector('.rtag')).not.toBeNull());
+    const top0 = $('#world')!.style.top;
+    fireEvent.click(node('e-ref'));
+    await waitFor(() => expect($('#ban-ref')).not.toBeNull());
+    expect($('#world')!.style.top).toBe(top0);
+  });
   it('[BH-model-197][BH-model-180][BH-model-248][BH-model-217] 참조 엔터티 — 태그 · 안내 띠 + 원본 열기 · 자식 불가 · Delete = 참조 해제', async () => {
     const seed = sampleSnapshot({ entities: [...sampleSnapshot().entities, ent('e-ref', '부서', 'DEPT', [at('d1', '부서코드', 'DEPT_CD', { pk: true, nn: true })], { ref: { area: 'r1', id: 'x-dept' } })] });
     await open('/model?area=a1', 'tmod', seed);
@@ -326,7 +337,18 @@ describe('관계 패널', () => {
     expect(($('[data-ropt]') as HTMLSelectElement).disabled).toBe(true);
     expect($('[data-ropt]')!.title).toBe('식별 관계는 부모가 반드시 있습니다');
   });
-  it('[BH-model-310][BH-model-311] FK 짝 — 없음으로 바꾸면 FK 누락, 다시 맞추면 맞춤 · 다른 관계 FK는 흐림', async () => {
+  it('[BH-model-470] 식별 전환이 고리를 닫으면 — 미리보기 없이 바로 위험 토스트 · 아무것도 바꾸지 않음(목업 model.html 3043 relSetKind)', async () => {
+    const s = sampleSnapshot();
+    const seed: Snapshot = { ...s, relations: [...s.relations, { id: 'r-oc', from: 'e-ord', to: 'e-cust', kind: 'id', name: '되돌다', card: '0n', opt: 'must', onDelete: 'none', imp: null, fk: [] }] };
+    const o = await open('/model?area=a1', 'tmod', seed);
+    await openRel('e-ord', '고객 → 주문');
+    fireEvent.click($('[data-rk="id"]')!);
+    expect($('#rel-kind-pend'), '미리보기 띠 없음').toBeNull();
+    expect(lastToast()).toBe('식별 관계가 돌아옵니다(고객 → 주문 → 고객 …) — 키를 끝없이 내려보내게 되어 계획을 만들지 못했습니다. 아무것도 바꾸지 않았습니다 — 순환하는 관계 하나를 비식별로 바꾼 뒤 다시 하세요');
+    expect(items(o).relations.find((r) => r.id === 'r-co')!.kind).toBe('nonid');
+    expect($('[data-rk="nonid"]')!.getAttribute('aria-pressed')).toBe('true');
+  });
+  it('[BH-model-310][BH-model-311] FK 짝 —없음으로 바꾸면 FK 누락, 다시 맞추면 맞춤 · 다른 관계 FK는 흐림', async () => {
     const o = await open('/model?area=a1');
     await openRel('e-ord', '고객 → 주문');
     const sel = $('[data-rmap="a-cno"]') as HTMLSelectElement;

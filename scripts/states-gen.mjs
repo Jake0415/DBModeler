@@ -44,7 +44,8 @@ const screens = {
   'term-wizard': ['용어 자동분석', [['대상 선택', '인사관리'], ['대상 선택', '인사관리']]],
   'import-excel': ['모델 엑셀 가져오기(정의서)', [['엑셀 파일을 올립니다'], ['검사 · 미리보기', '막는 오류가 있는 테이블']]],
   import: ['가져오기', [['DDL']]],
-  ddl: ['DDL 출력', [['출력 전 점검', 'DBMS 비교']]],
+  // DBMS 비교(BH-ddl-028 ~ 031)는 P5 — 화면이 버튼을 두지 않는다(apps/web DdlPage.tsx 5줄 · D-091 덧붙임 8)
+  ddl: ['DDL 출력', [['출력 전 점검']]],
   outputs: ['산출물', [['테이블 정의서']]],
   settings: ['설정', [['기관 정보'], ['시스템 등록'], ['Admin', '역할 변경 요청']]],
   audit: ['감사 로그', [[['combobox', '기간']]]],
@@ -150,6 +151,8 @@ export const mockIds = {
   'MS-system-1': {}, 'MS-dictionary-1': {}, 'MS-dictionary-4': {},
   // 모델 엑셀 가져오기 — 담당 시스템(ERP)이 준비된 뒤에 연다(앞 상태 시험이 만든 시스템에 기대지 않음, D-091 덧붙임 21)
   'MS-import-excel-1': {}, 'MS-import-excel-2': {},
+  // 목업 예시 자료(rq 영역)를 스스로 준비 — 앞 상태가 만든 영역에 기대지 않게(D-091 덧붙임 8)
+  'MS-ddl-1': { area: 'rq' },
 };
 
 const entry = {

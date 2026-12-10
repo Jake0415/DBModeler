@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fromSnapshot, liveItems, viewsMap, type LiveItems } from '@neodb/model-doc';
 import type { DictSearchItem } from '@neodb/api-client';
 import { GRID_PAGE, bulkPlan, gridCount, gridRows, marks, replacePlan, applySig } from '../src/pages/model/grid/gridModel';
-import { initialView, inView, itemsInView, nameError, newViewName, viewKey, viewList } from '../src/pages/model/views/viewModel';
+import { initialView, inView, viewDelToast, itemsInView, nameError, newViewName, viewKey, viewList } from '../src/pages/model/views/viewModel';
 import * as vo from '../src/pages/model/views/viewOps';
 import * as ed from '../src/pages/model/edits';
 import { DICT_LIMIT, basketRowOf, dictMoreText, dictNoneText, srcBadge, termAttrInput, wizardHref } from '../src/pages/model/dict/dictModel';
@@ -155,9 +155,9 @@ describe('사전 칸(PN-32)', () => {
     expect(srcBadge(T({ src: 'common' }))).toEqual({ text: '공통', cls: 'b-info' });
     expect(srcBadge(T())).toEqual({ text: '기관', cls: 'b-neutral' });
   });
-  it('[BH-model-076][MD-50] 용어 → 속성 입력(이름 · 물리명 · 도메인 · 타입)', () => {
-    expect(termAttrInput(T(), { type: 'C', len: 2, scale: null })).toEqual({ name: '고객등급', phys: 'CUST_GRD', dom: '코드C2', type: 'C', len: 2, scale: null, pk: false, nn: false });
-    expect(termAttrInput(T({ domainName: null }), null)).toEqual({ name: '고객등급', phys: 'CUST_GRD', dom: null, pk: false, nn: false });
+  it('[BH-model-076][MD-50] 용어 → 속성 입력(이름 · 물리명 · 도메인 · 타입 · 표준 표시 s ok + term — 목업 fromTerm 1678 · G6F35 BH-model-064)', () => {
+    expect(termAttrInput(T(), { type: 'C', len: 2, scale: null })).toEqual({ name: '고객등급', phys: 'CUST_GRD', dom: '코드C2', type: 'C', len: 2, scale: null, pk: false, nn: false, s: 'ok', term: T().id });
+    expect(termAttrInput(T({ domainName: null }), null)).toEqual({ name: '고객등급', phys: 'CUST_GRD', dom: null, pk: false, nn: false, s: 'ok', term: T().id });
   });
   it('[BH-model-084][BH-model-086] 바구니 줄 · 자동분석 주소', () => {
     expect(basketRowOf('배송일자', '인사관리', '고객')).toMatchObject({ kind: 'term', op: 'add', name: '배송일자', from: '모델 인사관리 › 고객' });
@@ -363,5 +363,11 @@ describe('트리 명령 실행기(treeCmd)', () => {
     const e = dupItems().entities.find((x) => x.id === 'e-cust')!;
     expect(findAttr(e, { n: '고객명', p: 'CUST_NM' })).toBeNull();
     expect(findAttr(e, { n: '고객번호', p: 'CUST_NO' })!.id).toBe('a-cno');
+  });
+});
+
+describe('보기 삭제 토스트(BH-model-413 · 목업 model.html 3182)', () => {
+  it('문구에 되살리는 곳까지 — ‘지운 항목에서 되살릴 수 있습니다’', () => {
+    expect(viewDelToast('보기A')).toBe('‘보기A’ 보기를 지웠습니다 · 엔터티는 그대로입니다 — 지운 항목에서 되살릴 수 있습니다');
   });
 });
