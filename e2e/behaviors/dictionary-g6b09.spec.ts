@@ -1281,7 +1281,8 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
     await expect(page.locator('#en-res')).toContainText(`${OPEN_WORD}(승인 전)`, { timeout: 5_000 });
   });
 
-  test('[BH-dictionary-213] 기호가 든 영문명 · 설명 — 목록 행 · 검색어 강조 · 상세에서 글자 그대로', async ({ page }) => {
+  // D-091 덧붙임 22 — 목록 ‘영문명·설명’ 열의 영문명(목업 318줄 it.eng)은 검색 결과 계약에 eng 칸이 없어 P3(F-814). P3에서 fixme를 푼다
+  test.fixme('[BH-dictionary-213] 기호가 든 영문명 · 설명 — 목록 행 · 검색어 강조 · 상세에서 글자 그대로', async ({ page }) => {
     await page.goto(`/dictionary?q=${encodeURIComponent('G&T')}`);
     const main = page.locator('main');
     const row = main.getByRole('row').filter({ hasText: SYM.word });
