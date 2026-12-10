@@ -5,3 +5,20 @@
 /* select.input(width:100% — neodb.css 402)보다 특이도가 높아야 한다. 이 파일은 App과 함께 읽혀 main.tsx의 neodb.css보다 먼저 들어가므로
    같은 특이도면 진다 — 표 본문(#rows) 아래로 한정해 올린다 */
 #rows select.sd-proc { width:170px; }
+/* F-604(TP2504-09): 목업 standardize.html <style> 13 ~ 20줄 — 현재 → 제안 한 칸 두 줄 · 고정 일괄 줄 · 더 보기 메뉴 · 적용 창 · 재검토 표 */
+.cv { display:flex; flex-direction:column; line-height:18px; padding:6px 0; }
+.cv s { color:var(--fg-3); }
+.cv b { font-weight:600; color:var(--fg); }
+.cv .faint { font-weight:400; }
+.sbulk { display:flex; align-items:center; gap:8px; padding:8px 16px; background:var(--surface-2); border-top:1px solid var(--border); font-size:14px; }
+.sbulk[hidden] { display:none; }
+.sbulk .mline { margin:0 0 0 8px; }
+.sbulk .mi { border:0; background:none; width:100%; font:inherit; cursor:pointer; text-align:left; }
+.sbulk .mi:disabled { color:var(--fg-3); cursor:default; }
+#ap-sum tr.grp td { background:var(--surface-2); }
+.sd-more { width:200px; top:auto; bottom:36px; }
+#mo-apply .modal { width:620px; }
+#ap-rev .tbl { width:100%; table-layout:fixed; }
+#ap-rev .tbl td { vertical-align:top; white-space:normal; overflow-wrap:anywhere; }
+#ap-rev .tbl th:first-child, #ap-rev .tbl td:first-child { width:36px; }
+#ap-rev s { color:var(--fg-3); }

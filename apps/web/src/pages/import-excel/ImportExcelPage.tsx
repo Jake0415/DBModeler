@@ -42,7 +42,6 @@ interface Done {
   warns: number;
   /** 관계 없는 FK 후보 컬럼 수(BH-import-excel-073) */
   fkCand: number;
-  /** 가져온 엔터티 이름(초안 논리명) — 취소 창의 엔터티 이름 찾기(TPG6F25-02) */
 }
 
 /**

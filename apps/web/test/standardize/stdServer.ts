@@ -1,7 +1,7 @@
 // 표준 맞추기 가짜 서버 — catalog(영역 · 시스템 · 인증) 가짜 위에 std-align 4개 + approvalsCreate. 모양은 계약 조각 std-align.openapi.json 그대로.
 // 미리보기 · 적용 응답은 시험이 queue로 정하고, 없으면 고른 행마다 change 하나(was = 지금 행 값)를 돌려준다 — 판정 계산은 하지 않는다.
 import type { Area, Me } from '@neodb/api-client';
-import type { StdJudgeCounts } from '@neodb/domain';
+import type { StdAlignValues, StdJudgeCounts } from '@neodb/domain';
 import { area, fakeCatalog, sys, type FakeCatalog } from '../catalogServer';
 import type { Responder } from '../render';
 import type { StdAlignList, StdAlignPreview, StdAlignRow } from '../../src/pages/standardize/port';
@@ -66,6 +66,11 @@ export interface FakeStd extends FakeCatalog {
   apprReads: number;
   /** 사전 도메인 id → 이름(GET /dictionary/domain/{id} — 신청 항목 dom, F-659) */
   domains: Record<string, string>;
+  /**
+   * 서버 모델의 원본 칸(itemId → 값) — 기본 미리보기 was에 덮어쓴다(TP3018-R1-01: 목록에 실리지 않는 s · doc · cand가 목록을 본 뒤 바뀌는 흉내).
+   * 승인 용어(T-DONE) 행의 기본 원본 = 신청에 연결된 상태(s 'req' · doc `REQ-<itemId>` · cand 없음 — 실제 서버 alignWatch apply_term 형태)
+   */
+  raw: Record<string, StdAlignValues>;
   stdQueue: Partial<Record<'list' | 'preview' | 'apply' | 'judge' | 'request', Canned[]>>;
   stdSent: Array<{ op: string; url: string; body: unknown; headers: Headers }>;
   /** 적용 요청을 받은 뒤 부르는 시험 갈고리(그사이 바뀜 흉내) */
@@ -81,7 +86,12 @@ const json = (init: RequestInit): unknown => (typeof init.body === 'string' ? (J
 export function defaultPreview(f: FakeStd, picks: Array<{ itemId: string; kind: 'entity' | 'attr'; action: string; why?: string; docId?: string }>): StdAlignPreview {
   const changes = picks.map((p) => {
     const r = f.rows.find((x) => x.itemId === p.itemId);
-    const was = r ? { name: r.name, phys: r.phys, s: r.s } : {};
+    // 승인 용어 행의 ‘용어 적용’ was = 그 처리가 쓰는 칸 전부의 지금 원본 값(실제 서버 형태 — 승인 대기 연결 s 'req' · 신청 문서 ID). 그 밖 행은 예전 그대로
+    const was: StdAlignValues = !r
+      ? {}
+      : r.code === 'T-DONE' && p.action === 'apply_term'
+        ? { name: r.name, phys: r.phys, t: r.t, len: r.len, scale: r.scale, domain: r.domainId, term: r.termId, s: 'req', doc: `REQ-${r.itemId}`, cand: null, ...f.raw[r.itemId] }
+        : { name: r.name, phys: r.phys, s: r.s, ...f.raw[r.itemId] };
     const fields =
       p.action === 'apply_term' && r?.proposal
         ? { phys: { before: r.phys, after: r.proposal.phys }, term: { before: null, after: r.proposal.termId } }
@@ -116,6 +126,7 @@ export function fakeStd(me: Me | null, o: { rows?: StdAlignRow[]; areas?: Area[]
   f.apprReads = 0;
   f.domains = { 'D-0002': '일자V8', 'D-0009': '번호V20' };
   f.stdQueue = {};
+  f.raw = {};
   f.stdSent = [];
   f.versions = {};
   f.editions = [{ round: 8, ver: '2025.11', current: true }];

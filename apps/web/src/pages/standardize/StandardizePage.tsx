@@ -8,7 +8,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { canUser, inScope } from '@neodb/rules';
-import type { StdAlignAction } from '@neodb/domain';
+import type { StdAlignAction, StdAlignValues } from '@neodb/domain';
 import type { Area } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
 import { meToActor, rulesCtxFor } from '../../session/access';
@@ -18,7 +18,7 @@ import { flashState, useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
 import { AreaCrumbs, AreaFail, AreaNav, NEED_VIEW, useAreaSystem } from '../ddl/AreaHead';
 import { josa } from '../system/areaRules';
-import { confirmRow, docIdsOf, dropStaleKeys, excludedOf, livePicks, markGone, newFlowState, rebase, runApply, seedReview, type FlowState } from './flow';
+import { confirmRow, docIdsOf, dropStaleKeys, excludedOf, livePicks, markGone, newFlowState, rebase, runApply, seedListDiff, seedReview, type FlowState } from './flow';
 import { actorRefused } from '../../session/actor';
 import { checkpointPort } from '../model/history/checkpointPort';
 import { UNDO_LABEL, undoStdApply } from './undo';
@@ -38,6 +38,8 @@ import { getCompliance } from '../ddl/outputsPort';
 export const STD_KEY = ['std-align'] as const;
 const POLL_MS = 3000;
 const POLL_MAX = 10;
+/** 미리보기 · 적용 한 번의 행 한도(계약 std-align StdAlignPreviewRequest · ApplyRequest picks maxItems) */
+const MAX_PICKS = 2000;
 
 class ListError extends Error {
   constructor(
@@ -157,6 +159,15 @@ interface ApplySet {
   rows: ReadonlyMap<string, StdAlignRow>;
   pin: Pin;
 }
+/**
+ * 창 없이 바로 반영한 승인 용어 [반영]의 시도(TP3018-02 · R1-02) — 흐름 상태(st: 멱등 키 · 결과 불명 본문)를 시도에 묶는다.
+ * 그 뒤 다른 창이 flowRef를 바꿔도 이 시도의 [다시 시도]는 이 st로 같은 본문 · 같은 키를 재전송한다(ST-R07 · flow runApply pending)
+ */
+interface DirectRun {
+  set: ApplySet;
+  preview: StdAlignPreview;
+  st: FlowState;
+}
 const NA_WHY = '비대상으로 지정할 행을 먼저 고르세요';
 const rowLabel = (r: StdAlignRow) => (r.kind === 'entity' ? r.entityName : `${r.entityName}.${r.name}`);
 
@@ -217,7 +228,8 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   const verKnown = v.state === 'edit' || versQ.isSuccess;
 
   // ---- 목록 ----
-  const polls = useRef(0);
+  /** 다시 읽기 횟수 기준점 — building · stale을 처음 본 때의 dataUpdateCount(F-606: refetchInterval은 한 번 읽을 때 여러 번 불려 부른 횟수로 세면 10회 전에 멈춤) */
+  const polls = useRef<number | null>(null);
   const listQ = useQuery({
     queryKey: [...STD_KEY, areaId, ver, search.imp ?? ''],
     enabled: verKnown && !hidden,
@@ -229,12 +241,11 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     refetchInterval: (q) => {
       const h = q.state.data?.head;
       if (!h || (h.state !== 'building' && !h.stale) || h.state === 'failed') {
-        polls.current = 0;
+        polls.current = null;
         return false;
       }
-      if (polls.current >= POLL_MAX) return false;
-      polls.current++;
-      return POLL_MS;
+      polls.current ??= q.state.dataUpdateCount;
+      return q.state.dataUpdateCount - polls.current >= POLL_MAX ? false : POLL_MS;
     },
   });
   // 열람 판정 대기 · 열람 제한이면 같은 버전의 캐시 행 · 집계 · 칩도 그리지 않는다(목업 145 areaView.hidden · TPG6F06-04)
@@ -440,6 +451,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     };
   }, [menu]);
   const [preview, setPreview] = useState<StdAlignPreview | null>(null);
+  const previewNow = preview;
   const flowRef = useRef<FlowState>(newFlowState());
   const [, bump] = useState(0);
   const [reqWhy, setReqWhy] = useState('');
@@ -674,8 +686,59 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     if (preview && applySet && syncGone(applySet)) bump((x) => x + 1);
   });
 
+  /** 창 없이 바로 반영한 승인 용어 [반영]의 흐름 값(TP3018-02) — 결과 불명이면 [다시 시도] · 다시 [반영]이 이 값으로 보관한 본문 · 키를 재전송한다 */
+  const directRun = useRef<DirectRun | null>(null);
+  /**
+   * 승인 용어(T-DONE) 행의 목록 당시 원본 값(TP3018-R1-01 · 목업 standardize.html 213 ~ 219 wcWas = 분석 당시 값 · 476 ~ 490 wcDiffAll).
+   * 목록 행의 s · cand는 판정 값이고 승인 행에는 신청 문서(doc)가 실리지 않아, 목록만으로는 ‘용어 적용’이 쓰는 원본(s · doc · cand — rules std-align 124)을 모른다.
+   * 그래서 목록을 받은 때 그 행의 ‘용어 적용’ 미리보기 was를 한 번 받아 둔다 — [반영]은 목록 칸은 목록 값과, 나머지는 이 값과 첫 미리보기 was를 견준다(flow seedListDiff).
+   * 목록 응답에는 이 칸들의 원본이 없어(s · cand = 판정 값, doc = 신청 중 행만) 늘 미리보기로 받고, 같은 시점인지는 그 목록 칸이 목록 값과 같은지로 가린다(TP3018-R2-01).
+   * key = 영역 · 버전 · 승인 행(id · 종류 · 용어 · 목록 칸) — 같은 key의 목록을 다시 받으면 다시 부르지 않는다(받아 둔 값은 같은 칸의 앞 목록 때 값). 보관이 실패했으면(bad) 다음 목록에서 다시 받는다.
+   * 받은 목록에 보관한 승인 행(ids) 중 하나라도 없으면(0건 목록 포함) 보관값을 버린다 — 그 행이 다시 나타나면 다시 받는다(TP3018-R3-01)
+   */
+  const doneWas = useRef<{ key: string; ids: readonly string[]; of: StdAlignList; bad: boolean; p: Promise<ReadonlyMap<string, StdAlignValues> | null> } | null>(null);
+  const doneId = (r: StdAlignRow) => `${r.itemId}\u0000${r.kind}`;
+  const doneKey = (rs: Iterable<StdAlignRow>) => JSON.stringify([areaId, ver, [...rs].map((r) => [r.itemId, r.kind, r.proposal?.termId ?? null, r.name, r.phys, r.t, r.len, r.scale])]);
+  /** [반영]을 누른 때의 승인 행(rs)과 같은 key로 받아 둔 원본 값 — 없거나 key가 다르면 null(닫힌 쪽 — 확인으로) */
+  const doneBase = (rs: ReadonlyMap<string, StdAlignRow>) => {
+    const w = doneWas.current;
+    return w && w.key === doneKey(rs.values()) ? w.p : Promise.resolve(null);
+  };
+  useEffect(() => {
+    const cur = doneWas.current;
+    if (!data || cur?.of === data) return;
+    const done = data.items.filter((r) => r.code === 'T-DONE');
+    // TP3018-R3-01: 받은 목록에 없는 승인 행의 보관값은 버린다(0건 목록 포함) — 그 행이 다시 나타나면 다시 보관(옛 값으로 견주지 않음)
+    const now = new Set(done.map(doneId));
+    const live = cur && cur.ids.every((id) => now.has(id)) ? cur : null;
+    if (!live) doneWas.current = null;
+    if (readOnly || data.head.state === 'building' || !done.length || done.length > MAX_PICKS) return;
+    const key = doneKey(done);
+    if (live && live.key === key && !live.bad) {
+      live.of = data;
+      return;
+    }
+    const picks = pinPicks(pinRows(done.map((r) => [r.itemId, { row: r, input: inputOf(r.itemId, { action: 'apply_term' }) }] as const), ''));
+    const run: NonNullable<typeof doneWas.current> = { key, ids: done.map(doneId), of: data, bad: false, p: Promise.resolve(null) };
+    const fail = () => {
+      run.bad = true;
+      return null;
+    };
+    run.p = previewStd(api, areaId, ver, picks).then((r) => (r.ok ? new Map(r.data.changes.filter((c) => c.skip !== 'gone').map((c) => [c.itemId, c.was] as const)) : fail()), fail);
+    doneWas.current = run;
+  });
   const openApply = async (m: ReadonlyMap<string, Sel> = picksMap, src: ApplySet['src'] = 'screen') => {
     if (!m.size || readOnly) return;
+    // TP3018-02(ST-R07 · flow runApply pending): 창 없는 [반영]의 결과 불명 시도가 남아 있으면 새 흐름(새 키)을 만들지 않고 같은 본문 · 같은 키로 재전송
+    if (src === 'band' && directRun.current?.st.pending) {
+      await doApply(directRun.current);
+      return;
+    }
+    // F-626: 계약 picks maxItems 2,000 — 넘으면 보내지 않고 나눠 고르라고 알린다(선택은 그대로)
+    if (m.size > MAX_PICKS) {
+      toast(`한 번에 적용할 수 있는 행은 ${MAX_PICKS.toLocaleString('ko-KR')}건까지입니다 — 지금 ${m.size.toLocaleString('ko-KR')}건을 골랐습니다. 나눠서 고른 뒤 적용하세요`, 'danger');
+      return;
+    }
     const sels = new Map(m);
     const rows = new Map([...m.keys()].map((id) => [id, rowsById.get(id)!] as const));
     // 흐름 행 고정 — 이 흐름이 다루는 행 전체(목록 행 객체 · 지금 입력)를 깊은 사본으로 잡는다. 보내는 본문은 언제나 이 사본에서(pinPicks)
@@ -692,29 +755,45 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     const all = pinPicks(pin);
     const picks = livePicks(st, all);
     if (!picks.length) return tellEmpty(s, st, all);
+    // R1-01 · R2-01: 승인 행의 목록 당시 원본 값 — 누른 때의 목록(s.rows)과 같은 key로 받아 둔 것만(아직 오는 중이면 기다림). 없으면 null = 닫힌 쪽
+    const base = src === 'band' ? await doneBase(s.rows) : undefined;
     const r = await previewStd(api, areaId, ver, picks);
     if (!r.ok) return failed(r.status, r.error, '미리보기', () => void openApply(m, src));
     // 미리보기를 기다리는 사이 바뀌었으면 창을 열지 않는다
     if (stopped(s, pin, st)) return;
     seedReview(st, r.data);
+    // TP3018-01: 승인 용어 [반영] — 서버 첫 미리보기는 gone만 재검토로 주므로, 목록 당시 값(s.rows — 누른 때의 목록 행)과 첫 미리보기 was를 대조해
+    // 목록을 본 뒤 바뀐 대상을 재검토(확인 전 적용 제외)에 올린다(목업 standardize.html 476 ~ 490 wcDiffAll)
+    if (src === 'band') seedListDiff(st, s.rows, r.data, base);
     flowRef.current = st;
     setApplySet({ ...s, pin });
+    // 승인 용어 [반영](목업 standardize.html 471 ~ 490 · F-860): 분석 뒤 바뀐 대상 · 빠질 대상이 없으면 창 없이 바로 같은 적용 순서로 반영한다.
+    // 바뀐 대상이 있으면 적용 창(재검토)에서 확인을 받는다 — 목업의 ‘바뀌지 않은 것만 / 확인함’ 선택과 같은 자리
+    if (src === 'band' && !r.data.review.length && !st.review.size && !st.skips.size) {
+      directRun.current = { set: { ...s, pin }, preview: r.data, st };
+      await doApply(directRun.current);
+      return;
+    }
+    // 화면의 다른 창(screen)은 창 없는 [반영]의 결과 불명 시도를 지우지 않는다(R1-02) — 띠의 새 흐름이 창을 열 때만 바꾼다
+    if (src === 'band') directRun.current = null;
     setPreview(r.data);
   };
 
   /** 적용 진입 잠금 — 첫 비동기 호출(authGetMe) 전에 건다. busy(상태)는 그 뒤에야 켜져 두 번 누름을 못 막는다(TPG6F06-05) */
   const entering = useRef(false);
-  const doApply = async () => {
+  /** direct = 창 없이 바로 반영(승인 용어 [반영]) — 상태(applySet · preview)가 아직 그려지기 전이라 값을 직접 넘긴다 */
+  const doApply = async (direct?: DirectRun) => {
     if (entering.current) return;
     entering.current = true;
     try {
-      await applyOnce();
+      await applyOnce(direct);
     } finally {
       entering.current = false;
     }
   };
-  const applyOnce = async () => {
-    const set = applySet;
+  const applyOnce = async (direct?: DirectRun) => {
+    const set = direct?.set ?? applySet;
+    const preview = direct?.preview ?? previewNow;
     if (!preview || !set || busy) return;
     // 다른 탭에서 로그인 사용자가 바뀌었으면(같은 세션 쿠키) 적용하지 않는다(BH-standardize-045 · 목업 435 liveRoleChanged → staleRoleToast). 창은 그대로
     const who = await api.call('authGetMe', {});
@@ -722,7 +801,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
       toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
       return;
     }
-    const st = flowRef.current;
+    const st = direct?.st ?? flowRef.current;
     // 계정 정체가 바뀌었으면 앞 계정의 멱등 키 · 결과 모름 본문을 다시 보내지 않는다(TP3003-03)
     dropStaleKeys(st);
     // 창을 연 미리보기의 고정 사본과 대조 — 다르면 보내지 않고 창을 닫고 다시 고르기. ‘예외로 유지’ 공통 사유(ap-exwhy)는 이 창에서 받는 입력이라 아직 보지 않는다
@@ -743,7 +822,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
         check: () => pinGate(st, pin, pinNow(set)),
       },
       st,
-      { picks, first: preview, reqWhy, title: `표준 맞추기 용어 신청 ${nReq}건 (${area!.name})`, basket: `std:${areaId}:v${ver}`, newKey: () => crypto.randomUUID() },
+      { picks, first: preview, reqWhy, title: `표준 맞추기 용어 신청 ${nReq}건 (${area!.name})`, basket: `std:${areaId}:v${ver}`, area: areaId, newKey: () => crypto.randomUUID() },
     );
     setBusy(false);
     const docs = docIdsOf(st);
@@ -847,7 +926,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
           toast('용어 신청 권한이 없습니다', 'danger');
           return;
         }
-        return failed(out.status, out.error, out.stage === 'request' ? '용어 신청' : out.stage === 'preview' ? '미리보기' : '적용', out.retry ? () => void doApply() : undefined);
+        return failed(out.status, out.error, out.stage === 'request' ? '용어 신청' : out.stage === 'preview' ? '미리보기' : '적용', out.retry ? () => void doApply(direct) : undefined); // TP3018-02: 창 없는 [반영]은 같은 흐름 값으로 재시도
     }
   };
 
@@ -879,7 +958,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   const [reBusy, setReBusy] = useState(false);
   const reanalyze = () => {
     setRecorded(new Map());
-    polls.current = 0;
+    polls.current = null;
     setReBusy(true);
     void listQ.refetch().finally(() => setReBusy(false));
   };

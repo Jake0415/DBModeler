@@ -142,7 +142,9 @@ export const cellText = (v: string | number | null): string => (v === null || v 
 
 export const typeText = (x: { type: string | null; len: number | null; scale: number | null }): string =>
   `${x.type ?? ''}${x.len != null ? `(${x.len}${x.scale != null ? `,${x.scale}` : ''})` : ''}`;
-const summary = (x: { attr: string; column: string; type: string | null; len: number | null; scale: number | null }) => [x.attr, x.column, typeText(x)].filter(Boolean).join(' · ');
+/** 컬럼 · 타입 한 칸(목업 app.js 1780 `${p} ${tyS}`) */
+const physText = (x: { column: string; type: string | null; len: number | null; scale: number | null }) => [x.column, typeText(x)].filter(Boolean).join(' ');
+const summary = (x:{ attr: string; column: string; type: string | null; len: number | null; scale: number | null }) => [x.attr, x.column, typeText(x)].filter(Boolean).join(' · ');
 
 /**
  * 서버가 준 바꾸기 전 값(G6F23 change.was — 보이는 칸 중 직전 확정본과 다른 칸만, F-748 · BH-model-468).
@@ -192,7 +194,12 @@ export function diffRows(rows: readonly SnapshotItemRow[], base: ReadonlyMap<str
         seen.add(`${r.entityId}:${fk}`);
         out.push(['변경', `${r.entity} (${label})`, t(f[fk]), t(r[fk])]);
       }
-      if ((['attr', 'column', 'type', 'len', 'scale'] as const).some((x) => x in f)) out.push(['변경', `${r.entity}.${r.attr}`, summary({ ...r, ...f } as BaseAttr), summary(r)]);
+      // 목업 app.js 1780: 논리명은 ‘(논리명)’ 줄로 따로, 컬럼명 · 타입이 바뀐 때만 ‘컬럼 타입’ 줄(F-774 — 논리명만 바뀌면 컬럼 · 타입을 반복하지 않음)
+      if ('attr' in f) out.push(['변경', `${r.entity}.${r.attr} (논리명)`, t(f.attr), t(r.attr)]);
+      if ((['column', 'type', 'len', 'scale'] as const).some((x) => x in f)) {
+        const old = { ...r, ...f } as BaseAttr;
+        out.push(['변경', `${r.entity}.${r.attr}`, physText(old), physText(r)]);
+      }
       if ('desc' in f) out.push(['변경', `${r.entity}.${r.attr} (설명)`, t(f.desc), t(r.desc)]);
       // 보이는 칸이 하나도 다르지 않은 change 행(이 행에 없는 칸이 바뀜)도 빠뜨리지 않는다 — 엔터티명 · 물리명 줄로 이미 보인 행은 빼고
       if (out.length === n && !('entity' in f) && !('table' in f)) out.push(['변경', `${r.entity}.${r.attr}`, summary(r), summary(r)]);

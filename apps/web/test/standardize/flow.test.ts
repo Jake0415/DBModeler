@@ -2,9 +2,9 @@
 // 첫 미리보기 was와 비교(달라지면 멈추고 재검토) → stdAlignApply(같은 시도 = 같은 키) · 409 ALIGN_BASIS_CHANGED · 적용 0건 재검토.
 import { describe, expect, it } from 'vitest';
 import type { ApprovalCreate } from '@neodb/api-client';
-import { confirmField, confirmRow, fieldConfirmed, isConfirmed, livePicks, markGone, newFlowState, rebase, runApply, seedReview, type FlowDeps } from '../../src/pages/standardize/flow';
+import { confirmField, confirmRow, fieldConfirmed, isConfirmed, livePicks, markGone, newFlowState, rebase, runApply, seedListDiff, seedReview, type FlowDeps } from '../../src/pages/standardize/flow';
 import type { StdAlignApplyPick, StdAlignPick, StdAlignPreview } from '../../src/pages/standardize/port';
-import { BASIS, countsOf, ROWS } from './stdServer';
+import { BASIS, countsOf, row, ROWS } from './stdServer';
 
 const ch = (itemId: string, action: StdAlignPick['action'], was: Record<string, unknown>, extra: Partial<StdAlignPreview['changes'][number]> = {}) =>
   ({ itemId, kind: 'attr', entityId: 'E1', action, fields: { s: { before: null, after: 'ok' } }, was, ...extra }) as StdAlignPreview['changes'][number];
@@ -43,7 +43,7 @@ function deps(o: { previews: Array<StdAlignPreview | ReturnType<typeof fail>>; a
   return { d, log };
 }
 let n = 0;
-const base = { reqWhy: '표준 맞추기', title: '표준 맞추기 용어 신청', basket: 'std:a1:v4', newKey: () => `k${++n}` };
+const base = { reqWhy: '표준 맞추기', title: '표준 맞추기 용어 신청', basket: 'std:a1:v4', area: 'a1', newKey: () => `k${++n}` };
 
 describe('적용 순서', () => {
   it('[UIR-05][ST-R07][BH-standardize-042] 신청 없으면 재미리보기 → 같은 was면 그대로 적용 · was는 최신 미리보기 값', async () => {
@@ -69,7 +69,7 @@ describe('적용 순서', () => {
     const st = newFlowState();
     const out = await runApply(d, st, { ...base, picks, first });
     expect(log.request).toHaveLength(1);
-    expect(log.request[0]!.body).toMatchObject({ type: 'dict', why: '표준 맞추기', title: '표준 맞추기 용어 신청', basket: 'std:a1:v4' });
+    expect(log.request[0]!.body).toMatchObject({ type: 'dict', why: '표준 맞추기', title: '표준 맞추기 용어 신청', basket: 'std:a1:v4', area: 'a1' });
     // TP2504-02: 테이블명 = entity-term, 속성 = term(도메인 포함) · U-13 같은 종류 · 이름 · 약어는 한 번
     expect(log.request[0]!.body.items).toEqual([
       { key: 't1', kind: 'entity-term', op: 'add', name: '배송기본', abbr: 'DLV_M' },
@@ -522,5 +522,40 @@ describe('T-P2-504r(흐름 행 고정 규칙 — 보내기 직전마다 문 하�
     expect(log.preview[1]!.map((p) => p.itemId)).toEqual(['E2']);
     expect(log.apply[0]!.picks.map((p) => p.itemId)).toEqual(['E2']);
     expect(out).toMatchObject({ kind: 'done', excluded: [{ itemId: 'at1', kind: 'attr', why: 'gone' }] });
+  });
+});
+
+describe('seedListDiff — 승인 용어 [반영]의 목록 당시 값 대조(TP3018-01 · R1-01)', () => {
+  const was = (o: Record<string, unknown> = {}) => ({ name: 'd1', phys: 'D1', t: 'V', len: 20, scale: null, domain: null, term: null, s: 'req', doc: 'REQ-d1', cand: null, ...o });
+  it('목록 당시 원본 값(base)이 있으면 was 전 필드(s · doc · cand 포함)를 견준다 — 같으면 0건', () => {
+    const rows = new Map([['d1', row({ itemId: 'd1', name: 'd1', phys: 'D1' })]]);
+    const st = newFlowState();
+    expect(seedListDiff(st, rows, pv([ch('d1', 'apply_term', was())]), new Map([['d1', was()]]))).toBe(0);
+    expect(st.review.size).toBe(0);
+    expect(seedListDiff(st, rows, pv([ch('d1', 'apply_term', was({ doc: 'REQ-d9', cand: true }))]), new Map([['d1', was()]]))).toBe(1);
+    expect(Object.keys(st.review.get('d1')!.fields ?? {}).sort()).toEqual(['cand', 'doc']);
+  });
+  it('[TP3018-R2-01] 목록 칸은 늘 목록 값과 견준다 — 보관 값의 목록 칸이 목록과 다르면(목록 뒤 · 보관 전 변경) 그 보관은 무효, 목록 대비 차이로 재검토', () => {
+    const rows = new Map([['d1', row({ itemId: 'd1', name: 'd1', phys: 'D1', t: 'V', len: 20, scale: null })]]);
+    const st = newFlowState();
+    expect(seedListDiff(st, rows, pv([ch('d1', 'apply_term', was({ name: 'd1x' }))]), new Map([['d1', was({ name: 'd1x' })]]))).toBe(1);
+    expect(st.review.get('d1')!.fields).toEqual({ name: { before: 'd1', after: 'd1x' } });
+  });
+  it('[TP3018-R2-01] 보관 값의 목록 칸이 목록과 달라 무효면, 첫 미리보기 목록 칸이 목록과 같아도 원본을 모르므로 재검토(닫힌 쪽)', () => {
+    const rows = new Map([['d1', row({ itemId: 'd1', name: 'd1', phys: 'D1', t: 'V', len: 20, scale: null })]]);
+    const st = newFlowState();
+    expect(seedListDiff(st, rows, pv([ch('d1', 'apply_term', was())]), new Map([['d1', was({ name: 'd1x' })]]))).toBe(1);
+    expect(st.review.get('d1')).toMatchObject({ why: 'changed' });
+  });
+  it('[TP3018-R1-01] 원본 보관이 없거나(실패 · null) 그 행이 빠졌으면 자동 반영하지 않고 재검토(닫힌 쪽) — gone은 건너뜀', () => {
+    const rows = new Map([['d1', row({ itemId: 'd1', name: 'd1', phys: 'D1', t: 'V', len: 20, scale: null })]]);
+    const st = newFlowState();
+    expect(seedListDiff(st, rows, pv([ch('d1', 'apply_term', was()), ch('d2', 'apply_term', {}, { skip: 'gone' })]), null)).toBe(1);
+    expect(st.review.get('d1')).toMatchObject({ why: 'changed' });
+    expect(st.review.has('d2')).toBe(false);
+    const st2 = newFlowState();
+    expect(seedListDiff(st2, rows, pv([ch('d1', 'apply_term', was())]), new Map())).toBe(1);
+    const st3 = newFlowState();
+    expect(seedListDiff(st3, rows, pv([ch('d1', 'apply_term', was())]))).toBe(1);
   });
 });

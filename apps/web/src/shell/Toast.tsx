@@ -109,13 +109,13 @@ export function FlashFromNav() {
   const loc = useLocation();
   const nav = useNavigate();
   const done = useRef<string | null>(null);
-  // 띄운 flash 토스트와 도착한 경로 — 경로가 바뀌면 닫는다
-  const shown = useRef<{ id: number; path: string } | null>(null);
+  // 띄운 flash 토스트(+ 그 안 [외 n건 보기]로 연 전체 목록 토스트 — F-617)와 도착한 경로 — 경로가 바뀌면 모두 닫는다
+  const shown = useRef<{ ids: number[]; path: string } | null>(null);
   useEffect(() => {
     const s = shown.current;
     if (s && s.path !== loc.pathname) {
       shown.current = null;
-      dismiss(s.id);
+      s.ids.forEach(dismiss);
     }
   }, [loc.pathname, dismiss]);
   useEffect(() => {
@@ -123,14 +123,20 @@ export function FlashFromNav() {
     if (!f || done.current === loc.key) return;
     done.current = loc.key;
     const { more, go } = f;
-    shown.current = {
-      id: more
-        ? show(f.text, f.type, [{ label: more.label, fn: () => void show(more.text, 'info', undefined, { sticky: true }) }], { sticky: true })
+    const mine: { ids: number[]; path: string } = { ids: [], path: loc.pathname };
+    // 전체 목록 토스트도 이 도착 화면 것 — 연 뒤 화면을 떠나면 함께 닫는다(이미 떠났으면 기록할 곳이 없다)
+    const openMore = (text: string) => {
+      const id = show(text, 'info', undefined, { sticky: true });
+      if (shown.current === mine) mine.ids.push(id);
+    };
+    mine.ids.push(
+      more
+        ? show(f.text, f.type, [{ label: more.label, fn: () => openMore(more.text) }], { sticky: true })
         : go
           ? show(f.text, f.type, [{ label: go.label, fn: () => void nav(go.to) }], { hold: true })
           : show(f.text, f.type),
-      path: loc.pathname,
-    };
+    );
+    shown.current = mine;
     const { flash: _flash, ...rest } = loc.state as { flash: unknown } & Record<string, unknown>;
     void nav(loc.pathname + loc.search + loc.hash, { replace: true, state: Object.keys(rest).length ? rest : null });
   }, [loc, nav, show]);

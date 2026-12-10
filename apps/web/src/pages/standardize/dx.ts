@@ -6,7 +6,7 @@
 import type { StdJudgeCode } from '@neodb/domain';
 import type { StdAlignRow } from './port';
 
-type DxRow = Pick<StdAlignRow, 'code' | 'name' | 'cand' | 'proposal' | 'st'>;
+type DxRow = Pick<StdAlignRow, 'code' | 'name' | 'cand' | 'proposal' | 'st' | 'doc'>;
 
 /** 미등록 단어(목업 181줄 word) — 승인 대기 · 후보 단어는 서버 cand, 없으면 이름 전체(w = … || nm). 미등록 행이 아니면 null */
 export function unregWord(r: DxRow): string | null {
@@ -20,7 +20,7 @@ const DX: Readonly<Record<StdJudgeCode, (r: DxRow) => string>> = {
   OK: () => '표준', // 164
   'T-DONE': () => '승인 완료 — 모델에 반영하면 표준', // 187
   'T-HAVE': (r) => (r.proposal?.termId ? `사전에 있음 ${r.proposal.termId}` : '사전에 있음'), // 178 · 189
-  'T-WAIT': () => '용어 신청 진행 중', // 187
+  'T-WAIT': (r) => (r.doc ? `${r.doc} 진행 중 — 기다림` : '용어 신청 진행 중'), // 178(문서 id — F-637 ②) · 187
   'T-ENDED': () => '신청이 반려 · 회수됨 — 다시 맞추기', // 187
   'T-GONE': (r) => `표준 연결 끊김 — 사전에서 삭제된 용어 ‘${r.name}’(재검토) · 다른 용어로 다시 연결하거나 예외로`, // 163
   'T-COMB': () => '단어 조합 가능 — 용어 신청', // 178

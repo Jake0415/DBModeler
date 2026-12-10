@@ -123,8 +123,8 @@ describe('가져오기 관계 탭 — 쓸 수 없는 다른 영역 부모(BH-imp
     expect(otherUnusable(relOf({ parentEntityId: null }), draftOf, [w])).toBe(WHY);
     expect(otherUnusable(relOf({ parentEntityId: null }), draftOf, [{ ...w, row: 9 }])).toBe('참조할 수 있는 확정본이 없어 참조로 가져올 수 없습니다');
     expect(otherUnusable(relOf({ parentEntityId: null }), draftOf, [])).toBe('참조할 수 있는 확정본이 없어 참조로 가져올 수 없습니다');
-    // 초안에 자식 컬럼이 없으면 위치 대신 코드만으로 찾는다
-    expect(otherUnusable(relOf({ parentEntityId: null, child: 'NONE' }), draftOf, [{ ...w, row: 9 }])).toBe(WHY);
+    // F-760: 초안에 자식 컬럼이 없으면 위치를 모르므로 다른 행의 경고(엉뚱한 부모 영역 · 사유)를 가져오지 않고 기본 문구
+    expect(otherUnusable(relOf({ parentEntityId: null, child: 'NONE' }), draftOf, [{ ...w, row: 9 }])).toBe('참조할 수 있는 확정본이 없어 참조로 가져올 수 없습니다');
   });
 
   it('optimistic — 쓸 수 없는 부모는 asReference에 있어도 take 하지 않는다(목업 393 par.ok ? … : false)', () => {

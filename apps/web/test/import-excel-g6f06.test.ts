@@ -202,6 +202,35 @@ describe('가져오기 취소 — 고친 항목', () => {
     fireEvent.click($('#xi-undo')!);
     await waitFor(() => expect(sentOp(imp, 'undo').at(-1)!.body).toEqual({ dryRun: false, seq: 9, alsoRemove: ['a-new4'] }));
   });
+  it('[F-773][BH-import-excel-078] 엔터티 묶음 한 행을 고르면 계획 · 실행 요청의 alsoRemove에 그 묶음 itemId 전부(엔터티 행 + 속성 행)', async () => {
+    const ALL = ['e-n', 'a-n1', 'a-n2'];
+    const edited = (also: readonly string[]) => [
+      { at: '2026-12-09T01:02:00Z', by: 'tmodin', byName: '시험 모델러(내부)', itemId: 'e-n', entityId: 'e-n', name: '새넷', removed: also.includes('e-n') },
+      { at: '2026-12-09T01:03:00Z', by: 'tmodin', byName: '시험 모델러(내부)', itemId: 'a-n1', entityId: 'e-n', entityName: '새넷', name: '새넷.아이디', removed: also.includes('a-n1') },
+      { at: '2026-12-09T01:04:00Z', by: 'tmodin', byName: '시험 모델러(내부)', itemId: 'a-n2', entityId: 'e-n', entityName: '새넷', name: '새넷.설명', removed: also.includes('a-n2') },
+    ];
+    const { imp } = setup('tmod', {
+      prep: (f) => {
+        f.undoPlanFor = (also) => ({ areaDeleted: false, changeBatchId: null, dryRun: true, edited: edited(also), relations: 0, remove: 1 + also.length, seq: also.length ? 9 : 8 });
+      },
+    });
+    await toPreview();
+    next();
+    await waitFor(() => expect(stepNow()).toContain('완료'));
+    fireEvent.click($('#xi-undo')!);
+    await waitFor(() => expect($('#xi-undo-t')!.textContent).toContain('가져온 뒤 고친 항목 1(기본 남김)'));
+    const boxes = screen.getAllByRole('checkbox', { name: /지우기$/ });
+    expect(boxes).toHaveLength(1);
+    fireEvent.click(boxes[0]!);
+    await waitFor(() => expect((sentOp(imp, 'undo').at(-1)!.body as { dryRun: boolean }).dryRun).toBe(true));
+    await waitFor(() => expect([...((sentOp(imp, 'undo').at(-1)!.body as { alsoRemove: string[] }).alsoRemove ?? [])].sort()).toEqual([...ALL].sort()));
+    await waitFor(() => expect($('#xi-undo-t')!.textContent).toContain('가져온 뒤 고친 항목 0(기본 남김)'));
+    fireEvent.click($('#xi-undo')!);
+    await waitFor(() => expect((sentOp(imp, 'undo').at(-1)!.body as { dryRun: boolean }).dryRun).toBe(false));
+    const run = sentOp(imp, 'undo').at(-1)!.body as { seq: number; alsoRemove: string[] };
+    expect(run.seq).toBe(9);
+    expect([...run.alsoRemove].sort()).toEqual([...ALL].sort());
+  });
 });
 
 describe('고친 항목 묶기', () => {

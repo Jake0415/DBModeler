@@ -184,6 +184,24 @@ export function wasDiff(was: StdAlignValues, now: StdAlignValues): Partial<Recor
   return Object.keys(out).length ? out : null;
 }
 
+/**
+ * 목록 당시 값 ↔ 첫 미리보기 was 차이(TP3018-01 · 목업 standardize.html 476 ~ 490 wcDiffAll — 승인 용어 [반영]).
+ * 서버 첫 미리보기는 사라진 대상(gone)만 재검토로 주므로, 목록을 본 뒤 바뀐 대상은 여기서 찾는다.
+ * 목록 행 칸이 모델 값과 같은 뜻인 필드만 견준다(이름 · 물리명 · 타입 · 길이 · 소수) — 목록의 s · termId · domainId · cand · doc은 판정 결과이거나
+ * (진행 중 문서만 싣는 doc 등) 모델 값과 뜻이 달라 견주지 않는다. was에 없는 필드도 견주지 않는다. 빈 값 · null · 없음 · false는 같은 값(서버 norm과 같음)
+ */
+export function listWasDiff(row: Pick<StdAlignRow, 'name' | 'phys' | 't' | 'len' | 'scale'>, was: StdAlignValues): Partial<Record<keyof StdAlignValues, { before: unknown; after: unknown }>> | null {
+  const norm = (v: unknown): unknown => (v === undefined || v === '' || v === false ? null : v);
+  const out: Record<string, { before: unknown; after: unknown }> = {};
+  for (const k of ['name', 'phys', 't', 'len', 'scale'] as const) {
+    if (!Object.hasOwn(was, k)) continue;
+    const a = norm(row[k]);
+    const b = norm(was[k]);
+    if (a !== b) out[k] = { before: a, after: b };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 /** 빠진 행의 까닭(결과 알림용 짧은 말 — TP2504-03). 키 = flow Excluded.why */
 export const EXCLUDED_WHY: Record<string, string> = {
   gone: '삭제됨',
