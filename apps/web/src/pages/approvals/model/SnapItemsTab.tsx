@@ -30,7 +30,9 @@ export function useBaseIndex(d: ApprovalDetail, base: number | null, baseHash: s
     enabled: on && !!d.area && !!base,
     staleTime: Infinity,
   });
-  return q.data ?? { idx: null, error: null };
+  const v = q.data ?? { idx: null, error: null };
+  // 실패는 캐시에 남는다 — 지금 보이는 행에 기준 사본이 필요할 때만 실패로 알린다(F-772: was만 있는 행 · 비교 창을 가리지 않게)
+  return on ? v : { idx: v.idx, error: null };
 }
 
 const CLS: Readonly<Partial<Record<CellKey, string>>> = { column: 'mono', type: 'mono', len: 'num', scale: 'num', desc: 'si-d' };

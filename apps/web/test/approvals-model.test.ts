@@ -329,10 +329,11 @@ describe('MO-26 비교 창 · 바닥 · 결과 문구', () => {
     fireEvent.click($('#pn-doc .linkrow button')!);
     await waitFor(() => expect($('#mo-diff')).not.toBeNull());
     expect($('#mo-diff h3')!.textContent).toBe('v3 확정본 대비 변경 · v4 (AP-2026-0031)');
-    await waitFor(() => expect(document.querySelectorAll('#diff-body tbody tr').length).toBe(3));
+    await waitFor(() => expect(document.querySelectorAll('#diff-body tbody tr').length).toBe(4));
     expect([...document.querySelectorAll('#diff-body thead th')].map((t) => t.textContent)).toEqual(['구분', '대상', 'v3', 'v4']);
     expect([...document.querySelectorAll('#diff-body tbody tr')].map((t) => [...t.querySelectorAll('td')].map((c) => c.textContent))).toEqual([
-      ['변경', '사원.사원이름', '사원명 · EMP_NM · V(50)', '사원이름 · EMP_NM · V(100)'],
+      ['변경', '사원.사원이름 (논리명)', '사원명', '사원이름'],
+      ['변경', '사원.사원이름', 'EMP_NM V(50)', 'EMP_NM V(100)'],
       ['추가', '사원.퇴사일', '—', '퇴사일 · RETIRE_DT · D'],
       ['삭제', '부서.부서번호', '부서번호 · DEPT_NO · V(10)', '—'],
     ]);
@@ -447,15 +448,38 @@ describe('사본 비교 전 값 — 서버 change.was(T-P2-G6F25 · F-748 · BH-
     const { f } = await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], { items: { 'AP-2026-0031': WAS_ROWS } });
     await waitFor(() => expect($('#pn-doc .linkrow button')?.textContent).toBe('v3 대비 변경'));
     fireEvent.click($('#pn-doc .linkrow button')!);
-    await waitFor(() => expect(document.querySelectorAll('#diff-body tbody tr').length).toBe(3));
+    await waitFor(() => expect(document.querySelectorAll('#diff-body tbody tr').length).toBe(4));
     expect([...document.querySelectorAll('#diff-body tbody tr')].map((t) => [...t.querySelectorAll('td')].map((c) => c.textContent))).toEqual([
-      ['변경', '사원.사원이름', '성명 · EMP_NM · V(30)', '사원이름 · EMP_NM · V(100)'],
+      ['변경', '사원.사원이름 (논리명)', '성명', '사원이름'],
+      ['변경', '사원.사원이름', 'EMP_NM V(30)', 'EMP_NM V(100)'],
       ['추가', '사원.퇴사일', '—', '퇴사일 · RETIRE_DT · D'],
       ['삭제', '부서.부서번호', '부서번호 · DEPT_NO · V(10)', '—'],
     ]);
-    expect($('#diff-body tbody tr td.diff-old')!.textContent).toBe('성명 · EMP_NM · V(30)');
+    expect($('#diff-body tbody tr td.diff-old')!.textContent).toBe('성명');
     await settle();
     expect(sentOf(f, 'GET', SNAP3)).toHaveLength(0);
+  });
+  it('[F-773][BH-model-468] was 행과 기준 사본 행이 섞인 응답 — was 행은 was로, was 없는 change 행은 직전 확정본 사본 값으로 앞 값', async () => {
+    const MIX = WAS_ROWS.map((r) => (r.attrId === 'a11' ? { ...r, attr: '사번', change: 'change' as const } : r));
+    const { f } = await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], { items: { 'AP-2026-0031': MIX } });
+    fireEvent.click(tab('snapitems')!);
+    await waitFor(() => expect(document.querySelectorAll('#pn-doc .si-chg').length).toBe(3));
+    const rowOf = (n: string) => [...document.querySelectorAll('#pn-doc tr[data-st="change"]')].find((t) => t.textContent!.includes(n))!;
+    expect([...rowOf('사번').querySelectorAll('.si-chg .diff-old')].map((c) => c.textContent)).toEqual(['사원번호']);
+    expect([...rowOf('사원이름').querySelectorAll('.si-chg .diff-old')].map((c) => c.textContent)).toEqual(['성명', '30']);
+    expect(sentOf(f, 'GET', SNAP3).length).toBeGreaterThan(0);
+  });
+  it('[F-772][BH-model-468] 기준 사본 조회 실패는 기준 사본이 필요한 행에만 — 찾기로 was만 있는 행만 보이면 실패 안내를 숨기고 was 비교는 그대로', async () => {
+    // a11: was 없는 change(기준 사본 필요) · a12: was 있는 change
+    const MIX = WAS_ROWS.map((r) => (r.attrId === 'a11' ? { ...r, change: 'change' as const } : r));
+    const { f } = await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], { items: { 'AP-2026-0031': MIX } });
+    f.queue.snapshot = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: '요청을 처리하지 못했습니다' } }];
+    fireEvent.click(tab('snapitems')!);
+    await waitFor(() => expect($('#pn-doc')!.textContent).toContain('v3 확정본 사본을 읽지 못해 앞 값을 보이지 않습니다'));
+    fireEvent.change($('#si-q')!, { target: { value: '사원이름' } });
+    await waitFor(() => expect(document.querySelectorAll('#pn-doc tr[data-st="change"]')).toHaveLength(1));
+    expect($('#pn-doc')!.textContent).not.toContain('확정본 사본을 읽지 못해');
+    expect([...document.querySelectorAll('#pn-doc .si-chg .diff-old')].map((c) => c.textContent)).toEqual(['성명', '30']);
   });
   // TPG6F25-01: 엔터티명 · 테이블명만(a11) · 설명만(a12) 바뀐 change 행
   const NAME_ROWS = ROWS.map((r) =>
@@ -473,6 +497,15 @@ describe('사본 비교 전 값 — 서버 change.was(T-P2-G6F25 · F-748 · BH-
     expect(document.querySelectorAll('#pn-doc .si-e .u-warning')).toHaveLength(1);
     await settle();
     expect(sentOf(f, 'GET', SNAP3)).toHaveLength(0);
+  });
+  it('[F-774][BH-approvals-133] MO-26 비교 창 — 속성 논리명만 바뀌면 ‘(논리명)’ 한 줄만, 컬럼명 · 타입을 반복하지 않음(목업 app.js 1780)', async () => {
+    const LOGI = ROWS.map((r) => (r.attrId === 'a12' ? { ...r, was: { attr: '성명' } } : r));
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], { items: { 'AP-2026-0031': LOGI } });
+    await waitFor(() => expect($('#pn-doc .linkrow button')?.textContent).toBe('v3 대비 변경'));
+    fireEvent.click($('#pn-doc .linkrow button')!);
+    await waitFor(() => expect(document.querySelectorAll('#diff-body tbody tr').length).toBe(3));
+    expect([...document.querySelectorAll('#diff-body tbody tr')].map((t) => [...t.querySelectorAll('td')].map((c) => c.textContent))[0]).toEqual(['변경', '사원.사원이름 (논리명)', '성명', '사원이름']);
+    expect($('#diff-body')!.textContent).not.toContain('EMP_NM');
   });
   it('[TPG6F25-01] MO-26 비교 창 — 엔터티명 · 테이블명 · 설명만 바뀐 행은 바뀐 칸의 실제 전 · 후(목업 app.js 1772 ~ 1773)', async () => {
     await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], { items: { 'AP-2026-0031': NAME_ROWS } });
