@@ -84,6 +84,12 @@ export function setSpread(scope: string, s: Spread, force = false): boolean {
   return true;
 }
 /** 모든 범위의 배율 지우기(시험) */
+/** 범위 배율 치우기(화면을 떠날 때 — F-709 ③). 지운 것이 있으면 구독자에게 알린다 */
+export function dropSpreads(scopes: readonly string[]): void {
+  let hit = false;
+  for (const s of scopes) hit = spreads.delete(s) || hit;
+  if (hit) spreadSubs.forEach((f) => f());
+}
 export function clearSpreads(): void {
   spreads.clear();
   spreadSubs.forEach((f) => f());
