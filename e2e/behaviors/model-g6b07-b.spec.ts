@@ -1090,8 +1090,11 @@ test.describe('시점 비교 · 전체 되돌리기', () => {
       await expect(p.locator('#cv [id^="n-"]'), `${who} — 엔터티 수 = 시점`).toHaveCount(want.length, { timeout: 20_000 });
       for (const e of want) {
         await expect(node(p, e.id), `${who} — ${e.name}`).toBeVisible();
-        await expect(node(p, e.id)).toContainText(e.name);
-        for (const a of e.attrs) await expect(node(p, e.id), `${who} — ${e.name}.${a.name}`).toContainText(a.name);
+        // 제목 요소 · 속성 이름 요소를 따로 찾아 정확한 글자로 대조(TPG6F36-R1-02 — 노드 전체 글자 포함 검사는 ‘되돌림번호’만으로 통과함)
+        await expect(node(p, e.id).locator('.nh .title'), `${who} — 엔터티 제목`).toHaveText(e.name);
+        await expect
+          .poll(async () => (await node(p, e.id).locator('.ar[data-a] > .n').allTextContents()).map((t) => t.trim()).sort(), { message: `${who} — ${e.name} 속성 이름` })
+          .toEqual(e.attrs.map((a) => a.name).sort());
       }
     }
     await expect.poll(async () => (await auditRows(mod, '작업본 전체 되돌리기')).filter((x) => x.act === '작업본 전체 되돌리기').length).toBeGreaterThanOrEqual(2);

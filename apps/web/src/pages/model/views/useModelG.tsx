@@ -119,6 +119,17 @@ const TREE_JUDGE_TRIES = 5;
 /** 트리 도메인 이름을 읽을 사전 도메인 수 상한(한 영역의 표준 용어 도메인 — 넘으면 나머지는 도메인 없이) */
 const TREE_DOM_MAX = 50;
 
+/**
+ * 트리 판정 재조회 간격 — 판정을 기다리는 속성이 있으면 3초, 아니면 멈춤.
+ * 상한(TREE_JUDGE_TRIES)은 성공한 조회(dataUpdateCount)와 실패한 조회(errorUpdateCount)를 함께 센다 —
+ * 재조회가 계속 예외로 끝나도 5회 뒤 멈춘다(TPG6F36-R1-01). 열쇠(판정 입력)가 바뀌면 새 질의라 다시 센다.
+ */
+export function treeJudgePoll(st: { data?: unknown; dataUpdateCount: number; errorUpdateCount: number }, waiting: () => number): number | false {
+  if (!st.data) return false;
+  if (st.dataUpdateCount + st.errorUpdateCount >= TREE_JUDGE_TRIES) return false;
+  return waiting() > 0 ? TREE_JUDGE_POLL_MS : false;
+}
+
 export function useModelG(d: GDeps) {
   const L = useRef(d);
   L.current = d;
@@ -145,7 +156,8 @@ export function useModelG(d: GDeps) {
     enabled: !!d.area.id && own.length > 0,
     staleTime: 10_000,
     // 판정이 없거나 입력이 지금과 다른 속성(이름을 바꾼 뒤 worker가 아직 못 따라옴)이 있으면 3초마다 한도 안에서 다시 읽는다
-    refetchInterval: (q) => (q.state.data && judgedWaiting(L.current.items.entities, q.state.data, sigNow) > 0 && q.state.dataUpdateCount < TREE_JUDGE_TRIES ? TREE_JUDGE_POLL_MS : false),
+    // 상한은 실패한 조회도 센다(TPG6F36-R1-01 — 재조회가 계속 예외여도 폴링이 멈춘다)
+    refetchInterval: (q) => treeJudgePoll(q.state, () => judgedWaiting(L.current.items.entities, q.state.data, sigNow)),
     queryFn: async ({ signal }) => {
       const ver = d.area.version.ver;
       const r = await listStdAll(d.api, d.area.id, ver, {}, signal);
