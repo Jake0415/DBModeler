@@ -12,6 +12,7 @@ import {
   ERROR_CODES,
   apprActLabel,
   clientAuditRow,
+  erdImageFileName,
   isApprPartAct,
   type DictApplyImpact,
 } from '../src/index.js';
@@ -54,9 +55,21 @@ describe('결재 처리 [실행 취소] 계약(F-690 · F-358)', () => {
 
 describe('클라이언트 사건 감사(F-642 · BH-model-504)', () => {
   it('[F-642] 허용 사건 목록 · 권한 · 횟수 제한', () => {
-    expect(Object.keys(CLIENT_AUDIT_EVENTS)).toEqual(['model.discard_leave']);
+    expect(Object.keys(CLIENT_AUDIT_EVENTS)).toEqual(['model.discard_leave', 'model.erd_export']);
     expect(CLIENT_AUDIT_EVENTS['model.discard_leave'].perm).toBe('model.edit');
     expect(CLIENT_AUDIT_RATE).toEqual({ max: 30, perSec: 60 });
+  });
+
+  it('[R-14] ERD 그림 내보내기(T-P3-033) — out.export · act ‘내려받기 — ERD’ · 파일 이름은 목업 expBase 규칙(model.html 2692줄) · why ‘<시스템> · <범위>’', () => {
+    expect(CLIENT_AUDIT_EVENTS['model.erd_export']).toEqual({ perm: 'out.export', act: '내려받기 — ERD' });
+    expect(clientAuditRow('model.erd_export', { sys: '통합ERP', model: '인사 · 급여 관리', scope: 'view', format: 'png', mode: 'logical' })).toEqual({
+      act: '내려받기 — ERD',
+      target: '통합ERP_인사_급여_관리_논리_ERD.png',
+      why: '통합ERP · 보이는 영역',
+    });
+    expect(clientAuditRow('model.erd_export', { sys: '통합ERP', model: '인사', scope: 'area', format: 'pdf', mode: 'all' })).toMatchObject({ target: '통합ERP_인사_논리물리통합_ERD.pdf', why: '통합ERP · 전체' });
+    // 경로 문자는 _ (산출물 파일 이름 규칙과 같다)
+    expect(erdImageFileName({ sys: 'A/B', model: 'C\\D', mode: 'physical', format: 'svg' })).toBe('A_B_C_D_물리_ERD.svg');
   });
 
   it('[BH-model-504] 버리고 이동 감사 행 — 목업 model.html 2267줄 act · target · why 그대로', () => {
