@@ -187,7 +187,7 @@ export interface DictApplyImpact {
  *   line.detach_final         자기 승인으로 붙인 최종 단계를 뗀다(line.attach_final의 반대)
  *   reservations.restore      반려로 풀린 사전 항목 예약을 다시 잡는다(충돌하면 UNDO_CHANGED — 트랜잭션 롤백)
  *   model.version_review      모델 버전 edit → review(반려 되돌림 — 그사이 버전이 바뀌었으면 UNDO_CHANGED)
- *   items.restore             반려 표시와 함께 한 승인 되돌림: 같은 처리에서 반려한 항목(restoredItems)을 대기(pending)로 — 반려 사유 · 반려한 사람 · 때를 비운다
+ *   items.restore             반려 표시와 함께 한 승인 되돌림: 같은 처리(이력 op_id가 같음 — TP3004-R1-02)에서 반려한 항목(restoredItems)을 대기(pending)로 — 반려 사유 · 반려한 사람 · 때를 비운다
  *                             (목업 approvals.html 830 ~ 836 · 903 ~ 910줄 — 결정 전 상태 전체 복원, TP3004-02)
  *   reservations.restore_items 그 항목들의 예약만 다시 잡는다(reservations.release_items의 반대 — 그사이 다른 신청이 잡았으면 UNDO_CHANGED · 롤백)
  */

@@ -73,6 +73,8 @@ describe('0024 → 0025 결재 · 산출물 계약 보강', () => {
     await app.pool.query(`insert into appr.documents (id, type, line, req, key, why) values ('D-UN1', 'dict', '{da,final}', 'tmod', 'dict:un1', '시험')`);
     // 올리기 전: undo는 제약에 막히고, 완료 ERD에 빈 객체 메타가 들어간다(0024의 느슨한 제약 — F-1014)
     expect(await pgErr(app.pool.query(`insert into appr.doc_history (doc_id, step, act, who) values ('D-UN1', 'da', 'undo', 'tda')`))).toBe('23514 doc_history_act_ck');
+    // 0025 전 이력 행 — 올린 뒤 처리 id(op_id)는 NULL(TP3004-R1-02)
+    await app.pool.query(`insert into appr.doc_history (doc_id, step, act, who, why, items) values ('D-UN1', 'da', 'reject_items', 'tda', '옛 반려', '{i0}')`);
     const { rows } = await ins(app, row());
     oldDone = rows[0]!.id;
     expect(await pgErr(done(oldDone, {}))).toBe('ok');
@@ -93,6 +95,17 @@ describe('0024 → 0025 결재 · 산출물 계약 보강', () => {
   it('[BH-approvals-132] 올린 뒤 결재 이력 undo 행을 쓸 수 있다 · 모르는 act는 여전히 막힌다', async () => {
     expect(await pgErr(app.pool.query(`insert into appr.doc_history (doc_id, step, act, who, why) values ('D-UN1', 'da', 'undo', 'tda', 'DA 승인')`))).toBe('ok');
     expect(await pgErr(app.pool.query(`insert into appr.doc_history (doc_id, step, act, who) values ('D-UN1', 'da', 'redo', 'tda')`))).toBe('23514 doc_history_act_ck');
+  });
+
+  it('[BH-approvals-131] 이력 처리 id op_id — 기존 행 NULL · 같은 처리의 반려 · 승인이 같은 uuid · 형식 틀림은 거부(TP3004-R1-02)', async () => {
+    const old = await app.pool.query<{ op: string | null }>(`select op_id op from appr.doc_history where doc_id = 'D-UN1' and why = '옛 반려'`);
+    expect(old.rows.map((r) => r.op)).toEqual([null]);
+    const op = '33333333-3333-4333-8333-333333333333';
+    expect(await pgErr(app.pool.query(`insert into appr.doc_history (doc_id, step, act, who, why, items, op_id) values ('D-UN1', 'da', 'reject_items', 'tda', '함께 반려', '{i1}', $1)`, [op]))).toBe('ok');
+    expect(await pgErr(app.pool.query(`insert into appr.doc_history (doc_id, step, act, who, op_id) values ('D-UN1', 'da', 'approve', 'tda', $1)`, [op]))).toBe('ok');
+    const same = await app.pool.query<{ act: string }>(`select act from appr.doc_history where doc_id = 'D-UN1' and op_id = $1 order by act`, [op]);
+    expect(same.rows.map((r) => r.act)).toEqual(['approve', 'reject_items']);
+    expect(await pgErr(app.pool.query(`insert into appr.doc_history (doc_id, step, act, who, op_id) values ('D-UN1', 'da', 'approve', 'tda', 'p1')`))).toBe('22P02');
   });
 
   it('[F-366] doc_items_item_idx 색인이 있다((kind, item_id) · item_id 있는 행)', async () => {
