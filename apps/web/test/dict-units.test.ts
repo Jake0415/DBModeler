@@ -11,14 +11,14 @@ import { ListError, retryNextPage } from '../src/pages/dictionary/fail';
 
 describe('주소 ↔ 조건(L-3 · MD-36)', () => {
   it('[MD-36][BH-dictionary-052] q · kind · src · sel을 읽고 쓰면 같은 조건으로 돌아온다(왕복) — 다른 키는 그대로 둔다', () => {
-    const search = '?q=%EA%B3%A0%EA%B0%9D&kind=term&src=%EA%B3%B5%ED%86%B5&sel=T-1&as=lee&st=x';
+    const search = '?q=%EA%B3%A0%EA%B0%9D&kind=term&src=%EA%B3%B5%ED%86%B5&sel=T-1&as=lee&ret=x'; // st는 이제 이 목록 키(목업 OWN · F-305)
     const r = readCond(search);
     expect(r.cond).toEqual({ q: '고객', kind: 'term', src: 'common' });
     expect(r.sel).toBe('T-1');
-    const back = writeCond('?as=lee&st=x', r.cond, r.sel);
+    const back = writeCond('?as=lee&ret=x', r.cond, r.sel);
     expect(readCond(back)).toEqual(r);
     expect(new URLSearchParams(back).get('as')).toBe('lee');
-    expect(new URLSearchParams(back).get('st')).toBe('x');
+    expect(new URLSearchParams(back).get('ret')).toBe('x');
   });
   it('[MD-36] src는 목업 글자(공통 · 기관)와 계약 값(common · org)을 모두 읽고, 주소에는 목업 글자로 쓴다', () => {
     expect(readCond('?src=org').cond.src).toBe('org');
@@ -63,7 +63,7 @@ describe('건수 줄(L-5) · 단어 수 안내(F-302)', () => {
     expect(countText({ total: 16384, totalCapped: false }).count).toBe('16,384건');
   });
   it('[BH-dictionary-026][BH-dictionary-027][BH-dictionary-048] 상황 문구 — 전체 · 검색 · 앞부분 일치(mode=prefix) · 초성 · 필터 결과', () => {
-    expect(contextText(DEFAULT_COND, 'all')).toBe('전체 사전');
+    expect(contextText(DEFAULT_COND, 'all')).toBe('전체 사전(원본 폐기 · V0 삭제 보관 제외)'); // 목업 313줄 — [전체 보기](BH-dictionary-032)
     expect(contextText({ q: '', kind: 'term', src: '' }, 'all')).toBe('필터 결과');
     expect(contextText({ q: '고객', kind: '', src: '' }, 'prefix')).toBe('‘고객’ 검색 — 2글자 이하는 앞부분 일치로 찾습니다');
     expect(contextText({ q: '고객번호', kind: '', src: '' }, 'contains')).toBe('‘고객번호’ 검색');

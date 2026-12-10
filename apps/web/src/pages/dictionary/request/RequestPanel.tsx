@@ -20,11 +20,11 @@ import { Icon } from '../../../shell/icons';
 import { Reason } from '../../../shell/Reason';
 import { useToast } from '../../../shell/Toast';
 import { eulReul } from '../fail';
-import { addRows, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, type Basket, type BasketRow } from './basket';
+import { addRows, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, replaceChg, type Basket, type BasketRow } from './basket';
 import { basketSnapshot, updateBasketNow, useBasket } from './basketStore';
-import { chgFields, chgOf, delWarn, opRow, SEC_OPTIONS, valuesOfRow } from './change';
+import { chgFields, chgOf, delWarn, opRow, SCOPE_COMMON, scopeOptions, SEC_OPTIONS, sysOptions, valuesOfRow, withGroupId } from './change';
 import { josa, ruleCharsText } from '@neodb/rules';
-import { addBlockText, blocking, CHECK_READ_FAIL, checkBody, checkSig, DEFAULT_CHECK, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
+import { addBlockText, autoAbbr, renameAbbr, blocking, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, DEFAULT_CHECK, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
 import { cascadeOf, chgNote, manualText, type CascadeRow, type TermRef } from './cascade';
 import { abbrOwner, ensureDictCtx, invalidateDictCtx, lineView, similarWord, srcName, useDictCtx } from './ctx';
 import { addDraft, draftBasket, nowStr, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
@@ -353,6 +353,29 @@ function PanelBody(props: PanelProps) {
   }, [tmName]);
   const tmBusy = !!tmName && tmDone !== tmName;
   const analysis = !tmBusy && tmName ? check.analyze(tmName, 'term', b.items) : null;
+  // F-373: 사전 문맥을 못 읽어 화면 분석이 없으면(check.ready false) 서버 미리 검사의 분해 결과(decomp)로 약어를 채운다 —
+  // 약어 칸이 비었거나 앞서 자동으로 채운 값 그대로일 때만, 이름을 고치면 지금 이름의 분해로 다시(TP3009-05 · autoAbbr)
+  const tmAuto = useRef('');
+  useEffect(() => {
+    if (check.ready || !tmDone) return;
+    let live = true;
+    void api
+      .call('dictionaryCheckItems', { body: { items: [{ key: '_tm', kind: 'term', op: 'add', name: tmDone, abbr: '' }] } })
+      .then((r) => {
+        if (!live) return;
+        const a = r.ok ? decompAbbr(r.data, '_tm') : null;
+        setTm((x) => {
+          if (x.name.trim() !== tmDone) return x;
+          const n = autoAbbr(x.abbr, tmAuto.current, a);
+          tmAuto.current = n.auto;
+          return n.abbr === x.abbr ? x : { ...x, abbr: n.abbr };
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [tmDone, check.ready, api]);
   // 엔터티 용어 분석(목업 anEntity — 0.4초)
   const [enDone, setEnDone] = useState('');
   const enName = en.name.trim();
@@ -360,6 +383,28 @@ function PanelBody(props: PanelProps) {
     const t = setTimeout(() => setEnDone(enName), enName ? 400 : 0);
     return () => clearTimeout(t);
   }, [enName]);
+  // 엔터티 용어도 같은 미리 검사 자동 채움(목업 anEntity 615줄 · TP3009-05)
+  const enAuto = useRef('');
+  useEffect(() => {
+    if (check.ready || !enDone) return;
+    let live = true;
+    void api
+      .call('dictionaryCheckItems', { body: { items: [{ key: '_en', kind: 'entity-term', op: 'add', name: enDone, abbr: '' }] } })
+      .then((r) => {
+        if (!live) return;
+        const a = r.ok ? decompAbbr(r.data, '_en') : null;
+        setEn((x) => {
+          if (x.name.trim() !== enDone) return x;
+          const n = autoAbbr(x.abbr, enAuto.current, a);
+          enAuto.current = n.auto;
+          return n.abbr === x.abbr ? x : { ...x, abbr: n.abbr };
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [enDone, check.ready, api]);
   const enAnalysis = enName && enDone === enName ? check.analyze(enName, 'entity-term', b.items) : null;
   // 비슷한 표준(목업 wd-sim)
   const sim = kind === 'word' ? similarWord(dctx, w.abbr) : null;
@@ -406,7 +451,8 @@ function PanelBody(props: PanelProps) {
       toast(`‘${d0.name}’은(는) 이미 바구니에 ${OP_LABEL[other.op]}(으)로 있습니다 — 먼저 빼세요`, 'info');
       return;
     }
-    const nrow = opRow({ ...d0, domainName: d0.relations.domain?.name ?? null }, 'change', changed);
+    // 도메인그룹을 바꾸면 고른 그룹 id도(after.groupId — F-398 · TP3009-04)
+    const nrow = withGroupId(opRow({ ...d0, domainName: d0.relations.domain?.name ?? null }, 'change', changed), groupsOf(dctx).groups);
     // 단어 이름 · 약어 변경 → 쓰는 용어 변경 행 자동(목업 wordCascade · syncCascade — ‘변경 · 자동’). 구성 단어 기준이라 문맥을 기다린다
     let casc: CascadeRow[] = [];
     let manual: TermRef[] = [];
@@ -454,7 +500,8 @@ function PanelBody(props: PanelProps) {
     if (!fresh()) return;
     upd((now) => {
       const cur = now.items.find((x) => x.id === d0.id && x.op === 'change');
-      let items = cur ? now.items.map((x) => (x === cur ? { ...x, chg: changed } : x)) : [...now.items, nrow];
+      // 기존 행을 고치면 바뀐 칸과 함께 그룹 id도 새 값으로(R1-02)
+      let items = cur ? now.items.map((x) => (x === cur ? replaceChg(x, nrow) : x)) : [...now.items, nrow];
       // 이 단어가 만든 자동 행은 새 계산으로 바꾼다(손으로 고친 행 — auto 없음 — 은 그대로)
       items = items.filter((x) => x.auto !== d0.id || casc.some((c) => c.ref.id === x.id));
       for (const c of casc) {
@@ -937,6 +984,22 @@ function PanelBody(props: PanelProps) {
                           <option key={o}>{o}</option>
                         ))}
                       </select>
+                    ) : f.ui === 'scope' ? (
+                      <select className="input" id={`cf-${i}`} value={v} onChange={(e) => on(e.target.value)}>
+                        {(systems.some((s) => s.code === v) || v === SCOPE_COMMON ? scopeOptions(systems) : [...scopeOptions(systems), [v, v] as [string, string]]).map(([val, t]) => (
+                          <option key={val} value={val}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
+                    ) : f.ui === 'sys' ? (
+                      <select className="input" id={`cf-${i}`} value={v} onChange={(e) => on(e.target.value)}>
+                        {(v === '' || systems.some((s) => s.code === v) ? sysOptions(systems) : [...sysOptions(systems), [v, v] as [string, string]]).map(([val, t]) => (
+                          <option key={val} value={val}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
                     ) : f.ui === 'yn' ? (
                       <select className="input" id={`cf-${i}`} value={v} onChange={(e) => on(e.target.value)}>
                         <option value="N">아니오</option>
@@ -978,7 +1041,21 @@ function PanelBody(props: PanelProps) {
         <div className="rq-form" data-rq="entity" hidden={!showForm('entity-term')} onInput={onForm}>
           <div className="field">
             <label htmlFor="en-name">엔터티명 *</label>
-            <input className="input" id="en-name" aria-invalid={inv('en-name')} value={en.name} onFocus={selAll} onChange={(e) => setEn({ ...en, name: e.target.value })} />
+            <input className="input" id="en-name" aria-invalid={inv('en-name')} value={en.name}
+              onFocus={selAll}
+              onChange={(e) => {
+                // 공백만 바뀌면(정규화한 이름이 같으면) 분석 · 자동 약어를 그대로 둔다 — 다시 분석하지 않으니 지우면 담기가 막힌다(R2-02)
+                if (e.target.value.trim() === enName) {
+                  setEn({ ...en, name: e.target.value });
+                  return;
+                }
+                // 이름이 바뀌는 즉시 이전 자동 약어를 비운다(목업 625 · 644 · R1-04)
+                const n = renameAbbr(en.abbr, enAuto.current);
+                enAuto.current = n.auto;
+                setEn({ ...en, name: e.target.value, abbr: n.abbr });
+                setEnDone(''); // 분석을 처음부터(같은 이름으로 돌아와도 다시 채운다 — 목업 analysed = '')
+              }}
+            />
             <span className="help">마지막 단어가 엔터티 분류어(기본 · 내역 · 이력 · 관계)이면 물리명 접미가 정해집니다 — 예: 산출물기본 → DLVRBL_M</span>
           </div>
           <div className="card u-bg2 u-mb-12">
@@ -1112,7 +1189,7 @@ function PanelBody(props: PanelProps) {
           </div>
           <div className="flex">
             <span className="grow" />
-            <button className="btn" type="button" id="add-domain" onClick={() => void add(domainRow({ ...dm, len: tspec.lenOn ? dm.len : '', scale: tspec.scOn ? dm.scale : '' }), () => setDm(D0))}>
+            <button className="btn" type="button" id="add-domain" onClick={() => void add(domainRow({ ...dm, gid: gc.groups.find((g) => g.name === dm.group)?.id ?? '', len: tspec.lenOn ? dm.len : '', scale: tspec.scOn ? dm.scale : '' }), () => setDm(D0))}>
               바구니에 담기
             </button>
           </div>
@@ -1209,7 +1286,18 @@ function PanelBody(props: PanelProps) {
               aria-invalid={inv('tm-name')}
               value={tm.name}
               onFocus={selAll}
-              onChange={(e) => setTm({ ...tm, name: e.target.value })}
+              onChange={(e) => {
+                // 공백만 바뀌면(정규화한 이름이 같으면) 분석 완료 상태 · 자동 약어를 그대로 둔다 — 다시 분석하지 않으니 지우면 담기가 막힌다(R2-02)
+                if (e.target.value.trim() === tmName) {
+                  setTm({ ...tm, name: e.target.value });
+                  return;
+                }
+                // 이름이 바뀌는 즉시 이전 자동 약어를 비운다(목업 656 · R1-04)
+                const n = renameAbbr(tm.abbr, tmAuto.current);
+                tmAuto.current = n.auto;
+                setTm({ ...tm, name: e.target.value, abbr: n.abbr });
+                setTmDone(''); // 분석을 처음부터(같은 이름으로 돌아와도 다시 채운다 — 목업 analysed = '')
+              }}
             />
             <span className="help">입력을 멈추면 자동으로 분석합니다</span>
           </div>

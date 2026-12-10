@@ -20,7 +20,7 @@ import { useDocTitle } from '../useDocTitle';
 import { useSystems } from '../system/useCatalog';
 import { addRows as addToBasket, orderRows, type BasketRow } from '../dictionary/request/basket';
 import { basketSnapshot, useBasket } from '../dictionary/request/basketStore';
-import { DEFAULT_CHECK, toCheckItem } from '../dictionary/request/check';
+import { chgKeysOf, DEFAULT_CHECK, toCheckItem } from '../dictionary/request/check';
 import {
   GRID_KINDS,
   KIND_NAME,
@@ -388,7 +388,9 @@ function DictGridInner() {
     // 바구니에 담은 새 도메인은 용어 검사에서 있는 것으로(목업 ctxB) — 결과는 쓰지 않는다
     if (!isBk) basket.items.filter((x) => x.kind === 'domain' && x.op === 'add').forEach((x) => L.push({ rid: `bk:${x.key}`, row: x }));
     return L.map((x) => {
-      const it = { ...toCheckItem(x.row), key: x.rid };
+      // 고치기 행은 바뀐 칸(chg — F-409)도 보낸다: 서버가 원본 대비 새 위반만 막음으로 본다
+      const chg = chgKeysOf(x.row);
+      const it = { ...toCheckItem(x.row), key: x.rid, ...(chg ? { chg } : {}) };
       // 형식 상한을 넘는 항목은 보내지 않는다 — 서버가 묶음 전체를 거부한다(R1-09)
       return { ...x, it, over: overLimit(it) };
     });

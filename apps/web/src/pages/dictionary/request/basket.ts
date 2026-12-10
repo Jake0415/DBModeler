@@ -104,6 +104,40 @@ export const newRowKey = () => `b${Date.now().toString(36)}${Math.random().toStr
 /** 같은 항목 — 같은 id, 신규끼리는 같은 종류 + 이름(목업 addToBasket) */
 const sameRow = (a: BasketRow, b: BasketRow) => (a.id ? a.id === b.id : !b.id && a.kind === b.kind && a.name === b.name);
 
+/**
+ * 도메인그룹 id(vals.gid — after.groupId)를 새 변경(src)에 맞춘다 — src가 도메인그룹을 바꾸면 src의 gid로(없으면 이전 id를 버린다),
+ * 그룹을 건드리지 않으면 row 그대로(R1-02 · F-398)
+ */
+function withGid(row: BasketRow, src: BasketRow): BasketRow {
+  return src.chg?.['도메인그룹'] ? setGid(row, src.vals?.gid) : row;
+}
+/** vals.gid를 gid로(없으면 뺀다) */
+function setGid(row: BasketRow, gid: string | undefined): BasketRow {
+  const { gid: _old, ...rest } = row.vals ?? {};
+  const vals = gid ? { ...rest, gid } : rest;
+  const { vals: _v, ...base } = row;
+  return Object.keys(vals).length ? { ...base, vals } : base;
+}
+
+/** 기존 변경 행을 폼으로 다시 고침 — 바뀐 칸은 폼 값 전체(next.chg)로 바꾸고 그룹 id도 next 것으로(그룹 변경이 빠졌으면 이전 id도 뺀다 — R1-02). 행 key · 자동 표시 등은 그대로 */
+export function replaceChg(row: BasketRow, next: BasketRow): BasketRow {
+  const chg = next.chg ?? {};
+  return setGid({ ...row, chg }, chg['도메인그룹'] ? next.vals?.gid : undefined);
+}
+
+/** 같은 저장값(after.scope · targetSystem — values.ts scopeAfter)을 바꾸는 칸 짝(D-073 · R1-01) */
+const SCOPE_PAIR = ['적용 범위', '대상 시스템'] as const;
+
+/**
+ * 변경 두 번 합치기 — 칸별로 뒤 값이 이긴다. 적용 범위 · 대상 시스템은 같은 저장값이라 뒤 변경이 둘 중 하나라도 고르면
+ * 앞 변경의 짝 칸은 버린다(나중에 고른 값이 이긴다 — 목업 dictionary.html 764 ~ 765 · TP3009-R2-01)
+ */
+function mergeChg(prev: BasketRow['chg'], next: BasketRow['chg']): BasketRow['chg'] {
+  const base = { ...prev };
+  if (SCOPE_PAIR.some((l) => next?.[l])) for (const l of SCOPE_PAIR) delete base[l];
+  return { ...base, ...next };
+}
+
 /** 담기 — 같은 항목은 건너뛰고, 같은 항목 변경 두 번은 칸별로 합친다(뒤 값이 이김) */
 export function addRows(b: Basket, rows: readonly BasketRow[]): { basket: Basket; added: number; skipped: number; merged: number } {
   const items = b.items.map((x) => ({ ...x }));
@@ -113,7 +147,7 @@ export function addRows(b: Basket, rows: readonly BasketRow[]): { basket: Basket
   for (const r of rows) {
     const same = items.find((x) => sameRow(r, x));
     if (same && r.id && same.op === 'change' && r.op === 'change') {
-      same.chg = { ...same.chg, ...r.chg };
+      items[items.indexOf(same)] = withGid({ ...same, chg: mergeChg(same.chg, r.chg) }, r);
       merged++;
     } else if (same) skipped++;
     else {

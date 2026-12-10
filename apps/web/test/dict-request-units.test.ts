@@ -161,7 +161,7 @@ describe('신청 본문 · 제목(목업 686 ~ 710줄)', () => {
     const b = requestBody(rows, '  산출물 관리  ', '', 'bk-1');
     expect(b).toMatchObject({ type: 'dict', basket: 'bk-1', title: '단어·용어 제출 외 2건 등록 · 변경', why: '산출물 관리' });
     expect(b.items.map((x) => x.key)).toEqual(['w', 'c', 'r']);
-    expect(b.items[0]).toEqual({ key: 'w', kind: 'word', op: 'add', name: '제출', abbr: 'SBMT', after: { eng: 'Submit' } });
+    expect(b.items[0]).toEqual({ key: 'w', kind: 'word', op: 'add', name: '제출', abbr: 'SBMT', after: { eng: 'Submit', scope: 'common', targetSystem: null } });
     expect(b.items[1]).toEqual({ key: 'c', kind: 'term', op: 'change', itemId: 'T-1', itemVer: 4, name: '고객명', after: { description: '새', eng: 'B' } });
     expect(b.items[2]).toEqual({ key: 'r', kind: 'word', op: 'retire', itemId: 'W-1', itemVer: 2, name: '구분', after: { why: '안 씀' } });
   });

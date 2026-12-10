@@ -87,7 +87,7 @@ describe('경로 가드 · 머리', () => {
   it('[SC-10][SC-18] dict.view(역할 *) — 시험 계정 9개 모두 /dictionary · /std-common이 열린다(403 없음)', async () => {
     for (const id of ['tadm', 'tda', 'tda2', 'tmod', 'tmodin', 'town', 'town2', 'taud', 'tview']) {
       const s = server(id);
-      renderApp('/dictionary', s.responder);
+      renderApp('/dictionary?all=1', s.responder);
       expect(await screen.findByRole('heading', { name: '표준 사전' }), id).toBeTruthy();
       cleanup();
       renderApp('/std-common', s.responder);
@@ -97,7 +97,7 @@ describe('경로 가드 · 머리', () => {
     }
   });
   it('[BH-dictionary-001] 제목 옆 배지 — ‘공통표준 {n}차({판})’', async () => {
-    renderApp('/dictionary', server().responder);
+    renderApp('/dictionary?all=1', server().responder);
     await waitFor(() => expect(document.querySelector('#dictver')?.textContent).toBe('공통표준 8차(2025.11)'));
   });
 });
@@ -105,17 +105,17 @@ describe('경로 가드 · 머리', () => {
 describe('SC-10 검색 → 목록 · 건수 줄', () => {
   it('[ST-R03][BH-dictionary-048][BH-dictionary-058] 빈 검색 = 전체 — q 없이 limit 200, 건수 줄 ‘3건 · 전체 사전’, 행은 상태 · 종류 · 출처 · 이름 · 약어 · 도메인 · 설명 · 버전', async () => {
     const s = server();
-    renderApp('/dictionary', s.responder);
+    renderApp('/dictionary?all=1', s.responder);
     await waitFor(() => expect(listhead()).toContain('3건 · 전체 사전'));
     expect(last(listCalls(s))).toEqual({ limit: '200' });
     // 변경일 · 사용 여부(목업 95줄) — 이 가짜 응답에는 updatedAt · use 칸이 없어 ‘—’(T-P2-G6F34)
-    expect(rowsText()[0]).toBe('유효용어기관고객번호CUST_NO번호V20고객을 구별하는 번호V3——');
+    expect(rowsText()[0]).toBe('유효용어기관고객번호CUST_NO번호V20V3——'); // 영문명이 없으면 영문명·설명 칸은 빈 칸(목업 318 it.eng · TP3009-08)
     expect(rowsText()[2]).toContain('사용 중지');
     expect(rowsText()[2]).toContain('공통');
   });
   it('[ST-R03][BH-dictionary-023][BH-dictionary-026] 입력 즉시(디바운스) 조회 · 2글자는 서버 앞부분 일치 문구 · 주소 q', async () => {
     const s = server();
-    renderApp('/dictionary', s.responder);
+    renderApp('/dictionary?all=1', s.responder);
     await waitFor(() => expect(listhead()).toContain('3건'));
     fireEvent.change(search(), { target: { value: '고객' } });
     await waitFor(() => expect(last(listCalls(s)).q).toBe('고객'));
@@ -160,31 +160,33 @@ describe('SC-10 검색 → 목록 · 건수 줄', () => {
     await screen.findByText('‘없는말’에 맞는 표준이 없습니다');
     expect(screen.getByText('필터를 지우고 다시 찾거나, 없으면 등록 신청하세요.')).toBeTruthy();
     fireEvent.click(document.querySelector('#clr')!);
-    await waitFor(() => expect(listhead()).toContain('3건 · 전체 사전'));
+    // 모두 지우기 = 조건을 지우고 전체 사전(목업 dictionary.html 322줄 clearAll + showAll — TP3009-01)
+    await waitFor(() => expect(location()).toBe('/dictionary?all=1'));
+    await waitFor(() => expect(listhead()).toContain('전체 사전(원본 폐기 · V0 삭제 보관 제외)'));
     expect(search().value).toBe('');
   });
   it('[BH-dictionary-036] 종류 칩 — 종류별 전체 건수, 누르면 aria-pressed · 주소 kind · 그 종류만 요청', async () => {
     const s = server();
-    renderApp('/dictionary', s.responder);
+    renderApp('/dictionary?all=1', s.responder);
     const group = await screen.findByRole('group', { name: '종류' });
     await waitFor(() => expect(within(group).getByRole('button', { name: /^용어/ }).textContent).toBe('용어 1'));
     expect(within(group).getByRole('button', { name: /^전체/ }).textContent).toBe('전체 3');
     fireEvent.click(within(group).getByRole('button', { name: /^용어/ }));
     await waitFor(() => expect(last(listCalls(s)).kind).toBe('term'));
     expect(within(group).getByRole('button', { name: /^용어/ }).getAttribute('aria-pressed')).toBe('true');
-    expect(location()).toBe('/dictionary?kind=term');
+    expect(location()).toBe('/dictionary?kind=term&all=1');
     await waitFor(() => expect(listhead()).toContain('1건 · 필터 결과'));
   });
   it('[BH-dictionary-037][BH-dictionary-038][BH-dictionary-047] 필터 팝오버 출처 — 공통을 끄면 src=org · 배지 1 · 조건 칩, 남은 하나를 끄려 하면 알림, ×로 지우면 [필터]로 포커스', async () => {
     const s = server();
-    renderApp('/dictionary', s.responder);
+    renderApp('/dictionary?all=1', s.responder);
     await waitFor(() => expect(listhead()).toContain('3건'));
     fireEvent.click(screen.getByRole('button', { name: '필터' }));
     const pop = screen.getByRole('dialog', { name: '상세 필터' });
     await waitFor(() => expect(document.activeElement).toBe(within(pop).getByRole('button', { name: '공통' })));
     fireEvent.click(within(pop).getByRole('button', { name: '공통' }));
     await waitFor(() => expect(last(listCalls(s)).src).toBe('org'));
-    await waitFor(() => expect(location()).toBe('/dictionary?src=%EA%B8%B0%EA%B4%80'));
+    await waitFor(() => expect(location()).toBe('/dictionary?src=%EA%B8%B0%EA%B4%80&all=1'));
     expect(document.querySelector('#f-n')?.textContent).toBe('1');
     fireEvent.click(within(pop).getByRole('button', { name: '기관' }));
     expect(await screen.findByText('출처는 하나 이상 골라야 합니다')).toBeTruthy();
@@ -196,13 +198,13 @@ describe('SC-10 검색 → 목록 · 건수 줄', () => {
     await waitFor(() => expect(document.activeElement?.id).toBe('f-btn'));
   });
   it('[BH-dictionary-034] [검색 도움말] — 도움말 알림', async () => {
-    renderApp('/dictionary', server().responder);
+    renderApp('/dictionary?all=1', server().responder);
     fireEvent.click(await screen.findByRole('button', { name: '검색 도움말' }));
     expect(await screen.findByText('이름 · 영문약어 · 영문명 · 이음동의어 · 금칙어 · 과거 이름 · 초성(ㅅㅊㅁ)으로 찾습니다. 2글자 이하는 앞부분 일치.')).toBeTruthy();
   });
   it('[BH-dictionary-035] 검색칸 ↓는 첫 행으로, Enter는 첫 행 상세 · 행 ↑↓ 이동', async () => {
     const s = server();
-    renderApp('/dictionary', s.responder);
+    renderApp('/dictionary?all=1', s.responder);
     await waitFor(() => expect(rowsText()).toHaveLength(3));
     fireEvent.keyDown(search(), { key: 'ArrowDown' });
     const rows = document.querySelectorAll<HTMLElement>('#rows tr[data-id]');
@@ -217,7 +219,7 @@ describe('SC-10 검색 → 목록 · 건수 줄', () => {
   it('[BH-dictionary-030] 많은 행(L-7) — 200건씩 받아 표 끝에 닿으면 nextCursor로 이어 받는다(앞 500건에서 자르지 않음)', async () => {
     const many = Array.from({ length: 450 }, (_, i) => searchItem({ id: `X-${i}`, name: `항목${i}` }));
     const s = server('tview', many); // 쪽 넘김만 본다 — 신청 권한이 있으면 머리 체크용으로 앞 500행을 미리 읽는다(TPG6F03-07)
-    renderApp('/dictionary', s.responder);
+    renderApp('/dictionary?all=1', s.responder);
     await waitFor(() => expect(loadedRows()).toBe(200));
     expect(listhead()).toContain('450건');
     act(() => ioCallbacks.at(-1)!());
@@ -264,25 +266,25 @@ describe('주소 복원(MD-36) · 상세(PN-11)', () => {
   });
   it('[BH-dictionary-060] 꼴이 틀리거나 없는 sel은 ‘찾을 수 없거나 볼 권한이 없습니다’ + [목록으로]', async () => {
     const s = server();
-    renderApp('/dictionary?sel=%22%3E%3Cimg', s.responder);
+    renderApp('/dictionary?all=1&sel=%22%3E%3Cimg', s.responder);
     expect(await screen.findByText(/찾을 수 없거나 볼 권한이 없습니다/)).toBeTruthy();
     expect(s.gets).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: '목록으로' }));
-    await waitFor(() => expect(location()).toBe('/dictionary'));
+    await waitFor(() => expect(location()).toBe('/dictionary?all=1'));
     cleanup();
-    renderApp('/dictionary?sel=term%2FNOPE', s.responder);
+    renderApp('/dictionary?all=1&sel=term%2FNOPE', s.responder);
     expect(await screen.findByText(/찾을 수 없거나 볼 권한이 없습니다/)).toBeTruthy();
   });
   it('[BH-dictionary-059][BH-dictionary-078][BH-dictionary-081][BH-dictionary-084] 행 클릭 → 상세(머리 · 기본 칸 · 탭 건수) · 행 선택 · 주소 sel', async () => {
     const s = server();
-    renderApp('/dictionary', s.responder);
+    renderApp('/dictionary?all=1', s.responder);
     await waitFor(() => expect(rowsText()).toHaveLength(3));
     fireEvent.click(document.querySelector('#rows tr[data-id="term/T-1"]')!);
     const p = await waitFor(() => {
       within(panel()).getByRole('heading', { name: '고객번호' });
       return panel();
     });
-    await waitFor(() => expect(location()).toBe('/dictionary?sel=term%2FT-1'));
+    await waitFor(() => expect(location()).toBe('/dictionary?all=1&sel=term%2FT-1'));
     expect(document.querySelector('#rows tr[data-id="term/T-1"]')!.className).toContain('sel');
     expect(p.textContent).toContain('기관용어유효');
     expect(p.textContent).toContain('CUST_NO · Customer Number · T-1');
@@ -294,7 +296,7 @@ describe('주소 복원(MD-36) · 상세(PN-11)', () => {
     fireEvent.click(within(p).getByRole('tab', { name: '진행 중 신청 0' }));
     expect(p.textContent).toContain('진행 중 신청이 없습니다.');
     fireEvent.click(within(p).getByRole('button', { name: '상세 닫기 — 항목은 그대로' }));
-    await waitFor(() => expect(location()).toBe('/dictionary'));
+    await waitFor(() => expect(location()).toBe('/dictionary?all=1'));
     expect(document.querySelector('#pn-detail')).toBeNull();
   });
   it('[MD-23][ST-R10] 이력 탭 — 판마다 한 줄(.ev): 버전 · 변경 배지 · 시각 · 처리자 · 문서 링크, 바뀐 칸 이전 → 이후 표(목업 dictionary.html 377)', async () => {
@@ -303,7 +305,7 @@ describe('주소 복원(MD-36) · 상세(PN-11)', () => {
       { docId: 'REQ-1', title: '단어 추가', op: 'add' as const, ver: 1, at: '2026-12-01T01:00:00.000Z', by: 'tda', byName: '이데이터', why: null, before: null, after: { name: '고객', abbr: 'CUST' } },
     ];
     const s = fakeDict(fakeAuth(meOf('tda')), ITEMS, [detailOf('word', { id: 'W-1', name: '고객', abbr: 'CUST', ver: 2, history: H })]);
-    renderApp('/dictionary?sel=word%2FW-1', s.responder);
+    renderApp('/dictionary?all=1&sel=word%2FW-1', s.responder);
     fireEvent.click(await screen.findByRole('tab', { name: '이력 2' }));
     const ev = panel().querySelectorAll('.tl .ev');
     expect(ev).toHaveLength(2);
@@ -322,7 +324,7 @@ describe('주소 복원(MD-36) · 상세(PN-11)', () => {
         before: { name: '고객', description: '', eng: null, abbr: 'CUST' }, after: { name: '고객', description: '새 설명', eng: 'Customer', abbr: 'CUST_NO' } },
     ];
     const s = fakeDict(fakeAuth(meOf('tda')), ITEMS, [detailOf('word', { id: 'W-1', name: '고객', abbr: 'CUST', ver: 3, history: H })]);
-    renderApp('/dictionary?sel=word%2FW-1', s.responder);
+    renderApp('/dictionary?all=1&sel=word%2FW-1', s.responder);
     fireEvent.click(await screen.findByRole('tab', { name: '이력 1' }));
     const ev = panel().querySelector('.tl .ev') as HTMLElement;
     expect(ev.querySelector('.caption.muted')!.textContent).toContain(' · 사유: 표준 문구 맞춤');
@@ -336,18 +338,18 @@ describe('주소 복원(MD-36) · 상세(PN-11)', () => {
   });
   it('[BH-dictionary-087][BH-dictionary-088] 연관 탭 — 관계 · 항목, 이름을 누르면 그 항목 상세로', async () => {
     const s = server();
-    renderApp('/dictionary?sel=term%2FT-1', s.responder);
+    renderApp('/dictionary?all=1&sel=term%2FT-1', s.responder);
     const tab = await screen.findByRole('tab', { name: '연관 3' });
     fireEvent.click(tab);
     expect(panel().textContent).toContain('구성 단어고객');
     fireEvent.click(within(panel()).getByRole('link', { name: '고객' }));
     await waitFor(() => expect(s.gets).toContain('word/W-1'));
-    await waitFor(() => expect(location()).toBe('/dictionary?sel=word%2FW-1'));
+    await waitFor(() => expect(location()).toBe('/dictionary?all=1&sel=word%2FW-1'));
     await waitFor(() => expect(within(panel()).getByRole('heading', { name: '고객' })).toBeTruthy());
     expect(screen.getByRole('tab', { name: '이력 0' }).getAttribute('aria-selected')).toBe('true');
   });
   it('[BH-dictionary-080][BH-dictionary-082][BH-dictionary-083] 공통 행정표준코드 — 조회 전용 안내 · 행정표준코드 안내 · [원문 보기] · 코드값 표', async () => {
-    renderApp('/dictionary?sel=code%2FC-1', server().responder);
+    renderApp('/dictionary?all=1&sel=code%2FC-1', server().responder);
     await screen.findByText('코드값');
     const p = panel();
     expect(p.textContent).toContain('공통 표준 — 조회 전용입니다. 기관에서 바꿀 수 없습니다.');
@@ -357,17 +359,17 @@ describe('주소 복원(MD-36) · 상세(PN-11)', () => {
   });
   it('[PN-11][BH-dictionary-080] 상세 하단 — dict.request가 없으면(조회만 · 감리 · Admin) ‘조회 전용 — …’, 있으면(모델러 · DA) 안내 없이 버튼 자리', async () => {
     for (const id of ['tview', 'taud', 'tadm']) {
-      renderApp('/dictionary?sel=term%2FT-1', server(id).responder);
+      renderApp('/dictionary?all=1&sel=term%2FT-1', server(id).responder);
       expect(await screen.findByText('조회 전용 — 사전 품의(변경 · 사용 중지 · 삭제 · 복사해서 신규)는 모델러 · DA만 올릴 수 있습니다'), id).toBeTruthy();
       cleanup();
     }
     for (const id of ['tmod', 'tda']) {
-      renderApp('/dictionary?sel=term%2FT-1', server(id).responder);
+      renderApp('/dictionary?all=1&sel=term%2FT-1', server(id).responder);
       await waitFor(() => expect(within(panel()).getByRole('heading', { name: '고객번호' })).toBeTruthy());
       expect(panel().textContent, id).not.toContain('조회 전용');
       expect(panel().querySelector('[data-slot="request"]'), id).toBeTruthy();
       cleanup();
-      renderApp('/dictionary?sel=code%2FC-1', server(id).responder);
+      renderApp('/dictionary?all=1&sel=code%2FC-1', server(id).responder);
       expect(await screen.findByText('공통 표준은 신청할 수 없습니다'), id).toBeTruthy();
       cleanup();
     }
@@ -378,7 +380,7 @@ describe('오류 갈래 — 공통 오류 처리', () => {
   it('[SC-10] 400 깨진 cursor(이어 받기) — 이어 받기 실패 행 + [다시 시도](첫 쪽부터), 받은 행은 그대로', async () => {
     const many = Array.from({ length: 250 }, (_, i) => searchItem({ id: `X-${i}`, name: `항목${i}` }));
     const s = server('tview', many); // 쪽 넘김만 본다 — 신청 권한이 있으면 머리 체크용으로 앞 500행을 미리 읽는다(TPG6F03-07)
-    renderApp('/dictionary', s.responder);
+    renderApp('/dictionary?all=1', s.responder);
     await waitFor(() => expect(loadedRows()).toBe(200));
     s.queue.search = [{ status: 400, body: { code: 'VALIDATION_MALFORMED', message: '검색하지 않았습니다. 목록 위치(cursor)를 읽을 수 없습니다. 처음 쪽부터 다시 검색하세요', field: 'cursor' } }];
     act(() => ioCallbacks.at(-1)!());
@@ -397,7 +399,7 @@ describe('오류 갈래 — 공통 오류 처리', () => {
     const many = Array.from({ length: 250 }, (_, i) => searchItem({ id: `X-${i}`, kind: 'word', name: `항목${i}` }));
     const s = server('tview', many); // 쪽 넘김만 본다 — 신청 권한이 있으면 머리 체크용으로 앞 500행을 미리 읽는다(TPG6F03-07)
     const { responder, bad } = badCursor(s);
-    renderApp('/dictionary?kind=word', responder);
+    renderApp('/dictionary?all=1&kind=word', responder);
     await waitFor(() => expect(loadedRows()).toBe(200));
     act(() => ioCallbacks.at(-1)!());
     await waitFor(() => expect(document.querySelector('#rows tr.er.fail')).toBeTruthy());
@@ -411,7 +413,7 @@ describe('오류 갈래 — 공통 오류 처리', () => {
     await waitFor(() => expect(document.querySelector('#rows tr.er.fail')).toBeNull());
     expect(loadedRows()).toBe(200);
     expect(bad()).toBe(1);
-    expect(location()).toBe('/dictionary?kind=word');
+    expect(location()).toBe('/dictionary?kind=word&all=1');
     act(() => ioCallbacks.at(-1)!());
     await waitFor(() => expect(loadedRows()).toBe(250));
     expect(bad()).toBe(1);
@@ -434,7 +436,7 @@ describe('오류 갈래 — 공통 오류 처리', () => {
     await waitFor(() => expect(loadedRows()).toBe(250));
   });
   it.each([
-    ['사전', '/dictionary', (i: number) => searchItem({ id: `X-${i}`, name: `항목${i}` })],
+    ['사전', '/dictionary?all=1', (i: number) => searchItem({ id: `X-${i}`, name: `항목${i}` })],
     ['공통표준', '/std-common', (i: number) => searchItem({ id: `C-${i}`, kind: 'code', src: 'common', name: `코드${i}` })],
   ] as const)('[TP2103-R1-01] %s — 400 뒤 첫 쪽을 다시 받는 동안 표 끝에 닿아도 깨진 cursor를 다시 보내지 않고 첫 쪽이 그려진다', async (_n, path, mk) => {
     const s = server('tview', Array.from({ length: 250 }, (_, i) => mk(i))); // 쪽 넘김만 본다(TPG6F03-07 — 신청 권한이 있으면 앞 500행을 미리 읽음)
@@ -466,7 +468,7 @@ describe('오류 갈래 — 공통 오류 처리', () => {
   it('[SC-10] 첫 쪽 네트워크 실패 — ‘불러오지 못했습니다’ + [다시 시도] → 다시 받으면 목록', async () => {
     const s = server();
     s.queue.search = ['network', 'network', 'network', 'network', 'network', 'network', 'network'];
-    renderApp('/dictionary', s.responder);
+    renderApp('/dictionary?all=1', s.responder);
     const fail = await waitFor(() => {
       const el = document.querySelector('#rows tr.er.fail');
       if (!el) throw new Error('없음');
@@ -480,18 +482,18 @@ describe('오류 갈래 — 공통 오류 처리', () => {
   it('[SC-10] 401 세션 만료 → /login(expired) · 403 임시 비밀번호 → /login', async () => {
     const s = server();
     s.queue.search = [{ status: 401, body: { code: 'SESSION_EXPIRED', message: '요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요' } }];
-    renderApp('/dictionary', s.responder);
+    renderApp('/dictionary?all=1', s.responder);
     await waitFor(() => expect(location()).toMatch(/^\/login\?.*expired=1/));
     cleanup();
     const s2 = server();
     s2.queue.search = [{ status: 403, body: { code: 'SESSION_PASSWORD_CHANGE_REQUIRED', message: '요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요' } }];
-    renderApp('/dictionary', s2.responder);
+    renderApp('/dictionary?all=1', s2.responder);
     await waitFor(() => expect(location()).toMatch(/^\/login/));
   });
   it('[PN-11] 상세 500 — 실패 문구 + [다시 시도]', async () => {
     const s = server();
     s.queue.item = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }];
-    renderApp('/dictionary?sel=term%2FT-1', s.responder);
+    renderApp('/dictionary?all=1&sel=term%2FT-1', s.responder);
     const retry = await screen.findByRole('button', { name: '다시 시도' });
     expect(panel().textContent).toContain('불러오지 못했습니다');
     fireEvent.click(retry);
@@ -501,7 +503,7 @@ describe('오류 갈래 — 공통 오류 처리', () => {
 
 describe('저장한 검색(MD-36 · BH-dictionary-053 ~ 057)', () => {
   it('[F-340][BH-dictionary-053] 처음엔 닫힌 버튼(메뉴 숨김 · aria-expanded=false) · 누르면 열림 · Esc / 바깥 클릭 → 닫힘 · 포커스 버튼으로', async () => {
-    renderApp('/dictionary', server().responder);
+    renderApp('/dictionary?all=1', server().responder);
     const btn = await screen.findByRole('button', { name: '저장한 검색' });
     const menu = document.querySelector('#ss-menu') as HTMLElement;
     expect(btn.getAttribute('aria-haspopup')).toBe('true');
@@ -543,7 +545,7 @@ describe('저장한 검색(MD-36 · BH-dictionary-053 ~ 057)', () => {
     fireEvent.click(el);
   };
   it('[TP2103b-01] 바깥 버튼 클릭 → 닫힘 · 포커스는 그 버튼 / 포커스 못 받는 제목 클릭 → 닫힘 · 포커스 [저장한 검색]', async () => {
-    renderApp('/dictionary', server().responder);
+    renderApp('/dictionary?all=1', server().responder);
     const btn = await screen.findByRole('button', { name: '저장한 검색' });
     const menu = document.querySelector('#ss-menu') as HTMLElement;
     const other = screen.getByRole('button', { name: '검색 도움말' });
@@ -563,7 +565,7 @@ describe('저장한 검색(MD-36 · BH-dictionary-053 ~ 057)', () => {
     await waitFor(() => expect(document.activeElement).toBe(btn));
   });
   it('[TP2103b-01] 키보드(Tab → Enter)로 바깥 컨트롤 활성화 → 닫힘 · 포커스 그 컨트롤 / mousedown만으로는 닫히지 않음', async () => {
-    renderApp('/dictionary', server().responder);
+    renderApp('/dictionary?all=1', server().responder);
     const btn = await screen.findByRole('button', { name: '저장한 검색' });
     const other = screen.getByRole('button', { name: '검색 도움말' });
     fireEvent.click(btn);
@@ -578,7 +580,7 @@ describe('저장한 검색(MD-36 · BH-dictionary-053 ~ 057)', () => {
     await waitFor(() => expect(document.activeElement).toBe(other));
   });
   it('[BH-dictionary-053] 조건이 없으면 이름 칸 · [저장]이 흐리고 ‘저장할 조건이 없습니다’', async () => {
-    renderApp('/dictionary', server().responder);
+    renderApp('/dictionary?all=1', server().responder);
     fireEvent.click(await screen.findByRole('button', { name: '저장한 검색' }));
     const add = document.querySelector('#ss-add') as HTMLButtonElement;
     expect(add.disabled).toBe(true);
@@ -610,7 +612,7 @@ describe('저장한 검색(MD-36 · BH-dictionary-053 ~ 057)', () => {
     const writeText = vi.fn(() => Promise.resolve());
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
     localStorage.setItem(savedKey('tda'), JSON.stringify([{ name: '코드', c: { kind: 'code' } }]));
-    renderApp('/dictionary', server().responder);
+    renderApp('/dictionary?all=1', server().responder);
     fireEvent.click(await screen.findByRole('button', { name: '저장한 검색' }));
     fireEvent.click(screen.getByRole('button', { name: '코드 링크 복사' }));
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/dictionary?kind=code`);
@@ -621,7 +623,7 @@ describe('저장한 검색(MD-36 · BH-dictionary-053 ~ 057)', () => {
 describe('빈 사전 안내(BH-dictionary-211)', () => {
   it('[BH-dictionary-211] 기관 항목이 0건이면 안내 + [엑셀로 초기 적재], 결과 줄은 ‘기관 사전이 비어 있어 공통표준만 보입니다’', async () => {
     const s = server('tda', [ITEMS[2]!]);
-    renderApp('/dictionary', s.responder);
+    renderApp('/dictionary?all=1', s.responder);
     expect(await screen.findByText('기관 사전이 비어 있습니다')).toBeTruthy();
     expect(screen.getByRole('link', { name: '엑셀로 초기 적재' }).getAttribute('href')).toBe('/excel-import?mode=init');
     await waitFor(() => expect(listhead()).toContain('기관 사전이 비어 있어 공통표준만 보입니다'));
@@ -739,7 +741,7 @@ describe('TP2103-01 같은 경로의 주소 → 화면 상태', () => {
     const s = server();
     const { go } = renderApp('/dictionary?q=고객&sel=term/T-1', s.responder);
     await waitFor(() => expect(s.gets).toContain('term/T-1'));
-    go('/dictionary?kind=word');
+    go('/dictionary?all=1&kind=word');
     await waitFor(() => expect(search().value).toBe(''));
     await waitFor(() => expect(last(listCalls(s))).toEqual({ kind: 'word', limit: '200' }));
     go(-1);
@@ -751,17 +753,17 @@ describe('TP2103-01 같은 경로의 주소 → 화면 상태', () => {
     go(1);
     await waitFor(() => expect(last(listCalls(s))).toEqual({ kind: 'word', limit: '200' }));
     expect(search().value).toBe('');
-    expect(location()).toBe('/dictionary?kind=word');
+    expect(location()).toBe('/dictionary?kind=word&all=1');
   });
   it('[TP2103-01][L-3] 같은 경로에서 src만 바뀌어도 출처 조건을 되살린다', async () => {
     const s = server();
-    const { go } = renderApp('/dictionary', s.responder);
+    const { go } = renderApp('/dictionary?all=1', s.responder);
     await waitFor(() => expect(last(listCalls(s))).toEqual({ limit: '200' }));
-    go('/dictionary?src=org');
+    go('/dictionary?all=1&src=org');
     await waitFor(() => expect(last(listCalls(s))).toMatchObject({ src: 'org' }));
-    go('/dictionary');
+    go('/dictionary?all=1');
     await waitFor(() => expect(last(listCalls(s)).src).toBeUndefined());
-    await waitFor(() => expect(location()).toBe('/dictionary'));
+    await waitFor(() => expect(location()).toBe('/dictionary?all=1'));
   });
   it('[TP2103-01][L-3] 주소 정규화(별칭 · 빈 값 정리)는 replace — 기록을 쌓지 않아 뒤로 가기 한 번에 앞 화면으로', async () => {
     const s = server();

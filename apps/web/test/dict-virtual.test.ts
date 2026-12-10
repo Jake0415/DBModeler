@@ -59,7 +59,7 @@ const dataRows = () => [...document.querySelectorAll<HTMLTableRowElement>('#rows
 const idxOf = (tr: HTMLElement) => Number(tr.getAttribute('aria-rowindex')) - 2;
 const scroller = () => document.querySelector('#rows')!.closest('.scroll') as HTMLElement;
 
-function setup(path = '/dictionary', id = 'tview') {
+function setup(path = '/dictionary?all=1', id = 'tview') {
   const f = fakeDict(fakeAuth(meOf(id)), MANY, []);
   renderApp(path, f.responder);
   return f;
@@ -122,7 +122,7 @@ describe('[SC-10] 사전 목록 가상화 — 1만 행', () => {
   }, 60_000);
 
   it('?sel로 연 항목은 첫 창 밖이어도 그려진다(보이도록 스크롤)', async () => {
-    setup('/dictionary?sel=term/T-150');
+    setup('/dictionary?all=1&sel=term/T-150');
     await waitFor(() => expect(document.querySelector('#rows tr[data-id="term/T-150"]')).not.toBeNull());
     expect(dataRows().length).toBeLessThanOrEqual(60);
   });
@@ -154,7 +154,7 @@ describe('수정 1(TP2103d-01 ~ 04)', () => {
     await waitFor(() => expect((document.activeElement as HTMLElement).dataset.id).toBe('term/T-1'));
   });
   it('[TP2103d-01] 포커스된 체크 칸도 창 밖에 나가도 DOM에 남는다', async () => {
-    setup('/dictionary', 'tda'); // 체크 칸은 신청 권한이 있을 때만
+    setup('/dictionary?all=1', 'tda'); // 체크 칸은 신청 권한이 있을 때만
     await waitFor(() => expect(document.querySelector('[data-ck="term/T-1"]')).not.toBeNull());
     const ck = document.querySelector<HTMLInputElement>('[data-ck="term/T-1"]')!;
     ck.focus();
@@ -188,7 +188,7 @@ describe('수정 1(TP2103d-01 ~ 04)', () => {
     spy.mockRestore();
   });
   it('[TP2103d-03] ?sel 대상이 두 번째 쪽에서 처음 들어와도 찾은 그때 보이도록 스크롤', async () => {
-    const f = setup('/dictionary?sel=term/T-250');
+    const f = setup('/dictionary?all=1&sel=term/T-250');
     await waitFor(() => expect(dataRows().length).toBeGreaterThan(0));
     expect(document.querySelector('#rows tr[data-id="term/T-250"]')).toBeNull();
     await waitFor(() => expect(ioCallbacks.length).toBeGreaterThan(0));

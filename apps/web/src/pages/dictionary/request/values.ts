@@ -6,6 +6,7 @@
  * 서버에 칸이 없는 폼 값(도메인그룹 · 도메인분류)은 보내지 않는다. 보안 속성 · 논리 타입 · 물리 타입 해석은 조정자 답(추천안 채택 — 그룹 · 분류 반영은 followups F-398).
  */
 import type { DictKind } from '@neodb/domain';
+import { dictDataTypeOfAb } from '@neodb/rules';
 import type { BasketRow } from './basket';
 
 export type AfterValues = Record<string, unknown>;
@@ -20,8 +21,11 @@ export const splitList = (s: string | undefined): string[] =>
 /** 0 이상 정수 문자열 → 수, 아니면 undefined */
 const intOf = (s: string | undefined): number | undefined => (/^\d+$/.test((s ?? '').trim()) ? Number((s ?? '').trim()) : undefined);
 
-/** 논리 타입 약어(폼 dm-type) → 사전 dataType(시드 CHAR · VARCHAR · NUMERIC · DATETIME 표기) */
-export const DATA_TYPE_OF: Readonly<Record<string, string>> = { C: 'CHAR', V: 'VARCHAR', N: 'NUMERIC', D: 'DATETIME', T: 'TIMESTAMP', L: 'CLOB', B: 'BLOB' };
+/** 논리 타입 약어(폼 dm-type) → 사전 dataType 표준 이름(@neodb/rules dictDataTypeOfAb — 반영 · 타입 매핑과 같은 표, F-398 ②) */
+export const DATA_TYPE_OF: Readonly<Record<string, string>> = Object.fromEntries(['C', 'V', 'N', 'D', 'T', 'L', 'B'].map((ab) => [ab, dictDataTypeOfAb(ab) ?? ab]));
+
+/** 적용 범위 폼 값(‘공통’ · 시스템 코드 — change.ts scopeOptions) → after.scope · targetSystem(F-801 · D-073) */
+export const scopeAfter = (v: string): AfterValues => (v.trim() === '' || v.trim() === '공통' ? { scope: 'common', targetSystem: null } : { scope: 'system', targetSystem: v.trim() });
 
 /** 보안 속성 고르기 → personal · encrypted · encryptMethod(change.ts secOf의 역 — encryptMethod에 ‘단방향’ · ‘양방향’) */
 export function secAfter(s: string): AfterValues {
@@ -65,6 +69,10 @@ export function fieldAfter(label: string, v: string): AfterValues {
       return { allowed: v };
     case '보안 속성':
       return secAfter(v);
+    case '적용 범위':
+    case '대상 시스템':
+      // 대상 시스템(코드 — 빈 값 = 공통 코드)도 같은 scope · targetSystem(D-073 · R1-01)
+      return scopeAfter(v);
     default:
       return {};
   }
@@ -85,7 +93,9 @@ function addAfter(kind: DictKind, vals: Readonly<Record<string, string>>): After
   }
   if (kind === 'domain') {
     const ty = v('dataType');
-    if (ty) o.dataType = DATA_TYPE_OF[ty] ?? ty;
+    if (ty) o.dataType = dictDataTypeOfAb(ty) ?? ty;
+    // 도메인 그룹 id(문맥 그룹 — 폼이 담을 때 gid로 싣는다, F-398). 분류 id는 문맥(DictCheckClass)에 id가 없어 아직 보내지 않는다
+    if (v('gid')) o.groupId = v('gid');
     const len = intOf(vals.len);
     const sc = intOf(vals.scale);
     if (len !== undefined) o.length = len;
@@ -101,8 +111,16 @@ export function afterOf(r: BasketRow): AfterValues | undefined {
   let o: AfterValues = {};
   if (r.op === 'change') {
     for (const [l, [, v]] of Object.entries(r.chg ?? {})) o = { ...o, ...fieldAfter(l, v) };
+    // 한 폼에서 적용 범위와 대상 시스템을 함께 바꾸면 대상 시스템이 정한다(목업: 시스템 코드의 그 시스템 — R1-01).
+    // 변경을 합칠 때는 basket.ts mergeChg가 앞 변경의 짝 칸을 버려 나중에 고른 값만 남긴다(R2-01)
+    const sys = r.chg?.['대상 시스템'];
+    if (sys) o = { ...o, ...scopeAfter(sys[1]) };
+    // 도메인그룹 변경 — 고른 그룹 id(change.ts withGroupId가 vals.gid에 싣는다, F-398 · TP3009-04)
+    if (r.chg?.['도메인그룹'] && r.vals?.gid) o.groupId = r.vals.gid;
   } else if (r.op === 'add') {
     o = addAfter(r.kind, r.vals ?? {});
+    // 새 항목 적용 범위(rq-scope) — 시스템이면 scope=system · targetSystem, 기관 공통이면 scope=common · targetSystem=null을 명시(D-073 · TP3009-09)
+    o = { ...o, ...scopeAfter(r.scope?.code ?? '') };
   } else if ((r.why ?? '').trim()) o.why = r.why!.trim();
   return Object.keys(o).length ? o : undefined;
 }
