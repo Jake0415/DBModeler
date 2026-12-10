@@ -458,7 +458,7 @@ test.describe('관계 · 보기 · 표 보기 · 사전 패널', () => {
 });
 
 test.describe('조회 전용 · 저장 · 공동 편집', () => {
-  test('[R-17] tview(역할 없음) — 편집 역할이 없으면 편집 도구를 숨김(D-084 ② · resolution-rbac-r2 79줄 · BH-model-096), 띠 없음 · [확정 신청]은 흐리게(D-070 2)', async ({ browser }) => {
+  test('[R-17] tview(역할 없음) — 편집 역할이 없으면 편집 도구를 숨김(D-084 ② · resolution-rbac-r2 79줄 · BH-model-096), 띠 없음 · [확정 신청]도 숨김(F-858)', async ({ browser }) => {
     const p = await openAs(browser, BASE, 'tview');
     await openModel(p, hrArea);
     const bar = p.getByRole('toolbar', { name: '캔버스 도구' });
@@ -468,11 +468,10 @@ test.describe('조회 전용 · 저장 · 공동 편집', () => {
     }
     await expect(p.locator('#relbtn'), '관계 도구 숨김').toBeHidden();
     await expect(p.locator('#ro-band')).toHaveCount(0);
-    // [확정 신청]은 신청 역할이 없으면 숨기지 않고 흐리게 + 이유(D-070 2 · BH-model-057 — 편집 도구 숨김과 별개)
-    const cb = p.locator('#confirm-btn');
-    await expect(cb).toBeVisible();
-    await expect(cb).toHaveAttribute('aria-disabled', 'true');
-    expect(`${await cb.getAttribute('title')} ${await cb.getAttribute('data-tip')}`).toContain('확정 신청은 모델러 역할만 할 수 있습니다');
+    // [확정 신청]도 신청 역할(model.submit)이 없으면 숨김(F-858 · BH-model-057 · D-092 덧붙임 5)
+    await expect(p.locator('#ver'), '버전 배지 = 머리가 그려짐').toContainText(/v\d+/);
+    await expect(p.locator('#confirm-btn'), 'tview = 확정 신청 숨김').toHaveCount(0);
+    await expect(p.getByRole('button', { name: /^확정 신청/ })).toHaveCount(0);
     await p.context().close();
   });
 
