@@ -82,12 +82,14 @@ describe('[T-P2-202b] ctx 판정 — runChecks', () => {
     expect(toCheckItem({ key: 'k', kind: 'word', op: 'change', itemId: 'W-1', name: '가', abbr: 'GA', after: { eng: 'Ga', description: '설명', synonyms: ['나'], forbidden: ['다'], isFormat: true, desc: 'x', syn: ['y'], cls: '번호' } }))
       .toEqual({ key: 'k', kind: 'word', op: 'change', id: 'W-1', name: '가', abbr: 'GA', eng: 'Ga', desc: '설명', syn: ['나'], forbid: ['다'], isFormat: true, chg: ['eng', 'description', 'synonyms', 'forbidden', 'isFormat'] }); // chg = 바뀐 칸(TP2203b-02)
     expect(toCheckItem({ key: 'k', kind: 'code', op: 'add', name: '가', after: { dom: '코드C1', scope: ' system ', targetSystem: ' ERP ', values: [{ value: '1', meaning: '일', sort: 1 }, { value: 2 }, { value: '3' }], vals: [{ v: 'x' }], codeScope: 'common' } }))
-      .toEqual({ key: 'k', kind: 'code', op: 'add', name: '가', abbr: '', dom: '코드C1', codeScope: 'system', sys: 'ERP', vals: [{ v: '1', nm: '일' }, { v: '3', nm: '' }], scopeRaw: { scope: ' system ', targetSystem: ' ERP ' } }); // scopeRaw = 범위 칸 원문(최종값은 finalCodeScope — TP2203b-R1-03)
+      .toEqual({ key: 'k', kind: 'code', op: 'add', name: '가', abbr: '', dom: '코드C1', codeScope: 'system', sys: 'ERP', vals: [{ v: '1', nm: '일' }, { v: '3', nm: '' }] }); // 범위 칸은 신청 값 그대로(다듬음) — 최종값은 rules finalDictScope(T-P3-008) // scopeRaw = 범위 칸 원문(최종값은 finalCodeScope — TP2203b-R1-03)
     // 변경은 바뀐 뒤 값(after.name · after.abbr — 반영 최종 값과 같은 출처, 앞뒤 공백 다듬음)
     expect(toCheckItem({ key: 'k', kind: 'word', op: 'change', itemId: 'W-1', name: '옛', abbr: 'OLD', after: { name: ' 새이름　', abbr: 'NEW' } })).toMatchObject({ name: '새이름', abbr: 'NEW', id: 'W-1' });
     expect(toCheckItem({ key: 'k', kind: 'word', op: 'change', itemId: 'W-1', name: '옛', abbr: 'OLD', after: { name: '  ' } })).toMatchObject({ name: '옛', abbr: 'OLD' });
-    expect(toCheckItem({ key: 'k', kind: 'code', op: 'add', name: '가', after: { scope: '   ', targetSystem: '  ' } })).toEqual({ key: 'k', kind: 'code', op: 'add', name: '가', abbr: '', scopeRaw: { scope: '   ', targetSystem: '  ' } });
-    expect(toCheckItem({ key: 'k', kind: 'word', op: 'add', name: '가', after: { scope: 'system', values: [{ value: '1', meaning: '일' }] } })).toEqual({ key: 'k', kind: 'word', op: 'add', name: '가', abbr: '' });
+    // 빈 scope = 기본값(싣지 않음) · 공백 대상 시스템 = 명시적 비움('') — TP3007-01
+    expect(toCheckItem({ key: 'k', kind: 'code', op: 'add', name: '가', after: { scope: '   ', targetSystem: '  ' } })).toEqual({ key: 'k', kind: 'code', op: 'add', name: '가', abbr: '', sys: '' });
+    // 적용 범위는 다섯 종류 모두(F-801) · 코드값은 코드만
+    expect(toCheckItem({ key: 'k', kind: 'word', op: 'add', name: '가', after: { scope: 'system', values: [{ value: '1', meaning: '일' }] } })).toEqual({ key: 'k', kind: 'word', op: 'add', name: '가', abbr: '', codeScope: 'system' });
   });
   it('itemCheckFail — 400 VALIDATION_FORMAT field items · detail.items · reason은 막음만', () => {
     const e = itemCheckFail([{ key: 'a', problems: [{ f: 'name', msg: '막음1', lvl: 'block' }, { f: 'abbr', msg: '경고', lvl: 'warn' }] }]);

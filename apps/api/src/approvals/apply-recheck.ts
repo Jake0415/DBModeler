@@ -1,5 +1,5 @@
 import { DICT_KIND_NAME, type DictItemOp, type DictKind } from '@neodb/domain';
-import { reserveNorm } from '@neodb/rules';
+import { dictScopeProblems, finalDictScope, reserveNorm } from '@neodb/rules';
 import type { CheckProblem } from '@neodb/domain';
 import type { ApplyProblem } from './apply.port.js';
 import { pickAfter } from './apply.sql.js';
@@ -94,21 +94,16 @@ export function finalNameAbbr(it: Pick<RecheckItem, 'op' | 'name' | 'abbr' | 'af
   return { name: name ?? row?.name ?? it.name.trim(), abbr: abbr ?? row?.abbr ?? it.abbr.trim() };
 }
 
-/** 코드 적용 범위 최종 값(R2-01 — targetSystem과 같은 규칙): 칸 없음 · null · 공백 · 빈 문자열 → 기본값(신규 common · 변경은 사전 원본), 글자는 앞뒤 공백 정리. 정규화로도 맞지 않는 값은 그대로 두어 pickAfter 형식 오류(recheck_fail)로 막는다 */
+/** (옛 이름 — 시험 · 호출 호환) 적용 범위 최종 값 = @neodb/rules finalDictScope의 scope. 칸 없음 · null · 공백 · 빈 문자열 → 기본값(신규 common · 변경은 사전 원본) 두어 pickAfter 형식 오류(recheck_fail)로 막는다 */
 export function finalScope(after: Record<string, unknown>, row?: Pick<CurrentRow, 'scope'>): unknown {
-  const raw = 'scope' in after ? after.scope : undefined;
-  const v = typeof raw === 'string' ? raw.trim() : raw;
-  return v === undefined || v === null || v === '' ? (row?.scope ?? 'common') : v;
+  return finalDictScope(after, row?.scope ? { scope: row.scope } : undefined).scope;
 }
 
 /**
- * 코드 최종 적용 범위 · 대상 시스템(신청 검사 dict-check.ctx runChecks와 반영 재검사 computeFinals가 같이 쓰는 한 함수 — TP2203b-R1-03):
- * scope = finalScope(빈 값 → 신규 common · 변경은 원본), targetSystem = 신청에 칸이 있으면 그 값(공백 · null → 없음 — 명시적으로 비움), 없으면 원본.
+ * 최종 적용 범위 · 대상 시스템 = @neodb/rules finalDictScope(T-P3-007 — 신청 검사 rules checkItem과 반영 재검사 computeFinals가 같은 함수).
+ * F-952: 범위를 common으로 바꾸며 대상 칸을 생략하면 대상 없음(옛 finalCodeScope는 원본 대상을 남겼다 — 신청 검사와 달랐다).
  */
-export function finalCodeScope(after: Record<string, unknown>, row?: { scope?: 'common' | 'system'; targetSystem?: string | null }): { scope: unknown; targetSystem: string | null } {
-  const sysRaw = 'targetSystem' in after ? after.targetSystem : (row?.targetSystem ?? null);
-  return { scope: finalScope(after, row), targetSystem: typeof sysRaw === 'string' && sysRaw.trim() ? sysRaw.trim() : null };
-}
+export const finalCodeScope = finalDictScope;
 
 /**
  * 이 문서 반영에 필요한 권고 잠금 키(TP2203-01 · 03) — 채번 종류(dict.org_id:<종류>) · 반영 뒤 최종 키(dict.final:<종류>:<정규화 이름>:<정규화 약어>).
@@ -177,11 +172,10 @@ export function computeFinals(items: readonly RecheckItem[], f: ApplyFacts): Map
         }
         fin.wordIds = ids;
       }
-      if (it.kind === 'code') {
-        const fc = finalCodeScope(a, row);
-        fin.scope = fc.scope;
-        fin.targetSystem = fc.targetSystem;
-      }
+      // 적용 범위 — 다섯 종류 모두(0022 · D-073 · F-801)
+      const fc = finalDictScope(a, row);
+      fin.scope = fc.scope;
+      fin.targetSystem = fc.targetSystem;
     }
     if (it.op === 'add' && it.kind === 'word') newWords.set(it.name.trim(), `${NEW_REF}${it.key}`);
     if (it.op === 'add' && it.kind === 'domain') newDomains.set(it.name.trim(), `${NEW_REF}${it.key}`);
@@ -232,10 +226,11 @@ export function recheckApply(items: readonly RecheckItem[], f: ApplyFacts, final
   const sorted = [...items].sort((a, b) => a.seq - b.seq);
   const finOf = (it: RecheckItem): ItemFinal => finals.get(it.key) ?? { nameAbbr: null, missingWords: [] };
   // TP2203-04 — 코드 최종 적용 범위 · 대상 시스템(codes_scope_ck · 목업 app.js 1289줄) — 최종 값(빈 문자열 → null 정규화가 끝난 값)
+  // 적용 범위 판정 = @neodb/rules dictScopeProblems(신청 검사와 같은 함수 · 같은 문구 — 다섯 종류)
   const scopeCheck = (it: RecheckItem) => {
-    const { scope, targetSystem: sys } = finOf(it);
-    if (scope === 'system' && !sys) block(it, '시스템 코드인데 대상 시스템이 없음');
-    else if (scope === 'common' && sys) block(it, '공통 코드에는 대상 시스템을 둘 수 없음');
+    const { scope, targetSystem } = finOf(it);
+    if (scope === undefined) return; // 최종 값을 계산하지 않은 항목(computeFinals 밖 — 시험이 넘긴 finals)은 범위 판정 없음
+    for (const p of dictScopeProblems({ scope, targetSystem: targetSystem ?? null }, { kind: it.kind })) block(it, p.msg);
   };
   // TP2203-02 · R1-02 — 같은 문서에서 새로 참조하는 행(최종 참조 ID — 쓰기와 같은 규칙) → 첫 항목 키
   const refBy = { domain: new Map<string, string>(), word: new Map<string, string>() };
@@ -262,7 +257,7 @@ export function recheckApply(items: readonly RecheckItem[], f: ApplyFacts, final
       inDoc(it, fin);
       if (fin) dupCheck(it, fin.name, fin.abbr, null);
       if (it.kind === 'domain' && !(typeof picked.fields.dataType === 'string' && picked.fields.dataType)) block(it, '데이터 타입이 없음');
-      if (it.kind === 'code') scopeCheck(it);
+      scopeCheck(it);
     } else {
       const row = it.itemId ? f.current.get(factKey(it.kind, it.itemId)) : undefined;
       if (!row) {
@@ -283,7 +278,7 @@ export function recheckApply(items: readonly RecheckItem[], f: ApplyFacts, final
         const by = refBy[it.kind].get(row.id);
         if (by) block(it, `같은 신청의 ${by}가 이 ${kn(it.kind)}${josaUl(kn(it.kind))} 참조 — 사용 중지 · 삭제할 수 없음`);
       }
-      if (it.kind === 'code' && it.op === 'change') scopeCheck(it);
+      if (it.op === 'change') scopeCheck(it);
       const dep = it.kind === 'word' || it.kind === 'domain' ? f.dependents.get(factKey(it.kind, row.id)) : undefined;
       if (dep && dep.n > 0) {
         if (it.op === 'delete') block(it, `이 ${kn(it.kind)}${josaUl(kn(it.kind))} 쓰는 항목 ${dep.n}개(${dep.names.join(', ')})가 있어 삭제할 수 없음 — 사용 중지를 쓰세요`);
@@ -310,7 +305,7 @@ export function recheckApply(items: readonly RecheckItem[], f: ApplyFacts, final
 /**
  * 반영 재검사의 신청 검사 입력(T-P2-203b · F-378) — 신청 원문이 아니라 최종 값(fix3 ‘최종 값은 한 번 계산’ 원칙).
  * 이름 · 약어 = computeFinals nameAbbr ?? 사전 원본 행(이름을 안 바꾸는 변경 · 사용 중지 · 삭제) ?? 신청 때 값 · 코드 scope · targetSystem = 최종 값(빈 대상 시스템 → 없음) ·
- * dom = 최종 도메인 이름 · parts · dupReason은 신청 값. after의 name · abbr · scope · targetSystem은 최종 값으로 바꿔 넣는다(신청 검사가 after 칸을 우선 읽으므로).
+ * dom = 최종 도메인 이름 · parts · dupReason은 신청 값. after의 name · abbr은 최종 값으로 바꿔 넣는다(신청 검사가 after 칸을 우선 읽으므로). scope · targetSystem은 신청 값 그대로(T-P3-008).
  */
 export function itemCheckInputs(items: readonly RecheckItem[], finals: ReadonlyMap<string, ItemFinal>, f: ApplyFacts): DictRequestItemInput[] {
   return items.map((it) => {
@@ -318,17 +313,14 @@ export function itemCheckInputs(items: readonly RecheckItem[], finals: ReadonlyM
     const row = it.itemId ? f.current.get(factKey(it.kind, it.itemId)) : undefined;
     const na = fin?.nameAbbr ?? (row ? { name: row.name, abbr: row.abbr } : { name: it.name.trim(), abbr: it.abbr.trim() });
     const src = it.after ?? {};
-    const { name: _n, abbr: _a, scope: _s, targetSystem: _t, dom, parts, dupReason, ...rest } = src;
+    const { name: _n, abbr: _a, dom, parts, dupReason, ...rest } = src;
     const after: Record<string, unknown> = { ...rest };
     // 변경은 신청이 바꾼 칸만 after에 남긴다(TP2203b-02 — 신청 검사가 원본 대비 바뀐 칸의 새 위반만 본다). 값은 최종 값
     const change = it.op === 'change';
     if (change && fin?.nameAbbr && typeof src.name === 'string' && src.name.trim()) after.name = na.name;
     if (change && fin?.nameAbbr && typeof src.abbr === 'string') after.abbr = na.abbr;
-    if (it.kind === 'code' && fin && 'scope' in fin && (!change || 'scope' in src || 'targetSystem' in src)) {
-      after.scope = fin.scope;
-      if (fin.targetSystem) after.targetSystem = fin.targetSystem;
-      else if ('targetSystem' in src) after.targetSystem = null; // 명시적으로 비운 대상 시스템은 신청 검사에도 비운 값으로(TP2203b-R1-03)
-    }
+    // 적용 범위(scope · targetSystem)는 신청 값 그대로 — 신청 검사가 잠근 원본(loadOriginals)과 함께 rules finalDictScope로 이 재검사와 같은 최종값을 만든다
+    // (TP3007-01 — 대상 생략 = 원본 유지 · 명시적 비움 = 대상 없음을 보존해야 판정이 같다)
     const out: DictRequestItemInput = { key: it.key, kind: it.kind, op: it.op, name: na.name, abbr: na.abbr, after };
     if (it.itemId) out.itemId = it.itemId;
     if (it.itemVer !== null) out.itemVer = it.itemVer;

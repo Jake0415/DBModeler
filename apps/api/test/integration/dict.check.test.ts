@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { defaultCheckPolicy, type Actor, type CheckDictEntry, type CheckItem, type CheckType, type Role } from '@neodb/domain';
-import { checkItems } from '@neodb/rules';
+import { checkItems, decompSummary } from '@neodb/rules';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { COMMON_LOCKED_MSG } from '../../src/dict/dict-check.ctx.js';
 import { DictCheckService } from '../../src/dict/dict-check.service.js';
@@ -112,8 +112,12 @@ describe('통합: 사전 미리 검사 · 변경 내역(T-P2-202b)', () => {
         { id: 'W-C0001', kind: 'word', name: '공통단어', abbr: 'CMNW', ver: 1, status: 'active', syn: [], forbid: [], isFormat: false },
         { id: 'D-1', kind: 'domain', name: '번호V20', abbr: '', ver: 1, status: 'active' },
       ];
-      const want = checkItems(items, { dict, open: [], policy: defaultCheckPolicy(), classes: [], groups: [], types });
+      const ctx = { dict, open: [], policy: defaultCheckPolicy(), classes: [], groups: [], types };
+      // [F-373][T-P3-008] 결과마다 분해 결과(decomp) — 용어 · 엔터티 용어만(같이 검사하는 행 포함 — @neodb/rules decompSummary), 그 밖은 null
+      const want = checkItems(items, ctx).map((w, i) => ({ ...w, decomp: decompSummary(items[i]!, { ...ctx, batch: items }) }));
       expect(r.body).toEqual({ policyVer: 3, blocking: true, results: want });
+      expect((r.body.results as Array<{ decomp: unknown }>)[3]!.decomp).toEqual({ parts: [{ w: '고객', abbr: 'CUST', ok: true }, { w: '번호', abbr: 'NO', ok: true }], abbr: 'CUST_NO', unknown: [], sus: false });
+      expect((r.body.results as Array<{ decomp: unknown }>)[0]!.decomp).toBeNull();
       const res = r.body.results as Array<{ key: string; problems: Array<{ msg: string; lvl: string }> }>;
       expect(res.map((x) => x.key)).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g']);
       expect(res[0]!.problems).toContainEqual({ f: 'name', msg: '같은 이름이 사전에 있음(W-1) — 변경으로', lvl: 'block' });
@@ -191,6 +195,36 @@ describe('통합: 사전 미리 검사 · 변경 내역(T-P2-202b)', () => {
       expect(String((bad.body.detail as J).reason)).toContain('미등록 단어: 주소');
       expect((await pg.db.select().from(schema.documents)).length).toBe(before);
       await submit('tmod', [{ key: 'w', kind: 'word', op: 'add', name: '경고단어', abbr: 'CUSTY' }]); // 비슷한 약어 경고만
+    });
+
+    it('[F-409][T-P3-008] 미리 검사 바뀐 칸(chg) — 주면 원본 대비 새 위반만(기존 약어 규칙 위반은 설명만 바꾸면 막지 않음), 안 주면 전체 검사', async () => {
+      await W('W-BAD', '옛약어', 'BAD_AB');
+      const base = { key: 'c', kind: 'word', op: 'change', id: 'W-BAD', name: '옛약어', abbr: 'BAD_AB', desc: '새 설명' };
+      const full = await check('tmod', [base]);
+      expect(full.status, full.raw).toBe(200);
+      expect(full.body.blocking).toBe(true);
+      const r = await check('tmod', [{ ...base, chg: ['description'] }]);
+      expect(r.status, r.raw).toBe(200);
+      expect(r.body).toMatchObject({ blocking: false });
+      expect((await check('tmod', [{ ...base, chg: 'description' }])).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'items[0].chg' });
+    });
+
+    it('[TP3007-01 · F-414 · F-398 · F-402][T-P3-008] 신청 검사 = 반영 판정 — 대상 명시적 비움 · 모르는 시스템 · 없는 그룹 id · 정수 상한은 신청에서 400', async () => {
+      await W('W-SYS', '전용단어', 'SYSW', { scope: 'system', targetSystem: 'ERP' });
+      const chgItem = (after: J) => ({ key: 'c', kind: 'word', op: 'change', itemId: 'W-SYS', itemVer: 1, name: '전용단어', abbr: 'SYSW', after });
+      const bad = async (items: unknown[], want: string) => {
+        const s = await req('POST', '/approvals', { who: 'tmod', body: newBody(items) });
+        expect(s.status, JSON.stringify(s.body)).toBe(400);
+        expect(JSON.stringify(s.body)).toContain(want);
+      };
+      await bad([chgItem({ targetSystem: null })], '시스템 전용인데 대상 시스템이 없음');
+      await bad([chgItem({ targetSystem: 'NOPE' })], "대상 시스템 'NOPE'이 없음");
+      await bad([{ key: 'n', kind: 'word', op: 'add', name: '공통새말', abbr: 'CMNEW', after: { targetSystem: 'ERP' } }], '기관 공통인데 대상 시스템이 있음');
+      await bad([{ key: 'd', kind: 'domain', op: 'add', name: '번호V30', abbr: '', after: { dataType: 'VARCHAR', length: 30, groupId: 'G-NOPE' } }], "도메인 그룹 'G-NOPE'이 없음");
+      await bad([{ key: 'd', kind: 'domain', op: 'add', name: '번호V31', abbr: '', after: { dataType: 'VARCHAR', length: 2147483648 } }], 'items[0].after.length');
+      // 범위만 common으로(대상 생략 = 대상 없음 — F-952)는 통과
+      const ok = await req('POST', '/approvals', { who: 'tmod', body: newBody([chgItem({ scope: 'common' })]) });
+      expect(ok.status, JSON.stringify(ok.body)).toBe(201);
     });
 
     it('입력 검사 — 0건 · 501건 · 키 겹침 · 모르는 종류 · 모르는 칸 400, 본문 아님 400 VALIDATION_MALFORMED', async () => {

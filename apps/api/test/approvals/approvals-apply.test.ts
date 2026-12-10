@@ -239,8 +239,44 @@ describe('[T-P2-203 수정 1] 재검사 보강', () => {
     expect(r.problems).toEqual([
       { key: a.key, message: '시스템 코드인데 대상 시스템이 없음' },
       { key: b.key, message: '시스템 코드인데 대상 시스템이 없음' },
-      { key: c.key, message: '공통 코드에는 대상 시스템을 둘 수 없음' },
+      // T-P3-008 — 신청 검사와 같은 함수 · 같은 문구(@neodb/rules dictScopeProblems)
+      { key: c.key, message: '기관 공통인데 대상 시스템이 있음 — 적용 범위를 시스템 전용으로 고르거나 대상 시스템을 비우세요' },
     ]);
+  });
+});
+
+describe('[T-P3-008] 적용 범위 다섯 종류 · 반영 칸 표 = @neodb/rules(finalDictScope · dictScopeProblems · DICT_AFTER_FIELDS)', () => {
+  const wrow = (id: string, scope: 'common' | 'system', targetSystem: string | null) => [factKey('word', id), { id, kind: 'word' as const, ver: 1, status: 'active' as const, name: id, abbr: id, scope, targetSystem }] as const;
+
+  it('[F-801 · D-073] 단어 · 용어 · 도메인 신규도 적용 범위 판정 — 시스템 전용인데 대상 없음 · 공통인데 대상 있음(F-414) 막음', () => {
+    const a = it0({ kind: 'word', op: 'add', name: '시스템단어', abbr: 'SW', after: { scope: 'system' } });
+    const b = it0({ kind: 'term', op: 'add', name: '공통용어', abbr: 'CT', after: { dom: '번호V10', targetSystem: 'ERP' } });
+    const c = it0({ kind: 'domain', op: 'add', name: '시스템도메인', abbr: '', after: { dataType: 'VARCHAR', scope: 'system', targetSystem: 'ERP' } });
+    const r = recheckApply([a, b, c], facts({ domains: new Map([['번호V10', 'D-1']]) }));
+    expect(r.problems).toEqual([
+      { key: a.key, message: '시스템 전용인데 대상 시스템이 없음' },
+      { key: b.key, message: '기관 공통인데 대상 시스템이 있음 — 적용 범위를 시스템 전용으로 고르거나 대상 시스템을 비우세요' },
+    ]);
+    expect(addValues('domain', c.after, computeFinals([c], facts()).get(c.key)!, 'D-9', { domainId: null, wordIds: [] })).toMatchObject({ scope: 'system', targetSystem: 'ERP' });
+  });
+
+  it('[F-952] common으로 바꾸며 대상 생략 = 대상 없음(finalDictScope — 신청 검사와 같은 최종값) · 쓰기도 둘 다', () => {
+    const c = it0({ kind: 'word', op: 'change', name: 'W-1', abbr: 'W-1', itemId: 'W-1', itemVer: 1, after: { scope: 'common' } });
+    const f = facts({ current: new Map([wrow('W-1', 'system', 'ERP')]) });
+    const fin = computeFinals([c], f).get(c.key)!;
+    expect(fin).toMatchObject({ scope: 'common', targetSystem: null });
+    expect(recheckApply([c], f).problems).toEqual([]);
+    expect(changeSet('word', c.after, fin, { domainId: null, wordIds: [] })).toEqual({ scope: 'common', targetSystem: null });
+    // 대상만 명시적으로 비움 → 시스템 전용인데 대상 없음(TP3007-01)
+    const d = it0({ kind: 'word', op: 'change', name: 'W-1', abbr: 'W-1', itemId: 'W-1', itemVer: 1, after: { targetSystem: null } });
+    expect(recheckApply([d], f).problems).toEqual([{ key: d.key, message: '시스템 전용인데 대상 시스템이 없음' }]);
+  });
+
+  it('[F-402 · F-398] 반영 칸 = DICT_AFTER_FIELDS — 정수 상한(2147483647) 넘으면 형식 문제 · 도메인 groupId · classId 반영(빈 값 = null) · 모든 종류 scope', () => {
+    expect(pickAfter('domain', { length: 2147483648, scale: 2147483647 }).problems).toEqual(['length']);
+    expect(pickAfter('domain', { groupId: ' G-1 ', classId: '' }).fields).toEqual({ groupId: 'G-1', classId: null });
+    expect(pickAfter('word', { scope: 'system', targetSystem: 'ERP' }).fields).toEqual({ scope: 'system', targetSystem: 'ERP' });
+    expect(pickAfter('term', { groupId: 'G-1' }).fields).toEqual({});
   });
 });
 
@@ -310,10 +346,14 @@ describe('[T-P2-203 수정 3] 쓰기 · 신규 중복 재검사 · scope도 최�
     expect(recheckApply([a, b, n, c], f, fin).problems).toEqual([]);
     expect(addValues('code', a.after, fin.get(a.key)!, 'C-O001', refs0)).toMatchObject({ scope: 'common', targetSystem: null });
     expect(addValues('code', b.after, fin.get(b.key)!, 'C-O002', refs0)).toMatchObject({ scope: 'system', targetSystem: 'ERP' });
-    expect(changeSet('code', c.after, fin.get(c.key)!, refs0)).toEqual({ scope: 'system' });
+    expect(changeSet('code', c.after, fin.get(c.key)!, refs0)).toEqual({ scope: 'system', targetSystem: 'ERP' }); // 범위 칸이 있으면 범위 · 대상 둘 다 최종 값으로(T-P3-008)
     // 정규화로도 맞출 수 없는 값은 형식 오류(recheck_fail — 500 아님)
     const bad = it0({ kind: 'code', op: 'add', name: '틀린범위', abbr: 'BAD', after: { scope: 'global' } });
-    expect(recheckApply([bad], facts()).problems).toEqual([{ key: bad.key, message: '신청 값 형식이 맞지 않음: scope' }]);
+    // T-P3-008 — 적용 범위 판정(dictScopeProblems)도 모르는 값을 막는다(신청 검사와 같은 문구)
+    expect(recheckApply([bad], facts()).problems).toEqual(expect.arrayContaining([
+      { key: bad.key, message: '신청 값 형식이 맞지 않음: scope' },
+      { key: bad.key, message: '적용 범위는 기관 공통(common) · 시스템 전용(system) 중 하나' },
+    ]));
   });
 
   it('[R2-01] 부분 변경 — 갱신 칸 목록은 요청에 있는 칸만, 그 칸의 값은 최종 값(이름만 바꾸면 약어 칸은 쓰지 않는다)', () => {

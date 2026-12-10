@@ -87,3 +87,49 @@ describe('[T-P2-203b 수정 2] 재리뷰 1 회귀', () => {
     expect(blocks(runChecks([ok], env([], [['code:C-2', origC]])))).toEqual([[]]);
   });
 });
+
+describe('[T-P3-008] 적용 범위(다섯 종류) · 신청 값 형식 — 신청 검사 = 반영과 같은 함수(finalDictScope · dictScopeProblems · dictAfterProblems)', () => {
+  const origW: CheckItem = { kind: 'word', id: 'W-1', name: '단어', abbr: 'WD', codeScope: 'system', sys: 'ERP' };
+  const chg = (after: Record<string, unknown>, kind: 'word' | 'code' = 'word', id = 'W-1') => toCheckItem({ key: 'c', kind, op: 'change', itemId: id, name: '단어', abbr: 'WD', after });
+  const run = (it: ReturnType<typeof toCheckItem>, orig: CheckItem = origW, sysName?: Record<string, string>) =>
+    blocks(runChecks([it], { ...env([W('W-1', '단어', 'WD')], [[`${orig.kind}:${orig.id}`, orig]]), ctx: { dict: [W('W-1', '단어', 'WD')], open: [], policy: defaultCheckPolicy(), ...(sysName ? { sysName } : {}) } }))[0]!;
+
+  it('[TP3007-01] 시스템 전용 단어의 대상만 명시적으로 비우면(null · 빈 값) 신청에서 막는다 — 대상 생략은 원본 유지(통과)', () => {
+    expect(chg({ targetSystem: null }).sys).toBe('');
+    expect(run(chg({ targetSystem: null }))).toContain('시스템 전용인데 대상 시스템이 없음');
+    expect(run(chg({ targetSystem: '  ' }))).toContain('시스템 전용인데 대상 시스템이 없음');
+    expect(run(chg({ description: '설명만' }))).toEqual([]);
+    expect(run(chg({ scope: 'system' }))).toEqual([]);
+  });
+
+  it('[F-952 · F-414] common으로 바꾸며 대상 생략 = 대상 없음(통과) · common + 대상 = 막음 · 신규 scope 비우고 대상만 = 막음', () => {
+    expect(run(chg({ scope: 'common' }))).toEqual([]);
+    expect(run(chg({ scope: 'common', targetSystem: 'ERP' }))).toContain('기관 공통인데 대상 시스템이 있음 — 적용 범위를 시스템 전용으로 고르거나 대상 시스템을 비우세요');
+    const add = toCheckItem({ key: 'a', kind: 'term', op: 'add', name: '새용어', abbr: 'NEW', after: { targetSystem: 'ERP' } });
+    expect(blocks(runChecks([add], env([])))[0]).toContain('기관 공통인데 대상 시스템이 있음 — 적용 범위를 시스템 전용으로 고르거나 대상 시스템을 비우세요');
+  });
+
+  it('[F-414] 모르는 대상 시스템은 막는다(검사 문맥 sysName — 지운 시스템 제외)', () => {
+    expect(run(chg({ targetSystem: 'NOPE' }), origW, { ERP: 'ERP 시스템' })).toContain("대상 시스템 'NOPE'이 없음");
+    expect(run(chg({ targetSystem: 'ERP' }), origW, { ERP: 'ERP 시스템' })).toEqual([]);
+  });
+
+  it('[F-398] 도메인 그룹 · 분류 id(groupId · classId)가 사전에 없으면 막는다(검사 문맥 refs — 있는 id만)', () => {
+    const d = toCheckItem({ key: 'd', kind: 'domain', op: 'add', name: '번호V10', abbr: '', after: { dataType: 'VARCHAR', groupId: 'G-X', classId: 'C-1' } });
+    expect(d.refIds).toEqual({ groupId: 'G-X', classId: 'C-1' });
+    const e: CheckEnv = { ...env([]), refs: { groupIds: new Set(['G-1']), classIds: new Set(['C-1']) } };
+    const msgs = blocks(runChecks([d], e))[0]!;
+    expect(msgs).toContain("도메인 그룹 'G-X'이 없음");
+    expect(msgs.some((m) => m.includes('도메인분류'))).toBe(false);
+  });
+
+  it('[F-409] 미리 검사도 바뀐 칸(chg)을 주면 원본 대비 새 위반만 — 분류(class)도 원본으로', () => {
+    const origK: CheckItem = { kind: 'class', id: 'K-1', name: '번호', group: 'G-1', fw: '번호' };
+    const k = { key: 'k', kind: 'class' as const, op: 'change' as const, id: 'K-1', name: '번호', group: 'G-2', chg: ['group'] };
+    const e: CheckEnv = { ctx: { dict: [], open: [], policy: defaultCheckPolicy(), classes: [{ name: '번호', fw: '번호', group: 'G-1', active: true }], groups: [{ id: 'G-1', name: '그룹1', active: true }, { id: 'G-2', name: '그룹2', active: true }] }, common: new Set(), orig: new Map([['class:K-1', origK]]) };
+    // 같은 이름 분류(자기 자신)는 원본에도 있던 막음이라 그룹만 바꾸는 변경을 막지 않는다
+    expect(blocks(runChecks([k], e))).toEqual([[]]);
+    // 바뀐 칸 정보가 없으면 전체 검사(같은 이름의 분류가 있음)
+    expect(blocks(runChecks([{ ...k, chg: undefined }], e))[0]).toContain('같은 이름의 분류가 있음');
+  });
+});
