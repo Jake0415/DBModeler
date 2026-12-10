@@ -92,15 +92,16 @@ export function phaseTaskLists(base = root) {
  *  읽는 곳 = 01-task-list('ID' 열) + 단계별 작업 목록 p<n>-task-list('작업 ID' 열 — F-871) */
 export function taskIds(base = root) {
   const ids = new Set();
-  for (const f of ['docs/impl/01-task-list.md', ...phaseTaskLists(base)]) {
-    const lines = rd(f, base).split(/\r?\n/);
+  const files = [['docs/impl/01-task-list.md', 'ID'], ...phaseTaskLists(base).map((f) => [f, '작업 ID'])];
+  for (const [f, header] of files) {
+    const lines = stripHtmlComments(rd(f, base)).split(/\r?\n/);
     let idCol = -1;
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       if (!line.startsWith('|')) { idCol = -1; continue; }
       const cells = line.split('|').map((c) => c.trim());
-      // 표 머리(다음 줄이 |---|) — 'ID' · '작업 ID' 열 위치를 기억
-      if (/^\|\s*:?-{2,}/.test(lines[i + 1] ?? '')) { idCol = cells.findIndex((c) => c === 'ID' || c === '작업 ID'); continue; }
+      // 표 머리(다음 줄이 |---|) — 01-task-list는 'ID' 열, 단계 작업 목록은 '작업 ID' 열만(TP3035-01)
+      if (/^\|\s*:?-{2,}/.test(lines[i + 1] ?? '')) { idCol = cells.indexOf(header); continue; }
       if (/^\|\s*:?-{2,}/.test(line) || idCol < 0) continue;
       const id = cells[idCol];
       if (/^T-P\d-\d+[a-z]?$/.test(id ?? '')) ids.add(id);
@@ -115,14 +116,32 @@ export function taskIds(base = root) {
 export function flowsScreenRows(md) {
   const out = [];
   const clean = (s) => s.replace(/\*\*/g, '').replace(/`/g, '').replace(/\s+/g, ' ').trim();
-  let inList = false;
-  for (const line of md.split(/\r?\n/)) {
-    if (/^##\s/.test(line)) { inList = /^##\s+1\.\s*화면 목록/.test(line); continue; }
-    if (!inList) continue;
-    const m = line.match(/^\|([^|]*\b(?:SC|PN|MO|MD)-\d{2}[^|]*)\|\s*([^|]+)\|/);
-    if (m) for (const id of m[1].match(/\b(?:SC|PN|MO|MD)-\d{2}[a-zA-Z]?\b/g)) out.push({ id: id.startsWith('MD-') ? `UI-${id}` : id, title: clean(m[2]) });
+  const ID = /\b(?:SC|PN|MO|MD)-\d{2}[a-zA-Z]?\b/g;
+  // 첫 칸이 화면 ID와 구분 기호(· , /)만으로 된 칸 — ‘설명 SC-97’ 같은 설명 셀은 아니다(TP3035-02)
+  const ONLY_IDS = /^[\s*`·,/]*(?:(?:SC|PN|MO|MD)-\d{2}[a-zA-Z]?[\s*`·,/]*)+$/;
+  const lines = stripHtmlComments(md).split(/\r?\n/);
+  // 표 상태: 'none'(화면 목록 표 전) → 'in'(머리 줄 ~ 표 끝) → 'done'(같은 절의 다른 표는 읽지 않음)
+  let inList = false, state = 'none';
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^##\s/.test(line)) { inList = /^##\s+1\.\s*화면 목록/.test(line); state = 'none'; continue; }
+    if (!inList || state === 'done') continue;
+    if (state === 'none') {
+      const cells = line.startsWith('|') ? line.split('|').map((c) => c.trim()) : [];
+      if (cells[1] === 'ID' && /^\|\s*:?-{2,}/.test(lines[i + 1] ?? '')) { state = 'in'; i++; }
+      continue;
+    }
+    if (!line.startsWith('|')) { state = 'done'; continue; }
+    const cells = line.split('|').map((c) => c.trim());
+    if (!ONLY_IDS.test(cells[1] ?? '') || !cells[2]) continue;
+    for (const id of cells[1].match(ID)) out.push({ id: id.startsWith('MD-') ? `UI-${id}` : id, title: clean(cells[2]) });
   }
   return out;
+}
+
+/** HTML 주석(<!-- ... -->, 여러 줄 포함)을 지운다 — 줄 수는 그대로 둔다(주석 안 줄은 빈 줄) */
+function stripHtmlComments(text) {
+  return text.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\r\n]/g, ''));
 }
 
 /** 사람 결정의 상태 — progress.md '확인 필요'의 Q-n 응답 칸 · decisions/D-nnn 의 '응답:' 줄 · 계획 절 참조 */

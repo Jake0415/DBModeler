@@ -1,6 +1,6 @@
 {
  "note": "자동 생성 — node scripts/trace-extract.mjs. 직접 고치지 말고 출처 문서 · assign.json · behaviors/*.json 을 고친다.",
- "inputsHash": "2c4a2291ee8386722eed4b332647aa1e5789f4822637e7f19cb5933c872e8ec1",
+ "inputsHash": "3ac4fd7b16ec82a59fbda011866078333358397567cabd9dfa191b5ad7dc28b0",
  "rows": [
   {
    "id": "DG-R01",
@@ -970,7 +970,7 @@
    "source": "docs/ux/02-flows.md",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ],
    "verify": "test"
   },
@@ -1162,7 +1162,7 @@
    "source": "docs/ux/02-flows.md",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ],
    "verify": "test"
   },
@@ -1335,7 +1335,7 @@
    "source": "docs/spec/da-feature-spec/30-metadata-design.md",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-106"
    ],
    "verify": "test"
   },
@@ -1379,7 +1379,7 @@
    "source": "docs/spec/da-feature-spec/30-metadata-design.md",
    "phase": "P3",
    "tasks": [
-    "T-P3-203"
+    "T-P3-204"
    ],
    "verify": "test"
   },
@@ -1511,7 +1511,7 @@
    "source": "docs/spec/da-feature-spec/30-metadata-design.md",
    "phase": "P3",
    "tasks": [
-    "T-P3-203"
+    "T-P3-204"
    ],
    "verify": "test"
   },
@@ -1544,7 +1544,7 @@
    "source": "docs/spec/da-feature-spec/30-metadata-design.md",
    "phase": "P3",
    "tasks": [
-    "T-P3-703"
+    "T-P3-701"
    ],
    "verify": "test"
   },
@@ -1632,7 +1632,7 @@
    "source": "docs/spec/da-feature-spec/30-metadata-design.md",
    "phase": "P3",
    "tasks": [
-    "T-P3-203"
+    "T-P3-204"
    ],
    "verify": "test"
   },
@@ -2096,7 +2096,7 @@
    "source": "docs/ux/review/resolution-rbac-r2.md",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-951"
    ],
    "verify": "test"
   },
@@ -2156,7 +2156,7 @@
    "source": "docs/ux/review/resolution-rbac-r2.md",
    "phase": "P3",
    "tasks": [
-    "T-P3-403"
+    "T-P3-951"
    ],
    "verify": "test"
   },
@@ -2192,7 +2192,7 @@
    "source": "docs/ux/29-rbac-r2.md",
    "phase": "P3",
    "tasks": [
-    "T-P3-403"
+    "T-P3-951"
    ],
    "verify": "test"
   },
@@ -2203,7 +2203,7 @@
    "source": "docs/ux/29-rbac-r2.md",
    "phase": "P3",
    "tasks": [
-    "T-P3-403"
+    "T-P3-951"
    ],
    "verify": "test"
   },
@@ -2613,7 +2613,7 @@
    "source": "docs/impl/01-task-list.md",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-108"
    ],
    "verify": "test"
   },
@@ -2626,7 +2626,7 @@
    "source": "docs/impl/01-task-list.md",
    "phase": "P3",
    "tasks": [
-    "T-P3-203"
+    "T-P3-205"
    ],
    "verify": "test"
   },
@@ -2983,7 +2983,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203",
+    "T-P3-204",
     "T-P1-16"
    ],
    "verify": "test"
@@ -2998,7 +2998,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203",
+    "T-P3-204",
     "T-P1-16"
    ],
    "verify": "test"
@@ -3196,9 +3196,10 @@
    "source": "docs/impl/screen-manifest.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104",
+    "T-P3-106",
     "T-P1-16"
    ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)",
    "verify": "test"
   },
   {
@@ -3210,9 +3211,10 @@
    "source": "docs/impl/screen-manifest.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104",
+    "T-P3-106",
     "T-P1-16"
    ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)",
    "verify": "test"
   },
   {
@@ -3224,9 +3226,10 @@
    "source": "docs/impl/screen-manifest.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104",
+    "T-P3-106",
     "T-P1-16"
    ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)",
    "verify": "test"
   },
   {
@@ -3238,9 +3241,10 @@
    "source": "docs/impl/screen-manifest.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104",
+    "T-P3-106",
     "T-P1-16"
    ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)",
    "verify": "test"
   },
   {
@@ -3573,7 +3577,7 @@
    "source": "docs/impl/screen-manifest.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303",
+    "T-P3-304",
     "T-P1-16"
    ],
    "verify": "test"
@@ -3587,7 +3591,7 @@
    "source": "docs/impl/screen-manifest.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303",
+    "T-P3-304",
     "T-P1-16"
    ],
    "verify": "test"
@@ -3709,7 +3713,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603",
+    "T-P3-604",
     "T-P1-16"
    ],
    "verify": "test"
@@ -3765,7 +3769,7 @@
    "source": "docs/impl/screen-manifest.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104",
+    "T-P3-107",
     "T-P1-16"
    ],
    "verify": "test"
@@ -3779,7 +3783,7 @@
    "source": "docs/impl/screen-manifest.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104",
+    "T-P3-107",
     "T-P1-16"
    ],
    "verify": "test"
@@ -6197,9 +6201,9 @@
    "source": "docs/impl/trace/behaviors/approvals.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-006"
+    "T-P3-703"
    ],
-   "note": "D-094 덧붙임 2 — 결재 집계(결재 고도화)"
+   "note": "D-094 덧붙임 2 정정 — 결재 집계 · 알림(TP3035-04)"
   },
   {
    "id": "BH-approvals-006",
@@ -7059,9 +7063,9 @@
    "source": "docs/impl/trace/behaviors/approvals.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-006"
+    "T-P3-107"
    ],
-   "note": "D-094 덧붙임 2 — 엑셀 일괄 문서(결재 고도화)"
+   "note": "D-094 덧붙임 2 정정 — 엑셀 일괄 문서(TP3035-04)"
   },
   {
    "id": "BH-approvals-050",
@@ -7554,9 +7558,9 @@
    "source": "docs/impl/trace/behaviors/approvals.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-006"
+    "T-P3-107"
    ],
-   "note": "D-094 덧붙임 2 — 엑셀 일괄 문서(결재 고도화)"
+   "note": "D-094 덧붙임 2 정정 — 엑셀 일괄 문서(TP3035-04)"
   },
   {
    "id": "BH-approvals-076",
@@ -8469,9 +8473,9 @@
    "source": "docs/impl/trace/behaviors/approvals.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-006"
+    "T-P3-703"
    ],
-   "note": "D-094 덧붙임 2 — 알림 통로(결재 고도화)"
+   "note": "D-094 덧붙임 2 정정 — 결재 집계 · 알림(TP3035-04)"
   },
   {
    "id": "BH-approvals-122",
@@ -8487,9 +8491,9 @@
    "source": "docs/impl/trace/behaviors/approvals.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-006"
+    "T-P3-107"
    ],
-   "note": "D-094 덧붙임 2 — 엑셀 일괄 문서(결재 고도화)"
+   "note": "D-094 덧붙임 2 정정 — 엑셀 일괄 문서(TP3035-04)"
   },
   {
    "id": "BH-approvals-123",
@@ -9487,9 +9491,9 @@
    "source": "docs/impl/trace/behaviors/approvals.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-006"
+    "T-P3-703"
    ],
-   "note": "D-094 덧붙임 2 — 결재 집계(결재 고도화)"
+   "note": "D-094 덧붙임 2 정정 — 결재 집계 · 알림(TP3035-04)"
   },
   {
    "id": "BH-approvals-173",
@@ -14749,7 +14753,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-204",
-    "T-P3-303"
+    "T-P3-304"
    ],
    "note": "단계를 SC-43(P3)에 맞춤"
   },
@@ -14771,7 +14775,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-204",
-    "T-P3-303"
+    "T-P3-304"
    ],
    "note": "단계를 SC-43(P3)에 맞춤"
   },
@@ -14993,7 +14997,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-204",
-    "T-P3-303"
+    "T-P3-304"
    ],
    "note": "단계를 SC-43(P3)에 맞춤"
   },
@@ -15935,7 +15939,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -15956,7 +15960,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -15976,7 +15980,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -15996,7 +16000,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -16017,7 +16021,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -16038,7 +16042,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -16060,7 +16064,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -16080,7 +16084,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -16103,7 +16107,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -16124,7 +16128,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -16145,7 +16149,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -16166,7 +16170,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -16206,7 +16210,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -16226,7 +16230,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -16247,7 +16251,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -16268,7 +16272,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -16288,7 +16292,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -16308,7 +16312,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -16328,7 +16332,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -16349,7 +16353,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -16369,7 +16373,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-205",
-    "T-P3-203"
+    "T-P3-204"
    ]
   },
   {
@@ -16695,7 +16699,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-104"
+    "T-P3-106"
    ],
    "note": "단계를 MD-08(P3)에 맞춤"
   },
@@ -16718,7 +16722,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-104"
+    "T-P3-106"
    ],
    "note": "단계를 MD-08(P3)에 맞춤"
   },
@@ -16741,7 +16745,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-104"
+    "T-P3-106"
    ],
    "note": "단계를 MD-08(P3)에 맞춤"
   },
@@ -17048,7 +17052,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-203"
+    "T-P3-204"
    ],
    "note": "단계를 MD-24(P3)에 맞춤"
   },
@@ -17273,7 +17277,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-203"
+    "T-P3-204"
    ],
    "note": "단계를 MD-35(P3)에 맞춤"
   },
@@ -17899,7 +17903,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-203"
+    "T-P3-204"
    ],
    "note": "단계를 MD-12(P3)에 맞춤"
   },
@@ -18004,7 +18008,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-303"
+    "T-P3-304"
    ],
    "note": "단계를 SC-43(P3)에 맞춤"
   },
@@ -18173,7 +18177,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-203"
+    "T-P3-204"
    ],
    "note": "단계를 MD-35(P3)에 맞춤"
   },
@@ -18195,7 +18199,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-203"
+    "T-P3-204"
    ],
    "note": "단계를 MD-35(P3)에 맞춤"
   },
@@ -18217,7 +18221,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-203"
+    "T-P3-204"
    ],
    "note": "단계를 MD-35(P3)에 맞춤"
   },
@@ -18239,7 +18243,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-203"
+    "T-P3-204"
    ],
    "note": "단계를 MD-35(P3)에 맞춤"
   },
@@ -18370,7 +18374,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-203"
+    "T-P3-204"
    ],
    "note": "단계를 MD-12(P3)에 맞춤"
   },
@@ -18415,7 +18419,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-203"
+    "T-P3-204"
    ],
    "note": "단계를 MD-12(P3)에 맞춤"
   },
@@ -18459,7 +18463,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-203"
+    "T-P3-204"
    ],
    "note": "단계를 MD-24(P3)에 맞춤"
   },
@@ -18482,7 +18486,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-203"
+    "T-P3-204"
    ],
    "note": "단계를 MD-24(P3)에 맞춤"
   },
@@ -18505,7 +18509,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-203"
+    "T-P3-204"
    ],
    "note": "단계를 MD-24(P3)에 맞춤"
   },
@@ -18528,7 +18532,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-203"
+    "T-P3-204"
    ],
    "note": "단계를 MD-24(P3)에 맞춤"
   },
@@ -18552,7 +18556,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-203"
+    "T-P3-204"
    ],
    "note": "단계를 MD-24(P3)에 맞춤"
   },
@@ -19053,7 +19057,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-303"
+    "T-P3-304"
    ],
    "note": "단계를 SC-43(P3)에 맞춤"
   },
@@ -19178,7 +19182,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-303"
+    "T-P3-304"
    ],
    "note": "단계를 SC-43(P3)에 맞춤"
   },
@@ -19361,7 +19365,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-303"
+    "T-P3-304"
    ],
    "note": "단계를 SC-43(P3)에 맞춤"
   },
@@ -20101,7 +20105,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-203"
+    "T-P3-204"
    ],
    "note": "단계를 MD-12(P3)에 맞춤"
   },
@@ -20305,7 +20309,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-203"
+    "T-P3-204"
    ],
    "note": "단계를 MD-12(P3)에 맞춤"
   },
@@ -20328,7 +20332,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-203"
+    "T-P3-204"
    ],
    "note": "단계를 MD-24(P3)에 맞춤"
   },
@@ -20785,7 +20789,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-104"
+    "T-P3-106"
    ],
    "note": "단계를 MD-08(P3)에 맞춤"
   },
@@ -20919,7 +20923,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-203"
+    "T-P3-204"
    ],
    "note": "단계를 MD-24(P3)에 맞춤"
   },
@@ -20942,7 +20946,7 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204",
-    "T-P3-203"
+    "T-P3-204"
    ],
    "note": "단계를 MD-24(P3)에 맞춤"
   },
@@ -23398,8 +23402,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-042",
@@ -23415,8 +23420,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-043",
@@ -23432,8 +23438,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-044",
@@ -23449,8 +23456,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-045",
@@ -23466,8 +23474,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-046",
@@ -23483,8 +23492,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-047",
@@ -23503,8 +23513,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-048",
@@ -23520,8 +23531,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-049",
@@ -23539,8 +23551,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-050",
@@ -23556,8 +23569,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-051",
@@ -23575,8 +23589,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-052",
@@ -23594,8 +23609,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-053",
@@ -23613,8 +23629,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-054",
@@ -23630,8 +23647,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-055",
@@ -23647,8 +23665,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-056",
@@ -23664,8 +23683,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-057",
@@ -23681,8 +23701,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-058",
@@ -23701,8 +23722,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-059",
@@ -23718,8 +23740,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-060",
@@ -23735,8 +23758,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-061",
@@ -23754,8 +23778,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-062",
@@ -23771,8 +23796,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-063",
@@ -23788,8 +23814,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-064",
@@ -23807,8 +23834,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-065",
@@ -23824,8 +23852,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-066",
@@ -23843,8 +23872,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-067",
@@ -23860,8 +23890,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-068",
@@ -23879,8 +23910,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-069",
@@ -23898,8 +23930,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-070",
@@ -23917,8 +23950,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-071",
@@ -23936,8 +23970,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-072",
@@ -23953,8 +23988,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-073",
@@ -23970,8 +24006,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-074",
@@ -23987,8 +24024,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-075",
@@ -24006,8 +24044,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-076",
@@ -24026,8 +24065,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-077",
@@ -24046,8 +24086,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-078",
@@ -24065,8 +24106,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-079",
@@ -24084,8 +24126,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-080",
@@ -24103,8 +24146,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-081",
@@ -24123,8 +24167,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-082",
@@ -24143,8 +24188,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-083",
@@ -24162,8 +24208,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-084",
@@ -24181,8 +24228,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-085",
@@ -24200,8 +24248,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-086",
@@ -24219,8 +24268,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-087",
@@ -24236,8 +24286,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-088",
@@ -24255,8 +24306,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-089",
@@ -24274,8 +24326,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-090",
@@ -24293,8 +24346,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-091",
@@ -24312,8 +24366,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-092",
@@ -24332,8 +24387,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-093",
@@ -24349,8 +24405,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-094",
@@ -24368,8 +24425,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-095",
@@ -24385,8 +24443,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-096",
@@ -24402,8 +24461,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-097",
@@ -24419,8 +24479,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-098",
@@ -24436,8 +24497,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-099",
@@ -24453,8 +24515,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-100",
@@ -24470,8 +24533,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-101",
@@ -24487,8 +24551,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-102",
@@ -24504,8 +24569,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-103",
@@ -24521,8 +24587,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-104",
@@ -24538,8 +24605,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-105",
@@ -24555,8 +24623,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-106",
@@ -24572,8 +24641,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-107",
@@ -24589,8 +24659,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-108",
@@ -24606,8 +24677,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-109",
@@ -24623,8 +24695,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-110",
@@ -24640,8 +24713,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-105"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-111",
@@ -24660,8 +24734,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-112",
@@ -24677,8 +24752,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-113",
@@ -24696,8 +24772,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-114",
@@ -24715,8 +24792,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-115",
@@ -24734,8 +24812,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-116",
@@ -24754,8 +24833,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-117",
@@ -24773,8 +24853,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-118",
@@ -24792,8 +24873,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-119",
@@ -24809,8 +24891,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-120",
@@ -24828,8 +24911,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-121",
@@ -24850,8 +24934,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-122",
@@ -24869,8 +24954,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-123",
@@ -24888,8 +24974,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-124",
@@ -24907,8 +24994,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-125",
@@ -24924,8 +25012,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-126",
@@ -24941,8 +25030,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-127",
@@ -24960,8 +25050,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-128",
@@ -24977,8 +25068,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-129",
@@ -24996,8 +25088,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-130",
@@ -25015,8 +25108,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-131",
@@ -25034,8 +25128,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-132",
@@ -25053,8 +25148,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-133",
@@ -25070,8 +25166,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-134",
@@ -25109,8 +25206,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-136",
@@ -25128,8 +25226,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-137",
@@ -25147,8 +25246,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-138",
@@ -25188,8 +25288,9 @@
    "source": "docs/impl/trace/behaviors/excel-import.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
-   ]
+    "T-P3-106"
+   ],
+   "note": "p3-task-list ① 행별 배정(TP3035-03)"
   },
   {
    "id": "BH-excel-import-140",
@@ -43761,7 +43862,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -43781,7 +43882,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -43798,7 +43899,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -43815,7 +43916,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -43834,7 +43935,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -43851,7 +43952,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -43868,7 +43969,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -43887,7 +43988,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -43906,7 +44007,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -43925,7 +44026,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -43944,7 +44045,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -43963,7 +44064,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -43982,7 +44083,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -43999,7 +44100,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44018,7 +44119,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44035,7 +44136,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44054,7 +44155,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44074,7 +44175,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44091,7 +44192,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44111,7 +44212,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44132,7 +44233,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44152,7 +44253,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44172,7 +44273,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44194,7 +44295,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44215,7 +44316,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44234,7 +44335,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44253,7 +44354,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44272,7 +44373,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44289,7 +44390,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44308,7 +44409,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44325,7 +44426,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44345,7 +44446,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44362,7 +44463,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44379,7 +44480,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44396,7 +44497,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44417,7 +44518,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44436,7 +44537,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44453,7 +44554,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44470,7 +44571,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44487,7 +44588,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44506,7 +44607,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44523,7 +44624,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44540,7 +44641,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44559,7 +44660,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44576,7 +44677,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44593,7 +44694,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44610,7 +44711,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44629,7 +44730,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44648,7 +44749,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44668,7 +44769,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44687,7 +44788,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ],
    "decision": "Q-4"
   },
@@ -44710,7 +44811,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44730,7 +44831,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44750,7 +44851,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -44772,7 +44873,7 @@
    "source": "docs/impl/trace/behaviors/rules.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-303"
+    "T-P3-304"
    ]
   },
   {
@@ -49603,7 +49704,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -49623,7 +49724,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -49645,7 +49746,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -49665,7 +49766,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -49685,7 +49786,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -49705,7 +49806,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -49725,7 +49826,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -49745,7 +49846,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -49765,7 +49866,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -49786,7 +49887,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -49806,7 +49907,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -49826,7 +49927,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -49846,7 +49947,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -49866,7 +49967,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -49886,7 +49987,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -49906,7 +50007,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -49926,7 +50027,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -49947,7 +50048,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -49967,7 +50068,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -49987,7 +50088,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50007,7 +50108,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50027,7 +50128,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50047,7 +50148,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50067,7 +50168,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50087,7 +50188,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50107,7 +50208,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50127,7 +50228,7 @@
    "source": "docs/impl/trace/behaviors/std-common.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-603"
+    "T-P3-903"
    ],
    "note": "보완 저장 = 서버 저장(F-42)"
   },
@@ -50148,7 +50249,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50169,7 +50270,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50189,7 +50290,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50209,7 +50310,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50229,7 +50330,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50249,7 +50350,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50267,7 +50368,7 @@
    "source": "docs/impl/trace/behaviors/std-common.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-603"
+    "T-P3-604"
    ],
    "note": "구현 = 실제 원본 파일 선택 · 읽기 · 차이(목업은 고정 예시)"
   },
@@ -50288,7 +50389,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50308,7 +50409,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50328,7 +50429,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50349,7 +50450,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50369,7 +50470,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50389,7 +50490,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50409,7 +50510,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50430,7 +50531,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50451,7 +50552,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50472,7 +50573,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50492,7 +50593,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50512,7 +50613,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50534,7 +50635,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50555,7 +50656,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50573,7 +50674,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50593,7 +50694,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50614,7 +50715,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50635,7 +50736,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50656,7 +50757,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50677,7 +50778,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -50698,7 +50799,7 @@
    "phase": "P3",
    "tasks": [
     "T-P2-103",
-    "T-P3-603"
+    "T-P3-604"
    ]
   },
   {
@@ -53901,7 +54002,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -53920,7 +54021,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -53939,7 +54040,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -53958,7 +54059,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -53975,7 +54076,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -53992,7 +54093,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54011,7 +54112,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54028,7 +54129,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54047,7 +54148,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54064,7 +54165,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54083,7 +54184,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54102,7 +54203,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54119,7 +54220,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54136,7 +54237,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54153,7 +54254,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54170,7 +54271,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54187,7 +54288,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54206,7 +54307,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54223,7 +54324,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54240,7 +54341,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54259,7 +54360,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54276,7 +54377,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54295,7 +54396,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54312,7 +54413,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54331,7 +54432,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54348,7 +54449,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54367,7 +54468,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54384,7 +54485,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54401,7 +54502,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54418,7 +54519,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54435,7 +54536,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54454,7 +54555,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54471,7 +54572,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54491,7 +54592,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54508,7 +54609,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54527,7 +54628,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54546,7 +54647,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ]
   },
   {
@@ -54564,7 +54665,7 @@
    "source": "docs/impl/trace/behaviors/uploads.json",
    "phase": "P3",
    "tasks": [
-    "T-P3-104"
+    "T-P3-107"
    ],
    "decision": "Q-4"
   }
