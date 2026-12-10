@@ -38,8 +38,16 @@ export const useIdentityEpoch = (): number => useSyncExternalStore(subscribe, ()
 export function applyIdentity(qc: QueryClient, next: Me): boolean {
   const prev = qc.getQueryData<Me>(ME_QUERY_KEY);
   if (!prev || identityOf(prev) === identityOf(next)) return false;
+  switchIdentity(qc);
+  return true;
+}
+
+/**
+ * 계정 정체 전환 한 곳 — 나 밖 캐시를 되돌리고 epoch를 올린다(계정별 간직본 · 멱등 키가 버려진다).
+ * 나 캐시 유무와 상관없이 정체가 바뀐 것을 이미 안 호출부(applyIdentity · 행위자 거절 다시 확인)가 부른다(TP3003-R1-01).
+ */
+export function switchIdentity(qc: QueryClient): void {
   void qc.resetQueries({ predicate: (q) => !isMeKey(q.queryKey) });
   epoch += 1;
   subs.forEach((f) => f());
-  return true;
 }

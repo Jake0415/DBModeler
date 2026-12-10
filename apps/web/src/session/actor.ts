@@ -12,7 +12,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { createApiClient, type ApiClient, type Me } from '@neodb/api-client';
 import { ACTOR_MISMATCH_CODE } from '@neodb/domain';
-import { applyIdentity, ME_QUERY_KEY } from './sessionIdentity';
+import { applyIdentity, ME_QUERY_KEY, switchIdentity } from './sessionIdentity';
 
 type Source = () => string | null;
 
@@ -91,16 +91,23 @@ export type ActorRecheck = { kind: 'changed'; me: Me } | { kind: 'same' } | { ki
  * - 계정 id가 바뀜: D-056 처리(applyIdentity → 나 밖 캐시 비움 · epoch 올림) 뒤 나 캐시를 새 계정으로.
  * - 같은 계정(헤더 빠짐 등): 정체(역할 · 범위)만 맞추고 'same'.
  */
-export async function recheckActor(api: ApiClient, qc: QueryClient): Promise<ActorRecheck> {
-  const prev = qc.getQueryData<Me>(ME_QUERY_KEY);
-  // 신호를 넘기지 않으므로 던지지 않는다 — 네트워크 실패도 ok: false(api-client)
-  const r = await api.call('authGetMe', {});
+export async function recheckActor(
+  api: ApiClient,
+  qc: QueryClient,
+  opts: { prevId?: string; signal?: AbortSignal } = {},
+): Promise<ActorRecheck> {
+  // 앞 계정 = 나 캐시, 없으면(로그인 화면은 캐시를 비운 채 셸 밖) 호출부가 아는 계정(TP3003-R1-01)
+  const prevId = qc.getQueryData<Me>(ME_QUERY_KEY)?.id ?? opts.prevId;
+  // 신호가 없으면 던지지 않는다 — 네트워크 실패도 ok: false(api-client). 신호로 끊으면 호출부가 받는다
+  const r = await api.call('authGetMe', opts.signal ? { signal: opts.signal } : {});
   if (!r.ok) {
     void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
     return { kind: 'failed' };
   }
-  const changed = !prev || prev.id !== r.data.id;
-  applyIdentity(qc, r.data);
+  const changed = !prevId || prevId !== r.data.id;
+  // 계정이 바뀌었으면 나 캐시 유무와 상관없이 정체 전환(epoch 올림) — 같으면 정체(역할 · 범위)만 맞춘다
+  if (changed) switchIdentity(qc);
+  else applyIdentity(qc, r.data);
   qc.setQueryData(ME_QUERY_KEY, r.data);
   return changed ? { kind: 'changed', me: r.data } : { kind: 'same' };
 }

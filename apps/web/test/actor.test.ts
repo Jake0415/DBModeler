@@ -23,6 +23,8 @@ import {
 import { ME_QUERY_KEY, identityEpochNow } from '../src/session/sessionIdentity';
 import { uploadModelImport } from '../src/pages/import-excel/uploadPort';
 import { downloadDdl } from '../src/pages/ddl/outputsPort';
+import { apiCheckpointPort } from '../src/pages/model/history/apiCheckpointPort';
+import type { ApiClient } from '@neodb/api-client';
 
 afterEach(() => {
   cleanup();
@@ -273,6 +275,43 @@ describe('④ 로그인 화면 임시 비밀번호 변경의 행위자 거절(TP
     expect(currentActor()).toBe('tda');
     expect(f.sent.filter((s) => s.url.endsWith('/auth/password'))).toHaveLength(1);
     expect(f.sent.some((s) => s.url.endsWith('/auth/me'))).toBe(true);
+  });
+
+  it('[TP3003-R1-01] 로그인 화면 거절 → 다른 계정 확인은 셸과 같은 계정 전환 경로 — epoch가 오르고 앱 시작 때 설치된 복원 포트가 앞 키를 다시 쓰지 않는다', async () => {
+    // 앱 시작 때 설치된 복원 포트 — 앞 계정에서 결과 모름으로 끝나 키를 간직하고 있다
+    const keys: string[] = [];
+    const portApi = {
+      call: (_op: string, o: { headers: Record<string, string> }) => {
+        keys.push(o.headers['Idempotency-Key']!);
+        return Promise.resolve({ ok: false, status: 503, error: { code: 'INTERNAL', message: 'x' } });
+      },
+    } as unknown as ApiClient;
+    const port = apiCheckpointPort(portApi);
+    const req = { area: 'A1', ver: 2, cp: { id: 'cp1' }, keys: 'all', baseSeq: 3 } as never;
+    await port.restore(req);
+    await port.restore(req);
+    expect(keys[1]).toBe(keys[0]); // 같은 정체 · 결과 모름 → 같은 키
+    const before = identityEpochNow();
+    const f = loginWithTemp();
+    f.password.push({ status: 409, body: MISMATCH, me: meOf('tda') });
+    await changeOnLogin(f);
+    await waitFor(() => expect(location()).toBe('/'));
+    expect(identityEpochNow()).toBe(before + 1);
+    await port.restore(req);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it('[TP3003-R1-01] recheckActor — 나 캐시가 비었어도 알려 준 앞 계정과 다르면 epoch를 올리고 나를 새 계정으로', async () => {
+    const qc = new QueryClient();
+    const api = { call: () => Promise.resolve({ ok: true, data: meOf('tda') }) } as unknown as ApiClient;
+    const before = identityEpochNow();
+    const out = await recheckActor(api, qc, { prevId: 'tdatmp' });
+    expect(out).toEqual({ kind: 'changed', me: meOf('tda') });
+    expect(identityEpochNow()).toBe(before + 1);
+    expect(qc.getQueryData(ME_QUERY_KEY)).toEqual(meOf('tda'));
+    // 같은 계정이면 epoch 그대로 · 'same'
+    expect(await recheckActor(api, qc, { prevId: 'tda' })).toEqual({ kind: 'same' });
+    expect(identityEpochNow()).toBe(before + 1);
   });
 
   it('[TP3003-01] 409 → /auth/me가 같은 계정이면 변경 단계에 남아 오류 안내(서버 문구 · 업무 해석 없음)', async () => {

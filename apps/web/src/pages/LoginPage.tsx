@@ -26,7 +26,7 @@ import { STATE_CHANGED, changeFailure, loginFailure } from '../session/authError
 import { AUTH_DEFAULTS, pwProblems, pwRuleText } from '../session/pwRules';
 import { returnName, safeReturnTo } from '../session/returnTo';
 import { TransientSecret } from '../session/transientSecret';
-import { ACTOR_SAME_TEXT, actorChangedText, actorRefused, setLoginActor } from '../session/actor';
+import { ACTOR_SAME_TEXT, actorChangedText, actorRefused, recheckActor, setLoginActor } from '../session/actor';
 import { useDocTitle } from './useDocTitle';
 import { ORG_NAME, versionLine } from '../lib/buildInfo';
 
@@ -186,20 +186,20 @@ export function LoginPage() {
    * - 확인 실패(세션 없음 · 통신): 로그인 단계로(상태가 바뀜 안내)
    */
   const onActorRefused = async () => {
-    const out = await send((signal) => api.call('authGetMe', { signal }));
+    // 셸(ActorMismatchWatch)과 같은 다시 확인 · 계정 전환 경로 — 앞 계정은 로그인한 ID(나 캐시는 비어 있다). 바뀌면 epoch가 올라
+    // 앱 시작 때 설치된 복원 포트 등이 앞 계정의 멱등 키 · 간직본을 버린다(TP3003-R1-01)
+    const out = await send((signal) => recheckActor(api, qc, { prevId: who, signal }));
     if (out.left || !alive.current) return;
     const m = out.r;
-    if (m?.ok && m.data.id !== who) {
+    if (m?.kind === 'changed') {
       secret.clear();
       setLoginActor(null);
-      qc.clear();
       clearTree();
-      qc.setQueryData(ME_QUERY_KEY, m.data);
       // 새 세션의 첫 화면으로 — 돌아갈 주소(from)는 앞 계정의 것이라 쓰지 않는다
-      void nav('/', { replace: true, state: flashState(actorChangedText(m.data), 'danger') });
+      void nav('/', { replace: true, state: flashState(actorChangedText(m.me), 'danger') });
       return;
     }
-    if (m?.ok) return showCerr({ text: ACTOR_SAME_TEXT, field: 'n1' });
+    if (m?.kind === 'same') return showCerr({ text: ACTOR_SAME_TEXT, field: 'n1' });
     backToLogin(STATE_CHANGED);
   };
 
