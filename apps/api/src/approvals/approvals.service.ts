@@ -18,7 +18,7 @@ import { AFTER_WARN_KEY, beforeFields } from './apply.sql.js';
 import {
   badFormat, docIdOrNull, encodeCursor, parseActBody, parseApprovalCreate, parseCommentBody, parseIfMatch, parseListQuery, parsePolicyUpdate, parseRecheckBody, RECHECK_UNKNOWN_MSG, required, requiredSelect, type ApprListQuery, type DictRequestItemInput,
 } from './approvals-input.js';
-import { dbNow, isOpIdUsedConflict, laterDecisionOf, opIdUsedError, undoError, undoRevOf, undoTargetOf } from './undo.js';
+import { dbNow, isDeadlock, isOpIdUsedConflict, laterDecisionOf, opIdUsedError, undoError, undoRevOf, undoTargetOf } from './undo.js';
 import {
   DOC_COLS, LIST_ORDER, afterCursor, docCounts, handledAnyOf, loadDoc, loadDocSnapshot, loadHist, loadItems, loadPolicy, loadRulesCtx, modelFieldsOf, nextApprDocId, toApprovalDoc, visibilitySql, type DocRow, type HistRow, type ItemRow, type PolicyRow,
 } from './approvals.sql.js';
@@ -177,7 +177,13 @@ export const reservationLockText = (k: ReservationKey) => `res:${k.kind}:${reser
 
 /**
  * 결재(T-P2-202) — 상태 머신 · 트랜잭션 주인(설계 §13.5): 전이 · 이력 · 감사 · outbox · 예약 해제를 한 트랜잭션.
- * 쓰기 순서(T-P2-404 수정 2 교훈): 업무 잠금(문서 행 FOR UPDATE · 예약 키 권고 잠금) → 실행자 재검사(사용자 행 FOR SHARE 뒤 다시 읽기) → 판정 → 쓰기.
+ * 쓰기 순서(T-P2-404 수정 2 교훈): 업무 잠금 → 실행자 재검사(사용자 행 FOR SHARE 뒤 다시 읽기) → 판정 → 쓰기.
+ * 업무 잠금 순서 — 설계 §13.4, 결재 문서를 건드리는 모든 경로(신청 · 재신청 · 모델 확정 신청 · 승인 · 반려 · 항목별 반려 · 회수 · 실행 취소)가 이 한 순서(TP3005-01 · R1-01):
+ *   ① 사전 예약 키 · 바구니(doc:{key}) 권고 잠금(정렬 순서) → ② 시스템 행(FOR SHARE — 모델 확정 신청) → ③ 모델 버전 행(FOR UPDATE) → ④ 신청번호(appr:doc-id) · 결재 문서 행(FOR UPDATE)
+ *   → ⑤ 그 뒤 반영 포트 · 모델 효과 포트의 잠금(사전 행 · 판정 머리 — 이미 잡은 버전 행은 다시 잡아도 바로 통과).
+ *   문서 행을 쥔 채 앞 단계(예약 · 버전)를 기다리지 않는다 — 그러면 앞 단계를 쥔 채 문서를 기다리는 쪽과 교착해 409 대신 500이 난다.
+ *   그래서 전이 · 실행 취소는 잠그지 않고 문서를 한 번 읽어(어느 버전 · 바구니인지) 앞 단계를 먼저 잡은 뒤 문서 행을 잠근다.
+ *   안전망: 그래도 교착(40P01)이 나면 500이 아니라 계약의 409(전이 = CONFLICT_STALE_REVISION, 실행 취소 = UNDO_CHANGED)로 — 전부 롤백이라 다시 하면 된다.
  * 볼 수 없는 문서는 404(APPR_HIDDEN_ERROR). 마지막 승인의 사전 반영은 반영 포트(APPR_APPLY — 203)가 같은 트랜잭션에서.
  */
 @Injectable()
@@ -628,7 +634,7 @@ export class ApprovalsService {
 
   /**
    * 내가 방금 한 승인 · 반려를 결정 전 단계로 — ‘앞으로 가는 변경’(rev + 1 · 이력 undo 한 줄 · 지운 행 없음). 판정 = @neodb/rules apprUndo(5분 · done 거부).
-   * 쓰기 순서는 전이(act)와 같다: 문서 행 잠금 → 실행자 재검사(결재 권한 묶음) → 열람 판정(못 보면 404) → 판정 → 쓰기.
+   * 쓰기 순서는 전이(act)와 같다: 업무 잠금(§13.4 한 순서 — 클래스 주석) → 실행자 재검사(결재 권한 묶음) → 열람 판정(못 보면 404) → 판정 → 쓰기.
    * 효과: 승인 = 알림(자기 승인으로 붙인 최종 단계 떼기 — line), 사전 반려 = 예약 다시 잡기(충돌 · 버전 바뀜이면 UNDO_CHANGED · 롤백),
    * 모델 반려 = 버전 edit → review(그사이 편집 · 다시 신청이면 UNDO_CHANGED · 롤백). 같은 바구니 · 영역 문서가 그사이 열렸으면(documents_key_open_uq) UNDO_CHANGED.
    */
@@ -639,7 +645,7 @@ export class ApprovalsService {
     if (!id) throw notFound();
     try {
       return await this.db.transaction(async (tx) => {
-        // ① 업무 잠금 — 재신청(create · 모델 확정 신청)과 같은 순서(TP3005-01 · 설계 §13.4): 사전 = 예약 키 · 바구니 권고 잠금(정렬) / 모델 반려 = 버전 행 → 그다음 문서 행.
+        // ① 업무 잠금 — 재신청(create · 모델 확정 신청)과 같은 순서(TP3005-01 · 설계 §13.4): 사전 = 예약 키 · 바구니 권고 잠금(정렬) / 모델 = 버전 행(되돌릴 결정과 관계없이 — 전이 act와 같은 쪽, TP3005-R1-01) → 그다음 문서 행.
         //    문서 행을 먼저 잡고 예약 · 버전을 기다리면 같은 바구니 · 영역의 재신청(예약 · 버전 → 문서 고유 색인)과 교착해 409 대신 500이 난다.
         const pre = await loadDoc(tx, id);
         if (!pre) throw notFound();
@@ -689,7 +695,8 @@ export class ApprovalsService {
     } catch (e) {
       if (e instanceof AppError) throw e;
       // 잠금 밖 경합의 마지막 방어 — 같은 바구니 · 영역의 다른 진행 중 문서 · 예약 고유 제약 · 수정 항목 버전 트리거
-      if (isOpenDocKeyConflict(e) || reservationConflict(e)) throw undoError('UNDO_CHANGED');
+      // 교착(40P01)도 — 잠금 순서(§13.4) 밖 경합의 안전망(TP3005-R1-01). 전부 롤백
+      if (isOpenDocKeyConflict(e) || reservationConflict(e) || isDeadlock(e)) throw undoError('UNDO_CHANGED');
       throw e;
     }
   }
@@ -698,8 +705,7 @@ export class ApprovalsService {
    * 실행 취소의 업무 잠금(TP3005-01) — 문서 행보다 먼저, 재신청과 같은 순서로 잡는다.
    * 사전 문서: 그 문서 모든 항목의 예약 키 + 바구니(doc:{key}) 권고 잠금을 정렬 순서로(create와 같은 문자열 · 같은 정렬 — 교착 없음).
    *   어떤 결정을 되돌릴지와 관계없이 같은 집합(반려 = 대기 항목 예약 복원, 반려 표시 + 승인 = 그 항목 예약 복원 — 모두 이 문서 항목의 부분집합).
-   * 모델 문서: 마지막 결정이 반려면(되돌리면 버전 edit → review) 버전 행 FOR UPDATE(모델 확정 신청 commitSubmit = 시스템 → 버전 → 문서와 같은 쪽).
-   *   승인 되돌리기는 버전을 건드리지 않으므로 잡지 않는다(진행 중 문서의 다음 결정 act = 문서 → 버전과 엇갈리지 않게).
+   * 모델 문서: 버전 행 FOR UPDATE(되돌릴 결정과 관계없이 — 전이 act · 모델 확정 신청 commitSubmit과 같은 버전 → 문서 순서, TP3005-R1-01).
    */
   private async undoLocks(tx: DbTx, d: DocRow): Promise<{ version: boolean }> {
     if (d.type === 'dict') {
@@ -707,10 +713,14 @@ export class ApprovalsService {
       for (const t of [...new Set([...keys, `doc:${d.key}`])].sort()) await this.lockText(tx, t);
       return { version: false };
     }
-    const hist = (await loadHist(tx, [d.id])).get(d.id) ?? [];
-    if (undoTargetOf(hist)?.code !== 'reject' || !d.area || d.modelVer === null) return { version: false };
+    return { version: await this.lockModelVersion(tx, d) };
+  }
+
+  /** 모델 문서의 (영역, 버전) 행 FOR UPDATE — 문서 행보다 먼저(§13.4 ③). 모델 문서가 아니거나 버전이 없으면 잡지 않는다(false) */
+  private async lockModelVersion(tx: DbTx, d: DocRow): Promise<boolean> {
+    if (d.type !== 'model' || !d.area || d.modelVer === null) return false;
     await tx.execute(sql`select 1 from model.model_versions where area_id = ${d.area}::uuid and ver = ${d.modelVer} for update`);
-    return { version: true };
+    return true;
   }
 
   private basketItem(x: ItemRow): DictBasketItem {
@@ -739,7 +749,11 @@ export class ApprovalsService {
     const body = parseActBody(act, raw);
     if (!id) throw notFound();
     const out = await this.db.transaction(async (tx): Promise<{ ok: ApprovalDetailDto } | { recheck: ApplyProblem[] }> => {
-      // ① 업무 잠금 — 문서 행
+      // ① 업무 잠금 — §13.4 한 순서(클래스 주석): 모델 문서는 버전 행 → 문서 행(TP3005-R1-01 — 실행 취소 · 모델 확정 신청과 같은 쪽).
+      //    문서 행을 먼저 잡고 모델 효과 포트에서 버전을 기다리면, 버전을 쥔 채 문서를 기다리는 실행 취소와 교착한다
+      const pre = await loadDoc(tx, id);
+      if (!pre) throw notFound();
+      await this.lockModelVersion(tx, pre);
       const d = await loadDoc(tx, id, true);
       if (!d) throw notFound();
       // ② 실행자 재검사(잠금 뒤 — 대기 중 권한 회수 · 세션 회수가 보인다). 거부는 ③ 열람 판정 뒤에 던진다
@@ -800,6 +814,8 @@ export class ApprovalsService {
     }).catch((e: unknown) => {
       // 같은 opId 결정이 동시에 둘 — 검사(④-1)를 함께 지난 진 쪽은 0026 doc_history_op_uq 23505 → 같은 409 OP_ID_USED(TP3004-R2-01)
       if (isOpIdUsedConflict(e)) throw opIdUsedError();
+      // 안전망(TP3005-R1-01): 잠금 순서 밖 경합으로 교착이 나도 500이 아니라 409 — 전부 롤백됐으니 다시 읽고 하면 된다
+      if (isDeadlock(e)) throw fail('CONFLICT_STALE_REVISION');
       throw e;
     });
     if ('recheck' in out) throw fail('CONFLICT_STATE', { action: '승인' }, { detail: { recheck: out.recheck } });

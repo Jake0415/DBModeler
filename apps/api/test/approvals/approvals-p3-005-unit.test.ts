@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { APPR_OP_ID_USED_MSG, APPR_UNDO_MSG } from '@neodb/domain';
 import { canUserSeeDoc } from '@neodb/rules';
-import { isOpIdUsedConflict, opIdUsedError, undoError, undoRevOf, undoTargetOf } from '../../src/approvals/undo.js';
+import { isDeadlock, isOpIdUsedConflict, opIdUsedError, undoError, undoRevOf, undoTargetOf } from '../../src/approvals/undo.js';
+import { ApprovalsService } from '../../src/approvals/approvals.service.js';
 import { parseRecheckBody } from '../../src/approvals/approvals-input.js';
 import { toApprovalDoc, type DocRow, type HistRow } from '../../src/approvals/approvals.sql.js';
 import { CLIENT_AUDIT_MSG, parseClientAuditEvent } from '../../src/audit/client-audit.service.js';
@@ -38,6 +39,16 @@ describe('[F-690] 실행 취소 판정 입력(undoTargetOf)', () => {
     // 다른 사람의 항목 반려, 반려가 아닌 결정은 withItems 없음
     expect(undoTargetOf([h('submit', 'r'), { ...ri, who: 'b' }, ap])!.withItems).toBeUndefined();
     expect(undoTargetOf([h('submit', 'r'), ri, { ...h('reject', 'a', 'da'), opId: op }])!.withItems).toBeUndefined();
+  });
+  it('[TP3004-R3-01] 결정은 이력 행 id(doc_history.id)로 찾는다 — 띄엄띄엄한 id(다른 문서 이력이 사이에)여도 그 승인의 반려 표시 항목', () => {
+    const op = '0b0c0d0e-0000-4000-8000-00000000000a';
+    const hist: HistRow[] = [
+      { ...h('submit', 'r'), id: 101 },
+      { ...h('reject_items', 'a', 'da'), id: 340, items: ['k3'], opId: op },
+      { ...h('comment', 'a'), id: 341 },
+      { ...h('approve', 'a', 'da'), id: 977, opId: op },
+    ];
+    expect(undoTargetOf(hist)).toMatchObject({ code: 'approve', rev: 3, withItems: ['k3'], id: 977 });
   });
   it('[TP3004-R2-01] 앞선 결정이 이미 쓴 처리 id의 승인은 처리 id 없음 — 그 처리의 반려 표시를 함께 되돌리지 않는다(결정 행 객체 그대로 판정)', () => {
     const op = '0b0c0d0e-0000-4000-8000-000000000009';
@@ -129,5 +140,26 @@ describe('[F-642] 클라이언트 사건 본문(parseClientAuditEvent)', () => {
     expect(thrown(() => parseClientAuditEvent({ ...ok, keepWhy: 'x'.repeat(201) }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'keepWhy' });
     expect(thrown(() => parseClientAuditEvent({ ...ok, sys: '가짜 시스템' }))).toMatchObject({ code: 'VALIDATION_MALFORMED' });
     expect(thrown(() => parseClientAuditEvent('x'))).toMatchObject({ code: 'VALIDATION_MALFORMED' });
+  });
+});
+
+describe('[TP3005-R1-01] 교착(40P01) 안전망 — 500이 아니라 계약의 409', () => {
+  const deadlock = () => Object.assign(new Error('deadlock detected'), { code: '40P01' });
+  const svcWith = (err: unknown) => new ApprovalsService({ transaction: () => Promise.reject(err) } as never, null as never, null as never, null as never);
+  const actor = { id: 'tda' } as never;
+  const origin = { ip: null, rev: null };
+  const caught = async (p: Promise<unknown>) => { try { await p; } catch (e) { return e; } throw new Error('던지지 않음'); };
+  it('[TP3005-R1-01] 실행 취소 — 교착(감싼 cause 포함)이면 409 CONFLICT_STALE_REVISION · detail.undo UNDO_CHANGED', async () => {
+    for (const err of [deadlock(), { message: 'x', cause: deadlock() }]) {
+      const e = await caught(svcWith(err).undo(actor, 'REQ-2026-0001', '3', origin));
+      expect(code(e)).toMatchObject({ code: 'CONFLICT_STALE_REVISION', detail: { undo: 'UNDO_CHANGED' } });
+    }
+  });
+  it('[TP3005-R1-01] 전이(반려) — 교착이면 409 CONFLICT_STALE_REVISION, 교착이 아닌 DB 오류는 그대로 던진다', async () => {
+    const e = await caught(svcWith(deadlock()).act(actor, 'REQ-2026-0001', 'reject', '3', { why: '보완' }, origin));
+    expect(code(e)).toMatchObject({ code: 'CONFLICT_STALE_REVISION' });
+    const other = Object.assign(new Error('boom'), { code: '57014' });
+    expect(await caught(svcWith(other).act(actor, 'REQ-2026-0001', 'reject', '3', { why: '보완' }, origin))).toBe(other);
+    expect(isDeadlock({ code: '40001' })).toBe(false);
   });
 });

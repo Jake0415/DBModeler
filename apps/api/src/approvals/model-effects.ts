@@ -12,7 +12,7 @@ import type { ApplyProblem } from './apply.port.js';
  *
  * 전제 조건(부르는 쪽 = approvals.service가 보장 — apply.port.ts와 같은 꼴):
  *   1. 같은 트랜잭션 핸들(tx) — 포트는 트랜잭션을 열거나 커밋하지 않는다. 포트가 던지면 문서 전이 · 이력 · 감사 · outbox까지 모두 롤백된다.
- *   2. 문서 행 업무 잠금을 이미 잡았다(appr.documents FOR UPDATE) → 그다음 버전 행을 잠근다(잠금 순서: 문서 → 버전 — 교착 없음).
+ *   2. 업무 잠금을 이미 잡았다 — 버전 행(FOR UPDATE) → 문서 행(appr.documents FOR UPDATE), 설계 §13.4 한 순서(approvals.service 클래스 주석 · TP3005-R1-01). 포트가 버전 행을 다시 잠가도 바로 통과.
  *   3. 실행자 재검사 · apprTransition 판정이 끝났다(허용). 문서는 아직 쓰지 않았다(step · rev 그대로).
  *
  * 나눔:

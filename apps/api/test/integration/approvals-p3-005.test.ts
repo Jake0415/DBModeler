@@ -377,6 +377,44 @@ describe('통합: 결재 고도화(T-P3-005)', () => {
       expect(await state()).toBe('edit');
       expect((await getDoc('tda', id)).step).toBe('rejected');
     });
+
+    it('[TP3005-R1-01] 모델 반려 되돌리기가 버전 잠금을 쥔 채 문서를 기다리는 사이 새 반려 — 같은 순서(버전 → 문서)라 교착 없이 반려 200 · 실행 취소 409(500 없음)', async () => {
+      await setPolicy(true, true);
+      const area = (await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: `P3005 모델 ${++seq}` } })).body.id as string;
+      await pg.owner.pool.query(`insert into model.model_versions (area_id, ver) values ($1, 1) on conflict do nothing`, [area]);
+      const snap = (await pg.owner.pool.query<{ id: string }>(
+        `insert into model.snapshots (area_id, ver, hash, body, seq, "by", check_ver) values ($1, 1, $2, '{}'::jsonb, 0, 'tmod', 1) returning id`, [area, 'd'.repeat(64)])).rows[0]!.id;
+      await pg.owner.pool.query(`update model.model_versions set state = 'review', snapshot_id = $2 where area_id = $1 and ver = 1`, [area, snap]);
+      const id = 'REQ-2026-9503';
+      await pg.owner.db.insert(D).values({
+        id, type: 'model', step: 'da', line: ['da', 'final'], systemCode: 'ERP', policyVer: 0, req: 'tmod', cc: [], key: `model:${area}:1`, area, modelVer: 1, title: 'P3005 모델 교착', why: '교착 시험',
+        snapshotId: snap, snapshotHash: 'd'.repeat(64), snapshotLegacy: false,
+      } as never);
+      await pg.owner.db.insert(H).values({ docId: id, step: 'da', act: 'submit', who: 'tmod', why: '교착 시험' });
+      const rj = await act('tda', id, 'reject', { why: '모델 보완' });
+      // 다른 실행 취소(c)가 버전 · 문서를 쥐고 되돌리는 중 — 그 앞에서 읽은 실행 취소(un)는 반려를 보고 버전 행을 기다리고,
+      // 새 반려(again — c가 커밋할 rev로)는 문서(옛 순서) 또는 버전(§13.4 순서)을 기다린다. c 커밋 뒤 옛 순서면 un(버전 → 문서) ↔ again(문서 → 버전) 교착 = 500
+      const c = await pg.owner.pool.connect();
+      try {
+        await c.query('begin');
+        await c.query('select 1 from model.model_versions where area_id = $1 and ver = 1 for update', [area]);
+        await c.query(`update appr.documents set step = 'da', rev = rev + 1, done_at = null where id = $1`, [id]);
+        await c.query(`insert into appr.doc_history (doc_id, step, act, who, why) values ($1, 'da', 'undo', 'tda', '실행 취소')`, [id]);
+        await c.query(`update model.model_versions set state = 'review', snapshot_id = $2, rev = rev + 1 where area_id = $1 and ver = 1`, [area, snap]);
+        const un = undo('tda', id, rj.rev);
+        await waitLockWaiters(1);
+        const again = req('POST', `/approvals/${id}/reject`, { who: 'tda', ifMatch: Number(rj.rev) + 1, body: { why: '다시 반려' } });
+        await waitLockWaiters(2);
+        await c.query('commit');
+        const [u, a] = await Promise.all([un, again]);
+        expect([a.status, u.status], `${a.raw} | ${u.raw}`).toEqual([200, 409]);
+        expect(u.body.detail).toEqual({ undo: 'UNDO_NONE' });
+      } finally {
+        c.release();
+      }
+      expect((await getDoc('tda', id)).step).toBe('rejected');
+      expect((await pg.owner.pool.query<{ state: string }>(`select state from model.model_versions where area_id = $1 and ver = 1`, [area])).rows[0]!.state).toBe('edit');
+    });
   });
 
   describe('POST /approvals/{id}/recheck(F-828)', () => {

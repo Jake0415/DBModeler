@@ -23,8 +23,8 @@ export function undoTargetOf(hist: readonly HistRow[]): (ApprUndoTarget & { id: 
   const h = hist[at]!;
   // 반려 표시와 함께 한 승인(TP3004-R1-02): 같은 처리 id(op_id) · 같은 사람 · 같은 단계의 reject_items 항목 — 따로 끝낸 반려는 넣지 않는다
   const withItems = h.act === 'approve'
-    // 결정 행 객체 그대로 넘긴다(ApprOpDecision — R2-01: 이력에서의 자리로 앞선 결정이 그 op_id를 이미 썼는지 본다)
-    ? ((rows) => apprUndoWithItems(rows, rows[at]!))(hist.map((y) => ({ act: y.act, whoId: y.who, step: y.step, opId: y.opId ?? null, items: y.items })))
+    // 결정은 이력 행 id(doc_history.id)로 찾는다(T-P3-004 수정 4 — R3-01: 값으로 다시 찾지 않는다). 이력 rows에도 id를 싣는다
+    ? apprUndoWithItems(hist.map((y) => ({ id: Number(y.id), act: y.act, whoId: y.who, step: y.step, opId: y.opId ?? null, items: y.items })), Number(h.id))
     : [];
   return {
     forId: h.forId,
@@ -69,6 +69,11 @@ export async function dbNow(tx: DbTx): Promise<Date> {
 /** 처리 id 재사용(TP3004-R2-01) — 409 CONFLICT_STATE · detail.reason OP_ID_USED · 문구 APPR_OP_ID_USED_MSG(조각 approvalsApprove · RejectItems 409 예시 opIdUsed) */
 export function opIdUsedError(): AppError {
   return new AppError(ERRORS.CONFLICT_STATE.status, 'CONFLICT_STATE', APPR_OP_ID_USED_MSG, undefined, { reason: APPR_OP_ID_USED });
+}
+
+/** 교착 감지(SQLSTATE 40P01 — 트랜잭션 전부 롤백) — drizzle이 감싼 오류는 cause까지 본다. 잠금 순서(§13.4) 밖 경합의 안전망(TP3005-R1-01) */
+export function isDeadlock(err: unknown): boolean {
+  return [err, (err as { cause?: unknown } | undefined)?.cause].some((e) => (e as { code?: string } | undefined)?.code === '40P01');
 }
 
 /** 결정 행 처리 id 유일 색인 위반(0026 doc_history_op_uq · 23505) — drizzle이 감싼 오류는 cause까지 본다 */
