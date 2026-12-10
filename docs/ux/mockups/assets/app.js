@@ -1888,15 +1888,17 @@
      STD_NA_RULES = 기본 목록 · stdNaMatch(attr, rules?) → 맞는 규칙(없으면 null) · stdJudge(model, proposal?, naRules?) — naRules에 []를 주면 규칙 없이 판정 */
   window.STD_NA_RULES = ['*_TMP', 'FILLER*', 'REG_DT', 'REG_ID', 'MDFCN_DT', 'MDFCN_ID', '등록일시', '수정일시'];
   window.stdNaMatch = (a, rules) => { const hit = v => (rules || STD_NA_RULES).find(r => { const p = String(r || '').trim(); if (!p) return false; const re = new RegExp('^' + p.split('*').map(x => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$', 'i'); return re.test(String(v == null ? '' : v).trim()); }); return (a && (hit(a.p) || hit(a.n))) || null; };
+  /* TP3036-01: 엔터티 행의 ‘사전에 있음(T-HAVE)’ 판정과 [적용]이 함께 쓰는 엔터티 용어 조회 하나 — 제안 용어명(없으면 엔터티명)과 같은 이름의 사용 중 **엔터티 용어**(kn = 엔터티 용어)만. 일반 용어는 엔터티 행에 적용하지 않는다 */
+  window.entTermHave = (e, proposal) => { if (!e) return null; const pr = (proposal || STD_PROPOSAL)[`${e.n}.${e.n}`] || {}, nm = pr.term || e.n; return getDict().find(x => x.k === 'term' && x.kn === '엔터티 용어' && x.name === nm && x.ver > 0 && x.st === '사용') || null; };
   window.stdJudge = (model, proposal, naRules) => { model = liveModel(model); const P = proposal || STD_PROPOSAL, NR = naRules || STD_NA_RULES, dict = getDict(), open = openItems(), rows = [], G = goneTerms();   // FB-4: T-GONE
     const termIn = name => dict.find(x => x.k === 'term' && x.name === name && x.ver > 0 && x.st === '사용'), openTerm = name => open.find(x => x.it.name === name && (x.it.act || '추가') === '추가');
     ((model && model.E) || []).forEach(e => { if (e.ref) return; const push = (o, a) => rows.push(Object.assign({ e: e.id, ent: e.n }, o, a ? { key: `${e.n}.${a.orig || a.n}`, a: a.orig || a.n } : { key: `${e.n}.${e.n}`, a: e.n, entRow: true }));
       { const pr = P[`${e.n}.${e.n}`] || { term: e.n }, L = e.st && e.reqDoc ? linkState(e.reqDoc, e.n) : null;   // 흐름 리뷰 F-06: the entity name is judged like an attribute — its own request first, then the dictionary, then a request in flight
         // a linked request makes a row whether or not the table name is already filled in (신청하면서 테이블명이 채워진 엔터티도 승인 · 반려 · 진행이 잡힌다 — B-5 · flowCounts.done)
         if (L && L.d) push(L.s === 'done' ? { st: 'ok', code: 'T-DONE' } : L.s === 'ended' ? { st: 'comb', code: 'T-ENDED' } : { st: 'req', code: 'T-WAIT' });
-        else if (e.p === '—') push(termIn(pr.term) ? { st: 'okapply', code: 'T-HAVE' } : openTerm(pr.term) ? { st: 'req', code: 'T-WAIT' } : { st: 'comb', code: 'E-NAME' });
+        else if (e.p === '—') push(entTermHave(e, P) ? { st: 'okapply', code: 'T-HAVE' } : openTerm(pr.term) ? { st: 'req', code: 'T-WAIT' } : { st: 'comb', code: 'E-NAME' });
         // F-850: 테이블명은 있으나 엔터티 용어에 연결되지 않은(또는 연결 용어 물리명 ≠ 테이블명 · 연결 용어가 사용 중이 아닌) 엔터티도 엔터티 행 — 모델 준수율(entComp)과 같은 판정
-        else { const j = entComp(e); if (j === 'bad' || j === 'gone') push(termIn(pr.term) ? { st: 'okapply', code: 'T-HAVE' } : openTerm(pr.term) ? { st: 'req', code: 'T-WAIT' } : j === 'gone' ? { st: 'comb', code: 'T-GONE' } : { st: 'comb', code: 'E-LINK' }); } }
+        else { const j = entComp(e); if (j === 'bad' || j === 'gone') push(entTermHave(e, P) ? { st: 'okapply', code: 'T-HAVE' } : openTerm(pr.term) ? { st: 'req', code: 'T-WAIT' } : j === 'gone' ? { st: 'comb', code: 'T-GONE' } : { st: 'comb', code: 'E-LINK' }); } }
       (e.a || []).forEach(a => { if (a.edit) return;
         if ((a.s === 'ok' || a.s === 'req') && attrRuleProblems(a).some(p => p.lvl === 'block')) { push({ st: 'rule', code: 'P-RULE' }, a); return; }
         if (a.s === 'ok') { push(G.has(a.n) ? { st: 'comb', code: 'T-GONE' } : { st: 'ok', code: 'OK' }, a); return; } if (a.s === 'ex') { push({ st: 'ex', code: 'X-EX' }, a); return; } if (a.s === 'na') { push({ st: 'na', code: 'X-NA' }, a); return; }
