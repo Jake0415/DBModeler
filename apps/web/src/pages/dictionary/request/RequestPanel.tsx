@@ -1044,6 +1044,11 @@ function PanelBody(props: PanelProps) {
             <input className="input" id="en-name" aria-invalid={inv('en-name')} value={en.name}
               onFocus={selAll}
               onChange={(e) => {
+                // 공백만 바뀌면(정규화한 이름이 같으면) 분석 · 자동 약어를 그대로 둔다 — 다시 분석하지 않으니 지우면 담기가 막힌다(R2-02)
+                if (e.target.value.trim() === enName) {
+                  setEn({ ...en, name: e.target.value });
+                  return;
+                }
                 // 이름이 바뀌는 즉시 이전 자동 약어를 비운다(목업 625 · 644 · R1-04)
                 const n = renameAbbr(en.abbr, enAuto.current);
                 enAuto.current = n.auto;
@@ -1282,6 +1287,11 @@ function PanelBody(props: PanelProps) {
               value={tm.name}
               onFocus={selAll}
               onChange={(e) => {
+                // 공백만 바뀌면(정규화한 이름이 같으면) 분석 완료 상태 · 자동 약어를 그대로 둔다 — 다시 분석하지 않으니 지우면 담기가 막힌다(R2-02)
+                if (e.target.value.trim() === tmName) {
+                  setTm({ ...tm, name: e.target.value });
+                  return;
+                }
                 // 이름이 바뀌는 즉시 이전 자동 약어를 비운다(목업 656 · R1-04)
                 const n = renameAbbr(tm.abbr, tmAuto.current);
                 tmAuto.current = n.auto;

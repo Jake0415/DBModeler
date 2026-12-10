@@ -125,6 +125,19 @@ export function replaceChg(row: BasketRow, next: BasketRow): BasketRow {
   return setGid({ ...row, chg }, chg['도메인그룹'] ? next.vals?.gid : undefined);
 }
 
+/** 같은 저장값(after.scope · targetSystem — values.ts scopeAfter)을 바꾸는 칸 짝(D-073 · R1-01) */
+const SCOPE_PAIR = ['적용 범위', '대상 시스템'] as const;
+
+/**
+ * 변경 두 번 합치기 — 칸별로 뒤 값이 이긴다. 적용 범위 · 대상 시스템은 같은 저장값이라 뒤 변경이 둘 중 하나라도 고르면
+ * 앞 변경의 짝 칸은 버린다(나중에 고른 값이 이긴다 — 목업 dictionary.html 764 ~ 765 · TP3009-R2-01)
+ */
+function mergeChg(prev: BasketRow['chg'], next: BasketRow['chg']): BasketRow['chg'] {
+  const base = { ...prev };
+  if (SCOPE_PAIR.some((l) => next?.[l])) for (const l of SCOPE_PAIR) delete base[l];
+  return { ...base, ...next };
+}
+
 /** 담기 — 같은 항목은 건너뛰고, 같은 항목 변경 두 번은 칸별로 합친다(뒤 값이 이김) */
 export function addRows(b: Basket, rows: readonly BasketRow[]): { basket: Basket; added: number; skipped: number; merged: number } {
   const items = b.items.map((x) => ({ ...x }));
@@ -134,7 +147,7 @@ export function addRows(b: Basket, rows: readonly BasketRow[]): { basket: Basket
   for (const r of rows) {
     const same = items.find((x) => sameRow(r, x));
     if (same && r.id && same.op === 'change' && r.op === 'change') {
-      items[items.indexOf(same)] = withGid({ ...same, chg: { ...same.chg, ...r.chg } }, r);
+      items[items.indexOf(same)] = withGid({ ...same, chg: mergeChg(same.chg, r.chg) }, r);
       merged++;
     } else if (same) skipped++;
     else {

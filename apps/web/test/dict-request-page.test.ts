@@ -171,6 +171,25 @@ describe('바구니 · 폼(PN-12 · MD-13)', () => {
     expect(qRows()[1]!.textContent).toContain('연월일C8');
     expect(qRows()[1]!.textContent).toContain('함께 올린 일자 다음에 판정');
   });
+  it('[BH-dictionary-124] R2-02 — 용어명 끝에 공백만 붙이면 분석 완료 상태를 그대로 두어 담을 수 있다(정규화한 이름이 같으면 재분석 없음 — 목업 642 ~ 644 · 656 · 662 ~ 663)', async () => {
+    const s = server();
+    s.d.items = [...s.d.items, searchItem({ id: 'D-9', kind: 'domain', src: 'common', name: '연월일C8', abbr: '' })];
+    renderApp('/dictionary?all=1', s.responder);
+    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(4));
+    fireEvent.click($('#b-req')!);
+    await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
+    await addWord('일자', 'DT');
+    fireEvent.click($('[data-rq="term"].chip')!);
+    type('tm-name', '고객일자');
+    await waitFor(() => expect($('#tm-n')!.textContent).toBe('후보 1'));
+    type('tm-name', '고객일자 ');
+    // 공백만 붙였으니 분석 중으로 돌아가지 않고 약어도 그대로
+    expect($('#tm-n')!.textContent).toBe('후보 1');
+    expect($<HTMLInputElement>('#tm-abbr')!.value).toBe('CUST_DT');
+    fireEvent.click($('#add-term')!);
+    await waitFor(() => expect(qRows(), toastText()).toHaveLength(2));
+    expect(qRows()[1]!.querySelector('b')!.textContent).toBe('고객일자');
+  });
   it('[PN-12][BH-dictionary-144][BH-dictionary-146][BH-dictionary-151] 도메인 — ?req=domain으로 열고, 그룹 · 분류는 선택 목록 · 이름은 분류 + 축약 + 길이 · 타입별 길이 칸', async () => {
     const s = server();
     renderApp('/dictionary?all=1&req=domain', s.responder);

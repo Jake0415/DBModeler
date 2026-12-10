@@ -326,6 +326,43 @@ describe('신청 패널 — 적용 범위 폼 · 분해 약어 채움(F-801 · F
     fireEvent.change(en, { target: { value: '고객정' } });
     expect($<HTMLInputElement>('#en-abbr')!.value).toBe('');
   });
+  it('[F-373] R2-02 — 이름 끝에 공백만 붙이면 자동 약어 · 분석 상태를 그대로 두고 다시 묻지 않는다, 실제 이름을 바꾸면 즉시 비운다(R1-04 유지)', async () => {
+    const s = reqServer({ ctxFail: true });
+    s.r.check = (body: DictCheckRequest) => ({
+      status: 200,
+      body: { policyVer: 1, blocking: false, results: body.items.map((x) => ({ key: x.key, problems: [], decomp: x.name === '고객번호' || x.name === '고객정보' ? { abbr: x.name === '고객번호' ? 'CUST_NO' : 'CUST_INFO', parts: [], sus: false, unknown: [] } : null })) },
+    });
+    renderApp('/dictionary?all=1&req=term', s.responder);
+    const name = await waitFor(() => {
+      const el = $<HTMLInputElement>('#tm-name');
+      if (!el) throw new Error('용어 폼 없음');
+      return el;
+    });
+    const asked = (k: string) => s.r.checks.filter((b) => b.items.some((x) => x.key === k)).length;
+    fireEvent.change(name, { target: { value: '고객번호' } });
+    await waitFor(() => expect($<HTMLInputElement>('#tm-abbr')!.value).toBe('CUST_NO'), { timeout: 5000 });
+    const n0 = asked('_tm');
+    fireEvent.change(name, { target: { value: '고객번호 ' } });
+    expect($<HTMLInputElement>('#tm-abbr')!.value).toBe('CUST_NO');
+    await new Promise((r) => setTimeout(r, 700));
+    expect($<HTMLInputElement>('#tm-abbr')!.value).toBe('CUST_NO');
+    expect(asked('_tm')).toBe(n0);
+    // 실제 이름을 바꾸면 즉시 비운다(R1-04)
+    fireEvent.change(name, { target: { value: '고객명 ' } });
+    expect($<HTMLInputElement>('#tm-abbr')!.value).toBe('');
+    // 엔터티 용어도 같다
+    const en = $<HTMLInputElement>('#en-name')!;
+    fireEvent.change(en, { target: { value: '고객정보' } });
+    await waitFor(() => expect($<HTMLInputElement>('#en-abbr')!.value).toBe('CUST_INFO'), { timeout: 5000 });
+    const e0 = asked('_en');
+    fireEvent.change(en, { target: { value: ' 고객정보 ' } });
+    expect($<HTMLInputElement>('#en-abbr')!.value).toBe('CUST_INFO');
+    await new Promise((r) => setTimeout(r, 600));
+    expect($<HTMLInputElement>('#en-abbr')!.value).toBe('CUST_INFO');
+    expect(asked('_en')).toBe(e0);
+    fireEvent.change(en, { target: { value: '고객정' } });
+    expect($<HTMLInputElement>('#en-abbr')!.value).toBe('');
+  });
 });
 
 describe('코드 변경 폼 — 대상 시스템(R1-01 · 목업 app.js 1104 · dictionary.html 541)', () => {

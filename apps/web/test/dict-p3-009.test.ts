@@ -157,6 +157,21 @@ describe('적용 범위 · 도메인 신청 값(F-801 · F-693 · F-398)', () =>
     expect(afterOf(row({ '대상 시스템': ['', 'ERP'], '적용 범위': ['공통', '공통'] }))).toEqual({ scope: 'system', targetSystem: 'ERP' });
     expect(checkBody([{ ...row({ '대상 시스템': ['', 'ERP'] }), key: 'c' }]).items[0]).toMatchObject({ codeScope: 'system', sys: 'ERP', chg: ['scope', 'targetSystem'] });
   });
+  it('[BH-dictionary-105] R2-01 — 같은 저장값(scope · targetSystem)을 바꾸는 적용 범위 · 대상 시스템을 합치면 나중에 고른 값이 이긴다(목업 764 ~ 765)', () => {
+    const row = (chg: Record<string, [string, string]>) => opRow({ id: 'C-1', kind: 'code', name: '성별코드', ver: 1 }, 'change', chg);
+    const merge = (first: BasketRow, next: BasketRow) => addRows({ ...EMPTY_BASKET, id: 'b', items: [first] }, [next]).basket.items[0]!;
+    // 대상 시스템 ERP → 적용 범위 CRM(일괄)
+    const a = merge(row({ '대상 시스템': ['', 'ERP'] }), row({ '적용 범위': ['공통', 'CRM'] }));
+    expect(afterOf(a)).toEqual({ scope: 'system', targetSystem: 'CRM' });
+    expect(checkBody([{ ...a, key: 'c' }]).items[0]).toMatchObject({ codeScope: 'system', sys: 'CRM' });
+    // 적용 범위 CRM → 대상 시스템 ERP(일괄)
+    expect(afterOf(merge(row({ '적용 범위': ['공통', 'CRM'] }), row({ '대상 시스템': ['', 'ERP'] })))).toEqual({ scope: 'system', targetSystem: 'ERP' });
+    // 나중에 공통으로 돌리면 공통
+    expect(afterOf(merge(row({ '대상 시스템': ['', 'ERP'] }), row({ '적용 범위': ['공통', '공통'] })))).toEqual({ scope: 'common', targetSystem: null });
+    expect(afterOf(merge(row({ '적용 범위': ['공통', 'CRM'] }), row({ '대상 시스템': ['', ''] })))).toEqual({ scope: 'common', targetSystem: null });
+    // 짝이 아닌 칸은 그대로 합친다
+    expect(afterOf(merge(row({ '대상 시스템': ['', 'ERP'], 설명: ['', '가'] }), row({ '적용 범위': ['공통', 'CRM'] })))).toEqual({ description: '가', scope: 'system', targetSystem: 'CRM' });
+  });
   it('[BH-dictionary-118] 새 항목 적용 범위(rq-scope)는 신규 after에 scope=system · targetSystem, 없으면 싣지 않는다(기관 공통 기본)', () => {
     const r: BasketRow = { key: 'k', kind: 'word', op: 'add', name: '고객', abbr: 'CUST', scope: { code: 'ERP', name: '통합ERP' } };
     expect(afterOf(r)).toEqual({ scope: 'system', targetSystem: 'ERP' });

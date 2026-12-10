@@ -111,7 +111,8 @@ export function afterOf(r: BasketRow): AfterValues | undefined {
   let o: AfterValues = {};
   if (r.op === 'change') {
     for (const [l, [, v]] of Object.entries(r.chg ?? {})) o = { ...o, ...fieldAfter(l, v) };
-    // 적용 범위와 대상 시스템을 함께 바꾸면 대상 시스템이 정한다(목업: 시스템 코드의 그 시스템 — R1-01)
+    // 한 폼에서 적용 범위와 대상 시스템을 함께 바꾸면 대상 시스템이 정한다(목업: 시스템 코드의 그 시스템 — R1-01).
+    // 변경을 합칠 때는 basket.ts mergeChg가 앞 변경의 짝 칸을 버려 나중에 고른 값만 남긴다(R2-01)
     const sys = r.chg?.['대상 시스템'];
     if (sys) o = { ...o, ...scopeAfter(sys[1]) };
     // 도메인그룹 변경 — 고른 그룹 id(change.ts withGroupId가 vals.gid에 싣는다, F-398 · TP3009-04)
