@@ -68,11 +68,12 @@ function ConfirmPanelBody({ ctl }: { ctl: ConfirmCtl }) {
       queryKey: ['model-confirm-reqdoc', id],
       queryFn: async () => {
         const r = await api.call('approvalsGet', { path: { id } });
-        return r.ok ? r.data.step : null;
+        // 열람 범위 밖(404 · 403)이면 null — 번호 · 링크를 보이지 않는다(F-688 ①). 단계가 없는 성공도 ‘볼 수 있음’으로 구분
+        return r.ok ? { step: r.data.step ?? null } : null;
       },
     })),
   });
-  const stepOf = (id: string) => docQs[docIds.indexOf(id)]?.data ?? null;
+  const docOf = (id: string) => docQs[docIds.indexOf(id)]?.data ?? null;
   // 362: 지금 못 하는 이유(권한 · 잠금) — 흐리게 + 누르면 토스트. 권한이 빠졌으면(역할 회수 잠금 포함) 목업 문구 ‘확정 신청 권한이 없습니다 …’
   const revoked = (h.lockKey ?? '').startsWith('revoked');
   const dimWhy = ctl.access.state !== 'show' || revoked ? T.noPerm : ctl.lock;
@@ -329,14 +330,20 @@ function ConfirmPanelBody({ ctl }: { ctl: ConfirmCtl }) {
                 </thead>
                 <tbody>
                   {links.map((l) => {
-                    const st = stepOf(l.docId);
+                    const doc = docOf(l.docId);
+                    const st = doc?.step ?? null;
                     return (
                       <tr key={`${l.key}-${l.docId}`}>
                         <td>{l.key}</td>
                         <td>
-                          <Link className="mono" to={`/approvals?doc=${encodeURIComponent(l.docId)}`}>
-                            {l.docId}
-                          </Link>
+                          {/* 상세 조회가 성공했을 때만 번호 · 링크(열람 범위 밖 신청의 존재를 드러내지 않음 — F-688 ①) */}
+                          {doc ? (
+                            <Link className="mono" to={`/approvals?doc=${encodeURIComponent(l.docId)}`}>
+                              {l.docId}
+                            </Link>
+                          ) : (
+                            '—'
+                          )}
                         </td>
                         <td>{st ? (STEP_NAME[st] ?? st) : '—'}</td>
                       </tr>

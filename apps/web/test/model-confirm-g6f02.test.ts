@@ -12,7 +12,7 @@ import { renderConfirm } from './modelConfirmHarness';
 import { AREA, fakeVersions, modelDoc, sentOf, type FakeVersions } from './modelVersionsServer';
 import type { Responder } from './render';
 import type { ConfirmEditHost, ModelConfirmHost } from '../src/pages/model-confirm/types';
-import { judgeBehind, judgeMapOf, overlayDoc, type JudgeList, type JudgeRow } from '../src/pages/model-confirm/stdJudgePort';
+import { JUDGE_IDLE_MS, judgeBehind, judgeMapOf, overlayDoc, type JudgeList, type JudgeRow } from '../src/pages/model-confirm/stdJudgePort';
 import { CHECK_RULES, modelCheck } from '../src/pages/model-confirm/modelCheckPort';
 import { checkFileName, checkSheet, codeBlocks, remainingStd, reviewHead, rowAct, stdHref, stdOfDoc } from '../src/pages/model-confirm/checkView';
 import { colName, crc32, xlsxBytes } from '../src/pages/model-confirm/xlsxLite';
@@ -394,6 +394,23 @@ describe('확정 신청 패널 — 참조자 · 연결된 용어 신청 · 흐�
     fireEvent.click(screen.getByText('확정 신청 패널 열기'));
     await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
   }
+  it('[F-688][BH-model-351] 연결된 용어 신청이 열람 범위 밖(상세 404)이면 신청 번호 · 링크를 보이지 않는다(존재 노출 금지)', async () => {
+    const d = clean();
+    const calls: string[] = [];
+    const base = judgeServer({ docs: {} });
+    const f = fakeVersions(meOf('tmod'), { versions: [{ ver: 4, state: 'edit', rev: 4, baseVer: 3, snapshot: null, docId: null, freeze: null } as never] }, async (url, init) => {
+      const p = new URL(url, 'http://x').pathname;
+      if (p.startsWith('/api/v1/approvals/')) calls.push(p);
+      return base(url, init);
+    });
+    await openConfirm(f, { items: liveItems(d) });
+    await waitFor(() => expect(calls).toContain('/api/v1/approvals/AP-REQ-9'));
+    await settle();
+    expect($('#cf-reqn')!.textContent).toBe('1');
+    expect($('#cf-req')!.textContent).not.toContain('AP-REQ-9');
+    expect(screen.queryByRole('link', { name: 'AP-REQ-9' })).toBeNull();
+    expect($('#cf-req a[href*="AP-REQ-9"]')).toBeNull();
+  });
   it('[BH-model-353][BH-model-354][BH-model-355][BH-model-357] 참조자 기본 칩 · [+ 참조자] 고르기 · 칩 빼기 · 신청 본문 cc · 알림 ‘1단계 담당 n명에게’', async () => {
     const d = clean();
     const f = fakeVersions(meOf('tmod'), { versions: [{ ver: 4, state: 'edit', rev: 4, baseVer: 3, snapshot: null, docId: null, freeze: null } as never] }, judgeServer({ docs: { 'AP-REQ-9': 'da' }, rows: [{ itemId: 'a1', kind: 'attr', entityId: 'e1', st: 'req', code: 'T-WAIT', cand: null, s: 'req', gone: false, xt: null }] }));
@@ -471,5 +488,75 @@ describe('머리 #b-review(ReviewStat — BH-model-525)', () => {
     cleanup();
     render(createElement(ReviewStat, { ctl: ctlOf(null) }));
     expect($('#b-review')).toBeNull();
+  });
+});
+
+describe('[F-688 ②] 표준 판정(std-align) 다시 읽기 — 패널 닫힘 · 취소', () => {
+  const VERS = { versions: [{ ver: 4, state: 'edit', rev: 4, baseVer: 3, snapshot: null, docId: null, freeze: null } as never] };
+  /** 판정 조회 수(머리 limit=1 읽기는 이 하네스에 없음) */
+  const counted = () => {
+    const n = { j: 0 };
+    const js = judgeServer();
+    const r: Responder = async (u, i) => {
+      if (new URL(u, 'http://x').pathname.endsWith('/std-align')) n.j += 1;
+      return js(u, i);
+    };
+    return { n, r };
+  };
+  it('[F-688][BH-model-453] 패널이 닫혀 있으면 저장 순번이 올라도 곧바로 다시 읽지 않고 · 패널을 열면 지금 순번으로 바로 읽는다', async () => {
+    const d = new Y.Doc();
+    const c = counted();
+    const f = fakeVersions(meOf('tmod'), VERS, c.r);
+    renderConfirm(meOf('tmod', '2026-12-08'), f.responder, { host: { items: liveItems(d) } });
+    await settle();
+    await waitFor(() => expect(c.n.j).toBe(1));
+    for (let i = 0; i < 3; i++) fireEvent.click($('#bump-seq')!);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 200));
+    });
+    expect(c.n.j).toBe(1);
+    fireEvent.click(screen.getByText('모델 검증 열기'));
+    await waitFor(() => expect(c.n.j).toBe(2));
+  });
+  it('[F-688] 패널이 닫힌 채 저장이 멎으면(JUDGE_IDLE_MS) 한 번 다시 읽는다', async () => {
+    const d = new Y.Doc();
+    const c = counted();
+    const f = fakeVersions(meOf('tmod'), VERS, c.r);
+    renderConfirm(meOf('tmod', '2026-12-08'), f.responder, { host: { items: liveItems(d) } });
+    await settle();
+    await waitFor(() => expect(c.n.j).toBe(1));
+    fireEvent.click($('#bump-seq')!);
+    fireEvent.click($('#bump-seq')!);
+    await waitFor(() => expect(c.n.j).toBe(2), { timeout: JUDGE_IDLE_MS + 2000 });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 300));
+    });
+    expect(c.n.j).toBe(2);
+  }, 15_000);
+  it('[F-688] 판정을 읽는 중 저장 순번이 올라 새로 읽으면 앞 요청은 취소 신호로 끊는다', async () => {
+    const d = new Y.Doc();
+    const js = judgeServer();
+    const sigs: Array<AbortSignal | null | undefined> = [];
+    let hold: Promise<void> | null = null;
+    const r: Responder = async (u, i) => {
+      if (new URL(u, 'http://x').pathname.endsWith('/std-align')) {
+        sigs.push(i?.signal);
+        if (hold) await hold;
+      }
+      return js(u, i);
+    };
+    const f = fakeVersions(meOf('tmod'), VERS, r);
+    renderConfirm(meOf('tmod', '2026-12-08'), f.responder, { host: { items: liveItems(d) } });
+    await settle();
+    await waitFor(() => expect(sigs).toHaveLength(1));
+    fireEvent.click(screen.getByText('모델 검증 열기'));
+    await waitFor(() => expect($('#pn-check')).not.toBeNull());
+    hold = new Promise<void>(() => {});
+    fireEvent.click($('#bump-seq')!);
+    await waitFor(() => expect(sigs).toHaveLength(2));
+    expect(sigs[1]!.aborted).toBe(false);
+    fireEvent.click($('#bump-seq')!);
+    await waitFor(() => expect(sigs).toHaveLength(3));
+    await waitFor(() => expect(sigs[1]!.aborted).toBe(true));
   });
 });
