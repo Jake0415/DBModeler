@@ -43,3 +43,5 @@
 - **제외 채택**: BH-dictionary-068(모든 종류에 공통 칸 ‘설명’이 있어 도달 불가) · BH-approvals-055(빈 항목 문서는 POST 400 — G6B10 ‘제외’와 같음).
 - **제품 결함 5행**: BH-dictionary-216 · 109 → T-P3-009(F-802 계약은 T-P3-007), BH-dict-grid-013 · 014 → T-P3-009, BH-standardize-035 → T-P3-018.
 - 되돌리기: assign.json 해당 줄을 지우고 trace:extract.
+
+- 응답: 승인 — 위임 모드(2026-12-06) 조정자 결정, 사후 검토용으로 progress ‘확인 필요’에 올림(바꾸려면 이 줄을 고친다)
