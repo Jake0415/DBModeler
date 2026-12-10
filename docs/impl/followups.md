@@ -826,3 +826,4 @@
 | F-818 | 중간 | BH-model-278 정규식이 ‘(DBMS 전용)’ · ‘(MySQL 전용)’도 통과 — XML 시드는 Oracle용(model.html 1043 · 1181). ‘(Oracle 전용)’까지 단언 | T-P2-G6F35 리뷰 TPG6F35-07 | P3 |
 | F-819 | 중간 | 사전 필터 팝오버 ‘제정 차수’ · ?fcha=N(BH-dictionary-219) — 검색 계약에 차수 질의 칸 + 필터 팝오버(F-305). 지금 test.fixme(D-091 덧붙임 23) | T-P2-G6F34 | P3 |
 | F-820 | 낮음 | 결재 문서 상세의 바뀐 칸 이름이 영문 키(description)로 보임 — 목업은 한글 칸 이름. 칸 이름 표 매핑 | T-P2-G6F37 보고 | P3 |
+| F-821 | 중간 | 모델 엔터티 순서가 id 정렬(model-doc snapshot.ts 107 liveItems sort(byId)) — 목업은 그린 순서(E 배열). ‘첫 미준수 엔터티로 이동’(BH-model-065) 등이 사용자가 처음 그린 것이 아닐 수 있음. model-doc에 생성 순번 칸 + 정렬 정책 결정. 지금 E2E는 id 순을 기대값으로 씀 | T-P2-G6F35 065 고침 | P3 |
