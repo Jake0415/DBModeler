@@ -9,6 +9,7 @@ import { meOf } from './fixtures';
 import { AREA, body, fakeVersions, hash, meta, modelDoc, row, sentOf, snapshot, ver, queryOf, type FakeVersions } from './modelVersionsServer';
 import { resultText } from '../src/pages/approvals/ApprovalsPage';
 import { footView } from '../src/pages/approvals/apprRules';
+import { groupRows, reIndex, reKey, reRows } from '../src/pages/approvals/model/modelDocRules';
 
 afterEach(() => {
   cleanup();
@@ -56,6 +57,8 @@ const openDoc = async (who: string, id: string, docs: FakeDoc[], o: Partial<Para
   return { a, f };
 };
 const itemsReq = (f: FakeVersions, id: string) => sentOf(f, 'GET', `/api/v1/approvals/${id}/snapshot/items`);
+// 화면 목록 조회만(재추가 전체 색인 조회 limit=200은 뺀다 — TP3023-02)
+const viewReq = (f: FakeVersions, id: string) => itemsReq(f, id).filter((r) => queryOf(r).limit !== '200');
 
 describe('머리 · 요약 · 탭', () => {
   it('[BH-approvals-048] 링크 줄 — ‘v4 모델 보기’ · ‘v3 대비 변경’ · ‘산출물’ · 결재 중이면 ‘DDL (검토용)’', async () => {
@@ -107,6 +110,27 @@ describe('항목 · 검사 결과 탭', () => {
     expect(cells.slice(0, 2)).toEqual(['모델 검증 막음', '0건']);
     expect(panel()).toContain('검증 규칙 준비 중 — 승인 때 서버가 제출 사본을 다시 검사합니다');
   });
+  it('[TP3023-01][BH-approvals-086] 신청 시점 check가 없으면 기존 미준수 집계(bad) · 표준 예외(신청 시점 exList · 제출 사본 s=ex) · 제출 사본 재검사 안내', async () => {
+    const exBody = body() as { entities: Array<{ attrs: Array<Record<string, unknown>> }> };
+    exBody.entities[0]!.attrs[1]!.s = 'ex';
+    const exList = [
+      { at: '2026-12-01', item: '사원.사원명', why: '기존 명칭 유지' },
+      { at: '2026-12-01', item: '사원.사원번호', why: '기관 코드 체계' },
+    ];
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: { ...LIVE, check: null, bad: 3, exList } as never, boxes: ['mine'] }], {
+      snapshots: [
+        { snap: snapshot({ meta: S4, docId: 'AP-2026-0031', body: exBody }) },
+        { snap: snapshot({ meta: meta({ ver: 3, hash: hash('b') }), kind: 'confirmed', docId: 'AP-2026-0012', body: body() }) },
+      ],
+    });
+    fireEvent.click(tab('check')!);
+    expect(panel()).toContain('검수 기준: 신청 시점 기록 없음 · 신청 시점 모델 검증 기록이 없어 기존 미준수 집계로 보입니다');
+    const rowOf = (first: string) =>
+      [...document.querySelectorAll('#pn-doc [data-pane-model="check"] tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((t) => t.textContent)).find((c) => c[0] === first);
+    expect(rowOf('모델 검증 막음')?.slice(0, 2)).toEqual(['모델 검증 막음', '3건']);
+    await waitFor(() => expect(rowOf('표준 예외 (사유 기록)')).toEqual(['표준 예외 (사유 기록)', '2건', '1건']));
+    expect(panel()).toContain('승인은 제출된 모델 사본으로 다시 검사합니다(지금 작업 중인 모델이 아님).');
+  });
   // T-P2-G6F34 — 서버가 실어 준 조회 재검사(recheck.model)를 요약 줄 · 검사 탭에 쓴다(목업 sumLine 640줄)
   const G0 = { block: 0, warn: 0 };
   const groups = { name: G0, std: G0, struct: G0, sync: G0 };
@@ -115,9 +139,48 @@ describe('항목 · 검사 결과 탭', () => {
     await waitFor(() => expect(document.querySelector('.sumline')?.textContent).toContain('검사 통과'));
     fireEvent.click(tab('check')!);
     expect(panel()).toContain('제출 모델 재검사 (현재 v4)');
-    const cells = [...document.querySelectorAll('#pn-doc [data-pane-model="check"] tbody td')].map((t) => t.textContent);
-    expect(cells).toEqual(['모델 검증 막음', '0건', '0건', '모델 검증 경고', '2건', '1건']);
+    // 목업 approvals.html 466: ‘검수 기준: 신청 시점 vA · 현재 vB’ + 판이 다르면 ‘신청 뒤 기준이 바뀌어 …’
+    expect(panel()).toContain('검수 기준: 신청 시점 v3 · 현재 v4. 신청 뒤 기준이 바뀌어 현재 기준으로 다시 검사합니다');
+    const cells = () => [...document.querySelectorAll('#pn-doc [data-pane-model="check"] tbody td')].map((t) => t.textContent);
+    // 목업 467: 재검사 막음 0 → ‘통과’ · 경고 n → ‘n건’ · 묶음별 막음(신청 시점 묶음 기록 없으면 ‘—’, 동기화는 안내) · 연결된 용어 신청
+    await waitFor(() => expect(cells()).toEqual([
+      '모델 검증 막음', '0건', '통과',
+      '모델 검증 경고', '2건', '1건',
+      '· 구조 막음', '—', '통과',
+      '· 표준 막음', '—', '통과',
+      '· 정의 막음', '—', '통과',
+      '· 논리 · 물리 동기화 막음', '신청 시점 동기화 기록 없음', '통과',
+      '연결된 용어 신청', '—', '통과',
+      '표준 예외 (사유 기록)', '0건', '0건',
+    ]));
     expect(panel()).not.toContain('검증 규칙 준비 중');
+  });
+  it('[BH-approvals-086] 검사 결과 탭 — 같은 판 · 묶음별 신청 시점 값 · 재검사 막음 n건 · 반려 · 회수된 연결 신청', async () => {
+    const at = { block: 1, warn: 1, rulesVer: 4, struct: { block: 0, warn: 0 }, std: { block: 1, warn: 0 }, name: { block: 0, warn: 1 }, sync: { block: 0, warn: 0 } };
+    const now = { ...groups, std: { block: 2, warn: 0 } };
+    const linkedReqs = [
+      { item: '부서.부서코드', entityId: 'e1', attrId: 'a1', docId: 'REQ-2026-0101', step: 'rejected' },
+      { item: '부서.부서명', entityId: 'e1', attrId: 'a2', docId: 'REQ-2026-0102', step: 'da' },
+      { item: '부서.부서구분', entityId: 'e1', attrId: 'a3', docId: null, step: null },
+    ];
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: { ...LIVE, check: at, linkedReqs, recheck: { rulesVer: 4, model: { block: 2, warn: 0, groups: now } } } as never, boxes: ['mine'] }]);
+    await waitFor(() => expect(tab('check')).not.toBeNull());
+    fireEvent.click(tab('check')!);
+    expect(panel()).toContain('검수 기준: 신청 시점 v4 · 현재 v4');
+    expect(panel()).not.toContain('신청 뒤 기준이 바뀌어');
+    const cells = () => [...document.querySelectorAll('#pn-doc [data-pane-model="check"] tbody td')].map((t) => t.textContent);
+    await waitFor(() => expect(cells()).toEqual([
+      '모델 검증 막음', '1건', '2건',
+      '모델 검증 경고', '1건', '없음',
+      '· 구조 막음', '0건', '통과',
+      '· 표준 막음', '1건', '2건',
+      '· 정의 막음', '0건', '통과',
+      '· 논리 · 물리 동기화 막음', '0건', '통과',
+      '연결된 용어 신청', '—', '반려·회수 1건 부서.부서코드(REQ-2026-0101 반려됨)',
+      '표준 예외 (사유 기록)', '0건', '0건',
+    ]));
+    expect(document.querySelector('#pn-doc [data-pane-model="check"] tbody tr:nth-child(2) td:nth-child(3) .badge')?.className).toContain('b-success');
+    expect(document.querySelector('#pn-doc [data-pane-model="check"] tbody tr:first-child td:nth-child(3) .badge')?.className).toContain('b-danger');
   });
   it('[BH-approvals-047] 조회 재검사 막음 3 — 요약 줄 [검사 실패 3건] → 검사 탭', async () => {
     await openDoc('tmod', 'AP-2026-0031', [{ doc: { ...LIVE, recheck: { rulesVer: 4, model: { block: 3, warn: 0, groups } } } as never, boxes: ['mine'] }]);
@@ -128,6 +191,37 @@ describe('항목 · 검사 결과 탭', () => {
     });
     fireEvent.click(b);
     expect(document.querySelector('#pn-doc [data-pane-model="check"]')).not.toBeNull();
+  });
+});
+
+describe('[BH-approvals-166] 지우고 다시 만듦 — groupRows', () => {
+  // 목업 approvals.html 566 ~ 591: id가 다른데 물리명이 같은 항목은 삭제 + 추가로 두고 추가 쪽에 경고(테이블 — 묶음 줄 문구, 컬럼 — ‘재추가’ 배지)
+  it('[BH-approvals-166] 같은 테이블명 — 추가 묶음에 re, 같은 엔터티의 같은 컬럼명 추가 줄에 re', () => {
+    const rows = [
+      row({ entityId: 'e1', attrId: 'a1', attr: '부서코드', column: 'DEPT_CD', change: 'del' }),
+      row({ entityId: 'e1', attrId: 'a9', attr: '부서코드', column: 'dept_cd', change: 'add' }),
+      row({ entityId: 'e1', attrId: 'a2', attr: '부서명', column: 'DEPT_NM', change: 'add' }),
+      row({ entityId: 'e2', entity: '코드', table: 'TB_CODE', attrId: 'b1', attr: '코드명', column: 'CD_NM', change: 'del' }),
+      row({ entityId: 'e3', entity: '코드', table: 'tb_code', attrId: 'c1', attr: '코드명', column: 'CD_NM', change: 'add' }),
+      row({ entityId: 'e4', entity: '새것', table: 'TB_NEW', attrId: 'd1', attr: '값', column: 'VL', change: 'add' }),
+    ];
+    const g = groupRows(rows);
+    expect(g.map((x) => [x.entityId, x.re])).toEqual([['e1', false], ['e2', false], ['e3', true], ['e4', false]]);
+    expect(reRows(g[0]!)).toEqual(new Set(['a9']));
+    // 다른 엔터티 · 통째 추가 묶음의 줄은 재추가가 아니다(테이블 경고로 충분 — 목업 re는 짝 엔터티 o가 있을 때만)
+    expect(reRows(g[2]!).size).toBe(0);
+  });
+  it('[BH-approvals-166] 재추가 색인 키 = (엔터티, 속성) — 다른 엔터티의 같은 attrId 줄에는 배지가 붙지 않는다(TP3023-R1-01)', () => {
+    // 속성 id는 엔터티별(validate.ts:125) — 목업 approvals.html 572 ~ 575도 같은 엔터티 안에서만 판정
+    const rows = [
+      row({ entityId: 'e1', attrId: 'a1', attr: '부서코드', column: 'DEPT_CD', change: 'del' }),
+      row({ entityId: 'e1', attrId: 'a9', attr: '부서코드', column: 'DEPT_CD', change: 'add' }),
+      row({ entityId: 'e2', entity: '사원', table: 'TB_EMP', attrId: 'a9', attr: '사원명', column: 'EMP_NM', change: 'add' }),
+    ];
+    const ix = reIndex(rows);
+    expect([...ix.attrs]).toEqual([reKey('e1', 'a9')]);
+    expect(ix.attrs.has(reKey('e2', 'a9'))).toBe(false);
+    expect(reKey('e1', 'a9')).not.toBe(reKey('e2', 'a9'));
   });
 });
 
@@ -165,7 +259,7 @@ describe('제출 사본 항목 탭(159 ~ 161)', () => {
     fireEvent.change(q, { target: { value: 'dept' } });
     await waitFor(() => expect(document.querySelectorAll('#pn-doc .si-tbl tr[data-st]').length).toBe(1));
     await waitFor(() => expect(document.activeElement).toBe($('#si-q')));
-    expect(queryOf(itemsReq(f, 'AP-2026-0031').at(-1)!)).toMatchObject({ q: 'dept' });
+    expect(queryOf(viewReq(f, 'AP-2026-0031').at(-1)!)).toMatchObject({ q: 'dept' });
     expect($('#si-m')!.textContent).toContain('· 보이는 행 1 · 검색: dept');
     fireEvent.keyDown(q, { key: 'Escape' });
     await waitFor(() => expect(document.querySelectorAll('#pn-doc .si-tbl tr[data-st]').length).toBe(4));
@@ -175,7 +269,7 @@ describe('제출 사본 항목 탭(159 ~ 161)', () => {
     fireEvent.click(only);
     await waitFor(() => expect(document.querySelectorAll('#pn-doc .si-tbl tr[data-st]').length).toBe(3));
     expect($('#si-only')!.getAttribute('aria-pressed')).toBe('true');
-    expect(queryOf(itemsReq(f, 'AP-2026-0031').at(-1)!)).toMatchObject({ changed: 'true' });
+    expect(queryOf(viewReq(f, 'AP-2026-0031').at(-1)!)).toMatchObject({ changed: 'true' });
     fireEvent.change($('#si-q')!, { target: { value: '없는이름' } });
     await waitFor(() => expect(panel()).toContain('조건에 맞는 항목이 없습니다'));
   });
@@ -186,7 +280,7 @@ describe('제출 사본 항목 탭(159 ~ 161)', () => {
     await waitFor(() => expect(document.querySelectorAll('#pn-doc .si-tbl tr[data-st]').length).toBe(50));
     fireEvent.click(screen.getByText('더 보기'));
     await waitFor(() => expect(document.querySelectorAll('#pn-doc .si-tbl tr[data-st]').length).toBe(60));
-    expect(queryOf(itemsReq(f, 'AP-2026-0031').at(-1)!)).toMatchObject({ cursor: '50' });
+    expect(queryOf(viewReq(f, 'AP-2026-0031').at(-1)!)).toMatchObject({ cursor: '50' });
     cleanup();
     const S1 = meta({ ver: 1, id: 'dddddddd-1f0e-4d9c-8b7a-000000000001', baseVer: null, baseHash: null });
     await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], {
@@ -200,6 +294,26 @@ describe('제출 사본 항목 탭(159 ~ 161)', () => {
     expect($<HTMLButtonElement>('#si-only')!.disabled).toBe(true);
     expect($('#si-only')!.getAttribute('title')).toBe('직전 확정본 사본이 없어 비교할 수 없습니다');
     expect(panel()).toContain('직전 확정본 사본이 없어 변경 표시는 하지 않습니다.');
+  });
+  it('[TP3023-02][BH-approvals-166] 재추가 판정은 찾기 · 페이지 나누기 전 전체 비교 — 삭제 쪽이 검색으로 빠지거나 다음 페이지에 있어도 경고 유지', async () => {
+    const reDel = row({ entityId: 'e1', attrId: 'a1', attr: '부서코드', column: 'DEPT_CD', change: 'del' });
+    const reAdd = row({ entityId: 'e1', attrId: 'a9', attr: '새부서코드', column: 'dept_cd', change: 'add' });
+    const tDel = row({ entityId: 'e2', entity: '코드', table: 'TB_CODE', attrId: 'b1', attr: '코드명', column: 'CD_NM', change: 'del' });
+    const tAdd = row({ entityId: 'e3', entity: '새코드', table: 'tb_code', attrId: 'c1', attr: '코드이름', column: 'CD_NM', change: 'add' });
+    const fill = Array.from({ length: 55 }, (_, i) => row({ entityId: 'e1', attrId: `x${i}`, attr: `속성${i}` }));
+    // 재추가 줄은 첫 쪽, 삭제 줄은 둘째 쪽(51번째 뒤)
+    const items = [reAdd, ...fill, reDel, tDel, tAdd];
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], { items: { 'AP-2026-0031': items } });
+    fireEvent.click(tab('snapitems')!);
+    await waitFor(() => expect(document.querySelectorAll('#pn-doc .si-tbl tr[data-st]').length).toBe(50));
+    const badge = () => [...document.querySelectorAll('#pn-doc .si-tbl tr[data-st]')].filter((t) => t.textContent?.includes('재추가')).map((t) => t.textContent);
+    await waitFor(() => expect(badge()).toEqual([expect.stringContaining('새부서코드')]));
+    // 찾기로 삭제 쪽(부서코드 · TB_CODE 묶음)이 빠짐 — 추가 쪽 경고는 그대로
+    fireEvent.change($('#si-q')!, { target: { value: '새' } });
+    await waitFor(() => expect(document.querySelectorAll('#pn-doc .si-tbl tr[data-st]').length).toBe(2));
+    await waitFor(() => expect(badge()).toEqual([expect.stringContaining('새부서코드')]));
+    expect(panel()).toContain('같은 테이블명을 지우고 다시 만듦 — 운영 데이터 확인 필요');
+    expect(document.querySelectorAll('#pn-doc .si-tbl tr.si-e').length).toBe(2);
   });
   it('[BH-approvals-159] 못 보는 문서(404) — ‘볼 수 없는 문서’', async () => {
     await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], { items: {} });
@@ -268,7 +382,7 @@ describe('MO-26 비교 창 · 바닥 · 결과 문구', () => {
     expect($('#diff-body')!.textContent).toContain('변경 60건 중 50건을 보였습니다');
     fireEvent.click(screen.getByText('더 보기', { selector: '#diff-body button' }));
     await waitFor(() => expect(document.querySelectorAll('#diff-body tbody tr').length).toBe(60));
-    expect(queryOf(itemsReq(f, 'AP-2026-0031').at(-1)!)).toMatchObject({ changed: 'true', cursor: '50' });
+    expect(queryOf(viewReq(f, 'AP-2026-0031').at(-1)!)).toMatchObject({ changed: 'true', cursor: '50' });
     expect($('#diff-body')!.textContent).not.toContain('건을 보였습니다');
   });
   it('[BH-approvals-097] 완료 문서 — ‘이 확정본으로 DDL’ · ‘v3 확정본 보기’, DDL 링크는 머리에서 빠짐', async () => {

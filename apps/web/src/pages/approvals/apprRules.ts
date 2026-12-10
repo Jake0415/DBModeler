@@ -275,7 +275,10 @@ export function footView(d: ApprovalDetail, me: Me, today: string, m: Marks, kee
   const a = d.actions;
   const mine = d.req === me.id;
   const live = isLive(d.step);
-  const decide = a.approve || a.reject;
+  // 자기 승인은 허용인데 신청자가 아닌 최종 승인자가 없다 — 단추는 그대로, 창에서 승인하면 서버가 거부 문구를 준다(목업 approvals.html 904 · BH-approvals-108)
+  const noFinal = d.step === 'da' && mine && !a.approve && d.approveBlock === 'no_final';
+  const canApr = a.approve || noFinal;
+  const decide = canApr || a.reject;
   const nm = newMarks(d, m);
   const okN = d.items.length - rejTotal(d, m);
   let right: FootRight;
@@ -287,8 +290,11 @@ export function footView(d: ApprovalDetail, me: Me, today: string, m: Marks, kee
     const w = d.items.map((it) => `${it.name}: ${m[it.key] ?? it.rejectWhy ?? ''}`).join(' · ');
     right = { kind: 'rejall', text: '모든 항목을 반려해 문서 반려로 처리합니다', button: `문서 반려 (항목 ${d.items.length}건)`, prefill: `항목 전체 반려 — ${w}` };
   } else if (decide && isLive(d.step)) {
-    const approve = a.approve ? (nm ? (mine ? `자기 승인 ${okN}건 · ${nm}건 반려` : `${okN}건 승인 · ${nm}건 반려`) : mine ? '자기 승인' : '승인') : null;
+    const approve = canApr ? (nm ? (mine ? `자기 승인 ${okN}건 · ${nm}건 반려` : `${okN}건 승인 · ${nm}건 반려`) : mine ? '자기 승인' : '승인') : null;
     right = { kind: 'decide', zone: `${STEP_ROLE[d.step]}로서`, approve, reject: a.reject ? (nm ? '문서 전체 반려' : '반려') : null, self: mine, depN: a.rejectItems ? openDepN(d, m, keep) : 0 };
+  } else if (d.step === 'da' && mine && !a.approve && d.approveBlock === 'no_final') {
+    // 자기 승인은 허용인데 신청자가 아닌 최종 승인자가 없다 — 버튼은 그대로, 창에서 승인하면 서버가 거부 문구를 준다(목업 approvals.html 904 · BH-approvals-108)
+    right = { kind: 'decide', zone: `${STEP_ROLE.da}로서`, approve: '자기 승인', reject: a.reject ? '반려' : null, self: true, depN: 0 };
   } else if (d.step === 'da' && mine && !a.approve && canNow(me, 'appr.da', today)) {
     // 신청자가 그 단계 결재자인데 승인 버튼이 없다 = 자기 승인 비허용 — 숨기지 않고 흐리게 + 이유(BH-approvals-094, D-070 2)
     right = { kind: 'selfoff', zone: `${STEP_ROLE.da}로서`, reject: a.reject ? '반려' : null };

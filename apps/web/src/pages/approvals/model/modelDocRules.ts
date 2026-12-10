@@ -44,6 +44,15 @@ export interface SnapGroup {
   rows: SnapshotItemRow[];
   /** 엔터티명 · 테이블명이 바뀌었으면 그 전 값(목업 approvals.html 589 ‘엔터티명 · 테이블명 바뀜 (v(N-1): …)’) */
   was?: { entity?: string; table?: string };
+  /** 같은 테이블명을 지우고 다시 만듦 — 통째 추가 묶음의 테이블명이 통째 삭제 묶음의 테이블명과 같음(목업 approvals.html 571 reE · 590) */
+  re: boolean;
+}
+const PU = (s: string) => s.trim().toUpperCase();
+/** 같은 컬럼명을 지우고 다시 추가한 줄(attrId) — 같은 엔터티에서 추가 줄의 컬럼명이 삭제 줄의 컬럼명과 같음. 통째 추가 · 삭제 묶음은 짝이 없어 보지 않는다(목업 approvals.html 575 · 591) */
+export function reRows(g: SnapGroup): Set<string> {
+  if (g.change) return new Set();
+  const gone = new Set(g.rows.filter((r) => r.change === 'del' && r.column.trim()).map((r) => PU(r.column)));
+  return new Set(g.rows.filter((r) => r.change === 'add' && r.column.trim() && gone.has(PU(r.column))).map((r) => r.attrId));
 }
 /** 서버 순서(엔터티 이름 → 속성 순서) 그대로 이어진 같은 엔터티를 묶는다. 엔터티명 · 테이블명 전 값은 change 행의 바뀐 칸(was · 직전 확정본 사본)에서 */
 export function groupRows(rows: readonly SnapshotItemRow[], base?: ReadonlyMap<string, BaseAttr> | null): SnapGroup[] {
@@ -51,7 +60,7 @@ export function groupRows(rows: readonly SnapshotItemRow[], base?: ReadonlyMap<s
   for (const r of rows) {
     const last = out[out.length - 1];
     if (last && last.entityId === r.entityId) last.rows.push(r);
-    else out.push({ entityId: r.entityId, entity: r.entity, table: r.table, change: null, rows: [r] });
+    else out.push({ entityId: r.entityId, entity: r.entity, table: r.table, change: null, rows: [r], re: false });
   }
   for (const g of out) {
     const c = g.rows[0]!.change;
@@ -63,6 +72,8 @@ export function groupRows(rows: readonly SnapshotItemRow[], base?: ReadonlyMap<s
       break;
     }
   }
+  const goneTables = new Set(out.filter((g) => g.change === 'del' && g.table.trim()).map((g) => PU(g.table)));
+  for (const g of out) g.re = g.change === 'add' && !!g.table.trim() && goneTables.has(PU(g.table));
   return out;
 }
 
@@ -93,6 +104,35 @@ export function baseIndex(body: unknown): Map<string, BaseAttr> {
     }
   }
   return m;
+}
+
+/** 사본 본문의 표준 예외 속성 수(목업 approvals.html 467 — 제출 모델 E[].a[].s === 'ex', 참조 엔터티 제외). 모양이 틀리면 null */
+export function exCount(body: unknown): number | null {
+  const ents = (body as { entities?: unknown } | null)?.entities;
+  if (!Array.isArray(ents)) return null;
+  let n = 0;
+  for (const e of ents as Array<Record<string, unknown>>) {
+    if (!e || e.ref || !Array.isArray(e.attrs)) continue;
+    for (const a of e.attrs as Array<Record<string, unknown>>) if (a?.s === 'ex') n++;
+  }
+  return n;
+}
+
+/** 재추가 색인 키 — 속성 id는 엔터티별(validate.ts:125)이라 (엔터티, 속성)으로 묶는다(TP3023-R1-01 · 목업 approvals.html 572 ~ 575 같은 엔터티 안 판정) */
+export const reKey = (entityId: string, attrId: string): string => `${entityId}\u0000${attrId}`;
+
+/**
+ * 재추가 판정 색인(TP3023-02 · 목업 approvals.html 566 ~ 591 siRows — 전체 비교 뒤 찾기 · 변경분만을 적용) — 찾기 · 페이지 나누기 **전** 전체 행에서 구한다.
+ * attrs = ‘재추가’ 배지 줄(reKey(entityId, attrId)), ents = ‘같은 테이블명을 지우고 다시 만듦’ 묶음(entityId)
+ */
+export function reIndex(rows: readonly SnapshotItemRow[]): { attrs: Set<string>; ents: Set<string> } {
+  const attrs = new Set<string>();
+  const ents = new Set<string>();
+  for (const g of groupRows(rows)) {
+    for (const id of reRows(g)) attrs.add(reKey(g.entityId, id));
+    if (g.re) ents.add(g.entityId);
+  }
+  return { attrs, ents };
 }
 
 /** 표 칸 — 속성 · 컬럼 · 타입 · 길이 · 소수점 · 설명 */

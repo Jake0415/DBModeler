@@ -34,7 +34,8 @@ import {
   type Keeps,
   type Marks,
 } from './apprRules';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { apprKeys } from './useAppr';
 import { canUser } from '@neodb/rules';
 import { useApi } from '../../context';
 import { canNow, meToActor, rulesCtxFor } from '../../session/access';
@@ -562,8 +563,49 @@ function Checks({ d, marks, ck, onGoItem }: { d: ApprovalDetail; marks: Marks; c
 }
 
 /* ---------- 처리 이력 ---------- */
-function History({ d }: { d: ApprovalDetail }) {
+function History({ d, me }: { d: ApprovalDetail; me: Me }) {
   const rows = d.history.some((h) => h.act === 'submit') ? d.history : [{ act: 'submit' as const, at: d.createdAt, who: d.req, whoName: d.reqName, why: d.why, step: 'da' as const, self: false, label: '신청', items: [], forId: null }, ...d.history];
+  return (
+    <>
+      <HistTable rows={rows} />
+      {d.type === 'dict' && isLive(d.step) && <CommentForm d={d} me={me} />}
+    </>
+  );
+}
+
+/** 의견(목업 approvals.html 732 · 767 ~ 777 — DX-11): 결재 중 사전 문서만. 결재에 영향 없음 — 저장하면 이력에 붙고 처리 이력 탭 · 입력 칸 포커스 */
+function CommentForm({ d, me }: { d: ApprovalDetail; me: Me }) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const ref = useRef<HTMLInputElement>(null);
+  const [txt, setTxt] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const text = txt.trim();
+    if (!text) return void ref.current?.focus();
+    if (busy) return;
+    setBusy(true);
+    const r = await api.call('approvalsComment', { path: { id: d.id }, body: { text } });
+    setBusy(false);
+    if (!r.ok) return void toast(r.error.message, 'danger');
+    qc.setQueryData<ApprovalDetail>(apprKeys.doc(me.id, d.id), (o) => (o ? { ...o, history: [...o.history, r.data] } : o));
+    setTxt('');
+    toast('의견을 남겼습니다. 처리 이력에 보이며 결재에는 영향이 없습니다', 'success');
+    ref.current?.focus();
+  };
+  return (
+    <form className="u-flex u-gap-8 u-mt-12" id="cm-f" autoComplete="off" onSubmit={(e) => void submit(e)}>
+      <input ref={ref} className="input u-flex-1" id="cm-in" maxLength={200} placeholder="의견 (결재에는 영향 없음 · 신청자에게 알림)" aria-label="의견" value={txt} onChange={(e) => setTxt(e.target.value)} />
+      <button className="btn sm" type="submit">
+        의견 남기기
+      </button>
+    </form>
+  );
+}
+
+function HistTable({ rows }: { rows: ApprovalDetail['history'] }) {
   return (
     <table className="tbl">
       <tbody>
@@ -589,7 +631,7 @@ function History({ d }: { d: ApprovalDetail }) {
  */
 function useAreaEdit(d: ApprovalDetail | null | undefined, me: Me, today: string): boolean {
   const api = useApi();
-  const areaId = d && d.type === 'dict' && d.step === 'done' && d.area && canNow(me, 'model.edit', today) ? d.area : null;
+  const areaId = d && d.type === 'dict' && d.step === 'done' && d.area && d.req === me.id && canNow(me, 'model.edit', today) ? d.area : null;
   const q = useQuery({
     queryKey: ['approvals', 'area', me.id, areaId ?? ''],
     enabled: !!areaId,
@@ -799,7 +841,7 @@ export function DocPanel(p: DocPanelProps) {
       </div>
       <div className="rp-body">
         {d.type === 'dict' && d.step === 'done' && d.area && areaEdit && (
-          // 업무 영역에서 낸 용어 신청이 끝남 — 다음 할 일(목업 nextStepHtml 679 ~ 681줄, BH-approvals-163)
+          // 업무 영역에서 낸 용어 신청이 끝남 — 신청자 본인에게만 다음 할 일(목업 nextStepHtml 679 ~ 681줄 · 722줄 d.req === ME.id, BH-approvals-163)
           <div className="banner success u-mb-12">
             <Icon name="check" />
             <div className="grow">승인된 용어를 모델에 반영하세요.</div>
@@ -848,7 +890,7 @@ export function DocPanel(p: DocPanelProps) {
               goKey={goKey}
             />
           )}
-          {tab === 'check' && (info ? <ModelChecksTab d={d} /> : <Checks
+          {tab === 'check' && (info ? <ModelChecksTab d={d} info={info} /> : <Checks
                 d={d}
                 marks={m}
                 ck={ck}
@@ -859,7 +901,7 @@ export function DocPanel(p: DocPanelProps) {
                 }}
               />)}
           {tab === 'impact' && hasImpact(d) && <ImpactTab d={d} />}
-          {tab === 'hist' && <History d={d} />}
+          {tab === 'hist' && <History d={d} me={p.me} />}
         </div>
       </div>
       <div className="rp-foot">
