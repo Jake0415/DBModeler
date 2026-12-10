@@ -39,6 +39,7 @@ import {
   type HistoryFilters,
   type Per,
 } from './historyRules';
+import { DictTabs } from '../../shell/PageGuide';
 
 export const HISTORY_WHAT = '표준 사전 변경 내역';
 
@@ -270,6 +271,8 @@ export function DictHistoryPage() {
       <div className="page-header">
         <h1>표준 사전 변경 내역</h1>
       </div>
+      {/* 사전 화면 탭 줄 + 화면 안내(BH-_shell-053 · 056) */}
+      <DictTabs />
       <div className="toolbar">
         <div className="search" style={{ flexBasis: 260 }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">

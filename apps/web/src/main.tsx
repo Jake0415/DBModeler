@@ -10,8 +10,13 @@ import { apiCheckpointPort } from './pages/model/history/apiCheckpointPort';
 import { installCheckpointPort } from './pages/model/history/checkpointPort';
 import './styles/tokens.css';
 import './styles/neodb.css';
+import { applyDensity, applyTheme, readDensity, readTheme } from './shell/prefs';
 import './styles/shell.css';
 import './styles/pages.css';
+
+// 저장한 테마 · 표 밀도는 첫 그림 전에(로그인 · 오류 화면 포함 — BH-_shell-042 · 077). 셸은 바뀔 때 따라간다(PrefsApply)
+applyTheme(readTheme());
+applyDensity(readDensity());
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
 // 쓰기 요청에 화면이 아는 계정 id(나 캐시 — 요청마다 읽음)를 붙이고, 409 SESSION_ACTOR_MISMATCH를 셸에 알린다(F-721 · T-P3-003)

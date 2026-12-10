@@ -29,7 +29,8 @@ export function useHashTab(tabs: readonly TabDef[], alias: Readonly<Record<strin
 const tabId = (scope: string, id: string) => `${scope}-tab-${id}`;
 const paneId = (scope: string, id: string) => `${scope}-pane-${id}`;
 
-export function TabList({ scope, label, tabs, current, onSelect }: { scope: string; label: string; tabs: readonly TabDef[]; current: string; onSelect: (id: string) => void }) {
+/** end = 탭 줄 오른쪽 끝에 붙일 것(화면 안내 단추 — BH-_shell-053) */
+export function TabList({ scope, label, tabs, current, onSelect, end }: { scope: string; label: string; tabs: readonly TabDef[]; current: string; onSelect: (id: string) => void; end?: ReactNode }) {
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
   const onKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
     const n = tabs.length;
@@ -64,6 +65,7 @@ export function TabList({ scope, label, tabs, current, onSelect }: { scope: stri
           </button>
         );
       })}
+      {end}
     </div>
   );
 }

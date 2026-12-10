@@ -22,6 +22,7 @@ import { codeValueRows } from '../dictionary/detail';
 import { FIRST_PAGE, PAGE_LIMIT, nextParam, searchQuery, type PageParam } from '../dictionary/cond';
 import { ListError, failText, retryNextPage } from '../dictionary/fail';
 import { editionLabel, headBadge, histRows, prevEdition, readStd, writeStd, type StdTab } from './edition';
+import { DictTabs } from '../../shell/PageGuide';
 
 export const STD_WHAT = '공통표준 · 행정표준코드';
 const COLS = 7;
@@ -237,6 +238,8 @@ export function StdCommonPage() {
           </Link>
         </div>
       </div>
+      {/* 사전 화면 탭 줄 + 화면 안내(BH-_shell-053 · 056) */}
+      <DictTabs />
       <div className="pad u-pb-0 sc-top">
         <div className="card ed-card u-mb-12" id="ed-card" aria-label="현재 적용 판">
           {cur ? (

@@ -36,6 +36,7 @@ import { SystemTab } from './system/SystemTab';
 import { SysDrafts } from './system/sysDrafts';
 import { OrgTab } from './org/OrgTab';
 import type { OrgDraft, OrgSync } from './org/orgRules';
+import { usePageGuide } from '../../shell/PageGuide';
 
 const USERS_TAB: TabDef = { id: 'users', label: '사용자 · 역할' };
 /** 시스템 탭(SC-41, T-P2-405) — settings 권한일 때 */
@@ -405,6 +406,7 @@ export function SettingsPage() {
   const hashTab = Object.prototype.hasOwnProperty.call(HASH_ALIAS, h) ? HASH_ALIAS[h]! : h;
   const qTab = sp.get('tab');
   const tab = !tabs.some((t) => t.id === hashTab) && qTab && tabs.some((t) => t.id === qTab) ? qTab : tab0;
+  const guide = usePageGuide('settings.html', tab);
   return (
     <>
       <div className="page-header u-nb">
@@ -412,7 +414,8 @@ export function SettingsPage() {
       </div>
       {tabs.length > 0 && (
         <>
-          <TabList scope="st" label="설정" tabs={tabs} current={tab} onSelect={setTab} />
+          <TabList scope="st" label="설정" tabs={tabs} current={tab} onSelect={setTab} end={guide?.button} />
+          {guide?.panel}
           <TabPanel scope="st" id={tab} className="st-pane">
             {tab === 'users' && <UsersTab vault={vault} leave={leave} />}
             {tab === 'sys' && <SystemTab drafts={sysDrafts} />}

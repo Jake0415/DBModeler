@@ -103,7 +103,8 @@ describe('경로 진입 가드(F-190) — 권한 없으면 화면 · 목록 요�
     await screen.findByText('시험 DA');
     // 셸 밖 이 화면의 버튼 = 종류 칩뿐(머리 · 표에 조작 없음, 칩 ‘영구 삭제’는 거르기)
     const names = (sel: string) => [...document.querySelectorAll(`${sel} button`)].map((b) => b.textContent);
-    expect(names('.page-header')).toEqual([]);
+    // 머리의 단추는 화면 안내뿐(목업 app.js 2832줄 — 감사 로그는 머리 끝에 [화면 안내], BH-_shell-053) — 고치기 · 지우기 조작 없음
+    expect(names('.page-header')).toEqual(['화면 안내']);
     expect(names('#ab')).toEqual([]);
     expect(names('.toolbar')).toEqual(['전체', '자기 승인', '영구 삭제', '결재', '역할·권한', '설정']);
   });

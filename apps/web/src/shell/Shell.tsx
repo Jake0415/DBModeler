@@ -3,6 +3,7 @@
  * 상단 바 48(그리드 첫 줄 전체) · 왼쪽 모델 트리(홈 · 시스템 · 모델 화면만, 1920 = 380px · 1600~1919 = 280px · 접으면 56px) · 본문(#content).
  * 트리 접힘: 저장된 사용자 선택이 우선, 없으면 defaultTreeMin(홈 = model.edit 없으면 접힘 · 모델 화면 = 1920보다 좁으면 접힘).
  * 토스트 자리(#toasts)는 #app 안 하나 — 화면은 useToast()로 띄운다(목업 app.js 3512줄).
+ * 셸 창(단축키 · 제품 정보 · 전체 검색 — ShellDialogs) · 전역 단축키 · 다른 탭 알림 · 테마/밀도 · 돌아가기 배너(ShellWatch) — T-P3-705.
  */
 import { useMemo, useState, type ReactNode } from 'react';
 import { Outlet, useLocation } from 'react-router';
@@ -14,6 +15,8 @@ import { OpenedSystemContext } from './openedSystem';
 import { FlashFromNav, ToastProvider, Toasts } from './Toast';
 import { ActorMismatchWatch } from '../session/ActorMismatchWatch';
 import { TopBar } from './TopBar';
+import { ShellDialogsProvider } from './ShellDialogs';
+import { CrossTabWatch, GlobalKeys, PrefsApply, ReturnBanner } from './ShellWatch';
 import { defaultTreeMin, useTreeMin, viewportWidth } from './treeMin';
 
 /** children = 경로 밖에서 셸 안에 그릴 내용(오류 화면). 없으면 경로(Outlet) */
@@ -35,18 +38,24 @@ export function Shell({ children }: { children?: ReactNode } = {}) {
   const cls = ['ready', showTree ? (min ? 'treemin' : '') : 'notree'].filter(Boolean).join(' ');
   return (
     <ToastProvider>
+      <ShellDialogsProvider>
       <OpenedSystemContext.Provider value={setOpenedSys}>
       <div id="app" className={cls}>
         <TopBar family={screen?.family} pathname={pathname} />
         {showTree && <ModelTree min={min} onToggle={() => setMin(!min)} pathname={pathname} curSys={openedSys} />}
         <main id="content" className="page">
+          <ReturnBanner />
           {children ?? <Outlet />}
         </main>
         <Toasts />
         <FlashFromNav />
         <ActorMismatchWatch />
+        <GlobalKeys />
+        <CrossTabWatch />
+        <PrefsApply />
       </div>
       </OpenedSystemContext.Provider>
+      </ShellDialogsProvider>
     </ToastProvider>
   );
 }

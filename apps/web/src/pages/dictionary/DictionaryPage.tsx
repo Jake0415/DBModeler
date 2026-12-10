@@ -40,6 +40,7 @@ import { DimButton, ReadOnlyBasket, REQ_PARAM, RequestPanel, type FormKind, type
 import { SameDialog } from './request/SameDialog';
 import { isBareSel, pendingDoc, useResolveSel } from './request/sel';
 import { useVirtualRows } from './virtual';
+import { DictTabs } from '../../shell/PageGuide';
 
 /** 경로 가드 403의 need · what — dict.view는 역할 *(모든 역할) */
 export const DICT_NEED = '모든 역할';
@@ -152,6 +153,8 @@ export function DictionaryPage() {
   const [fullPick, setFullPick] = useState<{ sig: string; keys: ReadonlySet<string> } | null>(null);
   // 같은 값 일괄 변경 — 고른 항목 + 상세(바꿀 칸 · 지금 값은 상세 기준, BH-dictionary-069). null = 닫힘
   const [same, setSame] = useState<Array<{ it: DictSearchItem; d: DictItemDetail }> | null>(null);
+  // 표 행 Tab 멈춤은 하나(목업 L-11 rove — BH-_shell-074): 초점을 받은 행 → 선택한 행 → 첫 행
+  const [focusK, setFocusK] = useState<string | null>(null);
   const { resolved } = useResolveSel(sel);
   // F-308: ?sel={ID} 단독 — 종류를 찾으면 ‘{종류}/{id}’로 바꿔 연다. 못 찾거나 꼴이 틀리면 ‘찾을 수 없거나 볼 권한이 없습니다’(BH-dictionary-060)
   useEffect(() => {
@@ -361,6 +364,8 @@ export function DictionaryPage() {
   const refetching = list.isPlaceholderData;
   // T-P2-103d: 결과 표는 창 가상화 — 보이는 행 + 위아래 여유분만 그린다
   const vr = useVirtualRows(rows.length, scrollRef, rowsRef, (i) => (rows[i] ? selOf(rows[i]) : undefined));
+  const keysNow = rows.map(selOf);
+  const tabStop = focusK && keysNow.includes(focusK) ? focusK : sel && keysNow.includes(sel) ? sel : keysNow[0];
   // ?sel로 연(또는 고른) 항목을 받은 행에서 처음 찾았을 때 한 번 보이도록 스크롤 — 뒤 쪽에서 들어와도 찾은 그때(TP2103d-03). 찾은 뒤에는 다시 끌어오지 않는다
   const revealed = useRef<string | null>(null);
   useEffect(() => {
@@ -765,7 +770,7 @@ export function DictionaryPage() {
           const uv = useView(it);
           const k = selOf(it);
           return (
-            <tr key={k} className={sel === k ? 'click sel' : 'click'} data-id={k} aria-rowindex={i + 2} tabIndex={0} aria-selected={sel === k} onClick={() => open(it)} onKeyDown={(e) => onRowKey(e, it, i)}>
+            <tr key={k} className={sel === k ? 'click sel' : 'click'} data-id={k} aria-rowindex={i + 2} tabIndex={k === tabStop ? 0 : -1} aria-selected={sel === k} onFocus={(e) => e.target === e.currentTarget && setFocusK(k)} onClick={() => open(it)} onKeyDown={(e) => onRowKey(e, it, i)}>
               {canRequest ? (
                 <td className="ck" onClick={(e) => e.stopPropagation()}>
                   <input
@@ -855,6 +860,8 @@ export function DictionaryPage() {
           </div>
         ) : null}
       </div>
+      {/* 사전 화면 탭 줄 + 화면 안내(BH-_shell-053 · 056) */}
+      <DictTabs />
       {orgEmpty && cur ? (
         <div className="pad u-pb-0">
           <div className="banner info">

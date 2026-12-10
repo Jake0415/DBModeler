@@ -13,6 +13,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { createApiClient, type ApiClient, type Me } from '@neodb/api-client';
 import { ACTOR_MISMATCH_CODE } from '@neodb/domain';
 import { applyIdentity, ME_QUERY_KEY, switchIdentity } from './sessionIdentity';
+import { watchStateFetch } from '../shell/crossTab';
 
 type Source = () => string | null;
 
@@ -80,7 +81,8 @@ export function watchActorFetch(fetchFn: typeof fetch = (...a) => globalThis.fet
  */
 export function createAppApi(qc: QueryClient, fetchFn?: typeof fetch): ApiClient {
   source = actorSource(qc);
-  return createApiClient({ actor: source, fetch: watchActorFetch(fetchFn) });
+  // 성공한 상태 쓰기는 같은 브라우저의 다른 탭에 알린다(BH-_shell-063 — shell/crossTab)
+  return createApiClient({ actor: source, fetch: watchActorFetch(watchStateFetch(fetchFn ?? ((...a) => globalThis.fetch(...a)))) });
 }
 
 export type ActorRecheck = { kind: 'changed'; me: Me } | { kind: 'same' } | { kind: 'failed' };
