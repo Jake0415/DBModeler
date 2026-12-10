@@ -124,7 +124,9 @@ describe('T-P2-G6F18 5 — 편집자 없는 시스템에 영역 만들기(Area.n
     const d = S.properties!.noEditor!.description ?? '';
     expect(d).toContain('system.html 141');
     expect(d).toContain('areasCreate');
-    expect(cat.components.schemas.System!.properties!.editorCount).toBeUndefined();
+    // T-P3-011 · 014a — 시스템 응답에는 수만 싣는다(필수 칸 — 사람 이름 · id 없음)
+    expect(cat.components.schemas.System!.properties!.editorCount!.type).toBe('integer');
+    expect(optional(cat.components.schemas.System!, 'editorCount')).toBe(false);
   });
 });
 

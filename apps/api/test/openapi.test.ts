@@ -72,6 +72,9 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/areas/{areaId}/versions/{ver}/checkpoints modelCheckpointsList',
       'GET /api/v1/areas/{areaId}/versions/{ver}/checkpoints/{cpId} modelCheckpointGet',
       'GET /api/v1/areas/{areaId}/versions/{ver}/checkpoints/{cpId}/changes modelCheckpointChanges',
+      'GET /api/v1/areas/{areaId}/versions/{ver}/dict-links modelVersionsGetDictLinks',
+      'GET /api/v1/areas/{areaId}/versions/{ver}/people modelVersionsListPeople',
+      'GET /api/v1/areas/{areaId}/versions/{ver}/phys-basis modelVersionsGetPhysBasis',
       'GET /api/v1/areas/{areaId}/versions/{ver}/snapshot modelVersionsGetSnapshot',
       'GET /api/v1/areas/{areaId}/versions/{ver}/std-align stdAlignList',
       'GET /api/v1/audit/events auditLogListEvents',
@@ -95,6 +98,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/model-imports/{id}/plan modelImportsGetPlan',
       'GET /api/v1/notifications notifyList',
       'GET /api/v1/notify-prefs notifyGetPrefs',
+      'GET /api/v1/search searchGlobal',
       'GET /api/v1/systems catalogListSystems',
       'GET /api/v1/systems/{code} catalogGetSystem',
       'GET /api/v1/systems/{code}/areas areasList',
@@ -116,10 +120,12 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/areas/{areaId}/exports exportsCreate',
       'POST /api/v1/areas/{areaId}/versions/{ver}/checkpoints/{cpId}/restore modelCheckpointRestore',
       'POST /api/v1/areas/{areaId}/versions/{ver}/next modelVersionsStartNext',
+      'POST /api/v1/areas/{areaId}/versions/{ver}/phys-basis modelVersionsReflectPhys',
       'POST /api/v1/areas/{areaId}/versions/{ver}/std-align/apply stdAlignApply',
       'POST /api/v1/areas/{areaId}/versions/{ver}/std-align/judge stdAlignJudgeNames',
       'POST /api/v1/areas/{areaId}/versions/{ver}/std-align/preview stdAlignPreview',
       'POST /api/v1/areas/{areaId}/versions/{ver}/submit modelVersionsSubmit',
+      'POST /api/v1/areas/{areaId}/versions/{ver}/trash/purge modelVersionsPurgeTrash',
       'POST /api/v1/audit/client-events auditClientEvent',
       'POST /api/v1/auth/login authLogin',
       'POST /api/v1/auth/logout authLogout',
@@ -242,7 +248,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(97);
+    expect(routes.filter((r) => !r.excluded).length).toBe(103);
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -330,6 +336,12 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'GET /api/v1/approvals/{docId}/snapshot/items': 'model.view',
       'POST /api/v1/areas/{areaId}/versions/{ver}/next': 'model.edit',
       'PUT /api/v1/areas/{areaId}/versions/{ver}/work': 'model.edit',
+      'POST /api/v1/areas/{areaId}/versions/{ver}/trash/purge': 'model.edit',
+      'GET /api/v1/areas/{areaId}/versions/{ver}/phys-basis': 'model.view',
+      'POST /api/v1/areas/{areaId}/versions/{ver}/phys-basis': 'model.edit',
+      'GET /api/v1/areas/{areaId}/versions/{ver}/dict-links': 'model.view',
+      'GET /api/v1/areas/{areaId}/versions/{ver}/people': 'model.view',
+      'GET /api/v1/search': 'model.view',
       'GET /api/v1/areas/{areaId}/cc-candidates': 'model.submit',
       'GET /api/v1/areas/{areaId}/versions/{ver}/checkpoints': 'model.view',
       'GET /api/v1/areas/{areaId}/versions/{ver}/checkpoints/{cpId}': 'model.view',
@@ -440,7 +452,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(97);
+      expect(await writeOpenApiDocument(file)).toBe(103);
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

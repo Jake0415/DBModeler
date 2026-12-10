@@ -136,6 +136,14 @@ export type IdempotencyReplayFn = (c: { actor: Actor; moduleRef: ModuleRef; body
 export const IDEMPOTENCY_REPLAY = 'neodb:idempotencyReplay';
 export const IdempotencyReplay = (fn: IdempotencyReplayFn) => SetMetadata(IDEMPOTENCY_REPLAY, fn);
 
+/**
+ * 지문에 넣을 본문 — 순서가 뜻이 없는 목록을 정렬하는 등 ‘같은 본문’을 계약대로 맞출 때만 등록한다(T-P3-014a 완전히 지우기 — 항목 키 순서 무관).
+ * 지문 계산에만 쓰고 핸들러가 받는 본문은 그대로다.
+ */
+export type IdempotencyBodyFn = (body: unknown) => unknown;
+export const IDEMPOTENCY_BODY = 'neodb:idempotencyBody';
+export const IdempotencyBody = (fn: IdempotencyBodyFn) => SetMetadata(IDEMPOTENCY_BODY, fn);
+
 /** 다시 줄 응답 머리 — 생성 응답이 다는 것만 */
 const REPLAY_HEADERS = ['location', 'etag'] as const;
 
@@ -175,7 +183,8 @@ export class IdempotencyInterceptor implements NestInterceptor {
 
     const scope: KeyScope = { userId: actor.id, operationId: operationIdOf(ctx.getClass().name, handler.name), key: raw };
     const q = req.url.indexOf('?');
-    const fingerprint = requestFingerprint({ method: req.method, path: q < 0 ? req.url : req.url.slice(0, q), query: q < 0 ? '' : req.url.slice(q + 1), body: req.body });
+    const bodyOf = this.reflector.get<IdempotencyBodyFn | undefined>(IDEMPOTENCY_BODY, handler as never);
+    const fingerprint = requestFingerprint({ method: req.method, path: q < 0 ? req.url : req.url.slice(0, q), query: q < 0 ? '' : req.url.slice(q + 1), body: bodyOf ? bodyOf(req.body) : req.body });
     const scopeCheck = idempotencyScopeCheck(this.reflector, handler);
     const cfg = { ...this.cfg, staleMs: effectiveStaleMs(this.cfg.staleMs) }; // 시험이 인스턴스 값을 바꿔도 하한 적용
 

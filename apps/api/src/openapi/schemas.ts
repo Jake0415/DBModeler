@@ -9,6 +9,8 @@ import { MODEL_IMPORTS_SCHEMAS } from '../model-imports/model-imports-contract.j
 import { DICT_BATCH_SCHEMAS } from '../dict-batch/dict-batch-contract.js';
 import { OUTPUTS_SCHEMAS } from '../outputs/outputs-contract.js';
 import { MODEL_VERSIONS_SCHEMAS } from '../model-versions/model-versions-contract.js';
+import { MODEL_P3_SCHEMAS } from '../model-versions/model-p3-contract.js';
+import { SEARCH_SCHEMAS } from '../search/search-contract.js';
 import { MODEL_WORK_SCHEMAS } from '../model-versions/model-work-contract.js';
 import { STD_ALIGN_SCHEMAS } from '../std-align/std-align-contract.js';
 import { MODEL_CHECKPOINTS_SCHEMAS } from '../model-checkpoints/model-checkpoints-contract.js';
@@ -236,6 +238,10 @@ export const SCHEMAS = {
   ...CLIENT_AUDIT_SCHEMAS,
   // ---- 알림 · SSE · 결재 집계(T-P3-702) — 계약 조각 notify.openapi.json 그대로
   ...NOTIFY_SCHEMAS,
+  // ---- 완전히 지우기 · 물리 기준 · 사전 연결 · 사람 이름(T-P3-014a) — 계약 조각 model-p3.openapi.json 그대로(x-adds-to 칸은 가리킨 조각 사본에 옮김)
+  ...MODEL_P3_SCHEMAS,
+  // ---- 전체 검색(T-P3-014a) — 계약 조각 search.openapi.json 그대로
+  ...SEARCH_SCHEMAS,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMAS;

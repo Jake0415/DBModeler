@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm';
 import { insertAudit, schema, workOfRow, type DbTx, type WorkRow } from '@neodb/db';
 import { ROLE_NAME, type Actor, type ModelerCandidateList, type AuditValues, type Dbms, type LogicalType, type ModelVersionState, type NamingTemplate, type Role, type TypeMap, type WorkReviewStep, type WorkState } from '@neodb/domain';
-import { canUser, defaultTypeMap, defaultTypeRules, denyCodeOf, lookupDenyCode, namingPreview, permOf, typeFits, typeRulesError, visibleSystems, type NamingSample, type PermId, type RulesCtx } from '@neodb/rules';
+import { canUser, defaultTypeMap, defaultTypeRules, denyCodeOf, lookupDenyCode, namingPreview, permOf, systemEditorCount, typeFits, typeRulesError, visibleSystems, type NamingSample, type PermId, type RulesCtx } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
@@ -24,6 +24,8 @@ const U = schema.users, UR = schema.userRoles, US = schema.userSystems;
 export interface SystemDto {
   code: string; name: string; description: string; dbms: Dbms; dbmsVersion: string; schema: string;
   naming: NamingTemplate; namingRef: { id: string; ver: number }; finalModel: boolean; rev: number;
+  /** 이 시스템을 편집할 수 있는 활성 계정 수(F-728 · BH-system-014) — 지금 DB의 계정으로 @neodb/rules systemEditorCount */
+  editorCount: number;
 }
 /** work = 작성 상태 기록(없으면 null — 계약 조각 model-work WorkVersionFields) */
 export interface ModelVersionDto { ver: number; state: ModelVersionState; baseVer: number | null; rev: number; work: WorkState | null }
@@ -47,9 +49,9 @@ const SYS_COLS = {
   table: NT.tablePattern, pk: NT.pkPattern, fk: NT.fkPattern, index: NT.indexPattern,
 };
 type SysRow = { code: string; name: string; description: string; dbms: Dbms; dbmsVersion: string; schemaName: string; finalModel: boolean; rev: number; tid: string; tver: number; table: string; pk: string; fk: string; index: string };
-const toSystem = (r: SysRow): SystemDto => ({
+const toSystem = (r: SysRow, editorCount: number): SystemDto => ({
   code: r.code, name: r.name, description: r.description, dbms: r.dbms, dbmsVersion: r.dbmsVersion, schema: r.schemaName,
-  naming: { table: r.table, pk: r.pk, fk: r.fk, index: r.index }, namingRef: { id: r.tid, ver: r.tver }, finalModel: r.finalModel, rev: r.rev,
+  naming: { table: r.table, pk: r.pk, fk: r.fk, index: r.index }, namingRef: { id: r.tid, ver: r.tver }, finalModel: r.finalModel, rev: r.rev, editorCount,
 });
 
 /** 영역의 현재 버전 — 확정 안 된 버전, 없으면 마지막 확정 버전(조각 areasGet) */
@@ -86,13 +88,13 @@ function uniqueViolation(e: unknown): string | null {
 
 /** 실행자 · 담당 후보를 DB에서(사용자 · 역할 · 담당 시스템 한 문장 — session.service actorOf와 같은 모양) */
 /**
- * 이 시스템을 편집할 수 있는 활성 계정이 하나도 없나(BH-system-014 · 목업 system.html 141 ma-go) — 지금 DB의 계정마다 @neodb/rules canUser(model.edit, { system }):
- * 사용 중지 · 기한 지남은 canUser가 거른다. 영역 담당 범위(biz 할당)와 상관없이 시스템 범위로 본다(계약 catalog Area.noEditor).
+ * 시스템 → 편집할 수 있는 활성 계정 수(BH-system-014 · 목업 system.html 141 ma-go) — 지금 DB의 계정마다 @neodb/rules systemEditorCount(canUser(model.edit, { system })):
+ * 사용 중지 · 기한 지남은 canUser가 거른다. 영역 담당 범위(biz 할당)와 상관없이 시스템 범위로 본다(계약 catalog System.editorCount · Area.noEditor). 계정은 한 번만 읽는다.
  */
-async function noEditorOf(db: Db | DbTx, system: string): Promise<boolean> {
+async function editorCounter(db: Db | DbTx): Promise<(system: string) => number> {
   const { ctx, users } = await loadRulesCtx(db);
-  for (const u of users.values()) if (canUser(ctx, u, 'model.edit', { system })) return false;
-  return true;
+  const all = [...users.values()];
+  return (system) => systemEditorCount(ctx, all, system);
 }
 
 async function loadActor(db: Db | DbTx, id: string): Promise<(Actor & { sessRev: number }) | null> {
@@ -209,7 +211,7 @@ export class CatalogService {
   private async findSystem(db: Db | DbTx, code: string): Promise<SystemDto> {
     const [r] = await this.sysQuery(db).where(and(eq(SYS.code, code), isNull(SYS.deletedAt)));
     if (!r) throw notFound();
-    return toSystem(r as SysRow);
+    return toSystem(r as SysRow, (await editorCounter(db))(code));
   }
 
   /**
@@ -220,7 +222,8 @@ export class CatalogService {
     const d = denyCodeOf(this.ctx(), actor, 'model.view');
     if (d) throw this.deny(d, '시스템 조회', 'model.view');
     const q = parseListQuery(raw);
-    const rows = (await this.sysQuery(this.db).where(isNull(SYS.deletedAt)).orderBy(asc(SYS.name), asc(SYS.code))).map((r) => toSystem(r as SysRow));
+    const editors = await editorCounter(this.db);
+    const rows = (await this.sysQuery(this.db).where(isNull(SYS.deletedAt)).orderBy(asc(SYS.name), asc(SYS.code))).map((r) => toSystem(r as SysRow, editors(r.code)));
     const vis = new Set(visibleSystems(this.ctx(), actor, 'model.view', rows.map((r) => r.code)));
     const mine = new Set(actor.systems);
     const sorted = rows.filter((r) => vis.has(r.code)).sort((a, b) => Number(mine.has(b.code)) - Number(mine.has(a.code)) || byName(a, b) || (a.code < b.code ? -1 : 1));
@@ -439,7 +442,7 @@ export class CatalogService {
         before: null, after: { name: p.name, description: p.description, owner: p.owner },
       }, '만들');
       const made = await this.findArea(tx, actor, row!.id);
-      return { ...made, noEditor: await noEditorOf(tx, code) };
+      return { ...made, noEditor: (await editorCounter(tx))(code) === 0 };
     }, () => fail('CONFLICT_DUPLICATE', { label: '업무 영역 이름' }, { field: 'name' }));
   }
 
