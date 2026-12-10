@@ -105,6 +105,6 @@ describe('[MD-52][R-14] std-align 계약 조각 ↔ 앱 OpenAPI 문서', () => {
     }
     const at = (opId: string, st: string) => errContent(got(OPS.find((o) => o.op.operationId === opId)!)!)[st];
     expect(at('stdAlignApply', '409')).toEqual({ $ref: '#/components/schemas/StdAlignApplyConflict' });
-    expect(at('stdAlignPreview', '409')).toEqual({ $ref: '#/components/schemas/StdAlignStateConflict' });
+    expect(at('stdAlignPreview', '409')).toEqual({ $ref: '#/components/schemas/StdAlignPreviewConflict' }); // 상태 충돌 · 행위자 확인 거절(F-721) oneOf
   });
 });

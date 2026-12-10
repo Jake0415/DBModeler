@@ -1,9 +1,10 @@
 import { type CanActivate, type ExecutionContext, Injectable, createParamDecorator } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { FastifyRequest } from 'fastify';
-import { ERRORS, ROLE_NAME, type Actor } from '@neodb/domain';
+import { ERRORS, ROLE_NAME, type Actor, type ActorMismatchDetail } from '@neodb/domain';
 import { canUser, permOf, type RulesCtx } from '@neodb/rules';
 import { AppError, fail } from '../common/errors.js';
+import { actorRejectReason } from './actor-check.js';
 import { permIdsOf, readPermMeta } from './perm-meta.js';
 import { SESSION_COOKIE, SessionService, todayStr, type SessionInfo } from './session.service.js';
 
@@ -29,7 +30,8 @@ export const baseCtx = (): RulesCtx => ({ today: todayStr(), org: { finalDict: t
 
 /**
  * 전역 가드 한 개:
- * 1) 세션 확인(@Public 제외) 2) 쓰기 요청은 같은 출처만(CSRF — 쿠키 세션) 3) 임시 비밀번호 세션은 변경만 4) @Can 권한
+ * 1) 쓰기 요청은 같은 출처만(CSRF — 쿠키 세션) 2) 세션 확인(@Public 제외) 3) 쓰기 요청 행위자 확인(F-721 — 409, 제외: 로그인 · 로그아웃)
+ * 4) 임시 비밀번호 세션은 변경만 5) @Can 권한
  * 거부는 모두 domain 오류 코드(F-138) — 상태(401 · 403)와 허용 · 거부 판정은 그대로다.
  */
 @Injectable()
@@ -50,6 +52,10 @@ export class AppGuard implements CanActivate {
     // 401 셋(판정 ①): 쿠키 없음 AUTH_REQUIRED · 유휴 · 절대 만료 · 행 없음 SESSION_EXPIRED · 회수 · 중지 · 기한 지남 SESSION_REVOKED
     if ('reason' in r) throw fail(r.reason);
     req.session = r.session;
+    // 행위자 확인(F-721 · D-077 · T-P3-002) — 인증 직후 · 변경 전용 세션 · 권한 판정 전: 쓰기 요청의 행위자 헤더 ≠ 세션 계정(또는 없음 · 복수)이면
+    // 쓰기 전에 409. 앞 계정 권한으로 판정되거나 403 이유로 새 계정 권한이 드러나지 않게 먼저 본다. 설정으로 끄지 않는다
+    const actorReason = actorRejectReason(req, r.session.actor.id);
+    if (actorReason) throw fail('SESSION_ACTOR_MISMATCH', undefined, { detail: { reason: actorReason } satisfies ActorMismatchDetail });
     if (req.session.pwChangeOnly && !pwChangeAllowed) throw fail('SESSION_PASSWORD_CHANGE_REQUIRED');
     // '@session' · 표시 없음(undefined)은 세션만 확인한다
     // 권한 id 배열(05 §1-1 OR)은 그중 하나라도 있으면 통과 — 어느 것이 맞는지는 서비스가 대상 상태로 다시 판정(T-P2-202)

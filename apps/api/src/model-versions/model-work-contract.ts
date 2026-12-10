@@ -188,13 +188,16 @@ export const MODEL_WORK_SCHEMAS = {
     }
   },
   "WorkSetConflict": {
-    "description": "409 응답 — rev 다름(WorkStaleConflict) · 잠김(WorkLockedConflict)",
+    "description": "409 응답 — rev 다름(WorkStaleConflict) · 잠김(WorkLockedConflict) · 행위자 확인 거절(SessionActorMismatchError — SESSION_ACTOR_MISMATCH, F-721)",
     "oneOf": [
       {
         "$ref": "#/components/schemas/WorkStaleConflict"
       },
       {
         "$ref": "#/components/schemas/WorkLockedConflict"
+      },
+      {
+        "$ref": "#/components/schemas/SessionActorMismatchError"
       }
     ]
   },

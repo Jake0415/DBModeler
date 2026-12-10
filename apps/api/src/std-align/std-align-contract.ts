@@ -1491,9 +1491,12 @@ export const STD_ALIGN_SCHEMAS = {
       },
       {
         "$ref": "#/components/schemas/StdAlignStateConflict"
+      },
+      {
+        "$ref": "#/components/schemas/SessionActorMismatchError"
       }
     ],
-    "description": "409 — 기준 바뀜 · 멱등 키 충돌 · 상태(결재 중 LOCK_HELD · 확정본 · collab 불가 CONFLICT_STATE · 고정 중 CONFLICT_FROZEN)"
+    "description": "409 — 기준 바뀜 · 멱등 키 충돌 · 상태(결재 중 LOCK_HELD · 확정본 · collab 불가 CONFLICT_STATE · 고정 중 CONFLICT_FROZEN) · 행위자 확인 거절(SessionActorMismatchError — SESSION_ACTOR_MISMATCH, F-721)"
   },
   "StdAlignStateConflict": {
     "type": "object",
@@ -1680,6 +1683,17 @@ export const STD_ALIGN_SCHEMAS = {
         "format": "date-time"
       }
     }
+  },
+  "StdAlignPreviewConflict": {
+    "oneOf": [
+      {
+        "$ref": "#/components/schemas/StdAlignStateConflict"
+      },
+      {
+        "$ref": "#/components/schemas/SessionActorMismatchError"
+      }
+    ],
+    "description": "409 — 상태(결재 중 LOCK_HELD · 확정본 · collab 불가 CONFLICT_STATE · 고정 중 CONFLICT_FROZEN) · 행위자 확인 거절(SessionActorMismatchError — SESSION_ACTOR_MISMATCH, F-721)"
   }
 } as const;
 
