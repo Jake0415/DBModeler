@@ -382,7 +382,7 @@ window.pageInit = function () {
   // F-05: the model after this apply, made the way the model screen applies a hand-off, judged by stdJudge → { todo, noDict, have, rule, req, next }
   // next: 'std' (사전에 있음 남음 → 표준 맞추기) · 'wiz' (사전에 없음 → 용어 자동분석) · 'check' (없음 → 모델 검증)
   function leftAfter(rowsOut, docId, base, ho) { ho = ho || handoff; const m = JSON.parse(JSON.stringify(base || model)), fa = x => { const e = m.E.find(y => y.id === x.e); return e ? e.a.find(a => a.n === x.a || a.orig === x.a) : null; };
-    rowsOut.forEach(x => { if (x.entRow) { const e = m.E.find(y => y.id === x.e); if (e && x.phys) e.p = x.phys; if (e && (String(x.proc).includes('용어 신청') || x.wait)) { e.st = 1; e.reqDoc = String(x.proc).includes('용어 신청') && docId ? docId : x.wait || e.reqDoc; } return; }
+    rowsOut.forEach(x => { if (x.entRow) { const e = m.E.find(y => y.id === x.e); if (e && x.phys) e.p = x.phys; if (e && x.phys && !String(x.proc).includes('용어 신청') && !x.wait) entTermLink(e, x.term);   /* TP3019-03 */ if (e && (String(x.proc).includes('용어 신청') || x.wait)) { e.st = 1; e.reqDoc = String(x.proc).includes('용어 신청') && docId ? docId : x.wait || e.reqDoc; } return; }
       const a = fa(x); if (!a) return; if (x.proc === '예외로 유지') { a.s = 'ex'; return; } if (x.proc === '후보 등록' || x.proc === '선행 승인 대기') { a.cand = 1; return; }
       if (x.term && x.term !== a.n) { a.orig = a.orig || a.n; a.n = x.term; } if (x.phys) a.p = x.phys; if (x.t) a.t = x.t;
       if (x.proc === '용어 적용') a.s = 'ok'; else if (String(x.proc).includes('용어 신청') && docId) { a.s = 'req'; a.reqDoc = docId; } else if (x.wait) { a.s = 'req'; a.reqDoc = x.wait; } });
@@ -449,7 +449,12 @@ window.pageInit = function () {
     const hoOut = { ex: s.hoEx.map(h => { const r = hoRow(h); return r ? Object.assign({}, h, { a: nowName(r) }, r.wb ? { was: wcWasOut(r, '예외로 유지', false, conD(r)) } : {}) : h; }), na: s.hoNa.map(h => { const r = hoRow(h); return r ? Object.assign({}, h, { a: nowName(r) }, r.wb ? { was: wcWasOut(r, '비대상 지정', false, conD(r)) } : {}) : h; }) };
     let docId = null;
     if (s.req.length) {
-      const seenT = new Map(); s.req.forEach(([r]) => { const k = r.pr.term + '|' + r.pr.phys; const at = `${r.ent}.${r.a}`; if (seenT.has(k)) seenT.get(k).from += ` · ${at}`; else seenT.set(k, { k: 'term', name: r.pr.term, abbr: r.pr.phys, dom: r.pr.dom, act: '추가', from: `${LK.model.name} v${VER} · ${at}` }); });
+      // TP3019-R3-01 (D-092 덧붙임 8 · BH-standardize-057): 테이블명 행은 엔터티 용어(k: 'entity') 신청 — 항목에 신청한 엔터티의 식별자(ent = '영역:엔터티 id')를 남긴다(승인 뒤 연결은 이것으로만)
+      // TP3019-R4-01 (BH-standardize-042): 이름 + 약어가 같으면 테이블명 행 · 속성 행도 한 항목(사전 키가 같아 둘로 올리면 승인 반영에서 두 번째가 실패) — 테이블명 행이 하나라도 있으면
+      // 그 항목은 엔터티 용어로 올리고 ent를 보존한다(행 순서와 무관). 합쳐진 속성 행은 예전처럼 이름으로 연결(linkState)
+      const seenT = new Map(); s.req.forEach(([r]) => { const k = r.pr.term + '|' + r.pr.phys; const at = r.entRow ? r.ent : `${r.ent}.${r.a}`, ek = r.entRow ? entReqKey(AREA, { id: r.e }) : null;
+        if (seenT.has(k)) { const o = seenT.get(k); o.from += ` · ${at}`; if (ek) { o.ent = o.ent ? [].concat(o.ent, ek) : ek; if (o.k !== 'entity') Object.assign(o, { k: 'entity', dom: '엔터티 용어' }); } }
+        else seenT.set(k, r.entRow ? { k: 'entity', name: r.pr.term, abbr: r.pr.phys, dom: '엔터티 용어', act: '추가', from: `${LK.model.name} v${VER} · ${at}`, ent: ek } : { k: 'term', name: r.pr.term, abbr: r.pr.phys, dom: r.pr.dom, act: '추가', from: `${LK.model.name} v${VER} · ${at}` }); });
       { const blank = v => !String(v || '').trim() || String(v).trim() === '—'; const empty = [...seenT.values()].filter(i => blank(i.name) || blank(i.abbr) || blank(i.dom));   /* F4-05: ‘—’도 빈 값 */ if (empty.length) { $('mo-apply').classList.remove('open'); toast(`이름 · 약어 · 도메인이 빈 용어 신청 ${empty.length}건이 있어 올리지 않았습니다 — 그 행은 제안값을 채우거나 예외로 두세요`, 'danger'); return; } }   // F4-05: 빈 신청은 저장 전에 막음
       const items = [...seenT.values()];   // U-13: the same term (name + abbreviation) once — its places joined
       const res = createDoc({ type: 'dict', kind: 'std', area: AREA, ver: VER, title: `표준 맞추기 용어 신청 ${items.length}건 (${LK.model.name})`, n: items.length, reason: $('ap-why').value.trim(), cc: [], items, key: `std:${AREA}:v${VER}:${items.map(i => i.name).join(',')}` });
@@ -481,7 +486,12 @@ window.pageInit = function () {
           const out = list.map(r => Object.assign(idOf(r, '용어 적용', true, dif.get(r)), { a: !r.entRow && dif.get(r) && dif.get(r).name ? dif.get(r).name : r.a, proc: '용어 적용', entRow: !!r.entRow })), kept = D.length - list.length;
           const cp = wcCheckpoint(`승인된 용어 반영 직전 · ${out.length}건`);
           try { sessionStorage.setItem('dbm-apply', JSON.stringify({ area: AREA, ver: VER, rev: ((late ? wcLatest() : m) || {}).rev || 0, rows: out, ex: [], na: [], doc: null, req: 0, cand: 0, left: leftAfter(out, null, m, { ex: [], na: [] }), review: { kept, confirmed: list.filter(r => dif.get(r)).length } })); } catch (e) {}
-          if (typeof window.flash === 'function') flash(`승인된 용어 — 적용 ${out.length}건 · 재검토로 남김 ${kept}건${cp ? ' · 적용 직전 시점을 작업본 기록에 남겼습니다' : ''}`, kept ? 'info' : 'success', kept ? { label: '표준 맞추기 다시 열기', href: `standardize.html?area=${encodeURIComponent(AREA)}` } : null);
+          // TP3019-R3-01 (BH-standardize-057): 테이블명 행은 모델 화면이 같은 정리 함수(entReqSettle — 신청 항목의 ent · termId로만)로 연결한다 — 연결되지 않아 신청 표시가 남는 행은 적용 건수에서 뺀다
+          const src = (late ? wcLatest() : m) || model, held = list.filter(r => { if (!r.entRow) return false; const e = (src.E || []).find(y => y && y.id === r.e); if (!e) return true;
+            // TP3019-R4-02 (BH-standardize-057): 모델에서 실제 연결이 끝난 행만 센다 — 신청 표시가 없으면(실행 취소 등) 이미 승인 용어 id(신청 항목의 termId)에 연결된 경우만 적용
+            if (!e.reqDoc) { const e0 = (model.E || []).find(y => y && y.id === r.e), d0 = e0 && e0.reqDoc ? getDocs().find(x => x.id === e0.reqDoc) : null, t0 = d0 ? entTermOfDoc(e0, d0, AREA) : null; return !(t0 && e.term === t0.id); }
+            let st = null; try { st = entReqSettle(JSON.parse(JSON.stringify(e)), AREA); } catch (er) { st = null; } return st !== 'done'; }).length;
+          if (typeof window.flash === 'function') flash(`승인된 용어 — 적용 ${out.length - held}건${held ? ` · 승인 용어를 확정하지 못해 신청 표시로 남김 ${held}건` : ''} · 재검토로 남김 ${kept}건${cp ? ' · 적용 직전 시점을 작업본 기록에 남겼습니다' : ''}`, kept || held ? 'info' : 'success', kept ?{ label: '표준 맞추기 다시 열기', href: `standardize.html?area=${encodeURIComponent(AREA)}` } : null);
           go(backUrl); };
         if (!chg.length) { send(D); return; }
         const what = chg.slice(0, 3).map(r => `${r.ent}${r.entRow ? '' : '.' + r.a}(${dif.get(r).gone ? dif.get(r).why : dif.get(r).d.map(x => x.l).join(' · ') + ' 바뀜'})`).join(', ') + (chg.length > 3 ? ` 외 ${chg.length - 3}건` : '');

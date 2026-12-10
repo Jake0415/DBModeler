@@ -240,8 +240,23 @@ window.pageInit = function () {
   };
 
   // ---- business area: seed structure comes from the shared state layer (app.js modelSeed)
-  const AREA = getModels()[q.get('area')] ? q.get('area') : (getAllModels()[q.get('area')] && getAllModels()[q.get('area')].off ? q.get('area') : defArea());
+  /* TP3019-R1-03 · D-084 ① · BH-model-001 (2026-12-10 변경 기록 03-erd-editor): 보관 영역 선택 · 버전 사본(snap) 이동 **전에** 조회 범위를 본다.
+     범위 밖 영역(보관 영역 포함)이나 범위 밖 영역의 버전 사본(?snap=)은 없는 영역과 같게(존재 숨김 F-469) — 첫 허용 영역의 작업본을 열고 한 번 안내한다.
+     주소는 연 영역으로 바꾸고 snap을 뺀다(되돌아가 다시 옮겨 가는 반복 이동 없음)
+     TP3019-R2-02 (BH-model-001 · 005 — 2026-12-10 변경 기록 03-erd-editor): 유효한 snap(있는 영역의 모델 문서)이 있으면 주소의 area가 아니라 **문서 영역의 조회 범위**로 판단한다 —
+     문서 영역이 범위 안이면 주소의 area가 범위 밖이어도 문서 영역으로 이동(주소 area를 문서 영역으로 바꿈 · 안내 없음), 문서 영역도 범위 밖일 때만 첫 허용 영역 + 안내 한 번 + snap 제거.
+     유효한 snap이 없으면(없음 · 모르는 문서) 주소의 area만 본다 */
+  const areaInView = a => !!a && can('model.view', { area: a }); let areaOut = false;
+  /* TP3019-R3-02 (BH-model-001 · 005): 조회 가능한 snap의 영역 판정은 app.js modelSnapArea 하나 — 셸이 트리를 그릴 때(DOMContentLoaded, 이 화면보다 먼저) 같은 판정으로 그 영역을 현재로 표시한다 */
+  { const ra = q.get('area'), sd = modelSnapDoc(q.get('snap')), sdOk = !!sd && !!getAllModels()[sd.area];
+    if (sdOk) { if (!modelSnapArea(sd.id)) { q.delete('snap'); q.delete('area'); areaOut = true; }
+      else if (ra !== sd.area) { q.set('area', sd.area); const u = new URL(location.href); u.searchParams.set('area', sd.area); history.replaceState(history.state, '', u.pathname.split('/').pop() + u.search + u.hash); } }
+    else if (ra && getAllModels()[ra] && !areaInView(ra)) { q.delete('snap'); q.delete('area'); areaOut = true; } }
+  const firstArea = () => { const ks = Object.keys(getModels()); return ks.find(a => can('model.edit', { area: a })) || ks.find(areaInView) || defArea(); };
+  const AREA = getModels()[q.get('area')] && areaInView(q.get('area')) ? q.get('area') : (getAllModels()[q.get('area')] && getAllModels()[q.get('area')].off && areaInView(q.get('area')) ? q.get('area') : firstArea());
   const AREA_OFF = !!getModel(AREA).off;   /* 25 X-09: archived — read-only, kept for its documents and references */
+  /* TP3019-05 · D-084 ① · D-070 3 (BH-model-001): 없는 영역과 조회 범위 밖 영역을 구분하지 않고(존재 숨김 F-469) 첫 영역을 연 뒤 알린다 — 주소의 area도 연 영역으로 바꾼다(요청한 영역 이름은 화면에 남기지 않음) */
+  if (areaOut || (q.get('area') && q.get('area') !== AREA && !q.get('snap'))) { const u = new URL(location.href); u.searchParams.set('area', AREA); if (areaOut) u.searchParams.delete('snap'); history.replaceState(history.state, '', u.pathname.split('/').pop() + u.search + u.hash); setTimeout(() => toast(`주소의 업무 영역을 열 수 없어(없거나 내 조회 범위 밖) ‘${getModel(AREA).name}’ 영역을 열었습니다`, 'info'), 0); }
   if (AREA_OFF) setTimeout(() => toast(getModel(AREA).del ? `삭제한 업무 영역입니다(30일 보관${getModel(AREA).purgeAt ? ' · ' + getModel(AREA).purgeAt + ' 영구 삭제' : ''}) — 조회 전용 · 되살리려면 시스템 홈 보관함에서 [되살리기]` : '사용 중지한 업무 영역입니다 — 조회 전용 · 다시 쓰려면 시스템 홈 보관함에서 [다시 사용]', 'info'), 0);   // W-6: 삭제(30일 보관)한 영역도 사용 중지처럼 조회 전용
   // context hand-off (D4): the entity · attribute travel to standardize / term-wizard, which highlight that row and come back with &focus=
   const ctxQ = (e, a) => e ? `&e=${encodeURIComponent(e.id)}${a ? '&a=' + encodeURIComponent(a.n) : ''}` : '';
@@ -268,7 +283,7 @@ window.pageInit = function () {
   let lodTimer = null, lodHinted = false;
   let SX = 1, SY = 1, LW = 240, LH = 220, spreadBusy = false, needSpread = true, needL = true, aKey = '', lKey = '';
   let PX = 1, needP = true, pKey = '';   /* M-8: 테이블 ERD 노드는 넓다(최대 약 560) — the saved physical layout (made for 320) is shown spread sideways by PX, measured like the 통합 spread; saved positions stay as they are */
-  const spreadKey = () => curView + ':' + E.length + ':' + E.reduce((n, e) => n + e.a.length + (e.n || '').length, 0);   /* 28 §7-1: 통합 spreads the logical layout by SX · SY, measured per area */
+  const spreadKey = () => curView + ':' + E.length + ':' + E.reduce((n, e) => n + e.a.length + (e.n || '').length + e.a.reduce((m, a) => m + (a.n || '').length + (a.p || '').length, 0), 0);   /* 28 §7-1: 통합 spreads the logical layout by SX · SY, measured per area — F-709 ①: 속성 이름 · 물리명 길이도 재료(그것만 길게 고쳐도 노드 폭이 바뀌니 다시 잰다) */
   let mode = 'L', tool = 'select', relType = 'nonid', zoom = 1, panX = 40, panY = 50, sel = null, relSrc = null, lodForce = 'auto', kbNode = false;
   let gateSeen = false, offline = false, remoteSel = 'rqrm', renaming = null, xorPick = [];
   const STATE = q.get('state') || '';          // only a data preset now (applied / resolved) — never the lock
@@ -289,7 +304,7 @@ window.pageInit = function () {
   window.addEventListener('storage', e => { if (e.key === 'dbm-dict' || e.key === 'dbm-purge') { goneReset(); try { render(); updateComp(); } catch (er) {} } });   // F4-08: 배지 · 상세 · 준수율을 최신 판정으로
   const GONE0 = (() => { try { return goneTerms(); } catch (er) { return new Set(); } })();   // FB-4: 이 화면을 연 때의 삭제된 용어
   const VER = LOCK.model.ver, BASE = LOCK.model.base;
-  if (!can('model.view', { area: AREA })) { location.replace('error.html?code=403&need=' + encodeURIComponent('이 시스템 조회 범위(내 담당 시스템)') + '&what=' + encodeURIComponent(sysOfArea(AREA) + ' 모델')); return; }   /* R-11: 외주 · 감리는 담당 시스템만 */
+  if (!can('model.view', { area: AREA })) { location.replace('error.html?code=403&need=' + encodeURIComponent('이 시스템 조회 범위(내 담당 시스템)') + '&what=' + encodeURIComponent(sysOfArea(AREA) + ' 모델') + '&scope=' + encodeURIComponent(sysCodeOfArea(AREA))); return; }   /* R-11: 외주 · 감리는 담당 시스템만 */
   const viewOnly = !can('model.edit', { area: AREA }) || AREA_OFF;   // modeler AND this system is one of theirs (15)
   const EDIT_ROLES = PERMS.find(p => p.id === 'model.edit').roles, editRole = EDIT_ROLES.some(r => ME.has(r));   // F-541: PERMS model.edit = 모델러 · 업무 담당자(FB-7a)
   const NO_EDIT_ROLE = `모델 편집은 ${EDIT_ROLES.map(r => ROLE_NAME[r]).join(' · ')} 역할만 할 수 있습니다`;   // 권한 거부 문구(디자인 가이드 §11.2) — 역할 이름은 권한표에서
@@ -455,13 +470,19 @@ window.pageInit = function () {
   }
   let exTarget = null;   // { e: entity id, a: attribute name } for the single-exception dialog
   window.__openEx = (eid, aname) => { exTarget = { e: eid, a: aname }; $('ex-target').textContent = `${ent(eid).n}.${aname}`; $('mo-ex').classList.add('open'); $('ex-why').focus(); };
+  /* TP3019-04: 준수율 집계(updateComp)와 [미준수 n] 이동(jump-bad)이 쓰는 판정 하나 — 엔터티는 entComp(용어 미지정 · 끊김 · 검수 기준), 속성은 attrComp.
+     function 선언(끌어올림) — updateComp가 먼저 불려도 쓸 수 있게 */
+  function notOk(j) { return j === 'bad' || j === 'rule' || j === 'gone'; }
+  function attrComp(a, pol, G) { if (a.s === 'na') return 'na'; if ((a.s === 'ok' || a.s === 'req') && attrRuleProblems(a, pol).some(p => p.lvl === 'block')) return 'rule'; if (a.s === 'ok') return G.has(a.n) ? 'gone' : 'ok'; return a.s === 'ex' || a.s === 'req' ? a.s : 'bad'; }
+  function entBadN(e, pol, TM, G) { if (e.ref) return 0; return (notOk(entComp(e, pol, TM)) ? 1 : 0) + e.a.filter(a => !a.edit && notOk(attrComp(a, pol, G))).length; }
   // compliance recalculated from data on every render (CX-21)
   function updateComp() {
     let tot = 0, okc = 0, bad = 0, exc = 0, nac = 0, reqc = 0;
     const pol = getPolicy(), RB = ps => ps.some(p => p.lvl === 'block');   /* Q2 (31): same counting as compOf — items stay in the denominator, judged by the rules that are on */
-    E.forEach(e => { if (e.ref) return; tot++; if (e.p === '—' || RB(entRuleProblems(e, pol))) bad++; else okc++;
-      e.a.forEach(a => { if (a.edit) return; if (a.s === 'na') { nac++; return; } tot++;
-        if ((a.s === 'ok' || a.s === 'req') && RB(attrRuleProblems(a, pol))) bad++; else if (a.s === 'ok' && goneTerms().has(a.n)) bad++; /* FB-4: 연결 끊김 = 미준수(compOf와 같게) */ else if (a.s === 'ok') okc++; else if (a.s === 'ex') { okc++; exc++; } else if (a.s === 'req') { okc++; reqc++; } else bad++; }); });
+    const TM = entTermMap(), G = goneTerms();   /* F-699 · MD-54: 엔터티는 compOf와 같은 entComp로 — 엔터티 용어에 연결되지 않은 엔터티는 미준수(테이블명이 있어도) */
+    E.forEach(e => { if (e.ref) return; tot++; { const j = entComp(e, pol, TM); if (notOk(j)) bad++; else { okc++; if (j === 'ex') exc++; else if (j === 'req') reqc++; } }
+      e.a.forEach(a => { if (a.edit) return; const j = attrComp(a, pol, G); if (j === 'na') { nac++; return; } tot++;   /* FB-4: 연결 끊김(gone) = 미준수(compOf와 같게) */
+        if (notOk(j)) bad++; else { okc++; if (j === 'ex') exc++; else if (j === 'req') reqc++; } }); });
     const rate = tot ? Math.floor(okc / tot * 100) : 0;
     if (tot) $('rate').textContent = rate + '%'; else $('rate').innerHTML = '<span class="badge b-warning" title="엔터티 · 속성이 없어 준수율을 계산하지 않았습니다">미산정</span>';   /* F-016: 빈 영역은 0%가 아니라 미산정(홈과 같은 말) */ { let o = $('rate-off'); if (!o) { $('rate').insertAdjacentHTML('afterend', '<span id="rate-off"></span>'); o = $('rate-off'); } o.innerHTML = offRulesHtml(pol) ? ' · ' + offRulesHtml(pol) : ''; } $('c-bad').textContent = bad; $('c-ex').textContent = exc; $('c-na').textContent = nac;
     const exList = []; E.forEach(e => e.a.forEach(a => { if (a.s === 'ex') exList.push([e.p !== '—' ? e.p : e.n, a.p !== '—' ? a.p : a.n, a.exReason || '—']); }));
@@ -607,7 +628,9 @@ window.pageInit = function () {
     const sx = Math.min(2.4, Math.max(1, (mw + 48) / (LW + 48))), sy = Math.min(1.8, Math.max(1, (mh + 40) / (LH + 40)));
     if (Math.abs(sx - SX) > 0.04 || Math.abs(sy - SY) > 0.04) { SX = sx; SY = sy; spreadBusy = true; try { render(); } finally { spreadBusy = false; } }
   }
-  { const r0 = render; render = function () { const out = r0.apply(this, arguments); spreadAfter(); return out; }; }
+  /* TP3019-02 (28 §7-1 · BH-model-538): 편집으로 다시 그릴 때도 재료(spreadKey)가 바뀌었는지 본다 — 통합 보기에서 속성 이름만 길게 고쳐도 다시 잰다(보기 전환 때만 보던 것을 보탬) */
+  const spreadDirty = () => { if (spreadBusy) return; const sk = spreadKey(); if (mode === 'A' && sk !== aKey) { needSpread = true; aKey = sk; } else if (mode === 'L' && sk !== lKey) { needL = true; lKey = sk; } else if (mode === 'P' && sk !== pKey) { needP = true; pKey = sk; } };
+  { const r0 = render; render = function () { const out = r0.apply(this, arguments); spreadDirty(); spreadAfter(); return out; }; }
   const memoXY = m => mode === 'A' && m.mode === 'L' ? { x: Math.round(m.x * SX), y: Math.round(m.y * SY) } : { x: m.x, y: m.y };
   function renderMemos() {
     $('memos').innerHTML = M.filter(m => m.mode === mode || (mode === 'A' && m.mode === 'L')).map(m => `<div class="memo" id="m-${m.id}" style="left:${memoXY(m).x}px;top:${memoXY(m).y}px"><div class="mh" data-mdrag="${m.id}">메모${mode === 'A' ? ' <span class="mtag">논리</span>' : ''} · ${hx(m.by)}<button data-mdel="${m.id}" title="메모 삭제" aria-label="메모 삭제"><i data-ic=x></i></button></div><div class="mb" contenteditable="${canEdit()}" data-mid="${m.id}">${hx(m.text)}</div></div>`).join('');
@@ -1712,12 +1735,12 @@ window.pageInit = function () {
       if (!ok || !v || v === '새엔터티') { E.splice(E.indexOf(e), 1); V.forEach(x => { if (x.ents) x.ents = x.ents.filter(i => i !== e.id); }); if (sel === e.id) sel = null; dirty = true; render(); toast('엔터티 추가를 취소했습니다', 'info'); return; }
       delete e.fresh; e.n = v;
       const t = getDict().find(x => x.kn === '엔터티 용어' && x.name === v && ['사용', '신청 중'].includes(x.st));
-      if (t && t.st === '사용' && t.ver > 0 && t.abbr) e.p = t.abbr;
+      if (t && t.st === '사용' && t.ver > 0 && t.abbr) { e.p = t.abbr; e.term = t.id; } else e.term = null;   /* TP3019-03: 엔터티 용어 연결은 id로 남긴다 */
       e.a.forEach(a => delete a.edit); e.a.push({ n: '', p: '—', t: '—', s: 'na', pk: 1, nn: 1, edit: 1 }); sel = e.id; dirty = true; render();
       toast(t ? (t.st === '사용' ? `엔터티 용어 ‘${v}’를 적용했습니다 · ${t.abbr} — 식별자를 입력하세요` : `‘${v}’는 엔터티 용어 신청 중입니다(${t.pending || '결재 중'}) — 식별자를 입력하세요`) : `‘${v}’ 엔터티를 만들었습니다 — 식별자를 입력하세요 · 엔터티 용어는 [표준 맞추기]에서 신청합니다`, 'info');
       return;
     }
-    if (ok && inp.value.trim() && inp.value.trim() !== e.n) { snap(); e.n = inp.value.trim(); toast('이름을 바꿨습니다 · 엔터티 용어를 다시 확인합니다', 'info'); }
+    if (ok && inp.value.trim() && inp.value.trim() !== e.n) { snap(); e.n = inp.value.trim(); e.term = null; entTermLink(e);   /* TP3019-03: 이름을 바꾸면 그 이름의 엔터티 용어로 다시 연결(없으면 미지정) */ toast('이름을 바꿨습니다 · 엔터티 용어를 다시 확인합니다', 'info'); }
     render();
   }
 
@@ -1996,7 +2019,7 @@ window.pageInit = function () {
     const e = ent(n.id.slice(2)); if (guard() || refGuard(e)) return;
     const t = TERMS[+ti]; snap();
     e.a.push(fromTerm(t)); sel = e.id; showRP(); render();
-    toast(`‘${t.n}’을(를) ${e.n}에 속성으로 추가했습니다 · ${t.p}${t.sec ? ' · 개인정보 상속' : ''}`);
+    toast(`‘${t.n}’${josaAlt(t.n, '을/를').slice(String(t.n).length)} ${e.n}에 속성으로 추가했습니다 · ${t.p}${t.sec ? ' · 개인정보 상속' : ''}`);
   });
   cv.addEventListener('wheel', ev => { viewTouched = true;
     if (ev.target.closest('#grid')) return;
@@ -2018,7 +2041,7 @@ window.pageInit = function () {
   const FOLD_KEY = 'dbm-cv-fold-' + ME.id;
   let fold = (() => { try { return JSON.parse(dbmStore.get(FOLD_KEY, '{}')) || {}; } catch (e) { return {}; } })(), miniPeek = false;
   function applyFold() {
-    const narrow = cv.clientWidth < 760, lgOff = !!fold.lg, miniOff = !!fold.mini || (narrow && !miniPeek);
+    const narrow = cv.clientWidth < 900, lgOff   /* F-797: 760은 1600에서 지키는 캔버스 최소 폭(03 §화면 기준)과 같아 생기지 않았다 — 넓은 작업 패널 · 넓힌 트리로 캔버스가 900 아래(최소 약 840)가 되면 접는다 */ = !!fold.lg, miniOff = !!fold.mini || (narrow && !miniPeek);
     cv.classList.toggle('lg-off', lgOff); cv.classList.toggle('mini-off', miniOff);
     $('lg-fold').setAttribute('aria-expanded', String(!lgOff)); $('lg-open').setAttribute('aria-expanded', String(!lgOff)); $('lg-open').title = lgOff ? '범례 열기 — 상태 점 · 미니맵 색' : '범례 닫기';
     $('mini-x').setAttribute('aria-expanded', String(!miniOff)); $('mini-open').setAttribute('aria-expanded', String(!miniOff));
@@ -2183,7 +2206,8 @@ window.pageInit = function () {
   };
   if (AREA === 'risk') remoteSel = 'rsp';
   if (remoteSel && !ent(remoteSel)) { const o = E.find(e => !e.ref && e.c === 'A') || E.find(e => !e.ref); remoteSel = o ? o.id : null; }   // other areas (ERP): the co-editor works on one of this area's entities
-  $('jump-bad').onclick = ev => { ev.preventDefault(); const t = E.find(bad); if (!t) { toast('미준수 항목이 없습니다', 'info'); return; } focusEnt(t.id); toast(`미준수 속성이 있는 ‘${t.n}’으로 이동했습니다`, 'info'); };
+  /* TP3019-04 (BH-model-065): 이동 대상도 집계와 같은 판정(entBadN) — 용어 미지정 엔터티 · 검수 기준 위반 · 끊긴 용어도 대상(‘미준수 1’인데 ‘없습니다’가 나오지 않게) */
+  $('jump-bad').onclick = ev => { ev.preventDefault(); const pol = getPolicy(), TM = entTermMap(), G = goneTerms(); const t = E.find(e => entBadN(e, pol, TM, G) > 0); if (!t) { toast('미준수 항목이 없습니다', 'info'); return; } focusEnt(t.id); toast(`미준수 항목이 있는 ‘${t.n}’${josaAlt(t.n, '으로/로').slice(String(t.n).length)} 이동했습니다`, 'info'); };
   let quietMode = false;
   function setMode(v) {
     const keep = typeof sel === 'string' && ent(sel) ? sel : null, b0 = keep && $('n-' + keep) ? $('n-' + keep).getBoundingClientRect() : null, vr = viewRect(), scx = (vr.left + vr.right) / 2, scy = (vr.top + vr.bottom) / 2 - world.offsetTop;   /* 28 §7-1: the selection (or the canvas centre) stays where it is */
@@ -2471,7 +2495,7 @@ window.pageInit = function () {
     const h = `<b>${hx(impName(b))}</b> — 엔터티 ${b.left}개가 남아 있습니다${b.file ? `(${hx(b.file)})` : ''}. 잘못 가져왔으면 이 가져오기가 만든 것만 되돌릴 수 있습니다 — 이 버전 확정 전까지, 다른 편집을 한 뒤에도.`; if (el.__h !== h) { el.__h = h; $('ban-imp-t').innerHTML = h; }
     $('imp-undo').onclick = () => openImpUndo(b); $('imp-hide').onclick = () => { try { sessionStorage.setItem(impBandKey(), b.id); } catch (er) {} drawImpBand(); toast('안내를 닫았습니다 — 더 보기 › 가져오기 취소에서 언제든 할 수 있습니다', 'info'); }; }
   function trashRestore(grp) { if (guard()) return; const g = trashGroups().find(x => x.grp === grp); if (!g) { toast('지운 항목을 찾지 못했습니다 — 이미 되살렸거나 완전히 지웠습니다', 'info'); if (wkOpen()) drawWork(); return; }
-    const hid = snap(`되살리기 · ${g.label}`), d = docCopy(), r = modelRestore(d, grp);
+    const hid = snap(`되살리기 · ${g.label}`), d = docCopy(), r = modelRestore(d, grp, { area: AREA });
     if (!r.done.length) { dropHist(hid); dirty = false; toast(`되살리지 못했습니다 — ${r.skip.slice(0, 2).map(s => `${s.name}: ${s.why}`).join(' · ') || '대상이 없습니다'}`, 'danger'); return; }
     loadCopy(d); sigReset = true; sel = null; render(); if (wkOpen()) drawWork();
     toast(`<b>${g.label}</b> — ${r.done.length}개 항목을 같은 id로 되살렸습니다${r.ents.length ? (r.rejudged ? ` · 표준 상태 ${r.rejudged}건이 지금 사전 기준으로 바뀌었습니다` : ' · 표준 상태를 지금 사전 기준으로 다시 판정했습니다(바뀐 것 없음)') : ''}${r.skip.length ? ` · ${r.skip.length}개는 되살리지 못했습니다(${r.skip[0].why})` : ''}`, r.skip.length ? 'info' : 'success', [undoAction()].concat(r.ents[0] && ent(r.ents[0]) ? [{ label: '엔터티 보기', fn: () => focusEnt(r.ents[0]) }] : []));
@@ -2574,7 +2598,7 @@ window.pageInit = function () {
       const pre = docCopy();
       const hid = snap(lbl), d = docCopy(), r = checkpointApply(d, cp.doc, keys, { by: ME.id, label: lbl });
       if (!r.done.length) { dropHist(hid); dirty = false; D.msg('되돌린 항목이 없습니다 — 대상이 지금 작업본에 없습니다'); return; }
-      const back = r.done.filter(k => k[0] === 'E' && rows.some(x => x.key === k && x.op === 'add')).map(k => k.slice(2)); let rj = 0; try { rj = back.length ? stdRejudge(d, back) : 0; } catch (er) {}
+      const back = r.done.filter(k => k[0] === 'E' && rows.some(x => x.key === k && x.op === 'add')).map(k => k.slice(2)); let rj = 0; try { rj = back.length ? stdRejudge(d, back, AREA) : 0; } catch (er) {}
       loadCopy(d); sigReset = true; sel = null; const saved = commitRender(); D.close(); if (wkOpen()) drawWork();
       if (!saved) { notSaved(lbl); return; }   // UX-04: 저장이 거부되면 성공 안내 · 알림 · 감사 · ‘직전’ 시점 없이 실패 안내 하나만
       cpAfter('before_restore', `되돌리기 직전 · ${fmtAt(Date.now())}`, pre);
@@ -2747,7 +2771,7 @@ window.pageInit = function () {
     const docsNow = getDocs(); let fin = 0, back = 0;
     E.forEach(e => e.a.forEach(a => { if (a.s !== 'req' || !a.reqDoc) return; const L = linkState(a.reqDoc, a.n), d = L.d; if (!d) return;   // per item: a rejected item inside a finished document goes back
       if (L.s === 'done') { a.s = 'ok'; delete a.reqDoc; fin++; } else if (L.s === 'ended') { a.s = 'comb'; a.reqNote = `${d.id} ${L.rej ? '항목 반려 · ' + L.rej : STEP_NAME[d.step]}`; delete a.reqDoc; back++; } }));
-    E.forEach(e => { if (!e.st || !e.reqDoc) return; const L = linkState(e.reqDoc, e.n); if (L.s === 'done') { delete e.st; delete e.reqDoc; fin++; } else if (L.s === 'ended') { e.reqNote = `${e.reqDoc} ${STEP_NAME[L.d.step]} — 미승인 물리명 ${e.p}`; e.p = '—'; delete e.st; delete e.reqDoc; back++; } });
+    E.forEach(e => { if (!e.reqDoc) return; const r = entReqSettle(e, AREA); if (r === 'done') fin++; else if (r === 'ended') back++; });   /* TP3019-R1-01 (BH-standardize-057): 승인된 엔터티 용어 id를 저장한 뒤 신청 표시 정리 — stdRejudge와 같은 함수 */
     // a candidate word that has since been approved makes its attributes combinable again (re-judged in standardize)
     const dictNow = getDict(); const rc = dictNow.find(x => x.name === '수령자' && x.k === 'word' && x.ver > 0 && x.st === '사용');
     let cnd = 0; if (rc) E.forEach(e => e.a.forEach(a => { if (a.cand && a.s === 'unreg') { a.s = 'comb'; delete a.cand; cnd++; } }));
@@ -2773,7 +2797,7 @@ window.pageInit = function () {
       if (x.entRow && x.proc === '예외로 유지') { entEx(x); return; }
       if (x.proc === '예외로 유지') { const a = findAttr(x); if (a) { if (!seenOk(x, a)) return; a.s = 'ex'; a.exReason = x.why; delete a.cand; done.push(x.key); } else miss.push(x.key); return; }
       // generic hand-off (CX13-04): the analysis sends the proposed term / physical name / type with each row
-      if (x.entRow) { const e = E.find(y => y.id === x.e); if (!e) { miss.push(x.key); return; } if (!seenOk(x, e)) return; if (x.phys) e.p = x.phys; if (x.proc.includes('용어 신청') || x.wait) { e.st = 1; e.reqDoc = x.proc.includes('용어 신청') && applied.doc ? applied.doc : x.wait || e.reqDoc; } done.push(x.key); return; }
+      if (x.entRow) { const e = E.find(y => y.id === x.e); if (!e) { miss.push(x.key); return; } if (!seenOk(x, e)) return; if (x.phys) e.p = x.phys; if (x.proc.includes('용어 신청') || x.wait) {} else if (x.phys) entTermLink(e, x.term);   /* TP3019-03: 있는 엔터티 용어를 적용하면 그 용어 id로 연결 */ if (x.proc.includes('용어 신청') || x.wait) { e.st = 1; e.reqDoc = x.proc.includes('용어 신청') && applied.doc ? applied.doc : x.wait || e.reqDoc; } done.push(x.key); return; }
       const a = findAttr(x); if (!a) { miss.push(x.key); return; } if (!seenOk(x, a)) return;   // resolve before the rename — never by fixed position
       if (x.proc === '후보 등록' || x.proc === '선행 승인 대기') { a.cand = 1; done.push(x.key); return; }   // stays unregistered, now linked to the candidate
       if (x.proc === '결재 대기 유지') { done.push(x.key); return; }
@@ -2877,7 +2901,7 @@ window.pageInit = function () {
     document.querySelectorAll('.cv-toolbar .tb[data-edit]').forEach(b => { b.setAttribute('aria-disabled', 'true'); b.tabIndex = -1; b.title = (b.title ? b.title + ' — ' : '') + (AREA_OFF ? '사용 중지한 업무 영역이라 편집할 수 없습니다' : outOfScope ? '담당 시스템이 아니라 편집할 수 없습니다' : NO_EDIT_ROLE); });
     if (!document.body.classList.contains('locked')) { setSave('run', '조회 전용'); $('savest').title = `조회 전용 — ${NO_EDIT_ROLE} · 지금 역할: ${ME.roles.map(r => ROLE_NAME[r]).join(' · ') || '없음'}`; /* F-541: 구현(modelRules editAccessOf)과 같은 꼴 */ }
     if ($('ban-view-r')) $('ban-view-r').textContent = ME.roles.map(r => ROLE_NAME[r]).join(', ') || '조회만';
-    if (outOfScope) $('ban-view').querySelector('.grow').innerHTML = `<b>조회 전용</b> — 내 담당 시스템(${hx(sysNames(ME.systems) || '없음')})에 <b>${hx(sysOfArea(AREA))}</b>${josa(sysOfArea(AREA), '이/가').slice(-1)} 없습니다. <a href="mypage.html?req=sys&sys=${encodeURIComponent(sysOfArea(AREA))}">담당 시스템 추가 요청</a>`;
+    if (outOfScope) $('ban-view').querySelector('.grow').innerHTML = `<b>조회 전용</b> — 내 담당 시스템(${hx(sysNames(ME.systems) || '없음')})에 <b>${hx(sysOfArea(AREA))}</b>${josa(sysOfArea(AREA), '이/가').slice(-1)} 없습니다. <a href="mypage.html?req=sys&sys=${encodeURIComponent(sysCodeOfArea(AREA))}">담당 시스템 추가 요청</a>`;   /* F-672: 링크의 sys는 시스템 코드(이름이 바뀌어도 그대로 — mypage는 sysCodeOf로 이름 · 코드 둘 다 받음), 띠 글자는 이름 */
   }
   drawParticipants();
   if (q.get('focus') && ent(q.get('focus'))) setTimeout(() => { focusEnt(q.get('focus')); if (q.get('attr')) { treeOrigin = true; treeAttr = +q.get('attr'); render(); hlAttr(treeAttr); } }, 120);
@@ -2932,7 +2956,7 @@ window.pageInit = function () {
   }
   // 1:1 and 0..1 are kept unique by a UK on the FK columns — unless the child PK is exactly those columns (identifying 1:1 with no other key column)
   function syncUk(r) { const c = ent(r.t); if (!c) return 0; const rc = relCols(r), cols = rc.map(a => a.p).join(', ');
-    const pkOnly = c.a.filter(a => a.pk).every(a => rc.includes(a));
+    const pks = c.a.filter(a => a.pk), pkOnly = pks.length > 0 && pks.every(a => rc.includes(a));   /* F-784 (18 §29줄): PK가 대신하는 것은 자식 PK가 FK 컬럼뿐일 때만 — PK 없는 자식은 UK를 붙인다 */
     if (['1', '01'].includes(relOf(r).card) && cols && !pkOnly) { c.uk = c.uk || []; if (r.uk && r.uk !== cols) c.uk = c.uk.filter(x => x !== r.uk); if (!c.uk.includes(cols)) c.uk.push(cols); r.uk = cols; return 1; }
     if (r.uk) { c.uk = (c.uk || []).filter(x => x !== r.uk); delete r.uk; return -1; } return 0; }
   // SET NULL needs every FK column of this relation to accept NULL — not a PK, not NOT NULL (post-review C3)
@@ -3192,7 +3216,7 @@ window.pageInit = function () {
     if (curView === 'all') { sel = eid; showRP(); render(); toast('전체 보기에는 모든 엔터티가 있습니다 — 다른 보기를 열고 끌어 놓으면 그 보기에 배치됩니다', 'info'); return; }
     const v = vCur(); if ((v.ents || []).includes(eid)) { sel = eid; showRP(); render(); toast(`‘${e.n}’은(는) 이미 이 보기에 있습니다`, 'info'); return; }
     if (guard()) return; snap(); v.ents = v.ents || []; v.ents.push(eid); v.pos = v.pos || {}; const x = Math.round(at.x / 8) * 8, y = Math.round(at.y / 8) * 8; v.pos[eid] = [x, y, x, y];
-    sel = eid; showRP(); render(); toast(`‘${e.n}’을(를) ‘${v.n}’ 보기에 배치했습니다 · 엔터티는 하나라 어느 보기에서 고쳐도 같이 바뀝니다`, 'success', undoAction()); }
+    sel = eid; showRP(); render(); toast(`‘${e.n}’${josaAlt(e.n, '을/를').slice(String(e.n).length)} ‘${v.n}’ 보기에 배치했습니다 · 엔터티는 하나라 어느 보기에서 고쳐도 같이 바뀝니다`, 'success', undoAction()); }
   function unplace(eid) { const e = ent(eid); if (!e) return; if (curView === 'all') { toast('전체 보기에서는 뺄 수 없습니다 — 엔터티를 지우려면 [삭제]를 쓰세요', 'info'); return; }
     const v = vCur(); if (!(v.ents || []).includes(eid)) { toast('이 보기에 없습니다', 'info'); return; } if (guard()) return;
     snap(); v.ents.splice(v.ents.indexOf(eid), 1); if (v.pos) delete v.pos[eid]; if (sel === eid) sel = null; render(); toast(`‘${e.n}’을(를) ‘${v.n}’ 보기에서 뺐습니다 · 엔터티와 관계는 그대로입니다`, 'info', undoAction()); }

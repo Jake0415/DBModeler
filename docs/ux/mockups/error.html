@@ -43,12 +43,16 @@ window.pageInit = function () {
     'logout': ['로그아웃', '로그아웃되었습니다', '공동 편집 중이던 업무 영역의 접속자 목록에서도 빠졌습니다.', `<a class="btn primary" href="login.html">다시 로그인</a>`],
     'expired': ['세션 만료', '30분 동안 입력이 없어 세션이 만료됐습니다', '편집 중이던 내용은 이 브라우저에 보관했습니다. 다시 로그인하면 원래 화면으로 돌아가 이어서 작업합니다.', `<a class="btn primary" href="login.html?expired=1&from=${encodeURIComponent(from || 'home.html')}">다시 로그인하고 이어서 작업</a>`]
   };
+  // F-458 (2026-12-10): 조회 범위 밖(R-11) 403은 역할이 아니라 범위 문제 — ‘… 역할이 필요합니다 · [역할 변경 요청]’ 대신 범위 문구 + [담당 시스템 추가 요청]. ?scope=<시스템 코드>
+  const scope = q.get('scope');
+  if (code === '403' && scope) P['403'] = ['403 · 권한 없음', '이 화면을 볼 권한이 없습니다', `<span data-t="what403"></span> 내 조회 범위 밖이라 볼 수 없습니다. 조회 범위: 내 담당 시스템(<span data-t="mine"></span>).`, `<a class="btn primary" id="req-sys">담당 시스템 추가 요청</a><a class="btn" href="home.html">홈으로</a>`];
   const p = P[code] || P['404'];
   document.title = p[0] + ' · NeoDB 목업';
   const box = document.getElementById('err');
   box.innerHTML = `<div class="code">${p[0]}</div><h1>${p[1]}</h1><p>${p[2]}</p><div class="acts">${p[3]}</div><div class="foot">${PRODUCT.name} ${PRODUCT.version} · build ${PRODUCT.build} · ${PRODUCT.env}</div>`;
   // FC-01: the address values are set as text only
-  const needT = need || 'Admin', T = { what403: josa(what || '이 화면', '은/는'), need: needT, roles: ME.roles.map(r => ROLE_NAME[r]).join(', ') || '조회만', what: what || '', whatJ: what ? josa(what, '은/는').slice(what.length) : '', back: backName };
+  const needT = need || 'Admin', T = { what403: josa(what || '이 화면', '은/는'), need: needT, roles: ME.roles.map(r => ROLE_NAME[r]).join(', ') || '조회만', what: what || '', whatJ: what ? josa(what, '은/는').slice(what.length) : '', back: backName, mine: sysNames(ME.systems) || '없음' };
+  const rs = document.getElementById('req-sys'); if (rs) { const u = new URL('mypage.html', location.href); u.searchParams.set('req', 'sys'); u.searchParams.set('sys', scope); rs.href = u.pathname.split('/').pop() + u.search; rs.title = `담당 시스템에 ${sysNameOf(scope)} 추가를 요청합니다`; }
   box.querySelectorAll('[data-t]').forEach(el => { el.textContent = T[el.dataset.t] == null ? '' : T[el.dataset.t]; });
   const rq = document.getElementById('req-role'); if (rq) { const u = new URL('mypage.html', location.href); u.searchParams.set('req', needT); u.searchParams.set('what', what || ''); u.hash = 'profile'; rq.href = u.pathname.split('/').pop() + u.search + u.hash; rq.title = `Admin에게 ${needT} 역할을 요청합니다`; }
   const rt = document.getElementById('retry'); if (rt) rt.href = back500 || 'home.html';   // back500 is a same-origin path (safe()) — set as a property, never written into markup

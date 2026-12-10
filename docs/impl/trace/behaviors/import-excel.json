@@ -567,9 +567,9 @@
     {
       "id": "BH-import-excel-060",
       "where": "③ 아래 고정 줄",
-      "trigger": "모델러가 담당 시스템이 아니거나 모델러가 아닐 때",
-      "expected": "[가져오기] 흐리게 + 빨간 안내 ‘모델러가 담당 시스템에서만 가져올 수 있습니다’",
-      "roles": "모델러가 아닌 역할 · 담당 밖 모델러",
+      "trigger": "model.edit 역할(모델러 · 업무 담당자)은 있지만 담당 시스템이 아닐 때",
+      "expected": "[가져오기] 흐리게 + 빨간 안내 ‘모델러가 담당 시스템에서만 가져올 수 있습니다’ — model.edit 역할이 아예 없으면 이 단계까지 오지 않음(BH-import-excel-100, F-459)",
+      "roles": "담당 밖 모델러 · 업무 담당자",
       "refs": ["model.edit"],
       "states": ["import-excel.html"],
       "verify": "e2e"
@@ -952,6 +952,16 @@
       "roles": "전체",
       "refs": ["W-6"],
       "states": ["import-excel.html"],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-import-excel-100",
+      "where": "① 파일 · 2. 파일 올리기",
+      "trigger": "model.edit 역할이 아예 없는 계정(기관 담당자 · Admin 단독 · 감리 · 조회만)이 열 때",
+      "expected": "끌어 놓기 영역과 ‘파일 없이 시험’ 버튼을 숨기고 같은 자리에 안내 ‘조회 전용 — ERD 엑셀 가져오기는 담당 시스템의 모델러 · 업무 담당자만 할 수 있습니다. 양식은 내려받을 수 있습니다.’ — [양식 내려받기]는 그대로(R-17 · 15-rbac 변경 기록 2026-12-10 F-459)",
+      "roles": "model.edit 역할 없는 계정",
+      "refs": ["model.edit", "R-17"],
+      "states": ["import-excel.html?as=hyun"],
       "verify": "e2e"
     }
   ]

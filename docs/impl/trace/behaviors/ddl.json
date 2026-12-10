@@ -7,7 +7,7 @@
       "id": "BH-ddl-001",
       "where": "화면 진입",
       "trigger": "그 영역 시스템의 조회 범위가 없는 사용자가 열 때",
-      "expected": "error.html?code=403&need=이 시스템 조회 범위&what=<시스템> DDL 로 바뀐다",
+      "expected": "error.html?code=403&need=이 시스템 조회 범위&what=<시스템> DDL&scope=<시스템 코드> 로 바뀐다 — 범위 밖 403 문구(BH-error-021, F-458)",
       "roles": "model.view 범위 밖 사용자(외주 · 감리의 담당 밖 시스템 등)",
       "refs": ["model.view"],
       "states": ["ddl.html"],

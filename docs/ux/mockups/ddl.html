@@ -84,7 +84,7 @@ window.pageInit = function () {
   const $ = id => document.getElementById(id), q = new URLSearchParams(location.search);
   // area + version (or a submitted copy) come from where the user started (CX12-30 · CL12-42)
   const AREA = getModels()[q.get('area')] ? q.get('area') : defArea();
-  if (!can('model.view', { area: AREA })) { location.replace('error.html?code=403&need=' + encodeURIComponent('이 시스템 조회 범위') + '&what=' + encodeURIComponent(sysOfArea(AREA) + ' DDL')); return; }   /* R-11 */
+  if (!can('model.view', { area: AREA })) { location.replace('error.html?code=403&need=' + encodeURIComponent('이 시스템 조회 범위') + '&what=' + encodeURIComponent(sysOfArea(AREA) + ' DDL') + '&scope=' + encodeURIComponent(sysCodeOfArea(AREA))); return; }   /* R-11 */
   /* M-7 (고객 모델 요청 2026-11-25): 공식 DDL = 확정 스냅숏. 기본 기준 = 이 영역의 최신 확정본.
      작업본은 '미리보기 — 승인 전(비공식)'(내려받기 흐리게), 결재 중 제출 사본은 신청자 · 결재 담당자에게만 '검토용', 그 밖은 열람 제한 */
   const L = modelLock(AREA), M = getModel(AREA), docs0 = getDocs();

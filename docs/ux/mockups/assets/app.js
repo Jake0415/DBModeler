@@ -189,7 +189,7 @@
     // seed sample: the 120-row upload keeps only 3 representative rows (sample: true) — the UI says so instead of pretending 120 were applied
     { id: 'REQ-2026-0016', type: 'dict', title: '엑셀 일괄 — 용어 120건 (요구사항_용어_1차.xlsx)', req: 'kim', step: 'da', n: 120, sample: true, date: '11/16 09:20', cc: [], reason: '요구사항관리 용어 1차 적재(엑셀 가져오기)', kind: 'excel', batch: 'UP-2026-0007', key: 'batch:UP-2026-0007:0', hist: [], sub: { new: 112, chg: 4, pick: 4, conflict: 0, unuse: 0, hold: 0, ex: 8 }, items: [{ k: 'term', name: '요구사항우선순위', abbr: 'DEMND_MATER_PRIOR', dom: '순위N3', act: '추가', row: 2 }, { k: 'term', name: '요구사항완료일자', abbr: 'DEMND_MATER_CMPTN_YMD', dom: '연월일C8', act: '추가', row: 3 }, { k: 'term', id: 'T-0411', name: '산출물명', act: '변경', chg: { 설명: ['산출물의 이름', '산출물의 공식 명칭'] }, row: 4 }] },
     { id: 'REQ-2026-0014', type: 'dict', title: '산출물제출일자 외 1건 등록', req: 'kim', step: 'da', n: 2, date: '11/17 15:02', cc: ['hyun'], reason: '요구사항관리 산출물 제출 관리 기능 추가', hist: [], items: [{ k: 'term', name: '산출물제출일자', abbr: 'DLVRBL_SBMSN_YMD', dom: '연월일C8', desc: '산출물을 발주처에 제출한 날짜', from: '구성 단어: 산출물 · 제출(공통 SBMSN) · 일자' }, { k: 'word', name: '품질검토', abbr: 'QLTRVW', eng: 'quality review', why: '업무 고유 복합어 — 품질 · 검토를 따로 쓰지 않고 감리 산출물의 품질검토를 한 단어로 관리' }] },
-    { id: 'REQ-2026-0013', type: 'dict', title: "엔터티 용어 '산출물기본' 등록", req: 'kim', step: 'da', n: 1, date: '11/17 14:20', cc: [], reason: '산출물 관리 엔터티 추가', hist: [], items: [{ id: 'T-0430', name: '산출물기본', act: '추가' }] },
+    { id: 'REQ-2026-0013', type: 'dict', title: "엔터티 용어 '산출물기본' 등록", req: 'kim', step: 'da', n: 1, date: '11/17 14:20', cc: [], reason: '산출물 관리 엔터티 추가', hist: [], items: [{ id: 'T-0430', name: '산출물기본', act: '추가', ent: 'rq:dlv' }] },   /* TP3019-R3-01: 신청한 엔터티의 식별자(영역:엔터티 id) */
     { id: 'REQ-2026-0012', type: 'dict', title: "단어 '수령자' 등록 (후보 전환)", req: 'lee', step: 'da', n: 1, date: '11/17 11:05', cc: ['kim'], reason: '후보 큐 4건 발생 — 수령자 RCPNT', key: 'cand:수령자', hist: [], items: [{ k: 'word', name: '수령자', abbr: 'RCPNT', eng: 'recipient', act: '추가', from: '후보 · 발생 위치 4곳' }] },
     { id: 'REQ-2026-0011', type: 'model', area: 'risk', ver: 2, title: '요구사항관리 › 리스크 v2 확정', req: 'park', step: 'da', n: 2, date: '11/16 18:02', cc: ['hyun'], reason: '리스크 등급 코드 추가', hist: [] },
     { id: 'REQ-2026-0010', type: 'dict', title: "도메인 '코드C2' 규격 변경", req: 'lee', step: 'final', n: 1, date: '11/16 17:05', cc: [], reason: '2자리 코드 허용 문자 확대', hist: [{ at: '11/16 17:40', who: '김모델', act: 'DA 승인', why: '', step: 'da' }], items: [{ id: 'D-0031', name: '코드C2', act: '변경', chg: { '허용 값': ['[A-Z]{2}', '[A-Z0-9]{2}'] } }] },
@@ -987,7 +987,11 @@
        window.SYS_REDIRECT = { from, fromName, to, toName, why: 'deleted' | 'stopped' }를 남기고(없으면 null), 화면을 연 뒤 토스트로 알린다. 쓰는 화면(가져오기 …)은 이 값이 있으면 **요청한 시스템이 아니다** — 쓰기를 막고 이유를 보여 준다 */
     window.SYS_REDIRECT = null; { const rq = sy && !ar ? SYSLIST.find(s => s.code === sy) : null; if (rq && rq.off && !can('settings')) { const to = curSys(); window.SYS_REDIRECT = { from: rq.code, fromName: rq.name, to: to.code, toName: to.name, why: rq.del ? 'deleted' : 'stopped' }; } } }
   /* R-11: an area or system outside my view scope opened by address → say so (never quietly show another area) */
-  { const ar = qs.get('area'), sy = qs.get('system'), pg0 = location.pathname; if (!/error.html|login.html/.test(pg0) && ((ar && getAllModels()[ar] && !can('model.view', { area: ar })) || (sy && SYSLIST.some(s => s.code === sy) && !can('model.view', { system: sy })))) { location.replace('error.html?code=403&need=' + encodeURIComponent('이 시스템 조회 범위 — 외주 · 감리는 담당 시스템만') + '&what=' + encodeURIComponent((ar ? sysOfArea(ar) : (SYSLIST.find(s => s.code === sy) || {}).name) || '이 시스템')); } }
+  /* TP3019-05 (2026-12-10 변경 기록 15-rbac): ① 모델 화면(model.html)의 범위 밖 ?area=는 403이 아니라 모르는 영역과 같게 — 편집할 수 있는 첫 영역 + 안내(D-084 ① · D-070 3 · BH-model-001, 존재 숨김 F-469).
+     model.html이 curSys()의 대체 시스템에서 첫 영역을 고르고 안내한다. ② 그 밖(DDL · 산출물 … · ?system=)은 403 + &scope=<시스템 코드> — error.html이 [담당 시스템 추가 요청]을 그 시스템으로 채운다(F-458 · BH-error-022) */
+  { const ar = qs.get('area'), sy = qs.get('system'), pg0 = location.pathname;
+    const arOut = !!(ar && getAllModels()[ar] && !can('model.view', { area: ar })), syOut = !!(sy && SYSLIST.some(s => s.code === sy) && !can('model.view', { system: sy }));
+    if (!/error.html|login.html/.test(pg0) && (syOut || (arOut && !/(^|\/)model\.html$/.test(pg0)))) { location.replace('error.html?code=403&need=' + encodeURIComponent('이 시스템 조회 범위 — 외주 · 감리는 담당 시스템만') + '&what=' + encodeURIComponent((syOut ? (SYSLIST.find(s => s.code === sy) || {}).name : sysOfArea(ar)) || '이 시스템') + '&scope=' + encodeURIComponent(syOut ? sy : sysCodeOfArea(ar))); } }
   /* R-18: with no system in the address, a modeler starts in a system they are in charge of */
   if (!qs.get('system') && !qs.get('area') && !qs.get('doc') && ME.has('modeler')) { const c0 = store.get('dbm-sys', 'ERP'); if (!inScope(USERS[ME.id] || ME, c0)) { const mine = SYSLIST.find(s => !s.off && inScope(USERS[ME.id] || ME, s.code)); if (mine) store.set('dbm-sys', mine.code); } }
   // views belong to the area's model data (they follow its version and approval); seed views until the area is saved
@@ -995,7 +999,7 @@
   // a reference is stale when its source area has a newer confirmed copy than the one it points at
   window.relKey = r => `${r.f}>${r.t}>${r.g || r.name || ''}`;   // a relation's name in a view's hidden-line list (positions change, ends don't)
   window.refStale = e => { if (!e || !e.ref || !e.refArea) return 0; const m = getAllModels()[e.refArea]; return m && m.base && m.base > (e.refVer || 0) ? m.base : 0; };
-  window.modelSeed = area => { const s = clone(MODEL_SEED[area] || (J('dbm-area-seed-' + area, null)) || { E: [], R: [], M: [] }); if (!s.V) s.V = clone(VIEWS0[area] || [{ id: 'all', n: '전체' }]); return ensureIds(s, area); };   // seed views travel with the seed structure (approval comparison sees them)
+  window.modelSeed = area => { const s = clone(MODEL_SEED[area] || (J('dbm-area-seed-' + area, null)) || { E: [], R: [], M: [] }); if (!s.V) s.V = clone(VIEWS0[area] || [{ id: 'all', n: '전체' }]); return entTermSeedLink(ensureIds(s, area)); };   // seed views travel with the seed structure (approval comparison sees them)
   /* the structure of an area+version as the screens should see it: saved working data → seed */
   window.modelOf = (area, ver) => { const d = getModelData(area, ver); return d ? clone(d) : modelSeed(area); };
   window.getComp = area => J('dbm-comp-' + area, null);
@@ -1405,6 +1409,7 @@
       d.dt = today(); if (d.pending === doc.id) delete d.pending;
       d.hist = d.hist || []; d.hist.unshift({ v: 'V' + d.ver, at, act, doc: doc.id, by: ME.name, why: it.why || doc.reason, diff });
       ch.unshift({ at, item: d.name, kind: d.kn, act, ver: 'V' + d.ver, doc: doc.id, by: ME.name, diff: diff.map(x => `${x[0]}: ${x[1] === '' ? '(빈 값)' : x[1]} → ${x[2]}`).join(' · ') + (doc.batch ? `${diff.length ? ' · ' : ''}업로드 ${doc.batch}` : ''), fields: diff, itemId: d.id, firstVer: op === '추가' });
+      if (op === '추가' && (k0 === 'entity' || d.kn === '엔터티 용어')) it.termId = d.id;   /* TP3019-R3-01: 엔터티 용어 신청 항목에 사전에 추가된 용어 id — 엔터티 연결은 이것(항목의 ent)으로만(entReqSettle) · 호출한 쪽이 문서를 저장 */
       applied.push(d.id);
     });
     saveDict(dict); saveChanges(ch);
@@ -1786,7 +1791,49 @@
     m.E.forEach(e => { if (!e.st || !e.reqDoc) return; const d = docs.find(x => x.id === e.reqDoc); if (d && ['rejected', 'withdrawn'].includes(d.step)) out.push(`${e.n} 엔터티 용어(${d.id} ${STEP_NAME[d.step]})`); }); return out; };
   /* compliance of a model copy — the model screen, system ERD and outputs use this one formula (CX15-04/05) */
   /* Q2 (31): compliance counts items — the denominator stays; each item is judged by the rules that are ON (an 'off' rule neither passes nor fails it) */
-  window.compOf = m => { m = liveModel(m); let tot = 0, ok = 0, bad = 0, ex = 0, na = 0, req = 0, rule = 0, gone = 0; const G = goneTerms(), pol = getPolicy(), RB = ps => ps.some(p => p.lvl === 'block'); (m ? m.E : []).forEach(e => { if (e.ref) return; tot++; if (e.p === '—') bad++; else if (RB(entRuleProblems(e, pol))) { bad++; rule++; } else ok++; e.a.forEach(a => { if (a.edit) return; if (a.s === 'na') { na++; return; } tot++; if ((a.s === 'ok' || a.s === 'req') && RB(attrRuleProblems(a, pol))) { bad++; rule++; } else if (a.s === 'ok' && G.has(a.n)) { bad++; gone++; } else if (a.s === 'ok') ok++; else if (a.s === 'ex') { ok++; ex++; } else if (a.s === 'req') { ok++; req++; } else bad++; }); }); return { rate: tot ? Math.floor(ok / tot * 100) : 0, bad, ex, na, req, tot, rule, gone, off: offRules(pol).length }; };   // FB-4: 연결 끊김 = 미준수
+  /* MD-54 (F-699 · D-074 — 2026-12-10 변경 기록 03-erd-editor): 엔터티 판정 — 테이블명 없음 = 미준수 · 검수 기준 block 위반 = 미준수(rule) 다음에
+     ① 엔터티 표준 예외(e.ex) = 준수(ex) ② 엔터티 용어 연결(e.term = 엔터티 용어 id) = 준수 — 그 용어가 사용 중이 아니면 미준수(gone) · 테이블명 ≠ 그 용어 물리명이면 미준수
+     ③ 엔터티 용어 신청 연결(e.reqDoc) = 준수(req) ④ 그 밖(엔터티 용어 미지정) = 미준수. 테이블명이 있다는 것만으로 준수가 아니다.
+     TP3019-03 (2026-12-10): rules compliance.ts(extra.entities[id].term · reqDoc)와 같은 데이터 의미 — 판정 때 이름으로 찾지 않고 연결 id만 본다. e.st는 ‘신청 중’ 표시일 뿐 판정 재료가 아니다.
+     연결은 데이터에 남긴다: entTermLink(e, 용어명?) = 그 이름의 사용 중 엔터티 용어를 연결(없으면 그대로 — 엔터티 만들기 · 이름 바꾸기 · 표준 맞추기 적용),
+     entTermSeedLink(doc) = 연결 칸이 아직 없는 사본(시드 · 이 변경 전에 저장한 작업본)만 한 번 옮겨 적는다 — **시드 사전(DICT0)** 기준: 시드 데이터가 처음부터 가진 연결만이다.
+     나중에 사전에 생긴(승인된) 같은 이름의 용어로 저절로 연결되지 않는다 — 연결은 위 동작으로만 */
+  window.entTermMap = () => new Map(getDict().filter(x => x.kn === '엔터티 용어' && x.st === '사용' && x.ver > 0).map(x => [x.id, x]));
+  window.entTermLink = (e, name) => { const t = e ? getDict().find(x => x.kn === '엔터티 용어' && x.st === '사용' && x.ver > 0 && x.name === (name || e.n)) : null; if (t) e.term = t.id; return t || null; };
+  /* TP3019-R1-02 (D-074 · BH-model-064 — 2026-12-10 변경 기록 03-erd-editor): 연결 칸(term)이 없는 엔터티(이 변경 전에 저장한 작업본 · 결재 사본 · 시드)는 엔터티마다
+     기존 적용 근거로 연결을 되살린다 — ① 시드 사전(DICT0)의 같은 이름 사용 중 엔터티 용어(시드 연결이 먼저 — 아래 ②가 덮지 않는다)
+     ② 그 밖에는 지금 사전의 같은 이름 사용 중 엔터티 용어 가운데 **물리명이 테이블명과 같은 것**(그 용어를 적용했다는 근거 — 이전 판에서 승인 · 적용한 기관 용어).
+     이름만 같고 적용 근거(테이블명 = 용어 물리명)가 없으면 연결하지 않는다. 연결 칸이 이미 있는 엔터티(null 포함 — 사용자가 끊었거나 미지정)는 건드리지 않는다.
+     작업본 읽기(getModelData · modelSeed)는 이 값을 옮겨 적고, 결재 사본(문서의 model — areaView · 산출물 · 결재)은 판정(entComp)이 같은 식으로 읽는다(사본은 고치지 않음) */
+  window.entTermLegacy = e => { if (!e || e.ref) return null; if ('term' in e) return e.term || null;
+    const s = DICT0.find(x => x.kn === '엔터티 용어' && x.st === '사용' && x.ver > 0 && x.name === e.n); if (s) return s.id;
+    const t = e.p && e.p !== '—' ? getDict().find(x => x.kn === '엔터티 용어' && x.st === '사용' && x.ver > 0 && x.name === e.n && x.abbr === e.p) : null; return t ? t.id : null; };
+  window.entTermSeedLink = doc => { if (!doc || !Array.isArray(doc.E)) return doc; doc.E.forEach(e => { if (e && !e.ref && !('term' in e)) e.term = entTermLegacy(e); }); return doc; };
+  /* TP3019-R1-01 (MD-54 · BH-standardize-057): 엔터티 용어 신청이 끝났을 때의 정리 — 모델 열기 · 되살린 뒤 다시 판정(stdRejudge)이 이 함수 하나를 쓴다.
+     승인(done) = **승인된 엔터티 용어 id를 먼저 저장(e.term)** 한 뒤 신청 표시(st · reqDoc)를 지운다 — 승인 직후에도 준수(연결) 그대로.
+     반려 · 회수(ended) = 미승인 물리명을 비우고 신청 표시를 지운다(미지정 — 다시 맞춘다). → 'done' | 'ended' | null(진행 중 · 문서 없음 · 승인 용어를 확정하지 못함)
+     TP3019-R3-01 (D-092 덧붙임 8 — 2026-12-10 변경 기록 03-erd-editor): 연결은 **식별자로만** 한다 — 신청할 때 문서 항목에 신청한 엔터티(ent = entReqKey(영역, 엔터티) = '영역:엔터티 id'),
+     승인 반영(applyDictDoc) 때 그 항목으로 사전에 추가된 용어 id(termId)를 남긴다. 정리는 ent가 이 엔터티인 항목의 termId로만 연결한다 — 승인 뒤 용어 · 엔터티 이름이 바뀌어도 같은 id.
+     그 용어가 사전에 없거나(영구 삭제 등) 항목에 ent · termId가 없으면(옛 문서) 연결하지 않고 신청 표시를 남긴다. 이름 비교 · 후보 수로 고르는 추정은 하지 않는다.
+     반려 · 회수도 식별자로 본다: 문서가 반려 · 회수됐거나 이 엔터티의 항목(ent)이 반려됐을 때만 ended — 이름으로 항목을 찾지 않는다 */
+  window.entReqKey = (area, e) => area && e && e.id ? `${area}:${e.id}` : null;
+  /* entReqItem(doc, area, e) → 그 문서에서 이 엔터티를 신청한 항목(ent가 이 엔터티 키 — 한 키 또는 키 배열) | null */
+  window.entReqItem = (doc, area, e) => { const k = entReqKey(area, e); return k && doc ? (doc.items || []).find(it => it && [].concat(it.ent || []).includes(k)) || null : null; };
+  /* entTermOfDoc(e, doc, area) → 사전 항목 | null: 이 엔터티의 신청 항목이 반려되지 않았고, 그 항목의 termId인 엔터티 용어가 지금 사전에 있으면 그것 */
+  window.entTermOfDoc = (e, doc, area) => { const it = entReqItem(doc, area, e); if (!it || it.rej || !it.termId) return null; return getDict().find(x => x.id === it.termId && x.kn === '엔터티 용어') || null; };
+  window.entReqSettle = (e, area) => { if (!e || e.ref || !e.reqDoc) return null; const L = linkState(e.reqDoc); if (!L.d) return null;
+    const it = entReqItem(L.d, area, e), s = it && it.rej ? 'ended' : L.s;
+    if (s === 'done') { const t = entTermOfDoc(e, L.d, area); if (!t) return null; e.term = t.id; delete e.st; delete e.reqDoc; delete e.reqNote; return 'done'; }
+    if (s === 'ended') { e.reqNote = `${e.reqDoc} ${it && it.rej ? '항목 반려 · ' + (it.rejWhy || '항목 반려') : STEP_NAME[L.d.step] || '반려'} — 미승인 물리명 ${e.p}`; e.p = '—'; delete e.st; delete e.reqDoc; return 'ended'; }
+    return null; };
+  window.entComp = (e, pol, TM) => { if (e.p === '—') return 'bad'; if (entRuleProblems(e, pol).some(p => p.lvl === 'block')) return 'rule'; if (e.ex) return 'ex';
+    const tid = 'term' in e ? e.term : entTermLegacy(e);   /* TP3019-R1-02: 연결 칸이 없는 사본(결재 사본 · 옛 작업본)은 기존 적용 근거로 읽는다 */
+    if (tid) { const t = (TM || entTermMap()).get(tid); if (!t) return 'gone'; return t.abbr && t.abbr !== e.p ? 'bad' : 'ok'; } return e.reqDoc ? 'req' : 'bad'; };
+  window.compOf = m => { m = liveModel(m); let tot = 0, ok = 0, bad = 0, ex = 0, na = 0, req = 0, rule = 0, gone = 0; const G = goneTerms(), pol = getPolicy(), RB = ps => ps.some(p => p.lvl === 'block'), TM = entTermMap(); (m ? m.E : []).forEach(e => { if (e.ref) return; tot++; { const j = entComp(e, pol, TM); if (j === 'rule') { bad++; rule++; } else if (j === 'gone') { bad++; gone++; } else if (j === 'bad') bad++; else { ok++; if (j === 'ex') ex++; else if (j === 'req') req++; } } e.a.forEach(a => { if (a.edit) return; if (a.s === 'na') { na++; return; } tot++; if ((a.s === 'ok' || a.s === 'req') && RB(attrRuleProblems(a, pol))) { bad++; rule++; } else if (a.s === 'ok' && G.has(a.n)) { bad++; gone++; } else if (a.s === 'ok') ok++; else if (a.s === 'ex') { ok++; ex++; } else if (a.s === 'req') { ok++; req++; } else bad++; }); }); return { rate: tot ? Math.floor(ok / tot * 100) : 0, bad, ex, na, req, tot, rule, gone, off: offRules(pol).length }; };   // FB-4: 연결 끊김 = 미준수
+  /* TP3019-R3-02 (BH-model-001 · 005 — 2026-12-10 변경 기록 03-erd-editor): 모델 화면 주소의 snap이 가리키는 버전 사본의 영역 — 있는 영역(보관 포함)의 모델 문서이고 그 영역이 내 조회 범위면 그 영역, 아니면 null.
+     셸(왼쪽 트리 — 그리기 전에)과 모델 화면(대상 영역 확정)이 이 하나로 판단한다 → 트리의 aria-current와 화면이 같은 영역 */
+  window.modelSnapDoc = id => id ? getDocs().find(x => x.id === id && x.type === 'model') || null : null;
+  window.modelSnapArea = id => { const sd = modelSnapDoc(id); return sd && getAllModels()[sd.area] && can('model.view', { area: sd.area }) ? sd.area : null; };
   /* '영역 화면' menu (resolution-tree-menu): the one place to move between the area's four screens — next to the path in the page head.
      links (navigation, not toggles) with icon + label; the current screen is shown pressed + aria-current="page"; the 미준수 badge counts the
      WORK COPY (the 표준 맞추기 target) and hides at 0; snapshots keep &snap= on 모델 · DDL · 산출물 */
@@ -2133,13 +2180,13 @@
       E.forEach(e => { if (!e || isDel(e)) return; (e.a || []).slice().forEach(a => { if (!a || !isDel(a) || !grps.has(a.del.grp) || !a.fkg || !gs.has(a.fkg)) return; if (e.a.some(y => y && y !== a && !isDel(y) && y.id === a.id)) return; const d = a.del; unDel(a); placeAt(e.a, a, d.i); done.push(`A:${e.id}:${a.id}`); }); }); }
     later.forEach(refk);
     if (o.imp) ents.forEach(id => { const e = liveE(id); if (e) e.imp = o.imp; });   // 다시 가져오기가 되살린 엔터티는 새 묶음의 것이 된다(예전 묶음을 취소해도 지워지지 않는다)
-    return { done, skip, ents, rejudged: (opt && opt.rejudge === false) || !ents.length ? 0 : stdRejudge(doc, ents) }; };
+    return { done, skip, ents, rejudged: (opt && opt.rejudge === false) || !ents.length ? 0 : stdRejudge(doc, ents, o.area) }; };
   /* modelPurge(doc, grp | [키]) → 지운 개수 — 완전히 지우기(되돌릴 수 없음: 화면이 확인 창을 띄운다) */
   window.modelPurge = (doc, sel) => { let n = 0; selDel(doc, sel).forEach(x => { const arr = x.kind === 'E' ? doc.E : x.kind === 'A' ? ((doc.E || []).find(y => y && y.id === x.e) || {}).a : x.kind === 'R' ? doc.R : x.kind === 'V' ? doc.V : doc.M, i = arr ? arr.indexOf(x.v) : -1; if (i >= 0) { arr.splice(i, 1); n++; } }); return n; };
-  /* Q-D4: 되살린 엔터티의 표준 상태는 지금 사전 기준으로 다시 — 끝난 용어 신청 · 그사이 사용 중지된 용어 · 승인된 후보 단어. stdRejudge(doc, entIds?) → 바뀐 항목 수 */
-  window.stdRejudge = (doc, entIds) => { if (!doc || !Array.isArray(doc.E)) return 0; let n = 0; const byName = new Map(); getDict().forEach(x => { if (x.k === 'term' && !byName.has(x.name)) byName.set(x.name, x); });
+  /* Q-D4: 되살린 엔터티의 표준 상태는 지금 사전 기준으로 다시 — 끝난 용어 신청 · 그사이 사용 중지된 용어 · 승인된 후보 단어. stdRejudge(doc, entIds?, area) → 바뀐 항목 수 */
+  window.stdRejudge = (doc, entIds, area) => { if (!doc || !Array.isArray(doc.E)) return 0; let n = 0; const byName = new Map(); getDict().forEach(x => { if (x.k === 'term' && !byName.has(x.name)) byName.set(x.name, x); });
     doc.E.forEach(e => { if (!e || isDel(e) || e.ref || (entIds && !entIds.includes(e.id))) return;
-      if (e.st && e.reqDoc) { const L = linkState(e.reqDoc, e.n); if (L.d && L.s === 'done') { delete e.st; delete e.reqDoc; n++; } else if (L.d && L.s === 'ended') { e.reqNote = `${e.reqDoc} ${STEP_NAME[L.d.step]} — 미승인 물리명 ${e.p}`; e.p = '—'; delete e.st; delete e.reqDoc; n++; } }
+      if (e.reqDoc && entReqSettle(e, area)) n++;   /* TP3019-R1-01 · R3-01(area = 이 사본의 업무 영역 — 신청 항목의 ent와 맞춘다): 승인 = 용어 id 저장 뒤 신청 표시 정리(모델 열기와 같은 함수) */
       (e.a || []).forEach(a => { if (!a || isDel(a) || a.edit) return;
         if (a.s === 'req' && a.reqDoc) { const L = linkState(a.reqDoc, a.n); if (L.d && L.s === 'done') { a.s = 'ok'; delete a.reqDoc; n++; } else if (L.d && L.s === 'ended') { a.s = 'comb'; a.reqNote = `${L.d.id} ${L.rej ? '항목 반려 · ' + L.rej : STEP_NAME[L.d.step]}`; delete a.reqDoc; n++; } return; }
         const t = byName.get(a.n);
@@ -2519,7 +2566,7 @@
       (e.a || []).forEach(a => { const y = o.a.find(z => z.n === a.n) || o.a.find(z => a.p && a.p !== '—' && z.p === a.p); if (!y) return; if (!a.id && y.id) a.id = y.id; if (!a.desc && y.desc) { a.desc = y.desc; n++; } }); });
     return n; };
   /* 02-contract §0 · §3: getModelData(area, ver) = 지운 항목을 뺀 문서(모든 화면의 기본) · { del: 1 } = 지운 항목까지(제자리 del 표시 그대로). id 없는 항목은 읽을 때 채운다(ensureIds — 저장하지 않음) */
-  window.getModelData = (area, ver, opt) => { const raw = tidyModel(J(`dbm-mdata-${area}-v${ver}`, null)); if (!raw) return confSeed(area, ver); ensureIds(raw, area); return opt && opt.del ? raw : liveModel(raw); };
+  window.getModelData = (area, ver, opt) => { const raw = tidyModel(J(`dbm-mdata-${area}-v${ver}`, null)); if (!raw) return confSeed(area, ver); ensureIds(raw, area); entTermSeedLink(raw); return opt && opt.del ? raw : liveModel(raw); };
   // a screen that does not know about 지운 항목 writes back what it read: the deleted items that were stored (and are not in the incoming copy, by id) are kept
   const keepDel = (data, old) => { if (!data || !old || !Array.isArray(old.E) || !Array.isArray(data.E)) return data;
     const has = old.E.some(e => e && (isDel(e) || (e.a || []).some(a => a && isDel(a)))) || (old.R || []).some(r => r && isDel(r)) || (old.M || []).some(m => m && isDel(m)) || (old.V || []).some(v => v && isDel(v)); if (!has) return data;
@@ -2690,11 +2737,11 @@
     'dictionary.html': { n: '통합 검색', d: '표준 단어 · 용어 · 도메인 · 코드를 찾아보고, 고칠 항목을 바구니에 모아 신청합니다.',
       s: ['이름 · 영문약어 · 동의어 · 금칙어 · 초성으로 찾습니다', '행을 열어 정의 · 사용처 · 변경 이력을 봅니다', '[바구니에 담기] 후 [바구니 · 신청]에서 한 번에 신청합니다'],
       when: '새 항목을 만들기 전, 이미 표준에 있는지 확인할 때', l: [['dict-grid.html', '몇 건 새로 → 직접 등록'], ['excel-import.html', '많은 건 → 사전 엑셀 일괄']],
-      v: [{ if: () => !can('dict.request'), s: ['이름 · 영문약어 · 동의어 · 금칙어 · 초성으로 찾습니다', '행을 열어 정의 · 사용처 · 변경 이력을 봅니다', '필요하면 엑셀로 내려받습니다'], who: '찾기 · 내려받기만 가능 — 신청은 모델러 · DA', l: [] }] },
+      v: [{ if: () => !can('dict.request'), s: ['이름 · 영문약어 · 동의어 · 금칙어 · 초성으로 찾습니다', '행을 열어 정의 · 사용처 · 변경 이력을 봅니다', '필요하면 엑셀로 내려받습니다'], who: '찾기 · 내려받기만 가능 — 신청은 모델러 · 업무 담당자 · DA', l: [] }] },
     'excel-import.html': { n: '사전 엑셀 일괄', d: '종류 하나를 골라 엑셀 파일로 여러 건을 한꺼번에 추가 · 변경 신청합니다.',
       s: ['(1~2단계) 방식 · 종류를 고르고 파일을 올립니다', '(3~5단계) 자동 검사 결과에서 오류 행을 고칩니다', '(6단계) 정상 행을 [신청]하거나 [바구니로 보내기]로 묶습니다'],
       when: '수십 ~ 수천 건을 한 번에 올리거나 고칠 때', note: '올린 파일은 30일 보관', l: [['uploads.html', '지난 업로드 → 업로드 이력'], ['dict-grid.html', '몇 건뿐 → 직접 등록']],
-      v: [{ if: () => !can('dict.request'), d: '엑셀 파일을 올려 사전 등록 전 자동 검사 결과를 봅니다.', s: ['(1~2단계) 방식 · 종류를 고르고 파일을 올립니다', '(3~5단계) 자동 검사 결과와 오류를 봅니다', '고치기 · 신청은 모델러 · DA에게 요청합니다'], who: '검사 결과 보기까지만 — 고치기 · 신청은 모델러 · DA', ro: 1, l: [['uploads.html', '지난 업로드 → 업로드 이력']] }] },
+      v: [{ if: () => !can('dict.request'), d: '엑셀 파일을 올려 사전 등록 전 자동 검사 결과를 봅니다.', s: ['(1~2단계) 방식 · 종류를 고르고 파일을 올립니다', '(3~5단계) 자동 검사 결과와 오류를 봅니다', '고치기 · 신청은 모델러 · 업무 담당자 · DA에게 요청합니다'], who: '검사 결과 보기까지만 — 고치기 · 신청은 모델러 · 업무 담당자 · DA', ro: 1, l: [['uploads.html', '지난 업로드 → 업로드 이력']] }] },
     'db-catalog.html': { n: 'DB 카탈로그', d: '운영 · 개발 DB의 구조 정보(테이블 · 컬럼 · 키 · 코멘트)를 파일로 모아 판으로 보관하고, 판끼리 비교합니다.',
       s: ['[수집] 탭에서 추출 SQL을 내려받아 DBA에게 전달합니다', 'DBA가 실행해 만든 CSV 3개(테이블 · 컬럼 · 제약)를 올리고 미리보기에서 막는 문제 · 경고를 확인합니다', '[판으로 저장]하면 [수집 이력]에서 이전 판과 비교하고 [테이블 · 컬럼]에서 찾아봅니다', '[모델 비교]에서 모델(확정본 · 작업본)과의 일치율 · 다른 항목을 보고 ALTER 초안을, [표준 준수]에서 실제 컬럼명의 표준 준수 진단을 내려받습니다'],
       when: '운영 DB가 실제로 어떻게 생겼는지 확인하거나, 구조 변경 · 모델과의 차이 · 현행 DB의 표준 준수를 진단할 때', note: '구조 정보만 모읍니다(데이터 값 없음) · 판은 저장 뒤 바뀌지 않음 · 저장은 감사 로그에 남음', l: [['system.html', '시스템 홈으로']],
@@ -2706,7 +2753,7 @@
     'dict-grid.html': { n: '직접 등록', d: '표에 몇 건을 바로 써서 등록을 신청합니다. [기존 항목 고치기]로 변경도 신청합니다.',
       s: ['종류 탭을 1 도메인분류부터 번호 순서로 고릅니다', '한 줄에 한 건씩 씁니다(엑셀 표를 붙여 넣어도 됩니다)', '[정상 행 바구니에 담기] 후 바구니에서 한 번에 신청합니다'],
       when: '몇 건 ~ 수십 건을 바로 등록하거나 고칠 때', note: '쓰던 내용은 이 브라우저에 자동 저장 · 단축키는 표 위 [⌨ 단축키]', l: [['excel-import.html', '많은 건 → 사전 엑셀 일괄'], ['dictionary.html', '있는지 먼저 → 통합 검색']],
-      v: [{ if: () => !can('dict.request'), d: '표에 써서 사전 등록을 신청하는 화면입니다.', s: ['종류 탭을 골라 작성 양식을 봅니다', '어떤 칸을 써야 하는지 확인합니다', '등록이 필요하면 모델러 · DA에게 요청합니다'], who: '보기만 가능 — 신청은 모델러 · DA(사전 신청 권한 필요)', ro: 1, note: '', l: [['dictionary.html', '있는지 먼저 → 통합 검색']] }] },
+      v: [{ if: () => !can('dict.request'), d: '표에 써서 사전 등록을 신청하는 화면입니다.', s: ['종류 탭을 골라 작성 양식을 봅니다', '어떤 칸을 써야 하는지 확인합니다', '등록이 필요하면 모델러 · 업무 담당자 · DA에게 요청합니다'], who: '보기만 가능 — 신청은 모델러 · 업무 담당자 · DA(사전 신청 권한 필요)', ro: 1, note: '', l: [['dictionary.html', '있는지 먼저 → 통합 검색']] }] },
     'candidates.html': { n: '후보 큐', d: '모델에서 사전에 없는 단어 · 용어를 쓰면 \'후보\'로 올라옵니다. DA가 검토해 사전에 넣을지 정합니다.',
       s: ['대기 후보를 열어 발생 위치(어느 모델의 어느 속성)와 비슷한 표준어 경고를 봅니다', '아래 세 가지 처리 중 하나를 고릅니다', '처리 결과는 요청자에게 앱 알림으로 가고, 상태 칩이 바뀝니다'],
       x: [{ h: '후보란?', items: [['어디서 오나', '모델러가 모델 · 표준 맞추기에서 사전에 없는 단어를 [후보 등록]하면 여기로 옵니다'], ['같은 이름', '여러 모델에서 올라와도 한 행으로 묶고, 발생 위치를 모두 보여 줍니다'], ['그동안', '사전에 등록되기 전까지 그 속성은 모델에서 미준수로 셉니다']] },
@@ -2719,8 +2766,8 @@
       when: '변경 이유를 추적하거나 공표를 준비할 때', who: '[공표]는 DA만 — 기관 사전의 제정 차수를 올립니다', l: [['approvals.html', '진행 중인 신청 → 결재함']] },
     'domain-groups.html': { n: '도메인 그룹 · 분류', d: '도메인을 묶는 상위 체계(도메인 그룹 → 도메인분류)를 관리합니다. 사전을 만들 때 가장 먼저 정합니다.',
       s: ['[그룹 추가]로 도메인 그룹을 만듭니다 — 결재 없이 사유만 남깁니다', '그룹 아래 [분류 추가 신청]으로 도메인분류를 신청합니다', '이어서 직접 등록에서 단어 → 도메인 → 용어 순서로 씁니다'],
-      when: '사전을 처음 만들거나 새 업무 분야가 생길 때', who: '그룹 추가는 DA만, 분류 신청은 모델러 · DA', note: '공통(행안부) 그룹 · 분류는 조회 전용 — 그 아래 기관 분류는 신청 가능', l: [['dict-grid.html', '단어 · 도메인 · 용어 쓰기 → 직접 등록']],
-      v: [{ if: () => !can('dict.request') && !can('dict.group'), s: ['도메인그룹과 그 아래 도메인분류를 봅니다', '분류를 눌러 연결된 형식단어와 도메인을 봅니다', '추가 · 변경이 필요하면 DA에게 요청합니다'], who: '보기만 가능 — 그룹은 DA · Admin, 분류 신청은 모델러 · DA', l: [] }] },
+      when: '사전을 처음 만들거나 새 업무 분야가 생길 때', who: '그룹 추가는 DA만, 분류 신청은 모델러 · 업무 담당자 · DA', note: '공통(행안부) 그룹 · 분류는 조회 전용 — 그 아래 기관 분류는 신청 가능', l: [['dict-grid.html', '단어 · 도메인 · 용어 쓰기 → 직접 등록']],
+      v: [{ if: () => !can('dict.request') && !can('dict.group'), s: ['도메인그룹과 그 아래 도메인분류를 봅니다', '분류를 눌러 연결된 형식단어와 도메인을 봅니다', '추가 · 변경이 필요하면 DA에게 요청합니다'], who: '보기만 가능 — 그룹은 DA · Admin, 분류 신청은 모델러 · 업무 담당자 · DA', l: [] }] },
     'rules.html': { n: '검수 기준', d: '사전 항목 · 모델 이름의 길이 · 허용 문자 · 특수문자 · 위반 시 처리와 명명 규칙(단어 구분자 · 엔터티 분류어 등)입니다. 신청 · 엑셀 검사 · 표준 맞추기 · 준수율 · DDL이 이 기준으로 판정합니다.',
       s: ['규칙의 [수정]을 눌러 허용 문자 · 특수문자 · 최대 길이 · 위반 시 처리를 정하고 [값 검사]로 결과를 확인합니다', '[저장]하면 영향(신규 차단 · 재검사 대상)을 확인한 뒤 검수 기준 버전이 올라갑니다', '모델러는 규칙의 [제안]으로 DA에게 변경을 요청합니다'],
       when: '신청이 차단된 이유를 확인하거나 기관 표준을 정할 때', who: 'DA · Admin 수정 · 모두 조회 · 모델러 제안', note: '설정에 있던 검수 기준을 표준 사전으로 옮겼습니다 — 설정은 Admin 화면' },
@@ -2969,8 +3016,12 @@
     const app = document.getElementById('app');
     const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
     const fam = ['model.html', 'standardize.html', 'ddl.html', 'outputs.html'].includes(file) && !qp.get('sys');
-    const models0 = getModels();
-    const famArea = fam ? (models0[qp.get('area')] ? qp.get('area') : defArea()) : null;
+    const snapA = file === 'model.html' && !qp.get('sys') ? modelSnapArea(qp.get('snap')) : null;   /* TP3019-R3-02 (BH-model-001 · 005 · 12-model-tree-plan §9.5): 모델 화면의 유효한 snap(조회 가능한 영역의 모델 문서)은 트리를 그리기 전에 그 문서 영역으로 — 화면(model.html)과 같은 판정 */
+    /* TP3019-R4-03 (BH-model-005 · 12-model-tree-plan §9.5): 트리 목록 = 이 시스템의 사용 중 영역 + 조회 가능한 snap 사본의 영역(보관 영역이면 보관 표시 그대로 — 영역을 되살리지 않음).
+       트리를 그리기 전에 넣으므로 aria-current가 사본 영역(화면과 같은 영역)에 붙는다. 범위 밖 · 잘못된 snap(snapA = null)은 넣지 않는다 */
+    const treeModels = () => { const m = getModels(); if (snapA && !m[snapA]) { const b = getAllModels()[snapA]; if (b) m[snapA] = Object.assign({}, b, { arch: !!b.off }); } return m; };
+    const models0 = treeModels();
+    const famArea = fam ? (snapA || (models0[qp.get('area')] ? qp.get('area') : defArea())) : null;
     if (famArea) store.set('dbm-last-area', famArea);
     const cur = famArea || (models0[store.get('dbm-last-area', '')] ? store.get('dbm-last-area', '') : defArea());
     const canNew = can('area.create', { system: curSys().code });
@@ -2985,7 +3036,7 @@
     const pageMode = () => { const l = live(); return l ? l.mode : ['ddl.html', 'outputs.html'].includes(file) ? 'P' : 'L'; };
     // what the tree shows for an area: the canvas's own data for the open area, otherwise that area's current version
     const src = area => {
-      const l = live(); const m = getModels()[area];
+      const l = live(); const m = treeModels()[area];
       if (l && l.area === area) return { E: l.E, R: l.R, ver: l.ver, label: l.label, ro: l.ro, snap: l.snap || null };
       const v = areaView(area); const d = v.model;
       return { E: d.E || [], R: d.R || [], ver: 'v' + v.ver, label: v.hidden ? v.label : '', ro: v.hidden };
@@ -3003,14 +3054,14 @@
     let UI = (() => { try { return Object.assign({ head: 0, desc: 'cur', den: '' }, JSON.parse(store.get(UIK, '{}')) || {}); } catch (e) { return { head: 0, desc: 'cur', den: '' }; } })();
     const saveUI = () => store.set(UIK, JSON.stringify(UI));
     // the read-only note joins the area badge instead of taking its own line ("v5 작업 중 · 조회")
-    const stateBadge = area => { const l = live(); if (l && l.area === area && l.label) return `<span class="tbadge" title="${esc(l.label)}${l.ro ? ' · 조회 전용' : ''}">${esc(l.label)}${l.ro ? ' · 조회' : ''}</span>`; const L = modelLock(area); const m = getModels()[area]; return L.state === 'review' ? '<span class="tbadge">검토</span>' : L.state === 'confirmed' ? '<span class="tbadge">확정</span>' : `<span class="tver" title="작업 중 v${m.ver}">v${m.ver}</span>`; };
+    const stateBadge = area => { const l = live(); if (l && l.area === area && l.label) return `<span class="tbadge" title="${esc(l.label)}${l.ro ? ' · 조회 전용' : ''}">${esc(l.label)}${l.ro ? ' · 조회' : ''}</span>`; const L = modelLock(area); const m = treeModels()[area]; return L.state === 'review' ? '<span class="tbadge">검토</span>' : L.state === 'confirmed' ? '<span class="tbadge">확정</span>' : `<span class="tver" title="작업 중 v${m.ver}">v${m.ver}</span>`; };
 
     // dictionary terms by name — built once per task (a redraw reads it for every area), first entry wins like the old find()
     let termIdxMemo = null;
     const termIndex = () => { if (termIdxMemo) return termIdxMemo; const m = new Map(); getDict().forEach(d => { if (d.k === 'term' && !m.has(d.name)) m.set(d.name, d); }); termIdxMemo = m; setTimeout(() => { termIdxMemo = null; }, 0); return m; };
     // ---- build the node tree (hierarchical), then flatten what is open
     function build() {
-      const models = getModels(), P = pageMode() === 'P', INT = pageMode() === 'A', qq = q.trim(); let found = 0;   /* 28: 통합 shows the physical name next to the logical one */
+      const models = treeModels(), P = pageMode() === 'P', INT = pageMode() === 'A', qq = q.trim(); let found = 0;   /* 28: 통합 shows the physical name next to the logical one */
       const out = [];
       Object.entries(models).forEach(([area, m]) => {
         const s = src(area), k = SYS + ':' + area + '@' + s.ver, tog = ST.tog[k] || {};
@@ -3098,7 +3149,7 @@
         }
         if (qq && !areaHit && !kidsOf.length) return;
         if (qq && areaHit) found++;
-        out.push(N('area', 'area', { desc: m.desc || '', title: m.desc ? `${m.name} — ${m.desc} · 엔터티 ${s.E.filter(e => !e.ref).length}` : '', html: `<span class="tn1"><b>${mark(m.name)}</b></span>${stateBadge(area)}`, aria: `${m.name}${area === cur ? ', 지금 영역' : ''}, ${area === cur && live() && live().label ? live().label : '업무 영역'}${m.desc ? ', ' + m.desc : ''}`, open: qq ? true : isOp('area', area === cur), kids: kidsOf }));
+        out.push(N('area', 'area', { desc: m.desc || '', title: m.desc ? `${m.name} — ${m.desc} · 엔터티 ${s.E.filter(e => !e.ref).length}` : '', html: `<span class="tn1"><b>${mark(m.name)}</b>${m.arch ? ' <span class="muted">(보관)</span>' : ''}</span>${stateBadge(area)}`, aria: `${m.name}${m.arch ? '(보관)' : ''}${area === cur ? ', 지금 영역' : ''}, ${area === cur && live() && live().label ? live().label : '업무 영역'}${m.desc ? ', ' + m.desc : ''}`, open: qq ? true : isOp('area', area === cur), kids: kidsOf }));
       });
       return { nodes: out, found };
     }
@@ -3165,7 +3216,7 @@
         <button class="tm-i tm-x" id="tr-exp" type="button" aria-expanded="false" aria-controls="tr-full" aria-label="왼쪽 칸 펼치기 (Ctrl+B)" data-rt="왼쪽 칸 펼치기" data-rt2="Ctrl+B"><i data-ic=popen data-s=16></i></button>
         <a class="tm-i${page === 'system' ? ' on" aria-current="page' : ''}" href="system.html" aria-label="시스템 홈" data-rt="시스템 홈" data-rt2="${esc(sys.name)}"><i data-ic=table></i></a>
         <span class="tm-sep" aria-hidden="true"></span>
-        <div class="tm-grp" role="group" aria-label="업무 영역">${Object.entries(models0).map(([id, m]) => { const nE = ((modelOf(id, m.ver) || {}).E || []).length; return `<a class="tm-i tm-a${id === famArea ? ' on" aria-current="true' : ''}" href="model.html?area=${id}" aria-label="업무 영역 ${esc(m.name)}" data-rt="${esc(m.name)}" data-rt2="업무 영역 · 엔터티 ${nE}개${id === famArea ? ' · 지금 보는 중' : ''}"><i data-ic=area></i><span class="tm-ab" aria-hidden="true">${esc([...String(m.name).replace(/\s/g, '')].slice(0, 2).join(''))}</span></a>`; }).join('')}</div>
+        <div class="tm-grp" role="group" aria-label="업무 영역">${Object.entries(models0).map(([id, m]) => { const nE = ((modelOf(id, m.ver) || {}).E || []).length; return `<a class="tm-i tm-a${id === famArea ? ' on" aria-current="true' : ''}" href="model.html?area=${id}" aria-label="업무 영역 ${esc(m.name)}${m.arch ? '(보관)' : ''}" data-rt="${esc(m.name)}${m.arch ? '(보관)' : ''}" data-rt2="업무 영역 · 엔터티 ${nE}개${id === famArea ? ' · 지금 보는 중' : ''}"><i data-ic=area></i><span class="tm-ab" aria-hidden="true">${esc([...String(m.name).replace(/\s/g, '')].slice(0, 2).join(''))}</span></a>`; }).join('')}</div>
         <span class="tm-sep" aria-hidden="true"></span>
         <a class="tm-i${file === 'model.html' && qp.get('sys') ? ' on" aria-current="page' : ''}" href="model.html?sys=1" aria-label="시스템 전체 ERD" data-rt="시스템 전체 ERD" data-rt2="모든 업무 영역을 한 화면에 · 조회 전용"><i data-ic=compare></i></a>
         <a class="tm-i${['import.html', 'import-excel.html'].includes(file) ? ' on" aria-current="page' : ''}" href="import-excel.html${qp.get('area') ? '?area=' + encodeURIComponent(qp.get('area')) : ''}" aria-label="가져오기(엑셀 · DDL)" data-rt="가져오기" data-rt2="엑셀 · DDL"><i data-ic=upload></i></a>
@@ -3200,7 +3251,7 @@
         html += `<div role="treeitem" aria-haspopup="menu"${r.drag ? ' draggable="true"' : ''} class="trow2 k-${r.kind}${r.id === selId ? ' sel' : ''}${r.gray ? ' gray' : ''}${r.kind === 'area' && r.area === cur ? ' tcur' : ''}" data-id="${esc(r.id)}"${r.kind === 'area' && r.area === cur ? ' aria-current="true"' : ''} aria-level="${r.lvl}" aria-posinset="${r.pos}" aria-setsize="${r.size}"${r.open != null ? ` aria-expanded="${r.open}"` : ''}${r.selectable ? ` aria-selected="${r.id === selId}"` : ''} tabindex="${r.id === focusId ? 0 : -1}" aria-label="${esc(r.aria || '')}"${r.title ? ` title="${esc(r.title)}"` : ''} style="--lv:${r.lvl}"><span class="ttw" data-tw aria-hidden="true">${r.open == null ? '' : `<i data-ic=${r.open ? 'down' : 'right'} data-s=12></i>`}</span>${iconOf(r) ? `<span class="tico${icoCls(r)}" aria-hidden="true"><i data-ic=${iconOf(r)} data-s=14></i></span>` : ''}${r.html.replace(/^<span class="tdot[^"]*" aria-hidden="true">(<i[^>]*><\/i>)?<\/span>/, '')}<span class="tmore" data-tmore aria-hidden="true" title="메뉴 (Shift+F10)"><i data-ic=more data-s=14></i></span></div>`;
       });
       tree.innerHTML = html || '<div class="tempty">맞는 객체가 없습니다</div>';
-      const l = live(); const curName = (getModels()[cur] || {}).name || '';
+      const l = live(); const curName = (treeModels()[cur] || {}).name || '';
       tree.setAttribute('aria-label', `모델 트리 · ${curName}${l && l.label ? ' ' + l.label : ''} · ${({ P: '물리', A: '통합' })[pageMode()] || '논리'}`);
       nav.querySelector('#tr-ro').hidden = true;   // merged into the area badge (stateBadge) — no separate line that comes and goes
       nav.querySelector('#tr-live').textContent = q.trim() ? (found ? `${found}건 찾음` : '맞는 객체가 없습니다') : '';
@@ -3272,7 +3323,7 @@
       const l = live(), onModel = file === 'model.html' && l && l.area === r.area;
       if (onModel && (l.snap || /^snap:/.test(l.ver || ''))) return '제출본은 조회 전용입니다';
       // a screen showing another version (DDL · outputs on a confirmed / submitted copy): its rows are not the working copy's rows
-      const wv = 'v' + ((getModels()[r.area] || {}).ver || '');
+      const wv = 'v' + ((treeModels()[r.area] || {}).ver || '');
       if (!onModel && l && l.area === r.area && l.ver && l.ver !== wv) return `이 화면은 ${/^snap:/.test(l.ver) ? '제출본 ' + l.ver.slice(5) : l.ver + ' 확정본'}을 보여 줍니다 — 작업본(${wv}) 모델 화면에서 편집하세요`;
       const L = modelLock(r.area);
       if (L.state === 'review') return '결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요';
@@ -3485,7 +3536,7 @@
       const setTab = (v, focus, expand) => { ST.tab = v; save(); nav.querySelectorAll('[data-lt]').forEach(b => { const on = b.dataset.lt === v; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; }); nav.querySelector('#tp-model').hidden = v !== 'm'; dp.hidden = v !== 'd'; if (minned() && (focus || expand)) { app.classList.remove('treemin'); store.set('dbm-tree-min-' + ME.id, '0'); syncMin(); } if (focus) (v === 'd' ? document.getElementById('dict-q') : qIn).focus(); };
       nav.querySelector('.ltabs').addEventListener('click', e => { const b = e.target.closest('[data-lt]'); if (b) setTab(b.dataset.lt, true); });
       nav.querySelector('.ltabs').addEventListener('keydown', e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); const v = ST.tab === 'm' ? 'd' : 'm'; setTab(v, false); nav.querySelector(`[data-lt="${v}"]`).focus(); } });
-      document.addEventListener('keydown', e => { if (e.altKey && (e.key === '1' || e.key === '2')) { e.preventDefault(); setTab(e.key === '1' ? 'm' : 'd', true); } });
+      /* F-671 (2026-12-10): 트리 탭의 Alt+1 · 2를 뺐다 — 모델 화면의 Alt+1 · 2 · 3(논리 · 물리 · 통합, 28 §7-5)과 겹쳤다. 탭은 클릭 · ← →로 바꾼다 */
       document.addEventListener('click', e => { const t = e.target.closest('[data-toggle="side"]'); if (!t) return; e.stopPropagation(); e.preventDefault(); setTab('d', true); }, true);
       window.openDictTab = (q0, focus) => { setTab('d', !!focus, true); const i = document.getElementById('dict-q'); if (i && q0 != null) { i.value = q0; i.dispatchEvent(new Event('input')); } };
       setTab(ST.tab === 'd' && !qs.has('tree') ? 'd' : 'm', false);   // arriving from a tree row shows the model tab
