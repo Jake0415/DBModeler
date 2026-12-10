@@ -1799,10 +1799,25 @@
      나중에 사전에 생긴(승인된) 같은 이름의 용어로 저절로 연결되지 않는다 — 연결은 위 동작으로만 */
   window.entTermMap = () => new Map(getDict().filter(x => x.kn === '엔터티 용어' && x.st === '사용' && x.ver > 0).map(x => [x.id, x]));
   window.entTermLink = (e, name) => { const t = e ? getDict().find(x => x.kn === '엔터티 용어' && x.st === '사용' && x.ver > 0 && x.name === (name || e.n)) : null; if (t) e.term = t.id; return t || null; };
-  window.entTermSeedLink = doc => { if (!doc || !Array.isArray(doc.E) || doc.E.some(e => e && 'term' in e)) return doc; const by = new Map(DICT0.filter(x => x.kn === '엔터티 용어' && x.st === '사용' && x.ver > 0).map(x => [x.name, x.id]));
-    doc.E.forEach(e => { if (e && !e.ref) e.term = by.get(e.n) || null; }); return doc; };
+  /* TP3019-R1-02 (D-074 · BH-model-064 — 2026-12-10 변경 기록 03-erd-editor): 연결 칸(term)이 없는 엔터티(이 변경 전에 저장한 작업본 · 결재 사본 · 시드)는 엔터티마다
+     기존 적용 근거로 연결을 되살린다 — ① 시드 사전(DICT0)의 같은 이름 사용 중 엔터티 용어(시드 연결이 먼저 — 아래 ②가 덮지 않는다)
+     ② 그 밖에는 지금 사전의 같은 이름 사용 중 엔터티 용어 가운데 **물리명이 테이블명과 같은 것**(그 용어를 적용했다는 근거 — 이전 판에서 승인 · 적용한 기관 용어).
+     이름만 같고 적용 근거(테이블명 = 용어 물리명)가 없으면 연결하지 않는다. 연결 칸이 이미 있는 엔터티(null 포함 — 사용자가 끊었거나 미지정)는 건드리지 않는다.
+     작업본 읽기(getModelData · modelSeed)는 이 값을 옮겨 적고, 결재 사본(문서의 model — areaView · 산출물 · 결재)은 판정(entComp)이 같은 식으로 읽는다(사본은 고치지 않음) */
+  window.entTermLegacy = e => { if (!e || e.ref) return null; if ('term' in e) return e.term || null;
+    const s = DICT0.find(x => x.kn === '엔터티 용어' && x.st === '사용' && x.ver > 0 && x.name === e.n); if (s) return s.id;
+    const t = e.p && e.p !== '—' ? getDict().find(x => x.kn === '엔터티 용어' && x.st === '사용' && x.ver > 0 && x.name === e.n && x.abbr === e.p) : null; return t ? t.id : null; };
+  window.entTermSeedLink = doc => { if (!doc || !Array.isArray(doc.E)) return doc; doc.E.forEach(e => { if (e && !e.ref && !('term' in e)) e.term = entTermLegacy(e); }); return doc; };
+  /* TP3019-R1-01 (MD-54 · BH-standardize-057): 엔터티 용어 신청이 끝났을 때의 정리 — 모델 열기 · 되살린 뒤 다시 판정(stdRejudge)이 이 함수 하나를 쓴다.
+     승인(done) = **승인된 엔터티 용어 id를 먼저 저장(e.term)** 한 뒤 신청 표시(st · reqDoc)를 지운다 — 승인 직후에도 준수(연결) 그대로.
+     반려 · 회수(ended) = 미승인 물리명을 비우고 신청 표시를 지운다(미지정 — 다시 맞춘다). → 'done' | 'ended' | null(진행 중 · 문서 없음) */
+  window.entReqSettle = e => { if (!e || e.ref || !e.reqDoc) return null; const L = linkState(e.reqDoc, e.n); if (!L.d) return null;
+    if (L.s === 'done') { if (!entTermLink(e)) e.term = e.term || null; delete e.st; delete e.reqDoc; delete e.reqNote; return 'done'; }
+    if (L.s === 'ended') { e.reqNote = `${e.reqDoc} ${STEP_NAME[L.d.step] || '반려'} — 미승인 물리명 ${e.p}`; e.p = '—'; delete e.st; delete e.reqDoc; return 'ended'; }
+    return null; };
   window.entComp = (e, pol, TM) => { if (e.p === '—') return 'bad'; if (entRuleProblems(e, pol).some(p => p.lvl === 'block')) return 'rule'; if (e.ex) return 'ex';
-    if (e.term) { const t = (TM || entTermMap()).get(e.term); if (!t) return 'gone'; return t.abbr && t.abbr !== e.p ? 'bad' : 'ok'; } return e.reqDoc ? 'req' : 'bad'; };
+    const tid = 'term' in e ? e.term : entTermLegacy(e);   /* TP3019-R1-02: 연결 칸이 없는 사본(결재 사본 · 옛 작업본)은 기존 적용 근거로 읽는다 */
+    if (tid) { const t = (TM || entTermMap()).get(tid); if (!t) return 'gone'; return t.abbr && t.abbr !== e.p ? 'bad' : 'ok'; } return e.reqDoc ? 'req' : 'bad'; };
   window.compOf = m => { m = liveModel(m); let tot = 0, ok = 0, bad = 0, ex = 0, na = 0, req = 0, rule = 0, gone = 0; const G = goneTerms(), pol = getPolicy(), RB = ps => ps.some(p => p.lvl === 'block'), TM = entTermMap(); (m ? m.E : []).forEach(e => { if (e.ref) return; tot++; { const j = entComp(e, pol, TM); if (j === 'rule') { bad++; rule++; } else if (j === 'gone') { bad++; gone++; } else if (j === 'bad') bad++; else { ok++; if (j === 'ex') ex++; else if (j === 'req') req++; } } e.a.forEach(a => { if (a.edit) return; if (a.s === 'na') { na++; return; } tot++; if ((a.s === 'ok' || a.s === 'req') && RB(attrRuleProblems(a, pol))) { bad++; rule++; } else if (a.s === 'ok' && G.has(a.n)) { bad++; gone++; } else if (a.s === 'ok') ok++; else if (a.s === 'ex') { ok++; ex++; } else if (a.s === 'req') { ok++; req++; } else bad++; }); }); return { rate: tot ? Math.floor(ok / tot * 100) : 0, bad, ex, na, req, tot, rule, gone, off: offRules(pol).length }; };   // FB-4: 연결 끊김 = 미준수
   /* '영역 화면' menu (resolution-tree-menu): the one place to move between the area's four screens — next to the path in the page head.
      links (navigation, not toggles) with icon + label; the current screen is shown pressed + aria-current="page"; the 미준수 badge counts the
@@ -2156,7 +2171,7 @@
   /* Q-D4: 되살린 엔터티의 표준 상태는 지금 사전 기준으로 다시 — 끝난 용어 신청 · 그사이 사용 중지된 용어 · 승인된 후보 단어. stdRejudge(doc, entIds?) → 바뀐 항목 수 */
   window.stdRejudge = (doc, entIds) => { if (!doc || !Array.isArray(doc.E)) return 0; let n = 0; const byName = new Map(); getDict().forEach(x => { if (x.k === 'term' && !byName.has(x.name)) byName.set(x.name, x); });
     doc.E.forEach(e => { if (!e || isDel(e) || e.ref || (entIds && !entIds.includes(e.id))) return;
-      if (e.st && e.reqDoc) { const L = linkState(e.reqDoc, e.n); if (L.d && L.s === 'done') { delete e.st; delete e.reqDoc; n++; } else if (L.d && L.s === 'ended') { e.reqNote = `${e.reqDoc} ${STEP_NAME[L.d.step]} — 미승인 물리명 ${e.p}`; e.p = '—'; delete e.st; delete e.reqDoc; n++; } }
+      if (e.reqDoc && entReqSettle(e)) n++;   /* TP3019-R1-01: 승인 = 용어 id 저장 뒤 신청 표시 정리(모델 열기와 같은 함수) */
       (e.a || []).forEach(a => { if (!a || isDel(a) || a.edit) return;
         if (a.s === 'req' && a.reqDoc) { const L = linkState(a.reqDoc, a.n); if (L.d && L.s === 'done') { a.s = 'ok'; delete a.reqDoc; n++; } else if (L.d && L.s === 'ended') { a.s = 'comb'; a.reqNote = `${L.d.id} ${L.rej ? '항목 반려 · ' + L.rej : STEP_NAME[L.d.step]}`; delete a.reqDoc; n++; } return; }
         const t = byName.get(a.n);
