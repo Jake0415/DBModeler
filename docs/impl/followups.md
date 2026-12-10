@@ -904,4 +904,6 @@
 | F-896 | 낮음 | [속도] TP3027 재리뷰 1 후보 — e2e/fixtures/actor-header.ts echo 서버 listen 오류를 Promise 거부로 전달(바인딩 실패도 설정 오류로) | T-P3-027 재리뷰 1 | P3 묶음 끝 |
 | F-897 | 낮음 | [속도] TP3027 재리뷰 1 후보 — actor-header.ts 같은 API 출처의 상대 · 절대 URL이 다른 캐시 키 → 실제 출처로 정규화 | T-P3-027 재리뷰 1 | P3 묶음 끝 |
 | F-898 | 중간 | [속도] trace:extract(019 병합 뒤) — docs/ux/02-flows.md 변경 기록 행의 ‘MO-26 변경 창’ 언급이 제목 · 단계 없는 MO-26 행을 만듦(단계 없음 1행) → 02-flows 화면 목록에 MO-26 정의를 넣거나(UX) 추출기가 변경 기록 언급을 무시(도구). G6 전 확인 | T-P3-019 병합 | P3 G6 전(F-871과 함께) |
+| F-899 | 낮음 | [속도] TP3017 재리뷰 2 후보 — viewModel drawnItems 단위 시험이 ModelPage 실제 보기 전환(inView)까지 보지 않음 → 화면 시험 | T-P3-017 재리뷰 2 | P3 묶음 끝 |
+| F-900 | 중간 | [속도] 목업 근거 줄 번호 고정 — packages/domain messages.ts mockup.line · messages-mockup.test · work-state.test가 줄 번호에 기대 목업 수정마다 깨짐(T-P3-032) → {file, quote}로 줄을 찾는 도우미(lineOfQuote) | T-P3-032 | P3 묶음 끝(계약) |
 | F-825 | 낮음 | (처리 시점 바꿈) apps/web/test/dict-limit.test.ts — QA E2E 작업 021이 아닌 FE 사전 작업에서 | T-P3-021 배정 | P3(009) |
