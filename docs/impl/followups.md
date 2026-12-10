@@ -874,4 +874,14 @@
 | F-866 | 중간 | [속도] TP3016-05 — apps/collab/test/integration/batch.bulk.test.ts:420 F-613 적용 0건 갱신을 저장 직전 문서에 적용해 내용 그대로인지 검증(Yjs 삭제 집합) | T-P3-016 리뷰 | P3(013) |
 | F-867 | 중간 | [속도] TP3016-06 — batch.bulk.test.ts:282 · packages/db judge.integration.ts:363 F-623 · F-563 실패 주입(pool.connect · 잠금 대기 확인)으로 RED 가능 — 정리 순서 단언 | T-P3-016 리뷰 | P3(013 · 014) |
 | F-868 | 낮음 | [속도] TP3016-07 — apps/api/test/integration/model-imports.collab.test.ts:275 두 시험 제목에 [F-658] 추가 | T-P3-016 리뷰 | P6 |
+| F-869 | 중간 | [속도] TP3003-04 — apps/web/test/actor.test.ts:229 겹친 409에서 /auth/me 재확인 · 토스트 1회를 단언하지 않음 → 단언 추가 | T-P3-003 리뷰 | P3 003 수정 1과 함께 가능하면, 아니면 P3 묶음 끝 |
+| F-870 | 중간 | [속도] TP3003-05 — e2e/auth/actor-mismatch.spec.ts:28 TEST_PASSWORD를 fill로 직접 넘겨 Allure 단계에 남을 수 있음 → 공용 로그인 픽스처 사용 | T-P3-003 리뷰 | P3 027 병합 뒤 fixme 해제 때 |
+| F-871 | 높음 | [속도] assign.json의 P3: 묶음 이름 25종 → 작업 ID 바꾸기. 막힘: scripts/trace-lib.mjs:83-98 taskIds()가 docs/impl/01-task-list.md만 읽어 T-P3 ID가 없는 ID로 걸림 → taskIds가 p3-task-list.md 작업 행도 읽게 고친 뒤 바꿈. 여러 작업 묶음 5종(사전 엑셀 일괄 · 후보 큐 · 도메인 그룹 · 용어 자동분석 · 알림)은 행마다 나눔. 대응 초안 docs/impl/trace/p3-assign-map.draft.json(§2-1 표 근거). F-757 · F-498은 작업 행 없음 → 015에 넣을지 판단. trace-check는 P3 관문에서 P3: 이름이 남으면 실패 | 조정자 점검 | P3 G6 전(도구 작업 1건) |
+| F-872 | 높음 | apps/api/src/model-versions/model-check.ctx.ts:134 — 서버 확정 신청 판정에 modelCheck(phys: null)를 넘겨 논리 · 물리 동기화 미반영(Q-S1 · sync 묶음)이 서버에서 막히지 않음(화면 · 규칙 단위만). 서버 통합 시험도 없음. 물리 모델(pm) 미도입이 의도인지 확인 → 서버가 sync 상태를 넘기게 하고 통합 시험 추가 | T-P3-021 F-522 확인 | P3 모델 서버 작업(015 · 024 중 맞는 곳) |
+| F-873 | 중간 | [속도] TP3002-01 — apps/api/src/auth/actor-check.ts:27 원소 하나인 배열 헤더를 문자열로 풀어 통과(F-840 배열형 거절 조건과 다름) → 배열은 원소 수와 관계없이 mismatch · 단위 시험 기대값 맞춤 | T-P3-002 리뷰 | P3 계약 007과 함께 |
+| F-874 | 중간 | [속도] TP3023 재리뷰 1 followup — modelDocRules.ts:114 표준 예외 집계가 참조 엔터티를 제외(목업 approvals.html 467은 전체 엔터티) | T-P3-023 재리뷰 1 | P3 묶음 끝 |
+| F-875 | 중간 | [속도] TP3017-03 — useConfirmCtl.ts:134 패널 닫힘 3초 몰아 읽기가 투영 준비 중을 받으면 패널을 열거나 다시 저장할 때까지 머리 · 진행 띠 막음 수가 갱신 안 됨(신청 직전 재검사로 제출은 안전) → 준비될 때까지 제한 재조회 + 시험 | T-P3-017 리뷰 | P3 묶음 끝 |
+| F-876 | 중간 | [속도] TP3017-04 — canvas/Canvas.tsx:256 측정 사본이 편집 입력란을 생략 · 통합 보기로 바로 열 때 논리 사본을 다시 잼(F-709 ② · ④, 목업 model.html 269 · 600) → 편집 중 실측 · 통합 진입 기준값 시험 | T-P3-017 리뷰 | P3 묶음 끝 |
+| F-877 | 중간 | [속도] F-709 ⑤ — 엔터티 300개 첫 통합 보기 전환 약 740ms 측정분(실제 Chromium · perf 모드, 다시 통합 227ms) — 기준(상호작용 100ms대) 초과 → 사본 묶음 측정 · 엔터티 크기 캐시 | T-P3-017 측정 | P6 |
+| F-878 | 낮음 | UX 확인 — T-P3-017 새 문구 4개: F-622 CONFLICT_FROZEN · collab_apply_pending 문구, F-765 ‘1,000건 이상 중 80건’, F-787 ‘미준수 항목이 있는’ — 목업 근거 없음(디자인 가이드 §11 어투) | T-P3-017 보고 | UX 정정 묶음 2 |
 | F-825 | 낮음 | (처리 시점 바꿈) apps/web/test/dict-limit.test.ts — QA E2E 작업 021이 아닌 FE 사전 작업에서 | T-P3-021 배정 | P3(009) |
