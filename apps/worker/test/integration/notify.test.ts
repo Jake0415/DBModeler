@@ -16,6 +16,7 @@ import { reclaimStale, runTableDefQueue } from '../../src/outputs/table-def.js';
 import { dispatchOutbox, type OutboxHandlers } from '../../src/jobs/outbox.js';
 import { runReadModelDef } from '../../src/intake/read-model-def.js';
 import { chainHandlers, createNotifyHandlers } from '../../src/notify/handlers.js';
+import { putJobDone } from '../../src/notify/job-done.js';
 import { purgeNotifications } from '../../src/notify/purge.js';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -213,6 +214,20 @@ describe('[MD-27] 모델 · 작업 알림', () => {
     expect(Object.fromEntries(ob.map((p) => [p.name, [p.ok, p.by, p.run]]))).toEqual({ '성공.xlsx': [true, 'tmod', 1], '실패.xlsx': [false, 'tmod', 1], '죽음.xlsx': [false, 'tmod', 1] });
     // 내부 오류 글(타입 규칙 판 등)을 알림에 그대로 싣지 않는다
     expect(ob.find((p) => p.name === '실패.xlsx')!.error).toBe('산출물을 만들지 못했습니다. 산출물 화면에서 다시 만드세요');
+    await deliver();
+    for (const id of [ok, bad, dead]) expect(await who(`job:export:${id}:%`)).toEqual(['tmod']);
+  });
+
+  it('[MD-27][ARCH-13.5] 본문이 틀린 job.done(숫자 자리에 문자열 · 빈 파일 이름)은 쓸 때 던진다 — 같은 트랜잭션의 다른 쓰기도 되돌아간다', async () => {
+    const id = randomUUID();
+    const good = { job: 'model_def', id, by: 'tmod', ok: true, name: 'a.xlsx', run: 1 } as const;
+    for (const bad of [{ ...good, run: '2' }, { ...good, name: '' }, { ...good, counts: { new: '1' } }]) {
+      await expect(app.db.transaction(async (tx) => {
+        await writeOutbox(tx, { bizKey: `t:${id}`, topic: 'model.work', payload: {} });
+        await putJobDone(tx, bad as never);
+      })).rejects.toThrow('job.done');
+    }
+    expect((await app.pool.query('select 1 from outbox.events where biz_key like $1', [`%${id}%`])).rowCount).toBe(0);
   });
 });
 

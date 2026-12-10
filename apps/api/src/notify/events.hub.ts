@@ -26,7 +26,7 @@ interface Conn {
   closed: boolean;
   /** ready와 다시 보내기가 끝났다 — 그 전에는 실시간 전달을 하지 않는다 */
   ready: boolean;
-  /** ready 전이라 건너뛴 changed가 있다 — ready(resync)로 알린다 */
+  /** ready 전이라 건너뛴 신호가 있다 — ready(resync)로 알린다 */
   missed: boolean;
   /** 이 연결의 ready를 기다리는 일의 이름 */
   greetKey: string;
@@ -227,10 +227,13 @@ export class EventsHub implements OnModuleInit, OnModuleDestroy {
     this.queues.delete(userId);
   }
 
-  /** 열린 연결을 모두 ready(resync)로 — 아직 인사를 기다리는 새 탭은 제 차례에 맞춰진다 */
+  /** 열린 연결을 모두 ready(resync)로 — 아직 인사를 기다리는 새 탭은 제 차례의 첫 ready가 resync가 된다 */
   private resync(userId: string): void {
     void this.enqueue(userId, RESYNC_KEY, async () => {
-      for (const c of this.of(userId)) if (!this.queues.get(userId)?.jobs.has(c.greetKey)) await this.greet(c, null, true);
+      for (const c of this.of(userId)) {
+        if (this.queues.get(userId)?.jobs.has(c.greetKey)) c.missed = true;
+        else await this.greet(c, null, true);
+      }
     });
   }
 
@@ -256,9 +259,12 @@ export class EventsHub implements OnModuleInit, OnModuleDestroy {
     c.ready = true;
   }
 
-  /** 그 사람의 ready를 받은 연결마다 — 세션을 보내기 직전에 확인한다. 아직인 연결은 건너뛴다(뒤따르는 다시 보내기가 DB에서 읽는다) */
+  /** 그 사람의 ready를 받은 연결마다 — 세션을 보내기 직전에 확인한다. 아직인 연결은 건너뛰고 표시해 첫 ready를 resync로 보낸다 */
   private async toUser(userId: string, put: (c: Conn) => void): Promise<void> {
-    for (const c of this.of(userId)) if (c.ready && await this.alive(c)) put(c);
+    for (const c of this.of(userId)) {
+      if (!c.ready) c.missed = true;
+      else if (await this.alive(c)) put(c);
+    }
   }
 
   /* ---------- 신호 ---------- */
@@ -299,10 +305,7 @@ export class EventsHub implements OnModuleInit, OnModuleDestroy {
       const users = [...this.conns.keys()];
       this.notify.whoSees(what, id, users).then(
         (seers) => {
-          for (const u of seers) this.enqueueSignal(u, `${SIGNAL}c:${key}`, async () => {
-            for (const c of this.of(u)) if (!c.ready) c.missed = true;
-            await this.toUser(u, (c) => this.send(c, 'changed', { what, id }));
-          });
+          for (const u of seers) this.enqueueSignal(u, `${SIGNAL}c:${key}`, () => this.toUser(u, (c) => this.send(c, 'changed', { what, id })));
         },
         // 누구에게 보낼지 모르므로 모두 다시 맞춘다(화면이 다시 읽는다)
         (e: unknown) => { this.log.warn(`SSE changed 처리 실패: ${errText(e)}`); for (const u of users) this.resyncLater(u); },

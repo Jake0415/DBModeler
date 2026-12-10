@@ -177,6 +177,32 @@ describe('[ARCH-13.6] EventsHub — 실패 갈래', () => {
     expect(b.text).toContain('"resync":true');
   });
 
+  it('[TP3702-R1-01] 새 탭이 ready 전에 건너뛴 읽음 · 알림도 ready(resync)로 알린다', async () => {
+    for (const skipped of [() => ev({ t: 'read', userId: 'u' }), () => tell('11')]) {
+      const a = open(); await tick();
+      const go = hold(notify.one, null); // 처리 중인 알림은 볼 것이 없다 — 뒤의 신호만 본다
+      tell('9'); await tick();
+      skipped();
+      const b = open(); await tick();
+      go(); await tick();
+      expect(b.names()).toEqual(['ready']);
+      expect(b.text).toContain('"resync":true');
+      a.hangUp(); b.hangUp();
+    }
+  });
+
+  it('[TP3702-R1-02] 밀린 신호를 버린 다시 맞추기가 인사를 기다리는 새 탭을 건너뛰면 그 탭의 첫 ready가 resync다', async () => {
+    const a = open(); await tick();
+    const go = hold(notify.one, null); // 처리 중인 알림은 볼 것이 없다 — 다시 맞추기 갈래만 본다
+    tell('1'); await tick();
+    for (let i = 100; i < 400; i++) tell(String(i));
+    const b = open(); await tick();
+    go(); await tick();
+    expect(a.names()).toEqual(['ready', 'ready']);
+    expect(b.names()).toEqual(['ready']);
+    expect(b.text).toContain('"resync":true');
+  });
+
   it('[TP3702-03] 기다리는 같은 신호는 합치고, 너무 많이 밀리면 버리고 ready(resync) 한 번으로 바꾼다', async () => {
     const s = open(); await tick();
     let go = hold(notify.one, { item: item('1'), unread: 1 });
