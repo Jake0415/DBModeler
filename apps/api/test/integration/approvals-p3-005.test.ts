@@ -179,6 +179,53 @@ describe('통합: 결재 고도화(T-P3-005)', () => {
       await setPolicy(true, true);
     });
 
+    it('[TP3004-02][BH-approvals-132] 반려 표시와 함께 한 승인 되돌리기 — 반려 항목을 대기로(사유 · 사람 · 때 비움) · 그 항목 예약 복원 · undo 이력 items / 그사이 같은 항목을 다른 신청이 잡으면 409', async () => {
+      await setPolicy(true, true);
+      const d = await submit('tmod', [word('표시가'), word('표시나')]);
+      const [k1, k2] = (await getDoc('tmod', d.id)).items.map((x) => x.key);
+      await act('tda', d.id, 'reject-items', { items: [k1], why: '설명 부족' });
+      const ap = await act('tda', d.id, 'approve');
+      expect(await reservations(d.id)).toEqual([k2]);
+      const r = await undo('tda', d.id, ap.rev);
+      expect(r.status, r.raw).toBe(200);
+      const u = r.body as unknown as Doc & { items: Array<{ key: string; status: string; rejectWhy: string | null }> };
+      expect([u.step, u.rev]).toEqual(['da', ap.rev + 1]);
+      expect(u.items.map((x) => [x.key, x.status, x.rejectWhy])).toEqual([[k1, 'pending', null], [k2, 'pending', null]]);
+      expect(u.history.at(-1)).toMatchObject({ act: 'undo', why: 'DA 승인', items: [k1] });
+      expect(await reservations(d.id)).toEqual([k1, k2].sort());
+      const row = await pg.owner.db.select({ by: schema.docItems.rejectedBy, at: schema.docItems.rejectedAt }).from(schema.docItems).where(eq(schema.docItems.key, k1!));
+      expect(row.filter((x) => x.by !== null || x.at !== null)).toEqual([]);
+      // 되돌린 항목 반려 · 승인은 판정에서 빠진다 — 같은 DA가 다시 처리할 수 있다
+      await act('tda', d.id, 'reject-items', { items: [k1], why: '다시 반려' });
+      const ap2 = await act('tda', d.id, 'approve');
+      // 그사이 다른 신청이 반려된 항목(같은 이름 · 약어)을 잡음 → 409 · 전부 롤백
+      const x = (await getDoc('tmod', d.id) as unknown as { items: Array<{ key: string; name: string; abbr: string; after: Record<string, unknown> }> }).items.find((i) => i.key === k1)!;
+      const other = await req('POST', '/approvals', { who: 'tmod', body: { type: 'dict', basket: `p3005-${++seq}`, title: '같은 항목', why: '같은 항목 신청', items: [{ key: 'w-y', kind: 'word', op: 'add', name: x.name, abbr: x.abbr, after: x.after }] } });
+      expect(other.status, other.raw).toBe(201);
+      const no = await undo('tda', d.id, ap2.rev);
+      expect([no.status, no.body.code, no.body.detail]).toEqual([409, 'CONFLICT_STALE_REVISION', { undo: 'UNDO_CHANGED' }]);
+      const now = (await getDoc('tda', d.id)) as unknown as { step: string; items: Array<{ key: string; status: string }> };
+      expect([now.step, now.items.find((i) => i.key === k1)!.status]).toEqual(['final', 'rejected']);
+    });
+
+    it('[TP3004-01] 결정한 사람이 지금은 그 단계를 처리할 수 없으면 403 UNDO_FORBIDDEN(문서는 볼 수 있어도) — 결정 그대로', async () => {
+      await setPolicy(true, true);
+      const d = await submit('tmod', [word('권한잃음')]);
+      const ap = await act('tda2', d.id, 'approve');
+      await pg.db.delete(schema.userRoles).where(eq(schema.userRoles.userId, 'tda2'));
+      await pg.db.insert(schema.userRoles).values({ userId: 'tda2', role: 'owner' });
+      ck.tda2 = (await api.login('tda2', PW)).cookie!;
+      try {
+        const r = await undo('tda2', d.id, ap.rev);
+        expect([r.status, r.body.code, r.body.message, r.body.detail]).toEqual([403, 'FORBIDDEN', APPR_UNDO_MSG.UNDO_FORBIDDEN, { undo: 'UNDO_FORBIDDEN' }]);
+        expect((await getDoc('tmod', d.id)).step).toBe('final');
+      } finally {
+        await pg.db.delete(schema.userRoles).where(eq(schema.userRoles.userId, 'tda2'));
+        await pg.db.insert(schema.userRoles).values({ userId: 'tda2', role: 'da' });
+        ck.tda2 = (await api.login('tda2', PW)).cookie!;
+      }
+    });
+
     it('[BH-approvals-132] 되돌린 결정은 열람 · 처리함 판정에서 빠진다 — 그 결정만 했던 DA의 handledAny false', async () => {
       await setPolicy(true, true);
       const d = await submit('tmod', [word('처리함빠짐')]);

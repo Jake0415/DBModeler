@@ -27,6 +27,14 @@ describe('[F-690] 실행 취소 판정 입력(undoTargetOf)', () => {
     expect(undoTargetOf([h('submit', 'r'), h('approve', 'a'), h('undo', 'a')])).toMatchObject({ code: 'undo', rev: 3 });
     expect(undoTargetOf([h('submit', 'r'), h('withdraw', 'r')])).toMatchObject({ code: 'withdraw' });
   });
+  it('[TP3004-02][BH-approvals-132] 반려 표시와 함께 한 승인 — 바로 앞(의견 제외) 같은 사람 · 같은 단계 reject_items의 항목 = withItems · 대리면 forId', () => {
+    const ri = { ...h('reject_items', 'a', 'da'), items: ['k1', 'k2'] };
+    const ap = { ...h('approve', 'a', 'da'), forId: 'boss' };
+    expect(undoTargetOf([h('submit', 'r'), ri, h('comment', 'a'), ap])).toMatchObject({ code: 'approve', rev: 3, withItems: ['k1', 'k2'], forId: 'boss' });
+    // 다른 사람 · 다른 단계의 항목 반려, 반려가 아닌 결정은 withItems 없음
+    expect(undoTargetOf([h('submit', 'r'), { ...h('reject_items', 'b', 'da'), items: ['k1'] }, h('approve', 'a', 'da')])!.withItems).toBeUndefined();
+    expect(undoTargetOf([h('submit', 'r'), { ...ri }, h('reject', 'a', 'da')])!.withItems).toBeUndefined();
+  });
   it('[F-690] If-Match — 숫자 · 따옴표 · W/ 그대로, 숫자가 아니면 -1(UNDO_CHANGED로 판정)', () => {
     expect(undoRevOf('3')).toBe(3);
     expect(undoRevOf('W/"7"')).toBe(7);
@@ -45,6 +53,10 @@ describe('[F-690] 판정 이력에서 실행 취소한 결정을 뺀다(toApprov
   const done = { id: 'REQ-2026-0001', type: 'dict', step: 'rejected', req: 'r', cc: [], line: ['da', 'final'], area: null, systemCode: null } as unknown as DocRow;
   it('[BH-approvals-132] 되돌린 승인 · undo 행은 판정 이력에 없다 — 남은 결정만', () => {
     const doc = toApprovalDoc(done, [h('submit', 'r'), h('approve', 'a'), h('undo', 'a'), h('reject', 'b')]);
+    expect(doc.hist.map((x) => x.whoId)).toEqual(['b']);
+  });
+  it('[TP3004-02] 항목을 함께 되돌린 undo는 그 승인 앞 reject_items도 판정 이력에서 뺀다', () => {
+    const doc = toApprovalDoc(done, [h('submit', 'r'), { ...h('reject_items', 'a'), items: ['k1'] }, h('approve', 'a'), { ...h('undo', 'a'), items: ['k1'] }, h('reject', 'b')]);
     expect(doc.hist.map((x) => x.whoId)).toEqual(['b']);
   });
   it('[BH-approvals-132] 되돌리기만 한 참여자는 끝난 문서의 참여자로 보지 않는다(열람 판정)', () => {

@@ -28,8 +28,8 @@ const anyOf = (col: SQL | typeof D.type, xs: readonly string[]) => (xs.length ? 
 export function clauseSql(c: VisClause): SQL {
   const parts: SQL[] = [];
   if (c.reqIs !== undefined) parts.push(sql`${D.req} = ${c.reqIs}`);
-  // 실행 취소(T-P3-005 · apprLiveHist): undo 한 줄은 그 사람의 승인 · 반려 한 줄을 지운다 — 결재 행위 수 − undo 수 > 0이면 살아 있는 참여
-  if (c.histHas !== undefined) parts.push(sql`(select count(*) filter (where h.act = any(${textArr(APPR_PART_ACTS)})) - count(*) filter (where h.act = ${APPR_UNDO_HIST_ACT}) from ${H} h where h.doc_id = ${D.id} and h.who = ${c.histHas}) > 0`);
+  // 실행 취소(T-P3-005 · apprLiveHist): undo 한 줄은 그 사람의 승인 · 반려 한 줄을 지운다(items가 있으면 함께 한 reject_items 한 줄도) — 남은 결재 행위가 있으면 살아 있는 참여
+  if (c.histHas !== undefined) parts.push(sql`(select ${liveCountSql} from ${H} h where h.doc_id = ${D.id} and h.who = ${c.histHas}) > 0`);
   if (c.ccHas !== undefined) parts.push(sql`${c.ccHas} = any(${D.cc})`);
   if (c.types) parts.push(anyOf(sql`${D.type}`, c.types));
   if (c.steps) parts.push(anyOf(sql`${D.step}`, c.steps));
@@ -54,6 +54,13 @@ export const APPR_REV_ACTS = ['approve', 'reject', 'reject_items', 'withdraw', A
  */
 export const liveDecisionSql = (a: SQL) =>
   sql`coalesce((select x.act from ${H} x where x.doc_id = ${a}.doc_id and x.id > ${a}.id and x.act = any(${textArr(APPR_REV_ACTS)}) order by x.id limit 1), '') <> ${APPR_UNDO_HIST_ACT}`;
+
+/**
+ * 한 사람 · 한 문서의 살아 있는 결재 행위 수(별칭 h) — 결재 행위 수 − undo 수 − 항목을 함께 되돌린 undo 수(TP3004-02: 그 승인 앞 reject_items도 지운다).
+ * 각 undo는 그 사람의 결정 한 줄(+ items면 reject_items 한 줄)을 정확히 지운다(@neodb/rules apprLiveHist와 같은 답).
+ */
+const liveCountSql = sql`(count(*) filter (where h.act = any(${textArr(APPR_PART_ACTS)})) - count(*) filter (where h.act = ${APPR_UNDO_HIST_ACT})
+  - count(*) filter (where h.act = ${APPR_UNDO_HIST_ACT} and cardinality(h.items) > 0))`;
 
 /** 열람 범위 → WHERE 식(none = 거짓 · 조건 중 하나라도 맞으면 참) */
 export function visibilitySql(v: DocVisibility): SQL {
@@ -266,7 +273,7 @@ export async function docsVisibleTo(db: Q, viewerId: string, ids: readonly (stri
 export async function handledAnyOf(db: Q, userId: string): Promise<boolean> {
   // 실행 취소(T-P3-005): 문서마다 결재 행위 수 − undo 수 > 0인 문서가 있을 때만
   const r = await db.execute(sql`select exists (select 1 from appr.doc_history h where h.who = ${userId} group by h.doc_id
-    having count(*) filter (where h.act = any(${textArr(APPR_PART_ACTS)})) > count(*) filter (where h.act = ${APPR_UNDO_HIST_ACT})) as any`);
+    having ${liveCountSql} > 0) as any`);
   return rowsOf<{ any: boolean }>(r)[0]?.any === true;
 }
 

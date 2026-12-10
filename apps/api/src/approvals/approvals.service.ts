@@ -649,7 +649,7 @@ export class ApprovalsService {
         const me = fresh;
         const last = undoTargetOf(hist);
         const later = last && last.whoId === me.id ? await laterDecisionOf(tx, me.id, d.id, last.id) : false;
-        const r = apprUndo(flow, last, { rev }, me, { now: await dbNow(tx), laterDecision: later });
+        const r = apprUndo(ctx, flow, last, { rev }, me, { now: await dbNow(tx), laterDecision: later });
         if (!r.ok) throw undoError(r.reason);
         // ① 문서 — 결정 단계로 · rev + 1 · 끝남 시각 지움(반려 되돌림)
         const upd = await tx.update(D).set({ step: r.to, line: r.line, rev: sql`${D.rev} + 1`, updatedAt: sql`now()`, doneAt: null })
@@ -657,15 +657,21 @@ export class ApprovalsService {
         if (!upd.length) throw undoError('UNDO_CHANGED');
         // ② 효과
         if (r.effects.includes('reservations.restore')) await this.restoreReservations(tx, d.id, items);
+        // 반려 표시와 함께 한 승인 되돌림(TP3004-02): 같은 처리에서 반려한 항목을 대기로(사유 · 사람 · 때 비움) + 그 항목 예약만 다시
+        const back = r.restoredItems ?? [];
+        if (r.effects.includes('items.restore') && back.length) {
+          await tx.update(I).set({ status: 'pending', rejectWhy: null, rejectedBy: null, rejectedAt: null }).where(and(eq(I.docId, d.id), inArray(I.key, back)));
+        }
+        if (r.effects.includes('reservations.restore_items') && back.length) await this.restoreReservations(tx, d.id, items, back);
         if (r.effects.includes('model.version_review') && !(await this.model.backToReview(tx, this.modelDoc(d)))) throw undoError('UNDO_CHANGED');
         // 사전 문서가 다시 진행 중 — 그 이름을 참조하는 영역 판정 투영을 stale로(반려 때와 같은 함수, F-704)
-        if (d.type === 'dict' && r.undone === 'reject') await markDictDocHeadsStale(tx, items);
+        if (d.type === 'dict' && (r.undone === 'reject' || back.length)) await markDictDocHeadsStale(tx, items);
         // ③ 이력 · 감사 · 알림
-        await tx.insert(H).values({ docId: d.id, step: r.hist.step, act: r.hist.code, who: me.id, why: r.hist.why });
+        await tx.insert(H).values({ docId: d.id, step: r.hist.step, act: r.hist.code, who: me.id, why: r.hist.why, items: r.hist.items ?? [] });
         await this.audit(tx, me, origin, {
           act: UNDO_AUDIT_ACT, target: `${d.title}(${d.id})`, why: r.hist.why,
           before: { step: d.step, rev: Number(d.rev), line: d.line.join(' → ') },
-          after: { step: r.to, rev: r.rev, line: r.line.join(' → '), undone: r.undone, ...(r.effects.includes('line.detach_final') ? { detachFinal: true } : {}) },
+          after: { step: r.to, rev: r.rev, line: r.line.join(' → '), undone: r.undone, ...(r.effects.includes('line.detach_final') ? { detachFinal: true } : {}), ...(back.length ? { items: back.join(', ') } : {}) },
         }, '실행 취소');
         if (r.effects.includes('notify')) {
           await writeOutbox(tx, { bizKey: `appr:${d.id}:${r.rev}:notify`, topic: 'appr.notify', payload: { docId: d.id, act: APPR_UNDO_HIST_ACT, undone: r.undone, from: r.from, to: r.to, rev: r.rev, req: d.req } });
@@ -682,8 +688,8 @@ export class ApprovalsService {
   }
 
   /** 반려로 풀린 예약을 다시 잡는다(반려되지 않은 항목만 — 항목별 반려된 항목은 그때 풀린 그대로). 다른 신청이 잡았으면 UNDO_CHANGED */
-  private async restoreReservations(tx: DbTx, docId: string, items: readonly ItemRow[]) {
-    const keys = items.filter((x) => x.status === 'pending').map((x) => {
+  private async restoreReservations(tx: DbTx, docId: string, items: readonly ItemRow[], only?: readonly string[]) {
+    const keys = items.filter((x) => (only ? only.includes(x.key) : x.status === 'pending')).map((x) => {
       const it: DictBasketItem = { key: x.key, kind: x.kind, op: x.op, name: x.name, abbr: x.abbr, ...(x.itemId ? { id: x.itemId } : {}), ...(x.itemVer ? { ver: x.itemVer } : {}) };
       return { it, k: reservationKeys(it) };
     });

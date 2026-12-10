@@ -22,7 +22,19 @@ export function undoTargetOf(hist: readonly HistRow[]): (ApprUndoTarget & { id: 
   });
   if (at < 0) return null;
   const h = hist[at]!;
+  // 반려 표시와 함께 한 승인(TP3004-02): 승인 바로 앞 사용자 이력(의견 제외)이 같은 사람 · 같은 단계의 reject_items면 그 항목
+  let withItems: string[] = [];
+  if (h.act === 'approve') {
+    for (let k = at - 1; k >= 0; k--) {
+      const y = hist[k]!;
+      if (y.act === 'comment') continue;
+      if (y.act === 'reject_items' && y.who === h.who && y.step === h.step) withItems = [...y.items];
+      break;
+    }
+  }
   return {
+    forId: h.forId,
+    ...(withItems.length ? { withItems } : {}),
     code: h.act as ApprAct,
     step: h.step as LineStep,
     whoId: h.who,

@@ -80,7 +80,7 @@ describe('[T-P2-202][R-07] docVisibility → SQL(appr-visibility.ts 대응표)',
     const q = (c: Parameters<typeof clauseSql>[0]) => render(clauseSql(c));
     expect(q({ reqIs: 'u1' })).toMatchObject({ sql: expect.stringMatching(/"req" = \$1/), params: ['u1'] });
     // 결재 행위 행만(T-P2-G6F16) · 실행 취소한 결정은 빼고 센다(T-P3-005 — 행위 수 − undo 수 > 0)
-    expect(q({ histHas: 'u1' }).sql).toMatch(/\(select count\(\*\) filter \(where h\.act = any\(array\[.*\]::text\[\]\)\) - count\(\*\) filter \(where h\.act = \$\d+\) from "appr"\."doc_history" h where h\.doc_id = "appr"\."documents"\."id" and h\.who = \$\d+\) > 0/);
+    expect(q({ histHas: 'u1' }).sql).toMatch(/\(select \(count\(\*\) filter \(where h\.act = any\(array\[.*\]::text\[\]\)\) - count\(\*\) filter \(where h\.act = \$\d+\)\s+- count\(\*\) filter \(where h\.act = \$\d+ and cardinality\(h\.items\) > 0\)\) from "appr"\."doc_history" h where h\.doc_id = "appr"\."documents"\."id" and h\.who = \$\d+\) > 0/);
     expect(q({ ccHas: 'u1' }).sql).toMatch(/\$1 = any\("appr"\."documents"\."cc"\)/);
     expect(q({ types: ['dict'] })).toMatchObject({ sql: expect.stringMatching(/"type" = any\(array\[\$1\]::text\[\]\)/), params: ['dict'] });
     expect(q({ types: [] }).sql).toMatch(/false/);
