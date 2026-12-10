@@ -6,6 +6,7 @@
 //   API에도 그 경로가 없다. 그 행은 단언을 목업 그대로 두고 describe 단위 test.fixme(F-837 제품 결함)로 둔다(D-091 — 단언 약화 금지).
 // - 행 문구와 지금 목업(W-6 · 30일 보관)이 다른 곳은 목업을 따른다: 046 · 049 ‘삭제’ → ‘삭제(30일 보관)’ · 054 요약 ‘사용 중지 · 삭제한 업무 영역’ ·
 //   050 결재 중 영역은 ⋯ 항목이 흐려지고(이유), 창 배너는 창을 연 뒤 결재가 시작됐을 때.
+// - BH-system-053(사용 중지한 영역이 없으면 보관함 숨김)은 시험을 만들지 않는다 — 지금 목업(W-6 · WC-15)은 보관함을 늘 두고 빈 상태를 보여 072가 대신한다(D-094 3 · F-902).
 import { randomUUID } from 'node:crypto';
 import { expect, type APIRequestContext, type Browser, type Locator, type Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
@@ -157,14 +158,20 @@ test.describe('정리 메뉴 — Admin 아닌 역할', () => {
       const p = await as(browser, baseURL, who);
       await home(p, ERP.code);
       await expect(row(p, area), `${who} 영역 행`).toBeVisible();
-      // 메뉴가 있는 역할(모델러)은 열어서 본다 — 없는 역할은 화면 어디에도 그 항목이 없다
+      // 메뉴가 있는 역할(모델러)은 메뉴를 연 채로 항목 부재를 단언한다 — 없는 역할은 ⋯ 버튼 자체가 없다(열 메뉴가 없음)
       if ((await menuBtn(p, area).count()) > 0) {
         const m = await openMenu(p, area);
         await expect(m.getByRole('menuitem'), `${who} 메뉴 항목이 그려짐`).not.toHaveCount(0);
+        await expect(m.getByRole('menuitem', { name: MOVE_ITEM }), `${who} 열린 메뉴에 옮기기 · 복제 항목 없음`).toHaveCount(0);
+        await expect(m.getByRole('menuitem', { name: /^(사용 중지|삭제\(30일 보관\))…$/ }), `${who} 열린 메뉴에 사용 중지 · 삭제 항목 없음`).toHaveCount(0);
+        await expect(m.getByRole('menuitem', { name: /다른 시스템으로|사용 중지|삭제\(30일 보관\)/ }), `${who} 열린 메뉴에 정리 항목 없음(이름 변형 포함)`).toHaveCount(0);
         await p.keyboard.press('Escape');
+      } else {
+        await expect(row(p, area).getByRole('button', { name: /관리$/ }), `${who} ⋯ 관리 버튼 없음`).toHaveCount(0);
+        await expect(p.getByRole('menuitem', { name: /다른 시스템으로|사용 중지|삭제\(30일 보관\)/ }), `${who} 화면에 정리 항목 없음`).toHaveCount(0);
       }
-      await expect(p.getByRole('menuitem', { name: MOVE_ITEM }), `${who} 옮기기 · 복제 항목 없음`).toHaveCount(0);
-      await expect(p.getByRole('menuitem', { name: /^(사용 중지|삭제\(30일 보관\))…$/ }), `${who} 사용 중지 · 삭제 항목 없음`).toHaveCount(0);
+      // 주소(?act=move|off)로 와도 직접 정리 창(옮기기 · 사용 중지 · 삭제)은 열리지 않고 영역도 그대로다.
+      // 담당 모델러의 act=off → [Admin에게 삭제 요청] 창 분기(목업 system.html 345 · W-7)는 아래 fixme 시험이 본다.
       for (const act of ['move', 'off']) {
         await home(p, ERP.code, `&area=${area}&act=${act}`);
         await expect(row(p, area), `${who} act=${act} 뒤에도 표`).toBeVisible();
@@ -175,6 +182,17 @@ test.describe('정리 메뉴 — Admin 아닌 역할', () => {
         expect(now!.off, `${who} act=${act} 사용 중지 안 됨`).toBe(false);
       }
     }
+  });
+
+  test('[BH-system-025] 담당 모델러가 ?area=…&act=off로 오면 직접 정리 대신 ‘Admin에게 삭제 요청’ 창이 열림(목업 system.html 345 · W-7)', async ({ browser, baseURL }) => {
+    test.fixme(true, 'F-837 제품 결함: 시스템 홈이 ?area=…&act= 주소를 읽지 않고 [Admin에게 삭제 요청] 창도 없음(SystemPage.tsx 9줄 W1 밖 — g6b-ledger G6B12 P6)');
+    const p = await as(browser, baseURL, 'tmod');
+    await home(p, ERP.code, `&area=${area}&act=off`);
+    const d = p.getByRole('dialog', { name: `‘정리숨김${S}’ 삭제 요청` });
+    await expect(d, '삭제 요청 창').toBeVisible();
+    await expect(d.getByRole('textbox', { name: '요청 사유' })).toBeVisible();
+    await expect(offDlg(p), '직접 사용 중지 · 삭제 창은 아님').toHaveCount(0);
+    expect((await areaIn(baseURL!, ERP.code, area))?.off, '창만 열림 — 영역은 그대로').toBe(false);
   });
 });
 
@@ -623,6 +641,71 @@ test.describe('사용 중지 · 삭제(30일 보관) · 보관함', () => {
     await archive(p).getByRole('button', { name: /^삭제된 영역/ }).click();
     await expect(archive(p)).toContainText('삭제된 업무 영역이 없습니다');
     await expect(archive(p)).toContainText('이력 없는 영역을 삭제하면 여기에 30일 동안 남고, 그 뒤 자동으로 영구 삭제됩니다.');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BH-system-071 — 삭제(30일 보관) 기간이 끝난 영역 자동 영구 삭제(목업 assets/app.js 355 ~ 364 purgeExpiredAreas · WR-08 · W-6).
+//   기준 m.del && m.purgeAt < 오늘 · 감사 한 사람 ‘시스템’ · act ‘업무 영역 자동 영구 삭제’ · 결재 중 · 확정본 · 결재 이력 · 참조가 있으면 건드리지 않음.
+//   제품에 기능이 없고 만료 시각을 옮길 수단(시험 전용 서버 시계 · 만료 기준 시각 매개변수)도 없다 → fixme(D-094 4 · F-903).
+test.describe('삭제(30일 보관) 만료 — 자동 영구 삭제', () => {
+  test.fixme(true, 'F-837 제품 결함: 미구현 · 만료 시각 이동 수단 없음(D-094 4, F-903)');
+  const A = { exp: '', live: '', hist: '', review: '' };
+  const N = { exp: `만료${S}`, live: `기간안${S}`, hist: `만료이력${S}`, review: `만료결재${S}` };
+  let collab: CollabHandle | null = null;
+  /** F-903: 구현 때 시험 전용 수단(서버 시계 주입 또는 만료 기준 시각 매개변수)으로 바꾼다 — 그 영역을 ‘삭제(30일 보관) · 예정일 = 어제’로 만든다 */
+  async function expireAsDeleted(_baseURL: string, _areaId: string): Promise<void> {
+    throw new Error('F-903 만료 시각 이동 수단 없음');
+  }
+  test.beforeAll(async ({ baseURL }) => {
+    test.setTimeout(300_000);
+    collab = await startFixedCollab();
+    await ensureSystems(baseURL!);
+    const a = await admin(baseURL!);
+    const mod = await apiAs(baseURL!, 'tmod');
+    for (const k of ['exp', 'live', 'hist', 'review'] as const) A[k] = await mkArea(a, ERP.code, { name: N[k], owner: 'tmod' });
+    await confirmArea(baseURL!, mod, A.hist, `P3 만료이력 ${S}`);
+    await submitArea(mod, A.review, `P3 만료결재 ${S}`);
+    await mod.dispose();
+    // exp · hist · review = 예정일이 지난 삭제(30일 보관), live = 기간 안(예정일 = 오늘 + 30일 — 화면으로 삭제)
+    for (const k of ['exp', 'hist', 'review'] as const) await expireAsDeleted(baseURL!, A[k]);
+  });
+  test.afterAll(async () => {
+    const h = collab;
+    collab = null;
+    await stopCollab(h);
+  });
+
+  test('[BH-system-071] 페이지를 열면(역할과 무관) 만료 영역 자동 영구 삭제 · 감사 ‘시스템’ · 결재 중 · 확정본 · 이력 영역과 기간 안 영역은 그대로', async ({ browser, baseURL }) => {
+    // 기간 안 영역 — 화면으로 삭제(30일 보관)
+    const adm1 = await as(browser, baseURL, 'tadm');
+    await home(adm1, ERP.code);
+    await (await openMenu(adm1, A.live)).getByRole('menuitem', { name: /^삭제\(30일 보관\)…$/ }).click();
+    await offDlg(adm1).getByRole('button', { name: '삭제(30일 보관)', exact: true }).click();
+    await expect(toasts(adm1)).toContainText('삭제했습니다 — 보관함 › 삭제된 영역에서');
+    // Admin이 아닌 사람이 페이지를 연다 — 누가 열든 돈다
+    const p = await as(browser, baseURL, 'tbiz');
+    await home(p, ERP.code);
+    const a = await admin(baseURL!);
+    expect((await a.get(`/api/v1/areas/${A.exp}`)).status(), '만료 · 이력 없음 → 영구 삭제됨').toBe(404);
+    for (const k of ['live', 'hist', 'review'] as const) {
+      expect((await a.get(`/api/v1/areas/${A[k]}`)).status(), `${N[k]} 그대로 남음`).toBe(200);
+    }
+    const ev = await auditRows(adm1, N.exp);
+    const auto = ev.filter((e) => e.act === '업무 영역 자동 영구 삭제');
+    expect(auto, '감사 — 자동 영구 삭제 한 건').toHaveLength(1);
+    expect(auto[0].actor.id, '감사 한 사람 = 시스템(사람 id 없음)').toBeNull();
+    expect(auto[0].actor.name, '감사 한 사람 이름').toBe('시스템');
+    expect(auto[0].why).toMatch(/^삭제\(30일 보관\) 기간 만료 · 예정일 \d{4}-\d{2}-\d{2} · 엔터티 \d+개와 작업 내용 영구 삭제\(자동\)$/);
+    for (const k of ['live', 'hist', 'review'] as const) {
+      expect((await auditRows(adm1, N[k])).some((e) => e.act === '업무 영역 자동 영구 삭제'), `${N[k]} 자동 영구 삭제 기록 없음`).toBe(false);
+    }
+    // 보관함 — 기간 안 영역은 ‘삭제된 영역’에 남고, 영구 삭제된 영역은 없다
+    await home(adm1, ERP.code);
+    await archive(adm1).locator('summary').click();
+    await archive(adm1).getByRole('button', { name: /^삭제된 영역/ }).click();
+    await expect(archive(adm1)).toContainText(N.live);
+    await expect(archive(adm1)).not.toContainText(N.exp);
   });
 });
 
