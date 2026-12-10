@@ -107,7 +107,12 @@ export class FakeServer {
    * 저장 대기열(doc-ctl 493 ~ 518) — 받은 쓰기 · 이미 가진 내용의 ACK 자리가 순서대로. 커밋은 대기열 앞에서부터 배치로,
    * ACK는 커밋된 배치의 송신 연결이 아직 있을 때만(연결 정체 epoch). 실패 중이면 쌓인다.
    */
-  pending: Array<{ conn: FakeConn; epoch: number; payload: Uint8Array }> = [];
+  pending: Array<{ conn: FakeConn; epoch: number; payload: Uint8Array; content: boolean }> = [];
+  /**
+   * 저장 중(또는 실패해 재시도 중)인 배치의 크기 — doc-ctl run()의 attempt.n(F-567 · F-569). 저장을 시작하는 순간 대기열 앞 전부로 정해지고,
+   * 그 뒤에 온 쓰기는 이 배치에 끼지 않는다(다음 배치). null = 저장 중인 배치 없음.
+   */
+  private inflight: number | null = null;
   /** 커밋 뒤 ACK를 흉내 — 켜면 flush 때까지 커밋을 늦춘다 */
   deferAcks = false;
   /** 다음 쓰기를 이 사유로 거부(검증 · 크기 등 서버 판정) */
@@ -164,7 +169,7 @@ export class FakeServer {
       return;
     }
     if (kind === 'step2' && Y.snapshotContainsUpdate(Y.snapshot(this.doc), payload)) {
-      if (!this.ro()) this.ack(conn, payload);
+      if (!this.ro()) this.ack(conn, payload, false);
       return;
     }
     if (this.ro()) return this.reject(conn, 'read-only');
@@ -185,26 +190,34 @@ export class FakeServer {
     if (pending) return this.reject(conn, 'incomplete');
     Y.applyUpdate(this.doc, payload, 'srv');
     for (const o of this.conns) if (o !== conn && o.open) Y.applyUpdate(o.wire, payload, o.origin);
-    this.ack(conn, payload);
+    this.ack(conn, payload, true);
   }
-  private ack(conn: FakeConn, payload: Uint8Array) {
-    this.pending.push({ conn, epoch: conn.epoch, payload });
+  /** 대기열에 넣는다(content = 저장 행이 되는 갱신 · false = 이미 가진 내용의 ACK 자리) — 저장 중인 배치가 없으면 지금 대기열로 배치를 시작 */
+  private ack(conn: FakeConn, payload: Uint8Array, content: boolean) {
+    this.pending.push({ conn, epoch: conn.epoch, payload, content });
+    // 대기열이 비어 있었다면(시험이 pending을 비운 경우 포함) 저장 중인 배치도 없다 — 이 쓰기로 새 배치
+    if (this.inflight === null || this.pending.length === 1) this.inflight = this.pending.length;
     if (!this.failing && !this.deferAcks) this.flush();
   }
-  /** 대기열 앞 n개를 한 배치로 커밋(영구 저장)하고 그 배치의 ACK를 보낸다. before = ACK 전에 할 일(복구 알림) */
-  private commitBatch(n: number, before?: () => void) {
-    const batch = this.pending.splice(0, n);
-    for (const e of batch) Y.applyUpdate(this.persisted, e.payload);
+  /**
+   * 저장 중인 배치를 커밋(영구 저장)하고 ACK — doc-ctl run() 671 ~ 695. 순번은 내용 있는 갱신만 세고,
+   * ACK는 그 배치에서 연결마다 한 번(n = 그 연결 몫 · seq = 배치 끝 순번), 보낸 그 연결(epoch)이 아직 있을 때만. before = ACK 전에 할 일(복구 알림 recovered)
+   * 남은 대기열이 있으면 그 전부로 다음 배치를 시작한다.
+   */
+  private commitBatch(before?: () => void) {
+    const batch = this.pending.splice(0, Math.min(this.inflight ?? 0, this.pending.length));
+    this.inflight = this.pending.length ? this.pending.length : null;
+    for (const e of batch) if (e.content) Y.applyUpdate(this.persisted, e.payload);
+    this.seq += batch.filter((e) => e.content).length;
     before?.();
-    for (const e of batch) {
-      this.seq += 1;
-      if (e.conn.open && e.conn.epoch === e.epoch) e.conn.feed.notice({ t: 'ack', seq: this.seq, n: 1 });
-    }
+    const per = new Map<FakeConn, number>();
+    for (const e of batch) if (e.conn.open && e.conn.epoch === e.epoch) per.set(e.conn, (per.get(e.conn) ?? 0) + 1);
+    for (const [c, k] of per) c.feed.notice({ t: 'ack', seq: this.seq, n: k });
   }
-  /** 늦춘 커밋을 n개(없으면 모두) */
-  flush(n = Infinity) {
+  /** 늦춘 커밋을 배치 n개만큼(없으면 대기열이 빌 때까지) — 배치 경계는 서버가 정한다(호출자 개수로 자르지 않음) */
+  flush(batches = Infinity) {
     if (this.failing) return;
-    this.commitBatch(n);
+    for (let i = 0; i < batches && this.inflight !== null; i++) this.commitBatch();
   }
   /** 다른 사람의 편집 — 서버 문서에 반영하고 열린 연결에 방송 */
   remote(fn: (d: Y.Doc) => void) {
@@ -228,16 +241,18 @@ export class FakeServer {
     }
   }
   /**
-   * 복구 — 실패 뒤 첫 배치(batch개, 기본 모두)를 커밋하면 doc-ctl 516 recovered()(조회 전용 해제 알림)가 그 배치의 ACK(518)보다 먼저 간다.
-   * 배치를 나누면 나머지는 대기열에 남는다(다음 flush까지 — 그 전에 restart하면 잃음).
+   * 복구 — 재시도가 실패한 그 배치(경계는 첫 시도 때 정해짐)를 커밋하면 doc-ctl 687 recovered()(조회 전용 해제 알림)가 그 배치의 ACK(694)보다 먼저 간다.
+   * 실패 중 쌓인 나머지는 다음 배치 — deferAcks면 다음 flush까지(그 전에 restart하면 잃음), 아니면 이어서 커밋.
    */
-  recover(batch = Infinity) {
+  recover() {
     this.failing = false;
-    if (this.pending.length > batch) this.deferAcks = true; // 나머지 배치는 다음 flush까지(그 사이 온 쓰기의 ACK도 그 뒤)
-    this.commitBatch(batch, () => {
+    const release = () => {
       this.roFail = false;
       for (const c of this.conns) c.notice({ t: 'state', state: this.state, readOnly: this.ro() });
-    });
+    };
+    if (this.inflight === null) return release();
+    this.commitBatch(release);
+    if (!this.deferAcks) this.flush();
   }
   /** 서버 재시작 — 영구 저장되지 않은 것을 잃음 */
   restart() {
@@ -247,6 +262,7 @@ export class FakeServer {
     this.roFail = false;
     this.deferAcks = false;
     this.pending = [];
+    this.inflight = null;
   }
   setState(s: DocState) {
     this.state = s;

@@ -1,11 +1,11 @@
 {
-    "note":  "요구사항 → 단계 · 작업 배정(사람 · 조정자가 고친다). screens = 화면 기본값(그 화면이 완성되는 단계), rows = 행별(화면 기본값보다 우선). 작업은 01-task-list 의 ID, P3 이후 묶음은 \u0027P3:묶음 이름\u0027. 조정자는 단계 시작 때 묶음 이름을 작업 ID로 바꾼다. 제외(verify exempt)에는 decision(Q-n · D-nnn · 계획 절)이 필요하다(화면 동작의 목업 장치는 사유에 \u0027목업\u0027으로 충분).",
+    "note":  "요구사항 → 단계 · 작업 배정(사람 · 조정자가 고친다). screens = 화면 기본값(그 화면이 완성되는 단계), rows = 행별(화면 기본값보다 우선). 작업은 01-task-list · 단계별 작업 목록(docs/impl/p<n>-task-list.md)의 ID, 아직 작업으로 나누지 않은 단계의 묶음은 \u0027P3:묶음 이름\u0027. 조정자는 단계 시작 때 묶음 이름을 작업 ID로 바꾼다. 제외(verify exempt)에는 decision(Q-n · D-nnn · 계획 절)이 필요하다(화면 동작의 목업 장치는 사유에 \u0027목업\u0027으로 충분).",
     "screens":  {
                     "_shell":  {
                                    "phase":  "P3",
                                    "tasks":  [
                                                  "T-P1-07",
-                                                 "P3:알림"
+                                                 "T-P3-703"
                                              ]
                                },
                     "login.html":  {
@@ -31,7 +31,7 @@
                                         "phase":  "P4",
                                         "tasks":  [
                                                       "T-P1-09",
-                                                      "P3:알림",
+                                                      "T-P3-703",
                                                       "P4:위임 · 조회 범위 · 감리"
                                                   ]
                                     },
@@ -55,7 +55,7 @@
                                             "phase":  "P3",
                                             "tasks":  [
                                                           "T-P2-103",
-                                                          "P3:용어 자동분석 · 공통표준 새 판"
+                                                          "T-P3-604"
                                                       ]
                                         },
                     "dictionary.html":  {
@@ -75,7 +75,7 @@
                                               "phase":  "P3",
                                               "tasks":  [
                                                             "T-P2-205",
-                                                            "P3:후보 큐 · 공표"
+                                                            "T-P3-204"
                                                         ]
                                           },
                     "approvals.html":  {
@@ -115,7 +115,7 @@
                                            "phase":  "P3",
                                            "tasks":  [
                                                          "T-P2-401",
-                                                         "P3:데이터 타입 화면"
+                                                         "T-P3-403"
                                                      ]
                                        },
                     "ddl.html":  {
@@ -128,43 +128,43 @@
                                          "phase":  "P3",
                                          "tasks":  [
                                                        "T-P2-703",
-                                                       "P3:공식 ERD · 나머지 산출물"
+                                                       "T-P3-503"
                                                    ]
                                      },
                     "excel-import.html":  {
                                               "phase":  "P3",
                                               "tasks":  [
-                                                            "P3:사전 엑셀 일괄"
+                                                            "T-P3-104"
                                                         ]
                                           },
                     "uploads.html":  {
                                          "phase":  "P3",
                                          "tasks":  [
-                                                       "P3:사전 엑셀 일괄"
+                                                       "T-P3-107"
                                                    ]
                                      },
                     "candidates.html":  {
                                             "phase":  "P3",
                                             "tasks":  [
-                                                          "P3:후보 큐 · 공표"
+                                                          "T-P3-203"
                                                       ]
                                         },
                     "domain-groups.html":  {
                                                "phase":  "P3",
                                                "tasks":  [
-                                                             "P3:도메인 그룹 · 검수 기준"
+                                                             "T-P3-303"
                                                          ]
                                            },
                     "rules.html":  {
                                        "phase":  "P3",
                                        "tasks":  [
-                                                     "P3:도메인 그룹 · 검수 기준"
+                                                     "T-P3-304"
                                                  ]
                                    },
                     "term-wizard.html":  {
                                              "phase":  "P3",
                                              "tasks":  [
-                                                           "P3:용어 자동분석 · 공통표준 새 판"
+                                                           "T-P3-603"
                                                        ]
                                          },
                     "db-catalog.html":  {
@@ -187,6 +187,250 @@
                                         }
                 },
     "rows":  {
+        "BH-dictionary-068":  { "verify":  "exempt", "decision":  "D-094", "exemptReason":  "도달 불가 — 모든 종류에 공통 칸 ‘설명’이 있어 공통 칸이 없는 경우를 만들 수 없음(D-094 덧붙임 2)" },
+        "BH-dictionary-216":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "D-094 덧붙임 2 — 제품 결함(F-802 계약은 T-P3-007)" },
+        "BH-dictionary-109":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "D-094 덧붙임 2 — 제품 결함(F-802 계약은 T-P3-007)" },
+        "BH-ddl-042":  { "phase":  "P3", "tasks":  [ "T-P3-014", "T-P3-015" ], "note":  "D-094 덧붙임 1 — DDL 물리 미반영 띠 · 주석(F-434)" },
+        "BH-ddl-044":  { "phase":  "P3", "tasks":  [ "T-P3-014", "T-P3-015" ], "note":  "D-094 덧붙임 1 — DDL 물리 미반영 띠 · 주석(F-434)" },
+        "BH-model-228":  { "phase":  "P3", "tasks":  [ "T-P3-705" ], "note":  "D-094 덧붙임 1 — 단축키 도움말 · 한 글자 단축키(F-675)" },
+        "BH-model-190":  { "phase":  "P3", "tasks":  [ "T-P3-015" ], "note":  "D-094 덧붙임 1 — 관계선 숨기기 · 원본 확정본으로 갱신" },
+        "BH-model-407":  { "phase":  "P3", "tasks":  [ "T-P3-015" ], "note":  "D-094 덧붙임 1 — 관계선 숨기기 · 원본 확정본으로 갱신" },
+        "BH-model-017":  { "phase":  "P3", "tasks":  [ "T-P3-203" ], "note":  "D-094 덧붙임 1 — 후보 큐 연결" },
+        "BH-model-067":  { "phase":  "P3", "tasks":  [ "T-P3-203" ], "note":  "D-094 덧붙임 1 — 후보 큐 연결" },
+        "BH-model-078":  { "phase":  "P3", "tasks":  [ "T-P3-203" ], "note":  "D-094 덧붙임 1 — 후보 큐 연결" },
+        "BH-model-080":  { "phase":  "P3", "tasks":  [ "T-P3-203" ], "note":  "D-094 덧붙임 1 — 후보 큐 연결" },
+        "BH-model-125":  { "phase":  "P3", "tasks":  [ "T-P3-203" ], "note":  "D-094 덧붙임 1 — 후보 큐 연결" },
+        "BH-model-126":  { "phase":  "P3", "tasks":  [ "T-P3-203" ], "note":  "D-094 덧붙임 1 — 후보 큐 연결" },
+        "BH-model-170":  { "phase":  "P3", "tasks":  [ "T-P3-203" ], "note":  "D-094 덧붙임 1 — 후보 큐 연결" },
+        "BH-model-079":  { "phase":  "P3", "tasks":  [ "T-P3-203" ], "note":  "장부 G6B02 — 후보 큐 · 공표 S-24" },
+        "BH-model-042":  { "phase":  "P3", "tasks":  [ "T-P3-033" ], "note":  "D-094 덧붙임 1 — ERD 이미지 내보내기" },
+        "BH-model-046":  { "phase":  "P3", "tasks":  [ "T-P3-033" ], "note":  "D-094 덧붙임 1 — ERD 이미지 내보내기" },
+        "BH-model-047":  { "phase":  "P3", "tasks":  [ "T-P3-033" ], "note":  "D-094 덧붙임 1 — ERD 이미지 내보내기" },
+        "BH-model-049":  { "phase":  "P3", "tasks":  [ "T-P3-033" ], "note":  "D-094 덧붙임 1 — ERD 이미지 내보내기" },
+        "BH-model-050":  { "phase":  "P3", "tasks":  [ "T-P3-033" ], "note":  "D-094 덧붙임 1 — ERD 이미지 내보내기" },
+        "BH-model-051":  { "phase":  "P3", "tasks":  [ "T-P3-033" ], "note":  "D-094 덧붙임 1 — ERD 이미지 내보내기" },
+        "BH-model-052":  { "phase":  "P3", "tasks":  [ "T-P3-033" ], "note":  "D-094 덧붙임 1 — ERD 이미지 내보내기" },
+        "BH-model-483":  { "phase":  "P3", "tasks":  [ "T-P3-034" ], "note":  "D-094 덧붙임 1 — 모델 검증 한 번에 처리 나머지" },
+        "BH-model-484":  { "phase":  "P3", "tasks":  [ "T-P3-034" ], "note":  "D-094 덧붙임 1 — 모델 검증 한 번에 처리 나머지" },
+        "BH-model-486":  { "phase":  "P3", "tasks":  [ "T-P3-034" ], "note":  "D-094 덧붙임 1 — 모델 검증 한 번에 처리 나머지" },
+        "BH-model-487":  { "phase":  "P3", "tasks":  [ "T-P3-034" ], "note":  "D-094 덧붙임 1 — 모델 검증 한 번에 처리 나머지" },
+        "BH-model-488":  { "phase":  "P3", "tasks":  [ "T-P3-034" ], "note":  "D-094 덧붙임 1 — 모델 검증 한 번에 처리 나머지" },
+        "BH-model-489":  { "phase":  "P3", "tasks":  [ "T-P3-034" ], "note":  "D-094 덧붙임 1 — 모델 검증 한 번에 처리 나머지" },
+        "BH-model-015":  { "verify":  "exempt", "decision":  "D-070", "exemptReason":  "구조 차이 — 목업은 sessionStorage(dbm-apply)로 결과를 넘기지만 구현은 서버 적용(std-align apply · BH-standardize-057)" },
+        "BH-model-526":  { "verify":  "exempt", "decision":  "D-094", "exemptReason":  "구조 차이 — dbm-apply 넘김은 표준 맞추기 서버 적용(T-P2-503 · standardize/flow.ts)으로 바뀜, 같은 동작은 standardize 행이 덮음(D-070과 같은 근거, 장부 G6B07)" },
+        "BH-model-016":  { "phase":  "P3", "tasks":  [ "T-P3-018" ], "note":  "D-094 덧붙임 1 — 열 때 신청 결과 반영(F-860)" },
+        "BH-model-110":  { "phase":  "P5", "tasks":  [ "P5:모델링 완성도(W2)" ], "note":  "D-094 덧붙임 1 — 참조 가져오기(RP-R03, 장부 G6B02 · G6B06)" },
+        "BH-model-111":  { "phase":  "P5", "tasks":  [ "P5:모델링 완성도(W2)" ], "note":  "D-094 덧붙임 1 — 참조 가져오기(RP-R03, 장부 G6B02 · G6B06)" },
+        "BH-model-395":  { "phase":  "P5", "tasks":  [ "P5:모델링 완성도(W2)" ], "note":  "D-094 덧붙임 1 — 참조 가져오기(RP-R03, 장부 G6B02 · G6B06)" },
+        "BH-model-396":  { "phase":  "P5", "tasks":  [ "P5:모델링 완성도(W2)" ], "note":  "D-094 덧붙임 1 — 참조 가져오기(RP-R03, 장부 G6B02 · G6B06)" },
+        "BH-model-397":  { "phase":  "P5", "tasks":  [ "P5:모델링 완성도(W2)" ], "note":  "D-094 덧붙임 1 — 참조 가져오기(RP-R03, 장부 G6B02 · G6B06)" },
+        "BH-model-398":  { "phase":  "P5", "tasks":  [ "P5:모델링 완성도(W2)" ], "note":  "D-094 덧붙임 1 — 참조 가져오기(RP-R03, 장부 G6B02 · G6B06)" },
+        "BH-model-415":  { "phase":  "P5", "tasks":  [ "P5:모델링 완성도(W2)" ], "note":  "D-094 덧붙임 1 — 참조 가져오기(RP-R03, 장부 G6B02 · G6B06)" },
+        "BH-model-419":  { "phase":  "P5", "tasks":  [ "P5:DDL 가져오기 · 영역 이동 · 통합 보기 고도화" ], "note":  "D-094 덧붙임 1 — 엔터티 다른 영역으로 옮기기" },
+        "BH-model-420":  { "phase":  "P5", "tasks":  [ "P5:DDL 가져오기 · 영역 이동 · 통합 보기 고도화" ], "note":  "D-094 덧붙임 1 — 엔터티 다른 영역으로 옮기기" },
+        "BH-model-421":  { "phase":  "P5", "tasks":  [ "P5:DDL 가져오기 · 영역 이동 · 통합 보기 고도화" ], "note":  "D-094 덧붙임 1 — 엔터티 다른 영역으로 옮기기" },
+        "BH-model-422":  { "phase":  "P5", "tasks":  [ "P5:DDL 가져오기 · 영역 이동 · 통합 보기 고도화" ], "note":  "D-094 덧붙임 1 — 엔터티 다른 영역으로 옮기기" },
+        "BH-model-423":  { "phase":  "P5", "tasks":  [ "P5:DDL 가져오기 · 영역 이동 · 통합 보기 고도화" ], "note":  "D-094 덧붙임 1 — 엔터티 다른 영역으로 옮기기" },
+        "BH-model-424":  { "phase":  "P5", "tasks":  [ "P5:DDL 가져오기 · 영역 이동 · 통합 보기 고도화" ], "note":  "D-094 덧붙임 1 — 엔터티 다른 영역으로 옮기기" },
+        "BH-model-425":  { "phase":  "P5", "tasks":  [ "P5:DDL 가져오기 · 영역 이동 · 통합 보기 고도화" ], "note":  "D-094 덧붙임 1 — 엔터티 다른 영역으로 옮기기" },
+        "BH-model-510":  { "phase":  "P5", "tasks":  [ "P5:DDL 가져오기 · 영역 이동 · 통합 보기 고도화" ], "note":  "D-094 덧붙임 1 — 엔터티 다른 영역으로 옮기기" },
+        "BH-model-527":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 덧붙임 1 — 영역 삭제 · 사용 중지(D-070 · R_AREA)" },
+        "BH-model-003":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 덧붙임 1 — 영역 삭제 · 사용 중지(D-070 · R_AREA)" },
+        "BH-model-035":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 덧붙임 1 — 영역 삭제 · 사용 중지(D-070 · R_AREA)" },
+        "BH-system-008":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-033":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-034":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-035":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-036":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-037":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-038":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-039":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-040":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-041":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-042":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-043":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-044":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-045":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-046":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-047":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-048":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-049":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-050":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-054":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-055":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-056":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-057":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-058":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-059":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-060":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-061":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-062":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-063":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-064":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-065":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-067":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-068":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-069":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-070":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-071":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-072":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-073":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
+        "BH-system-025":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "장부 G6B12 수정 1 — 보관함 · 사용 중지 요청(D-094 결정 2와 같은 묶음)" },
+        "BH-login-041":  { "phase":  "P4", "tasks":  [ "P4:위임 · 조회 범위 · 감리" ], "note":  "D-094 덧붙임 1 — 마이페이지 시작 화면(결정 2의 P6를 P4로 고침)" },
+        "BH-model-030":  { "verify":  "unit", "decision":  "D-094", "note":  "D-094 덧붙임 1 — unit 유지(E2E로 상황을 만들 수 없음 · 032 · 429는 collab 병합이라 의도된 차이)" },
+        "BH-model-032":  { "verify":  "unit", "decision":  "D-094", "note":  "D-094 덧붙임 1 — unit 유지(E2E로 상황을 만들 수 없음 · 032 · 429는 collab 병합이라 의도된 차이)" },
+        "BH-model-034":  { "verify":  "unit", "decision":  "D-094", "note":  "D-094 덧붙임 1 — unit 유지(E2E로 상황을 만들 수 없음 · 032 · 429는 collab 병합이라 의도된 차이)" },
+        "BH-model-418":  { "verify":  "unit", "decision":  "D-094", "note":  "D-094 덧붙임 1 — unit 유지(E2E로 상황을 만들 수 없음 · 032 · 429는 collab 병합이라 의도된 차이)" },
+        "BH-model-429":  { "verify":  "unit", "decision":  "D-094", "note":  "D-094 덧붙임 1 — unit 유지(E2E로 상황을 만들 수 없음 · 032 · 429는 collab 병합이라 의도된 차이)" },
+        "BH-import-excel-006":  { "verify":  "exempt", "decision":  "D-094", "exemptReason":  "설계 차이 — 서버가 엑셀을 읽음(D-094 덧붙임 1 · 장부 G6B14)" },
+        "BH-dictionary-002":  { "phase":  "P3", "tasks":  [ "T-P3-204" ], "note":  "장부 G6B08 — 공표(SC-16)" },
+        "BH-dictionary-003":  { "phase":  "P3", "tasks":  [ "T-P3-204" ], "note":  "D-094 덧붙임 2 — 공표 SC-16(TP3031-01)" },
+        "BH-dictionary-004":  { "phase":  "P3", "tasks":  [ "T-P3-204" ], "note":  "장부 G6B08 — 공표(SC-16)" },
+        "BH-dictionary-005":  { "phase":  "P3", "tasks":  [ "T-P3-204" ], "note":  "장부 G6B08 — 공표(SC-16)" },
+        "BH-dictionary-006":  { "phase":  "P3", "tasks":  [ "T-P3-204" ], "note":  "장부 G6B08 — 공표(SC-16)" },
+        "BH-dictionary-007":  { "phase":  "P3", "tasks":  [ "T-P3-204" ], "note":  "장부 G6B08 — 공표(SC-16)" },
+        "BH-dictionary-008":  { "phase":  "P3", "tasks":  [ "T-P3-204" ], "note":  "장부 G6B08 — 공표(SC-16)" },
+        "BH-dictionary-009":  { "phase":  "P3", "tasks":  [ "T-P3-204" ], "note":  "장부 G6B08 — 공표(SC-16)" },
+        "BH-dictionary-010":  { "phase":  "P3", "tasks":  [ "T-P3-204" ], "note":  "장부 G6B08 — 공표(SC-16)" },
+        "BH-dictionary-011":  { "phase":  "P3", "tasks":  [ "T-P3-204" ], "note":  "장부 G6B08 — 공표(SC-16)" },
+        "BH-dictionary-012":  { "phase":  "P3", "tasks":  [ "T-P3-204" ], "note":  "장부 G6B08 — 공표(SC-16)" },
+        "BH-dictionary-013":  { "phase":  "P3", "tasks":  [ "T-P3-107" ], "note":  "장부 G6B08 — 편집용 엑셀 · 사전 엑셀 일괄 · 업로드 이력" },
+        "BH-dictionary-014":  { "phase":  "P3", "tasks":  [ "T-P3-107" ], "note":  "장부 G6B08 — 편집용 엑셀 · 사전 엑셀 일괄 · 업로드 이력" },
+        "BH-dictionary-015":  { "phase":  "P3", "tasks":  [ "T-P3-107" ], "note":  "장부 G6B08 — 편집용 엑셀 · 사전 엑셀 일괄 · 업로드 이력" },
+        "BH-dictionary-019":  { "phase":  "P3", "tasks":  [ "T-P3-107" ], "note":  "장부 G6B08 — 편집용 엑셀 · 사전 엑셀 일괄 · 업로드 이력" },
+        "BH-dictionary-020":  { "phase":  "P3", "tasks":  [ "T-P3-107" ], "note":  "장부 G6B08 — 편집용 엑셀 · 사전 엑셀 일괄 · 업로드 이력" },
+        "BH-dictionary-086":  { "phase":  "P3", "tasks":  [ "T-P3-107" ], "note":  "장부 G6B08 — 편집용 엑셀 · 사전 엑셀 일괄 · 업로드 이력" },
+        "BH-dictionary-031":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "장부 G6B08 — F-305 필터 팝오버 · 최근 변경 계약" },
+        "BH-dictionary-032":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "장부 G6B08 — F-305 필터 팝오버 · 최근 변경 계약" },
+        "BH-dictionary-039":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "장부 G6B08 — F-305 필터 팝오버 · 최근 변경 계약" },
+        "BH-dictionary-041":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "장부 G6B08 — F-305 필터 팝오버 · 최근 변경 계약" },
+        "BH-dictionary-042":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "장부 G6B08 — F-305 필터 팝오버 · 최근 변경 계약" },
+        "BH-dictionary-043":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "장부 G6B08 — F-305 필터 팝오버 · 최근 변경 계약" },
+        "BH-dictionary-045":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "장부 G6B08 — F-305 필터 팝오버 · 최근 변경 계약" },
+        "BH-dictionary-040":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "D-094 덧붙임 2 — 필터 팝오버 · 최근 변경" },
+        "BH-dictionary-069":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "D-073 — 적용 범위 칸(F-693 · F-801)" },
+        "BH-dictionary-118":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "D-073 — 적용 범위 칸(F-693 · F-801)" },
+        "BH-dictionary-117":  { "phase":  "P3", "tasks":  [ "T-P3-903" ], "note":  "장부 G6B08 수정 1 — 코드 · 코드값 칩" },
+        "BH-dictionary-155":  { "phase":  "P3", "tasks":  [ "T-P3-403" ], "note":  "장부 G6B09 — 시스템 전용 논리 타입(데이터 타입 화면)" },
+        "BH-dictionary-144":  { "phase":  "P3", "tasks":  [ "T-P3-303" ], "note":  "장부 G6B09 — 도메인 그룹 · 분류 화면" },
+        "BH-approvals-005":  { "phase":  "P3", "tasks":  [ "T-P3-703" ], "note":  "D-094 덧붙임 2 정정 — 결재 집계 · 알림(TP3035-04)" },
+        "BH-approvals-121":  { "phase":  "P3", "tasks":  [ "T-P3-703" ], "note":  "D-094 덧붙임 2 정정 — 결재 집계 · 알림(TP3035-04)" },
+        "BH-approvals-049":  { "phase":  "P3", "tasks":  [ "T-P3-107" ], "note":  "D-094 덧붙임 2 정정 — 엑셀 일괄 문서(TP3035-04)" },
+        "BH-approvals-075":  { "phase":  "P3", "tasks":  [ "T-P3-107" ], "note":  "D-094 덧붙임 2 정정 — 엑셀 일괄 문서(TP3035-04)" },
+        "BH-approvals-122":  { "phase":  "P3", "tasks":  [ "T-P3-107" ], "note":  "D-094 덧붙임 2 정정 — 엑셀 일괄 문서(TP3035-04)" },
+        "BH-excel-import-041":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-042":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-043":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-044":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-045":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-046":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-047":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-048":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-049":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-050":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-051":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-052":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-053":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-054":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-055":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-056":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-057":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-058":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-059":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-060":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-061":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-062":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-063":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-064":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-065":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-066":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-067":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-068":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-069":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-070":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-071":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-072":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-073":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-074":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-075":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-076":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-077":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-078":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-079":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-080":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-081":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-082":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-083":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-084":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-085":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-086":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-087":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-088":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-089":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-090":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-091":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-092":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-093":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-094":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-095":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-096":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-097":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-098":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-099":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-100":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-101":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-102":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-103":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-104":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-105":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-106":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-107":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-108":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-109":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-110":  { "phase":  "P3", "tasks":  [ "T-P3-105" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-111":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-112":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-113":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-114":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-115":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-116":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-117":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-118":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-119":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-120":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-121":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-122":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-123":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-124":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-125":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-126":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-127":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-128":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-129":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-130":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-131":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-132":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-133":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-135":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-136":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-137":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-excel-import-139":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "MS-excel-import-1":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "MS-excel-import-2":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "MS-excel-import-3":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "MS-excel-import-4":  { "phase":  "P3", "tasks":  [ "T-P3-106" ], "note":  "p3-task-list ① 행별 배정(TP3035-03)" },
+        "BH-approvals-055":  { "verify":  "exempt", "decision":  "D-094", "exemptReason":  "항목 없는 사전 문서는 만들 수 없음 — POST items [] → 400(장부 G6B10 · D-094 덧붙임 2)" },
+        "BH-approvals-173":  { "phase":  "P3", "tasks":  [ "T-P3-015" ], "note":  "D-094 덧붙임 2 — 삭제 용어 연결 끊김" },
+        "BH-approvals-174":  { "phase":  "P3", "tasks":  [ "T-P3-204" ], "note":  "장부 G6B11 — 신청 뒤 삭제된 표준 · 삭제 영향(삭제 보관 · 영구 삭제, F-047)" },
+        "BH-approvals-131":  { "phase":  "P3", "tasks":  [ "T-P3-006" ], "note":  "장부 G6B11 — 실행 취소 · 재추가 종류(D-072 · F-690)" },
+        "BH-approvals-132":  { "phase":  "P3", "tasks":  [ "T-P3-006" ], "note":  "장부 G6B11 — 실행 취소 · 재추가 종류(D-072 · F-690)" },
+        "BH-approvals-166":  { "phase":  "P3", "tasks":  [ "T-P3-006" ], "note":  "장부 G6B11 — 실행 취소 · 재추가 종류(D-072 · F-690)" },
+        "BH-standardize-056":  { "phase":  "P3", "tasks":  [ "T-P3-603" ], "note":  "장부 G6B14 — 용어 자동분석 마법사" },
+        "BH-standardize-058":  { "phase":  "P3", "tasks":  [ "T-P3-603" ], "note":  "장부 G6B14 — 용어 자동분석 마법사" },
+        "BH-standardize-035":  { "phase":  "P3", "tasks":  [ "T-P3-018" ], "note":  "D-094 덧붙임 2 — 제품 결함" },
+        "BH-dict-grid-013":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "D-094 덧붙임 2 — 제품 결함" },
+        "BH-dict-grid-014":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "D-094 덧붙임 2 — 제품 결함" },
+        "BH-ddl-024":  { "phase":  "P4", "tasks":  [ "P4:사업 · 두 사람 확인" ], "note":  "장부 G6B15 — 담당 시스템 밖 모델러(담당 넓히기 두 사람 확인)" },
         "MS-mypage-1":  { "phase":  "P4", "tasks":  [ "P4:위임 · 조회 범위 · 감리" ] },
         "MS-mypage-2":  { "phase":  "P4", "tasks":  [ "P4:위임 · 조회 범위 · 감리" ] },
         "MS-mypage-3":  { "phase":  "P4", "tasks":  [ "P4:위임 · 조회 범위 · 감리" ] },
@@ -199,7 +443,7 @@
         "BH-login-026":  { "phase":  "P4", "tasks":  [ "P4:SSO · 메일 · 기한 만료" ] },
         "BH-login-027":  { "phase":  "P4", "tasks":  [ "P4:SSO · 메일 · 기한 만료" ] },
         "BH-login-029":  { "phase":  "P4", "tasks":  [ "P4:SSO · 메일 · 기한 만료" ] },
-        "BH-login-038":  { "phase":  "P2", "tasks":  [ "T-P2-205" ] },
+        "BH-login-038":  { "phase":  "P4", "tasks":  [ "P4:위임 · 조회 범위 · 감리" ], "note":  "D-094 덧붙임 1 — 마이페이지 시작 화면(결정 2의 P6를 P4로 고침)" },
         "BH-login-018":  { "phase":  "P2", "tasks":  [ "T-P1-08", "T-P2-406" ] },
         "BH-_shell-114":  { "decision":  "Q-4" },
         "BH-_shell-115":  { "decision":  "Q-4" },
@@ -234,31 +478,31 @@
         "BH-model-245":  { "decision":  "Q-4" },
         "BH-model-462":  { "decision":  "Q-4" },
         "BH-model-476":  { "decision":  "Q-4" },
-        "BH-model-237":  { "decision":  "D-091" },
-        "BH-model-249":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 참조 사본 원본 새 판 갱신(F-757)" ] },
-        "BH-dictionary-127":  { "phase":  "P3", "tasks":  [ "P3:코드 · 코드값(D-091)" ] },
-        "BH-dictionary-174":  { "phase":  "P3", "tasks":  [ "P3:코드 · 코드값(D-091)" ] },
-        "MS-approvals-2":  { "phase":  "P3", "tasks":  [ "P3:엑셀 일괄 문서(D-091)" ] },
-        "MS-dictionary-1":  { "phase":  "P3", "tasks":  [ "P3:사전 최근 변경 계약(D-091)" ] },
-        "MS-dictionary-3":  { "phase":  "P3", "tasks":  [ "P3:사전 엑셀 왕복(D-091)" ] },
-        "BH-model-427":  { "phase":  "P3", "tasks":  [ "P3:collab 회수 이유 나눔(D-091)" ] },
-        "BH-model-531":  { "phase":  "P3", "tasks":  [ "P3:알림(작업 완료 참조 알림 outbox 토픽, D-091)" ] },
-        "BH-model-536":  { "phase":  "P3", "tasks":  [ "P3:삭제 용어 연결 끊김(준수율 · 검사 문맥 · 캔버스 표시, D-091)" ] },
-        "BH-model-537":  { "phase":  "P3", "tasks":  [ "P3:삭제 용어 연결 끊김(준수율 · 검사 문맥 · 캔버스 표시, D-091)" ] },
-        "BH-standardize-068":  { "phase":  "P3", "tasks":  [ "P3:삭제 용어 연결 끊김(판정 문맥 purged, D-091)" ] },
-        "BH-dictionary-213":  { "phase":  "P3", "tasks":  [ "P3:사전 검색 결과 영문명 칸(계약 DictSearchItem eng, D-091)" ] },
-        "BH-dictionary-219":  { "phase":  "P3", "tasks":  [ "P3:사전 필터 팝오버 제정 차수 · ?fcha(검색 계약 차수 질의 칸, F-305 · D-091)" ] },
-        "BH-model-408":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강(F-756 · D-091)" ] },
-        "BH-model-409":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 트리 FK 만들기(F-756)" ] },
-        "BH-model-410":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 트리 FK 만들기(F-756)" ] },
-        "BH-model-450":  { "phase":  "P3", "tasks":  [ "P3:도메인 그룹 · 검수 기준" ] },
-        "BH-model-500":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 물리 반영(F-454 · F-498)" ] },
-        "BH-model-501":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 물리 반영(F-454 · F-498)" ] },
-        "BH-model-502":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 물리 반영(F-454 · F-498)" ] },
-        "BH-model-508":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 물리 반영(F-454 · F-498)" ] },
-        "BH-model-525":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 물리 반영(F-454 · F-498)" ] },
-        "BH-model-514":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 완전히 지우기(F-529)" ] },
-        "BH-model-516":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 완전히 지우기(F-529)" ] },
+        "BH-model-237":  { "phase":  "P3", "tasks":  [ "T-P3-015", "T-P3-706" ], "note":  "D-094 덧붙임 1 — 미니맵 900 기준(F-797) · 트리 넓히기(D-091 표기는 전제가 바뀌어 고침)", "decision":  "D-094" },
+        "BH-model-249":  { "phase":  "P3", "tasks":  [ "T-P3-015" ] },
+        "BH-dictionary-127":  { "phase":  "P3", "tasks":  [ "T-P3-903" ] },
+        "BH-dictionary-174":  { "phase":  "P3", "tasks":  [ "T-P3-903" ] },
+        "MS-approvals-2":  { "phase":  "P3", "tasks":  [ "T-P3-107" ] },
+        "MS-dictionary-1":  { "phase":  "P3", "tasks":  [ "T-P3-009" ] },
+        "MS-dictionary-3":  { "phase":  "P3", "tasks":  [ "T-P3-107" ] },
+        "BH-model-427":  { "phase":  "P3", "tasks":  [ "T-P3-015" ] },
+        "BH-model-531":  { "phase":  "P3", "tasks":  [ "T-P3-703" ] },
+        "BH-model-536":  { "phase":  "P3", "tasks":  [ "T-P3-015" ] },
+        "BH-model-537":  { "phase":  "P3", "tasks":  [ "T-P3-015" ] },
+        "BH-standardize-068":  { "phase":  "P3", "tasks":  [ "T-P3-014" ] },
+        "BH-dictionary-213":  { "phase":  "P3", "tasks":  [ "T-P3-009" ] },
+        "BH-dictionary-219":  { "phase":  "P3", "tasks":  [ "T-P3-009" ] },
+        "BH-model-408":  { "phase":  "P3", "tasks":  [ "T-P3-015" ] },
+        "BH-model-409":  { "phase":  "P3", "tasks":  [ "T-P3-015" ] },
+        "BH-model-410":  { "phase":  "P3", "tasks":  [ "T-P3-015" ] },
+        "BH-model-450":  { "phase":  "P3", "tasks":  [ "T-P3-303" ] },
+        "BH-model-500":  { "phase":  "P3", "tasks":  [ "T-P3-015" ] },
+        "BH-model-501":  { "phase":  "P3", "tasks":  [ "T-P3-015" ] },
+        "BH-model-502":  { "phase":  "P3", "tasks":  [ "T-P3-015" ] },
+        "BH-model-508":  { "phase":  "P3", "tasks":  [ "T-P3-015" ] },
+        "BH-model-525":  { "phase":  "P3", "tasks":  [ "T-P3-015" ] },
+        "BH-model-514":  { "phase":  "P3", "tasks":  [ "T-P3-015" ] },
+        "BH-model-516":  { "phase":  "P3", "tasks":  [ "T-P3-015" ] },
         "BH-ops-status-005":  { "decision":  "Q-4" },
         "BH-outputs-026":  { "decision":  "Q-4" },
         "BH-rules-051":  { "decision":  "Q-4" },
@@ -343,7 +587,7 @@
                  "OUT-R04":  {
                                  "phase":  "P3",
                                  "tasks":  [
-                                               "T-P2-702", "P3:산출물 테이블 선택(계약 entityIds · worker 시트 거르기 · FE 트리 선택, D-091)"
+                                               "T-P2-702", "T-P3-503"
                                            ]
                              },
                  "PH-R01":  {
@@ -401,7 +645,7 @@
                  "ST-R04":  {
                                 "phase":  "P3",
                                 "tasks":  [
-                                              "P3:사전 엑셀 일괄"
+                                              "T-P3-104"
                                           ]
                             },
                  "ST-R05":  {
@@ -485,7 +729,7 @@
                  "LG-R10":  {
                                 "phase":  "P3",
                                 "tasks":  [
-                                              "P3:개인정보 보호조치(R5)"
+                                              "T-P3-801"
                                           ]
                             },
                  "OUT-R03":  {
@@ -565,20 +809,20 @@
                                "phase":  "P3",
                                "tasks":  [
                                              "T-P1-07",
-                                             "P3:알림"
+                                             "T-P3-703"
                                          ]
                            },
                  "PN-54":  {
                                "phase":  "P3",
                                "tasks":  [
                                              "T-P1-07",
-                                             "P3:알림"
+                                             "T-P3-703"
                                          ]
                            },
                  "PN-52":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:알림"
+                                             "T-P3-703"
                                          ]
                            },
                  "SC-51":  {
@@ -770,43 +1014,43 @@
                  "SC-13":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:사전 엑셀 일괄"
+                                             "T-P3-104"
                                          ]
                            },
                  "SC-15":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:사전 엑셀 일괄"
+                                             "T-P3-107"
                                          ]
                            },
                  "SC-14":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:후보 큐 · 공표"
+                                             "T-P3-203"
                                          ]
                            },
                  "SC-17":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:도메인 그룹 · 검수 기준"
+                                             "T-P3-303"
                                          ]
                            },
                  "SC-19":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:데이터 타입 화면"
+                                             "T-P3-403"
                                          ]
                            },
                  "SC-35":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:용어 자동분석 · 공통표준 새 판"
+                                             "T-P3-603"
                                          ]
                            },
                  "SC-43":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:도메인 그룹 · 검수 기준"
+                                             "T-P3-304"
                                          ]
                            },
                  "SC-36":  {
@@ -865,19 +1109,19 @@
                  "MD-07":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:용어 자동분석 · 공통표준 새 판"
+                                             "T-P3-601"
                                          ]
                            },
                  "MD-08":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:사전 엑셀 일괄"
+                                             "T-P3-101"
                                          ]
                            },
                  "MD-09":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:사전 엑셀 일괄"
+                                             "T-P3-101"
                                          ]
                            },
                  "MD-10":  {
@@ -895,7 +1139,7 @@
                  "MD-12":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:후보 큐 · 공표"
+                                             "T-P3-201"
                                          ]
                            },
                  "MD-13":  {
@@ -967,7 +1211,7 @@
                  "MD-24":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:후보 큐 · 공표"
+                                             "T-P3-201"
                                          ]
                            },
                  "MD-25":  {
@@ -985,7 +1229,7 @@
                  "MD-27":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:알림"
+                                             "T-P3-701"
                                          ]
                            },
                  "MD-28":  {
@@ -1003,25 +1247,25 @@
                  "MD-30":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:코드 · 코드값"
+                                             "T-P3-901"
                                          ]
                            },
                  "MD-31":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:코드 · 코드값"
+                                             "T-P3-901"
                                          ]
                            },
                  "MD-32":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:코드 · 코드값"
+                                             "T-P3-901"
                                          ]
                            },
                  "MD-33":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:코드 · 코드값"
+                                             "T-P3-901"
                                          ]
                            },
                  "MD-34":  {
@@ -1033,7 +1277,7 @@
                  "MD-35":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:후보 큐 · 공표"
+                                             "T-P3-201"
                                          ]
                            },
                  "MD-36":  {
@@ -1045,13 +1289,13 @@
                  "MD-37":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:알림"
+                                             "T-P3-703"
                                          ]
                            },
                  "MD-38":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:사전 엑셀 일괄"
+                                             "T-P3-104"
                                          ]
                            },
                  "MD-40":  {
@@ -1070,13 +1314,13 @@
                  "MD-42":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:후보 큐 · 공표"
+                                             "T-P3-203"
                                          ]
                            },
                  "MD-43":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:후보 큐 · 공표"
+                                             "T-P3-203"
                                          ]
                            },
                  "MD-50":  {
@@ -1118,7 +1362,7 @@
                  "MD-56":  {
                                "phase":  "P3",
                                "tasks":  [
-                                             "P3:용어 자동분석 · 공통표준 새 판"
+                                             "T-P3-603"
                                          ]
                            },
                  "R-01":  {
@@ -1234,7 +1478,7 @@
                  "R-19":  {
                               "phase":  "P3",
                               "tasks":  [
-                                            "P3:도메인 그룹 · 검수 기준"
+                                            "T-P3-951"
                                         ]
                           },
                  "R-20":  {
@@ -1271,13 +1515,13 @@
                  "R-27":  {
                               "phase":  "P3",
                               "tasks":  [
-                                            "P3:데이터 타입 화면"
+                                            "T-P3-951"
                                         ]
                           },
                  "R-28":  {
                               "phase":  "P3",
                               "tasks":  [
-                                            "P3:데이터 타입 화면"
+                                            "T-P3-951"
                                         ]
                           },
                  "N-01":  {
@@ -1510,7 +1754,7 @@
                  "S-23":  {
                               "phase":  "P3",
                               "tasks":  [
-                                            "P3:사전 엑셀 일괄"
+                                            "T-P3-108"
                                         ]
                           },
                  "S-25":  {
@@ -1543,12 +1787,7 @@
                                             "T-P2-605"
                                         ]
                           },
-                 "BH-approvals-172":  {
-                              "phase":  "P2",
-                              "tasks":  [
-                                            "T-P2-605"
-                                        ]
-                          },
+                 "BH-approvals-172":  { "phase":  "P3", "tasks":  [ "T-P3-703" ], "note":  "D-094 덧붙임 2 정정 — 결재 집계 · 알림(TP3035-04)" },
                  "BH-settings-155":  {
                               "phase":  "P2",
                               "tasks":  [
@@ -1558,7 +1797,7 @@
                  "S-24":  {
                               "phase":  "P3",
                               "tasks":  [
-                                            "P3:후보 큐 · 공표"
+                                            "T-P3-205"
                                         ]
                           },
                  "S-21":  {
@@ -1680,7 +1919,7 @@
                  "BH-std-common-027":  {
                                            "phase":  "P3",
                                            "tasks":  [
-                                                         "P3:용어 자동분석 · 공통표준 새 판"
+                                                         "T-P3-903"
                                                      ],
                                            "note":  "보완 저장 = 서버 저장(F-42)",
                                            "verify":  "test"
@@ -1688,7 +1927,7 @@
                  "BH-std-common-034":  {
                                            "phase":  "P3",
                                            "tasks":  [
-                                                         "P3:용어 자동분석 · 공통표준 새 판"
+                                                         "T-P3-604"
                                                      ],
                                            "note":  "구현 = 실제 원본 파일 선택 · 읽기 · 차이(목업은 고정 예시)",
                                            "verify":  "test"
@@ -1697,7 +1936,7 @@
                                        "phase":  "P3",
                                        "tasks":  [
                                                      "T-P1-07",
-                                                     "P3:알림"
+                                                     "T-P3-703"
                                                  ],
                                        "note":  "실제 로딩 표시를 검증(F-06) — UX가 형태를 정함",
                                        "verify":  "test"
@@ -1706,7 +1945,7 @@
                                        "phase":  "P3",
                                        "tasks":  [
                                                      "T-P1-07",
-                                                     "P3:알림"
+                                                     "T-P3-703"
                                                  ],
                                        "note":  "목업 전용 표시라 했지만 기능 범위 미정 — UX 판단 전까지 검증 대상",
                                        "verify":  "test"
@@ -1737,7 +1976,7 @@
                  "BH-approvals-137":  {
                                           "phase":  "P3",
                                           "tasks":  [
-                                                        "P3:알림"
+                                                        "T-P3-703"
                                                     ],
                                           "note":  "신청 · 결재 집계(MD-37) — P3"
                                       },
@@ -1830,7 +2069,7 @@
                  "R-24":  {
                               "phase":  "P3",
                               "tasks":  [
-                                            "P3:데이터 타입 화면"
+                                            "T-P3-951"
                                         ]
                           },
                  "R-25":  {
@@ -1842,7 +2081,7 @@
                  "BH-approvals-138":  {
                                           "phase":  "P3",
                                           "tasks":  [
-                                                        "P3:알림"
+                                                        "T-P3-703"
                                                     ],
                                           "verify":  "e2e",
                                           "note":  "신청 · 결재 집계(MD-37) — P3 · 카드 · 빨강 테두리는 화면 확인(e2e)"
@@ -1850,28 +2089,28 @@
                  "BH-approvals-139":  {
                                           "phase":  "P3",
                                           "tasks":  [
-                                                        "P3:알림"
+                                                        "T-P3-703"
                                                     ],
                                           "note":  "신청 · 결재 집계(MD-37) — P3"
                                       },
                  "BH-approvals-140":  {
                                           "phase":  "P3",
                                           "tasks":  [
-                                                        "P3:알림"
+                                                        "T-P3-703"
                                                     ],
                                           "note":  "신청 · 결재 집계(MD-37) — P3"
                                       },
                  "BH-approvals-141":  {
                                           "phase":  "P3",
                                           "tasks":  [
-                                                        "P3:알림"
+                                                        "T-P3-703"
                                                     ],
                                           "note":  "신청 · 결재 집계(MD-37) — P3"
                                       },
                  "BH-approvals-142":  {
                                           "phase":  "P3",
                                           "tasks":  [
-                                                        "P3:알림"
+                                                        "T-P3-703"
                                                     ],
                                           "note":  "신청 · 결재 집계(MD-37) — P3"
                                       },

@@ -41,11 +41,11 @@ describe('권한 — 9계정(F-014 · R-17)', () => {
     expect(v.ariaLabel).toBe('확정 신청 (불가: 담당 시스템이 아니라 확정 신청할 수 없습니다)');
     expect(v.primary).toBe(false);
   });
-  it('[BH-model-057][D-070][R-17] model.submit 역할이 없는 계정(tbiz · tda · town · taud · tview · tadm) = 머리 버튼 흐리게 + 이유(검증 패널 [확정 신청 계속]은 숨김)', () => {
+  it('[BH-model-057][R-17][F-858] model.submit 역할이 없는 계정(tbiz · tda · town · taud · tview · tadm) = 머리 버튼 숨김(D-092 덧붙임 5)', () => {
     for (const id of ['tbiz', 'tda', 'town', 'taud', 'tview', 'tadm']) {
       const a = submitAccess(meOf(id, TODAY), 'ERP', TODAY);
       expect(a, id).toEqual({ state: 'hidden' });
-      expect(buttonView(base({ access: a })), id).toMatchObject({ kind: 'button', dim: '확정 신청은 모델러 역할만 할 수 있습니다', action: 'none' });
+      expect(buttonView(base({ access: a })), id).toEqual({ kind: 'hidden' });
     }
   });
   it('[F-014] 사용 기한이 지난 모델러(texp) = 흐리게 + 기한 이유(지금만 못 함)', () => {

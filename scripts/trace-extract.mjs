@@ -18,7 +18,7 @@
 // decision, 그 밖의 행은 decision(Q-n · D-nnn · 계획 절)이 반드시 있어야 한다. 없으면 'exempt-no-decision'으로 남아 관문에서 걸린다.
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BEHAVIOR_DIR, inputsHash, pIdx, rd, root } from './trace-lib.mjs';
+import { BEHAVIOR_DIR, flowsScreenRows, inputsHash, pIdx, rd, root } from './trace-lib.mjs';
 
 const rows = new Map();
 const add = (r) => {
@@ -49,14 +49,10 @@ const clean = (s) => s.replace(/\*\*/g, '').replace(/`/g, '').replace(/\s+/g, ' 
   for (const id of new Set(rd(src).match(/\b[A-Z]{2,3}-R\d{2}\b/g) ?? [])) add({ id, kind: 'REQ', title: '', wave: '', source: src });
 }
 
-/* UI — 02-flows 화면 목록 표 (첫 칸에 ID가 여러 개일 수 있다) */
+/* UI — 02-flows ‘1. 화면 목록’ 표의 정의 행만 (첫 칸에 ID가 여러 개일 수 있다 · 변경 기록 · 본문 언급은 무시 — F-898) */
 {
   const src = 'docs/ux/02-flows.md';
-  for (const line of rd(src).split(/\r?\n/)) {
-    const m = line.match(/^\|([^|]*\b(?:SC|PN|MO|MD)-\d{2}[^|]*)\|\s*([^|]+)\|/);
-    if (m) for (const id of m[1].match(/\b(?:SC|PN|MO|MD)-\d{2}[a-zA-Z]?\b/g)) add({ id: id.startsWith('MD-') ? `UI-${id}` : id, kind: 'UI', title: clean(m[2]), source: src });
-  }
-  for (const id of new Set(rd(src).match(/\b(?:SC|PN|MO)-\d{2}[a-zA-Z]?\b/g) ?? [])) add({ id, kind: 'UI', title: '', source: src });
+  for (const r of flowsScreenRows(rd(src))) add({ id: r.id, kind: 'UI', title: r.title, source: src });
 }
 
 /* META — 30 메타데이터 표 */
