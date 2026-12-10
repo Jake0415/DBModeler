@@ -702,7 +702,9 @@ test.describe('대상 시스템', () => {
   });
 
   test('[BH-import-excel-099] 주소의 요청 시스템(SCM)이 다른 시스템(ERP)으로 바뀌어 열리면 — 가져오기를 막고 ‘요청한 시스템(X)은 … — 가져올 수 없습니다. 지금 시스템은 Y입니다’', async ({ page, accountAuth }) => {
-    await open(page, accountAuth, 'tmod', `/import-excel?system=${SCM.code}&area=${erpArea}`);
+    // D-091 덧붙임 20: 두 시스템을 다 볼 수 있는 tmodin(내부 모델러 — 조회 범위 기관 전체, ERP 모델러)으로 연다.
+    // 요청 시스템이 조회 범위 밖인 계정(tmod)은 공통 403(TP2407f-02 · 존재 숨김) — 아래 끝에서 확인. 목업 REQ_SYS 범위 밖 문구와의 차이 = F-812
+    await open(page, accountAuth, 'tmodin', `/import-excel?system=${SCM.code}&area=${erpArea}`);
     await expect(page.locator('body')).toContainText(`요청한 시스템(${SCM.name})은`, { timeout: 30_000 });
     await expect(page.locator('body')).toContainText('가져올 수 없습니다');
     await expect(page.locator('body')).toContainText(`지금 시스템은 ${SYS.name}입니다`);
@@ -725,5 +727,13 @@ test.describe('대상 시스템', () => {
     // 취소 경로 — model?area=<영역>
     await page.locator('#xi-cancel').click();
     await expect(page).toHaveURL((u) => u.pathname === '/model' && u.searchParams.get('area') === erpArea);
+    // 요청 시스템(SCM)이 조회 범위 밖인 tmod — 공통 403 화면(요청 시스템 이름을 보이지 않음)
+    const tmod = TEST_ACCOUNTS.find((a) => a.id === 'tmod')!;
+    await accountAuth.login(tmod);
+    await page.goto(`/import-excel?system=${SCM.code}&area=${erpArea}`);
+    await expect(page).toHaveURL((u) => u.pathname === '/error' && u.searchParams.get('code') === '403', { timeout: 30_000 });
+    await expect(page.locator('body')).toContainText('403 · 권한 없음');
+    await expect(page.locator('h1')).toHaveText('이 화면을 볼 권한이 없습니다');
+    await expect(page.locator('body')).not.toContainText(SCM.name);
   });
 });

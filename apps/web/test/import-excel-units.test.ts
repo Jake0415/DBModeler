@@ -21,6 +21,7 @@ import {
   navOf,
   sortIssues,
   stateBadges,
+  stdEstView,
   summaryCards,
   tableCheck,
   uploadFailText,
@@ -225,5 +226,19 @@ describe('fkCandLeft — 관계 없는 FK 후보 컬럼 수(목업 import-excel 
   });
   it('[BH-import-excel-073] 참조 열이 없으면 0', () => {
     expect(fkCandLeft(planOf())).toBe(0);
+  });
+});
+
+describe('[BH-import-excel-090] 사전 기준 표준 예상 띠(목업 import-excel.html 486 ~ 493 drawStd)', () => {
+  const est = { cols: 3, term: 1, comb: 1, unreg: 1, unregWords: ['빙글'], pend: 0 };
+  it('막는 오류로 멈춘 계획은 ‘막힘(가져올 컬럼 0개)’, 값이 없거나 가져올 컬럼이 0이면 띠 없음', () => {
+    expect(stdEstView(est, true)).toEqual({ kind: 'stop' });
+    expect(stdEstView(undefined, false)).toBeNull();
+    expect(stdEstView({ ...est, cols: 0 }, false)).toBeNull();
+  });
+  it('표준률 = 사전 용어 수 / 가져올 컬럼(반올림) · 50% 미만이면 경고 · 미등록 단어는 앞 5개 + 넘으면 ‘ …’', () => {
+    expect(stdEstView(est, false)).toEqual({ kind: 'est', rate: 33, low: true, cols: 3, term: 1, comb: 1, unreg: 1, words: '빙글', more: false, pend: 0 });
+    const many = stdEstView({ cols: 4, term: 2, comb: 0, unreg: 7, unregWords: ['가', '나', '다', '라', '마'], pend: 2 }, false);
+    expect(many).toMatchObject({ rate: 50, low: false, words: '가, 나, 다, 라, 마', more: true, pend: 2 });
   });
 });

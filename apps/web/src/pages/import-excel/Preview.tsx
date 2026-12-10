@@ -4,7 +4,9 @@
  */
 import { Fragment, useState, type KeyboardEvent } from 'react';
 import type { ImportChoices, ImportIssue, ModelImport, ModelImportPlan, PlanRelation, PlanTable } from '@neodb/api-client';
-import { countsOf, isStop, issueBadge, sortIssues, stateBadges, summaryCards, summaryLine, tableCheck } from './importRules';
+import { LOW_STD, countsOf, isStop, stdEstView, issueBadge, sortIssues, stateBadges, summaryCards, summaryLine, tableCheck } from './importRules';
+import { Link } from 'react-router';
+import { Icon } from '../../shell/icons';
 
 export type Tab = 'iss' | 'tbl' | 'rel' | 'plan';
 export interface Pre {
@@ -127,6 +129,7 @@ export function Preview(props: {
         ) : null}
         <div className="caption xi-line">{summaryLine(gate, c)}</div>
       </div>
+      <StdEst pre={pre} stop={stop} />
       <W8 pre={pre} busy={props.busy} onSkip={(v) => choose({ skipBlocked: v }, '#xi-skipbad')} />
       <Revive pre={pre} busy={props.busy} onPick={(phys, v, sel) => choose({ revive: { ...choices.revive, [phys]: v } }, sel)} />
       <Exist pre={pre} onRecheck={props.onRecheck} busy={props.busy} />
@@ -192,6 +195,41 @@ export function Preview(props: {
         <div id="xi-plan">{plan.target === 'existing_area' ? <PlanTab pre={pre} targetName={props.targetName} /> : null}</div>
       </div>
     </>
+  );
+}
+
+/** B-1 사전 기준 표준 예상(BH-import-excel-090 — 목업 import-excel.html 99 #xi-std · 486 ~ 493 drawStd). 값은 서버 계획 summary.stdEst 그대로 */
+function StdEst({ pre, stop }: { pre: Pre; stop: boolean }) {
+  const v = stdEstView(pre.plan.plan.summary.stdEst, stop);
+  if (!v) return <div className="banner u-mt-12" id="xi-std" hidden />;
+  if (v.kind === 'stop')
+    return (
+      <div className="banner u-mt-12" id="xi-std">
+        <Icon name="info" size={16} />
+        <div className="grow">
+          사전 기준 표준 예상 — <b>막힘(가져올 컬럼 0개)</b>. 막는 오류를 고친 뒤 다시 올리면 계산합니다
+        </div>
+      </div>
+    );
+  return (
+    <div className={`banner u-mt-12${v.low ? ' warning' : ''}`} id="xi-std">
+      <Icon name={v.low ? 'warn' : 'info'} size={16} />
+      <div className="grow">
+        사전 기준 <b>표준 예상 {v.rate}%</b>(가져올 컬럼 {v.cols}개 중 {v.term}개가 사전 용어) · <b>사전에 없는 용어(단어는 있음) {v.comb}개</b> · <b>미등록 단어 {v.unreg}개</b>
+        {v.unreg ? `(${v.words}${v.more ? ' …' : ''})` : ''} — 가져온 뒤 표준 맞추기 → 용어 자동분석
+        {v.pend ? <div className="caption u-mt-4">결재 중인 단어 · 용어 추가 신청 {v.pend}건 — 승인 뒤 표준이 늘어납니다</div> : null}
+        {v.low ? (
+          <div className="u-mt-4">
+            예상 표준률이 {LOW_STD}% 미만입니다 — <b>사전을 먼저 채우면 표준 맞추기에서 더 많이 해결됩니다.</b>
+          </div>
+        ) : null}
+      </div>
+      {v.low ? (
+        <Link className="btn sm" to="/excel-import">
+          사전 엑셀 일괄
+        </Link>
+      ) : null}
+    </div>
   );
 }
 
