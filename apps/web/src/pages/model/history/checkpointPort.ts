@@ -61,7 +61,8 @@ export interface RestoreReq {
   origin?: unknown;
 }
 /** n = 바뀐 항목 수 · why = 창에 남길 문구 · again = 그사이 저장본이 바뀜(다시 읽어 비교해 보여 주고 멈춤 — BH-model-521) · plan = 409 RESTORE_PLAN_CHANGED */
-export type RestoreResult = { ok: true; n: number } | { ok: false; why: string; again?: boolean; plan?: boolean };
+/** quiet = 행위자 거절 — 셸이 안내하므로 화면은 why를 보이지 않는다(TP3003-02) */
+export type RestoreResult = { ok: true; n: number } | { ok: false; why: string; again?: boolean; plan?: boolean; quiet?: true };
 
 /** 반영 순번을 아직 모를 때(첫 seq 알림 전 · 새 provider) 되돌리기를 흐리게 하는 이유 — 목업에 맞는 문구가 없어 정함(F-624) */
 export const RESTORE_SYNCING = '동기화 중이라 되돌릴 수 없습니다';

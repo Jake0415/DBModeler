@@ -89,13 +89,15 @@ export function useIamFailure() {
 }
 
 /** 목록 실패의 글 — session이면 로그인으로(표지 이동), stale이면 한 번 나(me)를 다시 읽는다(그리는 동안이 아니라 효과에서) */
-export function useListFailure(error: IamQueryError | null): IamFailure | null {
+export function useListFailure(error: IamQueryError | null): Exclude<IamFailure, { kind: 'actor' }> | null {
   const qc = useQueryClient();
   // 실패 한 번에 한 번만 이동 — 주소가 바뀌어 이동 함수가 새로 만들어져도 다시 부르지 않게 최신 것을 ref로
   const exitNow = useSessionExit();
   const exit = useRef(exitNow);
   exit.current = exitNow;
-  const f = error ? iamFailure(error, 'load') : null;
+  const raw = error ? iamFailure(error, 'load') : null;
+  // 목록 조회(GET)는 행위자 확인 대상이 아니라 행위자 거절이 오지 않는다 — 와도 화면 안내는 셸 몫(TP3003-02)
+  const f = raw?.kind === 'actor' ? null : raw;
   const kind = f?.kind;
   useEffect(() => {
     if (kind === 'session' && error) exit.current(error);

@@ -8,6 +8,7 @@ import { DDL_ENDED_STEP_NAME, type ApiError, type DdlBasisKind } from '@neodb/do
 import { canUser } from '@neodb/rules';
 import { meToActor, rulesCtxFor } from '../../session/access';
 import { failureSentence } from '../../session/failure';
+import { actorRefused } from '../../session/actor';
 import { snapshotDenied, staleOf, stateConflictOf, type BasisQuery, type DdlBasis, type GateB, type GateBFinding } from './outputsPort';
 
 export interface DdlSearch {
@@ -203,7 +204,9 @@ const KIND_NOW: Record<string, string> = { confirmed: '확정됨', ended: '반�
  * 내려받기 실패(BH-ddl-039) — 상태 · 권한이 바뀐 것이면 지금 상태로 다시 읽는다(reload). 그 밖(네트워크 · 서버 오류 · 입력)은 그대로 두고 알린다.
  * 지금 상태(702 실제 detail)를 괄호로 붙인다 — 409 CONFLICT_STATE { reason: work · ended, step? } · 409 CONFLICT_STALE_REVISION { kind, snapshotHash }(kind가 본 것과 다를 때).
  */
-export function downloadFailOf(status: number, e: Pick<ApiError, 'code' | 'message' | 'detail'>, b: DdlBasis): { text: string; reload: boolean } {
+export function downloadFailOf(status: number, e: Pick<ApiError, 'code' | 'message' | 'detail'>, b: DdlBasis): { text: string; reload: boolean; quiet?: true } {
+  // 행위자 거절은 상태 충돌(409)이 아니다 — 셸이 다시 확인 · 안내, 화면은 보이지 않는다(TP3003-02)
+  if (actorRefused({ status, error: e })) return { text: '', reload: false, quiet: true };
   const st = stateConflictOf(e);
   const sr = staleOf(e);
   if (st || sr) {

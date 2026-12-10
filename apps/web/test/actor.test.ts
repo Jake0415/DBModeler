@@ -236,5 +236,62 @@ describe('③ 화면 흐름 — 셸(ActorMismatchWatch)', () => {
     expect(meCalls(actors.slice(post + 1))).toBeGreaterThanOrEqual(1);
     expect(location()).toBe('/mypage');
     expect(actors.filter(([k]) => k === 'POST /auth/password')).toHaveLength(1);
+    // 안내는 셸 한 번만 — 화면 자체 실패 문구(서버 문구 · ‘바꾸지 않았습니다’)를 함께 내지 않는다(TP3003-02)
+    expect(screen.queryByText(/이 화면을 연 뒤 로그인한 계정이 바뀌었습니다/)).toBeNull();
+    expect(screen.getAllByText(ACTOR_SAME_TEXT)).toHaveLength(1);
+  });
+});
+
+describe('④ 로그인 화면 임시 비밀번호 변경의 행위자 거절(TP3003-01 — 셸 밖이라 화면이 직접 처리)', () => {
+  /** 임시 비밀번호로 로그인 → 변경 단계에서 바꾸기 — 변경 응답은 f.password 차례 */
+  async function changeOnLogin(f: FakeAuth) {
+    renderApp('/login', f.responder, undefined, undefined, { appApi: true });
+    await screen.findByRole('heading', { name: '로그인' });
+    const type = (label: string, v: string) => fireEvent.change(screen.getByLabelText(label), { target: { value: v } });
+    type('ID', 'tdatmp');
+    type('비밀번호', 'Login!pw1x');
+    fireEvent.click(screen.getByRole('button', { name: '로그인' }));
+    await waitFor(() => expect(document.querySelector<HTMLFormElement>('#lg-change')!.hidden).toBe(false));
+    expect(currentActor()).toBe('tdatmp');
+    type('새 비밀번호', 'Fresh!pw2y');
+    type('새 비밀번호 확인', 'Fresh!pw2y');
+    fireEvent.click(screen.getByRole('button', { name: '비밀번호 바꾸고 계속' }));
+  }
+  const location = () => screen.getByTestId('location').textContent;
+  const loginWithTemp = () => {
+    const f = fakeAuth(null);
+    f.login.push({ status: 200, body: { ok: true, pwChangeRequired: true }, me: { ...meOf('tdatmp'), pwChangeRequired: true } });
+    return f;
+  };
+
+  it('[TP3003-01] 409 → /auth/me가 다른 계정이면 보관한 비밀번호 · 로그인 계정을 버리고 첫 화면 · 바뀐 계정 안내', async () => {
+    const f = loginWithTemp();
+    f.password.push({ status: 409, body: MISMATCH, me: meOf('tda') });
+    await changeOnLogin(f);
+    await waitFor(() => expect(location()).toBe('/'));
+    expect(await screen.findByText(actorChangedText(meOf('tda')))).toBeTruthy();
+    expect(currentActor()).toBe('tda');
+    expect(f.sent.filter((s) => s.url.endsWith('/auth/password'))).toHaveLength(1);
+    expect(f.sent.some((s) => s.url.endsWith('/auth/me'))).toBe(true);
+  });
+
+  it('[TP3003-01] 409 → /auth/me가 같은 계정이면 변경 단계에 남아 오류 안내(서버 문구 · 업무 해석 없음)', async () => {
+    const f = loginWithTemp();
+    f.password.push({ status: 409, body: { ...MISMATCH, detail: { reason: 'missing' } } });
+    await changeOnLogin(f);
+    expect(await screen.findByText(ACTOR_SAME_TEXT)).toBeTruthy();
+    expect(location()).toBe('/login');
+    expect(document.querySelector<HTMLFormElement>('#lg-change')!.hidden).toBe(false);
+    expect(screen.queryByText(/이 화면을 연 뒤 로그인한 계정이 바뀌었습니다/)).toBeNull();
+    expect(currentActor()).toBe('tdatmp');
+  });
+
+  it('[TP3003-01] 409 → /auth/me 확인 실패(세션 없음)면 로그인 단계로 돌아가고 로그인 계정을 버린다', async () => {
+    const f = loginWithTemp();
+    f.password.push({ status: 409, body: MISMATCH, me: null });
+    await changeOnLogin(f);
+    await waitFor(() => expect(document.querySelector<HTMLFormElement>('#lg-change')!.hidden).toBe(true));
+    expect(currentActor()).toBeNull();
+    expect(location()).toBe('/login');
   });
 });

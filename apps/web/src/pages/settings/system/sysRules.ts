@@ -8,6 +8,7 @@ import { NAMING_FIELDS } from '@neodb/domain';
 import { knownText } from '../../system/areaRules';
 import { isPwChangeOnly, type Failed } from '../../../session/authError';
 import { failureSentence } from '../../../session/failure';
+import { actorRefused } from '../../../session/actor';
 
 /* ---------- 문구 ---------- */
 export const T = {
@@ -136,7 +137,8 @@ export function sysSavedToast(sent: { finalModel?: boolean }): string {
 }
 
 export type SysAction = 'reg' | 'info' | 'save';
-export type SysFailure = { kind: 'session' } | { kind: 'field'; field: RegField; text: string } | { kind: 'toast'; text: string };
+/** actor = 행위자 거절(409 SESSION_ACTOR_MISMATCH) — 셸이 다시 확인 · 안내, 화면은 보이지 않는다(TP3003-02) */
+export type SysFailure = { kind: 'session' } | { kind: 'actor' } | { kind: 'field'; field: RegField; text: string } | { kind: 'toast'; text: string };
 const HEAD: Record<SysAction, string> = { reg: '등록하지 않았습니다', info: '저장하지 않았습니다', save: '저장하지 않았습니다' };
 const FIELD_TEXT: Readonly<Record<string, string>> = { name: T.nameReq, schema: T.schemaReq, code: T.codeFmt };
 
@@ -144,6 +146,7 @@ export function sysFailure(r: Failed | undefined, action: SysAction): SysFailure
   if (!r) return { kind: 'toast', text: failureSentence(HEAD[action]) };
   const { status, error: e } = r;
   if (status === 401 || isPwChangeOnly(status, e)) return { kind: 'session' };
+  if (actorRefused(r)) return { kind: 'actor' };
   if (e.code === 'FORBIDDEN_STALE_PERMISSION') return { kind: 'toast', text: formatMessage('error.permission.changed') };
   if (status === 403) return { kind: 'toast', text: ADMIN_ONLY };
   if (e.code === 'CONFLICT_DUPLICATE') return action === 'reg' ? { kind: 'field', field: 'code', text: T.regRace } : { kind: 'toast', text: T.infoRace };

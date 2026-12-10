@@ -26,7 +26,7 @@ import { STATE_CHANGED, changeFailure, loginFailure } from '../session/authError
 import { AUTH_DEFAULTS, pwProblems, pwRuleText } from '../session/pwRules';
 import { returnName, safeReturnTo } from '../session/returnTo';
 import { TransientSecret } from '../session/transientSecret';
-import { setLoginActor } from '../session/actor';
+import { ACTOR_SAME_TEXT, actorChangedText, actorRefused, setLoginActor } from '../session/actor';
 import { useDocTitle } from './useDocTitle';
 import { ORG_NAME, versionLine } from '../lib/buildInfo';
 
@@ -179,6 +179,30 @@ export function LoginPage() {
     setErr({ text });
   };
 
+  /**
+   * 변경 요청이 행위자 거절(409 SESSION_ACTOR_MISMATCH)을 받음 — /auth/me로 지금 세션의 계정을 다시 확인한다(D-077 뼈대 3 · D-056).
+   * - 다른 계정: 보관한 지금 비밀번호 · 로그인 계정(setLoginActor)을 버리고, 이전 세션 캐시를 비운 뒤 새 세션의 첫 화면으로 · 바뀐 계정 안내
+   * - 같은 계정(헤더 빠짐 등): 변경 단계에 남아 오류 안내 — 보낸 요청은 다시 보내지 않는다
+   * - 확인 실패(세션 없음 · 통신): 로그인 단계로(상태가 바뀜 안내)
+   */
+  const onActorRefused = async () => {
+    const out = await send((signal) => api.call('authGetMe', { signal }));
+    if (out.left || !alive.current) return;
+    const m = out.r;
+    if (m?.ok && m.data.id !== who) {
+      secret.clear();
+      setLoginActor(null);
+      qc.clear();
+      clearTree();
+      qc.setQueryData(ME_QUERY_KEY, m.data);
+      // 새 세션의 첫 화면으로 — 돌아갈 주소(from)는 앞 계정의 것이라 쓰지 않는다
+      void nav('/', { replace: true, state: flashState(actorChangedText(m.data), 'danger') });
+      return;
+    }
+    if (m?.ok) return showCerr({ text: ACTOR_SAME_TEXT, field: 'n1' });
+    backToLogin(STATE_CHANGED);
+  };
+
   const onChange = async (e: FormEvent) => {
     e.preventDefault();
     if (busyRef.current) return;
@@ -211,6 +235,8 @@ export function LoginPage() {
       go(flashState('비밀번호를 바꿨습니다', 'success'));
       return;
     }
+    // 행위자 거절 — 업무 실패로 해석하기 전에 거른다. 로그인 화면은 셸 밖이라 거절 감시(ActorMismatchWatch)가 없어 여기서 다시 확인한다(TP3003-01)
+    if (actorRefused(r)) return onActorRefused();
     const o = changeFailure(r);
     if (o.stage === 'login') return backToLogin(o.text);
     showCerr({ text: o.text, field: o.field });

@@ -7,6 +7,7 @@ import type { ModelVersion, WorkState } from '@neodb/api-client';
 import { formatMessage, type ApiError, type WorkSetDenyReason, type WorkSt } from '@neodb/domain';
 import { canSetWork, workLabel, workStateOf, type WorkTone } from '@neodb/rules';
 import type { EditAccess } from './modelRules';
+import { actorRefused } from '../../session/actor';
 
 /** 배지 색(목업 cls) — 기존 배지 클래스만 */
 export const TONE_CLS: Readonly<Record<WorkTone, string>> = { info: 'b-info', success: 'b-success', violet: 'b-violet', warning: 'b-warning', none: '' };
@@ -127,13 +128,16 @@ export async function syncAfterAck(o: { inflight: Promise<void> | null; start: (
   await o.start();
 }
 
-export type WorkFailure = { kind: 'stale'; work: WorkState | null; text: string } | { kind: 'locked'; text: string } | { kind: 'toast'; text: string };
+/** actor = 행위자 거절(409 SESSION_ACTOR_MISMATCH) — 셸이 다시 확인 · 안내, 화면은 보이지 않는다(TP3003-02) */
+export type WorkFailure = { kind: 'stale'; work: WorkState | null; text: string } | { kind: 'locked'; text: string } | { kind: 'toast'; text: string } | { kind: 'actor' };
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** 409 CONFLICT_STALE_REVISION = 다른 곳에서 바뀜(detail.work로 화면 값), 409 LOCK_HELD · CONFLICT_STATE = 버전 상태를 다시 읽음, 그 밖 = 실패 알림 */
 export function workFailure(r: { status: number; error: ApiError }): WorkFailure {
   const e = r.error;
+  // 업무 409(다른 곳에서 바뀜 · 잠김)보다 앞에서
+  if (actorRefused(r)) return { kind: 'actor' };
   if (r.status === 409 && e.code === 'CONFLICT_STALE_REVISION') {
     const w = isRec(e.detail) && isRec(e.detail.work) ? (e.detail.work as unknown as WorkState) : null;
     return { kind: 'stale', work: w, text: WORK_STALE };

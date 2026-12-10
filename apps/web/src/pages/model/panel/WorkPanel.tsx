@@ -160,7 +160,7 @@ export function WorkPanel(p: WorkPanelProps) {
         await openCp(cmp.cp, note, { sigs: cmp.h.sigs, keys: sel.keys, lone: sel.lone });
         return null;
       }
-      if (keys === 'all') p.toast(r.why, 'danger');
+      if (keys === 'all' && !r.quiet) p.toast(r.why, 'danger');
       return r.why;
     }
     const label = cmp.cp.label;

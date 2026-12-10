@@ -18,7 +18,8 @@ import { flashState, useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
 import { AreaCrumbs, AreaFail, AreaNav, NEED_VIEW, useAreaSystem } from '../ddl/AreaHead';
 import { josa } from '../system/areaRules';
-import { confirmRow, docIdsOf, excludedOf, livePicks, markGone, newFlowState, rebase, runApply, seedReview, type FlowState } from './flow';
+import { confirmRow, docIdsOf, dropStaleKeys, excludedOf, livePicks, markGone, newFlowState, rebase, runApply, seedReview, type FlowState } from './flow';
+import { actorRefused } from '../../session/actor';
 import { checkpointPort } from '../model/history/checkpointPort';
 import { UNDO_LABEL, undoStdApply } from './undo';
 import { pinExWhy, pinGate, pinPicks, pinRows, type Pin, type PinInput, type PinNow } from './pin';
@@ -485,6 +486,8 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
       void nav(red.to, red.state ? { state: red.state } : {});
       return;
     }
+    // 행위자 거절 — 잠김 · 확정본(업무 409)으로 해석하지 않는다. 셸이 다시 확인 · 안내(TP3003-02)
+    if (actorRefused({ status, error: e })) return;
     const sf = stateFailure(status, e);
     if (sf) {
       setPreview(null);
@@ -709,6 +712,8 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
       return;
     }
     const st = flowRef.current;
+    // 계정 정체가 바뀌었으면 앞 계정의 멱등 키 · 결과 모름 본문을 다시 보내지 않는다(TP3003-03)
+    dropStaleKeys(st);
     // 창을 연 미리보기의 고정 사본과 대조 — 다르면 보내지 않고 창을 닫고 다시 고르기. ‘예외로 유지’ 공통 사유(ap-exwhy)는 이 창에서 받는 입력이라 아직 보지 않는다
     // TP2504-04 예외(TP2504r-01): 결과 불명 시도가 남아 있으면 행 대조보다 먼저 보관한 본문 · 키 그대로 재전송한다(runApply의 pending 분기 — 대조하지 않음)
     if (!st.pending && stopped(set, set.pin, st, true)) return;
@@ -751,7 +756,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
         if (cpId && cps && seqTo !== null) {
           const undo = {
             label: UNDO_LABEL,
-            fn: () => void undoStdApply(cps, { area: areaId, ver, checkpointId: cpId, baseSeq: seqTo, me: me.id }).then((u) => toast(u.text, u.ok ? 'success' : u.type)),
+            fn: () => void undoStdApply(cps, { area: areaId, ver, checkpointId: cpId, baseSeq: seqTo, me: me.id }).then((u) => u.text && toast(u.text, u.ok ? 'success' : u.type)), // 글 없음 = 행위자 거절(셸이 안내)
           };
           void nav(backUrl, { state: { stdApplied: { area: areaId, todo: c.todo, have: c.okapply, unreg: c.unreg, rule: c.rule, req: c.req } } });
           toast(text, out.kept ? 'info' : 'success', more ? [undo, { label: more.label, fn: () => toast(more.text, 'info', undefined, { sticky: true }) }] : [undo]);

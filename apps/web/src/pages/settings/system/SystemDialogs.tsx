@@ -70,6 +70,7 @@ export function SystemRegDialog({ systems, onClose, onDone, onSession }: { syste
     }
     const x: SysFailure = sysFailure(r, 'reg');
     if (x.kind === 'session') return onSession(r);
+    if (x.kind === 'actor') return; // 행위자 거절 — 셸이 안내(TP3003-02)
     if (x.kind === 'field') show([[x.field, x.text]]);
     else toast(x.text, 'danger');
   };
@@ -180,6 +181,7 @@ export function SystemInfoDialog({ system, systems, onClose, onSaved, onSession 
     }
     const x = sysFailure(r, 'info');
     if (x.kind === 'session') return onSession(r);
+    if (x.kind === 'actor') return; // 행위자 거절 — 셸이 안내(TP3003-02)
     if (x.kind === 'field') show([[x.field as RegField, x.text]]);
     else {
       // 다른 탭이 같은 이름을 먼저 씀 — 목업처럼 창을 닫고 알린다(다시 열어 확인)

@@ -7,6 +7,7 @@ import { permOf } from '@neodb/rules';
 import { APPR_REASON_MAX, APPR_REASON_MIN, DICT_KIND_NAME, type ApiError } from '@neodb/domain';
 import type { ApprovalCreate, DictRequestItem } from '@neodb/api-client';
 import { failureText } from '../../../session/failure';
+import { actorRefused } from '../../../session/actor';
 import { orderRows, type Basket, type BasketRow } from './basket';
 import { afterOf } from './values';
 
@@ -92,6 +93,8 @@ export interface SubmitFailure {
   field?: string;
   retry: boolean;
   auth?: boolean;
+  /** 행위자 거절(409 SESSION_ACTOR_MISMATCH) — 셸이 다시 확인 · 안내, 화면은 보이지 않는다(TP3003-02) */
+  quiet?: true;
 }
 
 export const MARK_DUP = '다른 신청이 진행 중';
@@ -118,6 +121,8 @@ export function submitFailure(status: number, e: ApiError, rows: readonly Basket
   const marksOf = (keys: string[], m: string) => Object.fromEntries(keys.filter((k) => rows.some((r) => r.key === k)).map((k) => [k, m]));
   if (status === 0 || status >= 500) return { text: failureText('신청', e), marks: {}, retry: true };
   if (status === 401) return { text: '', marks: {}, retry: false, auth: true };
+  // 업무 409(중복 · 낡은 리비전 · 상태)보다 앞에서
+  if (actorRefused({ status, error: e })) return { text: '', marks: {}, retry: false, quiet: true };
   if (status === 403) return { text: requestDenyText(), marks: {}, retry: false };
   if (status === 409 && e.code === 'CONFLICT_DUPLICATE') {
     const keys = detailItems(e);

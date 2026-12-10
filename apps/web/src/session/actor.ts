@@ -45,6 +45,15 @@ export function onActorMismatch(f: () => void): () => void {
   };
 }
 
+/**
+ * 받은 실패가 행위자 거절(409 SESSION_ACTOR_MISMATCH)인가 — 화면의 실패 해석이 **업무 409(상태 충돌 · 중복 등)보다 앞에서** 거르는 공용 판별(TP3003-02).
+ * 거절 안내 · 계정 바뀜 처리는 셸(ActorMismatchWatch)이 한 번만 한다 — 화면은 자기 안내를 내지 않는다(셸 밖인 로그인 화면만 직접 처리).
+ * 서버가 처리하지 않은 요청이라 멱등 키는 확정(버림)으로 다룬다 — 같은 키를 다시 보내지 않는다.
+ */
+export function actorRefused(r: { status?: number; error?: { code?: unknown } | null } | null | undefined): boolean {
+  return !!r && r.status === 409 && r.error?.code === ACTOR_MISMATCH_CODE;
+}
+
 /** 응답이 행위자 거절(409 SESSION_ACTOR_MISMATCH)인가 — 본문은 복사본으로 읽는다(원래 응답 본문은 그대로) */
 async function isActorMismatch(res: Response): Promise<boolean> {
   if (res.status !== 409) return false;

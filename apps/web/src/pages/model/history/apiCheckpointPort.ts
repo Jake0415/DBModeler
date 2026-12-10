@@ -11,6 +11,7 @@ import type { ApiClient, ClientError, CheckpointStats, ModelCheckpointDetail } f
 import { ERRORS, MESSAGES, formatMessage, placeholdersOf, type MessageKey } from '@neodb/domain';
 import { SCHEMA_VER, fromSnapshot, isSupportedSchemaVer, toSnapshot, type Snapshot } from '@neodb/model-doc';
 import { idemKeyFor, idemOutcome, idemSettle, type IdemState } from '../../../lib/idempotency';
+import { actorRefused } from '../../../session/actor';
 import { CHECKPOINT_KIND_LABEL, CheckpointError, NOTHING_RESTORED, type Checkpoint, type CheckpointMeta, type CheckpointPort, type CheckpointUser, type RestoreResult } from './checkpointPort';
 
 /** 목록 한 페이지 크기 · 최대 페이지(자동 시점은 하루 하나 + 일괄 직전 — 넘으면 앞쪽만) */
@@ -44,7 +45,9 @@ export function readErrorText(status: number, e: ClientError): string {
 }
 
 /** 되돌리기 실패 → 창에 남길 문구 · 다시 비교 여부 */
-export function restoreErrorOf(status: number, e: ClientError): { why: string; again?: boolean; plan?: boolean } {
+export function restoreErrorOf(status: number, e: ClientError): { why: string; again?: boolean; plan?: boolean; quiet?: true } {
+  // 행위자 거절은 셸이 한 번 안내한다 — 업무 409(결재 중 · 확정본)로 해석하지 않는다(TP3003-02)
+  if (actorRefused({ status, error: e })) return { why: '', quiet: true };
   if (status === 404) return { why: CP_MSG.notFound };
   if (status === 409) {
     if (e.code === 'RESTORE_PLAN_CHANGED') return { why: formatMessage('error.restore.planChanged'), again: true, plan: true };
@@ -154,7 +157,9 @@ export function apiCheckpointPort(api: ApiClient): CheckpointPort {
       const r = await api.call('modelCheckpointRestore', { path: { areaId: req.area, ver: req.ver, cpId: req.cp.id }, body, headers: { 'Idempotency-Key': k.key } });
       // 앞 요청이 아직 처리 중(409 CONFLICT_DUPLICATE · idempotency_in_progress)이면 결과가 확정되지 않았다 — 키를 유지해 같은 본문은 같은 키로 다시 보낸다(TP2406r2-05).
       // 같은 키 · 다른 본문(idempotency_key_reused)과 그 밖의 확정 응답만 키를 버린다
-      idem = inProgress(r) ? idem : idemSettle(idem, idemOutcome(r));
+      // 그사이 계정 정체가 바뀌어 다른 키가 들어섰으면(TP3003-03) 늦게 온 이 응답은 그 키를 지우지도, 앞 계정의 키를 되살리지도 않는다 —
+      // 키는 계정 정체 epoch에 묶여 있어 다음 요청이 새 키를 받는다(lib/idempotency idemKeyFor)
+      if (idem === k.state) idem = inProgress(r) ? idem : idemSettle(idem, idemOutcome(r));
       if (r.ok) return r.data.applied > 0 ? { ok: true, n: r.data.applied } : { ok: false, why: NOTHING_RESTORED };
       return { ok: false, ...restoreErrorOf(r.status, r.error) };
     },

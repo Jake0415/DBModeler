@@ -10,6 +10,7 @@ import type { ApiError, ApprovalDetail, ApprovalHistoryEntry, ApprovalLineStep, 
 import { APPR_REASON_MAX, APPR_REASON_MIN, ROLE_NAME, formatMessage } from '@neodb/domain';
 import { canNow } from '../../session/access';
 import { isPwChangeOnly } from '../../session/authError';
+import { actorRefused } from '../../session/actor';
 import { failureSentence } from '../../session/failure';
 
 /* ---------- 이름 ---------- */
@@ -389,13 +390,16 @@ export function newBanner(o: { id: string; dup: boolean; doc: ApprovalDetail | n
 
 /* ---------- 실행 실패(목업 act() 867 ~ 880줄) ---------- */
 export type ActKind = 'approve' | 'reject' | 'rejectItems' | 'withdraw';
-export type ActFailure = { kind: 'session' } | { kind: 'toast'; text: string; refetch: boolean };
+/** actor = 행위자 거절(409 SESSION_ACTOR_MISMATCH) — 셸이 계정을 다시 확인하고 안내한다. 화면은 아무것도 보이지 않는다(TP3003-02) */
+export type ActFailure = { kind: 'session' } | { kind: 'actor' } | { kind: 'toast'; text: string; refetch: boolean };
 const ACT_HEAD: Readonly<Record<ActKind, string>> = { approve: '승인하지 않았습니다', reject: '반려하지 않았습니다', rejectItems: '항목을 반려하지 않았습니다', withdraw: '회수하지 않았습니다' };
 /** 실패 → 문구. nowStep = 실패 뒤 다시 받은 상세의 단계(없으면 null = 없거나 볼 수 없음) */
 export function transitionFailure(r: { status: number; error: ApiError } | undefined, c: { kind: ActKind; self?: boolean; doc: ApprovalDetail; me: Me; nowStep: ApprovalStep | null }): ActFailure {
   if (!r) return { kind: 'toast', text: failureSentence(ACT_HEAD[c.kind]), refetch: false };
   const { status, error: e } = r;
   if (status === 401 || isPwChangeOnly(status, e)) return { kind: 'session' };
+  // 업무 409(문서 상태가 바뀜 · 재검사 실패)보다 앞에서 — 행위자 거절은 상태 충돌이 아니다
+  if (actorRefused(r)) return { kind: 'actor' };
   const stale = `${c.doc.id}의 상태가 바뀌어 처리하지 않았습니다(지금 ${c.nowStep ? STEP_NAME[c.nowStep] : '없음'}). 최신 상태를 다시 확인하세요`;
   if (status === 404) return { kind: 'toast', text: stale, refetch: true };
   if (status === 409) {

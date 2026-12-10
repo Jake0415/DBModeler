@@ -12,6 +12,8 @@ import { useApi, useMeData, useToday } from '../../context';
 import { idemOutcome, newIdemKey } from '../../lib/idempotency';
 import { authRedirect } from '../../session/authRedirect';
 import { isPwChangeOnly } from '../../session/authError';
+import { actorRefused } from '../../session/actor';
+import { identityEpochNow } from '../../session/sessionIdentity';
 import { failureSentence } from '../../session/failure';
 import { safeReturnTo } from '../../session/returnTo';
 import { useToast } from '../../shell/Toast';
@@ -74,7 +76,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const [busy, setBusy] = useState(false);
   const [ask, setAsk] = useState<{ piiCount: number | null } | null>(null);
   /** 결과가 불명확했던 만들기 요청 — 본문(사유 포함)과 키를 함께 보관해 다시 누르면 그대로 보낸다(F-318 · R1-04) */
-  const [unclear, setUnclear] = useState<{ body: ExportBody; key: string } | null>(null);
+  const [unclear, setUnclear] = useState<{ body: ExportBody; key: string; epoch: number } | null>(null);
   useDocTitle('산출물');
   // 확인된 사본은 한 번 고른다 · 선택된 사본이 지금 확인된 사본이 아니면(주소가 바뀜 · 아직 확인 전) 확정본으로
   useEffect(() => {
@@ -182,12 +184,15 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     // 사유 없이 다시 누른 경우: 같은 기준의 불명확했던 요청이 있으면 그 본문(사유 포함) · 그 키 그대로
     const fresh: ExportBody = { kind: 'table_def', ...basisQ, ...(reason ? { reason } : {}) };
     const same = (a: ExportBody, b: ExportBody) => JSON.stringify({ ...a, reason: undefined }) === JSON.stringify({ ...b, reason: undefined });
-    const body = reason === undefined && unclear && same(unclear.body, fresh) ? unclear.body : fresh;
-    const k = { key: unclear && JSON.stringify(unclear.body) === JSON.stringify(body) ? unclear.key : newIdemKey() };
+    // 결과 모름 요청은 그 계정 정체에서만 이어받는다 — 정체가 바뀌었으면(D-056 epoch) 본문 · 키를 버린다(TP3003-03)
+    const held = unclear && unclear.epoch === identityEpochNow() ? unclear : null;
+    const body = reason === undefined && held && same(held.body, fresh) ? held.body : fresh;
+    const k = { key: held && JSON.stringify(held.body) === JSON.stringify(body) ? held.key : newIdemKey(), epoch: identityEpochNow() };
     setBusy(true);
     try {
       const r = await createExport(api, areaId, body, k.key);
-      setUnclear(idemOutcome(r) === 'unclear' ? { body, key: k.key } : null);
+      // 기다리는 사이 정체가 바뀌었으면 앞 계정의 키를 남기지 않는다
+      setUnclear(idemOutcome(r) === 'unclear' && k.epoch === identityEpochNow() ? { body, key: k.key, epoch: k.epoch } : null);
       if (r.ok) {
         setMaking({ id: r.data.id, label: verLabel });
         return;
@@ -201,6 +206,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
         setAsk({ piiCount: piiCountOf(r.error) });
         return;
       }
+      if (actorRefused(r)) return; // 행위자 거절 — 상태 충돌(409) 아님 · 셸이 안내(TP3003-02)
       const known = r.status > 0 && r.status < 500;
       toast(r.status === 409 || r.status === 403 ? r.error.message : failureSentence('산출물을 만들지 않았습니다', known ? r.error : undefined), 'danger');
       if (r.status === 409 || r.status === 403) void qc.invalidateQueries({ queryKey: ['outputs'] });
