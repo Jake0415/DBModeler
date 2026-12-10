@@ -283,6 +283,11 @@ export class DocCtl implements VersionGate {
     return this.document.getConnections() as Conn[];
   }
 
+  /** 접속 중인 사람 id(중복 없음) */
+  userIds(): string[] {
+    return [...new Set(this.connections().map((c) => c.context.userId))];
+  }
+
   /** 붙은 모든 연결의 조회 전용 여부를 지금 상태로 — 바뀐 연결에는 state 알림(all = 상태 · 고정이 바뀌어 모든 연결에) */
   sweep(today: string, all = false): void {
     for (const c of this.connections()) {
@@ -917,6 +922,14 @@ export class DocCtl implements VersionGate {
     this.stats.stored += 1;
     this.document.flush(); // 묶음 Y 갱신을 batch · seq 알림보다 먼저(T-P2-406s)
     this.broadcast(notice);
+    this.announceSeq();
+  }
+
+  /** 서버 명령(완전히 지우기 · 물리에 반영 — T-P3-013)이 커밋된 뒤에만 — applyBatch와 같지만 시점 체크포인트 · 묶음 알림이 없다 */
+  applyServer(update: Uint8Array, seq: number): void {
+    Y.applyUpdate(this.document, update, ORIGIN.batch);
+    this.lastSeq = seq;
+    this.stats.stored += 1;
     this.announceSeq();
   }
 

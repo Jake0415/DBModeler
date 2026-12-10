@@ -7,7 +7,8 @@ import { defaultCheckPolicy } from '@neodb/domain';
 import { sql } from 'drizzle-orm';
 import { insertSnapshot } from '../../../../packages/db/test/integration/snapshot-fixture.js';
 import { startCollab, type CollabServer } from '../../src/server.js';
-import { touchWork, type UpdateRow } from '../../src/store.js';
+import type { UpdateRow } from '../../src/store.js';
+import { touchWork } from '../../src/work.js';
 import { TestClient, waitFor } from './client.js';
 import { startWorld, type World } from './setup.js';
 
@@ -29,8 +30,8 @@ interface WorkCols { work_st: string | null; work_rev: string; work_start_at: Da
 const workOf = async (area: string) => (await w.sql<WorkCols>(
   `select work_st, work_rev, work_start_at, work_done_at, work_done_by from model.model_versions where area_id = $1 and ver = 1`, [area]))[0]!;
 /** 작성 상태 감사(대상 = ‘<영역 이름> v<ver>’) — 이 파일은 PUT …/work를 부르지 않으므로 전체 0이어야 한다 */
-const workAudits = async (_area: string) => (await w.sql<{ n: string }>(
-  `select count(*)::text as n from audit.events where act in ('작업 완료 표시', '작업 완료 풀기')`))[0]!.n;
+const workAudits = async (area: string) => (await w.sql<{ n: string }>(
+  `select count(*)::text as n from audit.events where act in ('작업 완료 표시', '작업 완료 풀기') and ($1 = '' and target <> '완료저장 v1' or target = (select name || ' v1' from catalog.areas where id::text = $1))`, [area]))[0]!.n;
 const row = (seq: number, user = 'mod'): UpdateRow => ({ seq, userId: user, batchId: null, update: new Uint8Array([0, 0]), keys: [] });
 
 describe('첫 저장 = 작업 중(T-P2-G6F39)', () => {
@@ -54,13 +55,15 @@ describe('첫 저장 = 작업 중(T-P2-G6F39)', () => {
     expect(await workAudits(area)).toBe('0');
   });
 
-  it('[BH-model-528] 작업 완료 상태에서 저장 → 기록 그대로(done · rev · 완료일 · 완료자 유지)', async () => {
+  it('[F-736][BH-model-528] 작업 완료 상태에서 저장 → 작업 중(rev + 1 · 시작일 유지 · 완료일 · 완료자 비움) + 감사 작업 완료 풀기(목업 model.html 429 ~ 431)', async () => {
     const area = await w.newArea('HR', '완료저장');
     await w.sql(`update model.model_versions set work_st = 'done', work_rev = 3, work_start_at = now() - interval '2 days', work_done_at = now() - interval '1 day', work_done_by = 'mod'
       where area_id = $1 and ver = 1`, [area]);
     const w0 = await workOf(area);
     await app.store.saveBatch(area, 1, [row(1)]);
-    expect(await workOf(area)).toEqual(w0);
+    expect(await workOf(area)).toEqual({ ...w0, work_st: 'doing', work_rev: '4', work_done_at: null, work_done_by: null });
+    expect(await workAudits(area)).toBe('1');
+
   });
 
   it('[BH-model-528] 보관(사용 중지)된 영역의 저장 → 기록하지 않는다(canSetWork — 목업 workSet과 같이)', async () => {
@@ -108,7 +111,7 @@ describe('첫 저장 = 작업 중(T-P2-G6F39)', () => {
     let touched!: (pid: number) => void;
     const firstTouched = new Promise<number>((r) => { touched = r; });
     const first = app.store.db.transaction(async (tx) => {
-      const ok = await touchWork(tx, area, 1);
+      const ok = await touchWork(tx, area, 1, 'mod');
       touched(Number(((await tx.execute(sql`select pg_backend_pid() as p`)).rows[0] as { p: number }).p));
       await gate;
       return ok;
@@ -116,7 +119,7 @@ describe('첫 저장 = 작업 중(T-P2-G6F39)', () => {
     let second: Promise<boolean> | undefined;
     try {
       const pid = await Promise.race([firstTouched, first.then(() => { throw new Error('첫 트랜잭션이 보류 전에 끝남'); })]);
-      second = app.store.db.transaction((tx) => touchWork(tx, area, 1));
+      second = app.store.db.transaction((tx) => touchWork(tx, area, 1, 'mod'));
       const t0 = Date.now();
       while (!(await w.sql<{ pid: number }>('select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [pid])).length) {
         if (Date.now() - t0 > 10_000) throw new Error('둘째 트랜잭션의 잠금 대기를 보지 못함');

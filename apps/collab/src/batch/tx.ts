@@ -1,7 +1,7 @@
 // 서버 묶음의 DB 트랜잭션 하나(T-P2-403b 할 일 2 · F-422 · §13.5 — 트랜잭션 주인 = collab).
 // 전역 잠금 순서(api writeTx와 같은 앞부분 — 뒤집힘 없음):
 //   catalog.systems(그 시스템 행, FOR NO KEY UPDATE) → 가져오기 묶음 행(FOR UPDATE) → iam.users(실행자, FOR SHARE) →
-//   catalog.areas(FOR SHARE, deleted_at) → model.model_versions(FOR SHARE — FOR UPDATE 금지: 외래 키 확인 FOR KEY SHARE와 충돌하지 않게) →
+//   catalog.areas(FOR SHARE, deleted_at) → model.model_versions(FOR NO KEY UPDATE — FOR UPDATE 금지: 외래 키 확인 FOR KEY SHARE와 충돌하지 않게) →
 //   (멱등 재응답 · 업무 상태 확인 · 동료 편집 보호) → 시점 체크포인트 → change_batches → 갱신 · 항목 변경 → 업무 상태 → 감사 → 커밋.
 // 어느 하나라도 실패하면 전부 되돌린다(실제 문서에는 아무것도 반영하지 않는다 — 반영은 커밋 뒤 run.ts).
 // 묶음 기한: 트랜잭션 문장마다 SET LOCAL statement_timeout · lock_timeout = 남은 시간, 단계 사이에도 기한을 본다(넘으면 되돌리고 503).
@@ -12,7 +12,10 @@ import { SCHEMA_VER, type BatchReply, type BatchRequest, type BatchReviewItem } 
 import { canUser } from '@neodb/rules';
 import { rulesCtx } from '../access.js';
 import { USER_COLUMNS, todayStr, toActor, userFromRow, userRevoked, type UserRow } from '../auth/session.js';
-import { ITEM_CHUNK, touchWork } from '../store.js';
+import { notifyOutbox } from '@neodb/domain';
+import { putOutbox } from '../outbox.js';
+import { ITEM_CHUNK } from '../store.js';
+import { AuditFailedError, lockVersion, recordWork } from '../work.js';
 import { rowsOf } from './kinds/shared.js';
 import { BatchError, CommitUnknownError, type BatchCtx, type BatchKindHandler, type BuildResult } from './types.js';
 
@@ -42,6 +45,8 @@ export interface BatchTxInput {
   cpState: Uint8Array;
   /** 시점 체크포인트 상태의 요약 수(0015 stats) */
   cpStats?: { entities: number; attrs: number; relations: number } | null;
+  /** 지금 그 문서에 접속한 사람 id(중복 없음) — 전체 되돌리기 알림용 */
+  editors?: () => string[];
   deadline: number;
   now?: () => number;
   /** 정상 종료 기한을 넘겨 묶음을 취소한다(TP2403b-08) — 단계 사이에 보고 되돌린다 */
@@ -96,13 +101,10 @@ export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
     const [area] = rowsOf<{ deleted_at: Date | null }>(await tx.execute(sql`select deleted_at from catalog.areas where id = ${areaId} for share`));
     if (!area || area.deleted_at !== null) throw new BatchError('not_found');
     /*
-     * 첫 편집 = 작업 중(TPG6F39-02) — 버전 행 FOR SHARE 앞에서 조건부 UPDATE로 먼저 배타 잠금을 잡는다(기록이 없을 때만 — 있으면 맞는 행이 없어 잠그지 않음).
-     * FOR SHARE 뒤에 UPDATE하면 공유 → 배타 승격이라 그 행에 FOR UPDATE로 줄 선 PUT …/work와 교착할 수 있다. 순서는 기존 그대로(영역 S → 버전).
-     * 거부(확정 · 결재 중 · 고정 중)는 아래에서 던져 같은 트랜잭션째 되돌린다.
+     * 버전 행은 처음부터 FOR NO KEY UPDATE로 잠근다(TPG6F39-02 · T-P3-013) — 뒤에서 작성 상태를 기록하므로, 공유로 잠근 뒤 올리면 그 행에 FOR UPDATE로
+     * 줄 선 PUT …/work와 교착할 수 있다. 기록(recordWork)은 재응답 · 거절이 갈린 뒤에만 — 재응답이 그 뒤의 작업 완료를 풀지 않게.
      */
-    if (o.handler.touchWork) await touchWork(tx, areaId, ver);
-    const [v] = rowsOf<{ state: string; frozen: boolean }>(await tx.execute(sql`select state, (frozen_seq is not null and freeze_expires_at > now()) as frozen
-      from model.model_versions where area_id = ${areaId} and ver = ${ver} for share`));
+    const v = await lockVersion(tx, areaId, ver);
     if (!v) throw new BatchError('not_found');
     if (v.state === 'confirmed') throw new BatchError('confirmed');
     if (v.state !== 'edit' || v.frozen) throw new BatchError('locked');
@@ -129,7 +131,7 @@ export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
       if (changed.length > 0) {
         const review: BatchReviewItem[] = changed.map((c) => ({ id: c.item_key, kind: o.built.watch.get(c.item_key)!, why: o.built.whyOf?.(c.item_key) ?? 'changed' }))
           .sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
-        throw new BatchError('plan_changed', { review });
+        throw new BatchError('plan_changed', { review: o.handler.refineReview ? await o.handler.refineReview(tx, req, o.ctx, review) : review });
       }
     }
 
@@ -155,6 +157,17 @@ export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
     // 업무 상태 → 감사(같은 트랜잭션 — §13.5)
     await step();
     await o.handler.businessTx(tx, req, { ...o.ctx, seqFrom: o.seq, seqTo: o.seq });
+    try {
+      await recordWork(tx, areaId, ver, v, { id: req.actor.id, name: req.actor.name, ip: req.origin.ip });
+    } catch (e) {
+      throw e instanceof AuditFailedError ? new BatchError('audit_failed', {}, e.message) : e;
+    }
+    // 전체 되돌리기 알림(T-P3-704 F-811) — 접속자는 이 순간의 것(받는 사람 거르기는 worker)
+    if (o.built.restoreAll && (o.built.applied ?? 0) > 0) {
+      await putOutbox(tx, notifyOutbox('model.restore_all', {
+        areaId, ver, changeBatchId: o.ctx.changeBatchId, by: req.actor.id, label: o.built.restoreAll.label, applied: o.built.applied!, editors: o.editors?.() ?? [],
+      }));
+    }
     left();
     try {
       await insertAudit(tx, {

@@ -17,7 +17,7 @@ const store = {
   async saveBatch() { /* 없음 */ }, async readUpdates() { return []; }, async insertCheckpoint() { /* 없음 */ },
   async load() { return { cp: null, ups: [] }; }, async baseSnapshot() { return null; }, async lastDailyFirst() { return null; },
   async readTarget() { return { systemCode: 'HR', state: 'edit' as const }; }, async batchCommitted() { return false; },
-  db: { transaction: async <T,>(fn: (tx: unknown) => Promise<T>) => fn({}) },
+  db: { transaction: async <T,>(fn: (tx: unknown) => Promise<T>) => fn({ execute: async () => ({ rows: [] }) }) },
 } as unknown as Store;
 const ctls: DocCtl[] = [];
 afterEach(() => { for (const c of ctls.splice(0)) c.dispose(); });
