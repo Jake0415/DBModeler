@@ -1,11 +1,19 @@
 import { defineConfig } from 'vitest/config';
 import { fileURLToPath } from 'node:url';
-import { vitestRunLimits } from './scripts/vitest-run-limits.mjs';
+import { SLOW_TESTS, includeSlowTests, vitestRunLimits } from './scripts/vitest-run-limits.mjs';
+// 동시 상한 우선순위: VITEST_MAX_WORKERS(vitest 가 덮어씀) > VITEST_MAX_FORKS > 3 — meta.json vitestLimits 와 같은 함수(F-794)
+const { maxWorkers, testTimeout } = vitestRunLimits();
+const runLimits = { maxWorkers, testTimeout };
+// 느린 시험(설치 묶음 약 30분, F-263)은 기본 설정에 **들어간다**(TP3020-01 — 관문 trace:test 에서 조용히 빠지지 않게).
+// 빼는 것은 명시적으로만: VITEST_EXCLUDE_SLOW=1 · npm test(--exclude) · G4 명령(npx vitest run --exclude …) · G1(바뀐 경로만 지정).
+// 느린 시험만 따로: npm run test:slow(vitest.slow.config.ts) — infra/release · 설치 스크립트를 바꾼 작업.
+// 포함 여부는 trace:test meta.json vitestLimits.includeSlow 에 같은 함수로 기록된다.
+const includeSlow = includeSlowTests();
 const src = (p: string) => fileURLToPath(new URL(`./packages/${p}/src/index.ts`, import.meta.url));
 // 통합 시험(apps/*/test/integration)은 Docker가 필요해 따로 돈다 — npm run test:integration (vitest.integration.config.ts)
 export default defineConfig({
   resolve: { alias: { '@neodb/domain': src('domain'), '@neodb/rules': src('rules'), '@neodb/model-doc': src('model-doc') } },
-  test: { include: ['packages/*/test/**/*.test.ts', 'apps/*/test/**/*.test.ts', 'scripts/test/**/*.test.ts'], exclude: ['**/node_modules/**', 'apps/*/test/integration/**'], environment: 'node',
+  test: { include: ['packages/*/test/**/*.test.ts', 'apps/*/test/**/*.test.ts', 'scripts/test/**/*.test.ts'], exclude: ['**/node_modules/**', 'apps/*/test/integration/**', ...(includeSlow ? [] : SLOW_TESTS)], environment: 'node',
     // 실행 조건 한 곳(T-P2-G6F32, D-091) — 동시 실행 수(VITEST_MAX_FORKS, 없으면 3) · 시험 시간 제한 20초. trace:test · G4 · G1 이 같은 값으로 돈다
-    ...vitestRunLimits() },
+    ...runLimits },
 });
