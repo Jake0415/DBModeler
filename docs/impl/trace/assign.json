@@ -245,6 +245,8 @@
         "BH-model-531":  { "phase":  "P3", "tasks":  [ "P3:알림(작업 완료 참조 알림 outbox 토픽, D-091)" ] },
         "BH-model-536":  { "phase":  "P3", "tasks":  [ "P3:삭제 용어 연결 끊김(준수율 · 검사 문맥 · 캔버스 표시, D-091)" ] },
         "BH-model-537":  { "phase":  "P3", "tasks":  [ "P3:삭제 용어 연결 끊김(준수율 · 검사 문맥 · 캔버스 표시, D-091)" ] },
+        "BH-standardize-068":  { "phase":  "P3", "tasks":  [ "P3:삭제 용어 연결 끊김(판정 문맥 purged, D-091)" ] },
+        "BH-dictionary-213":  { "phase":  "P3", "tasks":  [ "P3:사전 검색 결과 영문명 칸(계약 DictSearchItem eng, D-091)" ] },
         "BH-model-408":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강(F-756 · D-091)" ] },
         "BH-model-409":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 트리 FK 만들기(F-756)" ] },
         "BH-model-410":  { "phase":  "P3", "tasks":  [ "P3:모델 계약 보강 — 트리 FK 만들기(F-756)" ] },
