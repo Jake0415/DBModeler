@@ -382,8 +382,8 @@
 | T-P3-036 | P3 ⓪ UX 정정 묶음 2 | P3 | UX | L2 | 병합 e05b2913 · G4 초록 · push | D-094 | claude-opus-5-5 · medium | [리뷰](reviews/T-P3-036-review.md) |
 | T-P3-024 | P3 ⓪ P2 G6 2회차 남은 실패 — 모델 model-g6b02 · g6b03 · g6b06 17건(F-833) | P3 | FE | L2 | 병합 34365047 · G4 초록 · push | D-093 | claude-opus-5-5 · medium | [지시서](specs/T-P3-024.md) · [리뷰 지시](specs/T-P3-024-review.md) · [리뷰](reviews/T-P3-024-review.md) · [수정 1](specs/T-P3-024-fix1.md) · [재리뷰 1 지시](specs/T-P3-024-rereview1.md) · [수정 2](specs/T-P3-024-fix2.md) · [재리뷰 2 지시](specs/T-P3-024-rereview2.md) |
 | T-P3-705 | P3 ⑦ 셸 나머지(BH-_shell 58 · BH-model-228 · F-652 · F-653 · F-675) | P3 | FE | L2 | 병합 427ebf4e · G4 초록(366 파일) · push | p3-task-list | claude-opus-5-5 · medium | [재리뷰 2 지시서](specs/T-P3-705-rereview2.md) |
-| T-P3-004 | P3 ⓪ 결재 · 감사 계약 보강 + F-1014 | P3 | 계약 | L3 | 수정 1 완료(5acde728) → 재리뷰 1 | 501 | claude-opus-5-5 · medium | [지시서](specs/T-P3-004.md) · D-097 · [리뷰](reviews/T-P3-004-review.md) |
-| T-P3-005 | P3 ⓪ 결재 고도화 구현(실행 취소 · 재추가 · 재검사 · 사건 감사) | P3 | BE | L3 | 진행 중 | 004 | claude-opus-5-5 · medium | [지시서](specs/T-P3-005.md) |
+| T-P3-004 | P3 ⓪ 결재 · 감사 계약 보강 + F-1014 | P3 | 계약 | L3 | 재리뷰 1 높음 2(01 · 02 남음) → 수정 2 | 501 | claude-opus-5-5 · medium | [지시서](specs/T-P3-004.md) · D-097 · [리뷰](reviews/T-P3-004-review.md) |
+| T-P3-005 | P3 ⓪ 결재 고도화 구현(실행 취소 · 재추가 · 재검사 · 사건 감사) | P3 | BE | L3 | 완료(079311c7) → 리뷰 1 | 004 | claude-opus-5-5 · medium | [지시서](specs/T-P3-005.md) |
 | T-P3-006 | P3 ⓪ 결재함 고도화(실행 취소 · 재검사 서버 · 버리고 이동 감사) | P3 | FE | L2 | 완료(521f00cf) → 리뷰 1 | 004 | claude-opus-5-5 · medium | [지시서](specs/T-P3-006.md) |
 | T-P3-037 | P3 ⓪ QA 묶음 P3-1(F-721 fixme 해제 · F-923 · 924 · 929 · 930 · 931 · 933) | P3 | QA | L2 | 병합 83af2eb6 · G4 초록(366 파일) · push | followups | claude-opus-5-5 · medium | [수정 3 지시서](specs/T-P3-037-fix3.md) · [재리뷰 3](specs/T-P3-037-rereview3.md) |
 | T-P3-038 | P3 ⓪ 사전 E2E 회차(F-970 · F-971 · F-972) | P3 | QA | L2 | 리뷰 1 높음 8 → 수정 1 | 009 · 010 | claude-opus-5-5 · medium | [지시서](specs/T-P3-038.md) · [리뷰](reviews/T-P3-038-review.md) |
