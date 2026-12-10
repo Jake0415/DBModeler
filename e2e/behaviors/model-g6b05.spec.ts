@@ -779,7 +779,7 @@ test.describe('확정 신청 패널', () => {
     expect(wd.status(), `용어 신청 회수 — ${await wd.text()}`).toBe(200);
     await cf.locator('#cf-why').fill('용어 회수 시험');
     await cf.locator('#cf-go').click();
-    await expect(toast(pg)).toContainText(new RegExp(`용어 신청이 반려·회수된 속성 1건이 있습니다\\(.*고객${w}.*\\) — 표준 맞추기에서 다시 맞춘 뒤 신청하세요`));
+    await expect(toast(pg)).toContainText(new RegExp(`용어 신청이 반려·회수된 속성 1건이 있습니다\\(.*고객${w}.*\\) — 표준 맞추기에서 다시 맞춘 뒤 신청하세요`), { timeout: 20_000 }); // 신청 직전 판정 다시 읽기(judgeNow) + 연결 문서 조회 뒤 — 부하 때 5초를 넘음(G6F35 전체 실행)
     expect((await versions(pg, a)).find((x) => x.ver === 1)?.state, '신청하지 않음').toBe('edit');
   });
 
