@@ -1806,6 +1806,7 @@
      이름만 같고 적용 근거(테이블명 = 용어 물리명)가 없으면 연결하지 않는다. 연결 칸이 이미 있는 엔터티(null 포함 — 사용자가 끊었거나 미지정)는 건드리지 않는다.
      작업본 읽기(getModelData · modelSeed)는 이 값을 옮겨 적고, 결재 사본(문서의 model — areaView · 산출물 · 결재)은 판정(entComp)이 같은 식으로 읽는다(사본은 고치지 않음) */
   window.entTermLegacy = e => { if (!e || e.ref) return null; if ('term' in e) return e.term || null;
+    if (e.reqDoc) return null;   // F-884: 엔터티 용어 신청이 걸린(신청 중) 엔터티는 되살리지 않는다 — 신청 결과(entReqSettle)로만 연결
     const s = DICT0.find(x => x.kn === '엔터티 용어' && x.st === '사용' && x.ver > 0 && x.name === e.n); if (s) return s.id;
     const t = e.p && e.p !== '—' ? getDict().find(x => x.kn === '엔터티 용어' && x.st === '사용' && x.ver > 0 && x.name === e.n && x.abbr === e.p) : null; return t ? t.id : null; };
   window.entTermSeedLink = doc => { if (!doc || !Array.isArray(doc.E)) return doc; doc.E.forEach(e => { if (e && !e.ref && !('term' in e)) e.term = entTermLegacy(e); }); return doc; };
@@ -1877,7 +1878,7 @@
   /* ---- 처음 표준화 흐름 (02-flow-plan A-2 · A-4 · B-5, 2026-11-26) ----
      stdJudge(model, proposal) — the 표준 맞추기 judgement of every entity-name / attribute row, in one place (was inline in standardize.html):
        → [{ key, e, ent, a, entRow, st, code }]  st = ok · okapply(사전에 있음 — 바로 적용) · comb(조합 가능) · req(신청 중) · unreg(사전에 없음) · rule(검수 기준 위반) · ex · na
-       code = OK · T-DONE(신청 승인 — 반영 가능) · T-HAVE · T-WAIT · T-ENDED · T-COMB · T-SUS · E-NAME · W-PEND · W-CAND · W-UNREG · P-RULE · X-EX · X-NA
+       code = OK · T-DONE(신청 승인 — 반영 가능) · T-HAVE · T-WAIT · T-ENDED · T-COMB · T-SUS · E-NAME · E-LINK(테이블명은 있으나 엔터티 용어 연결 없음 — F-850) · W-PEND · W-CAND · W-UNREG · P-RULE · X-EX · X-NA
      flowCounts(area, model?) — the numbers the 진행 띠 shows, counted from the working copy (or the model passed in):
        → { ents, attrs, apply, unreg, comb, req, rule, done, left, block, warn, state, ver, base }  left = unreg + comb + rule (신청 중은 기다리는 것이라 뺀다)
      flowBand(area, here, target?, opts?) — here = 'model' | 'std' | 'wiz'. Returns the band's HTML ('' when it is not shown) and, with a target element, draws it there and wires [닫기].
@@ -1893,7 +1894,9 @@
       { const pr = P[`${e.n}.${e.n}`] || { term: e.n }, L = e.st && e.reqDoc ? linkState(e.reqDoc, e.n) : null;   // 흐름 리뷰 F-06: the entity name is judged like an attribute — its own request first, then the dictionary, then a request in flight
         // a linked request makes a row whether or not the table name is already filled in (신청하면서 테이블명이 채워진 엔터티도 승인 · 반려 · 진행이 잡힌다 — B-5 · flowCounts.done)
         if (L && L.d) push(L.s === 'done' ? { st: 'ok', code: 'T-DONE' } : L.s === 'ended' ? { st: 'comb', code: 'T-ENDED' } : { st: 'req', code: 'T-WAIT' });
-        else if (e.p === '—') push(termIn(pr.term) ? { st: 'okapply', code: 'T-HAVE' } : openTerm(pr.term) ? { st: 'req', code: 'T-WAIT' } : { st: 'comb', code: 'E-NAME' }); }
+        else if (e.p === '—') push(termIn(pr.term) ? { st: 'okapply', code: 'T-HAVE' } : openTerm(pr.term) ? { st: 'req', code: 'T-WAIT' } : { st: 'comb', code: 'E-NAME' });
+        // F-850: 테이블명은 있으나 엔터티 용어에 연결되지 않은(또는 연결 용어 물리명 ≠ 테이블명 · 연결 용어가 사용 중이 아닌) 엔터티도 엔터티 행 — 모델 준수율(entComp)과 같은 판정
+        else { const j = entComp(e); if (j === 'bad' || j === 'gone') push(termIn(pr.term) ? { st: 'okapply', code: 'T-HAVE' } : openTerm(pr.term) ? { st: 'req', code: 'T-WAIT' } : j === 'gone' ? { st: 'comb', code: 'T-GONE' } : { st: 'comb', code: 'E-LINK' }); } }
       (e.a || []).forEach(a => { if (a.edit) return;
         if ((a.s === 'ok' || a.s === 'req') && attrRuleProblems(a).some(p => p.lvl === 'block')) { push({ st: 'rule', code: 'P-RULE' }, a); return; }
         if (a.s === 'ok') { push(G.has(a.n) ? { st: 'comb', code: 'T-GONE' } : { st: 'ok', code: 'OK' }, a); return; } if (a.s === 'ex') { push({ st: 'ex', code: 'X-EX' }, a); return; } if (a.s === 'na') { push({ st: 'na', code: 'X-NA' }, a); return; }
@@ -2767,7 +2770,7 @@
     'domain-groups.html': { n: '도메인 그룹 · 분류', d: '도메인을 묶는 상위 체계(도메인 그룹 → 도메인분류)를 관리합니다. 사전을 만들 때 가장 먼저 정합니다.',
       s: ['[그룹 추가]로 도메인 그룹을 만듭니다 — 결재 없이 사유만 남깁니다', '그룹 아래 [분류 추가 신청]으로 도메인분류를 신청합니다', '이어서 직접 등록에서 단어 → 도메인 → 용어 순서로 씁니다'],
       when: '사전을 처음 만들거나 새 업무 분야가 생길 때', who: '그룹 추가는 DA만, 분류 신청은 모델러 · 업무 담당자 · DA', note: '공통(행안부) 그룹 · 분류는 조회 전용 — 그 아래 기관 분류는 신청 가능', l: [['dict-grid.html', '단어 · 도메인 · 용어 쓰기 → 직접 등록']],
-      v: [{ if: () => !can('dict.request') && !can('dict.group'), s: ['도메인그룹과 그 아래 도메인분류를 봅니다', '분류를 눌러 연결된 형식단어와 도메인을 봅니다', '추가 · 변경이 필요하면 DA에게 요청합니다'], who: '보기만 가능 — 그룹은 DA · Admin, 분류 신청은 모델러 · 업무 담당자 · DA', l: [] }] },
+      v: [{ if: () => !can('dict.request') && !can('dict.group'), s: ['도메인그룹과 그 아래 도메인분류를 봅니다', '분류를 눌러 연결된 형식단어와 도메인을 봅니다', '추가 · 변경이 필요하면 DA에게 요청합니다'], who: '보기만 가능 — 그룹은 DA, 분류 신청은 모델러 · 업무 담당자 · DA', l: [] }] },
     'rules.html': { n: '검수 기준', d: '사전 항목 · 모델 이름의 길이 · 허용 문자 · 특수문자 · 위반 시 처리와 명명 규칙(단어 구분자 · 엔터티 분류어 등)입니다. 신청 · 엑셀 검사 · 표준 맞추기 · 준수율 · DDL이 이 기준으로 판정합니다.',
       s: ['규칙의 [수정]을 눌러 허용 문자 · 특수문자 · 최대 길이 · 위반 시 처리를 정하고 [값 검사]로 결과를 확인합니다', '[저장]하면 영향(신규 차단 · 재검사 대상)을 확인한 뒤 검수 기준 버전이 올라갑니다', '모델러는 규칙의 [제안]으로 DA에게 변경을 요청합니다'],
       when: '신청이 차단된 이유를 확인하거나 기관 표준을 정할 때', who: 'DA · Admin 수정 · 모두 조회 · 모델러 제안', note: '설정에 있던 검수 기준을 표준 사전으로 옮겼습니다 — 설정은 Admin 화면' },

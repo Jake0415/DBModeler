@@ -216,7 +216,7 @@ window.pageInit = function () {
   const tagCls = t => t === '공통' ? 'b-common' : t === '신청 중' ? 'b-info' : 'b-org';
   const renderDict = () => { const v = ($('dict-q').value || '').trim(); const A = TERMS.map((t, i) => [t, i]).filter(([t]) => !v || t.n.includes(v) || t.p.includes(v.toUpperCase())), L = A.slice(0, 80);   // 13,000+ common terms: draw the first 80, the rest by typing
     $('dict').innerHTML = L.map(([t, i]) => `<div class="dict-item" draggable="true" data-ti="${i}"><div class="l1"><b>${hx(t.n)}</b><span class="badge ${tagCls(t.tag)}">${hx(t.tag)}${t.doc ? ' · ' + hx(t.doc) : ''}</span>${t.sec ? '<span class="badge b-danger" style="height:16px">개인정보</span>' : ''}</div><div class="l2">${hx(t.p)} · ${hx(t.d)}</div></div>`).join('') || `<div class="caption muted" style="padding:12px">‘${hx(v)}’에 맞는 표준 용어가 없습니다 — 아래 [후보 등록]으로 후보 큐에 올리세요.</div>`;
-    if (A.length > L.length) $('dict').insertAdjacentHTML('beforeend', `<div class="caption muted dict-more">${A.length.toLocaleString()}건 중 ${L.length}건 — 이름이나 약어를 더 입력하세요</div>`); };
+    if (A.length > L.length) $('dict').insertAdjacentHTML('beforeend', `<div class="caption muted dict-more">${A.length > 1000 ? '1,000건 이상' : A.length.toLocaleString() + '건'} 중 ${L.length}건 — 이름이나 약어를 더 입력하세요</div>`); };   // F-765 · F-878: 서버는 1,000건까지만 센다(23 §6-1) — 상한에 닿으면 ‘1,000건 이상 중 80건’
   renderDict(); $('dict-q').addEventListener('input', renderDict);
   $('dict-cand').onclick = () => {
     const v = ($('dict-q').value || '').trim(); if (!v) { toast('후보로 올릴 단어를 검색창에 입력하세요', 'info'); return; }
@@ -310,6 +310,7 @@ window.pageInit = function () {
   const NO_EDIT_ROLE = `모델 편집은 ${EDIT_ROLES.map(r => ROLE_NAME[r]).join(' · ')} 역할만 할 수 있습니다`;   // 권한 거부 문구(디자인 가이드 §11.2) — 역할 이름은 권한표에서
   const noEditRole = viewOnly && !editRole && !AREA_OFF;   /* R-17: no editing role at all (역할 없음 포함) → editing tools are hidden, not just dimmed */
   const outOfScope = editRole && viewOnly;
+  const submitRole = PERMS.find(p => p.id === 'model.submit').roles.some(r => ME.has(r));   /* F-858 · D-092 덧붙임 5 (29 R-17): model.submit 역할이 없으면(업무 담당자 · 조회 전용) 머리 [확정 신청]을 숨긴다 — 담당 시스템 밖 모델러는 흐리게 + 이유 */
   const singleKeys = () => dbmStore.get('dbm-single-keys', '1') === '1';
   // a view other than 전체 keeps its own positions ([x, y, px, py]); without one the entity's own position is used
   const pos = e => { const v = curView !== 'all' && vCur(), p = v && v.pos && v.pos[e.id]; const l = p ? { x: p[0], y: p[1] } : { x: e.x, y: e.y };
@@ -505,6 +506,7 @@ window.pageInit = function () {
     if ($('pn-check').classList.contains('open')) drawCheck();
     if (!SNAP && flowBandShown(AREA)) flowBand(AREA, 'model', $('flowband'), { model: { E, R, pm: PM }, onClose: () => { relayout(); updateComp(); const t = document.querySelector('.cv-toolbar .tb'); if (t) t.focus(); } });   // U-05: after [닫기] the focus goes on to the toolbar   // A-2: counted from what is on screen now
     if (locked) return;
+    b.hidden = !submitRole; if (b.hidden) return;   // F-858 (29 R-17): no 확정 신청 role → the button is not there (was: shown, then ‘권한 없음’ toast on submit)
     if (DEMO) { b.classList.add('disabled', 'has-tip'); b.classList.remove('primary'); b.dataset.tip = '예시 화면에서는 확정 신청할 수 없습니다'; b.setAttribute('aria-disabled', 'true'); b.onclick = () => toast(b.dataset.tip, 'info'); return; }
     // ERD P2-10 → M-6: the goal action is always [확정 신청] in the same place — with 막음 left it carries their count and opens 모델 검증
     const fix = todo > 0 && !viewOnly;
@@ -2956,7 +2958,7 @@ window.pageInit = function () {
   }
   // 1:1 and 0..1 are kept unique by a UK on the FK columns — unless the child PK is exactly those columns (identifying 1:1 with no other key column)
   function syncUk(r) { const c = ent(r.t); if (!c) return 0; const rc = relCols(r), cols = rc.map(a => a.p).join(', ');
-    const pks = c.a.filter(a => a.pk), pkOnly = pks.length > 0 && pks.every(a => rc.includes(a));   /* F-784 (18 §29줄): PK가 대신하는 것은 자식 PK가 FK 컬럼뿐일 때만 — PK 없는 자식은 UK를 붙인다 */
+    const pks = c.a.filter(a => a.pk), pkOnly = pks.length > 0 && pks.length === rc.length && pks.every(a => rc.includes(a));   /* F-784 · F-846 (18 §29줄 · BH-model-194): PK가 대신하는 것은 자식 PK 컬럼 집합이 FK 컬럼 집합과 정확히 같을 때(식별 1:1)만 — PK가 FK의 일부이거나 PK 없는 자식은 UK를 붙인다 */
     if (['1', '01'].includes(relOf(r).card) && cols && !pkOnly) { c.uk = c.uk || []; if (r.uk && r.uk !== cols) c.uk = c.uk.filter(x => x !== r.uk); if (!c.uk.includes(cols)) c.uk.push(cols); r.uk = cols; return 1; }
     if (r.uk) { c.uk = (c.uk || []).filter(x => x !== r.uk); delete r.uk; return -1; } return 0; }
   // SET NULL needs every FK column of this relation to accept NULL — not a PK, not NOT NULL (post-review C3)

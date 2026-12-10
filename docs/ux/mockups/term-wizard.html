@@ -677,7 +677,8 @@ window.pageInit = function () {
       if (c.have) { have++; return; }
       if (c.unk.length || c.bad.length) { blocked.push(r); return; }
       const k = r.entRow ? 'entity' : 'term';
-      (terms[c.term] = terms[c.term] || { k, name: c.term, abbr: c.phys, dom: c.dom, locs: [] }).locs.push(r);
+      const t = terms[c.term] = terms[c.term] || { k, name: c.term, abbr: c.phys, dom: c.dom, locs: [] }; t.locs.push(r);
+      if (r.entRow && t.k !== 'entity') Object.assign(t, { k: 'entity', dom: c.dom });   // F-883: 같은 제안명 묶음에서 속성 행이 먼저 와도 테이블명 행이 있으면 엔터티 용어 — 신청 항목에 ent가 남는다(표준 맞추기 신청 묶음과 같은 규칙)
     });
     const list = Object.values(words).concat(Object.values(terms), Object.values(unk));
     const basket = getBasket().items, cands = getCands();
