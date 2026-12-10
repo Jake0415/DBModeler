@@ -314,6 +314,38 @@ describe('④ 로그인 화면 임시 비밀번호 변경의 행위자 거절(TP
     expect(identityEpochNow()).toBe(before + 1);
   });
 
+  it('[TP3003-R2-01] recheckActor — /auth/me 응답이 도착한 뒤 · 처리 전에 취소되면 캐시 · epoch · 계정 전환 · 무효화 없이 끊는다(TP108-03)', async () => {
+    // 응답(다른 계정)이 도착한 바로 그 순간 화면을 떠남(abort) — 처리는 그 뒤에 이어진다
+    const qc = new QueryClient();
+    qc.setQueryData(['systems'], ['ERP']);
+    const ac = new AbortController();
+    const api = {
+      call: () => {
+        ac.abort();
+        return Promise.resolve({ ok: true, data: meOf('tda') });
+      },
+    } as unknown as ApiClient;
+    const before = identityEpochNow();
+    await expect(recheckActor(api, qc, { prevId: 'tdatmp', signal: ac.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(identityEpochNow()).toBe(before);
+    expect(qc.getQueryData(ME_QUERY_KEY)).toBeUndefined();
+    expect(qc.getQueryData(['systems'])).toEqual(['ERP']);
+
+    // 실패 응답(401)이 도착한 뒤 취소돼도 나 조회를 무효화하지 않는다
+    qc.setQueryData(ME_QUERY_KEY, meOf('tmodin'));
+    const ac2 = new AbortController();
+    const failing = {
+      call: () => {
+        ac2.abort();
+        return Promise.resolve({ ok: false, status: 401, error: { code: 'SESSION_EXPIRED', message: 'x' } });
+      },
+    } as unknown as ApiClient;
+    await expect(recheckActor(failing, qc, { signal: ac2.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(qc.getQueryState(ME_QUERY_KEY)!.isInvalidated).toBe(false);
+    expect(qc.getQueryData(ME_QUERY_KEY)).toEqual(meOf('tmodin'));
+    expect(identityEpochNow()).toBe(before);
+  });
+
   it('[TP3003-01] 409 → /auth/me가 같은 계정이면 변경 단계에 남아 오류 안내(서버 문구 · 업무 해석 없음)', async () => {
     const f = loginWithTemp();
     f.password.push({ status: 409, body: { ...MISMATCH, detail: { reason: 'missing' } } });

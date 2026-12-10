@@ -100,6 +100,9 @@ export async function recheckActor(
   const prevId = qc.getQueryData<Me>(ME_QUERY_KEY)?.id ?? opts.prevId;
   // 신호가 없으면 던지지 않는다 — 네트워크 실패도 ok: false(api-client). 신호로 끊으면 호출부가 받는다
   const r = await api.call('authGetMe', opts.signal ? { signal: opts.signal } : {});
+  // 응답이 도착한 뒤 · 처리 전에 끊겼으면(화면을 떠남) 무효화 · 계정 전환 · 캐시 기록 전에 끝낸다(TP3003-R2-01 · TP108-03).
+  // 끊긴 요청과 같이 AbortError로 던진다 — 호출부는 결과를 쓰지 않는다
+  opts.signal?.throwIfAborted();
   if (!r.ok) {
     void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
     return { kind: 'failed' };
