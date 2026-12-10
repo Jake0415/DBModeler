@@ -956,4 +956,5 @@
 | F-949 | 중간 | [속도] TP3018-09 — approvals/model/DiffDialog.tsx 73: 혼합 응답에서 기준 사본 조회가 실패하면 비교 창 전체를 가림 → was 있는 행은 표시, 기준 사본이 필요한 행에만 실패 알림(F-772) | T-P3-018 리뷰 | T-P3-006 |
 | F-950 | 높음 | [속도] T-P3-018 보고 — std-align 엔터티 행(E-NAME) request_term: 목록 actions에는 있는데 미리보기가 not_allowed로 뺌(apps/api std-align · rules alignActions) → F-860 ③ 신청 뒤 ‘조합 가능’ · ④ 반영 뒤 ‘신청 중’ 남음의 원인 | T-P3-018 | 서버 T-P3-014 |
 | F-951 | 중간 | [속도] T-P3-018 보고 — 서버 칸 요청: F-637 진단 값(목록 행 문서 id W-PEND · T-ENDED · T-DONE · 후보 상태 · 규칙 문구/이름, 머리 검증 막음 · 경고 수), F-460(양식 내려받기 엔드포인트 · 사전 요약 수 — 단어 · 용어 · 기관분 · 결재 중) | T-P3-018 | 서버 T-P3-014 · 계약 011 |
+| F-952 | 중간 | [속도] TP3007-R1 후보 — apply-recheck.ts 108 finalCodeScope는 common 전환 때 대상 칸 생략 시 원본 대상 유지, finalDictScope는 비움 → 두 판정 일치 | T-P3-007 재리뷰 1 | T-P3-008 |
 | F-825 | 낮음 | (처리 시점 바꿈) apps/web/test/dict-limit.test.ts — QA E2E 작업 021이 아닌 FE 사전 작업에서 | T-P3-021 배정 | P3(009) |
