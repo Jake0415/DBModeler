@@ -34,3 +34,16 @@ BH-model-055의 엔터티 두 개 준비와 197의 관계 도구 경로는 행 �
 
 ### 조정자 판정
 - TP3029-02 남음(R1-01 높음) → 수정 2. R1-02 → F-922.
+
+
+## 재리뷰 2 (gpt-6.2-sol · medium, 248adb80..351833ff)
+
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+
+- **TP3029-R1-01 — 고쳐짐.** 창을 열기 전 서버본의 관계 전체와 자식 속성 전체를 창이 열린 동안과 Esc 직후 안정화 대기 뒤에 각각 비교한다. 자식 속성만 저장돼도 비교가 실패하며, 확정 뒤 관계 1개와 FK 짝 및 자식 속성 단언도 유지된다. [model-p3cov.spec.ts:321](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-029/e2e/behaviors/model-p3cov.spec.ts:321)
+- **F-922 — 고쳐짐.** 부모 `CREATE TABLE` 본문에서 `DO_PRNT_NO`를, 자식 본문에서 `DO_CHLD_NO`와 `DO_PRNT_NO`를 확인한다. [model-p3cov.spec.ts:222](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-029/e2e/behaviors/model-p3cov.spec.ts:222)
+- **TP3029-R2-01 — followup 후보.** 본문에서 열 이름만 찾으므로 열 선언이 빠져도 `PRIMARY KEY` 참조가 남으면 통과할 수 있다. `ddl.html:287–291`의 열 선언 형식에 맞춰 줄 시작의 열 이름과 자료형을 함께 확인할 수 있다. [model-p3cov.spec.ts:231](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-029/e2e/behaviors/model-p3cov.spec.ts:231)
+
+
+### 조정자 판정
+- 통과 → 병합. R2-01 → F-933.
