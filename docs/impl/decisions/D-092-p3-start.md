@@ -24,3 +24,7 @@
 12. **T-P3-016 시험 파일 쓰기 범위 예외**: `packages/db/test/integration/judge.integration.ts`(F-563 · F-564) · `apps/collab/test/integration/batch.bulk.test.ts`(F-613 · F-623) · `apps/collab/test/integration/work-touch.test.ts`(F-806) 세 파일만 BE가 고친다(선례 D-091 덧붙임 5). 제품 코드는 범위 그대로.
 13. **F-388**(`packages/domain`): 016에서 빼고 계약 작업 T-P3-007에 덧붙인다.
 - 그 밖의 확인 필요(001 openapi.json 검사 범위 · 012 SCHEMA_VER · 016 F-521 정책 · 017 F-722 · F-733 겹침 · 019 erd 동작 목록 스크립트)는 작업자가 `orca orchestration ask`로 물으면 조정자가 그때 정한다.
+
+## 덧붙임 2 (12-10) — T-P3-001 계약 검사 C14 적용 범위
+- C14(쓰기 operation은 x-errors SESSION_ACTOR_MISMATCH · 409 · 행위자 헤더 parameter)를 checkContract에 항상 두되, CLI 기본 입력(서버 문서 apps/api/openapi/openapi.json)일 때만 코드 분기로 끈다 — 002(BE)가 서버 문서에 내보내기 전까지 main vitest를 깨지 않기 위해. 조각 · 시험 문서는 항상 적용.
+- 되돌리기 · 마무리: T-P3-002 병합 때 그 분기를 지운다(002 지시서에 넣음).
