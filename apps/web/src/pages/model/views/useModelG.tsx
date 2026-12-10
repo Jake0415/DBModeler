@@ -194,7 +194,8 @@ export function useModelG(d: GDeps) {
   function closeGrid() {
     setGrid((g) => {
       if (!g) return g;
-      if (tabWas.current === 'd' && bridgeState().onPage) setTreeTab('d');
+      // 사전 탭은 상태만 되돌리고 초점은 열기 전 위치로(목업 closeGrid 1591 · 1592 — BH-model-370)
+      if (tabWas.current === 'd' && bridgeState().onPage) setTreeTab('d', { focus: false });
       const back = gridFrom.current;
       gridFrom.current = null;
       requestAnimationFrame(() => {

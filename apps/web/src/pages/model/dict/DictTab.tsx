@@ -54,7 +54,7 @@ export function DictTab(p: DictTabProps) {
     const fromReq = br.dictQ.n !== reqAt.current;
     tabWas.current = br.tab;
     reqAt.current = br.dictQ.n;
-    if (opened && !fromReq) requestAnimationFrame(() => input.current?.focus());
+    if (opened && !fromReq && br.tabFocus) requestAnimationFrame(() => input.current?.focus());
   }, [br.tab, br.dictQ.n]);
 
   // 탭을 열 때 · 트리 용어 행에서 올 때 — 검색어를 넣고 초점(BH-model-070 · 389)

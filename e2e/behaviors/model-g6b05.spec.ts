@@ -475,10 +475,9 @@ test.describe('모델 검증 패널 · 표준 예외 창', () => {
     await expect(p.locator('#viewsel'), '전체 보기로 전환').toHaveValue('all');
     const node = p.locator(`#n-${E.bad}`);
     await expect(node).toHaveClass(/selected|sel/);
-    // 속성 행 선택 = 오른쪽 패널 속성 표의 그 행(목업 model.html 1472 treeAttr = data-ckai → 993줄 tr aria-selected · class hl). 캔버스 속성 줄(.ar)에는 선택 표시가 없다(목업 581줄)
-    const row = p.locator(`#rp tr[data-a="${A.nophys}"]`);
-    await expect(row, '그 속성 행도 선택').toHaveClass(/\bhl\b/);
-    await expect(row).toHaveAttribute('aria-selected', 'true');
+    // 속성 행 선택 = 그 속성(treeAttr — 목업 model.html 1472 data-ckai)이 선택 속성: 모델 트리가 그 엔터티를 펼쳐 속성 행을 고른다(dbm-canvas-select ai — app.js 3424 ~ 3433).
+    //   오른쪽 자리는 검증 패널이 차지한 채(속성 표 993줄은 엔터티 패널에서만), 캔버스 속성 줄(.ar)에는 선택 표시가 없다(목업 581줄)
+    await expect(p.locator(`#tr-obj [role="treeitem"][data-k="a:${A.nophys}"]`), '그 속성 행도 선택').toHaveAttribute('aria-selected', 'true');
     // 가운데로 — 노드 가운데가 캔버스 가운데 근처(가로 · 세로 각 30% 안)
     await expect.poll(async () => {
       const cv = (await p.locator('#cv').boundingBox())!, nb = (await node.boundingBox())!;
@@ -748,11 +747,11 @@ test.describe('확정 신청 패널', () => {
   test('[BH-model-351][BH-model-361] 연결된 용어 신청 표(속성 · 문서 링크 · 단계) · 그 신청이 회수됨 — 신청하지 않고 토스트 ‘용어 신청이 반려·회수된 속성 <n>건이 있습니다(<목록>) — 표준 맞추기에서 다시 맞춘 뒤 신청하세요’', async ({ browser }) => {
     const a = await mkArea(`G6B05 용어회수 ${RUN}`);
     const pg = await newPage(browser, 'tmod');
-    // tmod가 단어 신청(API) → 회수(API)
+    // tmod가 단어 · 용어 신청(API) → 회수(API). 연결 판정(서버 std-judge linkState · 화면 reqEnded — TPG6F02-R1-01)은 문서에 속성과 같은 이름의 용어(term) 항목이 있어야 그 신청을 원인으로 본다
     const w = `지비${RUN.slice(0, 3)}`;
     const mk = await pg.request.post('/api/v1/approvals', {
       headers: { 'Idempotency-Key': randomUUID() },
-      data: { type: 'dict', basket: `G6B05-${randomUUID()}`, title: 'G6B05 용어 신청', why: 'G6B05 회수 시험', items: [{ key: 'k1', kind: 'word', op: 'add', name: w, abbr: `ZB${RUN.slice(0, 3)}` }] },
+      data: { type: 'dict', basket: `G6B05-${randomUUID()}`, title: 'G6B05 용어 신청', why: 'G6B05 회수 시험', items: [{ key: 'k1', kind: 'word', op: 'add', name: w, abbr: `ZB${RUN.slice(0, 3)}` }, { key: 'k2', kind: 'term', op: 'add', name: `고객${w}`, abbr: `CUST_ZB${RUN.slice(0, 3)}`, dom: '명V100', parts: ['고객', w] }] },
     });
     expect(mk.status(), `용어 신청 — ${await mk.text()}`).toBe(201);
     const doc = (await mk.json()) as { id: string; rev: number };
@@ -974,16 +973,17 @@ test.describe('표 보기', () => {
     p = await newPage(browser, 'tmod');
     await openModel(p, area);
     await seedDoc(p, area, (d) => {
+      // 표준 속성 = 사전 용어로 연결한 속성(s ok + term — 모델 화면에서 용어로 넣은 것과 같음). 이름만 같고 연결이 없으면 서버 판정은 okapply(용어 적용 필요 · 미준수)라 ‘표준 속성’ 전제가 깨진다(G6F35)
       const pk = addEntity(d, {
         id: E.a, name: '고객', phys: 'TB_CUST', desc: '고객 정보 시험',
         attrs: [
-          { name: '고객번호', phys: 'CUST_NO', type: 'VARCHAR2', len: 10, pk: true, nn: true, desc: '고객 번호 시험' },
-          { name: '고객명', phys: 'CUST_NM', type: 'VARCHAR2', len: 100, desc: '고객 이름 시험' },
+          { name: '고객번호', phys: 'CUST_NO', type: 'VARCHAR2', len: 10, pk: true, nn: true, desc: '고객 번호 시험', s: 'ok', term: 'T-C01120' },
+          { name: '고객명', phys: 'CUST_NM', type: 'VARCHAR2', len: 100, desc: '고객 이름 시험', s: 'ok', term: 'T-C01119' },
           { name: '고객전화', phys: 'CUST_TEL', type: 'VARCHAR2', len: 20, desc: '고객 전화 시험' },
         ],
       });
       void pk;
-      addEntity(d, { id: E.b, name: '주문', phys: 'TB_ORDR', desc: '주문 정보 시험', attrs: [{ name: '주문번호', phys: 'ORDR_NO', type: 'VARCHAR2', len: 10, pk: true, nn: true, desc: '주문 번호 시험' }, { name: '주문고객메모', phys: 'ORDR_MEMO', type: 'VARCHAR2', len: 100, desc: '메모 시험' }] });
+      addEntity(d, { id: E.b, name: '주문', phys: 'TB_ORDR', desc: '주문 정보 시험', attrs: [{ name: '주문번호', phys: 'ORDR_NO', type: 'VARCHAR2', len: 10, pk: true, nn: true, desc: '주문 번호 시험', s: 'ok', term: 'T-C09889' }, { name: '주문고객메모', phys: 'ORDR_MEMO', type: 'VARCHAR2', len: 100, desc: '메모 시험' }] });
       // 300행 초과(표시 행 제한)
       addEntity(d, { id: E.big, name: '대량', phys: 'TB_BULK', desc: '대량 속성 시험', attrs: Array.from({ length: 320 }, (_, i) => ({ id: bulkId(i + 1), name: `대량속성${String(i + 1).padStart(3, '0')}`, phys: `BULK_${i + 1}`, type: 'VARCHAR2', len: 10, desc: '대량 속성 시험 설명' })) });
     });
@@ -1024,7 +1024,8 @@ test.describe('표 보기', () => {
     await expect(side, '사전 패널 상태 복원(열림)').toBeVisible();
     await expect(zoom).toBeVisible();
     if (bandShown) await expect(band).toBeVisible();
-    await expect(btn).toBeFocused();
+    // 열기 전 위치가 보기 전환(#vw) 안의 [표]면 [다이어그램]으로(목업 model.html 1592 — !gridFrom.closest('#vw') 아니면 #vw [data-v="erd"])
+    await expect(p.locator('#vw [data-v="erd"]')).toBeFocused();
     // Ctrl+F로 열기
     await p.locator('#cv').click({ position: { x: 50, y: 50 } });
     await p.keyboard.press('Control+f');

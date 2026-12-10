@@ -148,6 +148,20 @@ describe('표 보기 열기 · 닫기(PN-31G)', () => {
     fireEvent.click($('#g-close')!);
     await waitFor(() => expect($('#tp-dict')!.hidden).toBe(false));
   });
+  // G6F35: 사전 탭을 되돌리는 것은 상태만 — 초점은 열기 전 위치([표]는 보기 전환 안이라 [다이어그램]) · 사전 검색창이 가져가지 않는다(목업 closeGrid 1591 · 1592)
+  it('[BH-model-370] 사전 탭이 열린 채 [표]로 열고 Esc로 닫으면 사전 탭은 돌아오고 초점은 [다이어그램](사전 검색창 아님)', async () => {
+    await open('/model?area=a1');
+    fireEvent.click($('#lt-d')!);
+    await waitFor(() => expect($('#tp-dict')!.hidden).toBe(false));
+    await act(async () => { await new Promise((r) => requestAnimationFrame(() => r(null))); });
+    $('#b-grid')!.focus();
+    fireEvent.click($('#b-grid')!);
+    await waitFor(() => expect($('#tp-dict')!.hidden).toBe(true));
+    fireEvent.keyDown($('#g-find')!, { key: 'Escape' });
+    await waitFor(() => expect($('#tp-dict')!.hidden).toBe(false));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(document.activeElement).toBe($('#vw [data-v="erd"]'));
+  });
 });
 
 describe('표 보기 — 열 · 찾기 · 거르기 · 300행', () => {
