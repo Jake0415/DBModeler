@@ -93,7 +93,7 @@ export const MESSAGES = {
     text: '권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요',
     mockup: { file: 'assets/app.js', line: 288 },
   },
-  'error.permission.selfRoleChange': { kind: 'notice', text: '자기 역할은 스스로 바꿀 수 없습니다', mockup: { file: 'assets/app.js', line: 2776 } },
+  'error.permission.selfRoleChange': { kind: 'notice', text: '자기 역할은 스스로 바꿀 수 없습니다', mockup: { file: 'assets/app.js', line: 2823 } },
   // 입력 검증
   'error.validation.requiredInput': { kind: 'required', text: '{label}을(를) 입력하세요' },
   'error.validation.requiredSelect': { kind: 'required', text: '{label}을(를) 고르세요' },
@@ -102,12 +102,12 @@ export const MESSAGES = {
   'error.validation.fileType': {
     kind: 'notice',
     text: '‘{file}’ — .xlsx 파일만 올릴 수 있습니다. 엑셀에서 ‘Excel 통합 문서(*.xlsx)’로 저장하세요',
-    mockup: { file: 'import-excel.html', line: 776, quote: '.xlsx 파일만 올릴 수 있습니다. 엑셀에서 ‘Excel 통합 문서(*.xlsx)’로 저장하세요' },
+    mockup: { file: 'import-excel.html', line: 780, quote: '.xlsx 파일만 올릴 수 있습니다. 엑셀에서 ‘Excel 통합 문서(*.xlsx)’로 저장하세요' },
   },
   'error.validation.fileTooLarge': {
     kind: 'notice',
     text: '‘{file}’ — 10MB를 넘습니다. 불필요한 시트를 지워 주세요',
-    mockup: { file: 'import-excel.html', line: 777, quote: '10MB를 넘습니다. 불필요한 시트를 지워 주세요' },
+    mockup: { file: 'import-excel.html', line: 781, quote: '10MB를 넘습니다. 불필요한 시트를 지워 주세요' },
   },
   'error.validation.malformed': { kind: 'failure', text: '요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요' },
   // 찾을 수 없음 — 목업 error.html 404
@@ -136,7 +136,7 @@ export const MESSAGES = {
   'error.lock.held': {
     kind: 'notice',
     text: '결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요',
-    mockup: { file: 'assets/app.js', line: 3278 },
+    mockup: { file: 'assets/app.js', line: 3329 },
   },
   // 서버 — 목업 error.html 500
   'error.server.internal': { kind: 'failure', text: '요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요' },
