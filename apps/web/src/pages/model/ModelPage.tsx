@@ -74,6 +74,7 @@ import { useConfirmCtl } from '../model-confirm/useConfirmCtl';
 import { ReviewStat } from '../model-confirm/ReviewStat';
 import { sourceKey, useDocSource } from '../model-confirm/docSource';
 import { markHidden } from '../model-confirm/hiddenGate';
+import { identityEpochNow } from '../../session/sessionIdentity';
 import { useModelG, useViewState } from './views/useModelG';
 import { itemsInView } from './views/viewModel';
 import { liveItems, snapshotExtraOf } from '@neodb/model-doc';
@@ -112,12 +113,23 @@ export function ModelPage() {
   const loc = useLocation();
   const search = useMemo(() => parseModelSearch(loc.search), [loc.search]);
   const { area, system, error, retry } = useAreaSystem(search.area);
+  const me = useMeData();
+  /*
+   * F-722(D-056): 같은 사람의 정체(담당 범위 · 역할)만 바뀌면 영역 · 시스템 캐시가 비워져 다시 읽는다 — 그동안 편집기를 내리면 입력 · 간직본이 사라진다.
+   * 마지막으로 그린 영역 · 시스템을 같은 사용자 id · 같은 영역일 때만 다시 읽기가 끝날 때까지 쓴다(다른 사람이면 붙잡지 않음 — 앞 계정 화면 노출 금지).
+   * 다시 읽기가 실패(403 범위 밖 등)하면 아래 오류 갈래가 그대로 처리한다.
+   */
+  const shown = useRef<{ uid: string; area: Area; system: System } | null>(null);
+  if (area && system) shown.current = { uid: me.id, area, system };
+  const held = !area || !system ? (shown.current && shown.current.uid === me.id && shown.current.area.id === search.area ? shown.current : null) : null;
   // 없는 영역(404)과 범위 밖 영역(403)은 같은 처리 — 존재를 구분해 보이지 않고 첫 영역으로 + 안내(D-070 3 · BH-model-001)
   const unknown = !search.area || (error instanceof CatalogError && (error.status === 404 || error.status === 403));
   if (unknown) return <AreaPicker guide={!!search.area} />;
   if (error) return <AreaFail error={error} onRetry={retry} need={NEED_MODEL} what={`${system?.name ?? area?.systemCode ?? '이 시스템'} 모델`} />;
-  if (!area || !system) return <div className="page" id="content" aria-busy="true" />;
-  return <ModelScreen key={area.id} area={area} system={system} />;
+  const a = area && system ? area : held?.area;
+  const s = area && system ? system : held?.system;
+  if (!a || !s) return <div className="page" id="content" aria-busy="true" />;
+  return <ModelScreen key={a.id} area={a} system={s} />;
 }
 
 /**
@@ -498,7 +510,10 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     try {
       const ver = area.version.ver;
       const seq = workSeq.current;
+      // 요청 당시 계정 정체 — 응답 전에 계정이 바뀌었거나(D-056) 이 화면이 닫혔으면 결과(알림 · 화면 값 · 영역 다시 읽기)를 쓰지 않는다(F-733)
+      const ep = identityEpochNow();
       const r = await api.call('modelVersionsSetWork', { path: { areaId: area.id, ver }, body: { st, expectRev: workRevOf(work$.current, ver) } });
+      if (identityEpochNow() !== ep || open.closed) return false;
       /*
        * PUT 성공 · 409 응답 반영 — 보낸 뒤 화면 작성 상태가 그대로면 rev 비교 없이 서버 값 그대로(409 detail.work = null 포함, 계약 F3-07 · TPG6F12C-R3-01).
        * 그 사이 다른 경로(포커스 GET 등)로 화면이 바뀌었으면 applyWork로 — 늦은 응답이 더 새 rev를 되돌리지 않는다(TPG6F12C-R2-05).

@@ -5,6 +5,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import type { Responder } from './render';
 import { renderApp } from './render';
+import { ME_QUERY_KEY, applyIdentity } from '../src/session/sessionIdentity';
 import { area, fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
 import { installFlowFakes, sampleSnapshot, useMemoryPort } from './modelFixtures';
@@ -19,6 +20,7 @@ import type { SessionState } from '../src/pages/model/collabPort';
 beforeAll(() => installFlowFakes());
 let restores: Array<() => void> = [];
 afterEach(() => {
+  areaHold = null;
   cleanup();
   restores.forEach((r) => r());
   restores = [];
@@ -58,6 +60,8 @@ const EMP: EntitySnap = { id: 'e-emp', name: '사원', phys: 'EMP', desc: '', re
 const clean = (extra: EntitySnap[] = []) =>
   sampleSnapshot({ entities: [CUST, ...extra], relations: [], views: [{ id: 'all', name: '전체', imp: null, pos: [{ entity: 'e-cust', x: 40, y: 40 }, ...extra.map((e, i) => ({ entity: e.id, x: 400 + i * 300, y: 40 }))] }] });
 
+/** 영역 · 시스템 GET을 붙잡는 약속(F-722) — null이면 바로 */
+let areaHold: Promise<void> | null = null;
 async function open(path: string, who = 'tmod', seed = clean(), tweak?: (fv: ReturnType<typeof versionsFor>) => void) {
   const mp = useMemoryPort({ seed });
   restores.push(mp.restore);
@@ -66,13 +70,16 @@ async function open(path: string, who = 'tmod', seed = clean(), tweak?: (fv: Ret
   tweak?.(fv);
   // 모델 버전 · 사본 · 결재 문서는 버전 서버, 그 밖(영역 · 시스템 · 사전)은 catalog
   const responder: Responder = async (url, init) => {
+    // F-722: 영역 · 시스템 다시 읽기를 붙잡는다(계정 정체가 바뀐 뒤 재조회가 늦은 경우)
+    const ap = new URL(url, 'http://x').pathname;
+    if (areaHold && (ap.startsWith('/api/v1/areas/a1') || ap.startsWith('/api/v1/systems')) && !ap.includes('/versions')) await areaHold;
     const p = new URL(url, 'http://x').pathname;
     if (/^\/api\/v1\/areas\/[^/]+\/versions/.test(p) || p.startsWith('/api/v1/approvals')) return fv.responder(url, init);
     return cat.responder(url, init);
   };
-  renderApp(path, responder);
+  const view = renderApp(path, responder);
   await waitFor(() => expect($('#world .react-flow__node') ?? $('#cv-start')).toBeTruthy());
-  return Object.assign(fv, { control: mp.control });
+  return Object.assign(fv, { control: mp.control, view, cat });
 }
 const confirmReady = () =>
   waitFor(() => {
@@ -375,5 +382,58 @@ describe('사본 그리기 · 결재 중 숨김 전환(T-P2-604f)', () => {
     await waitFor(() => expect($('#ver')!.textContent).toBe('열람 제한'));
     await waitFor(() => expect(memoTexts()).toEqual([]));
     expect($('#n-e-cust')).toBeNull();
+  });
+});
+
+describe('[F-722 ①] 같은 사람의 정체(담당 범위)만 바뀜 — 실제 화면 캐시(D-056)', () => {
+  it('[F-722][D-056] 확정 신청 사유를 넣은 뒤 담당 범위만 넓어지고 영역 다시 읽기가 늦어도 편집기 · 신청 창 · 입력이 그대로다', async () => {
+    const fv = await open('/model?area=a1', 'tmod');
+    fireEvent.click(await confirmReady());
+    await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
+    fireEvent.change($('#cf-why')!, { target: { value: '범위만 바뀜 사유' } });
+    let release!: () => void;
+    areaHold = new Promise<void>((r) => (release = r));
+    const wider = { ...meOf('tmod'), systems: [...meOf('tmod').systems, 'HR'] };
+    fv.cat.me = wider;
+    act(() => {
+      // 제품 순서(useMe): 정체 판정 → 새 나를 캐시에
+      applyIdentity(fv.view.queryClient, wider);
+      fv.view.queryClient.setQueryData(ME_QUERY_KEY, wider);
+    });
+    // 다시 읽기를 기다리는 동안 — 편집기를 내리지 않는다
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 80));
+    });
+    expect($('#world .react-flow__node')).not.toBeNull();
+    expect($<HTMLTextAreaElement>('#cf-why')?.value).toBe('범위만 바뀜 사유');
+    await act(async () => {
+      release();
+      areaHold = null;
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    await waitFor(() => expect($('#world .react-flow__node')).not.toBeNull());
+    expect($<HTMLTextAreaElement>('#cf-why')?.value).toBe('범위만 바뀜 사유');
+  });
+  it('[F-722][D-056] 다른 사람으로 바뀌면(사용자 id 다름) 앞 계정 화면을 붙잡지 않는다 — 다시 읽는 동안 편집기를 내림', async () => {
+    const fv = await open('/model?area=a1', 'tmod');
+    fireEvent.click(await confirmReady());
+    await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
+    fireEvent.change($('#cf-why')!, { target: { value: '앞 사람 사유' } });
+    let release!: () => void;
+    areaHold = new Promise<void>((r) => (release = r));
+    const other = { ...meOf('tmod'), id: 'tmod2', name: '다른 모델러' };
+    fv.cat.me = other;
+    act(() => {
+      applyIdentity(fv.view.queryClient, other);
+      fv.view.queryClient.setQueryData(ME_QUERY_KEY, other);
+    });
+    await waitFor(() => expect($('#pn-confirm')).toBeNull());
+    await act(async () => {
+      release();
+      areaHold = null;
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    await waitFor(() => expect($('#world .react-flow__node')).not.toBeNull());
+    expect($('#cf-why')).toBeNull();
   });
 });
