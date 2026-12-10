@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fromSnapshot, liveItems, viewsMap, type LiveItems } from '@neodb/model-doc';
 import type { DictSearchItem } from '@neodb/api-client';
 import { GRID_PAGE, bulkPlan, gridCount, gridRows, marks, replacePlan, applySig } from '../src/pages/model/grid/gridModel';
-import { initialView, inView, itemsInView, nameError, newViewName, viewKey, viewList } from '../src/pages/model/views/viewModel';
+import { initialView, inView, viewDelToast, itemsInView, nameError, newViewName, viewKey, viewList } from '../src/pages/model/views/viewModel';
 import * as vo from '../src/pages/model/views/viewOps';
 import * as ed from '../src/pages/model/edits';
 import { DICT_LIMIT, basketRowOf, dictMoreText, dictNoneText, srcBadge, termAttrInput, wizardHref } from '../src/pages/model/dict/dictModel';
@@ -363,5 +363,11 @@ describe('트리 명령 실행기(treeCmd)', () => {
     const e = dupItems().entities.find((x) => x.id === 'e-cust')!;
     expect(findAttr(e, { n: '고객명', p: 'CUST_NM' })).toBeNull();
     expect(findAttr(e, { n: '고객번호', p: 'CUST_NO' })!.id).toBe('a-cno');
+  });
+});
+
+describe('보기 삭제 토스트(BH-model-413 · 목업 model.html 3182)', () => {
+  it('문구에 되살리는 곳까지 — ‘지운 항목에서 되살릴 수 있습니다’', () => {
+    expect(viewDelToast('보기A')).toBe('‘보기A’ 보기를 지웠습니다 · 엔터티는 그대로입니다 — 지운 항목에서 되살릴 수 있습니다');
   });
 });

@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
 import type * as Y from 'yjs';
 import { liveItems, type LiveItems } from '@neodb/model-doc';
 import type { ApiClient, Area, DictSearchItem, Me } from '@neodb/api-client';
@@ -15,6 +16,9 @@ import { canUser } from '@neodb/rules';
 import { meToActor, rulesCtxFor } from '../../../session/access';
 import type { ToastAction } from '../../../shell/Toast';
 import { ENT_MIME } from '../../../shell/ModelObjTree';
+import { judgedByName, judgedKey, withJudged, type Judged } from '../../../shell/objTreeRows';
+import { JUDGE_NAMES_MAX } from '@neodb/domain';
+import { judgeNames, listStdAll } from '../../standardize/port';
 import { bridgeState, leaveTree, openDictTab, publishTree, setTreeHandler, setTreeTab, takeTreeCmd, useTreeBridge, type TreeEvent } from '../../../shell/treeCmdBus';
 import { josa } from '../../system/areaRules';
 import type { CanvasHandle } from '../canvas/Canvas';
@@ -27,7 +31,7 @@ import { live as relLive, relState, setRel } from '../relations/relStore';
 import { startRelTool } from '../toolbar/RelTool';
 import { countText, delGroups } from '../trash/groups';
 import { runTreeCmd, type TreeCmdDeps } from '../treeCmd';
-import { AttrGrid } from '../grid/AttrGrid';
+import { AttrGrid, JUDGE_TO_S } from '../grid/AttrGrid';
 import type { SaveSeq } from '../grid/gridModel';
 import { DictTab, TERM_MIME } from '../dict/DictTab';
 import { termAttrInput } from '../dict/dictModel';
@@ -96,7 +100,7 @@ export interface GDeps {
   canvas: RefObject<CanvasHandle | null>;
   guard(): boolean;
   toast(text: string, type?: 'success' | 'info' | 'danger', actions?: ToastAction[]): void;
-  edited(text: string): void;
+  edited(text: string, more?: ToastAction[]): void;
   select(id: string | null): void;
   selectAttr(aid: string | null): void;
   openPanel(): void;
@@ -108,6 +112,12 @@ export interface GDeps {
   /** 지운 항목 패널(트리 ‘지운 항목’ — 512 ~ 514) */
   openTrash(): void;
 }
+
+/** 트리 표준 판정 다시 읽기 — 판정 worker가 따라올 때까지(표 보기 JUDGE_POLL_MS · F-769와 같은 간격 · 횟수) */
+const TREE_JUDGE_POLL_MS = 3_000;
+const TREE_JUDGE_TRIES = 5;
+/** 트리 도메인 이름을 읽을 사전 도메인 수 상한(한 영역의 표준 용어 도메인 — 넘으면 나머지는 도메인 없이) */
+const TREE_DOM_MAX = 50;
 
 export function useModelG(d: GDeps) {
   const L = useRef(d);
@@ -123,6 +133,53 @@ export function useModelG(d: GDeps) {
   const tabWas = useRef<'m' | 'd'>('m');
   const br = useTreeBridge();
   const views = useMemo(() => viewList(items), [items]);
+  // 트리 ‘표준 용어 · 도메인’ 묶음의 표준 상태 = 서버 판정(std-align) 우선 — 가져온 모델은 문서 표시가 없다(BH-model-389 · 390, objTreeRows withJudged).
+  // 속성 이름 · 물리명이 바뀌면 다시 읽고, 판정 worker가 아직 못 따라온 속성이 있으면 3초마다 몇 번 더 읽는다(표 보기 JUDGE_POLL_MS와 같은 방식).
+  const own = useMemo(() => items.entities.filter((e) => !e.ref).flatMap((e) => e.attrs.map((a) => `${e.id}/${a.id}/${a.name}/${a.phys ?? ''}`)), [items]);
+  const stdQ = useQuery<ReadonlyMap<string, Judged>>({
+    queryKey: ['std-align', 'tree', d.area.id, d.area.version.ver, own.join('|')],
+    enabled: !!d.area.id && own.length > 0,
+    staleTime: 10_000,
+    refetchInterval: (q) => (q.state.data && q.state.data.size < own.length && q.state.dataUpdateCount < TREE_JUDGE_TRIES ? TREE_JUDGE_POLL_MS : false),
+    queryFn: async ({ signal }) => {
+      const ver = d.area.version.ver;
+      const r = await listStdAll(d.api, d.area.id, ver, {}, signal);
+      const listed = r.ok ? r.data.items.filter((x) => x.kind === 'attr') : [];
+      // 판정 열쇠 → (상태, 사전 도메인 id) — 도메인 이름은 아래에서 한 번씩만 읽는다(트리 ‘도메인’ 묶음 — 목업 app.js 3343)
+      const raw = new Map<string, { s: string; dom: string | null }>();
+      if (listed.length) for (const x of listed) raw.set(judgedKey(x.entityId, x.itemId), { s: x.s, dom: x.s === 'ok' ? x.domainId : null });
+      else {
+        // 판정 목록을 아직 짓는 중(빈 목록) — 표 보기와 같이 이름 판정으로(AttrGrid · std-align judge)
+        const ents = L.current.items.entities;
+        const names = [...new Set(ents.filter((e) => !e.ref).flatMap((e) => e.attrs.filter((a) => !a.s).map((a) => a.name)))];
+        const byName = new Map<string, string>();
+        const domOf = new Map<string, string | null>();
+        for (let i = 0; i < names.length && i < JUDGE_NAMES_MAX * 40; i += JUDGE_NAMES_MAX) {
+          const j = await judgeNames(d.api, d.area.id, ver, names.slice(i, i + JUDGE_NAMES_MAX).map((name) => ({ name })), signal);
+          if (!j.ok) break;
+          for (const x of j.data.items) {
+            byName.set(x.name, JUDGE_TO_S[x.st] ?? x.st);
+            domOf.set(x.name, x.proposal?.domainId ?? null);
+          }
+        }
+        for (const e of ents) for (const a of e.attrs) {
+          const k = judgedKey(e.id, a.id);
+          const s = judgedByName([e], byName).get(k);
+          if (s !== undefined) raw.set(k, { s, dom: s === 'ok' ? (domOf.get(a.name) ?? null) : null });
+        }
+      }
+      const ids = [...new Set([...raw.values()].flatMap((x) => (x.dom ? [x.dom] : [])))].slice(0, TREE_DOM_MAX);
+      const names = new Map<string, string>();
+      await Promise.all(
+        ids.map(async (id) => {
+          const g = await d.api.call('dictionaryGetItem', { path: { kind: 'domain', id } }).catch(() => null);
+          if (g?.ok && g.data.name) names.set(id, g.data.name);
+        }),
+      );
+      return new Map([...raw].map(([k, x]) => [k, { s: x.s, dom: x.dom ? (names.get(x.dom) ?? null) : null }] as const));
+    },
+  });
+  const treeEnts = useMemo(() => withJudged(items.entities, stdQ.data), [items, stdQ.data]);
   const curName = views.find((v) => v.id === viewId)?.name ?? '';
 
   /* ----- 보기 ----- */
@@ -382,7 +439,7 @@ export function useModelG(d: GDeps) {
     publishTree({
       area: d.area.id,
       areaName: d.area.name,
-      entities: items.entities,
+      entities: treeEnts,
       rels: items.relations.map((r) => ({ from: r.from, to: r.to, id: r.id, name: r.name, kind: r.kind, miss: physFkMissing(items, r), fkAttrs: r.fk.map((f) => f.child) })),
       mode: d.layout === 'P' ? 'P' : d.layout === 'A' ? 'A' : 'L',
       cons,
@@ -395,7 +452,7 @@ export function useModelG(d: GDeps) {
       user: d.me.id,
       system: d.area.systemCode,
     });
-  }, [items, viewId, d.selected, editWhy, views, d.layout]);
+  }, [items, treeEnts, viewId, d.selected, editWhy, views, d.layout]);
   // 떠나도 객체 행은 남긴다 — 다른 화면 트리에서도 명령을 고를 수 있게(사전 탭만 닫힘 · TP2406g-03)
   useEffect(() => () => leaveTree(), []);
   // 다른 화면 트리에서 고른 명령 — 도착해서 한 번(417). 도착 즉시 꺼내(다른 영역 · 다른 사용자 명령은 그 자리에서 버림 — 목업 3367),
@@ -477,7 +534,7 @@ export function useModelG(d: GDeps) {
       )}
       {grid && <AttrGrid items={items} layout={d.layout} doc={d.doc} api={d.api} canEdit={canEdit} guard={() => L.current.guard()} toast={(t, ty) => L.current.toast(t, ty)} edited={(t) => L.current.edited(t)} onClose={closeGrid} areaId={d.area.id} ver={d.area.version.ver} save={d.save} />}
       {ask && (
-        <ViewPop ask={ask} items={items} viewId={viewId} selected={d.selected} doc={d.doc} uid={d.me.id} guard={() => L.current.guard()} toast={(t, ty) => L.current.toast(t, ty)} edited={(t) => L.current.edited(t)} setView={setView} onClose={() => setAsk(null)} />
+        <ViewPop ask={ask} items={items} viewId={viewId} selected={d.selected} doc={d.doc} uid={d.me.id} guard={() => L.current.guard()} toast={(t, ty) => L.current.toast(t, ty)} edited={(t, m) => L.current.edited(t, m)} openTrash={() => L.current.openTrash()} setView={setView} onClose={() => setAsk(null)} />
       )}
       <div className="sr-only" aria-live="polite" id="view-live">
         {live}

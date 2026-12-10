@@ -8,7 +8,8 @@ import type * as Y from 'yjs';
 import type { LiveItems } from '@neodb/model-doc';
 import { ALL_VIEW } from '../edits';
 import type { ViewAsk } from './gApi';
-import { nameError, newViewName, viewList } from './viewModel';
+import { nameError, newViewName, viewDelToast, viewList } from './viewModel';
+import type { ToastAction } from '../../../shell/Toast';
 import * as vo from './viewOps';
 
 export interface ViewPopProps {
@@ -20,7 +21,9 @@ export interface ViewPopProps {
   uid: string;
   guard(): boolean;
   toast(text: string, type?: 'success' | 'info' | 'danger'): void;
-  edited(text: string): void;
+  edited(text: string, more?: ToastAction[]): void;
+  /** 지운 항목 패널 열기(보기 삭제 토스트 [지운 항목 보기] — 목업 model.html 3182) */
+  openTrash(): void;
   setView(id: string): void;
   onClose(): void;
 }
@@ -135,7 +138,7 @@ export function ViewPop(p: ViewPopProps) {
       vo.deleteView(p.doc, cur.id, p.uid);
       p.onClose();
       if (p.viewId === cur.id) p.setView(ALL_VIEW);
-      p.edited(`‘${cur.name}’ 보기를 지웠습니다 · 엔터티는 그대로입니다`);
+      p.edited(viewDelToast(cur.name), [{ label: '지운 항목 보기', fn: () => p.openTrash() }]);
     };
     return (
       <Pop label="보기 삭제" onOk={ok} onClose={p.onClose}>

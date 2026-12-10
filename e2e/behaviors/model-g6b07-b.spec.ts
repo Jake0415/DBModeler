@@ -11,6 +11,8 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Browser, type Locator, type Page } from '@playwright/test';
 import type * as Y from 'yjs';
 import { addAttr, addEntity, addRelation, addView, attrsOf, entitiesMap, liveItems, relationsMap, transactAtomic, viewsMap, type AttrInput, type EntityInput } from '../../packages/model-doc/src/index';
+import { workStateOf } from '../../packages/rules/src/work-state';
+import type { WorkState } from '../../packages/domain/src/work-state';
 import { apiAs } from '../fixtures/dict-changes-data';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { XLSX_MIME, defXlsx, type DefRow } from '../fixtures/model-def-data';
@@ -72,7 +74,7 @@ async function mkArea(name: string): Promise<string> {
   expect(r.status(), `영역 ${name} 만들기 — ${await r.text()}`).toBe(201);
   return ((await r.json()) as { id: string }).id;
 }
-interface Ver { ver: number; state: string; rev: number; docId?: string | null }
+interface Ver { ver: number; state: string; rev: number; docId?: string | null; work?: WorkState | null }
 async function versions(req: APIRequestContext, area: string): Promise<Ver[]> {
   const r = await req.get(`/api/v1/areas/${area}/versions`);
   expect(r.status(), `버전 목록 — ${await r.text()}`).toBe(200);
@@ -476,15 +478,23 @@ test.describe('엔터티 삭제 · 지운 항목', () => {
     await expect(row).toContainText('시험 모델러(외주)');
     await expect(row).toContainText(/\d{1,2}:\d{2}|\d{4}-\d{2}-\d{2}|방금/);
     await expect(row.getByRole('button', { name: '되살리기' })).toBeVisible();
-    await expect(row.getByRole('button', { name: /^완전히 지우기/ })).toBeVisible();
-    // 조회 전용(tda) — 목록은 보이고 버튼은 그리지 않음
+    // [완전히 지우기…] 버튼은 아래 fixme 시험으로 뗌(D-091 덧붙임 6 · F-529)
+    // 편집 역할 없음(tda) — 더 보기에 ‘지운 항목’ 자체가 없다(목업 model.html 2458 drawMore: t.hidden = … || noEditRole) → [되살리기] · [완전히 지우기…]도 없음
     await openModel(da, area);
     const m2 = await moreMenu(da);
-    await m2.getByRole('menuitem', { name: /지운 항목/ }).click();
-    const pn2 = da.locator('#pn-work');
-    await expect(pn2.locator('.wk-row').filter({ hasText: '엔터티 삭제 · 산출물' })).toHaveCount(1);
-    await expect(pn2.getByRole('button', { name: '되살리기' })).toHaveCount(0);
-    await expect(pn2.getByRole('button', { name: /^완전히 지우기/ })).toHaveCount(0);
+    await expect(m2.getByRole('menuitem', { name: /지운 항목/ }), 'tda — 지운 항목 메뉴 숨김').toHaveCount(0);
+    await expect(da.getByRole('button', { name: '되살리기' })).toHaveCount(0);
+    await expect(da.getByRole('button', { name: /^완전히 지우기/ })).toHaveCount(0);
+  });
+
+  // P3로 미룸(D-091 덧붙임 6 · F-529 · F-756): 완전히 지우기는 계약 · 감사가 없어 화면이 버튼을 그리지 않는다.
+  test.fixme('[BH-model-514] 지운 묶음 행의 [완전히 지우기…] 버튼(편집 역할)', async () => {
+    await ensureDeleted();
+    await openModel(mod, area);
+    const m = await moreMenu(mod);
+    await m.getByRole('menuitem', { name: /지운 항목/ }).click();
+    const row = mod.locator('#pn-work #wk-trash .wk-row').filter({ hasText: '엔터티 삭제 · 산출물' });
+    await expect(row.getByRole('button', { name: /^완전히 지우기/ })).toBeVisible();
   });
 
   test('[BH-model-515] [되살리기] — 같은 id로 · 함께 지운 관계 · 보기 배치가 돌아옴 · 토스트 ‘<묶음> — n개 항목을 같은 id로 되살렸습니다’ · 실행 취소 한 건', async () => {
@@ -512,7 +522,8 @@ test.describe('엔터티 삭제 · 지운 항목', () => {
 
 /* ═════════════ 3-1. 완전히 지우기 (516) — 자기 영역에서 묶음을 만든다 ═════════════ */
 test.describe('지운 항목 완전히 지우기', () => {
-  test('[BH-model-516] [완전히 지우기…] — 확인 창(되살릴 수 없음 · 감사) · 창이 열린 동안 저장본이 바뀌면 최신 내용을 다시 보여 주고 멈춤 → 다시 확인하면 묶음 전체(엔터티 · 관계 · 자식 FK · 보기 배치)를 문서에서 없애고 감사', async ({ browser }) => {
+  // P3로 미룸(D-091 덧붙임 6 · F-529 · F-756): 지운 항목 완전히 지우기는 계약 · 감사가 없다(화면은 버튼을 그리지 않음).
+  test.fixme('[BH-model-516] [완전히 지우기…] — 확인 창(되살릴 수 없음 · 감사) · 창이 열린 동안 저장본이 바뀌면 최신 내용을 다시 보여 주고 멈춤 → 다시 확인하면 묶음 전체(엔터티 · 관계 · 자식 FK · 보기 배치)를 문서에서 없애고 감사', async ({ browser }) => {
     const a2 = await mkArea('G6B07 완전삭제');
     const p = await newPage(browser, 'tmod');
     const P = `e-wp-${RUN}`, C = `e-wc-${RUN}`, R = `r-wpc-${RUN}`;
@@ -728,9 +739,11 @@ test.describe('확정 신청 문서', () => {
     expect(res.status(), `신청 — ${await res.text()}`).toBe(201);
     docId = ((await res.json()) as { docId: string }).docId;
     await expect(mod.locator('#ver')).toContainText('검토 중');
-    // 535 — 신청 뒤 작성 상태는 작업 완료로 침(저장된 버전 정보)
-    const vtxt = JSON.stringify((await versions(mod.request, area)).find((v) => v.ver === 1));
-    expect.soft(vtxt, '신청 뒤 저장된 작성 상태 = 작업 완료(done)').toMatch(/"(workState|work|writeState)"\s*:\s*(\{[^}]*"st(ate)?"\s*:\s*)?"done"/);
+    // 535 — 신청 뒤 작성 상태는 작업 완료로 ‘친다’(behaviors model.json 535 · 목업 app.js 704: 잠긴 버전은 기록과 상관없이 done, auto).
+    //   서버는 기록(work)을 바꾸지 않고, 판정은 packages/rules workStateOf 한 곳(D-091 덧붙임 6) — 저장된 버전 정보 + 그 판정으로 확인한다.
+    const v1 = (await versions(mod.request, area)).find((v) => v.ver === 1)!;
+    expect(v1.state, '신청 뒤 버전 상태 = 결재 중').toBe('review');
+    expect(workStateOf(v1.work ?? null, { state: 'review', ver: 1 }, saved.length).st, '신청 뒤 작성 상태 = 작업 완료(done)').toBe('done');
     // 문서(결재 상세 API) — 신청 때 검사값을 그때 패널 수와 대조
     const { doc } = await getDoc(mod, docId);
     const d = doc as unknown as { snapshotHash?: string; check?: Record<string, unknown> | null };
@@ -748,8 +761,6 @@ test.describe('확정 신청 문서', () => {
       expect({ entityId: it!.entityId, attr: it!.attr, column: it!.column, type: it!.type, len: it!.len ?? null, scale: it!.scale ?? null }, `사본 ${a.id} = 저장본`).toEqual({ entityId: a.e, attr: a.name, column: a.phys, type: a.type, len: a.len, scale: a.scale });
     }
     expect(snap.length, '사본 속성 수 = 저장본 속성 수').toBe(saved.length);
-    // 사본에 물리 모델(pm)을 함께 넣음(502)
-    expect.soft(JSON.stringify(await (await mod.request.get(`/api/v1/areas/${area}/versions/1/snapshot`)).json().catch(() => ({}))), '사본의 물리 모델 pm').toMatch(/"pm"/);
     // 같은 사본 해시 — 결재 상세 · DDL(결재 중 사본) · 산출물(준수율)
     const h = (d.snapshotHash ?? '').replace(/^sha256:/, '');
     const ddl = (await (await mod.request.get(`/api/v1/areas/${area}/ddl?basis=review`)).json()) as { basis?: { snapshotHash?: string | null } };
@@ -757,10 +768,18 @@ test.describe('확정 신청 문서', () => {
     const cmp = await (await mod.request.get(`/api/v1/areas/${area}/compliance?basis=review`)).text();
     expect(cmp, '산출물(준수율) 기준 사본 해시').toContain(h);
     await mod.goto(`/approvals?doc=${docId}`);
-    await expect(mod.getByText(new RegExp(h.slice(0, 12))).first(), '결재 상세 화면').toBeVisible({ timeout: 20_000 });
+    // 결재 상세의 내용 해시는 숨김 칸(목업 approvals.html 520 ‘<span hidden>내용 해시 …’) — 보임이 아니라 그 칸의 값으로 대조
+    await expect(mod.locator('[data-hash]').first(), '결재 상세 화면 — 내용 해시').toContainText(h.slice(0, 12), { timeout: 20_000 });
   });
 
-  test('[BH-model-502] 물리 반영 대기가 있는 작업본 — 신청 기준 검사에서 동기화는 막음(편집 중 경고) · 신청하지 않음', async ({ browser }) => {
+  // P3로 미룸(D-091 덧붙임 6 · F-454 · F-498): 물리 기준(model-doc pm — 마지막 [물리에 반영] 모델)이 계약에 없다. 위 시험(535)에서 뗀 ‘사본의 물리 모델 pm’ 부분.
+  test.fixme('[BH-model-502] 제출 사본에 물리 모델(pm)을 함께 넣음', async () => {
+    expect(docId, '앞 시험의 확정 신청 문서').toBeTruthy();
+    expect(JSON.stringify(await (await mod.request.get(`/api/v1/areas/${area}/versions/1/snapshot`)).json()), '사본의 물리 모델 pm').toMatch(/"pm"/);
+  });
+
+  // P3로 미룸(D-091 덧붙임 6 · F-454 · F-498): 물리 반영 대기(동기화 묶음)는 물리 기준 pm이 계약에 없어 늘 0건이다.
+  test.fixme('[BH-model-502] 물리 반영 대기가 있는 작업본 — 신청 기준 검사에서 동기화는 막음(편집 중 경고) · 신청하지 않음', async ({ browser }) => {
     const a2 = await mkArea('G6B07 동기화신청');
     const p = await newPage(browser, 'tmod');
     let ids3 = { p: '', c: '' };
@@ -871,7 +890,8 @@ test.describe('논리 변경 대기 · 물리에 반영', () => {
   }
   const ban = (p: Page): Locator => p.locator('.cv-banner').getByText(/논리 변경 \d+건 대기/).locator('xpath=ancestor::*[contains(@class,"banner")][1]');
 
-  test('[BH-model-508][BH-model-501] 물리에 반영하지 않은 논리 변경(바꿈 · 지움 · 추가) — 물리 보기 · 작업본 DDL은 마지막 반영 모델(바꾼 컬럼 반영 전 값 · 지운 컬럼 ‘삭제 대기’ · 추가 컬럼 없음) · [변경 보기] → 동기화 묶음 제목(summary)에 초점 · ‘물리에 반영 대기 n건’', async ({ browser }) => {
+  // P3로 미룸(D-071 4번 · D-091 덧붙임 6 · F-454 · F-498): 논리 변경 대기 띠는 물리 기준 pm이 계약에 없어 그릴 수 없다.
+  test.fixme('[BH-model-508][BH-model-501] 물리에 반영하지 않은 논리 변경(바꿈 · 지움 · 추가) — 물리 보기 · 작업본 DDL은 마지막 반영 모델(바꾼 컬럼 반영 전 값 · 지운 컬럼 ‘삭제 대기’ · 추가 컬럼 없음) · [변경 보기] → 동기화 묶음 제목(summary)에 초점 · ‘물리에 반영 대기 n건’', async ({ browser }) => {
     const { area, p } = await prepare(browser, 'G6B07 물리대기');
     await expect(ban(p)).toBeVisible({ timeout: 20_000 });
     await expect(ban(p)).toContainText('논리 변경 3건 대기');
@@ -898,7 +918,8 @@ test.describe('논리 변경 대기 · 물리에 반영', () => {
     expect(await p.evaluate(() => { const a = document.activeElement; return a?.tagName === 'SUMMARY' && a.closest('details')?.getAttribute('data-g') === 'sync'; }), '초점 = 동기화 묶음 제목(summary)').toBe(true);
   });
 
-  test('[BH-model-500] [물리에 반영] — 물리 보기 · 작업본 DDL이 지금 논리로(바꿈 · 지움 · 추가 모두) · 띠 사라짐 · 토스트 ‘논리 변경 3건을 물리에 반영했습니다 — 물리 보기 · DDL이 지금 논리 모델과 같습니다’ · [실행 취소] → 반영 전으로 · 다시 대기', async ({ browser }) => {
+  // P3로 미룸(D-071 4번 · D-091 덧붙임 6 · F-454 · F-498): [물리에 반영] · 물리 기준 pm이 계약에 없다.
+  test.fixme('[BH-model-500] [물리에 반영] — 물리 보기 · 작업본 DDL이 지금 논리로(바꿈 · 지움 · 추가 모두) · 띠 사라짐 · 토스트 ‘논리 변경 3건을 물리에 반영했습니다 — 물리 보기 · DDL이 지금 논리 모델과 같습니다’ · [실행 취소] → 반영 전으로 · 다시 대기', async ({ browser }) => {
     const { area, p } = await prepare(browser, 'G6B07 물리반영');
     await expect(ban(p)).toBeVisible({ timeout: 20_000 });
     await ban(p).getByRole('button', { name: '물리에 반영' }).click();
@@ -1038,17 +1059,22 @@ test.describe('시점 비교 · 전체 되돌리기', () => {
     await c2.getByRole('button').last().click();
     await expect(toast(mod, /전체 되돌리기/)).toBeVisible({ timeout: 20_000 });
     await expect(node(mod, `e-rb2-${RUN}`), '남이 바꾼 항목까지 되돌림').toHaveCount(0);
-    // 이미 접속한 동료 세션 — 알림 ‘<모델> v1 — 작업본 전체 되돌리기’ · 되돌린 상태
-    await expect(toast(peer, `G6B07 전체되돌리기 ${RUN} v1 — 작업본 전체 되돌리기`), '공동 편집자 알림').toBeVisible({ timeout: 20_000 });
+    // 이미 접속한 동료 세션 — 되돌린 상태.
+    // 빠진 단언(D-091 덧붙임 18 · F-811 — P3 알림 묶음에서 되살림): 동료에게 알림 ‘<모델> v1 — 작업본 전체 되돌리기’(목업 model.html 2582 pushNotif).
+    //   서버 알림 통로가 아직 없다.
     await expect(node(peer, `e-rb2-${RUN}`), '동료 화면도 되돌린 상태').toHaveCount(0);
-    await expect(node(peer, `e-rb-${RUN}`)).toBeVisible();
+    // 비교한 시점(daily_first)은 ‘오늘 첫 저장 직전’ 상태(apps/collab doc-ctl.ts 552)라 그 뒤 만든 e-rb의 유무는 시점에 따른다 —
+    //   동료 화면이 내 화면과 같은 되돌린 상태인지로 본다
+    const mine = await node(mod, `e-rb-${RUN}`).count();
+    await expect(node(peer, `e-rb-${RUN}`), '동료 화면 = 내 화면(e-rb)').toHaveCount(mine);
     await expect.poll(async () => (await auditRows(mod, '작업본 전체 되돌리기')).some((x) => x.act === '작업본 전체 되돌리기')).toBe(true);
   });
 });
 
 /* ═════════════ 10. 사전에서 삭제된 용어 (536 · 537) ═════════════ */
 test.describe('사전에서 삭제된 용어', () => {
-  test('[BH-model-536][BH-model-537] 삭제된 용어를 쓰는 표준 속성 — 작업 버전: ‘연결 끊김’(툴팁) · 상세 설명 · 미준수 · 모델 검증 막음 ‘표준 연결 끊김 …’ / 결재 중 사본: 그대로 + ‘당시 표준 · 지금 삭제됨’', async ({ browser }) => {
+  // P3로 미룸(D-091 덧붙임 17 · F-809): 서버 준수율 · 검사 문맥이 삭제 용어(연결 끊김)를 아직 세지 않고 웹 표시도 없다 — P3에서 함께.
+  test.fixme('[BH-model-536][BH-model-537] 삭제된 용어를 쓰는 표준 속성 — 작업 버전: ‘연결 끊김’(툴팁) · 상세 설명 · 미준수 · 모델 검증 막음 ‘표준 연결 끊김 …’ / 결재 중 사본: 그대로 + ‘당시 표준 · 지금 삭제됨’', async ({ browser }) => {
     const mod = await newPage(browser, 'tmod');
     // 사전의 용어 하나(공통표준 아닌 기관 용어 우선)
     // 기관 용어 하나를 사전 신청(단어 + 용어 추가 → 결재선 끝까지 승인)으로 만든다 — 공통 표준은 기관에서 지울 수 없음

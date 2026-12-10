@@ -47,6 +47,8 @@ export interface WorkPanelProps {
   /** 서버 묶음 사건(가져오기 · 가져오기 취소 · 작업본 되돌리기 checkpoint_restore)마다 오르는 번호 — 바뀌면 시점 목록을 다시 읽는다(406kc) */
   reload?: number;
   toast(text: string, type: ToastType, acts?: ToastAction[]): void;
+  /** 방금 한 편집의 [실행 취소](되살리기 토스트 — 목업 model.html 2477 undoAction). 없으면 단추 없이 */
+  undoAct?(): ToastAction;
 }
 
 export function WorkPanel(p: WorkPanelProps) {
@@ -96,7 +98,7 @@ export function WorkPanel(p: WorkPanelProps) {
     if (blocked()) return;
     const r = restoreTrash(p.doc, grp, LOCAL);
     if (!r.restored.length) return p.toast(`되살리지 못했습니다 — ${r.kept.length ? '끝 엔터티가 지워진 관계입니다' : '대상이 없습니다'}`, 'danger');
-    p.toast(`${label} — ${r.restored.length}개 항목을 같은 id로 되살렸습니다${r.kept.length ? ` · ${r.kept.length}개는 되살리지 못했습니다(끝 엔터티가 지워진 관계)` : ''}`, r.kept.length ? 'info' : 'success');
+    p.toast(`${label} — ${r.restored.length}개 항목을 같은 id로 되살렸습니다${r.kept.length ? ` · ${r.kept.length}개는 되살리지 못했습니다(끝 엔터티가 지워진 관계)` : ''}`, r.kept.length ? 'info' : 'success', p.undoAct ? [p.undoAct()] : undefined);
   };
   /** 시점 읽기 — 없으면(404) 목업 문구 토스트 · 그 밖의 실패는 포트 문구 */
   const loadCp = async (id: string): Promise<Checkpoint | null> => {

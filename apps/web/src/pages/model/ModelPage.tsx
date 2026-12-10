@@ -538,19 +538,17 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     return true;
   };
   /** 실행 취소 단추가 붙은 편집 토스트 — 그 편집이 아직 마지막일 때만 되돌린다(BH-model-120) */
-  const edited = (text: string, more: ToastAction[] = []) => {
+  const undoAct = (): ToastAction => {
     const item = um.undoStack[um.undoStack.length - 1];
-    toast(text, 'success', [
-      {
-        label: '실행 취소',
-        fn: () => {
-          if (!item || um.undoStack[um.undoStack.length - 1] !== item) return toast('이후에 다른 편집이 있어 이 작업만 따로 되돌릴 수 없습니다 — Ctrl+Z로 차례대로 되돌리세요', 'info');
-          live$.current.step('undo');
-        },
+    return {
+      label: '실행 취소',
+      fn: () => {
+        if (!item || um.undoStack[um.undoStack.length - 1] !== item) return toast('이후에 다른 편집이 있어 이 작업만 따로 되돌릴 수 없습니다 — Ctrl+Z로 차례대로 되돌리세요', 'info');
+        live$.current.step('undo');
       },
-      ...more,
-    ]);
+    };
   };
+  const edited = (text: string, more: ToastAction[] = []) => toast(text, 'success', [undoAct(), ...more]);
   const select = (id: string | null) => {
     setSelected(id);
     setSelAttr(null);
@@ -1533,6 +1531,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
             cps={cps}
             reload={batchTick}
             toast={toast}
+            undoAct={undoAct}
           />
         ) : panel.open && <RightPanel ctx={ctx} wide={panel.wide} onWide={() => setPanel((p) => ({ ...p, wide: !p.wide }))} onClose={() => setPanel((p) => ({ ...p, open: false, pinned: false }))} />}
       </div>

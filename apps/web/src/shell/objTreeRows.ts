@@ -3,7 +3,7 @@
  * - 묶음 차례: 다이어그램 보기 · 엔터티 · 관계(물리: 관계 (FK) · 제약조건) · 지운 항목 · 표준 용어 · 도메인(용어 · 도메인).
  * - 메뉴: 역할 없음 = 숨김(editWhy 'hidden'), 지금 못 함 = 흐리게 + 이유(R-17). 보기에서 빼기 · 위로 · 아래로 · PK는 목업과 같은 이유.
  */
-import type { EntitySnap } from '@neodb/model-doc';
+import { isDocStdStatus, type EntitySnap } from '@neodb/model-doc';
 import type { TreeData, TreeRel } from './treeCmdBus';
 
 export type FolderId = 'vgrp' | 'egrp' | 'rgrp' | 'prgrp' | 'cgrp' | 'xgrp' | 'sgrp' | 'tgrp' | 'dgrp';
@@ -28,6 +28,45 @@ export interface Item {
 }
 
 const nameOf = (d: TreeData, id: string) => d.entities.find((e) => e.id === id)?.name ?? id;
+
+/** 서버 판정 열쇠(std-align 속성 행 — 같은 속성 id가 여러 엔터티에 있어도 그 엔터티 행만) */
+export const judgedKey = (entityId: string, attrId: string): string => `${entityId}\u0000${attrId}`;
+
+/**
+ * 속성 표준 상태에 서버 판정(std-align)을 입힌다 — 판정이 있으면 그것, 없으면 문서 표시(AttrSnap.s). 표 보기(AttrGrid)와 같은 기준.
+ * 가져온 모델은 문서에 표시가 없어 이것이 없으면 트리 ‘표준 용어 · 도메인’이 비었다(BH-model-389 · 390 — 목업 3088은 판정 s ok).
+ */
+/** 판정 하나 — 상태만(글자) 또는 상태 + 사전 도메인 이름(표준 용어의 도메인 — 문서에 도메인이 없을 때만 입힘) */
+export type Judged = string | { s: string; dom?: string | null };
+
+export function withJudged(ents: readonly EntitySnap[], judged: ReadonlyMap<string, Judged> | null | undefined): EntitySnap[] {
+  if (!judged || !judged.size) return ents as EntitySnap[];
+  return ents.map((e) => {
+    let hit = false;
+    const attrs = e.attrs.map((a) => {
+      const j = judged.get(judgedKey(e.id, a.id));
+      const s = typeof j === 'string' ? j : j?.s;
+      const dom = typeof j === 'object' && j.dom && !a.dom ? j.dom : null;
+      if (!isDocStdStatus(s) || (s === a.s && !dom)) return a;
+      hit = true;
+      return dom ? { ...a, s, dom } : { ...a, s };
+    });
+    return hit ? { ...e, attrs } : e;
+  });
+}
+
+/** 이름 판정(std-align judge — 목록을 아직 짓는 중일 때) → 판정 열쇠 맵. 문서 표시가 없는 자기 영역 속성만 */
+export function judgedByName(ents: readonly EntitySnap[], byName: ReadonlyMap<string, string>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const e of ents) {
+    if (e.ref) continue;
+    for (const a of e.attrs) {
+      const s = a.s ? undefined : byName.get(a.name);
+      if (s !== undefined) out.set(judgedKey(e.id, a.id), s);
+    }
+  }
+  return out;
+}
 
 /** 표준 용어(표준 · 물리명 있는 속성 — 목업 3088) · 도메인 */
 export function stdOf(d: TreeData): { terms: Array<{ name: string; abbr: string; dom: string; ents: string[] }>; doms: Array<{ name: string; ents: string[] }> } {

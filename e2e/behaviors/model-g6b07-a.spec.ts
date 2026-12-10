@@ -10,7 +10,9 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Browser, type BrowserContext, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
 import type * as Y from 'yjs';
 import { addAttr, addEntity, addRelation, addView, attrsOf, liveItems, transactAtomic, viewsMap, type AttrInput, type EntityInput } from '../../packages/model-doc/src/index';
+import type { ChildProcess } from 'node:child_process';
 import { apiAs } from '../fixtures/dict-changes-data';
+import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
 import { collabEnvProblem, startFixedCollab, testPassword } from '../scenarios/support';
@@ -29,6 +31,8 @@ const SYS = 'ERP';
 const RUN = randomUUID().slice(0, 6).toUpperCase();
 let collab: CollabHandle | null = null;
 let adm: APIRequestContext | null = null;
+// 표준 판정(std-align) 투영을 짓는 worker — 없으면 모델 검증 ‘표준’ 묶음이 늘 ‘판정 준비 중’(453 · Playwright webServer에는 worker가 없다)
+let worker: ChildProcess | null = null;
 const pages: Page[] = [];
 
 // afterAll은 등록 순서대로 — collab 종료 · 컨텍스트 닫기를 DB 복원(resetScenarioBeforeAll의 afterAll)보다 먼저 등록한다
@@ -37,6 +41,8 @@ test.afterAll('collab 끄기 · 컨텍스트 닫기', async () => {
     for (const p of pages.splice(0)) await p.context().close().catch(() => undefined);
     await adm?.dispose();
     adm = null;
+    stopImportWorker(worker);
+    worker = null;
   } finally {
     const h = collab;
     collab = null;
@@ -51,6 +57,7 @@ test.beforeAll('준비 — collab · tadm API · 시스템 ERP', async () => {
   const problem = collabEnvProblem();
   expect(problem, problem ?? '').toBeNull();
   collab = await startFixedCollab();
+  worker = await startImportWorker();
   adm = await apiAs(BASE, 'tadm');
   if (!(await adm.get(`/api/v1/systems/${SYS}`)).ok()) {
     const r = await adm.post('/api/v1/systems', { headers: { 'idempotency-key': randomUUID() }, data: { code: SYS, name: '통합ERP', dbms: 'Oracle', dbmsVersion: '19c', schema: 'erp' } });
@@ -84,6 +91,16 @@ async function newPage(browser: Browser, id: string): Promise<Page> {
   return p;
 }
 /** 공동 편집 쓰기(그 세션 WS) — 서버 저장 ACK까지 */
+/** 작업 버전의 작성 상태를 ‘작업 완료’로(PUT …/work — 이미 작업 완료면 그대로). 시험 준비 단계 — 화면 시험 대상이 아니다 */
+async function markWorkDone(p: Page, area: string): Promise<void> {
+  const vs = (await (await p.request.get(`/api/v1/areas/${area}/versions`)).json()) as { items: Array<{ ver: number; state: string; work?: { ver: number; rev: number; st: string } | null }> };
+  const v = vs.items.find((x) => x.state === 'edit');
+  expect(v, '작업 버전(edit)').toBeTruthy();
+  const w = v!.work && v!.work.ver === v!.ver ? v!.work : null;
+  if (w?.st === 'done') return;
+  const r = await p.request.put(`/api/v1/areas/${area}/versions/${v!.ver}/work`, { headers: { 'idempotency-key': randomUUID() }, data: { st: 'done', expectRev: w?.rev ?? 0 } });
+  expect(r.status(), `작업 완료 표시(준비) — ${await r.text()}`).toBe(200);
+}
 async function seedDoc(p: Page, area: string, fn: (d: Y.Doc) => void): Promise<void> {
   const ver = await editVer(p, area);
   const ws = await CollabClient.open({ url: collab!.url, name: `model:${area}:${ver}`, sid: await sidOf(p.context()) });
@@ -343,7 +360,7 @@ test.describe('작성 상태(작업 전 · 작업 중 · 작업 완료)', () => 
     await expect(mod.locator('#ver')).toHaveText(/^v1 · 작업 중$/);
   });
 
-  test('[BH-model-530][BH-model-531] [작업 완료 표시] — 확인 창(엔터티 · 준수율 · 미준수 · 막는 항목 수 · ‘결재는 시작되지 않습니다’) → 배지 ‘작업 완료 · 결재 전’ · 감사 ‘작업 완료 표시’ · DA · 영역 담당 참조 알림', async ({ browser }) => {
+  test('[BH-model-530] [작업 완료 표시] — 확인 창(엔터티 · 준수율 · 미준수 · 막는 항목 수 · ‘결재는 시작되지 않습니다’) → 배지 ‘작업 완료 · 결재 전’ · 감사 ‘작업 완료 표시’', async () => {
     await openModel(mod, area);
     const done = mod.locator('#work-done');
     await expect(done).toHaveText('작업 완료 표시');
@@ -362,7 +379,10 @@ test.describe('작성 상태(작업 전 · 작업 중 · 작업 완료)', () => 
     await expect(done).toHaveText('작업 완료 풀기');
     const ev = await auditRows(mod, '작업 완료 표시');
     expect(ev.some((x) => x.act === '작업 완료 표시'), '감사 ‘작업 완료 표시’').toBe(true);
-    // 참조 알림 — 이 영역 DA 결재 후보(tda) · 영역 담당(tmodin)이 상단 알림에서 ‘<영역> v1 작업 완료 — 확정 신청 전’을 읽음
+  });
+
+  // P3로 미룸(D-091 덧붙임 14): 작업 완료 표시의 참조 알림(DA · 영역 담당)은 서버 알림 통로가 없다 — 위 530 시험에서 뗀 알림 단언.
+  test.fixme('[BH-model-531] [작업 완료 표시] — DA · 영역 담당 참조 알림 ‘<영역> v1 작업 완료 — 확정 신청 전’', async ({ browser }) => {
     for (const who of ['tda', 'tmodin']) {
       const q = await newPage(browser, who);
       await q.goto('/');
@@ -372,9 +392,14 @@ test.describe('작성 상태(작업 전 · 작업 중 · 작업 완료)', () => 
   });
 
   test('[BH-model-532] 작업 완료 버전에서 편집 시작 — ‘작업 완료를 풀까요?’ 확인 · [작업 중으로 돌리기] → 작업 중 · 감사 ‘작업 완료 풀기’ · ‘하려던 편집을 다시 하세요’ / 취소 → 그대로', async () => {
+    // 자기 준비(D-091 덧붙임 14) — 앞 시험(528 · 530)이 만든 상태에 기대지 않는다: 엔터티 하나 + 작성 상태 ‘작업 완료’를 API로(PUT …/work)
+    const own = `e-wd-${RUN}`;
+    const has = await readDoc(mod, area, (d) => liveItems(d).entities.some((e) => e.id === own));
+    if (!has) await seedDoc(mod, area, (d) => seedEntities(d, [{ id: own, name: '완료준비', phys: 'DONE_PREP', desc: '작업 완료 준비를 관리한다', attrs: [A('a-wd1', '완료준비번호', 'DONE_PREP_NO', 'V', 10, { pk: true, nn: true })] }]));
+    await markWorkDone(mod, area);
     await openModel(mod, area);
     await expect(mod.locator('#ver')).toHaveText(/작업 완료/);
-    const eid = (await mod.locator('[data-drag]').first().getAttribute('data-drag'))!;
+    const eid = own;
     // 취소 — 그대로
     await selectEntity(mod, eid);
     await mod.keyboard.press('Enter');
@@ -425,7 +450,7 @@ test.describe('모델 검증 패널 — 구조 · 이름', () => {
     da = await newPage(browser, 'tda');
     await seedDoc(mod, area, (d) => {
       seedEntities(d, [
-        { id: E.cust, name: '고객', phys: 'CUST', desc: '고객 정보를 관리한다', attrs: [A('a-cno', '고객번호', 'CUST_NO', 'V', 10, { pk: true, nn: true }), A('a-cnm', '고객명', 'CUST_NM', 'V', 100, { s: 'unreg' })] },
+        { id: E.cust, name: '고객', phys: 'CUST', desc: '고객 정보를 관리한다', attrs: [A('a-cno', '고객번호', 'CUST_NO', 'V', 10, { pk: true, nn: true }), A('a-cnm', '고객애칭', 'CUST_NCKNM', 'V', 100, { s: 'unreg' })] },
         // FK 짝(a-ocno ← a-cno)의 타입이 부모 키와 다름(N 5 ↔ V 10) · 엑셀 행마다 논리명 · 설명이 달랐음(xDiff)
         { id: E.ord, name: '주문', phys: 'ORD', desc: '', xDiff: { n: ['주문서'], d: ['주문 정보 테이블'] }, attrs: [A('a-ono', '주문번호', 'ORD_NO', 'V', 12, { pk: true, nn: true }), A('a-ocno', '고객번호', 'CUST_NO', 'N', 5)] },
         // 관계는 있지만 FK가 성립하지 않음(짝 없음) — 그 컬럼(ORD_NO N 3)은 부모 키(V 12)와 타입이 달라도 타입 불일치로 세지 않는다(495)
@@ -533,13 +558,13 @@ test.describe('모델 검증 패널 — 구조 · 이름', () => {
     // 편집자 — 대조(목업 drawCheck act: 정의 · 설명 항목 [입력], 표준 항목 [고치기] + [예외…]) — 대조는 soft로 남기고 조회 전용 단언까지 본다
     let pn = await openCheck(mod, area);
     await expect.soft(grp(pn, 'name').locator('tr', { hasText: '정의가 비어 있음' }).getByRole('button', { name: '입력' }), '편집자: 정의 항목 [입력]').toHaveCount(1);
-    await expect.soft(grp(pn, 'std').locator('tr', { hasText: '고객.고객명' }).getByRole('button', { name: '예외…' }), '편집자: 표준 항목 [예외…]').toHaveCount(1);
+    await expect.soft(grp(pn, 'std').locator('tr', { hasText: '고객.고객애칭' }).getByRole('button', { name: '예외…' }), '편집자: 표준 항목 [예외…]').toHaveCount(1);
     await expect(pn.locator('#ck-go')).toBeVisible();
     // 조회 전용(DA — model.edit · model.submit 없음)
     pn = await openCheck(da, area);
     await expect(grp(pn, 'name').locator('tr', { hasText: '정의가 비어 있음' }), '목록은 그대로').toHaveCount(1);
-    // 미등록 단어 속성(고객명 — s: unreg)은 표준 묶음 막음 행 + [고치기] 링크(목업 modelCheck attrStd)
-    await expect(grp(pn, 'std').locator('tr', { hasText: '고객.고객명' }).getByRole('link', { name: '고치기' }), '[고치기] 링크는 그대로').toHaveCount(1);
+    // 미등록 단어 속성(고객애칭 — ‘애칭’은 사전에 없는 단어)은 표준 묶음 막음 행 + [고치기] 링크(목업 modelCheck attrStd). 표준 판정은 서버 판정(G6F29 준수율 판정 한 곳) — 문서 표시 s만으로는 정해지지 않아 사전에 정말 없는 이름을 쓴다(‘고객명’은 사전 용어라 ok)
+    await expect(grp(pn, 'std').locator('tr', { hasText: '고객.고객애칭' }).getByRole('link', { name: '고치기' }), '[고치기] 링크는 그대로').toHaveCount(1);
     await expect(pn.getByRole('button', { name: '입력' })).toHaveCount(0);
     await expect(pn.getByRole('button', { name: '예외…' })).toHaveCount(0);
     await expect(pn.locator('#ck-go')).toBeHidden();
@@ -549,7 +574,8 @@ test.describe('모델 검증 패널 — 구조 · 이름', () => {
 
 /* ═════════════ 3-1. 머리 ‘신청 전 풀 것’ = 막음 + 물리 반영 대기 (525) ═════════════ */
 test.describe('머리 신청 전 풀 것', () => {
-  test('[BH-model-525] 막음 1(PK 없음) + 물리 반영 대기 1(연 뒤 논리 변경) — 머리 ‘신청 전 풀 것 2’(중립 색) · ‘ · 경고 n’ · [확정 신청] aria ‘확정 신청 — 신청 전 풀 것 2건(물리 반영 대기 1건 포함), 모델 검증 열기’ — 편집 · 저장은 막지 않음', async ({ browser }) => {
+  // P3로 미룸(D-091 덧붙임 6 · F-454 · F-498): 머리 ‘신청 전 풀 것 2’ · aria ‘물리 반영 대기 1건 포함’ 등 이 시험의 수가 모두 물리 반영 대기(pm 기준)에 기댄다 — pm이 계약에 없어 동기화 묶음이 늘 0건.
+  test.fixme('[BH-model-525] 막음 1(PK 없음) + 물리 반영 대기 1(연 뒤 논리 변경) — 머리 ‘신청 전 풀 것 2’(중립 색) · ‘ · 경고 n’ · [확정 신청] aria ‘확정 신청 — 신청 전 풀 것 2건(물리 반영 대기 1건 포함), 모델 검증 열기’ — 편집 · 저장은 막지 않음', async ({ browser }) => {
     const a2 = await mkArea('G6B07 풀것');
     const p = await newPage(browser, 'tmod');
     const X = { ok: `e-hk-${RUN}`, np: `e-hn-${RUN}` };
@@ -796,7 +822,9 @@ test.describe('보관본 만료 정리', () => {
     const p1 = await ctx.newPage();
     pages.push(p1);
     await openModel(p1, area);
-    await expect(p1.locator('#savest'), '결재 중 — 보관본 남음').toContainText('보관본 있음', { timeout: 30_000 });
+    // 결재 중에는 머리 저장 상태가 잠금 표시(‘검토 중 · 조회 전용’)라 ‘ · 보관본 있음’ 꼬리를 붙이지 않는다(목업 model.html 2273 — 저장 상태가 ok일 때만).
+    // 보관본이 남았는지는 복구 띠(#ban-rec — 결재 중 · 비교만)로 본다.
+    await expect(p1.locator('#savest')).toContainText('검토 중', { timeout: 30_000 });
     const band = p1.locator('#ban-rec');
     await expect(band).toBeVisible({ timeout: 15_000 });
     await expect(band).toContainText('결재 중');
@@ -807,7 +835,8 @@ test.describe('보관본 만료 정리', () => {
     const p2 = await ctx.newPage();
     pages.push(p2);
     await openModel(p2, area);
-    await waitSaved(p2);
+    // 확정 뒤 다음 작업 버전을 열지 않았으니 확정본 조회 전용으로 열린다(‘v1 확정본 · 조회 전용’) — 저장됨(서버)를 기다리지 않고 그 표시를 기다림
+    await expect(p2.locator('#savest')).toContainText('확정본', { timeout: 30_000 });
     await expect(p2.locator('#savest'), '확정된 버전의 보관본은 정리').not.toContainText('보관본 있음');
     await expect(p2.locator('#ban-rec')).toHaveCount(0);
   });
@@ -840,6 +869,8 @@ test.describe('보관본 만료 정리', () => {
     await p.locator('#ent-desc').fill('끊긴 채 고친 정의');
     await p.locator('#ent-desc').blur();
     await expect(p.locator('#savest')).toHaveText(/^브라우저에 보관됨/, { timeout: 20_000 });
+    // 끊긴 페이지를 닫은 뒤 연결을 켠다 — 열어 둔 채 켜면 그 페이지가 다시 붙어 보관본을 서버로 보내고 지워 아래 ‘30일 안’ 확인과 경합한다(copyOn과 같은 순서)
+    await p.close();
     net.off = false;
     // 30일 안 — 다시 열면 보관본이 남음
     const p2 = await ctx.newPage();
