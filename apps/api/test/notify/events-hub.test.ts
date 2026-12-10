@@ -127,6 +127,86 @@ describe('[ARCH-13.6] EventsHub — 실패 갈래', () => {
     expect(s.names()).toEqual(['ready', 'notification']);
   });
 
+  // ---- 수정 1: 재전송 중 로그아웃 · 두 탭 · 줄 상한
+  const DEAD = { reason: 'SESSION_REVOKED' };
+  const hold = (m: typeof notify.one, v: unknown) => { let release!: () => void; m.mockImplementationOnce(() => new Promise((r) => { release = () => r(v); })); return () => release(); };
+  const tell = (id: string) => signal('neodb_notify', JSON.stringify({ userId: 'u', id }));
+  const ev = (o: object) => signal('neodb_events', JSON.stringify(o));
+
+  it('[TP3702-01] 다시 보내기를 읽는 동안 로그아웃하면 알림 본문도 ready도 나가지 않는다', async () => {
+    const go = hold(notify.replay, { unread: 1, items: [item('5')], more: false });
+    const s = open('u', { last: '4' }); await tick();
+    sessions.peek.mockResolvedValue(DEAD);
+    ev({ t: 'session', userId: 'u' }); await tick();
+    go(); await tick();
+    expect([s.names(), s.ended]).toEqual([['bye'], true]);
+    expect(s.text).not.toContain('"id":"5"');
+  });
+
+  it('[TP3702-01] 알림 한 건을 읽는 동안 로그아웃해도 본문이 나가지 않는다', async () => {
+    const s = open(); await tick();
+    const go = hold(notify.one, { item: item('9'), unread: 1 });
+    tell('9'); await tick();
+    sessions.peek.mockResolvedValue(DEAD);
+    ev({ t: 'session', userId: 'u' }); await tick();
+    go(); await tick();
+    expect(s.names()).toEqual(['ready', 'bye']);
+  });
+
+  it('[TP3702-02] 앞 일을 기다리는 동안 붙은 새 탭 — ready가 먼저고 같은 알림은 한 번만', async () => {
+    const a = open(); await tick();
+    const go = hold(notify.one, { item: item('9'), unread: 1 });
+    tell('9'); await tick();
+    notify.replay.mockResolvedValueOnce({ unread: 1, items: [item('9')], more: false });
+    const b = open('u', { last: '8' }); await tick();
+    go(); await tick();
+    expect(a.names()).toEqual(['ready', 'notification']);
+    expect(b.names()).toEqual(['ready', 'notification']);
+    tell('10'); await tick();
+    expect(b.names()).toEqual(['ready', 'notification', 'notification']);
+  });
+
+  it('[TP3702-02] 새 탭이 ready 전에 건너뛴 changed는 ready(resync)로 알린다', async () => {
+    open(); await tick();
+    const go = hold(notify.one, { item: item('9'), unread: 1 });
+    tell('9'); await tick();
+    ev({ t: 'changed', what: 'work', id: 'A' }); await tick(1_000);
+    const b = open(); await tick();
+    go(); await tick();
+    expect(b.names()).toEqual(['ready']);
+    expect(b.text).toContain('"resync":true');
+  });
+
+  it('[TP3702-03] 기다리는 같은 신호는 합치고, 너무 많이 밀리면 버리고 ready(resync) 한 번으로 바꾼다', async () => {
+    const s = open(); await tick();
+    let go = hold(notify.one, { item: item('1'), unread: 1 });
+    tell('1'); await tick();
+    for (let i = 0; i < 20; i++) { ev({ t: 'read', userId: 'u' }); tell('2'); }
+    go(); await tick();
+    expect([notify.unread.mock.calls.length, notify.one.mock.calls.length]).toEqual([1, 2]);
+
+    go = hold(notify.one, { item: item('3'), unread: 1 });
+    tell('3'); await tick();
+    const before = s.names().length;
+    for (let i = 100; i < 400; i++) tell(String(i));
+    go(); await tick();
+    expect(notify.one).toHaveBeenCalledTimes(3);
+    expect(s.names().slice(before)).toEqual(['notification', 'ready']);
+    expect(s.text).toContain('"resync":true');
+    tell('500'); await tick();
+    expect(s.names().at(-1)).toBe('notification');
+  });
+
+  it('[TP3702-03] 마지막 연결이 닫히면 남은 일을 버린다', async () => {
+    const s = open(); await tick();
+    const go = hold(notify.one, { item: item('1'), unread: 1 });
+    tell('1'); await tick();
+    for (const id of ['2', '3', '4']) tell(id);
+    s.hangUp();
+    go(); await tick();
+    expect(notify.one).toHaveBeenCalledTimes(1);
+  });
+
   it('내리는 중에 붙으면 바로 SHUTDOWN — 장부에 남기지 않는다', async () => {
     await hub.onModuleDestroy();
     const s = open();

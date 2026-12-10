@@ -24,7 +24,23 @@ interface Conn {
   /** 다시 보내기로 이미 보낸 알림 — 같은 알림의 신호가 뒤따라와도 두 번 보내지 않는다 */
   sent: Set<string>;
   closed: boolean;
+  /** ready와 다시 보내기가 끝났다 — 그 전에는 실시간 전달을 하지 않는다 */
+  ready: boolean;
+  /** ready 전이라 건너뛴 changed가 있다 — ready(resync)로 알린다 */
+  missed: boolean;
+  /** 이 연결의 ready를 기다리는 일의 이름 */
+  greetKey: string;
 }
+
+interface Job { fn: () => Promise<void>; done: Promise<void>; settle: () => void }
+/** 한 사람의 줄 — jobs는 아직 시작하지 않은 일(선 순서) */
+interface Queue { jobs: Map<string, Job>; done: Promise<void>; busy?: boolean }
+const first = <V>(m: Map<string, V>): [string, V] | undefined => m.entries().next().value;
+
+/** 한 사람 앞으로 기다리는 일의 상한 — 넘으면 밀린 신호를 버리고 다시 맞춘다 */
+const MAX_JOBS = 100;
+const RESYNC_KEY = 'resync';
+const SIGNAL = 'sig:';
 
 /** 안 읽고 쌓인 글이 이만큼이면 느린 연결로 보고 끊는다(다시 붙어 목록을 읽는다) */
 const MAX_BUFFER = 1 << 20;
@@ -43,7 +59,7 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
  *
  * 전파: 커밋된 pg_notify → 이 프로세스의 LISTEN 연결 하나 → 그 사람의 연결. 신호의 내용은 믿지 않고 DB에서 다시 읽고 열람을 다시 판정한다.
  * 세션: 보내기 직전마다 · 60초마다 세션을 읽기만 한다(peek — 유휴 시각을 늘리지 않는다). 회수 신호(SessRevListener)는 바로 끊는다.
- * 순서: 한 사람의 일은 한 줄로 세운다(chains) — 붙을 때의 다시 보내기와 새 알림이 섞이지 않는다. bye 뒤에는 아무것도 쓰지 않는다(closed).
+ * 순서: 한 사람의 일은 한 줄로 세운다(queues) — 붙을 때의 다시 보내기와 새 알림이 섞이지 않는다. ready 전의 연결에는 실시간 전달을 하지 않고, bye 뒤에는 아무것도 쓰지 않는다.
  * 실패: 처리 중 DB 오류면 아무것도 보내지 않고 연결은 둔 채 5초 뒤 ready(resync)로 다시 맞춘다 — 조용히 잃지 않는다.
  *   끊지 않는 이유: 브라우저가 바로 다시 붙다가 500을 받으면 EventSource는 다시 붙기를 그만둔다.
  */
@@ -52,7 +68,8 @@ export class EventsHub implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Events');
   /** 사용자 → 연결(붙은 순서) */
   private readonly conns = new Map<string, Set<Conn>>();
-  private readonly chains = new Map<string, Promise<void>>();
+  private readonly queues = new Map<string, Queue>();
+  private seq = 0;
   private readonly changed = new Map<string, NodeJS.Timeout>();
   /** 다시 맞추기 예약 — 사용자마다 하나 */
   private readonly resyncs = new Map<string, NodeJS.Timeout>();
@@ -86,7 +103,7 @@ export class EventsHub implements OnModuleInit, OnModuleDestroy {
     for (const c of this.all()) this.bye(c, 'SHUTDOWN');
     this.wake?.();
     await this.running;
-    await Promise.allSettled([...this.chains.values()]);
+    await Promise.allSettled([...this.queues.values()].map((q) => q.done));
   }
 
   stats() {
@@ -97,7 +114,7 @@ export class EventsHub implements OnModuleInit, OnModuleDestroy {
 
   /** 이미 머리글을 보낸 응답을 넘겨받는다 */
   open(o: { userId: string; sessionId: string; rev: number; lastEventId: string | null; out: SseSink }): void {
-    const c: Conn = { userId: o.userId, sessionId: o.sessionId, rev: o.rev, out: o.out, peek: null, sent: new Set(), closed: false };
+    const c: Conn = { userId: o.userId, sessionId: o.sessionId, rev: o.rev, out: o.out, peek: null, sent: new Set(), closed: false, ready: false, missed: false, greetKey: `greet:${++this.seq}` };
     o.out.on('close', () => this.drop(c));
     o.out.on('error', () => this.drop(c));
     if (this.stopping) return this.bye(c, 'SHUTDOWN');
@@ -106,17 +123,19 @@ export class EventsHub implements OnModuleInit, OnModuleDestroy {
     mine.add(c);
     for (const old of [...mine].slice(0, Math.max(0, mine.size - SSE_LIMITS.maxPerUser))) this.bye(old, 'TOO_MANY');
     this.startTimers();
-    void this.enqueue(o.userId, () => this.greet(c, o.lastEventId, false));
+    void this.enqueue(o.userId, c.greetKey, () => this.greet(c, o.lastEventId, false));
   }
 
   private of(userId: string): Conn[] { return [...(this.conns.get(userId) ?? [])]; }
   private all(): Conn[] { return [...this.conns.values()].flatMap((s) => [...s]); }
 
-  /** 장부에서 뺀다 — 마지막 연결이면 타이머도 멈춘다 */
+  /** 장부에서 뺀다 — 그 사람의 마지막 연결이면 남은 일을 버리고, 모두의 마지막이면 타이머도 멈춘다 */
   private drop(c: Conn): void {
     c.closed = true;
     const mine = this.conns.get(c.userId);
     mine?.delete(c);
+    const jobs = this.queues.get(c.userId)?.jobs;
+    for (const [k, j] of jobs ?? []) if (k === c.greetKey || !mine?.size) { jobs!.delete(k); j.settle(); }
     if (mine && mine.size === 0) {
       this.conns.delete(c.userId);
       clearTimeout(this.resyncs.get(c.userId));
@@ -151,7 +170,7 @@ export class EventsHub implements OnModuleInit, OnModuleDestroy {
 
   /** 열린 연결의 세션을 모두 다시 본다 */
   async checkSessions(): Promise<void> {
-    await Promise.all([...this.conns.keys()].map((u) => this.enqueue(u, () => this.checkUser(u))));
+    await Promise.all([...this.conns.keys()].map((u) => this.enqueue(u, 'check', () => this.checkUser(u))));
   }
   private async checkUser(userId: string): Promise<void> { for (const c of this.of(userId)) await this.alive(c); }
 
@@ -164,15 +183,55 @@ export class EventsHub implements OnModuleInit, OnModuleDestroy {
     return !c.closed;
   }
 
-  /** 그 사람의 일을 차례로 */
-  private enqueue(userId: string, fn: () => Promise<void>): Promise<void> {
-    const next = (this.chains.get(userId) ?? Promise.resolve()).then(fn).catch((e: unknown) => {
-      if (!this.stopping) this.log.warn(`SSE 처리 실패 — 잠시 뒤 다시 맞춥니다: ${errText(e)}`);
-      this.resyncLater(userId);
+  /**
+   * 그 사람의 일을 차례로. 기다리는 일 가운데 key가 같은 것이 있으면 합친다 — 일은 시작할 때 DB를 읽으므로 먼저 선 것 하나면 된다.
+   * 연결이 없는 사람의 일은 받지 않는다.
+   */
+  private enqueue(userId: string, key: string, fn: () => Promise<void>): Promise<void> {
+    if (!this.conns.has(userId)) return Promise.resolve();
+    let q = this.queues.get(userId);
+    if (!q) this.queues.set(userId, q = { jobs: new Map(), done: Promise.resolve() });
+    const same = q.jobs.get(key);
+    if (same) return same.done;
+    let settle!: () => void;
+    const done = new Promise<void>((r) => { settle = r; });
+    const idle = q.jobs.size === 0 && !q.busy;
+    q.jobs.set(key, { fn, done, settle });
+    if (idle) { q.busy = true; q.done = this.drain(userId, q); }
+    return done;
+  }
+
+  /** 신호로 생긴 일 — 다시 맞추기가 기다리면 필요 없고, 상한만큼 밀렸으면 밀린 신호를 모두 버리고 다시 맞추기 하나로 바꾼다 */
+  private enqueueSignal(userId: string, key: string, fn: () => Promise<void>): void {
+    const jobs = this.queues.get(userId)?.jobs;
+    if (jobs?.has(RESYNC_KEY)) return;
+    if (jobs && !jobs.has(key) && jobs.size >= MAX_JOBS) {
+      for (const [k, j] of jobs) if (k.startsWith(SIGNAL)) { jobs.delete(k); j.settle(); }
+      this.resync(userId);
+      return;
+    }
+    void this.enqueue(userId, key, fn);
+  }
+
+  private async drain(userId: string, q: Queue): Promise<void> {
+    for (let head = first(q.jobs); head; head = first(q.jobs)) {
+      const [key, job] = head;
+      q.jobs.delete(key);
+      try { await job.fn(); } catch (e) {
+        if (!this.stopping) this.log.warn(`SSE 처리 실패 — 잠시 뒤 다시 맞춥니다: ${errText(e)}`);
+        this.resyncLater(userId);
+      }
+      job.settle();
+    }
+    q.busy = false;
+    this.queues.delete(userId);
+  }
+
+  /** 열린 연결을 모두 ready(resync)로 — 아직 인사를 기다리는 새 탭은 제 차례에 맞춰진다 */
+  private resync(userId: string): void {
+    void this.enqueue(userId, RESYNC_KEY, async () => {
+      for (const c of this.of(userId)) if (!this.queues.get(userId)?.jobs.has(c.greetKey)) await this.greet(c, null, true);
     });
-    this.chains.set(userId, next);
-    void next.then(() => { if (this.chains.get(userId) === next) this.chains.delete(userId); });
-    return next;
   }
 
   /** 무언가 보내지 못했다 — 5초 뒤 ready(resync). 또 실패하면 다시 예약한다. 끊은 연결 · 내리는 중이면 하지 않는다 */
@@ -180,24 +239,26 @@ export class EventsHub implements OnModuleInit, OnModuleDestroy {
     if (this.stopping || !this.conns.has(userId) || this.resyncs.has(userId)) return;
     this.resyncs.set(userId, setTimeout(() => {
       this.resyncs.delete(userId);
-      void this.enqueue(userId, async () => { for (const c of this.of(userId)) await this.greet(c, null, true); });
+      this.resync(userId);
     }, RESYNC_MS));
   }
 
+  /** ready + 다시 보내기. 조회하는 동안 로그아웃했을 수 있으므로 쓰기 직전에 세션을 다시 본다. 끝나야 실시간 전달을 받는다 */
   private async greet(c: Conn, lastEventId: string | null, resync: boolean): Promise<void> {
     if (!(await this.alive(c))) return;
     const r = await this.notify.replay(c.userId, lastEventId);
-    if (c.closed) return;
-    this.send(c, 'ready', { userId: c.userId, unread: r.unread, resync: resync || r.more });
+    if (!(await this.alive(c))) return;
+    this.send(c, 'ready', { userId: c.userId, unread: r.unread, resync: resync || r.more || c.missed });
     for (const item of r.items) {
       c.sent.add(item.id);
       this.send(c, 'notification', { item, unread: r.unread }, item.id);
     }
+    c.ready = true;
   }
 
-  /** 그 사람의 살아 있는 연결마다 — 세션을 보내기 직전에 확인한다 */
+  /** 그 사람의 ready를 받은 연결마다 — 세션을 보내기 직전에 확인한다. 아직인 연결은 건너뛴다(뒤따르는 다시 보내기가 DB에서 읽는다) */
   private async toUser(userId: string, put: (c: Conn) => void): Promise<void> {
-    for (const c of this.of(userId)) if (await this.alive(c)) put(c);
+    for (const c of this.of(userId)) if (c.ready && await this.alive(c)) put(c);
   }
 
   /* ---------- 신호 ---------- */
@@ -206,7 +267,7 @@ export class EventsHub implements OnModuleInit, OnModuleDestroy {
     if (this.stopping) return;
     if (channel === NOTIFY_CHANNEL) {
       const s = decodeNotifySignal(payload);
-      if (s && this.conns.has(s.userId)) void this.enqueue(s.userId, () => this.onNotification(s.userId, s.id));
+      if (s && this.conns.has(s.userId)) this.enqueueSignal(s.userId, `${SIGNAL}n:${s.id}`, () => this.onNotification(s.userId, s.id));
     } else if (channel === MODEL_VERSION_STATE_CHANNEL) {
       const n = decodeModelVersionStateNotice(payload);
       if (n) this.onChanged('model', n.areaId);
@@ -214,7 +275,8 @@ export class EventsHub implements OnModuleInit, OnModuleDestroy {
       const s = decodeEventsSignal(payload);
       if (!s) return;
       if (s.t === 'changed') this.onChanged(s.what, s.id);
-      else if (this.conns.has(s.userId)) void this.enqueue(s.userId, () => (s.t === 'read' ? this.onRead(s.userId) : this.checkUser(s.userId)));
+      else if (s.t === 'read') { if (this.conns.has(s.userId)) this.enqueueSignal(s.userId, `${SIGNAL}read`, () => this.onRead(s.userId)); }
+      else void this.enqueue(s.userId, 'check', () => this.checkUser(s.userId));
     }
   }
 
@@ -236,7 +298,12 @@ export class EventsHub implements OnModuleInit, OnModuleDestroy {
       this.changed.delete(key);
       const users = [...this.conns.keys()];
       this.notify.whoSees(what, id, users).then(
-        (seers) => { for (const u of seers) void this.enqueue(u, () => this.toUser(u, (c) => this.send(c, 'changed', { what, id }))); },
+        (seers) => {
+          for (const u of seers) this.enqueueSignal(u, `${SIGNAL}c:${key}`, async () => {
+            for (const c of this.of(u)) if (!c.ready) c.missed = true;
+            await this.toUser(u, (c) => this.send(c, 'changed', { what, id }));
+          });
+        },
         // 누구에게 보낼지 모르므로 모두 다시 맞춘다(화면이 다시 읽는다)
         (e: unknown) => { this.log.warn(`SSE changed 처리 실패: ${errText(e)}`); for (const u of users) this.resyncLater(u); },
       );
@@ -259,7 +326,7 @@ export class EventsHub implements OnModuleInit, OnModuleDestroy {
         attempt = 0;
         this.listening = true;
         // 끊긴 동안의 신호를 놓쳤다 — 이미 열려 있던 연결은 화면이 다시 읽게 한다
-        for (const c of this.all()) void this.enqueue(c.userId, () => this.greet(c, null, true));
+        for (const u of this.conns.keys()) this.resync(u);
         while (!this.stopping && !lost) {
           await this.pause(LISTEN_PING_MS);
           if (!this.stopping && !lost) await timed(conn.query('SELECT 1'));
