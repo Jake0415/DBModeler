@@ -370,7 +370,7 @@
 | T-P3-028 | P3 ⓪ 상태 시험 생성기 기대값 — G4 vitest states-gen 2 실패(D-091 덧붙임 13 P3 배정 반영) | P3 | QA | L1 | 대체됨 — eaf35989(025 병합)로 먼저 main에 들어옴, 병합 안 함 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-028.md) |
 | T-P3-029 | P3 ⓪ P1 ~ P2 행 시험 ① 모델 · DDL · 가져오기 59(026 나눔) | P3 | QA | L1 | 리뷰 높음 4 → 01 ~ 03 수정 1 진행(task_063199b55bc6), 04는 unit 유지(F-912) | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-029.md) |
 | T-P3-030 | P3 ⓪ P1 ~ P2 행 시험 ② 시스템 · 로그인 43(026 나눔) | P3 | QA | L1 | 병합 4c14f128 · G4 통과 · push | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-030.md) |
-| T-P3-031 | P3 ⓪ P1 ~ P2 행 시험 ③ 사전 · 결재 · 표준 43(026 나눔) | P3 | QA | L1 | 진행 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-028.md) |
+| T-P3-031 | P3 ⓪ P1 ~ P2 행 시험 ③ 사전 · 결재 · 표준 43(026 나눔) | P3 | QA | L1 | 리뷰 높음 3 → 수정 1 진행 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-031.md) |
 | T-P3-032 | P3 ⓪ 목업 줄 번호 기대 갱신(019 병합 뒤 vitest 8) | P3 | QA | L1 | 병합 8c09831d · G4 초록 · push | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-028.md) |
 | T-P3-022 | P3 ⓪ 모델 공동 편집 · 버전 · 시스템 후속 정리 + F-858 · F-859 · F-860 일부 | P3 | FE | L2 | 진행 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-022.md) |
 | T-P3-007 | P3 ⓪ 사전 계약 보강 + 행위자 계약(F-838 ~ F-840) | P3 | 계약 | L3 | 진행 | D-091 | claude-opus-5-5 · medium | [지시서](specs/T-P3-007.md) |
