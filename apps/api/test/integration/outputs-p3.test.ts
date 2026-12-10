@@ -192,8 +192,13 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
     expect(String((await sheets(v2.file.raw)).getWorksheet('EMP EMP표')!.getRow(1).getCell(1).value)).toContain('검토용 — 승인 전');
     const c = await made('tmod', A.a, { kind: 'compliance', snap: 'RQ-A2' });
     const wb = await sheets(c.file.raw);
-    const api2 = (await req('GET', `/areas/${A.a}/compliance?snap=RQ-A2`, { who: 'tmod' })).body as { rate: number; entities: { name: string; tot: number; bad: number }[] };
-    expect(rowsOf(wb, '엔터티별').map((r) => [r[0], Number(r[1]), Number(r[2])])).toEqual(api2.entities.map((e) => [e.name, e.tot, e.bad]));
+    const api2 = (await req('GET', `/areas/${A.a}/compliance?snap=RQ-A2`, { who: 'tmod' })).body as { rate: number; tot: number; bad: number; entities: { name: string; tot: number; bad: number }[] };
+    // 엑셀 ‘엔터티별’은 엔터티 자신도 센다(목업 compOf({ E: [e] }) — 열의 합 = 요약). API entities는 속성만(F-439 · ST-R08)이라 값은 요약 · 이름으로 비교한다
+    const per = rowsOf(wb, '엔터티별').map((r) => [r[0], Number(r[1]), Number(r[2])] as [string, number, number]);
+    expect(per).toEqual([['EMP표', 3, 1]]);
+    expect(per.map((r) => r[0])).toEqual(api2.entities.map((e) => e.name));
+    expect([per.reduce((s, r) => s + r[1], 0), per.reduce((s, r) => s + r[2], 0)]).toEqual([api2.tot, api2.bad]);
+    expect(api2.entities.map((e) => [e.name, e.tot, e.bad])).toEqual([['EMP표', 2, 0]]);
     expect(String(wb.getWorksheet('요약')!.getRow(3).getCell(1).value)).toContain(`준수율 ${api2.rate}%`);
   });
 
