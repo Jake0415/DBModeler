@@ -447,6 +447,41 @@ describe('확정 신청 패널 — 참조자 · 연결된 용어 신청 · 흐�
     expect($('#cf-req')!.textContent).not.toContain('AP-REQ-9');
     expect($('#cf-req a[href*="AP-REQ-9"]')).toBeNull();
   });
+  it('[TP3017-R2-01][BH-model-351] 상세 조회에 성공한 뒤 패널을 다시 열어 재조회가 5xx면 이전 신청의 건수 · 링크 · 행을 남기지 않고 상태만 보인다', async () => {
+    const d = clean();
+    const calls: string[] = [];
+    let fail = false;
+    const base = judgeServer({ docs: { 'AP-REQ-9': 'da' } });
+    const f = fakeVersions(meOf('tmod'), { versions: [{ ver: 4, state: 'edit', rev: 4, baseVer: 3, snapshot: null, docId: null, freeze: null } as never] }, async (url, init) => {
+      const p = new URL(url, 'http://x').pathname;
+      if (p.startsWith('/api/v1/approvals/')) {
+        calls.push(p);
+        if (fail) return { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } };
+      }
+      return base(url, init);
+    });
+    await openConfirm(f, { items: liveItems(d) });
+    // 처음 열기: 성공 — 1건 · 신청 링크 · 속성 행
+    await waitFor(() => expect($('#cf-reqn')!.textContent).toBe('1'));
+    expect($('#cf-req table')).not.toBeNull();
+    expect($('#cf-req a[href*="AP-REQ-9"]')).not.toBeNull();
+    // 닫고 다시 열기 — 재조회가 500
+    fireEvent.click($('#pn-confirm button.close[aria-label="닫기"]')!);
+    await waitFor(() => expect($('#pn-confirm')).toBeNull());
+    fail = true;
+    const before = calls.length;
+    fireEvent.click(screen.getByText('확정 신청 패널 열기'));
+    await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
+    await waitFor(() => expect(calls.length).toBeGreaterThan(before));
+    await settle();
+    await waitFor(() => expect($('#cf-req')!.textContent).toContain('확인하지 못했습니다'));
+    // 이전 성공 결과가 남지 않는다 — 건수 ‘—’ · 신청 번호 · 링크 · 속성 행 없음
+    expect($('#cf-reqn')!.textContent).toBe('—');
+    expect($('#cf-req table')).toBeNull();
+    expect($('#cf-req')!.textContent).not.toContain('AP-REQ-9');
+    expect($('#cf-req a[href*="AP-REQ-9"]')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'AP-REQ-9' })).toBeNull();
+  });
   it('[BH-model-353][BH-model-354][BH-model-355][BH-model-357] 참조자 기본 칩 · [+ 참조자] 고르기 · 칩 빼기 · 신청 본문 cc · 알림 ‘1단계 담당 n명에게’', async () => {
     const d = clean();
     const f = fakeVersions(meOf('tmod'), { versions: [{ ver: 4, state: 'edit', rev: 4, baseVer: 3, snapshot: null, docId: null, freeze: null } as never] }, judgeServer({ docs: { 'AP-REQ-9': 'da' }, rows: [{ itemId: 'a1', kind: 'attr', entityId: 'e1', st: 'req', code: 'T-WAIT', cand: null, s: 'req', gone: false, xt: null }] }));

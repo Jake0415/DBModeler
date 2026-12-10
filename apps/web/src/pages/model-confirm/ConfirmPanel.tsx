@@ -77,7 +77,11 @@ function ConfirmPanelBody({ ctl }: { ctl: ConfirmCtl }) {
       retry: false,
     })),
   });
-  const docOf = (id: string) => docQs[docIds.indexOf(id)]?.data ?? null;
+  // 지금 조회가 성공 상태일 때만 그 결과를 쓴다 — 재조회가 실패(오류 상태)하면 TanStack Query가 남겨 둔 이전 data를 집계 · 표시하지 않는다(TP3017-R2-01)
+  const docOf = (id: string) => {
+    const q = docQs[docIds.indexOf(id)];
+    return q?.status === 'success' ? (q.data ?? null) : null;
+  };
   // 상세 조회에 성공한 신청만 건수 · 행에 넣는다 — 404 · 403(열람 범위 밖)은 빼서 신청 존재를 드러내지 않음(F-688 ① · TP3017-01)
   const seen = links.filter((l) => docOf(l.docId) !== null);
   // 조회 중 · 실패(404 · 403 제외)인 신청 — 신청 정보 없이 상태만, ‘0 · 없음’으로 보이지 않게(목업 513 ~ 517 · BH-model-351, TP3017-R1-01)
