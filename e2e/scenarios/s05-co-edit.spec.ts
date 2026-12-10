@@ -561,7 +561,7 @@ test('[S-05][BH-model-037][BH-model-038] ⑧ tview 같은 영역 열기 → ‘�
   note(`⑧ tmod 접속자 = ${await P.tmod.locator('#avcap').textContent()} · tview 접속자 = ${await p.locator('#avcap').textContent()}`);
 });
 
-test('[S-05] F-503 · F-504 · F-517 확인만(고치지 않음) — 트리 Shift+F10 메뉴 Escape · 초점 복원 · [사전] 탭 초점 · 시스템 미니맵 끌기', async () => {
+test('[S-05] F-503 · F-504 확인만(고치지 않음) — 트리 Shift+F10 메뉴 Escape · 초점 복원 · [사전] 탭 초점', async () => {
   test.setTimeout(120_000);
   const p = P.tmod;
   await openModel(p);
@@ -586,6 +586,13 @@ test('[S-05] F-503 · F-504 · F-517 확인만(고치지 않음) — 트리 Shif
   });
   note(`F-504 [사전] 탭 뒤 activeElement = ${act}`);
   await p.locator('#lt-m').click();
+});
+
+// TP3037-02(T-P3-037 수정 1): 끌기 단언을 고치자 제품 결함이 드러나 이 부분만 떼어 fixme(D-091 — 단언 약화 금지 · 직렬 묶음의 뒤 시험은 계속 돈다)
+test('[S-05] F-517 시스템 전체 ERD 미니맵 — 테두리를 끌면 보이는 범위가 끈 거리만큼 따라옴', async () => {
+  test.fixme(true, 'F-517 제품 결함: 시스템 전체 ERD 미니맵(SystemView.tsx 75 onPointerDown)은 누른 점을 가운데로 옮기기만 하고 끌기(pointermove)를 따라가지 않음 — 목업 model.html 2076 · 2093 ~ 2097 테두리 끌기. 2026-12-10 실행: 누른 직후 {x:1276,y:910} 뒤 (30,20) 끌어도 테두리 그대로');
+  test.setTimeout(60_000);
+  const p = P.tmod;
   // F-517: 시스템 전체 ERD 미니맵 끌기
   await p.locator('nav.mtree a.tl', { hasText: '시스템 전체 ERD' }).click();
   await expect(p).toHaveURL(/\/model\?sys=1/, { timeout: 15_000 });
@@ -594,18 +601,35 @@ test('[S-05] F-503 · F-504 · F-517 확인만(고치지 않음) — 트리 Shif
   await expect(mm, 'F-517 시스템 전체 ERD 미니맵(#sys-mini) 보임').toBeVisible({ timeout: 10_000 });
   await expect(p.locator('#cv-mini'), 'F-665 시스템 전체 ERD에서 캔버스 미니맵은 숨김(미니맵 하나)').toBeHidden();
   // 미니맵 안 ‘보이는 범위’ 테두리(rect[data-frame])의 위치가 끌기로 바뀌는지
+  // TP3037-02: 목업 model.html 2076 · 2093 ~ 2097 — 테두리 안을 누르면 그 자리에서 잡기만 하고(이동 없음), 끄는 동안 · 놓은 뒤 테두리가 끈 거리만큼 따라온다.
+  // 기준 = 누른 ‘직후’ 위치 — 누르는 순간의 이동(클릭 = 가운데로)만으로는 통과하지 않는다. 위치는 화면 좌표(미니맵 크기 배율과 무관)
   const frame = mm.locator('rect[data-frame]');
-  const framePos = () => frame.evaluate((el) => `${el.getAttribute('x')},${el.getAttribute('y')}`);
-  const before = await framePos();
+  const framePos = async () => {
+    const b = await frame.boundingBox();
+    return b ? { x: Math.round(b.x), y: Math.round(b.y) } : null;
+  };
   const box = await mm.boundingBox();
+  const fbox = await frame.boundingBox();
   expect(box, 'F-517 미니맵 위치').not.toBeNull();
-  // 가운데가 아닌 곳(왼쪽 위 1/4)에서 눌러 끈다 — 가운데를 누르면 이미 맞춘 범위와 같아 움직임이 없을 수 있다
-  await p.mouse.move(box!.x + box!.width / 4, box!.y + box!.height / 4);
+  expect(fbox, 'F-517 보이는 범위 테두리 위치').not.toBeNull();
+  // 누를 곳 = 테두리와 미니맵이 겹치는 부분의 가운데(테두리 안)
+  const ix0 = Math.max(box!.x, fbox!.x), iy0 = Math.max(box!.y, fbox!.y);
+  const ix1 = Math.min(box!.x + box!.width, fbox!.x + fbox!.width), iy1 = Math.min(box!.y + box!.height, fbox!.y + fbox!.height);
+  const sx = (ix0 + ix1) / 2, sy = (iy0 + iy1) / 2;
+  const DX = 30, DY = 20;
+  await p.mouse.move(sx, sy);
   await p.mouse.down();
-  await p.mouse.move(box!.x + box!.width / 4 + 30, box!.y + box!.height / 4 + 20, { steps: 5 });
+  const pressed = await framePos();
+  expect(pressed, 'F-517 누른 직후 테두리').not.toBeNull();
+  const moved = { x: pressed!.x + DX, y: pressed!.y + DY };
+  const near = (q: { x: number; y: number } | null) => !!q && Math.abs(q.x - moved.x) <= 3 && Math.abs(q.y - moved.y) <= 3;
+  await p.mouse.move(sx + DX, sy + DY, { steps: 5 });
+  // 끄는 중(아직 놓지 않음) — 테두리가 끈 거리만큼 따라옴
+  await expect.poll(async () => near(await framePos()), { message: `F-517 끄는 중 테두리 = 누른 직후 ${JSON.stringify(pressed)} + (${DX},${DY})`, timeout: 5_000 }).toBe(true);
   await p.mouse.up();
-  await expect.poll(framePos, { message: 'F-517 시스템 미니맵 끌기 → 보이는 범위 테두리 움직임', timeout: 5_000 }).not.toBe(before);
-  note(`F-517 시스템 미니맵 끌기 = 보이는 범위 ${before} → ${await framePos()} — 해소 창 토스트 문구는 중복 속성 해소 흐름이 S-05 밖이라 확인하지 않음`);
+  // 놓은 뒤 — 그 자리 그대로
+  await expect.poll(async () => near(await framePos()), { message: `F-517 놓은 뒤 테두리 = 누른 직후 + (${DX},${DY})`, timeout: 5_000 }).toBe(true);
+  note(`F-517 시스템 미니맵 끌기 = 누른 직후 ${JSON.stringify(pressed)} → ${JSON.stringify(await framePos())} — 해소 창 토스트 문구는 중복 속성 해소 흐름이 S-05 밖이라 확인하지 않음`);
 });
 
 

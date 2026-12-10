@@ -18,10 +18,10 @@ test('[F-721] 탭 A 로그인 뒤 쿠키가 계정 B로 바뀌면 A의 쓰기는
   await expect(page.getByLabel('지금 비밀번호', { exact: true })).toBeVisible();
 
   // 다른 컨텍스트에서 B로 로그인 → 그 세션 쿠키를 A의 브라우저로 옮긴다(같은 브라우저 다른 탭에서 B로 로그인한 것과 같은 상태)
+  const password = parseEnv(readFileSync(resolve(__dirname, '../../.env'), 'utf8')).TEST_PASSWORD;
+  if (!password) throw new Error('.env에 TEST_PASSWORD가 필요합니다.');
   const other = await browser.newContext({ baseURL });
   try {
-    const password = parseEnv(readFileSync(resolve(__dirname, '../../.env'), 'utf8')).TEST_PASSWORD;
-    if (!password) throw new Error('.env에 TEST_PASSWORD가 필요합니다.');
     const p2 = await other.newPage();
     await p2.goto('/login');
     await p2.getByLabel('ID', { exact: true }).fill(B.id);
@@ -35,21 +35,44 @@ test('[F-721] 탭 A 로그인 뒤 쿠키가 계정 B로 바뀌면 A의 쓰기는
     await other.close();
   }
 
-  // 탭 A(아직 A로 알고 있음)에서 쓰기 — 헤더는 A, 쿠키는 B
-  await page.getByLabel('지금 비밀번호', { exact: true }).fill('Wrong!pw000');
-  await page.getByLabel('새 비밀번호', { exact: true }).fill('Fresh!pw2y9');
-  await page.getByLabel('새 비밀번호 확인', { exact: true }).fill('Fresh!pw2y9');
-  const [res] = await Promise.all([
-    page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/auth/password' && r.request().method() === 'POST'),
-    page.getByRole('button', { name: '비밀번호 변경', exact: true }).click(),
-  ]);
-  expect(res.status()).toBe(409);
-  expect(((await res.json()) as { code: string }).code).toBe('SESSION_ACTOR_MISMATCH');
-  expect(res.request().headers()['x-neodb-actor']).toBe(A.id);
+  // 탭 A(아직 A로 알고 있음)에서 쓰기 — 헤더는 A, 쿠키는 B.
+  // 가드가 없으면 실제로 바뀌는 입력(TP3037-01): 지금 비밀번호는 A · B 둘 다 맞는 값(시험 계정 공통 비밀번호), 새 비밀번호는 규칙을 지키는 값
+  const fresh = 'Fresh!pw2y9';
+  await page.getByLabel('지금 비밀번호', { exact: true }).fill(password);
+  await page.getByLabel('새 비밀번호', { exact: true }).fill(fresh);
+  await page.getByLabel('새 비밀번호 확인', { exact: true }).fill(fresh);
+  const check = await browser.newContext({ baseURL });
+  const loginStatus = async (id: string, pw: string) => (await check.request.post('/api/v1/auth/login', { data: { id, password: pw } })).status();
+  let verified = false;
+  try {
+    const [res] = await Promise.all([
+      page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/auth/password' && r.request().method() === 'POST'),
+      page.getByRole('button', { name: '비밀번호 변경', exact: true }).click(),
+    ]);
+    expect(res.status()).toBe(409);
+    expect(((await res.json()) as { code: string }).code).toBe('SESSION_ACTOR_MISMATCH');
+    expect(res.request().headers()['x-neodb-actor']).toBe(A.id);
 
-  // 계정 바뀜 처리 — 첫 화면 + 바뀐 계정 안내(‘다른 탭’ 표현 없음)
-  await expect(page).toHaveURL('/');
-  const notice = page.getByRole('alert').filter({ hasText: '로그인한 계정이 바뀌었습니다' });
-  await expect(notice).toContainText(`${B.name} · ${B.id}`);
-  await expect(notice).not.toContainText('다른 탭');
+    // 계정 바뀜 처리 — 첫 화면 + 바뀐 계정 안내(‘다른 탭’ 표현 없음)
+    await expect(page).toHaveURL('/');
+    const notice = page.getByRole('alert').filter({ hasText: '로그인한 계정이 바뀌었습니다' });
+    await expect(notice).toContainText(`${B.name} · ${B.id}`);
+    await expect(notice).not.toContainText('다른 탭');
+
+    // 쓰기 안 됨(F-721) — 쿠키 주인 B도 헤더의 A도 비밀번호가 그대로: 새 비밀번호는 실패, 옛 비밀번호는 성공(실패 횟수는 성공 로그인이 되돌린다)
+    for (const acc of [B, A]) {
+      expect(await loginStatus(acc.id, fresh), `${acc.id} 새 비밀번호`).toBe(401);
+      expect(await loginStatus(acc.id, password), `${acc.id} 옛 비밀번호`).toBe(200);
+    }
+    verified = true;
+  } finally {
+    // 원복 — 시험이 실패해 비밀번호가 바뀌었으면 API로 되돌리고(공통 시험 비밀번호), 옛 비밀번호 로그인으로 실패 횟수도 0으로(시드 계정 지문 그대로)
+    for (const acc of verified ? [] : [B, A]) {
+      if ((await loginStatus(acc.id, fresh)) === 200) {
+        await check.request.post('/api/v1/auth/password', { data: { current: fresh, next: password }, headers: { 'x-neodb-actor': acc.id } });
+      }
+      await loginStatus(acc.id, password);
+    }
+    await check.close();
+  }
 });
