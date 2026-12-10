@@ -38,3 +38,14 @@ TP3020-01 고쳐짐. `trace:test`의 Vitest 인자에 제외 옵션이 없고, `
 - 제안 — `test:coverage`에도 `--exclude scripts/test/release-bundle.test.ts`를 명시합니다.
 
 outcome `failed`
+
+## 재리뷰 2 (f10e6eb7) — 통과
+
+Last output:
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+
+**TP3020-R1-01 고쳐짐.** `test:coverage`에 제외 옵션을 적용한 `vitest list` 결과는 346개였고, 옵션을 뺀 결과는 347개였습니다. 차이는 `release-bundle.test.ts` 한 파일이었습니다. 다른 스크립트에서도 제외 누락은 없었습니다.
+
+추가 테스트는 `test`와 `test:coverage` 중 하나라도 제외 옵션을 잃으면 실패하도록 작성됐습니다. 테스트 목록과 단언을 확인했으며 테스트 본문은 실행하지 않았습니다.
+
+outcome `succeeded`
