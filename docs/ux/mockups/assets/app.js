@@ -3016,8 +3016,11 @@
     const app = document.getElementById('app');
     const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
     const fam = ['model.html', 'standardize.html', 'ddl.html', 'outputs.html'].includes(file) && !qp.get('sys');
-    const models0 = getModels();
     const snapA = file === 'model.html' && !qp.get('sys') ? modelSnapArea(qp.get('snap')) : null;   /* TP3019-R3-02 (BH-model-001 · 005 · 12-model-tree-plan §9.5): 모델 화면의 유효한 snap(조회 가능한 영역의 모델 문서)은 트리를 그리기 전에 그 문서 영역으로 — 화면(model.html)과 같은 판정 */
+    /* TP3019-R4-03 (BH-model-005 · 12-model-tree-plan §9.5): 트리 목록 = 이 시스템의 사용 중 영역 + 조회 가능한 snap 사본의 영역(보관 영역이면 보관 표시 그대로 — 영역을 되살리지 않음).
+       트리를 그리기 전에 넣으므로 aria-current가 사본 영역(화면과 같은 영역)에 붙는다. 범위 밖 · 잘못된 snap(snapA = null)은 넣지 않는다 */
+    const treeModels = () => { const m = getModels(); if (snapA && !m[snapA]) { const b = getAllModels()[snapA]; if (b) m[snapA] = Object.assign({}, b, { arch: !!b.off }); } return m; };
+    const models0 = treeModels();
     const famArea = fam ? (snapA || (models0[qp.get('area')] ? qp.get('area') : defArea())) : null;
     if (famArea) store.set('dbm-last-area', famArea);
     const cur = famArea || (models0[store.get('dbm-last-area', '')] ? store.get('dbm-last-area', '') : defArea());
@@ -3033,7 +3036,7 @@
     const pageMode = () => { const l = live(); return l ? l.mode : ['ddl.html', 'outputs.html'].includes(file) ? 'P' : 'L'; };
     // what the tree shows for an area: the canvas's own data for the open area, otherwise that area's current version
     const src = area => {
-      const l = live(); const m = getModels()[area];
+      const l = live(); const m = treeModels()[area];
       if (l && l.area === area) return { E: l.E, R: l.R, ver: l.ver, label: l.label, ro: l.ro, snap: l.snap || null };
       const v = areaView(area); const d = v.model;
       return { E: d.E || [], R: d.R || [], ver: 'v' + v.ver, label: v.hidden ? v.label : '', ro: v.hidden };
@@ -3051,14 +3054,14 @@
     let UI = (() => { try { return Object.assign({ head: 0, desc: 'cur', den: '' }, JSON.parse(store.get(UIK, '{}')) || {}); } catch (e) { return { head: 0, desc: 'cur', den: '' }; } })();
     const saveUI = () => store.set(UIK, JSON.stringify(UI));
     // the read-only note joins the area badge instead of taking its own line ("v5 작업 중 · 조회")
-    const stateBadge = area => { const l = live(); if (l && l.area === area && l.label) return `<span class="tbadge" title="${esc(l.label)}${l.ro ? ' · 조회 전용' : ''}">${esc(l.label)}${l.ro ? ' · 조회' : ''}</span>`; const L = modelLock(area); const m = getModels()[area]; return L.state === 'review' ? '<span class="tbadge">검토</span>' : L.state === 'confirmed' ? '<span class="tbadge">확정</span>' : `<span class="tver" title="작업 중 v${m.ver}">v${m.ver}</span>`; };
+    const stateBadge = area => { const l = live(); if (l && l.area === area && l.label) return `<span class="tbadge" title="${esc(l.label)}${l.ro ? ' · 조회 전용' : ''}">${esc(l.label)}${l.ro ? ' · 조회' : ''}</span>`; const L = modelLock(area); const m = treeModels()[area]; return L.state === 'review' ? '<span class="tbadge">검토</span>' : L.state === 'confirmed' ? '<span class="tbadge">확정</span>' : `<span class="tver" title="작업 중 v${m.ver}">v${m.ver}</span>`; };
 
     // dictionary terms by name — built once per task (a redraw reads it for every area), first entry wins like the old find()
     let termIdxMemo = null;
     const termIndex = () => { if (termIdxMemo) return termIdxMemo; const m = new Map(); getDict().forEach(d => { if (d.k === 'term' && !m.has(d.name)) m.set(d.name, d); }); termIdxMemo = m; setTimeout(() => { termIdxMemo = null; }, 0); return m; };
     // ---- build the node tree (hierarchical), then flatten what is open
     function build() {
-      const models = getModels(), P = pageMode() === 'P', INT = pageMode() === 'A', qq = q.trim(); let found = 0;   /* 28: 통합 shows the physical name next to the logical one */
+      const models = treeModels(), P = pageMode() === 'P', INT = pageMode() === 'A', qq = q.trim(); let found = 0;   /* 28: 통합 shows the physical name next to the logical one */
       const out = [];
       Object.entries(models).forEach(([area, m]) => {
         const s = src(area), k = SYS + ':' + area + '@' + s.ver, tog = ST.tog[k] || {};
@@ -3146,7 +3149,7 @@
         }
         if (qq && !areaHit && !kidsOf.length) return;
         if (qq && areaHit) found++;
-        out.push(N('area', 'area', { desc: m.desc || '', title: m.desc ? `${m.name} — ${m.desc} · 엔터티 ${s.E.filter(e => !e.ref).length}` : '', html: `<span class="tn1"><b>${mark(m.name)}</b></span>${stateBadge(area)}`, aria: `${m.name}${area === cur ? ', 지금 영역' : ''}, ${area === cur && live() && live().label ? live().label : '업무 영역'}${m.desc ? ', ' + m.desc : ''}`, open: qq ? true : isOp('area', area === cur), kids: kidsOf }));
+        out.push(N('area', 'area', { desc: m.desc || '', title: m.desc ? `${m.name} — ${m.desc} · 엔터티 ${s.E.filter(e => !e.ref).length}` : '', html: `<span class="tn1"><b>${mark(m.name)}</b>${m.arch ? ' <span class="muted">(보관)</span>' : ''}</span>${stateBadge(area)}`, aria: `${m.name}${m.arch ? '(보관)' : ''}${area === cur ? ', 지금 영역' : ''}, ${area === cur && live() && live().label ? live().label : '업무 영역'}${m.desc ? ', ' + m.desc : ''}`, open: qq ? true : isOp('area', area === cur), kids: kidsOf }));
       });
       return { nodes: out, found };
     }
@@ -3213,7 +3216,7 @@
         <button class="tm-i tm-x" id="tr-exp" type="button" aria-expanded="false" aria-controls="tr-full" aria-label="왼쪽 칸 펼치기 (Ctrl+B)" data-rt="왼쪽 칸 펼치기" data-rt2="Ctrl+B"><i data-ic=popen data-s=16></i></button>
         <a class="tm-i${page === 'system' ? ' on" aria-current="page' : ''}" href="system.html" aria-label="시스템 홈" data-rt="시스템 홈" data-rt2="${esc(sys.name)}"><i data-ic=table></i></a>
         <span class="tm-sep" aria-hidden="true"></span>
-        <div class="tm-grp" role="group" aria-label="업무 영역">${Object.entries(models0).map(([id, m]) => { const nE = ((modelOf(id, m.ver) || {}).E || []).length; return `<a class="tm-i tm-a${id === famArea ? ' on" aria-current="true' : ''}" href="model.html?area=${id}" aria-label="업무 영역 ${esc(m.name)}" data-rt="${esc(m.name)}" data-rt2="업무 영역 · 엔터티 ${nE}개${id === famArea ? ' · 지금 보는 중' : ''}"><i data-ic=area></i><span class="tm-ab" aria-hidden="true">${esc([...String(m.name).replace(/\s/g, '')].slice(0, 2).join(''))}</span></a>`; }).join('')}</div>
+        <div class="tm-grp" role="group" aria-label="업무 영역">${Object.entries(models0).map(([id, m]) => { const nE = ((modelOf(id, m.ver) || {}).E || []).length; return `<a class="tm-i tm-a${id === famArea ? ' on" aria-current="true' : ''}" href="model.html?area=${id}" aria-label="업무 영역 ${esc(m.name)}${m.arch ? '(보관)' : ''}" data-rt="${esc(m.name)}${m.arch ? '(보관)' : ''}" data-rt2="업무 영역 · 엔터티 ${nE}개${id === famArea ? ' · 지금 보는 중' : ''}"><i data-ic=area></i><span class="tm-ab" aria-hidden="true">${esc([...String(m.name).replace(/\s/g, '')].slice(0, 2).join(''))}</span></a>`; }).join('')}</div>
         <span class="tm-sep" aria-hidden="true"></span>
         <a class="tm-i${file === 'model.html' && qp.get('sys') ? ' on" aria-current="page' : ''}" href="model.html?sys=1" aria-label="시스템 전체 ERD" data-rt="시스템 전체 ERD" data-rt2="모든 업무 영역을 한 화면에 · 조회 전용"><i data-ic=compare></i></a>
         <a class="tm-i${['import.html', 'import-excel.html'].includes(file) ? ' on" aria-current="page' : ''}" href="import-excel.html${qp.get('area') ? '?area=' + encodeURIComponent(qp.get('area')) : ''}" aria-label="가져오기(엑셀 · DDL)" data-rt="가져오기" data-rt2="엑셀 · DDL"><i data-ic=upload></i></a>
@@ -3248,7 +3251,7 @@
         html += `<div role="treeitem" aria-haspopup="menu"${r.drag ? ' draggable="true"' : ''} class="trow2 k-${r.kind}${r.id === selId ? ' sel' : ''}${r.gray ? ' gray' : ''}${r.kind === 'area' && r.area === cur ? ' tcur' : ''}" data-id="${esc(r.id)}"${r.kind === 'area' && r.area === cur ? ' aria-current="true"' : ''} aria-level="${r.lvl}" aria-posinset="${r.pos}" aria-setsize="${r.size}"${r.open != null ? ` aria-expanded="${r.open}"` : ''}${r.selectable ? ` aria-selected="${r.id === selId}"` : ''} tabindex="${r.id === focusId ? 0 : -1}" aria-label="${esc(r.aria || '')}"${r.title ? ` title="${esc(r.title)}"` : ''} style="--lv:${r.lvl}"><span class="ttw" data-tw aria-hidden="true">${r.open == null ? '' : `<i data-ic=${r.open ? 'down' : 'right'} data-s=12></i>`}</span>${iconOf(r) ? `<span class="tico${icoCls(r)}" aria-hidden="true"><i data-ic=${iconOf(r)} data-s=14></i></span>` : ''}${r.html.replace(/^<span class="tdot[^"]*" aria-hidden="true">(<i[^>]*><\/i>)?<\/span>/, '')}<span class="tmore" data-tmore aria-hidden="true" title="메뉴 (Shift+F10)"><i data-ic=more data-s=14></i></span></div>`;
       });
       tree.innerHTML = html || '<div class="tempty">맞는 객체가 없습니다</div>';
-      const l = live(); const curName = (getModels()[cur] || {}).name || '';
+      const l = live(); const curName = (treeModels()[cur] || {}).name || '';
       tree.setAttribute('aria-label', `모델 트리 · ${curName}${l && l.label ? ' ' + l.label : ''} · ${({ P: '물리', A: '통합' })[pageMode()] || '논리'}`);
       nav.querySelector('#tr-ro').hidden = true;   // merged into the area badge (stateBadge) — no separate line that comes and goes
       nav.querySelector('#tr-live').textContent = q.trim() ? (found ? `${found}건 찾음` : '맞는 객체가 없습니다') : '';
@@ -3320,7 +3323,7 @@
       const l = live(), onModel = file === 'model.html' && l && l.area === r.area;
       if (onModel && (l.snap || /^snap:/.test(l.ver || ''))) return '제출본은 조회 전용입니다';
       // a screen showing another version (DDL · outputs on a confirmed / submitted copy): its rows are not the working copy's rows
-      const wv = 'v' + ((getModels()[r.area] || {}).ver || '');
+      const wv = 'v' + ((treeModels()[r.area] || {}).ver || '');
       if (!onModel && l && l.area === r.area && l.ver && l.ver !== wv) return `이 화면은 ${/^snap:/.test(l.ver) ? '제출본 ' + l.ver.slice(5) : l.ver + ' 확정본'}을 보여 줍니다 — 작업본(${wv}) 모델 화면에서 편집하세요`;
       const L = modelLock(r.area);
       if (L.state === 'review') return '결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요';

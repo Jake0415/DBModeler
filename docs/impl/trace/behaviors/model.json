@@ -68,7 +68,7 @@
       "id": "BH-model-005",
       "where": "주소 · 진입",
       "trigger": "?snap=<다른 영역의 모델 문서> 열기",
-      "expected": "그 문서의 영역 주소(model.html?area=<영역>&snap=<문서>)로 바뀜 — 주소의 area가 없거나 내 조회 범위 밖이어도 문서 영역이 조회 범위 안이면 같음(이동 판단은 문서 영역의 조회 범위 — 03-erd-editor 변경 기록 2026-12-10 TP3019-R2-02). 문서 영역도 범위 밖이면 BH-model-001(첫 허용 영역 + 안내 한 번 + snap 제거). 왼쪽 모델 트리도 그리기 전에 같은 판정(app.js modelSnapArea)으로 문서 영역을 현재 영역(aria-current)으로 표시 — 주소의 area가 아님(TP3019-R3-02 · 12-model-tree-plan §9.5)",
+      "expected": "그 문서의 영역 주소(model.html?area=<영역>&snap=<문서>)로 바뀜 — 주소의 area가 없거나 내 조회 범위 밖이어도 문서 영역이 조회 범위 안이면 같음(이동 판단은 문서 영역의 조회 범위 — 03-erd-editor 변경 기록 2026-12-10 TP3019-R2-02). 문서 영역도 범위 밖이면 BH-model-001(첫 허용 영역 + 안내 한 번 + snap 제거). 왼쪽 모델 트리도 그리기 전에 같은 판정(app.js modelSnapArea)으로 문서 영역을 현재 영역(aria-current)으로 표시 — 주소의 area가 아님(TP3019-R3-02 · 12-model-tree-plan §9.5). 문서 영역이 보관(사용 중지 · 삭제 30일 보관) 영역이어도 조회 가능하면 트리 영역 목록에 그 영역을 넣고 이름 옆 ‘(보관)’ 표시 · aria-current(영역을 되살리지 않음 — TP3019-R4-03)",
       "roles": "전체",
       "refs": [
         "model.view"
