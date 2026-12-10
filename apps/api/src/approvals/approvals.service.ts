@@ -453,14 +453,16 @@ export class ApprovalsService {
         //   이때 예약만 겹친 항목(수정 대상 — 신청 검사에는 안 잡힌다)도 같은 400의 항목 목록에 ‘다른 신청이 먼저’ 이유로 싣는다(TPG6F11-R1-02 — 화면이 항목마다 이유를 보인다)
         if (blocked.some((b) => b.problems.some((p) => p.lvl === 'block' && !isOpenClash(p)))) {
           const byBlocked = new Map(blocked.map((b) => [b.key, b]));
+          const dupSet = new Set(dup);
           throw itemCheckFail(input.items.flatMap((x) => {
             const b = byBlocked.get(x.key);
             if (b) return [b];
-            return dup.includes(x.key) ? [{ key: x.key, problems: [{ f: 'name', msg: RESERVED_CLASH_MSG, lvl: 'block' as const }] }] : [];
+            return dupSet.has(x.key) ? [{ key: x.key, problems: [{ f: 'name', msg: RESERVED_CLASH_MSG, lvl: 'block' as const }] }] : [];
           }));
         }
         // 남은 막음은 모두 ‘다른 신청이 먼저’ — 예약 겹침(같은 이름 · 약어 / 같은 수정 대상) + 같은 이름 신청 중. 항목 순서대로 한 번씩
-        const clashKeys = input.items.map((x) => x.key).filter((k) => dup.includes(k) || blocked.some((b) => b.key === k));
+        const clashSet = new Set([...dup, ...blocked.map((b) => b.key)]);
+        const clashKeys = input.items.map((x) => x.key).filter((k) => clashSet.has(k));
         if (clashKeys.length) throw submitClash(clashKeys.map((k) => byKey.get(k)?.name ?? k), clashKeys);
         if (stale.length) throw fail('CONFLICT_STALE_REVISION', undefined, { field: 'items', detail: { items: stale } });
         // 신청 시점 경고(막음 없이 통과한 항목의 경고 — BH-dictionary-197). 문서 항목 after.warnAtSubmit에 남긴다(마이그레이션 없음 — dupReason과 같은 자리)
