@@ -348,16 +348,26 @@ export function ExcelImportPage() {
     );
     if (res?.b.status === 'failed') failed(res.b, res.h);
   };
-  /** ④ 검증이 끝날 때까지 → ⑤ */
+  /** ④ 검증이 끝날 때까지 → ⑤. 서버가 확정한 머리글 매핑(고른 열 포함)도 받아 둔다 — 3단계로 돌아와도 그대로(TP3104-R1-01) */
   const validate = async (b: DictBatch) => {
     const res = await poll(
       b.id,
       (x) => x.status !== 'reading',
-      (x) => setBatch(x),
+      (x, h) => {
+        setBatch(x);
+        if (h) setHm(h);
+      },
     );
     if (!res || curRef.current !== 4) return;
     if (res.b.status === 'failed') {
       failed(res.b, res.h);
+      return;
+    }
+    // 완료(5단계 · 임시 저장 안내)는 ready에서만 — 신청됨 · 취소 등은 묶음을 놓고 열 매핑으로(TP3104-R1-02)
+    if (res.b.status !== 'ready') {
+      setBatch(null);
+      setCur(3);
+      toast(`검증을 마치지 않았습니다 — ${res.b.no}은(는) ‘${res.b.state}’ 상태입니다. 열 매핑으로 돌아왔습니다`, 'info');
       return;
     }
     setCur(5);
@@ -475,7 +485,9 @@ export function ExcelImportPage() {
     setCancelling(false);
     if (r.ok) return back();
     if (r.status !== 403 && handleAuth(r.status, r.error)) return;
-    toast(failureSentence('검증을 취소하지 못했습니다', r.error), 'danger');
+    // 403 사유는 계약상 한 문장(‘…만 …할 수 있습니다’) — 일반 오류로 바꾸지 않고 그대로(TP3104-R1-03)
+    const head = '검증을 취소하지 못했습니다';
+    toast(r.status === 403 && r.error.message.trim() && r.error.message.split(/\.\s+/).length < 3 ? `${head}. ${r.error.message}` : failureSentence(head, r.error), 'danger');
     if (curRef.current === 4) void validate(b);
   };
   /** [빈 양식] — 고른 종류의 빈 양식 XLSX(계약 dict-exports scope blank) */
@@ -497,10 +509,14 @@ export function ExcelImportPage() {
   const K = kindDef(kind);
   const headers = hm?.columns.map((c) => c.header) ?? [];
   // 열 매핑 미리보기 — 공용 mapHeaders(서버와 같은 함수)로 고른 값까지 반영
+  // 서버가 확정한 매핑(고른 열 = 머리글만으로 정해지는 연결과 다른 열)을 바탕으로, 그 위에 지금 고른 값(TP3104-R1-01)
   const preview: HeaderMapLite | null = hm
     ? (() => {
         try {
-          const m = mapHeaders(headers, DICT_BATCH_HEADER_SPECS[kind] as unknown as HeaderSpec, ov);
+          const spec = DICT_BATCH_HEADER_SPECS[kind] as unknown as HeaderSpec;
+          const auto = mapHeaders(headers, spec).columns;
+          const fixed = Object.fromEntries(hm.columns.filter((c) => c.status !== 'duplicate' && (auto[c.index]?.key ?? null) !== c.key).map((c) => [c.index, c.key]));
+          const m = mapHeaders(headers, spec, { ...fixed, ...ov });
           return { columns: m.columns, missing: m.missing, req: m.req, legacy: m.legacy };
         } catch {
           return hm;

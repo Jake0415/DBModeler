@@ -561,25 +561,63 @@ describe('리뷰 1 수정', () => {
     expect(onStep()).toBe('3');
   });
 
-  it('[BH-excel-import-038] 취소가 거절되면(409 · 403) 이유를 보이고 성공 토스트 · 복귀 없음', async () => {
+  it('[BH-excel-import-038] 취소가 409로 거절되고 다시 받은 묶음이 신청됨(submitted)이면 이유만 보이고 5단계 · 임시 저장 완료 안내 없음(TP3104-R1-02)', async () => {
     const { f } = setup();
     f.readSteps = 50;
-    f.discard.push(
-      { status: 409, body: { code: 'CONFLICT_STATE', message: '취소하지 않았습니다. 이미 신청한 묶음입니다. 결재함에서 회수하세요' } },
-      { status: 403, body: { code: 'FORBIDDEN', message: '취소하지 않았습니다. 올린 사람만 취소할 수 있습니다. 올린 사람에게 요청하세요' } },
-    );
+    f.discard.push({
+      status: 409,
+      body: { code: 'CONFLICT_STATE', message: '취소하지 않았습니다. 이미 신청한 묶음입니다. 결재함에서 회수하세요' },
+      then: (b) => Object.assign(b!, { status: 'submitted', state: '신청', submittedAt: '2026-11-16T00:20:00Z', rev: b!.rev + 1 }),
+    });
     await toMapping();
     next();
     await waitFor(() => expect(onStep()).toBe('4'));
     fireEvent.click($('#cancel-val')!);
     await waitFor(() => expect(toasts()).toContain('검증을 취소하지 못했습니다. 이미 신청한 묶음입니다. 결재함에서 회수하세요'));
+    await waitFor(() => expect(sentTo(f, 'GET', /^\/api\/v1\/dict-batches\/b-new$/).some((s) => f.sent.indexOf(s) > f.sent.findIndex((x) => /\/discard$/.test(x.url)))).toBe(true));
+    await pause(300);
+    expect(onStep()).not.toBe('5');
+    expect(onStep()).toBe('3');
+    expect(toasts()).toContain('검증을 마치지 않았습니다 — UP-2026-0007은(는) ‘신청’ 상태입니다');
+    expect(toasts()).not.toContain('임시 저장했습니다');
     expect(toasts()).not.toContain('검증을 취소했습니다');
-    expect(onStep()).toBe('4');
+  });
+
+  it('[BH-excel-import-038] 취소가 403(계약 한 문장 사유)으로 거절되면 그 사유를 그대로 보이고 복귀 없음(TP3104-R1-03)', async () => {
+    const { f } = setup();
+    f.readSteps = 50;
+    f.discard.push({ status: 403, body: { code: 'FORBIDDEN', message: '올린 사람만 취소할 수 있습니다' } });
+    await toMapping();
+    next();
+    await waitFor(() => expect(onStep()).toBe('4'));
     fireEvent.click($('#cancel-val')!);
-    await waitFor(() => expect(toasts()).toContain('검증을 취소하지 못했습니다. 올린 사람만 취소할 수 있습니다. 올린 사람에게 요청하세요'));
+    await waitFor(() => expect(toasts()).toContain('올린 사람만 취소할 수 있습니다'));
+    expect(toasts()).toContain('검증을 취소하지 못했습니다');
     expect(screen.getByTestId('location').textContent).toBe('/excel-import');
     expect(toasts()).not.toContain('검증을 취소했습니다');
     expect(onStep()).toBe('4');
+  });
+
+  it('[BH-excel-import-002][BH-excel-import-033] 필수 열을 직접 연결해 검증한 뒤 3단계로 돌아와도 서버가 확정한 매핑 그대로 — 경고 · 잠금 없음(TP3104-R1-01)', async () => {
+    const { f } = setup('tmod', '/excel-import', (x) => {
+      x.fail = { code: 'HEADER_MISSING', msg: '필수 열이 없습니다' };
+      x.headerMap.term = NO_DOM;
+    });
+    await toMapping();
+    await waitFor(() => expect(f.state.batch!.status).toBe('failed'));
+    fireEvent.change(screen.getByRole('combobox', { name: '담당자 열 매핑' }), { target: { value: 'dom' } });
+    await waitFor(() => expect($<HTMLButtonElement>('#next')!.disabled).toBe(false));
+    next();
+    await waitFor(() => expect(onStep()).toBe('5'), { timeout: 4000 });
+    fireEvent.click($('#steps button[data-goto="3"]')!);
+    await waitFor(() => expect(onStep()).toBe('3'));
+    expect($('#map-warn')).toBeNull();
+    expect($('#map-ok')).not.toBeNull();
+    expect($('#map-req')!.textContent).toBe('2/2');
+    expect($<HTMLButtonElement>('#next')!.disabled).toBe(false);
+    next();
+    await waitFor(() => expect(onStep()).toBe('5'), { timeout: 4000 });
+    expect(sentTo(f, 'PUT', /\/mapping$/).length).toBe(1);
   });
 
   it('[BH-excel-import-008] 올리는 중 [이전]으로 종류를 바꾸면 늦게 온 올리기 응답은 반영하지 않는다', async () => {

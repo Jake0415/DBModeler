@@ -6,7 +6,19 @@ import type { DictBatch, DictBatchRow, HeaderMapLite } from '../src/pages/excel-
 import { fakeAuth } from './authServer';
 import type { Responder } from './render';
 
-type Answer = { status: number; body?: unknown };
+/** then — 그 응답을 돌려준 뒤 서버 상태를 바꿈(예: 취소 거절 뒤 묶음이 submitted) */
+type Answer = { status: number; body?: unknown; then?: (b: DictBatch | null) => void };
+
+/** 열 매핑 PUT — 서버가 고른 열을 머리글 매핑에 반영(status override · ignored, 빠진 필수 열 · req 다시 계산) */
+function applyOverrides(hm: HeaderMapLite, ov: Record<string, string | null>): HeaderMapLite {
+  const columns = hm.columns.map((c) =>
+    Object.hasOwn(ov, String(c.index)) ? { ...c, key: ov[String(c.index)] ?? null, status: ov[String(c.index)] ? ('override' as const) : ('ignored' as const) } : c,
+  );
+  const used = new Set(columns.map((c) => c.key).filter(Boolean));
+  const total = Number(hm.req.split('/')[1] ?? 0);
+  const missing = hm.missing.filter((k) => !used.has(k));
+  return { ...hm, columns, missing, req: `${total - missing.length}/${total}` };
+}
 
 export const COUNTS: DictBatchCounts = { new: 3, chg: 2, same: 1, waitSame: 1, waitDiff: 1, conflict: 1, pick: 1, pre: 1, err: 4, missing: 1 };
 
@@ -134,7 +146,7 @@ export interface FakeBatches {
   discard: Answer[];
   /** 있으면 올리기 응답을 이 약속이 풀릴 때까지 늦춘다(늦은 응답 시험) */
   uploadGate: Promise<void> | null;
-  /** 종류별 머리글 매핑을 바꿈(예: 필수 열 빠짐) — 열 매핑 PUT 뒤에는 기본(HEADERS)으로 */
+  /** 종류별 머리글 매핑을 바꿈(예: 필수 열 빠짐) — 열 매핑 PUT 뒤에는 고른 열을 반영한 매핑으로 */
   headerMap: Partial<Record<DictBatchKind, HeaderMapLite>>;
   /** 보낸 요청 */
   sent: Array<{ url: string; method: string; body: unknown; headers: Record<string, string>; form?: Record<string, string> }>;
@@ -226,14 +238,18 @@ export function fakeBatches(me: Me): FakeBatches {
         const s = stale();
         if (s) return s;
         if (f.fail?.code === 'HEADER_MISSING') f.fail = null;
-        f.headerMap = {};
+        const ov = ((body as { overrides?: Record<string, string | null> } | undefined)?.overrides ?? {}) as Record<string, string | null>;
+        f.headerMap = { [b.kind]: applyOverrides(f.headerMap[b.kind] ?? HEADERS[b.kind], ov) };
         Object.assign(b, { status: 'reading', state: '검증 중', errorCode: null, errorMsg: null, progress: 0, rowsDone: 0, counts: null, rev: b.rev + 1 });
         f.state.reads = 0;
         return { status: 202, body: { ...b } };
       }
       if (sub === '/discard' && method === 'POST') {
         const q = f.discard.shift();
-        if (q) return q;
+        if (q) {
+          q.then?.(b);
+          return { status: q.status, body: q.body };
+        }
         const s = stale();
         if (s) return s;
         Object.assign(b, { status: 'discarded', state: '취소', rev: b.rev + 1 });
