@@ -355,18 +355,18 @@
 | T-P2-G6F39 | P2 G6 1회차 뒤 — 첫 저장 = 작업 중 기록(서버, D-091 덧붙임 5) | P2 | BE | L2 | 병합됨 | D-091 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F39.md) |
 | T-P2-G6F40 | P2 G6 1회차 뒤 — E2E 파일 초기화(scenario-db) 연쇄 실패 막기(F-803, D-091 덧붙임 13) | P2 | QA | L2 | 병합됨 | D-091 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F40.md) |
 | T-P2-G6F41 | P2 G6 1회차 뒤 — G6F34 병합 G4 실패: states-gen 단위 시험 fixme 기대 수(48 → 52, D-091 덧붙임 13) | P2 | QA | L1 | 병합됨 | D-091 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F41.md) |
-| T-P3-001 | P3 ⓪ 행위자 확인 계약(F-721 치명 · F-723) | P3 | 계약 | L3 | 재리뷰 1 통과 0974f4d5 — 002와 함께 병합 대기(D-092 덧붙임 4) | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-001.md) |
-| T-P3-002 | P3 ⓪ 전역 행위자 가드(F-721, 001과 함께 병합 — D-092 덧붙임 4) | P3 | BE | L4 | 리뷰 통과(f6bfb55f) · 병합 대기(001 → 002 → 027 → 003) | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-002.md) |
-| T-P3-003 | P3 ⓪ 행위자 거절 처리 FE(F-721, 001 · 002 뒤 병합) | P3 | FE | L2 | 재리뷰 3 통과(a60e3b52) — 001 · 002 · 027과 함께 병합 대기 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-003.md) |
+| T-P3-001 | P3 ⓪ 행위자 확인 계약(F-721 치명 · F-723) | P3 | 계약 | L3 | 병합 e9437d34 · G4 대기 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-001.md) |
+| T-P3-002 | P3 ⓪ 전역 행위자 가드(F-721, 001과 함께 병합 — D-092 덧붙임 4) | P3 | BE | L4 | 병합 af431894 · G4 대기 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-002.md) |
+| T-P3-003 | P3 ⓪ 행위자 거절 처리 FE(F-721, 001 · 002 뒤 병합) | P3 | FE | L2 | 병합 37d3f3a8(재리뷰 3 통과) · G4 대기 → actor-mismatch fixme 해제 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-003.md) |
 | T-P3-012 | P3 ⓪ 모델 문서 구조 보강(model-doc, 잠금 파일 안 바꿈 — D-092 2) | P3 | 공동 편집 | L4 | 병합 9333267f · G4 대기 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-012.md) |
 | T-P3-019 | P3 ⓪ 목업 정정 · 동작 목록(D-092 6 · 10) | P3 | UX | L2 | 병합(재리뷰 5 통과) · trace:extract | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-019.md) |
 | T-P3-023 | P3 ⓪ G6 남은 실패 — 결재 g6b11 · g6b11-b 32건(F-832) | P3 | FE | L2 | 병합 93f93f78(수정 2 · 재리뷰 2 통과, R2-01 → F-892) · G4 대기 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-023.md) |
 | T-P3-025 | P3 ⓪ G6 남은 실패 — 시나리오 · 기타 · perf · states-gen · 도구(F-831 · F-834 ~ F-836) | P3 | QA | L2 | 재리뷰 1 통과 · 병합(아래) · G4 대기 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-025.md) |
 | T-P3-016 | P3 ⓪ 서버 후속 정리(시험 파일 3개 범위 예외 D-092 12) | P3 | BE | L2 | 병합 d4a9eed7 · G4 대기 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-016.md) |
-| T-P3-017 | P3 ⓪ 모델 화면 후속 정리 | P3 | FE | L2 | 재리뷰 2 높음 1(회귀) → 수정 3(high) 진행 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-017.md) |
+| T-P3-017 | P3 ⓪ 모델 화면 후속 정리 | P3 | FE | L2 | 병합 b8310d00(재리뷰 3 통과) · G4 대기 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-017.md) |
 | T-P3-020 | P3 ⓪ 시험 도구 정리(도구 — 수정 2회까지) | P3 | QA(도구) | L1 | 병합 359ae2af · G4: build · tc · lint · 통합 통과, vitest 2 실패(states-gen — 020 무관, 30548326 원인) → T-P3-028 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-020.md) |
 | T-P3-021 | P3 ⓪ E2E 견고성 정리(F-403 · 404 · 405 · 512 · 513 · 514 · 522 · 605 · 818 · 822 · 824) | P3 | QA | L2 | 병합 e66c6c17(리뷰 통과, 중간 4 → F-888 ~ F-891) · G4 대기 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-021.md) |
-| T-P3-027 | P3 ⓪ E2E 행위자 헤더 — 002 병합 대비 e2e 직접 쓰기에 X-NeoDB-Actor(공용 장치) | P3 | QA | L2 | 재리뷰 1 높음 1 → 수정 2(마지막, task_794cdb858065) | D-092 덧붙임 7 | claude-opus-5-5 · medium | [지시서](specs/T-P3-027.md) |
+| T-P3-027 | P3 ⓪ E2E 행위자 헤더 — 002 병합 대비 e2e 직접 쓰기에 X-NeoDB-Actor(공용 장치) | P3 | QA | L2 | 병합 a38dcb84(재리뷰 2 통과) · G4 대기 | D-092 덧붙임 7 | claude-opus-5-5 · medium | [지시서](specs/T-P3-027.md) |
 | T-P3-028 | P3 ⓪ 상태 시험 생성기 기대값 — G4 vitest states-gen 2 실패(D-091 덧붙임 13 P3 배정 반영) | P3 | QA | L1 | 대체됨 — eaf35989(025 병합)로 먼저 main에 들어옴, 병합 안 함 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-028.md) |
 | T-P3-029 | P3 ⓪ P1 ~ P2 행 시험 ① 모델 · DDL · 가져오기 59(026 나눔) | P3 | QA | L1 | 진행 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-028.md) |
 | T-P3-030 | P3 ⓪ P1 ~ P2 행 시험 ② 시스템 · 로그인 43(026 나눔) | P3 | QA | L1 | 리뷰 높음 7 → D-094 6: 3건 수정 1 진행(task_0b30f88f58d0), 4건 P6 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-028.md) |
