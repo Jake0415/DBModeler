@@ -7,7 +7,7 @@ import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 import { ApprovalsService } from '../../src/approvals/approvals.service.js';
-import { lockApply } from '../../src/approvals/apply.sql.js';
+import { loadFacts, lockApply } from '../../src/approvals/apply.sql.js';
 import { APPLY_LOCK_CLASS, LOCK_BUCKETS, RESERVE_LOCK_CLASS, lockBuckets } from '../../src/approvals/lock-buckets.js';
 
 /*
@@ -123,6 +123,34 @@ describe('통합: 결재 권고 잠금 버킷(T-P3-112)', () => {
       c.release();
     }
   }, 120_000);
+
+  it('[T-P3-112][TP3112-03] 반려 되돌리기 9,000항목 — 예약 복원(행마다 매개변수 8개 = 72,000 > 65,535)도 한 트랜잭션으로 된다', async () => {
+    const N = 9000;
+    const { id } = await db.transaction((tx) => batch(tx, words(10_000, N)));
+    const count = async () => (await pg.owner.db.select({ n: sql<number>`count(*)::int` }).from(R).where(eq(R.docId, id)))[0]!.n;
+    expect(await count()).toBe(N);
+    const rj = await post(`/approvals/${id}/reject`, 'tda', { why: '보완' }, 1);
+    expect(rj.status, rj.raw.slice(0, 300)).toBe(200);
+    expect(await count()).toBe(0);
+    const un = await post(`/approvals/${id}/undo`, 'tda', {}, 2);
+    expect(un.status, un.raw.slice(0, 300)).toBe(200);
+    expect(await count()).toBe(N);
+  }, 300_000);
+
+  it('[T-P3-112][TP3112-02] 반영 재검사 사실 70,000항목 — 이름 · 수정 id · 단어 구성 · 도메인 목록이 매개변수 한도(65,535)를 넘지 않고 값도 그대로', async () => {
+    await pg.owner.db.insert(schema.words).values({ id: 'W-FACT', src: 'org', name: '사실단어', abbr: 'FACTW', chosung: '' } as never);
+    await pg.owner.db.insert(schema.domains).values({ id: 'D-FACT', src: 'org', name: '사실V10', chosung: '', dataType: 'V' } as never);
+    await pg.owner.db.insert(schema.terms).values({ id: 'T-FACT', src: 'org', name: '사실용어', abbr: 'FACT_T', chosung: '', domainId: 'D-FACT', wordIds: ['W-FACT'] } as never);
+    const N = 70_000;
+    const add = (kind: 'word' | 'term', i: number, name: string, after: Record<string, unknown>) => ({ key: `${kind}${i}`, seq: i + 1, kind, op: 'add' as const, itemId: null, itemVer: null, name, abbr: name === '사실단어' ? 'FACTW' : `A${i}`, after });
+    const adds = Array.from({ length: N }, (_, i) => add('term', i, `이름${i}`, { parts: [i ? `조각${i}` : '사실단어'], dom: i ? `도메인${i}` : '사실V10' }));
+    const changes = Array.from({ length: N }, (_, i) => ({ key: `c${i}`, seq: N + i + 1, kind: 'term' as const, op: 'change' as const, itemId: i ? `T-N${i}` : 'T-FACT', itemVer: 1, name: `변경${i}`, abbr: `C${i}`, after: { description: '설명' } }));
+    const { facts } = await db.transaction((tx) => loadFacts(tx, [...adds, ...changes, add('word', 0, '사실단어', {})]));
+    expect([...facts.current.values()].map((x) => [x.id, x.name])).toEqual([['T-FACT', '사실용어']]);
+    expect([...facts.liveDup.values()]).toEqual(['W-FACT']);
+    expect([...facts.words]).toEqual([['사실단어', 'W-FACT']]);
+    expect([...facts.domains]).toEqual([['사실V10', 'D-FACT']]);
+  }, 300_000);
 
   it('[T-P3-112][§13.4] 일괄 먼저 → 낱개: 같은 항목 낱개 신청이 예약 버킷에서 기다렸다가 409 · 예약 하나, 다른 항목은 201', async () => {
     let pending!: Promise<Reply>;

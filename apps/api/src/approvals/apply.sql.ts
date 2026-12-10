@@ -1,4 +1,4 @@
-import { eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { eq, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
 import type { DictItemOp, DictKind } from '@neodb/domain';
 import { chosungOf, DICT_AFTER_FIELDS, dictAfterFieldOk, reserveNorm, SEARCH_SPACE_CLASS } from '@neodb/rules';
@@ -163,6 +163,8 @@ export function beforeFields(kind: DictKind, op: string, fields: readonly string
 /* ---------- DB 읽기 · 쓰기(같은 트랜잭션) ---------- */
 
 const ident = (t: string) => sql.raw(`dict.${t}`);
+/** 글자 목록에 드는가 — 배열 매개변수 하나로(TP3112-02: in 목록은 값마다 매개변수라 65,535개를 넘지 못한다) */
+const inList = (x: SQLWrapper, list: readonly string[]): SQL => sql`${x} = any(${sql.param(list)}::text[])`;
 type Rows<T> = { rows: T[] };
 const rowsOf = async <T>(q: Promise<unknown>): Promise<T[]> => ((await q) as Rows<T>).rows;
 
@@ -199,7 +201,7 @@ export async function loadFacts(tx: DbTx, items: readonly RecheckItem[]): Promis
     if (!ids.length) continue;
     const t = DICT_TABLES[kind];
     // 전체 행(drizzle 칸 이름 — 이미 잠근 행) — 반영 전 값(before)으로도 쓴다
-    const got = await tx.select().from(t).where(inArray(t.id, ids)).orderBy(t.id);
+    const got = await tx.select().from(t).where(inList(t.id, ids)).orderBy(t.id);
     for (const r of got as Array<Record<string, unknown>>) {
       const id = String(r.id);
       facts.current.set(factKey(kind, id), {
@@ -221,19 +223,19 @@ export async function loadFacts(tx: DbTx, items: readonly RecheckItem[]): Promis
     }
     if (!names.size) continue;
     const got = await rowsOf<{ id: string; name: string; abbr: string }>(tx.execute(sql`select id, name, abbr from ${ident(KIND_TABLE_NAME[kind])}
-      where status = 'active' and upper(regexp_replace(normalize(name, NFKC), ${SEARCH_SPACE_CLASS}, '', 'g')) in ${[...names]} order by id`));
+      where status = 'active' and ${inList(sql`upper(regexp_replace(normalize(name, NFKC), ${SEARCH_SPACE_CLASS}, '', 'g'))`, [...names])} order by id`));
     for (const r of got) if (!facts.liveDup.has(dupKey(kind, r.name, r.abbr))) facts.liveDup.set(dupKey(kind, r.name, r.abbr), r.id);
   }
   const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map((x) => x.trim()) : []);
   const wordNames = [...new Set(items.flatMap((x) => (x.kind === 'term' || x.kind === 'entity-term' ? strs(x.after?.parts) : [])))];
   if (wordNames.length) {
-    for (const r of await rowsOf<{ id: string; name: string }>(tx.execute(sql`select id, name from dict.words where status = 'active' and name in ${wordNames} order by id`))) {
+    for (const r of await rowsOf<{ id: string; name: string }>(tx.execute(sql`select id, name from dict.words where status = 'active' and ${inList(sql`name`, wordNames)} order by id`))) {
       if (!facts.words.has(r.name)) facts.words.set(r.name, r.id);
     }
   }
   const domNames = [...new Set(items.flatMap((x) => (typeof x.after?.dom === 'string' && x.after.dom.trim() ? [x.after.dom.trim()] : [])))];
   if (domNames.length) {
-    for (const r of await rowsOf<{ id: string; name: string }>(tx.execute(sql`select id, name from dict.domains where status = 'active' and name in ${domNames} order by id`))) {
+    for (const r of await rowsOf<{ id: string; name: string }>(tx.execute(sql`select id, name from dict.domains where status = 'active' and ${inList(sql`name`, domNames)} order by id`))) {
       if (!facts.domains.has(r.name)) facts.domains.set(r.name, r.id);
     }
   }

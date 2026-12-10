@@ -482,8 +482,7 @@ export class ApprovalsService {
           };
         });
         for (let c = 0; c < itemRows.length; c += 1000) await tx.insert(I).values(itemRows.slice(c, c + 1000));
-        const resRows = keys.map(({ it, k }) => reservationRow(id, it.key, k));
-        for (let c = 0; c < resRows.length; c += 1000) await insertReservations(tx, resRows.slice(c, c + 1000));
+        await this.writeReservations(tx, id, keys);
         await tx.insert(H).values({ docId: id, step: 'da', act: 'submit', who: me.id, why: input.why });
         await this.audit(tx, me, origin, {
           act: '신청', target: `${input.title}(${id})`, why: input.why,
@@ -770,7 +769,13 @@ export class ApprovalsService {
     });
     if (!keys.length) return;
     if ((await this.reservedKeys(tx, keys)).length) throw undoError('UNDO_CHANGED');
-    await insertReservations(tx, keys.map(({ it, k }) => reservationRow(docId, it.key, k)));
+    await this.writeReservations(tx, docId, keys);
+  }
+
+  /** 예약 쓰기(신청 · 실행 취소) — 1,000개씩(TP3103-06 · TP3112-03 — 항목이 많아도 매개변수 한도 안에서) */
+  private async writeReservations(tx: DbTx, docId: string, keys: ReadonlyArray<{ it: DictBasketItem; k: ReservationKey }>) {
+    const rows = keys.map(({ it, k }) => reservationRow(docId, it.key, k));
+    for (let c = 0; c < rows.length; c += 1000) await insertReservations(tx, rows.slice(c, c + 1000));
   }
 
   /* ---------- 전이(승인 · 반려 · 항목별 반려 · 회수) ---------- */
