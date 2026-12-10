@@ -124,9 +124,10 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
     expect(t.st().unsaved).toBe(3);
     expect(t.st().pending).toBe(3);
     vi.setSystemTime(new Date(2026, 11, 8, 9, 7));
-    t.srv.flush(2);
+    // 배치 경계는 서버가 정한다(F-569) — 첫 편집이 저장 중인 동안 온 b · c는 다음 배치 하나(n=2 ACK 한 번)
+    t.srv.flush(1);
     expect(t.st().save.kind).toBe('run');
-    expect(t.st().unsaved).toBe(1);
+    expect(t.st().unsaved).toBe(2);
     vi.setSystemTime(new Date(2026, 11, 8, 9, 8));
     t.srv.flush();
     expect(t.st().save).toMatchObject({ kind: 'ok', why: null, retry: false });
@@ -590,7 +591,8 @@ describe('수정 2 — 영구 저장을 증명할 수 없는 편집은 보관(TP
     t.srv.fail();
     t.session.retry();
     t.srv.accept();
-    t.srv.recover(1); // 첫 배치만 — 조회 전용 해제가 먼저 오고, 옛 연결의 ACK는 버려짐
+    t.srv.deferAcks = true; // 실패한 첫 배치(배치1)만 커밋 — 경계는 서버(첫 시도)가 정함(F-569). 조회 전용 해제가 먼저 오고, 옛 연결의 ACK는 버려짐
+    t.srv.recover();
     expect(t.events).toEqual([]);
     expect(t.st().save.kind).not.toBe('ok');
     t.srv.restart(); // 둘째 배치 커밋 전
@@ -632,7 +634,8 @@ describe('수정 2 — 영구 저장을 증명할 수 없는 편집은 보관(TP
       t.srv.fail();
       t.session.retry();
       t.srv.accept();
-      t.srv.recover(1);
+      t.srv.deferAcks = true; // 실패한 첫 배치만(F-569)
+      t.srv.recover();
       t.srv.restart(); // 둘째 배치 커밋 전
       t.srv.close(t.conn(), '');
       t.srv.state = state;
@@ -656,7 +659,8 @@ describe('수정 2 — 영구 저장을 증명할 수 없는 편집은 보관(TP
     t.srv.fail();
     t.session.retry();
     t.srv.accept();
-    t.srv.recover(1);
+    t.srv.deferAcks = true; // 실패한 첫 배치만(F-569)
+    t.srv.recover();
     expect(t.events).toEqual([]);
     t.srv.flush();
     expect(t.events).toEqual([{ t: 'saved' }]);

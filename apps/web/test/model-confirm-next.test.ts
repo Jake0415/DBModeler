@@ -22,6 +22,8 @@ const loc = () => screen.getByTestId('location').textContent ?? '';
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 const NEXT = `/api/v1/areas/${AREA}/versions/3/next`;
 
+/** 참이면 영역 조회(areasGet)가 500 — 작업 시작 뒤 재조회 실패(F-747) */
+let areaFail = false;
 /** 확정 v3만 있는 영역 — /next는 reply가 답한다(보낸 요청은 f.sent에 남김) */
 function confirmedArea(reply: (n: number) => { status: number; body?: unknown } | Promise<{ status: number; body?: unknown }> | 'network') {
   let n = 0;
@@ -37,6 +39,7 @@ function confirmedArea(reply: (n: number) => { status: number; body?: unknown } 
     // 영역 조회(areasGet) — 화면(ModelPage)은 이 응답의 version.ver로 공동 편집 세션을 연다
     if (path === `/api/v1/areas/${AREA}` && (init.method ?? 'GET') === 'GET') {
       f.sent.push({ url, method: 'GET', body: undefined, headers: new Headers(init.headers) });
+      if (areaFail) return { status: 500, body: { code: 'INTERNAL', message: 'x' } };
       const v = f.versions[0]!;
       return { status: 200, body: areaOf({ id: AREA, version: { ver: v.ver, state: v.state, baseVer: v.baseVer ?? null, rev: 1, work: null } }) };
     }
@@ -62,7 +65,10 @@ const open = async (who: string, f: FakeVersions, host?: NonNullable<Parameters<
 };
 const OK = (created: boolean) => ({ status: created ? 201 : 200, body: { ver: 4, baseVer: 3, state: 'edit', rev: 1, created } });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  areaFail = false;
+});
 
 describe('순수 판정 — [v<n+1> 작업 시작] 버튼 · 결과 문구', () => {
   const base = (o: Partial<ButtonInput> = {}): ButtonInput => ({
@@ -170,6 +176,23 @@ describe('화면 — [v<n+1> 작업 시작] 누르기', () => {
     fireEvent.click(btn()!);
     await waitFor(() => expect(loc()).toBe(`/model?area=${AREA}`));
     await waitFor(() => expect(session()).toBe(sessionName(AREA, 4)));
+  });
+  it('[F-747][BH-model-061] 성공 뒤 영역 재조회가 실패하면 삼키지 않는다 — 실제 재조회 요청 · 실패 이유 알림 · 옛 버전 세션으로 옮기지 않음(주소 그대로)', async () => {
+    const f = confirmedArea(() => {
+      areaFail = true; // 작업 시작은 성공, 그 뒤 영역 조회만 실패
+      return OK(true);
+    });
+    await open('tmod', f);
+    await waitFor(() => expect(btn()?.textContent).toBe('v4 작업 시작'));
+    const start = loc();
+    const gets = sentOf(f, 'GET', `/api/v1/areas/${AREA}`).length;
+    fireEvent.click(btn()!);
+    await waitFor(() => expect(toastText()).toContain('v4 작업 버전을 시작했습니다'));
+    await waitFor(() => expect(toastText()).toContain('업무 영역 정보를 다시 읽지 못해 작업 버전을 열지 못했습니다 — 잠시 뒤 다시 누르세요'));
+    expect(sentOf(f, 'GET', `/api/v1/areas/${AREA}`).length).toBeGreaterThan(gets); // 실제로 다시 읽었다
+    await waitFor(() => expect(btn()!.getAttribute('aria-busy')).toBeNull());
+    expect(loc()).toBe(start);
+    expect(session()).toBe(sessionName(AREA, 3));
   });
   it('[BH-model-060] TPG6F10-R1-01 — 확정 알림으로 잠긴 탭(옛 버전 세션 잠금)에서도 버튼 활성 · 누르면 호출 1회', async () => {
     const f = confirmedArea(() => OK(true));

@@ -288,4 +288,22 @@ describe('시점 비교(서버와 같은 규칙) — historyCompare', () => {
     expect(h2.cpRows.find((r) => r.key === W)!.fields).toEqual(h1.cpRows.find((r) => r.key === W)!.fields);
     expect(carryPick({ sigs: h1.sigs, keys, lone: [] }, h2).keys).not.toContain(W); // 다시 기본(해제)
   });
+
+  it('[F-631][BH-model-521] 재비교 — 덮기 행(W:) 보관값이 유니코드 표현(NFC ↔ NFD)만 바뀌면 같은 값 = 이전 수동 선택을 잇는다', () => {
+    const cp = sampleSnapshot();
+    const doc = fromSnapshot(cp);
+    const prodName = (v: string) => doc.transact(() => (doc.getMap('entities').get('e-prod') as Y.Map<unknown>).set('name', v));
+    prodName('상품B'.normalize('NFC'));
+    deleteEntity(doc, 'e-prod', { by: 'u1', grp: 'g' });
+    const mk = () => historyCompare({ id: 'c', kind: 'daily_first', kindLabel: '', label: '', at: null, by: null, byName: null, n: null, doc: cp, baseSeq: 1, changes: new Map() }, doc, 'u1');
+    const h1 = mk();
+    const W = 'W:E:e-prod';
+    const keys = h1.pick([...h1.initial, W], []).keys;
+    expect(keys).toContain(W);
+    prodName('상품B'.normalize('NFD')); // 같은 글자, 표현만 다름(정규화 값은 같다)
+    expect('상품B'.normalize('NFD')).not.toBe('상품B'.normalize('NFC'));
+    const h2 = mk();
+    expect(h2.cpRows.some((r) => r.key === W)).toBe(true);
+    expect(carryPick({ sigs: h1.sigs, keys, lone: [] }, h2).keys).toContain(W);
+  });
 });

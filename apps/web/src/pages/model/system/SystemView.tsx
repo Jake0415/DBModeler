@@ -36,6 +36,15 @@ function SysBody({ ctx }: { ctx: ModelCtx }) {
   };
   // 열 때 · 카드 수가 바뀔 때 맞춤(목업 b-sys → sysFit)
   useLayoutEffect(fit, [areas.length]);
+  // 열려 있는 동안 #cv data-sys="1"(목업 cv.dataset.sys) — 캔버스(영역) 미니맵을 숨겨 미니맵이 하나만 보이게(F-665: 겹친 두 미니맵 중 아래 것을 잡는 경합)
+  useLayoutEffect(() => {
+    const cv = document.getElementById('cv');
+    if (!cv) return;
+    cv.dataset.sys = '1';
+    return () => {
+      delete cv.dataset.sys;
+    };
+  }, []);
   useEffect(() => {
     const el = host.current;
     if (!el) return;

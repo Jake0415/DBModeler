@@ -248,13 +248,13 @@ describe('확정 신청 판정 — 문구(confirmRules)', () => {
     expect(reqEndedText(['고객.고객지비'])).toBe('용어 신청이 반려·회수된 속성 1건이 있습니다(고객.고객지비) — 표준 맞추기에서 다시 맞춘 뒤 신청하세요');
     expect(reqLinks(null)).toEqual([]);
   });
-  it('[BH-model-057][D-070] 신청 역할 없음 — 머리 버튼 흐리게 + ‘확정 신청은 모델러 역할만 할 수 있습니다’', () => {
+  it('[BH-model-057][R-17][F-858] 신청 역할 없음 — 머리 버튼 숨김(D-092 덧붙임 5)', () => {
     const v = buttonView({
       access: { state: 'hidden' }, demo: false, entityCount: 1, flowbandPrimary: false, reviewMine: null, block: 0,
       save: { serverSeq: 1, unsaved: null, localCopies: 0, syncPending: 0, offline: false },
       cur: { ver: 4, state: 'edit', rev: 1 } as never, view: { kind: 'work' },
     });
-    expect(v).toMatchObject({ kind: 'button', dim: T.noRole, title: T.noRole, ariaLabel: `확정 신청 (불가: ${T.noRole})` });
+    expect(v).toEqual({ kind: 'hidden' });
   });
 });
 
