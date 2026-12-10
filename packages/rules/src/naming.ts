@@ -14,11 +14,14 @@ export interface NamingCtx {
   parentTable?: string;
   seq?: number;
 }
-const TOKEN_KEY: Record<NamingToken, keyof NamingCtx> = {
-  EntityStdName: 'entityStdName', ClassSuffix: 'classSuffix', AreaAbbr: 'areaAbbr', TableName: 'tableName',
-  ChildTable: 'childTable', ParentTable: 'parentTable', Seq: 'seq',
+/** 자리표시 값 — Seq2는 순번을 두 자리로 채운다(1 → 01, 100 이상은 그대로 · 순번 없으면 빈 문자열) */
+const seqOf = (c: NamingCtx, width: number): string => (c.seq === undefined ? '' : String(c.seq).padStart(width, '0'));
+const TOKEN_VAL: Record<NamingToken, (c: NamingCtx) => string> = {
+  EntityStdName: (c) => c.entityStdName ?? '', ClassSuffix: (c) => c.classSuffix ?? '', AreaAbbr: (c) => c.areaAbbr ?? '', TableName: (c) => c.tableName ?? '',
+  ChildTable: (c) => c.childTable ?? '', ParentTable: (c) => c.parentTable ?? '', Seq: (c) => seqOf(c, 1), Seq2: (c) => seqOf(c, 2),
 };
-const TOKEN_RE = /%\(([A-Za-z]+)\)/g;
+/** 자리표시 문법 — 예전 문법([A-Za-z]+)은 그대로 두고 Seq2만 더 알아본다(TPG6F38-01: %(Table1) 같은 예전 템플릿은 글자 그대로) */
+const TOKEN_RE = /%\((Seq2|[A-Za-z]+)\)/g;
 const isToken = (s: string): s is NamingToken => (NAMING_TOKENS as readonly string[]).includes(s);
 
 export interface PhysNameResult {
@@ -33,7 +36,7 @@ const unknownTokens = (template: string): string[] => [...template.matchAll(TOKE
 /** 템플릿 치환 — 값이 없는 자리표시는 빈 문자열, 모르는 자리표시는 그대로 남긴다. dbms를 주면 이름 길이 상한도 본다 */
 export function physName(template: string, ctx: NamingCtx, dbms?: string): PhysNameResult {
   const unknown = unknownTokens(template);
-  const name = template.replace(TOKEN_RE, (all, tok: string) => (isToken(tok) ? String(ctx[TOKEN_KEY[tok]] ?? '') : all));
+  const name = template.replace(TOKEN_RE, (all, tok: string) => (isToken(tok) ? TOKEN_VAL[tok](ctx) : all));
   const warns: string[] = [];
   if (unknown.length) warns.push(`모르는 자리표시: ${unknown.map((u) => `%(${u})`).join(', ')}`);
   if (dbms !== undefined) {
