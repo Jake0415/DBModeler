@@ -2217,6 +2217,225 @@
           }
         }
       }
+    },
+    "/api/v1/exports/{id}/render-input": {
+      "get": {
+        "operationId": "exportsRenderInput",
+        "tags": [
+          "outputs"
+        ],
+        "summary": "공식 ERD 렌더 입력(worker 헤드리스 인쇄 화면 전용 — 일회 토큰)",
+        "description": "세션 없이 부른다(D-095 ③): 세션 쿠키를 보지 않고 쿼리 rt(일회 렌더 토큰)만으로 인증한다 — security 비움 · x-perm @public(허용 목록 사유: 토큰 전용). 사용자 · 브라우저가 부르는 경로가 아니다: worker가 queued → running으로 바꾸는 UPDATE에서 outputs.exports.render_nonce를 넣고, HMAC-SHA256(서버 비밀) 서명 { exportId, nonce, exp }(@neodb/domain erdRenderSigningInput · formatErdRenderToken, 수명 ERD_RENDER_TOKEN_TTL_SEC 120초)을 인쇄 경로 /print/erd/:exportId?rt=에 붙여 헤드리스 Chromium으로 연다. 검사 순서: parseErdRenderToken(없음 · 모양 → 401 missing · malformed) → 서명 시간 일정 비교(401 signature) → checkErdRenderClaims(경로 id와 다름 → 401 mismatch · 만료 → 401 expired) → @neodb/db consumeErdRenderNonce(id, nonce) — UPDATE 한 줄로 nonce를 비워 첫 사용만 1행. 0행이면 행을 다시 읽어 없음 404 notFound · running 아님 409 notRunning · 그 밖 409 consumed(@neodb/domain ERD_RENDER_TOKEN_REJECTS). 감사 없음(만들기 · 내려받기 감사가 남는다). 응답은 no-store",
+        "x-perm": "@public",
+        "security": [],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "NOT_FOUND",
+          "CONFLICT_STATE",
+          "VALIDATION_MALFORMED",
+          "SERVER_INTERNAL"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ExportId"
+          },
+          {
+            "name": "rt",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "description": "일회 렌더 토큰 <exportId>.<nonce>.<exp>.<서명>(@neodb/domain ERD_RENDER_TOKEN_PARAM · parseErdRenderToken). 빠지면 401 detail.reason missing"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "성공 — 렌더 입력(토큰은 이것으로 소비됨)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErdRenderInput"
+                },
+                "example": {
+                  "exportId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+                  "areaId": "3b1f6c2e-8d4a-4f0e-9a7b-1c2d3e4f5a6b",
+                  "ver": 3,
+                  "basis": "confirmed",
+                  "docId": "AP-2026-0012",
+                  "snapshotHash": "sha256:9f2c41d051a1840fc701d3294ec31eeb8aa8410663f05b635229ab73c547de7f",
+                  "entityIds": null,
+                  "format": "pdf",
+                  "options": {
+                    "paper": "A3",
+                    "orient": "landscape",
+                    "notation": "logical"
+                  },
+                  "titleBlock": [
+                    [
+                      "시스템 › 영역",
+                      "ERP › 주문"
+                    ],
+                    [
+                      "버전",
+                      "v3 확정"
+                    ],
+                    [
+                      "승인",
+                      "AP-2026-0012"
+                    ]
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "입력 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "렌더 토큰 없음 · 모양 · 서명 · export id 불일치 · 만료",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "missing": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "렌더 입력을 돌려주지 않았습니다. 렌더 토큰이 없거나 올바르지 않거나 만료됐습니다. 산출물 만들기를 다시 시도하세요",
+                      "detail": {
+                        "reason": "missing"
+                      }
+                    }
+                  },
+                  "malformed": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "렌더 입력을 돌려주지 않았습니다. 렌더 토큰이 없거나 올바르지 않거나 만료됐습니다. 산출물 만들기를 다시 시도하세요",
+                      "detail": {
+                        "reason": "malformed"
+                      }
+                    }
+                  },
+                  "signature": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "렌더 입력을 돌려주지 않았습니다. 렌더 토큰이 없거나 올바르지 않거나 만료됐습니다. 산출물 만들기를 다시 시도하세요",
+                      "detail": {
+                        "reason": "signature"
+                      }
+                    }
+                  },
+                  "mismatch": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "렌더 입력을 돌려주지 않았습니다. 렌더 토큰이 없거나 올바르지 않거나 만료됐습니다. 산출물 만들기를 다시 시도하세요",
+                      "detail": {
+                        "reason": "mismatch"
+                      }
+                    }
+                  },
+                  "expired": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "렌더 입력을 돌려주지 않았습니다. 렌더 토큰이 없거나 올바르지 않거나 만료됐습니다. 산출물 만들기를 다시 시도하세요",
+                      "detail": {
+                        "reason": "expired"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "없음",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "notFound": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "렌더 입력을 돌려주지 않았습니다. 찾는 산출물 작업이 없습니다. 산출물 만들기를 다시 시도하세요",
+                      "detail": {
+                        "reason": "notFound"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "작업이 running이 아님 · 토큰 이미 소비",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "notRunning": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "렌더 입력을 돌려주지 않았습니다. 이 렌더 토큰은 이미 쓰였거나 작업이 진행 중이 아닙니다. 산출물 만들기를 다시 시도하세요",
+                      "detail": {
+                        "reason": "notRunning"
+                      }
+                    }
+                  },
+                  "consumed": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "렌더 입력을 돌려주지 않았습니다. 이 렌더 토큰은 이미 쓰였거나 작업이 진행 중이 아닙니다. 산출물 만들기를 다시 시도하세요",
+                      "detail": {
+                        "reason": "consumed"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서버 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2881,6 +3100,89 @@
           }
         }
       },
+      "ErdRenderInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "exportId",
+          "areaId",
+          "ver",
+          "basis",
+          "docId",
+          "snapshotHash",
+          "entityIds",
+          "format",
+          "options",
+          "titleBlock"
+        ],
+        "description": "공식 ERD 렌더 입력(@neodb/domain ErdRenderInput) — web 인쇄 전용 화면(/print/erd/:exportId)이 그린다. 모델 본문은 snapshotHash 사본을 사본 API로 읽지 않고 이 응답의 칸으로 찾는다(503 화면 구현 — 502가 본문을 덧붙일 때는 계약 보강)",
+        "properties": {
+          "exportId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "areaId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ver": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "review"
+            ]
+          },
+          "docId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "결재 문서 id — 없으면 null"
+          },
+          "snapshotHash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "entityIds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "선택한 테이블 — null = 업무 영역 전체"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "pdf",
+              "png",
+              "svg"
+            ]
+          },
+          "options": {
+            "$ref": "#/components/schemas/ErdRenderOptions"
+          },
+          "titleBlock": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "표제란 [이름, 값] 줄(목업 erdTitle — 시스템 › 영역 · 버전 · 승인)"
+          }
+        }
+      },
       "ExportStatus": {
         "type": "string",
         "enum": [
@@ -2947,15 +3249,14 @@
             "uniqueItems": true,
             "items": {
               "type": "string",
-              "minLength": 1,
-              "maxLength": 64
+              "minLength": 1
             },
-            "description": "선택한 테이블의 엔터티 id(model-doc 안정 id) — scope = pick일 때만, 1 ~ 2,000개(@neodb/domain EXPORT_PICK_MAX). 빠지면 400 VALIDATION_REQUIRED_SELECT(field entityIds) · 상한 넘음 · 중복 · 빈 id는 400 VALIDATION_FORMAT(detail.reason tooMany · duplicate · blank) · 고른 사본에 없거나 참조(ref) 엔터티면 400 VALIDATION_FORMAT detail { field: 'entityIds', reason: 'unknownEntities', ids: [없는 id] }"
+            "description": "선택한 테이블의 엔터티 id(model-doc 안정 id — model-doc은 id 길이를 묶지 않으므로 여기서도 길이 상한 없음, 빈 문자열만 거절. 요청 크기는 API 본문 상한이 묶는다) — scope = pick일 때만, 1 ~ 2,000개(@neodb/domain EXPORT_PICK_MAX). 빠지면 400 VALIDATION_REQUIRED_SELECT(field entityIds) · 상한 넘음 · 중복 · 빈 문자열 id는 400 VALIDATION_FORMAT(detail.reason tooMany · duplicate · blank) · 고른 사본에 없거나 참조(ref) 엔터티면 400 VALIDATION_FORMAT detail { field: 'entityIds', reason: 'unknownEntities', ids: [없는 id] }"
           },
           "reason": {
             "type": "string",
             "maxLength": 500,
-            "description": "내려받기 사유(R-14) — pii_cols는 늘, 그 밖은 산출물에 개인정보 컬럼이 들어가면(table_def) 필수(400 VALIDATION_REQUIRED_INPUT field reason). 감사 기록에 남는다"
+            "description": "내려받기 사유(R-14) — pii_cols는 늘, 그 밖은 산출물에 개인정보 컬럼이 들어가면 필수: table_def · 물리 ERD(erd.notation = physical — 물리명 · 타입 열 표시)(400 VALIDATION_REQUIRED_INPUT field reason, @neodb/domain exportNeedsReason). 논리 ERD는 사유를 받지 않아도 된다(열을 싣지 않음 — pii_cols 비움). 감사 기록에 남는다"
           },
           "fromVer": {
             "type": "integer",

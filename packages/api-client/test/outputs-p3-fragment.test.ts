@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
-  ERD_NOTATIONS, ERD_ORIENTS, ERD_PAPERS, ERROR_CODES, EXPORT_AUDIT_OPS, EXPORT_ENTITY_ID_MAX, EXPORT_FORMATS, EXPORT_KINDS, EXPORT_KIND_SPECS, EXPORT_PICK_MAX,
+  ERD_NOTATIONS, ERD_ORIENTS, ERD_PAPERS, ERROR_CODES, EXPORT_AUDIT_OPS, EXPORT_FORMATS, ERD_RENDER_INPUT_PATH, ERD_RENDER_TOKEN_PARAM, ERD_RENDER_TOKEN_REJECTS, EXPORT_KINDS, EXPORT_KIND_SPECS, EXPORT_PICK_MAX,
   EXPORT_REASON_MAX, EXPORT_SCOPES, checkExportCreate, type ExportCreateInput,
 } from '@neodb/domain';
 import { PACKAGE_ROOT } from '../src/cli/shared.js';
@@ -43,7 +43,7 @@ describe('산출물 종류 · 형식 — domain EXPORT_KIND_SPECS와 같다', ()
 });
 
 describe('ExportCreate — 테이블 선택(F-808) · 사유(R-14) · ERD 옵션 · 비교 기준', () => {
-  it('[OUT-R04][F-808] scope(area · pick) · entityIds 1 ~ 2,000 · 중복 없음 · id 1 ~ 64자', () => {
+  it('[OUT-R04][F-808][TP3501-04] scope(area · pick) · entityIds 1 ~ 2,000 · 중복 없음 · id 길이는 model-doc처럼 묶지 않음', () => {
     const p = S.ExportCreate!.properties!;
     expect(p.scope!.enum).toEqual([...EXPORT_SCOPES]);
     const ids = p.entityIds!;
@@ -51,7 +51,8 @@ describe('ExportCreate — 테이블 선택(F-808) · 사유(R-14) · ERD 옵션
     expect(ids.minItems).toBe(1);
     expect(ids.maxItems).toBe(EXPORT_PICK_MAX);
     expect(ids.uniqueItems).toBe(true);
-    expect(ids.items).toMatchObject({ type: 'string', minLength: 1, maxLength: EXPORT_ENTITY_ID_MAX });
+    expect(ids.items).toEqual({ type: 'string', minLength: 1 });
+    expect(ids.description).toMatch(/model-doc/);
     expect(ids.description).toMatch(/scope = pick/);
     expect(ids.description).toMatch(/unknownEntities/);
     expect(p.reason!.maxLength).toBe(EXPORT_REASON_MAX);
@@ -95,6 +96,51 @@ describe('ExportCreate — 테이블 선택(F-808) · 사유(R-14) · ERD 옵션
     expect(d).toContain(`‘${EXPORT_AUDIT_OPS.create} — <산출물>’`);
     expect(d).toMatch(/after = kind · format · scope · entityCount · entityIds · piiCols · reason · basis · ver · docId · snapshotHash/);
     expect(op('exportsDownloadFile').description).toContain(`‘${EXPORT_AUDIT_OPS.download} — <산출물>’`);
+  });
+});
+
+describe('[TP3501-02] 물리 ERD 개인정보 사유', () => {
+  it('reason 설명 — 물리 ERD(erd.notation physical)에 개인정보 열이 들어가면 필수, 논리 ERD는 사유 없음', () => {
+    const d = S.ExportCreate!.properties!.reason!.description ?? '';
+    expect(d).toMatch(/물리 ERD/);
+    expect(d).toMatch(/논리 ERD는 사유를 받지 않/);
+  });
+});
+
+describe('[D-095 ③][TP3501-01] 렌더 입력 API — 세션 없이 일회 토큰으로', () => {
+  type RIOp = Op & { 'x-perm': unknown; security?: unknown[]; parameters?: Array<{ name?: string; in?: string; required?: boolean; schema?: Schema; $ref?: string }> };
+  const ri = () => doc.paths[ERD_RENDER_INPUT_PATH]?.get as RIOp | undefined;
+
+  it('GET /api/v1/exports/{id}/render-input — operationId exportsRenderInput · @public(세션 없음) · security 비움 · rt 쿼리 필수', () => {
+    const o = ri()!;
+    expect(o.operationId).toBe('exportsRenderInput');
+    expect(o['x-perm']).toBe('@public');
+    expect(o.security).toEqual([]);
+    expect(o.description).toMatch(/세션 쿠키를 보지 않/);
+    expect(o.description).toMatch(/consumeErdRenderNonce/);
+    const rt = o.parameters!.find((p) => p.name === ERD_RENDER_TOKEN_PARAM)!;
+    expect(rt).toMatchObject({ in: 'query', required: true });
+    expect(o.parameters!.some((p) => p.$ref === '#/components/parameters/ExportId')).toBe(true);
+  });
+
+  it('200 = ErdRenderInput(domain 칸과 같다) · 오류 401 · 404 · 409, 예시 detail.reason = ERD_RENDER_TOKEN_REJECTS 키', () => {
+    const o = ri()!;
+    expect(o.responses['200']!.content!['application/json']!.schema).toEqual({ $ref: '#/components/schemas/ErdRenderInput' });
+    const s = S.ErdRenderInput!;
+    const fields = ['exportId', 'areaId', 'ver', 'basis', 'docId', 'snapshotHash', 'entityIds', 'format', 'options', 'titleBlock'];
+    expect(s.required).toEqual(fields);
+    expect(Object.keys(s.properties!)).toEqual(fields);
+    expect(s.properties!.options).toEqual({ $ref: '#/components/schemas/ErdRenderOptions' });
+    expect(s.properties!.format!.enum).toEqual(['pdf', 'png', 'svg']);
+    expect(o['x-errors']).toEqual(expect.arrayContaining(['AUTH_REQUIRED', 'NOT_FOUND', 'CONFLICT_STATE']));
+    expect(o['x-errors']).not.toContain('SESSION_EXPIRED');
+    const reasons = Object.entries(ERD_RENDER_TOKEN_REJECTS);
+    for (const st of ['401', '404', '409']) {
+      const want = reasons.filter(([, r]) => String(r.status) === st).map(([k]) => k).sort();
+      const got = examples('exportsRenderInput', st).map(([, v]) => v.detail?.reason as string).sort();
+      expect(got, st).toEqual(want);
+      for (const [, v] of examples('exportsRenderInput', st)) expect(ERROR_CODES as readonly string[]).toContain(v.code);
+    }
   });
 });
 

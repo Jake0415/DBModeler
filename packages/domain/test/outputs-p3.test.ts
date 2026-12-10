@@ -4,6 +4,7 @@ import {
   ERD_NOTATIONS, ERD_ORIENTS, ERD_PAPERS, ERD_PAPER_MM, ERD_PRINT_PATH, ERD_RENDER_DEFAULTS, ERD_RENDER_TOKEN_PARAM, ERD_RENDER_TOKEN_TTL_SEC,
   EXPORT_AUDIT_OPS, EXPORT_FORMATS, EXPORT_KINDS, EXPORT_KIND_SPECS, EXPORT_PICK_MAX, EXPORT_REASON_MAX, PII_EXPORT_ROLES,
   ERROR_CODES, checkExportCreate, erdPageMm, exportAuditAct, exportAuditAfter, exportFileName, exportKindSpec, exportNeedsReason, canExportKind,
+  ERD_RENDER_NONCE_RE, ERD_RENDER_TOKEN_REJECTS, checkErdRenderClaims, erdRenderSigningInput, formatErdRenderToken, parseErdRenderToken,
   type ExportCreateInput,
 } from '../src/index.js';
 
@@ -65,7 +66,13 @@ describe('ExportCreate 검사(F-808 · R-14) — 400 오류 코드는 domain에 
     expect(checkExportCreate({ ...ok, scope: 'pick', entityIds: many })).toBeNull();
     expect(checkExportCreate({ ...ok, scope: 'pick', entityIds: [...many, 'x'] })?.detail).toEqual({ field: 'entityIds', reason: 'tooMany', max: 2000 });
     expect(checkExportCreate({ ...ok, scope: 'pick', entityIds: ['e1', 'e1'] })?.detail).toEqual({ field: 'entityIds', reason: 'duplicate' });
-    expect(checkExportCreate({ ...ok, scope: 'pick', entityIds: [' '] })?.detail).toEqual({ field: 'entityIds', reason: 'blank' });
+    expect(checkExportCreate({ ...ok, scope: 'pick', entityIds: [''] })?.detail).toEqual({ field: 'entityIds', reason: 'blank' });
+  });
+
+  it('[TP3501-04] 모델에 있는 긴 id도 고를 수 있다 — model-doc은 id 길이를 묶지 않는다(addEntity · validate는 키 = id만 본다)', () => {
+    const long = `imp-${'x'.repeat(300)}`;
+    expect(checkExportCreate({ kind: 'table_def', scope: 'pick', entityIds: [long, 'e1'] })).toBeNull();
+    expect(checkExportCreate({ kind: 'table_def', scope: 'pick', entityIds: [' 공백 포함 id '] })).toBeNull();
   });
 
   it('[OUT-R04] 형식은 그 종류의 형식만 · DDL은 이 요청으로 만들지 않음 · 비교 기준 · ERD 옵션은 그 종류만', () => {
@@ -93,6 +100,16 @@ describe('ExportCreate 검사(F-808 · R-14) — 400 오류 코드는 domain에 
     expect(exportNeedsReason('table_def', 2)).toBe(true);
     expect(exportNeedsReason('ddl', 1)).toBe(true);
     expect(exportNeedsReason('compliance', 3)).toBe(false);
+  });
+
+  it('[TP3501-02] ERD — 물리 ERD(물리명 · 타입 열 표시)에 개인정보 열이 들어가면 사유 필수, 논리 ERD는 사유 없음', () => {
+    expect(exportNeedsReason('erd', 2, { notation: 'physical' })).toBe(true);
+    expect(exportNeedsReason('erd', 0, { notation: 'physical' })).toBe(false);
+    expect(exportNeedsReason('erd', 2, { notation: 'logical' })).toBe(false);
+    // 옵션이 빠지면 기본 표기(논리)
+    expect(exportNeedsReason('erd', 2)).toBe(false);
+    expect(exportNeedsReason('erd', 2, {})).toBe(false);
+    expect(exportNeedsReason('table_def', 2, { notation: 'logical' })).toBe(true);
   });
 
   it('[OUT-R04][R-14] 개인정보 컬럼 목록은 DA · 기관 담당자 · 감리만(목업 secBlocked) — 다른 종류는 역할 제한 없음', () => {
@@ -148,5 +165,47 @@ describe('공식 ERD 렌더 계약(worker → web 인쇄 전용 경로)', () => 
     expect(ERD_RENDER_TOKEN_PARAM).toBe('rt');
     expect(ERD_RENDER_TOKEN_TTL_SEC).toBeGreaterThan(0);
     expect(ERD_RENDER_TOKEN_TTL_SEC).toBeLessThanOrEqual(300);
+  });
+});
+
+describe('[TP3501-01] 렌더 일회 토큰 — 서명 내용 { exportId, nonce, exp } · 경로 export id 일치 · 첫 사용 때 소비', () => {
+  const id = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+  const nonce = 'q1w2e3r4t5y6u7i8o9p0aZ';
+  const sig = 'A'.repeat(43);
+  const claims = { exportId: id, nonce, exp: 1_800_000_000 };
+
+  it('서명할 문자열은 판 · exportId · nonce · exp를 모두 담는다(하나라도 바뀌면 서명이 달라진다)', () => {
+    const s = erdRenderSigningInput(claims);
+    expect(s).toBe(`neodb-erd-render.v1|${id}|${nonce}|1800000000`);
+    expect(erdRenderSigningInput({ ...claims, exportId: 'other' })).not.toBe(s);
+    expect(erdRenderSigningInput({ ...claims, nonce: 'z'.repeat(22) })).not.toBe(s);
+  });
+
+  it('토큰 모양 <exportId>.<nonce>.<exp>.<서명> — 만들고 읽으면 같고, 모양이 틀리면 null', () => {
+    const rt = formatErdRenderToken(claims, sig);
+    expect(rt).toBe(`${id}.${nonce}.1800000000.${sig}`);
+    expect(parseErdRenderToken(rt)).toEqual({ claims, sig });
+    for (const bad of [undefined, null, '', 'abc', `${id}.${nonce}.x.${sig}`, `${id}.short.1800000000.${sig}`, `${id}.${nonce}.1800000000.`, `${id}.${nonce}.1800000000.${sig}.x`, `${id}.${nonce}.-5.${sig}`]) {
+      expect(parseErdRenderToken(bad), String(bad)).toBeNull();
+    }
+    expect(ERD_RENDER_NONCE_RE.test(nonce)).toBe(true);
+    expect(ERD_RENDER_NONCE_RE.test('a.b')).toBe(false);
+  });
+
+  it('경로의 export id와 다르면 mismatch · 만료면 expired · 맞으면 null(그다음 DB에서 원자적으로 소비)', () => {
+    expect(checkErdRenderClaims(claims, id, 1_799_999_999)).toBeNull();
+    expect(checkErdRenderClaims(claims, '00000000-0000-4000-8000-000000000000', 1_799_999_999)).toBe('mismatch');
+    expect(checkErdRenderClaims(claims, id, 1_800_000_000)).toBe('expired');
+    // 수명보다 먼 exp(서버 비밀이 새어 오래 쓰는 토큰)는 받지 않는다
+    expect(checkErdRenderClaims(claims, id, 1_800_000_000 - ERD_RENDER_TOKEN_TTL_SEC - 61)).toBe('expired');
+  });
+
+  it('거절 → 응답 — 토큰 없음 · 모양 · 서명 · 불일치 · 만료 = 401 AUTH_REQUIRED, 없는 export = 404, running 아님 · 이미 소비 = 409 CONFLICT_STATE', () => {
+    expect(ERD_RENDER_TOKEN_REJECTS).toEqual({
+      missing: { status: 401, code: 'AUTH_REQUIRED' }, malformed: { status: 401, code: 'AUTH_REQUIRED' }, signature: { status: 401, code: 'AUTH_REQUIRED' },
+      mismatch: { status: 401, code: 'AUTH_REQUIRED' }, expired: { status: 401, code: 'AUTH_REQUIRED' },
+      notFound: { status: 404, code: 'NOT_FOUND' }, notRunning: { status: 409, code: 'CONFLICT_STATE' }, consumed: { status: 409, code: 'CONFLICT_STATE' },
+    });
+    for (const r of Object.values(ERD_RENDER_TOKEN_REJECTS)) expect(ERROR_CODES as readonly string[]).toContain(r.code);
   });
 });

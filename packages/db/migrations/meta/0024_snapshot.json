@@ -7029,6 +7029,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "render_nonce": {
+          "name": "render_nonce",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "by": {
           "name": "by",
           "type": "text",
@@ -7201,13 +7207,13 @@
           "name": "exports_pii_kind_reason_ck",
           "value": "\"outputs\".\"exports\".\"kind\" <> 'pii_cols' or length(btrim(coalesce(\"outputs\".\"exports\".\"reason\", ''))) > 0"
         },
-        "exports_reason_len_ck": {
-          "name": "exports_reason_len_ck",
-          "value": "\"outputs\".\"exports\".\"reason\" is null or length(\"outputs\".\"exports\".\"reason\") <= 500"
-        },
         "exports_erd_meta_ck": {
           "name": "exports_erd_meta_ck",
           "value": "\"outputs\".\"exports\".\"kind\" <> 'erd' or \"outputs\".\"exports\".\"status\" <> 'done' or \"outputs\".\"exports\".\"render_meta\" is not null"
+        },
+        "exports_render_nonce_ck": {
+          "name": "exports_render_nonce_ck",
+          "value": "\"outputs\".\"exports\".\"render_nonce\" is null or (\"outputs\".\"exports\".\"kind\" = 'erd' and \"outputs\".\"exports\".\"render_nonce\" ~ '^[A-Za-z0-9_-]{22,64}$')"
         }
       },
       "isRLSEnabled": false

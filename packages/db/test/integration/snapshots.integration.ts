@@ -223,7 +223,7 @@ describe('스냅샷 · 고정 · 산출물 기록(0009)', () => {
     const { rows } = await su.pool.query<{ c: string }>(
       `select string_agg(column_name, ',' order by column_name) as c from information_schema.columns
         where table_schema = 'outputs' and table_name = 'exports' and has_column_privilege('neodb_app', 'outputs.exports', column_name, 'UPDATE')`);
-    expect(rows[0]!.c).toBe('bytes,file_key,file_sha256,line_count,render_meta,status');
+    expect(rows[0]!.c).toBe('bytes,file_key,file_sha256,line_count,render_meta,render_nonce,status');
     const u = await su.pool.query<{ app: boolean; ro: boolean; bk: boolean }>(
       "select has_schema_privilege('neodb_app', 'outputs', 'USAGE') app, has_schema_privilege('neodb_ro', 'outputs', 'USAGE') ro, has_schema_privilege('neodb_backup', 'outputs', 'USAGE') bk");
     expect(u.rows[0]).toEqual({ app: true, ro: true, bk: false });

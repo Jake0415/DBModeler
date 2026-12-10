@@ -29,8 +29,10 @@ export const EXPORT_STATUSES_DB = ['queued', 'running', 'done', 'failed'] as con
 export const EXPORT_BASIS_KINDS_DB = ['confirmed', 'review'] as const;
 export const DDL_PRESETS_DB = ['create', 'alter'] as const;
 export const EXPORT_DBMS_DB = ['Oracle', 'Tibero', 'PostgreSQL', 'MySQL'] as const;
-/** 앱 계정이 UPDATE할 수 있는 칸(0009 GRANT UPDATE(…) + 0024 render_meta) */
-export const EXPORT_UPDATABLE_COLS = ['status', 'file_key', 'file_sha256', 'bytes', 'line_count', 'render_meta'] as const;
+/** 앱 계정이 UPDATE할 수 있는 칸(0009 GRANT UPDATE(…) + 0024 render_meta · render_nonce) */
+export const EXPORT_UPDATABLE_COLS = ['status', 'file_key', 'file_sha256', 'bytes', 'line_count', 'render_meta', 'render_nonce'] as const;
+/** 렌더 일회 토큰 nonce 모양(@neodb/domain ERD_RENDER_NONCE_RE — base64url 22 ~ 64자) */
+export const ERD_RENDER_NONCE_PATTERN_DB = '^[A-Za-z0-9_-]{22,64}$';
 
 const inList = (xs: readonly string[]) => sql.raw(`(${xs.map((x) => `'${x}'`).join(', ')})`);
 
@@ -73,6 +75,11 @@ export const outputExports = outputs.table(
     entityIds: text('entity_ids').array().notNull().default(sql`'{}'::text[]`),
     /** T-P3-501 ERD 렌더 결과 메타(@neodb/domain ErdRenderMeta — 쪽 수 · 크기). worker가 done으로 바꿀 때 채운다 */
     renderMeta: jsonb('render_meta').$type<Record<string, unknown>>(),
+    /**
+     * TP3501-01 렌더 일회 토큰 nonce(ERD만) — worker가 running으로 바꾸는 UPDATE에서 넣고, 렌더 입력 API가 첫 사용 때
+     * ERD_RENDER_CONSUME_SQL 한 줄로 비운다(1행 = 통과, 0행 = 이미 소비 · 다른 export · running 아님). API에 내보내지 않는다
+     */
+    renderNonce: text('render_nonce'),
     by: text('by').notNull(),
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
     status: text('status', { enum: EXPORT_STATUSES_DB }).notNull().default('queued'),
@@ -104,7 +111,8 @@ export const outputExports = outputs.table(
     ),
     check('exports_entity_ids_ck', sql`cardinality(${t.entityIds}) <= ${sql.raw(String(EXPORT_PICK_MAX_DB))} and array_position(${t.entityIds}, null) is null`),
     check('exports_pii_kind_reason_ck', sql`${t.kind} <> 'pii_cols' or length(btrim(coalesce(${t.reason}, ''))) > 0`),
-    check('exports_reason_len_ck', sql`${t.reason} is null or length(${t.reason}) <= ${sql.raw(String(EXPORT_REASON_MAX_DB))}`),
+    // 사유 길이(EXPORT_REASON_MAX_DB)는 표 CHECK가 아니라 INSERT 트리거 outputs.exports_reason_len(0024 — TP3501-03): 0009가 허용한 긴 옛 사유가 있어도 적용 · 상태 전이가 막히지 않게
+    check('exports_render_nonce_ck', sql`${t.renderNonce} is null or (${t.kind} = 'erd' and ${t.renderNonce} ~ ${sql.raw(`'${ERD_RENDER_NONCE_PATTERN_DB}'`)})`),
     check('exports_erd_meta_ck', sql`${t.kind} <> 'erd' or ${t.status} <> 'done' or ${t.renderMeta} is not null`),
   ],
 );
@@ -124,4 +132,4 @@ export const EXPORT_API_COLUMNS = {
   format: ['format'], entityIds: ['entity_ids'], renderMeta: ['render_meta'],
 } as const satisfies Record<string, readonly string[]>;
 /** API에 내보내지 않는 칸 — 스냅샷 id(해시와 짝 · 외래 키) · 파일 저장 키(내부 경로) */
-export const EXPORT_INTERNAL_COLUMNS = ['snapshot_id', 'file_key'] as const;
+export const EXPORT_INTERNAL_COLUMNS = ['snapshot_id', 'file_key', 'render_nonce'] as const;

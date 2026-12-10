@@ -2,11 +2,12 @@ ALTER TABLE "outputs"."exports" DROP CONSTRAINT "exports_kind_ck";--> statement-
 ALTER TABLE "outputs"."exports" ADD COLUMN "format" text;--> statement-breakpoint
 ALTER TABLE "outputs"."exports" ADD COLUMN "entity_ids" text[] DEFAULT '{}'::text[] NOT NULL;--> statement-breakpoint
 ALTER TABLE "outputs"."exports" ADD COLUMN "render_meta" jsonb;--> statement-breakpoint
+ALTER TABLE "outputs"."exports" ADD COLUMN "render_nonce" text;--> statement-breakpoint
 ALTER TABLE "outputs"."exports" ADD CONSTRAINT "exports_format_ck" CHECK (("outputs"."exports"."format" is null and "outputs"."exports"."kind" in ('ddl', 'table_def')) or ("outputs"."exports"."kind" || ':' || coalesce("outputs"."exports"."format", '')) in ('ddl:sql', 'table_def:xlsx', 'table_def:pdf', 'compliance:xlsx', 'term_usage:xlsx', 'pii_cols:xlsx', 'pii_cols:pdf', 'erd:pdf', 'erd:png', 'erd:svg', 'model_review:xlsx', 'change_log:xlsx', 'change_log:html'));--> statement-breakpoint
 ALTER TABLE "outputs"."exports" ADD CONSTRAINT "exports_entity_ids_ck" CHECK (cardinality("outputs"."exports"."entity_ids") <= 2000 and array_position("outputs"."exports"."entity_ids", null) is null);--> statement-breakpoint
 ALTER TABLE "outputs"."exports" ADD CONSTRAINT "exports_pii_kind_reason_ck" CHECK ("outputs"."exports"."kind" <> 'pii_cols' or length(btrim(coalesce("outputs"."exports"."reason", ''))) > 0);--> statement-breakpoint
-ALTER TABLE "outputs"."exports" ADD CONSTRAINT "exports_reason_len_ck" CHECK ("outputs"."exports"."reason" is null or length("outputs"."exports"."reason") <= 500);--> statement-breakpoint
 ALTER TABLE "outputs"."exports" ADD CONSTRAINT "exports_erd_meta_ck" CHECK ("outputs"."exports"."kind" <> 'erd' or "outputs"."exports"."status" <> 'done' or "outputs"."exports"."render_meta" is not null);--> statement-breakpoint
+ALTER TABLE "outputs"."exports" ADD CONSTRAINT "exports_render_nonce_ck" CHECK ("outputs"."exports"."render_nonce" is null or ("outputs"."exports"."kind" = 'erd' and "outputs"."exports"."render_nonce" ~ '^[A-Za-z0-9_-]{22,64}$'));--> statement-breakpoint
 ALTER TABLE "outputs"."exports" ADD CONSTRAINT "exports_kind_ck" CHECK ("outputs"."exports"."kind" in ('ddl', 'table_def', 'compliance', 'term_usage', 'pii_cols', 'erd', 'model_review', 'change_log'));--> statement-breakpoint
 
 -- T-P3-501 — 기존 행은 채우지 않는다(끝난 행은 exports_guard가 고정 · 감사 근거): format이 비어 있으면 그 종류의 첫 형식(ddl = sql, table_def = xlsx)으로 읽는다.
@@ -35,4 +36,19 @@ BEGIN
 END
 $$;--> statement-breakpoint
 REVOKE ALL ON FUNCTION outputs.exports_guard() FROM PUBLIC, neodb_app, neodb_ro, neodb_backup;--> statement-breakpoint
-GRANT UPDATE (render_meta) ON outputs.exports TO neodb_app;
+
+-- TP3501-03 — 사유 길이 500자(EXPORT_REASON_MAX)는 새 행에만: 0009는 길이를 묶지 않았으므로 표 CHECK로 두면 긴 옛 사유가 있는 DB에서
+-- 0024 적용이 실패하고(검증), NOT VALID로 걸어도 진행 중 옛 행의 상태 · 파일 칸 UPDATE마다 다시 검사돼 끝내지 못한다.
+-- 사유는 고정 칸(exports_guard)이라 INSERT 때 한 번 보면 된다. 오류는 CHECK 위반과 같은 모양(23514 · 제약 이름 exports_reason_len_ck).
+CREATE OR REPLACE FUNCTION outputs.exports_reason_len() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.reason IS NOT NULL AND length(NEW.reason) > 500 THEN
+    RAISE EXCEPTION '내려받기 사유는 500자까지입니다(%자)', length(NEW.reason)
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'exports_reason_len_ck', TABLE = 'exports', SCHEMA = 'outputs';
+  END IF;
+  RETURN NEW;
+END
+$$;--> statement-breakpoint
+REVOKE ALL ON FUNCTION outputs.exports_reason_len() FROM PUBLIC, neodb_app, neodb_ro, neodb_backup;--> statement-breakpoint
+CREATE TRIGGER exports_reason_len BEFORE INSERT ON outputs.exports FOR EACH ROW EXECUTE FUNCTION outputs.exports_reason_len();--> statement-breakpoint
+GRANT UPDATE (render_meta, render_nonce) ON outputs.exports TO neodb_app;

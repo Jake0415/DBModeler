@@ -154,7 +154,7 @@ export const EXPORT_KIND_SPECS = [
   { kind: 'compliance', card: 'cmp', title: '표준 준수검사 결과', formats: ['xlsx'], inputs: ['model', 'snap', 'policy'], via: 'worker', pick: true, reason: 'never', roles: null },
   { kind: 'term_usage', card: 'term', title: '용어 사용 현황', formats: ['xlsx'], inputs: ['model', 'snap', 'dict'], via: 'worker', pick: true, reason: 'never', roles: null },
   { kind: 'pii_cols', card: 'sec', title: '개인정보 컬럼 목록', formats: ['xlsx', 'pdf'], inputs: ['model', 'snap', 'dict'], via: 'worker', pick: true, reason: 'always', roles: PII_EXPORT_ROLES },
-  { kind: 'erd', card: 'erd', title: 'ERD', formats: ['pdf', 'png', 'svg'], inputs: ['model', 'snap', 'dbms'], via: 'worker', pick: true, reason: 'never', roles: null },
+  { kind: 'erd', card: 'erd', title: 'ERD', formats: ['pdf', 'png', 'svg'], inputs: ['model', 'snap', 'dbms'], via: 'worker', pick: true, reason: 'pii', roles: null },
   { kind: 'model_review', card: 'rev', title: '모델 검토 결과', formats: ['xlsx'], inputs: ['model', 'snap', 'dbms'], via: 'worker', pick: true, reason: 'never', roles: null },
   { kind: 'change_log', card: 'chg', title: '변경 이력', formats: ['xlsx', 'html'], inputs: ['model', 'snap', 'prevVer'], via: 'worker', pick: true, reason: 'never', roles: null },
 ] as const satisfies readonly ExportKindSpec[];
@@ -168,8 +168,6 @@ export const EXPORT_KIND_FORMATS: readonly (readonly [ExportKind, ExportFormat])
 
 /** 범위 ‘선택한 테이블’ 상한(F-808 — 시스템 하나의 큰 영역도 넉넉히, 요청 본문 · options 크기를 묶는다) */
 export const EXPORT_PICK_MAX = 2000;
-/** 엔터티 id 길이 상한(model-doc 안정 id) */
-export const EXPORT_ENTITY_ID_MAX = 64;
 /** 내려받기 사유 상한(기존 ExportCreate · DdlDownloadRequest reason maxLength) */
 export const EXPORT_REASON_MAX = 500;
 
@@ -230,8 +228,8 @@ export function checkExportCreate(x: ExportCreateInput): ExportCreateProblem | n
     const ids = x.entityIds ?? [];
     if (!ids.length) return { code: 'VALIDATION_REQUIRED_SELECT', detail: { field: 'entityIds' } };
     if (ids.length > EXPORT_PICK_MAX) return fmt('entityIds', 'tooMany', { max: EXPORT_PICK_MAX });
-    if (ids.some((id) => !id.trim())) return fmt('entityIds', 'blank');
-    if (ids.some((id) => id.length > EXPORT_ENTITY_ID_MAX)) return fmt('entityIds', 'tooLong', { max: EXPORT_ENTITY_ID_MAX });
+    // id 모양 · 길이는 model-doc과 같게 묶지 않는다(TP3501-04 — addEntity는 받은 id를 그대로, validate는 키 = id만 본다). 빈 문자열만 거절, 나머지는 502가 사본에 있는지 본다
+    if (ids.some((id) => id.length === 0)) return fmt('entityIds', 'blank');
     if (new Set(ids).size !== ids.length) return fmt('entityIds', 'duplicate');
   }
   if (x.fromVer !== undefined && !s.inputs.includes('prevVer')) return fmt('fromVer', 'kind');
@@ -241,9 +239,14 @@ export function checkExportCreate(x: ExportCreateInput): ExportCreateProblem | n
   return null;
 }
 
-/** 사유가 필요한가(R-14) — piiCols = 이 산출물에 들어가는 개인정보 컬럼 수(범위 · 사본 기준) */
-export function exportNeedsReason(kind: ExportKind, piiCols: number): boolean {
+/**
+ * 사유가 필요한가(R-14) — piiCols = 이 산출물에 들어가는 개인정보 컬럼 수(범위 · 사본 기준).
+ * ERD는 물리 ERD(notation physical — 물리명 · 타입 열 표시, 28-erd-integrated-view 11줄)만 열을 싣는다: 논리 ERD는 사유 없음(TP3501-02).
+ * 502는 논리 ERD 행의 pii_cols를 비워 둔다(DB exports_pii_reason_ck — 개인정보 열이 기록되면 사유 필수).
+ */
+export function exportNeedsReason(kind: ExportKind, piiCols: number, erd?: Partial<ErdRenderOptions>): boolean {
   const r = exportKindSpec(kind).reason;
+  if (kind === 'erd' && (erd?.notation ?? ERD_RENDER_DEFAULTS.notation) !== 'physical') return false;
   return r === 'always' || (r === 'pii' && piiCols > 0);
 }
 
@@ -290,11 +293,75 @@ export function exportFileName(o: { model: string; kind: ExportKind; ver: number
  * 공식 ERD 렌더(T-P3-502 worker · 503 web) — worker가 헤드리스 Chromium(playwright-core)으로 web 인쇄 전용 경로를 열어 PDF · PNG · SVG를 만든다.
  * 경로 = ERD_PRINT_PATH(exportId 자리) + ?rt=<일회 토큰>. 인쇄 화면은 세션 없이 토큰으로 렌더 입력(ErdRenderInput)을 받아 그린 뒤
  * window.__erdReady = ErdRenderMeta(쪽 수 등)를 세운다 — worker는 그것을 기다려 page.pdf · screenshot · SVG 직렬화.
- * 토큰 추천안: API가 HMAC(서버 비밀)로 서명한 { exportId, exp } — 그 export 행이 running인 동안만 · ERD_RENDER_TOKEN_TTL_SEC 안에서 유효(행이 done · failed가 되면 끝 = 일회).
+ * 토큰(D-095 ③ · TP3501-01): HMAC-SHA256(서버 비밀)으로 서명한 { exportId, nonce, exp } — 일회 = 첫 사용 때 DB에서 원자적으로 소비.
+ *  1. 발급(worker, queued → running으로 바꾸는 같은 UPDATE): 무작위 nonce(ERD_RENDER_NONCE_BYTES 바이트, base64url)를 outputs.exports.render_nonce에 넣고,
+ *     formatErdRenderToken({ exportId, nonce, exp = 지금 + ERD_RENDER_TOKEN_TTL_SEC }, 서명(erdRenderSigningInput))을 인쇄 경로 ?rt=에 붙인다.
+ *  2. 사용(GET /api/v1/exports/{id}/render-input?rt= — 세션 없음): parseErdRenderToken → 서명 검사(시간 일정 비교) → checkErdRenderClaims(경로 id · 만료)
+ *     → @neodb/db consumeErdRenderNonce(id, nonce)가 1행일 때만 렌더 입력을 돌려준다(그 UPDATE 한 줄이 render_nonce를 비운다 — 같은 토큰 두 번째는 0행 = 409).
+ *  거절 응답은 ERD_RENDER_TOKEN_REJECTS.
  */
 export const ERD_PRINT_PATH = '/print/erd/:exportId';
 export const ERD_RENDER_TOKEN_PARAM = 'rt';
 export const ERD_RENDER_TOKEN_TTL_SEC = 120;
+/** 렌더 입력 API 경로(계약 operation exportsRenderInput) */
+export const ERD_RENDER_INPUT_PATH = '/api/v1/exports/{id}/render-input';
+/** nonce 바이트 수(128비트) — base64url 22자. DB exports_render_nonce_ck · 계약과 같은 모양 */
+export const ERD_RENDER_NONCE_BYTES = 16;
+export const ERD_RENDER_NONCE_RE = /^[A-Za-z0-9_-]{22,64}$/;
+/** 서명 판 — 서명 문자열 머리(형식을 바꾸면 올린다) */
+export const ERD_RENDER_SIGN_PREFIX = 'neodb-erd-render.v1';
+/** 시계 차이 허용(초) — exp가 지금 + 수명 + 이것보다 멀면 거절 */
+export const ERD_RENDER_CLOCK_SKEW_SEC = 60;
+
+export interface ErdRenderTokenClaims {
+  exportId: string;
+  nonce: string;
+  /** 만료 시각(유닉스 초) */
+  exp: number;
+}
+
+/** HMAC-SHA256으로 서명할 문자열 — 판 · exportId · nonce · exp를 모두 담는다 */
+export function erdRenderSigningInput(c: ErdRenderTokenClaims): string {
+  return `${ERD_RENDER_SIGN_PREFIX}|${c.exportId}|${c.nonce}|${c.exp}`;
+}
+
+/** 토큰 = <exportId>.<nonce>.<exp>.<서명 base64url> */
+export function formatErdRenderToken(c: ErdRenderTokenClaims, sig: string): string {
+  return `${c.exportId}.${c.nonce}.${c.exp}.${sig}`;
+}
+
+const TOKEN_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TOKEN_SIG_RE = /^[A-Za-z0-9_-]{43}$/;
+
+/** 토큰 읽기 — 모양이 틀리면 null(401 malformed). 서명은 읽은 claims로 502가 다시 계산해 비교한다 */
+export function parseErdRenderToken(rt: string | null | undefined): { claims: ErdRenderTokenClaims; sig: string } | null {
+  if (!rt) return null;
+  const p = rt.split('.');
+  if (p.length !== 4) return null;
+  const [exportId, nonce, exp, sig] = p as [string, string, string, string];
+  if (!TOKEN_ID_RE.test(exportId) || !ERD_RENDER_NONCE_RE.test(nonce) || !/^[1-9][0-9]{0,11}$/.test(exp) || !TOKEN_SIG_RE.test(sig)) return null;
+  return { claims: { exportId, nonce, exp: Number(exp) }, sig };
+}
+
+/** 서명이 맞은 뒤의 검사 — 경로 export id와 다르면 mismatch, 지났거나 수명보다 멀면 expired, 통과면 null */
+export function checkErdRenderClaims(c: ErdRenderTokenClaims, pathExportId: string, nowSec: number): 'mismatch' | 'expired' | null {
+  if (c.exportId.toLowerCase() !== pathExportId.toLowerCase()) return 'mismatch';
+  if (c.exp <= nowSec || c.exp > nowSec + ERD_RENDER_TOKEN_TTL_SEC + ERD_RENDER_CLOCK_SKEW_SEC) return 'expired';
+  return null;
+}
+
+/** 렌더 입력 API 거절 → 응답(detail.reason = 키). 토큰 문제는 모두 401(어느 단계에서 틀렸는지 응답 코드로 가르지 않는다) */
+export const ERD_RENDER_TOKEN_REJECTS = {
+  missing: { status: 401, code: 'AUTH_REQUIRED' },
+  malformed: { status: 401, code: 'AUTH_REQUIRED' },
+  signature: { status: 401, code: 'AUTH_REQUIRED' },
+  mismatch: { status: 401, code: 'AUTH_REQUIRED' },
+  expired: { status: 401, code: 'AUTH_REQUIRED' },
+  notFound: { status: 404, code: 'NOT_FOUND' },
+  notRunning: { status: 409, code: 'CONFLICT_STATE' },
+  consumed: { status: 409, code: 'CONFLICT_STATE' },
+} as const;
+export type ErdRenderTokenReject = keyof typeof ERD_RENDER_TOKEN_REJECTS;
 /** ERD 렌더러 판(§13.7 — 같은 사본 · 같은 옵션 · 같은 판이면 같은 그림) */
 export const ERD_RENDERER_VER = 1;
 
