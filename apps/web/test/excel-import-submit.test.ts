@@ -10,6 +10,7 @@ import { batchOf, fakeBatches, rowOf, sentTo, type FakeBatches } from './dictBat
 import type { DictBatch, DictBatchRow, DictBatchSubmit } from '../src/pages/excel-import/types';
 import { readBasket } from '../src/pages/dictionary/request/basket';
 import { pageReload } from '../src/shell/reload';
+import { actorChangedText, watchActorFetch } from '../src/session/actor';
 
 const ROWS = (): DictBatchRow[] => [
   rowOf({ n: 1, values: { name: '산출물승인일자', abbr: 'DLVRBL_APRV_YMD', dom: '연월일C8', desc: '승인한 날짜' } }),
@@ -25,6 +26,16 @@ let policy: { selfAppr: boolean } | null = null;
 let meNow: string | null = null;
 /** main.tsx와 같은 앱 API(행위자 거절 감지 → 셸 ActorMismatchWatch) */
 let appApi = false;
+/** 마지막으로 그린 앱(앱 안 이동 go) */
+let view: ReturnType<typeof renderApp> | null = null;
+/** 2단계 — 엑셀 파일 고르기 */
+async function pickXlsx() {
+  const input = await findEl<HTMLInputElement>('#file-in');
+  const file = new File(['x'], '요구사항관리_용어_2차.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  Object.defineProperty(file, 'size', { value: 38 * 1024 });
+  Object.defineProperty(input, 'files', { value: [file], configurable: true });
+  fireEvent.change(input);
+}
 function setup(meId = 'tmod', path = '/excel-import?resume=b-7', prep?: (f: FakeBatches) => void) {
   const f = fakeBatches(meOf(meId));
   f.readSteps = 1;
@@ -33,7 +44,7 @@ function setup(meId = 'tmod', path = '/excel-import?resume=b-7', prep?: (f: Fake
   f.state.batch = ready();
   prep?.(f);
   if (f.state.batch) f.state.batch.counts = { new: 0, chg: 0, same: 0, waitSame: 0, waitDiff: 0, conflict: 0, pick: 0, pre: 0, err: 0, missing: 0, ...Object.fromEntries(['new', 'chg', 'same', 'waitDiff', 'err'].map((s) => [s, f.rows.filter((r) => r.st === s).length])) };
-  renderApp(path, (url, init) => {
+  view = renderApp(path, (url, init) => {
     const p = new URL(url, 'http://x').pathname;
     if (p === '/api/v1/dictionary/check-context') return lp ? { status: 200, body: { dict: [], linePreview: lp } } : { status: 404, body: { code: 'NOT_FOUND', message: '없음' } };
     if (p === '/api/v1/approval-policy') return policy ? { status: 200, body: { ver: 1, finalDict: true, updatedAt: null, updatedBy: null, ...policy } } : { status: 403, body: { code: 'FORBIDDEN', message: '설정 권한' } };
@@ -205,8 +216,10 @@ describe('6단계 — 신청 · 바구니로 보내기 · 실패', () => {
     fireEvent.click(nextBtn());
     await waitFor(() => expect(toasts()).toContain('다른 탭에서 사용자가 바뀌었습니다(지금 시험 DA) — 새로고침한 뒤 다시 처리하세요'));
     expect($('#saved')!.textContent).toBe('저장 안 함 · 사용자 바뀜');
-    fireEvent.click($('#to-basket')!);
-    await waitFor(() => expect(toasts().split('다른 탭에서 사용자가 바뀌었습니다').length).toBe(3));
+    // 사용자 바뀜 — 새로고침 전: 안내 + [새로고침]만 남고 신청 · 바구니로 보내기 단추가 없다(TP3106-R2-01)
+    await waitFor(() => expect($('#actor-gone')).not.toBeNull());
+    expect($('#to-basket')).toBeNull();
+    expect($('#next')).toBeNull();
     expect(submits(f).length).toBe(0);
     expect(sentTo(f, 'POST', /\/basket$/).length).toBe(0);
     expect(readBasket(localStorage, 'tmod').items.length).toBe(0);
@@ -263,15 +276,93 @@ describe('6단계 — 신청 · 바구니로 보내기 · 실패', () => {
     expect(toasts()).not.toContain('첫 화면에서 다시 시작하세요');
     fireEvent.click(toastBtn('새로고침'));
     expect(reload).toHaveBeenCalledTimes(1);
-    // 새로고침 전까지 이 화면의 고치기는 보내지 않는다(목업 liveCan — 사용자 바뀜이면 처리 막힘)
-    const n = sentTo(f, 'POST', /\/fixes$/).length;
-    const td2 = await findEl('#grid-body tr[data-n="4"] td[data-f="dom"]');
-    td2.focus();
-    td2.textContent = '연월일C8';
-    fireEvent.keyDown(td2, { key: 'Enter' });
-    await waitFor(() => expect(toasts()).toContain('조회 전용 — 다른 탭에서 사용자가 바뀌었습니다'));
-    expect(sentTo(f, 'POST', /\/fixes$/).length).toBe(n);
+    // 새로고침 전까지 이 화면의 고치기는 보내지 않는다 — 편집할 표 자체가 없다(목업 liveCan · TP3106-R2-01)
+    expect($('#grid-body')).toBeNull();
+    fireEvent.click($('#actor-gone button')!);
+    expect(reload).toHaveBeenCalledTimes(2);
     expect(toasts()).not.toContain('계정 확인 정보가 없습니다');
+  });
+
+  it('[BH-excel-import-126][TP3106-R2-01] 사용자 바뀜을 알면 이전 계정의 묶음 ID · 검토 행 · 최근 업로드를 비우고 안내 + [새로고침]만 남긴다(excel.viewall · D-056)', async () => {
+    appApi = true;
+    const f = setup();
+    await findEl('#grid-body tr[data-n="4"]');
+    expect($('#xi2')!.textContent).toContain('UP-2026-0007');
+    meNow = 'tda';
+    f.fixAnswer = Array.from({ length: 4 }, () => ({ status: 409, body: { code: 'SESSION_ACTOR_MISMATCH', message: '다른 사용자' } }));
+    const td = await findEl('#grid-body tr[data-n="4"] td[data-f="dom"]');
+    td.focus();
+    td.textContent = '연월일C8';
+    fireEvent.keyDown(td, { key: 'Enter' });
+    await waitFor(() => expect($('#actor-gone')).not.toBeNull());
+    const page = $('#xi2')!.textContent!;
+    for (const old of ['UP-2026-0007', 'b-7', '요구사항관리_용어_2차.xlsx', '산출물승인일자', '프로젝트종료일자', '연월일C9', '연월일C8']) expect(page).not.toContain(old);
+    expect($('#grid-body')).toBeNull();
+    expect($('#actor-gone')!.textContent).toContain('다른 탭에서 사용자가 바뀌었습니다(지금 시험 DA) — 새로고침한 뒤 다시 처리하세요');
+    expect([...document.querySelectorAll('#actor-gone button')].map((b) => b.textContent)).toEqual(['새로고침']);
+    expect(loc()).toBe('/excel-import?resume=b-7');
+  });
+
+  it('[TP3106-R2-02] 다른 화면에서 보낸 쓰기의 409가 엑셀 화면 진입 뒤 도착하면 엑셀이 가로채지 않는다 — 공용 처리(첫 화면 · 계정 변경 안내)', async () => {
+    appApi = true;
+    // 엑셀 화면을 열기 전(다른 화면)에 보낸 쓰기 — 응답은 엑셀 화면에 들어온 뒤 도착
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const other = watchActorFetch(async () => {
+      await gate;
+      return new Response(JSON.stringify({ code: 'SESSION_ACTOR_MISMATCH', message: '다른 사용자' }), { status: 409, headers: { 'content-type': 'application/json' } });
+    });
+    const sent = other('/api/v1/auth/password', { method: 'POST' });
+    setup();
+    await findEl('#grid-body tr[data-n="4"]');
+    meNow = 'tda';
+    release();
+    await sent;
+    await waitFor(() => expect(loc()).toBe('/'));
+    expect(await screen.findByText(actorChangedText(meOf('tda')))).toBeTruthy();
+    expect(toasts()).not.toContain('다른 탭에서 사용자가 바뀌었습니다');
+  });
+
+  it('[TP3106-R2-02] 엑셀 화면에서 보낸 쓰기라도 응답 전에 화면을 떠났다 다시 들어왔으면(다른 화면 인스턴스) 공용 처리', async () => {
+    appApi = true;
+    let release!: () => void;
+    const f = setup('tmod', '/excel-import', (x) => {
+      x.upload.push({ status: 409, body: { code: 'SESSION_ACTOR_MISMATCH', message: '다른 사용자' } });
+      x.uploadGate = new Promise<void>((r) => (release = r));
+    });
+    await findEl('#next');
+    fireEvent.click(nextBtn());
+    await pickXlsx();
+    await waitFor(() => expect(nextBtn().disabled).toBe(false));
+    fireEvent.click(nextBtn());
+    await waitFor(() => expect(sentTo(f, 'POST', /\/dict-batches$/).length).toBe(1));
+    view!.go('/dictionary');
+    view!.go('/excel-import');
+    await findEl('#next');
+    meNow = 'tda';
+    release();
+    await waitFor(() => expect(loc()).toBe('/'));
+    expect(await screen.findByText(actorChangedText(meOf('tda')))).toBeTruthy();
+  });
+
+  it('[BH-excel-import-126][TP3106-R2-03] 2단계 업로드가 사용자 불일치(409)로 거절되면 남은 파일을 비우고 [다음]을 다시 눌러도 올리지 않는다', async () => {
+    appApi = true;
+    const f = setup('tmod', '/excel-import', (x) => x.upload.push({ status: 409, body: { code: 'SESSION_ACTOR_MISMATCH', message: '다른 사용자' } }));
+    await findEl('#next');
+    fireEvent.click(nextBtn());
+    await pickXlsx();
+    await waitFor(() => expect(nextBtn().disabled).toBe(false));
+    meNow = 'tda';
+    fireEvent.click(nextBtn());
+    await waitFor(() => expect(toasts()).toContain('다른 탭에서 사용자가 바뀌었습니다(지금 시험 DA) — 새로고침한 뒤 다시 처리하세요'));
+    // [다음]이 남아 있으면 다시 눌러 본다 — 새로고침 전에는 어떤 쓰기도 보내지 않는다
+    const nx = $<HTMLButtonElement>('#next');
+    if (nx && !nx.disabled) fireEvent.click(nx);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sentTo(f, 'POST', /\/dict-batches$/).length).toBe(1);
+    expect($('#actor-gone')).not.toBeNull();
+    expect($('#xi2')!.textContent).not.toContain('요구사항관리_용어_2차.xlsx');
+    expect(loc()).toBe('/excel-import');
   });
 
   it('[BH-excel-import-126][TP3106-05] 5단계 사용 중지 사유 저장이 행위자 거절(409 SESSION_ACTOR_MISMATCH)이면 저장 표시 ‘저장 안 함 · 사용자 바뀜’', async () => {

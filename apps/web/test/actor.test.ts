@@ -12,13 +12,16 @@ import { fakeAuth, type FakeAuth } from './authServer';
 import { meOf } from './fixtures';
 import {
   ACTOR_SAME_TEXT,
+  actorChangeHolderFor,
   actorChangedText,
+  holdActorChange,
   createAppApi,
   currentActor,
   onActorMismatch,
   recheckActor,
   setLoginActor,
   watchActorFetch,
+  type ActorHolder,
 } from '../src/session/actor';
 import { ME_QUERY_KEY, identityEpochNow } from '../src/session/sessionIdentity';
 import { uploadModelImport } from '../src/pages/import-excel/uploadPort';
@@ -157,6 +160,45 @@ describe('③ 거절 감지 · 다시 확인', () => {
     await w('/api/v1/x', { method: 'POST' });
     off();
     expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  it('[TP3106-R2-02] 제자리 처리는 요청을 시작한 화면과 지금 화면이 같은 등록일 때만 — 시작 때 없던 · 떠난 · 다시 들어온 화면은 공용 처리', async () => {
+    const origins: Array<ActorHolder | undefined> = [];
+    const off = onActorMismatch((o) => origins.push(o));
+    let release!: () => void;
+    const w = watchActorFetch(async () => {
+      await new Promise<void>((r) => (release = r));
+      return json(409, MISMATCH);
+    });
+    // ① 다른 화면(등록 없음)에서 시작 → 엑셀 화면 등록 뒤 도착 → 제자리 처리 아님
+    let p = w('/api/v1/x', { method: 'POST' });
+    const a = vi.fn();
+    const offA = holdActorChange(a);
+    release();
+    await p;
+    expect(actorChangeHolderFor(origins)).toBeUndefined();
+    // ② 엑셀 화면에서 시작 → 같은 화면에서 도착 → 제자리 처리
+    origins.length = 0;
+    p = w('/api/v1/x', { method: 'POST' });
+    release();
+    await p;
+    expect(actorChangeHolderFor(origins)).toBe(a);
+    // ③ 엑셀 화면에서 시작 → 떠남(해제) → 다시 들어옴(새 등록) → 도착 → 제자리 처리 아님
+    origins.length = 0;
+    p = w('/api/v1/x', { method: 'POST' });
+    offA();
+    expect(actorChangeHolderFor([a])).toBeUndefined();
+    const b = vi.fn();
+    const offB = holdActorChange(b);
+    release();
+    await p;
+    expect(actorChangeHolderFor(origins)).toBeUndefined();
+    // ④ 겹친 거절이 모두 지금 화면에서 왔을 때만 제자리 — 하나라도 다른 화면이면 공용 처리
+    expect(actorChangeHolderFor([b, b])).toBe(b);
+    expect(actorChangeHolderFor([b, undefined])).toBeUndefined();
+    expect(actorChangeHolderFor([])).toBeUndefined();
+    offB();
+    off();
   });
 
   it('[F-721] recheckActor — 계정이 바뀌면 나 밖 캐시를 비우고(D-056) 나를 새 계정으로 · epoch 오름', async () => {

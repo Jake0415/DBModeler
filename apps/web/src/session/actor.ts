@@ -36,24 +36,29 @@ export function currentActor(): string | null {
   return source();
 }
 
-const listeners = new Set<() => void>();
+/** 계정 바뀜을 제자리에서 처리하는 화면의 콜백(엑셀 일괄 BH-126) */
+export type ActorHolder = (me: Me) => void;
+/** 거절 알림 — origin = 거절된 요청을 **시작할 때** 등록돼 있던 제자리 처리 화면(없으면 undefined) */
+type MismatchListener = (origin: ActorHolder | undefined) => void;
+
+const listeners = new Set<MismatchListener>();
 
 /** 행위자 거절을 받을 때마다 부른다 — 끊는 함수를 돌려준다 */
-export function onActorMismatch(f: () => void): () => void {
+export function onActorMismatch(f: MismatchListener): () => void {
   listeners.add(f);
   return () => {
     listeners.delete(f);
   };
 }
 
-const holders: Array<(me: Me) => void> = [];
+const holders: ActorHolder[] = [];
 
 /**
  * 계정 바뀜을 화면이 제자리에서 처리한다(엑셀 일괄 BH-126 — 목업 staleRoleToast: 화면에 남아 안내 + [새로고침], 처리는 막힘).
- * 등록한 화면이 있으면 셸(ActorMismatchWatch)은 세션 전환(나 밖 캐시 비움 · epoch 올림)만 하고 첫 화면으로 옮기지 않는다.
- * 끊는 함수를 돌려준다(마지막에 등록한 것이 받는다).
+ * 제자리 처리는 **그 화면이 시작한 요청이 그 화면에 있는 동안** 거절됐을 때만이다(actorChangeHolderFor — TP3106-R2-02).
+ * 화면을 떠나면 끊는다(돌려준 함수). 마지막에 등록한 것이 지금 화면이다.
  */
-export function holdActorChange(f: (me: Me) => void): () => void {
+export function holdActorChange(f: ActorHolder): () => void {
   holders.push(f);
   return () => {
     const i = holders.lastIndexOf(f);
@@ -61,9 +66,19 @@ export function holdActorChange(f: (me: Me) => void): () => void {
   };
 }
 
-/** 제자리 처리할 화면 — 없으면 undefined */
-export function actorChangeHolder(): ((me: Me) => void) | undefined {
+/** 지금 화면의 제자리 처리 — 없으면 undefined */
+export function actorChangeHolder(): ActorHolder | undefined {
   return holders[holders.length - 1];
+}
+
+/**
+ * 거절된 요청들(origins — 요청을 시작할 때의 제자리 처리 화면)을 제자리에서 처리할 화면.
+ * 지금 화면이 등록돼 있고 **모든** 거절이 바로 그 등록(같은 화면 인스턴스)에서 시작했을 때만 그 콜백, 아니면 undefined → 셸 공용 처리
+ * (첫 화면 이동 + 바뀐 계정 안내, T-P3-003). 다른 화면에서 보낸 요청 · 화면을 떠났다 다시 들어온 뒤 도착한 응답은 공용 처리다(TP3106-R2-02).
+ */
+export function actorChangeHolderFor(origins: ReadonlyArray<ActorHolder | undefined>): ActorHolder | undefined {
+  const now = actorChangeHolder();
+  return now && origins.length > 0 && origins.every((o) => o === now) ? now : undefined;
 }
 
 /**
@@ -94,8 +109,10 @@ async function isActorMismatch(res: Response): Promise<boolean> {
 export function watchActorFetch(fetchFn: typeof fetch = (...a) => globalThis.fetch(...a)): typeof fetch {
   const inner = watchStateFetch(fetchFn);
   return async (input, init) => {
+    // 요청을 시작한 화면 — 응답이 다른 화면에서 도착해도 그 화면이 가로채지 않게(TP3106-R2-02)
+    const origin = actorChangeHolder();
     const res = await inner(input, init);
-    if (await isActorMismatch(res)) listeners.forEach((f) => f());
+    if (await isActorMismatch(res)) listeners.forEach((f) => f(origin));
     return res;
   };
 }

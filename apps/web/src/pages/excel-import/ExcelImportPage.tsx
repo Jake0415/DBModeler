@@ -91,7 +91,8 @@ import {
 import { useDictCtx } from '../dictionary/request/ctx';
 import { addRows } from '../dictionary/request/basket';
 import { updateBasketNow } from '../dictionary/request/basketStore';
-import { actorRefused, holdActorChange } from '../../session/actor';
+import { useQueryClient } from '@tanstack/react-query';
+import { actorRefused, holdActorChange, recheckActor } from '../../session/actor';
 import { pageReload } from '../../shell/reload';
 import './excel-import.css';
 
@@ -115,6 +116,7 @@ export function ExcelImportPage() {
   useDocTitle(`${TITLE} · NeoDB`);
   const api = useApi();
   const port = useMemo(() => dictBatchPort(api), [api]);
+  const qc = useQueryClient();
   const me = useMeData();
   const today = useToday();
   const toast = useToast();
@@ -133,9 +135,15 @@ export function ExcelImportPage() {
   /** 역할 권한(사전 신청) — 조회 전용 배너(BH-135)는 이것으로 */
   const canReq = canNow(me, 'dict.request', today);
   /** 이 화면에서 고치기 · 신청을 할 수 있나 — 예시 · 반영본 확인 · 신청된 묶음 · 다른 사람 것 · 없는 ID면 조회 전용(목업 canWrite 511줄) */
-  /** 사용자 바뀜(BH-126) — 새로고침할 때까지 이 화면의 처리를 막는다(목업 liveCan) */
-  const [actorGone, setActorGone] = useState(false);
-  const roWhy = actorGone ? ACTOR_GONE : entry ? roReasonOf(entry, canReq) : RO_REASON;
+  /**
+   * 사용자 바뀜 — 새로고침 전(BH-126 · TP3106-R2-01 ~ 03). 이 화면의 사용자 바뀜 처리는 모두 이 한 상태로 모은다:
+   * 알게 되면(셸 제자리 처리 · 신청 전 확인 · 나 계정 id 바뀜) 즉시 묶음 · 행 · 편집 상태 · 미리보기 · 고른 파일 · 최근 업로드를 비우고
+   * 안내 + [새로고침]만 남긴다. 새로고침할 때까지 업로드를 포함한 모든 쓰기를 막는다(goneRef — 그리기 전 클릭 · 늦은 응답도).
+   * note = 하단 저장 표시(‘저장 안 함 · 사용자 바뀜’ · ‘일부 저장(n행) · 사용자 바뀜’)
+   */
+  const [gone, setGone] = useState<{ name: string; note: string } | null>(null);
+  const goneRef = useRef(false);
+  const roWhy = gone ? ACTOR_GONE : entry ? roReasonOf(entry, canReq) : RO_REASON;
   const canWrite = !!entry && !roWhy;
   const viewAll = canNow(me, 'excel.viewall', today);
 
@@ -172,6 +180,8 @@ export function ExcelImportPage() {
       pollGen.current++;
     };
   }, []);
+  /** 응답을 받아 이어 갈 수 있나 — 화면을 떠났거나 사용자가 바뀌었으면(새로고침 전) 버린다 */
+  const live = () => mounted.current && !goneRef.current;
   /** 지금 고른 파일 · 종류 · 방식 — 늦게 온 올리기 응답을 가려낸다(TP3104-04) */
   const nowRef = useRef({ file, kind, mode });
   nowRef.current = { file, kind, mode };
@@ -350,7 +360,8 @@ export function ExcelImportPage() {
   };
   /** 올리기(202) — 실패면 배너 · 공통 화면, 성공이면 묶음 */
   const upload = async (): Promise<DictBatch | null> => {
-    if (!file) return null;
+    // 사용자 바뀜 — 새로고침 전에는 남은 파일을 새 계정으로 올리지 않는다(TP3106-R2-03)
+    if (!file || goneRef.current) return null;
     // 예시 화면은 아무것도 저장하지 않는다 — 올리기(묶음 만들기)도 보내지 않는다(TP3106-01)
     if (entry?.kind === 'demo') {
       toast(`조회 전용 — ${roWhy}`, 'info');
@@ -359,7 +370,12 @@ export function ExcelImportPage() {
     const key = uploadIdem.key(JSON.stringify([file.name, file.size, file.lastModified, kind, mode]));
     const r = await port.upload({ file, kind, mode, idempotencyKey: key });
     uploadIdem.settle(r);
-    if (!mounted.current) return null;
+    if (!live()) return null;
+    // 행위자 거절(사용자 불일치) — 고른 파일을 비워 [다음]으로 다시 올리지 못하게 한다. 안내 · 계정 다시 확인은 셸(제자리 처리 → 사용자 바뀜 상태)이 한다(TP3106-R2-03)
+    if (actorRefused(r)) {
+      setFile(null);
+      return null;
+    }
     // 기다리는 사이 파일 · 종류 · 방식을 바꿨으면 그 응답은 버린다
     const now = nowRef.current;
     if (now.file !== file || now.kind !== kind || now.mode !== mode) return null;
@@ -382,7 +398,7 @@ export function ExcelImportPage() {
       const gen = ++pollGen.current;
       for (;;) {
         const r = await port.get(id);
-        if (gen !== pollGen.current || !mounted.current) return null;
+        if (gen !== pollGen.current || !live()) return null;
         if (!r.ok) {
           if (!handleAuthRef.current(r.status, r.error)) toast(failureSentence('검증 상태를 받지 못했습니다', r.error), 'danger');
           return null;
@@ -390,7 +406,7 @@ export function ExcelImportPage() {
         onTick(r.data.batch, r.data.headerMap);
         if (r.data.batch.status === 'failed' || until(r.data.batch, r.data.headerMap)) return { b: r.data.batch, h: r.data.headerMap };
         await sleep(DICT_BATCH_POLL_MS);
-        if (gen !== pollGen.current || !mounted.current) return null;
+        if (gen !== pollGen.current || !live()) return null;
       }
     },
     [port, toast],
@@ -479,7 +495,7 @@ export function ExcelImportPage() {
     const id = (verify ? sp.get('verify') : sp.get('resume')) ?? '';
     void (async () => {
       const d = await findBatch(id);
-      if (!mounted.current) return;
+      if (!live()) return;
       const b = d?.batch;
       // 취소 · 실패한 묶음은 이어서 할 것이 없다 — 없는 ID와 같게(아무것도 저장하지 않음)
       if (!d || !b || b.status === 'discarded' || b.status === 'failed') return setEntry({ kind: 'missing', id });
@@ -507,12 +523,12 @@ export function ExcelImportPage() {
   /* ---- 다시 검증(BH-136 · 137) — 고친 값은 두고 현재 기준으로 다시 판정 ---- */
   const revalidate = async () => {
     const b = saved;
-    if (!b || revalidating || !canWrite) return;
+    if (!b || revalidating || !canWrite || goneRef.current) return;
     setRevalidating(true);
     try {
       const r = await port.revalidate(b.id, b.rev, revalIdem.key(`${b.id}:${b.rev}`));
       revalIdem.settle(r);
-      if (!mounted.current) return;
+      if (!live()) return;
       if (!r.ok) {
         if (!actorRefused(r) && !handleAuth(r.status, r.error)) toast(failureSentence('다시 검증하지 못했습니다', r.error), 'danger');
         return;
@@ -552,25 +568,59 @@ export function ExcelImportPage() {
       live = false;
     };
   }, [cur, isDa, canSettings, api]);
-  /** 다른 탭에서 계정이 바뀌었으면 처리하지 않는다(BH-126 — 목업 liveRoleChanged) */
+  /** 사용자 바뀜 전에 이미 저장된 행 수(부분 저장) — 셸이 계정을 다시 확인해 넘겨 주면 저장 표시에 쓴다 */
+  const actorPart = useRef(0);
+  /** 사용자 바뀜 안내 토스트는 한 번만(셸 제자리 처리 · 신청 전 확인이 겹쳐도) */
+  const goneSaid = useRef(false);
+  /**
+   * 사용자 바뀜 — 새로고침 전 상태로(BH-126 · TP3106-R2-01). 즉시 쓰기를 막고(goneRef) 폴링을 멈춘 뒤 이전 계정의 묶음 · 행 · 편집 상태 ·
+   * 열 매핑 미리보기 · 예시 값 · 고른 파일 · 최근 업로드를 비운다 — 그리기는 안내 + [새로고침]만(excel.viewall이 없는 새 계정에 남의 묶음이 드러나지 않게).
+   * say = 토스트 안내(셸 제자리 처리 · 신청 전 확인). 나 계정 id가 바뀐 것만 본 경우(셸이 첫 화면으로 옮기는 중일 수 있음)는 토스트 없이 화면만.
+   */
+  const enterGone = (who: { name: string }, say: boolean) => {
+    if (say && !goneSaid.current) {
+      goneSaid.current = true;
+      toast(actorChangedToast(who.name), 'danger', [RELOAD]);
+    }
+    if (goneRef.current) return;
+    goneRef.current = true;
+    pollGen.current++;
+    setGone({ name: who.name, note: actorPart.current ? savedPart(actorPart.current, '사용자 바뀜') : SAVED_ACTOR });
+    actorPart.current = 0;
+    setBatch(null);
+    setHm(null);
+    setOv({});
+    setExample({});
+    setFile(null);
+    setFerr(null);
+    setRecent(null);
+    setStale(null);
+    setStaleHit(false);
+    setWhy6('');
+    setAck6(false);
+    setHint5('');
+    setSavedNote(null);
+  };
+  const enterGoneRef = useRef(enterGone);
+  enterGoneRef.current = enterGone;
+  /** 신청 · 바구니로 보내기 전 — 다른 탭에서 계정이 바뀌었으면 셸과 같은 계정 전환(D-056) 뒤 사용자 바뀜 상태로(BH-126 — 목업 liveRoleChanged) */
   const actorMoved = async (): Promise<boolean> => {
-    const who = await api.call('authGetMe', {});
-    if (!who.ok || who.data.id === me.id) return false;
-    toast(actorChangedToast(who.data.name), 'danger', [RELOAD]);
-    setSavedNote(SAVED_ACTOR);
+    if (goneRef.current) return true;
+    const out = await recheckActor(api, qc, { prevId: me.id });
+    if (!mounted.current || goneRef.current) return true;
+    if (out.kind !== 'changed') return false;
+    enterGone(out.me, true);
     return true;
   };
   /** 다른 탭에서 이 묶음이 바뀜(BH-125) — 지금 상태를 읽어 알린다 */
   const tabChanged = async (b: DictBatch, part?: { n: number; head: string }) => {
     const g = await port.get(b.id);
-    if (!mounted.current) return;
+    if (!live()) return;
     const st = g.ok ? g.data.batch.state : b.state;
     // 앞 요청이 저장된 부분 저장이면 저장된 행 안내와 충돌 안내를 함께, 저장 표시도 실제대로(TP3106-R1-03)
     toast(part ? tabChangedPartToast(part.head, b.no, st) : tabChangedToast(b.no, st), 'danger', [RELOAD]);
     setSavedNote(part ? savedPart(part.n, '다른 탭 변경') : SAVED_TAB);
   };
-  /** 사용자 바뀜 전에 이미 저장된 행 수(부분 저장) — 셸이 계정을 다시 확인해 넘겨 주면 저장 표시에 쓴다 */
-  const actorPart = useRef(0);
   /** 5단계 저장 충돌(행 저장 · 사용 중지 사유) — 사용자 바뀜 · 다른 탭 변경 안내와 하단 저장 표시(BH-125 · 126, TP3106-05) */
   const saveConflict = (r: { status: number; error: { code: string; message: string } }, part?: { n: number; head: string }): boolean => {
     if (actorRefused(r)) {
@@ -588,29 +638,28 @@ export function ExcelImportPage() {
     return false;
   };
   /**
-   * 쓰기 응답이 행위자 거절이고 셸이 다시 확인해 계정이 바뀌었으면(BH-126 — 목업 staleRoleToast):
-   * 첫 화면으로 옮기지 않고 이 화면에 남아 안내 + [새로고침], 저장 표시 ‘저장 안 함 · 사용자 바뀜’, 새로고침할 때까지 처리를 막는다.
-   * 세션 전환(나 밖 캐시 비움 · epoch 올림)은 셸이 그대로 한다(TP3106-R1-02)
+   * 이 화면이 보낸 쓰기가 행위자 거절이고 셸이 다시 확인해 계정이 바뀌었으면(BH-126 — 목업 staleRoleToast):
+   * 첫 화면으로 옮기지 않고 사용자 바뀜 상태로(안내 + [새로고침]만). 셸은 시작 화면 = 지금 화면(이 등록)일 때만 넘긴다(TP3106-R2-02).
+   * 화면을 떠나면 등록을 끊는다(effect 정리). 세션 전환(나 밖 캐시 비움 · epoch 올림)은 셸이 그대로 한다(TP3106-R1-02)
    */
-  const toastRef = useRef(toast);
-  toastRef.current = toast;
   useEffect(
     () =>
       holdActorChange((who) => {
-        if (!mounted.current) return;
-        toastRef.current(actorChangedToast(who.name), 'danger', [RELOAD]);
-        setSavedNote(actorPart.current ? savedPart(actorPart.current, '사용자 바뀜') : SAVED_ACTOR);
-        actorPart.current = 0;
-        setActorGone(true);
+        if (mounted.current) enterGoneRef.current(who, true);
       }),
     [],
   );
+  /** 나 계정 id가 이 화면을 연 계정과 달라지면(어느 경로로 알았든) 바로 비운다 — 이전 계정의 묶음이 새 계정 화면에 남지 않게(TP3106-R2-01) */
+  const openedBy = useRef(me.id);
+  useEffect(() => {
+    if (me.id !== openedBy.current) enterGoneRef.current(me, false);
+  }, [me]);
   /** [반영본 내려받기] — 반영 완료 묶음의 편집용 엑셀(계약 files/applied — TP3106-02) */
   const downloadApplied = async () => {
     const b = saved;
     if (!b) return;
     const r = await port.file(b.id, 'applied');
-    if (!mounted.current) return;
+    if (!live()) return;
     if (!r.ok) {
       if (!handleAuth(r.status, r.error)) toast(failureSentence('반영본을 내려받지 못했습니다', r.error), 'danger');
       return;
@@ -628,7 +677,7 @@ export function ExcelImportPage() {
       const body = { token: sub6.plan.token, why: why6.trim(), ackWarn: sum6.warn.length > 0 && ack6 };
       const r = await port.submit(b.id, b.rev, body, submitIdem.key(JSON.stringify([b.id, b.rev, body])));
       submitIdem.settle(r);
-      if (!mounted.current) return;
+      if (!live()) return;
       if (r.ok) {
         const d = r.data.docs[r.data.docs.length - 1];
         navigate(d ? `/approvals?new=1&doc=${encodeURIComponent(d.id)}` : '/approvals');
@@ -677,7 +726,7 @@ export function ExcelImportPage() {
       });
       if (a) {
         const r = await port.basket(b.id, b.rev, a);
-        if (!mounted.current) return;
+        if (!live()) return;
         if (r.ok) setBatch(r.data);
         else if (!actorRefused(r) && !handleAuth(r.status, r.error)) toast(failureSentence('바구니로 보낸 건수를 기록하지 못했습니다', r.error), 'danger');
       }
@@ -728,7 +777,7 @@ export function ExcelImportPage() {
   };
   const onNext = async () => {
     if (cur === 6) return void (await submit6());
-    if (busy || nextDisabled(cur, !!file)) return;
+    if (busy || goneRef.current || nextDisabled(cur, !!file)) return;
     if (cur === 1) return setCur(2);
     if (cur === 2) {
       setBusy(true);
@@ -762,7 +811,7 @@ export function ExcelImportPage() {
           if (b.status !== 'ready' && b.status !== 'failed') return;
           // 미리보기와 같은 전체 매핑(서버 확정 + 지금 고친 열) — 서버는 요청 overrides만 적용하므로 새 선택만 보내면 앞서 고른 필수 열이 빠진다(TP3104-R2-01)
           const r = await port.mapping(b.id, b.rev, overridesBody(fullOv(ov)));
-          if (!mounted.current) return;
+          if (!live()) return;
           if (!r.ok) {
             if (!handleAuth(r.status, r.error)) toast(failureSentence('열 매핑을 저장하지 못했습니다', r.error), 'danger');
             return;
@@ -784,7 +833,7 @@ export function ExcelImportPage() {
   };
   /** [취소] — 서버가 이미 끝냈어도 취소를 보내고, 응답을 받은 뒤에만 알리고 돌아간다. 거절(409 · 403)이면 이유를 보이고 검증을 계속 지켜본다(TP3104-03) */
   const cancelValidate = async () => {
-    if (cancelling) return;
+    if (cancelling || goneRef.current) return;
     const b = batch;
     const back = () => {
       setCur(3);
@@ -795,7 +844,7 @@ export function ExcelImportPage() {
     if (!b || b.status === 'discarded') return back();
     setCancelling(true);
     const r = await port.discard(b.id, b.rev);
-    if (!mounted.current) return;
+    if (!live()) return;
     setCancelling(false);
     if (r.ok) return back();
     if (r.status !== 403 && handleAuth(r.status, r.error)) return;
@@ -807,7 +856,7 @@ export function ExcelImportPage() {
   /** [빈 양식] — 고른 종류의 빈 양식 XLSX(계약 dict-exports scope blank) */
   const downloadBlank = async () => {
     const r = await port.blank(kind);
-    if (!mounted.current) return;
+    if (!live()) return;
     if (!r.ok) {
       if (!handleAuth(r.status, r.error)) toast(failureSentence('빈 양식을 내려받지 못했습니다', r.error), 'danger');
       return;
@@ -818,6 +867,37 @@ export function ExcelImportPage() {
   };
 
   if (redirect) return <Navigate to={redirect} replace />;
+  // 사용자 바뀜 — 새로고침 전(BH-126 · TP3106-R2-01): 이전 계정의 묶음 ID · 파일 · 행 · 단계를 그리지 않는다. 안내 + [새로고침]과 저장 표시만
+  if (gone)
+    return (
+      <div className="xi2" id="xi2">
+        <div className="page-header">
+          <h1>{TITLE}</h1>
+        </div>
+        <div className="page-body">
+          <div className="main">
+            <div className="pad">
+              <div className="banner danger" id="actor-gone" role="alert">
+                <Icon name="warn" />
+                <div className="grow">
+                  {actorChangedToast(gone.name)}
+                  <div className="u-mt-8">
+                    <button type="button" className="btn sm" onClick={RELOAD.fn}>
+                      {RELOAD.label}
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div className="caption muted u-mt-8">
+                <span className="savest" id="saved" aria-live="polite">
+                  {gone.note}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
 
   /* ---- 그리기 값 ---- */
   const K = kindDef(kind);
