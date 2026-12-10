@@ -217,7 +217,7 @@
             }
           },
           "409": {
-            "description": "충돌 — 다른 곳에서 바뀜(CONFLICT_STALE_REVISION) · 결재 중(LOCK_HELD) · 확정본 · 보관된 영역(CONFLICT_STATE) · 행위자 확인 거절 SESSION_ACTOR_MISMATCH(F-721)은 이 스키마가 아닌 공통 ApiError 모양 { code, message, detail: { reason: missing | mismatch } }",
+            "description": "충돌 — 다른 곳에서 바뀜(CONFLICT_STALE_REVISION) · 결재 중(LOCK_HELD) · 확정본 · 보관된 영역(CONFLICT_STATE) · 행위자 확인 거절 SESSION_ACTOR_MISMATCH(F-721) — oneOf 분기 SessionActorMismatchError { code, message, detail: { reason: missing | mismatch } }",
             "content": {
               "application/json": {
                 "schema": {
@@ -274,6 +274,24 @@
                       "detail": {
                         "reason": "archived",
                         "state": "edit"
+                      }
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "mismatch"
+                      }
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH_missing": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "missing"
                       }
                     }
                   }
@@ -550,13 +568,16 @@
         }
       },
       "WorkSetConflict": {
-        "description": "409 응답 — rev 다름(WorkStaleConflict) · 잠김(WorkLockedConflict)",
+        "description": "409 응답 — rev 다름(WorkStaleConflict) · 잠김(WorkLockedConflict) · 행위자 확인 거절(SessionActorMismatchError — SESSION_ACTOR_MISMATCH, F-721)",
         "oneOf": [
           {
             "$ref": "#/components/schemas/WorkStaleConflict"
           },
           {
             "$ref": "#/components/schemas/WorkLockedConflict"
+          },
+          {
+            "$ref": "#/components/schemas/SessionActorMismatchError"
           }
         ]
       },
@@ -638,6 +659,44 @@
             ],
             "format": "date-time",
             "description": "결재 중 · 확정 버전의 신청 시각(결재 문서 — 목업 L.doc.date · 자동 완료일 docDay), 작업 버전이면 null"
+          }
+        }
+      },
+      "SessionActorMismatchError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "detail"
+        ],
+        "description": "409 SESSION_ACTOR_MISMATCH(F-721 · T-P3-001) — 쓰기 요청의 행위자 헤더(X-NeoDB-Actor)가 없거나(missing) 세션 계정과 다르면(mismatch) 쓰기 전에 거절한다. @neodb/domain ACTOR_MISMATCH_REASONS",
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "SESSION_ACTOR_MISMATCH"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "missing",
+                  "mismatch"
+                ]
+              }
+            }
           }
         }
       }

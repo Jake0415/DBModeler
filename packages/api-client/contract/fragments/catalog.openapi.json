@@ -640,7 +640,7 @@
             "$ref": "#/components/responses/Error"
           },
           "409": {
-            "description": "충돌 · 행위자 확인 거절 SESSION_ACTOR_MISMATCH(F-721)은 이 스키마가 아닌 공통 ApiError 모양 { code, message, detail: { reason: missing | mismatch } }",
+            "description": "충돌 · 행위자 확인 거절 SESSION_ACTOR_MISMATCH(F-721) — 이 409 스키마(공통 ApiError) 모양 { code, message, detail: { reason: missing | mismatch } }",
             "content": {
               "application/json": {
                 "schema": {
@@ -1183,7 +1183,7 @@
             "$ref": "#/components/responses/Error"
           },
           "409": {
-            "description": "충돌 · 행위자 확인 거절 SESSION_ACTOR_MISMATCH(F-721)은 이 스키마가 아닌 공통 ApiError 모양 { code, message, detail: { reason: missing | mismatch } }",
+            "description": "충돌 · 행위자 확인 거절 SESSION_ACTOR_MISMATCH(F-721) — 이 409 스키마(공통 ApiError) 모양 { code, message, detail: { reason: missing | mismatch } }",
             "content": {
               "application/json": {
                 "schema": {

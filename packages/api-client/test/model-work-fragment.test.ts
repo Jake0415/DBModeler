@@ -73,8 +73,8 @@ describe('model-work 계약 조각 — operation · 권한 · 오류', () => {
         expect(typeof e.value.message, `${st} ${e.name}`).toBe('string');
       }
     }
-    // SESSION_ACTOR_MISMATCH(F-721)는 409 전용 스키마(WorkSetConflict) 밖의 공통 ApiError라 예시 대신 409 설명에 적는다(T-P3-001)
-    expect([...seen].sort()).toEqual([...op['x-errors']].filter((c) => c !== 'SESSION_ACTOR_MISMATCH').sort());
+    // SESSION_ACTOR_MISMATCH(F-721)도 409 WorkSetConflict의 oneOf 분기(SessionActorMismatchError)라 예시를 가진다(T-P3-001 수정 1 · TP3001-01)
+    expect([...seen].sort()).toEqual([...op['x-errors']].sort());
     expect(op['x-errors']).toContain('SESSION_ACTOR_MISMATCH');
     expect(op.responses['409']!.description).toContain('SESSION_ACTOR_MISMATCH');
   });
@@ -141,9 +141,17 @@ describe('model-work 계약 조각 — 값 목록 · 요청 · 응답 모양', (
 
   it('[BH-model-532][BH-model-533] 409 = WorkSetConflict — rev 다름은 지금 기록(또는 null), 잠김은 이유 · 상태. 예시가 모두 스키마에 맞는다', () => {
     expect(schemaName(media('409').schema)).toBe('WorkSetConflict');
-    expect(S.WorkSetConflict!.oneOf!.map(schemaName)).toEqual(['WorkStaleConflict', 'WorkLockedConflict']);
+    expect(S.WorkSetConflict!.oneOf!.map(schemaName)).toEqual(['WorkStaleConflict', 'WorkLockedConflict', 'SessionActorMismatchError']); // F-721 행위자 거절 분기(TP3001-01)
     const ex = examples('409');
-    expect(ex.map((e) => `${e.name}:${String(e.value.code)}`)).toEqual(['stale:CONFLICT_STALE_REVISION', 'staleNone:CONFLICT_STALE_REVISION', 'review:LOCK_HELD', 'confirmed:CONFLICT_STATE', 'archived:CONFLICT_STATE']);
+    expect(ex.map((e) => `${e.name}:${String(e.value.code)}`)).toEqual([
+      'stale:CONFLICT_STALE_REVISION',
+      'staleNone:CONFLICT_STALE_REVISION',
+      'review:LOCK_HELD',
+      'confirmed:CONFLICT_STATE',
+      'archived:CONFLICT_STATE',
+      'SESSION_ACTOR_MISMATCH:SESSION_ACTOR_MISMATCH',
+      'SESSION_ACTOR_MISMATCH_missing:SESSION_ACTOR_MISMATCH',
+    ]);
     for (const e of ex) expect(valid('WorkSetConflict', e.value), e.name).toBe(true);
     const stale = planWorkSet(doing, live, { st: 'done', expectRev: 9 }, ctx) as { kind: 'stale'; work: WorkState | null };
     expect(valid('WorkStaleConflict', { code: WORK_STALE_CODE, message: 'm', detail: { work: stale.work } })).toBe(true);
@@ -153,7 +161,7 @@ describe('model-work 계약 조각 — 값 목록 · 요청 · 응답 모양', (
   });
 
   it('[BH-model-532] 잠김 예시의 이유 ↔ 코드 — review는 LOCK_HELD, confirmed · archived는 CONFLICT_STATE(rules planWorkSet deny 이유와 같은 값)', () => {
-    const byReason = Object.fromEntries(examples('409').filter((e) => e.value.code !== WORK_STALE_CODE).map((e) => [(e.value.detail as { reason: string }).reason, e.value.code]));
+    const byReason = Object.fromEntries(examples('409').filter((e) => e.value.code !== WORK_STALE_CODE && e.value.code !== 'SESSION_ACTOR_MISMATCH').map((e) => [(e.value.detail as { reason: string }).reason, e.value.code]));
     expect(byReason).toEqual({ review: 'LOCK_HELD', confirmed: 'CONFLICT_STATE', archived: 'CONFLICT_STATE' });
     expect(planWorkSet(doing, { ...live, state: 'review' }, { st: 'done', expectRev: 1 }, ctx)).toEqual({ kind: 'deny', reason: 'review' });
     expect(planWorkSet(doing, { ...live, state: 'confirmed' }, { st: 'done', expectRev: 1 }, ctx)).toEqual({ kind: 'deny', reason: 'confirmed' });

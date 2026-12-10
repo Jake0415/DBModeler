@@ -47,9 +47,12 @@ export function runCheck(doc: unknown, openFile = OPEN_OPERATIONS_FILE, input?: 
   if (!read.ok) return read;
   const list = parseOpenOperations(read.doc);
   const ctx: ContractContext = { permIds: PERM_IDS, errorCodes: ERROR_CODES, statusOf: httpStatusOf, openOperations: list.entries };
-  // T-P3-002가 서버 문서에 헤더 · 409 코드를 내보내면 이 분기를 지운다(D-092 덧붙임 2). 서버 문서 입력에서만 C14(행위자 확인)를 끈다 — 조각 · 시험 문서는 항상 적용
-  if (input !== undefined && resolve(input) === DEFAULT_INPUT) ctx.actorRule = null;
-  return { ok: true, violations: [...list.violations, ...checkContract(doc, ctx)], openCount: list.entries.length, openFile };
+  const found = checkContract(doc, ctx);
+  // T-P3-002가 서버 문서에 헤더 · 409 코드를 내보내면 이 분기를 지운다(D-092 덧붙임 2). C14(행위자 확인)를 빼는 곳은 여기 한 곳 —
+  // 입력 파일이 서버 문서(DEFAULT_INPUT)일 때만. 조각 · 시험 문서 · 문맥 값으로는 끄지 못한다
+  const serverDoc = input !== undefined && resolve(input) === DEFAULT_INPUT;
+  const kept = serverDoc ? found.filter((x) => x.rule !== 'C14') : found;
+  return { ok: true, violations: [...list.violations, ...kept], openCount: list.entries.length, openFile };
 }
 
 export const USAGE = (cmd: string) => `쓰는 법: npm run ${cmd} -- [OpenAPI 문서 파일(JSON)] — 비우면 ${DEFAULT_INPUT}`;
