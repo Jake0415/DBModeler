@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { IMPORT_ISSUE_CODES, MODEL_DEF_HEADER_SPEC } from '@neodb/domain';
-import { checkModelDef, MODEL_DEF_EXTRA_ISSUES, modelDefIssueMsg, splitType, ynFlag, type SheetRows } from '../src/model-def-check.js';
+import { IMPORT_ISSUE_CODES, IMPORT_NOREL, MODEL_DEF_HEADER_SPEC } from '@neodb/domain';
+import * as MD from '../src/model-def-check.js';
+import { checkModelDef, MODEL_DEF_MOVED_CODES, NOREL, modelDefIssueDef, modelDefIssueMsg, splitType, ynFlag, type SheetRows } from '../src/model-def-check.js';
 
 // T-P2-302 엑셀 정의서 최소 검증 — 목업 import-excel.html fromSheets() · check()(305줄) 이식.
 const L = MODEL_DEF_HEADER_SPEC.labels;
@@ -163,11 +164,15 @@ describe('checkModelDef — 막음 · 경고', () => {
 });
 
 describe('도우미 · 보조 문제 표', () => {
-  it('[RV-R02] 보조 문제 코드는 domain 코드와 겹치지 않고 모두 경고', () => {
-    for (const [k, d] of Object.entries(MODEL_DEF_EXTRA_ISSUES)) {
-      expect(Object.hasOwn(IMPORT_ISSUE_CODES, k)).toBe(false);
-      expect(d.lv).toBe('warn');
+  it('[F-396] 참조 경고 · PK 없음 코드는 domain IMPORT_ISSUE_CODES에 있다(rules 보조 표 없음 · 문구 그대로)', () => {
+    expect('MODEL_DEF_EXTRA_ISSUES' in MD).toBe(false);
+    expect([...MODEL_DEF_MOVED_CODES]).toEqual(['NO_PK_TABLE', 'REF_PAIR_INCOMPLETE', 'REF_TABLE_NOT_FOUND', 'REF_COLUMN_NOT_FOUND', 'REF_NOT_PK', 'REF_TYPE_MISMATCH', 'REF_TYPE_UNKNOWN', 'REF_PARTIAL_PK', 'REF_OTHER_UNAVAILABLE', 'REF_OTHER_NOT_TAKEN']);
+    for (const c of MODEL_DEF_MOVED_CODES) {
+      expect(Object.hasOwn(IMPORT_ISSUE_CODES, c), c).toBe(true);
+      expect(modelDefIssueDef(c)).toBe((IMPORT_ISSUE_CODES as Record<string, unknown>)[c]);
+      expect(modelDefIssueDef(c).lv).toBe('warn');
     }
+    expect(NOREL).toBe(IMPORT_NOREL);
   });
   it('[RV-R02] splitType · ynFlag', () => {
     expect(splitType('NUMBER(5,2)', '', '')).toEqual({ t: 'NUMBER', len: '5', scale: '2', bad: false });

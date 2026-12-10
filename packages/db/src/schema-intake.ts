@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
-import { bigint, boolean, check, foreignKey, index, integer, jsonb, pgSchema, primaryKey, smallint, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, foreignKey, index, integer, jsonb, primaryKey, smallint, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { intake } from './schema-intake-ns.js';
 import { users } from './schema.js';
 import { areas, systems } from './schema-catalog.js';
 import { changeBatches } from './schema-model-store.js';
@@ -11,7 +12,7 @@ import { changeBatches } from './schema-model-store.js';
  * 권한(마이그레이션 0008): 앱은 묶음 DELETE 없음(버리기도 상태로), 문제 · 초안은 다시 판정 때 갈아 끼우므로 DELETE까지. 읽기 전용 SELECT. 백업 역할 없음.
  * 값 목록은 @neodb/domain(INTAKE_* · IMPORT_*)과 같다 — worktree 접합 때문에 import 없이 *_DB로 두고 시험이 비교한다(schema-model-store와 같은 이유).
  */
-export const intake = pgSchema('intake');
+export { intake };
 
 export const INTAKE_BATCH_KINDS_DB = ['model_def'] as const;
 export const INTAKE_STATUSES_DB = ['reading', 'ready', 'failed', 'applying', 'applied', 'discarded', 'undone'] as const;
