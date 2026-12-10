@@ -1019,3 +1019,5 @@
 | F-1011 | 중간 | 불안정 시험 — packages/db audit-partition.integration.ts ‘다음 달 파티션 두 번 불러도 안전’이 101 병합 G4 통합에서 events_y2032m06 already exists(42P07)로 실패 — 병렬 시험 간 같은 파티션 생성 경합 추정. 다시 나면 시험 격리(고유 날짜) · ensure 함수 IF NOT EXISTS | 다음 G4I · 계약 담당 |
 | F-1012 | 낮음 | [속도] TP3102 재리뷰 1 후보 — dict-batch-judge.test.ts 132 용어 사례가 미등록 단어에서 병합 전에 끝남 → 분해 가능한 파일 이름으로 병합 뒤 후보 누락 검증 | T-P3-102 후속 · G6 |
 | F-1013 | 낮음 | [속도] D-095 — 개인정보 산출물 역할 제한(PII_EXPORT_ROLES · canExportKind)이 PERMS 밖 domain 상수 → packages/rules로 옮기기 | P6 |
+| F-1014 | 중간 | [속도] TP3501-05 — 0024 exports_erd_meta_ck가 완료 ERD에 JSON null · 빈 객체를 허용하고 진행 중 행 메타도 허용 → 완료 상태 필수 필드 검사 | 502 |
+| F-1015 | 중간 | [속도] TP3501-06 — 감사 after에 선택 ID 최대 2,000개 · 자유 입력 사유 복제 → after는 범위 · 개수, 사유는 why에 한 번 | 502 |
