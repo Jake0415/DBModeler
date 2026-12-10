@@ -88,6 +88,7 @@
 | T-P3-035 | 추적 배정 정리 — trace-lib P3 ID 인식 · D-094 배정 반영 · trace:extract(도구) | ⓪ | QA | L2 | 029 | `scripts/trace*` · `docs/trace/assign.json` | D-094 표 · F-871 · F-898 | F-871 |
 | T-P3-036 | UX 정정 묶음 2 — 목업 · 동작 목록 · UX 문서 정정 | ⓪ | UX | L2 | 없음 | `docs/ux/mockups` · `docs/ux/*.md` · `docs/impl/trace/behaviors` | 없음 | F-846 ~ 850 · F-858 · F-861 · F-878 · F-883 · F-884 · F-894 · F-902 · F-911 |
 | T-P3-037 | QA 묶음 P3-1 — 리뷰 후속 시험 6건 + F-721 행위자 거절 E2E fixme 해제 | ⓪ | QA | L2 | 003 | `e2e/**` · `apps/web/test/collabFake.ts` | 없음(F 시험) | F-721 · F-923 · F-924 · F-929 · F-930 · F-931 · F-933 |
+| T-P3-038 | 사전 화면 E2E 회차 — 최근 변경 기본에 기존 E2E 맞추기 · D-091 fixme 해제 · states-gen 병합 작업 실행 | ⓪ | QA | L2 | 009 · 010 | `e2e/**` · `scripts/states-gen.mjs` | MS-dictionary-1 | F-970 · F-971 · F-972 |
 
 ### ① 사전 엑셀 일괄(왕복) — SC-13 · SC-15, 10만 행 · 보류 · 재검증
 | 작업 ID | 제목 | 묶음 | 역할 | 난이도 | 선행 | 주요 파일 · 경로 | 닫는 추적 행 | 넣은 followups |
