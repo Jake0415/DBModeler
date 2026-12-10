@@ -30,6 +30,7 @@ export const sys = (o: Partial<System> & { code: string }): System => ({
   dbms: 'Oracle',
   dbmsVersion: '19c',
   schema: o.code,
+  editorCount: 1,
   naming: { ...DEFAULT_NAMING_TEMPLATE },
   namingRef: { id: 'default', ver: 1 },
   finalModel: true,
