@@ -13,6 +13,8 @@
 //   지문은 읽은 뒤에도 잠금을 확인한다 — 읽는 사이 잃었으면 그 지문을 믿지 않고 던진다(afterAll 실패). 남는 한계는 ./db-lock.ts 머리 주석(D-013).
 // - F-803(T-P2-G6F40): 시작 · 종료 훅 시간 제한을 실측 근거로 따로 둔다(RESET_HOOK_TIMEOUT_MS). 시작 훅이 시간 초과돼도 종료 정리는 그 초기화가
 //   끝날 때까지 잠금을 쥐고, 도중에 끊긴 초기화는 한 번 다시 만든다. 회귀 시험: ./scenario-db-restart.spec.ts(작업 프로세스 재시작 재현).
+//   수정 1(TPG6F40-01): 시작 지문이 있으면 시험 본문 실행 여부와 상관없이 종료 정리가 되돌리고 확인한다(다른 준비 훅이 DB 를 바꾸고 실패한 경우).
+//   다시 만든 경로는 잠금을 풀기 전에 TEMPLATE(<DB>_tpl) 지문과 비교한다.
 import { readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
@@ -150,7 +152,9 @@ export interface ScenarioHookOptions {
   reset?: Pick<ResetOptions, 'cmd' | 'args'>;
   /** 대체 지문 읽기(기본 = readSeedState) — 회귀 시험용 */
   read?: (url: string) => Promise<SeedState>;
-  /** 시작 훅 시간 제한(기본 RESET_HOOK_TIMEOUT_MS). 종료 정리는 그 두 배(실행 중인 시작 초기화를 기다린 뒤 자기 초기화). */
+  /** 대체 TEMPLATE 지문 읽기(기본 = 같은 서버 <DB>_tpl 을 readSeedState) — 시작 지문 없이 다시 만든 DB 를 비교할 기준. 회귀 시험용 */
+  readTemplate?: (url: string) => Promise<SeedState>;
+  /** 시작 훅 시간 제한(기본 RESET_HOOK_TIMEOUT_MS). 종료 정리는 그 세 배(실행 중인 시작 초기화를 기다린 뒤 자기 초기화 + 지문 확인). */
   timeoutMs?: number;
 }
 let hookOpts: ScenarioHookOptions = {};
@@ -159,8 +163,14 @@ const targetUrl = () => hookOpts.url ?? databaseUrl();
 let startWork: Promise<void> | null = null;
 /** 마지막 초기화가 끝까지 돌았는지 — 도중 실패 · 시간 초과면 DB 가 지워진 채(3D000)일 수 있다 */
 let dbWhole = true;
-/** 이 파일에서 시험이 하나라도 시작했는지(시작 훅이 성공해야 시험이 돈다) */
-let testsRan = false;
+
+/** 시작 지문 없이 다시 만든 DB 확인(TPG6F40-01) — 잠금 아래에서 TEMPLATE 지문과 지금 DB 지문을 비교한다(다르면 던짐) */
+async function assertMatchesTemplate(l: DbLock): Promise<void> {
+  const url = targetUrl();
+  await l.assertHeld('TEMPLATE 지문 읽기');
+  const tpl = await (hookOpts.readTemplate ?? ((u: string) => readSeedState(urlForDb(u, `${dbName(u)}_tpl`))))(url);
+  assertSeed('종료 정리(다시 만든 DB) — TEMPLATE 과 비교', await readSeedUnder(l, url, hookOpts.read), tpl);
+}
 
 /** 잠금 아래 초기화 — 끝까지 돌았는지 dbWhole 에 적는다 */
 async function resetTracked(l: DbLock): Promise<void> {
@@ -178,7 +188,6 @@ export function resetScenarioBeforeAll(opts: ScenarioHookOptions = {}): void {
   test.beforeAll('시나리오 DB를 시드 TEMPLATE에서 복원', async ({}, info) => {
     info.setTimeout(timeoutMs);
     seedAtStart = null;
-    testsRan = false;
     const work = (async () => {
       const url = targetUrl();
       lock ??= await acquireDbLock({ url, db: dbName(url), owner: basename(info.file) });
@@ -190,7 +199,6 @@ export function resetScenarioBeforeAll(opts: ScenarioHookOptions = {}): void {
   });
 
   test.beforeEach('초기화 잠금이 아직 내 것인지(TP113-06)', async () => {
-    testsRan = true;
     await heldLock().assertHeld('시험 시작');
   });
 
@@ -205,18 +213,24 @@ export function resetScenarioBeforeAll(opts: ScenarioHookOptions = {}): void {
   }
 
   test.afterAll('종료 정리 — 시드 계정 상태로 되돌리고 스스로 확인', async ({}, info) => {
-    // 실행 중인 시작 초기화를 기다린 뒤 자기 초기화 — 그래서 시작 훅의 두 배
-    info.setTimeout(timeoutMs * 2);
+    // 실행 중인 시작 초기화를 기다린 뒤 자기 초기화 + 지문 확인 — 그래서 시작 훅의 세 배
+    info.setTimeout(timeoutMs * 3);
     try {
       // F-803: 시작 훅이 시간 초과로 끝났어도 그 초기화는 아직 돈다 — 끝나기 전에 잠금을 풀면 자식 명령이 끊겨(잠금 유실) DB 가 반쯤 지워진 채(3D000) 남는다
       await startWork;
       startWork = null;
-      if (!testsRan) {
-        // 시작이 실패해 시험이 하나도 돌지 않았다 — 그 오류는 이미 보고됐다. 초기화가 도중에 끊겼으면 다음 파일 · 실행 끝을 위해 한 번 다시 만든다.
-        if (lock && !dbWhole) await resetTracked(lock);
+      if (!lock) return; // 잠금도 못 잡았다 — DB 를 건드리지 않았다(그 오류는 시작 훅이 보고)
+      if (!seedAtStart) {
+        // 시작 지문이 없다(초기화 · 지문 읽기 실패) — 다른 준비 훅 · 시험은 돌지 않았다. 초기화가 도중에 끊겼으면 다시 만들고,
+        // 잠금을 풀기 전에 TEMPLATE 지문과 비교한다(TPG6F40-01 — 다음 파일 · 실행 끝이 시드에서 시작하게).
+        if (!dbWhole) {
+          await resetTracked(lock);
+          await assertMatchesTemplate(lock);
+        }
         return;
       }
-      if (!seedAtStart) return; // 시험이 돌았다면 시작 지문이 있다(방어)
+      // TPG6F40-01: 시작 지문이 있으면 시험 본문이 돌았는지와 상관없이 되돌리고 확인한다 — 시드 초기화 뒤 다른 준비 훅(beforeAll)이
+      // DB 를 바꾸고 실패하면 시험은 하나도 돌지 않지만 DB 는 더럽혀져 있다.
       await restoreSeed();
       // 되돌림과 따로: 이 파일이 다음 파일 · 실행 끝에 넘기는 DB 가 시드와 같은지 스스로 본다(다르면 afterAll 실패)
       assertSeed('종료 정리(afterAll) 뒤 DB', await readSeedUnder(heldLock(), targetUrl(), hookOpts.read), seedAtStart);
