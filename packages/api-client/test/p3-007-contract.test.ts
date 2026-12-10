@@ -68,6 +68,9 @@ describe('적용 범위 · 상세(F-693 · F-801 · F-802 · F-823 · F-401 · F
     const u = S.DictItemDetail!.properties!.usageSplit!;
     expect(u.required).toEqual(['work', 'review', 'confirmed']);
     for (const k of ['work', 'review', 'confirmed']) expect(u.properties![k], k).toMatchObject({ type: 'integer', minimum: 0 });
+    // TP3007-02: work 단위 = 사용 컬럼 수(같은 영역 두 컬럼 = 2 — 영역 수 아님, F-802 · 목업 termImpact)
+    expect(u.properties!.work!.description).toMatch(/사용 컬럼 수/);
+    expect(u.properties!.work!.description).not.toMatch(/업무 영역 수/);
     optional(S.DictItemDetail!, 'usageSplit');
   });
 

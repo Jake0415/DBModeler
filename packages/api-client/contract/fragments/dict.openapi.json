@@ -1471,7 +1471,7 @@
               "work": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "작업본(편집 중 버전)에서 이 항목을 쓰는 업무 영역 수"
+                "description": "작업본(편집 중 버전)에서 이 항목을 쓰는 사용 컬럼 수 — 컬럼(속성)마다 한 곳, 같은 영역의 두 컬럼 = 2(영역 수가 아님, 목업 app.js 686 ~ 689 termImpact · F-802). 엔터티 용어는 엔터티마다 한 곳. 계산 = @neodb/rules dictUsageSplit"
               },
               "review": {
                 "type": "integer",

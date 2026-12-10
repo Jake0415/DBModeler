@@ -13,6 +13,7 @@ export * from './dict-check.js';
 export * from './dict-changes.js';
 export * from './dict-scope.js';
 export * from './dict-values.js';
+export * from './dict-usage.js';
 export * from './header-map.js';
 export * from './model-def-check.js';
 export * from './model-def-plan.js';

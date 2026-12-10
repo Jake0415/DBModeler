@@ -62,6 +62,43 @@ describe('적용 범위(F-693 · F-801 · F-414)', () => {
     expect(checkItem({ ...code, op: 'change', id: 'C-1' }, CTX).filter((p) => p.f === 'scope')).toEqual([]);
   });
 
+  it('[F-414 · TP3007-01] 변경 신청 — 신청 검사(checkItem + ctx.orig)와 반영 재검사(finalDictScope(after, 원본))가 다섯 종류의 부분 변경에서 같은 결과', () => {
+    const base: CheckItem = { kind: 'code', op: 'change', id: 'C-1', name: '성별코드', abbr: 'SEX_CD', dom: '번호V20', vals: [{ v: '1', nm: '남' }] };
+    const HR = { scope: 'system' as const, targetSystem: 'HR' };
+    const COMMON = { scope: 'common' as const, targetSystem: null };
+    // [변경 칸(신청 값) · 원본] — after는 신청에 실린 칸만(반영 쪽 입력과 같은 모양)
+    const cases: Array<[Partial<CheckItem>, Record<string, unknown>, typeof HR | typeof COMMON]> = [
+      [{ codeScope: 'system' }, { scope: 'system' }, HR], // ① 범위만(기존 system 다시 보냄 · 대상 생략) — 원본 대상 유지 → 통과
+      [{ codeScope: 'system' }, { scope: 'system' }, COMMON], // ① 범위만(common → system · 대상 없음) → 막음
+      [{ sys: 'FIN' }, { targetSystem: 'FIN' }, HR], // ② 대상만 → 통과
+      [{ sys: 'FIN' }, { targetSystem: 'FIN' }, COMMON], // ② 대상만(원본 common) → 막음
+      [{ codeScope: 'common', sys: 'FIN' }, { scope: 'common', targetSystem: 'FIN' }, HR], // ③ 둘 다 → 막음
+      [{ codeScope: 'system', sys: 'FIN' }, { scope: 'system', targetSystem: 'FIN' }, COMMON], // ③ 둘 다 → 통과
+      [{}, {}, HR], // ④ 둘 다 생략 → 원본 그대로 통과
+      [{}, {}, COMMON],
+      [{ codeScope: 'common' }, { scope: 'common' }, HR], // ⑤ system → common(대상 생략) → 대상 비움, 통과
+    ];
+    for (const [chg, after, orig] of cases) {
+      const viaApply = dictScopeProblems(finalDictScope(after, orig), { kind: 'code' });
+      const viaCheck = checkItem({ ...base, ...chg }, { ...CTX, orig }).filter((p) => p.f === 'scope');
+      expect(viaCheck, JSON.stringify({ chg, orig })).toEqual(viaApply);
+    }
+    // 단어도 같은 경로(코드 밖 종류)
+    const w: CheckItem = { kind: 'word', op: 'change', id: 'W-9', name: '계좌', abbr: 'ACCT', codeScope: 'system' };
+    expect(checkItem(w, { ...CTX, orig: HR }).filter((p) => p.f === 'scope')).toEqual([]);
+    // 원본을 모르면(ctx.orig 없음) 원본에 따라 갈리는 판정은 하지 않는다 — 범위만 system · 대상 생략은 반영 쪽이 판정
+    expect(checkItem({ ...base, codeScope: 'system' }, CTX).filter((p) => p.f === 'scope')).toEqual([]);
+    expect(checkItem({ ...base, codeScope: 'common', sys: 'FIN' }, CTX).filter((p) => p.f === 'scope').length).toBe(1);
+  });
+
+  it('[F-802 · TP3007-02] 삭제 영향 나눔 — work는 작업본의 사용 컬럼 수(같은 영역 두 컬럼 = 2) · review · confirmed는 그대로 받은 수', async () => {
+    const { dictUsageSplit } = await import('@neodb/rules');
+    const U = (state: 'edit' | 'review' | 'confirmed', areaId: string, itemId: string) => ({ kind: 'attr' as const, state, areaId, itemId });
+    expect(dictUsageSplit([U('edit', 'A-1', 'AT-1'), U('edit', 'A-1', 'AT-2')], { review: 0, confirmed: 0 })).toEqual({ work: 2, review: 0, confirmed: 0 });
+    expect(dictUsageSplit([U('edit', 'A-1', 'AT-1'), U('edit', 'A-2', 'AT-9'), U('review', 'A-3', 'AT-3'), U('confirmed', 'A-4', 'AT-4')], { review: 1, confirmed: 2 })).toEqual({ work: 2, review: 1, confirmed: 2 });
+    expect(dictUsageSplit([], { review: 0, confirmed: 0 })).toEqual({ work: 0, review: 0, confirmed: 0 });
+  });
+
   it('[F-801] 단어 · 용어 · 엔터티 용어 · 도메인도 적용 범위를 검사한다(코드 밖 종류)', () => {
     const w: CheckItem = { kind: 'word', name: '계좌', abbr: 'ACCT', codeScope: 'system' };
     expect(checkItem(w, CTX).filter((p) => p.f === 'scope').map((p) => p.msg)).toEqual(['시스템 전용인데 대상 시스템이 없음']);
