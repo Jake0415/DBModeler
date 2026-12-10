@@ -113,15 +113,27 @@ describe('[TPG6F02-01] 표준 판정은 검증된 항목 판정으로 — 문서
 
 describe('[TPG6F02-R1-01][TPG6F02-R1-07] 신청 직전 — 끝난 연결 문서와 막음 안내 순서(목업 1510 ~ 1517)', () => {
   const TERM = [{ kind: 'term', name: '고객지비', status: 'pending' }];
-  it('[BH-model-359] 막음과 끝난 연결 문서가 함께 있으면 막음 안내 + [모델 검증 열기]가 먼저', async () => {
+  // D-091 덧붙임 12(G6F35): 막음이 끝난 연결 신청의 그 속성뿐이면 반려·회수 안내가 먼저(원인이 더 구체적 — 목업 1510 ~ 1517 화면 결과),
+  // 다른 막음이 섞이면 R1-07대로 막음 안내 먼저
+  it('[BH-model-359] 다른 막음과 끝난 연결 문서가 함께 있으면 막음 안내 + [모델 검증 열기]가 먼저', async () => {
+    const s: Srv = { rows: [row('a1', 'unreg'), row('a2', 'comb', { code: 'T-ENDED' })], docs: { 'REQ-1': { step: 'withdrawn', items: TERM } } };
+    const f = fakeVersions(meOf('tmod'), {}, server(s));
+    await openConfirm(f, { items: liveItems(docOf()) });
+    typeWhy();
+    await clickGo();
+    await waitFor(() => expect(toastText()).toContain('제출 직전 재검사: 막음 2건'));
+    expect(toastText()).not.toContain('용어 신청이 반려·회수된');
+    expect(screen.getAllByRole('button', { name: '모델 검증 열기' }).length).toBeGreaterThan(1);
+    expect(posts(f)).toHaveLength(0);
+  });
+  it('[BH-model-361] 막음이 끝난 연결 신청의 그 속성뿐(판정이 회수를 따라와 막음) — ‘용어 신청이 반려·회수된 속성’ 안내가 먼저, 신청하지 않음', async () => {
     const s: Srv = { rows: [row('a1', 'ok'), row('a2', 'comb', { code: 'T-ENDED' })], docs: { 'REQ-1': { step: 'withdrawn', items: TERM } } };
     const f = fakeVersions(meOf('tmod'), {}, server(s));
     await openConfirm(f, { items: liveItems(docOf()) });
     typeWhy();
     await clickGo();
-    await waitFor(() => expect(toastText()).toContain('제출 직전 재검사: 막음 1건'));
-    expect(toastText()).not.toContain('용어 신청이 반려·회수된');
-    expect(screen.getAllByRole('button', { name: '모델 검증 열기' }).length).toBeGreaterThan(1);
+    await waitFor(() => expect(toastText()).toContain('용어 신청이 반려·회수된 속성 1건이 있습니다(고객.고객지비(REQ-1 회수됨)) — 표준 맞추기에서 다시 맞춘 뒤 신청하세요'));
+    expect(toastText()).not.toContain('제출 직전 재검사');
     expect(posts(f)).toHaveLength(0);
   });
   it('[BH-model-361] 막음이 없고(판정은 아직 통과) 연결 문서에 그 용어 항목이 있고 끝났으면 — ‘용어 신청이 반려·회수된 속성’ 안내, 신청하지 않음', async () => {

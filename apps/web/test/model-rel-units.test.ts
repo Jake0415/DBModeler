@@ -426,6 +426,34 @@ describe('물리 값(physView) · 게이트 A', () => {
     expect(c3.rows.find((x) => x.kind === 'FK')!.note).toBe('→ CUST · ON DELETE SET NULL');
     expect(c3.rows.find((x) => x.kind === 'UK')).toMatchObject({ name: 'ORD_UK1', cols: 'CUST_NO' });
   });
+  // G6F35: 엔터티 UK 묶음(EntitySnap.uks — 602m)도 PK 다음 ‘<테이블>_UK<n>’ 행(목업 consRows 1184 · app.js 789 e.uk). 지운 · 없는 속성 id는 빼고, 1:1 관계 UK와 같은 열이면 한 번만
+  it('[BH-model-291] 제약 · 인덱스 — 엔터티 UK 묶음(uks) = PK 다음 <테이블>_UK<n> · 1:1 관계 UK와 겹치면 한 번', () => {
+    const L = liveItems(docOf(sampleSnapshot()));
+    const cust = L.entities.find((e) => e.id === 'e-cust')!;
+    const nm = cust.attrs.find((a) => !a.pk)!;
+    const c = consOf(L, { ...cust, uks: [[nm.id], ['없는속성']] }, sysCtx());
+    expect(c.rows.slice(0, 2)).toEqual([
+      { kind: 'PK', name: 'CUST_PK', cols: cust.attrs.filter((a) => a.pk).map((a) => a.phys).join(', '), note: '인덱스 자동' },
+      { kind: 'UK', name: 'CUST_UK1', cols: nm.phys, note: '' },
+    ]);
+    expect(c.rows.filter((x) => x.kind === 'UK')).toHaveLength(1);
+    const L3 = { ...L, relations: L.relations.map((r) => ({ ...r, card: '1' })) };
+    const ord = L3.entities[1]!;
+    const fkCol = ord.attrs.find((a) => a.phys === 'CUST_NO')!;
+    const c3 = consOf(L3, { ...ord, uks: [[fkCol.id]] }, sysCtx());
+    expect(c3.rows.filter((x) => x.kind === 'UK')).toEqual([{ kind: 'UK', name: 'ORD_UK1', cols: 'CUST_NO', note: '' }]);
+  });
+  // G6F35: FK 제외 관계(602m noFk)는 ‘FK 제외’ · 이유(경고 아님) · FK 인덱스 없음 — 목업 consRows 1182(f.st === 'ex')
+  it('[BH-model-291] 제약 · 인덱스 — FK 제외 관계 = ‘FK 제외’ + 이유 · 인덱스 행 없음', () => {
+    const L = liveItems(docOf(sampleSnapshot()));
+    const ord = L.entities[1]!;
+    const LX = { ...L, relations: L.relations.map((r) => ({ ...r, noFk: '외부 연계 테이블 — FK를 걸지 않음' })) };
+    const c = consOf(LX, ord, sysCtx());
+    expect(c.rows).toEqual([
+      { kind: 'PK', name: 'ORD_PK', cols: 'ORD_NO', note: '인덱스 자동' },
+      { kind: 'FK', name: 'FK 제외', cols: '—', note: '외부 연계 테이블 — FK를 걸지 않음' },
+    ]);
+  });
   it('[BH-model-012][BH-model-099] 보기 기억 키 · 주소 값', () => {
     expect(modeKey('u1', 'a1')).toBe('neodb-model-mode-u1-a1');
     expect(parseMode('P')).toBe('P');

@@ -350,7 +350,11 @@ export function reqLinks(items: { entities: ReadonlyArray<{ id: string; name: st
  * 읽지 못한 문서(열람 불가 · 없음)와 진행 중 문서는 세지 않는다(서버 재검사가 기준).
  */
 export function reqEnded(links: readonly ReqLink[], docOf: (docId: string) => ReqDoc): string[] {
-  const out: string[] = [];
+  return reqEndedLinks(links, docOf).map((x) => x.text);
+}
+/** reqEnded와 같은 판정 — 막는 연결(속성 id 포함)과 안내 글 */
+export function reqEndedLinks(links: readonly ReqLink[], docOf: (docId: string) => ReqDoc): Array<ReqLink & { text: string }> {
+  const out: Array<ReqLink & { text: string }> = [];
   for (const l of links) {
     const d = docOf(l.docId);
     if (!d) continue;
@@ -358,10 +362,22 @@ export function reqEnded(links: readonly ReqLink[], docOf: (docId: string) => Re
     if (!hit.length) continue;
     const docEnded = d.step === 'rejected' || d.step === 'withdrawn';
     if (!docEnded && !hit.every((x) => x.status === 'rejected')) continue;
-    out.push(`${l.key}(${l.docId} ${STEP_NAME[(docEnded ? d.step : 'rejected') as ApprovalStep] ?? d.step})`);
+    out.push({ ...l, text: `${l.key}(${l.docId} ${STEP_NAME[(docEnded ? d.step : 'rejected') as ApprovalStep] ?? d.step})` });
   }
   return out;
 }
+/**
+ * 막는 판정 항목이 모두 끝난 연결 신청의 그 속성인가(D-091 덧붙임 12 — 그러면 막음 안내 대신 반려·회수 안내가 먼저: 원인이 더 구체적,
+ * 목업 model.html 1510 ~ 1517 화면 결과와 같음). 다른 막음이 하나라도 섞이면 false(TPG6F02-R1-07 — 막음 안내 먼저)
+ * 막음은 원인(코드)별로 본다(TPG6F35-03): 끝난 신청이 만드는 막음은 표준 판정의 ‘표준이 아닌 속성’(std-judge T-ENDED → comb → attrStd)뿐 —
+ * 같은 속성이라도 다른 원인의 막음(중복 물리명 dupCol · 이름 규칙 attrRule …)이 있으면 false(모델 검증 안내 우선).
+ */
+export function blockOnlyEnded(items: ReadonlyArray<{ lvl: string; code?: string; e?: string | null; ai?: string | null }>, ended: ReadonlyArray<{ e: string; a: string }>): boolean {
+  const blk = items.filter((x) => x.lvl === 'block');
+  return blk.length > 0 && blk.every((x) => x.code === ENDED_BLOCK_CODE && ended.some((l) => l.e === x.e && l.a === x.ai));
+}
+/** 끝난 연결 신청이 만드는 막음 코드(rules model-check — 연결이 끝나면 판정 s = comb → attrStd) */
+const ENDED_BLOCK_CODE = 'attrStd';
 export const reqEndedText = (names: readonly string[]): string =>
   `용어 신청이 반려·회수된 속성 ${names.length}건이 있습니다(${names.join(', ')}) — 표준 맞추기에서 다시 맞춘 뒤 신청하세요`;
 

@@ -157,6 +157,21 @@ describe('주소 · 머리(SC-31)', () => {
     expect($('tr[data-a="a-cnm"]')!.className).toBe('hl');
     expect($('#sel-info')!.textContent).toBe('선택: 고객');
   });
+  // T-P2-G6F35: 목업 app.js 3424 ~ 3433(dbm-canvas-select — ai가 있으면 그 엔터티를 펼치고 ‘|a:’ 속성 행을 고름)
+  it('[BH-model-264] 속성을 고르면 모델 트리가 그 엔터티를 펼쳐 그 속성 행을 선택 · 다른 속성으로 옮기면 따라감 · 엔터티만 고르면 엔터티 행', async () => {
+    await open('/model?area=a1&focus=e-cust&attr=2');
+    await ready();
+    const selRow = () => [...document.querySelectorAll<HTMLElement>('[role="tree"] [role="treeitem"][aria-selected="true"]')];
+    await waitFor(() => expect(selRow().map((r) => r.dataset.k)).toEqual(['a:a-cnm']));
+    expect(selRow()[0]!.textContent).toContain('고객명');
+    fireEvent.keyDown($('tr[data-a="a-cnm"]')!, { key: 'ArrowDown' });
+    await waitFor(() => expect(selRow().map((r) => r.dataset.k)).toEqual([`a:${$('tr.hl')!.dataset.a}`]));
+    expect($('tr.hl')!.dataset.a).not.toBe('a-cnm');
+    cleanup();
+    await open('/model?area=a1&focus=e-cust');
+    await ready();
+    await waitFor(() => expect(selRow().map((r) => r.dataset.k)).toEqual(['e:e-cust']));
+  });
   // F-469: 403을 직접 주입하지 않는다 — 가짜 catalog가 실제 areaGate(lookupDenyCode)처럼 판정한다(tmod = 외주 · 담당 ERP → RQMS 영역은 범위 밖)
   // D-070 3(G6F09): 범위 밖(403)도 없는 영역(404)과 같은 처리 — 오류 화면 대신 첫 영역 + 안내(존재를 구분해 보이지 않음)
   it('[BH-model-001][D-070] 조회 범위 밖 영역 = 편집할 수 있는 첫 영역 + 안내 토스트', async () => {

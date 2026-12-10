@@ -21,7 +21,8 @@ export const srcBadge = (t: DictSearchItem): { text: string; cls: string } => (t
 
 /** 용어 → 속성(이름 · 물리명 · 도메인 · 타입 — MD-50). 도메인 타입을 못 읽었으면 타입 칸은 넣지 않는다 */
 export function termAttrInput(t: DictSearchItem, dt: { type: string | null; len: number | null; scale: number | null } | null): AttrInput {
-  return { name: t.name, phys: t.abbr, dom: t.domainName, ...(dt ? { type: dt.type, len: dt.len, scale: dt.scale } : {}), pk: false, nn: false };
+  // 사전 용어로 넣은 속성 = 표준(목업 model.html 1678 fromTerm s · 속성 입력 commitAttr와 같은 s ok + term — 준수율 집계 BH-model-064)
+  return { name: t.name, phys: t.abbr, dom: t.domainName, ...(dt ? { type: dt.type, len: dt.len, scale: dt.scale } : {}), pk: false, nn: false, s: 'ok', term: t.id };
 }
 
 /** 분류어(끝 단어) → 기본 도메인(목업 model.html 234 — 모르면 명V100) */

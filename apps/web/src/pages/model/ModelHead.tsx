@@ -109,7 +109,7 @@ export function ModelHead({ me, area, system, state, access, onRetry, confirm, w
               <Link className="mi" role="menuitem" to={`/import?area=${a}`} onClick={close}>
                 DDL 가져오기
               </Link>
-              {confirm && <ConfirmMoreItems ctl={confirm} />}
+              {confirm && <ConfirmMoreItems ctl={confirm} close={close} />}
               {/* 이미지 내보내기 · 확정본과 비교는 이 작업 밖(자리만 — 603w · 후속). 확정본이 없으면 비교 항목은 없다(BH-model-044) */}
               {work && (work.work || work.trash || work.impundo) && <div className="msep" id="mi-work-sep" />}
               {work?.work && (

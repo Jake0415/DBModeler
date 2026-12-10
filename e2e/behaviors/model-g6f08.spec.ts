@@ -115,7 +115,8 @@ async function source(browser: Browser): Promise<{ areaId: string; name: string 
   await confirmArea(browser, s.areaId, 'G6F08 원본 v1 확정');
   let v2 = await editVersion(await pageOf(browser, 'tmod'), s.areaId);
   if (!v2) {
-    const r = await (await pageOf(browser, 'tmod')).request.post(`/api/v1/areas/${s.areaId}/versions`, { headers: { 'idempotency-key': randomUUID() }, data: {} });
+    // 확정 뒤 다음 버전은 자동으로 생기지 않고 [v<n+1> 작업 시작]으로 명시 시작(D-070 1) — 계약 POST areas/:areaId/versions/:ver/next
+    const r = await (await pageOf(browser, 'tmod')).request.post(`/api/v1/areas/${s.areaId}/versions/1/next`, { headers: { 'idempotency-key': randomUUID() } });
     expect([200, 201], `새 작업 버전 — ${await r.text()}`).toContain(r.status());
     v2 = await editVersion(await pageOf(browser, 'tmod'), s.areaId);
   }

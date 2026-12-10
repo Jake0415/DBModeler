@@ -95,6 +95,8 @@ export interface GDeps {
   save?: SaveSeq;
   access: EditAccess;
   selected: string | null;
+  /** 선택한 속성(캔버스 · 표 · 상세) — 모델 트리가 그 엔터티를 펼쳐 속성 행을 고른다(목업 app.js 3424 ~ 3433, BH-model-264) */
+  selAttr?: string | null;
   viewId: string;
   setViewId(id: string): void;
   canvas: RefObject<CanvasHandle | null>;
@@ -271,7 +273,8 @@ export function useModelG(d: GDeps) {
   function closeGrid() {
     setGrid((g) => {
       if (!g) return g;
-      if (tabWas.current === 'd' && bridgeState().onPage) setTreeTab('d');
+      // 사전 탭은 상태만 되돌리고 초점은 열기 전 위치로(목업 closeGrid 1591 · 1592 — BH-model-370)
+      if (tabWas.current === 'd' && bridgeState().onPage) setTreeTab('d', { focus: false });
       const back = gridFrom.current;
       gridFrom.current = null;
       requestAnimationFrame(() => {
@@ -470,11 +473,12 @@ export function useModelG(d: GDeps) {
       viewId,
       inView: ids,
       selected: d.selected,
+      selectedAttr: d.selected && d.selAttr ? d.selAttr : null,
       editWhy,
       user: d.me.id,
       system: d.area.systemCode,
     });
-  }, [items, treeEnts, viewId, d.selected, editWhy, views, d.layout]);
+  }, [items, treeEnts, viewId, d.selected, d.selAttr, editWhy, views, d.layout]);
   // 떠나도 객체 행은 남긴다 — 다른 화면 트리에서도 명령을 고를 수 있게(사전 탭만 닫힘 · TP2406g-03)
   useEffect(() => () => leaveTree(), []);
   // 다른 화면 트리에서 고른 명령 — 도착해서 한 번(417). 도착 즉시 꺼내(다른 영역 · 다른 사용자 명령은 그 자리에서 버림 — 목업 3367),

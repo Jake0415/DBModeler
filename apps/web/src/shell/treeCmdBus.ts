@@ -116,6 +116,8 @@ export interface TreeData {
   /** 엔터티 id → 들어 있는 보기 id */
   inView: ReadonlySet<string>;
   selected: string | null;
+  /** 선택한 엔터티 안의 속성 — 있으면 트리가 그 엔터티를 펼쳐 속성 행을 고른다(목업 app.js 3429 ~ 3431). 없으면 엔터티 행 */
+  selectedAttr?: string | null;
   /** 편집 명령을 흐리게 하는 이유(null = 편집 가능 · 'hidden' = 역할 없음) */
   editWhy: string | null | 'hidden';
   /** 올린 사용자 — 모델 화면을 떠나도 남는 행은 이 사용자에게만 보인다 */
@@ -129,6 +131,8 @@ interface BridgeState {
   /** 모델 화면이 지금 열려 있나(사전 탭 · 화면 연동은 열려 있을 때만) */
   onPage: boolean;
   tab: 'm' | 'd';
+  /** 탭을 바꿀 때 [사전] 검색창에 초점을 줄지 — 사용자가 탭을 누름 = true, 화면이 앞 상태로 되돌림(표 보기 닫기 등) = false(목업 closeGrid 1591 · 1592 — 포커스는 열기 전 위치로) */
+  tabFocus: boolean;
   /** 사전 탭 검색어 요청(번호가 바뀌면 화면이 받아 쓴다) */
   dictQ: { q: string | null; focus: boolean; n: number };
   dictHost: HTMLElement | null;
@@ -137,7 +141,7 @@ interface BridgeState {
   /** 자료를 올린 때의 세션 종료 세대(sessionEnds) — 그 뒤 세션이 끝났으면 남은 행을 그리지 않는다(TP2406g-R1-01) */
   gen: number;
 }
-let state: BridgeState = { data: null, onPage: false, tab: 'm', dictQ: { q: null, focus: false, n: 0 }, dictHost: null, expand: 0, gen: 0 };
+let state: BridgeState = { data: null, onPage: false, tab: 'm', tabFocus: true, dictQ: { q: null, focus: false, n: 0 }, dictHost: null, expand: 0, gen: 0 };
 const subs = new Set<() => void>();
 const set = (p: Partial<BridgeState>) => {
   state = { ...state, ...p };
@@ -163,7 +167,7 @@ export function clearTree(store: Storage | null = session()): void {
 }
 /** 모델 화면을 떠남 — 객체 행은 남기고 사전 탭만 닫는다 */
 export const leaveTree = (): void => set({ onPage: false, tab: 'm' });
-export const setTreeTab = (tab: 'm' | 'd'): void => set({ tab });
+export const setTreeTab = (tab: 'm' | 'd', o: { focus?: boolean } = {}): void => set({ tab, tabFocus: o.focus ?? true });
 export const setDictHost = (el: HTMLElement | null): void => {
   if (state.dictHost !== el) set({ dictHost: el });
 };

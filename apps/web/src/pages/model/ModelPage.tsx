@@ -1246,7 +1246,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   // 406g — 다이어그램 보기 · 표 보기 · 사전 탭 · 트리 연동 · 끌어 놓기(views/useModelG)
   const G = useModelG({
     // 물리 배치(phys)는 모든 엔터티를 그리므로 보기 기능(트리 표시 · 빈 보기 · 배치/빼기)에는 전체 보기로 보인다
-    me, today, area, api, doc, items, layout, spread, save: gridSave, access, selected, viewId: physView ? ed.ALL_VIEW : chosenView, setViewId, canvas, guard, edited, select,
+    me, today, area, api, doc, items, layout, spread, save: gridSave, access, selected, selAttr, viewId: physView ? ed.ALL_VIEW : chosenView, setViewId, canvas, guard, edited, select,
     toast: (t, type, acts) => toast(t, type, acts),
     selectAttr: setSelAttr,
     // 트리 명령이 쓰는 우측 패널 — 그 자리를 가리는 작업 패널(지운 항목 · 체크포인트)은 닫는다(목업 showRP · TPG6F09-04)
@@ -1464,7 +1464,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
               uid={me.id}
               lodSel={lodSel}
               onLodSel={setLodSel}
-              bannerH={banners.length ? 40 : 0}
+              // 선택에 딸린 참조 안내 띠(ref)는 내용을 밀지 않는다 — 누르는 순간 밀리면 손을 뗀 곳이 바탕이 되어 선택이 풀린다(BH-model-217 · 목업 model.css 104 덧그림)
+              bannerH={banners.some((b) => b.id !== 'ref') ? 40 : 0}
               onHint={(t) => toast(t, 'info')}
               perf={perf ? recordFirst : undefined}
               onPaneClick={(p) => {

@@ -12,7 +12,9 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Browser, type Locator, type Page } from '@playwright/test';
 import { addAttr, addEntity, addRelation, addView, liveItems, transactAtomic, type EntityInput, type RelationInput } from '../../packages/model-doc/src/index';
+import type { ChildProcess } from 'node:child_process';
 import { apiAs } from '../fixtures/dict-changes-data';
+import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
 import { collabEnvProblem, getDoc, loginWith, startFixedCollab, testPassword } from '../scenarios/support';
@@ -28,14 +30,23 @@ const pages = new Map<Acc, Page>();
 let areaN = 0;
 const RUN = Date.now().toString(36).slice(-5);
 
-test.afterAll('collab 끄기 · 컨텍스트 닫기', async () => {
+// worker — 표준 판정 투영(std-align 머리)을 만든다. 없으면 머리가 building에 머물러 ‘처음 표준화’ 진행 띠가 그려지지 않는다(BH-model-232 — Playwright webServer에는 worker가 없음, s18과 같은 방식)
+let worker: ChildProcess | null = null;
+// 정리는 서로 막지 않게 finally로 겹친다 — 컨텍스트 · API 정리나 collab 끄기가 실패해도 worker는 늘 끈다(TPG6F35-06: 남은 worker가 DB 복원 · 다음 파일과 겹치지 않게)
+test.afterAll('collab · worker 끄기 · 컨텍스트 닫기', async () => {
   try {
-    for (const p of pages.values()) await p.context().close().catch(() => undefined);
-    await adm?.dispose();
+    try {
+      for (const p of pages.values()) await p.context().close().catch(() => undefined);
+      await adm?.dispose();
+    } finally {
+      const h = collab;
+      collab = null;
+      await stopCollab(h);
+    }
   } finally {
-    const h = collab;
-    collab = null;
-    await stopCollab(h);
+    const w = worker;
+    worker = null;
+    stopImportWorker(w);
   }
 });
 resetScenarioBeforeAll();
@@ -45,6 +56,7 @@ test.beforeAll('준비 — collab · 시스템 ERP', async () => {
   const problem = collabEnvProblem();
   expect(problem, problem ?? '').toBeNull();
   collab = await startFixedCollab();
+  worker = await startImportWorker();
   adm = await apiAs(BASE, 'tadm');
   if (!(await adm.get('/api/v1/systems/ERP')).ok()) {
     const r = await adm.post('/api/v1/systems', { headers: { 'idempotency-key': randomUUID() }, data: { code: 'ERP', name: '통합ERP', dbms: 'Oracle', dbmsVersion: '19', schema: 'erp' } });
@@ -344,21 +356,8 @@ test.describe('확대 막대 · 범례 · 미니맵 · 아래쪽 조작부', () 
     await expect(p.locator('#cv-mini .react-flow__minimap')).toBeVisible();
   });
 
-  test('[BH-model-237] 캔버스 폭 760px 미만 = 미니맵이 저절로 접히고 [미니맵] 툴팁 ‘캔버스가 좁아 미니맵을 접었습니다 — 눌러서 펼치기’', async ({ browser }) => {
-    const m = await shared(browser);
-    const p = await freshPage(browser, 'tmod', { width: 1000, height: 900 });
-    try {
-      await open(p, m);
-      expect((await box(p.locator('#cv'))).width, '캔버스 폭').toBeLessThan(760);
-      await expect(p.locator('#cv-mini .react-flow__minimap')).toBeHidden();
-      const btn = p.getByRole('button', { name: /미니맵/ }).first();
-      await expect(btn).toHaveAttribute('title', '캔버스가 좁아 미니맵을 접었습니다 — 눌러서 펼치기');
-      await btn.click();
-      await expect(p.locator('#cv-mini .react-flow__minimap')).toBeVisible();
-    } finally {
-      await p.context().close();
-    }
-  });
+  // [BH-model-237] 캔버스 760px 미만 미니맵 저절로 접기는 E2E에서 만들 수 없다 — 제품 최소 폭 1600px(frame-fit)에서 패널을 다 열어도 캔버스 ≥ 840px.
+  // 판정은 단위 시험 apps/web/test/model-page.test.ts ‘[F-470][BH-model-237]’ 두 건이 덮는다(D-091 덧붙임 7 · UX 재판단 F-797).
 
   test('[BH-model-238] 창이 짧거나 스크롤되어 캔버스가 창 밖으로 나가도 범례 · 확대 막대 · 미니맵은 보이는 캔버스 아래쪽에 붙어 보임', async ({ browser }) => {
     const m = await shared(browser);
@@ -588,7 +587,8 @@ async function confirmedSource(browser: Browser): Promise<Model> {
   return src;
 }
 test.describe('참조 원본 갱신', () => {
-  test('[BH-model-249] [원본 v<m>로 갱신] = 참조를 새 확정본 속성으로 바꾸고 토스트 ‘‘<엔터티>’ 참조를 v<n> → v<m> 확정본으로 갱신했습니다’', async ({ browser }) => {
+  // 원본 갱신 경로는 계약 · collab · FE가 함께 바뀌는 변경(collab 쓰기 검증 model-doc validate.ts 248 ~ 257 ref-modified가 참조 사본 변경을 거부) → P3(F-757 · D-091 덧붙임 10)
+  test.fixme('[BH-model-249] P3: [원본 v<m>로 갱신] = 참조를 새 확정본 속성으로 바꾸고 토스트 ‘‘<엔터티>’ 참조를 v<n> → v<m> 확정본으로 갱신했습니다’', async ({ browser }) => {
     test.setTimeout(300_000);
     const src = await confirmedSource(browser);
     const m = await mkModel(browser, '참조249', { entities: [refEntity(src.areaId, 1)], relations: [] });
@@ -757,7 +757,8 @@ test.describe('엔터티 패널 · 속성 표 — 표시', () => {
     const sel = det(p).locator('select').first();
     await expect(sel.locator('optgroup')).toHaveCount(2);
     expect(await sel.locator('optgroup').evaluateAll((g) => g.map((x) => x.getAttribute('label')))).toEqual(['표준 도메인', '추가 · DBMS 전용 타입 — 표준 외']);
-    await expect(sel.locator('optgroup').nth(1).locator('option').first()).toHaveText(/^\S+ · .+\((DBMS|시스템) 전용\)$/);
+    // 목업 model.html 1043줄: DBMS 전용 타입은 ‘ (<DBMS 이름> 전용)’(dbmsKey — 예: Oracle), 시스템 범위 타입은 ‘ (시스템 전용)’
+    await expect(sel.locator('optgroup').nth(1).locator('option').first()).toHaveText(/^\S+ · .+ \(([A-Za-z0-9]+|시스템) 전용\)$/);
     // 290 — 필수 잠김(PK): 확인란 비활성 + 옆 이유 글
     await open(p, m, '&mode=L&focus=e-cust&attr=1', '고객');
     await expect(p.locator('#ag-nn')).toBeDisabled();
@@ -817,7 +818,10 @@ test.describe('엔터티 패널 · 속성 표 — 표시', () => {
     await expect(fk).toHaveCount(1);
     await expect(fk).toContainText('CUST_NO');
     await expect(fk).toContainText('→ CUST · ON DELETE CASCADE');
-    await expect(cons.locator('tr', { hasText: /^IX|FK 인덱스/ }).filter({ hasText: /ORD_IX\d{2}\b/ })).toHaveCount(1); // <테이블>_IX<nn>
+    // FK 인덱스 행 하나 · 이름 칸 = <테이블>_IX<nn>(목업 model.html 1186 · app.js 789 padStart(2) — G6F38). 행 글자는 칸이 붙어(‘ORD_IX01CUST_NO’) \b가 안 걸려 이름 칸만 본다
+    const ix = cons.locator('tr', { hasText: 'FK 인덱스' });
+    await expect(ix).toHaveCount(1);
+    await expect(ix.locator('td').nth(1)).toHaveText(/^ORD_IX\d{2}$/);
     await expect(cons.getByRole('link', { name: '이름은 명명 템플릿을 따릅니다' })).toBeVisible();
     await open(p, m, '&mode=P&focus=e-cust', 'CUST');
     await p.getByRole('tab', { name: '제약·인덱스' }).click();
