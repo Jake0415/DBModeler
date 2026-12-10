@@ -6,7 +6,8 @@
  * - 처리: 승인(MO-24) · 자기 승인(MO-22) · 반려(MO-23) · 항목별 반려(승인 때 approvalsRejectItems 먼저) · 회수(MO-25). 모두 If-Match = 상세 rev.
  *   실패는 transitionFailure — 409 · 404 · 403이면 상세를 다시 받아 지금 단계로 알린다. 대기함에서 처리하면 다음 문서를 연다(BH-approvals-131)
  * - 대기함에서 승인 · 반려한 알림의 [실행 취소](T-P3-006 · approvalsUndo) — 최종 승인 반영(done)은 빼고(D-097). 되돌리면 그 문서를 다시 연다
- * 만들지 않음: 집계(P3) · 확인 요청(P4) · 위임(P4) · 모델 확정 문서 화면(601 · 603).
+ * - 집계(box=stats — StatsBox): DA · 기관 담당자 · Admin만. 검색 · 목록 자리에 집계를 그린다(T-P3-703)
+ * 만들지 않음: 확인 요청(P4) · 위임(P4) · 모델 확정 문서 화면(601 · 603).
  */
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -62,6 +63,7 @@ import {
   type ActKind,
   type ApprUrl,
   type Box,
+  type BoxView,
   type Keeps,
   type Marks,
   type NewBanner,
@@ -71,6 +73,7 @@ import {
 import { ApproveDialog, RejectDialog, SelfDialog, WithdrawDialog } from './ApprDialogs';
 import { DocPanel, dropStored, readStored, selfStepText, writeStored, type PanelAct } from './DocPanel';
 import { ApprError, apprKeys, postUndo, useBoxList, useDoc, type BoxList } from './useAppr';
+import { StatsBox, canStats } from './StatsBox';
 import { addRows, type BasketRow } from '../dictionary/request/basket';
 import { basketSnapshot, updateBasketNow } from '../dictionary/request/basketStore';
 import { redoRows, rowText } from '../dictionary/request/redo';
@@ -115,14 +118,18 @@ export function ApprovalsPage() {
   const loc = useLocation();
   const nav = useNavigate();
   const hq = hasQueue(me, today);
-  const st = readUrl(loc.search, hq);
+  const cs = canStats(me, today);
+  const url = readUrl(loc.search, hq, cs);
+  const statsOn = url.box === 'stats';
+  // 집계를 보는 동안 목록 자료는 ‘내 신청’을 받아 두기만 한다(그리지 않음)
+  const st: ApprUrl & { box: Box } = { ...url, box: url.box === 'stats' ? 'mine' : url.box };
   const [init] = useState(() => st);
   const set = useCallback(
     (patch: Partial<ApprUrl>, push = false) => {
-      const next = writeUrl(loc.search, { ...readUrl(loc.search, hq), ...patch, isNew: false, dup: false }, hq);
+      const next = writeUrl(loc.search, { ...readUrl(loc.search, hq, cs), ...patch, isNew: false, dup: false }, hq);
       if (next !== loc.search) void nav({ pathname: loc.pathname, search: next, hash: loc.hash }, { replace: !push });
     },
-    [loc.pathname, loc.search, loc.hash, nav, hq],
+    [loc.pathname, loc.search, loc.hash, nav, hq, cs],
   );
   // 처음 열 때 주소를 정리한다(doc= → sel=, new · dup 지움 — 띠는 처음 값으로 그린다)
   useEffect(() => {
@@ -151,7 +158,7 @@ export function ApprovalsPage() {
   const [banner, setBanner] = useState<NewBanner>(null);
   const bannerDone = useRef(!init.isNew || !init.sel);
   // 주소로 연 문서가 지금 상자에 없으면 그 문서가 속한 상자로(목업 boxFor 198줄) — 처음 한 번 · 막다른 곳 찾기
-  const boxFix = useRef<string | null>(init.sel && !init.isNew ? init.sel : null);
+  const boxFix = useRef<string | null>(init.sel && !init.isNew && !statsOn ? init.sel : null);
   useEffect(() => {
     if (!bannerDone.current && docQ.isFetched && (doc !== undefined || docQ.isError)) {
       bannerDone.current = true;
@@ -439,7 +446,7 @@ export function ApprovalsPage() {
 
   /* ---------- 단축키(BH-approvals-035 ~ 038 · 157) ---------- */
   const rowsRef = useRef(rows);
-  rowsRef.current = rows;
+  rowsRef.current = statsOn ? [] : rows;
   const selRef = useRef(st.sel);
   selRef.current = st.sel;
   const setRef = useRef(set);
@@ -519,7 +526,7 @@ export function ApprovalsPage() {
   };
 
   const listQ = src;
-  const live = useLiveCount(listQ.data ? `${rows.length}건` : null);
+  const live = useLiveCount(listQ.data && !statsOn ? `${rows.length}건` : null);
   const redirect = listQ.error ? authRedirect(listQ.error.status, listQ.error.error, safeReturnTo(loc.pathname + loc.search + loc.hash)) : null;
   if (redirect && listQ.error?.status === 401) return <Navigate to={redirect.to} replace state={redirect.state} />;
 
@@ -534,7 +541,7 @@ export function ApprovalsPage() {
     setText('');
     set({ q: '', type: '', step: '' });
   };
-  const pickBox = (b: Box) => {
+  const pickBox = (b: BoxView) => {
     autoPick.current = b === 'queue' ? { box: b, wait: true } : null;
     set({ box: b, sel: null }, true);
   };
@@ -554,10 +561,10 @@ export function ApprovalsPage() {
       (tr.previousElementSibling as HTMLElement).focus();
     }
   };
-  const onFind = async (id: string): Promise<boolean> => {
+  const onFind = async (id: string, push = false): Promise<boolean> => {
     const d = await refetchDoc(id);
     if (!d) return false;
-    set({ sel: d.id, box: boxOf(d) });
+    set({ sel: d.id, box: boxOf(d) }, push);
     focusAfter.current = '';
     return true;
   };
@@ -573,10 +580,15 @@ export function ApprovalsPage() {
         <h1>결재함</h1>
         <div className="seg u-ml-24" id="boxes" role="group" aria-label="결재함">
           {boxesFor(hq).map((b) => (
-            <button key={b} type="button" aria-pressed={st.box === b} className={st.box === b ? 'on' : ''} data-box={b} onClick={() => pickBox(b)}>
+            <button key={b} type="button" aria-pressed={url.box === b} className={url.box === b ? 'on' : ''} data-box={b} onClick={() => pickBox(b)}>
               {BOX_LABEL[b]} <span className="n">{lists[b]?.data ? lists[b]!.data!.items.length : ''}</span>
             </button>
           ))}
+          {cs && (
+            <button type="button" aria-pressed={statsOn} className={statsOn ? 'on' : ''} data-box="stats" onClick={() => pickBox('stats')}>
+              <Icon name="table" size={12} /> 집계
+            </button>
+          )}
         </div>
       </div>
       <div className="page-body">
@@ -589,6 +601,10 @@ export function ApprovalsPage() {
               </div>
             </div>
           )}
+          {statsOn ? (
+            <StatsBox onDoc={(id) => void onFind(id, true)} />
+          ) : (
+          <>
           <div className="toolbar" id="tb">
             <div className="search" style={{ flexBasis: 280 }}>
               <Icon name="search" size={14} />
@@ -762,6 +778,8 @@ export function ApprovalsPage() {
               </tbody>
             </table>
           </div>
+          </>
+          )}
         </div>
         <aside className={`rpanel${st.sel ? ' open' : ''}${dictw ? ' dictw' : ''}`} id="pn-doc" aria-label="결재 문서">
           {st.sel && (

@@ -41,10 +41,10 @@ describe('머리 · 탭 — mypage.html 22 ~ 34줄', () => {
     expect($('#rb')!.textContent).toBe('조회만');
   });
 
-  it('[BH-mypage-002] 탭은 프로필 · 보안 · 복구 사본(T-P2-406r D-051) (밑줄 탭 — tablist · aria-selected · 화살표 키) · 주소 #security로 바로 열기', async () => {
+  it('[BH-mypage-002] 탭은 프로필 · 보안 · 복구 사본(T-P2-406r D-051) · 알림 설정(T-P3-703) (밑줄 탭 — tablist · aria-selected · 화살표 키) · 주소 #security로 바로 열기', async () => {
     open('/mypage#security');
     const tabs = await screen.findAllByRole('tab');
-    expect(tabs.map((t) => t.textContent)).toEqual(['프로필', '보안', '복구 사본']);
+    expect(tabs.map((t) => t.textContent)).toEqual(['프로필', '보안', '복구 사본', '알림 설정']);
     expect(screen.getByRole('tablist')).toBeTruthy();
     expect(tabs[1]!.getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(tabs[1]!.id);
@@ -58,16 +58,17 @@ describe('머리 · 탭 — mypage.html 22 ~ 34줄', () => {
   });
 
   it('[BH-mypage-002] 맞는 탭이 없는 해시는 첫 탭(프로필), 403 화면에서 온 ?req=&what=은 무시', async () => {
-    open('/mypage?req=Admin&what=%EC%84%A4%EC%A0%95#notify');
+    open('/mypage?req=Admin&what=%EC%84%A4%EC%A0%95#nowhere');
     const tabs = await screen.findAllByRole('tab');
     expect(tabs[0]!.getAttribute('aria-selected')).toBe('true');
     expect(screen.queryByRole('button', { name: '역할 변경 요청' })).toBeNull();
   });
 
-  it('저장할 칸이 없어 저장 바를 그리지 않는다', async () => {
+  it('저장하지 않은 변경이 없으면 저장 바가 보이지 않는다', async () => {
     open('/mypage');
     await screen.findAllByRole('tab');
-    expect($('#setbar')).toBeNull();
+    expect($('#setbar')!.classList.contains('show')).toBe(false);
+    expect($('#sb-save')).toBeNull();
   });
 });
 
