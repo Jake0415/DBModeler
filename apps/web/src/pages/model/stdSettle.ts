@@ -63,7 +63,5 @@ export function useStdSettleToast(p: { api: ApiClient; areaId: string; ver: numb
       if (n.text) toast(n.text, n.type);
     });
     return () => ac.abort();
-    // toast는 셸이 주는 함수 — 바뀌어도 다시 읽지 않는다(열 때 한 번)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, areaId, ver, on, me]);
+  }, [api, areaId, ver, on, me, toast]);
 }
