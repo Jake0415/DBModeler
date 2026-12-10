@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { ERROR_CODES, httpStatusOf } from '@neodb/domain';
 import { PERM_IDS } from '@neodb/rules';
-import { checkContract, formatViolations, listOperations, parseOpenOperations, type ContractContext } from '../src/contract-check.js';
+import { DEFAULT_ACTOR_RULE, checkContract, formatViolations, listOperations, parseOpenOperations, type ContractContext } from '../src/contract-check.js';
 
-/** 공개 · 세션 전용 허용 목록이 빈 기본 문맥 */
+/** 공개 · 세션 전용 허용 목록이 빈 기본 문맥 — C14(행위자 확인)는 문맥으로 끌 수 없어 모든 시험이 C14 켜진 상태로 돈다(TP3001-02) */
 const ctx: ContractContext = { permIds: PERM_IDS, errorCodes: ERROR_CODES, statusOf: httpStatusOf, openOperations: [] };
+const on = ctx;
 type Open = ContractContext['openOperations'][number];
 const entry = (operationId: string, perm: '@public' | '@session', reason = '시험', method: Open['method'] = 'GET', path = '/api/v1/things'): Open => ({
   operationId,
@@ -29,11 +30,20 @@ function doc(op: Record<string, unknown>, path = '/api/v1/things', method = 'get
   };
 }
 const ok = { operationId: 'thingsList', 'x-perm': 'dict.view', 'x-errors': [] as string[] };
+/** C14(F-721)를 지킨 쓰기 operation — 행위자 헤더(필수 header) · x-errors SESSION_ACTOR_MISMATCH · 409 응답을 덧붙인다. 다른 규칙 시험의 쓰기 operation도 C14 켠 채로 통과시키려고 쓴다 */
+const ACTOR_HEADER_PARAM = { name: 'X-NeoDB-Actor', in: 'header', required: true, schema: { type: 'string' } };
+const ACTOR_409 = { description: 'c', content: { 'application/json': { example: { code: 'SESSION_ACTOR_MISMATCH', message: 'm' } } } };
+function actorOk<T extends Record<string, unknown>>(op: T): T {
+  const errors = Array.isArray(op['x-errors']) ? (op['x-errors'] as string[]) : [];
+  const responses = (op.responses as Record<string, unknown> | undefined) ?? { '200': { description: 'ok' } };
+  return { ...op, parameters: [ACTOR_HEADER_PARAM], 'x-errors': [...errors, 'SESSION_ACTOR_MISMATCH'], responses: { ...responses, '409': ACTOR_409 } };
+}
 const reasons = (d: unknown) => checkContract(d, ctx).map((v) => `${v.where} | ${v.reason}`);
 
 describe('checkContract — 계약 검사(api:check)', () => {
   it('시험용 조각(로그인 · 목록)은 위반 0건이다', () => {
     expect(checkContract(fixture(), withOpen(...FIXTURE_OPEN))).toEqual([]);
+    expect(checkContract(fixture(), { ...on, openOperations: FIXTURE_OPEN })).toEqual([]); // C14 켬 — 로그인(제외) · 목록(GET)뿐
   });
 
   it('공개 표시(@public) · 로그인만(@session)은 허용 목록에 있으면, 권한 id 배열은 그대로 허용한다', () => {
@@ -74,7 +84,7 @@ describe('checkContract — 계약 검사(api:check)', () => {
     expect(checkContract(doc({ ...ok, operationId: 'areasGetV2' }), ctx)).toEqual([]);
     expect(checkContract(doc({ ...ok, operationId: 'areaV2Snapshot' }), ctx)).toEqual([]);
     const dup = doc(ok);
-    (dup.paths['/api/v1/things'] as Record<string, unknown>).post = { ...ok, responses: { '201': { description: 'ok' } } };
+    (dup.paths['/api/v1/things'] as Record<string, unknown>).post = actorOk({ ...ok, responses: { '201': { description: 'ok' } } });
     const r = reasons(dup);
     expect(r).toHaveLength(1);
     expect(r[0]).toContain('겹칩니다');
@@ -160,7 +170,7 @@ describe('[TP102-01] $ref — 문서 안 참조를 끝까지 풀고, 못 푸는 
   it('[TP102-01] Path Item 참조 안 operation의 없는 x-perm을 거부한다 — 그 operation도 검사 · 생성 대상으로 센다', () => {
     const d: AnyDoc = doc(ok);
     d.paths['/api/v1/others'] = { $ref: '#/components/pathItems/Other' };
-    d.components = { pathItems: { Other: { post: { ...ok, operationId: 'othersCreate', 'x-perm': 'dict.fly', responses: { '201': { description: 'ok' } } } } } };
+    d.components = { pathItems: { Other: { post: actorOk({ ...ok, operationId: 'othersCreate', 'x-perm': 'dict.fly', responses: { '201': { description: 'ok' } } }) } } };
     expect(reasons(d)).toEqual(['POST /api/v1/others (othersCreate) | x-perm 「dict.fly」은 packages/rules PERMS에 없는 권한 id입니다']);
     expect(listOperations(d).map((o) => `${o.method} ${o.path}`)).toEqual(['GET /api/v1/things', 'POST /api/v1/others']);
   });
@@ -169,7 +179,7 @@ describe('[TP102-01] $ref — 문서 안 참조를 끝까지 풀고, 못 푸는 
     const d: AnyDoc = doc(ok);
     d.paths['/api/v1/others'] = { $ref: '#/components/pathItems/A' };
     d.components = {
-      pathItems: { A: { $ref: '#/components/pathItems/B' }, B: { post: { ...ok, operationId: 'othersCreate', 'x-errors': ['FORBIDDEN'], responses: { '201': { description: 'ok' }, '403': R('E1') } } } },
+      pathItems: { A: { $ref: '#/components/pathItems/B' }, B: { post: actorOk({ ...ok, operationId: 'othersCreate', 'x-errors': ['FORBIDDEN'], responses: { '201': { description: 'ok' }, '403': R('E1') } }) } },
       responses: { E1: R('E2'), E2: { description: 'e', content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiError' }, example: { code: 'FORBIDDEN', message: 'm' } } } } },
       schemas: { ApiError: { type: 'object', properties: { code: { type: 'string' } } } },
     };
@@ -227,7 +237,7 @@ describe('[TP102-01] $ref — 문서 안 참조를 끝까지 풀고, 못 푸는 
 
   it('[TP102-01] Path Item $ref와 같은 자리에 operation을 함께 적으면 거부한다', () => {
     const d: AnyDoc = doc(ok, '/api/v1/a');
-    d.paths['/api/v1/b'] = { $ref: '#/components/pathItems/B', post: { ...ok, operationId: 'bCreate', responses: { '201': { description: 'ok' } } } };
+    d.paths['/api/v1/b'] = { $ref: '#/components/pathItems/B', post: actorOk({ ...ok, operationId: 'bCreate', responses: { '201': { description: 'ok' } } }) };
     d.components = { pathItems: { B: { get: { ...ok, operationId: 'bList', responses: { '200': { description: 'ok' } } } } } };
     expect(reasons(d)).toEqual(['경로 /api/v1/b | Path Item $ref와 같은 자리에 operation(post)을 함께 적었습니다 — OpenAPI에서 동작이 정해지지 않습니다. 한 곳에만 적습니다']);
   });
@@ -240,7 +250,7 @@ describe('[TP102-01] $ref — 문서 안 참조를 끝까지 풀고, 못 푸는 
 });
 
 describe('[TP102-04] Path Item 참조 연쇄 — 연쇄의 모든 Path Item에서 $ref + operation 병기 금지', () => {
-  const op = (operationId: string, extra: Record<string, unknown> = {}) => ({ ...ok, operationId, responses: { '200': { description: 'ok' } }, ...extra });
+  const op = (operationId: string, extra: Record<string, unknown> = {}) => actorOk({ ...ok, operationId, responses: { '200': { description: 'ok' } }, ...extra });
   const P = (name: string) => ({ $ref: `#/components/pathItems/${name}` });
   const TOGETHER = (methods: string) => `Path Item $ref와 같은 자리에 operation(${methods})을 함께 적었습니다 — OpenAPI에서 동작이 정해지지 않습니다. 한 곳에만 적습니다`;
   /** /api/v1/b → P1 → P2 → P3(get bList) 3단 연쇄 — 시작(경로 자리) · 가운데(P1) · 끝(P2, 마지막 $ref 자리)에 키를 덧붙인다 */
@@ -401,6 +411,7 @@ describe('[TP102-03] 공개 · 세션 전용 표시 — 허용 목록에 있는 
   it('[TP102-03] 목록 안 operation은 통과한다(시험용 조각 + 그 목록 포함)', () => {
     expect(checkContract(doc({ ...ok, 'x-perm': '@public' }), withOpen(entry('thingsList', '@public')))).toEqual([]);
     expect(checkContract(fixture(), withOpen(...FIXTURE_OPEN))).toEqual([]);
+    expect(checkContract(fixture(), { ...on, openOperations: FIXTURE_OPEN })).toEqual([]); // C14 켬 — 로그인(제외) · 목록(GET)뿐
   });
 
   it('[TP102-03] 목록의 표시와 다르면 거부한다(@session 목록 ↔ @public 문서)', () => {
@@ -475,7 +486,7 @@ describe('[F-114] 허용 목록 — operationId · 메서드 · 경로 · 표시
   const check = (d: unknown, ...e: Open[]) => checkContract(d, withOpen(...e)).map((x) => `${x.where} | ${x.reason}`);
 
   it('[F-114] 메서드만 다르면 거부한다(목록 GET ↔ 문서 POST)', () => {
-    expect(check(doc(pub, '/api/v1/things', 'post'), entry('thingsList', '@public'))).toEqual([
+    expect(check(doc(actorOk(pub), '/api/v1/things', 'post'), entry('thingsList', '@public'))).toEqual([
       `POST /api/v1/things (thingsList) | ${differs('@public', 'POST /api/v1/things', 'GET /api/v1/things')}`,
     ]);
   });
@@ -488,7 +499,7 @@ describe('[F-114] 허용 목록 — operationId · 메서드 · 경로 · 표시
 
   it('[F-114] 넷이 모두 같으면 통과한다 — @session · 시험용 조각 포함', () => {
     expect(check(doc(pub), entry('thingsList', '@public'))).toEqual([]);
-    expect(check(doc({ ...ok, 'x-perm': '@session' }, '/api/v1/things', 'delete'), entry('thingsList', '@session', 'r', 'DELETE'))).toEqual([]);
+    expect(check(doc(actorOk({ ...ok, 'x-perm': '@session' }), '/api/v1/things', 'delete'), entry('thingsList', '@session', 'r', 'DELETE'))).toEqual([]);
     expect(check(fixture(), ...FIXTURE_OPEN)).toEqual([]);
   });
 
@@ -545,6 +556,7 @@ describe('[F-112] webhooks · callbacks — 지원 전이라 있으면 실패', 
   it('[F-112] webhooks · callbacks가 둘 다 없으면 통과한다', () => {
     expect(reasons(doc(ok))).toEqual([]);
     expect(checkContract(fixture(), withOpen(...FIXTURE_OPEN))).toEqual([]);
+    expect(checkContract(fixture(), { ...on, openOperations: FIXTURE_OPEN })).toEqual([]); // C14 켬 — 로그인(제외) · 목록(GET)뿐
   });
 });
 
@@ -560,5 +572,80 @@ describe('listOperations · formatViolations', () => {
   it('위반 목록을 한국어 여러 줄로 만든다', () => {
     const text = formatViolations([{ where: 'GET /a (x)', reason: '이유' }]);
     expect(text).toBe('계약 검사 실패 — 1건\n- GET /a (x): 이유');
+  });
+});
+
+describe('[F-721] C14 행위자 확인 — 쓰기 operation은 SESSION_ACTOR_MISMATCH · 409 · 행위자 헤더를 가진다(T-P3-001)', () => {
+  const onOpen = (...e: Open[]): ContractContext => ({ ...on, openOperations: e });
+  const ACTOR_PARAM = { name: 'X-NeoDB-Actor', in: 'header', required: true, schema: { type: 'string' } };
+  const conflict = { description: 'c', content: { 'application/json': { example: { code: 'SESSION_ACTOR_MISMATCH', message: 'm' } } } };
+  type WriteDoc = { paths: Record<string, Record<string, { responses: Record<string, unknown> }>>; components?: Record<string, unknown> };
+  /** 쓰기 operation 하나 — 행위자 규칙을 다 지킨 모양(components.parameters.ActorId를 $ref로) */
+  function writeDoc(method: string, over: Record<string, unknown> = {}, path = '/api/v1/things') {
+    const d = doc({ ...ok, operationId: 'thingsChange', parameters: [{ $ref: '#/components/parameters/ActorId' }], 'x-errors': ['SESSION_ACTOR_MISMATCH'], ...over }, path, method) as WriteDoc;
+    d.paths[path]![method]!.responses['409'] = conflict;
+    d.components = { parameters: { ActorId: ACTOR_PARAM } };
+    return d;
+  }
+  const c14 = (d: unknown, c: ContractContext = on) => checkContract(d, c).map((v) => v.reason).filter((r) => r.includes('행위자'));
+
+  it('[F-721] 헤더 parameter($ref) · x-errors · 409를 모두 가진 쓰기 operation(POST · PUT · PATCH · DELETE)은 통과한다', () => {
+    for (const m of ['post', 'put', 'patch', 'delete']) expect(checkContract(writeDoc(m), on), m).toEqual([]);
+    // 참조 없이 바로 적은 헤더 · 대소문자 다른 이름도 같은 헤더
+    expect(checkContract(writeDoc('post', { parameters: [{ ...ACTOR_PARAM, name: 'x-neodb-actor' }] }), on)).toEqual([]);
+  });
+
+  it('[F-721] x-errors에 SESSION_ACTOR_MISMATCH가 없으면 실패(RED 사례)', () => {
+    const r = c14(writeDoc('put', { 'x-errors': [] }));
+    expect(r).toHaveLength(1);
+    expect(r[0]).toContain('SESSION_ACTOR_MISMATCH');
+  });
+
+  it('[F-721] 행위자 헤더 parameter가 없거나 · 필수가 아니거나 · header가 아니면 실패', () => {
+    for (const parameters of [undefined, [], [{ ...ACTOR_PARAM, required: false }], [{ ...ACTOR_PARAM, in: 'query' }], [{ name: 'X-Other', in: 'header', required: true }]]) {
+      const r = c14(writeDoc('patch', { parameters }));
+      expect(r, JSON.stringify(parameters)).toHaveLength(1);
+      expect(r[0]).toContain('X-NeoDB-Actor');
+    }
+  });
+
+  it('[F-721] x-errors에 넣었는데 409 응답이 없으면 C7로 실패한다', () => {
+    const d = writeDoc('delete');
+    delete d.paths['/api/v1/things']!['delete']!.responses['409'];
+    expect(checkContract(d, on).map((v) => v.reason).join('\n')).toContain('「SESSION_ACTOR_MISMATCH」(HTTP 409)');
+  });
+
+  it('[F-721] GET · 제외 operation(로그인 · 로그아웃)은 헤더 · 코드 없이 통과, 비밀번호 변경은 대상', () => {
+    expect(c14(doc(ok))).toEqual([]);
+    const bare = (operationId: string, path: string) => doc({ ...ok, operationId, 'x-perm': operationId === 'authLogin' ? '@public' : '@session' }, path, 'post');
+    expect(checkContract(bare('authLogin', '/api/v1/auth/login'), onOpen(entry('authLogin', '@public', 'r', 'POST', '/api/v1/auth/login')))).toEqual([]);
+    expect(checkContract(bare('authLogout', '/api/v1/auth/logout'), onOpen(entry('authLogout', '@session', 'r', 'POST', '/api/v1/auth/logout')))).toEqual([]);
+    const pw = c14(bare('authChangePassword', '/api/v1/auth/password'), onOpen(entry('authChangePassword', '@session', 'r', 'POST', '/api/v1/auth/password')));
+    expect(pw).toHaveLength(2);
+  });
+
+  it('[F-721] C14 위반에만 rule: C14 표시가 붙는다(CLI 서버 문서 분기가 거르는 표시) — 다른 규칙 위반에는 없다', () => {
+    const r = checkContract(writeDoc('put', { 'x-errors': [], parameters: [], 'x-perm': 'dict.fly' }), on);
+    expect(r.filter((v) => v.rule === 'C14').map((v) => v.reason)).toHaveLength(2);
+    expect(r.filter((v) => v.rule === undefined).map((v) => v.reason).join()).toContain('dict.fly');
+  });
+});
+
+describe('[F-721] C14는 문맥으로 끄거나 바꾸지 못한다(TP3001-02 · D-092 덧붙임 2)', () => {
+  const bare = () => doc({ ...ok, operationId: 'thingsMake' }, '/api/v1/things', 'post');
+  const actorReasons = (c: unknown) => checkContract(bare(), c as ContractContext).map((v) => v.reason).filter((x) => x.includes('행위자'));
+
+  it('[F-721] 문맥에 끄는 값(actorRule: null · 빈 메서드 · 다른 헤더 · 제외 목록)을 넣어도 C14는 기본 규칙 그대로 켜져 있다', () => {
+    const base = actorReasons(ctx);
+    expect(base).toHaveLength(2);
+    const tries = [
+      { ...ctx, actorRule: null },
+      { ...ctx, actorRule: { header: 'X-Other', methods: [], code: 'NOPE', exempt: [{ method: 'POST', path: '/api/v1/things' }] } },
+      { ...ctx, actorRule: false, c14: false, skipActor: true },
+    ];
+    for (const c of tries) expect(actorReasons(c), JSON.stringify(Object.keys(c))).toEqual(base);
+    expect(base.join()).toContain('SESSION_ACTOR_MISMATCH');
+    expect(base.join()).toContain('X-NeoDB-Actor');
+    expect(DEFAULT_ACTOR_RULE.exempt.map((e) => `${e.method} ${e.path}`)).toEqual(['POST /api/v1/auth/login', 'POST /api/v1/auth/logout']);
   });
 });
