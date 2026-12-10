@@ -86,6 +86,7 @@
 | T-P3-033 | ERD 이미지 내보내기(D-094 덧붙임 1) | ③ | FE | L2 | 501 · 502 | `apps/web/src/pages/model`(내보내기) | BH-model-042 · 046 · 047 · 049 ~ 052 | — |
 | T-P3-034 | 모델 검증 한 번에 처리 나머지(D-094 덧붙임 1) | ③ | FE | L3 | 015 | `apps/web/src/pages/model`(검증) | BH-model-483 · 484 · 486 ~ 489 | — |
 | T-P3-035 | 추적 배정 정리 — trace-lib P3 ID 인식 · D-094 배정 반영 · trace:extract(도구) | ⓪ | QA | L2 | 029 | `scripts/trace*` · `docs/trace/assign.json` | D-094 표 · F-871 · F-898 | F-871 |
+| T-P3-036 | UX 정정 묶음 2 — 목업 · 동작 목록 · UX 문서 정정 | ⓪ | UX | L2 | 없음 | `docs/ux/mockups` · `docs/ux/*.md` · `docs/impl/trace/behaviors` | 없음 | F-846 ~ 850 · F-858 · F-861 · F-878 · F-883 · F-884 · F-894 · F-902 · F-911 |
 
 ### ① 사전 엑셀 일괄(왕복) — SC-13 · SC-15, 10만 행 · 보류 · 재검증
 | 작업 ID | 제목 | 묶음 | 역할 | 난이도 | 선행 | 주요 파일 · 경로 | 닫는 추적 행 | 넣은 followups |
