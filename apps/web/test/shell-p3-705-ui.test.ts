@@ -9,6 +9,12 @@ import { renderApp, type Responder } from './render';
 import { meOf, TODAY } from './fixtures';
 import { isStateWrite, onCrossTab, postCrossTab, watchStateFetch } from '../src/shell/crossTab';
 import { appHref } from '../src/shell/PageGuide';
+import { QueryClient } from '@tanstack/react-query';
+import type { Me } from '@neodb/api-client';
+import { identityOf } from '../src/session/sessionIdentity';
+import { createAppApi, watchActorFetch } from '../src/session/actor';
+
+const CROSS_ACTOR = '다른 탭에서 사용자가 바뀌었습니다 — 이 화면의 처리 버튼은 새로고침할 때까지 막힙니다';
 
 const doc = (id: string, step: string, myTurn: boolean, createdAt = `${TODAY}T01:00:00Z`) => ({ id, type: 'dict', step, title: id, req: 'tmodin', reqName: '시험 모델러', line: [], area: null, createdAt, doneAt: null, rev: 1, myTurn, n: 1 });
 
@@ -180,6 +186,46 @@ describe('다른 탭 알림', () => {
     bc.postMessage({ kind: 'state' });
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByText('다른 탭에서 상태가 바뀌었습니다 — 최신 상태로 다시 불러오세요'), '화면마다 한 번').toBeNull();
+    bc.close();
+  });
+
+  it('[BH-_shell-062][TP3705-04] 같은 계정 id라도 역할 · 담당 시스템(조회 범위)이 바뀌면 알리고 세션을 다시 확인한다', async () => {
+    let meCalls = 0;
+    const base = server('tda');
+    renderApp('/', (url, init) => {
+      if (url.endsWith('/api/v1/auth/me')) meCalls += 1;
+      return base(url, init);
+    });
+    await userBtn();
+    const before = meCalls;
+    const bc = new BroadcastChannel('neodb-cross-tab');
+    // 같은 정체 = 아무 일 없음
+    bc.postMessage({ kind: 'actor', id: 'tda', sig: identityOf(meOf('tda')) });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText(CROSS_ACTOR)).toBeNull();
+    expect(meCalls).toBe(before);
+    // 같은 id · 다른 역할 = 오류 토스트 + /auth/me 다시 확인(D-056 정체 비교 경로)
+    const other = { ...meOf('tda'), roles: ['modeler'] };
+    bc.postMessage({ kind: 'actor', id: 'tda', sig: identityOf(other as Me) });
+    const t = await screen.findByText(CROSS_ACTOR);
+    expect(t.closest('[role="alert"]')).toBeTruthy();
+    await waitFor(() => expect(meCalls).toBeGreaterThan(before));
+    bc.close();
+  });
+
+  it('[BH-_shell-063][TP3705-03] 공용 클라이언트 밖 업로드(행위자 감싸기)도 성공하면 한 번 알린다, 공용 클라이언트 쓰기도 한 번', async () => {
+    const got: unknown[] = [];
+    const bc = new BroadcastChannel('neodb-cross-tab');
+    bc.onmessage = (e) => got.push(e.data);
+    const off = onCrossTab(() => {});
+    const up = watchActorFetch(async () => new Response('{}', { status: 201 }));
+    await up('/api/v1/systems/SYS1/model-imports', { method: 'POST' });
+    await waitFor(() => expect(got).toEqual([{ kind: 'state' }]));
+    const api = createAppApi(new QueryClient(), async () => new Response('{}', { status: 200 }));
+    await api.call('approvalsApprove', { path: { id: 'REQ-1' }, body: {}, headers: { 'If-Match': '1' } } as never);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(got, '공용 클라이언트 쓰기는 두 번 알리지 않는다').toEqual([{ kind: 'state' }, { kind: 'state' }]);
+    off();
     bc.close();
   });
 

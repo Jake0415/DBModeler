@@ -1,6 +1,7 @@
 /**
  * 셸 공용 설정(이 브라우저에 저장) — 목업 app.js store 키(dbm-theme · dbm-density · dbm-single-keys · dbm-seen-ver)를 한곳에서.
- * - 한 글자 단축키(V·E·R·M): 저장 키 하나 `neodb-single-keys`(F-675). 예전 결재함 키 `dbm-single-keys`만 있으면 그 값을 이어받아 옮긴다.
+ * - 한 글자 단축키(V·E·R·M): 저장 키 하나 `neodb-single-keys`(F-675). 예전 결재함 키 `dbm-single-keys`만 있으면 그 값을 이어받고,
+ *   옛 키는 결재함이 새 키로 바꿀 때까지 새 키와 같은 값으로 둔다(TP3705-01).
  *   단축키 창(BH-_shell-052) · 모델 캔버스(BH-model-228) · 결재함 한 글자 단축키가 같은 값을 읽는다. 바뀌면 같은 탭에 알린다(useSingleKeys).
  * - 테마: light · dark · system(BH-_shell-042) — 문서 data-theme(tokens.css). system은 OS 설정(prefers-color-scheme)을 따른다.
  * - 표 밀도: compact 32 · default 36 · comfy 44(BH-_shell-077) — 문서 data-density.
@@ -33,34 +34,30 @@ function set(k: string, v: string): void {
     /* 저장이 막힌 브라우저 — 이번 화면에서만 */
   }
 }
-function del(k: string): void {
-  try {
-    localStorage.removeItem(k);
-  } catch {
-    /* 무시 */
-  }
-}
 
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((f) => f());
 
-/** 한 글자 단축키 사용(기본 켬). 옛 키 값은 한 번 이어받아 새 키로 옮긴다 */
+/**
+ * 한 글자 단축키 사용(기본 켬). 새 키가 없으면 옛 키 값을 이어받는다.
+ * 옛 키는 지우지 않고 새 키와 같은 값으로 둔다 — 결재함(apprRules singleKeysOn, T-P3-018)이 아직 옛 키를 읽는다(TP3705-01 · D-094 덧붙임 1).
+ * 018이 새 키로 읽기를 바꾸면 옛 키 맞추기를 지운다.
+ */
 export function readSingleKeys(): boolean {
   const old = get(OLD_SINGLE_KEYS);
   let v = get(SINGLE_KEYS_KEY);
-  if (old !== null) {
-    if (v === null) {
-      v = old === '0' ? '0' : '1';
-      set(SINGLE_KEYS_KEY, v);
-    }
-    del(OLD_SINGLE_KEYS);
+  if (v === null && old !== null) {
+    v = old === '0' ? '0' : '1';
+    set(SINGLE_KEYS_KEY, v);
   }
+  if (v !== null && old !== v) set(OLD_SINGLE_KEYS, v);
   return v !== '0';
 }
 
 export function saveSingleKeys(on: boolean): void {
-  set(SINGLE_KEYS_KEY, on ? '1' : '0');
-  del(OLD_SINGLE_KEYS);
+  const v = on ? '1' : '0';
+  set(SINGLE_KEYS_KEY, v);
+  set(OLD_SINGLE_KEYS, v);
   emit();
 }
 

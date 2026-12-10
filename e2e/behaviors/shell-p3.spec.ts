@@ -58,10 +58,37 @@ async function mkDoc(c: APIRequestContext, title: string, n = 1): Promise<Doc> {
   expect(r.status(), `${title} 신청 — ${t}`).toBe(201);
   return JSON.parse(t) as Doc;
 }
-async function listBox(c: APIRequestContext, box: 'queue' | 'mine'): Promise<Array<{ id: string; step: string; myTurn: boolean }>> {
+interface Row { id: string; step: string; myTurn: boolean; createdAt: string; rev: number }
+async function listBox(c: APIRequestContext, box: 'queue' | 'mine'): Promise<Row[]> {
   const r = await c.get(`/api/v1/approvals?box=${box}&limit=200`);
   expect(r.status()).toBe(200);
-  return ((await r.json()) as { items: Array<{ id: string; step: string; myTurn: boolean }> }).items;
+  return ((await r.json()) as { items: Row[] }).items;
+}
+/** 화면 기한 넘김 규칙(apprRules docLate — 진행 중 · 신청 날짜(로컬)부터 3일 이상) 그대로 — 기대값을 시험 쪽에서 계산 */
+const ymd = (t: number) => {
+  const d = new Date(t);
+  return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+};
+const isLate = (d: Row, now: number) => ['da', 'biz', 'final'].includes(d.step) && Math.round((ymd(now) - ymd(Date.parse(d.createdAt))) / 864e5) >= 3;
+const DAY = 864e5;
+/** 결재함 메뉴 읽기 이름 · 숫자 · 기한 넘김 점(툴팁)을 한 번에 단언 */
+async function expectApprBadge(p: Page, n: number, late: boolean) {
+  const appr = mainMenu(p).locator('#tm-appr');
+  await expect(appr).toHaveAttribute('aria-label', `결재함${n ? ` 내 차례 ${n}건` : ''}${late ? ', 기한 넘김 있음' : ''}`);
+  await expect(appr.locator('.tcount')).toHaveCount(n ? 1 : 0);
+  if (n) await expect(appr.locator('.tcount')).toHaveText(String(n));
+  await expect(appr.locator('.tlate')).toHaveCount(late ? 1 : 0);
+  if (late) await expect(appr.locator('.tlate')).toHaveAttribute('title', '기한을 넘긴 결재가 있습니다');
+}
+async function approveInScreen(p: Page, id: string) {
+  await p.goto(`/approvals?doc=${id}`);
+  const pn = p.getByRole('complementary', { name: '결재 문서' });
+  await expect(pn.locator('#btn-apr')).toBeEnabled();
+  await pn.locator('#btn-apr').click();
+  const dlg = p.getByRole('dialog', { name: '승인' });
+  await expect(dlg).toBeVisible();
+  await dlg.getByRole('button', { name: /^승인/ }).last().click();
+  await expect(dlg).toBeHidden();
 }
 
 /* ═════════════ 1. 상단 바 · 주 메뉴 ═════════════ */
@@ -114,7 +141,7 @@ test.describe('상단 바 · 주 메뉴', () => {
     test.fixme(true, '후보 큐 계약 없음 — 후보 목록 · 대기 건수 API가 contract에 없다(사전 후보 큐 작업 몫, 후보 큐 화면 자리만). 칸이 생기면 메뉴 .mcount로 단언');
   });
 
-  test('[BH-_shell-008][BH-_shell-010] 결재함 옆 내 차례 건수(읽기 이름 ‘결재함 내 차례 N건’), 화면 안에서 승인하면 새로고침 없이 다시 센다', async ({ browser, baseURL }) => {
+  test('[BH-_shell-008][BH-_shell-010] 결재함 옆 내 차례 건수(읽기 이름 ‘결재함 내 차례 N건’), 화면 안에서 승인하면 새로고침 없이 숫자 · 기한 넘김 점을 다시 센다', async ({ browser, baseURL }) => {
     const tmod = await apiAs(baseURL!, 'tmodin');
     await mkDoc(tmod, '셸 결재함 숫자 시험 1');
     await mkDoc(tmod, '셸 결재함 숫자 시험 2');
@@ -123,29 +150,51 @@ test.describe('상단 바 · 주 메뉴', () => {
     expect(mine.length, '전제 — DA 내 차례 문서').toBeGreaterThanOrEqual(2);
     const p = await pageAs(browser, baseURL, 'tda');
     await open(p, '/');
-    const appr = mainMenu(p).locator('#tm-appr');
-    await expect(appr).toHaveAttribute('aria-label', new RegExp(`^결재함 내 차례 ${mine.length}건`));
-    await expect(appr.locator('.tcount')).toHaveText(String(mine.length));
-    // 화면 안에서 승인 → 숫자가 하나 준다(새로고침 없이)
-    const target = mine[0]!.id;
-    await p.goto(`/approvals?doc=${target}`);
-    const pn = p.getByRole('complementary', { name: '결재 문서' });
-    await expect(pn.locator('#btn-apr')).toBeEnabled();
-    await pn.locator('#btn-apr').click();
-    const dlg = p.getByRole('dialog', { name: '승인' });
-    await expect(dlg).toBeVisible();
-    await dlg.getByRole('button', { name: /^승인/ }).last().click();
-    await expect(dlg).toBeHidden();
-    const after = (await listBox(tda, 'queue')).filter((d) => d.myTurn).length;
-    expect(after, '승인 뒤 API 내 차례').toBe(mine.length - 1);
-    await expect(appr).toHaveAttribute('aria-label', new RegExp(`^결재함${after ? ` 내 차례 ${after}건` : ''}`));
-    await expect(appr.locator('.tcount')).toHaveText(String(after));
+    // 기한 넘김 점 = 내 차례 중 하나라도 기한을 넘겼는가(화면 규칙 그대로 시험 쪽에서 계산)
+    await expectApprBadge(p, mine.length, mine.some((d) => isLate(d, Date.now())));
+    // 화면 안에서 승인 → 숫자 · 점을 새로고침 없이 다시 센다
+    await approveInScreen(p, mine[0]!.id);
+    const after = (await listBox(tda, 'queue')).filter((d) => d.myTurn);
+    expect(after.length, '승인 뒤 API 내 차례').toBe(mine.length - 1);
+    await expectApprBadge(p, after.length, after.some((d) => isLate(d, Date.now())));
     await Promise.all([tmod.dispose(), tda.dispose()]);
     await closePages(p);
   });
 
-  test('[BH-_shell-009] 내 차례 결재 중 기한을 넘긴 것이 있으면 빨간 점 · 읽기 이름 ‘, 기한 넘김 있음’', async () => {
-    test.fixme(true, '시험 준비 칸 없음 — 기한 넘김(신청 3일 뒤)을 만들 과거 날짜 신청 API가 없다(결재 신청 시각은 서버가 정함). 구현: TopBar useApprQueue docLate · .tlate');
+  test('[BH-_shell-009][BH-_shell-010] 내 차례 결재 중 기한을 넘긴 것이 있으면 빨간 점(툴팁) · 읽기 이름 ‘, 기한 넘김 있음’, 승인하면 점이 사라진다', async ({ browser, baseURL }) => {
+    // 기한은 화면이 브라우저 날짜로 계산한다(apprRules docLate — 신청 3일 뒤). 신청 시각은 서버가 정하므로 브라우저 시계를 4일 앞당긴다
+    const tmod = await apiAs(baseURL!, 'tmodin');
+    const x = await mkDoc(tmod, '셸 기한 넘김 시험');
+    const tda = await apiAs(baseURL!, 'tda');
+    // 전제 — 내 차례가 이 문서 하나만 남도록 앞 시험들이 남긴 내 차례 문서를 API로 승인해 넘긴다
+    for (let pass = 0; pass < 5; pass++) {
+      const rest = (await listBox(tda, 'queue')).filter((d) => d.myTurn && d.id !== x.id);
+      if (!rest.length) break;
+      for (const d of rest) {
+        const r = await tda.post(`/api/v1/approvals/${d.id}/approve`, { headers: { 'If-Match': String(d.rev), 'Idempotency-Key': randomUUID() }, data: {} });
+        expect(r.status(), `${d.id} 승인 — ${await r.text()}`).toBe(200);
+      }
+    }
+    const mine = (await listBox(tda, 'queue')).filter((d) => d.myTurn);
+    expect(mine.map((d) => d.id), '전제 — 내 차례 = 이 문서 하나').toEqual([x.id]);
+    // 지금 날짜 = 기한 안 → 숫자만, 점 없음
+    const now = await pageAs(browser, baseURL, 'tda');
+    await open(now, '/');
+    await expectApprBadge(now, 1, false);
+    // 4일 뒤 날짜 = 기한 넘김 → 빨간 점 · 툴팁 · 읽기 이름
+    const p = await pageAs(browser, baseURL, 'tda');
+    const later = Date.now() + 4 * DAY;
+    expect(isLate(mine[0]!, later), '시험 쪽 계산도 기한 넘김').toBe(true);
+    await p.clock.setFixedTime(later);
+    await open(p, '/');
+    await expectApprBadge(p, 1, true);
+    // 화면 안에서 승인 → 새로고침 없이 숫자 · 점이 사라진다
+    await approveInScreen(p, x.id);
+    const after = (await listBox(tda, 'queue')).filter((d) => d.myTurn);
+    await expectApprBadge(p, after.length, after.some((d) => isLate(d, later)));
+    expect(after.length, '승인 뒤 내 차례 없음').toBe(0);
+    await Promise.all([tmod.dispose(), tda.dispose()]);
+    await closePages(now, p);
   });
 
   test('[BH-_shell-011][BH-_shell-013][BH-_shell-014] 관리 메뉴는 권한을 따른다 — settings · users = 드롭다운(설정 · 감사 로그), audit.view만 = ‘감사 로그’ 단일 링크, 모두 없음 = 메뉴 없음', async ({ browser, baseURL }) => {
@@ -346,6 +395,11 @@ test.describe('사용자 메뉴 · 제품 정보 · 단축키', () => {
     await expect(p).toHaveURL(/\/mypage$/);
     await tmod.dispose();
     await closePages(p);
+  });
+
+  test('[BH-_shell-041] ‘내 신청’ · ‘알림 설정’ → 마이페이지가 그 탭을 골라 열고 그 내용(내 신청 목록 · 알림 설정)을 보인다', async () => {
+    // TP3705-02 — 주소(#mine · #notify)는 위 시험이 단언한다. 대상 탭 선택 · 내용은 마이페이지 화면 몫
+    test.fixme(true, '화면 없음 — 마이페이지에 ‘내 신청’ · ‘알림 설정’ 탭이 없다(MyPage.tsx — 마이페이지 작업 T-P3-703, F-959). 탭이 생기면 #mine · #notify로 연 화면에서 선택된 탭(aria-selected) · 내 신청 목록 · 알림 설정 칸을 단언');
   });
 
   test('[BH-_shell-042][BH-_shell-077] 테마 라이트 · 다크 · 시스템 — 바로 바뀌고 저장(다른 화면 · 다음 방문 유지), 고른 값 강조', async ({ browser, baseURL }) => {

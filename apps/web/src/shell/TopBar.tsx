@@ -7,7 +7,7 @@
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useApi, useMeData, useToday } from '../context';
-import { docLate } from '../pages/approvals/apprRules';
+import { docLate, hasQueue } from '../pages/approvals/apprRules';
 import { useShellDialogs } from './ShellDialogs';
 import { BASKET_PERM, resolveTopMenu, type ResolvedEntry, type ResolvedTop } from '../nav/menu';
 import type { Family } from '../screens';
@@ -51,6 +51,8 @@ function useApprQueue(): { n: number; late: boolean } {
       if (!r.ok) throw new Error(String(r.status));
       return r.data.items.filter((d) => d.myTurn);
     },
+    // 결재 역할이 없으면 내 차례가 늘 0 — 대기함을 묻지 않는다(목업 myQueue = 빈 목록, 결재함 화면의 box=queue 미요청 계약 MD-22)
+    enabled: hasQueue(me, today),
     retry: false,
   });
   const mine = q.data ?? [];

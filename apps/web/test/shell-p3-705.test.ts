@@ -31,25 +31,34 @@ afterEach(() => {
 });
 
 describe('한 글자 단축키 설정 — 저장 키 하나(F-675 · BH-model-228)', () => {
-  it('[F-675] 기본은 켬, 끄면 한 키(neodb-single-keys)에만 0을 쓴다', () => {
+  // TP3705-01 — 결재함(apprRules singleKeysOn, T-P3-018)이 아직 옛 키를 읽는다. 018이 새 키로 바꿀 때까지 옛 키를 지우지 않고 새 키와 같게 둔다
+  it('[F-675] 기본은 켬, 끄고 켜면 새 키와 옛 키(dbm-single-keys)에 같은 값을 쓴다', () => {
     expect(readSingleKeys()).toBe(true);
     saveSingleKeys(false);
     expect(SINGLE_KEYS_KEY).toBe('neodb-single-keys');
     expect(localStorage.getItem('neodb-single-keys')).toBe('0');
-    expect(localStorage.getItem('dbm-single-keys')).toBeNull();
+    expect(localStorage.getItem('dbm-single-keys')).toBe('0');
     expect(readSingleKeys()).toBe(false);
+    saveSingleKeys(true);
+    expect(localStorage.getItem('neodb-single-keys')).toBe('1');
+    expect(localStorage.getItem('dbm-single-keys')).toBe('1');
   });
-  it('[F-675] 옛 키(dbm-single-keys)만 있으면 그 값을 이어받아 새 키로 옮기고 옛 키를 지운다', () => {
+  it('[F-675][TP3705-01] 옛 키 0만 있으면 새 키로 이어받고 옛 키는 0 그대로 둔다(결재함 단축키가 다시 켜지지 않음)', () => {
     localStorage.setItem('dbm-single-keys', '0');
     expect(readSingleKeys()).toBe(false);
     expect(localStorage.getItem('neodb-single-keys')).toBe('0');
-    expect(localStorage.getItem('dbm-single-keys')).toBeNull();
+    expect(localStorage.getItem('dbm-single-keys')).toBe('0');
+    expect(readSingleKeys()).toBe(false);
   });
-  it('[F-675] 새 키가 있으면 옛 키보다 새 키가 우선이다', () => {
+  it('[F-675] 새 키가 있으면 새 키가 우선이고 옛 키를 새 키 값에 맞춘다', () => {
     localStorage.setItem('dbm-single-keys', '0');
     localStorage.setItem('neodb-single-keys', '1');
     expect(readSingleKeys()).toBe(true);
-    expect(localStorage.getItem('dbm-single-keys')).toBeNull();
+    expect(localStorage.getItem('dbm-single-keys')).toBe('1');
+    localStorage.removeItem('dbm-single-keys');
+    localStorage.setItem('neodb-single-keys', '0');
+    expect(readSingleKeys()).toBe(false);
+    expect(localStorage.getItem('dbm-single-keys')).toBe('0');
   });
 });
 
@@ -155,5 +164,10 @@ describe('다른 탭 알림 — 상태를 바꾼 쓰기만(BH-_shell-063)', () =
     expect(isStateWrite('POST', '/api/v1/approvals/REQ-1/approve', 409)).toBe(false);
     expect(isStateWrite('POST', '/api/v1/std-align/preview', 200)).toBe(false);
     expect(isStateWrite('POST', '/api/v1/dictionary/check', 200)).toBe(false);
+    // TP3705-03 — 저장 없는 명명 미리보기(catalog.controller previewNaming) · 내려받기는 상태 변경이 아니다
+    expect(isStateWrite('POST', '/api/v1/systems/SYS1/naming-preview', 200)).toBe(false);
+    expect(isStateWrite('POST', '/api/v1/areas/A1/ddl/download', 200)).toBe(false);
+    // 엑셀 업로드 성공(modelImportsUpload)은 상태 변경이다
+    expect(isStateWrite('POST', '/api/v1/systems/SYS1/model-imports', 201)).toBe(true);
   });
 });

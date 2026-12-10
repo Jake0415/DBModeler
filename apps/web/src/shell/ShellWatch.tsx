@@ -7,9 +7,11 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { useMeData } from '../context';
 import { screenOf } from '../screens';
 import { safeReturnTo } from '../session/returnTo';
+import { identityOf, ME_QUERY_KEY } from '../session/sessionIdentity';
 import { onCrossTab, postCrossTab } from './crossTab';
 import { applyDensity, applyTheme, useDensity, useTheme } from './prefs';
 import { useShellDialogs } from './ShellDialogs';
@@ -44,6 +46,7 @@ export const CROSS_STATE_TEXT = '다른 탭에서 상태가 바뀌었습니다 �
 
 export function CrossTabWatch() {
   const me = useMeData();
+  const qc = useQueryClient();
   const toast = useToast();
   const { pathname } = useLocation();
   const shown = useRef(false);
@@ -51,18 +54,24 @@ export function CrossTabWatch() {
   useEffect(() => {
     shown.current = false;
   }, [pathname]);
-  useEffect(() => postCrossTab({ kind: 'actor', id: me.id }), [me.id]);
+  // 정체 서명 = 사용자 · 역할 · 담당 시스템 · 구분(D-056) — 같은 id라도 역할 · 조회 범위가 바뀌면 다른 정체(TP3705-04)
+  const sig = identityOf(me);
+  useEffect(() => postCrossTab({ kind: 'actor', id: me.id, sig }), [me.id, sig]);
   useEffect(
     () =>
       onCrossTab((m) => {
+        if (m.kind === 'actor') {
+          if (m.sig !== undefined ? m.sig === sig : m.id === me.id) return;
+          // 기존 세션 재확인 경로 — /auth/me를 다시 물어 정체가 바뀌었으면 SessionGate(useMe → applyIdentity)가 캐시를 비우고 epoch를 올린다
+          void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
+        }
         if (shown.current) return;
-        if (m.kind === 'actor' && m.id === me.id) return;
         shown.current = true;
         const reload = [{ label: '새로고침', fn: () => window.location.reload() }];
         if (m.kind === 'actor') toast(CROSS_ACTOR_TEXT, 'danger', reload);
         else toast(CROSS_STATE_TEXT, 'info', reload);
       }),
-    [me.id, toast],
+    [me.id, sig, toast, qc],
   );
   return null;
 }

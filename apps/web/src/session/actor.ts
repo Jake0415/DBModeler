@@ -66,10 +66,15 @@ async function isActorMismatch(res: Response): Promise<boolean> {
   }
 }
 
-/** fetch 감싸기 — 행위자 거절이면 구독자에 알리고 응답은 그대로 */
+/**
+ * fetch 감싸기 — 행위자 거절이면 구독자에 알리고 응답은 그대로.
+ * 성공한 상태 쓰기는 다른 탭에 알린다(BH-_shell-063 — shell/crossTab): 공용 클라이언트와 공용 클라이언트 밖 쓰기(엑셀 업로드 등)가
+ * 모두 이 감싸기를 지나므로 여기 한 곳에서 실제 변경 작업 기준으로 알린다(TP3705-03).
+ */
 export function watchActorFetch(fetchFn: typeof fetch = (...a) => globalThis.fetch(...a)): typeof fetch {
+  const inner = watchStateFetch(fetchFn);
   return async (input, init) => {
-    const res = await fetchFn(input, init);
+    const res = await inner(input, init);
     if (await isActorMismatch(res)) listeners.forEach((f) => f());
     return res;
   };
@@ -81,8 +86,8 @@ export function watchActorFetch(fetchFn: typeof fetch = (...a) => globalThis.fet
  */
 export function createAppApi(qc: QueryClient, fetchFn?: typeof fetch): ApiClient {
   source = actorSource(qc);
-  // 성공한 상태 쓰기는 같은 브라우저의 다른 탭에 알린다(BH-_shell-063 — shell/crossTab)
-  return createApiClient({ actor: source, fetch: watchActorFetch(watchStateFetch(fetchFn ?? ((...a) => globalThis.fetch(...a)))) });
+  // 성공한 상태 쓰기는 같은 브라우저의 다른 탭에 알린다(BH-_shell-063 — watchActorFetch 안에서 한 번)
+  return createApiClient({ actor: source, fetch: watchActorFetch(fetchFn ?? ((...a) => globalThis.fetch(...a))) });
 }
 
 export type ActorRecheck = { kind: 'changed'; me: Me } | { kind: 'same' } | { kind: 'failed' };
