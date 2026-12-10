@@ -387,6 +387,13 @@ describe('지운 항목', () => {
     fireEvent.click(rows[1]!.querySelector('[data-wtr]')!);
     await waitFor(() => expect($('#n-e-cust')).toBeTruthy());
     expect(toasts()).toContain('엔터티 삭제 · 고객 — 1개 항목을 같은 id로 되살렸습니다 · 1개는 되살리지 못했습니다(끝 엔터티가 지워진 관계)');
+    // 되살리기 토스트 [실행 취소](목업 model.html 2477 undoAction) — 누르면 다시 지운 상태
+    const undo = $$('#toasts .toast').find((t) => (t.textContent ?? '').includes('같은 id로 되살렸습니다'))!.querySelector<HTMLButtonElement>('button')!;
+    expect(undo.textContent).toBe('실행 취소');
+    fireEvent.click(undo);
+    await waitFor(() => expect($('#n-e-cust')).toBeNull());
+    fireEvent.click($$('#wk-trash .wk-row').find((r) => r.querySelector('b')!.textContent === '엔터티 삭제 · 고객')!.querySelector('[data-wtr]')!);
+    await waitFor(() => expect($('#n-e-cust')).toBeTruthy());
     // 끝이 지워진 관계는 그 묶음에 남는다(되살리지 못한 것)
     expect($$('#wk-trash .wk-row').map((r) => r.querySelector('b')!.textContent)).toEqual(['엔터티 삭제 · 주문', '관계 삭제 · 주문하다', '엔터티 삭제 · 상품']);
     expect($('#wk-trash')!.textContent).not.toContain('완전히 지우기');

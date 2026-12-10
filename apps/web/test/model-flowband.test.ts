@@ -199,12 +199,14 @@ describe('수정 1 — 리뷰 TP705f-01 · 02 · 03', () => {
     const { std, control, stdCalls } = open('/model?area=a1');
     const b = await band();
     await waitFor(() => expect(b.textContent).toContain('사전에 있음 2'));
-    const n = stdCalls.length;
+    // 띠의 판정 머리 조회(limit=1)만 센다 — 트리 ‘표준 용어’ 묶음도 같은 std-align 목록을 읽는다(BH-model-389 · 390)
+    const heads = () => stdCalls.filter((c) => c.endsWith('std-align?limit=1')).length;
+    const n = heads();
     std.counts = counts({ comb: 1 });
     renameAttr(control, '누적합계금액');
     await waitFor(() => expect(document.querySelector('.flowband')!.textContent).toContain('조합 가능 1'), { timeout: 3000 });
     expect([...document.querySelectorAll('.flowband ol > li')].map((li) => li.className)).toEqual(['done', 'done', 'cur', 'todo']);
-    expect(stdCalls.length).toBe(n + 1);
+    expect(heads()).toBe(n + 1);
   });
   it('[TP705f-01][BH-model-472] 첫 응답이 stale이면 다시 읽어 새 수로 바꾼다(표준 맞추기 목록과 같은 규칙)', async () => {
     const { std } = open('/model?area=a1', 'tmod', { stale: true });

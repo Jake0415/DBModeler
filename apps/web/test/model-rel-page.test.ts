@@ -326,7 +326,18 @@ describe('관계 패널', () => {
     expect(($('[data-ropt]') as HTMLSelectElement).disabled).toBe(true);
     expect($('[data-ropt]')!.title).toBe('식별 관계는 부모가 반드시 있습니다');
   });
-  it('[BH-model-310][BH-model-311] FK 짝 — 없음으로 바꾸면 FK 누락, 다시 맞추면 맞춤 · 다른 관계 FK는 흐림', async () => {
+  it('[BH-model-470] 식별 전환이 고리를 닫으면 — 미리보기 없이 바로 위험 토스트 · 아무것도 바꾸지 않음(목업 model.html 3043 relSetKind)', async () => {
+    const s = sampleSnapshot();
+    const seed: Snapshot = { ...s, relations: [...s.relations, { id: 'r-oc', from: 'e-ord', to: 'e-cust', kind: 'id', name: '되돌다', card: '0n', opt: 'must', onDelete: 'none', imp: null, fk: [] }] };
+    const o = await open('/model?area=a1', 'tmod', seed);
+    await openRel('e-ord', '고객 → 주문');
+    fireEvent.click($('[data-rk="id"]')!);
+    expect($('#rel-kind-pend'), '미리보기 띠 없음').toBeNull();
+    expect(lastToast()).toBe('식별 관계가 돌아옵니다(고객 → 주문 → 고객 …) — 키를 끝없이 내려보내게 되어 계획을 만들지 못했습니다. 아무것도 바꾸지 않았습니다 — 순환하는 관계 하나를 비식별로 바꾼 뒤 다시 하세요');
+    expect(items(o).relations.find((r) => r.id === 'r-co')!.kind).toBe('nonid');
+    expect($('[data-rk="nonid"]')!.getAttribute('aria-pressed')).toBe('true');
+  });
+  it('[BH-model-310][BH-model-311] FK 짝 —없음으로 바꾸면 FK 누락, 다시 맞추면 맞춤 · 다른 관계 FK는 흐림', async () => {
     const o = await open('/model?area=a1');
     await openRel('e-ord', '고객 → 주문');
     const sel = $('[data-rmap="a-cno"]') as HTMLSelectElement;
