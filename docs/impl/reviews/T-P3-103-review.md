@@ -44,3 +44,10 @@
 - TP3103-R2-02 높음 · dict-batch.service.ts:343 — FOR SHARE 대기 중 같은 항목이 반영되면 CONFLICT_STALE_REVISION으로 빠져, DICT_BATCH_CHANGED와 rows가 없다(R1-03 남음).
 - TP3103-R2-03 높음 · dict-batch-ctx.ts:41 — 보존 확인과 변경 키 조회가 서로 다른 스냅샷이다. 정리 경합 때 빈 결과가 나오고 빠짐 행도 누락된다(R1-04 남음).
 - 조정자 판정: 셋 다 이전 지적이 남은 것이라 막는 실패다 → 수정 3(Opus high, 재리뷰는 Sol high). followup 후보는 F-1052 · F-1016에 이미 있다.
+
+## 재리뷰 3 (gpt-6.2-sol · high)
+- 치명 1 · 높음 0 · outcome failed
+- 이전 지적: R2-01 · R2-02 · R2-03 고쳐짐
+- TP3103-R3-01 치명 · dict-batch-ctx.ts:170 — 내보내기 시각 기록과 행 조회 사이에 도메인이 A→B로 개명되면, 파일에는 B가 들어가지만 병합 기준값은 A가 된다. 그 뒤 B→A로 돌아가고 다른 도메인이 B를 쓰면, 설명만 고친 파일이 다른 도메인을 가리키게 병합될 수 있다(dict-batch-files.ts:283 ~ 294, 왕복 §E2).
+- followup 후보: dict-batch.test.ts:705 잠금 시험이 모든 대기를 세서 대상 신청의 대기를 보장하지 않는다(pg_blocking_pids) → F-1079
+- 조정자 판정: 같은 부류(기준본 도메인 이름) 세 번째 → 원인 점검 D-101 → 수정 4(high).
