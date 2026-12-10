@@ -24,6 +24,8 @@ export interface FakeAppr {
   sent: Array<{ url: string; method: string; body: unknown; headers: Headers }>;
   /** 승인 · 반려 직전 문서(실행 취소가 되돌릴 상태 — T-P3-004 approvalsUndo). 문서 ID → 그때 상세 · 그 상자 */
   prior: Record<string, { doc: ApprovalDetail; boxes: Box[] }>;
+  /** 처리 id(opId — 004 수정 2)별 그 처리 첫 요청 직전 문서. 반려 표시(reject-items)와 승인(approve)이 같은 opId면 승인의 실행 취소가 반려 표시 전으로 되돌린다 */
+  opPrior: Record<string, { opId: string; doc: ApprovalDetail; boxes: Box[] }>;
 }
 
 export const NOT_FOUND = { status: 404, body: { code: 'NOT_FOUND', message: '찾지 못했습니다. 찾는 대상이 없습니다. 주소를 확인하세요' } };
@@ -72,6 +74,7 @@ export function fakeAppr(me: Me | null, docs: FakeDoc[] = [], policy: Partial<Ap
     queue: {},
     sent: [],
     prior: {},
+    opPrior: {},
     responder: (url, init) => {
       const method = init.method ?? 'GET';
       const body = json(init);
@@ -156,7 +159,17 @@ export function fakeAppr(me: Me | null, docs: FakeDoc[] = [], policy: Partial<Ap
         return { status: 200, body: back };
       }
       if (headers.get('if-match') !== String(d.rev)) return STALE;
-      if (op === 'approve' || op === 'reject') f.prior[d.id] = { doc: structuredClone(d), boxes: [...x.boxes] };
+      // 처리 id(opId — 계약 ApprovalActBody · ApprovalRejectItemsBody 선택 칸 uuid). 형식이 틀리면 400
+      const opId = (body as { opId?: unknown } | undefined)?.opId;
+      if (opId !== undefined && (typeof opId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(opId)))
+        return { status: 400, body: { code: 'VALIDATION_FORMAT', message: '처리 id 형식이 틀립니다' } };
+      if (op === 'reject-items' && typeof opId === 'string' && f.opPrior[d.id]?.opId !== opId) f.opPrior[d.id] = { opId, doc: structuredClone(d), boxes: [...x.boxes] };
+      if (op === 'approve' || op === 'reject') {
+        // 같은 처리 id의 반려 표시가 앞섰으면 그 직전 상태로 되돌린다(rules apprUndoWithItems — 같은 op_id의 reject_items만 복원)
+        const same = op === 'approve' && typeof opId === 'string' && f.opPrior[d.id]?.opId === opId ? f.opPrior[d.id]! : null;
+        f.prior[d.id] = same ? { doc: same.doc, boxes: same.boxes } : { doc: structuredClone(d), boxes: [...x.boxes] };
+        delete f.opPrior[d.id];
+      }
       const why = (body as { why?: string }).why ?? '';
       const me2 = f.me!;
       const base = { at: '2026-12-07T04:00:00.000Z', who: me2.id, whoName: me2.name, why };

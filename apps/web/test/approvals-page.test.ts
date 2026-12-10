@@ -497,7 +497,10 @@ describe('처리 — 승인 · 자기 승인 · 반려 · 회수', () => {
     fireEvent.click(within($('#mo-apr')!).getByRole('button', { name: '승인' }));
     await waitFor(() => expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0016/approve').length).toBe(1));
     const ri = sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0016/reject-items')[0]!;
-    expect(ri.body).toEqual({ items: ['k2'], why: '중복 용어', step: 'da' });
+    const apOp = (sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0016/approve')[0]!.body as { opId?: string }).opId;
+    // 반려 표시 + 승인 = 한 처리 — 같은 처리 id(opId · 004 수정 2)
+    expect(apOp).toMatch(/^[0-9a-f-]{36}$/);
+    expect(ri.body).toEqual({ items: ['k2'], why: '중복 용어', step: 'da', opId: apOp });
     expect(ri.headers.get('if-match')).toBe('1');
     expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0016/approve')[0]!.headers.get('if-match')).toBe('2');
     // 다른 신청자의 문서 — 결재자 브라우저에서는 바구니로 돌려보내지 않는다(문구도 없음, G6F05 수정 1)
@@ -706,7 +709,10 @@ describe('수정 1 — 처리 대상 고정 · 항목 반려 반영 · 초안 �
     await waitFor(() => expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0030/approve').length).toBe(1));
     const ri = sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0030/reject-items');
     expect(ri.length).toBe(3);
-    expect(ri[2]!.body).toEqual({ items: ['k2'], why: '사유 둘', step: 'da' });
+    // 다시 시도는 새 처리 — 승인과 같은 새 처리 id(앞 시도의 반려 성공은 따로 끝난 반려)
+    const op2 = (sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0030/approve')[0]!.body as { opId?: string }).opId;
+    expect(ri[2]!.body).toEqual({ items: ['k2'], why: '사유 둘', step: 'da', opId: op2 });
+    expect(op2).not.toBe((ri[0]!.body as { opId?: string }).opId);
     expect(ri[2]!.headers.get('if-match')).toBe('2');
     expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0030/approve')[0]!.headers.get('if-match')).toBe('3');
   });

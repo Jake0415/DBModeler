@@ -444,7 +444,22 @@ export function canOfferUndo(kind: 'approve' | 'self' | 'reject' | 'withdraw', b
   return kind === 'reject' || after.step !== 'done';
 }
 
-export type UndoFailure = { kind: 'session' } | { kind: 'actor' } | { kind: 'toast'; text: string; type: 'info' | 'danger' };
+/**
+ * 처리 id(opId — 004 수정 2 · TP3004-R1-02) — 처리마다 새 UUID v4. 보안 문맥이 아니라 randomUUID가 없는 브라우저(http 사내망)는 getRandomValues로 같은 꼴을 만든다
+ */
+export function newOpId(): string {
+  const c = globalThis.crypto;
+  if (typeof c?.randomUUID === 'function') return c.randomUUID();
+  const b = new Uint8Array(16);
+  if (typeof c?.getRandomValues === 'function') c.getRandomValues(b);
+  else for (let i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256);
+  b[6] = (b[6]! & 0x0f) | 0x40;
+  b[8] = (b[8]! & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+export type UndoFailure ={ kind: 'session' } | { kind: 'actor' } | { kind: 'toast'; text: string; type: 'info' | 'danger' };
 /**
  * 실행 취소 실패 — 서버 문구(@neodb/domain APPR_UNDO_MSG)를 그대로 알린다. 목업: ‘이후에 다른 결재를 처리해…’ = info(832줄), ‘그사이 다른 화면에서…’ = danger(834줄).
  * 세션 · 행위자 거절은 결재 처리와 같은 길(로그인 흐름 · 셸 안내)

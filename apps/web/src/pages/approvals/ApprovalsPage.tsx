@@ -58,6 +58,7 @@ import {
   stepTag,
   transitionFailure,
   writeUrl,
+  newOpId,
   type ActKind,
   type ApprUrl,
   type Box,
@@ -70,7 +71,7 @@ import { DocPanel, dropStored, readStored, selfStepText, writeStored, type Panel
 import { ApprError, apprKeys, postUndo, useBoxList, useDoc, type BoxList } from './useAppr';
 import { addRows, type BasketRow } from '../dictionary/request/basket';
 import { basketSnapshot, updateBasketNow } from '../dictionary/request/basketStore';
-import { redoRows } from '../dictionary/request/redo';
+import { redoRows, rowText } from '../dictionary/request/redo';
 
 const COLS = 8;
 type Dlg = PanelAct & { id: string; step: string; rev: number };
@@ -275,18 +276,21 @@ export function ApprovalsPage() {
   };
   /** 반려한 항목을 신청자 바구니로(브라우저 저장 — 같은 브라우저의 신청자 바구니. 다른 기기의 신청자는 사전 화면이 반려 문서에서 다시 담는다) */
   // 처리한 사람이 신청자 본인일 때만 — 다른 신청자의 바구니 키는 읽지도 쓰지도 않는다(TPG6F05-01 · D-072: 신청자 쪽 복원은 사전 화면 몫). 돌려보낸 행 수를 돌려준다
-  const toBasket = (d: ApprovalDetail, keys: readonly string[] | null): number => {
-    if (d.req !== me.id) return 0;
+  // diff = 이 처리로 바구니에 새로 담기거나 합쳐져 바뀐 행(실행 취소가 정리할 것 — TP3006-01)
+  const toBasket = (d: ApprovalDetail, keys: readonly string[] | null): { n: number; diff: BasketDiff } => {
+    if (d.req !== me.id) return { n: 0, diff: [] };
     const rows = returnRows(d, keys);
-    if (!rows.length) return 0;
+    if (!rows.length) return { n: 0, diff: [] };
     let n = 0;
+    let diff: BasketDiff = [];
     const out = updateBasketNow(me.id, (cur) => {
       const r = addRows(cur, rows);
       n = r.added + r.merged;
+      diff = basketDiff(cur.items, r.basket.items);
       return r.basket;
     });
     // 저장 성공을 확인한 건수만 알린다 — 용량 초과로 쓰기가 실패하면(writeBasket이 삼킴) 저장된 바구니는 옛 것 그대로다(F-702 ①)
-    return basketSaved(basketSnapshot(me.id), out) ? n : 0;
+    return basketSaved(basketSnapshot(me.id), out) ? { n, diff } : { n: 0, diff: [] };
   };
   /**
    * 처리 [실행 취소](BH-approvals-131 · 132 — 목업 830 ~ 836줄). 판정(이후 다른 결재 · 그사이 바뀜 · 시간 · 반영됨 · 결정한 사람)은 서버가 한다 — 실패면 서버 문구 그대로.
@@ -296,7 +300,8 @@ export function ApprovalsPage() {
   /** 반려 표시 확인 조회 순번(보낸 · 캐시에 반영된) — F-708 REF-01 */
   const verifySeq = useRef(0);
   const verifyApplied = useRef(0);
-  const undoDecision = async (id: string, rev: number) => {
+  // returned = 그 결정으로 신청자(= 나) 바구니에 들어온 행 — 되돌리면 그대로인 행만 빼거나 합치기 전으로(그 뒤 고친 행은 남김, TP3006-01 · 목업 830 ~ 836 결정 전 상태)
+  const undoDecision = async (id: string, rev: number, returned: BasketDiff = []) => {
     if (undoing.current) return;
     undoing.current = true;
     try {
@@ -308,6 +313,7 @@ export function ApprovalsPage() {
         if (f.kind === 'actor') return;
         return toast(f.text, f.type);
       }
+      if (returned.length) updateBasketNow(me.id, (cur) => ({ ...cur, items: undoReturned(cur.items, returned) }));
       qc.setQueryData(apprKeys.doc(me.id, id), r.data);
       autoPick.current = null;
       setRef.current({ sel: id });
@@ -345,6 +351,14 @@ export function ApprovalsPage() {
     let rev = target.rev;
     let back = 0;
     let returned = 0;
+    let retDiff: BasketDiff = [];
+    const keep = (x: { n: number; diff: BasketDiff }) => {
+      returned += x.n;
+      retDiff = joinDiff(retDiff, x.diff);
+    };
+    // 처리 id(opId — 004 수정 2 · TP3004-R1-02): 반려 표시와 승인을 한 번의 처리로 할 때 두 요청에 같은 새 UUID. 실행 취소가 이 처리의 반려 표시만 되돌린다
+    const opId = (kind === 'approve' || kind === 'self') && Object.keys(nm).length ? newOpId() : undefined;
+    const withOp = opId ? { opId } : {};
     try {
       // 다른 탭에서 로그인 사용자가 바뀌었으면(같은 세션 쿠키) 처리하지 않는다(BH-approvals-112 · 목업 staleRoleToast)
       const who = await api.call('authGetMe', {});
@@ -371,7 +385,7 @@ export function ApprovalsPage() {
       }
       if ((kind === 'approve' || kind === 'self') && Object.keys(nm).length) {
         for (const g of groupMarks(nm)) {
-          const r = await api.call('approvalsRejectItems', { path: { id: target.id }, body: { items: g.items, why: g.why, step: target.step as 'da' }, headers: { 'If-Match': String(rev) } });
+          const r = await api.call('approvalsRejectItems', { path: { id: target.id }, body: { items: g.items, why: g.why, step: target.step as 'da', ...withOp }, headers: { 'If-Match': String(rev) } });
           if (!r.ok) {
             setDlg(null);
             return void (await onActFail(r, 'rejectItems', d, false, back > 0));
@@ -380,7 +394,7 @@ export function ApprovalsPage() {
           qc.setQueryData(apprKeys.doc(me.id, target.id), r.data);
           rev = r.data.rev;
           back += g.items.length;
-          returned += toBasket(d, g.items);
+          keep(toBasket(d, g.items));
         }
       }
       const step = isLive(d.step) ? d.step : undefined;
@@ -390,11 +404,11 @@ export function ApprovalsPage() {
           ? await api.call('approvalsReject', { path: { id: d.id }, body: { why, ...(step ? { step } : {}) }, headers: H })
           : kind === 'withdraw'
             ? await api.call('approvalsWithdraw', { path: { id: d.id }, body: { why }, headers: H })
-            : await api.call('approvalsApprove', { path: { id: d.id }, body: { ...(why ? { why } : {}), ...(step ? { step } : {}) }, headers: H });
+            : await api.call('approvalsApprove', { path: { id: d.id }, body: { ...(why ? { why } : {}), ...(step ? { step } : {}), ...withOp }, headers: H });
       setDlg(null);
       if (!r.ok) return void (await onActFail(r, kind === 'self' ? 'approve' : kind, d, kind === 'self', back > 0));
       dropStored(d, me.id);
-      if (kind === 'reject') returned += toBasket(d, null);
+      if (kind === 'reject') keep(toBasket(d, null));
       setMk({ id: r.data.id, step: r.data.step, m: {}, keep: {} });
       qc.setQueryData(apprKeys.doc(me.id, d.id), r.data);
       await qc.invalidateQueries({ queryKey: ['approvals', 'list'] });
@@ -409,7 +423,7 @@ export function ApprovalsPage() {
         set({ sel: next ? next.id : null });
         focusAfter.current = next ? next.id : '';
         // 목업 953줄 — 멈춤(danger) 알림이면 대기함 꼬리를 붙여도 danger. [실행 취소]가 맨 앞(D-097: 최종 승인 반영은 빼고)
-        const undo = canOfferUndo(kind, st.box, r.data) ? [{ label: '실행 취소', fn: () => void undoDecision(r.data.id, r.data.rev) }] : [];
+        const undo = canOfferUndo(kind, st.box, r.data) ? [{ label: '실행 취소', fn: () => void undoDecision(r.data.id, r.data.rev, retDiff) }] : [];
         toast(`${result.text.replace(/[.。]$/, '')} · ${tail}`, result.type === 'danger' ? 'danger' : 'info', [...undo, ...acts]);
       } else {
         focusAfter.current = d.id;
@@ -829,6 +843,38 @@ const ALL_REJ = '모든 항목이 반려돼 승인할 수 없습니다. 문서 �
 export function returnRows(d: Pick<ApprovalDetail, 'id' | 'type' | 'items'>, keys: readonly string[] | null): BasketRow[] {
   if (d.type !== 'dict') return [];
   return redoRows(keys ? d.items.filter((it) => keys.includes(it.key)) : d.items, '', d.id);
+}
+
+/** 한 처리로 바구니가 바뀐 행 — before null = 새로 담김, 아니면 합쳐지기 전 행(TP3006-01) */
+export type BasketDiff = Array<{ key: string; before: BasketRow | null; after: BasketRow }>;
+/** 바구니 쓰기 전 · 뒤 행 → 새로 담기거나 내용이 바뀐 행 */
+export function basketDiff(before: readonly BasketRow[], after: readonly BasketRow[]): BasketDiff {
+  const out: BasketDiff = [];
+  for (const row of after) {
+    const prev = before.find((x) => x.key === row.key) ?? null;
+    if (!prev || rowText(prev) !== rowText(row)) out.push({ key: row.key, before: prev, after: row });
+  }
+  return out;
+}
+/** 같은 처리의 바구니 쓰기 두 번 합치기 — 같은 행이면 처음 before와 나중 after */
+export function joinDiff(a: BasketDiff, b: BasketDiff): BasketDiff {
+  const out = [...a];
+  for (const x of b) {
+    const i = out.findIndex((y) => y.key === x.key);
+    if (i < 0) out.push(x);
+    else out[i] = { key: x.key, before: out[i]!.before, after: x.after };
+  }
+  return out;
+}
+/** 실행 취소 — 그 처리가 담은 그대로인 행은 빼고, 합쳐진 행은 합치기 전으로. 그 뒤 사용자가 고친 행 · 다른 행은 그대로 */
+export function undoReturned(cur: readonly BasketRow[], diff: BasketDiff): BasketRow[] {
+  const out: BasketRow[] = [];
+  for (const row of cur) {
+    const rec = diff.find((x) => x.key === row.key);
+    if (!rec || rowText(row) !== rowText(rec.after)) out.push(row);
+    else if (rec.before) out.push(rec.before);
+  }
+  return out;
 }
 
 /** 결과 알림의 단추(목업 922 · 947줄) — 누르면 그 주소로 */
