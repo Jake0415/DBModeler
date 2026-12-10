@@ -156,7 +156,7 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 
 - **흐름**: 업무 트랜잭션이 outbox에 쓴다(`writeOutbox`) → worker가 받는 사람 · 열람 · 설정으로 거른 행을 넣는다(rules `apprNotices` 등 → `finishNotices` → db `writeNotifications`) → 커밋 때 `pg_notify neodb_notify` → api 프로세스가 행을 다시 읽어 그 사람의 SSE 연결로. 같은 outbox 행이 두 번 전달돼도 (받는 사람 · 업무 키) 고유 색인이 한 번으로 만든다.
 - **토픽 · 업무 키**(domain `notifyOutbox`): `appr.notify`(`appr:<문서>:<rev>:notify` — 기존 그대로) · `model.work`(`work:<영역>:<버전>:<작성 상태 rev>`) · `model.restore_all`(`restore-all:<변경 묶음>`) · `job.done`(`job:<종류>:<id>:<실행 번호>`).
-- **SSE 세션**: 닫힘 코드가 없으므로 `bye` 이벤트(`{ code, reconnect }`)로 이유를 알리고 닫는다. 회수 신호(`iam_sess_rev`) · 60초마다 · 보내기 직전에 세션을 다시 본다. 하트비트는 유휴 시간을 늘리지 않는다. 자세한 것은 조각의 `x-sse`.
+- **SSE 세션**: 닫힘 코드가 없으므로 `bye` 이벤트(`{ code, reconnect }`)로 이유를 알리고 닫는다. 회수 신호(`iam_sess_rev`) · 60초마다 · 보내기 직전에 세션을 다시 본다. 하트비트는 유휴 시간을 늘리지 않는다. 화면은 **`ready`를 받을 때마다**(처음 · 다시 붙음 · 서버 LISTEN 복구) 알림 · 결재함 · 작성 상태 · 모델 잠금을 다시 읽는다(domain `SSE_REFETCH`) — `changed`는 다시 보내지 않는다. 자세한 것은 조각의 `x-sse`.
 
 ## 5. 생성기 선택 — `@hey-api/openapi-ts` **0.99.0**(정확한 판, 루트 devDependencies)
 

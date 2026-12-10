@@ -67,9 +67,9 @@ describe('결재선 알림', () => {
 });
 
 describe('작업 완료 참조 · 전체 되돌리기 · 일괄 처리', () => {
-  const area = { areaId: 'e_hr', areaName: '인사관리', systemCode: 'ERP', owner: 'tmodin', ver: 2, byName: '시험 모델러(외주)' };
+  const area = { areaId: 'e_hr', areaName: '인사관리', live: { systemCode: 'ERP' }, owner: 'tmodin', ver: 2, byName: '시험 모델러(외주)' };
   it('[BH-model-531] 이 영역 DA 결재 후보 + 영역 담당 — 본인 · 담당 밖 DA · 중지된 담당은 제외', () => {
-    expect(workDoneNotices(ctx, { ...area, by: 'tmod' })).toMatchObject([{ to: ['tda', 'tmodin', 'tmulti'], kind: 'cc', title: '인사관리 v2 작업 완료 — 확정 신청 전', target: { t: 'area', areaId: 'e_hr', systemCode: 'ERP' } }]);
+    expect(workDoneNotices(ctx, { ...area, by: 'tmod' })).toMatchObject([{ to: ['tda', 'tmodin', 'tmulti'], kind: 'cc', title: '인사관리 v2 작업 완료 — 확정 신청 전', target: { t: 'area', areaId: 'e_hr', live: { systemCode: 'ERP' } } }]);
     expect(workDoneNotices(ctx, { ...area, owner: 'tstop', by: 'tmod' })[0]!.to).toEqual(['tda', 'tmulti']);
     expect(workDoneNotices(ctx, { ...area, owner: 'tmod', by: 'tmod' })[0]!.to).not.toContain('tmod');
   });
@@ -79,11 +79,14 @@ describe('작업 완료 참조 · 전체 되돌리기 · 일괄 처리', () => {
     expect(workDoneNotices(ctxOf([...base, out]), { ...area, owner: 'tout', by: 'tmod' })[0]!.to).not.toContain('tout');
   });
 
-  it('[BH-model-522] 그 영역을 편집할 수 있는 다른 모델러에게만 — 업무 담당자(모델러 아님) · 중지 · 기한 만료 · 본인 제외', () => {
-    expect(restoreAllNotices(ctx, { ...area, by: 'tmod', label: '어제', applied: 7 })).toMatchObject([{ to: ['tmodin', 'tmulti'], kind: 'rev', title: '인사관리 v2 — 작업본 전체 되돌리기' }]);
+  it('[BH-model-522] 접속 중인 공동 편집자 가운데 편집 권한이 있는 사람에게만 — 접속하지 않은 모델러 · 조회만 하는 접속자 · 중지 · 기한 만료 · 본인 제외(TP3701-02)', () => {
+    const all = base.map((x) => x.id);
+    expect(restoreAllNotices(ctx, { ...area, editors: ['tmodin', 'tmodin', 'tmod', 'tview', 'tda', 'tstop', 'texp', 'nobody'], by: 'tmod', label: '어제', applied: 7 })).toMatchObject([{ to: ['tmodin'] }]);
+    expect(restoreAllNotices(ctx, { ...area, editors: [], by: 'tmod', label: '어제', applied: 7 })).toEqual([]);
+    expect(restoreAllNotices(ctx, { ...area, editors: all, by: 'tmod', label: '어제', applied: 7 })).toMatchObject([{ to: ['tbiz', 'tmodin', 'tmulti'], kind: 'rev', title: '인사관리 v2 — 작업본 전체 되돌리기' }]);
     const rq: Actor = { ...u('tmodin'), id: 'trq', systems: ['RQMS'] };
-    expect(restoreAllNotices(ctxOf([...base, rq]), { ...area, by: 'tmod', label: '어제', applied: 7 })[0]!.to).not.toContain('trq');
-    expect(restoreAllNotices(ctxOf([u('tmod')]), { ...area, by: 'tmod', label: '어제', applied: 7 })).toEqual([]);
+    expect(restoreAllNotices(ctxOf([...base, rq]), { ...area, editors: [...all, 'trq'], by: 'tmod', label: '어제', applied: 7 })[0]!.to).not.toContain('trq');
+    expect(restoreAllNotices(ctxOf([u('tmod')]), { ...area, editors: all, by: 'tmod', label: '어제', applied: 7 })).toEqual([]);
   });
 
   it('[MD-27] 일괄 처리 완료는 올린 사람에게만 — 중지된 계정이면 없음', () => {
@@ -98,12 +101,25 @@ describe('열람 판정 · 설정', () => {
     const d = model();
     const doc = { t: 'doc' as const, doc: d };
     for (const [id, ok] of [['tmod', true], ['tda', true], ['tbiz', true], ['tda2', false], ['tview', false], ['taud', false], ['tmodin', false]] as const) expect(canSeeNotifyTarget(ctx, u(id), doc), id).toBe(ok);
-    const area = { t: 'area' as const, areaId: 'e_hr', systemCode: 'RQMS' };
+    const area = { t: 'area' as const, areaId: 'e_hr', live: { systemCode: 'RQMS' } };
     expect(canSeeNotifyTarget(ctx, u('tmodin'), area)).toBe(true); // 내부 — 기관 전체
     expect(canSeeNotifyTarget(ctx, u('tmod'), area)).toBe(false); // 외주 — 담당 시스템만
     for (const t of [{ t: 'own' as const }, { t: 'org' as const }, doc, area]) for (const x of ['tstop', 'texp']) expect(canSeeNotifyTarget(ctx, u(x), t), `${x} ${t.t}`).toBe(false);
     expect(canSeeNotifyTarget(ctx, undefined, { t: 'org' })).toBe(false);
     expect(canSeeNotifyTarget(ctx, u('tmod'), { t: 'doc', doc: null })).toBe(false); // 문서를 찾지 못함
+  });
+
+  it('[ARCH-13.2] 지워진 영역 — 받는 사람도 보는 사람도 없다, 시스템을 옮긴 영역은 지금 시스템으로 판정한다(TP3701-01)', () => {
+    const gone = { t: 'area' as const, areaId: 'e_hr', live: null };
+    for (const x of base) expect(canSeeNotifyTarget(ctx, x, gone), x.id).toBe(false);
+    const a = { areaId: 'e_hr', areaName: '인사관리', live: null, ver: 2, by: 'tmod', byName: 'x' };
+    expect(workDoneNotices(ctx, { ...a, owner: 'tmodin' })).toEqual([]);
+    expect(restoreAllNotices(ctx, { ...a, editors: ['tmodin', 'tmulti'], label: '어제', applied: 1 })).toEqual([]);
+    expect(finishNotices(ctx, [{ to: ['tmodin', 'tda'], kind: 'cc', title: 't', body: '', href: '/x', target: gone }], 'k', new Map())).toEqual([]);
+    // ERP → RQMS로 옮긴 영역: ERP 담당 외주는 더 볼 수 없고, RQMS 담당 DA가 받는다
+    const moved = { ...a, live: { systemCode: 'RQMS' } };
+    expect(canSeeNotifyTarget(ctx, u('tmod'), { t: 'area', areaId: 'e_hr', live: moved.live })).toBe(false);
+    expect(workDoneNotices(ctx, { ...moved, owner: 'tmod', by: 'tmodin' })[0]!.to).toEqual(['tda2']);
   });
 
   it('[ARCH-13.2] 마무리 — 볼 수 없는 사람 · 앱 알림을 끈 사람을 빼고 사람마다 한 줄, 중복 막기 키를 붙인다', () => {
@@ -112,6 +128,6 @@ describe('열람 판정 · 설정', () => {
     expect(rows).toEqual([{ userId: 'tda', kind: 'cc', eventKey: 'k:1#cc', title: 't', body: 'b', href: '/x', targetKind: 'doc', docId: 'REQ-1', areaId: null, systemCode: 'ERP' }]);
     const must = finishNotices(ctx, [{ ...n, kind: 'appr' as const }], 'k:1', new Map([['tmulti', { appOff: ['appr' as never], mailOff: [] }]]));
     expect(must.map((r) => r.userId)).toEqual(['tda', 'tmulti']);
-    expect(finishNotices(ctx, [{ ...n, to: ['tmod'], target: { t: 'area', areaId: 'e_hr', systemCode: 'ERP' } }], 'k', new Map())[0]).toMatchObject({ targetKind: 'area', docId: null, areaId: 'e_hr', systemCode: 'ERP' });
+    expect(finishNotices(ctx, [{ ...n, to: ['tmod'], target: { t: 'area', areaId: 'e_hr', live: { systemCode: 'ERP' } } }], 'k', new Map())[0]).toMatchObject({ targetKind: 'area', docId: null, areaId: 'e_hr', systemCode: 'ERP' });
   });
 });

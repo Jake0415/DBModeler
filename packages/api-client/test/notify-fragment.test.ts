@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormatsMod from 'ajv-formats';
-import { NOTIFY_APP_OFF_KINDS, NOTIFY_CHIPS, NOTIFY_KINDS, NOTIFY_LIMITS, NOTIFY_MAIL_OFF_KINDS, SSE_BYE, SSE_EVENTS, SSE_LIMITS, checkNotifyPrefsBody, checkNotifyReadBody } from '@neodb/domain';
+import { NOTIFY_APP_OFF_KINDS, NOTIFY_CHIPS, NOTIFY_KINDS, NOTIFY_LIMITS, NOTIFY_MAIL_OFF_KINDS, SSE_BYE, SSE_EVENTS, SSE_LIMITS, SSE_REFETCH, checkNotifyPrefsBody, checkNotifyReadBody } from '@neodb/domain';
 import { PERMS, apprStats } from '@neodb/rules';
 import { main as checkMain } from '../src/cli/check.js';
 import { OPEN_OPERATIONS_FILE, PACKAGE_ROOT } from '../src/cli/shared.js';
@@ -81,7 +81,7 @@ describe('계약 조각 notify', () => {
   });
 
   it('[MD-37] 집계 응답 스키마 = rules apprStats 결과 모양', () => {
-    const s = apprStats([{ id: 'REQ-1', title: 't', type: 'dict', step: 'da', req: 'a', reqName: '가', line: ['da', 'final'], createdAt: '2026-12-01T00:00:00Z', doneAt: null, hist: [], items: [{ status: 'rejected', why: '중복' }] }], { period: 'all', type: '', now: new Date('2026-12-11T00:00:00Z'), slaDays: 3 });
+    const s = apprStats([{ id: 'REQ-1', title: 't', type: 'dict', step: 'da', req: 'a', reqName: '가', line: ['da', 'final'], createdAt: '2026-12-01T00:00:00Z', doneAt: null, hist: [], n: 1, items: [{ status: 'rejected', why: '중복' }] }], { period: 'all', type: '', now: new Date('2026-12-11T00:00:00Z'), slaDays: 3 });
     expect(errs('ApprovalStats', s)).toEqual([]);
   });
 
@@ -96,6 +96,9 @@ describe('계약 조각 notify', () => {
     expect(Object.entries(x.events).filter(([, e]) => e.id).map(([k]) => k)).toEqual(['notification']);
     expect(x.bye).toEqual(SSE_BYE);
     expect(x.limits).toEqual(SSE_LIMITS);
+    // [TP3701-05] changed는 다시 보내지 않으므로 ready를 받을 때마다(다시 붙음 · LISTEN 복구) 알림과 changed 대상을 모두 다시 읽는다
+    expect((x as unknown as { refetchOnReady: unknown }).refetchOnReady).toEqual(SSE_REFETCH);
+    for (const w of ['ready를 받을 때마다', 'changed는 다시 보내지 않', '결재함', '작성 상태', '모델 잠금', 'LISTEN']) expect(o.description.split('**재연결**')[1]!.split('**하트비트**')[0], w).toContain(w);
     for (const w of ['Last-Event-ID', 'bye', '하트비트', '여러 탭', 'iam_sess_rev', 'X-Accel-Buffering']) expect(o.description, w).toContain(w);
   });
 

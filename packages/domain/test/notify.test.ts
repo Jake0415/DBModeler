@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_NOTIFY_PREFS, NOTIFY_CHIPS, NOTIFY_KINDS, NOTIFY_LIMITS, NOTIFY_PREF_SPECS, NOTIFY_TOPICS, OUTBOX_TOPICS, SSE_BYE, SSE_EVENTS,
-  apprResultText, apprTurnText, checkNotifyPrefsBody, checkNotifyReadBody, decodeNotifySignal, encodeNotifySignal, isNotifyHref, jobDoneText, notifyChipKinds,
+  DEFAULT_NOTIFY_PREFS, NOTIFY_CHIPS, NOTIFY_KINDS, NOTIFY_LIMITS, NOTIFY_PREF_SPECS, NOTIFY_TOPICS, OUTBOX_TOPICS, SSE_BYE, SSE_CHANGED, SSE_EVENTS,
+  apprResultText, SSE_REFETCH, apprTurnText, checkNotifyPrefsBody, checkNotifyReadBody, decodeNotifySignal, encodeNotifySignal, isNotifyHref, jobDoneText, notifyChipKinds,
   notifyEventKey, notifyOutbox, parseNotifyPayload, restoreAllText, wantsAppNotify, workDoneText,
 } from '../src/index.js';
 
@@ -120,7 +120,7 @@ describe('outbox 토픽 · 본문 · 중복 막기 키', () => {
     const w = { areaId: AREA, ver: 2, rev: 3, st: 'done', by: 'tmod', cause: 'set' } as const;
     expect(notifyOutbox('model.work', w)).toEqual({ bizKey: `work:${AREA}:2:3`, topic: 'model.work', payload: w });
     expect(notifyOutbox('model.work', { ...w, rev: 4 }).bizKey).not.toBe(notifyOutbox('model.work', w).bizKey);
-    expect(notifyOutbox('model.restore_all', { areaId: AREA, ver: 2, changeBatchId: CB, by: 'tmod', label: '어제', applied: 1 }).bizKey).toBe(`restore-all:${CB}`);
+    expect(notifyOutbox('model.restore_all', { areaId: AREA, ver: 2, changeBatchId: CB, by: 'tmod', label: '어제', applied: 1, editors: [] }).bizKey).toBe(`restore-all:${CB}`);
     const j = { job: 'export', id: CB, by: 'tmod', ok: true, name: 'a.pdf', run: 1 } as const;
     expect(notifyOutbox('job.done', j).bizKey).toBe(`job:export:${CB}:1`);
     expect(notifyEventKey(`work:${AREA}:2:3`, 'cc')).toBe(`work:${AREA}:2:3#cc`);
@@ -130,9 +130,10 @@ describe('outbox 토픽 · 본문 · 중복 막기 키', () => {
     const w = { areaId: AREA, ver: 2, rev: 3, st: 'done', by: 'tmod', cause: 'set', bad: 1, block: 0 };
     expect(parseNotifyPayload('model.work', w)).toEqual(w);
     for (const x of [{ st: 'todo' }, { ver: 0 }, { areaId: 'x' }, { by: '' }, { cause: 'x' }, { rev: 1.5 }, { bad: -1 }]) expect(parseNotifyPayload('model.work', { ...w, ...x }), JSON.stringify(x)).toBeNull();
-    const r = { areaId: AREA, ver: 2, changeBatchId: CB, by: 'tmod', label: '어제', applied: 7 };
+    const r = { areaId: AREA, ver: 2, changeBatchId: CB, by: 'tmod', label: '어제', applied: 7, editors: ['tmodin'] };
+    expect(parseNotifyPayload('model.restore_all', { ...r, editors: [] })).not.toBeNull(); // 접속한 다른 사람이 없음
     expect(parseNotifyPayload('model.restore_all', r)).toEqual(r);
-    for (const x of [{ changeBatchId: '' }, { applied: 0 }, { label: 3 }]) expect(parseNotifyPayload('model.restore_all', { ...r, ...x })).toBeNull();
+    for (const x of [{ changeBatchId: '' }, { applied: 0 }, { label: 3 }, { editors: undefined }, { editors: 'tmod' }, { editors: [''] }, { editors: [1] }]) expect(parseNotifyPayload('model.restore_all', { ...r, ...x })).toBeNull();
     const j = { job: 'dict_batch', id: CB, by: 'tmod', ok: true, name: 'a.xlsx', run: 1, counts: { new: 1 } };
     expect(parseNotifyPayload('job.done', j)).toEqual(j);
     for (const x of [{ job: 'x' }, { ok: 'y' }, { run: 0 }, { counts: { new: 'x' } }, { counts: [] }, { error: 1 }]) expect(parseNotifyPayload('job.done', { ...j, ...x })).toBeNull();
@@ -149,6 +150,11 @@ describe('SSE 상수', () => {
   it('[ARCH-13.6] 이벤트 이름 · 끊는 이유 — 세션이 끝난 이유는 다시 붙지 않고, 서버 종료만 다시 붙는다', () => {
     expect(SSE_EVENTS).toEqual(['ready', 'notification', 'read', 'changed', 'bye']);
     expect(SSE_BYE).toEqual({ SESSION_REVOKED: { reconnect: false }, SESSION_EXPIRED: { reconnect: false }, AUTH_REQUIRED: { reconnect: false }, TOO_MANY: { reconnect: false }, SHUTDOWN: { reconnect: true } });
+  });
+
+  it('[ARCH-13.6] 다시 붙으면 다시 읽을 것 — 알림 목록과 changed 대상 모두(TP3701-05)', () => {
+    expect(SSE_REFETCH).toEqual(['notifications', 'approvals', 'work', 'model']);
+    for (const w of SSE_CHANGED) expect(SSE_REFETCH).toContain(w);
   });
 
   it('프로세스 사이 신호(LISTEN/NOTIFY) — 받는 사람과 알림 id만, 틀린 글자는 null', () => {

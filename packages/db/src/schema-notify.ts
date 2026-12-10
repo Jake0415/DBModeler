@@ -38,7 +38,7 @@ export const notifications = notify.table(
     body: text('body').notNull().default(''),
     /** 앱 안 경로 */
     href: text('href').notNull(),
-    /** 열람 판정 근거 — doc이면 doc_id, area면 area_id · system_code(doc은 신청 당시 시스템) */
+    /** 열람 판정 근거 — doc이면 doc_id, area면 area_id. system_code는 보낼 때의 기록 — 판정은 지금 영역의 시스템으로 한다(rules NotifyLiveArea) */
     targetKind: text('target_kind', { enum: NOTIFY_TARGET_KINDS_DB }).notNull(),
     docId: text('doc_id'),
     areaId: text('area_id'),
