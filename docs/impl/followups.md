@@ -857,3 +857,7 @@
 | F-849 | 낮음 | [속도] T-P3-019 리뷰 [TP3019-10] docs/ux/03-erd-editor.md:54 미니맵 자동 접힘 본문 760px ↔ 변경 기록 · BH-model-237 900px — 본문 900px로 · BH-model-237 재배정 검토(D-091 E2E 제외 행) | T-P3-019 리뷰 | P3(UX 정정 묶음 2) |
 | F-850 | 낮음 | [속도] T-P3-019 수정 1 작업자 — 목업: 테이블명은 있으나 용어 연결 안 된 엔터티는 stdJudge에 엔터티 행이 없어 표준 맞추기 목록에 안 나옴 | T-P3-019 | P3(UX 정정 묶음 2 · FE 018 전) |
 | F-851 | 낮음 | [속도] T-P3-023 작업자 — 결재 모델 문서 ‘표준 예외 (사유 기록)’ 행(목업 approvals.html 467 끝)은 계약 칸이 없어 화면에 없음 | T-P3-023 | P3(T-P3-004 계약 · 006 FE) |
+| F-852 | 중간 | [속도] T-P3-020 리뷰 [TP3020-03] scripts/vitest-run-limits.mjs:19 — VITEST_MAX_WORKERS=0 · abc면 meta엔 폴백 값, vitest는 parseInt로 0 · NaN 덮음. 시작 전 잘못된 값 거부 | T-P3-020 리뷰 | P6(도구) |
+| F-853 | 중간 | [속도] T-P3-020 리뷰 [TP3020-04] scripts/allure-vitest-dom-safe.mjs:67 — 사용자 toJSON이 node.toJSON()을 먼저 직접 부르면 판정이 캐시돼 뒤 DOM 노드 축약을 건너뜀 | T-P3-020 리뷰 | P6(도구) |
+| F-854 | 중간 | [속도] T-P3-020 리뷰 [TP3020-05] apps/collab/test/integration/collab.durability.test.ts:16 — 20초 제한이 DB 조회 반환 뒤에만 검사, 조회가 멈추면 300초 쿼리 제한이 시험 제한 120초보다 김 | T-P3-020 리뷰 | P6(도구) |
+| F-855 | 중간 | [속도] T-P3-020 리뷰 [TP3020-06] apps/web/test/dict-grid-fix2.test.ts:228 — 501행 500/501 경합 원인 미확인(진단 메시지만). 마지막 검사 응답을 제어해 담기 시점 · 누락 검증 — F-761 · F-830 이어서 | T-P3-020 리뷰 | P3 G6 전(재발 시) |

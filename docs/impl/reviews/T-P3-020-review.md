@@ -1,0 +1,26 @@
+치명 0 · 높음 2 · 중간 5 · 낮음 0
+
+**TP3020-01 · 높음 · `scripts/trace-test.mjs:78`**  
+문제 — `VITEST_INCLUDE_SLOW=1` 없이 관문을 실행하면 설치 묶음 시험이 빠지고, 결과와 `meta.json`에도 누락이 표시되지 않아 통과할 수 있습니다.  
+근거 · 제안 — `03-test-plan.md:111`은 G6·G7에서 이 시험을 요구합니다. 관문에서 포함을 강제하고 실제 실행 여부를 기록·판정하세요.
+
+**TP3020-02 · 높음 · `infra/compose.prod.yml:46`**  
+문제 — 운영 Compose에 `erd-collab` 서비스가 없어 nginx의 `/collab` 업스트림이 resolve되지 않고 503으로 응답합니다.  
+근거 · 제안 — T-P3-020 §8(F-392)에 따라 `erd-collab` 서비스에 `COLLAB_*`, `DATABASE_URL`, `SESSION_IDLE_MIN`, `/healthz`를 연결하세요.
+
+**TP3020-03 · 중간 · `scripts/vitest-run-limits.mjs:19`**  
+문제 — `VITEST_MAX_WORKERS=0` 또는 `abc`이면 메타에는 폴백 값이 기록되지만, Vitest는 비어 있지 않은 입력을 그대로 `parseInt`해 설정을 `0` 또는 `NaN`으로 덮습니다.  
+근거 · 제안 — F-794. 러너 시작 전에 잘못된 값을 거부하거나 제거하고, 실제 Vitest 설정 해석 경로를 검증하세요.
+
+**TP3020-04 · 중간 · `scripts/allure-vitest-dom-safe.mjs:67`**  
+문제 — Allure 직렬화 중 사용자 정의 `toJSON`이 `node.toJSON()`을 먼저 직접 부르면 일반 호출 판정이 캐시되어, 뒤의 DOM 노드까지 축약을 건너뜁니다.  
+근거 · 제안 — F-800. 직렬화 진입점에서 호출자를 판별하고 직접 `toJSON` 호출이 뒤 노드의 판정에 영향을 주지 않는 사례를 추가하세요.
+
+**TP3020-05 · 중간 · `apps/collab/test/integration/collab.durability.test.ts:16`**  
+문제 — 20초 제한은 DB 조회가 반환된 뒤에만 검사합니다. 조회가 멈추면 기본 쿼리 제한 300초가 시험 제한 120초보다 길어 후속 시험이나 풀 종료와 겹칠 수 있습니다.  
+근거 · 제안 — F-603. 개별 조회에도 남은 대기 시간 이내의 기한을 적용하세요.
+
+**TP3020-06 · 중간 · `apps/web/test/dict-grid-fix2.test.ts:228`** — F-761·F-830의 501행 시험은 실패 메시지만 보강해 경합 원인이 여전히 미확인입니다. 마지막 검사 응답을 제어해 담기 시점과 누락 여부를 검증하세요.  
+**TP3020-07 · 중간 · `e2e/fixtures/scenario-db.ts:217`** — T-P3-020 §6(F-813)이 요구한 종료 훅 540초의 실측 근거가 없습니다. T-P3-025 담당과 조율해 초기화 대기·복원·지문 확인 시간을 기록하세요.
+
+outcome `failed` · `30905aae` 정적 리뷰. 시험 실행 없이 판정했습니다.
