@@ -132,25 +132,35 @@ export function byOrder<T extends { id: string }>(order: (x: T) => number | null
   };
 }
 /**
- * 문서 메타 표시(TP3012-R1-03) — 순서 칸 없는 옛 스냅샷(배열이 id 순이 아님)에서 fromSnapshot이 매긴 엔터티 seq · 보기 ord.
- * 표시가 있으면 liveItems가 그 칸을 스냅샷에 내지 않는다(순서는 배열로 — 다시 복원하면 같은 값이 매겨진다). 옛 확정본 해시가 왕복에서 그대로.
+ * 자동 순번 칸(TP3012-R2-01) — 순서 칸 없는 옛 스냅샷(배열이 id 순이 아님)을 fromSnapshot이 복원할 때 그 배열 순서를 지키려고
+ * **그 항목에만** 매기는 순번(엔터티 autoSeq · 보기 autoOrd). 명시 칸(seq · ord)과 따로 둔다.
+ * - 정렬은 명시 칸 → 없으면 자동 칸(entityOrder · viewOrder). 새 순번(nextEntitySeq · createView)도 자동 칸 다음 번호.
+ * - 스냅샷: 살아 있는 항목에 명시 칸이 하나도 없으면 자동 칸은 내지 않는다(배열 순서로 전달 — 옛 확정본 해시가 왕복에서 그대로).
+ *   명시 칸이 하나라도 있으면(복원 뒤 새로 만들거나 옮긴 항목) 자동 칸도 그 값으로 낸다 — 다시 복원해도 순서가 그대로.
+ * - 문서 메타에 표시를 두지 않는다(수정 2의 seqAuto · ordAuto 메타 표시는 없앴다 — 문서 전체에 걸려 새 항목 순번까지 빠졌다).
+ *   항목 칸이라 공동 편집 동기화 · 저장 뒤 다시 불러오기에서도 모든 클라이언트가 같은 스냅샷을 낸다.
  */
-export const SEQ_AUTO = 'seqAuto';
-export const ORD_AUTO = 'ordAuto';
+export const AUTO_SEQ = 'autoSeq';
+export const AUTO_ORD = 'autoOrd';
 const orderOf = (m: YMap, key: string): number | null => { const v = m.get(key); return isOrderNum(v) ? v : null; };
+/** 엔터티 정렬 순번 — 생성 순번(seq), 없으면 자동 순번(autoSeq), 둘 다 없으면 null(앞에 id 순) */
+export const entityOrder = (e: YMap): number | null => orderOf(e, 'seq') ?? orderOf(e, AUTO_SEQ);
+/** 보기 정렬 순번 — 순서(ord), 없으면 자동 순번(autoOrd), 둘 다 없으면 null(앞에 id 순) */
+export const viewOrder = (v: YMap): number | null => orderOf(v, 'ord') ?? orderOf(v, AUTO_ORD);
 
 /** 엔터티 정렬(F-821 — 화면 docView가 liveItems와 같은 순서를 내도록 내보낸다). 문서에서 각 엔터티의 생성 순번(seq)을 찾는다 */
 export function sortEntities<T extends { id: string }>(doc: Y.Doc, list: T[]): T[] {
   const ents = entitiesMap(doc);
-  const seq = new Map(list.map((x) => { const e = ents.get(x.id); return [x.id, e instanceof Y.Map ? orderOf(e, 'seq') : null] as const; }));
+  const seq = new Map(list.map((x) => { const e = ents.get(x.id); return [x.id, e instanceof Y.Map ? entityOrder(e) : null] as const; }));
   return list.sort(byOrder((x) => seq.get(x.id) ?? null));
 }
 
 /** 지운 항목을 뺀 살아 있는 항목 — 엔터티는 생성 순번(seq — 없으면 앞에 id 순) · 보기는 순서(ord — 같은 방식) · 관계 · 메모는 id 순서, 속성은 ord · id 순서. */
 export function liveItems(doc: Y.Doc): LiveItems {
-  const seqAuto = metaMap(doc).get(SEQ_AUTO) === true, ordAuto = metaMap(doc).get(ORD_AUTO) === true;
-  const ents = liveMaps(entitiesMap(doc)).map((e) => ({ id: str(e.get('id')), s: readEntity(e), o: orderOf(e, 'seq') }));
-  const entities = ents.sort(byOrder((x) => x.o)).map((x) => { if (seqAuto) delete x.s.seq; return x.s; });
+  const ents = liveMaps(entitiesMap(doc)).map((e) => ({ id: str(e.get('id')), s: readEntity(e), o: entityOrder(e) }));
+  // TP3012-R2-01: 명시 seq가 하나라도 있으면 자동 순번도 seq로(섞인 채 칸이 빠지면 다시 복원할 때 순서를 잃는다), 없으면 배열 순서로만
+  const seqOut = ents.some((x) => x.s.seq !== undefined);
+  const entities = ents.sort(byOrder((x) => x.o)).map((x) => { if (seqOut && x.s.seq === undefined && x.o !== null) x.s.seq = x.o; return x.s; });
   const liveAttr = new Map(entities.map((e) => [e.id, new Set(e.attrs.map((a) => a.id))]));
   const relations: RelationSnap[] = liveMaps(relationsMap(doc)).map((r) => {
     const from = str(r.get('from')), to = str(r.get('to'));
@@ -187,11 +197,13 @@ export function liveItems(doc: Y.Doc): LiveItems {
     hide.sort();
     const snap: ViewSnap = { id: str(v.get('id')), name: str(v.get('name')), imp: strOrNull(v.get('imp')), pos };
     if (hide.length) snap.hide = hide;
-    const o = orderOf(v, 'ord');
-    if (o !== null && !ordAuto) snap.ord = o; // TP3012-03 — 배열이 id 순이어도 순서 칸을 왕복에서 지킨다
-    return { id: snap.id, s: snap, o };
+    const ord = orderOf(v, 'ord');
+    if (ord !== null) snap.ord = ord; // TP3012-03 — 배열이 id 순이어도 순서 칸을 왕복에서 지킨다
+    return { id: snap.id, s: snap, o: viewOrder(v) };
   });
-  const views: ViewSnap[] = viewList.sort(byOrder((x) => x.o)).map((x) => x.s);
+  // TP3012-R2-01: 엔터티와 같은 규칙 — 명시 ord가 하나라도 있으면 자동 순번도 ord로
+  const ordOut = viewList.some((x) => x.s.ord !== undefined);
+  const views: ViewSnap[] = viewList.sort(byOrder((x) => x.o)).map((x) => { if (ordOut && x.s.ord === undefined && x.o !== null) x.s.ord = x.o; return x.s; });
   const memos: MemoSnap[] = liveMaps(memosMap(doc)).map((m) => ({
     id: str(m.get('id')), text: str(m.get('text')), view: strOrNull(m.get('view')), x: num(m.get('x')), y: num(m.get('y')), imp: strOrNull(m.get('imp')),
     ...filled(m, ['by'] as const),
@@ -255,17 +267,19 @@ export function fromSnapshot(snap: Snapshot): Y.Doc {
       addEntity(doc, {
         id: e.id, name: e.name, phys: e.phys, desc: e.desc, ref: e.ref, imp: e.imp, xDiff: e.xDiff ?? null,
         reqDoc: e.reqDoc ?? null, term: e.term ?? null, ix: e.ix ?? null, uks: e.uks ?? null, ex: e.ex ?? null, exReason: e.exReason ?? null,
-        cls: e.cls ?? null, sig: e.sig ?? null, seq: e.seq !== undefined ? e.seq : !seqKept && seqOn ? i + 1 : null,
+        cls: e.cls ?? null, sig: e.sig ?? null, seq: e.seq !== undefined ? e.seq : null,
       });
+      // TP3012-R2-01: 칸 없는 옛 스냅샷의 배열 순서는 그 엔터티의 자동 순번 칸에(명시 seq 아님 — 스냅샷에는 배열 순서로 나간다)
+      if (!seqKept && seqOn) entitiesMap(doc).get(e.id)!.set(AUTO_SEQ, i + 1);
       e.attrs.forEach((a, j) => addAttr(doc, e.id, { ...a, ord: j + 1 }));
     });
     for (const r of snap.relations) addRelation(doc, r);
     // 보기 순서 칸이 스냅샷에 있으면 그 값 그대로(TP3012-03), 칸이 하나도 없으면 옛 규칙(배열이 id 순이 아닐 때만 1부터)
     const ordKept = snap.views.some((v) => v.ord !== undefined);
-    snap.views.forEach((v, i) => addView(doc, { ...v, ord: v.ord !== undefined ? v.ord : !ordKept && ordOn ? i + 1 : null }));
-    // TP3012-R1-03: 칸 없는 옛 스냅샷에서 매긴 순번은 문서 안에서만 쓰고 스냅샷에는 내지 않는다(배열 순서로 전달 — 왕복 해시 그대로)
-    if (!seqKept && seqOn) metaMap(doc).set(SEQ_AUTO, true);
-    if (!ordKept && ordOn) metaMap(doc).set(ORD_AUTO, true);
+    snap.views.forEach((v, i) => {
+      addView(doc, { ...v, ord: v.ord !== undefined ? v.ord : null });
+      if (!ordKept && ordOn) viewsMap(doc).get(v.id)!.set(AUTO_ORD, i + 1); // TP3012-R2-01 — 엔터티와 같은 방식(항목 칸)
+    });
     for (const m of snap.memos) addMemo(doc, m);
   });
   return doc;

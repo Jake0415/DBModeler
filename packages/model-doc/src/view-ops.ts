@@ -3,8 +3,8 @@
 // 순서는 보기 맵의 ord(분수 순번 — 속성 ord와 같은 방식). 칸 없는 옛 보기는 id 순이고, 처음 옮길 때 지금 순서대로 1, 2, …를 매긴다.
 import type * as Y from 'yjs';
 import { addView, relationsMap, viewsMap, type YMap } from './doc.js';
-import { HIDE_PREFIX, hideKey, isOrderNum } from './mark-values.js';
-import { byOrder, isLive } from './snapshot.js';
+import { HIDE_PREFIX, hideKey } from './mark-values.js';
+import { byOrder, isLive, viewOrder } from './snapshot.js';
 import type { ViewInput } from './schema.js';
 
 function liveView(doc: Y.Doc, id: string): YMap {
@@ -39,7 +39,7 @@ export function hiddenRelationsOf(doc: Y.Doc, viewId: string): string[] {
   return out.sort();
 }
 
-const ordOf = (v: YMap): number | null => { const o = v.get('ord'); return isOrderNum(o) ? o : null; };
+const ordOf = viewOrder; // 순서(ord) — 없으면 옛 스냅샷 복원 때 매긴 자동 순번(TP3012-R2-01)
 
 /** 살아 있는 보기의 지금 순서(liveItems와 같은 정렬) */
 function orderedViews(doc: Y.Doc): { id: string; m: YMap }[] {

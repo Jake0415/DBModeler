@@ -4,8 +4,8 @@
 import * as Y from 'yjs';
 import { addAttr, addEntity, addMemo, addView, attrsOf, entitiesMap, lastOrd, memosMap, viewsMap, type YMap } from './doc.js';
 import { transactAtomic } from './atomic.js';
-import { isOrderNum, strValue } from './mark-values.js';
-import { isLive } from './snapshot.js';
+import { strValue } from './mark-values.js';
+import { entityOrder, isLive } from './snapshot.js';
 import { newId, type AttrInput, type DelMark } from './schema.js';
 
 /** ‘전체’ 보기의 예약 id · 이름(목업 2712줄 `{ id: 'all', n: '전체' }`) — 물리 배치(406c)는 `phys` */
@@ -59,7 +59,7 @@ function posMap(w: Y.Doc, viewId: string): Y.Map<{ x: number; y: number }> {
 /** 다음 생성 순번 — 모든 엔터티(지운 것 포함)의 가장 큰 seq + 1(F-821 그린 순서) */
 export function nextEntitySeq(doc: Y.Doc): number {
   let max = 0;
-  entitiesMap(doc).forEach((e) => { const s = e instanceof Y.Map ? e.get('seq') : undefined; if (isOrderNum(s) && s > max) max = s; });
+  entitiesMap(doc).forEach((e) => { const s = e instanceof Y.Map ? entityOrder(e) : null; if (s !== null && s > max) max = s; }); // 자동 순번(TP3012-R2-01)과도 겹치지 않게
   return Math.floor(max) + 1;
 }
 

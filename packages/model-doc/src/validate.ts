@@ -111,8 +111,6 @@ export function checkStructure(doc: Y.Doc): Issue[] {
     c.opt(m, 'area', isStr, 'meta');
     c.opt(m, 'ver', isNum, 'meta');
     c.opt(m, 'pm', isPmOrNull, 'meta');
-    c.opt(m, 'seqAuto', isBool, 'meta'); // TP3012-R1-03 — 옛 스냅샷에서 매긴 순번(스냅샷에 내지 않음)
-    c.opt(m, 'ordAuto', isBool, 'meta');
   }
   // 숨긴 관계선이 가리킬 수 있는 관계(지운 관계 포함 — 동시에 지워도 숨김이 거부되지 않게, 스냅샷은 살아 있는 관계만)
   const relKeys = new Set<string>(tops.relations ? [...tops.relations.keys()] : []);
@@ -133,6 +131,7 @@ export function checkStructure(doc: Y.Doc): Issue[] {
       c.opt(v, 'ix', isIxOrNull, p);
       c.opt(v, 'uks', isUksOrNull, p);
       c.opt(v, 'seq', isOrderOrNull, p);
+      c.opt(v, 'autoSeq', isOrderOrNull, p); // TP3012-R2-01 — 옛 스냅샷 복원 때 매긴 자동 순번(AUTO_SEQ)
       c.opt(v, 'cls', isStrOrNull, p);
       c.opt(v, 'sig', isSigOrNull, p);
       const attrIds = new Set<string>();
@@ -201,6 +200,7 @@ export function checkStructure(doc: Y.Doc): Issue[] {
       if (!item(c, key, v, p)) continue;
       c.opt(v, 'name', isStr, p);
       c.opt(v, 'ord', isOrderOrNull, p);
+      c.opt(v, 'autoOrd', isOrderOrNull, p); // TP3012-R2-01 — 자동 순번(AUTO_ORD)
       for (const [hk, hv] of [...v.entries()].filter(([k]) => k.startsWith(HIDE_PREFIX)).sort(([a], [b]) => (a < b ? -1 : 1))) {
         const rid = hk.slice(HIDE_PREFIX.length);
         if (hv !== true && hv !== null) c.add('format', `${p}.${hk}`);
