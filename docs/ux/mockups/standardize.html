@@ -184,12 +184,12 @@ window.pageInit = function () {
   // 02-flow-plan · F-06: ONE status judgement — each row's state comes from app.js stdJudge (the same function as the progress band · flowCounts); this screen keeps
   // its own detail (진단 문구 · 제안값 · 대기 문서). Rows pair by key (+ table-name row); a row only the shared judgement makes (an entity term row) is added from it, in its order
   if (typeof window.stdJudge === 'function') { try { const J = window.stdJudge(model, PROPOSAL), K = r => (r.entRow ? 'E|' : 'A|') + r.key, own = new Map(rows.map(r => [K(r), r]));
-    const DXT = { 'T-GONE': '표준 연결 끊김 — 삭제된 용어(재검토)', 'T-DONE': '승인 완료 — 모델에 반영하면 표준', 'T-HAVE': '사전에 있음', 'T-ENDED': '신청이 반려 · 회수됨 — 다시 맞추기', 'X-NA-RULE': '비대상 규칙 일치 — 표준 대상에서 뺌', 'T-WAIT': '용어 신청 진행 중', 'E-NAME': '테이블명 미정 — 엔터티 용어 신청', 'T-COMB': '단어 조합 가능 — 용어 신청', 'OK': '표준' };
+    const DXT = { 'T-GONE': '표준 연결 끊김 — 삭제된 용어(재검토)', 'T-DONE': '승인 완료 — 모델에 반영하면 표준', 'T-HAVE': '사전에 있음', 'T-ENDED': '신청이 반려 · 회수됨 — 다시 맞추기', 'X-NA-RULE': '비대상 규칙 일치 — 표준 대상에서 뺌', 'T-WAIT': '용어 신청 진행 중', 'E-NAME': '테이블명 미정 — 엔터티 용어 신청', 'E-LINK': '테이블명은 있으나 엔터티 용어 연결 없음 — 엔터티 용어 신청', 'T-COMB': '단어 조합 가능 — 용어 신청', 'OK': '표준' };
     const out = J.map(j => { const r = own.get(K(j)); if (r) { own.delete(K(j)); if (r.st !== j.st) { r.stOwn = r.st; r.st = j.st; if (!r.dx || r.dx[0] !== j.code) r.dx = [j.code, DXT[j.code] || j.code]; }
-        if (j.entRow && j.code === 'T-HAVE') { const hv = dict.find(x => ['term', 'entity'].includes(x.k) && x.name === ((r.pr && r.pr.term) || r.ent) && x.ver > 0 && x.st === '사용'); if (hv) { r.have = hv; r.pr = Object.assign({}, r.pr, { phys: hv.abbr }); r.dx = ['T-HAVE', `사전에 있음 ${hv.id}`]; } }   // an entity term the dictionary has: its abbreviation becomes the table name
+        if (j.entRow && j.code === 'T-HAVE') { const hv = window.entTermHave(model.E.find(x => x.id === j.e), PROPOSAL);   /* TP3036-01: 판정(stdJudge)과 같은 엔터티 용어 조회 */ if (hv) { r.have = hv; r.pr = Object.assign({}, r.pr, { phys: hv.abbr }); r.dx = ['T-HAVE', `사전에 있음 ${hv.id}`]; } }   // an entity term the dictionary has: its abbreviation becomes the table name
         r.code = j.code; return r; }
-      const e = model.E.find(x => x.id === j.e) || {}, have = j.entRow ? dict.find(x => ['term', 'entity'].includes(x.k) && x.name === e.n && x.ver > 0 && x.st === '사용') : null;
-      return { key: j.key, e: j.e, ent: j.ent, a: j.a, entRow: !!j.entRow, cur: e.p || '—', st: j.st, code: j.code, pr: { term: e.n, phys: have ? have.abbr : (e.p && e.p !== '—' ? e.p : ''), dom: '엔터티' }, have, dx: [j.code, (j.code === 'T-DONE' && e.reqDoc ? e.reqDoc + ' ' : '') + (DXT[j.code] || j.code)] }; });
+      const e = model.E.find(x => x.id === j.e) || {}, have = j.entRow ? window.entTermHave(e, PROPOSAL) : null;
+      return { key: j.key, e: j.e, ent: j.ent, a: j.a, entRow: !!j.entRow, cur: e.p || '—', st: j.st, code: j.code, pr: { term: e.n, phys: have ? have.abbr : (e.p && e.p !== '—' ? e.p : ''), dom: '엔터티' }, have, dx: j.code === 'T-HAVE' && have ? ['T-HAVE', `사전에 있음 ${have.id}`] : [j.code, (j.code === 'T-DONE' && e.reqDoc ? e.reqDoc + ' ' : '') + (DXT[j.code] || j.code)] }; });   // TP3036-R1-01: 공용 판정에서 추가된 행도 조회한 엔터티 용어 id를 진단에(BH-standardize-069)
     rows.length = 0; rows.push(...out, ...own.values()); } catch (e) {} }
   // ---- WC-02 동료 편집 보호 (work-cycle 01-plan P0): 각 행은 대상의 안정 id와 이 분석(미리보기) 당시 값을 기억한다(wb). [적용] 직전 최신 작업본을 다시 읽어
   //      id로 비교하고(이름 짝짓기 아님), 그사이 바뀌거나 사라진 대상은 자동 적용하지 않고 ‘바뀐 대상만 재검토’(기본 해제)로 보여 준다. 바뀌지 않은 대상만 적용.
@@ -447,7 +447,7 @@ window.pageInit = function () {
     const conD = r => { const o = wcRev[wcK(r)]; return o && o.ok && !o.d.gone ? o.d : null; };   // WR-01: a changed target the user checked — hand over the value it was confirmed at
     const rowsOut = s.P.map(([r, p]) => Object.assign(idOf(r, p, false, conD(r)), { a: nowName(r), proc: p, why: p === '예외로 유지' ? exWhy : undefined, wait: r.wait, term: r.pr && r.pr.term, phys: r.pr && r.pr.phys, dom: r.pr && r.pr.dom, t: r.pr && DOMT[r.pr.dom], entRow: !!r.entRow, word: r.word, relink: r.relink }));
     const hoOut = { ex: s.hoEx.map(h => { const r = hoRow(h); return r ? Object.assign({}, h, { a: nowName(r) }, r.wb ? { was: wcWasOut(r, '예외로 유지', false, conD(r)) } : {}) : h; }), na: s.hoNa.map(h => { const r = hoRow(h); return r ? Object.assign({}, h, { a: nowName(r) }, r.wb ? { was: wcWasOut(r, '비대상 지정', false, conD(r)) } : {}) : h; }) };
-    let docId = null;
+    let docId = null, reqN = 0;   // F-894: 모델 복귀 토스트의 ‘용어 신청 N건’ = 신청 문서의 항목 수(같은 용어를 합친 수 — 선택 행 수가 아님)
     if (s.req.length) {
       // TP3019-R3-01 (D-092 덧붙임 8 · BH-standardize-057): 테이블명 행은 엔터티 용어(k: 'entity') 신청 — 항목에 신청한 엔터티의 식별자(ent = '영역:엔터티 id')를 남긴다(승인 뒤 연결은 이것으로만)
       // TP3019-R4-01 (BH-standardize-042): 이름 + 약어가 같으면 테이블명 행 · 속성 행도 한 항목(사전 키가 같아 둘로 올리면 승인 반영에서 두 번째가 실패) — 테이블명 행이 하나라도 있으면
@@ -459,11 +459,11 @@ window.pageInit = function () {
       const items = [...seenT.values()];   // U-13: the same term (name + abbreviation) once — its places joined
       const res = createDoc({ type: 'dict', kind: 'std', area: AREA, ver: VER, title: `표준 맞추기 용어 신청 ${items.length}건 (${LK.model.name})`, n: items.length, reason: $('ap-why').value.trim(), cc: [], items, key: `std:${AREA}:v${VER}:${items.map(i => i.name).join(',')}` });
       if (res.conflict) { $('mo-apply').classList.remove('open'); toast(`이미 진행 중인 신청과 겹칩니다 — ${esc(res.conflict.join(', '))}. 그 행은 선택에서 빼고 다시 적용하세요`, 'danger'); return; }
-      docId = res.doc.id;
+      docId = res.doc.id; reqN = items.length;
     }
     // candidates are registered for real, with their location (CX13-03)
     s.cand.forEach(([r]) => addCandidate({ t: '단어', name: r.word, abbr: '' }, { area: AREA, e: r.e, ent: r.ent, attr: r.a }));
-    try { sessionStorage.setItem('dbm-apply', JSON.stringify({ area: AREA, ver: VER, rev: (latest && latest.rev) || 0, rows: rowsOut, ex: hoOut.ex, na: hoOut.na, doc: docId, req: s.req.length, cand: s.cand.length, left: leftAfter(rowsOut, docId, latest, hoOut), review: { kept: skip.size, confirmed: conf } })); } catch (e) {}   // A-4: what is left after this apply (the model screen's return note uses it) · WC-02 review counts
+    try { sessionStorage.setItem('dbm-apply', JSON.stringify({ area: AREA, ver: VER, rev: (latest && latest.rev) || 0, rows: rowsOut, ex: hoOut.ex, na: hoOut.na, doc: docId, req: reqN, cand: s.cand.length, left: leftAfter(rowsOut, docId, latest, hoOut), review: { kept: skip.size, confirmed: conf } })); } catch (e) {}   // A-4: what is left after this apply (the model screen's return note uses it) · WC-02 review counts
     // 3: the result in numbers on the next screen — 적용 n · 재검토로 남김 m (the model screen's own toast then says what it changed)
     if (typeof window.flash === 'function') flash(`표준 맞추기 — 적용 ${rowsOut.length + hoOut.ex.length + hoOut.na.length}건 · 재검토로 남김 ${skip.size}건${conf ? `(바뀐 대상 중 확인해 적용 ${conf}건)` : ''}${cp ? ' · 적용 직전 시점을 작업본 기록에 남겼습니다' : ''}`, skip.size ? 'info' : 'success', skip.size ? { label: '표준 맞추기 다시 열기', href: `standardize.html?area=${encodeURIComponent(AREA)}&f=todo` } : null);
     go(backUrl);

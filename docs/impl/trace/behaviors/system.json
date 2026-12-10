@@ -742,7 +742,7 @@
       "id": "BH-system-053",
       "where": "보관함",
       "trigger": "이 시스템에 사용 중지한 영역이 없을 때",
-      "expected": "‘보관함’ 접이 영역이 숨겨짐",
+      "expected": "대체됨(BH-system-072) — ‘보관함’ 접이 영역을 숨기지 않고 늘 두며 빈 상태(‘보관함이 비어 있습니다’)를 보인다",
       "roles": "전체",
       "refs": [
         "area.manage"
@@ -750,7 +750,8 @@
       "states": [
         "system.html"
       ],
-      "verify": "e2e"
+      "verify": "exempt",
+      "exemptReason": "목업에서 제거 — 대체됨(BH-system-072): 목업 W-6 · WC-15는 보관함을 늘 두고 빈 상태를 보인다(D-094 3 · F-902 — 변경 기록 02-flows 2026-12-10 UX 정정 묶음 2)"
     },
     {
       "id": "BH-system-054",

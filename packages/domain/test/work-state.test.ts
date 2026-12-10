@@ -7,7 +7,7 @@ import {
   type ModelVersion, type WorkState,
 } from '../src/index.js';
 
-// T-P2-G6F12 작성 상태(FB-3) 계약 — 목업 app.js 694 · 703 ~ 716 · model.html 342 ~ 359 · system.html 39. 판정은 @neodb/rules work-state.
+// T-P2-G6F12 작성 상태(FB-3) 계약 — 목업 app.js 694 · 703 ~ 716 · model.html 345 ~ 362 · system.html 39. 판정은 @neodb/rules work-state.
 const mock = (file: string): string[] => readFileSync(fileURLToPath(new URL(`../../../docs/ux/mockups/${file}`, import.meta.url)), 'utf8').split(/\r?\n/);
 
 describe('작성 상태 값 · 이름', () => {
@@ -68,14 +68,14 @@ describe('작성 상태 기록 · 요청 · 감사', () => {
     for (const [body, field] of bad) expect(checkWorkSetBody(body), JSON.stringify(body)).toEqual({ ok: false, field });
   });
 
-  it('[BH-model-534] 감사 act — 작업 완료 표시 · 작업 완료 풀기(model.html 342 · 351 · 359 pushAudit 문구 그대로)', () => {
+  it('[BH-model-534] 감사 act — 작업 완료 표시 · 작업 완료 풀기(model.html 345 · 354 · 362 pushAudit 문구 그대로)', () => {
     expect(WORK_AUDIT_ACTS).toEqual({ done: '작업 완료 표시', doing: '작업 완료 풀기' });
     expect(workAuditAct('done')).toBe('작업 완료 표시');
     expect(workAuditAct('doing')).toBe('작업 완료 풀기');
     const html = mock('model.html');
-    expect(html[358]).toContain(`pushAudit({ act: '${WORK_AUDIT_ACTS.done}'`);
-    expect(html[350]).toContain(`pushAudit({ act: '${WORK_AUDIT_ACTS.doing}'`);
-    expect(html[341]).toContain(`pushAudit({ act: '${WORK_AUDIT_ACTS.doing}'`);
+    expect(html[361]).toContain(`pushAudit({ act: '${WORK_AUDIT_ACTS.done}'`);
+    expect(html[353]).toContain(`pushAudit({ act: '${WORK_AUDIT_ACTS.doing}'`);
+    expect(html[344]).toContain(`pushAudit({ act: '${WORK_AUDIT_ACTS.doing}'`);
   });
 
   it('[BH-model-532] 거부 이유 · 오류 코드 — 삭제 · 보관 · 결재 중 · 확정, rev 다름은 CONFLICT_STALE_REVISION(이미 있는 코드)', () => {
