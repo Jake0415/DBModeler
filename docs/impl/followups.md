@@ -396,7 +396,7 @@
 | F-389 | T-P2-403 작업자 | 2026-12-08 | 낮음 | vitest.config.ts | 루트 단위 시험 별칭에 @neodb/model-doc · @neodb/db 없음 — collab 단위 시험이 model-doc 런타임을 못 가져옴 | [속도] 다음 계약 작업(403b와 함께) | 열림 |
 | F-390 | T-P2-403 작업자 | 2026-12-08 | 중간 | apps/api · apps/collab 세션 판정 | 세션 조회 SQL · 판정 순서 · neodb_sid · iam_sess_rev가 두 앱에 중복 — @neodb/db(또는 @neodb/auth)에 loadSessionRow · judgeSession · 상수로 공용화 | [속도] P6(보안 묶음) — 지금은 시험(채널 이름 대조 · 판정 표 · 실제 쿠키 접속)으로 일치 고정 | 열림 |
 | F-391 | T-P2-403 작업자 | 2026-12-08 | 높음 | e2e/rbac surface-map | collab 면(WS 접속 · 쓰기)이 권한 감사 대상에 없음 | T-P2-407(공동 편집 QA)과 함께 — G6 전 | 닫음 — T-P2-G6B17(collab-permissions 30건 · surface-map collab) |
-| F-392 | T-P2-403 작업자 | 2026-12-08 | 중간 | infra compose(erd-collab) · nginx | collab 환경 변수(COLLAB_* · DATABASE_URL · SESSION_IDLE_MIN) · nginx 같은 출처 /collab 업그레이드(Host · Cookie 그대로) · healthcheck /healthz | G6 전 infra 작은 작업(406 무렵) | 열림 → 처리 시점 P3([속도] · D-069) |
+| F-392 | T-P2-403 작업자 | 2026-12-08 | 중간 | infra compose(erd-collab) · nginx | collab 환경 변수(COLLAB_* · DATABASE_URL · SESSION_IDLE_MIN) · nginx 같은 출처 /collab 업그레이드(Host · Cookie 그대로) · healthcheck /healthz | G6 전 infra 작은 작업(406 무렵) | 열림 → 처리 시점 P3([속도] · D-069) → 처리 시점 P3(T-P3-502 — collab 운영 이미지 필요, T-P3-020 문의 · 조정자 12-10) |
 | F-393 | T-P2-403 작업자 | 2026-12-08 | 중간 | apps/collab auth/session | 세션 유휴 만료를 접속 때만 봄(collab은 last_seen 갱신 안 함) — 오래 편집만 하는 사용자의 api 유휴 만료와 어긋남 · web 주기 요청 또는 api 결정 | T-P2-406(편집 화면) | 열림 |
 | F-394 | T-P2-403 리뷰(TP2403-08) | 2026-12-08 | 중간 | apps/collab/src/auth/session.ts:51 · apps/api/src/auth/session.service.ts:137 | 만료와 rev 불일치가 함께면 collab = session-expired, API = SESSION_REVOKED — 거부 사유 우선순위 맞추고 판정표에 중복 조건 | [속도] F-390(세션 판정 공용화)과 함께 P6 | 열림 |
 | F-395 | T-P2-403 리뷰(TP2403-09) | 2026-12-08 | 중간 | apps/collab/src/server.ts:265 | 마지막 연결이 떠날 때 flush 실패 시 유휴 내리기가 다시 예약되지 않아 연결 없는 문서가 메모리에 남음 — 재시도 성공 뒤 연결 수 확인 · 내리기 예약 | [속도] T-P2-403b | 닫음 — c0bd42c (G6 전 감사 12-09) |
@@ -818,7 +818,7 @@
 | F-810 | 중간 | 동시 worktree가 많을 때 개발 DB 연결 수 초과(sqlstate 53300) — max_connections · 풀 크기 점검(관문 2회차 전에는 작업자 수를 줄여 피함) | T-P2-G6F36 | P3 |
 | F-811 | 높음 | [속도] BH-model-522 작업본 전체 되돌리기 뒤 공동 편집자 알림(목업 model.html 2582 pushNotif) — 서버 알림 통로 없음(531과 같은 원인). P2 시험에서 알림 단언만 빼 둠 → P3 알림 묶음에서 model-g6b07-b 1024 시험에 알림 단언 복원 | T-P2-G6F36 | P3 |
 | F-812 | 중간 | 엑셀 가져오기 요청 시스템이 조회 범위 밖일 때 — 목업 import-excel.html 139 ~ 143 REQ_SYS는 ‘지금 열 수 없음(담당 · 조회 범위 밖)’ 문구 + 시스템 이름, 제품은 공통 403(TP2407f-02 · 존재 숨김). UX 판단: 목업을 403(또는 이름 없는 문구)으로 맞출지 | T-P2-G6F37 | P3 |
-| F-813 | 중간 | scenario-db 종료 훅 제한 540초(시작의 3배) 근거 계측 — 시작 대기 · 복원 · 지문 확인 종료 경로 실측을 주석에(TPG6F40-R1-01) | T-P2-G6F40 | P3 |
+| F-813 | 중간 | scenario-db 종료 훅 제한 540초(시작의 3배) 근거 계측 — 시작 대기 · 복원 · 지문 확인 종료 경로 실측을 주석에(TPG6F40-R1-01) | T-P2-G6F40 | P3 → T-P3-026(파일 e2e/fixtures/scenario-db.ts — 020이 실측 · 주석 문구 보고) |
 | F-814 | 중간 | [속도] BH-dictionary-213 사전 목록 ‘영문명·설명’ 열(목업 dictionary.html 95 · 318 it.eng) — 검색 결과 계약 DictSearchItem에 eng 칸 없음. 계약 + BE + FE + dictionary-g6b09 시험 fixme 풀기 | T-P2-G6F34 | P3 |
 | F-815 | 중간 | 모델 트리 도메인 묶음 — 문서에 도메인 표시가 없으면 51번째부터 도메인 행 누락, 옛 도메인이 사전 값보다 우선(objTreeRows 49 · useModelG 171, 목업 app.js 3087 ~ 3089) — 도메인 조회 나눠 받기 · 사전 값 우선(TPG6F36-03) | T-P2-G6F36 | P3 |
 | F-816 | 중간 | 보기 삭제 토스트가 성공 토스트 — 목업 model.html 3182는 안내(info) + 두 액션, [지운 항목 보기]로 패널 열림 E2E 확인(TPG6F36-06) | T-P2-G6F36 | P3 |
