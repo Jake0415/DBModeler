@@ -890,4 +890,12 @@
 | F-882 | 중간 | [속도] TP3003 재리뷰 1 followup — 사전 신청이 행위자 거절 판별 전에 409 공통 캐시 갱신 실행 · 표준 맞추기가 같은 계정에서 거절된 키를 FlowState.keys에 남김 · 재확인 횟수 단언 1회 이상(TP3003-04) | T-P3-003 재리뷰 1 | P3 묶음 끝 |
 | F-883 | 중간 | [속도] TP3019 재리뷰 4 followup — term-wizard.html:680 자동분석이 같은 제안명 묶음에서 속성 행이 먼저면 일반 용어로 분류해 테이블명 행의 ent 누락 | T-P3-019 재리뷰 4 | UX 정정 묶음 2 |
 | F-884 | 중간 | [속도] TP3019 재리뷰 4 followup — app.js:1808 term 칸 없는 옛 작업본 연결 복원(이름 · 물리명)이 신청 중 엔터티에도 적용됨 | T-P3-019 재리뷰 4 | UX 정정 묶음 2 |
+| F-885 | 중간 | [속도] TP3027-03 — e2e/fixtures/actor-header.ts:106 문맥 extraHTTPHeaders에 지정한 행위자 헤더를 덮어씀 → 보존 + 시험 | T-P3-027 리뷰 | P3 묶음 끝 |
+| F-886 | 중간 | [속도] TP3027-04 — actor-header.ts:88 /auth/me 연결 · JSON 파싱 오류가 원래 쓰기 요청까지 중단(9행 주석과 다름) → 헤더 없이 전달 + 시험 | T-P3-027 리뷰 | P3 묶음 끝 |
+| F-887 | 중간 | [속도] TP3027-05 — e2e/auth/actor-header-auto.spec.ts:20 409 아님만 확인(401 · 500도 통과) · page 내부 fetch에 자동 헤더 없음 미확인 → 상태 · 코드 정확 단언 | T-P3-027 리뷰 | P3 묶음 끝 |
+| F-888 | 중간 | [속도] TP3021-01 — e2e/scenarios/s08-ddl-gate-b.spec.ts:463 worker 종료 실패를 삼키고 핸들을 비워 종료 정리에서 다시 못 끔 → 종료 확인 뒤 비움 | T-P3-021 리뷰 | P3 묶음 끝 |
+| F-889 | 중간 | [속도] TP3021-02 — s08-ddl-gate-b.spec.ts:444 F-514 관찰 시험이 재조회 실패 자체를 단언하지 않음 → 대상 요청 실패 단언 | T-P3-021 리뷰 | P3 묶음 끝 |
+| F-890 | 중간 | [속도] TP3021-03 — e2e/behaviors/dictionary-g6b08.spec.ts:651 양수 usageTotal 확인 시점에 60초 마감 미검사 | T-P3-021 리뷰 | P3 묶음 끝 |
+| F-891 | 중간 | [속도] TP3021-04 — e2e/perf/dict-search-perf.spec.ts:353 첫 settle 뒤 시계 시작 — 측정 구간과 완주 판정 불일치 → 첫 목록 요청 전에 시작 | T-P3-021 리뷰 | G6 전 |
+| F-892 | 낮음 | [속도] TP3023-R2-01 — approvals-model.test.ts:214 같은 attrId 두 엔터티에서 화면 배지가 한쪽만인지 렌더 시험 | T-P3-023 재리뷰 2 | P3 묶음 끝 |
 | F-825 | 낮음 | (처리 시점 바꿈) apps/web/test/dict-limit.test.ts — QA E2E 작업 021이 아닌 FE 사전 작업에서 | T-P3-021 배정 | P3(009) |
