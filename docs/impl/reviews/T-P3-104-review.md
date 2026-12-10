@@ -40,3 +40,17 @@ payload: taskId=task_05a1c329406f dispatchId=ctx_9f6f086ddb89 handle=term_fdf2f8
 
 ### 조정자 판정
 - R1-01 ~ 03은 TP3104-02 · 03이 덜 고쳐진 것 → 막는 실패, 수정 2. followup 후보 2건 → F-1002 · F-1003.
+
+## 재리뷰 2 (gpt-6.2-sol · medium, 수정 2 407b6bba)
+
+치명 0 · 높음 1 · 중간 0 · 낮음 0
+TP3104-R2-01 · 높음 · [ExcelImportPage.tsx](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-104/apps/web/src/pages/excel-import/ExcelImportPage.tsx:450) · 문제는 3단계에서 다른 열을 추가로 고치면 미리보기에 남은 필수 열 매핑이 PUT에서 빠져 다시 `HEADER_MISSING`이 될 수 있다는 점입니다.
+근거는 미리보기가 확정 매핑과 새 선택을 합치는 반면 PUT은 새 선택만 보내고, OpenAPI 1136줄은 요청 `overrides`를 `mapHeaders`에 적용한다고 명시합니다. 제안은 두 경로에 같은 매핑을 쓰고 두 번째 PUT의 본문을 검증하는 것입니다.
+TP3104-R1-01 남음 · 변경 없이 3단계에 재진입하는 경로는 고쳐졌습니다. 추가 편집 경로에서는 매핑이 유실될 수 있습니다.
+TP3104-R1-02 고쳐짐 · `ready`에서만 5단계와 임시 저장 안내를 표시합니다. 409 뒤 `submitted`를 반환하는 시험은 이전 코드의 5단계 진입을 잡습니다.
+TP3104-R1-03 고쳐짐 · 계약의 403 한 문장 사유를 그대로 표시하며, 시험은 사유가 일반 오류로 바뀌면 실패합니다.
+매핑 시험은 재진입 직후 필수 열 누락을 잡습니다. 가짜 서버는 이전 매핑에 새 선택을 덧씌워 두 번째 PUT의 누락을 가릴 수 있습니다.
+결과 `failed` · `git diff --check` 이상 없음 · 시험 미실행.
+
+### 조정자 판정
+- R2-01은 R1-01이 덜 고쳐진 것(추가 편집 경로에서 확정 매핑 유실) → 막는 실패, 수정 3(high).
