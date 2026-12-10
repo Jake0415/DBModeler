@@ -277,6 +277,9 @@ describe('단축키', () => {
     fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true });
     fireEvent.keyDown(document.body, { key: 'k', metaKey: true });
     fireEvent.keyDown(document.body, { key: 'k', isComposing: true });
+    // Ctrl+K · Cmd+K는 셸의 전체 검색 창을 연다(BH-_shell-020) — 닫으면 초점이 검색 단추로 간다(목업 app.js gsearchOpen close). 닫고 선택 행으로 돌아가 이어 간다
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    ($('#rows tr[aria-selected="true"]') as HTMLElement | null)?.focus();
     expect(loc()).toBe('/approvals?sel=REQ-2026-0011');
     fireEvent.keyDown($('#f-q')!, { key: 'k' });
     expect(loc()).toBe('/approvals?sel=REQ-2026-0011');
