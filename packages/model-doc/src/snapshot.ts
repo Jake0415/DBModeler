@@ -3,9 +3,9 @@ import * as Y from 'yjs';
 import { addAttr, addEntity, addMemo, addRelation, addView, entitiesMap, initDoc, memosMap, metaMap, relationsMap, viewsMap, type YMap } from './doc.js';
 import {
   REL_KINDS, SCHEMA_VER, isDocStdStatus, isSupportedSchemaVer,
-  type AttrSnap, type DocMeta, type EntityRef, type EntitySnap, type LiveItems, type MemoSnap, type RelKind, type RelationSnap, type Snapshot, type ViewSnap,
+  type AttrSnap, type DocMeta, type EntityRef, type EntitySnap, type LiveItems, type MemoSnap, type PhysBasis, type RelKind, type RelationSnap, type Snapshot, type ViewSnap,
 } from './schema.js';
-import { isFilledStr, isIndexList, isRefVer, isUkList } from './mark-values.js';
+import { HIDE_PREFIX, isFilledStr, isIndexList, isOrderNum, isPhysBasis, isRefVer, isTermSig, isUkList, sigValue } from './mark-values.js';
 
 const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : d);
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
@@ -26,7 +26,7 @@ function liveMaps(map: Y.Map<YMap>): YMap[] {
 
 const strList = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? [...(v as string[])] : null);
 
-type AttrExtra = Pick<AttrSnap, 'defaultValue' | 'fkCand' | 's' | 'reqDoc' | 'exReason' | 'term' | 'cand' | 'naReason'>;
+type AttrExtra = Pick<AttrSnap, 'defaultValue' | 'fkCand' | 's' | 'reqDoc' | 'exReason' | 'term' | 'cand' | 'naReason' | 'sig'>;
 
 /** 비지 않은 글 칸들 — 형식이 틀리거나 비면 칸 없음 */
 function filled<K extends string>(m: YMap, keys: readonly K[]): Partial<Record<K, string>> {
@@ -45,6 +45,8 @@ function attrExtra(a: YMap): AttrExtra {
   if (typeof dv === 'string' && dv !== '') out.defaultValue = dv;
   const fc = a.get('fkCand') as { table?: unknown; column?: unknown } | null | undefined;
   if (fc && typeof fc === 'object' && typeof fc.table === 'string') out.fkCand = { table: fc.table, column: typeof fc.column === 'string' ? fc.column : null };
+  const sig = a.get('sig');
+  if (isTermSig(sig)) out.sig = sigValue(sig);
   return out;
 }
 
@@ -66,8 +68,10 @@ function attrSnap(a: YMap): AttrSnap & { ord: number } {
 }
 
 /** T-P2-602m 엔터티 선택 칸 — ix · uks는 살아 있는 속성 id만 남기고 빈 열 · 묶음은 뺀다(지운 속성을 확정본 · DDL에 넣지 않음) */
-function entityExtra(e: YMap, live: ReadonlySet<string>): Pick<EntitySnap, 'reqDoc' | 'term' | 'ix' | 'uks' | 'ex' | 'exReason'> {
-  const out: Pick<EntitySnap, 'reqDoc' | 'term' | 'ix' | 'uks' | 'ex' | 'exReason'> = filled(e, ['reqDoc', 'term', 'exReason'] as const);
+function entityExtra(e: YMap, live: ReadonlySet<string>): Pick<EntitySnap, 'reqDoc' | 'term' | 'ix' | 'uks' | 'ex' | 'exReason' | 'cls' | 'sig'> {
+  const out: Pick<EntitySnap, 'reqDoc' | 'term' | 'ix' | 'uks' | 'ex' | 'exReason' | 'cls' | 'sig'> = filled(e, ['reqDoc', 'term', 'exReason', 'cls'] as const);
+  const sig = e.get('sig');
+  if (isTermSig(sig)) out.sig = sigValue(sig);
   if (e.get('ex') === true) out.ex = true;
   const ix = e.get('ix');
   if (isIndexList(ix)) {
@@ -88,7 +92,11 @@ function refOf(e: YMap): EntityRef | null {
   return isRefVer(ref.ver) ? { area: str(ref.area), id: str(ref.id), ver: ref.ver } : { area: str(ref.area), id: str(ref.id) };
 }
 
-function entitySnap(e: YMap): EntitySnap {
+/**
+ * 엔터티 맵 하나 → 표준 표시 · 선택 칸까지 형식을 검사해 읽은 값(T-P3-012 F-703 — liveItems와 같은 읽기).
+ * 형식이 틀린 선택 칸은 칸 없음, 지운 속성은 빼고 ord · id 순. 지운 엔터티인지는 보지 않는다(readEntityById가 본다).
+ */
+export function readEntity(e: YMap): EntitySnap {
   const attrs = e.get('attrs');
   const list = attrs instanceof Y.Map ? liveMaps(attrs as Y.Map<YMap>).map(attrSnap) : [];
   list.sort((x, y) => x.ord - y.ord || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
@@ -102,9 +110,37 @@ function entitySnap(e: YMap): EntitySnap {
   };
 }
 
-/** 지운 항목을 뺀 살아 있는 항목 — 엔터티 · 관계 · 보기 · 메모는 id 순서, 속성은 ord · id 순서. */
+/** 문서의 살아 있는 엔터티 하나(F-703) — 없거나 지웠으면 null */
+export function readEntityById(doc: Y.Doc, id: string): EntitySnap | null {
+  const e = entitiesMap(doc).get(id);
+  return isLive(e) ? readEntity(e) : null;
+}
+
+/**
+ * 순서 칸(엔터티 seq · 보기 ord) 정렬 — 칸이 없는 항목이 먼저(id 순), 그다음 칸이 있는 항목(값 · id 순).
+ * 칸 없는 옛 문서는 지금처럼 id 순이다(T-P3-012 F-821 · F-694).
+ */
+export function byOrder<T extends { id: string }>(order: (x: T) => number | null): (a: T, b: T) => number {
+  return (a, b) => {
+    const x = order(a), y = order(b);
+    if (x === null && y !== null) return -1;
+    if (x !== null && y === null) return 1;
+    return (x !== null && y !== null ? x - y : 0) || byId(a, b);
+  };
+}
+const orderOf = (m: YMap, key: string): number | null => { const v = m.get(key); return isOrderNum(v) ? v : null; };
+
+/** 엔터티 정렬(F-821 — 화면 docView가 liveItems와 같은 순서를 내도록 내보낸다). 문서에서 각 엔터티의 생성 순번(seq)을 찾는다 */
+export function sortEntities<T extends { id: string }>(doc: Y.Doc, list: T[]): T[] {
+  const ents = entitiesMap(doc);
+  const seq = new Map(list.map((x) => { const e = ents.get(x.id); return [x.id, e instanceof Y.Map ? orderOf(e, 'seq') : null] as const; }));
+  return list.sort(byOrder((x) => seq.get(x.id) ?? null));
+}
+
+/** 지운 항목을 뺀 살아 있는 항목 — 엔터티는 생성 순번(seq — 없으면 앞에 id 순) · 보기는 순서(ord — 같은 방식) · 관계 · 메모는 id 순서, 속성은 ord · id 순서. */
 export function liveItems(doc: Y.Doc): LiveItems {
-  const entities = liveMaps(entitiesMap(doc)).map(entitySnap).sort(byId);
+  const ents = liveMaps(entitiesMap(doc)).map((e) => ({ id: str(e.get('id')), s: readEntity(e), o: orderOf(e, 'seq') }));
+  const entities = ents.sort(byOrder((x) => x.o)).map((x) => x.s);
   const liveAttr = new Map(entities.map((e) => [e.id, new Set(e.attrs.map((a) => a.id))]));
   const relations: RelationSnap[] = liveMaps(relationsMap(doc)).map((r) => {
     const from = str(r.get('from')), to = str(r.get('to'));
@@ -125,7 +161,8 @@ export function liveItems(doc: Y.Doc): LiveItems {
       ...filled(r, ['xg', 'noFk'] as const),
     };
   }).sort(byId);
-  const views: ViewSnap[] = liveMaps(viewsMap(doc)).map((v) => {
+  const liveRel = new Set(relations.map((r) => r.id));
+  const viewList = liveMaps(viewsMap(doc)).map((v) => {
     const posMap = v.get('pos');
     const pos: ViewSnap['pos'] = [];
     if (posMap instanceof Y.Map) {
@@ -134,13 +171,31 @@ export function liveItems(doc: Y.Doc): LiveItems {
       });
     }
     pos.sort((x, y) => (x.entity < y.entity ? -1 : x.entity > y.entity ? 1 : 0));
-    return { id: str(v.get('id')), name: str(v.get('name')), imp: strOrNull(v.get('imp')), pos };
-  }).sort(byId);
+    // 숨긴 관계선(T-P3-012) — 살아 있는 관계만(지운 관계를 가리키는 숨김은 빠진다 — 되살리면 다시 숨김)
+    const hide: string[] = [];
+    for (const [k, val] of v.entries()) if (k.startsWith(HIDE_PREFIX) && val === true && liveRel.has(k.slice(HIDE_PREFIX.length))) hide.push(k.slice(HIDE_PREFIX.length));
+    hide.sort();
+    const snap: ViewSnap = { id: str(v.get('id')), name: str(v.get('name')), imp: strOrNull(v.get('imp')), pos };
+    if (hide.length) snap.hide = hide;
+    return { id: snap.id, s: snap, o: orderOf(v, 'ord') };
+  });
+  const views: ViewSnap[] = viewList.sort(byOrder((x) => x.o)).map((x) => x.s);
   const memos: MemoSnap[] = liveMaps(memosMap(doc)).map((m) => ({
     id: str(m.get('id')), text: str(m.get('text')), view: strOrNull(m.get('view')), x: num(m.get('x')), y: num(m.get('y')), imp: strOrNull(m.get('imp')),
+    ...filled(m, ['by'] as const),
   })).sort(byId);
   return { entities, relations, views, memos };
 }
+
+/** 물리 반영 기준 복사(정해진 키만) */
+export function physBasisCopy(p: PhysBasis): PhysBasis {
+  const out: PhysBasis = { n: p.n, hash: p.hash, at: p.at, by: p.by };
+  if (p.ckpt !== undefined) out.ckpt = p.ckpt;
+  return out;
+}
+
+/** 스냅샷 배열 순서가 기본 정렬(id 순)과 다른가 — 다르면 fromSnapshot이 순서 칸을 1부터 매겨 순서를 지킨다 */
+const notIdOrder = (list: readonly { id: string }[]): boolean => list.some((x, i) => i > 0 && !(list[i - 1]!.id < x.id));
 
 export function readMeta(doc: Y.Doc): DocMeta {
   const m = metaMap(doc);
@@ -150,7 +205,10 @@ export function readMeta(doc: Y.Doc): DocMeta {
 /** 정해진 순서의 JSON 스냅샷(지운 항목 제외). */
 export function toSnapshot(doc: Y.Doc): Snapshot {
   const m = metaMap(doc).get('schemaVer');
-  return { schemaVer: typeof m === 'number' ? m : SCHEMA_VER, meta: readMeta(doc), ...liveItems(doc) };
+  const snap: Snapshot = { schemaVer: typeof m === 'number' ? m : SCHEMA_VER, meta: readMeta(doc), ...liveItems(doc) };
+  const pm = metaMap(doc).get('pm');
+  if (isPhysBasis(pm)) snap.pm = physBasisCopy(pm);
+  return snap;
 }
 
 /**
@@ -173,15 +231,22 @@ export function fromSnapshot(snap: Snapshot): Y.Doc {
   doc.transact(() => {
     initDoc(doc, snap.meta);
     metaMap(doc).set('schemaVer', snap.schemaVer);
-    for (const e of snap.entities) {
+    if (snap.pm !== undefined) {
+      if (!isPhysBasis(snap.pm)) throw new Error('물리 반영 기준(pm) 형식이 맞지 않습니다');
+      metaMap(doc).set('pm', physBasisCopy(snap.pm));
+    }
+    // 순서 칸(T-P3-012): 배열이 id 순이면 칸을 만들지 않는다(옛 문서 그대로), 아니면 1부터 매겨 그 순서를 지킨다
+    const seqOn = notIdOrder(snap.entities), ordOn = notIdOrder(snap.views);
+    snap.entities.forEach((e, i) => {
       addEntity(doc, {
         id: e.id, name: e.name, phys: e.phys, desc: e.desc, ref: e.ref, imp: e.imp, xDiff: e.xDiff ?? null,
         reqDoc: e.reqDoc ?? null, term: e.term ?? null, ix: e.ix ?? null, uks: e.uks ?? null, ex: e.ex ?? null, exReason: e.exReason ?? null,
+        cls: e.cls ?? null, sig: e.sig ?? null, seq: seqOn ? i + 1 : null,
       });
-      e.attrs.forEach((a, i) => addAttr(doc, e.id, { ...a, ord: i + 1 }));
-    }
+      e.attrs.forEach((a, j) => addAttr(doc, e.id, { ...a, ord: j + 1 }));
+    });
     for (const r of snap.relations) addRelation(doc, r);
-    for (const v of snap.views) addView(doc, v);
+    snap.views.forEach((v, i) => addView(doc, { ...v, ord: ordOn ? i + 1 : null }));
     for (const m of snap.memos) addMemo(doc, m);
   });
   return doc;

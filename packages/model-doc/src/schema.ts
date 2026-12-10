@@ -1,16 +1,20 @@
 // 문서 모양(계약) — 브라우저 · collab · API · worker가 같이 쓴다. Node 전용 모듈 금지, 의존성은 yjs만.
 //
 // Y.Doc 최상위(모두 Y.Map, 키 = 안정 id):
-//   meta       { schemaVer, systemCode, area, ver }        — 키 이름은 T-P2-401(catalog.systems.code · catalog.areas.id · model.model_versions.ver)
-//   entities   id → Y.Map { id, name, phys, desc, ref, imp, del?, attrs: Y.Map(id → Y.Map 속성) }
+//   meta       { schemaVer, systemCode, area, ver, pm? }   — 키 이름은 T-P2-401(catalog.systems.code · catalog.areas.id · model.model_versions.ver) · pm 물리 반영 기준(T-P3-012 PhysBasis)
+//   entities   id → Y.Map { id, name, phys, desc, ref, imp, del?, seq?, cls?, sig?, attrs: Y.Map(id → Y.Map 속성) }  — seq 생성 순번(T-P3-012 F-821)
 //   relations  id → Y.Map { id, from, to, kind, name, card, opt, onDelete, imp, del?, fk: Y.Map(자식 속성 id → 부모 속성 id) }
-//   views      id → Y.Map { id, name, imp, del?, pos: Y.Map(엔터티 id → { x, y }) }
-//   memos      id → Y.Map { id, text, view, x, y, imp, del? }
-// 속성 Y.Map { id, name, phys, type, len, scale, pk, nn, dom, desc, ord, imp, del? }
+//   views      id → Y.Map { id, name, imp, del?, ord?, 'hide:<관계 id>'?: true, pos: Y.Map(엔터티 id → { x, y }) }  — ord 보기 순서 · hide: 숨긴 관계선(T-P3-012)
+//              (숨김은 관계마다 보기 맵의 키 하나 — 두 사람이 동시에 다른 관계를 숨겨도 하위 맵 통째 덮어쓰기로 잃지 않게)
+//   memos      id → Y.Map { id, text, view, x, y, imp, del?, by? }  — by 작성자(T-P3-012 F-467)
+// 속성 Y.Map { id, name, phys, type, len, scale, pk, nn, dom, desc, ord, imp, del?, sig? }
 //
 // 순서: 속성은 Y.Array가 아니라 Y.Map + 분수 순번 `ord`(동률이면 id) — 옮기기가 지우고 다시 넣기가 아니어서
 //       동시 편집 중에도 같은 id · 칸별 편집이 남고, 동시에 끝에 더한 속성도 모든 복제본에서 같은 순서가 된다.
 //       (스파이크 T-P1-14는 Y.Array였다 — 옮기기 · 동시 칸 편집 손실 때문에 바꿈)
+//       엔터티(seq) · 보기(ord)도 같은 방식(T-P3-012 F-821 · F-694): 칸이 없는 항목이 먼저(id 순), 그다음 칸이 있는 항목(값 · id 순) —
+//       칸 없는 옛 문서는 id 순 그대로. 순서 칸은 스냅샷에 나오지 않는다(배열 순서로만) — 옛 문서의 정규화 문자열(해시)이 바뀌지 않게.
+// SCHEMA_VER: T-P3-012 칸도 모두 선택 칸이라 올리지 않는다(읽는 쪽은 모르는 칸을 버린다).
 export const SCHEMA_VER = 1;
 /** 읽을 수 있는 가장 낮은 문서 스키마 버전 — 체크포인트 · 스냅샷의 schemaVer가 MIN_SCHEMA_VER ~ SCHEMA_VER 정수일 때만 적재한다(F-280) */
 export const MIN_SCHEMA_VER = 1;
@@ -43,6 +47,19 @@ export const isDocStdStatus = (v: unknown): v is DocStdStatus => (DOC_STD_STATUS
 /** 직접 추가한 인덱스(F-498 — 목업 e.ix { n, c }, BH-model-293). n = 인덱스 이름 · c = 열(속성 id 목록 — 목업의 물리명 대신 안정 id) */
 export interface IndexSnap { n: string; c: string[] }
 
+/**
+ * 연결 당시 참조 서명(MD-50 · T-P3-012 F-696) — 용어 연결 때 기록. term · words · dom · cls · grp = 용어 · 단어 · 도메인 · 분류 · 그룹 id, h = 그 정의들의 버전 해시.
+ * 해시는 호출하는 쪽이 termSigText(정규화 문자열)로 만든다(model-doc에 Node 모듈 금지 — canonicalize와 같은 원칙). 비교(worker)는 지금 서명과 id · h가 같은지.
+ */
+export interface TermSig { term: string; words?: string[]; dom?: string; cls?: string; grp?: string; h: string }
+
+/**
+ * 물리 반영 기준(T-P3-012 F-454 · F-559) — 문서에 물리 모델 사본을 넣지 않고 [물리에 반영] 시점의 스냅샷을 가리킨다.
+ * n 반영 순번(1부터, 반영마다 +1) · hash 그 시점 canonicalize(toSnapshot) 해시(호출자 계산) · at · by 반영 시각 · 사람 ·
+ * ckpt 그 스냅샷을 담은 체크포인트 id(서버가 저장 — 013 · 014, 없으면 칸 없음)
+ */
+export interface PhysBasis { n: number; hash: string; at: string; by: string; ckpt?: string }
+
 export interface FkPair { child: string; parent: string }
 export interface ViewPos { entity: string; x: number; y: number }
 
@@ -69,6 +86,8 @@ export interface AttrSnap {
   s?: DocStdStatus; reqDoc?: string; exReason?: string; term?: string;
   /** T-P2-503c 표준 맞추기 칸(rules DdlExtra.attrs 이름 그대로): cand 후보 연결(목업 model.html 2773줄) · naReason 비대상 사유(2785줄 — s = na일 때) */
   cand?: true; naReason?: string;
+  /** T-P3-012 연결 당시 참조 서명(MD-50) */
+  sig?: TermSig;
 }
 export interface EntitySnap {
   id: string; name: string; phys: string; desc: string; ref: EntityRef | null; imp: string | null; attrs: AttrSnap[]; xDiff?: XDiff;
@@ -76,6 +95,8 @@ export interface EntitySnap {
   reqDoc?: string; term?: string; ix?: IndexSnap[]; uks?: string[][];
   /** T-P2-503c(rules DdlExtra.entities 이름 그대로): ex 엔터티 표준 예외(목업 model.html 2767줄 e.ex) · exReason 예외 사유 */
   ex?: true; exReason?: string;
+  /** T-P3-012: cls 엔터티 분류(목업 e.c) · sig 엔터티 용어 연결 당시 참조 서명(MD-50) */
+  cls?: string; sig?: TermSig;
 }
 export interface RelationSnap {
   id: string; from: string; to: string; kind: RelKind; name: string;
@@ -83,13 +104,19 @@ export interface RelationSnap {
   /** T-P2-602m: xg 배타 묶음 id(같은 값 = 한 묶음 — 목업 r.xg, BH-model-092 · 187 · 208 ~ 210 · 313) · noFk FK 제외 사유(rules DdlExtra.relations.noFk) */
   xg?: string; noFk?: string;
 }
-export interface ViewSnap { id: string; name: string; imp: string | null; pos: ViewPos[] }
-export interface MemoSnap { id: string; text: string; view: string | null; x: number; y: number; imp: string | null }
+/** hide = 이 보기에서 숨긴 관계선(살아 있는 관계 id만 · id 순, T-P3-012 BH-model-408) — 없으면 칸 없음 */
+export interface ViewSnap { id: string; name: string; imp: string | null; pos: ViewPos[]; hide?: string[] }
+/** by = 메모 작성자(T-P3-012 F-467 — 목업 m.by) — 없으면 칸 없음 */
+export interface MemoSnap { id: string; text: string; view: string | null; x: number; y: number; imp: string | null; by?: string }
 
 /** 살아 있는 항목(지운 항목 제외) — 화면 · modelCheck · 투영 · 표준 판정이 같이 쓴다. */
 export interface LiveItems { entities: EntitySnap[]; relations: RelationSnap[]; views: ViewSnap[]; memos: MemoSnap[] }
 /** JSON 스냅샷 = 확정본 · 제출본 해시 · DDL의 입력. */
-export interface Snapshot extends LiveItems { schemaVer: number; meta: DocMeta }
+export interface Snapshot extends LiveItems {
+  schemaVer: number; meta: DocMeta;
+  /** 물리 반영 기준(T-P3-012) — 반영한 적이 없으면 칸 없음 */
+  pm?: PhysBasis;
+}
 
 export interface AttrInput {
   id?: string; name: string; phys?: string;
@@ -102,6 +129,8 @@ export interface AttrInput {
   s?: DocStdStatus | null; reqDoc?: string | null; exReason?: string | null; term?: string | null;
   /** T-P2-503c — false · null · 빈 문자열이면 칸을 쓰지 않는다 */
   cand?: boolean | null; naReason?: string | null;
+  /** T-P3-012 — null이면 칸을 쓰지 않는다 */
+  sig?: TermSig | null;
 }
 export interface EntityInput {
   id?: string; name: string; phys?: string; desc?: string; ref?: EntityRef | null; imp?: string | null; attrs?: AttrInput[]; del?: DelMark;
@@ -111,6 +140,8 @@ export interface EntityInput {
   reqDoc?: string | null; term?: string | null; ix?: readonly IndexSnap[] | null; uks?: ReadonlyArray<readonly string[]> | null;
   /** T-P2-503c — false · null · 빈 문자열이면 칸을 쓰지 않는다 */
   ex?: boolean | null; exReason?: string | null;
+  /** T-P3-012 — seq 생성 순번(createEntity가 끝 번호를 준다) · cls 분류 · sig 서명. null · 빈 값이면 칸을 쓰지 않는다 */
+  seq?: number | null; cls?: string | null; sig?: TermSig | null;
 }
 export interface RelationInput {
   id?: string; from: string; to: string; kind: RelKind; name?: string;
@@ -118,8 +149,10 @@ export interface RelationInput {
   /** T-P2-602m — null · 빈 문자열이면 칸을 쓰지 않는다 */
   xg?: string | null; noFk?: string | null;
 }
-export interface ViewInput { id?: string; name: string; imp?: string | null; pos?: ViewPos[]; del?: DelMark }
-export interface MemoInput { id?: string; text: string; view?: string | null; x?: number; y?: number; imp?: string | null; del?: DelMark }
+/** T-P3-012 — ord 보기 순서 · hide 숨긴 관계 id(null · 빈 목록이면 칸 없음) */
+export interface ViewInput { id?: string; name: string; imp?: string | null; pos?: ViewPos[]; del?: DelMark; ord?: number | null; hide?: readonly string[] | null }
+/** T-P3-012 — by 메모 작성자(null · 빈 값이면 칸 없음) */
+export interface MemoInput { id?: string; text: string; view?: string | null; x?: number; y?: number; imp?: string | null; del?: DelMark; by?: string | null }
 
 /** 안정 id 발급 — 브라우저 · Node 공통 WebCrypto(globalThis.crypto). */
 export function newId(): string {
