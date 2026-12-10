@@ -76,7 +76,7 @@ import { sourceKey, useDocSource } from '../model-confirm/docSource';
 import { markHidden } from '../model-confirm/hiddenGate';
 import { identityEpochNow } from '../../session/sessionIdentity';
 import { useModelG, useViewState } from './views/useModelG';
-import { itemsInView } from './views/viewModel';
+import { drawnItems, itemsInView } from './views/viewModel';
 import { liveItems, snapshotExtraOf } from '@neodb/model-doc';
 import { openDictTab } from '../../shell/treeCmdBus';
 import { pkFollow } from './panel/AttrTab';
@@ -365,7 +365,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     setChosenView(id);
   };
   /** 지금 보기에 그릴 것(406g — 전체가 아니면 그 보기에 배치된 엔터티만, 물리 배치는 406c대로 모든 엔터티) */
-  const shown = useMemo(() => (viewId === 'phys' ? items : itemsInView(items, viewId)), [items, viewId]);
+  const shown = useMemo(() => drawnItems(items, viewId), [items, viewId]);
   const [delAsk, setDelAsk] = useState<string | null>(null);
   const [layoutAsk, setLayoutAsk] = useState(false);
   const [layoutBusy, setLayoutBusy] = useState(false);
@@ -1422,7 +1422,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
               items,
               dbms: system.dbms,
               base: snapshotExtraOf(doc),
-              inView: (id) => itemsInView(items, viewId).entities.some((e) => e.id === id),
+              inView: (id) => shown.entities.some((e) => e.id === id),
               showAll: () => G.g.setView(ed.ALL_VIEW),
               select,
               center: (id) => canvas.current?.center(id),

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fromSnapshot, liveItems, viewsMap, type LiveItems } from '@neodb/model-doc';
 import type { DictSearchItem } from '@neodb/api-client';
 import { GRID_PAGE, bulkPlan, gridCount, gridRows, marks, replacePlan, applySig } from '../src/pages/model/grid/gridModel';
-import { initialView, inView, viewDelToast, itemsInView, nameError, newViewName, viewKey, viewList } from '../src/pages/model/views/viewModel';
+import { initialView, inView, viewDelToast, itemsInView, drawnItems, nameError, newViewName, viewKey, viewList } from '../src/pages/model/views/viewModel';
 import * as vo from '../src/pages/model/views/viewOps';
 import * as ed from '../src/pages/model/edits';
 import { DICT_LIMIT, basketRowOf, dictMoreText, dictNoneText, srcBadge, termAttrInput, wizardHref } from '../src/pages/model/dict/dictModel';
@@ -78,6 +78,17 @@ describe('다이어그램 보기(DG-R01)', () => {
     expect(itemsInView(withView(), 'all').entities.length).toBe(3);
     expect(inView(withView(), 'v1', 'e-cust')).toBe(false);
     expect(inView(withView(), 'all', 'e-cust')).toBe(true);
+  });
+  it('[TP3017-R1-02][BH-model-065] 그리는 것 = 물리 배치는 모든 엔터티(phys 좌표가 없어도) · 사용자 보기는 그 보기 안만 — ‘미준수’ 이동의 보기 밖 판정 기준', () => {
+    const it0 = withView();
+    // phys 보기에 좌표가 하나도 없어도 물리 배치는 모든 엔터티를 그린다(ModelPage shown — 406c) → 보이는 대상이라 전체 보기로 바꾸지 않음
+    expect(it0.views.find((v) => v.id === 'phys')?.pos.some((p) => p.entity === 'e-cust') ?? false).toBe(false);
+    expect(drawnItems(it0, 'phys').entities.map((e) => e.id)).toEqual(it0.entities.map((e) => e.id));
+    expect(drawnItems(it0, 'phys').entities.some((e) => e.id === 'e-cust')).toBe(true);
+    // 사용자 보기 밖 대상 → 그리지 않음(전체 보기로 바꿀 대상)
+    expect(drawnItems(it0, 'v1').entities.some((e) => e.id === 'e-cust')).toBe(false);
+    expect(drawnItems(it0, 'v1').entities.map((e) => e.id)).toEqual(['e-ord']);
+    expect(drawnItems(it0, 'all')).toBe(it0);
   });
   it('[BH-model-011] 주소 → 기억 → 전체, 없거나 지운 보기는 전체', () => {
     const items = withView();

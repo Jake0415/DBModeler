@@ -69,13 +69,22 @@ function ConfirmPanelBody({ ctl }: { ctl: ConfirmCtl }) {
       queryFn: async () => {
         const r = await api.call('approvalsGet', { path: { id } });
         // 열람 범위 밖(404 · 403)이면 null — 번호 · 링크를 보이지 않는다(F-688 ①). 단계가 없는 성공도 ‘볼 수 있음’으로 구분
-        return r.ok ? { step: r.data.step ?? null } : null;
+        if (r.ok) return { step: r.data.step ?? null };
+        if (r.status === 404 || r.status === 403) return null;
+        // 그 밖의 실패(5xx · 네트워크)는 ‘없음’이 아니라 ‘확인 못 함’(TP3017-R1-01)
+        throw new Error(`approvalsGet ${r.status}`);
       },
+      retry: false,
     })),
   });
   const docOf = (id: string) => docQs[docIds.indexOf(id)]?.data ?? null;
-  // 상세 조회에 성공한 신청만 건수 · 행에 넣는다 — 404 · 403(열람 범위 밖) · 조회 중은 빼서 신청 존재를 드러내지 않음(F-688 ① · TP3017-01)
+  // 상세 조회에 성공한 신청만 건수 · 행에 넣는다 — 404 · 403(열람 범위 밖)은 빼서 신청 존재를 드러내지 않음(F-688 ① · TP3017-01)
   const seen = links.filter((l) => docOf(l.docId) !== null);
+  // 조회 중 · 실패(404 · 403 제외)인 신청 — 신청 정보 없이 상태만, ‘0 · 없음’으로 보이지 않게(목업 513 ~ 517 · BH-model-351, TP3017-R1-01)
+  const reqPending = docQs.some((q) => q.isPending);
+  const reqFailed = docQs.some((q) => q.isError);
+  const reqUnknown = reqPending || reqFailed;
+  const reqState = reqPending ? '연결된 용어 신청을 조회 중입니다…' : '연결된 용어 신청을 확인하지 못했습니다 — 결재함에서 확인하세요';
   // 362: 지금 못 하는 이유(권한 · 잠금) — 흐리게 + 누르면 토스트. 권한이 빠졌으면(역할 회수 잠금 포함) 목업 문구 ‘확정 신청 권한이 없습니다 …’
   const revoked = (h.lockKey ?? '').startsWith('revoked');
   const dimWhy = ctl.access.state !== 'show' || revoked ? T.noPerm : ctl.lock;
@@ -317,7 +326,7 @@ function ConfirmPanelBody({ ctl }: { ctl: ConfirmCtl }) {
           </tbody>
         </table>
         <div className="section-t">
-          연결된 용어 신청 <span className="badge b-info" id="cf-reqn">{seen.length}</span> <span className="caption muted">신청 중 용어로 준수에 들어간 속성 — 결재자가 확인합니다</span>
+          연결된 용어 신청 <span className="badge b-info" id="cf-reqn">{reqUnknown && !seen.length ? '—' : seen.length}</span> <span className="caption muted">신청 중 용어로 준수에 들어간 속성 — 결재자가 확인합니다</span>
         </div>
         <div id="cf-req">
           {seen.length ? (
@@ -349,7 +358,17 @@ function ConfirmPanelBody({ ctl }: { ctl: ConfirmCtl }) {
                 </tbody>
               </table>
               <div className="caption muted u-mt-4">진행 중인 용어 신청은 결재 상세에 함께 표시되고, 승인자가 확인해야 승인됩니다. 반려·회수된 신청이 있으면 확정할 수 없습니다.</div>
+              {reqUnknown && (
+                <div className="caption muted u-mt-4" role="status" id="cf-req-state">
+                  {reqState}
+                </div>
+              )}
             </>
+          ) : reqUnknown ? (
+            // ‘없음’은 신청이 정말 없을 때만(목업 513 ~ 517) — 조회 중 · 실패는 개별 신청 정보 없이 상태만(TP3017-R1-01)
+            <div className="caption muted" role="status" id="cf-req-state">
+              {reqState}
+            </div>
           ) : (
             <div className="caption muted">없음</div>
           )}

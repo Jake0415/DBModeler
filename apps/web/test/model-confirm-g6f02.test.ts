@@ -420,6 +420,33 @@ describe('확정 신청 패널 — 참조자 · 연결된 용어 신청 · 흐�
     expect(screen.queryByRole('link', { name: 'AP-REQ-9' })).toBeNull();
     expect($('#cf-req a[href*="AP-REQ-9"]')).toBeNull();
   });
+  it.each([
+    ['조회 중', 'pending', '조회 중'],
+    ['5xx 실패', 500, '확인하지 못했습니다'],
+  ] as const)('[TP3017-R1-01][BH-model-351] 연결된 용어 신청 상세가 %s이면 ‘0 · 없음’이 아니라 신청 정보 없이 상태만 보인다', async (_n, mode, text) => {
+    const d = clean();
+    const calls: string[] = [];
+    const base = judgeServer({ docs: {} });
+    const f = fakeVersions(meOf('tmod'), { versions: [{ ver: 4, state: 'edit', rev: 4, baseVer: 3, snapshot: null, docId: null, freeze: null } as never] }, async (url, init) => {
+      const p = new URL(url, 'http://x').pathname;
+      if (p.startsWith('/api/v1/approvals/')) {
+        calls.push(p);
+        if (mode === 'pending') return new Promise<never>(() => {});
+        return { status: mode, body: { code: 'SERVER_INTERNAL', message: 'x' } };
+      }
+      return base(url, init);
+    });
+    await openConfirm(f, { items: liveItems(d) });
+    await waitFor(() => expect(calls).toContain('/api/v1/approvals/AP-REQ-9'));
+    await settle();
+    await waitFor(() => expect($('#cf-req')!.textContent).toContain(text));
+    // ‘없음’ · 0건으로 보이지 않는다 — 신청 번호 · 링크 · 속성 행도 없다
+    expect($('#cf-reqn')!.textContent).not.toBe('0');
+    expect($('#cf-req')!.textContent).not.toBe('없음');
+    expect($('#cf-req table')).toBeNull();
+    expect($('#cf-req')!.textContent).not.toContain('AP-REQ-9');
+    expect($('#cf-req a[href*="AP-REQ-9"]')).toBeNull();
+  });
   it('[BH-model-353][BH-model-354][BH-model-355][BH-model-357] 참조자 기본 칩 · [+ 참조자] 고르기 · 칩 빼기 · 신청 본문 cc · 알림 ‘1단계 담당 n명에게’', async () => {
     const d = clean();
     const f = fakeVersions(meOf('tmod'), { versions: [{ ver: 4, state: 'edit', rev: 4, baseVer: 3, snapshot: null, docId: null, freeze: null } as never] }, judgeServer({ docs: { 'AP-REQ-9': 'da' }, rows: [{ itemId: 'a1', kind: 'attr', entityId: 'e1', st: 'req', code: 'T-WAIT', cand: null, s: 'req', gone: false, xt: null }] }));
