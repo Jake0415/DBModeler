@@ -751,7 +751,8 @@
           "RESTORE_PLAN_CHANGED",
           "SERVER_INTERNAL",
           "SERVER_UNAVAILABLE",
-          "SERVER_AUDIT_FAILED"
+          "SERVER_AUDIT_FAILED",
+          "SESSION_ACTOR_MISMATCH"
         ],
         "parameters": [
           {
@@ -765,6 +766,9 @@
           },
           {
             "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
           }
         ],
         "requestBody": {
@@ -961,7 +965,7 @@
             }
           },
           "409": {
-            "description": "충돌 — 저장본 바뀜(다시 비교) · 결재 중 · 확정본 · 고정 중 · 같은 키 다른 본문",
+            "description": "충돌 — 저장본 바뀜(다시 비교) · 결재 중 · 확정본 · 고정 중 · 같은 키 다른 본문 · 행위자 확인 거절 SESSION_ACTOR_MISMATCH(F-721) — oneOf 분기 SessionActorMismatchError { code, message, detail: { reason: missing | mismatch } }",
             "content": {
               "application/json": {
                 "schema": {
@@ -1013,6 +1017,24 @@
                       "field": "Idempotency-Key",
                       "detail": {
                         "reason": "idempotency_key_reused"
+                      }
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "mismatch"
+                      }
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH_missing": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "missing"
                       }
                     }
                   }
@@ -1126,6 +1148,18 @@
           "maxLength": 128
         },
         "description": "같은 되돌리기 재시도를 한 번만 처리하는 키(0006 공용 멱등 + change_batches.request_key = @neodb/rules checkpointRestoreRequestKey)"
+      },
+      "ActorId": {
+        "name": "X-NeoDB-Actor",
+        "in": "header",
+        "required": true,
+        "description": "행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[!-~]+$"
+        }
       }
     },
     "schemas": {
@@ -1706,9 +1740,50 @@
           },
           {
             "$ref": "#/components/schemas/RestoreStateConflict"
+          },
+          {
+            "$ref": "#/components/schemas/SessionActorMismatchError"
           }
         ],
-        "description": "409 — 저장본 바뀜(다시 비교) · 멱등 키 충돌 · 상태(결재 중 LOCK_HELD · 확정본 CONFLICT_STATE · 고정 중 CONFLICT_FROZEN)"
+        "description": "409 — 저장본 바뀜(다시 비교) · 멱등 키 충돌 · 상태(결재 중 LOCK_HELD · 확정본 CONFLICT_STATE · 고정 중 CONFLICT_FROZEN) · 행위자 확인 거절(SessionActorMismatchError — SESSION_ACTOR_MISMATCH, F-721)"
+      },
+      "SessionActorMismatchError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "detail"
+        ],
+        "description": "409 SESSION_ACTOR_MISMATCH(F-721 · T-P3-001) — 쓰기 요청의 행위자 헤더(X-NeoDB-Actor)가 없거나(missing) 세션 계정과 다르면(mismatch) 쓰기 전에 거절한다. @neodb/domain ACTOR_MISMATCH_REASONS",
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "SESSION_ACTOR_MISMATCH"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "missing",
+                  "mismatch"
+                ]
+              }
+            }
+          }
+        }
       }
     }
   }

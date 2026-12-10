@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { main as checkMain } from '../src/cli/check.js';
 import { DEFAULT_INPUT, main as generateMain, resolveInput } from '../src/cli/generate.js';
-import { OPEN_OPERATIONS_FILE } from '../src/cli/shared.js';
+import { OPEN_OPERATIONS_FILE, PACKAGE_ROOT, runCheck } from '../src/cli/shared.js';
+const EMPTY_OPEN_FILE = resolve(PACKAGE_ROOT, 'test/fixtures/empty.open-operations.json');
 
 const fixturePath = fileURLToPath(new URL('./fixtures/sample.openapi.json', import.meta.url));
 /** 시험용 조각의 공개 · 세션 전용 허용 목록 — 저장소 목록(contract/open-operations.json)이 실제 문서 기준으로 바뀌어도 시험은 그대로 */
@@ -201,5 +202,25 @@ describe('api:generate 명령', () => {
     const dir = tempDir();
     copyFileSync(fixturePath, join(dir, 'doc.json'));
     expect(resolveInput(['doc.json'], dir)).toBe(join(dir, 'doc.json'));
+  });
+});
+
+describe('[F-721] C14 끄는 분기 — 서버 문서(DEFAULT_INPUT) 입력에서만(T-P3-002가 지운다)', () => {
+  const bad = {
+    openapi: '3.1.0',
+    info: { title: 't', version: '0' },
+    paths: { '/api/v1/things': { post: { operationId: 'thingsMake', 'x-perm': 'dict.view', 'x-errors': [], responses: { '200': { description: 'ok' } } } } },
+  };
+  it('[F-721] 서버 문서 입력이면 C14를 건너뛰고, 다른 입력(조각 · 시험 문서)이면 적용한다', () => {
+    const skip = runCheck(bad, EMPTY_OPEN_FILE, DEFAULT_INPUT);
+    const apply = runCheck(bad, EMPTY_OPEN_FILE, resolve(PACKAGE_ROOT, 'contract/fragments/x.openapi.json'));
+    const noInput = runCheck(bad, EMPTY_OPEN_FILE);
+    expect(skip.ok && skip.violations).toEqual([]);
+    for (const r of [apply, noInput]) {
+      expect(r.ok).toBe(true);
+      const reasons = r.ok ? r.violations.map((v) => v.reason) : [];
+      expect(reasons.some((x) => x.includes('SESSION_ACTOR_MISMATCH'))).toBe(true);
+      expect(reasons.some((x) => x.includes('X-NeoDB-Actor'))).toBe(true);
+    }
   });
 });
