@@ -5,6 +5,7 @@
 .xi2 .stepview[data-step="1"] > .pad { max-width:980px; }
 .xi2 .stepview[data-step="4"] > .pad { max-width:640px; }
 .xi2 .stepview[data-step="6"] > .pad { max-width:760px; }
+.xi2 .sum6-sub { color:var(--fg-2); font-size:12px; }
 .xi2 .modes { display:flex; flex-direction:column; border:1px solid var(--ds-gray-400); border-radius:var(--r-lg); margin-bottom:20px; }
 .xi2 .modecard { display:flex; gap:12px; align-items:flex-start; padding:12px 16px; cursor:pointer; }
 .xi2 .modecard + .modecard { border-top:1px solid var(--ds-gray-400); }

@@ -1,9 +1,9 @@
 // 사전 엑셀 일괄 가짜 서버 — 화면 시험용(MSW 없음). 응답 모양은 계약 조각 packages/api-client/contract/fragments/dict-batch.openapi.json(T-P3-101) 그대로.
 // 묶음: 올리기(202 reading) → GET마다 진행(readSteps번) → ready(임시 저장 · counts) | failed(fail 코드). 쓰기(매핑 · 취소)는 If-Match = rev(다르면 409).
 import { DICT_BATCH_HEADER_SPECS, DICT_ROW_STATES, type DictBatchCounts, type DictBatchKind, type DictBatchMode } from '@neodb/domain';
-import { mapHeaders, type HeaderSpec } from '@neodb/rules';
+import { dictBatchDocSub, dictBatchItems, dictBatchPlan, mapHeaders, type HeaderSpec } from '@neodb/rules';
 import type { Me } from '@neodb/api-client';
-import type { DictBatch, DictBatchEdit, DictBatchFixes, DictBatchRow, HeaderMapLite } from '../src/pages/excel-import/types';
+import type { DictBatch, DictBatchEdit, DictBatchFixes, DictBatchItem, DictBatchPlan, DictBatchRow, HeaderMapLite } from '../src/pages/excel-import/types';
 import { fakeAuth } from './authServer';
 import type { Responder } from './render';
 
@@ -162,6 +162,15 @@ export interface FakeBatches {
   fixAnswer: Answer[];
   /** 파일 응답(없으면 200 XLSX) */
   fileAnswer: Answer | null;
+  /** GET 묶음의 stale(다시 검증 배너) — 다시 검증하면 비운다 */
+  stale: { what: 'policy' | 'dict'; msg: string } | null;
+  /** 6단계 신청 계획 응답(없으면 rules dictBatchPlan · dictBatchItems로 계산) · 막는 이유 */
+  planAnswer: Answer | null;
+  planBlocks: string[];
+  /** 신청 응답을 차례로 정함(없으면 token · If-Match 확인 뒤 201 · 결재 문서 REQ-2026-0040) */
+  submitAnswer: Answer[];
+  /** 다시 검증 응답을 차례로 정함(없으면 202 reading → readSteps번 뒤 ready) */
+  revalidateAnswer: Answer[];
   /** 보낸 요청 */
   sent: Array<{ url: string; method: string; body: unknown; headers: Record<string, string>; form?: Record<string, string> }>;
 }
@@ -193,6 +202,11 @@ export function fakeBatches(me: Me): FakeBatches {
     fileAnswer: null,
     uploadGate: null,
     headerMap: {},
+    stale: null,
+    planAnswer: null,
+    planBlocks: [],
+    submitAnswer: [],
+    revalidateAnswer: [],
     sent: [],
     responder: (url, init) => {
       const method = init.method ?? 'GET';
@@ -249,7 +263,42 @@ export function fakeBatches(me: Me): FakeBatches {
             else Object.assign(b, { status: 'ready', state: '임시 저장', progress: 100, rowsDone: b.rowsTotal, counts: f.countRows ? countsOf(f.rows) : COUNTS, fixRev: f.readyFixRev, rev: b.rev + 1, updatedAt: '2026-11-16T00:21:00Z' });
           } else Object.assign(b, { progress: pct, rowsDone: Math.round((b.rowsTotal * pct) / 100) });
         }
-        return { status: 200, body: { batch: { ...b }, headerMap: f.headerMap[b.kind] ?? HEADERS[b.kind], stale: null } };
+        return { status: 200, body: { batch: { ...b }, headerMap: f.headerMap[b.kind] ?? HEADERS[b.kind], stale: f.stale } };
+      }
+      if (sub === '/plan' && method === 'GET') {
+        if (f.planAnswer) return f.planAnswer;
+        return { status: 200, body: planOf(f, b) };
+      }
+      if (sub === '/submit' && method === 'POST') {
+        const q = f.submitAnswer.shift();
+        if (q) {
+          q.then?.(b);
+          return { status: q.status, body: q.body };
+        }
+        const s = stale();
+        if (s) return s;
+        if (b.status !== 'ready') return { status: 409, body: { code: 'CONFLICT_STATE', message: '그사이 상태가 바뀌었습니다', detail: { status: b.status } } };
+        if ((body as { token?: string }).token !== planOf(f, b).token) return { status: 409, body: { code: 'DICT_BATCH_CHANGED', message: '신청하지 않았습니다', detail: { what: 'fix', rows: [] } } };
+        const p = planOf(f, b);
+        const doc = { id: 'REQ-2026-0040', step: 'da' as const, title: `엑셀 일괄 — 용어 ${p.items.length}건 (${b.fileName})`, part: 0, n: p.items.length, sub: p.sub };
+        Object.assign(b, { status: 'submitted', state: '신청됨', rev: b.rev + 1, submittedAt: '2026-11-16T00:30:00Z', docs: [...b.docs, doc] });
+        return { status: 201, body: { batch: { ...b }, docs: b.docs } };
+      }
+      if (sub === '/revalidate' && method === 'POST') {
+        const q = f.revalidateAnswer.shift();
+        if (q) return { status: q.status, body: q.body };
+        const s = stale();
+        if (s) return s;
+        f.stale = null;
+        Object.assign(b, { status: 'reading', state: '검증 중', progress: 0, rowsDone: 0, rev: b.rev + 1 });
+        f.state.reads = 0;
+        return { status: 202, body: { ...b } };
+      }
+      if (sub === '/basket' && method === 'POST') {
+        const s = stale();
+        if (s) return s;
+        Object.assign(b, { basketN: (body as { n: number }).n, rev: b.rev + 1 });
+        return { status: 200, body: { ...b } };
       }
       if (sub === '/rows' && method === 'GET') {
         // 키셋 쪽 — st 거르기 · cursor(마지막 순번 n) 뒤 limit개(계약 RowLimit 최대 1000)
@@ -319,6 +368,13 @@ export function fakeBatches(me: Me): FakeBatches {
     },
   };
   return f;
+}
+
+/** 신청 계획 — 서버처럼 공용 rules dictBatchPlan · dictBatchDocSub · dictBatchItems. token = 고친 횟수 · 행 상태의 지문 흉내 */
+function planOf(f: FakeBatches, b: DictBatch): DictBatchPlan {
+  const p = dictBatchPlan(f.rows.map((r) => ({ n: r.n, r: r.r, st: r.st, itemId: r.itemId, itemVer: r.itemVer, curVer: r.itemVer, values: r.values, choice: r.choice ?? null, pick: r.pick ?? null, unuseWhy: r.unuseWhy ?? null })));
+  const token = (String(b.fixRev) + f.rows.map((r) => r.st).join('')).padEnd(64, '0').slice(0, 64).replace(/[^0-9a-f]/g, 'a');
+  return { sub: dictBatchDocSub(p), items: dictBatchItems(b.kind, p) as unknown as DictBatchItem[], blocks: f.planBlocks, token };
 }
 
 /** 분류별 건수 */
