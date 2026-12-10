@@ -279,7 +279,112 @@ export function parseSearchFilters(p: { kind?: string; src?: string; match?: str
   if (kind !== 'all' && !parseDictKind(kind)) return fail('VALIDATION_FORMAT', 'kind', `종류는 all · ${DICT_KINDS.join(' · ')} 중 하나입니다`);
   const src = p.src || 'all';
   if (src !== 'all' && !(DICT_SRC as readonly string[]).includes(src)) return fail('VALIDATION_FORMAT', 'src', '출처는 all · common · org 중 하나입니다');
-  const match = p.match || 'auto';
+  // 생략만 기본값 auto — 빈 값(match=)은 400(F-766)
+  const match = p.match === undefined ? 'auto' : p.match;
   if (!(DICT_SEARCH_MATCH as readonly string[]).includes(match)) return fail('VALIDATION_FORMAT', 'match', '일치 방식은 auto · contains · name 중 하나입니다');
   return { ok: true, kind: kind as DictSearchKind, src: src as DictSearchSrc, match: match as DictSearchMatchRule };
 }
+
+/* ---------- 필터 팝오버 조건(T-P3-007 · F-305 · F-819) — 목업 dictionary.html f-pop · condState 키 그대로 ---------- */
+
+/** 상태 칩(목업 data-st): pending = 신청 중(진행 중 신청이 걸림) · mine = 내 신청 중 · needFix = 보완 필요(반려 표시가 걸린 내 신청) · retired = 사용 중지 · unused = 안 씀(유효인데 모델에서 쓰지 않음) */
+export const SEARCH_ST = ['pending', 'mine', 'needFix', 'retired', 'unused'] as const;
+export type SearchSt = (typeof SEARCH_ST)[number];
+/** 정렬 — rank = 검색 순위(기본, 빈 검색은 이름 순) · recent = 최근 변경 순(변경일 내림차순 · id — 목업 빈 검색 ‘최근 변경’) */
+export const SEARCH_SORT = ['rank', 'recent'] as const;
+export type SearchSort = (typeof SEARCH_SORT)[number];
+/** 변경일 필터(일) — 목업 since 7 · 30 */
+export const SEARCH_SINCE_DAYS = [7, 30] as const;
+/** 도메인 그룹 · 적용 범위 값 상한(id · 시스템 코드) */
+const COND_ID_MAX = 64;
+const COND_ID_RE = /^[\x21-\x7e]+$/;
+
+/** 필터 팝오버 질의 칸(검색 API 질의 이름 = 목업 condState 키). 종류 · 출처 · 일치 방식은 parseSearchFilters */
+export interface SearchFilterInput {
+  st?: string;
+  dg?: string;
+  fscope?: string;
+  fcha?: string | number;
+  since?: string | number;
+  flen?: string;
+  fdom?: string;
+  disc?: string;
+  sort?: string;
+}
+export interface SearchConditions {
+  ok: true;
+  /** 상태 칩 — null = 전체 */
+  st: SearchSt | null;
+  /** 도메인 그룹 id(dict.domain_groups.id) — 도메인 · 그 도메인을 쓰는 용어 · 코드 */
+  dg: string | null;
+  /** 적용 범위 — '' 아님: 'only-sys' 또는 시스템 코드(@neodb/rules scopeFilterMatches) */
+  fscope: string | null;
+  /** 제정 차수 n(enactRoundNo가 n인 항목) */
+  fcha: number | null;
+  /** 최근 n일 안에 바뀐 항목(한국 날짜 기준 — dictChangeSince와 같은 셈) */
+  since: 7 | 30 | null;
+  /** 도메인 길이 범위(양끝 포함 — 목업 0-10 · 11-100 · 101-99999). 길이 없는 항목은 빠진다 */
+  flen: { lo: number; hi: number } | null;
+  /** 도메인 연결 — y = 용어의 도메인이 사전에 있음 · n = 없음(용어만 남는다) */
+  fdom: 'y' | 'n' | null;
+  /** 원본 폐기 항목 포함(기본 false — 목업 fdisc) */
+  disc: boolean;
+  sort: SearchSort;
+}
+
+const posInt = (v: string | number): number | null => {
+  const s = String(v);
+  return /^[1-9][0-9]{0,8}$/.test(s) ? Number(s) : null;
+};
+
+/** 필터 팝오버 조건 해석 — 칸이 없으면 null(전체). 빈 값은 생략과 같다(fcha · flen 제외 — 값이 필요한 칸은 빈 값이 400) */
+export function parseSearchConditions(p: SearchFilterInput): SearchConditions | RuleFail {
+  const F = (field: string, reason: string) => fail('VALIDATION_FORMAT', field, reason);
+  const st = p.st || null;
+  if (st !== null && !(SEARCH_ST as readonly string[]).includes(st)) return F('st', `상태는 ${SEARCH_ST.join(' · ')} 중 하나입니다`);
+  const dg = p.dg || null;
+  if (dg !== null && (dg.length > COND_ID_MAX || !COND_ID_RE.test(dg))) return F('dg', `도메인 그룹은 ${COND_ID_MAX}자까지 빈칸 없는 id입니다`);
+  const fscope = p.fscope || null;
+  if (fscope !== null && (fscope.length > COND_ID_MAX || !COND_ID_RE.test(fscope))) return F('fscope', `적용 범위는 only-sys 또는 ${COND_ID_MAX}자까지 시스템 코드입니다`);
+  let fcha: number | null = null;
+  if (p.fcha !== undefined) {
+    fcha = posInt(p.fcha);
+    if (fcha === null) return F('fcha', '제정 차수는 1 이상 정수입니다');
+  }
+  let since: 7 | 30 | null = null;
+  if (p.since !== undefined && p.since !== '') {
+    const n = Number(p.since);
+    if (!(SEARCH_SINCE_DAYS as readonly number[]).includes(n) || String(n) !== String(p.since)) return F('since', '변경일은 7 · 30(일) 중 하나입니다');
+    since = n as 7 | 30;
+  }
+  let flen: { lo: number; hi: number } | null = null;
+  if (p.flen !== undefined) {
+    const m = /^(0|[1-9][0-9]{0,8})-(0|[1-9][0-9]{0,8})$/.exec(p.flen);
+    if (!m || +m[1]! > +m[2]!) return F('flen', '길이는 ‘하한-상한’(0 이상 정수, 하한 ≤ 상한)입니다');
+    flen = { lo: +m[1]!, hi: +m[2]! };
+  }
+  const fdom = p.fdom || null;
+  if (fdom !== null && fdom !== 'y' && fdom !== 'n') return F('fdom', '도메인 연결은 y · n 중 하나입니다');
+  if (p.disc !== undefined && p.disc !== '' && p.disc !== '1' && p.disc !== '0') return F('disc', '원본 폐기 포함은 1 · 0 중 하나입니다');
+  const sort = p.sort || 'rank';
+  if (!(SEARCH_SORT as readonly string[]).includes(sort)) return F('sort', `정렬은 ${SEARCH_SORT.join(' · ')} 중 하나입니다`);
+  return { ok: true, st: st as SearchSt | null, dg, fscope, fcha, since, flen, fdom: fdom as 'y' | 'n' | null, disc: p.disc === '1', sort: sort as SearchSort };
+}
+
+/** 제정 차수 번호(목업 chaN) — 원문 앞의 숫자(‘8차(2025.11)’ → 8 · 기관 공표 차수 ‘12’ → 12), 숫자가 없으면 null(필터에서 빠진다) */
+export function enactRoundNo(raw: string | null | undefined): number | null {
+  const m = /^(\d+)/.exec(String(raw ?? ''));
+  return m && +m[1]! > 0 ? +m[1]! : null;
+}
+
+/* ---------- 공백(F-371 · F-400) ---------- */
+
+/**
+ * 공백 글자 — 목업(JS 정규식 \s)과 같은 집합: \t \n \v \f \r 공백 · U+00A0(NBSP) · U+1680 · U+2000 ~ U+200A · U+2028 · U+2029 · U+202F · U+205F · U+3000 · U+FEFF.
+ * PostgreSQL `\s` · `[[:space:]]`는 로캘에 따라 NBSP 등을 빼므로(PG 18 en_US.utf8 실측 — F-400) SQL은 이 글자들로 만든 대괄호 식(`[${SEARCH_SPACE_CHARS}]`)을 매개변수로 쓴다.
+ */
+export const SEARCH_SPACE_CHARS = String.fromCharCode(0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0xa0, 0x1680, ...Array.from({ length: 11 }, (_, i) => 0x2000 + i), 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff);
+/** SQL regexp_replace 패턴(대괄호 식) — 공백 글자를 지울 때 */
+export const SEARCH_SPACE_CLASS = `[${SEARCH_SPACE_CHARS}]`;
+/** 공백을 모두 지운 값(붙여 찾기 — 목업 has의 띄어쓰기 흡수) */
+export const compactSpaces = (s: string): string => s.replace(/\s/gu, '');

@@ -122,6 +122,15 @@ const utf8Len = (s: string): number => {
   for (const ch of s) { const c = ch.codePointAt(0)!; n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; }
   return n;
 };
+/**
+ * 식별자 값 하나의 판정(F-415 — 시스템 스키마 등록 검사가 DDL 판정과 같은 규칙을 쓰게): 따옴표 없는 식별자 규칙(IDENT_RE) · 길이(DBMS_NAME_MAX —
+ * Oracle · Tibero · PostgreSQL은 UTF-8 바이트, MySQL은 글자) · 예약어. 통과면 null, 아니면 'ident' | 'length' | 'reserved'.
+ */
+export function identProblem(name: string, dbms: Dbms): 'ident' | 'length' | 'reserved' | null {
+  if (!IDENT_RE[dbms].test(name)) return 'ident';
+  if ((dbms === 'MySQL' ? [...name].length : utf8Len(name)) > DBMS_NAME_MAX[dbms]) return 'length';
+  return isDbmsReserved(name, dbms) ? 'reserved' : null;
+}
 const bad = (p: string | null | undefined) => !p || p === '—';
 const U = (s: string) => String(s).toUpperCase();
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);

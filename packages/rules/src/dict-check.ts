@@ -13,6 +13,7 @@ import {
   type RuleCharClass,
   type RuleLevel,
 } from '@neodb/domain';
+import { dictScopeProblems, finalDictScope, type DictScope } from './dict-scope.js';
 
 /**
  * 사전 신청 검사(T-P2-201b, D-036) — 목업 assets/app.js 1183줄 checkItem과 같은 판정 · 같은 문구 · 같은 순서.
@@ -22,6 +23,12 @@ import {
  * 목업과 다른 점(데이터 모양만): 종류 entity → entity-term · 상태 사용/미사용/삭제 보관 → active/retired/archived · 형식단어 'Y' → isFormat ·
  *   코드 적용 범위 '시스템' → codeScope 'system'. 목업 knownDomains의 고정 이름 목록(목업 시드 대용)은 넣지 않는다 — 아는 도메인 = ctx.dict의 반영된 사용 중 도메인.
  */
+
+/**
+ * 검사 항목 + 고른 분해(domain CheckItem.parts — T-P3-101 TP3101-02). worktree 접합(node_modules가 main의 domain을 본다) 때문에 rules 쪽에서 한 번 더 적는다 —
+ * main 병합 뒤에는 CheckItem과 같다.
+ */
+export type CheckItemP = CheckItem & { parts?: readonly string[] };
 
 /** 검사 ctx — 서버는 DB에서, 화면은 API 결과로 채운다 */
 export interface CheckCtxInput {
@@ -43,6 +50,11 @@ export interface CheckCtxInput {
   batch?: readonly CheckItem[];
   /** 변경 검사: 자기 자신(항목 ID)은 비교에서 뺀다 */
   self?: string;
+  /**
+   * 변경 검사: 원본 항목의 적용 범위 · 대상 시스템(TP3007-01) — 있으면 신청 검사도 반영 재검사와 같은 finalDictScope(신청 칸, 원본)로 판정한다.
+   * 항목은 신청이 실은 칸만(codeScope · sys — 원본을 합친 값이 아니라). 없으면 원본에 따라 갈리는 판정은 반영 쪽에 맡긴다.
+   */
+  orig?: { scope?: DictScope; targetSystem?: string | null };
 }
 
 /* ---------- 문구 도우미 ---------- */
@@ -212,8 +224,14 @@ export function openForKind<T extends { item: { kind: CheckItem['kind'] } }>(ope
  * 이름 → 단어 분해(목업 decompose) — 사전 단어 위에 결재 중 신규 단어(승인 전), 그 위에 같이 작성 중인 단어(바구니 — 변경 단어는 바뀐 이름 · 약어,
  * 옛 이름은 빠짐 · 결정 Q1). 앞에서부터 가장 긴 단어, 모르는 글자는 묶어 unknown 한 조각.
  * extra를 주지 않으면 ctx.batch의 단어 행.
+ * picked = 고른 분해(MD-09 · TP3101-02): 이어 붙여 name과 같고 조각마다 아는 단어(같은 사전 · 신청 · 바구니 기준)이면 그 분해를 그대로 쓴다 — 아니면 무시.
  */
-export function decomposeName(name: string, ctx: CheckCtxInput, extra: readonly CheckItem[] = (ctx.batch ?? []).filter((b) => b.kind === 'word')): DecomposeResult {
+export function decomposeName(
+  name: string,
+  ctx: CheckCtxInput,
+  extra: readonly CheckItem[] = (ctx.batch ?? []).filter((b) => b.kind === 'word'),
+  picked?: readonly string[],
+): DecomposeResult {
   const base = wordMap(ctx.dict);
   const baseKeys = [...base.keys()].sort((a, b) => b.length - a.length);
   const ov = new Map<string, WordInfo>();
@@ -238,6 +256,11 @@ export function decomposeName(name: string, ctx: CheckCtxInput, extra: readonly 
     }
     if (w.name && w.abbr) ov.set(w.name, { w: w.name, abbr: w.abbr, ok: true });
   }
+  const sus = (ps: readonly DecomposePart[]) => ps.some((p) => !p.unknown && p.w.length === 1 && !['명', '자'].includes(p.w));
+  if (picked && picked.length && picked.join('') === name) {
+    const ps = picked.map((w) => cur(w));
+    if (ps.every((p): p is WordInfo => !!p)) return { parts: ps, sus: sus(ps) };
+  }
   const okeys = [...ov.keys()].sort((a, b) => b.length - a.length);
   const parts: DecomposePart[] = [];
   let i = 0;
@@ -259,7 +282,7 @@ export function decomposeName(name: string, ctx: CheckCtxInput, extra: readonly 
     }
   }
   if (unknown) parts.push({ w: unknown, unknown: true });
-  return { parts, sus: parts.some((p) => !p.unknown && p.w.length === 1 && !['명', '자'].includes(p.w)) };
+  return { parts, sus: sus(parts) };
 }
 
 /** 도메인명 → 분류 · 축약명 · 길이 · 소수점(목업 parseDomName — 축약명은 등록된 타입 중 끝에서 3 ~ 1자, 소수점 구분 ',' 또는 '_') */
@@ -293,7 +316,7 @@ export const entitySuffixRe = (pol: CheckPolicy) => new RegExp(`(${entitySuffixe
  *    형식단어 끝 · 분류 · 엔터티 분류어 / 도메인: 도메인명 형식 · 타입 · 분류 · 그룹 / 도메인분류 / 코드).
  * ctx.self = 변경 대상 자신(비교에서 뺌) · ctx.batch = 같이 작성 중인 다른 행(항목 자신은 같은 객체로 빠진다).
  */
-export function checkItem(it: CheckItem, ctx: CheckCtxInput): CheckProblem[] {
+export function checkItem(it: CheckItemP, ctx: CheckCtxInput): CheckProblem[] {
   const out: CheckProblem[] = [];
   const pol = ctx.policy ?? defaultCheckPolicy();
   const dict = ctx.dict;
@@ -355,17 +378,13 @@ export function checkItem(it: CheckItem, ctx: CheckCtxInput): CheckProblem[] {
   }
 
   if (k === 'term' || k === 'entity-term') {
-    const batchWords = batch.filter((b) => b.kind === 'word');
-    const dc = decomposeName(k === 'entity-term' ? name.replace(entitySuffixRe(pol), '') : name, ctx, batchWords);
+    const { dc, want } = composeTerm(name, k, ctx, batch, it.parts);
     const unk = dc.parts.filter((p) => p.unknown).map((p) => p.w);
     const pend = dc.parts.filter((p) => !p.unknown && !p.ok && !batch.some((b) => b.kind === 'word' && b.name === p.w)).map((p) => p.w);
     if (unk.length) B('name', `미등록 단어: ${unk.join(', ')} — 단어를 같이 작성하세요`);
     if (pend.length) Wn('name', `승인 전 단어: ${pend.join(', ')}`);
     const NL = pol.naming;
-    const sep = NL.sep;
     if (dc.sus) LV(NL.splitSuspectLvl, 'name', '1음절 분해 의심 — 단어 구성을 확인하세요', 'naming.splitSuspect');
-    const sfx = k === 'entity-term' ? entitySuffixes(pol).find((x) => name.endsWith(x.w))?.a : '';
-    const want = dc.parts.map((p) => p.abbr || '?').join(sep) + (sfx ? sep + sfx : '');
     if (abbr && !unk.length && abbr !== want) LV(NL.composeLvl, 'abbr', `영문약어명은 단어 약어 조합 ${want}여야 함`, 'naming.compose');
     if (k === 'term') {
       const dm = (it.dom || '').trim();
@@ -395,7 +414,7 @@ export function checkItem(it: CheckItem, ctx: CheckCtxInput): CheckProblem[] {
       if (sc && tt.arg !== 'p,s') B('name', '소수점은 정밀도 · 소수점(p,s) 타입만');
       if (tt.arg === '' && len) B('name', `${ty} 타입은 길이를 쓰지 않음`);
       if (tt.arg === 'f' && len && +len > 9) B('name', `${ty} 타입의 길이는 초 아래 자릿수 0~9`);
-      if (tt.scope && tt.scope !== '공통' && (it.scope || '공통') !== tt.scope) B('name', `${ty}는 ${ctx.sysName?.[tt.scope] ?? tt.scope} 전용 타입 — 도메인도 같은 시스템 전용으로만 만들 수 있음`);
+      if (tt.scope && tt.scope !== '공통' && ((it.codeScope === 'system' ? it.sys : undefined) || it.scope || '공통') !== tt.scope) B('name', `${ty}는 ${ctx.sysName?.[tt.scope] ?? tt.scope} 전용 타입 — 도메인도 같은 시스템 전용으로만 만들 수 있음`);
       const c: { group?: string } | undefined = classes.find((x) => x.name === cls && x.active) ?? batch.find((b) => b.kind === 'class' && b.name === cls);
       if (!c) B('name', `도메인분류 '${cls}'가 없음 — 분류를 같이 작성하세요`);
       else if (it.dg && c.group) {
@@ -423,9 +442,56 @@ export function checkItem(it: CheckItem, ctx: CheckCtxInput): CheckProblem[] {
       const bad = vals.filter((v) => String(v.v).length !== len);
       if (bad.length) B('vals', `도메인 ${it.dom} 길이 ${len}자와 다른 값: ${bad.map((v) => v.v).join(', ')}`);
     }
-    if (it.codeScope === 'system' && !it.sys) B('scope', '시스템 코드인데 대상 시스템이 없음');
+  }
+  if (k !== 'class') {
+    // 적용 범위(F-414 · F-801 · TP3007-01) — 반영 재검사와 같은 판정(dict-scope): finalDictScope(신청 칸, 원본) → dictScopeProblems.
+    // 신규는 원본 없음(빈 값 = 기관 공통). 변경은 신청에 실린 칸만 after로 넘기고 원본(ctx.orig)을 같이 넘긴다.
+    // 대상 생략(undefined) = 원본 유지, 명시적 비움(null) = 대상 없음 — 원본이 있으면 둘을 구분해 after에 싣는다.
+    // 변경인데 원본을 모르면(지금 서버 · 클라이언트는 원본을 합친 최종값을 항목으로 넘김) 수정 전 판정 그대로: 범위가 있을 때만 항목 값으로(TP3007-R1-01).
+    if (opOf(it) === 'add') out.push(...dictScopeProblems(finalDictScope({ scope: it.codeScope, targetSystem: it.sys }), { kind: k }));
+    else if (opOf(it) === 'change') {
+      if (ctx.orig !== undefined) {
+        const after: Record<string, unknown> = {};
+        if (it.codeScope !== undefined) after.scope = it.codeScope;
+        if (it.sys !== undefined) after.targetSystem = it.sys;
+        out.push(...dictScopeProblems(finalDictScope(after, ctx.orig), { kind: k }));
+      } else if (it.codeScope !== undefined) out.push(...dictScopeProblems({ scope: it.codeScope, targetSystem: it.sys?.trim() || null }, { kind: k }));
+    }
   }
   return out;
+}
+
+/**
+ * 용어 · 엔터티 용어 분해 + 단어 약어 결합(checkItem naming.compose와 decompSummary가 같이 쓴다) — batch = 같이 작성 중인 다른 행,
+ * parts = 고른 분해(CheckItem.parts — 맞으면 그 분해, 아니면 기본 분해).
+ */
+function composeTerm(name: string, k: CheckItem['kind'], ctx: CheckCtxInput, batch: readonly CheckItem[], parts?: readonly string[]): { dc: DecomposeResult; want: string } {
+  const pol = ctx.policy ?? defaultCheckPolicy();
+  const dc = decomposeName(k === 'entity-term' ? name.replace(entitySuffixRe(pol), '') : name, ctx, batch.filter((b) => b.kind === 'word'), parts);
+  const sep = pol.naming.sep;
+  const sfx = k === 'entity-term' ? entitySuffixes(pol).find((x) => name.endsWith(x.w))?.a : '';
+  return { dc, want: dc.parts.map((p) => p.abbr || '?').join(sep) + (sfx ? sep + sfx : '') };
+}
+
+/** 분해 결과(F-373 — 미리 검사 응답 decomp): 조각(단어 · 약어 · 승인된 단어인가) · 결합 약어(모르는 조각은 ?) · 모르는 글자 묶음 · 1음절 분해 의심 */
+export interface DecompSummary {
+  parts: Array<{ w: string; abbr: string; ok: boolean }>;
+  abbr: string;
+  unknown: string[];
+  sus: boolean;
+}
+
+/** 용어 · 엔터티 용어의 분해 요약 — 그 밖의 종류 · 빈 이름은 null. ctx.batch(같이 작성 중인 행)의 단어도 쓴다(checkItems와 같음) */
+export function decompSummary(it: CheckItemP, ctx: CheckCtxInput): DecompSummary | null {
+  const name = (it.name || '').trim();
+  if ((it.kind !== 'term' && it.kind !== 'entity-term') || !name) return null;
+  const { dc, want } = composeTerm(name, it.kind, ctx, (ctx.batch ?? []).filter((b) => b !== it), it.parts);
+  return {
+    parts: dc.parts.filter((p) => !p.unknown).map((p) => ({ w: p.w, abbr: p.abbr ?? '', ok: !!p.ok })),
+    abbr: want,
+    unknown: dc.parts.filter((p) => p.unknown).map((p) => p.w),
+    sus: dc.sus,
+  };
 }
 
 /** 여러 항목을 한 번에(POST /dictionary/check · 신청 재검사) — 항목마다 나머지 항목이 batch. ctx.batch는 무시한다 */
