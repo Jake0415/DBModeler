@@ -74,6 +74,9 @@ describe('결재 [실행 취소] operation(BH-approvals-131 · 132 · F-690 · F
     expect(o.description).toMatch(/apprUndoWithItems/);
     expect(o.description).toMatch(/op_id/);
     expect(o.description).not.toMatch(/바로 앞의 사용자 이력/);
+    // TP3004-R3-01 — 되돌릴 결정은 이력 행 id로만 찾는다((사람 · 단계 · 처리 id) 값으로 찾지 않음)
+    expect(o.description).toMatch(/apprUndoWithItems\(문서 이력, 되돌릴 승인의 이력 행 id\)/);
+    expect(o.description).not.toMatch(/되돌릴 승인 행\)/);
   });
   it('[BH-approvals-131] 처리 id는 한 결정에 한 번 — 이미 쓴 처리 id면 409 CONFLICT_STATE(detail.reason OP_ID_USED · TP3004-R2-01)', () => {
     for (const b of ['ApprovalActBody', 'ApprovalRejectItemsBody']) {

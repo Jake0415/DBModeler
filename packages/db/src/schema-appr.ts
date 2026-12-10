@@ -186,7 +186,7 @@ export const docHistory = appr.table(
     items: text('items').array().notNull().default(sql`'{}'::text[]`),
     /**
      * 처리 id(0025 · TP3004-R1-02) — 한 번의 처리(반려 표시 + 승인)로 남긴 행들이 같은 uuid(요청 본문 opId). 단독 처리 · 0025 전 행은 NULL.
-     * 실행 취소는 되돌릴 승인과 같은 op_id의 reject_items만 복원한다(@neodb/rules apprUndoWithItems · apprLiveHist).
+     * 실행 취소는 되돌릴 승인과 같은 op_id의 reject_items만 복원한다(@neodb/rules apprUndoWithItems · apprLiveHist — 되돌릴 결정은 이 표의 id로 찾는다 · TP3004-R3-01).
      * 한 처리 id는 결정 하나에만(0026 · TP3004-R2-01) — 결정 행(approve · reject)의 (doc_id, op_id)는 유일(doc_history_op_uq · 위반 23505 → 서버 409 CONFLICT_STATE · OP_ID_USED).
      */
     opId: uuid('op_id'),

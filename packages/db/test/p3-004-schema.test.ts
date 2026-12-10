@@ -66,6 +66,14 @@ describe('0026 — 결정 행 처리 id 한 번', () => {
     expect(sql26.indexOf('ADD COLUMN IF NOT EXISTS')).toBeLessThan(sql26.indexOf('CREATE UNIQUE INDEX'));
   });
 
+  it('[BH-approvals-131] 색인 전에 기존 중복(같은 문서 · 같은 op_id 결정 행)을 찾아 건수와 함께 멈춘다(RAISE EXCEPTION — 지우지 않음)', () => {
+    const chk = sql26.indexOf('RAISE EXCEPTION');
+    expect(chk).toBeGreaterThan(-1);
+    expect(chk).toBeLessThan(sql26.indexOf('CREATE UNIQUE INDEX'));
+    expect(sql26).toMatch(/having count\(\*\) > 1/i);
+    expect(sql26).toMatch(/doc_history_op_uq/);
+  });
+
   it('[BH-approvals-131] 지우는 문장 없음(칸 보강 · 색인 하나만 추가)', () => {
     const body = sql26.split('\n').filter((l) => !l.startsWith('--')).join('\n');
     expect(body).not.toMatch(/\b(DELETE FROM|TRUNCATE|DROP TABLE|DROP COLUMN|DROP INDEX|UPDATE)\b/i);
