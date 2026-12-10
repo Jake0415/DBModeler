@@ -6,11 +6,11 @@
  */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router';
-import { DICT_BATCH_CMP, DICT_BATCH_CALC, DICT_BATCH_HEADER_SPECS, DICT_BATCH_KIND_NAME, DICT_BATCH_POLL_MS, DICT_ROW_LABELS, DICT_ROW_STATE_META, type DictBatchKind, type DictBatchMode, type DictRowValues } from '@neodb/domain';
+import { DICT_BATCH_CMP, DICT_BATCH_CALC, DICT_BATCH_HEADER_SPECS, DICT_BATCH_POLL_MS, DICT_ROW_LABELS, DICT_ROW_STATE_META, type DictBatchKind, type DictBatchMode, type DictRowValues } from '@neodb/domain';
 import { mapHeaders, type HeaderSpec } from '@neodb/rules';
 import { useApi, useMeData, useToday } from '../../context';
 import { canNow } from '../../session/access';
-import { authRedirect, forbiddenPath } from '../../session/authRedirect';
+import { authRedirect } from '../../session/authRedirect';
 import { failureSentence } from '../../session/failure';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
@@ -958,6 +958,3 @@ export function ExcelImportPage() {
     </div>
   );
 }
-
-/** 종류 이름(최근 업로드 · 안내) — 시험에서 같은 값을 쓰려고 */
-export const kindName = (k: DictBatchKind): string => DICT_BATCH_KIND_NAME[k];

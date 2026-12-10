@@ -337,9 +337,8 @@ describe('2단계 — 올리기', () => {
   });
 
   it('[BH-excel-import-030] [바꾸기] = 파일 카드가 사라지고 다시 고름 · 보정이 있는 저장 묶음이면 새 묶음 안내', async () => {
-    const { f } = setup();
+    setup('tmod', '/excel-import', (x) => (x.readyFixRev = 2));
     await toResult();
-    f.state.batch!.fixRev = 2;
     fireEvent.click($('#steps button[data-goto="2"]')!);
     fireEvent.click(await findEl('#repick'));
     await waitFor(() => expect(toasts()).toContain('새 파일은 새 업로드 묶음으로 검증합니다 — UP-2026-0007의 보정·선택은 그 묶음에 그대로 남습니다(업로드 이력에서 이어서 작업)'));
@@ -489,6 +488,6 @@ describe('권한(dict.view 올리기 · dict.request 고치기 · 신청)', () =
     await waitFor(() => expect($<HTMLButtonElement>('#next')!.disabled).toBe(false));
     next();
     await waitFor(() => expect(screen.getByTestId('location').textContent).toMatch(/^\/error\?code=403/));
-    expect(decodeURIComponent(screen.getByTestId('location').textContent!)).toContain('what=사전 엑셀 일괄');
+    expect(new URLSearchParams(screen.getByTestId('location').textContent!.split('?')[1]).get('what')).toBe('사전 엑셀 일괄');
   });
 });

@@ -185,7 +185,8 @@ export function mapRows(kind: DictBatchKind, hm: HeaderMapLite, example: DictRow
     const label = labels[c.key] ?? c.key;
     const alias = norm(c.header) !== norm(label) && norm(c.header) !== norm(c.key);
     const to = `${label}${req.includes(c.key) ? ' *' : ''}`;
-    if (calc.includes(c.key)) return { ...base, example: ex, to, alias, calc: true, badge: '조회 전용', tone: '' };
+    // 계산 값은 ‘참고만’ 표시가 먼저(목업 — 별칭 표시 없음)
+    if (calc.includes(c.key)) return { ...base, example: ex, to, calc: true, badge: '조회 전용', tone: '' };
     if (kind === 'domain' && c.key === 'scale') return { ...base, example: ex, to, alias, badge: '합침', tone: 'info' };
     return { ...base, example: ex, to, alias, badge: '자동', tone: 'success' };
   });

@@ -123,6 +123,8 @@ export interface FakeBatches {
   readSteps: number;
   /** 끝날 때 failed로(errorCode · errorMsg) */
   fail: { code: string; msg: string | null } | null;
+  /** 검증이 끝날 때의 fixRev(이어서 고친 묶음 흉내) */
+  readyFixRev: number;
   /** 최근 업로드 목록 */
   recent: DictBatch[];
   /** 목록 응답을 바꿈(예: 500) */
@@ -146,6 +148,7 @@ export function fakeBatches(me: Me): FakeBatches {
     upload: [],
     readSteps: 2,
     fail: null,
+    readyFixRev: 0,
     recent: [],
     listAnswer: null,
     rows: [rowOf({ n: 1 }), rowOf({ n: 2, st: 'err', rule: 'D-NOTFOUND', bad: 'dom', why: "도메인 '연월일C9' 없음", values: { name: '프로젝트종료일자', dom: '연월일C9' } })],
@@ -188,7 +191,7 @@ export function fakeBatches(me: Me): FakeBatches {
           const pct = Math.min(100, Math.round((100 * f.state.reads) / f.readSteps));
           if (f.state.reads >= f.readSteps) {
             if (f.fail) Object.assign(b, { status: 'failed', state: '검증 중', errorCode: f.fail.code, errorMsg: f.fail.msg, rev: b.rev + 1 });
-            else Object.assign(b, { status: 'ready', state: '임시 저장', progress: 100, rowsDone: b.rowsTotal, counts: COUNTS, rev: b.rev + 1, updatedAt: '2026-11-16T00:21:00Z' });
+            else Object.assign(b, { status: 'ready', state: '임시 저장', progress: 100, rowsDone: b.rowsTotal, counts: COUNTS, fixRev: f.readyFixRev, rev: b.rev + 1, updatedAt: '2026-11-16T00:21:00Z' });
           } else Object.assign(b, { progress: pct, rowsDone: Math.round((b.rowsTotal * pct) / 100) });
         }
         return { status: 200, body: { batch: { ...b }, headerMap: HEADERS[b.kind], stale: null }, };
