@@ -124,7 +124,7 @@ describe('[BH-system-019][BH-system-077] 영역 읽기 칸 — 결재 단계 · 
 
 // T-P3-702 — 받는 사람 규칙은 @neodb/rules workDoneNotices 하나로(worker가 부른다). 예전 이 앱의 규칙과 같은 답 + 열람 거르기
 describe('[BH-model-534] 작업 완료 표시 알림 — 받는 사람', () => {
-  const to = (owner: string | null) => workDoneNotices(ctx, { areaId: AREA, areaName: '인사', systemCode: 'ERP', ver: 1, by: 'tmod', byName: 'tmod', owner }).flatMap((d) => d.to);
+  const to = (owner: string | null) => workDoneNotices(ctx, { areaId: AREA, areaName: '인사', live: { systemCode: 'ERP' }, ver: 1, by: 'tmod', byName: 'tmod', owner }).flatMap((d) => d.to);
   it('[BH-model-534] 그 시스템의 DA 결재자 + 영역 담당, 표시한 본인은 뺀다', () => {
     expect(to('tmod2')).toEqual(['tda', 'tmod2']);
   });

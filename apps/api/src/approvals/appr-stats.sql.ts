@@ -4,7 +4,7 @@ import type { Actor, DocType } from '@neodb/domain';
 import { APPR_STATS_PERIODS, apprLiveHist, docVisibility, type ApprStatDoc, type ApprStatsPeriod, type RulesCtx } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { badFormat } from './approvals-input.js';
-import { DOC_COLS, loadHist, visibilitySql, type DocRow } from './approvals.sql.js';
+import { DOC_COLS, docCounts, loadHist, visibilitySql, type DocRow } from './approvals.sql.js';
 
 const D = schema.documents, I = schema.docItems;
 
@@ -23,8 +23,9 @@ export async function loadStatDocs(db: Db, ctx: RulesCtx, me: Actor, names: Read
   const docs = (await db.select(DOC_COLS).from(D).where(visibilitySql(docVisibility(ctx, me)))) as DocRow[];
   if (!docs.length) return [];
   const ids = docs.map((d) => d.id);
-  const [hist, rows] = await Promise.all([
+  const [hist, counts, rows] = await Promise.all([
     loadHist(db, ids),
+    docCounts(db, ids),
     db.select({ docId: I.docId, status: I.status, why: I.rejectWhy }).from(I).where(inArray(I.docId, ids)).orderBy(asc(I.docId), asc(I.seq)),
   ]);
   const items = new Map<string, Array<{ status: string; why: string | null }>>();
@@ -33,6 +34,7 @@ export async function loadStatDocs(db: Db, ctx: RulesCtx, me: Actor, names: Read
     id: d.id, title: d.title, type: d.type, step: d.step, req: d.req, reqName: names.get(d.req) ?? d.req, line: d.line,
     createdAt: d.createdAt.toISOString(), doneAt: d.doneAt?.toISOString() ?? null,
     hist: apprLiveHist((hist.get(d.id) ?? []).map((h) => ({ ...h, whoId: h.who }))).map((h) => ({ step: h.step, act: h.act, at: h.at.toISOString(), why: h.why })),
+    n: counts.get(d.id) ?? 0,
     items: items.get(d.id) ?? [],
   }));
 }

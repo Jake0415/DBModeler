@@ -3,7 +3,7 @@
 import { asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { latestApprovalPolicy, schema, type Db, type DbTx } from '@neodb/db';
 import { apprActLabel, isApprPartAct, type Actor, type ApprHistAct, type LineStep, type NotifyPrefs, type Role, type Step } from '@neodb/domain';
-import { apprLiveHist, orgPolicyOf, type NotifyApprDoc, type RulesCtx } from '@neodb/rules';
+import { apprLiveHist, orgPolicyOf, type NotifyApprDoc, type NotifyLiveArea, type RulesCtx } from '@neodb/rules';
 import type { NotifyHistRow, NotifyItemRow } from './appr-event.js';
 
 type Q = Db | DbTx;
@@ -46,10 +46,11 @@ export async function loadApprDoc(db: Q, id: string): Promise<LoadedDoc | null> 
   };
 }
 
-export async function loadArea(db: Q, id: string): Promise<{ areaId: string; areaName: string; systemCode: string; owner: string | null } | null> {
+/** 지금 살아 있는 영역(지워졌거나 없으면 null) — live = 지금 소속 시스템(@neodb/rules NotifyLiveArea) */
+export async function loadArea(db: Q, id: string): Promise<{ areaId: string; areaName: string; live: NotifyLiveArea; owner: string | null } | null> {
   const A = schema.areas;
   const [a] = await db.select({ areaId: A.id, areaName: A.name, systemCode: A.systemCode, owner: A.owner, deletedAt: A.deletedAt }).from(A).where(eq(A.id, id));
-  return a && !a.deletedAt ? { areaId: a.areaId, areaName: a.areaName, systemCode: a.systemCode, owner: a.owner } : null;
+  return a && !a.deletedAt ? { areaId: a.areaId, areaName: a.areaName, live: { systemCode: a.systemCode }, owner: a.owner } : null;
 }
 
 /** 끈 것만 — 행이 없는 사람은 모두 받음 */

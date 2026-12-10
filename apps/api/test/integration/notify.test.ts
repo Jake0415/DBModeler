@@ -18,6 +18,7 @@ describe('통합: 알림 · 결재 집계(T-P3-702)', () => {
   let pg: TestPg;
   let api: TestApi;
   const ck: Record<string, string> = {};
+  let AREA = '';
   let k = 0;
   const call = (who: string | null, method: 'GET' | 'POST' | 'PUT', url: string, body?: unknown, headers?: Record<string, string>): Promise<Reply> =>
     api.call(method, `/api/v1${url}`, { ...(who ? { cookie: ck[who]! } : {}), ...(body !== undefined ? { body } : {}), ...(headers ? { headers } : {}) });
@@ -35,7 +36,8 @@ describe('통합: 알림 · 결재 집계(T-P3-702)', () => {
 
   beforeAll(async () => {
     pg = await startMigratedPg();
-    for (const s of ['ERP', 'HR']) await ensureArea(pg.owner.pool, { system: s });
+    await ensureArea(pg.owner.pool, { system: 'HR' });
+    AREA = await ensureArea(pg.owner.pool, { system: 'ERP' });
     for (const [id, a] of Object.entries(ACCOUNTS)) {
       await addUser(pg.db, { id, roles: a.roles });
       for (const s of a.systems) await pg.db.insert(schema.userSystems).values({ userId: id, systemCode: s });
@@ -75,7 +77,7 @@ describe('통합: 알림 · 결재 집계(T-P3-702)', () => {
       const mine = await add('tmod', { targetKind: 'doc', docId: 'REQ-1' });
       const other = await add('tmod2', { targetKind: 'doc', docId: 'REQ-1' });
       await add('tmod', { targetKind: 'doc', docId: 'REQ-없음' });
-      const area = await add('tmod', { targetKind: 'area', areaId: randomUUID(), systemCode: 'ERP' });
+      const area = await add('tmod', { targetKind: 'area', areaId: AREA, systemCode: 'ERP' });
       expect(ids(await call('tmod', 'GET', '/notifications'))).toEqual([area, mine]);
       const r2 = await call('tmod2', 'GET', '/notifications');
       expect([ids(r2), r2.body.unread]).toEqual([[], 0]);
@@ -85,7 +87,25 @@ describe('통합: 알림 · 결재 집계(T-P3-702)', () => {
       expect([ids(r1), r1.body.unread]).toEqual([[area], 1]);
     });
 
-    it('[MD-27] 칩 — 결재는 차례 + 결과, unread는 칩과 상관없이 전체', async () => {
+    it('[MD-27][ARCH-13.2] 영역 알림 — 지운 영역 · 없는 영역은 아무도 못 보고, 저장된 시스템이 아니라 지금 소속 시스템으로 판정한다', async () => {
+      const id = await add('tmod', { targetKind: 'area', areaId: AREA, systemCode: 'ERP' });
+      await add('tmod', { targetKind: 'area', areaId: randomUUID(), systemCode: 'ERP' });
+      await add('tmod', { targetKind: 'area', areaId: 'uuid가 아님', systemCode: 'ERP' });
+      await pg.owner.pool.query("update iam.users set view_scope = 'sys'");
+      const seen = async () => { const r = await call('tmod', 'GET', '/notifications'); return [r.status, ids(r), r.body.unread]; };
+      try {
+        expect(await seen()).toEqual([200, [id], 1]);
+        await pg.owner.pool.query("update catalog.areas set deleted_at = now() where id = $1", [AREA]);
+        expect(await seen()).toEqual([200, [], 0]);
+        await pg.owner.pool.query("update catalog.areas set deleted_at = null, system_code = 'HR' where id = $1", [AREA]);
+        expect(await seen()).toEqual([200, [], 0]);
+      } finally {
+        await pg.owner.pool.query("update catalog.areas set deleted_at = null, system_code = 'ERP' where id = $1", [AREA]);
+        await pg.owner.pool.query('update iam.users set view_scope = null');
+      }
+    });
+
+    it('[MD-27] 칩 —결재는 차례 + 결과, unread는 칩과 상관없이 전체', async () => {
       const a = await add('tmod', { kind: 'appr' }), b = await add('tmod', { kind: 'res' });
       await add('tmod', { kind: 'job', targetKind: 'own' });
       const r = await call('tmod', 'GET', '/notifications?chip=appr');
@@ -174,7 +194,17 @@ describe('통합: 알림 · 결재 집계(T-P3-702)', () => {
       expect((await stats('tda', '?period=all&type=model')).body).toMatchObject({ type: 'model', total: 0, approvePct: null, avgMs: null });
     });
 
-    it('[MD-37] Admin도 볼 수 있는 문서만 센다(D-106) — 남의 결재 중 문서 수가 새지 않는다', async () => {
+    it('[MD-37] 처리 항목 수 — 사전 = 신청 항목, 모델 = 제출 사본의 살아 있는 엔터티', async () => {
+      await doc('REQ-1');
+      for (const key of ['a', 'b', 'c']) await pg.owner.pool.query("insert into appr.doc_items (doc_id, key, seq, kind, op, name) values ('REQ-1', $1, 1, 'word', 'add', $1)", [key]);
+      const snap = (await pg.owner.pool.query<{ id: string; hash: string }>("insert into model.snapshots (area_id, ver, hash, body, seq, by, check_ver) values ($1, 1, $2, $3, 1, 'tmod', 1) returning id, hash",
+        [AREA, 'b'.repeat(64), JSON.stringify({ schemaVer: 1, entities: [{ id: 'e1' }, { id: 'e2' }, { id: 'e3', del: { at: 'x' } }], relations: [], views: [], memos: [] })])).rows[0]!;
+      await pg.owner.pool.query(`insert into appr.documents (id, type, line, system_code, req, key, area, model_ver, title, why, snapshot_id, snapshot_hash) values ('REQ-M', 'model', '{da,final}', 'ERP', 'tmod', $1, $2, 1, '인사 v1', '신청', $3, $4)`, [`model:${AREA}`, AREA, snap.id, snap.hash]);
+      expect((await stats('tda', '?period=all')).body).toMatchObject({ total: 2, items: 5 });
+      expect((await stats('tda', '?period=all&type=model')).body).toMatchObject({ total: 1, items: 2 });
+    });
+
+    it('[MD-37] Admin도볼 수 있는 문서만 센다(D-106) — 남의 결재 중 문서 수가 새지 않는다', async () => {
       await doc('REQ-1'); await doc('REQ-2', { req: 'tadm' });
       expect((await stats('tadm', '?period=all')).body).toMatchObject({ total: 1, requesters: [{ id: 'tadm' }] });
     });

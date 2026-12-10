@@ -45,7 +45,7 @@ const MAKE: { [T in NotifyTopic]: (tx: DbTx, p: NotifyPayloads[T], bizKey: strin
     const area = await loadArea(tx, p.areaId);
     if (!area) return;
     const ctx = await loadNotifyCtx(tx);
-    await store(tx, ctx, restoreAllNotices(ctx, { ...area, ver: p.ver, by: p.by, byName: nameOf(ctx, p.by), label: p.label, applied: p.applied }), bizKey);
+    await store(tx, ctx, restoreAllNotices(ctx, { ...area, ver: p.ver, by: p.by, byName: nameOf(ctx, p.by), editors: p.editors, label: p.label, applied: p.applied }), bizKey);
   },
   'job.done': async (tx, p, bizKey) => {
     const ctx = await loadNotifyCtx(tx);

@@ -3804,7 +3804,7 @@ export type SseRead = {
 
 export type SseReady = {
     /**
-     * true면 화면이 목록 · 결재함 숫자를 다시 읽는다
+     * true = 놓친 알림을 다 다시 보내지 못했거나 서버가 신호를 놓쳤다. 화면은 이 값과 상관없이 ready마다 다시 읽는다
      */
     resync: boolean;
     unread: number;

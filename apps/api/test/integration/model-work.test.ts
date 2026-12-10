@@ -224,9 +224,8 @@ describe('통합: 작성 상태(T-P2-G6F12b)', () => {
       ear.on('notification', () => { woke++; });
       await ear.query('listen neodb_outbox_wake');
       try {
-        expect((await put('tmod', aWork, 1, { st: 'done', expectRev: 2 })).status).toBe(200);
+        expect((await put('tmod', await mkArea('깨우기영역'), 1, { st: 'done', expectRev: 0 })).status).toBe(200);
         await until(() => woke > 0, 'outbox 깨우기');
-        expect((await put('tmod', aWork, 1, { st: 'doing', expectRev: 3 })).status).toBe(200);
       } finally { await ear.end(); }
     });
 

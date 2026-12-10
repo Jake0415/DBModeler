@@ -5,7 +5,7 @@ import {
   DEFAULT_NOTIFY_PREFS, NOTIFY_CHIPS, NOTIFY_LIMITS, SSE_LIMITS, checkNotifyPrefsBody, checkNotifyReadBody, isNotifyId, notifyChipKinds,
   type Actor, type ApprovalDoc, type NotifyChip, type NotifyPrefs,
 } from '@neodb/domain';
-import { canSeeNotifyTarget, type NotifyTarget, type RulesCtx } from '@neodb/rules';
+import { canSeeNotifyTarget, type NotifyLiveArea, type NotifyTarget, type RulesCtx } from '@neodb/rules';
 import { parseIfMatch } from '../approvals/approvals-input.js';
 import { DOC_COLS, loadHist, loadRulesCtx, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
@@ -13,7 +13,8 @@ import { fail } from '../common/errors.js';
 import { sendEventsSignal, type ChangedWhat } from './signal.js';
 
 type Q = Pick<Db, 'select' | 'execute'>;
-const N = schema.notifications, P = schema.notifyPrefs, D = schema.documents;
+const N = schema.notifications, P = schema.notifyPrefs, D = schema.documents, A = schema.areas;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 type Row = typeof N.$inferSelect;
 
 export interface NotificationDto { id: string; kind: string; title: string; body: string; href: string; at: string; readAt: string | null }
@@ -43,6 +44,7 @@ export function parseNotifyQuery(q: Record<string, unknown>): { chip: NotifyChip
  */
 class Viewer {
   private readonly docs = new Map<string, ApprovalDoc | null>();
+  private readonly areas = new Map<string, NotifyLiveArea | null>();
   private constructor(private readonly q: Q, readonly ctx: RulesCtx, private readonly users: ReadonlyMap<string, Actor>) {}
 
   static async load(q: Q): Promise<Viewer> {
@@ -61,12 +63,25 @@ class Viewer {
     await this.loadDocs([id]);
     return this.docs.get(id) ?? null;
   }
+  /** 영역 대상 — 지금 살아 있는 영역의 지금 시스템(지워졌거나 없으면 live: null = 아무도 못 봄). 행에 저장된 system_code는 쓰지 않는다 */
+  async area(id: string): Promise<NotifyTarget> {
+    await this.loadAreas([id]);
+    return { t: 'area', areaId: id, live: this.areas.get(id) ?? null };
+  }
+  private async loadAreas(ids: readonly string[]): Promise<void> {
+    const need = [...new Set(ids)].filter((id) => !this.areas.has(id));
+    for (const id of need) this.areas.set(id, null);
+    const uuids = need.filter((id) => UUID.test(id)); // area_id 칸은 글자라 uuid가 아닐 수 있다 — 질의가 통째로 실패하지 않게
+    if (!uuids.length) return;
+    for (const a of await this.q.select({ id: A.id, systemCode: A.systemCode }).from(A).where(and(inArray(A.id, uuids), isNull(A.deletedAt)))) this.areas.set(a.id, { systemCode: a.systemCode });
+  }
   can(userId: string, target: NotifyTarget): boolean { return canSeeNotifyTarget(this.ctx, this.users.get(userId), target); }
   /** 볼 수 있는 줄만 */
   async visible(rows: readonly Row[]): Promise<Row[]> {
     await this.loadDocs(rows.flatMap((r) => (r.docId ? [r.docId] : [])));
+    await this.loadAreas(rows.flatMap((r) => (r.areaId ? [r.areaId] : [])));
     return rows.filter((r) => this.can(r.userId, r.targetKind === 'doc' ? { t: 'doc', doc: this.docs.get(r.docId!) ?? null }
-      : r.targetKind === 'area' ? { t: 'area', areaId: r.areaId!, systemCode: r.systemCode! } : { t: r.targetKind }));
+      : r.targetKind === 'area' ? { t: 'area', areaId: r.areaId!, live: this.areas.get(r.areaId!) ?? null } : { t: r.targetKind }));
   }
 }
 
@@ -162,13 +177,7 @@ export class NotifyService {
   /** changed를 받을 사람 — 결재 문서는 볼 수 있는 사람, 작성 상태 · 모델 잠금은 그 영역의 model.view */
   async whoSees(what: ChangedWhat, id: string, userIds: readonly string[]): Promise<string[]> {
     const v = await Viewer.load(this.db);
-    let target: NotifyTarget;
-    if (what === 'approvals') target = { t: 'doc', doc: await v.doc(id) };
-    else {
-      const systemCode = v.ctx.systemOfArea(id);
-      if (!systemCode) return [];
-      target = { t: 'area', areaId: id, systemCode };
-    }
+    const target: NotifyTarget = what === 'approvals' ? { t: 'doc', doc: await v.doc(id) } : await v.area(id);
     return userIds.filter((u) => v.can(u, target));
   }
 }

@@ -154,15 +154,25 @@ describe('[MD-27] 모델 · 작업 알림', () => {
     expect(JSON.parse(signals.find((s) => s.channel === 'neodb_events')!.payload)).toEqual({ t: 'changed', what: 'work', id: AREA });
   });
 
-  it('[BH-model-522][MD-27] 전체 되돌리기 → 그 시스템을 편집할 수 있는 다른 모델러', async () => {
-    await put(notifyOutbox('model.restore_all', { areaId: AREA, ver: 1, changeBatchId: 'b-1', by: 'tmod', label: '어제 저녁', applied: 7 }) as never);
+  const restore = (id: string, editors: string[]) => notifyOutbox('model.restore_all', { areaId: AREA, ver: 1, changeBatchId: id, by: 'tmod', label: '어제 저녁', applied: 7, editors });
+  it('[BH-model-522][MD-27] 전체 되돌리기 → 그때 접속 중이던 사람 가운데 편집할 수 있는 사람만(본인 · 조회만 하는 사람 · 접속하지 않은 모델러 제외)', async () => {
+    await put(restore('b-1', ['tmod', 'tcc', 'tmod9', 'town']) as never);
     await deliver();
-    expect(await who('restore-all:b-1#%')).toEqual(['tmod2']);
+    expect(await who('restore-all:b-1#%')).toEqual(['tcc']);
+    await put(restore('b-2', []) as never);
+    await deliver();
+    expect(await who('restore-all:b-2#%')).toEqual([]);
   });
 
-  it('[MD-27] 없는 영역이면 아무에게도 만들지 않고 전달로 끝낸다', async () => {
+  it('[MD-27][ARCH-13.2] 없는 영역 · 지운 영역이면 아무에게도 만들지 않고 전달로 끝낸다', async () => {
     await put(notifyOutbox('model.work', { areaId: randomUUID(), ver: 1, rev: 1, st: 'done', by: 'tmod', cause: 'set' }) as never);
-    expect(await deliver()).toEqual({ delivered: 1, retried: 0, failed: 0 });
+    await sql('update catalog.areas set deleted_at = now() where id = $1', [AREA]);
+    try {
+      await put(work(9, 'done', 'set') as never);
+      await put(restore('b-3', ['tmod2']) as never);
+      expect(await deliver()).toEqual({ delivered: 3, retried: 0, failed: 0 });
+      expect([...(await notes(`work:${AREA}:1:9#%`)), ...(await notes('restore-all:b-3#%'))]).toEqual([]);
+    } finally { await sql('update catalog.areas set deleted_at = null where id = $1', [AREA]); }
   });
 
   it('[MD-27] 긴 작업 — 끝남 · 실패를 시킨 사람에게만', async () => {
