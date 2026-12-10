@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 // 모델 화면 관계 · 키 · 물리(T-P2-406c) — 가짜 catalog + 메모리 포트로 관계 도구 · 해소 창 · 자식 고르기 · 관계 패널 · PK 끄기/지움 · 논리/물리/통합 · 게이트 A · 제약 탭 · 참조 · 시스템 전체 · 권한.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { liveItems, type Snapshot } from '@neodb/model-doc';
 import { renderApp } from './render';
 import { area, fakeCatalog, sys } from './catalogServer';
@@ -627,6 +629,50 @@ describe('시스템 전체 ERD', () => {
     expect($('#sys-zl')!.textContent).toBe('120%');
     fireEvent.doubleClick(sv.querySelector('[data-area="r1"]')!);
     await waitFor(() => expect(loc()).toBe('/model?area=r1'));
+  });
+  it('[F-665][BH-model-113] ?sys=1로 바로 열어도 시스템 미니맵 · 확대 막대는 처음부터 캔버스(#cv) 안에 한 번만 그린다 — 다시 붙이며 바뀌지 않음', async () => {
+    const seen = new Set<Element>();
+    const mo = new MutationObserver(() => {
+      const m = document.getElementById('sys-mini');
+      if (m) seen.add(m);
+    });
+    mo.observe(document.body, { childList: true, subtree: true });
+    try {
+      await open('/model?area=a1&sys=1');
+      await waitFor(() => expect(document.querySelectorAll('#sys-mini rect[data-area]')).toHaveLength(2));
+      const first = $('#sys-mini')!;
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
+      });
+      expect(first.isConnected).toBe(true);
+      expect($('#sys-mini')).toBe(first);
+      expect(first.closest('#cv')).not.toBeNull();
+      expect($('#sys-zoom')!.closest('#cv')).not.toBeNull();
+      expect(seen.size).toBe(1); // 밖에 그렸다가 #cv로 옮기며 새로 만든 적 없음
+    } finally {
+      mo.disconnect();
+    }
+  });
+  it('[F-665][BH-model-113] 시스템 전체 ERD에서는 미니맵이 하나 — 캔버스(영역) 미니맵 #cv-mini는 숨기고(#cv data-sys = 목업 cv.dataset.sys) 닫으면 되돌린다', async () => {
+    const style = document.createElement('style');
+    style.textContent = readFileSync(resolve(__dirname, '../src/styles/model.css'), 'utf8');
+    document.head.appendChild(style);
+    try {
+      await open('/model?area=a1');
+      await waitFor(() => expect($('#cv-mini')).not.toBeNull());
+      expect(getComputedStyle($('#cv-mini')!).display).not.toBe('none');
+      fireEvent.click($('#b-sys')!);
+      await waitFor(() => expect($('#sys-mini')).not.toBeNull());
+      expect($('#cv')!.dataset.sys).toBe('1');
+      expect(getComputedStyle($('#cv-mini')!).display).toBe('none');
+      expect(getComputedStyle($('#sys-mini-box')!).display).not.toBe('none');
+      fireEvent.click($('#b-sys')!);
+      await waitFor(() => expect($('#sysview')).toBeNull());
+      expect($('#cv')!.dataset.sys).toBeUndefined();
+      expect(getComputedStyle($('#cv-mini')!).display).not.toBe('none');
+    } finally {
+      style.remove();
+    }
   });
   it('[BH-model-108][BH-model-109][BH-model-113][TP2406c-05] [시스템 전체] — 카드 격자 · 맞춤 · 휠 · 미니맵 · ‘열기’ 링크, 다시 누르면 캔버스로', async () => {
     await open('/model?area=a1');

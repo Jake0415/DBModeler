@@ -450,6 +450,28 @@ describe('수정 2(TPG6F06-R1-04 · 08 · 09)', () => {
     await waitFor(() => expect(loc()).toBe('/standardize?area=a4'));
   });
 
+  it('[F-744][R-18] 시스템 목록 직후 그 시스템이 지워져 영역 목록 404 · 후보 없음 — 오류 화면(404)이 아니라 오류 + [다시 시도] · 다시 시도는 시스템 목록부터 다시 읽는다', async () => {
+    let gone = true;
+    let sysGets = 0;
+    const notFound = { status: 404, body: { code: 'NOT_FOUND', message: '찾을 수 없습니다' } };
+    await openW(
+      '/standardize',
+      'tmodin',
+      (x) => (x.me = meWith(['ERP'])),
+      (r) => async (url, init) => {
+        if (new URL(url, 'http://x').pathname === '/api/v1/systems') sysGets += 1;
+        return gone && isAreas(url, 'ERP') ? notFound : r(url, init);
+      },
+      [A1, A2],
+    );
+    const retry = await screen.findByRole('button', { name: '다시 시도' });
+    expect(loc()).toBe('/standardize');
+    const before = sysGets;
+    gone = false;
+    fireEvent.click(retry);
+    await waitFor(() => expect(sysGets).toBeGreaterThan(before));
+    await waitFor(() => expect(loc()).toMatch(/^\/standardize\?area=/));
+  });
   it('[R-18] 후보가 없는데 영역 목록 조회가 실패하면 404가 아니라 오류 + [다시 시도] — 다시 시도가 되면 이어서 찾는다', async () => {
     let failE = true;
     await openW('/standardize', 'tmodin', (x) => (x.me = meWith(['ERP', 'RQMS'])), (r) => async (url, init) => (failE && isAreas(url, 'ERP') ? fail500 : r(url, init)), [A2]);

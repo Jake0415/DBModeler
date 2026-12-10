@@ -226,8 +226,8 @@ export function buttonView(i: ButtonInput): ButtonView {
   if (v.kind === 'review') return !i.reviewMine ? HIDDEN : i.demo ? dimBtn('회수', T.withdrawDemo, `회수 (불가: ${T.withdrawDemo})`) : { kind: 'button', label: '회수', badge: null, primary: false, dim: null, ariaLabel: '회수', title: '', action: 'withdraw' };
   if (v.kind === 'confirmed') return nextBtn(v.ver, i);
   if (v.kind !== 'work' || !i.cur || i.cur.state !== 'edit') return HIDDEN;
-  // D-070 2: 신청 역할이 없어도 숨기지 않고 흐리게 + 이유(서버는 그대로 403) — 검증 패널 [확정 신청 계속]은 숨김 그대로(BH-model-453)
-  if (i.access.state === 'hidden') return dimBtn('확정 신청', T.noRole, `확정 신청 (불가: ${T.noRole})`, T.noRole);
+  // R-17 · D-092 덧붙임 5(F-858): 역할상 신청할 수 없으면(PERMS model.submit 없음) 숨김 — 지금만 못 하는 경우(담당 밖 · 기한 · 임시 비밀번호)는 아래 흐리게 + 이유
+  if (i.access.state === 'hidden') return HIDDEN;
   const primary = !i.flowbandPrimary;
   if (i.demo) return dimBtn('확정 신청', T.demo, `확정 신청 (불가: ${T.demo})`);
   if (i.lock) return dimBtn('확정 신청', i.lock, `확정 신청 (불가: ${i.lock})`);

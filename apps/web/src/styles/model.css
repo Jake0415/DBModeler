@@ -125,6 +125,8 @@
 #sysview { display:none; position:absolute; inset:0; }
 /* system view keeps the bottom controls (zoom · fit · minimap · legend) — only the editing strip and the display-level select go */
 #cv[data-sys="1"] .cv-banner, #cv[data-sys="1"] #lodsel { display:none !important; }
+/* F-665: the system view draws its own minimap (#sys-mini-box) — the area canvas minimap under it goes, so there is one minimap */
+#cv[data-sys="1"] #cv-mini, #cv[data-sys="1"] .mini-open { display:none !important; }
 .legend { position:absolute; left:12px; bottom:calc(56px + var(--cv-cut, 0px)); z-index:9; font-size:12px; color:var(--fg-3); display:flex; gap:8px; align-items:center; }
 /* header: save state · more menu */
 .savest { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--fg-2); white-space:nowrap; }

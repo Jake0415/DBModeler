@@ -582,17 +582,13 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
     await expect(pn).toContainText('모델 검증');
   });
 
-  test('[BH-model-057] 모델러 역할이 없는 DA — [확정 신청] 흐리게 · 툴팁 · 누르면 같은 문구 토스트', async ({ browser }) => {
+  test('[BH-model-057][F-858] 모델러 역할(model.submit)이 없는 DA — [확정 신청] 숨김(D-092 덧붙임 5)', async ({ browser }) => {
     const p = await openCtx(browser, 'tda');
     await openModel(p, `area=${W}`);
-    const b = p.locator('#confirm-btn');
-    await expect(b, 'DA에게도 버튼이 흐리게 보인다(목업 — 숨김 아님)').toBeVisible({ timeout: 30_000 });
-    await expect(b).toHaveAttribute('aria-disabled', 'true');
-    const tip = '확정 신청은 모델러 역할만 할 수 있습니다';
-    expect(`${await b.getAttribute('title')} ${await b.getAttribute('data-tip')}`).toContain(tip);
-    await b.click({ force: true }); // aria-disabled = Playwright가 ‘사용 불가’로 보고 기다린다 — 사람이 누르는 것과 같게 강제
-
-    await expect(toasts(p).last()).toContainText(tip);
+    // 버전 배지가 버전 목록을 읽어 그려진 뒤에도 버튼이 DOM에 없다(흐리게 남긴 것도 아님)
+    await expect(p.locator('#ver'), '버전 배지 = 머리가 그려짐').toContainText(/v\d+/, { timeout: 30_000 });
+    await expect(p.locator('#confirm-btn'), 'DA = 확정 신청 숨김').toHaveCount(0);
+    await expect(p.getByRole('button', { name: /^확정 신청/ })).toHaveCount(0);
     await p.context().close();
   });
 

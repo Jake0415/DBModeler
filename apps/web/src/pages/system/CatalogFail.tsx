@@ -15,12 +15,25 @@ export const NEED_SCOPE = '이 시스템 조회 범위 — 외주 · 감리는 �
 /** 그때 대상 — 범위 밖 코드는 존재와 상관없이 403이라 화면은 이름을 모른다(존재 숨김 — 목업의 이름 없을 때 형 ‘이 시스템’) */
 export const SCOPE_WHAT = '이 시스템';
 
-export function CatalogFail({ error, onRetry, what = '불러오지 못했습니다', scope }: { error: unknown; onRetry: () => void; what?: string; scope?: { need: string; what: string } }) {
+export function CatalogFail({
+  error,
+  onRetry,
+  what = '불러오지 못했습니다',
+  scope,
+  retry404 = false,
+}: {
+  error: unknown;
+  onRetry: () => void;
+  what?: string;
+  scope?: { need: string; what: string };
+  /** 404도 오류 화면 대신 실패 문구 + [다시 시도] — 앞서 읽은 목록의 대상이 그사이 지워진 경우(F-744: 시스템 목록 직후 그 시스템이 지워짐) */
+  retry404?: boolean;
+}) {
   const loc = useLocation();
   if (error instanceof CatalogError) {
     const to = authRedirect(error.status, error.error, safeReturnTo(loc.pathname + loc.search), scope && error.error.code === 'FORBIDDEN_SCOPE' ? scope : undefined);
     if (to) return <Navigate to={to.to} state={to.state} replace />;
-    if (error.status === 404) return <Navigate to="/error?code=404" replace />;
+    if (error.status === 404 && !retry404) return <Navigate to="/error?code=404" replace />;
   }
   const text = failureSentence(what, error instanceof CatalogError && error.status < 500 ? knownText(error.error) : undefined);
   const [head, ...rest] = text.split('. ');

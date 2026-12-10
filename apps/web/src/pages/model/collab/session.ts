@@ -199,6 +199,8 @@ function minusRanges(a: Ranges, b: Ranges): Ranges {
  */
 export function heldUpdate(ui: Y.Doc, base: Y.Doc): Uint8Array {
   const full = Y.encodeStateAsUpdate(ui, Y.encodeStateVector(base));
+  // F-568: 대기 삭제 · 구조가 있으면 Yjs가 갱신에 합쳐(mergeUpdates) 끝의 삭제 집합이 ui 삭제 집합과 다르다 — 꼬리가 우연히 맞아도 바꿔 붙이지 않고 전체를
+  if (ui.store.pendingDs !== null || ui.store.pendingStructs !== null) return full;
   const uiDs = Y.createDeleteSetFromStructStore(ui.store).clients as unknown as Ranges;
   const tail = encodeDs(uiDs);
   if (tail.length > full.length || tail.some((b, i) => full[full.length - tail.length + i] !== b)) return full;
@@ -625,7 +627,8 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       case 'ack': {
         set({ ackSeq: n.seq });
         confirm(queue.splice(0, n.n));
-        refresh();
+        // 떼어 둔 held(저장 실패 · 잠금 때)를 최신 ACK 기준으로 줄인다 — 부분 ACK로 저장된 편집이 복구 사본에 남지 않게(F-628 · TP3022-01)
+        refresh(state.held && unsaved > 0 && !ended && !rateHeld ? { held: heldNow() } : {});
         return;
       }
       case 'reject': {

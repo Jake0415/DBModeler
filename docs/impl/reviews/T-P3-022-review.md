@@ -19,3 +19,15 @@
 
 ### 조정자 판정
 - TP3022-01 막음 → 수정 1(07be14be) · 재리뷰 1 진행. TP3022-02(F-860 ③ 띠) → 범위 축소 T-P3-015(F-925). 03 ~ 06 → F-927 ~ F-930, 07 · 08 → F-931 · F-932.
+
+## 재리뷰 1 (gpt-6.2-sol · medium, 46a750fc..07be14be)
+
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+
+- **TP3022-01(F-628) 고쳐짐.** 부분 ACK를 `base`에 반영한 뒤 미확인 편집이 남아 있는 활성 세션의 `held`를 다시 계산합니다. 정상 저장 완료 시에는 `held`를 비웁니다. 끊김·재연결·`rate-limited` 재시도 경로에서 이번 수정으로 인한 미확인 편집 유실은 정적 검토에서 발견하지 못했습니다. [session.ts](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-022/apps/web/src/pages/model/collab/session.ts:629)
+- 새 시험은 실제 `createSession`을 사용하며, `e-cust`만 ACK된 뒤 끊기기 전과 후 모두 복구 후보에 `e-ord`만 남는지 확인합니다. [model-recover-session.test.ts](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-022/apps/web/test/model-recover-session.test.ts:28)
+- **followup 후보 TP3022-R1-01.** 기존 잠금 분기에서는 마지막 ACK가 와도 `held`가 남을 수 있습니다. 이때 `keepSource()`는 `null`을 반환합니다. 잠금 상태에서 `unsaved === 0`일 때도 `held` 정리가 필요한지 확인할 수 있습니다. [session.ts](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-022/apps/web/src/pages/model/collab/session.ts:477)
+- 결과 `succeeded`. 지정 diff와 관련 코드만 읽었으며 시험은 실행하지 않았습니다.
+
+### 조정자 판정
+- 통과 → 병합. R1-01 → F-939.

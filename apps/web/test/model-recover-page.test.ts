@@ -305,6 +305,28 @@ describe('복구 띠 · 보관본 비교', () => {
     expect($('#rc-msg')!.textContent).toBe('옮길 항목을 고르세요');
   });
 
+  it('[F-859][BH-model-507] ?recover=1 · 서버본 바뀜 = 복구 띠가 맨 위(접히지 않음) · 초점 [비교](#rec-cmp) — [적용] 없음 · 창은 열지 않음', async () => {
+    const copy = mine();
+    copy.entities[2]!.name = '상품(내 것)';
+    const server = clone(base);
+    server.entities[2]!.name = '상품(동료)';
+    await openWith('/model?area=a1&recover=1', copy, { serverSeed: server });
+    await waitFor(() => expect(document.activeElement).toBe($('#rec-cmp')));
+    expect($('#rec-apply')).toBeNull();
+    expect($('#cv-banner > .banner')).toBe($('#ban-rec')); // 띠 묶음 맨 위
+    expect($('#ban-rec')!.classList.contains('fold')).toBe(false);
+    expect($('#rc-t')).toBeNull();
+  });
+  it('[F-859][BH-model-507] ?recover=1 · 서버본 그대로 = 초점 [적용](#rec-apply) · ?recover 없으면 초점을 옮기지 않는다', async () => {
+    await openWith('/model?area=a1&recover=1', mine());
+    await waitFor(() => expect(document.activeElement).toBe($('#rec-apply')));
+  });
+  it('[F-859][BH-model-507] ?recover 없이 열면 띠만 — 초점은 띠로 가지 않는다(대조)', async () => {
+    await openWith('/model?area=a1', mine());
+    await waitFor(() => expect($('#rec-apply')).toBeTruthy());
+    expect(document.activeElement && $('#ban-rec')!.contains(document.activeElement)).toBe(false);
+  });
+
   it('[BH-model-505][BH-model-507] 잠긴 버전(결재 중) = [적용] 없음 · ?recover=1이면 비교 창 바로 · 비교만', async () => {
     const { store } = await openWith('/model?area=a1&recover=1', mine(), { state: 'review' });
     await waitFor(() => expect($('#rc-t')).toBeTruthy());
