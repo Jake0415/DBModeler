@@ -5,11 +5,12 @@
  * - 요청: 문서 ID(docId — 이 문서 자신의 결재 중 항목은 겹침 판정에서 빠진다) + 반려되지 않은 항목(반려 · 반려 표시는 뺀다, 목업 withMarks)
  * - 결과가 없으면(받는 중 · 실패 · 권한 없음) null — 요약 줄 검사 칸을 그리지 않고 표는 ‘검사 제외’ + 이유
  */
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import type { ApprovalDetail, ApprovalItem, ApprovalRecheckDict, DictCheckRequest, DictCheckResult } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
 import { canNow } from '../../session/access';
 import { blocking, problemsByKey, readCheckResult, warnings } from '../dictionary/request/check';
+import { DETAIL_LIMIT, makeLimit } from '../dictionary/limit';
 import { isLive, type Marks } from './apprRules';
 
 export interface ItemCheck {
@@ -67,15 +68,43 @@ export function checkBody(d: Pick<ApprovalDetail, 'id' | 'items'>, rejected: Rea
   return { docId: d.id, items: d.items.filter((it) => it.status !== 'rejected' && !rejected.has(it.key)).map((it) => toCheckItem(it, curDom[it.key])) };
 }
 
-/** 도메인을 가지는 종류 */
-const HAS_DOM = new Set(['term', 'entity-term']);
+/** 도메인이 필요한 종류 — 속성 용어만. 엔터티 용어는 도메인이 없다(ST-R06), 단어 · 도메인 · 코드도 없다 */
+const HAS_DOM = new Set(['term']);
 /**
- * 검사에 지금 도메인이 필요한 항목 — 반려되지 않은 용어 · 엔터티 용어 변경 중 도메인을 바꾸지 않은 것(after.dom 없음).
- * 이 항목의 지금 도메인은 사전 상세(dictionaryGetItem — relations.domain)에서 읽는다(TPG6F34-R1-02).
+ * 검사에 지금 도메인이 필요한 항목 — 반려되지 않은 용어 변경 중 도메인을 바꾸지 않은 것(after.dom 없음).
+ * 이 항목의 지금 도메인은 사전 상세(dictionaryGetItem — relations.domain)에서 읽는다(TPG6F34-R1-02 · R2-02).
  */
 export function needCurDom(d: Pick<ApprovalDetail, 'items'>, rejected: ReadonlySet<string>): ApprovalItem[] {
   return d.items.filter((it) => it.status !== 'rejected' && !rejected.has(it.key) && it.op === 'change' && !!it.itemId && HAS_DOM.has(it.kind) && !str(it.after?.dom));
 }
+
+/** 조회할 사전 용어 ID — 같은 항목은 한 번만(TPG6F34-R2-02) */
+export function curDomIds(need: readonly ApprovalItem[]): string[] {
+  return [...new Set(need.map((it) => it.itemId!))];
+}
+
+/**
+ * 조회 결과(ID 순서 그대로, 받기 전 = undefined · 확정 못 함 = null) → 항목 key → 지금 도메인.
+ * 하나라도 받는 중이거나 확정하지 못했으면(실패 · 200인데 도메인 이름 없음) null — 그 재검사는 검사 제외(TPG6F34-R2-01)
+ */
+export function curDomMap(need: readonly ApprovalItem[], ids: readonly string[], got: ReadonlyArray<string | null | undefined>): Record<string, string> | null {
+  const by = new Map<string, string>();
+  for (let i = 0; i < ids.length; i++) {
+    const nm = got[i];
+    if (!nm) return null;
+    by.set(ids[i]!, nm);
+  }
+  const out: Record<string, string> = {};
+  for (const it of need) {
+    const nm = by.get(it.itemId!);
+    if (!nm) return null;
+    out[it.key] = nm;
+  }
+  return out;
+}
+
+/** 지금 도메인 조회 동시 상한 — 사전 상세 읽기와 같은 6건. 반려 표시 한 번에 수백 건이 한꺼번에 나가지 않게 한다(TPG6F34-R2-02) */
+const domLimit = makeLimit(DETAIL_LIMIT);
 
 /** 문서 항목마다 검사 결과(항목 순서 그대로) — null = 검사 결과 없음 */
 export function toItemChecks(d: Pick<ApprovalDetail, 'items'>, rejected: ReadonlySet<string>, res: DictCheckResult | null): ItemCheck[] | null {
@@ -114,24 +143,29 @@ export function useDictCheck(d: ApprovalDetail | null | undefined, marks: Marks)
   // 최종 승인자 등 열람자가 부르면 403이 난다(MS-approvals-4).
   const fromDoc = on && !marked && d.recheck && 'items' in d.recheck ? recheckResult(d.recheck) : null;
   // 서버 검사로 보낼 변경 항목의 지금 도메인(상세 재검사처럼 원본 + 바뀐 칸 — TPG6F34-R1-02). 못 읽으면 검사하지 않는다(틀린 ‘도메인이 비어 있음’ 대신 검사 제외)
+  // 항목마다 따로 조회(같은 항목 한 번 · 받은 값은 문서 rev 안에서 다시 쓴다) — 동시 6건까지, 나머지는 차례를 기다린다.
+  // 반려 표시를 바꿔 빠진 항목의 조회는 react-query가 취소한다(signal) — 차례를 기다리던 조회는 시작하지 않는다
   const need = on && canCheck && !fromDoc ? needCurDom(d, rejected) : [];
-  const cq = useQuery<Record<string, string> | null>({
-    queryKey: ['approvals', 'check-dom', me.id, d?.id ?? '', d?.rev ?? 0, need.map((it) => it.key).join('|')],
-    enabled: need.length > 0,
-    retry: false,
-    refetchOnWindowFocus: false,
-    queryFn: async ({ signal }) => {
-      const got = await Promise.all(need.map((it) => api.call('dictionaryGetItem', { path: { kind: it.kind as 'term' | 'entity-term', id: it.itemId! }, signal })));
-      if (got.some((r) => !r.ok)) return null;
-      const out: Record<string, string> = {};
-      got.forEach((r, i) => {
-        const nm = r.ok ? r.data.relations.domain?.name : undefined;
-        if (nm) out[need[i]!.key] = nm;
-      });
-      return out;
-    },
+  const ids = curDomIds(need);
+  const dq = useQueries({
+    queries: ids.map((id) => ({
+      queryKey: ['approvals', 'cur-dom', me.id, d?.id ?? '', d?.rev ?? 0, id],
+      retry: false,
+      refetchOnWindowFocus: false,
+      staleTime: Infinity,
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        domLimit(async (): Promise<string | null> => {
+          const r = await api.call('dictionaryGetItem', { path: { kind: 'term', id }, signal });
+          // 200이어도 도메인 이름이 없으면 확정하지 못한 것이다(null — 검사 제외, TPG6F34-R2-01)
+          return (r.ok && r.data.relations.domain?.name) || null;
+        }, signal),
+    })),
   });
-  const curDom = need.length === 0 ? {} : (cq.data ?? null);
+  const curDom = curDomMap(
+    need,
+    ids,
+    dq.map((x) => (x.isError ? null : x.data)),
+  );
   const body = on && curDom ? checkBody(d, rejected, curDom) : null;
   const q = useQuery<DictCheckResult | null>({
     queryKey: ['approvals', 'check', me.id, d?.id ?? '', d?.rev ?? 0, body ? JSON.stringify(body.items) : ''],
@@ -146,7 +180,7 @@ export function useDictCheck(d: ApprovalDetail | null | undefined, marks: Marks)
   if (!on || !d) return NONE;
   // 키가 바뀌어 받는 중이면 앞 묶음 결과(placeholder 없음 — useQuery는 키별)를 쓰지 않는다
   const res = fromDoc ?? (canCheck ? (q.data ?? null) : null);
-  return { R: toItemChecks(d, rejected, res), policyVer: res ? res.policyVer : null, loading: !fromDoc && canCheck && (q.isFetching || cq.isFetching) && !res };
+  return { R: toItemChecks(d, rejected, res), policyVer: res ? res.policyVer : null, loading: !fromDoc && canCheck && (q.isFetching || dq.some((x) => x.isFetching)) && !res };
 }
 
 /** 사전 문서 조회 재검사(ApprovalDetail.recheck) → 검사 결과 꼴 — 판 = 그 재검사에 쓴 오늘의 검수 기준 판 */
