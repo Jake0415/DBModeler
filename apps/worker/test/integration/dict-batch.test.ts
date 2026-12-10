@@ -11,6 +11,8 @@ import type { Pool } from 'pg';
 import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
 import { createDictBatchDbs, runDictBatch, type DictBatchDeps } from '../../src/jobs/dict-batch.js';
 import { WORKER_DEFAULTS } from '../../src/config.js';
+import { dispatchOutbox } from '../../src/jobs/outbox.js';
+import { createNotifyHandlers } from '../../src/notify/handlers.js';
 import { releaseHoldsForDoc } from '../../src/jobs/dict-batch-holds.js';
 import { dictRowSig } from '../../src/jobs/dict-batch-judge.js';
 import { tmpDir, writeBigBook, writeBook } from '../xlsx-helpers.js';
@@ -421,6 +423,51 @@ describe('사전 일괄 검증 — 수정 2(재리뷰 1 높음 · 교착)', () =
     expect(await within(releaseHoldsForDoc(holdDb, 'DR-5'), 15_000)).toEqual({ batches: 1, rejudged: 0, released: 0 });
     expect([Number((await batch(id)).fix_rev), await holds(id), (await rows(id))[0]!.st]).toEqual([before + 1, [], 'chg']);
   }, 40_000);
+});
+
+describe('[ARCH-13.5] T-P3-702 검증 끝 알림(job.done)', () => {
+  const sent = (id: string) => q<{ biz_key: string; payload: unknown }>("select biz_key, payload from outbox.events where topic = 'job.done' and payload->>'id' = $1 order by id", [id]);
+  /** 쓴 outbox를 실제 처리기로 전달한 뒤 생긴 알림 행(TP3702-R1-03 — 본문이 파서에서 떨어지면 행이 없다) */
+  const delivered = async (id: string) => {
+    await dispatchOutbox(app.pool, { handlers: createNotifyHandlers({ getDb: () => app.db }) });
+    return q<{ user_id: string; kind: string; title: string }>('select user_id, kind, title from notify.notifications where event_key like $1 order by id', [`job:dict_batch:${id}:%`]);
+  };
+
+  it('[ARCH-13.5] 완료 — 올린 사람 · 파일 · 분류별 행 수, 다시 검증하면 또 한 번(업무 키가 다르다). 끝난 묶음을 다시 불러도 늘지 않는다', async () => {
+    const f = await writeBook(t.file(), { 단어: [['단어명', '영문약어명', '영문명'], ['알림', 'ALRM', 'Alarm']] });
+    const id = await newBatch(f, { kind: 'word' });
+    expect(await runDictBatch(deps(), id)).toBe('ready');
+    const one = await sent(id);
+    expect(one).toHaveLength(1);
+    const b = await batch(id);
+    expect(one[0]!.payload).toEqual({ job: 'dict_batch', id, by: 'tmod', ok: true, name: path.basename(f), run: expect.any(Number), counts: b.counts });
+    expect(await delivered(id)).toEqual([{ user_id: 'tmod', kind: 'job', title: expect.stringContaining(path.basename(f)) }]);
+    expect((b.counts as Record<string, number>).new).toBe(1);
+    expect(await runDictBatch(deps(), id)).toBe('skipped');
+    expect(await sent(id)).toHaveLength(1);
+    await q("update intake.dict_batches set status = 'reading', rev = rev + 1 where id = $1", [id]);
+    expect(await runDictBatch(deps(), id)).toBe('ready');
+    const two = await sent(id);
+    expect([two.length, new Set(two.map((x) => x.biz_key)).size]).toEqual([2, 2]);
+    expect(await delivered(id)).toHaveLength(2);
+  });
+
+  it('[ARCH-13.5] 실패 — 화면에 보이는 문구와 함께 한 번', async () => {
+    const f = await writeBook(t.file(), { 단어: [['영문약어명'], ['X']] });
+    const id = await newBatch(f, { kind: 'word' });
+    expect(await runDictBatch(deps(), id)).toBe('failed');
+    const b = await batch(id);
+    expect((await sent(id)).map((x) => x.payload)).toEqual([{ job: 'dict_batch', id, by: 'tmod', ok: false, name: path.basename(f), run: expect.any(Number), error: b.error_msg }]);
+    expect(await delivered(id)).toEqual([{ user_id: 'tmod', kind: 'job', title: expect.stringContaining('실패') }]);
+  });
+
+  it('[ARCH-13.5] 마감이 되돌려지면 알림도 없다', async () => {
+    const f = await writeBook(t.file(), { 단어: [['단어명', '영문약어명', '영문명'], ['되감', 'RWND', 'Rewind']] });
+    const id = await newBatch(f, { kind: 'word' });
+    await expect(runDictBatch(deps({ db: hooked(app.db, 'pg_notify', boom) }), id)).rejects.toThrow('마감 실패');
+    expect(await sent(id)).toEqual([]);
+    expect((await batch(id)).status).toBe('reading');
+  });
 });
 
 describe('사전 일괄 검증 — 10만 행 · 20MB', () => {

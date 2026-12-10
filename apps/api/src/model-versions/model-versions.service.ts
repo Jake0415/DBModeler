@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { and, eq, sql } from 'drizzle-orm';
-import { insertAudit, isOpenDocKeyConflict, schema, workColsOf, workOfRow, writeOutbox, type DbTx } from '@neodb/db';
+import { insertAudit, isOpenDocKeyConflict, schema, workColsOf, workOfRow, type DbTx } from '@neodb/db';
 import {
-  ERRORS, apprDocKey, checkWorkSetBody, defaultCheckPolicy, freezeExpiresAt, freezeStateOf, modelFreezeTtlSec, snapHashLabel, workAuditAct,
+  ERRORS, apprDocKey, checkWorkSetBody, defaultCheckPolicy, freezeExpiresAt, freezeStateOf, modelFreezeTtlSec, notifyOutbox, snapHashLabel, workAuditAct,
   type Actor, type AuditValues, type CcCandidateList, type ModelFreezeResult, type ModelNextVersionResult, type ModelSnapshotKind, type ModelSnapshotMeta,
   type ModelSubmitResult, type ModelUnfreezeReason, type ModelVersionState, type WorkState,
 } from '@neodb/domain';
@@ -11,6 +11,7 @@ import { toSnapshot } from '@neodb/model-doc';
 import { canUser, canUserSeeDoc, ccCandidatesOf, lineFor, lineGaps, planWorkSet, snapshotHash, startNextModelVersion, type ModelCheckModel, type PermId, type RulesCtx } from '@neodb/rules';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
+import { putOutbox } from '../common/outbox.js';
 import { loadDoc, loadHist, loadRulesCtx, nextApprDocId, toApprovalDoc } from '../approvals/approvals.sql.js';
 import { areaFor, type AreaInfo, type SystemInfo } from '../outputs/basis.js';
 import { appliedTypeRulesVer } from '../outputs/outputs.service.js';
@@ -23,7 +24,7 @@ import {
 import { filterItemRows, snapshotItemRows, type SnapshotItemRow } from './snapshot-items.js';
 import { runSubmit } from './submit-flow.js';
 import { docVisibleOf, snapshotDocAccess } from './visible-doc.js';
-import { WORK_ACTION, WORK_AUDIT_WHY, workDoneNotifyTo, workSetOutcome } from './work-state.js';
+import { WORK_ACTION, WORK_AUDIT_WHY, workSetOutcome } from './work-state.js';
 
 /** 쓰기 요청 출처 — 감사 IP · 세션 rev · 요청 id(collab RPC X-Request-Id) */
 export interface WriteOrigin { ip: string | null; rev: number | null; requestId: string }
@@ -286,14 +287,14 @@ export class ModelVersionsService {
    * [작업 완료 표시] · [작업 완료 풀기](T-P2-G6F12b — 계약 조각 model-work, 목업 model.html 333 ~ 346). 한 트랜잭션: 영역 범위(403 · 404) → 버전 행 FOR UPDATE →
    * 실행자 재검사(세션 rev · model.edit · 영역 범위 — 지금 DB) → 영역 보관 · 삭제 다시 읽기 → @neodb/rules planWorkSet 하나로 판정 → 기록 + 감사(같은 트랜잭션).
    * 같은 expectRev로 동시에 오면 행 잠금으로 줄 서고 뒤 요청은 stale(409). 버전 행 rev는 올리지 않는다(작성 상태 rev는 따로).
-   * 알림은 ‘작업 완료 표시’일 때만, 커밋 뒤에(실패해도 200) — 풀 때는 목업에 알림이 없다.
+   * 바뀌면 같은 트랜잭션에 outbox model.work(T-P3-702) — worker가 ‘작업 완료 표시’일 때만 알림(@neodb/rules workDoneNotices)을 만들고, 풀 때는 화면 갱신 신호만 보낸다.
    */
   async setWork(actor: Actor, areaId: string, rawVer: string, raw: unknown, origin: WriteOrigin): Promise<WorkState> {
     const ver = parseVer(rawVer);
     const body = checkWorkSetBody(raw);
     if (!body.ok) throw fail('VALIDATION_FORMAT', { label: '작성 상태' }, { field: body.field });
     const req = body.value;
-    const r = await this.db.transaction(async (tx) => {
+    return this.db.transaction(async (tx) => {
       const pre = await this.who(tx, actor);
       const { area } = await this.area(tx, pre.ctx, pre.me, areaId, 'model.edit', WORK_ACTION);
       const v = await versionRow(tx, area.id, ver, 'update');
@@ -305,28 +306,15 @@ export class ModelVersionsService {
       const [a] = await tx.select({ off: AREA.off, deletedAt: AREA.deletedAt, owner: AREA.owner }).from(AREA).where(eq(AREA.id, area.id));
       const plan = planWorkSet(workOfRow(v), { state: v.state, archived: !!a?.off, deleted: !a || a.deletedAt !== null }, req, { ver, now: new Date().toISOString(), by: me.id });
       const out = workSetOutcome(plan, v.state);
-      if (!out.write) return { work: out.work, notify: [] as string[], area };
+      if (!out.write) return out.work;
       await tx.update(MV).set(workColsOf(out.work)).where(and(eq(MV.areaId, area.id), eq(MV.ver, ver)));
       await this.audit(tx, me, origin.ip, {
         sysCode: area.systemCode, act: workAuditAct(req.st), target: `${area.name} v${ver}`, why: WORK_AUDIT_WHY[req.st],
         before: { st: workOfRow(v)?.st ?? null, rev: v.workRev }, after: { st: out.work.st, rev: out.work.rev },
       }, WORK_ACTION);
-      const notify = req.st === 'done' ? workDoneNotifyTo(ctx, { area: area.id, systemCode: area.systemCode, owner: a?.owner ?? null, me }) : [];
-      return { work: out.work, notify, area };
+      await putOutbox(tx, notifyOutbox('model.work', { areaId: area.id, ver, rev: out.work.rev, st: req.st, by: me.id, cause: 'set' }));
+      return out.work;
     });
-    if (r.notify.length) this.notifyWorkDone(r.area, ver, actor.id, r.notify);
-    return r.work;
-  }
-
-  /**
-   * ‘작업 완료 표시’ 알림(목업 model.html 343 — ‘<영역> v<n> 작업 완료 — 확정 신청 전’) — 커밋 뒤, 던지지 않는다.
-   * 지금은 보낼 통로가 없다: 알림 저장소가 없고 outbox 토픽(@neodb/db OUTBOX_TOPICS_DB)에 이 알림이 없어 계약 작업이 필요하다(보고 · followups).
-   * 받는 사람 규칙(workDoneNotifyTo)과 보내는 자리만 둔다 — 통로가 생기면 여기서 보낸다.
-   */
-  private notifyWorkDone(area: AreaInfo, ver: number, by: string, to: readonly string[]): void {
-    try {
-      this.log.log(`작업 완료 표시 알림(통로 없음 — 보내지 않음): ${area.name} v${ver} · ${by} → ${to.join(', ')}`);
-    } catch { /* 알림 실패는 응답을 바꾸지 않는다 */ }
   }
 
   /* ---------- 확정 신청(modelVersionsSubmit) ---------- */
@@ -524,7 +512,7 @@ export class ModelVersionsService {
           sysCode: p.area.systemCode, act: SUBMIT_ACT, target: `${p.input.title}(${id})`, why: p.input.why,
           after: { type: 'model', area: p.area.id, ver: v.ver, seq: f.seq, hash: snapHashLabel(b.hash), line: line.join(' → '), policyVer: policy.ver, checkVer: c.run.policy.ver },
         }, '확정 신청');
-        await writeOutbox(tx, { bizKey: `appr:${id}:1:notify`, topic: 'appr.notify', payload: { docId: id, act: 'submit', from: null, to: 'da', rev: 1, req: me.id } });
+        await putOutbox(tx, { bizKey: `appr:${id}:1:notify`, topic: 'appr.notify', payload: { docId: id, act: 'submit', from: null, to: 'da', rev: 1, req: me.id } });
         await notifyVersion(tx, { areaId: p.area.id, ver: v.ver, event: 'review', state: 'review', seq: f.seq, hash: b.hash, docId: id });
         return { docId: id, snapshotId: snap!.id, snapshotHash: snapHashLabel(b.hash), frozenSeq: f.seq };
       });

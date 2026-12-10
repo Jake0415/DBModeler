@@ -10,6 +10,8 @@ export * from './approval-flow.js';
 export * from './appr-undo.js';
 export * from './dict-reserve.js';
 export * from './appr-visibility.js';
+export * from './notify.js';
+export * from './appr-stats.js';
 export * from './dict-check.js';
 export * from './dict-changes.js';
 export * from './dict-scope.js';

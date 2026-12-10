@@ -1,7 +1,7 @@
 // outbox 전달(T-P2-201, 설계 §13.5) — 업무 트랜잭션이 outbox.events에 쓴 행을 topic별 처리기로 넘기고 전달 표시한다.
 // 업무 키 중복 억제는 쓰는 쪽(@neodb/db writeOutbox — biz_key 고유), 겹치는 전달은 행 잠금(FOR UPDATE SKIP LOCKED)이 막는다.
 // 행 재시도: 실패하면 시도 수 +1 · 마지막 오류 · 다음 시도 시각(30초 × 2^(n−1), 최대 1시간). 상한(5회)을 넘으면 실패 목록(failed_at).
-// W1은 topic 처리기가 없다(알림 · 투영은 뒤 작업) — 처리기 없는 topic은 전달 표시만 한다.
+// 처리기 없는 topic은 전달 표시만 한다.
 // 깨우기(T-P2-203 · 조정자 결정): 1분 cron 예약(OUTBOX_DISPATCH_CRON — 설치가 등록). 업무 트랜잭션 직후 즉시 보내기는 하지 않는다(최대 1분 지연).
 //
 // 처리기 계약(F-338) — 처리기는 같은 행(같은 biz_key)으로 두 번 이상 불릴 수 있다. 반드시 멱등이어야 한다:
@@ -20,7 +20,7 @@ export const OUTBOX_LIMITS = Object.freeze({
   maxAttempts: 5,
   retryBaseSec: 30,
   retryMaxSec: 3600,
-  topics: ['appr.notify', 'dict.applied', 'intake.read'] as const,
+  topics: ['appr.notify', 'dict.applied', 'intake.read', 'model.work', 'model.restore_all', 'job.done'] as const,
   /** 한 번에 가져올 행 */
   batch: 50,
 });
@@ -44,7 +44,7 @@ export interface OutboxEvent {
 export type OutboxHandler = (e: OutboxEvent, ctx: { signal?: AbortSignal }) => Promise<void>;
 export type OutboxHandlers = Partial<Record<(typeof OUTBOX_LIMITS.topics)[number], OutboxHandler>>;
 
-/** 제품 topic 처리기 기본값 — 비어 있다. 제품 등록표(jobs/index.ts)가 intake.read(T-P2-302) · dict.applied · appr.notify(T-P2-502 판정 훑기 깨우기 · 사전 신청 전이 stale)를 넘긴다 */
+/** 제품 topic 처리기 기본값 — 비어 있다. 제품 등록표(jobs/index.ts)가 intake.read(T-P2-302) · dict.applied · appr.notify(T-P2-502 판정 훑기 깨우기 · 사전 신청 전이 stale + T-P3-702 알림) · model.work · model.restore_all · job.done(T-P3-702 알림)을 넘긴다 */
 export const PRODUCTION_OUTBOX_HANDLERS: OutboxHandlers = Object.freeze({});
 
 export interface DispatchResult {

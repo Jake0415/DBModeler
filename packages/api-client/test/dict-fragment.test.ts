@@ -46,7 +46,7 @@ describe('사전 계약 조각 — 계약 검사(api:check)', () => {
     expect(r.code).toBe(1);
     const lines = r.err.split('\n').filter((x) => x.startsWith('- '));
     expect(lines.length).toBeGreaterThan(0);
-    for (const x of lines) expect(x).toMatch(/^- 허용 목록: 「(auth[A-Za-z]+|exportsRenderInput)」\(@(public|session)\)는 문서에 없는 operation입니다/);
+    for (const x of lines) expect(x).toMatch(/^- 허용 목록: 「(auth[A-Za-z]+|exportsRenderInput|notify[A-Za-z]+|eventsSubscribe)」\(@(public|session)\)는 문서에 없는 operation입니다/);
   });
 
   it('없는 권한 id(x-perm)면 실패한다', async () => {

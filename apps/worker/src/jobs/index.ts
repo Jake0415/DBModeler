@@ -12,6 +12,8 @@ import { createJudgeBuildJob, JUDGE_BUILD, judgeBuildKey } from '../judge/build.
 import { createJudgeScanJob } from '../judge/scan.js';
 import { createJudgeOutboxHandler, startJudgeWake, type JudgeWake } from '../judge/wake.js';
 import { createJudgeApprHandler } from '../judge/notify.js';
+import { chainHandlers, createNotifyHandlers } from '../notify/handlers.js';
+import { createNotifyPurgeJob } from '../notify/purge.js';
 import { createOutboxDispatchJob, OUTBOX_DISPATCH } from './outbox.js';
 import { createDictBatchDbs, createDictBatchJob, enqueueDictBatch } from './dict-batch.js';
 import { createDictHoldHandler } from './dict-batch-holds.js';
@@ -72,20 +74,30 @@ const dictBatchDbs = () => (dictDbs ??= createDictBatchDbs(dbUrl(), tableDefPool
 const dictBatch = createDictBatchJob(() => ({ db: dictBatchDbs().db, progressDb: dictBatchDbs().progressDb, filesDir: filesDir(), sigKey: process.env.DICT_ROW_SIG_KEY || null, log: dictLog }));
 const dictHolds = createDictHoldHandler(appDb);
 
+/** 알림(T-P3-702) 전용 drizzle(앱 계정) — outbox 처리기 · 보관 정리 */
+let notifyDbInst: Db | undefined;
+const notifyDb = (): Db => (notifyDbInst ??= createDb(dbUrl(), 2).db);
+const notify = createNotifyHandlers({ getDb: notifyDb });
+
 export const productionJobs: readonly JobDefinition<never>[] = [
   createOutboxDispatchJob(appPool, {
     'intake.read': createIntakeOutboxHandler({ getSender, getDb: appDb, job: intakeRead, dict: (id) => enqueueDictBatch(appDb(), getSender(), dictBatch, id) }),
     // T-P2-502 — 사전 반영 뒤 판정 훑기를 깨운다(멱등)
     'dict.applied': createJudgeOutboxHandler(getSender),
     // T-P2-502 수정 1(TP2502-01) — 사전 신청 전이(등록 · 승인 · 반려 · 항목 반려 · 회수) → 영향 머리 stale + 훑기.
-    // T-P3-102 — 같은 전이로 사전 엑셀 일괄 보류 해제(wait_doc 문서가 끝나면 보류 행 다시 판정). 둘 다 멱등이라 실패 때 행 재시도로 함께 다시 돈다
-    'appr.notify': async (e, c) => { await judgeAppr(e, c); await dictHolds(e, c); },
+    // T-P3-102 — 같은 전이로 사전 엑셀 일괄 보류 해제(wait_doc 문서가 끝나면 보류 행 다시 판정).
+    // T-P3-702 — 결재 알림. 셋 다 부르고(하나가 실패해도 나머지는 간다), 모두 멱등이라 실패 때 행 재시도로 함께 다시 돈다
+    'appr.notify': chainHandlers(judgeAppr, dictHolds, notify['appr.notify']),
+    'model.work': notify['model.work'],
+    'model.restore_all': notify['model.restore_all'],
+    'job.done': notify['job.done'],
   }) as JobDefinition<never>,
   intakeRead as JobDefinition<never>,
   tableDef as JobDefinition<never>,
   judgeScan as JobDefinition<never>,
   judgeBuild as JobDefinition<never>,
   dictBatch as JobDefinition<never>,
+  createNotifyPurgeJob(notifyDb) as JobDefinition<never>,
 ];
 
 let wake: OutboxWake | undefined;

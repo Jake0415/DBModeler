@@ -1,13 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
-import { insertAudit, insertReservations, isOpenDocKeyConflict, reservationConflict, reservationRow, schema, writeOutbox, type DbTx } from '@neodb/db';
+import { insertAudit, insertReservations, isOpenDocKeyConflict, reservationConflict, reservationRow, schema, type DbTx } from '@neodb/db';
 import {
-  APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, APPR_UNDO_HIST_ACT, type ApprovalModelFields, APPR_DONE_STEPS, APPR_REVIEW_STEPS, ERRORS, MODEL_CHECK_GROUPS, apprActLabel, apprDocKey, defaultCheckPolicy, type Actor, type ApprAct, type ApprApproveBlock,
+  APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, APPR_SLA_DAYS, APPR_UNDO_HIST_ACT, type ApprovalModelFields, APPR_DONE_STEPS, APPR_REVIEW_STEPS, ERRORS, MODEL_CHECK_GROUPS, apprActLabel, apprDocKey, defaultCheckPolicy, type Actor, type ApprAct, type ApprApproveBlock,
   type ApprDenyReason, type AuditValues, type CheckProblem, type Dbms, type DictBasketItem, type ModelCheckGroup, type ReservationKey, type Step,
 } from '@neodb/domain';
 import {
-  apprRecheckKeys, apprTransition, apprUndo, approversFor, basketOrder, canUser, canUserAct, canUserSeeDoc, docVisibility, lineFor, lineGaps, recheckTargets, reservationKeys, reservationKeyText,
-  selfApprovalHasFinal, type ApprFlowDoc, type ApprTransitionResult, type PermId, type RulesCtx,
+  apprRecheckKeys, apprStats, apprTransition, apprUndo, approversFor, basketOrder, canUser, canUserAct, canUserSeeDoc, docVisibility, lineFor, lineGaps, recheckTargets, reservationKeys, reservationKeyText,
+  selfApprovalHasFinal, type ApprFlowDoc, type ApprStats, type ApprTransitionResult, type PermId, type RulesCtx,
 } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
@@ -25,6 +25,8 @@ import {
 import { APPR_ITEM_CHECK, isOpenClash, itemCheckFail, warnsOf, type ItemCheckPort } from './item-check.port.js';
 import { APPR_MODEL_EFFECTS, type ModelEffectDoc, type ModelEffectsPort } from './model-effects.js';
 import { docImpact, type DocImpact } from './doc-impact.js';
+import { loadStatDocs, parseStatsQuery } from './appr-stats.sql.js';
+import { putOutbox } from '../common/outbox.js';
 import { markDictDocHeadsStale } from './judge-stale.js';
 import { checkModelOf, runModelCheck } from '../model-versions/model-check.ctx.js';
 import { loadBatchRefs, type ApprovalBatchRefDto } from '../dict-batch/dict-batch.refs.js';
@@ -91,6 +93,8 @@ export function submitClash(names: readonly string[], keys: readonly string[]): 
 export const RESERVED_CLASH_MSG = '다른 신청이 먼저 들어왔습니다 — 이 항목을 바구니에서 빼고 다시 신청하세요';
 /** 의견 남기기 열람 권한 — 목록 · 상세와 같은 묶음(새 권한 id 없음, D-072) */
 const VIEW_PERMS: PermId[] = ['dict.view', 'model.view'];
+/** 결재함 집계를 볼 수 있는 권한(그중 하나 — 컨트롤러 @Can과 같은 묶음) */
+const STATS_PERMS: readonly PermId[] = ['appr.da', 'appr.final', 'settings'];
 /** 최종 승인 차례인데 결재할 수 있는 사람이 0명일 때의 이력 사유(목업 approvals.html 919줄 토스트와 같은 말) */
 export const FINAL_UNASSIGNED_WHY = '결재할 수 있는 최종 승인자가 없어 결재가 멈춰 있습니다 — Admin에게 담당 지정을 요청하세요';
 /** 계약 ApprovalCheckProblem(닫힌 스키마)의 칸만 */
@@ -488,7 +492,7 @@ export class ApprovalsService {
           act: '신청', target: `${input.title}(${id})`, why: input.why,
           after: { type: 'dict', basket: input.basket, items: ordered.length, line: line.join(' → '), policyVer: policy.ver },
         }, '신청');
-        await writeOutbox(tx, { bizKey: `appr:${id}:1:notify`, topic: 'appr.notify', payload: { docId: id, act: 'submit', from: null, to: 'da', rev: 1, req: me.id } });
+        await putOutbox(tx, { bizKey: `appr:${id}:1:notify`, topic: 'appr.notify', payload: { docId: id, act: 'submit', from: null, to: 'da', rev: 1, req: me.id } });
         const d = (await loadDoc(tx, id))!;
         return this.detail(tx, ctx, me, d, names);
     };
@@ -543,6 +547,18 @@ export class ApprovalsService {
   /** 신청번호 REQ-<연도>-<4자리 이상> — 'appr:doc-id' 권고 잠금 안에서(목업 nextDocId) */
   private async nextDocId(tx: DbTx): Promise<string> {
     return nextApprDocId(tx);
+  }
+
+  /* ---------- 결재함 집계(MD-37 — T-P3-702) ---------- */
+
+  /** DA · 기관 담당자 · Admin — 지금 DB의 계정으로 다시 본다. 볼 수 있는 문서만 센다(appr-stats.sql.ts) */
+  async getStats(actor: Actor, raw: Record<string, unknown>): Promise<ApprStats> {
+    const q = parseStatsQuery(raw);
+    const { ctx, users } = await loadRulesCtx(this.db);
+    const me = users.get(actor.id);
+    if (!me || !STATS_PERMS.some((p) => canUser(baseCtx(), me, p))) throw fail('FORBIDDEN_STALE_PERMISSION');
+    const names = new Map([...users.values()].map((u) => [u.id, u.name]));
+    return apprStats(await loadStatDocs(this.db, ctx, me, names), { ...q, now: new Date(), slaDays: APPR_SLA_DAYS });
   }
 
   /* ---------- 목록 · 상세(R-07) ---------- */
@@ -629,7 +645,7 @@ export class ApprovalsService {
       const [row] = await tx.insert(H).values({ docId: d.id, step: d.step, act: 'comment', who: me.id, why: text }).returning({ id: H.id, at: H.at });
       await this.audit(tx, me, origin, { act: apprActLabel(d.step, 'comment'), target: `${d.title}(${d.id})`, why: text, after: { step: d.step, rev: Number(d.rev) } }, '의견 기록');
       if (me.id !== d.req) {
-        await writeOutbox(tx, {
+        await putOutbox(tx, {
           bizKey: `appr:${d.id}:comment:${row!.id}`, topic: 'appr.notify',
           // 알림 글 = ‘{신청번호}에 의견이 달렸습니다’ · ‘{이름} · {의견 앞 60자}’(목업 774줄 — 문구 조립은 받는 쪽)
           payload: { docId: d.id, act: 'comment', from: d.step, to: d.step, rev: Number(d.rev), req: d.req, by: me.id, byName: me.name, text: text.slice(0, 60), recipients: [d.req] },
@@ -719,7 +735,7 @@ export class ApprovalsService {
           after: { step: r.to, rev: r.rev, line: r.line.join(' → '), undone: r.undone, ...(r.effects.includes('line.detach_final') ? { detachFinal: true } : {}), ...(back.length ? { items: back.join(', ') } : {}) },
         }, '실행 취소');
         if (r.effects.includes('notify')) {
-          await writeOutbox(tx, { bizKey: `appr:${d.id}:${r.rev}:notify`, topic: 'appr.notify', payload: { docId: d.id, act: APPR_UNDO_HIST_ACT, undone: r.undone, from: r.from, to: r.to, rev: r.rev, req: d.req } });
+          await putOutbox(tx, { bizKey: `appr:${d.id}:${r.rev}:notify`, topic: 'appr.notify', payload: { docId: d.id, act: APPR_UNDO_HIST_ACT, undone: r.undone, from: r.from, to: r.to, rev: r.rev, req: d.req } });
         }
         const nd = (await loadDoc(tx, d.id))!;
         return this.detail(tx, ctx, me, nd, names);
@@ -916,7 +932,7 @@ export class ApprovalsService {
     // 사전 문서가 끝나거나(회수 · 반려 · 마지막 승인) 항목이 반려되면 그 이름을 참조하는 영역의 판정 투영을 같은 트랜잭션에서 stale로(F-704 — judge-stale.ts)
     if (d.type === 'dict' && (done || r.rejectedItems?.length)) await markDictDocHeadsStale(tx, items);
     if (r.effects.includes('notify')) {
-      await writeOutbox(tx, {
+      await putOutbox(tx, {
         bizKey: `appr:${d.id}:${r.rev}:notify`, topic: 'appr.notify',
         payload: {
           docId: d.id, act: r.act, from: r.from, to: r.to, rev: r.rev, req: d.req, ...(r.rejectedItems ? { items: r.rejectedItems } : {}), ...(recheck.length ? { recheck } : {}),

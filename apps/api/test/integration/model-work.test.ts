@@ -5,14 +5,15 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
+import { Client } from 'pg';
 import * as Y from 'yjs';
 import { schema } from '@neodb/db';
 import { COLLAB_RPC_PATHS, COLLAB_RPC_SECRET_HEADER, type Role } from '@neodb/domain';
 import { addEntity, deleteEntity, initDoc, toSnapshot } from '@neodb/model-doc';
 import { snapshotHash } from '@neodb/rules';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
-import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
+import { PW, addUser, appUrl, startApi, until, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
 /*
@@ -210,6 +211,24 @@ describe('통합: 작성 상태(T-P2-G6F12b)', () => {
       expect(await audits('동시영역 v1')).toHaveLength(1);
     });
 
+    it('[MD-27][ARCH-13.5] 바뀔 때마다 같은 트랜잭션에 outbox model.work 한 줄(같은 상태 · 거절은 없음) + worker 깨우기', async () => {
+      const ob = async (area: string) => (await pg.db.execute<{ biz_key: string; payload: Record<string, unknown> }>(sql`select biz_key, payload from outbox.events where topic = 'model.work' and payload->>'areaId' = ${area} order by id`)).rows;
+      expect(await ob(aWork)).toEqual([
+        { biz_key: `work:${aWork}:1:1`, payload: { areaId: aWork, ver: 1, rev: 1, st: 'done', by: 'tmod', cause: 'set' } },
+        { biz_key: `work:${aWork}:1:2`, payload: { areaId: aWork, ver: 1, rev: 2, st: 'doing', by: 'tmod', cause: 'set' } },
+      ]);
+      expect(await ob(aRace)).toHaveLength(1);
+      const ear = new Client({ connectionString: appUrl(pg) });
+      await ear.connect();
+      let woke = 0;
+      ear.on('notification', () => { woke++; });
+      await ear.query('listen neodb_outbox_wake');
+      try {
+        expect((await put('tmod', await mkArea('깨우기영역'), 1, { st: 'done', expectRev: 0 })).status).toBe(200);
+        await until(() => woke > 0, 'outbox 깨우기');
+      } finally { await ear.end(); }
+    });
+
     it('[BH-model-533] 보관된 영역 409 CONFLICT_STATE(archived) · 없는 버전 404 · 지운 영역 · 없는 영역은 기존 버전 경로 규칙 그대로(담당 범위 계정에게 403 FORBIDDEN_SCOPE — 있는지 드러내지 않음) — 기록 없음', async () => {
       const off = await put('tmod', aOff, 1, { st: 'done', expectRev: 0 });
       expect([off.status, off.body.code, off.body.detail]).toEqual([409, 'CONFLICT_STATE', { reason: 'archived', state: 'edit' }]);
@@ -233,6 +252,7 @@ describe('통합: 작성 상태(T-P2-G6F12b)', () => {
         const r = await put('tmod', aAudit, 1, { st: 'done', expectRev: 0 });
         expect([r.status, r.body.code]).toEqual([500, 'SERVER_AUDIT_FAILED']);
         expect(await verRow(aAudit)).toMatchObject({ workSt: null, workRev: 0 });
+        expect((await pg.db.execute(sql`select 1 from outbox.events where topic = 'model.work' and payload->>'areaId' = ${aAudit}`)).rows).toEqual([]);
       } finally {
         await pg.owner.pool.query('drop trigger it_work_fail on audit.events; drop function audit.it_work_fail();');
       }

@@ -10,6 +10,7 @@ import { IdempotencyScope } from '../common/idempotency.interceptor.js';
 import { ApprovalsService, type WriteOrigin } from './approvals.service.js';
 import { MODEL_VERSIONS_OPS as MV_OPS } from '../model-versions/model-versions-contract.js';
 import { ModelVersionsService } from '../model-versions/model-versions.service.js';
+import { NOTIFY_OPS } from '../notify/notify-contract.js';
 
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(잠근 뒤 실행자 재확인) */
 const origin = (req: FastifyRequest): WriteOrigin => ({ ip: req.ip ?? null, rev: req.session?.rev ?? null });
@@ -188,6 +189,18 @@ export class ApprovalsController {
   @Post('approvals/:id/recheck')
   recheck(@CurrentActor() me: Actor, @Param('id') id: string, @Body() body: unknown) {
     return this.svc.recheck(me, id, body);
+  }
+
+  // 결재함 집계(T-P3-702 · MD-37) — 계약 조각 notify.openapi.json. 볼 수 있는 문서만 센다
+  @Can('appr.da', 'appr.final', 'settings')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'VALIDATION_FORMAT', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['approvals'], summary: NOTIFY_OPS.approvalsGetStats.summary, description: NOTIFY_OPS.approvalsGetStats.description })
+  @ApiQuery(NOTIFY_OPS.approvalsGetStats.params.period as never)
+  @ApiQuery(NOTIFY_OPS.approvalsGetStats.params.type as never)
+  @ApiOkResponse({ description: NOTIFY_OPS.approvalsGetStats.ok.description, schema: ref('ApprovalStats') })
+  @Get('approval-stats')
+  getStats(@CurrentActor() me: Actor, @Query() query: Record<string, unknown>) {
+    return this.svc.getStats(me, query ?? {});
   }
 
   @Can('settings')

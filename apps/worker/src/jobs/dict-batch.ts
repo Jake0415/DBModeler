@@ -18,6 +18,7 @@ import { mapHeaders, pickRow, type DictBatchKindR, type DictRowInput, type DictR
 import { keyPath } from '../intake/read-model-def.js';
 import { CsvReadError, streamCsvRows, type CsvEncoding } from '../intake/csv-reader.js';
 import { streamXlsxRows, XlsxReadError } from '../intake/xlsx-reader.js';
+import { putJobDone } from '../notify/job-done.js';
 import { loadDictBatchEnvSnapshot, type DictBatchJudgeEnv } from './dict-batch-ctx.js';
 import { releaseFinishedWaits } from './dict-batch-holds.js';
 import { collectDupIds, DictJudgeStream, pairWithIndex, rowDictFor, trustedHidden, zeroRule } from './dict-batch-judge.js';
@@ -98,10 +99,17 @@ async function insertRows(db: Db | DbTx, recs: readonly Record<string, unknown>[
 }
 
 async function markFailed(db: Db, batchId: string, f: BatchFail): Promise<boolean> {
-  const r = await db.execute(sql`update intake.dict_batches set status = 'failed', error_code = ${f.code}, error_msg = ${f.msg}, rev = rev + 1, updated_at = now()
-    where id = ${batchId} and status = 'reading'`);
-  return (r.rowCount ?? 0) > 0;
+  return db.transaction(async (tx) => {
+    const [b] = (await tx.execute(sql`update intake.dict_batches set status = 'failed', error_code = ${f.code}, error_msg = ${f.msg}, rev = rev + 1, updated_at = now()
+      where id = ${batchId} and status = 'reading' returning by, file_name, rev`)).rows as unknown as Ended[];
+    if (!b) return false;
+    await putJobDone(tx, { job: 'dict_batch', id: batchId, by: b.by, ok: false, name: b.file_name, run: Number(b.rev), error: f.msg });
+    return true;
+  });
 }
+
+/** 끝낸 묶음 — 알림(job.done, T-P3-702)에 쓸 값. rev는 다시 검증 · 마감마다 늘어 실행마다 다르므로 run으로 쓴다(bigint라 raw SQL에서는 문자열로 온다) */
+interface Ended { by: string; file_name: string; rev: string }
 
 /** 저장된 매핑의 사용자 선택(열 번호 → 키 | null) — overrides 칸, 없으면 columns의 override 상태 */
 function storedOverrides(hm: unknown): Record<number, string | null> {
@@ -264,9 +272,11 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
           on conflict (batch_id, n) do update set reason = excluded.reason, wait_doc = excluded.wait_doc, wait_word = excluded.wait_word, released_at = null`);
       }
       const headerMap = { ...hm, overrides };
-      await tx.execute(sql`update intake.dict_batches set status = 'ready', rows_total = ${maxN}, rows_done = ${maxN}, counts = ${JSON.stringify(counts)}::jsonb, token = ${token(env.dictRev)},
+      const [ended] = (await tx.execute(sql`update intake.dict_batches set status = 'ready', rows_total = ${maxN}, rows_done = ${maxN}, counts = ${JSON.stringify(counts)}::jsonb, token = ${token(env.dictRev)},
         baseline_id = ${baselineId}, dict_rev = ${env.dictRev}, check_ver = ${env.checkVer}, header_map = ${JSON.stringify(headerMap)}::jsonb, error_code = null, error_msg = null,
-        expires_at = now() + make_interval(days => ${DICT_BATCH_DRAFT_DAYS}), rev = rev + 1, updated_at = now() where id = ${batchId}`);
+        expires_at = now() + make_interval(days => ${DICT_BATCH_DRAFT_DAYS}), rev = rev + 1, updated_at = now() where id = ${batchId}
+        returning by, file_name, rev`)).rows as unknown as Ended[];
+      await putJobDone(tx, { job: 'dict_batch', id: batchId, by: ended!.by, ok: true, name: ended!.file_name, run: Number(ended!.rev), counts });
       return true;
     }).catch((e: unknown) => { if (e instanceof NotReading) return false; throw e; });
     // 마감 뒤 — 기다리는 문서가 그 사이 이미 끝났으면 바로 다시 판정(TP3102-06). 실패해도 묶음은 ready(알림 · 다음 다시 검증이 잡는다)

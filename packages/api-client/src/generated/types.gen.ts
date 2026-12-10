@@ -570,6 +570,58 @@ export type ApprovalRejectItemsBody = {
 };
 
 /**
+ * @neodb/rules ApprStats
+ */
+export type ApprovalStats = {
+    approvePct: number | null;
+    avgMs: number | null;
+    done: number;
+    ended: number;
+    from: string | null;
+    itemRejected: number;
+    items: number;
+    late: number;
+    live: number;
+    oldest: Array<{
+        days: number;
+        id: string;
+        late: boolean;
+        title: string;
+    }>;
+    period: 'week' | 'month' | 'all';
+    reasons: Array<{
+        kinds: Array<'doc' | 'item'>;
+        n: number;
+        text: string;
+    }>;
+    rejected: number;
+    requesters: Array<{
+        done: number;
+        id: string;
+        items: number;
+        late: number;
+        live: number;
+        n: number;
+        name: string;
+        rejected: number;
+        withdrawn: number;
+    }>;
+    slaDays: number;
+    total: number;
+    /**
+     * 같은 유형의 전체 기간 건수
+     */
+    totalAll: number;
+    type: '' | 'dict' | 'model';
+    waiting: Array<{
+        late: number;
+        n: number;
+        step: 'da' | 'biz' | 'final';
+    }>;
+    withdrawn: number;
+};
+
+/**
  * 결재 중 = da · biz · final, 끝남 = done · rejected · withdrawn
  */
 export type ApprovalStep = 'da' | 'biz' | 'final' | 'done' | 'rejected' | 'withdrawn';
@@ -3826,6 +3878,64 @@ export type NamingTemplateRef = {
     ver: number;
 };
 
+export type Notification = {
+    at: string;
+    /**
+     * 글자 그대로(마크업 아님) — 화면은 이스케이프해 보인다
+     */
+    body: string;
+    /**
+     * 앱 안 경로
+     */
+    href: string;
+    id: string;
+    kind: NotifyKind;
+    readAt: string | null;
+    title: string;
+};
+
+export type NotificationPage = {
+    items: Array<Notification>;
+    nextCursor: string | null;
+    unread: number;
+};
+
+/**
+ * domain NOTIFY_KINDS
+ */
+export type NotifyKind = 'appr' | 'res' | 'cc' | 'cand' | 'job' | 'rev' | 'dict' | 'sys';
+
+export type NotifyPrefs = {
+    appOff: Array<'res' | 'cc' | 'cand' | 'job' | 'rev'>;
+    mailOff: Array<'res'>;
+    rev: number;
+};
+
+export type NotifyPrefsBody = {
+    /**
+     * 앱 알림을 끈 종류
+     */
+    appOff: Array<'res' | 'cc' | 'cand' | 'job' | 'rev'>;
+    /**
+     * 메일을 끈 종류
+     */
+    mailOff: Array<'res'>;
+};
+
+/**
+ * domain NotifyReadBody
+ */
+export type NotifyReadBody = {
+    ids: Array<string>;
+} | {
+    all: true;
+    upTo: string;
+};
+
+export type NotifyReadResult = {
+    unread: number;
+};
+
 /**
  * null = 0015 전에 쓴 시점(collab이 stats를 채우기 전)
  */
@@ -4064,6 +4174,37 @@ export type SnapshotItemRow = unknown & {
 export type SourceAt = {
     row: number;
     sheet: string;
+};
+
+export type SseBye = {
+    code: 'SESSION_REVOKED' | 'SESSION_EXPIRED' | 'AUTH_REQUIRED' | 'TOO_MANY' | 'SHUTDOWN';
+    reconnect: boolean;
+};
+
+export type SseChanged = {
+    /**
+     * approvals = 신청번호, work · model = 업무 영역 id
+     */
+    id: string;
+    what: 'approvals' | 'work' | 'model';
+};
+
+export type SseNotification = {
+    item: Notification;
+    unread: number;
+};
+
+export type SseRead = {
+    unread: number;
+};
+
+export type SseReady = {
+    /**
+     * true = 놓친 알림을 다 다시 보내지 못했거나 서버가 신호를 놓쳤다. 화면은 이 값과 상관없이 ready마다 다시 읽는다
+     */
+    resync: boolean;
+    unread: number;
+    userId: string;
 };
 
 /**
@@ -4821,6 +4962,52 @@ export type ApprovalsUpdatePolicyResponses = {
 };
 
 export type ApprovalsUpdatePolicyResponse = ApprovalsUpdatePolicyResponses[keyof ApprovalsUpdatePolicyResponses];
+
+export type ApprovalsGetStatsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * 없으면 전체
+         */
+        type?: 'dict' | 'model';
+        /**
+         * 이번 주(월요일부터) · 이번 달 · 전체 — 신청일 기준, 기관 시각(KST)
+         */
+        period?: 'week' | 'month' | 'all';
+    };
+    url: '/api/v1/approval-stats';
+};
+
+export type ApprovalsGetStatsErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ApprovalsGetStatsError = ApprovalsGetStatsErrors[keyof ApprovalsGetStatsErrors];
+
+export type ApprovalsGetStatsResponses = {
+    /**
+     * 집계
+     */
+    200: ApprovalStats;
+};
+
+export type ApprovalsGetStatsResponse = ApprovalsGetStatsResponses[keyof ApprovalsGetStatsResponses];
 
 export type ApprovalsListData = {
     body?: never;
@@ -8323,6 +8510,45 @@ export type DictionaryGetItemResponses = {
 
 export type DictionaryGetItemResponse = DictionaryGetItemResponses[keyof DictionaryGetItemResponses];
 
+export type EventsSubscribeData = {
+    body?: never;
+    headers?: {
+        /**
+         * EventSource가 다시 붙을 때 스스로 보낸다 — 마지막으로 받은 알림 id. 모양이 틀리면 없는 것으로 본다
+         */
+        'Last-Event-ID'?: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/events';
+};
+
+export type EventsSubscribeErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type EventsSubscribeError = EventsSubscribeErrors[keyof EventsSubscribeErrors];
+
+export type EventsSubscribeResponses = {
+    /**
+     * x-sse 이벤트
+     */
+    200: string;
+};
+
+export type EventsSubscribeResponse = EventsSubscribeResponses[keyof EventsSubscribeResponses];
+
 export type ExportsGetData = {
     body?: never;
     path: {
@@ -8957,6 +9183,200 @@ export type ModelImportsUndoResponses = {
 };
 
 export type ModelImportsUndoResponse = ModelImportsUndoResponses[keyof ModelImportsUndoResponses];
+
+export type NotifyListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        limit?: number;
+        /**
+         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         */
+        cursor?: string;
+        /**
+         * 패널 칩 — appr(결재)은 결재 차례와 내 신청 결과(res)를 함께(domain notifyChipKinds). all은 거르지 않음
+         */
+        chip?: 'all' | 'appr' | 'cand' | 'job' | 'cc' | 'sys';
+    };
+    url: '/api/v1/notifications';
+};
+
+export type NotifyListErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type NotifyListError = NotifyListErrors[keyof NotifyListErrors];
+
+export type NotifyListResponses = {
+    /**
+     * 알림 한 쪽
+     */
+    200: NotificationPage;
+};
+
+export type NotifyListResponse = NotifyListResponses[keyof NotifyListResponses];
+
+export type NotifyMarkReadData = {
+    body: NotifyReadBody;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/notifications/read';
+};
+
+export type NotifyMarkReadErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH
+     */
+    403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type NotifyMarkReadError = NotifyMarkReadErrors[keyof NotifyMarkReadErrors];
+
+export type NotifyMarkReadResponses = {
+    /**
+     * 처리함
+     */
+    200: NotifyReadResult;
+};
+
+export type NotifyMarkReadResponse = NotifyMarkReadResponses[keyof NotifyMarkReadResponses];
+
+export type NotifyGetPrefsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/notify-prefs';
+};
+
+export type NotifyGetPrefsErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type NotifyGetPrefsError = NotifyGetPrefsErrors[keyof NotifyGetPrefsErrors];
+
+export type NotifyGetPrefsResponses = {
+    /**
+     * 내 설정
+     */
+    200: NotifyPrefs;
+};
+
+export type NotifyGetPrefsResponse = NotifyGetPrefsResponses[keyof NotifyGetPrefsResponses];
+
+export type NotifySetPrefsData = {
+    body: NotifyPrefsBody;
+    headers: {
+        /**
+         * 읽을 때 받은 rev(ETag). 저장한 적이 없으면 "0". 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/notify-prefs';
+};
+
+export type NotifySetPrefsErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH
+     */
+    403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type NotifySetPrefsError = NotifySetPrefsErrors[keyof NotifySetPrefsErrors];
+
+export type NotifySetPrefsResponses = {
+    /**
+     * 저장함
+     */
+    200: NotifyPrefs;
+};
+
+export type NotifySetPrefsResponse = NotifySetPrefsResponses[keyof NotifySetPrefsResponses];
 
 export type CatalogListSystemsData = {
     body?: never;

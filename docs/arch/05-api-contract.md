@@ -144,6 +144,20 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - 시험용 조각 · 시험(`packages/api-client/test`)은 그대로 둔다(생성기 · 검사 회귀용). 실제 문서 대조는 `test/real-contract.test.ts` — 허용 목록 = 문서의 공개 · 세션 operation · 생성물 = 문서 · 생성 타입(`authLogin` 본문 `{ id, password }` · 응답 `LoginResult` — 조각의 `loginId`는 실제 문서에 없다).
 - 허용 목록 `contract/open-operations.json`을 02b 문서 기준으로 바꿨다 — `authLogin`(@public) + `authChangePassword` · `authGetMe` · `authLogout`(@session, 자기 자신 대상: 경로 · 쿼리 값 없음, 핸들러는 세션 사용자 · 세션 쿠키만 본다). 권한 영향 있음(PERMS · `rbac-matrix` · `perm-matrix.json`은 그대로).
 
+### 4-3. 알림 · 실시간(SSE) · 결재 집계 — 조각 `notify.openapi.json`(T-P3-701)
+
+| operation | 경로 | 표시 | 핵심 규칙 |
+|---|---|---|---|
+| `notifyList` | `GET /api/v1/notifications` | @session | 최신순 · 칩 · 커서 · 안 읽음 수. 줄마다 지금 권한으로 다시 판정(`canSeeNotifyTarget`) |
+| `notifyMarkRead` | `POST /api/v1/notifications/read` | @session | `{ ids }` 또는 `{ all, upTo }` — 남의 id는 조용히 건너뜀. 경로에 id를 넣지 않는다(§1-1 @session 조건) |
+| `notifyGetPrefs` · `notifySetPrefs` | `GET · PUT /api/v1/notify-prefs` | @session | 끈 종류만 저장 · If-Match(저장한 적 없으면 `"0"`). 결재 요청은 끌 수 없음 |
+| `eventsSubscribe` | `GET /api/v1/events` | @session | SSE 하나 — `ready · notification · read · changed · bye` |
+| `approvalsGetStats` | `GET /api/v1/approval-stats` | appr.da · appr.final · settings | 집계(MD-37) — 호출자가 볼 수 있는 문서만(설계 §13.2) |
+
+- **흐름**: 업무 트랜잭션이 outbox에 쓴다(`writeOutbox`) → worker가 받는 사람 · 열람 · 설정으로 거른 행을 넣는다(rules `apprNotices` 등 → `finishNotices` → db `writeNotifications`) → 커밋 때 `pg_notify neodb_notify` → api 프로세스가 행을 다시 읽어 그 사람의 SSE 연결로. 같은 outbox 행이 두 번 전달돼도 (받는 사람 · 업무 키) 고유 색인이 한 번으로 만든다.
+- **토픽 · 업무 키**(domain `notifyOutbox`): `appr.notify`(`appr:<문서>:<rev>:notify` — 기존 그대로) · `model.work`(`work:<영역>:<버전>:<작성 상태 rev>`) · `model.restore_all`(`restore-all:<변경 묶음>`) · `job.done`(`job:<종류>:<id>:<실행 번호>`).
+- **SSE 세션**: 닫힘 코드가 없으므로 `bye` 이벤트(`{ code, reconnect }`)로 이유를 알리고 닫는다. 회수 신호(`iam_sess_rev`) · 60초마다 · 보내기 직전에 세션을 다시 본다. 하트비트는 유휴 시간을 늘리지 않는다. 화면은 **`ready`를 받을 때마다**(처음 · 다시 붙음 · 서버 LISTEN 복구) 알림 · 결재함 · 작성 상태 · 모델 잠금을 다시 읽는다(domain `SSE_REFETCH`) — `changed`는 다시 보내지 않는다. 자세한 것은 조각의 `x-sse`.
+
 ## 5. 생성기 선택 — `@hey-api/openapi-ts` **0.99.0**(정확한 판, 루트 devDependencies)
 
 | 기준 | openapi-typescript 7.13.0 | **@hey-api/openapi-ts 0.99.0** | orval 8.51.0 |
@@ -167,3 +181,4 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - 2026-12-02 T-P1-02 수정 2(재리뷰 TP102-04 · 05): Path Item 참조 연쇄의 모든 자리에서 `$ref` + operation 병기 위반(§1 참조 행 · C12) · 하위를 거쳐 돌아오는 순환(재귀 스키마)도 순환으로 위반(§1 참조 행 · C11) — 재귀 스키마는 허용하지 않는다(기존 ‘순환 금지’ 그대로, 뜻만 분명히).
 - 2026-12-02 T-P1-F114(F-114 · F-112): 허용 목록 항목에 `method` · `path` 필수 — operationId · 메서드 · 경로 · 표시 넷을 대조(§1-1-1 · C10, 목록 모양 · 예시 갱신) · `webhooks` · `callbacks`가 있으면 ‘지원 전’으로 위반(C13 신설). 허용 목록 내용은 그대로(`authLogin` `@public` 하나, `POST /api/v1/auth/login`).
 - 2026-12-03 T-P1-02c: 허용 목록을 실제 문서 기준으로(@session 3건 추가 — 권한 영향 있음) · 실제 문서로 생성물 커밋 · `api:verify`(T5)를 루트 스크립트와 `ci`(build 뒤)에 이음(§4-2).
+- 2026-12-11 T-P3-701: 알림 · SSE · 결재 집계(§4-3) · 허용 목록 @session 5건 추가(`eventsSubscribe` · `notifyGetPrefs` · `notifyList` · `notifyMarkRead` · `notifySetPrefs` — 권한 영향 있음, PERMS 그대로).

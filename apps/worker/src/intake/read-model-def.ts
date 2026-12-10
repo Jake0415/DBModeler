@@ -9,6 +9,7 @@ import { schema, type Db } from '@neodb/db';
 import { DEFAULT_IMPORT_CHOICES, IMPORT_ISSUE_CODES, MODEL_DEF_LIMITS, type ImportChoices } from '@neodb/domain';
 import { checkModelDef, firstIssueRows, type IssueRow } from '@neodb/rules';
 import { defineJob, sendJob, type JobDefinition, type JobSender } from '../jobs/registry.js';
+import { putJobDone } from '../notify/job-done.js';
 import type { OutboxHandler } from '../jobs/outbox.js';
 import { loadActorRow, loadPlanContext, planModelDefCtx } from './plan-context.js';
 import { readModelDefXlsx, XlsxReadError, type ReadLimits } from './xlsx-reader.js';
@@ -52,11 +53,12 @@ async function writeIssues(tx: Parameters<Parameters<Db['transaction']>[0]>[0], 
 /** 읽기 실패 — status failed · error_code · 전체 막음 문제 1행 */
 async function markFailed(db: Db, batchId: string, code: keyof typeof IMPORT_ISSUE_CODES): Promise<boolean> {
   return db.transaction(async (tx) => {
-    const [b] = await tx.select({ status: B.status }).from(B).where(eq(B.id, batchId)).for('update');
+    const [b] = await tx.select({ status: B.status, by: B.by, name: B.fileName }).from(B).where(eq(B.id, batchId)).for('update');
     if (!b || b.status !== 'reading') return false;
     await writeIssues(tx, batchId, [{ n: 1, lv: 'err', whole: true, sheet: '', row: 0, col: '', code, msg: IMPORT_ISSUE_CODES[code].msg, params: null, tablePhys: null }]);
     await tx.delete(D).where(eq(D.batchId, batchId));
     await tx.update(B).set({ status: 'failed', errorCode: code, progress: 100, rev: sql`${B.rev} + 1`, updatedAt: new Date() }).where(eq(B.id, batchId));
+    await putJobDone(tx, { job: 'model_def', id: batchId, by: b.by, ok: false, name: b.name, run: 1, error: IMPORT_ISSUE_CODES[code].msg });
     return true;
   });
 }
@@ -100,6 +102,7 @@ export async function runReadModelDef(deps: IntakeReadDeps, batchId: string, o: 
       await tx.delete(D).where(eq(D.batchId, batchId));
       await tx.insert(D).values({ batchId, draftVer: check.draft.ver, draft: { ...check.draft, sheets: check.sheets } as unknown as Record<string, unknown>, plan: res.plan as unknown as Record<string, unknown>, planSeq: ctx.target?.seq ?? 0 });
       await tx.update(B).set({ status: 'ready', progress: 100, errorCode: null, basis: ctx.basis as unknown as Record<string, unknown>, rev: sql`${B.rev} + 1`, updatedAt: new Date() }).where(eq(B.id, batchId));
+      await putJobDone(tx, { job: 'model_def', id: batchId, by: b.by, ok: true, name: b.fileName, run: 1 });
       return true;
     });
     deps.log?.info('엑셀 정의서 읽음', { batchId, rows: r.rows, cells: r.cells, readMs: r.ms, replayMs: ctx.replayMs, tables: check.draft.tables.length, issues: rows.length });

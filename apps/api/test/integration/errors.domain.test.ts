@@ -300,6 +300,8 @@ describe('통합: 오류 응답은 domain 코드 · 문구 — { code, message, 
           { headers: { origin: 'http://evil.example', host: 'neodb.local' } },
         ];
         for (const t of tries) {
+          // SSE는 세션이 있으면 성공하고 끝나지 않는 응답이다(inject는 끝을 기다린다) — 실패 응답이 나오는 시도만. 열린 스트림은 events.test.ts가 본다
+          if (rt.path === '/api/v1/events' && 'cookies' in t) continue;
           const r = await inject({ method: rt.method, url, ...t } as never);
           if (r.statusCode < 400) continue;
           const b = r.json();

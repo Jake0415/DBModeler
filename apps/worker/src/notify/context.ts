@@ -1,0 +1,61 @@
+// 알림 판정 입력 읽기(T-P3-702) — 사용자 전체 · 결재 정책 · 영역 → 시스템(RulesCtx) · 결재 문서.
+// apps/api approvals.sql.ts loadRulesCtx · toApprovalDoc과 같은 내용(앱끼리 가져올 수 없음 — intake/plan-context.ts와 같은 사정).
+import { asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { latestApprovalPolicy, schema, type Db, type DbTx } from '@neodb/db';
+import { apprActLabel, isApprPartAct, type Actor, type ApprHistAct, type LineStep, type NotifyPrefs, type Role, type Step } from '@neodb/domain';
+import { apprLiveHist, orgPolicyOf, type NotifyApprDoc, type NotifyLiveArea, type RulesCtx } from '@neodb/rules';
+import type { NotifyHistRow, NotifyItemRow } from './appr-event.js';
+
+type Q = Db | DbTx;
+const U = schema.users, UR = schema.userRoles, US = schema.userSystems, UA = schema.userAreas, D = schema.documents, H = schema.docHistory, I = schema.docItems, P = schema.notifyPrefs;
+
+/** 기관 기준 오늘 — apps/api todayStr와 같은 식(서버 시간대) */
+const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+export async function loadNotifyCtx(db: Q): Promise<RulesCtx> {
+  const policy = await latestApprovalPolicy(db);
+  const users = await db.select({
+    u: U,
+    roles: sql<Role[]>`coalesce((select array_agg(r.role) from ${UR} r where r.user_id = ${U.id}), '{}')`,
+    systems: sql<string[]>`coalesce((select array_agg(y.system_code) from ${US} y where y.user_id = ${U.id}), '{}')`,
+    areas: sql<string[]>`coalesce((select array_agg(a.area_id::text order by a.area_id) from ${UA} a where a.user_id = ${U.id}), '{}')`,
+  }).from(U);
+  const systems = await db.select({ code: schema.systems.code, finalModel: schema.systems.finalModel }).from(schema.systems).where(isNull(schema.systems.deletedAt));
+  const areaSys = new Map((await db.select({ id: schema.areas.id, code: schema.areas.systemCode }).from(schema.areas)).map((a) => [a.id, a.code]));
+  return {
+    today: today(), org: orgPolicyOf(policy, systems), systemOfArea: (a) => areaSys.get(a) ?? null,
+    users: users.map(({ u, roles, systems: sys, areas }): Actor => ({ id: u.id, name: u.name, roles, systems: sys, areas, status: u.status, kind: u.kind, until: u.until ?? undefined, viewScope: u.viewScope ?? undefined, pwTemp: u.pwTemp })),
+  };
+}
+
+export interface LoadedDoc { doc: NotifyApprDoc; batchId: string | null; hist: NotifyHistRow[]; items: NotifyItemRow[] }
+
+export async function loadApprDoc(db: Q, id: string): Promise<LoadedDoc | null> {
+  const [d] = await db.select().from(D).where(eq(D.id, id));
+  if (!d) return null;
+  const rows = await db.select({ id: H.id, act: H.act, who: H.who, forId: H.forId, self: H.self, step: H.step, why: H.why, items: H.items, opId: H.opId }).from(H).where(eq(H.docId, id)).orderBy(asc(H.at), asc(H.id));
+  const items = await db.select({ key: I.key, name: I.name, op: I.op, status: I.status }).from(I).where(eq(I.docId, id)).orderBy(asc(I.seq));
+  const live = apprLiveHist(rows.map((h) => ({ ...h, step: h.step as Step, whoId: h.who }))).filter((h) => isApprPartAct(h.act));
+  return {
+    batchId: d.batchId, items, hist: rows.map((h) => ({ ...h, id: Number(h.id) })),
+    doc: {
+      id: d.id, type: d.type, step: d.step as Step, req: d.req, cc: [...d.cc], line: [...d.line] as LineStep[], title: d.title,
+      ...(d.area ? { area: d.area } : {}), ...(d.systemCode ? { sysAt: { code: d.systemCode } } : {}), ...(d.modelVer !== null ? { modelVer: d.modelVer } : {}),
+      hist: live.map((h) => ({ step: h.step, act: apprActLabel(h.step, h.act as ApprHistAct), whoId: h.who, ...(h.forId ? { forId: h.forId } : {}), ...(h.self ? { self: true } : {}) })),
+    },
+  };
+}
+
+/** 지금 살아 있는 영역(지워졌거나 없으면 null) — live = 지금 소속 시스템(@neodb/rules NotifyLiveArea) */
+export async function loadArea(db: Q, id: string): Promise<{ areaId: string; areaName: string; live: NotifyLiveArea; owner: string | null } | null> {
+  const A = schema.areas;
+  const [a] = await db.select({ areaId: A.id, areaName: A.name, systemCode: A.systemCode, owner: A.owner, deletedAt: A.deletedAt }).from(A).where(eq(A.id, id));
+  return a && !a.deletedAt ? { areaId: a.areaId, areaName: a.areaName, live: { systemCode: a.systemCode }, owner: a.owner } : null;
+}
+
+/** 끈 것만 — 행이 없는 사람은 모두 받음 */
+export async function loadPrefs(db: Q, ids: readonly string[]): Promise<Map<string, NotifyPrefs>> {
+  if (!ids.length) return new Map();
+  const rows = await db.select({ id: P.userId, appOff: P.appOff, mailOff: P.mailOff }).from(P).where(inArray(P.userId, [...ids]));
+  return new Map(rows.map((r) => [r.id, { appOff: r.appOff as NotifyPrefs['appOff'], mailOff: r.mailOff as NotifyPrefs['mailOff'] }]));
+}

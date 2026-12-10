@@ -5,6 +5,7 @@ import { ERRORS, ROLE_NAME, type Actor, type ActorMismatchDetail } from '@neodb/
 import { canUser, permOf, type RulesCtx } from '@neodb/rules';
 import { AppError, fail } from '../common/errors.js';
 import { actorRejectReason } from './actor-check.js';
+import { isPassiveSession } from './passive-session.js';
 import { permIdsOf, readPermMeta } from './perm-meta.js';
 import { SESSION_COOKIE, SessionService, todayStr, type SessionInfo } from './session.service.js';
 
@@ -48,7 +49,8 @@ export class AppGuard implements CanActivate {
     }
     if (perm === '@public') return true;
     const token = req.cookies?.[SESSION_COOKIE];
-    const r = await this.sessions.resolve(token);
+    // 사람이 한 활동이 아닌 요청(SSE 연결)은 유휴 시각을 늘리지 않는다(T-P3-702)
+    const r = isPassiveSession(ctx) ? await this.sessions.resolve(token, { touch: false }) : await this.sessions.resolve(token);
     // 401 셋(판정 ①): 쿠키 없음 AUTH_REQUIRED · 유휴 · 절대 만료 · 행 없음 SESSION_EXPIRED · 회수 · 중지 · 기한 지남 SESSION_REVOKED
     if ('reason' in r) throw fail(r.reason);
     req.session = r.session;

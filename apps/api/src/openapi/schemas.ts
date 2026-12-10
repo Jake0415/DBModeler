@@ -13,6 +13,7 @@ import { MODEL_WORK_SCHEMAS } from '../model-versions/model-work-contract.js';
 import { STD_ALIGN_SCHEMAS } from '../std-align/std-align-contract.js';
 import { MODEL_CHECKPOINTS_SCHEMAS } from '../model-checkpoints/model-checkpoints-contract.js';
 import { CLIENT_AUDIT_SCHEMAS } from '../audit/client-audit-contract.js';
+import { NOTIFY_SCHEMAS } from '../notify/notify-contract.js';
 
 /**
  * OpenAPI components/schemas — 요청 · 응답 본문 모양(05 §1: PascalCase 이름 · camelCase 속성 · 없을 수 있는 값은 null 형식).
@@ -233,6 +234,8 @@ export const SCHEMAS = {
   ...MODEL_CHECKPOINTS_SCHEMAS,
   // ---- 클라이언트 사건 감사(T-P3-005 · F-642) — 계약 조각 client-audit.openapi.json 그대로
   ...CLIENT_AUDIT_SCHEMAS,
+  // ---- 알림 · SSE · 결재 집계(T-P3-702) — 계약 조각 notify.openapi.json 그대로
+  ...NOTIFY_SCHEMAS,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMAS;

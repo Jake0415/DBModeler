@@ -22,6 +22,7 @@ import {
 } from './generators.js';
 import { erdPrintUrl, htmlToPdf, issueErdRenderToken, launchChromium, renderErd, workerErdSecret } from './erd-render.js';
 import { defineJob, type JobDefinition } from '../jobs/registry.js';
+import { putJobDone } from '../notify/job-done.js';
 import { keyPath } from '../intake/read-model-def.js';
 import { systemTypeMap } from '../intake/plan-context.js';
 
@@ -190,20 +191,29 @@ async function claimOn(c: pg.PoolClient, db: Db): Promise<typeof X.$inferSelect 
 }
 
 /** 회수에 성공한 행의 파일 — 쓰던 .part와 이름을 바꾼 .xlsx 둘 다(TP2702R1-04: 이름을 바꾼 뒤 done 전에 죽은 경우) */
+const EXPORT_FAILED_TEXT = '산출물을 만들지 못했습니다. 산출물 화면에서 다시 만드세요';
+
+/** running → failed + 끝남 알림 outbox — 한 트랜잭션(T-P3-702). 이미 running이 아니면 false(알림도 없음) */
+const markExportFailed = (db: Db, id: string): Promise<boolean> => db.transaction(async (tx) => {
+  const [r] = await tx.update(X).set({ status: 'failed', renderNonce: null }).where(and(eq(X.id, id), eq(X.status, 'running'))).returning({ by: X.by, name: X.fileName });
+  if (r) await putJobDone(tx, { job: 'export', id, by: r.by, ok: false, name: r.name, run: 1, error: EXPORT_FAILED_TEXT });
+  return !!r;
+});
+
+/** 회수에 성공한 행의 파일 — 쓰던 .part와 이름을 바꾼 .xlsx 둘 다(TP2702R1-04: 이름을 바꾼 뒤 done 전에 죽은 경우) */
 async function removeFiles(d: TableDefDeps, id: string): Promise<void> {
   for (const f of EXPORT_FORMATS) for (const k of [`exports/${id}.${f}.part`, `exports/${id}.${f}`]) await fs.rm(keyPath(d.filesDir, k), { force: true }).catch(() => {});
 }
 
 /** 쥔 worker가 없는 running 행 회수 → failed(파일 지움 · 렌더 nonce 비움). 임대 잠금을 잡을 수 있으면 쥔 쪽이 없다 */
-async function reclaimOn(d: TableDefDeps, c: pg.PoolClient): Promise<number> {
+async function reclaimOn(d: TableDefDeps, c: pg.PoolClient, db: Db): Promise<number> {
   const rows = (await c.query<{ id: string }>("select id from outputs.exports where kind <> 'ddl' and status = 'running'")).rows;
   let n = 0;
   for (const { id } of rows) {
     const got = (await c.query<{ ok: boolean }>('select pg_try_advisory_lock($1, hashtext($2::text)) as ok', [TABLE_DEF_LEASE_CLASS, id])).rows[0]?.ok;
     if (!got) continue;
     try {
-      const r = await c.query("update outputs.exports set status = 'failed', render_nonce = null where id = $1 and status = 'running'", [id]);
-      if (r.rowCount) {
+      if (await markExportFailed(db, id)) {
         n++;
         await removeFiles(d, id);
         d.log?.warn('테이블 정의서 작업을 회수했습니다 — 쥔 worker가 없음', { exportId: id });
@@ -216,7 +226,7 @@ async function reclaimOn(d: TableDefDeps, c: pg.PoolClient): Promise<number> {
 }
 
 /** 회수만(작업 연결 하나) */
-export const reclaimStale = (d: TableDefDeps): Promise<number> => withJobConnection(d, (_db, c) => reclaimOn(d, c));
+export const reclaimStale = (d: TableDefDeps): Promise<number> => withJobConnection(d, (db, c) => reclaimOn(d, c, db));
 
 /** 표지 줄 — 산출물 · 시스템 · 버전(확정본 | 제출 사본 — 검토용 · 승인 전) · 스냅숏(목업: 검토용은 모든 시트에 ‘검토용 — 승인 전’) */
 export const REVIEW_MARK = '검토용 — 승인 전';
@@ -323,15 +333,19 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
     const [hash, st] = await Promise.all([sha256File(tmp), fs.stat(tmp)]);
     alive();
     await fs.rename(tmp, file);
-    const done = await d.db.update(X).set({ status: 'done', fileKey: key, fileSha256: hash, bytes: st.size, ...(row.kind === 'erd' ? { renderMeta: meta as unknown as Record<string, unknown>, renderNonce: null } : {}) })
-      .where(and(eq(X.id, row.id), eq(X.status, 'running'))).returning({ id: X.id });
+    const done = await d.db.transaction(async (tx) => {
+      const r = await tx.update(X).set({ status: 'done', fileKey: key, fileSha256: hash, bytes: st.size, ...(row.kind === 'erd' ? { renderMeta: meta as unknown as Record<string, unknown>, renderNonce: null } : {}) })
+        .where(and(eq(X.id, row.id), eq(X.status, 'running'))).returning({ id: X.id });
+      if (r.length) await putJobDone(tx, { job: 'export', id: row.id, by: row.by, ok: true, name: row.fileName, run: 1 });
+      return r;
+    });
     if (!done.length) throw new Error('작업 행이 running이 아닙니다');
     d.log?.info(`${spec.title}을(를) 만들었습니다`, { exportId: row.id, format, parts: count, bytes: st.size });
     return 'done';
   } catch (e) {
     await fs.rm(tmp, { force: true }).catch(() => {});
     await fs.rm(file, { force: true }).catch(() => {});
-    await d.db.update(X).set({ status: 'failed', renderNonce: null }).where(and(eq(X.id, row.id), eq(X.status, 'running'))).catch(() => {});
+    await markExportFailed(d.db, row.id).catch(() => {});
     d.log?.warn(`${spec.title}을(를) 만들지 못했습니다`, { exportId: row.id, err: e instanceof Error ? e.message : String(e) });
     return 'failed';
   }
@@ -350,7 +364,7 @@ export async function runTableDefQueue(d: TableDefDeps, o: { signal?: AbortSigna
   try {
     return await withJobConnection(d, async (db, c, broken) => {
       const jd: TableDefDeps = { ...d, db, browser };
-      const stale = await reclaimOn(d, c);
+      const stale = await reclaimOn(d, c, db);
       let done = 0, failed = 0;
       for (let i = 0; i < (o.max ?? 1000) && !o.signal?.aborted; i++) {
         const row = await claimOn(c, db);

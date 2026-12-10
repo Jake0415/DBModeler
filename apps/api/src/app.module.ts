@@ -23,12 +23,16 @@ import { SessRevListener } from './common/sess-rev.listener.js';
 import { HealthController } from './health.controller.js';
 import { IamController } from './iam/iam.controller.js';
 import { UsersService } from './iam/users.service.js';
+import { EventsHub } from './notify/events.hub.js';
+import { EventsController, NotifyController } from './notify/notify.controller.js';
+import { NotifyService } from './notify/notify.service.js';
 
 @Module({
   imports: [DbModule, AuditLogModule, DictModule, CatalogModule, ApprovalsModule, DictBatchModule, ModelImportsModule, OutputsModule, ModelVersionsModule, StdAlignModule, ModelCheckpointsModule],
   // 설정 › 사용자(iam/ — T-P1-05)는 회수(SessionService) · 같은 트랜잭션 감사(AuditService)를 같은 인스턴스로 써야 해서 여기에 함께 둔다
-  controllers: [HealthController, AuthController, IamController],
-  providers: [SessRevListener, SessionService, SessionSweeper, IdempotencySweeper, IdempotencyInterceptor, AuditService, UsersService, { provide: APP_GUARD, useClass: AppGuard },
+  // 알림 · SSE(notify/ — T-P3-702)도 세션 확인(SessionService) · 회수 수신(SessRevListener)을 같은 인스턴스로 쓴다
+  controllers: [HealthController, AuthController, IamController, NotifyController, EventsController],
+  providers: [SessRevListener, SessionService, SessionSweeper, IdempotencySweeper, IdempotencyInterceptor, AuditService, UsersService, NotifyService, EventsHub, { provide: APP_GUARD, useClass: AppGuard },
     // 오류 응답은 모두 domain 모양(F-138) — 프레임워크 기본 응답(404 · 본문 해석 · 처리 못 한 예외)까지
     { provide: APP_FILTER, useClass: DomainErrorFilter },
     // 계약에 Idempotency-Key가 있는 operation만 — 같은 키 재전송 = 첫 응답(05 §1 · T-P2-011). 가드 뒤에 돈다

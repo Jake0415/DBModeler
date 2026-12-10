@@ -16,19 +16,16 @@ import { Transform } from 'node:stream';
 import { Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { and, eq, sql } from 'drizzle-orm';
-import { writeOutbox } from '@neodb/db';
 import { DEFAULT_IMPORT_CHOICES, MODEL_DEF_FILE_EXT, MODEL_DEF_LIMITS, modelImportFingerprintBody, uploadFileKey, type Actor } from '@neodb/domain';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
+import { putOutbox } from '../common/outbox.js';
 import {
   AREA, B, SYS, areaGate, audit, filesDir, keyPath, openVersion, recheckActor, systemGate, toDto, uniqueViolation, userName, writePerms,
   type ModelImportDto, type WriteOrigin,
 } from './access.js';
 import { malformed, parseTarget, type TargetInput } from './model-imports-input.js';
 import { loadDoc, systemTypeMap } from './plan-context.js';
-
-/** worker intake/wake.ts와 같은 이름 — outbox를 넣은 트랜잭션이 커밋되면 worker가 바로 전달한다(D-038 ④) */
-export const OUTBOX_WAKE_CHANNEL = 'neodb_outbox_wake';
 
 /** 받은 파일(가드가 req에 붙인다) */
 export interface ReceivedUpload {
@@ -180,8 +177,7 @@ export class UploadService {
           why: `${t.target === 'new_area' ? `새 업무 영역 ‘${t.areaName}’` : `기존 업무 영역 ${t.areaId} · 추가만`} · ${up.bytes}바이트 · sha256 ${up.sha256.slice(0, 12)}`,
           after: { fileName: up.fileName, fileSha256: up.sha256, fileBytes: up.bytes, target: t.target, areaId: t.areaId, areaName: t.areaName },
         }, '올리');
-        await writeOutbox(tx, { bizKey: `intake:${id}:read`, topic: 'intake.read', payload: { batchId: id } });
-        await tx.execute(sql`select pg_notify(${OUTBOX_WAKE_CHANNEL}, ${id})`);
+        await putOutbox(tx, { bizKey: `intake:${id}:read`, topic: 'intake.read', payload: { batchId: id } });
         // 파일을 불변 키로 — 같은 해시 · 같은 달이면 이미 있는 파일을 쓴다. 트랜잭션 안에서 옮겨 실패하면 묶음도 남지 않는다
         await fs.promises.mkdir(path.dirname(final), { recursive: true });
         if (!fs.existsSync(final)) await fs.promises.rename(up.tmpPath, final).catch(async () => { await fs.promises.copyFile(up.tmpPath, final); });
