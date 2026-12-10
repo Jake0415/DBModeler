@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { and, eq, like } from 'drizzle-orm';
+import { and, eq, like, sql } from 'drizzle-orm';
 import * as Y from 'yjs';
 import { schema } from '@neodb/db';
 import { MODEL_DEF_HEADER_SPEC, type Role } from '@neodb/domain';
@@ -204,6 +204,20 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect(orig!.undoneBy).toBe(un.body.changeBatchId);
     const [rs] = await pg.db.select().from(CB).where(eq(CB.id, un.body.changeBatchId as string));
     expect(rs).toMatchObject({ kind: 'restore', areaId, ver: 1, by: 'tmod', seqFrom: 1, seqTo: 1 });
+    // [TP3016-02] 멱등 응답 캐시가 없어도(만료 · 지움) 같은 키 · 같은 If-Match 재요청 = 최초 응답 그대로(areaDeleted true · 같은 restore 묶음 id) · 쓰기 0
+    const writes = async () => ({
+      cb: (await pg.db.select({ id: CB.id }).from(CB).where(eq(CB.areaId, areaId))).length,
+      audit: (await pg.owner.db.select({ n: sql<number>`count(*)::int` }).from(AE))[0]!.n,
+      batch: (await pg.db.select({ rev: B.rev, status: B.status }).from(B).where(eq(B.id, id)))[0],
+      area: (await pg.db.select({ rev: AREA.rev }).from(AREA).where(eq(AREA.id, areaId)))[0],
+    });
+    const w0 = await writes();
+    expect((await pg.owner.pool.query("delete from api.idempotency_keys where key = 'u3'")).rowCount).toBe(1);
+    const re = await req('POST', `/model-imports/${id}/undo`, { who: 'tmod', body: { dryRun: false, seq: 1 }, ifMatch: 3, idem: 'u3' });
+    expect(re.status, JSON.stringify(re.body)).toBe(200);
+    expect(re.body).toEqual(un.body);
+    expect(re.body).toMatchObject({ areaDeleted: true, changeBatchId: un.body.changeBatchId });
+    expect(await writes()).toEqual(w0);
   });
 
   it('[F-590][RV-R02] 가져오기 이력 행 ver · undoableHere — 같은 편집 중 버전만 true(취소됨 · 결재 중 · 확정본 · 다른 버전 false) · 범위 밖 403 유지', async () => {

@@ -468,7 +468,11 @@ export class ModelVersionsService {
   private async commitSubmit(p: Pre, f: ModelFreezeResult, b: Built, c: Checked): Promise<ModelSubmitResult> {
     try {
       return await this.db.transaction(async (tx) => {
-        // 업무 잠금 — 버전 행(리비전 · 고정이 이 시도의 것인지 — 키 · 순번 · 해시 · 만료, TP2602-01) → 신청번호
+        // 업무 잠금 — 시스템 행(FOR SHARE) → 버전 행(리비전 · 고정이 이 시도의 것인지 — 키 · 순번 · 해시 · 만료, TP2602-01) → 신청번호.
+        // 시스템을 먼저(TP3016-01) — 가져오기 쓰기(model-imports writeTx: 시스템 FOR NO KEY UPDATE → 묶음 → 버전) · 영역 만들기 · 시스템 고치기와 같은
+        // 시스템 → 버전 순이라야 같은 버전의 가져오기 취소와 교착하지 않는다.
+        // 사본 스키마 = 저장 트랜잭션 시점 시스템 스키마(F-746 — 미리 검사 때 읽은 값은 고정 ~ 저장 사이 변경과 어긋난다). FOR SHARE로 커밋까지 붙든다
+        const [sysNow] = await tx.select({ schemaName: SYS.schemaName }).from(SYS).where(eq(SYS.code, p.area.systemCode)).for('share');
         const v = await versionRow(tx, p.area.id, p.v.ver, 'update');
         if (!v || v.state !== 'edit') throw await notEditError(tx, p.me.id, p.area.id, p.v.ver, v?.state ?? null);
         if (Number(v.rev) !== p.input.expectedRev) throw fail('CONFLICT_STALE_REVISION', undefined, { detail: { rev: Number(v.rev) } });
@@ -492,8 +496,6 @@ export class ModelVersionsService {
         const baseS = baseV?.state === 'confirmed' && baseV.snapshotId ? await snapRow(tx, baseV.snapshotId) : null;
         // 적용한 타입 규칙 판(TP2602-06) = 지금 시스템 타입 매핑 rev(저장한 매핑이 없으면 기본 규칙 0) — outputs appliedTypeRulesVer와 같은 규칙
         const [tm] = await tx.select({ rev: TM.rev }).from(TM).where(eq(TM.systemCode, p.area.systemCode));
-        // 사본 스키마 = 저장 트랜잭션 시점 시스템 스키마(F-746 — 미리 검사 때 읽은 값은 고정 ~ 저장 사이 변경과 어긋난다). FOR SHARE로 커밋까지 붙든다
-        const [sysNow] = await tx.select({ schemaName: SYS.schemaName }).from(SYS).where(eq(SYS.code, p.area.systemCode)).for('share');
         const [snap] = await tx.insert(SNAP).values({
           areaId: p.area.id, ver: v.ver, hash: b.hash, body: b.body, seq: f.seq, typeRulesVer: appliedTypeRulesVer(tm ? Number(tm.rev) : null),
           namingTemplateId: p.system.namingTemplateId, namingTemplateVer: p.system.namingTemplateVer, schemaName: sysNow?.schemaName ?? p.system.schemaName,

@@ -536,7 +536,9 @@ export class ModelImportsService {
       await tx.update(CB).set({ undoneBy: restoreId }).where(and(eq(CB.id, cb.id), isNull(CB.undoneBy)));
       await audit(tx, actor, origin, {
         act: '모델 엑셀 가져오기 취소', target: `${area?.name ?? ''} (${cb.areaId})`, sysCode: b.systemCode,
-        why: `${b.fileName} · 새 업무 영역째 삭제됨(30일 보관 — 영역 id는 다시 쓰지 않음)`, before: { deletedAt: null }, after: { areaDeleted: true, changeBatchId: restoreId },
+        // after.result = 최초 응답 본문(TP3016-02) — 멱등 응답 캐시가 없어도 같은 If-Match 재요청에 같은 응답(areaDeleted · 이 restore 묶음 id)을 돌려준다(undoneResult)
+        why: `${b.fileName} · 새 업무 영역째 삭제됨(30일 보관 — 영역 id는 다시 쓰지 않음)`, before: { deletedAt: null },
+        after: { areaDeleted: true, changeBatchId: restoreId, result: { seq, remove: fin.entities, relations: fin.relations, edited, areaDeleted: true } },
       }, '취소하');
       return { kind: 'done', result: { ...result, areaDeleted: true, changeBatchId: restoreId } };
     }).catch(async (e: unknown): Promise<Out> => {
@@ -587,9 +589,10 @@ export class ModelImportsService {
       if (!cb?.undoneBy) return null;
       const [ev] = await tx.select({ after: AUD.after }).from(AUD)
         .where(and(eq(AUD.act, UNDO_ACT), eq(AUD.sysCode, b.systemCode), sql`${AUD.after}->>'changeBatchId' = ${cb.undoneBy}`)).limit(1);
-      const r = (ev?.after as { result?: Pick<UndoRes, 'seq' | 'remove' | 'relations' | 'edited'> } | null | undefined)?.result;
+      const r = (ev?.after as { result?: Pick<UndoRes, 'seq' | 'remove' | 'relations' | 'edited'> & { areaDeleted?: boolean } } | null | undefined)?.result;
       if (!r) return null;
-      return { dryRun: false, seq: r.seq, remove: r.remove, relations: r.relations, edited: r.edited, areaDeleted: false, changeBatchId: cb.undoneBy };
+      // 영역째 취소는 result.areaDeleted = true(TP3016-02) — 항목 단위(collab restore) 기록에는 칸이 없어 false
+      return { dryRun: false, seq: r.seq, remove: r.remove, relations: r.relations, edited: r.edited, areaDeleted: r.areaDeleted === true, changeBatchId: cb.undoneBy };
     });
   }
 

@@ -16,7 +16,7 @@ import { addEntity, entitiesMap, initDoc, setAttrStd, toSnapshot } from '@neodb/
 import { snapshotHash } from '@neodb/rules';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { NEXT_VERSION_ACT, freezeKeyOf, freezeOwnerOf } from '../../src/model-versions/model-versions.service.js';
-import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
+import { PW, addUser, appUrl, startApi, until, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
 /*
@@ -902,8 +902,8 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       const a = await mkArea('F746-스키마');
       await edit(a, 1, goodModel(a, 1));
       const [before] = await pg.owner.pool.query<{ schema_name: string }>("select schema_name from catalog.systems where code = 'ERP'").then((x) => x.rows);
-      // 고정 기록(③) 뒤 · 커밋 트랜잭션이 버전 행을 잠그기 직전에 다른 트랜잭션이 스키마를 바꿔 커밋
-      const hook = api.interleave('before', /from "model"\."model_versions".*for update/i, async () => {
+      // 고정 기록(③) 뒤 · 커밋 트랜잭션이 시스템 행을 읽기(첫 잠금 — TP3016-01) 직전에 다른 트랜잭션이 스키마를 바꿔 커밋
+      const hook = api.interleave('before', /from "catalog"\."systems".*for share/i, async () => {
         await pg.owner.pool.query("update catalog.systems set schema_name = 'erp_f746' where code = 'ERP'");
       });
       try {
@@ -915,6 +915,45 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       } finally {
         hook.off();
         await pg.owner.pool.query('update catalog.systems set schema_name = $1 where code = $2', [before!.schema_name, 'ERP']);
+      }
+    });
+
+    it('[TP3016-01][F-746] 제출 커밋 트랜잭션이 업무 잠금을 잡은 사이 같은 버전 가져오기 취소가 들어옴 — 잠금 순서(시스템 → 버전)가 같아 교착 없이 취소가 기다렸다 409 LOCK_HELD · 제출 201', async () => {
+      const a = await mkArea('TP3016-교착');
+      await edit(a, 1, goodModel(a, 1));
+      const own = pg.owner.db;
+      const cb = randomUUID(), bid = randomUUID();
+      await own.insert(schema.changeBatches).values({ id: cb, areaId: a, ver: 1, kind: 'import_excel', by: 'tmod', seqFrom: 1, seqTo: 1, createdIds: [] } as never);
+      await own.insert(schema.intakeBatches).values({
+        id: bid, kind: 'model_def', systemCode: 'ERP', target: 'existing_area', areaId: a, status: 'applied', by: 'tmod', changeBatchId: cb, appliedAt: new Date(),
+        fileName: 'def.xlsx', fileKey: `uploads/2026/12/${bid}.xlsx`, fileSha256: 'a'.repeat(64), fileBytes: 1, baseVer: 1, baseSeq: 0,
+      } as never);
+      const [{ rev }] = await own.select({ rev: schema.intakeBatches.rev }).from(schema.intakeBatches).where(eq(schema.intakeBatches.id, bid)) as [{ rev: number }];
+      const deadlocks = async () => {
+        await pg.owner.pool.query('select pg_stat_clear_snapshot()');
+        return Number((await pg.owner.pool.query<{ n: string }>('select deadlocks as n from pg_stat_database where datname = current_database()')).rows[0]!.n);
+      };
+      const dl0 = await deadlocks();
+      let undo: Promise<Reply> | null = null;
+      // 제출 트랜잭션이 첫 업무 잠금을 잡은 뒤(신청번호 권고 잠금 직전) 취소를 보내고, 취소가 잠금 대기에 들어간 것을 확인한 뒤 제출을 계속한다
+      const hook = api.interleave('before', /pg_advisory_xact_lock\(hashtextextended/i, async () => {
+        undo = req('POST', `/model-imports/${bid}/undo`, { who: 'tmod', key: `k-${randomUUID()}`, ifMatch: Number(rev), body: { dryRun: false, seq: 1 } });
+        await until(async () => (await pg.owner.pool.query<{ n: number }>(
+          // pg_locks는 다른 계정(앱 계정) 연결의 대기도 보인다 — 허가되지 않은 잠금 + 막는 연결이 있음 = 잠금 대기
+          'select count(*)::int as n from pg_locks where not granted and cardinality(pg_blocking_pids(pid)) > 0',
+        )).rows[0]!.n > 0, '가져오기 취소가 잠금 대기', 10_000);
+      });
+      try {
+        const r = await submit('tmod', a, 1, await body(a));
+        expect(hook.fired).toBe(true);
+        expect(r.status, JSON.stringify(r.body)).toBe(201);
+        const u = await undo!;
+        expect(await deadlocks(), '교착 0건').toBe(dl0);
+        expect(u.status, JSON.stringify(u.body)).toBe(409);
+        expect(u.body).toMatchObject({ code: 'LOCK_HELD', detail: { reason: 'review' } });
+        expect((await pg.db.select({ status: schema.intakeBatches.status }).from(schema.intakeBatches).where(eq(schema.intakeBatches.id, bid)))[0]!.status).toBe('applied');
+      } finally {
+        hook.off();
       }
     });
 
