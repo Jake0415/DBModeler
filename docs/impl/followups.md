@@ -927,4 +927,7 @@
 | F-920 | 중간 | BH-dictionary-068 제외(D-094 덧붙임 2)가 T-P3-035 assign.json에 빠짐 → 다음 추적 배정 작업에서 exempt + decision D-094 | T-P3-035 보고 | 닫음 — 035 036acc25에 반영 |
 | F-921 | 중간 | BH-model-435 — 참조 엔터티 제약·인덱스 탭에서 [+ 인덱스]가 숨겨짐(ConstraintTab ro = entity.ref) · 이름 · 속성 · 삭제 외 편집 경로에 참조 차단 토스트 없음. 목업(model.html 1265 · refGuard 550)대로 버튼을 보이고 눌렀을 때 차단 토스트(조사는 F-911과 함께) | T-P3-029 수정 1 | T-P3-015 |
 | F-922 | 낮음 | [속도] TP3029-R1-02 — model-p3cov BH-ddl-024 열 이름을 미리보기 전체가 아닌 각 CREATE TABLE 본문에서 확인 | T-P3-029 재리뷰 1 | T-P3-029 수정 2 |
+| F-923 | 중간 | [속도] T-P3-022 보고 — s19 ⑦ BH-model-507 초점 확인이 openBanners()([자세히] #ban-toggle 클릭) 뒤라 초점을 빼앗김 → 초점 확인을 openBanners 앞으로(e2e/scenarios/s19-save-recover.spec.ts 374 → 389). 제품은 정상(F-859) | T-P3-022 | QA 묶음(P3) |
+| F-924 | 낮음 | [속도] T-P3-022 보고 — F-665 고침(SystemView data-sys)으로 s05 F-517 미니맵 시험을 원래 강도로 되돌림 | T-P3-022 | QA 묶음(P3) |
+| F-925 | 중간 | [속도] F-860 ③ — 가져오기 직후 모델 진행 띠(BH-model-472)가 늦게 뜨거나 안 뜸(표준 판정 building 중 그리지 않음). 띠가 뜨는 시점 측정 · 판정 중에도 ① 건수로 먼저 그릴지 결정 | T-P3-022 | T-P3-015 |
 | F-825 | 낮음 | (처리 시점 바꿈) apps/web/test/dict-limit.test.ts — QA E2E 작업 021이 아닌 FE 사전 작업에서 | T-P3-021 배정 | P3(009) |
