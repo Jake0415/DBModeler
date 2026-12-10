@@ -49,6 +49,25 @@ describe('[TPG6F34-07] 동시 요청 상한', () => {
     expect(started).toBe(20);
   });
 
+  // F-825: 대기열에 들어간 뒤(앞 일이 자리를 차지한 동안) 취소된 일은 차례가 와도 시작하지 않는다
+  it('makeLimit — 줄을 선 뒤 취소된 일은 차례가 와도 시작하지 않고 AbortError, 뒤 일은 이어서 시작한다', async () => {
+    const limit = makeLimit(1);
+    const ran: string[] = [];
+    let release: () => void = () => {};
+    const first = limit(() => new Promise<string>((r) => (release = () => r('a'))).then((v) => (ran.push(v), v)));
+    const ac = new AbortController();
+    const queued = limit(async () => (ran.push('b'), 'b'), ac.signal).catch((e: unknown) => (e as Error).name);
+    const after = limit(async () => (ran.push('c'), 'c'));
+    await tick(0);
+    expect(ran).toEqual([]); // 첫 일이 자리를 차지 — 둘은 줄에서 기다린다
+    ac.abort();
+    release();
+    expect(await first).toBe('a');
+    expect(await queued).toBe('AbortError');
+    expect(await after).toBe('c');
+    expect(ran).toEqual(['a', 'c']); // 취소된 b는 시작하지 않았다
+  });
+
   it('[BH-dictionary-076] 머리 체크로 단어 40건을 고르면 상세 요청은 동시 6건 이하로 나가고 모두 받는다', async () => {
     const words = Array.from({ length: 40 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));
     const d = fakeDict(fakeAuth(meOf('tmod')), words, []);
