@@ -54,10 +54,46 @@ export function unitVitestArgs(dir) {
 // meta.json vitestLimits — vitest 자식은 같은 환경 변수(process.env)로 돌므로 설정 파일이 고른 값과 같다
 export const metaVitestLimits = (env = process.env) => vitestRunLimits(env);
 
+/**
+ * git 명령 실행 — 실행 오류 · 종료 코드 ≠ 0(신호로 끝남 포함)이면 출력을 믿지 않고 error 에 이유를 남긴다(TP3025-03).
+ * 빈 출력을 ‘깨끗한 트리’로 잘못 읽지 않게 하는 것이 목적이다.
+ * @returns {{ out: string, error: string | null }}
+ */
+export function gitRun(args, cwd = root, run = spawnSync) {
+  const r = run('git', args, { cwd, encoding: 'utf8', maxBuffer: 1 << 30 });
+  if (r.error || r.status !== 0) {
+    const why = r.error ? r.error.message : `종료 코드 ${r.status}`;
+    const err = String(r.stderr ?? '').trim();
+    return { out: '', error: `git ${args.join(' ')} 실패(${why})${err ? `: ${err}` : ''}` };
+  }
+  return { out: String(r.stdout ?? '').trim(), error: null };
+}
+
+/** trace:check end 관문 — meta 의 git 판정 오류(gitErrors) · 판정 못한 commit · dirty. 예전 meta(gitErrors 없음)는 commit · dirty 로만 본다. */
+export function metaGitProblems(meta) {
+  const problems = (Array.isArray(meta?.gitErrors) ? meta.gitErrors : []).map((e) => `최근 실행의 git 판정 오류 — ${e}`);
+  if (typeof meta?.dirty !== 'boolean') problems.push('최근 실행의 작업 트리 상태(dirty)를 판정하지 못했다');
+  if (typeof meta?.commit !== 'string' || !meta.commit) problems.push('최근 실행의 커밋(commit)을 판정하지 못했다');
+  return problems;
+}
+
+/** trace:check end 관문(G6 · G7) — 단위 vitest 에 느린 시험(SLOW_TESTS)이 들어가지 않은 실행은 통과 아님(T-P3-020 · TP3020-01) */
+export function metaVitestLimitProblems(meta) {
+  if (meta?.vitestLimits?.includeSlow === true) return [];
+  return [`느린 시험 빠짐 — 최근 실행의 vitestLimits.includeSlow 가 ${JSON.stringify(meta?.vitestLimits?.includeSlow ?? null)}(VITEST_EXCLUDE_SLOW=1 없이 npm run trace:test 를 다시 실행)`];
+}
+
 async function main() {
-  const git = (...a) => spawnSync('git', a, { cwd: root, encoding: 'utf8' }).stdout.trim();
+  const gitErrors = [];
+  // 실패한 git 은 gitErrors 에 남기고 null — 판정은 null 을 ‘바뀜’ · ‘판정 못함’으로 다룬다
+  const git = (...a) => { const r = gitRun(a); if (r.error) { gitErrors.push(r.error); return null; } return r.out; };
   // 끝 관문에 쓸 실행은 커밋된 깨끗한 작업 트리에서 — 변경이 있으면 거부(--allow-dirty 로 시험용 실행만 허용, meta 에 dirty 로 남아 끝 관문은 실패)
-  if (git('status', '--porcelain').length > 0 && !process.argv.includes('--allow-dirty')) {
+  const startStatus = git('status', '--porcelain');
+  if (startStatus === null) {
+    console.error(`작업 트리 상태를 판정하지 못했습니다 — ${gitErrors.join(' · ')}`);
+    process.exit(1);
+  }
+  if (startStatus.length > 0 && !process.argv.includes('--allow-dirty')) {
     console.error('작업 트리에 커밋하지 않은 변경이 있습니다. 커밋한 뒤 실행하세요(시험용은 --allow-dirty). 작업 에이전트가 모두 멈춘 상태에서 실행합니다.');
     process.exit(1);
   }
@@ -75,7 +111,7 @@ async function main() {
   });
 
   // 실행 전에 상태를 먼저 기록한다(실행 중 바뀐 상태를 결과에 붙이지 않게). 끝나면 state = done 으로 바꾼다.
-  const before = { state: 'running', at: new Date().toISOString(), commit: git('rev-parse', 'HEAD'), dirty: git('status', '--porcelain').length > 0, inputsHash: inputsHash() };
+  const before = { state: 'running', at: new Date().toISOString(), commit: git('rev-parse', 'HEAD'), dirty: startStatus.length > 0, inputsHash: inputsHash(), gitErrors };
   writeFileSync(join(dir, 'meta.json'), JSON.stringify(before, null, 1) + '\n');
   const runners = {};
   const factPath = (k) => join(dir, RUN_FACT_FILES[k]);
@@ -104,6 +140,7 @@ async function main() {
   let changedFiles;
   try { changedFiles = changedTrackedFiles(touched); } catch (e) { console.error(e.message); changedFiles = [`(판정 실패) ${e.message}`]; }
   const afterCommit = git('rev-parse', 'HEAD');
+  const afterStatus = git('status', '--porcelain');
   const runnerResults = Object.fromEntries(Object.keys(runners).map((k) => [k, existsSync(join(dir, `${k}.json`))]));
   const verdict = runnerVerdict(runners, runnerResults);
   const runFacts = Object.fromEntries(Object.keys(RUN_FACT_FILES).filter((k) => k in runners).map((k) => [k, existsSync(factPath(k))]));
@@ -112,7 +149,9 @@ async function main() {
     state: 'done',
     finishedAt: new Date().toISOString(),
     // 실행 중에 커밋 · 작업 트리 · 입력이 바뀌었으면 기록(검사는 이 실행을 믿지 않는다)
-    changedDuringRun: afterCommit !== before.commit || (git('status', '--porcelain').length > 0) !== before.dirty || inputsHash() !== before.inputsHash || changedFiles.length > 0,
+    // git 판정 오류(afterCommit · afterStatus = null)는 ‘바뀜’으로 친다 — 이유는 gitErrors(끝 관문이 metaGitProblems 로 막는다)
+    changedDuringRun: gitErrors.length > 0 || afterCommit === null || afterStatus === null || afterCommit !== before.commit || (afterStatus.length > 0) !== before.dirty || inputsHash() !== before.inputsHash || changedFiles.length > 0,
+    gitErrors: [...gitErrors],
     changedFiles: changedFiles.slice(0, 50),
     playwrightConfig: pwConfig ?? null,
     runners,

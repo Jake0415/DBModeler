@@ -591,6 +591,9 @@ test.describe('기존 영역', () => {
     // 판정 투영이 그 가져오기를 반영할 때까지(머리가 최신이어도 반영 전일 수 있다) — has 이름의 엔터티가 보일 때까지 읽는다
     const ents = async (has = '새둘') => [...new Set((await itemsOf(page.request, area, (xs) => xs.some((r) => r.entityName === has))).map((r) => r.entityId))].sort();
     const ents0 = await ents();
+    // TP3025-02: B 물리명 변경(collab)도 판정 투영에 반영된 뒤 첫 클릭 — 반영 전에 누르면 첫 클릭 뒤에 계획(planSig의 exist 물리명)이 또 바뀌어
+    // 두 번째 클릭이 목업 640대로 다시 멈춰 ④ 완료로 가지 않는다(G6 2회차 D-093 실행 · 서버가 막 뜬 첫 실행에서 같은 단언으로 재현 — ③에 머묾)
+    await itemsOf(page.request, area, (xs) => xs.some((r) => r.kind === 'entity' && r.entityId === b!.entityId && r.phys === 'G14E_B9_M'));
     // 첫 클릭 — 멈춤, 저장 없음
     await page.locator('#xi-next').click();
     await expect(toastOf(page, '그사이 모델이 바뀌어')).toContainText('그사이 모델이 바뀌어 추가 · 제외 · 되살릴 대상이나 부모 연결이 달라졌습니다 — 바뀐 추가 계획을 확인한 뒤 다시 누르세요', { timeout: 30_000 }); // 목업 import-excel.html 문구(동작 문장은 ‘되살릴’을 줄여 씀)
@@ -600,6 +603,7 @@ test.describe('기존 영역', () => {
     expect(await ents(), '첫 클릭 — 엔터티 그대로').toEqual(ents0);
     // 다시 누르면 추가
     await page.locator('#xi-next').click();
+    await expect(step(page)).toContainText('완료', { timeout: 60_000 });
     await expect(step(page)).toContainText('완료', { timeout: 60_000 });
     // ‘수정 번호’는 목업 화면에 보이는 값이 아니다(목업 150 pinOf rev는 겹침 확인용 내부 값 · 101 #xi-rev는 되살림 띠) — 가져온 결과(엔터티 · 속성)로 단언
     const ents1 = await ents('새셋');

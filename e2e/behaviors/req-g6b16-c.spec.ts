@@ -227,7 +227,12 @@ test.describe('표준 맞추기 · 확정 신청 · 확정본 DDL · 산출물(�
     await expect(p).toHaveURL(/\/model\?area=/);
     // 서버 판정 다시 — 사전에 있음 0
     await p.goto(`/standardize?area=${cfArea}`);
+    // TP3025-02: 판정을 읽기 전에는 칩 수가 모두 0으로 그려진다(StandardizePage 칩 수 = head 없으면 0) — ‘사전에 있음 0’만 먼저 보면 로딩 중에 통과하고
+    // ‘표준’ 건수는 기본 5초만 기다려 G6 부하에서 실패했다(D-093 실행). 판정이 읽혀 ‘표준’이 1 이상인 것부터 기다린 뒤, 최신 판정(진행 중 표시 없음)에서 둘 다 본다
+    await expect(p.locator('#chips').getByRole('button', { name: /^표준 [1-9]/ })).toBeVisible({ timeout: 60_000 });
     await expect(p.locator('#chips').getByRole('button', { name: /^사전에 있음 0/ })).toBeVisible({ timeout: 60_000 });
+    await expect(p.locator('#head-stale')).toBeHidden({ timeout: 60_000 });
+    await expect(p.locator('#chips').getByRole('button', { name: /^사전에 있음 0/ })).toBeVisible();
     await expect(p.locator('#chips').getByRole('button', { name: /^표준 [1-9]/ })).toBeVisible();
     await p.context().close();
   });

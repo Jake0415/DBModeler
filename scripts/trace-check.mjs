@@ -29,6 +29,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { join, relative } from 'node:path';
 import { exemptStatus, gateVerdict, inputsHash, isAssignedRow, mockupExemptRows, NON_PASSING, PHASES, pIdx, root, runFactFiles, runFactProblems, scanTestFiles, TAG, taskIds, testOutcomes, untaggedNonPassing } from './trace-lib.mjs';
 import { metaRunnerProblems, RUN_FACT_FILES } from './trace-runner.mjs';
+import { metaGitProblems, metaVitestLimitProblems } from './trace-test.mjs';
 import { mergeTaskFiles, TASK_FILE } from './vitest-task-reporter.mjs';
 
 /* 인수 */
@@ -196,6 +197,8 @@ if (gate) {
       const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim();
       if (meta.commit !== head) runProblems.push(`최근 실행의 커밋(${String(meta.commit).slice(0, 8)})이 HEAD(${head.slice(0, 8)})와 다르다`);
       if (meta.dirty) runProblems.push('최근 실행 때 작업 트리에 커밋하지 않은 변경이 있었다');
+      runProblems.push(...metaGitProblems(meta)); // git 명령 실패를 ‘깨끗함 · 바뀐 것 없음’으로 믿지 않는다(TP3025-03)
+      runProblems.push(...metaVitestLimitProblems(meta)); // G6 · G7 — 느린 시험이 빠진 실행은 통과 아님(T-P3-020)
       if (meta.inputsHash !== currentHash) runProblems.push('최근 실행 뒤 추적표 입력이 바뀌었다');
       runProblems.push(...metaRunnerProblems(meta)); // 러너 종료 코드 ≠ 0 · runnersOk = false(예전 meta 는 runners 값으로)
       if (!runnerFiles.includes('vitest.json')) runProblems.push('vitest 결과 없음');
