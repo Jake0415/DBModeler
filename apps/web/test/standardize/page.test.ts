@@ -594,30 +594,57 @@ describe('띠', () => {
     expect(document.querySelector('#mo-apply')).toBeNull();
     await waitFor(() => expect(loc()).toBe('/model?area=a1'));
   });
-  it('[BH-standardize-057][TP3018-01] 승인된 용어 [반영] — 목록 당시 원본 값을 받지 못했으면 목록 행 칸과 첫 미리보기 was를 견주고, 같으면(빈 값 · null은 같음) 창 없이 바로 반영', async () => {
+  it.each([
+    ['목록 칸 · 원본 모두 그대로', {}],
+    ['신청 문서(doc)만 바뀜', { doc: 'REQ-d9' }],
+  ] as const)('[BH-standardize-057][TP3018-R1-01] 승인된 용어 [반영] — 목록 당시 원본 값(s · doc · cand)을 받지 못했으면(%s) 자동 반영하지 않고 적용 창(재검토)에서 확인(닫힌 쪽)', async (_, raw) => {
     const { f } = await open('/standardize?area=a1', 'tmodin', (f) => {
       f.rows.push(row({ itemId: 'd1', st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: 'T-9', name: 'd1', phys: 'D1', domainId: null } }));
-      // 목록을 받은 때의 원본 값 미리보기가 실패 — [반영]은 목록 행 칸(이름 · 물리명 · 타입 · 길이 · 소수)으로 견준다
+      // 목록을 받은 때의 원본 값 미리보기(보관)가 실패 — 목록 칸만으로는 s · doc · cand 변경을 알 수 없다
       f.stdQueue.preview = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }];
     });
     await waitFor(() => expect(stdSentOf(f, 'preview')).toHaveLength(1));
-    f.stdQueue.preview = [
-      {
-        status: 200,
-        body: {
-          basis: BASIS,
-          changes: [{ itemId: 'd1', kind: 'attr', entityId: 'E1', action: 'apply_term', fields: { phys: { before: null, after: 'D1' } }, was: { name: 'd1', phys: null, t: 'V', len: 20, scale: null, domain: null, term: null, s: 'req', doc: 'REQ-d1', cand: null } }],
-          summary: { modelChanges: 1, dictRequests: 0, candidates: 0, left: 0, physChanges: 1 },
-          review: [],
-        },
-      },
-    ];
-    // 적용 직전 재미리보기(flow ③)도 같은 서버 값
-    f.stdQueue.preview.push(f.stdQueue.preview[0]!);
+    f.raw.d1 = raw;
+    fireEvent.click($('#done-apply'));
+    await waitFor(() => expect(document.querySelector('#mo-apply')).not.toBeNull());
+    expect(stdSentOf(f, 'apply')).toHaveLength(0);
+    expect(loc()).toBe('/standardize?area=a1');
+    // 바뀐 행 띠(목업 476 ~ 490) — 확인 체크는 꺼져 있고 확인 전 [적용]에서 빠진다
+    expect(document.querySelectorAll('#ap-rev [data-wc]')).toHaveLength(1);
+    expect(document.querySelector<HTMLInputElement>('[data-wc="d1"]')!.checked).toBe(false);
+    expect($('#ap-go').textContent).toBe('적용 0건');
+  });
+  it('[BH-standardize-057][TP3018-R2-01] 승인된 용어 [반영] — 목록 응답 뒤 · 원본 보관 미리보기 전에 이름이 바뀌면 목록 값과 대조해 적용 창(재검토)에서 확인', async () => {
+    const { f } = await open('/standardize?area=a1', 'tmodin', (f) => {
+      f.rows.push(row({ itemId: 'd1', st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: 'T-9', name: 'd1', phys: 'D1', domainId: null } }));
+      // 목록은 이름 d1로 받았고, 그 뒤 · 보관 미리보기 전에 서버 모델 이름이 d1x로 바뀜 — 보관 · 첫 미리보기 모두 d1x를 읽는다
+      f.raw.d1 = { name: 'd1x' };
+    });
+    await waitFor(() => expect(stdSentOf(f, 'preview')).toHaveLength(1));
+    expect($('#rows').textContent).toContain('d1');
+    fireEvent.click($('#done-apply'));
+    await waitFor(() => expect(document.querySelector('#mo-apply')).not.toBeNull());
+    expect(stdSentOf(f, 'apply')).toHaveLength(0);
+    const wc = document.querySelector<HTMLInputElement>('[data-wc="d1"]')!;
+    expect(wc.checked).toBe(false);
+    expect(wc.closest('tr')!.querySelector('[data-wf="name"]')!.textContent).toBe('이름 d1 → d1x');
+    expect($('#ap-go').textContent).toBe('적용 0건');
+  });
+  it('[BH-standardize-057][TP3018-R2-01] 승인 행이 같은 목록을 다시 받아도 원본 보관 미리보기를 다시 부르지 않고(목록마다 1회 추가 없음), 변화 없으면 [반영]은 창 없이 바로 반영', async () => {
+    const { f } = await open('/standardize?area=a1', 'tmodin', (f) => f.rows.push(row({ itemId: 'd1', st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: 'T-9', name: 'd1', phys: 'D1', domainId: null } })));
+    await waitFor(() => expect(stdSentOf(f, 'preview')).toHaveLength(1));
+    // 다른(승인 아닌) 행만 바뀐 목록을 다시 받는다 — 목록 응답은 새 값이지만 승인 행은 같다
+    f.rows[0]!.name = `${f.rows[0]!.name}2`;
+    const n = stdSentOf(f, 'list').length;
+    fireEvent.click($('#reanalyze'));
+    await waitFor(() => expect(stdSentOf(f, 'list').length).toBeGreaterThan(n));
+    await waitFor(() => expect(document.querySelector('#done-band')).not.toBeNull());
+    await new Promise((r) => setTimeout(r, 30));
+    expect(stdSentOf(f, 'preview')).toHaveLength(1);
     fireEvent.click($('#done-apply'));
     await waitFor(() => expect(stdSentOf(f, 'apply')).toHaveLength(1));
     expect(document.querySelector('#mo-apply')).toBeNull();
-    await waitFor(() => expect(loc()).toBe('/model?area=a1'));
+    expect(stdSentOf(f, 'preview')).toHaveLength(3); // 보관 1회 + 첫 미리보기 + 적용 직전
   });
   it('[ST-R07][TP3018-02] 창 없는 [반영]에서 적용 응답을 잃으면 [다시 시도]는 같은 본문 · 같은 멱등 키로 재전송', async () => {
     const { f } = await open('/standardize?area=a1', 'tmodin', (f) => f.rows.push(row({ itemId: 'd1', st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: 'T-9', name: 'd1', phys: 'D1', domainId: null } })));
@@ -787,9 +814,12 @@ describe('수정 1(TP2504-01 · 02 · 05 · 06 · 07)', () => {
   });
   it('[TP2504-07][BH-standardize-057] 승인된 용어 [반영] → 그 행만 미리보기 → 바뀐 대상 없음 → 적용(동료 편집 재검토 경로 · 같은 적용 순서) → back으로', async () => {
     const { f } = await open('/standardize?area=a1&back=%2Fmypage', 'tmodin', (x) => x.rows.push(row({ itemId: 'd1', st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: 'T-9', name: 'd1', phys: 'D1', domainId: null } })));
+    await waitFor(() => expect(stdSentOf(f, 'preview')).toHaveLength(1));
+    const n0 = stdSentOf(f, 'preview').length;
     fireEvent.click($('#done-apply'));
     await waitFor(() => expect(stdSentOf(f, 'apply')).toHaveLength(1));
-    expect(sentBody(f, 'preview').picks).toEqual([{ itemId: 'd1', kind: 'attr', action: 'apply_term', termId: 'T-9' }]);
+    // 클릭 뒤 첫 미리보기(보관용 아님)의 대상 = 승인 행만
+    expect(sentBody(f, 'preview', n0).picks).toEqual([{ itemId: 'd1', kind: 'attr', action: 'apply_term', termId: 'T-9' }]);
     expect((stdSentOf(f, 'apply')[0]!.body as { picks: Array<{ itemId: string }> }).picks.map((p) => p.itemId)).toEqual(['d1']);
     expect(stdSentOf(f, 'preview')).toHaveLength(3); // 목록 당시 원본 값(TP3018-R1-01) + 첫 미리보기 + 적용 직전
     await waitFor(() => expect(loc()).toBe('/mypage'));

@@ -196,16 +196,21 @@ function compare(st: FlowState, base: StdAlignPreview, next: StdAlignPreview): n
 /**
  * 목록 당시 값(rows — 흐름을 연 때의 목록 행 사본) 대비 첫 미리보기 was에서 바뀐 대상을 재검토에 올린다(TP3018-01 · 목업 standardize.html 476 ~ 490).
  * 서버 첫 미리보기는 gone만 재검토로 주므로 승인 용어 [반영]은 여기서 ‘목록을 본 뒤 바뀐 대상’을 찾는다 — 올린 행은 확인 전 적용에서 빠진다. 올린 수.
- * base = 목록을 받은 때 받아 둔 그 행의 원본 값(같은 처리의 미리보기 was — TP3018-R1-01): 있으면 was의 모든 필드(s · doc · cand 포함 — 목업 wcF ‘용어 적용’)를
- * 견주고, 없는 행만 목록 행 칸(이름 · 물리명 · 타입 · 길이 · 소수)으로 견준다
+ * base = 목록을 받은 때 받아 둔 그 행의 원본 값(같은 처리의 미리보기 was — 목록에 없는 s · doc · cand를 알려고 · TP3018-R1-01).
+ * ① 목록에 보이는 칸(이름 · 물리명 · 타입 · 길이 · 소수)은 늘 목록 행 값과 견준다 — 보관 값과 견주지 않는다(TP3018-R2-01: 목록 뒤 · 보관 전 변경은 보관 값도 새 값이라 놓친다).
+ * ② 보관 값은 그 목록 칸이 목록 행 값과 같을 때만 목록과 같은 시점의 원본으로 인정하고, 그때만 나머지 칸(s · doc · cand 포함 — 목업 wcF ‘용어 적용’)을 견준다.
+ * ③ 닫힌 쪽: 보관이 없거나(실패 · 못 받음) 그 행이 빠졌거나 ②로 무효면, 원본을 모르니 자동 반영하지 않고 칸 모를 ‘바뀜’으로 재검토에 올린다(① 차이가 있으면 그 칸으로)
  */
 export function seedListDiff(st: FlowState, rows: ReadonlyMap<string, StdAlignRow>, p: StdAlignPreview, base?: ReadonlyMap<string, StdAlignValues> | null): number {
   let n = 0;
   for (const c of p.changes) {
     if (c.skip === 'gone') continue;
-    const b = base?.get(c.itemId);
     const r = rows.get(c.itemId);
-    const d = b ? wasDiff(b, c.was) : r ? listWasDiff(r, c.was) : null;
+    const b = base?.get(c.itemId);
+    const dl = r ? listWasDiff(r, c.was) : null;
+    const same = !!r && !!b && !listWasDiff(r, b);
+    const db = same ? wasDiff(b!, c.was) : null;
+    const d = dl || db ? { ...db, ...dl } : same ? null : {};
     if (d && putChanged(st, c.itemId, c.kind, d)) n++;
   }
   return n;

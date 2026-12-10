@@ -535,10 +535,27 @@ describe('seedListDiff — 승인 용어 [반영]의 목록 당시 값 대조(TP
     expect(seedListDiff(st, rows, pv([ch('d1', 'apply_term', was({ doc: 'REQ-d9', cand: true }))]), new Map([['d1', was()]]))).toBe(1);
     expect(Object.keys(st.review.get('d1')!.fields ?? {}).sort()).toEqual(['cand', 'doc']);
   });
-  it('base에 없는 행은 목록 행 칸(이름 · 물리명 · 타입 · 길이 · 소수)으로 — s · doc은 견주지 않음 · gone은 건너뜀', () => {
+  it('[TP3018-R2-01] 목록 칸은 늘 목록 값과 견준다 — 보관 값의 목록 칸이 목록과 다르면(목록 뒤 · 보관 전 변경) 그 보관은 무효, 목록 대비 차이로 재검토', () => {
     const rows = new Map([['d1', row({ itemId: 'd1', name: 'd1', phys: 'D1', t: 'V', len: 20, scale: null })]]);
     const st = newFlowState();
-    expect(seedListDiff(st, rows, pv([ch('d1', 'apply_term', was({ doc: 'REQ-d9' })), ch('d2', 'apply_term', {}, { skip: 'gone' })]), null)).toBe(0);
-    expect(seedListDiff(st, rows, pv([ch('d1', 'apply_term', was({ name: 'd1x' }))]), new Map())).toBe(1);
+    expect(seedListDiff(st, rows, pv([ch('d1', 'apply_term', was({ name: 'd1x' }))]), new Map([['d1', was({ name: 'd1x' })]]))).toBe(1);
+    expect(st.review.get('d1')!.fields).toEqual({ name: { before: 'd1', after: 'd1x' } });
+  });
+  it('[TP3018-R2-01] 보관 값의 목록 칸이 목록과 달라 무효면, 첫 미리보기 목록 칸이 목록과 같아도 원본을 모르므로 재검토(닫힌 쪽)', () => {
+    const rows = new Map([['d1', row({ itemId: 'd1', name: 'd1', phys: 'D1', t: 'V', len: 20, scale: null })]]);
+    const st = newFlowState();
+    expect(seedListDiff(st, rows, pv([ch('d1', 'apply_term', was())]), new Map([['d1', was({ name: 'd1x' })]]))).toBe(1);
+    expect(st.review.get('d1')).toMatchObject({ why: 'changed' });
+  });
+  it('[TP3018-R1-01] 원본 보관이 없거나(실패 · null) 그 행이 빠졌으면 자동 반영하지 않고 재검토(닫힌 쪽) — gone은 건너뜀', () => {
+    const rows = new Map([['d1', row({ itemId: 'd1', name: 'd1', phys: 'D1', t: 'V', len: 20, scale: null })]]);
+    const st = newFlowState();
+    expect(seedListDiff(st, rows, pv([ch('d1', 'apply_term', was()), ch('d2', 'apply_term', {}, { skip: 'gone' })]), null)).toBe(1);
+    expect(st.review.get('d1')).toMatchObject({ why: 'changed' });
+    expect(st.review.has('d2')).toBe(false);
+    const st2 = newFlowState();
+    expect(seedListDiff(st2, rows, pv([ch('d1', 'apply_term', was())]), new Map())).toBe(1);
+    const st3 = newFlowState();
+    expect(seedListDiff(st3, rows, pv([ch('d1', 'apply_term', was())]))).toBe(1);
   });
 });
