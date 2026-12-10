@@ -1314,6 +1314,315 @@ export type DictAfterWord = {
     [key: string]: unknown;
 };
 
+export type DictBatch = {
+    baselineId: string | null;
+    basketN: number | null;
+    by: string;
+    byName: string;
+    checkVer: number;
+    counts: DictBatchCounts | null;
+    createdAt: string;
+    dictRev: number;
+    docs: Array<DictBatchDoc>;
+    encoding: 'utf8' | 'utf8bom' | 'cp949' | null;
+    /**
+     * failed 이유 — IMPORT_ISSUE_CODES(FILE_* · HEADER_MISSING · CSV_ENCODING_BROKEN · FILE_TOO_MANY_ROWS)
+     */
+    errorCode: string | null;
+    errorMsg: string | null;
+    expiresAt: string | null;
+    fileBytes: number;
+    fileName: string;
+    fileSha256: string;
+    fileType: 'xlsx' | 'xls' | 'csv';
+    fixRev: number;
+    /**
+     * domain dictBatchHoldLeft — ‘보류 n 남음’
+     */
+    holdLeft: number;
+    holdNext: string | null;
+    id: string;
+    kind: DictBatchKind;
+    lastStep: number;
+    mode: DictBatchMode;
+    no: string;
+    /**
+     * 보류 행 다시 검증으로 만든 묶음이면 원래 묶음
+     */
+    parentId: string | null;
+    /**
+     * domain dictBatchProgress(rowsDone, rowsTotal)
+     */
+    progress: number;
+    rev: number;
+    roundTripAt: string | null;
+    rowsDone: number;
+    rowsTotal: number;
+    state: DictBatchState;
+    status: DictBatchStatus;
+    submittedAt: string | null;
+    updatedAt: string;
+};
+
+export type DictBatchBasket = {
+    /**
+     * 바구니에 담은 항목 수
+     */
+    n: number;
+};
+
+export type DictBatchChangedDetail = {
+    from?: number;
+    /**
+     * 다시 확인할 행 순번(달라진 행만)
+     */
+    rows: Array<number>;
+    to?: number;
+    what: 'policy' | 'dict' | 'fix';
+};
+
+export type DictBatchCounts = {
+    chg: number;
+    conflict: number;
+    err: number;
+    missing: number;
+    new: number;
+    pick: number;
+    pre: number;
+    same: number;
+    waitDiff: number;
+    waitSame: number;
+};
+
+export type DictBatchDetail = {
+    batch: DictBatch;
+    headerMap: HeaderMap | null;
+    stale: DictBatchStale | null;
+};
+
+/**
+ * 이 묶음에서 만든 결재 문서(appr.documents.batch_id) — 오래된 것부터
+ */
+export type DictBatchDoc = {
+    id: string;
+    /**
+     * 신청 행 수(제목의 n건) — 결재 항목 수는 doc_items(코드값은 코드 그룹 수)
+     */
+    n: number;
+    part: number;
+    step: 'da' | 'biz' | 'final' | 'done' | 'rejected' | 'withdrawn';
+    sub: DictBatchDocSub;
+    title: string;
+};
+
+/**
+ * domain DictBatchDocSub · rules dictBatchDocSub — 결과 화면 · 결재 문서 · 알림이 같은 값
+ */
+export type DictBatchDocSub = {
+    chg: number;
+    conflict: number;
+    ex: number;
+    hold: number;
+    new: number;
+    pick: number;
+    unuse: number;
+};
+
+export type DictBatchEdit = {
+    choice?: DictRowChoice | null;
+    n: number;
+    pick?: number | null;
+    unuseWhy?: string;
+    values?: DictRowValues;
+};
+
+export type DictBatchFixResult = {
+    counts: DictBatchCounts;
+    fixRev: number;
+    rev: number;
+    rows: Array<DictBatchRow>;
+    skipped: Array<DictBatchSkip>;
+};
+
+export type DictBatchFixes = {
+    edits: Array<DictBatchEdit>;
+    /**
+     * true = 저장하지 않고 판정만(자동 수정 · 찾아 바꾸기 미리보기의 서버 검증)
+     */
+    preview?: boolean;
+    /**
+     * 칸 입력 · 수정 제안 · 자동 수정 · 찾아 바꾸기 · 후보 선택 · 충돌/빠짐 선택 · 되돌리기 — 모두 같은 재판정(rules classifyDictRow)
+     */
+    source: 'cell' | 'suggest' | 'auto' | 'replace' | 'pick' | 'choice' | 'undo';
+};
+
+/**
+ * rules dictBatchItems — 결재 항목(바구니로 보내기 · 신청이 같은 항목). 한 문서 안에서 단어 · 도메인 · 용어는 행 하나 = 항목 하나(key r<행>), 코드값은 코드 그룹 하나 = 항목 하나(key code:<코드 이름> · vals · rows = 그 그룹의 파일 행들).
+ */
+export type DictBatchItem = {
+    abbr?: string;
+    desc?: string;
+    dom?: string;
+    eng?: string;
+    id?: string;
+    key: string;
+    kind: DictBatchKind;
+    name: string;
+    op: 'add' | 'change' | 'retire';
+    /**
+     * 용어: 판정에 쓴 분해(단어 이름 순서 — 고른 분해 후보 MD-09 또는 기본 분해). 결재 항목 parts로 실어 결재 재검사(rules checkItem)가 같은 분해로 판정한다(TP3101-02)
+     */
+    parts?: Array<string>;
+    rows: Array<number>;
+    vals?: Array<{
+        nm: string;
+        ord: number;
+        v: string;
+    }>;
+    /**
+     * 변경 · 미사용의 기대 버전 = 판정 때 현재 사전 버전(rules 판정 curVer — 파일 숨김 열의 기준본 버전이 아님, TP3101-03). 코드 그룹은 그 코드의 현재 버전
+     */
+    ver?: number;
+    why?: string;
+};
+
+/**
+ * domain DICT_BATCH_KINDS — 단어 · 도메인 · 용어 · 코드값(엔터티 용어는 대상 아님)
+ */
+export type DictBatchKind = 'word' | 'domain' | 'term' | 'code';
+
+export type DictBatchMapping = {
+    /**
+     * 열 번호(0부터) → 키 | null(가져오지 않음) — rules mapHeaders overrides
+     */
+    overrides: {
+        [key: string]: string | null;
+    };
+};
+
+/**
+ * roundtrip = 편집용 파일 → 차이 비교(기본) · init = 초기 적재(기관 사전이 빈 상태 — 신규만)
+ */
+export type DictBatchMode = 'roundtrip' | 'init';
+
+export type DictBatchPage = {
+    items: Array<DictBatch>;
+    nextCursor: string | null;
+};
+
+/**
+ * 신청 계획(rules dictBatchPlan) — 6단계 · 바구니로 보내기. 신청하면 이 items가 결재 문서 하나의 항목이 된다(코드값은 코드 그룹 하나 = 항목 하나 — 화면 ‘결재 항목 n건’ = items 길이, 목업 957). sub의 숫자는 행 단위
+ */
+export type DictBatchPlan = {
+    /**
+     * 신청을 막는 이유(목업 blk — 비면 신청 가능, 사유 · 경고 확인은 화면)
+     */
+    blocks: Array<string>;
+    items: Array<DictBatchItem>;
+    sub: DictBatchDocSub;
+    token: string;
+};
+
+export type DictBatchRevalidate = {
+    /**
+     * true = 보류 행만 새 묶음으로(이어서 — parentId)
+     */
+    holds?: boolean;
+};
+
+export type DictBatchRow = {
+    bad: string | null;
+    cands: Array<string> | null;
+    choice: DictRowChoice | null;
+    doc: string | null;
+    fixed: DictRowValues | null;
+    itemId: string | null;
+    itemVer: number | null;
+    n: number;
+    old: DictRowValues | null;
+    pick: number | null;
+    probs: Array<string> | null;
+    r: number | null;
+    /**
+     * 규칙 ID(domain DICT_BATCH_RULES — 라벨 · 고치는 법)
+     */
+    rule: string | null;
+    st: DictRowState;
+    three: Array<DictBatchThree> | null;
+    unuseWhy: string | null;
+    values: DictRowValues;
+    warn: string | null;
+    why: string;
+    word: string | null;
+};
+
+export type DictBatchRowPage = {
+    items: Array<DictBatchRow>;
+    nextCursor: string | null;
+    total: number;
+};
+
+export type DictBatchSkip = {
+    n: number;
+    why: string;
+};
+
+/**
+ * domain dictBatchStale — 검증 뒤 검수 기준 · 사전이 바뀜(다시 검증 배너)
+ */
+export type DictBatchStale = {
+    msg: string;
+    what: 'policy' | 'dict';
+};
+
+/**
+ * 화면 상태 — domain dictBatchState(마지막 연결 문서가 이긴다, 목업 batchState). 보완 = 반려·회수 — 보완 필요
+ */
+export type DictBatchState = '검증 중' | '임시 저장' | '취소' | '신청됨' | '반영됨' | '보완';
+
+/**
+ * 저장 상태(domain DICT_BATCH_STATUSES)
+ */
+export type DictBatchStatus = 'reading' | 'ready' | 'failed' | 'submitted' | 'discarded';
+
+export type DictBatchSubmit = {
+    /**
+     * 경고 행을 확인함(경고 행이 있으면 true여야)
+     */
+    ackWarn: boolean;
+    cc?: Array<string>;
+    /**
+     * GET …/plan의 token — 다르면 409 DICT_BATCH_CHANGED
+     */
+    token: string;
+    why: string;
+};
+
+export type DictBatchSubmitResult = {
+    batch: DictBatch;
+    docs: Array<DictBatchDoc>;
+};
+
+export type DictBatchThree = {
+    base: string;
+    cur: string;
+    field: 'name' | 'abbr' | 'eng' | 'dom' | 'dg' | 'type' | 'len' | 'scale' | 'desc' | 'grp' | 'v' | 'nm' | 'ord';
+    file: string;
+};
+
+export type DictBatchUpload = {
+    /**
+     * 편집용 파일의 기준본 ID(숨김 열 _bl과 같음 — 비우면 파일 안 값을 서명 확인 뒤 쓴다)
+     */
+    baselineId?: string;
+    /**
+     * .xlsx · .xls · .csv(UTF-8 · CP949 자동 판별), 20971520바이트(20MB) 이하
+     */
+    file: Blob | File;
+    kind: DictBatchKind;
+    mode?: DictBatchMode;
+};
+
 export type DictChange = {
     act: 'add' | 'change' | 'retire' | 'delete';
     /**
@@ -1890,6 +2199,18 @@ export type DictDomainFields = {
     unit: string;
 };
 
+export type DictExportRequest = {
+    filters?: {
+        [key: string]: unknown;
+    };
+    kind: DictBatchKind;
+    q?: string;
+    /**
+     * filter = 사전 목록 필터 그대로 · org = 기관 사전 전체 · blank = 빈 양식(기준본 없음)
+     */
+    scope: 'filter' | 'org' | 'blank';
+};
+
 /**
  * @neodb/domain FieldRule
  */
@@ -2154,6 +2475,35 @@ export type DictRequestItem = unknown & {
      * 용어 · 엔터티 용어: 분해한 단어 이름(의존 판정)
      */
     parts?: Array<string>;
+};
+
+/**
+ * conflict: keep(현재 값 유지, 기본) · file(파일 값으로 변경 신청) / missing: unuse(미사용 신청 — unuseWhy 필요)
+ */
+export type DictRowChoice = 'keep' | 'file' | 'unuse';
+
+/**
+ * 행 분류(domain DICT_ROW_STATES · 라벨 · 색은 DICT_ROW_STATE_META)
+ */
+export type DictRowState = 'new' | 'chg' | 'same' | 'waitSame' | 'waitDiff' | 'conflict' | 'pick' | 'pre' | 'err' | 'missing';
+
+/**
+ * domain DICT_ROW_FIELDS — 종류마다 쓰는 칸만(용어 abbr · 도메인 name은 계산 값)
+ */
+export type DictRowValues = {
+    abbr?: string;
+    desc?: string;
+    dg?: string;
+    dom?: string;
+    eng?: string;
+    grp?: string;
+    len?: string;
+    name?: string;
+    nm?: string;
+    ord?: string;
+    scale?: string;
+    type?: string;
+    v?: string;
 };
 
 /**
@@ -2612,6 +2962,13 @@ export type HeaderColumn = {
     index: number;
     key: string | null;
     status: 'auto' | 'override' | 'ignored' | 'duplicate';
+};
+
+export type HeaderMap = {
+    columns: Array<HeaderColumn>;
+    legacy: boolean;
+    missing: Array<string>;
+    req: string;
 };
 
 /**
@@ -6829,6 +7186,760 @@ export type AuthChangePasswordResponses = {
 };
 
 export type AuthChangePasswordResponse = AuthChangePasswordResponses[keyof AuthChangePasswordResponses];
+
+export type DictBatchesListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        limit?: number;
+        /**
+         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         */
+        cursor?: string;
+        kind?: DictBatchKind;
+        who?: 'me' | 'all';
+    };
+    url: '/api/v1/dict-batches';
+};
+
+export type DictBatchesListErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictBatchesListError = DictBatchesListErrors[keyof DictBatchesListErrors];
+
+export type DictBatchesListResponses = {
+    /**
+     * 업로드 묶음 쪽
+     */
+    200: DictBatchPage;
+};
+
+export type DictBatchesListResponse = DictBatchesListResponses[keyof DictBatchesListResponses];
+
+export type DictBatchesUploadData = {
+    body: DictBatchUpload;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키(0006)
+         */
+        'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/dict-batches';
+};
+
+export type DictBatchesUploadErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_FILE_TYPE · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_FILE_TOO_LARGE · VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictBatchesUploadError = DictBatchesUploadErrors[keyof DictBatchesUploadErrors];
+
+export type DictBatchesUploadResponses = {
+    /**
+     * 묶음을 만들었고 검증하는 중
+     */
+    202: DictBatch;
+};
+
+export type DictBatchesUploadResponse = DictBatchesUploadResponses[keyof DictBatchesUploadResponses];
+
+export type DictBatchesGetData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/dict-batches/{id}';
+};
+
+export type DictBatchesGetErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictBatchesGetError = DictBatchesGetErrors[keyof DictBatchesGetErrors];
+
+export type DictBatchesGetResponses = {
+    /**
+     * 묶음
+     */
+    200: DictBatchDetail;
+};
+
+export type DictBatchesGetResponse = DictBatchesGetResponses[keyof DictBatchesGetResponses];
+
+export type DictBatchesMarkBasketData = {
+    body: DictBatchBasket;
+    headers: {
+        /**
+         * 읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/dict-batches/{id}/basket';
+};
+
+export type DictBatchesMarkBasketErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictBatchesMarkBasketError = DictBatchesMarkBasketErrors[keyof DictBatchesMarkBasketErrors];
+
+export type DictBatchesMarkBasketResponses = {
+    /**
+     * 기록함
+     */
+    200: DictBatch;
+};
+
+export type DictBatchesMarkBasketResponse = DictBatchesMarkBasketResponses[keyof DictBatchesMarkBasketResponses];
+
+export type DictBatchesDiscardData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/dict-batches/{id}/discard';
+};
+
+export type DictBatchesDiscardErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictBatchesDiscardError = DictBatchesDiscardErrors[keyof DictBatchesDiscardErrors];
+
+export type DictBatchesDiscardResponses = {
+    /**
+     * 취소함
+     */
+    200: DictBatch;
+};
+
+export type DictBatchesDiscardResponse = DictBatchesDiscardResponses[keyof DictBatchesDiscardResponses];
+
+export type DictBatchesDownloadData = {
+    body?: never;
+    path: {
+        id: string;
+        variant: 'original' | 'fixed' | 'guide' | 'applied';
+    };
+    query?: never;
+    url: '/api/v1/dict-batches/{id}/files/{variant}';
+};
+
+export type DictBatchesDownloadErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictBatchesDownloadError = DictBatchesDownloadErrors[keyof DictBatchesDownloadErrors];
+
+export type DictBatchesDownloadResponses = {
+    /**
+     * 파일
+     */
+    200: Blob | File;
+};
+
+export type DictBatchesDownloadResponse = DictBatchesDownloadResponses[keyof DictBatchesDownloadResponses];
+
+export type DictBatchesFixData = {
+    body: DictBatchFixes;
+    headers: {
+        /**
+         * 읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/dict-batches/{id}/fixes';
+};
+
+export type DictBatchesFixErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictBatchesFixError = DictBatchesFixErrors[keyof DictBatchesFixErrors];
+
+export type DictBatchesFixResponses = {
+    /**
+     * 다시 판정한 행
+     */
+    200: DictBatchFixResult;
+};
+
+export type DictBatchesFixResponse = DictBatchesFixResponses[keyof DictBatchesFixResponses];
+
+export type DictBatchesUpdateMappingData = {
+    body: DictBatchMapping;
+    headers: {
+        /**
+         * 읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/dict-batches/{id}/mapping';
+};
+
+export type DictBatchesUpdateMappingErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictBatchesUpdateMappingError = DictBatchesUpdateMappingErrors[keyof DictBatchesUpdateMappingErrors];
+
+export type DictBatchesUpdateMappingResponses = {
+    /**
+     * 다시 읽는 중
+     */
+    202: DictBatch;
+};
+
+export type DictBatchesUpdateMappingResponse = DictBatchesUpdateMappingResponses[keyof DictBatchesUpdateMappingResponses];
+
+export type DictBatchesGetPlanData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/dict-batches/{id}/plan';
+};
+
+export type DictBatchesGetPlanErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictBatchesGetPlanError = DictBatchesGetPlanErrors[keyof DictBatchesGetPlanErrors];
+
+export type DictBatchesGetPlanResponses = {
+    /**
+     * 신청 계획
+     */
+    200: DictBatchPlan;
+};
+
+export type DictBatchesGetPlanResponse = DictBatchesGetPlanResponses[keyof DictBatchesGetPlanResponses];
+
+export type DictBatchesRevalidateData = {
+    body: DictBatchRevalidate;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키(0006)
+         */
+        'Idempotency-Key': string;
+        /**
+         * 읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/dict-batches/{id}/revalidate';
+};
+
+export type DictBatchesRevalidateErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictBatchesRevalidateError = DictBatchesRevalidateErrors[keyof DictBatchesRevalidateErrors];
+
+export type DictBatchesRevalidateResponses = {
+    /**
+     * 검증하는 중
+     */
+    202: DictBatch;
+};
+
+export type DictBatchesRevalidateResponse = DictBatchesRevalidateResponses[keyof DictBatchesRevalidateResponses];
+
+export type DictBatchesListRowsData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        limit?: number;
+        /**
+         * 앞 쪽 응답의 nextCursor(마지막 순번 n). 첫 쪽은 비운다
+         */
+        cursor?: string;
+        q?: string;
+        st?: Array<DictRowState>;
+    };
+    url: '/api/v1/dict-batches/{id}/rows';
+};
+
+export type DictBatchesListRowsErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictBatchesListRowsError = DictBatchesListRowsErrors[keyof DictBatchesListRowsErrors];
+
+export type DictBatchesListRowsResponses = {
+    /**
+     * 행 쪽
+     */
+    200: DictBatchRowPage;
+};
+
+export type DictBatchesListRowsResponse = DictBatchesListRowsResponses[keyof DictBatchesListRowsResponses];
+
+export type DictBatchesSubmitData = {
+    body: DictBatchSubmit;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키(0006)
+         */
+        'Idempotency-Key': string;
+        /**
+         * 읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/dict-batches/{id}/submit';
+};
+
+export type DictBatchesSubmitErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · DICT_BATCH_CHANGED
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictBatchesSubmitError = DictBatchesSubmitErrors[keyof DictBatchesSubmitErrors];
+
+export type DictBatchesSubmitResponses = {
+    /**
+     * 신청함
+     */
+    201: DictBatchSubmitResult;
+};
+
+export type DictBatchesSubmitResponse = DictBatchesSubmitResponses[keyof DictBatchesSubmitResponses];
+
+export type DictExportsCreateData = {
+    body: DictExportRequest;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/dict-exports';
+};
+
+export type DictExportsCreateErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictExportsCreateError = DictExportsCreateErrors[keyof DictExportsCreateErrors];
+
+export type DictExportsCreateResponses = {
+    /**
+     * 편집용 엑셀
+     */
+    200: Blob | File;
+};
+
+export type DictExportsCreateResponse = DictExportsCreateResponses[keyof DictExportsCreateResponses];
 
 export type DictionaryListChangesData = {
     body?: never;
