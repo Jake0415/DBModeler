@@ -43,7 +43,7 @@ function deps(o: { previews: Array<StdAlignPreview | ReturnType<typeof fail>>; a
   return { d, log };
 }
 let n = 0;
-const base = { reqWhy: '표준 맞추기', title: '표준 맞추기 용어 신청', basket: 'std:a1:v4', newKey: () => `k${++n}` };
+const base = { reqWhy: '표준 맞추기', title: '표준 맞추기 용어 신청', basket: 'std:a1:v4', area: 'a1', newKey: () => `k${++n}` };
 
 describe('적용 순서', () => {
   it('[UIR-05][ST-R07][BH-standardize-042] 신청 없으면 재미리보기 → 같은 was면 그대로 적용 · was는 최신 미리보기 값', async () => {
@@ -69,7 +69,7 @@ describe('적용 순서', () => {
     const st = newFlowState();
     const out = await runApply(d, st, { ...base, picks, first });
     expect(log.request).toHaveLength(1);
-    expect(log.request[0]!.body).toMatchObject({ type: 'dict', why: '표준 맞추기', title: '표준 맞추기 용어 신청', basket: 'std:a1:v4' });
+    expect(log.request[0]!.body).toMatchObject({ type: 'dict', why: '표준 맞추기', title: '표준 맞추기 용어 신청', basket: 'std:a1:v4', area: 'a1' });
     // TP2504-02: 테이블명 = entity-term, 속성 = term(도메인 포함) · U-13 같은 종류 · 이름 · 약어는 한 번
     expect(log.request[0]!.body.items).toEqual([
       { key: 't1', kind: 'entity-term', op: 'add', name: '배송기본', abbr: 'DLV_M' },

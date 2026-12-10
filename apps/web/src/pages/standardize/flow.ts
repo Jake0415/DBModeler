@@ -250,7 +250,7 @@ function afterApply(st: FlowState, r: PortResult<StdAlignResult>, preview: StdAl
 export async function runApply(
   deps: FlowDeps,
   st: FlowState,
-  input: { picks: StdAlignPick[]; first: StdAlignPreview; reqWhy: string; title: string; basket: string; newKey: () => string },
+  input: { picks: StdAlignPick[]; first: StdAlignPreview; reqWhy: string; title: string; basket: string; area: string; newKey: () => string },
 ): Promise<FlowOutcome> {
   // ④' 결과 불명 시도 — 그대로 다시 보낸다(TP2504-04: 같은 본문 · 같은 키가 복구 조건이라 지금 입력으로 다시 만들지 않는다)
   if (st.pending) {
@@ -303,7 +303,7 @@ export async function runApply(
     const send = now.filter((p) => isRequest(p.action) && !st.docs.has(p.itemId) && included(st, p.itemId) && !skipped.has(p.itemId));
     if (send.length) {
       const { items } = termRequestItems(send.map(reqRow), domNames);
-      const body: ApprovalCreate = { type: 'dict', basket: input.basket, title: input.title, why: input.reqWhy.trim(), items };
+      const body: ApprovalCreate = { type: 'dict', basket: input.basket, area: input.area, title: input.title, why: input.reqWhy.trim(), items };
       const sig = `req:${sigOf(body)}`;
       const key = st.keys.get(sig) ?? input.newKey();
       st.keys.set(sig, key);

@@ -302,7 +302,7 @@ describe('미리보기 → 적용', () => {
     await waitFor(() => expect(stdSentOf(f, 'apply')).toHaveLength(1));
     const rq = stdSentOf(f, 'request');
     expect(rq).toHaveLength(2);
-    expect(rq[1]!.body).toMatchObject({ type: 'dict', title: '표준 맞추기 용어 신청 1건 (인사관리)', why: '배송 용어', basket: 'std:a1:v4', items: [{ kind: 'entity-term', op: 'add', name: '배송기본', abbr: 'DLV_M' }] });
+    expect(rq[1]!.body).toMatchObject({ type: 'dict', title: '표준 맞추기 용어 신청 1건 (인사관리)', why: '배송 용어', basket: 'std:a1:v4', area: 'a1', items: [{ kind: 'entity-term', op: 'add', name: '배송기본', abbr: 'DLV_M' }] });
     expect(sentBody(f, 'preview', 4).picks[0]).toMatchObject({ itemId: 'E2', action: 'wait_term', docId: 'REQ-2026-0101' });
     await waitFor(() => expect(loc()).toBe('/mypage'));
     expect(await screen.findByText(/용어 신청 1건은 접수됨\(REQ-2026-0101\)/)).toBeTruthy();

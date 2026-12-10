@@ -748,7 +748,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
         check: () => pinGate(st, pin, pinNow(set)),
       },
       st,
-      { picks, first: preview, reqWhy, title: `표준 맞추기 용어 신청 ${nReq}건 (${area!.name})`, basket: `std:${areaId}:v${ver}`, newKey: () => crypto.randomUUID() },
+      { picks, first: preview, reqWhy, title: `표준 맞추기 용어 신청 ${nReq}건 (${area!.name})`, basket: `std:${areaId}:v${ver}`, area: areaId, newKey: () => crypto.randomUUID() },
     );
     setBusy(false);
     const docs = docIdsOf(st);
