@@ -39,7 +39,8 @@ export interface ApprUndoTarget {
   /**
    * 반려 표시와 함께 한 승인(TP3004-02 · 목업 approvals.html 903 ~ 910줄) — 같은 처리에서 반려한 항목 키.
    * 화면은 반려 표시가 있으면 처리 id(opId — 한 번의 처리마다 새 UUID) 하나를 만들어 reject-items · approve 두 요청에 같이 보낸다(R1-02).
-   * 서버는 이력 op_id로 찾는다: apprUndoWithItems(문서 이력, 결정 행) — 결정보다 앞서 같은 op_id · 같은 사람 · 같은 단계로 남은 reject_items 행 items.
+   * 서버는 이력 op_id로 찾는다: apprUndoWithItems(문서 이력, 되돌릴 결정 행의 이력 id) — 결정은 이력 행 id로만 찾고(값으로 찾지 않음 · R3-01),
+   * 그 결정보다 앞서 같은 op_id · 같은 사람 · 같은 단계로 남은 reject_items 행 items.
    * 한 처리 id는 결정 하나에만(R2-01) — 서버는 이미 결정 행이 쓴 op_id의 승인 · 반려 · 항목별 반려를 409 CONFLICT_STATE(detail.reason OP_ID_USED)로 막고
    * (DB 0026 doc_history_op_uq가 결정 행을 한 번 더 막는다), 이력에 그런 결정이 있어도 처리 id 없음으로 본다.
    * 결정 op_id가 없거나 같은 op_id 반려가 없으면 빈 배열(또는 생략) — 따로 끝낸 반려는 되돌리지 않는다. 승인이 아닌 결정 · 모델 문서에서는 무시한다.
@@ -167,8 +168,15 @@ export function apprUndo(
 
 const isDecision = (act: string | undefined) => !!act && (APPR_UNDO_ACTS as readonly string[]).includes(act);
 
-/** 이력 행(apprLiveHist · apprUndoWithItems 입력) — act = DB 값(code), opId = 이력 op_id(처리 id — 0025 전 행 · 단독 처리는 null) */
+/** 이력 행 고유 식별자 — appr.doc_history.id(bigserial · mode number) */
+export type ApprHistId = number;
+
+/**
+ * 이력 행(apprLiveHist · apprUndoWithItems 입력) — act = DB 값(code), opId = 이력 op_id(처리 id — 0025 전 행 · 단독 처리는 null).
+ * id = 이력 행 id(doc_history.id) — apprUndoWithItems는 이것으로만 결정을 찾는다(TP3004-R3-01). apprLiveHist는 행 위치로 보므로 없어도 된다.
+ */
 export interface ApprOpRow {
+  id?: ApprHistId;
   act: string;
   whoId?: string;
   step?: string;
@@ -176,21 +184,15 @@ export interface ApprOpRow {
   items?: readonly string[];
 }
 
-/** 결정 행(apprUndoWithItems의 decision) — 이력의 그 행 자체(같은 객체)나 값(사람 · 단계 · 처리 id) */
-export interface ApprOpDecision {
-  act?: string;
-  whoId?: string;
-  step?: string;
-  opId?: string | null;
-}
-
 /**
- * 결정(rows[j] — j = rows.length면 이력 뒤에 올 결정 x)에 묶인 같은 처리의 항목별 반려 행 번호(TP3004-R1-02 · R2-01).
+ * 결정 행(rows[j])에 묶인 같은 처리의 항목별 반려 행 번호(TP3004-R1-02 · R2-01 · R3-01). 결정은 이력의 그 행 자체(위치 j)다 — 값으로 다시 찾지 않는다.
+ * 묶이는 것은 승인(approve)뿐(반려 결정 · 그 밖의 행 → 없음 — apprUndo도 승인이 아닌 결정의 withItems는 무시한다).
  * 한 처리 id는 결정(승인 · 반려) 하나에만 묶인다: j보다 앞에 같은 op_id를 쓴 결정 행이 있으면(사람 · 단계와 상관없이) 그 결정은 처리 id 없음 → 없음.
  * 묶이는 행 = j보다 앞 · reject_items · 같은 op_id · 같은 사람 · 같은 단계(결정 뒤에 같은 op_id로 남은 반려 표시는 어느 결정에도 묶이지 않는다).
  */
-function boundRejects(rows: readonly ApprOpRow[], j: number, x: ApprOpDecision): number[] {
-  if (!x.opId) return [];
+function boundRejects(rows: readonly ApprOpRow[], j: number): number[] {
+  const x = rows[j];
+  if (!x || x.act !== 'approve' || !x.opId) return [];
   const out: number[] = [];
   for (let k = 0; k < j; k++) {
     const y = rows[k]!;
@@ -201,33 +203,31 @@ function boundRejects(rows: readonly ApprOpRow[], j: number, x: ApprOpDecision):
   return out;
 }
 
-/** 이력에서 결정의 자리 — 같은 객체 → 값이 같은 마지막 결정 행(되돌릴 결정 = 마지막 결정) → 없으면 이력 뒤(rows.length) */
-function decisionAt(rows: readonly ApprOpRow[], d: ApprOpDecision): number {
-  const i = rows.indexOf(d as ApprOpRow);
-  if (i >= 0) return i;
-  for (let k = rows.length - 1; k >= 0; k--) {
-    const y = rows[k]!;
-    if (isDecision(y.act) && (d.act === undefined || y.act === d.act) && y.opId === d.opId && y.whoId === d.whoId && y.step === d.step) return k;
-  }
-  return rows.length;
-}
-
 /**
- * 되돌릴 승인과 같은 처리에서 반려한 항목 키(TP3004-R1-02 · R2-01 · 목업 approvals.html 830 ~ 836 · 903 ~ 910) → ApprUndoTarget.withItems.
- * rows = 그 문서의 이력(시간 순), decision = 되돌릴 결정 행(이력의 그 행 객체를 넘기는 것이 가장 정확하다 — 값으로 넘기면 같은 값의 마지막 결정 행으로 본다).
- * 결과 = 결정보다 앞서 같은 op_id · 같은 사람 · 같은 단계로 남은 reject_items 행 items(중복 없이, 이력 순서).
- * 빈 배열: 결정 op_id 없음(반려 표시 없는 승인 · 0025 전 행) · 그 op_id를 앞선 결정 행이 이미 썼음(한 처리 id는 결정 하나 — 두 번째 결정은 처리 id 없음).
+ * 되돌릴 승인과 같은 처리에서 반려한 항목 키(TP3004-R1-02 · R2-01 · R3-01 · 목업 approvals.html 830 ~ 836 · 903 ~ 910) → ApprUndoTarget.withItems.
+ * rows = 그 문서의 이력(시간 순 · 행마다 id), decisionId = 되돌릴 결정 이력 행의 id(doc_history.id — 서버가 마지막 결정 행을 읽을 때 같이 읽는다).
+ * 결정은 id로만 찾는다 — (사람 · 단계 · 처리 id) 값으로 찾지 않는다(아직 이력에 없는 같은 값의 새 승인을 기존 승인으로 보지 않게).
+ * 결과 = 그 결정보다 앞서 같은 op_id · 같은 사람 · 같은 단계로 남은 reject_items 행 items(중복 없이, 이력 순서).
+ * 빈 배열: 이력에 그 id가 없음(아직 남지 않은 결정) · 같은 id가 둘 이상(잘못된 입력) · 그 행이 승인이 아님 · 결정 op_id 없음(반려 표시 없는 승인 · 0025 전 행)
+ * · 그 op_id를 앞선 결정 행이 이미 썼음(한 처리 id는 결정 하나 — 두 번째 결정은 처리 id 없음).
  * ‘바로 앞 · 같은 사람’ 추정은 하지 않는다(따로 끝낸 반려 · 이미 쓴 처리의 반려는 되돌리지 않는다).
  */
-export function apprUndoWithItems(rows: readonly ApprOpRow[], decision: ApprOpDecision): string[] {
-  const ks = boundRejects(rows, decisionAt(rows, decision), decision);
-  return [...new Set(ks.flatMap((k) => [...(rows[k]!.items ?? [])]))];
+export function apprUndoWithItems(rows: readonly ApprOpRow[], decisionId: ApprHistId): string[] {
+  let j = -1;
+  for (let k = 0; k < rows.length; k++) {
+    if (rows[k]!.id !== decisionId) continue;
+    if (j >= 0) return [];
+    j = k;
+  }
+  if (j < 0) return [];
+  return [...new Set(boundRejects(rows, j).flatMap((k) => [...(rows[k]!.items ?? [])]))];
 }
 
 /**
  * 되돌린 결정을 뺀 이력 — undo 행마다 그 사람의 바로 앞(아직 빼지 않은) 승인 · 반려 행을 함께 뺀다. undo 행 자신도 뺀다.
- * 되돌린 승인에 묶인 같은 처리의 reject_items 행도 뺀다(apprUndoWithItems와 같은 규칙 — 승인보다 앞 · 같은 op_id · 같은 사람 · 같은 단계,
- * 그 op_id를 앞선 결정이 이미 썼으면 묶인 행 없음 — TP3004-R1-02 · R2-01). 처리 id가 다르거나 없는 항목별 반려(따로 끝낸 반려)는 남는다.
+ * 되돌린 승인에 묶인 같은 처리의 reject_items 행도 뺀다(apprUndoWithItems와 같은 규칙 — 되돌린 승인은 이력의 그 행 자체(위치)로 보고 값으로 다시 찾지 않는다.
+ * 승인보다 앞 · 같은 op_id · 같은 사람 · 같은 단계, 그 op_id를 앞선 결정이 이미 썼으면 묶인 행 없음 — TP3004-R1-02 · R2-01 · R3-01).
+ * 처리 id가 다르거나 없는 항목별 반려(따로 끝낸 반려)는 남는다.
  * 열람 판정(onLine — 처리한 사람) · 단계 승인자(daIds · bizIds) · 결재함 ‘처리함’에 넣기 전에 이것으로 거른다(T-P3-005).
  * 입력 act = DB 값(code). 화면 처리 이력 표시는 거르지 않은 전체 이력을 보인다.
  */
@@ -240,7 +240,7 @@ export function apprLiveHist<T extends ApprOpRow>(rows: readonly T[]): T[] {
       const x = rows[j]!;
       if (drop.has(j) || x.whoId !== r.whoId || !isDecision(x.act)) continue;
       drop.add(j);
-      if (x.act === 'approve') for (const k of boundRejects(rows, j, x)) drop.add(k);
+      for (const k of boundRejects(rows, j)) drop.add(k);
       break;
     }
   });

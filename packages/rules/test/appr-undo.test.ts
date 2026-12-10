@@ -153,28 +153,38 @@ describe('실행 취소 — 반려 표시와 함께 한 승인(TP3004-02 · 목�
   });
 
   // TP3004-R1-02 — 같은 처리는 처리 id(이력 op_id)로만 묶는다. ‘같은 사람 · 같은 단계 · 바로 앞’ 추정은 따로 끝낸 반려까지 되돌린다.
+  // TP3004-R3-01 — 되돌릴 결정은 이력 행 id(doc_history.id)로만 찾는다. (사람 · 단계 · 처리 id) 값으로 찾으면 아직 이력에 없는 새 승인을 기존 승인으로 잘못 본다.
   const P1 = '11111111-1111-4111-8111-111111111111';
   const P2 = '22222222-2222-4222-8222-222222222222';
+  /** 이력 행에 id(1부터 — doc_history.id bigserial)를 붙인다 */
+  const withIds = <T extends object>(rows: T[]) => rows.map((r, i) => ({ id: i + 1, ...r }));
   it('[BH-approvals-131] apprUndoWithItems — 결정과 같은 처리 id의 항목별 반려 키만(같은 사람 · 같은 단계)', () => {
     const rej = (opId: string | null, items: string[], whoId = 'tda', step = 'da') => ({ act: 'reject_items', whoId, step, opId, items });
-    const appr = (opId: string | null) => ({ whoId: 'tda', step: 'da' as const, opId });
+    const apr = (opId: string | null) => ({ act: 'approve', whoId: 'tda', step: 'da', opId });
+    /** 앞선 이력 뒤에 승인 한 줄을 남기고 그 승인(마지막 행 id)의 함께 반려한 항목 */
+    const undoOf = (pre: object[], opId: string | null) => {
+      const rows = withIds([...pre, apr(opId)]);
+      return apprUndoWithItems(rows, rows.length);
+    };
     // 같은 처리 → 그 항목
-    expect(apprUndoWithItems([rej(P1, ['i1', 'i2'])], appr(P1))).toEqual(['i1', 'i2']);
+    expect(undoOf([rej(P1, ['i1', 'i2'])], P1)).toEqual(['i1', 'i2']);
     // 따로 끝낸 반려(처리 id 다름 · 없음) → 없음
-    expect(apprUndoWithItems([rej(P1, ['i1'])], appr(P2))).toEqual([]);
-    expect(apprUndoWithItems([rej(null, ['i1'])], appr(P2))).toEqual([]);
+    expect(undoOf([rej(P1, ['i1'])], P2)).toEqual([]);
+    expect(undoOf([rej(null, ['i1'])], P2)).toEqual([]);
     // 결정에 처리 id가 없으면(반려 표시 없는 승인 · 0025 전 행) 바로 앞 반려가 있어도 없음
-    expect(apprUndoWithItems([rej(null, ['i1'])], appr(null))).toEqual([]);
+    expect(undoOf([rej(null, ['i1'])], null)).toEqual([]);
     // 같은 처리 id라도 다른 사람 · 다른 단계의 행은 넣지 않는다
-    expect(apprUndoWithItems([rej(P1, ['i1'], 'tmulti'), rej(P1, ['i2'], 'tda', 'final')], appr(P1))).toEqual([]);
+    expect(undoOf([rej(P1, ['i1'], 'tmulti'), rej(P1, ['i2'], 'tda', 'final')], P1)).toEqual([]);
   });
 
   it('[BH-approvals-131] 독립 반려 뒤 승인 취소 → 반려 유지, 같은 처리 → 복원(apprUndoWithItems → apprUndo)', () => {
     const doc = dictDoc({ items: [{ key: 'i1', status: 'rejected' }, { key: 'i2', status: 'pending' }] });
-    const indep = [{ act: 'reject_items', whoId: 'tda', step: 'da', opId: P1, items: ['i1'] }];
-    const r1 = apprUndo(ctx, doc, last({ withItems: apprUndoWithItems(indep, { whoId: 'tda', step: 'da', opId: P2 }) }), { rev: 4 }, U('tda'), ok);
+    const rej = { act: 'reject_items', whoId: 'tda', step: 'da', opId: P1, items: ['i1'] };
+    const indep = withIds([rej, { act: 'approve', whoId: 'tda', step: 'da', opId: P2 }]);
+    const r1 = apprUndo(ctx, doc, last({ withItems: apprUndoWithItems(indep, 2) }), { rev: 4 }, U('tda'), ok);
     expect(r1.ok && [r1.effects, 'restoredItems' in r1]).toEqual([['notify'], false]);
-    const r2 = apprUndo(ctx, doc, last({ withItems: apprUndoWithItems(indep, { whoId: 'tda', step: 'da', opId: P1 }) }), { rev: 4 }, U('tda'), ok);
+    const same = withIds([rej, { act: 'approve', whoId: 'tda', step: 'da', opId: P1 }]);
+    const r2 = apprUndo(ctx, doc, last({ withItems: apprUndoWithItems(same, 2) }), { rev: 4 }, U('tda'), ok);
     expect(r2.ok && r2.restoredItems).toEqual(['i1']);
   });
 
@@ -194,47 +204,46 @@ describe('실행 취소 — 반려 표시와 함께 한 승인(TP3004-02 · 목�
     expect(apprLiveHist(legacy)).toEqual([sub, legacy[1]]);
   });
 
+  const sub = { act: 'submit', whoId: 'tmod', step: 'da', opId: null };
+  const rej = (opId: string | null, items: string[], step = 'da') => ({ act: 'reject_items', whoId: 'tmulti', step, opId, items });
+  const apr = (opId: string | null, step = 'da') => ({ act: 'approve', whoId: 'tmulti', step, opId });
+  const und = (items: string[] = [], step = 'da') => ({ act: 'undo', whoId: 'tmulti', step, opId: null, items });
+
   // TP3004-R2-01 — 한 처리 id는 결정(승인 · 반려) 하나에만 묶인다. 이미 결정 행이 쓴 처리 id로 들어온 두 번째 결정은 처리 id 없음으로 본다
   // (서버는 409 CONFLICT_STATE · detail.reason OP_ID_USED — DB 0026 doc_history_op_uq). 복원 대상 = 그 결정보다 앞서 같은 처리에서 반려 표시한 항목만.
   describe('처리 id 한 번(TP3004-R2-01)', () => {
-    const sub = { act: 'submit', whoId: 'tmod', step: 'da', opId: null };
-    const rej = (opId: string | null, items: string[], step = 'da') => ({ act: 'reject_items', whoId: 'tmulti', step, opId, items });
-    const apr = (opId: string | null, step = 'da') => ({ act: 'approve', whoId: 'tmulti', step, opId });
-    const und = (items: string[] = [], step = 'da') => ({ act: 'undo', whoId: 'tmulti', step, opId: null, items });
-
     it('[BH-approvals-131] 같은 처리 id로 반려 표시 → 승인 → (실행 취소) → 다시 반려 표시 → 승인: 두 번째 승인은 처리 id 없음 — 첫 처리 항목은 복원 대상이 아니다', () => {
       // 첫 처리(i1)를 되돌린 뒤 i1을 따로 다시 반려(처리 id 없음)하고, 같은 처리 id로 i2를 반려 표시 + 승인
-      const rows = [sub, rej(P1, ['i1']), apr(P1), und(['i1']), rej(null, ['i1']), rej(P1, ['i2']), apr(P1)];
-      expect(apprUndoWithItems(rows, rows[6]!)).toEqual([]);
-      // 값으로 넘겨도(서버가 따로 읽은 결정 행) 이력의 마지막 같은 결정으로 본다
-      expect(apprUndoWithItems(rows, { whoId: 'tmulti', step: 'da', opId: P1 })).toEqual([]);
+      const rows = withIds([sub, rej(P1, ['i1']), apr(P1), und(['i1']), rej(null, ['i1']), rej(P1, ['i2']), apr(P1)]);
+      expect(apprUndoWithItems(rows, 7)).toEqual([]);
       // 첫 결정 행은 그대로 자기 처리의 항목만
-      expect(apprUndoWithItems(rows, rows[2]!)).toEqual(['i1']);
-      // 이력에 없는 결정(이력 뒤에 올 결정)이 앞선 결정이 쓴 처리 id면 처리 id 없음 —
-      // 다른 사람 · 다른 단계의 결정이 먼저 쓴 처리 id여도 이미 쓴 것
-      expect(apprUndoWithItems([{ ...apr(P1), whoId: 'tda' }, rej(P1, ['i2'])], { whoId: 'tmulti', step: 'da', opId: P1 })).toEqual([]);
-      expect(apprUndoWithItems([{ act: 'reject', whoId: 'tmulti', step: 'da', opId: P1 }, rej(P1, ['i2'])], { whoId: 'tmulti', step: 'da', opId: P1 })).toEqual([]);
+      expect(apprUndoWithItems(rows, 3)).toEqual(['i1']);
+      // 다른 사람 · 다른 결정(반려)이 먼저 쓴 처리 id여도 이미 쓴 것 — 그 뒤 결정은 처리 id 없음
+      const other = withIds([{ ...apr(P1), whoId: 'tda' }, rej(P1, ['i2']), apr(P1)]);
+      expect(apprUndoWithItems(other, 3)).toEqual([]);
+      const rejected = withIds([{ act: 'reject', whoId: 'tmulti', step: 'da', opId: P1 }, rej(P1, ['i2']), apr(P1)]);
+      expect(apprUndoWithItems(rejected, 3)).toEqual([]);
     });
 
     it('[BH-approvals-131] 결정 뒤에 같은 처리 id로 남은 반려 표시는 그 결정에 묶이지 않는다', () => {
-      const rows = [sub, rej(P1, ['i1']), apr(P1), rej(P1, ['i2'])];
-      expect(apprUndoWithItems(rows, rows[2]!)).toEqual(['i1']);
+      const rows = withIds([sub, rej(P1, ['i1']), apr(P1), rej(P1, ['i2'])]);
+      expect(apprUndoWithItems(rows, 3)).toEqual(['i1']);
     });
 
     it('[BH-approvals-131] 두 처리(처리 id 다름) → 두 번째 실행 취소는 두 번째 처리의 항목만 되돌리고 첫 처리 항목(지금 반려)은 그대로', () => {
       // i1 반려 표시 + 승인(P1) → 실행 취소(i1 복원) → i1을 따로 다시 반려 → i2 반려 표시 + 승인(P2)
-      const rows = [sub, rej(P1, ['i1']), apr(P1), und(['i1']), rej(null, ['i1']), rej(P2, ['i2']), apr(P2)];
+      const rows = withIds([sub, rej(P1, ['i1']), apr(P1), und(['i1']), rej(null, ['i1']), rej(P2, ['i2']), apr(P2)]);
       const doc = dictDoc({ items: [{ key: 'i1', status: 'rejected' }, { key: 'i2', status: 'rejected' }, { key: 'i3', status: 'pending' }] });
-      const withItems = apprUndoWithItems(rows, rows[6]!);
+      const withItems = apprUndoWithItems(rows, 7);
       expect(withItems).toEqual(['i2']);
       const r = apprUndo(ctx, doc, last({ whoId: 'tmulti', withItems }), { rev: 4 }, U('tmulti'), ok);
       expect(r.ok && [r.restoredItems, r.hist.items]).toEqual([['i2'], ['i2']]);
     });
 
     it('[BH-approvals-131] 처리 id를 다시 쓴 승인을 되돌려도 첫 처리 항목은 복원하지 않는다(apprUndo — 지금 반려인 i1 유지)', () => {
-      const rows = [sub, rej(P1, ['i1']), apr(P1), und(['i1']), rej(null, ['i1']), rej(P1, ['i2']), apr(P1)];
+      const rows = withIds([sub, rej(P1, ['i1']), apr(P1), und(['i1']), rej(null, ['i1']), rej(P1, ['i2']), apr(P1)]);
       const doc = dictDoc({ items: [{ key: 'i1', status: 'rejected' }, { key: 'i2', status: 'rejected' }] });
-      const r = apprUndo(ctx, doc, last({ withItems: apprUndoWithItems(rows, rows[6]!) }), { rev: 4 }, U('tda'), ok);
+      const r = apprUndo(ctx, doc, last({ withItems: apprUndoWithItems(rows, 7) }), { rev: 4 }, U('tda'), ok);
       expect(r.ok && [r.effects, 'restoredItems' in r]).toEqual([['notify'], false]);
     });
 
@@ -242,6 +251,49 @@ describe('실행 취소 — 반려 표시와 함께 한 승인(TP3004-02 · 목�
       const rows = [sub, rej(P1, ['i1']), apr(P1), und(['i1']), rej(P1, ['i2']), apr(P1), und()];
       // 첫 실행 취소 → 첫 승인 + i1 반려 표시가 빠지고, 두 번째 실행 취소 → 두 번째 승인만 빠진다(i2 반려는 복원되지 않았으니 남는다)
       expect(apprLiveHist(rows)).toEqual([sub, rows[4]]);
+    });
+  });
+
+  // TP3004-R3-01 — 결정은 이력 행 id로만 찾는다. 이력에 없는 id · 결정 행이 아닌 id · 두 번 이상 나오는 id → 없음.
+  describe('결정은 이력 행 id로 찾는다(TP3004-R3-01)', () => {
+    it('[BH-approvals-131] 같은 사람 · 단계 · 처리 id의 새 승인(아직 이력에 없음) → 없음 — 기존 승인에 묶인 반려 항목을 돌려주지 않는다', () => {
+      const rows = withIds([sub, rej(P1, ['i1']), apr(P1)]);
+      // 새 승인 행이 들어갈 id(4) · 아무 행도 아닌 id
+      expect(apprUndoWithItems(rows, 4)).toEqual([]);
+      expect(apprUndoWithItems(rows, 999)).toEqual([]);
+      // 기존 승인은 자기 처리의 항목
+      expect(apprUndoWithItems(rows, 3)).toEqual(['i1']);
+    });
+
+    it('[BH-approvals-131] 같은 처리 id의 두 번째 승인이 이력에 있음 → 없음(첫 승인은 자기 처리 항목만)', () => {
+      const rows = withIds([sub, rej(P1, ['i1']), apr(P1), rej(P1, ['i2']), apr(P1)]);
+      expect(apprUndoWithItems(rows, 5)).toEqual([]);
+      expect(apprUndoWithItems(rows, 3)).toEqual(['i1']);
+    });
+
+    it('[BH-approvals-131] 정상 처리 → 그 처리의 반려 항목만(다른 처리 · 따로 끝낸 반려 · 다른 사람 반려 제외)', () => {
+      const rows = withIds([
+        sub, rej(P1, ['i1']), apr(P1), und(['i1']), rej(null, ['i3']), { ...rej(P2, ['i5']), whoId: 'tda' }, rej(P2, ['i2', 'i4']), rej(P2, ['i2']), apr(P2),
+      ]);
+      expect(apprUndoWithItems(rows, 9)).toEqual(['i2', 'i4']);
+    });
+
+    it('[BH-approvals-131] id가 결정 행이 아니거나(반려 표시 · 제출 · 실행 취소) 반려 결정이면 없음 · 같은 id가 둘 이상이면 없음', () => {
+      const rows = withIds([sub, rej(P1, ['i1']), apr(P1), und(['i1'])]);
+      expect([1, 2, 4].map((id) => apprUndoWithItems(rows, id))).toEqual([[], [], []]);
+      const rejected = withIds([sub, rej(P1, ['i1']), { act: 'reject', whoId: 'tmulti', step: 'da', opId: P1 }]);
+      expect(apprUndoWithItems(rejected, 3)).toEqual([]);
+      const dup = [...rows.slice(0, 3), { ...apr(P1), id: 3 }];
+      expect(apprUndoWithItems(dup, 3)).toEqual([]);
+    });
+
+    it('[BH-approvals-132] apprLiveHist — 같은 규칙: 되돌린 승인은 그 행 자체(위치)로 보고, 처리 id를 앞선 결정이 썼으면 묶인 반려 행이 없다', () => {
+      // 같은 처리 id의 두 번째 승인을 되돌림 → 그 승인만 빠지고 i2 반려 표시 · 첫 처리는 남는다
+      const rows = withIds([sub, rej(P1, ['i1']), apr(P1), rej(P1, ['i2']), apr(P1), und()]);
+      expect(apprLiveHist(rows).map((r) => r.id)).toEqual([1, 2, 3, 4]);
+      // 정상 처리를 되돌림 → 그 승인과 같은 처리 반려 표시만 빠진다(따로 끝낸 반려 i3는 남는다)
+      const norm = withIds([sub, rej(null, ['i3']), rej(P2, ['i2']), apr(P2), und(['i2'])]);
+      expect(apprLiveHist(norm).map((r) => r.id)).toEqual([1, 2]);
     });
   });
 });
