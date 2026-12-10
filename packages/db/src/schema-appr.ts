@@ -20,6 +20,8 @@ export const APPR_STEPS_DB = ['da', 'biz', 'final', 'done', 'rejected', 'withdra
 export const APPR_REVIEW_STEPS_DB = ['da', 'biz', 'final'] as const;
 /** 이력 act — domain APPR_HIST_ACTS(사용자 요청 행위 + 서버 이력 attach_final · biz_unassigned(T-P2-605a) · final_unassigned + 의견 comment(T-P2-G6F15 · 0018)) + 신청 submit */
 export const APPR_ACTS_DB = ['approve', 'reject', 'reject_items', 'withdraw', 'recheck_fail', 'attach_final', 'biz_unassigned', 'final_unassigned', 'comment', 'undo', 'submit'] as const;
+/** 결정 행 act — 처리 id(op_id)를 문서마다 한 번만 쓰는 행(0026 doc_history_op_uq · domain APPR_UNDO_ACTS와 같은 값 — TP3004-R2-01) */
+export const APPR_DECISION_ACTS_DB = ['approve', 'reject'] as const;
 export const APPR_ITEM_STATUS_DB = ['pending', 'rejected', 'applied'] as const;
 export const DICT_KINDS_DB = ['word', 'domain', 'term', 'entity-term', 'code'] as const;
 export const DICT_ITEM_OPS_DB = ['add', 'change', 'retire', 'delete'] as const;
@@ -185,12 +187,14 @@ export const docHistory = appr.table(
     /**
      * 처리 id(0025 · TP3004-R1-02) — 한 번의 처리(반려 표시 + 승인)로 남긴 행들이 같은 uuid(요청 본문 opId). 단독 처리 · 0025 전 행은 NULL.
      * 실행 취소는 되돌릴 승인과 같은 op_id의 reject_items만 복원한다(@neodb/rules apprUndoWithItems · apprLiveHist).
+     * 한 처리 id는 결정 하나에만(0026 · TP3004-R2-01) — 결정 행(approve · reject)의 (doc_id, op_id)는 유일(doc_history_op_uq · 위반 23505 → 서버 409 CONFLICT_STATE · OP_ID_USED).
      */
     opId: uuid('op_id'),
   },
   (t) => [
     index('doc_history_doc_idx').on(t.docId, t.at),
     index('doc_history_who_idx').on(t.who),
+    uniqueIndex('doc_history_op_uq').on(t.docId, t.opId).where(sql`${t.opId} is not null and ${t.act} in ${list(APPR_DECISION_ACTS_DB)}`),
     check('doc_history_step_ck', sql`${t.step} in ${list(APPR_STEPS_DB)}`),
     check('doc_history_act_ck', sql`${t.act} in ${list(APPR_ACTS_DB)}`),
   ],

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { APPR_HIST_ACTS, APPR_UNDO_MSG, CLIENT_AUDIT_EVENTS, CLIENT_AUDIT_EVENT_MAX } from '@neodb/domain';
+import { APPR_HIST_ACTS, APPR_OP_ID_USED, APPR_OP_ID_USED_MSG, APPR_UNDO_MSG, CLIENT_AUDIT_EVENTS, CLIENT_AUDIT_EVENT_MAX } from '@neodb/domain';
 import { DICT_AFTER_FIELDS } from '@neodb/rules';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormatsMod from 'ajv-formats';
@@ -74,6 +74,19 @@ describe('결재 [실행 취소] operation(BH-approvals-131 · 132 · F-690 · F
     expect(o.description).toMatch(/apprUndoWithItems/);
     expect(o.description).toMatch(/op_id/);
     expect(o.description).not.toMatch(/바로 앞의 사용자 이력/);
+  });
+  it('[BH-approvals-131] 처리 id는 한 결정에 한 번 — 이미 쓴 처리 id면 409 CONFLICT_STATE(detail.reason OP_ID_USED · TP3004-R2-01)', () => {
+    for (const b of ['ApprovalActBody', 'ApprovalRejectItemsBody']) {
+      const d = String(A.components.schemas[b]!.properties!.opId!.description);
+      expect(d).toMatch(/한 결정에 한 번/);
+      expect(d).toMatch(/409 CONFLICT_STATE/);
+      expect(d).toMatch(new RegExp(APPR_OP_ID_USED));
+    }
+    for (const id of ['approvalsApprove', 'approvalsRejectItems']) {
+      const ex = Object.values(((opOf(A, id).responses['409']!.content as Json)['application/json'] as { examples: Record<string, { value: Json }> }).examples);
+      expect(ex.map((x) => x.value)).toContainEqual({ code: 'CONFLICT_STATE', message: APPR_OP_ID_USED_MSG, detail: { reason: APPR_OP_ID_USED } });
+    }
+    expect(o.description).toMatch(/doc_history_op_uq/);
   });
   it('[BH-approvals-131] 반려 표시와 함께 한 승인 — 같은 처리에서 반려한 항목 · 풀린 예약도 되돌린다(TP3004-02)', () => {
     expect(o.description).toMatch(/items\.restore/);

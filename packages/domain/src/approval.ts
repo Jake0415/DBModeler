@@ -154,6 +154,14 @@ export const APPR_UNDO_MSG: Readonly<Record<ApprUndoDenyReason, string>> = {
   UNDO_APPLIED: '최종 승인으로 이미 반영된 결정은 되돌릴 수 없습니다',
 };
 
+/**
+ * 처리 id(opId) 재사용 거부(TP3004-R2-01) — 한 처리 id는 결정(승인 · 반려) 하나에만 묶인다.
+ * 같은 문서에서 이미 결정 이력 행이 쓴 opId로 승인 · 항목별 반려를 요청하면 409 CONFLICT_STATE · detail.reason = APPR_OP_ID_USED · 문구 APPR_OP_ID_USED_MSG
+ * (DB 0026 doc_history_op_uq가 결정 행을 한 번 더 막는다 — 23505). 화면은 처리마다 새 UUID를 만든다.
+ */
+export const APPR_OP_ID_USED = 'OP_ID_USED' as const;
+export const APPR_OP_ID_USED_MSG = '처리하지 않았습니다. 이 처리 id로는 이미 결재를 처리했습니다. 문서를 새로 읽은 뒤 다시 하세요';
+
 /* ---------- 반영 영향(F-366 — MD-11) ---------- */
 
 /**
