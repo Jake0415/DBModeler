@@ -33,8 +33,30 @@ export const EXPORT_DBMS_DB = ['Oracle', 'Tibero', 'PostgreSQL', 'MySQL'] as con
 export const EXPORT_UPDATABLE_COLS = ['status', 'file_key', 'file_sha256', 'bytes', 'line_count', 'render_meta', 'render_nonce'] as const;
 /** 렌더 일회 토큰 nonce 모양(@neodb/domain ERD_RENDER_NONCE_RE — base64url 22 ~ 64자) */
 export const ERD_RENDER_NONCE_PATTERN_DB = '^[A-Za-z0-9_-]{22,64}$';
+/**
+ * 렌더 메타 칸 → jsonb 형식(F-1014 · T-P3-004 — @neodb/domain ErdRenderMeta · ERD_RENDER_META_KEYS와 같다, 시험이 비교).
+ * 완료 ERD 행은 이 칸이 모두 있어야 하고 쪽 수는 1 이상, 그 밖 행(진행 중 · 실패 · 다른 종류)은 render_meta가 비어 있어야 한다.
+ */
+export const ERD_RENDER_META_TYPES_DB = {
+  pages: ['number'],
+  paper: ['string'],
+  orient: ['string'],
+  widthMm: ['number'],
+  heightMm: ['number'],
+  widthPx: ['number', 'null'],
+  heightPx: ['number', 'null'],
+  rendererVer: ['number'],
+} as const;
 
 const inList = (xs: readonly string[]) => sql.raw(`(${xs.map((x) => `'${x}'`).join(', ')})`);
+/** 완료 ERD 렌더 메타 판정 SQL 조각(m = render_meta 열) — CHECK의 NULL 통과를 막으려고 호출 쪽이 coalesce(…, false)로 감싼다 */
+const erdMetaOk = (m: unknown) => {
+  const keys = Object.keys(ERD_RENDER_META_TYPES_DB);
+  const types = Object.entries(ERD_RENDER_META_TYPES_DB).map(([k, ts]) => `jsonb_typeof($M->'${k}') in (${ts.map((t) => `'${t}'`).join(', ')})`);
+  const body = [`jsonb_typeof($M) = 'object'`, `$M ?& array[${keys.map((k) => `'${k}'`).join(', ')}]`, ...types, `case when jsonb_typeof($M->'pages') = 'number' then ($M->>'pages')::numeric >= 1 else false end`].join(' and ');
+  const parts = body.split('$M');
+  return sql.join(parts.map((p, i) => (i === 0 ? sql.raw(p) : sql`${m}${sql.raw(p)}`)), sql.raw(''));
+};
 
 export const outputExports = outputs.table(
   'exports',
@@ -113,7 +135,11 @@ export const outputExports = outputs.table(
     check('exports_pii_kind_reason_ck', sql`${t.kind} <> 'pii_cols' or length(btrim(coalesce(${t.reason}, ''))) > 0`),
     // 사유 길이(EXPORT_REASON_MAX_DB)는 표 CHECK가 아니라 INSERT 트리거 outputs.exports_reason_len(0024 — TP3501-03): 0009가 허용한 긴 옛 사유가 있어도 적용 · 상태 전이가 막히지 않게
     check('exports_render_nonce_ck', sql`${t.renderNonce} is null or (${t.kind} = 'erd' and ${t.renderNonce} ~ ${sql.raw(`'${ERD_RENDER_NONCE_PATTERN_DB}'`)})`),
-    check('exports_erd_meta_ck', sql`${t.kind} <> 'erd' or ${t.status} <> 'done' or ${t.renderMeta} is not null`),
+    // F-1014(0025 — NOT VALID: 0024 기간의 기존 행은 검사하지 않는다): 완료 ERD = 필수 칸이 모두 맞는 JSON 객체, 그 밖 행 = 렌더 메타 없음
+    check(
+      'exports_erd_meta_ck',
+      sql`coalesce(case when ${t.kind} = 'erd' and ${t.status} = 'done' then ${erdMetaOk(t.renderMeta)} else ${t.renderMeta} is null end, false)`,
+    ),
   ],
 );
 

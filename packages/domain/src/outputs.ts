@@ -393,6 +393,11 @@ export interface ErdRenderMeta {
   heightPx: number | null;
   rendererVer: number;
 }
+/**
+ * ErdRenderMeta 필수 칸(F-1014 · T-P3-004) — DB exports_erd_meta_ck(0025)가 완료 ERD 행에 모두 있는지 본다.
+ * 렌더 메타는 완료(done)로 바꾸는 같은 UPDATE에서만 채운다 — 진행 중 · 실패 행 · ERD가 아닌 종류에는 둘 수 없다.
+ */
+export const ERD_RENDER_META_KEYS = ['pages', 'paper', 'orient', 'widthMm', 'heightMm', 'widthPx', 'heightPx', 'rendererVer'] as const satisfies readonly (keyof ErdRenderMeta)[];
 
 /** 산출물 만들기 상태(worker 작업) */
 export const EXPORT_STATUSES = ['queued', 'running', 'done', 'failed'] as const;

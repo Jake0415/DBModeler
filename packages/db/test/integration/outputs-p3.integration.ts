@@ -105,8 +105,11 @@ describe('산출물 기록 T-P3-501 칸(0024)', () => {
     expect(await pgErr(owner.pool.query("update outputs.exports set format = 'png' where id = $1", [id]))).toBe('23001');
     expect(await pgErr(owner.pool.query("update outputs.exports set entity_ids = '{e2}' where id = $1", [id]))).toBe('23001');
     const meta = { pages: 1, paper: 'A3', orient: 'landscape', widthMm: 420, heightMm: 297, widthPx: null, heightPx: null, rendererVer: 1 };
-    expect(await pgErr(app.pool.query("update outputs.exports set status = 'running', render_meta = $2 where id = $1", [id, JSON.stringify(meta)]))).toBe('ok');
-    expect(await pgErr(app.pool.query(done, [id, hashOf('e')]))).toBe('ok');
+    // F-1014(T-P3-004 · 0025): 렌더 메타는 완료로 바꾸는 같은 UPDATE에서만 — 진행 중 행에는 둘 수 없다
+    expect(await pgErr(app.pool.query("update outputs.exports set status = 'running', render_meta = $2 where id = $1", [id, JSON.stringify(meta)]))).toBe('23514 exports_erd_meta_ck');
+    expect(await pgErr(app.pool.query("update outputs.exports set status = 'running' where id = $1", [id]))).toBe('ok');
+    const doneMeta = "update outputs.exports set status = 'done', file_key = 'out/e.pdf', file_sha256 = $2, bytes = 10, render_meta = $3 where id = $1";
+    expect(await pgErr(app.pool.query(doneMeta, [id, hashOf('e'), JSON.stringify(meta)]))).toBe('ok');
     expect(await pgErr(app.pool.query('update outputs.exports set render_meta = null where id = $1', [id]))).toBe('23001');
     const p = await su.pool.query<{ ok: boolean }>("select has_column_privilege('neodb_app', 'outputs.exports', 'render_meta', 'UPDATE') as ok");
     expect(p.rows[0]!.ok).toBe(true);

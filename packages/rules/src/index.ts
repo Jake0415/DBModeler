@@ -7,6 +7,7 @@ export * from './type-map.js';
 export * from './naming.js';
 export * from './deny.js';
 export * from './approval-flow.js';
+export * from './appr-undo.js';
 export * from './dict-reserve.js';
 export * from './appr-visibility.js';
 export * from './dict-check.js';

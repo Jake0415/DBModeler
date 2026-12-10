@@ -19,7 +19,7 @@ export const APPR_DOC_TYPES_DB = ['dict', 'model'] as const;
 export const APPR_STEPS_DB = ['da', 'biz', 'final', 'done', 'rejected', 'withdrawn'] as const;
 export const APPR_REVIEW_STEPS_DB = ['da', 'biz', 'final'] as const;
 /** 이력 act — domain APPR_HIST_ACTS(사용자 요청 행위 + 서버 이력 attach_final · biz_unassigned(T-P2-605a) · final_unassigned + 의견 comment(T-P2-G6F15 · 0018)) + 신청 submit */
-export const APPR_ACTS_DB = ['approve', 'reject', 'reject_items', 'withdraw', 'recheck_fail', 'attach_final', 'biz_unassigned', 'final_unassigned', 'comment', 'submit'] as const;
+export const APPR_ACTS_DB = ['approve', 'reject', 'reject_items', 'withdraw', 'recheck_fail', 'attach_final', 'biz_unassigned', 'final_unassigned', 'comment', 'undo', 'submit'] as const;
 export const APPR_ITEM_STATUS_DB = ['pending', 'rejected', 'applied'] as const;
 export const DICT_KINDS_DB = ['word', 'domain', 'term', 'entity-term', 'code'] as const;
 export const DICT_ITEM_OPS_DB = ['add', 'change', 'retire', 'delete'] as const;
@@ -156,6 +156,8 @@ export const docItems = appr.table(
   },
   (t) => [
     primaryKey({ name: 'doc_items_pkey', columns: [t.docId, t.key] }),
+    // F-366(T-P3-004 · 0025): 항목별 변경 내역 · 그 항목의 진행 중 신청 찾기 — (종류, 사전 항목 ID). 신규(add) 행은 item_id가 없어 뺀다
+    index('doc_items_item_idx').on(t.kind, t.itemId).where(sql`${t.itemId} is not null`),
     check('doc_items_kind_ck', sql`${t.kind} in ${list(DICT_KINDS_DB)}`),
     check('doc_items_op_ck', sql`${t.op} in ${list(DICT_ITEM_OPS_DB)}`),
     check('doc_items_status_ck', sql`${t.status} in ${list(APPR_ITEM_STATUS_DB)}`),

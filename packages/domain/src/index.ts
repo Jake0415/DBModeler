@@ -99,6 +99,7 @@ export * from './errors.js';
 export * from './actor.js';
 export * from './messages.js';
 export * from './audit.js';
+export * from './client-audit.js';
 export * from './password.js';
 export * from './dict.js';
 export * from './catalog.js';
