@@ -275,7 +275,9 @@ describe('종류 · 출처 필터', () => {
   it('[D-085] 일치 방식 match = auto(기본) | contains — 모르는 값은 VALIDATION_FORMAT field match', () => {
     expect(DICT_SEARCH_MATCH).toEqual(['auto', 'contains', 'name']);
     expect(parseSearchFilters({ match: 'contains' })).toEqual({ ok: true, kind: 'all', src: 'all', match: 'contains' });
-    expect(parseSearchFilters({ match: '' })).toMatchObject({ ok: true, match: 'auto' });
+    // 빈 값은 생략과 다르다 — 400(F-766 · T-P3-007, 생략만 기본값 auto)
+    expect(parseSearchFilters({ match: '' })).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'match' });
+    expect(parseSearchFilters({})).toMatchObject({ ok: true, match: 'auto' });
     expect(parseSearchFilters({ match: 'prefix' })).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'match' });
   });
 });
