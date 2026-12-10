@@ -108,6 +108,7 @@ export * from './model-store.js';
 export * from './checkpoint-restore.js';
 export * from './work-state.js';
 export * from './intake.js';
+export * from './dict-batch.js';
 export * from './outputs.js';
 export * from './model-snapshot.js';
 export * from './std-judge.js';

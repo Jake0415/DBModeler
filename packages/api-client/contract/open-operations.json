@@ -4,6 +4,7 @@
     { "operationId": "authChangePassword", "method": "POST", "path": "/api/v1/auth/password", "perm": "@session", "reason": "자기 자신 대상 — 내 비밀번호 바꾸기(대상은 세션 사용자 하나, 경로 · 쿼리 값 없음 · 본문은 지금 · 새 비밀번호만)" },
     { "operationId": "authGetMe", "method": "GET", "path": "/api/v1/auth/me", "perm": "@session", "reason": "자기 자신 대상 — 내 정보 · 역할 · 할 수 있는 일 읽기(세션 사용자만, 경로 · 쿼리 · 본문 없음)" },
     { "operationId": "authLogin", "method": "POST", "path": "/api/v1/auth/login", "perm": "@public", "reason": "로그인 전 흐름 — 로그인(아이디 · 비밀번호로 세션을 만든다)" },
-    { "operationId": "authLogout", "method": "POST", "path": "/api/v1/auth/logout", "perm": "@session", "reason": "자기 자신 대상 — 로그아웃(요청한 세션 쿠키의 세션만 끝낸다, 경로 · 쿼리 · 본문 없음)" }
+    { "operationId": "authLogout", "method": "POST", "path": "/api/v1/auth/logout", "perm": "@session", "reason": "자기 자신 대상 — 로그아웃(요청한 세션 쿠키의 세션만 끝낸다, 경로 · 쿼리 · 본문 없음)" },
+    { "operationId": "exportsRenderInput", "method": "GET", "path": "/api/v1/exports/{id}/render-input", "perm": "@public", "reason": "토큰 전용 — worker 헤드리스 인쇄 화면이 세션 없이 서명 일회 렌더 토큰(rt, 120초 · 첫 사용 때 소비)으로 그 산출물 작업 하나의 렌더 입력만 읽는다(D-095 ③)" }
   ]
 }
