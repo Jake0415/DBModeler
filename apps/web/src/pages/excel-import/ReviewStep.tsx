@@ -98,6 +98,11 @@ export interface ReviewStepProps {
   /** part = 앞 요청에서 이미 저장된 행(n) · 부분 저장 안내(head) — 충돌 안내와 함께 보이고 저장 표시도 일부 저장으로(TP3106-R1-03) */
   onConflict?: (r: { status: number; error: { code: string; message: string } }, part?: { n: number; head: string }) => boolean;
   chipsRef: RefObject<HTMLDivElement | null>;
+  /**
+   * 쓰기를 멈췄나(사용자 바뀜 — 새로고침 전, BH-126) — 요청을 보내기 직전에 다시 읽는다. true면 기다리던 입력(사용 중지 사유)을 보내지 않고 버린다.
+   * 페이지가 계정 바뀜으로 이 단계를 내릴 때 정리 함수가 보내지 않게(TP3106-R3-03)
+   */
+  stopped?: () => boolean;
 }
 
 export function ReviewStep(props: ReviewStepProps) {
@@ -503,7 +508,11 @@ export function ReviewStep(props: ReviewStepProps) {
     const p = whyPend.current;
     if (!p) return;
     whyPend.current = null;
+    // 사용자 바뀜(새로고침 전)이면 기다리던 사유는 버린다 — 이전 계정의 입력이다(TP3106-R3-03 · BH-126)
+    if (propsRef.current.stopped?.()) return;
     void enqueue(async () => {
+      // 차례를 기다리는 사이 바뀌었을 수 있다 — 보내기 직전에 다시 확인
+      if (propsRef.current.stopped?.()) return;
       const r = await port.fixes(id, batchRef.current.rev, { source: 'choice', edits: [{ n: p.n, unuseWhy: p.v }] });
       if (!r.ok) return fail('사용 중지 사유를 저장하지 않았습니다', r);
       if (live.current) put(r.data.rows);

@@ -92,7 +92,8 @@ import { useDictCtx } from '../dictionary/request/ctx';
 import { addRows } from '../dictionary/request/basket';
 import { updateBasketNow } from '../dictionary/request/basketStore';
 import { useQueryClient } from '@tanstack/react-query';
-import { actorRefused, holdActorChange, recheckActor } from '../../session/actor';
+import { actorRefused, holdActorChange } from '../../session/actor';
+import { ME_QUERY_KEY } from '../../session/sessionIdentity';
 import { pageReload } from '../../shell/reload';
 import './excel-import.css';
 
@@ -143,7 +144,16 @@ export function ExcelImportPage() {
    */
   const [gone, setGone] = useState<{ name: string; note: string } | null>(null);
   const goneRef = useRef(false);
-  const roWhy = gone ? ACTOR_GONE : entry ? roReasonOf(entry, canReq) : RO_REASON;
+  /**
+   * 이 화면(묶음)을 연 계정 id — 새로고침할 때까지 바뀌지 않는다. 판정은 **렌더 중 동기 계산 한 곳**(TP3106-R3-01):
+   * 지금 나 계정 id가 이것과 다르면 그 렌더부터 묶음 · 행 · 미리보기를 그리지 않고(안내 + [새로고침]만) 쓰기를 막는다 — 효과(비우기)를 기다리지 않는다
+   */
+  const [openedBy] = useState(me.id);
+  const idMoved = me.id !== openedBy;
+  // 쓰기 막음도 같은 렌더에서 — 이 렌더가 내리는 하위 화면의 정리 함수 · 늦은 응답이 보지 않게(goneRef는 되돌리지 않는다)
+  if (idMoved) goneRef.current = true;
+  const isGone = !!gone || idMoved;
+  const roWhy = isGone ? ACTOR_GONE : entry ? roReasonOf(entry, canReq) : RO_REASON;
   const canWrite = !!entry && !roWhy;
   const viewAll = canNow(me, 'excel.viewall', today);
 
@@ -178,6 +188,9 @@ export function ExcelImportPage() {
     return () => {
       mounted.current = false;
       pollGen.current++;
+      // 진행 중인 신청 전 계정 확인 — 떠난 뒤 늦은 응답이 아무것도 바꾸지 않게 끊는다(TP3106-R3-02)
+      meCheck.current?.abort();
+      meCheck.current = null;
     };
   }, []);
   /** 응답을 받아 이어 갈 수 있나 — 화면을 떠났거나 사용자가 바뀌었으면(새로고침 전) 버린다 */
@@ -572,6 +585,8 @@ export function ExcelImportPage() {
   const actorPart = useRef(0);
   /** 사용자 바뀜 안내 토스트는 한 번만(셸 제자리 처리 · 신청 전 확인이 겹쳐도) */
   const goneSaid = useRef(false);
+  /** 이전 계정의 상태를 비웠나(한 번만) — 쓰기 막음(goneRef)은 렌더 중에도 켜지므로 따로 센다 */
+  const goneCleared = useRef(false);
   /**
    * 사용자 바뀜 — 새로고침 전 상태로(BH-126 · TP3106-R2-01). 즉시 쓰기를 막고(goneRef) 폴링을 멈춘 뒤 이전 계정의 묶음 · 행 · 편집 상태 ·
    * 열 매핑 미리보기 · 예시 값 · 고른 파일 · 최근 업로드를 비운다 — 그리기는 안내 + [새로고침]만(excel.viewall이 없는 새 계정에 남의 묶음이 드러나지 않게).
@@ -582,8 +597,9 @@ export function ExcelImportPage() {
       goneSaid.current = true;
       toast(actorChangedToast(who.name), 'danger', [RELOAD]);
     }
-    if (goneRef.current) return;
     goneRef.current = true;
+    if (goneCleared.current) return;
+    goneCleared.current = true;
     pollGen.current++;
     setGone({ name: who.name, note: actorPart.current ? savedPart(actorPart.current, '사용자 바뀜') : SAVED_ACTOR });
     actorPart.current = 0;
@@ -603,13 +619,29 @@ export function ExcelImportPage() {
   };
   const enterGoneRef = useRef(enterGone);
   enterGoneRef.current = enterGone;
-  /** 신청 · 바구니로 보내기 전 — 다른 탭에서 계정이 바뀌었으면 셸과 같은 계정 전환(D-056) 뒤 사용자 바뀜 상태로(BH-126 — 목업 liveRoleChanged) */
+  /**
+   * 신청 · 바구니로 보내기 전 — 다른 탭에서 계정이 바뀌었으면 사용자 바뀜 상태로(BH-126 — 목업 liveRoleChanged). true면 보내지 않는다.
+   * 이 확인은 공용 나 캐시를 직접 바꾸지 않는다(TP3106-R3-02): 바뀜을 알면 이 화면을 잠그고 나 조회를 무효화해, 계정 전환(D-056 — 나 밖 캐시 비움 ·
+   * epoch)은 세션 확인 한 곳(useMe → applyIdentity)이 한다. 화면을 떠나면 진행 중인 확인을 취소하고(meCheck) 늦은 응답은 버린다.
+   */
+  const meCheck = useRef<AbortController | null>(null);
   const actorMoved = async (): Promise<boolean> => {
     if (goneRef.current) return true;
-    const out = await recheckActor(api, qc, { prevId: me.id });
-    if (!mounted.current || goneRef.current) return true;
-    if (out.kind !== 'changed') return false;
-    enterGone(out.me, true);
+    meCheck.current?.abort();
+    const ac = new AbortController();
+    meCheck.current = ac;
+    // 끊기면(화면을 떠남) 던진다 — 보내지 않는다
+    const r = await api.call('authGetMe', { signal: ac.signal }).catch(() => null);
+    if (!r || ac.signal.aborted || !mounted.current || goneRef.current) return true;
+    if (meCheck.current === ac) meCheck.current = null;
+    if (!r.ok) {
+      // 확인 실패(401 등) — 세션 확인 갈래(로그인 · 오류 화면)로 넘긴다. 보낼 요청은 그대로 진행해 제 실패 처리를 한다
+      void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
+      return false;
+    }
+    if (r.data.id === openedBy) return false;
+    enterGone(r.data, true);
+    void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
     return true;
   };
   /** 다른 탭에서 이 묶음이 바뀜(BH-125) — 지금 상태를 읽어 알린다 */
@@ -649,11 +681,13 @@ export function ExcelImportPage() {
       }),
     [],
   );
-  /** 나 계정 id가 이 화면을 연 계정과 달라지면(어느 경로로 알았든) 바로 비운다 — 이전 계정의 묶음이 새 계정 화면에 남지 않게(TP3106-R2-01) */
-  const openedBy = useRef(me.id);
+  /**
+   * 나 계정 id가 이 화면을 연 계정과 달라지면 이전 계정의 상태(묶음 · 행 · 편집 · 미리보기 · 폴링)를 비운다(TP3106-R2-01).
+   * 그리기 · 쓰기 막음은 이 효과를 기다리지 않는다 — 렌더 중 판정(idMoved)이 그 렌더부터 한다(TP3106-R3-01). 여기서는 남은 상태 정리만
+   */
   useEffect(() => {
-    if (me.id !== openedBy.current) enterGoneRef.current(me, false);
-  }, [me]);
+    if (idMoved) enterGoneRef.current(me, false);
+  }, [idMoved, me]);
   /** [반영본 내려받기] — 반영 완료 묶음의 편집용 엑셀(계약 files/applied — TP3106-02) */
   const downloadApplied = async () => {
     const b = saved;
@@ -868,7 +902,9 @@ export function ExcelImportPage() {
 
   if (redirect) return <Navigate to={redirect} replace />;
   // 사용자 바뀜 — 새로고침 전(BH-126 · TP3106-R2-01): 이전 계정의 묶음 ID · 파일 · 행 · 단계를 그리지 않는다. 안내 + [새로고침]과 저장 표시만
-  if (gone)
+  // 렌더 중 판정(idMoved)이 먼저 — 비우기 효과 전의 첫 렌더부터 안내만(TP3106-R3-01)
+  const goneView = gone ?? (idMoved ? { name: me.name, note: actorPart.current ? savedPart(actorPart.current, '사용자 바뀜') : SAVED_ACTOR } : null);
+  if (goneView)
     return (
       <div className="xi2" id="xi2">
         <div className="page-header">
@@ -880,7 +916,7 @@ export function ExcelImportPage() {
               <div className="banner danger" id="actor-gone" role="alert">
                 <Icon name="warn" />
                 <div className="grow">
-                  {actorChangedToast(gone.name)}
+                  {actorChangedToast(goneView.name)}
                   <div className="u-mt-8">
                     <button type="button" className="btn sm" onClick={RELOAD.fn}>
                       {RELOAD.label}
@@ -890,7 +926,7 @@ export function ExcelImportPage() {
               </div>
               <div className="caption muted u-mt-8">
                 <span className="savest" id="saved" aria-live="polite">
-                  {gone.note}
+                  {goneView.note}
                 </span>
               </div>
             </div>
@@ -1424,6 +1460,7 @@ export function ExcelImportPage() {
                 onHint={setHint5}
                 handleAuth={handleAuth}
                 onConflict={saveConflict}
+                stopped={() => goneRef.current}
                 chipsRef={chipsRef}
               />
             ) : null}

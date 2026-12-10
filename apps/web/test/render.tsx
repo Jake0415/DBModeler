@@ -1,5 +1,5 @@
 // 화면 시험 도우미 — 실제 App을 메모리 데이터 라우터(createMemoryRouter — main.tsx의 createBrowserRouter와 같은 형태)로 그린다. API는 가짜 서버(fetch 함수)로 응답만 정한다.
-import { StrictMode, useEffect } from 'react';
+import { Profiler, StrictMode, useEffect } from 'react';
 import { act, configure, render } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 import { createApiClient, type ApiClient } from '@neodb/api-client';
@@ -46,7 +46,8 @@ export function renderApp(
   wrapApi: (api: ApiClient) => ApiClient = (a) => a,
   /** strict = main.tsx처럼 StrictMode로 감싼다(effect 두 번 실행 확인) */
   /** appApi = main.tsx와 같은 앱 API(행위자 헤더 공급 + 409 SESSION_ACTOR_MISMATCH 감지 — session/actor createAppApi) */
-  opts: { strict?: boolean; appApi?: boolean } = {},
+  /** onCommit = 앱 트리가 커밋될 때마다(DOM 반영 직후 · 효과 실행 전 — React Profiler onRender) 부른다(첫 렌더 결과 확인) */
+  opts: { strict?: boolean; appApi?: boolean; onCommit?: () => void } = {},
 ) {
   const calls: Array<{ url: string; method: string }> = [];
   const fetchFn: typeof fetch = async (input, init = {}) => {
@@ -74,10 +75,18 @@ export function renderApp(
     ],
     { initialEntries: [path] },
   );
-  const tree = (
+  const app = (
     <AppProviders api={api} queryClient={queryClient} today={() => today}>
       <RouterProvider router={router} />
     </AppProviders>
+  );
+  const onCommit = opts.onCommit;
+  const tree = onCommit ? (
+    <Profiler id="app" onRender={() => onCommit()}>
+      {app}
+    </Profiler>
+  ) : (
+    app
   );
   const view = render(opts.strict ? <StrictMode>{tree}</StrictMode> : tree);
   /** 주소를 열거나(문자열) 뒤로 · 앞으로 가기(숫자) — 앱 안 이동(새로 읽기 아님, 캐시가 남는다) */

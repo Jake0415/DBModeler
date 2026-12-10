@@ -1,6 +1,7 @@
 /**
  * 행위자 거절(409 SESSION_ACTOR_MISMATCH) 처리 — 셸에 하나(토스트 · 라우터 안). 순서(D-077 뼈대 3 · D-056):
  * 1. 거절을 받으면(session/actor watchActorFetch) /auth/me로 지금 계정을 다시 확인한다. 거절이 겹쳐 와도 확인은 한 번씩만.
+ *    바뀜 판정은 거절된 요청에 실어 보낸 계정 id 기준이다(나 캐시가 그새 바뀌었어도 — TP3106-R3-02).
  * 2. 계정이 바뀌었으면: 나 밖 캐시 비움 · 정체 epoch 올림(applyIdentity — 계정별 패널의 간직본 · 멱등 키가 버려진다) →
  *    첫 화면(/)으로 세션 종료 표지와 함께 이동(미저장 확인 없이 — 앞 계정의 입력이다) → 바뀐 계정 안내(오류 토스트, [닫기]로만 닫힘).
  *    단, 거절된 요청을 **시작한 화면과 지금 화면이 모두** 제자리 처리를 등록한 같은 화면(holdActorChange — 엑셀 일괄 BH-126)이면
@@ -24,16 +25,20 @@ export function ActorMismatchWatch() {
   const busy = useRef(false);
   /** 이번 다시 확인에 묶인 거절들의 시작 화면 — 확인 중에 겹쳐 온 거절도 함께 판정한다 */
   const origins = useRef<Array<ActorHolder | undefined>>([]);
+  /** 이번 다시 확인에 묶인 거절들이 실어 보낸 계정 id(없으면 null) */
+  const sents = useRef<Array<string | null>>([]);
   useEffect(
     () =>
-      onActorMismatch((origin) => {
+      onActorMismatch((origin, sent) => {
         origins.current.push(origin);
+        sents.current.push(sent);
         if (busy.current) return;
         busy.current = true;
-        void recheckActor(api, qc)
+        void recheckActor(api, qc, { sent: sents.current })
           .then((out) => {
             const from = origins.current;
             origins.current = [];
+            sents.current = [];
             if (out.kind === 'changed') {
               // 제자리 처리(엑셀 일괄 BH-126)는 시작 화면 = 지금 화면일 때만 — 그 화면이 비우기 · 안내 · [새로고침]을 한다(세션 전환은 위에서 끝남)
               const hold = actorChangeHolderFor(from);
@@ -44,6 +49,7 @@ export function ActorMismatchWatch() {
           .finally(() => {
             busy.current = false;
             origins.current = [];
+            sents.current = [];
           });
       }),
     [api, qc, nav, toast],

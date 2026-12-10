@@ -3,8 +3,11 @@
 // 가짜 서버(dictBatchServer.ts — 계약 조각 dict-batch.openapi.json 모양: GET 묶음 · plan · POST submit · revalidate · basket).
 // 기준: docs/ux/mockups/excel-import.html 466 ~ 531줄(배너) · data-step="6" · 934 ~ 1031줄(바구니 · 신청).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { ACTOR_HEADER } from '@neodb/domain';
+import type { Me } from '@neodb/api-client';
 import { renderApp } from './render';
+import { ME_QUERY_KEY } from '../src/session/sessionIdentity';
 import { meOf } from './fixtures';
 import { batchOf, fakeBatches, rowOf, sentTo, type FakeBatches } from './dictBatchServer';
 import type { DictBatch, DictBatchRow, DictBatchSubmit } from '../src/pages/excel-import/types';
@@ -28,6 +31,11 @@ let meNow: string | null = null;
 let appApi = false;
 /** 마지막으로 그린 앱(앱 안 이동 go) */
 let view: ReturnType<typeof renderApp> | null = null;
+/** 앱 트리 커밋마다(DOM 반영 직후 · 효과 실행 전) — 첫 렌더 결과 확인(TP3106-R3-01) */
+let onCommit: (() => void) | undefined;
+/** 다음 /auth/me 한 번을 이 약속이 풀릴 때 tda로 답한다(엑셀 계정 확인을 붙잡아 둠 — TP3106-R3-02). 받은 요청의 취소 신호를 적는다 */
+let meHold: Promise<void> | null = null;
+let meHoldSignal: AbortSignal | null | undefined;
 /** 2단계 — 엑셀 파일 고르기 */
 async function pickXlsx() {
   const input = await findEl<HTMLInputElement>('#file-in');
@@ -48,9 +56,15 @@ function setup(meId = 'tmod', path = '/excel-import?resume=b-7', prep?: (f: Fake
     const p = new URL(url, 'http://x').pathname;
     if (p === '/api/v1/dictionary/check-context') return lp ? { status: 200, body: { dict: [], linePreview: lp } } : { status: 404, body: { code: 'NOT_FOUND', message: '없음' } };
     if (p === '/api/v1/approval-policy') return policy ? { status: 200, body: { ver: 1, finalDict: true, updatedAt: null, updatedBy: null, ...policy } } : { status: 403, body: { code: 'FORBIDDEN', message: '설정 권한' } };
+    if (p === '/api/v1/auth/me' && meHold) {
+      const h = meHold;
+      meHold = null;
+      meHoldSignal = init?.signal;
+      return h.then(() => ({ status: 200, body: meOf('tda') }));
+    }
     if (p === '/api/v1/auth/me' && meNow) return { status: 200, body: meOf(meNow) };
     return f.responder(url, init);
-  }, undefined, undefined, { appApi });
+  }, undefined, undefined, { appApi, ...(onCommit ? { onCommit } : {}) });
   return f;
 }
 const $ = <E extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<E>(sel);
@@ -84,6 +98,9 @@ beforeEach(() => {
   policy = null;
   meNow = null;
   appApi = false;
+  onCommit = undefined;
+  meHold = null;
+  meHoldSignal = undefined;
 });
 afterEach(() => {
   cleanup();
@@ -374,6 +391,87 @@ describe('6단계 — 신청 · 바구니로 보내기 · 실패', () => {
     fireEvent.change(why, { target: { value: '더 쓰지 않음' } });
     await waitFor(() => expect($('#saved')!.textContent).toBe('저장 안 함 · 사용자 바뀜'), { timeout: 2000 });
     expect(toasts()).not.toContain('사용 중지 사유를 저장하지 않았습니다');
+  });
+
+  it('[BH-excel-import-126][TP3106-R3-01] 나 계정 id가 바뀐 첫 렌더(효과 실행 전)부터 이전 묶음 ID · 검토 행 값을 그리지 않는다 — 안내 + [새로고침]만', async () => {
+    // 셸이 새 계정(시험 DA)으로 그린 커밋만 적는다 — 그 전의 무관한 커밋(조회 응답 등)은 아직 앞 계정의 화면이다
+    const shots: string[] = [];
+    let watch = false;
+    onCommit = () => {
+      if (watch && document.querySelector('[aria-label="사용자 메뉴 · 시험 DA"]')) shots.push(document.querySelector('#xi2')?.textContent ?? '');
+    };
+    setup();
+    await findEl('#grid-body tr[data-n="4"]');
+    expect($('#xi2')!.textContent).toContain('UP-2026-0007');
+    // 다른 곳에서 계정이 바뀌어 셸의 나가 새 계정이 됨 — 이 갱신의 커밋마다 DOM을 적는다(효과는 커밋 뒤에 돈다)
+    watch = true;
+    await act(async () => {
+      view!.queryClient.setQueryData(ME_QUERY_KEY, meOf('tda'));
+    });
+    await waitFor(() => expect($('#actor-gone')).not.toBeNull());
+    watch = false;
+    expect(shots.length).toBeGreaterThan(0);
+    // 첫 커밋(효과 전)부터 안내만 — 이전 계정의 묶음 ID · 파일 · 행 값이 한 번도 그려지지 않는다
+    expect(shots[0]).toContain('다른 탭에서 사용자가 바뀌었습니다(지금 시험 DA) — 새로고침한 뒤 다시 처리하세요');
+    for (const s of shots) for (const old of ['UP-2026-0007', 'b-7', '요구사항관리_용어_2차.xlsx', '산출물승인일자', '프로젝트종료일자', '연월일C9']) expect(s).not.toContain(old);
+    expect($('#grid-body')).toBeNull();
+    expect([...document.querySelectorAll('#actor-gone button')].map((b) => b.textContent)).toEqual(['새로고침']);
+  });
+
+  it('[BH-excel-import-126][TP3106-R3-02] 엑셀 신청 전 계정 확인이 바뀜을 안 뒤 다른 화면 요청의 늦은 409가 도착하면 — 보낸 계정 기준 판정 · 공용 처리(첫 화면 · 계정 변경 안내)', async () => {
+    appApi = true;
+    const f = setup();
+    await findEl('#grid-body tr[data-n="4"]');
+    // 다른 화면(엑셀 밖)에서 tmod로 보낸 쓰기 — 응답은 엑셀 화면이 계정 바뀜을 안 뒤에 도착
+    view!.go('/dictionary');
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const other = watchActorFetch(async () => {
+      await gate;
+      return new Response(JSON.stringify({ code: 'SESSION_ACTOR_MISMATCH', message: '다른 사용자' }), { status: 409, headers: { 'content-type': 'application/json' } });
+    });
+    const sent = other('/api/v1/auth/password', { method: 'POST', headers: { [ACTOR_HEADER]: 'tmod' } });
+    view!.go('/excel-import?resume=b-7');
+    await ready6(f);
+    meNow = 'tda';
+    fireEvent.click(nextBtn());
+    await waitFor(() => expect($('#actor-gone')).not.toBeNull());
+    expect(submits(f).length).toBe(0);
+    release();
+    await sent;
+    await waitFor(() => expect(loc()).toBe('/'));
+    expect(await screen.findByText(actorChangedText(meOf('tda')))).toBeTruthy();
+    expect(toasts()).not.toContain('계정 확인 정보가 없습니다');
+  });
+
+  it('[TP3106-R3-02] 엑셀 신청 전 계정 확인 중에 화면을 떠나면 확인을 취소하고, 늦게 온 응답은 공용 나 캐시를 덮지 않는다', async () => {
+    const f = await ready6(setup());
+    let release!: () => void;
+    meHold = new Promise<void>((r) => (release = r));
+    fireEvent.click(nextBtn());
+    await waitFor(() => expect(meHold).toBeNull());
+    view!.go('/dictionary');
+    expect(meHoldSignal?.aborted).toBe(true);
+    release();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(view!.queryClient.getQueryData<Me>(ME_QUERY_KEY)!.id).toBe('tmod');
+    expect(loc()).toBe('/dictionary');
+    expect(submits(f).length).toBe(0);
+    expect(toasts()).not.toContain('다른 탭에서 사용자가 바뀌었습니다');
+  });
+
+  it('[BH-excel-import-126][TP3106-R3-03] 사용 중지 사유 저장을 기다리는 중 계정이 바뀌어 검토 단계가 내려가도 사유를 보내지 않는다', async () => {
+    const f = setup('tmod', undefined, (x) => x.rows.push(rowOf({ n: 9, r: null, st: 'missing', choice: 'unuse', unuseWhy: '', itemId: 'T-0300', values: { name: '산출물ID' } })));
+    const tr = await findEl('#grid-body tr[data-n="9"]');
+    fireEvent.click(tr);
+    const why = await findEl<HTMLInputElement>('#ms-why');
+    fireEvent.change(why, { target: { value: '더 쓰지 않음' } });
+    await act(async () => {
+      view!.queryClient.setQueryData(ME_QUERY_KEY, meOf('tda'));
+    });
+    await waitFor(() => expect($('#actor-gone')).not.toBeNull());
+    await new Promise((r) => setTimeout(r, 600));
+    expect(sentTo(f, 'POST', /\/fixes$/).length).toBe(0);
   });
 
   it('[BH-excel-import-120] 담을 정상 행이 없으면 ‘바구니에 담을 정상 행이 없습니다’', async () => {

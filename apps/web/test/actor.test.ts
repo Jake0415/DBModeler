@@ -232,6 +232,36 @@ describe('③ 거절 감지 · 다시 확인', () => {
     expect(await recheckActor(api, qc)).toEqual({ kind: 'failed' });
     expect(qc.getQueryState(ME_QUERY_KEY)!.isInvalidated).toBe(true);
   });
+
+  it('[TP3106-R3-02] watchActorFetch — 거절 알림에 그 요청에 실어 보낸 계정 id(행위자 헤더)를 함께 넘긴다 · 헤더가 없으면 null', async () => {
+    const got: Array<string | null> = [];
+    const off = onActorMismatch((_o, sent) => got.push(sent));
+    const w = watchActorFetch(async () => json(409, MISMATCH));
+    await w('/api/v1/x', { method: 'POST', headers: { [ACTOR_HEADER]: 'tmodin' } });
+    await w('/api/v1/x', { method: 'POST' });
+    off();
+    expect(got).toEqual(['tmodin', null]);
+  });
+
+  it('[TP3106-R3-02] recheckActor — 판정은 거절된 요청을 보낸 때의 계정 id 기준: 나 캐시가 이미 새 계정이어도 changed(캐시는 다시 비우지 않음)', async () => {
+    const qc = new QueryClient();
+    const api = createAppApi(qc, async () => json(200, meOf('tda')));
+    // 다른 화면 확인이 나 캐시를 먼저 새 계정으로 바꿔 둔 상태
+    qc.setQueryData(ME_QUERY_KEY, meOf('tda'));
+    qc.setQueryData(['systems'], ['ERP']);
+    const ep = identityEpochNow();
+    expect(await recheckActor(api, qc, { sent: ['tmodin'] })).toEqual({ kind: 'changed', me: meOf('tda') });
+    expect(qc.getQueryData(['systems'])).toEqual(['ERP']);
+    expect(identityEpochNow()).toBe(ep);
+    // 보낸 id가 없으면(헤더 빠짐) 나 캐시 기준 → 같은 계정
+    expect(await recheckActor(api, qc, { sent: [null] })).toEqual({ kind: 'same' });
+    // 보낸 id가 지금 계정이고 나 캐시가 앞 계정이면 정체 전환은 캐시 기준(나 밖 캐시 비움 · epoch 오름) — 거절 판정은 같은 계정
+    qc.setQueryData(ME_QUERY_KEY, meOf('tmodin'));
+    expect(await recheckActor(api, qc, { sent: ['tda'] })).toEqual({ kind: 'same' });
+    expect(qc.getQueryData(['systems'])).toBeUndefined();
+    expect(identityEpochNow()).toBe(ep + 1);
+    expect(qc.getQueryData<{ id: string }>(ME_QUERY_KEY)!.id).toBe('tda');
+  });
 });
 
 describe('③ 화면 흐름 — 셸(ActorMismatchWatch)', () => {
