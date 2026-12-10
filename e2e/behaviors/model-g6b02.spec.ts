@@ -871,7 +871,8 @@ test.describe('다이어그램 보기 · 되돌리기 · 다시 실행 · 토스
     // 114 — 편집할 수 없는 사람(tda)에게는 ‘＋ 새 보기…’ 없음
     const da = await pageAs(browser, BASE, 'tda');
     await openModel(da, area);
-    await expect.poll(() => da.locator('#viewsel option').allTextContents(), { message: '114 tda — 새 보기 없음' }).toEqual(['전체 · 2', '보기 1 · 1', '보기 2 · 0']);
+    // 보기 순서는 model-doc 계약(순서 칸 없는 문서 = id 순 — T-P3-012 F-694)이라 만든 순서와 다를 수 있다 — 114 행 사양(이름 · 엔터티 수 · 편집 가능하면 끝에 ‘＋ 새 보기…’)만 본다
+    await expect.poll(async () => { const o = await da.locator('#viewsel option').allTextContents(); return [o[0], ...o.slice(1).sort()]; }, { message: '114 tda — 새 보기 없음' }).toEqual(['전체 · 2', '보기 1 · 1', '보기 2 · 0']);
   });
 
   test('[BH-model-115] 같은 엔터티를 두 보기의 다른 위치에 — 보기를 바꾸면 그 보기의 위치로 그리고 전체 맞춤', async () => {

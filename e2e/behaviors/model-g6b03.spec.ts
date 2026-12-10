@@ -1191,11 +1191,17 @@ test.describe('관계 만들기 · 관계선(185 · 189 · 191 ~ 194 · 196)', (
     await openModel(p, area);
     // 준비: 클릭할 관계선 하나 — 앞 시험들이 가족 · 쀍재고에 같은 이름 키(부서코드 · 사원번호)를 쌓아 두 엔터티를 이으면 중복 속성 해소 창이 뜬다(198 ~ 202).
     // 속성이 없는 쀍상품을 자식으로 두면 충돌 없이 바로 관계(시험 순서와 상관없음)
+    const relIds = () => edges(p).evaluateAll((gs) => gs.map((g) => g.getAttribute('data-rel') ?? ''));
+    const before = await relIds();
     await link(p, 'nonid', '주문', '쀍상품');
     await expect(toast(p, '주문 → 쀍상품 관계')).toBeVisible({ timeout: 15_000 });
     await pick(p, '고객');
-    const e = edges(p).last();
-    await expect(e).toBeVisible();
+    // 관계선은 id 순으로 그려진다 — 마지막 요소가 새 선이라는 보장이 없어(숨은 재귀 선일 수도) 새로 생긴 선을 id로 집는다
+    await expect.poll(async () => (await relIds()).length).toBe(before.length + 1);
+    const newId = (await relIds()).find((x) => !before.includes(x))!;
+    const e = p.locator(`g[data-rel="${newId}"]`);
+    // 수평선이면 g 높이가 0이라 ‘보임’ 판정이 안 된다 — 문서에 붙어 있음을 보고, 누르기는 굵은 hit 경로로
+    await expect(e).toBeAttached();
     await e.locator('path.hit').click({ force: true });
     await expect(p.locator('#sel-info'), '엔터티 선택 풀림').toHaveText('선택 없음');
     await expect(p.locator('#rel-name'), '관계 패널').toBeVisible();
