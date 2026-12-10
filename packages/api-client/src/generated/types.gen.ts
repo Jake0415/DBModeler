@@ -854,9 +854,9 @@ export type CheckpointStats = {
 };
 
 /**
- * 클라이언트 사건 — 사건 이름 + 대상(업무 영역 · 버전) + 건수 · 보관 못 한 이유. 감사 글은 서버가 만든다(clientAuditRow)
+ * [버리고 이동](model.discard_leave) — 대상(업무 영역 · 버전) + 건수 · 보관 못 한 이유. 감사 글은 서버가 만든다(clientAuditRow)
  */
-export type ClientAuditEvent = {
+export type ClientAuditDiscardLeave = {
     /**
      * 업무 영역
      */
@@ -878,6 +878,41 @@ export type ClientAuditEvent = {
      */
     ver: number;
 };
+
+/**
+ * 화면에서 바로 만든 ERD 그림 내보내기(model.erd_export) — 대상(업무 영역 · 버전) + 범위 · 형식 · 보기. 파일 이름은 서버가 만든다(erdImageFileName)
+ */
+export type ClientAuditErdExport = {
+    /**
+     * 업무 영역
+     */
+    areaId: string;
+    /**
+     * @neodb/domain CLIENT_AUDIT_EVENTS 키
+     */
+    event: 'model.erd_export';
+    /**
+     * @neodb/domain ERD_IMAGE_FORMATS
+     */
+    format: 'png' | 'svg' | 'pdf';
+    /**
+     * @neodb/domain ERD_IMAGE_MODES — 논리 · 물리 · 논리·물리 통합 보기
+     */
+    mode: 'logical' | 'physical' | 'all';
+    /**
+     * @neodb/domain ERD_IMAGE_SCOPES — 보이는 영역 · 전체
+     */
+    scope: 'view' | 'area';
+    /**
+     * 보고 있던 모델 버전
+     */
+    ver: number;
+};
+
+/**
+ * 클라이언트 사건 — event가 사건 이름(@neodb/domain CLIENT_AUDIT_EVENTS 키). 감사 글은 서버가 만든다(clientAuditRow)
+ */
+export type ClientAuditEvent = ClientAuditDiscardLeave | ClientAuditErdExport;
 
 export type CommonEdition = {
     baseDate: string;

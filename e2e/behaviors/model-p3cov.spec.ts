@@ -472,8 +472,7 @@ test.describe('캔버스 — 미니맵 · 한 글자 단축키 · 숨긴 관계�
   });
 });
 
-/* ═════════════ 5. 이미지 내보내기(ERD) — 제품에 없음 ═════════════ */
-const NO_EXPORT = 'F-837 제품 결함: ERD 이미지 내보내기(⋯ ‘이미지로 내보내기’ · [내보내기 ▾] 메뉴 #expmenu)가 모델 화면에 없음(ModelHead.tsx — ‘이 작업 밖, 자리만’)';
+/* ═════════════ 5. 이미지 내보내기(ERD — T-P3-033) ═════════════ */
 test.describe('이미지 내보내기(ERD)', () => {
   let area = '';
   test.beforeAll(async ({ browser }) => {
@@ -481,16 +480,16 @@ test.describe('이미지 내보내기(ERD)', () => {
     const p = await newPage(browser, 'tmod');
     await seedDoc(p, area, (d) => custOrd(d, 'EX'));
   });
-  async function openExport(p: Page): Promise<Locator> {
-    await openModel(p, area);
-    await p.getByRole('button', { name: /내보내기/ }).first().click();
+  /** ⋯ ‘이미지로 내보내기’로 연다 — 머리 #b-export는 목업 model.css 135줄이 숨긴다(ERD P2-11 · T-P3-033 조정자 결정) */
+  async function openExport(p: Page, a = area): Promise<Locator> {
+    await openModel(p, a);
+    await (await moreMenu(p)).getByRole('menuitem', { name: '이미지로 내보내기' }).click();
     const m = p.locator('#expmenu');
     await expect(m).toBeVisible();
     return m;
   }
 
   test('[BH-model-042] ⋯ 더 보기 ‘이미지로 내보내기’ → ⋯ 메뉴가 닫히고 내보내기 메뉴가 열림', async ({ browser }) => {
-    test.fixme(true, NO_EXPORT);
     const p = await newPage(browser, 'tmod');
     await openModel(p, area);
     const m = await moreMenu(p);
@@ -500,7 +499,6 @@ test.describe('이미지 내보내기(ERD)', () => {
   });
 
   test('[BH-model-046] [내보내기 ▾] — 열고 닫힘 · 메뉴 밖 클릭 · Esc · [취소]면 닫힘', async ({ browser }) => {
-    test.fixme(true, NO_EXPORT);
     const p = await newPage(browser, 'tmod');
     let m = await openExport(p);
     await p.keyboard.press('Escape');
@@ -514,7 +512,6 @@ test.describe('이미지 내보내기(ERD)', () => {
   });
 
   test('[BH-model-047] 범위(보이는 영역 · 전체) · 형식(PNG · SVG · PDF) — 누른 버튼 하나만 켜짐', async ({ browser }) => {
-    test.fixme(true, NO_EXPORT);
     const p = await newPage(browser, 'tmod');
     const m = await openExport(p);
     await m.locator('#ex-scope').getByRole('button', { name: '전체' }).click();
@@ -524,7 +521,6 @@ test.describe('이미지 내보내기(ERD)', () => {
   });
 
   test('[BH-model-049] 확정본이 없는 영역 — ‘공식 산출물’ 확인란 비활성 · 설명 ‘이 업무 영역에는 아직 확정본이 없어 공식 산출물을 만들 수 없습니다’', async ({ browser }) => {
-    test.fixme(true, NO_EXPORT);
     const p = await newPage(browser, 'tmod');
     const m = await openExport(p);
     await expect(m.locator('#ex-official')).toBeDisabled();
@@ -532,7 +528,6 @@ test.describe('이미지 내보내기(ERD)', () => {
   });
 
   test('[BH-model-050] [내보내기](out.export) — 메뉴 닫힘 · 토스트 ‘<범위> · <형식>로 내보냈습니다 — 통합ERP_<영역>_논리_ERD.png’ · 감사 ‘내려받기 — ERD’', async ({ browser }) => {
-    test.fixme(true, NO_EXPORT);
     const p = await newPage(browser, 'tmod');
     const m = await openExport(p);
     const dl = p.waitForEvent('download');
@@ -545,21 +540,15 @@ test.describe('이미지 내보내기(ERD)', () => {
   });
 
   test('[BH-model-051] [내보내기] — 담당 시스템이 아닌 모델러(tmodin · 다른 시스템 영역) → 내보내지 않고 ‘담당 시스템의 ERD만 내보낼 수 있습니다’', async ({ browser }) => {
-    test.fixme(true, NO_EXPORT);
     const other = await mkArea('내보내기담당밖', OTHER);
     const p = await newPage(browser, 'tmodin');
-    await openModel(p, other);
-    await p.getByRole('button', { name: /내보내기/ }).first().click();
-    await p.locator('#ex-go').click();
+    await (await openExport(p, other)).locator('#ex-go').click();
     await expect(toast(p, '담당 시스템의 ERD만 내보낼 수 있습니다')).toBeVisible();
   });
 
   test('[BH-model-052] [내보내기] — 내보내기 역할 없음(tadm) → ‘ERD 내보내기는 모델러 · DA · 기관 담당자 · 감리만 할 수 있습니다’', async ({ browser }) => {
-    test.fixme(true, NO_EXPORT);
     const p = await newPage(browser, 'tadm');
-    await openModel(p, area);
-    await p.getByRole('button', { name: /내보내기/ }).first().click();
-    await p.locator('#ex-go').click();
+    await (await openExport(p)).locator('#ex-go').click();
     await expect(toast(p, 'ERD 내보내기는 모델러 · DA · 기관 담당자 · 감리만 할 수 있습니다')).toBeVisible();
   });
 });

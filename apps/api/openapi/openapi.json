@@ -2099,9 +2099,9 @@
         ],
         "type": "object"
       },
-      "ClientAuditEvent": {
+      "ClientAuditDiscardLeave": {
         "additionalProperties": false,
-        "description": "클라이언트 사건 — 사건 이름 + 대상(업무 영역 · 버전) + 건수 · 보관 못 한 이유. 감사 글은 서버가 만든다(clientAuditRow)",
+        "description": "[버리고 이동](model.discard_leave) — 대상(업무 영역 · 버전) + 건수 · 보관 못 한 이유. 감사 글은 서버가 만든다(clientAuditRow)",
         "properties": {
           "areaId": {
             "description": "업무 영역",
@@ -2139,6 +2139,75 @@
           "unsaved"
         ],
         "type": "object"
+      },
+      "ClientAuditErdExport": {
+        "additionalProperties": false,
+        "description": "화면에서 바로 만든 ERD 그림 내보내기(model.erd_export) — 대상(업무 영역 · 버전) + 범위 · 형식 · 보기. 파일 이름은 서버가 만든다(erdImageFileName)",
+        "properties": {
+          "areaId": {
+            "description": "업무 영역",
+            "format": "uuid",
+            "type": "string"
+          },
+          "event": {
+            "description": "@neodb/domain CLIENT_AUDIT_EVENTS 키",
+            "enum": [
+              "model.erd_export"
+            ],
+            "type": "string"
+          },
+          "format": {
+            "description": "@neodb/domain ERD_IMAGE_FORMATS",
+            "enum": [
+              "png",
+              "svg",
+              "pdf"
+            ],
+            "type": "string"
+          },
+          "mode": {
+            "description": "@neodb/domain ERD_IMAGE_MODES — 논리 · 물리 · 논리·물리 통합 보기",
+            "enum": [
+              "logical",
+              "physical",
+              "all"
+            ],
+            "type": "string"
+          },
+          "scope": {
+            "description": "@neodb/domain ERD_IMAGE_SCOPES — 보이는 영역 · 전체",
+            "enum": [
+              "view",
+              "area"
+            ],
+            "type": "string"
+          },
+          "ver": {
+            "description": "보고 있던 모델 버전",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "event",
+          "areaId",
+          "ver",
+          "scope",
+          "format",
+          "mode"
+        ],
+        "type": "object"
+      },
+      "ClientAuditEvent": {
+        "description": "클라이언트 사건 — event가 사건 이름(@neodb/domain CLIENT_AUDIT_EVENTS 키). 감사 글은 서버가 만든다(clientAuditRow)",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ClientAuditDiscardLeave"
+          },
+          {
+            "$ref": "#/components/schemas/ClientAuditErdExport"
+          }
+        ]
       },
       "CommonEdition": {
         "properties": {
@@ -21700,7 +21769,7 @@
     },
     "/api/v1/audit/client-events": {
       "post": {
-        "description": "허용 사건(@neodb/domain CLIENT_AUDIT_EVENTS)만 받는다 — 지금은 model.discard_leave(모델 화면 [버리고 이동] — 목업 model.html 2267줄 pushAudit, BH-model-504 · S-19 단언). 권한: 사건의 perm(model.discard_leave = model.edit)을 가드 + 서비스가 그 업무 영역 범위로 다시 본다 — 영역이 없거나 볼 수 없으면 404 NOT_FOUND, 볼 수는 있지만 편집할 수 없으면 403 FORBIDDEN_SCOPE. 감사 행(work · ok)의 act · target · why는 서버가 @neodb/domain clientAuditRow로 만든다 — 시스템 코드 · 모델 이름 · 버전은 areaId · ver로 DB에서 읽고, 화면이 준 글은 keepWhy(200자까지 · 앞뒤 공백 정리)만 why에 들어간다(감사 위조 방지). sysCode = 그 영역 시스템. 횟수 제한 @neodb/domain CLIENT_AUDIT_RATE(같은 사람 · 같은 사건 60초에 30건) — 넘으면 409 CONFLICT_STATE(detail.reason rate · 기록하지 않음). 화면은 이동을 막지 않는다(실패해도 떠난다 — keepalive 요청).",
+        "description": "허용 사건(@neodb/domain CLIENT_AUDIT_EVENTS)만 받는다 — ① model.discard_leave(모델 화면 [버리고 이동] — 목업 model.html 2267줄 pushAudit, BH-model-504 · S-19 단언) ② model.erd_export(모델 화면 [내보내기 ▾]가 화면에서 바로 만든 ERD 그림 — 목업 2701줄, BH-model-050 · D-105 — 공식 산출물은 산출물 API가 따로 남긴다). 권한: 가드는 사건 권한(model.discard_leave = model.edit · model.erd_export = out.export) 가운데 하나라도 있으면 통과시키고, 서비스가 그 사건의 권한을 지금 계정으로(없으면 403 FORBIDDEN — 그사이 회수됐으면 FORBIDDEN_STALE_PERMISSION), 그 업무 영역 범위로 다시 본다 — 영역이 없거나 볼 수 없으면 404 NOT_FOUND, 볼 수는 있지만 범위 밖(편집 범위 밖 · 담당 시스템 밖 모델러의 내보내기)이면 403 FORBIDDEN_SCOPE. 감사 행(work · ok)의 act · target · why는 서버가 @neodb/domain clientAuditRow로 만든다 — 시스템 · 모델 이름 · 버전은 areaId · ver로 DB에서 읽고, 화면이 준 글은 keepWhy(200자까지 · 앞뒤 공백 정리)만 why에 들어간다(감사 위조 방지 — ERD 파일 이름도 서버가 erdImageFileName으로 만든다). sysCode = 그 영역 시스템. 횟수 제한 @neodb/domain CLIENT_AUDIT_RATE(같은 사람 · 같은 사건 60초에 30건) — 넘으면 409 CONFLICT_STATE(detail.reason rate · 기록하지 않음). 화면: 버리고 이동은 실패해도 떠나고(keepalive 요청), ERD 그림은 204를 받은 뒤에만 파일을 저장한다.",
         "operationId": "auditClientEvent",
         "parameters": [
           {
@@ -21935,7 +22004,10 @@
           "SERVER_INTERNAL",
           "SERVER_AUDIT_FAILED"
         ],
-        "x-perm": "model.edit"
+        "x-perm": [
+          "model.edit",
+          "out.export"
+        ]
       }
     },
     "/api/v1/audit/events": {
