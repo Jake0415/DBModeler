@@ -7,6 +7,7 @@ import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type Que
 import type { ApiClient, ApiError, Notification, NotificationPage } from '@neodb/api-client';
 import { NOTIFY_CHIPS, notifyChipKinds, type NotifyChip } from '@neodb/domain';
 import { useApi, useMeData } from '../context';
+import { gateNow } from './gate';
 import { mergeItem } from './rules';
 
 type Pages = InfiniteData<NotificationPage, string | null>;
@@ -42,8 +43,19 @@ export function useUnread(): number | null {
   return q.data ?? null;
 }
 
+/** 계정이 바뀐(바뀌었을 수 있는) 동안 온 수는 버린다 — 앞서 보낸 요청의 늦은 응답 */
 export function setUnread(qc: QueryClient, who: string, n: unknown): void {
-  if (Number.isSafeInteger(n)) qc.setQueryData(notifyKeys.unread(who), n);
+  if (gateNow() === 'open' && Number.isSafeInteger(n)) qc.setQueryData(notifyKeys.unread(who), n);
+}
+
+/** SSE가 알린 변화의 차례 — 목록을 읽는 사이에 올랐으면 그 응답은 옛 것일 수 있다 */
+let streamSeq = 0;
+const RELOAD_MAX = 5;
+
+/** SSE(ready · notification · read)가 준 안 읽음 수 */
+export function streamUnread(qc: QueryClient, who: string, n: unknown): void {
+  streamSeq++;
+  setUnread(qc, who, n);
 }
 
 /** 안 읽음 수를 서버에서 다시 — SSE 자리를 잃은 탭(TOO_MANY)만 */
@@ -63,9 +75,15 @@ export function useNotifyList(chip: NotifyChip) {
     queryKey: notifyKeys.list(me.id, chip),
     initialPageParam: null,
     queryFn: async ({ pageParam, signal }) => {
-      const p = await fetchPage(api, chip, pageParam, 50, signal);
-      if (pageParam === null) setUnread(qc, me.id, p.unread);
-      return p;
+      // 읽는 사이에 SSE 신호가 왔으면 다시 읽는다 — 첫 조회는 무효화해도 다시 시작되지 않는다(TanStack: 자료가 없는 조회는 취소하지 않음)
+      for (let i = 1; ; i++) {
+        const seq = streamSeq;
+        const p = await fetchPage(api, chip, pageParam, 50, signal);
+        const stale = seq !== streamSeq;
+        if (stale && i < RELOAD_MAX && !signal.aborted && gateNow() === 'open') continue;
+        if (pageParam === null && !stale && !signal.aborted) setUnread(qc, me.id, p.unread);
+        return p;
+      }
     },
     getNextPageParam: (p) => p.nextCursor,
     retry: false,

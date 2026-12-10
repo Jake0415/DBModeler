@@ -14,7 +14,9 @@ import { failureSentence } from '../session/failure';
 import { ME_QUERY_KEY } from '../session/sessionIdentity';
 import { BellIcon } from '../shell/icons';
 import { useShellDialogs } from '../shell/ShellDialogs';
+import { CROSS_ACTOR_TEXT } from '../shell/ShellWatch';
 import { useToast } from '../shell/Toast';
+import { useGate } from './gate';
 import { hrefTarget } from './rules';
 import { flatItems, markLocal, notifyKeys, setUnread, useNotifyList, useUnread } from './useNotify';
 
@@ -122,8 +124,15 @@ function Panel({ chip, setChip, close }: { chip: NotifyChip; setChip: (c: Notify
 export function NotifyBell() {
   const me = useMeData();
   const qc = useQueryClient();
+  const toast = useToast();
   const unread = useUnread();
-  const [open, setOpen] = useState(false);
+  const gate = useGate();
+  const [want, setOpen] = useState(false);
+  // 다른 사람으로 바뀌었(을 수 있)으면 그 순간 닫힌다 — 앞 사람 · 새 사람 알림을 모두 보이지 않게
+  const open = want && gate === 'open';
+  useEffect(() => {
+    if (gate !== 'open') setOpen(false);
+  }, [gate]);
   const [chip, setChip] = useState<NotifyChip>('all');
   const wrap = useRef<HTMLSpanElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
@@ -151,6 +160,8 @@ export function NotifyBell() {
     };
   }, [open]);
   const toggle = () => {
+    if (gate === 'switched') toast(CROSS_ACTOR_TEXT, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
+    if (gate !== 'open') return;
     // 닫혀 있던 동안의 목록은 옛 것 — 열 때마다 새로 읽는다
     if (!open) qc.removeQueries({ queryKey: notifyKeys.lists(me.id), type: 'inactive' });
     setOpen(!open);

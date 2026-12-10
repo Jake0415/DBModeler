@@ -212,17 +212,23 @@ test.describe('SSE 구독 · 계정', () => {
     const p = await as(browser, 'tda');
     await submit('사용자 전환 앞');
     await expect(bell(p).locator('.dot')).toHaveCount(1, LIVE);
+    await openPanel(p);
+    await expect(panel(p).locator('.ni').first()).toBeVisible();
     const q = await p.context().newPage();
     await q.goto('/login');
     await loginWith(q, 'tmodin', testPassword());
     await expect(q.getByRole('banner')).toBeVisible();
     await expect(bell(p).locator('.dot')).toHaveCount(0, LIVE);
+    await expect(panel(p)).toBeHidden();
     await expect(p.locator('#btn-user')).toHaveAttribute('aria-label', '사용자 메뉴 · 시험 DA');
     const d = await submit('사용자 전환 뒤', 'tmod');
     const other = await as(browser, 'tda');
     await openPanel(other);
     await expect(row(other, d.id)).toBeVisible(LIVE);
     await expect(bell(p).locator('.dot')).toHaveCount(0);
+    await bell(p).click();
+    await expect(p.getByText('다른 탭에서 사용자가 바뀌었습니다').last()).toBeVisible();
+    await expect(panel(p)).toBeHidden();
   });
 });
 

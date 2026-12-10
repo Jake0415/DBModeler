@@ -8,6 +8,8 @@ import { SSE_BYE, SSE_EVENTS, SSE_LIMITS, type SseByeCode, type SseEvent } from 
 export interface EventsHandlers {
   /** bye 말고 온 이벤트 — false면 이 연결을 끝낸다(다른 사람의 연결) */
   event: (name: Exclude<SseEvent, 'bye'>, data: unknown) => boolean;
+  /** 세션이 끝났다는 bye — check()로 확인하기 전 */
+  ended?: () => void;
   /** 다시 열어도 되는가 — 세션 확인 */
   check: (why: 'bye' | 'closed') => Promise<'retry' | 'stop'>;
   /** 한 사람의 연결이 너무 많아 이 탭이 밀려났다 */
@@ -58,7 +60,10 @@ export function connectEvents(h: EventsHandlers): () => void {
     if (code === 'TOO_MANY') {
       end();
       h.tooMany();
-    } else later(BYE_CHECK_MS, 'bye');
+    } else {
+      h.ended?.();
+      later(BYE_CHECK_MS, 'bye');
+    }
   };
   function open() {
     const s = new EventSource('/api/v1/events');

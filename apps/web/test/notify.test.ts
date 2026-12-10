@@ -53,6 +53,8 @@ interface Srv {
   sent: Array<{ url: string; method: string; body: unknown }>;
   failRead?: boolean;
   failList?: number;
+  /** 목록 응답을 붙잡는다 — 내용은 물은 때의 것 */
+  hold?: Promise<void>;
 }
 function open(path: string, s: Partial<Srv> = {}) {
   const f: Srv = { me: meOf('tda'), items: [], sent: [], ...s };
@@ -69,7 +71,8 @@ function open(path: string, s: Partial<Srv> = {}) {
       if (f.failList) return { status: f.failList, body: { code: 'SERVER_INTERNAL', message: 'x' } };
       const kinds: Record<string, string[]> = { appr: ['appr', 'res'], cand: ['cand'], job: ['job'], cc: ['cc'], sys: ['sys'] };
       const chip = u.searchParams.get('chip') ?? 'all';
-      return { status: 200, body: { items: f.items.filter((x) => chip === 'all' || kinds[chip]!.includes(x.kind)), nextCursor: null, unread: f.items.filter((x) => !x.readAt).length } };
+      const ans = { status: 200, body: { items: f.items.filter((x) => chip === 'all' || kinds[chip]!.includes(x.kind)), nextCursor: null, unread: f.items.filter((x) => !x.readAt).length } };
+      return f.hold ? f.hold.then(() => ans) : ans;
     }
     if (u.pathname === '/api/v1/notifications/read') {
       if (f.failRead) return { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } };
@@ -301,6 +304,97 @@ describe('SSE 구독', () => {
     await waitFor(() => expect(FakeES.live).toHaveLength(0));
     other.close();
     await waitFor(() => expect(document.querySelector('#btn-bell .dot')).toBeNull());
+  });
+
+  const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 100)));
+  const held = () => {
+    let free = () => {};
+    const p = new Promise<void>((r) => (free = r));
+    return { p, free };
+  };
+
+  it('[BH-_shell-062] 열린 패널 — 다른 탭에서 계정이 바뀌면 바로 닫히고, 다시 열어도 새 계정 알림을 묻지도 보이지도 않는다(화면은 그대로)', async () => {
+    const other = new BroadcastChannel('neodb-cross-tab');
+    const { f, gets } = open('/mypage', { items: [note('1', { title: '앞 사람 알림' })] });
+    await ready(1);
+    fireEvent.click(await bell());
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    const n = gets('/api/v1/notifications');
+    f.items = [note('2', { title: '새 사람 알림' })];
+    other.postMessage({ kind: 'actor', id: 'tmodin' });
+    await waitFor(() => expect(document.querySelector('.npanel')).toBeNull());
+    other.close();
+    fireEvent.click(await bell());
+    await settle();
+    expect(document.querySelector('.npanel')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/(앞|새) 사람 알림/);
+    expect(gets('/api/v1/notifications')).toBe(n);
+    expect(where()).toBe('/mypage');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(meOf('tda').name);
+  });
+
+  it('[BH-_shell-062] 계정이 바뀌기 전에 물은 목록 · 읽음의 늦은 응답은 버린다', async () => {
+    const other = new BroadcastChannel('neodb-cross-tab');
+    const h = held();
+    open('/mypage', { items: [note('2', { title: '새 사람 알림' })], hold: h.p });
+    await ready(0);
+    fireEvent.click(await bell());
+    other.postMessage({ kind: 'actor', id: 'tmodin' });
+    await waitFor(() => expect(FakeES.live).toHaveLength(0));
+    other.close();
+    h.free();
+    await settle();
+    expect(document.querySelector('#btn-bell .dot')).toBeNull();
+    expect(document.querySelector('.npanel')).toBeNull();
+    expect(document.body.textContent).not.toContain('새 사람 알림');
+  });
+
+  it('bye(세션 끝) → 누구의 세션인지 확인하는 동안 패널을 닫고 묻지 않는다, 같은 사람으로 다시 붙으면 다시 열린다', async () => {
+    const { gets } = open('/mypage', { items: [note('1')] });
+    await ready(1);
+    fireEvent.click(await bell());
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    const n = gets('/api/v1/notifications');
+    FakeES.last.emit('bye', { code: 'SESSION_REVOKED', reconnect: false });
+    await waitFor(() => expect(document.querySelector('.npanel')).toBeNull());
+    fireEvent.click(await bell());
+    await settle();
+    expect(gets('/api/v1/notifications')).toBe(n);
+    await ready(1);
+    expect(document.querySelector('.npanel')).toBeNull();
+    fireEvent.click(await bell());
+    await waitFor(() => expect(rows()).toHaveLength(1));
+  });
+
+  it('첫 목록 조회 중에 SSE 알림이 먼저 옴 → 늦은 응답이 새 알림 · 안 읽음 수를 덮지 않는다', async () => {
+    const h = held();
+    const { f } = open('/mypage', { items: [note('1')], hold: h.p });
+    await ready(1);
+    fireEvent.click(await bell());
+    await settle();
+    f.items = [note('5', { title: '새 것' }), note('1')];
+    f.hold = undefined;
+    FakeES.last.emit('notification', { item: f.items[0], unread: 2 });
+    h.free();
+    await waitFor(() => expect(rows().map((r) => r.querySelector('.t')!.textContent)).toEqual(['새 것', '알림 1']));
+    await settle();
+    expect(rows()).toHaveLength(2);
+    expect((await bell()).getAttribute('aria-label')).toBe('알림 2건');
+  });
+
+  it('TOO_MANY로 밀려난 탭 — 다시 보이기만 해서는 묻지 않고, 그 뒤 실제 입력이 있을 때 한 번', async () => {
+    const { gets } = open('/mypage', { items: [note('1')] });
+    await ready(0);
+    fireEvent.keyDown(document.body, { key: 'a' }); // 조금 전 입력이 있었어도
+    FakeES.last.emit('bye', { code: 'TOO_MANY', reconnect: false });
+    for (let i = 0; i < 2; i++) fireEvent(document, new Event('visibilitychange'));
+    await settle();
+    expect(gets('/api/v1/notifications')).toBe(0);
+    fireEvent.keyDown(document.body, { key: 'a' });
+    await waitFor(async () => expect((await bell()).getAttribute('aria-label')).toBe('알림 1건'));
+    fireEvent.keyDown(document.body, { key: 'a' });
+    await settle();
+    expect(gets('/api/v1/notifications')).toBe(1);
   });
 
   it('로그아웃하면 끊는다', async () => {

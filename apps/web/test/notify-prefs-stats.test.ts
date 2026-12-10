@@ -72,6 +72,49 @@ describe('알림 설정', () => {
     expect(toasts()).toContain('마지막 저장값으로 되돌렸습니다');
   });
 
+  it('Ctrl+S · Cmd+S → 저장(브라우저 저장 창은 막음), 바뀐 것이 없으면 안내 — 어느 탭에서든', async () => {
+    const f = open();
+    fireEvent.click(await box(CC));
+    fireEvent.click(screen.getByRole('tab', { name: '프로필' }));
+    expect(fireEvent.keyDown(document.body, { key: 's' })).toBe(true);
+    expect(fireEvent.keyDown(document.body, { key: 's', ctrlKey: true })).toBe(false);
+    await waitFor(() => expect(toasts()).toContain('저장했습니다 — 알림 설정'));
+    expect(f.puts).toEqual([{ body: { appOff: [], mailOff: [] }, ifMatch: '2' }]);
+    expect(fireEvent.keyDown(document.body, { key: 'S', metaKey: true })).toBe(false);
+    expect(toasts()).toContain('바뀐 내용이 없습니다');
+    expect(f.puts).toHaveLength(1);
+  });
+
+  it('[변경 보기] — 바꾸기 전 → 후 값, 바깥 누르기 · Esc(초점은 단추로) · 되돌리면 닫힘', async () => {
+    open();
+    const cc = await box(CC);
+    expect($('#sb-diff')).toBeNull();
+    fireEvent.click(cc);
+    fireEvent.click(await box('내 신청 결과 (승인·반려·회수) 메일'));
+    const b = screen.getByRole('button', { name: '변경 보기' });
+    expect(b.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(b);
+    const pop = screen.getByRole('dialog', { name: '저장하지 않은 변경' });
+    expect(b.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(pop);
+    expect(pop.querySelector('.caption')!.textContent).toBe('저장하지 않은 변경 2건');
+    expect([...pop.querySelectorAll('li')].map((x) => x.textContent)).toEqual([
+      '알림 설정 · 알림 받기 · 내 신청 결과 (승인·반려·회수) 메일 켬 → 끔',
+      '알림 설정 · 알림 받기 · 참조 앱 알림 끔 → 켬',
+    ]);
+    fireEvent.keyDown(pop, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: '저장하지 않은 변경' })).toBeNull();
+    expect(document.activeElement).toBe(b);
+    fireEvent.click(b);
+    fireEvent.click(document.body);
+    expect(screen.queryByRole('dialog', { name: '저장하지 않은 변경' })).toBeNull();
+    fireEvent.click(b);
+    fireEvent.click($('#sb-revert')!);
+    expect($('#sb-pop')).toBeNull();
+    fireEvent.click(await box(CC));
+    expect($('#sb-pop')).toBeNull();
+  });
+
   it('저장 실패 → 되돌리고 알림', async () => {
     open([{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }]);
     fireEvent.click(await box(CC));

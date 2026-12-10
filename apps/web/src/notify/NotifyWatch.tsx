@@ -3,7 +3,7 @@
  * - ready: 안 읽음 수 + 화면에 떠 있는 것(패널 목록 · 결재함 · 영역)을 다시 읽는다 — changed는 다시 오지 않으므로(계약 x-sse refetchOnReady)
  * - notification · read: 서버가 준 값을 그대로 쓴다(조회하지 않음) / changed: 그 자료가 떠 있을 때만 다시 읽는다
  * - 다시 읽기는 모두 whenActive로 — 켜 두기만 한 탭이 세션을 잇지 않게
- * - 다른 사람의 연결(ready.userId ≠ 나)이면 아무것도 쓰지 않고 닫는다. bye 뒤 다른 사람이 로그인해 있으면 화면은 그대로 두고 알림만 비운다
+ * - 다른 사람의 연결(ready.userId ≠ 나)이면 아무것도 쓰지 않고 닫는다. 다른 사람이 로그인해 있으면 화면은 그대로 두고 알림만 비우고 막는다(gate)
  *   (BH-_shell-062 — 안내는 CrossTabWatch, 쓰기는 서버가 409로 막음 F-721). 세션이 끝났으면 나 조회를 무효화해 SessionGate 갈래로.
  */
 import { useEffect } from 'react';
@@ -14,9 +14,10 @@ import { useApi, useMeData } from '../context';
 import { CATALOG_KEY } from '../pages/system/useCatalog';
 import { identityEpochNow, ME_QUERY_KEY } from '../session/sessionIdentity';
 import { onCrossTab } from '../shell/crossTab';
-import { dropWhenActive, isActive, whenActive } from './active';
+import { dropWhenActive, isActive, onNextInput, whenActive } from './active';
+import { setGate } from './gate';
 import { connectEvents } from './stream';
-import { notifyKeys, putItem, reloadUnread, setUnread } from './useNotify';
+import { notifyKeys, putItem, reloadUnread, streamUnread } from './useNotify';
 
 /** 결재함 · 상단 숫자 · 연 문서 · 집계 — 화면에 떠 있는 것만(정책은 빼고) */
 function reloadApprovals(qc: QueryClient, docId?: string): void {
@@ -50,11 +51,19 @@ export function NotifyWatch() {
   const who = me.id;
   useEffect(() => {
     let offVisible = () => {};
-    const forget = () => {
+    // 패널을 닫고(NotifyBell) · 진행 중이던 목록 조회를 끊고 · 늦은 응답을 버린다
+    const shut = (why: 'checking' | 'switched') => {
+      setGate(why);
       dropWhenActive();
-      qc.setQueryData(notifyKeys.unread(who), 0);
       qc.removeQueries({ queryKey: notifyKeys.lists(who) });
     };
+    /** 다른 사람으로 바뀜 — 새로고침할 때까지 알림을 쓰지 않는다 */
+    const forget = () => {
+      shut('switched');
+      offVisible();
+      qc.setQueryData(notifyKeys.unread(who), 0);
+    };
+    setGate('open');
     const stop = connectEvents({
       event: (name, raw) => {
         const d = raw as Record<string, unknown>;
@@ -63,7 +72,8 @@ export function NotifyWatch() {
             forget();
             return false;
           }
-          setUnread(qc, who, d.unread);
+          setGate('open');
+          streamUnread(qc, who, d.unread);
           whenActive('ready', () => {
             void qc.invalidateQueries({ queryKey: notifyKeys.lists(who) });
             reloadApprovals(qc);
@@ -71,10 +81,10 @@ export function NotifyWatch() {
           });
         } else if (name === 'notification') {
           const item = d.item as Notification | undefined;
+          streamUnread(qc, who, d.unread);
           if (item && isNotifyId(item.id)) putItem(qc, who, item);
-          setUnread(qc, who, d.unread);
         } else if (name === 'read') {
-          setUnread(qc, who, d.unread);
+          streamUnread(qc, who, d.unread);
           whenActive('read', () => void qc.invalidateQueries({ queryKey: notifyKeys.lists(who) }));
         } else if (name === 'changed' && typeof d.id === 'string') {
           const id = d.id;
@@ -83,6 +93,7 @@ export function NotifyWatch() {
         }
         return true;
       },
+      ended: () => shut('checking'),
       check: async (why) => {
         // 서버 장애로 닫힌 것을 반복해 확인하느라 세션을 잇지 않게 — 쓰고 있을 때만 묻는다
         if (why === 'closed' && !isActive()) return 'retry';
@@ -99,8 +110,11 @@ export function NotifyWatch() {
       tooMany: () => {
         const f = () => {
           if (document.visibilityState === 'hidden') return;
-          void reloadUnread(api, qc, who);
-          void qc.invalidateQueries({ queryKey: notifyKeys.lists(who) });
+          // 보이기만 한 것은 쓰는 것이 아니다 — 조회가 세션 유휴 시각을 늘리므로 실제 입력을 기다린다
+          onNextInput('tooMany', () => {
+            void reloadUnread(api, qc, who);
+            void qc.invalidateQueries({ queryKey: notifyKeys.lists(who) });
+          });
         };
         document.addEventListener('visibilitychange', f);
         offVisible = () => document.removeEventListener('visibilitychange', f);
@@ -117,6 +131,7 @@ export function NotifyWatch() {
       offCross();
       offVisible();
       dropWhenActive();
+      setGate('open');
     };
   }, [who, api, qc]);
   return null;

@@ -25,6 +25,11 @@ const hhmm = () => {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 const SAVED_MS = 2500;
+/** 저장 · 되돌리기 뒤 바의 단추가 사라진다 — 초점이 거기 있었으면 열린 탭으로(목업 237줄) */
+function focusTab(): void {
+  const a = document.activeElement;
+  if (!a || a === document.body || a.closest('#setbar')) document.querySelector<HTMLElement>('.page-tabs [role="tab"][aria-selected="true"]')?.focus();
+}
 
 /** on = 이 탭이 열렸나 — 열기 전에는 읽지 않는다 */
 export function useNotifyPrefs(on: boolean) {
@@ -59,7 +64,15 @@ export function useNotifyPrefs(on: boolean) {
   }, [saved]);
   const d = q.data;
   const isOn = (kind: NotifyKind, ch: Ch): boolean => draft[keyOf(kind, ch)] ?? (d ? savedOn(d, kind, ch) : true);
-  const n = d ? (['app', 'mail'] as const).flatMap((ch) => cells(ch).filter((k) => isOn(k, ch) !== savedOn(d, k, ch))).length : 0;
+  /** 저장하지 않은 변경 — 칸 이름(목업 fName: 줄 이름 · 칸의 aria-label)과 바꾼 뒤 값(앞 값은 그 반대) */
+  const changes = d
+    ? NOTIFY_PREF_SPECS.flatMap((s) =>
+        (['app', 'mail'] as const)
+          .filter((ch) => s[ch] === 'opt' && isOn(s.kind, ch) !== savedOn(d, s.kind, ch))
+          .map((ch) => ({ key: keyOf(s.kind, ch), name: `알림 받기 · ${s.label} ${ch === 'app' ? '앱 알림' : '메일'}`, to: isOn(s.kind, ch) })),
+      )
+    : [];
+  const n = changes.length;
   const set = (kind: NotifyKind, ch: Ch, v: boolean) => {
     setSaved('');
     setDraft((x) => ({ ...x, [keyOf(kind, ch)]: v }));
@@ -95,6 +108,21 @@ export function useNotifyPrefs(on: boolean) {
       setBusy(false);
     }
   };
+  // Ctrl+S · Cmd+S = 저장 — 마이페이지 어느 탭에서든(목업 279줄 R-13)
+  const onKey = useRef<() => void>(() => {});
+  onKey.current = () => {
+    if (n) void save().then(focusTab);
+    else if (!running.current) toast('바뀐 내용이 없습니다', 'info');
+  };
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's') return;
+      e.preventDefault();
+      onKey.current();
+    };
+    document.addEventListener('keydown', f);
+    return () => document.removeEventListener('keydown', f);
+  }, []);
   // 저장하지 않은 변경이 있으면 새로고침 · 닫기를 한 번 묻는다(목업 281줄)
   useEffect(() => {
     if (!n) return;
@@ -102,7 +130,7 @@ export function useNotifyPrefs(on: boolean) {
     window.addEventListener('beforeunload', f);
     return () => window.removeEventListener('beforeunload', f);
   }, [n]);
-  return { q, n, busy, saved, isOn, set, revert, save };
+  return { q, n, changes, busy, saved, isOn, set, revert, save };
 }
 export type NotifyPrefsState = ReturnType<typeof useNotifyPrefs>;
 
@@ -176,9 +204,55 @@ export function NotifyTable({ p }: { p: NotifyPrefsState }) {
   );
 }
 
+/** [변경 보기] — 저장하지 않은 변경의 앞 → 뒤 값(목업 253 ~ 267줄) */
+function ChangesButton({ p }: { p: NotifyPrefsState }) {
+  const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    pop.current?.focus();
+    const onClick = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (!pop.current?.contains(t) && !btn.current?.contains(t)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setOpen(false);
+      btn.current?.focus();
+    };
+    document.addEventListener('click', onClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('click', onClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+  return (
+    <span className="u-rel">
+      <button ref={btn} type="button" className="btn ghost sm" id="sb-diff" aria-expanded={open} aria-controls={open ? 'sb-pop' : undefined} onClick={() => setOpen(!open)}>
+        변경 보기
+      </button>
+      {open && (
+        <div ref={pop} className="menu sb-pop open" id="sb-pop" role="dialog" aria-label="저장하지 않은 변경" tabIndex={-1}>
+          <div className="caption muted u-mb-8">저장하지 않은 변경 {p.n}건</div>
+          <ul className="sb-list">
+            {p.changes.map((c) => (
+              <li key={c.key}>
+                <b>알림 설정</b> · {c.name}
+                <span className="muted"> {c.to ? '끔' : '켬'} → </span>
+                <b>{c.to ? '켬' : '끔'}</b>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </span>
+  );
+}
+
 /** 저장 바 — 어느 탭에서든 저장하지 않은 변경이 있으면 보인다 */
 export function NotifyBar({ p }: { p: NotifyPrefsState }) {
-  const focusTab = () => document.querySelector<HTMLElement>('.page-tabs [role="tab"][aria-selected="true"]')?.focus();
   return (
     <div className={`setbar${p.n || p.saved ? ' show' : ''}`} id="setbar" role="region" aria-label="저장하지 않은 변경">
       <span id="sb-msg" aria-live="polite">
@@ -194,6 +268,7 @@ export function NotifyBar({ p }: { p: NotifyPrefsState }) {
           </span>
         ) : null}
       </span>
+      {p.n > 0 && <ChangesButton p={p} />}
       <span className="grow" />
       {p.n > 0 && (
         <>
