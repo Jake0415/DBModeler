@@ -15,7 +15,7 @@ import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
 import { randomUUID } from 'node:crypto';
 import { ensureArea, hashOf } from '../../../../packages/db/test/integration/snapshot-fixture.js';
 import { basisOf, computeJudge, createJudgeBuildJob, JUDGE_BUILD, JUDGE_ERRORS, judgeBuildKey, readJudge, runJudgeBuild, writeJudge, type JudgeBuildData, type JudgeWriteOutcome } from '../../src/judge/build.js';
-import { createJudgeScanJob, JUDGE_WAKE_CHANNEL, planScan, runJudgeScan } from '../../src/judge/scan.js';
+import { applyScanPlan, createJudgeScanJob, JUDGE_WAKE_CHANNEL, planScan, runJudgeScan } from '../../src/judge/scan.js';
 import { startJudgeWake, type JudgeWake } from '../../src/judge/wake.js';
 import { createRegistry, type JobDefinition, type JobSender } from '../../src/jobs/registry.js';
 import { installWorkerSchema } from '../../src/install.js';
@@ -480,6 +480,37 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     expect([r.r2!.st, r.r2!.code]).toEqual(['comb', 'T-ENDED']);
     const run = await runModelCheck(app.db, checkModelOf(toSnapshot(w.doc) as unknown as Record<string, unknown>), defaultCheckPolicy());
     expect(Object.fromEntries(run.rows.filter((v) => v.ai).map((v) => [v.ai!, v.code]))).toEqual({ r1: 'T-DONE', r2: 'T-ENDED' });
+  });
+
+  it('[F-571][ARCH-13.3] 훑기 계획(markStale) 뒤 짓기가 같은 세대 fresh를 커밋 — 늦게 온 훑기는 stale로 덮지 않는다 · 계획 때 상태 그대로면 stale', async () => {
+    await word('W-F571', '보관', 'KEEP');
+    const a = await ensureArea(app.pool, { system: 'JF' });
+    await new Work(a, 'JF').entity('e1', '보관', 'TB_KEEP', [at('f1', '보관'), at('f2', '이름')]).save();
+    await scan();
+    expect((await head(a))!.state).toBe('fresh');
+    const bump = async (abbr: string) => app.pool.query('update dict.words set abbr = $2 where id = $1', ['W-F571', abbr]);
+    // 다른 영역 짓기는 그대로 실행하고 이 영역만 보내기 기록(짓기가 다시 fresh로 덮어 결함을 가리지 않게)
+    const sentMine: string[] = [];
+    const lateDeps = { ...deps(), sendBuild: async (d: JudgeBuildData) => { if (d.areaId === a) sentMine.push(d.mode); else await runJudgeBuild(deps(), d); return 'job'; } };
+    // ① 계획 → (끼어든) 같은 세대 짓기 커밋 → 늦은 적용: 머리 fresh 그대로
+    await bump('KEP');
+    const g1 = (await gens()).dict;
+    const plan = await planScan(app.db);
+    const i = plan.targets.findIndex((t) => t.areaId === a);
+    expect(plan.decisions[i]).toMatchObject({ action: 'build', mode: 'items', markStale: true });
+    expect(await runJudgeBuild(deps(), { areaId: a, ver: 1, mode: 'items' })).toMatchObject({ headMoved: true });
+    expect([(await head(a))!.state, Number((await head(a))!.dict_gen)]).toEqual(['fresh', g1]);
+    await applyScanPlan(lateDeps, plan);
+    expect([(await head(a))!.state, Number((await head(a))!.dict_gen)]).toEqual(['fresh', g1]);
+    expect(sentMine).toEqual(['items']);
+    // ② 계획 때 상태 그대로(끼어든 쓰기 없음) → stale 표시
+    await bump('KP');
+    const plan2 = await planScan(app.db);
+    expect(plan2.decisions[plan2.targets.findIndex((t) => t.areaId === a)]).toMatchObject({ action: 'build', markStale: true });
+    await applyScanPlan(lateDeps, plan2);
+    expect((await head(a))!.state).toBe('stale');
+    await scan();
+    expect((await head(a))!.state).toBe('fresh');
   });
 
   describe('[ARCH-13.3] 사전 신청 전이 → appr.notify outbox → 영향 머리 stale → full → fresh(TP2502-01)', () => {

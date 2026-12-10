@@ -3,6 +3,7 @@ import { installBossOptions, runtimeBossOptions } from '../src/boss.js';
 import { syncSchedules, type ScheduleBoss } from '../src/install.js';
 import { createOutboxDispatchJob, OUTBOX_DISPATCH_CRON } from '../src/jobs/outbox.js';
 import { productionRegistry } from '../src/jobs/index.js';
+import { JUDGE_SCAN, JUDGE_SCAN_KEY } from '../src/judge/scan.js';
 import { JobDefinitionError, createRegistry, defineJob } from '../src/jobs/registry.js';
 
 // T-P2-203 — outbox 전달 깨우기(조정자 결정): 작업 정의의 예약(cron) 칸 → 설치(worker:install)가 pg-boss schedule로 등록 · 런타임은 예약 감시만.
@@ -57,5 +58,20 @@ describe('[T-P2-203] 설치의 예약 등록(syncSchedules)', () => {
   it('[ARCH-13.5] 런타임 옵션은 예약 감시를 켠다(기본값) · 설치 인스턴스는 예약을 돌리지 않는다', () => {
     expect(runtimeBossOptions('postgres://x').schedule).not.toBe(false);
     expect(installBossOptions('postgres://x').schedule).toBe(false);
+  });
+});
+
+describe('[F-570] 예약에도 작업의 singletonKey', () => {
+  /** 넘긴 옵션을 그대로 기록하는 pg-boss */
+  class OptsBoss extends FakeBoss {
+    opts = new Map<string, object>();
+    override async schedule(name: string, cron: string, data: object, o: { tz: string }) { this.opts.set(name, o); await super.schedule(name, cron, data, o); }
+  }
+
+  it('[F-570] judge.scan 1분 cron은 다른 경로 훑기와 같은 singletonKey(scan)로 등록 — exclusive 큐에서 겹치지 않는다 · 키 없는 작업은 키 없이', async () => {
+    const b = new OptsBoss();
+    await syncSchedules(b, productionRegistry());
+    expect(b.opts.get(JUDGE_SCAN)).toEqual({ tz: 'UTC', singletonKey: JUDGE_SCAN_KEY });
+    expect(b.opts.get('outbox.dispatch')).toEqual({ tz: 'UTC' });
   });
 });

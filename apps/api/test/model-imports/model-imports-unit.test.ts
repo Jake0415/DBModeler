@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { DEFAULT_IMPORT_CHOICES, MODEL_DEF_HEADER_SPEC } from '@neodb/domain';
-import { liveItems, entitiesMap } from '@neodb/model-doc';
+import { addEntity, buildImport, createDoc, deleteEntity, liveItems, entitiesMap } from '@neodb/model-doc';
 import { checkModelDef, planModelDef, type PlanArea, type PlanEntity, type SheetRows } from '@neodb/rules';
 import { AppError } from '../../src/common/errors.js';
 import { buildNewAreaDoc } from '../../src/model-imports/apply.js';
@@ -167,5 +167,35 @@ describe('[BH-import-excel-068][T-P2-302c] 새 영역 설명', () => {
     expect([...e].length).toBe(AREA_DESC_MAX);
     expect(lone(e)).toBe(false);
     expect(e).not.toContain('😀');
+  });
+});
+
+describe('[F-521] 되살린 항목이 든 가져오기 묶음의 취소 — 지금 동작 고정(정책 확인 전, 26 §8-1 · BH-import-excel-097)', () => {
+  const col = (phys: string, logical: string, pk = false) => ({ phys, logical, t: 'VARCHAR2', len: '10', scale: null, pk, required: pk, defaultValue: null, desc: null, fkCand: null });
+  const table = (phys: string, logical: string, columns: ReturnType<typeof col>[]) => ({ phys, logical, desc: null, logicalAlts: [], descAlts: [], columns });
+
+  it('[F-521][BH-import-excel-097] 지운 엔터티를 되살린(revive · deleted) 가져오기를 취소하면 — 되살린 엔터티 · 그 속성도 삭제 집합에 든다(가져오기가 만든 항목과 똑같이 다시 지움) · 기존 엔터티는 남김', () => {
+    const doc = createDoc({ systemCode: 'ERP', area: '11111111-1111-4111-8111-111111111111', ver: 1 });
+    addEntity(doc, { id: 'e-keep', name: '회사', phys: 'KEEP_M', attrs: [{ id: 'a-keep', name: '회사코드', phys: 'KEEP_CD', pk: true, nn: true }] });
+    addEntity(doc, { id: 'e-old', name: '옛표', phys: 'OLD_M', attrs: [{ id: 'a-old', name: '옛코드', phys: 'OLD_CD', pk: true, nn: true }] });
+    deleteEntity(doc, 'e-old', { by: 'u', at: '2026-12-01T00:00:00Z', grp: 'g-old' });
+    let n = 0;
+    const built = buildImport(doc, {
+      batchId: 'b-revive', draft: { tables: [table('OLD_M', '옛표', [col('OLD_CD', '옛코드', true)]), table('NEW_M', '새표', [col('NEW_CD', '새코드', true)])] },
+      plan: { tables: [{ phys: 'OLD_M', action: 'revive', revive: { source: 'deleted', entityId: 'e-old' } }, { phys: 'NEW_M', action: 'add', revive: null }], relations: [] },
+      otherEntities: {}, reviveEntities: {}, newId: () => `n-${++n}`,
+    });
+    expect(built.review).toEqual([]);
+    expect(built.counts.revived).toBe(1);
+    const live = liveItems(doc);
+    expect(live.entities.map((e) => e.id).filter((x) => x !== 'e-keep' && x !== 'e-old')).toHaveLength(1);
+    expect(live.entities.map((e) => e.id)).toEqual(expect.arrayContaining(['e-keep', 'e-old']));
+    const r = undoRemoveSet({ created: new Set(built.createdIds), live, edited: new Set(), alsoRemove: [] });
+    // 지금 동작: 되살린 e-old · a-old도 지운다(되살리기 전 ‘지움’ 상태로 돌아감) — 남기는 정책이 정해지면 이 시험을 바꾼다(F-521)
+    expect(r.remove.has('e-old')).toBe(true);
+    expect(r.remove.has('a-old')).toBe(true);
+    expect(r.remove.has('e-keep')).toBe(false);
+    expect(r.remove.has('a-keep')).toBe(false);
+    expect(r.entities).toBe(2);
   });
 });

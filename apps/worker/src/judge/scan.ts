@@ -116,7 +116,8 @@ export async function applyScanPlan(deps: ScanDeps, plan: ScanPlan, t0: number =
         if (basis && (await markIfUnchanged(deps.db, t, basis))) out.marked += 1;
         continue;
       }
-      if (d.markStale && basis && (await markJudgeHead(deps.db, t.areaId, t.ver, { basis, state: 'stale' }))) out.staled += 1;
+      // 계획 때 본 머리(상태 · 갱신 시각)가 그대로일 때만 stale(F-571 — 계획 뒤 짓기가 같은 세대 fresh를 커밋했으면 덮지 않는다)
+      if (d.markStale && basis && (await markIfUnchanged(deps.db, t, basis, 'stale'))) out.staled += 1;
       if ((await deps.sendBuild({ areaId: t.areaId, ver: t.ver, mode: d.mode })) !== null) out.sent += 1;
       if (d.mode === 'full') out.full += 1;
       else out.items += 1;
@@ -142,15 +143,16 @@ type MarkBasis = Parameters<typeof markJudgeHead>[3]['basis'];
  * 계획과 적용 사이에 결재 트랜잭션(apps/api judge-stale markDictDocHeadsStale — 사전 문서가 끝날 때)이 머리를 stale로 바꿨으면 건너뛴다:
  * 그 stale은 판정 입력(열린 신청)이 바뀌었다는 뜻이라 세대만 올려 fresh로 덮으면 옛 판정이 다시 최신으로 보인다. 다음 훑기가 stale 머리를 full로 다시 짓는다.
  * 잠금 순서는 결재 쪽과 같다(버전 FOR SHARE → 머리 FOR UPDATE) — 결재가 커밋할 때까지 기다린 뒤 커밋된 머리를 다시 읽는다. 갱신 시각이 없는 계획은 적용하지 않는다.
+ * markStale도 같은 조건으로 state 'stale'(F-571 — 계획 뒤 짓기가 같은 세대 fresh를 커밋했으면 갱신 시각이 달라 건너뛴다).
  */
-export async function markIfUnchanged(db: Db, t: ScanTarget, basis: MarkBasis): Promise<boolean> {
+export async function markIfUnchanged(db: Db, t: ScanTarget, basis: MarkBasis, state: 'fresh' | 'stale' = 'fresh'): Promise<boolean> {
   const h = t.head;
   if (!h?.at) return false;
   return db.transaction(async (tx) => {
     if (!rowsOf(await tx.execute(sql`select 1 as ok from model.model_versions where area_id = ${t.areaId} and ver = ${t.ver} for share`)).length) return false;
     const [cur] = rowsOf<{ state: string; at: string }>(await tx.execute(sql`select state, updated_at::text as at from model.judge_heads where area_id = ${t.areaId} and ver = ${t.ver} for update`));
     if (!cur || cur.state !== h.state || cur.at !== h.at) return false;
-    return markJudgeHead(tx, t.areaId, t.ver, { basis, state: 'fresh' });
+    return markJudgeHead(tx, t.areaId, t.ver, { basis, state });
   });
 }
 

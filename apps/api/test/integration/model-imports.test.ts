@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { and, eq, like } from 'drizzle-orm';
+import { and, eq, like, sql } from 'drizzle-orm';
 import * as Y from 'yjs';
 import { schema } from '@neodb/db';
 import { MODEL_DEF_HEADER_SPEC, type Role } from '@neodb/domain';
@@ -126,7 +126,7 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
   }, 300_000);
   afterAll(async () => { await api?.close(); await pg?.stop(); fs.rmSync(files, { recursive: true, force: true }); delete process.env.FILES_DIR; });
 
-  it('[RV-R02][BH-import-excel-068][T-P2-302c][F-465][TP2302c-01] ① 올리기 → 읽기 작업 → ready · 계획 → 적용(새 영역) → 작업본에 엔터티 · imp · change_batches · before_import → 취소(영역째 30일 보관)', async () => {
+  it('[RV-R02][BH-import-excel-068][T-P2-302c][F-465][TP2302c-01][F-421] ① 올리기 → 읽기 작업 → ready · 계획 → 적용(새 영역) → 작업본에 엔터티 · imp · change_batches · before_import → 취소(영역째 30일 보관)', async () => {
     const data = await xlsx();
     const u = await upload('tmod', { areaName: '인사 신규' }, { name: '../정의서.xlsx', data });
     expect(u.status, JSON.stringify(u.body)).toBe(202);
@@ -198,6 +198,26 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect(ar!.deletedAt).not.toBeNull();
     expect(ar!.purgeAt!.getTime() - ar!.deletedAt!.getTime()).toBeGreaterThan(29 * 86400_000);
     expect((await pg.db.select().from(B).where(eq(B.id, id)))[0]!.status).toBe('undone');
+    // [F-421] 영역째 취소도 restore 묶음을 남긴다 — 원래 묶음 undone_by = 응답 changeBatchId(restore · 같은 영역 · 버전 · 실행자)
+    expect(un.body.changeBatchId).toEqual(expect.any(String));
+    const [orig] = await pg.db.select().from(CB).where(eq(CB.id, (await pg.db.select().from(B).where(eq(B.id, id)))[0]!.changeBatchId!));
+    expect(orig!.undoneBy).toBe(un.body.changeBatchId);
+    const [rs] = await pg.db.select().from(CB).where(eq(CB.id, un.body.changeBatchId as string));
+    expect(rs).toMatchObject({ kind: 'restore', areaId, ver: 1, by: 'tmod', seqFrom: 1, seqTo: 1 });
+    // [TP3016-02] 멱등 응답 캐시가 없어도(만료 · 지움) 같은 키 · 같은 If-Match 재요청 = 최초 응답 그대로(areaDeleted true · 같은 restore 묶음 id) · 쓰기 0
+    const writes = async () => ({
+      cb: (await pg.db.select({ id: CB.id }).from(CB).where(eq(CB.areaId, areaId))).length,
+      audit: (await pg.owner.db.select({ n: sql<number>`count(*)::int` }).from(AE))[0]!.n,
+      batch: (await pg.db.select({ rev: B.rev, status: B.status }).from(B).where(eq(B.id, id)))[0],
+      area: (await pg.db.select({ rev: AREA.rev }).from(AREA).where(eq(AREA.id, areaId)))[0],
+    });
+    const w0 = await writes();
+    expect((await pg.owner.pool.query("delete from api.idempotency_keys where key = 'u3'")).rowCount).toBe(1);
+    const re = await req('POST', `/model-imports/${id}/undo`, { who: 'tmod', body: { dryRun: false, seq: 1 }, ifMatch: 3, idem: 'u3' });
+    expect(re.status, JSON.stringify(re.body)).toBe(200);
+    expect(re.body).toEqual(un.body);
+    expect(re.body).toMatchObject({ areaDeleted: true, changeBatchId: un.body.changeBatchId });
+    expect(await writes()).toEqual(w0);
   });
 
   it('[F-590][RV-R02] 가져오기 이력 행 ver · undoableHere — 같은 편집 중 버전만 true(취소됨 · 결재 중 · 확정본 · 다른 버전 false) · 범위 밖 403 유지', async () => {
@@ -403,6 +423,33 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     const r3 = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: true, alsoRemove: [dept.id] }, ifMatch: a.rev, idem: `sum-${Math.random()}` });
     expect(r3.body).toMatchObject({ dryRun: true, remove: 2, relations: 2 });
     expect((r3.body.edited as Array<{ itemId: string; removed: boolean }>).map((x) => [x.itemId, x.removed])).toEqual([[dept.id, true]]);
+  });
+
+  it('[F-762][F-742] 가져온 관계를 고친 뒤 취소 미리 보기 — 관계 행은 entityId · entityName 키가 없다(엔터티 · 속성 행만 엔터티 열쇠)', async () => {
+    const a = await applied('관계 고침', [
+      ['REL_EMP_M', '사원', '', 'EMP_NO', '사원번호', 'VARCHAR2', '10', '', 'Y', 'Y'],
+      ['REL_EMP_M', '사원', '', 'DEPT_CD', '부서코드', 'VARCHAR2', '5', '', '', 'Y', '', '', 'REL_DEPT_M', 'DEPT_CD'],
+      ['REL_DEPT_M', '부서', '', 'DEPT_CD', '부서코드', 'VARCHAR2', '5', '', 'Y', 'Y'],
+    ]);
+    const d = new Y.Doc();
+    const [cp] = await pg.db.select().from(CP).where(eq(CP.areaId, a.areaId));
+    Y.applyUpdate(d, new Uint8Array(cp!.state));
+    for (const u of await pg.db.select().from(YU).where(eq(YU.areaId, a.areaId))) Y.applyUpdate(d, new Uint8Array(u.update));
+    const live = liveItems(d);
+    expect(live.relations.length).toBe(1);
+    const rel = live.relations[0]!;
+    const emp = live.entities.find((e) => e.phys === 'REL_EMP_M')!;
+    // 동료가 seq 2에서 관계와 사원 속성 하나를 고침
+    await pg.db.insert(YU).values({ areaId: a.areaId, ver: 1, seq: 2, userId: 'tbiz', update: Buffer.from(Y.encodeStateAsUpdate(new Y.Doc())) });
+    await pg.db.insert(IC).values([{ areaId: a.areaId, ver: 1, itemKey: rel.id, seq: 2, userId: 'tbiz' }, { areaId: a.areaId, ver: 1, itemKey: emp.attrs[0]!.id, seq: 2, userId: 'tbiz' }]);
+    const r = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: true }, ifMatch: a.rev, idem: `rel-${Math.random()}` });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const rows = Object.fromEntries((r.body.edited as Array<Record<string, unknown>>).map((x) => [x.itemId as string, x]));
+    expect(Object.keys(rows).sort()).toEqual([rel.id, emp.attrs[0]!.id].sort());
+    expect(rows[rel.id]).not.toHaveProperty('entityId');
+    expect(rows[rel.id]).not.toHaveProperty('entityName');
+    expect(rows[rel.id]).toMatchObject({ itemId: rel.id, by: 'tbiz', removed: false });
+    expect(rows[emp.attrs[0]!.id]).toMatchObject({ entityId: emp.id, entityName: '사원' });
   });
 
   it('[RV-R02][TP2302-R1-03] 같은 엔터티의 속성 둘을 고치고 하나만 함께 지우기 — 미리 보기의 삭제 수 · 항목별 removed가 최종 삭제 집합과 같다', async () => {

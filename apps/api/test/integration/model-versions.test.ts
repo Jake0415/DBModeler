@@ -16,7 +16,7 @@ import { addEntity, entitiesMap, initDoc, setAttrStd, toSnapshot } from '@neodb/
 import { snapshotHash } from '@neodb/rules';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { NEXT_VERSION_ACT, freezeKeyOf, freezeOwnerOf } from '../../src/model-versions/model-versions.service.js';
-import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
+import { PW, addUser, appUrl, startApi, until, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
 /*
@@ -128,11 +128,13 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
         calls.push({ op, key: b.key, area: b.areaId, ver: b.ver, ...(b.reason ? { reason: b.reason } : {}), idleInTx: rows[0]!.n });
         const id = `${b.areaId}:${b.ver}`;
         if (op === 'unfreeze') {
+          // 602c FreezeService.unfreeze와 같게(F-566) — 버전 행부터 읽는다: 없으면 not_found(메모리 고정이 남아 있어도)
+          const u = await pg.owner.pool.query<{ freeze_key: string | null; frozen_seq: string | null }>('select freeze_key, frozen_seq from model.model_versions where area_id = $1 and ver = $2', [b.areaId, b.ver]);
+          if (!u.rows[0]) return send(200, { ok: false, reason: 'not_found' });
           const f = frozen.get(id);
           if (!f) {
             // 602c — 메모리 고정이 없으면 DB 칸으로 답한다(칸 비우기는 API 몫)
-            const u = await pg.owner.pool.query<{ freeze_key: string | null; frozen_seq: string | null }>('select freeze_key, frozen_seq from model.model_versions where area_id = $1 and ver = $2', [b.areaId, b.ver]);
-            const k = u.rows[0]?.freeze_key ?? null;
+            const k = u.rows[0].freeze_key;
             if (k === null) return send(200, { ok: false, reason: 'not_frozen' });
             if (k !== b.key) return send(200, { ok: false, reason: 'key_mismatch' });
             return send(200, { ok: true, seq: Number(u.rows[0]!.frozen_seq), at: new Date().toISOString() });
@@ -143,10 +145,19 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
         }
         if (freezeGate) await freezeGate(b.key);
         if (mode === 'hang') return; // 응답하지 않음 — API 시간 제한(10초)
-        const v = await pg.owner.pool.query<{ state: string; freeze_key: string | null; frozen_seq: string | null; frozen_hash: string | null; frozen_at: Date | null }>(
-          'select state, freeze_key, frozen_seq, frozen_hash, frozen_at from model.model_versions where area_id = $1 and ver = $2', [b.areaId, b.ver]);
+        const readV = () => pg.owner.pool.query<{ state: string; freeze_key: string | null; frozen_seq: string | null; frozen_hash: string | null; frozen_at: Date | null; expired: boolean }>(
+          'select state, freeze_key, frozen_seq, frozen_hash, frozen_at, (frozen_seq is not null and freeze_expires_at <= now()) as expired from model.model_versions where area_id = $1 and ver = $2', [b.areaId, b.ver]);
+        let v = await readV();
         if (!v.rows[0]) return send(200, { ok: false, reason: 'not_found' });
         if (v.rows[0].state !== 'edit') return send(200, { ok: false, reason: 'not_edit' });
+        // 602c(F-566) — 만료된 고정 칸은 먼저 만료 정리(store.releaseExpired: 같은 key · 만료일 때만 칸 비우기 + rev +1) 뒤 다시 읽는다. 메모리 고정도 DB를 따른다
+        if (v.rows[0].expired) {
+          await pg.owner.pool.query(`update model.model_versions set frozen_seq = null, frozen_hash = null, frozen_at = null, frozen_by = null, freeze_key = null, freeze_expires_at = null,
+            rev = rev + 1, updated_at = now() where area_id = $1 and ver = $2 and state = 'edit' and freeze_key = $3 and freeze_expires_at < now()`, [b.areaId, b.ver, v.rows[0].freeze_key]);
+          v = await readV();
+          if (!v.rows[0]) return send(200, { ok: false, reason: 'not_found' });
+          if (v.rows[0].state !== 'edit') return send(200, { ok: false, reason: 'not_edit' });
+        }
         // 602c(실제 collab과 맞춤) — DB 고정 칸이 있으면 그것이 근거: 다른 key면 frozen_other_key, 같은 key면 그 값(멱등 · 메모리 고정의 key도 DB로 맞춤 — setFreeze)
         const row = v.rows[0];
         if (row.freeze_key !== null) {
@@ -841,6 +852,109 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect(r.status, JSON.stringify(r.body)).toBe(201);
       expect(r.body).toMatchObject({ frozenSeq: seq });
       expect([await snapCount(a), await docCount(a)]).toEqual([1, 1]);
+    });
+
+    it('[F-565] 이어받은 고정은 DB 만료를 그대로 — 이전 시도 때 TTL(120초)로 정한 만료가 재시도의 현재 TTL(600초)로 다시 계산되지 않는다', async () => {
+      const a = await mkArea('F565-이어받기만료');
+      await edit(a, 1, goodModel(a, 1));
+      const key = `k-${randomUUID()}`;
+      const old = freezeKeyOf('tmod', key, 'dead-attempt');
+      const seq = await maxSeq(a, 1);
+      const hash = snapshotHash(toSnapshot(await replay(a, 1, seq)));
+      const at = new Date(Date.now() - 1000);
+      const expires = new Date(at.getTime() + 120_000);
+      await pg.owner.db.update(MV).set({ frozenSeq: seq, frozenHash: hash, frozenAt: at, frozenBy: 'tmod', freezeKey: old, freezeExpiresAt: expires })
+        .where(and(eq(MV.areaId, a), eq(MV.ver, 1)));
+      frozen.set(`${a}:1`, { key: old, seq, at: at.toISOString(), hash });
+      const b = await body(a);
+      // 고정 기록(③) 뒤 · 커밋 트랜잭션이 버전 행을 잠그기 직전 — DB 고정 칸을 읽는다
+      let seen: { key: string | null; exp: Date | null } | undefined;
+      const hook = api.interleave('before', /from "model"\."model_versions".*for update/i, async () => {
+        const v = await verRow(a);
+        seen = { key: v.freezeKey, exp: v.freezeExpiresAt };
+      });
+      const r = await submit('tmod', a, 1, b, key);
+      hook.off();
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      expect(seen?.key?.startsWith(freezeOwnerOf('tmod', key))).toBe(true);
+      expect(seen?.key).not.toBe(old);
+      expect(seen?.exp?.getTime()).toBe(expires.getTime());
+    });
+
+    it('[F-566] 만료된 다른 키 고정이 남은 버전 — collab(602c)이 만료 정리(rev +1) 뒤 새로 고정 → 옛 rev 신청은 409 STALE_REVISION · 새 rev로 다시 신청하면 201', async () => {
+      const a = await mkArea('F566-만료고정');
+      await edit(a, 1, goodModel(a, 1));
+      const seq = await maxSeq(a, 1);
+      const hash = snapshotHash(toSnapshot(await replay(a, 1, seq)));
+      const at = new Date(Date.now() - 700_000);
+      await pg.owner.db.update(MV).set({ frozenSeq: seq, frozenHash: hash, frozenAt: at, frozenBy: 'tmod2', freezeKey: freezeKeyOf('tmod2', `k-${randomUUID()}`, 'gone'), freezeExpiresAt: new Date(at.getTime() + 600_000) })
+        .where(and(eq(MV.areaId, a), eq(MV.ver, 1)));
+      const b = await body(a);
+      const r1 = await submit('tmod', a, 1, b);
+      expect(r1.status, JSON.stringify(r1.body)).toBe(409);
+      expect(r1.body).toMatchObject({ code: 'CONFLICT_STALE_REVISION', detail: { rev: b.expectedRev + 1 } });
+      const r2 = await submit('tmod', a, 1, await body(a));
+      expect(r2.status, JSON.stringify(r2.body)).toBe(201);
+      expect(await verRow(a)).toMatchObject({ state: 'review', freezeKey: null });
+    });
+
+    it('[F-746][BH-ddl-027] 미리 검사 뒤 · 사본 저장 전에 시스템 스키마가 바뀌어 커밋됨 — 사본 schema_name은 저장 트랜잭션 시점 이름', async () => {
+      const a = await mkArea('F746-스키마');
+      await edit(a, 1, goodModel(a, 1));
+      const [before] = await pg.owner.pool.query<{ schema_name: string }>("select schema_name from catalog.systems where code = 'ERP'").then((x) => x.rows);
+      // 고정 기록(③) 뒤 · 커밋 트랜잭션이 시스템 행을 읽기(첫 잠금 — TP3016-01) 직전에 다른 트랜잭션이 스키마를 바꿔 커밋
+      const hook = api.interleave('before', /from "catalog"\."systems".*for share/i, async () => {
+        await pg.owner.pool.query("update catalog.systems set schema_name = 'erp_f746' where code = 'ERP'");
+      });
+      try {
+        const r = await submit('tmod', a, 1, await body(a));
+        expect(hook.fired).toBe(true);
+        expect(r.status, JSON.stringify(r.body)).toBe(201);
+        const [s] = await pg.db.select({ schemaName: SNAP.schemaName }).from(SNAP).where(eq(SNAP.id, r.body.snapshotId as string));
+        expect(s!.schemaName).toBe('erp_f746');
+      } finally {
+        hook.off();
+        await pg.owner.pool.query('update catalog.systems set schema_name = $1 where code = $2', [before!.schema_name, 'ERP']);
+      }
+    });
+
+    it('[TP3016-01][F-746] 제출 커밋 트랜잭션이 업무 잠금을 잡은 사이 같은 버전 가져오기 취소가 들어옴 — 잠금 순서(시스템 → 버전)가 같아 교착 없이 취소가 기다렸다 409 LOCK_HELD · 제출 201', async () => {
+      const a = await mkArea('TP3016-교착');
+      await edit(a, 1, goodModel(a, 1));
+      const own = pg.owner.db;
+      const cb = randomUUID(), bid = randomUUID();
+      await own.insert(schema.changeBatches).values({ id: cb, areaId: a, ver: 1, kind: 'import_excel', by: 'tmod', seqFrom: 1, seqTo: 1, createdIds: [] } as never);
+      await own.insert(schema.intakeBatches).values({
+        id: bid, kind: 'model_def', systemCode: 'ERP', target: 'existing_area', areaId: a, status: 'applied', by: 'tmod', changeBatchId: cb, appliedAt: new Date(),
+        fileName: 'def.xlsx', fileKey: `uploads/2026/12/${bid}.xlsx`, fileSha256: 'a'.repeat(64), fileBytes: 1, baseVer: 1, baseSeq: 0,
+      } as never);
+      const [{ rev }] = await own.select({ rev: schema.intakeBatches.rev }).from(schema.intakeBatches).where(eq(schema.intakeBatches.id, bid)) as [{ rev: number }];
+      const deadlocks = async () => {
+        await pg.owner.pool.query('select pg_stat_clear_snapshot()');
+        return Number((await pg.owner.pool.query<{ n: string }>('select deadlocks as n from pg_stat_database where datname = current_database()')).rows[0]!.n);
+      };
+      const dl0 = await deadlocks();
+      let undo: Promise<Reply> | null = null;
+      // 제출 트랜잭션이 첫 업무 잠금을 잡은 뒤(신청번호 권고 잠금 직전) 취소를 보내고, 취소가 잠금 대기에 들어간 것을 확인한 뒤 제출을 계속한다
+      const hook = api.interleave('before', /pg_advisory_xact_lock\(hashtextextended/i, async () => {
+        undo = req('POST', `/model-imports/${bid}/undo`, { who: 'tmod', key: `k-${randomUUID()}`, ifMatch: Number(rev), body: { dryRun: false, seq: 1 } });
+        await until(async () => (await pg.owner.pool.query<{ n: number }>(
+          // pg_locks는 다른 계정(앱 계정) 연결의 대기도 보인다 — 허가되지 않은 잠금 + 막는 연결이 있음 = 잠금 대기
+          'select count(*)::int as n from pg_locks where not granted and cardinality(pg_blocking_pids(pid)) > 0',
+        )).rows[0]!.n > 0, '가져오기 취소가 잠금 대기', 10_000);
+      });
+      try {
+        const r = await submit('tmod', a, 1, await body(a));
+        expect(hook.fired).toBe(true);
+        expect(r.status, JSON.stringify(r.body)).toBe(201);
+        const u = await undo!;
+        expect(await deadlocks(), '교착 0건').toBe(dl0);
+        expect(u.status, JSON.stringify(u.body)).toBe(409);
+        expect(u.body).toMatchObject({ code: 'LOCK_HELD', detail: { reason: 'review' } });
+        expect((await pg.db.select({ status: schema.intakeBatches.status }).from(schema.intakeBatches).where(eq(schema.intakeBatches.id, bid)))[0]!.status).toBe('applied');
+      } finally {
+        hook.off();
+      }
     });
 
     it('[TPG6F10-03][BH-model-358] 미리 검사를 함께 통과한 동시 신청 두 건 — 늦은 쪽이 collab not_edit를 받아도 CONFLICT_DUPLICATE(번호는 볼 수 있을 때만) · 한 건 201 · 문서 1건 · 늦은 쪽 unfreeze 없음', async () => {

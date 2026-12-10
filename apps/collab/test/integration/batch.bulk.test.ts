@@ -270,31 +270,34 @@ describe('통합: 표준 맞추기 적용 묶음 bulk(T-P2-503c)', () => {
   }
   const blockers = async (pid: number) => (await w.sql<{ b: number[] }>(`select pg_blocking_pids($1) as b`, [pid]))[0]!.b.map(Number);
 
-  it('[MD-52] TP2503c-01 최종 세대 확인 → 커밋까지 세대 행 잠금 유지 — 커밋 직전에 멈춘 bulk가 judge_bump를 막음(pg_blocking_pids) · bulk 커밋 뒤 bump가 끝나 세대 오름 · bulk는 옛 세대로 저장 · 다음 요청은 새 세대를 봄', async () => {
+  it('[MD-52][F-623] TP2503c-01 최종 세대 확인 → 커밋까지 세대 행 잠금 유지 — 커밋 직전에 멈춘 bulk가 judge_bump를 막음(pg_blocking_pids) · bulk 커밋 뒤 bump가 끝나 세대 오름 · bulk는 옛 세대로 저장 · 다음 요청은 새 세대를 봄', async () => {
     const areaId = await area('맞추기-잠금유지');
     const a = await open('mod', areaId);
     const g0 = await gens();
     const req = await bulkReq(areaId, [item(a.doc, 'attr', 'a-tel', 'e-cust', 'mark_na', { s: 'na', why: 'x' })]);
     let bulkPid = 0;
     let release: (() => void) | undefined;
-    const paused = new Promise<void>((ready) => {
-      hold = async (tx) => {
-        bulkPid = Number((await tx.execute(sql`select pg_backend_pid() as pid`) as unknown as { rows: Array<{ pid: number }> }).rows[0]!.pid);
-        ready();
-        await new Promise<void>((r) => { release = r; });
-      };
-    });
-    const pending = post(areaId, req);
-    await paused;                                   // 최종 세대 확인을 마치고 커밋 직전(업무 단계)에 멈춤
-    const bump = await w.pg.owner.pool.connect();
+    let bump: Awaited<ReturnType<typeof w.pg.owner.pool.connect>> | undefined;
+    let pending: ReturnType<typeof post> | undefined;
+    // F-623 — 걸쇠 설치부터 try/finally: 멈춘 뒤 연결 얻기(pool.connect) 등이 실패해도 걸쇠를 풀고 멈춘 묶음이 끝난 뒤 정리한다
     try {
+      const paused = new Promise<void>((ready) => {
+        hold = async (tx) => {
+          bulkPid = Number((await tx.execute(sql`select pg_backend_pid() as pid`) as unknown as { rows: Array<{ pid: number }> }).rows[0]!.pid);
+          ready();
+          await new Promise<void>((r) => { release = r; });
+        };
+      });
+      pending = post(areaId, req);
+      await paused;                                 // 최종 세대 확인을 마치고 커밋 직전(업무 단계)에 멈춤
+      bump = await w.pg.owner.pool.connect();
       const bumpPid = Number((await bump.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!.pid);
       await bump.query('begin');
       const bumping = bump.query<{ gen: string }>(`select model.judge_bump('dict') as gen`);
       await until('judge_bump가 bulk 저장 트랜잭션에 막힘', async () => (await blockers(bumpPid)).includes(bulkPid));
       hold = null;
       release!();
-      const r = await pending;
+      const r = (await pending)!;
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       expect(r.body).toMatchObject({ applied: 1, review: [] });
       expect(Number((await bumping).rows[0]!.gen)).toBe(g0.dict! + 1);
@@ -302,8 +305,9 @@ describe('통합: 표준 맞추기 적용 묶음 bulk(T-P2-503c)', () => {
     } finally {
       hold = null;
       release?.();                                  // 실패해도 멈춘 묶음을 풀어 정리가 막히지 않게
-      await bump.query('rollback').catch(() => undefined);
-      bump.release();
+      await pending?.catch(() => undefined);        // 멈췄던 묶음이 끝난 뒤 정리
+      await bump?.query('rollback').catch(() => undefined);
+      bump?.release();
     }
     expect((await gens()).dict).toBe(g0.dict! + 1);
     // bulk는 확인한 옛 세대로 저장됨(정상)
@@ -396,7 +400,7 @@ describe('통합: 표준 맞추기 적용 묶음 bulk(T-P2-503c)', () => {
     expect(attr(a.doc, 'e-ord', 'o-cust')).toMatchObject({ type: 'V', len: 10 });
   });
 
-  it('[ARCH-13.1] 적용 0건(모두 재검토) — 200 applied 0 · 빈 갱신 1행 · before_bulk · 감사(review)', async () => {
+  it('[ARCH-13.1][F-613] 적용 0건(모두 재검토) — 200 applied 0 · 빈 갱신 1행 · before_bulk · 감사(review)', async () => {
     const areaId = await area('맞추기-0건');
     const a = await open('mod', areaId), peer = await open('mod2', areaId);
     const items = [item(a.doc, 'attr', 'a-tel', 'e-cust', 'mark_na', { s: 'na', why: 'x' })];
@@ -408,6 +412,15 @@ describe('통합: 표준 맞추기 적용 묶음 bulk(T-P2-503c)', () => {
     expect(r.body).toMatchObject({ applied: 0, review: [{ id: 'a-tel', kind: 'attr', why: 'changed' }], seqFrom: base + 1 });
     expect(await count('model.item_changes', 'area_id = $1 and seq = $2', [areaId, base + 1])).toBe(0);
     expect(await count('model.ydoc_checkpoints', `area_id = $1 and kind = 'before_bulk'`, [areaId])).toBe(1);
+    // [F-613] 빈 갱신 행 — 그 순번에 갱신 1행(이 묶음) · 새 구조 없음
+    const cb = r.body.changeBatchId as string;
+    const ups = await w.sql<{ update: Buffer; batch_id: string | null }>('select update, batch_id from model.ydoc_updates where area_id = $1 and seq = $2', [areaId, base + 1]);
+    expect(ups.map((u) => u.batch_id)).toEqual([cb]);
+    const dec = Y.decodeUpdate(new Uint8Array(ups[0]!.update));
+    expect(dec.structs).toEqual([]); // 새 구조 없음(삭제 집합은 Yjs 차분이 늘 전체를 싣는다 — 내용 변경 아님)
+    // [F-613] 감사 after — applied 0 · review 그대로 · 묶음 · 순번
+    const [au] = await w.sql<{ after: Record<string, unknown> }>(`select after from audit.events where act = '표준 맞추기 적용' and after->>'changeBatchId' = $1`, [cb]);
+    expect(au!.after).toMatchObject({ n: 1, applied: 0, review: [{ id: 'a-tel', kind: 'attr', why: 'changed' }], changeBatchId: cb, seqFrom: base + 1, seqTo: base + 1 });
     // 그 뒤 사용자 편집도 계속 저장된다
     attrsOf(a.doc, 'e-cust')!.get('a-nm')!.set('desc', '뒤 편집');
     await waitFor(() => a.lastAckSeq >= base + 2, 10_000, '뒤 편집 저장');

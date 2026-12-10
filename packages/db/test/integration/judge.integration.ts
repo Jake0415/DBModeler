@@ -204,8 +204,8 @@ describe('판정 투영(0013)', () => {
     (await app.pool.query<{ item_id: string; name: string; dict_gen: string }>('select item_id, name, dict_gen from model.attr_idx where area_id = $1 order by item_id', [a])).rows.map((r) => `${r.item_id}=${r.name}@${r.dict_gen}`);
   const g = (dict: number, type = 3, policy = 2) => ({ dict, type, policy });
   /** F-545 — 그 세션(c)이 막고 있는 잠금 대기가 생길 때까지(pg_locks · pg_blocking_pids). 시간 대기에 기대지 않는다 */
-  const waitBlockedBy = async (c: PoolClient) => {
-    const pid = (await c.query<{ p: number }>('select pg_backend_pid() p')).rows[0]!.p;
+  const waitBlockedBy = async (c: PoolClient) => waitBlockedByPid((await c.query<{ p: number }>('select pg_backend_pid() p')).rows[0]!.p);
+  const waitBlockedByPid = async (pid: number) => {
     for (let i = 0; i < 400; i += 1) {
       if ((await ro.pool.query('select 1 from pg_locks where not granted and $1 = any(pg_blocking_pids(pid))', [pid])).rowCount) return;
       await new Promise((r) => setTimeout(r, 25));
@@ -341,22 +341,30 @@ describe('판정 투영(0013)', () => {
   }, 120_000);
 
   // ── 수정 2(재리뷰 1 — TP2501-04 잠금 · TP2501-06 상태 필터 · TP2501-R1-01 표시가 기준을 올림) ──
-  it('[ARCH-13.3] TP2501-04 markJudgeHead도 버전 행을 FOR SHARE로 잡는다 — 제출이 동시에 커밋되면 작업본 기준 머리 고침은 거부', async () => {
+  it('[ARCH-13.3][F-563] TP2501-04 markJudgeHead도 버전 행을 FOR SHARE로 잡는다 — 제출이 동시에 커밋되면 작업본 기준 머리 고침은 거부', async () => {
     const a = await ensureArea(app.pool, { system: 'JG' });
     const Ha = (o: Partial<JudgeHeadInput>) => H({ areaId: a, ...o });
     await tx((t) => writeJudgeRows(t, Ha({ srcSeq: 10, gens: g(5) }), { attrs: [attr('k1')] }, [], 'full'));
     const s1 = await insertSnapshot(app.pool, { areaId: a, seq: 11 });
     const c = await owner.pool.connect();
+    let p: Promise<boolean> | undefined;
+    let done = false;
     try {
       await c.query('begin');
       await c.query("update model.model_versions set state = 'review', snapshot_id = $2 where area_id = $1 and ver = 1", [a, s1.id]);
       // 제출 트랜잭션이 아직 커밋 전 — 머리 고침은 버전 행 잠금을 기다린다
-      const p = markJudgeHead(app.db, a, 1, { basis: Ha({ srcSeq: 12, gens: g(6) }), state: 'fresh', counts: { total: 9 } });
+      p = markJudgeHead(app.db, a, 1, { basis: Ha({ srcSeq: 12, gens: g(6) }), state: 'fresh', counts: { total: 9 } });
       // F-545 — 시간 대기 대신 버전 행 잠금 대기(제출 트랜잭션이 막는 세션)를 pg_locks로 확인한 뒤 커밋
       await waitBlockedBy(c);
       await c.query('commit');
+      done = true;
       expect(await p).toBe(false);
-    } finally { c.release(); }
+    } finally {
+      // F-563 — 대기 확인 실패 등 실패 경로: 열린 트랜잭션을 되돌리고 기다리던 머리 고침이 끝난 뒤에 연결을 돌려준다
+      if (!done) await c.query('rollback').catch(() => undefined);
+      await p?.catch(() => undefined);
+      c.release();
+    }
     const hd = (await app.pool.query('select src_seq::int, dict_gen::int, counts from model.judge_heads where area_id = $1', [a])).rows[0];
     expect(hd).toEqual({ src_seq: 10, dict_gen: 5, counts: { total: 2 } });
   });
@@ -479,6 +487,38 @@ describe('판정 투영(0013)', () => {
       const h = (await app.pool.query('select state, counts from model.judge_heads where area_id = $1', [a])).rows[0];
       expect(h).toEqual({ state: 'fresh', counts: { total: won.length } });
     }
+  });
+
+  it('[ARCH-13.3][F-564] T-P2-502a 같은 기준 두 full — 첫 쓰기가 커밋 전이면 두 번째 쓰기는 잠금을 기다리고(pg_locks로 확인) 첫 커밋 뒤 skipped · 결과 = 첫 쓰기', async () => {
+    const a = await ensureArea(app.pool, { system: 'JG' });
+    const Ha = (o: Partial<JudgeHeadInput>) => H({ areaId: a, gens: g(5), ...o });
+    await tx((t) => writeJudgeRows(t, Ha({}), { attrs: [attr('m0')] }, [], 'full'));
+    expect(await markJudgeHead(app.db, a, 1, { basis: Ha({}), state: 'failed', errorCode: 'SERVER_INTERNAL' })).toBe(true);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let wrote!: (pid: number) => void;
+    const firstWrote = new Promise<number>((r) => { wrote = r; });
+    // 첫 쓰기 — 쓰고 나서 커밋을 보류(gate)
+    const first = tx(async (t) => {
+      const r = await writeJudgeRows(t, Ha({ counts: { total: 2 } }), { attrs: [attr('x1', { name: 'A' }), attr('x2', { name: 'A' })] }, [], 'full');
+      wrote(Number(((await t.execute(sql`select pg_backend_pid() as p`)).rows[0] as { p: number }).p));
+      await gate;
+      return r;
+    });
+    let second: ReturnType<typeof writeJudgeRows> | undefined;
+    try {
+      const pid = await Promise.race([firstWrote, first.then(() => { throw new Error('첫 쓰기가 보류 전에 끝남'); })]);
+      second = tx((t) => writeJudgeRows(t, Ha({ counts: { total: 1 } }), { attrs: [attr('y1', { name: 'B' })] }, [], 'full'));
+      // 두 번째 쓰기가 첫 쓰기(커밋 전)가 잡은 잠금을 기다리는지 — 시간 대기가 아니라 pg_locks · pg_blocking_pids로
+      await waitBlockedByPid(pid);
+    } finally {
+      release();
+    }
+    const [r1, r2] = await Promise.all([first, second!]);
+    expect([r1.headMoved, r2.headMoved]).toEqual([true, false]);
+    expect(await rowsOf(a)).toEqual(['x1=A@5', 'x2=A@5']);
+    const h = (await app.pool.query('select state, counts from model.judge_heads where area_id = $1', [a])).rows[0];
+    expect(h).toEqual({ state: 'fresh', counts: { total: 2 } });
   });
 
   it('[ARCH-13.3] affectedItems — 단어 → 항목 · 도메인 → 항목(용어의 도메인 키를 함께 건 행) · 타입 매핑 sys → 그 시스템 속성, 다른 영역 키는 섞이지 않음', async () => {
