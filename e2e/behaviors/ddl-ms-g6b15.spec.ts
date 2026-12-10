@@ -28,6 +28,8 @@ const BASE = `http://localhost:${process.env.WEB_PORT || ENV.WEB_PORT || 5173}`;
 const VIEW = { width: 1920, height: 1080 };
 const W = { origin: BASE };
 const SYS = { code: 'ERP', name: '통합ERP', schema: 'ERP' };
+/** 이 실행에서 시스템 ERP의 실제 이름(준비 단계가 정함 — F-785 ②) */
+let sysName = SYS.name;
 
 type Id = 'tadm' | 'tmod' | 'tda' | 'town' | 'town2' | 'tview';
 const ALL: Id[] = ['tadm', 'tmod', 'tda', 'town', 'town2', 'tview'];
@@ -304,15 +306,23 @@ async function serverMemos(ctx: BrowserContext, area: string, ver: number): Prom
   }
 }
 
-test.beforeAll('worker · collab · 계정 컨텍스트 · 시스템 ERP', async ({ browser }) => {
+test.beforeAll('[F-785] worker · collab · 계정 컨텍스트 · 시스템 ERP', async ({ browser }) => {
   test.setTimeout(300_000);
   worker = await startImportWorker();
   collab = await startFixedCollab();
   for (const id of ALL) await openCtx(browser, id);
   // 시드(TEMPLATE)에 ERP가 이미 있을 수 있다 — 있으면 그대로 쓰고 없을 때만 만든다(F-755: 409 CONFLICT_DUPLICATE로 beforeAll이 멈추던 것)
-  if (!(await api('tadm').get(`/api/v1/systems/${SYS.code}`)).ok()) {
-    const r = await api('tadm').post('/api/v1/systems', { headers: idem(), data: { code: SYS.code, name: SYS.name, dbms: 'Oracle', dbmsVersion: '19c', schema: SYS.schema } });
-    expect(r.status(), `시스템 ${SYS.code} — ${await r.text()}`).toBe(201);
+  // F-785 ②: 다른 코드의 시스템이 같은 이름(통합ERP)을 쓰고 있으면 고정 이름 POST가 409 — 그때는 이 실행 전용 이름으로 만들고, 감사 문구 단언은 실제 이름(sysName)으로
+  const got = await api('tadm').get(`/api/v1/systems/${SYS.code}`);
+  if (got.ok()) sysName = ((await got.json()) as { name: string }).name;
+  else {
+    const post = (name: string) => api('tadm').post('/api/v1/systems', { headers: idem(), data: { code: SYS.code, name, dbms: 'Oracle', dbmsVersion: '19c', schema: SYS.schema } });
+    let r = await post(SYS.name);
+    if (r.status() === 409) {
+      sysName = `${SYS.name}-${Date.now().toString(36)}`;
+      r = await post(sysName);
+    }
+    expect(r.status(), `시스템 ${SYS.code}(${sysName}) — ${await r.text()}`).toBe(201);
   }
 });
 
@@ -514,7 +524,7 @@ test('[BH-ddl-023] 내려받기 .sql — 진행 표시 · <스키마>_<영역>_v
   const ev = await json<{ items: unknown[] }>(await api('tda').get(`/api/v1/audit/events?q=${encodeURIComponent(dA1)}`));
   const row = ev.items.map((x) => JSON.stringify(x)).find((s) => s.includes('내려받기 — DDL'));
   expect(row, `감사 로그 ‘내려받기 — DDL’(${dA1}) — ${JSON.stringify(ev.items).slice(0, 400)}`).toBeTruthy();
-  expect(row, '감사 ‘<시스템> · N줄 · 결재 <문서> · 스냅숏’ — N = 파일 실제 줄 수').toContain(`${SYS.name} · ${n}줄 · 결재 ${dA1} · 스냅숏 `);
+  expect(row, '감사 ‘<시스템> · N줄 · 결재 <문서> · 스냅숏’ — N = 파일 실제 줄 수').toContain(`${sysName} · ${n}줄 · 결재 ${dA1} · 스냅숏 `);
   const hash = /스냅숏 ([^\s"·]+)/.exec(row!)?.[1];
   expect(hash, '감사 로그 스냅숏 해시').toBeTruthy();
   expect(head, '머리 주석의 스냅숏 해시 = 감사 로그 해시').toContain(hash!);

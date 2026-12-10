@@ -70,7 +70,7 @@ const HR_ROWS: DefRow[] = [
   col('G16_EMP_M', '사원', 'ETC_TXT', '기타내용', 'VARCHAR2', { length: '20' }),
 ];
 
-test.beforeAll('준비 — collab · worker · 시스템 · 영역(엑셀 가져오기 · 빈 영역 둘)', async () => {
+test.beforeAll('[F-785] 준비 — collab · worker · 시스템 · 영역(엑셀 가져오기 · 빈 영역 둘)', async () => {
   test.setTimeout(300_000);
   const problem = collabEnvProblem();
   expect(problem, problem ?? '').toBeNull();
@@ -79,7 +79,10 @@ test.beforeAll('준비 — collab · worker · 시스템 · 영역(엑셀 가져
   const adm = await apiAs('tadm');
   // 시드(TEMPLATE)에 ERP가 이미 있을 수 있다 — 있으면 그대로 쓰고 없을 때만 만든다(F-755: 409 CONFLICT_DUPLICATE로 beforeAll이 멈추던 것)
   if (!(await adm.get('/api/v1/systems/ERP')).ok()) {
-    const s = await adm.post('/api/v1/systems', { headers: key(), data: { code: 'ERP', name: '통합ERP', dbms: 'Oracle', dbmsVersion: '19c', schema: 'ERP' } });
+    // F-785 ②: 다른 코드의 시스템이 같은 이름(통합ERP)을 쓰고 있으면 고정 이름 POST가 409 — 그때는 이 실행 전용 이름으로(이 파일은 이름을 단언하지 않음)
+    const post = (name: string) => adm.post('/api/v1/systems', { headers: key(), data: { code: 'ERP', name, dbms: 'Oracle', dbmsVersion: '19c', schema: 'ERP' } });
+    let s = await post('통합ERP');
+    if (s.status() === 409) s = await post(`통합ERP-${Date.now().toString(36)}`);
     expect(s.status(), await s.text()).toBe(201);
   }
   for (const [n, set] of [['G16 그리기', (v: string) => (drawArea = v)], ['G16 공동 편집', (v: string) => (coArea = v)]] as const) {

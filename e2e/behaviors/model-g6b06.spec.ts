@@ -662,7 +662,7 @@ test('[BH-model-405] 트리 ‘보기에 배치…’ — 다른 보기 없음 �
   await expect(node(p, '거래처')).toBeVisible();
 });
 
-test('[BH-model-406] 트리 ‘보기에서 빼기’ — 전체 보기 · 이 보기에 없음은 흐리게 + 이유, 빼면 토스트 · 전체 보기에 엔터티 · 관계 그대로', async () => {
+test('[BH-model-406][F-785] 트리 ‘보기에서 빼기’ — 전체 보기 · 이 보기에 없음은 흐리게 + 이유, 빼면 토스트 · 전체 보기에 엔터티 · 관계 그대로', async () => {
   const p = page!;
   await openModel(p);
   const gone = async (why: string) => {
@@ -678,6 +678,9 @@ test('[BH-model-406] 트리 ‘보기에서 빼기’ — 전체 보기 · 이 �
     await p.waitForTimeout(300); // 실행했다면 토스트 · 노드 변화가 이 안에 그려진다
     expect(await toastWith(p, '보기에서 뺐습니다').count(), '흐린 항목은 실행하지 않음(새 토스트 없음)').toBeLessThanOrEqual(shown);
     await expect(node(p, '거래처')).toHaveCount(before);
+    // [F-785 ①] 목업 app.js 3396: 흐린 항목을 누르면 메뉴는 열린 채 · 그 항목에 초점(이유는 이름 · 툴팁에 있음)
+    await expect(p.locator('#tr-ctx'), '흐린 항목 클릭 뒤에도 메뉴 유지').toBeVisible();
+    await expect(it, '흐린 항목에 초점').toBeFocused();
     await closeMenu(p);
   };
   const ida = await node(p, '거래처').getAttribute('id'), idb = await node(p, '주문').getAttribute('id');
