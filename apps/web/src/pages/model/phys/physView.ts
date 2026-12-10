@@ -85,17 +85,25 @@ export function consOf(items: LiveItems, e: EntitySnap, ctx: PhysCtx): { warn: s
   if (!e.phys) return { warn: '테이블 물리명이 정해지지 않아 제약조건 이름을 만들 수 없습니다 — 게이트 A 경고', rows: [] };
   const byId = (id: string) => items.entities.find((x) => x.id === id);
   const fks = items.relations.filter((r) => r.to === e.id && r.kind !== 'mn');
-  const ok = fks.filter((r) => !physFkMissing(items, r));
+  const ok = fks.filter((r) => !r.noFk && !physFkMissing(items, r));
   const names = namesFor(ctx.naming, { entityStdName: e.phys, parents: ok.map((r) => byId(r.from)?.phys ?? ''), indexCount: ok.length }, ctx.dbms);
   const table = names.find((n) => n.kind === 'table')!.name;
   const fkNames = names.filter((n) => n.kind === 'fk');
   const ixNames = names.filter((n) => n.kind === 'index');
   const rows: ConsRow[] = [{ kind: 'PK', name: names.find((n) => n.kind === 'pk')!.name, cols: colsOf(e.attrs.filter((a) => a.pk)), note: '인덱스 자동' }];
+  // 엔터티 UK 묶음(EntitySnap.uks — 목업 consRows 1184 · app.js 789 e.uk): PK 다음, 살아 있는 속성만. 1:1 관계 UK와 같은 열이면 한 번만(G6F35)
+  for (const u of e.uks ?? []) {
+    const list = u.map((id) => e.attrs.find((a) => a.id === id)).filter((a): a is AttrSnap => !!a);
+    if (list.length) rows.push({ kind: 'UK', name: `${table}_UK${rows.filter((x) => x.kind === 'UK').length + 1}`, cols: colsOf(list), note: '' });
+  }
   fks.forEach((r) => {
     const u = ukOf(items, r);
+    if (u && rows.some((x) => x.kind === 'UK' && x.cols === u.join(', '))) return;
     if (u) rows.push({ kind: 'UK', name: `${table}_UK${rows.filter((x) => x.kind === 'UK').length + 1}`, cols: u.join(', '), note: '' });
   });
   fks.forEach((r) => {
+    // FK 제외(602m noFk — 목업 consRows 1182: f.st === 'ex' → ‘FK 제외’ · 이유 · 경고 아님)가 누락보다 먼저(edgeFk와 같은 순서)
+    if (r.noFk) return rows.push({ kind: 'FK', name: 'FK 제외', cols: '—', note: r.noFk });
     const why = physFkMissing(items, r);
     if (why) return rows.push({ kind: 'FK', name: 'FK 누락', cols: '—', note: why, warn: true });
     const i = ok.indexOf(r);

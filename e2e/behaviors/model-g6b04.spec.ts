@@ -813,7 +813,10 @@ test.describe('엔터티 패널 · 속성 표 — 표시', () => {
     await expect(fk).toHaveCount(1);
     await expect(fk).toContainText('CUST_NO');
     await expect(fk).toContainText('→ CUST · ON DELETE CASCADE');
-    await expect(cons.locator('tr', { hasText: /^IX|FK 인덱스/ }).filter({ hasText: /ORD_IX\d{2}\b/ })).toHaveCount(1); // <테이블>_IX<nn>
+    // FK 인덱스 행 하나 · 이름 칸 = <테이블>_IX<nn>(목업 model.html 1186 · app.js 789 padStart(2) — G6F38). 행 글자는 칸이 붙어(‘ORD_IX01CUST_NO’) \b가 안 걸려 이름 칸만 본다
+    const ix = cons.locator('tr', { hasText: 'FK 인덱스' });
+    await expect(ix).toHaveCount(1);
+    await expect(ix.locator('td').nth(1)).toHaveText(/^ORD_IX\d{2}$/);
     await expect(cons.getByRole('link', { name: '이름은 명명 템플릿을 따릅니다' })).toBeVisible();
     await open(p, m, '&mode=P&focus=e-cust', 'CUST');
     await p.getByRole('tab', { name: '제약·인덱스' }).click();
