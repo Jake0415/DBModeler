@@ -1052,3 +1052,6 @@
 | F-1044 | [DEFECT] 사전 목록 ‘도메인 / 형식’ 칸이 도메인 행에서 빔 — 목업 ‘{그룹} · 타입(길이)’, API domainName만(BH-dictionary-043 fixme) | 중간 | P3 묶음 ① 끝 | T-P3-038 |
 | F-1045 | [S-18] 판정(775) E2E 실패 — 모델 · 표준 맞추기 흐름 차이 8개(BH-model-472 진행 띠 · 띠 ④ 주 버튼 · BH-model-481 묶음 버튼 · 신청 중 수) | 높음 | G6(P3 끝) 전 | T-P3-038 |
 | F-1046 | states-gen mergedTasks — P3 작업을 병합할 때마다 더하고 e2e:states:gen 다시 돌리기(조정자 병합 절차) | 낮음 | 병합마다 | T-P3-038 |
+| F-1047 | worker Chromium 탐색 오류를 원문 기록 — rt가 든 인쇄 URL이 로그에 남을 수 있음(오류 유형 · export id만) | 중간 | P3 묶음 ⑤ 끝 | T-P3-502 리뷰 1 |
+| F-1048 | outputs.openapi.json 감사 설명이 after에 entityIds · reason을 적는다고 함 — 구현(F-1015)과 맞추기 | 중간 | P3 묶음 ⑤ 끝 | T-P3-502 리뷰 1 |
+| F-1049 | 렌더 실패 통합 시험에 최종 파일 · .part 파일 없음 단언 | 중간 | P3 묶음 ⑤ 끝 | T-P3-502 리뷰 1 |
