@@ -1,0 +1,6 @@
+{
+  "$comment": "outputs 계약 조각 검사용 허용 목록 — 조각의 @public operation은 렌더 입력(토큰 전용, D-095 ③) 하나. 항목은 contract/open-operations.json의 것과 같다(T-P3-501 수정 1).",
+  "operations": [
+    { "operationId": "exportsRenderInput", "method": "GET", "path": "/api/v1/exports/{id}/render-input", "perm": "@public", "reason": "토큰 전용 — worker 헤드리스 인쇄 화면이 세션 없이 서명 일회 렌더 토큰(rt, 120초 · 첫 사용 때 소비)으로 그 산출물 작업 하나의 렌더 입력만 읽는다(D-095 ③)" }
+  ]
+}

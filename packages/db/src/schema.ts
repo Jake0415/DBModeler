@@ -132,6 +132,8 @@ export * from './schema-model-store.js';
 
 /** intake — 엑셀 정의서 가져오기 묶음 · 문제 · 모델 초안(T-P2-301) */
 export * from './schema-intake.js';
+/** intake — 사전 엑셀 일괄 묶음 · 행 · 보류 · 기준본(T-P3-101) */
+export * from './schema-dict-batch.js';
 
 /** 모델 스냅샷(불변) · outputs 산출물 기록(T-P2-601) */
 export * from './schema-snapshots.js';

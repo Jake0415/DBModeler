@@ -42,6 +42,10 @@ export interface ImportIssueDef {
 
 const MX = 'mockups/import-excel.html';
 
+/** ‘관계 없이 컬럼만’ 꼬리(목업 import-excel.html 279줄 NOREL) — 참조 경고 문구 끝(F-396 · rules NOREL과 같은 글자) */
+export const IMPORT_NOREL = '관계 없이 컬럼만 가져옵니다(모델 검증에서 ‘관계 없는 FK 후보’로 다시 봅니다)';
+const NOREL = IMPORT_NOREL;
+
 /**
  * 문제 코드 — 문구는 목업 그대로(26 §3-1 · 목업 236 ~ 360줄). 행 · 열 · 시트는 batch_issues 칸에, 값은 params에.
  * 302가 읽기 · 검증을 만들며 코드가 더 필요하면 계약 담당에게 요청한다(추측으로 늘리지 않음).
@@ -78,6 +82,20 @@ export const IMPORT_ISSUE_CODES = {
   RESERVED_WORD: { lv: 'warn', whole: false, msg: '{name} 예약어입니다', basis: `${MX} check()` },
   FLAG_NOT_YN: { lv: 'warn', whole: false, msg: '‘{value}’ — {label}는 Y 또는 빈칸으로 쓰세요(아님으로 읽었습니다)', basis: `${MX} check() — PK · 필수` },
   ENTITY_NAME_OTHER_AREA: { lv: 'warn', whole: false, msg: '엔터티명 {name}이 같은 시스템 다른 업무 영역({where})에 있습니다 — 가져온 뒤 이름을 구분하세요', basis: '26 §3-1 표 아래 문단(처음 업로드 논리명은 경고)' },
+  // F-396 — rules MODEL_DEF_EXTRA_ISSUES에서 옮김(문구 · 코드 그대로). 참조 문제는 관계 없이 컬럼만 가져오고 fkCand를 남긴다(목업 374 ~ 397줄)
+  NO_PK_TABLE: { lv: 'warn', whole: false, msg: '{table}에 PK가 없습니다', basis: `${MX} 333줄` },
+  REF_PAIR_INCOMPLETE: { lv: 'warn', whole: false, msg: `참조 테이블과 참조 컬럼을 함께 입력하세요 — ${NOREL}`, basis: `${MX} 374줄` },
+  REF_TABLE_NOT_FOUND: { lv: 'warn', whole: false, msg: `참조 테이블 {table} 이 파일에도{inTarget} 같은 시스템의 다른 영역에도 없습니다 — ${NOREL}`, basis: `${MX} 376줄 — table = ‘이름’ + 조사, inTarget = ‘ 대상 영역에도’ 또는 빈칸` },
+  REF_COLUMN_NOT_FOUND: { lv: 'warn', whole: false, msg: `참조 컬럼 {column} ‘{parent}’에 없습니다 — ${NOREL}`, basis: `${MX} 377줄 — column = ‘이름’ + 조사` },
+  REF_NOT_PK: { lv: 'warn', whole: false, msg: `참조 대상 {ref} PK가 아닙니다 — ${NOREL}`, basis: `${MX} 378줄 — ref = ‘표.컬럼’ + 조사` },
+  REF_TYPE_MISMATCH: { lv: 'warn', whole: false, msg: `참조 컬럼과 타입이 맞지 않습니다({type} / {parentType}) — ${NOREL}`, basis: `${MX} 379줄` },
+  REF_TYPE_UNKNOWN: { lv: 'warn', whole: false, msg: `참조 컬럼과 타입 계열을 판정할 수 없습니다({type} / {parentType}) — ${NOREL}`, basis: `${MX} 380줄(R2-16)` },
+  REF_PARTIAL_PK: { lv: 'warn', whole: false, msg: `‘{parent}’의 PK {count}개 중 일부만 참조합니다(빠진 키: {missing}) — ${NOREL}`, basis: `${MX} 384줄(Z-07)` },
+  REF_OTHER_UNAVAILABLE: { lv: 'warn', whole: false, msg: `{why} — ${NOREL}`, basis: `${MX} 368 · 390줄 — 다른 영역 확정본 없음` },
+  REF_OTHER_NOT_TAKEN: { lv: 'warn', whole: false, msg: `{area} › {parent}을(를) 참조로 가져오지 않습니다 — ${NOREL}`, basis: `${MX} 391줄` },
+  // 사전 엑셀 일괄(T-P3-101 · SC-13) — 파일 자체 오류(전체 막음). 행 단위 문제는 규칙 ID(DICT_BATCH_RULES)로 dict_batch_rows에
+  FILE_TOO_MANY_ROWS: { lv: 'err', whole: true, msg: '올릴 수 없습니다 — {rows}행 · 상한 10만 행을 넘었습니다(파일 {size}). 시트를 나누거나 필터로 범위를 줄여 다시 내려받은 편집용 파일을 쓰세요.', basis: 'mockups/excel-import.html 576줄 · F-418(데이터 행 — 머리글 제외)' },
+  CSV_ENCODING_BROKEN: { lv: 'err', whole: true, msg: '글자가 깨졌습니다 — CSV를 UTF-8로 저장해 다시 올리세요', basis: 'ux/07 E2 왕복 계약(인코딩 — UTF-8 · CP949 자동 판별, 깨진 글자 감지 시 차단)' },
 } as const satisfies Record<string, ImportIssueDef>;
 export type ImportIssueCode = keyof typeof IMPORT_ISSUE_CODES;
 
@@ -145,7 +163,8 @@ export const MODEL_DEF_INDEX_SHEET = '인덱스';
 /**
  * 한도 — fileBytes 10MiB(목업 777줄) · unzippedBytes 100MiB(26 §2 ③ SWS).
  * rows · cells · readMs는 조정자 판단(§13.7이 상한을 요구하나 숫자 근거 없음 — 302가 측정한 뒤 조정).
- * 설계 §5.4 ‘20MB · 10만 행’은 사전 엑셀 일괄 기준이라 여기 쓰지 않는다(§13 우선).
+ * 설계 §5.4 ‘20MB · 10만 행’은 사전 엑셀 일괄 기준이라 여기 쓰지 않는다(§13 우선 — DICT_BATCH_LIMITS).
+ * rows = **데이터 행**(머리글 제외 — F-418): 읽은 줄 수는 isOverRowLimit({ readRows, headerRows }, rows)로 비교한다.
  */
 export const MODEL_DEF_LIMITS = {
   fileBytes: 10 * 1024 * 1024,
