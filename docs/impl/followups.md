@@ -846,3 +846,6 @@
 | F-838 | 중간 | [속도] T-P3-001 리뷰 [TP3001-03] 계약 검사 C14가 명시적인 responses['409']를 확인하지 않아 4XX · default만 있어도 통과 — C14에서 409 칸 직접 검사 + 범위 응답 시험 | T-P3-001 리뷰 | P3(T-P3-007 — 다음 계약 작업에 붙임) |
 | F-839 | 중간 | [속도] T-P3-001 리뷰 [TP3001-04] packages/api-client/src/fetch.ts:116 — 공용 · 요청별 headers에 넣은 행위자 값이 공급 값 빈 값 · GET · HEAD · 로그인 · 로그아웃에서도 남음. 병합 헤더에서 행위자 값을 지우고 대상 쓰기에만 설정 | T-P3-001 리뷰 | P3(T-P3-007) |
 | F-840 | 중간 | [속도] T-P3-001 리뷰 [TP3001-05] packages/domain/src/actor.ts:89 — 판정 함수가 문자열 하나만 받고 쉼표로 합친 복수 헤더를 거르지 않음. 복수 헤더 거절 규칙(배열 · 결합형)을 계약과 시험으로 | T-P3-001 리뷰 | P3(T-P3-002 가드에서 거절 + T-P3-007 계약 문구) |
+| F-841 | 중간 | [속도] T-P3-023 문의 — BH-approvals-114 처리 이력 재검사 실패 사유가 서버(apps/api approvals.service.ts 622줄 recheckFail — 항목별 key: message 나열)라 목업 895줄 ‘제출 모델 미준수 n건(· 논리 · 물리 미동기화 m건)’과 다름. 모델 문서일 때 why를 알림과 같은 나눔으로(apps/web apprRules 406줄 sync 키 규칙과 같게) → 023이 건 fixme 단독 해제 | T-P3-023 | P3(T-P3-005) |
+| F-842 | 낮음 | [속도] T-P3-023 문의 — BH-approvals-081 사전 문서 ‘신청 시점 vA’: 계약 ApprovalDetail.rulesVerAtSubmit가 사전 문서엔 싣지 않음(검수 기준 저장 표 P4). vA=vB 단언 fixme 단독(023) → 저장 표 작업에서 해제 | T-P3-023 | P4 |
+| F-843 | 중간 | [속도] T-P3-023 문의 — apps/web/src/pages/standardize/flow.ts 294줄 표준 맞추기 용어 신청에 area를 보내지 않아 BH-approvals-163 띠가 실제로 뜰 길이 없음(F-729 FE 몫, 163 시험은 API로 본문 준비하게 고쳐짐) | T-P3-023 | P3(T-P3-018) |
