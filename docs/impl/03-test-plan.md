@@ -28,7 +28,7 @@
 | T8 | 다중 계정 시나리오 | 01-task-list §2 S-01 ~ S-25(허용 + 거부 경로, 시나리오마다 배정 단계에서) | Playwright `e2e/scenarios/` · 역할별 storageState | 역할 시나리오 QA | 단계별 확인(화면 · API · 감사 행 · 다른 계정 가시성) 모두 통과 |
 | T9 | 권한 감사 | perm-matrix의 perms(계정 × 권한 × 대상) · acts(결재 행위) — API 직접 403 + 이유 · 화면 숨김/흐리게 + `aria-disabled` · 범위 밖 주소 · 단축키 · 오른쪽 클릭 · 회수 시 세션 종료 | Playwright + API 호출 `e2e/rbac/` | 권한 감사관 | 불일치 0 · **미실행 0** |
 | T10 | UX 화면 비교 | 목업 ↔ 구현 스크린샷(역할별 브라우저 프로필) · 정보 구조 · 문구 · 역할별 표시 · 키보드 · 포커스 · 접근성(디자인 가이드 §6.8 · 22-list-standard) | Orca 브라우저 + `e2e/baseline/mockups/*.png` | UX 담당 | 큰 불일치 0(작은 것은 followups) |
-| T11 | 성능 | [23-performance-spike §6](../spec/da-feature-spec/23-performance-spike.md) 확정 숫자 — 사전 검색(trigram · 2글자 앞부분 · 1,000건 캡), 300 엔터티 캔버스 · 1,000 엔터티 LOD, 가상화 표(약 40행 그림), 엑셀 20MB/10만 행, 자동 배치 Worker, DB 카탈로그 컬럼 50만 행 · 100MB(C1 계약) | Playwright 측정 · 서버 측정 스크립트 `e2e/perf/` | QA | 기준선 이하, 측정값을 보고 · progress에 기록 |
+| T11 | 성능 | **엑셀 · 사전 성능은 3만 행으로 잰다(D-108).** [23-performance-spike §6](../spec/da-feature-spec/23-performance-spike.md) 확정 숫자 — 사전 검색(trigram · 2글자 앞부분 · 1,000건 캡), 300 엔터티 캔버스 · 1,000 엔터티 LOD, 가상화 표(약 40행 그림), 엑셀 20MB/10만 행, 자동 배치 Worker, DB 카탈로그 컬럼 50만 행 · 100MB(C1 계약) | Playwright 측정 · 서버 측정 스크립트 `e2e/perf/` | QA | 기준선 이하, 측정값을 보고 · progress에 기록 |
 | T12 | 보안 | 인증 · 세션 고정 · 회수 전파 · CSRF · 저장형 XSS(파일 이름 · 코멘트 · 사전 값) · CSV 수식 주입 · 파일 업로드(형식 · 크기 · 격리) · 감사 누락 · 비밀값 노출 | 권한 감사관 확대(P6) + 리뷰어 보안 관점 | 권한 감사관 · 리뷰어 | 치명 · 높음 0 |
 | T13 | 운영 | 오프라인 설치 묶음 · 백업/복원 리허설(DB 전체 + WAL · 파일) · 업그레이드 마이그레이션 · 시스템 상태 화면 | `infra/` 스크립트 · 리허설 기록 | 계약(infra) · QA | 설치 · 복원 성공, 소요 시간 기록 |
 
