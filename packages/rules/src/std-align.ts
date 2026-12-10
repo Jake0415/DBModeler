@@ -204,22 +204,24 @@ export function judgeCounts(rows: readonly StdJudgeRow[]): StdJudgeCounts {
 }
 
 /** 역참조 색인 한 줄(model.judge_refs) */
-export interface JudgeRef { itemId: string; refKind: JudgeItemRefKind; refKey: string }
+export interface JudgeRef { itemId: string; refKind: JudgeItemRefKind; refKey: string; /** 그 항목의 엔터티 id(엔터티 행은 자기 id — T-P3-011 · F-776) */ entId: string }
 
 /**
  * 역참조 색인 키(§13.3) — 판정 행마다 그 판정이 기대는 사전 항목. 사전이 바뀌면 judge_dirty의 같은 키로 영향 항목만 다시 판정한다(502 · 503 같은 함수).
  * 속성: 이름 = 용어 이름 키 · 구성 단어 이름 키(+ 사전에 있는 단어 id) · 연결 용어(extra term, 없으면 같은 이름의 유효 용어) id · 그 용어의 도메인 · 코드 id · extra 도메인 id.
  * 엔터티: 엔터티 용어 이름 · id · 구성 단어 — 판정 행과 상관없이 살아 있는(지움 · 참조 아님) 엔터티마다(테이블명이 있어 행이 없는 엔터티 포함, TPG6F11-02).
  * 미등록 단어는 id가 없어 이름 키로만 걸린다. 지운 항목 · 참조 엔터티 · 판정 행이 없는 속성은 키 없음.
+ * o.key — 겹침을 없애는 열쇠: item(기본 — 지금 judge_refs 기본 키, 같은 속성 id는 첫 엔터티 것만) · entity(엔터티마다 — 저장 열쇠에 ent_id가 들어간 뒤, F-776).
  */
-export function judgeRefs(rows: readonly StdJudgeRow[], model: ModelCheckModel, dict: StdJudgeDict, terms: readonly StdAlignTerm[] = []): JudgeRef[] {
+export function judgeRefs(rows: readonly StdJudgeRow[], model: ModelCheckModel, dict: StdJudgeDict, terms: readonly StdAlignTerm[] = [], o: { key?: 'item' | 'entity' } = {}): JudgeRef[] {
   const out: JudgeRef[] = [];
   const seen = new Set<string>();
+  let entId = '';
   const add = (itemId: string, refKind: JudgeItemRefKind, refKey: string) => {
-    const k = `${itemId}\u0000${refKind}\u0000${refKey}`;
+    const k = `${o.key === 'entity' ? `${entId}\u0000` : ''}${itemId}\u0000${refKind}\u0000${refKey}`;
     if (seen.has(k)) return;
     seen.add(k);
-    out.push({ itemId, refKind, refKey });
+    out.push({ itemId, refKind, refKey, entId });
   };
   const ctx = { dict: dict.entries, open: dict.open ?? [] };
   const wordIds = new Map<string, string[]>();
@@ -235,6 +237,7 @@ export function judgeRefs(rows: readonly StdJudgeRow[], model: ModelCheckModel, 
   // 엔터티 용어 사용처(BH-dictionary-215)와 ‘엔터티 용어 · 단어가 바뀌면 그 엔터티를 다시 판정’이 테이블명 있는 엔터티에도 걸린다
   for (const e of model.entities) {
     if (e.del != null || e.ref) continue;
+    entId = e.id;
     add(e.id, 'entity_term', judgeNameKey(e.name));
     const tid = ex.entities?.[e.id]?.term;
     const t = tid !== undefined ? terms.find((x) => x.id === tid) : terms.find((x) => x.kind === 'entity-term' && x.name === e.name && liveTerm(x));
@@ -247,6 +250,7 @@ export function judgeRefs(rows: readonly StdJudgeRow[], model: ModelCheckModel, 
     const a = model.entities.find((x) => x.id === r.e)?.attrs.find((y) => y.id === r.ai);
     if (!a) continue;
     const x = ex.attrs?.[a.id];
+    entId = r.e;
     add(a.id, 'term', judgeNameKey(a.name));
     const t = x?.term !== undefined ? terms.find((y) => y.id === x.term) : terms.find((y) => y.kind === 'term' && y.name === a.name && liveTerm(y));
     if (x?.term !== undefined) add(a.id, 'term', judgeIdKey(x.term));

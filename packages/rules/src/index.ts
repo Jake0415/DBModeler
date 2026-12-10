@@ -34,3 +34,7 @@ export * from './std-align.js';
 export * from './model-check.js';
 export * from './model-diff.js';
 export * from './cc-candidates.js';
+export * from './judge-dict.js';
+export * from './global-search.js';
+export * from './collab-close.js';
+export * from './plan-context.js';

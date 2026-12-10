@@ -19,7 +19,9 @@ import { ownGet } from './own-keys.js';
  * 입력은 @neodb/model-doc 스냅샷의 구조적 부분집합(DdlModel 꼴 — rules는 model-doc에 의존하지 않는다). 지운 항목(del)은 여기서 거르고
  * 참조 사본(ref) 엔터티는 항목을 만들지 않는다(§13.1 304줄 liveItems).
  *
- * 목업과 다른 점(데이터 출처가 없어서 — 보고): 엑셀 불일치(xDiff) · FK 후보(fkCand) · 편집 중 행(a.edit) · 새로 그린 엔터티(e.fresh)는 서버 모델에 없어 항목을 만들지 않는다.
+ * 목업과 다른 점(데이터 출처가 없어서 — 보고): 편집 중 행(a.edit) · 새로 그린 엔터티(e.fresh)는 서버 모델에 없어 항목을 만들지 않는다.
+ * 엑셀 불일치(xDiff) · FK 후보(fkCand)는 문서에만 있는 경고라 화면이 더한다(apps/web modelCheckPort docOnlyItems — T-P3-011 결정: 막음이 아니어서 서버 재검사와 어긋나지 않고, 여기서 내면 두 번 나온다).
+ * 물리 기준(opts.phys)은 마지막 [물리에 반영] 스냅샷(@neodb/db model.phys_bases — T-P3-011)을 model-doc physModelOf로 바꿔 넘긴다.
  * FK 판정은 DDL과 같은 fkOf(관계의 fk 짝) — ‘FK 컬럼 없음’은 그 관계에 짝이 하나도 없을 때(목업은 자식에 FK 컬럼이 하나도 없을 때).
  */
 
@@ -174,6 +176,17 @@ export function modelCheck(model: ModelCheckModel, opts: ModelCheckOptions): Mod
   }
   const block = items.filter((x) => x.lvl === 'block').length;
   return { items, block, warn: items.length - block, ok: block === 0, rules: ir, stdJudged: judge !== null, syncBasis };
+}
+
+/**
+ * 모델 머리 · 확정 신청 버튼의 수(T-P3-011 · F-689 · BH-model-525 — 목업 model.html 503줄): todo ‘신청 전 풀 것’ = 막음 + 편집 중이라 경고로 내려간 물리 반영 대기,
+ * warn ‘경고’ = 나머지 경고, sync = 물리 반영 대기 전부(신청 재검사에서는 이미 막음에 들어 있어 더하지 않는다).
+ */
+export function modelCheckHead(r: Pick<ModelCheckResult, 'items'>): { todo: number; warn: number; sync: number } {
+  const sync = r.items.filter((x) => x.grp === 'sync');
+  const block = r.items.filter((x) => x.lvl === 'block').length;
+  const soft = sync.filter((x) => x.lvl !== 'block').length;
+  return { todo: block + soft, warn: r.items.length - block - soft, sync: sync.length };
 }
 
 /* ---------- 불변식(목업 modelInvariants 1912줄 — 게이트 B와 같은 목록) ---------- */

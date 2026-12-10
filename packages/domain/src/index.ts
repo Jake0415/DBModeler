@@ -116,6 +116,8 @@ export * from './model-snapshot.js';
 export * from './std-judge.js';
 export * from './std-align.js';
 export * from './collab-rpc.js';
+export * from './collab-edit.js';
+export * from './global-search.js';
 export * from './approval-model.js';
 export * from './area-modelers.js';
 export * from './idempotency.js';

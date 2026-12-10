@@ -26,6 +26,14 @@ describe('신청 시점 기록(submit_meta) 형 검사', () => {
     expect(parseApprovalModelSubmitMeta({ ...meta, diffCount: null })).toEqual({ ...meta, diffCount: null });
   });
 
+  it('[F-792] 평가 대상이 없어 준수율이 미산정(null)인 기록도 받는다 — 문서 칸도 null, 다른 기록은 그대로', () => {
+    expect(parseApprovalModelSubmitMeta({ ...meta, rate: null, bad: 0 })).toEqual({ ...meta, rate: null, bad: 0 });
+    const f = approvalModelFields({ type: 'model', modelVer: 1, snapshotId: null, snapshotHash: HEX, snapshotLegacy: false, submitMeta: { ...meta, rate: null } }, {});
+    expect(f).toMatchObject({ rate: null, check: meta.check });
+    const { rate: _r, ...noRate } = meta;
+    expect(parseApprovalModelSubmitMeta(noRate)).toBeNull();
+  });
+
   it('[F-455][BH-approvals-076] 틀린 기록은 null — 판 · 음수 · 준수율 범위 · 예외 칸 · 연결 용어 칸 · 비교 수 합계', () => {
     const bads: unknown[] = [
       null, [], 'x', { ...meta, v: 2 }, { ...meta, check: { block: -1, warn: 0, rulesVer: 1 } }, { ...meta, check: { block: 0, warn: 0, rulesVer: 0 } },

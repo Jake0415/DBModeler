@@ -19,6 +19,6 @@ export function isListedCheckpoint(kind: ModelCheckpointKind): kind is ModelChec
   return (MODEL_CHECKPOINT_LISTED as readonly string[]).includes(kind);
 }
 
-/** 변경 묶음 종류 — import_excel · import_ddl(가져오기) · bulk(일괄 적용) · restore(되돌리기 · 가져오기 취소 · 복구 적용) */
-export const MODEL_BATCH_KINDS = ['import_excel', 'import_ddl', 'bulk', 'restore'] as const;
+/** 변경 묶음 종류 — import_excel · import_ddl(가져오기) · bulk(일괄 적용) · restore(되돌리기 · 가져오기 취소 · 복구 적용) · purge(지운 항목 완전히 지우기 — T-P3-011, 되돌릴 수 없음) */
+export const MODEL_BATCH_KINDS = ['import_excel', 'import_ddl', 'bulk', 'restore', 'purge'] as const;
 export type ModelBatchKind = (typeof MODEL_BATCH_KINDS)[number];

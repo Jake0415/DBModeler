@@ -1,8 +1,9 @@
-import type { CheckDictEntry, CheckOpenItem, CheckPolicy, Dbms, StdJudgeCode, StdJudgeState, StdStatus } from '@neodb/domain';
+import type { CheckDictEntry, CheckOpenItem, CheckPolicy, Dbms, StdJudgeCode, StdJudgeState, StdReason, StdStatus } from '@neodb/domain';
 import { decomposeName } from './dict-check.js';
 import type { ModelCheckModel, StdAttrJudge, StdJudgeMap } from './model-check.js';
 import { attrRuleProblems, firstBlock, noPhys } from './model-rules.js';
 import { ownDict, ownGet } from './own-keys.js';
+import type { StdAlignTerm } from './std-align.js';
 
 /**
  * 표준 판정(T-P2-602a) — 목업 app.js stdJudge 1843줄. 엔터티(테이블명이 없을 때) · 속성마다 한 행:
@@ -62,6 +63,34 @@ export interface StdJudgeOptions {
   proposal?: Readonly<Record<string, { term: string }>>;
   /** 연결 신청 문서 상태 — 문서 id → 단계 */
   docs?: Readonly<Record<string, StdJudgeDoc>>;
+  /**
+   * 엔터티 용어(T-P3-011 · F-711 — judgeDictOf terms 그대로, 엔터티 용어가 아닌 것은 무시). 주면 테이블명이 있는 엔터티도 MD-54로 판정해 행을 낸다:
+   * 예외 표시 = X-EX · 엔터티 용어 없음 = E-NAME(entity_term_unset) · 용어 물리명과 다름 = P-RULE(접미만 다르면 class_suffix_mismatch, 아니면 table_ne_entity_term) · 같으면 행 없음.
+   * 없으면 예전 그대로(테이블명이 없거나 신청이 연결된 엔터티만). 주는 쪽은 worker countsWithEntities · api judgeCountsNow가 더하던 수를 또 더하지 않는다.
+   */
+  entityTerms?: readonly StdAlignTerm[];
+}
+
+/** 사라진 용어 이름(목업 goneTerms — FB-4) — 삭제 보관 · 영구 삭제된 용어 중 같은 이름의 살아 있는 용어가 없는 것. 준수율 · 화면 표시도 이 집합을 쓴다 */
+export function goneTermNames(dict: Pick<StdJudgeDict, 'entries' | 'purged'>): Set<string> {
+  const terms = dict.entries.filter((x) => x.kind === 'term');
+  const alive = new Set(terms.filter((x) => x.ver > 0 && x.status !== 'archived').map((x) => x.name));
+  return new Set([...terms.filter((x) => x.status === 'archived').map((x) => x.name), ...(dict.purged ?? [])].filter((n) => !alive.has(n)));
+}
+
+/** 물리명 → [줄기, 분류어 접미] — 마지막 '_' 뒤가 접미 */
+const physStem = (phys: string): [string, string] => {
+  const p = phys.trim().toUpperCase();
+  const i = p.lastIndexOf('_');
+  return i < 0 ? [p, ''] : [p.slice(0, i), p.slice(i + 1)];
+};
+
+/** 테이블명이 있는 엔터티의 판정(MD-54) — 문제가 없으면 null */
+function entityTermRow(phys: string, term: StdAlignTerm | undefined): Pick<StdJudgeRow, 'st' | 'code' | 's' | 'reason'> | null {
+  if (!term) return { st: 'comb', code: 'E-NAME', s: 'comb', reason: 'entity_term_unset' };
+  const [ps, px] = physStem(phys), [ts, tx] = physStem(term.abbr);
+  if (ps === ts && px === tx) return null;
+  return { st: 'rule', code: 'P-RULE', s: 'comb', reason: ps === ts ? 'class_suffix_mismatch' : 'table_ne_entity_term' };
 }
 
 /** 판정 한 행 — s · gone = 이 판정을 표준 상태로 옮긴 값(modelCheck judge · complianceOf judge 입력, stdJudgeMap이 쓴다) */
@@ -81,6 +110,8 @@ export interface StdJudgeRow {
   cand?: string;
   s: StdStatus;
   gone?: true;
+  /** 보조 사유 — entityTerms를 준 엔터티 행만(코드로 알 수 없는 테이블명 사유). 없으면 domain stdReasonOf(code, entRow) */
+  reason?: StdReason;
 }
 
 type Link = { s: 'none' | 'done' | 'ended' | 'live' };
@@ -95,8 +126,8 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
   const termIn = (name: string, kind: 'term' | 'entity-term') => dict.entries.some((x) => x.kind === kind && x.name === name && live(x));
   // 열린 신청도 행의 항목 종류로 찾는다(속성 = term, 엔터티 행 = entity-term) — 같은 이름의 다른 종류 신청이 판정을 신청 중으로 풀지 않게(02-flows §5.6.1 · §13.3)
   const openTerm = (name: string, kind: 'term' | 'entity-term') => open.some((x) => x.item.kind === kind && x.item.name === name && (x.item.op ?? 'add') === 'add');
-  const liveTerms = new Set(dict.entries.filter((x) => x.kind === 'term' && x.ver > 0 && x.status !== 'archived').map((x) => x.name));
-  const gone = new Set([...dict.entries.filter((x) => x.kind === 'term' && x.status === 'archived').map((x) => x.name), ...(dict.purged ?? [])].filter((n) => !liveTerms.has(n)));
+  const gone = goneTermNames(dict);
+  const entTerms = opts.entityTerms?.filter((t) => t.kind === 'entity-term' && t.ver > 0 && t.status === 'active');
   const linkState = (docId: string | undefined, name: string, kind: 'term' | 'entity-term'): Link => {
     const d = docId ? docs[docId] : undefined;
     const hit = d?.items?.filter((x) => x.kind === kind && x.name === name) ?? [];
@@ -118,11 +149,15 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
     const entKey = `${e.name}.${e.name}`;
     const reqDoc = ex.entities?.[e.id]?.reqDoc;
     const L = reqDoc ? linkState(reqDoc, e.name, 'entity-term') : null;
-    const pushE = (o: Pick<StdJudgeRow, 'st' | 'code' | 's'>) => rows.push({ e: e.id, ent: e.name, key: entKey, a: e.name, ai: null, entRow: true, ...o });
+    const pushE = (o: Pick<StdJudgeRow, 'st' | 'code' | 's' | 'reason'>) => rows.push({ e: e.id, ent: e.name, key: entKey, a: e.name, ai: null, entRow: true, ...o });
     if (L && L.s !== 'none') pushE(linked(L));
     else if (noPhys(e.phys)) {
       const term = P[entKey]?.term ?? e.name;
-      pushE(termIn(term, 'entity-term') ? { st: 'okapply', code: 'T-HAVE', s: 'comb' } : openTerm(term, 'entity-term') ? { st: 'req', code: 'T-WAIT', s: 'req' } : { st: 'comb', code: 'E-NAME', s: 'comb' });
+      pushE(termIn(term, 'entity-term') ? { st: 'okapply', code: 'T-HAVE', s: 'comb' } : openTerm(term, 'entity-term') ? { st: 'req', code: 'T-WAIT', s: 'req' } : { st: 'comb', code: 'E-NAME', s: 'comb', ...(entTerms ? { reason: 'entity_term_unset' as const } : {}) });
+    } else if (entTerms) {
+      const x = ex.entities?.[e.id];
+      const r = x?.ex ? ({ st: 'ex', code: 'X-EX', s: 'ex' } as const) : entityTermRow(e.phys, entTerms.find((t) => (x?.term !== undefined ? t.id === x.term : t.name === e.name)));
+      if (r) pushE(r);
     }
 
     for (const a of e.attrs) {

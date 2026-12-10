@@ -65,9 +65,9 @@ describe('판정 투영 표 정의', () => {
 
   it('[ARCH-13.3] 색인 — 상태별 · 이름 · 물리명 trigram · 시스템 테이블명(F-518) · 역참조 (ref_kind, ref_key)', () => {
     const names = (t: PgTable) => cfg(t).indexes.map((i) => i.config.name);
-    expect(names(attrIdx)).toEqual(['attr_idx_st_idx', 'attr_idx_name_trgm', 'attr_idx_phys_trgm']);
+    expect(names(attrIdx)).toEqual(['attr_idx_ent_uq', 'attr_idx_st_idx', 'attr_idx_name_trgm', 'attr_idx_phys_trgm']);
     expect(names(entityIdx)).toEqual(['entity_idx_st_idx', 'entity_idx_sys_phys_idx']);
-    expect(names(judgeRefs)).toEqual(['judge_refs_ref_idx']);
+    expect(names(judgeRefs)).toEqual(['judge_refs_ref_idx', 'judge_refs_ent_idx']);
   });
 
   it('[ARCH-13.3] 신선도 칸 — 머리 · 행 모두 원본 seq · 세 세대, 머리는 원본 종류 · 스냅샷 해시 · 규칙 판 · 상태 · counts', () => {
