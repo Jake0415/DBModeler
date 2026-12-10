@@ -8,7 +8,7 @@
  */
 import { sql } from 'drizzle-orm';
 import type { DbTx } from '@neodb/db';
-import { canUserSeeDoc, classifyDictRows, domainNameOf, pairDictRow, parseDomName, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput, type DictRowJudgement, type DictRowValuesR, type RulesCtx } from '@neodb/rules';
+import { canUserSeeDoc, checkCtxNarrower, classifyDictRow, domainNameOf, pairDictRow, parseDomName, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput, type DictRowJudgement, type DictRowValuesR, type RulesCtx } from '@neodb/rules';
 import { defaultCheckPolicy, type Actor, type CheckDictEntry, type CheckItem, type CheckType } from '@neodb/domain';
 import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
@@ -126,7 +126,13 @@ export type RetiredVals = ReadonlyMap<string, ReadonlyMap<string, string>>;
  * 다르면 오류(코드값 칸 — 미사용 값은 다시 쓰려면 사전에서 재활성화). 이미 오류(길이 · 중복 등)인 행은 그대로.
  */
 export function judgeBatchRows(inputs: readonly DictRowInput[], ctx: DictBatchCtx, retired: RetiredVals = new Map()): DictRowJudgement[] {
-  const js = classifyDictRows(inputs, ctx);
+  const it = judgeRowsNarrow(inputs, ctx);
+  let x = it.next();
+  while (!x.done) x = it.next();
+  return withRetired(inputs, x.value, retired);
+}
+/** 미사용 코드값 갈래 — judgeBatchRows 주석 */
+function withRetired(inputs: readonly DictRowInput[], js: DictRowJudgement[], retired: RetiredVals): DictRowJudgement[] {
   if (!retired.size) return js;
   return js.map((j, i) => {
     const x = inputs[i]!;
@@ -138,6 +144,78 @@ export function judgeBatchRows(inputs: readonly DictRowInput[], ctx: DictBatchCt
       ? { ...base, st: 'same', rule: null, bad: null, why: '미사용 코드값 — 바뀐 것 없음(신청하지 않음, 다시 쓰려면 사전에서 재활성화)' }
       : { ...base, st: 'err', rule: 'X-CHECK', bad: 'v', why: `미사용 코드값 '${(x.values.v ?? '').trim()}' — 다시 쓰려면 사전에서 재활성화한 뒤 고치세요` };
   });
+}
+
+/** judgeBatchRows와 같은 결과 — 묶음이 클 때(계획 · 신청의 전체 재판정) 50ms마다 이벤트 루프에 양보한다(T-P3-114) */
+export async function judgeBatchRowsYielding(inputs: readonly DictRowInput[], ctx: DictBatchCtx, retired: RetiredVals = new Map()): Promise<DictRowJudgement[]> {
+  const it = judgeRowsNarrow(inputs, ctx);
+  let t = performance.now();
+  for (;;) {
+    const x = it.next();
+    if (x.done) return withRetired(inputs, x.value, retired);
+    if (performance.now() - t > 50) {
+      await new Promise((ok) => setImmediate(ok));
+      t = performance.now();
+    }
+  }
+}
+
+/**
+ * rules classifyDictRows와 같은 판정을 한 행씩(T-P3-114) — 다른 점은 행마다 그 행이 볼 사전 · 결재 중 항목만 넘기는 것뿐(rules checkCtxNarrower).
+ * 전체를 넘기면 행 수 × (사전 + 결재 중 항목)이라, 3만 행 문서가 결재 중일 때 다음 3만 행 판정이 몇 분 동안 API를 멈춘다.
+ * 파일 안 겹침(X-DUPID · X-NAMEDUP · CV-DUP)은 classifyDictRows와 같은 순서 · 같은 문구 — dict-batch-judge.test.ts가 결과를 견준다.
+ */
+function* judgeRowsNarrow(inputs: readonly DictRowInput[], ctx: DictBatchCtx): Generator<void, DictRowJudgement[]> {
+  const narrow = checkCtxNarrower({ dict: ctx.dict, open: ctx.open ?? [] });
+  const at = new Map(ctx.dict.map((x, i) => [x, i] as const)), openAt = new Map((ctx.open ?? []).map((x, i) => [x, i] as const));
+  const merge = <T>(lists: readonly T[][], pos: ReadonlyMap<T, number>): T[] => [...new Set(lists.flat())].sort((a, b) => pos.get(a)! - pos.get(b)!);
+  const rowCtx = (x: DictRowInput): DictBatchCtx => {
+    if (x.kind === 'code') return ctx;
+    // 3방향 병합은 칸마다 파일 · 지금 · 기준본 값 중 하나를 고르므로 세 값의 후보를 합친다
+    const ns = [x.values, ...(x.cur ? [x.cur.values] : []), ...(x.base ? [x.base] : [])]
+      .map((v) => narrow({ kind: x.kind, name: (x.kind === 'domain' ? domainNameOf(v) : v.name) ?? '', abbr: v.abbr, dom: v.dom }));
+    return ns.length === 1 ? { ...ctx, dict: ns[0]!.dict, open: ns[0]!.open } : { ...ctx, dict: merge(ns.map((n) => n.dict), at), open: merge(ns.map((n) => n.open), openAt) };
+  };
+  const twins = new Map<string, { first: DictRowInput; second: DictRowInput | null }>();
+  for (const x of inputs) {
+    if (!x.itemId) continue;
+    const t = twins.get(x.itemId);
+    if (!t) twins.set(x.itemId, { first: x, second: null });
+    else if (!t.second) t.second = x;
+  }
+  const names = new Set<string>();
+  const codeSeen = new Map<string, { r: number | null; nm: string }>();
+  const out: DictRowJudgement[] = [];
+  for (const x of inputs) {
+    const t = x.itemId ? twins.get(x.itemId)! : null;
+    let fileRule = x.fileRule ?? null;
+    if (!fileRule && t?.second) fileRule = { rule: 'X-DUPID', bad: 'id', why: `같은 항목 ID(${x.itemId})가 ${(t.first === x ? t.second : t.first).r ?? '—'}행에도 있음 — 행 복사?` };
+    if (x.kind === 'code') {
+      const key = `${(x.values.grp ?? '').trim()}\u0000${(x.values.v ?? '').trim()}`;
+      const j = classifyDictRow({ ...x, fileRule }, ctx, codeSeen.get(key) ?? null);
+      if (j.st !== 'err') codeSeen.set(key, { r: x.r, nm: x.values.nm ?? '' });
+      out.push(j);
+    } else {
+      const nameKey = (x.kind === 'domain' ? domainNameOf(x.values) : (x.values.name ?? '')).trim();
+      if (!fileRule && !x.cur && nameKey && names.has(nameKey)) {
+        out.push(classifyDictRow({ ...x, fileRule: { rule: 'X-NAMEDUP', bad: 'name', why: '같이 작성 중인 행과 이름이 겹침' } }, ctx));
+      } else {
+        const j = classifyDictRow({ ...x, fileRule }, rowCtx(x));
+        if (nameKey && j.st !== 'err') names.add(nameKey);
+        out.push(j);
+      }
+    }
+    yield;
+  }
+  return out;
+}
+
+/** 저장 행마다 짝지은 사전 항목 — rules pairDictRow에 같은 ID(ID가 있으면) 또는 같은 이름의 항목만 넘긴다(행 수 × 항목 수로 훑지 않게, T-P3-114) */
+export function pairRows(kind: DictBatchKindR, rows: ReadonlyArray<{ itemId: string | null; values: DictRowValuesR }>, entries: readonly CheckDictEntry[]): Array<CheckDictEntry | null> {
+  const byId = new Map<string, CheckDictEntry[]>(), byName = new Map<string, CheckDictEntry[]>();
+  const put = (m: Map<string, CheckDictEntry[]>, k: string, e: CheckDictEntry) => { const l = m.get(k); if (l) l.push(e); else m.set(k, [e]); };
+  for (const e of entries) { put(byId, e.id, e); put(byName, e.name, e); }
+  return rows.map((r) => pairDictRow({ kind, itemId: r.itemId, values: r.values }, (r.itemId ? byId.get(r.itemId) : byName.get(rowName(kind, r.values))) ?? []).entry);
 }
 
 /** 같은 항목 ID의 수정 예약(TP3101-01) — 자기 문서(excludeDocId)는 뺀다. 번호는 실행자가 그 문서를 볼 수 있을 때만 */
@@ -231,7 +309,7 @@ export async function loadBatchJudge(
     ? await loadCodes(q, [...new Set(rows.map((r) => (r.values.grp ?? '').trim()).filter(Boolean))])
     : { codes: {}, ids: {}, parents: {}, retired: new Map() as RetiredVals };
   const edits = await loadEdits(q, me, rctx, kind, [...curById.keys()], o.excludeDocId);
-  const paired = rows.map((r) => (kind === 'code' ? null : pairDictRow({ kind, itemId: r.itemId, values: r.values }, entries).entry));
+  const paired = kind === 'code' ? rows.map(() => null) : pairRows(kind, rows, entries);
   const bases = await loadBases(q, kind, rows.flatMap((r, i) => {
     const c = paired[i] ? curById.get(paired[i]!.id) : undefined;
     return c && r.itemVer != null && r.itemVer < c.ver ? [{ id: c.id, ver: r.itemVer }] : [];
@@ -245,6 +323,7 @@ export async function loadBatchJudge(
       choice: r.choice, pick: r.pick, fileRule: keepRule && r.rule ? { rule: r.rule, bad: r.bad ?? '', why: r.why } : null,
     };
   });
-  const ctx: DictBatchCtx = { ...env.ctx, dict: [...env.ctx.dict, ...entries.filter((e) => !env.ctx.dict.some((d) => d.id === e.id && d.kind === e.kind))], codes, edits };
+  const known = new Set(env.ctx.dict.map((d) => `${d.kind}:${d.id}`));
+  const ctx: DictBatchCtx = { ...env.ctx, dict: [...env.ctx.dict, ...entries.filter((e) => !known.has(`${e.kind}:${e.id}`))], codes, edits };
   return { ctx, inputs, codeIds, codeParents, retired, cur: curById };
 }

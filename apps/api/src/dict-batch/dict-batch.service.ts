@@ -22,7 +22,7 @@ import { InjectDb, type Db } from '../common/db.provider.js';
 import { fail } from '../common/errors.js';
 import { ApprovalsService } from '../approvals/approvals.service.js';
 import type { DictRequestItemInput } from '../approvals/approvals-input.js';
-import { changedSince, currentBasis, judgeBatchRows, loadBatchJudge, rowName, type StoredRow } from './dict-batch-ctx.js';
+import { changedSince, currentBasis, judgeBatchRows, judgeBatchRowsYielding, loadBatchJudge, rowName, type StoredRow } from './dict-batch-ctx.js';
 import {
   encodeListCursor, parseBasket, parseFixes, parseListQuery, parseMapping, parseRevalidate, parseRowsQuery, parseSubmit, type FixEdit,
 } from './dict-batch-input.js';
@@ -250,7 +250,7 @@ export class DictBatchService {
     const missing = rows.filter((r) => r.st === 'missing');
     const stored = live.map(toStored);
     const { ctx, inputs, codeIds, codeParents, retired, cur } = await loadBatchJudge(q, me, rctx, b.kind, stored, { baselineId: b.baselineId, excludeDocId, extraIds: missing.map((r) => r.itemId!).filter(Boolean) });
-    const js = judgeBatchRows(inputs, ctx, retired).map((j, i) => keepPick(j, stored[i]!.pick, live[i]!.cands));
+    const js = (await judgeBatchRowsYielding(inputs, ctx, retired)).map((j, i) => keepPick(j, stored[i]!.pick, live[i]!.cands));
     const plan: PlanRow[] = js.map((j, i) => ({
       n: j.n, r: j.r, st: j.st, itemId: j.itemId, itemVer: j.itemVer, curVer: j.curVer, parts: j.parts, values: j.values,
       choice: stored[i]!.choice, pick: stored[i]!.pick, unuseWhy: stored[i]!.unuseWhy, warn: j.warn, waitDoc: j.waitDoc, word: j.word,
