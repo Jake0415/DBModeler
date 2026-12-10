@@ -59,6 +59,8 @@ import {
   type Keeps,
   type Marks,
   type NewBanner,
+  batchOf,
+  dictRedoHref,
 } from './apprRules';
 import { ApproveDialog, RejectDialog, SelfDialog, WithdrawDialog } from './ApprDialogs';
 import { DocPanel, dropStored, readStored, selfStepText, writeStored, type PanelAct } from './DocPanel';
@@ -764,7 +766,7 @@ export function ApprovalsPage() {
           )}
         </aside>
       </div>
-      {doc && dlgOn && dlg?.kind === 'approve' && <ApproveDialog docId={doc.id} title={doc.title} summary={approveSummary(doc, nmCount)} ack={ackText} busy={busy} onOk={(w, ok) => void run('approve', w, ok)} onClose={() => setDlg(null)} />}
+      {doc && dlgOn && dlg?.kind === 'approve' && <ApproveDialog docId={doc.id} title={batchOf(doc) ? doc.title + " · " + (doc.n ?? 0) + "건" : doc.title} summary={approveSummary(doc, nmCount)} ack={ackText} busy={busy} onOk={(w, ok) => void run('approve', w, ok)} onClose={() => setDlg(null)} />}
       {doc && dlgOn && dlg?.kind === 'self' && <SelfDialog stepText={selfStepText(doc, marks)} ack={ackText} busy={busy} onOk={(w, ok) => void run('self', w, ok)} onClose={() => setDlg(null)} />}
       {doc && dlgOn && dlg?.kind === 'reject' && <RejectDialog docId={doc.id} prefill={dlg.prefill} busy={busy} onOk={(w) => void run('reject', w)} onClose={() => setDlg(null)} />}
       {doc && dlgOn && dlg?.kind === 'withdraw' && <WithdrawDialog docId={doc.id} busy={busy} onOk={(w) => void run('withdraw', w)} onClose={() => setDlg(null)} />}
@@ -783,7 +785,7 @@ export function returnRows(d: Pick<ApprovalDetail, 'id' | 'type' | 'items'>, key
 /** 결과 알림의 단추(목업 922 · 947줄) — 누르면 그 주소로 */
 export function resultActions(kind: 'approve' | 'self' | 'reject' | 'withdraw', before: ApprovalDetail, after: ApprovalDetail, queue = false): Array<{ label: string; to: string }> {
   const q = `area=${encodeURIComponent(before.area ?? '')}`;
-  if (kind === 'withdraw') return before.type === 'model' ? [{ label: '모델 열기', to: `/model?${q}` }] : [{ label: '보완해서 다시 신청', to: `/dictionary?redo=${encodeURIComponent(before.id)}` }];
+  if (kind === 'withdraw') return before.type === 'model' ? [{ label: '모델 열기', to: `/model?${q}` }] : [{ label: '보완해서 다시 신청', to: dictRedoHref(before) }];
   if ((kind === 'approve' || kind === 'self') && before.type === 'model' && after.step === 'done') {
     const s = `${q}&snap=${encodeURIComponent(before.id)}`;
     // 대기함에서 처리한 알림에는 [이 확정본으로 DDL]만 남긴다(목업 950 ~ 956줄)
