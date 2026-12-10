@@ -42,8 +42,10 @@ async function sql<T extends pg.QueryResultRow = pg.QueryResultRow>(text: string
 }
 const fmt = (n: number) => n.toLocaleString('en-US');
 /** 종류별 건수(출처 무관) — 칩 건수 · 전체 건수의 기대 */
-async function kindCounts(src?: 'common' | 'org') {
-  const w = src ? ` where src = '${src}'` : '';
+async function kindCounts(src?: 'common' | 'org', searchable = false) {
+  // searchable = 검색 · 목록 건수 — 원본 폐기(공통표준 원문에서 폐기 = 공통 항목의 retired)는 기본 검색에서 빠진다(목업 fdisc 기본 끔 · 결과 줄 ‘원본 폐기 · V0 삭제 보관 제외’, T-P3-008 · 009). 판 건수(공통표준 카드 · 적재 이력 · 빈 사전 안내)는 원문 전체
+  const vis = searchable ? `not (src = 'common' and status = 'retired')` : '';
+  const w = [src ? `src = '${src}'` : '', vis].filter(Boolean).join(' and ').replace(/^(.)/, ' where $1');
   const r = await sql<Record<string, number>>(
     `select (select count(*) from dict.words${w})::int word, (select count(*) from dict.terms${w})::int term, (select count(*) from dict.domains${w})::int domain,
        (select count(*) from dict.codes${w})::int code, (select count(*) from dict.entity_terms${w})::int et`,
@@ -87,7 +89,7 @@ test.describe('빈 사전 · 검색 규칙(SC-10)', () => {
     await expect(main(page).getByText(`기관 사전이 비어 있습니다 — 공통표준 8차(2025.11) 전체 ${fmt(common.all)}건`, { exact: false })).toBeVisible();
     await expect(main(page).getByRole('link', { name: '엑셀로 초기 적재' })).toHaveAttribute('href', /\/excel-import\?mode=init$/);
     await expect(main(page).getByText('기관 사전이 비어 있어 공통표준만 보입니다', { exact: false })).toBeVisible();
-    await expect(main(page).getByText(`${fmt(common.all)}건`, { exact: true }).first()).toBeVisible();
+    await expect(main(page).getByText(`${fmt((await kindCounts('common', true)).all)}건`, { exact: true }).first()).toBeVisible();
     const src = await bodyRows(page).locator(`${await col(page, '출처')}`).allInnerTexts();
     expect(src.length).toBeGreaterThan(0);
     expect(new Set(src.map((s) => s.trim())), '출처 칸 = 공통뿐').toEqual(new Set(['공통']));
@@ -149,8 +151,10 @@ test.describe('빈 사전 · 검색 규칙(SC-10)', () => {
     await searchBox(page).fill('물건을');
     await descP;
     const first = bodyRows(page).first();
-    await expect(first).toContainText('영문·설명');
-    await expect(first.locator(`${await col(page, '영문명·설명')}`)).toContainText('물건을');
+    // 맞은 곳 배지 ‘영문·설명’은 이름 칸 옆(목업 318줄 m.t). ‘영문명·설명’ 열은 영문명(it.eng)만 그린다(T-P3-009 — 목록 영문명) — 설명 글자는 열에 없다
+    await expect(first.locator(`${await col(page, '이름')}`)).toContainText('영문·설명');
+    const hit = ((await descP.then((r) => r.json())) as { items: Array<{ name: string; description?: string | null }> }).items[0]!;
+    await expect(first.locator(`${await col(page, '이름')} b`).first()).toHaveText(hit.name);
   });
 
   test('[SC-10][BH-dictionary-027] tda — 초성 ‘ㅅㅊㅁ’: 결과 줄 ‘(초성)’, 모든 행의 이름 초성에 ㅅㅊㅁ', async ({ page, accountAuth }) => {
@@ -256,7 +260,7 @@ test.describe('빈 사전 · 검색 규칙(SC-10)', () => {
   });
 
   test('[SC-10][BH-dictionary-036] town — 종류 칩: 칩에 종류별 전체 건수, [용어]는 눌림(aria-pressed) · 주소 kind=term · 용어만, [전체]로 돌아감', async ({ page, accountAuth }) => {
-    const k = await kindCounts();
+    const k = await kindCounts(undefined, true);
     await open(page, accountAuth, 'town', '/dictionary');
     const chips = main(page).getByRole('group', { name: '종류' });
     for (const [label, n] of [['전체', k.all], ['단어', k.word], ['용어', k.term], ['도메인', k.domain], ['코드', k.code]] as const) {
@@ -275,7 +279,7 @@ test.describe('빈 사전 · 검색 규칙(SC-10)', () => {
   });
 
   test('[SC-10][BH-dictionary-051] tda — 맞는 항목이 없으면 안내(L-6) · [모두 지우기]는 검색어를 지우고 전체 사전으로', async ({ page, accountAuth }) => {
-    const all = (await kindCounts()).all;
+    const all = (await kindCounts(undefined, true)).all;
     await open(page, accountAuth, 'tda', '/dictionary?q=zzqqxx');
     await expect(main(page).getByText('‘zzqqxx’에 맞는 표준이 없습니다', { exact: true })).toBeVisible();
     await main(page).locator('tbody').getByRole('button', { name: '모두 지우기' }).click();
@@ -510,10 +514,15 @@ test.describe('기관 항목이 있는 사전(표지 행 E2E104-…)', () => {
     await removeMarked();
   });
 
-  test('[SC-10][ST-R03][BH-dictionary-048] tda — 빈 검색: 결과 줄 ‘{총}건 · 전체 사전’, 목록은 서버 순서 그대로', async ({ page, accountAuth }) => {
-    const all = (await kindCounts()).all;
+  test('[SC-10][ST-R03][BH-dictionary-048] tda — 빈 검색은 ‘{n}건 · 기관 사전 최근 변경’, [전체 보기]면 결과 줄 ‘{총}건 · 전체 사전’, 목록은 서버 순서 그대로', async ({ page, accountAuth }) => {
+    const all = (await kindCounts(undefined, true)).all;
     expect((await kindCounts('org')).all).toBe(ORG_ITEMS.length);
+    // 빈 /dictionary = 기관 사전 최근 변경(목업 isRecent — 8건까지, T-P3-009 · F-971)
     await open(page, accountAuth, 'tda', '/dictionary');
+    await expect(main(page).getByRole('status')).toHaveText(`${Math.min(8, ORG_ITEMS.length)}건`);
+    await expect(page.locator('#lh')).toContainText('기관 사전 최근 변경');
+    await page.locator('#lh').getByRole('button', { name: '전체 보기' }).click();
+    await expect(page).toHaveURL((u) => u.searchParams.get('all') === '1');
     await expect(main(page).getByText('전체 사전', { exact: false }).first()).toBeVisible();
     await expect(main(page).getByText('기관 사전이 비어 있', { exact: false })).toHaveCount(0);
     await expect(main(page).getByRole('status')).toHaveText(`${fmt(all)}건`);
@@ -594,14 +603,14 @@ test.describe('공통표준 · 행정표준코드(SC-18)', () => {
     await page.waitForLoadState('networkidle');
     await expect(main(page).getByRole('button', { name: '출처: 공통 필터 지우기' })).toBeVisible();
     // 첫 로딩 뼈대 행(L-6)이 아니라 결과 행이 그려진 뒤
-    await expect(main(page).getByRole('status')).toHaveText(`${fmt((await kindCounts('common')).all)}건`);
+    await expect(main(page).getByRole('status')).toHaveText(`${fmt((await kindCounts('common', true)).all)}건`);
     await expect(bodyRows(page).first().locator(`${await col(page, '출처')}`)).toHaveText('공통');
     const src = await bodyRows(page).locator(`${await col(page, '출처')}`).allInnerTexts();
     expect(new Set(src.map((s) => s.trim()))).toEqual(new Set(['공통']));
   });
 
   test('[SC-18][BH-std-common-003] tda — 탭 3개(행정표준코드 {n} · 새 판 반영 · 적재 이력 {n}), 누르면 주소 tab, ?tab=hist · ?tab=new로 열면 그 탭', async ({ page, accountAuth }) => {
-    const codes = (await kindCounts('common')).code;
+    const codes = (await kindCounts('common', true)).code;
     await open(page, accountAuth, 'tda', '/std-common');
     const tabs = main(page).getByRole('tablist', { name: '공통표준 화면' }).getByRole('tab');
     // 새 판 반영은 P3 — 비교 전 · 담은 보완 0이면 건수 칸이 빈다(목업 380줄)

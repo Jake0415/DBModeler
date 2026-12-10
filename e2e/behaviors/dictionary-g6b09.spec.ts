@@ -1281,8 +1281,8 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
     await expect(page.locator('#en-res')).toContainText(`${OPEN_WORD}(승인 전)`, { timeout: 5_000 });
   });
 
-  // D-091 덧붙임 22 — 목록 ‘영문명·설명’ 열의 영문명(목업 318줄 it.eng)은 검색 결과 계약에 eng 칸이 없어 P3(F-814). P3에서 fixme를 푼다
-  test.fixme('[BH-dictionary-213] 기호가 든 영문명 · 설명 — 목록 행 · 검색어 강조 · 상세에서 글자 그대로', async ({ page }) => {
+  // D-091 덧붙임 22 — 목록 영문명 eng(F-814) — T-P3-008 · 009로 계약 · 화면이 생겨 T-P3-038에서 풀었다
+  test('[BH-dictionary-213] 기호가 든 영문명 · 설명 — 목록 행 · 검색어 강조 · 상세에서 글자 그대로', async ({ page }) => {
     await page.goto(`/dictionary?q=${encodeURIComponent('G&T')}`);
     const main = page.locator('main');
     const row = main.getByRole('row').filter({ hasText: SYM.word });
@@ -1309,8 +1309,8 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
     await expect(menu.getByRole('button', { name: new RegExp(`^${nm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} 링크`) })).toHaveCount(1);
   });
 
-  // D-091 덧붙임 23 — 제정 차수 필터는 검색 계약에 차수 칸이 없어 P3(F-819 · F-305 필터 팝오버). P3에서 fixme를 푼다
-  test.fixme('[BH-dictionary-219] 필터 팝오버에서 ‘제정 차수’ 고르기 — 그 차수에 제정된 항목만, 다른 차수 · 차수 없는 항목(기관 미공표 · 행정코드)은 빠짐', async ({ page }) => {
+  // D-091 덧붙임 23 — 제정 차수 필터(F-819 · F-305) — T-P3-008 · 009로 생겨 T-P3-038에서 풀었다
+  test('[BH-dictionary-219] 필터 팝오버에서 ‘제정 차수’ 고르기 — 그 차수에 제정된 항목만, 다른 차수 · 차수 없는 항목(기관 미공표 · 행정코드)은 빠짐', async ({ page }) => {
     await page.goto('/dictionary');
     await page.getByRole('button', { name: /^필터/ }).click();
     await expect(page.getByLabel('제정 차수')).toBeVisible();
@@ -1405,10 +1405,10 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
 
 // ───────── 필터 — 제정 차수 ─────────
 test.describe('필터 팝오버 — 제정 차수(FB-6)', () => {
-  // D-091 덧붙임 23 — 제정 차수 필터는 검색 계약에 차수 칸이 없어 P3(F-819 · F-305 필터 팝오버). P3에서 fixme를 푼다
-  test.fixme('[BH-dictionary-219] ?fcha=8 — ‘8차에 제정’ 항목만, 조건 칩 ‘제정 차수: 8차에 제정’, 주소에 fcha', async ({ page, accountAuth }) => {
+  // D-091 덧붙임 23 — 제정 차수 필터(F-819 · F-305) — T-P3-008 · 009로 생겨 T-P3-038에서 풀었다
+  test('[BH-dictionary-219] ?fcha=8 — ‘8차에 제정’ 항목만, 조건 칩 ‘제정 차수: 8차에 제정’, 주소에 fcha', async ({ page, accountAuth }) => {
     await loginAs(page, accountAuth, 'tview');
-    await page.goto('/dictionary');
+    await page.goto('/dictionary?all=1'); // 빈 검색은 최근 변경 8건(목업 isRecent) — 전체 수는 [전체 보기](all=1)
     const status = page.locator('main').getByRole('status');
     await expect(status).toHaveText(/[\d,]+건/);
     const all = Number((await status.innerText()).replace(/[^\d]/g, ''));

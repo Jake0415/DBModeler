@@ -51,6 +51,11 @@ const TU = { name: `${WG.name}${WH.name}`, abbr: `${WG.abbr}_${WH.abbr}` }; // �
 const SYS = 'ERP'; // tmod 담당 시스템(test-accounts systems: ['ERP']) — 시드에는 없어 tadm이 만든다
 const AREA = '삼공일사용처';
 const ENT = { phys: 'SGI_USE', name: '삼공일사용' };
+const RECENT_FILL = [
+  { name: '삼공팔가', abbr: 'SGPA' },
+  { name: '삼공팔나', abbr: 'SGPB' },
+  { name: '삼공팔다', abbr: 'SGPC' },
+];
 const P3 = (why: string) => test.fixme(true, `F-837 P3 미룸: ${why}`);
 const DEFECT = (why: string) => test.fixme(true, `F-837 제품 결함: ${why}`);
 
@@ -75,7 +80,9 @@ test.beforeAll(async () => {
     { key: 't', kind: 'term', op: 'add', name: TERM.name, abbr: TERM.abbr, dom, parts: [WA.name, WB.name] },
     { key: 'u', kind: 'term', op: 'add', name: TU.name, abbr: TU.abbr, dom, parts: [WG.name, WH.name] },
   ]);
-  ids = Object.fromEntries((await search(base(), M, '&src=org')).map((f) => [f.name, f]));
+  // 최근 변경(BH-dictionary-031 · 032)은 기관 항목이 8건을 넘어야 ‘8건만’을 볼 수 있다 — 시드 기관 0건 + 위 6건 + 이 3건(다른 접두라 ‘삼공일’ 검색에 안 섞임)
+  await requestDict(base(), 'P3COV 최근 변경 채움', RECENT_FILL.map((w, i) => word(`r${i}`, w)));
+  ids =Object.fromEntries((await search(base(), M, '&src=org')).map((f) => [f.name, f]));
   const b = find(WB.name);
   await requestDict(base(), 'P3COV 진행 중 변경', [{ key: 'p', kind: 'word', op: 'change', name: WB.name, abbr: WB.abbr, itemId: b.id, itemVer: b.ver, after: { description: '진행 중 변경' } }], 'none');
   await requestDict(base(), 'P3COV 진행 중 추가', [word('d', WP)], 'none');
@@ -348,7 +355,6 @@ test.describe('내려받기 · 더 보기', () => {
 // ─────────────────────────── 결과 줄 · 필터 팝오버 ───────────────────────────
 test.describe('결과 줄 · 필터 팝오버', () => {
   test('[BH-dictionary-031] 검색어 · 종류 · 필터가 모두 없으면 기관 사전 최근 변경 8건만 변경일 순 · ‘검색어가 없어 기관 사전 최근 변경을 보여 줍니다’ + [전체 보기]', async ({ page, accountAuth }) => {
-    P3('최근 변경 보기 — g6b-ledger G6B08 · F-305(최근 변경 계약 확장) P3');
     await open(page, accountAuth, 'tmod', '/dictionary');
     await expect(resultLine(page)).toContainText('검색어가 없어 기관 사전 최근 변경을 보여 줍니다');
     await expect(resultLine(page).getByRole('button', { name: '전체 보기' })).toBeVisible();
@@ -361,16 +367,16 @@ test.describe('결과 줄 · 필터 팝오버', () => {
   });
 
   test('[BH-dictionary-032] [전체 보기] — 전체 사전 · 결과 줄 ‘전체 사전(원본 폐기 · V0 삭제 보관 제외)’ · 주소 all=1', async ({ page, accountAuth }) => {
-    P3('최근 변경 보기 — g6b-ledger G6B08 · F-305 P3');
     await open(page, accountAuth, 'tmod', '/dictionary');
     await resultLine(page).getByRole('button', { name: '전체 보기' }).click();
     await expect(resultLine(page)).toContainText('전체 사전(원본 폐기 · V0 삭제 보관 제외)');
     await expect(page).toHaveURL((u) => u.searchParams.get('all') === '1');
-    expect(await rowsOf(page).count()).toBeGreaterThan(8);
+    // 결과는 [전체 보기]를 누른 뒤 다시 받는다 — 결과 줄이 먼저 바뀌어도 행은 받은 뒤라 기다린다
+    await expect.poll(() => rowsOf(page).count()).toBeGreaterThan(8);
   });
 
   test('[BH-dictionary-039] 상태 칩 — 하나만 고르고 다시 누르면 해제 · 신청 중(진행 중 걸린 항목) · 내 신청 중(새 이름 포함) · 안 씀(모델에서)', async ({ page, accountAuth }) => {
-    P3('필터 팝오버 상태 칩 — g6b-ledger G6B08 · F-305(검색 계약에 상태 칸 없음) P3');
+    DEFECT('‘내 신청 중’(st=mine)에 내가 올린 진행 중 추가 신청의 새 이름이 안 나옴 — API는 기존 항목의 편집 예약만 본다(apps/api/src/dict/dict.sql.ts 157 ~ 161 pend · item_reservations), 목업 · BH-039는 새 이름 포함(T-P3-038 재현: tmod 진행 중 추가 신청 삼공일라 → 필터 내 신청 중 → 행 0)');
     await open(page, accountAuth, 'tmod', `/dictionary?q=${encodeURIComponent(M)}`);
     await openFilter(page);
     const chip = (name: string) => filterPop(page).getByRole('button', { name, exact: true });
@@ -392,7 +398,6 @@ test.describe('결과 줄 · 필터 팝오버', () => {
   });
 
   test('[BH-dictionary-040] 도메인 그룹 — 도메인 그룹 · 분류 화면의 그룹 목록에서 고르고 그 그룹 항목만', async ({ page, accountAuth }) => {
-    P3('필터 팝오버 도메인 그룹 — g6b-ledger G6B08 · F-305 P3');
     const doms = await search(base(), '', '&kind=domain&src=common');
     await open(page, accountAuth, 'tmod', `/dictionary?kind=domain&q=${encodeURIComponent(doms[0]!.name)}`);
     const a = await page.request.get(`/api/v1/dictionary/domain/${doms[0]!.id}`);
@@ -409,7 +414,6 @@ test.describe('결과 줄 · 필터 팝오버', () => {
   });
 
   test('[BH-dictionary-041] 적용 범위 — ‘{시스템} 전용 + 기관 공통’ · ‘시스템 전용만’', async ({ page, accountAuth }) => {
-    P3('필터 팝오버 적용 범위 — g6b-ledger G6B08 · F-305 · F-801(적용 범위 칸 계약 없음) P3');
     await open(page, accountAuth, 'tmod', `/dictionary?q=${encodeURIComponent(M)}`);
     await openFilter(page);
     const pick = filterPop(page).getByLabel('적용 범위');
@@ -420,8 +424,7 @@ test.describe('결과 줄 · 필터 팝오버', () => {
   });
 
   test('[BH-dictionary-042] 변경일(최근 7일 · 최근 30일) — 오늘 기준 그 기간 안에 바뀐 항목만', async ({ page, accountAuth }) => {
-    P3('필터 팝오버 변경일 — g6b-ledger G6B08 · F-305 P3');
-    await open(page, accountAuth, 'tmod', `/dictionary?kind=word`);
+    await open(page, accountAuth, 'tmod', `/dictionary?kind=word&q=${encodeURIComponent(M)}` /* 시드 공통 단어도 오늘 바뀐 것이라 수천 건 — 시험 단어가 가상 표 화면 안에 들도록 시험 접두로 좁힌다 */);
     await openFilter(page);
     for (const [label, n] of [['최근 7일', 7], ['최근 30일', 30]] as const) {
       await filterPop(page).getByLabel('변경일').selectOption({ label });
@@ -433,7 +436,7 @@ test.describe('결과 줄 · 필터 팝오버', () => {
   });
 
   test('[BH-dictionary-043] 길이(10 이하 · 11~100 · 101 이상) — 도메인 / 형식의 숫자(길이)가 그 구간인 항목만', async ({ page, accountAuth }) => {
-    P3('필터 팝오버 길이 — g6b-ledger G6B08 · F-305 P3');
+    DEFECT('목록 ‘도메인 / 형식’ 칸이 도메인 행에서 빈다 — 목업은 도메인 행에 ‘{그룹} · 타입(길이)’(app.js 1050 dom · dictionary.html 281 lenOf), 검색 결과 domainName은 연결 도메인 이름뿐(apps/api/src/dict/dict.sql.ts 213 · apps/web DictionaryPage.tsx 904) — 길이 구간을 화면 값으로 확인할 수 없다(T-P3-038 재현: /dictionary?kind=domain → 필터 길이 10 이하 → 칸 33개 모두 빈 값)');
     await open(page, accountAuth, 'tmod', '/dictionary?kind=domain');
     await openFilter(page);
     const ranges: Array<[string, (n: number) => boolean]> = [
@@ -451,15 +454,16 @@ test.describe('결과 줄 · 필터 팝오버', () => {
   });
 
   test('[BH-dictionary-045] ‘원본 폐기 포함’ 체크 — 공통표준 원문에서 폐기된 항목도 보인다(기본은 숨김)', async ({ page, accountAuth }) => {
-    P3('필터 팝오버 원본 폐기 포함 — g6b-ledger G6B08 · F-305 P3');
     await open(page, accountAuth, 'tmod', '/dictionary?src=common&kind=word');
     const before = Number(/(\d[\d,]*)건/.exec(await resultLine(page).innerText())?.[1]?.replace(/,/g, '') ?? NaN);
     await expect(main(page).getByText('원본 폐기', { exact: false }).locator('xpath=ancestor::tr')).toHaveCount(0);
     await openFilter(page);
     await filterPop(page).getByLabel('원본 폐기 포함').check();
-    await page.waitForLoadState('networkidle');
-    const after = Number(/(\d[\d,]*)건/.exec(await resultLine(page).innerText())?.[1]?.replace(/,/g, '') ?? NaN);
-    expect(after).toBeGreaterThan(before);
+    // 결과 줄은 다시 받는 동안 건수가 잠시 빈다 — 건수가 다시 그려질 때까지 기다린다
+    const count = async () => Number(/(\d[\d,]*)건/.exec(await resultLine(page).innerText())?.[1]?.replace(/,/g, '') ?? NaN);
+    expect(before).toBeGreaterThan(0);
+    await expect.poll(count).toBeGreaterThan(before);
+    await expect(page).toHaveURL((u) => u.searchParams.get('disc') === '1');
   });
 });
 
@@ -508,7 +512,6 @@ test.describe('모델에서 쓰는 용어', () => {
   });
 
   test('[BH-dictionary-216] 모델에서 쓰는 기관 용어 [삭제 담기] — 확인 창 ‘모델에서 쓰는 용어 삭제’(작업본 · 결재 중 · 확정본 + 안내) · 취소면 그대로 · [경고를 확인하고 담기]면 삭제 행', async ({ page, accountAuth }) => {
-    DEFECT('[삭제 담기]가 확인 창 없이 바로 담김(풍선 안내만) — 작업본 · 결재 중 · 확정본 나눔이 계약에 없음(F-802 · request/change.ts 78)');
     await open(page, accountAuth, 'tmod', sel(find(TU.name)));
     const del = detailOf(page).getByRole('button', { name: '삭제 담기' });
     const dlg = page.getByRole('dialog', { name: '모델에서 쓰는 용어 삭제' });
@@ -519,7 +522,7 @@ test.describe('모델에서 쓰는 용어', () => {
     await expect(dlg).toContainText(/결재 중 0/);
     await expect(dlg).toContainText(/확정본 0/);
     await expect(dlg).toContainText('작업본은 일괄로 고치지 않고 표준 연결 끊김(재검토)으로 판정');
-    await expect(dlg).toContainText('결재 중 문서는 결재함 경고');
+    await expect(dlg).toContainText('결재 중 문서는 결재함에 경고가 뜨고');
     await expect(dlg).toContainText('확정본은 당시 표준 그대로');
     await dlg.getByRole('button', { name: '취소' }).click();
     await expect(dlg).toHaveCount(0);
