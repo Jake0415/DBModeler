@@ -19,6 +19,9 @@ export interface View {
   y: number;
 }
 export const cardBox = (i: number): Box => ({ x: X0 + (i % 3) * COL, y: Y0 + Math.floor(i / 3) * ROW, w: CARD_W, h: CARD_H });
+/** 공통 카드 — 영역 카드 n개 다음 줄(목업 model.html 2714: left 60 + 300 × min(2, n % 3) · top 130 + 200 × ceil(n / 3)) */
+export const COMMON_W = 340;
+export const commonBox = (n: number): Box => ({ x: X0 + COL * Math.min(2, n % 3), y: Y0 + ROW * Math.ceil(n / 3), w: COMMON_W, h: CARD_H });
 export function boundsOf(boxes: Box[]): { x0: number; y0: number; x1: number; y1: number } | null {
   if (!boxes.length) return null;
   return {

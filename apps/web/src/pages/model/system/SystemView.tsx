@@ -2,17 +2,20 @@
  * 시스템 전체 ERD(영역 묶음 보기 — 목업 #sysview 127줄 · b-sys 2674 ~ 2690 · sysFit 2083 · miniSys 2045) · ?sys=1 로 바로 열림(BH-model-010).
  * 영역 카드(이름 · ‘지금 영역’ · 담당 · 상태) — 3열 격자로 겹치지 않게 놓고, 두 번 클릭 · ‘열기’ = 그 영역 모델 화면(109). 조회 전용 — 편집 키 · 편집 단추는 토스트(112).
  * 확대 막대(30 ~ 200% · ×1.2 · 배율 글 = 100% · 맞춤 = 모든 카드 경계 기준 — 113) · 휠 = 이동 · Ctrl+휠 = 포인터 기준 확대 · 미니맵(카드 · 보이는 범위, 누르면 그 점으로 · Home = 맞춤).
- * 카드 안 엔터티 목록 · 엔터티 수 · 미준수 수 · [참조로 가져오기]는 601 대기(다른 영역 확정본 조회 API 없음).
+ * 카드 머리 ‘엔터티 <n> · <상태>’(n = 지금 영역은 작업본 라이브 엔터티 수(참조 제외 — 사본 보기 ?snap=이면 서버 집계) · 다른 영역은 영역 목록 tables — 목업 2713). 미준수 수는 영역 목록에 칸이 없어 아직 없다(서버 칸 필요 — T-P3-014).
+ * 공통 카드(.sys-common — 목업 2714) = 머리 · 설명만. 카드 안 공통 엔터티 목록 · [참조로 가져오기]는 601 대기(다른 영역 확정본 조회 API 없음).
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
+import { snapOf } from '../../model-confirm/host';
 import type { ModelCtx } from '../registry';
 import { useAreas } from '../../system/useCatalog';
 import { useRel } from '../relations/relStore';
-import { cardBox, centerOn, fitView, miniOf, zoomAt, zoomBy, type View } from './sysLayout';
+import { cardBox, centerOn, commonBox, fitView, miniOf, zoomAt, zoomBy, type View } from './sysLayout';
 
-const STATE: Record<string, string> = { edit: '작업 중', review: '결재 중', confirmed: '확정' };
+/** 카드 상태 글(목업 model.html 2713 — 결재 중 = ‘검토 중’ · 확정 = ‘확정’ · 작업 = ‘v<n> 작업 중’) */
+const stateText = (v: { ver: number; state: string }): string => (v.state === 'review' ? '검토 중' : v.state === 'confirmed' ? '확정' : `v${v.ver} 작업 중`);
 export const SYS_RO = '시스템 전체 ERD는 조회 전용입니다 — 업무 영역으로 돌아가 편집하세요';
 
 export function SystemView({ ctx }: { ctx: ModelCtx }) {
@@ -24,7 +27,14 @@ export function SystemView({ ctx }: { ctx: ModelCtx }) {
 function SysBody({ ctx }: { ctx: ModelCtx }) {
   const nav = useNavigate();
   const areas = (useAreas(ctx.system.code).data ?? []).filter((a) => !a.off);
-  const boxes = areas.map((_, i) => cardBox(i));
+  // 지금 영역 카드 = 작업본의 라이브 엔터티 수(참조 제외 — 목업 2713 mo.E.filter(x => !x.ref)) · 저장 전 추가 · 삭제도 바로. 다른 영역 = 서버 목록 tables
+  // 사본 보기(?snap=)는 ctx.items가 과거 사본이라 세지 않고 현재 버전의 서버 집계(목업 2713 — !snapDoc일 때만 화면 E · TP3024-R1-01)
+  const snapView = snapOf(useLocation().search) !== null;
+  const liveN = ctx.items.entities.filter((e) => !e.ref).length;
+  const countOf = (a: { id: string; tables: number }) => (a.id === ctx.area.id && !snapView ? liveN : a.tables);
+  // 맞춤 · 미니맵은 공통 카드까지 모든 카드 기준(목업 sysFit — .grp 전체)
+  const boxes = [...areas.map((_, i) => cardBox(i)), commonBox(areas.length)];
+  const common = boxes[areas.length]!;
   const [v, setV] = useState<View>({ z: 1, x: 0, y: 0 });
   const host = useRef<HTMLDivElement>(null);
   const ban = useRef<HTMLDivElement>(null);
@@ -71,7 +81,7 @@ function SysBody({ ctx }: { ctx: ModelCtx }) {
         tabIndex={0}
         role="application"
         aria-roledescription="미니맵"
-        aria-label={`미니맵 — 업무 영역 ${areas.length}개 · 테두리 = 지금 보이는 범위`}
+        aria-label={`미니맵 — 업무 영역 ${areas.length}개 · 공통 · 테두리 = 지금 보이는 범위`}
         onPointerDown={(ev) => {
           const r = (ev.currentTarget as SVGSVGElement).getBoundingClientRect();
           setV((o) => centerOn(o, mini, ev.clientX - r.left, ev.clientY - r.top, W, H));
@@ -84,7 +94,7 @@ function SysBody({ ctx }: { ctx: ModelCtx }) {
         }}
       >
         {mini.rects.map((r, i) => (
-          <rect key={areas[i]!.id} data-area={areas[i]!.id} x={r.x} y={r.y} width={r.w} height={r.h} rx={1} opacity={0.6} fill={areas[i]!.id === ctx.area.id ? 'var(--ink)' : 'var(--border-strong)'} />
+          <rect key={areas[i]?.id ?? 'common'} data-area={areas[i]?.id} data-common={areas[i] ? undefined : ''} x={r.x} y={r.y} width={r.w} height={r.h} rx={1} opacity={0.6} fill={areas[i]?.id === ctx.area.id ? 'var(--ink)' : 'var(--border-strong)'} />
         ))}
         <rect data-frame="" x={mini.frame.x} y={mini.frame.y} width={mini.frame.w} height={mini.frame.h} fill="var(--ink)" fillOpacity={0.06} stroke="var(--ink)" strokeWidth={1} />
       </svg>
@@ -143,10 +153,19 @@ function SysBody({ ctx }: { ctx: ModelCtx }) {
               </a>
             </div>
             <div className="caption muted">
-              v{a.version.ver} {STATE[a.version.state] ?? a.version.state} · 담당 {a.owner ?? '—'}
+              엔터티 {countOf(a)} · {stateText(a.version)}
+            </div>
+            <div className="u-flex u-wrap u-gap-4 u-mt-12" aria-hidden="true">
+              {Array.from({ length: Math.min(countOf(a), 18) }, (_, k) => (
+                <span key={k} className="sys-chip" />
+              ))}
             </div>
           </div>
         ))}
+        <div className="grp sys-common" style={{ left: common.x, top: common.y }} role="group" aria-label="공통 카드">
+          <h4>공통</h4>
+          <div className="caption muted u-mb-8">여러 업무 영역이 함께 쓰는 엔터티</div>
+        </div>
       </div>
       {cv ? createPortal(zoomEl, cv) : zoomEl}
       {miniEl && (cv ? createPortal(miniEl, cv) : miniEl)}

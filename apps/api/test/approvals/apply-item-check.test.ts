@@ -51,11 +51,13 @@ describe('[F-378][D-036] 반영 재검사 신청 검사 입력 = 최종 값(item
     expect(xa!.itemId).toBeUndefined();
   });
 
-  it('[F-378][F-383] 코드 범위만 바꾼 변경 → 최종 scope · targetSystem(빈 문자열 대상 시스템 → 없음)으로 검사', () => {
+  it('[F-378][F-383][T-P3-008] 코드 범위만 바꾼 변경 → 신청 검사 입력은 신청 값 그대로(원본은 신청 검사가 잠근 행으로 — finalDictScope), 최종값은 대상 없음', () => {
     const c = it0({ kind: 'code', op: 'change', name: '코드', abbr: 'CD', itemId: 'C-1', itemVer: 1, after: { scope: ' common ' } });
     const f = facts({ current: new Map([[factKey('code', 'C-1'), { id: 'C-1', kind: 'code', ver: 1, status: 'active', name: '코드', abbr: 'CD', scope: 'system', targetSystem: '' }]]) });
-    const [x] = itemCheckInputs([c], computeFinals([c], f), f);
-    expect(x!.after).toEqual({ scope: 'common' });
+    const fin = computeFinals([c], f);
+    const [x] = itemCheckInputs([c], fin, f);
+    expect(x!.after).toEqual({ scope: ' common ' });
+    expect(fin.get(c.key)).toMatchObject({ scope: 'common', targetSystem: null });
   });
 });
 
@@ -158,10 +160,12 @@ describe('[TP2203b-03] 최종 잠금 키 = 이름 키 · 약어 키 따로(이�
 });
 
 describe('[TP2203b-R1-03] 반영 입력은 명시적으로 비운 대상 시스템을 보존한다', () => {
-  it('[TP2203b-R1-03] 빈 scope + targetSystem null 변경 → after.targetSystem = null(신청 검사와 같은 최종값)', () => {
+  it('[TP2203b-R1-03][TP3007-01] 빈 scope + targetSystem null 변경 → 신청 검사 입력에 명시적 비움(null)을 그대로 남긴다 · 최종값 = 원본 범위 system · 대상 없음', () => {
     const c = it0({ kind: 'code', op: 'change', name: '범위코드', abbr: 'SCP_CD', itemId: 'C-2', itemVer: 1, after: { scope: '', targetSystem: null } });
     const f = facts({ current: new Map([[factKey('code', 'C-2'), { id: 'C-2', kind: 'code', ver: 1, status: 'active', name: '범위코드', abbr: 'SCP_CD', scope: 'system', targetSystem: 'ERP' }]]) });
-    const [x] = itemCheckInputs([c], computeFinals([c], f), f);
-    expect(x!.after).toEqual({ scope: 'system', targetSystem: null });
+    const fin = computeFinals([c], f);
+    const [x] = itemCheckInputs([c], fin, f);
+    expect(x!.after).toEqual({ scope: '', targetSystem: null });
+    expect(fin.get(c.key)).toMatchObject({ scope: 'system', targetSystem: null });
   });
 });

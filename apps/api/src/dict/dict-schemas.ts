@@ -86,6 +86,10 @@ export const DICT_SCHEMAS = {
       "abbr": {
         "type": "string"
       },
+      "eng": {
+        "type": "string",
+        "description": "영문명(목록 ‘영문명·설명’ 열 — 목업 dictionary.html 95 · 318줄 it.eng, BH-dictionary-213 · F-814). 선택 칸(T-P3-007)"
+      },
       "domainName": {
         "type": [
           "string",
@@ -100,6 +104,10 @@ export const DICT_SCHEMAS = {
         "type": "integer",
         "minimum": 1,
         "description": "항목 버전"
+      },
+      "enactRound": {
+        "type": "string",
+        "description": "제정차수 원문(목업 cha — 기관 제정 차수 배지 · 필터 fcha, BH-dictionary-001 · 219 · F-819). 원문 그대로(숫자는 @neodb/rules enactRoundNo). 선택 칸(T-P3-007)"
       },
       "updatedAt": {
         "type": "string",
@@ -139,14 +147,14 @@ export const DICT_SCHEMAS = {
           "common",
           "system"
         ],
-        "description": "적용 범위 — 코드(kind = code)만 싣는다(dict.codes.scope). system이면 ‘{시스템} 전용’ 배지(목업 318줄, BH-dictionary-058). 단어 · 용어 · 엔터티 용어 · 도메인은 적용 범위 저장 칸이 없어 이 칸이 없다(설계 확인 필요). 선택 칸(T-P2-G6F15)"
+        "description": "적용 범위 — 다섯 종류 모두(단어 · 용어 · 엔터티 용어 · 도메인 — 0022, 코드 — dict.codes.scope · D-073 · F-693). common = 기관 공통 · system = 시스템 전용(‘{시스템} 전용’ 배지 — 목업 318줄, BH-dictionary-058 · 069). 선택 칸(T-P2-G6F15 · T-P3-007)"
       },
       "targetSystem": {
         "type": [
           "string",
           "null"
         ],
-        "description": "적용 범위가 system일 때 대상 시스템 코드(dict.codes.target_system) — 코드만, common이면 null. 선택 칸(T-P2-G6F15)"
+        "description": "적용 범위가 system일 때 대상 시스템 코드, common이면 null(다섯 종류 모두 — target_system). 선택 칸(T-P2-G6F15 · T-P3-007)"
       }
     }
   },
@@ -465,7 +473,7 @@ export const DICT_SCHEMAS = {
       "domain",
       "codes"
     ],
-    "description": "연관 — 단어: 그 단어를 쓰는 용어 · 형식단어면 같은 분류 도메인 / 용어 · 엔터티 용어: 구성 단어(순서) · 도메인 · 연결 코드 / 도메인: 그 도메인의 용어 · 코드 / 코드: 연결 용어 · 도메인",
+    "description": "연관 — 단어: 그 단어를 쓰는 용어 · 형식단어면 같은 분류 도메인 / 용어 · 엔터티 용어: 구성 단어(순서) · 도메인 · 연결 코드 / 도메인: 그 도메인의 용어 · 코드 / 코드: 연결 용어 · 도메인 · domains(선택 칸 — F-306): 형식단어의 같은 분류 도메인 전부(여럿일 수 있어 domain 하나로는 못 싣는다 — 단어 상세는 domain = null, 이 목록에 싣는다)",
     "properties": {
       "words": {
         "$ref": "#/components/schemas/DictRelationList"
@@ -484,6 +492,9 @@ export const DICT_SCHEMAS = {
         ]
       },
       "codes": {
+        "$ref": "#/components/schemas/DictRelationList"
+      },
+      "domains": {
         "$ref": "#/components/schemas/DictRelationList"
       }
     }
@@ -649,6 +660,21 @@ export const DICT_SCHEMAS = {
         "type": "string",
         "format": "date-time"
       },
+      "scope": {
+        "type": "string",
+        "enum": [
+          "common",
+          "system"
+        ],
+        "description": "적용 범위(다섯 종류 모두 — BH-dictionary-069 · 105 · 118, D-073 · F-693). common = 기관 공통 · system = 시스템 전용. 코드는 code.scope와 같은 값. 변경 신청 after.scope · targetSystem의 원본(@neodb/rules finalDictScope). 선택 칸(T-P3-007)"
+      },
+      "targetSystem": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "대상 시스템 코드 — scope = system이면 값, common이면 null(코드는 code.targetSystem과 같은 값). 선택 칸(T-P3-007)"
+      },
       "word": {
         "oneOf": [
           {
@@ -709,12 +735,39 @@ export const DICT_SCHEMAS = {
         "minimum": 0,
         "description": "호출자가 볼 수 있는 사용처 전체 수(usages는 50건까지 — 넘으면 이 수로 ‘외 n건’). 조회 범위 밖 시스템은 세지 않는다. 검색 항목의 use와 같은 규칙. 선택 칸(T-P2-G6F15 수정 1)"
       },
+      "usageSplit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "work",
+          "review",
+          "confirmed"
+        ],
+        "description": "삭제 담기 영향 나눔(목업 dictionary.html 502 · app.js 689 termImpact — ‘작업본 n곳 · 결재 중 n건 · 확정본 n버전’, F-802). usageTotal과 같은 조회 범위(model.view 밖 시스템은 세지 않는다). 선택 칸(T-P3-007)",
+        "properties": {
+          "work": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "작업본(편집 중 버전)에서 이 항목을 쓰는 사용 컬럼 수 — 컬럼(속성)마다 한 곳, 같은 영역의 두 컬럼 = 2(영역 수가 아님, 목업 app.js 686 ~ 689 termImpact · F-802). 엔터티 용어는 엔터티마다 한 곳. 계산 = @neodb/rules dictUsageSplit"
+          },
+          "review": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "이 항목을 쓰는 모델을 담은 결재 중 모델 문서 수"
+          },
+          "confirmed": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "이 항목을 쓰는 확정본 모델 버전 수(영역 · 버전마다 하나)"
+          }
+        }
+      },
       "history": {
         "type": "array",
         "items": {
-          "type": "object"
+          "$ref": "#/components/schemas/DictHistoryEntry"
         },
-        "description": "변경 이력 — 지금 빈 배열. T-P2-201(dict.changes)이 채운다"
+        "description": "변경 이력 — 이 항목에 반영된 사전 문서 항목(최신 먼저 50건, F-823 · F-401). 처리 사유 why(D-091 덧붙임 24)"
       },
       "pending": {
         "type": "array",
@@ -798,6 +851,105 @@ export const DICT_SCHEMAS = {
         "items": {
           "$ref": "#/components/schemas/CommonEdition"
         }
+      }
+    }
+  },
+  "DictHistoryEntry": {
+    "type": "object",
+    "required": [
+      "docId",
+      "title",
+      "op",
+      "ver",
+      "at",
+      "by",
+      "byName",
+      "why",
+      "before",
+      "after"
+    ],
+    "description": "사전 상세 이력 한 줄(F-823 · F-401 — 원천 appr.doc_items status applied · appr.documents.done_at). 끝난 변경만이라 열람 필터가 없다(결재 중 내용은 pending)",
+    "properties": {
+      "docId": {
+        "type": "string",
+        "description": "신청번호"
+      },
+      "title": {
+        "type": "string",
+        "description": "문서 제목"
+      },
+      "op": {
+        "type": "string",
+        "enum": [
+          "add",
+          "change",
+          "retire",
+          "delete"
+        ],
+        "description": "반영 동작"
+      },
+      "ver": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "description": "반영 때 항목 버전(신청 기대 버전 — 없으면 after.ver)"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "반영 시각(문서 done_at)"
+      },
+      "by": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "처리자 ID(마지막 승인)"
+      },
+      "byName": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "why": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "처리 사유 — 처리자(마지막 승인) 행의 사유, 비었으면 null(목업 dictionary.html 377 ‘· 사유: …’, D-091 덧붙임 24)"
+      },
+      "before": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true,
+        "description": "반영 전 값(사전 상세와 같은 camelCase 칸). 칸 값의 빈 문자열(\"\")과 null은 다르다 — 빈 문자열 = 값을 비운 칸, null = 값 없음(NULL 열), 칸이 없음 = 그 칸은 바뀌지 않음. 추가는 null"
+      },
+      "after": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true,
+        "description": "반영 뒤 값(신청 값 — before와 같은 규칙: 빈 문자열 ≠ null ≠ 칸 없음). 내부 표시 칸은 뺀다"
+      },
+      "origin": {
+        "type": "string",
+        "enum": [
+          "approved",
+          "direct"
+        ],
+        "description": "반영 구분 — 사용자 변경 승인 · 데이터 보완(변경 내역 DictChange.origin과 같음). 선택 칸"
+      },
+      "pub": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "description": "실린 공표 차수 — 공표 기록(P3) 전까지 null. 선택 칸"
       }
     }
   }

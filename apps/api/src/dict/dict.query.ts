@@ -1,6 +1,6 @@
 import { HttpStatus } from '@nestjs/common';
-import { SEARCH_WORDS_MAX, type DictKind, type DictSearchKind, type DictSearchSrc, type ErrorCode } from '@neodb/domain';
-import { encodeSearchCursor, normalizeSearchQuery, parseDictKind, parseSearchFilters, planPage, planSearch, type PagePlan, type RuleFail, type SearchPlan } from '@neodb/rules';
+import { SEARCH_OFFSET_MAX, SEARCH_WORDS_MAX, type DictKind, type DictSearchKind, type DictSearchSrc, type ErrorCode } from '@neodb/domain';
+import { encodeSearchCursor, normalizeSearchQuery, parseDictKind, parseSearchConditions, parseSearchFilters, planPage, planSearch, type PagePlan, type RuleFail, type SearchConditions, type SearchPlan } from '@neodb/rules';
 import { AppError } from '../common/errors.js';
 
 /** 검색 입력을 판정한 결과 — 규칙(@neodb/rules)의 계획을 그대로 담는다(규칙을 다시 만들지 않는다) */
@@ -9,6 +9,8 @@ export interface DictSearchQuery {
   kind: DictSearchKind;
   src: DictSearchSrc;
   page: Extract<PagePlan, { ok: true }>;
+  /** 필터 팝오버 조건(T-P3-008 · F-305 · F-819 — @neodb/rules parseSearchConditions 결과) */
+  cond: Omit<SearchConditions, 'ok'>;
   /** 빈 검색 키셋 위치 — cursor를 줬을 때만(TP2102-02: 정렬 키 (name, id, kind)) */
   after: DictCursorKey | null;
 }
@@ -35,9 +37,12 @@ function nextStep(field: string, reason: string): string {
   if (field === 'cursor') return '처음 쪽부터 다시 검색하세요';
   return '조건을 고쳐 다시 검색하세요';
 }
-const searchFail = (code: ErrorCode, field: string, reason: string) =>
-  new AppError(HttpStatus.BAD_REQUEST, code, `검색하지 않았습니다. ${reason}. ${nextStep(field, reason)}`, field);
-const fromRule = (f: RuleFail) => searchFail(f.code, f.field, f.reason);
+const searchFail = (code: ErrorCode, field: string, reason: string, detail?: unknown) =>
+  new AppError(HttpStatus.BAD_REQUEST, code, `검색하지 않았습니다. ${reason}. ${nextStep(field, reason)}`, field, detail);
+/** 쪽 상한(10,000건) 오류인가 — 일반 쪽 형식 오류와 갈라 detail로 싣는다(F-406: 화면은 상한 응답에만 상한 안내) */
+export const isPageCapFail = (f: RuleFail): boolean => f.field === 'page' && /건 뒤/u.test(f.reason);
+export const PAGE_CAP_DETAIL = { reason: 'pageCap', cap: SEARCH_OFFSET_MAX } as const;
+const fromRule = (f: RuleFail) => searchFail(f.code, f.field, f.reason, isPageCapFail(f) ? PAGE_CAP_DETAIL : undefined);
 
 /** 질의 값 하나 — 문자열 · 없음만. 같은 칸을 여러 번 주면(배열) 400 VALIDATION_MALFORMED */
 function one(raw: Record<string, unknown>, key: string): string | undefined {
@@ -59,9 +64,20 @@ export function parseSearchQuery(raw: Record<string, unknown>): DictSearchQuery 
   if (!n.ok) throw fromRule(n);
   const f = parseSearchFilters({ kind: one(raw, 'kind'), src: one(raw, 'src'), match: one(raw, 'match') });
   if (!f.ok) throw fromRule(f);
+  // 필터 팝오버 조건(T-P3-008) — 규칙(parseSearchConditions)이 판정한다. disc 빈 값은 계약(0 · 1 · 생략만 — F-934)대로 여기서 400
+  const disc = one(raw, 'disc');
+  if (disc === '') throw searchFail('VALIDATION_FORMAT', 'disc', '원본 폐기 포함은 1 · 0 중 하나입니다');
+  const c = parseSearchConditions({
+    st: one(raw, 'st'), dg: one(raw, 'dg'), fscope: one(raw, 'fscope'), fcha: one(raw, 'fcha'), since: one(raw, 'since'),
+    flen: one(raw, 'flen'), fdom: one(raw, 'fdom'), disc, sort: one(raw, 'sort'),
+  });
+  if (!c.ok) throw fromRule(c);
+  const { ok: _ok, ...cond } = c;
   const cursor = one(raw, 'cursor');
   // D-032 — 검색어가 있으면 순위 정렬이라 cursor(이름 · 종류 · id 키셋)가 순서를 담지 못한다: page로만 넘긴다
   if (n.q !== '' && cursor) throw searchFail('VALIDATION_FORMAT', 'cursor', '검색어가 있으면 목록 위치(cursor)를 쓰지 않고 쪽(page)으로 넘깁니다');
+  // 최근 변경 순(sort=recent)도 키셋이 이름 순이라 cursor를 쓰지 않는다 — page로만
+  if (cond.sort === 'recent' && cursor) throw searchFail('VALIDATION_FORMAT', 'cursor', '최근 변경 순은 목록 위치(cursor)를 쓰지 않고 쪽(page)으로 넘깁니다');
   const page = planPage({ page: one(raw, 'page'), limit: one(raw, 'limit'), cursor });
   if (!page.ok) throw fromRule(page);
   let after: DictCursorKey | null = null;
@@ -70,7 +86,7 @@ export function parseSearchQuery(raw: Record<string, unknown>): DictSearchQuery 
     if (!after) throw searchFail('VALIDATION_MALFORMED', 'cursor', '목록 위치(cursor)를 읽을 수 없습니다');
   }
   // D-085 — match=contains(모델 화면 사전 탭 · 자동완성)는 길이와 상관없이 이름 · 약어 포함 일치. auto는 지금 계획 그대로(사전 화면)
-  return { plan: planSearch(keepWords(n.q), { match: f.match }), kind: f.kind, src: f.src, page, after };
+  return { plan: planSearch(keepWords(n.q), { match: f.match }), kind: f.kind, src: f.src, cond, page, after };
 }
 
 const ID_MAX = 64;

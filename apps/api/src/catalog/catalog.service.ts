@@ -11,7 +11,7 @@ import { areaWorkFields } from '../model-versions/area-work.sql.js';
 import { isModelerCandidate, modelerCandidatesOf } from './modeler-candidates.js';
 import {
   areaIdOrNull, badFormat, encodeCursor, parseAreaCreate, parseAreaUpdate, parseIfMatch, parseListQuery, parseNamingPreview, parseSystemCreate,
-  parseSystemUpdate, parseTypeMapUpdate, systemCodeOrNull, type ListQuery,
+  parseSystemUpdate, parseTypeMapUpdate, schemaFormatFail, systemCodeOrNull, type ListQuery,
 } from './catalog-input.js';
 
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(세션이 없으면 null) */
@@ -289,6 +289,11 @@ export class CatalogService {
     }, async (tx, locked) => {
       if (locked.rev !== rev) throw stale();
       const cur = await this.findSystem(tx, code);
+      // F-415 — 바꾸는 스키마도 시스템의 지금 DBMS 식별자 규칙으로(등록과 같은 판정)
+      if (p.schema !== undefined && p.schema !== cur.schema) {
+        const bad = schemaFormatFail(p.schema, cur.dbms);
+        if (bad) throw bad;
+      }
       const info = { name: p.name ?? cur.name, description: p.description ?? cur.description, dbmsVersion: p.dbmsVersion ?? cur.dbmsVersion, schema: p.schema ?? cur.schema };
       const infoChanged = info.name !== cur.name || info.description !== cur.description || info.dbmsVersion !== cur.dbmsVersion || info.schema !== cur.schema;
       const namingChanged = !!p.naming && (Object.keys(p.naming) as (keyof NamingTemplate)[]).some((k) => p.naming![k] !== cur.naming[k]);

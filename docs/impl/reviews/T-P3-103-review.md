@@ -1,0 +1,20 @@
+# T-P3-103 리뷰 기록
+
+## 리뷰 1 (gpt-6.2-sol · medium, 226549b4..f6384886)
+
+치명 2 · 높음 7 · 중간 0 · 낮음 0
+
+- **[TP3103-01] 치명 · `apps/api/src/dict-batch/dict-batch-ctx.ts:95`** — 반영 시 `doc_items.item_ver`는 새 버전으로 바뀌는데, 재판정은 그 칸을 기준본 버전과 비교합니다. V1 파일에서 설명만 고친 뒤 V2에서 영문명이 바뀌면 3방향 병합을 건너뛰어 V2 영문명을 덮어쓸 수 있습니다. 근거는 왕복 §E2와 `apply.service.ts:123`입니다. `before.ver`로 기준본을 찾고 비교 대상 칸을 모두 복원하세요.
+- **[TP3103-02] 치명 · `apps/api/src/dict-batch/dict-batch.service.ts:452`** — 코드값 하나를 고쳐도 그룹 전체를 다시 쓰면서 기존 `parentValue`를 지우고 미사용 값까지 활성화합니다. 근거는 왕복 §E2의 변경 범위와 `apply.service.ts:153`입니다. 활성 값만 병합하고 기존 부모 관계를 보존하세요.
+- **[TP3103-03] 높음 · `apps/api/src/dict-batch/dict-batch.service.ts:248`** — 기존 용어의 이름을 고치고 분해 후보를 고르면 `keepPick`이 `chg`를 `pick`으로 바꿉니다. `dictBatchItems`는 이를 신규로 만들어 기존 ID와 `curVer`를 떨어뜨립니다. 근거는 MD-09와 신청 계약입니다. 후보 선택 상태와 변경 연산을 각각 유지하세요.
+- **[TP3103-04] 높음 · `apps/api/src/dict-batch/dict-batch.service.ts:295`** — 계획을 본 뒤 앞선 신청이 회수되면 같은 토큰으로 보류 행까지 신청할 수 있습니다. 사전 세대도 토큰 확인 이후 고정되지 않습니다. 근거는 왕복 §E2의 낡은 제출 차단입니다. 신청 시 계획과 재판정 결과를 대조하고 커밋까지 판정 기준의 일관성을 보장하세요.
+- **[TP3103-05] 높음 · `apps/api/src/dict-batch/dict-batch.service.ts:261`** — 409의 `detail.rows`는 분류가 바뀐 행만 담습니다. `chg`를 유지하면서 병합 값이나 현재 버전이 달라진 행은 재확인 목록에서 빠집니다. 근거는 왕복 §E2와 `dictBatchesSubmit` 계약입니다. 신청 내용에 영향을 주는 값과 버전도 비교하세요.
+- **[TP3103-06] 높음 · `apps/api/src/dict-batch/dict-batch-ctx.ts:21`** — 전체 재판정은 ID와 이름을 값마다 바인딩하고 `loadCheckEnv`는 이름 배열을 한 SQL에서 세 번 펼칩니다. 계약상 허용되는 10만 행에서 PostgreSQL 매개변수 한도를 넘겨 계획과 신청이 실패합니다. 근거는 T-P3-101 항목 2와 `dict-check.ctx.ts:152`입니다. 배열을 단일 매개변수로 전달하고 대량 처리 경로를 검증하세요.
+- **[TP3103-07] 높음 · `apps/api/src/dict-batch/dict-batch.refs.ts:21`** — 결재 `batch.sub`가 신청 당시 판정 대신 현재 묶음 행을 집계합니다. 재판정으로 신청 대상이 바뀌거나 반려 후 보정하면 이전 결재 문서의 숫자도 달라집니다. 근거는 `ApprovalBatchRef`와 왕복 §7의 결재함 건수 일치 요구입니다. 문서별 신청 시점 집계를 보존하세요.
+- **[TP3103-08] 높음 · `apps/api/src/dict-batch/dict-batch-files.ts:268`** — 일부 항목이 반려된 뒤 문서가 완료되면 반려된 변경 항목도 이름으로 조회되어 반영본에 들어갈 수 있습니다. 근거는 `files/applied` 계약과 왕복 §E4입니다. 완료 문서의 `applied` 항목 ID를 기준으로 내보내세요.
+- **[TP3103-09] 높음 · `apps/api/test/integration/dict-batch.test.ts:70`** — 판정 픽스처가 검증 대상인 API의 `loadBatchJudge`를 호출하므로 worker와 API가 같은 행을 다르게 판정해도 잡지 못합니다. 같은 멱등 키 재전송과 반려·회수 뒤 재신청도 확인하지 않습니다. 근거는 T-P3-102 리뷰 03의 조정자 결정과 왕복 §E2·E4입니다. worker 결과가 포함된 독립 픽스처와 해당 전이 시험을 추가하세요.
+
+`outcome`은 `failed`입니다. 지정 커밋 범위를 정적으로 검토했으며 시험은 실행하지 않았습니다.
+
+### 조정자 판정
+- 치명 2 · 높음 7 모두 막는 실패 → 수정 1.

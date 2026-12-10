@@ -544,6 +544,22 @@ describe('사전 탭(PN-32)', () => {
     fireEvent.click($('#dict-bk')!);
     expect(toasts()).toContain('사전 신청 권한이 없습니다 — [후보 등록]을 쓰세요');
   });
+  it.each(['tview', 'taud'])('[BH-model-079] %s = 편집 권한 없음 → [후보 등록]은 등록하지 않고 편집 불가 이유 토스트(목업 model.html 223 guard)', async (who) => {
+    await open('/model?area=a1', who);
+    fireEvent.click($('#lt-d')!);
+    fireEvent.change($('#dict-q')!, { target: { value: '배송일자' } });
+    await waitFor(() => expect($('#dict')!.textContent).toContain('배송일자'));
+    fireEvent.click($('#dict-cand')!);
+    expect(toasts().some((t) => /^모델 편집은 .+ 역할만 할 수 있습니다$/.test(t ?? ''))).toBe(true);
+    expect(toasts().some((t) => (t ?? '').includes('후보로 등록했습니다'))).toBe(false);
+  });
+  it('[BH-model-078] 빈 검색창에서 [후보 등록] → ‘후보로 올릴 단어를 검색창에 입력하세요’(목업 model.html 222)', async () => {
+    await open('/model?area=a1');
+    fireEvent.click($('#lt-d')!);
+    await waitFor(() => expect($('#dict-cand')).toBeTruthy());
+    fireEvent.click($('#dict-cand')!);
+    expect(toasts()).toContain('후보로 올릴 단어를 검색창에 입력하세요');
+  });
 });
 
 describe('다이어그램 보기(DG-R01)', () => {
@@ -661,6 +677,11 @@ describe('모델 트리 연동 · 끌어 놓기', () => {
     fireEvent.click(row('a:a-cnm'));
     await waitFor(() => expect($('.rpanel tr[data-a="a-cnm"]')?.className).toBe('hl'));
     expect(row('a:a-cnm').getAttribute('aria-selected')).toBe('true');
+    // 391 — 캔버스에서 같은 엔터티(고객)를 고르면 트리에서 고른 속성은 그대로(목업 app.js 3479)
+    fireEvent.click($('#n-e-cust')!);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(row('a:a-cnm').getAttribute('aria-selected')).toBe('true');
+    expect($('.rpanel tr[data-a="a-cnm"]')?.className).toBe('hl');
     fireEvent.click($('#n-e-prod')!);
     await waitFor(() => expect(row('e:e-prod').getAttribute('aria-selected')).toBe('true'));
   });

@@ -276,7 +276,8 @@ export class ApprovalsService {
     const n = d.type === 'dict' ? items.length : (await docCounts(q, [d.id])).get(d.id) ?? 0;
     const recheck = !live ? undefined : d.type === 'dict' ? await this.dictRecheck(q, ctx, me, d, items) : snap ? await this.modelRecheck(q, snap) : undefined;
     const extra = d.type === 'dict'
-      ? { warnAtSubmit: warnAtSubmitOf(items), ...(items.length ? { impact: await docImpact(q, ctx, me, items) } : {}) }
+      // 사전 문서 신청 시점 검수 기준 판(BH-approvals-081 사전 부분 — 0022 check_ver, 기록 없는 옛 문서는 null = ‘신청 시점 기록 없음’)
+      ? { warnAtSubmit: warnAtSubmitOf(items), ...(items.length ? { impact: await docImpact(q, ctx, me, items) } : {}), rulesVerAtSubmit: d.checkVer ?? null }
       : { rulesVerAtSubmit: snap?.checkVer ?? null };
     return {
       ...this.summary(ctx, me, d, hist, names, n, (await loadBatchRefs(q, [d])).get(d.id)),
@@ -447,7 +448,8 @@ export class ApprovalsService {
         const warns = warnsOf(checked);
         // ⑦ 쓰기 — 문서 · 항목 · 예약 · 신청 이력 · 감사 · 알림 outbox(한 트랜잭션)
         const id = await this.nextDocId(tx);
-        await tx.insert(D).values({ id, type: 'dict', step: 'da', line, systemCode: null, policyVer: policy.ver, req: me.id, cc: input.cc, key: docKey, area: input.area, title: input.title, why: input.why, ...(o.batch ? { batchId: o.batch.id, batchPart: o.batch.part } : {}) });
+        // 신청 시점 검수 기준 판(BH-approvals-081 · D-073 · F-693, 0022) — 신청 검사(loadCheckEnv)가 쓴 검사 정책 판과 같은 값
+        await tx.insert(D).values({ id, type: 'dict', step: 'da', line, systemCode: null, policyVer: policy.ver, checkVer: defaultCheckPolicy().ver, req: me.id, cc: input.cc, key: docKey, area: input.area, title: input.title, why: input.why, ...(o.batch ? { batchId: o.batch.id, batchPart: o.batch.part } : {}) });
         await tx.insert(I).values(ordered.map((it, i) => {
           const src = byKey.get(it.key)!;
           return {

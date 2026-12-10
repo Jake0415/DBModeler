@@ -2,7 +2,7 @@
 // T-P2-603w — 603 부품을 /model 화면에 꽂은 결과(머리 #confirm-btn · PN-38 · 잠금 띠 #ban-lock · 버전 배지)와 꽂는 자리 값(host.ts).
 // 가짜 catalog(영역 · 시스템) + 가짜 모델 버전 서버(versions · snapshot · approvals) + 메모리 포트.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { Responder } from './render';
 import { renderApp } from './render';
 import { ME_QUERY_KEY, applyIdentity } from '../src/session/sessionIdentity';
@@ -62,10 +62,10 @@ const clean = (extra: EntitySnap[] = []) =>
 
 /** 영역 · 시스템 GET을 붙잡는 약속(F-722) — null이면 바로 */
 let areaHold: Promise<void> | null = null;
-async function open(path: string, who = 'tmod', seed = clean(), tweak?: (fv: ReturnType<typeof versionsFor>) => void) {
+async function open(path: string, who = 'tmod', seed = clean(), tweak?: (fv: ReturnType<typeof versionsFor>) => void, a1 = A1) {
   const mp = useMemoryPort({ seed });
   restores.push(mp.restore);
-  const cat = fakeCatalog(meOf(who), [ERP], [A1]);
+  const cat = fakeCatalog(meOf(who), [ERP], [a1]);
   const fv = versionsFor(who);
   tweak?.(fv);
   // 모델 버전 · 사본 · 결재 문서는 버전 서버, 그 밖(영역 · 시스템 · 사전)은 catalog
@@ -212,9 +212,16 @@ describe('화면 모델 검증 포트(T-P2-603x — rules.modelCheck)', () => {
     });
     // 422는 도착했다(실패 안내) — 그러나 옛 리비전의 항목이라 화면 검증(막음 0)이 그대로
     await waitFor(() => expect(sentOf(fv, 'POST', '/api/v1/areas/a1/versions/3/submit')).toHaveLength(1));
+    // F-930: POST · 머리 문구만이 아니라 422 처리(재검사 토스트)가 끝난 뒤에 확인한다
+    const toastOf = () => [...document.querySelectorAll('#toasts .toast')].find((t) => (t.textContent ?? '').includes('제출 직전 재검사: 막음 1건'));
+    await waitFor(() => expect(toastOf()).toBeDefined());
     await waitFor(() => expect($('#confirm-btn')?.textContent).toBe('확정 신청'));
     expect($('#confirm-btn .cb-n')).toBeNull();
     expect(document.body.textContent ?? '').not.toContain('표준 용어가 아닙니다');
+    // 토스트의 [모델 검증 열기] → 검증 패널은 지금 리비전의 화면 검증(422 항목 없음)
+    fireEvent.click(within(toastOf() as HTMLElement).getByRole('button', { name: '모델 검증 열기' }));
+    await waitFor(() => expect($('#pn-check')).not.toBeNull());
+    expect($('#pn-check')!.textContent ?? '').not.toContain('표준 용어가 아닙니다');
   });
   it('[BH-model-054][BH-model-330][BH-model-342][F-598] 사원(정의 · PK 없음) → ‘확정 신청 2’(.cb-n) · 누르면 #pn-check(entDef · noPk 행 각각) / 정의 · PK를 채우면 막음 0 → PN-38', async () => {
     const fv = await open('/model?area=a1', 'tmod', clean([EMP]));
@@ -430,6 +437,22 @@ describe('사본 그리기 · 결재 중 숨김 전환(T-P2-604f)', () => {
     await waitFor(() => expect($('#ver')!.textContent).toBe('열람 제한'));
     await waitFor(() => expect(memoTexts()).toEqual([]));
     expect($('#n-e-cust')).toBeNull();
+  });
+
+  it('[TP3024-R1-01][BH-model-108] ?snap=<확정본>&sys=1 — 지금 영역 카드는 과거 사본의 엔터티 수가 아니라 현재 버전의 서버 집계(목업 model.html 2713 !snapDoc)', async () => {
+    // 작업본 1(고객) · v2 사본 2(e1 · 부서) · 서버 집계 5 — 셋이 모두 달라야 어느 값을 썼는지 가린다
+    await open(`/model?area=a1&snap=${DOC2}&sys=1`, 'tmod', clean(), (fv) => {
+      fv.snapshots[0]!.snap.body = v2Body(fv.snapshots[0]!.snap.body);
+    }, { ...A1, tables: 5 });
+    await waitFor(() => expect($('#n-e2')).not.toBeNull());
+    const sv = await waitFor(() => $('#sysview')!);
+    await waitFor(() => expect(sv.querySelector('[data-area="a1"] .caption')?.textContent).toBe('엔터티 5 · v3 작업 중'));
+    expect(sv.querySelectorAll('[data-area="a1"] .sys-chip')).toHaveLength(5);
+  });
+  it('[TP3024-R1-01][BH-model-108] 작업본 ?sys=1 — 지금 영역 카드는 라이브 엔터티 수(서버 집계 아님)', async () => {
+    await open('/model?area=a1&sys=1', 'tmod', clean(), undefined, { ...A1, tables: 5 });
+    const sv = await waitFor(() => $('#sysview')!);
+    await waitFor(() => expect(sv.querySelector('[data-area="a1"] .caption')?.textContent).toBe('엔터티 1 · v3 작업 중'));
   });
 });
 

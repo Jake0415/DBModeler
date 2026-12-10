@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { liveItems, type Snapshot } from '@neodb/model-doc';
+import { createEntity, deleteEntity, liveItems, type Snapshot } from '@neodb/model-doc';
 import { renderApp } from './render';
 import { area, fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
@@ -630,6 +630,60 @@ describe('시스템 전체 ERD', () => {
     fireEvent.doubleClick(sv.querySelector('[data-area="r1"]')!);
     await waitFor(() => expect(loc()).toBe('/model?area=r1'));
   });
+  it('[BH-model-108] [시스템 전체] — 영역 카드 ‘엔터티 n · 상태’ · 공통 카드 · 범례 ‘영역 묶음 보기’ · 표 보기를 연 채 들어가면 표 보기가 풀림(목업 model.html 2701 ~ 2716)', async () => {
+    await open('/model?area=a1');
+    fireEvent.click($('#b-grid')!);
+    await waitFor(() => expect($('#grid')).toBeTruthy());
+    // 표 보기에서는 [시스템 전체]가 숨지만 코드 경로(참조 가져오기 · ?sys=1)는 누른다 — 들어가면 closeGrid(목업 2705)
+    fireEvent.click($('#b-sys')!);
+    const sv = await waitFor(() => $('#sysview')!);
+    expect($('#grid')).toBeNull();
+    expect($('#b-grid')!.getAttribute('aria-pressed')).toBe('false');
+    await waitFor(() => expect(sv.querySelectorAll('.sys-area')).toHaveLength(2));
+    // 지금 영역 = 작업본 라이브 엔터티 수(sampleSnapshot 3 · TP3024-01) · 다른 영역 = 서버 목록 tables
+    expect(sv.querySelector('[data-area="a1"] .caption')!.textContent).toBe('엔터티 3 · v3 작업 중');
+    expect(sv.querySelector('[data-area="r1"] .caption')!.textContent).toBe('엔터티 0 · 확정');
+    const common = sv.querySelector('.sys-common')!;
+    expect(common.textContent).toContain('공통');
+    expect(common.textContent).toContain('여러 업무 영역이 함께 쓰는 엔터티');
+    fireEvent.click($('#lg-open')!);
+    expect($('#cv-legend')!.textContent).toContain('영역 묶음 보기');
+    expect($('#cv-legend')!.textContent).toContain('카드를 두 번 누르면 그 업무 영역을 엽니다');
+    fireEvent.click($('#lg-open')!);
+    // 나가면 상태 범례로
+    fireEvent.click($('#b-sys')!);
+    await waitFor(() => expect($('#sysview')).toBeNull());
+    fireEvent.click($('#lg-open')!);
+    expect($('#cv-legend')!.textContent).not.toContain('영역 묶음 보기');
+    expect($('#cv-legend')!.textContent).toContain('미등록 단어');
+  });
+  it('[TP3024-01][BH-model-108] 지금 영역 카드의 엔터티 수 = 작업본의 라이브 엔터티 수(참조 제외) — 저장 전 추가 · 삭제가 바로 반영(목업 model.html 2713)', async () => {
+    const s = sampleSnapshot();
+    const seed: Snapshot = { ...s, entities: s.entities.map((e) => (e.id === 'e-prod' ? { ...e, ref: { area: 'common', id: 'x-prod' } } : e)) };
+    const live = (o: { doc(): import('yjs').Doc }) => liveItems(o.doc()).entities.filter((e) => !e.ref).length;
+    const o = await open('/model?area=a1&sys=1', 'tmod', seed);
+    const sv = await waitFor(() => $('#sysview')!);
+    await waitFor(() => expect(sv.querySelectorAll('.sys-area')).toHaveLength(2));
+    const cap = () => sv.querySelector('[data-area="a1"] .caption')!.textContent;
+    const chips = () => sv.querySelectorAll('[data-area="a1"] .sys-chip').length;
+    const n0 = live(o);
+    expect(n0).toBe(s.entities.length - 1);
+    expect(cap()).toBe(`엔터티 ${n0} · v3 작업 중`);
+    expect(chips()).toBe(n0);
+    // 다른 영역 카드는 서버 목록 그대로
+    expect(sv.querySelector('[data-area="r1"] .caption')!.textContent).toBe('엔터티 0 · 확정');
+    act(() => {
+      createEntity(o.doc(), { name: '배송', x: 10, y: 10 });
+    });
+    await waitFor(() => expect(cap()).toBe(`엔터티 ${n0 + 1} · v3 작업 중`));
+    expect(chips()).toBe(n0 + 1);
+    act(() => {
+      deleteEntity(o.doc(), 'e-cust', { by: 'tmod' });
+      deleteEntity(o.doc(), 'e-ord', { by: 'tmod' });
+    });
+    await waitFor(() => expect(cap()).toBe(`엔터티 ${n0 - 1} · v3 작업 중`));
+    expect(chips()).toBe(n0 - 1);
+  });
   it('[F-665][BH-model-113] ?sys=1로 바로 열어도 시스템 미니맵 · 확대 막대는 처음부터 캔버스(#cv) 안에 한 번만 그린다 — 다시 붙이며 바뀌지 않음', async () => {
     const seen = new Set<Element>();
     const mo = new MutationObserver(() => {
@@ -679,7 +733,7 @@ describe('시스템 전체 ERD', () => {
     fireEvent.click($('#b-sys')!);
     const sv = await waitFor(() => $('#sysview')!);
     await waitFor(() => expect(sv.querySelectorAll('.sys-area')).toHaveLength(2));
-    expect(sv.querySelector('[data-area="r1"]')!.textContent).toContain('v2 확정 · 담당 —');
+    expect(sv.querySelector('[data-area="r1"]')!.textContent).toContain('엔터티 0 · 확정'); // 목업 model.html 2713 — 엔터티 수 · 상태
     // [TP2406c-05] 카드는 겹치지 않는 격자 · 맞춤 = 모든 카드 경계 기준(2장 → 1.2 상한) · 미니맵 사각형 2 + 보이는 범위
     const [c1, c2] = [...sv.querySelectorAll<HTMLElement>('.sys-area')];
     expect([c1!.style.left, c1!.style.top]).toEqual(['60px', '130px']);
@@ -689,6 +743,7 @@ describe('시스템 전체 ERD', () => {
     const y0 = ty();
     expect(Number.isFinite(y0)).toBe(true);
     expect(document.querySelectorAll('#sys-mini rect[data-area]')).toHaveLength(2);
+    expect(document.querySelectorAll('#sys-mini rect[data-common]'), '공통 카드 도형').toHaveLength(1);
     expect($('#sys-mini rect[data-frame]')).toBeTruthy();
     fireEvent.click($('#sys-zo')!);
     expect($('#sys-zl')!.textContent).toBe('100%');

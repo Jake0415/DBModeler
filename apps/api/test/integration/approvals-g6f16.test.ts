@@ -289,7 +289,10 @@ describe('통합: 결재 계약 구현(T-P2-G6F16)', () => {
     expect(v0.warnAtSubmit).toContainEqual({ key: 'w-재검형', name: '재검형', problems: ['형식단어 — 연결할 도메인분류를 고르면 도메인 등록 때 바로 씁니다'] });
     const warnN = (v0.warnAtSubmit as unknown[]).length;
     expect((v0.impact as Array<{ key: string; isNew: boolean; use: number; deps: string[]; warn: string[] }>).map((x) => [x.key, x.isNew, x.use])).toEqual(v0.items.map((x) => [x.key, true, 0]));
-    expect('rulesVerAtSubmit' in v0).toBe(false);
+    // [BH-approvals-081][T-P3-008] 사전 문서도 신청 시점 검수 기준 판(0022 check_ver)을 싣는다 — 신청 직후라 오늘 판과 같다. 기록 없는 옛 문서는 null(‘신청 시점 기록 없음’)
+    expect(v0.rulesVerAtSubmit).toBe(rc0.rulesVer);
+    await pg.owner.pool.query('update appr.documents set check_ver = null where id = $1', [d1.id]);
+    expect((await getDoc('tda', d1.id)).rulesVerAtSubmit).toBeNull();
     // 같은 약어가 먼저 반영되면 그 항목만 막음
     expect((await act('tda', d1.id, 'approve')).status).toBe(200);
     expect((await act('town', d1.id, 'approve')).status).toBe(200);
@@ -428,7 +431,7 @@ describe('통합: 결재 계약 구현(T-P2-G6F16)', () => {
     const mine = await search('tmod', '검색어');
     expect(Number.isNaN(Date.parse(mine['W-S1']!.updatedAt!))).toBe(false);
     expect(mine['W-S1']).toMatchObject({ use: 0, pending: false, pendingDoc: null, pendingMine: false, forbidHit: null });
-    expect('scope' in mine['W-S1']!).toBe(false);
+    expect(mine['W-S1']!.scope).toBe('common'); // 적용 범위는 다섯 종류 모두(T-P3-007 · 0022)
     expect(mine['W-S2']).toMatchObject({ pending: true, pendingDoc: d.id, pendingMine: true });
     // 결재선(DA)은 번호를 본다 · 볼 수 없는 사람은 여부만(번호 null)
     expect(await search('tda', '검색어')).toMatchObject({ 'W-S2': { pending: true, pendingDoc: d.id, pendingMine: false } });

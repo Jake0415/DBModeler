@@ -64,21 +64,25 @@ afterAll(async () => {
 
 describe('[T-P2-102] 사전 검색 API', () => {
   it('[ST-R03] 빈 검색 = 전체 — 정확한 건수 16,648(공통 판, 상한 없음) · 이름 · id · 종류 순 50건 · 다음 쪽 cursor', async () => {
-    const p = await search({});
+    // [T-P3-008 · F-305] 원본 폐기(공통 retired)는 기본으로 뺀다(계약 disc 0 · 생략) — 공통 판 전체는 disc=1
+    const retired = (await pg.pool.query<{ n: number }>(`select (select count(*) from dict.words where status = 'retired') + (select count(*) from dict.terms where status = 'retired') + (select count(*) from dict.codes where status = 'retired') + (select count(*) from dict.domains where status = 'retired')::int as n`)).rows[0]!.n;
+    expect(Number(retired)).toBeGreaterThan(0);
+    expect((await search({})).total).toBe(COMMON_TOTAL - Number(retired));
+    const p = await search({ disc: '1' });
     expect(p).toMatchObject({ total: COMMON_TOTAL, totalCapped: false, mode: 'all' });
     expect(p.items).toHaveLength(50);
     expect(p.nextCursor).toBe(encodeSearchCursor({ name: p.items[49]!.name, id: `${p.items[49]!.kind}:${p.items[49]!.id}` })); // id 칸 = 종류:id(TP2102-02)
     const order = (await pg.pool.query<{ id: string }>(`select id from (select id, name, 'word' as kind from dict.words union all select id, name, 'domain' from dict.domains union all select id, name, 'term' from dict.terms
       union all select id, name, 'entity-term' from dict.entity_terms union all select id, name, 'code' from dict.codes) u order by name, id, kind limit 50`)).rows.map((r) => r.id);
     expect(p.items.map((i) => i.id)).toEqual(order);
-    expect((await search({ src: 'common' })).total).toBe(COMMON_TOTAL);
+    expect((await search({ src: 'common', disc: '1' })).total).toBe(COMMON_TOTAL);
     expect((await search({ src: 'org' })).total).toBe(0);
   });
 
   it('[ST-R03] cursor로 1만 건 뒤도 — page 200(9,951 ~ 10,000) 다음은 nextCursor로, 직접 SQL과 같은 순서', async () => {
-    const p200 = await search({ page: '200', limit: '50' });
+    const p200 = await search({ page: '200', limit: '50', disc: '1' });
     expect(p200.nextCursor).not.toBeNull();
-    const after = await search({ cursor: p200.nextCursor! });
+    const after = await search({ cursor: p200.nextCursor!, disc: '1' });
     const want = (await pg.pool.query<{ id: string }>(`select id from (select id, name, 'word' as kind from dict.words union all select id, name, 'domain' from dict.domains union all select id, name, 'term' from dict.terms
       union all select id, name, 'entity-term' from dict.entity_terms union all select id, name, 'code' from dict.codes) u order by name, id, kind offset 10000 limit 50`)).rows.map((r) => r.id);
     expect(after.items.map((i) => i.id)).toEqual(want);
@@ -418,7 +422,8 @@ describe('[T-P2-102b] 검색 성능 구조 — 고치기 전 · 뒤 같은 결�
     expect(cases.length).toBeGreaterThan(150);
     let rowsCompared = 0;
     for (const raw of cases) {
-      const q = parseSearchQuery(raw);
+      // 고치기 전 SQL에는 필터 조건이 없다 — 원본 폐기 포함(disc=1)으로 같은 행 집합을 견준다(T-P3-008)
+      const q = parseSearchQuery({ ...raw, disc: '1' });
       const isAll = q.plan.mode === 'all';
       const before = await run(legacySearchSql(q), isAll);
       const after = await run(buildSearchSql(q), isAll);

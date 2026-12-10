@@ -13,14 +13,14 @@ const req = (o: { method?: string; url?: string; route?: string; headers?: Recor
   }) as unknown as Req;
 
 describe('[F-721] actorHeaderOf — 헤더 값 하나만', () => {
-  it('[F-721] 없음 → undefined · 하나 → 그 값 · 한 칸 배열 → 그 값', () => {
+  it('[F-721][F-873] 없음 → undefined · 하나 → 그 값 · 배열은 원소 수와 관계없이 그대로(domain judgeActor가 거절 — F-840)', () => {
     expect(actorHeaderOf(req({}))).toBeUndefined();
     expect(actorHeaderOf(req({ headers: { 'x-neodb-actor': 'u1' } }))).toBe('u1');
-    expect(actorHeaderOf(req({ headers: { 'x-neodb-actor': ['u1'] } }))).toBe('u1');
+    expect(actorHeaderOf(req({ headers: { 'x-neodb-actor': ['u1'] } }))).toEqual(['u1']);
   });
-  it('[F-840] 두 칸 배열 · 쉼표로 합친 값 · 원본 헤더에 같은 이름 둘 이상(대소문자 무시) → MULTIPLE_ACTOR', () => {
-    expect(actorHeaderOf(req({ headers: { 'x-neodb-actor': ['u1', 'u1'] } }))).toBe(MULTIPLE_ACTOR);
-    expect(actorHeaderOf(req({ headers: { 'x-neodb-actor': 'u1, u2' } }))).toBe(MULTIPLE_ACTOR);
+  it('[F-840] 원본 헤더에 같은 이름 둘 이상(대소문자 무시) → MULTIPLE_ACTOR, 배열 · 쉼표 결합형은 값 그대로(judgeActor가 missing으로 거절)', () => {
+    expect(actorHeaderOf(req({ headers: { 'x-neodb-actor': ['u1', 'u1'] } }))).toEqual(['u1', 'u1']);
+    expect(actorHeaderOf(req({ headers: { 'x-neodb-actor': 'u1, u2' } }))).toBe('u1, u2');
     expect(actorHeaderOf(req({ headers: { 'x-neodb-actor': 'u1' }, raw: ['X-NeoDB-Actor', 'u1', 'x-neodb-actor', 'u1'] }))).toBe(MULTIPLE_ACTOR);
     expect(actorHeaderOf(req({ headers: { 'x-neodb-actor': 'u1' }, raw: ['X-NeoDB-Actor', 'u1', 'Cookie', 'a'] }))).toBe('u1');
   });
@@ -37,9 +37,11 @@ describe('[F-721] actorRejectReason — 대상 · 판정', () => {
       expect(actorRejectReason(req({ method, headers: { 'x-neodb-actor': 'u1' } }), 'u1'), method).toBeNull();
     }
   });
-  it('[F-840] 복수 헤더는 같은 계정 값이어도 mismatch', () => {
-    expect(actorRejectReason(req({ headers: { 'x-neodb-actor': ['u1', 'u1'] } }), 'u1')).toBe('mismatch');
-    expect(actorRejectReason(req({ headers: { 'x-neodb-actor': 'u1,u1' } }), 'u1')).toBe('mismatch');
+  it('[F-840 · F-873] 복수 헤더(배열 — 원소 하나여도 · 쉼표 결합형 · 원본 헤더 둘 이상)는 같은 계정 값이어도 missing(domain judgeActor · 계약 문구)', () => {
+    expect(actorRejectReason(req({ headers: { 'x-neodb-actor': ['u1', 'u1'] } }), 'u1')).toBe('missing');
+    expect(actorRejectReason(req({ headers: { 'x-neodb-actor': ['u1'] } }), 'u1')).toBe('missing');
+    expect(actorRejectReason(req({ headers: { 'x-neodb-actor': 'u1,u1' } }), 'u1')).toBe('missing');
+    expect(actorRejectReason(req({ headers: { 'x-neodb-actor': 'u1' }, raw: ['x-neodb-actor', 'u1', 'X-NEODB-ACTOR', 'u1'] }), 'u1')).toBe('missing');
   });
   it('[F-721] 제외 operation(로그인 · 로그아웃)은 등록 라우트 경로로 판정 — 쿼리가 붙어도 · 비밀번호 변경은 대상', () => {
     expect(actorRejectReason(req({ route: '/api/v1/auth/logout', url: '/api/v1/auth/logout' }), 'u1')).toBeNull();

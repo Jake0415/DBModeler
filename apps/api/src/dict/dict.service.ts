@@ -1,6 +1,6 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { apiError, type Actor, type DictKind, type DictSearchItem } from '@neodb/domain';
-import { canUser, capTotal } from '@neodb/rules';
+import { canUser, capTotal, dictUsageSplit } from '@neodb/rules';
 import type { Pool } from 'pg';
 import { baseCtx } from '../auth/guards.js';
 import { DB, POOL, type Db } from '../common/db.provider.js';
@@ -8,8 +8,8 @@ import { loadRulesCtx, pendingForItem, pendingForItems } from '../approvals/appr
 import { appliedHistory } from '../approvals/apply.sql.js';
 import { AppError, fail } from '../common/errors.js';
 import { encodeDictCursor, type DictSearchQuery } from './dict.query.js';
-import { buildSearchSql, KIND_TABLE } from './dict.sql.js';
-import { loadUsages, loadUseCounts } from './dict-usage.js';
+import { buildSearchSql, KIND_TABLE, type SearchEnv } from './dict.sql.js';
+import { loadUsageRows, loadUseCounts, loadUsedRefKeys, USAGE_MAX } from './dict-usage.js';
 
 export interface DictSearchPage {
   items: DictSearchItem[];
@@ -22,10 +22,12 @@ type SearchRow = { counted: number; rows: DictSearchItem[] };
 /** 검색 항목의 선택 칸(조각 DictSearchItem — T-P2-G6F15) */
 export interface DictSearchExtra {
   updatedAt: string; use: number; pending: boolean; pendingDoc: string | null; pendingMine: boolean; forbidHit: string | null;
-  /** 코드만 */
+  /** 적용 범위 — 다섯 종류 모두(T-P3-007 · 0022) */
   scope?: 'common' | 'system'; targetSystem?: string | null;
+  /** 영문명(F-814) · 제정차수 원문(F-819) */
+  eng?: string; enactRound?: string;
 }
-type BaseRow = { id: string; updated_at: Date | string; name: string; abbr: string; eng: string | null; description: string | null; synonyms: string[] | null; forbidden: string[] | null; scope?: string | null; target_system?: string | null };
+type BaseRow = { id: string; updated_at: Date | string; name: string; abbr: string; eng: string | null; description: string | null; synonyms: string[] | null; forbidden: string[] | null; enact_round: string | null; scope?: string | null; target_system?: string | null };
 /** 금칙어 비교(목업 has · dict.sql forbiddenSql과 같은 비교) — 대소문자 무시 · 공백을 지운 값 */
 const norm = (v: string | null | undefined) => String(v ?? '').replace(/\s+/g, '').toLowerCase();
 /**
@@ -69,12 +71,15 @@ export class DictService {
 
   async search(actor: Actor, q: DictSearchQuery): Promise<DictSearchPage> {
     this.recheck(actor);
-    const { text, values } = buildSearchSql(q);
-    const row = q.plan.mode === 'all' ? await this.sortedByIndex(text, values) : (await this.pool.query<SearchRow>(text, values)).rows[0]!;
+    // 필터 문맥(T-P3-008) — 내 신청(st mine · needFix) · 변경일 기준 시각 · 안 씀(st unused)이면 볼 수 있는 사용 키
+    const env: SearchEnv = { me: actor.id, now: new Date(), used: q.cond.st === 'unused' ? await this.usedKeys(actor) : [] };
+    const { text, values } = buildSearchSql(q, env);
+    const byIndex = q.plan.mode === 'all' && q.cond.sort === 'rank';
+    const row = byIndex ? await this.sortedByIndex(text, values) : (await this.pool.query<SearchRow>(text, values)).rows[0]!;
     const { total, totalCapped } = capTotal(row.counted, q.plan.countCap);
     let items = row.rows;
     let nextCursor: string | null = null;
-    if (q.plan.mode === 'all') {
+    if (byIndex) {
       // 빈 검색은 한 쪽 + 1건을 읽었다 — 넘친 1건이 있으면 마지막 행의 (이름, id, 종류)가 다음 쪽 cursor(TP2102-02)
       if (items.length > q.page.limit) {
         items = items.slice(0, q.page.limit);
@@ -98,7 +103,7 @@ export class DictService {
     for (const kind of [...new Set(items.map((x) => x.kind))]) {
       const ids = items.filter((x) => x.kind === kind).map((x) => x.id);
       const { rows } = await this.pool.query<BaseRow>(
-        `select id, updated_at, name, abbr, eng, description, synonyms, forbidden${kind === 'code' ? ', scope, target_system' : ''} from dict.${KIND_TABLE[kind].table} where id = any($1::text[])`, [ids]);
+        `select id, updated_at, name, abbr, eng, description, synonyms, forbidden, enact_round, scope, target_system from dict.${KIND_TABLE[kind].table} where id = any($1::text[])`, [ids]);
       for (const r of rows) base.set(`${kind}:${r.id}`, r);
     }
     const [use, pend] = await Promise.all([loadUseCounts(this.db, ctx, me, items), pendingForItems(this.db, ctx, me, items)]);
@@ -106,9 +111,17 @@ export class DictService {
       const k = `${it.kind}:${it.id}`;
       const b = base.get(k);
       const p = pend.get(k) ?? { pending: false, pendingDoc: null, pendingMine: false };
-      const scope = it.kind === 'code' && (b?.scope === 'common' || b?.scope === 'system') ? { scope: b.scope as 'common' | 'system', targetSystem: b.scope === 'system' ? b.target_system ?? null : null } : {};
-      return { ...it, updatedAt: iso(b?.updated_at ?? new Date(0)), use: use.get(k) ?? 0, ...p, forbidHit: q && b ? forbidHitOf(q, b) : null, ...scope };
+      // 적용 범위 — 다섯 종류 모두(0022 · F-693), 영문명 · 제정차수 원문(F-814 · F-819)
+      const scope = b?.scope === 'common' || b?.scope === 'system' ? { scope: b.scope as 'common' | 'system', targetSystem: b.scope === 'system' ? b.target_system ?? null : null } : {};
+      const more = b ? { eng: b.eng ?? '', enactRound: b.enact_round ?? '' } : {};
+      return { ...it, updatedAt: iso(b?.updated_at ?? new Date(0)), use: use.get(k) ?? 0, ...p, forbidHit: q && b ? forbidHitOf(q, b) : null, ...scope, ...more };
     });
+  }
+
+  /** 안 씀 필터(st unused)의 사용 키 — 검색 항목 use와 같은 열람 규칙(지금 DB의 계정 · 판정 입력) */
+  private async usedKeys(actor: Actor): Promise<string[]> {
+    const { ctx, users } = await loadRulesCtx(this.db);
+    return loadUsedRefKeys(this.db, ctx, users.get(actor.id) ?? actor);
   }
 
   /**
@@ -176,12 +189,14 @@ export class DictService {
     const r = rows[0];
     if (!r) throw fail('NOT_FOUND');
     const empty: RefList = { items: [], total: 0 };
-    const rel = { words: empty, terms: empty, domain: null as Ref | null, codes: empty };
+    const rel: { words: RefList; terms: RefList; domain: Ref | null; codes: RefList; domains?: RefList } = { words: empty, terms: empty, domain: null, codes: empty };
     let word = null, domain = null, term = null, code = null;
     if (kind === 'word') {
       const cls = r.domain_class_id ? (await this.pool.query<{ name: string }>('select name from dict.domain_classes where id = $1', [r.domain_class_id])).rows[0]?.name ?? null : null;
       word = { isFormat: r.is_format, domainClass: cls, entityWord: r.entity_word, entitySuffix: r.entity_suffix ?? null };
       rel.terms = await this.refs2(await this.refs('term', 'word_ids @> array[$1::text]', id), await this.refs('entity-term', 'word_ids @> array[$1::text]', id));
+      // F-306 — 형식단어면 같은 분류 도메인 전부(여럿일 수 있어 domain 하나가 아니라 domains 목록 — 계약 DictRelations.domains)
+      if (r.is_format && r.domain_class_id) rel.domains = await this.refs('domain', 'class_id = $1', String(r.domain_class_id));
     } else if (kind === 'domain') {
       const names = (await this.pool.query<{ g: string | null; c: string | null }>(
         'select (select name from dict.domain_groups where id = $1) as g, (select name from dict.domain_classes where id = $2) as c', [r.group_id ?? null, r.class_id ?? null])).rows[0]!;
@@ -210,15 +225,23 @@ export class DictService {
       rel.domain = await this.one('domain', r.domain_id as string | null);
     }
     // 사용처 — 지금 DB의 계정 · 지금 판정 입력으로(열람 필터). 상세에는 50건까지, 볼 수 있는 전체 수는 usageTotal(T-P2-G6F16)
-    const usage = await loadUsages(this.db, baseCtx(), actor, kind, { id, name: String(r.name ?? '') });
+    const ur = await loadUsageRows(this.db, baseCtx(), actor, kind, { id, name: String(r.name ?? '') });
+    const usage = { total: ur.current.length, items: ur.current.slice(0, USAGE_MAX) };
+    // 삭제 담기 영향 나눔(F-802 · 계약 usageSplit) — 볼 수 있는 버전 전부를 상태별로(결재 영향 doc-impact와 같은 셈): 작업본 = 사용 컬럼(엔터티 용어는 엔터티) 수 ·
+    // 결재 중 = 결재 중 버전(모델 문서) 수 · 확정본 = 확정본 버전 수
+    const cols = ur.all.filter((u) => u.kind === (kind === 'entity-term' ? 'entity' : 'attr'));
+    const vers = (s: string) => new Set(cols.filter((u) => u.state === s).map((u) => `${u.areaId}:${u.ver}`)).size;
+    const usageSplit = dictUsageSplit(cols, { review: vers('review'), confirmed: vers('confirmed') });
     return {
       id: r.id, kind, src: r.src, editionVer: r.edition_ver ?? null, status: r.status, ver: r.ver, name: r.name, abbr: r.abbr, eng: r.eng, description: r.description,
       synonyms: r.synonyms ?? [], forbidden: r.forbidden ?? [], enactRound: r.enact_round, updatedAt: iso(r.updated_at),
+      // 적용 범위(다섯 종류 모두 — 0022 · D-073 · F-693): 변경 신청 after.scope · targetSystem의 원본
+      scope: r.scope, targetSystem: r.scope === 'system' ? (r.target_system ?? null) : null,
       word, domain, term, code, relations: rel,
       // 사용처 = 판정 투영(attr_idx · entity_idx)에서 이 항목을 쓰는 모델 속성 · 엔터티 — 조회 범위(model.view) 밖 시스템은 뺀다(T-P2-G6F11, dict-usage.ts).
       // 이력 = 반영된 결재 문서 항목(최신 먼저 — 끝난 변경만이라 열람 필터 없음, T-P2-203).
       // 진행 중 신청 = 이 항목을 수정 예약한 결재 중 문서(열람 판정 — 못 보면 visible: false, T-P2-202)
-      usages: usage.items, usageTotal: usage.total, history: await appliedHistory(this.db, kind, id), pending: await pendingForItem(this.db, actor, kind, id),
+      usages: usage.items, usageTotal: usage.total, usageSplit, history: await appliedHistory(this.db, kind, id), pending: await pendingForItem(this.db, actor, kind, id),
     };
   }
 }
