@@ -545,7 +545,7 @@ test.describe('게이트 A · 다음 미매핑 · 물리 메모(tmod)', () => {
     p = await pageAs(browser, BASE, 'tmod');
   });
 
-  test('[BH-model-100][BH-model-131][BH-model-134][BH-model-132][BH-model-133] 처음 [물리] — 게이트 A 창 · [경고 확인 후 계속] · 경고 띠 · [점검 보기] · 통합 [다음 미매핑으로] · 물리 메모', async () => {
+  test('[BH-model-100][BH-model-131][BH-model-134][BH-model-132][BH-model-133][PH-R02] 처음 [물리] — 게이트 A 창 · [경고 확인 후 계속] · 경고 띠 · [점검 보기] · 통합 [다음 미매핑으로] · 물리 메모', async () => {
     await openModel(p, area);
     // 미매핑(물리명 · 타입 없음) 엔터티 둘 — 화면으로 그림(사전에 없는 이름)
     await drawEntity(p, '게이트점검가', await emptySpot(p, 0.3, 0.4));
