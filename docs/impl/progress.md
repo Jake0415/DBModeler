@@ -1,4 +1,4 @@
-[지시서](specs/T-P2-G6F05.md) |[지시서](specs/T-P2-G6F03.md) || [D-071](decisions/D-071-p2-g6-fix-waves.md) | G6 보강 실패 행 → 수정 작업 G6F01 ~ 13(화면 폴더 단위) · 합격 시험 = 보강 E2E(커밋 안 함) · 수정 → 보강 순 병합 · model 500 · 501 · 508 P3 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
+| 수정 1 진행 중 task_5d6f2e33d8dc · ctx_9dcfa35a1c29 || 수정 2 진행 중 task_69fa24f7b86b · ctx_16156c143288 |[지시서](specs/T-P2-G6F05.md) |[지시서](specs/T-P2-G6F03.md) || [D-071](decisions/D-071-p2-g6-fix-waves.md) | G6 보강 실패 행 → 수정 작업 G6F01 ~ 13(화면 폴더 단위) · 합격 시험 = 보강 E2E(커밋 안 함) · 수정 → 보강 순 병합 · model 500 · 501 · 508 P3 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 # NeoDB 구현 진행 기록
 
 > 조정자가 갱신한다. 규칙: [00-orchestration-plan.md](00-orchestration-plan.md). 오케스트레이션이 멈추면 이 파일에서 이어 간다.
