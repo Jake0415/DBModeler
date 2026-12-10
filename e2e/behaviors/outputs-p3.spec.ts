@@ -188,7 +188,11 @@ interface Exp { id: string; status: string; fileName: string; format: string; re
 const bytesOf = async (d: Download): Promise<Buffer> => Buffer.concat((await (await d.createReadStream()).toArray()) as Buffer[]);
 /** [만들기](사유가 있으면 사유 창) → 완료 알림 → 최근 만든 산출물 맨 위 행 [내려받기] */
 async function makeAndGet(p: Page, row: RegExp, fileName: string, reason?: string): Promise<{ exp: Exp; bytes: Buffer }> {
-  const posted = p.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/v1/areas/${area}/exports` && r.ok(), { timeout: 30_000 });
+  const list = `/api/v1/areas/${area}/exports`;
+  const posted = p.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === list && r.ok(), { timeout: 30_000 });
+  // 지금 있는 행에 표시한다 — 화면은 행을 작업 ID로 구분해 그리므로(key) 이번에 새로 생긴 행만 표시가 없다(TP3504-01)
+  await expect(p.locator('#recent tr').first(), '최근 만든 산출물 목록').toBeVisible({ timeout: 30_000 });
+  await p.locator('#recent tr').evaluateAll((trs) => trs.forEach((t) => t.setAttribute('data-e2e-before', '')));
   await p.locator('#o-go').click();
   if (reason) {
     const dlg = p.getByRole('dialog').filter({ hasText: '사유' });
@@ -196,11 +200,21 @@ async function makeAndGet(p: Page, row: RegExp, fileName: string, reason?: strin
     await dlg.getByRole('button', { name: '확인', exact: true }).click();
   }
   const id = ((await (await posted).json()) as Exp).id;
+  // 화면이 다시 부른 목록에 이 작업이 완료로 실릴 때까지 — 그 목록에서의 자리
+  let at = -1;
+  const listed = p.waitForResponse(async (r) => {
+    if (r.request().method() !== 'GET' || new URL(r.url()).pathname !== list || !r.ok()) return false;
+    at = ((await r.json()) as { items: Exp[] }).items.findIndex((x) => x.id === id && x.status === 'done');
+    return at >= 0;
+  }, { timeout: 120_000 });
   await expect(p.locator('.toast').filter({ hasText: `${fileName}을(를) 만들` }).last(), '만들기 끝 알림').toContainText(`${fileName}을(를) 만들었습니다`, { timeout: 120_000 });
-  const first = p.locator('#recent tr').first();
-  await expect(first).toContainText(row);
-  await expect(first).toContainText(`${AREA} · v2 확정본`);
-  const get = first.getByRole('button', { name: '내려받기', exact: true });
+  await listed;
+  expect(at, '방금 만든 작업이 목록 맨 위').toBe(0);
+  await expect(p.locator('#recent tr:not([data-e2e-before])'), `작업 ${id}의 새 행`).toHaveCount(1);
+  const made = p.locator('#recent tr').nth(at).and(p.locator(':not([data-e2e-before])'));
+  await expect(made).toContainText(row);
+  await expect(made).toContainText(`${AREA} · v2 확정본`);
+  const get = made.getByRole('button', { name: '내려받기', exact: true });
   await expect(get).toBeVisible();
   const [dl, res] = await Promise.all([p.waitForEvent('download'), p.waitForResponse((r) => new URL(r.url()).pathname === `/api/v1/exports/${id}/file`), get.click()]);
   expect(res.status()).toBe(200);
@@ -380,13 +394,35 @@ test.describe('개인정보 컬럼 목록 — 사유 창 · 역할 막음 · 403
     await expect(p.getByRole('dialog')).toHaveCount(0);
     expect(posts).toBe(0);
     // 용어 사용 현황을 만드는 중에 개인정보 카드로
+    // 완료 상태 응답을 붙잡아 두었다가 카드를 바꾼 뒤에 푼다 — 먼저 끝나 버리면 ‘만드는 중에 바꿈’을 보지 못한다(TP3504-03)
+    let release = () => {};
+    const gate = new Promise<void>((ok) => (release = ok));
+    let held = 0;
+    await p.route((u) => /^\/api\/v1\/exports\/[^/]+$/.test(u.pathname), async (route) => {
+      const res = await route.fetch();
+      if (((await res.json()) as Exp).status === 'done') {
+        held++;
+        await gate;
+      }
+      await route.fulfill({ response: res });
+    });
     await pickCard(p, '용어 사용 현황');
     await expect(go).not.toHaveAttribute('aria-disabled', 'true');
     await go.click();
     await expect(go).toHaveAttribute('aria-busy', 'true');
     await pickCard(p, '개인정보 컬럼 목록');
+    const doneToast = p.locator('.toast').filter({ hasText: '용어 사용 현황_v2.xlsx을(를) 만들었습니다' });
+    // 전환 직후 — 아직 만드는 중 · 흐리게 + 이유
+    await expect(go).toHaveAttribute('aria-busy', 'true');
     await expect(go).toHaveAttribute('aria-disabled', 'true');
-    await expect(p.locator('.toast').filter({ hasText: '용어 사용 현황_v2.xlsx을(를) 만들었습니다' })).toBeVisible({ timeout: 120_000 });
+    await expect(go).toHaveAttribute('title', PII_WHY);
+    await expect.poll(() => held, { timeout: 120_000, message: '완료 상태 응답을 붙잡음' }).toBeGreaterThan(0);
+    await expect(doneToast, '완료 응답을 풀기 전').toHaveCount(0);
+    await expect(go).toHaveAttribute('aria-busy', 'true');
+    await expect(go).toHaveAttribute('aria-disabled', 'true');
+    release();
+    // 완료 후 — 만드는 중은 풀리고 지금 카드의 권한대로 흐린 채
+    await expect(doneToast).toBeVisible({ timeout: 30_000 });
     await expect(go).not.toHaveAttribute('aria-busy', 'true');
     await expect(go).toHaveAttribute('aria-disabled', 'true');
     await expect(go).toHaveAttribute('title', PII_WHY);
@@ -484,7 +520,11 @@ test.describe('공식 ERD(논리 · A3 가로) — 한글 글꼴 렌더', () => 
     const t = pdfText(bytes);
     expect(t.glyphs, '그린 글자').toBeGreaterThan(40);
     expect(t.missing, `깨진 글자 — 추출: ${t.text}`).toBe(0);
-    for (const w of [...ENTS, ...ATTRS, ...BLOCK]) expect(squash(t.text), `PDF 글자 ‘${w}’`).toContain(squash(w));
+    for (const w of [...ATTRS, ...BLOCK]) expect(squash(t.text), `PDF 글자 ‘${w}’`).toContain(squash(w));
+    // 엔터티 제목 — ‘고객’ · ‘주문’은 속성 이름에도 들어 있다. 표제란 앞(그림 자리)의 글을 속성 줄로 끊고 남은 항목이 제목 셋과 정확히 같아야 한다(TP3504-02)
+    const drawn = squash(t.text).split(squash(BLOCK[0]!))[0]!;
+    const titles = drawn.split(new RegExp(`(?:🔑)?(?:${ATTRS.map(squash).join('|')})`, 'u')).filter(Boolean);
+    expect(titles.sort(), `엔터티 제목 — 추출: ${t.text}`).toEqual([...ENTS].sort());
     // 논리 ERD — 물리명은 없다
     expect(t.text).not.toContain(CUST);
     await p.context().close();
