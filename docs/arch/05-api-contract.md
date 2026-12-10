@@ -172,6 +172,27 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - **문서를 고치는 둘**(완전히 지우기 · 물리에 반영)은 collab 내부 RPC(domain `COLLAB_EDIT_RPC_PATHS`)로 한다 — 형 · 파서는 `collab-edit.ts`.
 - **연결 끊김**: 삭제가 승인된 용어도 사전 행은 폐기(retired)로 남으므로 사전 상태만으로 ‘사용 중지’와 가를 수 없다. db `readJudgeDictRows`(반영된 삭제 항목까지 읽음) → rules `judgeDictOf` → `goneTermNames` 하나로 판정한다. 준수율은 작업본에만 준다(확정본 · 제출 사본은 당시 표준).
 
+### 4-5. 후보 큐 · 공표 차수 · 영구 삭제 · 재진단 — 조각 `candidates.openapi.json` · `dict-publish.openapi.json`(T-P3-201)
+
+| operation | 경로 | 표시 | 핵심 규칙 |
+|---|---|---|---|
+| `candidatesList` · `candidatesGet` | `GET /api/v1/candidates` · `/{id}` | dict.view | 기본은 대기. `counts` = 상태별 수, `area` = 그 업무 영역에서 나온 후보 |
+| `candidatesRegister` | `POST /api/v1/candidates` | dict.request | 한 번에 100건까지. 같은 이름이면 발생 위치만 더한다. 위치의 영역마다 model.edit 재확인. Idempotency-Key |
+| `candidatesLink` · `Reject` · `Guide` · `Reopen` | `POST …/{id}/link · reject · guide · reopen` | cand.decide | If-Match = rev. 대기에서만(다시 열기는 닫힌 것만) |
+| `publicationsGetState` · `List` · `Get` | `GET /api/v1/publication-state` · `/publications` · `/publications/{round}` | dict.view | 지금 차수 · 미공표 요약 · 차수에 고정된 변경 |
+| `publicationsCreate` | `POST /api/v1/publications` | dict.publish | If-Match = 차수 · `targetHash` = 확인한 대상 · Idempotency-Key. 409 `round · targets · empty` |
+| `dictionaryCheckPurge` · `dictionaryPurge` | `GET · POST /api/v1/dictionary/{kind}/{id}/purge` | dict.purge | 이름 확인 + 사유. 409 `not_archived · pending · referenced` |
+| `dictionaryListPurged` | `GET /api/v1/dictionary/purge-log` | dict.purge · audit.view | 영구 삭제 로그 |
+| `dictionaryGetRelated` · `dictionaryRediagnose` | `GET …/related` · `POST …/rediagnose` | dict.view | 연관 항목 · 재검토 사유 |
+| `dictionaryExportChanges` | `GET /api/v1/dictionary/changes/export` | dict.view | CSV + 감사 |
+
+- **구현 전까지**: 두 조각은 서버 문서에 아직 없다(§4-4와 같은 방식). 이미 있는 요청 · 응답에 더할 칸은 `x-adds-to`(신청 `candLinks`, 변경 내역 `publishRows · page · focus · use`, 사전 항목 `life`) — 202가 그 조각과 앱 문서에 함께 옮긴다.
+- **후보 상태는 저장하지 않는다**: DA가 닫은 처리(`closed`)와 연결된 결재 문서 항목의 단계에서 rules `candState`가 계산한다. 채택 = 사전 신청(`approvalsCreate` + `candLinks`)이라 결재 흐름이 하나다. `candLinks`가 있으면 서버가 cand.decide를 다시 검사한다(403 — rules `candLinksAllowed`). 모델러의 `?cand=` 신청은 연결 없이 낸다(D-109). 후보 변화는 판정 세대를 올리지 않는다. 범위 밖 발생 위치는 이름만, 볼 수 없는 신청은 번호 · 항목 키를 싣지 않는다.
+- **공표는 고정된다**: 차수는 1부터 빈틈없이 오르고, 고치기 · 지우기 · 나중에 끼워 넣기 · 빈 공표를 DB 트리거가 막는다(0029). 되돌리지 않고 다음 공표로만 갱신한다. 기관 항목의 제정차수만 바꾸고 판정 세대는 올리지 않는다.
+- **삭제 보관**은 사전 상태 값이 아니라 ‘폐기 행 + 반영된 삭제 항목’이다(rules `dictLifeOf` — §4-4 연결 끊김과 같은 원천). 영구 삭제한 id는 다시 쓰지 못한다(DB 트리거) — 새 id를 뽑을 때 `dict.purge_log`의 번호까지 센다. 영구 삭제는 결재 반영과 같은 순서로 사전 업무 잠금(권고 잠금 → 사전 행 FOR UPDATE)을 잡은 뒤 참조를 센다.
+- **알림**은 새 outbox 토픽 없이 업무 트랜잭션에서 바로 쓴다(rules `cand…Notices` · `dictPublishedNotices` → `finishNotices` → db `writeNotifications`).
+- **재진단**은 `dict.applied` 본문의 `rediag`(바뀐 항목)로 worker가 다시 계산해 `dict.item_diags`에 둔다. 입력과 세대를 같은 스냅샷에서 읽고(db `readRediagInput`), 대상이 있고 세대가 그대로일 때만 저장한다(`saveItemDiag`).
+
 ## 5. 생성기 선택 — `@hey-api/openapi-ts` **0.99.0**(정확한 판, 루트 devDependencies)
 
 | 기준 | openapi-typescript 7.13.0 | **@hey-api/openapi-ts 0.99.0** | orval 8.51.0 |
@@ -196,4 +217,5 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - 2026-12-02 T-P1-F114(F-114 · F-112): 허용 목록 항목에 `method` · `path` 필수 — operationId · 메서드 · 경로 · 표시 넷을 대조(§1-1-1 · C10, 목록 모양 · 예시 갱신) · `webhooks` · `callbacks`가 있으면 ‘지원 전’으로 위반(C13 신설). 허용 목록 내용은 그대로(`authLogin` `@public` 하나, `POST /api/v1/auth/login`).
 - 2026-12-03 T-P1-02c: 허용 목록을 실제 문서 기준으로(@session 3건 추가 — 권한 영향 있음) · 실제 문서로 생성물 커밋 · `api:verify`(T5)를 루트 스크립트와 `ci`(build 뒤)에 이음(§4-2).
 - 2026-12-11 T-P3-011: 모델 · 판정 보강 · 전체 검색 조각(§4-4) — 허용 목록 · PERMS 변경 없음. 수정 1: 완전히 지우기 항목 키(`itemIds` → `itemKeys`) · 같은 키 재요청 근거(`fp`) · 지움 응답에서 항목 목록 뺌 · 검색 열람 필터 순서.
+- 2026-12-11 T-P3-201: 후보 큐 · 공표 차수 · 영구 삭제 · 재진단 조각(§4-5) — 허용 목록 · PERMS 변경 없음.
 - 2026-12-11 T-P3-701: 알림 · SSE · 결재 집계(§4-3) · 허용 목록 @session 5건 추가(`eventsSubscribe` · `notifyGetPrefs` · `notifyList` · `notifyMarkRead` · `notifySetPrefs` — 권한 영향 있음, PERMS 그대로).

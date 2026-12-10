@@ -30,6 +30,8 @@ export interface JudgeDictRows {
   open: readonly JudgeItemRow[];
   /** 연결 신청 문서(사전 신청만 — 용어 · 엔터티 용어 추가 항목) */
   docs: readonly JudgeDocRow[];
+  /** 후보 대기열 단어 이름(대기 · 신청 전환 — T-P3-201 @neodb/db readCandWords). 없으면 빈 목록 */
+  cands?: readonly string[];
 }
 
 /** 이 모델을 판정하려면 사전에서 읽어야 할 이름 · id — 살아 있는(지움 · 참조 아님) 엔터티 · 속성 이름, 표시의 연결 신청 문서 · 용어 id */
@@ -87,7 +89,7 @@ export function judgeDictOf(rows: JudgeDictRows): JudgeDictInput {
   const docs: Record<string, StdJudgeDoc> = {};
   for (const d of rows.docs) docs[d.id] = { step: d.step, items: d.items.map((r) => ({ kind: r.kind, name: judgeOpenItem(r).name, ...(r.status === 'rejected' ? { rejected: true } : {}) })) };
   return {
-    dict: { entries, open, purged: [...new Set(rows.deleted.filter((d) => d.kind === 'term' && !d.exists).map((d) => d.name))], cands: [] },
+    dict: { entries, open, purged: [...new Set(rows.deleted.filter((d) => d.kind === 'term' && !d.exists).map((d) => d.name))], cands: [...(rows.cands ?? [])] },
     docs,
     terms: [
       ...rows.terms.map((t): StdAlignTerm => ({ id: t.id, kind: 'term', name: t.name, abbr: t.abbr, domainId: t.domainId, codeId: t.codeId, ver: Number(t.ver), status: statusOf('term', t) })),

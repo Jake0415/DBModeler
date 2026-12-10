@@ -149,3 +149,7 @@ export * from './schema-notify.js';
 
 /** 물리 반영 기준 스냅샷(T-P3-011) */
 export * from './schema-phys-basis.js';
+
+/** dict — 후보 큐 · 공표 차수 · 영구 삭제 로그 · 연관 재진단(T-P3-201) */
+export * from './schema-candidates.js';
+export * from './schema-publications.js';
