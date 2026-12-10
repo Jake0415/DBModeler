@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { APPR_UNDO_DENY_ERROR, APPR_UNDO_WINDOW_SEC, TEST_ACCOUNTS, apprActLabel } from '@neodb/domain';
-import { actorOf, apprLiveHist, apprRecheckKeys, apprUndo, daIds, matrixCtx, type ApprFlowDoc, type ApprUndoTarget, type RulesCtx } from '@neodb/rules';
+import { actorOf, apprLiveHist, apprRecheckKeys, apprUndo, apprUndoWithItems, daIds, matrixCtx, type ApprFlowDoc, type ApprUndoTarget, type RulesCtx } from '@neodb/rules';
 import type { Actor } from '@neodb/domain';
 
 // T-P3-004 결재 처리 [실행 취소](BH-approvals-131 · 132 · F-690 · F-358) · 반려 표시 재검사 항목(F-828) — 순수 판정. 실행(트랜잭션 · 예약 · 알림)은 T-P3-005.
@@ -81,6 +81,46 @@ describe('실행 취소 — 원래 결정 단계의 권한 · 범위 · 위임 �
     expect(deny(apprUndo(ctxOf(other), modelDoc(), t, { rev: 8 }, U('tda2', other), ok))).toBe('UNDO_FORBIDDEN');
   });
 
+  // TP3004-R1-01 — 되돌릴 자격 = 원래 결정의 자격 그대로(직접은 결정자의 직접 자격, 대리는 원 담당자의 직접 자격 + 그 위임)
+  const del = (to: string) => ({ to, from: '2026-11-01', until: '2026-12-31' });
+  const tweak = (m: Record<string, Partial<Actor>>) => users.map((u) => (m[u.id] ? { ...u, ...m[u.id] } : u));
+  it('[ARCH-13.4] 직접 결정자가 범위를 잃고 다른 사람의 위임만 있으면 UNDO_FORBIDDEN — 위임으로 바뀐 자격으로는 되돌리지 않는다', () => {
+    const us = tweak({ tda: { systems: ['RQMS'] }, tmulti: { deleg: del('tda') } });
+    const r = apprUndo(ctxOf(us), modelDoc(), last({ code: 'reject', rev: 8 }), { rev: 8 }, U('tda', us), ok);
+    expect(deny(r)).toBe('UNDO_FORBIDDEN');
+  });
+
+  it('[ARCH-13.4] 원 담당자가 직접 범위를 잃으면 UNDO_FORBIDDEN — 원 담당자가 다른 위임을 받았어도 · 대리인에게 직접 자격이 있어도', () => {
+    const t = last({ code: 'reject', rev: 8, whoId: 'tda2', forId: 'tda' });
+    // 원 담당자 tda: 범위 상실 + tmulti의 위임을 받음(원 담당자 자신의 canUserAct는 위임으로 통과)
+    const viaOther = tweak({ tda: { systems: ['RQMS'], deleg: del('tda2') }, tmulti: { deleg: del('tda') } });
+    expect(deny(apprUndo(ctxOf(viaOther), modelDoc(), t, { rev: 8 }, U('tda2', viaOther), ok))).toBe('UNDO_FORBIDDEN');
+    // 대리인 tda2가 이제 직접 자격(ERP)이 있어도 — 원 담당자 범위 상실 + 다른 위임
+    const agentDirect = tweak({ tda: { systems: ['RQMS'], deleg: del('tda2') }, tda2: { systems: ['ERP'] }, tmulti: { deleg: del('tda') } });
+    expect(deny(apprUndo(ctxOf(agentDirect), modelDoc(), t, { rev: 8 }, U('tda2', agentDirect), ok))).toBe('UNDO_FORBIDDEN');
+    // 원 담당자 범위 상실 · 대리인 직접 자격만
+    const onlyAgent = tweak({ tda: { systems: ['RQMS'], deleg: del('tda2') }, tda2: { systems: ['ERP'] } });
+    expect(deny(apprUndo(ctxOf(onlyAgent), modelDoc(), t, { rev: 8 }, U('tda2', onlyAgent), ok))).toBe('UNDO_FORBIDDEN');
+  });
+
+  it('[ARCH-13.4] 정상 — 직접 결정자가 직접 자격을 유지 · 대리인이 원 담당자 위임(원 담당자 직접 자격 유지)으로 되돌린다', () => {
+    expect(deny(apprUndo(ctx, modelDoc(), last({ code: 'reject', rev: 8 }), { rev: 8 }, U('tda'), ok))).toBe('ok');
+    const on = tweak({ tda: { deleg: del('tda2') } });
+    const t = last({ code: 'reject', rev: 8, whoId: 'tda2', forId: 'tda' });
+    expect(deny(apprUndo(ctxOf(on), modelDoc(), t, { rev: 8 }, U('tda2', on), ok))).toBe('ok');
+    // 대리인이 그사이 직접 자격도 얻었어도 원 담당자 위임이 살아 있으면 허용
+    const both = tweak({ tda: { deleg: del('tda2') }, tda2: { systems: ['ERP'] } });
+    expect(deny(apprUndo(ctxOf(both), modelDoc(), t, { rev: 8 }, U('tda2', both), ok))).toBe('ok');
+  });
+
+  it('[ARCH-13.4] 대리인 조건 — 대리인이 결재 역할을 잃었거나 임시 비밀번호면 UNDO_FORBIDDEN(원 담당자 위임이 살아 있어도)', () => {
+    const t = last({ code: 'reject', rev: 8, whoId: 'tda2', forId: 'tda' });
+    const noRole = tweak({ tda: { deleg: del('tda2') }, tda2: { roles: ['modeler'] } });
+    expect(deny(apprUndo(ctxOf(noRole), modelDoc(), t, { rev: 8 }, U('tda2', noRole), ok))).toBe('UNDO_FORBIDDEN');
+    const temp = tweak({ tda: { deleg: del('tda2') }, tda2: { pwTemp: true } });
+    expect(deny(apprUndo(ctxOf(temp), modelDoc(), t, { rev: 8 }, U('tda2', temp), ok))).toBe('UNDO_FORBIDDEN');
+  });
+
   it('[ARCH-13.4] 판정 순서 — 결정자 아님(UNDO_NOT_DECIDER) 다음, 이후 결재(UNDO_LATER) 앞', () => {
     const lost = users.map((u) => (u.id === 'tda' ? { ...u, systems: ['RQMS'] } : u));
     expect(deny(apprUndo(ctxOf(lost), modelDoc(), last({ code: 'reject', rev: 8 }), { rev: 8 }, U('tmulti', lost), ok))).toBe('UNDO_NOT_DECIDER');
@@ -112,17 +152,46 @@ describe('실행 취소 — 반려 표시와 함께 한 승인(TP3004-02 · 목�
     expect(r.ok && 'restoredItems' in r).toBe(false);
   });
 
-  it('[BH-approvals-131] apprLiveHist — 되돌린 승인과 같은 처리의 항목별 반려 행도 뺀다(같은 사람 · 같은 단계 · 바로 앞)', () => {
-    const rows = [
-      { act: 'submit', whoId: 'tmod', step: 'da' },
-      { act: 'reject_items', whoId: 'tda', step: 'da', items: ['i1'] },
-      { act: 'approve', whoId: 'tda', step: 'da' },
-      { act: 'undo', whoId: 'tda', step: 'da', items: ['i1'] },
+  // TP3004-R1-02 — 같은 처리는 처리 id(이력 op_id)로만 묶는다. ‘같은 사람 · 같은 단계 · 바로 앞’ 추정은 따로 끝낸 반려까지 되돌린다.
+  const P1 = '11111111-1111-4111-8111-111111111111';
+  const P2 = '22222222-2222-4222-8222-222222222222';
+  it('[BH-approvals-131] apprUndoWithItems — 결정과 같은 처리 id의 항목별 반려 키만(같은 사람 · 같은 단계)', () => {
+    const rej = (opId: string | null, items: string[], whoId = 'tda', step = 'da') => ({ act: 'reject_items', whoId, step, opId, items });
+    const appr = (opId: string | null) => ({ whoId: 'tda', step: 'da' as const, opId });
+    // 같은 처리 → 그 항목
+    expect(apprUndoWithItems([rej(P1, ['i1', 'i2'])], appr(P1))).toEqual(['i1', 'i2']);
+    // 따로 끝낸 반려(처리 id 다름 · 없음) → 없음
+    expect(apprUndoWithItems([rej(P1, ['i1'])], appr(P2))).toEqual([]);
+    expect(apprUndoWithItems([rej(null, ['i1'])], appr(P2))).toEqual([]);
+    // 결정에 처리 id가 없으면(반려 표시 없는 승인 · 0025 전 행) 바로 앞 반려가 있어도 없음
+    expect(apprUndoWithItems([rej(null, ['i1'])], appr(null))).toEqual([]);
+    // 같은 처리 id라도 다른 사람 · 다른 단계의 행은 넣지 않는다
+    expect(apprUndoWithItems([rej(P1, ['i1'], 'tmulti'), rej(P1, ['i2'], 'tda', 'final')], appr(P1))).toEqual([]);
+  });
+
+  it('[BH-approvals-131] 독립 반려 뒤 승인 취소 → 반려 유지, 같은 처리 → 복원(apprUndoWithItems → apprUndo)', () => {
+    const doc = dictDoc({ items: [{ key: 'i1', status: 'rejected' }, { key: 'i2', status: 'pending' }] });
+    const indep = [{ act: 'reject_items', whoId: 'tda', step: 'da', opId: P1, items: ['i1'] }];
+    const r1 = apprUndo(ctx, doc, last({ withItems: apprUndoWithItems(indep, { whoId: 'tda', step: 'da', opId: P2 }) }), { rev: 4 }, U('tda'), ok);
+    expect(r1.ok && [r1.effects, 'restoredItems' in r1]).toEqual([['notify'], false]);
+    const r2 = apprUndo(ctx, doc, last({ withItems: apprUndoWithItems(indep, { whoId: 'tda', step: 'da', opId: P1 }) }), { rev: 4 }, U('tda'), ok);
+    expect(r2.ok && r2.restoredItems).toEqual(['i1']);
+  });
+
+  it('[BH-approvals-131] apprLiveHist — 되돌린 승인과 같은 처리 id의 항목별 반려 행만 뺀다(따로 끝낸 반려는 남는다)', () => {
+    const sub = { act: 'submit', whoId: 'tmod', step: 'da', opId: null };
+    const same = [
+      sub,
+      { act: 'reject_items', whoId: 'tda', step: 'da', opId: P1, items: ['i1'] },
+      { act: 'approve', whoId: 'tda', step: 'da', opId: P1 },
+      { act: 'undo', whoId: 'tda', step: 'da', opId: null, items: ['i1'] },
     ];
-    expect(apprLiveHist(rows)).toEqual([{ act: 'submit', whoId: 'tmod', step: 'da' }]);
-    // undo 행에 items가 없으면(반려 표시 없는 승인 되돌림) 앞의 항목별 반려는 남는다
-    const plain = [rows[1]!, rows[2]!, { act: 'undo', whoId: 'tda', step: 'da' }];
-    expect(apprLiveHist(plain)).toEqual([rows[1]]);
+    expect(apprLiveHist(same)).toEqual([sub]);
+    // 바로 앞 · 같은 사람 · 같은 단계라도 처리 id가 다르거나 없으면 남는다(undo 행에 items가 있어도)
+    const indep = [sub, { ...same[1]!, opId: P2 }, same[2]!, same[3]!];
+    expect(apprLiveHist(indep)).toEqual([sub, indep[1]]);
+    const legacy = [sub, { ...same[1]!, opId: null }, { ...same[2]!, opId: null }, same[3]!];
+    expect(apprLiveHist(legacy)).toEqual([sub, legacy[1]]);
   });
 });
 

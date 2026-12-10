@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { getTableConfig } from 'drizzle-orm/pg-core';
 import { ERD_RENDER_META_KEYS } from '@neodb/domain';
-import { APPR_ACTS_DB, docItems } from '../src/schema-appr.js';
+import { APPR_ACTS_DB, docHistory, docItems } from '../src/schema-appr.js';
 import { ERD_RENDER_META_TYPES_DB, outputExports } from '../src/schema-outputs.js';
 
 // T-P3-004 — 결재 이력 undo(BH-approvals-132) · doc_items 항목 색인(F-366) · ERD 렌더 메타 조임(F-1014). DB 동작은 integration/p3-004.integration.ts.
@@ -14,6 +14,14 @@ describe('0025 — 결재 · 산출물 계약 보강', () => {
     expect(APPR_ACTS_DB).toContain('undo');
     expect(sql).toMatch(/DROP CONSTRAINT "doc_history_act_ck"/);
     expect(sql).toMatch(/ADD CONSTRAINT "doc_history_act_ck" CHECK \("appr"\."doc_history"\."act" in \([^)]*'undo'[^)]*\)\)/);
+  });
+
+  it('[BH-approvals-131] 이력 처리 id op_id(uuid · NULL 허용 — 기존 행 NULL) — 반려 표시 + 승인을 한 처리로 묶는다(TP3004-R1-02)', () => {
+    const c = getTableConfig(docHistory).columns.find((x) => x.name === 'op_id');
+    expect(c?.getSQLType()).toBe('uuid');
+    expect(c?.notNull).toBe(false);
+    expect(c?.hasDefault).toBe(false);
+    expect(sql).toMatch(/ALTER TABLE "appr"\."doc_history" ADD COLUMN "op_id" uuid;/);
   });
 
   it('[F-366] doc_items (kind, item_id) 색인 — 항목별 변경 내역 · 진행 중 신청 찾기(item_id 있는 행만)', () => {

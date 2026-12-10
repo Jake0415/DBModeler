@@ -182,6 +182,11 @@ export const docHistory = appr.table(
     why: text('why').notNull().default(''),
     /** 항목별 반려 대상 항목 키 */
     items: text('items').array().notNull().default(sql`'{}'::text[]`),
+    /**
+     * 처리 id(0025 · TP3004-R1-02) — 한 번의 처리(반려 표시 + 승인)로 남긴 행들이 같은 uuid(요청 본문 opId). 단독 처리 · 0025 전 행은 NULL.
+     * 실행 취소는 되돌릴 승인과 같은 op_id의 reject_items만 복원한다(@neodb/rules apprUndoWithItems · apprLiveHist).
+     */
+    opId: uuid('op_id'),
   },
   (t) => [
     index('doc_history_doc_idx').on(t.docId, t.at),

@@ -61,8 +61,19 @@ describe('결재 [실행 취소] operation(BH-approvals-131 · 132 · F-690 · F
   it('[ARCH-13.2] 원래 결정 단계의 권한 · 범위 · 위임을 트랜잭션 안에서 다시 검사 — 잃었으면 403(UNDO_FORBIDDEN · TP3004-01)', () => {
     expect(examples(o, '403').map((x) => x.message)).toContain(APPR_UNDO_MSG.UNDO_FORBIDDEN);
     expect(o.description).toMatch(/UNDO_FORBIDDEN/);
-    expect(o.description).toMatch(/canUserAct/);
+    expect(o.description).toMatch(/canUserActDirect/);
+    expect(o.description).toMatch(/canUserActFor/);
     expect(o.description).toMatch(/위임/);
+  });
+  it('[BH-approvals-131] 같은 처리 = 처리 id(opId · 이력 op_id) — 승인 · 항목별 반려 본문의 선택 칸 uuid, 바로 앞 추정 없음(TP3004-R1-02)', () => {
+    for (const b of ['ApprovalActBody', 'ApprovalRejectItemsBody']) {
+      const s = A.components.schemas[b]!;
+      expect(s.properties!.opId).toMatchObject({ type: 'string', format: 'uuid' });
+      expect(s.required ?? []).not.toContain('opId');
+    }
+    expect(o.description).toMatch(/apprUndoWithItems/);
+    expect(o.description).toMatch(/op_id/);
+    expect(o.description).not.toMatch(/바로 앞의 사용자 이력/);
   });
   it('[BH-approvals-131] 반려 표시와 함께 한 승인 — 같은 처리에서 반려한 항목 · 풀린 예약도 되돌린다(TP3004-02)', () => {
     expect(o.description).toMatch(/items\.restore/);
