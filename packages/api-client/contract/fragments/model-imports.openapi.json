@@ -1702,7 +1702,7 @@
           "model-imports"
         ],
         "summary": "적용 — 작업본에 변경 묶음 하나로(§5.4 · §13.1)",
-        "description": "권한: model.edit(담당 시스템). 새 영역 대상이면 추가로 area.create — 적용 직전 다시 본다(목업 629줄, 없으면 403 FORBIDDEN). If-Match = 묶음 rev, 본문 planSeq = 받은 계획의 planSeq. 적용 직전 다시 판정(26 §8-1 · R2-07): 계획이 같으면 seq가 움직였어도 적용하고, 다르면 409 IMPORT_PLAN_CHANGED(detail.changes = 바뀐 목록, detail.basis = 바뀐 근거 칸 — 명명 템플릿 id · 버전 · 타입 매핑 rev 등, domain basisChanges)로 멈춘다 — 묶음은 ready로 남고 새 근거 · 새 계획이 저장된다. 비교는 domain planSignature(일치 대상 전체 · 되살리기 출처 포함)로 한다. 전체 막음(파일 자체 오류 · 시스템 테이블명 유일 — 저장 직전 재검사 포함, 26 §8-3)이 남으면 409 IMPORT_BLOCKED. 가져올 테이블이 하나도 없어도 409 IMPORT_BLOCKED. **새 영역**에 막힌 테이블이 있는데 skipBlocked가 아니면 409 IMPORT_BLOCKED(detail.need = skipBlocked). **기존 영역은 막힌 테이블을 자동으로 빼고 정상 테이블만 적용한다**(26 §8-3 · R2-06, 목업 360 · 432줄 — domain importCommitGate). 대상 버전이 작업 중이 아니면 409 CONFLICT_STATE, 결재 중이면 409 LOCK_HELD. 새 영역 이름이 그사이 겹치면 409 CONFLICT_DUPLICATE. 적용 = 새 영역이면 영역을 만들고(ver 1 작업본 — 0004 트리거) · before_import 시점 기록 · 한 Y 트랜잭션 · model.change_batches(kind import_excel, file_hash = 파일 해시)에 만든 항목 id · 순번 구간. 쓰기는 collab 쓰기 주인(§13.1)을 거친다 — 경로는 T-P2-302 · 403. 감사 ‘모델 엑셀 가져오기’. 응답 created = 새 영역을 만들었는지 + 만든 수. 같은 Idempotency-Key 재시도는 같은 결과.",
+        "description": "권한: model.edit(담당 시스템). 새 영역 대상이면 추가로 area.create — 적용 직전 다시 본다(목업 629줄, 없으면 403 FORBIDDEN). If-Match = 묶음 rev, 본문 planSeq = 받은 계획의 planSeq. 적용 직전 다시 판정(26 §8-1 · R2-07): 계획이 같으면 seq가 움직였어도 적용하고, 다르면 409 IMPORT_PLAN_CHANGED(detail.changes = 바뀐 목록, detail.basis = 바뀐 근거 칸 — 명명 템플릿 id · 버전 · 타입 매핑 rev 등, domain basisChanges)로 멈춘다 — 묶음은 ready로 남고 새 근거 · 새 계획이 저장된다. 비교는 domain planSignature(일치 대상 전체 · 되살리기 출처 포함)로 한다. 전체 막음(파일 자체 오류 · 시스템 테이블명 유일 — 저장 직전 재검사 포함, 26 §8-3)이 남으면 409 IMPORT_BLOCKED. 가져올 테이블이 하나도 없어도 409 IMPORT_BLOCKED. **새 영역**에 막힌 테이블이 있는데 skipBlocked가 아니면 409 IMPORT_BLOCKED(detail.need = skipBlocked). **기존 영역은 막힌 테이블을 자동으로 빼고 정상 테이블만 적용한다**(26 §8-3 · R2-06, 목업 360 · 432줄 — domain importCommitGate). 대상 버전이 작업 중이 아니면 409 CONFLICT_STATE, 결재 중이면 409 LOCK_HELD. 새 영역 이름이 그사이 겹치면 409 CONFLICT_DUPLICATE. 적용 = 새 영역이면 영역을 만들고(ver 1 작업본 — 0004 트리거) · before_import 시점 기록 · 한 Y 트랜잭션 · model.change_batches(kind import_excel, file_hash = 파일 해시)에 만든 항목 id · 순번 구간. 쓰기는 collab 쓰기 주인(§13.1)을 거친다 — 경로는 T-P2-302 · 403. 감사 ‘모델 엑셀 가져오기’. 응답 created = 새 영역을 만들었는지 + 만든 수. 같은 Idempotency-Key 재시도는 같은 결과. IMPORT_BLOCKED detail(F-386 — 서버 model-imports.service와 같음): gate = blocked(파일 전체를 막는 오류 — whole 수) · needChoice(새 영역에 막힌 **테이블**이 있음 — need: skipBlocked, tables: 막힌 테이블 물리명). message는 공통 문구라 화면은 gate · tables로 테이블 단위 안내(‘막힌 테이블 n개 — 빼고 가져오기를 고르세요’)를 보인다.",
         "x-perm": "model.edit",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -1961,6 +1961,7 @@
                       "code": "IMPORT_BLOCKED",
                       "message": "가져오지 않았습니다. 파일 전체를 막는 오류가 남아 있습니다. 문제 탭에서 막는 오류를 확인하세요",
                       "detail": {
+                        "gate": "blocked",
                         "whole": 1
                       }
                     }
@@ -1970,10 +1971,14 @@
                       "code": "IMPORT_BLOCKED",
                       "message": "가져오지 않았습니다. 파일 전체를 막는 오류가 남아 있습니다. 문제 탭에서 막는 오류를 확인하세요",
                       "detail": {
+                        "gate": "needChoice",
                         "need": "skipBlocked",
-                        "excluded": 1
+                        "tables": [
+                          "EMP_HIST"
+                        ]
                       }
-                    }
+                    },
+                    "summary": "새 영역 — 막힌 테이블(테이블 단위)이 있어 ‘막힌 테이블만 빼고 가져오기’ 선택이 필요(F-386)"
                   },
                   "CONFLICT_DUPLICATE_idempotency": {
                     "value": {

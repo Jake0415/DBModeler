@@ -165,6 +165,20 @@ describe('listDictChanges — 변경 내역 목록(0000 ~ 현재 마이그레이
     await db.delete(documents).where(eq(documents.id, 'REQ-5'));
   });
 
+  it('[F-371] 붙여 찾기의 공백은 목업(JS \\s)과 같은 글자 — NBSP(U+00A0) · BOM이 든 이름도 공백을 지운 값으로 찾는다', async () => {
+    const db = app.db;
+    await db.insert(documents).values({ id: 'REQ-7', type: 'dict', line: ['da'], req: 'tmod', key: 'dict:b7', why: 'NBSP', step: 'done', doneAt: T('2025-03-01T00:00:00Z') });
+    await db.insert(docItems).values({ docId: 'REQ-7', key: 'i1', seq: 1, kind: 'word', op: 'add', name: `가나\u00a0다라\ufeff마바`, abbr: 'GNDR', status: 'applied', after: { id: 'W-70', ver: 1 } });
+    try {
+      const q = async (...w: string[]) => (await listDictChanges(db, { words: w, act: 'all', since: null, offset: 0, limit: 50 })).items.map((x) => x.docId);
+      expect(await q('가나다라마바')).toEqual(['REQ-7']);
+      expect(await q('나다')).toEqual(['REQ-7']);
+    } finally {
+      await db.delete(docItems).where(eq(docItems.docId, 'REQ-7'));
+      await db.delete(documents).where(eq(documents.id, 'REQ-7'));
+    }
+  });
+
   it('쪽 — offset · limit, total은 전체', async () => {
     const r = await listDictChanges(app.db, { words: [], act: 'all', since: null, offset: 1, limit: 2 });
     expect(r.items.map((x) => x.item)).toEqual(['예치', '산출물']);
