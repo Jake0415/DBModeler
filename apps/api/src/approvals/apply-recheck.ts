@@ -101,7 +101,7 @@ export const finalCodeScope = finalDictScope;
 
 /**
  * 이 문서 반영에 필요한 권고 잠금 키(TP2203-01 · 03) — 채번 종류(dict.org_id:<종류>) · 반영 뒤 최종 키(dict.final:<종류>:<정규화 이름>:<정규화 약어>).
- * 정렬 · 중복 제거한 순서 그대로 잡는다(apply.sql lockApply) — 모든 반영 트랜잭션이 같은 전역 순서라 권고 잠금끼리는 교착이 없다.
+ * 정렬 · 중복 제거한 목록 — apply.sql lockApply가 최종 키는 버킷 번호 순서, 채번은 정렬 순서로 잡는다 — 모든 반영 트랜잭션이 같은 전역 순서라 권고 잠금끼리는 교착이 없다.
  * 최종 키 잠금 뒤에 살아 있는 행을 다시 읽으므로, 같은 최종 키를 만드는 다른 문서(신규 예약 키 ↔ 이름 변경 키가 달라 예약을 둘 다 통과한 경우)는 차례로 판정된다.
  */
 export function applyLockKeys(items: readonly RecheckItem[], finals?: ReadonlyMap<string, ItemFinal>): string[] {

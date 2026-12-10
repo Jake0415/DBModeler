@@ -11,6 +11,30 @@ const it0 = (o: Partial<ImpactItem> & Pick<ImpactItem, 'key' | 'kind' | 'op' | '
 const facts = (o: Partial<ImpactFacts> = {}): ImpactFacts => ({ use: new Map(), deps: new Map(), ...o });
 
 describe('[BH-approvals-087] 영향 — 항목별 사용처 수 · 기대는 항목', () => {
+  it('[T-P3-112][F-1016] 항목 수에 비례해 읽는다 — 항목마다 다른 항목 전부를 훑지 않는다(10만 항목 신청이 끝나지 않던 것)', () => {
+    const N = 1000;
+    let reads = 0;
+    const items = Array.from({ length: N }, (_, i) => {
+      const x = it0({ key: `w${i}`, kind: 'word', op: 'add', name: `단어${i}` });
+      return Object.defineProperty(x, 'op', { get: () => { reads += 1; return 'add' as const; } });
+    });
+    expect(impactRows(items, facts())).toHaveLength(N);
+    expect(reads).toBeLessThan(N * 20);
+  });
+
+  it('[T-P3-112] 이 신청의 기대는 항목 — parts로 고른 것 · 이름에 든 것이 섞여도 문서 순서 · 한 번씩, 자기 자신은 뺀다', () => {
+    const rows = impactRows([
+      it0({ key: 'w', kind: 'word', op: 'add', name: '고객' }),
+      it0({ key: 't1', kind: 'term', op: 'add', name: '고객등급' }),
+      it0({ key: 't2', kind: 'term', op: 'add', name: '우수회원', after: { parts: ['고객', '고객'] } }),
+      it0({ key: 't3', kind: 'entity-term', op: 'add', name: '고객기본' }),
+      it0({ key: 't4', kind: 'term', op: 'add', name: '고객무관', after: { parts: ['무관'] } }),
+      it0({ key: 'd', kind: 'domain', op: 'add', name: '번호V30', after: { dom: '번호V30' } }),
+    ], facts());
+    expect(rows[0]!.deps).toEqual(['고객등급 (이 신청)', '우수회원 (이 신청)', '고객기본 (이 신청)']);
+    expect(rows[5]!.deps).toEqual([]);
+  });
+
   it('[BH-approvals-087] 새 단어 + 그 단어로 된 새 용어 — 단어 행: 신규 · 사용 0곳 · ‘{용어} (이 신청)’ 1건, 용어 행: 신규 · 기대는 항목 없음', () => {
     const rows = impactRows([
       it0({ key: 'w', kind: 'word', op: 'add', name: '영향' }),

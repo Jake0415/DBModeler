@@ -6,6 +6,7 @@ import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js
 import { dispatchOutbox, PRODUCTION_OUTBOX_HANDLERS } from '../../../worker/src/jobs/outbox.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
+import { APPLY_LOCK_CLASS, LOCK_BUCKETS } from '../../src/approvals/lock-buckets.js';
 
 // T-P2-203 통합 — 최종 승인 트랜잭션(실제 반영 포트 apply.service)을 실제 DB(Testcontainers · 앱 계정 neodb_app)로.
 // 추적: ARCH-13.4(재검사 · 반영 · 변경 내역 · 예약 해제 · 문서 완료 한 트랜잭션) · ARCH-13.5(같은 트랜잭션 감사 · outbox · worker 전달 · 중복 억제) · MD-11(상위 변경 영향)
@@ -254,13 +255,16 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
     expect(await resOf(d.id)).toEqual(['w-권한단어']);
   });
 
-  /** 시험 연결이 권고 잠금 key를 쥔 동안 sends를 보내고, 그 요청 n개가 이 잠금을 기다리는 것을 pg_blocking_pids로 확인한 뒤 풀어 결과를 받는다 */
-  async function whileAdvisory(key: string, sends: Array<() => Promise<Reply>>): Promise<Reply[]> {
+  /** 시험 연결이 권고 잠금 key(채번 = 그 키, 최종 키 = 반영 버킷 — T-P3-112)를 쥔 동안 sends를 보내고, 그 요청 n개가 이 잠금을 기다리는 것을 pg_blocking_pids로 확인한 뒤 풀어 결과를 받는다 */
+  async function whileAdvisory(keys: string | string[], sends: Array<() => Promise<Reply>>): Promise<Reply[]> {
     const holder = await pg.pool.connect();
     try {
       await holder.query('begin');
       const pid = (await holder.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!.pid;
-      await holder.query('select pg_advisory_xact_lock(hashtext($1))', [key]);
+      const list = typeof keys === 'string' ? [keys] : keys;
+      const finals = list.filter((k) => k.startsWith('dict.final:'));
+      if (finals.length) await holder.query('select pg_advisory_xact_lock($1::int, b) from (select distinct hashtext(t) & $2::int as b from unnest($3::text[]) t order by b) s', [APPLY_LOCK_CLASS, LOCK_BUCKETS - 1, finals]);
+      for (const k of list.filter((x) => !x.startsWith('dict.final:'))) await holder.query('select pg_advisory_xact_lock(hashtext($1))', [k]);
       const ps = sends.map((s) => s());
       let n = 0;
       for (let i = 0; i < 200 && n < sends.length; i++) {
@@ -297,7 +301,7 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
     const a = await approved([word('동시이름', 'SAMEX')]);
     const b = await approved([{ key: 'c', kind: 'word', op: 'change', itemId: 'W-X0103', itemVer: 1, name: '바꿀이름', abbr: 'WX0103', after: { name: '임시이름', abbr: 'TMPX' } }]);
     await patchItem(b, 'c', `after = after || '{"name": "동시이름", "abbr": "SAMEX"}'::jsonb`);
-    const rs = await whileAdvisory('dict.final:word:abbr:SAMEX', // 두 승인이 함께 잡는 키 중 정렬상 첫 키(이름 · 약어 키 따로 — TP2203b-03)
+    const rs = await whileAdvisory(['dict.final:word:abbr:SAMEX', 'dict.final:word:name:동시이름'], // 두 승인이 함께 잡는 키 모두(이름 · 약어 키 따로 — TP2203b-03. 버킷 번호가 앞선 쪽에서 둘 다 기다린다)
        [() => act('town', a, 2), () => act('town', b, 2)]);
     expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
     expect((await owner(`select count(*)::int as n from dict.words where name = '동시이름' and abbr = 'SAMEX' and status = 'active'`)).rows[0]).toEqual({ n: 1 });
@@ -394,7 +398,7 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
     await patchItem(a, 'w-R1새이름', `abbr = 'R1SAME'`); // 신청 검사는 사전 단어와 약어 겹침을 막는다 — 반영 재검사를 보려고 저장 뒤 같은 약어로
     const b = await approved([{ key: 'c', kind: 'word', op: 'change', itemId: 'W-X0201', itemVer: 1, name: 'R1옛이름', abbr: 'R1BAD', after: { name: 'R1임시' } }]);
     await patchItem(b, 'c', `after = after || '{"name": "R1새이름"}'::jsonb`);
-    const rs = await whileAdvisory('dict.final:word:abbr:R1SAME', // 두 승인이 함께 잡는 키 중 정렬상 첫 키
+    const rs = await whileAdvisory(['dict.final:word:abbr:R1SAME', 'dict.final:word:name:R1새이름'], // 두 승인이 함께 잡는 키 모두
        [() => act('town', a, 2), () => act('town', b, 2)]);
     // F-378(T-P2-203b) 뒤: 반영 재검사도 신청 검사(rules checkItem)를 최종 값으로 돌리므로 이 상황(사전 단어와 약어 겹침 · 결재 중 같은 이름)은 둘 다 막힌다 —
     // ‘하나만 반영’보다 강한 결과(아무것도 반영 안 됨). 최종 키 직렬화 자체는 [TP2203-01] 동시 시험이 본다

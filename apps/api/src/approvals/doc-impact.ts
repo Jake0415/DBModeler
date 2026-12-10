@@ -55,17 +55,27 @@ const changed = (it: ImpactItem, k: string) => !!it.after && k in it.after && !(
 
 /** 순수 계산 — 문서 항목 + DB 사실 → 항목별 영향(목업 impactOf와 같은 규칙 · 같은 문구) */
 export function impactRows(items: readonly ImpactItem[], f: ImpactFacts): DocImpact[] {
-  const live = items.filter((x) => x.status !== 'rejected');
+  // 이 신청에서 새로 넣는 항목의 색인 — 항목마다 전부를 훑으면 10만 항목에서 제곱으로 돈다(F-1016). 고른 단어 · 고른 도메인은 맵으로, parts 없는 용어만 이름 비교
+  const adds = items.filter((x) => x.status !== 'rejected' && x.op === 'add');
+  const byWord = new Map<string, number[]>(), byDom = new Map<string, number[]>(), noParts: number[] = [];
+  const put = (m: Map<string, number[]>, k: string, i: number) => { const l = m.get(k); if (l) l.push(i); else m.set(k, [i]); };
+  adds.forEach((o, i) => {
+    if (typeof o.after?.dom === 'string') put(byDom, o.after.dom, i);
+    if (!TERM_KINDS.has(o.kind)) return;
+    const parts = strs(o.after?.parts);
+    if (!parts.length) noParts.push(i);
+    for (const w of new Set(parts)) put(byWord, w, i);
+  });
+  const names = (idx: readonly number[], self: string) => [...idx].sort((a, b) => a - b).map((i) => adds[i]!).filter((o) => o.key !== self).map((o) => `${o.name} (이 신청)`);
   return items.map((it): DocImpact => {
     const isNew = !it.itemId;
     const use = f.use.get(it.key) ?? { n: 0, work: 0, review: 0, conf: 0 };
-    const others = live.filter((o) => o.key !== it.key && o.op === 'add');
     let deps: string[] = [];
     if (it.kind === 'word') {
-      const mine = others.filter((o) => TERM_KINDS.has(o.kind) && (strs(o.after?.parts).length ? strs(o.after?.parts).includes(it.name) : o.name.includes(it.name)));
-      deps = [...(f.deps.get(it.key) ?? []).filter((n) => n !== it.name), ...mine.map((o) => `${o.name} (이 신청)`)];
+      const mine = names([...(byWord.get(it.name) ?? []), ...noParts.filter((k) => adds[k]!.name.includes(it.name))], it.key);
+      deps = [...(f.deps.get(it.key) ?? []).filter((n) => n !== it.name), ...mine];
     } else if (it.kind === 'domain') {
-      deps = [...(f.deps.get(it.key) ?? []), ...others.filter((o) => o.after?.dom === it.name).map((o) => `${o.name} (이 신청)`)];
+      deps = [...(f.deps.get(it.key) ?? []), ...names(byDom.get(it.name) ?? [], it.key)];
     }
     const warn: string[] = [];
     const used = use.n > 0 || (use.ent ?? 0) > 0 || deps.length > 0;
