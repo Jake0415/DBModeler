@@ -219,8 +219,17 @@ test.describe('DDL 출력', () => {
     await expect(sql).toBeVisible();
     await expect(sql).toContainText(/CREATE TABLE\s+\S*DO_PRNT\b/);
     await expect(sql).toContainText(/CREATE TABLE\s+\S*DO_CHLD\b/);
-    await expect(sql).toContainText('DO_PRNT_NO');
-    await expect(sql).toContainText('DO_CHLD_NO');
+    // 열 이름은 각 CREATE TABLE 본문 안에서 확인(F-922) — 부모 본문에 DO_PRNT_NO, 자식 본문에 DO_CHLD_NO · DO_PRNT_NO
+    const ddlText = await sql.locator('.ln').evaluateAll((ls) => ls.map((l) => { const c = l.cloneNode(true) as HTMLElement; c.querySelector('i')?.remove(); return c.textContent ?? ''; }).join('\n'));
+    const body = (tbl: string) => {
+      const m = new RegExp(`CREATE TABLE\\s+\\S*\\b${tbl}\\b[^;]*;`).exec(ddlText);
+      return m ? m[0] : '';
+    };
+    const prntBody = body('DO_PRNT'), chldBody = body('DO_CHLD');
+    expect(prntBody, '부모 CREATE TABLE 본문 있음').not.toBe('');
+    expect(chldBody, '자식 CREATE TABLE 본문 있음').not.toBe('');
+    expect(prntBody, '부모 본문에 DO_PRNT_NO').toMatch(/\bDO_PRNT_NO\b/);    expect(chldBody, '자식 본문에 DO_CHLD_NO').toMatch(/\bDO_CHLD_NO\b/);
+    expect(chldBody, '자식 본문에 DO_PRNT_NO(FK 열)').toMatch(/\bDO_PRNT_NO\b/);
     // 복사는 됨 — [복사]를 누르면 클립보드 = 미리보기 SQL(줄 번호 뺀 각 줄, 목업 sqlText 313) · 토스트 ‘SQL n줄을 클립보드에 복사했습니다’(목업 314)
     const copy = p.locator('#copy');
     await expect(copy).not.toHaveAttribute('aria-disabled', 'true');
@@ -308,6 +317,14 @@ test.describe('머리 — 확정 신청 · 저장 상태', () => {
     );
     await openModel(p, area);
     await expect(p.locator('#savest')).toContainText('저장됨(서버)', { timeout: 30_000 });
+    // 기준 = 창을 열기 전 서버본(관계 목록 전체 · 자식 엔터티 속성 전체를 순서 그대로)
+    const snap = (it: Awaited<ReturnType<typeof serverItems>>) => ({
+      relations: it.relations,
+      childAttrs: it.entities.find((e) => e.id === C)?.attrs ?? null,
+    });
+    const base = snap(await serverItems(p, area));
+    expect(base.relations, '기준 — 관계 없음').toEqual([]);
+    expect(base.childAttrs?.map((a) => [a.id, a.name, a.phys]), '기준 — 자식 속성(시드 그대로)').toEqual([['a-uc0', '재고번호', 'STCK_NO'], ['a-uc1', '상품번호', 'PRD_NO']]);
     await linkNonId(p, P, '재고');
     const dw = p.locator('#dw');
     await expect(dw).toBeVisible();
@@ -316,13 +333,17 @@ test.describe('머리 — 확정 신청 · 저장 상태', () => {
     const fkOf = (it: Awaited<ReturnType<typeof serverItems>>) => it.relations.filter((r) => r.from === P && r.to === C);
     await p.waitForTimeout(1_500); // 편집 저장 주기(디바운스)보다 길게 — 열린 동안 쓰기가 나가지 않았음을 본다
     const open1 = await serverItems(p, area);
+    // 창을 열기 전 기준과 완전히 같아야 한다 — 관계 목록 전체 · 자식 속성 전체(id · 이름 · phys · 순서 · 나머지 값)
     expect(fkOf(open1), '창이 열린 동안 — 서버본에 관계 없음').toEqual([]);
-    expect(open1.entities.find((e) => e.id === C)?.attrs.map((a) => a.id).sort(), '창이 열린 동안 — 자식 속성 그대로').toEqual(['a-uc0', 'a-uc1']);
+    expect(snap(open1), '창이 열린 동안 — 서버본 = 열기 전 기준(관계 · 자식 속성 전체)').toEqual(base);
     // 취소(Esc) → 아무것도 저장하지 않고 저장 상태로 돌아감(목업 970 close · cancel)
     await p.keyboard.press('Escape');
     await expect(dw).toHaveCount(0);
     await expect(p.locator('#savest')).not.toContainText('중복 속성 확인 중');
-    expect(fkOf(await serverItems(p, area)), '취소 뒤 — 서버본에 관계 없음').toEqual([]);
+    await p.waitForTimeout(1_500); // 취소 뒤 늦게 나가는 쓰기(자식 속성만 저장 등)가 있으면 잡히도록 저장 주기보다 길게
+    const cancel1 = await serverItems(p, area);
+    expect(fkOf(cancel1), '취소 뒤 — 서버본에 관계 없음').toEqual([]);
+    expect(snap(cancel1), '취소 뒤 — 서버본 = 열기 전 기준(관계 · 자식 속성 전체)').toEqual(base);
     // 다시 만들고 [확정 (Enter)] → 관계와 FK가 한 번에 저장(서버본에 둘 다 — 관계의 fk 짝이 부모 키 a-up1을 가리키고 그 자식 속성이 자식 엔터티에 있음)
     await linkNonId(p, P, '재고');
     await expect(dw).toBeVisible();
