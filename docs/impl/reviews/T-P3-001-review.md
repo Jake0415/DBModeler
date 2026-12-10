@@ -25,3 +25,12 @@
   9개 조각의 쓰기 29개에 필수 헤더·오류 코드·409 응답 칸이 있습니다. 서버 문서에만 있는 비밀번호 변경과 IAM 쓰기 6개도 대
   상이며, 로그인·로그아웃은 제외됩니다. 409 문구와 detail.reason, FormData 도우미, F-723 단언을 확인했습니다. 커밋에
   RED→GREEN 집계가 있으며 원출력 확인과 시험 실행은 하지 않았습니다. outcome failed
+
+## 재리뷰 1 (0974f4d5)
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+
+- **TP3001-01 고쳐짐.** 지정된 5개 operation의 409 스키마가 `SESSION_ACTOR_MISMATCH`의 `missing`과 `mismatch`를 모두 받습니다. 기존 409 분기는 그대로 유지되며 오류 코드가 새 `oneOf` 분기와 겹치지 않습니다. 나머지 24개 대상 operation도 공통 `ApiError`로 두 본문을 받습니다.
+- **TP3001-02 고쳐짐.** `checkContract`는 문맥 값과 관계없이 C14를 적용합니다. 실제 CLI 호출은 읽은 파일의 경로가 `DEFAULT_INPUT`일 때만 C14 위반을 걸러냅니다.
+- **TP3001-R1-01 · followup 후보** · [shared.ts](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-001/packages/api-client/src/cli/shared.ts:53) · `runCheck`를 직접 호출하면 문서 객체와 경로를 따로 넘길 수 있습니다. [기존 시험](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-001/packages/api-client/test/cli.test.ts:215)도 시험 객체에 `DEFAULT_INPUT`을 넘겨 예외를 확인합니다. 예외를 유지하는 동안에는 파일을 읽은 경로와 검사 문서를 같은 호출에서 결정하면 이 여지를 없앨 수 있습니다.
+
+`c8aee24b..0974f4d5`를 정적으로 검토했습니다. 테스트 실행은 생략했습니다. D-092 덧붙임 4에 따라 앱 계약 대조 시험 4개는 T-P3-002 병합 시 맞추는 항목입니다. **outcome `succeeded`**

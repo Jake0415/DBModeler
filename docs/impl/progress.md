@@ -355,7 +355,7 @@
 | T-P2-G6F39 | P2 G6 1회차 뒤 — 첫 저장 = 작업 중 기록(서버, D-091 덧붙임 5) | P2 | BE | L2 | 병합됨 | D-091 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F39.md) |
 | T-P2-G6F40 | P2 G6 1회차 뒤 — E2E 파일 초기화(scenario-db) 연쇄 실패 막기(F-803, D-091 덧붙임 13) | P2 | QA | L2 | 병합됨 | D-091 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F40.md) |
 | T-P2-G6F41 | P2 G6 1회차 뒤 — G6F34 병합 G4 실패: states-gen 단위 시험 fixme 기대 수(48 → 52, D-091 덧붙임 13) | P2 | QA | L1 | 병합됨 | D-091 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F41.md) |
-| T-P3-001 | P3 ⓪ 행위자 확인 계약(F-721 치명 · F-723) | P3 | 계약 | L3 | 재리뷰 대기 0974f4d5 — 002와 함께 병합(D-092 덧붙임 4) | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-001.md) |
+| T-P3-001 | P3 ⓪ 행위자 확인 계약(F-721 치명 · F-723) | P3 | 계약 | L3 | 재리뷰 1 통과 0974f4d5 — 002와 함께 병합 대기(D-092 덧붙임 4) | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-001.md) |
 | T-P3-002 | P3 ⓪ 전역 행위자 가드(F-721, 001과 함께 병합 — D-092 덧붙임 4) | P3 | BE | L4 | 진행 중 task_5a3ca1a8f215 · ctx_f5c9374fbf4b | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-002.md) |
 | T-P3-012 | P3 ⓪ 모델 문서 구조 보강(model-doc, 잠금 파일 안 바꿈 — D-092 2) | P3 | 공동 편집 | L4 | 재리뷰 1 중 29fcac19 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-012.md) |
 | T-P3-019 | P3 ⓪ 목업 정정 · 동작 목록(D-092 6 · 10) | P3 | UX | L2 | 수정 1 진행 중 task_fc2a0b142bab · ctx_d6ed319826f3(리뷰 높음 5) | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-019.md) |
