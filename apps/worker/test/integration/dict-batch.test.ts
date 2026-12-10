@@ -1,0 +1,271 @@
+// 통합(T4) — T-P3-102 사전 엑셀 일괄 검증 작업: 업로드 파일 → 스트리밍 읽기 → 행별 판정 → dict_batch_rows 묶음 INSERT → 진행률 · 마감 · 다시 검증 · 보류 해제.
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { createDb, type Db } from '@neodb/db';
+import { DICT_BATCH_LIMITS, defaultCheckPolicy, dictBatchTokenBody } from '@neodb/domain';
+import type { Pool } from 'pg';
+import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
+import { runDictBatch, type DictBatchDeps } from '../../src/jobs/dict-batch.js';
+import { releaseHoldsForDoc } from '../../src/jobs/dict-batch-holds.js';
+import { dictRowSig } from '../../src/jobs/dict-batch-judge.js';
+import { tmpDir, writeBigBook, writeBook } from '../xlsx-helpers.js';
+
+const root = fileURLToPath(new URL('../../../../', import.meta.url));
+type Conn = { db: Db; pool: Pool };
+let pg: RolePg;
+let owner: Conn;
+let app: Conn;
+const t = tmpDir('neodb-dictbatch-');
+const KEY = 'it-row-sig-key';
+const BL = 'BL-20261201-0900';
+const quiet = { info: () => {}, warn: () => {} };
+let no = 0;
+
+const deps = (o: Partial<DictBatchDeps> = {}): DictBatchDeps => ({ db: app.db, filesDir: t.dir, sigKey: KEY, log: quiet, ...o });
+const sig = (id: string, ver: number) => dictRowSig(KEY, { baselineId: BL, itemId: id, ver });
+const q = async <T = Record<string, unknown>>(s: string, p: unknown[] = []) => (await owner.pool.query(s, p)).rows as T[];
+
+/** 파일을 저장 뿌리에 두고 reading 묶음을 만든다 */
+async function newBatch(file: string, o: { kind?: string; fileType?: string; encoding?: string | null; baselineId?: string | null; mode?: string } = {}): Promise<string> {
+  const id = randomUUID();
+  const key = `uploads/${path.basename(file)}`;
+  fs.mkdirSync(path.join(t.dir, 'uploads'), { recursive: true });
+  if (fs.existsSync(file)) fs.copyFileSync(file, path.join(t.dir, key));
+  const bytes = fs.existsSync(file) ? fs.statSync(file).size : 0;
+  const sha = createHash('sha256').update(fs.existsSync(file) ? fs.readFileSync(file) : Buffer.alloc(0)).digest('hex');
+  const ft = o.fileType ?? 'xlsx';
+  await app.pool.query(`insert into intake.dict_batches (id, no, kind, mode, status, by, file_name, file_key, file_sha256, file_bytes, file_type, encoding, baseline_id)
+    values ($1, $2, $3, $4, 'reading', 'tmod', $5, $6, $7, $8, $9, $10, $11)`,
+  [id, `UP-2026-${String(++no).padStart(4, '0')}`, o.kind ?? 'term', o.mode ?? 'roundtrip', path.basename(file), key, sha, bytes, ft, ft === 'csv' ? (o.encoding ?? 'utf8') : null, o.baselineId ?? null]);
+  return id;
+}
+const batch = async (id: string) => (await q('select * from intake.dict_batches where id = $1', [id]))[0]!;
+const rows = async (id: string) => q<Record<string, unknown>>('select * from intake.dict_batch_rows where batch_id = $1 order by n', [id]);
+const holds = async (id: string) => q<Record<string, unknown>>('select n, reason, wait_doc, wait_word, released_at from intake.dict_batch_holds where batch_id = $1 order by n', [id]);
+
+beforeAll(async () => {
+  pg = await startRolePg();
+  owner = createDb(pg.uri('neodb_owner'), 2);
+  await migrate(owner.db, { migrationsFolder: `${root}packages/db/migrations` });
+  app = createDb(pg.uri('neodb_app'), 4);
+  await q("insert into iam.users (id, name, mail) values ('tmod', '모델러', 'tmod@example.test'), ('treq', '신청자', 'treq@example.test')");
+  await q("insert into types.logical_types (ab, name, arg, kind) values ('V', '문자(가변)', 'n', 'add'), ('C', '문자(고정)', 'n', 'add') on conflict do nothing");
+  await q("insert into dict.domain_groups (id, src, name) values ('G-1', 'org', '문자')");
+  await q(`insert into dict.domain_classes (id, src, group_id, name) values ('DC-1', 'org', 'G-1', '명'), ('DC-2', 'org', 'G-1', '일자'), ('DC-3', 'org', 'G-1', '번호'), ('DC-4', 'org', 'G-1', '코드')`);
+  await q(`insert into dict.words (id, src, name, abbr, chosung, is_format, domain_class_id) values
+    ('W-1', 'org', '고객', 'CUST', 'ㄱ', false, null), ('W-2', 'org', '번호', 'NO', 'ㅂ', true, 'DC-3'), ('W-3', 'org', '일자', 'YMD', 'ㅇ', true, 'DC-2'),
+    ('W-4', 'org', '주문', 'ORDR', 'ㅈ', false, null), ('W-5', 'org', '명', 'NM', 'ㅁ', true, 'DC-1'), ('W-6', 'org', '코드', 'CD', 'ㅋ', true, 'DC-4')`);
+  await q(`insert into dict.domains (id, src, name, chosung, data_type, length) values ('D-1', 'org', '번호V20', 'ㅂ', 'VARCHAR', 20), ('D-2', 'org', '일자C8', 'ㅇ', 'CHAR', 8), ('D-3', 'org', '코드C2', 'ㅋ', 'CHAR', 2)`);
+  await q(`insert into dict.terms (id, src, name, abbr, chosung, domain_id, description, ver) values
+    ('T-1', 'org', '고객번호', 'CUST_NO', 'ㄱ', 'D-1', '고객 0012 번호', 1), ('T-2', 'org', '주문일자', 'ORDR_YMD', 'ㅈ', 'D-2', '주문한 날', 2), ('T-3', 'org', '주문번호', 'ORDR_NO', 'ㅈ', 'D-1', '', 1)`);
+  await q("insert into dict.codes (id, src, name, abbr, chosung, domain_id) values ('C-1', 'org', '성별코드', 'SEX_CD', 'ㅅ', 'D-3')");
+  await q("insert into dict.code_values (code_id, value, meaning, sort) values ('C-1', '01', '남', 1), ('C-1', '02', '여', 2)");
+  // 기준본 — T-1(V1) · T-3(V1, 파일에서 빠짐)
+  await q(`insert into intake.dict_baselines (id, kind, by, file_name, items_n) values ($1, 'term', 'tmod', '용어.xlsx', 2)`, [BL]);
+  await q(`insert into intake.dict_baseline_items (baseline_id, item_id, ver) values ($1, 'T-1', 1), ($1, 'T-3', 1)`, [BL]);
+  // T-2 수정 예약 — 결재 중 문서 DR-1(올린 사람 tmod는 볼 수 없다)
+  await q(`insert into appr.documents (id, type, line, req, key, why) values ('DR-1', 'dict', '{da}', 'treq', 'dict:dr1', '시험')`);
+  await q(`insert into appr.doc_items (doc_id, key, seq, kind, op, item_id, item_ver, name, abbr, after) values ('DR-1', 'k1', 1, 'term', 'change', 'T-2', 2, '주문일자', 'ORDR_YMD', '{"description":"딴 설명"}')`);
+  await q(`insert into dict.item_reservations (doc_id, item_key, res, kind, item_id, expected_ver) values ('DR-1', 'k1', 'edit', 'term', 'T-2', 2)`);
+});
+afterAll(async () => {
+  for (const c of [app, owner]) await c?.pool.end();
+  await pg?.container.stop();
+  t.clean();
+});
+
+const TERM_HEAD = ['용어명', '도메인명', '설명', '용어 영문약어명', '항목 ID', '버전', '기준본', '행 서명'];
+
+describe('사전 일괄 검증 — 용어 파일(왕복)', () => {
+  let id = '';
+  it('[T-P3-102] 판정 → 행 · 보류 · 집계 · 토큰 · ready · 30일 보관 — 신규 · 앞자리 0 · 같은 항목 변경 예약 보류 · 미등록 단어 · 빠진 항목 · 서명 틀린 숨김 ID', async () => {
+    const f = await writeBook(t.file(), {
+      '작성 안내': [['이 시트는 읽지 않습니다']],
+      용어: [
+        TERM_HEAD,
+        ['주문고객번호', '번호V20', '', '', '', '', '', ''],
+        ['고객번호', '번호V20', '고객 12 번호', 'CUST_NO', 'T-1', 1, BL, sig('T-1', 1)],
+        ['주문일자', '일자C8', '바꾼 설명', 'ORDR_YMD', 'T-2', 2, BL, sig('T-2', 2)],
+        ['미지일자', '일자C8', '', '', '', '', '', ''],
+        ['주문명', '번호V20', '', '', 'T-3', 1, BL, 'f'.repeat(64)],
+      ],
+    });
+    id = await newBatch(f, { baselineId: BL });
+    const writes: Array<[number, number]> = [];
+    expect(await runDictBatch(deps({ onProgressWrite: (d, n) => writes.push([d, n]) }), id)).toBe('ready');
+    const b = await batch(id);
+    expect([b.status, b.rows_total, b.rows_done, b.error_code]).toEqual(['ready', 6, 6, null]);
+    expect(b.counts).toEqual({ new: 2, chg: 0, same: 0, waitSame: 0, waitDiff: 1, conflict: 0, pick: 0, pre: 0, err: 2, missing: 1 });
+    const gen = Number((await q<{ gen: string }>("select gen from model.judge_gens where kind = 'dict'"))[0]!.gen);
+    expect([Number(b.dict_rev), b.check_ver]).toEqual([gen, defaultCheckPolicy().ver]);
+    const tok = createHash('sha256').update(dictBatchTokenBody({ fileSha256: String(b.file_sha256), kind: 'term', mode: 'roundtrip', baselineId: BL, checkVer: defaultCheckPolicy().ver, dictRev: gen, fixRev: 0 })).digest('hex');
+    expect(b.token).toBe(tok);
+    const days = (new Date(String(b.expires_at)).getTime() - Date.now()) / 86_400_000;
+    expect(days).toBeGreaterThan(29.9);
+    expect(days).toBeLessThan(30.1);
+    expect((b.header_map as { columns: Array<{ key: string | null }> }).columns.map((c) => c.key)).toEqual(['name', 'dom', 'desc', 'abbr', '_id', '_ver', '_bl', '_sig']);
+    expect(writes.at(-1)).toEqual([5, 5]);
+
+    const r = await rows(id);
+    expect(r.map((x) => [x.n, x.r, x.st, x.rule, x.bad])).toEqual([
+      [1, 2, 'new', null, null],
+      [2, 3, 'err', 'X-ZERO', 'desc'],
+      [3, 4, 'waitDiff', null, null],
+      [4, 5, 'err', 'T-UNKWORD', 'name'],
+      [5, 6, 'new', null, null],
+      [6, null, 'missing', null, null],
+    ]);
+    expect(r[0]!.abbr).toBe('ORDR_CUST_NO');
+    expect(r[1]!.why).toBe("엑셀이 '고객 0012 번호'를 '고객 12 번호'로 바꾼 흔적");
+    expect([r[1]!.item_id, r[1]!.item_ver]).toEqual(['T-1', 1]);
+    // 서명이 틀린 숨김 ID는 믿지 않는다 — 짝 없이 신규
+    expect([r[4]!.item_id, r[4]!.item_ver]).toEqual([null, null]);
+    // 같은 항목 변경 예약 — 화면 번호는 볼 수 없어 null, 보류 해제용 문서 ID는 보류 행에
+    expect([r[2]!.doc, r[2]!.descr]).toEqual([null, '바꾼 설명']);
+    expect([r[5]!.item_id, r[5]!.name]).toEqual(['T-3', '주문번호']);
+    expect(await holds(id)).toEqual([{ n: 3, reason: 'waitDiff', wait_doc: 'DR-1', wait_word: null, released_at: null }]);
+  });
+
+  it('[T-P3-102] 다시 검증 — 보정한 칸(fixed · 보정 값)과 선택(빠짐 미사용 · 사유)을 순번으로 이어 받고 판정을 새로 한다', async () => {
+    await q("update intake.dict_batch_rows set descr = '고객 0012 번호', fixed = '{\"desc\":\"고객 12 번호\"}' where batch_id = $1 and n = 2", [id]);
+    await q("update intake.dict_batch_rows set choice = 'unuse', unuse_why = '안 씀' where batch_id = $1 and n = 6", [id]);
+    await q("update intake.dict_batches set status = 'reading', fix_rev = fix_rev + 1 where id = $1", [id]);
+    expect(await runDictBatch(deps(), id)).toBe('ready');
+    const r = await rows(id);
+    expect([r[1]!.st, r[1]!.descr, r[1]!.fixed]).toEqual(['same', '고객 0012 번호', { desc: '고객 12 번호' }]);
+    expect([r[5]!.st, r[5]!.choice, r[5]!.unuse_why]).toEqual(['missing', 'unuse', '안 씀']);
+    const b = await batch(id);
+    expect((b.counts as Record<string, number>).same).toBe(1);
+    expect(await holds(id)).toHaveLength(1);
+    // reading이 아니면 아무것도 하지 않는다(멱등)
+    expect(await runDictBatch(deps(), id)).toBe('skipped');
+  });
+
+  it('[T-P3-102] 보류 해제 — 기다리던 문서가 결재 중이면 그대로, 회수되면 보류 행을 다시 판정해 변경으로 · released_at · 집계 갱신', async () => {
+    expect(await releaseHoldsForDoc(app.db, 'DR-1')).toEqual({ batches: 0, rejudged: 0, released: 0 });
+    await q("update appr.documents set step = 'withdrawn', done_at = now() where id = 'DR-1'");
+    await q("delete from dict.item_reservations where doc_id = 'DR-1'");
+    expect(await releaseHoldsForDoc(app.db, 'DR-1')).toEqual({ batches: 1, rejudged: 1, released: 1 });
+    const r = await rows(id);
+    expect([r[2]!.st, r[2]!.why]).toEqual(['chg', '변경']);
+    expect((await holds(id))[0]!.released_at).not.toBeNull();
+    expect((await batch(id)).counts).toMatchObject({ waitDiff: 0, chg: 1 });
+    // 다시 와도 풀린 보류는 다시 보지 않는다
+    expect(await releaseHoldsForDoc(app.db, 'DR-1')).toEqual({ batches: 0, rejudged: 0, released: 0 });
+  });
+});
+
+describe('사전 일괄 검증 — 다른 종류 · 파일 오류', () => {
+  it('[T-P3-102] 코드값 — 숫자 셀 앞자리 0(X-ZERO) · 한 코드 안 같은 값(CV-DUP) · 값 이름 변경 · 동일', async () => {
+    const f = await writeBook(t.file(), { 코드값: [['코드', '코드값', '코드값명', '순서'], ['성별코드', '01', '남', 1], ['성별코드', '02', '여자', 2], ['성별코드', 3, '기타', 3], ['성별코드', '04', '넷', 4], ['성별코드', '04', '넷2', 5]] });
+    const id = await newBatch(f, { kind: 'code' });
+    expect(await runDictBatch(deps(), id)).toBe('ready');
+    expect((await rows(id)).map((x) => [x.st, x.rule, x.v])).toEqual([['same', null, '01'], ['chg', null, '02'], ['err', 'X-ZERO', '3'], ['new', null, '04'], ['err', 'CV-DUP', '04']]);
+  });
+
+  it('[T-P3-102] CSV(CP949) 단어 파일 — 인코딩대로 읽고 판정', async () => {
+    const f = t.file('.csv');
+    // CP949 바이트 — 시험 안에서 euc-kr 디코더를 뒤집어 만든다(한글 2바이트)
+    const table = new Map<string, number[]>();
+    const dec = new TextDecoder('euc-kr');
+    for (let hi = 0xb0; hi <= 0xc8; hi++) for (let lo = 0xa1; lo <= 0xfe; lo++) table.set(dec.decode(Uint8Array.from([hi, lo])), [hi, lo]);
+    const enc = (x: string) => Buffer.from([...x].flatMap((ch) => table.get(ch) ?? [...Buffer.from(ch)]));
+    fs.writeFileSync(f, Buffer.concat([enc('단어명,영문약어명,영문명\n'), enc('배송,DLVR,Delivery\n')]));
+    const id = await newBatch(f, { kind: 'word', fileType: 'csv', encoding: 'cp949' });
+    expect(await runDictBatch(deps(), id)).toBe('ready');
+    expect((await rows(id)).map((x) => [x.st, x.name, x.abbr])).toEqual([['new', '배송', 'DLVR']]);
+  });
+
+  it('[T-P3-102] 파일 오류 = failed · error_code · error_msg — 필수 열 없음 · 상한 초과(데이터 행) · 깨진 CSV · xls · 파일 없음', async () => {
+    const cases: Array<[string, Promise<string>, string, Partial<DictBatchDeps>]> = [];
+    const noName = await writeBook(t.file(), { 단어: [['영문약어명', '영문명'], ['X', 'x']] });
+    cases.push(['HEADER_MISSING', newBatch(noName, { kind: 'word' }), '필수 열 ‘단어명’이 없습니다 — 1행 머리글을 양식대로 두세요', {}]);
+    const many = await writeBook(t.file(), { 용어: [TERM_HEAD, ...Array.from({ length: 4 }, (_, i) => [`고객번호${i}`, '번호V20'])] });
+    cases.push(['FILE_TOO_MANY_ROWS', newBatch(many), '올릴 수 없습니다 — 4행', { limits: { ...DICT_BATCH_LIMITS, rows: 3 } }]);
+    const broken = t.file('.csv');
+    fs.writeFileSync(broken, Buffer.from([0xb4, 0xdc, 0x2c, 0x0a]));
+    cases.push(['CSV_ENCODING_BROKEN', newBatch(broken, { kind: 'word', fileType: 'csv', encoding: 'utf8' }), '글자가 깨졌습니다', {}]);
+    const xls = t.file('.xls');
+    fs.writeFileSync(xls, 'old');
+    cases.push(['FILE_UNREADABLE', newBatch(xls, { fileType: 'xls' }), '파일을 읽을 수 없습니다', {}]);
+    cases.push(['FILE_UNREADABLE', newBatch(`${t.dir}/none.xlsx`), '파일을 읽을 수 없습니다', {}]);
+    for (const [code, idP, msg, o] of cases) {
+      const id = await idP;
+      expect(await runDictBatch(deps(o), id)).toBe('failed');
+      const b = await batch(id);
+      expect([b.status, b.error_code]).toEqual(['failed', code]);
+      expect(String(b.error_msg)).toContain(msg);
+    }
+    // 머리글 1 + 데이터 = 상한은 통과(F-418 — 데이터 행 기준)
+    const edge = await writeBook(t.file(), { 용어: [TERM_HEAD, ...Array.from({ length: 3 }, (_, i) => [`고객번호${i}`, '번호V20'])] });
+    expect(await runDictBatch(deps({ limits: { ...DICT_BATCH_LIMITS, rows: 3 } }), await newBatch(edge))).toBe('ready');
+  });
+
+  it('[T-P3-102] 서명 키가 없으면 숨김 항목 ID를 믿지 않고 이름+약어로 짝짓는다', async () => {
+    const f = await writeBook(t.file(), { 용어: [TERM_HEAD, ['고객번호', '번호V20', '고객 0012 번호', 'CUST_NO', 'T-1', 1, BL, sig('T-1', 1)], ['주문번호', '번호V20', '', 'ZZ', 'T-3', 1, BL, sig('T-3', 1)]] });
+    const id = await newBatch(f);
+    expect(await runDictBatch(deps({ sigKey: null }), id)).toBe('ready');
+    const r = await rows(id);
+    // 이름+약어가 맞는 행은 같은 항목(동일), 약어가 다른 행은 짝이 없어 신규 → 사전에 같은 이름(X-NAMEDUP)
+    expect(r.map((x) => [x.st, x.item_id, x.item_ver])).toEqual([['same', 'T-1', null], ['err', null, null]]);
+  });
+});
+
+describe('사전 일괄 검증 — 10만 행 · 20MB', () => {
+  it('[T-P3-102] 데이터 10만 행 — 스트리밍(메모리 상한) · 시간 기록 · 진행률 갱신 간격', async () => {
+    // 단어 50개(2음절) — 용어 = 단어 셋 + 번호(형식단어) → 서로 다른 이름 125,000개 중 10만
+    const syl = '가나다라마바사아자차카타파하거너더러머버서어저처커터퍼허고노도로모보소오조초코토포호구누두루무부수우주추'.split('');
+    const words = Array.from({ length: 50 }, (_, i) => `${syl[i]}${syl[(i * 7 + 3) % syl.length]}`);
+    const uniq = [...new Set(words)];
+    await q(`insert into dict.words (id, src, name, abbr, chosung) select 'WB-' || g, 'org', w, 'B' || g, 'ㄱ' from unnest($1::text[]) with ordinality as x(w, g)`, [uniq]);
+    const N = DICT_BATCH_LIMITS.rows;
+    const name = (i: number) => `${uniq[i % uniq.length]}${uniq[Math.floor(i / uniq.length) % uniq.length]}${uniq[Math.floor(i / uniq.length ** 2) % uniq.length]}번호`;
+    // 설명 = 무작위 한글 84자(압축이 잘 안 되게 — 파일을 상한 20MB 가까이로). 같은 씨앗이면 같은 파일
+    let seed = 7;
+    const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+    const desc = () => Array.from({ length: 84 }, () => String.fromCharCode(0xac00 + Math.floor(rnd() * 11172))).join('');
+    const f = await writeBigBook(t.file(), '용어', ['용어명', '도메인명', '설명'], N, (i) => [name(i), '번호V20', desc()]);
+    const bytes = fs.statSync(f).size;
+    expect(bytes).toBeLessThan(DICT_BATCH_LIMITS.fileBytes);
+    expect(bytes).toBeGreaterThan(DICT_BATCH_LIMITS.fileBytes * 0.6);
+    const id = await newBatch(f);
+    global.gc?.();
+    const base = process.memoryUsage();
+    let peak = base.heapUsed, peakRss = base.rss;
+    const timer = setInterval(() => { const m = process.memoryUsage(); peak = Math.max(peak, m.heapUsed); peakRss = Math.max(peakRss, m.rss); }, 50);
+    const writes: number[] = [];
+    const t0 = Date.now();
+    let out: string;
+    try { out = await runDictBatch(deps({ onProgressWrite: () => writes.push(Date.now()) }), id); } finally { clearInterval(timer); }
+    const ms = Date.now() - t0;
+    expect(out).toBe('ready');
+    const b = await batch(id);
+    expect([b.rows_total, b.rows_done]).toEqual([N, N]);
+    const c = b.counts as Record<string, number>;
+    expect(Object.values(c).reduce((a, x) => a + x, 0)).toBe(N);
+    expect((await q<{ n: string }>('select count(*) as n from intake.dict_batch_rows where batch_id = $1', [id]))[0]!.n).toBe(String(N));
+    const heapMB = (peak - base.heapUsed) / 1024 / 1024;
+    const gaps = writes.slice(1).map((x, i) => x - writes[i]!);
+    console.log(`[10만 행] 파일 ${(bytes / 1024 / 1024).toFixed(1)}MB · 시간 ${ms}ms · 힙 증가 최대 ${heapMB.toFixed(0)}MB · RSS 최대 ${(peakRss / 1024 / 1024).toFixed(0)}MB · 진행률 쓰기 ${writes.length}회 · 최소 간격 ${Math.min(...gaps)}ms · 집계 ${JSON.stringify(c)}`);
+    // 진행률: 시작 · 끝 포함, 1초 · 5% 간격으로 줄인다(행마다 쓰지 않음)
+    expect(writes.length).toBeGreaterThanOrEqual(2);
+    expect(writes.length).toBeLessThanOrEqual(22);
+    // 메모리: 행 배열을 들고 있지 않다 — 10만 행 판정 결과(행당 수 KB)를 모두 들면 수백 MB
+    expect(heapMB).toBeLessThan(250);
+    expect(ms).toBeLessThan(DICT_BATCH_LIMITS.readMs);
+  }, 600_000);
+
+  it('[F-977] 머리글 1 + 데이터 100,001행 = FILE_TOO_MANY_ROWS(데이터 행 기준 — 100,000행은 위 시험이 통과)', async () => {
+    const f = await writeBigBook(t.file(), '용어', ['용어명', '도메인명'], DICT_BATCH_LIMITS.rows + 1, (i) => [`용어${i}`, '번호V20']);
+    const id = await newBatch(f);
+    expect(await runDictBatch(deps(), id)).toBe('failed');
+    const b = await batch(id);
+    expect(b.error_code).toBe('FILE_TOO_MANY_ROWS');
+    expect(String(b.error_msg)).toContain('올릴 수 없습니다 — 100,001행 · 상한 10만 행을 넘었습니다');
+    expect(await rows(id)).toEqual([]);
+  }, 300_000);
+});
