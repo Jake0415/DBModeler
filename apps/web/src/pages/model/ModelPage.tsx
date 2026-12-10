@@ -54,6 +54,7 @@ import {
   isServerPending,
   isWorkDone,
   needsWorkSync,
+  syncAfterAck,
   workAskBody,
   workBadge,
   workButton,
@@ -482,8 +483,10 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const workSyncedVer = useRef<number | null>(null);
   useEffect(() => {
     if (perf || snapRO !== null || !needsWorkSync({ ackSeq: state.ackSeq, work: work$.current, ver: area.version.ver, syncedVer: workSyncedVer.current })) return;
-    workSyncedVer.current = area.version.ver;
-    void workSync$.current();
+    const ver = area.version.ver;
+    workSyncedVer.current = ver;
+    // ACK 전에 시작한 조회가 진행 중이면 그 응답은 저장 전 값일 수 있다 — 끝난 뒤 이 버전 기록이 없으면 새 조회 한 번(TPG6F39-01)
+    void syncAfterAck({ inflight: workCheck.current, start: () => workSync$.current(), hasRec: () => work$.current?.ver === ver });
   }, [state.ackSeq, area.version.ver, perf, snapRO]);
   const workBusy = useRef(false);
   /** PUT …/work — 성공이면 true. 실패 갈래는 workFailure: 다른 곳에서 바뀜 = 서버 값으로 맞춤 · 잠김 = 영역(버전 상태)을 다시 읽음 · 그 밖 = 실패 알림 */

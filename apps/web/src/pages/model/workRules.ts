@@ -114,6 +114,19 @@ export const isServerPending = (s: { unsaved: number; save: { kind: string } }):
 export const needsWorkSync = (i: { ackSeq: number | null | undefined; work: WorkState | null; ver: number; syncedVer: number | null }): boolean =>
   (i.ackSeq ?? 0) > 0 && i.syncedVer !== i.ver && !(i.work && i.work.ver === i.ver);
 
+/**
+ * 저장 ACK 뒤 기록 조회(TPG6F39-01) — ACK 전에 시작한 조회(포커스 등)가 진행 중이면 그 응답은 저장 전 값일 수 있다.
+ * 그 조회를 기다린 뒤 이 버전 기록이 아직 없으면 ACK 이후 새 조회를 한 번 더 한다(그 뒤로는 더 부르지 않음 — 무한 다시 읽기 없음).
+ * 진행 중 조회가 없으면 바로 새 조회 한 번.
+ */
+export async function syncAfterAck(o: { inflight: Promise<void> | null; start: () => Promise<void>; hasRec: () => boolean }): Promise<void> {
+  if (o.inflight) {
+    await o.inflight.catch(() => undefined);
+    if (o.hasRec()) return;
+  }
+  await o.start();
+}
+
 export type WorkFailure = { kind: 'stale'; work: WorkState | null; text: string } | { kind: 'locked'; text: string } | { kind: 'toast'; text: string };
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);

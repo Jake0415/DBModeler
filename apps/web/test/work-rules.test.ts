@@ -11,6 +11,7 @@ import {
   WORK_STALE,
   isServerPending,
   needsWorkSync,
+  syncAfterAck,
   workAskBody,
   workBadge,
   workButton,
@@ -121,5 +122,54 @@ describe('첫 저장 = 작업 중(T-P2-G6F39 · 목업 app.js 719 workTouch)', (
     expect(needsWorkSync({ ackSeq: 3, work: doing, ver: 1, syncedVer: null })).toBe(false);
     // 다른 버전 기록만 있음(v2 작업 버전) — 그 버전에서 한 번
     expect(needsWorkSync({ ackSeq: 1, work: doing, ver: 2, syncedVer: 1 })).toBe(true);
+  });
+
+  /** 요청 겹침 재현 — 조회 요청마다 그 시점 서버 값을 돌려주는 가짜 서버. inflight는 ACK 전에 시작한 요청 */
+  const world = () => {
+    let server: WorkState | null = null;
+    let screen: WorkState | null = null;
+    const calls: string[] = [];
+    const fetchNow = (tag: string): { p: Promise<void>; resolve: () => void } => {
+      calls.push(tag);
+      const seen = server; // 요청이 서버에 닿은 시점 값
+      let resolve!: () => void;
+      const p = new Promise<void>((r) => { resolve = () => { screen = seen; r(); }; });
+      return { p, resolve };
+    };
+    return {
+      calls, fetchNow,
+      commit: (w: WorkState) => { server = w; },
+      screen: () => screen,
+    };
+  };
+  const doing: WorkState = { ver: 1, st: 'doing', rev: 1, startAt: '2026-12-10T00:00:00.000Z' };
+
+  it('[BH-model-534] TPG6F39-01 ACK 전에 시작한 조회(저장 전 값)가 진행 중이면 — 그 응답 뒤 ACK 이후 새 조회 한 번으로 기록을 읽는다', async () => {
+    const s = world();
+    const before = s.fetchNow('focus'); // 포커스 조회 — 서버엔 아직 기록 없음
+    s.commit(doing); // 첫 저장 커밋(서버가 doing 기록) → ACK
+    const after = syncAfterAck({
+      inflight: before.p,
+      start: () => { const f = s.fetchNow('after-ack'); f.resolve(); return f.p; },
+      hasRec: () => s.screen()?.ver === 1,
+    });
+    before.resolve(); // 저장 전 값(null) 도착
+    await after;
+    expect(s.calls).toEqual(['focus', 'after-ack']);
+    expect(s.screen()).toEqual(doing);
+  });
+
+  it('[BH-model-534] TPG6F39-01 진행 중 조회가 이미 기록을 가져왔으면 더 부르지 않고, 진행 중 조회가 없으면 바로 한 번만', async () => {
+    const s = world();
+    s.commit(doing);
+    const before = s.fetchNow('focus'); // 커밋 뒤 닿은 조회 — 기록 있음
+    const after = syncAfterAck({ inflight: before.p, start: () => { const f = s.fetchNow('after-ack'); f.resolve(); return f.p; }, hasRec: () => s.screen()?.ver === 1 });
+    before.resolve();
+    await after;
+    expect(s.calls).toEqual(['focus']);
+    const t = world();
+    await syncAfterAck({ inflight: null, start: () => { const f = t.fetchNow('after-ack'); f.resolve(); return f.p; }, hasRec: () => false });
+    // 기록을 만들지 않는 영역(보관) — 새 조회 뒤에도 없으면 그것으로 끝(무한 다시 읽기 없음)
+    expect(t.calls).toEqual(['after-ack']);
   });
 });
