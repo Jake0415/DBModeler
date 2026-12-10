@@ -378,9 +378,9 @@
 | T-P3-018 | P3 ⓪ 표준 맞추기 · 엑셀 정의서 · 결재 모델 문서 후속 정리 + F-860 일부 · BH-model-016 | P3 | FE | L2 | 병합 7872209d · G4 초록 · push | D-094 | claude-opus-5-5 · medium | [리뷰](reviews/T-P3-018-review.md) |
 | T-P3-036 | P3 ⓪ UX 정정 묶음 2 | P3 | UX | L2 | 병합 e05b2913 · G4 초록 · push | D-094 | claude-opus-5-5 · medium | [리뷰](reviews/T-P3-036-review.md) |
 | T-P3-024 | P3 ⓪ P2 G6 2회차 남은 실패 — 모델 model-g6b02 · g6b03 · g6b06 17건(F-833) | P3 | FE | L2 | 완료 9f1c4402 · 리뷰 진행 | D-093 | claude-opus-5-5 · medium | [지시서](specs/T-P3-024.md) · [리뷰 지시](specs/T-P3-024-review.md) |
-| T-P3-705 | P3 ⑦ 셸 나머지(BH-_shell 58 · BH-model-228 · F-652 · F-653 · F-675) | P3 | FE | L2 | 수정 2 7eec7887 · 재리뷰 2 진행 | p3-task-list | claude-opus-5-5 · medium | [재리뷰 2 지시서](specs/T-P3-705-rereview2.md) |
+| T-P3-705 | P3 ⑦ 셸 나머지(BH-_shell 58 · BH-model-228 · F-652 · F-653 · F-675) | P3 | FE | L2 | 재리뷰 2 통과 · 병합 진행 | p3-task-list | claude-opus-5-5 · medium | [재리뷰 2 지시서](specs/T-P3-705-rereview2.md) |
 | T-P3-037 | P3 ⓪ QA 묶음 P3-1(F-721 fixme 해제 · F-923 · 924 · 929 · 930 · 931 · 933) | P3 | QA | L2 | 수정 3 d7909c4c · 재리뷰 3 진행 | followups | claude-opus-5-5 · medium | [수정 3 지시서](specs/T-P3-037-fix3.md) · [재리뷰 3](specs/T-P3-037-rereview3.md) |
-| T-P3-008 | P3 ⓪ 사전 API 보강 — 007 계약 구현 · contains 순위 · 쪽 상한(007 브랜치 위, 함께 병합) | P3 | BE | L2 | 완료 1106c4b7 · 리뷰 진행(007과 함께 병합) | D-091 · D-073 | claude-opus-5-5 · medium | [리뷰 지시서](specs/T-P3-008-review.md) |
+| T-P3-008 | P3 ⓪ 사전 API 보강 — 007 계약 구현 · contains 순위 · 쪽 상한(007 브랜치 위, 함께 병합) | P3 | BE | L2 | 리뷰 1 높음 3 + 단언 약화 1 → 수정 1 진행 | D-091 · D-073 | claude-opus-5-5 · medium | [리뷰 지시서](specs/T-P3-008-review.md) · [리뷰](reviews/T-P3-008-review.md) · [수정 1](specs/T-P3-008-fix1.md) |
 | T-P3-009 | P3 ⓪ 사전 화면 계약 연결 | P3 | FE | L2 | 완료 416b3a69 · 리뷰 진행(008 뒤 병합) | 007 계약(병합 대기 브랜치 합침) | claude-opus-5-5 · medium | [지시서](specs/T-P3-009.md) · [리뷰 지시](specs/T-P3-009-review.md) |
 | T-P3-101 | P3 ① 사전 엑셀 일괄 계약 | P3 | 계약 | L3 | 리뷰 1 높음 5(04 정정) → 수정 1 진행 | 007 계약(병합 대기 브랜치 합침) | claude-opus-5-5 · medium | [리뷰 지시서](specs/T-P3-101-review.md) · [리뷰](reviews/T-P3-101-review.md) · [수정 1](specs/T-P3-101-fix1.md) |
 | T-P3-010 | P3 ⓪ 사전 · 직접 등록 표 · 바구니 후속 정리 | P3 | FE | L2 | 진행 | 009(브랜치 합침) | claude-opus-5-5 · medium | [지시서](specs/T-P3-010.md) |

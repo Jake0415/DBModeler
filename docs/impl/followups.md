@@ -985,3 +985,6 @@
 | F-977 | 중간 | [속도] TP3101-07 — F-418 데이터 행 기준 공용 함수를 worker xlsx-reader.ts 225(정의서 읽기)에도 적용 · 머리글 1 + 데이터 100,000 경계 시험 | T-P3-102 |
 | F-978 | 중간 | [속도] TP3101-08 — model-imports.openapi.json 1961 gate=blocked 응답 예시에 whole이 있으나 서버는 gate만(model-imports.service.ts 341) | T-P3-103 · F-966과 함께 |
 | F-979 | 중간 | [속도] TP3101-09 — DICT_BATCH_CHANGED 예시가 목업 1012(정책 버전 · 사전 변경 + 새로고침 안내) 문구와 다름 — dictBatchStale과 맞춤 | T-P3-103 |
+| F-980 | 중간 | [속도] TP3705-R2-01 · 02 — shell-p3-705-ui.test.ts 237은 캐시 ID만 확인(실제 쓰기 요청 행위자 헤더 · 409 단언 필요) · ActorMismatchWatch.tsx 28 첫 409 뒤 새 계정 전환과 BH-_shell-062 새로고침 전 차단 문구 맞춤 | T-P3-703 |
+| F-981 | 중간 | [속도] TP3008-04 — dict-check.ctx.ts 62 groupId는 존재만 확인하고 검사 입력 dg에 반영 안 함(도메인 이름 분류와 다른 그룹 저장 가능, F-398) | T-P3-004 · 303 |
+| F-982 | 중간 | [속도] TP3008-05 — catalog-input.ts 57 63자 제한이 identProblem보다 먼저 적용돼 MySQL 64자 스키마 거절(F-415) — DBMS별 한도 | T-P3-016 후속 · 004 |

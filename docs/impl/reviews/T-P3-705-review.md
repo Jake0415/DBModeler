@@ -36,3 +36,14 @@ T-P3-705 · `67a4f0f1` · outcome `failed` · 지정 diff와 사양을 정적으
 
 ### 조정자 판정
 - R1-01 = 수정 1이 만든 회귀(다른 id 로그인에도 즉시 세션 재확인 → 새로고침 전 새 계정으로 쓰기) → 수정 2. R1-02 → F-964.
+
+## 재리뷰 2 (gpt-6.2-sol · medium, `git diff b315cfad..7eec7887`)
+
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과  
+TP3705-R1-01 고쳐짐 · `ShellWatch.tsx:68`에서 다른 ID 로그인 알림은 토스트만 표시하고 기존 행위자 ID를 유지합니다. 같은 ID의 역할·담당 변경은 `/auth/me`를 재확인합니다.  
+TP3705-R2-01 followup 후보 · `shell-p3-705-ui.test.ts:237`은 캐시 ID만 확인합니다. 수정 2 지시서에 맞춰 실제 쓰기 요청의 행위자 헤더와 409 응답을 단언하세요.  
+TP3705-R2-02 followup 후보 · 기존 `ActorMismatchWatch.tsx:28` 경로는 첫 409 뒤 새 계정으로 전환합니다. BH-_shell-062의 새로고침 전 차단 문구와 이 복구 동작을 맞추세요.  
+outcome `succeeded` · `b315cfad..7eec7887` 정적 검토 및 `git diff --check` 완료. 시험 미실행.
+
+### 조정자 판정
+- 통과 → 병합. R2-01 · R2-02 followup 후보 → F-980.
