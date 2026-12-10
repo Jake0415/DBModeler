@@ -981,3 +981,7 @@
 | F-973 | 낮음 | [속도] T-P3-009 보고 — 사전 머리 ‘기관 사전 제정 n차(공표)’ 배지(BH-dictionary-001) 공표 자료 계약 없음 | T-P3-004(계약) |
 | F-974 | 낮음 | [속도] T-P3-024 보고 — 모델 통합 행에 목업의 sr-only ‘물리 ’ 접두 없음(BH-model-102 접근성 작은 차이) | T-P3-015 |
 | F-975 | 중간 | [속도] T-P3-024 — 남긴 fixme: [BH-model-137] 최근 연 엔터티(#tr-rec) → 706 · [BH-model-108] 영역 카드 미준수 수(영역 목록 API 칸) → 014 · [BH-model-226] Esc → 내보내기 메뉴 → 033. 마지막 전체 실행이 메모리 부족으로 약 20건 미실행 — 병합 뒤 G6에서 확인 | 706 · 014 · 033 · G6 |
+| F-976 | 중간 | [속도] TP3101-06 — api-client fetch.ts 106 api.call은 생성 본문 타입을 요구해 multipart 연산(ModelImportsUploadData)에 FormData를 못 넘김. 시험은 request만 | T-P3-104(FE에서 쓰며 확인) · 004(계약) |
+| F-977 | 중간 | [속도] TP3101-07 — F-418 데이터 행 기준 공용 함수를 worker xlsx-reader.ts 225(정의서 읽기)에도 적용 · 머리글 1 + 데이터 100,000 경계 시험 | T-P3-102 |
+| F-978 | 중간 | [속도] TP3101-08 — model-imports.openapi.json 1961 gate=blocked 응답 예시에 whole이 있으나 서버는 gate만(model-imports.service.ts 341) | T-P3-103 · F-966과 함께 |
+| F-979 | 중간 | [속도] TP3101-09 — DICT_BATCH_CHANGED 예시가 목업 1012(정책 버전 · 사전 변경 + 새로고침 안내) 문구와 다름 — dictBatchStale과 맞춤 | T-P3-103 |
