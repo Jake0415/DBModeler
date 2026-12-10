@@ -682,9 +682,11 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
    * 목록 행의 s · cand는 판정 값이고 승인 행에는 신청 문서(doc)가 실리지 않아, 목록만으로는 ‘용어 적용’이 쓰는 원본(s · doc · cand — rules std-align 124)을 모른다.
    * 그래서 목록을 받은 때 그 행의 ‘용어 적용’ 미리보기 was를 한 번 받아 둔다 — [반영]은 목록 칸은 목록 값과, 나머지는 이 값과 첫 미리보기 was를 견준다(flow seedListDiff).
    * 목록 응답에는 이 칸들의 원본이 없어(s · cand = 판정 값, doc = 신청 중 행만) 늘 미리보기로 받고, 같은 시점인지는 그 목록 칸이 목록 값과 같은지로 가린다(TP3018-R2-01).
-   * key = 영역 · 버전 · 승인 행(id · 종류 · 용어 · 목록 칸) — 같은 key의 목록을 다시 받으면 다시 부르지 않는다(받아 둔 값은 같은 칸의 앞 목록 때 값). 보관이 실패했으면(bad) 다음 목록에서 다시 받는다
+   * key = 영역 · 버전 · 승인 행(id · 종류 · 용어 · 목록 칸) — 같은 key의 목록을 다시 받으면 다시 부르지 않는다(받아 둔 값은 같은 칸의 앞 목록 때 값). 보관이 실패했으면(bad) 다음 목록에서 다시 받는다.
+   * 받은 목록에 보관한 승인 행(ids) 중 하나라도 없으면(0건 목록 포함) 보관값을 버린다 — 그 행이 다시 나타나면 다시 받는다(TP3018-R3-01)
    */
-  const doneWas = useRef<{ key: string; of: StdAlignList; bad: boolean; p: Promise<ReadonlyMap<string, StdAlignValues> | null> } | null>(null);
+  const doneWas = useRef<{ key: string; ids: readonly string[]; of: StdAlignList; bad: boolean; p: Promise<ReadonlyMap<string, StdAlignValues> | null> } | null>(null);
+  const doneId = (r: StdAlignRow) => `${r.itemId}\u0000${r.kind}`;
   const doneKey = (rs: Iterable<StdAlignRow>) => JSON.stringify([areaId, ver, [...rs].map((r) => [r.itemId, r.kind, r.proposal?.termId ?? null, r.name, r.phys, r.t, r.len, r.scale])]);
   /** [반영]을 누른 때의 승인 행(rs)과 같은 key로 받아 둔 원본 값 — 없거나 key가 다르면 null(닫힌 쪽 — 확인으로) */
   const doneBase = (rs: ReadonlyMap<string, StdAlignRow>) => {
@@ -693,16 +695,20 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   };
   useEffect(() => {
     const cur = doneWas.current;
-    if (!data || readOnly || data.head.state === 'building' || cur?.of === data) return;
+    if (!data || cur?.of === data) return;
     const done = data.items.filter((r) => r.code === 'T-DONE');
-    if (!done.length || done.length > MAX_PICKS) return;
+    // TP3018-R3-01: 받은 목록에 없는 승인 행의 보관값은 버린다(0건 목록 포함) — 그 행이 다시 나타나면 다시 보관(옛 값으로 견주지 않음)
+    const now = new Set(done.map(doneId));
+    const live = cur && cur.ids.every((id) => now.has(id)) ? cur : null;
+    if (!live) doneWas.current = null;
+    if (readOnly || data.head.state === 'building' || !done.length || done.length > MAX_PICKS) return;
     const key = doneKey(done);
-    if (cur && cur.key === key && !cur.bad) {
-      cur.of = data;
+    if (live && live.key === key && !live.bad) {
+      live.of = data;
       return;
     }
     const picks = pinPicks(pinRows(done.map((r) => [r.itemId, { row: r, input: inputOf(r.itemId, { action: 'apply_term' }) }] as const), ''));
-    const run: NonNullable<typeof doneWas.current> = { key, of: data, bad: false, p: Promise.resolve(null) };
+    const run: NonNullable<typeof doneWas.current> = { key, ids: done.map(doneId), of: data, bad: false, p: Promise.resolve(null) };
     const fail = () => {
       run.bad = true;
       return null;

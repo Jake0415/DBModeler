@@ -646,6 +646,43 @@ describe('띠', () => {
     expect(document.querySelector('#mo-apply')).toBeNull();
     expect(stdSentOf(f, 'preview')).toHaveLength(3); // 보관 1회 + 첫 미리보기 + 적용 직전
   });
+  it.each([
+    ['승인 행 0건 목록', ['d1']],
+    ['다른 승인 행만 남은 목록', ['d1', 'd2']],
+  ] as const)('[BH-standardize-057][TP3018-R3-01] 승인 행이 목록에서 빠졌다(%s) 다시 나타나면 원본을 다시 보관 — 옛 보관값(cand=true)으로 바로 반영하지 않고 적용 창(재검토)에서 확인', async (_, ids) => {
+    const done = (id: string) => row({ itemId: id, st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: 'T-9', name: id, phys: id.toUpperCase(), domainId: null } });
+    const { f } = await open('/standardize?area=a1', 'tmodin', (f) => {
+      f.rows.push(...ids.map(done));
+      f.raw.d1 = { cand: true };
+    });
+    // ① 승인 행 있음 — 보관값 cand=true
+    await waitFor(() => expect(stdSentOf(f, 'preview')).toHaveLength(1));
+    const relist = async () => {
+      const n = stdSentOf(f, 'list').length;
+      fireEvent.click($('#reanalyze'));
+      await waitFor(() => expect(stdSentOf(f, 'list').length).toBeGreaterThan(n));
+      await new Promise((r) => setTimeout(r, 30));
+    };
+    // ② d1이 빠진 목록(승인 행 0건 또는 d2만)
+    const i = f.rows.findIndex((r) => r.itemId === 'd1');
+    const [d1] = f.rows.splice(i, 1);
+    await relist();
+    // ③ 같은 행(목록 칸 그대로)이 다시 나타남 — 그 사이 서버의 cand는 null(새 보관값)
+    f.rows.splice(i, 0, d1!);
+    f.raw.d1 = { cand: null };
+    await relist();
+    await waitFor(() => expect(document.querySelector('#done-band')).not.toBeNull());
+    const n0 = stdSentOf(f, 'preview').length;
+    expect(sentBody(f, 'preview', n0 - 1).picks.map((p) => p.itemId)).toContain('d1');
+    // ④ 목록을 본 뒤 cand가 true로 바뀜 — 옛 보관값(true)이 아니라 새 보관값(null)과 견줘 확인 쪽
+    f.raw.d1 = { cand: true };
+    fireEvent.click($('#done-apply'));
+    await waitFor(() => expect(document.querySelector('#mo-apply')).not.toBeNull());
+    expect(stdSentOf(f, 'apply')).toHaveLength(0);
+    const wc = document.querySelector<HTMLInputElement>('[data-wc="d1"]')!;
+    expect(wc.checked).toBe(false);
+    expect(wc.closest('tr')!.querySelector('[data-wf="cand"]')).not.toBeNull();
+  });
   it('[ST-R07][TP3018-02] 창 없는 [반영]에서 적용 응답을 잃으면 [다시 시도]는 같은 본문 · 같은 멱등 키로 재전송', async () => {
     const { f } = await open('/standardize?area=a1', 'tmodin', (f) => f.rows.push(row({ itemId: 'd1', st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: 'T-9', name: 'd1', phys: 'D1', domainId: null } })));
     f.stdQueue.apply = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: '요청을 처리하지 못했습니다' } }];
