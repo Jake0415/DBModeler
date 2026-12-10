@@ -188,6 +188,9 @@ export function ReviewStep(props: ReviewStepProps) {
   const [, setUndoN] = useState(0);
   const undoStack = undoRef.current;
   const vis = useMemo(() => rows.filter((r) => rowVis(r, vf, lastRows)), [rows, ver, vf, lastRows]);
+  /** 보이는 범위(vis)가 바뀔 때마다 오르는 번호 — 행 수가 같은 다른 범위도 가려낸다(F-1074) */
+  const visSeq = useRef({ vis, n: 0 });
+  if (visSeq.current.vis !== vis) visSeq.current = { vis, n: visSeq.current.n + 1 };
   const cur = vis.find((r) => r.n === sel) ?? vis[0] ?? null;
   const counts = props.batch.counts;
   const errN = counts?.err ?? rows.filter((r) => r.st === 'err').length;
@@ -382,7 +385,7 @@ export function ReviewStep(props: ReviewStepProps) {
   const undo = (target?: number) => {
     if (!canWrite) return roToast();
     if (target === undefined && !undoRef.current.length) return toast('되돌릴 작업이 없습니다', 'info');
-    flushWhy();
+    // 입력 중인 사용 중지 사유 저장을 앞당기지 않는다 — 판정에서 막힐 수 있고, 사유는 되돌리기 대상이 아니라 제 때(400ms · 칸 떠남) 저장된다(F-1086)
     void enqueue(() => undoNow(target));
   };
   const undoNow = async (target?: number) => {
@@ -894,7 +897,7 @@ export function ReviewStep(props: ReviewStepProps) {
           kind={kind}
           rows={vis}
           scope={frScope(kind, vis.filter((r) => !FR_SKIP.includes(r.st)).length, vis.filter((r) => FR_SKIP.includes(r.st)).length, filtered(vf))}
-          scopeKey={`${ver}|${vis.length}|${props.batch.rev}`}
+          scopeKey={`${visSeq.current.n}|${props.batch.rev}`}
           last={frLast.current}
           preview={(edits) => preview('replace', edits)}
           onApply={(ok) => void applyFr(ok)}

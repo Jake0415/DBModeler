@@ -4,7 +4,7 @@
 // ② 공용 클라이언트 밖 쓰기(FormData 올리기 · DDL 내려받기)도 같은 헤더 · 같은 거절 감지
 // ③ 409 SESSION_ACTOR_MISMATCH → /auth/me 다시 확인 → 바뀜(캐시 비움 · 첫 화면 · 바뀐 계정 안내) / 같음(오류 안내) / 확인 실패
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 import { ACTOR_HEADER } from '@neodb/domain';
 import { renderApp, type Responder } from './render';
@@ -362,6 +362,50 @@ describe('③ 화면 흐름 — 셸(ActorMismatchWatch)', () => {
     await waitFor(() => expect(location()).toBe('/'));
     expect(await screen.findByText(actorChangedText(meOf('tda')))).toBeTruthy();
     expect(screen.queryByText(ACTOR_SAME_TEXT)).toBeNull();
+  });
+
+  /** 나 캐시 tmodin에서 첫 거절(sent 계정)의 확인을 붙잡아 둔 채, 나 캐시가 tda로 바뀐 뒤 헤더 없는 거절이 겹친다 — 확인 응답은 tda */
+  async function overlapHeaderless(sent: string) {
+    const f = fakeAuth(meOf('tmodin'));
+    let hold: Promise<void> | null = null;
+    let asked = 0;
+    const responder: Responder = (url, init) => {
+      if (url.endsWith('/auth/me')) {
+        if (hold) {
+          asked++;
+          return hold.then(() => ({ status: 200, body: meOf('tda') }));
+        }
+        if (asked) return { status: 200, body: meOf('tda') };
+      }
+      return f.responder(url, init);
+    };
+    const view = renderApp('/mypage#security', responder, undefined, undefined, { appApi: true });
+    await screen.findByLabelText('지금 비밀번호');
+    let release!: () => void;
+    hold = new Promise<void>((r) => (release = r));
+    const refused = watchActorFetch(async () => json(409, MISMATCH));
+    await refused('/api/v1/x', { method: 'POST', headers: { [ACTOR_HEADER]: sent } });
+    await waitFor(() => expect(asked).toBe(1));
+    // 다른 확인이 나 캐시를 먼저 새 계정으로 바꿔 둔다
+    await act(async () => {
+      view.queryClient.setQueryData(ME_QUERY_KEY, meOf('tda'));
+    });
+    await refused('/api/v1/y', { method: 'POST' });
+    hold = null;
+    release();
+  }
+
+  it('[F-1091] 헤더 있는 409(지금 계정)와 헤더 없는 409가 겹치면 — 헤더 없는 쪽에 확인 시작 때의 이전 캐시 계정을 씌우지 않는다(화면 그대로 · 오류 안내)', async () => {
+    await overlapHeaderless('tda');
+    expect(await screen.findByText(ACTOR_SAME_TEXT)).toBeTruthy();
+    expect(location()).toBe('/mypage');
+    expect(screen.queryByText(actorChangedText(meOf('tda')))).toBeNull();
+  });
+
+  it('[F-1091] 겹친 거절 중 헤더 있는 쪽이 앞 계정이면(실제로 사람이 바뀜) 그대로 첫 화면 이동', async () => {
+    await overlapHeaderless('tmodin');
+    await waitFor(() => expect(location()).toBe('/'));
+    expect(await screen.findByText(actorChangedText(meOf('tda')))).toBeTruthy();
   });
 });
 

@@ -138,6 +138,12 @@ export function createAppApi(qc: QueryClient, fetchFn?: typeof fetch): ApiClient
   return createApiClient({ actor: source, fetch: watchActorFetch(fetchFn ?? ((...a) => globalThis.fetch(...a))) });
 }
 
+/**
+ * 거절 하나의 판정 기준 계정 — 실어 보낸 계정 id, 헤더가 없던 요청은 **그 거절이 도착한 때**의 나 캐시(둘 다 없으면 null → recheckActor의 prevId).
+ * 확인을 기다리는 사이 겹쳐 온 헤더 없는 거절에 확인 시작 때의 이전 캐시 계정을 씌워 첫 화면으로 보내지 않는다(F-1091).
+ */
+export const refusedActor = (qc: QueryClient, sent: string | null): string | null => sent || (qc.getQueryData<Me>(ME_QUERY_KEY)?.id ?? null);
+
 export type ActorRecheck = { kind: 'changed'; me: Me } | { kind: 'same' } | { kind: 'failed' };
 
 /** 거절된 요청들에 실어 보낸 계정 id — 헤더가 없던 요청은 null */
@@ -149,7 +155,7 @@ type SentActors = ReadonlyArray<string | null>;
  * - 계정 id가 바뀜: D-056 처리(applyIdentity → 나 밖 캐시 비움 · epoch 올림) 뒤 나 캐시를 새 계정으로.
  * - 같은 계정(헤더 빠짐 등): 정체(역할 · 범위)만 맞추고 'same'.
  * 바뀜 판정의 앞 계정: sent(거절된 요청들에 실어 보낸 계정 id — 셸) 전체, 하나라도 지금 계정과 다르면 바뀜.
- * 헤더가 없던 요청(null) · sent가 없는 호출은 확인을 시작할 때의 나 캐시 → 없으면 prevId(호출부가 아는 계정)로 본다.
+ * 셸은 헤더가 없던 거절을 도착한 때의 나 캐시 계정으로 채워 넘긴다(refusedActor — F-1091). 남은 null · sent가 없는 호출은 확인을 시작할 때의 나 캐시 → 없으면 prevId(호출부가 아는 계정)로 본다.
  * sent는 **응답을 받은 뒤** 읽는다 — 기다리는 사이 묶인 거절도 판정에 든다(TP3106-R4-01). 함수면 그때 한 번 부른다(셸이 묶음을 닫는 자리).
  * 보낸 계정 기준이라, 다른 확인이 나 캐시를 먼저 새 계정으로 바꿔 둔 뒤 도착한 늦은 거절도 ‘바뀜’이다(TP3106-R3-02 · T-P3-003 · D-056).
  * 정체 전환(나 밖 캐시 비움 · epoch)은 나 캐시 기준 — 캐시가 이미 새 계정이면 다시 비우지 않는다.

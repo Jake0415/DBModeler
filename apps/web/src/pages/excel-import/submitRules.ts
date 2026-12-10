@@ -25,6 +25,8 @@ export interface SumRow {
   note: string;
   n: number;
   names: string;
+  /** 30개를 넘을 때 끝까지 적은 목록(목업 drawSubmit nm — [모두 보기], F-1072). 넘지 않으면 '' */
+  all: string;
 }
 export interface Summary {
   rows: SumRow[];
@@ -51,13 +53,11 @@ const planRow = (r: DictBatchRow): PlanRow => ({
   src: r,
 });
 
+const listOf = (kind: DictBatchKind, rows: readonly DictBatchRow[]): string => rows.map((r) => `${rowNo(r)}행 ${rowName(kind, r)}`).join(', ');
 /** ‘{행}행 {이름}’ 목록 — 30개까지, 넘으면 ‘외 n행’. 없으면 ‘—’ */
 export function namesOf(kind: DictBatchKind, rows: readonly DictBatchRow[]): string {
   if (!rows.length) return '—';
-  const head = rows
-    .slice(0, NAMES_MAX)
-    .map((r) => `${rowNo(r)}행 ${rowName(kind, r)}`)
-    .join(', ');
+  const head = listOf(kind, rows.slice(0, NAMES_MAX));
   return rows.length > NAMES_MAX ? `${head} 외 ${rows.length - NAMES_MAX}행` : head;
 }
 
@@ -72,13 +72,14 @@ export function summary(kind: DictBatchKind, all: readonly DictBatchRow[]): Summ
   const pickR = ex.filter((r) => r.st === 'pick');
   const sameR = ex.filter((r) => r.st !== 'err' && r.st !== 'pick');
   const groups = new Set(sub.map((r) => r.values.grp ?? '')).size;
+  const nm = (xs: readonly DictBatchRow[]) => ({ n: xs.length, names: namesOf(kind, xs), all: xs.length > NAMES_MAX ? listOf(kind, xs) : '' });
   const rows: SumRow[] = [
-    { k: 'sub', head: '신청 대상', tail: '(등록·변경)', note: kind === 'code' ? `결재 항목 ${groups}건 — 코드 그룹 하나가 결재 항목 하나` : '', n: sub.length, names: namesOf(kind, sub) },
-    { k: 'unuse', head: '사용 중지 신청', tail: '', note: '', n: unuse.length, names: namesOf(kind, unuse) },
-    { k: 'hold', head: '보류', tail: '', note: '다른 신청이 끝난 뒤 업로드 이력에서 다시 검증', n: p.hold.length, names: namesOf(kind, src(p.hold)) },
-    { k: 'err', head: '오류로 제외', tail: '', note: '결과 검토에서 고치면 신청에 들어감', n: errR.length, names: namesOf(kind, errR) },
-    ...(pickR.length ? [{ k: 'pick' as const, head: '후보 미선택으로 제외', tail: '', note: '', n: pickR.length, names: namesOf(kind, pickR) }] : []),
-    { k: 'same', head: '변경 없음', tail: '', note: '동일 · 같은 내용 결재 중 · 현재 값 유지 · 빠짐 무시', n: sameR.length, names: namesOf(kind, sameR) },
+    { k: 'sub', head: '신청 대상', tail: '(등록·변경)', note: kind === 'code' ? `결재 항목 ${groups}건 — 코드 그룹 하나가 결재 항목 하나` : '', ...nm(sub) },
+    { k: 'unuse', head: '사용 중지 신청', tail: '', note: '', ...nm(unuse) },
+    { k: 'hold', head: '보류', tail: '', note: '다른 신청이 끝난 뒤 업로드 이력에서 다시 검증', ...nm(src(p.hold)) },
+    { k: 'err', head: '오류로 제외', tail: '', note: '결과 검토에서 고치면 신청에 들어감', ...nm(errR) },
+    ...(pickR.length ? [{ k: 'pick' as const, head: '후보 미선택으로 제외', tail: '', note: '', ...nm(pickR) }] : []),
+    { k: 'same', head: '변경 없음', tail: '', note: '동일 · 같은 내용 결재 중 · 현재 값 유지 · 빠짐 무시', ...nm(sameR) },
   ];
   return { rows, sub: sub.length, unuse: unuse.length, groups, warn: sub.filter((r) => !!r.warn), unuseNoWhy: p.unuseNoWhy };
 }
