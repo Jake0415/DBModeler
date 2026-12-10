@@ -37,16 +37,20 @@ const pages: Page[] = [];
 
 // afterAll은 등록 순서대로 — collab 종료 · 컨텍스트 닫기를 DB 복원(resetScenarioBeforeAll의 afterAll)보다 먼저 등록한다
 test.afterAll('collab 끄기 · 컨텍스트 닫기', async () => {
+  // worker · collab 종료는 컨텍스트 · API 정리 실패와 무관하게 finally로(TPG6F36-05 — 관문에 남는 프로세스 없게)
   try {
     for (const p of pages.splice(0)) await p.context().close().catch(() => undefined);
     await adm?.dispose();
-    adm = null;
-    stopImportWorker(worker);
-    worker = null;
   } finally {
-    const h = collab;
-    collab = null;
-    await stopCollab(h);
+    adm = null;
+    try {
+      stopImportWorker(worker);
+    } finally {
+      worker = null;
+      const h = collab;
+      collab = null;
+      await stopCollab(h);
+    }
   }
 });
 resetScenarioBeforeAll();

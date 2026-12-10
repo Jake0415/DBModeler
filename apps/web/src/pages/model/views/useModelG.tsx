@@ -10,13 +10,13 @@ import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import type * as Y from 'yjs';
-import { liveItems, type LiveItems } from '@neodb/model-doc';
+import { liveItems, snapshotExtraOf, type LiveItems } from '@neodb/model-doc';
 import type { ApiClient, Area, DictSearchItem, Me } from '@neodb/api-client';
 import { canUser } from '@neodb/rules';
 import { meToActor, rulesCtxFor } from '../../../session/access';
 import type { ToastAction } from '../../../shell/Toast';
 import { ENT_MIME } from '../../../shell/ModelObjTree';
-import { judgedByName, judgedKey, withJudged, type Judged } from '../../../shell/objTreeRows';
+import { judgedByName, judgedKey, judgedWaiting, withJudged, type Judged } from '../../../shell/objTreeRows';
 import { JUDGE_NAMES_MAX } from '@neodb/domain';
 import { judgeNames, listStdAll } from '../../standardize/port';
 import { bridgeState, leaveTree, openDictTab, publishTree, setTreeHandler, setTreeTab, takeTreeCmd, useTreeBridge, type TreeEvent } from '../../../shell/treeCmdBus';
@@ -32,7 +32,7 @@ import { startRelTool } from '../toolbar/RelTool';
 import { countText, delGroups } from '../trash/groups';
 import { runTreeCmd, type TreeCmdDeps } from '../treeCmd';
 import { AttrGrid, JUDGE_TO_S } from '../grid/AttrGrid';
-import type { SaveSeq } from '../grid/gridModel';
+import { docSigs, type SaveSeq } from '../grid/gridModel';
 import { DictTab, TERM_MIME } from '../dict/DictTab';
 import { termAttrInput } from '../dict/dictModel';
 import type { GApi, ViewAsk } from './gApi';
@@ -136,18 +136,28 @@ export function useModelG(d: GDeps) {
   // 트리 ‘표준 용어 · 도메인’ 묶음의 표준 상태 = 서버 판정(std-align) 우선 — 가져온 모델은 문서 표시가 없다(BH-model-389 · 390, objTreeRows withJudged).
   // 속성 이름 · 물리명이 바뀌면 다시 읽고, 판정 worker가 아직 못 따라온 속성이 있으면 3초마다 몇 번 더 읽는다(표 보기 JUDGE_POLL_MS와 같은 방식).
   const own = useMemo(() => items.entities.filter((e) => !e.ref).flatMap((e) => e.attrs.map((a) => `${e.id}/${a.id}/${a.name}/${a.phys ?? ''}`)), [items]);
+  // 지금 문서 속성의 판정 입력 지문(표 보기 AttrGrid와 같은 함수) — 판정은 이 지문(없으면 이름)이 같을 때만 입힌다(TPG6F36-01)
+  const sigNow = useMemo(() => docSigs(items, snapshotExtraOf(d.doc)), [items, d.doc]);
+  const sigKey = useMemo(() => [...sigNow].map(([k, v]) => `${k}:${v}`).sort().join('|'), [sigNow]);
   const stdQ = useQuery<ReadonlyMap<string, Judged>>({
-    queryKey: ['std-align', 'tree', d.area.id, d.area.version.ver, own.join('|')],
+    // 열쇠 = 판정 입력(이름 · 물리명 · 지문) — 바뀌면 새로 읽고 재조회 상한(TREE_JUDGE_TRIES)도 다시 센다(무한 폴링 없음)
+    queryKey: ['std-align', 'tree', d.area.id, d.area.version.ver, own.join('|'), sigKey],
     enabled: !!d.area.id && own.length > 0,
     staleTime: 10_000,
-    refetchInterval: (q) => (q.state.data && q.state.data.size < own.length && q.state.dataUpdateCount < TREE_JUDGE_TRIES ? TREE_JUDGE_POLL_MS : false),
+    // 판정이 없거나 입력이 지금과 다른 속성(이름을 바꾼 뒤 worker가 아직 못 따라옴)이 있으면 3초마다 한도 안에서 다시 읽는다
+    refetchInterval: (q) => (q.state.data && judgedWaiting(L.current.items.entities, q.state.data, sigNow) > 0 && q.state.dataUpdateCount < TREE_JUDGE_TRIES ? TREE_JUDGE_POLL_MS : false),
     queryFn: async ({ signal }) => {
       const ver = d.area.version.ver;
       const r = await listStdAll(d.api, d.area.id, ver, {}, signal);
       const listed = r.ok ? r.data.items.filter((x) => x.kind === 'attr') : [];
       // 판정 열쇠 → (상태, 사전 도메인 id) — 도메인 이름은 아래에서 한 번씩만 읽는다(트리 ‘도메인’ 묶음 — 목업 app.js 3343)
-      const raw = new Map<string, { s: string; dom: string | null }>();
-      if (listed.length) for (const x of listed) raw.set(judgedKey(x.entityId, x.itemId), { s: x.s, dom: x.s === 'ok' ? x.domainId : null });
+      const raw = new Map<string, { s: string; dom: string | null; sig?: string; name: string }>();
+      if (listed.length)
+        for (const x of listed) {
+          // 판정한 입력(행 지문 sig · 이름) — 지금 문서와 다르면 입히지 않는다(TPG6F36-01)
+          const sig = (x as { sig?: string }).sig;
+          raw.set(judgedKey(x.entityId, x.itemId), { s: x.s, dom: x.s === 'ok' ? x.domainId : null, name: x.name, ...(sig ? { sig } : {}) });
+        }
       else {
         // 판정 목록을 아직 짓는 중(빈 목록) — 표 보기와 같이 이름 판정으로(AttrGrid · std-align judge)
         const ents = L.current.items.entities;
@@ -165,7 +175,7 @@ export function useModelG(d: GDeps) {
         for (const e of ents) for (const a of e.attrs) {
           const k = judgedKey(e.id, a.id);
           const s = judgedByName([e], byName).get(k);
-          if (s !== undefined) raw.set(k, { s, dom: s === 'ok' ? (domOf.get(a.name) ?? null) : null });
+          if (s !== undefined) raw.set(k, { s, dom: s === 'ok' ? (domOf.get(a.name) ?? null) : null, name: a.name });
         }
       }
       const ids = [...new Set([...raw.values()].flatMap((x) => (x.dom ? [x.dom] : [])))].slice(0, TREE_DOM_MAX);
@@ -176,10 +186,10 @@ export function useModelG(d: GDeps) {
           if (g?.ok && g.data.name) names.set(id, g.data.name);
         }),
       );
-      return new Map([...raw].map(([k, x]) => [k, { s: x.s, dom: x.dom ? (names.get(x.dom) ?? null) : null }] as const));
+      return new Map([...raw].map(([k, x]) => [k, { ...x, dom: x.dom ? (names.get(x.dom) ?? null) : null }] as const));
     },
   });
-  const treeEnts = useMemo(() => withJudged(items.entities, stdQ.data), [items, stdQ.data]);
+  const treeEnts = useMemo(() => withJudged(items.entities, stdQ.data, sigNow), [items, stdQ.data, sigNow]);
   const curName = views.find((v) => v.id === viewId)?.name ?? '';
 
   /* ----- 보기 ----- */

@@ -760,7 +760,12 @@ test('[BH-login-018] ?expired=1&from=<모델 화면>으로 로그인 — 서버�
     }
     // 진단 문구 — 창 · 띠가 없을 수 있다(적용 뒤 띠는 사라짐): 기다리지 않고 1초만 본다(없는 요소를 무한히 기다려 시험이 5분 시간 초과로 멈추던 원인)
     const seen = async () => `창 ‘${((await p.locator('[role=dialog]').innerText({ timeout: 1_000 }).catch(() => '')) ?? '').replace(/\s+/g, ' ').slice(0, 500)}’ · 띠 ‘${(await p.locator('#ban-rec').textContent({ timeout: 1_000 }).catch(() => '')) ?? ''}’ · 알림 ‘${(await p.locator('#toasts').textContent({ timeout: 1_000 }).catch(() => '')) ?? ''}’ · 저장 ‘${(await p.locator('#savest').textContent({ timeout: 1_000 }).catch(() => '')) ?? ''}’`;
-    await expect.poll(() => serverMemos(ctx, area, 1), { timeout: 30_000, message: `되살린 편집이 서버에 — ${await (async () => { await p.waitForTimeout(3_000); return seen(); })()}` }).toContain(memo);
+    // 서버 저장 폴링을 바로 시작하고, 실패할 때만 진단(창 · 띠)을 모아 덧붙인다(TPG6F36-04 — 고정 대기 없음)
+    try {
+      await expect.poll(() => serverMemos(ctx, area, 1), { timeout: 30_000, message: '되살린 편집이 서버에' }).toContain(memo);
+    } catch (err) {
+      throw new Error(`${(err as Error).message}\n진단 — ${await seen()}`, { cause: err });
+    }
     await expect.poll(memos).toContain(memo);
     // 이어서 작업 — 새 편집도 서버에 저장
     const memo2 = `G6B15 이어서 ${Date.now()}`;

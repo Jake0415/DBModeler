@@ -36,15 +36,42 @@ export const judgedKey = (entityId: string, attrId: string): string => `${entity
  * 속성 표준 상태에 서버 판정(std-align)을 입힌다 — 판정이 있으면 그것, 없으면 문서 표시(AttrSnap.s). 표 보기(AttrGrid)와 같은 기준.
  * 가져온 모델은 문서에 표시가 없어 이것이 없으면 트리 ‘표준 용어 · 도메인’이 비었다(BH-model-389 · 390 — 목업 3088은 판정 s ok).
  */
-/** 판정 하나 — 상태만(글자) 또는 상태 + 사전 도메인 이름(표준 용어의 도메인 — 문서에 도메인이 없을 때만 입힘) */
-export type Judged = string | { s: string; dom?: string | null };
+/**
+ * 판정 하나 — 상태만(글자) 또는 상태 + 사전 도메인 이름(표준 용어의 도메인 — 문서에 도메인이 없을 때만 입힘).
+ * sig · name = 그 판정을 낸 입력(TPG6F36-01) — sig = 서버 행의 판정 입력 지문(std-align sig), name = 판정한 속성 이름(sig 없는 행 · 이름 판정).
+ * 입력이 달린 판정은 지금 문서 속성의 입력과 같을 때만 입힌다(이름을 바꾸면 옛 이름의 용어 · 도메인이 새 이름에 붙지 않게 — AttrGrid 지문 검사와 같은 원칙, 설계 §13.3).
+ */
+export type Judged = string | { s: string; dom?: string | null; sig?: string; name?: string };
 
-export function withJudged(ents: readonly EntitySnap[], judged: ReadonlyMap<string, Judged> | null | undefined): EntitySnap[] {
+/** 판정이 지금 속성 입력과 같은가 — sig가 있고 문서 지문(sigs)을 알면 지문으로, 아니면 이름으로. 입력이 없는 판정은 그대로 참 */
+export function judgedFresh(a: { id: string; name: string }, j: Judged | undefined, sigs?: ReadonlyMap<string, string> | null): boolean {
+  if (!j || typeof j === 'string') return true;
+  if (j.sig !== undefined && sigs) return sigs.get(a.id) === j.sig;
+  if (j.name !== undefined) return j.name === a.name;
+  return true;
+}
+
+/** 판정을 기다리는 자기 영역 속성 수 — 판정이 없거나 입력이 지금과 다른 속성(트리 재조회 여부 — TPG6F36-01) */
+export function judgedWaiting(ents: readonly EntitySnap[], judged: ReadonlyMap<string, Judged> | null | undefined, sigs?: ReadonlyMap<string, string> | null): number {
+  let n = 0;
+  for (const e of ents) {
+    if (e.ref) continue;
+    for (const a of e.attrs) {
+      const j = judged?.get(judgedKey(e.id, a.id));
+      if (j === undefined || !judgedFresh(a, j, sigs)) n += 1;
+    }
+  }
+  return n;
+}
+
+export function withJudged(ents: readonly EntitySnap[], judged: ReadonlyMap<string, Judged> | null | undefined, sigs?: ReadonlyMap<string, string> | null): EntitySnap[] {
   if (!judged || !judged.size) return ents as EntitySnap[];
   return ents.map((e) => {
     let hit = false;
     const attrs = e.attrs.map((a) => {
-      const j = judged.get(judgedKey(e.id, a.id));
+      const j0 = judged.get(judgedKey(e.id, a.id));
+      // 입력이 지금과 다른 판정(이름을 바꾼 뒤 아직 다시 판정 전)은 입히지 않고 문서 표시로(TPG6F36-01)
+      const j = judgedFresh(a, j0, sigs) ? j0 : undefined;
       const s = typeof j === 'string' ? j : j?.s;
       const dom = typeof j === 'object' && j.dom && !a.dom ? j.dom : null;
       if (!isDocStdStatus(s) || (s === a.s && !dom)) return a;

@@ -1029,6 +1029,7 @@ test.describe('시점 비교 · 전체 되돌리기', () => {
     await seedDoc(mod, area, (d) => seedEntities(d, [{ id: `e-rb-${RUN}`, name: '되돌림', phys: 'RBK', desc: '되돌림을 관리한다', attrs: [A('a-rb1', '되돌림번호', 'RBK_NO', 'V', 10, { pk: true, nn: true })] }]));
     await openModel(mod, area);
     await waitSaved(mod);
+    await expect(node(mod, `e-rb-${RUN}`)).toBeVisible({ timeout: 20_000 });
     // 작업본 기록 — 첫 시점이 생길 때까지
     const m = await moreMenu(mod);
     await m.getByRole('menuitem', { name: '작업본 기록' }).click();
@@ -1038,36 +1039,62 @@ test.describe('시점 비교 · 전체 되돌리기', () => {
     if (await tab.count()) await tab.click();
     const cps = pn.locator('#wk-cps .wk-row').filter({ has: mod.getByRole('button', { name: /^비교/ }) });
     await expect(cps.first(), '작업본 시점').toBeVisible({ timeout: 30_000 });
+    // 시점 행 [비교] → [전체 되돌리기…] → 두 번 확인
+    const restoreAll = async (row: Locator) => {
+      await row.getByRole('button', { name: /비교/ }).click();
+      const all = mod.locator('#cp-all');
+      await expect(all).toBeVisible();
+      await all.click();
+      // 정확 일치 — 되돌리기 직전 시점의 비교 창 이름에도 ‘전체 되돌리기’가 든다(‘작업본 전체 되돌리기 전’)
+      const c1 = mod.getByRole('dialog', { name: '전체 되돌리기', exact: true });
+      await expect(c1).toBeVisible();
+      // 확인 버튼 이름은 행 문장에 없다 — 창의 마지막(확인) 버튼
+      await c1.getByRole('button').last().click();
+      // 두 번째 확인
+      const c2 = mod.getByRole('dialog').filter({ hasNotText: /^$/ }).last();
+      await expect(c2, '두 번째 확인').toBeVisible();
+      await expect(c2).not.toHaveAccessibleName('전체 되돌리기');
+      await c2.getByRole('button').last().click();
+      await expect(toast(mod, /전체 되돌리기/)).toBeVisible({ timeout: 20_000 });
+    };
+    // 준비(TPG6F36-02): ‘하루 첫 저장’ 시점은 e-rb를 그리기 전(빈 작업본 — apps/collab doc-ctl.ts 552)이라 그리로 되돌리면 두 화면이 비어도 통과한다.
+    //   한 번 되돌려 e-rb가 든 ‘되돌리기 직전’ 시점을 만들고, 본 단언은 그 시점으로 되돌린다(빈 상태로는 통과하지 않음).
+    await restoreAll(cps.filter({ hasText: '하루 첫 저장' }).first());
+    await expect(node(mod, `e-rb-${RUN}`), '준비 — 빈 작업본으로').toHaveCount(0);
+    await toast(mod, /전체 되돌리기/).waitFor({ state: 'detached', timeout: 15_000 }).catch(() => undefined);
+    const target = cps.filter({ hasText: '되돌리기 직전' });
+    await expect(target, '되돌리기 직전 시점').toHaveCount(1, { timeout: 30_000 });
+    // 복원 전에 선택한 시점의 기대 상태를 서버에서 확정(GET 시점 스냅샷) — 엔터티 · 속성 이름이 있어야 한다
+    type Snap = { entities: Array<{ id: string; name: string; attrs: Array<{ name: string }> }> };
+    const ver = await editVer(mod, area);
+    const cpList = (await (await mod.request.get(`/api/v1/areas/${area}/versions/${ver}/checkpoints`)).json()) as { items: Array<{ id: string; kind: string }> };
+    const cpBr = cpList.items.filter((c) => c.kind === 'before_restore');
+    expect(cpBr.length, '되돌리기 직전 시점 하나').toBe(1);
+    const cpRes = await mod.request.get(`/api/v1/areas/${area}/versions/${ver}/checkpoints/${cpBr[0]!.id}`);
+    expect(cpRes.ok(), '시점 스냅샷').toBe(true);
+    const want = ((await cpRes.json()) as { snapshot: Snap }).snapshot.entities;
+    expect(want.map((e) => ({ id: e.id, name: e.name, attrs: e.attrs.map((a) => a.name) })), '선택한 시점 = e-rb(되돌림 · 되돌림번호)만').toEqual([{ id: `e-rb-${RUN}`, name: '되돌림', attrs: ['되돌림번호'] }]);
     // 동료가 엔터티 하나를 더함
     await seedDoc(peer, area, (d) => seedEntities(d, [{ id: `e-rb2-${RUN}`, name: '동료추가', phys: 'PEER', desc: '동료 추가를 관리한다', attrs: [A('a-rb2', '동료번호', 'PEER_NO', 'V', 10, { pk: true, nn: true })] }]));
     await expect(node(mod, `e-rb2-${RUN}`)).toBeVisible({ timeout: 20_000 });
     // 동료는 이 모델을 연 채로 있음(공동 편집자)
     await openModel(peer, area);
     await expect(node(peer, `e-rb2-${RUN}`)).toBeVisible({ timeout: 20_000 });
-    await cps.last().getByRole('button', { name: /비교/ }).click();
-    const all = mod.locator('#cp-all');
-    await expect(all).toBeVisible();
-    await all.click();
-    const c1 = mod.getByRole('dialog', { name: '전체 되돌리기' });
-    await expect(c1).toBeVisible();
-    // 확인 버튼 이름은 행 문장에 없다 — 창의 마지막(확인) 버튼
-    await c1.getByRole('button').last().click();
-    // 두 번째 확인
-    const c2 = mod.getByRole('dialog').filter({ hasNotText: /^$/ }).last();
-    await expect(c2, '두 번째 확인').toBeVisible();
-    await expect(c2).not.toHaveAccessibleName('전체 되돌리기');
-    await c2.getByRole('button').last().click();
-    await expect(toast(mod, /전체 되돌리기/)).toBeVisible({ timeout: 20_000 });
-    await expect(node(mod, `e-rb2-${RUN}`), '남이 바꾼 항목까지 되돌림').toHaveCount(0);
-    // 이미 접속한 동료 세션 — 되돌린 상태.
+    await expect(node(peer, `e-rb-${RUN}`), '되돌리기 전 동료 화면에 e-rb 없음').toHaveCount(0);
+    await restoreAll(target);
+    // 두 화면을 각각 선택한 시점 값과 대조 — 엔터티 집합 · 이름 · 속성 이름, 남이 더한 e-rb2는 없음
     // 빠진 단언(D-091 덧붙임 18 · F-811 — P3 알림 묶음에서 되살림): 동료에게 알림 ‘<모델> v1 — 작업본 전체 되돌리기’(목업 model.html 2582 pushNotif).
     //   서버 알림 통로가 아직 없다.
-    await expect(node(peer, `e-rb2-${RUN}`), '동료 화면도 되돌린 상태').toHaveCount(0);
-    // 비교한 시점(daily_first)은 ‘오늘 첫 저장 직전’ 상태(apps/collab doc-ctl.ts 552)라 그 뒤 만든 e-rb의 유무는 시점에 따른다 —
-    //   동료 화면이 내 화면과 같은 되돌린 상태인지로 본다
-    const mine = await node(mod, `e-rb-${RUN}`).count();
-    await expect(node(peer, `e-rb-${RUN}`), '동료 화면 = 내 화면(e-rb)').toHaveCount(mine);
-    await expect.poll(async () => (await auditRows(mod, '작업본 전체 되돌리기')).some((x) => x.act === '작업본 전체 되돌리기')).toBe(true);
+    for (const [p, who] of [[mod, '내 화면'], [peer, '동료 화면']] as const) {
+      await expect(node(p, `e-rb2-${RUN}`), `${who} — 남이 바꾼 항목까지 되돌림`).toHaveCount(0, { timeout: 20_000 });
+      await expect(p.locator('#cv [id^="n-"]'), `${who} — 엔터티 수 = 시점`).toHaveCount(want.length, { timeout: 20_000 });
+      for (const e of want) {
+        await expect(node(p, e.id), `${who} — ${e.name}`).toBeVisible();
+        await expect(node(p, e.id)).toContainText(e.name);
+        for (const a of e.attrs) await expect(node(p, e.id), `${who} — ${e.name}.${a.name}`).toContainText(a.name);
+      }
+    }
+    await expect.poll(async () => (await auditRows(mod, '작업본 전체 되돌리기')).filter((x) => x.act === '작업본 전체 되돌리기').length).toBeGreaterThanOrEqual(2);
   });
 });
 
