@@ -326,15 +326,14 @@ test.describe('[내보내기]', () => {
       await m.locator('#ex-go').click();
       await expect(m).toBeHidden();
       const d = await dl;
-      const name = `${fileBase(a.name)}_논리_ERD.png`;
+      // 저장 이름 = 서버가 준 산출물 이름(산출물 화면과 같은 규칙 — TP3033-03)
+      const name = `${a.name}_ERD_v1.png`;
       expect(d.suggestedFilename()).toBe(name);
       await expect(toast(p, `공식 산출물(v1 확정본 배치·표제란) 전체 · PNG로 내보냈습니다 — ${name}`)).toBeVisible();
       expect((await pngInfo(p, await bytesOf(d))).ink, '그려진 화소가 있음').toBeGreaterThan(200);
       // 산출물 API 경로 — 감사는 서버가 남긴다(화면 사건은 보내지 않음)
       expect(clientEvents).toEqual([]);
-      const r = await adm!.get(`/api/v1/audit/events?q=${encodeURIComponent('내려받기 — ERD')}&limit=100`);
-      const rows = ((await r.json()) as { items: AuditRow[] }).items.filter((x) => x.act === '내려받기 — ERD' && JSON.stringify(x).includes(a.name));
-      expect(rows.length, '공식 ERD 내려받기 감사').toBeGreaterThan(0);
+      expect((await erdAudit(name)).map((x) => x.target), '감사 대상 = 저장한 파일 이름').toEqual([d.suggestedFilename()]);
     } finally {
       stopImportWorker(worker);
     }

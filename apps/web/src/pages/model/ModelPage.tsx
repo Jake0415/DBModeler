@@ -1406,8 +1406,15 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     if (isServerPending(session.getState())) return toast(WORK_PENDING, 'danger');
     setDoneAsk({ rev: workRevOf(work$.current, area.version.ver), ents: entsNow(), doc: docRev.current });
   };
+  // 캔버스가 실제로 그린 버전(TP3033-02) — 작업본 세션이면 영역의 지금 버전, 사본 · 확정본(docSourceOf)이면 그 사본의 버전. 열 수 없는 빈 캔버스면 null.
+  // 판정을 다시 읽는 동안(loading)은 앞의 값 유지 — 캔버스도 앞의 문서를 그대로 그린다(useDocSource와 같은 규칙, 문서가 바뀌면 편집기가 다시 마운트)
+  const drawnVer = useRef<number | null>(null);
+  if (session.name === sessionName(area.id, area.version.ver)) drawnVer.current = area.version.ver;
+  else if (confirm.view.kind === 'snap') drawnVer.current = confirm.view.ver;
+  else if (confirm.view.kind === 'reviewHidden') drawnVer.current = confirm.view.base;
   /** ERD 이미지 내보내기(T-P3-033) — 지금 캔버스의 노드 · 선 · 보이는 자리 */
   const erd = useErdExport({
+    drawnVer,
     me, area, system, layout,
     grab: () => {
       const r = (cvRef.current?.querySelector('.cv-flow-wrap') ?? cvRef.current)!.getBoundingClientRect();

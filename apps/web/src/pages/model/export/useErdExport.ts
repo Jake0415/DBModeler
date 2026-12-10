@@ -31,6 +31,7 @@ export const NO_PICTURE = 'ERD 그림을 만들지 못해 내보내지 않았습
 export const OFFICIAL_FAIL = '공식 ERD를 만들지 못했습니다 — 다시 내보내 보세요';
 export const OFFICIAL_SLOW = '공식 ERD를 만드는 데 오래 걸립니다 — 산출물 화면의 최근 만든 산출물에서 내려받으세요';
 const FAIL = 'ERD를 내보내지 않았습니다';
+export const NOTHING_DRAWN = `${FAIL} — 화면에 그려진 모델이 없습니다`;
 const MODE: Record<Layout, ErdImageMode> = { L: 'logical', P: 'physical', A: 'all' };
 const SCOPE_NAME: Record<ErdImageScope, string> = { view: '보이는 영역', area: '전체' };
 /** 산출물 상태 확인 — 1초마다, 최대 3분 */
@@ -54,7 +55,7 @@ export interface ErdExportCtl {
   onReason(reason: string | null): void;
 }
 
-export function useErdExport(p: { me: Me; area: Area; system: System; layout: Layout; /** 지금 캔버스의 노드 · 선 · 보이는 자리 */ grab: () => { nodes: readonly Node[]; edges: readonly Edge[]; rect: Box } }): ErdExportCtl {
+export function useErdExport(p: { me: Me; area: Area; system: System; layout: Layout; /** 캔버스가 그린 버전 — null = 그린 모델이 없음(열 수 없는 사본 등) */ drawnVer: { readonly current: number | null }; /** 지금 캔버스의 노드 · 선 · 보이는 자리 */ grab: () => { nodes: readonly Node[]; edges: readonly Edge[]; rect: Box } }): ErdExportCtl {
   const { me, area, system, layout } = p;
   const api = useApi();
   const today = useToday();
@@ -89,6 +90,9 @@ export function useErdExport(p: { me: Me; area: Area; system: System; layout: La
   };
 
   const image = async (o: ErdExportOptions): Promise<void> => {
+    // 감사에 남길 버전은 그림을 뜬 순간의 것(TP3033-02)
+    const ver = p.drawnVer.current;
+    if (ver === null) return toast(NOTHING_DRAWN, 'info');
     let blob: Blob;
     try {
       const g = p.grab();
@@ -97,7 +101,10 @@ export function useErdExport(p: { me: Me; area: Area; system: System; layout: La
       if (!gone.current) toast(NO_PICTURE, 'danger');
       return;
     }
-    const r = await api.call('auditClientEvent', { body: { event: 'model.erd_export', areaId: area.id, ver: area.version.ver, scope: o.scope, format: o.format, mode: MODE[layout] } });
+    // 기다리는 사이 화면을 떠났거나 영역 · 문서가 바뀌었으면(편집기가 내려감) 감사 · 저장 · 토스트를 하지 않는다(TP3033-01)
+    if (gone.current) return;
+    const r = await api.call('auditClientEvent', { body: { event: 'model.erd_export', areaId: area.id, ver, scope: o.scope, format: o.format, mode: MODE[layout] } });
+    if (gone.current) return;
     if (!r.ok) return refuse(r);
     const name = erdNameOf(system.name, area.name, layout, o.format);
     saveBlob(blob, name);
@@ -115,22 +122,23 @@ export function useErdExport(p: { me: Me; area: Area; system: System; layout: La
       return refuse(made);
     }
     toast('서버에서 공식 ERD를 그리는 중…', 'info');
-    let status = made.data.status;
+    let { status, fileName } = made.data;
     for (let i = 0; status !== 'done' && status !== 'failed'; i++) {
       if (i >= POLL_MAX) return toast(OFFICIAL_SLOW, 'info');
       if (i) await new Promise((ok) => setTimeout(ok, POLL_MS));
       if (gone.current) return;
       const r = await getExport(api, made.data.id);
       if (!r.ok) return refuse(r);
-      status = r.data.status;
+      ({ status, fileName } = r.data);
     }
     if (gone.current) return;
     if (status === 'failed') return toast(OFFICIAL_FAIL, 'danger');
-    const name = erdNameOf(system.name, area.name, shown, o.format);
-    const f = await downloadExportFile(made.data.id, name);
+    const f = await downloadExportFile(made.data.id, fileName);
+    if (gone.current) return; // TP3033-01 — 파일을 기다리는 사이 떠남
     if (!f.ok) return refuse(f);
-    saveBlob(f.blob, name);
-    toast(`공식 산출물(v${confVer} 확정본 배치·표제란) 전체 · ${o.format.toUpperCase()}로 내보냈습니다 — ${name}`);
+    // 저장 이름 = 서버가 준 산출물 이름(산출물 화면 · 감사 대상과 같다 — TP3033-03)
+    saveBlob(f.blob, f.fileName);
+    toast(`공식 산출물(v${confVer} 확정본 배치·표제란) 전체 · ${o.format.toUpperCase()}로 내보냈습니다 — ${f.fileName}`);
   };
 
   const start = (job: () => Promise<void>): void => {

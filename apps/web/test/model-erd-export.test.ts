@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 // 모델 화면 ERD 이미지 내보내기(T-P3-033 — 목업 model.html 35 ~ 44 · 2657 ~ 2704줄): 메뉴 · 그림(SVG · PNG · PDF) · 감사 뒤 저장 · 막음 · 공식 산출물.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import type { Edge, Node } from '@xyflow/react';
 import { renderApp, type Responder } from './render';
 import { area, fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
 import { installFlowFakes, resetFlowSize, sampleSnapshot, useMemoryPort } from './modelFixtures';
 import { pdfOf, pictureOf, rasterScale, svgBlob, svgOf, toBlob } from '../src/pages/model/export/erdImage';
+import { meta, modelDoc, snapshot, ver } from './modelVersionsServer';
 import { denyOf, erdNameOf } from '../src/pages/model/export/useErdExport';
 
 beforeAll(() => installFlowFakes());
@@ -37,15 +38,16 @@ const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySele
 const toasts = () => [...document.querySelectorAll('#toasts .toast .tx')].map((t) => t.textContent);
 const read = (b: Blob) => b.text();
 const A1_ID = '0e9b3c1a-1111-4222-8333-444455556666';
+const A2_ID = '0e9b3c1a-1111-4222-8333-444455558888';
 const EXP_ID = '0e9b3c1a-1111-4222-8333-444455557777';
 const EVENTS = '/api/v1/audit/client-events';
-type Over = (u: URL, init: RequestInit) => { status: number; body?: unknown } | Response | undefined;
+type Over = (u: URL, init: RequestInit) => { status: number; body?: unknown } | Response | Promise<{ status: number; body?: unknown }> | undefined;
 
-async function open(o: { who?: string; baseVer?: number | null; over?: Over; sysCode?: string } = {}) {
+async function open(o: { who?: string; baseVer?: number | null; over?: Over; sysCode?: string; snap?: string; state?: 'edit' | 'review' } = {}) {
   const mp = useMemoryPort({ seed: sampleSnapshot() });
   restores.push(mp.restore);
-  const a = area({ id: A1_ID, name: '인사 · 급여', systemCode: o.sysCode ?? 'ERP', version: { ver: 3, state: 'edit', baseVer: o.baseVer ?? null, rev: 1, work: null } });
-  const f = fakeCatalog(meOf(o.who ?? 'tmod'), [sys({ code: 'ERP', name: '통합ERP' }), sys({ code: 'RQMS', name: '요구사항관리' })], [a]);
+  const a = area({ id: A1_ID, name: '인사 · 급여', systemCode: o.sysCode ?? 'ERP', version: { ver: 3, state: o.state ?? 'edit', baseVer: o.baseVer ?? null, rev: 1, work: null } });
+  const f = fakeCatalog(meOf(o.who ?? 'tmod'), [sys({ code: 'ERP', name: '통합ERP' }), sys({ code: 'RQMS', name: '요구사항관리' })], [a, area({ id: A2_ID, name: '다른 영역', systemCode: 'ERP' })]);
   const sent: Array<{ method: string; path: string; body: unknown }> = [];
   const responder: Responder = async (url, init) => {
     const u = new URL(url, 'http://x');
@@ -55,15 +57,29 @@ async function open(o: { who?: string; baseVer?: number | null; over?: Over; sys
     if (u.pathname === EVENTS) return { status: 204 };
     return f.responder(url, init);
   };
-  renderApp(`/model?area=${A1_ID}`, responder);
+  const { go } = renderApp(`/model?area=${A1_ID}${o.snap ? `&snap=${o.snap}` : ''}`, responder);
   await waitFor(() => expect($('#world .react-flow__node')).toBeTruthy());
-  return { sent, events: () => sent.filter((s) => s.path === EVENTS) };
+  return { go, sent, events: () => sent.filter((s) => s.path === EVENTS) };
 }
 const menuOpen = () => $('#expmenu')!.classList.contains('open');
 const openMenu = () => {
   fireEvent.click($('#b-export')!);
   expect(menuOpen()).toBe(true);
 };
+/** 풀어 줄 때까지 기다리는 응답 */
+function gate<T>() {
+  let open!: (v: T) => void;
+  const wait = new Promise<T>((ok) => (open = ok));
+  return { wait, open };
+}
+/** 늦은 응답의 뒷일이 다 돌 때까지 — ‘일어나지 않음’ 단언 전에 */
+const settle = () => act(() => new Promise<void>((ok) => setTimeout(ok, 80)));
+/** 다른 업무 영역으로 바꾼다 — 앞 편집기가 내려간 뒤까지 */
+async function leaveTo(t: Awaited<ReturnType<typeof open>>, to: string) {
+  t.go(to);
+  await waitFor(() => expect(screen.getByTestId('location').textContent).toBe(to));
+  await settle();
+}
 const press = (box: string, name: string) => fireEvent.click([...document.querySelectorAll<HTMLButtonElement>(`${box} button`)].find((b) => b.textContent === name)!);
 const on = (box: string) => [...document.querySelectorAll(`${box} button.on`)].map((b) => b.textContent);
 
@@ -195,6 +211,78 @@ describe('화면 그림 내보내기', () => {
     await waitFor(() => expect(toasts()).toEqual(['ERD 내보내기는 모델러 · DA · 기관 담당자 · 감리만 할 수 있습니다']));
     expect([t.events(), saved]).toEqual([[], []]);
   });
+  it.each([['다른 영역', `/model?area=${A2_ID}`], ['다른 화면', '/']])('[TP3033-01] 감사 응답을 기다리는 동안 %s(으)로 떠나면 저장 · 토스트 없음', async (_n, to) => {
+    const g = gate<{ status: number }>();
+    const t = await open({ over: (u) => (u.pathname === EVENTS ? g.wait : undefined) });
+    openMenu();
+    press('#ex-fmt', 'SVG');
+    fireEvent.click($('#ex-go')!);
+    await waitFor(() => expect(t.events()).toHaveLength(1));
+    await leaveTo(t, to);
+    g.open({ status: 204 });
+    await settle();
+    expect(saved).toEqual([]);
+    expect(toasts().filter((x) => x!.includes('내보냈습니다'))).toEqual([]);
+  });
+  it('[TP3033-01] 그림을 만드는 동안 영역을 바꾸면 감사도 저장도 하지 않는다', async () => {
+    const g = gate<void>();
+    let started = false;
+    vi.stubGlobal('Image', class { onload: (() => void) | null = null; set src(_: string) { started = true; void g.wait.then(() => this.onload?.()); } });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => ({ fillRect() {}, drawImage() {} })) as never);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb: BlobCallback) => cb(new Blob(['x'], { type: 'image/png' })));
+    const t = await open();
+    openMenu();
+    fireEvent.click($('#ex-go')!);
+    await waitFor(() => expect(started).toBe(true));
+    await leaveTo(t, `/model?area=${A2_ID}`);
+    g.open();
+    await settle();
+    expect([t.events(), saved]).toEqual([[], []]);
+  });
+  describe('[TP3033-02] 감사 버전 = 캔버스가 그린 버전', () => {
+    const go = async (t: Awaited<ReturnType<typeof open>>) => {
+      openMenu();
+      press('#ex-scope', '전체');
+      press('#ex-fmt', 'SVG');
+      fireEvent.click($('#ex-go')!);
+      await waitFor(() => expect(saved).toHaveLength(1));
+      return t.events().map((e) => (e.body as { ver: number }).ver);
+    };
+    const body = { ...sampleSnapshot() } as unknown as Record<string, unknown>;
+    const serve = (cur: 'edit' | 'review'): Over => (u) => {
+      const v2 = snapshot({ meta: meta({ ver: 2, areaId: A1_ID }), kind: 'confirmed', docId: 'REQ-2', body });
+      if (u.pathname === `/api/v1/areas/${A1_ID}/versions`) return { status: 200, body: { latestConfirmed: 2, items: [ver({ ver: 3, state: cur }), ver({ ver: 2, state: 'confirmed', docId: 'REQ-2', snapshot: v2.meta })] } };
+      if (u.pathname === `/api/v1/areas/${A1_ID}/versions/2/snapshot`) return { status: 200, body: v2 };
+      if (u.pathname === '/api/v1/approvals/REQ-2') return { status: 200, body: modelDoc({ id: 'REQ-2', area: A1_ID, step: 'done' }) };
+      return undefined;
+    };
+    it('?snap= v2 확정본 사본(작업본 v3) → ver 2', async () => {
+      expect(await go(await open({ baseVer: 2, snap: 'REQ-2', over: serve('edit') }))).toEqual([2]);
+    });
+    it('결재 중 v3을 볼 수 없어 마지막 확정본 v2를 그림 → ver 2', async () => {
+      expect(await go(await open({ baseVer: 2, state: 'review', over: serve('review') }))).toEqual([2]);
+    });
+    it('작업본 → ver 3', async () => {
+      expect(await go(await open({ baseVer: 2, over: serve('edit') }))).toEqual([3]);
+    });
+    it('그린 모델이 없는 사본(열 수 없음) → 요청 · 저장 없이 안내', async () => {
+      const mp = useMemoryPort();
+      restores.push(mp.restore);
+      const f = fakeCatalog(meOf('tmod'), [sys({ code: 'ERP', name: '통합ERP' })], [area({ id: A1_ID, name: '인사', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1, work: null } })]);
+      const events: string[] = [];
+      renderApp(`/model?area=${A1_ID}&snap=NONE`, (url, init) => {
+        const u = new URL(url, 'http://x');
+        if (u.pathname === EVENTS) events.push(url);
+        return (serve('edit')(u, init) as { status: number } | undefined) ?? (u.pathname.startsWith('/api/v1/approvals/') ? { status: 404, body: { code: 'NOT_FOUND', message: 'x' } } : f.responder(url, init));
+      });
+      await waitFor(() => expect(document.body.textContent).toContain('작업본을 대신 보여 주지 않습니다'));
+      openMenu();
+      press('#ex-fmt', 'SVG');
+      fireEvent.click($('#ex-go')!);
+      await waitFor(() => expect(toasts()).toContain('ERD를 내보내지 않았습니다 — 화면에 그려진 모델이 없습니다'));
+      expect([events, saved]).toEqual([[], []]);
+    });
+  });
   it('세션이 끝났으면(401) 로그인으로', async () => {
     await open({ over: (u) => (u.pathname === EVENTS ? { status: 401, body: { code: 'SESSION_EXPIRED', message: 'x' } } : undefined) });
     openMenu();
@@ -220,20 +308,40 @@ describe('공식 산출물', () => {
     fireEvent.click($('#ex-official')!);
     fireEvent.click($('#ex-go')!);
   };
-  const stubFile = (r: () => Response) => {
+  const stubFile = (r: () => Response | Promise<Response>) => {
     const real = globalThis.fetch;
     vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => (String(url) === `/api/v1/exports/${EXP_ID}/file` ? r() : real(url, init))));
   };
   it('[BH-model-050] 산출물 API(ERD · 확정본)로 만들고 내려받기 — 클라이언트 감사는 보내지 않음(서버가 남김)', async () => {
-    stubFile(() => new Response('PNGDATA', { status: 200 }));
+    stubFile(() => new Response('PNGDATA', { status: 200, headers: { 'content-disposition': `attachment; filename="x.png"; filename*=UTF-8''${encodeURIComponent('인사 · 급여_ERD_v2.png')}` } }));
     const t = await open({ baseVer: 2, over: official({ states: ['running', 'done'] }) });
     go();
     await waitFor(() => expect(saved).toHaveLength(1), { timeout: 4000 });
     expect(t.sent.find((s) => s.method === 'POST' && s.path.endsWith('/exports'))!.body).toEqual({ kind: 'erd', format: 'png', basis: 'confirmed', ver: 2, erd: { notation: 'logical' } });
-    expect(saved[0]!.name).toBe('통합ERP_인사_급여_논리_ERD.png');
+    // TP3033-03: 저장 이름 = 서버가 준 이름(감사 대상 · 산출물 화면과 같다)
+    expect(saved[0]!.name).toBe('인사 · 급여_ERD_v2.png');
     expect(await read(saved[0]!.blob)).toBe('PNGDATA');
     expect(t.events()).toEqual([]);
-    expect(toasts()).toContain('공식 산출물(v2 확정본 배치·표제란) 전체 · PNG로 내보냈습니다 — 통합ERP_인사_급여_논리_ERD.png');
+    expect(toasts()).toContain('공식 산출물(v2 확정본 배치·표제란) 전체 · PNG로 내보냈습니다 — 인사 · 급여_ERD_v2.png');
+  });
+  it('[TP3033-03] 파일 응답에 이름이 없으면 산출물 행의 이름', async () => {
+    stubFile(() => new Response('X', { status: 200 }));
+    await open({ baseVer: 2, over: official() });
+    go();
+    await waitFor(() => expect(saved.map((x) => x.name)).toEqual(['서버이름.png']));
+  });
+  it('[TP3033-01] 파일 응답을 기다리는 동안 영역을 바꾸면 저장 · 토스트 없음', async () => {
+    const g = gate<Response>();
+    let asked = false;
+    stubFile(() => ((asked = true), g.wait));
+    const t = await open({ baseVer: 2, over: official() });
+    go();
+    await waitFor(() => expect(asked).toBe(true));
+    await leaveTo(t, `/model?area=${A2_ID}`);
+    g.open(new Response('PNGDATA', { status: 200 }));
+    await settle();
+    expect(saved).toEqual([]);
+    expect(toasts().filter((x) => x!.includes('내보냈습니다'))).toEqual([]);
   });
   it('만들기 실패(failed) · 파일 받기 실패 — 저장하지 않고 안내', async () => {
     await open({ baseVer: 2, over: official({ states: ['failed'] }) });
