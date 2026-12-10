@@ -6,7 +6,7 @@
  */
 import type { ApiClient, ApiResult } from '@neodb/api-client';
 import type { DictBatchKind, DictBatchMode } from '@neodb/domain';
-import type { DictBatch, DictBatchDetail, DictBatchPage, DictBatchRowPage } from './types';
+import type { DictBatch, DictBatchDetail, DictBatchFixes, DictBatchFixResult, DictBatchPage, DictBatchRowPage } from './types';
 
 const BASE = '/api/v1/dict-batches';
 
@@ -38,6 +38,18 @@ export function dictBatchPort(api: ApiClient) {
     /** GET /dict-batches/{id}/rows — 첫 쪽(분류 결과 표 · 예시 값) */
     rows(id: string, limit: number): Promise<ApiResult<DictBatchRowPage>> {
       return api.request<DictBatchRowPage>('GET', `${BASE}/{id}/rows`, { path: { id }, query: { limit } });
+    },
+    /** GET /dict-batches/{id}/rows — 키셋 쪽(cursor = 앞 쪽 nextCursor). 5단계는 끝까지 차례로 받아 가상화 표에 쌓는다 */
+    rowsPage(id: string, cursor: string | null, limit: number, signal?: AbortSignal): Promise<ApiResult<DictBatchRowPage>> {
+      return api.request<DictBatchRowPage>('GET', `${BASE}/{id}/rows`, { path: { id }, query: { limit, ...(cursor ? { cursor } : {}) }, ...(signal ? { signal } : {}) });
+    },
+    /** POST /dict-batches/{id}/fixes — 보정 · 자동 수정 · 찾아 바꾸기 · 선택 · 되돌리기(같은 재판정). preview면 저장하지 않고 판정만 */
+    fixes(id: string, rev: number, body: DictBatchFixes): Promise<ApiResult<DictBatchFixResult>> {
+      return api.request<DictBatchFixResult>('POST', `${BASE}/{id}/fixes`, { path: { id }, ifMatch: rev, body });
+    },
+    /** GET /dict-batches/{id}/files/{variant} — 보정본(fixed) · 오류 가이드(guide). 파일 이름은 Content-Disposition */
+    file(id: string, variant: 'original' | 'fixed' | 'guide' | 'applied'): Promise<ApiResult<Blob>> {
+      return api.request<Blob>('GET', `${BASE}/{id}/files/{variant}`, { path: { id, variant }, responseType: 'blob' });
     },
     /** PUT /dict-batches/{id}/mapping(202) — 열 매핑을 바꿔 다시 읽는다 */
     mapping(id: string, rev: number, overrides: Record<string, string | null>): Promise<ApiResult<DictBatch>> {

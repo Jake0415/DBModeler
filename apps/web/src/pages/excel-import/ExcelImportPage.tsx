@@ -6,7 +6,7 @@
  */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router';
-import { DICT_BATCH_CMP, DICT_BATCH_CALC, DICT_BATCH_HEADER_SPECS, DICT_BATCH_POLL_MS, DICT_ROW_LABELS, DICT_ROW_STATE_META, type DictBatchKind, type DictBatchMode, type DictRowValues } from '@neodb/domain';
+import { DICT_BATCH_HEADER_SPECS, DICT_BATCH_POLL_MS, type DictBatchKind, type DictBatchMode, type DictRowValues } from '@neodb/domain';
 import { mapHeaders, type HeaderSpec } from '@neodb/rules';
 import { useApi, useMeData, useToday } from '../../context';
 import { canNow } from '../../session/access';
@@ -21,7 +21,6 @@ import { saveBlob } from '../ddl/outputsPort';
 import { dictBatchPort } from './dictBatchPort';
 import {
   CANCELLED,
-  CHIP_ORDER,
   DROP_LATE,
   KINDS,
   MISSING_HINT,
@@ -64,7 +63,8 @@ import {
   type FileProblem,
   type XStep,
 } from './excelRules';
-import type { DictBatch, DictBatchRow, HeaderMapLite } from './types';
+import type { DictBatch, HeaderMapLite } from './types';
+import { ReviewStep } from './ReviewStep';
 import './excel-import.css';
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -109,7 +109,8 @@ export function ExcelImportPage() {
   const [hm, setHm] = useState<HeaderMapLite | null>(null);
   const [ov, setOv] = useState<Record<number, string | null>>({});
   const [example, setExample] = useState<DictRowValues>({});
-  const [rows, setRows] = useState<DictBatchRow[]>([]);
+  /** 5단계 하단 안내(BH-093) — 결과 검토가 정한다 */
+  const [hint5, setHint5] = useState('');
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState<string | null>(null);
   const [redirect, setRedirect] = useState<string | null>(null);
@@ -257,7 +258,6 @@ export function ExcelImportPage() {
     setBatch(null);
     setHm(null);
     setOv({});
-    setRows([]);
     if (file) {
       setFile(null);
       toast(kindChangedToast(k), 'info');
@@ -268,7 +268,6 @@ export function ExcelImportPage() {
     setBatch(null);
     setHm(null);
     setOv({});
-    setRows([]);
     setFile(null);
   };
   const trySample = () => {
@@ -383,8 +382,6 @@ export function ExcelImportPage() {
     }
     setCur(5);
     toast(doneToast(res.b.no), 'info');
-    const rr = await port.rows(res.b.id, 200);
-    if (mounted.current && rr.ok) setRows(rr.data.items);
   };
   // 예시 값 — 행이 저장된 뒤(읽기를 마친 묶음)의 첫 행
   useEffect(() => {
@@ -538,13 +535,8 @@ export function ExcelImportPage() {
   const fileName = batch?.fileName ?? file?.name ?? '';
   const ext = (/\.([a-z0-9]+)$/i.exec(fileName)?.[1] ?? 'xlsx').toUpperCase();
   const pct = batch?.progress ?? 0;
-  const counts = saved?.counts ?? null;
-  const total = counts ? Object.values(counts).reduce((a, n) => a + n, 0) : 0;
   const pickKeys = (DICT_BATCH_HEADER_SPECS[kind].keys as readonly string[]).filter((k) => !k.startsWith('_'));
   const labels = DICT_BATCH_HEADER_SPECS[kind].labels as Record<string, string>;
-  const cols = DICT_BATCH_CMP[kind].filter((k) => !(kind === 'domain' && k === 'scale'));
-  const gridCols = kind === 'term' ? (['name', 'abbr', 'dom', 'desc'] as const) : cols;
-  const calc = DICT_BATCH_CALC[kind] as readonly string[];
   const showNext = !(cur >= 5 && !canWrite) && cur !== 6;
   // 3단계 — 필수 열이 연결되지 않으면 [검증 시작] 흐리게 + 이유(TP3104-02)
   const mapBlocked = cur === 3 && !!preview && preview.missing.length > 0;
@@ -975,60 +967,21 @@ export function ExcelImportPage() {
             </>,
           )}
 
-          {step(
-            5,
-            <>
-              <div className="toolbar" id="chips" tabIndex={-1} ref={chipsRef}>
-                {counts ? (
-                  <span className="flex u-gap-8" role="group" aria-label="행 상태">
-                    <span className="chip">
-                      전체 <span className="n">{total}</span>
-                    </span>
-                    {CHIP_ORDER.map(([k, l]) => (
-                      <span key={k} className={`chip${counts[k] ? '' : ' zero'}`} title={DICT_ROW_STATE_META[k].action}>
-                        {l} <span className="n">{counts[k]}</span>
-                      </span>
-                    ))}
-                  </span>
-                ) : null}
-              </div>
-              <div className="scroll">
-                <table className="tbl">
-                  <thead id="grid-head">
-                    <tr>
-                      <th>행</th>
-                      <th>상태</th>
-                      {gridCols.map((c) => (
-                        <th key={c}>
-                          {(DICT_ROW_LABELS[kind] as Record<string, string>)[c] ?? c}
-                          {calc.includes(c) ? <span className="caption faint"> 계산</span> : null}
-                        </th>
-                      ))}
-                      <th>사유 · 규칙</th>
-                    </tr>
-                  </thead>
-                  <tbody id="grid-body">
-                    {rows.map((r) => {
-                      const m = DICT_ROW_STATE_META[r.st];
-                      return (
-                        <tr key={r.n} className={`row-${m.tone}`}>
-                          <td>{r.r ?? '—'}</td>
-                          <td>
-                            <span className={`badge${m.tone === 'mute' ? '' : ` b-${m.tone}`}`}>{m.label}</span>
-                          </td>
-                          {gridCols.map((c) => (
-                            <td key={c}>{(r.values as Record<string, string | undefined>)[c] ?? ''}</td>
-                          ))}
-                          <td>{r.rule ? `${r.rule} · ${r.why}` : r.why}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </>,
-            'u-flex-col',
-          )}
+          <section className={`stepview${cur === 5 ? ' on' : ''}`} data-step={5}>
+            {cur === 5 && saved ? (
+              <ReviewStep
+                kind={saved.kind}
+                batch={saved}
+                port={port}
+                canWrite={canWrite}
+                roReason={RO_REASON}
+                onBatch={setBatch}
+                onHint={setHint5}
+                handleAuth={handleAuth}
+                chipsRef={chipsRef}
+              />
+            ) : null}
+          </section>
 
           {step(6, h2('신청'))}
 
@@ -1041,7 +994,7 @@ export function ExcelImportPage() {
             </span>
             <span className="grow" />
             <span className="caption muted" id="hint" aria-live="polite">
-              {mapBlocked ? MISSING_HINT : hintText(cur, !!file)}
+              {mapBlocked ? MISSING_HINT : cur === 5 ? hint5 : hintText(cur, !!file)}
             </span>
             {showNext ? (
               <button className="btn primary" type="button" id="next" disabled={nextDisabled(cur, !!file) || busy || mapBlocked} title={mapBlocked ? MISSING_HINT : undefined} onClick={() => void onNext()}>
