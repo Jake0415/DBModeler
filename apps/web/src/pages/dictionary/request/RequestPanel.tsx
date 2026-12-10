@@ -563,8 +563,7 @@ function PanelBody(props: PanelProps) {
     }
     if (r.op !== 'add') return;
     setFirst(false);
-    focusSel.current = '.rq-form:not([hidden]) input:not([readonly]):not([disabled]), .rq-form:not([hidden]) select';
-    focusNow((n) => n + 1);
+    setTimeout(() => bodyRef.current?.querySelector<HTMLElement>('.rq-form:not([hidden]) input:not([readonly]):not([disabled]), .rq-form:not([hidden]) select')?.focus(), 0);
     upd((cur) => removeRow(cur, r.key));
     const k = r.kind as FormKind;
     setKind(k);
