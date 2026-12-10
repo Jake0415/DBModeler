@@ -588,7 +588,17 @@ test('[S-05] F-503 · F-504 확인만(고치지 않음) — 트리 Shift+F10 메
   await p.locator('#lt-m').click();
 });
 
-// TP3037-02(T-P3-037 수정 1): 끌기 단언을 고치자 제품 결함이 드러나 이 부분만 떼어 fixme(D-091 — 단언 약화 금지 · 직렬 묶음의 뒤 시험은 계속 돈다)
+// TP3037-R1-02(T-P3-037 수정 2): 미니맵 표시 · 숨김 계약(F-517 · F-665)은 실행되는 시험에 둔다(D-091 · D-094 §6) — fixme는 아래 끌기 단언만
+test('[S-05] F-517 · F-665 시스템 전체 ERD 미니맵 — 시스템 미니맵 하나만 보이고 캔버스 미니맵은 숨김', async () => {
+  test.setTimeout(60_000);
+  const p = P.tmod;
+  await p.locator('nav.mtree a.tl', { hasText: '시스템 전체 ERD' }).click();
+  await expect(p).toHaveURL(/\/model\?sys=1/, { timeout: 15_000 });
+  await expect(p.locator('#sys-mini'), 'F-517 시스템 전체 ERD 미니맵(#sys-mini) 보임').toBeVisible({ timeout: 10_000 });
+  await expect(p.locator('#cv-mini'), 'F-665 시스템 전체 ERD에서 캔버스 미니맵은 숨김(미니맵 하나)').toBeHidden();
+});
+
+// TP3037-02(T-P3-037 수정 1): 끌기 단언을 고치자 제품 결함이 드러나 끌기 부분만 떼어 fixme(D-091 — 단언 약화 금지 · 직렬 묶음의 뒤 시험은 계속 돈다)
 test('[S-05] F-517 시스템 전체 ERD 미니맵 — 테두리를 끌면 보이는 범위가 끈 거리만큼 따라옴', async () => {
   test.fixme(true, 'F-517 제품 결함: 시스템 전체 ERD 미니맵(SystemView.tsx 75 onPointerDown)은 누른 점을 가운데로 옮기기만 하고 끌기(pointermove)를 따라가지 않음 — 목업 model.html 2076 · 2093 ~ 2097 테두리 끌기. 2026-12-10 실행: 누른 직후 {x:1276,y:910} 뒤 (30,20) 끌어도 테두리 그대로');
   test.setTimeout(60_000);
@@ -599,7 +609,6 @@ test('[S-05] F-517 시스템 전체 ERD 미니맵 — 테두리를 끌면 보이
   // F-924 · F-931: F-665 고침(#cv data-sys — 캔버스 미니맵 숨김) 뒤 원래 강도로 — 시스템 미니맵(#sys-mini)을 지정해 잡고, 못 찾거나 끌어도 보이는 범위가 그대로면 실패
   const mm = p.locator('#sys-mini');
   await expect(mm, 'F-517 시스템 전체 ERD 미니맵(#sys-mini) 보임').toBeVisible({ timeout: 10_000 });
-  await expect(p.locator('#cv-mini'), 'F-665 시스템 전체 ERD에서 캔버스 미니맵은 숨김(미니맵 하나)').toBeHidden();
   // 미니맵 안 ‘보이는 범위’ 테두리(rect[data-frame])의 위치가 끌기로 바뀌는지
   // TP3037-02: 목업 model.html 2076 · 2093 ~ 2097 — 테두리 안을 누르면 그 자리에서 잡기만 하고(이동 없음), 끄는 동안 · 놓은 뒤 테두리가 끈 거리만큼 따라온다.
   // 기준 = 누른 ‘직후’ 위치 — 누르는 순간의 이동(클릭 = 가운데로)만으로는 통과하지 않는다. 위치는 화면 좌표(미니맵 크기 배율과 무관)

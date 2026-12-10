@@ -4,6 +4,11 @@ import { parseEnv } from 'node:util';
 import { expect } from '@playwright/test';
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import { test } from '../fixtures/account-auth';
+import { resetScenarioBeforeAll, restoreSeed } from '../fixtures/scenario-db';
+
+// TP3037-R1-01(T-P3-037 수정 2): 가드가 회귀해 비밀번호가 실제로 바뀌면 API로 되돌려도 해시 · 변경 시각 · 세션 리비전이 남아 시드 지문이 달라진다 —
+// 그래서 시드 복원 절차(파일 시작 · 끝 TEMPLATE에서 다시 만들기 + 지문 비교)로 격리하고, 실패 경로는 그 자리에서 restoreSeed()로 되돌린다.
+resetScenarioBeforeAll();
 
 // 쓰기 요청 행위자 확인(F-721 · D-077 · T-P3-003) — 두 탭 E2E.
 // 탭 A가 계정 A로 로그인해 있는 동안 같은 브라우저의 세션 쿠키가 계정 B로 바뀐 뒤(다른 컨텍스트에서 B로 로그인해 쿠키를 옮김),
@@ -66,13 +71,11 @@ test('[F-721] 탭 A 로그인 뒤 쿠키가 계정 B로 바뀌면 A의 쓰기는
     }
     verified = true;
   } finally {
-    // 원복 — 시험이 실패해 비밀번호가 바뀌었으면 API로 되돌리고(공통 시험 비밀번호), 옛 비밀번호 로그인으로 실패 횟수도 0으로(시드 계정 지문 그대로)
-    for (const acc of verified ? [] : [B, A]) {
-      if ((await loginStatus(acc.id, fresh)) === 200) {
-        await check.request.post('/api/v1/auth/password', { data: { current: fresh, next: password }, headers: { 'x-neodb-actor': acc.id } });
-      }
-      await loginStatus(acc.id, password);
-    }
     await check.close();
+    // 실패 경로 격리(TP3037-R1-01) — 단언이 하나라도 실패했으면(비밀번호 · 실패 횟수 · 세션이 바뀌었을 수 있음) 시드 TEMPLATE에서 다시 만들고 시작 지문과 비교한다(다르면 던짐)
+    if (!verified) {
+      const now = await restoreSeed();
+      console.log(`[TP3037-R1-01] 실패 경로 시드 복원 — 지문 ${now.fingerprint} = 시작 지문`);
+    }
   }
 });
