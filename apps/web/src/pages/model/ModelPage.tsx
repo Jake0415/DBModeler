@@ -38,6 +38,7 @@ import { PhysPreviewOn } from './dict/physPreview';
 import { createDocView, type DocView } from './docView';
 import * as ed from './edits';
 import { registerModelExtensions } from './ext';
+import { useErdExport } from './export/useErdExport';
 import { DEMO_RO, ModelHead, demoOf, type WorkHead } from './ModelHead';
 import { CompBar, compOf, jumpBad } from './CompBar';
 import { STEP_NAME } from '../approvals/apprRules';
@@ -1405,6 +1406,15 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     if (isServerPending(session.getState())) return toast(WORK_PENDING, 'danger');
     setDoneAsk({ rev: workRevOf(work$.current, area.version.ver), ents: entsNow(), doc: docRev.current });
   };
+  /** ERD 이미지 내보내기(T-P3-033) — 지금 캔버스의 노드 · 선 · 보이는 자리 */
+  const erd = useErdExport({
+    me, area, system, layout,
+    grab: () => {
+      const r = (cvRef.current?.querySelector('.cv-flow-wrap') ?? cvRef.current)!.getBoundingClientRect();
+      const a = canvas.current!.toFlow(r.left, r.top), z = canvas.current!.zoom();
+      return { nodes, edges: flow.edges, rect: { x: a.x, y: a.y, w: r.width / z, h: r.height / z } };
+    },
+  });
   const workHead: WorkHead = { badge: wbIn.snap ? null : workBadge(area.version, workRec, own.length), btn: wb ? { ...wb, onClick: onWorkBtn } : null };
   // 실시간 결재 잠금(세션 lock review · confirmed)이 버전 목록 재조회보다 먼저 — 진행 띠 단추를 바로 흐리게(F-669 · BH-model-492)
   const lockState = state.lock && (state.lock.reason === 'review' || state.lock.reason === 'confirmed') && (state.lock.ver === undefined || state.lock.ver === area.version.ver) ? state.lock.reason : null;
@@ -1420,7 +1430,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
 
   return (
     <div id="content" className={`page model-page${access.state !== 'show' ? ' viewonly' : ''}`}>
-      <ModelHead demo={demo} bad={comp.bad} me={me} area={area} system={system} state={state} access={access} onRetry={retrySave} confirm={confirm} work={workMenu} copyTail={copies > 0} workHead={workHead} />
+      <ModelHead demo={demo} bad={comp.bad} me={me} area={area} system={system} state={state} access={access} onRetry={retrySave} confirm={confirm} work={workMenu} copyTail={copies > 0} workHead={workHead} erd={erd} />
       <div className="compbar">
         <CompBar
           comp={comp}

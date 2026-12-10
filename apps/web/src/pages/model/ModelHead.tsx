@@ -2,6 +2,7 @@
  * 모델 화면 머리 — 경로(시스템 / 영역) · 영역 화면 메뉴 · 버전 배지 #ver · 저장 상태 #savest · 접속자 #avs · [⋯] · #confirm-btn 자리(603).
  * 저장 · 접속자는 포트 값으로만 그린다(BH-model-029 ~ 031 · 037 · 038). 603 자리: #ver(SnapBadge) · ⋯ 메뉴(ConfirmMoreItems) · #confirm-btn(ConfirmButton) — 603w가 꽂는다.
  */
+import { useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import type { Area, Me, System } from '@neodb/api-client';
 import { DropMenu } from '../../shell/DropMenu';
@@ -14,6 +15,8 @@ import { snapOf } from '../model-confirm/host';
 import { SnapBadge } from '../model-confirm/SnapBanner';
 import type { ConfirmCtl } from '../model-confirm/useConfirmCtl';
 import type { WorkBtn } from './workRules';
+import { ExportMenu } from './export/ExportMenu';
+import type { ErdExportCtl } from './export/useErdExport';
 
 /** 더 보기의 작업본 기록 · 지운 항목 · 가져오기 취소(T-P2-406r — 목업 #mi-work · #mi-trash · #mi-impundo 31 ~ 33 · drawMore 2453). null = 숨김 */
 export interface WorkMenu {
@@ -39,7 +42,7 @@ export const DEMO_RO = '예시 화면은 조회 전용입니다 — 저장·확�
 const DEMO_BADGE = '예시 · 저장 안 함';
 const DEMO_NAME: Record<Demo, string> = { resolved: '미준수 해결 후', applied: '표준 맞추기 적용 후' };
 
-export function ModelHead({ me, area, system, state, access, onRetry, confirm, work, copyTail, workHead, demo = null, bad = 0 }: { demo?: Demo | null; bad?: number; me: Me; area: Area; system: System; state: SessionState; access: EditAccess; onRetry(): void; confirm?: ConfirmCtl; work?: WorkMenu; copyTail?: boolean; workHead?: WorkHead }) {
+export function ModelHead({ me, area, system, state, access, onRetry, confirm, work, copyTail, workHead, erd = null, demo = null, bad = 0 }: { /** ERD 이미지 내보내기(T-P3-033) — 없으면 자리 없음 */ erd?: ErdExportCtl | null; demo?: Demo | null; bad?: number; me: Me; area: Area; system: System; state: SessionState; access: EditAccess; onRetry(): void; confirm?: ConfirmCtl; work?: WorkMenu; copyTail?: boolean; workHead?: WorkHead }) {
   // 서버 state 알림으로 검토 중 · 확정이 되면(BH-model-028 · 033 · 037) 배지 · 머리를 그 상태로 — 못 저장한 편집이 있으면 머리는 그 이유(저장 안 됨 · 버전 잠김)
   const lockedAs = state.lock?.reason === 'review' || state.lock?.reason === 'confirmed' ? state.lock.reason : null;
   const lockBadge = verBadge(lockedAs ? { ...area.version, state: lockedAs } : area.version);
@@ -63,6 +66,7 @@ export function ModelHead({ me, area, system, state, access, onRetry, confirm, w
   const presence = presenceLabel(state.others, myMode, state.conn, locked);
   const a = encodeURIComponent(area.id);
   const snap = snapOf(useLocation().search);
+  const [expOpen, setExpOpen] = useState(false);
   return (
     <>
     <div className={`page-header${state.conn === 'offline' ? ' offline' : ''}`}>
@@ -109,8 +113,13 @@ export function ModelHead({ me, area, system, state, access, onRetry, confirm, w
               <Link className="mi" role="menuitem" to={`/import?area=${a}`} onClick={close}>
                 DDL 가져오기
               </Link>
+              {/* 목업 24 ~ 26줄 차례 — 가져오기 · 이미지로 내보내기 · 확정본 비교 · 보기. 확정본이 없으면 비교 항목은 없다(BH-model-044) */}
+              {erd && (
+                <button type="button" className="mi" role="menuitem" id="mi-export" onClick={() => (close(), setExpOpen(true))}>
+                  이미지로 내보내기
+                </button>
+              )}
               {confirm && <ConfirmMoreItems ctl={confirm} close={close} />}
-              {/* 이미지 내보내기 · 확정본과 비교는 이 작업 밖(자리만 — 603w · 후속). 확정본이 없으면 비교 항목은 없다(BH-model-044) */}
               {work && (work.work || work.trash || work.impundo) && <div className="msep" id="mi-work-sep" />}
               {work?.work && (
                 <button type="button" className="mi" role="menuitem" id="mi-work" onClick={() => (close(), work.work!())}>
@@ -142,6 +151,7 @@ export function ModelHead({ me, area, system, state, access, onRetry, confirm, w
             </>
           )}
         </DropMenu>
+        {erd && <ExportMenu ctl={erd} area={area} system={system} versions={confirm?.versions ?? null} open={expOpen} setOpen={setExpOpen} />}
         {wbtn && (
           <button
             type="button"
