@@ -116,6 +116,8 @@ export function domainName(f: { cls: string; type: string; len: string; scale: s
 
 export interface DomainForm {
   group: string;
+  /** 도메인 그룹 id(사전 문맥 그룹 — 신청 after.groupId, F-398). 모르면 비움 */
+  gid?: string;
   cls: string;
   type: string;
   len: string;
@@ -136,7 +138,7 @@ export function domainRow(f: DomainForm): FormResult {
       op: 'add',
       name,
       abbr: '',
-      vals: valsOf({ group: t(f.group), cls: t(f.cls), dataType: f.type, len: t(f.len), scale: t(f.scale), allow: t(f.allow), sec: f.sec === '없음' ? '' : f.sec, desc: t(f.desc) }),
+      vals: valsOf({ group: t(f.group), gid: t(f.gid ?? ''), cls: t(f.cls), dataType: f.type, len: t(f.len), scale: t(f.scale), allow: t(f.allow), sec: f.sec === '없음' ? '' : f.sec, desc: t(f.desc) }),
     },
   };
 }

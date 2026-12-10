@@ -10,8 +10,15 @@ export interface ChgField {
   l: string;
   cur: string;
   /** 여러 줄 입력 · 고르기 */
-  ui?: 'area' | 'yn' | 'sec';
+  /** scope = 적용 범위 고르기(기관 공통 · 시스템 — 목업 SCOPES) */
+  ui?: 'area' | 'yn' | 'sec' | 'scope';
 }
+
+export const SCOPE_LABEL = '적용 범위';
+/** 적용 범위 ‘기관 공통’의 폼 값(목업 SCOPES ['공통', '기관 공통']) */
+export const SCOPE_COMMON = '공통';
+/** 적용 범위 선택지 — [값, 글자](목업 app.js 1106줄 SCOPES) */
+export const scopeOptions = (systems: ReadonlyArray<{ code: string; name: string }>): Array<[string, string]> => [[SCOPE_COMMON, '기관 공통'], ...systems.map((s): [string, string] => [s.code, s.name])];
 
 const names: Readonly<Record<DictKind, string>> = { word: '단어명', term: '용어명', 'entity-term': '엔터티명', domain: '도메인명', code: '코드명' };
 
@@ -34,11 +41,13 @@ export function chgFields(d: DictItemDetail): ChgField[] {
   const desc: ChgField = { l: '설명', cur: d.description, ui: 'area' };
   const eng: ChgField = { l: '영문명', cur: d.eng };
   const abbr: ChgField = { l: '영문약어명', cur: d.abbr };
+  // 적용 범위(F-801 · D-073) — 값은 목업 SCOPES 그대로 ‘공통’ 또는 시스템 코드
+  const scope: ChgField = { l: SCOPE_LABEL, cur: d.scope === 'system' && d.targetSystem ? d.targetSystem : SCOPE_COMMON, ui: 'scope' };
   if (d.kind === 'word')
-    return [nm, abbr, eng, { l: '형식단어', cur: d.word?.isFormat ? 'Y' : 'N', ui: 'yn' }, desc, { l: '이음동의어', cur: d.synonyms.join(', ') }, { l: '금칙어', cur: d.forbidden.join(', ') }];
-  if (d.kind === 'term') return [nm, abbr, { l: '도메인', cur: d.relations.domain?.name ?? '' }, eng, desc];
-  if (d.kind === 'entity-term') return [nm, abbr, eng, desc];
-  if (d.kind === 'domain') return [nm, { l: '물리 타입', cur: physOf(d) }, { l: '허용 값', cur: d.domain?.allowed ?? '' }, { l: '도메인그룹', cur: d.domain?.group ?? '' }, { l: '보안 속성', cur: secOf(d), ui: 'sec' }, desc];
+    return [nm, abbr, eng, { l: '형식단어', cur: d.word?.isFormat ? 'Y' : 'N', ui: 'yn' }, scope, desc, { l: '이음동의어', cur: d.synonyms.join(', ') }, { l: '금칙어', cur: d.forbidden.join(', ') }];
+  if (d.kind === 'term') return [nm, abbr, { l: '도메인', cur: d.relations.domain?.name ?? '' }, eng, scope, desc];
+  if (d.kind === 'entity-term') return [nm, abbr, eng, scope, desc];
+  if (d.kind === 'domain') return [nm, { l: '물리 타입', cur: physOf(d) }, { l: '허용 값', cur: d.domain?.allowed ?? '' }, { l: '도메인그룹', cur: d.domain?.group ?? '' }, { l: '보안 속성', cur: secOf(d), ui: 'sec' }, scope, desc];
   return [nm, eng, desc];
 }
 

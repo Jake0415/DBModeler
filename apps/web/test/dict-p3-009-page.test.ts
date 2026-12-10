@@ -9,6 +9,11 @@ import { fakeAuth } from './authServer';
 import { meOf } from './fixtures';
 import { detailOf, fakeDict, searchItem } from './dictServer';
 import { reqSig } from '../src/pages/dictionary/DictionaryPage';
+import type { DictCheckRequest } from '@neodb/api-client';
+import type { Responder } from './render';
+import { fakeRequest } from './dictRequestServer';
+import { readBasket } from '../src/pages/dictionary/request/basket';
+import { afterOf } from '../src/pages/dictionary/request/values';
 
 configure({ asyncUtilTimeout: 4000 });
 const location = () => screen.getByTestId('location').textContent ?? '';
@@ -195,5 +200,54 @@ describe('주소 서명(reqSig) — 패널은 req · basket이 바뀔 때만 다
     expect(reqSig('?basket=1&all=1')).toBe(reqSig('?all=1&basket=1&q=x'));
     expect(reqSig('?req=word')).not.toBe(reqSig('?req=term'));
     expect(reqSig('')).toBe('|');
+  });
+});
+
+describe('신청 패널 — 적용 범위 폼 · 분해 약어 채움(F-801 · F-373 · F-798)', () => {
+  const W: DictSearchItem[] = [searchItem({ id: 'W-1', kind: 'word', name: '고객', abbr: 'CUST', ver: 2 }), searchItem({ id: 'W-2', kind: 'word', name: '번호', abbr: 'NO', ver: 1 })];
+  function reqServer(opts: { ctxFail?: boolean } = {}) {
+    const d = fakeDict(fakeAuth(meOf('tmod')), W, [detailOf('word', { id: 'W-1', name: '고객', abbr: 'CUST', ver: 2 })]);
+    const r = fakeRequest(d.responder);
+    const responder: Responder = (url, init) => {
+      const u = new URL(url, 'http://x');
+      if (u.pathname === '/api/v1/systems') return { status: 200, body: { items: [{ code: 'ERP', name: '통합ERP' }], total: 1, nextCursor: null } };
+      // 사전 문맥(종류별 한 쪽 200건) 읽기 실패 → 화면 분석 없음(check.ready false)
+      if (opts.ctxFail && u.pathname === '/api/v1/dictionary/search' && u.searchParams.get('limit') === '200' && ['word', 'domain'].includes(u.searchParams.get('kind') ?? '')) return { status: 500, body: { code: 'SERVER_INTERNAL', message: 'a. b. c' } };
+      return r.responder(url, init);
+    };
+    return { d, r, responder };
+  }
+  const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector<T>(s);
+  it('[BH-dictionary-069][BH-dictionary-105] 변경 폼 ‘적용 범위’ — 기관 공통 · 시스템 고르기, 담으면 신청 값 scope · targetSystem', async () => {
+    const s = reqServer();
+    renderApp('/dictionary?all=1&sel=word%2FW-1', s.responder);
+    fireEvent.click(await screen.findByRole('button', { name: '변경 담기' }));
+    await screen.findByText('바구니에 반영');
+    const row = $('#chg-body [data-l="적용 범위"]')!;
+    const sel = row.querySelector('select') as HTMLSelectElement;
+    await waitFor(() => expect([...sel.options].map((o) => o.text)).toEqual(['기관 공통', '통합ERP']));
+    expect(sel.value).toBe('공통');
+    fireEvent.change(sel, { target: { value: 'ERP' } });
+    fireEvent.click($('#cf-ok')!);
+    await waitFor(() => expect(readBasket(localStorage, 'tmod').items).toHaveLength(1));
+    const it = readBasket(localStorage, 'tmod').items[0]!;
+    expect(it.chg).toEqual({ '적용 범위': ['공통', 'ERP'] });
+    expect(afterOf(it)).toEqual({ scope: 'system', targetSystem: 'ERP' });
+  });
+  it('[MD-06][ST-R05] 사전 문맥을 못 읽으면 미리 검사 분해 결과(decomp)의 결합 약어로 용어 약어를 채운다(F-373 · F-798 — 의심이어도)', async () => {
+    const s = reqServer({ ctxFail: true });
+    s.r.check = (body: DictCheckRequest) => ({
+      status: 200,
+      body: { policyVer: 1, blocking: false, results: body.items.map((x) => ({ key: x.key, problems: [], decomp: { abbr: 'CUST_NO', parts: [{ w: '고객', abbr: 'CUST', ok: true }, { w: '번호', abbr: 'NO', ok: true }], sus: true, unknown: [] } })) },
+    });
+    renderApp('/dictionary?all=1&req=term', s.responder);
+    const name = await waitFor(() => {
+      const el = $<HTMLInputElement>('#tm-name');
+      if (!el) throw new Error('용어 폼 없음');
+      return el;
+    });
+    fireEvent.change(name, { target: { value: '고객번호' } });
+    await waitFor(() => expect($<HTMLInputElement>('#tm-abbr')!.value).toBe('CUST_NO'), { timeout: 5000 });
+    expect(s.r.checks.some((b) => b.items.some((x) => x.key === '_tm' && x.name === '고객번호'))).toBe(true);
   });
 });
