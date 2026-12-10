@@ -1062,6 +1062,7 @@ function HistTimeline({ d }: { d: DictItemDetail }) {
                   <Link to={r.doc.href}>{r.doc.text}</Link>
                 </>
               ) : null}
+              {r.why ? ` · 사유: ${r.why}` : null}
             </div>
             {r.fields.length ? (
               <table className="tbl u-mt-4">

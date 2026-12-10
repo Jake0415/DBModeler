@@ -294,7 +294,7 @@ test.describe('사전 신청 패널 · 바구니(PN-12 · MD-01 ~ 07 · MD-13 ·
     await expect(f.locator('#tm-abbr')).toHaveAttribute('readonly', '');
   });
 
-  test('[MD-06] tmod — 분해 의심: 등록 단어로만 분해되지만 1음절(층)을 품으면 ‘? 의심 · 1음절’ 배지 · 약어를 자동 적용하지 않는다', async ({ page }) => {
+  test('[MD-06] tmod — 분해 의심: 등록 단어로만 분해되지만 1음절(층)을 품으면 ‘? 의심 · 1음절’ 배지 · 결합 약어(CUST_FLR)는 채운다(dictionary.html 649)', async ({ page }) => {
     await signIn(page, 'tmod');
     const f = await chip(page, 'term');
     // 고객(CUST) + 층(공통 1음절 단어) — 둘 다 공통표준 단어

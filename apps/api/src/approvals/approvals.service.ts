@@ -406,7 +406,7 @@ export class ApprovalsService {
         const { stale, before } = await this.editState(tx, keys.filter(({ k }) => k.res === 'edit').map(({ it, k }) => {
           const src = byKey.get(it.key);
           const fields = [...Object.keys(src?.after ?? {}), ...(src?.dom ? ['dom'] : [])];
-          return { key: it.key, k: k as Extract<ReservationKey, { res: 'edit' }>, fields };
+          return { key: it.key, op: it.op, k: k as Extract<ReservationKey, { res: 'edit' }>, fields };
         }));
         if (stale.length && !dup.length) throw fail('CONFLICT_STALE_REVISION', undefined, { field: 'items', detail: { items: stale } });
         // ⑥ 신청 검사(D-036 · T-P2-202b — rules checkItem, 미리 검사와 같은 ctx · 같은 트랜잭션). 예약 겹침 · 버전(409, 계약 그대로) 뒤에 —
@@ -475,7 +475,7 @@ export class ApprovalsService {
   }
 
   /** 수정 항목의 지금 버전 — 다르거나 없으면 stale, 같으면 이전 값(before: 이름 · 약어 · 버전 · 상태 + 신청 값에 든 칸의 지금 값 — G6F37 PN-21) */
-  private async editState(tx: DbTx, edits: ReadonlyArray<{ key: string; k: Extract<ReservationKey, { res: 'edit' }>; fields: readonly string[] }>) {
+  private async editState(tx: DbTx, edits: ReadonlyArray<{ key: string; op: string; k: Extract<ReservationKey, { res: 'edit' }>; fields: readonly string[] }>) {
     const stale: string[] = [];
     const before = new Map<string, Record<string, unknown>>();
     for (const kind of [...new Set(edits.map((e) => e.k.kind))]) {
@@ -487,7 +487,7 @@ export class ApprovalsService {
       for (const g of group) {
         const r = cur.get(g.k.itemId);
         if (!r || Number(r.ver) !== g.k.expectedVer) stale.push(g.key);
-        else before.set(g.key, { name: r.name, abbr: r.abbr, ver: Number(r.ver), status: r.status, ...beforeFields(g.fields, r.j ?? {}, r.dom_name) });
+        else before.set(g.key, { name: r.name, abbr: r.abbr, ver: Number(r.ver), status: r.status, ...beforeFields(kind, g.op, g.fields, r.j ?? {}, r.dom_name) });
       }
     }
     return { stale, before };

@@ -143,8 +143,20 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
     const det = await req('GET', '/dictionary/word/W-X0002', { who: 'tmod' });
     expect(det.status).toBe(200);
     expect(det.body.history).toEqual([expect.objectContaining({ docId: id, op: 'change', ver: 2, by: 'town', byName: '시험 town', at: expect.any(String), before: expect.objectContaining({ ver: 1 }), after: expect.objectContaining({ ver: 2 }) })]);
+    // 처리 사유(D-091 덧붙임 24) — 처리 승인에 사유가 없으면 null
+    expect((det.body.history as J[])[0]!.why).toBeNull();
     const neu = await req('GET', '/dictionary/word/W-O0001', { who: 'tmod' });
     expect((neu.body.history as J[]).map((h) => h.op)).toEqual(['add']);
+  });
+
+  it('[BH-dictionary-085] 상세 이력 why — 처리자(마지막 승인)의 사유를 싣는다(TPG6F37-03 · D-091 덧붙임 24)', async () => {
+    await orgWord('W-X0085', '사유대상');
+    const d = await submit([{ key: 'c', kind: 'word', op: 'change', itemId: 'W-X0085', itemVer: 1, name: '사유대상', abbr: 'WX0085', after: { description: '사유 설명' } }]);
+    expect((await act('tda', d.id, 1)).status).toBe(200);
+    const f = await act('town', d.id, 2, 'approve', { why: '  표준 문구 맞춤  ' });
+    expect(f.status, JSON.stringify(f.body)).toBe(200);
+    const det = await req('GET', '/dictionary/word/W-X0085', { who: 'tmod' });
+    expect(det.body.history).toEqual([expect.objectContaining({ docId: d.id, by: 'town', why: '표준 문구 맞춤' })]);
   });
 
   it('[MD-11] 쓰는 용어가 있는 단어의 변경은 반영하고 영향 목록(감사 · outbox)을 남긴다 · 삭제는 재검사에서 막는다', async () => {

@@ -147,16 +147,22 @@ export function snap(row: Record<string, unknown>): Record<string, unknown> {
 const BEFORE_SKIP = new Set(['parts', 'values', AFTER_WARN_KEY, 'id', 'name', 'abbr', 'ver', 'status']);
 /**
  * 수정 신청의 before — 신청 값(after)에 든 칸마다 지금 값(G6F37 PN-21: 결재 문서 상세 ‘이전 → 이후’).
- * row = 사전 표 한 행(to_jsonb — snake_case 칸), domName = 그 행 domain_id의 도메인 이름(after.dom의 지금 값). 표에 없는 칸은 싣지 않는다
+ * row = 사전 표 한 행(to_jsonb — snake_case 칸), domName = 그 행 domain_id의 도메인 이름(after.dom의 지금 값). 표에 없는 칸은 싣지 않는다.
+ * 종류별 허용 칸(pickAfter의 FIELDS)과 dom(도메인을 참조하는 표만)만 싣는다 — 내부 칸(domain_class_id · source 등)은 신청 키에 있어도 빼기(TPG6F37-02).
+ * 사용 중지 · 삭제는 바뀌는 칸이 없어 머리 칸(editState가 따로 싣는 name · abbr · ver · status)만 남긴다.
  */
-export function beforeFields(fields: readonly string[], row: Record<string, unknown>, domName: string | null): Record<string, unknown> {
+export function beforeFields(kind: DictKind, op: string, fields: readonly string[], row: Record<string, unknown>, domName: string | null): Record<string, unknown> {
   const out: Record<string, unknown> = {};
+  if (op === 'retire' || op === 'delete') return out;
+  const allowed = FIELDS[kind];
   for (const f of fields) {
     if (BEFORE_SKIP.has(f)) continue;
     if (f === 'dom') {
+      if (!Object.prototype.hasOwnProperty.call(row, 'domain_id')) continue;
       out.dom = domName ?? '';
       continue;
     }
+    if (!Object.prototype.hasOwnProperty.call(allowed, f)) continue;
     const col = f.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
     if (Object.prototype.hasOwnProperty.call(row, col)) out[f] = row[col];
   }
@@ -277,6 +283,8 @@ export interface DictHistoryEntry {
   at: string;
   by: string | null;
   byName: string | null;
+  /** 처리 사유 — 처리자(마지막 승인) 행의 사유, 없으면 null(목업 dictionary.html 377 · 사유: …, D-091 덧붙임 24) */
+  why: string | null;
   before: Record<string, unknown> | null;
   after: Record<string, unknown> | null;
 }
@@ -286,16 +294,16 @@ export interface DictHistoryEntry {
  * 처리자 = 그 문서의 마지막 승인(반영을 일으킨 승인)을 한 사람. 끝난 변경만이라 열람 필터가 없다(결재 중 내용은 202 pending).
  */
 export async function appliedHistory(db: Db, kind: DictKind, id: string): Promise<DictHistoryEntry[]> {
-  const got = await rowsOf<{ doc_id: string; title: string; op: DictItemOp; ver: number | null; at: Date | string; by: string | null; by_name: string | null; before: Record<string, unknown> | null; after: Record<string, unknown> | null }>(db.execute(sql`
-    select i.doc_id, d.title, i.op, coalesce(i.item_ver, (i.after->>'ver')::int) as ver, d.done_at as at, h.who as by, u.name as by_name, i.before, i.after
+  const got = await rowsOf<{ doc_id: string; title: string; op: DictItemOp; ver: number | null; at: Date | string; by: string | null; by_name: string | null; why: string | null; before: Record<string, unknown> | null; after: Record<string, unknown> | null }>(db.execute(sql`
+    select i.doc_id, d.title, i.op, coalesce(i.item_ver, (i.after->>'ver')::int) as ver, d.done_at as at, h.who as by, u.name as by_name, nullif(btrim(h.why), '') as why, i.before, i.after
     from appr.doc_items i
     join appr.documents d on d.id = i.doc_id
-    left join lateral (select who from appr.doc_history x where x.doc_id = d.id and x.act = 'approve' order by x.id desc limit 1) h on true
+    left join lateral (select who, why from appr.doc_history x where x.doc_id = d.id and x.act = 'approve' order by x.id desc limit 1) h on true
     left join iam.users u on u.id = h.who
     where i.status = 'applied' and i.kind = ${kind} and coalesce(i.item_id, i.after->>'id') = ${id}
     order by d.done_at desc, i.doc_id desc limit 50`));
   return got.map((r) => ({
     docId: r.doc_id, title: r.title, op: r.op, ver: r.ver === null ? null : Number(r.ver), at: r.at instanceof Date ? r.at.toISOString() : new Date(r.at).toISOString(),
-    by: r.by, byName: r.by_name, before: r.before, after: r.after && AFTER_WARN_KEY in r.after ? Object.fromEntries(Object.entries(r.after).filter(([k]) => k !== AFTER_WARN_KEY)) : r.after,
+    by: r.by, byName: r.by_name, why: r.why, before: r.before, after: r.after && AFTER_WARN_KEY in r.after ? Object.fromEntries(Object.entries(r.after).filter(([k]) => k !== AFTER_WARN_KEY)) : r.after,
   }));
 }

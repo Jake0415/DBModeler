@@ -382,6 +382,24 @@ test.describe('표준 맞추기 · 확정 신청 · 확정본 DDL · 산출물(�
     await p.goto(`/outputs?area=${area}`);
     await expect(p.locator('#cards button.ocard')).toHaveCount(7);
     await expect(p.locator('#cards button.ocard')).toHaveText([/^테이블 정의서/, /^표준 준수검사 결과/, /^용어 사용 현황/, /^개인정보 컬럼 목록/, /^ERD/, /^모델 검토 결과/, /^변경 이력/]);
+    // OUT-R04 P2분(D-091 덧붙임 16 — 선택 테이블 산출만 P3): 유형 먼저 — 카드를 바꾸면 선택 표시(.on · aria-pressed)와 패널 제목이 그 유형으로
+    // 근거: 목업 outputs.html 40 ~ 46(카드 = 버튼 aria-pressed) · 65(#o-title) · 185 ~ 187(제목 · on · aria-pressed 바꿈), BH-outputs-004
+    const cards = p.locator('#cards button.ocard');
+    const tblCard = cards.filter({ hasText: '테이블 정의서' });
+    const cmpCard = cards.filter({ hasText: '표준 준수검사 결과' });
+    await expect(tblCard).toHaveAttribute('aria-pressed', 'true');
+    await expect(p.locator('#o-title')).toHaveText('테이블 정의서');
+    await cmpCard.click();
+    await expect(cmpCard).toHaveAttribute('aria-pressed', 'true');
+    await expect(cmpCard).toHaveClass(/\bon\b/);
+    await expect(tblCard).toHaveAttribute('aria-pressed', 'false');
+    await expect(p.locator('#o-title')).toHaveText('표준 준수검사 결과');
+    await expect(p.locator('#cards button.ocard[aria-pressed="true"]')).toHaveCount(1);
+    await tblCard.click();
+    await expect(tblCard).toHaveAttribute('aria-pressed', 'true');
+    await expect(tblCard).toHaveClass(/\bon\b/);
+    await expect(cmpCard).toHaveAttribute('aria-pressed', 'false');
+    await expect(p.locator('#o-title')).toHaveText('테이블 정의서');
     await expect(p.locator('#o-ver')).toContainText(/v1 확정본/);
     await expect(p.locator('#o-go')).not.toHaveAttribute('aria-disabled', 'true');
     await p.locator('#o-go').click();
@@ -391,22 +409,15 @@ test.describe('표준 맞추기 · 확정 신청 · 확정본 DDL · 산출물(�
     await p.context().close();
   });
 
-  // D-091 덧붙임 16(F-808): ‘선택한 테이블’ 범위는 계약(ExportCreate entityIds) · worker 시트 거르기 · FE 트리 선택이 필요해 P3 재배정 — 그 작업 때 fixme를 푼다(단언은 그대로 둔다)
-  test.fixme('[OUT-R04] P3: 정의서 산출: 유형 먼저(카드를 바꾸면 패널 제목 · 선택 표시가 그 유형으로) · 범위 별도(선택한 테이블 — 주문 하나) → 만든 파일에 주문 테이블 시트만', async ({ browser }) => {
+  // D-091 덧붙임 16(F-808): ‘선택한 테이블’ 범위는 계약(ExportCreate entityIds) · worker 시트 거르기 · FE 트리 선택이 필요해 P3 재배정 — 그 작업 때 fixme를 푼다.
+  // 카드 전환 · 선택 표시 · 패널 제목(P2에서 되는 부분)은 활성 SC-38이 단언한다(TPG6F37-01) — 여기는 선택 테이블 산출만
+  test.fixme('[OUT-R04] P3: 정의서 산출 범위 별도(선택한 테이블 — 주문 하나) → 만든 파일에 주문 테이블 시트만(유형 전환은 SC-38)', async ({ browser }) => {
     test.setTimeout(300_000);
     // 이 시험만의 확정 영역(G16O) — SC-38이 만든 산출물 행과 섞이지 않는다
     const area = await confirmedArea(browser, 'G16O');
     const p = await openAs(browser, BASE, 'tmod');
     await p.goto(`/outputs?area=${area}`);
-    // BH-outputs-004: 카드 = 버튼(aria-pressed), 고르면 오른쪽 패널 제목이 그 산출물
-    const cmp = p.locator('#cards button.ocard').filter({ hasText: '표준 준수검사 결과' });
-    await cmp.click();
-    await expect(cmp).toHaveAttribute('aria-pressed', 'true');
-    await expect(p.locator('#o-title')).toHaveText('표준 준수검사 결과');
-    const tbl = p.locator('#cards button.ocard').filter({ hasText: '테이블 정의서' });
-    await tbl.click();
-    await expect(tbl).toHaveAttribute('aria-pressed', 'true');
-    await expect(p.locator('#o-title')).toHaveText('테이블 정의서');
+    await p.locator('#cards button.ocard').filter({ hasText: '테이블 정의서' }).click();
     // 이 영역(G16O — 이 시험만 씀)에는 아직 만든 산출물이 없다
     await expect(p.locator('#recent tr').filter({ hasText: '테이블 정의서' })).toHaveCount(0);
     // 범위: 선택한 테이블 → 주문(G16O_ORD_M)만
