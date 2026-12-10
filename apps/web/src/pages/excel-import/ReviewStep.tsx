@@ -120,10 +120,18 @@ export function ReviewStep(props: ReviewStepProps) {
   const store = useRef<{ rows: DictBatchRow[]; at: Map<number, number> }>({ rows: [], at: new Map() });
   const [ver, setVer] = useState(0);
   const flushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** 행이 바뀌었음을 바로 반영한다(기다리던 묶음 반영도 함께 끝난다) */
+  /** 받았지만 아직 표에 넣지 않은 행 — 표 · 오류 이동 · 자동 수정 · 남은 확인은 모두 표에 넣은 행(store)만 본다(TP3113-01) */
+  const inbox = useRef<DictBatchRow[]>([]);
+  /** 행이 바뀌었음을 바로 반영한다(기다리던 쪽도 함께 표에 넣는다) */
   const bump = () => {
     if (flushTimer.current) clearTimeout(flushTimer.current);
     flushTimer.current = null;
+    const s = store.current;
+    for (const row of inbox.current.splice(0)) {
+      if (s.at.has(row.n)) continue;
+      s.at.set(row.n, s.rows.length);
+      s.rows.push(row);
+    }
     setVer((v) => v + 1);
   };
   /** 받은 쪽을 간격을 두고 묶어 반영한다 */
@@ -152,13 +160,9 @@ export function ReviewStep(props: ReviewStepProps) {
           bump();
           return;
         }
-        const s = store.current;
-        for (const row of r.data.items) {
-          if (s.at.has(row.n)) continue;
-          s.at.set(row.n, s.rows.length);
-          s.rows.push(row);
-        }
-        setLoad({ done: s.rows.length, total: Math.max(r.data.total, s.rows.length), end: !r.data.nextCursor, fail: null, cursor: r.data.nextCursor });
+        for (const row of r.data.items) inbox.current.push(row);
+        const done = store.current.rows.length + inbox.current.length;
+        setLoad({ done, total: Math.max(r.data.total, done), end: !r.data.nextCursor, fail: null, cursor: r.data.nextCursor });
         // 첫 쪽은 바로, 사이 쪽은 묶어서, 마지막 쪽은 완료 표시와 함께
         if (cursor === null || !r.data.nextCursor) bump();
         else bumpSoon();
@@ -170,6 +174,7 @@ export function ReviewStep(props: ReviewStepProps) {
   useEffect(() => {
     live.current = true;
     store.current = { rows: [], at: new Map() };
+    inbox.current = [];
     setErr0(batchRef.current.counts?.err ?? null);
     loadFrom(null);
     return () => {
@@ -505,14 +510,14 @@ export function ReviewStep(props: ReviewStepProps) {
 
   /* ---- 다음 오류(F8) ---- */
   const nextErr = () => {
-    const all = rows.filter((r) => r.st === 'err');
-    if (!all.length) return toast('남은 오류가 없습니다', 'info');
-    const inView = all.filter((r) => rowVis(r, vf, lastRows));
-    const errs = inView.length ? inView : all;
+    // 지금 그려진 표(vis)와 같은 때 센 오류 행(errs)만 — 표에 없는 행을 고르지 않는다(TP3113-01)
+    if (!errs.length) return toast('남은 오류가 없습니다', 'info');
+    const inView = errs.filter((r) => rowVis(r, vf, lastRows));
+    const pool = inView.length ? inView : errs;
     const list = inView.length ? vis : rows;
     if (!inView.length) setVf(NO_FILTER);
-    const i = errs.findIndex((r) => r.n === sel);
-    const n = errs[(i + 1) % errs.length]!;
+    const i = pool.findIndex((r) => r.n === sel);
+    const n = pool[(i + 1) % pool.length]!;
     setSel(n.n);
     const at = list.findIndex((r) => r.n === n.n);
     if (at >= 0) reveal(at);

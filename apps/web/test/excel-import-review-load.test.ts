@@ -168,7 +168,59 @@ describe('행 받기(T-P3-113)', () => {
     expect(inTable()).toBe(2000);
   });
 
-  it('[TP3105-05][BH-excel-import-101] 중간 쪽이 실패하면 받은 행을 바로 모두 보이고, [다시 시도]는 그 쪽부터 — 겹치거나 빠지는 행이 없다', async () => {
+  it('[TP3113-01][BH-excel-import-056] 중간 쪽이 표에 들어가기 전에 F8을 눌러도 표에 있는 오류 행으로만 간다', async () => {
+    const f = fakePort(rowsOf(3000), { hold: (from) => from > 0 });
+    show(f.port, 3000);
+    await settle();
+    // 표에 있는 마지막 오류(1000)까지
+    for (let i = 0; i < 20; i++) fireEvent.keyDown(document.body, { key: 'F8' });
+    expect($('#pn-row h2')!.textContent).toContain('1001행');
+    f.release();
+    await settle();
+    expect($('#rows-loading')!.textContent).toContain('2000 / 3000');
+    fireEvent.keyDown(document.body, { key: 'F8' });
+    // 다음 오류 1050은 아직 표에 없다 — 표의 첫 오류로 돌아가고 선택 · 패널 · 포커스가 같은 행
+    expect($('#grid-body tr.sel')!.dataset.n).toBe('50');
+    expect($('#pn-row h2')!.textContent).toContain('51행');
+    expect(document.activeElement).toBe($('#grid-body tr[data-n="50"] td[data-f="name"]'));
+    // 표에 들어온 뒤에는 이어서 다음 쪽 오류로
+    act(() => vi.advanceTimersByTime(1000));
+    for (let i = 0; i < 20; i++) fireEvent.keyDown(document.body, { key: 'F8' });
+    expect($('#grid-body tr.sel')!.dataset.n).toBe('1050');
+    expect(document.activeElement).toBe($('#grid-body tr[data-n="1050"] td[data-f="name"]'));
+  });
+
+  it('[TP3113-02][BH-excel-import-041] 중간 쪽이 표에 들어가기 전에 거르면 표 · 규칙 건수가 같은 행을 센다', async () => {
+    const f = fakePort(rowsOf(3000), { hold: (from) => from > 0 });
+    show(f.port, 3000);
+    await settle();
+    f.release();
+    await settle();
+    expect($('#rows-loading')!.textContent).toContain('2000 / 3000');
+    fireEvent.click($('#chips [data-f="err"]')!);
+    expect(inTable()).toBe(20);
+    expect($('#errbar [data-rule="T-SPACE"]')!.textContent).toMatch(/ 20$/);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(inTable()).toBe(40);
+    expect($('#errbar [data-rule="T-SPACE"]')!.textContent).toMatch(/ 40$/);
+  });
+
+  it('[TP3113-02] 중간 쪽이 표에 들어가기 전에 떠나면 기다리던 반영을 버리고 더 받지 않는다', async () => {
+    const f = fakePort(rowsOf(4000), { hold: (from) => from > 0 });
+    const view = show(f.port, 4000);
+    await settle();
+    f.release();
+    await settle();
+    expect(vi.getTimerCount()).toBe(1);
+    expect(f.asked).toEqual([null, '1000', '2000']);
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+    f.release();
+    await settle();
+    expect(f.asked).toEqual([null, '1000', '2000']);
+  });
+
+  it('[TP3105-05] 중간 쪽이 실패하면 받은 행을 바로 모두 보이고, [다시 시도]는 그 쪽부터 — 겹치거나 빠지는 행이 없다', async () => {
     const f = fakePort(rowsOf(5000), { failOnce: 3000 });
     show(f.port, 5000);
     await settle();
@@ -179,5 +231,18 @@ describe('행 받기(T-P3-113)', () => {
     expect(f.asked).toEqual([null, '1000', '2000', '3000', '3000', '4000']);
     expect($('#rows-failed')).toBeNull();
     expect(inTable()).toBe(5000);
+    // 행 번호 순서 — 화면마다 내려가며 그린 행을 모으면 1 ~ 5000이 차례로 한 번씩
+    const sc = $('#grid-scroll')!;
+    const seen: number[] = [];
+    for (let top = 0; top < 5000; top += 25) {
+      act(() => {
+        sc.scrollTop = top * 36;
+        fireEvent.scroll(sc);
+      });
+      const ns = drawn();
+      expect(ns).toEqual(ns.map((_, i) => ns[0]! + i));
+      seen.push(...ns.filter((n) => n > (seen.at(-1) ?? 0)));
+    }
+    expect(seen).toEqual(Array.from({ length: 5000 }, (_, i) => i + 1));
   });
 });
