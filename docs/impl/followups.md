@@ -861,3 +861,8 @@
 | F-853 | 중간 | [속도] T-P3-020 리뷰 [TP3020-04] scripts/allure-vitest-dom-safe.mjs:67 — 사용자 toJSON이 node.toJSON()을 먼저 직접 부르면 판정이 캐시돼 뒤 DOM 노드 축약을 건너뜀 | T-P3-020 리뷰 | P6(도구) |
 | F-854 | 중간 | [속도] T-P3-020 리뷰 [TP3020-05] apps/collab/test/integration/collab.durability.test.ts:16 — 20초 제한이 DB 조회 반환 뒤에만 검사, 조회가 멈추면 300초 쿼리 제한이 시험 제한 120초보다 김 | T-P3-020 리뷰 | P6(도구) |
 | F-855 | 중간 | [속도] T-P3-020 리뷰 [TP3020-06] apps/web/test/dict-grid-fix2.test.ts:228 — 501행 500/501 경합 원인 미확인(진단 메시지만). 마지막 검사 응답을 제어해 담기 시점 · 누락 검증 — F-761 · F-830 이어서 | T-P3-020 리뷰 | P3 G6 전(재발 시) |
+| F-856 | 높음 | [속도] T-P3-025 분류 — BH-system-076 시스템 홈 상태 열 검토 중 영역에 결재 문서 번호 없음(system.html 146줄). apps/web/src/pages/system/areaRules.ts 4줄 ‘영역 응답에 칸이 없음’ → API 영역 응답 칸 + FE | T-P3-025 | P3(T-P3-004 계약 · 005 BE · 006 FE) |
+| F-857 | 높음 | [속도] T-P3-025 분류 — BH-system-013 · 032 사용 기한 회수 뒤 열어 둔 창 [만들기]/[저장]: /auth/me 401 SESSION_REVOKED를 SystemPage.tsx 189 ~ 195 · 340 ~ 342가 unknown 토스트로만 처리 → 로그인 화면 + ‘계정 상태나 비밀번호가 바뀌어 로그아웃됐습니다’(authRedirect) | T-P3-025 | P3(T-P3-705) |
+| F-858 | 높음 | [속도] T-P3-025 분류 — s25 ⑦ FB-7 · s06 · s18 ⑦: model.submit 없는 tbiz · tview에게 #confirm-btn 보임. 결정 D-092 덧붙임 5 = R-17대로 숨김(FE) · 목업 model.html 45 · 1518줄 숨김으로 정정(UX) | T-P3-025 | P3(T-P3-022 FE · UX 정정 묶음 2) |
+| F-859 | 높음 | [속도] T-P3-025 분류 — s19 ⑦ BH-model-507 ?recover=1 초점이 복구 띠 [비교](#rec-cmp)가 아니라 #ban-toggle(model.html 1492 · 2246) | T-P3-025 | P3(T-P3-022) |
+| F-860 | 높음 | [속도] T-P3-025 분류 — s18 목업 차이 10건: 모델 진행 띠(BH-model-472) · 신청 뒤 조합 가능 0건 아님 · 완료 상세 [표준 맞추기에서 반영](BH-approvals-162) · 반영 뒤 신청 중 0건 아님 · 띠 단계 · 띠 ④ 주 버튼 · [관계 한 번에 만들기] · [표로 한 번에 입력](BH-model-481) · 승인 용어 [반영] 적용 창(standardize.html 471 ~ 490) | T-P3-025 | P3(T-P3-022 · 015 · 018) |
