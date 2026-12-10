@@ -817,3 +817,4 @@
 | F-809 | 높음 | [속도] BH-model-536 · 537 · BH-standardize-068 삭제 승인된 용어 = 연결 끊김 — 서버 준수율(basis=work)이 삭제 용어를 미준수로 세기, modelCheck 입력(사전 검사 문맥)에 삭제 용어 정보, 웹 캔버스 속성 행 연결 끊김 표시 · 툴팁(목업). worker 판정 문맥 purged 빈 배열 고정(apps/worker/src/judge/context.ts 153 — 원천 appr.doc_items op delete · kind term · applied의 name, api std-align도 함께) + api/rules + 계약 + 웹 | T-P2-G6F36 | P3 |
 | F-810 | 중간 | 동시 worktree가 많을 때 개발 DB 연결 수 초과(sqlstate 53300) — max_connections · 풀 크기 점검(관문 2회차 전에는 작업자 수를 줄여 피함) | T-P2-G6F36 | P3 |
 | F-811 | 높음 | [속도] BH-model-522 작업본 전체 되돌리기 뒤 공동 편집자 알림(목업 model.html 2582 pushNotif) — 서버 알림 통로 없음(531과 같은 원인). P2 시험에서 알림 단언만 빼 둠 → P3 알림 묶음에서 model-g6b07-b 1024 시험에 알림 단언 복원 | T-P2-G6F36 | P3 |
+| F-812 | 중간 | 엑셀 가져오기 요청 시스템이 조회 범위 밖일 때 — 목업 import-excel.html 139 ~ 143 REQ_SYS는 ‘지금 열 수 없음(담당 · 조회 범위 밖)’ 문구 + 시스템 이름, 제품은 공통 403(TP2407f-02 · 존재 숨김). UX 판단: 목업을 403(또는 이름 없는 문구)으로 맞출지 | T-P2-G6F37 | P3 |
