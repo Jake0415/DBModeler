@@ -24,11 +24,12 @@ import { addRows, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, rem
 import { basketSnapshot, updateBasketNow, useBasket } from './basketStore';
 import { chgFields, chgOf, delWarn, opRow, SEC_OPTIONS, valuesOfRow } from './change';
 import { josa, ruleCharsText } from '@neodb/rules';
-import { blocking, CHECK_READ_FAIL, checkBody, checkSig, DEFAULT_CHECK, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
+import { addBlockText, blocking, CHECK_READ_FAIL, checkBody, checkSig, DEFAULT_CHECK, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
 import { cascadeOf, chgNote, manualText, type CascadeRow, type TermRef } from './cascade';
-import { abbrOwner, ensureDictCtx, invalidateDictCtx, similarWord, srcName, useDictCtx } from './ctx';
+import { abbrOwner, ensureDictCtx, invalidateDictCtx, lineView, similarWord, srcName, useDictCtx } from './ctx';
 import { addDraft, nowStr, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
 import type { RedoBanner } from './redo';
+import { pendingDoc } from './sel';
 import { domainName, domainPhys, domainRow, domGuess, DOMAIN_TYPES, entityRow, groupsOf, termRow, TERM_DOMAINS, typeLabel, typeSpec, wordRow, type FormResult } from './forms';
 import { basketRequest, bodySig, checkReason, requestDenyText, requestSig, submitFailure, type SubmitSnap } from './submit';
 
@@ -111,6 +112,8 @@ function PanelBody(props: PanelProps) {
   // 사전 문맥(ctx.ts — 202b)이 오면 rules 전체 판정 · 분해, 오기 전 · 못 읽으면 정책 칸 규칙만(DEFAULT_CHECK)
   const qc = useQueryClient();
   const dctx = useDictCtx();
+  // 결재선 미리보기(check-context linePreview — DA · 최종 승인 처리 가능 인원, 최종 승인 사용)
+  const lv = lineView(dctx?.linePreview);
   /**
    * 이 패널이 화면에 살아 있나(TPG6F03-R2-01) — 사라질 때(바구니 닫기 · 다른 화면으로 이동 · 계정이 바뀌어 다시 그려짐) 내린다.
    * 기다리던 응답(담기 · 변경 반영 · 줄 고치기)은 반영 직전에 이것을 본다: 사라진 패널의 폼 서명은 더 갱신되지 않아 서명 비교만으로는 걸러지지 않는다.
@@ -298,7 +301,7 @@ function PanelBody(props: PanelProps) {
     }
     const probs = ck.check(row, b.items).filter((p) => p.lvl === 'block');
     if (probs.length) {
-      fail(probs[0]!.msg, probs[0]!.f === 'abbr' && row.kind === 'word' ? 'wd-abbr' : nameField);
+      fail(addBlockText(row.name, probs[0]!.msg), probs[0]!.f === 'abbr' && row.kind === 'word' ? 'wd-abbr' : nameField);
       return;
     }
     // 담을 때 서버 검사(사전 · 열린 신청까지) — 답하지 못해도 문맥으로 판정했으면 담고 신청 때 서버 재검사에 맡긴다
@@ -312,9 +315,8 @@ function PanelBody(props: PanelProps) {
     }
     const sb = blocking(sv && 'probs' in sv ? (sv.probs[row.key] ?? []) : []);
     if (sb.length) {
-      // 진행 중인 다른 신청(목업 add 593줄 문구) — 문맥에 열린 신청이 없어 서버 검사 답에서 만든다
-      const open = /^([^ ]+)에서 같은 이름을 신청 중$/.exec(sb[0]!.msg);
-      fail(open ? `‘${row.name}’${eunNeun(row.name)} ${open[1]}에서 신청 중입니다 — 그 신청 내용을 열어 보세요(조회 전용)` : sb[0]!.msg, nameField);
+      // 진행 중인 다른 신청(목업 add 593줄 문구) — 문맥이 쪽 넘김 문맥이면 열린 신청이 없어 서버 검사 답에서 만든다
+      fail(addBlockText(row.name, sb[0]!.msg), nameField);
       return;
     }
     // 응답 시점의 바구니에 이 행만 더한다 — 기다리는 사이 다른 탭 · 화면이 담고 뺀 것은 그대로(TP2204-01)
@@ -409,6 +411,9 @@ function PanelBody(props: PanelProps) {
     let casc: CascadeRow[] = [];
     let manual: TermRef[] = [];
     const vers = new Map<string, number>();
+    // 자동 행의 지금 도메인(용어 상세 연관) — 없으면 검사가 ‘도메인이 비어 있음’으로 막는다(BH-dictionary-177, T-P2-G6F34)
+    const doms = new Map<string, string>();
+    const pends = new Map<string, string>();
     /**
      * 응답을 반영해도 되나 — 패널이 살아 있고 · 계정이 같고 · 열린 폼의 대상 · 입력값이 요청 때와 같을 때만.
      * 폼을 닫는 길: 폼 [닫기](서명 '') · 다른 항목 [고치기] / 다른 변경 담기(서명 다름) · [바구니 닫기] / 다른 화면으로 이동(패널 사라짐) · 계정 바뀜(epoch).
@@ -437,7 +442,12 @@ function PanelBody(props: PanelProps) {
         return;
       }
       got.forEach((r, i) => {
-        if (r.ok) vers.set(casc[i]!.ref.id, r.data.ver);
+        if (!r.ok) return;
+        vers.set(casc[i]!.ref.id, r.data.ver);
+        const dn = r.data.relations.domain?.name;
+        if (dn) doms.set(casc[i]!.ref.id, dn);
+        const pd = r.data.pending[0];
+        if (pd) pends.set(casc[i]!.ref.id, pendingDoc(pd) ?? '다른 신청');
       });
     }
     // 반영 직전 한 번 더 — 기다림이 없던 길도 같은 판정(사라진 패널 · 바뀐 폼이면 담지 않는다)
@@ -449,7 +459,7 @@ function PanelBody(props: PanelProps) {
       items = items.filter((x) => x.auto !== d0.id || casc.some((c) => c.ref.id === x.id));
       for (const c of casc) {
         const ex = items.find((x) => x.id === c.ref.id);
-        const row: BasketRow = { key: ex?.key ?? newRowKey(), kind: c.ref.kind, op: 'change', id: c.ref.id, ver: vers.get(c.ref.id)!, name: c.ref.name, abbr: c.ref.abbr, chg: c.chg, auto: d0.id, from: `단어 ‘${d0.name}’ 변경에 따름` };
+        const row: BasketRow = { key: ex?.key ?? newRowKey(), kind: c.ref.kind, op: 'change', id: c.ref.id, ver: vers.get(c.ref.id)!, name: c.ref.name, abbr: c.ref.abbr, ...(doms.has(c.ref.id) ? { dom: doms.get(c.ref.id)! } : {}), ...(pends.has(c.ref.id) ? { pend: pends.get(c.ref.id)! } : {}), chg: c.chg, auto: d0.id, from: `단어 ‘${d0.name}’ 변경에 따름` };
         if (!ex) items.push(row);
         else if (ex.auto === d0.id) items = items.map((x) => (x === ex ? row : x));
       }
@@ -1384,19 +1394,22 @@ function PanelBody(props: PanelProps) {
             <div>
               <b>DA 승인</b> <span className="caption faint">필수 · 템플릿</span>
               <div className="caption muted" id="da-cnt">
-                처리할 DA는 신청 뒤 결재함에서 확인합니다
+                {lv ? lv.da : '처리할 DA는 신청 뒤 결재함에서 확인합니다'}
               </div>
             </div>
           </div>
-          <div className="al-step" id="rq-final">
-            <span className="pt" />
-            <div>
-              <b>최종 승인 (기관 담당자)</b> <span className="caption faint">기관 설정 사용 중</span>
-              <div className="caption muted" id="ow-cnt">
-                기관 결재 정책대로 — 신청 뒤 결재함에서 확인합니다
+          {/* 최종 승인 — 기관 설정에서 끄면 단계를 숨긴다(목업 rq-final, 결재선 미리보기 linePreview.final) */}
+          {!lv || lv.final !== null ? (
+            <div className="al-step" id="rq-final">
+              <span className="pt" />
+              <div>
+                <b>최종 승인 (기관 담당자)</b> <span className="caption faint">기관 설정 사용 중</span>
+                <div className="caption muted" id="ow-cnt">
+                  {lv ? lv.final : '기관 결재 정책대로 — 신청 뒤 결재함에서 확인합니다'}
+                </div>
               </div>
             </div>
-          </div>
+          ) : null}
         </div>
       </div>
       <div className="rp-foot">
@@ -1521,7 +1534,7 @@ function QueueRow({ r, mark, flash, problems, onDel, onEdit, onWhy }: { r: Baske
           {sub}
         </>
       );
-      st = <span className="badge b-info">함께 반영</span>;
+      st = r.pend ? <span className="badge b-warning">{r.pend} 진행 중</span> : <span className="badge b-info">함께 반영</span>;
     }
   } else {
     sub = (
@@ -1587,9 +1600,12 @@ function QueueRow({ r, mark, flash, problems, onDel, onEdit, onWhy }: { r: Baske
             <Icon name="edit" size={14} />
           </button>
         ) : null}
-        <button className="iconbtn sm" type="button" data-del={r.key} aria-label={`${r.name} 바구니에서 빼기`} title="바구니에서 빼기" onClick={onDel}>
-          <Icon name="x" size={14} />
-        </button>
+        {/* 자동 행은 빼기 단추 없이 ‘자동’만 — 단어 행을 빼면 함께 빠진다(목업 dictionary.html 504줄) */}
+        {auto ? null : (
+          <button className="iconbtn sm" type="button" data-del={r.key} aria-label={`${r.name} 바구니에서 빼기`} title="바구니에서 빼기" onClick={onDel}>
+            <Icon name="x" size={14} />
+          </button>
+        )}
       </td>
     </tr>
   );

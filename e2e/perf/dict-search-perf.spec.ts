@@ -278,6 +278,28 @@ test.describe('표준 사전 검색 성능 기준선(T11)', () => {
     const isSearch = (r: { url(): string }) => new URL(r.url()).pathname === '/api/v1/dictionary/search';
     // 목록 요청만 — 종류 칩 건수 요청(limit 1 · kind · src)은 제외
     const isFirstList = (r: { url(): string }) => { const p = new URL(r.url()).searchParams; return isSearch(r) && !p.has('cursor') && !p.get('q') && !p.has('kind') && !p.has('src') && p.get('limit') !== '1'; };
+    const isCursor = (r: { url(): string }) => { const p = new URL(r.url()).searchParams; return isSearch(r) && p.has('cursor') && !p.get('q') && !p.has('kind') && !p.has('src'); };
+    // 받은 건수는 모든 목록 응답(첫 쪽 + 이어 받기)으로 센다 — 신청 권한이 있으면 화면이 머리 체크 대상(그린 앞 500행, 목업 CAP)까지
+    // 스스로 이어 받는다(DictionaryPage 자동 이어 받기). 시험이 내려서 받은 쪽만 세면 그 쪽들이 빠진다(T-P2-G6F34)
+    let loaded = 0;
+    let lastNext: string | null = null;
+    let pages = 0;
+    const counted: Array<Promise<void>> = [];
+    page.on('response', (r) => {
+      if (!isFirstList(r) && !isCursor(r)) return;
+      const cursor = isCursor(r);
+      counted.push(
+        r.json().then(
+          (b: { items: unknown[]; nextCursor: string | null }) => {
+            loaded += b.items.length;
+            lastNext = b.nextCursor;
+            if (cursor) pages++;
+          },
+          () => undefined,
+        ),
+      );
+    });
+    const settle = () => Promise.all(counted);
     const firstResp = page.waitForResponse(isFirstList);
     await page.goto('/dictionary');
     const first = await firstResp;
@@ -292,13 +314,10 @@ test.describe('표준 사전 검색 성능 기준선(T11)', () => {
     const loadedTotal = Number(statusText.replace(/\D+/g, ''));
     // 진행 판정(TP2104-02): 이어 받기(cursor) 응답의 nextCursor가 null이 되거나 받은 건수가 전체에 닿을 때까지 — 또는 시간 상한까지 받은 건수.
     // DOM 결과 행 수는 판정에 쓰지 않고 따로 기록한다(가상화 표는 DOM 행 수가 일정할 수 있다).
-    const isCursor = (r: { url(): string }) => isSearch(r) && new URL(r.url()).searchParams.has('cursor');
     // 받은 건수는 응답 기준, DOM 행 수는 따로 기록(가상화 표는 받은 건수보다 적게 그린다)
     const domFirst = await rows(page).count();
     const samplesDom: number[] = [domFirst];
-    let loaded = firstBody.items.length;
-    let pages = 0;
-    let lastNext: string | null = firstBody.nextCursor;
+    await settle();
     let stalled = false;
     const LIMIT_MS = 240_000;
     const t0 = Date.now();
@@ -315,11 +334,9 @@ test.describe('표준 사전 검색 성능 기준선(T11)', () => {
       }
       if (!got) { stalled = true; break; }
       expect(got.status(), '이어 받기 응답').toBe(200);
-      const body = (await got.json()) as { items: unknown[]; nextCursor: string | null };
-      loaded += body.items.length;
-      lastNext = body.nextCursor;
-      pages++;
+      await settle();
     }
+    await settle();
     const elapsed = (Date.now() - t0) / 1000;
     const reachedEnd = lastNext === null || loaded >= loadedTotal;
     const domNow = await rows(page).count();

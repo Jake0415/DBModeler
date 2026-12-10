@@ -10,8 +10,8 @@ import { meOf } from './fixtures';
 import { detailOf, fakeDict, searchItem } from './dictServer';
 import { bulkDel, delBlock, forbidNote, pickWhy, pickable, termDelHint, useView } from '../src/pages/dictionary/rowView';
 import { QueryClient } from '@tanstack/react-query';
-import { ensureDictCtx, fromCheckContext, srcName, srcOfId } from '../src/pages/dictionary/request/ctx';
-import { rulesCheckPort } from '../src/pages/dictionary/request/check';
+import { ensureDictCtx, fromCheckContext, lineView, srcName, srcOfId } from '../src/pages/dictionary/request/ctx';
+import { addBlockText, rulesCheckPort } from '../src/pages/dictionary/request/check';
 import { delWarn, opRow, sameCurOf, sameFieldsOf } from '../src/pages/dictionary/request/change';
 import type { DictCheckContext } from '@neodb/api-client';
 
@@ -101,6 +101,14 @@ describe('사전 검사 문맥 = GET /dictionary/check-context(T-P2-G6F14)', () 
       ['W-O0001', '기관'],
     ]);
   });
+  it('[BH-dictionary-191] 결재선 미리보기(linePreview) — ‘DA 역할 n명 중 먼저 처리’ · 최종 승인 사용이면 ‘기관 담당자 역할 n명’, 끄면 최종 단계 없음', () => {
+    const on = fromCheckContext({ ...CX, linePreview: { da: 3, final: true, finalN: 2 } } as DictCheckContext);
+    expect(lineView(on.linePreview)).toEqual({ da: 'DA 역할 3명 중 먼저 처리', final: '기관 담당자 역할 2명' });
+    const off = fromCheckContext({ ...CX, linePreview: { da: 1, final: false, finalN: 0 } } as DictCheckContext);
+    expect(lineView(off.linePreview)).toEqual({ da: 'DA 역할 1명 중 먼저 처리', final: null });
+    // 미리보기가 없으면(옛 응답 · 쪽 넘김 문맥) 신청 뒤 결재함 안내 그대로, 최종 단계는 보인다
+    expect(lineView(undefined)).toBeNull();
+  });
   it('[BH-dictionary-121] 문맥 API가 답하면 그것 하나로(검색 쪽 넘김을 하지 않음)', async () => {
     const ops: string[] = [];
     const api = { call: async (op: string) => (ops.push(op), op === 'dictionaryGetCheckContext' ? { ok: true, status: 200, data: CX } : { ok: false, status: 500, error: { code: 'X', message: 'x' } }) } as never;
@@ -143,6 +151,13 @@ describe('바구니 삭제 행 — 모델에서 쓰는 용어(FB-4 · 목업 502
     expect(delWarn(opRow(searchItem({ id: 'T-3', kind: 'term', use: 0 }), 'delete'))).toBeNull();
     expect(delWarn(opRow(searchItem({ id: 'T-4', kind: 'term', use: 3 }), 'retire'))).toBeNull();
     expect(delWarn(opRow(searchItem({ id: 'W-4', kind: 'word', use: 3 }), 'delete'))).toBeNull();
+  });
+});
+
+describe('담기 막힘 문구(목업 add 593줄)', () => {
+  it('[BH-dictionary-131] 진행 중 신청과 같은 이름 — 화면 검사 · 서버 검사 어느 쪽에서 막혀도 ‘‘{이름}’은 {신청번호}에서 신청 중입니다 — 그 신청 내용을 열어 보세요(조회 전용)’', () => {
+    expect(addBlockText('지투진말', 'REQ-2026-0002에서 같은 이름을 신청 중')).toBe('‘지투진말’은 REQ-2026-0002에서 신청 중입니다 — 그 신청 내용을 열어 보세요(조회 전용)');
+    expect(addBlockText('고객', '영문약어명이 비어 있음')).toBe('영문약어명이 비어 있음');
   });
 });
 

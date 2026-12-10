@@ -80,7 +80,7 @@ async function saveDraft(p: Page) {
 }
 
 /** API로 사전 신청 문서를 만든다(tmod 등 dict.request 계정의 화면 세션) — 문서 ID */
-type ReqItem = { key: string; kind: string; op: string; name: string; abbr?: string; dom?: string; itemId?: string; itemVer?: number; after?: Record<string, unknown> };
+type ReqItem = { key: string; kind: string; op: string; name: string; abbr?: string; dom?: string; parts?: string[]; itemId?: string; itemVer?: number; after?: Record<string, unknown> };
 async function createDoc(p: Page, title: string, items: ReqItem[]): Promise<string> {
   const res = await p.request.post('/api/v1/approvals', {
     headers: { 'idempotency-key': `g6b09-${Date.now()}-${Math.random().toString(36).slice(2)}` },
@@ -498,10 +498,10 @@ test.describe('엔터티 용어 폼(tmod)', () => {
     await page.locator('#en-name').fill('고객뷁뷁기본');
     const unk = page.locator('#en-res').getByText(/뷁뷁\?/);
     await expect(unk).toBeVisible({ timeout: 5_000 });
-    // 빨간 글씨(목업 u-danger — 위험 색)
+    // 빨간 글씨(목업 dictionary.html 621줄 <b class="u-danger"> — app.css 868줄 .u-danger { color:var(--danger-deep) })
     await expect(unk).toHaveCSS('color', await page.evaluate(() => {
       const p = document.createElement('span');
-      p.style.color = 'var(--danger)';
+      p.style.color = 'var(--danger-deep)';
       document.body.appendChild(p);
       const c = getComputedStyle(p).color;
       p.remove();
@@ -630,13 +630,14 @@ test.describe('바구니 목록 · 신청 영역(tmod)', () => {
   });
 
   test('[BH-dictionary-174] 신규 용어 행 — ‘신규 · 용어’ · 약어 · 도메인', async ({ page }) => {
+    // ‘고객명’은 공통 사전에 이미 있는 용어(T-C01119)라 담기가 막힌다(BH-130) — 공통에 없는 용어 이름으로(공통 단어 고객 · 거래처 · 명 조합)
     await chip(page, 'term');
-    await page.locator('#tm-name').fill('고객명');
-    await expect(page.locator('#tm-abbr')).toHaveValue('CUST_NM', { timeout: 5_000 });
+    await page.locator('#tm-name').fill('고객거래처명');
+    await expect(page.locator('#tm-abbr')).toHaveValue('CUST_CNPT_NM', { timeout: 5_000 });
     await page.locator('#add-term').click();
-    const row = rowOf(page, '고객명');
+    const row = rowOf(page, '고객거래처명');
     await expect(row).toContainText('신규 · 용어');
-    await expect(row).toContainText('CUST_NM · 명V100');
+    await expect(row).toContainText('CUST_CNPT_NM · 명V100');
   });
 
   // D-091 덧붙임 13 — 코드 · 코드값 신청 폼은 P3 배정(assign.json · 원장 G6B08 117 · G6B16 PN-12). P3에서 fixme를 푼다
@@ -745,9 +746,11 @@ test.describe('바구니 목록 · 신청 영역(tmod)', () => {
     await addWord(page, bad);
     await addWord(page, ok);
     await page.locator('#rq-why').fill('막는 문제 시험');
-    const da = await pageAs(browser, baseURL, 'tda');
-    await createDoc(da, `단어 ${bad.name} 등록`, [{ key: 'w1', kind: 'word', op: 'add', name: bad.name, abbr: `${bad.abbr}X` }]);
-    await da.context().close();
+    // 같은 이름을 먼저 올린 다른 신청 — 신청번호는 호출자가 그 문서를 볼 수 있을 때만 문구에 실린다(rules dict-check.ts 332줄 · check-context 계약).
+    // tda의 문서는 tmod가 볼 수 없어 번호 없는 문구가 맞다 → 번호까지 보려고 tmod 자신의 다른 신청으로 만든다(T-P2-G6F34)
+    await createDoc(page, `단어 ${bad.name} 등록`, [{ key: 'w1', kind: 'word', op: 'add', name: bad.name, abbr: `${bad.abbr}X` }]);
+    void browser;
+    void baseURL;
     await page.reload();
     await expect(panelOf(page)).toBeVisible();
   }
@@ -838,7 +841,7 @@ test.describe('바구니 목록 · 신청 영역(tmod)', () => {
   });
 
   test('[BH-dictionary-195] 경고만 있으면(첫 누름) 노란 배너 · 목록 · ‘경고 확인 후 신청하기’, 중복 사유로 답한 경고는 빠지고 바구니가 바뀌면 처음부터', async ({ page }) => {
-    await addWord(page, { name: '시험형말', abbr: 'ZQHM', fmt: 'Y' }); // 형식단어인데 연결할 분류 없음 → 경고
+    await addWord(page, { name: '시험형식말', abbr: 'ZQHS', fmt: 'Y' }); // 형식단어인데 연결할 분류 없음 → 경고(818줄 시험이 ‘시험형말’로 신청을 올려 두어 다른 이름 — 결재 중 같은 이름은 막힘)
     await addWord(page, { name: '시험비슷말', abbr: 'CUSTO' }); // 비슷한 약어 — 중복 허용 사유로 답하면 경고에서 빠짐
     await page.locator('#dup-why').fill('뜻이 다른 새 단어');
     await page.locator('#rq-why').fill('경고 시험 사유');
@@ -851,7 +854,7 @@ test.describe('바구니 목록 · 신청 영역(tmod)', () => {
     await expect(warn).toHaveClass(/warning/);
     await expect(warn).not.toHaveClass(/danger/);
     // 항목별 경고 사유 — ‘{이름}: {경고}’
-    await expect(warn.getByRole('listitem').filter({ hasText: '시험형말' })).toContainText('시험형말: 형식단어 — 연결할 도메인분류를 고르면 도메인 등록 때 바로 씁니다');
+    await expect(warn.getByRole('listitem').filter({ hasText: '시험형식말' })).toContainText('시험형식말: 형식단어 — 연결할 도메인분류를 고르면 도메인 등록 때 바로 씁니다');
     await expect(warn).not.toContainText('비슷한 약어');
     await expect(go).toHaveText('경고 확인 후 신청하기');
     // 바구니가 바뀌면 다시 처음부터
@@ -894,7 +897,8 @@ test.describe('바구니 · 신청 패널 — dict.request 없는 역할', () =>
       await loginAs(page, accountAuth, id);
       await openPanel(page);
       const p = panelOf(page);
-      await expect(p).toContainText('조회 전용 — 사전 신청은 모델러 · DA만 올릴 수 있습니다.');
+      // 목업 780줄 문구 대신 PERMS dict.request(이름 · 역할)로 만든 한 문구 — G6F03 재리뷰 R1-08(커밋 32b3193d: 조회 전용 바구니 · 검사 403 · 신청 403이 같은 글)
+      await expect(p).toContainText('조회 전용 — ‘사전 신청 · 사전 엑셀 일괄 · 후보 등록’ 권한이 없습니다 — 모델러 · 업무 담당자 · DA만 할 수 있습니다');
       await expect(page.locator('#rq-go')).toHaveCount(0);
       await expect(p.getByRole('button', { name: '초안으로 보관' })).toHaveCount(0);
       await expect(p.getByRole('button', { name: /^초안/ })).toHaveCount(0);
@@ -1071,7 +1075,8 @@ test.describe('기호(< > & 따옴표)가 든 값은 글자 그대로', () => {
     await expect(menu.locator('i', { hasText: '초안' })).toHaveCount(0);
     await expect(menu.getByRole('button', { name: `${dn} 초안 지우기` })).toBeVisible();
     await menu.getByRole('menuitem').filter({ hasText: dn }).getByRole('button', { name: '불러오기' }).click();
-    await expect(toastOf(page, `초안 ‘${dn}’을 불러왔습니다`)).toBeVisible();
+    // 조사 = 목업 jo(dictionary.html 227줄 → josa): 끝 글자가 한글이 아니면(’) ‘를’
+    await expect(toastOf(page, `초안 ‘${dn}’를 불러왔습니다`)).toBeVisible();
   });
 });
 
@@ -1099,7 +1104,8 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
     const d1 = await createDoc(mod, `단어·용어 ${ORG.word} 외 2건 등록`, [
       { key: 'w1', kind: 'word', op: 'add', name: ORG.word, abbr: ORG.abbr, after: { eng: 'G Two Word', description: ORG_DESC, synonyms: [], forbidden: [], isFormat: false } },
       { key: 'w2', kind: 'word', op: 'add', name: SYM.word, abbr: SYM.abbr, after: { eng: SYM.eng, description: SYM.desc, synonyms: [], forbidden: [], isFormat: false } },
-      { key: 't1', kind: 'term', op: 'add', name: ORG.term, abbr: ORG.termAbbr, dom: '명V100' },
+      // 구성 단어(parts)를 넣어야 단어 상세 연관 ‘쓰는 용어’에 잡혀 약어 변경이 용어로 이어진다(BH-177 — g6b08 용어 자료와 같은 방식)
+      { key: 't1', kind: 'term', op: 'add', name: ORG.term, abbr: ORG.termAbbr, dom: '명V100', parts: [ORG.word, '명'] },
     ]);
     await approve(da, d1);
     const s = await docOf(da, d1);
@@ -1177,11 +1183,15 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
   });
 
   test('[BH-dictionary-176][BH-dictionary-187] 바꾼 칸이 없는 변경 행 — ‘바꾼 칸이 없습니다 — [고치기]’ · 상태 ‘확인’ · [신청하기] 흐림 + 이유', async ({ page }) => {
-    await page.goto(`/dictionary?sel=${encodeURIComponent(`word/${orgWordId}`)}`);
-    await page.getByRole('button', { name: '변경 담기' }).first().click();
-    await expect(page.locator('#chg-body')).toBeVisible();
-    await page.locator('#cf-ok').click();
-    if (!(await panelOf(page).isVisible())) await page.locator('#b-req').click();
+    // 화면으로는 바꾼 칸 없는 변경 행을 담을 수 없다(목업 dictionary.html 561줄 — 변경 폼은 ‘바뀐 칸이 없습니다’로 담지 않음,
+    // 742 ~ 743줄 — 여러 항목 [변경 담기]는 직접 등록 표로). 이 행은 저장된 바구니(이전 판 · 다른 탭)에서만 생기므로
+    // 브라우저에 저장된 바구니(DB 아님 — 화면이 쓰는 neodb-basket-{계정})를 그 모양으로 준비한다(T-P2-G6F34)
+    await page.goto('/dictionary');
+    await page.evaluate(
+      ([key, row]) => localStorage.setItem(key, JSON.stringify({ items: [row], reason: '', dupWhy: '', at: new Date().toISOString() })),
+      ['neodb-basket-tmod', { key: 'g6f34-nochg', kind: 'word', op: 'change', id: orgWordId, ver: 1, name: ORG.word, abbr: ORG.abbr, chg: {} }] as const,
+    );
+    await openPanel(page);
     const row = rowOf(page, ORG.word);
     await expect(row).toContainText('변경 · 단어');
     await expect(row).toContainText('바꾼 칸이 없습니다 — [고치기]');
@@ -1410,7 +1420,8 @@ test.describe('필터 팝오버 — 제정 차수(FB-6)', () => {
 
 // ───────── 시스템이 있어야 하는 행(적용 범위 · DBMS 전용 타입) — 파일 끝에서 시스템을 API로 만든다 ─────────
 test.describe('시스템 전용 적용 범위 · DBMS 전용 타입(tadm이 Oracle 시스템을 API로 등록)', () => {
-  const SYS = { code: 'GSYS', name: '시험오라클', dbms: 'Oracle', schema: 'GSYS' };
+  // 시스템 코드는 tmod 담당 시스템(test-accounts systems: ['ERP']) — 외주 모델러는 담당 시스템만 보여(시스템 목록 열람 범위) 다른 코드면 적용 범위 선택지에 없다(시드에는 시스템이 없다)
+  const SYS = { code: 'ERP', name: '시험오라클', dbms: 'Oracle', schema: 'ERP' };
 
   test.beforeAll(async ({ browser, baseURL }) => {
     const adm = await pageAs(browser, baseURL!, 'tadm');

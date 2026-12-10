@@ -4,7 +4,7 @@
  * 그 API가 답하지 못하면(권한 · 오류) 예전 방식 — /dictionary/search 쪽 넘김으로 단어 · 도메인만 모은 부분 문맥(금칙어 · 승인 전 · 분류 판정은 담기 · 신청 때 서버 검사가 막는다).
  */
 import { useQuery, type QueryClient } from '@tanstack/react-query';
-import type { DictCheckContext, DictSearchItem, DictSearchPage } from '@neodb/api-client';
+import type { DictCheckContext, DictLinePreview, DictSearchItem, DictSearchPage } from '@neodb/api-client';
 import { DEFAULT_LOGICAL_TYPES, type CheckDictEntry } from '@neodb/domain';
 import { useApi } from '../../../context';
 import { identityEpochNow, useIdentityEpoch } from '../../../session/sessionIdentity';
@@ -37,10 +37,21 @@ export const srcName = (e: CheckDictEntry): string => ((e as Partial<DictEntry>)
 /** 항목 ID → 출처 — 서버 ID 규칙: 공통 시드 W-C0001 · D-C001 · T-C00001 · C-S001, 기관 W-O0001 · D-O001 · T-O00001 · E-O00001(apps/api approvals/apply.sql.ts 13줄) */
 export const srcOfId = (id: string): 'common' | 'org' => (/^[A-Z]-O/.test(id) ? 'org' : 'common');
 
+/** 화면 문맥 — 검사 문맥 + 결재선 미리보기(check-context linePreview — 쪽 넘김 문맥에는 없다) */
+export type ReqCtx = CheckCtx & { linePreview?: DictLinePreview };
+
 /** 검사 문맥 응답 → 화면 포트 문맥(항목마다 출처를 붙인다 — ‘비슷한 표준 … (공통)’ 문구) */
-export function fromCheckContext(c: DictCheckContext): CheckCtx {
-  const { linePreview: _lp, ...rest } = c;
-  return { ...rest, dict: c.dict.map((e) => ({ ...e, src: srcOfId(e.id) })) } as unknown as CheckCtx;
+export function fromCheckContext(c: DictCheckContext): ReqCtx {
+  return { ...c, dict: c.dict.map((e) => ({ ...e, src: srcOfId(e.id) })) } as unknown as ReqCtx;
+}
+
+/**
+ * 결재선 칸 글(목업 dictionary.html 186 ~ 187 · 481줄) — DA ‘DA 역할 n명 중 먼저 처리’, 최종 승인 ‘기관 담당자 역할 n명’(기관 설정에서 끄면 null — 단계를 숨긴다).
+ * 미리보기가 없으면 null(신청 뒤 결재함에서 확인 안내)
+ */
+export function lineView(lp: DictLinePreview | undefined): { da: string; final: string | null } | null {
+  if (!lp) return null;
+  return { da: `DA 역할 ${lp.da}명 중 먼저 처리`, final: lp.final ? `기관 담당자 역할 ${lp.finalN}명` : null };
 }
 
 /**
@@ -89,7 +100,7 @@ export const dictCtxKey = (epoch: number) => [...CTX_KEY, epoch] as const;
 
 const ctxQuery = (api: Api, epoch: number) => ({
   queryKey: dictCtxKey(epoch),
-  queryFn: async ({ signal }: { signal: AbortSignal }): Promise<CheckCtx> => {
+  queryFn: async ({ signal }: { signal: AbortSignal }): Promise<ReqCtx> => {
     const cx = await api.call('dictionaryGetCheckContext', { signal });
     if (cx.ok) return fromCheckContext(cx.data);
     const c = await loadDictCtx(async (query) => {
@@ -113,7 +124,7 @@ export function invalidateDictCtx(qc: QueryClient): void {
 }
 
 /** 사전 문맥을 읽는다(읽는 중이면 그 읽기를 함께 기다린다) — 담기처럼 판정 직전에 문맥이 꼭 있어야 할 때. 못 읽으면 null */
-export async function ensureDictCtx(qc: QueryClient, api: Api): Promise<CheckCtx | null> {
+export async function ensureDictCtx(qc: QueryClient, api: Api): Promise<ReqCtx | null> {
   const epoch = identityEpochNow();
   try {
     const c = await qc.fetchQuery(ctxQuery(api, epoch));
@@ -125,7 +136,7 @@ export async function ensureDictCtx(qc: QueryClient, api: Api): Promise<CheckCtx
 }
 
 /** 사전 문맥 — 읽는 동안 · 못 읽으면 null(포트는 정책 칸 규칙만). off = 읽지 않는다(조회 전용) */
-export function useDictCtx(off = false): CheckCtx | null {
+export function useDictCtx(off = false): ReqCtx | null {
   const api = useApi();
   const epoch = useIdentityEpoch();
   const q = useQuery({ ...ctxQuery(api, epoch), enabled: !off });

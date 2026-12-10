@@ -6,7 +6,7 @@
  * 202b가 병합되면 dictionaryCheckItems 결과로 ctx를 채워 rulesCheckPort(ctx)를 넘긴다.
  */
 import { defaultCheckPolicy, type CheckItem, type CheckProblem } from '@neodb/domain';
-import { checkItem, decomposeName, itemRuleProblems, type CheckCtxInput } from '@neodb/rules';
+import { checkItem, decomposeName, itemRuleProblems, josa, type CheckCtxInput } from '@neodb/rules';
 import type { BasketRow } from './basket';
 import { afterOf } from './values';
 
@@ -106,6 +106,15 @@ export function rulesCheckPort(ctx: CheckCtx | null): DictCheckPort {
 export const DEFAULT_CHECK: DictCheckPort = rulesCheckPort(null);
 
 export const blocking = (ps: readonly CheckProblem[]) => ps.filter((p) => p.lvl === 'block');
+
+/**
+ * 담기를 막는 첫 문제 → 알림 문구. 진행 중인 다른 신청과 같은 이름이면 목업 add 593줄 문구(그 신청을 열어 보라는 안내)로 —
+ * 화면 검사(문맥의 결재 중 항목)든 서버 검사든 같은 글(BH-dictionary-131)
+ */
+export function addBlockText(name: string, msg: string): string {
+  const open = /^([^ ]+)에서 같은 이름을 신청 중$/.exec(msg);
+  return open ? `‘${name}’${josa(name, '은/는').slice(name.length)} ${open[1]}에서 신청 중입니다 — 그 신청 내용을 열어 보세요(조회 전용)` : msg;
+}
 export const warnings = (ps: readonly CheckProblem[]) => ps.filter((p) => p.lvl === 'warn');
 
 /* ---------- 서버 미리 검사(dictionaryCheckItems — POST /api/v1/dictionary/check, T-P2-202b) ----------

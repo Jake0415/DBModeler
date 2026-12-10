@@ -41,6 +41,8 @@ export interface BasketRow {
   back?: string;
   /** 단어 변경에 따라 자동으로 담긴 용어 변경 행 — 그 단어 항목 ID(목업 it.auto · 단어 행을 빼면 함께 빠짐) */
   auto?: string;
+  /** 자동 행: 그 용어가 다른 신청에서 진행 중이면 그 신청번호(볼 수 없으면 ‘다른 신청’) — 상태 ‘{번호} 진행 중’(목업 504줄) */
+  pend?: string;
 }
 
 export interface Basket {

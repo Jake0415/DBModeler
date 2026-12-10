@@ -631,6 +631,15 @@ test.describe('모델에서 쓰는 용어 — 삭제 담기 예외(FB-4)', () =>
       const plan = (await (await mod.get(`/api/v1/model-imports/${id}/plan`)).json()) as { planSeq: number };
       const c = await mod.post(`/api/v1/model-imports/${id}/commit`, { headers: { 'if-match': String(b.rev), 'idempotency-key': randomUUID() }, data: { planSeq: plan.planSeq } });
       if (c.status() !== 200) throw new Error(`가져오기 반영 실패 ${c.status()} ${await c.text()}`);
+      // 사용처 수는 worker 판정 투영(judge)이 끝나야 잡힌다 — 반영 직후 화면을 열면 0으로 보인다. 상세 usageTotal이 잡힐 때까지 기다린다(고정 대기 없음 · 최대 60초)
+      const tu = find(TU.name);
+      let use = 0;
+      for (let i = 0; i < 60 && use === 0; i++) {
+        const d = await mod.get(`/api/v1/dictionary/${tu.kind}/${tu.id}`);
+        use = d.ok() ? (((await d.json()) as { usageTotal?: number }).usageTotal ?? 0) : 0;
+        if (use === 0) await new Promise((r) => setTimeout(r, 1_000));
+      }
+      if (use === 0) throw new Error(`판정 투영 뒤에도 ${TU.name} 사용처가 0 — 가져오기 반영이 사용처에 잡히지 않음`);
     } finally {
       await mod.dispose();
     }
@@ -683,11 +692,17 @@ test.describe('필터에 맞는 전체 고르기(BH-062 · 064)', () => {
   });
 
   test(`[BH-dictionary-062][BH-dictionary-064] tmod — 고를 수 있는 결과 ${BULK_N}건: 머리 체크는 그린 앞 ${CAP}행만 고르고(L-10), [필터에 맞는 전체 ${BULK_N}건 고르기]가 나머지까지 고른다`, async ({ page, accountAuth }) => {
+    // 510건을 세 쪽에 받아 그리고 전체 고르기까지 — 기본 30초로는 부하가 큰 실행에서 모자란다(단언은 그대로)
+    test.setTimeout(120_000);
     await open(page, accountAuth, 'tmod', '/dictionary');
     await typeSearch(page, BULK);
     const all = page.getByRole('checkbox', { name: '보이는 기관 항목 모두 선택' });
     // 화면은 200건씩 받아 그린 행이 CAP(500)이 될 때까지 이어 받는다 — 다 받은 뒤(받은 행 수 = 목록 data-loaded) 머리 체크를 누른다(고정 대기 없음)
-    await expect.poll(async () => Number(await page.locator('#rows').getAttribute('data-loaded')), { timeout: 30_000 }).toBeGreaterThanOrEqual(CAP);
+    const loaded = async () => Number(await page.locator('#rows').getAttribute('data-loaded'));
+    await expect.poll(loaded, { timeout: 30_000 }).toBeGreaterThanOrEqual(CAP);
+    // 검색 직후 칩 건수 · 목록 조회가 이어진다 — 조회가 멎은 뒤에도 CAP 이상인지 다시 본다(다시 받는 중이면 그 사이 행 수가 줄어 있다)
+    await page.waitForLoadState('networkidle');
+    await expect.poll(loaded, { timeout: 30_000 }).toBeGreaterThanOrEqual(CAP);
     await all.check();
     // 머리 체크 = 화면에 그린 행(앞 500행 — 목업 dictionary.html 297 · 326 ~ 328줄) 중 고를 수 있는 것만
     await expect(bulk(page).locator('#bulk-n')).toHaveText(`${CAP}건 선택`);
