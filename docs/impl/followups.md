@@ -867,3 +867,5 @@
 | F-859 | 높음 | [속도] T-P3-025 분류 — s19 ⑦ BH-model-507 ?recover=1 초점이 복구 띠 [비교](#rec-cmp)가 아니라 #ban-toggle(model.html 1492 · 2246) | T-P3-025 | P3(T-P3-022) |
 | F-860 | 높음 | [속도] T-P3-025 분류 — s18 목업 차이 10건: 모델 진행 띠(BH-model-472) · 신청 뒤 조합 가능 0건 아님 · 완료 상세 [표준 맞추기에서 반영](BH-approvals-162) · 반영 뒤 신청 중 0건 아님 · 띠 단계 · 띠 ④ 주 버튼 · [관계 한 번에 만들기] · [표로 한 번에 입력](BH-model-481) · 승인 용어 [반영] 적용 창(standardize.html 471 ~ 490) | T-P3-025 | P3(T-P3-022 · 015 · 018) |
 | F-861 | 낮음 | [속도] T-P3-019 재리뷰 1 followup 후보 — docs/impl/trace/behaviors/error.json:285 BH-error-022 예시 계정 jung은 기관 전체 조회 계정 — 실제 범위 제한 계정으로 | T-P3-019 재리뷰 | P3(UX 정정 묶음 2) |
+| F-862 | 중간 | [속도] TP3023-04 — e2e/behaviors/approvals-g6b11.spec.ts:321 `.+`가 신청 시점 임의 문구까지 허용(D-091 단언 약화) — 실행되는 시험에서 ‘기록 없음’ · 현재 판을 명시 확인 | T-P3-023 리뷰 | P3(023 다음 회차 또는 P4 F-842와 함께) |
+| F-863 | 낮음 | [속도] TP3023-05 — apps/web/src/pages/approvals/apprRules.ts:295 no_final 중복 분기(도달 불가) 제거 | T-P3-023 리뷰 | P6 |

@@ -360,7 +360,7 @@
 | T-P3-003 | P3 ⓪ 행위자 거절 처리 FE(F-721, 001 · 002 뒤 병합) | P3 | FE | L2 | 진행 중 task_f300846033c5 · ctx_497d15e7493f | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-003.md) |
 | T-P3-012 | P3 ⓪ 모델 문서 구조 보강(model-doc, 잠금 파일 안 바꿈 — D-092 2) | P3 | 공동 편집 | L4 | 재리뷰 2 중(수정 2 b5d53cdc) | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-012.md) |
 | T-P3-019 | P3 ⓪ 목업 정정 · 동작 목록(D-092 6 · 10) | P3 | UX | L2 | 재리뷰 2 중(수정 2 eac02859) | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-019.md) |
-| T-P3-023 | P3 ⓪ G6 남은 실패 — 결재 g6b11 · g6b11-b 32건(F-832) | P3 | FE | L2 | 리뷰 중 b9494dd9 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-023.md) |
+| T-P3-023 | P3 ⓪ G6 남은 실패 — 결재 g6b11 · g6b11-b 32건(F-832) | P3 | FE | L2 | 수정 1 진행 중(리뷰 높음 3) | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-023.md) |
 | T-P3-025 | P3 ⓪ G6 남은 실패 — 시나리오 · 기타 · perf · states-gen · 도구(F-831 · F-834 ~ F-836) | P3 | QA | L2 | 진행 중 task_f8096ead6f01 · ctx_ab4769d972c0 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-025.md) |
 | T-P3-016 | P3 ⓪ 서버 후속 정리(시험 파일 3개 범위 예외 D-092 12) | P3 | BE | L2 | 리뷰 중(5a677346) | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-016.md) |
 | T-P3-017 | P3 ⓪ 모델 화면 후속 정리 | P3 | FE | L2 | 진행 중 task_2e6d69d8ce25 · ctx_b5c7522ba225 | D-092 | claude-opus-5-5 · medium | [지시서](specs/T-P3-017.md) |
