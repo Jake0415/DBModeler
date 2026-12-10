@@ -100,6 +100,11 @@ function entryOfUrl(sp: URLSearchParams): Entry | null {
   if (id !== null) return null;
   return sp.has('step') ? { kind: 'demo' } : { kind: 'new' };
 }
+/** ?step=n → 1 ~ 6(그 밖이면 1) */
+function demoStep(sp: URLSearchParams): XStep {
+  const n = parseInt(sp.get('step') ?? '1', 10);
+  return (n >= 1 && n <= 6 ? n : 1) as XStep;
+}
 const hasFiles = (e: { dataTransfer: DataTransfer | null }) => !!e.dataTransfer && [...(e.dataTransfer.types ?? [])].includes('Files');
 
 export function ExcelImportPage() {
@@ -129,8 +134,9 @@ export function ExcelImportPage() {
   const viewAll = canNow(me, 'excel.viewall', today);
 
   /* ---- 상태 ---- */
-  const [cur, setCurState] = useState<XStep>(1);
-  const curRef = useRef<XStep>(1);
+  // 예시(?step=n)는 요청한 단계로 연다(목업 cur = parseInt(step) — BH-134, TP3106-01)
+  const [cur, setCurState] = useState<XStep>(() => (entry?.kind === 'demo' ? demoStep(sp) : 1));
+  const curRef = useRef<XStep>(cur);
   const setCur = (s: XStep) => {
     curRef.current = s;
     setCurState(s);
@@ -339,6 +345,11 @@ export function ExcelImportPage() {
   /** 올리기(202) — 실패면 배너 · 공통 화면, 성공이면 묶음 */
   const upload = async (): Promise<DictBatch | null> => {
     if (!file) return null;
+    // 예시 화면은 아무것도 저장하지 않는다 — 올리기(묶음 만들기)도 보내지 않는다(TP3106-01)
+    if (entry?.kind === 'demo') {
+      toast(`조회 전용 — ${roWhy}`, 'info');
+      return null;
+    }
     const key = uploadIdem.key(JSON.stringify([file.name, file.size, file.lastModified, kind, mode]));
     const r = await port.upload({ file, kind, mode, idempotencyKey: key });
     uploadIdem.settle(r);
@@ -425,6 +436,8 @@ export function ExcelImportPage() {
       return;
     }
     setCur(5);
+    // 새 업로드도 이 묶음을 주소에 둔다 — [새로고침] · 다시 열기가 같은 묶음(이어서 작업)으로 온다(TP3106-03)
+    if (entry?.kind === 'new') navigate(`${loc.pathname}?resume=${encodeURIComponent(res.b.id)}`, { replace: true });
     toast(doneToast(res.b.no), 'info');
   };
   /* ---- 이어서 작업 · 반영본 확인(?resume= · ?verify=) — 묶음을 한 번 읽어 단계 · 배너를 정한다(목업 466 ~ 528줄) ---- */
@@ -548,6 +561,33 @@ export function ExcelImportPage() {
     toast(tabChangedToast(b.no, g.ok ? g.data.batch.state : b.state), 'danger', [RELOAD]);
     setSavedNote(SAVED_TAB);
   };
+  /** 5단계 저장 충돌(행 저장 · 사용 중지 사유) — 사용자 바뀜 · 다른 탭 변경 안내와 하단 저장 표시(BH-125 · 126, TP3106-05) */
+  const saveConflict = (r: { status: number; error: { code: string; message: string } }): boolean => {
+    if (actorRefused(r)) {
+      setSavedNote(SAVED_ACTOR);
+      return true;
+    }
+    const code = String(r.error.code);
+    if (r.status === 409 && saved && (code === 'CONFLICT_STALE_REVISION' || code === 'CONFLICT_STATE' || code === 'DICT_BATCH_CHANGED')) {
+      void tabChanged(saved);
+      return true;
+    }
+    return false;
+  };
+  /** [반영본 내려받기] — 반영 완료 묶음의 편집용 엑셀(계약 files/applied — TP3106-02) */
+  const downloadApplied = async () => {
+    const b = saved;
+    if (!b) return;
+    const r = await port.file(b.id, 'applied');
+    if (!mounted.current) return;
+    if (!r.ok) {
+      if (!handleAuth(r.status, r.error)) toast(failureSentence('반영본을 내려받지 못했습니다', r.error), 'danger');
+      return;
+    }
+    const name = r.fileName ?? `${b.fileName.replace(/\.[^.]+$/, '')}_반영본.xlsx`;
+    saveBlob(r.data, name);
+    toast(`${name} 내려받았습니다 — 반영된 새 버전 · ID가 들어간 편집용 엑셀`, 'success');
+  };
   const submit6 = async () => {
     const b = saved;
     if (!b || !sub6 || !sum6 || block6 || busy || !canWrite) return;
@@ -571,8 +611,11 @@ export function ExcelImportPage() {
       const code = String(r.error.code);
       const det = (r.error.detail ?? {}) as { what?: string; from?: number; to?: number };
       if (code === 'DICT_BATCH_CHANGED' && (det.what === 'policy' || det.what === 'dict')) {
+        const msg = changedToast({ what: det.what, ...(det.from != null ? { from: det.from } : {}), ...(det.to != null ? { to: det.to } : {}) });
         setStaleHit(true);
-        toast(changedToast({ what: det.what, ...(det.from != null ? { from: det.from } : {}), ...(det.to != null ? { to: det.to } : {}) }), 'danger', [RELOAD]);
+        // 다시 검증 배너(BH-136)로 바로 이어지게 — 새로고침하지 않아도 [다시 검증](TP3106-03)
+        setStale({ what: det.what, msg });
+        toast(msg, 'danger', [RELOAD]);
         return;
       }
       if (code === 'DICT_BATCH_CHANGED' || code === 'CONFLICT_STALE_REVISION' || code === 'CONFLICT_STATE') return void (await tabChanged(b));
@@ -771,6 +814,13 @@ export function ExcelImportPage() {
   const showNext = !(cur >= 5 && !canWrite);
   const eb = entry ? entryBanner(entry, canNow(me, 'model.edit', today)) : null;
   const staleOn = !!stale && canWrite && !!saved;
+  // 반영 완료(연결 문서 done) 묶음 — 반영본 내려받기(계약: done이 아니면 409라 단추를 내지 않는다)
+  const appliedOk = !!saved && saved.docs[saved.docs.length - 1]?.step === 'done' && (entry?.kind === 'verify' || entry?.kind === 'resume');
+  const demoEmpty = (
+    <div className="caption muted" id="demo-empty">
+      예시 화면이라 결과 표 · 신청 계획이 없습니다 — 파일을 올려 검증한 묶음에서 보입니다.
+    </div>
+  );
   // 6단계 [신청] — 막는 이유가 있거나 계획을 읽는 중이면 흐리게(목업 setBlock · updateNeeds)
   const nextOff6 = cur === 6 && (!!block6 || !sub6 || busy);
   const label6 = sum6 ? submitLabel(kind, sum6) : '신청';
@@ -863,6 +913,12 @@ export function ExcelImportPage() {
                     <a className="btn sm" href="/excel-import">
                       새 업로드
                     </a>
+                  ) : null}
+                  {appliedOk ? (
+                    <button className="btn sm" type="button" id="dl-applied" onClick={() => void downloadApplied()}>
+                      <Icon name="down" />
+                      반영본 내려받기
+                    </button>
                   ) : null}
                 </div>
               ) : null}
@@ -1256,9 +1312,11 @@ export function ExcelImportPage() {
                 onBatch={setBatch}
                 onHint={setHint5}
                 handleAuth={handleAuth}
+                onConflict={saveConflict}
                 chipsRef={chipsRef}
               />
             ) : null}
+            {cur === 5 && entry?.kind === 'demo' ? <div className="pad">{demoEmpty}</div> : null}
           </section>
 
           {step(
@@ -1278,6 +1336,8 @@ export function ExcelImportPage() {
                   onAck={setAck6}
                   whyBad={!why6.trim()}
                 />
+              ) : entry?.kind === 'demo' ? (
+                demoEmpty
               ) : (
                 <div className="caption muted" aria-live="polite">
                   신청 계획을 읽는 중…

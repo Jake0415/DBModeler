@@ -138,13 +138,18 @@ export function basketRows(kind: DictBatchKind, items: readonly DictBatchItem[],
     if (it.id) base.id = it.id;
     if (it.ver != null) base.ver = it.ver;
     if (it.op === 'retire') return { ...base, ...(it.why ? { why: it.why } : {}) };
+    // 코드값 · 순번은 사전 바구니가 신청 본문으로 보내는 모양(BasketRow.codeVals → values.ts afterOf의 values)으로(TP3106-04)
+    const codeVals = it.vals?.length ? it.vals.map((v) => ({ value: v.v, meaning: v.nm, sort: v.ord })) : null;
+    const valsText = it.vals?.map((v) => `${v.v} ${v.nm}`).join(', ') ?? '';
     if (it.op === 'add') {
       const vals: Record<string, string> = {};
       if (it.eng) vals.eng = it.eng;
       if (it.desc) vals.desc = it.desc;
-      if (it.vals) vals.vals = it.vals.map((v) => `${v.v} ${v.nm}`).join(', ');
-      return { ...base, ...(it.abbr ? { abbr: it.abbr } : {}), ...(it.dom ? { dom: it.dom } : {}), ...(it.parts ? { parts: [...it.parts] } : {}), ...(Object.keys(vals).length ? { vals } : {}) };
+      if (valsText) vals.vals = valsText;
+      return { ...base, ...(it.abbr ? { abbr: it.abbr } : {}), ...(it.dom ? { dom: it.dom } : {}), ...(it.parts ? { parts: [...it.parts] } : {}), ...(Object.keys(vals).length ? { vals } : {}), ...(codeVals ? { codeVals } : {}) };
     }
+    // 기존 코드 그룹의 변경 = 코드값 목록(바구니에는 ‘코드값’ 칸 하나로 보이고, 신청 값은 codeVals)
+    if (codeVals) return { ...base, chg: { 코드값: ['', valsText] as const }, codeVals };
     const row = byRow.get(it.rows[0] ?? -1);
     const chg: Record<string, readonly [string, string]> = {};
     const now = (row?.values ?? {}) as Record<string, string | undefined>;

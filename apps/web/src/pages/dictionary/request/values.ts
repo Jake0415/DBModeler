@@ -122,5 +122,7 @@ export function afterOf(r: BasketRow): AfterValues | undefined {
     // 새 항목 적용 범위(rq-scope) — 시스템이면 scope=system · targetSystem, 기관 공통이면 scope=common · targetSystem=null을 명시(D-073 · TP3009-09)
     o = { ...o, ...scopeAfter(r.scope?.code ?? '') };
   } else if ((r.why ?? '').trim()) o.why = r.why!.trim();
+  // 코드 그룹의 코드값 · 순번(신규 · 변경) — 반영 pickAfter가 읽는 values: [{ value, meaning, sort }]
+  if (r.kind === 'code' && (r.op === 'add' || r.op === 'change') && r.codeVals?.length) o.values = r.codeVals.map((v) => ({ value: v.value, meaning: v.meaning, sort: v.sort }));
   return Object.keys(o).length ? o : undefined;
 }

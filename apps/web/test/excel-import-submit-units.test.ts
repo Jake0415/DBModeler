@@ -21,6 +21,7 @@ import {
 } from '../src/pages/excel-import/submitRules';
 import { RO_REASON } from '../src/pages/excel-import/excelRules';
 import type { DictBatch, DictBatchItem, DictBatchRow } from '../src/pages/excel-import/types';
+import { afterOf } from '../src/pages/dictionary/request/values';
 import { batchOf, rowOf } from './dictBatchServer';
 
 const ROWS: DictBatchRow[] = [
@@ -103,6 +104,18 @@ describe('바구니 · 실패 문구', () => {
     expect(out[1]).toMatchObject({ op: 'change', id: 'T-0425', ver: 2, chg: { 설명: ['옛 설명', '새 설명'] } });
     expect(out[2]).toMatchObject({ op: 'retire', id: 'T-0410', why: '안 씀' });
     expect(basketToast(2, 1)).toBe('바구니에 2건 담음(중복 1건 제외)');
+  });
+  it('[TP3106-04] 코드값 — 신규 · 기존 코드 그룹 모두 코드값 · 순번을 구조화해 담고, 신청 본문(afterOf)의 values로 간다', () => {
+    const code: DictBatchItem[] = [
+      { key: 'g1', kind: 'code', op: 'add', name: '결재상태코드', dom: '코드C2', desc: '결재 상태', vals: [{ v: '01', nm: '작성', ord: 1 }, { v: '02', nm: '승인', ord: 2 }], rows: [2, 3] },
+      { key: 'g2', kind: 'code', op: 'change', id: 'C-O001', ver: 3, name: '성별코드', vals: [{ v: 'F', nm: '여', ord: 2 }, { v: 'M', nm: '남', ord: 1 }], rows: [4, 5] },
+    ];
+    const out = basketRows('code', code, new Map(), '코드.xlsx', 'UP-2026-0009');
+    expect(out[0]).toMatchObject({ op: 'add', codeVals: [{ value: '01', meaning: '작성', sort: 1 }, { value: '02', meaning: '승인', sort: 2 }] });
+    expect(out[1]).toMatchObject({ op: 'change', id: 'C-O001', ver: 3, codeVals: [{ value: 'F', meaning: '여', sort: 2 }, { value: 'M', meaning: '남', sort: 1 }] });
+    expect(Object.keys(out[1]!.chg ?? {})).toEqual(['코드값']);
+    expect(afterOf(out[0]!)?.values).toEqual([{ value: '01', meaning: '작성', sort: 1 }, { value: '02', meaning: '승인', sort: 2 }]);
+    expect(afterOf(out[1]!)?.values).toEqual([{ value: 'F', meaning: '여', sort: 2 }, { value: 'M', meaning: '남', sort: 1 }]);
   });
   it('기준 바뀜(409 DICT_BATCH_CHANGED) · 다른 탭 변경 문구', () => {
     expect(changedToast({ what: 'policy', from: 3, to: 4 })).toBe('검증한 뒤 검수 기준이 v3 → v4로 바뀌었습니다 — 새로고침해서 [다시 검증]한 뒤 신청하세요');

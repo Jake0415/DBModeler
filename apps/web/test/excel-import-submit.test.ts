@@ -2,7 +2,7 @@
 // 사전 엑셀 일괄 6단계 신청 · 이어서 작업 · 반영본 확인 · 다시 검증 · 예시 · 조회 전용 배너(SC-13).
 // 가짜 서버(dictBatchServer.ts — 계약 조각 dict-batch.openapi.json 모양: GET 묶음 · plan · POST submit · revalidate · basket).
 // 기준: docs/ux/mockups/excel-import.html 466 ~ 531줄(배너) · data-step="6" · 934 ~ 1031줄(바구니 · 신청).
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderApp } from './render';
 import { meOf } from './fixtures';
@@ -70,7 +70,10 @@ beforeEach(() => {
   policy = null;
   meNow = null;
 });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe('6단계 신청 — 요약 · 바구니 안내 · 결재선 · 막는 이유', () => {
   it('[BH-excel-import-111][BH-excel-import-112][BH-excel-import-116] 요약표(분류별 건수 · ‘{행}행 {이름}’) · 바구니 안내 · 결재선 미리보기(최종 승인 사용)', async () => {
@@ -224,6 +227,31 @@ describe('6단계 — 신청 · 바구니로 보내기 · 실패', () => {
     await waitFor(() => expect(loc()).toBe('/dictionary?basket=1'));
   });
 
+  it('[BH-excel-import-125][TP3106-05] 5단계 행 저장이 409(다른 탭에서 바뀜)면 ‘{ID}가 다른 탭에서 바뀌었습니다’ + 저장 표시 ‘저장 안 함 · 다른 탭 변경’', async () => {
+    const f = setup();
+    await findEl('#grid-body tr[data-n="4"]');
+    f.fixAnswer = Array.from({ length: 4 }, () => ({ status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: '그사이 바뀜', detail: { rev: 5 } } }));
+    const td = await findEl('#grid-body tr[data-n="4"] td[data-f="dom"]');
+    td.focus();
+    td.textContent = '연월일C8';
+    fireEvent.keyDown(td, { key: 'Enter' });
+    await waitFor(() => expect(toasts()).toContain('UP-2026-0007가 다른 탭에서 바뀌었습니다(임시 저장) — 이 탭의 내용은 저장하지 않았습니다. 새로고침하세요'));
+    expect(toastBtn('새로고침')).toBeTruthy();
+    expect($('#saved')!.textContent).toBe('저장 안 함 · 다른 탭 변경');
+    expect(toasts()).not.toContain('저장하지 않았습니다 —');
+  });
+
+  it('[BH-excel-import-126][TP3106-05] 5단계 사용 중지 사유 저장이 행위자 거절(409 SESSION_ACTOR_MISMATCH)이면 저장 표시 ‘저장 안 함 · 사용자 바뀜’', async () => {
+    const f = setup('tmod', undefined, (x) => x.rows.push(rowOf({ n: 9, r: null, st: 'missing', choice: 'unuse', unuseWhy: '', itemId: 'T-0300', values: { name: '산출물ID' } })));
+    const tr = await findEl('#grid-body tr[data-n="9"]');
+    fireEvent.click(tr);
+    const why = await findEl<HTMLInputElement>('#ms-why');
+    f.fixAnswer = Array.from({ length: 4 }, () => ({ status: 409, body: { code: 'SESSION_ACTOR_MISMATCH', message: '다른 사용자' } }));
+    fireEvent.change(why, { target: { value: '더 쓰지 않음' } });
+    await waitFor(() => expect($('#saved')!.textContent).toBe('저장 안 함 · 사용자 바뀜'), { timeout: 2000 });
+    expect(toasts()).not.toContain('사용 중지 사유를 저장하지 않았습니다');
+  });
+
   it('[BH-excel-import-120] 담을 정상 행이 없으면 ‘바구니에 담을 정상 행이 없습니다’', async () => {
     setup('tmod', undefined, (f) => (f.rows = f.rows.filter((r) => r.st !== 'new' && r.st !== 'chg')));
     await toSubmit();
@@ -331,11 +359,77 @@ describe('다시 검증 · 반영본 확인 · 예시 · 조회 전용', () => {
     expect(banner()).toContain('사전이 준비됐습니다 — 이제 모델을 가져오세요.');
   });
 
-  it('[MS-excel-import-2] ?step=5 — 예시 화면 배너, 조회 전용(저장 · 신청 없음)', async () => {
+  it('[MS-excel-import-2][TP3106-01] ?step=5 — 5단계 예시로 열고 배너 · 조회 전용, 돌아가 파일을 골라도 올리지 않는다(쓰기 요청 0건)', async () => {
     const f = setup('tmod', '/excel-import?step=5', (x) => (x.state.batch = null));
     await waitFor(() => expect(banner()).toBe('예시 화면 — 주소로 바로 연 결과 화면이라 저장하지 않습니다. 실제 작업은 1단계부터 하세요.'));
+    expect(onStep()).toBe('5');
+    expect($('#steps [aria-current="step"]')!.textContent).toContain('결과 검토');
     expect($('#ro-banner')).toBeNull();
+    expect($('#next')).toBeNull();
+    expect($('#saved')!.textContent).toBe('예시 · 저장 안 함');
+    fireEvent.click($('#steps button[data-goto="2"]')!);
+    await waitFor(() => expect(onStep()).toBe('2'));
+    const input = $<HTMLInputElement>('#file-in')!;
+    Object.defineProperty(input, 'files', { value: [new File(['x'], '용어.xlsx')], configurable: true });
+    fireEvent.change(input);
+    await waitFor(() => expect(nextBtn().disabled).toBe(false));
+    fireEvent.click(nextBtn());
+    await waitFor(() => expect(toasts()).toContain('조회 전용 — 예시 화면이라 저장하지 않습니다'));
+    expect(onStep()).toBe('2');
     expect(f.sent.filter((s) => s.method !== 'GET').length).toBe(0);
+  });
+
+  it('[TP3106-01] ?step=6도 6단계 예시로 연다(신청 · 바구니 단추 없음)', async () => {
+    const f = setup('tmod', '/excel-import?step=6', (x) => (x.state.batch = null));
+    await waitFor(() => expect(onStep()).toBe('6'));
+    expect($('#to-basket')).toBeNull();
+    expect($('#next')).toBeNull();
+    expect(f.sent.filter((s) => s.method !== 'GET').length).toBe(0);
+  });
+
+  it('[TP3106-02] ?verify={반영 완료} — [반영본 내려받기]는 files/applied를 받는다(반영 전이면 단추 없음)', async () => {
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:x');
+    const f = setup('tmod', '/excel-import?verify=b-7', (x) => (x.state.batch = ready({ status: 'submitted', state: '반영됨', roundTripAt: '2026-11-20T00:00:00Z', docs: [{ id: 'REQ-2026-0031', step: 'done', title: 't', part: 0, n: 12, sub: {} }] })));
+    fireEvent.click(await findEl('#dl-applied'));
+    await waitFor(() => expect(sentTo(f, 'GET', /\/files\/applied$/).length).toBe(1));
+    await waitFor(() => expect(toasts()).toContain('내려받았습니다 — 반영된 새 버전 · ID가 들어간 편집용 엑셀'));
+  });
+
+  it('[TP3106-02] ?verify={반영 전} — [반영본 내려받기] 없음', async () => {
+    setup('tmod', '/excel-import?verify=b-7', (f) => (f.state.batch = ready({ status: 'submitted', state: '신청됨', docs: [{ id: 'REQ-2026-0031', step: 'final', title: 't', part: 0, n: 2, sub: {} }] })));
+    await waitFor(() => expect(banner()).toContain('아직 반영 완료된 묶음이 아닙니다'));
+    expect($('#dl-applied')).toBeNull();
+  });
+
+  it('[BH-excel-import-122][BH-excel-import-136][TP3106-03] 새 업로드 — 검증을 마치면 주소에 ?resume={묶음}, 신청이 409(기준 바뀜)면 [다시 검증] 배너로 이어진다', async () => {
+    const f = setup('tmod', '/excel-import', (x) => (x.state.batch = null));
+    f.submitAnswer.push({ status: 409, body: { code: 'DICT_BATCH_CHANGED', message: '신청하지 않았습니다', detail: { what: 'policy', from: 3, to: 4, rows: [] } } });
+    fireEvent.click(await findEl('#next'));
+    const input = await findEl<HTMLInputElement>('#file-in');
+    Object.defineProperty(input, 'files', { value: [new File(['x'], '요구사항관리_용어_2차.xlsx')], configurable: true });
+    fireEvent.change(input);
+    await waitFor(() => expect(nextBtn().disabled).toBe(false));
+    fireEvent.click(nextBtn());
+    await waitFor(() => expect(onStep()).toBe('3'));
+    await findEl('#map-body tr');
+    fireEvent.click(nextBtn());
+    await waitFor(() => expect(onStep()).toBe('5'), { timeout: 4000 });
+    await waitFor(() => expect(loc()).toBe(`/excel-import?resume=${f.state.batch!.id}`));
+    expect($('#stale-banner')).toBeNull();
+    await waitFor(() => expect(nextBtn().disabled).toBe(false));
+    fireEvent.click(nextBtn());
+    await waitFor(() => expect(onStep()).toBe('6'));
+    await findEl('#sum6 tr');
+    fireEvent.click($('#ack6')!);
+    typeWhy('사유');
+    await waitFor(() => expect(nextBtn().disabled).toBe(false));
+    fireEvent.click(nextBtn());
+    await waitFor(() => expect(toasts()).toContain('검증한 뒤 검수 기준이 v3 → v4로 바뀌었습니다'));
+    expect($('#stale-banner')!.textContent).toContain('이 묶음을 검증한 뒤 검수 기준이 v3 → v4로 바뀌었습니다');
+    fireEvent.click($('#revalidate')!);
+    await waitFor(() => expect(toasts()).toContain('현재 기준으로 다시 검증했습니다 — 고친 값은 유지'));
+    expect(sentTo(f, 'POST', /\/revalidate$/).length).toBe(1);
+    expect($('#stale-banner')).toBeNull();
   });
 
   it('[MS-excel-import-1][BH-excel-import-135] 사전 신청 권한 없는 역할(감리)이 새 업로드로 열면 조회 전용 배너 + [업로드 이력], 들어온 길 배너는 없음', async () => {

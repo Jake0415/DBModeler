@@ -26,6 +26,8 @@ export interface BasketRow {
   vals?: Record<string, string>;
   /** 변경: 바꾼 칸만 */
   chg?: Record<string, FieldChange>;
+  /** 코드 그룹(kind code)의 코드값 · 순번 — 신청 값 after.values(apps/api apply.sql.ts pickAfter)로 그대로 간다(엑셀 일괄 TP3106-04) */
+  codeVals?: Array<{ value: string; meaning: string; sort: number }>;
   /** 사용 중지 · 삭제 사유 */
   why?: string;
   /** 사용 중지 · 삭제: 담을 때 이 항목을 쓰는 모델 컬럼 수(검색 use · 상세 usageTotal) — 용어 삭제 ‘연결 끊김 경고’(FB-4) */

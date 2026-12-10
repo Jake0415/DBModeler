@@ -94,6 +94,8 @@ export interface ReviewStepProps {
   onHint: (t: string) => void;
   /** 401 · 403(공통 화면) — 처리했으면 true */
   handleAuth: (status: number, error: { code: string; message: string }) => boolean;
+  /** 저장 충돌(409 다른 탭 변경 · 행위자 거절) — 페이지가 처리했으면 true(BH-125 · 126) */
+  onConflict?: (r: { status: number; error: { code: string; message: string } }) => boolean;
   chipsRef: RefObject<HTMLDivElement | null>;
 }
 
@@ -274,6 +276,8 @@ export function ReviewStep(props: ReviewStepProps) {
     propsRef.current.onBatch(b);
   };
   const fail = (head0: string, r: { status: number; error: { code: string; message: string } }) => {
+    // 저장 충돌(다른 탭 변경 · 사용자 바뀜)은 페이지가 안내하고 하단 저장 표시를 바꾼다(BH-125 · 126 — TP3106-05)
+    if (propsRef.current.onConflict?.(r)) return;
     if (r.status !== 403 && props.handleAuth(r.status, r.error)) return;
     toast(r.status === 403 && r.error.message.trim() && r.error.message.split(/\.\s+/).length < 3 ? `${head0}. ${r.error.message}` : failureSentence(head0, r.error), 'danger');
   };
