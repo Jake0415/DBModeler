@@ -958,4 +958,5 @@
 | F-951 | 중간 | [속도] T-P3-018 보고 — 서버 칸 요청: F-637 진단 값(목록 행 문서 id W-PEND · T-ENDED · T-DONE · 후보 상태 · 규칙 문구/이름, 머리 검증 막음 · 경고 수), F-460(양식 내려받기 엔드포인트 · 사전 요약 수 — 단어 · 용어 · 기관분 · 결재 중) | T-P3-018 | 서버 T-P3-014 · 계약 011 |
 | F-952 | 중간 | [속도] TP3007-R1 후보 — apply-recheck.ts 108 finalCodeScope는 common 전환 때 대상 칸 생략 시 원본 대상 유지, finalDictScope는 비움 → 두 판정 일치 | T-P3-007 재리뷰 1 | T-P3-008 |
 | F-953 | 중간 | [속도] T-P3-022 수정 2 보고 — e2e model-g6b01 701 [BH-model-071] 사전 검색 ‘n건 중 80건’ 문구가 안 나옴(80건 표시는 맞음, 재실행도 같음). 022 변경과 무관 — F-878(목업 ‘1,000건 이상 중 80건’ · T-P3-036)과 함께 확인 | T-P3-022 | T-P3-009(사전 화면) |
+| F-954 | 중간 | [속도] T-P3-024 질문 — BH-model-137 ‘최근 본 엔터티로 기록’ 미구현: 목업 app.js 3001 ~ 3003 noteRecent(localStorage 최대 3건) · 3227 recHtml(#tr-rec · 빈 문구) · model.html 815 showRP. React shell/ModelTree.tsx #tr-rec 비어 있음 → 024는 그 단언만 fixme | T-P3-024 | T-P3-706 |
 | F-825 | 낮음 | (처리 시점 바꿈) apps/web/test/dict-limit.test.ts — QA E2E 작업 021이 아닌 FE 사전 작업에서 | T-P3-021 배정 | P3(009) |
