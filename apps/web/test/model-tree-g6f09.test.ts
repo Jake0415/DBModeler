@@ -10,7 +10,7 @@ import { complianceJudgeOf, complianceOf, defaultCompliancePolicy, mergeDdlExtra
 import { sampleSnapshot } from './modelFixtures';
 import { FK_PK_WHY, HIDE_LATER, UNPLACE_ALL, UNPLACE_OUT, ariaOf, judgedByName, judgedKey, judgedWaiting, menuOf, stdOf, treeRows, withJudged, type Judged, type Row } from '../src/shell/objTreeRows';
 import type { TreeData } from '../src/shell/treeCmdBus';
-import { CompBar, NA_TITLE, attrBad, compOf, firstBad } from '../src/pages/model/CompBar';
+import { CompBar, NA_TITLE, attrBad, compOf, firstBad, hasBadAttr } from '../src/pages/model/CompBar';
 import { BannerBox, bannerName, bannerToggle } from '../src/pages/model/BannerBox';
 import { DEMO_RO, demoOf } from '../src/pages/model/ModelHead';
 import { pristineOf } from '../src/pages/model/imports/ImportUndo';
@@ -296,6 +296,10 @@ describe('준수율 막대(CompBar) — 목업 updateComp 459 ~ 466', () => {
     expect(firstBad({ ...it0, entities: [good, { ...good, id: 'e3', name: '직급', phys: '', attrs: [A('c1', '직급코드', 'GRD_CD')] }] }, 'Oracle')?.id).toBe('e3');
     // 모두 준수면 없음
     expect(firstBad({ ...it0, entities: [good] }, 'Oracle')).toBeUndefined();
+    // 토스트 갈래 — 엔터티만 미준수면 속성 미준수 없음(‘미준수 항목이 있는’), 속성 미준수면 있음(목업 jump-bad 문구)
+    expect(hasBadAttr(entOnly, two, 'Oracle')).toBe(false);
+    const attrBadEnt = { ...good, id: 'e4', name: '직위', attrs: [{ ...A('d1', '직위명', 'POS_NM'), s: undefined, term: undefined }] };
+    expect(hasBadAttr(attrBadEnt, { ...it0, entities: [attrBadEnt] }, 'Oracle')).toBe(true);
   });
   it('[BH-model-065][BH-model-066] ‘미준수’ 누르면 첫 미준수 엔터티로 · 예외 · 비대상은 표준 맞추기 거르기 · 빈 영역 ‘미산정’', () => {
     const it0 = items();

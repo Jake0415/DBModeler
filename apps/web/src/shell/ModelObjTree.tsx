@@ -77,8 +77,9 @@ export function ModelObjTree({ data }: { data: TreeData }) {
     rkey: r.kind === 'rel' || r.kind === 'prel' ? { f: r.rel.from, t: r.rel.to } : null,
     view: r.kind === 'view' ? r.view : null,
   });
-  const run = (r: Row, it: Item) => {
-    // 흐린 항목 — 메뉴는 그대로(이유는 이름 · 툴팁에), 이유 토스트(D-070 2)
+  const run = (r: Row, it: Item, btn?: HTMLElement) => {
+    // 흐린 항목 — 메뉴는 그대로 · 그 항목에 초점(목업 app.js 3396 b.focus() — F-785), 이유는 이름 · 툴팁에 + 이유 토스트(D-070 2)
+    if (it.why) btn?.focus();
     if (it.why) return toast(it.why, 'info');
     setMenu(null);
     if (it.id === 'fit') return select(r, true);
@@ -240,7 +241,7 @@ export function ModelObjTree({ data }: { data: TreeData }) {
               data-cmd={it.id}
               aria-disabled={it.why ? true : undefined}
               title={it.why ?? undefined}
-              onClick={() => run(menu.row, it)}
+              onClick={(ev) => run(menu.row, it, ev.currentTarget)}
             >
               <span>
                 {it.label}

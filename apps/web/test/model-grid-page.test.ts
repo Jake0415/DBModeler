@@ -841,6 +841,17 @@ describe('권한 — 9계정(R-17 · 406과 같은 표)', () => {
     fireEvent.click(b);
     expect(toasts()).toContain('담당 시스템이 아니라 편집할 수 없습니다');
   });
+  it('[F-785][BH-model-406] 트리 메뉴의 흐린 항목을 누르면 메뉴는 열린 채 · 그 항목에 초점(목업 app.js 3396 b.focus())', async () => {
+    await open('/model?area=r1', 'tmodin');
+    fireEvent.contextMenu(row('e:e-cust'));
+    const b = $('#tr-ctx [data-cmd="rename"]')!;
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    // 다른 항목에 초점이 있던 상태에서 흐린 항목 클릭(합성 클릭은 초점을 옮기지 않는다)
+    ($('#tr-ctx [data-cmd]:not([aria-disabled])') ?? document.body).focus();
+    fireEvent.click(b);
+    expect($('#tr-ctx')).toBeTruthy();
+    expect(document.activeElement).toBe(b);
+  });
 });
 
 describe('수정 1 — 리뷰 지적(TP2406g-01 ~ 05)', () => {
