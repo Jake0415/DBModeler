@@ -98,7 +98,7 @@ export const MESSAGES = {
     text: '권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요',
     mockup: { file: 'assets/app.js', line: 288 },
   },
-  'error.permission.selfRoleChange': { kind: 'notice', text: '자기 역할은 스스로 바꿀 수 없습니다', mockup: { file: 'assets/app.js', line: 2823 } },
+  'error.permission.selfRoleChange': { kind: 'notice', text: '자기 역할은 스스로 바꿀 수 없습니다', mockup: { file: 'assets/app.js', line: 2828 } },
   // 입력 검증
   'error.validation.requiredInput': { kind: 'required', text: '{label}을(를) 입력하세요' },
   'error.validation.requiredSelect': { kind: 'required', text: '{label}을(를) 고르세요' },
@@ -141,7 +141,7 @@ export const MESSAGES = {
   'error.lock.held': {
     kind: 'notice',
     text: '결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요',
-    mockup: { file: 'assets/app.js', line: 3329 },
+    mockup: { file: 'assets/app.js', line: 3334 },
   },
   // 서버 — 목업 error.html 500
   'error.server.internal': { kind: 'failure', text: '요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요' },
