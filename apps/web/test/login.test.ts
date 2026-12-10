@@ -2,7 +2,7 @@
 // 로그인(SC-56) — 목업 login.html. 계약: authLogin · authChangePassword · authGetMe(@neodb/api-client).
 // 비밀번호는 로그인 화면의 ref(TransientSecret)에만 잠깐 — 성공 · 실패로 로그인 폼 복귀 · 화면 떠남에서 지운다(조정자 판정 2026-12-03).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderApp, type Responder } from './render';
 import { fakeAuth, lowerUnauth, sentTo, type FakeAuth } from './authServer';
 import { meOf } from './fixtures';
@@ -12,6 +12,10 @@ import { TransientSecret } from '../src/session/transientSecret';
 const FAIL = 'ID 또는 비밀번호가 맞지 않습니다. 계속 틀리면 계정이 잠길 수 있습니다';
 const LOGIN_PW = 'Login!pw1x';
 const NEW_PW = 'Fresh!pw2y';
+
+// F-612(T-P3-020): 기다림 상한 — testing-library 기본 1초는 전체 vitest 부하(동시 3 ~ 4 · 다른 worktree)에서 포커스 effect가 늦게 와 BH-login-010이 한 번 실패했다.
+//   단언은 그대로 두고 기다리는 시간만 늘린다(dict-grid-fix2와 같은 4초 — 시험 시간 제한 20초 안).
+configure({ asyncUtilTimeout: 4000 });
 
 const location = () => screen.getByTestId('location').textContent;
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
@@ -156,8 +160,11 @@ describe('로그인 — 입력 검사 · 실패', () => {
     renderApp('/login', f.responder);
     await screen.findByRole('heading', { name: '로그인' });
     submitLogin('nobody', LOGIN_PW);
-    await waitFor(() => expect(loginErr().textContent).toBe(FAIL));
-    expect(pwBox().getAttribute('aria-invalid')).toBe('true');
+    // 문구와 칸 표시가 한 번의 그리기에 함께 오지 않을 수 있다 — 둘 다 waitFor 안에서(F-612)
+    await waitFor(() => {
+      expect(loginErr().textContent).toBe(FAIL);
+      expect(pwBox().getAttribute('aria-invalid')).toBe('true');
+    });
   });
 
   it('[BH-login-013] 중지 계정(domain code)은 계정 상태 문구 — 칸 표시 없음', async () => {

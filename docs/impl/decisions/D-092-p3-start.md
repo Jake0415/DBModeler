@@ -24,3 +24,41 @@
 12. **T-P3-016 시험 파일 쓰기 범위 예외**: `packages/db/test/integration/judge.integration.ts`(F-563 · F-564) · `apps/collab/test/integration/batch.bulk.test.ts`(F-613 · F-623) · `apps/collab/test/integration/work-touch.test.ts`(F-806) 세 파일만 BE가 고친다(선례 D-091 덧붙임 5). 제품 코드는 범위 그대로.
 13. **F-388**(`packages/domain`): 016에서 빼고 계약 작업 T-P3-007에 덧붙인다.
 - 그 밖의 확인 필요(001 openapi.json 검사 범위 · 012 SCHEMA_VER · 016 F-521 정책 · 017 F-722 · F-733 겹침 · 019 erd 동작 목록 스크립트)는 작업자가 `orca orchestration ask`로 물으면 조정자가 그때 정한다.
+
+## 덧붙임 2 (12-10) — T-P3-001 계약 검사 C14 적용 범위
+- C14(쓰기 operation은 x-errors SESSION_ACTOR_MISMATCH · 409 · 행위자 헤더 parameter)를 checkContract에 항상 두되, CLI 기본 입력(서버 문서 apps/api/openapi/openapi.json)일 때만 코드 분기로 끈다 — 002(BE)가 서버 문서에 내보내기 전까지 main vitest를 깨지 않기 위해. 조각 · 시험 문서는 항상 적용.
+- 되돌리기 · 마무리: T-P3-002 병합 때 그 분기를 지운다(002 지시서에 넣음).
+
+## 덧붙임 3 (12-10) — T-P3-023 뒤 단계 행 보류(D-090 fixme 단독 예외)
+
+- BH-approvals-131 · 132(대기함 알림 실행 취소, 5건): 결재 되돌리기 API가 계약에 없음 → test.fixme 단독(행 태그 유지). 해제 = T-P3-004 · 005 · 006(F-690). FE 가짜 단추 금지.
+
+- BH-approvals-081(사전 문서 신청 시점 vA): vA=vB 단언만 떼어 fixme 단독, [기준 보기] 링크 단언은 통과 시험으로 유지. 해제 = P4 검수 기준 저장 표(F-842).
+
+- BH-approvals-114(처리 이력 재검사 사유, 2건): 서버 why 나눔이 목업과 다름 → BE 몫 T-P3-005(F-841). 단언은 목업 895줄 그대로 두고 fixme 단독.
+
+- 이유: 뒤 단계 기능을 FE 시험에서 기다리지 않고 G1을 닫는다. 판정 기준은 낮추지 않음 — 해제 작업 지시서에 fixme 해제를 넣고 P3 끝 G6에서 확인. 163 standardize area 미전송은 F-843(T-P3-018).
+
+## 덧붙임 4 (12-10) — T-P3-001 · 002 함께 병합
+
+- 001(계약)만 main에 넣으면 apps/api 계약 대조 시험 4개(model-work · model-versions · model-checkpoints · std-align -contract.test)가 조각 ↔ 앱 문서 차이로 실패해 G4가 빨개진다(001 수정 1 보고). 그래서 **001은 재리뷰 통과 뒤 병합하지 않고 대기**, 002(BE)는 main + Jake0415/t-p3-001을 합친 worktree에서 시작해 앱 문서 · 대조 시험 · C14 서버 문서 분기 삭제 · api:export · api:generate까지 한다. 병합은 001 → 002 연속, G4(G4I=1)는 둘 다 넣은 뒤 한 번.
+
+- 범위 예외: 002가 packages/api-client/src/cli/shared.ts의 DEFAULT_INPUT 분기 한 곳만 지움(덧붙임 2 마무리) · 생성물(api:generate) 커밋.
+
+- 영향: 계약 줄 다음(007)은 001 병합 뒤 시작한다(같은 contract-check · domain을 건드림, F-838 · F-839를 007에 붙임). 그동안 계약 자리는 비워 둔다.
+
+- 되돌리기: 001만 먼저 병합하려면 apps/api 대조 시험 4개를 002 몫으로 넘기는 fixme 결정이 필요 — 하지 않음.
+
+## 덧붙임 5 (12-10) — 확정 신청 단추: 권한 없으면 숨김
+
+- 충돌: 03-erd-editor.md 302줄 · 02-flows 435줄(29 R-17 — 권한 없으면 숨김) ↔ 목업 model.html 45줄 단추 보임 + 1518줄 누르면 ‘권한 없음’ 토스트. T-P3-025가 s25 · s06 · s18에서 찾음.
+
+- 결정: **R-17대로 숨김**(model.submit 없는 역할). 문서 규칙이 목업 동작보다 나중이고 권한 화면 원칙(숨김 · 흐리게+이유)과 맞음. FE = T-P3-022, 목업 정정 = UX 정정 묶음 2(F-858). 시험 기대(DOM 0) 그대로.
+
+- 되돌리기: 보이게 + 토스트로 바꾸려면 R-17 개정과 시나리오 기대 변경.
+
+## 덧붙임 6 (2026-12-10) — T-P3-002의 packages/api-client 범위 예외
+- 사정: 002가 서버 문서에 행위자 헤더(필수 header parameter)를 내보내고 api:generate를 하면, 생성 타입이 모든 쓰기 호출에 `X-NeoDB-Actor`를 필수로 요구 → apps/web 타입 오류 38건 + real-contract.test.ts 2건 실패. 001 계약 의도는 ‘클라이언트가 config.actor로 붙임’.
+- 결정: 002에 **packages/api-client/src/fetch.ts CallArgs 타입만**(런타임 변경 없음) + **test/real-contract.test.ts @session 단언 정밀화**를 허락. 단언은 약하게 하지 않고, 헤더 없이 쓰기 호출이 타입상 가능한지 확인 1건 추가.
+- 이유: 그대로 두면 001 + 002 병합 G4 build가 빨개진다. 계약 작업(007)을 따로 돌리면 병합이 늦어진다. 공용 패키지를 동시에 바꾸는 다른 작업이 없다(003은 apps/web만).
+- 되돌리기: 해당 커밋의 두 파일 되돌림. 리뷰에서 계약 의도와 맞는지 확인.

@@ -10,6 +10,15 @@ import { startCollab, type CollabServer } from '../../src/server.js';
 import { TestClient, waitFor } from './client.js';
 import { startWorld, type World } from './setup.js';
 
+/** 비동기 조건(DB 조회 등)을 만족할 때까지 기다린다 — 시간 대신 조건(F-603) */
+async function waitForAsync(pred: () => Promise<boolean>, ms: number, what: string): Promise<void> {
+  const t0 = Date.now();
+  while (!(await pred())) {
+    if (Date.now() - t0 > ms) throw new Error(`${what}을(를) ${ms}ms 안에 만족하지 못했습니다`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
 const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 let w: World;
 let app: CollabServer;
@@ -104,9 +113,13 @@ describe('충돌 · 재시작 내구성(자식 프로세스)', () => {
     const N = 180;
     for (let k = 0; k < N; k++) {
       addEntity(c.doc, { id: `e-${String(k).padStart(3, '0')}`, name: `엔터티${k}` });
-      if (k % 30 === 29) await new Promise((r) => setTimeout(r, 20)); // 대기열이 비는 틱 — periodic 체크포인트가 뜬다
+      // 30건마다 그 묶음의 ACK까지 기다린다 — 대기열이 비는 틱이 생겨 periodic 체크포인트가 뜬다(F-603: 예전 20ms 대기는 부하에서 틱이 안 생겼다)
+      if (k % 30 === 29) await waitFor(() => c.acked >= k + 2, 20_000, `ACK ${k + 1}`);
     }
     await waitFor(() => c.acked >= N + 1, 20_000, 'ACK');
+    // periodic 저장은 저장 흐름을 막지 않아(기다리지 않음) ACK 뒤에 DB에 닿는다 — 꼬리 · 강제 종료 전에 조건으로 기다린다(F-603)
+    const periodicCount = async () => (await q<{ n: string }>(`select count(*)::text as n from model.ydoc_checkpoints where area_id = $1 and kind = 'periodic'`, [area]))[0]!.n;
+    await waitForAsync(async () => Number(await periodicCount()) >= 2, 20_000, 'periodic 체크포인트 2개');
     // 마지막 체크포인트 뒤 꼬리(checkpointEvery보다 적게) — 재시작이 체크포인트 + 재생을 지나게
     for (let k = 0; k < 10; k++) addEntity(c.doc, { id: `e-tail-${k}`, name: `꼬리${k}` });
     await waitFor(() => c.acked >= N + 11, 20_000, 'ACK 꼬리');

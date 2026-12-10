@@ -68,6 +68,27 @@ describe('DOM 노드 직렬화(scripts/allure-vitest-dom-safe.mjs) — Allure �
     expect(performance.now() - t0).toBeLessThan(500);
   });
 
+  it('[F-800][T-P3-020] 직렬화 경계에서 한 번만 판별 — 노드 300개를 담은 값도 호출 스택은 한 번, 노드가 없으면 0번', async () => {
+    const { stackCheckCount } = (await import('../allure-vitest-dom-safe.mjs')) as { stackCheckCount: () => number };
+    const nodes = Array.from({ length: 300 }, (_, i) => Object.assign(document.createElement('li'), { id: `n${i}` }));
+    const count = (fn: () => unknown) => {
+      const before = stackCheckCount();
+      fn();
+      return stackCheckCount() - before;
+    };
+    let out = '';
+    expect(count(() => { out = serialize({ list: nodes, el: document.body }); })).toBe(1);
+    expect(out).toBe(JSON.stringify({ list: nodes.map((n) => `<li#${n.id}>`), el: '<body>' }));
+    expect(count(() => JSON.stringify({ list: nodes }))).toBe(1);
+    expect(JSON.stringify({ list: nodes })).toBe(withoutToJSON(() => JSON.stringify({ list: nodes })));
+    expect(count(() => JSON.stringify({ a: 1, b: [2, 3] }))).toBe(0);
+    expect(count(() => serialize({ a: 1 }))).toBe(0);
+    // 중첩 직렬화(값의 toJSON 안에서 다시 stringify)도 바깥 판별을 흐리지 않는다
+    const nested = { toJSON: () => JSON.stringify([document.body]) };
+    const inner = withoutToJSON(() => JSON.stringify([document.body]));
+    expect(serialize({ nested, el: nodes[0] })).toBe(JSON.stringify({ nested: inner, el: '<li#n0>' }));
+  });
+
   it('toJSON은 열거되지 않는다(요소의 키 목록에 끼지 않음)', () => {
     const d = Object.getOwnPropertyDescriptor(Node.prototype, 'toJSON')!;
     expect(d.enumerable).toBe(false);

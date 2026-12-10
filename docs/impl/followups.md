@@ -396,7 +396,7 @@
 | F-389 | T-P2-403 작업자 | 2026-12-08 | 낮음 | vitest.config.ts | 루트 단위 시험 별칭에 @neodb/model-doc · @neodb/db 없음 — collab 단위 시험이 model-doc 런타임을 못 가져옴 | [속도] 다음 계약 작업(403b와 함께) | 열림 |
 | F-390 | T-P2-403 작업자 | 2026-12-08 | 중간 | apps/api · apps/collab 세션 판정 | 세션 조회 SQL · 판정 순서 · neodb_sid · iam_sess_rev가 두 앱에 중복 — @neodb/db(또는 @neodb/auth)에 loadSessionRow · judgeSession · 상수로 공용화 | [속도] P6(보안 묶음) — 지금은 시험(채널 이름 대조 · 판정 표 · 실제 쿠키 접속)으로 일치 고정 | 열림 |
 | F-391 | T-P2-403 작업자 | 2026-12-08 | 높음 | e2e/rbac surface-map | collab 면(WS 접속 · 쓰기)이 권한 감사 대상에 없음 | T-P2-407(공동 편집 QA)과 함께 — G6 전 | 닫음 — T-P2-G6B17(collab-permissions 30건 · surface-map collab) |
-| F-392 | T-P2-403 작업자 | 2026-12-08 | 중간 | infra compose(erd-collab) · nginx | collab 환경 변수(COLLAB_* · DATABASE_URL · SESSION_IDLE_MIN) · nginx 같은 출처 /collab 업그레이드(Host · Cookie 그대로) · healthcheck /healthz | G6 전 infra 작은 작업(406 무렵) | 열림 → 처리 시점 P3([속도] · D-069) |
+| F-392 | T-P2-403 작업자 | 2026-12-08 | 중간 | infra compose(erd-collab) · nginx | collab 환경 변수(COLLAB_* · DATABASE_URL · SESSION_IDLE_MIN) · nginx 같은 출처 /collab 업그레이드(Host · Cookie 그대로) · healthcheck /healthz | G6 전 infra 작은 작업(406 무렵) | 열림 → 처리 시점 P3([속도] · D-069) → 처리 시점 P3(T-P3-502 — collab 운영 이미지 필요, T-P3-020 문의 · 조정자 12-10) |
 | F-393 | T-P2-403 작업자 | 2026-12-08 | 중간 | apps/collab auth/session | 세션 유휴 만료를 접속 때만 봄(collab은 last_seen 갱신 안 함) — 오래 편집만 하는 사용자의 api 유휴 만료와 어긋남 · web 주기 요청 또는 api 결정 | T-P2-406(편집 화면) | 열림 |
 | F-394 | T-P2-403 리뷰(TP2403-08) | 2026-12-08 | 중간 | apps/collab/src/auth/session.ts:51 · apps/api/src/auth/session.service.ts:137 | 만료와 rev 불일치가 함께면 collab = session-expired, API = SESSION_REVOKED — 거부 사유 우선순위 맞추고 판정표에 중복 조건 | [속도] F-390(세션 판정 공용화)과 함께 P6 | 열림 |
 | F-395 | T-P2-403 리뷰(TP2403-09) | 2026-12-08 | 중간 | apps/collab/src/server.ts:265 | 마지막 연결이 떠날 때 flush 실패 시 유휴 내리기가 다시 예약되지 않아 연결 없는 문서가 메모리에 남음 — 재시도 성공 뒤 연결 수 확인 · 내리기 예약 | [속도] T-P2-403b | 닫음 — c0bd42c (G6 전 감사 12-09) |
@@ -818,7 +818,7 @@
 | F-810 | 중간 | 동시 worktree가 많을 때 개발 DB 연결 수 초과(sqlstate 53300) — max_connections · 풀 크기 점검(관문 2회차 전에는 작업자 수를 줄여 피함) | T-P2-G6F36 | P3 |
 | F-811 | 높음 | [속도] BH-model-522 작업본 전체 되돌리기 뒤 공동 편집자 알림(목업 model.html 2582 pushNotif) — 서버 알림 통로 없음(531과 같은 원인). P2 시험에서 알림 단언만 빼 둠 → P3 알림 묶음에서 model-g6b07-b 1024 시험에 알림 단언 복원 | T-P2-G6F36 | P3 |
 | F-812 | 중간 | 엑셀 가져오기 요청 시스템이 조회 범위 밖일 때 — 목업 import-excel.html 139 ~ 143 REQ_SYS는 ‘지금 열 수 없음(담당 · 조회 범위 밖)’ 문구 + 시스템 이름, 제품은 공통 403(TP2407f-02 · 존재 숨김). UX 판단: 목업을 403(또는 이름 없는 문구)으로 맞출지 | T-P2-G6F37 | P3 |
-| F-813 | 중간 | scenario-db 종료 훅 제한 540초(시작의 3배) 근거 계측 — 시작 대기 · 복원 · 지문 확인 종료 경로 실측을 주석에(TPG6F40-R1-01) | T-P2-G6F40 | P3 |
+| F-813 | 중간 | scenario-db 종료 훅 제한 540초(시작의 3배) 근거 계측 — 시작 대기 · 복원 · 지문 확인 종료 경로 실측을 주석에(TPG6F40-R1-01) | T-P2-G6F40 | P3 → T-P3-026(파일 e2e/fixtures/scenario-db.ts — 020이 실측 · 주석 문구 보고) |
 | F-814 | 중간 | [속도] BH-dictionary-213 사전 목록 ‘영문명·설명’ 열(목업 dictionary.html 95 · 318 it.eng) — 검색 결과 계약 DictSearchItem에 eng 칸 없음. 계약 + BE + FE + dictionary-g6b09 시험 fixme 풀기 | T-P2-G6F34 | P3 |
 | F-815 | 중간 | 모델 트리 도메인 묶음 — 문서에 도메인 표시가 없으면 51번째부터 도메인 행 누락, 옛 도메인이 사전 값보다 우선(objTreeRows 49 · useModelG 171, 목업 app.js 3087 ~ 3089) — 도메인 조회 나눠 받기 · 사전 값 우선(TPG6F36-03) | T-P2-G6F36 | P3 |
 | F-816 | 중간 | 보기 삭제 토스트가 성공 토스트 — 목업 model.html 3182는 안내(info) + 두 액션, [지운 항목 보기]로 패널 열림 E2E 확인(TPG6F36-06) | T-P2-G6F36 | P3 |
@@ -843,3 +843,35 @@
 | F-835 | 높음 | [속도] G6 2회차 perf/dict-search-perf 2건 — `@neodb/domain`에 `ALL_SYSTEMS` 내보내기 없음(가져오기 오류로 시험 못 돎) | P2 G6 2회차 D-093 | P3(T-P3-025) |
 | F-836 | 높음 | [속도] G6 2회차 vitest states-gen 2건 — trace:extract가 P3 배정 세 상태(MS-approvals-2 · MS-dictionary-1 · MS-dictionary-3)를 P3로 바꿔 생성물 · 시험 기대가 어긋남(재생성 · 시험 정리) | P2 G6 2회차 D-093 | P3(T-P3-025) |
 | F-837 | 높음 | [속도] P2 G6 2회차 추적 — P1 ~ P2 행 중 시험 없음 123 · 단위 시험만(E2E 없음) 22 | P2 G6 2회차 D-093 | P3(T-P3-026) |
+| F-838 | 중간 | [속도] T-P3-001 리뷰 [TP3001-03] 계약 검사 C14가 명시적인 responses['409']를 확인하지 않아 4XX · default만 있어도 통과 — C14에서 409 칸 직접 검사 + 범위 응답 시험 | T-P3-001 리뷰 | P3(T-P3-007 — 다음 계약 작업에 붙임) |
+| F-839 | 중간 | [속도] T-P3-001 리뷰 [TP3001-04] packages/api-client/src/fetch.ts:116 — 공용 · 요청별 headers에 넣은 행위자 값이 공급 값 빈 값 · GET · HEAD · 로그인 · 로그아웃에서도 남음. 병합 헤더에서 행위자 값을 지우고 대상 쓰기에만 설정 | T-P3-001 리뷰 | P3(T-P3-007) |
+| F-840 | 중간 | [속도] T-P3-001 리뷰 [TP3001-05] packages/domain/src/actor.ts:89 — 판정 함수가 문자열 하나만 받고 쉼표로 합친 복수 헤더를 거르지 않음. 복수 헤더 거절 규칙(배열 · 결합형)을 계약과 시험으로 | T-P3-001 리뷰 | P3(T-P3-002 가드에서 거절 + T-P3-007 계약 문구) |
+| F-841 | 중간 | [속도] T-P3-023 문의 — BH-approvals-114 처리 이력 재검사 실패 사유가 서버(apps/api approvals.service.ts 622줄 recheckFail — 항목별 key: message 나열)라 목업 895줄 ‘제출 모델 미준수 n건(· 논리 · 물리 미동기화 m건)’과 다름. 모델 문서일 때 why를 알림과 같은 나눔으로(apps/web apprRules 406줄 sync 키 규칙과 같게) → 023이 건 fixme 단독 해제 | T-P3-023 | P3(T-P3-005) |
+| F-842 | 낮음 | [속도] T-P3-023 문의 — BH-approvals-081 사전 문서 ‘신청 시점 vA’: 계약 ApprovalDetail.rulesVerAtSubmit가 사전 문서엔 싣지 않음(검수 기준 저장 표 P4). vA=vB 단언 fixme 단독(023) → 저장 표 작업에서 해제 | T-P3-023 | P4 |
+| F-843 | 중간 | [속도] T-P3-023 문의 — apps/web/src/pages/standardize/flow.ts 294줄 표준 맞추기 용어 신청에 area를 보내지 않아 BH-approvals-163 띠가 실제로 뜰 길이 없음(F-729 FE 몫, 163 시험은 API로 본문 준비하게 고쳐짐) | T-P3-023 | P3(T-P3-018) |
+| F-844 | 중간 | [속도] T-P3-012 리뷰 [TP3012-05] packages/model-doc/src/validate.ts:205 — 이미 지워진 관계를 새로 숨기는 쓰기도 검증 통과. 기존 숨김 보존과 새 숨김 추가 구분 | T-P3-012 리뷰 | P3(T-P3-013 또는 015) |
+| F-845 | 중간 | [속도] T-P3-012 리뷰 [TP3012-06] packages/model-doc/src/view-ops.ts:67 — 동시 편집으로 이웃 보기 ord가 같아지면 그 사이로 옮겨도 같은 값이 기록돼 순서가 안 바뀜. 중간값 불가 시 순번 재배정 | T-P3-012 리뷰 | P3(T-P3-013 또는 015) |
+| F-846 | 중간 | [속도] T-P3-019 리뷰 [TP3019-06] docs/ux/mockups/model.html:2936 — PK가 FK의 일부일 때도 every()가 UK를 생략. BH-model-194(컬럼 집합 정확 일치) · 관계 시나리오 §1(식별 1:1만 예외)과 코드 · 동작 목록 일치 | T-P3-019 리뷰 | P3(UX 정정 묶음 2 · FE 015 전) |
+| F-847 | 중간 | [속도] T-P3-019 리뷰 [TP3019-07] docs/ux/mockups/assets/app.js:2727 ‘그룹은 DA · Admin’이 dict.group DA 전용 규칙과 어긋남 · BH-dictionary-124 역할 ‘모델러 · DA’ 잔존 — PERMS · 29-rbac-r2 F-39에 맞춤 | T-P3-019 리뷰 | P3(UX 정정 묶음 2 · FE 009 전) |
+| F-848 | 중간 | [속도] T-P3-019 리뷰 [TP3019-08] docs/ux/mockups/import-excel.html:416 — 담당 범위 밖 업무 담당자가 미리보기까지 가면 ‘모델러가 담당 시스템에서만…’ 문구. model.edit · 29-rbac-r2 F-541대로 범위 막힘 이유 안내 + BH-import-excel-060 | T-P3-019 리뷰 | P3(UX 정정 묶음 2 · FE 104 전) |
+| F-849 | 낮음 | [속도] T-P3-019 리뷰 [TP3019-10] docs/ux/03-erd-editor.md:54 미니맵 자동 접힘 본문 760px ↔ 변경 기록 · BH-model-237 900px — 본문 900px로 · BH-model-237 재배정 검토(D-091 E2E 제외 행) | T-P3-019 리뷰 | P3(UX 정정 묶음 2) |
+| F-850 | 낮음 | [속도] T-P3-019 수정 1 작업자 — 목업: 테이블명은 있으나 용어 연결 안 된 엔터티는 stdJudge에 엔터티 행이 없어 표준 맞추기 목록에 안 나옴 | T-P3-019 | P3(UX 정정 묶음 2 · FE 018 전) |
+| F-851 | 낮음 | [속도] T-P3-023 작업자 — 결재 모델 문서 ‘표준 예외 (사유 기록)’ 행(목업 approvals.html 467 끝)은 계약 칸이 없어 화면에 없음 | T-P3-023 | P3(T-P3-004 계약 · 006 FE) |
+| F-852 | 중간 | [속도] T-P3-020 리뷰 [TP3020-03] scripts/vitest-run-limits.mjs:19 — VITEST_MAX_WORKERS=0 · abc면 meta엔 폴백 값, vitest는 parseInt로 0 · NaN 덮음. 시작 전 잘못된 값 거부 | T-P3-020 리뷰 | P6(도구) |
+| F-853 | 중간 | [속도] T-P3-020 리뷰 [TP3020-04] scripts/allure-vitest-dom-safe.mjs:67 — 사용자 toJSON이 node.toJSON()을 먼저 직접 부르면 판정이 캐시돼 뒤 DOM 노드 축약을 건너뜀 | T-P3-020 리뷰 | P6(도구) |
+| F-854 | 중간 | [속도] T-P3-020 리뷰 [TP3020-05] apps/collab/test/integration/collab.durability.test.ts:16 — 20초 제한이 DB 조회 반환 뒤에만 검사, 조회가 멈추면 300초 쿼리 제한이 시험 제한 120초보다 김 | T-P3-020 리뷰 | P6(도구) |
+| F-855 | 중간 | [속도] T-P3-020 리뷰 [TP3020-06] apps/web/test/dict-grid-fix2.test.ts:228 — 501행 500/501 경합 원인 미확인(진단 메시지만). 마지막 검사 응답을 제어해 담기 시점 · 누락 검증 — F-761 · F-830 이어서 | T-P3-020 리뷰 | P3 G6 전(재발 시) |
+| F-856 | 높음 | [속도] T-P3-025 분류 — BH-system-076 시스템 홈 상태 열 검토 중 영역에 결재 문서 번호 없음(system.html 146줄). apps/web/src/pages/system/areaRules.ts 4줄 ‘영역 응답에 칸이 없음’ → API 영역 응답 칸 + FE | T-P3-025 | P3(T-P3-004 계약 · 005 BE · 006 FE) |
+| F-857 | 높음 | [속도] T-P3-025 분류 — BH-system-013 · 032 사용 기한 회수 뒤 열어 둔 창 [만들기]/[저장]: /auth/me 401 SESSION_REVOKED를 SystemPage.tsx 189 ~ 195 · 340 ~ 342가 unknown 토스트로만 처리 → 로그인 화면 + ‘계정 상태나 비밀번호가 바뀌어 로그아웃됐습니다’(authRedirect) | T-P3-025 | P3(T-P3-705) |
+| F-858 | 높음 | [속도] T-P3-025 분류 — s25 ⑦ FB-7 · s06 · s18 ⑦: model.submit 없는 tbiz · tview에게 #confirm-btn 보임. 결정 D-092 덧붙임 5 = R-17대로 숨김(FE) · 목업 model.html 45 · 1518줄 숨김으로 정정(UX) | T-P3-025 | P3(T-P3-022 FE · UX 정정 묶음 2) |
+| F-859 | 높음 | [속도] T-P3-025 분류 — s19 ⑦ BH-model-507 ?recover=1 초점이 복구 띠 [비교](#rec-cmp)가 아니라 #ban-toggle(model.html 1492 · 2246) | T-P3-025 | P3(T-P3-022) |
+| F-860 | 높음 | [속도] T-P3-025 분류 — s18 목업 차이 10건: 모델 진행 띠(BH-model-472) · 신청 뒤 조합 가능 0건 아님 · 완료 상세 [표준 맞추기에서 반영](BH-approvals-162) · 반영 뒤 신청 중 0건 아님 · 띠 단계 · 띠 ④ 주 버튼 · [관계 한 번에 만들기] · [표로 한 번에 입력](BH-model-481) · 승인 용어 [반영] 적용 창(standardize.html 471 ~ 490) | T-P3-025 | P3(T-P3-022 · 015 · 018) |
+| F-861 | 낮음 | [속도] T-P3-019 재리뷰 1 followup 후보 — docs/impl/trace/behaviors/error.json:285 BH-error-022 예시 계정 jung은 기관 전체 조회 계정 — 실제 범위 제한 계정으로 | T-P3-019 재리뷰 | P3(UX 정정 묶음 2) |
+| F-862 | 중간 | [속도] TP3023-04 — e2e/behaviors/approvals-g6b11.spec.ts:321 `.+`가 신청 시점 임의 문구까지 허용(D-091 단언 약화) — 실행되는 시험에서 ‘기록 없음’ · 현재 판을 명시 확인 | T-P3-023 리뷰 | P3(023 다음 회차 또는 P4 F-842와 함께) |
+| F-863 | 낮음 | [속도] TP3023-05 — apps/web/src/pages/approvals/apprRules.ts:295 no_final 중복 분기(도달 불가) 제거 | T-P3-023 리뷰 | P6 |
+| F-864 | 중간 | [속도] TP3016-03 — apps/worker/test/integration/judge.test.ts:485 F-571 단위 시험 없음(계획 · 머리 상태 · updated_at 일치/불일치) | T-P3-016 리뷰 | P3(014) |
+| F-865 | 중간 | [속도] TP3016-04 — apps/api/test/integration/model-versions.test.ts:131 F-566 버전 없는 unfreeze → not_found 단언 사례 추가 | T-P3-016 리뷰 | P3(014) |
+| F-866 | 중간 | [속도] TP3016-05 — apps/collab/test/integration/batch.bulk.test.ts:420 F-613 적용 0건 갱신을 저장 직전 문서에 적용해 내용 그대로인지 검증(Yjs 삭제 집합) | T-P3-016 리뷰 | P3(013) |
+| F-867 | 중간 | [속도] TP3016-06 — batch.bulk.test.ts:282 · packages/db judge.integration.ts:363 F-623 · F-563 실패 주입(pool.connect · 잠금 대기 확인)으로 RED 가능 — 정리 순서 단언 | T-P3-016 리뷰 | P3(013 · 014) |
+| F-868 | 낮음 | [속도] TP3016-07 — apps/api/test/integration/model-imports.collab.test.ts:275 두 시험 제목에 [F-658] 추가 | T-P3-016 리뷰 | P6 |
+| F-825 | 낮음 | (처리 시점 바꿈) apps/web/test/dict-limit.test.ts — QA E2E 작업 021이 아닌 FE 사전 작업에서 | T-P3-021 배정 | P3(009) |
