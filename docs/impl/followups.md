@@ -1040,3 +1040,7 @@
 | F-1032 | 산출물 #o-pick 보조 체크 목록(목업은 트리 선택만) — UX 채택 확인 · 필요하면 목업 반영 | 낮음 | 504 | T-P3-503 |
 | F-1033 | 공식 ERD 물리 표기에 DBMS 물리 타입 없음(render-input에 타입표 · 물리 타입 문자열 칸 없음 — 논리 타입으로 그림) — 계약 보강 | 중간 | P3 묶음 ⑤ 끝 | T-P3-503 |
 | F-1034 | uploads-page.test.ts:255 감시 콜백 직접 호출 — observe() 등록 누락을 못 잡음(감시 행 observe 전달 단언 추가) | 낮음 | P3 묶음 ① 끝 | T-P3-107 재리뷰 1 |
+| F-1035 | 502 · 503 인쇄 약속 차이 — svg 뿌리 표지(svg#erd vs data-erd-root) · __erdReady(ErdRenderMeta vs {pages}) · __erdError(객체 vs 문자열) | 높음 | 502 · 503 수정 1(병합 전) | T-P3-502 · 503 |
+| F-1036 | 렌더 입력 응답(사본 본문) 크기 상한 · 압축 없음 — 대형 모델 수 MB ~ 10MB대 | 중간 | P6 | T-P3-502 |
+| F-1037 | 공식 ERD 표제란 승인 칸이 결재 문서 id — 목업은 승인자 이름(결재 이력에서) | 낮음 | P3 묶음 ⑤ 끝 | T-P3-502 |
+| F-1038 | 운영 설정 ERD_RENDER_SECRET · ERD_PRINT_ORIGIN · CHROMIUM_PATH를 infra · .env.example에 | 중간 | P6(F-1024와 함께) | T-P3-502 |
