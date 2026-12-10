@@ -627,7 +627,8 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       case 'ack': {
         set({ ackSeq: n.seq });
         confirm(queue.splice(0, n.n));
-        refresh();
+        // 떼어 둔 held(저장 실패 · 잠금 때)를 최신 ACK 기준으로 줄인다 — 부분 ACK로 저장된 편집이 복구 사본에 남지 않게(F-628 · TP3022-01)
+        refresh(state.held && unsaved > 0 && !ended && !rateHeld ? { held: heldNow() } : {});
         return;
       }
       case 'reject': {
