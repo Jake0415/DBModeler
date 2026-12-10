@@ -86,9 +86,30 @@ describe('적용 범위(F-693 · F-801 · F-414)', () => {
     // 단어도 같은 경로(코드 밖 종류)
     const w: CheckItem = { kind: 'word', op: 'change', id: 'W-9', name: '계좌', abbr: 'ACCT', codeScope: 'system' };
     expect(checkItem(w, { ...CTX, orig: HR }).filter((p) => p.f === 'scope')).toEqual([]);
-    // 원본을 모르면(ctx.orig 없음) 원본에 따라 갈리는 판정은 하지 않는다 — 범위만 system · 대상 생략은 반영 쪽이 판정
-    expect(checkItem({ ...base, codeScope: 'system' }, CTX).filter((p) => p.f === 'scope')).toEqual([]);
+    // 원본을 모르면(ctx.orig 없음) 수정 전 판정 그대로(TP3007-R1-01) — 항목 값(서버는 원본을 합친 최종값)으로 본다
+    expect(checkItem({ ...base, codeScope: 'system' }, CTX).filter((p) => p.f === 'scope').map((p) => p.msg)).toEqual(['시스템 코드인데 대상 시스템이 없음']);
     expect(checkItem({ ...base, codeScope: 'common', sys: 'FIN' }, CTX).filter((p) => p.f === 'scope').length).toBe(1);
+  });
+
+  // 명시적 비움 = 빈 문자열 · (JSON 입력의) null — 생략(undefined)과 구분한다
+  it.each([['빈 문자열', ''], ['null', null as unknown as string]])('[TP3007-R1-01] 변경 — 원본 없음 · 있음 × 대상 생략 · 명시적 비움(%s) · 값: 원본 없으면 수정 전 판정 유지, 비움은 system에서 늘 막음', (_n, CLR) => {
+    const base: CheckItem = { kind: 'code', op: 'change', id: 'C-1', name: '성별코드', abbr: 'SEX_CD', dom: '번호V20', vals: [{ v: '1', nm: '남' }] };
+    const HR = { scope: 'system' as const, targetSystem: 'HR' };
+    const NO_SYS = ['시스템 코드인데 대상 시스템이 없음'];
+    const scopeMsgs = (it: CheckItem, orig?: typeof HR) => checkItem(it, orig ? { ...CTX, orig } : CTX).filter((p) => p.f === 'scope').map((p) => p.msg);
+    // 원본 없음(지금 서버 · 클라이언트 — 원본을 합친 최종값을 넘김): 수정 전처럼 codeScope가 있으면 항목 값으로 판정
+    expect(scopeMsgs({ ...base, codeScope: 'system' })).toEqual(NO_SYS); // 생략
+    expect(scopeMsgs({ ...base, codeScope: 'system', sys: CLR })).toEqual(NO_SYS); // 명시적 비움(통합 시험 approvals-apply 610)
+    expect(scopeMsgs({ ...base, codeScope: 'system', sys: 'HR' })).toEqual([]); // 값
+    expect(scopeMsgs({ ...base, sys: CLR })).toEqual([]); // 범위를 모르면(원본 없음 · 범위 생략) 판정 안 함 — 수정 전과 같음
+    // 원본 있음(system · HR): 생략 = 원본 대상 유지, 명시적 비움 = 막음, 값 = 그 값
+    expect(scopeMsgs({ ...base, codeScope: 'system' }, HR)).toEqual([]);
+    expect(scopeMsgs({ ...base, codeScope: 'system', sys: CLR }, HR)).toEqual(NO_SYS);
+    expect(scopeMsgs({ ...base, sys: CLR }, HR)).toEqual(NO_SYS);
+    expect(scopeMsgs({ ...base }, HR)).toEqual([]);
+    expect(scopeMsgs({ ...base, sys: 'FIN' }, HR)).toEqual([]);
+    // 반영 재검사와 같은 결과(명시적 비움 = after에 targetSystem: null 칸이 있음)
+    expect(scopeMsgs({ ...base, sys: CLR }, HR)).toEqual(dictScopeProblems(finalDictScope({ targetSystem: null }, HR), { kind: 'code' }).map((p) => p.msg));
   });
 
   it('[F-802 · TP3007-02] 삭제 영향 나눔 — work는 작업본의 사용 컬럼 수(같은 영역 두 컬럼 = 2) · review · confirmed는 그대로 받은 수', async () => {

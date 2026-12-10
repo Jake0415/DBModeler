@@ -429,14 +429,16 @@ export function checkItem(it: CheckItem, ctx: CheckCtxInput): CheckProblem[] {
   if (k !== 'class') {
     // 적용 범위(F-414 · F-801 · TP3007-01) — 반영 재검사와 같은 판정(dict-scope): finalDictScope(신청 칸, 원본) → dictScopeProblems.
     // 신규는 원본 없음(빈 값 = 기관 공통). 변경은 신청에 실린 칸만 after로 넘기고 원본(ctx.orig)을 같이 넘긴다.
-    // 변경인데 원본을 모르면 원본에 따라 갈리는 경우(범위 생략 · system인데 대상 생략)는 판정하지 않는다(반영 쪽이 원본으로 판정).
+    // 대상 생략(undefined) = 원본 유지, 명시적 비움(null) = 대상 없음 — 원본이 있으면 둘을 구분해 after에 싣는다.
+    // 변경인데 원본을 모르면(지금 서버 · 클라이언트는 원본을 합친 최종값을 항목으로 넘김) 수정 전 판정 그대로: 범위가 있을 때만 항목 값으로(TP3007-R1-01).
     if (opOf(it) === 'add') out.push(...dictScopeProblems(finalDictScope({ scope: it.codeScope, targetSystem: it.sys }), { kind: k }));
     else if (opOf(it) === 'change') {
-      const after: Record<string, unknown> = {};
-      if (it.codeScope !== undefined) after.scope = it.codeScope;
-      if (it.sys !== undefined) after.targetSystem = it.sys;
-      const known = ctx.orig !== undefined || (it.codeScope !== undefined && (it.sys !== undefined || it.codeScope === 'common'));
-      if (known) out.push(...dictScopeProblems(finalDictScope(after, ctx.orig), { kind: k }));
+      if (ctx.orig !== undefined) {
+        const after: Record<string, unknown> = {};
+        if (it.codeScope !== undefined) after.scope = it.codeScope;
+        if (it.sys !== undefined) after.targetSystem = it.sys;
+        out.push(...dictScopeProblems(finalDictScope(after, ctx.orig), { kind: k }));
+      } else if (it.codeScope !== undefined) out.push(...dictScopeProblems({ scope: it.codeScope, targetSystem: it.sys?.trim() || null }, { kind: k }));
     }
   }
   return out;
