@@ -4,17 +4,30 @@
  * 표기(논리 · 물리) · 배치(논리 = 보기 all, 물리 = 예약 보기 phys — 모델 화면 positionsOf 그대로)로 상자 · 관계선을 놓은 뒤
  * 용지(ISO 216 · 방향)의 그림 칸에 맞춰 줄인다(키우지 않음). 표제란은 입력의 titleBlock 그대로. 결과 메타(ErdRenderMeta)는 worker가 기다리는 window.__erdReady.
  */
-import { ERD_RENDERER_VER, ERD_RENDER_TOKEN_PARAM, erdPageMm, type ErdRenderInput, type ErdRenderMeta, type ErdRenderTokenReject } from '@neodb/domain';
-import type { EntitySnap, LiveItems, RelationSnap } from '@neodb/model-doc';
+import { ERD_RENDERER_VER, ERD_RENDER_TOKEN_PARAM, erdPageMm, type ErdRenderInput, type ErdRenderMeta, type ErdRenderModel, type ErdRenderTokenReject } from '@neodb/domain';
+import type { EntitySnap, LiveItems, RelationSnap, ViewSnap } from '@neodb/model-doc';
 import { typeStr } from '@neodb/rules';
 import type { Box } from '../model/canvas/lod';
 import { positionsOf, relEnds, type RelEnds } from '../model/canvas/toFlow';
 import { edgePath } from '../model/canvas/RelationEdge';
 
-/** 렌더 입력 + 사본 본문(D-096 — 502가 계약 ErdRenderInput에 model 칸을 더한다) */
-export interface PrintErdInput extends ErdRenderInput {
-  model: LiveItems;
+/**
+ * 렌더 입력의 모델 본문을 그리기 쪽 모양으로 읽은 것 — 계약 ErdRenderModel(엔터티 · 관계 · 보기 · extra)의 칸 모양을
+ * @neodb/model-doc 스냅샷으로 본다(계약 주석 ‘칸 모양은 스냅샷 그대로’). extra(표준 표시 등)는 응답 그대로 싣는다(없으면 null).
+ */
+export interface PrintErdModel extends Omit<ErdRenderModel, 'entities' | 'relations' | 'views'> {
+  entities: EntitySnap[];
+  relations: RelationSnap[];
+  views: ViewSnap[];
 }
+
+/** 렌더 입력(계약 ErdRenderInput — D-096 model 칸) — model만 스냅샷 모양으로 좁힌다 */
+export interface PrintErdInput extends Omit<ErdRenderInput, 'model'> {
+  model: PrintErdModel;
+}
+
+/** 배치 계산(positionsOf)은 LiveItems를 받는다 — 인쇄는 메모를 그리지 않으므로 빈 목록 */
+const liveOf = (m: PrintErdModel): LiveItems => ({ entities: m.entities, relations: m.relations, views: m.views, memos: [] });
 
 /** CSS px(96dpi) / mm */
 export const PX_PER_MM = 96 / 25.4;
@@ -75,7 +88,7 @@ export function layoutErd(x: PrintErdInput): ErdLayout {
   const physical = x.options.notation === 'physical';
   const pick = x.entityIds ? new Set(x.entityIds) : null;
   const ents = x.model.entities.filter((e) => !pick || pick.has(e.id));
-  const pos = positionsOf(x.model, physical ? 'phys' : 'all');
+  const pos = positionsOf(liveOf(x.model), physical ? 'phys' : 'all');
   const boxes: ErdBox[] = ents.map((e) => {
     const { title, rows } = boxRows(e, physical);
     const w = Math.min(MAX_W, Math.max(MIN_W, Math.ceil(Math.max(textW(title), ...rows.map((r) => textW(r.text) + 14)) + PAD_PX)));
@@ -140,7 +153,7 @@ export function errorText(e: ErdPrintError): string {
 export function isPrintInput(v: unknown): v is PrintErdInput {
   if (!v || typeof v !== 'object') return false;
   const o = v as Partial<PrintErdInput>;
-  const m = o.model as Partial<LiveItems> | undefined;
+  const m = o.model as Partial<PrintErdModel> | undefined;
   return (
     typeof o.exportId === 'string' &&
     !!o.options &&
@@ -149,7 +162,9 @@ export function isPrintInput(v: unknown): v is PrintErdInput {
     !!m &&
     Array.isArray(m.entities) &&
     Array.isArray(m.relations) &&
-    Array.isArray(m.views)
+    Array.isArray(m.views) &&
+    // 계약 ErdRenderModel.extra — null 또는 객체(배열 · 원시값은 계약 밖)
+    (m.extra === null || (typeof m.extra === 'object' && m.extra !== undefined && !Array.isArray(m.extra)))
   );
 }
 

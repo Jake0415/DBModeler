@@ -5,16 +5,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, screen, waitFor } from '@testing-library/react';
 import { vi } from 'vitest';
 import { ERD_RENDERER_VER, erdPageMm, type ErdRenderMeta } from '@neodb/domain';
-import type { LiveItems } from '@neodb/model-doc';
 import { renderApp } from './render';
 import { fakeOutputs, installFetch, sentOf, uuidOf, type FakeOutputs } from './outputsServer';
-import { PX_PER_MM, clearRenderInputCache, layoutErd, type PrintErdInput } from '../src/pages/print-erd/erdPrint';
+import { PX_PER_MM, clearRenderInputCache, isPrintInput, layoutErd, type PrintErdInput, type PrintErdModel } from '../src/pages/print-erd/erdPrint';
 
 type W = Window & { __erdReady?: ErdRenderMeta; __erdError?: { status: number; reason: string | null } };
 const w = () => window as W;
 
 const attr = (id: string, name: string, phys: string, pk = false, type: string | null = 'V', len: number | null = 10) => ({ id, name, phys, type, len, scale: null, pk, nn: pk, dom: null, desc: '', imp: null });
-export const PRINT_MODEL: LiveItems = {
+export const PRINT_MODEL: PrintErdModel = {
   entities: [
     { id: 'e1', name: '사원', phys: 'EMP', desc: '', ref: null, imp: null, attrs: [attr('a11', '사원번호', 'EMP_NO', true, 'N', 10), attr('a12', '사원명', 'EMP_NM'), attr('a13', '부서번호', 'DEPT_NO', false, 'N', 4)] },
     { id: 'e2', name: '부서', phys: 'DEPT', desc: '', ref: null, imp: null, attrs: [attr('a21', '부서번호', 'DEPT_NO', true, 'N', 4)] },
@@ -25,7 +24,7 @@ export const PRINT_MODEL: LiveItems = {
     { id: 'all', name: '전체', imp: null, pos: [{ entity: 'e1', x: 400, y: 80 }, { entity: 'e2', x: 40, y: 80 }, { entity: 'e3', x: 40, y: 400 }] },
     { id: 'phys', name: '물리', imp: null, pos: [{ entity: 'e1', x: 600, y: 120 }] },
   ],
-  memos: [],
+  extra: { std: { e1: 'ok' } },
 };
 export const inputOf = (o: Partial<PrintErdInput> = {}): PrintErdInput => ({
   exportId: uuidOf(5),
@@ -95,6 +94,14 @@ describe('공식 ERD 인쇄 — 배치(순수)', () => {
     const wide = layoutErd(inputOf({ format: 'svg', options: { paper: 'A4', orient: 'portrait', notation: 'logical' }, model: { ...PRINT_MODEL, views: [{ id: 'all', name: '전체', imp: null, pos: [{ entity: 'e1', x: 3000, y: 0 }, { entity: 'e2', x: 0, y: 0 }, { entity: 'e3', x: 0, y: 300 }] }] } }));
     expect(wide.scale).toBeLessThan(1);
     expect(wide.bounds.w * wide.scale).toBeLessThanOrEqual(wide.page.widthPx - 2 * 10 * PX_PER_MM + 0.001);
+  });
+  it('[D-099] 렌더 입력 model.extra(계약 ErdRenderModel) — null · 객체는 그대로 받고, 없음 · 배열은 계약 밖', () => {
+    const ok = inputOf();
+    expect(isPrintInput(ok)).toBe(true);
+    expect(isPrintInput(inputOf({ model: { ...PRINT_MODEL, extra: null } }))).toBe(true);
+    const { extra: _x, ...noExtra } = PRINT_MODEL;
+    expect(isPrintInput({ ...ok, model: noExtra })).toBe(false);
+    expect(isPrintInput({ ...ok, model: { ...PRINT_MODEL, extra: [] } })).toBe(false);
   });
 });
 
