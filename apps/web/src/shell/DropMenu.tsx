@@ -64,6 +64,8 @@ export function DropMenu(props: {
   /** 단추 이름(화면 낭독기) — label이 글자면 비워도 된다 */
   ariaLabel?: string;
   buttonClass: string;
+  /** 단추 id(목업 #btn-user 등 — 창을 닫고 초점을 돌려줄 곳) */
+  buttonId?: string;
   /** 감싸는 칸 — 기본 .tmw(메뉴가 단추 아래). 사용자 메뉴는 상단 바 기준이라 wrap-contents */
   wrapClass?: string;
   menuClass?: string;
@@ -82,6 +84,7 @@ export function DropMenu(props: {
     <span className={props.wrapClass ?? 'tmw'} ref={m.wrap} onKeyDown={m.onKeyDown} onBlur={m.onBlur}>
       <button
         ref={m.btn}
+        id={props.buttonId}
         className={`${props.buttonClass}${props.current ? ' on' : ''}${dim ? ' dim' : ''}`}
         type="button"
         data-menu-btn=""

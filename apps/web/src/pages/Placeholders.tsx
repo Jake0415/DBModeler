@@ -3,6 +3,7 @@
  * 로그인(SC-56) · 오류(SC-57) 화면은 pages/LoginPage · pages/ErrorPage(T-P1-08).
  */
 import type { Screen } from '../screens';
+import { DictTabs } from '../shell/PageGuide';
 
 export function ScreenPlaceholder({ screen }: { screen: Screen }) {
   return (
@@ -10,6 +11,8 @@ export function ScreenPlaceholder({ screen }: { screen: Screen }) {
       <div className="page-header">
         <h1>{screen.title}</h1>
       </div>
+      {/* 사전 계열 화면은 사전 화면 탭 줄 + 화면 안내(BH-_shell-053 · 056) */}
+      {screen.family === 'dict' && <DictTabs />}
       <section className="pad" aria-label={`${screen.title} 내용`} data-screen={screen.mockup} />
     </>
   );

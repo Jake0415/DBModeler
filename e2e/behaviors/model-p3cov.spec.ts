@@ -435,7 +435,6 @@ test.describe('캔버스 — 미니맵 · 한 글자 단축키 · 숨긴 관계�
   });
 
   test('[BH-model-228] 단축키 도움말(?)에서 ‘한 글자 단축키(V·E·R·M)’를 끈 사용자 — 캔버스에서 E를 눌러도 엔터티 도구로 바뀌지 않음', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: 모델 화면에 단축키 도움말(?) · ‘한 글자 단축키’ 설정(목업 app.js 3647 #kb-single · 마이페이지 #kb-single2 — dbm-single-keys)이 없음 — 모델 화면은 다른 저장 키(neodb-single-keys)를 읽어 사용자가 끌 수 없음');
     const p = await newPage(browser, 'tmod');
     await openModel(p, area);
     await p.locator('#cv').focus();
@@ -443,7 +442,8 @@ test.describe('캔버스 — 미니맵 · 한 글자 단축키 · 숨긴 관계�
     const help = p.getByRole('dialog', { name: /단축키/ });
     await expect(help).toBeVisible();
     await help.getByLabel(/한 글자 단축키/).uncheck();
-    await help.getByRole('button', { name: '닫기' }).click();
+    // 창 머리 X와 아래 [닫기] 둘 다 ‘닫기’(목업 #mo-keys data-close 둘) — 아래 단추로
+    await help.locator('.m-foot').getByRole('button', { name: '닫기' }).click();
     await p.locator('#cv').focus();
     await p.keyboard.press('e');
     await expect(p.getByRole('button', { name: /엔터티/ }).first()).not.toHaveAttribute('aria-pressed', 'true');

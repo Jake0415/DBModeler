@@ -6,6 +6,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
+import { safeReturnTo } from '../session/returnTo';
 import { Icon, type IconName } from './icons';
 
 export type ToastType = 'success' | 'info' | 'danger';
@@ -88,18 +89,12 @@ function flashOf(state: unknown): Flash | null {
 
 /**
  * 같은 출처 앱 경로로 파싱한 주소 — 아니면 null(F-645 · 목업 app.js 3929는 앱 화면 주소 꼴만 단추로).
- * 렌더링 전에 `new URL(to, location.origin)`으로 정규화해 출처를 비교한다: 외부 주소 · 프로토콜 상대(`//`) · `javascript:` 같은 스킴 ·
- * 정규화하면 출처가 바뀌는 꼴(역슬래시 · 탭 · 줄바꿈 · 앞 공백)은 버린다.
+ * 원문에 공백이 있으면 버리고, 나머지는 돌아갈 주소 검사(session/returnTo safeReturnTo — F-652)를 그대로 쓴다:
+ * 정규화 · 디코딩한 뒤의 경로도 다시 검사해 프로토콜 상대(인코딩한 ‘//’ · 점 경로) · 역슬래시(인코딩 포함) · 제어 문자 · 다른 출처를 버린다.
  */
 export function appPath(to: string): string | null {
-  if (!to.startsWith('/') || to.startsWith('//') || /[\\\s]/.test(to)) return null;
-  let u: URL;
-  try {
-    u = new URL(to, window.location.origin);
-  } catch {
-    return null;
-  }
-  return u.origin === window.location.origin ? u.pathname + u.search + u.hash : null;
+  if (/\s/.test(to)) return null;
+  return safeReturnTo(to);
 }
 
 /** 이동 상태의 flash를 한 번 띄운다 — 셸의 ToastProvider 안에 하나 */
@@ -149,16 +144,24 @@ function ToastView({ item, onClose }: { item: ToastItem; onClose: () => void }) 
   const at = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const auto = item.type !== 'danger' && !item.sticky;
-  const resume = useCallback(() => {
+  // 포인터 · 초점이 올라 있는지 따로 센다 — 둘 다 벗어났을 때만 타이머 하나를 다시 건다(F-653)
+  const hover = useRef(false);
+  const focus = useRef(false);
+  const sync = () => {
     if (!auto) return;
-    at.current = Date.now();
-    timer.current = setTimeout(onClose, Math.max(left.current, 1500));
-  }, [auto, onClose]);
-  const pause = () => {
-    if (!auto || !timer.current) return;
-    clearTimeout(timer.current);
-    timer.current = null;
-    left.current -= Date.now() - at.current;
+    const held = hover.current || focus.current;
+    if (held && timer.current) {
+      clearTimeout(timer.current);
+      timer.current = null;
+      left.current -= Date.now() - at.current;
+    } else if (!held && !timer.current) {
+      at.current = Date.now();
+      timer.current = setTimeout(onClose, Math.max(left.current, 1500));
+    }
+  };
+  const on = (r: { current: boolean }, v: boolean) => () => {
+    r.current = v;
+    sync();
   };
   useEffect(() => {
     if (!auto) return;
@@ -170,7 +173,7 @@ function ToastView({ item, onClose }: { item: ToastItem; onClose: () => void }) 
   }, [auto, onClose, ms]);
   const m = MARK[item.type];
   return (
-    <div className="toast" role={item.type === 'danger' ? 'alert' : 'status'} onMouseEnter={pause} onMouseLeave={resume} onFocus={pause} onBlur={resume}>
+    <div className="toast" role={item.type === 'danger' ? 'alert' : 'status'} onMouseEnter={on(hover, true)} onMouseLeave={on(hover, false)} onFocus={on(focus, true)} onBlur={on(focus, false)}>
       <span className="toast-mark" style={{ color: m.color }}>
         <Icon name={m.icon} />
       </span>

@@ -22,6 +22,7 @@ import { daysLeft } from '../settings/userRules';
 import { checkPwChange, type PwField } from './pwCheck';
 import { RecoveryTab } from './RecoveryTab';
 import { recoverStore } from '../model/recover/store';
+import { usePageGuide } from '../../shell/PageGuide';
 
 const TABS: readonly TabDef[] = [
   { id: 'profile', label: '프로필' },
@@ -310,6 +311,7 @@ function Security({ me }: { me: Me }) {
 export function MyPage() {
   const me = useMeData();
   const [tab, setTab] = useHashTab(TABS);
+  const guide = usePageGuide('mypage.html', tab);
   // 복구 사본 수(#rc-n — 목업 탭 배지를 탭 글자 끝 숫자로)
   const [rcN, setRcN] = useState(0);
   useEffect(() => {
@@ -331,7 +333,8 @@ export function MyPage() {
         <h1 id="nm">{me.name}</h1>
         <RoleBadges me={me} id="rb" />
       </div>
-      <TabList scope="mp" label="마이페이지" tabs={tabs} current={tab} onSelect={setTab} />
+      <TabList scope="mp" label="마이페이지" tabs={tabs} current={tab} onSelect={setTab} end={guide?.button} />
+      {guide?.panel}
       <div className="scroll">
         <div className="pad">
           <TabPanel scope="mp" id={tab} className="set-wrap">

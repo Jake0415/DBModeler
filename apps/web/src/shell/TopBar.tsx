@@ -1,10 +1,14 @@
 /**
  * 상단 바 — 목업 buildShell(app.js 3523~3543줄): [N] NeoDB │ 주 메뉴(표준 사전▾ · 모델 · 결재함 · 관리▾ 또는 감사 로그) │ 검색 · 바구니 · 알림 · 사용자.
  * 메뉴 표 · 권한 id는 nav/menu.ts, 판정은 accessFor(canUser). 숨김은 그리지 않고, 흐리게는 aria-disabled + 이유.
- * 기관 이름 · 결재 대기 건수 · 알림 · 바구니 건수는 그 API가 생기는 뒤 작업에서 붙인다.
+ * 결재함 = 내 차례 건수 · 기한 넘김 점(BH-_shell-008 ~ 010 — 결재함 목록 대기함으로 센다, 결재 처리 뒤 ['approvals', 'list'] 무효화로 다시 셈).
+ * 전체 검색 단추 = 검색 창(ShellDialogs, BH-_shell-019). 알림 종 · 패널은 T-P3-703.
  */
 import { Link } from 'react-router';
-import { useMeData, useToday } from '../context';
+import { useQuery } from '@tanstack/react-query';
+import { useApi, useMeData, useToday } from '../context';
+import { docLate, hasQueue } from '../pages/approvals/apprRules';
+import { useShellDialogs } from './ShellDialogs';
 import { BASKET_PERM, resolveTopMenu, type ResolvedEntry, type ResolvedTop } from '../nav/menu';
 import type { Family } from '../screens';
 import { accessFor } from '../session/access';
@@ -35,6 +39,38 @@ function MenuItems({ items, pathname, close }: { items: ResolvedEntry[]; pathnam
   );
 }
 
+/** 결재함 내 차례 건수 · 기한 넘김 — 목업 queueCount · myQueue(…).some(docLate)(app.js 3575줄) */
+function useApprQueue(): { n: number; late: boolean } {
+  const me = useMeData();
+  const api = useApi();
+  const today = useToday();
+  const q = useQuery({
+    queryKey: ['approvals', 'list', 'top-count', me.id],
+    queryFn: async ({ signal }) => {
+      const r = await api.call('approvalsList', { query: { box: 'queue', limit: 200 }, signal });
+      if (!r.ok) throw new Error(String(r.status));
+      return r.data.items.filter((d) => d.myTurn);
+    },
+    // 결재 역할이 없으면 내 차례가 늘 0 — 대기함을 묻지 않는다(목업 myQueue = 빈 목록, 결재함 화면의 box=queue 미요청 계약 MD-22)
+    enabled: hasQueue(me, today),
+    retry: false,
+  });
+  const mine = q.data ?? [];
+  return { n: mine.length, late: mine.some((d) => docLate(d, today)) };
+}
+
+function ApprLink({ item, on, pathname }: { item: ResolvedTop; on: boolean; pathname: string }) {
+  const { n, late } = useApprQueue();
+  const current = on ? (pathname === item.to ? 'page' : 'true') : undefined;
+  return (
+    <Link className={`tm${on ? ' on' : ''}`} to={item.to!} id="tm-appr" aria-current={current} aria-label={`결재함${n ? ` 내 차례 ${n}건` : ''}${late ? ', 기한 넘김 있음' : ''}`}>
+      {item.label}
+      {n > 0 && <span className="tcount">{n}</span>}
+      {late && <span className="tlate" title="기한을 넘긴 결재가 있습니다" />}
+    </Link>
+  );
+}
+
 function TopItem({ item, on, pathname }: { item: ResolvedTop; on: boolean; pathname: string }) {
   const a = item.access;
   if (a.state === 'hidden') return null;
@@ -56,6 +92,7 @@ function TopItem({ item, on, pathname }: { item: ResolvedTop; on: boolean; pathn
     );
   }
   if (a.state === 'dim') return <DimLink className="tm" reason={a.reason}>{item.label}</DimLink>;
+  if (item.key === 'appr') return <ApprLink item={item} on={on} pathname={pathname} />;
   // 목업 cur(): 그 화면이면 page, 같은 묶음의 다른 화면이면 true
   const current = on ? (pathname === item.to ? 'page' : 'true') : undefined;
   return (
@@ -87,6 +124,7 @@ export function TopBar({ family, pathname }: { family: Family | undefined; pathn
   const top = resolveTopMenu(me, today);
   const basket = accessFor(me, BASKET_PERM, today);
   const basketCount = useBasketCount();
+  const dialogs = useShellDialogs();
   return (
     <header className="topbar">
       <Link className="brand" to="/" aria-label="NeoDB 홈" aria-current={family === 'home' ? 'page' : undefined}>
@@ -100,7 +138,7 @@ export function TopBar({ family, pathname }: { family: Family | undefined; pathn
         ))}
       </nav>
       <div className="spacer" />
-      <button className="gsearch" id="gsearch" type="button" aria-haspopup="dialog" aria-label="전체 검색 (Ctrl+K)">
+      <button className="gsearch" id="gsearch" type="button" aria-haspopup="dialog" aria-label="전체 검색 (Ctrl+K)" onClick={() => dialogs.open('search')}>
         <SearchIcon />
         <span>검색</span>
         <kbd>Ctrl K</kbd>

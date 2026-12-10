@@ -89,6 +89,7 @@ import {
   type RowState,
 } from './grid';
 import './dict-grid.css';
+import { DictTabs } from '../../shell/PageGuide';
 
 const MODES: ReadonlyArray<[Mode, string]> = [
   ['new', '신규 작성'],
@@ -1448,6 +1449,8 @@ function DictGridInner() {
           ) : null}
         </div>
       </div>
+      {/* 사전 화면 탭 줄 + 화면 안내(BH-_shell-053 · 056) */}
+      <DictTabs />
       <div className="page-body">
         <div className="main">
           <div className="gtop">

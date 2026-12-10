@@ -24,6 +24,7 @@ import { Icon } from '../../shell/icons';
 import { useDocTitle } from '../useDocTitle';
 import { AUDIT_NEED, AUDIT_WHAT, CHIP_KINDS, DEFAULT_FILTERS, KN, MORE_KINDS, PERS, PN, countText, emptyKind, isFiltered, listQuery, readFilters, writeFilters, type Filters, type Kind, type Per } from './filters';
 import { mergePages, toRow } from './rows';
+import { usePageGuide } from '../../shell/PageGuide';
 
 class ListError extends Error {
   constructor(
@@ -75,6 +76,7 @@ function useLiveCount(text: string | null) {
 
 export function AuditPage() {
   useDocTitle('감사 로그 · NeoDB');
+  const guide = usePageGuide('audit.html');
   const api = useApi();
   const qc = useQueryClient();
   const [visit] = useState(() => ++opened);
@@ -235,7 +237,9 @@ export function AuditPage() {
         <span className="badge" title="수정·삭제 불가 · 5년 보관">
           보존 5년
         </span>
+        {guide?.button}
       </div>
+      {guide?.panel}
       {scope === 'auditor' ? (
         <div className="pad u-pb-0">
           <div className="banner info">
