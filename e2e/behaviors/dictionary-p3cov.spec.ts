@@ -665,7 +665,7 @@ test.describe('모델에서 쓰는 용어', () => {
   });
 
   test('[BH-dictionary-216] 모델에서 쓰는 기관 용어 [삭제 담기] — 확인 창 ‘모델에서 쓰는 용어 삭제’(작업본 · 결재 중 · 확정본 + 안내) · 취소면 그대로 · [경고를 확인하고 담기]면 삭제 행', async ({ page, accountAuth }) => {
-    DEFECT('삭제 영향 창 ‘결재 중’ 줄이 문서 번호 대신 ‘영역 V{n}’을 보인다 — 목업 app.js 688 r.review.push(x.id) · BH-216 ‘결재 중 {n}(문서 번호)’, 앱 apps/web/src/pages/dictionary/rowView.ts 78 review list = ver(review)(사용처 DictUsage에 결재 문서 번호가 없음 — apps/api/src/dict/dict-usage.ts 25 ~ 26)(T-P3-038 수정 1 재현: 결재 중 영역 확정 신청 REQ-… → 창 ‘결재 중 1 — 삼공일사용처결재 V1’, 문서 번호 없음 · 나머지 단언은 통과)');
+    // F-1069(T-P3-040): ‘결재 중’ 줄은 결재 문서 번호(목업 app.js 688 r.review.push(x.id)) — 사용처 DictUsage.docId
     // 작업본 · 결재 중 · 확정본을 모두 준비한다(TP3038-08): 이 시험 전용 용어 TZ를 영역 셋에 넣고 —
     // 작업본 영역은 그대로, 결재 중 영역은 확정 신청만, 확정본 영역은 확정 신청 → 결재선 끝까지 승인
     test.setTimeout(300_000);
@@ -735,8 +735,9 @@ test.describe('모델에서 쓰는 용어', () => {
     await expect(dlg).toContainText(/결재 중 1(?!\d)/);
     await expect(dlg, `결재 중 — 문서 번호 ${reviewDoc}`).toContainText(reviewDoc);
     await expect(dlg).toContainText(/확정본 1(?!\d)/);
-    // 목업 ‘영역 v{n}’(app.js 688) — 앱은 ‘V1’(대문자)로 적는다: 글자 크기 차이는 작은 불일치라 대소문자를 가리지 않는다(보고)
-    await expect(dlg).toContainText(new RegExp(`${AC} v1(?!\\d)`, 'i'));
+    // 목업 ‘영역 v{n}’(app.js 688, 소문자 — F-1071)
+    await expect(dlg).toContainText(new RegExp(`${AC} v1(?!\\d)`));
+    await expect(dlg, '결재 중 줄은 영역 버전이 아니라 문서 번호').not.toContainText(new RegExp(`${AR} v1(?!\\d)`, 'i'));
     await expect(dlg).toContainText('작업본은 일괄로 고치지 않고 표준 연결 끊김(재검토)으로 판정');
     await expect(dlg).toContainText('결재 중 문서는 결재함에 경고가 뜨고');
     await expect(dlg).toContainText('확정본은 당시 표준 그대로');

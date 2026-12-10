@@ -2631,6 +2631,10 @@ export type DictUsage = {
      */
     areaName: string;
     /**
+     * 결재 문서 번호 — state = review일 때 그 버전을 올린 진행 중 모델 결재 문서 번호(호출자가 볼 수 있는 문서 중 가장 최근, model-versions 사본 docId와 같은 규칙). 작업본 · 확정본 행은 null. 결재 중 사본을 볼 수 없는 사람(신청자 · 결재선 밖)에게는 그 행 자체가 없어 번호도 나오지 않는다(설계 §13.2). 삭제 영향 창 ‘결재 중’ 줄(목업 app.js 688 · BH-dictionary-216). 선택 칸(T-P3-040 · F-1069)
+     */
+    docId?: string | null;
+    /**
      * 엔터티 id
      */
     entityId: string;

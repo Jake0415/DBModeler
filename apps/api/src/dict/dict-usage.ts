@@ -30,6 +30,9 @@ export interface DictUsage {
   itemId: string;
   name: string;
   phys: string;
+  /** 결재 문서 번호(T-P3-040 · F-1069 — 목업 app.js 688 결재 중 줄) — state = review면 그 버전을 올린 진행 중 문서 중 실행자가 볼 수 있는 가장 최근 것, 그 밖은 null.
+   *  결재 중 사본을 볼 수 없는 사람에게는 행 자체가 없다(visibleVersions) — 번호도 같은 가림 규칙. */
+  docId: string | null;
 }
 export interface DictUsageList { items: DictUsage[]; total: number }
 
@@ -48,7 +51,7 @@ export function usageKeys(kind: DictKind, item: { id: string | null; name: strin
 }
 
 type VerRow = { area_id: string; ver: number; state: DictUsage['state']; snapshot_id: string | null; system_code: string; area_name: string };
-export interface VisibleVersion { areaId: string; ver: number; state: DictUsage['state']; systemCode: string; areaName: string }
+export interface VisibleVersion { areaId: string; ver: number; state: DictUsage['state']; systemCode: string; areaName: string; /** review면 볼 수 있는 진행 중 문서 번호, 그 밖은 null */ docId: string | null }
 
 /**
  * 실행자가 볼 수 있는 모델 버전(투영이 있는 것) — 사용처를 읽기 **전에** 고른다(TPG6F11-01, 설계 §13.2).
@@ -64,18 +67,20 @@ export async function visibleVersions(q: Db | DbTx, ctx: RulesCtx, actor: Actor)
   const vis = new Set(visibleSystems(ctx, actor, 'model.view', [...new Set(all.map((x) => x.system_code))]));
   const inScope = all.filter((x) => vis.has(x.system_code));
   const review = inScope.filter((x) => x.state === 'review');
-  const seenReview = new Set<string>();
+  const seenReview = new Map<string, string | null>();
   if (review.length) {
     const { ctx: rctx, users } = await loadRulesCtx(q);
     const me = users.get(actor.id);
     const snaps = review.map((x) => x.snapshot_id).filter((x): x is string => !!x);
     const docs = await docsOfSnapshots(q, snaps);
     for (const v of review) {
-      if (v.snapshot_id && snapshotDocAccess(rctx, me, { snapshotId: v.snapshot_id, version: { state: v.state, snapshotId: v.snapshot_id }, docs: docs.get(v.snapshot_id) ?? [] })) seenReview.add(`${v.area_id}:${v.ver}`);
+      const acc = v.snapshot_id ? snapshotDocAccess(rctx, me, { snapshotId: v.snapshot_id, version: { state: v.state, snapshotId: v.snapshot_id }, docs: docs.get(v.snapshot_id) ?? [] }) : null;
+      // 번호 = 열람 판정이 고른 그 문서(볼 수 있는 진행 중 문서 중 가장 최근) — 볼 수 없는 문서 번호는 내보내지 않는다
+      if (acc) seenReview.set(`${v.area_id}:${v.ver}`, acc.kind === 'review' ? acc.docId : null);
     }
   }
   return inScope.filter((x) => x.state !== 'review' || seenReview.has(`${x.area_id}:${x.ver}`))
-    .map((x) => ({ areaId: x.area_id, ver: Number(x.ver), state: x.state, systemCode: x.system_code, areaName: x.area_name }));
+    .map((x) => ({ areaId: x.area_id, ver: Number(x.ver), state: x.state, systemCode: x.system_code, areaName: x.area_name, docId: x.state === 'review' ? seenReview.get(`${x.area_id}:${x.ver}`) ?? null : null }));
 }
 
 /**
@@ -133,7 +138,7 @@ async function usageRowsIn(q: Db | DbTx, ctx: RulesCtx, actor: Actor, kind: Dict
   for (const v of vers) newest.set(v.areaId, Math.max(newest.get(v.areaId) ?? 0, v.ver));
   const all = (r as unknown as { rows: Row[] }).rows.flatMap((x): DictUsage[] => {
     const v = byVer.get(`${x.area_id}:${Number(x.ver)}`);
-    return v ? [{ kind: x.kind, systemCode: v.systemCode, areaId: x.area_id, areaName: v.areaName, ver: v.ver, state: v.state, entityId: x.ent_id, entityName: x.ent_name ?? '', itemId: x.item_id, name: x.name, phys: x.phys }] : [];
+    return v ? [{ kind: x.kind, systemCode: v.systemCode, areaId: x.area_id, areaName: v.areaName, ver: v.ver, state: v.state, entityId: x.ent_id, entityName: x.ent_name ?? '', itemId: x.item_id, name: x.name, phys: x.phys, docId: v.docId }] : [];
   }).sort((a, b) => cmp(a.systemCode, b.systemCode) || cmp(a.areaName, b.areaName) || cmp(a.areaId, b.areaId) || b.ver - a.ver || cmp(a.entityName, b.entityName) || cmp(a.name, b.name) || cmp(a.itemId, b.itemId));
   return { all, current: all.filter((x) => newest.get(x.areaId) === x.ver) };
 }
