@@ -22,6 +22,7 @@ import { AUDIT_NEED, AUDIT_WHAT } from './pages/audit/filters';
 import { SettingsPage } from './pages/settings/SettingsPage';
 import { SystemPage } from './pages/system/SystemPage';
 import { ImportExcelPage } from './pages/import-excel/ImportExcelPage';
+import { ExcelImportPage } from './pages/excel-import/ExcelImportPage';
 import { DdlPage } from './pages/ddl/DdlPage';
 import { OutputsPage } from './pages/outputs/OutputsPage';
 import { PrintErdPage } from './pages/print-erd/PrintErdPage';
@@ -81,6 +82,13 @@ function screenElement(s: Screen): ReactNode {
     return (
       <RequirePerm perm="dict.view" need={DICT_NEED} what={GRID_WHAT}>
         <DictGridPage />
+      </RequirePerm>
+    );
+  // 사전 엑셀 일괄(SC-13) — 메뉴 · 경로 · 올리기 dict.view(역할 전원), 고치기 · 신청은 화면이 dict.request로
+  if (s.path === '/excel-import')
+    return (
+      <RequirePerm perm="dict.view" need={DICT_NEED} what="사전 엑셀 일괄">
+        <ExcelImportPage />
       </RequirePerm>
     );
   // 표준 사전 변경 내역(SC-16) — 메뉴 · 경로 dict.view(역할 전원)
