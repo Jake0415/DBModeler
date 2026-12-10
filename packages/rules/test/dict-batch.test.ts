@@ -5,7 +5,7 @@ import {
 } from '@neodb/domain';
 import {
   DICT_BATCH_CMP_R, DICT_BATCH_FILE_RULES_R, DICT_BATCH_HELD_R, DICT_ROW_STATES_R, checkItem, classifyDictRow, decompSummary, classifyDictRows, decomposeCandidates, dictBatchCounts, dictBatchDocSub,
-  dictBatchItems, dictBatchPlan, dictBatchRuleOf, dictRowRuleField, domainLen, domainNameOf, mapHeaders, pairDictRow, pickRow, threeWay,
+  dictBatchItems, dictBatchPlan, dictBatchRuleOf, dictRowRuleField, domainLen, domainNameOf, mapHeaders, packThree, pairDictRow, pickRow, resumeMerged, threeWay, unpackThree,
   type DictBatchCtx, type DictRowInput,
 } from '@neodb/rules';
 
@@ -107,12 +107,28 @@ describe('행 판정(classifyDictRow — 목업 rejudge)', () => {
     expect(classifyDictRow(term(3, { name: '산출물제출자명', dom: '명V100', desc: '산출물을 제출한 사람의 이름' }, { itemId: 'T-0425', itemVer: 2, cur }), CTX)).toMatchObject({ st: 'chg', old: { desc: '제출자 이름' }, why: '변경' });
   });
 
-  it('[MD-08] 버전 충돌 — 내려받은 뒤 같은 칸이 바뀌면 칸 단위 3방향(현재 값 유지 기본), 파일 값 선택이면 변경', () => {
+  it('[MD-08] 버전 충돌 — 내려받은 뒤 같은 칸이 바뀌면 칸 단위 3방향(현재 값 유지 기본), 파일 값 선택이면 변경 신청(분류는 충돌 그대로 — 다시 고를 수 있다, T-P3-111)', () => {
     const cur = { id: 'T-0425', ver: 4, values: { name: '산출물제출자명', abbr: 'DLVRBL_SBMTR_NM', dom: '명V100', desc: '계약 수주 금액(부가세 포함)' } };
     const base = { name: '산출물제출자명', dom: '명V100', desc: '수주한 금액' };
     const row = term(9, { name: '산출물제출자명', dom: '명V100', desc: '계약 수주 금액' }, { itemId: 'T-0425', itemVer: 3, cur, base });
     expect(classifyDictRow(row, CTX)).toMatchObject({ st: 'conflict', three: [{ field: 'desc', base: '수주한 금액', cur: '계약 수주 금액(부가세 포함)', file: '계약 수주 금액' }] });
-    expect(classifyDictRow({ ...row, choice: 'file' }, CTX)).toMatchObject({ st: 'chg', old: { desc: '계약 수주 금액(부가세 포함)' } });
+    const file = classifyDictRow({ ...row, choice: 'file' }, CTX);
+    expect(file).toMatchObject({ st: 'conflict', old: { desc: '계약 수주 금액(부가세 포함)' }, three: [{ field: 'desc', file: '계약 수주 금액' }], curVer: 4 });
+    // 고른 뒤 저장한 값으로 다시 판정해도 같고, 현재 값 유지로 되돌릴 수 있다(목업 670 · 698)
+    expect(classifyDictRow({ ...row, values: file.values, choice: 'file' }, CTX)).toEqual(file);
+    expect(classifyDictRow({ ...row, values: file.values, choice: 'keep' }, CTX)).toMatchObject({ st: 'conflict', three: file.three });
+    // 신청으로 나가는 값은 변경 항목 그대로(기존 ID · 현재 버전 · 파일 값)
+    const plan = (j: typeof file, choice: 'keep' | 'file') => dictBatchPlan([{ ...j, choice, pick: null, unuseWhy: null }]);
+    expect(dictBatchItems('term', plan(file, 'file'))).toEqual([{ key: 'r10', kind: 'term', op: 'change', id: 'T-0425', ver: 4, name: '산출물제출자명', rows: [10], abbr: 'DLVRBL_SBMTR_NM', dom: '명V100', desc: '계약 수주 금액' }]);
+    expect(plan(file, 'keep').sub).toEqual([]);
+  });
+
+  it('[MD-08][T-P3-111] 버전 충돌에서 파일 값을 골랐는데 그 값이 규칙에 막히거나 보류여도 3방향 값은 남는다(현재 값 유지로 되돌릴 수 있게)', () => {
+    const cur = { id: 'T-0425', ver: 4, values: { name: '산출물제출자명', abbr: 'DLVRBL_SBMTR_NM', dom: '명V100', desc: '설명' } };
+    const row = term(9, { name: '산출물제출자명', dom: '없는도메인', desc: '설명' }, { itemId: 'T-0425', itemVer: 3, cur, base: { name: '산출물제출자명', dom: '내용V1000', desc: '설명' }, choice: 'file' });
+    expect(classifyDictRow(row, CTX)).toMatchObject({ st: 'err', rule: 'D-NOTFOUND', three: [{ field: 'dom', cur: '명V100', file: '없는도메인' }] });
+    const held = classifyDictRow({ ...row, values: { ...row.values, dom: '명V100', desc: '새 설명' }, base: { ...row.base!, desc: '옛 설명' } }, { ...CTX, edits: { 'T-0425': { docId: 'REQ-1', doc: 'REQ-1' } } });
+    expect(held).toMatchObject({ st: 'waitDiff', waitDoc: 'REQ-1', three: [{ field: 'desc' }] });
   });
 
   it('[MD-08] 버전 충돌 — 다른 칸끼리면 자동 병합(파일이 안 바꾼 칸은 현재 값)', () => {
@@ -121,6 +137,36 @@ describe('행 판정(classifyDictRow — 목업 rejudge)', () => {
     // 파일은 설명을 건드리지 않음(base 그대로) → 같음
     expect(classifyDictRow(term(9, { name: '산출물제출자명', dom: '명V100', desc: '처음 설명' }, { itemId: 'T-0425', itemVer: 3, cur, base }), CTX)).toMatchObject({ st: 'same' });
     expect(threeWay({ a: '1', b: '1' }, { a: '2', b: '1' }, { a: '1', b: '3' }, ['a', 'b'])).toEqual({ merged: { a: '2', b: '3' }, clash: [] });
+  });
+
+  it('[MD-08][T-P3-111][TP3111-01] 자동 병합한 칸은 파일이 바꾼 칸이 아니다 — 저장한 병합 값으로 다시 판정해도 지금 사전 값을 따른다(사전이 되돌아와도 변경이 아니다)', () => {
+    const at = (ver: number, desc: string) => ({ id: 'T-0425', ver, values: { name: '산출물제출자명', abbr: 'DLVRBL_SBMTR_NM', dom: '명V100', desc } });
+    const base = { name: '산출물제출자명', dom: '명V100', desc: 'A' };
+    const row = term(9, { name: '산출물제출자명', dom: '명V100', desc: 'A' }, { itemId: 'T-0425', itemVer: 3, cur: at(4, 'B'), base });
+    const j = classifyDictRow(row, CTX);
+    expect(j).toMatchObject({ st: 'same', three: null, values: { desc: 'B' } });
+    const col = packThree(j);
+    expect(unpackThree(col)).toEqual({ three: null, merged: [{ field: 'desc', base: 'A', cur: 'B', file: 'A' }] });
+    // 저장 → 다음 판정: 사전이 A로 되돌아옴
+    const next = resumeMerged({ ...row, values: j.values, cur: at(5, 'A') }, col);
+    expect(next.values.desc).toBe('A');
+    const j2 = classifyDictRow(next, CTX);
+    expect(j2).toMatchObject({ st: 'same', values: { desc: 'A' } });
+    // 또 바뀌어도 따라간다 — 기준본 값을 모르는 판정(base 없음)에서도
+    expect(classifyDictRow(resumeMerged({ ...row, values: j2.values, cur: at(6, 'C'), base: null }, packThree(j2)), CTX)).toMatchObject({ st: 'same', values: { desc: 'C' } });
+    // 사람이 그 뒤 고친 칸은 사람 값
+    expect(classifyDictRow(resumeMerged({ ...row, values: { ...j.values, desc: '고침' }, cur: at(5, 'A') }, col), CTX)).toMatchObject({ st: 'chg', values: { desc: '고침' } });
+    // 짝지은 항목이 없어지면 파일 값
+    expect(resumeMerged({ ...row, values: j.values, cur: null }, col)).toMatchObject({ values: { desc: 'A' } });
+  });
+
+  it('[MD-08][TP3111-01] 충돌 칸과 병합 칸이 같이 있어도 — 화면 3방향 값(three)에는 충돌만, 병합 기록은 따로', () => {
+    const cur = { id: 'T-0425', ver: 4, values: { name: '산출물제출자명', abbr: 'DLVRBL_SBMTR_NM', dom: '내용V1000', desc: '현재' } };
+    const j = classifyDictRow(term(9, { name: '산출물제출자명', dom: '명V100', desc: '파일' }, { itemId: 'T-0425', itemVer: 3, cur, base: { name: '산출물제출자명', dom: '명V100', desc: '처음' }, choice: 'file' }), CTX);
+    const u = unpackThree(packThree(j));
+    expect([u.three, u.merged]).toEqual([[{ field: 'desc', base: '처음', cur: '현재', file: '파일' }], [{ field: 'dom', base: '명V100', cur: '내용V1000', file: '명V100' }]]);
+    expect(j.three).toEqual(u.three);
+    expect(packThree(classifyDictRow(term(1, { name: '산출물승인일자', dom: '연월일C8' }), CTX))).toBeNull();
   });
 
   it('[MD-08] 신규 단어가 다른 신청에 같은 이름으로 진행 중 → 같은 내용 결재 중 / 다른 내용(보류)', () => {
@@ -179,6 +225,14 @@ describe('파일 단위 판정(classifyDictRows)', () => {
     expect(out[1]!.old).toEqual({ nm: '승인' });
     expect(out[3]).toMatchObject({ rule: 'CV-DUP', bad: 'v', why: "코드값 'X'가 4행(보류)에도 있음 — 한 코드 안에서 한 번만" });
     expect(out[4]).toMatchObject({ rule: 'CV-LEN', bad: 'v', why: "코드값 'ZZ'는 2자리 — 도메인 길이는 1자리" });
+  });
+
+  it('[MD-38][T-P3-111] 사전에 없는 코드(새 코드 그룹)의 코드값은 검증에서 오류 — 코드 그룹 칸', () => {
+    const code = (n: number, grp: string): DictRowInput => ({ kind: 'code', n, r: n + 1, values: { grp, v: 'A', nm: '가', ord: '1' } });
+    const want = { st: 'err', rule: 'X-CHECK', bad: 'grp', why: '사전에 없는 코드입니다 — 새 코드는 [표준 신청]에서 먼저 신청하세요' };
+    const out = classifyDictRows([code(1, '없는상태'), code(2, '없는상태'), code(3, '')], { ...CTX, codes: { 요구사항상태: { id: 'C-0006', len: 1, vals: [] } } });
+    expect(out).toEqual([expect.objectContaining(want), expect.objectContaining(want), expect.objectContaining(want)]);
+    expect(dictBatchPlan(out.map((j) => ({ ...j, choice: null, pick: null, unuseWhy: null }))).sub).toEqual([]);
   });
 
   it('[MD-08] 파일에서 빠짐 — 서버 기준본 기록에 있었는데 파일에 없는 항목만(기본 무시)', () => {
@@ -280,7 +334,7 @@ describe('[TP3101-03] 기준본 버전(파일)과 신청 버전(현재)을 따�
   it('파일 값을 고른 충돌도 현재 버전으로 · 빠짐(미사용)은 기준본의 현재 버전으로', () => {
     const cur = CUR({ desc: '계약 수주 금액(부가세 포함)' }, 4);
     const j = classifyDictRow(term(9, { name: '산출물제출자명', dom: '명V100', desc: '계약 수주 금액' }, { itemId: 'T-0425', itemVer: 3, cur, base: { name: '산출물제출자명', dom: '명V100', desc: '수주한 금액' }, choice: 'file' }), CTX);
-    expect(j).toMatchObject({ st: 'chg', itemVer: 3, curVer: 4 });
+    expect(j).toMatchObject({ st: 'conflict', itemVer: 3, curVer: 4 });
     const out = classifyDictRows([], { ...CTX, baseline: [{ itemId: 'T-0425', ver: 2, curVer: 5, values: { name: '산출물제출자명' } }] });
     expect(out[0]).toMatchObject({ st: 'missing', itemVer: 2, curVer: 5 });
     const items = dictBatchItems('term', dictBatchPlan([asPlan(out[0]!, { choice: 'unuse', unuseWhy: '안 씀' })]));
@@ -294,7 +348,7 @@ describe('[TP3101-05] 10만 행 — 같은 ID 반복 · 한 코드 그룹 몰림
   const run = (n: number) => {
     const t0 = performance.now();
     const a = classifyDictRows(sameId(n), CTX);
-    const c = classifyDictRows(oneGroup(n), CTX);
+    const c = classifyDictRows(oneGroup(n), { ...CTX, codes: { 상태: { id: 'C-9', len: null, vals: [] } } });
     const items = dictBatchItems('code', dictBatchPlan(c.map((x) => asPlan(x))));
     const ms = performance.now() - t0;
     return { ms, a, c, items };
