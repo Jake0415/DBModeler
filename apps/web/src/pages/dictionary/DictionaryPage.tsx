@@ -31,6 +31,7 @@ import { addSaved, loadSaved, removeSaved, savedLink, storeSaved, type Saved } f
 import { EMPTY_BASKET, addRows, newRowKey, type Basket } from './request/basket';
 import { basketSnapshot, saveBasketNow, useBasket } from './request/basketStore';
 import { addDraft, readDrafts, writeDrafts } from './request/drafts';
+import { detailLimit } from './limit';
 import { canRedo, redoArchives, redoBanner, redoDenyText, redoMissingText, redoRows } from './request/redo';
 import { lateGuard } from './request/late';
 import { opRow, sameFieldsOf } from './request/change';
@@ -205,14 +206,15 @@ export function DictionaryPage() {
         const d = r.data;
         if (!canRedo(d, me.id)) return toast(redoDenyText(d), 'info');
         const cur = basketSnapshot(me.id);
-        if (redoArchives(cur.items, d.id)) {
+        const orig = { items: redoRows(d.items, d.step === 'rejected' ? redoBanner(d).why : '', d.id), reason: d.why };
+        if (redoArchives(cur, d.id, orig)) {
           const now = new Date();
           const L = addDraft(readDrafts(localStorage, me.id), `자동 보관 · ${stamp(now)}`, cur, now, newRowKey());
           // TP2206-01: 보관을 못 하면 지금 바구니 · 사유를 지우지 않는다(목업 829 ~ 831 — 보관한 뒤에만 바구니를 바꾼다)
           if (!writeDrafts(localStorage, me.id, L)) return toast('지금 바구니를 초안으로 보관하지 못해 보완 신청을 열지 않았습니다 — 저장 공간이 부족합니다. 초안을 정리한 뒤 다시 여세요', 'danger');
           toast('보완 신청을 열면서 지금 바구니는 초안으로 보관했습니다', 'info');
         }
-        saveBasketNow(me.id, { ...EMPTY_BASKET, items: redoRows(d.items, d.step === 'rejected' ? redoBanner(d).why : '', d.id), reason: d.why });
+        saveBasketNow(me.id, { ...EMPTY_BASKET, items: orig.items, reason: orig.reason });
         setRq({ kind: 'term', redo: redoBanner(d), nonce: Date.now(), by: me.id });
       } finally {
         clearRedo();
@@ -330,11 +332,13 @@ export function DictionaryPage() {
       .filter((it) => it.kind === 'word' || it.kind === 'domain')
       .map((it) => ({
         queryKey: ['dict', 'item', `${it.kind}/${it.id}`],
-        queryFn: async ({ signal }: { signal: AbortSignal }) => {
-          const res = await api.call('dictionaryGetItem', { path: { kind: it.kind, id: it.id }, signal });
-          if (!res.ok) throw new ListError(res.status, res.error);
-          return res.data;
-        },
+        // TPG6F34-07: 머리 체크로 수백 건을 고르면 상세 요청이 한꺼번에 나간다 — 동시 6건으로 줄 세운다
+        queryFn: ({ signal }: { signal: AbortSignal }) =>
+          detailLimit(async () => {
+            const res = await api.call('dictionaryGetItem', { path: { kind: it.kind, id: it.id }, signal });
+            if (!res.ok) throw new ListError(res.status, res.error);
+            return res.data;
+          }, signal),
         retry: false,
         refetchOnWindowFocus: false,
       })),

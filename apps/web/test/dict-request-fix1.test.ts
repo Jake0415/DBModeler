@@ -259,4 +259,43 @@ describe('[TP2204-11] 같은 값 일괄 변경 검사', () => {
     fireEvent.click($('#same-go')!);
     await waitFor(() => expect(names()).toEqual(['번호']));
   });
+  it('[TPG6F34-04][BH-dictionary-070] 이름 변경 — 사전에 이미 있는 이름으로 바꾸는 행은 자기 자신을 뺀 사전 대조로 막혀 빠진다', async () => {
+    const CX = {
+      dict: [
+        { id: 'W-1', kind: 'word', name: '고객', abbr: 'CUST', ver: 2, status: 'active', syn: [], forbid: [] },
+        { id: 'W-2', kind: 'word', name: '번호', abbr: 'NO', ver: 1, status: 'active', syn: [], forbid: [] },
+        { id: 'W-9', kind: 'word', name: '계좌', abbr: 'ACCT', ver: 1, status: 'active', syn: [], forbid: [] },
+      ],
+      open: [],
+      classes: [],
+      groups: [],
+      types: [],
+      sysName: {},
+    };
+    const d = fakeDict(fakeAuth(meOf('tmod')), ITEMS, DETAILS);
+    const r = fakeRequest(d.responder as Responder);
+    const ctxCalls: string[] = [];
+    renderApp('/dictionary', (url, init) => {
+      if (new URL(url, 'http://x').pathname === '/api/v1/dictionary/check-context') return (ctxCalls.push(url), { status: 200, body: CX });
+      return r.responder(url, init);
+    });
+    await waitFor(() => expect(loadedRows()).toBe(4));
+    fireEvent.click($('[data-ck="word/W-1"]')!);
+    fireEvent.click($('[data-ck="word/W-2"]')!);
+    fireEvent.click(screen.getByRole('button', { name: '같은 값 일괄 변경…' }));
+    await screen.findByRole('dialog', { name: '같은 값 일괄 변경' });
+
+    fireEvent.change($('#same-f')!, { target: { value: '단어명' } });
+    fireEvent.change($('#same-v')!, { target: { value: '계좌' } });
+    // 두 행 모두 사전의 ‘계좌’(W-9)와 같은 이름 → 제외
+    await waitFor(() => expect($('#same-n')!.textContent).toBe('0 · 제외 2'));
+    expect($('#same-go')!.getAttribute('aria-disabled') === 'true' || ($('#same-go') as HTMLButtonElement).disabled).toBe(true);
+    // 자기 자신은 대조에서 빠진다 — ‘고객’으로 바꾸면 W-1은 바뀌지 않아 빠지고, W-2만 W-1과 겹쳐 제외
+    fireEvent.change($('#same-v')!, { target: { value: '고객' } });
+    await waitFor(() => expect($('#same-n')!.textContent).toBe('0 · 제외 1'));
+    // 사전에 없는 이름이면 담긴다
+    fireEvent.change($('#same-v')!, { target: { value: '거래' } });
+    await waitFor(() => expect($('#same-n')!.textContent).toBe('2'));
+    expect(ctxCalls.length).toBeGreaterThan(0);
+  });
 });

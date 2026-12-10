@@ -510,6 +510,14 @@ test.describe('체크 칸 · 일괄 처리 막대(MD-16)', () => {
     await expect(page.locator('#same-n')).toHaveText('0 · 제외 2');
     await expect(page.locator('#same-go')).toBeDisabled();
     await expect(dlg).toContainText('모든 행이 규칙에 걸려 담을 수 없습니다');
+    // 이름 변경 — 사전에 이미 있는 이름(WE)으로 바꾸면 자기 자신을 뺀 사전 대조로 두 행 모두 제외(목업 samePrev 749 ~ 755 · TPG6F34-04)
+    await page.locator('#same-f').selectOption({ label: '단어명' });
+    await page.locator('#same-v').fill(WE.name);
+    await expect(page.locator('#same-n')).toHaveText('0 · 제외 2');
+    await expect(page.locator('#same-go')).toBeDisabled();
+    // 자기 자신은 대조에서 빠진다 — WA 이름으로 바꾸면 WA는 바뀌지 않아 빠지고, WC만 WA와 겹쳐 제외
+    await page.locator('#same-v').fill(WA.name);
+    await expect(page.locator('#same-n')).toHaveText('0 · 제외 1');
     // 취소(Esc) — 창이 닫히고 바구니는 그대로
     await page.keyboard.press('Escape');
     await expect(dlg).toBeHidden();

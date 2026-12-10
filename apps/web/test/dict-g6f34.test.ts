@@ -125,6 +125,20 @@ describe('사전 검사 문맥 = GET /dictionary/check-context(T-P2-G6F14)', () 
     const b = rulesCheckPort(fromCheckContext(open(null))).analyze('고객대기말', 'term', []);
     expect(b!.parts.find((x) => x.w === '대기말')!.doc).toBeUndefined();
   });
+  it('[BH-dictionary-131] TPG6F34-03 동명 단어 · 용어가 다른 결재 중 문서에 있으면 같은 종류 문서의 신청번호만 안내(서버 openForKind와 같음)', () => {
+    const W = { doc: 'REQ-2026-0101', item: { kind: 'word', op: 'add', name: '동명말', abbr: 'DMM' } };
+    const T = { doc: 'REQ-2026-0102', item: { kind: 'term', op: 'add', name: '동명말', abbr: 'DMM' } };
+    const msgs = (open: unknown[], kind: 'word' | 'term') =>
+      rulesCheckPort(fromCheckContext({ ...CX, open } as unknown as DictCheckContext))
+        .check({ key: 'n', kind, op: 'add', name: '동명말', abbr: 'DMMX', ...(kind === 'term' ? { dom: '명V100' } : {}) }, [])
+        .map((p) => p.msg)
+        .join(' / ');
+    // 다른 종류 문서가 앞에 와도 그 번호를 고르지 않는다
+    expect(msgs([T, W], 'word')).toContain('REQ-2026-0101');
+    expect(msgs([T, W], 'word')).not.toContain('REQ-2026-0102');
+    expect(msgs([W, T], 'term')).toContain('REQ-2026-0102');
+    expect(msgs([W, T], 'term')).not.toContain('REQ-2026-0101');
+  });
   it('[BH-dictionary-140][BH-dictionary-141] 문맥의 금칙어 · 이음동의어로 단어 폼이 막힌다', () => {
     const port = rulesCheckPort(fromCheckContext(CX));
     const msgs = (o: { name: string; abbr: string; vals?: Record<string, string> }) => port.check({ key: 'n', kind: 'word', op: 'add', ...o }, []).map((p) => p.msg);
@@ -174,11 +188,28 @@ describe('?redo — 그 문서에서 돌아온 항목뿐인 바구니는 초안�
   const item = { key: 'w1', kind: 'word', op: 'add', name: '지투항말', abbr: 'GTHG', seq: 1, dep: [], itemId: null, itemVer: null, rejectWhy: null, status: 'pending' } as never;
   it('[BH-dictionary-201] 돌아온 행에 문서 번호를 남기고, 바구니가 모두 그 문서 행이면 보관하지 않는다', () => {
     const rows = redoRows([item], '사유', 'REQ-2026-0009');
+    const orig = { items: redoRows([item], '사유', 'REQ-2026-0009'), reason: '원래 사유' };
+    const b = (items: typeof rows, reason = '원래 사유', dupWhy = '') => ({ items, reason, dupWhy });
     expect(rows[0]!.backDoc).toBe('REQ-2026-0009');
-    expect(redoArchives(rows, 'REQ-2026-0009')).toBe(false);
-    expect(redoArchives(rows, 'REQ-2026-0010')).toBe(true);
-    expect(redoArchives([...rows, { key: 'x', kind: 'word', op: 'add', name: '다른말' }], 'REQ-2026-0009')).toBe(true);
-    expect(redoArchives([], 'REQ-2026-0009')).toBe(false);
+    expect(redoArchives(b(rows), 'REQ-2026-0009', orig)).toBe(false);
+    expect(redoArchives(b(rows), 'REQ-2026-0010', orig)).toBe(true);
+    expect(redoArchives(b([...rows, { key: 'x', kind: 'word', op: 'add', name: '다른말' }]), 'REQ-2026-0009', orig)).toBe(true);
+    expect(redoArchives(b([]), 'REQ-2026-0009', orig)).toBe(false);
+  });
+  it('[BH-dictionary-201] TPG6F34-01 돌려받은 뒤 사유 · 행을 고쳤으면 다시 열 때 초안으로 보관한다(고친 내용을 덮어쓰지 않음)', () => {
+    const rows = redoRows([item], '사유', 'REQ-2026-0009');
+    const orig = { items: redoRows([item], '사유', 'REQ-2026-0009'), reason: '원래 사유' };
+    // 그대로 — 행 키만 다르다(다시 만들 때 새 키) → 보관 안 함
+    expect(redoArchives({ items: rows, reason: '원래 사유', dupWhy: '' }, 'REQ-2026-0009', orig)).toBe(false);
+    // 신청 사유를 고침 → 보관
+    expect(redoArchives({ items: rows, reason: '고친 사유', dupWhy: '' }, 'REQ-2026-0009', orig)).toBe(true);
+    // 행 값(영문약어명)을 고침 → 보관
+    expect(redoArchives({ items: [{ ...rows[0]!, abbr: 'GTHX' }], reason: '원래 사유', dupWhy: '' }, 'REQ-2026-0009', orig)).toBe(true);
+    // 신규 값 칸을 채움 → 보관
+    expect(redoArchives({ items: [{ ...rows[0]!, vals: { desc: '설명 추가' } }], reason: '원래 사유', dupWhy: '' }, 'REQ-2026-0009', orig)).toBe(true);
+    // 행 하나를 뺌 → 보관
+    const two = redoRows([item, { ...(item as object), key: 'w2', seq: 2, name: '지투둘말', abbr: 'GTDM' } as never], '사유', 'REQ-2026-0009');
+    expect(redoArchives({ items: two.slice(0, 1), reason: '원래 사유', dupWhy: '' }, 'REQ-2026-0009', { items: two, reason: '원래 사유' })).toBe(true);
   });
 });
 

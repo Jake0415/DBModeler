@@ -6,7 +6,7 @@
  * 202b가 병합되면 dictionaryCheckItems 결과로 ctx를 채워 rulesCheckPort(ctx)를 넘긴다.
  */
 import { defaultCheckPolicy, type CheckItem, type CheckProblem } from '@neodb/domain';
-import { checkItem, decomposeName, itemRuleProblems, josa, type CheckCtxInput } from '@neodb/rules';
+import { checkItem, decomposeName, itemRuleProblems, josa, openForKind, type CheckCtxInput } from '@neodb/rules';
 import type { BasketRow } from './basket';
 import { afterOf } from './values';
 
@@ -82,7 +82,8 @@ export function rulesCheckPort(ctx: CheckCtx | null): DictCheckPort {
       if (row.op === 'retire' || row.op === 'delete') return [];
       const it = toCheckItem(row);
       const others = batch.filter((b) => b.key !== row.key).map(toCheckItem);
-      return checkItem(it, { ...ctx, batch: others, ...(row.op === 'add' || !row.id ? {} : { self: row.id }) });
+      // TPG6F34-03: 결재 중 항목은 서버와 같은 종류 필터(openForKind)로 — 동명 다른 종류 문서의 신청번호를 고르지 않는다
+      return checkItem(it, { ...ctx, ...(ctx.open ? { open: openForKind(ctx.open, it.kind) } : {}), batch: others, ...(row.op === 'add' || !row.id ? {} : { self: row.id }) });
     },
     analyze(name, kind, batch) {
       const n = name.trim();

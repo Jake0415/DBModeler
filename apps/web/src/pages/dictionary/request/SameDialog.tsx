@@ -6,13 +6,15 @@ import { FormDialog } from '../../system/FormDialog';
 import { sameCurOf, sameFieldsOf } from './change';
 import { SAME_MODES, samePreview, type SameMode } from './same';
 import { DimButton } from './RequestPanel';
-import { DEFAULT_CHECK, blocking } from './check';
+import { DEFAULT_CHECK, blocking, rulesCheckPort, type DictCheckPort } from './check';
+import { useDictCtx } from './ctx';
 import { FIELD_KEY } from './submit';
 
 /** 바뀐 값이 칸 규칙(rules itemRuleProblems — 검수 기준)을 어기는가 — 그 칸의 막는 문구들(목업 samePrev: 규칙에 걸린 행은 보이고 빠진다 · TP2204-11) */
-function sameProblems(it: DictSearchItem, f: string, cur: string, next: string): string[] {
+function sameProblems(port: DictCheckPort, it: DictSearchItem, d: DictItemDetail, f: string, cur: string, next: string): string[] {
   const key = FIELD_KEY[f] === 'description' ? 'desc' : (FIELD_KEY[f] ?? f);
-  const ps = DEFAULT_CHECK.check({ key: it.id, kind: it.kind, op: 'change', id: it.id, ver: it.ver, name: it.name, abbr: it.abbr, chg: { [f]: [cur, next] } }, []);
+  const dom = d.kind === 'term' ? d.relations.domain?.name : undefined;
+  const ps = port.check({ key: it.id, kind: it.kind, op: 'change', id: it.id, ver: it.ver, name: it.name, abbr: it.abbr, ...(dom ? { dom } : {}), chg: { [f]: [cur, next] } }, []);
   return blocking(ps).filter((p) => p.f === key).map((p) => p.msg);
 }
 
@@ -23,7 +25,11 @@ export function SameDialog(props: { items: Array<{ it: DictSearchItem; d: DictIt
   const [m, setM] = useState<SameMode>('set');
   const [find, setFind] = useState('');
   const [v, setV] = useState('');
-  const all = useMemo(() => samePreview(props.items.map(({ it, d }) => ({ id: it.id, name: it.name, cur: sameCurOf(d, f), it })), m, find, v).map((x) => ({ ...x, bad: sameProblems(x.it, f, x.cur, x.next) })), [props.items, f, m, find, v]);
+  // TPG6F34-04: 바뀐 값은 사전 문맥(동명 · 약어 겹침 — 자기 자신 제외)으로도 대조한다(목업 samePrev 749 ~ 755 checkItem(…, { self })). 문맥을 못 읽으면 칸 규칙만
+  const dctx = useDictCtx();
+  const port = useMemo(() => (dctx ? rulesCheckPort(dctx) : DEFAULT_CHECK), [dctx]);
+  const dByKey = useMemo(() => new Map(props.items.map(({ it, d }) => [it.id, d])), [props.items]);
+  const all = useMemo(() => samePreview(props.items.map(({ it, d }) => ({ id: it.id, name: it.name, cur: sameCurOf(d, f), it })), m, find, v).map((x) => ({ ...x, bad: sameProblems(port, x.it, dByKey.get(x.it.id)!, f, x.cur, x.next) })), [props.items, port, dByKey, f, m, find, v]);
   const prev = all.filter((x) => !x.bad.length);
   const out = all.length - prev.length;
   return (
