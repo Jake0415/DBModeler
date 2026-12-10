@@ -158,6 +158,11 @@ describe('통합: 전체 검색(T-P3-014a)', () => {
     expect(await bad({ q: 'a', limit: '51' })).toEqual([400, 'VALIDATION_FORMAT', 'limit']);
     expect(await bad({ q: 'a', cursor: 'abc' })).toEqual([400, 'VALIDATION_FORMAT', 'cursor']);
     expect(await bad({ q: 'a', group: 'doc', cursor: 'abc' })).toEqual([400, 'VALIDATION_FORMAT', 'cursor']);
+    const b64 = (s: string) => Buffer.from(s, 'utf8').toString('base64url');
+    for (const cursor of [b64('d:0000-01-01T00:00:00.000000Z|REQ-2026-0104'), `${b64('d:2026-12-04T00:00:00.000000Z|REQ-2026-0104')}=`]) {
+      expect(await bad({ q: '정산', group: 'doc', cursor }), cursor).toEqual([400, 'VALIDATION_FORMAT', 'cursor']);
+    }
+    for (const cursor of [b64('m:-1'), `${b64('m:12')}==`]) expect(await bad({ q: '고객', group: 'model', cursor }), cursor).toEqual([400, 'VALIDATION_FORMAT', 'cursor']);
     const c = (await search('tout', { q: '정산', group: 'doc', limit: '1' })).body.docs!.nextCursor!;
     expect(await bad({ q: 'a', group: 'model', cursor: c })).toEqual([400, 'VALIDATION_FORMAT', 'cursor']);
   });

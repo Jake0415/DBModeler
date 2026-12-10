@@ -71,6 +71,8 @@ export function collabRefusalError(reason: CollabPurgeRefusal | CollabReflectRef
   }
 }
 
+/** requestKeyOf = 이미 실행한 요청이면 보관 확인을 건너뛸 멱등 키, check = 실행자 재검사보다 앞서 하는 명령별 DB 확인 */
+interface ReadyOptions { requestKeyOf?: (areaId: string) => string; check?: (tx: DbTx, areaId: string) => Promise<void> }
 interface Ready { area: AreaInfo; system: SystemInfo; ver: number; actor: { id: string; name: string; sessRev: number } }
 
 /**
@@ -92,7 +94,7 @@ export class ModelEditService {
   async purgeTrash(actor: Actor, areaId: string, rawVer: string, key: string, raw: unknown, origin: EditOrigin): Promise<TrashPurgeResultDto> {
     const ver = parseVer(rawVer);
     const body = parsePurge(raw);
-    const r = await this.ready(actor, areaId, ver, origin, PURGE, (id) => trashPurgeRequestKey(id, ver, actor.id, key));
+    const r = await this.ready(actor, areaId, ver, origin, PURGE, { requestKeyOf: (id) => trashPurgeRequestKey(id, ver, actor.id, key) });
     const reply = await this.call(() => this.rpc.purgeTrash({
       areaId: r.area.id, ver, grp: body.grp, itemKeys: body.itemKeys, requestKey: trashPurgeRequestKey(r.area.id, ver, r.actor.id, key),
       actor: r.actor, origin: this.originOf(origin), audit: { sysName: r.system.name, areaName: r.area.name },
@@ -104,12 +106,15 @@ export class ModelEditService {
   async reflectPhys(actor: Actor, areaId: string, rawVer: string, raw: unknown, origin: EditOrigin): Promise<PhysReflectResultDto> {
     const ver = parseVer(rawVer);
     const input = parseReflect(raw);
-    const r = await this.ready(actor, areaId, ver, origin, REFLECT);
-    if (input.undoTo) {
-      // 실행 취소는 그 영역에 저장된 기준으로만(계약 — 아니면 400)
-      const [has] = await this.db.select({ hash: PB.hash }).from(PB).where(and(eq(PB.areaId, r.area.id), eq(PB.hash, input.undoTo)));
-      if (!has) throw fail('VALIDATION_FORMAT', { label: '물리 기준' }, { field: 'undoTo' });
-    }
+    const { undoTo } = input;
+    const r = await this.ready(actor, areaId, ver, origin, REFLECT, {
+      check: async (tx, id) => {
+        if (!undoTo) return;
+        // 실행 취소는 그 영역에 저장된 기준으로만(계약 — 아니면 400)
+        const [has] = await tx.select({ hash: PB.hash }).from(PB).where(and(eq(PB.areaId, id), eq(PB.hash, undoTo)));
+        if (!has) throw fail('VALIDATION_FORMAT', { label: '물리 기준' }, { field: 'undoTo' });
+      },
+    });
     const reply = await this.call(() => this.rpc.reflectPhys({ areaId: r.area.id, ver, ...input, actor: r.actor, origin: this.originOf(origin) }, origin.requestId), r, 'reflectPhys');
     if (!reply.ok) throw await this.refused(r, REFLECT, reply.reason, null);
     return { seq: reply.seq, basis: reply.basis, same: reply.same };
@@ -127,19 +132,21 @@ export class ModelEditService {
   }
 
   /**
-   * 부르기 직전 확인(짧은 트랜잭션) — 영역 범위(403) → 버전 있음(404) → 보관된 영역 아님(409) → 실행자 재검사(사용자 행 FOR SHARE 뒤 다시 읽기 — 세션 회수 401 · 권한 회수 403).
+   * 부르기 직전 확인(짧은 트랜잭션) — 영역 범위(403) → 버전 있음(404) → 보관된 영역 아님(409) → 명령별 DB 확인(check) → 실행자 재검사(사용자 행 FOR SHARE 뒤 다시 읽기 — 세션 회수 401 · 권한 회수 403).
+   * 실행자 재검사가 마지막이다 — 이 뒤 RPC까지 DB 조회를 두지 않는다(그 사이 회수된 권한으로 부르게 된다).
    * 보관 확인은 같은 키로 이미 실행한 요청(change_batches.request_key)이면 건너뛴다 — 첫 결과를 돌려받아야 한다.
    */
-  private async ready(actor: Actor, areaId: string, ver: number, origin: EditOrigin, action: Action, requestKeyOf?: (areaId: string) => string): Promise<Ready> {
+  private async ready(actor: Actor, areaId: string, ver: number, origin: EditOrigin, action: Action, o: ReadyOptions): Promise<Ready> {
     return this.db.transaction(async (tx) => {
       const { area, system } = await this.scope(tx, actor, areaId, action);
       const v = await versionRow(tx, area.id, ver);
       if (!v) throw fail('NOT_FOUND');
       const [a] = await tx.select({ off: AREA.off }).from(AREA).where(eq(AREA.id, area.id));
       if (a?.off) {
-        const [done] = requestKeyOf ? await tx.select({ id: CB.id }).from(CB).where(eq(CB.requestKey, requestKeyOf(area.id))) : [];
+        const [done] = o.requestKeyOf ? await tx.select({ id: CB.id }).from(CB).where(eq(CB.requestKey, o.requestKeyOf(area.id))) : [];
         if (!done) throw fail('CONFLICT_STATE', { action: action.state }, { detail: { reason: 'archived', state: v.state } });
       }
+      await o.check?.(tx, area.id);
       await tx.select({ id: U.id }).from(U).where(eq(U.id, actor.id)).for('share');
       const { ctx, users } = await loadRulesCtx(tx);
       const me = users.get(actor.id);

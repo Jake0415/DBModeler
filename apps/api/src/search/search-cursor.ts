@@ -12,14 +12,19 @@ export interface DocCursor { at: string; id: string }
 const DOC_RE = /^d:(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)\|([^|\0]{1,64})$/;
 const MODEL_RE = /^m:([1-9]\d{0,6})$/;
 const enc = (s: string): string => Buffer.from(s, 'utf8').toString('base64url');
-const dec = (s: string): string => Buffer.from(s, 'base64url').toString('utf8');
+/** 우리가 만든 글만 푼다 — 다시 만들어 같지 않으면(채움 · 공백 · 남는 비트 · 깨진 UTF-8) 400 */
+function dec(s: string): string {
+  const t = Buffer.from(s, 'base64url').toString('utf8');
+  if (enc(t) !== s) throw badField('cursor');
+  return t;
+}
 
 export const encodeDocCursor = (c: DocCursor): string => enc(`d:${c.at}|${c.id}`);
 export function decodeDocCursor(s: string): DocCursor {
   const m = DOC_RE.exec(dec(s));
-  // 마이크로초 → 밀리초로 줄여 실제 날짜인지 본다(2월 31일 같은 값은 DB 오류가 된다)
+  // 마이크로초 → 밀리초로 줄여 실제 날짜인지 본다(2월 31일 · 연도 0000 같은 값은 DB 오류가 된다)
   const ms = m ? new Date(`${m[1]!.slice(0, 23)}Z`) : null;
-  if (!m || !ms || Number.isNaN(ms.getTime()) || ms.toISOString().slice(0, 19) !== m[1]!.slice(0, 19)) throw badField('cursor');
+  if (!m || !ms || m[1]!.startsWith('0000') || Number.isNaN(ms.getTime()) || ms.toISOString().slice(0, 19) !== m[1]!.slice(0, 19)) throw badField('cursor');
   return { at: m[1]!, id: m[2]! };
 }
 

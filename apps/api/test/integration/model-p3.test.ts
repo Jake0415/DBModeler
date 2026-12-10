@@ -173,15 +173,30 @@ describe('통합: 모델 계약 보강(T-P3-014a)', () => {
       expect(new Set(keys).size).toBe(1);
     });
 
-    it('권한 — 로그인 안 함 401 · 열람자 403 FORBIDDEN · 담당 밖 403 FORBIDDEN_SCOPE(없는 · 지운 영역과 같은 응답), 저장된 응답도 주지 않는다', async () => {
+    it('권한 — 로그인 안 함 401 · 열람자 403 FORBIDDEN · 담당 밖 403 FORBIDDEN_SCOPE(없는 · 지운 영역과 같은 응답)', async () => {
       answer = okReply;
       expect((await purge(null, a)).status).toBe(401);
       for (const who of ['tview', 'tda', 'tadm']) expect(err(await purge(who, a)).slice(0, 2), who).toEqual([403, 'FORBIDDEN']);
       const gone = await mkArea('지워진영역');
       await sql('update catalog.areas set deleted_at = now() where id = $1', [gone]);
-      const out = plain(await purge('tother', a, { key: 'key-1' }));
+      const out = plain(await purge('tother', a));
       expect([out.status, out.body.code]).toEqual([403, 'FORBIDDEN_SCOPE']);
       for (const x of [gone, randomUUID()]) expect(plain(await purge('tother', x))).toEqual(out);
+      expect(calls).toHaveLength(0);
+    });
+
+    it('저장된 응답 재생도 지금 범위로 막는다 — 성공한 뒤 같은 사용자의 담당 시스템을 회수하면 같은 키도 403(collab을 부르지 않음)', async () => {
+      answer = okReply;
+      const first = await purge('tmod2', a, { key: 'key-replay' });
+      expect(first.status, first.raw).toBe(200);
+      expect((await purge('tmod2', a, { key: 'key-replay' })).body).toEqual(first.body); // 회수 전에는 재생된다
+      expect(calls).toHaveLength(1);
+      calls.length = 0;
+      await sql("delete from iam.user_systems where user_id = 'tmod2' and system_code = 'ERP'");
+      const r = await purge('tmod2', a, { key: 'key-replay' });
+      await sql("insert into iam.user_systems (user_id, system_code) values ('tmod2', 'ERP')");
+      expect(err(r).slice(0, 2)).toEqual([403, 'FORBIDDEN_SCOPE']);
+      expect(r.body).not.toHaveProperty('group');
       expect(calls).toHaveLength(0);
     });
 
@@ -251,6 +266,26 @@ describe('통합: 모델 계약 보강(T-P3-014a)', () => {
       expect(calls).toHaveLength(2);
       await sql("insert into model.phys_bases (area_id, hash, ver, body, by) values ($1, $2, 1, '{}', 'tmod')", [a, 'b'.repeat(64)]);
       expect((await reflect('tmod', a, { expectHash: HASH, undoTo: 'b'.repeat(64) })).status).toBe(200);
+    });
+
+    it('반영 — 실행 취소 기준을 조회하는 사이 권한 · 세션이 회수되면 403 · 401(collab을 부르지 않음)', async () => {
+      const a = await mkArea('반영회수영역');
+      await sql("insert into model.phys_bases (area_id, hash, ver, body, by) values ($1, $2, 1, '{}', 'tmod')", [a, 'c'.repeat(64)]);
+      answer = () => ({ body: { ok: true, seq: 9, basis: null, same: false } });
+      const undo = () => reflect('tmod2', a, { expectHash: HASH, undoTo: 'c'.repeat(64) });
+      const on = api.interleave('after', /phys_bases/, () => sql("delete from iam.user_roles where user_id = 'tmod2'"));
+      const r = await undo();
+      await sql("insert into iam.user_roles (user_id, role) values ('tmod2', 'modeler') on conflict do nothing");
+      expect(on.fired).toBe(true);
+      expect(err(r)).toEqual([403, 'FORBIDDEN_STALE_PERMISSION', null]);
+      const on2 = api.interleave('after', /phys_bases/, () => sql("update iam.users set sess_rev = sess_rev + 1 where id = 'tmod2'"));
+      ck.tmod2 = (await api.login('tmod2', PW)).cookie!;
+      const r2 = await undo();
+      ck.tmod2 = (await api.login('tmod2', PW)).cookie!;
+      expect(on2.fired).toBe(true);
+      expect(err(r2)).toEqual([401, 'SESSION_REVOKED', { reason: 'stale' }]);
+      expect(calls).toHaveLength(0);
+      expect((await undo()).status).toBe(200);
     });
 
     it('반영 — 거부 · 503 · 입력 오류 · 권한', async () => {
