@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { PERMS } from '../../packages/rules/src/perms';
-import { MOCK, actions, activePhases, generateStates, mockIds, renderStateSpec, stateCases } from '../states-gen.mjs';
+import { MOCK, actions, activePhases, generateStates, mergedTasks, mockIds, phaseTasksMerged, renderStateSpec, stateCases } from '../states-gen.mjs';
 import { testDecls } from '../trace-lib.mjs';
 
 const state = {
@@ -166,12 +166,27 @@ describe('목업 상태 시험 생성', () => {
       expect(activePhases.has('P3')).toBe(false);
       expect(renderStateSpec(row('MS-uploads-1'), ['tmulti'])).toMatch(/^test\.fixme\(/);
       // 준비한 영역 이름은 mock-data.ts와 같은 파일(e2e/states/mock-names.json)
-      // P3 배정 상태(D-091 덧붙임 13 — MS-approvals-2 · MS-dictionary-1)는 데이터만 미리 준비하고 단계 판정으로 fixme
+      // P3 배정 상태(D-091 덧붙임 13 — MS-approvals-2 · MS-dictionary-1)는 데이터만 미리 준비하고, 배정 P3 작업이 모두 병합되기 전에는 단계 판정으로 fixme(F-970)
       for (const id of Object.keys(mockIds)) {
         const phase = row(id)?.phase;
         expect(phase, id).toMatch(/^P[23]$/);
-        if (phase === 'P3') expect(renderStateSpec(row(id), ['tmulti']), id).toMatch(/^test\.fixme\(.*"P3 배정/);
+        if (phase === 'P3') expect(renderStateSpec(row(id), ['tmulti']), id).toMatch(phaseTasksMerged(row(id)) ? /^test\("/ : /^test\.fixme\(.*"P3 배정/);
       }
+    });
+
+    it('뒤 단계 상태도 배정 작업이 모두 main에 병합됐으면 실행한다(F-970)', () => {
+      // MS-dictionary-1 = P3 · T-P3-009(병합) — 실행
+      expect(mergedTasks.has('T-P3-009')).toBe(true);
+      expect(phaseTasksMerged(row('MS-dictionary-1'))).toBe(true);
+      expect(renderStateSpec(row('MS-dictionary-1'), ['tview'])).toMatch(/^test\("\[MS-dictionary-1\]/);
+      // 배정 작업 하나라도 병합 전이면 fixme(예: 같은 상태에 미병합 작업을 더함)
+      const pending = { ...row('MS-dictionary-1'), tasks: ['T-P3-009', 'T-P3-999', 'T-P1-16'] };
+      expect(phaseTasksMerged(pending)).toBe(false);
+      expect(renderStateSpec(pending, ['tview'])).toMatch(/^test\.fixme\(.*T-P3-999/);
+      // 그 단계 작업이 없으면(앞 단계 작업만) 병합으로 보지 않는다
+      expect(phaseTasksMerged({ ...row('MS-dictionary-1'), tasks: ['T-P1-16'] })).toBe(false);
+      // stateOptions fixme(D-091 덧붙임 13 — 편집용 내려받기 T-P3-107 몫)는 병합과 상관없이 fixme
+      expect(renderStateSpec(row('MS-dictionary-3'), ['tmulti'])).toMatch(/^test\.fixme\(/);
     });
   });
 
@@ -213,19 +228,20 @@ describe('목업 상태 시험 생성', () => {
     expect(source).toBe(generated.replace(/\r\n/g, '\n'));
     expect(decls).toHaveLength(Object.values(roles).flat().length);
     expect(decls).toHaveLength(84);
-    // P1 · P2 상태여도 뒤 단계 기능을 보면 fixme — F-238(MS-term-wizard-*). D-091 덧붙임 13 세 상태는 trace:extract가 P3로 배정해 단계 판정으로 fixme
-    const lateAssigned = new Set(['MS-approvals-2', 'MS-dictionary-1', 'MS-dictionary-3']);
-    const isActive = (row: { id: string; phase: string }) =>
-      activePhases.has(row.phase) && !row.id.startsWith('MS-term-wizard-');
+    // P1 · P2 상태여도 뒤 단계 기능을 보면 fixme — F-238(MS-term-wizard-*). D-091 덧붙임 13 세 상태는 trace:extract가 P3로 배정해 단계 판정으로 fixme —
+    // 그중 MS-dictionary-1(T-P3-009)은 배정 작업이 병합돼 실행한다(F-970), 나머지 둘은 배정 작업 병합 전이라 fixme
+    const lateAssigned = new Map([['MS-approvals-2', false], ['MS-dictionary-1', true], ['MS-dictionary-3', false]]);
+    const isActive = (row: { id: string; phase: string; tasks: string[] }) =>
+      (activePhases.has(row.phase) || phaseTasksMerged(row)) && !row.id.startsWith('MS-term-wizard-');
     const msRows = rows.filter(({ kind }: { kind: string }) => kind === 'MS');
-    for (const id of lateAssigned) {
+    for (const [id, active] of lateAssigned) {
       const row = msRows.find((r: { id: string }) => r.id === id);
       expect(row?.phase).toBe('P3');
-      expect(isActive(row)).toBe(false);
+      expect(isActive(row), id).toBe(active);
     }
     const activeCount = msRows.filter(isActive).reduce((n: number, row: { id: string }) => n + roles[row.id].length, 0);
-    // P1 9 + P2 23 실행(T-P2-G6F13 · G6F34), 뒤 단계 · F-238 · D-091 덧붙임 13 52 fixme
-    expect(activeCount).toBe(32);
+    // P1 9 + P2 23 + 병합된 P3 2(MS-dictionary-1 @tmulti · @tview) 실행(T-P2-G6F13 · G6F34 · F-970), 뒤 단계 · F-238 · D-091 덧붙임 13 50 fixme
+    expect(activeCount).toBe(34);
     expect(decls.filter(({ mods }: { mods: string[] }) => mods.includes('fixme'))).toHaveLength(84 - activeCount);
     for (const row of msRows) {
       for (const account of roles[row.id]) {

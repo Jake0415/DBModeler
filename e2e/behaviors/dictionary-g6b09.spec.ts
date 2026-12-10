@@ -1281,8 +1281,8 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
     await expect(page.locator('#en-res')).toContainText(`${OPEN_WORD}(승인 전)`, { timeout: 5_000 });
   });
 
-  // D-091 덧붙임 22 — 목록 ‘영문명·설명’ 열의 영문명(목업 318줄 it.eng)은 검색 결과 계약에 eng 칸이 없어 P3(F-814). P3에서 fixme를 푼다
-  test.fixme('[BH-dictionary-213] 기호가 든 영문명 · 설명 — 목록 행 · 검색어 강조 · 상세에서 글자 그대로', async ({ page }) => {
+  // D-091 덧붙임 22 — 목록 영문명 eng(F-814) — T-P3-008 · 009로 계약 · 화면이 생겨 T-P3-038에서 풀었다
+  test('[BH-dictionary-213] 기호가 든 영문명 · 설명 — 목록 행 · 검색어 강조 · 상세에서 글자 그대로', async ({ page }) => {
     await page.goto(`/dictionary?q=${encodeURIComponent('G&T')}`);
     const main = page.locator('main');
     const row = main.getByRole('row').filter({ hasText: SYM.word });
@@ -1309,8 +1309,8 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
     await expect(menu.getByRole('button', { name: new RegExp(`^${nm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} 링크`) })).toHaveCount(1);
   });
 
-  // D-091 덧붙임 23 — 제정 차수 필터는 검색 계약에 차수 칸이 없어 P3(F-819 · F-305 필터 팝오버). P3에서 fixme를 푼다
-  test.fixme('[BH-dictionary-219] 필터 팝오버에서 ‘제정 차수’ 고르기 — 그 차수에 제정된 항목만, 다른 차수 · 차수 없는 항목(기관 미공표 · 행정코드)은 빠짐', async ({ page }) => {
+  // D-091 덧붙임 23 — 제정 차수 필터(F-819 · F-305) — T-P3-008 · 009로 생겨 T-P3-038에서 풀었다
+  test('[BH-dictionary-219] 필터 팝오버에서 ‘제정 차수’ 고르기 — 그 차수에 제정된 항목만, 다른 차수 · 차수 없는 항목(기관 미공표 · 행정코드)은 빠짐', async ({ page }) => {
     await page.goto('/dictionary');
     await page.getByRole('button', { name: /^필터/ }).click();
     await expect(page.getByLabel('제정 차수')).toBeVisible();
@@ -1319,17 +1319,34 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
     await expect(page).toHaveURL(/fcha=8/);
     const q = page.getByLabel('사전 검색', { exact: true });
     const rowsNamed = (n: string) => page.locator('main').getByRole('row').filter({ hasText: n });
-    await q.fill('가계수표'); // 공통 8차(2025-11)
+    // 검색어마다 그 검색어 · fcha=8 응답을 받고, 그 응답이 화면에 그려진 것(결과 줄 ‘{응답 total}건 · ‘검색어’’)을 확인한 뒤 부재를 본다 —
+    // 새 응답을 기다리는 동안 이전 결과(placeholderData)가 남아 있어 그 틈에 0건 단언이 먼저 통과하지 않게(TP3038-07 · TP3038-R1-01).
+    // 결과 줄 건수는 이전 결과를 보이는 동안 비워 두고(DictionaryPage ct — refetching이면 null) 새 응답의 total로만 채운다
+    const search = async (v: string) => {
+      const resp = page.waitForResponse((r) => {
+        const u = new URL(r.url());
+        return u.pathname === '/api/v1/dictionary/search' && u.searchParams.get('q') === v && u.searchParams.get('fcha') === '8';
+      });
+      await q.fill(v);
+      const r = await resp;
+      expect(r.ok(), `검색 ${v} 응답`).toBe(true);
+      const total = Number(((await r.json()) as { total?: number }).total);
+      expect(Number.isFinite(total), `검색 ${v} 응답 total`).toBe(true);
+      await expect(page.locator('#lh'), `${v} 결과가 그려짐(결과 줄 ‘${total}건 · ‘${v}’’)`).toContainText(`${total.toLocaleString('en-US')}건 · ‘${v}’`);
+    };
+    await search('가계수표'); // 공통 8차(2025-11)
     await expect(rowsNamed('가계수표').first()).toBeVisible();
-    await q.fill('감가상각'); // 공통 7차(2024-11)
-    await expect(rowsNamed('감가상각')).toHaveCount(0);
-    await q.fill('가족관계'); // 행정표준코드 — 차수 없음
-    await expect(rowsNamed('가족관계')).toHaveCount(0);
-    await q.fill(ORG.word); // 기관 — 아직 공표 차수 없음
-    await expect(rowsNamed(ORG.word)).toHaveCount(0);
-    // 조건을 빼면 다시 보임(같은 검색어)
-    await page.goto(`/dictionary?q=${encodeURIComponent('감가상각')}`);
-    await expect(rowsNamed('감가상각').first()).toBeVisible();
+    // 이름이 정확히 그 검색어인 행(‘감가상각’ 검색은 8차 용어 ‘감가상각연월’ 등도 걸린다 — 그 행은 남아야 맞다)
+    const rowExact = (n: string) => page.locator('main table').first().locator('tbody tr[data-id]').filter({ has: page.locator('td b', { hasText: new RegExp(`^${n}$`) }) });
+    for (const v of ['감가상각' /* 공통 7차(2024-11) */, '가족관계' /* 행정표준코드 — 차수 없음 */, ORG.word /* 기관 — 아직 공표 차수 없음 */]) {
+      await search(v);
+      await expect(rowExact(v), `${v} 빠짐`).toHaveCount(0);
+    }
+    // 조건을 빼면 같은 검색어로 다시 보임 — 위 부재가 검색어 탓이 아니라 차수 조건 탓
+    for (const v of ['감가상각', '가족관계', ORG.word]) {
+      await page.goto(`/dictionary?q=${encodeURIComponent(v)}`);
+      await expect(rowExact(v), `${v} 조건 없이 보임`).toHaveCount(1);
+    }
   });
 
   test('[BH-dictionary-201] ?redo=회수한 내 문서 — 그 문서의 항목 · 사유로 바구니가 채워지고 보완 안내', async ({ page }) => {
@@ -1405,10 +1422,10 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
 
 // ───────── 필터 — 제정 차수 ─────────
 test.describe('필터 팝오버 — 제정 차수(FB-6)', () => {
-  // D-091 덧붙임 23 — 제정 차수 필터는 검색 계약에 차수 칸이 없어 P3(F-819 · F-305 필터 팝오버). P3에서 fixme를 푼다
-  test.fixme('[BH-dictionary-219] ?fcha=8 — ‘8차에 제정’ 항목만, 조건 칩 ‘제정 차수: 8차에 제정’, 주소에 fcha', async ({ page, accountAuth }) => {
+  // D-091 덧붙임 23 — 제정 차수 필터(F-819 · F-305) — T-P3-008 · 009로 생겨 T-P3-038에서 풀었다
+  test('[BH-dictionary-219] ?fcha=8 — ‘8차에 제정’ 항목만, 조건 칩 ‘제정 차수: 8차에 제정’, 주소에 fcha', async ({ page, accountAuth }) => {
     await loginAs(page, accountAuth, 'tview');
-    await page.goto('/dictionary');
+    await page.goto('/dictionary?all=1'); // 빈 검색은 최근 변경 8건(목업 isRecent) — 전체 수는 [전체 보기](all=1)
     const status = page.locator('main').getByRole('status');
     await expect(status).toHaveText(/[\d,]+건/);
     const all = Number((await status.innerText()).replace(/[^\d]/g, ''));
