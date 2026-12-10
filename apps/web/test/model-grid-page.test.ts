@@ -597,7 +597,9 @@ describe('다이어그램 보기(DG-R01)', () => {
     pop = await waitFor(() => screen.getByRole('dialog', { name: '보기 삭제' }));
     expect(pop.textContent).toContain('‘주문 그림’ 보기를 지울까요?엔터티와 관계는 그대로 남고, 이 보기의 배치(엔터티 1개 · 위치 · 숨긴 관계선)만 지운 항목으로 갑니다 — 이 버전을 확정하기 전까지 되살릴 수 있습니다.');
     fireEvent.click(within(pop).getByRole('button', { name: '보기 삭제' }));
-    await waitFor(() => expect(toasts()).toContain('‘주문 그림’ 보기를 지웠습니다 · 엔터티는 그대로입니다'));
+    await waitFor(() => expect(toasts()).toContain('‘주문 그림’ 보기를 지웠습니다 · 엔터티는 그대로입니다 — 지운 항목에서 되살릴 수 있습니다'));
+    // 목업 3182 — [실행 취소] · [지운 항목 보기]
+    expect([...document.querySelectorAll('#toasts .toast button')].map((b) => b.textContent)).toEqual(expect.arrayContaining(['실행 취소', '지운 항목 보기']));
     expect(itemsOf(control).views.some((v) => v.id === 'v1')).toBe(false);
     expect(($('#viewsel') as HTMLSelectElement).value).toBe('all');
     expect(itemsOf(control).entities.length).toBe(3);

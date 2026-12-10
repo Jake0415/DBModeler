@@ -110,6 +110,8 @@ const DATA: DefRow[] = [
   col('STK', '재고', 'PRD_ID', '상품아이디', fk('PRD', 'PRD_ID')),
   col('ODT', '주문상세', 'ODT_ID', '주문상세아이디', PK),
   col('ODT', '주문상세', 'PRD_ID', '상품아이디', fk('PRD', 'PRD_ID')),
+  // 416: 실행 시점 대상 없음 — 이 시험이 지우는 자기 엔터티(443이 쓰는 투입이력을 지우지 않게 — 시험끼리 엔터티를 나눔)
+  col('DELT', '삭제대상', 'DEL_ID', '삭제아이디', PK),
 ];
 
 /* ---------------- 도우미 ---------------- */
@@ -146,8 +148,14 @@ async function openModel(p: Page, q = ''): Promise<void> {
   // 논리 · 물리 보기도 사용자마다 기억된다 — 물리 보기를 쓴 시험 뒤에도 논리 보기에서 시작
   const L = p.locator('#lp [data-v="L"]');
   await expect(L).toBeVisible({ timeout: 30_000 });
-  if ((await L.getAttribute('aria-pressed')) !== 'true') await L.click();
   await expect(node(p, '부서')).toBeVisible({ timeout: 30_000 });
+  // 기억된 보기(물리)는 화면이 다 그려진 뒤에 적용될 수 있다 — 노드가 보인 뒤 논리 보기가 눌린 상태가 될 때까지(누르고 다시 확인)
+  await expect
+    .poll(async () => {
+      if ((await L.getAttribute('aria-pressed')) !== 'true') await L.click();
+      return L.getAttribute('aria-pressed');
+    }, { message: '논리 보기에서 시작', timeout: 15_000 })
+    .toBe('true');
   await expect(p.locator('#tr-obj')).toBeVisible();
 }
 async function selectNode(p: Page, n: string): Promise<void> {
@@ -462,7 +470,8 @@ test('[BH-model-389] 트리 보기 행 선택 → 그 보기 열기 / 용어 · 
   await expect(term.first(), '트리 용어 행').toBeVisible({ timeout: 5_000 });
   const name = ((await term.first().locator('.tn1').textContent()) ?? '').trim();
   await term.first().click();
-  const dictQ = p.locator('#tp-dict').getByRole('searchbox').or(p.locator('#tp-dict input[type="search"], #tp-dict input[type="text"]')).first();
+  // 왼쪽 열 사전 탭 검색 칸(목업 model.html 63 — #dict-q, type 없음 = textbox ‘사전 용어 검색’)
+  const dictQ = p.locator('#tp-dict').getByRole('textbox', { name: '사전 용어 검색' });
   await expect(p.locator('#lt-d')).toHaveAttribute('aria-selected', 'true');
   await expect(dictQ).toHaveValue(name);
   // 도메인 행(목업 트리 ‘도메인’ 묶음 — app.js 3343) → 사전 탭을 그 도메인 이름으로 검색
@@ -700,7 +709,8 @@ test('[BH-model-406] 트리 ‘보기에서 빼기’ — 전체 보기 · 이 �
 /** 트리 관계 행(목업 트리 ‘관계’ 묶음 — app.js 3336 ~ 3338) */
 const relRowOf = (p: Page, a: string, b: string) => p.locator('#tr-obj [role="treeitem"]').filter({ hasText: new RegExp(`${rx(a)}\\s*(→|—|-)\\s*${rx(b)}`) });
 
-test('[BH-model-408] 트리 관계 ‘관계선만 숨기기’ · ‘관계선 다시 보이기’ — 지금 보기에서 그 선만 + 토스트 + [실행 취소]', async () => {
+// P3로 미룸(D-091 덧붙임 2 · F-756 · F-497): 보기별 숨긴 관계선을 담을 계약 칸(ViewSnap)이 없다 — 계약 추가 뒤 fixme를 푼다.
+test.fixme('[BH-model-408] 트리 관계 ‘관계선만 숨기기’ · ‘관계선 다시 보이기’ — 지금 보기에서 그 선만 + 토스트 + [실행 취소]', async () => {
   const p = page!;
   await openModel(p);
   const V = `보기D${TAG}`;
@@ -730,7 +740,8 @@ test('[BH-model-408] 트리 관계 ‘관계선만 숨기기’ · ‘관계선 
   await expect(node(p, '사원').locator('[data-a]', { hasText: '부서코드' })).toContainText('FK');
 });
 
-test('[BH-model-409] 트리 관계 ‘FK 만들기’ — 같은 이름 속성 없으면 묻지 않고 FK 컬럼 추가 + 토스트 + [실행 취소]', async () => {
+// P3로 미룸(D-091 덧붙임 11 · F-756): 트리 ‘FK 만들기’는 아직 흐림(MKFK_LATER) — 토스트 문구(→ 부모 물리명, 목업 model.html 3237)는 P3 구현 때 확인.
+test.fixme('[BH-model-409] 트리 관계 ‘FK 만들기’ — 같은 이름 속성 없으면 묻지 않고 FK 컬럼 추가 + 토스트 + [실행 취소]', async () => {
   const p = page!;
   await openModel(p);
   // 준비: 적재의 FK 컬럼(창고아이디)을 속성 표에서 지운다 → 창고 → 적재는 FK 없는 관계
@@ -768,7 +779,8 @@ test('[BH-model-409] 트리 관계 ‘FK 만들기’ — 같은 이름 속성 �
   await expect(dlg).toHaveCount(0);
 });
 
-test('[BH-model-410] 트리 ‘FK 만들기’ — 만들 수 없는 경우의 토스트(이미 FK · M:N · 게이트 A)', async () => {
+// P3로 미룸(D-091 덧붙임 11 · F-756): 트리 ‘FK 만들기’는 아직 흐림(MKFK_LATER) — 토스트 문구(→ 부모 물리명, 목업 model.html 3237)는 P3 구현 때 확인.
+test.fixme('[BH-model-410] 트리 ‘FK 만들기’ — 만들 수 없는 경우의 토스트(이미 FK · M:N · 게이트 A)', async () => {
   const p = page!;
   await openModel(p);
   // 준비: 하역장 PK를 끈다(FK만 끊김 — 하역장에 PK 없음 · 하역장 → 하역은 FK 없는 관계)
@@ -908,18 +920,18 @@ test('[BH-model-414] 보기 ‘열기’는 편집 권한 없는 사용자(tda)�
 test('[BH-model-416] 명령 실행 시점에 대상을 찾지 못하면 실행하지 않고 토스트(이름으로 다시 찾음)', async ({ browser }) => {
   const p = page!;
   await openModel(p);
-  // 같은 사용자 다른 탭에서 ‘투입이력’을 지우는 사이 이 탭의 트리 메뉴는 열려 있다
-  await openMenu(p, trow(p, '투입이력'));
+  // 같은 사용자 다른 탭에서 ‘삭제대상’을 지우는 사이 이 탭의 트리 메뉴는 열려 있다
+  await openMenu(p, trow(p, '삭제대상'));
   await expect(menuItem(p, '이름 바꾸기')).toBeVisible();
   const q = await p.context().newPage();
   extra.push(q);
   await openModel(q);
-  await selectNode(q, '투입이력');
+  await selectNode(q, '삭제대상');
   await q.keyboard.press('Delete');
-  const ok = q.locator('[role="dialog"], [role="alertdialog"], .ag-pend').filter({ hasText: '투입이력' }).getByRole('button', { name: /삭제/ });
+  const ok = q.locator('[role="dialog"], [role="alertdialog"], .ag-pend').filter({ hasText: '삭제대상' }).getByRole('button', { name: /삭제/ });
   if (await ok.count()) await ok.first().click();
-  await expect(node(q, '투입이력')).toHaveCount(0);
-  await expect(node(p, '투입이력')).toHaveCount(0, { timeout: 15_000 });
+  await expect(node(q, '삭제대상')).toHaveCount(0);
+  await expect(node(p, '삭제대상')).toHaveCount(0, { timeout: 15_000 });
   // 메뉴가 닫혔으면 대상이 이미 사라진 것 — 다시 열 수 없으니 그대로 두고, 열려 있으면 실행
   await expect(menuItem(p, '이름 바꾸기'), '열어 둔 트리 메뉴').toBeVisible();
   await menuItem(p, '이름 바꾸기').click();
@@ -1366,12 +1378,17 @@ test('[BH-model-448] 모델 검증 패널 — 등급 칩(전체 · 막음 · 경
   await expect(rows).toHaveCount(nAll);
 });
 
-test('[BH-model-450] 모델 검증 패널 아래 기준 안내 — 기본값(막음 · 경고 · 5자)과 정책에 저장한 값 + ‘정책 › 모델 입력 규칙’ 링크', async ({ browser }) => {
+test('[BH-model-450] 모델 검증 패널 아래 기준 안내 — 기본값(막음 · 경고 · 5자) + ‘정책 › 모델 입력 규칙’ 링크', async () => {
   const p = page!;
   const panel = await openCheck(p);
   // 저장한 정책이 없으면 기본값(app.js 1899 MODEL_INPUT_RULES0)
   await expect(panel.locator('xpath=..')).toContainText('정의 · 설명 기준: 비어 있음 = 막음 · 이름과 같음 · 5자 미만 = 경고');
   await expect(p.getByRole('link', { name: '정책 › 모델 입력 규칙' })).toHaveAttribute('href', /rules(\.html)?#model-input/);
+});
+
+// P3로 미룸(D-091 덧붙임 3): 정책에 저장한 값을 따르는 부분 — /rules(검수 기준 rules.html, 01-task-list 35줄 P3 rules-policy)가 아직 빈 자리 화면이다.
+test.fixme('[BH-model-450] 모델 검증 패널 아래 기준 안내 — 정책 › 모델 입력 규칙에 저장한 값을 따른다', async ({ browser }) => {
+  const p = page!;
   // 정책 › 모델 입력 규칙(rules.html 266 ~ 276)에 비기본값을 저장 → 패널 안내가 그 값을 따른다
   const d = await other(browser, 'tda');
   await d.goto('/rules#model-input');
@@ -1520,7 +1537,8 @@ test('[BH-model-430] 확정본 — 편집 시도 토스트 ‘확정본은 고�
   await expect(toastWith(p, `확정본은 고칠 수 없습니다 — [v${conf.ver + 1} 작업 시작]으로 다음 작업 버전을 여세요`)).toBeVisible();
 });
 
-test('[BH-model-427] 다른 탭에서 역할이 바뀜(편집 역할은 남음) → 편집 시도 역할 변경 안내 토스트(새로고침 요청)', async ({ browser }) => {
+// P3로 미룸(D-091 덧붙임 13 · F-804): 역할 변경 시 서버가 세션을 통째로 회수해 웹이 427(편집 역할 남음)과 428(회수)을 가를 수 없다 — 계약 DenyReason role-changed + collab 필요.
+test.fixme('[BH-model-427] 다른 탭에서 역할이 바뀜(편집 역할은 남음) → 편집 시도 역할 변경 안내 토스트(새로고침 요청)', async ({ browser }) => {
   // 큰 영역(작업 중)에서. 역할 · 담당을 늘리는 계정 수정은 기관 담당자 확인이 필요해(409 needs_owner_confirm) 줄이는 쪽만 쓴다(파일 끝 DB 복원).
   const patch = async (id: string, data: Record<string, unknown>) => {
     const r = await adm!.patch(`/api/v1/users/${id}`, { headers: { 'idempotency-key': randomUUID() }, data });

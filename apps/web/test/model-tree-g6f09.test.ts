@@ -8,7 +8,7 @@ import { MemoryRouter } from 'react-router';
 import { fromSnapshot, liveItems, toDdlExtra, type EntitySnap } from '@neodb/model-doc';
 import { complianceJudgeOf, complianceOf, defaultCompliancePolicy, mergeDdlExtra } from '@neodb/rules';
 import { sampleSnapshot } from './modelFixtures';
-import { FK_PK_WHY, HIDE_LATER, UNPLACE_ALL, UNPLACE_OUT, ariaOf, menuOf, stdOf, treeRows, type Row } from '../src/shell/objTreeRows';
+import { FK_PK_WHY, HIDE_LATER, UNPLACE_ALL, UNPLACE_OUT, ariaOf, judgedByName, judgedKey, judgedWaiting, menuOf, stdOf, treeRows, withJudged, type Judged, type Row } from '../src/shell/objTreeRows';
 import type { TreeData } from '../src/shell/treeCmdBus';
 import { CompBar, NA_TITLE, attrBad, compOf, firstBad } from '../src/pages/model/CompBar';
 import { BannerBox, bannerName, bannerToggle } from '../src/pages/model/BannerBox';
@@ -100,6 +100,61 @@ describe('트리 행(objTreeRows) — 목업 drawTree', () => {
     expect((byKey(rows, 'sgrp') as { count: string }).count).toBe('용어 2 · 도메인 2');
     // 표준 판정이 없는 속성은 용어가 아니다
     expect(stdOf(data()).terms).toEqual([]);
+  });
+  it('[BH-model-389][BH-model-390] 문서 표시가 없는 속성은 서버 판정(std-align 행 — 엔터티 · 속성)으로 — 가져온 모델도 용어 묶음이 찬다', () => {
+    const judged = new Map([
+      [judgedKey('e-cust', 'a-cno'), 'ok'],
+      [judgedKey('e-ord', 'a-cno'), 'comb'], // 같은 속성 id라도 엔터티가 다르면 그 행만
+      [judgedKey('e-cust', 'a-nope'), 'ok'],
+    ]);
+    const ents = withJudged(items().entities, judged);
+    const cust = ents.find((e) => e.id === 'e-cust')!;
+    expect(cust.attrs.find((a) => a.id === 'a-cno')!.s).toBe('ok');
+    expect(stdOf(data({ entities: ents })).terms.map((t) => t.name)).toEqual(['고객번호']);
+    // 판정이 없으면 그대로(같은 배열) · 알 수 없는 값은 입히지 않음
+    expect(withJudged(items().entities, null).map((e) => e.attrs.map((a) => a.s))).toEqual(items().entities.map((e) => e.attrs.map((a) => a.s)));
+    expect(withJudged(items().entities, new Map([[judgedKey('e-cust', 'a-cno'), 'zzz']]))[0]!.attrs.every((a) => a.s !== ('zzz' as never))).toBe(true);
+    // 판정 목록을 짓는 중이면 이름 판정 — 문서 표시가 없는 자기 영역 속성에만 열쇠를 단다
+    const byName = judgedByName(withStd(), new Map([['고객번호', 'ok'], ['주문번호', 'comb']]));
+    expect(byName.has(judgedKey('e-cust', 'a-cno')), '문서 표시(ok)가 있는 속성은 그대로').toBe(false);
+    expect([...byName.values()].every((s) => s === 'ok' || s === 'comb')).toBe(true);
+    expect(stdOf(data({ entities: withJudged(items().entities, judgedByName(items().entities, new Map([['고객번호', 'ok']]))) })).terms.map((t) => t.name)).toEqual(['고객번호']);
+    // 판정에 사전 도메인 이름이 있으면 도메인이 빈 속성에 입혀 ‘도메인’ 묶음이 찬다(가져온 모델 — 문서 dom 없음)
+    const noDom = items().entities.map((e) => ({ ...e, attrs: e.attrs.map((a) => ({ ...a, dom: null })) }));
+    const wd = withJudged(noDom, new Map<string, Judged>([[judgedKey('e-cust', 'a-cno'), { s: 'ok', dom: '번호V10' }]]));
+    expect(stdOf(data({ entities: wd })).doms).toEqual([{ name: '번호V10', ents: ['e-cust', 'e-ord'] }]);
+    // 문서에 도메인이 있으면 문서 값 그대로
+    expect(withJudged(withStd(), new Map<string, Judged>([[judgedKey('e-cust', 'a-cnm'), { s: 'ok', dom: '다른도메인' }]]))[0]!.attrs.find((a) => a.id === 'a-cnm')!.dom).toBe('명V100');
+    // 서버 판정이 문서 표시보다 우선(표 보기와 같은 기준 — AttrGrid)
+    const over = withJudged(withStd(), new Map([[judgedKey('e-cust', 'a-cnm'), 'unreg']]));
+    expect(stdOf(data({ entities: over })).terms.map((t) => t.name)).toEqual(['고객번호']);
+  });
+  it('[BH-model-389][BH-model-390] 이름을 바꾼 뒤 옛 판정(용어 · 도메인)은 새 이름에 붙지 않는다(TPG6F36-01)', () => {
+    const noDom = items().entities.map((e) => ({ ...e, attrs: e.attrs.map((a) => ({ ...a, s: undefined, dom: null })) }));
+    const renamed = noDom.map((e) => (e.id === 'e-cust' ? { ...e, attrs: e.attrs.map((a) => (a.id === 'a-cno' ? { ...a, name: '고객식별값' } : a)) } : e));
+    const cnoOf = (ents: EntitySnap[]) => ents.find((e) => e.id === 'e-cust')!.attrs.find((a) => a.id === 'a-cno')!;
+    // 이름 판정 · sig 없는 서버 행 — 판정한 이름이 지금 이름과 다르면 입히지 않는다
+    const old = new Map<string, Judged>([[judgedKey('e-cust', 'a-cno'), { s: 'ok', dom: '번호V10', name: '고객번호' }]]);
+    expect(cnoOf(withJudged(noDom, old)).s, '같은 이름이면 입힘').toBe('ok');
+    expect(cnoOf(withJudged(renamed, old)).s, '바꾼 이름에 옛 판정 없음').toBeUndefined();
+    expect(cnoOf(withJudged(renamed, old)).dom, '바꾼 이름에 옛 도메인 없음').toBeNull();
+    expect(stdOf(data({ entities: withJudged(renamed, old) })).terms.map((t) => t.name)).not.toContain('고객식별값');
+    // 서버 행 지문(sig) — 지문을 알면 이름보다 지문으로(지금 문서 지문과 같을 때만)
+    const bySig = new Map<string, Judged>([[judgedKey('e-cust', 'a-cno'), { s: 'ok', dom: '번호V10', name: '고객식별값', sig: 'S1' }]]);
+    expect(cnoOf(withJudged(renamed, bySig, new Map([['a-cno', 'S1']]))).s).toBe('ok');
+    expect(cnoOf(withJudged(renamed, bySig, new Map([['a-cno', 'S2']]))).s, '지문이 다르면 입히지 않음').toBeUndefined();
+  });
+  it('[BH-model-389] 판정을 기다리는 속성 수 — 판정 없음 · 입력이 다른 속성만 센다(트리 재조회 여부, TPG6F36-01)', () => {
+    const ents = items().entities;
+    const own = ents.filter((e) => !e.ref).flatMap((e) => e.attrs.map((a) => ({ e, a })));
+    const fresh = new Map<string, Judged>(own.map(({ e, a }) => [judgedKey(e.id, a.id), { s: 'ok', name: a.name }]));
+    expect(judgedWaiting(ents, fresh)).toBe(0);
+    const stale = new Map(fresh);
+    stale.set(judgedKey(own[0]!.e.id, own[0]!.a.id), { s: 'ok', name: '옛 이름' });
+    expect(judgedWaiting(ents, stale), '입력이 다른 행 1').toBe(1);
+    stale.delete(judgedKey(own[1]!.e.id, own[1]!.a.id));
+    expect(judgedWaiting(ents, stale), '+ 판정 없는 행 1').toBe(2);
+    expect(judgedWaiting(ents, null)).toBe(own.length);
   });
 });
 

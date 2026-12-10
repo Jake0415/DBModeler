@@ -137,6 +137,11 @@ function RelBody({ ctx, r }: { ctx: ModelCtx; r: RelationSnap }) {
       done: run,
     });
   };
+  /* 유형 바꾸기 누름 — 식별로 바꾸면 고리가 닫히면 미리보기 없이 바로 위험 토스트(목업 model.html 3043 relSetKind · BH-model-470) */
+  const askKind = (k: 'id' | 'nonid') => {
+    if (k === 'id' && idLoop(items.relations, r.from, r.to)) return ctx.actions.toast(loopMsg(p.name, c.name), 'danger');
+    setKindPend(k);
+  };
   /* 유형 바꾸기 — 미리보기 → [적용](0.3초 뒤) → 손자에 겹침이 있으면 해소 창(446) */
   const applyKind = (k: 'id' | 'nonid') => {
     setKindPend(null);
@@ -262,7 +267,7 @@ function RelBody({ ctx, r }: { ctx: ModelCtx; r: RelationSnap }) {
                   className={(k === 'id') === ident ? 'on' : undefined}
                   disabled={ro || self}
                   title={self ? '재귀 관계는 비식별입니다' : undefined}
-                  onClick={() => (k === 'id') !== ident && guard() && setKindPend(k)}
+                  onClick={() => (k === 'id') !== ident && guard() && askKind(k)}
                 >
                   {k === 'id' ? '식별' : '비식별'}
                 </button>

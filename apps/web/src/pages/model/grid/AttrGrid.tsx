@@ -49,7 +49,7 @@ type JudgeQ = {
 
 const CHIPS: Array<[GridFilter, string]> = [['all', '전체'], ['bad', '미준수 속성'], ['sec', '보안'], ['na', '비대상']];
 /** 이름 판정 상태 → 표준 상태 점(목업 s) — 사전 용어와 같은 이름(okapply — 연결만 남음)은 표준, 규칙 위반(rule)은 미등록 */
-const JUDGE_TO_S: Record<string, string> = { ok: 'ok', okapply: 'ok', comb: 'comb', unreg: 'unreg', rule: 'unreg', req: 'req', ex: 'ex', na: 'na' };
+export const JUDGE_TO_S: Record<string, string> = { ok: 'ok', okapply: 'ok', comb: 'comb', unreg: 'unreg', rule: 'unreg', req: 'req', ex: 'ex', na: 'na' };
 const ST_NAME: Record<string, string> = { ok: '표준', comb: '조합 가능', unreg: '미등록 단어', ex: '예외', na: '비대상', req: '용어 신청 중' };
 
 function Hl({ text, q }: { text: string; q: string }): ReactNode {

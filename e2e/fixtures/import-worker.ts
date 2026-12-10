@@ -14,6 +14,7 @@ export async function startImportWorker(timeoutMs = 60_000): Promise<ChildProces
     env: { ...process.env, WORKER_HEALTH_PORT: '0' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  // 준비 대기 실패(시간 초과 · exit) — 자식을 끄고 다시 던진다(관문에 남는 프로세스 없게 — TPG6F36-05)
   await new Promise<void>((ok, bad) => {
     const t = setTimeout(() => bad(new Error(`worker가 ${timeoutMs / 1000}초 안에 준비되지 않았습니다`)), timeoutMs);
     worker.stdout!.on('data', (b: Buffer) => {
@@ -27,6 +28,9 @@ export async function startImportWorker(timeoutMs = 60_000): Promise<ChildProces
       clearTimeout(t);
       bad(new Error(`worker가 끝났습니다(종료 코드 ${code})`));
     });
+  }).catch((err: unknown) => {
+    stopImportWorker(worker);
+    throw err;
   });
   return worker;
 }
