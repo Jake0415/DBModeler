@@ -36,19 +36,19 @@ export async function currentBasis(q: Q, o: { lock?: boolean } = {}): Promise<{ 
  * 세대마다 남기는 바뀐 항목 기록(model.judge_dirty — id:<항목 ID> · 이름 키)으로 검증 세대 뒤 버전이 바뀐 항목을 찾는다.
  * 돌려주는 것: 바뀐 항목 ID · 바뀐 이름(넘긴 이름 중). 기록이 정리돼(worker judge 스캔이 투영 워터마크 이하를 지운다) gen 뒤를 다 볼 수 없거나
  * 전체 표시(*)가 있으면 null — 부르는 쪽은 모든 행을 바뀐 것으로 본다(보수적으로).
+ * 보존 확인(세대 · 가장 이른 기록)과 바뀐 키를 한 SQL 문(= 한 스냅샷)으로 읽는다(TP3103-R2-03): 문장을 나누면 그 사이에 정리가 커밋될 때
+ * ‘기록이 남았다’고 판단한 뒤 빈 결과를 돌려준다(바뀐 행 · 빠짐 행이 409 rows에서 빠진다).
  */
 export async function changedSince(q: Q, kind: DictBatchKindR, gen: number, ids: readonly string[], names: readonly string[]): Promise<{ ids: Set<string>; names: Set<string> } | null> {
-  const [m] = rowsOf<{ lo: string | null; cur: string | null }>(await q.execute(
-    sql`select (select min(gen) from model.judge_dirty where kind = 'dict') as lo, (select gen from model.judge_gens where kind = 'dict') as cur`));
+  const [m] = rowsOf<{ lo: string | null; cur: string | null; star: boolean; ids: string[] | null; names: string[] | null }>(await q.execute(sql`
+    with d as (select ref_key from model.judge_dirty where kind = 'dict' and ref_kind = ${kind} and gen > ${gen})
+    select (select min(gen) from model.judge_dirty where kind = 'dict') as lo, (select gen from model.judge_gens where kind = 'dict') as cur,
+      exists (select 1 from d where ref_key = '*') as star,
+      array(select distinct substr(d.ref_key, 4) from d where d.ref_key = any(${tarr(ids.map((i) => `id:${i}`))})) as ids,
+      array(select n.x from unnest(${tarr(names)}) as n(x) where model.judge_name_key(n.x) in (select ref_key from d)) as names`));
   if (Number(m?.cur ?? 0) <= gen) return { ids: new Set(), names: new Set() };
-  if (m?.lo == null || Number(m.lo) > gen + 1) return null;
-  const dirty = sql`select d.ref_key from model.judge_dirty d where d.kind = 'dict' and d.ref_kind = ${kind} and d.gen > ${gen}`;
-  const [star] = rowsOf<{ n: number }>(await q.execute(sql`select count(*)::int as n from (${dirty} and d.ref_key = '*') s`));
-  if (Number(star?.n ?? 0) > 0) return null;
-  const rs = rowsOf<{ t: string; v: string }>(await q.execute(sql`
-    select 'id' as t, substr(x.ref_key, 4) as v from (${dirty} and d.ref_key = any(${tarr(ids.map((i) => `id:${i}`))})) x
-    union select 'name' as t, n.x as v from unnest(${tarr(names)}) as n(x) where model.judge_name_key(n.x) in (${dirty})`));
-  return { ids: new Set(rs.filter((r) => r.t === 'id').map((r) => r.v)), names: new Set(rs.filter((r) => r.t === 'name').map((r) => r.v)) };
+  if (m?.lo == null || Number(m.lo) > gen + 1 || m.star) return null;
+  return { ids: new Set(m.ids ?? []), names: new Set(m.names ?? []) };
 }
 
 /** 판정에 넘길 저장 행 — dict_batch_rows에서 읽은 칸 */
@@ -159,19 +159,23 @@ async function loadEdits(q: Q, me: Actor, rctx: RulesCtx, kind: DictBatchKindR, 
  * (반영 뒤 item_ver는 새 버전이라 그 칸으로는 찾지 않는다). 비교 칸을 모두 before에서 복원한다 — 단어 이름 · 약어 · 영문명 · 설명, 도메인 이름에서 계산한 칸 · 설명,
  * 용어 이름 · 약어 · 도메인(before.domainId → 기준본 시점 이름, TP3103-R1-01) · 설명. 이력이 없으면 base 없음(3방향 병합을 하지 않는다).
  */
-async function loadBases(q: Q, kind: DictBatchKindR, want: ReadonlyArray<{ id: string; ver: number }>, types: readonly CheckType[]): Promise<Map<string, DictRowValuesR>> {
+async function loadBases(q: Q, kind: DictBatchKindR, want: ReadonlyArray<{ id: string; ver: number }>, types: readonly CheckType[], baselineId: string | null): Promise<Map<string, DictRowValuesR>> {
   const out = new Map<string, DictRowValuesR>();
   if (!want.length || kind === 'code') return out;
-  // 용어의 도메인 이름은 기준본 시점 값(TP3103-R1-01): 그 용어 변경이 반영된 뒤 처음 반영된 그 도메인 변경의 before.name(= 그때 이름).
-  // 같은 문서에서 함께 바뀌었으면 그 문서의 도메인 before가 먼저(반영 직전 값). 그 뒤 도메인 변경이 없으면 지금 이름. 현재 이름만 쓰면 개명 뒤
-  // 옛 이름을 다른 도메인이 다시 쓸 때 파일이 건드리지 않은 도메인 칸이 ‘바뀜’으로 보여 다른 도메인을 가리키게 된다.
+  // 용어의 도메인 이름은 기준본 시각의 값(TP3103-R1-01 · R2-01 — 07 §E2 칸 단위 병합): 기준본 시각 뒤 처음 반영된 그 도메인 변경의 before.name(= 그 시각 이름),
+  // 그 뒤 도메인 변경이 없으면 지금 이름. 기준본 시각 = 내려받기 기록(intake.dict_baselines.at — 파일의 도메인 칸이 쓰인 때).
+  // 용어 변경의 반영 시각으로 고르면 그보다 앞선 개명(내려받기 → 개명 → 용어 V2)을 버려, 옛 이름을 다른 도메인이 다시 쓸 때 파일이 건드리지 않은
+  // 도메인 칸이 ‘바뀜’으로 보여 다른 도메인을 가리키게 된다. 기준본 기록이 없는 묶음(숨김 열 기준본 없음)만 용어 변경 반영 직전(그 문서의 도메인 before 먼저)으로 본다.
+  const after = baselineId
+    ? sql`dd.done_at > (select bl.at from intake.dict_baselines bl where bl.id = ${baselineId})`
+    : sql`(di.doc_id = i.doc_id or dd.done_at > td.done_at)`;
+  const order = baselineId ? sql`dd.done_at, di.doc_id` : sql`(di.doc_id = i.doc_id) desc, dd.done_at, di.doc_id`;
   const rs = rowsOf<{ item_id: string; bver: number; before: Record<string, unknown>; name: string; abbr: string; dom: string | null }>(await q.execute(
     sql`select i.item_id, (i.before->>'ver')::int as bver, i.before, i.name, i.abbr,
         coalesce(
           (select di.before->>'name' from appr.doc_items di join appr.documents dd on dd.id = di.doc_id
-            where di.kind = 'domain' and di.item_id = i.before->>'domainId' and di.status = 'applied' and di.before is not null
-              and (di.doc_id = i.doc_id or dd.done_at > td.done_at)
-            order by (di.doc_id = i.doc_id) desc, dd.done_at, di.doc_id limit 1),
+            where di.kind = 'domain' and di.item_id = i.before->>'domainId' and di.status = 'applied' and di.before is not null and ${after}
+            order by ${order} limit 1),
           (select d.name from dict.domains d where d.id = i.before->>'domainId')) as dom
       from appr.doc_items i join appr.documents td on td.id = i.doc_id
         join unnest(${tarr(want.map((w) => w.id))}, ${sql.param(want.map((w) => w.ver))}::int[]) as w(id, ver)
@@ -197,7 +201,7 @@ export const rowName = (kind: DictBatchKindR, v: DictRowValuesR): string => ((ki
  */
 export async function loadBatchJudge(
   q: Q, me: Actor, rctx: RulesCtx, kind: DictBatchKindR, rows: readonly StoredRow[],
-  o: { excludeDocId?: string; changed?: ReadonlyMap<number, ReadonlySet<string>>; extraIds?: readonly string[] } = {},
+  o: { excludeDocId?: string; changed?: ReadonlyMap<number, ReadonlySet<string>>; extraIds?: readonly string[]; baselineId?: string | null } = {},
 ): Promise<{ ctx: DictBatchCtx; inputs: DictRowInput[]; codeIds: Record<string, { id: string; ver: number }>; codeParents: Record<string, Record<string, string | null>>; retired: RetiredVals; cur: Map<string, DictRowCurrent> }> {
   const checks: CheckItem[] = rows.map((r) => ({ kind, name: rowName(kind, r.values), abbr: (r.values.abbr ?? '').trim() }));
   const env = await loadCheckEnv(q, me, rctx, checks);
@@ -214,7 +218,7 @@ export async function loadBatchJudge(
   const bases = await loadBases(q, kind, rows.flatMap((r, i) => {
     const c = paired[i] ? curById.get(paired[i]!.id) : undefined;
     return c && r.itemVer != null && r.itemVer < c.ver ? [{ id: c.id, ver: r.itemVer }] : [];
-  }), env.ctx.types ?? []);
+  }), env.ctx.types ?? [], o.baselineId ?? null);
   const inputs = rows.map((r, i): DictRowInput => {
     const c = paired[i] ? curById.get(paired[i]!.id) ?? null : null;
     const keepRule = r.rule && (r.rule === 'X-ZERO' || r.rule === 'X-DUPID') && !(r.bad && o.changed?.get(r.n)?.has(r.bad));

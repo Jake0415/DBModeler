@@ -3,10 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { eq, like, sql } from 'drizzle-orm';
+import { eq, like, sql, type SQL } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { type DictRowValues, type Role } from '@neodb/domain';
-import { currentBasis } from '../../src/dict-batch/dict-batch-ctx.js';
+import { changedSince, currentBasis } from '../../src/dict-batch/dict-batch-ctx.js';
 import { batchToken } from '../../src/dict-batch/dict-batch.service.js';
 import { countRows, valueCols } from '../../src/dict-batch/dict-batch.sql.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
@@ -699,25 +699,38 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect(vs).toEqual([{ v: 'A', nm: '에이에이', st: 'active' }, { v: 'X', nm: '엑스', st: 'retired' }, { v: 'Y', nm: '와이', st: 'retired' }]);
   });
 
-  it('[T-P3-103][TP3103-R1-03][§13.4] 잠금 순서 — 일괄 신청이 사전 행을 기다리는 동안 그 행을 바꾸는 반영(행 FOR UPDATE → 세대 올리기)이 교착 없이 끝나고 신청은 409', async () => {
+  /** 다른 연결이 잡은 잠금을 기다리는 세션이 생길 때까지(sleep 대신 — pg_locks의 허가 안 된 잠금, TP3103-R2-02) */
+  async function untilLockWait(): Promise<void> {
+    for (let i = 0; i < 200; i++) {
+      const [w] = (await pg.owner.db.execute(sql`select count(*)::int as n from pg_locks where not granted`) as unknown as { rows: Array<{ n: number }> }).rows;
+      if (Number(w?.n ?? 0) > 0) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error('잠금을 기다리는 세션이 없습니다');
+  }
+
+  it('[T-P3-103][TP3103-R1-03][TP3103-R2-02][§13.4] 잠금 순서 — 일괄 신청이 사전 행을 기다리는 동안 그 행을 바꾸는 반영(행 FOR UPDATE → 세대 올리기)이 교착 없이 끝나고 신청은 409 DICT_BATCH_CHANGED(rows = 그 행)', async () => {
     await pg.owner.db.insert(schema.codes).values({ id: 'C-9', src: 'org', name: '상태코드', chosung: '' } as never);
     await pg.owner.db.insert(schema.codeValues).values([{ codeId: 'C-9', value: 'A', meaning: '가', sort: 1 }] as never);
     const { id } = await readyBatch('tmod', 'code', [{ v: { grp: '상태코드', v: 'A', nm: '가가', ord: '1' }, st: 'chg', why: '코드값명 변경', old: { nm: '가' } }]);
     const plan = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
     expect(plan.body.blocks).toEqual([]);
     const rev = await batchRev(id);
+    const g0 = (await currentBasis(pg.db)).dictRev;
     let pending: Promise<Reply> | null = null;
     let applyErr: unknown = null;
-    // 최종 승인 반영과 같은 순서: 사전 행 FOR UPDATE → (신청이 그 행을 기다리는 동안) 사전 행 고침 = 세대 올리기(judge_bump) → 커밋
+    // 최종 승인 반영과 같은 순서: 사전 행 FOR UPDATE → (신청이 그 행을 기다리는 것을 확인한 뒤) 사전 행 고침 = 세대 올리기(judge_bump) → 커밋 → 잠금 풂
     await pg.owner.db.transaction(async (t) => {
       await t.execute(sql`select 1 from dict.codes where id = 'C-9' for update`);
       pending = req('POST', `/dict-batches/${id}/submit`, { who: 'tmod', ifMatch: rev, idem: `sr3-${id}`, body: { token: plan.body.token, why: '신청', ackWarn: true } });
-      await new Promise((r) => setTimeout(r, 1500));
+      await untilLockWait();
       await t.execute(sql`update dict.codes set ver = ver + 1 where id = 'C-9'`);
     }).catch((e: unknown) => { applyErr = e; });
     const sb = await pending!;
     expect(applyErr).toBeNull();
+    // 행 잠금 직후 세대를 다시 본다 — 수정 대상 버전 어긋남(CONFLICT_STALE_REVISION)으로 빠지지 않고 계약대로 DICT_BATCH_CHANGED + 다시 확인할 행
     expect(sb.status, JSON.stringify(sb.body)).toBe(409);
+    expect(sb.body).toMatchObject({ code: 'DICT_BATCH_CHANGED', detail: { what: 'dict', from: g0, to: g0 + 1, rows: [1] } });
     expect((await pg.db.select().from(D).where(eq(D.batchId, id))).length).toBe(0);
   }, 60_000);
 
@@ -760,4 +773,94 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect(sb.status, JSON.stringify(sb.body).slice(0, 500)).toBe(201);
     expect((await pg.db.select({ n: sql<number>`count(*)::int` }).from(schema.dictBatchHolds).where(eq(schema.dictBatchHolds.batchId, b.id)))[0]!.n).toBe(N);
   }, 1_200_000);
+
+  /* ---------- 수정 3(재리뷰 2 TP3103-R2-01 ~ 03) ---------- */
+
+  it('[T-P3-103][TP3103-R2-01] 용어 기준본의 도메인 = 기준본 시각(내려받기 at)의 이름 — 내려받은 뒤 도메인 개명이 용어 V2보다 먼저고 다른 도메인이 옛 이름을 다시 써도, 설명만 고친 파일은 도메인 참조를 바꾸지 않는다', async () => {
+    await W('W-181', '유형', 'TP');
+    await pg.owner.db.insert(schema.domains).values({ id: 'D-181', src: 'org', name: '유형V8', chosung: '', dataType: 'V', length: 8 } as never);
+    await pg.owner.db.insert(schema.terms).values({ id: 'T-181', src: 'org', name: '고객유형', abbr: 'CUST_TP', chosung: '', domainId: 'D-181', description: '설명1' } as never);
+    const rename = async (key: string, ver: number, name: string, length: number) => {
+      const r = await req('POST', '/approvals', {
+        who: 'tmod2', idem: key,
+        body: { type: 'dict', basket: key, title: '도메인 개명', why: '길이', items: [{ key: 'a', kind: 'domain', op: 'change', itemId: 'D-181', itemVer: ver, name, abbr: '', after: { name, length } }] },
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      await finish(r.body.id as string);
+    };
+    // 내려받기 전 개명(유형V8 → 유형V10) — 기준본 시각의 이름은 유형V10(이 개명의 before.name 유형V8이 아니다)
+    await rename('bk-81a', 1, '유형V10', 10);
+    const ex = await api.app.inject({ method: 'POST', url: '/api/v1/dict-exports', payload: { kind: 'term', scope: 'org' }, cookies: { neodb_sid: ck.tmod! } });
+    expect(ex.statusCode, ex.body.slice(0, 300)).toBe(200);
+    const bl = String(ex.headers['x-baseline-id']);
+    expect(await pg.db.select({ ver: BLI.ver }).from(BLI).where(sql`${BLI.baselineId} = ${bl} and ${BLI.itemId} = 'T-181'`)).toEqual([{ ver: 1 }]);
+    // 내려받은 뒤: 도메인 개명(유형V10 → 유형V12)이 먼저, 그 다음 용어 V1 → V2(설명 고침 — 반영 이력 before.domainId = D-181)
+    await rename('bk-81b', 2, '유형V12', 12);
+    const t2 = await req('POST', '/approvals', {
+      who: 'tmod2', idem: 'bk-81t',
+      body: { type: 'dict', basket: 'bk-81t', title: '용어 고침', why: '설명', items: [{ key: 'a', kind: 'term', op: 'change', itemId: 'T-181', itemVer: 1, name: '고객유형', abbr: 'CUST_TP', after: { description: '설명2' } }] },
+    });
+    expect(t2.status, JSON.stringify(t2.body)).toBe(201);
+    await finish(t2.body.id as string);
+    // 다른 도메인이 기준본 시각의 이름(유형V10)을 다시 씀
+    await pg.owner.db.insert(schema.domains).values({ id: 'D-182', src: 'org', name: '유형V10', chosung: '', dataType: 'V', length: 10 } as never);
+    // 기준본 파일: 도메인 칸은 내려받을 때 이름(유형V10) 그대로, 설명만 고침 → 설명 충돌(설명1 → 설명2 · 설명3)
+    const u = await upload('tmod', { kind: 'term', baselineId: bl }, { name: '용어_기준본.xlsx', data: await xlsxOf(['이름'], [['x']]) });
+    expect(u.status, JSON.stringify(u.body)).toBe(202);
+    const id = u.body.id as string;
+    const rev = await fakeRead(id, [{
+      v: { name: '고객유형', abbr: 'CUST_TP', dom: '유형V10', desc: '설명3' }, st: 'conflict', itemId: 'T-181', itemVer: 1, why: '내려받은 뒤 설명 변경(V1 → V2)',
+      three: [{ field: 'desc', base: '설명1', cur: '설명2', file: '설명3' }],
+    }]);
+    const fx = await req('POST', `/dict-batches/${id}/fixes`, { who: 'tmod', ifMatch: rev, body: { source: 'choice', edits: [{ n: 1, choice: 'file' }] } });
+    expect(fx.status, JSON.stringify(fx.body)).toBe(200);
+    // 파일이 건드리지 않은 도메인 칸은 지금 값(D-181의 지금 이름 유형V12) — 옛 이름(유형V10 = 이제 D-182)으로 바뀌지 않는다
+    expect(fx.body.rows).toEqual([expect.objectContaining({ values: expect.objectContaining({ dom: '유형V12', desc: '설명3' }) })]);
+    const plan = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
+    expect(plan.body.items).toEqual([expect.objectContaining({ op: 'change', id: 'T-181', dom: '유형V12', desc: '설명3' })]);
+  });
+
+  /** worker judge 스캔처럼 바뀐 항목 기록을 지금 세대까지 정리(투영 워터마크 이하 삭제) */
+  const purgeDirty = () => pg.owner.db.execute(sql`delete from model.judge_dirty where kind = 'dict' and gen <= (select gen from model.judge_gens where kind = 'dict')`);
+
+  it('[T-P3-103][TP3103-R2-03] 검증 세대 뒤 바뀐 항목 — 보존 확인과 변경 키를 한 스냅샷으로 읽는다(사이에 기록이 정리돼도 빈 결과가 아니다)', async () => {
+    await W('W-93', '이자', 'INT', { eng: 'i' });
+    const g0 = (await currentBasis(pg.db)).dictRev;
+    await pg.owner.db.update(schema.words).set({ eng: 'ii' } as never).where(eq(schema.words.id, 'W-93'));
+    // 조회 문장이 끝나자마자 정리가 커밋되는 경합 — 첫 문장 뒤에 정리한다(한 문장이면 그 문장의 스냅샷에는 기록이 남아 있다)
+    let purged = false;
+    const racy = {
+      execute: async (s: SQL) => {
+        const r = await pg.db.execute(s);
+        if (!purged) { purged = true; await purgeDirty(); }
+        return r;
+      },
+    };
+    const got = await changedSince(racy as never, 'word', g0, ['W-93'], ['이자']);
+    expect(got).not.toBeNull();
+    expect({ ids: [...got!.ids], names: [...got!.names] }).toEqual({ ids: ['W-93'], names: ['이자'] });
+    // 정리된 뒤에는 gen 뒤를 다 볼 수 없다 → null(부르는 쪽이 모든 행을 바뀐 것으로)
+    expect(await changedSince(pg.db, 'word', g0, ['W-93'], ['이자'])).toBeNull();
+  });
+
+  it('[T-P3-103][TP3103-R2-03] 사전이 바뀌어 409일 때 rows — 기록이 남아 있으면 바뀐 행만(관계없는 변경이면 없음), 정리됐으면 모든 행 + 파일에서 빠진 행', async () => {
+    await W('W-94', '수량', 'QTY', { eng: 'q' });
+    await W('W-95', '단가', 'UPRC', { eng: 'u' });
+    const { id } = await readyBatch('tmod', 'word', [
+      { v: { name: '수량', abbr: 'QTY', eng: 'quantity' }, st: 'chg', why: '변경', old: { eng: 'q' } },
+      { v: { name: '단가', abbr: 'UPRC', eng: 'u' }, st: 'missing', itemId: 'W-95', itemVer: 1, why: '파일에서 빠짐' },
+      nw({ name: '할인', abbr: 'DSCNT', eng: 'discount' }),
+    ]);
+    const plan = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
+    expect(plan.body).toMatchObject({ sub: { new: 1, chg: 1 }, blocks: [] });
+    await W('W-96', '비고', 'RMK'); // 이 묶음과 관계없는 사전 변경 — 세대만 오른다
+    const submit = async (k: string) => req('POST', `/dict-batches/${id}/submit`, { who: 'tmod', ifMatch: await batchRev(id), idem: `${k}-${id}`, body: { token: plan.body.token, why: '신청', ackWarn: true } });
+    const kept = await submit('sr6a');
+    expect(kept.status, JSON.stringify(kept.body)).toBe(409);
+    expect(kept.body).toMatchObject({ code: 'DICT_BATCH_CHANGED', detail: { what: 'dict', rows: [] } });
+    await purgeDirty();
+    const gone = await submit('sr6b');
+    expect(gone.status, JSON.stringify(gone.body)).toBe(409);
+    expect(gone.body).toMatchObject({ code: 'DICT_BATCH_CHANGED', detail: { what: 'dict', rows: [1, 2, 3] } });
+  });
 });

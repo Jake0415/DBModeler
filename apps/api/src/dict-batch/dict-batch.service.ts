@@ -186,7 +186,7 @@ export class DictBatchService {
         const stored = live.map((w): StoredRow => ({
           ...toStored(w.row), values: w.values, pick: pickOf(w), choice: w.edit.choice !== undefined ? w.edit.choice : w.row.choice,
         }));
-        const { ctx, inputs, retired } = await loadBatchJudge(tx, me, rctx, b.kind, stored, { changed: new Map(live.map((w) => [w.row.n, w.changed])) });
+        const { ctx, inputs, retired } = await loadBatchJudge(tx, me, rctx, b.kind, stored, { baselineId: b.baselineId, changed: new Map(live.map((w) => [w.row.n, w.changed])) });
         const js = judgeBatchRows(inputs, ctx, retired).map((j, i) => keepPick(j, inputs[i]!.pick ?? null, live[i]!.row.cands));
         // 고치지 않은 행과의 겹침(파일 안 같은 이름 · 같은 코드값) — 묶음 안 다른 행을 본다
         const others = await otherKeys(tx, b.id, b.kind, live.map((w) => w.row.n));
@@ -249,7 +249,7 @@ export class DictBatchService {
     const live = rows.filter((r) => r.st !== 'missing');
     const missing = rows.filter((r) => r.st === 'missing');
     const stored = live.map(toStored);
-    const { ctx, inputs, codeIds, codeParents, retired, cur } = await loadBatchJudge(q, me, rctx, b.kind, stored, { excludeDocId, extraIds: missing.map((r) => r.itemId!).filter(Boolean) });
+    const { ctx, inputs, codeIds, codeParents, retired, cur } = await loadBatchJudge(q, me, rctx, b.kind, stored, { baselineId: b.baselineId, excludeDocId, extraIds: missing.map((r) => r.itemId!).filter(Boolean) });
     const js = judgeBatchRows(inputs, ctx, retired).map((j, i) => keepPick(j, stored[i]!.pick, live[i]!.cands));
     const plan: PlanRow[] = js.map((j, i) => ({
       n: j.n, r: j.r, st: j.st, itemId: j.itemId, itemVer: j.itemVer, curVer: j.curVer, parts: j.parts, values: j.values,
@@ -340,17 +340,21 @@ export class DictBatchService {
       const items = dictBatchItems(b.kind, plan, judged.codeIds);
       const n = plan.sub.length + plan.unuse.length;
       // ③ 결재 문서(approval 소유 — 같은 트랜잭션: 예약 · 결재선 · 신청 검사 · 문서 · 항목 · 감사 · 알림 outbox)
+      //    ③-1 사전 세대 확인(TP3103-04 · R1-03 · R2-02) — 결재 신청이 수정 대상 사전 행을 잠근(FOR SHARE) 직후, 그 행의 버전 판정 전에(afterRowLock).
+      //    공유 잠금(model.judge_gens_share, 0016)은 사전 행 잠금 뒤에 건다: 최종 승인 반영은 사전 행 FOR UPDATE → 사전 고침(트리거 judge_bump = 세대 행
+      //    FOR UPDATE) 순서라, 신청이 세대를 먼저 잡고 사전 행을 기다리면 교착이 된다(§13.4 — 행 잠금 → 세대). 행 잠금을 기다리는 동안 반영이 커밋됐으면
+      //    세대가 이미 올라 있어 여기서 409 DICT_BATCH_CHANGED + 다시 확인할 행(rows)이다 — 버전 판정(CONFLICT_STALE_REVISION)까지 가지 않는다(07 §E2).
+      //    처음 읽은 세대와 같으면 그사이 사전 반영이 커밋되지 않았고, 이 잠금 뒤의 반영은 이 신청이 커밋할 때까지 세대를 못 올린다.
+      const afterRowLock = async (t: DbTx): Promise<void> => {
+        const fin = await currentBasis(t, { lock: true });
+        if (fin.dictRev !== basis.dictRev) {
+          throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'dict', from: Number(b.dictRev), to: fin.dictRev, rows: await this.staleRows(t, b, judged) } });
+        }
+      };
       const detail = await this.approvals.createDict(actor, {
         type: 'dict', basket: b.no, title: dictBatchDocTitle(b.kind, n, b.fileName, items.length), why: input.why, cc: input.cc, area: null,
         items: toRequestItems(b.kind, items, plan.sub.concat(plan.unuse) as PlanRow[], judged.ctx.codes ?? {}, judged.codeParents),
-      }, origin, { docKey: apprDocKey({ type: 'dict', batch: b.no, part: 0 }), dupLabel: '엑셀 일괄 신청', dupField: 'batch', batch: { id: b.id, part: 0, sub: { ...dictBatchDocSub(plan) } }, tx });
-      // ③-1 사전 세대 확인(TP3103-04 · R1-03) — 공유 잠금(model.judge_gens_share, 0016)은 사전 행 잠금(③ 결재 신청의 수정 대상 FOR SHARE) 뒤에 건다.
-      //    최종 승인 반영은 사전 행 FOR UPDATE → 사전 고침(트리거 judge_bump = 세대 행 FOR UPDATE) 순서라, 신청이 세대를 먼저 잡고 사전 행을 기다리면 교착이 된다
-      //    (§13.4 — 행 잠금 → 세대). 처음 읽은 세대와 같으면 그사이 사전 반영이 커밋되지 않았고, 이 잠금 뒤의 반영은 이 신청이 커밋할 때까지 세대를 못 올린다.
-      const fin = await currentBasis(tx, { lock: true });
-      if (fin.dictRev !== basis.dictRev) {
-        throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'dict', from: Number(b.dictRev), to: fin.dictRev, rows: await this.staleRows(tx, b, judged) } });
-      }
+      }, origin, { docKey: apprDocKey({ type: 'dict', batch: b.no, part: 0 }), dupLabel: '엑셀 일괄 신청', dupField: 'batch', batch: { id: b.id, part: 0, sub: { ...dictBatchDocSub(plan) } }, tx, afterRowLock });
       // ④ 보류 행 — 앞선 문서가 끝나면 worker가 wait_doc으로 찾는다(볼 수 없는 문서도 문서 ID). 1,000행씩(TP3103-R1-05 — 매개변수 한도 65,535)
       await tx.delete(HD).where(eq(HD.batchId, b.id));
       const holds = (plan.hold as PlanRow[]).filter((h) => (h.st === 'waitDiff' ? !!h.waitDoc : !!h.word))

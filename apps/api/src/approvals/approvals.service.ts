@@ -381,10 +381,12 @@ export class ApprovalsService {
    * 사전 신청 한 건(공개 명령 — 설계 §13.4 · §13.5: 결재 문서는 approval 소유). 바구니 신청(create)과 엑셀 일괄 신청(T-P3-103 dict-batch submit)이 같이 쓴다.
    * o.tx가 있으면 부르는 쪽 트랜잭션 안에서(엑셀 일괄 — 묶음을 잠그고 토큰 · 재판정을 끝낸 뒤) 같은 잠금 · 재검사 · 예약 · 쓰기를 한다.
    * o.batch = appr.documents batch_id · batch_part(엑셀 일괄 문서), o.docKey = 같은 키 진행 중 문서 하나(domain apprDocKey).
+   * o.afterRowLock = 수정 대상 사전 행 잠금(⑤ FOR SHARE) 직후, 버전 판정 전에 부른다(엑셀 일괄 신청의 사전 세대 재확인 — TP3103-R2-02 · §13.4 행 잠금 → 세대).
+   *   잠금을 기다리는 동안 반영이 커밋됐으면 여기서 부르는 쪽 계약의 오류(409 DICT_BATCH_CHANGED + rows)를 던진다 — 버전 어긋남(CONFLICT_STALE_REVISION)보다 먼저.
    */
   async createDict(
     actor: Actor, input: ApprovalCreateInput, origin: WriteOrigin,
-    o: { docKey: string; dupLabel: string; dupField: string; batch?: { id: string; part: number; sub?: Record<string, number> }; tx?: DbTx },
+    o: { docKey: string; dupLabel: string; dupField: string; batch?: { id: string; part: number; sub?: Record<string, number> }; tx?: DbTx; afterRowLock?: (tx: DbTx) => Promise<void> },
   ): Promise<ApprovalDetailDto> {
     const ordered = basketOrder(input.items.map((it): DictBasketItem => ({
       key: it.key, kind: it.kind, op: it.op, name: it.name, abbr: it.abbr,
@@ -428,6 +430,7 @@ export class ApprovalsService {
           const fields = [...Object.keys(src?.after ?? {}), ...(src?.dom ? ['dom'] : [])];
           return { key: it.key, op: it.op, k: k as Extract<ReservationKey, { res: 'edit' }>, fields };
         }));
+        if (o.afterRowLock) await o.afterRowLock(tx);
         if (stale.length && !dup.length) throw fail('CONFLICT_STALE_REVISION', undefined, { field: 'items', detail: { items: stale } });
         // ⑥ 신청 검사(D-036 · T-P2-202b — rules checkItem, 미리 검사와 같은 ctx · 같은 트랜잭션). 예약 겹침 · 버전(409, 계약 그대로) 뒤에 —
         //    막음이면 400 VALIDATION_FORMAT(field items, detail.items = 항목별 문제 — approvalsCreate x-errors 안, 새 코드 없음)
