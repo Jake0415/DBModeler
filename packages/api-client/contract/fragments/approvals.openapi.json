@@ -2531,7 +2531,7 @@
           "after": {
             "type": "object",
             "additionalProperties": true,
-            "description": "신청 값(영문명 · 설명 · 이음동의어 · 금칙어 · 타입 등 — 신청 검사가 본다) 적용 범위(BH-dictionary-105): 코드(kind = code)만 scope(common | system) · targetSystem(시스템 코드 — system이면 필수, common이면 null)을 싣는다 — dict.codes.scope · target_system에 반영된다. 단어 · 용어 · 엔터티 용어 · 도메인은 적용 범위 저장 칸이 없어 실어도 반영되지 않는다(설계 30 Q3 ‘항목별 적용 범위’ — 설계 확인 필요, T-P2-G6F15)."
+            "description": "신청 값(영문명 · 설명 · 이음동의어 · 금칙어 · 타입 등 — 신청 검사가 본다, 키 = 사전 상세와 같은 camelCase). 반영 칸 표 = @neodb/rules DICT_AFTER_FIELDS(신청 검사 · 반영이 같은 표 — 표에 없는 키는 반영하지 않는다), 칸 형식 = dictAfterProblems(정수 칸은 0 ~ 2147483647 — F-402). 적용 범위(BH-dictionary-069 · 105 · 118, D-073 · F-693 · F-801): 다섯 종류 모두(단어 · 용어 · 엔터티 용어 · 도메인 · 코드) scope(common | system) · targetSystem(시스템 코드 — system이면 필수, common이면 null)을 싣는다 — 각 표의 scope · target_system(0022)에 반영된다. 최종 값 = @neodb/rules finalDictScope(빈 값 → 신규 common · 변경은 원본), 판정 = dictScopeProblems(신청 · 반영 같은 함수 — F-414). 도메인은 groupId · classId(도메인 그룹 · 분류 id — F-398)도 반영 칸이다."
           }
         }
       },

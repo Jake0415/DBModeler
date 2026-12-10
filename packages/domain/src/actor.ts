@@ -7,7 +7,8 @@
  * 규칙:
  * - 화면(공용 클라이언트 `@neodb/api-client`)은 쓰기 요청(ACTOR_METHODS)에 **화면이 알고 있는 계정 id**를 ACTOR_HEADER로 붙인다.
  *   제외 operation(ACTOR_EXEMPT_OPERATIONS)에는 붙이지 않는다.
- * - 서버(전역 가드 — T-P3-002)는 인증 직후 · 권한 판정 전에 헤더 계정 ≠ 세션 계정이면 **쓰기 전에** 409 SESSION_ACTOR_MISMATCH로 거절한다
+ * - 서버(전역 가드 — T-P3-002)는 인증 직후 · 권한 판정 전에 헤더 계정 ≠ 세션 계정이면 **쓰기 전에** 409 SESSION_ACTOR_MISMATCH로 거절한다.
+ *   **복수 헤더(같은 헤더 여러 번 — 배열 · 쉼표로 합친 값)도 같은 코드(reason missing)로 거절한다**(F-840 — 값이 같아도)
  *   (감사 · 업무 변경 없음). **쿠키 세션 쓰기 요청에 헤더가 없어도 같은 코드로 거절한다**(ACTOR_HEADER_REQUIRED — D-077 추천).
  * - 이 확인은 **설정으로 끄지 않는다**(D-077 — 끄면 보안이 낮아진다). 끄는 환경변수 · 설정 칸을 만들지 않는다.
  * - 화면은 거절을 받으면 `/auth/me`를 다시 확인해 계정 바뀜 처리(D-056)로 넘기고 멱등 키 · 간직본은 버린다(T-P3-003).
@@ -36,9 +37,14 @@ export interface ActorMismatchDetail {
 
 /** 헤더 값 상한 — 계정 id(문자열) 길이 */
 export const ACTOR_ID_MAX = 128;
-const ACTOR_RE = /^[\x21-\x7e]+$/;
+/** 보이는 ASCII에서 쉼표(0x2c)를 뺀 글자 — 쉼표는 HTTP가 같은 헤더 여러 개를 하나로 합칠 때 쓰는 구분자라 계정 id에 두지 않는다(F-840) */
+const ACTOR_RE = /^[\x21-\x2b\x2d-\x7e]+$/;
 
-/** 헤더 값 꼴 — 1 ~ 128자 · 보이는 ASCII(빈칸 없음). 꼴이 틀리면 공용 클라이언트는 붙이지 않고 서버는 ‘missing’으로 본다 */
+/**
+ * 헤더 값 꼴 — 1 ~ 128자 · 보이는 ASCII(빈칸 · 쉼표 없음). 꼴이 틀리면 공용 클라이언트는 붙이지 않고 서버는 ‘missing’으로 본다.
+ * 복수 헤더(F-840): 같은 헤더가 여러 번 오면 Node는 배열로 주거나(일부 헤더) ‘a, b’처럼 쉼표로 합친다 — 둘 다 꼴이 틀린 값(missing)으로 거절한다.
+ * 값이 모두 같아도 거절한다(어느 쪽이 화면 값인지 알 수 없다 — 중간 장비가 덧붙였을 수 있다).
+ */
 export function isActorId(v: unknown): v is string {
   return typeof v === 'string' && v.length >= 1 && v.length <= ACTOR_ID_MAX && ACTOR_RE.test(v);
 }
@@ -85,9 +91,11 @@ export function needsActorHeader(method: string, path: string): boolean {
 /**
  * 서버 판정(T-P3-002 가드가 쓰는 순수 함수) — 쿠키 세션 쓰기 요청에서 헤더 값과 세션 계정을 견준다.
  * 통과면 null, 거절이면 detail.reason. 대상 판정(needsActorHeader)은 부르는 쪽이 먼저 한다.
+ * headerValue는 요청 헤더 값 그대로(Node IncomingHttpHeaders — string | string[] | undefined). 배열 · 쉼표 결합형(복수 헤더)은 missing(F-840).
  */
-export function judgeActor(headerValue: string | null | undefined, sessionUserId: string): ActorMismatchReason | null {
-  // 헤더 없음 = 거절(ACTOR_HEADER_REQUIRED) — 끄는 분기를 두지 않는다
+export function judgeActor(headerValue: string | readonly string[] | null | undefined, sessionUserId: string): ActorMismatchReason | null {
+  // 헤더 없음 · 복수 헤더 = 거절(ACTOR_HEADER_REQUIRED) — 끄는 분기를 두지 않는다
+  if (typeof headerValue !== 'string') return 'missing';
   if (!isActorId(headerValue)) return 'missing';
   return headerValue === sessionUserId ? null : 'mismatch';
 }

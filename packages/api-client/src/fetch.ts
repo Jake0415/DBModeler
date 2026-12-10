@@ -128,7 +128,9 @@ export function createApiClient(config: ClientConfig = {}) {
     if (opts.body !== undefined) headers.set('content-type', 'application/json');
     if (opts.ifMatch !== undefined) headers.set('if-match', String(opts.ifMatch));
     if (opts.idempotencyKey !== undefined) headers.set('idempotency-key', opts.idempotencyKey);
-    // 행위자 확인(F-721) — url은 계약의 경로 키(call)라 제외 operation을 메서드 · 경로로 가른다
+    // 행위자 확인(F-721) — url은 계약의 경로 키(call)라 제외 operation을 메서드 · 경로로 가른다.
+    // 공용 · 요청별 headers에 든 행위자 값은 늘 지운다(F-839) — 이 헤더는 공급 함수(config.actor)의 값으로, 대상 쓰기에만 나간다
+    headers.delete(ACTOR_HEADER);
     if (config.actor && needsActorHeader(method, url)) {
       for (const [k, v] of Object.entries(actorHeaders(config.actor()))) headers.set(k, v);
     }
