@@ -28,3 +28,14 @@
 
 ### 조정자 판정
 - R1-01 높음(TP3007-01 남음 + 이번 수정이 만든 회귀) → 수정 2. 서버 · 클라이언트가 orig를 넘기는 호출 경로는 계약 범위 밖 → T-P3-008(넘길 것). followup 후보(finalCodeScope ↔ finalDictScope common 전환 때 대상 생략 차이) → F-952.
+
+## 재리뷰 2 (gpt-6.2-sol · medium, dfc0ec12..51144322)
+
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+
+**TP3007-R1-01 고쳐짐.** `orig`가 있으면 원본과 변경값을 공통 규칙으로 판정하고, 없으면 수정 전 판정을 유지합니다. 단위 시험은 시스템 전용 범위에서 대상 생략(`undefined`)과 명시적 비움(`''`, `null`)을 구분하는 경우를 다룹니다. [dict-check.ts](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-007/packages/rules/src/dict-check.ts:436) · [dict-p3-007.test.ts](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-007/packages/rules/test/dict-p3-007.test.ts:95)
+
+`TP2203b-R1-03`의 신청 단계 400 판정 경로가 복구된 것을 코드로 확인했습니다. 시험은 실행하지 않았습니다. **outcome `succeeded`**. [approvals-apply.test.ts](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-007/apps/api/test/integration/approvals-apply.test.ts:610)
+
+### 조정자 판정
+- 통과 → T-P3-008을 007 브랜치 위에서 시작, 007 · 008 함께 병합(apps/api 계약 사본 대조 시험 때문).
