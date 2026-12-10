@@ -1200,11 +1200,23 @@ test.describe('관계 만들기 · 관계선(185 · 189 · 191 ~ 194 · 196)', (
     await expect.poll(async () => (await relIds()).length).toBe(before.length + 1);
     const newId = (await relIds()).find((x) => !before.includes(x))!;
     const e = p.locator(`g[data-rel="${newId}"]`);
-    // 수평선이면 g 높이가 0이라 ‘보임’ 판정이 안 된다 — 문서에 붙어 있음을 보고, 누르기는 굵은 hit 경로로
-    await expect(e).toBeAttached();
-    await e.locator('path.hit').click({ force: true });
+    // 수평선이면 g 높이가 0이라 ‘보임’ 판정이 안 된다 — 새 선의 굵은 hit 경로 가운데 점을 화면 좌표로 구하고,
+    // 그 점의 맨 위 요소가 새 선인지(겹친 다른 선 · 엔터티가 아닌지) 확인한 뒤 그 점을 실제로 누른다(TP3024-02 · D-091 — 강제 클릭 금지)
+    const hit = e.locator('path.hit');
+    await expect(hit).toHaveCount(1);
+    const at = await hit.evaluate((el) => {
+      const path = el as SVGPathElement;
+      const m = path.getScreenCTM()!;
+      const q = path.getPointAtLength(path.getTotalLength() / 2);
+      const x = m.a * q.x + m.c * q.y + m.e;
+      const y = m.b * q.x + m.d * q.y + m.f;
+      return { x, y, top: document.elementFromPoint(x, y)?.closest('g[data-rel]')?.getAttribute('data-rel') ?? null };
+    });
+    expect(at.top, '누를 점의 맨 위 요소 = 새 관계선').toBe(newId);
+    await p.mouse.click(at.x, at.y);
     await expect(p.locator('#sel-info'), '엔터티 선택 풀림').toHaveText('선택 없음');
     await expect(p.locator('#rel-name'), '관계 패널').toBeVisible();
+    await expect(p.locator('#rp-sub'), '열린 패널 = 새 관계(주문 → 쀍상품)').toHaveText('주문 → 쀍상품');
   });
 });
 

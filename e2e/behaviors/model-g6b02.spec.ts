@@ -693,11 +693,10 @@ test.describe('시스템 전체 ERD(tmod)', () => {
     const cardA = sv.locator('.sys-area').filter({ hasText: 'G6B02전체가' });
     await expect(cardA, '108 지금 영역 배지').toContainText('지금 영역');
     // 미준수 수는 영역 목록에 서버 칸이 없어 아래 fixme 시험으로 뗐다(T-P3-014) — 여기서는 엔터티 수 · 상태(model.html 2713)
-    await expect.soft(cardA, '108 엔터티 수(model.html 2713)').toContainText('엔터티 2');
-    await expect.soft(cardA, '108 상태(model.html 2713)').toContainText('v1 작업 중');
+    // 카드 요약 글 전체를 정확히 비교 — ‘엔터티 20’ 등이 통과하지 않게(TP3024-03 · D-091)
+    await expect(cardA.locator('.caption'), '108 엔터티 수 · 상태(model.html 2713)').toHaveText(/^엔터티 2 · v1 작업 중$/);
     const cardB = sv.locator('.sys-area').filter({ hasText: 'G6B02전체나' });
-    await expect.soft(cardB, '108 다른 영역 카드 엔터티 수').toContainText('엔터티 0');
-    await expect.soft(cardB, '108 다른 영역 카드 상태').toContainText('v1 작업 중');
+    await expect(cardB.locator('.caption'), '108 다른 영역 카드 엔터티 수 · 상태').toHaveText(/^엔터티 0 · v1 작업 중$/);
     await expect.soft(sv.locator('.sys-common'), '108 공통 카드').toBeVisible();
     await p.locator('#lg-open').click();
     await expect.soft(p.locator('#cv-legend'), '108 범례 ‘영역 묶음 보기 …’').toContainText('영역 묶음 보기');
