@@ -28,3 +28,15 @@ E2E 기대 변경 BH ID · `BH-model-057`, `BH-model-064`, `BH-model-071`, `BH-m
 
 ### 조정자 판정
 - R1-01 · R1-02 = 이전 지적 남음 → 수정 2.
+
+## 재리뷰 2 (gpt-6.2-sol · medium, a5604881..e61d0723)
+
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+- TP3036-R1-01 고쳐짐 · `standardize.html:189,192`에서 두 엔터티 행 경로 모두 `entTermHave` 결과의 용어 ID를 T-HAVE 진단에 표시하고, 같은 결과의 물리명을 적용에 전달합니다.
+- TP3036-R1-02 고쳐짐 · `model.html:315,2854`에서 액션 없는 잠긴 사본의 버튼은 DOM 0입니다. 회수·작업 버전 열기·다음 작업 시작은 각 액션 분기에서만 생성됩니다. 작업본은 kim·park 1개, jung·hyun·lee 0개이며, 담당 밖 모델러의 흐림과 사유 표시도 유지됩니다.
+- TP3036-R2-01 followup 후보 · `standardize.html:192,448` · 제안 용어명과 엔터티명이 다르면 적용 시 연결 ID가 진단과 달라질 수 있습니다. BH-standardize-069의 연결 단계가 `model.html:2804`에서 엔터티명으로 다시 조회하는 기존 경로를 사용합니다. 조회한 용어 ID를 적용에도 전달하는 방향을 제안합니다.
+- 동작 목록 4개와 `03-erd-editor.md:362`의 변경 기록은 수정 2의 동작과 일치합니다. 결과 `succeeded` · 정적 검토, Playwright 미실행.
+- E2E 기대 변경 · `BH-model-006`, `BH-model-007`, `BH-model-008`, `BH-standardize-069`
+
+### 조정자 판정
+- 통과 → 병합. R2-01 followup 후보 → F-961. E2E 기대 변경(BH-model-006 · 007 · 008 · BH-standardize-069) → F-962.
