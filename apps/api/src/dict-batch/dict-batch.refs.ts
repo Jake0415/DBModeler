@@ -1,43 +1,51 @@
 /**
  * 엑셀 일괄 묶음의 공개 조회(T-P3-103) — 결재 목록 · 상세의 batch 칸(계약 approvals ApprovalBatchRef)과 묶음 응답의 docs가 같이 쓴다.
- * 묶음 표(intake.dict_batches · dict_batch_rows)는 dict-batch 모듈 것 — 결재 모듈은 이 함수로만 읽는다(설계 §3 모듈은 자기 표만).
- * 행 숫자(sub)는 저장하지 않고 행에서 센다(rules dictBatchPlan · dictBatchDocSub와 같은 갈래 — 신청 뒤 행은 바뀌지 않는다).
+ * 묶음 표(intake.dict_batches)는 dict-batch 모듈 것 — 결재 모듈은 이 함수로만 읽는다(설계 §3 모듈은 자기 표만).
+ *
+ * 행 숫자(sub)는 문서별 신청 시점 집계(TP3103-07 — 재판정 · 반려 뒤 보정으로 묶음 행이 바뀌어도 이전 문서 숫자는 그대로, 왕복 §7 결재함 건수 일치).
+ * 조정자 결정(수정 1): 신청된 문서의 항목은 신청 뒤 바뀌지 않으므로 그 문서의 appr.doc_items에서 센다 —
+ * - 단어 · 도메인 · 용어(행 하나 = 항목 하나): 미사용 = retire 항목 수, 신규 + 고른 후보 = add 항목 수, 변경 + 파일 값을 고른 충돌 = change 항목 수.
+ * - 항목으로 셀 수 없는 칸(고른 후보 · 충돌의 나눔, 보류 · 제외, 코드값 파일의 행 수 — 코드 그룹 하나 = 항목 하나)은 신청 때 첫 항목 after의 서버 칸
+ *   batchSub(apply.sql AFTER_BATCH_SUB_KEY — 신청 때 한 번 쓰고 반영도 남긴다)에서. 고른 후보 · 충돌은 add · change 수에서 뺀다.
  */
 import { sql } from 'drizzle-orm';
 import type { DbTx } from '@neodb/db';
 import type { DictBatchDocSub, DictBatchKind } from '@neodb/domain';
 import type { Db } from '../common/db.provider.js';
+import { AFTER_BATCH_SUB_KEY } from '../approvals/apply.sql.js';
 
 type Q = Db | DbTx;
 const rowsOf = <T>(r: unknown) => (r as { rows: T[] }).rows;
-const uuids = (xs: readonly string[]) => sql`array[${sql.join(xs.map((x) => sql`${x}`), sql`, `)}]::uuid[]`;
+const uuids = (xs: readonly string[]) => sql`${sql.param([...xs])}::uuid[]`;
+const tarr = (xs: readonly string[]) => sql`${sql.param([...xs])}::text[]`;
 
 export interface ApprovalBatchRefDto { id: string; no: string; part: number; kind: DictBatchKind; fileName: string; sub: DictBatchDocSub }
 
-/** 묶음별 결재 문서 행 숫자 — 신청(sub: 신규 · 변경 · 고른 후보 · 파일 값을 고른 충돌) · 미사용 · 보류 · 제외(나머지) */
-export async function batchDocSubs(q: Q, batchIds: readonly string[]): Promise<Map<string, DictBatchDocSub>> {
-  const ids = [...new Set(batchIds)];
-  if (!ids.length) return new Map();
-  const r = rowsOf<{ batch_id: string; new: string; chg: string; pick: string; conflict: string; unuse: string; hold: string; total: string }>(await q.execute(sql`
-    select batch_id,
-      count(*) filter (where st = 'new') as new,
-      count(*) filter (where st = 'chg') as chg,
-      count(*) filter (where st = 'pick' and pick is not null) as pick,
-      count(*) filter (where st = 'conflict' and choice = 'file') as conflict,
-      count(*) filter (where st = 'missing' and choice = 'unuse') as unuse,
-      count(*) filter (where st in ('waitDiff', 'pre')) as hold,
-      count(*) as total
-    from intake.dict_batch_rows where batch_id = any(${uuids(ids)}) group by batch_id`));
+export const EMPTY_SUB: DictBatchDocSub = { new: 0, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 0 };
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : Number(v ?? 0) || 0);
+
+/** 문서별 신청 시점 행 숫자 — 키 = 문서 ID. kind = 그 문서 묶음의 종류 */
+export async function docSubs(q: Q, docs: ReadonlyArray<{ id: string; kind: DictBatchKind }>): Promise<Map<string, DictBatchDocSub>> {
   const out = new Map<string, DictBatchDocSub>();
+  if (!docs.length) return out;
+  const r = rowsOf<{ doc_id: string; add: number; change: number; retire: number; sub: Record<string, unknown> | null }>(await q.execute(sql`
+    select i.doc_id,
+      count(*) filter (where i.op = 'add')::int as add,
+      count(*) filter (where i.op = 'change')::int as change,
+      count(*) filter (where i.op = 'retire')::int as retire,
+      (array_agg(i.after -> ${AFTER_BATCH_SUB_KEY}::text order by i.seq))[1] as sub
+    from appr.doc_items i where i.doc_id = any(${tarr(docs.map((d) => d.id))}) group by i.doc_id`));
+  const kindOf = new Map(docs.map((d) => [d.id, d.kind]));
   for (const x of r) {
-    const s = { new: Number(x.new), chg: Number(x.chg), pick: Number(x.pick), conflict: Number(x.conflict), unuse: Number(x.unuse), hold: Number(x.hold), ex: 0 };
-    s.ex = Number(x.total) - s.new - s.chg - s.pick - s.conflict - s.unuse - s.hold;
-    out.set(x.batch_id, s);
+    const s = x.sub ?? {};
+    const pick = num(s.pick), conflict = num(s.conflict);
+    const sub: DictBatchDocSub = kindOf.get(x.doc_id) === 'code'
+      ? { new: num(s.new), chg: num(s.chg), pick, conflict, unuse: num(s.unuse), hold: num(s.hold), ex: num(s.ex) }
+      : { new: Math.max(0, x.add - pick), chg: Math.max(0, x.change - conflict), pick, conflict, unuse: x.retire, hold: num(s.hold), ex: num(s.ex) };
+    out.set(x.doc_id, sub);
   }
   return out;
 }
-
-const EMPTY_SUB: DictBatchDocSub = { new: 0, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 0 };
 
 /** 문서 → 묶음 참조(엑셀 일괄 문서만 — 바구니 문서는 Map에 없다) */
 export async function loadBatchRefs(q: Q, docs: ReadonlyArray<{ id: string; batchId?: string | null; batchPart?: number | null }>): Promise<Map<string, ApprovalBatchRefDto>> {
@@ -47,11 +55,11 @@ export async function loadBatchRefs(q: Q, docs: ReadonlyArray<{ id: string; batc
   const bs = rowsOf<{ id: string; no: string; kind: DictBatchKind; file_name: string }>(
     await q.execute(sql`select id, no, kind, file_name from intake.dict_batches where id = any(${uuids(ids)})`));
   const byId = new Map(bs.map((b) => [b.id, b]));
-  const subs = await batchDocSubs(q, ids);
+  const subs = await docSubs(q, linked.flatMap((d) => { const b = byId.get(d.batchId!); return b ? [{ id: d.id, kind: b.kind }] : []; }));
   const out = new Map<string, ApprovalBatchRefDto>();
   for (const d of linked) {
     const b = byId.get(d.batchId!);
-    if (b) out.set(d.id, { id: b.id, no: b.no, part: Number(d.batchPart ?? 0), kind: b.kind, fileName: b.file_name, sub: subs.get(b.id) ?? { ...EMPTY_SUB } });
+    if (b) out.set(d.id, { id: b.id, no: b.no, part: Number(d.batchPart ?? 0), kind: b.kind, fileName: b.file_name, sub: subs.get(d.id) ?? { ...EMPTY_SUB } });
   }
   return out;
 }

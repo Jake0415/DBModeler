@@ -6,7 +6,8 @@ import {
   encodeListCursor, parseBasket, parseExport, parseFixes, parseListQuery, parseMapping, parseRevalidate, parseRowsQuery, parseSubmit,
 } from '../../src/dict-batch/dict-batch-input.js';
 import { dictUploadKey, displayName, editSheet, rowSig, sniffType } from '../../src/dict-batch/dict-batch-files.js';
-import { batchToken, keepPick, toRequestItems } from '../../src/dict-batch/dict-batch.service.js';
+import { batchToken, judgementChanged, keepPick, toRequestItems } from '../../src/dict-batch/dict-batch.service.js';
+import type { RowRow } from '../../src/dict-batch/dict-batch.sql.js';
 import { attachment, colName, writeXlsx, xlsxParts } from '../../src/dict-batch/xlsx-write.js';
 import type { DictRowJudgement } from '@neodb/rules';
 
@@ -153,7 +154,15 @@ describe('결재 항목 → 신청 항목 · 고른 후보 · 토큰', () => {
   it('[T-P3-103][TP3101-04] 코드값 — 코드 그룹 하나 = 항목 하나, 값 목록 = 저장 값 + 파일 행 병합(반영은 목록을 통째로 바꾼다)', () => {
     const got = toRequestItems('code', [{ key: 'code:성별코드', kind: 'code', op: 'change', id: 'C-1', ver: 2, name: '성별코드', vals: [{ v: 'M', nm: '남자', ord: 0 }, { v: 'U', nm: '모름', ord: 3 }], rows: [2, 3] }], [],
       { 성별코드: { vals: [{ v: 'M', nm: '남', ord: 1 }, { v: 'F', nm: '여', ord: 2 }] } });
-    expect(got).toEqual([{ key: 'code:성별코드', kind: 'code', op: 'change', itemId: 'C-1', itemVer: 2, name: '성별코드', abbr: '', after: { values: [{ value: 'M', meaning: '남자', sort: 1 }, { value: 'F', meaning: '여', sort: 2 }, { value: 'U', meaning: '모름', sort: 3 }] } }]);
+    expect(got).toEqual([{ key: 'code:성별코드', kind: 'code', op: 'change', itemId: 'C-1', itemVer: 2, name: '성별코드', abbr: '', after: { values: [{ value: 'M', meaning: '남자', sort: 1, parentValue: null }, { value: 'F', meaning: '여', sort: 2, parentValue: null }, { value: 'U', meaning: '모름', sort: 3, parentValue: null }] } }]);
+  });
+
+  it('[T-P3-103][TP3103-02] 코드값 병합 — 저장 값의 상위 코드값(parentValue)을 보존한다(고친 값 · 고치지 않은 값 모두), 새 값은 null', () => {
+    const got = toRequestItems('code', [{ key: 'code:지역코드', kind: 'code', op: 'change', id: 'C-2', ver: 1, name: '지역코드', vals: [{ v: 'B', nm: '나나', ord: 2 }, { v: 'C', nm: '다', ord: 3 }], rows: [2, 3] }], [],
+      { 지역코드: { vals: [{ v: 'A', nm: '가', ord: 1 }, { v: 'B', nm: '나', ord: 2 }] } }, { 지역코드: { A: null, B: 'A' } });
+    expect(got[0]!.after).toEqual({ values: [
+      { value: 'A', meaning: '가', sort: 1, parentValue: null }, { value: 'B', meaning: '나나', sort: 2, parentValue: 'A' }, { value: 'C', meaning: '다', sort: 3, parentValue: null },
+    ] });
   });
 
   it('[MD-09] 고른 후보 행은 분류 pick 유지(후보 목록은 앞 판정 것) — 고르지 않았거나 후보가 없으면 그대로', () => {
@@ -162,6 +171,21 @@ describe('결재 항목 → 신청 항목 · 고른 후보 · 토큰', () => {
     expect(keepPick(j, null, ['a', 'b'])).toBe(j);
     expect(keepPick(j, 0, ['a'])).toBe(j);
     expect(keepPick({ ...j, st: 'err' }, 1, ['a', 'b']).st).toBe('err');
+  });
+
+  it('[T-P3-103][TP3103-03] 기존 용어(변경 chg)에 고른 후보 — 분류 chg 그대로(결재 항목 변경 · 기존 ID), 후보 목록만 남긴다', () => {
+    const j = { st: 'chg', cands: null, itemId: 'T-1', curVer: 3 } as unknown as DictRowJudgement;
+    expect(keepPick(j, 0, ['a', 'b'])).toMatchObject({ st: 'chg', cands: ['a', 'b'], itemId: 'T-1', curVer: 3 });
+  });
+
+  it('[T-P3-103][TP3103-04][TP3103-05] 저장 판정 ↔ 재판정 차이 — 분류 · 신청 값(병합 · 약어) · 현재 사전 값(old)', () => {
+    const stored = { st: 'chg', name: '잔액', abbr: 'BAL', eng: 'balance', descr: null, old: { eng: 'bal' } } as unknown as RowRow;
+    const j = (o: Partial<DictRowJudgement>) => ({ st: 'chg', values: { name: '잔액', abbr: 'BAL', eng: 'balance' }, old: { eng: 'bal' }, ...o }) as DictRowJudgement;
+    expect(judgementChanged('word', stored, j({}))).toBe(false);
+    expect(judgementChanged('word', stored, j({ st: 'waitDiff' }))).toBe(true);
+    expect(judgementChanged('word', stored, j({ values: { name: '잔액', abbr: 'BAL', eng: 'bal2' } }))).toBe(true);
+    expect(judgementChanged('word', stored, j({ old: { eng: 'bal', desc: '' } }))).toBe(true);
+    expect(judgementChanged('word', stored, j({ old: { eng: 'bal' }, values: { name: '잔액', abbr: 'BAL', eng: 'balance', desc: '' } }))).toBe(false);
   });
 
   it('[T-P3-103][F-979] 토큰 = sha256(dictBatchTokenBody) — 보정 판 · 사전 세대 · 검수 기준 판이 바뀌면 달라진다', () => {

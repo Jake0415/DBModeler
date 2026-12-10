@@ -3,22 +3,24 @@ import os from 'node:os';
 import path from 'node:path';
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { and, eq, like } from 'drizzle-orm';
+import { eq, like, sql } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { type DictRowValues, type Role } from '@neodb/domain';
-import { classifyDictRows } from '@neodb/rules';
-import { loadRulesCtx } from '../../src/approvals/approvals.sql.js';
-import { currentBasis, loadBatchJudge, type StoredRow } from '../../src/dict-batch/dict-batch-ctx.js';
-import { batchToken, judgedCols } from '../../src/dict-batch/dict-batch.service.js';
+import { currentBasis } from '../../src/dict-batch/dict-batch-ctx.js';
+import { batchToken } from '../../src/dict-batch/dict-batch.service.js';
 import { countRows, valueCols } from '../../src/dict-batch/dict-batch.sql.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
 // T-P3-103 통합 — 사전 엑셀 일괄 API를 실제 DB(Testcontainers · 앱 계정)로: 올리기(multipart 20MB · 업로드 번호 · 불변 키 · outbox intake.read) →
-// 읽기 결과(worker 102 몫 — 여기서는 같은 rules 판정 · 같은 ctx 함수로 행을 채운다) → 행 쪽 · 보정 · 계획 → 신청(§13.4 한 트랜잭션 · 결재 문서 batch 칸) →
+// 읽기 결과(worker 102 몫 — 여기서는 worker가 저장하는 판정 행을 독립 픽스처로 넣는다. API 판정 함수를 부르지 않는다 — TP3103-09) → 행 쪽 · 보정 · 계획 → 신청(§13.4 한 트랜잭션 · 결재 문서 batch 칸) →
 // 낡은 제출 409 · 결재 목록 · 상세 batch → DA · 최종 승인 반영 → 반영본 · 가이드 · 편집용 내려받기(기준본 · 행 서명).
 
 type J = Record<string, unknown>;
+/** worker 판정 행 픽스처(묶음 행 칸) */
+type Fx = { v: DictRowValues; st: string; rule?: string; bad?: string; why?: string; old?: Record<string, string>; cands?: string[]; itemId?: string; itemVer?: number; doc?: string; word?: string; three?: Array<Record<string, string>> };
+const nw = (v: DictRowValues): Fx => ({ v, st: 'new', why: '신규' });
+const er = (v: DictRowValues, rule = 'D-DUPNAME', bad = 'name'): Fx => ({ v, st: 'err', rule, bad, why: '같은 이름' });
 const BT = schema.dictBatches, RW = schema.dictBatchRows, D = schema.documents, I = schema.docItems, OB = schema.outboxEvents, AE = schema.auditEvents, BLI = schema.dictBaselineItems;
 const ACCOUNTS: Record<string, Role[]> = { tmod: ['modeler'], tmod2: ['modeler'], tda: ['da'], town: ['owner'], tadm: ['admin'] };
 
@@ -60,21 +62,23 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     try { body = res.json(); } catch { body = { raw: res.body }; }
     return { status: res.statusCode, body, cookie: null, headers: res.headers as J, raw: res.body };
   }
-  /** worker 읽기(T-P3-102) 대신 — 행을 넣고 API와 같은 ctx · 같은 rules 판정으로 채운 뒤 ready · counts · 토큰(dictRev · checkVer = 지금) */
-  async function fakeRead(id: string, rows: DictRowValues[]): Promise<number> {
+  /**
+   * worker 읽기(T-P3-102) 대신 — worker가 저장하는 판정 행(묶음 행 칸: 값 · 분류 · 규칙 · old · 후보 · 문서)을 시험이 직접 적은 독립 픽스처로 넣고 ready · counts · 토큰.
+   * API 판정(loadBatchJudge · classifyDictRows)을 부르지 않는다(TP3103-09) — API 재판정(계획 · 신청)이 픽스처와 다르면 계획 blocks · 신청 409로 드러난다.
+   */
+  async function fakeRead(id: string, rows: Fx[]): Promise<number> {
     const [b] = await pg.db.select().from(BT).where(eq(BT.id, id));
     await pg.db.delete(RW).where(eq(RW.batchId, id));
-    await pg.db.insert(RW).values(rows.map((v, i) => ({ batchId: id, n: i + 1, r: i + 2, ...valueCols(v), st: 'new' as const, why: '' })));
-    const { ctx: rctx, users } = await loadRulesCtx(pg.db);
-    const stored: StoredRow[] = rows.map((v, i) => ({ n: i + 1, r: i + 2, itemId: null, itemVer: null, values: v, st: 'new', rule: null, bad: null, why: '', pick: null, choice: null, unuseWhy: null }));
-    const { ctx, inputs } = await loadBatchJudge(pg.db, users.get(b!.by)!, rctx, b!.kind, stored);
-    for (const j of classifyDictRows(inputs, ctx)) await pg.db.update(RW).set(judgedCols(j)).where(and(eq(RW.batchId, id), eq(RW.n, j.n)));
+    await pg.db.insert(RW).values(rows.map((x, i) => ({
+      batchId: id, n: i + 1, r: i + 2, ...valueCols(x.v), st: x.st as 'new', rule: x.rule ?? null, bad: x.bad ?? null, why: x.why ?? '', old: x.old ?? null,
+      cands: x.cands ?? null, itemId: x.itemId ?? null, itemVer: x.itemVer ?? null, doc: x.doc ?? null, word: x.word ?? null, three: x.three ?? null,
+    })));
     const basis = await currentBasis(pg.db);
     const rev = Number(b!.rev) + 1;
     await pg.db.update(BT).set({ status: 'ready', rowsTotal: rows.length, rowsDone: rows.length, counts: await countRows(pg.db, id), checkVer: basis.checkVer, dictRev: basis.dictRev, token: batchToken(b!, basis), rev }).where(eq(BT.id, id));
     return rev;
   }
-  async function readyBatch(who: string, kind: string, rows: DictRowValues[]): Promise<{ id: string; no: string; rev: number }> {
+  async function readyBatch(who: string, kind: string, rows: Fx[]): Promise<{ id: string; no: string; rev: number }> {
     const u = await upload(who, { kind }, { name: `${kind}_일괄.xlsx`, data: await xlsxOf(['이름'], [['x']]) });
     expect(u.status, JSON.stringify(u.body)).toBe(202);
     return { id: u.body.id as string, no: u.body.no as string, rev: await fakeRead(u.body.id as string, rows) };
@@ -142,7 +146,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
 
   it('[T-P3-103][MD-38] 묶음 · 행 쪽(키셋 · 분류 · 검색) · 남의 묶음 404 · excel.viewall(DA) 보기 · who=all 403', async () => {
     const { id } = await readyBatch('tmod', 'word', [
-      { name: '주문', abbr: 'ORD', eng: 'order' }, { name: '상품', abbr: 'PRD', eng: 'product' }, { name: '고객', abbr: 'CSTM', eng: 'customer' }, { name: '배송', abbr: 'DLV', eng: 'delivery' },
+      nw({ name: '주문', abbr: 'ORD', eng: 'order' }), nw({ name: '상품', abbr: 'PRD', eng: 'product' }), er({ name: '고객', abbr: 'CSTM', eng: 'customer' }), nw({ name: '배송', abbr: 'DLV', eng: 'delivery' }),
     ]);
     const g = await req('GET', `/dict-batches/${id}`, { who: 'tmod' });
     expect(g.status, JSON.stringify(g.body)).toBe(200);
@@ -169,7 +173,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
   });
 
   it('[T-P3-103][MD-38] 보정 — 미리보기(저장 없음) · 저장(fix_rev · fixed · counts) · 찾아 바꾸기 서버 검증(규칙에 안 맞으면 건너뜀) · 403 · 404 · 409', async () => {
-    const { id, rev } = await readyBatch('tmod', 'word', [{ name: '고객', abbr: 'CSTM', eng: 'customer' }, { name: '지역', abbr: 'RGN', eng: 'region' }]);
+    const { id, rev } = await readyBatch('tmod', 'word', [er({ name: '고객', abbr: 'CSTM', eng: 'customer' }), nw({ name: '지역', abbr: 'RGN', eng: 'region' })]);
     expect((await rowsOf(id)).items[0]).toMatchObject({ st: 'err' });
     const body = { source: 'cell', edits: [{ n: 1, values: { name: '고객등급', abbr: 'CUSTGR' } }] };
     const pv = await req('POST', `/dict-batches/${id}/fixes`, { who: 'tmod', ifMatch: rev, body: { ...body, preview: true } });
@@ -202,7 +206,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
   it('[T-P3-103][MD-09][TP3101-02] 용어 분해 후보 — 고른 분해(parts)가 계획 · 결재 항목 · doc_items까지 가고 결재 재검사가 막지 않는다', async () => {
     await W('W-3', '고객번', 'CSTB');
     await W('W-4', '호', 'HO');
-    const { id, rev } = await readyBatch('tmod', 'term', [{ name: '고객번호', dom: '번호V20', desc: '고객 식별 번호' }]);
+    const { id, rev } = await readyBatch('tmod', 'term', [{ v: { name: '고객번호', dom: '번호V20', desc: '고객 식별 번호' }, st: 'pick', why: '분해 후보 2개(MD-09)', cands: ['고객번+호 · CSTB_HO', '고객+번호 · CUST_NO'] }]);
     const r0 = (await rowsOf(id)).items[0]!;
     expect(r0.st).toBe('pick');
     const cands = r0.cands as string[];
@@ -227,7 +231,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
   });
 
   it('[T-P3-103][§13.4][F-979] 신청 — 토큰(보정 뒤 fix · 사전 바뀜 dict 409 DICT_BATCH_CHANGED) · 한 트랜잭션 문서(batch_id · part 0 · key · 제목) · 결재함 batch 칸 · 반영 · 반영본', async () => {
-    const { id, no, rev } = await readyBatch('tmod', 'word', [{ name: '계약', abbr: 'CNTR', eng: 'contract' }, { name: '고객', abbr: 'CSTM', eng: 'customer' }, { name: '지점', abbr: 'BRNC', eng: 'branch' }]);
+    const { id, no, rev } = await readyBatch('tmod', 'word', [nw({ name: '계약', abbr: 'CNTR', eng: 'contract' }), er({ name: '고객', abbr: 'CSTM', eng: 'customer' }), nw({ name: '지점', abbr: 'BRNC', eng: 'branch' })]);
     const plan = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
     expect(plan.body).toMatchObject({ sub: { new: 2, ex: 1 }, blocks: [] });
     expect((plan.body.items as J[]).map((x) => x.name)).toEqual(['계약', '지점']);
@@ -252,7 +256,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect(rv.status, JSON.stringify(rv.body)).toBe(202);
     expect(rv.body).toMatchObject({ status: 'reading', rev: rev + 2 });
     expect((await pg.db.select().from(OB).where(eq(OB.bizKey, `dictbatch:${id}:read:${rev + 2}`))).length).toBe(1);
-    const rev2 = await fakeRead(id, [{ name: '계약', abbr: 'CNTR', eng: 'contract' }, { name: '고객', abbr: 'CSTM', eng: 'customer' }, { name: '지점', abbr: 'BRNC', eng: 'branch office' }]);
+    const rev2 = await fakeRead(id, [nw({ name: '계약', abbr: 'CNTR', eng: 'contract' }), er({ name: '고객', abbr: 'CSTM', eng: 'customer' }), nw({ name: '지점', abbr: 'BRNC', eng: 'branch office' })]);
     const plan3 = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
     expect(plan3.body.blocks).toEqual([]);
     expect((await req('POST', `/dict-batches/${id}/submit`, { who: 'tmod2', ifMatch: rev2, idem: `c-${id}`, body: { token: plan3.body.token, why: '남의 것', ackWarn: true } })).body).toMatchObject({ code: 'NOT_FOUND' });
@@ -297,7 +301,9 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
       body: { type: 'dict', basket: 'bk-1', title: '번호 영문명', why: '먼저 고침', items: [{ key: 'a', kind: 'word', op: 'change', itemId: 'W-2', itemVer: 1, name: '번호', abbr: 'NO', after: { eng: 'number' } }] },
     });
     expect(basket.status, JSON.stringify(basket.body)).toBe(201);
-    const { id, rev } = await readyBatch('tmod', 'word', [{ name: '번호', abbr: 'NO', eng: 'num' }, { name: '은행', abbr: 'BANK', eng: 'bank' }]);
+    const { id, rev } = await readyBatch('tmod', 'word', [
+      { v: { name: '번호', abbr: 'NO', eng: 'num' }, st: 'waitDiff', doc: basket.body.id as string, why: '진행 중(같은 항목의 다른 변경) — 고친 값 보류', old: { eng: '' } }, nw({ name: '은행', abbr: 'BANK', eng: 'bank' }),
+    ]);
     const rs = (await rowsOf(id)).items;
     expect(rs[0]).toMatchObject({ st: 'waitDiff', doc: basket.body.id });
     const plan = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
@@ -321,7 +327,8 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     await pg.owner.db.insert(schema.codes).values({ id: 'C-1', src: 'org', name: '성별코드', chosung: '', ver: 2 } as never);
     await pg.owner.db.insert(schema.codeValues).values([{ codeId: 'C-1', value: 'M', meaning: '남', sort: 1 }, { codeId: 'C-1', value: 'F', meaning: '여', sort: 2 }]);
     const { id } = await readyBatch('tmod', 'code', [
-      { grp: '성별코드', v: 'M', nm: '남', ord: '1' }, { grp: '성별코드', v: 'F', nm: '여자', ord: '2' }, { grp: '성별코드', v: 'U', nm: '모름', ord: '3' }, { grp: '성별코드', v: 'U', nm: '중복', ord: '4' },
+      { v: { grp: '성별코드', v: 'M', nm: '남', ord: '1' }, st: 'same' }, { v: { grp: '성별코드', v: 'F', nm: '여자', ord: '2' }, st: 'chg', old: { nm: '여' } },
+      nw({ grp: '성별코드', v: 'U', nm: '모름', ord: '3' }), er({ grp: '성별코드', v: 'U', nm: '중복', ord: '4' }, 'CV-DUP', 'v'),
     ]);
     expect((await rowsOf(id)).items.map((r) => [r.st, r.rule])).toEqual([['same', null], ['chg', null], ['new', null], ['err', 'CV-DUP']]);
     const plan = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
@@ -331,7 +338,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
   });
 
   it('[T-P3-103][MD-38] 묶음 파일 — 원본 · 오류 가이드 · 반영 전 반영본 409 · 바구니 건수 · 버리기', async () => {
-    const { id, rev } = await readyBatch('tmod', 'word', [{ name: '고객', abbr: 'CSTM', eng: 'customer' }]);
+    const { id, rev } = await readyBatch('tmod', 'word', [er({ name: '고객', abbr: 'CSTM', eng: 'customer' })]);
     const orig = await api.app.inject({ method: 'GET', url: `/api/v1/dict-batches/${id}/files/original`, cookies: { neodb_sid: ck.tmod! } });
     expect(orig.statusCode).toBe(200);
     expect(orig.headers['content-disposition']).toContain("filename*=UTF-8''word_");
@@ -372,4 +379,247 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect(blank.headers['x-baseline-id']).toBeUndefined();
     expect((await req('POST', '/dict-exports', { who: 'tmod', body: { kind: 'x', scope: 'org' } })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'kind' });
   });
+  /* ---------- 수정 1(리뷰 TP3103-01 ~ 09) ---------- */
+
+  const docRev = async (docId: string) => Number((await pg.db.select({ rev: D.rev }).from(D).where(eq(D.id, docId)))[0]!.rev);
+  const act = async (who: string, docId: string, kind: 'approve' | 'reject' | 'reject-items' | 'withdraw', body: J = {}) =>
+    req('POST', `/approvals/${docId}/${kind}`, { who, ifMatch: await docRev(docId), body });
+  /** DA → 최종 승인(반영) */
+  async function finish(docId: string): Promise<void> {
+    const a = await act('tda', docId, 'approve');
+    expect(a.status, JSON.stringify(a.body)).toBe(200);
+    const f = await act('town', docId, 'approve');
+    expect(f.status, JSON.stringify(f.body)).toBe(200);
+  }
+  const batchRev = async (id: string) => ((await req('GET', `/dict-batches/${id}`, { who: 'tmod' })).body.batch as { rev: number }).rev;
+  async function submitNow(id: string, idem: string, why = '일괄 신청'): Promise<Reply> {
+    const plan = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
+    expect(plan.status, JSON.stringify(plan.body)).toBe(200);
+    return req('POST', `/dict-batches/${id}/submit`, { who: 'tmod', ifMatch: await batchRev(id), idem, body: { token: plan.body.token, why, ackWarn: true } });
+  }
+  const docIdOf = (r: Reply) => ((r.body.docs as J[]).at(-1)!.id as string);
+
+  it('[T-P3-103][TP3103-01] 3방향 병합 기준본 = 반영 이력 before.ver — V1 파일에서 설명만 고치고 그사이 V2에서 영문명이 바뀌면 V2 영문명이 보존된다', async () => {
+    await W('W-21', '주소', 'ADDR', { eng: 'address', description: '설명1' });
+    const bk = await req('POST', '/approvals', {
+      who: 'tmod2', idem: 'bk-21',
+      body: { type: 'dict', basket: 'bk-21', title: '주소 고침', why: '영문명 · 설명 고침', items: [{ key: 'a', kind: 'word', op: 'change', itemId: 'W-21', itemVer: 1, name: '주소', abbr: 'ADDR', after: { eng: 'addr2', description: '설명2' } }] },
+    });
+    expect(bk.status, JSON.stringify(bk.body)).toBe(201);
+    await finish(bk.body.id as string);
+    expect((await pg.db.select().from(schema.words).where(eq(schema.words.id, 'W-21')))[0]).toMatchObject({ ver: 2, eng: 'addr2', description: '설명2' });
+    // 반영 이력: item_ver = 새 버전(2), before.ver = 기준본 버전(1)
+    const [hist] = await pg.db.select().from(I).where(eq(I.docId, bk.body.id as string));
+    expect(hist).toMatchObject({ itemVer: 2, before: expect.objectContaining({ ver: 1, eng: 'address' }) });
+    // worker 판정 행: V1 파일(영문명은 그대로, 설명은 고침) — 설명이 양쪽에서 다르게 바뀌어 충돌(3방향 base = V1)
+    const { id, rev } = await readyBatch('tmod', 'word', [{
+      v: { name: '주소', abbr: 'ADDR', eng: 'address', desc: '설명3' }, st: 'conflict', itemId: 'W-21', itemVer: 1, why: '내려받은 뒤 설명 변경(V1 → V2)',
+      three: [{ field: 'desc', base: '설명1', cur: '설명2', file: '설명3' }],
+    }]);
+    const p0 = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
+    expect(p0.body).toMatchObject({ sub: { conflict: 0, ex: 1 }, blocks: ['신청할 행이 없습니다'] });
+    // 파일 값 선택 → 충돌 칸(설명)만 파일 값, 파일이 안 바꾼 영문명은 V2 값 유지
+    const fx = await req('POST', `/dict-batches/${id}/fixes`, { who: 'tmod', ifMatch: rev, body: { source: 'choice', edits: [{ n: 1, choice: 'file' }] } });
+    expect(fx.status, JSON.stringify(fx.body)).toBe(200);
+    expect(fx.body.rows).toEqual([expect.objectContaining({ values: expect.objectContaining({ eng: 'addr2', desc: '설명3' }) })]);
+    const plan = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
+    expect(plan.body.blocks).toEqual([]);
+    expect(plan.body.items).toEqual([expect.objectContaining({ op: 'change', id: 'W-21', ver: 2, eng: 'addr2', desc: '설명3' })]);
+    const sb = await submitNow(id, `s21-${id}`);
+    expect(sb.status, JSON.stringify(sb.body)).toBe(201);
+    const [it0] = await pg.db.select().from(I).where(eq(I.docId, docIdOf(sb)));
+    expect(it0!.after).toMatchObject({ eng: 'addr2', description: '설명3' });
+  });
+
+  it('[T-P3-103][TP3103-02] 코드값 일부만 고치면 그 값만 — 사용 중 값만 병합 · 상위 코드값(parentValue) 보존 · 미사용 값은 되살리지 않는다', async () => {
+    await pg.owner.db.insert(schema.codes).values({ id: 'C-2', src: 'org', name: '지역코드', chosung: '' } as never);
+    await pg.owner.db.insert(schema.codeValues).values([
+      { codeId: 'C-2', value: 'A', meaning: '가', sort: 1 }, { codeId: 'C-2', value: 'B', meaning: '나', sort: 2, parentValue: 'A' },
+      { codeId: 'C-2', value: 'X', meaning: '엑스', sort: 3, status: 'retired' },
+    ] as never);
+    const { id } = await readyBatch('tmod', 'code', [{ v: { grp: '지역코드', v: 'B', nm: '나나', ord: '2' }, st: 'chg', why: '코드값명 변경', old: { nm: '나' } }]);
+    const plan = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
+    expect(plan.body).toMatchObject({ sub: { chg: 1 }, blocks: [] });
+    const sb = await submitNow(id, `s22-${id}`);
+    expect(sb.status, JSON.stringify(sb.body)).toBe(201);
+    const [it0] = await pg.db.select().from(I).where(eq(I.docId, docIdOf(sb)));
+    expect((it0!.after as { values: unknown[] }).values).toEqual([
+      { value: 'A', meaning: '가', sort: 1, parentValue: null }, { value: 'B', meaning: '나나', sort: 2, parentValue: 'A' },
+    ]);
+    await finish(docIdOf(sb));
+    const vs = await pg.db.select({ v: schema.codeValues.value, nm: schema.codeValues.meaning, p: schema.codeValues.parentValue, st: schema.codeValues.status })
+      .from(schema.codeValues).where(eq(schema.codeValues.codeId, 'C-2')).orderBy(schema.codeValues.value);
+    expect(vs).toEqual([{ v: 'A', nm: '가', p: null, st: 'active' }, { v: 'B', nm: '나나', p: 'A', st: 'active' }, { v: 'X', nm: '엑스', p: null, st: 'retired' }]);
+  });
+
+  it('[T-P3-103][TP3103-03][MD-09] 기존 용어 이름을 고치고 분해 후보를 고르면 — 분류 chg · 결재 항목 변경(기존 ID · 현재 버전) · 고른 분해 parts', async () => {
+    await W('W-31', '계좌', 'ACCT');
+    await W('W-32', '계좌번', 'ACBN');
+    await pg.owner.db.insert(schema.terms).values({ id: 'T-31', src: 'org', name: '계좌번호구', abbr: 'ACCT_NO_X', chosung: '', domainId: 'D-1' } as never);
+    const { id, rev } = await readyBatch('tmod', 'term', [{
+      v: { name: '계좌번호', dom: '번호V20', desc: '계좌 번호' }, st: 'pick', itemId: 'T-31', itemVer: 1, why: '분해 후보 2개(MD-09)', cands: ['계좌번+호 · ACBN_HO', '계좌+번호 · ACCT_NO'],
+    }]);
+    const pick = 1;
+    const fx = await req('POST', `/dict-batches/${id}/fixes`, { who: 'tmod', ifMatch: rev, body: { source: 'pick', edits: [{ n: 1, pick }] } });
+    expect(fx.status, JSON.stringify(fx.body)).toBe(200);
+    expect(fx.body.rows).toEqual([expect.objectContaining({ st: 'chg', pick, itemId: 'T-31', cands: ['계좌번+호 · ACBN_HO', '계좌+번호 · ACCT_NO'] })]);
+    const plan = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
+    expect(plan.body).toMatchObject({ sub: { chg: 1, pick: 0, new: 0 }, blocks: [] });
+    expect(plan.body.items).toEqual([expect.objectContaining({ op: 'change', id: 'T-31', ver: 1, name: '계좌번호', abbr: 'ACCT_NO', parts: ['계좌', '번호'] })]);
+  });
+
+  it('[T-P3-103][TP3103-04] 계획을 본 뒤 앞선 신청이 회수돼 보류 행이 신청 대상으로 바뀌면 — 같은 토큰으로 신청해도 409 DICT_BATCH_CHANGED(rows = 그 행) · 계획 blocks', async () => {
+    await W('W-41', '계정', 'ACNT');
+    const bk = await req('POST', '/approvals', {
+      who: 'tmod2', idem: 'bk-41',
+      body: { type: 'dict', basket: 'bk-41', title: '계정 영문명', why: '먼저 고침', items: [{ key: 'a', kind: 'word', op: 'change', itemId: 'W-41', itemVer: 1, name: '계정', abbr: 'ACNT', after: { eng: 'account' } }] },
+    });
+    expect(bk.status, JSON.stringify(bk.body)).toBe(201);
+    const { id, rev } = await readyBatch('tmod', 'word', [
+      { v: { name: '계정', abbr: 'ACNT', eng: 'acnt' }, st: 'waitDiff', why: '진행 중(같은 항목의 다른 변경) — 고친 값 보류', old: { eng: '' } }, nw({ name: '예금', abbr: 'DPST', eng: 'deposit' }),
+    ]);
+    const plan = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
+    expect(plan.body).toMatchObject({ sub: { new: 1, hold: 1 }, blocks: [] });
+    const wd = await act('tmod2', bk.body.id as string, 'withdraw', { why: '취소' });
+    expect(wd.status, JSON.stringify(wd.body)).toBe(200);
+    expect((await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' })).body.blocks).toEqual(['검증한 뒤 판정이 바뀐 행 1건 — [다시 검증]한 뒤 신청하세요']);
+    const sb = await req('POST', `/dict-batches/${id}/submit`, { who: 'tmod', ifMatch: rev, idem: `s41-${id}`, body: { token: plan.body.token, why: '신청', ackWarn: true } });
+    expect(sb.status, JSON.stringify(sb.body)).toBe(409);
+    expect(sb.body).toMatchObject({ code: 'DICT_BATCH_CHANGED', detail: { what: 'dict', rows: [1] } });
+    expect((await pg.db.select().from(D).where(eq(D.batchId, id))).length).toBe(0);
+  });
+
+  it('[T-P3-103][TP3103-05] 사전이 바뀌어 409일 때 rows — 분류는 그대로(chg)여도 현재 값 · 버전이 달라진 행을 담는다', async () => {
+    await W('W-51', '잔액', 'BAL', { eng: 'bal' });
+    const { id } = await readyBatch('tmod', 'word', [{ v: { name: '잔액', abbr: 'BAL', eng: 'balance' }, st: 'chg', why: '변경', old: { eng: 'bal' } }, nw({ name: '이자', abbr: 'INTR', eng: 'interest' })]);
+    const plan = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
+    expect(plan.body).toMatchObject({ sub: { new: 1, chg: 1 }, blocks: [] });
+    await pg.owner.db.update(schema.words).set({ description: '계좌 잔액', ver: 2 } as never).where(eq(schema.words.id, 'W-51'));
+    const sb = await req('POST', `/dict-batches/${id}/submit`, { who: 'tmod', ifMatch: await batchRev(id), idem: `s51-${id}`, body: { token: plan.body.token, why: '신청', ackWarn: true } });
+    expect(sb.status, JSON.stringify(sb.body)).toBe(409);
+    expect(sb.body).toMatchObject({ code: 'DICT_BATCH_CHANGED', detail: { what: 'dict', rows: [1] } });
+  });
+
+  it('[T-P3-103][TP3103-07][TP3103-09] 결재 batch.sub는 문서별 신청 시점 — 같은 Idempotency-Key 재전송 · 반려 뒤 보정 · 재신청 · 회수 뒤 재신청에도 앞 문서 숫자 그대로', async () => {
+    const { id } = await readyBatch('tmod', 'word', [nw({ name: '가람', abbr: 'GRM', eng: 'garam' }), nw({ name: '나래', abbr: 'NRE', eng: 'narae' })]);
+    const p1 = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
+    const r1 = await batchRev(id);
+    const body1 = { token: p1.body.token, why: '일괄 신청', ackWarn: true };
+    const s1 = await req('POST', `/dict-batches/${id}/submit`, { who: 'tmod', ifMatch: r1, idem: `s71-${id}`, body: body1 });
+    expect(s1.status, JSON.stringify(s1.body)).toBe(201);
+    const d1 = docIdOf(s1);
+    // 같은 Idempotency-Key 재전송(같은 요청) → 같은 응답 · 문서 하나
+    const again = await req('POST', `/dict-batches/${id}/submit`, { who: 'tmod', ifMatch: r1, idem: `s71-${id}`, body: body1 });
+    expect(again.status, JSON.stringify(again.body)).toBe(201);
+    expect(docIdOf(again)).toBe(d1);
+    expect((await pg.db.select().from(D).where(eq(D.batchId, id))).length).toBe(1);
+    const sub1 = { new: 2, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 0 };
+    expect((await req('GET', `/approvals/${d1}`, { who: 'tda' })).body.batch).toMatchObject({ sub: sub1 });
+    // 반려 → 보완(2행 이름을 사전에 있는 이름으로 → 오류) → 재신청: 문서 2의 숫자는 새 판정, 문서 1은 그대로
+    expect((await act('tda', d1, 'reject', { why: '다시' })).status).toBe(200);
+    const fx = await req('POST', `/dict-batches/${id}/fixes`, { who: 'tmod', ifMatch: await batchRev(id), body: { source: 'cell', edits: [{ n: 2, values: { name: '고객', abbr: 'CSTM' } }] } });
+    expect(fx.status, JSON.stringify(fx.body)).toBe(200);
+    expect(fx.body.rows).toEqual([expect.objectContaining({ st: 'err' })]);
+    const s2 = await submitNow(id, `s72-${id}`);
+    expect(s2.status, JSON.stringify(s2.body)).toBe(201);
+    const d2 = docIdOf(s2);
+    expect(d2).not.toBe(d1);
+    const sub2 = { new: 1, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 1 };
+    expect((await req('GET', `/approvals/${d1}`, { who: 'tda' })).body.batch).toMatchObject({ sub: sub1 });
+    expect((await req('GET', `/approvals/${d2}`, { who: 'tda' })).body.batch).toMatchObject({ sub: sub2 });
+    // 회수 → 같은 내용으로 재신청(문서 3) — 앞 두 문서 숫자 그대로, 묶음 docs에도 문서별로
+    expect((await act('tmod', d2, 'withdraw', { why: '다시 낼게요' })).status).toBe(200);
+    const s3 = await submitNow(id, `s73-${id}`);
+    expect(s3.status, JSON.stringify(s3.body)).toBe(201);
+    expect((s3.body.docs as Array<{ id: string; step: string; sub: unknown }>).map((d) => [d.id, d.step, d.sub])).toEqual([
+      [d1, 'rejected', sub1], [d2, 'withdrawn', sub2], [docIdOf(s3), 'da', sub2],
+    ]);
+    const list = await req('GET', '/approvals?box=all&limit=200', { who: 'tda' });
+    expect((list.body.items as J[]).find((x) => x.id === d1)).toMatchObject({ batch: { sub: sub1 } });
+    // 신청 시점 행 숫자는 서버 칸 — 결재 상세 항목 after에 드러나지 않는다
+    expect(JSON.stringify((await req('GET', `/approvals/${d1}`, { who: 'tda' })).body.items)).not.toContain('batchSub');
+  });
+
+  it('[T-P3-103][TP3103-07] 서버 칸 batchSub — 결재 신청 입력 after의 같은 키는 버리고, 반영(apply)은 남긴다', async () => {
+    await W('W-71', '다온', 'DAON');
+    const bk = await req('POST', '/approvals', {
+      who: 'tmod', idem: 'bk-71',
+      body: { type: 'dict', basket: 'bk-71', title: '다온 영문명', why: '고침', items: [{ key: 'a', kind: 'word', op: 'change', itemId: 'W-71', itemVer: 1, name: '다온', abbr: 'DAON', after: { eng: 'daon', batchSub: { new: 9 } } }] },
+    });
+    expect(bk.status, JSON.stringify(bk.body)).toBe(201);
+    expect((await pg.db.select().from(I).where(eq(I.docId, bk.body.id as string)))[0]!.after).not.toHaveProperty('batchSub');
+    const { id } = await readyBatch('tmod', 'word', [nw({ name: '라온', abbr: 'RAON', eng: 'raon' })]);
+    const sb = await submitNow(id, `s74-${id}`);
+    expect(sb.status, JSON.stringify(sb.body)).toBe(201);
+    const d = docIdOf(sb);
+    await finish(d);
+    const [it0] = await pg.db.select().from(I).where(eq(I.docId, d));
+    expect(it0).toMatchObject({ status: 'applied', after: expect.objectContaining({ batchSub: expect.objectContaining({ new: 1 }) }) });
+    expect((await req('GET', `/approvals/${d}`, { who: 'tda' })).body.batch).toMatchObject({ sub: { new: 1, ex: 0 } });
+  });
+
+  it('[T-P3-103][TP3103-08] 반영본 — 완료 문서의 반영된 항목 ID만(일부 반려된 변경 항목은 같은 이름이 사전에 있어도 빠진다)', async () => {
+    await W('W-81', '가격', 'PRC');
+    await W('W-82', '나이', 'AGE');
+    const { id } = await readyBatch('tmod', 'word', [
+      { v: { name: '가격', abbr: 'PRC', eng: 'price' }, st: 'chg', why: '변경', old: { eng: '' } }, { v: { name: '나이', abbr: 'AGE', eng: 'age' }, st: 'chg', why: '변경', old: { eng: '' } },
+    ]);
+    const sb = await submitNow(id, `s81-${id}`);
+    expect(sb.status, JSON.stringify(sb.body)).toBe(201);
+    const d = docIdOf(sb);
+    const ri = await act('tda', d, 'reject-items', { why: '나이는 보류', items: ['r3'] });
+    expect(ri.status, JSON.stringify(ri.body)).toBe(200);
+    await finish(d);
+    expect((await pg.db.select({ step: D.step }).from(D).where(eq(D.id, d)))[0]!.step).toBe('done');
+    const ap = await api.app.inject({ method: 'GET', url: `/api/v1/dict-batches/${id}/files/applied`, cookies: { neodb_sid: ck.tmod! } });
+    expect(ap.statusCode, ap.body.slice(0, 300)).toBe(200);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(ap.rawPayload as never);
+    const sh = wb.worksheets[1]!;
+    const head = (sh.getRow(1).values as unknown[]).slice(1);
+    const idCol = head.indexOf('항목 ID') + 1;
+    expect(sh.rowCount).toBe(2);
+    expect(sh.getRow(2).getCell(idCol).value).toBe('W-81');
+  });
+
+  /** 대량 묶음 — 고유 이름(한글 세 글자) · 약어(Q + 글자 넷), worker 판정 = 신규 */
+  async function bigBatch(n: number, from: number): Promise<{ id: string }> {
+    const u = await upload('tmod', { kind: 'word' }, { name: `big_${n}.xlsx`, data: await xlsxOf(['이름'], [['x']]) });
+    expect(u.status).toBe(202);
+    const id = u.body.id as string;
+    const L = (k: number) => String.fromCharCode(65 + k);
+    const rows: Fx[] = [];
+    for (let j = from; j < from + n; j++) {
+      const name = String.fromCharCode(0xb098 + (j % 100), 0xb098 + (Math.floor(j / 100) % 100), 0xb098 + Math.floor(j / 10000));
+      const abbr = `Q${L(j % 26)}${L(Math.floor(j / 26) % 26)}${L(Math.floor(j / 676) % 26)}${L(Math.floor(j / 17576) % 26)}`;
+      rows.push(nw({ name, abbr, eng: 'e' }));
+    }
+    const [b] = await pg.db.select().from(BT).where(eq(BT.id, id));
+    for (let i = 0; i < n; i += 2000) {
+      await pg.db.insert(RW).values(rows.slice(i, i + 2000).map((x, k) => ({ batchId: id, n: i + k + 1, r: i + k + 2, ...valueCols(x.v), st: 'new' as const, why: '신규' })));
+    }
+    const basis = await currentBasis(pg.db);
+    await pg.db.update(BT).set({ status: 'ready', rowsTotal: n, rowsDone: n, counts: await countRows(pg.db, id), checkVer: basis.checkVer, dictRev: basis.dictRev, token: batchToken(b!, basis), rev: 2 }).where(eq(BT.id, id));
+    return { id };
+  }
+
+  it('[T-P3-103][TP3103-06] 10만 행 — 계획(전체 재판정 · loadCheckEnv)이 PostgreSQL 매개변수 한도(65,535)를 넘지 않는다', async () => {
+    const N = 100_000;
+    const { id } = await bigBatch(N, 0);
+    const plan = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
+    expect(plan.status, JSON.stringify(plan.body).slice(0, 500)).toBe(200);
+    expect(plan.body.sub).toMatchObject({ new: N });
+    expect(plan.body.blocks).toEqual([]);
+  }, 600_000);
+
+  it('[T-P3-103][TP3103-06] 대량 신청 — 5,500행(결재 항목 · 예약 · 예약 겹침 조회가 예전 방식이면 매개변수 한도를 넘는 크기)도 한 트랜잭션으로 신청된다', async () => {
+    const N = 5_500;
+    const { id } = await bigBatch(N, 0);
+    const plan = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
+    expect(plan.body.blocks).toEqual([]);
+    const sb = await req('POST', `/dict-batches/${id}/submit`, { who: 'tmod', ifMatch: 2, idem: `s06-${id}`, body: { token: plan.body.token, why: '대량 신청', ackWarn: true } });
+    expect(sb.status, JSON.stringify(sb.body).slice(0, 500)).toBe(201);
+    expect((sb.body.docs as Array<{ n: number; sub: { new: number } }>)[0]).toMatchObject({ n: N, sub: { new: N } });
+    expect((await pg.db.select({ n: sql<number>`count(*)::int` }).from(schema.itemReservations).where(eq(schema.itemReservations.docId, docIdOf(sb))))[0]!.n).toBe(N);
+  }, 600_000);
 });

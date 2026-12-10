@@ -14,7 +14,7 @@ import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { KIND_TABLE } from '../dict/dict.sql.js';
 import { APPR_APPLY, type ApplyProblem, type ApprApplyPort } from './apply.port.js';
-import { AFTER_WARN_KEY, beforeFields } from './apply.sql.js';
+import { AFTER_BATCH_SUB_KEY, AFTER_SERVER_KEYS, AFTER_WARN_KEY, beforeFields } from './apply.sql.js';
 import {
   badFormat, docIdOrNull, encodeCursor, parseActBody, parseApprovalCreate, parseCommentBody, parseIfMatch, parseListQuery, parsePolicyUpdate, requiredSelect, type ApprListQuery, type ApprovalCreateInput, type DictRequestItemInput,
 } from './approvals-input.js';
@@ -112,9 +112,8 @@ export const SELF_APPROVE_AUDIT = '자기 승인';
 export { AFTER_WARN_KEY };
 /** 응답용 after — 서버 칸(warnAtSubmit)을 뺀다 */
 export function publicAfter(after: Record<string, unknown> | null): Record<string, unknown> | null {
-  if (!after || !(AFTER_WARN_KEY in after)) return after;
-  const { [AFTER_WARN_KEY]: _warn, ...rest } = after;
-  return rest;
+  if (!after || !AFTER_SERVER_KEYS.some((k) => k in after)) return after;
+  return Object.fromEntries(Object.entries(after).filter(([k]) => !AFTER_SERVER_KEYS.includes(k)));
 }
 /**
  * 신청 시점 경고 목록(목업 createDoc warnAtSubmit [{ name, problems }]) — 문서 항목에 저장한 값에서. 반려된 항목도 그대로(신청 당시 기록).
@@ -224,6 +223,11 @@ export class ApprovalsService {
 
   private async lockText(tx: DbTx, text: string) {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${text}, 0))`);
+  }
+  /** 업무 잠금 여러 개 — 넘긴 순서대로 한 문장에서(TP3103-06: 엑셀 일괄 10만 항목도 왕복 한 번 · 매개변수 하나). 순서는 부르는 쪽이 정렬한다(교착 없음) */
+  private async lockTexts(tx: DbTx, texts: readonly string[]) {
+    if (!texts.length) return;
+    await tx.execute(sql`select count(pg_advisory_xact_lock(hashtextextended(s.t, 0))) from (select t from unnest(${sql.param([...texts])}::text[]) with ordinality u(t, o) order by o) s`);
   }
 
   private async audit(tx: DbTx, actor: Actor, origin: WriteOrigin, a: { act: string; target: string; why: string; forId?: string | null; kind?: 'admin' | 'work'; before?: AuditValues | null; after?: AuditValues | null }, verb: string) {
@@ -380,7 +384,7 @@ export class ApprovalsService {
    */
   async createDict(
     actor: Actor, input: ApprovalCreateInput, origin: WriteOrigin,
-    o: { docKey: string; dupLabel: string; dupField: string; batch?: { id: string; part: number }; tx?: DbTx },
+    o: { docKey: string; dupLabel: string; dupField: string; batch?: { id: string; part: number; sub?: Record<string, number> }; tx?: DbTx },
   ): Promise<ApprovalDetailDto> {
     const ordered = basketOrder(input.items.map((it): DictBasketItem => ({
       key: it.key, kind: it.kind, op: it.op, name: it.name, abbr: it.abbr,
@@ -400,7 +404,7 @@ export class ApprovalsService {
 
     const run = async (tx: DbTx): Promise<ApprovalDetailDto> => {
         // ① 업무 잠금 — 예약 키(정렬 순서 — 교착 없음) → 바구니 → 신청번호. 실행자 행을 잡기 전에(고유 색인 대기 중 IAM 회수를 막지 않게 — 404 수정 2)
-        for (const t of locks) await this.lockText(tx, t);
+        await this.lockTexts(tx, locks);
         await this.lockText(tx, 'appr:doc-id');
         // ② 실행자 재검사
         const { ctx, me, policy, names } = await this.recheckActor(tx, actor, origin, ['dict.request']);
@@ -450,16 +454,19 @@ export class ApprovalsService {
         const id = await this.nextDocId(tx);
         // 신청 시점 검수 기준 판(BH-approvals-081 · D-073 · F-693, 0022) — 신청 검사(loadCheckEnv)가 쓴 검사 정책 판과 같은 값
         await tx.insert(D).values({ id, type: 'dict', step: 'da', line, systemCode: null, policyVer: policy.ver, checkVer: defaultCheckPolicy().ver, req: me.id, cc: input.cc, key: docKey, area: input.area, title: input.title, why: input.why, ...(o.batch ? { batchId: o.batch.id, batchPart: o.batch.part } : {}) });
-        await tx.insert(I).values(ordered.map((it, i) => {
+        // 항목 · 예약은 1,000개씩(TP3103-06 — 엑셀 일괄 10만 항목도 매개변수 한도 안에서)
+        const itemRows = ordered.map((it, i) => {
           const src = byKey.get(it.key)!;
           return {
             docId: id, key: it.key, seq: i + 1, kind: it.kind, op: it.op, itemId: it.id ?? null, itemVer: it.ver ?? null, name: it.name, abbr: it.abbr ?? '',
             // 입력 after의 예약 칸(warnAtSubmit)은 버린다 — 신청 시점 경고는 서버 검사 결과로만(TPG6F11-08)
-            after: { ...(publicAfter(src.after ?? null) ?? {}), ...(src.dom ? { dom: src.dom } : {}), ...(src.parts ? { parts: src.parts } : {}), ...(src.dupReason ? { dupReason: src.dupReason } : {}), ...(warns.has(it.key) ? { [AFTER_WARN_KEY]: warns.get(it.key)! } : {}) },
+            after: { ...(publicAfter(src.after ?? null) ?? {}), ...(src.dom ? { dom: src.dom } : {}), ...(src.parts ? { parts: src.parts } : {}), ...(src.dupReason ? { dupReason: src.dupReason } : {}), ...(warns.has(it.key) ? { [AFTER_WARN_KEY]: warns.get(it.key)! } : {}), ...(i === 0 && o.batch?.sub ? { [AFTER_BATCH_SUB_KEY]: o.batch.sub } : {}) },
             before: before.get(it.key) ?? null, dep: it.dep ?? [],
           };
-        }));
-        await insertReservations(tx, keys.map(({ it, k }) => reservationRow(id, it.key, k)));
+        });
+        for (let c = 0; c < itemRows.length; c += 1000) await tx.insert(I).values(itemRows.slice(c, c + 1000));
+        const resRows = keys.map(({ it, k }) => reservationRow(id, it.key, k));
+        for (let c = 0; c < resRows.length; c += 1000) await insertReservations(tx, resRows.slice(c, c + 1000));
         await tx.insert(H).values({ docId: id, step: 'da', act: 'submit', who: me.id, why: input.why });
         await this.audit(tx, me, origin, {
           act: '신청', target: `${input.title}(${id})`, why: input.why,
@@ -484,9 +491,14 @@ export class ApprovalsService {
 
   /** 다른 신청이 이미 예약한 항목 키(이 신청 안의 항목 키) */
   private async reservedKeys(tx: DbTx, keys: ReadonlyArray<{ it: DictBasketItem; k: ReservationKey }>): Promise<string[]> {
-    const conds: SQL[] = keys.map(({ k }) => (k.res === 'edit'
-      ? sql`(${R.res} = 'edit' and ${R.kind} = ${k.kind} and ${R.itemId} = ${k.itemId})`
-      : sql`(${R.res} = 'new' and ${R.kind} = ${k.kind} and ${R.nameKey} = ${k.nameKey} and ${R.abbrKey} = ${k.abbrKey})`));
+    // 키 목록은 배열 매개변수로(TP3103-06 — 항목이 많아도 매개변수 한도 안에서)
+    const ed = keys.flatMap(({ k }) => (k.res === 'edit' ? [k] : []));
+    const nw = keys.flatMap(({ k }) => (k.res === 'new' ? [k] : []));
+    const conds: SQL[] = [];
+    if (ed.length) conds.push(sql`(${R.res} = 'edit' and (${R.kind}, ${R.itemId}) in (select * from unnest(${sql.param(ed.map((k) => k.kind))}::text[], ${sql.param(ed.map((k) => k.itemId))}::text[])))`);
+    if (nw.length) {
+      conds.push(sql`(${R.res} = 'new' and (${R.kind}, ${R.nameKey}, ${R.abbrKey}) in (select * from unnest(${sql.param(nw.map((k) => k.kind))}::text[], ${sql.param(nw.map((k) => k.nameKey))}::text[], ${sql.param(nw.map((k) => k.abbrKey))}::text[])))`);
+    }
     if (!conds.length) return [];
     const rows = await tx.select({ res: R.res, kind: R.kind, itemId: R.itemId, nameKey: R.nameKey, abbrKey: R.abbrKey }).from(R).where(sql.join(conds, sql` or `));
     const taken = new Set(rows.map((r) => (r.res === 'edit' ? `edit:${r.kind}:${r.itemId}` : `new:${r.kind}:${r.nameKey}:${r.abbrKey}`)));
@@ -501,7 +513,7 @@ export class ApprovalsService {
       const group = edits.filter((e) => e.k.kind === kind);
       const { rows } = await tx.execute<{ id: string; ver: number; name: string; abbr: string; status: string; j: Record<string, unknown>; dom_name: string | null }>(
         sql`select t.id, t.ver, t.name, t.abbr, t.status, to_jsonb(t) as j, (select dd.name from dict.domains dd where dd.id = to_jsonb(t)->>'domain_id') as dom_name
-            from ${sql.raw(`dict.${KIND_TABLE[kind].table}`)} t where t.id = any(${sql`array[${sql.join(group.map((g) => sql`${g.k.itemId}`), sql`, `)}]::text[]`}) for share of t`);
+            from ${sql.raw(`dict.${KIND_TABLE[kind].table}`)} t where t.id = any(${sql.param(group.map((g) => g.k.itemId))}::text[]) for share of t`);
       const cur = new Map(rows.map((r) => [r.id, r]));
       for (const g of group) {
         const r = cur.get(g.k.itemId);

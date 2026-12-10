@@ -264,10 +264,10 @@ export class DictBatchFilesService {
     // applied — 반영본: 연결 문서가 완료일 때만, 반영된 항목의 지금 ID · 버전으로 새 기준본(왕복 다음 차례)
     const docs = (await loadDocs(this.db, [b.id])).get(b.id) ?? [];
     if (docs[docs.length - 1]?.step !== 'done') throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { status: b.status } });
-    // 신청한 행만(rules dictBatchPlan sub 갈래 — 신규 · 변경 · 고른 후보 · 파일 값을 고른 충돌). 미사용은 사용 중지라 사용 중 목록에 나오지 않는다
-    const sent = rows.filter((r) => r.r !== null && (r.st === 'new' || r.st === 'chg' || (r.st === 'pick' && r.pick !== null) || (r.st === 'conflict' && r.choice === 'file')));
-    const names = [...new Set(sent.map((r) => (b.kind === 'code' ? r.grp : r.name) ?? '').filter(Boolean))];
-    const out = await this.exportFile(me, { kind: b.kind, scope: 'filter', q: null, filters: { names } }, { names, title: `${stem(b.fileName)}_반영본` });
+    // 완료 문서에서 반영된 항목만(TP3103-08 — 항목 ID 기준: 일부 반려된 항목 · 같은 이름의 다른 항목은 넣지 않는다). 신규는 반영 뒤 after.id(doc_items_ref_ck).
+    //    미사용(retire)은 사용 중지라 사용 중 목록에 나오지 않는다
+    const ids = await appliedItemIds(this.db, docs[docs.length - 1]!.id);
+    const out = await this.exportFile(me, { kind: b.kind, scope: 'filter', q: null, filters: { ids } }, { ids, title: `${stem(b.fileName)}_반영본` });
     return out;
   }
 
@@ -279,9 +279,9 @@ export class DictBatchFilesService {
     return this.exportFile(me, input, { origin });
   }
 
-  private async exportFile(me: Actor, input: ExportInput, o: { names?: readonly string[]; title?: string; origin?: WriteOrigin }): Promise<FileOut> {
+  private async exportFile(me: Actor, input: ExportInput, o: { ids?: readonly string[]; title?: string; origin?: WriteOrigin }): Promise<FileOut> {
     const now = new Date();
-    const items = input.scope === 'blank' ? [] : await loadOrgItems(this.db, me, input.kind, input.q, o.names);
+    const items = input.scope === 'blank' ? [] : await loadOrgItems(this.db, me, input.kind, input.q, o.ids);
     const kindName = DICT_BATCH_KIND_NAME[input.kind];
     const file = o.title ? `${o.title}.xlsx` : `KDA표준사전_${kindName}_${kst(now)}${input.scope === 'blank' ? '_빈양식' : '_기준'}.xlsx`;
     let bl: string | null = null;
@@ -322,11 +322,11 @@ async function insertBaseline(tx: DbTx, at: Date, v: { kind: DictBatchKind; scop
 }
 
 /** 기관 사전 항목(사용 중) — 편집용 시트 행. 진행 중 신청은 볼 수 있는 문서면 번호, 아니면 ‘진행 중’ */
-async function loadOrgItems(db: Db, me: Actor, kind: DictBatchKind, q: string | null, names?: readonly string[]): Promise<EditRow[]> {
+async function loadOrgItems(db: Db, me: Actor, kind: DictBatchKind, q: string | null, only?: readonly string[]): Promise<EditRow[]> {
   const like = q ? `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
   const nameCond = (col: string) => sql.join([
     like ? sql`(${sql.raw(col)} ilike ${like} or t.abbr ilike ${like})` : sql`true`,
-    names ? sql`${sql.raw(col)} = any(array[${sql.join(names.map((n) => sql`${n}`), sql`, `)}]::text[])` : sql`true`,
+    only ? sql`t.id = any(${sql.param([...only])}::text[])` : sql`true`,
   ], sql` and `);
   type R = { id: string; ver: number; name: string; abbr: string; eng?: string; description?: string; dom?: string | null; dg?: string | null; data_type?: string; length?: number | null; scale?: number | null; v?: string; nm?: string; ord?: number };
   const base = sql`t.src = 'org' and t.status = 'active'`;
@@ -346,7 +346,7 @@ async function loadOrgItems(db: Db, me: Actor, kind: DictBatchKind, q: string | 
   // 진행 중 신청(같은 항목의 수정 예약) — 승인된 값 + 신청번호 열(07 E1)
   const ids = [...new Set(rows.map((r) => r.id!))];
   if (ids.length) {
-    const rv = (await db.execute(sql`select item_id, doc_id from dict.item_reservations where res = 'edit' and kind = ${kind} and item_id = any(array[${sql.join(ids.map((x) => sql`${x}`), sql`, `)}]::text[])`)) as unknown as { rows: Array<{ item_id: string; doc_id: string }> };
+    const rv = (await db.execute(sql`select item_id, doc_id from dict.item_reservations where res = 'edit' and kind = ${kind} and item_id = any(${sql.param([...ids])}::text[])`)) as unknown as { rows: Array<{ item_id: string; doc_id: string }> };
     if (rv.rows.length) {
       const docIds = [...new Set(rv.rows.map((r) => r.doc_id))];
       const D = schema.documents;
@@ -361,3 +361,10 @@ async function loadOrgItems(db: Db, me: Actor, kind: DictBatchKind, q: string | 
   return rows;
 }
 
+
+/** 완료 문서의 반영 항목 ID(TP3103-08) — status applied, 사용 중지(retire) 제외. 신규는 반영 뒤 after.id */
+async function appliedItemIds(db: Db, docId: string): Promise<string[]> {
+  const r = (await db.execute(sql`select distinct coalesce(i.item_id, i.after->>'id') as id from appr.doc_items i
+    where i.doc_id = ${docId} and i.status = 'applied' and i.op <> 'retire' and coalesce(i.item_id, i.after->>'id') is not null`)) as unknown as { rows: Array<{ id: string }> };
+  return r.rows.map((x) => x.id);
+}

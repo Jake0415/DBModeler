@@ -14,7 +14,7 @@ import { baseCtx } from '../auth/guards.js';
 import type { Db } from '../common/db.provider.js';
 import { fail } from '../common/errors.js';
 import { loadRulesCtx } from '../approvals/approvals.sql.js';
-import { batchDocSubs } from './dict-batch.refs.js';
+import { docSubs, EMPTY_SUB } from './dict-batch.refs.js';
 
 export const BT = schema.dictBatches, RW = schema.dictBatchRows, HD = schema.dictBatchHolds, BL = schema.dictBaselines, BLI = schema.dictBaselineItems;
 const D = schema.documents, U = schema.users;
@@ -91,16 +91,16 @@ export interface DictBatchRowDto {
 
 const iso = (d: Date | string | null | undefined): string | null => (d ? (d instanceof Date ? d : new Date(d)).toISOString() : null);
 
-/** 묶음 → 연결 결재 문서(신청 순) — 건수 n = 결재 항목 수, 행 숫자 sub는 묶음 행에서 */
+/** 묶음 → 연결 결재 문서(신청 순) — 건수 n = 결재 항목 수, 행 숫자 sub는 문서별 신청 시점 집계(refs docSubs — TP3103-07) */
 export async function loadDocs(q: Q, ids: readonly string[]): Promise<Map<string, DictBatchDocDto[]>> {
   const out = new Map<string, DictBatchDocDto[]>();
   if (!ids.length) return out;
-  const docs = await q.select({ id: D.id, step: D.step, title: D.title, batchId: D.batchId, part: D.batchPart, n: sql<number>`(select count(*)::int from appr.doc_items i where i.doc_id = ${D.id})` })
-    .from(D).where(inArray(D.batchId, [...ids])).orderBy(D.createdAt, D.id);
-  const subs = await batchDocSubs(q, [...new Set(docs.map((d) => d.batchId!))]);
+  const docs = await q.select({ id: D.id, step: D.step, title: D.title, batchId: D.batchId, part: D.batchPart, kind: BT.kind, n: sql<number>`(select count(*)::int from appr.doc_items i where i.doc_id = ${D.id})` })
+    .from(D).innerJoin(BT, eq(BT.id, D.batchId)).where(inArray(D.batchId, [...ids])).orderBy(D.createdAt, D.id);
+  const subs = await docSubs(q, docs.map((d) => ({ id: d.id, kind: d.kind })));
   for (const d of docs) {
     const list = out.get(d.batchId!) ?? [];
-    list.push({ id: d.id, step: d.step, title: d.title, part: Number(d.part ?? 0), n: Number(d.n), sub: subs.get(d.batchId!) ?? { new: 0, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 0 } });
+    list.push({ id: d.id, step: d.step, title: d.title, part: Number(d.part ?? 0), n: Number(d.n), sub: subs.get(d.id) ?? { ...EMPTY_SUB } });
     out.set(d.batchId!, list);
   }
   return out;
@@ -158,5 +158,5 @@ export async function countRows(q: Q, batchId: string): Promise<DictBatchCounts>
 }
 
 /** 행 몇 개(순번) */
-export const rowsByN = (q: Q, batchId: string, ns: readonly number[]) => q.select().from(RW).where(and(eq(RW.batchId, batchId), inArray(RW.n, [...ns]))).orderBy(RW.n);
+export const rowsByN = (q: Q, batchId: string, ns: readonly number[]) => q.select().from(RW).where(and(eq(RW.batchId, batchId), sql`${RW.n} = any(${sql.param([...ns])}::int[])`)).orderBy(RW.n);
 export const allRows = (q: Q, batchId: string) => q.select().from(RW).where(eq(RW.batchId, batchId)).orderBy(RW.n);

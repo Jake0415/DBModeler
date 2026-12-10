@@ -22,7 +22,8 @@ import { KIND_TABLE } from './dict.sql.js';
 type Q = Db | DbTx;
 const I = schema.docItems, D = schema.documents;
 /** 글자 배열 매개변수 — drizzle은 JS 배열을 ($1, $2) 목록으로 펼치므로 array[...]::text[]로 만든다(approvals.sql textArr와 같음) */
-const tarr = (xs: readonly string[]) => sql`array[${sql.join(xs.map((x) => sql`${x}`), sql`, `)}]::text[]`;
+/** 배열은 매개변수 하나로(TP3103-06 — 엑셀 일괄 10만 행 재판정에서도 매개변수 한도를 넘지 않는다) */
+const tarr = (xs: readonly string[]) => sql`${sql.param([...xs])}::text[]`;
 
 /** 목업 app.js 1318 · 1308줄 문구(F-365) */
 export const COMMON_LOCKED_MSG = '공통 표준은 기관에서 바꿀 수 없음(공통표준 새 판은 공통표준 관리에서 신청)';
