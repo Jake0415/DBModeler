@@ -869,3 +869,9 @@
 | F-861 | 낮음 | [속도] T-P3-019 재리뷰 1 followup 후보 — docs/impl/trace/behaviors/error.json:285 BH-error-022 예시 계정 jung은 기관 전체 조회 계정 — 실제 범위 제한 계정으로 | T-P3-019 재리뷰 | P3(UX 정정 묶음 2) |
 | F-862 | 중간 | [속도] TP3023-04 — e2e/behaviors/approvals-g6b11.spec.ts:321 `.+`가 신청 시점 임의 문구까지 허용(D-091 단언 약화) — 실행되는 시험에서 ‘기록 없음’ · 현재 판을 명시 확인 | T-P3-023 리뷰 | P3(023 다음 회차 또는 P4 F-842와 함께) |
 | F-863 | 낮음 | [속도] TP3023-05 — apps/web/src/pages/approvals/apprRules.ts:295 no_final 중복 분기(도달 불가) 제거 | T-P3-023 리뷰 | P6 |
+| F-864 | 중간 | [속도] TP3016-03 — apps/worker/test/integration/judge.test.ts:485 F-571 단위 시험 없음(계획 · 머리 상태 · updated_at 일치/불일치) | T-P3-016 리뷰 | P3(014) |
+| F-865 | 중간 | [속도] TP3016-04 — apps/api/test/integration/model-versions.test.ts:131 F-566 버전 없는 unfreeze → not_found 단언 사례 추가 | T-P3-016 리뷰 | P3(014) |
+| F-866 | 중간 | [속도] TP3016-05 — apps/collab/test/integration/batch.bulk.test.ts:420 F-613 적용 0건 갱신을 저장 직전 문서에 적용해 내용 그대로인지 검증(Yjs 삭제 집합) | T-P3-016 리뷰 | P3(013) |
+| F-867 | 중간 | [속도] TP3016-06 — batch.bulk.test.ts:282 · packages/db judge.integration.ts:363 F-623 · F-563 실패 주입(pool.connect · 잠금 대기 확인)으로 RED 가능 — 정리 순서 단언 | T-P3-016 리뷰 | P3(013 · 014) |
+| F-868 | 낮음 | [속도] TP3016-07 — apps/api/test/integration/model-imports.collab.test.ts:275 두 시험 제목에 [F-658] 추가 | T-P3-016 리뷰 | P6 |
+| F-825 | 낮음 | (처리 시점 바꿈) apps/web/test/dict-limit.test.ts — QA E2E 작업 021이 아닌 FE 사전 작업에서 | T-P3-021 배정 | P3(009) |
