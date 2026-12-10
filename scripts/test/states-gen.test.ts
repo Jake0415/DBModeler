@@ -208,12 +208,24 @@ describe('목업 상태 시험 생성', () => {
     expect(source).toBe(generated.replace(/\r\n/g, '\n'));
     expect(decls).toHaveLength(Object.values(roles).flat().length);
     expect(decls).toHaveLength(84);
-    // P1 9 + P2 27 실행(T-P2-G6F13), 뒤 단계 · F-238 48 fixme
-    expect(decls.filter(({ mods }: { mods: string[] }) => mods.includes('fixme'))).toHaveLength(48);
-    for (const row of rows.filter(({ kind }: { kind: string }) => kind === 'MS')) {
+    // P1 · P2 상태여도 뒤 단계 기능을 보면 fixme — F-238(MS-term-wizard-*), D-091 덧붙임 13(P3 배정 세 상태)
+    const lateAssigned = new Set(['MS-approvals-2', 'MS-dictionary-1', 'MS-dictionary-3']);
+    const isActive = (row: { id: string; phase: string }) =>
+      activePhases.has(row.phase) && !row.id.startsWith('MS-term-wizard-') && !lateAssigned.has(row.id);
+    const msRows = rows.filter(({ kind }: { kind: string }) => kind === 'MS');
+    for (const id of lateAssigned) {
+      const row = msRows.find((r: { id: string }) => r.id === id);
+      expect(row?.phase).toMatch(/^P[12]$/);
+      expect(isActive(row)).toBe(false);
+    }
+    const activeCount = msRows.filter(isActive).reduce((n: number, row: { id: string }) => n + roles[row.id].length, 0);
+    // P1 9 + P2 23 실행(T-P2-G6F13 · G6F34), 뒤 단계 · F-238 · D-091 덧붙임 13 52 fixme
+    expect(activeCount).toBe(32);
+    expect(decls.filter(({ mods }: { mods: string[] }) => mods.includes('fixme'))).toHaveLength(84 - activeCount);
+    for (const row of msRows) {
       for (const account of roles[row.id]) {
         const title = `[${row.id}] ${row.title} @${account}`;
-        const active = ['P1', 'P2'].includes(row.phase) && !row.id.startsWith('MS-term-wizard-');
+        const active = isActive(row);
         expect(decls.find((test: { title: string }) => test.title === title)).toMatchObject({ mods: active ? [] : ['fixme'] });
       }
     }
