@@ -107,6 +107,7 @@
 | [D-091](decisions/D-091-p2-g6-run1.md) | G6 1회차 실패(vitest 17 · login 멈춤 · PW 실제 118 · 세션 종료로 29 못 돎) · 영역별 고침 G6F32 ~ G6F37 · fe 역할이 맡은 E2E 파일도 고침(예외) · 2회차는 분리 프로세스로 | 사후 검토 |
 | 수정 3 회차의 effort | G6F01 · G6F03 · G6F04 수정 3은 지시서에 Opus **high**로 적었으나, 같은 작업자 세션에 메시지로 이어 보내서 세션을 처음 띄울 때의 **medium 그대로** 돌았다(G6F04 작업자 보고 — 세션 effort는 메시지로 바꿀 수 없음). 모델 규칙(수정 3부터 high)과 다르게 돈 회차다. 끝난 수정 3은 다시 돌리지 않았고(재리뷰 3은 Sol high로 함), **수정 3부터는 같은 worktree에 새 작업자를 `--effort high`로 띄운다**(G6F01 · G6F03 수정 4부터 적용) | 조정자 처리 — 규칙대로 되돌림 | 아니오 | 사후 검토 대기 |
 | 산출물 계약 T-P3-501(D-095) | 501 · 502 함께 병합, 개인정보 산출물 역할 제한을 domain 상수(PERMS 밖)로, 렌더 입력 API 계약 추가 | 사후 검토 | 아니오 | 조정자 결정(위임 모드) | [D-095](decisions/D-095-p3-501-outputs-contract.md) |
+| 렌더 입력 model 칸 T-P3-502(D-096) | BE 작업 502가 outputs 계약 조각(ErdRenderInput model)을 직접 고침 — 공용 패키지 예외 | 사후 검토 | 아니오 | 조정자 결정(위임 모드) | [D-096](decisions/D-096-p3-502-erd-render-input-model.md) |
 
 ## 이어서 할 일 (2026-12-02 세션 정리)
 > 새 세션은 이 절부터 읽는다. 기준 커밋은 git log 맨 위.
@@ -391,7 +392,7 @@
 | T-P3-103 | P3 ① 일괄 API | P3 | BE | L3 | 재리뷰 1 치명 1 · 높음 4 → 수정 2 진행(R1-06 기각) | 101(브랜치 합침) | claude-opus-5-5 · medium | [지시서](specs/T-P3-103.md) · [리뷰 지시](specs/T-P3-103-review.md) · [리뷰](reviews/T-P3-103-review.md) · [수정 1](specs/T-P3-103-fix1.md) · [재리뷰 1 지시](specs/T-P3-103-rereview1.md) · [수정 2](specs/T-P3-103-fix2.md) |
 | T-P3-104 | P3 ① SC-13 1 ~ 4단계 | P3 | FE | L2 | 재리뷰 4 통과 · 101 + 103 병합 뒤 병합 | 101(브랜치 합침 · 수정 1 뒤 다시 합침) | claude-opus-5-5 · medium | [지시서](specs/T-P3-104.md) · [리뷰 지시](specs/T-P3-104-review.md) · [리뷰](reviews/T-P3-104-review.md) · [수정 1](specs/T-P3-104-fix1.md) · [재리뷰 1 지시](specs/T-P3-104-rereview1.md) · [수정 2](specs/T-P3-104-fix2.md) · [재리뷰 2 지시](specs/T-P3-104-rereview2.md) · [수정 3](specs/T-P3-104-fix3.md) · [재리뷰 3 지시](specs/T-P3-104-rereview3.md) · [수정 4](specs/T-P3-104-fix4.md) · [재리뷰 4 지시](specs/T-P3-104-rereview4.md)|
 | T-P3-501 | P3 ⑤ 산출물 나머지 계약 · Chromium 의존성 | P3 | 계약 | L3 | 재리뷰 1 통과 · 502와 함께 병합(D-095) | 101 | claude-opus-5-5 · medium | [지시서](specs/T-P3-501.md) · [결정 D-095](decisions/D-095-p3-501-outputs-contract.md) · [리뷰](reviews/T-P3-501-review.md) · [수정 1](specs/T-P3-501-fix1.md) · [재리뷰 1 지시](specs/T-P3-501-rereview1.md) |
-| T-P3-502 | P3 ⑤ 산출물 생성기 · 렌더 입력 API · 헤드리스 Chromium | P3 | BE | L3 | 진행 | 501 | claude-opus-5-5 · medium | [지시서](specs/T-P3-502.md) |
+| T-P3-502 | P3 ⑤ 산출물 생성기 · 렌더 입력 API · 헤드리스 Chromium | P3 | BE | L3 | 진행 | 501 | claude-opus-5-5 · medium | [지시서](specs/T-P3-502.md) · [결정 D-096](decisions/D-096-p3-502-erd-render-input-model.md) |
 | T-P3-503 | P3 ⑤ SC-38 나머지 카드 · 트리 선택 · 인쇄 ERD 경로 | P3 | FE | L2 | 진행 | 501 | claude-opus-5-5 · medium | [지시서](specs/T-P3-503.md) |
 | T-P3-107 | P3 ① SC-15 업로드 이력 · 편집용 내려받기 · 결재함 일괄 문서 · 공용 매핑 행 + F-1004 ~ F-1009 | P3 | FE | L2 | 리뷰 1 높음 6 → 수정 1 진행(03 → F-1025) | 010 · 101(브랜치 합침) | claude-opus-5-5 · medium | [지시서](specs/T-P3-107.md) · [리뷰 지시](specs/T-P3-107-review.md) · [리뷰](reviews/T-P3-107-review.md) · [수정 1](specs/T-P3-107-fix1.md) |
 | T-P3-026 | P3 ⓪ P1 ~ P2 추적 행 시험 채우기 | P3 | QA | L2 | 029 · 030 · 031로 나눠 처리(병합 완료) | 025 | — | — |
