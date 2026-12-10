@@ -38,6 +38,7 @@ import { addDraft, readDrafts, writeDrafts } from './request/drafts';
 import { detailLimit } from './limit';
 import { canRedo, redoArchives, redoBanner, redoDenyText, redoMissingText, redoRows } from './request/redo';
 import { lateGuard } from './request/late';
+import { useBasketRestore } from './request/basketRestore';
 import { opRow, sameFieldsOf, withGroupId } from './request/change';
 import { groupsOf } from './request/forms';
 import { DimButton, ReadOnlyBasket, REQ_PARAM, RequestPanel, type FormKind, type PanelOpen } from './request/RequestPanel';
@@ -153,6 +154,8 @@ export function DictionaryPage() {
   const sentinel = useRef<HTMLTableRowElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const canRequest = canNow(me, 'dict.request', today);
+  // 반려된 내 신청 항목을 바구니로 한 번 돌려받는다(F-782 · D-072 — 신청자 쪽 복원은 사전 화면 몫)
+  useBasketRestore(api, me.id, canRequest, (t) => toast(t, 'info'));
   const [basket, , updateBasket] = useBasket(me.id);
   // 여는 값에는 만든 계정(by)을 함께 적는다 — 패널은 그 값으로 소유자를 판정해 다른 계정에는 변경 대상 · 복사 값 · 검색어 · 다시 신청 띠를 넘기지 않는다(TPG6F03-R4-01 · D-056)
   const [rq, setRq] = useState<PanelOpen | null>(() => (canRequest ? reqOf(loc.search, 1, me.id) : null));

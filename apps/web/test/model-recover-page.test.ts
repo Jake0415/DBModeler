@@ -37,7 +37,7 @@ const A1 = (state: 'edit' | 'review' = 'edit') => area({ id: 'a1', name: '인사
 const clone = (s: Snapshot): Snapshot => JSON.parse(JSON.stringify(s)) as Snapshot;
 const DAY = 864e5;
 
-type Opts = { port?: MemoryPortOptions; state?: 'edit' | 'review'; kvFail?: boolean; imports?: (f: ReturnType<typeof fakeImports>) => void; seedStore?: (st: RecoverStore) => Promise<void> };
+type Opts = { spy?: Array<{ url: string; method: string; body: unknown }>; port?: MemoryPortOptions; state?: 'edit' | 'review'; kvFail?: boolean; imports?: (f: ReturnType<typeof fakeImports>) => void; seedStore?: (st: RecoverStore) => Promise<void> };
 async function open(path: string, who = 'tmod', o: Opts = {}) {
   const kv = memoryKv();
   const store = createRecoverStore(kv, { loadId: 'T' });
@@ -48,7 +48,8 @@ async function open(path: string, who = 'tmod', o: Opts = {}) {
   const cat = fakeCatalog(meOf(who), [ERP], [A1(o.state)]);
   const imp = fakeImports(cat.responder);
   o.imports?.(imp);
-  const view = renderApp(path, imp.responder);
+  const spy = o.spy;
+  const view = renderApp(path, spy ? (u, i) => (spy.push({ url: u, method: i.method ?? 'GET', body: typeof i.body === 'string' ? JSON.parse(i.body) : undefined }), imp.responder(u, i)) : imp.responder);
   await waitFor(() => expect($('#world .react-flow__node') ?? $('#cv-start')).toBeTruthy());
   await act(async () => {
     await store.ready();
@@ -166,6 +167,34 @@ describe('복구 사본 보관 · 이동 가로채기', () => {
     await waitFor(() => expect($('#lv-go')).toBeTruthy());
     fireEvent.click($('#lv-go')!);
     await waitFor(() => expect(loc()).toBe('/mypage'));
+  });
+
+  it('[BH-model-504] [버리고 이동] — 감사 한 번(POST /audit/client-events model.discard_leave · 영역 · 버전 · 건수 · 이유), 감사가 실패해도 이동한다(F-642)', async () => {
+    const spy: Array<{ url: string; method: string; body: unknown }> = [];
+    const { control, view, kv, doc } = await open('/model?area=a1', 'tmod', { spy });
+    kv.fail = true;
+    act(() => control.setConn('offline'));
+    edit(doc(), '하나');
+    edit(doc(), '둘');
+    await view.go('/mypage');
+    await waitFor(() => expect($('#lv-go')).toBeTruthy());
+    fireEvent.click($('#lv-go')!);
+    // 가짜 서버에 감사 경로가 없어 404 — 그래도 이동한다
+    await waitFor(() => expect(loc()).toBe('/mypage'));
+    const sent = spy.filter((s) => s.method === 'POST' && s.url.endsWith('/api/v1/audit/client-events'));
+    expect(sent.length).toBe(1);
+    expect(sent[0]!.body).toEqual({ event: 'model.discard_leave', areaId: 'a1', ver: 3, unsaved: 2, keepWhy: '연결 끊김' });
+  });
+  it('[BH-model-504] [머무르기] · [다시 시도]는 감사를 남기지 않는다', async () => {
+    const spy: Array<{ url: string; method: string; body: unknown }> = [];
+    const { control, view, kv, doc } = await open('/model?area=a1', 'tmod', { spy });
+    kv.fail = true;
+    act(() => control.setConn('offline'));
+    edit(doc(), '하나');
+    await view.go('/mypage');
+    await waitFor(() => expect($('#lv-stay')).toBeTruthy());
+    fireEvent.click($('#lv-stay')!);
+    expect(spy.some((s) => s.url.includes('/audit/client-events'))).toBe(false);
   });
 
   it('[BH-model-503] 서버 저장이 확인된 편집뿐이면 묻지 않고 그대로 이동(보관본 없음)', async () => {

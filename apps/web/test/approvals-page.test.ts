@@ -318,7 +318,7 @@ describe('상세 패널(PN-21)', () => {
     await open('/approvals?box=all&sel=REQ-C', 'tda', [{ doc: C, boxes: ['cc'] }, { doc: DONE, boxes: ['cc'] }]);
     await waitFor(() => expect($('#itf-m')?.textContent).toContain('항목 2건 · 신청 순'));
     expect($('[data-key="k1"]')?.textContent).toContain('단어 추가고객');
-    expect($('[data-key="k2"]')?.textContent).toContain('abbr ADR → ADDR');
+    expect($('[data-key="k2"]')?.textContent).toContain('영문약어명 ADR → ADDR');
     expect(within($('[data-key="k2"]')!).getByRole('link', { name: 'W-9' }).getAttribute('href')).toBe('/dictionary?sel=W-9');
     fireEvent.click($('[data-itf="chg"]')!);
     await waitFor(() => expect($('#itf-m')?.textContent).toContain('2건 중 1건'));

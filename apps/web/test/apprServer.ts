@@ -22,6 +22,8 @@ export interface FakeAppr {
   /** 요청별 차례 응답 — 키: list · get · approve · reject · rejectItems · withdraw · getPolicy · updatePolicy */
   queue: Partial<Record<string, Canned[]>>;
   sent: Array<{ url: string; method: string; body: unknown; headers: Headers }>;
+  /** 승인 · 반려 직전 문서(실행 취소가 되돌릴 상태 — T-P3-004 approvalsUndo). 문서 ID → 그때 상세 · 그 상자 */
+  prior: Record<string, { doc: ApprovalDetail; boxes: Box[] }>;
 }
 
 export const NOT_FOUND = { status: 404, body: { code: 'NOT_FOUND', message: '찾지 못했습니다. 찾는 대상이 없습니다. 주소를 확인하세요' } };
@@ -69,6 +71,7 @@ export function fakeAppr(me: Me | null, docs: FakeDoc[] = [], policy: Partial<Ap
     pageSize: 50,
     queue: {},
     sent: [],
+    prior: {},
     responder: (url, init) => {
       const method = init.method ?? 'GET';
       const body = json(init);
@@ -116,9 +119,10 @@ export function fakeAppr(me: Me | null, docs: FakeDoc[] = [], policy: Partial<Ap
       if (path === '/api/v1/dictionary/check' && method === 'POST') return take('check') ?? NOT_FOUND;
       // 사전 항목 상세(변경 항목의 지금 도메인 — TPG6F34-R1-02). 차례 응답(item)이 없으면 404
       if (/^\/api\/v1\/dictionary\/(word|domain|term|entity-term|code)\/[^/]+$/.test(path) && method === 'GET') return take('item') ?? NOT_FOUND;
-      const m = /^\/api\/v1\/approvals\/([^/]+)(?:\/(approve|reject|reject-items|withdraw|comments))?$/.exec(path);
+      const m = /^\/api\/v1\/approvals\/([^/]+)(?:\/(approve|reject|reject-items|withdraw|comments|undo|recheck))?$/.exec(path);
       if (!m) return NOT_FOUND;
-      const x = f.docs.find((y) => y.doc.id === decodeURIComponent(m[1]!) && y.boxes.length > 0);
+      // 실행 취소는 결정 뒤 상자에서 빠진 문서도 찾는다(결정 전 상태가 있을 때)
+      const x = f.docs.find((y) => y.doc.id === decodeURIComponent(m[1]!) && (y.boxes.length > 0 || (m[2] === 'undo' && !!f.prior[y.doc.id])));
       const op = m[2];
       if (!op) return take('get') ?? (x ? { status: 200, body: x.doc } : NOT_FOUND);
       const key = op === 'reject-items' ? 'rejectItems' : op;
@@ -133,7 +137,26 @@ export function fakeAppr(me: Me | null, docs: FakeDoc[] = [], policy: Partial<Ap
         d.history.push(h);
         return { status: 201, body: h };
       }
+      if (op === 'recheck') {
+        // 반려 표시 재검사(F-828) — 차례 응답이 없으면 뺀 항목 · 반려된 항목을 빼고 모두 통과
+        const ex = (body as { exclude: string[] }).exclude;
+        return { status: 200, body: { rulesVer: 1, items: d.items.filter((it) => it.status !== 'rejected' && !ex.includes(it.key)).map((it) => ({ key: it.key, problems: [] })) } };
+      }
+      if (op === 'undo') {
+        // 실행 취소(T-P3-004) — 차례 응답이 없으면 rev가 같을 때 결정 전 상태로(rev + 1 · 이력 undo)
+        const p = f.prior[d.id];
+        if (!p) return { status: 409, body: { code: 'CONFLICT_STATE', message: '되돌릴 결정이 없습니다 — 문서를 새로 읽은 뒤 확인하세요', detail: { undo: 'UNDO_NONE' } } };
+        if (headers.get('if-match') !== String(d.rev)) return { status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: '그사이 다른 화면에서 바뀐 내용이 있어 되돌리지 않았습니다', detail: { undo: 'UNDO_CHANGED' } } };
+        const back = structuredClone(p.doc);
+        back.rev = d.rev + 1;
+        back.history = [...d.history, hist({ act: 'undo' as ApprovalHistoryEntry['act'], step: back.step, who: f.me!.id, whoName: f.me!.name })];
+        x.doc = back;
+        x.boxes = [...p.boxes];
+        delete f.prior[d.id];
+        return { status: 200, body: back };
+      }
       if (headers.get('if-match') !== String(d.rev)) return STALE;
+      if (op === 'approve' || op === 'reject') f.prior[d.id] = { doc: structuredClone(d), boxes: [...x.boxes] };
       const why = (body as { why?: string }).why ?? '';
       const me2 = f.me!;
       const base = { at: '2026-12-07T04:00:00.000Z', who: me2.id, whoName: me2.name, why };

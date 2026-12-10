@@ -1,0 +1,121 @@
+/**
+ * 반려 항목 바구니 복원(F-782 · BH-approvals-123 · 127 — 목업 approvals.html returnRejected 849줄 · dictionary.html 500줄 ‘반려되어 돌아옴 · 사유’).
+ * 목업은 결재자가 신청자 바구니(브라우저 저장)에 바로 쓴다. 실제로는 결재자와 신청자의 브라우저가 다르므로(D-072) 신청자가 사전 화면을 열 때
+ * 내 신청 중 반려된 항목을 서버 결재 문서에서 읽어 바구니에 한 번 담는다.
+ *
+ * 규칙
+ * 1. 대상 = 내 신청(box=mine) 사전 문서. 문서 반려(rejected)는 모든 항목(사유 ‘문서 반려 — {의견}’), 진행 중 · 완료 문서는 항목별 반려(status rejected — 그 항목의 사유).
+ * 2. 한 번만: 담은 문서 · 항목 key와 그때 문서 rev를 사용자별 키로 브라우저에 보관한다(RESTORE_KEY). rev가 같으면 상세를 다시 읽지 않는다.
+ * 3. 오래된 문서는 보지 않는다: 끝난 문서는 끝난 지 RESTORE_DAYS일 안만(처음 쓰는 계정이 옛 반려를 한꺼번에 받지 않게).
+ * 4. 같은 항목이 이미 바구니에 있으면(결재자 = 신청자 본인이 결재함에서 돌려보냄 · ?redo) 바구니 규칙(addRows)이 합친다 — 새로 담은 수만 알린다.
+ * 5. 바구니 저장이 실패하면(용량) 담았다고 표시하지 않는다(다음에 다시 시도).
+ */
+import { useEffect } from 'react';
+import type { ApprovalDetail, ApprovalItem, ApprovalSummary } from '@neodb/api-client';
+import type { useApi } from '../../../context';
+import { addRows } from './basket';
+import { basketSnapshot, updateBasketNow } from './basketStore';
+import { redoRows } from './redo';
+
+export const RESTORE_DAYS = 30;
+const DAY = 864e5;
+export const restoreKey = (uid: string) => `neodb-basket-restored:${uid}`;
+
+/** 문서 ID → 그때 rev · 담은 항목 key */
+export type Restored = Record<string, { rev: number; keys: string[] }>;
+
+export function readRestored(s: Storage, uid: string): Restored {
+  try {
+    const v = JSON.parse(s.getItem(restoreKey(uid)) ?? '{}') as unknown;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+    const out: Restored = {};
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      const o = x as { rev?: unknown; keys?: unknown };
+      if (o && typeof o.rev === 'number' && Array.isArray(o.keys)) out[k] = { rev: o.rev, keys: o.keys.filter((y): y is string => typeof y === 'string') };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+export function writeRestored(s: Storage, uid: string, r: Restored): boolean {
+  try {
+    s.setItem(restoreKey(uid), JSON.stringify(r));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const LIVE = new Set(['da', 'biz', 'final']);
+/** 상세를 읽어 볼 내 신청 — 사전 문서 · 내 것 · rev가 바뀐 것 · 끝난 지 RESTORE_DAYS일 안(회수 문서 제외 — 돌려받을 반려가 없다) */
+export function restoreCandidates(list: readonly ApprovalSummary[], uid: string, seen: Restored, now: Date): ApprovalSummary[] {
+  return list.filter((d) => {
+    if (d.type !== 'dict' || d.req !== uid || d.step === 'withdrawn') return false;
+    if (seen[d.id]?.rev === d.rev) return false;
+    if (LIVE.has(d.step)) return true;
+    const end = Date.parse(d.doneAt ?? d.createdAt);
+    return Number.isFinite(end) && now.getTime() - end <= RESTORE_DAYS * DAY;
+  });
+}
+
+/** 이 문서에서 돌려받을 항목(아직 담지 않은 것) · 문서 반려 의견 */
+export function rejectedToReturn(d: Pick<ApprovalDetail, 'step' | 'items' | 'history'>, done: readonly string[]): { items: ApprovalItem[]; why: string } {
+  const whole = d.step === 'rejected';
+  const last = whole ? [...d.history].reverse().find((h) => h.act === 'reject') : undefined;
+  const why = whole ? `문서 반려 — ${last?.why ?? ''}`.replace(/ — $/, '') : '';
+  const items = d.items.filter((it) => (whole || it.status === 'rejected') && !done.includes(it.key));
+  return { items, why };
+}
+
+/** 한 번 돌기 — 담은 행 수 · 그 문서 번호. 계정이 바뀌었거나(alive false) 중간에 실패하면 그때까지 담은 것만 표지에 남긴다 */
+export async function restoreOnce(api: ReturnType<typeof useApi>, uid: string, s: Storage, now: Date, alive: () => boolean): Promise<{ n: number; ids: string[] }> {
+  const L = await api.call('approvalsList', { query: { box: 'mine', type: 'dict', limit: 200 } });
+  if (!L.ok || !alive()) return { n: 0, ids: [] };
+  const seen = readRestored(s, uid);
+  let n = 0;
+  const ids: string[] = [];
+  for (const sum of restoreCandidates(L.data.items, uid, seen, now)) {
+    const r = await api.call('approvalsGet', { path: { id: sum.id } });
+    if (!alive()) break;
+    if (!r.ok) continue;
+    const done = seen[sum.id]?.keys ?? [];
+    const { items, why } = rejectedToReturn(r.data, done);
+    if (items.length) {
+      let added = 0;
+      const out = updateBasketNow(uid, (cur) => {
+        const a = addRows(cur, redoRows(items, why, r.data.id));
+        added = a.added;
+        return a.basket;
+      });
+      const saved = basketSnapshot(uid);
+      // 저장이 실패하면 표지를 남기지 않는다 — 다음에 다시 담는다
+      if (saved.at !== out.at) continue;
+      if (added) {
+        n += added;
+        ids.push(r.data.id);
+      }
+    }
+    seen[sum.id] = { rev: r.data.rev, keys: [...done, ...items.map((it) => it.key)] };
+    writeRestored(s, uid, seen);
+  }
+  return { n, ids };
+}
+
+/** 반려 항목 돌려받기 알림 문구 */
+export const restoredText = (n: number, ids: readonly string[]) => `반려된 항목 ${n}건이 바구니로 돌아왔습니다(${ids.join(', ')}) — 고쳐서 다시 신청하세요`;
+
+/** 사전 화면을 열 때 한 번(계정마다) — on = 신청 권한(dict.request)이 있을 때 */
+export function useBasketRestore(api: ReturnType<typeof useApi>, uid: string, on: boolean, onDone: (text: string) => void): void {
+  useEffect(() => {
+    if (!on || !uid || typeof localStorage === 'undefined') return;
+    let live = true;
+    void restoreOnce(api, uid, localStorage, new Date(), () => live).then((r) => {
+      if (live && r.n) onDone(restoredText(r.n, r.ids));
+    });
+    return () => {
+      live = false;
+    };
+    // 계정 · 권한이 바뀔 때만(onDone은 매번 새 함수)
+  }, [api, uid, on]);
+}

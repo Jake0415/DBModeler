@@ -10,6 +10,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useBlocker, useNavigate, type Location } from 'react-router';
 import { isSessionExitNav } from '../../../session/sessionExit';
 import { flashState } from '../../../shell/Toast';
+import type { ApiClient } from '@neodb/api-client';
 import type { ModelSession } from '../collabPort';
 import { serverPending, type Keeper } from './keep';
 
@@ -56,10 +57,12 @@ export interface LeaveGuardProps {
   beforeLeave?(): void;
   /** 아직 문서에 들어가지 않은 대기 입력이 있나(TP2406r-R1-01 — 이것만 있어도 가로챈다) */
   pendingInput?(): boolean;
+  /** [버리고 이동] — 감사 한 번(F-642 · 목업 model.html 2267 pushAudit). 이동을 막지 않는다 */
+  onDiscard?(x: { unsaved: number; keepWhy: string }): void;
 }
 
 /** 이동 가로채기 — 확인 창(필요할 때만)을 그린다 */
-export function LeaveGuard({ session, keeper, place, areaName, beforeLeave, pendingInput }: LeaveGuardProps) {
+export function LeaveGuard({ session, keeper, place, areaName, beforeLeave, pendingInput, onDiscard }: LeaveGuardProps) {
   const nav = useNavigate();
   const leaving = useRef(false);
   const blocker = useBlocker((args) => !leaving.current && !!keeper && leaveBlocks(serverPending(session.getState()) || !!pendingInput?.(), args));
@@ -119,6 +122,7 @@ export function LeaveGuard({ session, keeper, place, areaName, beforeLeave, pend
       onStay={() => setAsk(null)}
       onGo={() => {
         setAsk(null);
+        onDiscard?.({ unsaved: ask.n, keepWhy: ask.why });
         go(ask.to, null);
       }}
       onRetry={async () => {
@@ -194,5 +198,28 @@ export function LeaveAsk(p: { dest: string; n: number; why: string; onStay(): vo
         </div>
       </div>
     </div>
+  );
+}
+
+/** 클라이언트 사건 감사 본문(T-P3-004 ClientAuditEvent — 감사 글 act · target · why는 서버가 clientAuditRow로 만든다) */
+export interface DiscardLeaveEvent {
+  areaId: string;
+  ver: number;
+  /** 버린 편집 건수(0이면 서버가 1건으로 적는다) */
+  unsaved: number;
+  /** 서버 저장 · 브라우저 보관을 못 한 이유(200자까지) */
+  keepWhy: string;
+}
+type Requester = Pick<ApiClient, 'request'>;
+/**
+ * [버리고 이동] 감사(F-642 · BH-model-504) — POST /api/v1/audit/client-events(model.discard_leave) 한 번. 실패(권한 · 횟수 제한 · 통신)해도 이동은 막지 않는다.
+ * 생성 타입(operations.gen)은 005와 함께 들어오므로 그전까지는 계약 경로로 직접 부른다(행위자 헤더는 앱 API가 붙인다)
+ */
+export function postDiscardLeave(api: Requester, x: DiscardLeaveEvent): Promise<boolean> {
+  const keepWhy = x.keepWhy.trim().slice(0, 200);
+  const body = { event: 'model.discard_leave', areaId: x.areaId, ver: x.ver, unsaved: Math.max(0, Math.trunc(x.unsaved) || 0), keepWhy };
+  return api.request('POST', '/api/v1/audit/client-events', { body }).then(
+    (r) => r.ok,
+    () => false,
   );
 }

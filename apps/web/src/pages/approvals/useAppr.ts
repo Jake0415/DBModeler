@@ -80,3 +80,11 @@ export function useDoc(id: string | null) {
     },
   });
 }
+
+/**
+ * 처리 [실행 취소](approvalsUndo — T-P3-004 계약 · BH-approvals-131 · 132). If-Match = 결정 뒤 rev(결정 응답의 rev), 행위자 헤더는 앱 API가 붙인다.
+ * 생성 타입(operations.gen)은 005와 함께 들어오므로 그전까지는 계약 경로로 직접 부른다. 성공 = 결정 전 단계의 상세(ApprovalDetail)
+ */
+export function postUndo(api: ReturnType<typeof useApi>, id: string, rev: number) {
+  return api.request<ApprovalDetail>('POST', '/api/v1/approvals/{id}/undo', { path: { id }, ifMatch: rev });
+}

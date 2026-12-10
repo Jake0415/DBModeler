@@ -432,3 +432,96 @@ export function transitionFailure(r: { status: number; error: ApiError } | undef
   if (status === 400 && e.message.split(/\.\s+/).length >= 3) return { kind: 'toast', text: e.message, refetch: false };
   return { kind: 'toast', text: failureSentence(ACT_HEAD[c.kind], status >= 500 ? undefined : e), refetch: false };
 }
+
+/* ---------- 처리 [실행 취소](T-P3-006 · F-690 — 목업 approvals.html 827 ~ 837 · 948 ~ 958줄) ---------- */
+
+/**
+ * 결정 알림에 [실행 취소]를 붙이나 — 대기함에서 한 승인 · 자기 승인 · 반려만(목업 948줄 box === queue).
+ * D-097: 최종 승인으로 반영된 결정(결과 단계 done)은 서버가 되돌리지 않으므로(UNDO_APPLIED) 단추를 넣지 않는다 — 목업과 다른 점.
+ */
+export function canOfferUndo(kind: 'approve' | 'self' | 'reject' | 'withdraw', box: Box, after: Pick<ApprovalDetail, 'step'>): boolean {
+  if (box !== 'queue' || kind === 'withdraw') return false;
+  return kind === 'reject' || after.step !== 'done';
+}
+
+export type UndoFailure = { kind: 'session' } | { kind: 'actor' } | { kind: 'toast'; text: string; type: 'info' | 'danger' };
+/**
+ * 실행 취소 실패 — 서버 문구(@neodb/domain APPR_UNDO_MSG)를 그대로 알린다. 목업: ‘이후에 다른 결재를 처리해…’ = info(832줄), ‘그사이 다른 화면에서…’ = danger(834줄).
+ * 세션 · 행위자 거절은 결재 처리와 같은 길(로그인 흐름 · 셸 안내)
+ */
+export function undoFailure(r: { status: number; error: ApiError }): UndoFailure {
+  const { status, error: e } = r;
+  if (status === 401 || isPwChangeOnly(status, e)) return { kind: 'session' };
+  if (actorRefused(r)) return { kind: 'actor' };
+  const why = (e.detail as { undo?: unknown } | undefined)?.undo;
+  if (status === 409 || status === 403 || status === 404) return { kind: 'toast', text: e.message, type: why === 'UNDO_LATER' ? 'info' : 'danger' };
+  return { kind: 'toast', text: failureSentence('되돌리지 못했습니다', status >= 500 || status === 0 ? undefined : e), type: 'danger' };
+}
+
+/** 처리 직전 문서가 바뀜(창을 연 뒤 rev · 단계가 달라짐 — F-708 REF-02) */
+export const docChangedText = (id: string) => `${id} 문서가 바뀌어 처리하지 않았습니다. 최신 내용을 확인한 뒤 다시 처리하세요`;
+
+/* ---------- 바뀐 칸 한글 이름(F-820 — 목업 approvals.html 441줄 it.chg의 칸 이름) ---------- */
+
+const NAME_LABEL: Readonly<Record<string, string>> = { word: '단어명', term: '용어명', 'entity-term': '엔터티명', domain: '도메인명', code: '코드명' };
+/** 신청 after 칸 → 목업 칸 이름(사전 신청 화면 EDIT_FIELDS — app.js 1100줄, dictionary/request values.ts fieldAfter의 역) */
+const FIELD_LABEL: Readonly<Record<string, string>> = {
+  abbr: '영문약어명',
+  eng: '영문명',
+  description: '설명',
+  synonyms: '이음동의어',
+  forbidden: '금칙어',
+  isFormat: '형식단어',
+  dom: '도메인',
+  domain: '도메인',
+  allowed: '허용 값',
+  scope: '적용 범위',
+  targetSystem: '대상 시스템',
+  values: '코드값',
+  why: '사유',
+};
+const PHYS = ['dataType', 'length', 'scale'];
+const SEC = ['personal', 'encrypted', 'encryptMethod'];
+const fv = (v: unknown): string => {
+  if (v == null) return '';
+  if (Array.isArray(v)) return v.map((x) => (x && typeof x === 'object' && 'value' in x ? `${String((x as { value: unknown }).value)}${(x as { meaning?: unknown }).meaning ? ` ${String((x as { meaning?: unknown }).meaning)}` : ''}` : String(x))).join(', ');
+  if (typeof v === 'boolean') return v ? 'Y' : 'N';
+  if (typeof v === 'object') return JSON.stringify(v);
+  return String(v);
+};
+const physText = (a: Record<string, unknown>) => (a.dataType == null && a.length == null ? '' : a.length == null ? fv(a.dataType) : `${fv(a.dataType)}(${fv(a.length)}${a.scale == null ? '' : `,${fv(a.scale)}`})`);
+const secText = (a: Record<string, unknown>) => (!('personal' in a) ? '' : !a.personal ? '없음' : !a.encrypted ? '개인정보' : /단방향/.test(fv(a.encryptMethod)) ? '개인정보 · 암호화(단방향)' : '개인정보 · 암호화(양방향)');
+
+/** 변경 항목의 바뀐 칸(칸 이름 · 지금 값 · 바꿀 값) — 물리 타입 · 보안 속성은 한 칸으로 묶는다. 모르는 칸은 키 그대로 */
+export function changedFields(it: Pick<ApprovalDetail['items'][number], 'op' | 'kind' | 'before' | 'after'>): Array<{ label: string; before: string; after: string }> {
+  if (it.op !== 'change' || !it.before || !it.after) return [];
+  const b = it.before as Record<string, unknown>;
+  const a = it.after as Record<string, unknown>;
+  const out: Array<{ label: string; before: string; after: string }> = [];
+  const put = (label: string, x: string, y: string) => {
+    if (x !== y) out.push({ label, before: x, after: y });
+  };
+  let phys = false;
+  let sec = false;
+  for (const k of Object.keys(a)) {
+    if (PHYS.includes(k)) {
+      if (!phys) put('물리 타입', physText(b), physText(a));
+      phys = true;
+    } else if (SEC.includes(k)) {
+      if (!sec) put('보안 속성', secText(b), secText(a));
+      sec = true;
+    } else put(k === 'name' ? (NAME_LABEL[it.kind] ?? '이름') : (FIELD_LABEL[k] ?? k), fv(b[k]), fv(a[k]));
+  }
+  return out;
+}
+
+/**
+ * 반려 표시 확인 조회(verifyMark)의 응답 고르기 — rev가 낮은 늦은 응답(TPG6F05-R1-03)뿐 아니라, 같은 rev라도 나중에 보낸 조회가 이미 반영됐으면
+ * 앞선 조회의 늦은 응답은 버린다(actions.rejectItems는 권한 · 정책으로 계산돼 rev가 같아도 다를 수 있다 — F-708 REF-01).
+ * seq = 이 응답의 요청 순번, applied = 지금 캐시에 반영된 응답의 요청 순번. true = 받은 응답(got)을 쓴다
+ */
+export function takeVerified(have: Pick<ApprovalDetail, 'rev'> | null | undefined, got: Pick<ApprovalDetail, 'rev'>, seq: number, applied: number): boolean {
+  if (!have) return true;
+  if (have.rev !== got.rev) return got.rev > have.rev;
+  return seq > applied;
+}

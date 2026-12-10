@@ -5,7 +5,8 @@
  * - 새 신청 띠(?new=1&doc= — 204가 신청 뒤 보냄), 행 → 상세(PN-21 · DocPanel), 단축키 J · K · A · R
  * - 처리: 승인(MO-24) · 자기 승인(MO-22) · 반려(MO-23) · 항목별 반려(승인 때 approvalsRejectItems 먼저) · 회수(MO-25). 모두 If-Match = 상세 rev.
  *   실패는 transitionFailure — 409 · 404 · 403이면 상세를 다시 받아 지금 단계로 알린다. 대기함에서 처리하면 다음 문서를 연다(BH-approvals-131)
- * 만들지 않음: 집계(P3) · 확인 요청(P4) · 위임(P4) · 의견(계약 없음) · 실행 취소(계약 없음) · 모델 확정 문서 화면(601 · 603).
+ * - 대기함에서 승인 · 반려한 알림의 [실행 취소](T-P3-006 · approvalsUndo) — 최종 승인 반영(done)은 빼고(D-097). 되돌리면 그 문서를 다시 연다
+ * 만들지 않음: 집계(P3) · 확인 요청(P4) · 위임(P4) · 모델 확정 문서 화면(601 · 603).
  */
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -28,6 +29,10 @@ import {
   allRejected,
   approveSummary,
   boxesFor,
+  canOfferUndo,
+  takeVerified,
+  docChangedText,
+  undoFailure,
   countLine,
   docAge,
   confirmsModel,
@@ -62,9 +67,9 @@ import {
 } from './apprRules';
 import { ApproveDialog, RejectDialog, SelfDialog, WithdrawDialog } from './ApprDialogs';
 import { DocPanel, dropStored, readStored, selfStepText, writeStored, type PanelAct } from './DocPanel';
-import { ApprError, apprKeys, useBoxList, useDoc, type BoxList } from './useAppr';
+import { ApprError, apprKeys, postUndo, useBoxList, useDoc, type BoxList } from './useAppr';
 import { addRows, type BasketRow } from '../dictionary/request/basket';
-import { updateBasketNow } from '../dictionary/request/basketStore';
+import { basketSnapshot, updateBasketNow } from '../dictionary/request/basketStore';
 import { redoRows } from '../dictionary/request/redo';
 
 const COLS = 8;
@@ -275,12 +280,41 @@ export function ApprovalsPage() {
     const rows = returnRows(d, keys);
     if (!rows.length) return 0;
     let n = 0;
-    updateBasketNow(me.id, (cur) => {
+    const out = updateBasketNow(me.id, (cur) => {
       const r = addRows(cur, rows);
       n = r.added + r.merged;
       return r.basket;
     });
-    return n;
+    // 저장 성공을 확인한 건수만 알린다 — 용량 초과로 쓰기가 실패하면(writeBasket이 삼킴) 저장된 바구니는 옛 것 그대로다(F-702 ①)
+    return basketSaved(basketSnapshot(me.id), out) ? n : 0;
+  };
+  /**
+   * 처리 [실행 취소](BH-approvals-131 · 132 — 목업 830 ~ 836줄). 판정(이후 다른 결재 · 그사이 바뀜 · 시간 · 반영됨 · 결정한 사람)은 서버가 한다 — 실패면 서버 문구 그대로.
+   * 되돌리면 그 문서를 다시 연다(목업 go(?doc=did)). rev = 결정 응답의 rev(If-Match)
+   */
+  const undoing = useRef(false);
+  /** 반려 표시 확인 조회 순번(보낸 · 캐시에 반영된) — F-708 REF-01 */
+  const verifySeq = useRef(0);
+  const verifyApplied = useRef(0);
+  const undoDecision = async (id: string, rev: number) => {
+    if (undoing.current) return;
+    undoing.current = true;
+    try {
+      const r = await postUndo(api, id, rev);
+      void qc.invalidateQueries({ queryKey: ['approvals', 'list'] });
+      if (!r.ok) {
+        const f = undoFailure(r);
+        if (f.kind === 'session') return sessionNav(r);
+        if (f.kind === 'actor') return;
+        return toast(f.text, f.type);
+      }
+      qc.setQueryData(apprKeys.doc(me.id, id), r.data);
+      autoPick.current = null;
+      setRef.current({ sel: id });
+      focusAfter.current = id;
+    } finally {
+      undoing.current = false;
+    }
   };
   const dlgRef = useRef(dlg);
   dlgRef.current = dlg;
@@ -318,7 +352,12 @@ export function ApprovalsPage() {
       if (dlgRef.current !== target) return;
       // 첫 처리 요청 직전 — 고른 문서와 그 문서의 지금 단계 · rev가 창을 열 때와 같아야 한다(그사이 다른 사람이 처리해 상세가 바뀌었으면 보내지 않는다, TPG6F05-R1-02)
       const now = qc.getQueryData<ApprovalDetail | null>(apprKeys.doc(me.id, target.id));
-      if (selRef.current !== target.id || !now || now.step !== target.step || now.rev !== target.rev) return setDlg(null);
+      if (selRef.current !== target.id) return setDlg(null);
+      if (!now || now.step !== target.step || now.rev !== target.rev) {
+        // 창을 연 뒤 문서가 바뀌었으면 안내 없이 닫지 않는다(F-708 REF-02)
+        setDlg(null);
+        return toast(docChangedText(target.id), 'danger');
+      }
       if (!who.ok) {
         // 세션을 확인하지 못했으면(통신 · 401 · 5xx) 처리하지 않는다 — 401 · 비밀번호 변경은 로그인 흐름으로
         if (who.status === 401 || isPwChangeOnly(who.status, who.error)) return sessionNav(who);
@@ -369,8 +408,9 @@ export function ApprovalsPage() {
         const tail = next ? `다음 문서(${next.id})를 열었습니다` : left ? `필터에 맞는 대기 문서가 없습니다 · 남은 대기 ${left}건` : '대기함을 모두 처리했습니다';
         set({ sel: next ? next.id : null });
         focusAfter.current = next ? next.id : '';
-        // 목업 953줄 — 멈춤(danger) 알림이면 대기함 꼬리를 붙여도 danger
-        toast(`${result.text.replace(/[.。]$/, '')} · ${tail}`, result.type === 'danger' ? 'danger' : 'info', acts);
+        // 목업 953줄 — 멈춤(danger) 알림이면 대기함 꼬리를 붙여도 danger. [실행 취소]가 맨 앞(D-097: 최종 승인 반영은 빼고)
+        const undo = canOfferUndo(kind, st.box, r.data) ? [{ label: '실행 취소', fn: () => void undoDecision(r.data.id, r.data.rev) }] : [];
+        toast(`${result.text.replace(/[.。]$/, '')} · ${tail}`, result.type === 'danger' ? 'danger' : 'info', [...undo, ...acts]);
       } else {
         focusAfter.current = d.id;
         toast(result.text, result.type, acts);
@@ -418,6 +458,8 @@ export function ApprovalsPage() {
         const n = L[Math.max(0, Math.min(L.length - 1, (i < 0 ? -1 : i) + (k === 'j' ? 1 : -1)))];
         if (!n) return;
         e.preventDefault();
+        // 다시 그리기 전에 온 다음 J · K도 새 선택에서 센다(F-717 — 빠른 연속 키가 옛 선택으로 계산하지 않게)
+        selRef.current = n.id;
         setRef.current({ sel: n.id });
         focusAfter.current = n.id;
       } else if (k === 'a') {
@@ -744,6 +786,7 @@ export function ApprovalsPage() {
               verifyMark={async (key) => {
                 if (!doc) return 'stale';
                 const { id, step } = doc;
+                const seq = ++verifySeq.current;
                 const r = await api.call('approvalsGet', { path: { id } });
                 // 그사이 다른 문서를 열었으면 옛 응답은 버린다
                 if (selRef.current !== id) return 'stale';
@@ -754,8 +797,13 @@ export function ApprovalsPage() {
                 }
                 // 늦게 온 옛 응답(rev가 지금 가진 상세보다 낮음)은 버린다 — 상세도 덮지 않고, 표시 판정도 지금 가진 최신 상세로 한다(TPG6F05-R1-03)
                 const have = qc.getQueryData<ApprovalDetail | null>(apprKeys.doc(me.id, id));
-                const latest = have && have.rev > r.data.rev ? have : r.data;
-                if (latest === r.data) qc.setQueryData(apprKeys.doc(me.id, id), r.data);
+                // 같은 rev라도 나중에 보낸 확인 조회가 이미 반영됐으면 앞선 조회의 늦은 응답은 버린다(F-708 REF-01 — 요청 순번)
+                const take = takeVerified(have, r.data, seq, verifyApplied.current);
+                const latest = take || !have ? r.data : have;
+                if (take) {
+                  verifyApplied.current = seq;
+                  qc.setQueryData(apprKeys.doc(me.id, id), r.data);
+                }
                 const it = latest.items.find((x) => x.key === key);
                 return latest.step === step && latest.actions.rejectItems && it?.status === 'pending' ? 'ok' : 'no';
               }}
@@ -771,6 +819,9 @@ export function ApprovalsPage() {
     </>
   );
 }
+
+/** 바구니 쓰기가 실제로 저장됐나 — 저장된 바구니의 시각 · 행 수가 쓴 값과 같아야 한다(F-702 ①) */
+export const basketSaved = (saved: { at: string; items: readonly unknown[] }, wrote: { at: string; items: readonly unknown[] }) => saved.at === wrote.at && saved.items.length === wrote.items.length;
 
 const ALL_REJ = '모든 항목이 반려돼 승인할 수 없습니다. 문서 반려로 처리하세요';
 

@@ -1,0 +1,129 @@
+// @vitest-environment jsdom
+// T-P3-006 F-782 — 반려된 내 신청 항목을 사전 화면에서 바구니로 한 번 돌려받기(BH-approvals-123 · 127 신청자 쪽, D-072).
+// 가짜 결재 서버(apprServer — 계약 approvals 조각 모양)로 목록(box=mine) · 상세를 준다.
+import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, screen, waitFor } from '@testing-library/react';
+import { createApiClient } from '@neodb/api-client';
+import { renderApp } from './render';
+import { doc, fakeAppr, hist, item, sentOf, type FakeDoc } from './apprServer';
+import { meOf } from './fixtures';
+import { basketSnapshot } from '../src/pages/dictionary/request/basketStore';
+import { readRestored, rejectedToReturn, restoreCandidates, restoreKey, restoreOnce, restoredText } from '../src/pages/dictionary/request/basketRestore';
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+const NOW = new Date('2026-12-07T03:00:00.000Z');
+// 문서 반려(전부 돌려받음)
+const REJ = doc({ id: 'REQ-2026-0050', req: 'tmod', step: 'rejected', rev: 3, doneAt: '2026-12-06T01:00:00.000Z', history: [hist({ act: 'reject', step: 'da', why: '약어 확인 필요' })] });
+// 진행 중 · 항목 반려 1건
+const PART = doc({ id: 'REQ-2026-0051', req: 'tmod', step: 'final', rev: 4, items: [item({ key: 'k1', name: '고객', abbr: 'CUST' }), item({ key: 'k2', name: '계좌번호', kind: 'term', status: 'rejected', rejectWhy: '도메인 확인', seq: 2 })] });
+// 볼 필요 없는 문서: 회수 · 오래된 반려 · 남의 문서 · 모델 문서
+const WD = doc({ id: 'REQ-2026-0052', req: 'tmod', step: 'withdrawn' });
+const OLD = doc({ id: 'REQ-2026-0053', req: 'tmod', step: 'rejected', doneAt: '2026-10-01T00:00:00.000Z' });
+const OTHER = doc({ id: 'REQ-2026-0054', req: 'tda', step: 'rejected', doneAt: '2026-12-06T00:00:00.000Z' });
+const docs = (): FakeDoc[] => [REJ, PART, WD, OLD, OTHER].map((d) => ({ doc: d, boxes: ['mine'] }));
+const client = (f: ReturnType<typeof fakeAppr>) =>
+  createApiClient({
+    fetch: async (u, init = {}) => {
+      const r = await f.responder(String(u), init);
+      return r instanceof Response ? r : new Response(r.body === undefined ? null : JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json' } });
+    },
+  });
+
+describe('순수 함수', () => {
+  it('[BH-approvals-127] 대상 — 내 사전 문서 · rev가 바뀐 것 · 진행 중 또는 끝난 지 30일 안(회수 · 남의 것 · 오래된 것 제외)', () => {
+    expect(restoreCandidates([REJ, PART, WD, OLD, OTHER], 'tmod', {}, NOW).map((d) => d.id)).toEqual(['REQ-2026-0050', 'REQ-2026-0051']);
+    expect(restoreCandidates([REJ, PART], 'tmod', { 'REQ-2026-0050': { rev: 3, keys: ['k1', 'k2'] } }, NOW).map((d) => d.id)).toEqual(['REQ-2026-0051']);
+    expect(restoreCandidates([{ ...REJ, type: 'model' }], 'tmod', {}, NOW)).toEqual([]);
+  });
+  it('[BH-approvals-123][BH-approvals-127] 돌려받을 항목 — 문서 반려는 전부(‘문서 반려 — 의견’), 진행 중은 반려된 항목만 · 이미 담은 key 제외', () => {
+    expect(rejectedToReturn(REJ, []).items.map((x) => x.key)).toEqual(['k1', 'k2']);
+    expect(rejectedToReturn(REJ, []).why).toBe('문서 반려 — 약어 확인 필요');
+    expect(rejectedToReturn(REJ, ['k1']).items.map((x) => x.key)).toEqual(['k2']);
+    expect(rejectedToReturn(PART, []).items.map((x) => x.key)).toEqual(['k2']);
+    expect(rejectedToReturn(PART, []).why).toBe('');
+  });
+  it('보관 표지가 깨졌으면 빈 표지로 읽는다', () => {
+    localStorage.setItem(restoreKey('tmod'), '{broken');
+    expect(readRestored(localStorage, 'tmod')).toEqual({});
+    localStorage.setItem(restoreKey('tmod'), JSON.stringify({ a: { rev: 'x' }, b: { rev: 1, keys: ['k', 3] } }));
+    expect(readRestored(localStorage, 'tmod')).toEqual({ b: { rev: 1, keys: ['k'] } });
+  });
+});
+
+describe('한 번만 담기 · 사용자별', () => {
+  it('[BH-approvals-123][BH-approvals-127] 처음 — 반려 항목이 ‘반려되어 돌아옴 · 사유’와 원래 문서 번호로 담긴다, 두 번째 열 때는 담지 않고 상세도 다시 읽지 않는다', async () => {
+    const f = fakeAppr(meOf('tmod'), docs());
+    const api = client(f);
+    const r1 = await restoreOnce(api, 'tmod', localStorage, NOW, () => true);
+    expect(r1).toEqual({ n: 3, ids: ['REQ-2026-0050', 'REQ-2026-0051'] });
+    const b = basketSnapshot('tmod').items;
+    expect(b.map((x) => [x.name, x.back, x.backDoc])).toEqual([
+      ['고객', '문서 반려 — 약어 확인 필요', 'REQ-2026-0050'],
+      ['고객번호', '문서 반려 — 약어 확인 필요', 'REQ-2026-0050'],
+      ['계좌번호', '도메인 확인', 'REQ-2026-0051'],
+    ]);
+    expect(sentOf(f, 'GET', '/api/v1/approvals/REQ-2026-0052').length + sentOf(f, 'GET', '/api/v1/approvals/REQ-2026-0053').length).toBe(0);
+    const gets = f.sent.filter((s) => s.method === 'GET' && /\/approvals\/REQ/.test(s.url)).length;
+    const r2 = await restoreOnce(api, 'tmod', localStorage, NOW, () => true);
+    expect(r2).toEqual({ n: 0, ids: [] });
+    expect(f.sent.filter((s) => s.method === 'GET' && /\/approvals\/REQ/.test(s.url)).length).toBe(gets);
+    expect(basketSnapshot('tmod').items.length).toBe(b.length);
+  });
+  it('문서가 다시 바뀌면(rev) 새로 반려된 항목만 더 담는다', async () => {
+    const f = fakeAppr(meOf('tmod'), [{ doc: PART, boxes: ['mine'] }]);
+    const api = client(f);
+    expect((await restoreOnce(api, 'tmod', localStorage, NOW, () => true)).n).toBe(1);
+    const d = f.docs[0]!.doc;
+    d.items = d.items.map((it) => (it.key === 'k1' ? { ...it, status: 'rejected', rejectWhy: '약어' } : it));
+    d.rev = 5;
+    expect(await restoreOnce(api, 'tmod', localStorage, NOW, () => true)).toEqual({ n: 1, ids: ['REQ-2026-0051'] });
+    expect(readRestored(localStorage, 'tmod')['REQ-2026-0051']).toEqual({ rev: 5, keys: ['k2', 'k1'] });
+  });
+  it('사용자가 바뀌면 따로 — 다른 계정의 표지 · 바구니를 쓰지 않는다', async () => {
+    const f = fakeAppr(meOf('tmod'), [{ doc: PART, boxes: ['mine'] }]);
+    await restoreOnce(client(f), 'tmod', localStorage, NOW, () => true);
+    const g = fakeAppr(meOf('tmodin'), [{ doc: { ...PART, req: 'tmodin' }, boxes: ['mine'] }]);
+    expect((await restoreOnce(client(g), 'tmodin', localStorage, NOW, () => true)).n).toBe(1);
+    expect(basketSnapshot('tmodin').items.length).toBe(1);
+    expect(basketSnapshot('tmod').items.length).toBe(1);
+    expect(Object.keys(readRestored(localStorage, 'tmodin'))).toEqual(['REQ-2026-0051']);
+  });
+  it('바구니 저장이 실패하면 표지를 남기지 않는다(다음에 다시 담는다) · 계정이 바뀌면(alive false) 멈춘다', async () => {
+    const f = fakeAppr(meOf('tmod'), [{ doc: PART, boxes: ['mine'] }]);
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k: string, v: string) {
+      if (k.includes('basket') && !k.includes('restored')) throw new DOMException('full', 'QuotaExceededError');
+      return set.call(this, k, v);
+    };
+    try {
+      expect((await restoreOnce(client(f), 'tmod', localStorage, NOW, () => true)).n).toBe(0);
+    } finally {
+      Storage.prototype.setItem = set;
+    }
+    expect(readRestored(localStorage, 'tmod')).toEqual({});
+    expect((await restoreOnce(client(f), 'tmod', localStorage, NOW, () => false)).n).toBe(0);
+    expect(basketSnapshot('tmod').items.length).toBe(0);
+  });
+});
+
+describe('사전 화면', () => {
+  it('[BH-approvals-127] 신청자(tmod)가 사전 화면을 열면 반려 항목이 바구니로 돌아오고 알림 한 번', async () => {
+    const f = fakeAppr(meOf('tmod'), [{ doc: PART, boxes: ['mine'] }]);
+    renderApp('/dictionary', f.responder, '2026-12-07');
+    await screen.findByText(restoredText(1, ['REQ-2026-0051']));
+    expect(basketSnapshot('tmod').items.map((x) => x.name)).toEqual(['계좌번호']);
+    expect(sentOf(f, 'GET', '/api/v1/approvals').some((s) => new URL(s.url, 'http://x').searchParams.get('box') === 'mine')).toBe(true);
+  });
+  it('신청 권한(dict.request)이 없는 계정은 조회하지 않는다', async () => {
+    const f = fakeAppr(meOf('tview'), [{ doc: { ...PART, req: 'tview' }, boxes: ['mine'] }]);
+    renderApp('/dictionary', f.responder, '2026-12-07');
+    await waitFor(() => expect(f.sent.length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sentOf(f, 'GET', '/api/v1/approvals').length).toBe(0);
+  });
+});
