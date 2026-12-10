@@ -3,6 +3,7 @@ import { ApiAcceptedResponse, ApiBody, ApiHeader, ApiOkResponse, ApiOperation, A
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Actor } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
+import { Public } from '../auth/perm-meta.js';
 import { Errors } from '../common/error-meta.js';
 import { IdempotencyScope } from '../common/idempotency.interceptor.js';
 import { ref } from '../openapi/schemas.js';
@@ -19,7 +20,7 @@ export class ExportsController {
   constructor(private readonly svc: ExportsService) {}
 
   @Can('out.export')
-  @Errors(...VIEW, 'SESSION_ORIGIN_MISMATCH', 'FORBIDDEN_STALE_PERMISSION', 'VALIDATION_FORMAT', 'VALIDATION_REQUIRED_INPUT', 'CONFLICT_STATE', 'CONFLICT_DUPLICATE')
+  @Errors(...VIEW, 'SESSION_ORIGIN_MISMATCH', 'FORBIDDEN_STALE_PERMISSION', 'VALIDATION_FORMAT', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_REQUIRED_SELECT', 'CONFLICT_STATE', 'CONFLICT_DUPLICATE')
   @IdempotencyScope(({ req, actor, moduleRef }) => moduleRef.get(ExportsService, { strict: false }).assertCreateScope(actor, String((req.params as { areaId?: string }).areaId ?? '')))
   @ApiOperation({ tags: ['outputs'], summary: OPS.exportsCreate.summary, description: OPS.exportsCreate.description })
   @ApiParam(OPS.exportsCreate.params.areaId)
@@ -65,5 +66,18 @@ export class ExportsController {
     void reply.header('Content-Type', f.contentType).header('Content-Disposition', f.disposition);
     if (f.bytes !== null) void reply.header('Content-Length', String(f.bytes));
     return f.body;
+  }
+
+  /** 렌더 입력(D-095 ③ · D-096) — 세션 없이 일회 토큰(?rt=)만으로. worker가 여는 web 인쇄 전용 화면이 부른다. 응답은 저장하지 않는다(no-store) */
+  @Public()
+  @Errors('AUTH_REQUIRED', 'NOT_FOUND', 'CONFLICT_STATE', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['outputs'], summary: OPS.exportsRenderInput.summary, description: OPS.exportsRenderInput.description })
+  @ApiParam(OPS.exportsRenderInput.params.id)
+  @ApiQuery(OPS.exportsRenderInput.params.rt)
+  @ApiOkResponse({ description: OPS.exportsRenderInput.ok.description, schema: ref('ErdRenderInput') })
+  @Get('exports/:id/render-input')
+  async renderInput(@Param('id') id: string, @Query('rt') rt: unknown, @Res({ passthrough: true }) reply: FastifyReply) {
+    void reply.header('Cache-Control', 'no-store');
+    return this.svc.renderInput(id, rt);
   }
 }

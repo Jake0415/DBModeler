@@ -40,6 +40,10 @@ export type ApiError = {
 
 export type ApprovalActBody = {
     /**
+     * 처리 id(선택 · TP3004-R1-02) — 반려 표시와 승인을 한 번의 처리로 할 때 화면이 그 처리마다 새 UUID 하나를 만들어 항목별 반려(reject-items)와 승인(approve) 두 요청에 같은 값을 보낸다. 서버는 승인(approve) 이력 행 op_id에 그대로 남긴다(없으면 NULL). 실행 취소는 되돌릴 승인보다 앞서 같은 op_id · 같은 사람 · 같은 단계로 남은 reject_items만 함께 되돌린다(@neodb/rules apprUndoWithItems — 결정은 이력 행 id로 찾는다 · TP3004-R3-01) — 따로 끝낸 반려(opId 없음 · 다름)는 유지. 반려 표시 없는 승인 · 단독 항목별 반려는 보내지 않는다. 한 결정에 한 번(TP3004-R2-01) — 같은 문서에서 이미 결정(승인 · 반려) 이력 행이 쓴 처리 id로 승인 · 항목별 반려를 요청하면 409 CONFLICT_STATE(detail.reason OP_ID_USED · 문구 @neodb/domain APPR_OP_ID_USED_MSG — 결정 행은 DB 0026 부분 유일 색인 doc_history_op_uq(doc_id, op_id)가 한 번 더 막는다 · 23505). 다음 처리는 새 UUID를 만든다(승인이 실패해 같은 처리를 다시 보낼 때는 아직 결정 행이 쓰지 않았으니 같은 값). uuid 형식이 아니면 400 VALIDATION_FORMAT(field opId).
+     */
+    opId?: string;
+    /**
      * 요청이 본 단계 — 지금 단계와 다르면 409 CONFLICT_STATE
      */
     step?: ApprovalLineStep;
@@ -557,6 +561,10 @@ export type ApprovalRejectBody = {
 
 export type ApprovalRejectItemsBody = {
     items: Array<string>;
+    /**
+     * 처리 id(선택 · TP3004-R1-02) — 반려 표시와 승인을 한 번의 처리로 할 때 화면이 그 처리마다 새 UUID 하나를 만들어 항목별 반려(reject-items)와 승인(approve) 두 요청에 같은 값을 보낸다. 서버는 항목별 반려(reject_items) 이력 행 op_id에 그대로 남긴다(없으면 NULL). 실행 취소는 되돌릴 승인보다 앞서 같은 op_id · 같은 사람 · 같은 단계로 남은 reject_items만 함께 되돌린다(@neodb/rules apprUndoWithItems — 결정은 이력 행 id로 찾는다 · TP3004-R3-01) — 따로 끝낸 반려(opId 없음 · 다름)는 유지. 반려 표시 없는 승인 · 단독 항목별 반려는 보내지 않는다. 한 결정에 한 번(TP3004-R2-01) — 같은 문서에서 이미 결정(승인 · 반려) 이력 행이 쓴 처리 id로 승인 · 항목별 반려를 요청하면 409 CONFLICT_STATE(detail.reason OP_ID_USED · 문구 @neodb/domain APPR_OP_ID_USED_MSG — 결정 행은 DB 0026 부분 유일 색인 doc_history_op_uq(doc_id, op_id)가 한 번 더 막는다 · 23505). 다음 처리는 새 UUID를 만든다(승인이 실패해 같은 처리를 다시 보낼 때는 아직 결정 행이 쓰지 않았으니 같은 값). uuid 형식이 아니면 400 VALIDATION_FORMAT(field opId).
+     */
+    opId?: string;
     step?: ApprovalLineStep;
     why: string;
 };
@@ -2367,6 +2375,104 @@ export type DraftTable = {
     phys: string;
 };
 
+/**
+ * 공식 ERD 렌더 입력(@neodb/domain ErdRenderInput) — web 인쇄 전용 화면(/print/erd/:exportId)이 그린다. 인쇄 화면은 세션이 없어 사본 API를 부를 수 없으므로 그 사본 본문(model)을 함께 싣는다(D-096)
+ */
+export type ErdRenderInput = {
+    areaId: string;
+    basis: 'confirmed' | 'review';
+    /**
+     * 결재 문서 id — 없으면 null
+     */
+    docId: string | null;
+    /**
+     * 선택한 테이블 — null = 업무 영역 전체
+     */
+    entityIds: Array<string> | null;
+    exportId: string;
+    format: 'pdf' | 'png' | 'svg';
+    /**
+     * 그릴 모델(D-096 · @neodb/domain ErdRenderModel) — snapshotHash 사본 본문의 엔터티 · 관계 · 보기 배치 · extra를 그대로(선택 범위로 거르지 않은 원본 — 화면이 entityIds로 거른다). 칸 모양은 @neodb/model-doc 스냅샷과 같다
+     */
+    model: {
+        /**
+         * 엔터티(속성 포함 — 참조 사본 ref · 지운 항목 del도 원본 그대로)
+         */
+        entities: Array<{
+            [key: string]: unknown;
+        }>;
+        /**
+         * 표준 표시 등 extra — 없으면 null
+         */
+        extra: {
+            [key: string]: unknown;
+        } | null;
+        relations: Array<{
+            [key: string]: unknown;
+        }>;
+        /**
+         * 보기 — 엔터티 위치 · 크기 배치
+         */
+        views: Array<{
+            [key: string]: unknown;
+        }>;
+    };
+    options: ErdRenderOptions;
+    snapshotHash: string;
+    /**
+     * 표제란 [이름, 값] 줄(목업 erdTitle — 시스템 › 영역 · 버전 · 승인)
+     */
+    titleBlock: Array<[
+        string,
+        string
+    ]>;
+    ver: number;
+};
+
+/**
+ * 공식 ERD 렌더 결과(@neodb/domain ErdRenderMeta · outputs.exports.render_meta) — worker가 done으로 바꿀 때 채운다
+ */
+export type ErdRenderMeta = {
+    heightMm: number;
+    /**
+     * PNG · SVG 픽셀 높이 — PDF는 null
+     */
+    heightPx: number | null;
+    orient: 'landscape' | 'portrait';
+    /**
+     * 쪽 수(PDF) — PNG · SVG는 1
+     */
+    pages: number;
+    paper: 'A4' | 'A3' | 'A2' | 'A1';
+    /**
+     * ERD 렌더러 판(@neodb/domain ERD_RENDERER_VER)
+     */
+    rendererVer: number;
+    widthMm: number;
+    /**
+     * PNG · SVG 픽셀 너비 — PDF는 null
+     */
+    widthPx: number | null;
+};
+
+/**
+ * 공식 ERD 옵션(@neodb/domain ErdRenderOptions) — 빠진 칸은 기본값 A3 · landscape · logical(목업 미리보기 ‘논리 ERD · A3 가로 1쪽’)
+ */
+export type ErdRenderOptions = {
+    /**
+     * 표기 — logical 논리 ERD · physical 물리 ERD(물리명 · 타입)
+     */
+    notation?: 'logical' | 'physical';
+    /**
+     * 방향 — landscape 가로 · portrait 세로
+     */
+    orient?: 'landscape' | 'portrait';
+    /**
+     * 용지(ISO 216)
+     */
+    paper?: 'A4' | 'A3' | 'A2' | 'A1';
+};
+
 export type Export = {
     areaId: string;
     at: string;
@@ -2379,8 +2485,16 @@ export type Export = {
     bytes: number | null;
     dbms: 'Oracle' | 'Tibero' | 'PostgreSQL' | 'MySQL';
     docId: string | null;
+    /**
+     * 선택한 테이블(scope = pick) — null = 업무 영역 전체
+     */
+    entityIds: Array<string> | null;
     fileName: string;
     fileSha256: string | null;
+    /**
+     * 파일 형식 — T-P3-501 전 행(format 칸 비어 있음)은 그 종류의 첫 형식(ddl = sql, table_def = xlsx)
+     */
+    format: ExportFormat;
     id: string;
     kind: ExportKind;
     lineCount: number | null;
@@ -2397,6 +2511,10 @@ export type Export = {
     piiCols: number;
     preset: 'create' | 'alter' | null;
     reason: string | null;
+    /**
+     * ERD 렌더 결과 — erd가 done일 때만, 그 밖 null
+     */
+    renderMeta: ErdRenderMeta | null;
     rendererVer: number;
     snapshotHash: string;
     status: ExportStatus;
@@ -2411,15 +2529,46 @@ export type ExportCreate = {
      */
     basis?: 'confirmed' | 'review' | 'work' | 'ended';
     /**
-     * 지금은 테이블 정의서(xlsx)만 — DDL은 POST …/ddl/download
+     * 선택한 테이블의 엔터티 id(model-doc 안정 id — model-doc은 id 길이를 묶지 않으므로 여기서도 길이 상한 없음, 빈 문자열만 거절. 요청 크기는 API 본문 상한이 묶는다) — scope = pick일 때만, 1 ~ 2,000개(@neodb/domain EXPORT_PICK_MAX). 빠지면 400 VALIDATION_REQUIRED_SELECT(field entityIds) · 상한 넘음 · 중복 · 빈 문자열 id는 400 VALIDATION_FORMAT(detail.reason tooMany · duplicate · blank) · 고른 사본에 없거나 참조(ref) 엔터티면 400 VALIDATION_FORMAT detail { field: 'entityIds', reason: 'unknownEntities', ids: [없는 id] }
      */
-    kind: 'table_def';
+    entityIds?: Array<string>;
+    /**
+     * ERD(erd)만 — 다른 종류에 보내면 400 VALIDATION_FORMAT(field erd)
+     */
+    erd?: ErdRenderOptions;
+    /**
+     * 파일 형식 — 없으면 그 종류의 첫 형식. 종류마다 만들 수 있는 형식(@neodb/domain EXPORT_KIND_SPECS — 목업 FMT): table_def = xlsx · pdf, compliance = xlsx, term_usage = xlsx, pii_cols = xlsx · pdf, erd = pdf · png · svg, model_review = xlsx, change_log = xlsx · html. 짝 밖이면 400 VALIDATION_FORMAT(detail { field: 'format', reason: 'format', allowed })
+     */
+    format?: ExportFormat;
+    /**
+     * 변경 이력(change_log)만 — 비교 기준 확정본 버전(없으면 직전 확정본). 다른 종류에 보내면 400 VALIDATION_FORMAT(field fromVer)
+     */
+    fromVer?: number;
+    /**
+     * 만들 산출물(worker 작업 — DDL은 POST …/ddl/download)
+     */
+    kind: 'table_def' | 'compliance' | 'term_usage' | 'pii_cols' | 'erd' | 'model_review' | 'change_log';
+    /**
+     * 내려받기 사유(R-14) — pii_cols는 늘, 그 밖은 산출물에 개인정보 컬럼이 들어가면 필수: table_def · 물리 ERD(erd.notation = physical — 물리명 · 타입 열 표시)(400 VALIDATION_REQUIRED_INPUT field reason, @neodb/domain exportNeedsReason). 논리 ERD는 사유를 받지 않아도 된다(열을 싣지 않음 — pii_cols 비움). 감사 기록에 남는다
+     */
     reason?: string;
+    /**
+     * 범위 — area 업무 영역 전체(기본, entityIds를 보내면 400 VALIDATION_FORMAT detail { field: 'entityIds', reason: 'scopeArea' }) · pick 선택한 테이블(F-808 — 목업 outputs.html 118 ~ 127 트리 선택)
+     */
+    scope?: 'area' | 'pick';
     snap?: string;
     ver?: number;
 };
 
-export type ExportKind = 'ddl' | 'table_def';
+/**
+ * 파일 형식(@neodb/domain EXPORT_FORMATS — 확장자와 같다)
+ */
+export type ExportFormat = 'sql' | 'xlsx' | 'pdf' | 'png' | 'svg' | 'html';
+
+/**
+ * 산출물 종류(@neodb/domain EXPORT_KINDS — DDL + 목업 outputs.html 카드 순서): ddl DDL · table_def 테이블 정의서 · compliance 표준 준수검사 결과 · term_usage 용어 사용 현황 · pii_cols 개인정보 컬럼 목록 · erd ERD(공식, 서버 렌더) · model_review 모델 검토 결과 · change_log 변경 이력
+ */
+export type ExportKind = 'ddl' | 'table_def' | 'compliance' | 'term_usage' | 'pii_cols' | 'erd' | 'model_review' | 'change_log';
 
 export type ExportPage = {
     items: Array<Export>;
@@ -5430,7 +5579,7 @@ export type ExportsCreateData = {
 
 export type ExportsCreateErrors = {
     /**
-     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_REQUIRED_SELECT · VALIDATION_FORMAT · VALIDATION_MALFORMED
      */
     400: ApiError;
     /**
@@ -7119,6 +7268,57 @@ export type ExportsDownloadFileResponses = {
 };
 
 export type ExportsDownloadFileResponse = ExportsDownloadFileResponses[keyof ExportsDownloadFileResponses];
+
+export type ExportsRenderInputData = {
+    body?: never;
+    path: {
+        /**
+         * outputs.exports.id
+         */
+        id: string;
+    };
+    query: {
+        /**
+         * 일회 렌더 토큰 <exportId>.<nonce>.<exp>.<서명>(@neodb/domain ERD_RENDER_TOKEN_PARAM · parseErdRenderToken). 빠지면 401 detail.reason missing
+         */
+        rt: string;
+    };
+    url: '/api/v1/exports/{id}/render-input';
+};
+
+export type ExportsRenderInputErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED
+     */
+    401: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ExportsRenderInputError = ExportsRenderInputErrors[keyof ExportsRenderInputErrors];
+
+export type ExportsRenderInputResponses = {
+    /**
+     * 성공 — 렌더 입력(토큰은 이것으로 소비됨)
+     */
+    200: ErdRenderInput;
+};
+
+export type ExportsRenderInputResponse = ExportsRenderInputResponses[keyof ExportsRenderInputResponses];
 
 export type JudgeProjectionRebuildData = {
     body?: JudgeRebuildRequest;

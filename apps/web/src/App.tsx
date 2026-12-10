@@ -24,6 +24,8 @@ import { SystemPage } from './pages/system/SystemPage';
 import { ImportExcelPage } from './pages/import-excel/ImportExcelPage';
 import { DdlPage } from './pages/ddl/DdlPage';
 import { OutputsPage } from './pages/outputs/OutputsPage';
+import { PrintErdPage } from './pages/print-erd/PrintErdPage';
+import { ERD_PRINT_PATH } from '@neodb/domain';
 import { ModelPage } from './pages/model/ModelPage';
 import { StandardizePage } from './pages/standardize/StandardizePage';
 import { SETTINGS_NEED, SETTINGS_WHAT } from './pages/settings/userRules';
@@ -102,6 +104,8 @@ export function AppRoutes() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/error" element={<ErrorPage />} />
+      {/* 공식 ERD 인쇄 전용(T-P3-503) — 셸 · 세션 없이 일회 토큰(rt)으로만(D-095 ③) */}
+      <Route path={ERD_PRINT_PATH} element={<PrintErdPage />} />
       <Route element={<SessionGate />}>
         {SCREENS.map((s) => (
           <Route key={s.path} path={s.path} element={screenElement(s)} />

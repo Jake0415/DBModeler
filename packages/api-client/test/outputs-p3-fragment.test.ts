@@ -127,11 +127,13 @@ describe('[D-095 ③][TP3501-01] 렌더 입력 API — 세션 없이 일회 토�
     const o = ri()!;
     expect(o.responses['200']!.content!['application/json']!.schema).toEqual({ $ref: '#/components/schemas/ErdRenderInput' });
     const s = S.ErdRenderInput!;
-    const fields = ['exportId', 'areaId', 'ver', 'basis', 'docId', 'snapshotHash', 'entityIds', 'format', 'options', 'titleBlock'];
+    const fields = ['exportId', 'areaId', 'ver', 'basis', 'docId', 'snapshotHash', 'entityIds', 'format', 'options', 'titleBlock', 'model'];
     expect(s.required).toEqual(fields);
     expect(Object.keys(s.properties!)).toEqual(fields);
     expect(s.properties!.options).toEqual({ $ref: '#/components/schemas/ErdRenderOptions' });
     expect(s.properties!.format!.enum).toEqual(['pdf', 'png', 'svg']);
+    // D-096 — 인쇄 화면은 세션이 없어 사본 본문을 이 응답으로 받는다(@neodb/domain ErdRenderModel 칸)
+    expect((s.properties!.model as { required?: string[] }).required).toEqual(['entities', 'relations', 'views', 'extra']);
     expect(o['x-errors']).toEqual(expect.arrayContaining(['AUTH_REQUIRED', 'NOT_FOUND', 'CONFLICT_STATE']));
     expect(o['x-errors']).not.toContain('SESSION_EXPIRED');
     const reasons = Object.entries(ERD_RENDER_TOKEN_REJECTS);

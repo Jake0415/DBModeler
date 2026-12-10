@@ -46,20 +46,20 @@ describe('카드 · 패널', () => {
     expect($('[data-k="tbl"]').getAttribute('aria-pressed')).toBe('true');
     expect($('#o-title').textContent).toBe('테이블 정의서');
     expect([...$<HTMLSelectElement>('#o-ver').options].map((o) => o.text)).toEqual(['v3 확정본 (공식)', 'v4 작업본 — 미리보기(승인 전)']);
-    expect([...$<HTMLSelectElement>('#o-fmt').options].map((o) => o.text)).toEqual(['xlsx']);
+    expect([...$<HTMLSelectElement>('#o-fmt').options].map((o) => o.text)).toEqual(['xlsx', 'pdf']);
     expect([...$<HTMLSelectElement>('#o-scope').options].map((o) => o.text)).toEqual(['업무 영역 · 인사관리', '선택한 테이블']);
     expect($('#o-note').textContent).toBe('공식 산출물은 확정본으로만 만듭니다.');
     expect($('#o-go').getAttribute('aria-disabled')).toBeNull();
     expect($('#crumb-area').textContent).toBe('인사관리');
     expect(screen.getByRole('link', { name: '산출물' }).getAttribute('aria-current')).toBe('page');
   });
-  it('[ST-R08][SC-38] 표준 준수검사 결과 — 준수율 요약(서버 계산 그대로) · rate null = 미산정 · 만들기는 아직 없음(흐리게)', async () => {
+  it('[ST-R08][SC-38] 표준 준수검사 결과 — 준수율 요약(서버 계산 그대로) · rate null = 미산정 · 만들기 가능(T-P3-503)', async () => {
     const f = await open('/outputs?area=a1&k=cmp');
     const c = complianceOf(MODEL_OK, { a11: { s: 'ok' }, a12: { s: 'ex' }, a13: { s: 'ok' }, a21: { s: 'ok' } });
     await waitFor(() => expect($('#o-prev .ph').textContent).toBe(`요약 · 준수율 ${c.rate}% (미준수 ${c.bad}, 예외 ${c.ex}, 신청 중 ${c.req}, 비대상 ${c.na})`));
     expect(queryOf(sentOf(f, 'GET', '/api/v1/areas/a1/compliance')[0]!)).toMatchObject({ basis: 'confirmed', ver: '3' });
     expect($('#o-prev tbody').textContent).toBe(`이 영역 전체${c.tot}${c.bad}${c.ex}${c.na}${c.rate}%`);
-    expect($('#o-go').title).toBe('이 산출물은 아직 만들 수 없습니다 — 지금은 테이블 정의서만 만듭니다');
+    expect($('#o-go').getAttribute('aria-disabled')).toBeNull();
     cleanup();
     vi.unstubAllGlobals();
     await open('/outputs?area=a1&k=cmp', 'tmodin', (g) => {
@@ -79,14 +79,13 @@ describe('카드 · 패널', () => {
     fireEvent.click($('#o-go'));
     expect(await screen.findByText('승인된 확정본만 내려받을 수 있습니다 — 미리보기는 볼 수 있습니다')).toBeTruthy();
   });
-  it('[SC-38] 아직 없는 카드(ERD 등 — P3) — 미리보기 안내 · 만들기 흐리게 + 이유 · 형식은 목업대로', async () => {
+  it('[SC-38] ERD 카드 — 형식은 목업대로 · 만들 수 있음 · 미리보기는 표제란(T-P3-503)', async () => {
     await open('/outputs?area=a1');
     fireEvent.click($('[data-k="erd"]'));
     expect($('#o-title').textContent).toBe('ERD');
     expect([...$<HTMLSelectElement>('#o-fmt').options].map((o) => o.text)).toEqual(['pdf', 'png', 'svg']);
-    expect($('#o-go').getAttribute('aria-disabled')).toBe('true');
-    expect($('#o-go').title).toBe('이 산출물은 아직 만들 수 없습니다 — 지금은 테이블 정의서만 만듭니다');
-    expect($('#o-prev').textContent).toContain('이 산출물은 다음 단계에서 만듭니다');
+    expect($('#o-go').getAttribute('aria-disabled')).toBeNull();
+    expect($('#o-prev').textContent).toContain('시스템 › 영역');
   });
 });
 
@@ -230,9 +229,11 @@ describe('수정 1(TP2703)', () => {
 
 describe('수정 2(TP2703-R1)', () => {
   const holdCompliance = (f: FakeOutputs) => {
-    const st = { hold: false, release: () => {} };
+    // 준수율 요청은 사본 확인 · 미리보기(테이블 목록 — T-P3-503)로 여럿이 함께 걸릴 수 있다 — 놓을 때 모두 놓는다
+    const waiting: Array<() => void> = [];
+    const st = { hold: false, release: () => waiting.splice(0).forEach((r) => r()) };
     const responder: typeof f.responder = async (url, init) => {
-      if (st.hold && new URL(url, 'http://x').pathname === '/api/v1/areas/a1/compliance') await new Promise<void>((r) => (st.release = r));
+      if (st.hold && new URL(url, 'http://x').pathname === '/api/v1/areas/a1/compliance') await new Promise<void>((r) => waiting.push(r));
       return f.responder(url, init);
     };
     return { st, responder };

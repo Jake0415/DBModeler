@@ -84,6 +84,23 @@ describe('[R-14] 감사 문구 · 개인정보 컬럼', () => {
     expect(piiColumns(scopedEntities(MODEL, 'pick', ['e2']), personal)).toEqual([]);
     expect(piiColumns(scopedEntities(MODEL, 'area', []), new Set(['전화번호']))).toEqual(['EMP.TEL']);
   });
+
+  it('[R-14] TP3502-02 — 직접 지정(속성 자체 sec) · 도메인 상속을 같은 판정으로 센다(worker 개인정보 컬럼 목록과 같은 고정 입력 · 같은 결과)', () => {
+    // 같은 고정 입력이 apps/worker/test/outputs/generators.test.ts PII_SAME에도 있다 — 두 쪽 결과(열 목록)가 같아야 한다
+    const PII_SAME = modelOfBody({ entities: [
+      { id: 'e1', name: '사원', phys: 'EMP', desc: '', ref: null, attrs: [
+        { id: 'a1', name: '사원번호', phys: 'EMP_NO', type: 'N', len: 6, scale: null, pk: true, nn: true, dom: null, desc: '' },
+        { id: 'a2', name: '주민번호', phys: 'RRN', type: 'V', len: 13, scale: null, pk: false, nn: false, dom: 'DOM_PII', desc: '' },
+        { id: 'a3', name: '사원명', phys: 'EMP_NM', type: 'V', len: 100, scale: null, pk: false, nn: false, dom: '성명', desc: '' },
+        { id: 'a4', name: '요청고객명', phys: 'REQ_CUST_NM', type: 'V', len: 100, scale: null, pk: false, nn: false, dom: null, desc: '', sec: '개인정보', secReason: '대외 연계' },
+        { id: 'a5', name: '카드번호', phys: 'CARD_NO', type: 'V', len: 20, scale: null, pk: false, nn: false, dom: null, desc: '', sec: '개인정보', enc: '단방향(SHA-256)' },
+        { id: 'a6', name: '지운칸', phys: 'GONE', type: 'V', len: 1, scale: null, pk: false, nn: false, dom: null, desc: '', sec: '개인정보', del: { at: 'x' } },
+        { id: 'a7', name: '빈지정', phys: 'NOSEC', type: 'V', len: 1, scale: null, pk: false, nn: false, dom: null, desc: '', sec: '' },
+      ] },
+    ], relations: [] });
+    expect(piiColumns(scopedEntities(PII_SAME, 'area', []), new Set(['DOM_PII', '주민등록번호', 'DOM_NM', '성명'])))
+      .toEqual(['EMP.RRN', 'EMP.EMP_NM', 'EMP.REQ_CUST_NM', 'EMP.CARD_NO']);
+  });
 });
 
 describe('[MD-55][ST-R08] 준수율 — 판정 출처 · 엔터티별', () => {
@@ -153,8 +170,8 @@ describe('[OUT-R04] 입력 검사(400)', () => {
     expect(err(() => parseDownload({ ...ok, comments: 'x' }))).toEqual({ code: 'VALIDATION_MALFORMED', field: 'comments' });
   });
 
-  it('[OUT-R04] 만들기 본문 — kind table_def만', () => {
-    expect(parseCreate({ kind: 'table_def', basis: 'confirmed', ver: 2, reason: ' r ' })).toEqual({ basis: { basis: 'confirmed', ver: 2 }, reason: 'r' });
+  it('[OUT-R04] 만들기 본문 — worker 종류(T-P3-502: table_def 밖 종류는 exports-p3.test.ts), ddl은 400', () => {
+    expect(parseCreate({ kind: 'table_def', basis: 'confirmed', ver: 2, reason: ' r ' })).toEqual({ basis: { basis: 'confirmed', ver: 2 }, x: { kind: 'table_def', reason: ' r ' }, reason: 'r' });
     expect(err(() => parseCreate({}))).toEqual({ code: 'VALIDATION_MALFORMED', field: 'kind' });
     expect(err(() => parseCreate({ kind: 'ddl' }))).toEqual({ code: 'VALIDATION_FORMAT', field: 'kind' });
     expect(err(() => parseCreate({ kind: 'table_def', x: 1 }))).toEqual({ code: 'VALIDATION_MALFORMED', field: 'x' });
@@ -168,6 +185,7 @@ describe('[OUT-R04] 행 → 응답', () => {
       id: 'x', kind: 'ddl', systemCode: 'ERP', areaId: 'a', ver: 1, basisKind: 'confirmed', docId: 'AP-1', snapshotId: 's', snapshotHash: 'b'.repeat(64), dbms: 'Oracle',
       preset: 'create', options: {}, typeRulesVer: 0, namingTemplateId: 'default', namingTemplateVer: 1, rendererVer: 1, fileKey: null, fileName: 'f.sql',
       fileSha256: 'c'.repeat(64), bytes: 3, lineCount: 1, piiCols: ['A.B', 'A.C'], reason: 'r', by: 'tmod', at: new Date('2026-12-08T00:00:00Z'), status: 'done',
+      format: null, entityIds: [], renderMeta: null, renderNonce: null,
     } as ExportRow;
     const d = toExport(row, '시험', null);
     expect(d.snapshotHash).toMatch(SNAP_HASH_LABEL_RE);

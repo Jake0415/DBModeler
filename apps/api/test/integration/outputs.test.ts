@@ -310,7 +310,7 @@ describe('통합: outputs BE(T-P2-702)', () => {
     await wb.xlsx.load(f.raw);
     expect(wb.worksheets.map((w) => w.name)).toEqual(['목록', 'DEPT DEPT표', 'EMP EMP표']);
     await req('GET', `/exports/${id}/file`, { who: 'tmod' });
-    expect((await audits('주문관리_테이블 정의서_v1.xlsx')).map((a) => a.act)).toEqual(['내려받기 — 테이블 정의서', '내려받기 — 테이블 정의서']);
+    expect((await audits('주문관리_테이블 정의서_v1.xlsx')).map((a) => a.act)).toEqual(['산출물 만들기 — 테이블 정의서', '내려받기 — 테이블 정의서', '내려받기 — 테이블 정의서']); // T-P3-502 — 만들기도 감사(R-14)
     // 결재 중 기준 행 — 다른 모델러 목록 · 상세에서 빠진다
     const rv = await req('POST', `/areas/${A.a}/exports`, { who: 'tmod', body: { kind: 'table_def', snap: 'RQ-A2' }, idem: 'td-2' });
     expect(rv.body).toMatchObject({ basisKind: 'review', docId: 'RQ-A2', fileName: '주문관리_테이블 정의서_v2_검토용.xlsx' });
@@ -360,7 +360,7 @@ describe('통합: outputs BE(T-P2-702)', () => {
     await pg.owner.db.update(D).set({ step: 'withdrawn', doneAt: new Date() }).where(eq(D.id, 'RQ-E1'));
     const f = await req('GET', `/exports/${c.body.id}/file`, { who: 'tmod' });
     expect([f.status, f.body.code, (f.body.detail as { step: string }).step]).toEqual([409, 'CONFLICT_STATE', 'withdrawn']);
-    expect((await audits('검토중_테이블 정의서_v1_검토용.xlsx')).map((x) => [x.act, x.actor])).toEqual([['내려받기 — 테이블 정의서 (검토용)', 'tda']]);
+    expect((await audits('검토중_테이블 정의서_v1_검토용.xlsx')).map((x) => [x.act, x.actor])).toEqual([['산출물 만들기 — 테이블 정의서 (검토용)', 'tmod'], ['내려받기 — 테이블 정의서 (검토용)', 'tda']]);
   });
 
   it('[OUT-R04] ⑧ 목록 cursor — 최근 순 · 다음 페이지 · 끝이면 null', async () => {

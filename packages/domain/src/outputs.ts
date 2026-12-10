@@ -380,6 +380,18 @@ export interface ErdRenderInput {
   options: ErdRenderOptions;
   /** 표제란(목업 erdTitle — 시스템 › 영역 · 버전 · 승인) */
   titleBlock: readonly (readonly [string, string])[];
+  /** 그릴 모델(D-096) — 그 사본 본문의 엔터티 · 관계 · 보기 배치 · extra. 선택 범위로 거르지 않은 원본(화면이 entityIds로 거른다) */
+  model: ErdRenderModel;
+}
+
+/** 렌더 입력의 모델 본문(D-096 — 인쇄 화면은 세션이 없어 사본 API를 부를 수 없다). 칸 모양은 @neodb/model-doc 스냅샷 그대로 */
+export interface ErdRenderModel {
+  entities: readonly Record<string, unknown>[];
+  relations: readonly Record<string, unknown>[];
+  /** 보기(배치 — 위치 · 크기) */
+  views: readonly Record<string, unknown>[];
+  /** 표준 표시 등 extra — 없으면 null */
+  extra: Record<string, unknown> | null;
 }
 
 /** 렌더 결과 메타(outputs.exports.render_meta) — PDF는 쪽 수 · 용지, PNG · SVG는 픽셀 크기도 */

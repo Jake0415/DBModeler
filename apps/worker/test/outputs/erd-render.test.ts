@@ -1,0 +1,91 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type { Browser } from 'playwright-core';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ERD_RENDERER_VER, ERD_RENDER_TOKEN_TTL_SEC, erdRenderSigningInput, parseErdRenderToken } from '@neodb/domain';
+import { createHmac } from 'node:crypto';
+import {
+  chromiumLaunchOptions, erdPrintUrl, htmlToPdf, issueErdRenderToken, launchChromium, pdfPageCount, pngSize, renderErd, workerErdSecret,
+} from '../../src/outputs/erd-render.js';
+
+// T-P3-502 — 공식 ERD 렌더(헤드리스 Chromium · playwright-core). 인쇄 경로(503) 대신 시험용 정적 HTML(한글 포함)로 같은 약속(window.__erdReady · svg[data-erd-root])을 지킨다.
+
+const PRINT = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><style>body{margin:0;font-family:'Malgun Gothic','Noto Sans KR',sans-serif}</style></head><body>
+<svg data-erd-root xmlns="http://www.w3.org/2000/svg" width="800" height="400" viewBox="0 0 800 400"><rect x="10" y="10" width="200" height="80" fill="#fff" stroke="#333"/><text x="20" y="50">사원 EMP_NO 주문관리</text></svg>
+<p>표제란 — 요구사항관리 › 주문</p>
+<script>setTimeout(() => { window.__erdReady = { pages: 1, paper: 'A3', orient: 'landscape', widthMm: 420, heightMm: 297, widthPx: null, heightPx: null, rendererVer: 1 }; }, 50);</script></body></html>`;
+const FAIL = `<!doctype html><html><body><script>window.__erdError = { status: 409, reason: 'consumed', secret: 'rt=SHOULD_NOT_LEAK' };</script></body></html>`;
+
+let dir: string;
+let browser: Browser;
+let url: string;
+beforeAll(async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'neodb-erd-'));
+  fs.writeFileSync(path.join(dir, 'print.html'), PRINT);
+  fs.writeFileSync(path.join(dir, 'fail.html'), FAIL);
+  url = pathToFileURL(path.join(dir, 'print.html')).href;
+  browser = await launchChromium({});
+}, 60_000);
+afterAll(async () => { await browser?.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+describe('[OUT-R04] T-P3-502 공식 ERD 렌더(헤드리스 Chromium)', () => {
+  it('[OUT-R04] 실행 파일 = CHROMIUM_PATH(있으면), 없으면 playwright-core 기본 위치 · 인쇄 주소 = ERD_PRINT_ORIGIN + /print/erd/:id?rt=', () => {
+    expect(chromiumLaunchOptions({ CHROMIUM_PATH: 'C:/x/chrome.exe' })).toMatchObject({ headless: true, executablePath: 'C:/x/chrome.exe' });
+    expect(chromiumLaunchOptions({}).executablePath).toBeUndefined();
+    expect(erdPrintUrl({ ERD_PRINT_ORIGIN: 'http://web:8080/' }, 'abc', 'a.b.c.d')).toBe('http://web:8080/print/erd/abc?rt=a.b.c.d');
+    expect(erdPrintUrl({ WEB_PORT: '5419' }, 'abc', 't')).toBe('http://localhost:5419/print/erd/abc?rt=t');
+    expect(() => erdPrintUrl({ NODE_ENV: 'production' }, 'abc', 't')).toThrow(/ERD_PRINT_ORIGIN/);
+  });
+
+  it('[R-14] 토큰 발급 — HMAC-SHA256(erdRenderSigningInput) · 수명 120초 · 비밀은 api와 같은 규칙(운영에서 없으면 발급 거절)', () => {
+    const secret = workerErdSecret({ DATABASE_URL: 'postgres://a@b/c' })!;
+    const id = '0f8c2a6e-1b3d-4c5e-8f7a-9b0c1d2e3f4a';
+    const t = issueErdRenderToken(id, 'AAAAAAAAAAAAAAAAAAAAAA', secret, 1_800_000_000);
+    const p = parseErdRenderToken(t)!;
+    expect(p.claims).toEqual({ exportId: id, nonce: 'AAAAAAAAAAAAAAAAAAAAAA', exp: 1_800_000_000 + ERD_RENDER_TOKEN_TTL_SEC });
+    expect(p.sig).toBe(createHmac('sha256', secret).update(erdRenderSigningInput(p.claims)).digest('base64url'));
+    expect(workerErdSecret({ NODE_ENV: 'production', DATABASE_URL: 'postgres://a@b/c' })).toBeNull();
+  });
+
+  it('[OUT-R04] PDF — 용지(A3 가로) 크기 · 쪽 수 · render_meta(widthPx null), 한글 글자가 PDF 글꼴로 실린다', async () => {
+    const r = await renderErd(browser, { url, format: 'pdf', options: { paper: 'A3', orient: 'landscape', notation: 'logical' } });
+    expect(r.bytes.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(pdfPageCount(r.bytes)).toBe(1);
+    expect(r.meta).toEqual({ pages: 1, paper: 'A3', orient: 'landscape', widthMm: 420, heightMm: 297, widthPx: null, heightPx: null, rendererVer: ERD_RENDERER_VER });
+    // 글자 추출(F-1024 — 묶음 글꼴은 P6): 한글 글꼴이 내장되면 ToUnicode CMap이 있다(글꼴 없이 네모로 그리면 없다)
+    expect(r.bytes.toString('latin1')).toMatch(/ToUnicode/);
+  }, 60_000);
+
+  it('[OUT-R04] PNG — 화면 그림 · 픽셀 크기(IHDR) · SVG — svg[data-erd-root] 직렬화(한글 글자 그대로)', async () => {
+    const png = await renderErd(browser, { url, format: 'png', options: { paper: 'A4', orient: 'portrait', notation: 'logical' } });
+    expect(png.bytes.subarray(1, 4).toString()).toBe('PNG');
+    expect(pngSize(png.bytes)).toEqual({ width: png.meta.widthPx, height: png.meta.heightPx });
+    expect(png.meta).toMatchObject({ pages: 1, paper: 'A4', orient: 'portrait', widthMm: 210, heightMm: 297 });
+    const svg = await renderErd(browser, { url, format: 'svg', options: { paper: 'A3', orient: 'landscape', notation: 'physical' } });
+    const text = svg.bytes.toString('utf8');
+    expect(text.startsWith('<?xml')).toBe(true);
+    expect(text).toContain('사원 EMP_NO 주문관리');
+    expect(text).not.toContain('data-erd-root=""><script');
+    expect(svg.meta).toMatchObject({ widthPx: 800, heightPx: 400, pages: 1 });
+  }, 60_000);
+
+  it('[OUT-R04] 인쇄 화면이 오류를 알리거나(window.__erdError) 시간 안에 준비되지 않으면 실패 — 빈 파일을 만들지 않는다', async () => {
+    await expect(renderErd(browser, { url: pathToFileURL(path.join(dir, 'fail.html')).href, format: 'pdf', options: { paper: 'A3', orient: 'landscape', notation: 'logical' } }))
+      .rejects.toThrow(/^인쇄 화면 오류: consumed \(409\)$/);
+    // 문자열 오류(옛 모양)도 이유로 읽는다 · 객체의 다른 칸은 메시지에 싣지 않는다
+    fs.writeFileSync(path.join(dir, 'fail2.html'), `<!doctype html><html><body><script>window.__erdError = { reason: 'noModel' };</script></body></html>`);
+    await expect(renderErd(browser, { url: pathToFileURL(path.join(dir, 'fail2.html')).href, format: 'png', options: { paper: 'A3', orient: 'landscape', notation: 'logical' } }))
+      .rejects.toThrow(/^인쇄 화면 오류: noModel$/);
+    fs.writeFileSync(path.join(dir, 'never.html'), '<!doctype html><html><body>준비 안 됨</body></html>');
+    await expect(renderErd(browser, { url: pathToFileURL(path.join(dir, 'never.html')).href, format: 'png', options: { paper: 'A3', orient: 'landscape', notation: 'logical' }, timeoutMs: 500 }))
+      .rejects.toThrow(/준비|Timeout/);
+  }, 60_000);
+
+  it('[OUT-R04] HTML → PDF(테이블 정의서 · 개인정보 컬럼 목록 pdf) — 한글 표', async () => {
+    const pdf = await htmlToPdf(browser, '<!doctype html><html lang="ko"><head><meta charset="utf-8"></head><body><table><tr><td>사원번호</td></tr></table></body></html>');
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(pdfPageCount(pdf)).toBeGreaterThanOrEqual(1);
+  }, 60_000);
+});

@@ -23,10 +23,10 @@ import {
 } from '../src/pages/ddl/ddlRules';
 import { ddlQuery, fileNameOf, piiCountOf, snapshotDenied, staleOf, stateConflictOf } from '../src/pages/ddl/outputsPort';
 import { reasonHintOf } from '../src/pages/ddl/ReasonDialog';
-import { complianceSummaryOf, ddlCardHref, exportBasisOf, goWhyOf, noteOf, recentRowOf, verOptionsOf } from '../src/pages/outputs/outputsRules';
+import { complianceSummaryOf, ddlCardHref, exportBasisOf, goWhyOf, noteOf, PICK_MAX_WHY, recentRowOf, verOptionsOf } from '../src/pages/outputs/outputsRules';
 import { CONF, ENDED, REVIEW, WORK, exportItem, uuidOf } from './outputsServer';
 import { meOf } from './fixtures';
-import { TEST_ACCOUNTS } from '@neodb/domain';
+import { EXPORT_PICK_MAX, TEST_ACCOUNTS } from '@neodb/domain';
 
 const TODAY = '2026-12-03';
 const localWhen = (iso: string) => { const d = new Date(iso); const p = (n: number) => String(n).padStart(2, '0'); return `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
@@ -235,8 +235,18 @@ describe('산출물(SC-38 최소분)', () => {
     expect(goWhyOf('tbl', 'work', 'ok')).toBe('승인된 확정본만 내려받을 수 있습니다');
     expect(goWhyOf('tbl', 'confirmed', 'scope')).toBe('담당 시스템의 산출물만 내려받을 수 있습니다');
     expect(goWhyOf('tbl', 'confirmed', 'role')).toBe('조회 전용 — 내려받기는 모델러 · DA · 기관 담당자 · 감리');
-    expect(goWhyOf('erd', 'confirmed', 'ok')).toBe('이 산출물은 아직 만들 수 없습니다 — 지금은 테이블 정의서만 만듭니다');
-    expect(goWhyOf('cmp', 'confirmed', 'ok')).toBe('이 산출물은 아직 만들 수 없습니다 — 지금은 테이블 정의서만 만듭니다');
+    expect(goWhyOf('erd', 'confirmed', 'ok')).toBe('');
+    expect(goWhyOf('cmp', 'confirmed', 'ok')).toBe('');
+    expect(goWhyOf('sec', 'confirmed', 'ok', { roles: ['modeler'] })).toBe('개인정보 컬럼 목록은 DA · 기관 담당자 · 감리만 내려받을 수 있습니다');
+    expect(goWhyOf('sec', 'confirmed', 'ok', { roles: ['da'] })).toBe('');
+    expect(goWhyOf('sec', 'work', 'scope', { roles: ['modeler'] })).toBe('승인된 확정본만 내려받을 수 있습니다');
+    expect(goWhyOf('tbl', 'confirmed', 'ok', { pickN: 0 })).toBe('범위에 넣을 테이블을 고르세요 — 왼쪽 트리나 아래 목록에서');
+    expect(goWhyOf('tbl', 'work', 'ok', { pickN: 0 })).toBe('승인된 확정본만 내려받을 수 있습니다');
+    // TP3503-03: 선택한 테이블 상한(@neodb/domain EXPORT_PICK_MAX = 2,000) — 2,000은 통과, 2,001은 흐리게 + 이유
+    expect(goWhyOf('tbl', 'confirmed', 'ok', { pickN: EXPORT_PICK_MAX })).toBe('');
+    expect(goWhyOf('tbl', 'confirmed', 'ok', { pickN: EXPORT_PICK_MAX + 1 })).toBe(PICK_MAX_WHY);
+    expect(PICK_MAX_WHY).toBe('선택한 테이블은 2,000개까지입니다 — 고른 테이블을 줄이거나 범위를 업무 영역 전체로 바꾸세요');
+    expect(goWhyOf('tbl', 'confirmed', 'ok', { pickN: null })).toBe('');
   });
   it('[ST-R08] 최근 만든 산출물 행 — 일시 · 이름 · 기준 · 만든 사람', () => {
     expect(recentRowOf(exportItem({ id: uuidOf(1), at: '2026-12-08T09:05:00Z' }), '인사관리')).toEqual({ when: localWhen('2026-12-08T09:05:00Z'), what: '테이블 정의서', basis: '인사관리 · v3 확정본', by: '김모델' });

@@ -2285,7 +2285,33 @@
                       "승인",
                       "AP-2026-0012"
                     ]
-                  ]
+                  ],
+                  "model": {
+                    "entities": [
+                      {
+                        "id": "e1",
+                        "name": "주문",
+                        "phys": "ORD",
+                        "attrs": []
+                      }
+                    ],
+                    "relations": [],
+                    "views": [
+                      {
+                        "id": "v1",
+                        "name": "전체",
+                        "imp": null,
+                        "pos": [
+                          {
+                            "entity": "e1",
+                            "x": 40,
+                            "y": 40
+                          }
+                        ]
+                      }
+                    ],
+                    "extra": null
+                  }
                 }
               }
             }
@@ -3113,9 +3139,10 @@
           "entityIds",
           "format",
           "options",
-          "titleBlock"
+          "titleBlock",
+          "model"
         ],
-        "description": "공식 ERD 렌더 입력(@neodb/domain ErdRenderInput) — web 인쇄 전용 화면(/print/erd/:exportId)이 그린다. 모델 본문은 snapshotHash 사본을 사본 API로 읽지 않고 이 응답의 칸으로 찾는다(503 화면 구현 — 502가 본문을 덧붙일 때는 계약 보강)",
+        "description": "공식 ERD 렌더 입력(@neodb/domain ErdRenderInput) — web 인쇄 전용 화면(/print/erd/:exportId)이 그린다. 인쇄 화면은 세션이 없어 사본 API를 부를 수 없으므로 그 사본 본문(model)을 함께 싣는다(D-096)",
         "properties": {
           "exportId": {
             "type": "string",
@@ -3180,6 +3207,46 @@
               }
             },
             "description": "표제란 [이름, 값] 줄(목업 erdTitle — 시스템 › 영역 · 버전 · 승인)"
+          },
+          "model": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "entities",
+              "relations",
+              "views",
+              "extra"
+            ],
+            "description": "그릴 모델(D-096 · @neodb/domain ErdRenderModel) — snapshotHash 사본 본문의 엔터티 · 관계 · 보기 배치 · extra를 그대로(선택 범위로 거르지 않은 원본 — 화면이 entityIds로 거른다). 칸 모양은 @neodb/model-doc 스냅샷과 같다",
+            "properties": {
+              "entities": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                },
+                "description": "엔터티(속성 포함 — 참조 사본 ref · 지운 항목 del도 원본 그대로)"
+              },
+              "relations": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "views": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                },
+                "description": "보기 — 엔터티 위치 · 크기 배치"
+              },
+              "extra": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "description": "표준 표시 등 extra — 없으면 null"
+              }
+            }
           }
         }
       },
