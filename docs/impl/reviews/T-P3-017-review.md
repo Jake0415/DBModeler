@@ -57,3 +57,17 @@ TP3017-04 남음 · followup 후보 F-876 — 측정 사본과 화면의 기본 
 
 ### 조정자 판정
 - R1-02 고쳐짐. R2-01 높음 = 수정 2(500 → 예외)가 만든 회귀 → 막는 실패. 수정 3(high, specs/T-P3-017-fix3.md). drawnItems 화면 전환 시험 → F-899.
+
+## 재리뷰 3 (5ad1a5c0 · Sol high)
+
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+
+- **TP3017-R2-01 고쳐짐.** `docOf`는 `success`의 데이터만 집계합니다. 백그라운드 재조회 중 `success`가 유지되면 기존 행도 유지됩니다. 단일 신청의 재조회가 500으로 끝나면 `—`와 ‘확인하지 못했습니다’가 표시되고 행과 링크가 사라집니다. 403·404는 `null`로 처리되어 `0 · 없음`을 유지합니다. [ConfirmPanel.tsx](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-017/apps/web/src/pages/model-confirm/ConfirmPanel.tsx:80)
+- **TP3017-R1-01 고쳐짐.** 새 시험은 같은 캐시에서 성공 → 닫기 → 다시 열기 → 500을 거쳐 오류 안내, `—`, 행·번호·링크 제거를 단언합니다. 최초 조회 중·500·403·404 단언은 수정 2 그대로입니다. [model-confirm-g6f02.test.ts](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-017/apps/web/test/model-confirm-g6f02.test.ts:397)
+- **TP3017-R1-02 고쳐짐.** 재리뷰 2 판정을 유지합니다. 수정 3 diff에 해당 경로 변경이 없습니다.
+- **followup 후보** · 재조회 응답을 지연시켜 `isFetching` 동안 기존 행이 유지되는지 시험에서 직접 단언할 수 있습니다.
+
+`git diff --check` 통과. 시험 실행 없이 정적 검토로 판정했습니다. **outcome `succeeded`**
+
+### 조정자 판정
+- 통과 → 병합. isFetching 유지 시험 후보 → F-909.
