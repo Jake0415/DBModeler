@@ -9,7 +9,8 @@ import { createDb, type Db } from '@neodb/db';
 import { DICT_BATCH_LIMITS, defaultCheckPolicy, dictBatchTokenBody } from '@neodb/domain';
 import type { Pool } from 'pg';
 import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
-import { runDictBatch, type DictBatchDeps } from '../../src/jobs/dict-batch.js';
+import { createDictBatchDbs, runDictBatch, type DictBatchDeps } from '../../src/jobs/dict-batch.js';
+import { WORKER_DEFAULTS } from '../../src/config.js';
 import { releaseHoldsForDoc } from '../../src/jobs/dict-batch-holds.js';
 import { dictRowSig } from '../../src/jobs/dict-batch-judge.js';
 import { tmpDir, writeBigBook, writeBook } from '../xlsx-helpers.js';
@@ -343,6 +344,83 @@ describe('사전 일괄 검증 — 수정 1(리뷰 1 높음)', () => {
       expect(await releaseHoldsForDoc(app.db, 'DR-3')).toEqual({ batches: 1, rejudged: 1, released: 1 });
     });
   });
+});
+
+/** n개가 모두 도착할 때까지 기다리는 장벽 */
+const barrier = (n: number) => {
+  let left = n;
+  let open!: () => void;
+  const all = new Promise<void>((r) => { open = r; });
+  return async () => { left -= 1; if (left <= 0) open(); await all; };
+};
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** 시간 안에 끝나지 않으면 교착으로 본다 */
+const within = <T>(p: Promise<T>, ms: number): Promise<T> => Promise.race([p, sleep(ms).then(() => { throw new Error(`교착 — ${ms}ms 안에 끝나지 않음`); })]);
+
+describe('사전 일괄 검증 — 수정 2(재리뷰 1 높음 · 교착)', () => {
+  it('[T-P3-102] TP3102-R1-01 운영 풀 크기(기본 동시성)로 두 묶음을 동시에 검증해도 진행률 쓰기가 검증 트랜잭션 연결을 기다리지 않고 둘 다 마감된다', async () => {
+    const dbs = createDictBatchDbs(pg.uri('neodb_app'), WORKER_DEFAULTS.concurrency);
+    try {
+      const ids: string[] = [];
+      for (let k = 0; k < WORKER_DEFAULTS.concurrency; k++) {
+        const f = await writeBook(t.file(), { 용어: [['용어명', '도메인명', '설명'], ...Array.from({ length: 6 }, (_, i) => [`동시${k}고객${i}번호`, '번호V20', ''])] });
+        ids.push(await newBatch(f));
+      }
+      // 두 검증이 모두 트랜잭션 안(첫 묶음 INSERT 뒤)에 들어온 다음에야 첫 진행률을 쓴다 — 연결을 모두 잡은 상태
+      const bar = barrier(ids.length);
+      const N = 'set rows_done =';
+      const run = (id: string) => runDictBatch(deps({ db: hooked(dbs.db, N, bar), progressDb: hooked(dbs.progressDb, N, bar), chunkRows: 1, progressEvery: { ms: 0, pct: 0 } }), id);
+      expect(await within(Promise.all(ids.map(run)), 15_000)).toEqual(ids.map(() => 'ready'));
+      for (const id of ids) expect((await batch(id)).rows_done).toBe(6);
+    } finally {
+      await dbs.end();
+    }
+  }, 30_000);
+
+  it('[T-P3-102] TP3102-R1-02 보류 해제가 ready를 읽은 직후 다시 검증이 시작돼도 — 묶음 잠금 뒤 reading을 보고 건너뛰고, 검증 마감이 끝난 문서를 다시 판정한다', async () => {
+    await q("delete from dict.item_reservations where item_id = 'T-2'"); // 홀로 돌려도(앞 시험의 예약 없이) 같은 출발
+    await reserve('DR-4', 4);
+    const f = await writeBook(t.file(), { 용어: [TERM_HEAD, ['주문일자', '일자C8', '또 바꾼 설명', 'ORDR_YMD', 'T-2', 2, BL, sig('T-2', 2)], ['주문고객번호', '번호V20', '', '', '', '', '', ''], ['주문고객일자', '일자C8', '', '', '', '', '', '']] });
+    const id = await newBatch(f, { baselineId: BL });
+    expect(await runDictBatch(deps(), id)).toBe('ready');
+    expect((await holds(id)).map((h) => [h.n, h.wait_doc, h.released_at])).toEqual([[1, 'DR-4', null]]);
+    await withdraw('DR-4');
+
+    let validated: Promise<string> | undefined;
+    const inTx = barrier(2);
+    // 검증: 1행을 묶음 INSERT(행 잠금)한 뒤 첫 진행률을 쓰기 전에 — 보류 해제가 묶음 잠금을 잡을 때까지(또는 끝날 때까지) 기다린다
+    const valDb = hooked(app.db, 'set rows_done =', async () => { await inTx(); await Promise.race([held, sleep(500)]); });
+    // 보류 해제: 묶음 상태(ready)를 읽은 뒤, 묶음 잠금 직전에 — 사용자가 다시 검증을 요청하고 검증이 1행을 잠글 때까지
+    const holdDb = hooked(app.db, 'for update', async () => {
+      await q("update intake.dict_batches set status = 'reading', fix_rev = fix_rev + 1 where id = $1", [id]);
+      validated = runDictBatch(deps({ db: valDb, chunkRows: 1, progressEvery: { ms: 0, pct: 0 } }), id);
+      await inTx();
+    });
+    // 훅은 이 줄 뒤(첫 await 뒤)에 돌아 held를 읽는다
+    const held = releaseHoldsForDoc(holdDb, 'DR-4');
+    expect(await within(held, 15_000)).toEqual({ batches: 0, rejudged: 0, released: 0 });
+    expect(await within(validated!, 15_000)).toBe('ready');
+    // 다시 검증이 지금 사전으로 판정 — DR-4가 회수돼 1행은 변경, 보류 없음 · 집계도 그 결과
+    expect(await holds(id)).toEqual([]);
+    expect((await rows(id))[0]!.st).toBe('chg');
+    expect((await batch(id)).counts).toMatchObject({ waitDiff: 0, chg: 1 });
+  }, 40_000);
+
+  it('[T-P3-102] TP3102-R1-02 보류 해제가 문맥을 읽은 사이 다시 검증이 끝까지 돌면(회차 fix_rev가 바뀜) — 묶음 잠금 뒤 회차를 보고 문맥을 다시 읽어 새 회차 기준으로 처리', async () => {
+    await reserve('DR-5', 5);
+    const f = await writeBook(t.file(), { 용어: [TERM_HEAD, ['주문일자', '일자C8', '또 바꾼 설명', 'ORDR_YMD', 'T-2', 2, BL, sig('T-2', 2)]] });
+    const id = await newBatch(f, { baselineId: BL });
+    expect(await runDictBatch(deps(), id)).toBe('ready');
+    await withdraw('DR-5');
+    const before = Number((await batch(id)).fix_rev);
+    const holdDb = hooked(app.db, 'for update', async () => {
+      await q("update intake.dict_batches set status = 'reading', fix_rev = fix_rev + 1 where id = $1", [id]);
+      expect(await runDictBatch(deps(), id)).toBe('ready');
+    });
+    // 새 회차는 DR-5가 끝난 뒤라 보류 없이 변경 — 보류 해제는 다시 읽고(묶음 1) 다시 판정할 보류가 없다
+    expect(await within(releaseHoldsForDoc(holdDb, 'DR-5'), 15_000)).toEqual({ batches: 1, rejudged: 0, released: 0 });
+    expect([Number((await batch(id)).fix_rev), await holds(id), (await rows(id))[0]!.st]).toEqual([before + 1, [], 'chg']);
+  }, 40_000);
 });
 
 describe('사전 일괄 검증 — 10만 행 · 20MB', () => {

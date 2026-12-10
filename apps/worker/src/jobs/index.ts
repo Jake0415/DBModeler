@@ -13,7 +13,7 @@ import { createJudgeScanJob } from '../judge/scan.js';
 import { createJudgeOutboxHandler, startJudgeWake, type JudgeWake } from '../judge/wake.js';
 import { createJudgeApprHandler } from '../judge/notify.js';
 import { createOutboxDispatchJob, OUTBOX_DISPATCH } from './outbox.js';
-import { createDictBatchJob, enqueueDictBatch } from './dict-batch.js';
+import { createDictBatchDbs, createDictBatchJob, enqueueDictBatch } from './dict-batch.js';
 import { createDictHoldHandler } from './dict-batch-holds.js';
 import { createRegistry, type JobDefinition, type JobSender } from './registry.js';
 
@@ -66,7 +66,10 @@ const judgeAppr = createJudgeApprHandler({ getDb: judgeDb, getSender, log: judge
  * 행 서명 키 = DICT_ROW_SIG_KEY(없으면 숨김 항목 ID를 믿지 않고 이름+약어로 짝짓는다 — 키 값은 로그에 남기지 않는다).
  */
 const dictLog = createLogger();
-const dictBatch = createDictBatchJob(() => ({ db: appDb(), filesDir: filesDir(), sigKey: process.env.DICT_ROW_SIG_KEY || null, log: dictLog }));
+/** 검증 풀(동시성) + 진행률 풀(동시성)(TP3102-R1-01) — 검증 트랜잭션이 연결을 쥔 채 진행률 연결을 같은 풀에서 기다리지 않게. 엑셀 정의서 읽기 풀과도 나눈다 */
+let dictDbs: ReturnType<typeof createDictBatchDbs> | undefined;
+const dictBatchDbs = () => (dictDbs ??= createDictBatchDbs(dbUrl(), tableDefPoolSize()));
+const dictBatch = createDictBatchJob(() => ({ db: dictBatchDbs().db, progressDb: dictBatchDbs().progressDb, filesDir: filesDir(), sigKey: process.env.DICT_ROW_SIG_KEY || null, log: dictLog }));
 const dictHolds = createDictHoldHandler(appDb);
 
 export const productionJobs: readonly JobDefinition<never>[] = [

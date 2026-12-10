@@ -10,7 +10,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { sql } from 'drizzle-orm';
-import { schema, type Db, type DbTx } from '@neodb/db';
+import { createDb, schema, type Db, type DbTx } from '@neodb/db';
 import {
   DICT_BATCH_DRAFT_DAYS, DICT_BATCH_HEADER_SPECS, DICT_BATCH_LIMITS, DICT_ROW_FIELDS, IMPORT_ISSUE_CODES, dictBatchTokenBody, isOverRowLimit, type DictBatchKind, type DictBatchMode,
 } from '@neodb/domain';
@@ -29,6 +29,8 @@ const B = schema.dictBatches;
 export interface DictBatchLimits { fileBytes: number; rows: number; unzippedBytes: number; cells: number; readMs: number }
 export interface DictBatchDeps {
   db: Db;
+  /** 진행률 쓰기 연결(TP3102-R1-01) — 검증 트랜잭션(db)과 다른 풀. 없으면 db(시험 · 풀 여유가 있을 때) */
+  progressDb?: Db;
   filesDir: string;
   /** 행 서명 키(DICT_ROW_SIG_KEY) — 없으면 숨김 항목 ID를 믿지 않는다 */
   sigKey: string | null;
@@ -187,7 +189,8 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
     deps.onProgressWrite?.(0, total);
 
     // ③ 2차 — 행마다 판정 · 묶음 INSERT · 진행률. ④ 마감까지 한 트랜잭션(TP3102-05): 묶음 INSERT는 마감과 함께 커밋되고,
-    //    중간 실패면 되돌려 신규 묶음엔 행이 남지 않고 다시 검증 묶음엔 이전 결과 · 보정 값이 그대로 남는다. 진행률은 트랜잭션 밖(db)에서 써 보인다.
+    //    중간 실패면 되돌려 신규 묶음엔 행이 남지 않고 다시 검증 묶음엔 이전 결과 · 보정 값이 그대로 남는다. 진행률은 트랜잭션 밖(progressDb — 다른 풀, TP3102-R1-01)에서 써 보인다.
+    //    잠금 순서(TP3102-R1-02): 이 트랜잭션은 행 → 묶음(마감) 순서지만, 보류 해제는 묶음을 잠근 뒤 reading이면 행을 건드리지 않고 빠지므로 두 경로가 행에서 만나지 않는다.
     const baseOf = new Map((env.ctx.baseline ?? []).map((x) => [x.itemId, x] as const));
     const stream = new DictJudgeStream(env.ctx, dup.map, (x) => ({ ...env.ctx, dict: rowDictFor(env.index, x) }));
     const counts = Object.fromEntries((['new', 'chg', 'same', 'waitSame', 'waitDiff', 'conflict', 'pick', 'pre', 'err', 'missing'] as DictRowStateR[]).map((s) => [s, 0])) as Record<DictRowStateR, number>;
@@ -214,7 +217,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
         const pct = total ? Math.floor((n / total) * 100) : 100;
         if (force || (pct - lastPct >= every.pct && now() - lastAt >= every.ms)) {
           lastPct = pct; lastAt = now(); writes += 1;
-          await db.execute(sql`update intake.dict_batches set rows_done = ${Math.min(n, total)} where id = ${batchId} and status = 'reading'`);
+          await (deps.progressDb ?? db).execute(sql`update intake.dict_batches set rows_done = ${Math.min(n, total)} where id = ${batchId} and status = 'reading'`);
           deps.onProgressWrite?.(Math.min(n, total), total);
         }
       };
@@ -283,6 +286,18 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
     }
     throw e;
   }
+}
+
+/**
+ * 사전 일괄 검증 전용 연결(TP3102-R1-01) — 검증 풀 = 동시성(작업 하나는 검증 연결을 한 번에 하나만: 문맥 읽기 · 판정 트랜잭션 · 마감 뒤 보류 확인이 차례로)과
+ * 진행률 풀(짧은 UPDATE 하나 — 검증 트랜잭션이 연결을 쥔 채 기다리는 쪽을 다른 풀로 나눠, 동시 검증이 서로의 연결을 기다리며 멈추지 않는다).
+ * 다른 작업(엑셀 정의서 읽기 · outbox)의 풀과도 나눠 긴 검증 트랜잭션이 그 작업들을 막지 않는다.
+ */
+export function createDictBatchDbs(url: string, concurrency: number): { db: Db; progressDb: Db; end(): Promise<void> } {
+  const n = Math.max(1, concurrency);
+  const run = createDb(url, n);
+  const progress = createDb(url, n);
+  return { db: run.db, progressDb: progress.db, end: async () => { await Promise.all([run.pool.end(), progress.pool.end()]); } };
 }
 
 export interface DictBatchJobData { batchId: string }

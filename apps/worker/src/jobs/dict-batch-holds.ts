@@ -25,14 +25,34 @@ export async function releaseHoldsForDoc(db: Db, docId: string): Promise<Release
   if (!d || (APPR_REVIEW_STEPS as readonly string[]).includes(d.step)) return out;
   const held = rowsOf<{ batch_id: string }>(await db.execute(sql`select distinct batch_id from intake.dict_batch_holds where wait_doc = ${docId} and released_at is null order by batch_id`));
   for (const { batch_id: batchId } of held) {
-    const [b] = rowsOf<{ kind: DictBatchKindR; by: string; baseline_id: string | null; status: string }>(
-      await db.execute(sql`select kind, by, baseline_id, status from intake.dict_batches where id = ${batchId}`));
-    // 검증 중(reading)인 묶음은 건너뛴다 — 마감이 보류를 새로 쓰고 끝난 문서를 다시 확인한다(releaseFinishedWaits)
-    if (!b || b.status === 'discarded' || b.status === 'reading') continue;
-    const env = await loadDictBatchEnvSnapshot(db, { batchId, kind: b.kind, by: b.by, baselineId: b.baseline_id });
-    const baseOf = new Map((env.ctx.baseline ?? []).map((x) => [x.itemId, x] as const));
-    await db.transaction(async (tx) => {
-      await tx.execute(sql`select id from intake.dict_batches where id = ${batchId} for update`);
+    for (let attempt = 0; attempt < RECHECK_TRIES; attempt++) {
+      const r = await releaseBatch(db, docId, batchId, out);
+      if (r !== 'again') { if (r === 'done') out.batches += 1; break; }
+    }
+  }
+  return out;
+}
+
+/** 묶음 회차가 문맥을 읽은 뒤 바뀌면 다시 읽는 횟수 — 넘으면 건너뛴다(다음 다시 검증 마감 · 알림이 잡는다) */
+const RECHECK_TRIES = 3;
+type BatchRound = { status: string; fix_rev: number; baseline_id: string | null };
+const busy = (s: string | undefined) => !s || s === 'discarded' || s === 'reading';
+
+/**
+ * 묶음 하나의 보류 행 다시 판정. 잠금 순서는 묶음 → 행(TP3102-R1-02): 묶음을 FOR UPDATE로 잠근 뒤 상태 · 회차(fix_rev · 기준본)를 다시 보고,
+ * 그 사이 다시 검증이 시작됐으면(reading) 행을 건드리지 않고 빠진다 — 검증 트랜잭션이 쥔 행 잠금을 기다리며 검증의 진행률 쓰기를 막지 않게.
+ * 마감이 보류를 새로 쓰고 끝난 문서를 다시 확인한다(releaseFinishedWaits). 회차가 바뀌었으면(검증이 그 사이 끝남) 문맥을 다시 읽는다('again').
+ */
+async function releaseBatch(db: Db, docId: string, batchId: string, out: ReleaseResult): Promise<'done' | 'skip' | 'again'> {
+  const [b] = rowsOf<{ kind: DictBatchKindR; by: string; baseline_id: string | null; status: string; fix_rev: number }>(
+    await db.execute(sql`select kind, by, baseline_id, status, fix_rev from intake.dict_batches where id = ${batchId}`));
+  if (!b || busy(b.status)) return 'skip';
+  const env = await loadDictBatchEnvSnapshot(db, { batchId, kind: b.kind, by: b.by, baselineId: b.baseline_id });
+  const baseOf = new Map((env.ctx.baseline ?? []).map((x) => [x.itemId, x] as const));
+  return db.transaction(async (tx) => {
+      const [now] = rowsOf<BatchRound>(await tx.execute(sql`select status, fix_rev, baseline_id from intake.dict_batches where id = ${batchId} for update`));
+      if (!now || busy(now.status)) return 'skip' as const;
+      if (Number(now.fix_rev) !== Number(b.fix_rev) || now.baseline_id !== b.baseline_id) return 'again' as const;
       const rows = rowsOf<Record<string, unknown>>(await tx.execute(sql`select r.* from intake.dict_batch_rows r join intake.dict_batch_holds h on h.batch_id = r.batch_id and h.n = r.n
         where h.batch_id = ${batchId} and h.wait_doc = ${docId} and h.released_at is null order by r.n`));
       for (const r of rows) {
@@ -65,10 +85,8 @@ export async function releaseHoldsForDoc(db: Db, docId: string): Promise<Release
       const counts = Object.fromEntries((['new', 'chg', 'same', 'waitSame', 'waitDiff', 'conflict', 'pick', 'pre', 'err', 'missing'] as DictRowStateR[]).map((s) => [s, 0]));
       for (const c of cnt) counts[c.st] = Number(c.c);
       await tx.execute(sql`update intake.dict_batches set counts = ${JSON.stringify(counts)}::jsonb, rev = rev + 1, updated_at = now() where id = ${batchId}`);
-    });
-    out.batches += 1;
-  }
-  return out;
+      return 'done' as const;
+  });
 }
 
 /**
