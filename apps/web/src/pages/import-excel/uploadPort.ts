@@ -32,14 +32,19 @@ export async function uploadModelImport(input: UploadInput, fetchFn: typeof fetc
   const headers = { accept: 'application/json', 'idempotency-key': input.idempotencyKey, ...actorHeaders(currentActor()) };
   const init: RequestInit = { method: op.method, credentials: 'same-origin', body: fd, headers };
   if (input.signal) init.signal = input.signal;
-  let res: Response;
-  try {
-    res = await watchActorFetch(fetchFn)(buildUrl('', op.url, { code: input.system }), init);
-  } catch (e) {
+  const network = (e: unknown): UploadResult => {
     if (e instanceof Error && e.name === 'AbortError') throw e;
     return { ok: false, status: 0, error: apiError('SERVER_INTERNAL', undefined, { detail: { reason: 'network' } }) };
+  };
+  let res: Response;
+  let text: string;
+  try {
+    res = await watchActorFetch(fetchFn)(buildUrl('', op.url, { code: input.system }), init);
+    // 헤더 뒤 본문이 끊겨도 네트워크 결과로(F-444) — 결과를 모르므로 화면은 같은 키로 다시 보낸다
+    text = await res.text();
+  } catch (e) {
+    return network(e);
   }
-  const text = await res.text();
   let body: unknown;
   try {
     body = text ? (JSON.parse(text) as unknown) : undefined;

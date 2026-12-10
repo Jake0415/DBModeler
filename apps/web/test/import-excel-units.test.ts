@@ -187,6 +187,20 @@ describe('업로드 포트(F-435 — api-client FormData 통과 전)', () => {
     const r3 = await uploadModelImport({ system: 'ERP', file, target: 'new_area', areaName: 'x', idempotencyKey: 'k3' }, net);
     expect(r3.ok ? 0 : r3.status).toBe(0);
   });
+  it('[F-444] 헤더 뒤 본문 전송이 끊기면(res.text 예외) 네트워크 결과(status 0 · reason network)로 — 같은 키 재시도 경로', async () => {
+    const file = new File(['PK'], '인사.xlsx');
+    const cut: typeof fetch = async () => {
+      const body = new ReadableStream({
+        start(c) {
+          c.error(new TypeError('network error'));
+        },
+      });
+      return new Response(body, { status: 202 });
+    };
+    const r = await uploadModelImport({ system: 'ERP', file, target: 'new_area', areaName: '인사', idempotencyKey: 'k4' }, cut);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect([r.status, r.error.code, (r.error.detail as { reason?: string }).reason]).toEqual([0, 'SERVER_INTERNAL', 'network']);
+  });
 });
 
 describe('fkCandLeft — 관계 없는 FK 후보 컬럼 수(목업 import-excel build cand 602줄)', () => {

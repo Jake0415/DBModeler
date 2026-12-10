@@ -26,7 +26,8 @@ const low = (s: string) => s.toLowerCase();
 export function otherUnusable(r: PlanRelation, draftOf: (p: string) => DraftTable | undefined, issues: ImportIssue[]): string | null {
   if (r.parentKind !== 'other' || r.parentEntityId !== null) return null;
   const col = draftOf(r.child)?.columns.find((c) => low(c.phys) === low(r.columns[0]?.col ?? ''));
-  const hit = issues.find((x) => x.code === 'REF_OTHER_UNAVAILABLE' && (!col || (x.sheet === col.at.sheet && x.row === col.at.row)));
+  // 관계마다 자기 첫 컬럼 위치의 경고만 짝짓는다 — 위치를 모르면 다른 행 경고를 빌리지 않는다(F-760)
+  const hit = col ? issues.find((x) => x.code === 'REF_OTHER_UNAVAILABLE' && x.sheet === col.at.sheet && x.row === col.at.row) : undefined;
   const why = hit?.params?.['why'];
   return typeof why === 'string' && why ? why : '참조할 수 있는 확정본이 없어 참조로 가져올 수 없습니다';
 }
