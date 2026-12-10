@@ -158,8 +158,16 @@ export interface FakeBatches {
    * 없으면 기본: 오류 칸을 고치면 신규, 값이 'BAD'로 시작하면 오류(그 칸 · ‘규칙 위반 — …’)
    */
   judge: ((next: DictBatchRow, prev: DictBatchRow, source: DictBatchFixes['source']) => DictBatchRow) | null;
-  /** 고치기 응답을 차례로 정함(없으면 판정) */
-  fixAnswer: Answer[];
+  /** 고치기 응답을 차례로 정함(없으면 판정 — null 칸도 판정) */
+  fixAnswer: Array<Answer | null>;
+  /** 고치기에서 서버가 건너뛸 행(사유) — 저장하지 않고 skipped로 돌려준다 */
+  skip: ((e: DictBatchFixes['edits'][number]) => string | null) | null;
+  /** 있으면 고치기 응답을 이 약속이 풀릴 때까지 늦춘다(겹친 요청 시험) — 판정은 풀린 뒤 도착 순서대로 */
+  fixGate: Promise<void> | null;
+  /** 결과 행 쪽(limit 1000) 응답을 차례로 정함(null = 보통 응답) */
+  rowsAnswer: Array<Answer | null>;
+  /** 있으면 둘째 쪽부터(cursor 있음) 응답을 이 약속이 풀릴 때까지 늦춘다(받는 중 시험) */
+  rowsGate: Promise<void> | null;
   /** 파일 응답(없으면 200 XLSX) */
   fileAnswer: Answer | null;
   /** GET 묶음의 stale(다시 검증 배너) — 다시 검증하면 비운다 */
@@ -199,6 +207,10 @@ export function fakeBatches(me: Me): FakeBatches {
     discard: [],
     judge: null,
     fixAnswer: [],
+    skip: null,
+    fixGate: null,
+    rowsAnswer: [],
+    rowsGate: null,
     fileAnswer: null,
     uploadGate: null,
     headerMap: {},
@@ -301,7 +313,15 @@ export function fakeBatches(me: Me): FakeBatches {
         return { status: 200, body: { ...b } };
       }
       if (sub === '/rows' && method === 'GET') {
+        if (f.rowsGate && u.searchParams.get('cursor')) return f.rowsGate.then(() => rowsPage());
+        return rowsPage();
+      }
+      function rowsPage(): Answer {
         // 키셋 쪽 — st 거르기 · cursor(마지막 순번 n) 뒤 limit개(계약 RowLimit 최대 1000)
+        if (u.searchParams.get('limit') === '1000') {
+          const ra = f.rowsAnswer.shift();
+          if (ra) return ra;
+        }
         const st = u.searchParams.getAll('st');
         const after = Number(u.searchParams.get('cursor') ?? 0);
         const limit = Math.min(1000, Number(u.searchParams.get('limit') ?? 200));
@@ -312,18 +332,24 @@ export function fakeBatches(me: Me): FakeBatches {
         return { status: 200, body: { items, nextCursor: more ? String(items[items.length - 1]!.n) : null, total: all.length } };
       }
       if (sub === '/fixes' && method === 'POST') {
+        const fb = b;
+        if (f.fixGate) return f.fixGate.then(() => fixes(fb));
+        return fixes(fb);
+      }
+      function fixes(b: DictBatch): Answer {
         const q = f.fixAnswer.shift();
         if (q) return { status: q.status, body: q.body };
         if (b.status !== 'ready') return { status: 409, body: { code: 'CONFLICT_STATE', message: '지금 상태에서는 할 수 없습니다' } };
         const s = stale();
         if (s) return s;
         const req = body as DictBatchFixes;
-        const out = req.edits.map((e) => fixRow(f, e, req.source));
+        const skipped = f.skip ? req.edits.flatMap((e) => { const why = f.skip!(e); return why ? [{ n: e.n, why }] : []; }) : [];
+        const out = req.edits.filter((e) => !skipped.some((x) => x.n === e.n)).map((e) => fixRow(f, e, req.source));
         if (!req.preview) {
           for (const r of out) f.rows[f.rows.findIndex((x) => x.n === r.n)] = r;
           Object.assign(b, { rev: b.rev + 1, fixRev: b.fixRev + 1, counts: countsOf(f.rows) });
         }
-        return { status: 200, body: { rev: b.rev, fixRev: b.fixRev, counts: req.preview ? b.counts : countsOf(f.rows), rows: out, skipped: [] } };
+        return { status: 200, body: { rev: b.rev, fixRev: b.fixRev, counts: req.preview ? b.counts : countsOf(f.rows), rows: out, skipped } };
       }
       if (sub === '/files') {
         if (f.fileAnswer) return f.fileAnswer;

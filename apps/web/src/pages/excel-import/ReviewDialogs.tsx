@@ -182,6 +182,12 @@ export interface FrState {
   col: string;
 }
 
+/** 서버 미리보기 결과 — 판정한 행(건너뛴 행 제외) · 서버가 건너뛴 행(사유) */
+export interface FixPreview {
+  rows: Map<number, DictBatchRow>;
+  skipped: Map<number, string>;
+}
+
 /** 미리보기 결과까지 붙인 바뀔 칸 */
 export interface FrRow extends FrMatch {
   res?: DictBatchRow;
@@ -212,9 +218,11 @@ export function FindReplaceDialog(props: {
   /** 지금 표에 보이는 행(결재 중 · 충돌 · 빠짐 포함 — 대상에서는 뺀다) */
   rows: readonly DictBatchRow[];
   scope: string;
+  /** 범위(보이는 행) · 행 내용 · 묶음 버전이 바뀌면 달라지는 값 — 바뀌면 이전 미리보기를 쓰지 않는다(TP3105-05) */
+  scopeKey: string;
   last: FrState;
-  /** 서버 미리보기(판정만, 저장 없음) — 행 번호 → 고친 뒤 행 */
-  preview: (edits: DictBatchEdit[]) => Promise<Map<number, DictBatchRow> | null>;
+  /** 서버 미리보기(판정만, 저장 없음) — 행 번호 → 고친 뒤 행 · 건너뛴 행 사유 */
+  preview: (edits: DictBatchEdit[]) => Promise<FixPreview | null>;
   onApply: (ok: FrRow[]) => void;
   onClose: (last: FrState) => void;
   back: () => HTMLElement | null;
@@ -225,10 +233,10 @@ export function FindReplaceDialog(props: {
   const [col, setCol] = useState(frCols(kind).some((c) => c.f === props.last.col) ? props.last.col : '');
   const [whole, setWhole] = useState(false);
   const [cs, setCs] = useState(false);
-  const [sims, setSims] = useState<{ key: string; m: Map<number, DictBatchRow> } | null>(null);
+  const [sims, setSims] = useState<{ key: string; m: FixPreview } | null>(null);
   const findRef = useRef<HTMLInputElement>(null);
   const o: FrOpts = { find, rep, col, whole, cs };
-  const key = JSON.stringify(o);
+  const key = `${JSON.stringify(o)}|${props.scopeKey}`;
   const M = useMemo(() => frMatches(kind, props.rows, o), [kind, props.rows, key]);
   const pre = M.filter((m) => !m.why);
   // 서버 미리보기 — 입력이 멈추면(250ms) 바뀔 행 전체를 판정한다
@@ -251,7 +259,13 @@ export function FindReplaceDialog(props: {
     const byRow = new Map<number, FrRow[]>();
     for (const m of rowsOut) if (!m.why) byRow.set(m.r.n, [...(byRow.get(m.r.n) ?? []), m]);
     for (const [n, ms] of byRow) {
-      const after = sim.get(n);
+      // 서버가 건너뛴 행 — 서버 사유 그대로(BH-107)
+      const skip = sim.skipped.get(n);
+      if (skip != null) {
+        for (const m of ms) m.why = skip;
+        continue;
+      }
+      const after = sim.rows.get(n);
       if (!after) continue;
       const block = frBlock(ms[0]!.r, after, ms.map((m) => m.f));
       for (const m of ms) {
