@@ -1,0 +1,11 @@
+/*
+ * 공식 ERD 인쇄 전용 화면(/print/erd/:exportId) 고정 스타일 — 빌드되는 CSS 파일(CSP style-src 'self', TP3503-02).
+ * 다른 화면에 새지 않게 인쇄 SVG 뿌리(data-erd-root)가 있는 문서에만 건다.
+ * 용지 크기(@page size)처럼 입력마다 바뀌는 것은 화면이 CSSOM(구성 스타일시트)으로 붙인다(erdPrint.applyPageSheet).
+ */
+html:has(svg[data-erd-root]),
+html:has(svg[data-erd-root]) body {
+  margin: 0;
+  padding: 0;
+  background: #fff;
+}

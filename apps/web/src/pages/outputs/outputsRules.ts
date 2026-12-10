@@ -4,7 +4,7 @@
  * 종류 · 제목 · 형식은 @neodb/domain EXPORT_KIND_SPECS 한 곳(T-P3-503), 카드 설명 문구는 목업 outputs.html 그대로.
  */
 import type { ExportCreate, ModelVersion } from '@neodb/api-client';
-import { ERD_RENDER_DEFAULTS, EXPORT_KIND_SPECS, canExportKind, exportKindSpec, exportNeedsReason, type DdlBasisKind, type ExportFormat, type ExportKind } from '@neodb/domain';
+import { ERD_RENDER_DEFAULTS, EXPORT_KIND_SPECS, EXPORT_PICK_MAX, canExportKind, exportKindSpec, exportNeedsReason, type DdlBasisKind, type ExportFormat, type ExportKind } from '@neodb/domain';
 import { confirmedVerOf, dlWhyOf, type ExportAccess } from '../ddl/ddlRules';
 import type { BasisQuery, Compliance, ExportItem } from '../ddl/outputsPort';
 
@@ -38,6 +38,8 @@ export const kindOfCard = (k: CardKey): ExportKind => OUT_CARDS.find((c) => c.k 
 export const PII_ROLE_WHY = '개인정보 컬럼 목록은 DA · 기관 담당자 · 감리만 내려받을 수 있습니다';
 /** 범위 ‘선택한 테이블’인데 고른 테이블이 없음 */
 export const PICK_WHY = '범위에 넣을 테이블을 고르세요 — 왼쪽 트리나 아래 목록에서';
+/** 고른 테이블이 상한(@neodb/domain EXPORT_PICK_MAX) 초과(TP3503-03) */
+export const PICK_MAX_WHY = `선택한 테이블은 ${EXPORT_PICK_MAX.toLocaleString('en-US')}개까지입니다 — 고른 테이블을 줄이거나 범위를 업무 영역 전체로 바꾸세요`;
 /** 트리에서 고른 테이블이 지금 기준에 없음(목업 dbm-tree-select) */
 export const PICK_GONE = '이 테이블은 지금 고른 버전에 없습니다';
 
@@ -85,10 +87,12 @@ export function noteOf(kind: DdlBasisKind, confVer: number, docId: string | null
 /**
  * [만들기]를 못 하는 이유(목업 goWhy) — 개인정보 역할 밖(out.export는 있을 때 · canExportKind) → 기준 → 권한 → 선택한 테이블 없음. 빈 문자열 = 만들 수 있음
  */
-export function goWhyOf(k: CardKey, kind: DdlBasisKind, access: ExportAccess, o: { roles?: readonly string[]; pickEmpty?: boolean } = {}): string {
+export function goWhyOf(k: CardKey, kind: DdlBasisKind, access: ExportAccess, o: { roles?: readonly string[]; pickN?: number | null } = {}): string {
   if (access === 'ok' && o.roles && !canExportKind(o.roles, kindOfCard(k))) return PII_ROLE_WHY;
-  return dlWhyOf({ kind }, access, '산출물') || (o.pickEmpty ? PICK_WHY : '');
+  return dlWhyOf({ kind }, access, '산출물') || pickWhyOf(o.pickN ?? null);
 }
+/** 선택한 테이블 수(null = 범위 업무 영역) → 못 하는 이유 — 0개 · 상한(EXPORT_PICK_MAX, 계약 entityIds maxItems) 초과 */
+const pickWhyOf = (n: number | null): string => (n === null ? '' : n === 0 ? PICK_WHY : n > EXPORT_PICK_MAX ? PICK_MAX_WHY : '');
 
 /** 만들기 전에 사유부터 묻는가 — 늘 사유가 필요한 종류(개인정보 컬럼 목록 · 목업 askReason). 그 밖은 서버가 400으로 요구할 때 */
 export const asksReasonFirst = (k: CardKey): boolean => exportNeedsReason(kindOfCard(k), 0);
@@ -144,8 +148,9 @@ const kindName = (x: Pick<ExportItem, 'kind' | 'basisKind'>): string => (x.kind 
 /** 최근 만든 산출물 한 행 — 일시는 이 브라우저 시각(MM/DD HH:mm) */
 /** DDL 내려받기 기록 — 702는 .sql 파일을 보관하지 않아(fileKey 없음) 다시 받기가 409. 그 행은 흐리게 + 이유(TP2703b-01) */
 export const DDL_FILE_WHY = 'DDL은 파일을 보관하지 않습니다 — DDL 화면에서 다시 내려받으세요';
-/** 그 행의 다시 받기를 막는 이유 — 권한 이유가 먼저, 그다음 파일 없는 종류(DDL) */
-export const fileWhyOf = (x: Pick<ExportItem, 'kind'>, accessWhy: string): string => accessWhy || (x.kind === 'ddl' ? DDL_FILE_WHY : '');
+/** 그 행의 다시 받기를 막는 이유 — 권한 이유가 먼저, 그다음 역할 제한 종류(개인정보 — canExportKind, TP3503-05), 그다음 파일 없는 종류(DDL) */
+export const fileWhyOf = (x: Pick<ExportItem, 'kind'>, accessWhy: string, roles: readonly string[] = []): string =>
+  accessWhy || (!canExportKind(roles, x.kind) ? PII_ROLE_WHY : '') || (x.kind === 'ddl' ? DDL_FILE_WHY : '');
 
 export function recentRowOf(x: ExportItem, areaName: string): { when: string; what: string; basis: string; by: string } {
   const d = new Date(x.at);

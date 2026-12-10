@@ -156,6 +156,45 @@ describe('개인정보 컬럼 목록 — 역할 · 사유(R-14)', () => {
     expect(await screen.findByText('개인정보 컬럼 목록은 DA · 기관 담당자 · 감리만 내려받을 수 있습니다')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+  it('[SC-38][TP3503-05] 최근 목록의 개인정보 산출물 — 모델러는 내려받기 흐리게 + 이유, 눌러도 요청 0건 · 다른 종류는 받는다', async () => {
+    const f = await open('/outputs?area=a1', 'tmodin', (g) => {
+      g.exports = [exportItem({ id: uuidOf(8), kind: 'pii_cols', fileName: 'y.xlsx' }), exportItem({ id: uuidOf(9), kind: 'compliance', fileName: 'x.xlsx' })];
+    });
+    await waitFor(() => expect(document.querySelectorAll('#recent tr')).toHaveLength(2));
+    const rowBtn = (what: string) => [...document.querySelectorAll('#recent tr')].find((tr) => tr.querySelector('td:nth-child(2)')!.textContent === what)!.querySelector<HTMLButtonElement>('button');
+    const [pii, cmp] = [rowBtn('개인정보 컬럼 목록'), rowBtn('표준 준수검사 결과')];
+    expect(pii!.getAttribute('aria-disabled')).toBe('true');
+    expect(pii!.title).toBe('개인정보 컬럼 목록은 DA · 기관 담당자 · 감리만 내려받을 수 있습니다');
+    fireEvent.click(pii!);
+    await waitFor(() => expect(document.querySelector('.toast .tx')?.textContent).toBe('개인정보 컬럼 목록은 DA · 기관 담당자 · 감리만 내려받을 수 있습니다'));
+    expect(f.sent.filter((s) => s.url.includes('/file'))).toHaveLength(0);
+    expect(cmp!.getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click(cmp!);
+    await waitFor(() => expect(f.sent.filter((s) => s.url.includes('/file'))).toHaveLength(1));
+  });
+  it('[TP3503-05] 가짜 서버도 개인정보 파일 받기는 역할 밖이면 403 piiRole · DA는 받는다', async () => {
+    const f = fakeOutputs(meOf('tmodin'));
+    f.exports = [exportItem({ id: uuidOf(8), kind: 'pii_cols', fileName: 'y.xlsx' })];
+    installFetch(f);
+    const r = await fetch(`/api/v1/exports/${uuidOf(8)}/file`);
+    expect(r.status).toBe(403);
+    expect(await r.json()).toMatchObject({ code: 'FORBIDDEN', detail: { reason: 'piiRole' } });
+    const g = fakeOutputs(meOf('tda'));
+    g.exports = [exportItem({ id: uuidOf(8), kind: 'pii_cols', fileName: 'y.xlsx' })];
+    installFetch(g);
+    expect((await fetch(`/api/v1/exports/${uuidOf(8)}/file`)).status).toBe(200);
+  });
+  it('[TP3503-05] DA가 받는 사이 역할이 바뀌어 서버가 403 piiRole이면 서버 문구로 알림', async () => {
+    await open('/outputs?area=a1', 'tda', (g) => {
+      g.exports = [exportItem({ id: uuidOf(8), kind: 'pii_cols', fileName: 'y.xlsx' })];
+      g.queue.file = [{ status: 403, body: { code: 'FORBIDDEN', message: '개인정보 컬럼 목록은 DA · 기관 담당자 · 감리만 내려받을 수 있습니다', detail: { reason: 'piiRole' } } }];
+    });
+    await waitFor(() => expect(document.querySelectorAll('#recent button')).toHaveLength(1));
+    const b = $('#recent button');
+    expect(b.getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click(b);
+    await waitFor(() => expect(document.querySelector('.toast .tx')?.textContent).toBe('개인정보 컬럼 목록은 DA · 기관 담당자 · 감리만 내려받을 수 있습니다'));
+  });
   it('[SC-38] 물리 정보가 든 산출물(정의서 등)은 서버가 사유를 요구할 때 그 산출물 이름으로 사유 창', async () => {
     const f = await open('/outputs?area=a1&k=rev', 'tmodin', (g) => {
       g.queue.createExport = [{ status: 400, body: { code: 'VALIDATION_REQUIRED_INPUT', message: 'x', field: 'reason', detail: { piiCount: 2 } } }];
@@ -207,9 +246,28 @@ describe('범위 ‘선택한 테이블’(F-808)', () => {
     expect(card('cmp').classList.contains('on')).toBe(false);
     expect($<HTMLInputElement>('#o-pick input[value="e2"]').checked).toBe(true);
     expect($<HTMLInputElement>('#o-pick input[value="e1"]').checked).toBe(false);
+    expect($('#o-prev .ph').textContent).toContain('시트 1/2 · DEPT 부서');
     fireEvent.click($('#o-go'));
     await waitFor(() => expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(1));
     expect(sentOf(f, 'POST', EXPORTS)[0]!.body).toMatchObject({ kind: 'table_def', scope: 'pick', entityIds: ['e2'] });
+  });
+  it('[OUT-R04][TP3503-04] 트리에서 A → B 차례로 누르면 범위는 B 하나(쌓지 않음) · B의 시트를 보인다 — 여러 개는 #o-pick 목록에서만', async () => {
+    const f = await open('/outputs?area=a1');
+    await waitFor(() => expect(bridgeState().data?.entities.length).toBe(2));
+    act(() => {
+      sendTree({ type: 'select', area: 'a1', kind: 'entity', id: 'e2' });
+    });
+    await waitFor(() => expect($<HTMLSelectElement>('#o-scope').value).toBe('pick'));
+    act(() => {
+      sendTree({ type: 'select', area: 'a1', kind: 'entity', id: 'e1' });
+    });
+    await waitFor(() => expect($<HTMLInputElement>('#o-pick input[value="e1"]').checked).toBe(true));
+    expect($<HTMLInputElement>('#o-pick input[value="e2"]').checked).toBe(false);
+    expect($('#o-pick-n').textContent).toBe('고른 테이블 1 / 2');
+    expect($('#o-prev .ph').textContent).toContain('시트 2/2 · EMP 사원');
+    fireEvent.click($('#o-go'));
+    await waitFor(() => expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(1));
+    expect(sentOf(f, 'POST', EXPORTS)[0]!.body).toMatchObject({ scope: 'pick', entityIds: ['e1'] });
   });
   it('[OUT-R04] 트리에서 고른 테이블이 지금 고른 버전에 없으면 안내만(목업 ‘이 테이블은 지금 고른 버전에 없습니다’)', async () => {
     await open('/outputs?area=a1');

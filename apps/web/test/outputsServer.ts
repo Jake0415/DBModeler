@@ -550,6 +550,8 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
         if (!x) return notFound;
         const no = denied('산출물을 내려받기', true);
         if (no) return no;
+        // 501 계약 exportsFile 403 piiRole — 역할 제한 종류(개인정보)는 받기에도 canExportKind(TP3503-05)
+        if (!canExportKind(f.me ? meToActor(f.me).roles : [], x.kind)) return err(403, 'FORBIDDEN', '개인정보 컬럼 목록은 DA · 기관 담당자 · 감리만 내려받을 수 있습니다', { detail: { reason: 'piiRole' } });
         // 끝나지 않음 · 실패 · 파일 없는 행(DDL 기록 — 702는 fileKey를 저장하지 않는다) → 409 detail { status }, 검토용 행인데 그 문서가 반려 · 회수됨 → 409 detail { reason: 'ended', step }
         if (x.status !== 'done' || x.kind === 'ddl') return err(409, 'CONFLICT_STATE', '산출물을 내려받기하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요', { detail: { status: x.status } });
         const doc = x.basisKind === 'review' && x.docId ? f.copies[`snap:${x.docId}`] : undefined;

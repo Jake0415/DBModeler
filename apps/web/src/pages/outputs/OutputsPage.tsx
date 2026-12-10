@@ -27,9 +27,9 @@ import type { ExportCreate } from '@neodb/api-client';
 import { meToActor } from '../../session/access';
 import { leaveTree, publishTree, setTreeHandler, type TreeEvent } from '../../shell/treeCmdBus';
 import {
-  DDL_FILE_WHY,
   OUT_CARDS,
   PICK_GONE,
+  PICK_MAX_WHY,
   PICK_WHY,
   PII_ROLE_WHY,
   asksReasonFirst,
@@ -101,6 +101,8 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const [fmt, setFmt] = useState<string>(() => OUT_CARDS.find((c) => c.k === cardKeyOf(qp.get('k')))!.fmts[0]!);
   const [scope, setScope] = useState<'area' | 'pick'>('area');
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  /** 트리에서 누른 테이블 — 테이블 정의서 미리보기의 시트(목업 pickEnt) */
+  const [sheet, setSheet] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [ask, setAsk] = useState<{ piiCount: number | null } | null>(null);
   /** 결과가 불명확했던 만들기 요청 — 본문(사유 포함)과 키를 함께 보관해 다시 누르면 그대로 보낸다(F-318 · R1-04) */
@@ -160,7 +162,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const ents = useMemo(() => compQ.data?.entities ?? [], [compQ.data]);
   /** 보낼 선택 — 지금 기준의 목록에 있는 것만, 목록 차례(기준을 바꿔 없어진 테이블은 빠진다) */
   const pickIds = useMemo(() => (scope === 'pick' ? ents.filter((e) => picked.has(e.entityId)).map((e) => e.entityId) : null), [scope, ents, picked]);
-  const why = snapPending ? '사본 열람을 확인하는 중' : goWhyOf(card, kind, access, { roles, pickEmpty: !!pickIds && !pickIds.length });
+  const why = snapPending ? '사본 열람을 확인하는 중' : goWhyOf(card, kind, access, { roles, pickN: pickIds ? pickIds.length : null });
 
   // 왼쪽 모델 트리 — 고른 기준의 테이블(물리 · 읽기 전용, 목업 treeData mode 'P' · ro). 고르면 범위 = 선택한 테이블 + 그 테이블 · 테이블 정의서 카드(목업 pickEnt)
   const areaName = area!.name;
@@ -196,7 +198,9 @@ function OutputsScreen({ areaId }: { areaId: string }) {
       toast(PICK_GONE, 'info');
       return;
     }
-    setPicked((s) => new Set(s).add(id));
+    // 목업 pickEnt — 누른 테이블 하나로 바꾼다(이전 선택을 쌓지 않음, TP3503-04). 여러 개 고르기는 #o-pick 목록에서만
+    setPicked(new Set([id]));
+    setSheet(id);
     setScope('pick');
     show('tbl');
   };
@@ -253,7 +257,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const onGo = async (reason?: string) => {
     if (busy || making) return;
     if (why) {
-      toast(why === PII_ROLE_WHY || why === PICK_WHY || snapPending ? why : kind === 'work' || access === 'scope' ? `${why} — 미리보기는 볼 수 있습니다` : '산출물 내려받기는 모델러 · DA · 기관 담당자 · 감리만 할 수 있습니다 — 조회 전용 계정은 미리보기만', 'info');
+      toast(why === PII_ROLE_WHY || why === PICK_WHY || why === PICK_MAX_WHY || snapPending ? why : kind === 'work' || access === 'scope' ? `${why} — 미리보기는 볼 수 있습니다` : '산출물 내려받기는 모델러 · DA · 기관 담당자 · 감리만 할 수 있습니다 — 조회 전용 계정은 미리보기만', 'info');
       return;
     }
     // 사유 없이 다시 누른 경우: 같은 기준의 불명확했던 요청이 있으면 그 본문(사유 포함) · 그 키 그대로
@@ -297,8 +301,10 @@ function OutputsScreen({ areaId }: { areaId: string }) {
 
   const onFile = async (x: ExportItem) => {
     if (access !== 'ok') return;
-    if (x.kind === 'ddl') {
-      toast(DDL_FILE_WHY, 'info');
+    // 역할 제한 종류(개인정보)를 역할 밖에서 누름 · 파일 없는 종류(DDL) — 요청하지 않고 이유만(TP3503-05)
+    const no = fileWhyOf(x, '', roles);
+    if (no) {
+      toast(no, 'info');
       return;
     }
     const r = await downloadExportFile(x.id, x.fileName);
@@ -375,7 +381,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
                         <td>{r.by}</td>
                         <td>
                           {x.status === 'done' ? (
-                            <button type="button" className="btn sm ghost" aria-disabled={!!fileWhyOf(x, fileWhy) || undefined} title={fileWhyOf(x, fileWhy) || undefined} onClick={() => void onFile(x)}>
+                            <button type="button" className="btn sm ghost" aria-disabled={!!fileWhyOf(x, fileWhy, roles) || undefined} title={fileWhyOf(x, fileWhy, roles) || undefined} onClick={() => void onFile(x)}>
                               내려받기
                             </button>
                           ) : (
@@ -490,7 +496,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
             </label>
             <div className="section-t">미리보기</div>
             <div className="prev" id="o-prev">
-              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' ? { caption: erdCaptionOf(kind, kind === 'confirmed' ? confVer : area!.version.ver), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: kind === 'confirmed' ? confVer : area!.version.ver, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : snap }) } : null} comp={compQ.data} compPending={compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} />
+              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' ? { caption: erdCaptionOf(kind, kind === 'confirmed' ? confVer : area!.version.ver), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: kind === 'confirmed' ? confVer : area!.version.ver, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : snap }) } : null} comp={compQ.data} compPending={compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} sheet={card === 'tbl' ? sheetLabelOf(ents, sheet) : ''} />
             </div>
             <div className={`banner u-mt-12${note.tone ? ` ${note.tone}` : ''}`} id="o-note">
               <div>
@@ -551,7 +557,15 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   );
 }
 
-function Preview(p: { card: CardKey; title: string; verLabel: string; erd: { caption: string; rows: Array<[string, string]> } | null; comp?: Compliance; compPending: boolean; compError: boolean; onRetry: () => void }) {
+/** 트리에서 누른 테이블의 시트(목업 P.tbl ‘시트 i/N · 물리명 이름’) — 지금 기준 목록에 없으면 표시 안 함 */
+function sheetLabelOf(ents: ReadonlyArray<{ entityId: string; name: string; phys?: string | null }>, id: string | null): string {
+  const i = id ? ents.findIndex((e) => e.entityId === id) : -1;
+  if (i < 0) return '';
+  const e = ents[i]!;
+  return `시트 ${i + 1}/${ents.length} · ${e.phys ? `${e.phys} ` : ''}${e.name}`;
+}
+
+function Preview(p: { card: CardKey; title: string; verLabel: string; sheet?: string; erd: { caption: string; rows: Array<[string, string]> } | null; comp?: Compliance; compPending: boolean; compError: boolean; onRetry: () => void }) {
   if (p.erd) {
     // 공식 ERD — 머리(표기 · 배치 · 용지) + 표제란(목업 P.erd · erdTitle)
     return (
@@ -618,6 +632,7 @@ function Preview(p: { card: CardKey; title: string; verLabel: string; erd: { cap
     <>
       <div className="ph">
         {p.title} · {p.verLabel}
+        {p.sheet ? ` · ${p.sheet}` : ''}
       </div>
       <table>
         <tbody>

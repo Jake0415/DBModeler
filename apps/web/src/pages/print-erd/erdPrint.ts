@@ -160,7 +160,7 @@ export function isPrintInput(v: unknown): v is PrintErdInput {
 export async function fetchRenderInput(exportId: string, rt: string, f: typeof fetch = fetch): Promise<{ ok: true; data: PrintErdInput } | { ok: false; error: ErdPrintError }> {
   let r: Response;
   try {
-    r = await f(`/api/v1/exports/${encodeURIComponent(exportId)}/render-input?${ERD_RENDER_TOKEN_PARAM}=${encodeURIComponent(rt)}`, { method: 'GET', headers: { accept: 'application/json' }, credentials: 'omit', cache: 'no-store' });
+    r = await f(`/api/v1/exports/${encodeURIComponent(exportId)}/render-input?${ERD_RENDER_TOKEN_PARAM}=${encodeURIComponent(rt)}`, { method: 'GET', headers: { accept: 'application/json' }, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
   } catch {
     return { ok: false, error: { status: 0, reason: 'network' } };
   }
@@ -170,6 +170,30 @@ export async function fetchRenderInput(exportId: string, rt: string, f: typeof f
     return { ok: false, error: { status: r.status, reason: typeof reason === 'string' ? (reason as ErdRenderTokenReject) : null } };
   }
   return isPrintInput(body) ? { ok: true, data: body } : { ok: false, error: { status: r.status, reason: 'invalid' } };
+}
+
+/**
+ * 용지 규칙(@page size)을 CSSOM으로 붙인다 — CSP style-src 'self'는 <style> 요소 · 마크업 style 속성을 막지만 구성 스타일시트는 막지 않는다(TP3503-02).
+ * 돌려준 함수로 뗀다(화면을 떠날 때).
+ */
+export function applyPageSheet(doc: Document, widthMm: number, heightMm: number): () => void {
+  const Sheet = doc.defaultView?.CSSStyleSheet;
+  if (!Sheet || !('adoptedStyleSheets' in doc)) return () => {};
+  const s = new Sheet();
+  s.replaceSync(`@page { size: ${widthMm}mm ${heightMm}mm; margin: 0 }`);
+  doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, s];
+  return () => {
+    doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter((x) => x !== s);
+  };
+}
+
+/** 주소에서 인쇄 토큰(rt)을 지운다 — 기록 · 이후 요청의 Referer에 남지 않게(TP3503-01). 지웠으면 true */
+export function stripRenderToken(w: Window): boolean {
+  const u = new URL(w.location.href);
+  if (!u.searchParams.has(ERD_RENDER_TOKEN_PARAM)) return false;
+  u.searchParams.delete(ERD_RENDER_TOKEN_PARAM);
+  w.history.replaceState(w.history.state, '', `${u.pathname}${u.search}${u.hash}`);
+  return true;
 }
 
 /** 같은 export · 토큰은 한 번만 부른다(StrictMode 두 번 실행 · 다시 그리기에도 — 토큰은 첫 사용에 소비된다) */

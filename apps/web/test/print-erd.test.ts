@@ -117,8 +117,51 @@ describe('공식 ERD 인쇄 — 화면(/print/erd/:exportId?rt=)', () => {
     expect(svg.querySelectorAll('path.rel')).toHaveLength(1);
     expect(svg.querySelector('path.rel')!.getAttribute('marker-end')).toBe('url(#m-many0)');
     expect([...svg.querySelectorAll('g.title-block text')].map((t) => t.textContent)).toEqual(['시스템 › 영역', '통합ERP › 인사관리', '버전', 'v3 · 확정 2026-12-01 · AP-2026-0012', '승인', '이DA, 최관리']);
-    expect(document.querySelector('style#erd-page')!.textContent).toContain('size: 420mm 297mm');
     expect(w().__erdError).toBeUndefined();
+  });
+  it('[TP3503-02] CSP style-src self — <style> 요소 · 마크업 style 없음, 관계선 · 상자 · 끝 모양은 표현 속성, 용지 @page는 CSSOM(구성 스타일시트)', async () => {
+    const f = serve((g) => {
+      g.renders[uuidOf(5)] = { rt: RT, input: inputOf({ options: { paper: 'A4', orient: 'portrait', notation: 'logical' } }), state: 'running' };
+    });
+    renderApp(PATH, f.responder);
+    await waitFor(() => expect(w().__erdReady).toBeTruthy());
+    expect(document.querySelectorAll('style')).toHaveLength(0);
+    expect(document.querySelectorAll('[style]')).toHaveLength(0);
+    const svg = document.querySelector('svg#erd')!;
+    // F-1035(502와 약속): 뿌리 표시 · id는 그대로
+    expect(svg.hasAttribute('data-erd-root')).toBe(true);
+    const rel = svg.querySelector('path.rel')!;
+    expect([rel.getAttribute('fill'), rel.getAttribute('stroke'), rel.getAttribute('stroke-width')]).toEqual(['none', '#333', '1.2']);
+    const box = svg.querySelector('g.ent rect')!;
+    expect([box.getAttribute('fill'), box.getAttribute('stroke')]).toEqual(['#fff', '#333']);
+    expect(svg.querySelector('g.ent .ent-t')!.getAttribute('font-size')).toBe('13');
+    expect(svg.getAttribute('font-family')).toBe('sans-serif');
+    // 끝 모양(marker)도 CSS 변수 없이 — 직렬화한 SVG 파일에서도 선이 보이게
+    expect([...svg.querySelectorAll('marker path, marker circle')].every((m) => m.getAttribute('stroke') === '#333')).toBe(true);
+    expect(svg.outerHTML).not.toContain('var(--');
+    const rules = document.adoptedStyleSheets.flatMap((s) => [...s.cssRules].map((r) => r.cssText));
+    expect(rules.join('\n')).toContain('size: 210mm 297mm');
+    // 다른 화면으로 나가면(언마운트) 용지 규칙을 뗀다
+    cleanup();
+    expect(document.adoptedStyleSheets.flatMap((s) => [...s.cssRules].map((r) => r.cssText)).join('\n')).not.toContain('@page');
+  });
+  it('[TP3503-01] 토큰 노출 막기 — 읽은 즉시 주소 · 기록에서 rt를 지우고, render-input은 no-referrer · 문서 referrer 정책 no-referrer', async () => {
+    const f = serve((g) => {
+      g.renders[uuidOf(5)] = { rt: RT, input: inputOf(), state: 'running' };
+    });
+    window.history.replaceState(null, '', PATH);
+    expect(window.location.search).toContain('rt=');
+    const spy = vi.fn(globalThis.fetch);
+    vi.stubGlobal('fetch', spy);
+    renderApp(PATH, f.responder);
+    await waitFor(() => expect(w().__erdReady).toBeTruthy());
+    expect(window.location.search).not.toContain('rt=');
+    expect(window.location.href).not.toContain(RT);
+    expect(window.location.pathname).toBe(`/print/erd/${uuidOf(5)}`);
+    const call = spy.mock.calls.find((c) => String(c[0]).includes('/render-input'))!;
+    expect(call[1]).toMatchObject({ referrerPolicy: 'no-referrer', credentials: 'omit', cache: 'no-store' });
+    expect(document.querySelector<HTMLMetaElement>('meta[name="referrer"]')!.content).toBe('no-referrer');
+    window.history.replaceState(null, '', '/');
   });
   it.each([
     ['rt 없음 → 401 missing(요청 안 함)', `/print/erd/${uuidOf(5)}`, 401, 'missing', 0],
