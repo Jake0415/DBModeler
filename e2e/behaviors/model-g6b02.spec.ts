@@ -1227,7 +1227,7 @@ test.describe('참조 엔터티 이름(tmod)', () => {
     await p.context().close();
   });
 
-  test('[BH-model-157] 참조 엔터티 — 제목 두 번 클릭 · 선택 후 F2 → 이름 칸이 열리지 않고 ‘원본(공통)에서만 수정’ 이유 토스트', async ({ browser }) => {
+  test('[BH-model-157][BH-model-435] 참조 엔터티 — 제목 두 번 클릭 · 선택 후 F2 → 이름 칸이 열리지 않고 ‘원본(공통)에서만 수정’ 이유 토스트', async ({ browser }) => {
     const p = await pageAs(browser, BASE, 'tmod');
     await openModel(p, dst);
     const n = node(p, '부서').first();
