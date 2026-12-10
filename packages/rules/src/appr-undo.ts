@@ -13,7 +13,7 @@ import {
   type ModelVersionState,
   type Step,
 } from '@neodb/domain';
-import { actingFor, canUserAct, delegatorsOf, type RulesCtx } from './access.js';
+import { canUserActDirect, canUserActFor, type RulesCtx } from './access.js';
 import type { ApprFlowDoc } from './approval-flow.js';
 
 /**
@@ -38,8 +38,9 @@ export interface ApprUndoTarget {
   attachedFinal: boolean;
   /**
    * 반려 표시와 함께 한 승인(TP3004-02 · 목업 approvals.html 903 ~ 910줄) — 같은 처리에서 반려한 항목 키.
-   * 화면은 반려 표시가 있으면 reject-items 다음 approve를 잇달아 보낸다. 서버가 찾는다: 결정(approve) 이력 바로 앞의 사용자 이력(의견 comment 제외)이
-   * 같은 사람 · 같은 단계의 reject_items면 그 행의 items. 없으면 빈 배열(또는 생략). 승인이 아닌 결정 · 모델 문서에서는 무시한다.
+   * 화면은 반려 표시가 있으면 처리 id(opId — 한 번의 처리마다 새 UUID) 하나를 만들어 reject-items · approve 두 요청에 같이 보낸다(R1-02).
+   * 서버는 이력 op_id로 찾는다: apprUndoWithItems(문서 이력, 결정 행) — 결정과 같은 op_id · 같은 사람 · 같은 단계의 reject_items 행 items.
+   * 결정 op_id가 없거나 같은 op_id 반려가 없으면 빈 배열(또는 생략) — 따로 끝낸 반려는 되돌리지 않는다. 승인이 아닌 결정 · 모델 문서에서는 무시한다.
    */
   withItems?: readonly string[];
 }
@@ -56,7 +57,7 @@ export interface ApprUndoHist {
   whoId: string;
   /** 되돌린 결정 문구(apprActLabel — 예 ‘DA 승인’) */
   why: string;
-  /** 함께 되돌린 항목별 반려의 항목 키(이력 items — apprLiveHist가 같은 처리의 reject_items 행도 뺀다) */
+  /** 함께 되돌린 항목별 반려의 항목 키(이력 items — 기록용. apprLiveHist는 되돌린 승인의 op_id로 같은 처리의 reject_items 행을 뺀다) */
   items?: string[];
 }
 
@@ -81,17 +82,15 @@ export type ApprUndoResult =
 const no = (reason: ApprUndoDenyReason): ApprUndoResult => ({ ok: false, reason });
 
 /**
- * 원래 결정 단계를 지금도 처리할 수 있는가(TP3004-01 · 설계 §13.2 · §13.4) — 되돌린 뒤 문서(단계 = 결정 단계 · 결재선)로 canUserAct를 다시 본다.
- * 대리로 결정했으면 같은 원 담당자(forId)가 지금도 이 사람에게 위임 중이고 그 원 담당자가 이 단계를 처리할 수 있어야 한다.
- * 직접 결정했으면 지금도 직접 처리할 수 있어야 한다(다른 사람의 위임으로 바뀐 자격으로는 되돌리지 않는다).
+ * 원래 결정의 자격을 지금도 그대로 가지는가(TP3004-01 · R1-01 · 설계 §13.2 · §13.4 · 29 R-08) — 되돌린 뒤 문서(단계 = 결정 단계 · 결재선)로 다시 본다.
+ * 직접 결정했으면 결정자의 **직접** 자격(canUserActDirect — 다른 사람의 위임으로 바뀐 자격으로는 되돌리지 않는다).
+ * 대리로 결정했으면 **같은 원 담당자(forId)의 위임이 지금도 살아 있고 원 담당자 자신의 직접 자격**(canUserActFor) — 원 담당자가 직접 범위를 잃으면
+ * 원 담당자가 다른 위임을 받았어도 · 대리인 자신에게 직접 자격이 있어도 거부.
  * 단계 독립성(daIds · bizIds)은 앞 단계 이력으로만 정해지므로 문서 이력을 그대로 쓴다(자기 결정 행은 그 단계 판정에 쓰이지 않는다).
  */
 function mayStillAct(ctx: RulesCtx, doc: ApprFlowDoc, last: ApprUndoTarget, line: LineStep[], actor: Actor): boolean {
   const d = { ...doc, step: last.step, line };
-  if (!canUserAct(ctx, actor, d, last.step)) return false;
-  if (!last.forId) return actingFor(ctx, actor, d, last.step) === null;
-  const orig = delegatorsOf(ctx, actor).find((x) => x.id === last.forId);
-  return !!orig && canUserAct(ctx, orig, d, last.step);
+  return last.forId ? canUserActFor(ctx, actor, last.forId, d, last.step) : canUserActDirect(ctx, actor, d, last.step);
 }
 
 /**
@@ -166,14 +165,37 @@ export function apprUndo(
 
 const isDecision = (act: string) => (APPR_UNDO_ACTS as readonly string[]).includes(act);
 
+/** 같은 처리의 항목별 반려 행인가 — 처리 id(이력 op_id)가 있고 같으며 같은 사람 · 같은 단계(R1-02) */
+const sameOpRejectItems = (y: ApprOpRow, x: { whoId?: string; step?: string; opId?: string | null }): boolean =>
+  y.act === 'reject_items' && !!x.opId && y.opId === x.opId && y.whoId === x.whoId && y.step === x.step;
+
+/** 이력 행(apprLiveHist · apprUndoWithItems 입력) — act = DB 값(code), opId = 이력 op_id(처리 id — 0025 전 행 · 단독 처리는 null) */
+export interface ApprOpRow {
+  act: string;
+  whoId?: string;
+  step?: string;
+  opId?: string | null;
+  items?: readonly string[];
+}
+
+/**
+ * 되돌릴 승인과 같은 처리에서 반려한 항목 키(TP3004-R1-02 · 목업 approvals.html 830 ~ 836 · 903 ~ 910) → ApprUndoTarget.withItems.
+ * rows = 그 문서의 이력, decision = 되돌릴 결정 행. 결정과 같은 op_id · 같은 사람 · 같은 단계의 reject_items 행 items(중복 없이, 이력 순서).
+ * 결정 op_id가 없으면 빈 배열 — ‘바로 앞 · 같은 사람’ 추정은 하지 않는다(따로 끝낸 반려 · 0025 전 이력은 되돌리지 않는다).
+ */
+export function apprUndoWithItems(rows: readonly ApprOpRow[], decision: { whoId: string; step: string; opId?: string | null }): string[] {
+  if (!decision.opId) return [];
+  return [...new Set(rows.filter((y) => sameOpRejectItems(y, decision)).flatMap((y) => [...(y.items ?? [])]))];
+}
+
 /**
  * 되돌린 결정을 뺀 이력 — undo 행마다 그 사람의 바로 앞(아직 빼지 않은) 승인 · 반려 행을 함께 뺀다. undo 행 자신도 뺀다.
- * undo 행에 items가 있으면(반려 표시와 함께 한 승인 되돌림 — TP3004-02) 그 승인 바로 앞의 사용자 이력(의견 comment 제외)이
- * 같은 사람 · 같은 단계의 reject_items일 때 그 행도 뺀다.
+ * 되돌린 승인에 처리 id(op_id)가 있으면 같은 op_id · 같은 사람 · 같은 단계의 reject_items 행도 뺀다(같은 처리 — TP3004-R1-02).
+ * 처리 id가 다르거나 없는 항목별 반려(따로 끝낸 반려)는 남는다.
  * 열람 판정(onLine — 처리한 사람) · 단계 승인자(daIds · bizIds) · 결재함 ‘처리함’에 넣기 전에 이것으로 거른다(T-P3-005).
  * 입력 act = DB 값(code). 화면 처리 이력 표시는 거르지 않은 전체 이력을 보인다.
  */
-export function apprLiveHist<T extends { act: string; whoId?: string; step?: string; items?: readonly string[] }>(rows: readonly T[]): T[] {
+export function apprLiveHist<T extends ApprOpRow>(rows: readonly T[]): T[] {
   const drop = new Set<number>();
   rows.forEach((r, i) => {
     if (r.act !== APPR_UNDO_HIST_ACT) return;
@@ -182,14 +204,7 @@ export function apprLiveHist<T extends { act: string; whoId?: string; step?: str
       const x = rows[j]!;
       if (drop.has(j) || x.whoId !== r.whoId || !isDecision(x.act)) continue;
       drop.add(j);
-      if (r.items?.length && x.act === 'approve') {
-        for (let k = j - 1; k >= 0; k--) {
-          const y = rows[k]!;
-          if (drop.has(k) || y.act === 'comment') continue;
-          if (y.act === 'reject_items' && y.whoId === x.whoId && y.step === x.step) drop.add(k);
-          break;
-        }
-      }
+      if (x.act === 'approve') rows.forEach((y, k) => k < j && sameOpRejectItems(y, x) && drop.add(k));
       break;
     }
   });
