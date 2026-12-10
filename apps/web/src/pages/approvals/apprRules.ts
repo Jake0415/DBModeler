@@ -13,6 +13,40 @@ import { isPwChangeOnly } from '../../session/authError';
 import { actorRefused } from '../../session/actor';
 import { failureSentence } from '../../session/failure';
 
+/* ---------- 엑셀 일괄 문서(T-P3-101 · 107) ---------- */
+/** 계약 ApprovalBatchRef(approvals.openapi.json) — 엑셀 일괄 문서의 묶음 · 행 숫자. 바구니 문서는 null(칸 없음).
+ * 생성된 타입(types.gen)에는 T-P3-103 API가 main에 들어간 뒤 실린다 — 그때까지 응답에서 같은 칸을 읽는다 */
+export interface ApprBatchRef {
+  id: string;
+  no: string;
+  part: number;
+  kind: 'word' | 'domain' | 'term' | 'code';
+  fileName: string;
+  sub: { new: number; chg: number; pick: number; conflict: number; unuse: number; hold: number; ex: number };
+}
+export const batchOf = (d: object | null | undefined): ApprBatchRef | null => (d ? ((d as { batch?: ApprBatchRef | null }).batch ?? null) : null);
+/** 보완해서 다시 신청 — 엑셀 일괄 문서는 그 묶음 [이어서 작업](목업 715 · 949줄), 바구니 문서는 사전 redo */
+export const dictRedoHref = (d: Pick<ApprovalDetail, 'id'> & object): string => {
+  const b = batchOf(d);
+  return b ? `/excel-import?resume=${encodeURIComponent(b.id)}` : `/dictionary?redo=${encodeURIComponent(d.id)}`;
+};
+/** 항목 탭 머리 두 줄(목업 512 ~ 513줄) — 결과 화면 · 업로드 이력과 같은 숫자(신청 때 얼린 sub) */
+export function batchLines(b: ApprBatchRef): { top: Array<[number, string]>; bottom: Array<[number, string]> } {
+  const s = b.sub;
+  return {
+    top: [
+      [s.new, '신규'],
+      [s.chg + s.conflict, '변경'],
+      [s.pick, '후보 확정'],
+      [s.unuse, '사용 중지'],
+    ],
+    bottom: [
+      [s.hold, '보류'],
+      [s.ex, '제외'],
+    ],
+  };
+}
+
 /* ---------- 이름 ---------- */
 export type Box = 'queue' | 'mine' | 'cc' | 'all';
 export const BOX_LABEL: Readonly<Record<Box, string>> = { queue: '대기함', mine: '내 신청', cc: '참조함', all: '전체' };
@@ -308,7 +342,7 @@ export function footView(d: ApprovalDetail, me: Me, today: string, m: Marks, kee
       ? { kind: 'text', text: `조회 전용 · ${why}` }
       : { kind: 'text', text: `지금은 ${STEP_ROLE[d.step]} 차례입니다${canNow(me, STEP_PERM[d.step], today) ? '' : ' · 내 역할로는 조회만 가능'}` };
   } else right = { kind: 'text', text: `${STEP_NAME[d.step]}. 더 처리할 일이 없습니다` };
-  const left: FootLeft = mine && live && a.withdraw ? { kind: 'withdraw' } : mine && (d.step === 'rejected' || d.step === 'withdrawn') ? { kind: 'redo', href: d.type === 'model' ? `/model?area=${encodeURIComponent(d.area ?? '')}` : `/dictionary?redo=${encodeURIComponent(d.id)}` } : null;
+  const left: FootLeft = mine && live && a.withdraw ? { kind: 'withdraw' } : mine && (d.step === 'rejected' || d.step === 'withdrawn') ? { kind: 'redo', href: d.type === 'model' ? `/model?area=${encodeURIComponent(d.area ?? '')}` : dictRedoHref(d) } : null;
   return { left, right, kbd: decide && !left };
 }
 

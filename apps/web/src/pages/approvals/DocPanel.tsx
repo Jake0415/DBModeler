@@ -34,6 +34,8 @@ import {
   type Box,
   type Keeps,
   type Marks,
+  batchLines,
+  batchOf,
 } from './apprRules';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apprKeys } from './useAppr';
@@ -306,6 +308,37 @@ function ItemCard({ it, i, p, editing, setEditing, flash, onCancel }: { it: Appr
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+/** 엑셀 일괄 문서 항목 탭 머리 두 줄(목업 512 ~ 513줄) — 신청 때 얼린 행 숫자 · 업로드 묶음 연결. 바구니 문서는 그리지 않는다 */
+function BatchSum({ d }: { d: ApprovalDetail }) {
+  const b = batchOf(d);
+  if (!b) return null;
+  const L = batchLines(b);
+  return (
+    <div id="batch-sum">
+      <div className="mline">
+        {L.top.map(([n, l]) => (
+          <span key={l}>
+            <b>{n}</b>
+            {l}
+          </span>
+        ))}
+      </div>
+      <div className="mline" style={{ marginTop: -4 }}>
+        {L.bottom.map(([n, l]) => (
+          <span key={l}>
+            <b>{n}</b>
+            {l}
+          </span>
+        ))}
+        <span>
+          업로드 <Link to={`/uploads?sel=${encodeURIComponent(b.id)}`}>{b.no}</Link>
+        </span>
+        <span className="caption muted">{b.fileName}</span>
+      </div>
     </div>
   );
 }
@@ -850,6 +883,16 @@ export function DocPanel(p: DocPanelProps) {
             </Link>
           </div>
         )}
+        {d.type === 'dict' && d.step === 'done' && d.req === p.me.id && batchOf(d) && canNow(p.me, 'model.edit', p.today) && (
+          // 엑셀 일괄 문서가 끝남 — 모델을 고칠 수 있는 신청자에게 다음 할 일(목업 nextStepHtml 678 ~ 680줄 · 724줄)
+          <div className="banner success u-mb-12" id="batch-next">
+            <Icon name="check" />
+            <div className="grow">사전이 준비됐습니다 — 이제 모델을 가져오세요.</div>
+            <Link className="btn sm primary" to="/import-excel">
+              모델 엑셀 가져오기
+            </Link>
+          </div>
+        )}
         <Line d={d} />
         <div className="section-t">신청 사유</div>
         <div>{d.why}</div>
@@ -863,6 +906,7 @@ export function DocPanel(p: DocPanelProps) {
         <div className="pane on" role="tabpanel" id={`dp-${tab}`} aria-labelledby={`dt-${tab}`}>
           {tab === 'items' && info && <ModelItemsTab d={d} info={info} />}
           {tab === 'snapitems' && info && <SnapItemsTab d={d} info={info} />}
+          {tab === 'items' && !info && <BatchSum d={d} />}
           {tab === 'items' && !info && (
             <Items
               d={d}

@@ -7,7 +7,7 @@
  * - 주소 q · kind · src · sel(L-3 · MD-36): sel = ‘{종류}/{id}’(상세 경로 /dictionary/{kind}/{id}의 열쇠) — 다른 키는 그대로 둔다
  * - 필터 팝오버는 계약이 있는 출처(공통 · 기관)만 — 상태 · 그룹 · 변경일 등은 계약이 없어 만들지 않는다(보고 ‘미구현(계약 없음)’)
  * - 저장한 검색: 사용자별 브라우저 저장(saved.ts) · 상세 하단은 dict.request가 없으면 ‘조회 전용’ 안내, 있으면 버튼 자리(동작은 T-P2-204)
- * - 401 · 403은 공통 갈래(session/authRedirect). 신청 · 바구니 · 일괄 · 공표 · 내려받기는 다른 작업 몫이라 그리지 않는다.
+ * - 401 · 403은 공통 갈래(session/authRedirect). 공표는 다른 작업 몫이라 그리지 않는다. [내려받기 ▾](편집용 엑셀)는 DownloadMenu(T-P3-107).
  */
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -19,6 +19,7 @@ import { canNow } from '../../session/access';
 import { authRedirect } from '../../session/authRedirect';
 import { safeReturnTo } from '../../session/returnTo';
 import { Icon } from '../../shell/icons';
+import { DownloadMenu } from './DownloadMenu';
 import { TabList, TabPanel, type TabDef } from '../../shell/Tabs';
 import { useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
@@ -937,8 +938,10 @@ export function DictionaryPage() {
         <span className="badge" id="dictver">
           {editions.data ? headBadge(editions.data.items) : ''}
         </span>
-        {canRequest ? (
-          <div className="actions">
+        <div className="actions">
+          {/* [내려받기 ▾] 편집용 엑셀 · 빈 양식 — dict.view(역할 전원, T-P3-107 · 07 E1) */}
+          <DownloadMenu cond={cond} />
+          {canRequest ? (
             <button className="btn primary" type="button" id="b-req" aria-expanded={!!rq} onClick={() => openReq('term', true)}>
               <Icon name="basket" />
               바구니 · 신청
@@ -948,8 +951,8 @@ export function DictionaryPage() {
                 </span>
               ) : null}
             </button>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </div>
       {/* 사전 화면 탭 줄 + 화면 안내(BH-_shell-053 · 056) */}
       <DictTabs />

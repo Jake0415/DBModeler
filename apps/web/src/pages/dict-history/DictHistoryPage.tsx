@@ -184,7 +184,9 @@ export function DictHistoryPage() {
       restoring.current = null;
       return;
     }
-    if (pages.length < want.pages && hasNextPage && !isFetchNextPageError) {
+    if (pages.length < want.pages && hasNextPage) {
+      // F-1005: 이어 받기가 실패하면 목표를 지우지 않고 기다린다 — [다시 시도]가 성공하면 남은 쪽을 이어 받고 위치를 되살린다(L-3)
+      if (isFetchNextPageError) return;
       void fetchNextPage();
       return;
     }

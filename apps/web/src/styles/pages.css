@@ -232,3 +232,9 @@ button.ocard .caption, button.ocard b { display:block; }
 .prev table { width:100%; border-collapse:collapse; }
 .prev td, .prev th { border-bottom:1px solid var(--ds-gray-400); padding:0 16px; height:44px; text-align:left; white-space:nowrap; }
 .prev th { font-weight:400; color:var(--fg-2); background:var(--ds-gray-100); }
+
+/* 머리글 매핑 요약 줄(T-P3-107) — 목업 excel-import.html 41 · 42 · 81줄 .mapsum 그대로. 정의서 가져오기(import-excel) ③ 위 · 사전 엑셀 일괄 열 매핑과 같은 모양 */
+.mapsum { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px; font-size:14px; color:var(--fg-2); }
+.mapsum b { color:var(--fg); }
+.mapsum .sep { width:1px; height:12px; background:var(--ds-gray-400); }
+.mapsum .mapnote { display:inline-flex; align-items:center; gap:8px; }

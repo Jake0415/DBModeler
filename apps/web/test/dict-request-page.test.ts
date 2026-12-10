@@ -493,7 +493,7 @@ describe('신청 제출(approvalsCreate — 목업 686 ~ 710줄)', () => {
     const s = await ready();
     s.r.queue.push({ status: 403, body: { code: 'FORBIDDEN', message: 'x. y. z' } });
     fireEvent.click($('#rq-go')!);
-    await waitFor(() => expect(toastText()).toContain(denyTextOf('dict.request')));
+    await waitFor(() => expect([...document.querySelectorAll('.toast .tx')].map((t) => t.textContent)).toContain(denyTextOf('dict.request')));
   });
   it('[PN-12] 401 — 로그인으로(돌아올 주소 포함)', async () => {
     const s = await ready();
