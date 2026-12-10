@@ -851,3 +851,7 @@
 | F-843 | 중간 | [속도] T-P3-023 문의 — apps/web/src/pages/standardize/flow.ts 294줄 표준 맞추기 용어 신청에 area를 보내지 않아 BH-approvals-163 띠가 실제로 뜰 길이 없음(F-729 FE 몫, 163 시험은 API로 본문 준비하게 고쳐짐) | T-P3-023 | P3(T-P3-018) |
 | F-844 | 중간 | [속도] T-P3-012 리뷰 [TP3012-05] packages/model-doc/src/validate.ts:205 — 이미 지워진 관계를 새로 숨기는 쓰기도 검증 통과. 기존 숨김 보존과 새 숨김 추가 구분 | T-P3-012 리뷰 | P3(T-P3-013 또는 015) |
 | F-845 | 중간 | [속도] T-P3-012 리뷰 [TP3012-06] packages/model-doc/src/view-ops.ts:67 — 동시 편집으로 이웃 보기 ord가 같아지면 그 사이로 옮겨도 같은 값이 기록돼 순서가 안 바뀜. 중간값 불가 시 순번 재배정 | T-P3-012 리뷰 | P3(T-P3-013 또는 015) |
+| F-846 | 중간 | [속도] T-P3-019 리뷰 [TP3019-06] docs/ux/mockups/model.html:2936 — PK가 FK의 일부일 때도 every()가 UK를 생략. BH-model-194(컬럼 집합 정확 일치) · 관계 시나리오 §1(식별 1:1만 예외)과 코드 · 동작 목록 일치 | T-P3-019 리뷰 | P3(UX 정정 묶음 2 · FE 015 전) |
+| F-847 | 중간 | [속도] T-P3-019 리뷰 [TP3019-07] docs/ux/mockups/assets/app.js:2727 ‘그룹은 DA · Admin’이 dict.group DA 전용 규칙과 어긋남 · BH-dictionary-124 역할 ‘모델러 · DA’ 잔존 — PERMS · 29-rbac-r2 F-39에 맞춤 | T-P3-019 리뷰 | P3(UX 정정 묶음 2 · FE 009 전) |
+| F-848 | 중간 | [속도] T-P3-019 리뷰 [TP3019-08] docs/ux/mockups/import-excel.html:416 — 담당 범위 밖 업무 담당자가 미리보기까지 가면 ‘모델러가 담당 시스템에서만…’ 문구. model.edit · 29-rbac-r2 F-541대로 범위 막힘 이유 안내 + BH-import-excel-060 | T-P3-019 리뷰 | P3(UX 정정 묶음 2 · FE 104 전) |
+| F-849 | 낮음 | [속도] T-P3-019 리뷰 [TP3019-10] docs/ux/03-erd-editor.md:54 미니맵 자동 접힘 본문 760px ↔ 변경 기록 · BH-model-237 900px — 본문 900px로 · BH-model-237 재배정 검토(D-091 E2E 제외 행) | T-P3-019 리뷰 | P3(UX 정정 묶음 2) |
