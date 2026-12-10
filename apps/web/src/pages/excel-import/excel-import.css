@@ -1,6 +1,9 @@
 /* 사전 엑셀 일괄(SC-13) — 목업 docs/ux/mockups/excel-import.html <style>의 1 ~ 4단계 · 하단 바 부분 그대로 */
+/* 목업은 머리 · 본문이 main.page 바로 아래 — 감싸개(.xi2)도 본문 높이에 묶어야 5단계 표가 제 상자 안에서 스크롤한다(안 묶으면 모든 행을 그린다, T-P3-113) */
+.xi2 { display:flex; flex-direction:column; flex:1; min-width:0; min-height:0; }
 .xi2 .stepview { display:none; }
 .xi2 .stepview.on { display:flex; flex-direction:column; flex:1; min-height:0; }
+.xi2 .stepview.on:not([data-step="5"]) { overflow:auto; }
 .xi2 .stepview > .pad { max-width:960px; width:100%; }
 .xi2 .stepview[data-step="1"] > .pad { max-width:980px; }
 .xi2 .stepview[data-step="4"] > .pad { max-width:640px; }
