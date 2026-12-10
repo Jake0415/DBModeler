@@ -9,6 +9,7 @@ import { meOf } from './fixtures';
 import { AREA, body, fakeVersions, hash, meta, modelDoc, row, sentOf, snapshot, ver, queryOf, type FakeVersions } from './modelVersionsServer';
 import { resultText } from '../src/pages/approvals/ApprovalsPage';
 import { footView } from '../src/pages/approvals/apprRules';
+import { groupRows, reRows } from '../src/pages/approvals/model/modelDocRules';
 
 afterEach(() => {
   cleanup();
@@ -115,9 +116,46 @@ describe('항목 · 검사 결과 탭', () => {
     await waitFor(() => expect(document.querySelector('.sumline')?.textContent).toContain('검사 통과'));
     fireEvent.click(tab('check')!);
     expect(panel()).toContain('제출 모델 재검사 (현재 v4)');
+    // 목업 approvals.html 466: ‘검수 기준: 신청 시점 vA · 현재 vB’ + 판이 다르면 ‘신청 뒤 기준이 바뀌어 …’
+    expect(panel()).toContain('검수 기준: 신청 시점 v3 · 현재 v4. 신청 뒤 기준이 바뀌어 현재 기준으로 다시 검사합니다');
     const cells = [...document.querySelectorAll('#pn-doc [data-pane-model="check"] tbody td')].map((t) => t.textContent);
-    expect(cells).toEqual(['모델 검증 막음', '0건', '0건', '모델 검증 경고', '2건', '1건']);
+    // 목업 467: 재검사 막음 0 → ‘통과’ · 경고 n → ‘n건’ · 묶음별 막음(신청 시점 묶음 기록 없으면 ‘—’, 동기화는 안내) · 연결된 용어 신청
+    expect(cells).toEqual([
+      '모델 검증 막음', '0건', '통과',
+      '모델 검증 경고', '2건', '1건',
+      '· 구조 막음', '—', '통과',
+      '· 표준 막음', '—', '통과',
+      '· 정의 막음', '—', '통과',
+      '· 논리 · 물리 동기화 막음', '신청 시점 동기화 기록 없음', '통과',
+      '연결된 용어 신청', '—', '통과',
+    ]);
     expect(panel()).not.toContain('검증 규칙 준비 중');
+  });
+  it('[BH-approvals-086] 검사 결과 탭 — 같은 판 · 묶음별 신청 시점 값 · 재검사 막음 n건 · 반려 · 회수된 연결 신청', async () => {
+    const at = { block: 1, warn: 1, rulesVer: 4, struct: { block: 0, warn: 0 }, std: { block: 1, warn: 0 }, name: { block: 0, warn: 1 }, sync: { block: 0, warn: 0 } };
+    const now = { ...groups, std: { block: 2, warn: 0 } };
+    const linkedReqs = [
+      { item: '부서.부서코드', entityId: 'e1', attrId: 'a1', docId: 'REQ-2026-0101', step: 'rejected' },
+      { item: '부서.부서명', entityId: 'e1', attrId: 'a2', docId: 'REQ-2026-0102', step: 'da' },
+      { item: '부서.부서구분', entityId: 'e1', attrId: 'a3', docId: null, step: null },
+    ];
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: { ...LIVE, check: at, linkedReqs, recheck: { rulesVer: 4, model: { block: 2, warn: 0, groups: now } } } as never, boxes: ['mine'] }]);
+    await waitFor(() => expect(tab('check')).not.toBeNull());
+    fireEvent.click(tab('check')!);
+    expect(panel()).toContain('검수 기준: 신청 시점 v4 · 현재 v4');
+    expect(panel()).not.toContain('신청 뒤 기준이 바뀌어');
+    const cells = [...document.querySelectorAll('#pn-doc [data-pane-model="check"] tbody td')].map((t) => t.textContent);
+    expect(cells).toEqual([
+      '모델 검증 막음', '1건', '2건',
+      '모델 검증 경고', '1건', '없음',
+      '· 구조 막음', '0건', '통과',
+      '· 표준 막음', '1건', '2건',
+      '· 정의 막음', '0건', '통과',
+      '· 논리 · 물리 동기화 막음', '0건', '통과',
+      '연결된 용어 신청', '—', '반려·회수 1건 부서.부서코드(REQ-2026-0101 반려됨)',
+    ]);
+    expect(document.querySelector('#pn-doc [data-pane-model="check"] tbody tr:nth-child(2) td:nth-child(3) .badge')?.className).toContain('b-success');
+    expect(document.querySelector('#pn-doc [data-pane-model="check"] tbody tr:first-child td:nth-child(3) .badge')?.className).toContain('b-danger');
   });
   it('[BH-approvals-047] 조회 재검사 막음 3 — 요약 줄 [검사 실패 3건] → 검사 탭', async () => {
     await openDoc('tmod', 'AP-2026-0031', [{ doc: { ...LIVE, recheck: { rulesVer: 4, model: { block: 3, warn: 0, groups } } } as never, boxes: ['mine'] }]);
@@ -128,6 +166,25 @@ describe('항목 · 검사 결과 탭', () => {
     });
     fireEvent.click(b);
     expect(document.querySelector('#pn-doc [data-pane-model="check"]')).not.toBeNull();
+  });
+});
+
+describe('[BH-approvals-166] 지우고 다시 만듦 — groupRows', () => {
+  // 목업 approvals.html 566 ~ 591: id가 다른데 물리명이 같은 항목은 삭제 + 추가로 두고 추가 쪽에 경고(테이블 — 묶음 줄 문구, 컬럼 — ‘재추가’ 배지)
+  it('[BH-approvals-166] 같은 테이블명 — 추가 묶음에 re, 같은 엔터티의 같은 컬럼명 추가 줄에 re', () => {
+    const rows = [
+      row({ entityId: 'e1', attrId: 'a1', attr: '부서코드', column: 'DEPT_CD', change: 'del' }),
+      row({ entityId: 'e1', attrId: 'a9', attr: '부서코드', column: 'dept_cd', change: 'add' }),
+      row({ entityId: 'e1', attrId: 'a2', attr: '부서명', column: 'DEPT_NM', change: 'add' }),
+      row({ entityId: 'e2', entity: '코드', table: 'TB_CODE', attrId: 'b1', attr: '코드명', column: 'CD_NM', change: 'del' }),
+      row({ entityId: 'e3', entity: '코드', table: 'tb_code', attrId: 'c1', attr: '코드명', column: 'CD_NM', change: 'add' }),
+      row({ entityId: 'e4', entity: '새것', table: 'TB_NEW', attrId: 'd1', attr: '값', column: 'VL', change: 'add' }),
+    ];
+    const g = groupRows(rows);
+    expect(g.map((x) => [x.entityId, x.re])).toEqual([['e1', false], ['e2', false], ['e3', true], ['e4', false]]);
+    expect(reRows(g[0]!)).toEqual(new Set(['a9']));
+    // 다른 엔터티 · 통째 추가 묶음의 줄은 재추가가 아니다(테이블 경고로 충분 — 목업 re는 짝 엔터티 o가 있을 때만)
+    expect(reRows(g[2]!).size).toBe(0);
   });
 });
 

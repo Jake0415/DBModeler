@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // T-P2-G6F05 결재함 — G6 보강 실패 행: 검사 결과 포트(서버 미리 검사) · 요약 줄 · 항목으로 이동 · 카드 · 알림 문구.
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderApp } from './render';
 import { DECIDE, FORBIDDEN, doc, fakeAppr, hist, item, sentOf, type Canned, type FakeDoc } from './apprServer';
 import { meOf } from './fixtures';
@@ -235,6 +235,25 @@ describe('바닥 — 자기 승인 흐림 · 연결 용어 신청 막음', () =>
     fireEvent.click(b);
     await waitFor(() => expect(toastText()).toContain('자기 승인이 비허용으로 설정돼 있습니다'));
     expect($('#mo-self')).toBeNull();
+  });
+  it('[BH-approvals-108] 자기 승인 허용 · 신청자가 아닌 최종 승인자 없음(approveBlock no_final) — [자기 승인] → 창(사유) → 서버 거부 문구 알림 · 승인 안 됨', async () => {
+    // 목업 approvals.html 904: 창에서 [사유 남기고 승인]을 눌러야 판정 — 흐린 ‘비허용’ 버튼이 아니다
+    const mine = doc({ ...A, req: 'tmulti', reqName: '시험 겸임', myTurn: false, approveBlock: 'no_final', actions: { ...NONE, withdraw: true } });
+    expect(footView(mine, meOf('tmulti'), '2026-12-07', {}).right).toMatchObject({ kind: 'decide', zone: 'DA로서', approve: '자기 승인', self: true, reject: null });
+    // 반려 · 항목 반려는 할 수 있는 경우(서버 actions 그대로) — 승인 단추도 함께
+    const rj = { ...mine, actions: { ...NONE, reject: true, rejectItems: true, withdraw: true } };
+    expect(footView(rj, meOf('tmulti'), '2026-12-07', {}).right).toMatchObject({ kind: 'decide', approve: '자기 승인', self: true, reject: '반려' });
+    expect(footView(rj, meOf('tmulti'), '2026-12-07', { k1: '사유' }).right).toMatchObject({ kind: 'decide', reject: '문서 전체 반려', self: true });
+    const msg = '자기 승인은 신청자가 아닌 최종 승인자가 있을 때만 할 수 있습니다 — 다른 DA가 승인하거나 기관 담당자를 지정하세요';
+    const { f } = await open('/approvals?box=mine&doc=REQ-2026-0016', 'tmulti', [{ doc: mine, boxes: ['mine'] }], [], { approve: [{ status: 403, body: { code: 'FORBIDDEN', message: msg } }] });
+    const b = await screen.findByRole('button', { name: '자기 승인' });
+    expect(b.getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click(b);
+    await waitFor(() => expect($('#mo-self')).not.toBeNull());
+    fireEvent.change($('#self-why')!, { target: { value: '최종 승인자 없음 자기 승인' } });
+    fireEvent.click(within($('#mo-self')!).getByRole('button', { name: '사유 남기고 승인' }));
+    await waitFor(() => expect(toastText()).toContain(msg));
+    expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0016/approve')).toHaveLength(1);
   });
   it('[BH-approvals-095] 확정 단계 + 진행 중 연결 용어 신청 — 빨간 글 · [반려] · 흐린 [승인](disabled + 툴팁)', () => {
     const v = footView(M1, meOf('town'), '2026-12-08', {});

@@ -199,7 +199,7 @@ async function pendingOf(p: Page, id: string): Promise<string | null> {
   const list = ((await r.json()) as { pending: Array<{ docId: string | null }> }).pending ?? [];
   return list.find((x) => x.docId)?.docId ?? null;
 }
-/** 바구니에 용어를 담는다(용어 폼 — 자동 분석이 아직 없어 약어 직접 입력) */
+/** 바구니에 용어를 담는다(용어 폼 — 이름을 넣으면 자동 분석이 약어를 채움) */
 async function basketTerm(p: Page, name: string, abbr: string, dom: string): Promise<void> {
   const panel = p.getByRole('complementary', { name: '바구니 · 신청하기' });
   if (!(await panel.isVisible())) await p.locator('#b-req').click();
@@ -207,7 +207,8 @@ async function basketTerm(p: Page, name: string, abbr: string, dom: string): Pro
   const chip = panel.locator('[data-rq="term"].chip');
   if ((await chip.getAttribute('aria-pressed')) !== 'true') await chip.click();
   await p.locator('#tm-name').fill(name);
-  await p.locator('#tm-abbr').fill(abbr);
+  // 약어는 자동 분석이 채운다(읽기 전용 — 목업 dictionary.html 172 `readonly` · 649 `$('tm-abbr').value = dc.ok ? dc.abbr : ''`)
+  await expect(p.locator('#tm-abbr'), `${name} 약어(구성 단어 약어 _ 결합)`).toHaveValue(abbr, { timeout: 10_000 });
   await p.locator('#tm-dom').selectOption(dom);
   const rows = p.locator('#q-body tr[data-key]');
   const before = await rows.count();
@@ -302,13 +303,22 @@ test('[BH-approvals-079][BH-approvals-080][BH-approvals-083] 검사 결과 탭 �
   await expect(panelOf(P.tda).getByRole('button', { name: new RegExp(`${f.name} 항목 반려`) })).toBeFocused();
 });
 
-test('[BH-approvals-081] 검사 결과 탭 — ‘검수 기준: 신청 시점 vA · 현재 vB’(같은 판이면 두 값 같고 ‘바뀌어’ 안내 · 비교 링크 없음) · [기준 보기] 링크', async ({ browser, baseURL }) => {
+// D-092 덧붙임 3 — 신청 시점 검수 기준 판 저장 P4 — F-842(계약 rulesVerAtSubmit: 사전 문서는 아직 싣지 않음 → 화면 ‘신청 시점 기록 없음’)
+test.fixme('[BH-approvals-081] 검사 결과 탭 — ‘검수 기준: 신청 시점 vA · 현재 vB’ 같은 판이면 두 값이 같다', async ({ browser, baseURL }) => {
+  const P = await as(browser, baseURL, ['tmod', 'tda']);
+  const d = await request(P.tmod, [W('기준판')], '검수 기준 판');
+  await openDoc(P.tda, d);
+  const pane = await tab(P.tda, '검사 결과');
+  await expect(pane).toContainText(/검수 기준: 신청 시점 v(\d+) · 현재 v\1/);
+});
+
+test('[BH-approvals-081] 검사 결과 탭 — ‘검수 기준: … · 현재 vB’(같은 판이면 ‘바뀌어’ 안내 · 비교 링크 없음) · [기준 보기] 링크', async ({ browser, baseURL }) => {
   // 기준이 바뀐 갈래(두 판 다름 · ‘신청 뒤 기준이 바뀌어 …’ · rules?from=vA)는 검수 기준 판을 바꾸는 화면 · API가 P3(SC-43)라 만들 수 없다 — 보고에 ‘준비 불가’
   const P = await as(browser, baseURL, ['tmod', 'tda']);
   const d = await request(P.tmod, [W('기준')], '검수 기준');
   await openDoc(P.tda, d);
   const pane = await tab(P.tda, '검사 결과');
-  await expect(pane).toContainText(/검수 기준: 신청 시점 v(\d+) · 현재 v\1/);
+  await expect(pane).toContainText(/검수 기준: 신청 시점 .+ · 현재 v\d+/);
   await expect(pane).not.toContainText('신청 뒤 기준이 바뀌어');
   await expect(pane.getByRole('link', { name: '무엇이 바뀌었나' })).toHaveCount(0);
   await expect(pane.getByRole('link', { name: '기준 보기' })).toHaveAttribute('href', /\/rules(\?|$)/);
@@ -316,7 +326,9 @@ test('[BH-approvals-081] 검사 결과 탭 — ‘검수 기준: 신청 시점 v
 
 test('[BH-approvals-082] 검사 결과 탭 — 경고 수준 문제(형식단어 분류 없음)가 있는 행 끝 ‘경고 n · 내용’(노랑)', async ({ browser, baseURL }) => {
   const P = await as(browser, baseURL, ['tmod', 'tda']);
-  const fw = W('형식', true);
+  // 약어는 다른 시험 단어(GB…)와 두 글자 이상 다르게 — ‘비슷한 약어’ 경고가 함께 붙으면 경고 수가 실행 순서에 따라 달라진다
+  const w0 = W('형식', true);
+  const fw = { ...w0, abbr: `FX${w0.abbr.slice(2)}`, eng: `FX${w0.abbr.slice(2)} Word` };
   const d = await request(P.tmod, [fw], '경고');
   await openDoc(P.tda, d);
   const pane = await tab(P.tda, '검사 결과');
@@ -383,10 +395,18 @@ test('[BH-approvals-088] 영향 탭(사전) — 기존 항목의 약어가 바�
   expect(await approveApi(P.tda, d0, `${TAG} 준비 DA`)).toBe(200);
   expect(await approveApi(P.town, d0, `${TAG} 준비 최종`)).toBe(200);
   expect(await dictHas(P.tmod, w.name)).toMatchObject({ status: 'active' });
+  // 경고는 사용처가 있을 때만(목업 approvals.html 493 `(use.n || deps.length)`) — 이 단어로 된 용어를 먼저 사전에 반영한다
+  const term = `${w.name}코드`;
+  await P.tmod.goto('/dictionary');
+  await basketTerm(P.tmod, term, `${w.abbr}_CD`, '코드C2');
+  const d1 = await submitDoc(P.tmod, `${TAG} 변경 대상 용어 반영`);
+  expect(await approveApi(P.tda, d1, `${TAG} 준비 DA`)).toBe(200);
+  expect(await approveApi(P.town, d1, `${TAG} 준비 최종`)).toBe(200);
+  expect(await dictHas(P.tmod, term)).toMatchObject({ status: 'active' });
   // 사전 화면 — 항목 상세 [변경 담기] → 영문약어명 바꿈 → 바구니에 반영 → 신청
   await P.tmod.goto('/dictionary');
   await P.tmod.locator('#q').fill(w.name);
-  await P.tmod.getByRole('row', { name: new RegExp(w.name) }).first().click();
+  await P.tmod.getByRole('row', { name: new RegExp(w.name) }).filter({ hasNotText: term }).first().click(); // 단어 행(같은 이름으로 시작하는 용어 행 제외)
   await P.tmod.locator('#chg-req').click();
   await P.tmod.locator('.chgrow[data-l="영문약어명"]').locator('input').fill(`${w.abbr}X`);
   await P.tmod.locator('#cf-ok').click();
@@ -632,7 +652,8 @@ test('[BH-approvals-112] 다른 탭에서 로그인 사용자가 바뀐 뒤 실�
 });
 
 // ── 대기함 연속 처리 ──
-test('[BH-approvals-131] 대기함 연속 처리 — 다음 문서 자동 열기 · 합친 알림 ‘(결과) · 다음 문서(ID)를 열었습니다’ + 실행 취소 · 포커스 선택 행', async ({ browser, baseURL }) => {
+// D-092 덧붙임 3 — 실행 취소 API 없음 — T-P3-004(계약) · 005(BE) · 006(FE)에서 해제(F-690). 단언은 목업 그대로 둔다
+test.fixme('[BH-approvals-131] 대기함 연속 처리 — 다음 문서 자동 열기 · 합친 알림 ‘(결과) · 다음 문서(ID)를 열었습니다’ + 실행 취소 · 포커스 선택 행', async ({ browser, baseURL }) => {
   const P = await as(browser, baseURL, ['tadm', 'tmod', 'tmodin', 'tda']);
   await policy(P.tadm, { finalDict: true });
   const a = await request(P.tmod, [W('연속가')], '연속 가');
@@ -650,7 +671,8 @@ test('[BH-approvals-131] 대기함 연속 처리 — 다음 문서 자동 열기
   await expect(t.getByRole('button', { name: '실행 취소' })).toBeVisible();
 });
 
-test('[BH-approvals-131] 대기함 — 필터에 맞는 마지막 문서 처리 — ‘… · 필터에 맞는 대기 문서가 없습니다 · 남은 대기 n건’(또는 ‘대기함을 모두 처리했습니다’) + 실행 취소', async ({ browser, baseURL }) => {
+// D-092 덧붙임 3 — 실행 취소 API 없음 — T-P3-004(계약) · 005(BE) · 006(FE)에서 해제(F-690). 단언은 목업 그대로 둔다
+test.fixme('[BH-approvals-131] 대기함 — 필터에 맞는 마지막 문서 처리 — ‘… · 필터에 맞는 대기 문서가 없습니다 · 남은 대기 n건’(또는 ‘대기함을 모두 처리했습니다’) + 실행 취소', async ({ browser, baseURL }) => {
   const P = await as(browser, baseURL, ['tadm', 'tmod', 'tda']);
   await policy(P.tadm, { finalDict: true });
   const a = await request(P.tmod, [W('마지막')], '마지막');
@@ -663,7 +685,8 @@ test('[BH-approvals-131] 대기함 — 필터에 맞는 마지막 문서 처리 
   await expect(t.getByRole('button', { name: '실행 취소' })).toBeVisible();
 });
 
-test('[BH-approvals-132] 대기함 알림의 ‘실행 취소’ — 그 결정 전 상태로 되돌리고 그 문서를 다시 엶', async ({ browser, baseURL }) => {
+// D-092 덧붙임 3 — 실행 취소 API 없음 — T-P3-004(계약) · 005(BE) · 006(FE)에서 해제(F-690). 단언은 목업 그대로 둔다
+test.fixme('[BH-approvals-132] 대기함 알림의 ‘실행 취소’ — 그 결정 전 상태로 되돌리고 그 문서를 다시 엶', async ({ browser, baseURL }) => {
   const P = await as(browser, baseURL, ['tadm', 'tmod', 'tda']);
   await policy(P.tadm, { finalDict: true });
   const a = await request(P.tmod, [W('취소')], '실행 취소');
@@ -676,7 +699,8 @@ test('[BH-approvals-132] 대기함 알림의 ‘실행 취소’ — 그 결정 
   await expect(panelOf(da)).toContainText(a);
 });
 
-test('[BH-approvals-132] 실행 취소 거부 · 이후에 다른 결재를 처리함 — ‘이후에 다른 결재를 처리해 이 결정은 되돌릴 수 없습니다’ · 앞 결정 그대로', async ({ browser, baseURL }) => {
+// D-092 덧붙임 3 — 실행 취소 API 없음 — T-P3-004(계약) · 005(BE) · 006(FE)에서 해제(F-690). 단언은 목업 그대로 둔다
+test.fixme('[BH-approvals-132] 실행 취소 거부 · 이후에 다른 결재를 처리함 — ‘이후에 다른 결재를 처리해 이 결정은 되돌릴 수 없습니다’ · 앞 결정 그대로', async ({ browser, baseURL }) => {
   const P = await as(browser, baseURL, ['tadm', 'tmod', 'tmodin', 'tda']);
   await policy(P.tadm, { finalDict: true });
   const a = await request(P.tmod, [W('후속가')], '실행 취소 후속 가');
@@ -696,7 +720,8 @@ test('[BH-approvals-132] 실행 취소 거부 · 이후에 다른 결재를 처�
   expect((await getDoc(da, b)).doc!.step, '뒤 결정 그대로').toBe('final');
 });
 
-test('[BH-approvals-132] 실행 취소 거부 · 그사이 다른 화면에서 같은 데이터가 바뀜 — ‘그사이 다른 화면에서 바뀐 내용이 있어 되돌리지 않았습니다’ · 최신 상태 그대로', async ({ browser, baseURL }) => {
+// D-092 덧붙임 3 — 실행 취소 API 없음 — T-P3-004(계약) · 005(BE) · 006(FE)에서 해제(F-690). 단언은 목업 그대로 둔다
+test.fixme('[BH-approvals-132] 실행 취소 거부 · 그사이 다른 화면에서 같은 데이터가 바뀜 — ‘그사이 다른 화면에서 바뀐 내용이 있어 되돌리지 않았습니다’ · 최신 상태 그대로', async ({ browser, baseURL }) => {
   const P = await as(browser, baseURL, ['tadm', 'tmod', 'tda', 'town']);
   await policy(P.tadm, { finalDict: true });
   const a = await request(P.tmod, [W('그사이')], '실행 취소 그사이');

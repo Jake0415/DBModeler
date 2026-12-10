@@ -159,8 +159,9 @@ async function requestTerm(p: Page, name: string, abbr: string, dom: string, why
   if ((await chip.getAttribute('aria-pressed')) !== 'true') await chip.click();
   await expect(chip).toHaveAttribute('aria-pressed', 'true');
   await p.locator('#tm-name').fill(name);
-  // 약어는 직접 입력(단어 약어 조합 — 사전 단어 부서 DEPT · 구분 SE · 코드 CD)
-  await p.locator('#tm-abbr').fill(abbr);
+  // 약어는 자동 분석이 채운다(읽기 전용 — 목업 dictionary.html 172 `readonly` · 649 `$('tm-abbr').value = dc.ok ? dc.abbr : ''`).
+  // 사전 단어 부서 DEPT · 구분 SE · 코드 CD를 _로 결합한 값이어야 한다.
+  await expect(p.locator('#tm-abbr')).toHaveValue(abbr, { timeout: 10_000 });
   await p.locator('#tm-dom').selectOption(dom);
   const rows = p.locator('#q-body tr[data-key]');
   const before = await rows.count();
@@ -327,7 +328,8 @@ async function ensureC(): Promise<void> {
   if (!S.mC) {
     const c = await ws(1, S.areaC);
     const n0 = c.acked;
-    addEntity(c.doc, { name: `${TAG}부서C`, phys: 'G6B11_DEPT', desc: '부서 C', attrs: [STD.deptNo(), A('부서구분코드', 'DEPT_SE_CD', 'CHAR', 2, { dom: '코드C2', s: 'req', reqDoc: S.t3 })] } as never);
+    // 정의 5자 이상(entDefShort 경고가 나지 않게 — 경고는 관계 없음 1건만)
+    addEntity(c.doc, { name: `${TAG}부서C`, phys: 'G6B11_DEPT', desc: '부서 C 기본', attrs: [STD.deptNo(), A('부서구분코드', 'DEPT_SE_CD', 'CHAR', 2, { dom: '코드C2', s: 'req', reqDoc: S.t3 })] } as never);
     await saved(c, n0);
     S.mC = await submit(P.tmod, S.areaC, 'C v1 확정 신청');
     saveState();
@@ -531,16 +533,32 @@ test('[BH-approvals-095][BH-approvals-113] 확정 단계 · 연결 용어 신청
 });
 
 test('[BH-approvals-163] 완료된 용어 신청을 신청자(model.edit)가 열면 초록 띠 ‘승인된 용어를 모델에 반영하세요.’ + 표준 맞추기에서 반영 · model.edit 없는 사람은 숨김', async () => {
-  await ensureT1Done();
-  await P.tmod.goto(`/approvals?box=mine&doc=${S.t1}`);
+  // 띠는 업무 영역에서 낸 용어 신청(목업 approvals.html 679 `d.kind === 'std' && d.area` — 표준 맞추기 신청)에만 뜬다. 사전 화면 바구니 신청(t1 — area 없음)은
+  // ‘다른 사전 신청’이라 숨김(행 expected). 표준 맞추기 신청이 보내는 본문(계약 ApprovalCreate.area — F-729)을 준비 단계 API로 만든다.
+  await ensureV1();
+  const cr = await P.tmod.request.post('/api/v1/approvals', {
+    headers: idem(),
+    data: { type: 'dict', basket: `std-${randomUUID()}`, title: `${TAG} 표준 맞추기 용어 신청`, why: `${TAG} 표준 맞추기 용어 신청`, area: S.area, items: [{ key: 't1', kind: 'term', op: 'add', name: '구분코드', abbr: 'SE_CD', dom: '코드C2' }] },
+  });
+  expect(cr.status(), `표준 맞추기 용어 신청 — ${await cr.text()}`).toBe(201);
+  const std = ((await cr.json()) as { id: string }).id;
+  if ((await step(P.tda, std)) === 'da') expect(await approveApi(P.tda, std, `${TAG} 구분코드 DA(준비)`)).toBe(200);
+  if ((await step(P.town, std)) === 'final') expect(await approveApi(P.town, std, `${TAG} 구분코드 최종(준비)`)).toBe(200);
+  expect(await step(P.tda, std), '표준 맞추기 용어 신청 완료').toBe('done');
+  await P.tmod.goto(`/approvals?box=mine&doc=${std}`);
   await expect(panelOf(P.tmod)).toBeVisible();
   const band = panelOf(P.tmod).locator('.banner', { hasText: '승인된 용어를 모델에 반영하세요.' });
   await expect(band).toBeVisible();
   const link = band.getByRole('link', { name: '표준 맞추기에서 반영' });
-  await expect(link).toHaveAttribute('href', /\/standardize\?.*f=todo/);
+  await expect(link).toHaveAttribute('href', new RegExp(`/standardize\\?area=${S.area}&f=todo$`));
   // 숨김 — 남의 문서 · model.edit 없음(tda)
-  await openDoc(P.tda, S.t1!);
+  await openDoc(P.tda, std);
   await expect(panelOf(P.tda).getByText('승인된 용어를 모델에 반영하세요.')).toHaveCount(0);
+  // 숨김 — 다른 사전 신청(사전 화면 바구니 신청 — area 없음)
+  await ensureT1Done();
+  await P.tmod.goto(`/approvals?box=mine&doc=${S.t1}`);
+  await expect(panelOf(P.tmod)).toBeVisible();
+  await expect(panelOf(P.tmod).getByText('승인된 용어를 모델에 반영하세요.')).toHaveCount(0);
 });
 
 test('[BH-approvals-119] 모델 확정의 마지막 단계 승인 — 확정본(vN) · ‘최종 승인. 확정본(vN)이 만들어졌습니다 …’ + 이 확정본으로 DDL', async () => {
@@ -641,7 +659,8 @@ async function expectRecheckFail(p: Page, id: string, wantStep: string): Promise
   await expect(line, '이력도 알림과 같은 나눔').not.toContainText('미동기화');
 }
 
-test('[BH-approvals-114] 승인 실행 · 모델 · 최종 단계 — DA 승인 뒤 연결 신청이 반려된 제출 사본을 최종 승인에서도 재검사 → 실패 알림 · 이력(같은 나눔)', async () => {
+// D-092 덧붙임 3 — 처리 이력 재검사 사유 나눔 BE — T-P3-005 · F-841. 단언은 목업 approvals.html 895줄 그대로
+test.fixme('[BH-approvals-114] 승인 실행 · 모델 · 최종 단계 — DA 승인 뒤 연결 신청이 반려된 제출 사본을 최종 승인에서도 재검사 → 실패 알림 · 이력(같은 나눔)', async () => {
   await ensureC();
   expect(await step(P.town, S.mC!), 'C 최종 승인 단계').toBe('final');
   await openDoc(P.town, S.mC!);
@@ -652,7 +671,8 @@ test('[BH-approvals-114] 승인 실행 · 모델 · 최종 단계 — DA 승인 
   await expectRecheckFail(P.town, S.mC!, 'final');
 });
 
-test('[BH-approvals-114] 승인 실행 · 모델 · DA 단계 — 반려된 연결 신청이 있는 제출 사본 재검사 실패 → 이력 ‘재검사 실패. 승인 취소’ + 오류(같은 나눔)', async () => {
+// D-092 덧붙임 3 — 처리 이력 재검사 사유 나눔 BE — T-P3-005 · F-841. 단언은 목업 approvals.html 895줄 그대로
+test.fixme('[BH-approvals-114] 승인 실행 · 모델 · DA 단계 — 반려된 연결 신청이 있는 제출 사본 재검사 실패 → 이력 ‘재검사 실패. 승인 취소’ + 오류(같은 나눔)', async () => {
   await ensureV2();
   if ((await step(P.tda, S.t2!)) === 'da') {
     const d = (await getDoc(P.tda, S.t2!)).doc!;

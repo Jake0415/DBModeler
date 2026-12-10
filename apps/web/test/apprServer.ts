@@ -116,7 +116,7 @@ export function fakeAppr(me: Me | null, docs: FakeDoc[] = [], policy: Partial<Ap
       if (path === '/api/v1/dictionary/check' && method === 'POST') return take('check') ?? NOT_FOUND;
       // 사전 항목 상세(변경 항목의 지금 도메인 — TPG6F34-R1-02). 차례 응답(item)이 없으면 404
       if (/^\/api\/v1\/dictionary\/(word|domain|term|entity-term|code)\/[^/]+$/.test(path) && method === 'GET') return take('item') ?? NOT_FOUND;
-      const m = /^\/api\/v1\/approvals\/([^/]+)(?:\/(approve|reject|reject-items|withdraw))?$/.exec(path);
+      const m = /^\/api\/v1\/approvals\/([^/]+)(?:\/(approve|reject|reject-items|withdraw|comments))?$/.exec(path);
       if (!m) return NOT_FOUND;
       const x = f.docs.find((y) => y.doc.id === decodeURIComponent(m[1]!) && y.boxes.length > 0);
       const op = m[2];
@@ -126,6 +126,13 @@ export function fakeAppr(me: Me | null, docs: FakeDoc[] = [], policy: Partial<Ap
       if (r) return r;
       if (!x) return NOT_FOUND;
       const d = x.doc;
+      if (op === 'comments') {
+        // 의견 — 결재에 영향 없음(단계 · rev 그대로), 붙은 이력 행을 돌려줌(계약 ApprovalsCommentResponses 201)
+        const me1 = f.me!;
+        const h = hist({ act: 'comment', step: d.step as 'da', at: '2026-12-07T04:00:00.000Z', who: me1.id, whoName: me1.name, why: (body as { text: string }).text.trim(), label: '의견' });
+        d.history.push(h);
+        return { status: 201, body: h };
+      }
       if (headers.get('if-match') !== String(d.rev)) return STALE;
       const why = (body as { why?: string }).why ?? '';
       const me2 = f.me!;
