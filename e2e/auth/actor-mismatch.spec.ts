@@ -11,8 +11,8 @@ import { test } from '../fixtures/account-auth';
 const A = TEST_ACCOUNTS.find((a) => a.id === 'tmodin')!;
 const B = TEST_ACCOUNTS.find((a) => a.id === 'tda')!;
 
-// T-P3-002 병합 뒤 해제 — D-092 덧붙임 4(서버 가드가 없으면 거절하지 않는다). 조정자가 001 → 002 → 003 병합 뒤 해제 · 실행한다.
-test.fixme('[F-721] 탭 A 로그인 뒤 쿠키가 계정 B로 바뀌면 A의 쓰기는 거절되고 첫 화면 · 바뀐 계정 안내', async ({ accountAuth, page, browser, baseURL }) => {
+// T-P3-001 · 002 · 003 병합 뒤 해제(T-P3-037) — 서버 전역 가드 + 화면 계정 바뀜 처리.
+test('[F-721] 탭 A 로그인 뒤 쿠키가 계정 B로 바뀌면 A의 쓰기는 거절되고 첫 화면 · 바뀐 계정 안내', async ({ accountAuth, page, browser, baseURL }) => {
   expect((await accountAuth.login(A)).status()).toBe(200);
   await page.goto('/mypage#security');
   await expect(page.getByLabel('지금 비밀번호', { exact: true })).toBeVisible();

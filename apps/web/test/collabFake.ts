@@ -16,6 +16,8 @@ export function frame(name: string, type: number, sub: number, payload: Uint8Arr
   encoding.writeVarUint8Array(e, payload);
   return encoding.toUint8Array(e);
 }
+/** 한 배치의 저장 행(내용 있는 갱신) 상한 — apps/collab doc-ctl.ts MAX_BATCH(F-929) */
+export const MAX_BATCH = 500;
 const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
 
 /** 소켓으로 나가려던 쓰기 하나 — dropped = 세션이 막음 */
@@ -188,6 +190,8 @@ export class FakeServer {
     const pending = trial.store.pendingStructs !== null || trial.store.pendingDs !== null;
     trial.destroy();
     if (pending) return this.reject(conn, 'incomplete');
+    // 서버가 이미 가진 내용의 일반 갱신 — 반영 · 방송 · 저장 행 없이 앞선 갱신 저장 뒤 ACK만(server.ts afterHandleMessage → enqueueAck, F-929)
+    if (Y.snapshotContainsUpdate(Y.snapshot(this.doc), payload)) return this.ack(conn, payload, false);
     Y.applyUpdate(this.doc, payload, 'srv');
     for (const o of this.conns) if (o !== conn && o.open) Y.applyUpdate(o.wire, payload, o.origin);
     this.ack(conn, payload, true);
@@ -196,7 +200,7 @@ export class FakeServer {
   private ack(conn: FakeConn, payload: Uint8Array, content: boolean) {
     this.pending.push({ conn, epoch: conn.epoch, payload, content });
     // 대기열이 비어 있었다면(시험이 pending을 비운 경우 포함) 저장 중인 배치도 없다 — 이 쓰기로 새 배치
-    if (this.inflight === null || this.pending.length === 1) this.inflight = this.pending.length;
+    if (this.inflight === null || this.pending.length === 1) this.inflight = this.batchSize();
     if (!this.failing && !this.deferAcks) this.flush();
   }
   /**
@@ -206,13 +210,23 @@ export class FakeServer {
    */
   private commitBatch(before?: () => void) {
     const batch = this.pending.splice(0, Math.min(this.inflight ?? 0, this.pending.length));
-    this.inflight = this.pending.length ? this.pending.length : null;
+    this.inflight = this.pending.length ? this.batchSize() : null;
     for (const e of batch) if (e.content) Y.applyUpdate(this.persisted, e.payload);
     this.seq += batch.filter((e) => e.content).length;
     before?.();
     const per = new Map<FakeConn, number>();
     for (const e of batch) if (e.conn.open && e.conn.epoch === e.epoch) per.set(e.conn, (per.get(e.conn) ?? 0) + 1);
     for (const [c, k] of per) c.feed.notice({ t: 'ack', seq: this.seq, n: k });
+  }
+  /** 대기열 앞에서 다음 배치 크기 — 저장 행(내용 있는 갱신)이 MAX_BATCH개 차면 끊는다(doc-ctl run() 660 ~ 665, F-929) */
+  private batchSize(): number {
+    let n = 0;
+    let rows = 0;
+    while (n < this.pending.length && rows < MAX_BATCH) {
+      if (this.pending[n]!.content) rows++;
+      n++;
+    }
+    return n;
   }
   /** 늦춘 커밋을 배치 n개만큼(없으면 대기열이 빌 때까지) — 배치 경계는 서버가 정한다(호출자 개수로 자르지 않음) */
   flush(batches = Infinity) {

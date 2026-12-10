@@ -589,22 +589,23 @@ test('[S-05] F-503 · F-504 · F-517 확인만(고치지 않음) — 트리 Shif
   // F-517: 시스템 전체 ERD 미니맵 끌기
   await p.locator('nav.mtree a.tl', { hasText: '시스템 전체 ERD' }).click();
   await expect(p).toHaveURL(/\/model\?sys=1/, { timeout: 15_000 });
-  const mm = p.locator('[class*="minimap"], [aria-label*="미니맵"]').first();
-  // 확인만(기록) — 보였다가 다시 그려지며 boundingBox가 null이면 끊지 않고 기록만 한다(뒤의 ⑨ · 판정이 돌게)
-  const mmBox = (await mm.isVisible({ timeout: 10_000 }).catch(() => false)) ? await mm.boundingBox().catch(() => null) : null;
-  if (mmBox) {
-    // 미니맵 안 ‘보이는 범위’ 테두리의 위치가 끌기로 바뀌는지(미니맵 내용 전후 비교)
-    const t1 = await mm.innerHTML({ timeout: 3_000 }).catch(() => '');
-    const box = mmBox;
-    await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await p.mouse.down();
-    await p.mouse.move(box.x + box.width / 2 + 30, box.y + box.height / 2 + 20, { steps: 5 });
-    await p.mouse.up();
-    const t2 = await mm.innerHTML({ timeout: 3_000 }).catch(() => '');
-    note(`F-517 시스템 미니맵 끌기 = 보이는 범위 ${t1 && t1 !== t2 ? '움직임' : '그대로'} — 해소 창 토스트 문구는 중복 속성 해소 흐름이 S-05 밖이라 확인하지 않음`);
-  } else {
-    note('F-517 시스템 전체 ERD에 미니맵 요소를 찾지 못함 — 해소 창 토스트 문구는 S-05 밖이라 확인하지 않음');
-  }
+  // F-924 · F-931: F-665 고침(#cv data-sys — 캔버스 미니맵 숨김) 뒤 원래 강도로 — 시스템 미니맵(#sys-mini)을 지정해 잡고, 못 찾거나 끌어도 보이는 범위가 그대로면 실패
+  const mm = p.locator('#sys-mini');
+  await expect(mm, 'F-517 시스템 전체 ERD 미니맵(#sys-mini) 보임').toBeVisible({ timeout: 10_000 });
+  await expect(p.locator('#cv-mini'), 'F-665 시스템 전체 ERD에서 캔버스 미니맵은 숨김(미니맵 하나)').toBeHidden();
+  // 미니맵 안 ‘보이는 범위’ 테두리(rect[data-frame])의 위치가 끌기로 바뀌는지
+  const frame = mm.locator('rect[data-frame]');
+  const framePos = () => frame.evaluate((el) => `${el.getAttribute('x')},${el.getAttribute('y')}`);
+  const before = await framePos();
+  const box = await mm.boundingBox();
+  expect(box, 'F-517 미니맵 위치').not.toBeNull();
+  // 가운데가 아닌 곳(왼쪽 위 1/4)에서 눌러 끈다 — 가운데를 누르면 이미 맞춘 범위와 같아 움직임이 없을 수 있다
+  await p.mouse.move(box!.x + box!.width / 4, box!.y + box!.height / 4);
+  await p.mouse.down();
+  await p.mouse.move(box!.x + box!.width / 4 + 30, box!.y + box!.height / 4 + 20, { steps: 5 });
+  await p.mouse.up();
+  await expect.poll(framePos, { message: 'F-517 시스템 미니맵 끌기 → 보이는 범위 테두리 움직임', timeout: 5_000 }).not.toBe(before);
+  note(`F-517 시스템 미니맵 끌기 = 보이는 범위 ${before} → ${await framePos()} — 해소 창 토스트 문구는 중복 속성 해소 흐름이 S-05 밖이라 확인하지 않음`);
 });
 
 

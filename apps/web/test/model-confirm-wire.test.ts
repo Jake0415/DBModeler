@@ -2,7 +2,7 @@
 // T-P2-603w — 603 부품을 /model 화면에 꽂은 결과(머리 #confirm-btn · PN-38 · 잠금 띠 #ban-lock · 버전 배지)와 꽂는 자리 값(host.ts).
 // 가짜 catalog(영역 · 시스템) + 가짜 모델 버전 서버(versions · snapshot · approvals) + 메모리 포트.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { Responder } from './render';
 import { renderApp } from './render';
 import { ME_QUERY_KEY, applyIdentity } from '../src/session/sessionIdentity';
@@ -212,9 +212,16 @@ describe('화면 모델 검증 포트(T-P2-603x — rules.modelCheck)', () => {
     });
     // 422는 도착했다(실패 안내) — 그러나 옛 리비전의 항목이라 화면 검증(막음 0)이 그대로
     await waitFor(() => expect(sentOf(fv, 'POST', '/api/v1/areas/a1/versions/3/submit')).toHaveLength(1));
+    // F-930: POST · 머리 문구만이 아니라 422 처리(재검사 토스트)가 끝난 뒤에 확인한다
+    const toastOf = () => [...document.querySelectorAll('#toasts .toast')].find((t) => (t.textContent ?? '').includes('제출 직전 재검사: 막음 1건'));
+    await waitFor(() => expect(toastOf()).toBeDefined());
     await waitFor(() => expect($('#confirm-btn')?.textContent).toBe('확정 신청'));
     expect($('#confirm-btn .cb-n')).toBeNull();
     expect(document.body.textContent ?? '').not.toContain('표준 용어가 아닙니다');
+    // 토스트의 [모델 검증 열기] → 검증 패널은 지금 리비전의 화면 검증(422 항목 없음)
+    fireEvent.click(within(toastOf() as HTMLElement).getByRole('button', { name: '모델 검증 열기' }));
+    await waitFor(() => expect($('#pn-check')).not.toBeNull());
+    expect($('#pn-check')!.textContent ?? '').not.toContain('표준 용어가 아닙니다');
   });
   it('[BH-model-054][BH-model-330][BH-model-342][F-598] 사원(정의 · PK 없음) → ‘확정 신청 2’(.cb-n) · 누르면 #pn-check(entDef · noPk 행 각각) / 정의 · PK를 채우면 막음 0 → PN-38', async () => {
     const fv = await open('/model?area=a1', 'tmod', clean([EMP]));

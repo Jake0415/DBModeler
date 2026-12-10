@@ -228,8 +228,11 @@ test.describe('DDL 출력', () => {
     const prntBody = body('DO_PRNT'), chldBody = body('DO_CHLD');
     expect(prntBody, '부모 CREATE TABLE 본문 있음').not.toBe('');
     expect(chldBody, '자식 CREATE TABLE 본문 있음').not.toBe('');
-    expect(prntBody, '부모 본문에 DO_PRNT_NO').toMatch(/\bDO_PRNT_NO\b/);    expect(chldBody, '자식 본문에 DO_CHLD_NO').toMatch(/\bDO_CHLD_NO\b/);
-    expect(chldBody, '자식 본문에 DO_PRNT_NO(FK 열)').toMatch(/\bDO_PRNT_NO\b/);
+    // F-933: 열 줄 형식(목업 ddl.html 287 ~ 291 — `  <열 이름><공백><자료형>`) — 줄 시작 열 이름 + 자료형(cleanModel 논리 V 10 → VARCHAR(10) · Oracle VARCHAR2(10))을 함께
+    const col = (name: string) => new RegExp(`^\\s+${name}\\s+VARCHAR2?\\(10\\)`, 'm');
+    expect(prntBody, '부모 본문 열 줄 DO_PRNT_NO VARCHAR(10)').toMatch(col('DO_PRNT_NO'));
+    expect(chldBody, '자식 본문 열 줄 DO_CHLD_NO VARCHAR(10)').toMatch(col('DO_CHLD_NO'));
+    expect(chldBody, '자식 본문 열 줄 DO_PRNT_NO VARCHAR(10)(FK 열)').toMatch(col('DO_PRNT_NO'));
     // 복사는 됨 — [복사]를 누르면 클립보드 = 미리보기 SQL(줄 번호 뺀 각 줄, 목업 sqlText 313) · 토스트 ‘SQL n줄을 클립보드에 복사했습니다’(목업 314)
     const copy = p.locator('#copy');
     await expect(copy).not.toHaveAttribute('aria-disabled', 'true');

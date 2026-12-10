@@ -111,4 +111,33 @@ describe('collabFake — doc-ctl 배치 경계 · ACK(F-567 · F-569)', () => {
     t.srv.flush();
     expect(t.acks(t.a)).toEqual([{ t: 'ack', seq: 1, n: 1 }]);
   });
+  it('[F-929] 늦은 커밋 뒤 쌓인 갱신이 500개를 넘으면 500개 경계로 끊는다(doc-ctl MAX_BATCH) — 501번째는 다음 배치', () => {
+    const t = setup();
+    t.srv.deferAcks = true;
+    t.edit(t.ca, 'x0'); // 진행 중인 첫 배치
+    for (let i = 1; i <= 501; i++) t.edit(t.ca, `x${i}`);
+    t.srv.flush(1);
+    t.srv.flush(1); // 다음 배치 = 쌓인 501개 중 앞 500개
+    expect(t.acks(t.a)).toEqual([
+      { t: 'ack', seq: 1, n: 1 },
+      { t: 'ack', seq: 501, n: 500 },
+    ]);
+    expect(t.srv.pending).toHaveLength(1);
+    t.srv.flush(1);
+    expect(t.acks(t.a).at(-1)).toEqual({ t: 'ack', seq: 502, n: 1 });
+    expect(t.srv.pending).toEqual([]);
+  });
+  it('[F-929] 이미 가진 내용의 일반 갱신 = ACK 자리만(저장 순번 · 영구 저장 행을 늘리지 않음 — server.ts enqueueAck)', () => {
+    const t = setup();
+    const d = new Y.Doc();
+    Y.applyUpdate(d, Y.encodeStateAsUpdate(t.srv.doc));
+    const sv = Y.encodeStateVector(d);
+    d.getMap('e').set('x1', 'x1');
+    const u = Y.encodeStateAsUpdate(d, sv);
+    t.ca.send(frame('m', 0, 2, u));
+    t.cb.send(frame('m', 0, 2, u)); // 같은 내용을 다른 연결이 다시 보냄(재전송 · 중복)
+    expect(t.acks(t.a)).toEqual([{ t: 'ack', seq: 1, n: 1 }]);
+    expect(t.acks(t.b)).toEqual([{ t: 'ack', seq: 1, n: 1 }]);
+    expect(t.srv.seq).toBe(1);
+  });
 });
