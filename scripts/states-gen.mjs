@@ -115,7 +115,10 @@ const stateOptions = {
   'MS-error-7': { query: { rid: 'E-20261118-7F3A' } },
   // ── 목업 예시 데이터 상태(T-P2-G6F13 — e2e/states/mock-data.ts가 API로 만든다) ──
   // 결재 문서는 상세 패널(aside ‘결재 문서’) 안에서 종류 · 단계 · 상태를 본다. 없는 문서 안내에도 번호가 나오므로 그 안내가 없음도 본다(TPG6B15-07)
-  'MS-approvals-2': { scoped: [[docPanel, ['{doc}', '사전 신청', '엑셀 일괄']]], absent: [docGone] },
+  // D-091 덧붙임 13 — P3 배정 기능을 보는 상태(사전 엑셀 일괄 · 최근 변경 · 편집용 내려받기)는 fixme
+  'MS-approvals-2': { scoped: [[docPanel, ['{doc}', '사전 신청', '엑셀 일괄']]], absent: [docGone], fixme: 'P3 배정 — 사전 엑셀 일괄 문서(excel-import · D-091 덧붙임 13)' },
+  'MS-dictionary-1': { fixme: 'P3 배정 — 검색어 없을 때 기관 사전 최근 변경(F-305 · D-091 덧붙임 13)' },
+  'MS-dictionary-3': { fixme: 'P3 배정 — 편집용 내려받기(사전 엑셀 왕복 · D-091 덧붙임 13)' },
   // 결재선의 현재 단계(aria-current="step")가 3은 DA 승인, 4는 최종 승인(TPG6F13-01)
   'MS-approvals-3': { scoped: [[docPanel, ['{doc}', '모델 확정', MOCK.risk, 'v2 모델 보기', '내 차례']]], currentStep: [docPanel, 'DA 승인'], absent: [docGone] },
   'MS-approvals-4': { scoped: [[docPanel, ['{doc}', '사전 신청', MOCK.finalDomain, '내 차례']]], currentStep: [docPanel, '최종 승인'], absent: [docGone] },

@@ -322,6 +322,8 @@ describe('일괄 처리 막대 · 같은 값(MD-16)', () => {
     fireEvent.click($('#ck-all')!);
     fireEvent.click(await screen.findByRole('button', { name: '같은 값 일괄 변경…' }));
     await screen.findByRole('dialog', { name: '같은 값 일괄 변경' });
+    // 바꿀 칸 = 고른 항목 상세의 공통 편집 칸(목업 EDIT_FIELDS 순서 — 첫 칸은 영문약어명, T-P2-G6F34) → 설명을 고른다
+    fireEvent.change($('#same-f')!, { target: { value: '설명' } });
     fireEvent.change($('#same-m')!, { target: { value: 'suf' } });
     fireEvent.change($('#same-v')!, { target: { value: '(표준)' } });
     await waitFor(() => expect($('#same-n')!.textContent).toBe('2'));

@@ -1,0 +1,60 @@
+/**
+ * 표준 사전 목록 행 표시(목업 dictionary.html 95 · 318줄) — 검색 결과 칸(T-P2-G6F15 계약)을 그대로 읽는다.
+ * - 체크 칸: 기관 항목 · 진행 중 신청 없음만(pickable 276줄). 이유 = 공통 / ‘{신청번호} 진행 중’
+ * - 금칙어로 찾았으면 이름 칸에 ‘‘{금칙어}’ 대신 이 표준을 쓰세요’(빨간 글씨)
+ * - 사용 여부: 1 이상 ‘사용 중 n’ 배지, 0 ‘안 씀’
+ */
+import type { DictItemDetail, DictSearchItem } from '@neodb/api-client';
+import { DICT_KIND_NAME } from '@neodb/domain';
+
+export const pickable = (it: DictSearchItem): boolean => it.src === 'org' && !it.pending;
+
+export function pickWhy(it: DictSearchItem): string {
+  if (it.src === 'common') return '공통 표준은 신청할 수 없습니다';
+  // 신청번호는 호출자가 그 문서를 볼 수 있을 때만 온다 — 볼 수 없으면 번호 없이
+  if (it.pending) return it.pendingDoc ? `${it.pendingDoc} 진행 중` : '다른 신청이 진행 중';
+  return '고를 수 없는 상태';
+}
+
+export const forbidNote = (it: DictSearchItem): string | null => (it.forbidHit ? `‘${it.forbidHit}’ 대신 이 표준을 쓰세요` : null);
+
+export function useView(it: DictSearchItem): { text: string; cls: string } {
+  if (it.use === undefined) return { text: '—', cls: 'faint' };
+  return it.use > 0 ? { text: `사용 중 ${it.use}`, cls: 'badge b-info' } : { text: '안 씀', cls: 'caption muted' };
+}
+
+/** 삭제 담기를 막는 이유(BH-dictionary-097) — 참조가 남은 단어 · 도메인(연관 건수는 서버 응답). 용어는 막지 않음(FB-4) */
+export function delBlock(d: DictItemDetail): string | null {
+  if (d.kind !== 'word' && d.kind !== 'domain') return null;
+  const parts = [
+    [d.relations.terms.total, '용어'],
+    [d.relations.codes.total, '코드'],
+  ]
+    .filter(([n]) => (n as number) > 0)
+    .map(([n, l]) => `${l} ${n}개`);
+  return parts.length ? `${parts.join(' · ')}가 이 ${DICT_KIND_NAME[d.kind]}를 써서 삭제할 수 없습니다(사용 중지를 쓰세요)` : null;
+}
+
+/**
+ * 일괄 [삭제 담기](목업 dictionary.html 336 ~ 337줄) — 참조가 남은 단어 · 도메인 · 코드는 빠진다는 설명, 고른 것이 모두 그러면 흐림.
+ * 단어 · 도메인 = 상세 참조(refOf — 아직 모르면 세지 않음), 코드 = 모델에서 쓰는 곳(검색 use — 목업 app.js 677줄), 용어는 막지 않음(FB-4)
+ */
+export function bulkDel(items: readonly DictSearchItem[], refOf: (it: DictSearchItem) => boolean | undefined): { disabled: boolean; title: string } {
+  const n = items.filter((it) => (it.kind === 'code' ? (it.use ?? 0) > 0 : it.kind === 'word' || it.kind === 'domain' ? refOf(it) === true : false)).length;
+  return { disabled: n > 0 && n === items.length, title: n ? `참조가 남은 단어 · 도메인 · 코드 ${n}건은 삭제할 수 없어 빠집니다(사용 중지를 쓰세요)` : '' };
+}
+
+/**
+ * 상세 [삭제 담기] 풍선 — 모델에서 쓰는 용어는 흐리지 않고 알림만(목업 dictionary.html 395줄 · FB-4). 사용처 수 = 상세 usageTotal
+ */
+export const termDelHint = (d: { kind: string; usageTotal?: number }): string | null =>
+  d.kind === 'term' && (d.usageTotal ?? 0) > 0 ? '모델에서 쓰는 용어 — 담기 전에 영향(작업본 · 결재 중 · 확정본)을 확인합니다' : null;
+
+/** 변경일 — 목업 it.dt(YYYY-MM-DD, 이 기기 시간대) */
+export function ymdOf(iso: string | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}

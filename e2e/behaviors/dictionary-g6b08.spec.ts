@@ -270,7 +270,8 @@ test.describe('검색 결과 목록(SC-10)', () => {
     await open(page, accountAuth, 'tmod', '/dictionary');
     await typeSearch(page, M);
     const heads = (await main(page).locator('table').first().locator('thead th').allInnerTexts()).map((h) => h.trim()).filter(Boolean);
-    expect(heads).toEqual(expect.arrayContaining(['상태', '종류', '출처', '이름', '영문약어', '도메인 / 형식', '버전', '변경일', '사용']));
+    // 열 이름은 목업 dictionary.html 95줄 그대로(‘사용 여부’)
+    expect(heads).toEqual(expect.arrayContaining(['상태', '종류', '출처', '이름', '영문약어', '도메인 / 형식', '버전', '변경일', '사용 여부']));
     const a = rowOf(page, WA.name);
     await expect(a).toContainText('유효');
     await expect(a).toContainText('단어');
@@ -443,10 +444,11 @@ test.describe('체크 칸 · 일괄 처리 막대(MD-16)', () => {
 
   test('[BH-dictionary-069] tmod — [같은 값 일괄 변경…]: 창 · ‘{n}건 · {종류} — 공통 칸만 고를 수 있습니다’ · 바꿀 칸 = 고른 종류의 공통 편집 칸 · 값 칸 포커스', async ({ page, accountAuth }) => {
     // 목업 app.js 1100줄 EDIT_FIELDS — 바꿀 칸 = 고른 종류 편집 칸의 교집합(코드값 제외, dictionary.html 746줄 sameFields)
+    // 목업 app.js 1100줄 EDIT_FIELDS — ‘적용 범위’는 계약에 칸이 없어 P3(F-801 · D-091 덧붙임 13)라 뺀다
     const EDIT = {
-      word: ['단어명', '영문약어명', '영문명', '형식단어', '적용 범위', '설명', '이음동의어', '금칙어'],
-      term: ['용어명', '영문약어명', '도메인', '영문명', '적용 범위', '설명'],
-      domain: ['도메인명', '물리 타입', '허용 값', '도메인그룹', '보안 속성', '적용 범위', '설명'],
+      word: ['단어명', '영문약어명', '영문명', '형식단어', '설명', '이음동의어', '금칙어'],
+      term: ['용어명', '영문약어명', '도메인', '영문명', '설명'],
+      domain: ['도메인명', '물리 타입', '허용 값', '도메인그룹', '보안 속성', '설명'],
     };
     const inter = (...sets: string[][]) => sets[0]!.filter((f) => sets.every((s) => s.includes(f))).sort();
     const cases: Array<{ names: string[]; sub: string; want: string[] }> = [
@@ -684,6 +686,8 @@ test.describe('필터에 맞는 전체 고르기(BH-062 · 064)', () => {
     await open(page, accountAuth, 'tmod', '/dictionary');
     await typeSearch(page, BULK);
     const all = page.getByRole('checkbox', { name: '보이는 기관 항목 모두 선택' });
+    // 화면은 200건씩 받아 그린 행이 CAP(500)이 될 때까지 이어 받는다 — 다 받은 뒤(받은 행 수 = 목록 data-loaded) 머리 체크를 누른다(고정 대기 없음)
+    await expect.poll(async () => Number(await page.locator('#rows').getAttribute('data-loaded')), { timeout: 30_000 }).toBeGreaterThanOrEqual(CAP);
     await all.check();
     // 머리 체크 = 화면에 그린 행(앞 500행 — 목업 dictionary.html 297 · 326 ~ 328줄) 중 고를 수 있는 것만
     await expect(bulk(page).locator('#bulk-n')).toHaveText(`${CAP}건 선택`);
@@ -766,8 +770,8 @@ test.describe('변경 폼(MD-15)', () => {
     await expect(chgField(page, '단어명')).toBeFocused();
     await expect(body).toContainText(`지금: ${WC.name}`);
     await expect(body).toContainText(`지금: ${WC.abbr}`);
-    // 단어 편집 칸(목업 app.js 1100줄 EDIT_FIELDS.word)
-    for (const l of ['단어명', '영문약어명', '영문명', '형식단어', '적용 범위', '설명', '이음동의어', '금칙어']) await expect(chgField(page, l), `편집 칸 ‘${l}’`).toBeVisible();
+    // 단어 편집 칸(목업 app.js 1100줄 EDIT_FIELDS.word). ‘적용 범위’는 계약에 칸이 없어 P3(F-801 · D-091 덧붙임 13) — 나머지 칸을 본다
+    for (const l of ['단어명', '영문약어명', '영문명', '형식단어', '설명', '이음동의어', '금칙어']) await expect(chgField(page, l), `편집 칸 ‘${l}’`).toBeVisible();
   });
 
   test('[BH-dictionary-106][BH-dictionary-111] tmod — 변경 폼: 바뀐 칸 없이 반영은 ‘바뀐 칸이 없습니다’(담지 않음), 바꾼 칸 강조 · ‘바뀐 칸 {n}개’ / ‘바뀐 칸 없음’', async ({ page, accountAuth }) => {
@@ -924,6 +928,8 @@ test.describe('바구니 · 신청 패널(PN-12)', () => {
     const scope = page.getByLabel('새 항목 적용 범위');
     await expect(scope).toBeVisible();
     await expect(panel(page)).toContainText('기관 사전은 하나 — 시스템 전용 항목도 이름 · 약어는 기관 전체에서 겹칠 수 없습니다');
+    // 시스템 선택지는 시스템 목록 응답을 받은 뒤 채워진다 — 선택지 수로 기다린다(고정 대기 없음)
+    await expect.poll(() => scope.locator('option').count()).toBeGreaterThan(1);
     const opts = (await scope.locator('option').allInnerTexts()).map((s) => s.trim());
     expect(opts[0]).toBe('기관 공통');
     expect(opts.length).toBeGreaterThan(1);
@@ -1007,9 +1013,9 @@ test.describe('용어 폼 분석(MD-04)', () => {
     await expect(cands.locator('.cand .grow')).toHaveText(`${WA.name} + ${WB.name}`);
     await expect(cands.locator('.cand .mono')).toHaveText(TERM.abbr);
     await expect(cands.locator('[data-ic="check"]')).toHaveCount(1);
-    // 1음절 단어(공통 ‘명’)로 분해되면 ‘? 의심 · 1음절’ 배지(체크 대신)
-    await name.fill(`${WA.name}명`);
-    await expect(cands.locator('.cand .grow')).toHaveText(`${WA.name} + 명`);
+    // 1음절 단어(공통 ‘수’)로 분해되면 ‘? 의심 · 1음절’ 배지(체크 대신). ‘명’ · ‘자’는 의심에서 뺀다(목업 app.js 1641줄 decompose sus)
+    await name.fill(`${WA.name}수`);
+    await expect(cands.locator('.cand .grow')).toHaveText(`${WA.name} + 수`);
     await expect(cands).toContainText('? 의심 · 1음절');
     await expect(cands.locator('[data-ic="check"]')).toHaveCount(0);
     // 승인 전 단어(진행 중 추가 신청)

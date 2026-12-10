@@ -1,9 +1,9 @@
 /** 같은 값 일괄 변경 창(목업 #mo-same 208줄 · DX-18) — 고른 항목의 공통 칸 하나를 같은 방식으로 바꾸고, 바뀌는 항목만 바구니에 변경으로 담는다 */
 import { useMemo, useState } from 'react';
-import type { DictSearchItem } from '@neodb/api-client';
+import type { DictItemDetail, DictSearchItem } from '@neodb/api-client';
 import { DICT_KIND_NAME } from '@neodb/domain';
 import { FormDialog } from '../../system/FormDialog';
-import { sameCur, sameFields } from './change';
+import { sameCurOf, sameFieldsOf } from './change';
 import { SAME_MODES, samePreview, type SameMode } from './same';
 import { DimButton } from './RequestPanel';
 import { DEFAULT_CHECK, blocking } from './check';
@@ -16,13 +16,14 @@ function sameProblems(it: DictSearchItem, f: string, cur: string, next: string):
   return blocking(ps).filter((p) => p.f === key).map((p) => p.msg);
 }
 
-export function SameDialog(props: { items: DictSearchItem[]; onClose: () => void; onApply: (field: string, rows: Array<{ it: DictSearchItem; cur: string; next: string }>) => void }) {
-  const F = sameFields(props.items);
+/** items = 고른 항목 + 그 상세(바꿀 칸 · 지금 값은 상세 기준 — BH-dictionary-069) */
+export function SameDialog(props: { items: Array<{ it: DictSearchItem; d: DictItemDetail }>; onClose: () => void; onApply: (field: string, rows: Array<{ it: DictSearchItem; cur: string; next: string }>) => void }) {
+  const F = sameFieldsOf(props.items.map((x) => x.d));
   const [f, setF] = useState(F[0] ?? '설명');
   const [m, setM] = useState<SameMode>('set');
   const [find, setFind] = useState('');
   const [v, setV] = useState('');
-  const all = useMemo(() => samePreview(props.items.map((it) => ({ id: it.id, name: it.name, cur: sameCur(it, f), it })), m, find, v).map((x) => ({ ...x, bad: sameProblems(x.it, f, x.cur, x.next) })), [props.items, f, m, find, v]);
+  const all = useMemo(() => samePreview(props.items.map(({ it, d }) => ({ id: it.id, name: it.name, cur: sameCurOf(d, f), it })), m, find, v).map((x) => ({ ...x, bad: sameProblems(x.it, f, x.cur, x.next) })), [props.items, f, m, find, v]);
   const prev = all.filter((x) => !x.bad.length);
   const out = all.length - prev.length;
   return (
@@ -46,7 +47,7 @@ export function SameDialog(props: { items: DictSearchItem[]; onClose: () => void
       }
     >
       <div className="caption muted u-mb-8" id="same-sub">
-        {props.items.length}건 · {[...new Set(props.items.map((d) => DICT_KIND_NAME[d.kind]))].join(' · ')} — 공통 칸만 고를 수 있습니다
+        {props.items.length}건 · {[...new Set(props.items.map(({ it }) => DICT_KIND_NAME[it.kind]))].join(' · ')} — 공통 칸만 고를 수 있습니다
       </div>
       <div className="field-row">
         <div className="field">

@@ -1,11 +1,10 @@
 /**
  * 사전 검사 문맥(CheckCtx) — 화면 포트 rulesCheckPort(ctx)에 넣는다(D-036 · 202b).
- * 지금(G6F03 — 조정자 판정 B): 계약에 문맥 API가 없어 /dictionary/search 쪽 넘김으로 단어 · 도메인만 모은 부분 문맥.
- *   syn · forbid · isFormat · cls · 결재 중 항목(open) · 분류 · 그룹 · 타입이 없다 — 금칙어 · 승인 전 · 분류 판정은 담기 · 신청 때 서버 검사(POST /dictionary/check)가 막는다.
- * 다음(T-P2-G6F14 GET /dictionary/check-context 병합 뒤): loadDictCtx 안쪽을 그 한 번 호출로 바꾼다 — 훅 · 포트 연결은 그대로.
+ * 먼저 GET /dictionary/check-context(T-P2-G6F14 — 단어 · 도메인 · 용어 전부 + 이음동의어 · 금칙어 · 형식단어 · 분류 · 결재 중 항목 · 정책 · 타입 · 그룹)를 한 번 읽는다(T-P2-G6F34).
+ * 그 API가 답하지 못하면(권한 · 오류) 예전 방식 — /dictionary/search 쪽 넘김으로 단어 · 도메인만 모은 부분 문맥(금칙어 · 승인 전 · 분류 판정은 담기 · 신청 때 서버 검사가 막는다).
  */
 import { useQuery, type QueryClient } from '@tanstack/react-query';
-import type { DictSearchItem, DictSearchPage } from '@neodb/api-client';
+import type { DictCheckContext, DictSearchItem, DictSearchPage } from '@neodb/api-client';
 import { DEFAULT_LOGICAL_TYPES, type CheckDictEntry } from '@neodb/domain';
 import { useApi } from '../../../context';
 import { identityEpochNow, useIdentityEpoch } from '../../../session/sessionIdentity';
@@ -34,6 +33,15 @@ export function toDictEntry(x: DictSearchItem): DictEntry {
 }
 /** 출처 이름(목업 src) */
 export const srcName = (e: CheckDictEntry): string => ((e as Partial<DictEntry>).src === 'org' ? '기관' : '공통');
+
+/** 항목 ID → 출처 — 서버 ID 규칙: 공통 시드 W-C0001 · D-C001 · T-C00001 · C-S001, 기관 W-O0001 · D-O001 · T-O00001 · E-O00001(apps/api approvals/apply.sql.ts 13줄) */
+export const srcOfId = (id: string): 'common' | 'org' => (/^[A-Z]-O/.test(id) ? 'org' : 'common');
+
+/** 검사 문맥 응답 → 화면 포트 문맥(항목마다 출처를 붙인다 — ‘비슷한 표준 … (공통)’ 문구) */
+export function fromCheckContext(c: DictCheckContext): CheckCtx {
+  const { linePreview: _lp, ...rest } = c;
+  return { ...rest, dict: c.dict.map((e) => ({ ...e, src: srcOfId(e.id) })) } as unknown as CheckCtx;
+}
 
 /**
  * 비슷한 표준(목업 wd-sim — 단어명 · 약어 입력 중): 약어 3자 이상이고 앞 4자가 겹치는 다른 단어 약어. 없으면 null
@@ -82,6 +90,8 @@ export const dictCtxKey = (epoch: number) => [...CTX_KEY, epoch] as const;
 const ctxQuery = (api: Api, epoch: number) => ({
   queryKey: dictCtxKey(epoch),
   queryFn: async ({ signal }: { signal: AbortSignal }): Promise<CheckCtx> => {
+    const cx = await api.call('dictionaryGetCheckContext', { signal });
+    if (cx.ok) return fromCheckContext(cx.data);
     const c = await loadDictCtx(async (query) => {
       const r = await api.call('dictionarySearchItems', { query: { ...query, src: 'all' }, signal });
       return r.ok ? r.data : null;

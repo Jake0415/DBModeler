@@ -28,6 +28,8 @@ export interface BasketRow {
   chg?: Record<string, FieldChange>;
   /** 사용 중지 · 삭제 사유 */
   why?: string;
+  /** 사용 중지 · 삭제: 담을 때 이 항목을 쓰는 모델 컬럼 수(검색 use · 상세 usageTotal) — 용어 삭제 ‘연결 끊김 경고’(FB-4) */
+  use?: number;
   /** 어디서 왔나(분해: … · 복사 · 직접 등록) — 바구니 줄 아래 흐린 글 */
   from?: string;
   /**

@@ -22,7 +22,7 @@ import { useToast } from '../../../shell/Toast';
 import { eulReul } from '../fail';
 import { addRows, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, type Basket, type BasketRow } from './basket';
 import { basketSnapshot, updateBasketNow, useBasket } from './basketStore';
-import { chgFields, chgOf, opRow, SEC_OPTIONS, valuesOfRow } from './change';
+import { chgFields, chgOf, delWarn, opRow, SEC_OPTIONS, valuesOfRow } from './change';
 import { josa, ruleCharsText } from '@neodb/rules';
 import { blocking, CHECK_READ_FAIL, checkBody, checkSig, DEFAULT_CHECK, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
 import { cascadeOf, chgNote, manualText, type CascadeRow, type TermRef } from './cascade';
@@ -61,7 +61,8 @@ export interface PanelOpen {
 const selAll = (e: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => e.currentTarget.select();
 
 /** 흐린 버튼 — 지금만 못 함(R-17): aria-disabled + 이유(title · 낭독) */
-export function DimButton(props: { id?: string; className: string; reason: string | null; onClick: () => void; children: ReactNode; label?: string }) {
+/** hint = 흐리지 않을 때의 풍선(누를 수 있는 알림 — 예: 모델에서 쓰는 용어의 삭제 담기) */
+export function DimButton(props: { id?: string; className: string; reason: string | null; hint?: string | null; onClick: () => void; children: ReactNode; label?: string }) {
   const rid = `${useId()}-why`;
   const dim = !!props.reason;
   return (
@@ -73,7 +74,7 @@ export function DimButton(props: { id?: string; className: string; reason: strin
         aria-disabled={dim || undefined}
         aria-describedby={dim ? rid : undefined}
         aria-label={props.label}
-        title={props.reason ?? undefined}
+        title={props.reason ?? props.hint ?? undefined}
         onClick={dim ? undefined : props.onClick}
       >
         {props.children}
@@ -1494,7 +1495,14 @@ function QueueRow({ r, mark, flash, problems, onDel, onEdit, onWhy }: { r: Baske
   let st: ReactNode;
   if (r.op === 'retire' || r.op === 'delete') {
     sub = <input className="input u-mt-4" data-why={r.key} aria-label={`${r.name} ${OP_LABEL[r.op]} 사유`} placeholder={`${OP_LABEL[r.op]} 사유 *`} value={r.why ?? ''} onChange={(e) => onWhy(e.target.value)} />;
-    st = <span className="caption muted">사유 필수</span>;
+    const dw = delWarn(r);
+    st = dw ? (
+      <span className="badge b-warning" title={`모델 사용처 ${r.use}곳 — 작업본은 표준 연결 끊김(재검토)으로 바뀌고 확정본은 그대로`}>
+        {dw}
+      </span>
+    ) : (
+      <span className="caption muted">사유 필수</span>
+    );
   } else if (r.op === 'change') {
     sub = ks.length ? (
       ks.map((k) => (
