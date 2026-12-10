@@ -15,6 +15,8 @@ import { createJudgeApprHandler } from '../judge/notify.js';
 import { chainHandlers, createNotifyHandlers } from '../notify/handlers.js';
 import { createNotifyPurgeJob } from '../notify/purge.js';
 import { createOutboxDispatchJob, OUTBOX_DISPATCH } from './outbox.js';
+import { createDictBatchDbs, createDictBatchJob, enqueueDictBatch } from './dict-batch.js';
+import { createDictHoldHandler } from './dict-batch-holds.js';
 import { createRegistry, type JobDefinition, type JobSender } from './registry.js';
 
 const dbUrl = (): string => {
@@ -59,6 +61,18 @@ const judgeDb = (): Db => (judgeDbInst ??= createDb(dbUrl(), 4).db);
 const judgeLog = createLogger();
 const judgeBuild = createJudgeBuildJob(() => ({ db: judgeDb(), log: judgeLog }));
 const judgeScan = createJudgeScanJob(() => ({ db: judgeDb(), log: judgeLog, sendBuild: (d) => getSender().send(JUDGE_BUILD, d, { singletonKey: judgeBuildKey(d) }) }));
+const judgeAppr = createJudgeApprHandler({ getDb: judgeDb, getSender, log: judgeLog });
+
+/**
+ * 사전 엑셀 일괄 검증(T-P3-102) — outbox intake.read { dictBatchId } → intake.dict_batch(정의서 묶음 { batchId }와 같은 topic, 키로 가른다).
+ * 행 서명 키 = DICT_ROW_SIG_KEY(없으면 숨김 항목 ID를 믿지 않고 이름+약어로 짝짓는다 — 키 값은 로그에 남기지 않는다).
+ */
+const dictLog = createLogger();
+/** 검증 풀(동시성) + 진행률 풀(동시성)(TP3102-R1-01) — 검증 트랜잭션이 연결을 쥔 채 진행률 연결을 같은 풀에서 기다리지 않게. 엑셀 정의서 읽기 풀과도 나눈다 */
+let dictDbs: ReturnType<typeof createDictBatchDbs> | undefined;
+const dictBatchDbs = () => (dictDbs ??= createDictBatchDbs(dbUrl(), tableDefPoolSize()));
+const dictBatch = createDictBatchJob(() => ({ db: dictBatchDbs().db, progressDb: dictBatchDbs().progressDb, filesDir: filesDir(), sigKey: process.env.DICT_ROW_SIG_KEY || null, log: dictLog }));
+const dictHolds = createDictHoldHandler(appDb);
 
 /** 알림(T-P3-702) 전용 drizzle(앱 계정) — outbox 처리기 · 보관 정리 */
 let notifyDbInst: Db | undefined;
@@ -67,12 +81,13 @@ const notify = createNotifyHandlers({ getDb: notifyDb });
 
 export const productionJobs: readonly JobDefinition<never>[] = [
   createOutboxDispatchJob(appPool, {
-    'intake.read': createIntakeOutboxHandler({ getSender, getDb: appDb, job: intakeRead }),
+    'intake.read': createIntakeOutboxHandler({ getSender, getDb: appDb, job: intakeRead, dict: (id) => enqueueDictBatch(appDb(), getSender(), dictBatch, id) }),
     // T-P2-502 — 사전 반영 뒤 판정 훑기를 깨운다(멱등)
     'dict.applied': createJudgeOutboxHandler(getSender),
-    // T-P2-502 수정 1(TP2502-01) — 사전 신청 전이(등록 · 승인 · 반려 · 항목 반려 · 회수) → 영향 머리 stale + 훑기
-    // + T-P3-702 결재 알림(둘 다 부른다 — 하나가 실패해도 다른 것은 간다)
-    'appr.notify': chainHandlers(createJudgeApprHandler({ getDb: judgeDb, getSender, log: judgeLog }), notify['appr.notify']),
+    // T-P2-502 수정 1(TP2502-01) — 사전 신청 전이(등록 · 승인 · 반려 · 항목 반려 · 회수) → 영향 머리 stale + 훑기.
+    // T-P3-102 — 같은 전이로 사전 엑셀 일괄 보류 해제(wait_doc 문서가 끝나면 보류 행 다시 판정).
+    // T-P3-702 — 결재 알림. 셋 다 부르고(하나가 실패해도 나머지는 간다), 모두 멱등이라 실패 때 행 재시도로 함께 다시 돈다
+    'appr.notify': chainHandlers(judgeAppr, dictHolds, notify['appr.notify']),
     'model.work': notify['model.work'],
     'model.restore_all': notify['model.restore_all'],
     'job.done': notify['job.done'],
@@ -81,6 +96,7 @@ export const productionJobs: readonly JobDefinition<never>[] = [
   tableDef as JobDefinition<never>,
   judgeScan as JobDefinition<never>,
   judgeBuild as JobDefinition<never>,
+  dictBatch as JobDefinition<never>,
   createNotifyPurgeJob(notifyDb) as JobDefinition<never>,
 ];
 

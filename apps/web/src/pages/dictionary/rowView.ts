@@ -62,9 +62,10 @@ export interface TermImpact {
 const uniq = (xs: string[]): string[] => [...new Set(xs)];
 /**
  * 용어 삭제 영향(목업 app.js 689줄 termImpact · F-802) — 수는 상세 usageSplit(작업본 사용 컬럼 · 결재 중 · 확정본), 목록은 사용처(usages)로:
- * 작업본 = ‘영역 › 엔터티’, 결재 중 · 확정본 = ‘영역 V{n}’. 용어가 아니거나 셋 다 0이면 null(확인 창 없이 담는다).
+ * 작업본 = ‘영역 › 엔터티’, 결재 중 = 결재 문서 번호(목업 688 r.review.push(x.id) · F-1069 — 번호가 없으면 ‘영역 v{n}’), 확정본 = ‘영역 v{n}’(목업 소문자 — F-1071).
+ * 용어가 아니거나 셋 다 0이면 null(확인 창 없이 담는다).
  */
-export function termImpact(d: { kind: string; usageSplit?: { work: number; review: number; confirmed: number }; usages: ReadonlyArray<Pick<DictUsage, 'state' | 'areaName' | 'entityName' | 'ver'>> }): TermImpact | null {
+export function termImpact(d: { kind: string; usageSplit?: { work: number; review: number; confirmed: number }; usages: ReadonlyArray<Pick<DictUsage, 'state' | 'areaName' | 'entityName' | 'ver' | 'docId'>> }): TermImpact | null {
   if (d.kind !== 'term') return null;
   const of = (s: DictUsage['state']) => d.usages.filter((u) => u.state === s);
   const work = of('edit');
@@ -72,10 +73,10 @@ export function termImpact(d: { kind: string; usageSplit?: { work: number; revie
   const conf = of('confirmed');
   const sp = d.usageSplit ?? { work: work.length, review: review.length, confirmed: conf.length };
   if (!sp.work && !sp.review && !sp.confirmed) return null;
-  const ver = (L: typeof work) => uniq(L.map((u) => `${u.areaName} V${u.ver}`));
+  const ver = (L: typeof work) => uniq(L.map((u) => `${u.areaName} v${u.ver}`));
   return {
     work: { n: sp.work, list: uniq(work.map((u) => `${u.areaName} › ${u.entityName}`)) },
-    review: { n: sp.review, list: ver(review) },
+    review: { n: sp.review, list: uniq(review.map((u) => u.docId || `${u.areaName} v${u.ver}`)) },
     conf: { n: sp.confirmed, list: ver(conf) },
   };
 }

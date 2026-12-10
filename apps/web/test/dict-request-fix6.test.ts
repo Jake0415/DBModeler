@@ -326,7 +326,7 @@ describe('수정 2 — 재리뷰 R1-05 · R1-08 · R1-10', () => {
     s.r.check = () => ({ status: 403, body: { code: 'FORBIDDEN', message: 'a. b. c' } });
     fillWord('제출', 'SBMT');
     fireEvent.click($('#add-word')!);
-    await waitFor(() => expect(toastText()).toContain(denyTextOf('dict.request')));
+    await waitFor(() => expect([...document.querySelectorAll('.toast .tx')].map((t) => t.textContent)).toContain(denyTextOf('dict.request')));
   });
 
   const termRef = { id: 'T-1', kind: 'term' as const, name: '고객번호', abbr: 'CUST_NO' };
@@ -583,6 +583,17 @@ describe('[TPG6F03-09] 바구니 먼저 보기에서 [고치기] — 접힌 폼�
     await waitFor(() => expect($('#pn-request')!.className).not.toContain('bk-first'));
     expect($<HTMLInputElement>('#wd-name')!.value).toBe('제출');
     await waitFor(() => expect(document.activeElement?.id).toBe('wd-name'));
+  });
+  it('[F-1004][BH-dictionary-176] 신규 행(다른 종류 — 도메인) [폼으로 불러와 고치기] → 커밋 뒤 바로 그 종류 폼의 첫 편집 칸(타이머를 기다리지 않음)', async () => {
+    writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [{ key: 'd', kind: 'domain', op: 'add', name: '코드C3', vals: { group: '코드', cls: '코드', dataType: 'C', len: '3' } }] }, new Date());
+    await openPanel(server(), '/dictionary?all=1&basket=1');
+    fireEvent.click(screen.getByRole('button', { name: '코드C3 폼으로 불러와 고치기' }));
+    // fireEvent는 act 안 — 커밋과 효과가 끝난 그 자리에서 포커스가 옮겨져 있어야 한다
+    const form = $('[data-rq="domain"].rq-form')!;
+    expect(form.hasAttribute('hidden')).toBe(false);
+    const first = form.querySelector<HTMLElement>('input:not([readonly]):not([disabled]), select');
+    expect(first).not.toBeNull();
+    expect(document.activeElement).toBe(first);
   });
   it('[TPG6F03-09][BH-dictionary-180] 변경 행 [고치기] → 변경 폼이 보이고 첫 편집 칸으로', async () => {
     writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [{ key: 'c', kind: 'word', op: 'change', id: 'W-1', ver: 2, name: '고객', abbr: 'CUST', chg: { 설명: ['사람', '손님'] } }] }, new Date());

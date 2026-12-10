@@ -7,7 +7,7 @@ import { StringDecoder } from 'node:string_decoder';
 // exceljs의 SAX 도우미(saxes 감쌈) — exceljs 의존 안의 모듈
 import parseSaxCjs from 'exceljs/lib/utils/parse-sax.js';
 import StreamZip from 'node-stream-zip';
-import { MODEL_DEF_HEADER_SPEC } from '@neodb/domain';
+import { isOverRowLimit, MODEL_DEF_HEADER_SPEC } from '@neodb/domain';
 import { mapHeaders, type SheetRows } from '@neodb/rules';
 
 export interface ReadLimits { unzippedBytes: number; rows: number; cells: number; readMs: number }
@@ -36,16 +36,27 @@ const fail = (code: ReadFailCode, msg: string) => new XlsxReadError(code, msg);
 const decodeXml = (s: string) => s.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[0-9a-f]+);/gi, (_m, e: string) =>
   e === 'lt' ? '<' : e === 'gt' ? '>' : e === 'quot' ? '"' : e === 'apos' ? "'" : e === 'amp' ? '&' : String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)));
 
-/** workbook.xml + rels → 시트 파일 번호 → 이름(워크북 순서). exceljs 스트림은 시트가 workbook.xml보다 앞에 있으면 이름을 모른다 */
+/** 태그 속성 값 — 큰따옴표 · 작은따옴표 모두(F-424). key는 정규식 조각(접두 붙은 이름 — `[\w.-]+:id`) */
+const attr = (tag: string, key: string): string | undefined => {
+  const m = new RegExp(`(?:^|\\s)${key}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(tag);
+  return m ? (m[1] ?? m[2]) : undefined;
+};
+/** 네임스페이스 접두를 뺀 요소 이름(F-424 — `x:row` → `row`) */
+export const localName = (n: string): string => { const i = n.indexOf(':'); return i < 0 ? n : n.slice(i + 1); };
+
+/**
+ * workbook.xml + rels → 시트 파일 번호 → 이름(워크북 순서). exceljs 스트림은 시트가 workbook.xml보다 앞에 있으면 이름을 모른다.
+ * F-424: 요소 · 관계 속성의 네임스페이스 접두(x:sheet · pr:Relationship · rel:id)와 작은따옴표 속성도 읽는다.
+ */
 export function sheetNames(workbookXml: string, relsXml: string): Array<{ no: string; name: string }> {
   const rel = new Map<string, string>();
-  for (const m of relsXml.matchAll(/<Relationship\b[^>]*>/g)) {
-    const id = /\bId="([^"]+)"/.exec(m[0])?.[1], target = /\bTarget="([^"]+)"/.exec(m[0])?.[1];
+  for (const m of relsXml.matchAll(/<(?:[\w.-]+:)?Relationship\b[^>]*>/g)) {
+    const id = attr(m[0], 'Id'), target = attr(m[0], 'Target');
     if (id && target) rel.set(id, target);
   }
   const out: Array<{ no: string; name: string }> = [];
-  for (const m of workbookXml.matchAll(/<sheet\b[^>]*>/g)) {
-    const name = /\bname="([^"]*)"/.exec(m[0])?.[1], rid = /\br:id="([^"]+)"/.exec(m[0])?.[1];
+  for (const m of workbookXml.matchAll(/<(?:[\w.-]+:)?sheet\b[^>]*>/g)) {
+    const name = attr(m[0], 'name'), rid = attr(m[0], '[\\w.-]+:id');
     const no = rid ? /sheet(\d+)\.xml$/.exec(rel.get(rid) ?? '')?.[1] : undefined;
     if (name !== undefined && no) out.push({ no, name: decodeXml(name) });
   }
@@ -172,12 +183,12 @@ async function readSharedStrings(src: AsyncIterable<string>, g: Guard): Promise<
   let cur: string | null = null, inT = false, inPh = 0;
   for await (const evs of parseSax(src)) for (const e of (g.check(), evs)) {
     if (e.eventType === 'opentag') {
-      const n = (e.value as { name: string }).name;
+      const n = localName((e.value as { name: string }).name);
       if (n === 'si') cur = '';
       else if (n === 'rPh') inPh++;
       else if (n === 't' && !inPh) inT = true;
     } else if (e.eventType === 'closetag') {
-      const n = (e.value as { name: string }).name;
+      const n = localName((e.value as { name: string }).name);
       if (n === 'si') { out.push(cur ?? ''); cur = null; } else if (n === 'rPh') inPh--; else if (n === 't') inT = false;
     } else if (inT && cur !== null) cur += e.value as string;
   }
@@ -206,7 +217,7 @@ export async function readModelDefXlsx(file: string, o: ReadOptions): Promise<Re
     const onBytes = (n: number) => { read += n; o.onProgress?.(Math.min(99, Math.floor((read / total) * 100))); };
     const strings = sst ? await readSharedStrings(entryText(zip, sst, onBytes, g), g) : [];
     const sheets: SheetRows[] = [];
-    let rows = 0, cells = 0;
+    let rows = 0, cells = 0, heads = 0;
     for (const p of parts) {
       check();
       // valueCells = 원본의 값 있는 셀 수 — 보관하지 않은 셀도 센다(1행이 빈 데이터 시트를 빈 시트로 건너뛰지 않게, TP2302-R2-01)
@@ -222,7 +233,9 @@ export async function readModelDefXlsx(file: string, o: ReadOptions): Promise<Re
         if (!row) return;
         if (row.filled) {
           rows += 1;
-          if (rows > o.limits.rows) throw fail('FILE_TOO_MANY_CELLS', `행 ${rows} — 상한 ${o.limits.rows}`);
+          // 행 상한은 데이터 행 기준 — 시트마다 머리글(1행) 제외(F-418 ②)
+          if (row.n === 1) heads += 1;
+          if (isOverRowLimit({ readRows: rows, headerRows: heads }, o.limits.rows)) throw fail('FILE_TOO_MANY_CELLS', `행 ${rows} — 상한 ${o.limits.rows}`);
           if (row.n === 1) {
             const width = Math.max(0, ...row.cells.keys()) + 1;
             const dense: Array<string | null> = [];
@@ -242,14 +255,15 @@ export async function readModelDefXlsx(file: string, o: ReadOptions): Promise<Re
         for (const e of evs) {
           if (e.eventType === 'opentag') {
             const v = e.value as { name: string; attributes: Record<string, string> };
-            if (v.name === 'row') { const r = Number(v.attributes.r); lastRow = Number.isInteger(r) && r > 0 ? r : lastRow + 1; row = { n: lastRow, cells: new Map(), filled: 0 }; nextCol = 0; }
-            else if (v.name === 'c' && row) { c = { i: colIndex(v.attributes.r, nextCol), t: v.attributes.t ?? 'n', v: null }; nextCol = c.i + 1; }
-            else if (v.name === 'v' && c) { inV = true; c.v = ''; }
-            else if (v.name === 't' && c && c.t === 'inlineStr') { inIsT = true; c.v ??= ''; }
+            const ln = localName(v.name);
+            if (ln === 'row') { const r = Number(v.attributes.r); lastRow = Number.isInteger(r) && r > 0 ? r : lastRow + 1; row = { n: lastRow, cells: new Map(), filled: 0 }; nextCol = 0; }
+            else if (ln === 'c' && row) { c = { i: colIndex(v.attributes.r, nextCol), t: v.attributes.t ?? 'n', v: null }; nextCol = c.i + 1; }
+            else if (ln === 'v' && c) { inV = true; c.v = ''; }
+            else if (ln === 't' && c && c.t === 'inlineStr') { inIsT = true; c.v ??= ''; }
           } else if (e.eventType === 'text') {
             if (c && (inV || inIsT)) c.v += e.value as string;
           } else {
-            const n = (e.value as { name: string }).name;
+            const n = localName((e.value as { name: string }).name);
             if (n === 'v') inV = false;
             else if (n === 't') inIsT = false;
             else if (n === 'c' && c && row) {
@@ -273,6 +287,97 @@ export async function readModelDefXlsx(file: string, o: ReadOptions): Promise<Re
     check(); // 완료 직전에도 마감 · 중단을 본다
     return { sheets, rows, cells, unzippedBytes: unzipped, ms: now() - t0 };
   } catch (e) {
+    if (e instanceof XlsxReadError) throw e;
+    throw fail('FILE_UNREADABLE', `엑셀을 읽을 수 없습니다: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    g.dispose();
+    await zip.close().catch(() => {});
+  }
+}
+
+/* ---------- 사전 엑셀 일괄 — 한 시트를 행마다 흘려 읽기(T-P3-102) ---------- */
+
+/** 읽은 행 — cells = 0부터 열 번호(값 없는 칸 null, 마지막 값 칸까지), num = 숫자 셀로 저장된 열(앞자리 0 제거 판정 X-ZERO) */
+export interface XlsxRow { n: number; cells: Array<string | null>; num?: ReadonlySet<number> }
+export interface StreamXlsxOptions extends ReadOptions {
+  /** 읽을 시트(워크북 순서 이름 → 번호). 기본 첫 시트. 범위 밖이면 아무 행도 읽지 않는다(sheet null) */
+  sheet?: (names: string[]) => number;
+}
+export interface StreamXlsxResult { sheet: string | null; rows: number; cells: number; unzippedBytes: number; ms: number }
+
+/** 행 처리기가 던진 오류 — 읽기 오류(FILE_UNREADABLE)로 바꾸지 않고 그대로 던진다 */
+class RowHandlerError extends Error { constructor(readonly inner: unknown) { super('row handler'); } }
+
+/**
+ * 시트 하나를 스트리밍으로 읽어 행마다 onRow(값 있는 행만 — 행 번호 유지). 전체 행을 모아 두지 않는다(10만 행 · 메모리 상한 — 공유 문자열만 들고 있다).
+ * onRow가 Promise를 돌려주면 끝날 때까지 다음 조각을 읽지 않는다(역압 — 부르는 쪽이 묶음 INSERT를 기다린다).
+ * 상한: 압축 해제 크기 · 셀 수 · 처리 시간(행 수 상한은 데이터 행을 아는 부르는 쪽이 — F-418). 수식은 저장된 결과값만.
+ */
+export async function streamXlsxRows(file: string, o: StreamXlsxOptions, onRow: (r: XlsxRow) => void | Promise<void>): Promise<StreamXlsxResult> {
+  const now = o.now ?? Date.now;
+  const t0 = now();
+  const g = makeGuard(o);
+  let opened: Awaited<ReturnType<typeof inspectZip>>;
+  try { opened = await inspectZip(file, o.limits, g); } catch (e) { g.dispose(); throw e; }
+  const { zip, entries, unzipped, names } = opened;
+  try {
+    const sheetFile = (no: string) => `xl/worksheets/sheet${no}.xml`;
+    const parts = names.filter((x) => entries[sheetFile(x.no)]);
+    const at = o.sheet ? o.sheet(parts.map((p) => p.name)) : 0;
+    const p = parts[at];
+    if (!p) return { sheet: null, rows: 0, cells: 0, unzippedBytes: unzipped, ms: now() - t0 };
+    const sst = entries['xl/sharedStrings.xml'] ? 'xl/sharedStrings.xml' : null;
+    const total = (entries[sheetFile(p.no)]!.size + (sst ? entries[sst]!.size : 0)) || 1;
+    let read = 0;
+    const onBytes = (n: number) => { read += n; o.onProgress?.(Math.min(99, Math.floor((read / total) * 100))); };
+    const strings = sst ? await readSharedStrings(entryText(zip, sst, onBytes, g), g) : [];
+    let rows = 0, cells = 0;
+    let row: { n: number; cells: Array<string | null>; num: Set<number> | null; filled: number } | null = null;
+    let c: { i: number; t: string; v: string | null } | null = null;
+    let inV = false, inIsT = false, lastRow = 0, nextCol = 0;
+    const ready: XlsxRow[] = [];
+    for await (const evs of parseSax(entryText(zip, sheetFile(p.no), onBytes, g))) {
+      g.check();
+      for (const e of evs) {
+        if (e.eventType === 'opentag') {
+          const v = e.value as { name: string; attributes: Record<string, string> };
+          const ln = localName(v.name);
+          if (ln === 'row') { const r = Number(v.attributes.r); lastRow = Number.isInteger(r) && r > 0 ? r : lastRow + 1; row = { n: lastRow, cells: [], num: null, filled: 0 }; nextCol = 0; }
+          else if (ln === 'c' && row) { c = { i: colIndex(v.attributes.r, nextCol), t: v.attributes.t ?? 'n', v: null }; nextCol = c.i + 1; }
+          else if (ln === 'v' && c) { inV = true; c.v = ''; }
+          else if (ln === 't' && c && c.t === 'inlineStr') { inIsT = true; c.v ??= ''; }
+        } else if (e.eventType === 'text') {
+          if (c && (inV || inIsT)) c.v += e.value as string;
+        } else {
+          const n = localName((e.value as { name: string }).name);
+          if (n === 'v') inV = false;
+          else if (n === 't') inIsT = false;
+          else if (n === 'c' && c && row) {
+            const val = c.v == null ? null : c.t === 's' ? strings[Number(c.v)] ?? null : c.t === 'b' ? (c.v === '1' ? 'TRUE' : 'FALSE') : c.t === 'e' ? null : c.v;
+            if (val != null && val !== '') {
+              cells += 1;
+              if (cells > o.limits.cells) throw fail('FILE_TOO_MANY_CELLS', `셀 ${cells} — 상한 ${o.limits.cells}`);
+              row.filled += 1;
+              while (row.cells.length < c.i) row.cells.push(null);
+              row.cells[c.i] = val;
+              if (c.t === 'n') (row.num ??= new Set()).add(c.i);
+            }
+            c = null;
+          } else if (n === 'row' && row) {
+            if (row.filled) { rows += 1; ready.push(row.num ? { n: row.n, cells: row.cells, num: row.num } : { n: row.n, cells: row.cells }); }
+            row = null;
+          }
+        }
+      }
+      // 조각 하나의 행을 넘긴 뒤 다음 조각(역압)
+      for (const r of ready.splice(0)) {
+        try { await onRow(r); } catch (err) { throw new RowHandlerError(err); }
+      }
+    }
+    g.check();
+    return { sheet: p.name, rows, cells, unzippedBytes: unzipped, ms: now() - t0 };
+  } catch (e) {
+    if (e instanceof RowHandlerError) throw e.inner;
     if (e instanceof XlsxReadError) throw e;
     throw fail('FILE_UNREADABLE', `엑셀을 읽을 수 없습니다: ${e instanceof Error ? e.message : String(e)}`);
   } finally {

@@ -142,9 +142,23 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * outbox `intake.read` 처리기 — 읽기 작업을 넣는다(singletonKey = 묶음 id). 멱등(F-338): 묶음이 reading이 아니면 넣지 않고,
  * 같은 키가 대기 · 실행 중이면 pg-boss가 억제한다. 끝난 뒤 다시 받아도 작업이 status를 보고 아무것도 안 한다.
  */
-export function createIntakeOutboxHandler(o: { getSender: () => JobSender; getDb: () => Db; job: JobDefinition<ReadJobData> }): OutboxHandler {
+export function createIntakeOutboxHandler(o: {
+  getSender: () => JobSender;
+  getDb: () => Db;
+  job: JobDefinition<ReadJobData>;
+  /** 사전 엑셀 일괄(T-P3-102) — payload { dictBatchId }는 이 갈래로(같은 topic, 키로 가른다 — 조정자 결정) */
+  dict?: (dictBatchId: string) => Promise<unknown>;
+}): OutboxHandler {
   return async (e) => {
-    const batchId = String((e.payload as { batchId?: unknown }).batchId ?? '');
+    const p = e.payload as { batchId?: unknown; dictBatchId?: unknown };
+    if (p.dictBatchId !== undefined) {
+      const id = String(p.dictBatchId ?? '');
+      if (!UUID.test(id)) throw new Error(`intake.read payload의 사전 일괄 묶음 id가 틀렸습니다(${e.bizKey})`);
+      if (!o.dict) throw new Error('사전 일괄 처리기가 연결되지 않았습니다');
+      await o.dict(id);
+      return;
+    }
+    const batchId = String(p.batchId ?? '');
     if (!UUID.test(batchId)) throw new Error(`intake.read payload에 묶음 id가 없습니다(${e.bizKey})`);
     const [b] = await o.getDb().select({ status: B.status }).from(B).where(eq(B.id, batchId));
     if (!b || b.status !== 'reading') return;

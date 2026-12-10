@@ -1,0 +1,548 @@
+/**
+ * 사전 엑셀 일괄(T-P3-103) — 묶음 조회 · 행 쪽 · 열 매핑 · 보정(자동 수정 · 찾아 바꾸기 서버 검증) · 신청 계획 · 신청 · 다시 검증 · 바구니 · 버리기.
+ * 계약: packages/api-client/contract/fragments/dict-batch.openapi.json(T-P3-101). 화면: docs/ux/mockups/excel-import.html · 07-dict-excel-roundtrip.
+ * 판정은 모두 같은 함수(rules classifyDictRow(s) — 결재 재검사와 같은 checkItem, 07 E3). 읽기 · 판정은 worker(T-P3-102)가 하고
+ * API는 outbox 'intake.read'(payload { dictBatchId }, bizKey dictbatch:<id>:read:<rev>)로 맡긴다.
+ * 신청 = 한 트랜잭션(설계 §13.4 · approval 소유): 묶음 잠금 → 토큰 다시 계산 → 재판정 → ApprovalsService.createDict(같은 트랜잭션 — 예약 · 문서 · 항목 · 감사 · 알림)
+ * → 보류 행 dict_batch_holds → 묶음 submitted.
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import { Injectable } from '@nestjs/common';
+import { and, desc, eq, gt, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { writeOutbox, type DbTx } from '@neodb/db';
+import {
+  DICT_BATCH_CALC, DICT_BATCH_DRAFT_DAYS, apprDocKey, dictBatchDocTitle, dictBatchNo, dictBatchStale, dictBatchTokenBody, type Actor, type DictBatchKind,
+  type DictRowValues,
+} from '@neodb/domain';
+import {
+  canUser, classifyDictRow, dictBatchDocSub, dictBatchItems, dictBatchPlan, type DictBatchItem, type DictPlanRow, type DictRowJudgement, type RulesCtx,
+} from '@neodb/rules';
+import { baseCtx } from '../auth/guards.js';
+import { InjectDb, type Db } from '../common/db.provider.js';
+import { fail } from '../common/errors.js';
+import { ApprovalsService } from '../approvals/approvals.service.js';
+import type { DictRequestItemInput } from '../approvals/approvals-input.js';
+import { changedSince, currentBasis, judgeBatchRows, loadBatchJudge, rowName, type StoredRow } from './dict-batch-ctx.js';
+import {
+  encodeListCursor, parseBasket, parseFixes, parseListQuery, parseMapping, parseRevalidate, parseRowsQuery, parseSubmit, type FixEdit,
+} from './dict-batch-input.js';
+import {
+  BT, HD, RW, allRows, assertRev, assertStatus, auditBatch, batchDto, batchFor, countRows, freshMe, freshWriter, loadDocs, rowValues, rowsByN, toBatchDto, toRowDto,
+  valueCols, type BatchRow, type DictBatchDto, type DictBatchRowDto, type RowRow, type WriteOrigin,
+} from './dict-batch.sql.js';
+
+/** worker intake/wake.ts와 같은 이름 — outbox를 넣은 트랜잭션이 커밋되면 worker가 바로 전달한다 */
+export const OUTBOX_WAKE_CHANNEL = 'neodb_outbox_wake';
+const DAY = 86_400_000;
+
+/** 검증 토큰 = sha256(domain dictBatchTokenBody) — 파일 + 기준본 + 사전 세대 + 검수 기준 판 + 보정 판 */
+export const batchToken = (b: Pick<BatchRow, 'fileSha256' | 'kind' | 'mode' | 'baselineId' | 'fixRev'>, basis: { checkVer: number; dictRev: number }): string =>
+  createHash('sha256').update(dictBatchTokenBody({ fileSha256: b.fileSha256, kind: b.kind, mode: b.mode, baselineId: b.baselineId, checkVer: basis.checkVer, dictRev: basis.dictRev, fixRev: b.fixRev })).digest('hex');
+
+/** 읽기 맡기기 — 묶음 status reading + outbox(같은 트랜잭션, 102와 맞춘 이름) */
+export async function queueRead(tx: DbTx, batchId: string, rev: number): Promise<void> {
+  await writeOutbox(tx, { bizKey: `dictbatch:${batchId}:read:${rev}`, topic: 'intake.read', payload: { dictBatchId: batchId } });
+  await tx.execute(sql`select pg_notify(${OUTBOX_WAKE_CHANNEL}, ${batchId})`);
+}
+
+const toStored = (r: RowRow): StoredRow => ({
+  n: r.n, r: r.r, itemId: r.itemId, itemVer: r.itemVer, values: rowValues(r), st: r.st, rule: r.rule, bad: r.bad, why: r.why, pick: r.pick, choice: r.choice, unuseWhy: r.unuseWhy,
+});
+
+/** 판정 → 행 칸(값 · 분류 · 문구) */
+/**
+ * 고른 분해 후보 — 후보 목록은 앞 판정 것을 남긴다(고른 뒤 classifyDictRow는 cands를 돌려주지 않는다). 이름을 바꿔 후보가 없어졌으면 그대로 둔다.
+ * 연산과 후보 선택은 따로(TP3103-03): 신규 용어는 분류 pick(rules dictBatchPlan이 st pick && pick != null을 ‘고른 후보’ 신청으로 센다),
+ * 기존 용어(변경 chg)는 분류 chg 그대로 — 결재 항목이 변경(기존 ID · 현재 버전 curVer)으로 남고, 고른 분해는 판정 parts · pick 칸에 남는다.
+ */
+export const keepPick = (j: DictRowJudgement, pick: number | null, cands: string[] | null): DictRowJudgement => {
+  if (pick == null || !cands || cands.length < 2 || j.cands) return j;
+  if (j.st === 'new') return { ...j, st: 'pick', cands };
+  if (j.st === 'chg') return { ...j, cands };
+  return j;
+};
+
+export const judgedCols = (j: DictRowJudgement) => ({
+  ...valueCols(j.values), st: j.st, rule: j.rule, bad: j.bad, why: j.why, probs: j.probs, doc: j.doc, warn: j.warn, word: j.word,
+  old: (j.old as Record<string, string> | null) ?? null, three: (j.three as Array<Record<string, string>> | null) ?? null, cands: j.cands,
+});
+
+/** 계획 행(판정 + 저장 선택) */
+type PlanRow = DictPlanRow & { warn: string | null; waitDoc: string | null; word: string | null };
+
+/** 바꿀 수 있는 묶음 — 임시 저장(ready), 또는 신청 뒤 마지막 문서가 반려 · 회수(보완 — 고쳐 다시 신청, MD-21) */
+const reopenable = (b: BatchRow, docs: ReadonlyArray<{ step: string }>) =>
+  b.status === 'ready' || (b.status === 'submitted' && ['rejected', 'withdrawn'].includes(docs[docs.length - 1]?.step ?? ''));
+
+@Injectable()
+export class DictBatchService {
+  constructor(@InjectDb() private readonly db: Db, private readonly approvals: ApprovalsService) {}
+
+  /* ---------- 조회 ---------- */
+
+  async list(actor: Actor, raw: Record<string, unknown>): Promise<{ items: DictBatchDto[]; nextCursor: string | null }> {
+    const q = parseListQuery(raw);
+    const { me, names } = await freshMe(this.db, actor, ['dict.view']);
+    if (q.who === 'all' && !canUser(baseCtx(), me, 'excel.viewall')) {
+      throw fail('FORBIDDEN', { roles: 'DA', action: '다른 사람의 엑셀 업로드 보기' }, { detail: { perm: 'excel.viewall' } });
+    }
+    const createdUs = sql<string>`to_char(${BT.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+    const where: SQL[] = [];
+    if (q.who === 'me') where.push(eq(BT.by, me.id));
+    if (q.kind) where.push(eq(BT.kind, q.kind));
+    if (q.cursor) where.push(sql`(${BT.createdAt}, ${BT.id}) < (${q.cursor.at}::timestamptz, ${q.cursor.id}::uuid)`);
+    const rows = await this.db.select({ b: BT, us: createdUs }).from(BT).where(where.length ? and(...where) : undefined).orderBy(desc(BT.createdAt), desc(BT.id)).limit(q.limit + 1);
+    const page = rows.slice(0, q.limit);
+    const docs = await loadDocs(this.db, page.map((r) => r.b.id));
+    const last = page[page.length - 1];
+    return {
+      items: page.map((r) => toBatchDto(r.b, names.get(r.b.by) ?? r.b.by, docs.get(r.b.id) ?? [])),
+      nextCursor: rows.length > q.limit && last ? encodeListCursor(last.us, last.b.id) : null,
+    };
+  }
+
+  async get(actor: Actor, id: string) {
+    const { me } = await freshMe(this.db, actor, ['dict.view']);
+    const b = await batchFor(this.db, me, id, 'view');
+    const hm = b.headerMap as Record<string, unknown>;
+    const headerMap = Array.isArray(hm?.columns) ? { columns: hm.columns, missing: hm.missing ?? [], req: hm.req ?? '', legacy: hm.legacy === true } : null;
+    const stale = b.status === 'ready' ? dictBatchStale({ checkVer: b.checkVer, dictRev: Number(b.dictRev) }, await currentBasis(this.db)) : null;
+    return { batch: await batchDto(this.db, b), headerMap, stale };
+  }
+
+  async listRows(actor: Actor, id: string, raw: Record<string, unknown>): Promise<{ items: DictBatchRowDto[]; nextCursor: string | null; total: number }> {
+    const q = parseRowsQuery(raw);
+    const { me } = await freshMe(this.db, actor, ['dict.view']);
+    const b = await batchFor(this.db, me, id, 'view');
+    const where: SQL[] = [eq(RW.batchId, b.id)];
+    if (q.st.length) where.push(inArray(RW.st, q.st));
+    if (q.q) {
+      const like = `%${q.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      where.push(or(sql`${RW.name} ilike ${like}`, sql`${RW.abbr} ilike ${like}`, sql`${RW.v} ilike ${like}`, sql`${RW.nm} ilike ${like}`, sql`${RW.grp} ilike ${like}`)!);
+    }
+    const [{ total }] = (await this.db.select({ total: sql<number>`count(*)::int` }).from(RW).where(and(...where))) as [{ total: number }];
+    const rows = await this.db.select().from(RW).where(and(...where, gt(RW.n, q.after))).orderBy(RW.n).limit(q.limit + 1);
+    const page = rows.slice(0, q.limit);
+    return { items: page.map(toRowDto), nextCursor: rows.length > q.limit ? String(page[page.length - 1]!.n) : null, total: Number(total) };
+  }
+
+  /* ---------- 열 매핑 ---------- */
+
+  async updateMapping(actor: Actor, id: string, ifMatch: string | undefined, raw: unknown, origin: WriteOrigin): Promise<DictBatchDto> {
+    return this.db.transaction(async (tx) => {
+      const { me } = await freshWriter(tx, actor, origin, ['dict.view']);
+      const b = await batchFor(tx, me, id, 'view', true);
+      const overrides = parseMapping(raw, b.kind);
+      assertStatus(b, ['ready', 'failed']);
+      assertRev(b, ifMatch);
+      const rev = Number(b.rev) + 1;
+      // 다시 읽는다 — 앞 판정 행 · 보류를 지우고 worker가 새 매핑으로 다시 적재한다
+      await tx.delete(RW).where(eq(RW.batchId, b.id));
+      const [nb] = await tx.update(BT).set({
+        headerMap: { ...(b.headerMap as Record<string, unknown>), overrides }, status: 'reading', rowsDone: 0, counts: null, errorCode: null, errorMsg: null, token: null, rev, updatedAt: new Date(),
+      }).where(eq(BT.id, b.id)).returning();
+      await queueRead(tx, b.id, rev);
+      await auditBatch(tx, me, origin, { act: '엑셀 일괄 열 매핑', target: `${b.no}(${b.fileName})`, why: `열 ${Object.keys(overrides).length}개 지정`, after: { overrides } });
+      return batchDto(tx, nb!);
+    });
+  }
+
+  /* ---------- 보정(고치기 · 자동 수정 · 찾아 바꾸기 · 후보 · 선택 · 되돌리기) ---------- */
+
+  async fix(actor: Actor, id: string, ifMatch: string | undefined, raw: unknown, origin: WriteOrigin) {
+    const input = parseFixes(raw);
+    const run = async (tx: DbTx) => {
+      const { me, rctx } = await freshWriter(tx, actor, origin, ['dict.request']);
+      const b = await batchFor(tx, me, id, 'own', true);
+      const docs = (await loadDocs(tx, [b.id])).get(b.id) ?? [];
+      if (!reopenable(b, docs)) throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { status: b.status } });
+      assertRev(b, ifMatch);
+      const rows = await rowsByN(tx, b.id, input.edits.map((e) => e.n));
+      const byN = new Map(rows.map((r) => [r.n, r]));
+      const skipped: Array<{ n: number; why: string }> = [];
+      const work: Array<{ row: RowRow; edit: FixEdit; values: DictRowValues; fixed: Record<string, string>; changed: Set<string> }> = [];
+      for (const e of input.edits) {
+        const row = byN.get(e.n);
+        if (!row) { skipped.push({ n: e.n, why: '없는 행' }); continue; }
+        const why = skipWhy(b.kind, row, e);
+        if (why) { skipped.push({ n: e.n, why }); continue; }
+        const values = { ...rowValues(row) };
+        const fixed: Record<string, string> = { ...((row.fixed as Record<string, string> | null) ?? {}) };
+        const changed = new Set<string>();
+        for (const [k, v] of Object.entries(e.values ?? {}) as Array<[keyof DictRowValues, string]>) {
+          const before = values[k] ?? '';
+          if (before === v) continue;
+          const orig = k in fixed ? fixed[k]! : before;
+          if (orig === v) delete fixed[k]; else fixed[k] = orig;
+          values[k] = v;
+          changed.add(k);
+        }
+        work.push({ row, edit: e, values, fixed, changed });
+      }
+      // 같은 재판정(07 E3) — 고친 행만, 파일에서 빠짐 행은 선택 · 사유만 바꾼다
+      const judged = new Map<number, DictRowJudgement>();
+      const live = work.filter((w) => w.row.st !== 'missing');
+      if (live.length) {
+        const stored = live.map((w): StoredRow => ({
+          ...toStored(w.row), values: w.values, pick: pickOf(w), choice: w.edit.choice !== undefined ? w.edit.choice : w.row.choice,
+        }));
+        const { ctx, inputs, retired } = await loadBatchJudge(tx, me, rctx, b.kind, stored, { baselineId: b.baselineId, changed: new Map(live.map((w) => [w.row.n, w.changed])) });
+        const js = judgeBatchRows(inputs, ctx, retired).map((j, i) => keepPick(j, inputs[i]!.pick ?? null, live[i]!.row.cands));
+        // 고치지 않은 행과의 겹침(파일 안 같은 이름 · 같은 코드값) — 묶음 안 다른 행을 본다
+        const others = await otherKeys(tx, b.id, b.kind, live.map((w) => w.row.n));
+        js.forEach((j, i) => {
+          const inp = inputs[i]!;
+          if (j.st !== 'err' && b.kind === 'code') {
+            const dup = others.codes.get(`${(inp.values.grp ?? '').trim()}\u0000${(inp.values.v ?? '').trim()}`);
+            if (dup) { judged.set(j.n, classifyDictRow(inp, ctx, dup)); return; }
+          } else if (j.st !== 'err' && !inp.cur && others.names.has(rowName(b.kind, j.values))) {
+            judged.set(j.n, { ...j, st: 'err', rule: 'X-NAMEDUP', bad: 'name', why: '같이 작성 중인 행과 이름이 겹침', probs: null });
+            return;
+          }
+          judged.set(j.n, j);
+        });
+      }
+      // 자동 수정 · 찾아 바꾸기: 바꾼 뒤 그 칸이 규칙에 맞지 않으면 건너뜀(목업 FR_SKIP)
+      const saved: RowRow[] = [];
+      const out: DictBatchRowDto[] = [];
+      for (const w of work) {
+        const j = judged.get(w.row.n);
+        if (j && (input.source === 'auto' || input.source === 'replace') && j.st === 'err' && j.bad && w.changed.has(j.bad)) {
+          skipped.push({ n: w.row.n, why: `바꾼 뒤 규칙에 맞지 않음 — ${j.why}` });
+          continue;
+        }
+        const next: RowRow = {
+          ...w.row, ...(j ? judgedCols(j) : valueCols(w.values)),
+          pick: pickOf(w), choice: w.edit.choice !== undefined ? w.edit.choice : w.row.choice,
+          unuseWhy: w.edit.unuseWhy !== undefined ? w.edit.unuseWhy : w.row.unuseWhy, fixed: Object.keys(w.fixed).length ? w.fixed : null,
+        };
+        saved.push(next);
+        out.push(toRowDto(next));
+      }
+      if (input.preview) return { rev: Number(b.rev), fixRev: b.fixRev, counts: await countRows(tx, b.id), rows: out, skipped };
+      for (const r of saved) {
+        const { batchId: _b, n: _n, ...set } = r;
+        await tx.update(RW).set(set).where(and(eq(RW.batchId, b.id), eq(RW.n, r.n)));
+      }
+      const counts = await countRows(tx, b.id);
+      const fixRev = b.fixRev + (saved.length ? 1 : 0);
+      const rev = Number(b.rev) + 1;
+      const now = new Date();
+      await tx.update(BT).set({
+        counts, fixRev, rev, updatedAt: now, expiresAt: new Date(now.getTime() + DICT_BATCH_DRAFT_DAYS * DAY), lastStep: 5,
+        token: batchToken({ ...b, fixRev }, { checkVer: b.checkVer, dictRev: Number(b.dictRev) }),
+      }).where(eq(BT.id, b.id));
+      await auditBatch(tx, me, origin, {
+        act: '엑셀 일괄 보정', target: `${b.no}(${b.fileName})`, why: `${input.source} · 행 ${saved.length}건${skipped.length ? ` · 건너뜀 ${skipped.length}건` : ''}`,
+        after: { source: input.source, rows: saved.map((r) => r.n).slice(0, 200), fixRev },
+      });
+      return { rev, fixRev, counts, rows: out, skipped };
+    };
+    return this.db.transaction(run);
+  }
+
+  /* ---------- 신청 계획 ---------- */
+
+  /** 전체 재판정(파일에서 빠짐 행은 저장 선택 그대로, 현재 버전만 다시 읽는다) → 계획 행 */
+  private async judgeAll(q: Db | DbTx, me: Actor, rctx: RulesCtx, b: BatchRow, excludeDocId?: string) {
+    const rows = await allRows(q, b.id);
+    const live = rows.filter((r) => r.st !== 'missing');
+    const missing = rows.filter((r) => r.st === 'missing');
+    const stored = live.map(toStored);
+    const { ctx, inputs, codeIds, codeParents, retired, cur } = await loadBatchJudge(q, me, rctx, b.kind, stored, { baselineId: b.baselineId, excludeDocId, extraIds: missing.map((r) => r.itemId!).filter(Boolean) });
+    const js = judgeBatchRows(inputs, ctx, retired).map((j, i) => keepPick(j, stored[i]!.pick, live[i]!.cands));
+    const plan: PlanRow[] = js.map((j, i) => ({
+      n: j.n, r: j.r, st: j.st, itemId: j.itemId, itemVer: j.itemVer, curVer: j.curVer, parts: j.parts, values: j.values,
+      choice: stored[i]!.choice, pick: stored[i]!.pick, unuseWhy: stored[i]!.unuseWhy, warn: j.warn, waitDoc: j.waitDoc, word: j.word,
+    }));
+    for (const r of missing) {
+      plan.push({
+        n: r.n, r: null, st: 'missing', itemId: r.itemId, itemVer: r.itemVer, curVer: (r.itemId ? cur.get(r.itemId)?.ver : undefined) ?? r.itemVer, parts: null,
+        values: rowValues(r), choice: r.choice, pick: null, unuseWhy: r.unuseWhy, warn: null, waitDoc: null, word: null,
+      });
+    }
+    plan.sort((a, c) => a.n - c.n);
+    // 저장 판정(검증 · 보정 때)과 지금 재판정이 다른 행(TP3103-04 · 05) — 분류 · 신청 값(병합 값 포함) · 현재 사전 값(old — 현재 버전이 바뀌면 달라진다)
+    const changedRows = live.filter((r, i) => judgementChanged(b.kind, r, js[i]!)).map((r) => r.n).sort((a, c) => a - c);
+    // 행마다 짝지은 사전 항목 ID(TP3103-R1-04 — 검증 세대 뒤 버전이 바뀐 행 찾기): 코드값은 코드 그룹의 코드 ID, 빠짐 행은 저장 항목 ID
+    const itemOf = new Map<number, string>();
+    live.forEach((r, i) => {
+      const id = b.kind === 'code' ? codeIds[(r.grp ?? '').trim()]?.id : inputs[i]!.cur?.id;
+      if (id) itemOf.set(r.n, id);
+    });
+    for (const r of missing) if (r.itemId) itemOf.set(r.n, r.itemId);
+    return { plan, js, codeIds, codeParents, ctx, changedRows, itemOf };
+  }
+
+  /**
+   * 사전이 바뀌어 409일 때 rows(TP3103-R1-04) — 저장 판정과 재판정이 다른 행 + 검증 세대(b.dictRev) 뒤 짝지은 항목(또는 이름)이 바뀐 행.
+   * 값이 그대로여도 현재 버전(결재 기대 버전)이 바뀌면 신청 내용이 달라지므로 담는다. 파일에서 빠진 행도 저장 항목 ID로 본다.
+   */
+  private async staleRows(q: Db | DbTx, b: BatchRow, judged: { plan: readonly PlanRow[]; changedRows: readonly number[]; itemOf: ReadonlyMap<number, string> }): Promise<number[]> {
+    const names = [...new Set(judged.plan.filter((r) => !judged.itemOf.has(r.n)).map((r) => rowName(b.kind, r.values)).filter(Boolean))];
+    const dirty = await changedSince(q, b.kind, Number(b.dictRev), [...new Set(judged.itemOf.values())], names);
+    const out = new Set(judged.changedRows);
+    for (const r of judged.plan) {
+      const id = judged.itemOf.get(r.n);
+      if (dirty === null || (id ? dirty.ids.has(id) : dirty.names.has(rowName(b.kind, r.values)))) out.add(r.n);
+    }
+    return [...out].sort((a, c) => a - c);
+  }
+
+  async getPlan(actor: Actor, id: string) {
+    const { me, rctx } = await freshMe(this.db, actor, ['dict.view']);
+    const b = await batchFor(this.db, me, id, 'view');
+    const basis = await currentBasis(this.db);
+    const docs = (await loadDocs(this.db, [b.id])).get(b.id) ?? [];
+    const blocks: string[] = [];
+    if (b.status === 'reading' || b.status === 'failed' || b.status === 'discarded' || (b.status === 'submitted' && !reopenable(b, docs))) {
+      blocks.push(b.status === 'reading' ? '검증이 끝나지 않았습니다' : b.status === 'submitted' ? '이미 신청했습니다 — 결재함에서 확인하세요' : '신청할 수 없는 묶음입니다');
+    }
+    const stale = dictBatchStale({ checkVer: b.checkVer, dictRev: Number(b.dictRev) }, basis);
+    if (stale) blocks.push(stale.msg);
+    const { plan: rows, codeIds, changedRows } = b.status === 'reading' ? { plan: [] as PlanRow[], codeIds: {}, changedRows: [] as number[] } : await this.judgeAll(this.db, me, rctx, b);
+    // 검증한 뒤 판정이 바뀐 행(TP3103-04 — 신청하면 409 DICT_BATCH_CHANGED) — 세대가 바뀐 경우는 위 stale 문구가 이미 막는다
+    if (!stale && changedRows.length) blocks.push(`검증한 뒤 판정이 바뀐 행 ${changedRows.length}건 — [다시 검증]한 뒤 신청하세요`);
+    const plan = dictBatchPlan(rows);
+    if (plan.unuseNoWhy) blocks.push(`사용 중지 사유 없음 ${plan.unuseNoWhy}건 — 사유를 입력하세요`);
+    if (!plan.sub.length && !plan.unuse.length) blocks.push('신청할 행이 없습니다');
+    const items = dictBatchItems(b.kind, plan, codeIds);
+    return { sub: dictBatchDocSub(plan), items, blocks, token: batchToken(b, basis) };
+  }
+
+  /* ---------- 신청(§13.4 — 한 트랜잭션) ---------- */
+
+  async submit(actor: Actor, id: string, ifMatch: string | undefined, raw: unknown, origin: WriteOrigin) {
+    const input = parseSubmit(raw);
+    return this.db.transaction(async (tx) => {
+      const { me, rctx } = await freshWriter(tx, actor, origin, ['dict.request']);
+      const b = await batchFor(tx, me, id, 'own', true);
+      const docs0 = (await loadDocs(tx, [b.id])).get(b.id) ?? [];
+      if (!reopenable(b, docs0)) throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { status: b.status } });
+      assertRev(b, ifMatch);
+      // ① 토큰 — 검증 뒤 기준(검수 기준 판 · 사전 세대)이 바뀌었거나, 계획을 받은 뒤 보정이 저장됐으면 409(달라진 행만 다시 확인 — 07 E2)
+      //    여기서는 사전 세대를 잠그지 않고 읽는다. 공유 잠금은 ③ 뒤(사전 행 잠금 뒤)에 — 아래 ③-1(TP3103-R1-03 잠금 순서).
+      const basis = await currentBasis(tx);
+      const stale = dictBatchStale({ checkVer: b.checkVer, dictRev: Number(b.dictRev) }, basis);
+      const judged = await this.judgeAll(tx, me, rctx, b);
+      if (stale) {
+        const ft = stale.what === 'policy' ? { from: b.checkVer, to: basis.checkVer } : { from: Number(b.dictRev), to: basis.dictRev };
+        throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: stale.what, ...ft, rows: stale.what === 'policy' ? judged.changedRows : await this.staleRows(tx, b, judged) } });
+      }
+      if (input.token !== batchToken(b, basis)) throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'fix', to: b.fixRev, rows: [] } });
+      // ①-1 세대는 같아도 판정이 달라진 행(TP3103-04 — 앞선 신청 회수 · 반려로 보류 행이 신청 대상이 되는 등, 사전 표 밖의 결재 상태 변화) → 409, 그 행만 다시 확인
+      if (judged.changedRows.length) throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'dict', from: Number(b.dictRev), to: basis.dictRev, rows: judged.changedRows } });
+      // ② 재판정한 계획(parts · curVer는 이 재판정에서 — 토큰이 같으면 검증 때와 같은 결과)
+      const plan = dictBatchPlan(judged.plan);
+      if (!plan.sub.length && !plan.unuse.length) throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { status: b.status, reason: 'noRows' } });
+      if (plan.unuseNoWhy) throw fail('VALIDATION_REQUIRED_INPUT', { label: '사용 중지 사유' }, { field: 'unuseWhy' });
+      if (!input.ackWarn && plan.sub.some((x) => x.warn)) throw fail('VALIDATION_REQUIRED_INPUT', { label: '경고 확인' }, { field: 'ackWarn' });
+      const items = dictBatchItems(b.kind, plan, judged.codeIds);
+      const n = plan.sub.length + plan.unuse.length;
+      // ③ 결재 문서(approval 소유 — 같은 트랜잭션: 예약 · 결재선 · 신청 검사 · 문서 · 항목 · 감사 · 알림 outbox)
+      //    ③-1 사전 세대 확인(TP3103-04 · R1-03 · R2-02) — 결재 신청이 수정 대상 사전 행을 잠근(FOR SHARE) 직후, 그 행의 버전 판정 전에(afterRowLock).
+      //    공유 잠금(model.judge_gens_share, 0016)은 사전 행 잠금 뒤에 건다: 최종 승인 반영은 사전 행 FOR UPDATE → 사전 고침(트리거 judge_bump = 세대 행
+      //    FOR UPDATE) 순서라, 신청이 세대를 먼저 잡고 사전 행을 기다리면 교착이 된다(§13.4 — 행 잠금 → 세대). 행 잠금을 기다리는 동안 반영이 커밋됐으면
+      //    세대가 이미 올라 있어 여기서 409 DICT_BATCH_CHANGED + 다시 확인할 행(rows)이다 — 버전 판정(CONFLICT_STALE_REVISION)까지 가지 않는다(07 §E2).
+      //    처음 읽은 세대와 같으면 그사이 사전 반영이 커밋되지 않았고, 이 잠금 뒤의 반영은 이 신청이 커밋할 때까지 세대를 못 올린다.
+      const afterRowLock = async (t: DbTx): Promise<void> => {
+        const fin = await currentBasis(t, { lock: true });
+        if (fin.dictRev !== basis.dictRev) {
+          throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'dict', from: Number(b.dictRev), to: fin.dictRev, rows: await this.staleRows(t, b, judged) } });
+        }
+      };
+      const detail = await this.approvals.createDict(actor, {
+        type: 'dict', basket: b.no, title: dictBatchDocTitle(b.kind, n, b.fileName, items.length), why: input.why, cc: input.cc, area: null,
+        items: toRequestItems(b.kind, items, plan.sub.concat(plan.unuse) as PlanRow[], judged.ctx.codes ?? {}, judged.codeParents),
+      }, origin, { docKey: apprDocKey({ type: 'dict', batch: b.no, part: 0 }), dupLabel: '엑셀 일괄 신청', dupField: 'batch', batch: { id: b.id, part: 0, sub: { ...dictBatchDocSub(plan) } }, tx, afterRowLock });
+      // ④ 보류 행 — 앞선 문서가 끝나면 worker가 wait_doc으로 찾는다(볼 수 없는 문서도 문서 ID). 1,000행씩(TP3103-R1-05 — 매개변수 한도 65,535)
+      await tx.delete(HD).where(eq(HD.batchId, b.id));
+      const holds = (plan.hold as PlanRow[]).filter((h) => (h.st === 'waitDiff' ? !!h.waitDoc : !!h.word))
+        .map((h) => ({ batchId: b.id, n: h.n, reason: h.st as 'waitDiff' | 'pre', waitDoc: h.waitDoc, waitWord: h.st === 'pre' ? h.word : null }));
+      for (let i = 0; i < holds.length; i += 1000) await tx.insert(HD).values(holds.slice(i, i + 1000));
+      const now = new Date();
+      const [nb] = await tx.update(BT).set({ status: 'submitted', submittedAt: now, updatedAt: now, rev: Number(b.rev) + 1, lastStep: 6 }).where(eq(BT.id, b.id)).returning();
+      await auditBatch(tx, me, origin, {
+        act: '엑셀 일괄 신청', target: `${b.no}(${b.fileName})`, why: input.why,
+        after: { docId: detail.id, items: items.length, rows: n, hold: plan.hold.length, ex: plan.ex.length },
+      });
+      const batch = await batchDto(tx, nb!);
+      return { batch, docs: batch.docs };
+    });
+  }
+
+  /* ---------- 다시 검증 · 바구니 · 버리기 ---------- */
+
+  async revalidate(actor: Actor, id: string, ifMatch: string | undefined, raw: unknown, origin: WriteOrigin): Promise<DictBatchDto> {
+    const input = parseRevalidate(raw);
+    return this.db.transaction(async (tx) => {
+      const { me } = await freshWriter(tx, actor, origin, ['dict.request']);
+      const b = await batchFor(tx, me, id, 'own', true);
+      assertRev(b, ifMatch);
+      if (!input.holds) {
+        const docs = (await loadDocs(tx, [b.id])).get(b.id) ?? [];
+        if (!reopenable(b, docs)) throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { status: b.status } });
+        const rev = Number(b.rev) + 1;
+        const [nb] = await tx.update(BT).set({ status: 'reading', rowsDone: 0, rev, updatedAt: new Date() }).where(eq(BT.id, b.id)).returning();
+        await queueRead(tx, b.id, rev);
+        await auditBatch(tx, me, origin, { act: '엑셀 일괄 다시 검증', target: `${b.no}(${b.fileName})`, why: '현재 사전 · 검수 기준으로 다시 판정' });
+        return batchDto(tx, nb!);
+      }
+      // 보류 행을 새 묶음으로(parentId = 이 묶음) — 같은 파일 · 기준본, 고친 값 유지
+      const holds = await tx.select().from(HD).where(and(eq(HD.batchId, b.id), sql`${HD.releasedAt} is null`)).orderBy(HD.n);
+      if (!holds.length || b.holdNext) throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { status: b.status, reason: 'noHolds' } });
+      const rows = await rowsByN(tx, b.id, holds.map((h) => h.n));
+      const nid = randomUUID();
+      const no = await nextBatchNo(tx);
+      const now = new Date();
+      const [nb] = await tx.insert(BT).values({
+        id: nid, no, kind: b.kind, mode: b.mode, status: 'reading', rowsTotal: rows.length, rowsDone: 0, by: me.id, fileName: b.fileName, fileKey: b.fileKey,
+        fileSha256: b.fileSha256, fileBytes: b.fileBytes, fileType: b.fileType, encoding: b.encoding, headerMap: b.headerMap, baselineId: b.baselineId,
+        checkVer: b.checkVer, dictRev: b.dictRev, parentId: b.id, createdAt: now, updatedAt: now,
+      }).returning();
+      // 행이 많아도 매개변수 한도 안에서(TP3103-06 — 한 번에 1,000행)
+      const copy = rows.map((r, i) => {
+        const { batchId: _b, n: _n, ...rest } = r;
+        return { ...rest, batchId: nid, n: i + 1 };
+      });
+      for (let i = 0; i < copy.length; i += 1000) await tx.insert(RW).values(copy.slice(i, i + 1000));
+      await tx.update(HD).set({ releasedAt: now, nextBatchId: nid }).where(and(eq(HD.batchId, b.id), sql`${HD.releasedAt} is null`));
+      await tx.update(BT).set({ holdNext: nid, rev: Number(b.rev) + 1, updatedAt: now }).where(eq(BT.id, b.id));
+      await queueRead(tx, nid, 1);
+      await auditBatch(tx, me, origin, { act: '엑셀 일괄 보류 행 다시 검증', target: `${b.no} → ${no}`, why: `보류 ${rows.length}행`, after: { parentId: b.id, batchId: nid } });
+      return batchDto(tx, nb!);
+    });
+  }
+
+  async markBasket(actor: Actor, id: string, ifMatch: string | undefined, raw: unknown, origin: WriteOrigin): Promise<DictBatchDto> {
+    const n = parseBasket(raw);
+    return this.db.transaction(async (tx) => {
+      const { me } = await freshWriter(tx, actor, origin, ['dict.request']);
+      const b = await batchFor(tx, me, id, 'own', true);
+      assertStatus(b, ['ready']);
+      assertRev(b, ifMatch);
+      const [nb] = await tx.update(BT).set({ basketN: n, rev: Number(b.rev) + 1, updatedAt: new Date() }).where(eq(BT.id, b.id)).returning();
+      await auditBatch(tx, me, origin, { act: '엑셀 일괄 바구니로 보내기', target: `${b.no}(${b.fileName})`, why: `${n}건` });
+      return batchDto(tx, nb!);
+    });
+  }
+
+  async discard(actor: Actor, id: string, ifMatch: string | undefined, origin: WriteOrigin): Promise<DictBatchDto> {
+    return this.db.transaction(async (tx) => {
+      const { me } = await freshWriter(tx, actor, origin, ['dict.view']);
+      const b = await batchFor(tx, me, id, 'own', true);
+      const docs = (await loadDocs(tx, [b.id])).get(b.id) ?? [];
+      // 신청됨(진행 중 · 끝난 문서) · 이미 취소면 409 — 반려 · 회수 뒤(보완)는 버릴 수 있다
+      if (b.status === 'discarded' || (b.status === 'submitted' && !reopenable(b, docs))) throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { status: b.status } });
+      assertRev(b, ifMatch);
+      const [nb] = await tx.update(BT).set({ status: 'discarded', rev: Number(b.rev) + 1, updatedAt: new Date() }).where(eq(BT.id, b.id)).returning();
+      await auditBatch(tx, me, origin, { act: '엑셀 일괄 취소', target: `${b.no}(${b.fileName})`, why: '임시 저장 버림' });
+      return batchDto(tx, nb!);
+    });
+  }
+}
+
+/** 업로드 번호 — intake.dict_batch_no_seq(연도는 KST) */
+export async function nextBatchNo(tx: DbTx, now = new Date()): Promise<string> {
+  const r = (await tx.execute(sql`select nextval('intake.dict_batch_no_seq') as n`)) as unknown as { rows: Array<{ n: string }> };
+  return dictBatchNo(new Date(now.getTime() + 9 * 3600 * 1000).getUTCFullYear(), Number(r.rows[0]!.n));
+}
+
+/** 고른 후보 번호 — 이번에 고른 것, 아니면 저장 값. 이름을 바꾸면 후보가 달라지므로 비운다 */
+const pickOf = (w: { row: RowRow; edit: FixEdit; changed: Set<string> }): number | null =>
+  w.edit.pick !== undefined ? w.edit.pick : w.changed.has('name') ? null : w.row.pick;
+
+/** 고칠 수 없는 행 · 칸(목업 FR_SKIP) — 이유 문구, 고칠 수 있으면 null */
+function skipWhy(kind: DictBatchKind, row: RowRow, e: FixEdit): string | null {
+  const keys = Object.keys(e.values ?? {});
+  if (keys.length && ['waitSame', 'waitDiff', 'conflict', 'missing'].includes(row.st)) return '결재 대기 · 충돌 · 빠짐 행의 값은 고치지 않습니다';
+  for (const k of keys) {
+    if ((DICT_BATCH_CALC[kind] as readonly string[]).includes(k)) return '계산 칸은 고치지 않습니다';
+    if (row.itemId && kind !== 'code' && k === 'name' && (e.values!.name ?? '') !== (row.name ?? '')) return '항목 ID가 있는 행의 이름(짝짓기 키)은 고치지 않습니다';
+    if (kind === 'code' && (k === 'v' || k === 'grp') && ['same', 'chg'].includes(row.st) && (e.values![k] ?? '') !== (row[k] ?? '')) return '사전에 있는 코드값은 고치지 않습니다';
+  }
+  if (e.choice !== undefined && e.choice !== null && !(row.st === 'conflict' ? ['keep', 'file'] : row.st === 'missing' ? ['unuse', 'keep'] : []).includes(e.choice)) return '이 행에는 그 선택이 없습니다';
+  if (e.pick !== undefined && e.pick !== null && row.st !== 'pick' && !(row.cands?.length)) return '분해 후보가 없는 행입니다';
+  if (e.pick != null && row.cands && e.pick >= row.cands.length) return '없는 후보입니다';
+  return null;
+}
+
+/** 고치지 않은 다른 행의 이름 · 코드값(파일 안 겹침 판정) */
+async function otherKeys(tx: DbTx, batchId: string, kind: DictBatchKind, except: readonly number[]) {
+  const rows = await tx.select({ n: RW.n, r: RW.r, name: RW.name, grp: RW.grp, v: RW.v, nm: RW.nm, dg: RW.dg, type: RW.type, len: RW.len, scale: RW.scale })
+    .from(RW).where(and(eq(RW.batchId, batchId), sql`${RW.n} <> all(${sql.param([...except])}::int[])`, sql`${RW.st} not in ('err', 'missing')`));
+  const names = new Set<string>();
+  const codes = new Map<string, { r: number | null; nm: string }>();
+  for (const r of rows) {
+    if (kind === 'code') codes.set(`${(r.grp ?? '').trim()}\u0000${(r.v ?? '').trim()}`, { r: r.r, nm: r.nm ?? '' });
+    else names.add(rowName(kind, { name: r.name ?? undefined, dg: r.dg ?? undefined, type: r.type ?? undefined, len: r.len ?? undefined, scale: r.scale ?? undefined }));
+  }
+  return { names, codes };
+}
+
+/**
+ * 결재 항목(rules dictBatchItems) → 결재 신청 항목(approvals DictRequestItemInput). after = 반영 때 사전 칸에 넣을 값(apply.sql pickAfter 키):
+ * 단어 eng · description, 도메인 dataType · length · scale · description, 용어 description(+ dom · parts 항목 칸), 코드값 values(저장 값 + 파일 행 병합 — 반영은 목록을 통째로 바꾼다).
+ * 코드값 병합(TP3103-02): 저장 값은 사용 중인 값만(미사용 값은 목록에 넣지 않아 그대로 미사용), 저장 값의 상위 코드값(parentValue)은 그대로 —
+ * 반영(apply codeValues)이 목록에 없는 값은 사용 중지하고 parent_value를 목록 값으로 덮어쓰므로, 고친 값 몇 개만 바뀌고 나머지는 그대로 남는다.
+ * 미사용은 after.retireWhy에 사유(신청 기록 — 반영은 사용 중지만).
+ */
+export function toRequestItems(kind: DictBatchKind, items: readonly DictBatchItem[], rows: readonly PlanRow[], codes: Readonly<Record<string, { vals: ReadonlyArray<{ v: string; nm: string; ord: number }> }>>,
+  parents: Readonly<Record<string, Readonly<Record<string, string | null>>>> = {},
+): DictRequestItemInput[] {
+  const byKey = new Map(rows.map((x) => [`r${x.r ?? `n${x.n}`}`, x]));
+  return items.map((it) => {
+    const base: DictRequestItemInput = { key: it.key, kind: it.kind, op: it.op, name: it.name, abbr: it.abbr ?? '' };
+    if (it.id) base.itemId = it.id;
+    if (it.ver != null) base.itemVer = it.ver;
+    if (it.op === 'retire') return { ...base, after: { retireWhy: it.why ?? '' } };
+    if (kind === 'code') {
+      const stored = codes[it.name]?.vals ?? [];
+      const pv = parents[it.name] ?? {};
+      const merged = new Map(stored.map((v) => [v.v, { value: v.v, meaning: v.nm, sort: v.ord, parentValue: pv[v.v] ?? null }]));
+      for (const v of it.vals ?? []) {
+        const was = merged.get(v.v);
+        merged.set(v.v, { value: v.v, meaning: v.nm, sort: v.ord || (was?.sort ?? merged.size + 1), parentValue: was?.parentValue ?? null });
+      }
+      return { ...base, after: { values: [...merged.values()] } };
+    }
+    const row = byKey.get(it.key);
+    const v = row?.values ?? {};
+    const after: Record<string, unknown> = {};
+    if (it.op === 'change') { after.name = it.name; if (it.abbr) after.abbr = it.abbr; }
+    if (v.desc !== undefined) after.description = v.desc;
+    if (kind === 'word' && v.eng !== undefined) after.eng = v.eng;
+    if (kind === 'domain') {
+      if (v.type) after.dataType = v.type;
+      const len = Number(v.len), sc = Number(v.scale);
+      if (v.len && Number.isInteger(len) && len >= 0) after.length = len;
+      if (v.scale && Number.isInteger(sc) && sc >= 0) after.scale = sc;
+    }
+    if (it.dom) base.dom = it.dom;
+    if (it.parts?.length) base.parts = [...it.parts];
+    return { ...base, after };
+  });
+}
+
+
+/** 신청 내용에 들어가는 칸(rules DICT_BATCH_CMP_R + 용어 약어 — 계산 값) */
+const SUB_FIELDS: Readonly<Record<DictBatchKind, ReadonlyArray<keyof DictRowValues>>> = {
+  word: ['name', 'abbr', 'eng', 'desc'], domain: ['name', 'dg', 'type', 'len', 'scale', 'desc'], term: ['name', 'abbr', 'dom', 'desc'], code: ['grp', 'v', 'nm', 'ord'],
+};
+const sameRec = (a: Record<string, unknown> | null | undefined, c: Record<string, unknown> | null | undefined): boolean => {
+  const x = a ?? {}, y = c ?? {};
+  const kx = Object.keys(x), ky = Object.keys(y);
+  if (kx.length !== ky.length) return false;
+  return kx.every((k) => k in y && String(x[k] ?? '') === String(y[k] ?? ''));
+};
+/**
+ * 저장 판정과 지금 재판정이 다른가(TP3103-04 · 05) — 분류, 신청 값(3방향 병합 값 · 용어 약어), 현재 사전 값(old — 짝지은 항목이 바뀌면, 곧 현재 버전이 바뀌면 달라진다).
+ * 하나라도 다르면 신청 내용(연산 · 값 · 기대 버전)이 검증 때 보여 준 것과 달라진다 → 409 DICT_BATCH_CHANGED의 rows.
+ */
+export function judgementChanged(kind: DictBatchKind, stored: RowRow, j: DictRowJudgement): boolean {
+  if (stored.st !== j.st) return true;
+  const sv = rowValues(stored) as Record<string, string | undefined>;
+  const jv = j.values as Record<string, string | undefined>;
+  for (const f of SUB_FIELDS[kind]) if ((sv[f] ?? '') !== (jv[f] ?? '')) return true;
+  return !sameRec(stored.old as Record<string, unknown> | null, j.old as Record<string, unknown> | null);
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { APPR_HIST_ACTS, APPR_OP_ID_USED, APPR_OP_ID_USED_MSG, APPR_UNDO_MSG, CLIENT_AUDIT_EVENTS, CLIENT_AUDIT_EVENT_MAX } from '@neodb/domain';
+import { APPR_HIST_ACTS, APPR_OP_ID_USED, APPR_OP_ID_USED_MSG, APPR_UNDO_MSG, CLIENT_AUDIT_EVENTS, CLIENT_AUDIT_EVENT_MAX, ERD_IMAGE_FORMATS, ERD_IMAGE_MODES, ERD_IMAGE_SCOPES } from '@neodb/domain';
 import { DICT_AFTER_FIELDS } from '@neodb/rules';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormatsMod from 'ajv-formats';
@@ -121,14 +121,18 @@ describe('반려 표시 재검사 서버 API(F-828)', () => {
 
 describe('클라이언트 사건 감사(F-642 · BH-model-504)', () => {
   const o = opOf(C, 'auditClientEvent');
-  it('[F-642] POST /audit/client-events — model.edit · 204 · 허용 사건만 · 횟수 제한 409', () => {
+  it('[F-642] POST /audit/client-events — 사건 권한(model.edit · out.export) · 204 · 허용 사건만 · 횟수 제한 409', () => {
     expect(`${o.method} ${o.path}`).toBe('POST /api/v1/audit/client-events');
-    expect(o['x-perm']).toBe('model.edit');
+    expect(o['x-perm']).toEqual(Object.values(CLIENT_AUDIT_EVENTS).map((e) => e.perm));
     expect(Object.keys(o.responses)).toContain('204');
-    const ev = C.components.schemas.ClientAuditEvent!;
-    expect(ev.additionalProperties).toBe(false);
-    expect((ev.properties!.event as { enum: string[] }).enum).toEqual(Object.keys(CLIENT_AUDIT_EVENTS));
+    const S = C.components.schemas;
+    expect(S.ClientAuditEvent).toMatchObject({ oneOf: [{ $ref: '#/components/schemas/ClientAuditDiscardLeave' }, { $ref: '#/components/schemas/ClientAuditErdExport' }] });
+    const ev = S.ClientAuditDiscardLeave!, erd = S.ClientAuditErdExport!;
+    expect([ev, erd].map((x) => x.additionalProperties)).toEqual([false, false]);
+    expect([ev, erd].flatMap((x) => (x.properties!.event as { enum: string[] }).enum)).toEqual(Object.keys(CLIENT_AUDIT_EVENTS));
     expect(ev.required).toEqual(['event', 'areaId', 'ver', 'unsaved']);
+    expect(erd.required).toEqual(['event', 'areaId', 'ver', 'scope', 'format', 'mode']);
+    expect(['scope', 'format', 'mode'].map((k) => (erd.properties![k] as { enum: string[] }).enum)).toEqual([ERD_IMAGE_SCOPES, ERD_IMAGE_FORMATS, ERD_IMAGE_MODES]);
     expect(ev.properties!.keepWhy).toMatchObject({ maxLength: CLIENT_AUDIT_EVENT_MAX });
     expect(o.description).toMatch(/clientAuditRow/);
     expect(o.description).toMatch(/CLIENT_AUDIT_RATE/);

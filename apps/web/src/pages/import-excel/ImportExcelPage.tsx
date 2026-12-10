@@ -7,7 +7,7 @@
 import { Fragment, useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
-import type { Area, ImportIssue, ImportTarget, ModelImport, ModelImportCommitResult, System } from '@neodb/api-client';
+import type { Area, ImportIssue, ImportTarget, ModelImport, ModelImportCommitResult, SheetMapping, System } from '@neodb/api-client';
 import { formatMessage } from '@neodb/domain';
 import { canUser } from '@neodb/rules';
 import { useApi, useMeData, useToday } from '../../context';
@@ -24,6 +24,7 @@ import { useArea } from '../ddl/AreaHead';
 import { CatalogFail, NEED_SCOPE, SCOPE_WHAT } from '../system/CatalogFail';
 import { CatalogError, useAreas, useSystem, useSystems } from '../system/useCatalog';
 import { DoneCard, History } from './Done';
+import { MapSum } from './MapSum';
 import { POLL_MS, STEPS, T, areaReason, reqSysText, countsOf, createAccess, defaultAreaName, editAccess, failedText, fileProblem, fkCandLeft, footOf, isStop, navOf, uploadFailText, type Step } from './importRules';
 import { Preview, StateBadges, optimistic, type Pre, type Tab } from './Preview';
 import { uploadModelImport } from './uploadPort';
@@ -146,6 +147,8 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
   const [batch, setBatch] = useState<ModelImport | null>(null);
   const [reading, setReading] = useState<{ name: string; pct: number } | null>(null);
   const [pre, setPre] = useState<Pre | null>(null);
+  /** 시트별 머리글 매핑(서버 읽기 결과 — rules mapHeaders). 지금 묶음의 것만 */
+  const [sheets, setSheets] = useState<SheetMapping[]>([]);
   const [tab, setTabState] = useState<Tab>('iss');
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Done | null>(null);
@@ -269,6 +272,7 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
       }
       const b = r.data.batch;
       setBatch(b);
+      setSheets(r.data.sheets);
       if (b.status === 'reading') {
         setReading({ name: fname, pct: b.progress });
         await sleep(POLL_MS);
@@ -467,6 +471,7 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
     if (tok !== run.current) return null;
     if (!g.ok) return readFail(g), null;
     setBatch(g.data.batch);
+    setSheets(g.data.sheets);
     return loadPreview(g.data.batch, false, tok);
   };
   /** 최신 계획 · 문제 목록을 못 받았을 때 [다시 시도] */
@@ -838,6 +843,7 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
             <div className="caption muted u-mb-8" id="xi-dst-line">
               {pre ? `${fileName} → ${pre.plan.plan.target === 'new_area' ? `새 업무 영역 ‘${pre.batch.areaName ?? ''}’` : `${areaName(pre.plan.plan.areaId)} · 추가만`}` : ''}
             </div>
+            {pre ? <MapSum sheets={sheets} /> : null}
             {pre && !fresh && batch ? (
               <div className="banner danger u-mb-12" id="xi-stale" role="alert">
                 <Icon name="err" />

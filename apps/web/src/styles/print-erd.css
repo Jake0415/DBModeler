@@ -9,3 +9,7 @@ html:has(svg[data-erd-root]) body {
   padding: 0;
   background: #fff;
 }
+/* 인라인 svg는 아래에 글줄 여백(4px)이 남아 용지를 넘친다 — PDF가 2쪽(빈 쪽) · PNG가 용지보다 커진다(T-P3-505) */
+svg[data-erd-root] {
+  display: block;
+}

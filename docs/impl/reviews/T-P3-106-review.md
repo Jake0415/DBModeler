@@ -41,3 +41,9 @@
 - TP3106-R4-02 높음 · ExcelImportPage.tsx:642 — 신청 전 확인에서 id가 같으면 역할 · 범위 변경을 버려 excel.viewall 회수가 반영되지 않는다(수정 4 회귀).
 - followup 후보: 기존 일괄 보정이 잠금 뒤에도 대기 중 다음 묶음 전송을 시도할 수 있다(ReviewStep.tsx:341) → F-1089
 - 조정자 판정: 둘 다 수정 4가 만든 회귀 → 수정 5(high, 마지막 회차, specs/T-P3-106-fix5.md).
+
+## 재리뷰 5 (gpt-6.2-sol · high)
+- 치명 0 · 높음 1 · outcome failed — R4-01 고쳐짐 · R4-02 남음(두 번째 /auth/me 대기 틈)
+- TP3106-R5-01 높음 · ExcelImportPage.tsx:654 — 첫 응답에서 excel.viewall 회수를 안 뒤 두 번째 /auth/me가 오기 전 1단계로 돌아가면 다른 사람 업로드 목록이 보일 수 있다(D-056 13) → F-1090
+- followup 후보 TP3106-R5-02 · actor.ts:174 — 헤더 있는 409와 없는 409가 겹치면 후자에 이전 캐시 ID를 적용해 첫 화면으로 이동할 수 있다 → F-1091
+- 조정자 판정: 수정 5회를 다 써서 채택(D-104). 병합 때 105 수정 5와 충돌 → 통합 작업(specs/T-P3-106-int.md).

@@ -141,6 +141,19 @@ describe('[F-642] 클라이언트 사건 본문(parseClientAuditEvent)', () => {
     expect(thrown(() => parseClientAuditEvent({ ...ok, sys: '가짜 시스템' }))).toMatchObject({ code: 'VALIDATION_MALFORMED' });
     expect(thrown(() => parseClientAuditEvent('x'))).toMatchObject({ code: 'VALIDATION_MALFORMED' });
   });
+  it('[R-14] model.erd_export(T-P3-033) — 닫힌 본문 { areaId, ver, scope, format, mode } · 값 밖 400 · 다른 사건의 칸은 MALFORMED', () => {
+    const erd = { event: 'model.erd_export', areaId: ok.areaId, ver: 2, scope: 'view', format: 'png', mode: 'logical' };
+    expect(parseClientAuditEvent(erd)).toEqual({ ...erd, areaId: ok.areaId.toLowerCase() });
+    for (const field of ['scope', 'format', 'mode']) {
+      expect(thrown(() => parseClientAuditEvent({ ...erd, [field]: undefined }))).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field });
+      expect(thrown(() => parseClientAuditEvent({ ...erd, [field]: 'x' }))).toMatchObject({ code: 'VALIDATION_FORMAT', field });
+      expect(thrown(() => parseClientAuditEvent({ ...erd, [field]: ['view'] }))).toMatchObject({ code: 'VALIDATION_FORMAT', field });
+    }
+    expect(thrown(() => parseClientAuditEvent({ ...erd, ver: 0 }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'ver' });
+    expect(thrown(() => parseClientAuditEvent({ ...erd, unsaved: 1 }))).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'unsaved' });
+    expect(thrown(() => parseClientAuditEvent({ ...erd, fileName: '가짜.png' }))).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'fileName' });
+    expect(thrown(() => parseClientAuditEvent({ ...ok, scope: 'view' }))).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'scope' });
+  });
 });
 
 describe('[TP3005-R1-01] 교착(40P01) 안전망 — 500이 아니라 계약의 409', () => {

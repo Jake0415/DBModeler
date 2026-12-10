@@ -11,7 +11,7 @@
  */
 import type { QueryClient } from '@tanstack/react-query';
 import { createApiClient, type ApiClient, type Me } from '@neodb/api-client';
-import { ACTOR_MISMATCH_CODE } from '@neodb/domain';
+import { ACTOR_HEADER, ACTOR_MISMATCH_CODE } from '@neodb/domain';
 import { applyIdentity, ME_QUERY_KEY, switchIdentity } from './sessionIdentity';
 import { watchStateFetch } from '../shell/crossTab';
 
@@ -36,14 +36,52 @@ export function currentActor(): string | null {
   return source();
 }
 
-const listeners = new Set<() => void>();
+/** 계정 바뀜을 제자리에서 처리하는 화면의 콜백(엑셀 일괄 BH-126) */
+export type ActorHolder = (me: Me) => void;
+/**
+ * 거절 알림 — origin = 거절된 요청을 **시작할 때** 등록돼 있던 제자리 처리 화면(없으면 undefined),
+ * sent = 그 요청에 실어 보낸 계정 id(행위자 헤더 — 없으면 null). 계정 바뀜 판정은 이 값 기준이다(TP3106-R3-02 · T-P3-003 · D-056)
+ */
+type MismatchListener = (origin: ActorHolder | undefined, sent: string | null) => void;
+
+const listeners = new Set<MismatchListener>();
 
 /** 행위자 거절을 받을 때마다 부른다 — 끊는 함수를 돌려준다 */
-export function onActorMismatch(f: () => void): () => void {
+export function onActorMismatch(f: MismatchListener): () => void {
   listeners.add(f);
   return () => {
     listeners.delete(f);
   };
+}
+
+const holders: ActorHolder[] = [];
+
+/**
+ * 계정 바뀜을 화면이 제자리에서 처리한다(엑셀 일괄 BH-126 — 목업 staleRoleToast: 화면에 남아 안내 + [새로고침], 처리는 막힘).
+ * 제자리 처리는 **그 화면이 시작한 요청이 그 화면에 있는 동안** 거절됐을 때만이다(actorChangeHolderFor — TP3106-R2-02).
+ * 화면을 떠나면 끊는다(돌려준 함수). 마지막에 등록한 것이 지금 화면이다.
+ */
+export function holdActorChange(f: ActorHolder): () => void {
+  holders.push(f);
+  return () => {
+    const i = holders.lastIndexOf(f);
+    if (i >= 0) holders.splice(i, 1);
+  };
+}
+
+/** 지금 화면의 제자리 처리 — 없으면 undefined */
+export function actorChangeHolder(): ActorHolder | undefined {
+  return holders[holders.length - 1];
+}
+
+/**
+ * 거절된 요청들(origins — 요청을 시작할 때의 제자리 처리 화면)을 제자리에서 처리할 화면.
+ * 지금 화면이 등록돼 있고 **모든** 거절이 바로 그 등록(같은 화면 인스턴스)에서 시작했을 때만 그 콜백, 아니면 undefined → 셸 공용 처리
+ * (첫 화면 이동 + 바뀐 계정 안내, T-P3-003). 다른 화면에서 보낸 요청 · 화면을 떠났다 다시 들어온 뒤 도착한 응답은 공용 처리다(TP3106-R2-02).
+ */
+export function actorChangeHolderFor(origins: ReadonlyArray<ActorHolder | undefined>): ActorHolder | undefined {
+  const now = actorChangeHolder();
+  return now && origins.length > 0 && origins.every((o) => o === now) ? now : undefined;
 }
 
 /**
@@ -66,6 +104,12 @@ async function isActorMismatch(res: Response): Promise<boolean> {
   }
 }
 
+/** 요청에 붙은 행위자 헤더 값 — 없으면 null */
+function sentActor(input: RequestInfo | URL, init: RequestInit | undefined): string | null {
+  if (init?.headers) return new Headers(init.headers).get(ACTOR_HEADER);
+  return input instanceof Request ? input.headers.get(ACTOR_HEADER) : null;
+}
+
 /**
  * fetch 감싸기 — 행위자 거절이면 구독자에 알리고 응답은 그대로.
  * 성공한 상태 쓰기는 다른 탭에 알린다(BH-_shell-063 — shell/crossTab): 공용 클라이언트와 공용 클라이언트 밖 쓰기(엑셀 업로드 등)가
@@ -74,8 +118,12 @@ async function isActorMismatch(res: Response): Promise<boolean> {
 export function watchActorFetch(fetchFn: typeof fetch = (...a) => globalThis.fetch(...a)): typeof fetch {
   const inner = watchStateFetch(fetchFn);
   return async (input, init) => {
+    // 요청을 시작한 화면 — 응답이 다른 화면에서 도착해도 그 화면이 가로채지 않게(TP3106-R2-02)
+    const origin = actorChangeHolder();
+    // 요청에 실어 보낸 계정 — 응답이 올 때 나 캐시가 이미 바뀌었어도 보낸 때의 계정으로 판정한다(TP3106-R3-02)
+    const sent = sentActor(input, init);
     const res = await inner(input, init);
-    if (await isActorMismatch(res)) listeners.forEach((f) => f());
+    if (await isActorMismatch(res)) listeners.forEach((f) => f(origin, sent));
     return res;
   };
 }
@@ -90,20 +138,34 @@ export function createAppApi(qc: QueryClient, fetchFn?: typeof fetch): ApiClient
   return createApiClient({ actor: source, fetch: watchActorFetch(fetchFn ?? ((...a) => globalThis.fetch(...a))) });
 }
 
+/**
+ * 거절 하나의 판정 기준 계정 — 실어 보낸 계정 id, 헤더가 없던 요청은 **그 거절이 도착한 때**의 나 캐시(둘 다 없으면 null → recheckActor의 prevId).
+ * 확인을 기다리는 사이 겹쳐 온 헤더 없는 거절에 확인 시작 때의 이전 캐시 계정을 씌워 첫 화면으로 보내지 않는다(F-1091).
+ */
+export const refusedActor = (qc: QueryClient, sent: string | null): string | null => sent || (qc.getQueryData<Me>(ME_QUERY_KEY)?.id ?? null);
+
 export type ActorRecheck = { kind: 'changed'; me: Me } | { kind: 'same' } | { kind: 'failed' };
+
+/** 거절된 요청들에 실어 보낸 계정 id — 헤더가 없던 요청은 null */
+type SentActors = ReadonlyArray<string | null>;
 
 /**
  * 거절 뒤 다시 확인 — /auth/me로 지금 계정을 읽는다.
  * - 실패(401 · 403 · 네트워크): 나 조회를 무효화한다 → 세션 확인(SessionGate)이 로그인 · 오류 화면 갈래로 보낸다.
  * - 계정 id가 바뀜: D-056 처리(applyIdentity → 나 밖 캐시 비움 · epoch 올림) 뒤 나 캐시를 새 계정으로.
  * - 같은 계정(헤더 빠짐 등): 정체(역할 · 범위)만 맞추고 'same'.
+ * 바뀜 판정의 앞 계정: sent(거절된 요청들에 실어 보낸 계정 id — 셸) 전체, 하나라도 지금 계정과 다르면 바뀜.
+ * 셸은 헤더가 없던 거절을 도착한 때의 나 캐시 계정으로 채워 넘긴다(refusedActor — F-1091). 남은 null · sent가 없는 호출은 확인을 시작할 때의 나 캐시 → 없으면 prevId(호출부가 아는 계정)로 본다.
+ * sent는 **응답을 받은 뒤** 읽는다 — 기다리는 사이 묶인 거절도 판정에 든다(TP3106-R4-01). 함수면 그때 한 번 부른다(셸이 묶음을 닫는 자리).
+ * 보낸 계정 기준이라, 다른 확인이 나 캐시를 먼저 새 계정으로 바꿔 둔 뒤 도착한 늦은 거절도 ‘바뀜’이다(TP3106-R3-02 · T-P3-003 · D-056).
+ * 정체 전환(나 밖 캐시 비움 · epoch)은 나 캐시 기준 — 캐시가 이미 새 계정이면 다시 비우지 않는다.
  */
 export async function recheckActor(
   api: ApiClient,
   qc: QueryClient,
-  opts: { prevId?: string; signal?: AbortSignal } = {},
+  opts: { prevId?: string; sent?: SentActors | (() => SentActors); signal?: AbortSignal } = {},
 ): Promise<ActorRecheck> {
-  // 앞 계정 = 나 캐시, 없으면(로그인 화면은 캐시를 비운 채 셸 밖) 호출부가 아는 계정(TP3003-R1-01)
+  // 보낸 계정을 모르는 거절의 앞 계정 = 나 캐시, 없으면(로그인 화면은 캐시를 비운 채 셸 밖) 호출부가 아는 계정(TP3003-R1-01)
   const prevId = qc.getQueryData<Me>(ME_QUERY_KEY)?.id ?? opts.prevId;
   // 신호가 없으면 던지지 않는다 — 네트워크 실패도 ok: false(api-client). 신호로 끊으면 호출부가 받는다
   const r = await api.call('authGetMe', opts.signal ? { signal: opts.signal } : {});
@@ -114,9 +176,12 @@ export async function recheckActor(
     void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
     return { kind: 'failed' };
   }
-  const changed = !prevId || prevId !== r.data.id;
-  // 계정이 바뀌었으면 나 캐시 유무와 상관없이 정체 전환(epoch 올림) — 같으면 정체(역할 · 범위)만 맞춘다
-  if (changed) switchIdentity(qc);
+  const sent = typeof opts.sent === 'function' ? opts.sent() : opts.sent;
+  const changed = (sent?.length ? sent : [null]).some((id) => (id || prevId) !== r.data.id);
+  // 나 캐시가 다른 계정이면(캐시가 없으면 판정대로) 정체 전환(epoch 올림) — 같으면 정체(역할 · 범위)만 맞춘다
+  const cachedNow = qc.getQueryData<Me>(ME_QUERY_KEY)?.id;
+  const cacheMoved = cachedNow ? cachedNow !== r.data.id : changed;
+  if (cacheMoved) switchIdentity(qc);
   else applyIdentity(qc, r.data);
   qc.setQueryData(ME_QUERY_KEY, r.data);
   return changed ? { kind: 'changed', me: r.data } : { kind: 'same' };

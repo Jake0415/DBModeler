@@ -1,0 +1,212 @@
+import { Body, Controller, Get, Headers, HttpCode, Param, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { ApiBody, ApiConsumes, ApiHeader, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { Actor } from '@neodb/domain';
+import { Can, CurrentActor } from '../auth/guards.js';
+import { Errors } from '../common/error-meta.js';
+import { IdempotencyScope } from '../common/idempotency.interceptor.js';
+import { DICT_BATCH_OPS as OPS } from './dict-batch-contract.js';
+import { DictBatchFilesService, DictUploadReceiver, dictUploadOf, type FileOut } from './dict-batch-files.js';
+import { DictBatchService } from './dict-batch.service.js';
+import type { WriteOrigin } from './dict-batch.sql.js';
+
+const origin = (req: FastifyRequest): WriteOrigin => ({ ip: req.ip ?? null, rev: req.session?.rev ?? null });
+const withEtag = async <T,>(reply: FastifyReply, p: Promise<T>, rev: (x: T) => number): Promise<T> => {
+  const r = await p;
+  void reply.header('ETag', String(rev(r)));
+  return r;
+};
+const sendFile = (reply: FastifyReply, f: FileOut) => {
+  void reply.header('Content-Type', f.contentType).header('Content-Disposition', f.disposition);
+  if (f.bytes !== null) void reply.header('Content-Length', String(f.bytes));
+  if (f.baselineId) void reply.header('X-Baseline-Id', f.baselineId);
+  return f.body;
+};
+/** 성공 응답 — 계약 조각 그대로(상태 · 설명 · 머리 · 본문 형식) */
+const ok = (op: { ok: { status: number; description: string; content: unknown; headers?: unknown } }) =>
+  ApiResponse({ status: op.ok.status, description: op.ok.description, content: op.ok.content as never, ...(op.ok.headers ? { headers: op.ok.headers as never } : {}) });
+const TAG = ['dict-batches'];
+const op = (o: { summary: string; description: string }) => ApiOperation({ tags: TAG, summary: o.summary, description: o.description });
+const GET_ERR = ['NOT_FOUND', 'SESSION_ORIGIN_MISMATCH', 'FORBIDDEN_STALE_PERMISSION', 'VALIDATION_MALFORMED'] as const;
+const WRITE_ERR = ['NOT_FOUND', 'FORBIDDEN_STALE_PERMISSION'] as const;
+
+/**
+ * 사전 엑셀 일괄(T-P3-103) — 계약 조각 packages/api-client/contract/fragments/dict-batch.openapi.json 그대로.
+ * 권한(PERMS): 올리기 · 조회 · 매핑 · 가이드 · 버리기 · 편집용 내려받기 = dict.view, 보정 · 신청 · 다시 검증 · 바구니 = dict.request(자기 묶음),
+ * 다른 사람 묶음은 excel.viewall(DA — 못 보면 404). 반영은 결재 경로(approvals). 가드(@Can) + 서비스 재검사(지금 DB 계정).
+ */
+@Controller()
+export class DictBatchesController {
+  constructor(private readonly svc: DictBatchService, private readonly files: DictBatchFilesService) {}
+
+  @Can('dict.view')
+  @UseGuards(DictUploadReceiver)
+  @Errors(...WRITE_ERR, 'VALIDATION_FILE_TYPE', 'VALIDATION_FILE_TOO_LARGE', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'CONFLICT_DUPLICATE')
+  @IdempotencyScope(({ actor, moduleRef }) => moduleRef.get(DictBatchFilesService, { strict: false }).assertScope(actor))
+  @op(OPS.dictBatchesUpload)
+  @ApiHeader(OPS.dictBatchesUpload.params['Idempotency-Key'])
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { $ref: '#/components/schemas/DictBatchUpload' } })
+  @ok(OPS.dictBatchesUpload)
+  @HttpCode(202)
+  @Post('dict-batches')
+  upload(@CurrentActor() me: Actor, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    return withEtag(reply, this.files.upload(me, dictUploadOf(req), origin(req)), (r) => r.rev);
+  }
+
+  @Can('dict.view')
+  @Errors(...GET_ERR)
+  @op(OPS.dictBatchesList)
+  @ApiQuery(OPS.dictBatchesList.params.who)
+  @ApiQuery(OPS.dictBatchesList.params.kind)
+  @ApiQuery(OPS.dictBatchesList.params.cursor)
+  @ApiQuery(OPS.dictBatchesList.params.limit)
+  @ok(OPS.dictBatchesList)
+  @Get('dict-batches')
+  list(@CurrentActor() me: Actor, @Query() q: Record<string, unknown>) {
+    return this.svc.list(me, q ?? {});
+  }
+
+  @Can('dict.view')
+  @Errors(...GET_ERR)
+  @op(OPS.dictBatchesGet)
+  @ApiParam(OPS.dictBatchesGet.params.id)
+  @ok(OPS.dictBatchesGet)
+  @Get('dict-batches/:id')
+  get(@CurrentActor() me: Actor, @Param('id') id: string, @Res({ passthrough: true }) reply: FastifyReply) {
+    return withEtag(reply, this.svc.get(me, id), (r) => r.batch.rev);
+  }
+
+  @Can('dict.view')
+  @Errors(...GET_ERR)
+  @op(OPS.dictBatchesListRows)
+  @ApiParam(OPS.dictBatchesListRows.params.id)
+  @ApiQuery(OPS.dictBatchesListRows.params.st)
+  @ApiQuery(OPS.dictBatchesListRows.params.q)
+  @ApiQuery(OPS.dictBatchesListRows.params.cursor)
+  @ApiQuery(OPS.dictBatchesListRows.params.limit)
+  @ok(OPS.dictBatchesListRows)
+  @Get('dict-batches/:id/rows')
+  listRows(@CurrentActor() me: Actor, @Param('id') id: string, @Query() q: Record<string, unknown>) {
+    return this.svc.listRows(me, id, q ?? {});
+  }
+
+  @Can('dict.view')
+  @Errors(...WRITE_ERR, 'VALIDATION_FORMAT', 'CONFLICT_STATE', 'CONFLICT_STALE_REVISION')
+  @op(OPS.dictBatchesUpdateMapping)
+  @ApiParam(OPS.dictBatchesUpdateMapping.params.id)
+  @ApiHeader(OPS.dictBatchesUpdateMapping.params['If-Match'])
+  @ApiBody({ schema: { $ref: '#/components/schemas/DictBatchMapping' } })
+  @ok(OPS.dictBatchesUpdateMapping)
+  @HttpCode(202)
+  @Put('dict-batches/:id/mapping')
+  updateMapping(@CurrentActor() me: Actor, @Param('id') id: string, @Headers('if-match') ifMatch: string | undefined, @Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    return withEtag(reply, this.svc.updateMapping(me, id, ifMatch, body, origin(req)), (r) => r.rev);
+  }
+
+  @Can('dict.request')
+  @Errors(...WRITE_ERR, 'VALIDATION_FORMAT', 'CONFLICT_STATE', 'CONFLICT_STALE_REVISION')
+  @op(OPS.dictBatchesFix)
+  @ApiParam(OPS.dictBatchesFix.params.id)
+  @ApiHeader(OPS.dictBatchesFix.params['If-Match'])
+  @ApiBody({ schema: { $ref: '#/components/schemas/DictBatchFixes' } })
+  @ok(OPS.dictBatchesFix)
+  @HttpCode(200)
+  @Post('dict-batches/:id/fixes')
+  fix(@CurrentActor() me: Actor, @Param('id') id: string, @Headers('if-match') ifMatch: string | undefined, @Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    return withEtag(reply, this.svc.fix(me, id, ifMatch, body, origin(req)), (r) => r.rev);
+  }
+
+  @Can('dict.view')
+  @Errors(...GET_ERR)
+  @op(OPS.dictBatchesGetPlan)
+  @ApiParam(OPS.dictBatchesGetPlan.params.id)
+  @ok(OPS.dictBatchesGetPlan)
+  @Get('dict-batches/:id/plan')
+  getPlan(@CurrentActor() me: Actor, @Param('id') id: string) {
+    return this.svc.getPlan(me, id);
+  }
+
+  @Can('dict.request')
+  @Errors(...WRITE_ERR, 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'CONFLICT_STATE', 'CONFLICT_STALE_REVISION', 'CONFLICT_DUPLICATE', 'DICT_BATCH_CHANGED')
+  @IdempotencyScope(async ({ actor, moduleRef }) => { await moduleRef.get(DictBatchFilesService, { strict: false }).assertScope(actor, ['dict.request']); })
+  @op(OPS.dictBatchesSubmit)
+  @ApiParam(OPS.dictBatchesSubmit.params.id)
+  @ApiHeader(OPS.dictBatchesSubmit.params['If-Match'])
+  @ApiHeader(OPS.dictBatchesSubmit.params['Idempotency-Key'])
+  @ApiBody({ schema: { $ref: '#/components/schemas/DictBatchSubmit' } })
+  @ok(OPS.dictBatchesSubmit)
+  @HttpCode(201)
+  @Post('dict-batches/:id/submit')
+  submit(@CurrentActor() me: Actor, @Param('id') id: string, @Headers('if-match') ifMatch: string | undefined, @Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    return withEtag(reply, this.svc.submit(me, id, ifMatch, body, origin(req)), (r) => r.batch.rev);
+  }
+
+  @Can('dict.request')
+  @Errors(...WRITE_ERR, 'CONFLICT_STATE', 'CONFLICT_STALE_REVISION', 'CONFLICT_DUPLICATE')
+  @IdempotencyScope(async ({ actor, moduleRef }) => { await moduleRef.get(DictBatchFilesService, { strict: false }).assertScope(actor, ['dict.request']); })
+  @op(OPS.dictBatchesRevalidate)
+  @ApiParam(OPS.dictBatchesRevalidate.params.id)
+  @ApiHeader(OPS.dictBatchesRevalidate.params['If-Match'])
+  @ApiHeader(OPS.dictBatchesRevalidate.params['Idempotency-Key'])
+  @ApiBody({ schema: { $ref: '#/components/schemas/DictBatchRevalidate' } })
+  @ok(OPS.dictBatchesRevalidate)
+  @HttpCode(202)
+  @Post('dict-batches/:id/revalidate')
+  revalidate(@CurrentActor() me: Actor, @Param('id') id: string, @Headers('if-match') ifMatch: string | undefined, @Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    return withEtag(reply, this.svc.revalidate(me, id, ifMatch, body, origin(req)), (r) => r.rev);
+  }
+
+  @Can('dict.request')
+  @Errors(...WRITE_ERR, 'CONFLICT_STATE', 'CONFLICT_STALE_REVISION')
+  @op(OPS.dictBatchesMarkBasket)
+  @ApiParam(OPS.dictBatchesMarkBasket.params.id)
+  @ApiHeader(OPS.dictBatchesMarkBasket.params['If-Match'])
+  @ApiBody({ schema: { $ref: '#/components/schemas/DictBatchBasket' } })
+  @ok(OPS.dictBatchesMarkBasket)
+  @HttpCode(200)
+  @Post('dict-batches/:id/basket')
+  markBasket(@CurrentActor() me: Actor, @Param('id') id: string, @Headers('if-match') ifMatch: string | undefined, @Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    return withEtag(reply, this.svc.markBasket(me, id, ifMatch, body, origin(req)), (r) => r.rev);
+  }
+
+  @Can('dict.view')
+  @Errors(...WRITE_ERR, 'CONFLICT_STATE', 'CONFLICT_STALE_REVISION')
+  @op(OPS.dictBatchesDiscard)
+  @ApiParam(OPS.dictBatchesDiscard.params.id)
+  @ApiHeader(OPS.dictBatchesDiscard.params['If-Match'])
+  @ok(OPS.dictBatchesDiscard)
+  @HttpCode(200)
+  @Post('dict-batches/:id/discard')
+  discard(@CurrentActor() me: Actor, @Param('id') id: string, @Headers('if-match') ifMatch: string | undefined, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    return withEtag(reply, this.svc.discard(me, id, ifMatch, origin(req)), (r) => r.rev);
+  }
+
+  @Can('dict.view')
+  @Errors(...GET_ERR, 'CONFLICT_STATE')
+  @op(OPS.dictBatchesDownload)
+  @ApiParam(OPS.dictBatchesDownload.params.id)
+  @ApiParam(OPS.dictBatchesDownload.params.variant)
+  @ok(OPS.dictBatchesDownload)
+  @Get('dict-batches/:id/files/:variant')
+  async download(@CurrentActor() me: Actor, @Param('id') id: string, @Param('variant') variant: string, @Res({ passthrough: true }) reply: FastifyReply) {
+    return sendFile(reply, await this.files.download(me, id, variant));
+  }
+}
+
+/** 편집용 내려받기(07 E1) — operationId dictExportsCreate(모듈 dictExports) */
+@Controller()
+export class DictExportsController {
+  constructor(private readonly files: DictBatchFilesService) {}
+
+  @Can('dict.view')
+  @Errors(...WRITE_ERR, 'VALIDATION_FORMAT')
+  @op(OPS.dictExportsCreate)
+  @ApiBody({ schema: { $ref: '#/components/schemas/DictExportRequest' } })
+  @ok(OPS.dictExportsCreate)
+  @HttpCode(200)
+  @Post('dict-exports')
+  async create(@CurrentActor() me: Actor, @Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    return sendFile(reply, await this.files.createExport(me, body, origin(req)));
+  }
+}

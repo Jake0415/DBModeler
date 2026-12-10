@@ -111,10 +111,15 @@ describe('이력 — 생성 타입 DictHistoryEntry(F-823 · F-826)', () => {
 });
 
 describe('삭제 담기 영향 나눔(F-802 · BH-dictionary-216)', () => {
-  const u = (state: 'edit' | 'review' | 'confirmed', areaName: string, entityName: string, ver = 1) => ({ areaId: 'A', areaName, entityId: 'E', entityName, itemId: 'I', kind: 'attr' as const, name: 'n', phys: 'p', state, systemCode: 'S', ver });
-  it('[BH-dictionary-216] 용어만 · 나눔 수는 usageSplit — 작업본은 ‘영역 › 엔터티’, 결재 중 · 확정본은 ‘영역 V{n}’(같은 것은 한 번)', () => {
+  const u = (state: 'edit' | 'review' | 'confirmed', areaName: string, entityName: string, ver = 1, docId: string | null = null) => ({ areaId: 'A', areaName, entityId: 'E', entityName, itemId: 'I', kind: 'attr' as const, name: 'n', phys: 'p', state, systemCode: 'S', ver, docId });
+  it('[BH-dictionary-216] 용어만 · 나눔 수는 usageSplit — 작업본은 ‘영역 › 엔터티’, 확정본(과 번호 없는 결재 중)은 ‘영역 v{n}’(같은 것은 한 번, 목업 app.js 688 소문자 — F-1071)', () => {
     const im = termImpact({ kind: 'term', usageSplit: { work: 2, review: 1, confirmed: 3 }, usages: [u('edit', '회계', '전표'), u('edit', '회계', '전표'), u('review', '회계', '전표', 4), u('confirmed', '인사', '사원', 2), u('confirmed', '인사', '부서', 2)] });
-    expect(im).toEqual({ work: { n: 2, list: ['회계 › 전표'] }, review: { n: 1, list: ['회계 V4'] }, conf: { n: 3, list: ['인사 V2'] } });
+    expect(im).toEqual({ work: { n: 2, list: ['회계 › 전표'] }, review: { n: 1, list: ['회계 v4'] }, conf: { n: 3, list: ['인사 v2'] } });
+  });
+  it('[BH-dictionary-216][F-1069] 결재 중 줄은 결재 문서 번호(목업 app.js 688 r.review.push(x.id)) — 같은 문서는 한 번, 번호가 없는(가려진) 행만 ‘영역 v{n}’', () => {
+    const im = termImpact({ kind: 'term', usageSplit: { work: 0, review: 3, confirmed: 0 }, usages: [u('review', '회계', '전표', 2, 'REQ-2026-0101'), u('review', '회계', '분개', 2, 'REQ-2026-0101'), u('review', '인사', '사원', 1, 'REQ-2026-0102'), u('review', '자재', '품목', 3)] });
+    expect(im?.review).toEqual({ n: 3, list: ['REQ-2026-0101', 'REQ-2026-0102', '자재 v3'] });
+    expect(impactLine('결재 중', im!.review)).toBe('결재 중 3 — REQ-2026-0101, REQ-2026-0102, 자재 v3');
   });
   it('[BH-dictionary-216] 쓰는 곳이 없거나 용어가 아니면 확인 창 없음(null) · usageSplit이 없으면 사용처 상태로 센다', () => {
     expect(termImpact({ kind: 'term', usageSplit: { work: 0, review: 0, confirmed: 0 }, usages: [] })).toBeNull();

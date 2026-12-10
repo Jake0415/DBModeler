@@ -6,6 +6,7 @@ import { DICT_SCHEMAS } from '../dict/dict-schemas.js';
 import { DICT_CHANGES_SCHEMAS } from '../dict/dict-changes-contract.js';
 import { DICT_CHECK_CONTEXT_SCHEMAS } from '../dict/dict-check-context-contract.js';
 import { MODEL_IMPORTS_SCHEMAS } from '../model-imports/model-imports-contract.js';
+import { DICT_BATCH_SCHEMAS } from '../dict-batch/dict-batch-contract.js';
 import { OUTPUTS_SCHEMAS } from '../outputs/outputs-contract.js';
 import { MODEL_VERSIONS_SCHEMAS } from '../model-versions/model-versions-contract.js';
 import { MODEL_WORK_SCHEMAS } from '../model-versions/model-work-contract.js';
@@ -219,6 +220,8 @@ export const SCHEMAS = {
   ...APPROVALS_SCHEMAS,
   // ---- 엑셀 정의서 가져오기(T-P2-302) — 계약 조각 model-imports.openapi.json 그대로
   ...MODEL_IMPORTS_SCHEMAS,
+  // ---- 사전 엑셀 일괄(T-P3-103) — 계약 조각 dict-batch.openapi.json 그대로(HeaderColumn은 model-imports 것 — 설명만 다른 같은 모양)
+  ...DICT_BATCH_SCHEMAS,
   // ---- 산출물(T-P2-702) — 계약 조각 outputs.openapi.json 그대로
   ...OUTPUTS_SCHEMAS,
   // ---- 모델 버전 · 확정 신청(T-P2-602) — 계약 조각 model-versions.openapi.json 그대로

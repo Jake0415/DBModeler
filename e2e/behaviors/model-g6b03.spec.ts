@@ -1777,15 +1777,13 @@ test.describe('캔버스 키보드(220 ~ 222 · 226 · 227 · 229)', () => {
     await expect(edges(p), '관계 없음').toHaveCount(n0);
   });
 
-  // 머리 [내보내기](ERD 이미지 내보내기 — model.html 35 · expmenu)는 아직 없다 — T-P3-033(ERD 이미지 내보내기)에서 구현 뒤 fixme를 푼다(T-P3-024 분류: 미구현 기능)
-  test.fixme('[BH-model-226] Esc → 내보내기 메뉴를 닫음(미구현 — 머리 [내보내기] · T-P3-033)', async () => {
+  test('[BH-model-226] Esc → 내보내기 메뉴를 닫음', async () => {
     const p = mod!;
     await openModel(p, area);
-    // 내보내기 메뉴(머리 [내보내기] — model.html 35 · 1978 expmenu) — Esc로 닫힘
-    const exp = p.getByRole('button', { name: /^내보내기/ });
-    await expect(exp, '머리 [내보내기] 단추').toHaveCount(1);
-    await exp.click();
-    const menu = p.locator('.menu, [role="menu"], [role="dialog"]').filter({ hasText: /PNG/ });
+    // 내보내기 메뉴(model.html 26 #mi-export · 2005 expmenu) — ⋯ ‘이미지로 내보내기’로 열고(머리 단추는 목업이 숨김 — T-P3-033 조정자 결정) Esc로 닫힘
+    await p.getByRole('button', { name: '더 보기' }).first().click();
+    await p.getByRole('menuitem', { name: '이미지로 내보내기' }).click();
+    const menu = p.locator('#expmenu');
     await expect(menu, '내보내기 메뉴 열림').toBeVisible();
     await cvKey(p, 'Escape');
     await expect(menu, '내보내기 메뉴 Esc로 닫힘').toBeHidden();

@@ -1,0 +1,82 @@
+/* 사전 엑셀 일괄(SC-13) — 목업 docs/ux/mockups/excel-import.html <style>의 1 ~ 4단계 · 하단 바 부분 그대로 */
+.xi2 .stepview { display:none; }
+.xi2 .stepview.on { display:flex; flex-direction:column; flex:1; min-height:0; }
+.xi2 .stepview > .pad { max-width:960px; width:100%; }
+.xi2 .stepview[data-step="1"] > .pad { max-width:980px; }
+.xi2 .stepview[data-step="4"] > .pad { max-width:640px; }
+.xi2 .stepview[data-step="6"] > .pad { max-width:760px; }
+.xi2 .sum6-sub { color:var(--fg-2); font-size:12px; }
+.xi2 .modes { display:flex; flex-direction:column; border:1px solid var(--ds-gray-400); border-radius:var(--r-lg); margin-bottom:20px; }
+.xi2 .modecard { display:flex; gap:12px; align-items:flex-start; padding:12px 16px; cursor:pointer; }
+.xi2 .modecard + .modecard { border-top:1px solid var(--ds-gray-400); }
+.xi2 .modecard:hover { background:var(--ds-gray-100); }
+.xi2 .modecard input { margin-top:3px; }
+.xi2 .modecard b { font-weight:500; }
+.xi2 .modecard .caption { font-size:14px; line-height:20px; color:var(--fg-2); }
+.xi2 .modecard:focus-visible { outline:3px solid var(--focus); outline-offset:-3px; }
+.xi2 #kinds { display:inline-flex; height:36px; padding:4px; gap:2px; border-radius:var(--r-md); box-shadow:var(--ring); background:var(--surface); }
+.xi2 .kindcard { border:0; background:transparent; border-radius:4px; padding:0 12px; font:500 14px var(--font-sans); color:var(--fg-2); cursor:pointer; display:inline-flex; align-items:center; }
+.xi2 .kindcard:hover { color:var(--fg); }
+.xi2 .kindcard.on { background:var(--ds-gray-100); color:var(--fg); }
+.xi2 .kindrow { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.xi2 .mapsum { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px; font-size:14px; color:var(--fg-2); }
+.xi2 .mapsum b { color:var(--fg); }
+.xi2 .mapsum .sep { width:1px; height:12px; background:var(--ds-gray-400); }
+.xi2 .xfoot { height:56px; padding:0 20px; border-top:1px solid var(--ds-gray-400); }
+.xi2 .stages { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; font-size:14px; color:var(--fg-3); }
+.xi2 .stages span.on { color:var(--fg); font-weight:500; }
+.xi2 .stages span.done { color:var(--fg-2); }
+.xi2 .drop { display:flex; flex-direction:column; align-items:center; gap:4px; padding:36px 24px; border:2px dashed var(--ds-gray-500); border-radius:var(--r-xl); background:var(--surface); text-align:center; cursor:pointer; transition:border-color .1s, background-color .1s; }
+.xi2 .drop:hover { border-color:var(--ds-gray-700); }
+.xi2 .drop:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+.xi2 .drop.over, body.dragging .xi2 .drop { border-color:var(--info); background:color-mix(in srgb, var(--info) 6%, var(--surface)); }
+.xi2 .drop.over { border-style:solid; }
+.xi2 .drop-mini { flex-direction:row; align-items:center; gap:12px; padding:14px 16px; text-align:left; }
+.xi2 .drop-ic { width:36px; height:36px; flex:0 0 36px; border-radius:var(--r-lg); background:var(--ds-gray-100); color:var(--fg-2); display:grid; place-items:center; }
+.xi2 .drop-ic-lg { width:48px; height:48px; margin-bottom:6px; }
+.xi2 .drop-t { font-size:16px; }
+.xi2 .drop-btns { justify-content:center; }
+.xi2 .recent-grid { display:grid; grid-template-columns:3fr 2fr; align-items:start; gap:16px; margin-top:28px; }
+@media (prefers-reduced-motion: reduce) { .xi2 .drop { transition:none; } }
+
+/* 5단계 결과 검토 · 보정(T-P3-105) — 목업 <style>의 5단계 · 창(07 E3) 부분 그대로. 가상화 표의 빈 자리(tr.vpad)는 높이만 */
+.xi2 .stepview[data-step="5"] { min-height:0; }
+.xi2 .x5body { flex:1; min-height:0; }
+.xi2 #grid-body tr.sel td { background:var(--ds-blue-100); }
+.xi2 [data-step="5"] .tbl th:nth-child(-n+3), .xi2 #grid-body td:nth-child(-n+3) { position:sticky; z-index:1; background:var(--surface); }
+.xi2 [data-step="5"] .tbl thead th { position:sticky; top:0; z-index:2; }
+.xi2 [data-step="5"] .tbl thead th:nth-child(-n+3) { z-index:3; background:var(--ds-gray-100); }
+.xi2 [data-step="5"] .tbl th:nth-child(1), .xi2 #grid-body td:nth-child(1) { left:0; min-width:48px; }
+.xi2 [data-step="5"] .tbl th:nth-child(2), .xi2 #grid-body td:nth-child(2) { left:48px; min-width:150px; }
+.xi2 [data-step="5"] .tbl th:nth-child(3), .xi2 #grid-body td:nth-child(3) { left:198px; box-shadow:inset -1px 0 0 var(--border); }
+.xi2 #grid-body tr.sel td:nth-child(-n+3) { background:var(--ds-blue-100); }
+.xi2 #grid-body tr.vpad, .xi2 #grid-body tr.vpad td { padding:0; border:0; background:transparent; }
+.xi2 .st { display:inline-flex; align-items:center; gap:4px; }
+.xi2 .lg { display:inline-flex; align-items:center; gap:4px; font-size:12px; color:var(--fg-2); }
+.xi2 .lg i { width:10px; height:10px; border-radius:2px; display:inline-block; }
+.xi2 .three td:first-child { color:var(--fg-2); }
+#mo-auto .modal, #mo-fr .modal { max-width:calc(100vw - 48px); }
+.xprev { max-height:320px; overflow:auto; margin-top:8px; border:1px solid var(--border); border-radius:var(--r-md); }
+.xprev .tbl { margin:0; } .xprev thead th { position:sticky; top:0; background:var(--surface); z-index:1; }
+.xprev td.to { color:var(--fg); } .xprev td.from { color:var(--fg-2); text-decoration:line-through; }
+.xprev tr.skip td { color:var(--fg-3); } .xprev tr.skip td.from { text-decoration:none; }
+.xprev tr.derived td { color:var(--fg-2); font-size:12px; }
+.xprev td.chk { white-space:normal; min-width:140px; }
+.xrules { display:flex; flex-wrap:wrap; gap:8px; }
+.frg { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+.fro { display:flex; flex-wrap:wrap; align-items:center; gap:16px; margin-top:8px; font-size:14px; }
+.fro select.input { width:auto; min-width:160px; }
+.xhit { background:var(--ds-amber-200, #fff3c4); border-radius:2px; }
+.xi2 .cell-bad { box-shadow:inset 0 0 0 2px var(--danger); background:color-mix(in srgb, var(--danger) 8%, transparent); }
+.xi2 .cellmsg { padding:6px 20px; font-size:12px; color:var(--danger); border-bottom:1px solid var(--border); background:var(--surface); }
+.xi2 .cellmsg[hidden] { display:none; }
+.xi2 .undo-last { max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.xi2 .btn[aria-disabled="true"], .xi2 .chip[aria-disabled="true"], .xi2 .errbar button[aria-disabled="true"] { opacity:.5; cursor:not-allowed; }
+.xi2 .tbl td.why5 { max-width:360px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.xi2 #pn-row .three { table-layout:fixed; width:100%; }
+.xi2 #pn-row .three th, .xi2 #pn-row .three td { white-space:normal; overflow-wrap:anywhere; padding:6px 8px; height:auto; line-height:18px; }
+.xi2 #pn-row .three th:first-child, .xi2 #pn-row .three td:first-child { width:76px; }
+.xi2 .three td.fixv { background:color-mix(in srgb, var(--info) 12%, transparent); color:var(--fg); }
+.xi2 .three td.nov { color:var(--fg-3); }
+.xi2 .chk-line { margin-top:6px; font-size:12px; }
+.xi2 .prob-list { margin:4px 0 0; padding-left:18px; font-size:12px; line-height:18px; }

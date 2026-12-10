@@ -76,6 +76,11 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/areas/{areaId}/versions/{ver}/std-align stdAlignList',
       'GET /api/v1/audit/events auditLogListEvents',
       'GET /api/v1/auth/me authGetMe',
+      'GET /api/v1/dict-batches dictBatchesList',
+      'GET /api/v1/dict-batches/{id} dictBatchesGet',
+      'GET /api/v1/dict-batches/{id}/files/{variant} dictBatchesDownload',
+      'GET /api/v1/dict-batches/{id}/plan dictBatchesGetPlan',
+      'GET /api/v1/dict-batches/{id}/rows dictBatchesListRows',
       'GET /api/v1/dictionary/changes dictionaryListChanges',
       'GET /api/v1/dictionary/check-context dictionaryGetCheckContext',
       'GET /api/v1/dictionary/common-editions dictionaryListCommonEditions',
@@ -119,6 +124,13 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/auth/login authLogin',
       'POST /api/v1/auth/logout authLogout',
       'POST /api/v1/auth/password authChangePassword',
+      'POST /api/v1/dict-batches dictBatchesUpload',
+      'POST /api/v1/dict-batches/{id}/basket dictBatchesMarkBasket',
+      'POST /api/v1/dict-batches/{id}/discard dictBatchesDiscard',
+      'POST /api/v1/dict-batches/{id}/fixes dictBatchesFix',
+      'POST /api/v1/dict-batches/{id}/revalidate dictBatchesRevalidate',
+      'POST /api/v1/dict-batches/{id}/submit dictBatchesSubmit',
+      'POST /api/v1/dict-exports dictExportsCreate',
       'POST /api/v1/dictionary/check dictionaryCheckItems',
       'POST /api/v1/judge-projection/rebuild judgeProjectionRebuild',
       'POST /api/v1/model-imports/{id}/commit modelImportsCommit',
@@ -136,6 +148,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/users/{id}/unlock iamUnlockUser',
       'PUT /api/v1/approval-policy approvalsUpdatePolicy',
       'PUT /api/v1/areas/{areaId}/versions/{ver}/work modelVersionsSetWork',
+      'PUT /api/v1/dict-batches/{id}/mapping dictBatchesUpdateMapping',
       'PUT /api/v1/model-imports/{id}/choices modelImportsUpdateChoices',
       'PUT /api/v1/notify-prefs notifySetPrefs',
       'PUT /api/v1/systems/{code}/type-map typesUpdateSystemMap',
@@ -229,7 +242,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(84);
+    expect(routes.filter((r) => !r.excluded).length).toBe(97);
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -241,7 +254,7 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'POST /api/v1/auth/password': '@session',
       'GET /api/v1/auth/me': '@session',
       'GET /api/v1/audit/events': 'audit.view',
-      'POST /api/v1/audit/client-events': 'model.edit',
+      'POST /api/v1/audit/client-events': ['model.edit', 'out.export'],
       'GET /api/v1/dictionary/search': 'dict.view',
       'GET /api/v1/dictionary/common-editions': 'dict.view',
       'GET /api/v1/dictionary/changes': 'dict.view',
@@ -280,6 +293,20 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'PUT /api/v1/systems/{code}/type-map': 'type.map',
       // T-P2-302 엑셀 정의서 가져오기 — 쓰기 model.edit(새 영역이면 서비스가 area.create까지), 조회 model.view
       'POST /api/v1/systems/{code}/model-imports': 'model.edit',
+      // 사전 엑셀 일괄(T-P3-103)
+      'POST /api/v1/dict-batches': 'dict.view',
+      'GET /api/v1/dict-batches': 'dict.view',
+      'GET /api/v1/dict-batches/{id}': 'dict.view',
+      'GET /api/v1/dict-batches/{id}/rows': 'dict.view',
+      'PUT /api/v1/dict-batches/{id}/mapping': 'dict.view',
+      'POST /api/v1/dict-batches/{id}/fixes': 'dict.request',
+      'GET /api/v1/dict-batches/{id}/plan': 'dict.view',
+      'POST /api/v1/dict-batches/{id}/submit': 'dict.request',
+      'POST /api/v1/dict-batches/{id}/revalidate': 'dict.request',
+      'POST /api/v1/dict-batches/{id}/basket': 'dict.request',
+      'POST /api/v1/dict-batches/{id}/discard': 'dict.view',
+      'GET /api/v1/dict-batches/{id}/files/{variant}': 'dict.view',
+      'POST /api/v1/dict-exports': 'dict.view',
       'GET /api/v1/model-imports/{id}': 'model.view',
       'GET /api/v1/model-imports/{id}/issues': 'model.view',
       'GET /api/v1/model-imports/{id}/plan': 'model.view',
@@ -413,7 +440,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(84);
+      expect(await writeOpenApiDocument(file)).toBe(97);
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -33,6 +33,10 @@ export const nextOrgIdSql = (kind: DictKind) => ({ table: KIND_TABLE_NAME[kind],
 /** outbox 업무 키 — 문서 하나에 한 번(202의 appr:<문서>:<rev>:notify와 겹치지 않는다) */
 /** doc_items.after에만 두는 서버 칸(신청 시점 경고 — BH-dictionary-197). 응답 after · 변경 이력 after에는 싣지 않고, 반영이 after를 다시 써도 남긴다(T-P2-G6F16) */
 export const AFTER_WARN_KEY = 'warnAtSubmit';
+/** 엑셀 일괄 문서의 신청 시점 행 숫자(TP3103-07 — 결재 batch.sub 중 항목으로 셀 수 없는 칸). 문서 첫 항목 after에만, 신청 때 한 번 쓴다. 서버 칸 — 입력 · 응답에서 뺀다 */
+export const AFTER_BATCH_SUB_KEY = 'batchSub';
+/** 서버 칸(신청 때 굳힌 기록) — 반영이 after를 바꿀 때도 남긴다 */
+export const AFTER_SERVER_KEYS: readonly string[] = [AFTER_WARN_KEY, AFTER_BATCH_SUB_KEY];
 export const applyBizKey = (docId: string): string => `dict.applied:${docId}`;
 
 /* ---------- 신청 값 → 사전 칸 ---------- */
@@ -130,7 +134,7 @@ export function snap(row: Record<string, unknown>): Record<string, unknown> {
 }
 
 /** before에 싣지 않는 신청 값 키 — 참조(구성 단어 · 코드값) · 서버 칸 · 머리 칸(name · abbr · ver · status는 따로 싣는다) */
-const BEFORE_SKIP = new Set(['parts', 'values', AFTER_WARN_KEY, 'id', 'name', 'abbr', 'ver', 'status']);
+const BEFORE_SKIP = new Set(['parts', 'values', ...AFTER_SERVER_KEYS, 'id', 'name', 'abbr', 'ver', 'status']);
 /**
  * 수정 신청의 before — 신청 값(after)에 든 칸마다 지금 값(G6F37 PN-21: 결재 문서 상세 ‘이전 → 이후’).
  * row = 사전 표 한 행(to_jsonb — snake_case 칸), domName = 그 행 domain_id의 도메인 이름(after.dom의 지금 값). 표에 없는 칸은 싣지 않는다.
@@ -291,6 +295,6 @@ export async function appliedHistory(db: Db, kind: DictKind, id: string): Promis
     order by d.done_at desc, i.doc_id desc limit 50`));
   return got.map((r) => ({
     docId: r.doc_id, title: r.title, op: r.op, ver: r.ver === null ? null : Number(r.ver), at: r.at instanceof Date ? r.at.toISOString() : new Date(r.at).toISOString(),
-    by: r.by, byName: r.by_name, why: r.why, before: r.before, after: r.after && AFTER_WARN_KEY in r.after ? Object.fromEntries(Object.entries(r.after).filter(([k]) => k !== AFTER_WARN_KEY)) : r.after,
+    by: r.by, byName: r.by_name, why: r.why, before: r.before, after: r.after && AFTER_SERVER_KEYS.some((k) => k in r.after!) ? Object.fromEntries(Object.entries(r.after).filter(([k]) => !AFTER_SERVER_KEYS.includes(k))) : r.after,
   }));
 }

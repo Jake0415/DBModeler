@@ -28,7 +28,7 @@ const ACCOUNTS: Record<string, MkUser> = {
   // 시스템 열람만 있는 계정(신청자 · 결재선 아님) — 결재 중 사본은 보지 못한다(§13.2)
   tviewe: { roles: [], systems: ['ERP'], kind: 'out' },
 };
-type Usage = { kind: string; systemCode: string; areaId: string; areaName: string; ver: number; state: string; entityId: string; entityName: string; itemId: string; name: string; phys: string };
+type Usage = { kind: string; systemCode: string; areaId: string; areaName: string; ver: number; state: string; entityId: string; entityName: string; itemId: string; name: string; phys: string; docId?: string | null };
 type Detail = { usages: Usage[]; usageSplit?: { work: number; review: number; confirmed: number }; relations: { terms: { items: Array<{ id: string; name: string }>; total: number } } };
 
 describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
@@ -258,10 +258,18 @@ describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
     // 신청자 · 결재자(DA) — 결재 중 사본이 보인다. 확정뒤결재영역은 볼 수 있는 가장 새 버전(v2 결재 중)에 용어가 없어 사용처 아님
     expect(await of('tmod')).toEqual(['결재중영역:v1:review:고객번호']);
     expect(await of('tda')).toEqual(['결재중영역:v1:review:고객번호']);
+    // F-1069(BH-dictionary-216): 결재 중 행에는 그 버전을 올린 결재 문서 번호, 작업본 · 확정본 행은 null
+    const docOf = async (who: string) => (await detail(who, 'term', 'T-1')).usages.map((u) => `${u.areaName}:${u.state}:${u.docId === undefined ? 'undef' : u.docId}`);
+    expect(await docOf('tmod')).toContain('결재중영역:review:REQ-2026-9201');
+    expect(await docOf('tda')).toContain('결재중영역:review:REQ-2026-9201');
+    for (const x of await docOf('tmod')) if (!x.includes(':review:')) expect(x, '작업본 · 확정본은 번호 없음').toMatch(/:null$/);
     // 시스템 열람만 — 결재 중 사본 내용은 없고 마지막 확정본(v1)만
     const viewer = await detail('tviewe', 'term', 'T-1');
     expect(viewer.usages.filter((u) => u.areaName !== '인사관리').map((u) => `${u.areaName}:v${u.ver}:${u.state}:${u.name}`)).toEqual(['확정뒤결재영역:v1:confirmed:고객번호']);
     expect(JSON.stringify(viewer.usages)).not.toContain(aRev);
+    // 가림 규칙은 번호에도 — 결재선 밖 사람의 응답에 결재 중 문서 번호가 나오지 않는다(확정본 행은 null)
+    expect(JSON.stringify(viewer.usages)).not.toMatch(/REQ-2026-920[12]/);
+    expect(viewer.usages.filter((u) => u.areaName === '확정뒤결재영역').map((u) => u.docId)).toEqual([null]);
     expect(JSON.stringify((await detail('tviewe', 'word', 'W-2')).usages)).not.toContain('결재중영역');
     // 영향 집계(TPG6F11-07) — 볼 수 있는 버전을 상태별로: 최신(결재 중 v2)에서 빠졌어도 이전 확정본 v1의 영향은 남는다
     const { ctx, users } = await loadRulesCtx(pg.db);

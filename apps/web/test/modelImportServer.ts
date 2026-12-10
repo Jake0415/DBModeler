@@ -1,7 +1,7 @@
 // 엑셀 정의서 가져오기 가짜 서버 — 화면 시험용(dictRequestServer.ts 방식, MSW 없음). 모양은 계약 조각 model-imports.openapi.json 스키마 그대로.
 // 업로드(멀티파트)는 api-client를 거치지 않고 전역 fetch로 간다(uploadPort.ts — F-435) → stubUploadFetch로 같은 responder에 잇는다.
 // 묶음 상태: 업로드 → reading(readsLeft번 GET 동안 progress가 오른다) → ready | failed. 쓰기는 If-Match = 묶음 rev(다르면 409), 차례 응답(queue)이 먼저.
-import type { ImportIssue, ImportSummary, ModelImport, ModelImportCommitResult, ModelImportHistoryEntry, ModelImportPlan, ModelImportUndoResult, PlanTable } from '@neodb/api-client';
+import type { ImportIssue, ImportSummary, ModelImport, ModelImportCommitResult, ModelImportHistoryEntry, ModelImportPlan, ModelImportUndoResult, PlanTable, SheetMapping } from '@neodb/api-client';
 import type { Responder } from './render';
 
 export type Canned = { status: number; body?: unknown } | 'network';
@@ -104,6 +104,8 @@ export interface FakeImports {
   planChangeOnCommit: ModelImportPlan | null;
   /** 업로드 응답을 이 약속이 풀릴 때까지 늦춘다(늦게 온 응답 시험) */
   uploadGate: Promise<void> | null;
+  /** 묶음 상세의 시트별 머리글 매핑(rules mapHeaders — 서버 읽기 결과). 기본 빈 목록 */
+  sheets: SheetMapping[];
 }
 
 const conflict = (code: string, message: string, detail?: unknown): Answer => ({ status: 409, body: { code, message, ...(detail === undefined ? {} : { detail }) } });
@@ -134,6 +136,7 @@ export function fakeImports(next: Responder): FakeImports {
     nextIds: [],
     planChangeOnCommit: null,
     uploadGate: null,
+    sheets: [],
     responder: async (url, init) => {
       const method = init.method ?? 'GET';
       const u = new URL(url, 'http://x');
@@ -182,7 +185,7 @@ export function fakeImports(next: Responder): FakeImports {
             } else if (f.failCode) Object.assign(b, { status: 'failed', errorCode: f.failCode, progress: 100, rev: b.rev + 1 });
             else Object.assign(b, { status: 'ready', progress: 100, rev: b.rev + 1 });
           }
-          return { status: 200, body: { batch: { ...b }, sheets: [], summary: b.status === 'ready' ? summaryOf(f.plan) : null } };
+          return { status: 200, body: { batch: { ...b }, sheets: f.sheets, summary: b.status === 'ready' ? summaryOf(f.plan) : null } };
         }
         if (method === 'GET' && op === 'plan') return { status: 200, body: f.plan };
         if (method === 'GET' && op === 'issues') {

@@ -511,5 +511,43 @@ describe('통합: 작성 상태(T-P2-G6F12b)', () => {
       // 다른 사람은 따로 센다
       expect((await ev('tmod2', { event: 'model.discard_leave', areaId: a, ver: 1, unsaved: 1 })).status).toBe(204);
     });
+
+    it('[BH-model-050][R-14] ERD 그림 내보내기 사건(model.erd_export) — 모델러 · 기관 담당자 204 · 감사 글은 서버가 · 역할 없음 · 담당 밖 403 · 볼 수 없는 영역 404 · 잘못된 본문 400 · 산출물 API 감사는 횟수에 세지 않음', async () => {
+      const name = '그림 · 영역';
+      const a = await mkArea(name);
+      const good = { event: 'model.erd_export', areaId: a, ver: 1, scope: 'view', format: 'png', mode: 'logical' };
+      const ev = (who: string, body: Record<string, unknown>) => req('POST', '/audit/client-events', { who, body });
+      const target = 'ERP 시스템_그림_영역_논리_ERD.png';
+      const rowsOf = () => pg.db.select({ act: AE.act, target: AE.target, why: AE.why, kind: AE.kind, sysCode: AE.sysCode, actorId: AE.actorId, after: AE.after }).from(AE).where(eq(AE.target, target));
+      // 산출물 API가 남긴 같은 act 행이 많아도(event 칸 없음) 이 사건의 횟수 제한에 걸리지 않는다
+      await pg.owner.db.insert(schema.auditEvents).values(Array.from({ length: 30 }, () => ({ actorId: 'tmod', actorName: '시험 tmod', act: '내려받기 — ERD', target: '공식.pdf', kind: 'work' as const })));
+      const ok = await ev('tmod', good);
+      expect(ok.status, ok.raw).toBe(204);
+      expect(await rowsOf()).toEqual([
+        { act: '내려받기 — ERD', target, why: 'ERP 시스템 · 보이는 영역', kind: 'work', sysCode: 'ERP', actorId: 'tmod', after: { event: 'model.erd_export', area: a, ver: 1, scope: 'view', format: 'png', mode: 'logical' } },
+      ]);
+      // 편집 권한이 없어도 내보내기 역할(기관 담당자)이면 된다 — 그 사람은 편집 사건은 남길 수 없다
+      expect((await ev('town', good)).status).toBe(204);
+      expect((await ev('town', { event: 'model.discard_leave', areaId: a, ver: 1, unsaved: 1 })).body).toMatchObject({ code: 'FORBIDDEN' });
+      expect(await rowsOf()).toHaveLength(2);
+      // 403 — 역할 없음(가드) · 업무 검토자(가드) · 담당 시스템 밖 모델러(볼 수는 있음)
+      for (const who of ['tview', 'tbiz']) expect((await ev(who, good)).body.code, who).toBe('FORBIDDEN');
+      await pg.owner.db.update(schema.users).set({ kind: 'in', until: null }).where(eq(schema.users.id, 'tother'));
+      try {
+        const out = await ev('tother', good);
+        expect([out.status, out.body.code, out.body.message]).toEqual([403, 'FORBIDDEN_SCOPE', '담당 시스템의 ERD만 내보낼 수 있습니다']);
+      } finally {
+        await pg.owner.db.update(schema.users).set({ kind: 'out', until: '2099-12-31' }).where(eq(schema.users.id, 'tother'));
+      }
+      // 404 — 조회 범위 밖(외주) · 없는 버전
+      expect((await ev('tother', good)).status).toBe(404);
+      expect((await ev('tmod', { ...good, ver: 9 })).status).toBe(404);
+      // 400 — 값 밖 · 빠진 칸 · 모르는 칸(파일 이름은 받지 않는다)
+      expect((await ev('tmod', { ...good, format: 'exe' })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'format' });
+      expect((await ev('tmod', { ...good, mode: undefined })).body).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'mode' });
+      expect((await ev('tmod', { ...good, fileName: '가짜.png' })).body.code).toBe('VALIDATION_MALFORMED');
+      // 막힌 요청은 기록되지 않았다
+      expect(await rowsOf()).toHaveLength(2);
+    });
   });
 });

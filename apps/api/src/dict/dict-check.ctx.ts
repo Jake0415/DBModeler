@@ -22,7 +22,8 @@ import { KIND_TABLE } from './dict.sql.js';
 type Q = Db | DbTx;
 const I = schema.docItems, D = schema.documents;
 /** 글자 배열 매개변수 — drizzle은 JS 배열을 ($1, $2) 목록으로 펼치므로 array[...]::text[]로 만든다(approvals.sql textArr와 같음) */
-const tarr = (xs: readonly string[]) => sql`array[${sql.join(xs.map((x) => sql`${x}`), sql`, `)}]::text[]`;
+/** 배열은 매개변수 하나로(TP3103-06 — 엑셀 일괄 10만 행 재판정에서도 매개변수 한도를 넘지 않는다) */
+const tarr = (xs: readonly string[]) => sql`${sql.param([...xs])}::text[]`;
 
 /** 목업 app.js 1318 · 1308줄 문구(F-365) */
 export const COMMON_LOCKED_MSG = '공통 표준은 기관에서 바꿀 수 없음(공통표준 새 판은 공통표준 관리에서 신청)';
@@ -52,6 +53,9 @@ export function toCheckItem(r: { key: string; kind: CheckKind; op: DictItemOp; i
   const syn = strs(a.synonyms); if (syn) out.syn = syn;
   const forbid = strs(a.forbidden); if (forbid) out.forbid = forbid;
   if (typeof a.isFormat === 'boolean') out.isFormat = a.isFormat;
+  // 고른 분해(T-P3-101 TP3101-02 · 103) — 결재 재검사 checkItem이 엑셀 판정과 같은 분해로 판정한다. 항목 칸 parts가 먼저, 없으면 신청 값 after.parts
+  const parts = r.parts ?? strs(a.parts);
+  if ((r.kind === 'term' || r.kind === 'entity-term') && parts?.length) out.parts = [...parts];
   // 적용 범위(다섯 종류 — T-P3-007 · D-073 · F-801): 신청에 실린 칸만 싣는다 — 판정은 rules finalDictScope(신청 칸, 원본)가 반영과 같이 한다.
   // scope = common · system만(빈 값 · 공백 · null = 기본값이라 싣지 않음 — 모르는 값은 형식 막음 afterBad), targetSystem = 칸이 있으면 다듬은 값 · 명시적 비움(null · 공백)은 ''(TP3007-01)
   const sc = s(a.scope)?.trim();
@@ -183,7 +187,7 @@ export async function loadCheckEnv(db: Q, me: Actor, rctx: RulesCtx, items: read
   const nameCond = names.length ? sql`(${I.name} = any(${tarr(names)}) or ${I.kind} = 'word')` : sql`${I.kind} = 'word'`;
   const open = (await loadOpenItems(db, me, rctx, nameCond))
     .filter((x) => !(excludeDocId && x.docId === excludeDocId && x.seen))
-    .map((x): CheckOpenItem => ({ doc: x.seen ? x.docId : null, item: x.item }));
+    .map((x): CheckOpenItem => ({ doc: x.seen ? x.docId : null, docId: x.docId, item: x.item }));
 
   // 신청 값이 가리키는 도메인 그룹 · 분류 id(F-398) — 있는 것만 모은다(없으면 serverProblems가 막는다)
   const want = (k: 'groupId' | 'classId') => [...new Set((items as readonly CheckInput[]).map((it) => it.refIds?.[k]).filter((x): x is string => !!x))];
