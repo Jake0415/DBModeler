@@ -54,8 +54,8 @@ const OPS = Object.entries(paths(fragment)).flatMap(([path, item]) => Object.ent
 const got = (o: { path: string; method: string }) => paths(doc)[o.path]?.[o.method];
 
 describe('[OUT-R04][R-14] outputs 계약 조각 ↔ 앱 OpenAPI 문서', () => {
-  it('[OUT-R04] 조각의 operation 8개가 같은 경로 · 메서드 · operationId · x-perm으로 있다', () => {
-    expect(OPS.map((o) => o.op.operationId)).toEqual(['outputsGetDdl', 'outputsGetDdlGate', 'outputsDownloadDdl', 'outputsGetCompliance', 'exportsCreate', 'exportsList', 'exportsGet', 'exportsDownloadFile']);
+  it('[OUT-R04] 조각의 operation 9개(T-P3-501 렌더 입력 포함)가 같은 경로 · 메서드 · operationId · x-perm으로 있다', () => {
+    expect(OPS.map((o) => o.op.operationId)).toEqual(['outputsGetDdl', 'outputsGetDdlGate', 'outputsDownloadDdl', 'outputsGetCompliance', 'exportsCreate', 'exportsList', 'exportsGet', 'exportsDownloadFile', 'exportsRenderInput']);
     for (const o of OPS) {
       const g = got(o);
       expect(g, `${o.method} ${o.path}`).toBeDefined();
