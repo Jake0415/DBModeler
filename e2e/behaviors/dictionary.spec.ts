@@ -267,7 +267,9 @@ test.describe('빈 사전 · 검색 규칙(SC-10)', () => {
     await expect(term).toHaveAttribute('aria-pressed', 'true');
     await expect(term).toBeFocused();
     await expect(page).toHaveURL(/[?&]kind=term(&|$)/);
-    await expect(main(page).getByRole('status')).toHaveText(`${fmt(k.term)}건`);
+    // 칩 = 원본 폐기 포함 전체(목업 299), 목록 = 기본 조건으로 원본 폐기 제외(목업 286 `disc || !it.disc` · F-1068)
+    const live = (await sql<{ n: number }>(`select count(*)::int n from dict.terms where not (src = 'common' and status = 'retired')`))[0]!.n;
+    await expect(main(page).getByRole('status')).toHaveText(`${fmt(live)}건`);
     const kinds = await bodyRows(page).locator(`${await col(page, '종류')}`).allInnerTexts();
     expect(new Set(kinds.map((s) => s.trim()))).toEqual(new Set(['용어']));
     await chips.getByRole('button', { name: `전체 ${fmt(k.all)}`, exact: true }).click();
