@@ -153,8 +153,8 @@ describe('[OUT-R04] 입력 검사(400)', () => {
     expect(err(() => parseDownload({ ...ok, comments: 'x' }))).toEqual({ code: 'VALIDATION_MALFORMED', field: 'comments' });
   });
 
-  it('[OUT-R04] 만들기 본문 — kind table_def만', () => {
-    expect(parseCreate({ kind: 'table_def', basis: 'confirmed', ver: 2, reason: ' r ' })).toEqual({ basis: { basis: 'confirmed', ver: 2 }, reason: 'r' });
+  it('[OUT-R04] 만들기 본문 — worker 종류(T-P3-502: table_def 밖 종류는 exports-p3.test.ts), ddl은 400', () => {
+    expect(parseCreate({ kind: 'table_def', basis: 'confirmed', ver: 2, reason: ' r ' })).toEqual({ basis: { basis: 'confirmed', ver: 2 }, x: { kind: 'table_def', reason: ' r ' }, reason: 'r' });
     expect(err(() => parseCreate({}))).toEqual({ code: 'VALIDATION_MALFORMED', field: 'kind' });
     expect(err(() => parseCreate({ kind: 'ddl' }))).toEqual({ code: 'VALIDATION_FORMAT', field: 'kind' });
     expect(err(() => parseCreate({ kind: 'table_def', x: 1 }))).toEqual({ code: 'VALIDATION_MALFORMED', field: 'x' });
@@ -168,6 +168,7 @@ describe('[OUT-R04] 행 → 응답', () => {
       id: 'x', kind: 'ddl', systemCode: 'ERP', areaId: 'a', ver: 1, basisKind: 'confirmed', docId: 'AP-1', snapshotId: 's', snapshotHash: 'b'.repeat(64), dbms: 'Oracle',
       preset: 'create', options: {}, typeRulesVer: 0, namingTemplateId: 'default', namingTemplateVer: 1, rendererVer: 1, fileKey: null, fileName: 'f.sql',
       fileSha256: 'c'.repeat(64), bytes: 3, lineCount: 1, piiCols: ['A.B', 'A.C'], reason: 'r', by: 'tmod', at: new Date('2026-12-08T00:00:00Z'), status: 'done',
+      format: null, entityIds: [], renderMeta: null, renderNonce: null,
     } as ExportRow;
     const d = toExport(row, '시험', null);
     expect(d.snapshotHash).toMatch(SNAP_HASH_LABEL_RE);

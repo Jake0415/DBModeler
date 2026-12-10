@@ -1,0 +1,123 @@
+// 공식 ERD 렌더 · HTML → PDF(T-P3-502) — 헤드리스 Chromium(playwright-core). 실행 파일 = CHROMIUM_PATH(설정), 없으면 playwright-core 기본 위치(개발 · 시험은 설치된 Playwright Chromium).
+// docker 이미지 · 한글 글꼴 · 오프라인 설치 묶음은 P6(F-1024) — 지금은 OS 글꼴로 그린다.
+//
+// 인쇄 화면 약속(503 web /print/erd/:exportId?rt= — D-095 ③ · D-096):
+//  1. 화면은 쿼리 rt를 그대로 GET /api/v1/exports/{exportId}/render-input?rt=<rt>(세션 없음)에 실어 ErdRenderInput(모델 본문 model 포함)을 받는다. rt는 한 번만 쓸 수 있다(다시 부르면 409).
+//  2. 다 그리면 window.__erdReady = { pages } (ErdRenderMeta의 pages — 나머지 칸은 worker가 채운다)를 세운다. 실패하면 window.__erdError = '<이유>'.
+//  3. SVG 형식은 그린 그림의 뿌리 요소를 <svg data-erd-root>로 둔다 — worker가 그 요소를 XMLSerializer로 직렬화한다(width · height 속성 = 픽셀 크기).
+//  4. 인쇄 CSS는 화면이 맡는다(@page는 worker가 page.pdf width · height(mm)로 덮어쓴다).
+import { createHash, createHmac } from 'node:crypto';
+import { chromium, type Browser, type LaunchOptions } from 'playwright-core';
+import {
+  ERD_PRINT_PATH, ERD_RENDERER_VER, ERD_RENDER_TOKEN_TTL_SEC, erdPageMm, erdRenderSigningInput, formatErdRenderToken,
+  type ErdRenderMeta, type ErdRenderOptions,
+} from '@neodb/domain';
+
+type Env = Record<string, string | undefined>;
+
+/** 헤드리스 실행 옵션 — CHROMIUM_PATH가 있으면 그 실행 파일 */
+export function chromiumLaunchOptions(env: Env = process.env): LaunchOptions {
+  const p = env.CHROMIUM_PATH?.trim();
+  return { headless: true, ...(p ? { executablePath: p } : {}) };
+}
+
+export function launchChromium(env: Env = process.env): Promise<Browser> {
+  return chromium.launch(chromiumLaunchOptions(env));
+}
+
+/** 인쇄 화면 주소 — ERD_PRINT_ORIGIN(web 주소), 개발은 http://localhost:<WEB_PORT>. 운영에서 없으면 설정 오류 */
+export function erdPrintUrl(env: Env, exportId: string, rt: string): string {
+  let origin = env.ERD_PRINT_ORIGIN?.trim();
+  if (!origin) {
+    if (env.NODE_ENV === 'production') throw new Error('ERD_PRINT_ORIGIN(web 주소)이 없습니다 — 공식 ERD를 그릴 수 없습니다');
+    origin = `http://localhost:${env.WEB_PORT?.trim() || '5173'}`;
+  }
+  return `${origin.replace(/\/+$/, '')}${ERD_PRINT_PATH.replace(':exportId', encodeURIComponent(exportId))}?rt=${encodeURIComponent(rt)}`;
+}
+
+/**
+ * 서명 비밀 — apps/api render-token.ts erdRenderSecret과 같은 규칙(같은 값이어야 한다): ERD_RENDER_SECRET(32자 이상) ·
+ * 운영에서 없으면 null(발급 거절 → 작업 failed) · 개발은 DATABASE_URL에서 끌어낸 고정 값(sha256 — 원문 없음).
+ */
+export function workerErdSecret(env: Env = process.env): Buffer | null {
+  const v = env.ERD_RENDER_SECRET?.trim();
+  if (v && v.length >= 32) return Buffer.from(v, 'utf8');
+  if (env.NODE_ENV === 'production') return null;
+  const url = env.DATABASE_URL?.trim();
+  return url ? createHash('sha256').update(`neodb-erd-render.dev|${url}`).digest() : null;
+}
+
+/** 일회 토큰 — { exportId, nonce(이 행 render_nonce), exp = 지금 + 120초 } HMAC-SHA256 */
+export function issueErdRenderToken(exportId: string, nonce: string, secret: Buffer, nowSec = Math.floor(Date.now() / 1000)): string {
+  const c = { exportId, nonce, exp: nowSec + ERD_RENDER_TOKEN_TTL_SEC };
+  return formatErdRenderToken(c, createHmac('sha256', secret).update(erdRenderSigningInput(c)).digest('base64url'));
+}
+
+/** PDF 쪽 수 — 쪽 객체(/Type /Page) 수 */
+export function pdfPageCount(pdf: Buffer): number {
+  return (pdf.toString('latin1').match(/\/Type\s*\/Page(?![a-zA-Z])/g) ?? []).length;
+}
+
+/** PNG 픽셀 크기(IHDR) */
+export function pngSize(png: Buffer): { width: number; height: number } {
+  return { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+}
+
+const MM_PX = 96 / 25.4;
+
+export interface ErdRenderJob { url: string; format: 'pdf' | 'png' | 'svg'; options: ErdRenderOptions; timeoutMs?: number }
+
+/** 인쇄 화면을 열어 준비(window.__erdReady)를 기다린 뒤 형식대로 만든다 — 오류 · 시간 초과면 예외(파일 없음) */
+export async function renderErd(browser: Browser, job: ErdRenderJob): Promise<{ bytes: Buffer; meta: ErdRenderMeta }> {
+  const { widthMm, heightMm } = erdPageMm(job.options.paper, job.options.orient);
+  const ctx = await browser.newContext({ viewport: { width: Math.round(widthMm * MM_PX), height: Math.round(heightMm * MM_PX) } });
+  try {
+    const page = await ctx.newPage();
+    await page.goto(job.url, { waitUntil: 'load', timeout: job.timeoutMs ?? 60_000 });
+    const h = await page.waitForFunction(() => {
+      const w = globalThis as unknown as { __erdReady?: unknown; __erdError?: unknown };
+      return w.__erdError ? { error: String(w.__erdError) } : w.__erdReady ? { ready: w.__erdReady } : null;
+    }, undefined, { timeout: job.timeoutMs ?? 60_000 }).catch((e: Error) => { throw new Error(`인쇄 화면이 준비되지 않았습니다: ${e.message}`); });
+    const got = (await h.jsonValue()) as { error?: string; ready?: { pages?: unknown } };
+    if (got.error) throw new Error(`인쇄 화면 오류: ${got.error}`);
+    const said = Number(got.ready?.pages);
+    const base = { paper: job.options.paper, orient: job.options.orient, widthMm, heightMm, rendererVer: ERD_RENDERER_VER };
+    if (job.format === 'pdf') {
+      const bytes = await page.pdf({ width: `${widthMm}mm`, height: `${heightMm}mm`, printBackground: true, margin: { top: '0', right: '0', bottom: '0', left: '0' } });
+      const pages = pdfPageCount(bytes) || (Number.isInteger(said) && said > 0 ? said : 1);
+      return { bytes, meta: { ...base, pages, widthPx: null, heightPx: null } };
+    }
+    if (job.format === 'png') {
+      const bytes = await page.screenshot({ type: 'png', fullPage: true });
+      const s = pngSize(bytes);
+      return { bytes, meta: { ...base, pages: 1, widthPx: s.width, heightPx: s.height } };
+    }
+    // 브라우저 안에서 도는 함수 — worker는 DOM 타입 라이브러리를 쓰지 않으므로 필요한 모양만 적는다
+    interface El { getAttribute(n: string): string | null; getBoundingClientRect(): { width: number; height: number } }
+    interface Win { document: { querySelector(s: string): El | null }; XMLSerializer: new () => { serializeToString(e: El): string } }
+    const svg = await page.evaluate(() => {
+      const g = globalThis as unknown as Win;
+      const el = g.document.querySelector('svg[data-erd-root]');
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { text: new g.XMLSerializer().serializeToString(el), w: Number(el.getAttribute('width')) || Math.round(r.width), h: Number(el.getAttribute('height')) || Math.round(r.height) };
+    });
+    if (!svg) throw new Error('인쇄 화면에 svg[data-erd-root]가 없습니다');
+    const bytes = Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>\n${svg.text}\n`, 'utf8');
+    return { bytes, meta: { ...base, pages: 1, widthPx: Math.max(1, svg.w), heightPx: Math.max(1, svg.h) } };
+  } finally {
+    await ctx.close().catch(() => {});
+  }
+}
+
+/** HTML → PDF(A4, 가로면 landscape) — 테이블 정의서 · 개인정보 컬럼 목록 pdf. 외부 자원 없는 HTML만 넣는다 */
+export async function htmlToPdf(browser: Browser, html: string, o: { landscape?: boolean } = {}): Promise<Buffer> {
+  const ctx = await browser.newContext({ javaScriptEnabled: false });
+  try {
+    const page = await ctx.newPage();
+    await page.setContent(html, { waitUntil: 'load' });
+    return await page.pdf({ format: 'A4', landscape: !!o.landscape, printBackground: true, margin: { top: '12mm', right: '10mm', bottom: '12mm', left: '10mm' } });
+  } finally {
+    await ctx.close().catch(() => {});
+  }
+}

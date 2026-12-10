@@ -1,8 +1,9 @@
-// 테이블 정의서 만들기(T-P2-702 · OUT-R04) — 작업 줄 = outputs.exports 행(kind table_def, queued → running → done | failed — 0009 exports_guard가 전이를 막아 준다).
+// 산출물 만들기(T-P2-702 테이블 정의서 → T-P3-502 DDL 밖 모든 종류 — generators.ts · erd-render.ts) — 작업 줄 = outputs.exports 행(kind <> ddl, queued → running → done | failed — exports_guard가 전이를 막아 준다).
+// 작업 이름(outputs.table_def) · 임대 잠금 종류는 T-P2-702 그대로 둔다(이미 설치된 큐 · cron 이름). 파일 = FILES_DIR/exports/<id>.<형식>.
 // 깨우기: api가 행을 넣은 트랜잭션의 pg_notify(EXPORT_QUEUE_CHANNEL) → LISTEN(table-def-wake.ts) → 이 작업을 넣는다. 1분 cron은 안전망.
 // 한 번 돌 때 queued 행을 FOR UPDATE SKIP LOCKED로 하나씩 잡아 running → 사본 다시 읽기(행의 snapshot_id) → exceljs 스트리밍(WorkbookWriter)으로
 // FILES_DIR/exports/<id>.xlsx → done(file_key · file_sha256 · bytes). 실패면 파일을 지우고 failed. 시트 구성은 목업 outputs.html 167줄(기관 양식 FB-9는 사람 자료 대기).
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -11,8 +12,15 @@ import { and, asc, eq } from 'drizzle-orm';
 import type pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { schema, type Db } from '@neodb/db';
-import type { LogicalType } from '@neodb/domain';
+import type { Browser } from 'playwright-core';
+import {
+  ERD_RENDER_DEFAULTS, ERD_RENDER_NONCE_BYTES, EXPORT_FORMATS, exportKindSpec, type ErdRenderMeta, type ErdRenderOptions, type ExportFormat, type LogicalType,
+} from '@neodb/domain';
 import { physType } from '@neodb/rules';
+import {
+  changeLogSheets, complianceSheets, modelReviewSheets, pickModel, piiSheets, sheetsHtml, termUsageSheets, writeSheetsXlsx, type GenCtx, type GenModel, type OutSheet,
+} from './generators.js';
+import { erdPrintUrl, htmlToPdf, issueErdRenderToken, launchChromium, renderErd, workerErdSecret } from './erd-render.js';
 import { defineJob, type JobDefinition } from '../jobs/registry.js';
 import { keyPath } from '../intake/read-model-def.js';
 import { systemTypeMap } from '../intake/plan-context.js';
@@ -30,7 +38,7 @@ export const TABLE_DEF_HEADERS = ['컬럼명', '논리명', '타입', 'PK', '필
 export const TABLE_DEF_LIST_HEADERS = ['번호', '테이블명', '논리명', '컬럼 수', '설명'] as const;
 export const TABLE_DEF_LIST_SHEET = '목록';
 
-const X = schema.outputExports, SNAP = schema.snapshots, SYS = schema.systems, LT = schema.logicalTypes, DOM = schema.domains;
+const X = schema.outputExports, SNAP = schema.snapshots, SYS = schema.systems, LT = schema.logicalTypes, DOM = schema.domains, MV = schema.modelVersions;
 
 /* ---------- 시트 구성(순수) ---------- */
 
@@ -72,7 +80,7 @@ export function tableDefSheets(model: TableDefModel, c: TableDefCtx): TableSheet
 }
 
 /** 스트리밍으로 xlsx 쓰기 — 행마다 commit(메모리에 시트를 쌓지 않는다) */
-export async function writeTableDefXlsx(file: string, o: { title: string; sheets: readonly TableSheet[] }): Promise<void> {
+export async function writeTableDefXlsx(file: string, o: { title: string; sheets: readonly TableSheet[]; /** 테이블 시트마다 첫 줄 뒤에 붙일 표시(검토용 — 승인 전) */ mark?: string }): Promise<void> {
   const wb = new ExcelJS.stream.xlsx.WorkbookWriter({ filename: file, useStyles: true, useSharedStrings: false });
   wb.creator = 'NeoDB';
   const list = wb.addWorksheet(TABLE_DEF_LIST_SHEET);
@@ -82,7 +90,7 @@ export async function writeTableDefXlsx(file: string, o: { title: string; sheets
   list.commit();
   for (const s of o.sheets) {
     const ws = wb.addWorksheet(s.name);
-    ws.addRow([`${s.phys || '—'} ${s.logical}`]).commit();
+    ws.addRow([`${s.phys || '—'} ${s.logical}${o.mark ? ` · ${o.mark}` : ''}`]).commit();
     const h = ws.addRow([...TABLE_DEF_HEADERS]);
     h.font = { bold: true };
     h.commit();
@@ -100,6 +108,12 @@ export interface TableDefDeps {
   log?: { info(m: string, f?: Record<string, unknown>): void; warn(m: string, f?: Record<string, unknown>): void };
   /** 임대 연결을 꺼낼 풀 — 없으면 db의 $client(drizzle node-postgres) */
   pool?: pg.Pool;
+  /** 환경(CHROMIUM_PATH · ERD_PRINT_ORIGIN · ERD_RENDER_SECRET · WEB_PORT) — 없으면 process.env */
+  env?: Record<string, string | undefined>;
+  /** Chromium(ERD · PDF) — 없으면 runTableDefQueue가 필요할 때 한 번 띄우고 끝에 닫는다 */
+  browser?: () => Promise<Browser>;
+  /** 인쇄 화면 주소(시험용 — 없으면 erdPrintUrl) */
+  erdUrl?: (exportId: string, rt: string) => string;
 }
 
 const poolOf = (d: TableDefDeps): pg.Pool => {
@@ -156,10 +170,12 @@ async function claimOn(c: pg.PoolClient, db: Db): Promise<typeof X.$inferSelect 
   let id: string | undefined;
   await c.query('begin');
   try {
+    // T-P3-502 — DDL(요청에 바로 파일) 밖의 모든 종류. ERD는 같은 UPDATE에서 일회 렌더 nonce를 넣는다(D-095 ③ — 발급 = running으로 바꿀 때)
+    const nonce = randomBytes(ERD_RENDER_NONCE_BYTES).toString('base64url');
     const r = await c.query<{ id: string }>(`
-      update outputs.exports set status = 'running'
-      where id = (select id from outputs.exports where status = 'queued' and kind = 'table_def' order by at, id for update skip locked limit 1)
-      returning id`);
+      update outputs.exports set status = 'running', render_nonce = case when kind = 'erd' then $1 else null end
+      where id = (select id from outputs.exports where status = 'queued' and kind <> 'ddl' order by at, id for update skip locked limit 1)
+      returning id`, [nonce]);
     id = r.rows[0]?.id;
     if (id) await c.query(lockSql, [TABLE_DEF_LEASE_CLASS, id]);
     await c.query('commit');
@@ -175,18 +191,18 @@ async function claimOn(c: pg.PoolClient, db: Db): Promise<typeof X.$inferSelect 
 
 /** 회수에 성공한 행의 파일 — 쓰던 .part와 이름을 바꾼 .xlsx 둘 다(TP2702R1-04: 이름을 바꾼 뒤 done 전에 죽은 경우) */
 async function removeFiles(d: TableDefDeps, id: string): Promise<void> {
-  for (const k of [`exports/${id}.xlsx.part`, `exports/${id}.xlsx`]) await fs.rm(keyPath(d.filesDir, k), { force: true }).catch(() => {});
+  for (const f of EXPORT_FORMATS) for (const k of [`exports/${id}.${f}.part`, `exports/${id}.${f}`]) await fs.rm(keyPath(d.filesDir, k), { force: true }).catch(() => {});
 }
 
-/** 쥔 worker가 없는 running 행 회수 → failed(파일 지움). 임대 잠금을 잡을 수 있으면 쥔 쪽이 없다 */
+/** 쥔 worker가 없는 running 행 회수 → failed(파일 지움 · 렌더 nonce 비움). 임대 잠금을 잡을 수 있으면 쥔 쪽이 없다 */
 async function reclaimOn(d: TableDefDeps, c: pg.PoolClient): Promise<number> {
-  const rows = (await c.query<{ id: string }>("select id from outputs.exports where kind = 'table_def' and status = 'running'")).rows;
+  const rows = (await c.query<{ id: string }>("select id from outputs.exports where kind <> 'ddl' and status = 'running'")).rows;
   let n = 0;
   for (const { id } of rows) {
     const got = (await c.query<{ ok: boolean }>('select pg_try_advisory_lock($1, hashtext($2::text)) as ok', [TABLE_DEF_LEASE_CLASS, id])).rows[0]?.ok;
     if (!got) continue;
     try {
-      const r = await c.query("update outputs.exports set status = 'failed' where id = $1 and status = 'running'", [id]);
+      const r = await c.query("update outputs.exports set status = 'failed', render_nonce = null where id = $1 and status = 'running'", [id]);
       if (r.rowCount) {
         n++;
         await removeFiles(d, id);
@@ -202,14 +218,37 @@ async function reclaimOn(d: TableDefDeps, c: pg.PoolClient): Promise<number> {
 /** 회수만(작업 연결 하나) */
 export const reclaimStale = (d: TableDefDeps): Promise<number> => withJobConnection(d, (_db, c) => reclaimOn(d, c));
 
+/** 표지 줄 — 산출물 · 시스템 · 버전(확정본 | 제출 사본 — 검토용 · 승인 전) · 스냅숏(목업: 검토용은 모든 시트에 ‘검토용 — 승인 전’) */
+export const REVIEW_MARK = '검토용 — 승인 전';
+
+export function exportTitle(row: Pick<typeof X.$inferSelect, 'kind' | 'ver' | 'basisKind' | 'docId' | 'snapshotHash' | 'systemCode'>, system: string | undefined): string {
+  const v = row.basisKind === 'review' ? `v${row.ver} 제출 사본 · 결재 ${row.docId ?? ''} — ${REVIEW_MARK}` : `v${row.ver} 확정본`;
+  return `${exportKindSpec(row.kind).title} · ${system ?? row.systemCode} · ${v} · 스냅숏 sha256:${row.snapshotHash}`;
+}
+
+const genModelOf = (body: Record<string, unknown>): GenModel => ({
+  entities: Array.isArray(body.entities) ? (body.entities as GenModel['entities']) : [],
+  relations: Array.isArray(body.relations) ? (body.relations as GenModel['relations']) : [],
+  ...(body.extra && typeof body.extra === 'object' ? { extra: body.extra as Record<string, unknown> } : {}),
+});
+
+/** 테이블 정의서 시트 → PDF용 표(목록 + 테이블마다) */
+const tableDefOutSheets = (sheets: readonly TableSheet[]): OutSheet[] => [
+  { name: TABLE_DEF_LIST_SHEET, headers: TABLE_DEF_LIST_HEADERS, rows: sheets.map((s, i) => [String(i + 1), s.phys || '—', s.logical, String(s.rows.length), s.desc]) },
+  ...sheets.map((s) => ({ name: s.name, headers: TABLE_DEF_HEADERS, rows: s.rows })),
+];
+
 /**
- * 한 행 만들기 — done이면 파일 키, 실패면 failed(파일 지움).
- * broken = 작업 연결의 장애(withJobConnection) — XLSX를 쓰는 동안 임대를 잃었으면 해시 · 이름 바꾸기 전에 멈추고 .part를 지운다(F-477).
+ * 한 행 만들기(T-P3-502 — 종류별) — done이면 파일 키, 실패면 failed(파일 지움).
+ * entity_ids가 있으면 그 테이블만(pickModel — 시트 · 행). ERD는 이 행의 render_nonce로 일회 토큰을 만들어 인쇄 화면을 열고 render_meta를 채운다.
+ * broken = 작업 연결의 장애(withJobConnection) — 파일을 쓰는 동안 임대를 잃었으면 해시 · 이름 바꾸기 전에 멈추고 .part를 지운다(F-477).
  * 끊긴 연결로는 행을 갱신할 수 없으므로 행은 running으로 남고, 세션 잠금이 풀린 뒤 다른 worker가 회수한다.
  */
 export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, broken: () => Error | null = () => null): Promise<'done' | 'failed'> {
   const alive = () => { const err = broken(); if (err) throw err; };
-  const key = `exports/${row.id}.xlsx`;
+  const spec = exportKindSpec(row.kind);
+  const format = (row.format ?? spec.formats[0]) as ExportFormat;
+  const key = `exports/${row.id}.${format}`;
   const file = keyPath(d.filesDir, key);
   const tmp = `${file}.part`;
   try {
@@ -217,54 +256,117 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
     if (!s || s.hash !== row.snapshotHash) throw new Error('산출물의 스냅샷을 읽을 수 없습니다');
     const [sys] = await d.db.select({ name: SYS.name }).from(SYS).where(eq(SYS.code, row.systemCode));
     const [types, tm, doms] = await Promise.all([
-      logicalTypes(d.db), systemTypeMap(d.db, row.systemCode, row.dbms), d.db.select({ id: DOM.id, name: DOM.name }).from(DOM),
+      logicalTypes(d.db), systemTypeMap(d.db, row.systemCode, row.dbms),
+      d.db.select({ id: DOM.id, name: DOM.name, personal: DOM.personal, encrypted: DOM.encrypted }).from(DOM),
     ]);
-    // TP2702-06 — 행에 적힌 판(만들기 때 적용할 판) = 지금 타입 매핑 판이어야 그 판으로 만든 것이다. 그사이 바뀌었으면 failed(다시 만들기)
+    // TP2702-06 — 타입이 들어가는 산출물(입력 dbms): 행에 적힌 판 = 지금 타입 매핑 판이어야 그 판으로 만든 것이다. 그사이 바뀌었으면 failed(다시 만들기)
     const applied = tm.rev ?? 0;
-    if (applied !== row.typeRulesVer) throw new Error(`타입 규칙 판이 바뀌었습니다(행 ${row.typeRulesVer} · 지금 ${applied}) — 다시 만드세요`);
+    if (spec.inputs.includes('dbms') && applied !== row.typeRulesVer) throw new Error(`타입 규칙 판이 바뀌었습니다(행 ${row.typeRulesVer} · 지금 ${applied}) — 다시 만드세요`);
     const domName = new Map(doms.flatMap((x) => [[x.id, x.name] as const, [x.name, x.name] as const]));
-    const body = s.body as unknown as TableDefModel;
-    const model: TableDefModel = { entities: Array.isArray(body.entities) ? body.entities : [], ...(body.extra ? { extra: body.extra } : {}) };
-    const sheets = tableDefSheets(model, { dbms: row.dbms, systemCode: row.systemCode, types, typeMap: tm.map, domainName: (x) => domName.get(x) ?? null });
+    const both = (f: (x: (typeof doms)[number]) => boolean) => new Set(doms.filter(f).flatMap((x) => [x.id, x.name]));
+    const ctx: GenCtx = { dbms: row.dbms, domainName: (x) => domName.get(x) ?? null, personal: both((x) => x.personal), encrypted: both((x) => x.encrypted) };
+    const ids = row.entityIds.length ? row.entityIds : null;
+    const model = pickModel(genModelOf(s.body as Record<string, unknown>), ids);
+    const title = exportTitle(row, sys?.name);
     await fs.mkdir(path.dirname(file), { recursive: true });
-    const title = `테이블 정의서 · ${sys?.name ?? row.systemCode} · v${row.ver} ${row.basisKind === 'review' ? `제출 사본 · 결재 ${row.docId ?? ''} — 검토용` : '확정본'} · 스냅숏 sha256:${row.snapshotHash}`;
-    await writeTableDefXlsx(tmp, { title, sheets });
+    let meta: ErdRenderMeta | null = null;
+    let count = 0;
+    const out = async (sheets: OutSheet[]) => {
+      count = sheets.length;
+      if (format === 'xlsx') await writeSheetsXlsx(tmp, { title, sheets });
+      else if (format === 'html') await fs.writeFile(tmp, sheetsHtml({ title, sheets }), 'utf8');
+      else if (format === 'pdf') await fs.writeFile(tmp, await htmlToPdf(await browserOf(d), sheetsHtml({ title, sheets }), { landscape: true }));
+      else throw new Error(`${spec.title}은(는) ${format} 형식을 만들 수 없습니다`);
+    };
+    switch (row.kind) {
+      case 'table_def': {
+        const sheets = tableDefSheets(model as unknown as TableDefModel, { dbms: row.dbms, systemCode: row.systemCode, types, typeMap: tm.map, domainName: ctx.domainName });
+        count = sheets.length;
+        if (format === 'pdf') await out(tableDefOutSheets(sheets));
+        else await writeTableDefXlsx(tmp, { title, sheets, ...(row.basisKind === 'review' ? { mark: REVIEW_MARK } : {}) });
+        break;
+      }
+      case 'compliance': await out(complianceSheets(model, ctx)); break;
+      case 'term_usage': await out(termUsageSheets(model, ctx)); break;
+      case 'pii_cols': await out(piiSheets(model, ctx)); break;
+      case 'model_review': await out(modelReviewSheets(model, ctx)); break;
+      case 'change_log': {
+        const fromVer = (row.options as { fromVer?: number | null }).fromVer ?? null;
+        let prev: GenModel | null = null;
+        if (fromVer) {
+          const [p] = await d.db.select({ body: SNAP.body }).from(MV).innerJoin(SNAP, eq(SNAP.id, MV.snapshotId))
+            .where(and(eq(MV.areaId, row.areaId), eq(MV.ver, fromVer), eq(MV.state, 'confirmed')));
+          if (!p) throw new Error(`비교 기준 확정본 v${fromVer}을(를) 읽을 수 없습니다`);
+          prev = pickModel(genModelOf(p.body as Record<string, unknown>), ids);
+        }
+        await out(changeLogSheets(prev, model, fromVer));
+        break;
+      }
+      case 'erd': {
+        if (!row.renderNonce) throw new Error('ERD 렌더 nonce가 없습니다');
+        const secret = workerErdSecret(d.env ?? process.env);
+        if (!secret) throw new Error('ERD_RENDER_SECRET이 없습니다 — 공식 ERD를 그릴 수 없습니다');
+        const rt = issueErdRenderToken(row.id, row.renderNonce, secret);
+        const url = d.erdUrl ? d.erdUrl(row.id, rt) : erdPrintUrl(d.env ?? process.env, row.id, rt);
+        const opts = { ...ERD_RENDER_DEFAULTS, ...((row.options as { erd?: Partial<ErdRenderOptions> }).erd ?? {}) };
+        const r = await renderErd(await browserOf(d), { url, format: format as 'pdf' | 'png' | 'svg', options: opts });
+        await fs.writeFile(tmp, r.bytes);
+        meta = r.meta;
+        count = r.meta.pages;
+        break;
+      }
+      default: throw new Error(`worker가 만들지 않는 산출물입니다(${row.kind})`);
+    }
     alive();
     const [hash, st] = await Promise.all([sha256File(tmp), fs.stat(tmp)]);
     alive();
     await fs.rename(tmp, file);
-    const done = await d.db.update(X).set({ status: 'done', fileKey: key, fileSha256: hash, bytes: st.size }).where(and(eq(X.id, row.id), eq(X.status, 'running'))).returning({ id: X.id });
+    const done = await d.db.update(X).set({ status: 'done', fileKey: key, fileSha256: hash, bytes: st.size, ...(row.kind === 'erd' ? { renderMeta: meta as unknown as Record<string, unknown>, renderNonce: null } : {}) })
+      .where(and(eq(X.id, row.id), eq(X.status, 'running'))).returning({ id: X.id });
     if (!done.length) throw new Error('작업 행이 running이 아닙니다');
-    d.log?.info('테이블 정의서를 만들었습니다', { exportId: row.id, sheets: sheets.length, bytes: st.size });
+    d.log?.info(`${spec.title}을(를) 만들었습니다`, { exportId: row.id, format, parts: count, bytes: st.size });
     return 'done';
   } catch (e) {
     await fs.rm(tmp, { force: true }).catch(() => {});
     await fs.rm(file, { force: true }).catch(() => {});
-    await d.db.update(X).set({ status: 'failed' }).where(and(eq(X.id, row.id), eq(X.status, 'running'))).catch(() => {});
-    d.log?.warn('테이블 정의서를 만들지 못했습니다', { exportId: row.id, err: e instanceof Error ? e.message : String(e) });
+    await d.db.update(X).set({ status: 'failed', renderNonce: null }).where(and(eq(X.id, row.id), eq(X.status, 'running'))).catch(() => {});
+    d.log?.warn(`${spec.title}을(를) 만들지 못했습니다`, { exportId: row.id, err: e instanceof Error ? e.message : String(e) });
     return 'failed';
   }
 }
 
-/** 한 번 돌기 — 작업 연결 하나로 회수 → queued가 없을 때까지 하나씩(만드는 동안 그 연결이 임대를 쥔다) */
-export async function runTableDefQueue(d: TableDefDeps, o: { signal?: AbortSignal; max?: number } = {}): Promise<{ done: number; failed: number; stale: number }> {
-  return withJobConnection(d, async (db, c, broken) => {
-    const jd: TableDefDeps = { ...d, db };
-    const stale = await reclaimOn(d, c);
-    let done = 0, failed = 0;
-    for (let i = 0; i < (o.max ?? 1000) && !o.signal?.aborted; i++) {
-      const row = await claimOn(c, db);
-      if (!row) break;
-      // buildOne은 실패를 failed로 바꿔 돌려준다. 그래도 예외가 나면 withJobConnection이 연결을 버려 잠금이 함께 풀린다
-      if ((await buildOne(jd, row, broken)) === 'done') done++; else failed++;
-      const err = broken();
-      // 연결이 끊겼으면 잠금 해제를 보내지 않는다 — 연결을 버리면 세션 잠금이 풀리고, 남은 running 행은 다른 worker가 회수한다
-      if (err) throw err;
-      await c.query(unlockSql, [TABLE_DEF_LEASE_CLASS, row.id]);
-    }
-    return { done, failed, stale };
-  });
+/** Chromium — 주입(d.browser)이 있으면 그것, 없으면 이 실행에서 한 번 띄운다(runTableDefQueue가 끝에 닫는다) */
+async function browserOf(d: TableDefDeps): Promise<Browser> {
+  if (!d.browser) throw new Error('Chromium 준비 함수가 없습니다');
+  return d.browser();
 }
+
+/** 한 번 돌기 — 작업 연결 하나로 회수 → queued가 없을 때까지 하나씩(만드는 동안 그 연결이 임대를 쥔다). Chromium은 필요할 때 한 번 띄우고 끝에 닫는다 */
+export async function runTableDefQueue(d: TableDefDeps, o: { signal?: AbortSignal; max?: number } = {}): Promise<{ done: number; failed: number; stale: number }> {
+  let launched: Promise<Browser> | null = null;
+  const browser = d.browser ?? (() => (launched ??= launchChromium(d.env ?? process.env)));
+  try {
+    return await withJobConnection(d, async (db, c, broken) => {
+      const jd: TableDefDeps = { ...d, db, browser };
+      const stale = await reclaimOn(d, c);
+      let done = 0, failed = 0;
+      for (let i = 0; i < (o.max ?? 1000) && !o.signal?.aborted; i++) {
+        const row = await claimOn(c, db);
+        if (!row) break;
+        // buildOne은 실패를 failed로 바꿔 돌려준다. 그래도 예외가 나면 withJobConnection이 연결을 버려 잠금이 함께 풀린다
+        if ((await buildOne(jd, row, broken)) === 'done') done++; else failed++;
+        const err = broken();
+        // 연결이 끊겼으면 잠금 해제를 보내지 않는다 — 연결을 버리면 세션 잠금이 풀리고, 남은 running 행은 다른 worker가 회수한다
+        if (err) throw err;
+        await c.query(unlockSql, [TABLE_DEF_LEASE_CLASS, row.id]);
+      }
+      return { done, failed, stale };
+    });
+  } finally {
+    if (launched) await (await (launched as Promise<Browser>).catch(() => null))?.close().catch(() => {});
+  }
+}
+
 
 export function createTableDefJob(getDeps: () => TableDefDeps): JobDefinition<Record<string, never>> {
   return defineJob<Record<string, never>>({

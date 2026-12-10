@@ -109,7 +109,6 @@ export const OUTPUTS_SCHEMAS = {
       }
     }
   },
-
   "GateBFinding": {
     "type": "object",
     "additionalProperties": false,
@@ -442,8 +441,251 @@ export const OUTPUTS_SCHEMAS = {
     "type": "string",
     "enum": [
       "ddl",
-      "table_def"
-    ]
+      "table_def",
+      "compliance",
+      "term_usage",
+      "pii_cols",
+      "erd",
+      "model_review",
+      "change_log"
+    ],
+    "description": "산출물 종류(@neodb/domain EXPORT_KINDS — DDL + 목업 outputs.html 카드 순서): ddl DDL · table_def 테이블 정의서 · compliance 표준 준수검사 결과 · term_usage 용어 사용 현황 · pii_cols 개인정보 컬럼 목록 · erd ERD(공식, 서버 렌더) · model_review 모델 검토 결과 · change_log 변경 이력"
+  },
+  "ExportFormat": {
+    "type": "string",
+    "enum": [
+      "sql",
+      "xlsx",
+      "pdf",
+      "png",
+      "svg",
+      "html"
+    ],
+    "description": "파일 형식(@neodb/domain EXPORT_FORMATS — 확장자와 같다)"
+  },
+  "ErdRenderOptions": {
+    "type": "object",
+    "additionalProperties": false,
+    "description": "공식 ERD 옵션(@neodb/domain ErdRenderOptions) — 빠진 칸은 기본값 A3 · landscape · logical(목업 미리보기 ‘논리 ERD · A3 가로 1쪽’)",
+    "properties": {
+      "paper": {
+        "type": "string",
+        "enum": [
+          "A4",
+          "A3",
+          "A2",
+          "A1"
+        ],
+        "description": "용지(ISO 216)"
+      },
+      "orient": {
+        "type": "string",
+        "enum": [
+          "landscape",
+          "portrait"
+        ],
+        "description": "방향 — landscape 가로 · portrait 세로"
+      },
+      "notation": {
+        "type": "string",
+        "enum": [
+          "logical",
+          "physical"
+        ],
+        "description": "표기 — logical 논리 ERD · physical 물리 ERD(물리명 · 타입)"
+      }
+    }
+  },
+  "ErdRenderMeta": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "pages",
+      "paper",
+      "orient",
+      "widthMm",
+      "heightMm",
+      "widthPx",
+      "heightPx",
+      "rendererVer"
+    ],
+    "description": "공식 ERD 렌더 결과(@neodb/domain ErdRenderMeta · outputs.exports.render_meta) — worker가 done으로 바꿀 때 채운다",
+    "properties": {
+      "pages": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "쪽 수(PDF) — PNG · SVG는 1"
+      },
+      "paper": {
+        "type": "string",
+        "enum": [
+          "A4",
+          "A3",
+          "A2",
+          "A1"
+        ]
+      },
+      "orient": {
+        "type": "string",
+        "enum": [
+          "landscape",
+          "portrait"
+        ]
+      },
+      "widthMm": {
+        "type": "number",
+        "minimum": 0
+      },
+      "heightMm": {
+        "type": "number",
+        "minimum": 0
+      },
+      "widthPx": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 1,
+        "description": "PNG · SVG 픽셀 너비 — PDF는 null"
+      },
+      "heightPx": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 1,
+        "description": "PNG · SVG 픽셀 높이 — PDF는 null"
+      },
+      "rendererVer": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "ERD 렌더러 판(@neodb/domain ERD_RENDERER_VER)"
+      }
+    }
+  },
+  "ErdRenderInput": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "exportId",
+      "areaId",
+      "ver",
+      "basis",
+      "docId",
+      "snapshotHash",
+      "entityIds",
+      "format",
+      "options",
+      "titleBlock",
+      "model"
+    ],
+    "description": "공식 ERD 렌더 입력(@neodb/domain ErdRenderInput) — web 인쇄 전용 화면(/print/erd/:exportId)이 그린다. 인쇄 화면은 세션이 없어 사본 API를 부를 수 없으므로 그 사본 본문(model)을 함께 싣는다(D-096)",
+    "properties": {
+      "exportId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "areaId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "ver": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "basis": {
+        "type": "string",
+        "enum": [
+          "confirmed",
+          "review"
+        ]
+      },
+      "docId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "결재 문서 id — 없으면 null"
+      },
+      "snapshotHash": {
+        "type": "string",
+        "pattern": "^sha256:[0-9a-f]{64}$"
+      },
+      "entityIds": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": "선택한 테이블 — null = 업무 영역 전체"
+      },
+      "format": {
+        "type": "string",
+        "enum": [
+          "pdf",
+          "png",
+          "svg"
+        ]
+      },
+      "options": {
+        "$ref": "#/components/schemas/ErdRenderOptions"
+      },
+      "titleBlock": {
+        "type": "array",
+        "items": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "string"
+          }
+        },
+        "description": "표제란 [이름, 값] 줄(목업 erdTitle — 시스템 › 영역 · 버전 · 승인)"
+      },
+      "model": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "entities",
+          "relations",
+          "views",
+          "extra"
+        ],
+        "description": "그릴 모델(D-096 · @neodb/domain ErdRenderModel) — snapshotHash 사본 본문의 엔터티 · 관계 · 보기 배치 · extra를 그대로(선택 범위로 거르지 않은 원본 — 화면이 entityIds로 거른다). 칸 모양은 @neodb/model-doc 스냅샷과 같다",
+        "properties": {
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "엔터티(속성 포함 — 참조 사본 ref · 지운 항목 del도 원본 그대로)"
+          },
+          "relations": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "views": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "보기 — 엔터티 위치 · 크기 배치"
+          },
+          "extra": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "표준 표시 등 extra — 없으면 null"
+          }
+        }
+      }
+    }
   },
   "ExportStatus": {
     "type": "string",
@@ -464,9 +706,19 @@ export const OUTPUTS_SCHEMAS = {
       "kind": {
         "type": "string",
         "enum": [
-          "table_def"
+          "table_def",
+          "compliance",
+          "term_usage",
+          "pii_cols",
+          "erd",
+          "model_review",
+          "change_log"
         ],
-        "description": "지금은 테이블 정의서(xlsx)만 — DDL은 POST …/ddl/download"
+        "description": "만들 산출물(worker 작업 — DDL은 POST …/ddl/download)"
+      },
+      "format": {
+        "$ref": "#/components/schemas/ExportFormat",
+        "description": "파일 형식 — 없으면 그 종류의 첫 형식. 종류마다 만들 수 있는 형식(@neodb/domain EXPORT_KIND_SPECS — 목업 FMT): table_def = xlsx · pdf, compliance = xlsx, term_usage = xlsx, pii_cols = xlsx · pdf, erd = pdf · png · svg, model_review = xlsx, change_log = xlsx · html. 짝 밖이면 400 VALIDATION_FORMAT(detail { field: 'format', reason: 'format', allowed })"
       },
       "basis": {
         "type": "string",
@@ -486,9 +738,38 @@ export const OUTPUTS_SCHEMAS = {
         "type": "string",
         "maxLength": 64
       },
+      "scope": {
+        "type": "string",
+        "enum": [
+          "area",
+          "pick"
+        ],
+        "description": "범위 — area 업무 영역 전체(기본, entityIds를 보내면 400 VALIDATION_FORMAT detail { field: 'entityIds', reason: 'scopeArea' }) · pick 선택한 테이블(F-808 — 목업 outputs.html 118 ~ 127 트리 선택)"
+      },
+      "entityIds": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 2000,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": "선택한 테이블의 엔터티 id(model-doc 안정 id — model-doc은 id 길이를 묶지 않으므로 여기서도 길이 상한 없음, 빈 문자열만 거절. 요청 크기는 API 본문 상한이 묶는다) — scope = pick일 때만, 1 ~ 2,000개(@neodb/domain EXPORT_PICK_MAX). 빠지면 400 VALIDATION_REQUIRED_SELECT(field entityIds) · 상한 넘음 · 중복 · 빈 문자열 id는 400 VALIDATION_FORMAT(detail.reason tooMany · duplicate · blank) · 고른 사본에 없거나 참조(ref) 엔터티면 400 VALIDATION_FORMAT detail { field: 'entityIds', reason: 'unknownEntities', ids: [없는 id] }"
+      },
       "reason": {
         "type": "string",
-        "maxLength": 500
+        "maxLength": 500,
+        "description": "내려받기 사유(R-14) — pii_cols는 늘, 그 밖은 산출물에 개인정보 컬럼이 들어가면 필수: table_def · 물리 ERD(erd.notation = physical — 물리명 · 타입 열 표시)(400 VALIDATION_REQUIRED_INPUT field reason, @neodb/domain exportNeedsReason). 논리 ERD는 사유를 받지 않아도 된다(열을 싣지 않음 — pii_cols 비움). 감사 기록에 남는다"
+      },
+      "fromVer": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "변경 이력(change_log)만 — 비교 기준 확정본 버전(없으면 직전 확정본). 다른 종류에 보내면 400 VALIDATION_FORMAT(field fromVer)"
+      },
+      "erd": {
+        "$ref": "#/components/schemas/ErdRenderOptions",
+        "description": "ERD(erd)만 — 다른 종류에 보내면 400 VALIDATION_FORMAT(field erd)"
       }
     }
   },
@@ -518,7 +799,10 @@ export const OUTPUTS_SCHEMAS = {
       "reason",
       "by",
       "at",
-      "status"
+      "status",
+      "format",
+      "entityIds",
+      "renderMeta"
     ],
     "properties": {
       "id": {
@@ -636,6 +920,31 @@ export const OUTPUTS_SCHEMAS = {
       },
       "status": {
         "$ref": "#/components/schemas/ExportStatus"
+      },
+      "format": {
+        "$ref": "#/components/schemas/ExportFormat",
+        "description": "파일 형식 — T-P3-501 전 행(format 칸 비어 있음)은 그 종류의 첫 형식(ddl = sql, table_def = xlsx)"
+      },
+      "entityIds": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "type": "string"
+        },
+        "description": "선택한 테이블(scope = pick) — null = 업무 영역 전체"
+      },
+      "renderMeta": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ErdRenderMeta"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "ERD 렌더 결과 — erd가 done일 때만, 그 밖 null"
       },
       "byName": {
         "type": "string",
@@ -991,6 +1300,18 @@ export const OUTPUTS_OPS = {
           "type": "string",
           "format": "uuid"
         }
+      },
+      "X-NeoDB-Actor": {
+        "name": "X-NeoDB-Actor",
+        "in": "header",
+        "required": true,
+        "description": "행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[!-~]+$"
+        }
       }
     },
     "ok": {
@@ -1015,7 +1336,8 @@ export const OUTPUTS_OPS = {
         "application/sql; charset=utf-8": {
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "-- NeoDB · ERP 시스템 / 주문관리 · v3 확정본 · 신규 생성(CREATE)\n-- 공식 DDL · 기준 v3 확정본 · 결재 AP-2026-0012 · 스냅숏 sha256:9f2c41d051a1840fc701d3294ec31eeb8aa8410663f05b635229ab73c547de7f\n-- ORD 주문\nCREATE TABLE ERP.ORD (\n  ORD_NO              NUMBER(10) NOT NULL,\n  CONSTRAINT ORD_PK PRIMARY KEY (ORD_NO)\n);"
         }
       }
     }
@@ -1075,8 +1397,8 @@ export const OUTPUTS_OPS = {
     }
   },
   "exportsCreate": {
-    "summary": "산출물 만들기(테이블 정의서 xlsx) — worker 작업(202)",
-    "description": "권한: out.export + 열람 범위(§13.2): 담당 범위 밖 영역은 403 FORBIDDEN_SCOPE(BH-ddl-001). 결재 중 제출 사본(basis = review)은 신청자 · 결재 담당자만(appr-visibility — BH-ddl-005 · 035), 아니면 403 FORBIDDEN. 반려 · 회수 사본은 그 결재 문서를 볼 수 있는 사람만(BH-ddl-038). 기준은 확정본 · 결재 중 제출 사본만(아니면 409 CONFLICT_STATE). 개인정보 컬럼이 들어 있으면 reason 필수(400 VALIDATION_REQUIRED_INPUT). 같은 Idempotency-Key 재시도는 같은 작업. 만든 파일은 GET /api/v1/exports/{id}/file로 받는다(받을 때마다 감사).",
+    "summary": "산출물 만들기(테이블 정의서 · 준수검사 결과 · 용어 사용 현황 · 개인정보 컬럼 목록 · ERD · 모델 검토 결과 · 변경 이력) — worker 작업(202)",
+    "description": "권한: out.export + 열람 범위(§13.2): 담당 범위 밖 영역은 403 FORBIDDEN_SCOPE(BH-ddl-001). 결재 중 제출 사본(basis = review)은 신청자 · 결재 담당자만(appr-visibility — BH-ddl-005 · 035), 아니면 403 FORBIDDEN. 반려 · 회수 사본은 그 결재 문서를 볼 수 있는 사람만(BH-ddl-038). 기준은 확정본 · 결재 중 제출 사본만(아니면 409 CONFLICT_STATE). 개인정보 컬럼이 들어 있으면 reason 필수(400 VALIDATION_REQUIRED_INPUT) — 개인정보 컬럼 목록(pii_cols)은 늘 필수이고 DA · 기관 담당자 · 감리만(29 R-14 · @neodb/domain PII_EXPORT_ROLES, 그 밖은 403 FORBIDDEN detail { reason: 'piiRole' }). 본문 검사 = @neodb/domain checkExportCreate(형식 짝 · 범위 · entityIds · fromVer · erd · 사유) 뒤 사본을 읽어 entityIds가 그 사본에 있는지(400 VALIDATION_FORMAT reason unknownEntities). 감사(R-14): 만들 때 act ‘산출물 만들기 — <산출물>’( (검토용)) · why = 사유(있으면) + 출처 · after = kind · format · scope · entityCount · entityIds · piiCols · reason · basis · ver · docId · snapshotHash(@neodb/domain exportAuditAct · exportAuditAfter), 역할 제한 · 사유 없음으로 거절하면 같은 act에 result denied. 같은 Idempotency-Key 재시도는 같은 작업. 만든 파일은 GET /api/v1/exports/{id}/file로 받는다(받을 때마다 감사).",
     "params": {
       "areaId": {
         "name": "areaId",
@@ -1096,6 +1418,18 @@ export const OUTPUTS_OPS = {
           "maxLength": 128
         },
         "description": "같은 제출 재시도를 한 번만 처리하는 키(0006)"
+      },
+      "X-NeoDB-Actor": {
+        "name": "X-NeoDB-Actor",
+        "in": "header",
+        "required": true,
+        "description": "행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[!-~]+$"
+        }
       }
     },
     "ok": {
@@ -1164,7 +1498,7 @@ export const OUTPUTS_OPS = {
   },
   "exportsDownloadFile": {
     "summary": "산출물 파일 받기 — 받을 때마다 감사",
-    "description": "권한: out.export + 그 영역 열람 범위. 아직 끝나지 않았거나 실패한 작업은 409 CONFLICT_STATE. 권한이 바뀌었으면 403 FORBIDDEN_STALE_PERMISSION. 파일은 인증된 핸들러로만(§13.7).",
+    "description": "권한: out.export + 그 영역 열람 범위. 아직 끝나지 않았거나 실패한 작업은 409 CONFLICT_STATE. 권한이 바뀌었으면 403 FORBIDDEN_STALE_PERMISSION. 파일은 인증된 핸들러로만(§13.7). 개인정보 컬럼 목록(pii_cols)은 받을 때도 DA · 기관 담당자 · 감리만(403 FORBIDDEN detail { reason: 'piiRole' } — 만든 뒤 역할이 바뀐 경우). 감사(R-14): 받을 때마다 act ‘내려받기 — <산출물>’( (검토용)) · why = 사유(있으면) + 출처.",
     "params": {
       "id": {
         "name": "id",
@@ -1200,6 +1534,36 @@ export const OUTPUTS_OPS = {
           }
         }
       }
+    }
+  },
+  "exportsRenderInput": {
+    "summary": "공식 ERD 렌더 입력(worker 헤드리스 인쇄 화면 전용 — 일회 토큰)",
+    "description": "세션 없이 부른다(D-095 ③): 세션 쿠키를 보지 않고 쿼리 rt(일회 렌더 토큰)만으로 인증한다 — security 비움 · x-perm @public(허용 목록 사유: 토큰 전용). 사용자 · 브라우저가 부르는 경로가 아니다: worker가 queued → running으로 바꾸는 UPDATE에서 outputs.exports.render_nonce를 넣고, HMAC-SHA256(서버 비밀) 서명 { exportId, nonce, exp }(@neodb/domain erdRenderSigningInput · formatErdRenderToken, 수명 ERD_RENDER_TOKEN_TTL_SEC 120초)을 인쇄 경로 /print/erd/:exportId?rt=에 붙여 헤드리스 Chromium으로 연다. 검사 순서: parseErdRenderToken(없음 · 모양 → 401 missing · malformed) → 서명 시간 일정 비교(401 signature) → checkErdRenderClaims(경로 id와 다름 → 401 mismatch · 만료 → 401 expired) → @neodb/db consumeErdRenderNonce(id, nonce) — UPDATE 한 줄로 nonce를 비워 첫 사용만 1행. 0행이면 행을 다시 읽어 없음 404 notFound · running 아님 409 notRunning · 그 밖 409 consumed(@neodb/domain ERD_RENDER_TOKEN_REJECTS). 감사 없음(만들기 · 내려받기 감사가 남는다). 응답은 no-store",
+    "params": {
+      "id": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "description": "outputs.exports.id"
+      },
+      "rt": {
+        "name": "rt",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "description": "일회 렌더 토큰 <exportId>.<nonce>.<exp>.<서명>(@neodb/domain ERD_RENDER_TOKEN_PARAM · parseErdRenderToken). 빠지면 401 detail.reason missing"
+      }
+    },
+    "ok": {
+      "status": 200,
+      "description": "성공 — 렌더 입력(토큰은 이것으로 소비됨)"
     }
   }
 } as const;

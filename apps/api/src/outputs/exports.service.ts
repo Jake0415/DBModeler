@@ -1,10 +1,17 @@
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { Injectable } from '@nestjs/common';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
-import { schema, type DbTx } from '@neodb/db';
-import { DDL_BASIS_KINDS, DDL_RENDERER_VER, EXPORT_QUEUE_CHANNEL, type Actor } from '@neodb/domain';
-import { InjectDb, type Db } from '../common/db.provider.js';
+import { Inject, Injectable } from '@nestjs/common';
+import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm';
+import type { Pool } from 'pg';
+import { consumeErdRenderNonce, schema, type DbTx } from '@neodb/db';
+import {
+  DDL_BASIS_KINDS, DDL_RENDERER_VER, ERD_NOTATIONS, ERD_ORIENTS, ERD_PAPERS, ERD_RENDER_DEFAULTS, ERD_RENDER_TOKEN_REJECTS, ERD_RENDERER_VER, EXPORT_FORMATS, EXPORT_KINDS,
+  EXPORT_QUEUE_CHANNEL, EXPORT_SCOPES, PII_EXPORT_ROLES, ROLE_NAME, canExportKind, checkExportCreate, exportAuditAct, exportAuditAfter, exportFileName, exportKindSpec,
+  exportNeedsReason, snapHashLabel,
+  type Actor, type ErdRenderInput, type ErdRenderModel, type ErdRenderOptions, type ErdRenderTokenReject, type ExportCreateInput, type ExportFormat, type ExportKind, type ExportScope,
+} from '@neodb/domain';
+import { InjectDb, POOL, type Db } from '../common/db.provider.js';
+import { erdRenderSecret, verifyErdRenderToken } from './render-token.js';
 import { fail } from '../common/errors.js';
 import { filesDir, keyPath, recheckActor } from '../model-imports/access.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
@@ -13,31 +20,96 @@ import { REVIEW_STEPS, areaFor, basisCtx, resolveBasis, type BasisCtx, type Basi
 import { systemTypeMap } from '../model-imports/plan-context.js';
 import { appliedTypeRulesVer, badFormat, checkDownloadable, exportGate, malformed, type FileReply, type WriteOrigin } from './outputs.service.js';
 import {
-  contentDisposition, exportAct, exportWhy, insertExport, personalDomains, piiColumns, scopedEntities, tableDefFileName, toExport, userNames, writeAudit, type ExportDto, type ExportRow,
+  contentDisposition, exportWhy, insertExport, personalDomains, piiColumns, safeFilePart, scopedEntities, toExport, userNames, writeAudit, type AuditJsonObject, type ExportDto, type ExportRow,
 } from './outputs.sql.js';
 
 type Q = Db | DbTx;
-const X = schema.outputExports, D = schema.documents, SYS = schema.systems;
+const X = schema.outputExports, D = schema.documents, SYS = schema.systems, MV = schema.modelVersions, SNAP = schema.snapshots;
 export const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-export interface CreateInput { basis: BasisQuery; reason: string | null }
+export interface CreateInput { basis: BasisQuery; x: ExportCreateInput; reason: string | null }
 
-/** 만들기 본문(ExportCreate) — kind table_def만 */
+/** 거절 감사 한 줄(업무 트랜잭션 밖에서 result denied로) */
+interface DeniedAudit { act: string; target: string; why: string; sysCode: string; after: AuditJsonObject | null }
+
+/** 개인정보 산출물 역할 이름(403 piiRole 문구 — PII_EXPORT_ROLES 순서) */
+const PII_ROLE_NAMES = PII_EXPORT_ROLES.map((r) => ROLE_NAME[r]).join(' · ');
+
+/** 렌더 입력 거절 → 응답(ERD_RENDER_TOKEN_REJECTS — detail.reason = 키) */
+export function renderReject(k: ErdRenderTokenReject) {
+  const r = ERD_RENDER_TOKEN_REJECTS[k];
+  return fail(r.code, r.code === 'CONFLICT_STATE' ? { action: 'ERD를 그리기' } : undefined, { detail: { reason: k } });
+}
+
+/** 표제란(목업 outputs.html erdTitle — 시스템 › 영역 · 버전 · 승인) */
+export function erdTitleBlock(o: { system: string; area: string; ver: number; basis: 'confirmed' | 'review'; docId: string | null }): [string, string][] {
+  return [
+    ['시스템 › 영역', `${o.system} › ${o.area}`],
+    ['버전', o.basis === 'review' ? `v${o.ver} 제출 사본 · ${o.docId ?? '—'} — 검토용 · 승인 전(공식 아님)` : `v${o.ver} 확정본`],
+    ['승인', o.basis === 'review' ? '—' : o.docId ? `결재 ${o.docId}` : '결재 문서 기록 없음'],
+  ];
+}
+
+/** 렌더 입력의 모델 본문(D-096) — 사본 본문에서 그리는 데 쓰는 칸만(엔터티 · 관계 · 보기 배치 · extra), 거르지 않은 원본 */
+export function erdModelOf(body: Record<string, unknown>): ErdRenderModel {
+  const arr = (v: unknown) => (Array.isArray(v) ? (v as Record<string, unknown>[]) : []);
+  const extra = body.extra && typeof body.extra === 'object' && !Array.isArray(body.extra) ? (body.extra as Record<string, unknown>) : null;
+  return { entities: arr(body.entities), relations: arr(body.relations), views: arr(body.views), extra };
+}
+
+const CREATE_KEYS = ['kind', 'format', 'basis', 'ver', 'snap', 'scope', 'entityIds', 'reason', 'fromVer', 'erd'];
+const ERD_KEYS: Record<string, readonly string[]> = { paper: ERD_PAPERS, orient: ERD_ORIENTS, notation: ERD_NOTATIONS };
+const PROBLEM_LABEL: Record<string, string> = { entityIds: '선택한 테이블', reason: '사유', format: '파일 형식', kind: '산출물 종류', fromVer: '비교 기준 버전', erd: 'ERD 옵션' };
+const isInt1 = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 1;
+
+/**
+ * 만들기 본문(ExportCreate · T-P3-501 계약) — ① 모양(모르는 칸 · kind 없음 400 VALIDATION_MALFORMED, 칸 타입 · enum 400 VALIDATION_FORMAT) →
+ * ② 업무 검사 @neodb/domain checkExportCreate(형식 짝 · 범위 · entityIds 개수 · 중복 · 빈 id · 종류 밖 칸 · 사유 길이).
+ * 개인정보 컬럼 목록의 ‘사유 없음’만은 여기서 거절하지 않는다 — 역할 제한(403 piiRole)을 먼저 보고 거절을 감사(denied)에 남기려고 서비스가 exportNeedsReason으로 본다.
+ * 검사 순서(F-473): 권한 가드(@Can out.export — 403)가 본문보다 먼저다(조회 전용 계정의 잘못된 본문도 403). 그 뒤 본문 400 → 범위 · 기준 → 역할 제한 403 piiRole → 사본 검사 400.
+ */
 export function parseCreate(v: unknown): CreateInput {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw malformed();
   const o = v as Record<string, unknown>;
-  for (const k of Object.keys(o)) if (!['kind', 'basis', 'ver', 'snap', 'reason'].includes(k)) throw malformed(k);
+  for (const k of Object.keys(o)) if (!CREATE_KEYS.includes(k)) throw malformed(k);
   if (o.kind === undefined || o.kind === null) throw malformed('kind');
-  if (o.kind !== 'table_def') throw badFormat('kind');
+  if (typeof o.kind !== 'string' || !(EXPORT_KINDS as readonly string[]).includes(o.kind)) throw badFormat('kind');
+  if (o.format !== undefined && (typeof o.format !== 'string' || !(EXPORT_FORMATS as readonly string[]).includes(o.format))) throw badFormat('format');
   if (o.basis !== undefined && (typeof o.basis !== 'string' || !(DDL_BASIS_KINDS as readonly string[]).includes(o.basis))) throw badFormat('basis');
-  if (o.ver !== undefined && (typeof o.ver !== 'number' || !Number.isInteger(o.ver) || o.ver < 1)) throw badFormat('ver');
+  if (o.ver !== undefined && !isInt1(o.ver)) throw badFormat('ver');
   if (o.snap !== undefined && o.snap !== null && (typeof o.snap !== 'string' || o.snap.length > 64)) throw badFormat('snap');
-  if (o.reason !== undefined && o.reason !== null && (typeof o.reason !== 'string' || o.reason.length > 500)) throw badFormat('reason');
+  if (o.scope !== undefined && (typeof o.scope !== 'string' || !(EXPORT_SCOPES as readonly string[]).includes(o.scope))) throw badFormat('scope');
+  if (o.entityIds !== undefined && (!Array.isArray(o.entityIds) || o.entityIds.some((x) => typeof x !== 'string'))) throw badFormat('entityIds');
+  if (o.reason !== undefined && o.reason !== null && typeof o.reason !== 'string') throw badFormat('reason');
+  if (o.fromVer !== undefined && !isInt1(o.fromVer)) throw badFormat('fromVer');
+  if (o.erd !== undefined) {
+    if (!o.erd || typeof o.erd !== 'object' || Array.isArray(o.erd)) throw badFormat('erd');
+    for (const [k, val] of Object.entries(o.erd as Record<string, unknown>)) if (!ERD_KEYS[k] || typeof val !== 'string' || !ERD_KEYS[k]!.includes(val)) throw badFormat('erd');
+  }
+  const x: ExportCreateInput = {
+    kind: o.kind as ExportKind,
+    ...(o.format !== undefined ? { format: o.format as ExportFormat } : {}),
+    ...(o.scope !== undefined ? { scope: o.scope as ExportScope } : {}),
+    ...(o.entityIds !== undefined ? { entityIds: o.entityIds as string[] } : {}),
+    ...(typeof o.reason === 'string' ? { reason: o.reason } : {}),
+    ...(o.fromVer !== undefined ? { fromVer: o.fromVer as number } : {}),
+    ...(o.erd !== undefined ? { erd: o.erd as Partial<ErdRenderOptions> } : {}),
+  };
+  const p = checkExportCreate(x);
+  if (p && !(p.code === 'VALIDATION_REQUIRED_INPUT' && p.detail.field === 'reason')) {
+    const label = PROBLEM_LABEL[p.detail.field] ?? p.detail.field;
+    throw fail(p.code, { label }, { field: p.detail.field, ...(p.code === 'VALIDATION_FORMAT' ? { detail: p.detail } : {}) });
+  }
   const reason = typeof o.reason === 'string' && o.reason.trim() ? o.reason.trim() : null;
   return {
     basis: { ...(o.basis ? { basis: o.basis as BasisQuery['basis'] } : {}), ...(o.ver !== undefined ? { ver: o.ver as number } : {}), ...(o.snap ? { snap: o.snap as string } : {}) },
-    reason,
+    x, reason,
   };
+}
+
+/** 파일 형식 → Content-Type */
+export function exportContentType(f: ExportFormat): string {
+  return { sql: 'application/sql; charset=utf-8', xlsx: XLSX_TYPE, pdf: 'application/pdf', png: 'image/png', svg: 'image/svg+xml', html: 'text/html; charset=utf-8' }[f];
 }
 
 /** 목록 커서 — (at 마이크로초 문자열, id) base64url */
@@ -63,7 +135,7 @@ export function decodeCursor(c: string): { at: string; id: string } {
 
 @Injectable()
 export class ExportsService {
-  constructor(@InjectDb() private readonly db: Db) {}
+  constructor(@InjectDb() private readonly db: Db, @Inject(POOL) private readonly pool: Pool) {}
 
   /** 멱등 키 범위 검사(가드 다음 · 키 잡기 전) — 영역 범위 · out.export */
   async assertCreateScope(me: Actor, areaId: string): Promise<void> {
@@ -87,31 +159,91 @@ export class ExportsService {
     return rows.map((r) => toExport(r, names.get(r.by), r.docId && seen.has(r.docId) ? r.docId : null));
   }
 
+  /** 거절 감사(R-14 · AUDIT_TX_RULE denied = 자기 트랜잭션) — 업무 트랜잭션이 되돌려진 뒤 따로 쓴다 */
+  private async writeDenied(me: Actor, o: WriteOrigin, d: DeniedAudit | undefined): Promise<void> {
+    if (!d) return;
+    await this.db.transaction((tx) => writeAudit(tx, me, o.ip, { ...d, result: 'denied' }));
+  }
+
   /**
-   * 테이블 정의서 만들기(OUT-R04) — 한 트랜잭션: 범위 · out.export → 기준(work · ended 409) → 개인정보 사유(400 reason) → 실행자 재검사 →
-   * outputs.exports 행(queued — 작업 줄) → pg_notify(EXPORT_QUEUE_CHANNEL, id)(커밋될 때 전달). worker가 만든다.
+   * 산출물 만들기(OUT-R04 · T-P3-502) — 한 트랜잭션: 범위 · out.export → 기준(work · ended 409) → 역할 제한(403 piiRole, 감사 denied) →
+   * 선택한 테이블이 사본에 있는지(400 unknownEntities) → 개인정보 사유(exportNeedsReason — 400 reason, 감사 denied) → 실행자 재검사 →
+   * outputs.exports 행(queued — 작업 줄 · format · entity_ids · options) → 감사(산출물 만들기 — after는 범위 · 개수만, 사유는 why에 한 번 — F-1015) →
+   * pg_notify(EXPORT_QUEUE_CHANNEL, id)(커밋될 때 전달). worker가 만든다.
    */
   async create(me: Actor, areaId: string, body: unknown, o: WriteOrigin): Promise<ExportDto> {
     const input = parseCreate(body);
-    return this.db.transaction(async (tx) => {
-      const b = await basisCtx(tx, me);
-      const { area, system } = await areaFor(tx, b, areaId, 'model.view', '산출물을 만들기');
-      exportGate(b, area, '산출물을 만들기');
-      const basis = await resolveBasis(tx, b, area, system, input.basis, true);
-      checkDownloadable(basis, '산출물을 만들기');
-      const pii = piiColumns(scopedEntities(basis.model, 'area', []), await personalDomains(tx));
-      if (pii.length && !input.reason) throw fail('VALIDATION_REQUIRED_INPUT', { label: '사유' }, { field: 'reason', detail: { piiCount: pii.length } });
-      await recheckActor(tx, me, o, [{ pid: 'out.export', system: system.code }]);
-      // TP2702-06 — worker가 만들 때 쓰는 판 = 지금 시스템 타입 매핑 판(사본 판으로 다시 계산할 수 없다). worker는 그사이 판이 바뀌면 failed
-      const tm = await systemTypeMap(tx, system.code, system.dbms);
-      const row = await insertExport(tx, {
-        kind: 'table_def', system, areaId: area.id, basis: { ...basis, typeRulesVer: appliedTypeRulesVer(tm.rev) }, preset: null, options: { scope: 'area' },
-        fileName: tableDefFileName({ area: area.name, ver: basis.ver, basis: basis.kind }), fileSha256: null, bytes: null, lineCount: null,
-        piiCols: pii, reason: input.reason, by: me.id, status: 'queued', rendererVer: DDL_RENDERER_VER,
+    const kind = input.x.kind;
+    const spec = exportKindSpec(kind);
+    const st: { denied?: DeniedAudit } = {};
+    try {
+      return await this.db.transaction(async (tx) => {
+        const b = await basisCtx(tx, me);
+        const { area, system } = await areaFor(tx, b, areaId, 'model.view', '산출물을 만들기');
+        exportGate(b, area, '산출물을 만들기');
+        const basis = await resolveBasis(tx, b, area, system, input.basis, true);
+        checkDownloadable(basis, '산출물을 만들기');
+        const bk = basis.kind as 'confirmed' | 'review';
+        const format = input.x.format ?? spec.formats[0]!;
+        const pick = input.x.scope === 'pick';
+        const ids = pick ? [...(input.x.entityIds ?? [])] : [];
+        const erd: ErdRenderOptions | undefined = kind === 'erd' ? { ...ERD_RENDER_DEFAULTS, ...input.x.erd } : undefined;
+        const fileName = exportFileName({ model: safeFilePart(area.name), kind, ver: basis.ver, basis: bk, format });
+        const src = { system: system.name, ver: basis.ver, basis: bk, docId: basis.docId, hash: `sha256:${basis.snapshotHex}` };
+        const act = exportAuditAct('create', kind, bk);
+        const after = (pii: number): AuditJsonObject => {
+          // F-1015 — after에는 범위 · 선택 개수만(선택 id 목록 · 자유 입력 사유는 싣지 않는다 — 사유는 why에 한 번)
+          const { entityIds: _ids, reason: _reason, ...rest } = exportAuditAfter({
+            kind, format, entityIds: pick ? ids : null, piiCols: pii, reason: input.reason, basis: bk, ver: basis.ver, docId: basis.docId, snapshotHash: src.hash,
+          });
+          return rest as AuditJsonObject;
+        };
+        const deny = (e: Error, pii: number, why: string) => { st.denied = { act, target: fileName, sysCode: system.code, why, after: after(pii) }; return e; };
+        if (!canExportKind(me.roles, kind)) {
+          throw deny(fail('FORBIDDEN', { roles: PII_ROLE_NAMES, action: `${spec.title}을(를) 내려받기` }, { detail: { reason: 'piiRole' } }), 0, `${exportWhy({ ...src, pii: 0, reason: null })} · 거절: 역할 제한`);
+        }
+        const live = scopedEntities(basis.model, 'area', []);
+        let ents = live;
+        if (pick) {
+          const have = new Set(live.map((e) => e.id));
+          const unknown = ids.filter((id) => !have.has(id));
+          if (unknown.length) throw fail('VALIDATION_FORMAT', { label: '선택한 테이블' }, { field: 'entityIds', detail: { field: 'entityIds', reason: 'unknownEntities', ids: unknown } });
+          const want = new Set(ids);
+          ents = live.filter((e) => want.has(e.id));
+        }
+        // 개인정보 열을 싣는 산출물만 pii_cols를 적는다 — never 종류 · 논리 ERD는 비움(DB exports_pii_reason_ck · exportNeedsReason)
+        const carries = spec.reason !== 'never' && !(kind === 'erd' && erd!.notation !== 'physical');
+        const pii = carries ? piiColumns(ents, await personalDomains(tx)) : [];
+        if (exportNeedsReason(kind, pii.length, erd) && !input.reason) {
+          throw deny(fail('VALIDATION_REQUIRED_INPUT', { label: '사유' }, { field: 'reason', detail: { piiCount: pii.length } }), pii.length,
+            `${exportWhy({ ...src, pii: 0, reason: null })}${pii.length ? ` · 개인정보 ${pii.length}개` : ''} · 거절: 사유 없음`);
+        }
+        const fromVer = kind === 'change_log' ? await this.changeFromVer(tx, area.id, basis.ver, input.x.fromVer) : undefined;
+        await recheckActor(tx, me, o, [{ pid: 'out.export', system: system.code }]);
+        // TP2702-06 — worker가 만들 때 쓰는 판 = 지금 시스템 타입 매핑 판(사본 판으로 다시 계산할 수 없다). worker는 그사이 판이 바뀌면 failed
+        const tm = await systemTypeMap(tx, system.code, system.dbms);
+        const row = await insertExport(tx, {
+          kind, system, areaId: area.id, basis: { ...basis, typeRulesVer: appliedTypeRulesVer(tm.rev) }, preset: null,
+          options: { scope: pick ? 'pick' : 'area', ...(erd ? { erd } : {}), ...(fromVer !== undefined ? { fromVer } : {}) },
+          fileName, fileSha256: null, bytes: null, lineCount: null, piiCols: pii, reason: input.reason, by: me.id, status: 'queued',
+          rendererVer: kind === 'erd' ? ERD_RENDERER_VER : DDL_RENDERER_VER, format, entityIds: ids,
+        });
+        await writeAudit(tx, me, o.ip, { act, target: fileName, sysCode: system.code, why: exportWhy({ ...src, pii: pii.length, reason: input.reason }), after: after(pii.length) });
+        await tx.execute(sql`select pg_notify(${EXPORT_QUEUE_CHANNEL}, ${row.id})`);
+        return (await this.dtos(tx, b, [row]))[0]!;
       });
-      await tx.execute(sql`select pg_notify(${EXPORT_QUEUE_CHANNEL}, ${row.id})`);
-      return (await this.dtos(tx, b, [row]))[0]!;
-    });
+    } catch (e) {
+      await this.writeDenied(me, o, st.denied);
+      throw e;
+    }
+  }
+
+  /** 변경 이력 비교 기준 — fromVer(그 영역의 확정본이고 기준 버전보다 앞) 또는 직전 확정본. 없으면 null(worker가 ‘비교할 이전 확정본 없음’) */
+  private async changeFromVer(tx: DbTx, areaId: string, ver: number, want: number | undefined): Promise<number | null> {
+    const rows = await tx.select({ ver: MV.ver }).from(MV).where(and(eq(MV.areaId, areaId), eq(MV.state, 'confirmed'), lt(MV.ver, ver))).orderBy(desc(MV.ver));
+    if (want === undefined) return rows[0]?.ver ?? null;
+    if (!rows.some((r) => r.ver === want)) throw fail('VALIDATION_FORMAT', { label: '비교 기준 버전' }, { field: 'fromVer', detail: { field: 'fromVer', reason: 'notConfirmed' } });
+    return want;
   }
 
   /** 영역 산출물 기록(최근 순 · cursor) — review 기준 행은 그 문서를 볼 수 있는 사람에게만 */
@@ -173,10 +305,28 @@ export class ExportsService {
    * review 기준인데 그 문서가 반려 · 회수됐으면 409(완료로 확정본이 됐으면 허용) → 실행자 재검사 → 감사(받을 때마다) → 커밋 뒤 스트리밍.
    */
   async downloadFile(me: Actor, id: string, o: WriteOrigin): Promise<FileReply> {
+    const st: { denied?: DeniedAudit } = {};
+    try {
+      return await this.downloadFileTx(me, id, o, st);
+    } catch (e) {
+      await this.writeDenied(me, o, st.denied);
+      throw e;
+    }
+  }
+
+  private async downloadFileTx(me: Actor, id: string, o: WriteOrigin, dn: { denied?: DeniedAudit }): Promise<FileReply> {
     const root = filesDir();
     const got = await this.db.transaction(async (tx) => {
       const b = await basisCtx(tx, me);
       const { row, system } = await this.rowFor(tx, b, id, 'out.export', '산출물을 내려받기', true);
+      // 개인정보 컬럼 목록은 받을 때도 DA · 기관 담당자 · 감리만(만든 뒤 역할이 바뀐 경우) — 거절은 감사 denied
+      if (!canExportKind(me.roles, row.kind)) {
+        dn.denied = {
+          act: exportAuditAct('download', row.kind, row.basisKind), target: row.fileName, sysCode: row.systemCode, after: null,
+          why: `${exportWhy({ system: system.name, ver: row.ver, basis: row.basisKind, docId: null, hash: `sha256:${row.snapshotHash}`, pii: 0, reason: null })} · 거절: 역할 제한`,
+        };
+        throw fail('FORBIDDEN', { roles: PII_ROLE_NAMES, action: `${exportKindSpec(row.kind).title}을(를) 내려받기` }, { detail: { reason: 'piiRole' } });
+      }
       if (row.status !== 'done' || !row.fileKey) throw fail('CONFLICT_STATE', { action: '산출물을 내려받기' }, { detail: { status: row.status } });
       if (row.basisKind === 'review' && row.docId) {
         const [d] = await tx.select({ step: D.step }).from(D).where(eq(D.id, row.docId)).for('share');
@@ -190,7 +340,7 @@ export class ExportsService {
       const [s] = await tx.select({ name: SYS.name }).from(SYS).where(eq(SYS.code, row.systemCode));
       const seen = row.docId ? await this.visibleDocs(tx, b, [row.docId]) : new Set<string>();
       await writeAudit(tx, me, o.ip, {
-        act: exportAct(row.kind, row.basisKind), target: row.fileName, sysCode: row.systemCode,
+        act: exportAuditAct('download', row.kind, row.basisKind), target: row.fileName, sysCode: row.systemCode,
         why: exportWhy({
           system: s?.name ?? system.name, lines: row.kind === 'ddl' ? row.lineCount : null, ver: row.ver, basis: row.basisKind,
           docId: row.docId && seen.has(row.docId) ? row.docId : null, hash: `sha256:${row.snapshotHash}`, pii: row.piiCols.length, reason: row.reason,
@@ -199,8 +349,35 @@ export class ExportsService {
       return { file, bytes: st.size, row };
     });
     return {
-      body: createReadStream(got.file), contentType: got.row.kind === 'ddl' ? 'application/sql; charset=utf-8' : XLSX_TYPE,
+      body: createReadStream(got.file), contentType: exportContentType(got.row.format ?? exportKindSpec(got.row.kind).formats[0]!),
       disposition: contentDisposition(got.row.fileName), exportId: got.row.id, bytes: got.bytes,
+    };
+  }
+
+  /**
+   * 렌더 입력(D-095 ③ · T-P3-502) — 세션 없이 일회 토큰으로. 순서: 토큰 없음 · 모양 · 서명 · 경로 id · 만료(행 조회 전 — 모두 401) →
+   * consumeErdRenderNonce(UPDATE 한 줄 — 첫 사용만 1행) → 0행이면 행을 읽어 없음 404 · running 아님 409 notRunning · 그 밖 409 consumed.
+   * 감사 없음(만들기 · 내려받기 감사가 남는다). 토큰 · 비밀 값은 로그 · 응답에 싣지 않는다.
+   */
+  async renderInput(id: string, rt: unknown): Promise<ErdRenderInput> {
+    const v = verifyErdRenderToken(typeof rt === 'string' ? rt : null, id, erdRenderSecret(), Math.floor(Date.now() / 1000));
+    if (!v.ok) throw renderReject(v.reason);
+    const key = v.claims.exportId.toLowerCase();
+    const consumed = await consumeErdRenderNonce(this.pool, key, v.claims.nonce);
+    const [row] = await this.db.select().from(X).where(eq(X.id, key));
+    if (!row) throw renderReject('notFound');
+    if (!consumed) throw renderReject(row.status !== 'running' ? 'notRunning' : 'consumed');
+    const [s] = await this.db.select({ name: SYS.name }).from(SYS).where(eq(SYS.code, row.systemCode));
+    const [a] = await this.db.select({ name: schema.areas.name }).from(schema.areas).where(eq(schema.areas.id, row.areaId));
+    const [snap] = await this.db.select({ body: SNAP.body, hash: SNAP.hash }).from(SNAP).where(eq(SNAP.id, row.snapshotId));
+    if (!snap || snap.hash !== row.snapshotHash) throw new Error(`산출물의 스냅샷을 읽을 수 없습니다: ${row.id}`);
+    const opts = { ...ERD_RENDER_DEFAULTS, ...((row.options as { erd?: Partial<ErdRenderOptions> }).erd ?? {}) };
+    const fmt = (row.format ?? 'pdf') as ErdRenderInput['format'];
+    return {
+      exportId: row.id, areaId: row.areaId, ver: row.ver, basis: row.basisKind, docId: row.docId, snapshotHash: snapHashLabel(row.snapshotHash),
+      entityIds: row.entityIds.length ? [...row.entityIds] : null, format: fmt, options: opts,
+      titleBlock: erdTitleBlock({ system: s?.name ?? row.systemCode, area: a?.name ?? '', ver: row.ver, basis: row.basisKind, docId: row.docId }),
+      model: erdModelOf(snap.body),
     };
   }
 }

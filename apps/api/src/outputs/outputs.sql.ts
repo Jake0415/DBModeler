@@ -3,7 +3,10 @@
  */
 import { and, eq, inArray } from 'drizzle-orm';
 import { insertAudit, schema, type DbTx } from '@neodb/db';
-import { snapHashLabel, type Actor, type DdlBasisKind, type ExportKind, type ExportStatus } from '@neodb/domain';
+import { exportKindSpec, snapHashLabel, type Actor, type DdlBasisKind, type ErdRenderMeta, type ExportFormat, type ExportKind, type ExportStatus } from '@neodb/domain';
+
+/** 감사 before · after 칸 모양(@neodb/db AuditRowInput) */
+export type AuditJsonObject = NonNullable<Parameters<typeof insertAudit>[1]['after']>;
 import type { DdlLine } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { REVIEW_STEPS, type Basis, type BasisModel, type SystemInfo } from './basis.js';
@@ -76,12 +79,13 @@ export function exportWhy(o: { system: string; lines?: number | null; ver: numbe
     ? `v${o.ver} 제출 사본 · 결재 ${o.docId ?? '—'} — 검토용`
     : o.docId ? `결재 ${o.docId}` : `v${o.ver} 확정본 · 결재 문서 기록 없음`;
   const parts = [o.system, ...(o.lines != null ? [`${o.lines}줄`] : []), src, `스냅숏 ${o.hash}`];
-  return parts.join(' · ') + (o.pii > 0 ? ` · 개인정보 ${o.pii}개 · 사유 ${o.reason ?? ''}` : '');
+  // F-1015 — 사유는 why에 한 번(개인정보 열이 없어도 받은 사유는 남긴다 — 감사 after에는 싣지 않는다)
+  return parts.join(' · ') + (o.pii > 0 ? ` · 개인정보 ${o.pii}개` : '') + (o.pii > 0 || o.reason ? ` · 사유 ${o.reason ?? ''}` : '');
 }
 
-export async function writeAudit(tx: DbTx, actor: Actor, ip: string | null, a: { act: string; target: string; why: string; sysCode: string }): Promise<void> {
+export async function writeAudit(tx: DbTx, actor: Actor, ip: string | null, a: { act: string; target: string; why: string; sysCode: string; after?: AuditJsonObject | null; result?: 'ok' | 'denied' }): Promise<void> {
   // 감사 실패는 업무 변경(산출물 행)과 함께 되돌린다 — x-errors에 SERVER_AUDIT_FAILED가 없어 500 SERVER_INTERNAL
-  await insertAudit(tx, { actor: { id: actor.id, name: actor.name }, ip, kind: 'work', act: a.act, target: a.target, why: a.why, sysCode: a.sysCode, before: null, after: null });
+  await insertAudit(tx, { actor: { id: actor.id, name: actor.name }, ip, kind: 'work', act: a.act, target: a.target, why: a.why, sysCode: a.sysCode, before: null, after: a.after ?? null, ...(a.result ? { result: a.result } : {}) });
 }
 
 /* ---------- 산출물 행 ---------- */
@@ -90,6 +94,8 @@ export interface ExportInsert {
   kind: ExportKind; system: SystemInfo; areaId: string; basis: Basis; preset: 'create' | 'alter' | null; options: Record<string, unknown>;
   fileName: string; fileSha256: string | null; bytes: number | null; lineCount: number | null; piiCols: string[]; reason: string | null;
   by: string; status: ExportStatus; rendererVer: number;
+  /** T-P3-501 — 파일 형식(없으면 비움 = 그 종류의 첫 형식, 옛 종류만) · 선택한 테이블(빈 배열 = 업무 영역 전체) */
+  format?: ExportFormat | null; entityIds?: readonly string[];
 }
 
 /** 대조 실패(버그) — 500 */
@@ -117,6 +123,7 @@ export async function insertExport(tx: DbTx, x: ExportInsert): Promise<ExportRow
     snapshotId: b.snapshotId, snapshotHash: b.snapshotHex, dbms: x.system.dbms, preset: x.preset, options: x.options,
     typeRulesVer: b.typeRulesVer, namingTemplateId: b.namingTemplate.id, namingTemplateVer: b.namingTemplate.ver, rendererVer: x.rendererVer,
     fileName: x.fileName, fileSha256: x.fileSha256, bytes: x.bytes, lineCount: x.lineCount, piiCols: x.piiCols, reason: x.reason, by: x.by, status: x.status,
+    format: x.format ?? null, entityIds: [...(x.entityIds ?? [])],
   }).returning();
   return row!;
 }
@@ -125,6 +132,7 @@ export interface ExportDto {
   id: string; kind: ExportKind; systemCode: string; areaId: string; ver: number; basisKind: 'confirmed' | 'review'; docId: string | null; snapshotHash: string;
   dbms: ExportRow['dbms']; preset: ExportRow['preset']; options: Record<string, unknown>; typeRulesVer: number; namingTemplate: { id: string; ver: number }; rendererVer: number;
   fileName: string; fileSha256: string | null; bytes: number | null; lineCount: number | null; piiCols: number; reason: string | null; by: string; at: string; status: ExportStatus; byName?: string;
+  format: ExportFormat; entityIds: string[] | null; renderMeta: ErdRenderMeta | null;
 }
 
 /** 행 → 응답(EXPORT_API_COLUMNS 대응 표) — docId는 호출 쪽이 열람 판정으로 가린다 */
@@ -134,6 +142,9 @@ export function toExport(r: ExportRow, byName: string | undefined, docId: string
     dbms: r.dbms, preset: r.preset, options: r.options ?? {}, typeRulesVer: r.typeRulesVer, namingTemplate: { id: r.namingTemplateId, ver: r.namingTemplateVer },
     rendererVer: r.rendererVer, fileName: r.fileName, fileSha256: r.fileSha256, bytes: r.bytes, lineCount: r.lineCount, piiCols: r.piiCols.length, reason: r.reason,
     by: r.by, at: r.at.toISOString(), status: r.status, ...(byName !== undefined ? { byName } : {}),
+    // T-P3-501 칸 — render_nonce · file_key · snapshot_id는 내보내지 않는다(EXPORT_INTERNAL_COLUMNS)
+    format: r.format ?? exportKindSpec(r.kind).formats[0]!, entityIds: r.entityIds.length ? [...r.entityIds] : null,
+    renderMeta: r.kind === 'erd' && r.status === 'done' && r.renderMeta ? (r.renderMeta as unknown as ErdRenderMeta) : null,
   };
 }
 
