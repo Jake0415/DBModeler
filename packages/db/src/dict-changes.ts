@@ -35,7 +35,7 @@ export interface DictChangeRowDb {
   at: string;
   item: string;
   itemId: string | null;
-  kind: 'word' | 'domain' | 'term' | 'entity-term' | 'code';
+  kind: 'word' | 'domain' | 'term' | 'entity-term' | 'code' | 'class';
   act: 'add' | 'change' | 'retire' | 'delete';
   origin: 'approved' | 'direct';
   ver: number | null;

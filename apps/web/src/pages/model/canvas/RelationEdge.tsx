@@ -55,6 +55,18 @@ function RelationEdgeView({ id, source, target, data }: EdgeProps) {
   if (!a || !b || !d) return null;
   const p = edgePath(a, source === target ? null : b);
   const { ends, rel } = d;
+  // 논리에서 지운 관계 — 물리에 반영할 때까지 흐리게(누를 수 없음, 목업 763줄)
+  if (d.ghost)
+    return (
+      <g data-grel={rel.id}>
+        <path d={p.d} fill="none" stroke="var(--fg-3)" strokeWidth={1.2} strokeDasharray="2 4" opacity={0.7}>
+          <title>논리 모델에서 삭제된 관계 — 물리에 반영 대기</title>
+        </path>
+        <text className="relname" x={p.lx} y={p.ly} style={{ fill: 'var(--fg-3)' }}>
+          {rel.name} · 삭제 대기
+        </text>
+      </g>
+    );
   // 통합 보기 — 관계선마다 FK 제약 이름 · ‘FK 제외’ · ‘FK 누락’(이유 툴팁) — BH-model-188
   const fk = d.layout === 'A' && rel.kind !== 'mn' ? fkOf(rel) : null;
   const arc = d.mate && mb && source !== target ? xorArc(a, along(a, b), along(a, mb)) : null;

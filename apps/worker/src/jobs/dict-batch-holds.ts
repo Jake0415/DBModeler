@@ -5,9 +5,10 @@
 //     보류가 아니게 되면 released_at, 여전히 보류면 새 이유 · 기다리는 문서로 바꾼다. 묶음 counts를 다시 센다(숫자 단일 출처 — 07 R2).
 // 멱등: 같은 행이 다시 와도 이미 풀린 보류는 다시 보지 않는다. 알림 보내기는 알림 계약 뒤(followups).
 import { sql } from 'drizzle-orm';
-import type { Db } from '@neodb/db';
+import { writeOutbox, type Db } from '@neodb/db';
 import { APPR_REVIEW_STEPS, DICT_ROW_FIELDS } from '@neodb/domain';
 import { classifyDictRow, packThree, type DictBatchKindR, type DictRowStateR } from '@neodb/rules';
+import { OUTBOX_WAKE_CHANNEL } from '../intake/wake.js';
 import type { OutboxHandler } from './outbox.js';
 import { loadDictBatchEnvSnapshot } from './dict-batch-ctx.js';
 import { colOf, rowDictFor, storedRowInput } from './dict-batch-judge.js';
@@ -34,7 +35,7 @@ export async function releaseHoldsForDoc(db: Db, docId: string): Promise<Release
 
 /** 묶음 회차가 문맥을 읽은 뒤 바뀌면 다시 읽는 횟수 — 넘으면 건너뛴다(다음 다시 검증 마감 · 알림이 잡는다) */
 const RECHECK_TRIES = 3;
-type BatchRound = { status: string; fix_rev: number; baseline_id: string | null };
+type BatchRound = { status: string; fix_rev: number; baseline_id: string | null; check_ver: number };
 /** 작성 중(ready) 묶음만 다시 판정한다 — 신청이 끝난 묶음의 행 · 집계 · 보류는 이력이고, 보류는 사람이 [보류 행 다시 검증]으로 새 묶음에 옮길 때까지 남는다(T-P3-111) */
 const busy = (s: string | undefined) => s !== 'ready';
 
@@ -44,15 +45,22 @@ const busy = (s: string | undefined) => s !== 'ready';
  * 마감이 보류를 새로 쓰고 끝난 문서를 다시 확인한다(releaseFinishedWaits). 회차가 바뀌었으면(검증이 그 사이 끝남) 문맥을 다시 읽는다('again').
  */
 async function releaseBatch(db: Db, docId: string, batchId: string, out: ReleaseResult): Promise<'done' | 'skip' | 'again'> {
-  const [b] = rowsOf<{ kind: DictBatchKindR; by: string; baseline_id: string | null; status: string; fix_rev: number }>(
-    await db.execute(sql`select kind, by, baseline_id, status, fix_rev from intake.dict_batches where id = ${batchId}`));
+  const [b] = rowsOf<{ kind: DictBatchKindR; by: string; baseline_id: string | null; status: string; fix_rev: number; check_ver: number }>(
+    await db.execute(sql`select kind, by, baseline_id, status, fix_rev, check_ver from intake.dict_batches where id = ${batchId}`));
   if (!b || busy(b.status)) return 'skip';
   const env = await loadDictBatchEnvSnapshot(db, { batchId, kind: b.kind, by: b.by, baselineId: b.baseline_id });
   const baseOf = new Map((env.ctx.baseline ?? []).map((x) => [x.itemId, x] as const));
   return db.transaction(async (tx) => {
-      const [now] = rowsOf<BatchRound>(await tx.execute(sql`select status, fix_rev, baseline_id from intake.dict_batches where id = ${batchId} for update`));
+      const [now] = rowsOf<BatchRound>(await tx.execute(sql`select status, fix_rev, baseline_id, check_ver from intake.dict_batches where id = ${batchId} for update`));
       if (!now || busy(now.status)) return 'skip' as const;
-      if (Number(now.fix_rev) !== Number(b.fix_rev) || now.baseline_id !== b.baseline_id) return 'again' as const;
+      if (Number(now.fix_rev) !== Number(b.fix_rev) || now.baseline_id !== b.baseline_id || Number(now.check_ver) !== Number(b.check_ver)) return 'again' as const;
+      if (env.checkVer !== Number(now.check_ver)) {
+        // 검증한 뒤 검수 기준이 바뀌었다(T-P3-302 수정 1 · 04) — 보류 행만 새 판으로 판정하지 않고 묶음 전체를 다시 검증한다(api revalidate와 같은 쓰기). 보류는 검증 마감이 새로 쓴다
+        const [r] = rowsOf<{ rev: string }>(await tx.execute(sql`update intake.dict_batches set status = 'reading', rows_done = 0, error_code = null, error_msg = null, rev = rev + 1, updated_at = now() where id = ${batchId} returning rev`));
+        await writeOutbox(tx, { bizKey: `dictbatch:${batchId}:read:${r!.rev}`, topic: 'intake.read', payload: { dictBatchId: batchId } });
+        await tx.execute(sql`select pg_notify(${OUTBOX_WAKE_CHANNEL}, ${batchId})`);
+        return 'skip' as const;
+      }
       const rows = rowsOf<Record<string, unknown>>(await tx.execute(sql`select r.* from intake.dict_batch_rows r join intake.dict_batch_holds h on h.batch_id = r.batch_id and h.n = r.n
         where h.batch_id = ${batchId} and h.wait_doc = ${docId} and h.released_at is null order by r.n`));
       for (const r of rows) {

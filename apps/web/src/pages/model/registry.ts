@@ -11,6 +11,7 @@ import type { Area, Me, System } from '@neodb/api-client';
 import type { ModelSession, SessionState } from './collabPort';
 import type { EditAccess } from './modelRules';
 import type { Layout } from './canvas/toFlow';
+import type { PhysSync } from './phys/usePhysSync';
 import type { GApi } from './views/gApi';
 import type { ConfirmCtl } from '../model-confirm/useConfirmCtl';
 
@@ -34,6 +35,10 @@ export interface ModelCtx {
   selAttr: string | null;
   /** 캔버스에서 입력 중인 속성 칸(G6F08 — 속성 표 ‘입력 중’ 행 BH-model-254). aid null = 새 속성 */
   attrEdit?: { eid: string; aid: string | null } | null;
+  /** 물리 기준 · 논리 변경 대기(T-P3-015a) */
+  sync?: PhysSync;
+  /** 사전에서 삭제된 용어(BH-model-536 · 537) */
+  gone?: { terms: ReadonlySet<string>; locked: boolean };
   /** 자동 배치 계산 중 */
   layoutBusy: boolean;
   canUndo: boolean;
@@ -199,7 +204,7 @@ const add = <T extends { id: string; order: number }>(list: T[], item: T) => {
  * 안내 띠 순서 — 목업 model.html BAN(2637): off · rec · lock · view · sync · gate · left · imp · big(F-600).
  * rec · imp는 등록 띠가 아니라 화면이 그리는 띠라 여기 순번으로 끼운다. ref(참조 엔터티 띠 — 목업 BAN 밖)는 gate 앞.
  */
-export const BAN_ORDER = { off: 10, rec: 15, lock: 20, view: 30, ref: 50, gate: 60, left: 70, imp: 80, big: 90 } as const;
+export const BAN_ORDER = { off: 10, rec: 15, lock: 20, view: 30, sync: 40, ref: 50, gate: 60, left: 70, imp: 80, big: 90 } as const;
 const banRank = (id: string) => (BAN_ORDER as Record<string, number>)[id] ?? bannerItems.find((b) => b.id === id)?.order ?? 1000;
 /** 띠 목록을 목업 순서로(같은 순번이면 들어온 순서 그대로) */
 export const arrangeBanners = <T extends { id: string }>(list: readonly T[]): T[] => list.map((b, i) => ({ b, i })).sort((x, y) => banRank(x.b.id) - banRank(y.b.id) || x.i - y.i).map((x) => x.b);

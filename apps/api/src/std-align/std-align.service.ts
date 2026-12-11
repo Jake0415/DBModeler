@@ -24,7 +24,8 @@ import { MODEL_APPLY_PORT, type ModelApplyPort } from '../model-imports/apply.js
 import { areaGate, deny, notFound, recheckActor, type WriteOrigin } from '../model-imports/access.js';
 import { loadActorRow, rulesCtx } from '../model-imports/plan-context.js';
 import { C, loadCands } from '../candidates/candidates.sql.js';
-import { checkModelOf, physModelFor, policyForCheckVer, runModelCheck } from '../model-versions/model-check.ctx.js';
+import { checkModelOf, physModelFor, runModelCheck } from '../model-versions/model-check.ctx.js';
+import { loadCheckPolicy } from '../rules-policy/policy-read.js';
 import type { BulkReply } from './bulk-payload.js';
 import { loadRulesCtx } from '../approvals/approvals.sql.js';
 import { docsOfSnapshots } from '../model-versions/model-versions.sql.js';
@@ -95,8 +96,9 @@ export class StdAlignService {
     if (frozen && freezeStateOf({ frozenSeq: v.frozenSeq, frozenHash: null, frozenAt: null, frozenBy: null, freezeKey: null, freezeExpiresAt: v.freezeExpiresAt }, new Date()) === 'frozen') throw fail('CONFLICT_FROZEN', undefined, { detail: { state: 'frozen' } });
   }
 
-  private policy(): CheckPolicy {
-    return policyForCheckVer(null).policy;
+  /** 지금 검수 기준 — 미리보기 · 적용은 판정 세대와 같은 스냅샷(RR 트랜잭션)에서 읽는다 */
+  private policy(q: Db | DbTx): Promise<CheckPolicy> {
+    return loadCheckPolicy(q);
   }
 
   // ---- 목록(투영)
@@ -123,7 +125,8 @@ export class StdAlignService {
     const terms = await alignTerms(this.db, names, [...new Set(page.map((r) => r.termId).filter((x): x is string => !!x))]);
     const ctx = ctxOf(ji);
     const domainOf = await this.domainOf(this.db, model);
-    const items = page.map((r) => listRowOf(r, proposalOf(r, terms, ctx, domainOf), model.extra, { rule: ruleOf(r, this.policy(), dbms) }));
+    const policy = await this.policy(this.db);
+    const items = page.map((r) => listRowOf(r, proposalOf(r, terms, ctx, domainOf), model.extra, { rule: ruleOf(r, policy, dbms) }));
     // F-610 — wait_term 행에 진행 중 용어 신청 문서 id(속성 = 제안 이름, 없으면 지금 이름 · 엔터티 = 지금 이름 — checkWaitDocs와 같은 이름)
     const waitKey = (i: (typeof items)[number]) => i.kind === 'entity'
       ? { kind: 'entity-term' as const, name: i.name } : { kind: 'term' as const, name: i.proposal?.name || i.name };
@@ -159,7 +162,7 @@ export class StdAlignService {
       return { ...i, docId, candSt: i.code === 'W-CAND' && i.cand ? (candSt.get(i.cand) ?? null) : null };
     });
     // F-637 ⑤ 진행 띠 — 이 작업본의 모델 검증 막음 · 경고 수(확정 신청과 같은 변환 checkModelOf · 같은 검사 — 목록용 모델에는 관계의 개수 · 필수가 없다). 사전을 읽지 못하면 null
-    const run = await runModelCheck(this.db, checkModelOf(body), this.policy(), dbms, { phys: await physModelFor(this.db, area.id, body) });
+    const run = await runModelCheck(this.db, checkModelOf(body), policy, dbms, { phys: await physModelFor(this.db, area.id, body) });
     const check = run.result.stdJudged ? { block: run.result.block, warn: run.result.warn } : null;
     return { head: { ...head, check }, items: out, nextCursor: more ? encodeCursor(q.offset + q.limit) : null, import: imp };
   }
@@ -175,7 +178,7 @@ export class StdAlignService {
     const es = new Set(entIds), as = new Set(attrIds);
     const sub = { ...model, entities: model.entities.filter((e) => es.has(e.id) || e.attrs.some((a) => as.has(a.id))) } as ModelCheckModel;
     const { docs } = await judgeInput(this.db, sub);
-    const rows = stdJudge(sub, { entries: [], open: [] }, { policy: this.policy(), dbms, docs });
+    const rows = stdJudge(sub, { entries: [], open: [] }, { policy: await this.policy(this.db), dbms, docs });
     return new Set(rows.filter((r) => r.code === 'T-WAIT').map((r) => (r.entRow ? `e:${r.e}` : `a:${r.ai}`)));
   }
 
@@ -237,8 +240,8 @@ export class StdAlignService {
 
   // ---- 미리보기 · 적용 공통(원본에서 다시 계산)
 
-  private judge(model: ModelCheckModel, j: Awaited<ReturnType<typeof judgeInput>>, dbms: Dbms) {
-    return judgeRowsNow(model, j, { policy: this.policy(), dbms });
+  private async judge(q: DbTx, model: ModelCheckModel, j: Awaited<ReturnType<typeof judgeInput>>, dbms: Dbms) {
+    return judgeRowsNow(model, j, { policy: await this.policy(q), dbms });
   }
 
   async preview(actor: Actor, rawAreaId: string, rawVer: string, body: unknown, origin: WriteOrigin) {
@@ -251,12 +254,12 @@ export class StdAlignService {
       this.stateGate(await this.version(tx, actor, area.id, ver), '미리보기', false);
       const { model, seq } = await loadWorkModel(tx, area.id, ver);
       const basis = await basisNow(tx, seq);
-      const rows = this.judge(model, await judgeInput(tx, model), dbms);
+      const rows = await this.judge(tx, model, await judgeInput(tx, model), dbms);
       const checked = await checkWaitDocs(tx, model, picks);
       const changes = alignChanges(rows, model, await loadAlignDict(tx, model, checked, area.systemCode, dbms), alignInputPicks(checked));
       const after = applyChanges(model, changes);
       const ja = await judgeInput(tx, after);
-      const left = judgeCounts(this.judge(after, ja, dbms)).left;
+      const left = judgeCounts(await this.judge(tx, after, ja, dbms)).left;
       const review: StdAlignReviewItem[] = changes.filter((c) => c.skip === 'gone').map((c) => ({ itemId: c.itemId, kind: c.kind, why: 'gone' as const }));
       return { basis, changes, summary: summaryOf(changes, picks, left), review };
     }, RR);
@@ -287,7 +290,7 @@ export class StdAlignService {
       const { review, keep: kept } = reviewPicks(model, picks);
       const keep = await checkWaitDocs(tx, model, kept);
       const ji = await judgeInput(tx, model);
-      const rows = this.judge(model, ji, dbms);
+      const rows = await this.judge(tx, model, ji, dbms);
       const mc = modelChangesOf(alignChanges(rows, model, await loadAlignDict(tx, model, keep, area.systemCode, dbms), alignInputPicks(keep)));
       if (!mc.length) return { kind: 'done', result: { changeBatchId: null, seqFrom: null, seqTo: null, checkpointId: null, applied: 0, review, counts: judgeCounts(rows) } };
       const wasBy = new Map(keep.map((p) => [`${p.kind}:${p.itemId}`, p.was]));
@@ -397,7 +400,7 @@ export class StdAlignService {
     return this.db.transaction(async (tx) => {
       const { model } = await loadWorkModel(tx, area.id, ver);
       const j = await judgeInput(tx, model);
-      return judgeCounts(this.judge(model, j, dbms));
+      return judgeCounts(await this.judge(tx, model, j, dbms));
     }, RR);
   }
 
@@ -420,7 +423,7 @@ export class StdAlignService {
         relations: [],
       } as unknown as ModelCheckModel;
       const j = await judgeInput(tx, model);
-      const rows = this.judge(model, j, dbms);
+      const rows = await this.judge(tx, model, j, dbms);
       const terms = await alignTerms(tx, items.map((x) => x.name), []);
       const ctx = ctxOf(j);
       const basis = await basisNow(tx, (await loadWorkModel(tx, area.id, ver)).seq);

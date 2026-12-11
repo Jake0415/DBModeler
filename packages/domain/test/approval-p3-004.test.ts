@@ -55,7 +55,7 @@ describe('결재 처리 [실행 취소] 계약(F-690 · F-358)', () => {
 
 describe('클라이언트 사건 감사(F-642 · BH-model-504)', () => {
   it('[F-642] 허용 사건 목록 · 권한 · 횟수 제한', () => {
-    expect(Object.keys(CLIENT_AUDIT_EVENTS)).toEqual(['model.discard_leave', 'model.erd_export']);
+    expect(Object.keys(CLIENT_AUDIT_EVENTS)).toEqual(['model.discard_leave', 'model.erd_export', 'import.template_download']);
     expect(CLIENT_AUDIT_EVENTS['model.discard_leave'].perm).toBe('model.edit');
     expect(CLIENT_AUDIT_RATE).toEqual({ max: 30, perSec: 60 });
   });

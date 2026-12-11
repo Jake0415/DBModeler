@@ -10,9 +10,10 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test, type APIRequestContext, type Browser, type Locator, type Page } from '@playwright/test';
 import type * as Y from 'yjs';
-import { addEntity, addRelation, addView, liveItems, transactAtomic, viewsMap, type AttrInput, type EntityInput } from '../../packages/model-doc/src/index';
+import { addAttr, addEntity, addRelation, addView, attrsOf, liveItems, physBasisOf, transactAtomic, viewsMap, type AttrInput, type EntityInput } from '../../packages/model-doc/src/index';
 import { DEFAULT_TYPE_RULES } from '../../packages/domain/src/catalog';
 import { apiAs } from '../fixtures/dict-changes-data';
+import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { requestDict } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
@@ -98,6 +99,18 @@ async function serverItems(p: Page, area: string) {
   } finally {
     ws.destroy();
   }
+}
+/** 편집자가 작업본을 열어 물리 기준이 잡힐 때까지(목업 2764) */
+async function waitBasis(p: Page, area: string): Promise<void> {
+  const has = async () => {
+    const ws = await CollabClient.open({ url: collab!.url, name: `model:${area}:${await editVer(p, area)}`, sid: await sidOf(p.context()) });
+    try {
+      return !!physBasisOf(ws.doc);
+    } finally {
+      ws.destroy();
+    }
+  };
+  await expect.poll(has, { timeout: 20_000, message: '물리 기준 잡힘' }).toBe(true);
 }
 function placeAll(d: Y.Doc, ids: string[]): void {
   const pos = ids.map((entity, i) => ({ entity, x: 60 + (i % 4) * 320, y: 60 + Math.floor(i / 4) * 280 }));
@@ -278,10 +291,14 @@ test.describe('DDL 출력', () => {
   });
 
   test('[BH-ddl-042] 작업본 미리보기(?src=work) — 물리에 반영하지 않은 논리 변경 n건이면 경고 띠 ‘논리 변경 n건이 물리에 반영되지 않았습니다 — 이 DDL에는 빠져 있습니다’ + [모델에서 반영](model.edit) · 머리 주석', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: 실제 서버가 syncPending을 보내지 않아 작업본 DDL에 물리 미반영 경고 띠 · 머리 주석이 나오지 않음 — 2026-12-10 실행에서 #sync-banner 숨김(F-442 — apps/web/test/ddl-page.test.ts ‘[F-442][BH-ddl-042]’가 띠 없음을 확인)');
     const area = await mkArea('DDL작업본');
     const p = await newPage(browser, 'tmod');
-    await seedDoc(p, area, (d) => custOrd(d, 'DS'));
+    let ids = { c: '', o: '' };
+    await seedDoc(p, area, (d) => (ids = custOrd(d, 'DS')));
+    // 편집자가 모델을 열면 그때 내용이 물리 기준(목업 2764) — 그 뒤의 논리 변경이 ‘반영 전’
+    await openModel(p, area);
+    await waitBasis(p, area);
+    await seedDoc(p, area, (d) => void attrsOf(d, ids.c)!.get('a-DSc1')!.set('len', 33));
     await openDdl(p, `area=${area}&src=work`);
     const band = p.locator('#sync-banner');
     await expect(band).toBeVisible();
@@ -291,7 +308,6 @@ test.describe('DDL 출력', () => {
   });
 
   test('[BH-ddl-044] 작업본 DDL — 논리에서 지웠지만 [물리에 반영] 전인 엔터티는 남고 ‘-- 논리에서 지움 — 물리에 반영 대기(반영하면 이 테이블이 빠집니다)’ 주석', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: 작업본 DDL이 마지막 [물리에 반영] 기준 물리 모델로 그려지지 않고(BH-ddl-042와 같은 원인) ‘논리에서 지움 — 물리에 반영 대기’ 주석이 서버 · 화면 어디에도 없음');
     const area = await mkArea('DDL지움대기');
     const p = await newPage(browser, 'tmod');
     const { o } = await (async () => {
@@ -299,15 +315,19 @@ test.describe('DDL 출력', () => {
       await seedDoc(p, area, (d) => (ids = custOrd(d, 'DW')));
       return ids;
     })();
-    await openModel(p, area, '&mode=P');
-    await p.getByRole('button', { name: '물리에 반영' }).first().click();
+    // 여는 순간의 내용이 물리 기준(목업 2764) — 그 뒤 논리 보기에서 지운다
     await openModel(p, area);
+    await waitBasis(p, area);
     await selectEntity(p, o);
+    await node(p, o).focus();
     await p.keyboard.press('Delete');
     await p.getByRole('dialog').getByRole('button', { name: /삭제/ }).last().click();
+    await expect(node(p, o)).toHaveCount(0);
+    await expect(p.locator('#savest')).toContainText('저장됨(서버)', { timeout: 30_000 });
+    await expect.poll(async () => (await serverItems(p, area)).entities.some((e) => e.id === o), { message: '지움이 서버에 저장됨' }).toBe(false);
     await openDdl(p, `area=${area}&src=work`);
     await expect(p.locator('#sql')).toContainText('DW_ORD');
-    await expect(p.locator('#sql')).toContainText('-- 논리에서 지움 — 물리에 반영 대기(반영하면 이 테이블이 빠집니다)');
+    await expect(p.locator('#sql')).toContainText('-- DW_ORD DW주문 · 논리에서 지움 — 물리에 반영 대기(반영하면 이 테이블이 빠집니다)'); // 목업 ddl.html 268 — 테이블 주석 줄 끝
   });
 });
 
@@ -402,7 +422,6 @@ test.describe('참조 엔터티(다른 영역 원본)', () => {
   });
 
   test('[BH-model-435] 참조 엔터티 고치기 시도(이름 · 속성 · 삭제 외 편집 — 제약·인덱스 탭 [+ 인덱스]) → 토스트 ‘‘공통코드’은(는) 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다’ · 인덱스 안 생김', async () => {
-    test.fixme(true, 'F-837 제품 결함: 참조 엔터티의 제약·인덱스 탭에서 [+ 인덱스](#ix-add)가 숨겨져(ConstraintTab ro = entity.ref) 누를 수 없어 차단 토스트가 나오지 않음 — 목업 model.html 1265는 버튼을 두고 누르면 refGuard 토스트(550). 제품의 다른 ‘이름 · 속성 · 삭제 외’ 편집 경로에도 참조 차단 토스트가 없음(2026-12-10 실행 확인)');
     await openModel(p, area, '&mode=P');
     await selectEntity(p, REF);
     await p.locator('#rp').getByRole('tab', { name: '제약·인덱스' }).click();
@@ -667,7 +686,7 @@ test.describe('단어 후보 · 표준 맞추기 · 용어 신청 결과', () =>
   });
 
   test('[BH-model-015] 표준 맞추기 결과를 가지고 도착 — 다른 영역 결과면 반영하지 않고 위험 토스트 ‘… 결과를 반영하지 않았습니다 —다른 업무 영역. 선택은 보존돼 있으니 표준 맞추기에서 다시 적용하세요’', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: 모델 화면이 표준 맞추기 · 용어 자동분석에서 넘어온 적용(dbm-apply)을 받지 않음 — 반영 거절 토스트 없음');
+    test.fixme(true, '제외 행(D-070 · D-094 덧붙임 1): 화면 사이 넘겨받기(dbm-apply)가 없다 — 표준 맞추기 적용은 서버가 그 화면에서 바로 하므로(BH-067 · s16) 다른 영역 결과가 도착하는 일이 없음(T-P3-042 확인)');
     const other = await mkArea('후보다른영역');
     const p = await newPage(browser, 'tmod');
     await p.goto(`/standardize?area=${other}`);
@@ -677,7 +696,7 @@ test.describe('단어 후보 · 표준 맞추기 · 용어 신청 결과', () =>
   });
 
   test('[BH-model-526] 넘어온 적용(dbm-apply)을 읽은 뒤 동료가 같은 속성을 바꿨으면 그 행은 덮지 않고 ‘그사이 동료가 바꿔 덮지 않고 재검토로 남긴 n건’ + [표준 맞추기에서 재검토]', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: 모델 화면이 표준 맞추기 · 용어 자동분석에서 넘어온 적용(dbm-apply)을 받지 않음 — 재검토 토스트 없음');
+    test.fixme(true, '제외 행(D-070 · D-094 덧붙임 1): 화면 사이 넘겨받기(dbm-apply)가 없다 — 그사이 바뀐 행의 재검토는 표준 맞추기 화면이 서버 적용 결과로 알린다(s16 ‘재검토로 남김’)(T-P3-042 확인)');
     const p = await newPage(browser, 'tmod');
     await p.goto(`/standardize?area=${area}`);
     await p.getByRole('button', { name: /모델에 적용|적용/ }).first().click();
@@ -689,10 +708,39 @@ test.describe('단어 후보 · 표준 맞추기 · 용어 신청 결과', () =>
   });
 
   test('[BH-model-016] 열 때 — 연결된 용어 신청이 승인되면 토스트 ‘용어 신청 승인 — 속성 <n>건이 표준이 됐습니다’ · 반려 · 회수면 ‘용어 신청 반려·회수 — 속성 <n>건을 다시 맞춰야 합니다’', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: 모델 화면을 열 때 끝난 용어 신청 결과(승인 · 반려 · 회수)를 속성에 반영 · 알리는 경로가 없음(토스트 문구 없음)');
+    test.setTimeout(300_000);
     const p = await newPage(browser, 'tmod');
-    await openModel(p, area);
-    await expect(toast(p, /용어 신청 승인 — 속성 \d+건이 표준이 됐습니다|용어 신청 반려·회수 — 속성 \d+건을 다시 맞춰야 합니다/)).toBeVisible();
+    const a016 = await mkArea('신청결과');
+    const k = RUN.slice(0, 3);
+    // 용어 신청 셋 — 승인(반영까지) · 반려(DA) · 회수(신청자). 속성은 그 신청에 연결(s = req · reqDoc)
+    const term = (key: string, abbr: string) => requestDict(BASE, `${key} 용어 신청`, [{ key: 'w', kind: 'word', op: 'add', name: key, abbr, after: { eng: `P3COV ${abbr}` } }, { key: 't', kind: 'term', op: 'add', name: `${key}여부`, abbr: `${abbr}_YN`, dom: '여부C1', parts: [key, '여부'], after: {} }], 'none');
+    const name = { ok: `신청승인${k}`, rej: `신청반려${k}`, wd: `신청회수${k}` };
+    const doc = { ok: await term(name.ok, `QO${k}`), rej: await term(name.rej, `QR${k}`), wd: await term(name.wd, `QW${k}`) };
+    const eid = `e-016-${RUN}`;
+    await seedDoc(p, a016, (d) =>
+      seedEntities(d, [{ id: eid, name: '신청결과', phys: 'REQ_RSLT', attrs: [A('a-016ok', `${name.ok}여부`, 'OK_YN', 'C', 1, { s: 'req', reqDoc: doc.ok.id }), A('a-016rej', `${name.rej}여부`, 'REJ_YN', 'C', 1, { s: 'req', reqDoc: doc.rej.id }), A('a-016wd', `${name.wd}여부`, 'WD_YN', 'C', 1, { s: 'req', reqDoc: doc.wd.id })] }]),
+    );
+    await approveAllModel(p.request, doc.ok.id);
+    const da = await apiAs(BASE, 'tda');
+    try {
+      const r = await da.post(`/api/v1/approvals/${doc.rej.id}/reject`, { headers: { 'If-Match': String(doc.rej.rev) }, data: { why: 'P3COV 반려 시험 사유' } });
+      expect(r.status(), `반려 — ${await r.text()}`).toBe(200);
+    } finally {
+      await da.dispose();
+    }
+    const w = await p.request.post(`/api/v1/approvals/${doc.wd.id}/withdraw`, { headers: { 'If-Match': String(doc.wd.rev) }, data: { why: 'P3COV 회수' } });
+    expect(w.status(), `회수 — ${await w.text()}`).toBe(200);
+    // 판정은 worker가 만든다 — 세 속성이 끝난 결과(T-DONE 1 · T-ENDED 2)로 판정된 뒤 연다
+    const worker = await startImportWorker();
+    try {
+      const ver = await editVer(p, a016);
+      const codes = async () => ((await (await p.request.get(`/api/v1/areas/${a016}/versions/${ver}/std-align?limit=200`)).json()) as { items: Array<{ kind: string; itemId: string; code: string }> }).items.filter((x) => x.kind === 'attr').map((x) => `${x.itemId}:${x.code}`).sort();
+      await expect.poll(codes, { timeout: 120_000, message: '끝난 신청 판정' }).toEqual(['a-016ok:T-DONE', 'a-016rej:T-ENDED', 'a-016wd:T-ENDED']);
+      await openModel(p, a016);
+      await expect(toast(p, '용어 신청 승인 — 속성 1건이 표준이 됐습니다 · 용어 신청 반려·회수 — 속성 2건을 다시 맞춰야 합니다')).toBeVisible();
+    } finally {
+      stopImportWorker(worker);
+    }
   });
 
   test('[BH-model-017] 열 때 — 기다리던 단어 후보가 승인되면 토스트 ‘후보 ‘<단어>’ 승인 — 속성 <n>건을 표준 맞추기에서 다시 판정하세요’', async ({ browser }) => {
@@ -731,7 +779,7 @@ test.describe('단어 후보 · 표준 맞추기 · 용어 신청 결과', () =>
 });
 
 /* ═════════════ 7. 참조 가져오기 · 트리 끌어 놓기 · 트리 메뉴 — 제품에 없음 ═════════════ */
-const NO_REF = 'F-837 제품 결함: 다른 영역 엔터티를 참조로 가져오는 경로(시스템 전체 ERD [참조로 가져오기] · 모델 트리 끌어 놓기 · 트리 ‘지금 영역에 참조 추가’)가 없음 — 토스트 문구 없음';
+const NO_REF = 'P5 배정(D-094 덧붙임 1 — P5:모델링 완성도 W2): 다른 영역 엔터티를 참조로 가져오는 경로(시스템 전체 ERD [참조로 가져오기] · 모델 트리 끌어 놓기 · 트리 ‘지금 영역에 참조 추가’)가 아직 없음(T-P3-042 확인 — 가져온 참조의 갱신만 있음)';
 test.describe('참조 가져오기', () => {
   let src = '', dst = '';
   test.beforeAll(async ({ browser }) => {
@@ -804,17 +852,57 @@ test.describe('참조 가져오기', () => {
   });
 
   test('[BH-model-407] 트리 메뉴 ‘갱신 · 원본 v<n> 확정본으로’ — 엔터티 패널 [원본 v<n>로 갱신]과 같음', async ({ browser }) => {
-    test.fixme(true, '서버 결함: collab 쓰기 검증(apps/collab/src/doc-ctl.ts 468 newIssuesSince)이 refSources를 넘기지 않아 참조 갱신이 ref-modified로 거절됨 — 트리 메뉴는 있음(T-P3-015b), 실제 갱신은 서버 뒤');
+    test.setTimeout(300_000);
     const p = await newPage(browser, 'tmod');
-    await openModel(p, dst);
-    await tree(p).getByRole('treeitem').filter({ hasText: 'RS고객' }).first().click({ button: 'right' });
-    await p.getByRole('menuitem', { name: /갱신 · 원본 v\d+ 확정본으로/ }).click();
-    await expect(toast(p, /원본 v\d+로 갱신/)).toBeVisible();
+    // 원본 영역 v1 확정 → 다음 버전에 속성 하나 더해 v2 확정
+    const origin = await mkArea('갱신원본');
+    await seedDoc(p, origin, (d) => cleanModel(d, 'RF'));
+    await approveAllModel(p.request, await submitApi(p.request, origin, 'P3COV 원본 v1'));
+    const next = await p.request.post(`/api/v1/areas/${origin}/versions/1/next`, { headers: { 'idempotency-key': randomUUID() } });
+    expect([200, 201], `새 작업 버전 — ${await next.text()}`).toContain(next.status());
+    const id = `e-RFp-${RUN}`;
+    await seedDoc(p, origin, (d) => void addAttr(d, id, A('a-RFp2', 'RF부모명', 'RF_PRNT_NM', 'V', 100, { s: 'ex', exReason: 'P3COV 시험 — 표준 예외' })));
+    await approveAllModel(p.request, await submitApi(p.request, origin, 'P3COV 원본 v2'));
+    // 대상 영역 — v1 참조 사본(참조 가져오기 화면이 없어 공동 편집 쓰기로)
+    const at = await mkArea('갱신대상');
+    await seedDoc(p, at, (d) => seedEntities(d, [{ id, name: 'RF부모', phys: 'RF_PRNT', desc: 'RF 부모 정보를 관리한다', ref: { area: origin, id, ver: 1 }, attrs: [A('a-RFp1', 'RF부모번호', 'RF_PRNT_NO', 'V', 10, { pk: true, nn: true })] }]));
+    await openModel(p, at);
+    // 갱신 전 편집 하나 — 되돌리기 기록을 만든다. E → Enter(보이는 영역 가운데) → 이름(g6b02 150과 같은 키보드 경로)
+    const names = async () => (await serverItems(p, at)).entities.map((e) => e.name);
+    const addOne = async (name: string) => {
+      await p.locator('#cv').focus();
+      await p.keyboard.press('e');
+      await p.keyboard.press('Enter');
+      const ren = p.locator('#cv .ren-in');
+      await expect(ren).toBeVisible();
+      await ren.fill(name);
+      await ren.press('Enter');
+      await expect.poll(names, { timeout: 20_000, message: `${name} 저장됨` }).toContain(name);
+    };
+    await addOne('갱신앞편집');
+    await openTree(p);
+    await p.locator('#tr-obj [role="treeitem"]').filter({ hasText: 'RF부모' }).first().click({ button: 'right' });
+    await p.getByRole('menuitem', { name: /갱신 · 원본 v2 확정본으로/ }).click();
+    const t = toast(p, '‘RF부모’ 참조를 v1 → v2 확정본으로 갱신했습니다');
+    await expect(t).toBeVisible();
+    await expect(t.getByRole('button', { name: '실행 취소' }), '갱신은 되돌리기 대상이 아님(F-1144)').toHaveCount(0);
+    const copy = async () => (await serverItems(p, at)).entities.filter((e) => e.ref).map((e) => [e.name, e.ref!.ver, e.attrs.map((a) => a.name)]);
+    const v2 = [['RF부모', 2, ['RF부모번호', 'RF부모명']]];
+    await expect.poll(copy, { timeout: 20_000 }).toEqual(v2);
+    // F-1144 — Ctrl+Z는 갱신이 아니라 그 앞 편집을 되돌리고, Ctrl+Shift+Z로 다시 실행되며, 모두 서버에 저장된다(참조는 v2 그대로)
+    await p.locator('#cv').focus();
+    await p.keyboard.press('Control+z');
+    await expect.poll(names, { timeout: 20_000, message: '되돌리기가 저장됨' }).not.toContain('갱신앞편집');
+    expect(await copy(), '되돌린 뒤 참조').toEqual(v2);
+    await p.keyboard.press('Control+Shift+z');
+    await expect.poll(names, { timeout: 20_000, message: '다시 실행이 저장됨' }).toContain('갱신앞편집');
+    expect(await copy(), '다시 실행한 뒤 참조').toEqual(v2);
+    await addOne('갱신뒤편집');
   });
 });
 
 /* ═════════════ 8. 다른 영역으로 옮기기 — 제품에 없음 ═════════════ */
-const NO_MOVE = 'F-837 제품 결함: 엔터티 ‘다른 영역으로 옮기기…’(트리 메뉴 · 창 · 이동 API)가 없음 — 창 · 토스트 문구 없음';
+const NO_MOVE = 'P5 배정(D-094 덧붙임 1 — P5:영역 이동): 엔터티 ‘다른 영역으로 옮기기…’(트리 메뉴 · 창 · 이동 API)가 아직 없음(T-P3-042 확인)';
 test.describe('다른 영역으로 옮기기', () => {
   let area = '';
   let ids = { c: '', o: '' };
@@ -1023,7 +1111,7 @@ test.describe('검증 패널 한 번에 처리 · 정의 한 번에 입력', () 
 
 /* ═════════════ 10. 삭제(30일 보관)된 영역 ═════════════ */
 test('[BH-model-527] 삭제(30일 보관)된 업무 영역을 열 때 — 조회 전용 · 안내 ‘…되살리려면 시스템 홈 보관함에서 [되살리기]’ · 편집 버튼 흐리게 + ‘사용 중지 · 삭제한 업무 영역입니다’', async ({ browser }) => {
-  test.fixme(true, 'F-837 제품 결함: 업무 영역 삭제(30일 보관) · 사용 중지 기능(area.manage — API · 시스템 홈 보관함)이 없어 삭제된 영역을 만들 수 없음 · 안내 문구도 없음');
+  test.fixme(true, 'P6 배정(D-094 덧붙임 1 · D-070): 업무 영역 삭제(30일 보관) · 사용 중지 기능(area.manage — API · 시스템 홈 보관함)이 없어 삭제된 영역을 만들 수 없음 · 안내 문구도 없음');
   const area = await mkArea('삭제영역');
   const r = await adm!.delete(`/api/v1/areas/${area}`, { headers: { 'idempotency-key': randomUUID() } });
   expect(r.ok(), `영역 삭제 — ${await r.text()}`).toBe(true);

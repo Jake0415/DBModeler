@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { latestApprovalPolicy, schema, type DbTx } from '@neodb/db';
 import {
-  APPR_PART_ACTS, APPR_REVIEW_STEPS, APPR_UNDO_HIST_ACT, apprActLabel, isApprPartAct, approvalModelFields, parseApprovalModelSubmitMeta, type Actor, type ApprovalModelFields, type ApprHistAct, type ApprItemStatus, type ApprovalDoc, type ApprovalPolicy, type DictItemOp, type DictKind,
+  APPR_PART_ACTS, APPR_REVIEW_STEPS, APPR_UNDO_HIST_ACT, apprActLabel, isApprPartAct, approvalModelFields, parseApprovalModelSubmitMeta, type Actor, type ApprovalModelFields, type ApprHistAct, type ApprItemKind, type ApprItemStatus, type ApprovalDoc, type ApprovalPolicy, type DictItemOp, type DictKind,
   type DocHistoryEntry, type DocType, type LineStep, type Role, type Step,
 } from '@neodb/domain';
 import { apprLiveHist, canUserSeeDoc, orgPolicyOf, type DocVisibility, type RulesCtx, type VisClause } from '@neodb/rules';
@@ -127,8 +127,10 @@ export interface DocRow {
 }
 export interface HistRow { id?: number; docId: string; at: Date; step: Step; act: ApprHistAct | 'submit'; who: string; forId: string | null; self: boolean; why: string; items: string[]; opId?: string | null }
 export interface ItemRow {
-  key: string; seq: number; kind: DictKind; op: DictItemOp; itemId: string | null; itemVer: number | null; name: string; abbr: string;
+  key: string; seq: number; kind: ApprItemKind; op: DictItemOp; itemId: string | null; itemVer: number | null; name: string; abbr: string;
   after: Record<string, unknown> | null; before: Record<string, unknown> | null; dep: string[]; status: ApprItemStatus; rejectWhy: string | null;
+  /** 분류 사용 중지의 사유 — 그 밖은 null */
+  why: string | null;
 }
 
 export const DOC_COLS = {
@@ -156,7 +158,7 @@ export async function loadHist(db: Q, ids: readonly string[]): Promise<Map<strin
 export async function loadItems(db: Q, id: string): Promise<ItemRow[]> {
   const rows = await db.select({
     key: I.key, seq: I.seq, kind: I.kind, op: I.op, itemId: I.itemId, itemVer: I.itemVer, name: I.name, abbr: I.abbr,
-    after: I.after, before: I.before, dep: I.dep, status: I.status, rejectWhy: I.rejectWhy,
+    after: I.after, before: I.before, dep: I.dep, status: I.status, rejectWhy: I.rejectWhy, why: I.why,
   }).from(I).where(eq(I.docId, id)).orderBy(I.seq);
   return rows as ItemRow[];
 }

@@ -1,4 +1,4 @@
-// S-23 사전 엑셀 일괄 왕복(T-P3-108, 역할 시나리오 QA) — 작은 자료 한 줄기와 거부. 10만 행은 s23-dict-excel-100k.spec.ts.
+// S-23 사전 엑셀 일괄 왕복(T-P3-108, 역할 시나리오 QA) — 작은 자료 한 줄기와 거부. 3만 행은 s23-dict-excel-30k.spec.ts.
 // 흐름: 사전에 단어 4건(자료) → tmodin 편집용 엑셀 내려받기 → 고침 → 올리기 · 열 매핑 → 신규 / 동일 / 변경 / 충돌 / 보류 / 빠짐 / 오류 → 보정 →
 //   나갔다가 업로드 이력에서 이어서 → (사전이 바뀜) 다시 검증 → 신청 → tda · town 결재 → 반영 → 사전에서 확인 → 보류 행 다시 검증.
 // 기대 근거(구현에서 베끼지 않음): 01-task-list §2 S-23 · 목업 excel-import.html(466 ~ 531 · 690 ~ 790 · 934 ~ 1031) · uploads.html(45 ~ 87) ·
@@ -114,14 +114,12 @@ test.describe.serial('S-23 사전 엑셀 일괄 왕복', () => {
     await expect.poll(async () => (await getRows(p, batchId)).find((r) => r.values.name === W.conf)?.choice).toBe('file');
     const c = (await getBatch(p, batchId)).batch.counts!;
     expect(c).toMatchObject({ new: 3, err: 0 });
-    expect(c.chg! + c.conflict!, '변경 1 + 고른 충돌 1(고른 뒤의 상태는 아래 fixme)').toBe(2);
+    expect(c, '변경 1 + 충돌 1 — 파일 값을 골라도 상태는 충돌 그대로').toMatchObject({ chg: 1, conflict: 1 });
     expect(await chipCount(p, 'err')).toBe(0);
   });
 
-  // 결함(중간): 충돌 행에서 [파일 값으로 변경 신청]을 고르면 다시 판정(rules classifyDictRow — packages/rules/src/dict-batch.ts 293줄 choice !== 'file')이
-  // 행을 ‘변경’으로 바꿔 선택 칸이 사라진다. 나갔다 오면 되돌리기도 없고, API도 ‘이 행에는 그 선택이 없습니다’(skipWhy)라 ‘현재 값 유지’로 돌아갈 길이 없다.
-  // 사양: 목업 excel-import.html 670 · 698 · 945줄 — 상태는 충돌 그대로, 라디오에 고른 값, 신청 대상에는 들어감.
-  test.fixme('[S-23] 4-1. 충돌에서 파일 값을 고른 뒤에도 충돌 선택이 보이고 현재 값 유지로 되돌릴 수 있다', async () => {
+  // 사양: 목업 excel-import.html 670 · 698 · 945줄 — 상태는 충돌 그대로, 라디오에 고른 값, 신청 대상에는 들어감(T-P3-111이 고침).
+  test('[S-23] 4-1. 충돌에서 파일 값을 고른 뒤에도 충돌 선택이 보이고 현재 값 유지로 되돌릴 수 있다', async () => {
     const p = P.tmodin;
     await p.goto(`/excel-import?resume=${batchId}`);
     await gridRow(p, W.conf).click();
@@ -130,6 +128,7 @@ test.describe.serial('S-23 사전 엑셀 일괄 왕복', () => {
     await expect.poll(async () => (await getRows(p, batchId)).find((r) => r.values.name === W.conf)?.choice).not.toBe('file');
     await p.locator('#pn-row input[name="cf"][value="file"]').click();
     await expect(p.locator('#pn-row input[name="cf"][value="file"]')).toBeChecked();
+    await expect.poll(async () => (await getRows(p, batchId)).find((r) => r.values.name === W.conf)?.choice, '다시 고른 값이 저장됨').toBe('file');
   });
 
   test('[S-23] 5. 나갔다가 업로드 이력 → [이어서 작업]: 보정 · 선택 그대로, 다른 사람(town)에게는 안 보임', async () => {
@@ -164,7 +163,7 @@ test.describe.serial('S-23 사전 엑셀 일괄 왕복', () => {
     const b = await waitReady(p, batchId);
     expect(b.dictRev).toBeGreaterThan(before.dictRev);
     expect(b.counts).toMatchObject({ new: 3, same: 1, waitDiff: 1, err: 0, missing: 1 });
-    expect(b.counts!.chg! + b.counts!.conflict!).toBe(2);
+    expect(b.counts).toMatchObject({ chg: 1, conflict: 1 });
     const rows = await getRows(p, batchId);
     expect(rows.find((x) => x.values.name === N.e1)).toMatchObject({ st: 'new', values: { abbr: 'ZQXG' }, fixed: { abbr: 'ZQXA' } });
     expect(rows.find((x) => x.values.name === W.conf)?.choice).toBe('file');
@@ -191,7 +190,7 @@ test.describe.serial('S-23 사전 엑셀 일괄 왕복', () => {
     expect(await boxIds(P.tda, 'queue')).toContain(docId);
     await openDoc(P.tda, docId);
     await expect(P.tda.locator('#batch-sum')).toContainText('3신규');
-    await expect(P.tda.locator('#batch-sum')).toContainText('2변경');
+    await expect(P.tda.locator('#batch-sum')).toContainText('2변경'); // 변경 1 + 파일 값을 고른 충돌 1 — 목업 approvals.html 512줄(s.chg + s.conflict)
     await expect(P.tda.locator('#batch-sum')).toContainText('1보류');
     await approveBoth(P.tda, P.town, docId);
     const p = P.tmodin;
@@ -210,18 +209,12 @@ test.describe.serial('S-23 사전 엑셀 일괄 왕복', () => {
     expect(acts).toEqual(expect.arrayContaining(['신청', 'DA 승인', '최종 승인', '사전 반영']));
   });
 
-  // 결함 두 가지(높음 · 2026-12-11 실행으로 확인) — 보류 행을 다시 신청할 길이 없다:
-  //  ① 앞선 신청이 끝난 알림을 worker가 처리하면(최대 약 1분 — outbox 전달 주기) 이미 신청 · 반영된 묶음의 보류 행을 ‘신규’로 바꾸고 released_at을 채운다
-  //    (apps/worker/src/jobs/dict-batch-holds.ts releaseBatch 91줄 근처). 묶음의 보류 수가 0이 되어 [보류 행 다시 검증] 단추가 사라지고
-  //    API도 409 CONFLICT_STATE(noHolds — dict-batch.service.ts revalidate가 released_at is null만 찾음). 묶음은 ‘반영됨’이라 이어서 작업도 안 된다.
-  //  ② 알림 처리 전에 누르면 202이지만, 새 묶음이 원본 파일을 처음부터 다시 읽어(apps/worker/src/jobs/dict-batch.ts runDictBatch가 parentId를 보지 않음)
-  //    보류 1행이 아니라 파일의 모든 행이 들어온다(보정한 값도 빠져 고쳤던 오류가 다시 남).
-  // 사양: 목업 uploads.html 74줄 · 07-dict-excel-roundtrip.md 71줄 · 계약 DictBatchRevalidate.holds ‘보류 행만 새 묶음으로’.
-  test.fixme('[S-23] 9. 보류 행 — 앞선 신청이 반려로 끝남 → 업로드 이력 [보류 행 다시 검증] → 새 묶음에 그 행만 → 신청 → 반영', async () => {
+  // 사양: 목업 uploads.html 74줄 · 07-dict-excel-roundtrip.md 71줄 · 계약 DictBatchRevalidate.holds ‘보류 행만 새 묶음으로’(T-P3-111이 고침).
+  test('[S-23] 9. 보류 행 — 앞선 신청이 반려로 끝남 → 업로드 이력 [보류 행 다시 검증] → 새 묶음에 그 행만 → 신청 → 반영', async () => {
     const p = P.tmodin;
     await openDoc(P.tda, waitDoc);
     expect((await rejectInPanel(P.tda, waitDoc, 'S-23 앞선 신청 반려')).res.status()).toBe(200);
-    await p.waitForTimeout(75_000); // 결재 종료 알림을 worker가 처리하는 시간(1분 주기) — 처리된 뒤에도 단추가 있어야 한다(결함 ①)
+    await p.waitForTimeout(75_000); // 결재 종료 알림을 worker가 처리하는 시간(1분 주기) — 처리된 뒤에도 단추가 있어야 한다
     await p.goto(`/uploads?sel=${batchId}`);
     const [res] = await Promise.all([
       p.waitForResponse((r) => new URL(r.url()).pathname === `/api/v1/dict-batches/${batchId}/revalidate`),

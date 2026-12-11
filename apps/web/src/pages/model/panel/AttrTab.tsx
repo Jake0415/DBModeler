@@ -543,7 +543,13 @@ function AttrDetail(p: {
     return `/datatypes?${k}=1&sys=${encodeURIComponent(ctx.system.code)}&where=${encodeURIComponent(`${area.name} · ${e.name}.${a.name}`)}&back=${encodeURIComponent(`/model${here}`)}`;
   };
   const dash = <span className="faint">—</span>;
-  const stdTxt = stdSentence(a, p.s);
+  // 사전에서 삭제된 용어(BH-model-536 · 537 — 목업 1060줄)
+  const broken = a.s === 'ok' && !!ctx.gone?.terms.has(a.name);
+  const stdTxt = broken
+    ? ctx.gone!.locked
+      ? '확정 · 제출 당시의 표준 용어 — 지금 사전에서는 삭제됨'
+      : '표준 연결 끊김(재검토) — 사전에서 삭제된 용어입니다. 표준 맞추기에서 다른 용어로 다시 연결하거나 예외로 둡니다'
+    : stdSentence(a, p.s);
   return (
     <div className="ag-det" aria-label={`선택한 ${L ? '속성' : '컬럼'}`}>
       <div className="ag-h">
@@ -589,6 +595,7 @@ function AttrDetail(p: {
             <dt>표준</dt>
             <dd>
               <span id="ag-std">
+                {broken && <><span className="stw comb">{ctx.gone!.locked ? '당시 표준 · 지금 삭제됨' : '연결 끊김'}</span> </>}
                 {p.s === 'req' && a.reqDoc ? (
                   <>
                     용어 신청 중 — <a className="mono" href={`/approvals?doc=${encodeURIComponent(a.reqDoc)}`}>{a.reqDoc}</a>
@@ -598,7 +605,7 @@ function AttrDetail(p: {
                 )}
               </span>
               {p.std?.reason && <span className="faint"> · {STD_REASON_LABEL[p.std.reason]}</span>}
-              {!ro && (p.s === 'unreg' || p.s === 'comb') && (
+              {!ro && (broken || p.s === 'unreg' || p.s === 'comb') && (
                 <div className="flex u-gap-8 u-mt-4 u-wrap">
                   <Link className="btn sm" id="ag-to-std" to={stdUrl(area.id, e.id, a.id)}>
                     표준 맞추기

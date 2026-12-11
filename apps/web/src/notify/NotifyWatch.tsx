@@ -11,6 +11,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { ApiClient, Area, Notification } from '@neodb/api-client';
 import { isNotifyId } from '@neodb/domain';
 import { useApi, useMeData } from '../context';
+import { DICT_LINKS_KEY } from '../pages/model/dict/useDictLinks';
 import { CATALOG_KEY } from '../pages/system/useCatalog';
 import { identityEpochNow, ME_QUERY_KEY } from '../session/sessionIdentity';
 import { onCrossTab } from '../shell/crossTab';
@@ -24,6 +25,9 @@ function reloadApprovals(qc: QueryClient, docId?: string): void {
   for (const k of ['list', 'stats']) void qc.invalidateQueries({ queryKey: ['approvals', k] });
   void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'approvals' && q.queryKey[1] === 'doc' && (!docId || q.queryKey[3] === docId) });
 }
+
+/** 사전은 결재로만 바뀐다 — 모델 화면에 떠 있는 표준 연결 판정(사전에서 삭제된 용어)을 다시 읽는다(T-P3-015a · BH-model-536) */
+const reloadDictLinks = (qc: QueryClient) => void qc.invalidateQueries({ queryKey: [DICT_LINKS_KEY] });
 
 /**
  * 떠 있는 영역(작성 상태 · 잠금)을 다시 읽는다. 조회를 무효화하지 않고 따로 읽어 성공했을 때만 넣는다 —
@@ -78,6 +82,7 @@ export function NotifyWatch() {
             void qc.invalidateQueries({ queryKey: notifyKeys.lists(who) });
             reloadApprovals(qc);
             reloadAreas(api, qc);
+            reloadDictLinks(qc);
           });
         } else if (name === 'notification') {
           const item = d.item as Notification | undefined;
@@ -88,7 +93,10 @@ export function NotifyWatch() {
           whenActive('read', () => void qc.invalidateQueries({ queryKey: notifyKeys.lists(who) }));
         } else if (name === 'changed' && typeof d.id === 'string') {
           const id = d.id;
-          if (d.what === 'approvals') whenActive(`approvals:${id}`, () => reloadApprovals(qc, id));
+          if (d.what === 'approvals') {
+            whenActive(`approvals:${id}`, () => reloadApprovals(qc, id));
+            whenActive('dict-links', () => reloadDictLinks(qc));
+          }
           else if (d.what === 'work' || d.what === 'model') whenActive(`area:${id}`, () => reloadAreas(api, qc, id));
         }
         return true;

@@ -447,7 +447,8 @@ describe('지운 항목', () => {
     await waitFor(() => expect($('#n-e-cust')).toBeTruthy());
     // 끝이 지워진 관계는 그 묶음에 남는다(되살리지 못한 것)
     expect($$('#wk-trash .wk-row').map((r) => r.querySelector('b')!.textContent)).toEqual(['엔터티 삭제 · 주문', '관계 삭제 · 주문하다', '엔터티 삭제 · 상품']);
-    expect($('#wk-trash')!.textContent).not.toContain('완전히 지우기');
+    // T-P3-015a(BH-model-514): 편집 역할이면 묶음마다 [완전히 지우기…]
+    expect($$('#wk-trash .wk-row').every((r) => r.querySelector('[data-wtp]')?.textContent === '완전히 지우기…')).toBe(true);
   });
 
   it('[BH-model-514] 없으면 ‘지운 항목이 없습니다’ · ?trash로 바로 열림', async () => {
@@ -1087,7 +1088,7 @@ describe('마이페이지 › 복구 사본', () => {
 
   it('[BH-mypage-065][BH-mypage-066][Q-S2][BH-model-507] 내 사본만 · 만료 정리 안내 · [모델에서 열기] = ?recover=1&rkey=', async () => {
     const { store } = await openMy({ old: true });
-    await waitFor(() => expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['프로필', '보안', '복구 사본 1', '알림 설정']));
+    await waitFor(() => expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['프로필', '내 신청', '보안', '복구 사본 1', '알림 설정']));
     const row = $$('#rc-body tr')[0]!;
     expect(row.textContent).toContain('인사관리');
     expect(row.textContent).toContain('v3');
@@ -1112,7 +1113,7 @@ describe('마이페이지 › 복구 사본', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '지우기' }));
     await waitFor(() => expect(toasts()).toContain('복구 사본을 지웠습니다'));
     await waitFor(() => expect($('#rc-body')!.textContent).toBe('이 브라우저에 보관된 복구 사본이 없습니다 — 서버에 저장되지 않은 편집이 생기면 여기에 보관됩니다'));
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['프로필', '보안', '복구 사본', '알림 설정']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['프로필', '내 신청', '보안', '복구 사본', '알림 설정']);
   });
 });
 

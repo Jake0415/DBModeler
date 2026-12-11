@@ -30,7 +30,7 @@ import { CANCELLED, layoutEngine, runLayout, type LayoutEngine } from './canvas/
 import { NodeActionsContext, type NodeActions } from './canvas/nodeCtx';
 import { PENDING, positionsOf, snap, spreadPos, spreadScope, tellSpreadMove, toFlow, unspreadPos, useSpread, type Layout } from './canvas/toFlow';
 import { readCvDensity, type LodSel } from './canvas/lod';
-import { LOCAL, collabPort, memoryPort, sessionName, type ModelSession, type Participant } from './collabPort';
+import { LOCAL, REF_REFRESH, collabPort, memoryPort, sessionName, type ModelSession, type Participant } from './collabPort';
 import { DeleteEntityDialog } from './DeleteEntityDialog';
 import { createAttrQueue, type AttrJob } from './attrQueue';
 import { activeTerm, domainOfTerm, pendingEntityTerm, searchDict, searchTermsForAttr, type DomainType } from './dictPort';
@@ -92,6 +92,12 @@ import { historyKey } from '../import-excel/Done';
 import { WorkPanel, type WorkTab } from './panel/WorkPanel';
 import { checkpointPort } from './history/checkpointPort';
 import { delGroups } from './trash/groups';
+import { purgeResultOf, purgeTrash } from './trash/purge';
+import { usePhysSync } from './phys/usePhysSync';
+import { ghostPlace, physItems } from './phys/physSync';
+import { syncSummary } from './phys/SyncBanner';
+import { useGoneTerms, usePeople } from './dict/useDictLinks';
+import { useIdempotency } from '../../lib/idempotency';
 import { fmtAt } from './recover/RecoverBand';
 import type { ModelImportHistoryEntry } from '@neodb/api-client';
 import { checkCounts } from '../model-confirm/modelCheckPort';
@@ -568,6 +574,10 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
       toast(`다른 사람이 그 뒤에 같은 항목을 고쳐 이 편집은 ${kind === 'undo' ? '되돌리지' : '다시 실행하지'} 않았습니다 — 그 항목을 직접 고치세요`, 'info');
       return null;
     }
+    if (c === 'refresh') {
+      toast(`그 뒤에 참조를 새 확정본으로 갱신해 이 편집은 ${kind === 'undo' ? '되돌리지' : '다시 실행하지'} 않았습니다 — 그 항목을 직접 고치세요`, 'info');
+      return null;
+    }
     if (kind === 'undo') um.undo();
     else um.redo();
     setUndoSeq((n) => n + 1);
@@ -732,7 +742,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   useEffect(() => {
     const prev = prevItems.current;
     prevItems.current = items;
-    if (prev === items || lastOrigin.current === LOCAL) return;
+    if (prev === items || lastOrigin.current === LOCAL || lastOrigin.current === REF_REFRESH) return;
     const before = new Map(prev.entities.map((e) => [e.id, new Set(e.attrs.map((a) => a.id))]));
     const add = new Map<string, string>();
     for (const e of items.entities) {
@@ -841,6 +851,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     const e = items.entities.find((x) => x.id === focus);
     if (!e) return;
     focused.current = true;
+    // 기억한 보기에 없는 엔터티면 전체 보기로(목업 focusEnt 1651 — F-1138)
+    if (!shown.entities.some((x) => x.id === e.id)) setViewId(ed.ALL_VIEW);
     setSelected(e.id);
     setPanel((p) => ({ ...p, open: true }));
     if (focusAttr) setSelAttr(e.attrs[focusAttr - 1]?.id ?? null);
@@ -1175,9 +1187,41 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     toast(hit ? `엔터티 용어 ‘${name}’${jr(name, '을/를')} 적용했습니다 · ${hit.abbr} — 식별자를 입력하세요` : `‘${name}’ 엔터티를 만들었습니다 — 식별자를 입력하세요 · 엔터티 용어는 [표준 맞추기]에서 신청합니다`, 'success');
   };
 
+  /* ----- 물리 기준 · 사전에서 삭제된 용어(T-P3-015a) ----- */
+  const liveDoc = !perf && !demo && snapRO === null && session.name === sessionName(area.id, area.version.ver);
+  const sync = usePhysSync({
+    api, doc, items, state, layout,
+    areaId: area.id,
+    ver: area.version.ver,
+    on: liveDoc,
+    editable: canEdit && !state.lock,
+    work: workRec && workRec.ver === area.version.ver ? workRec.st : null,
+    guard: () => live$.current.guard(),
+    closed: () => open.closed,
+    toast,
+    // 초점이 띠에 있었으면 동기화 묶음 제목 또는 보기 전환 버튼으로(BH-model-500)
+    onApplied: () => {
+      const a = document.activeElement;
+      if (a && a !== document.body && !a.closest('#ban-sync')) return;
+      setTimeout(() => (syncSummary() ?? document.querySelector<HTMLElement>('#lp button.on'))?.focus(), 50);
+    },
+  });
+  /** 사본(?snap= · 결재 중 숨김)을 그릴 때 그 사본의 버전 — 아래 확정 신청 부품이 채움 */
+  const [copyVer, setCopyVer] = useState<number | null>(null);
+  const goneTerms = useGoneTerms(api, area.id, liveDoc ? area.version.ver : copyVer, items, !perf && !demo, { seq: Math.max(state.ackSeq ?? 0, state.appliedSeq ?? 0), waiting: liveDoc && (state.unsaved > 0 || (state.pending ?? 0) > 0) });
+  const goneLocked = !liveDoc || area.version.state !== 'edit' || state.lock?.reason === 'review' || state.lock?.reason === 'confirmed';
+  const gone = useMemo(() => ({ terms: goneTerms, locked: goneLocked }), [goneTerms, goneLocked]);
+
   /* ----- Flow 노드 ----- */
   // 통합 배율(캔버스가 이 영역 · 보기에서 잰 값 — 목업 600 ~ 608줄)이 바뀌면 자리를 다시 계산한다(T-P2-G6F01 수정 2 · 3). spread = 위에서 읽은 그려진 배율
-  const flow = useMemo(() => toFlow(shown, { viewId, layout, selected, editing, rename, attrEdit, pending, fresh, spread }), [shown, viewId, layout, selected, editing, rename, attrEdit, pending, fresh, spread]);
+  // 물리 보기 = 마지막 [물리에 반영] 모델(BH-model-508 — 목업 physicalModel). 기준이 없거나 내 물리 편집을 옮기는 중이면 지금 모델 그대로
+  const physBase = layout === 'P' && !sync.taking ? sync.base : null;
+  const phys = useMemo(() => {
+    if (!physBase) return null;
+    const x = physItems(items, physBase);
+    return { shown: drawnItems(x.items, viewId), mark: { ...x, place: (id: string) => ghostPlace(doc, viewId, id) } };
+  }, [items, physBase, viewId, doc]);
+  const flow = useMemo(() => toFlow(phys?.shown ?? shown, { viewId, layout, selected, editing, rename, attrEdit, pending, fresh, spread, phys: phys?.mark, gone }), [phys, gone, shown, viewId, layout, selected, editing, rename, attrEdit, pending, fresh, spread]);
   const nodes = useMemo(() => (drag.size ? flow.nodes.map((n) => (drag.has(n.id) ? { ...n, position: drag.get(n.id)! } : n)) : flow.nodes), [flow, drag]);
 
   /* ----- 키보드(캔버스 안에서만 — BH-model-229) ----- */
@@ -1363,7 +1407,15 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
             : null,
       };
   // 지운 사람 · 가져온 사람 이름 — 나도 이름으로(목업 delGroups uName — BH-model-514)
-  const nameOf = (id: string) => (id === me.id ? me.name : state.others.find((o) => o.id === id)?.name);
+  const people = usePeople(api, area.id, area.version.ver, work !== null && !perf && snapRO === null);
+  const nameOf = (id: string) => (id === me.id ? me.name : (state.others.find((o) => o.id === id)?.name ?? people(id)));
+  const idem = useIdempotency();
+  /** 지운 항목 완전히 지우기(BH-model-516) — 같은 묶음 · 같은 항목의 결과를 모르면 같은 키로 다시 */
+  const purge = async (grp: string, itemKeys: string[]) => {
+    const r = await purgeTrash(api, { areaId: area.id, ver: area.version.ver, grp, itemKeys, key: idem.key(JSON.stringify([area.id, area.version.ver, grp, itemKeys])) });
+    idem.settle(r);
+    return purgeResultOf(r);
+  };
   // 603 확정 신청 부품(T-P2-603w — 꽂는 자리 계약 model-confirm/types.ts)
   // TP705f-02: 진행 띠에 주 버튼이 보이는 중(ModelFlowBand가 알림) — 머리 [확정 신청]은 보조로(BH-model-498)
   const [bandPrimary, setBandPrimary] = useState(false);
@@ -1386,7 +1438,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   // F-817: ‘v<기준> 확정본과 비교’ 토스트 [시점 비교 열기] → 작업본 기록의 시점 탭에서 확정본 비교를 연다
   const [openBase, setOpenBase] = useState(false);
   const onCompareBase = () => (closeConfirm.current(), setWork('cps'), setOpenBase(true));
-  const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, doc, search: loc.search, demo: perf || !!demo, onFocus: confirmFocus, onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary, edit: confirmEdit, onOpenRelation: confirmRel, ...(cps && !perf && !demo ? { onCompareBase } : {}) }));
+  const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, doc, search: loc.search, demo: perf || !!demo, onFocus: confirmFocus, onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary, edit: confirmEdit, onOpenRelation: confirmRel, sync: { base: sync.base, seq: sync.seq, n: sync.list.length, why: sync.why, apply: sync.apply }, gone: gone.locked ? undefined : gone.terms, ...(cps && !perf && !demo ? { onCompareBase } : {}) }));
+  const snapVer = confirm.view.kind === 'snap' ? confirm.view.ver : confirm.view.kind === 'reviewHidden' ? confirm.view.base : null;
+  useEffect(() => setCopyVer(snapVer), [snapVer]);
   closeConfirm.current = () => {
     if (confirm.panel) confirm.open(null);
   };
@@ -1412,7 +1466,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   const own = items.entities.filter((e) => !e.ref);
   // 준수율 막대 · 영역 메뉴 ‘표준 맞추기’ 배지(목업 updateComp 459 · areaNavBad 1818)
   // TPG6F29-02: 사본 화면은 본문 extra(snapshotExtraOf)를 산출물과 같은 우선순위로 병합
-  const comp = useMemo(() => compOf(items, system.dbms, snapshotExtraOf(doc)), [items, system.dbms, doc]);
+  const comp = useMemo(() => compOf(items, system.dbms, snapshotExtraOf(doc), gone.locked ? undefined : gone.terms), [items, system.dbms, doc, gone]);
   // TP705f-01: 판정(std-align)에 쓰이는 문서 값 — 바뀌면 띠가 판정 머리를 다시 읽는다
   const bandSig = useMemo(
     () => JSON.stringify(items.entities.filter((e) => !e.ref).map((e) => [e.id, e.name, e.phys, e.attrs.map((a) => [a.id, a.name, a.phys, a.dom, a.type, a.len, a.scale])])),
@@ -1454,7 +1508,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   // 실시간 결재 잠금(세션 lock review · confirmed)이 버전 목록 재조회보다 먼저 — 진행 띠 단추를 바로 흐리게(F-669 · BH-model-492)
   const lockState = state.lock && (state.lock.reason === 'review' || state.lock.reason === 'confirmed') && (state.lock.ver === undefined || state.lock.ver === area.version.ver) ? state.lock.reason : null;
   const verState = lockState ?? (confirm.cur && confirm.cur.ver === area.version.ver ? confirm.cur.state : area.version.state);
-  const ctx: ModelCtx ={ me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions, g: G.g, confirm, attrEdit };
+  const ctx: ModelCtx ={ me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions, g: G.g, confirm, attrEdit, sync, gone };
   const regBanners = bannerItems.map((b) => ({ id: b.id, el: b.render(ctx) })).filter((b) => b.el);
   // 목업 BAN 순서(off · rec · lock · view · … · gate · imp · big — F-600) — 복구 띠 · 가져오기 띠도 같은 순번으로
   const banners = arrangeBanners([...regBanners, ...[{ id: 'rec', el: rec.band }, { id: 'left', el: cands.band }, { id: 'imp', el: impBand }].filter((b) => b.el)]);
@@ -1629,6 +1683,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
             reload={batchTick}
             toast={toast}
             undoAct={undoAct}
+            purge={perf || demo ? undefined : purge}
             openBase={openBase}
             onBaseOpened={() => setOpenBase(false)}
           />

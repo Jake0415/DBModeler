@@ -6,5 +6,6 @@
   "finalDomain": "코드C6",
   "finalTitle": "도메인 '코드C6' 등록",
   "exAttr": "빙글코드",
-  "keepAttr": "요구사항번호"
+  "keepAttr": "요구사항번호",
+  "excelFile": "MS-엑셀일괄.xlsx"
 }

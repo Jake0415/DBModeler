@@ -3,9 +3,9 @@
 // 준수 판정은 API 준수율(outputs.service judgedModel · complianceEntities)과 같은 계산 — 문서 표시(model-doc toDdlExtra)를 본문 extra 위에 덮고 rules complianceOf.
 // 선택한 테이블(entity_ids)이 있으면 pickModel로 먼저 거른다 — 모든 시트 · 행이 그 테이블만.
 import ExcelJS from 'exceljs';
-import { defaultCheckPolicy, type Dbms } from '@neodb/domain';
+import { defaultCheckPolicy, type CheckPolicy, type Dbms } from '@neodb/domain';
 import { toDdlExtra } from '@neodb/model-doc';
-import { complianceAttrOf, complianceJudgeOf, complianceOf, defaultCompliancePolicy, modelCheck, modelDiffCount, typeStr, type DdlExtra, type DdlModel } from '@neodb/rules';
+import { complianceAttrOf, complianceJudgeOf, complianceOf, modelCheck, modelDiffCount, typeStr, type CompliancePolicy, type DdlExtra, type DdlModel } from '@neodb/rules';
 
 /* ---------- 입력 모양(스냅샷 본문의 구조적 부분집합) ---------- */
 
@@ -20,6 +20,8 @@ export interface GenCtx {
   /** 개인정보 도메인(id · 이름) · 암호화 도메인(id · 이름) → 암호화 방식(사전 encrypt_method, 없으면 null) */
   personal: ReadonlySet<string>;
   encrypted: ReadonlyMap<string, string | null>;
+  /** 검수 기준 — 사본을 만든 때의 판(snapshots.check_ver). 없으면 기본 판 */
+  policy?: CheckPolicy;
 }
 /** 시트 하나 — 이름 · 열 머리 · 행(글자). caption은 표지 줄 뒤에 붙는 설명 */
 export interface OutSheet { name: string; caption?: string; headers: readonly string[]; rows: string[][] }
@@ -68,7 +70,8 @@ const ST_LABEL: Record<string, string> = { ok: '표준', ex: '예외', req: '신
 export function complianceSheets(m: GenModel, c: GenCtx): OutSheet[] {
   const extra = judgedExtra(m);
   const judge = complianceJudgeOf(extra);
-  const policy = defaultCompliancePolicy(c.dbms as Dbms);
+  const p = c.policy ?? defaultCheckPolicy();
+  const policy: CompliancePolicy = { ver: p.ver, dbms: c.dbms as Dbms, fields: p.fields, naming: p.naming as unknown as Record<string, unknown>, model: p.model as unknown as CompliancePolicy['model'] };
   const all = complianceOf(ddlOf(m, extra), judge, policy);
   const ents = liveEnts(m).sort((a, b) => cmp(a.name, b.name) || cmp(a.id, b.id));
   // 엔터티 하나만 든 모델로 같은 계산(목업 compOf({ E: [e] })) — 엔터티 자신도 대상이라 열의 합이 요약과 같다
@@ -162,8 +165,8 @@ const CODE_LABEL: Record<string, string> = { mn: '관계', fkMiss: '관계', fkT
  * TP3502-03 — 검토는 **거르지 않은 전체 사본**으로 돌리고, 선택한 테이블(ids)이 있으면 결과 행을 그 엔터티(item.e)로 거른다
  * (먼저 거르면 범위 밖 테이블과의 관계가 잘려 ‘관계 없음’으로 잘못 보고된다).
  */
-export function modelReviewSheets(m: GenModel, _c: GenCtx, ids: readonly string[] | null = null): OutSheet[] {
-  const r = modelCheck({ ...(ddlOf(m, judgedExtra(m)) as object), relations: m.relations } as never, { policy: defaultCheckPolicy() });
+export function modelReviewSheets(m: GenModel, c: GenCtx, ids: readonly string[] | null = null): OutSheet[] {
+  const r = modelCheck({ ...(ddlOf(m, judgedExtra(m)) as object), relations: m.relations } as never, { policy: c.policy ?? defaultCheckPolicy() });
   const want = ids ? new Set(ids) : null;
   const rows = r.items.filter((i) => !want || (i.e != null && want.has(i.e))).map((i) => [
     CODE_LABEL[i.code] ?? GRP_LABEL[i.grp] ?? i.grp,

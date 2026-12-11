@@ -7,14 +7,15 @@
 //   edits  = 같은 항목 ID의 수정 예약(dict.item_reservations res = edit, 이 묶음 문서 제외) — docId 항상 · doc은 볼 수 있을 때만(TP3101-01)
 //   codes  = 코드 이름 → 코드 ID · 코드 도메인 길이 · 사용 중 코드값
 //   baseline = 기준본 항목(기준본 버전 · 지금 버전 · 기준본 값 — 반영 이력 doc_items.before, 없으면 지금 값)
-//   dictRev = model.judge_gens(dict) 세대, checkVer = defaultCheckPolicy().ver(loadCheckEnv가 쓰는 검수 기준) — 103 신청 토큰과 같은 값(조정자 결정)
+//   dictRev = model.judge_gens(dict) 세대, checkVer = 지금 검수 기준의 판(judge/policy.ts — 같은 스냅샷) — 103 신청 토큰과 같은 값(조정자 결정)
 import { sql } from 'drizzle-orm';
 import { latestApprovalPolicy, type Db, type DbTx } from '@neodb/db';
 import {
-  APPR_REVIEW_STEPS, apprActLabel, defaultCheckPolicy, isApprPartAct, type Actor, type ApprovalDoc, type CheckClass, type CheckDictEntry, type CheckGroup, type CheckOpenItem,
+  APPR_REVIEW_STEPS, apprActLabel, isApprPartAct, type Actor, type ApprovalDoc, type CheckClass, type CheckDictEntry, type CheckGroup, type CheckOpenItem,
   type CheckType, type DictItemOp, type LineStep, type Role, type Step,
 } from '@neodb/domain';
 import { canUserSeeDoc, openForKind, orgPolicyOf, parseDomName, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowValuesR, type RulesCtx } from '@neodb/rules';
+import { loadCheckPolicy } from '../judge/policy.js';
 import { DictIndex } from './dict-batch-judge.js';
 
 type Q = Db | DbTx;
@@ -33,7 +34,7 @@ export interface DictBatchJudgeEnv {
 
 /* ---------- 열람 판정(approvals.sql loadRulesCtx · toApprovalDoc과 같은 조립) ---------- */
 
-async function loadRulesCtx(db: Q): Promise<{ ctx: RulesCtx; users: Map<string, Actor> }> {
+export async function loadRulesCtx(db: Q): Promise<{ ctx: RulesCtx; users: Map<string, Actor> }> {
   const users = rowsOf<{ id: string; name: string; status: Actor['status']; kind: Actor['kind']; until: string | null; view_scope: Actor['viewScope'] | null; pw_temp: boolean; roles: Role[]; systems: string[]; areas: string[] }>(
     await db.execute(sql`select u.id, u.name, u.status, u.kind, u.until::text as until, u.view_scope, u.pw_temp,
       coalesce((select array_agg(r.role) from iam.user_roles r where r.user_id = u.id), '{}') as roles,
@@ -87,7 +88,7 @@ async function loadBase(db: Q) {
   const domains = rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; description: string }>(
     await db.execute(sql`select id, name, abbr, ver, status, description from dict.domains order by id`));
   const classes = rowsOf<{ name: string; fw: string; grp: string; active: boolean }>(
-    await db.execute(sql`select c.name, coalesce((select w.name from dict.words w where w.domain_class_id = c.id and w.is_format and w.status = 'active' order by w.name, w.id limit 1), '') as fw,
+    await db.execute(sql`select c.name, coalesce(c.format_word, (select w.name from dict.words w where w.domain_class_id = c.id and w.is_format and w.status = 'active' order by w.name, w.id limit 1), '') as fw,
       c.group_id as grp, c.status = 'active' as active from dict.domain_classes c order by c.name, c.id`)).map((c): CheckClass => ({ name: c.name, fw: c.fw, group: c.grp, active: c.active }));
   const groups = rowsOf<{ id: string; name: string; active: boolean }>(
     await db.execute(sql`select id, name, status = 'active' as active from dict.domain_groups order by id`)).map((g): CheckGroup => ({ id: g.id, name: g.name, active: g.active }));
@@ -175,13 +176,13 @@ export async function loadDictBatchEnv(db: Q, b: LoadEnvInput): Promise<DictBatc
   }
 
   const gen = rowsOf<{ gen: string | number }>(await db.execute(sql`select gen from model.judge_gens where kind = 'dict'`));
-  const policy = defaultCheckPolicy();
+  const policy = await loadCheckPolicy(db);
   const ctx: DictBatchCtx = {
     dict, policy, classes: base.classes, groups: base.groups, types: base.types, sysName: base.sysName,
     open: openForKind(openAll, b.kind), edits: editMap,
     ...(codes ? { codes } : {}), ...(baseline ? { baseline } : {}),
   };
-  return { ctx, index: new DictIndex(dict), cur, dictRev: Number(gen[0]?.gen ?? 0), checkVer: policy.ver };
+  return { ctx, index: new DictIndex(dict, policy), cur, dictRev: Number(gen[0]?.gen ?? 0), checkVer: policy.ver };
 }
 
 /**

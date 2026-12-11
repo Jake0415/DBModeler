@@ -11,6 +11,7 @@ import { SecTab } from '../panel/SecTab';
 import { AreaSummary, EntityInfoTab, EntityPanel } from '../panel/RightPanel';
 import { SnapBanner } from '../../model-confirm/SnapBanner';
 import { snapBanner } from '../../model-confirm/confirmRules';
+import { SyncBanner, showSync } from '../phys/SyncBanner';
 import { BAN_ORDER, registerBanner, registerEntityTab, registerPanel, registerToolbar, useHold, type ModelCtx, type Tool } from '../registry';
 
 /** 편집 도구 단추 — 숨김 · 흐리게는 판정(access) 그대로 */
@@ -93,6 +94,8 @@ export function registerBuiltin() {
     ),
   });
 
+  // 논리 변경 대기 띠(T-P3-015a)
+  registerBanner({ id: 'sync', order: BAN_ORDER.sync, render: (ctx) => (showSync(ctx) ? <SyncBanner ctx={ctx} /> : null) });
   // 603 잠금 띠(#ban-lock — 확정본 · 제출 사본 보기 · 검토 중, 603w)
   registerBanner({ id: 'lock', order: BAN_ORDER.lock, render: (ctx) => (ctx.confirm && snapBanner(ctx.confirm.view) ? <SnapBanner ctl={ctx.confirm} /> : null) });
   registerBanner({

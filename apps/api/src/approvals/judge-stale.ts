@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { affectedItems, markJudgeHead, type DbTx } from '@neodb/db';
-import { judgeNameKey, type DictKind } from '@neodb/domain';
+import { judgeNameKey, type ApprItemKind } from '@neodb/domain';
 import { JUDGE_WAKE_CHANNEL } from '../std-align/std-align-calc.js';
 
 /**
@@ -15,11 +15,11 @@ import { JUDGE_WAKE_CHANNEL } from '../std-align/std-align-calc.js';
  * apps/worker judge/lock.ts) → 버전 FOR SHARE → 머리 FOR UPDATE. 이 잠금을 놓은 뒤(= 전이 커밋 뒤) 쓰기를 시작하는 짓기는 워터마크 재조회로 전이를 보고 스스로 stale로 남긴다.
  * 표시는 머리 기준 그대로(markJudgeHead stale — 기준을 올리지 않아 같은 기준 full 재구축이 건너뛰어지지 않는다).
  */
-const REF_KIND: Partial<Record<DictKind, string>> = { word: 'word', term: 'term', 'entity-term': 'entity_term' };
+const REF_KIND: Partial<Record<ApprItemKind, string>> = { word: 'word', term: 'term', 'entity-term': 'entity_term' };
 /** apps/worker judge/lock.ts JUDGE_DICT_LOCK과 같은 문자열(두 앱이 같은 권고 잠금을 잡는다 — 시험으로 고정) */
 export const JUDGE_DICT_LOCK = 'judge.dict';
 
-export interface StaleItem { kind: DictKind; name: string; after: Record<string, unknown> | null }
+export interface StaleItem { kind: ApprItemKind; name: string; after: Record<string, unknown> | null }
 export interface StaleResult { refs: number; heads: number; marked: number; pending: number }
 
 /** 문서 항목 → 역참조 키(단어 · 용어 · 엔터티 용어의 항목 이름 + 신청 값 after.name) */

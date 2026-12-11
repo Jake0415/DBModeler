@@ -7,7 +7,7 @@
 import type { DictItemDetail, DictSearchItem, DictUsage } from '@neodb/api-client';
 import { DICT_KIND_NAME } from '@neodb/domain';
 
-export const pickable = (it: DictSearchItem): boolean => it.src === 'org' && !it.pending;
+export const pickable = (it: DictSearchItem): boolean => it.src === 'org' && !it.pending && it.life !== 'archived';
 
 export function pickWhy(it: DictSearchItem): string {
   if (it.src === 'common') return '공통 표준은 신청할 수 없습니다';
@@ -28,6 +28,8 @@ export function delBlock(d: DictItemDetail): string | null {
   if (d.kind !== 'word' && d.kind !== 'domain') return null;
   const parts = [
     [d.relations.terms.total, '용어'],
+    // 형식단어를 쓰는 도메인(목업 app.js 682 dictDeps) — 옛 응답에는 칸이 없다
+    [d.relations.domains?.total ?? 0, '도메인'],
     [d.relations.codes.total, '코드'],
   ]
     .filter(([n]) => (n as number) > 0)

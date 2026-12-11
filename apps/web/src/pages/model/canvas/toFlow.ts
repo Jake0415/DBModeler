@@ -9,6 +9,7 @@ import { useSyncExternalStore } from 'react';
 import type { Edge, Node } from '@xyflow/react';
 import type { EntitySnap, LiveItems, MemoSnap, RelationSnap } from '@neodb/model-doc';
 import type { Participant } from '../collabPort';
+import type { PhysItems } from '../phys/physSync';
 
 export type Layout = 'L' | 'P' | 'A';
 export type MarkerId = 'm-many' | 'm-one' | 'm-many0' | 'm-one0';
@@ -169,6 +170,16 @@ export interface EntityNodeData extends Record<string, unknown> {
   tab: boolean;
   /** 다른 사람이 막 더한 속성 id(쉼표로 이음 — BH-model-146) */
   fresh: string;
+  /** 물리 보기 — 논리에서 바뀐(반영 전 값) · 지운(삭제 대기) 속성 id(쉼표로 이음 — BH-model-508) */
+  pend?: string;
+  ghost?: string;
+  /** 사전에서 삭제된 용어를 쓰는 표준 속성 id(쉼표로 이음) · 확정본 · 제출 사본이면 locked(BH-model-536 · 537) */
+  gone?: string;
+  goneLocked?: boolean;
+}
+/** 삭제 대기 테이블(논리에서 지웠지만 물리에 반영 전 — 목업 .gnode) */
+export interface GhostNodeData extends Record<string, unknown> {
+  entity: EntitySnap;
 }
 export interface MemoNodeData extends Record<string, unknown> {
   memo: MemoSnap;
@@ -180,6 +191,8 @@ export interface RelEdgeData extends Record<string, unknown> {
   layout: Layout;
   /** 배타 묶음의 짝(같은 xg — 묶음마다 한 선에만 넣어 호를 한 번 그린다 — BH-model-187) */
   mate: { id: string; to: string } | null;
+  /** 논리에서 지운 관계(삭제 대기 — BH-model-508) */
+  ghost?: boolean;
 }
 
 export interface FlowOptions {
@@ -200,7 +213,12 @@ export interface FlowOptions {
   fresh?: ReadonlyMap<string, string>;
   /** 통합 배율(이 영역 · 보기에서 잰 값 — 없으면 1) */
   spread?: Spread;
+  /** 물리 보기의 반영 대기 표시(phys/physSync physItems) · 삭제 대기 테이블의 자리(null = 이 보기에 없음) */
+  phys?: (Pick<PhysItems, 'pendAttrs' | 'ghostAttrs' | 'ghostEnts' | 'ghostRels'> & { place(id: string): { x: number; y: number } | null }) | null;
+  /** 사전에서 삭제된 용어 이름 · 확정본 · 제출 사본인가 */
+  gone?: { terms: ReadonlySet<string>; locked: boolean } | null;
 }
+export const GHOST = 'ghost:';
 export const PENDING = '__new';
 
 /** 보기에서 숨긴 관계선(BH-model-190 · 408) — 물리 배치(phys)는 배치만 따로라 전체 보기와 같다 */
@@ -224,6 +242,8 @@ export function toFlow(items: LiveItems, o: FlowOptions): { nodes: Node[]; edges
     const ae = o.attrEdit && o.attrEdit.eid === e.id ? o.attrEdit : null;
     const data: EntityNodeData = {
       entity: e, layout: o.layout, fk: (fkOf.get(e.id) ?? []).sort().join(','), sel, remote: o.editing.get(e.id) ?? null,
+      pend: [...(o.phys?.pendAttrs.get(e.id) ?? [])].join(','), ghost: [...(o.phys?.ghostAttrs.get(e.id) ?? [])].join(','),
+      gone: o.gone?.terms.size && !e.ref ? e.attrs.filter((a) => a.s === 'ok' && o.gone!.terms.has(a.name)).map((a) => a.id).join(',') : '', goneLocked: !!o.gone?.locked,
       rename: o.rename === e.id, attrEdit: ae ? (ae.aid ?? `+${ae.seq ?? 0}`) : null, attrPk: !!ae?.pk, tab: e.id === tabId, fresh: o.fresh?.get(e.id) ?? '',
     };
     return { id: e.id, type: 'entity', position: o.drag?.get(e.id) ?? pos.get(e.id)!, data, selected: sel, draggable: false, selectable: false, focusable: false };
@@ -245,5 +265,22 @@ export function toFlow(items: LiveItems, o: FlowOptions): { nodes: Node[]; edges
       const data: RelEdgeData = { rel: r, ends: relEnds(r), layout: o.layout, mate: mates.get(r.id) ?? null };
       return { id: r.id, source: r.from, target: r.to, type: 'rel', data, selectable: false, focusable: false };
     });
+  if (o.phys) {
+    // 삭제 대기 — 테이블 상자와 양 끝이 이 보기에 그려진 관계선(목업 679 ~ 683 · 760 ~ 764)
+    const at = new Map<string, string>(items.entities.map((e) => [e.id, e.id]));
+    for (const e of o.phys.ghostEnts) {
+      const p = o.phys.place(e.id);
+      if (!p) continue;
+      at.set(e.id, GHOST + e.id);
+      const data: GhostNodeData = { entity: e };
+      nodes.push({ id: GHOST + e.id, type: 'ghost', position: p, data, draggable: false, selectable: false, focusable: false });
+    }
+    for (const r of o.phys.ghostRels) {
+      const s = at.get(r.from), t = at.get(r.to);
+      if (!s || !t) continue;
+      const data: RelEdgeData = { rel: r, ends: relEnds(r), layout: o.layout, mate: null, ghost: true };
+      edges.push({ id: GHOST + r.id, source: s, target: t, type: 'rel', data, selectable: false, focusable: false });
+    }
+  }
   return { nodes, edges };
 }

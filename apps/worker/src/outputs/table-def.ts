@@ -25,6 +25,7 @@ import { defineJob, type JobDefinition } from '../jobs/registry.js';
 import { putJobDone } from '../notify/job-done.js';
 import { keyPath } from '../intake/read-model-def.js';
 import { systemTypeMap } from '../intake/plan-context.js';
+import { checkPolicyAt } from '../judge/policy.js';
 
 export const TABLE_DEF_JOB = 'outputs.table_def';
 /** 안전망 — 알림을 놓쳐도 1분 안에 */
@@ -262,7 +263,7 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
   const file = keyPath(d.filesDir, key);
   const tmp = `${file}.part`;
   try {
-    const [s] = await d.db.select({ body: SNAP.body, hash: SNAP.hash }).from(SNAP).where(eq(SNAP.id, row.snapshotId));
+    const [s] = await d.db.select({ body: SNAP.body, hash: SNAP.hash, checkVer: SNAP.checkVer }).from(SNAP).where(eq(SNAP.id, row.snapshotId));
     if (!s || s.hash !== row.snapshotHash) throw new Error('산출물의 스냅샷을 읽을 수 없습니다');
     const [sys] = await d.db.select({ name: SYS.name }).from(SYS).where(eq(SYS.code, row.systemCode));
     const [types, tm, doms] = await Promise.all([
@@ -275,7 +276,8 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
     const domName = new Map(doms.flatMap((x) => [[x.id, x.name] as const, [x.name, x.name] as const]));
     const both = (f: (x: (typeof doms)[number]) => boolean) => new Set(doms.filter(f).flatMap((x) => [x.id, x.name]));
     const ctx: GenCtx = { dbms: row.dbms, domainName: (x) => domName.get(x) ?? null, personal: both((x) => x.personal),
-      encrypted: new Map(doms.filter((x) => x.encrypted).flatMap((x) => [[x.id, x.encryptMethod] as const, [x.name, x.encryptMethod] as const])) };
+      encrypted: new Map(doms.filter((x) => x.encrypted).flatMap((x) => [[x.id, x.encryptMethod] as const, [x.name, x.encryptMethod] as const])),
+      policy: await checkPolicyAt(d.db, s?.checkVer) };
     const ids = row.entityIds.length ? row.entityIds : null;
     const full = genModelOf(s.body as Record<string, unknown>);
     const model = pickModel(full, ids);

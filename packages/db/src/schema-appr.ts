@@ -26,7 +26,7 @@ export const APPR_ITEM_STATUS_DB = ['pending', 'rejected', 'applied'] as const;
 export const DICT_KINDS_DB = ['word', 'domain', 'term', 'entity-term', 'code'] as const;
 /**
  * 결재 항목 · 예약의 종류 — 사전 항목 + 도메인 분류(class · T-P3-301 · 0030, domain ApprItemKind). DB는 class를 받는다.
- * 열의 형(DICT_KINDS_DB)은 아직 넓히지 않았다 — 넓히면 다섯 종류만 다루는 apps가 빌드되지 않는다. 분류 신청을 구현할 때(T-P3-302) 함께 넓힌다.
+ * 열의 형(doc_items · item_reservations의 kind)도 이 목록이다(T-P3-302).
  */
 export const APPR_ITEM_KINDS_DB = [...DICT_KINDS_DB, 'class'] as const;
 export const DICT_ITEM_OPS_DB = ['add', 'change', 'retire', 'delete'] as const;
@@ -144,7 +144,7 @@ export const docItems = appr.table(
     docId: text('doc_id').notNull().references(() => documents.id, { onDelete: 'cascade' }),
     key: text('key').notNull(),
     seq: integer('seq').notNull(),
-    kind: text('kind', { enum: DICT_KINDS_DB }).notNull(),
+    kind: text('kind', { enum: APPR_ITEM_KINDS_DB }).notNull(),
     op: text('op', { enum: DICT_ITEM_OPS_DB }).notNull(),
     /** 변경 · 미사용 · 삭제: 대상 항목 ID · 읽을 때 버전 */
     itemId: text('item_id'),
@@ -221,7 +221,7 @@ export const itemReservations = dict.table(
     docId: text('doc_id').notNull(),
     itemKey: text('item_key').notNull(),
     res: text('res', { enum: ['edit', 'new'] }).notNull(),
-    kind: text('kind', { enum: DICT_KINDS_DB }).notNull(),
+    kind: text('kind', { enum: APPR_ITEM_KINDS_DB }).notNull(),
     itemId: text('item_id'),
     expectedVer: integer('expected_ver'),
     nameKey: text('name_key'),
