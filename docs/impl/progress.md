@@ -430,7 +430,7 @@
 | T-P3-014a | P3 ⓪ 모델 서버 새 API | P3 | BE | L3 | 병합됨(수정 1 6225576e) | 011 | claude-opus-5-5 · medium | [지시서](specs/T-P3-014a.md) · [수정 1](specs/T-P3-014a-fix1.md) · [리뷰](reviews/T-P3-014a-review.md) |
 | T-P3-014b | P3 ⓪ 모델 서버 보강(나머지) | P3 | BE | L3 | 재리뷰 2(남은 높음 2는 조정자 하향 F-1137) · 병합됨(00807da6) | 111 · 014a | claude-opus-5-5 · medium | [지시서](specs/T-P3-014b.md) · [수정 1](specs/T-P3-014b-fix1.md) · [수정 2](specs/T-P3-014b-fix2.md) · [리뷰](reviews/T-P3-014b-review.md) |
 | T-P3-703 | P3 ⑦ 알림 화면 | P3 | FE | L3 | 재리뷰 1 통과 · 병합됨(266d4976) | 702 | claude-opus-5-5 · medium | [지시서](specs/T-P3-703.md) · [수정 1](specs/T-P3-703-fix1.md) · [리뷰](reviews/T-P3-703-review.md) |
-| T-P3-708 | P3 ⑦ 전역 검색(BH-_shell-021 ~ 026) | P3 | FE | L2 | 수정 1(f83d642f) · 재리뷰 1 중 | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-708.md) |
+| T-P3-708 | P3 ⑦ 전역 검색(BH-_shell-021 ~ 026) | P3 | FE | L2 | 재리뷰 1 통과 · 병합됨 | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-708.md) |
 | T-P3-707 | P3 ⑦ 알림 · SSE · 셸 E2E + 시나리오 S-28 | P3 | QA | L2 | 진행 중 | 702 · 703 | claude-opus-5-5 · medium | [지시서](specs/T-P3-707.md) |
 | T-P3-113 | P3 ① 일괄 결과 화면 3만 행 성능(109 높은 결함) | P3 | FE | L3 | 병합됨 — 3만 행 첫 화면 1.0초 · 전체 2.7초(목표 안) | 109 · D-108 | claude-opus-5-5 · medium | [지시서](specs/T-P3-113.md) · [리뷰](reviews/T-P3-113-review.md) |
 | T-P3-114 | P3 ① 3만 행 최종 승인 · 반려 500 고치기 + 계획 · 신청 멈춤 | P3 | BE | L3 | 재리뷰 1 통과(남은 높음 2는 조정자 하향) · 병합됨(3a06677c) | 112 | claude-opus-5-5 · medium | [지시서](specs/T-P3-114.md) · [수정 1](specs/T-P3-114-fix1.md) · [리뷰](reviews/T-P3-114-review.md) |
