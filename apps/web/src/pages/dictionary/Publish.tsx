@@ -9,7 +9,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate } from 'react-router';
 import type { PublicationState } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
-import { idemInProgress, idemOutcome, useIdempotency } from '../../lib/idempotency';
+import { idemInProgress, idemOutcome, newIdemKey } from '../../lib/idempotency';
 import { canNow } from '../../session/access';
 import { actorRefused } from '../../session/actor';
 import { identityEpochNow, useIdentityEpoch } from '../../session/sessionIdentity';
@@ -22,6 +22,14 @@ import { openerOf, publicationKey, useActorCheck, useAuthExit, type Opener } fro
 
 const FAIL_HEAD = '공표하지 않았습니다';
 const EMPTY = '직전 공표 이후 승인된 변경이 없어 공표할 수 없습니다';
+
+/** 보냈지만 결과가 확정되지 않은 공표(처리 중 · 응답 유실) — 확정될 때까지 이 본문 · 이 키로만 다시 보낸다 */
+interface Sent {
+  epoch: number;
+  round: number;
+  body: { why: string; targetHash: string };
+  key: string;
+}
 
 export function PublishButton() {
   const api = useApi();
@@ -40,6 +48,8 @@ export function PublishButton() {
   useEffect(() => {
     if (st && !mine) setSt(null);
   }, [st, mine]);
+  /** 창을 닫았다 다시 열어도 이어지게 여기서 든다 */
+  const [sent, setSent] = useState<Sent | null>(null);
   const reading = useRef(false);
 
   /** 지금 공표 상태를 읽는다 — 실패면 알리고 null */
@@ -79,23 +89,32 @@ export function PublishButton() {
       <button className="btn" type="button" id="b-pub" onClick={() => void open()}>
         공표
       </button>
-      {st && mine ? <PublishDialog state={st.s} by={st.by} setState={(s) => setSt({ s, by: st.by })} reread={read} onClose={() => setSt(null)} /> : null}
+      {st && mine ? <PublishDialog state={st.s} by={st.by} sent={sent && sent.epoch === st.by.epoch && sent.round === st.s.round ? sent : null} setSent={setSent} setState={(s) => setSt({ s, by: st.by })} reread={read} onClose={() => setSt(null)} /> : null}
     </>
   );
 }
 
-function PublishDialog({ state, by, setState, reread, onClose }: { state: PublicationState; by: Opener; setState: (s: PublicationState) => void; reread: () => Promise<PublicationState | null>; onClose: () => void }) {
+interface DialogProps {
+  state: PublicationState;
+  by: Opener;
+  sent: Sent | null;
+  setSent: (s: Sent | null) => void;
+  setState: (s: PublicationState) => void;
+  reread: () => Promise<PublicationState | null>;
+  onClose: () => void;
+}
+
+function PublishDialog({ state, by, sent, setSent, setState, reread, onClose }: DialogProps) {
   const api = useApi();
   const qc = useQueryClient();
   const toast = useToast();
   const exit = useAuthExit();
   const actorCheck = useActorCheck('dict.publish', FAIL_HEAD);
-  const idem = useIdempotency();
   const id = useId();
-  const [why, setWhy] = useState('');
+  const [why, setWhy] = useState(sent?.body.why ?? '');
   const [busy, setBusy] = useState(false);
-  /** 앞 공표의 결과를 모름(응답 유실 · 처리 중) — 확정될 때까지 같은 본문 · 같은 키로만 다시 보낸다 */
-  const [held, setHeld] = useState(false);
+  /** 보내기 시작할 때부터 결과가 확정될 때까지 사유를 잠근다 */
+  const locked = busy || !!sent;
   const p = state.pending;
   const blocked = p.items ? reasonError(why) : EMPTY;
   const dim = !!blocked || busy;
@@ -109,12 +128,11 @@ function PublishDialog({ state, by, setState, reread, onClose }: { state: Public
         if (who === 'gone') onClose();
         return;
       }
-      const body = { why: why.trim(), targetHash: p.targetHash };
-      const key = idem.key(JSON.stringify([state.round, body]));
-      const r = await api.call('publicationsCreate', { body, headers: { 'If-Match': String(state.round), 'Idempotency-Key': key } });
-      idem.settle(r);
+      const one: Sent = sent ?? { epoch: by.epoch, round: state.round, body: { why: why.trim(), targetHash: p.targetHash }, key: newIdemKey() };
+      setSent(one);
+      const r = await api.call('publicationsCreate', { body: one.body, headers: { 'If-Match': String(one.round), 'Idempotency-Key': one.key } });
       if (by.epoch !== identityEpochNow()) return; // 기다리는 사이 계정이 바뀜 — 앞 계정의 결과를 알리지 않는다
-      setHeld(idemOutcome(r) === 'unclear');
+      if (idemOutcome(r) === 'done') setSent(null);
       if (r.ok) {
         toast(`제정 ${r.data.round}차를 공표했습니다 — 기준 시각 ${fmtAt(r.data.at)} · 감사 로그와 변경 내역에 기록`, 'success');
         void qc.invalidateQueries({ queryKey: ['dict'] });
@@ -181,7 +199,7 @@ function PublishDialog({ state, by, setState, reread, onClose }: { state: Public
       </div>
       <div className="field u-mt-12">
         <label htmlFor="pub-why">공표 사유 *</label>
-        <textarea className="input" id="pub-why" rows={2} value={why} readOnly={held} aria-invalid={!why.trim()} onChange={(e) => setWhy(e.target.value)} />
+        <textarea className="input" id="pub-why" rows={2} value={why} readOnly={locked} aria-invalid={!why.trim()} onChange={(e) => !locked && setWhy(e.target.value)} />
       </div>
       <div className="caption muted">결재 반영은 항목 버전만 올립니다. 공표는 기관 사전 차수를 올리고, 직전 공표 이후 승인된 항목의 제정차수를 갱신하며, 이 시각을 기준 시각으로 남깁니다. 되돌리지 않고 다음 공표로만 갱신합니다.</div>
     </Dialog>

@@ -45,6 +45,22 @@ async function act(name: string, op: 'retire' | 'delete'): Promise<string> {
   const f = await find(name);
   return (await requestDict(base(), `204 ${op} ${name}`, [{ key: 'x', kind: f.kind as Item['kind'], op, name, abbr: f.abbr, itemId: f.id, itemVer: f.ver }])).id;
 }
+/** 모델 시험 준비(가져오기 워커 · 시스템 ERP) — 어느 시험이 먼저 돌아도 한 번만 */
+let hasErp = false;
+async function modelReady() {
+  worker ??= await startImportWorker();
+  if (!hasErp) await makeSystem(base(), 'ERP', '통합ERP');
+  hasErp = true;
+}
+/** 지금 영구 삭제 로그 건수 */
+async function purgeCount(): Promise<number> {
+  const da = await apiLogin(base(), 'tda');
+  try {
+    return (await ok<{ total: number }>(await da.get('/api/v1/dictionary/purge-log'), '영구 삭제 로그')).total;
+  } finally {
+    await da.dispose();
+  }
+}
 
 test.beforeAll(async () => {
   test.setTimeout(240_000);
@@ -470,8 +486,7 @@ test.describe('삭제 보관 · 영구 삭제', () => {
     await requestDict(base(), '204 참조 시험 단어', [word('h', H)]);
     await act(H.name, 'delete');
     const h = await find(H.name);
-    worker ??= await startImportWorker();
-    await makeSystem(base(), 'ERP', '통합ERP');
+    await modelReady();
     await open(page, accountAuth, 'tda', sel(h));
     // 확인(GET)은 실제 서버 — 이때는 참조가 없어 상자가 열린다
     await foot(page).getByRole('button', { name: '영구 삭제' }).click();
@@ -554,7 +569,7 @@ test.describe('삭제 보관 · 영구 삭제', () => {
 
   test('[BH-dictionary-217][BH-dictionary-178] 모델에서 쓰는 용어 — 바구니 경고(작업본 1곳) · 삭제 보관 뒤 [영구 삭제]를 막지 않고 경고 문구, 지워짐', async ({ page, accountAuth }) => {
     test.setTimeout(240_000);
-    // 워커 · 시스템(ERP)은 BH-dictionary-218이 만들었다(serial)
+    await modelReady();
     await importModel(base(), 'ERP', '이공사사용처', [{ table_name: 'QZV_USE', table_logical_name: '이공사사용', column_name: T3.abbr, column_logical_name: T3.name, data_type: 'VARCHAR2(20)' }]);
     const t = await find(T3.name);
     await waitUsage(base(), t);
@@ -563,6 +578,7 @@ test.describe('삭제 보관 · 영구 삭제', () => {
     await page.getByRole('button', { name: '경고를 확인하고 담기' }).click();
     await expect(basketRow(page, T3.name)).toContainText('연결 끊김 경고 · 작업본 1곳 · 결재 중 0건 · 확정본 0버전');
     await act(T3.name, 'delete');
+    const logged = await purgeCount();
     await open(page, accountAuth, 'tda', sel(t));
     await foot(page).getByRole('button', { name: '영구 삭제' }).click();
     await expect(page.locator('#pg-box')).toContainText('이 용어는 아직 작업본 1곳 · 결재 중 0건 · 확정본 0버전에서 씁니다 — 작업본은 표준 연결 끊김(재검토)으로 남고, 확정본은 당시 표준 그대로입니다.');
@@ -573,7 +589,7 @@ test.describe('삭제 보관 · 영구 삭제', () => {
     const da = await apiLogin(base(), 'tda');
     try {
       const L = await ok<{ total: number; items: Array<{ name: string; kind: string }> }>(await da.get('/api/v1/dictionary/purge-log'), '영구 삭제 로그');
-      expect(L.total).toBe(2);
+      expect(L.total).toBe(logged + 1);
       expect(L.items[0]).toMatchObject({ name: T3.name, kind: 'term' });
     } finally {
       await da.dispose();

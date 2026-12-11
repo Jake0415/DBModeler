@@ -194,6 +194,54 @@ describe('[02] 공표 멱등 키', () => {
     expect(s.sent[0]!.key).toBe(s.sent[1]!.key);
     expect(s.sent[2]!.key).not.toBe(s.sent[1]!.key);
   });
+  /** 첫 POST는 놓아줄 때까지 답하지 않고(응답 유실), 다음부터는 성공 */
+  const slow = () => {
+    let lose = () => {};
+    let n = 0;
+    const s = server({ publish: () => (n++ ? ok(PUBLISHED, 201) : new Promise((_r, reject) => (lose = () => reject(new TypeError('Failed to fetch'))))) });
+    return { s, lose: () => act(() => lose()) };
+  };
+  it('보내는 중에는 사유가 잠기고, 바꾸려 해도 응답을 잃은 뒤 처음 본문 · 키로 다시 보낸다', async () => {
+    const { s, lose } = slow();
+    renderApp('/dictionary?all=1', s.responder);
+    await openPub();
+    fireEvent.click(go());
+    expect(whyOf().readOnly).toBe(true);
+    await waitFor(() => expect(s.sent).toHaveLength(1));
+    fireEvent.change(whyOf(), { target: { value: '바꾼 사유' } });
+    lose();
+    await screen.findByText(/^공표 결과를 확인하지 못했습니다/);
+    expect(whyOf().value).toBe('정기');
+    await waitFor(() => expect(go().getAttribute('aria-disabled')).toBeNull());
+    fireEvent.click(go());
+    await screen.findByText(/^제정 4차를 공표했습니다/);
+    expect(s.sent).toHaveLength(2);
+    expect(s.sent[1]).toEqual(s.sent[0]);
+  });
+  it.each(['응답을 잃은 뒤', '보내는 중에'])('%s 창을 닫았다 다시 열어도 처음 본문 · 키로만 다시 보낸다', async (when) => {
+    const { s, lose } = slow();
+    renderApp('/dictionary?all=1', s.responder);
+    await openPub();
+    fireEvent.click(go());
+    await waitFor(() => expect(s.sent).toHaveLength(1));
+    if (when === '응답을 잃은 뒤') {
+      lose();
+      await screen.findByText(/^공표 결과를 확인하지 못했습니다/);
+    }
+    fireEvent.click(within(dlg()!).getByRole('button', { name: '취소' }));
+    await waitFor(() => expect(dlg()).toBeNull());
+    fireEvent.click(await screen.findByRole('button', { name: '공표' }));
+    await waitFor(() => expect(dlg()).toBeTruthy());
+    expect(whyOf().readOnly).toBe(true);
+    expect(whyOf().value).toBe('정기');
+    if (when === '보내는 중에') {
+      lose();
+      await screen.findByText(/^공표 결과를 확인하지 못했습니다/);
+    }
+    fireEvent.click(go());
+    await screen.findByText(/^제정 4차를 공표했습니다/);
+    expect(s.sent[1]).toEqual(s.sent[0]);
+  });
 });
 
 describe('[03] 영구 삭제 — 결과를 모르는 실패', () => {
