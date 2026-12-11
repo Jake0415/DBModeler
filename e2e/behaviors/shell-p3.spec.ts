@@ -397,9 +397,28 @@ test.describe('사용자 메뉴 · 제품 정보 · 단축키', () => {
     await closePages(p);
   });
 
-  test('[BH-_shell-041] ‘내 신청’ · ‘알림 설정’ → 마이페이지가 그 탭을 골라 열고 그 내용(내 신청 목록 · 알림 설정)을 보인다', async () => {
-    // TP3705-02 — 주소(#mine · #notify)는 위 시험이 단언한다. 대상 탭 선택 · 내용은 마이페이지 화면 몫
-    test.fixme(true, '화면 없음 — 마이페이지에 ‘내 신청’ · ‘알림 설정’ 탭이 없다(MyPage.tsx — 마이페이지 작업 T-P3-703, F-959). 탭이 생기면 #mine · #notify로 연 화면에서 선택된 탭(aria-selected) · 내 신청 목록 · 알림 설정 칸을 단언');
+  test('[BH-_shell-041] ‘내 신청’ · ‘알림 설정’ → 마이페이지가 그 탭을 골라 열고 그 내용(내 신청 목록 · 알림 설정)을 보인다', async ({ browser, baseURL }) => {
+    const tmod = await apiAs(baseURL!, 'tmodin');
+    const mine = await mkDoc(tmod, '셸 내 신청 탭 시험');
+    const all = await listBox(tmod, 'mine');
+    const n = (...s: string[]) => all.filter((d) => s.includes(d.step)).length;
+    const p = await pageAs(browser, baseURL, 'tmodin');
+    await open(p, '/');
+    await (await openUserMenu(p)).getByRole('menuitem', { name: /^내 신청/ }).click();
+    await expect(p.getByRole('tab', { name: '내 신청' })).toHaveAttribute('aria-selected', 'true');
+    await expect(p.locator('#mine-sum')).toHaveText(`내 신청 ${all.length}건 · 진행 중 ${n('da', 'biz', 'final')} · 보완 필요 ${n('rejected', 'withdrawn')} · 완료 ${n('done')} · 최근 신청 순`);
+    const row = p.locator('#mine-body tr').filter({ hasText: mine.id });
+    await expect(row).toContainText('사전 신청');
+    await expect(row).toContainText('셸 내 신청 탭 시험');
+    await expect(row).toContainText('DA 승인');
+    await expect(p.getByRole('link', { name: '결재함 › 내 신청에서 모두 보기' })).toHaveAttribute('href', '/approvals?box=mine');
+    await row.getByRole('link', { name: /열기$/ }).click();
+    await expect(p).toHaveURL(new RegExp(`/approvals\\?.*${mine.id}`));
+    await (await openUserMenu(p)).getByRole('menuitem', { name: '알림 설정' }).click();
+    await expect(p.getByRole('tab', { name: /^알림 설정/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(p.locator('#nt-body')).toContainText('결재 요청');
+    await tmod.dispose();
+    await closePages(p);
   });
 
   test('[BH-_shell-042][BH-_shell-077] 테마 라이트 · 다크 · 시스템 — 바로 바뀌고 저장(다른 화면 · 다음 방문 유지), 고른 값 강조', async ({ browser, baseURL }) => {
@@ -781,6 +800,9 @@ test.describe('공용 부품 — 대화 상자 · 탭 · 칩 · 표 행 · 작�
     await expect(p.getByRole('tab', { name: '보안' })).toHaveAttribute('aria-selected', 'true');
     const n = await tabs.count();
     await p.getByRole('tab', { name: '보안' }).focus();
+    await p.keyboard.press('ArrowLeft');
+    await expect(p.getByRole('tab', { name: '내 신청' }), '보안 왼쪽 이웃').toBeFocused();
+    await expect(p.getByRole('tab', { name: '내 신청' })).toHaveAttribute('aria-selected', 'true');
     await p.keyboard.press('ArrowLeft');
     await expect(tabs.nth(0)).toBeFocused();
     await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');

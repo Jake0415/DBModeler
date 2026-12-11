@@ -9,7 +9,7 @@
  * - 집계(box=stats — StatsBox): DA · 기관 담당자 · Admin만. 검색 · 목록 자리에 집계를 그린다(T-P3-703)
  * 만들지 않음: 확인 요청(P4) · 위임(P4) · 모델 확정 문서 화면(601 · 603).
  */
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import type { ApprovalDetail, ApprovalSummary } from '@neodb/api-client';
@@ -43,7 +43,6 @@ import {
   liveLinked,
   LINK_ACK_NEED,
   SELF_OFF_TIP,
-  miniSteps,
   docLate,
   emptyView,
   filterDocs,
@@ -56,7 +55,6 @@ import {
   readUrl,
   singleKeysOn,
   sortDocs,
-  stepTag,
   transitionFailure,
   writeUrl,
   newOpId,
@@ -74,6 +72,7 @@ import { ApproveDialog, RejectDialog, SelfDialog, WithdrawDialog } from './ApprD
 import { DocPanel, dropStored, readStored, selfStepText, writeStored, type PanelAct } from './DocPanel';
 import { ApprError, apprKeys, postUndo, useBoxList, useDoc, type BoxList } from './useAppr';
 import { StatsBox, canStats } from './StatsBox';
+import { StepCell } from './StepCell';
 import { addRows, type BasketRow } from '../dictionary/request/basket';
 import { basketSnapshot, updateBasketNow } from '../dictionary/request/basketStore';
 import { redoRows, rowText } from '../dictionary/request/redo';
@@ -941,8 +940,6 @@ export function resultText(kind: 'approve' | 'self' | 'reject' | 'withdraw', bef
 }
 
 function Row({ d, sel, meId, today, onPick, onKey }: { d: ApprovalSummary; sel: boolean; meId: string; today: string; onPick: () => void; onKey: (e: RKeyboardEvent<HTMLTableRowElement>) => void }) {
-  const tag = stepTag(d);
-  const ms = miniSteps(d);
   const age = docAge(d, today);
   const ended = d.step === 'done' || d.step === 'withdrawn' || d.step === 'rejected';
   return (
@@ -955,16 +952,7 @@ function Row({ d, sel, meId, today, onPick, onKey }: { d: ApprovalSummary; sel: 
         {d.req === meId && <span className="muted"> (나)</span>}
       </td>
       <td className="u-nowrap">
-        <span className="mstep" aria-hidden="true">
-          {ms.dots.map((x, i) => (
-            <Fragment key={x.label}>
-              {i > 0 && <i className={`ms-ln${ms.dots[i - 1]!.st === 'done' && x.st !== 'wait' && x.st !== 'skip' && x.st !== 'none' ? ' done' : ''}${x.st === 'none' ? ' none' : ''}`} />}
-              <i className={`ms-dot ${x.st}`} />
-            </Fragment>
-          ))}
-        </span>
-        <span className="sr-only">{ms.sr}</span>
-        <span className={`badge ${tag.cls}`}>{tag.label}</span>
+        <StepCell d={d} />
       </td>
       <td className="num">
         {age === null ? (
