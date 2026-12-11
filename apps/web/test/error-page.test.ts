@@ -96,12 +96,12 @@ describe('404 · 찾을 수 없음', () => {
     expect(para().textContent).toBe('REQ-2026-0016는 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 검색으로 찾거나 홈에서 다시 시작하세요.');
   });
 
-  it('[BH-error-007][BH-error-008] [홈으로] · [검색으로 찾기](전체 검색이 아직 없어 홈으로)', async () => {
-    renderApp('/error?code=404', fakeAuth(meOf('tmod')).responder);
+  it('[BH-error-007][BH-error-008] [홈으로] · 셸이 없으면(세션 없음) [검색으로 찾기]는 홈으로', async () => {
+    renderApp('/error?code=404', fakeAuth(null).responder);
     await screen.findByRole('heading', { name: '찾는 화면이나 문서가 없습니다' });
     expect(acts().getByRole('link', { name: '홈으로' }).className).toBe('btn primary');
     fireEvent.click(acts().getByRole('button', { name: '검색으로 찾기' }));
-    await waitFor(() => expect(location()).toBe('/'));
+    await waitFor(() => expect(['/', '/login']).toContain(location()!.split('?')[0]));
   });
 
   it('[BH-error-009] [이전 화면]은 뒤로 가기', async () => {

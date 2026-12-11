@@ -9,13 +9,14 @@
  *   응답 헤더 X-Request-Id)를 넘긴다(새로 고침해도 남게). 꼴(isRequestId — 영숫자 · - · _ 1 ~ 64자)이 아니면 무시하고 글자로만 보인다.
  *   rid가 없으면(직접 열기 · 네트워크 실패) 줄 · 버튼을 그리지 않는다 — 목업 표본 값(E-20261118-7F3A)이나 새 값을 지어내지 않는다.
  *   복사: 클립보드 → 목업 토스트 문구, 안 되면 목업 대체 동작(‘오류 ID를 복사하세요’ 입력 창). 셸 없는 화면에도 토스트 자리를 둔다.
- * 판 정보 꼬리(49줄): 빌드 때 값(lib/buildInfo — D-027, T-P1-26). 전체 검색이 없어 [검색으로 찾기]는 홈으로(56줄).
+ * 판 정보 꼬리(49줄): 빌드 때 값(lib/buildInfo — D-027, T-P1-26). [검색으로 찾기] = 전체 검색 창(what을 검색어로 — 56줄), 셸이 없으면(세션 없음) 홈으로.
  */
 import type { ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import type { Me } from '@neodb/api-client';
 import { MeContext } from '../context';
 import { Shell } from '../shell/Shell';
+import { useShellDialogs } from '../shell/ShellDialogs';
 import { Icon } from '../shell/icons';
 import { ToastProvider, Toasts, useToast } from '../shell/Toast';
 import { useMe } from '../session/SessionGate';
@@ -49,6 +50,7 @@ function Body({ code, me }: { code: Code; me: Me | null }) {
   const ridParam = sp.get('rid');
   const rid = isRequestId(ridParam) ? ridParam : null;
   const toast = useToast();
+  const dialogs = useShellDialogs();
   // 목업 58줄 — 클립보드에 복사, 안 되면 입력 창에 보여 준다
   const copyId = (id: string) => {
     const ok = () => toast(`오류 ID ${id}를 복사했습니다 — 문의할 때 붙여 넣으세요`, 'success');
@@ -181,7 +183,7 @@ function Body({ code, me }: { code: Code; me: Me | null }) {
           <Link className="btn primary" to="/">
             홈으로
           </Link>
-          <button className="btn" id="go-search" type="button" onClick={() => void nav('/')}>
+          <button className="btn" id="go-search" type="button" onClick={() => (me ? dialogs.open('search', undefined, what ?? '') : void nav('/'))}>
             <Icon name="search" size={14} /> 검색으로 찾기
           </button>
           <button className="btn ghost" type="button" onClick={() => void nav(-1)}>
