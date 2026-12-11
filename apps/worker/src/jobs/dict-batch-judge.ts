@@ -8,7 +8,7 @@
 //  ③ 숨김 열(07 E1) — 서명(HMAC-SHA256, dictRowSigBody)이 맞을 때만 항목 ID · 버전을 믿는다.
 //  ④ 파일 규칙 X-ZERO(엑셀이 앞자리 0을 지운 흔적) — 읽기에서 fileRule로.
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { DICT_ROW_FIELDS, dictRowSigBody, type CheckDictEntry } from '@neodb/domain';
+import { DICT_ROW_FIELDS, dictRowSigBody, type CheckDictEntry, type CheckPolicy } from '@neodb/domain';
 import {
   classifyDictRow, DICT_BATCH_CMP_R, domainNameOf, pairDictRow, resumeMerged, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput,
   type DictRowJudgement, type DictRowValuesR,
@@ -32,7 +32,8 @@ export class DictIndex {
   private readonly wordNames = new Set<string>();
   private maxWordLen = 0;
 
-  constructor(entries: readonly CheckDictEntry[]) {
+  /** pol = 검수 기준(도메인 이름의 소수점 기호 — 없으면 쉼표) */
+  constructor(entries: readonly CheckDictEntry[], readonly pol?: CheckPolicy) {
     this.entries = entries;
     entries.forEach((x, i) => {
       push(this.byId, x.id, i);
@@ -68,10 +69,13 @@ export class DictIndex {
 
   private collect(kind: DictBatchKindR, v: DictRowValuesR, selfId: string | null, s: Set<number>): void {
     const add = (xs: readonly number[] | undefined) => { if (xs) for (const i of xs) s.add(i); };
-    const name = (kind === 'domain' ? domainNameOf(v) : (v.name ?? '')).trim();
+    const names = kind === 'domain' ? domainNames(v, this.pol) : [(v.name ?? '').trim()];
+    const name = names[0]!;
     if (selfId) add(this.byId.get(selfId));
-    add(this.byName.get(name));
-    add(this.forbid.get(name));
+    for (const n of names) {
+      add(this.byName.get(n));
+      add(this.forbid.get(n));
+    }
     if (kind === 'word') {
       const abbr = (v.abbr ?? '').trim();
       add(this.wordAbbr.get(abbr));
@@ -103,12 +107,22 @@ export function rowDictFor(idx: DictIndex, x: DictRowInput): CheckDictEntry[] {
 }
 
 /** 짝짓기 이름(rules pairDictRow와 같은 칸) */
-export const pairNameOf = (kind: DictBatchKindR, v: DictRowValuesR): string =>
-  ((kind === 'code' ? v.grp : kind === 'domain' ? v.name || domainNameOf(v) : v.name) ?? '').trim();
+export const pairNameOf = (kind: DictBatchKindR, v: DictRowValuesR, pol?: CheckPolicy): string =>
+  ((kind === 'code' ? v.grp : kind === 'domain' ? v.name || domainNameOf(v, pol) : v.name) ?? '').trim();
+
+/** 도메인 이름 후보 — 정책의 소수점 기호로 만든 이름, 다르면 쉼표로 만든 이름도(이미 있는 항목은 옛 기호 이름일 수 있다) */
+function domainNames(v: DictRowValuesR, pol: CheckPolicy | undefined): string[] {
+  return [...new Set([domainNameOf(v, pol).trim(), domainNameOf(v).trim()])];
+}
 
 /** 짝짓기 — 색인으로 후보를 좁혀 rules pairDictRow(같은 결과) */
 export function pairWithIndex(idx: DictIndex, kind: DictBatchKindR, itemId: string | null, v: DictRowValuesR): CheckDictEntry | null {
-  return pairDictRow({ kind, itemId, values: v }, idx.pairCands(itemId, pairNameOf(kind, v))).entry;
+  if (itemId || kind !== 'domain' || v.name) return pairDictRow({ kind, itemId, values: v }, idx.pairCands(itemId, pairNameOf(kind, v, idx.pol))).entry;
+  for (const name of domainNames(v, idx.pol)) {
+    const hit = pairDictRow({ kind, itemId, values: { ...v, name } }, idx.pairCands(null, name)).entry;
+    if (hit) return hit;
+  }
+  return null;
 }
 
 /** 행 칸 이름(DB) — desc는 예약어라 descr */
@@ -189,7 +203,9 @@ export class DictJudgeStream {
       if (j.st !== 'err') this.codeSeen.set(key, { r: x.r, nm: x.values.nm ?? '' });
       return j;
     }
-    const nameKey = (x.kind === 'domain' ? domainNameOf(x.values) : (x.values.name ?? '')).trim();
+    // rules classifyDictRow가 정하는 이름과 같게 — 이미 있는 항목이 쉼표 이름이면 그대로
+    const old = domainNameOf(x.values);
+    const nameKey = (x.kind === 'domain' ? (x.cur?.values.name === old ? old : domainNameOf(x.values, this.ctx.policy)) : (x.values.name ?? '')).trim();
     if (!fileRule && !x.cur && nameKey && this.names.has(nameKey)) return errJ(baseJ(x), 'X-NAMEDUP', 'name', '같이 작성 중인 행과 이름이 겹침');
     const j = classifyDictRow({ ...x, fileRule }, this.rowCtx(x));
     if (nameKey && j.st !== 'err') this.names.add(nameKey);

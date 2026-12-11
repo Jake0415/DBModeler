@@ -1,11 +1,12 @@
 // 판정 입력 읽기(T-P2-502 — 설계 §13.3 · §13.8 ‘입력을 명시적으로’). 모델(작업본 · 확정본/제출본)과 사전 · 정책 · 신청 문서를 읽어
 // @neodb/rules stdJudge 입력으로 만든다. 사전 읽기는 api model-check.ctx loadStdJudgeInput과 같은 공용 함수(@neodb/db readJudgeDictRows + @neodb/rules judgeDictOf — F-558).
 import { sql } from 'drizzle-orm';
-import { defaultCheckPolicy, type Dbms } from '@neodb/domain';
+import type { Dbms } from '@neodb/domain';
 import { readCandWords, readJudgeDictRows, type Db, type DbTx } from '@neodb/db';
 import { toDdlExtra, toSnapshot, type Snapshot } from '@neodb/model-doc';
 import { judgeDictNames, judgeDictOf, mergeDdlExtra, type DdlExtra, type ModelCheckModel, type StdAlignTerm, type StdJudgeDict, type StdJudgeOptions } from '@neodb/rules';
 import { loadDoc } from '../intake/plan-context.js';
+import { loadCheckPolicy } from './policy.js';
 
 type Q = Db | DbTx;
 const rowsOf = <T>(r: { rows: unknown[] }) => r.rows as T[];
@@ -71,11 +72,11 @@ export interface JudgeInput {
 /**
  * 사전 · 정책 읽기 — 사전은 api(확정 신청 검증 · 표준 맞추기)와 같은 공용 함수(행 읽기 readJudgeDictRows · 조립 judgeDictOf): 삭제가 승인된 용어 = 사라진 용어(T-GONE — F-809).
  * - 엔터티 용어(entityTerms)를 주어 테이블명이 있는 엔터티 행도 stdJudge가 낸다(MD-54 · F-711).
- * - 검수 기준: defaultCheckPolicy(602 policyForCheckVer와 같음 — appr.org_policies에는 검수 기준 칸이 없다). dbms = 시스템 DBMS. 비대상 규칙 = 기본(STD_NA_RULES).
+ * - 검수 기준: 지금 판(policy.ts) — 부르는 쪽의 스냅샷(판정 세대와 같은 트랜잭션)에서 읽는다. dbms = 시스템 DBMS. 비대상 규칙 = 기본(STD_NA_RULES).
  * 읽기 오류는 그대로 던진다 — 빈 사전으로 판정해 전부 미등록으로 덮지 않는다.
  */
 export async function loadJudgeInput(db: Q, model: ModelCheckModel, systemCode: string): Promise<JudgeInput> {
   const [sys] = rowsOf<{ dbms: Dbms }>(await db.execute(sql`select dbms from catalog.systems where code = ${systemCode}`));
   const { dict, docs, terms } = judgeDictOf({ ...(await readJudgeDictRows(db, judgeDictNames(model))), cands: await readCandWords(db) });
-  return { dict, opts: { policy: defaultCheckPolicy(), ...(sys ? { dbms: sys.dbms } : {}), docs, entityTerms: terms }, terms };
+  return { dict, opts: { policy: await loadCheckPolicy(db), ...(sys ? { dbms: sys.dbms } : {}), docs, entityTerms: terms }, terms };
 }

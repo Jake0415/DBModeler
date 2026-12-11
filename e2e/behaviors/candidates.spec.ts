@@ -293,13 +293,17 @@ test('[BH-candidates-033] 안내하고 후보 닫기 — 상태 · 알림 · 감
 test('[BH-candidates-016][BH-candidates-025][BH-candidates-027][BH-candidates-007][BH-candidates-003] 같은 이름을 신청 중 — 배너 · [연결] → 신청 전환 · 토스트 · 알림 · 결재 링크, 반려되면 다시 대기', async ({ browser }) => {
   test.setTimeout(120_000);
   const doc = await requestDict(BASE, '신청중단어 신청', [{ key: 'i1', kind: 'word', op: 'add', name: '신청중단어', abbr: 'ZQSC', after: { eng: 'ZQ word', description: '시험 단어' } }], 'none', 'tmod');
-  const url = new RegExp(`/approvals\\?doc=${doc.id}`);
   const p = await pg(browser, 'tda');
+  // 결재함은 ?doc=로 열고 나서 주소를 ?sel=로 바꿔 쓴다(목업 approvals.html 1017 — doc은 sel의 별칭). 둘 다 받고 그 문서가 실제로 열렸는지 본다
+  const opened = async () => {
+    await expect(p).toHaveURL(new RegExp(`/approvals\\?(doc|sel)=${doc.id}`));
+    await expect(p.getByRole('complementary', { name: '결재 문서' })).toContainText(doc.id);
+  };
   await gotoIdle(p, `/candidates?c=${id('신청중단어')}`);
   const ban = p.locator('#cd-body .banner.info');
   await expect(ban).toContainText(`이미 ${doc.id}에서 같은 이름을 신청 중입니다. 새 신청 대신 이 신청에 연결하세요.`);
   await ban.getByRole('link', { name: '결재 보기' }).click();
-  await expect(p).toHaveURL(url);
+  await opened();
   await gotoIdle(p, `/candidates?c=${id('신청중단어')}`);
   await foot(p).getByRole('button', { name: `${doc.id}에 연결` }).click();
   await expect(toastWith(p, `신청중단어 후보를 ${doc.id}에 연결했습니다`)).toBeVisible();
@@ -308,7 +312,7 @@ test('[BH-candidates-016][BH-candidates-025][BH-candidates-027][BH-candidates-00
   await expect(row(p, '신청중단어').getByRole('link', { name: doc.id })).toHaveAttribute('href', `/approvals?doc=${doc.id}`);
   await pick(p, '신청중단어');
   await foot(p).getByRole('link', { name: '결재 보기' }).click();
-  await expect(p).toHaveURL(url);
+  await opened();
   const da = await as('tda');
   const d = await ok<Doc>(await da.get(`/api/v1/approvals/${doc.id}`), '문서');
   await ok(await da.post(`/api/v1/approvals/${doc.id}/reject`, { headers: { 'If-Match': String(d.rev) }, data: { why: '시험 반려' } }), '반려');

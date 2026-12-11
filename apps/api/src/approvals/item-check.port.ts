@@ -1,10 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import type { DbTx } from '@neodb/db';
-import type { Actor, CheckProblem } from '@neodb/domain';
+import type { Actor, CheckPolicy, CheckProblem } from '@neodb/domain';
 import { hasBlocking, type RulesCtx } from '@neodb/rules';
 import { fillCodeValues, loadCheckEnv, runChecks, toCheckItem } from '../dict/dict-check.ctx.js';
 import { fail } from '../common/errors.js';
 import type { DictRequestItemInput } from './approvals-input.js';
+import { checkClassItems } from './class-items.js';
 
 /**
  * 신청 검사 포트(D-036, T-P2-202b) — 사전 신청 항목의 rules 신청 검사(checkItem — 목업 app.js 1183줄)를 부르는 곳은 여기 하나.
@@ -23,24 +24,28 @@ export interface ItemCheckResult {
 export interface ItemCheckPort {
   /**
    * 막는 문제가 있는 항목만(없으면 빈 배열). 경고(📝 사유로 허용)만 있는 항목은 넣지 않는다.
-   * me = 열람 판정할 실행자(재검사로 읽은 지금 DB 값) · ctx = 판정 입력 · excludeDocId = 다시 검사하는 문서 자신(반영 재검사)
+   * me = 열람 판정할 실행자(재검사로 읽은 지금 DB 값) · ctx = 판정 입력 · excludeDocId = 다시 검사하는 문서 자신(반영 재검사) · policy = 검수 기준(없으면 지금 판)
    */
-  check(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string): Promise<ItemCheckResult[]>;
+  check(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string, policy?: CheckPolicy): Promise<ItemCheckResult[]>;
   /** 모든 항목의 문제 전부(막음 · 경고) — 신청이 경고를 문서에 남길 때 쓴다(T-P2-G6F11, 목업 dictionary.html 700줄 warnAtSubmit) */
-  checkAll(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string): Promise<ItemCheckResult[]>;
+  checkAll(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string, policy?: CheckPolicy): Promise<ItemCheckResult[]>;
 }
 
 /** rules checkItem 구현 — 신청 · 반영 재검사 */
 @Injectable()
 export class RulesItemCheck implements ItemCheckPort {
-  async check(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string): Promise<ItemCheckResult[]> {
-    return (await this.checkAll(tx, me, ctx, items, excludeDocId)).filter((r) => hasBlocking(r.problems));
+  async check(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string, policy?: CheckPolicy): Promise<ItemCheckResult[]> {
+    return (await this.checkAll(tx, me, ctx, items, excludeDocId, policy)).filter((r) => hasBlocking(r.problems));
   }
-  async checkAll(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string): Promise<ItemCheckResult[]> {
+  async checkAll(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string, policy?: CheckPolicy): Promise<ItemCheckResult[]> {
     const checks = items.map((it) => toCheckItem({ ...it, itemId: it.itemId ?? null }));
     await fillCodeValues(tx, checks);
-    const env = await loadCheckEnv(tx, me, ctx, checks, excludeDocId);
-    return runChecks(checks, env);
+    const env = await loadCheckEnv(tx, me, ctx, checks, excludeDocId, policy);
+    const out = runChecks(checks, env);
+    if (!items.some((it) => it.kind === 'class')) return out;
+    // 분류는 rules classProblems로(변경 · 사용 중지 · 그룹이 다른 같은 이름까지) — 묶음(새 분류를 쓰는 새 도메인 등)은 위에서 함께 봤다
+    const cls = await checkClassItems(tx, items, env, excludeDocId);
+    return out.map((r) => ({ key: r.key, problems: cls.get(r.key) ?? r.problems }));
   }
 }
 
@@ -48,7 +53,7 @@ export class RulesItemCheck implements ItemCheckPort {
  * ‘다른 신청이 같은 이름을 먼저 올림’ 막음(rules checkItem 332줄 — 볼 수 있으면 ‘REQ-…에서 같은 이름을 신청 중’, 못 보면 ‘같은 이름으로 다른 신청이 진행 중입니다’).
  * 형식 오류가 아니라 다른 신청과의 충돌이다 — 신청은 이것을 409 CONFLICT_DUPLICATE로 낸다(BH-dictionary-198).
  */
-export const isOpenClash = (p: CheckProblem): boolean => p.lvl === 'block' && p.f === 'name' && (/에서 같은 이름을 신청 중$/.test(p.msg) || p.msg === '같은 이름으로 다른 신청이 진행 중입니다');
+export const isOpenClash = (p: CheckProblem): boolean => p.lvl === 'block' && p.f === 'name' && (/에서 같은 이름을 신청 중$/.test(p.msg) || /^같은 이름의 분류 .* 신청 중이거나 바구니에 담았습니다$/.test(p.msg) ||p.msg === '같은 이름으로 다른 신청이 진행 중입니다');
 
 /** 신청 시점 경고(막음 없는 항목의 경고 문구 — 목업 warnAtSubmit [{ name, problems }]) — 항목 키 → 문구 목록 */
 export function warnsOf(results: readonly ItemCheckResult[]): Map<string, string[]> {

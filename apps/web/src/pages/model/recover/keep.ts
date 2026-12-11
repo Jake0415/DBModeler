@@ -18,7 +18,7 @@
  */
 import * as Y from 'yjs';
 import { liveItems, toSnapshot, type LiveItems, type Snapshot } from '@neodb/model-doc';
-import { LOCAL, type ModelSession, type SessionState } from '../collabPort';
+import { isMine, type ModelSession, type SessionState } from '../collabPort';
 import { docItems, itemKeysOfTx, keptCount } from './items';
 import { recoveryKey, type RecoverStore } from './store';
 
@@ -280,7 +280,7 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
   session.doc.on('update', onDocUpdate);
   /** 이 탭의 로컬 편집이 실제로 바꾼 항목 키(원격 · 서버 반영은 빼고) — 원자 편집(transactAtomic)은 LOCAL 출처의 applyUpdate라 tr.local이 거짓이어서 출처로도 본다 */
   const onTr = (tr: Y.Transaction) => {
-    if (dead || !(tr.local || tr.origin === LOCAL)) return;
+    if (dead || !(tr.local || isMine(tr.origin))) return;
     const keys = itemKeysOfTx(tr);
     if (!keys.length) return;
     for (const k of keys) tkeys.add(k);

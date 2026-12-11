@@ -3,7 +3,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { and, eq, sql } from 'drizzle-orm';
 import { insertAudit, isOpenDocKeyConflict, readTypeRuleVer, schema, workColsOf, workOfRow, type DbTx } from '@neodb/db';
 import {
-  ERRORS, apprDocKey, checkWorkSetBody, defaultCheckPolicy, freezeExpiresAt, freezeStateOf, modelFreezeTtlSec, notifyOutbox, snapHashLabel, workAuditAct,
+  ERRORS, apprDocKey, checkWorkSetBody, freezeExpiresAt, freezeStateOf, modelFreezeTtlSec, notifyOutbox, snapHashLabel, workAuditAct,
   type Actor, type AuditValues, type CcCandidateList, type ModelFreezeResult, type ModelNextVersionResult, type ModelSnapshotKind, type ModelSnapshotMeta,
   type ModelSubmitResult, type ModelUnfreezeReason, type ModelVersionState, type WorkState,
 } from '@neodb/domain';
@@ -16,6 +16,7 @@ import { loadDoc, loadHist, loadRulesCtx, nextApprDocId, toApprovalDoc } from '.
 import { areaFor, type AreaInfo, type SystemInfo } from '../outputs/basis.js';
 import { COLLAB_RPC, CollabRpcError, type CollabRpc } from './collab-rpc.client.js';
 import { blockedDetailOf, checkModelOf, physModelFor, runModelCheck, submitMetaOf, type ModelCheckRun } from './model-check.ctx.js';
+import { loadCheckPolicy } from '../rules-policy/policy-read.js';
 import { badFormat, encodeItemsCursor, parseItemsQuery, parseSnapshotQuery, parseSubmit, parseVer } from './model-versions-input.js';
 import {
   baseBody, docAtSeq, docsOfSnapshots, metaOf, notifyVersion, openModelDocId, snapRow, snapRowsByHash, snapRowsByIds, versionRow, versionRows, type SnapRow, type VersionRow,
@@ -337,7 +338,7 @@ export class ModelVersionsService {
       record: (p, f) => this.recordFreeze(p, f),
       build: (p, f) => this.buildAt(p, f),
       check: async (p, _f, b) => {
-        const run = await runModelCheck(this.db, b.model, defaultCheckPolicy(), p.system.dbms, { phys: await physModelFor(this.db, p.area.id, b.body) });
+        const run = await runModelCheck(this.db, b.model, await loadCheckPolicy(this.db), p.system.dbms, { phys: await physModelFor(this.db, p.area.id, b.body) });
         return { detail: blockedDetailOf(run.result), stdJudged: run.result.stdJudged, run };
       },
       commit: (p, f, b, c) => this.commitSubmit(p, f, b, c),

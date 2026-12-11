@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { DbTx } from '@neodb/db';
-import type { Actor, DictItemOp, DictKind } from '@neodb/domain';
+import type { Actor, ApprItemKind, DictItemOp } from '@neodb/domain';
 import type { RulesCtx } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { loadUsageRows } from '../dict/dict-usage.js';
@@ -24,7 +24,7 @@ export interface DocImpact {
 
 export interface ImpactItem {
   key: string;
-  kind: DictKind;
+  kind: ApprItemKind;
   op: DictItemOp;
   itemId: string | null;
   name: string;
@@ -48,7 +48,7 @@ export interface ImpactFacts {
 const OP_LABEL: Record<DictItemOp, string> = { add: '추가', change: '변경', retire: '사용 중지', delete: '삭제' };
 /** 다시 판정이 필요한 칸(목업 492줄 — 이름 · 영문명 · 약어 · 길이 · 데이터 타입 · 소수점) */
 const SPEC_KEYS = ['name', 'eng', 'abbr', 'length', 'dataType', 'scale'] as const;
-const TERM_KINDS: ReadonlySet<DictKind> = new Set<DictKind>(['term', 'entity-term']);
+const TERM_KINDS: ReadonlySet<ApprItemKind> = new Set<ApprItemKind>(['term', 'entity-term']);
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 /** 신청이 실제로 바꾸는 칸인지 — after에 있고 before의 같은 칸과 다르다(before에 없는 칸은 바꾼 것으로 본다) */
 const changed = (it: ImpactItem, k: string) => !!it.after && k in it.after && !(it.before && k in it.before && it.before[k] === it.after[k]);
@@ -106,7 +106,8 @@ export async function docImpact(q: Db | DbTx, ctx: RulesCtx, actor: Actor, items
   const use = new Map<string, UseCount>();
   const deps = new Map<string, string[]>();
   for (const it of items) {
-    if (!it.itemId) continue;
+    // 분류는 모델이 직접 쓰지 않는다(쓰는 도메인이 있으면 신청 검사가 막는다)
+    if (!it.itemId || it.kind === 'class') continue;
     // 볼 수 있는 버전 전부를 상태별로(TPG6F11-07 — 목업 app.js 686 ~ 689줄 termImpact: 작업본 = 컬럼 수 · 결재 중 = 건수 · 확정본 = 버전 수).
     // 최신 작업본에서 참조가 빠졌어도 이전 확정본 · 결재 중 사본의 영향은 남는다. 열람 필터는 dict-usage visibleVersions(TPG6F11-01)
     const u = await loadUsageRows(q, ctx, actor, it.kind, { id: it.itemId, name: String(it.before?.name ?? it.name) });

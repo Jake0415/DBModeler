@@ -17,6 +17,18 @@ const PATH = '/api/v1/dictionary/check-context';
 const schemas = (d: Json) => (d.components as { schemas: Record<string, Json> }).schemas;
 const opOf = (d: Json) => (d.paths as Record<string, Record<string, Json>>)[PATH]?.get as Json;
 const params = (op: Json) => ((op.parameters as Json[]) ?? []).map((p) => ({ name: p.name, in: p.in, required: p.required ?? false, schema: p.schema })).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+/** T-P3-301 조각이 이 조각에 더하는 칸(x-adds-to) — 분류 id(DictCheckClassFields) · 정책 naming의 소수점 기호(DictCheckPolicyFields). 앱 문서에만 들어 있다 */
+const addFields = (frag: string, name: string) => (schemas(read(`../../../../packages/api-client/contract/fragments/${frag}.openapi.json`))[name] as { required: string[]; properties: Json });
+function withP3(n: string): Json {
+  const s = structuredClone(schemas(fragment)[n]!) as Json & { required: string[]; properties: Record<string, Json> };
+  if (n === 'DictCheckClass') {
+    const add = addFields('domain-groups', 'DictCheckClassFields');
+    Object.assign(s.properties, add.properties);
+    s.required = [...add.required, ...s.required];
+  }
+  if (n === 'DictCheckPolicy') Object.assign((s.properties.naming as { properties: Json }).properties, addFields('rules', 'DictCheckPolicyFields').properties);
+  return s;
+}
 /** 앱이 다른 조각의 같은 이름 스키마를 쓰는 것 — 값 목록만 견준다(설명 문구가 조각마다 다르다) */
 const SHARED = ['ApiError', 'DictKind', 'DictCheckKind'];
 
@@ -49,7 +61,7 @@ describe('[TPG6F14-01] 사전 검사 문맥 계약 조각 ↔ 내보낸 OpenAPI 
         if (schemas(fragment)[n]!.enum) expect(schemas(exported)[n]!.enum, n).toEqual(schemas(fragment)[n]!.enum);
         continue;
       }
-      expect(schemas(exported)[n], n).toEqual(schemas(fragment)[n]);
+      expect(schemas(exported)[n], n).toEqual(withP3(n));
     }
     expect(Object.keys(DICT_CHECK_CONTEXT_SCHEMAS).sort()).toEqual(names.filter((n) => !SHARED.includes(n)).sort());
     expect(DICT_CHECK_CONTEXT_OPS.dictionaryGetCheckContext.params.system.schema.pattern).toBe('^[A-Z][A-Z0-9]{1,9}$');

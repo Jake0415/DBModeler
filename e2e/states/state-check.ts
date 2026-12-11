@@ -80,7 +80,7 @@ type State = {
   blocked?: [name: string, rule: 'dim' | 'hidden-or-dim'][];
 };
 
-type Key = 'area' | 'doc' | 'snap';
+type Key = 'area' | 'doc' | 'snap' | 'resume' | 'verify' | 'b';
 type Container = readonly [role: Parameters<Page['getByRole']>[0], name: string] | string;
 
 function region(page: Page, container: Container) {
@@ -101,9 +101,9 @@ export function fillIds(url: string, ids: State['ids'], data: Pick<MockIds, Key 
   return { url: `${target.pathname}${target.search}${target.hash}`, values };
 }
 
-/** 단언 글의 {area} · {doc} · {snap} 자리를 준비한 id로 */
+/** 단언 글의 {area} · {doc} · {snap} · {resume} · {verify} · {b} 자리를 준비한 id로 */
 export function fillCheck(check: Check, values: Partial<Record<Key, string>>): Check {
-  const fill = (s: string) => s.replace(/\{(area|doc|snap)\}/g, (all, k: Key) => values[k] ?? all);
+  const fill = (s: string) => s.replace(/\{(area|doc|snap|resume|verify|b)\}/g, (all, k: Key) => values[k] ?? all);
   return typeof check === 'string' ? fill(check) : [check[0], fill(check[1])];
 }
 
@@ -217,12 +217,17 @@ export async function checkControls(page: Page, state: Pick<State, 'account' | '
     const target = scope === 'system' ? `sys:${state.system}` : '-';
     const cell = matrix.perms.find((row) => row.account === state.account && row.perm === perm && row.target === target);
     expect(cell, `${state.account} · ${perm} · ${target}`).toBeDefined();
-    if (cell?.allow) continue;
+    // ‘#id’로 적은 컨트롤은 권한이 있으면 보여야 한다(id가 바뀌어 숨김 단언이 헛도는 것을 막는다)
+    const byId = name.startsWith('#');
+    if (cell?.allow) {
+      if (byId) await expect(page.locator(name), `${name} · ${perm} 표시`).toBeVisible();
+      continue;
+    }
 
     const options = { name, exact: true, includeHidden: true };
-    const controls = page.getByRole('button', options)
+    const controls = (byId ? page.locator(name) : page.getByRole('button', options)
       .or(page.getByRole('link', options))
-      .or(page.getByRole('menuitem', options)).filter({ visible: true });
+      .or(page.getByRole('menuitem', options))).filter({ visible: true });
     if (denied === 'hidden') {
       await expect(controls, `${name} · ${perm} 숨김`).toHaveCount(0);
       continue;

@@ -14,25 +14,25 @@ const sender = () => {
 };
 const ev = (payload: Record<string, unknown>) => ({ id: 1, bizKey: `dictbatch:${ID}:read:1`, topic: 'intake.read', payload, attempt: 1 });
 /** execute(sql) 한 문장 — 묶음 상태 */
-const execDb = (status: string | null) => ({ execute: async () => ({ rows: status ? [{ status }] : [] }) }) as never;
+const execDb = (status: string | null) => ({ execute: async () => ({ rows: status ? [{ status, rev: '1' }] : [] }) }) as never;
 /** select().from().where() — 정의서 묶음 상태 */
 const selDb = (status: string | null) => ({ select: () => ({ from: () => ({ where: async () => (status ? [{ status }] : []) }) }) }) as never;
 
 describe('사전 일괄 작업 정의', () => {
-  it('[T-P3-102] 이름 intake.dict_batch · 시간 제한 = 읽기 두 번 + 60초 · 재시도 1 · 업무 키 = 묶음 id(exclusive)', () => {
+  it('[T-P3-102] 이름 intake.dict_batch · 시간 제한 = 읽기 두 번 + 60초 · 재시도 1 · 업무 키 = 묶음 id + 회차(exclusive)', () => {
     const job = createDictBatchJob(() => { throw new Error('x'); });
     expect(job.name).toBe(DICT_BATCH_JOB);
     expect(job.timeoutSec).toBe((DICT_BATCH_LIMITS.readMs * 2) / 1000 + 60);
     expect(job.retry).toMatchObject({ limit: 1, backoff: false });
-    expect(job.dedupeKey!({ batchId: ID })).toBe(ID);
+    expect(job.dedupeKey!({ batchId: ID, rev: 2 })).toBe(`${ID}:2`);
     expect(queueOptions(job).policy).toBe('exclusive');
   });
 
-  it('[T-P3-102] 묶음이 reading일 때만 작업을 넣는다(singletonKey = 묶음 id)', async () => {
+  it('[T-P3-102] 묶음이 reading일 때만 작업을 넣는다(singletonKey = 묶음 id + 회차)', async () => {
     const job = createDictBatchJob(() => { throw new Error('x'); });
     const a = sender();
     expect(await enqueueDictBatch(execDb('reading'), a.s, job, ID)).toBe(true);
-    expect(a.sent).toEqual([{ name: DICT_BATCH_JOB, data: { batchId: ID }, o: { singletonKey: ID } }]);
+    expect(a.sent).toEqual([{ name: DICT_BATCH_JOB, data: { batchId: ID, rev: 1 }, o: { singletonKey: `${ID}:1` } }]);
     for (const st of ['ready', 'failed', null]) {
       const b = sender();
       expect(await enqueueDictBatch(execDb(st), b.s, job, ID)).toBe(false);

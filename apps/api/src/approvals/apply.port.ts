@@ -1,5 +1,5 @@
 import type { DbTx } from '@neodb/db';
-import type { Actor, ApprItemStatus, DictApplyImpact, DictItemOp, DictKind } from '@neodb/domain';
+import type { Actor, ApprItemKind, ApprItemStatus, DictApplyImpact, DictItemOp } from '@neodb/domain';
 import type { RulesCtx } from '@neodb/rules';
 
 /**
@@ -37,7 +37,7 @@ export interface ApplyDoc {
 export interface ApplyItem {
   key: string;
   seq: number;
-  kind: DictKind;
+  kind: ApprItemKind;
   op: DictItemOp;
   itemId: string | null;
   itemVer: number | null;
@@ -46,6 +46,8 @@ export interface ApplyItem {
   dep: string[];
   after: Record<string, unknown> | null;
   status: ApprItemStatus;
+  /** 분류 사용 중지의 사유 — 그 밖은 null */
+  why?: string | null;
 }
 
 export interface ApplyInput {
@@ -70,10 +72,13 @@ export interface ApplyProblem {
   message: string;
 }
 
+/** 재검사 결과 — rulesVer = 판정에 실제로 쓴 검수 기준 판(응답 · 이력 · 감사가 이 값을 쓴다. 기준을 읽기 전에 막혔으면 없음) */
+export interface ApplyRecheck { problems: ApplyProblem[]; rulesVer?: number }
+
 export type ApplyResult =
   // impacts = 반영 영향(F-366 · MD-11 — 막지 않음 · 감사 · dict.applied outbox에 담는다. 칸 = @neodb/domain DictApplyImpact)
-  | { ok: true; applied: Array<{ key: string; itemId: string; ver: number }>; impacts: DictApplyImpact[] }
-  | { ok: false; reason: 'recheck_fail'; problems: ApplyProblem[] };
+  | { ok: true; applied: Array<{ key: string; itemId: string; ver: number }>; impacts: DictApplyImpact[]; rulesVer?: number }
+  | ({ ok: false; reason: 'recheck_fail' } & ApplyRecheck);
 
 export interface ApprApplyPort {
   /** 사전 문서 마지막 승인 반영 — 같은 트랜잭션(tx). 모델 문서(model.confirm)는 602 · 605 몫이라 부르지 않는다 */
@@ -82,5 +87,5 @@ export interface ApprApplyPort {
    * 반영 없이 재검사만(T-P2-G6F11 — BH-approvals-115, 목업 approvals.html 485줄 ‘승인할 때마다(DA·최종) 현재 사전 기준으로 다시’): 마지막이 아닌 승인(DA · 업무 검토)이 부른다.
    * applyFinal의 ① ~ ②와 같은 잠금 · 같은 판정 — 문제 목록(없으면 빈 배열). 아무것도 쓰지 않는다.
    */
-  recheck(tx: DbTx, input: ApplyInput): Promise<ApplyProblem[]>;
+  recheck(tx: DbTx, input: ApplyInput): Promise<ApplyRecheck>;
 }
