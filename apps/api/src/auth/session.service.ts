@@ -93,20 +93,17 @@ export class SessionService {
     return token;
   }
 
-  async destroy(token: string, tx: Db | Tx = this.db): Promise<void> {
+  /** 이 세션을 지우고 그 사람의 열린 SSE 연결이 세션을 다시 보게 한다(모든 프로세스, 커밋될 때 — T-P3-702) */
+  async destroy(token: string, tx: Tx): Promise<void> {
     const id = sha(token);
     this.seen.delete(id);
-    await tx.delete(schema.sessions).where(eq(schema.sessions.id, id));
+    const [s] = await tx.delete(schema.sessions).where(eq(schema.sessions.id, id)).returning({ userId: schema.sessions.userId });
+    if (s) await sendEventsSignal(tx, { t: 'session', userId: s.userId });
   }
 
-  /** 로그아웃 — 이 세션을 지우고 그 사람의 열린 SSE 연결이 세션을 다시 보게 한다(모든 프로세스, 커밋될 때 — T-P3-702) */
+  /** 로그아웃 */
   async logout(token: string): Promise<void> {
-    const id = sha(token);
-    this.seen.delete(id);
-    await this.db.transaction(async (tx) => {
-      const [s] = await tx.delete(schema.sessions).where(eq(schema.sessions.id, id)).returning({ userId: schema.sessions.userId });
-      if (s) await sendEventsSignal(tx, { t: 'session', userId: s.userId });
-    });
+    await this.db.transaction((tx) => this.destroy(token, tx));
   }
 
   /**
