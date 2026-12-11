@@ -9,6 +9,7 @@ import { DICT_CHECK_CONTEXT_SCHEMAS } from '../dict/dict-check-context-contract.
 import { DICT_PUBLISH_SCHEMAS } from '../dict/dict-publish-contract.js';
 import { MODEL_IMPORTS_SCHEMAS } from '../model-imports/model-imports-contract.js';
 import { DICT_BATCH_SCHEMAS } from '../dict-batch/dict-batch-contract.js';
+import { COMMON_EDITIONS_SCHEMAS } from '../common-editions/common-editions-contract.js';
 import { OUTPUTS_SCHEMAS } from '../outputs/outputs-contract.js';
 import { MODEL_VERSIONS_SCHEMAS } from '../model-versions/model-versions-contract.js';
 import { MODEL_P3_SCHEMAS } from '../model-versions/model-p3-contract.js';
@@ -256,6 +257,8 @@ export const SCHEMAS = {
   // ---- 검수 기준 · 도메인 그룹(T-P3-302) — 계약 조각 rules · domain-groups.openapi.json 그대로(Person은 candidates 것, x-adds-to 칸은 가리킨 조각 사본에 옮김)
   ...RULES_SCHEMAS,
   ...DOMAIN_GROUPS_SCHEMAS,
+  // ---- 공통표준 새 판(T-P3-602a) — 계약 조각 common-editions.openapi.json 그대로(결재의 common 칸은 approvals 조각에)
+  ...COMMON_EDITIONS_SCHEMAS,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMAS;

@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { insertAudit, insertReservations, isOpenDocKeyConflict, reservationConflict, reservationRow, schema, type DbTx } from '@neodb/db';
 import {
-  APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, APPR_SLA_DAYS, APPR_UNDO_HIST_ACT, type ApprovalModelFields, APPR_DONE_STEPS, APPR_REVIEW_STEPS, ERRORS, MODEL_CHECK_GROUPS, apprActLabel, apprDocKey, type Actor, type ApprAct, type ApprApproveBlock,
+  APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, APPR_SLA_DAYS, APPR_UNDO_HIST_ACT, type ApprovalModelFields, APPR_DONE_STEPS, APPR_REVIEW_STEPS, COMMON_DOC_KEY, ERRORS, MODEL_CHECK_GROUPS, apprActLabel, apprDocKey, type Actor, type ApprAct, type ApprApproveBlock,
   type ApprDenyReason, type AuditValues, type CheckProblem, type Dbms, type DictBasketItem, type DictItemOp, type ErrorCode, type ModelCheckGroup, type ReservationKey, type Step,
 } from '@neodb/domain';
 import {
@@ -35,6 +35,7 @@ import { lockBuckets, RESERVE_LOCK_CLASS } from './lock-buckets.js';
 import { checkModelOf, physModelFor, runModelCheck } from '../model-versions/model-check.ctx.js';
 import { assertCandLinksAllowed, checkCandLinks, convertCands, lockLinkedCands } from '../candidates/candidate-links.js';
 import { loadBatchRefs, type ApprovalBatchRefDto } from '../dict-batch/dict-batch.refs.js';
+import { isApplying, loadCommonRefs, type ApprovalCommonDto } from '../common-editions/common-editions.refs.js';
 
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(세션이 없으면 null) */
 export interface WriteOrigin { ip: string | null; rev: number | null }
@@ -51,6 +52,8 @@ export interface ApprovalSummaryDto {
   n: number;
   /** 엑셀 일괄 문서의 묶음(T-P3-103 · 계약 ApprovalBatchRef) — 바구니 · 모델 문서는 칸 없음 */
   batch?: ApprovalBatchRefDto | null;
+  /** 공통표준 신청 문서의 묶음 · 반영 상태(T-P3-602a · 계약 ApprovalCommon) — 그 밖은 칸 없음 */
+  common?: ApprovalCommonDto | null;
 }
 export interface ApprovalHistoryDto { at: string; step: Step; act: string; label: string; who: string; whoName?: string; forId: string | null; self: boolean; why: string; items: string[] }
 /** 조회 재검사(ApprovalDetail.recheck) — 사전 문서 = items, 모델 문서 = model(둘을 함께 싣지 않는다) */
@@ -59,6 +62,8 @@ export type ApprovalRecheckDto =
   | { rulesVer: number; model: { block: number; warn: number; groups: Record<ModelCheckGroup, { block: number; warn: number }>; rows: Array<Record<string, unknown>>; stdJudged: boolean; syncBasis: string } };
 /** 조회 재검사에 싣는 모델 문제 줄 상한(수는 block · warn · groups가 기준 — 조각 ApprovalRecheckModel.rows) */
 export const RECHECK_ROWS_MAX = 200;
+/** 공통표준 신청 문서의 상세에 싣는 항목 수(수만 건 — 전체 수는 n, 나머지는 commonBatchesListRows) */
+export const COMMON_ITEMS_MAX = 1000;
 export interface ApprovalDetailDto extends ApprovalSummaryDto, Partial<ApprovalModelFields> {
   why: string; cc: string[];
   items: Array<{ key: string; seq: number; kind: string; op: string; itemId: string | null; itemVer: number | null; name: string; abbr: string; before: Record<string, unknown> | null; after: Record<string, unknown> | null; dep: string[]; status: string; rejectWhy: string | null; why?: string }>;
@@ -280,7 +285,7 @@ export class ApprovalsService {
     return { ...toApprovalDoc(d, hist), rev: d.rev, items: items.map((x) => ({ key: x.key, status: x.status })) };
   }
 
-  private summary(ctx: RulesCtx, me: Actor, d: DocRow, hist: readonly HistRow[], names: Map<string, string>, n: number, batch?: ApprovalBatchRefDto): ApprovalSummaryDto {
+  private summary(ctx: RulesCtx, me: Actor, d: DocRow, hist: readonly HistRow[], names: Map<string, string>, n: number, batch?: ApprovalBatchRefDto, common?: ApprovalCommonDto): ApprovalSummaryDto {
     const doc = toApprovalDoc(d, hist);
     const reqName = names.get(d.req);
     return {
@@ -290,6 +295,7 @@ export class ApprovalsService {
       myTurn: (APPR_REVIEW_STEPS as readonly Step[]).includes(d.step) && canUserAct(ctx, me, doc, d.step),
       n,
       ...(batch ? { batch } : {}),
+      ...(common ? { common } : {}),
     };
   }
 
@@ -305,24 +311,29 @@ export class ApprovalsService {
   }
 
   private async detail(q: Db | DbTx, ctx: RulesCtx, me: Actor, d: DocRow, names: Map<string, string>): Promise<ApprovalDetailDto> {
-    const [hist, items] = await Promise.all([loadHist(q, [d.id]).then((m) => m.get(d.id) ?? []), loadItems(q, d.id)]);
+    const [hist, allItems] = await Promise.all([loadHist(q, [d.id]).then((m) => m.get(d.id) ?? []), loadItems(q, d.id)]);
+    const common = (await loadCommonRefs(q, [d])).get(d.id);
+    const items = common ? allItems.slice(0, COMMON_ITEMS_MAX) : allItems;
     // 지금 단계 처리 가능 인원(목업 approversFor(d, d.step).length — 끝난 문서는 null) · 모델 문서 칸(F-519 — 연결 사전 문서는 열람 판정을 통과한 것만, TP2602a2-01)
     const stepApprovers = (APPR_REVIEW_STEPS as readonly Step[]).includes(d.step) ? approversFor(ctx, toApprovalDoc(d, hist), d.step).length : null;
     const model = d.type === 'model' ? await modelFieldsOf(q, ctx, me, d) : {};
-    const flow = this.flowDoc(d, hist, items);
-    const actions = this.actionsOf(ctx, me, flow);
-    const block = this.approveBlockOf(ctx, me, flow, actions.approve);
+    const flow = this.flowDoc(d, hist, allItems);
+    // 반영 중이면 아무것도 할 수 없다(처리하면 409 applying)
+    const actions = isApplying(common) ? { approve: false, reject: false, rejectItems: false, withdraw: false } : this.actionsOf(ctx, me, flow);
+    const block =this.approveBlockOf(ctx, me, flow, actions.approve);
     const live = (APPR_REVIEW_STEPS as readonly Step[]).includes(d.step);
     // 선택 칸(T-P2-G6F16 — 이 문서를 볼 수 있는 사람에게만: 부르는 쪽이 열람 판정을 끝낸 뒤에만 detail을 부른다)
     const snap = d.type === 'model' ? await loadDocSnapshot(q, d.snapshotId) : undefined;
-    const n = d.type === 'dict' ? items.length : (await docCounts(q, [d.id])).get(d.id) ?? 0;
-    const recheck = !live ? undefined : d.type === 'dict' ? await this.dictRecheck(q, ctx, me, d, items) : snap ? await this.modelRecheck(q, snap) : undefined;
+    const n = d.type === 'dict' ? allItems.length : (await docCounts(q, [d.id])).get(d.id) ?? 0;
+    // 공통표준 문서 — 잘린 묶음으로는 검사하지 않고(같이 올린 단어 · 도메인이 빠져 없다고 나온다), 영향은 항목마다 세지 않는다(commonBatchesListRows uses)
+    const recheck = !live || items.length < allItems.length ? undefined : d.type === 'dict' ? await this.dictRecheck(q, ctx, me, d, items) : snap ? await this.modelRecheck(q, snap) : undefined;
     const extra = d.type === 'dict'
       // 사전 문서 신청 시점 검수 기준 판(BH-approvals-081 사전 부분 — 0022 check_ver, 기록 없는 옛 문서는 null = ‘신청 시점 기록 없음’)
-      ? { warnAtSubmit: warnAtSubmitOf(items), ...(items.length ? { impact: await docImpact(q, ctx, me, items) } : {}), rulesVerAtSubmit: d.checkVer ?? null }
+      ? { warnAtSubmit: warnAtSubmitOf(items), ...(items.length && !common ? { impact:await docImpact(q, ctx, me, items) } : {}), rulesVerAtSubmit: d.checkVer ?? null }
       : { rulesVerAtSubmit: snap?.checkVer ?? null };
     return {
-      ...this.summary(ctx, me, d, hist, names, n, (await loadBatchRefs(q, [d])).get(d.id)),
+      ...this.summary(ctx, me, d, hist, names, n, (await loadBatchRefs(q, [d])).get(d.id), common),
+      ...(isApplying(common) ? { myTurn: false } : {}),
       ...model,
       ...extra,
       ...(recheck ? { recheck } : {}),
@@ -369,7 +380,7 @@ export class ApprovalsService {
     const live = items.filter((x) => (pick ? pick.has(x.key) : x.status !== 'rejected'));
     // 오늘의 검수 기준으로(조각 rulesVer) — 승인 재검사(apply.service)와 같은 판
     const pol = await loadCheckPolicy(q);
-    const res = live.length ? await this.itemCheck.checkAll(q as DbTx, me, ctx, live.map(recheckInputOf), d.id, pol) : [];
+    const res = live.length ? await this.itemCheck.checkAll(q as DbTx, me, ctx, live.map(recheckInputOf), d.id, pol, !!d.commonBatchId) : [];
     const by = new Map(res.map((r) => [r.key, r.problems]));
     return { rulesVer: pol.ver, items: live.map((x) => ({ key: x.key, problems: (by.get(x.key) ?? []).map(problemOf) })) };
   }
@@ -436,10 +447,35 @@ export class ApprovalsService {
     actor: Actor, input: ApprovalCreateInput, origin: WriteOrigin,
     o: { docKey: string; dupLabel: string; dupField: string; batch?: { id: string; part: number; sub?: Record<string, number> }; tx?: DbTx; afterRowLock?: (tx: DbTx) => Promise<void> },
   ): Promise<ApprovalDetailDto> {
-    const ordered = orderItems(input.items.map((it): BasketItem => ({
+    return this.submitDict(actor, input, origin, { ...o, done: (tx, ctx, me, d, names) => this.detail(tx, ctx, me, d, names) });
+  }
+
+  /**
+   * 공통표준 신청(T-P3-602a — common-editions submit만 부른다): 공통 항목을 바꾸는 유일한 신청이라 권한이 dict.common이고 검사가 ctx.common이다.
+   * 항목이 수만 건이라 순서(신규 단어 → 도메인 → 코드 → 용어 → 변경 → 폐기)와 이전 값(before)은 부르는 쪽이 정하고, 상세를 만들지 않는다.
+   */
+  async createCommon(
+    actor: Actor, input: ApprovalCreateInput, origin: WriteOrigin,
+    o: { batchId: string; before: ReadonlyMap<string, Record<string, unknown>>; tx: DbTx; afterRowLock: (tx: DbTx) => Promise<void> },
+  ): Promise<{ id: string }> {
+    return this.submitDict(actor, input, origin, {
+      docKey: COMMON_DOC_KEY, dupLabel: '공통표준 신청', dupField: 'batch', common: { batchId: o.batchId, before: o.before }, tx: o.tx, afterRowLock: o.afterRowLock, done: (_tx, _ctx, _me, d) => Promise.resolve({ id: d.id }),
+    });
+  }
+
+  private async submitDict<T>(
+    actor: Actor, input: ApprovalCreateInput, origin: WriteOrigin,
+    o: {
+      docKey: string; dupLabel: string; dupField: string; batch?: { id: string; part: number; sub?: Record<string, number> }; common?: { batchId: string; before: ReadonlyMap<string, Record<string, unknown>> };
+      tx?: DbTx; afterRowLock?: (tx: DbTx) => Promise<void>; done: (tx: DbTx, ctx: RulesCtx, me: Actor, d: DocRow, names: Map<string, string>) => Promise<T>;
+    },
+  ): Promise<T> {
+    const asked = input.items.map((it): BasketItem => ({
       key: it.key, kind: it.kind, op: it.op, name: it.name, abbr: it.abbr,
       ...(it.itemId ? { id: it.itemId } : {}), ...(it.itemVer ? { ver: it.itemVer } : {}), ...(it.dom ? { dom: it.dom } : {}), ...(it.parts ? { parts: it.parts } : {}),
-    })));
+    }));
+    const ordered = o.common ? asked : orderItems(asked);
+    const dupDoc = () => (o.common ? fail('CONFLICT_STATE', { action: '신청' }, { detail: { reason: 'open' } }) : fail('CONFLICT_DUPLICATE', { label: o.dupLabel }, { field: o.dupField }));
     const byKey = new Map(input.items.map((x) => [x.key, x]));
     const keys = ordered.map((it) => ({ it, k: itemReservation(it) }));
     // 같은 신청 안에서 같은 예약 키가 두 번이면 DB 고유 제약 전에 400(어느 항목인지 알려 준다)
@@ -451,7 +487,7 @@ export class ApprovalsService {
     }
     const docKey = o.docKey;
 
-    const run = async (tx: DbTx): Promise<ApprovalDetailDto> => {
+    const run = async (tx: DbTx): Promise<T> => {
         // ① 업무 잠금 — 예약 키 · 바구니(버킷 번호 순서 — 교착 없음) → 신청번호. 실행자 행을 잡기 전에(고유 색인 대기 중 IAM 회수를 막지 않게 — 404 수정 2)
         await this.lockReservations(tx, keys.map(({ k }) => k), docKey, classNameLocks(input.items));
         await this.lockText(tx, 'appr:doc-id');
@@ -459,7 +495,7 @@ export class ApprovalsService {
         const links = input.candLinks ?? [];
         await lockLinkedCands(tx, links);
         // ② 실행자 재검사 — 후보 전환(candLinks)이면 cand.decide도(D-109 1 — 아니면 403이고 신청도 만들지 않는다)
-        const { ctx, me, policy, names } = await this.recheckActor(tx, actor, origin, ['dict.request']);
+        const { ctx, me, policy, names } = await this.recheckActor(tx, actor, origin, [o.common ? 'dict.common' : 'dict.request']);
         assertCandLinksAllowed(ctx, me, links);
         const linked = await checkCandLinks(tx, links, input.items.filter(isDictItem));
         // ②-1 업무 영역(F-729 · D-082) — 신청자가 그 영역을 볼 수 있어야 한다(model.view + 열람 범위). 없음 · 지움 · 사용 중지 · 범위 밖은 같은 400(존재를 드러내지 않음)
@@ -473,7 +509,7 @@ export class ApprovalsService {
         }
         // ④ 같은 바구니 진행 중
         const [open] = await tx.select({ id: D.id }).from(D).where(and(eq(D.key, docKey), inArray(D.step, [...APPR_REVIEW_STEPS])));
-        if (open) throw fail('CONFLICT_DUPLICATE', { label: o.dupLabel }, { field: o.dupField });
+        if (open) throw dupDoc();
         // ⑤ 다른 진행 중 신청이 예약한 항목 · 수정 항목 버전
         //    예약 겹침은 바로 던지지 않는다 — ⑥의 형식 · 규칙 막음과 함께 판정한다(TPG6F11-04, 목업 dictionary.html 693 ~ 702줄: 막음이 먼저, 충돌은 그 다음)
         const dup = await this.reservedKeys(tx, keys);
@@ -484,6 +520,7 @@ export class ApprovalsService {
           const fields = [...Object.keys(src?.after ?? {}), ...(src?.dom ? ['dom'] : [])];
           return { key: it.key, op: it.op, k: k as Extract<ReservationKey, { res: 'edit' }>, fields };
         }));
+        for (const [key, was] of o.common?.before ?? []) if (before.has(key)) before.set(key, { ...was, ...before.get(key)! });
         if (o.afterRowLock) await o.afterRowLock(tx);
         if (stale.length && !dup.length) throw fail('CONFLICT_STALE_REVISION', undefined, { field: 'items', detail: { items: stale } });
         // ⑥ 신청 검사(D-036 · T-P2-202b — rules checkItem, 미리 검사와 같은 ctx · 같은 트랜잭션). 예약 겹침 · 버전(409, 계약 그대로) 뒤에 —
@@ -495,7 +532,7 @@ export class ApprovalsService {
         const archived = new Set(input.items.filter((x) => x.op !== 'add' && lives.get(`${x.kind}:${x.itemId}`) === 'archived').map((x) => x.key));
         // 검수 기준은 한 번만 읽어 검사와 기록(check_ver)이 같은 판이게 한다
         const checkPolicy = await loadCheckPolicy(tx);
-        const checked = (await this.itemCheck.checkAll(tx, me, ctx, input.items, undefined, checkPolicy)).map((r) => (archived.has(r.key) ? { ...r, problems: [...r.problems, ARCHIVED_PROBLEM] } : r));
+        const checked = (await this.itemCheck.checkAll(tx, me, ctx, input.items, undefined, checkPolicy, !!o.common)).map((r) => (archived.has(r.key) ? { ...r, problems: [...r.problems, ARCHIVED_PROBLEM] } : r));
         const blocked = checked.filter((r) => r.problems.some((p) => p.lvl === 'block'));
         // 형식 · 규칙 막음(‘같은 항목 신청 중’이 아닌 막음)이 하나라도 있으면 400 — 예약 겹침이 함께 있어도(TPG6F11-04)
         //   이때 예약만 겹친 항목(수정 대상 — 신청 검사에는 안 잡힌다)도 같은 400의 항목 목록에 ‘다른 신청이 먼저’ 이유로 싣는다(TPG6F11-R1-02 — 화면이 항목마다 이유를 보인다)
@@ -518,7 +555,7 @@ export class ApprovalsService {
         // ⑦ 쓰기 — 문서 · 항목 · 예약 · 신청 이력 · 감사 · 알림 outbox(한 트랜잭션)
         const id = await this.nextDocId(tx);
         // 신청 시점 검수 기준 판(BH-approvals-081 · D-073 · F-693, 0022) — 신청 검사(loadCheckEnv)가 쓴 검사 정책 판과 같은 값
-        await tx.insert(D).values({ id, type: 'dict', step: 'da', line, systemCode: null, policyVer: policy.ver, checkVer: checkPolicy.ver, req: me.id, cc: input.cc, key: docKey, area: input.area, title: input.title, why: input.why, ...(o.batch ? { batchId: o.batch.id, batchPart: o.batch.part } : {}) });
+        await tx.insert(D).values({ id, type: 'dict', step: 'da', line, systemCode: null, policyVer: policy.ver, checkVer: checkPolicy.ver, req: me.id, cc: input.cc, key: docKey, area: input.area, title: input.title, why: input.why, ...(o.batch ? { batchId: o.batch.id, batchPart: o.batch.part } : {}), ...(o.common ? { commonBatchId: o.common.batchId } : {}) });
         // 항목 · 예약은 1,000개씩(TP3103-06 — 엑셀 일괄 10만 항목도 매개변수 한도 안에서)
         const itemRows = ordered.map((it, i) => {
           const src = byKey.get(it.key)!;
@@ -539,14 +576,14 @@ export class ApprovalsService {
         await convertCands(tx, ctx, me, origin, id, input.why, linked);
         await putOutbox(tx, { bizKey: `appr:${id}:1:notify`, topic: 'appr.notify', payload: { docId: id, act: 'submit', from: null, to: 'da', rev: 1, req: me.id } });
         const d = (await loadDoc(tx, id))!;
-        return this.detail(tx, ctx, me, d, names);
+        return o.done(tx, ctx, me, d, names);
     };
     try {
       return o.tx ? await run(o.tx) : await this.db.transaction(run);
     } catch (e) {
       if (e instanceof AppError) throw e;
       // 잠금 밖 경합(다른 경로가 같은 키를 예약)의 마지막 방어 — DB 고유 제약 · 버전 트리거
-      if (isOpenDocKeyConflict(e)) throw fail('CONFLICT_DUPLICATE', { label: o.dupLabel }, { field: o.dupField });
+      if (isOpenDocKeyConflict(e)) throw dupDoc();
       const c = reservationConflict(e);
       if (c === 'duplicate') throw fail('CONFLICT_DUPLICATE', { label: '진행 중 신청 항목' }, { field: 'items', detail: { items: [] } });
       if (c === 'stale') throw fail('CONFLICT_STALE_REVISION', undefined, { field: 'items', detail: { items: [] } });
@@ -630,9 +667,9 @@ export class ApprovalsService {
     if (q.box !== 'queue') {
       const rows = (await this.db.select(DOC_COLS).from(D).where(and(...where, ...(q.cursor ? [afterCursor(q.cursor)] : []))).orderBy(...LIST_ORDER).limit(q.limit + 1)) as DocRow[];
       const page = rows.slice(0, q.limit);
-      const [hist, counts, refs] = await Promise.all([loadHist(this.db, page.map((r) => r.id)), docCounts(this.db, page.map((r) => r.id)), loadBatchRefs(this.db, page)]);
+      const [hist, counts, refs, common] = await Promise.all([loadHist(this.db, page.map((r) => r.id)), docCounts(this.db, page.map((r) => r.id)), loadBatchRefs(this.db, page), loadCommonRefs(this.db, page)]);
       const last = page[page.length - 1];
-      return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names, counts.get(d.id) ?? 0, refs.get(d.id))), nextCursor: rows.length > q.limit && last ? encodeCursor(last.createdUs, last.id) : null, handledAny };
+      return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names, counts.get(d.id) ?? 0, refs.get(d.id), common.get(d.id))), nextCursor: rows.length > q.limit && last ? encodeCursor(last.createdUs, last.id) : null, handledAny };
     }
     // 대기함 = 지금 단계를 내가 처리할 수 있는 문서(canUserAct — 위임 · 자기 승인 정책 포함, R-06). SQL로 열람 · 결재 중을 거른 뒤 판정 → 쪽 나눔
     const rows = (await this.db.select(DOC_COLS).from(D).where(and(...where)).orderBy(...LIST_ORDER)) as DocRow[];
@@ -647,8 +684,8 @@ export class ApprovalsService {
     }
     const page = mine.slice(from, from + q.limit);
     const last = page[page.length - 1];
-    const [counts, refs] = await Promise.all([docCounts(this.db, page.map((r) => r.id)), loadBatchRefs(this.db, page)]);
-    return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names, counts.get(d.id) ?? 0, refs.get(d.id))), nextCursor: from + q.limit < mine.length && last ? encodeCursor(last.createdUs, last.id) : null, handledAny };
+    const [counts, refs, common] = await Promise.all([docCounts(this.db, page.map((r) => r.id)), loadBatchRefs(this.db, page), loadCommonRefs(this.db, page)]);
+    return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names, counts.get(d.id) ?? 0, refs.get(d.id), common.get(d.id))), nextCursor: from + q.limit < mine.length && last ? encodeCursor(last.createdUs, last.id) : null, handledAny };
   }
 
   /** 목록 WHERE — 모든 탭이 열람 범위(docVisibility → SQL) 안에서. 볼 수 없는 문서는 빠지고 건수에도 안 센다(목업 BOX 188줄) */
@@ -759,6 +796,7 @@ export class ApprovalsService {
         const flow = this.flowDoc(d, hist, items);
         if (!fresh || !canUserSeeDoc(ctx, fresh, flow)) throw notFound();
         if (denied) throw denied;
+        this.assertNotApplying((await loadCommonRefs(tx, [d])).get(d.id), '실행 취소');
         const me = fresh;
         const last = undoTargetOf(hist);
         const later = last && last.whoId === me.id ? await laterDecisionOf(tx, me.id, d.id, last.id) : false;
@@ -882,6 +920,7 @@ export class ApprovalsService {
       if (!fresh || !canUserSeeDoc(ctx, fresh, flow)) throw notFound();
       if (denied) throw denied;
       const me = fresh;
+      this.assertNotApplying((await loadCommonRefs(tx, [d])).get(d.id), ACT_NAME[act]);
       // ④ 판정 — 위임 · 자기 승인 · 최종 독립성은 지금 정책 · 지금 사용자로 다시
       const r = apprTransition(ctx, flow, { act, rev, ...(body.step ? { step: body.step } : {}), ...(body.why !== undefined ? { why: body.why } : {}), ...(body.items ? { items: body.items } : {}) }, me);
       if (!r.ok) {
@@ -907,6 +946,15 @@ export class ApprovalsService {
       // ④-2 마지막이 아닌 승인(DA · 업무 검토)도 지금 기준으로 재검사(BH-approvals-114 · 115 — 목업 approvals.html 485줄 ‘승인할 때마다(DA·최종) 현재 사전 기준으로 다시’)
       // judged = 재검사에 실제로 쓴 검수 기준 판 — 기록할 때 다시 읽지 않는다(그사이 새 판이 저장될 수 있다 · T-P3-302 수정 2)
       let judged: number | undefined;
+      // 공통표준 신청(T-P3-602a) — 수만 건이라 한 번에 재검사하고, 마지막 승인은 이력만 남긴 뒤 worker가 반영한다
+      if (act === 'approve' && d.commonBatchId) {
+        const last = r.effects.includes('dict.apply');
+        const chk = last ? { problems: [], rulesVer: undefined } : await this.commonRecheck(tx, ctx, me, d, items);
+        if (chk.problems.length) return recheckFail(chk.problems, chk.rulesVer);
+        if (last) await this.queueCommonApply(tx, d, r, me, origin, body.opId);
+        else await this.write(tx, d, r, me, origin, items, ctx, body.opId, chk.rulesVer);
+        return { ok: await this.detail(tx, ctx, me, (await loadDoc(tx, d.id))!, names) };
+      }
       if (act === 'approve' && d.type === 'dict' && !r.effects.includes('dict.apply')) {
         const chk = await this.apply.recheck(tx, applyInput());
         if (chk.problems.length) return recheckFail(chk.problems, chk.rulesVer);
@@ -945,6 +993,43 @@ export class ApprovalsService {
     });
     if ('recheck' in out) throw fail('CONFLICT_STATE', { action: '승인' }, { detail: out });
     return out.ok;
+  }
+
+  /** 공통표준 반영 중(worker 대기 · 실행)이면 이 문서를 처리하지 않는다 */
+  private assertNotApplying(common: ApprovalCommonDto | undefined, action: string): void {
+    if (isApplying(common)) throw fail('CONFLICT_STATE', { action },{ detail: { reason: 'applying' } });
+  }
+
+  /** 공통표준 신청의 중간 승인 재검사 — 수정 대상의 버전(한 번에)과 신청 검사. 반영 때 worker가 다시 본다 */
+  private async commonRecheck(tx: DbTx, ctx: RulesCtx, me: Actor, d: DocRow, items: readonly ItemRow[]): Promise<{ problems: ApplyProblem[]; rulesVer: number }> {
+    const live = items.filter((x) => x.status === 'pending');
+    const edits = live.flatMap((x) => (x.itemId ? [{ key: x.key, op: x.op, fields: [], k: { res: 'edit' as const, kind: x.kind, itemId: x.itemId, expectedVer: x.itemVer! } }] : []));
+    const { stale } = await this.editState(tx, edits);
+    const pol = await loadCheckPolicy(tx);
+    const blocked = await this.itemCheck.check(tx, me, ctx, live.map(recheckInputOf), d.id, pol, true);
+    return {
+      rulesVer: pol.ver,
+      problems: [
+        ...stale.map((key) => ({ key, message: '다른 변경이 먼저 반영되었습니다' })),
+        ...blocked.map((b) => ({ key: b.key, message: b.problems.filter((p) => p.lvl === 'block').map((p) => p.msg).join(', ') })),
+      ],
+    };
+  }
+
+  /** 공통표준 신청의 마지막 승인 — 이력 · 감사 · 반영 대기. 단계는 그대로 두고 worker(intake.common_apply)가 반영을 끝내며 done으로 옮긴다 */
+  private async queueCommonApply(tx: DbTx, d: DocRow, r: Extract<ApprTransitionResult, { ok: true }>, me: Actor, origin: WriteOrigin, opId?: string): Promise<void> {
+    const upd = await tx.update(D).set({ rev: sql`${D.rev} + 1`, updatedAt: sql`now()` }).where(and(eq(D.id, d.id), eq(D.rev, Number(d.rev)))).returning({ rev: D.rev });
+    const B = schema.commonBatches;
+    const [b] = await tx.update(B).set({ applyState: 'queued', applyRun: sql`${B.applyRun} + 1`, applyDone: 0, applyError: null, updatedAt: sql`now()` })
+      .where(and(eq(B.id, d.commonBatchId!), inArray(B.applyState, ['none', 'failed']))).returning({ run: B.applyRun });
+    if (!upd.length || !b) throw fail('CONFLICT_STALE_REVISION', undefined, { detail: { rev: Number(d.rev) } });
+    const why = r.hist.why ?? '';
+    await tx.insert(H).values({ docId: d.id, step: r.from, act: 'approve', who: me.id, forId: r.forId, self: r.self, why, items: [], opId: opId ?? null });
+    await this.audit(tx, me, origin, {
+      act: r.self ? SELF_APPROVE_AUDIT : r.hist.act, target: `${d.title}(${d.id})`, why, forId: r.forId,
+      before: { step: d.step, rev: Number(d.rev) }, after: { step: d.step, rev: Number(upd[0]!.rev), apply: 'queued', run: b.run, ...(r.self ? { self: true } : {}) },
+    }, ACT_NAME.approve);
+    await putOutbox(tx, { bizKey: `commonbatch:${d.commonBatchId}:apply:${b.run}`, topic: 'intake.read', payload: { commonBatchId: d.commonBatchId, run: b.run } });
   }
 
   /** 신청 때의 검수 기준 판과 재검사에 쓴 판(31 §5 ‘신청 vA · 판정 vB’) — 같거나, 신청 때 기록이 없거나, 판정하지 않았으면 null */

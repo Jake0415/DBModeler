@@ -152,12 +152,14 @@ export class DictService {
   async listCommonEditions(actor: Actor) {
     this.recheck(actor);
     const { rows } = await this.pool.query<Record<string, unknown>>(
-      `select ver, round, base_date::text as base_date, words, terms, entity_terms, domains, codes, source_hash, loaded_at from dict.common_editions order by ver desc`,
+      `select ver, round, base_date::text as base_date, words, terms, entity_terms, domains, codes, source_hash, loaded_at, doc_id from dict.common_editions order by ver desc`,
     );
+    // 반영한 결재 문서는 볼 수 있을 때만(T-P3-602a)
+    const seen = await docsVisibleTo(this.db, actor.id, rows.map((r) => r.doc_id as string | null));
     return {
       items: rows.map((r, i) => ({
         ver: r.ver, round: r.round, baseDate: ymd(r.base_date), words: r.words, terms: r.terms, entityTerms: r.entity_terms, domains: r.domains, codes: r.codes,
-        sourceHash: r.source_hash, loadedAt: iso(r.loaded_at), current: i === 0,
+        sourceHash: r.source_hash, loadedAt: iso(r.loaded_at), current: i === 0, docId: r.doc_id && seen.get(r.doc_id as string) ? r.doc_id : null,
       })),
     };
   }

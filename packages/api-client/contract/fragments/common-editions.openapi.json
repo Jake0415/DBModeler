@@ -147,7 +147,7 @@
         "summary": "올린 묶음 취소",
         "description": "권한: dict.view(자기 묶음). 신청하지 않은 묶음만 — 신청했으면 409 CONFLICT_STATE(문서에서 회수). [다시 고르기]는 취소 뒤 새로 올린다.",
         "x-perm": "dict.view",
-        "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "FORBIDDEN_STALE_PERMISSION", "SESSION_ORIGIN_MISMATCH", "SESSION_ACTOR_MISMATCH", "NOT_FOUND", "VALIDATION_FORMAT", "CONFLICT_STATE", "CONFLICT_STALE_REVISION", "SERVER_INTERNAL"],
+        "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "FORBIDDEN_STALE_PERMISSION", "SESSION_ORIGIN_MISMATCH", "SESSION_ACTOR_MISMATCH", "NOT_FOUND", "VALIDATION_MALFORMED", "VALIDATION_FORMAT", "CONFLICT_STATE", "CONFLICT_STALE_REVISION", "SERVER_INTERNAL"],
         "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "$ref": "#/components/parameters/IfMatch" }, { "$ref": "#/components/parameters/ActorId" }],
         "responses": {
           "200": { "description": "취소한 묶음", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CommonBatch" } } } },
@@ -307,16 +307,6 @@
           "items": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["change", "kind", "id", "name", "fields"], "properties": { "change": { "$ref": "#/components/schemas/CommonChange" }, "kind": { "$ref": "#/components/schemas/CommonKind" }, "id": { "type": "string" }, "name": { "type": "string" }, "fields": { "$ref": "#/components/schemas/CommonFields" } } } },
           "nextCursor": { "type": ["string", "null"] }
         }
-      },
-      "CommonEditionDocFields": { "type": "object", "description": "이 판을 반영한 결재 문서(처음 적재한 판 · 볼 수 없는 문서는 null)", "properties": { "docId": { "type": ["string", "null"] } }, "x-adds-to": ["dict.openapi.json#/components/schemas/CommonEdition"] },
-      "ApprovalCommonRef": {
-        "type": "object", "description": "공통표준 신청 문서(appr.documents.common_batch_id) — common 칸. 다른 문서는 없거나 null", "properties": { "common": { "oneOf": [{ "$ref": "#/components/schemas/ApprovalCommon" }, { "type": "null" }] } },
-        "x-adds-to": ["approvals.openapi.json#/components/schemas/ApprovalSummary", "approvals.openapi.json#/components/schemas/ApprovalDetail"]
-      },
-      "ApprovalCommon": { "type": "object", "additionalProperties": false, "required": ["batchId", "no", "ver", "round", "apply"], "properties": { "batchId": { "type": "string", "format": "uuid" }, "no": { "type": "string" }, "ver": { "type": "string" }, "round": { "type": "integer" }, "apply": { "$ref": "#/components/schemas/CommonApply" } } },
-      "ApprovalItemKind": {
-        "type": "string", "enum": ["word", "domain", "term", "entity-term", "code", "class"], "description": "결재 · 변경 내역 항목의 종류(domain APPR_ITEM_KINDS) — 사전 다섯 종류 + 도메인 분류. 지금 조각의 DictKind 참조를 이것으로 바꾼다(사전 검색 · 상세의 DictKind는 그대로 다섯)",
-        "x-adds-to": ["approvals.openapi.json#/components/schemas/ApprovalItem/properties/kind", "dict-changes.openapi.json#/components/schemas/DictChange/properties/kind"]
       },
       "ApprovalCreateClassItem": {
         "type": "object", "description": "신청 본문 items의 항목을 anyOf [DictRequestItem, 이것]으로 넓힌다 — 이것 = domain-groups 조각의 ApprovalClassItem(add · change · retire). 서버는 이미 받는다(T-P3-302)", "required": ["key", "kind", "op", "name"], "properties": { "key": { "type": "string" }, "kind": { "type": "string", "const": "class" }, "op": { "type": "string", "enum": ["add", "change", "retire"] }, "name": { "type": "string" } },

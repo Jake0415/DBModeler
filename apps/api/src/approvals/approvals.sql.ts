@@ -120,6 +120,8 @@ export interface DocRow {
   modelVer: number | null; snapshotId: string | null; snapshotHash: string | null;
   /** 엑셀 일괄 문서(T-P3-103) — 묶음 · 부분. 바구니 문서는 null */
   batchId?: string | null; batchPart?: number | null;
+  /** 공통표준 신청 문서(T-P3-602a)의 묶음 — 그 밖은 null */
+  commonBatchId?: string | null;
   /** 사전: 신청 시점 검수 기준 판(0022 — BH-approvals-081). 모델 문서 · 0022 전 문서는 null */
   checkVer?: number | null;
   /** 신청 시각을 DB 정밀도(마이크로초) 그대로 — UTC ISO 'YYYY-MM-DDTHH:MI:SS.ffffffZ'(목록 커서 · 대기함 쪽 나눔. Date는 밀리초로 줄어든다) */
@@ -136,7 +138,7 @@ export interface ItemRow {
 export const DOC_COLS = {
   id: D.id, type: D.type, step: D.step, line: D.line, systemCode: D.systemCode, policyVer: D.policyVer, req: D.req, cc: D.cc,
   key: D.key, area: D.area, title: D.title, why: D.why, rev: D.rev, createdAt: D.createdAt, doneAt: D.doneAt,
-  modelVer: D.modelVer, snapshotId: D.snapshotId, snapshotHash: D.snapshotHash, batchId: D.batchId, batchPart: D.batchPart, checkVer: D.checkVer,
+  modelVer: D.modelVer, snapshotId: D.snapshotId, snapshotHash: D.snapshotHash, batchId: D.batchId, batchPart: D.batchPart, commonBatchId: D.commonBatchId, checkVer: D.checkVer,
   createdUs: sql<string>`to_char(${D.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
 };
 

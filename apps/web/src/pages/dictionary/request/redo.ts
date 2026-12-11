@@ -127,7 +127,7 @@ export function redoRows(items: readonly ApprovalItem[], rejWhy = '', docId?: st
         // 새 항목 적용 범위 · 코드 대상 시스템(TP3006-02) — 시스템이면 그 코드(이름은 모르므로 코드 그대로), 공통이면 칸 없음(afterOf가 common을 싣는다)
         if (after.scope === 'system' && typeof after.targetSystem === 'string' && after.targetSystem) r.scope = { code: after.targetSystem, name: after.targetSystem };
       } else if (it.op === 'change') {
-        r.chg = chgOf(it.kind, (it.before ?? {}) as Record<string, unknown>, after);
+        r.chg = chgOf(it.kind as DictKind, (it.before ?? {}) as Record<string, unknown>, after);
         if (typeof after.groupId === 'string' && after.groupId) r.vals = { gid: after.groupId };
       } else r.why = s(after.why);
       const back = it.rejectWhy || rejWhy;

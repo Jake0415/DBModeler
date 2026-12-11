@@ -81,6 +81,12 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/auth/me authGetMe',
       'GET /api/v1/candidates candidatesList',
       'GET /api/v1/candidates/{id} candidatesGet',
+      'GET /api/v1/common-batches commonBatchesList',
+      'GET /api/v1/common-batches/{id} commonBatchesGet',
+      'GET /api/v1/common-batches/{id}/conflicts commonBatchesExportConflicts',
+      'GET /api/v1/common-batches/{id}/rows commonBatchesListRows',
+      'GET /api/v1/common-editions/compare commonEditionsCompare',
+      'GET /api/v1/common-editions/{ver}/items commonEditionsListItems',
       'GET /api/v1/dict-batches dictBatchesList',
       'GET /api/v1/dict-batches/{id} dictBatchesGet',
       'GET /api/v1/dict-batches/{id}/files/{variant} dictBatchesDownload',
@@ -157,6 +163,9 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/candidates/{id}/link candidatesLink',
       'POST /api/v1/candidates/{id}/reject candidatesReject',
       'POST /api/v1/candidates/{id}/reopen candidatesReopen',
+      'POST /api/v1/common-batches commonBatchesUpload',
+      'POST /api/v1/common-batches/{id}/discard commonBatchesDiscard',
+      'POST /api/v1/common-batches/{id}/submit commonBatchesSubmit',
       'POST /api/v1/dict-batches dictBatchesUpload',
       'POST /api/v1/dict-batches/{id}/basket dictBatchesMarkBasket',
       'POST /api/v1/dict-batches/{id}/discard dictBatchesDiscard',
@@ -197,6 +206,8 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/users/{id}/unlock iamUnlockUser',
       'PUT /api/v1/approval-policy approvalsUpdatePolicy',
       'PUT /api/v1/areas/{areaId}/versions/{ver}/work modelVersionsSetWork',
+      'PUT /api/v1/common-batches/{id}/picks commonBatchesPick',
+      'PUT /api/v1/common-batches/{id}/supplements/{codeId} commonBatchesSetSupplement',
       'PUT /api/v1/dict-batches/{id}/mapping dictBatchesUpdateMapping',
       'PUT /api/v1/model-imports/{id}/choices modelImportsUpdateChoices',
       'PUT /api/v1/notify-prefs notifySetPrefs',
@@ -293,7 +304,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(148);
+    expect(routes.filter((r) => !r.excluded).length).toBe(159);
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -392,6 +403,17 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       // T-P2-302 엑셀 정의서 가져오기 — 쓰기 model.edit(새 영역이면 서비스가 area.create까지), 조회 model.view
       'POST /api/v1/systems/{code}/model-imports': 'model.edit',
       // 사전 엑셀 일괄(T-P3-103)
+      'POST /api/v1/common-batches': 'dict.view',
+      'GET /api/v1/common-batches': 'dict.view',
+      'GET /api/v1/common-batches/{id}': 'dict.view',
+      'GET /api/v1/common-batches/{id}/rows': 'dict.view',
+      'GET /api/v1/common-batches/{id}/conflicts': 'dict.view',
+      'PUT /api/v1/common-batches/{id}/picks': 'dict.common',
+      'PUT /api/v1/common-batches/{id}/supplements/{codeId}': 'dict.common',
+      'POST /api/v1/common-batches/{id}/submit': 'dict.common',
+      'POST /api/v1/common-batches/{id}/discard': 'dict.view',
+      'GET /api/v1/common-editions/{ver}/items': 'dict.view',
+      'GET /api/v1/common-editions/compare': 'dict.view',
       'POST /api/v1/dict-batches': 'dict.view',
       'GET /api/v1/dict-batches': 'dict.view',
       'GET /api/v1/dict-batches/{id}': 'dict.view',
@@ -544,7 +566,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(148);
+      expect(await writeOpenApiDocument(file)).toBe(159);
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

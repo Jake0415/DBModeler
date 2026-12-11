@@ -1588,6 +1588,10 @@
           "current": {
             "type": "boolean",
             "description": "지금 쓰는 판"
+          },
+          "docId": {
+            "type": ["string", "null"],
+            "description": "이 판을 반영한 결재 문서(T-P3-601) — 처음 적재한 판 · 볼 수 없는 문서는 null"
           }
         }
       },

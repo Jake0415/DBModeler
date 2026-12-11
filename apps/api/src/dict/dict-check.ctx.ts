@@ -5,7 +5,7 @@ import {
   APPR_REVIEW_STEPS, domainSecurityOf, isPrivacyKind, type Actor, type CheckClass, type CheckDictEntry, type CheckGroup, type CheckItem, type CheckKind, type CheckOpenItem, type CheckPolicy,
   type CheckProblem, type CheckType, type DictItemOp, type LineStep,
 } from '@neodb/domain';
-import { approversFor, canUserSeeDoc, checkCtxNarrower, checkItem, decompSummary, openForKind, type CheckCtxInput, type DecompSummary, type RulesCtx } from '@neodb/rules';
+import { approversFor, canUserSeeDoc, checkCtxNarrower, checkItem, commonLocked, decompSummary, openForKind, type CheckCtxInput, type DecompSummary, type RulesCtx } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
 import { classFwSql } from '../approvals/class-items.js';
@@ -31,6 +31,8 @@ const tarr = (xs: readonly string[]) => sql`${sql.param([...xs])}::text[]`;
 /** 목업 app.js 1318 · 1308줄 문구(F-365) */
 export const COMMON_LOCKED_MSG = '공통 표준은 기관에서 바꿀 수 없음(공통표준 새 판은 공통표준 관리에서 신청)';
 export const COMMON_CLASS_LOCKED_MSG = '공통 분류는 기관에서 바꿀 수 없음';
+/** 공통표준 신청 문서(T-P3-602a) — 공통 항목의 변경 · 사용 중지만 */
+export const COMMON_ONLY_MSG = '공통표준 신청에서는 공통 항목의 변경 · 사용 중지만 할 수 있음';
 
 
 const opOf = (it: Pick<CheckItem, 'op' | 'id'>): DictItemOp => it.op ?? (it.id ? 'change' : 'add');
@@ -448,16 +450,31 @@ export function checkDecomps(items: readonly CheckInput[], env: CheckEnv): Array
 }
 
 export function runChecks(items: readonly CheckInput[], env: CheckEnv): Array<{ key: string; problems: CheckProblem[] }> {
+  return items.map(itemChecker(items, env));
+}
+/** 같은 판정을 나눠서 — 수만 건을 검사하는 동안 다른 요청이 밀리지 않게 */
+export async function runChecksYielding(items: readonly CheckInput[], env: CheckEnv): Promise<Array<{ key: string; problems: CheckProblem[] }>> {
+  const check = itemChecker(items, env);
+  const out: Array<{ key: string; problems: CheckProblem[] }> = [];
+  for (const [i, it] of items.entries()) {
+    out.push(check(it, i));
+    if (i % 200 === 199) await new Promise((r) => setImmediate(r));
+  }
+  return out;
+}
+function itemChecker(items: readonly CheckInput[], env: CheckEnv): (it: CheckInput, i: number) => { key: string; problems: CheckProblem[] } {
   const open = env.ctx.open ?? [];
   const origOf = origOfIn(env);
   // batch도 최종값으로(같이 작성 중인 행과 이름 겹침 · 분해 입력) — checkItem은 batch에서 자기 자신을 참조로 뺀다
   const eff = finalItems(items, env);
   // 항목마다 사전 · 결재 중 · 묶음 전체를 훑지 않게 그 항목이 볼 줄만 추린다(T-P3-112 — 10만 항목, 판정은 같은 checkItem)
   const narrow = checkCtxNarrower({ dict: env.ctx.dict, open, batch: eff });
-  return items.map((it, i) => {
+  const source = env.ctx.common ? 'common' : 'basket';
+  return (it, i) => {
     const op = opOf(it);
-    const lock: CheckProblem[] = op !== 'add' && it.id && env.common.has(`${it.kind}:${it.id}`)
-      ? [{ f: 'name', msg: it.kind === 'class' ? COMMON_CLASS_LOCKED_MSG : COMMON_LOCKED_MSG, lvl: 'block', rule: 'dict.commonLocked' }]
+    const src = it.id && env.common.has(`${it.kind}:${it.id}`) ? 'common' : 'org';
+    const lock: CheckProblem[] = op !== 'add' && it.id && commonLocked({ op, src }, source)
+      ? [{ f: 'name', msg: source === 'common' ? COMMON_ONLY_MSG : it.kind === 'class' ? COMMON_CLASS_LOCKED_MSG : COMMON_LOCKED_MSG, lvl: 'block', rule: 'dict.commonLocked' }]
       : [];
     if (op === 'retire' || op === 'delete') return { key: it.key ?? '', problems: lock };
     const cur = eff[i]!;
@@ -477,5 +494,5 @@ export function runChecks(items: readonly CheckInput[], env: CheckEnv): Array<{ 
     const renamed = (cur.name || '').trim() !== (orig.name || '').trim();
     const fresh = (p: CheckProblem) => renamed && p.f === 'name' && NAME_CLASH.test(p.msg);
     return { key: it.key ?? '', problems: [...lock, ...problems.filter((p) => fields.has(p.f) && (fresh(p) || !(p.lvl === 'block' && before.has(sigOf(p))))), ...server] };
-  });
+  };
 }
