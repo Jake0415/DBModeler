@@ -10,7 +10,7 @@ import { toSnapshot } from '@neodb/model-doc';
 import { DOC_COLS, loadHist, loadRulesCtx, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
 import { alignItemNow, canUserSeeDoc, type CheckCtxInput, type ModelCheckModel, type JudgeDictInput, type StdAlignDict, type StdAlignTerm } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
-import { loadDoc, systemTypeMap } from '../model-imports/plan-context.js';
+import { loadDoc, loadDocAt, systemTypeMap } from '../model-imports/plan-context.js';
 import { loadStdJudgeInput } from '../model-versions/model-check.ctx.js';
 import { domainModelType, modelOfSnapshot } from './std-align-calc.js';
 
@@ -40,6 +40,17 @@ export async function loadWorkModel(db: Q, areaId: string, ver: number): Promise
     return { model: modelOfSnapshot(snap), seq: d.seq, body: snap as unknown as Record<string, unknown> };
   } finally {
     d.doc.destroy();
+  }
+}
+
+/** 그 순번 시점의 작업본(F-052 — 미리보기를 본 때의 자식 FK 값). 없으면 빈 모델 */
+export async function loadWorkModelAt(db: Q, areaId: string, ver: number, seq: number): Promise<ModelCheckModel> {
+  const doc = await loadDocAt(db, areaId, ver, seq);
+  if (!doc) return { entities: [], relations: [] } as unknown as ModelCheckModel;
+  try {
+    return modelOfSnapshot(toSnapshot(doc));
+  } finally {
+    doc.destroy();
   }
 }
 

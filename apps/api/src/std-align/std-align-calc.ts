@@ -11,7 +11,7 @@ import {
 } from '@neodb/domain';
 import { toDdlExtra, type BatchFailure, type BatchRequest, type BatchReviewItem, type EntitySnap, type RelationSnap } from '@neodb/model-doc';
 import {
-  alignActions, attrRuleProblems, decomposeName, firstBlock, stdJudge, stdNaMatch, type CheckCtxInput, type JudgeDictInput, type ModelCheckModel, type StdAlignTerm, type StdAlignType, type StdJudgeRow,
+  alignActions, attrRuleProblems, decomposeName, firstBlock, stdJudge, stdNaMatch, type AlignFkPlan, type CheckCtxInput, type JudgeDictInput, type ModelCheckModel, type StdAlignTerm, type StdAlignType, type StdJudgeRow,
 } from '@neodb/rules';
 import type { AppError } from '../common/errors.js';
 import { fail } from '../common/errors.js';
@@ -29,17 +29,17 @@ export const wakePayload = (areaId: string, ver: number): string => `${areaId}:$
 
 /**
  * 스냅샷(지운 항목 없음) → rules 판정 입력 모델. 표준 칸은 model-doc toDdlExtra(602m)로 extra에 싣는다.
- * 속성 도메인(AttrSnap.dom)은 지금 toDdlExtra가 내보내지 않아(503c 몫) 여기서 extra.attrs[id].domain으로 더한다 — rules alignItemNow가 extra에서 읽는다.
+ * 속성 도메인은 toDdlExtra가 extra.attrs[id].domain으로 싣는다. 속성 id는 엔터티 안에서만 고유하므로(D-057 — 겹친 id는 toDdlExtra가 뺀다) 겹친 id의 도메인은
+ * 속성 자신의 domain 칸에 싣는다(F-052 — 다른 엔터티의 값이 섞이지 않게).
  */
 export function modelOfSnapshot(snap: Snap): ModelCheckModel {
   const extra = toDdlExtra(snap) as Mut<NonNullable<ModelCheckModel['extra']>>;
-  const attrs: Record<string, Record<string, unknown>> = { ...(extra.attrs as Record<string, Record<string, unknown>> | undefined) };
-  for (const e of snap.entities) for (const a of e.attrs) if (a.dom && attrs[a.id]?.domain === undefined) attrs[a.id] = { ...attrs[a.id], domain: a.dom };
-  if (Object.keys(attrs).length) extra.attrs = attrs as never;
+  const seen = new Set<string>(), dup = new Set<string>();
+  for (const e of snap.entities) for (const a of e.attrs) (seen.has(a.id) ? dup : seen).add(a.id);
   return {
     entities: snap.entities.map((e) => ({
       id: e.id, name: e.name, phys: e.phys, desc: e.desc, ref: e.ref ? { area: e.ref.area, id: e.ref.id } : null,
-      attrs: e.attrs.map((a) => ({ id: a.id, name: a.name, phys: a.phys, type: a.type, len: a.len, scale: a.scale, pk: a.pk, nn: a.nn, desc: a.desc })),
+      attrs: e.attrs.map((a) => ({ id: a.id, name: a.name, phys: a.phys, type: a.type, len: a.len, scale: a.scale, pk: a.pk, nn: a.nn, desc: a.desc, ...(dup.has(a.id) ? { domain: a.dom ?? null } : {}) })),
     })),
     relations: snap.relations.map((r) => ({ id: r.id, from: r.from, to: r.to, kind: r.kind, onDelete: r.onDelete, fk: r.fk.map((f) => ({ child: f.child, parent: f.parent })) })),
     ...(Object.keys(extra).length ? { extra } : {}),
@@ -132,7 +132,13 @@ export function applyChanges(model: ModelCheckModel, changes: readonly StdAlignC
   const ex = model.extra ?? {};
   const xa: Record<string, Record<string, unknown>> = Object.fromEntries(Object.entries(ex.attrs ?? {}).map(([k, v]) => [k, { ...v }]));
   const xe: Record<string, Record<string, unknown>> = Object.fromEntries(Object.entries(ex.entities ?? {}).map(([k, v]) => [k, { ...v }]));
-  const by = new Map(changes.filter((c) => !c.skip && Object.keys(c.fields).length).map((c) => [`${c.kind}:${c.itemId}`, c]));
+  // 한 항목에 변경이 둘일 수 있다(예외로 둔 자식 FK + 부모 다시 연결의 타입 맞춤 — F-052): 칸을 합친다
+  const by = new Map<string, Pick<StdAlignChange, 'fields'>>();
+  for (const c of changes) {
+    if (c.skip || !Object.keys(c.fields).length) continue;
+    const k = c.kind === 'attr' ? `attr:${c.entityId}:${c.itemId}` : `entity:${c.itemId}`;
+    by.set(k, { fields: { ...by.get(k)?.fields, ...c.fields } });
+  }
   const setX = (m: Record<string, unknown>, k: string, v: StdAlignValue) => { if (v === null || v === '' || v === false) delete m[k]; else m[k] = v; };
   const entities = model.entities.map((e) => {
     const ce = by.get(`entity:${e.id}`);
@@ -147,7 +153,7 @@ export function applyChanges(model: ModelCheckModel, changes: readonly StdAlignC
       if (f.why) setX(m, 'exReason', f.why.after);
     }
     for (const a of ne.attrs) {
-      const c = by.get(`attr:${a.id}`);
+      const c = by.get(`attr:${e.id}:${a.id}`);
       if (!c) continue;
       const f = c.fields;
       const m = (xa[a.id] ??= {});
@@ -156,7 +162,8 @@ export function applyChanges(model: ModelCheckModel, changes: readonly StdAlignC
       if (f.t) a.type = (f.t.after as string | null) ?? null;
       if (f.len) a.len = (f.len.after as number | null) ?? null;
       if (f.scale) a.scale = (f.scale.after as number | null) ?? null;
-      if (f.domain) setX(m, 'domain', f.domain.after);
+      if (f.domain && a.domain !== undefined) a.domain = (f.domain.after as string | null) ?? null;
+      else if (f.domain) setX(m, 'domain', f.domain.after);
       if (f.term) setX(m, 'term', f.term.after);
       if (f.doc) setX(m, 'reqDoc', f.doc.after);
       if (f.cand) setX(m, 'cand', f.cand.after);
@@ -242,10 +249,11 @@ export function alignFingerprint(basis: JudgeBasis, picks: readonly StdAlignPick
 }
 
 /** bulk payload — 바꿀 항목마다 was(pick 그대로) · set(after만) */
-export function bulkPayload(basis: JudgeBasis, changes: readonly StdAlignChange[], wasOf: (c: StdAlignChange) => StdAlignValues): BulkAlignPayload {
+export function bulkPayload(basis: JudgeBasis, changes: readonly StdAlignChange[], wasOf: (c: StdAlignChange) => StdAlignValues, needs: AlignFkPlan['needs'] = new Map()): BulkAlignPayload {
   const items: BulkAlignItem[] = changes.map((c) => ({
     itemId: c.itemId, kind: c.kind, entityId: c.entityId, action: c.action, was: wasOf(c),
     set: Object.fromEntries(Object.entries(c.fields).map(([k, v]) => [k, v!.after])) as Partial<Record<StdAlignField, StdAlignValue>>,
+    ...(needs.get(c)?.length ? { needs: needs.get(c)! } : {}),
   }));
   return { label: `표준 맞추기 적용 직전 · ${items.length}건`, basis, items };
 }
@@ -254,6 +262,8 @@ export interface BulkRequestInput {
   areaId: string; ver: number; areaName: string; sysCode: string; idemKey: string;
   actor: { id: string; name: string }; origin: { ip: string | null; rev: number | null; ua?: string | null; requestId?: string | null };
   basis: JudgeBasis; changes: readonly StdAlignChange[]; wasOf: (c: StdAlignChange) => StdAlignValues;
+  /** 자식 FK 변경이 기대는 속성(rules alignFkPlan needs) */
+  needs?: AlignFkPlan['needs'];
   /** 요청 지문 · API 재검토 — 감사 after에 함께 남겨 결과 불명 뒤 재응답(지문 대조 · 같은 review)에 쓴다 */
   fp: string; review: readonly StdAlignReviewItem[];
 }
@@ -261,7 +271,7 @@ export interface BulkRequestInput {
 /** collab 묶음 요청(kind bulk) — 기준 순번 = 미리보기 기준 순번, 업무 상태 기대값 없음, 감사 문구 · requestKey는 API가 만든다 */
 export function bulkRequest(o: BulkRequestInput): BatchRequest<BulkAlignPayload> {
   const requestKey = alignRequestKey(o.areaId, o.ver, o.actor.id, o.idemKey);
-  const payload = bulkPayload(o.basis, o.changes, o.wasOf);
+  const payload = bulkPayload(o.basis, o.changes, o.wasOf, o.needs);
   return {
     kind: 'bulk', requestKey, baseSeq: o.basis.srcSeq ?? 0,
     expect: { importBatchId: null, importBatchRev: null },
