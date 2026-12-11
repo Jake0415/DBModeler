@@ -351,6 +351,8 @@ export class DictBatchService {
       //    처음 읽은 세대와 같으면 그사이 사전 반영이 커밋되지 않았고, 이 잠금 뒤의 반영은 이 신청이 커밋할 때까지 세대를 못 올린다.
       const afterRowLock = async (t: DbTx): Promise<void> => {
         const fin = await currentBasis(t, { lock: true });
+        // 검수 기준이 그사이 바뀌었으면 옛 판으로 판정한 행이다 — 새 판으로 다시 검증
+        if (fin.checkVer !== basis.checkVer) throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'policy', from: b.checkVer, to: fin.checkVer, rows: [] } });
         if (fin.dictRev !== basis.dictRev) {
           throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'dict', from: Number(b.dictRev), to: fin.dictRev, rows: await this.staleRows(t, b, judged) } });
         }

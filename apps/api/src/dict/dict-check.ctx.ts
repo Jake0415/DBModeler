@@ -2,12 +2,14 @@ import { sql } from 'drizzle-orm';
 import { inArray } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
 import {
-  APPR_REVIEW_STEPS, defaultCheckPolicy, type Actor, type CheckClass, type CheckDictEntry, type CheckGroup, type CheckItem, type CheckKind, type CheckOpenItem,
+  APPR_REVIEW_STEPS, type Actor, type CheckClass, type CheckDictEntry, type CheckGroup, type CheckItem, type CheckKind, type CheckOpenItem, type CheckPolicy,
   type CheckProblem, type CheckType, type DictItemOp, type LineStep,
 } from '@neodb/domain';
 import { approversFor, canUserSeeDoc, checkCtxNarrower, checkItem, decompSummary, openForKind, type CheckCtxInput, type DecompSummary, type RulesCtx } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
+import { classFwSql } from '../approvals/class-items.js';
+import { loadCheckPolicy } from '../rules-policy/policy-read.js';
 import { KIND_TABLE } from './dict.sql.js';
 
 /**
@@ -61,6 +63,10 @@ export function toCheckItem(r: { key: string; kind: CheckKind; op: DictItemOp; i
   const sc = s(a.scope)?.trim();
   if (sc === 'common' || sc === 'system') out.codeScope = sc;
   if ('targetSystem' in a) out.sys = s(a.targetSystem)?.trim() ?? '';
+  if (r.kind === 'class') {
+    const fw = s(a.fw)?.trim(), group = s(a.groupId)?.trim();
+    Object.assign(out, { ...(fw ? { fw } : {}), ...(group ? { group } : {}) });
+  }
   if (r.kind === 'domain') {
     const g = s(a.groupId)?.trim(), c = s(a.classId)?.trim();
     if (g || c) out.refIds = { ...(g ? { groupId: g } : {}), ...(c ? { classId: c } : {}) };
@@ -150,7 +156,7 @@ export async function loadOriginals(db: Q, items: readonly CheckItem[]): Promise
   await q('entity-term', (a) => sql`select id, name, abbr, eng, description, scope, target_system from dict.entity_terms where id = any(${a})`);
   // 분류(F-409) — 그룹 id · 연결 형식단어(검사 문맥 classes와 같은 고르기)
   await q('class', (a) => sql`select c.id, c.name, '' as abbr, '' as eng, '' as description, c.group_id as grp,
-    (select w.name from dict.words w where w.domain_class_id = c.id and w.is_format and w.status = 'active' order by w.name, w.id limit 1) as fw from dict.domain_classes c where c.id = any(${a})`);
+    ${classFwSql} as fw from dict.domain_classes c where c.id = any(${a})`);
   await q('code', (a) => sql`select c.id, c.name, c.abbr, c.eng, c.description, c.scope, c.target_system, m.name as dom from dict.codes c left join dict.domains m on m.id = c.domain_id where c.id = any(${a})`);
   // 원본 코드의 활성 코드값(TP2203b-R1-02 — 없으면 ‘코드값이 없음’이 원본 막음으로 보여 빈 목록 변경을 놓친다)
   const codes = [...out.values()].filter((x) => x.kind === 'code');
@@ -159,8 +165,8 @@ export async function loadOriginals(db: Q, items: readonly CheckItem[]): Promise
   return out;
 }
 
-/** 검사 ctx를 DB에서 채운다 — 읽기만. me = 열람 판정에 쓸 실행자(지금 DB 기준), rctx = 판정 입력(loadRulesCtx) */
-export async function loadCheckEnv(db: Q, me: Actor, rctx: RulesCtx, items: readonly CheckItem[], excludeDocId?: string): Promise<CheckEnv> {
+/** 검사 ctx를 DB에서 채운다 — 읽기만. me = 열람 판정에 쓸 실행자(지금 DB 기준), rctx = 판정 입력(loadRulesCtx), policy = 판정할 검수 기준(없으면 지금 판) */
+export async function loadCheckEnv(db: Q, me: Actor, rctx: RulesCtx, items: readonly CheckItem[], excludeDocId?: string, policy?: CheckPolicy): Promise<CheckEnv> {
   const names = [...new Set(items.map((it) => (it.name || '').trim()).filter(Boolean))];
   const base = await loadCheckBase(db);
   const same = names.length
@@ -191,11 +197,12 @@ export async function loadCheckEnv(db: Q, me: Actor, rctx: RulesCtx, items: read
 
   // 신청 값이 가리키는 도메인 그룹 · 분류 id(F-398) — 있는 것만 모은다(없으면 serverProblems가 막는다)
   const want = (k: 'groupId' | 'classId') => [...new Set((items as readonly CheckInput[]).map((it) => it.refIds?.[k]).filter((x): x is string => !!x))];
+  // 사용 중지한 그룹 · 분류는 새로 가리킬 수 없다 — 없는 것과 같다(T-P3-302)
   const have = async (table: string, ids: string[]) =>
-    new Set(ids.length ? rows<{ id: string }>(await db.execute(sql`select id from ${sql.raw(`dict.${table}`)} where id = any(${tarr(ids)})`)).map((x) => x.id) : []);
+    new Set(ids.length ? rows<{ id: string }>(await db.execute(sql`select id from ${sql.raw(`dict.${table}`)} where status = 'active' and id = any(${tarr(ids)})`)).map((x) => x.id) : []);
   const refs = { groupIds: await have('domain_groups', want('groupId')), classIds: await have('domain_classes', want('classId')) };
 
-  return { ctx: { dict, open, policy: defaultCheckPolicy(), classes, groups, types, sysName }, common, orig: await loadOriginals(db, items), refs };
+  return { ctx: { dict, open, policy: policy ?? await loadCheckPolicy(db), classes, groups, types, sysName }, common, orig: await loadOriginals(db, items), refs };
 }
 
 const rowsOf = <T>(r: { rows: unknown[] }) => r.rows as T[];
@@ -213,9 +220,9 @@ async function loadCheckBase(db: Q) {
     ...domains.map((d) => ({ id: d.id, kind: 'domain' as const, name: d.name, abbr: d.abbr, ver: d.ver, status: d.status })),
   ];
 
-  const classes = rows<{ name: string; fw: string; grp: string; active: boolean }>(
-    await db.execute(sql`select c.name, coalesce((select w.name from dict.words w where w.domain_class_id = c.id and w.is_format and w.status = 'active' order by w.name, w.id limit 1), '') as fw,
-      c.group_id as grp, c.status = 'active' as active from dict.domain_classes c order by c.name, c.id`)).map((c): CheckClass => ({ name: c.name, fw: c.fw, group: c.grp, active: c.active }));
+  const classes = rows<{ id: string; name: string; fw: string; grp: string; active: boolean }>(
+    await db.execute(sql`select c.id, c.name, ${classFwSql} as fw, c.group_id as grp, c.status = 'active' as active from dict.domain_classes c order by c.name, c.id`))
+    .map((c): CheckClass & { id: string } => ({ id: c.id, name: c.name, fw: c.fw, group: c.grp, active: c.active }));
   const groups = rows<{ id: string; name: string; active: boolean }>(
     await db.execute(sql`select id, name, status = 'active' as active from dict.domain_groups order by id`)).map((g): CheckGroup => ({ id: g.id, name: g.name, active: g.active }));
   const types = rows<{ ab: string; n: string; arg: CheckType['arg']; active: boolean; scope: string }>(
@@ -283,7 +290,7 @@ export async function loadCheckContext(db: Q, me: Actor, rctx: RulesCtx, system?
   const base = await loadCheckBase(db);
   const open = (await loadOpenItems(db, me, rctx)).map((x): CheckContextOpen => (x.seen ? { doc: x.docId, item: visibleCtxItem(x.item) } : { doc: null, item: hiddenCtxItem(x.item) }));
   return {
-    dict: base.dict, open, policy: defaultCheckPolicy(), classes: base.classes, groups: base.groups,
+    dict: base.dict, open, policy: await loadCheckPolicy(db), classes: base.classes, groups: base.groups,
     types: base.types.filter((t) => t.scope === '공통' || (!!system && t.scope === system)),
     sysName: system && base.sysName[system] !== undefined ? { [system]: base.sysName[system]! } : {},
     linePreview: linePreviewOf(rctx),

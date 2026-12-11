@@ -1,12 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import { dictChangePublishOffset, insertAudit, listDictChanges, schema, type DictChangeRowDb } from '@neodb/db';
-import { DICT_KIND_NAME, dictPublishRowName, SEARCH_OFFSET_MAX, type Actor, type DictChangeRow } from '@neodb/domain';
+import { dictPublishRowName, SEARCH_OFFSET_MAX, type Actor, type ApprItemKind, type DictChangeRow } from '@neodb/domain';
 import { canUser, dictChangeFields, dictChangeSince, type DictChangeQuery } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { DB, type Db } from '../common/db.provider.js';
 import { fail } from '../common/errors.js';
 import { docsVisibleTo, loadRulesCtx } from '../approvals/approvals.sql.js';
+import { APPR_ITEM_KIND_NAME, isDictItem } from '../approvals/class-items.js';
 import { attachment } from '../dict-batch/xlsx-write.js';
 import { parseChangesQuery } from './dict-check.input.js';
 import { loadUseCounts } from './dict-usage.js';
@@ -21,7 +22,10 @@ const ORIGIN_NAME = { approved: '사용자 변경 승인', direct: '데이터 �
 export const EXPORT_ACT = '내려받기 — 사전 변경 내역';
 const HEAD = ['반영 시각', '항목', '항목 ID', '종류', '변경', '반영 구분', '버전', '내용(칸별 전후)', '신청', '처리', '공표', '모델 사용처 수'];
 
-/** CSV 칸 — 쉼표 · 따옴표 · 줄바꿈은 따옴표로 감싸고, 수식으로 읽힐 수 있는 첫 글자(= + - @ 탭 · 줄바꿈)는 작은따옴표로 막는다 */
+/** 칸별 전후 — 분류의 연결 형식단어(fw)는 rules의 이름표(DICT_FIELD_LABEL)에 없다 */
+const fieldsOf = (x: DictChangeRowDb) => dictChangeFields(x.before, x.after).map((f) => (f.field === 'fw' ? { ...f, label: '연결 형식단어' } : f));
+
+/** CSV 칸 —쉼표 · 따옴표 · 줄바꿈은 따옴표로 감싸고, 수식으로 읽힐 수 있는 첫 글자(= + - @ 탭 · 줄바꿈)는 작은따옴표로 막는다 */
 export function csvCell(v: unknown): string {
   const t = String(v ?? '');
   const safe = /^[=+\-@\t\r\n]/.test(t) ? `'${t}` : t;
@@ -55,8 +59,8 @@ export class DictHistoryService {
     const r = await listDictChanges(this.db, { ...filter, offset, limit: q.limit });
     // docVisible(F-437 · T-P3-005) — 번호는 사전 변경 내역 공개 범위(번호만 허용), 링크는 그 결재 문서를 볼 수 있을 때만
     const [seen, use] = await Promise.all([docsVisibleTo(this.db, actor.id, r.items.map((x) => x.docId)), this.useOf(actor, r.items)]);
-    const items: Array<DictChangeRow & { reqName: string | null; byName: string | null; docVisible: boolean; use: number }> = r.items.map((x) => ({
-      at: x.at, item: x.item, itemId: x.itemId, kind: x.kind, act: x.act, origin: x.origin, ver: x.ver, fields: dictChangeFields(x.before, x.after),
+    const items: Array<Omit<DictChangeRow, 'kind'> & { kind: ApprItemKind; reqName: string | null; byName: string | null; docVisible: boolean; use: number }> = r.items.map((x) => ({
+      at: x.at, item: x.item, itemId: x.itemId, kind: x.kind, act: x.act, origin: x.origin, ver: x.ver, fields: fieldsOf(x),
       docId: x.docId, req: x.req, reqName: x.reqName, by: x.by, byName: x.byName, pub: x.pub, docVisible: !!x.docId && seen.get(x.docId) === true, use: use(x),
     }));
     const publishRows = r.publishRows.map((x) => ({ pos: x.pos, round: x.round, at: x.at, by: { id: x.by, name: x.byName }, why: x.why, changes: x.changes, items: x.items }));
@@ -71,9 +75,9 @@ export class DictHistoryService {
     const r = await listDictChanges(this.db, { ...filter, offset: 0, limit: SEARCH_OFFSET_MAX });
     const use = await this.useOf(actor, r.items);
     const rows: unknown[][] = r.items.map((x) => [
-      kst(x.at), x.item, x.itemId, DICT_KIND_NAME[x.kind], ACT_NAME[x.act], ORIGIN_NAME[x.origin], x.ver === null ? '' : `V${x.ver}`,
-      dictChangeFields(x.before, x.after).map((f) => `${f.label}: ${f.before || '(빈 값)'} → ${f.after}`).join(' / '),
-      x.docId, x.byName ?? x.by, x.pub === null ? '미공표' : `${x.pub}차`, use(x),
+      kst(x.at), x.item, x.itemId, APPR_ITEM_KIND_NAME[x.kind], ACT_NAME[x.act], ORIGIN_NAME[x.origin], x.ver === null ? '' : `V${x.ver}`,
+      fieldsOf(x).map((f) => `${f.label}: ${f.before || '(빈 값)'} → ${f.after}`).join(' / '),
+      x.docId, x.byName ?? x.by, x.kind === 'class' ? '' : x.pub === null ? '미공표' : `${x.pub}차`, use(x),
     ]);
     // pos는 합친 순서 — 앞에서부터 끼운다
     for (const p of r.publishRows) rows.splice(p.pos, 0, [kst(p.at), dictPublishRowName(p.round), '', '', ACT_NAME.publish, '', '', p.why, '', p.byName, `${p.round}차`, '']);
@@ -97,7 +101,8 @@ export class DictHistoryService {
   /** 모델 사용처 수(검색 항목 use와 같은 규칙 — 볼 수 있는 시스템만). 사전에서 지워진 항목은 이름 키로만 걸린다 */
   private async useOf(actor: Actor, items: readonly DictChangeRowDb[]): Promise<(x: DictChangeRowDb) => number> {
     const { ctx, users } = await loadRulesCtx(this.db);
-    const uniq = new Map(items.filter((x) => x.itemId).map((x) => [`${x.kind}:${x.itemId}`, { kind: x.kind, id: x.itemId!, name: x.item }]));
+    // 분류는 모델이 직접 쓰지 않는다
+    const uniq = new Map(items.filter(isDictItem).filter((x) => x.itemId).map((x) => [`${x.kind}:${x.itemId}`, { kind: x.kind, id: x.itemId!, name: x.item }]));
     const n = await loadUseCounts(this.db, ctx, users.get(actor.id) ?? actor, [...uniq.values()]);
     return (x) => n.get(`${x.kind}:${x.itemId}`) ?? 0;
   }

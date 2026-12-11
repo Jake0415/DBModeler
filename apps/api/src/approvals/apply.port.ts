@@ -1,5 +1,5 @@
 import type { DbTx } from '@neodb/db';
-import type { Actor, ApprItemStatus, DictApplyImpact, DictItemOp, DictKind } from '@neodb/domain';
+import type { Actor, ApprItemKind, ApprItemStatus, DictApplyImpact, DictItemOp } from '@neodb/domain';
 import type { RulesCtx } from '@neodb/rules';
 
 /**
@@ -31,13 +31,15 @@ export interface ApplyDoc {
   req: string;
   /** 결재 정책 판(신청 당시 스냅샷) */
   policyVer: number;
+  /** 신청 때의 검수 기준 판(documents.check_ver) — 기록이 없으면 null(지금 판으로 재검사) */
+  checkVer: number | null;
 }
 
 /** 반영할 항목 — 의존 순서(seq)대로, 항목별 반려(rejected)된 항목도 함께 준다(포트는 pending만 반영) */
 export interface ApplyItem {
   key: string;
   seq: number;
-  kind: DictKind;
+  kind: ApprItemKind;
   op: DictItemOp;
   itemId: string | null;
   itemVer: number | null;
@@ -46,6 +48,8 @@ export interface ApplyItem {
   dep: string[];
   after: Record<string, unknown> | null;
   status: ApprItemStatus;
+  /** 분류 사용 중지의 사유 — 그 밖은 null */
+  why?: string | null;
 }
 
 export interface ApplyInput {

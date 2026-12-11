@@ -1,10 +1,11 @@
 import { sql } from 'drizzle-orm';
 import { readJudgeGens, type DbTx } from '@neodb/db';
-import { defaultCheckPolicy, JUDGE_RULES_VER, judgeIdKey, judgeNameKey, type DictKind } from '@neodb/domain';
+import { JUDGE_RULES_VER, judgeIdKey, judgeNameKey, type DictKind } from '@neodb/domain';
 import { judgeRefs, stdJudge, type DictRefCounts, type ModelCheckModel } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { checkModelOf, loadStdJudgeInput } from '../model-versions/model-check.ctx.js';
 import { alignTerms, loadWorkModel } from '../std-align/context.js';
+import { loadCheckPolicy } from '../rules-policy/policy-read.js';
 import { deletedSql } from './dict-life.js';
 
 /**
@@ -57,7 +58,7 @@ async function refsInModel(q: Q, model: ModelCheckModel, kind: 'word' | 'domain'
   const live = model.entities.filter((e) => e.del == null && !e.ref);
   const names = [...live.map((e) => e.name), ...live.flatMap((e) => e.attrs.filter((a) => a.del == null).map((a) => a.name))];
   const ids = [...Object.values(model.extra?.attrs ?? {}), ...Object.values(model.extra?.entities ?? {})].flatMap((x) => (x?.term ? [x.term] : []));
-  const refs = judgeRefs(stdJudge(model, dict, { policy: defaultCheckPolicy(), docs }), model, dict, await alignTerms(q, names, ids));
+  const refs = judgeRefs(stdJudge(model, dict, { policy: await loadCheckPolicy(q), docs }), model, dict, await alignTerms(q, names, ids));
   return new Set(refs.filter((r) => r.refKind === kind && r.refKey === key).map((r) => r.itemId)).size;
 }
 

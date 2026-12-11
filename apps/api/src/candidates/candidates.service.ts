@@ -203,7 +203,7 @@ export class CandidatesService {
       const doc = await loadDoc(tx, b.docId);
       const see = doc && canUserSeeDoc(ctx, me, toApprovalDoc(doc, (await loadHist(tx, [doc.id])).get(doc.id) ?? []));
       const [x] = see ? await tx.select({ kind: I.kind, op: I.op, name: I.name, after: I.after, status: I.status }).from(I).where(and(eq(I.docId, b.docId), eq(I.key, b.itemKey))) : [];
-      if (!doc || doc.type !== 'dict' || !x || !candLinkable(cand, doc.step, { ...x, name: requestItemName(x) })) throw conflict('doc', cand.state);
+      if (!doc || doc.type !== 'dict' || !x || x.kind === 'class' || !candLinkable(cand, doc.step, { ...x, kind: x.kind, name: requestItemName(x) })) throw conflict('doc', cand.state);
       return { act: 'link', audit: 'link', set: { docId: b.docId, docItemKey: b.itemKey }, why: '', after: { state: 'converting', docId: b.docId, itemKey: b.itemKey }, notice: { linkedTo: b.docId } };
     });
   }

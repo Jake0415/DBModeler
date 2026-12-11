@@ -26,7 +26,7 @@ describe('명령 본체', () => {
   });
 
   it('[T-P2-200] 제품 등록표 — T-P2-201 outbox 전달 · T-P2-302 엑셀 정의서 읽기 · T-P2-702 테이블 정의서 · T-P2-502 판정 훑기 · 짓기', () => {
-    expect(productionJobs.map((j) => j.name)).toEqual(['outbox.dispatch', 'intake.read_model_def', 'outputs.table_def', 'judge.scan', 'judge.build', 'intake.dict_batch', 'dict.rediag', 'notify.purge']);
-    expect(productionRegistry().list().map((j) => j.name)).toEqual(['outbox.dispatch', 'intake.read_model_def', 'outputs.table_def', 'judge.scan', 'judge.build', 'intake.dict_batch', 'dict.rediag', 'notify.purge']);
+    expect(productionJobs.map((j) => j.name)).toEqual(['outbox.dispatch', 'intake.read_model_def', 'outputs.table_def', 'judge.scan', 'judge.build', 'intake.dict_batch', 'dict.rediag', 'notify.purge', 'rules.impact']);
+    expect(productionRegistry().list().map((j) => j.name)).toEqual(['outbox.dispatch', 'intake.read_model_def', 'outputs.table_def', 'judge.scan', 'judge.build', 'intake.dict_batch', 'dict.rediag', 'notify.purge', 'rules.impact']);
   });
 });

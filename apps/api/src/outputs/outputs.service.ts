@@ -1,18 +1,19 @@
 import { Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { readPhysBasis, schema, type DbTx } from '@neodb/db';
 import {
   DDL_BASIS_KINDS, DDL_DOWNLOADABLE_BASIS, DDL_PRESETS, DDL_RENDERER_VER, DDL_SCOPES, DEFAULT_NAMING_TEMPLATE, SNAP_HASH_LABEL_RE, ddlFileName, defaultCheckPolicy,
-  type Actor, type DdlBasisKind, type DdlPreset, type DdlScope, type NamingTemplate,
+  type Actor, type CheckPolicy, type DdlBasisKind, type DdlPreset, type DdlScope, type NamingTemplate,
 } from '@neodb/domain';
 import { modelInvariants, toDdlExtra, type LiveItems } from '@neodb/model-doc';
-import { complianceJudgeByEnt, complianceOf, ddl, defaultCompliancePolicy, goneTermNames, lookupDenyCode, stdJudge, syncDiff, type ComplianceEntityTerms, type ComplianceJudge, type CompliancePolicy, type DdlExtra, type DdlResult, type ModelCheckModel, type StdAlignTerm } from '@neodb/rules';
+import { complianceJudgeByEnt, complianceOf, ddl, goneTermNames, lookupDenyCode, stdJudge, syncDiff, type ComplianceEntityTerms, type ComplianceJudge, type CompliancePolicy, type DdlExtra, type DdlResult, type ModelCheckModel, type StdAlignTerm } from '@neodb/rules';
 import { basisOfBody, checkModelOf, loadStdJudgeInput, mergeExtra } from '../model-versions/model-check.ctx.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { fail } from '../common/errors.js';
 import { deny, recheckActor } from '../model-imports/access.js';
 import { systemTypeMap } from '../model-imports/plan-context.js';
+import { checkPolicyAt, loadCheckPolicy } from '../rules-policy/policy-read.js';
 import { areaFor, baseModel, basisCtx, logicalTypes, modelOfBody, namingOf, resolveBasis, type AreaInfo, type Basis, type BasisCtx, type BasisModel, type BasisQuery, type SystemInfo } from './basis.js';
 import {
   contentDisposition, exportAct, exportWhy, insertExport, personalDomains, physLineCount, physLineEntities, piiColumns, safeFilePart, scopedEntities, writeAudit,
@@ -184,7 +185,7 @@ export async function buildDdl(db: Q, area: AreaInfo, system: SystemInfo, b: Bas
       baseVer: b.base?.ver ?? null,
     },
     invariants: modelInvariants(live),
-    policy: { ver: defaultCheckPolicy().ver },
+    policy: { ver: (await basisPolicy(db, b)).ver },
     takenNames: taken,
   });
   const result = pend ? pendingDdl(drawn, pend.phys, { pending: pend.pending, schema: b.schemaName }) : drawn;
@@ -211,9 +212,16 @@ export function judgedModel(model: BasisModel): BasisModel {
   return { entities: model.entities, relations: model.relations, ...(extra ? { extra } : {}) };
 }
 
-/** 준수율 정책 — rules defaultCompliancePolicy(모델 화면과 같은 값) */
-export function compliancePolicy(system: SystemInfo): CompliancePolicy {
-  return defaultCompliancePolicy(system.dbms);
+/** 산출물의 검수 기준 — 편집 중 작업본은 지금 판, 확정본 · 제출 사본은 낸 때의 판(check_ver). 기록이 없으면 지금 판 */
+async function basisPolicy(db: Q, b: Basis): Promise<CheckPolicy> {
+  if (!b.snapshotId || (b.kind === 'work' && b.versionState === 'edit')) return loadCheckPolicy(db);
+  const [s] = await db.select({ ver: schema.snapshots.checkVer }).from(schema.snapshots).where(eq(schema.snapshots.id, b.snapshotId));
+  return (await checkPolicyAt(db, s?.ver)).policy;
+}
+
+/** 준수율 정책 — 검수 기준(없으면 기본 판) + 시스템 DBMS */
+export function compliancePolicy(system: SystemInfo, p: CheckPolicy = defaultCheckPolicy()): CompliancePolicy {
+  return { ver: p.ver, dbms: system.dbms, fields: p.fields, naming: p.naming as unknown as Record<string, unknown>, model: p.model as unknown as CompliancePolicy['model'] };
 }
 
 /** 준수율 입력 — complianceOf(model, {}, 정책, entityTerms, { byEnt })에 그대로 */
@@ -225,9 +233,9 @@ export interface ComplianceInput { model: BasisModel; byEnt: Record<string, Reco
  * 엔터티 용어가 없어졌거나(사용 중지 · 삭제) 물리명이 테이블명과 다름(F-788 — linkedEntityTerms).
  * 확정본 · 제출 사본은 당시 표준이라 주지 않는다(BH-model-537).
  */
-export function complianceInput(raw: BasisModel, dict?: { gone: ReadonlySet<string>; terms: readonly StdAlignTerm[] }): ComplianceInput {
+export function complianceInput(raw: BasisModel, dict?: { gone: ReadonlySet<string>; terms: readonly StdAlignTerm[] }, policy: CheckPolicy = defaultCheckPolicy()): ComplianceInput {
   const model = judgedModel(raw);
-  return { byEnt: complianceJudgeByEnt(model, dict?.gone), ...(dict ? linkedEntityTerms(model, dict.terms) : { model }) };
+  return { byEnt: complianceJudgeByEnt(model, dict?.gone), ...(dict ? linkedEntityTerms(model, dict.terms, policy) : { model }) };
 }
 
 /**
@@ -235,7 +243,7 @@ export function complianceInput(raw: BasisModel, dict?: { gone: ReadonlySet<stri
  * complianceOf는 용어 id로 찾아 물리명을 글자 그대로 견주므로, 엔터티마다 자기 id를 열쇠로 바꾸고 판정 결과를 물리명으로 옮겨 넘긴다
  * (행 없음 = 지금 테이블명 · 용어 없음 = 열쇠 없음(끊김) · 물리명 다름 = 다른 이름).
  */
-function linkedEntityTerms(model: BasisModel, terms: readonly StdAlignTerm[]): { model: BasisModel; entityTerms: ComplianceEntityTerms } {
+function linkedEntityTerms(model: BasisModel, terms: readonly StdAlignTerm[], policy: CheckPolicy): { model: BasisModel; entityTerms: ComplianceEntityTerms } {
   const marks = model.extra?.entities ?? {};
   const linked = model.entities.filter((e) => !e.ref && !e.del && Object.hasOwn(marks, e.id) && marks[e.id]?.term);
   const out = Object.create(null) as Record<string, { phys: string }>;
@@ -243,7 +251,7 @@ function linkedEntityTerms(model: BasisModel, terms: readonly StdAlignTerm[]): {
   const only = Object.create(null) as Record<string, { term: string }>;
   for (const e of linked) only[e.id] = { term: marks[e.id]!.term! };
   const sub = { entities: linked.map((e) => ({ ...e, attrs: [] })), relations: [], extra: { entities: only } } as unknown as ModelCheckModel;
-  const rows = new Map(stdJudge(sub, { entries: [] }, { policy: defaultCheckPolicy(), entityTerms: terms }).map((r) => [r.e, r]));
+  const rows = new Map(stdJudge(sub, { entries: [] }, { policy, entityTerms: terms }).map((r) => [r.e, r]));
   for (const e of linked) {
     const r = rows.get(e.id);
     ents[e.id] = { ...marks[e.id], term: e.id };
@@ -342,8 +350,9 @@ export class OutputsService {
     return this.read(async (tx) => {
     const { system, basis } = await this.view(tx, me, areaId, bq, '준수율을 조회');
     // 지금 사전은 편집 중 작업본에만 견준다 — 결재 중이면 작업본도 제출 사본과 같은 내용이라 당시 표준 그대로(BH-model-537)
-    const input = complianceInput(basis.model, basis.kind === 'work' && basis.versionState === 'edit' ? await dictLinksOf(tx, basis.model) : undefined);
-    const policy = compliancePolicy(system);
+    const rules = await basisPolicy(tx, basis);
+    const input = complianceInput(basis.model, basis.kind === 'work' && basis.versionState === 'edit' ? await dictLinksOf(tx, basis.model) : undefined, rules);
+    const policy = compliancePolicy(system, rules);
     const c = complianceOf(input.model, {}, policy, input.entityTerms, { byEnt: input.byEnt });
     return { basis: basisDto(basis), ...c, entities: complianceEntities(input, policy) };
     });

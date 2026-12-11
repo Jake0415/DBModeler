@@ -1,13 +1,15 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, notInArray, sql } from 'drizzle-orm';
 import { insertAudit, schema, writeOutbox, type DbTx } from '@neodb/db';
-import { DICT_KIND_NAME, type DictBasketItem, type DictKind, type DictRef, type OutboxWrite } from '@neodb/domain';
-import { basketOrder } from '@neodb/rules';
+import { DICT_KIND_NAME, type DictRef, type OutboxWrite } from '@neodb/domain';
 import { fail } from '../common/errors.js';
 import { rediagOutboxes } from '../dict/rediag-events.js';
+import { checkPolicyAt } from '../rules-policy/policy-read.js';
 import type { ApplyInput, ApplyItem, ApplyProblem, ApplyResult, ApprApplyPort } from './apply.port.js';
 import { computeFinals, factKey, itemCheckInputs, lockPlan, lockPlanCovers, mergeCheckProblems, NEW_REF, recheckApply, type ApplyImpact, type RecheckItem } from './apply-recheck.js';
+import { APPR_ITEM_KIND_NAME, CLASS_ID_LOCK, applyClassItem, classNameLocks, isDictItem, orderItems, prepareClassApply, type BasketItem } from './class-items.js';
 import { APPR_ITEM_CHECK, type ItemCheckPort } from './item-check.port.js';
+import type { DictRequestItemInput } from './approvals-input.js';
 import { AFTER_SERVER_KEYS, addValues, allocOrgIds, applyBizKey, changeSet, codeValueRows, DICT_TABLES, loadFacts, lockApply, lockRows, pickAfter, snap, type ApplyRefs } from './apply.sql.js';
 
 const I = schema.docItems, R = schema.itemReservations, D = schema.documents, CV = schema.codeValues;
@@ -15,6 +17,10 @@ const OP_NAME = { add: '추가', change: '변경', retire: '사용 중지', dele
 
 /** 반영 outbox(dict.applied) — 반영 본문 + 다시 진단할 항목(T-P3-202b) */
 export const rediagEvents = (docId: string, items: readonly DictRef[], more: Record<string, unknown>): OutboxWrite[] => rediagOutboxes(applyBizKey(docId), items, more);
+
+const recheckInputOfClass = (x: ApplyItem): DictRequestItemInput => ({
+  key: x.key, kind: x.kind, op: x.op, name: x.name, abbr: '', ...(x.itemId ? { itemId: x.itemId } : {}), ...(x.itemVer ? { itemVer: x.itemVer } : {}), ...(x.after ? { after: x.after } : {}), ...(x.why ? { why: x.why } : {}),
+});
 
 export type ApplyOk = Extract<ApplyResult, { ok: true }>;
 
@@ -42,9 +48,9 @@ export class ApplyService implements ApprApplyPort {
 
   async applyFinal(tx: DbTx, input: ApplyInput): Promise<ApplyResult> {
     const { doc, actor } = input;
-    const { ordered, rows, finals, impacts, problems } = await this.prepare(tx, input);
-    if (problems.length) return { ok: false, reason: 'recheck_fail', problems };
-    return this.write(tx, input, doc, actor, ordered, rows, finals, impacts);
+    const p = await this.prepare(tx, input);
+    if (p.problems.length) return { ok: false, reason: 'recheck_fail', problems: p.problems };
+    return this.write(tx, input, doc, actor, p);
   }
 
   /** ① 반영 대상 정렬 → ② 재검사(잠금 · DB 사실 · 신청 검사) — 문제 목록과 반영에 쓸 값 */
@@ -53,47 +59,56 @@ export class ApplyService implements ApprApplyPort {
     // ① 반영 대상 — 항목별 반려(rejected)는 빼고 의존 순서(MD-14)
     const pending = input.items.filter((x) => x.status === 'pending');
     const byKey = new Map(pending.map((x) => [x.key, x]));
-    const ordered = basketOrder([...pending].sort((a, b) => a.seq - b.seq).map((x): DictBasketItem => ({ key: x.key, kind: x.kind, op: x.op, name: x.name, abbr: x.abbr })))
-      .map((b, i): RecheckItem & { src: ApplyItem } => {
-        const x = byKey.get(b.key)!;
-        return { key: x.key, seq: i + 1, kind: x.kind, op: x.op, itemId: x.itemId, itemVer: x.itemVer, name: x.name, abbr: x.abbr, after: x.after, src: x };
-      });
+    const all = orderItems([...pending].sort((a, b) => a.seq - b.seq).map((x): BasketItem => ({ key: x.key, kind: x.kind, op: x.op, name: x.name, abbr: x.abbr })))
+      .map((b, i): ApplyItem => ({ ...byKey.get(b.key)!, seq: i + 1 }));
+    // 분류(class)는 표 · 칸이 달라 재검사 · 반영을 class-items가 한다
+    const classes = all.filter((x) => x.kind === 'class');
+    const ordered = all.filter(isDictItem).map((x): RecheckItem => ({ key: x.key, seq: x.seq, kind: x.kind, op: x.op, itemId: x.itemId, itemVer: x.itemVer, name: x.name, abbr: x.abbr, after: x.after }));
 
     // ② 재검사 — DB 사실(수정 대상 행 잠금) + 신청 검사 포트(APPR_ITEM_CHECK — rules checkItem, T-P2-203b · F-378: 같은 트랜잭션 · 같은 잠금 뒤 · 최종 값 · 지금 ctx)
     // 잠금 순서 규칙(apply.sql lockApply 머리): ① 권고 잠금(채번 · 반영 뒤 최종 키, 정렬) → ② 사전 행((종류, id) 순) → ③ 쓰기.
     // 최종 값(이름 · 약어 · 참조 ID · scope · targetSystem)을 잠금 전 사실로 한 번 계산해 잠금 목록을 정하고, 잠근 뒤 다시 계산한 값이 그 잠금 안에 있어야 진행(R1 원칙 · R1-03)
     const pre = await loadFacts(tx, ordered);
     const held = lockPlan(ordered, computeFinals(ordered, pre.facts));
-    await lockApply(tx, held.keys);
+    await lockApply(tx, [...held.keys, ...classNameLocks(classes), ...(classes.some((x) => x.op === 'add') ? [CLASS_ID_LOCK] : [])]);
+    // 그룹 → 분류 → 사전 행
+    const cls = await prepareClassApply(tx, classes);
     await lockRows(tx, held.rows);
     const { facts, rows } = await loadFacts(tx, ordered);
     const finals = computeFinals(ordered, facts);
     if (!lockPlanCovers(held, lockPlan(ordered, finals))) {
       const moved: ApplyProblem[] = [{ key: ordered[0]?.key ?? '-', message: '반영 직전 다른 변경으로 이름 · 참조 대상이 바뀜 — 다시 승인하세요' }];
-      return { ordered, rows, finals, impacts: [] as ApplyImpact[], problems: moved };
+      return { all, rows, classRows: cls.rows, finals, impacts: [] as ApplyImpact[], problems: moved };
     }
     const { problems: rechecked, impacts } = recheckApply(ordered, facts, finals);
     // 신청 검사(미리 검사 · 신청 검사와 같은 규칙 · 같은 문구) — 실행자 = 최종 승인자, ctx = 반영 시점 판정 입력, 이 문서는 결재 중 항목에서 뺀다(excludeDocId)
-    const blocked = await this.itemCheck.check(tx, actor, input.ctx, itemCheckInputs(ordered, finals, facts), doc.id);
-    return { ordered, rows, finals, impacts, problems: mergeCheckProblems(rechecked, blocked) as ApplyProblem[] };
+    // 검수 기준은 신청 때의 판(check_ver) — 그 뒤 기준이 바뀌어도 낸 신청은 낸 때의 기준으로(05 §4-6)
+    const { policy } = await checkPolicyAt(tx, doc.checkVer);
+    const blocked = await this.itemCheck.check(tx, actor, input.ctx, [...itemCheckInputs(ordered, finals, facts), ...classes.map(recheckInputOfClass)], doc.id, policy);
+    return { all, rows, classRows: cls.rows, finals, impacts, problems: mergeCheckProblems([...cls.problems, ...rechecked], blocked) as ApplyProblem[] };
   }
 
   /** ③ ~ ⑦ 반영 쓰기(재검사 통과 뒤) */
   private async write(
-    tx: DbTx, input: ApplyInput, doc: ApplyInput['doc'], actor: ApplyInput['actor'],
-    ordered: Awaited<ReturnType<ApplyService['prepare']>>['ordered'], rows: Awaited<ReturnType<ApplyService['prepare']>>['rows'],
-    finals: Awaited<ReturnType<ApplyService['prepare']>>['finals'], impacts: Awaited<ReturnType<ApplyService['prepare']>>['impacts'],
+    tx: DbTx, input: ApplyInput, doc: ApplyInput['doc'], actor: ApplyInput['actor'], { all, rows, classRows, finals, impacts }: Awaited<ReturnType<ApplyService['prepare']>>,
   ): Promise<ApplyResult> {
     // ③ 사전 반영 — 새 id는 종류 순서(단어 → 도메인 → 용어 · 엔터티 용어 → 코드)로 잠그고 받는다
     const newIds = new Map<string, string>();
     for (const kind of ['word', 'domain', 'term', 'entity-term', 'code'] as const) {
-      const adds = ordered.filter((x) => x.op === 'add' && x.kind === kind);
+      const adds = all.filter((x) => x.op === 'add' && x.kind === kind);
       const ids = await allocOrgIds(tx, kind, adds.length);
       adds.forEach((x, i) => newIds.set(x.key, ids[i]!));
     }
     const applied: ApplyOk['applied'] = [];
     const lines: string[] = [];
-    for (const it of ordered) {
+    for (const it of all) {
+      if (!isDictItem(it)) {
+        const r = await applyClassItem(tx, it, classRows);
+        await this.markApplied(tx, doc.id, it, r.before, r.after, r.ver);
+        applied.push({ key: it.key, itemId: r.id, ver: r.ver });
+        lines.push(`${r.id} ${String(r.after.name)}(${APPR_ITEM_KIND_NAME.class} ${OP_NAME[it.op]} V${r.ver})`);
+        continue;
+      }
       const t = DICT_TABLES[it.kind];
       // 최종 값 그대로(재검사 · 잠금과 같은 값) — 같은 신청 신규 참조(new:<항목 키>)만 새 id로 바꾼다
       const fin = finals.get(it.key)!;
@@ -124,11 +139,9 @@ export class ApplyService implements ApprApplyPort {
       // ④ 항목 반영 표시 — 변경 내역 원천(신규는 doc_items_ref_ck 때문에 item_id · item_ver 없이 after.id · after.ver)
       //    after는 반영 뒤 실제 행으로 바꾸되, 신청 시점 경고(서버 칸 warnAtSubmit)는 신청 때 굳힌 기록이라 그대로 남긴다(T-P2-G6F16 — 끝난 문서의 ApprovalDetail.warnAtSubmit)
       //    엑셀 일괄 신청 시점 행 숫자(batchSub — TP3103-07)도 같은 서버 칸이라 남긴다
-      const keepWarn = sql`${JSON.stringify(snapAfter)}::jsonb || coalesce((select jsonb_object_agg(k, ${I.after} -> k) from unnest(${sql.param([...AFTER_SERVER_KEYS])}::text[]) k where ${I.after} ? k), '{}'::jsonb)`;
-      await tx.update(I).set({ status: 'applied', before: before ? snap(before) : null, after: keepWarn as unknown as Record<string, unknown>, ...(it.op === 'add' ? {} : { itemVer: Number(row.ver) }) })
-        .where(and(eq(I.docId, doc.id), eq(I.key, it.key)));
+      await this.markApplied(tx, doc.id, it, before ? snap(before) : null, snapAfter, Number(row.ver));
       applied.push({ key: it.key, itemId: String(row.id), ver: Number(row.ver) });
-      lines.push(`${row.id} ${row.name}(${DICT_KIND_NAME[it.kind as DictKind]} ${OP_NAME[it.op]} V${row.ver})`);
+      lines.push(`${row.id} ${row.name}(${DICT_KIND_NAME[it.kind]} ${OP_NAME[it.op]} V${row.ver})`);
     }
 
     // ⑤ 예약 해제 — 이 문서의 예약 전부(항목별 반려분은 202가 이미 해제)
@@ -147,10 +160,18 @@ export class ApplyService implements ApprApplyPort {
     }
 
     // ⑦ outbox — 투영(502) · 알림이 받는다(W1 처리기 없음 = 전달 표시만). 같은 업무 키 두 번째는 무시(중복 억제)
-    const body = { docId: doc.id, rev: doc.rev + 1, by: actor.id, items: ordered.map((x, i) => ({ key: x.key, kind: x.kind, op: x.op, itemId: applied[i]!.itemId, ver: applied[i]!.ver })), ...(impacts.length ? { impacts } : {}) };
-    for (const e of rediagEvents(doc.id, ordered.map((x, i) => ({ kind: x.kind, id: applied[i]!.itemId })), body)) await writeOutbox(tx, e);
+    const body = { docId: doc.id, rev: doc.rev + 1, by: actor.id, items: all.map((x, i) => ({ key: x.key, kind: x.kind, op: x.op, itemId: applied[i]!.itemId, ver: applied[i]!.ver })), ...(impacts.length ? { impacts } : {}) };
+    // 다시 진단할 것은 사전 항목만(분류는 진단 대상이 아니다)
+    const changed = all.flatMap((x, i): DictRef[] => (isDictItem(x) ? [{ kind: x.kind, id: applied[i]!.itemId }] : []));
+    for (const e of rediagEvents(doc.id, changed, body)) await writeOutbox(tx, e);
     const ok: ApplyOk = { ok: true, applied, impacts };
     return ok;
+  }
+
+  /** 항목 반영 표시 — after는 반영 뒤 값으로 바꾸되 신청 때 굳힌 서버 칸(AFTER_SERVER_KEYS)은 남긴다 */
+  private async markApplied(tx: DbTx, docId: string, it: Pick<ApplyItem, 'key' | 'op'>, before: Record<string, unknown> | null, after: Record<string, unknown>, ver: number): Promise<void> {
+    const keep = sql`${JSON.stringify(after)}::jsonb || coalesce((select jsonb_object_agg(k, ${I.after} -> k) from unnest(${sql.param([...AFTER_SERVER_KEYS])}::text[]) k where ${I.after} ? k), '{}'::jsonb)`;
+    await tx.update(I).set({ status: 'applied', before, after: keep as unknown as Record<string, unknown>, ...(it.op === 'add' ? {} : { itemVer: ver }) }).where(and(eq(I.docId, docId), eq(I.key, it.key)));
   }
 
   /** 코드값 — 신청 목록대로 넣거나 고치고(사용), 목록에 없는 기존 값은 사용 중지(물리 삭제 없음) */

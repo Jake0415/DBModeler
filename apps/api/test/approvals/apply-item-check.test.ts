@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Actor } from '@neodb/domain';
+import { defaultCheckPolicy, type Actor } from '@neodb/domain';
 import type { RulesCtx } from '@neodb/rules';
 import { applyLockKeys, computeFinals, factKey, itemCheckInputs, mergeCheckProblems, type ApplyFacts, type RecheckItem } from '../../src/approvals/apply-recheck.js';
 import { changeSet } from '../../src/approvals/apply.sql.js';
@@ -21,6 +21,9 @@ vi.mock('../../src/approvals/apply.sql.js', async (orig) => {
     allocOrgIds: vi.fn(async () => { throw new Error('WRITE'); }),
   };
 });
+
+// 정책 읽기는 통합 시험(rules-policy)이 본다 — 여기는 DB 없이 기본 판
+vi.mock('../../src/rules-policy/policy-read.js', async (orig) => ({ ...(await orig<object>()), checkPolicyAt: vi.fn(async () => ({ policy: defaultCheckPolicy(), exact: true })) }));
 
 let seq = 0;
 const it0 = (o: Partial<RecheckItem> & Pick<RecheckItem, 'kind' | 'op' | 'name'>): RecheckItem => ({
@@ -80,7 +83,7 @@ describe('[F-378][D-036] ApplyService — 반영 직전 신청 검사 포트 호
   const ctx = { tag: 'now-policy' } as unknown as RulesCtx;
   const writes: string[] = [];
   const tx = new Proxy({}, { get: (_t, p) => (p === 'insert' || p === 'update' || p === 'delete' ? () => { writes.push(String(p)); throw new Error('WRITE'); } : undefined) });
-  const input = (items: ApplyInput['items']): ApplyInput => ({ doc: { id: 'DOC-1', type: 'dict', rev: 2, req: 'tmod', policyVer: 1 }, items, actor, ctx, forId: null, ip: null, now: new Date() });
+  const input = (items: ApplyInput['items']): ApplyInput => ({ doc: { id: 'DOC-1', type: 'dict', rev: 2, req: 'tmod', policyVer: 1, checkVer: 3 }, items, actor, ctx, forId: null, ip: null, now: new Date() });
   const addItem = { key: 'w', seq: 1, kind: 'word' as const, op: 'add' as const, itemId: null, itemVer: null, name: '새단어', abbr: 'NEW', dep: [], after: { eng: 'New' }, status: 'pending' as const };
 
   beforeEach(() => { writes.length = 0; state.facts = facts(); });
