@@ -168,6 +168,11 @@ export const passFlt = (e: EntitySnap, f: Flt): boolean =>
 
 const entHit = (q: string, e: EntitySnap) => hit(q, e.name) || hit(q, e.phys);
 const attrHit = (q: string, a: AttrSnap) => hit(q, a.name) || hit(q, a.phys);
+/** 관계 — 논리는 관계명 · 두 엔터티 이름, 물리는 두 테이블 이름 */
+const relHit = (q: string, r: TreeRel, d: TreeData) => {
+  const ends = d.entities.filter((e) => e.id === r.from || e.id === r.to);
+  return d.mode === 'P' ? ends.some((e) => hit(q, e.phys)) : hit(q, r.name) || ends.some((e) => hit(q, e.name));
+};
 
 /** 종류가 둘 이상이면 기준 정보 · 코드 · 거래 · 이력 차례로 묶는다(목업 groupEnts — 없으면 그대로) */
 function groupEnts(own: readonly EntitySnap[]): Array<{ e: EntitySnap; grp?: { label: string; n: number; title: string } }> {
@@ -217,8 +222,7 @@ export function treeRows(d: TreeData, open: ReadonlySet<string>, o: RowOpts = {}
   pushEnts('fgrp', '다른 영역에서 참조', shown.filter((e) => e.ref).map((e) => ({ e })));
   const byId = new Map(ents.map((e) => [e.id, e]));
   const live = d.rels.filter((r) => {
-    const a = byId.get(r.from), b = byId.get(r.to);
-    return r.id && a && b && (all || (P ? hit(q, a.phys) || hit(q, b.phys) : hit(q, a.name) || hit(q, b.name) || hit(q, r.name)));
+    return r.id && byId.has(r.from) && byId.has(r.to) && (all || relHit(q, r, d));
   });
   if (partial) {
     /* 관계를 모른다 — 묶음을 그리지 않는다 */
@@ -329,7 +333,11 @@ export function buildTree(areas: readonly TreeArea[], o: TreeOpts): TreeNode[] {
     });
   }
   const sib = new Map<string, TreeNode[]>();
-  for (const n of out) sib.set(n.parent ?? '', [...(sib.get(n.parent ?? '') ?? []), n]);
+  for (const n of out) {
+    const list = sib.get(n.parent ?? '');
+    if (list) list.push(n);
+    else sib.set(n.parent ?? '', [n]);
+  }
   for (const list of sib.values()) list.forEach((n, i) => ((n.pos = i + 1), (n.size = list.length)));
   return out;
 }
@@ -345,16 +353,20 @@ export function foldKeys(n: TreeNode): string[] {
   return [n.nid, ...under];
 }
 
-/** 찾은 수 — 맞는 영역 이름 · 엔터티 · 속성 · 관계 · 용어(화면 낭독기 ‘N건 찾음’) */
+/** 찾은 수 — 트리에 보이는 행(treeRows — 같은 거르기) 가운데 찾는 말과 맞는 영역 · 엔터티 · 속성 · 관계 · 용어(화면 낭독기 ‘N건 찾음’) */
 export function findCount(areas: readonly TreeArea[], q: string, flt: Flt): number {
   let n = 0;
-  for (const a of areas) {
-    if (hit(q, a.area.name)) n += 1;
-    if (!a.data) continue;
-    const ents = a.data.entities.filter((e) => passFlt(e, flt));
-    for (const e of ents) n += (entHit(q, e) ? 1 : 0) + e.attrs.filter((x) => attrHit(q, x)).length;
-    n += a.data.rels.filter((r) => hit(q, r.name)).length;
-    n += pickStd(stdOf({ ...a.data, entities: ents }), q).terms.length;
+  for (const { area, data } of areas) {
+    const areaHit = hit(q, area.name);
+    if (areaHit) n += 1;
+    if (!data) continue;
+    for (const r of treeRows(data, new Set(), { q, flt, areaHit })) {
+      // 참조 엔터티는 속성 행이 없다 — 속성 때문에 보인 것은 그 엔터티 하나로 센다
+      if (r.kind === 'entity') n += entHit(q, r.e) || (r.e.ref && r.e.attrs.some((x) => attrHit(q, x))) ? 1 : 0;
+      else if (r.kind === 'attr') n += hit(q, r.label) || hit(q, r.phys) ? 1 : 0;
+      else if (r.kind === 'rel' || r.kind === 'prel') n += !areaHit || relHit(q, r.rel, data) ? 1 : 0;
+      else if (r.kind === 'term') n += 1;
+    }
   }
   return n;
 }
@@ -417,7 +429,8 @@ export function menuOf(d: TreeData, r: Row, o: { onPage?: boolean } = {}): Item[
   } else if (r.kind === 'rel') {
     const x = r.rel;
     L.push({ id: 'select', label: '선택 · 관계 정보' }, { id: 'fit', label: '위치 맞춤' });
-    if (x.kind !== 'mn' && x.from !== x.to) L.push(ed('ident', x.kind === 'id' ? '비식별로 전환' : '식별로 전환'));
+    if (x.kind === 'mn') L.push(ed('mn', 'M:N 해소'));
+    else if (x.from !== x.to) L.push(ed('ident', x.kind === 'id' ? '비식별로 전환' : '식별로 전환'));
     L.push(ed('hideline', x.id && d.hiddenRels?.has(x.id) ? '관계선 다시 보이기' : '관계선만 숨기기', { why: o.onPage === false ? HIDE_OFF_PAGE : editWhy }));
     if (x.miss) L.push(ed('mkfk', 'FK 만들기'));
     L.push(ed('delrel', '관계 삭제', { key: 'Delete', danger: true }));
@@ -425,7 +438,7 @@ export function menuOf(d: TreeData, r: Row, o: { onPage?: boolean } = {}): Item[
     L.push({ id: 'select', label: '관계 선택' }, { id: 'ddl', label: 'DDL 미리보기' });
     if (r.rel.miss) L.push(ed('mkfk', 'FK 만들기 (게이트 A)'));
   } else if (r.kind === 'cons' || r.kind === 'ix') L.push({ id: 'select', label: '테이블 선택' }, { id: 'ddl', label: 'DDL 미리보기' });
-  else if (r.kind === 'trash') L.push({ id: 'trashopen', label: '지운 항목 보기' });
+  else if (r.kind === 'trash') L.push({ id: 'trashopen', label: '지운 항목 보기' }, ed('trestore', '되살리기 (같은 id)'), ed('tpurge', '완전히 지우기…', { danger: true }));
   else if (r.kind === 'term') L.push({ id: 'dict', label: '사전에서 보기' }, { id: 'hl', label: '사용 엔터티 강조' }, { id: 'std', label: '모델에 최신 표준 다시 적용' }, { id: 'dreq', label: '사전 변경 신청' });
   else if (r.kind === 'dom') L.push({ id: 'dict', label: '사전에서 보기' }, { id: 'hl', label: '사용 엔터티 강조' });
   else if (r.key === 'vgrp') L.push(ed('vnew', '새 보기'));

@@ -6,7 +6,7 @@
  * - 준수 표시 · 표준 용어는 서버 판정(std-align)을 입힌다 — 못 읽으면 문서 표시 그대로.
  * 볼 수 있는지는 서버가 정한다 — 여기서 따로 거르지 않는다(R-11).
  */
-import type { ApiClient, Area } from '@neodb/api-client';
+import type { ApiClient, Area, System } from '@neodb/api-client';
 import { liveItems, type LiveItems } from '@neodb/model-doc';
 import { judgedKey, withJudged, type Judged } from './objTreeRows';
 import type { TreeData } from './treeCmdBus';
@@ -35,9 +35,9 @@ async function snapItems(api: ApiClient, areaId: string, ver: number, signal: Ab
   throw new Error(r.error.message);
 }
 
-/** 작업본을 한 번 읽는다 */
-async function workItems(area: Area, signal: AbortSignal): Promise<LiveItems> {
-  const { collabPort, sessionName } = await import('../pages/model/collabPort');
+/** 작업본(모델 · 지운 항목)을 한 번 읽는다 */
+async function workItems(area: Area, uid: string, signal: AbortSignal): Promise<{ it: LiveItems; trash: TreeData['trash'] }> {
+  const [{ collabPort, sessionName }, { countText, delGroups }] = await Promise.all([import('../pages/model/collabPort'), import('../pages/model/trash/groups')]);
   if (signal.aborted) throw new Error('aborted');
   const s = collabPort().open(sessionName(area.id, area.version.ver), { systemCode: area.systemCode, area: area.id, ver: area.version.ver }, null);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -55,7 +55,7 @@ async function workItems(area: Area, signal: AbortSignal): Promise<LiveItems> {
       offs.push(() => signal.removeEventListener('abort', abort), s.subscribe(look), s.onEvent((e) => (e.t === 'gone' || e.t === 'login') && rej(new Error(e.t))));
       look();
     });
-    return liveItems(s.doc);
+    return { it: liveItems(s.doc), trash: delGroups(s.doc, { me: uid }).map((g) => ({ grp: g.grp, label: g.label, count: countText(g.n), at: g.at })) };
   } finally {
     clearTimeout(timer);
     offs.forEach((f) => f());
@@ -78,22 +78,21 @@ async function judgedOf(api: ApiClient, a: Area, signal: AbortSignal): Promise<M
   return out;
 }
 
-export type AreaModel = Pick<TreeData, 'entities' | 'rels' | 'views'>;
-export const areaModelKey = (uid: string, a: Area) => ['shell', 'tree-area', uid, a.id, a.version.ver, a.version.state] as const;
+export type AreaModel = Pick<TreeData, 'entities' | 'rels' | 'views' | 'cons' | 'trash'>;
+/** 한 사용자 · 한 영역의 자료 전부 */
+export const areaModelRoot = (uid: string, areaId: string) => ['shell', 'tree-area', uid, areaId] as const;
+export const areaModelKey = (uid: string, a: Area, sys: System | null) => [...areaModelRoot(uid, a.id), a.version.ver, a.version.state, sys?.rev ?? null] as const;
 
-export function loadAreaModel(api: ApiClient, a: Area, signal: AbortSignal): Promise<AreaModel> {
+/** sys = 영역의 시스템(물리 제약 이름의 DBMS · 명명 템플릿) */
+export function loadAreaModel(api: ApiClient, a: Area, sys: System | null, uid: string, signal: AbortSignal): Promise<AreaModel> {
   return limited(async () => {
     const v = a.version;
     const edit = v.state === 'edit';
-    const it = edit
-      ? await workItems(a, signal)
-      : ((await snapItems(api, a.id, v.ver, signal)) ?? (v.baseVer ? await snapItems(api, a.id, v.baseVer, signal) : null) ?? bodyItems({}));
+    const { it, trash } = edit
+      ? await workItems(a, uid, signal)
+      : { it: (await snapItems(api, a.id, v.ver, signal)) ?? (v.baseVer ? await snapItems(api, a.id, v.baseVer, signal) : null) ?? bodyItems({}), trash: null };
     const judged = it.entities.length ? await judgedOf(api, a, signal) : null;
-    const { viewList } = await import('../pages/model/views/viewModel');
-    return {
-      entities: withJudged(it.entities, judged),
-      rels: it.relations.map((r) => ({ from: r.from, to: r.to, id: r.id, name: r.name, kind: r.kind, noFk: !!r.noFk, fkAttrs: r.fk.map((f) => f.child) })),
-      views: viewList(it),
-    };
+    const [{ viewList }, { treeCons, treeRels }] = await Promise.all([import('../pages/model/views/viewModel'), import('../pages/model/phys/physView')]);
+    return { entities: withJudged(it.entities, judged), rels: treeRels(it), views: viewList(it), cons: sys ? treeCons(it, sys) : [], trash };
   });
 }

@@ -636,7 +636,7 @@ test('[BH-_shell-104] 캔버스에서 고르면 트리가 그 행을 펼쳐 강�
 test('[BH-_shell-105] 아래 링크 — 시스템 전체 ERD · 모델 엑셀 가져오기 · DDL 가져오기(영역 유지), 지금 화면이면 강조', async ({ browser }) => {
   const p = await model(browser);
   const link = (name: string) => p.locator('nav.mtree a.tl', { hasText: name });
-  await expect(link('시스템 전체 ERD')).toHaveAttribute('href', '/model?sys=1');
+  await expect(link('시스템 전체 ERD')).toHaveAttribute('href', `/model?sys=1&area=${hr}`);
   await expect(link('모델 엑셀 가져오기')).toHaveAttribute('href', `/import-excel?area=${hr}`);
   await expect(link('DDL 가져오기')).toHaveAttribute('href', `/import?area=${hr}`);
   await expect(link('시스템 전체 ERD')).not.toHaveClass(/\bon\b/);

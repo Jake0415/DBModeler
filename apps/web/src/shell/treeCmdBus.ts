@@ -26,6 +26,8 @@ export interface TreeCmd {
   /** 관계 id(같은 작업본 — 두 끝이 같은 관계가 여럿일 때) */
   rid?: string | null;
   view?: string | null;
+  /** 지운 항목 묶음(되살리기 · 완전히 지우기) */
+  grp?: string | null;
 }
 interface Stashed extends TreeCmd {
   at: number;

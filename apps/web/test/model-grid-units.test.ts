@@ -227,6 +227,7 @@ describe('트리 명령 실행기(treeCmd)', () => {
       newRel: rec('newRel'),
       relOp: rec('relOp'),
       openTrash: rec('openTrash'),
+      trashOp: rec('trashOp'),
       setView: rec('setView'),
       newView: rec('newView'),
       renameView: rec('renameView'),
@@ -319,10 +320,10 @@ describe('트리 명령 실행기(treeCmd)', () => {
     runTreeCmd({ cmd: 'refresh', area: 'a1', id: 'e-cust' }, { ...d, guard: () => false });
     expect(d.calls).toEqual(['refreshRef:e-cust']);
   });
-  it('[BH-model-418] 처리하지 않는 명령(영역 옮기기 · M:N 해소)', () => {
+  it('[BH-model-418] 처리하지 않는 명령(영역 옮기기 · 관계의 모르는 명령)', () => {
     const d = deps();
     runTreeCmd({ cmd: 'moveto', area: 'a1', id: 'e-cust' }, d);
-    runTreeCmd({ cmd: 'mn', area: 'a1', rkey: { f: 'e-cust', t: 'e-ord' } }, d);
+    runTreeCmd({ cmd: 'relmove', area: 'a1', rkey: { f: 'e-cust', t: 'e-ord' } }, d);
     expect(d.calls).toEqual(['toast:이 명령은 이 화면에서 실행할 수 없습니다:info', 'toast:이 명령은 이 화면에서 실행할 수 없습니다:info']);
   });
   it('[BH-model-405][BH-model-406][BH-model-412][BH-model-413][BH-model-414] 보기 명령 · 배치 · 빼기 · 표 보기', () => {

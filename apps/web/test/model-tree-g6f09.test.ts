@@ -197,7 +197,7 @@ describe('트리 메뉴(menuOf) — 목업 3300 ~ 3345', () => {
     const rows = treeRows(d, new Set());
     expect(ids(d, byKey(rows, 't:고객명'))).toEqual(['dict', 'hl', 'std', 'dreq']);
     expect(ids(d, byKey(rows, 'd:명V100'))).toEqual(['dict', 'hl']);
-    expect(ids(d, byKey(rows, 'x:g1'))).toEqual(['trashopen']);
+    expect(ids(d, byKey(rows, 'x:g1'))).toEqual(['trashopen', 'trestore', 'tpurge']);
     const fold = ['expand', 'collapse'];
     expect(ids(d, byKey(rows, 'xgrp'))).toEqual(['trashopen', ...fold]);
     expect(ids(d, byKey(rows, 'vgrp'))).toEqual(['vnew', ...fold]);

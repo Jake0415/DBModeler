@@ -90,6 +90,13 @@ export function ModelTree({ min, onToggle, onNoRoom = () => {}, pathname, curSys
   const { search } = useLocation();
   const [q, setQ] = useState('');
   const [flt, setFlt] = useState<Flt>(NO_FLT);
+  // 사용자가 바뀌면 앞 사용자의 찾기 · 거르기를 비운다
+  const [uid, setUid] = useState(me.id);
+  if (uid !== me.id) {
+    setUid(me.id);
+    setQ('');
+    setFlt(NO_FLT);
+  }
   const qRef = useRef<HTMLInputElement>(null);
   const tree = useTreeModel({ curSys, min, q, flt });
   // 행 간격 — 사용자마다 저장, 고르지 않으면 표 밀도 설정
@@ -119,6 +126,8 @@ export function ModelTree({ min, onToggle, onNoRoom = () => {}, pathname, curSys
   const sysOn = here(pathname, '/system');
   // 시스템 홈 = 이 트리의 시스템(주소에 시스템을 달아 다른 시스템이 열리지 않게)
   const sysHref = tree.sysCode ? `/system?system=${encodeURIComponent(tree.sysCode)}` : '/system';
+  // 시스템 전체 ERD = 지금 시스템 — 영역을 싣지 않으면 모델 화면이 다른 시스템의 기본 영역으로 연다
+  const erdHref = tree.cur ? `/model?sys=1&area=${encodeURIComponent(tree.cur)}` : '/model?sys=1';
   const colRef = useRef<HTMLButtonElement>(null);
   const expRef = useRef<HTMLButtonElement>(null);
   /** 누른 단추가 숨으니 반대쪽 단추로 — 접힘이 화면에 반영된 뒤(숨은 요소에는 초점이 가지 않는다) */
@@ -225,9 +234,11 @@ export function ModelTree({ min, onToggle, onNoRoom = () => {}, pathname, curSys
           </div>
           <div className="ttree" id="tr-tree">
             <ModelObjTree
+              key={me.id}
               nodes={tree.nodes}
               cur={tree.cur}
-              live={tree.live}
+              screen={tree.screen}
+              mode={tree.mode}
               onPage={tree.onPage}
               q={q}
               sysName={tree.system?.name ?? ''}
@@ -239,7 +250,7 @@ export function ModelTree({ min, onToggle, onNoRoom = () => {}, pathname, curSys
             />
           </div>
           <div className="tsep" />
-          <Link className={`tl${tree.sysErd ? ' on' : ''}`} to="/model?sys=1" aria-current={tree.sysErd ? 'page' : undefined}>
+          <Link className={`tl${tree.sysErd ? ' on' : ''}`} to={erdHref} aria-current={tree.sysErd ? 'page' : undefined}>
             <Icon name="compare" />
             시스템 전체 ERD
           </Link>
@@ -279,7 +290,7 @@ export function ModelTree({ min, onToggle, onNoRoom = () => {}, pathname, curSys
           })}
         </div>
         <span className="tm-sep" aria-hidden="true" />
-        <Link className={`tm-i${tree.sysErd ? ' on' : ''}`} to="/model?sys=1" aria-current={tree.sysErd ? 'page' : undefined} aria-label="시스템 전체 ERD" title="시스템 전체 ERD">
+        <Link className={`tm-i${tree.sysErd ? ' on' : ''}`} to={erdHref} aria-current={tree.sysErd ? 'page' : undefined} aria-label="시스템 전체 ERD" title="시스템 전체 ERD">
           <Icon name="compare" />
         </Link>
         <Link className={`tm-i${pathname === '/import' || pathname === '/import-excel' ? ' on' : ''}`} to={`/import-excel${areaQ}`} aria-label="가져오기(엑셀 · DDL)" title="가져오기">

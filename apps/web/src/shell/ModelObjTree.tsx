@@ -47,14 +47,16 @@ const FHELP: Record<string, string> = {
 };
 const REL_KIND: Record<string, string> = { nonid: '1:N 비식별', id: '1:N 식별', one: '1:1', mn: 'M:N' };
 const E = encodeURIComponent;
+const areaSig = (n: TreeNode) => `${n.area.id}/${n.area.version.ver}/${n.area.version.state}`;
 const entOf = (r: Row): string | null => (r.kind === 'entity' || r.kind === 'attr' ? r.e.id : r.kind === 'rel' || r.kind === 'prel' ? r.rel.to : r.kind === 'cons' || r.kind === 'ix' ? r.ent : null);
 const isFk = (d: TreeData, r: Extract<Row, { kind: 'attr' }>) => d.rels.some((x) => x.to === r.e.id && x.fkAttrs?.includes(r.aid));
 
 export interface ObjTreeProps {
   nodes: readonly TreeNode[];
-  /** 지금 영역 · 화면이 올린 자료(캔버스 선택 표시) */
+  /** 지금 영역 · 화면의 선택(캔버스 · DDL 강조) · 논리/물리/통합 */
   cur: string | null;
-  live: TreeData | null;
+  screen: Pick<TreeData, 'area' | 'selected' | 'selectedAttr'> | null;
+  mode: 'L' | 'P' | 'A';
   onPage: boolean;
   q: string;
   sysName: string;
@@ -66,7 +68,7 @@ export interface ObjTreeProps {
 }
 
 export function ModelObjTree(p: ObjTreeProps) {
-  const { nodes, live: data, q } = p;
+  const { nodes, screen: data, q } = p;
   const me = useMeData();
   const today = useToday();
   const toast = useToast();
@@ -74,7 +76,14 @@ export function ModelObjTree(p: ObjTreeProps) {
   const onPageOf = (n: TreeNode) => p.onPage && n.area.id === data?.area;
   const menuOf = (n: TreeNode): Item[] => (n.row.kind === 'area' ? areaMenu(n.row.area, { me, today, sysName: p.sysName }) : n.data ? rowMenu(n.data, n.row, { onPage: onPageOf(n) }) : []);
   const [focus, setFocus] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ node: TreeNode; x: number; y: number } | null>(null);
+  const [menuAt, setMenu] = useState<{ node: TreeNode; x: number; y: number } | null>(null);
+  // 메뉴를 연 행이 사라졌거나 같은 열쇠가 다른 영역 · 버전의 행이 되면 닫는다
+  const menuNow = menuAt ? nodes.find((n) => n.id === menuAt.node.id) : undefined;
+  const menuOk = !!menuNow && areaSig(menuNow) === areaSig(menuAt!.node);
+  const menu = menuOk ? menuAt : null;
+  useEffect(() => {
+    if (menuAt && !menuOk) setMenu(null);
+  }, [menuAt, menuOk]);
   const [pick, setPick] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const ctxEl = useRef<HTMLDivElement>(null);
@@ -158,6 +167,7 @@ export function ModelObjTree(p: ObjTreeProps) {
       rid: r.kind === 'rel' || r.kind === 'prel' ? (r.rel.id ?? null) : null,
       rkey: r.kind === 'rel' || r.kind === 'prel' ? { f: r.rel.from, t: r.rel.to } : null,
       view: r.kind === 'view' ? r.view : null,
+      ...(r.kind === 'trash' ? { grp: r.grp } : {}),
     };
   };
   /** 메뉴의 이동 항목 — 갈 주소(없으면 편집 · 선택 명령) */
@@ -359,7 +369,7 @@ export function ModelObjTree(p: ObjTreeProps) {
   const curName = nodes.find((n) => n.row.kind === 'area' && n.area.id === p.cur)?.area.name ?? '';
   return (
     <>
-      <div className="otree" id="tr-obj" ref={box} role="tree" aria-label={`모델 트리 · ${curName} · ${data?.mode === 'P' ? '물리' : data?.mode === 'A' ? '통합' : '논리'}`}>
+      <div className="otree" id="tr-obj" ref={box} role="tree" aria-label={`모델 트리 · ${curName} · ${p.mode === 'P' ? '물리' : p.mode === 'A' ? '통합' : '논리'}`}>
         {nodes.map((n, i) => {
           const r = n.row;
           const sel = n.id === selKey;
