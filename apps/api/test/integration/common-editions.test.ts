@@ -351,6 +351,37 @@ describe('통합: 공통표준 새 판(T-P3-602a)', () => {
     await act(ok.r.body.docId as string, 'withdraw', 'tda', { why: '시험 끝' });
   }, 120_000);
 
+  it('신청 검사 — 다른 문서에서 승인 대기 중인 단어 · 분류 · 코드는 접수하고(checkItem과 같다), 대기 중인 도메인 · 도메인의 분류와 어디에도 없는 단어는 막는다', async () => {
+    await q("insert into appr.documents (id, type, title, line, req, key, why) values ('DR-WAIT', 'dict', '대기 신청', '{da}', 'tmod', 'wait:1', '시험')");
+    await q(`insert into appr.doc_items (doc_id, key, seq, kind, op, name, abbr, after) values ('DR-WAIT', 'w', 1, 'word', 'add', '쀍뷁', 'QPW', '{}'), ('DR-WAIT', 'c', 2, 'class', 'add', '대기분류', '', '{}'),
+      ('DR-WAIT', 'd', 3, 'domain', 'add', '대기도메인', '', '{}'), ('DR-WAIT', 'k', 4, 'code', 'add', '대기코드', 'QPK', '{}')`);
+    const dom = (re: RegExp) => seed.domains.find((d) => re.test(d.name))!.name, nm = dom(/^명V\d+$/), R = '9차(2026-05)';
+    const b = await ready('tda', '2026.05', '파', (r) => {
+      r.word.push([R, '낱말하나', 'QPA', 'x', '', 'N', '대기분류', '-', '-']);
+      r.domain.push([R, '코드', '대기분류', '대기분류C1', '', 'CHAR', 1, '', '', '', '', '']);
+      r.term.push([R, '쀍뷁명', '', 'QPW_NM', nm, '', '-', '', ''], [R, '쀍뷁코드', '', 'QPW_CD', dom(/^코드C2$/), '', '대기코드', '', ''], [R, '쀍뷁번호', '', 'QPW_NO', '대기도메인', '', '-', '', ''], [R, '뜗뷁명', '', 'QPX_NM', nm, '', '-', '', '']);
+    });
+    let rev = b.rev;
+    const submit = async (keys: string[]) => {
+      rev = await pickOnly('tda', { id: b.id, rev }, keys);
+      return req('POST', `/common-batches/${b.id}/submit`, 'tda', { rev, idem: randomUUID(), body: { round: 9, why: '반영' } });
+    };
+    for (const [key, text] of [['add:term:뜗뷁명:QPX_NM', '구성 단어'], ['add:term:쀍뷁번호:QPW_NO', '대기도메인'], ['add:domain:대기분류C1:', '대기분류']] as const) {
+      const r = await submit([key]);
+      expect([r.status, r.body.code], key).toEqual([400, 'VALIDATION_FORMAT']);
+      expect(r.raw).toContain(text);
+    }
+    const ok = await submit(['add:word:낱말하나:QPA', 'add:term:쀍뷁명:QPW_NM', 'add:term:쀍뷁코드:QPW_CD']);
+    expect(ok.status, ok.raw).toBe(201);
+    await act(ok.body.docId as string, 'withdraw', 'tda', { why: '시험 끝' });
+    // 회수한 문서의 항목은 대기 중이 아니다
+    await q("update appr.documents set step = 'withdrawn', done_at = now() where id = 'DR-WAIT'");
+    const c = await ready('tda', '2026.05', '하', (r) => { r.term.push([R, '쀍뷁명', '', 'QPW_NM', nm, '', '-', '', '']); });
+    rev = await pickOnly('tda', c, ['add:term:쀍뷁명:QPW_NM']);
+    expect((await req('POST', `/common-batches/${c.id}/submit`, 'tda', { rev, idem: randomUUID(), body: { round: 9, why: '반영' } })).status).toBe(400);
+    await req('POST', `/common-batches/${c.id}/discard`, 'tda', { rev });
+  }, 120_000);
+
   it('[R-28] 충돌 상대는 사전 목록에서 이미 보이는 것과 같다 — 담당 밖 시스템 전용 도메인도 dict.view면 목록 · 상세에 그대로 나온다', async () => {
     await q("insert into dict.domains (id, src, name, abbr, chosung, data_type, length, scope, target_system) values ('D-SYS1', 'org', '전용겹침C9', '', 'ㅈ', 'CHAR', 8, 'system', 'ERP')");
     const b = await ready('tout', '2026.05', '카', (r) => { const d = r.domain[0]!; r.domain.push([...d.slice(0, 3), '전용겹침C9', '', 'CHAR', 9, ...d.slice(7)]); });

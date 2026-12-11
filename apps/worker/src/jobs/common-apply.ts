@@ -239,7 +239,8 @@ async function checkItems(tx: DbTx, docId: string, items: readonly Item[], curre
   const names = [...new Set(live.map((x) => x.name))];
   const words = rowsOf<Json & { id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; syn: string[]; forbid: string[]; is_format: boolean; cls: string | null }>(await tx.execute(sql`
     select w.id, w.name, w.abbr, w.ver, w.status, w.synonyms as syn, w.forbidden as forbid, w.is_format, c.name as cls from dict.words w left join dict.domain_classes c on c.id = w.domain_class_id order by w.id`));
-  const domains = rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired' }>(await tx.execute(sql`select id, name, abbr, ver, status from dict.domains order by id`));
+  const domains = rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; data_type: string; length: number | null; allowed: string; moved: boolean }>(await tx.execute(sql`
+    select id, name, abbr, ver, status, data_type, length, allowed, updated_at > (select created_at from appr.documents where id = ${docId}) as moved from dict.domains order by id`));
   const same = rowsOf<{ id: string; kind: 'term' | 'entity-term' | 'code'; name: string; abbr: string; ver: number; status: 'active' | 'retired' }>(await tx.execute(sql`
     select id, 'term' as kind, name, abbr, ver, status from dict.terms where name = any(${arr(names)})
     union all select id, 'entity-term', name, abbr, ver, status from dict.entity_terms where name = any(${arr(names)})
@@ -264,7 +265,7 @@ async function checkItems(tx: DbTx, docId: string, items: readonly Item[], curre
   };
   const dictOf = (ws: typeof words, ds: typeof domains, ss: typeof same): CheckDictEntry[] => [
     ...ws.map((w) => ({ id: w.id, kind: 'word' as const, name: w.name, abbr: w.abbr, ver: w.ver, status: w.status, syn: w.syn, forbid: w.forbid, isFormat: w.is_format, ...(w.cls ? { cls: w.cls } : {}) })),
-    ...ds.map((d) => ({ ...d, kind: 'domain' as const })), ...ss,
+    ...ds.map((d) => ({ id: d.id, kind: 'domain' as const, name: d.name, abbr: d.abbr, ver: d.ver, status: d.status })), ...ss,
   ];
   const before = dictOf(words, domains, same);
   const words2 = words.map((w) => next('word', w));
@@ -288,16 +289,36 @@ async function checkItems(tx: DbTx, docId: string, items: readonly Item[], curre
     ...(kind === 'domain' ? { domainClass: className.get(str(row.class_id)) ?? '', group: groupName.get(str(row.group_id)) ?? '' } : {}),
     ...(kind === 'term' || kind === 'code' ? { dom: domName.get(str(row.domain_id)) ?? '' } : {}),
   });
+  // 변경 코드 — 지금 코드값과 도메인 규격(타입 · 길이 · 허용값): 전 = 지금 사전, 후 = 이 묶음의 변경 · 신규를 얹은 것
+  const codeIds = live.flatMap((x) => (x.kind === 'code' && x.op === 'change' ? [x.item_id!] : []));
+  const valuesNow = new Map<string, Array<{ value: string; meaning: string }>>();
+  if (codeIds.length) {
+    for (const v of rowsOf<{ code_id: string; value: string; meaning: string }>(await tx.execute(sql`select code_id, value, meaning from dict.code_values where status = 'active' and code_id = any(${arr(codeIds)}) order by code_id, sort, value`))) {
+      valuesNow.set(v.code_id, [...(valuesNow.get(v.code_id) ?? []), { value: v.value, meaning: v.meaning }]);
+    }
+  }
+  type Spec = Pick<CheckDictEntry, 'dataType' | 'length' | 'allowed'>;
+  const specOf = (d: (typeof domains)[number]): Spec => ({ dataType: d.data_type, length: d.length, allowed: d.allowed });
+  const specAfter = (a: Json): Spec => ({ ...('dataType' in a ? { dataType: str(a.dataType) } : {}), ...('length' in a ? { length: intOrNull(a.length) } : {}), ...('allowed' in a ? { allowed: str(a.allowed) } : {}) });
+  const specNow = new Map(domains.map((d) => [d.id, specOf(d)]));
+  const specNext = new Map(domains.map((d) => [d.id, { ...specOf(d), ...specAfter(opOf.get(`domain:${d.id}`)?.after ?? {}) }]));
+  const newDomains: CheckDictEntry[] = adds.filter((x) => x.kind === 'domain').map((x) => ({ id: x.key, kind: 'domain', name: x.name, abbr: x.abbr, ver: 1, status: 'active', ...specAfter(x.after ?? {}) }));
+  const withSpec = (xs: readonly CheckDictEntry[], spec: ReadonlyMap<string, Spec>): CheckDictEntry[] => xs.map((x) => (x.kind === 'domain' ? { ...x, ...spec.get(x.id) } : x));
+  // 신청 뒤에 바뀐 도메인 — 규격 위반이 지금 사전에서도 나오므로 ‘원본에도 있던 막음’으로 빼지 않는다
+  const moved = new Set(domains.filter((d) => d.moved && d.status === 'active').map((d) => d.name));
   const narrowBefore = checkCtxNarrower({ dict: before, open, batch: [] as CheckItem[] });
   for (const it of live) {
     const cur = it.op === 'change' ? current.get(`${it.kind}:${it.item_id}`) : undefined;
     if (!cur) continue;
-    const side = sideOf(it.kind, cur);
+    const isCode = it.kind === 'code';
+    const side: Json = { ...sideOf(it.kind, cur), ...(isCode ? { values: valuesNow.get(it.item_id!) ?? [] } : {}) };
     const asCheck = (abbr: string, after: Json): CheckItem => ({ ...toCheck({ ...it, name: str(cur.name), abbr, after }), op: 'change' });
     const orig = asCheck(str(cur.abbr), side), fin = asCheck(typeof it.after?.abbr === 'string' ? it.after.abbr : str(cur.abbr), { ...side, ...it.after });
     const blocks = (c: CheckItem, n: ReturnType<typeof narrow>) => checkItem(c, { ...base, dict: n.dict, open: openForKind(n.open, c.kind), batch: n.batch, self: it.item_id! }).filter((p) => p.lvl === 'block');
-    const had = new Set(blocks(orig, narrowBefore(orig)).map((p) => `${p.f}:${p.msg}`));
-    const bad = blocks(fin, narrow(fin)).filter((p) => !had.has(`${p.f}:${p.msg}`));
+    const n0 = narrowBefore(orig), n1 = narrow(fin);
+    const had = new Set(blocks(orig, isCode ? { ...n0, dict: withSpec(n0.dict, specNow) } : n0).map((p) => `${p.f}:${p.msg}`));
+    const kept = isCode && fin.dom && moved.has(fin.dom) && fin.vals?.length;
+    const bad = blocks(fin, isCode ? { ...n1, dict: [...withSpec(n1.dict, specNext), ...newDomains.filter((d) => d.name === fin.dom)] } : n1).filter((p) => (kept && p.f === 'vals') || !had.has(`${p.f}:${p.msg}`));
     if (bad.length) out.push({ key: it.key, msg: bad.map((p) => p.msg).join(', ') });
   }
   // 약어는 대소문자 · 구분자를 맞춘 꼴로도 본다
