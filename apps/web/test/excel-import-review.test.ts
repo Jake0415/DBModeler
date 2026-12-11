@@ -980,6 +980,16 @@ describe('수정 3(TP3105-R2) — 토스트 [실행 취소]는 그 작업만, �
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const undos = (f: FakeBatches) => saves(f).filter((b) => b.source === 'undo');
 
+  it('[T-P3-111] 파일 값을 고른 충돌 행이 규칙에 막혀 오류가 돼도 선택 칸이 남아 현재 값 유지로 되돌릴 수 있다', async () => {
+    const f = setup('tmod', (x) => (x.rows = ROWS().map((r) => (r.n === 5 ? { ...r, st: 'err' as const, rule: 'D-NOTFOUND', bad: 'dom', why: '도메인 없음', choice: 'file' as const } : r))));
+    await toReview();
+    fireEvent.click(rowTr(5));
+    expect(((await findEl('#pn-row input[name="cf"][value="file"]')) as HTMLInputElement).checked).toBe(true);
+    expect($('#pn-row')!.textContent).toContain('도메인 없음');
+    fireEvent.click($('#pn-row input[name="cf"][value="keep"]')!);
+    await waitFor(() => expect(saves(f).at(-1)).toEqual({ source: 'choice', edits: [{ n: 5, choice: 'keep' }] }));
+  });
+
   it('[TP3105-R2-01][BH-excel-import-074] A 토스트 [실행 취소] 뒤 저장 대기 중인 B가 먼저 끝나도 A만 되돌린다', async () => {
     const f = setup();
     await toReview();

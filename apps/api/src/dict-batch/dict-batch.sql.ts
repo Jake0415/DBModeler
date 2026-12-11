@@ -9,7 +9,7 @@ import {
   dictBatchHoldLeft, dictBatchProgress, dictBatchState, type Actor, type AuditValues, type DictBatchCounts, type DictBatchDocSub, type DictBatchKind,
   type DictBatchMode, type DictBatchStatus, type DictRowValues,
 } from '@neodb/domain';
-import { canUser, type PermId } from '@neodb/rules';
+import { canUser, unpackThree, type PermId } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import type { Db } from '../common/db.provider.js';
 import { fail } from '../common/errors.js';
@@ -144,7 +144,7 @@ export const valueCols = (v: DictRowValues) => ({
 export function toRowDto(r: RowRow): DictBatchRowDto {
   return {
     n: r.n, r: r.r, itemId: r.itemId, itemVer: r.itemVer, values: rowValues(r), st: r.st, rule: r.rule, bad: r.bad, why: r.why, probs: r.probs ?? null, doc: r.doc, warn: r.warn,
-    word: r.word, old: (r.old as DictRowValues | null) ?? null, three: (r.three as DictBatchRowDto['three']) ?? null, cands: r.cands ?? null, pick: r.pick, choice: r.choice,
+    word: r.word, old: (r.old as DictRowValues | null) ?? null, three: unpackThree(r.three).three, cands: r.cands ?? null, pick: r.pick, choice: r.choice,
     unuseWhy: r.unuseWhy, fixed: (r.fixed as DictRowValues | null) ?? null,
   };
 }

@@ -8,7 +8,7 @@
  */
 import { sql } from 'drizzle-orm';
 import type { DbTx } from '@neodb/db';
-import { canUserSeeDoc, checkCtxNarrower, classifyDictRow, domainNameOf, pairDictRow, parseDomName, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput, type DictRowJudgement, type DictRowValuesR, type RulesCtx } from '@neodb/rules';
+import { canUserSeeDoc, checkCtxNarrower, classifyDictRow, domainNameOf, pairDictRow, parseDomName, resumeMerged, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput, type DictRowJudgement, type DictRowValuesR, type RulesCtx } from '@neodb/rules';
 import { defaultCheckPolicy, type Actor, type CheckDictEntry, type CheckItem, type CheckType } from '@neodb/domain';
 import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
@@ -55,6 +55,8 @@ export async function changedSince(q: Q, kind: DictBatchKindR, gen: number, ids:
 export interface StoredRow {
   n: number; r: number | null; itemId: string | null; itemVer: number | null; values: DictRowValuesR;
   st: string; rule: string | null; bad: string | null; why: string; pick: number | null; choice: 'keep' | 'file' | 'unuse' | null; unuseWhy: string | null;
+  /** 행의 three 칸 그대로 — 앞 판정의 자동 병합 기록(rules resumeMerged, TP3111-01) */
+  three?: unknown;
 }
 
 
@@ -317,11 +319,11 @@ export async function loadBatchJudge(
   const inputs = rows.map((r, i): DictRowInput => {
     const c = paired[i] ? curById.get(paired[i]!.id) ?? null : null;
     const keepRule = r.rule && (r.rule === 'X-ZERO' || r.rule === 'X-DUPID') && !(r.bad && o.changed?.get(r.n)?.has(r.bad));
-    return {
+    return resumeMerged({
       kind, n: r.n, r: r.r, values: r.values, itemId: r.itemId, itemVer: r.itemVer, cur: c,
       base: c && r.itemVer != null ? bases.get(`${c.id}:${r.itemVer}`) ?? null : null,
       choice: r.choice, pick: r.pick, fileRule: keepRule && r.rule ? { rule: r.rule, bad: r.bad ?? '', why: r.why } : null,
-    };
+    }, r.three);
   });
   const known = new Set(env.ctx.dict.map((d) => `${d.kind}:${d.id}`));
   const ctx: DictBatchCtx = { ...env.ctx, dict: [...env.ctx.dict, ...entries.filter((e) => !known.has(`${e.kind}:${e.id}`))], codes, edits };
