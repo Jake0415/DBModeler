@@ -266,9 +266,13 @@ export class DocCtl implements VersionGate {
     };
   }
 
-  /** 서버가 연결을 닫는다 — 닫는 중에 이미 받은 메시지가 처리되지 않게 사유를 남긴다(closedReason) */
+  /**
+   * 서버가 연결을 닫는다 — 닫는 중에 이미 받은 메시지가 처리되지 않게 사유를 남기고(closedReason — 처음 것) 조회 전용으로 둔다
+   * (쓰기 판정 직후 Hocuspocus가 반영하기 전에 닫혀도 반영하지 않게 — TP3013-02)
+   */
   closeConn(c: Conn, code: number, reason: DenyReason): void {
-    this.closed.set(c, reason);
+    if (!this.closed.has(c)) this.closed.set(c, reason);
+    c.readOnly = true;
     c.close({ code, reason });
   }
 
@@ -281,6 +285,11 @@ export class DocCtl implements VersionGate {
 
   connections(): Conn[] {
     return this.document.getConnections() as Conn[];
+  }
+
+  /** 접속 중인 사람 id(중복 없음) */
+  userIds(): string[] {
+    return [...new Set(this.connections().map((c) => c.context.userId))];
   }
 
   /** 붙은 모든 연결의 조회 전용 여부를 지금 상태로 — 바뀐 연결에는 state 알림(all = 상태 · 고정이 바뀌어 모든 연결에) */
@@ -917,6 +926,14 @@ export class DocCtl implements VersionGate {
     this.stats.stored += 1;
     this.document.flush(); // 묶음 Y 갱신을 batch · seq 알림보다 먼저(T-P2-406s)
     this.broadcast(notice);
+    this.announceSeq();
+  }
+
+  /** 서버 명령(완전히 지우기 · 물리에 반영 — T-P3-013)이 커밋된 뒤에만 — applyBatch와 같지만 시점 체크포인트 · 묶음 알림이 없다 */
+  applyServer(update: Uint8Array, seq: number): void {
+    Y.applyUpdate(this.document, update, ORIGIN.batch);
+    this.lastSeq = seq;
+    this.stats.stored += 1;
     this.announceSeq();
   }
 

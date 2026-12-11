@@ -8,6 +8,8 @@ import { useLocation, useNavigate } from 'react-router';
 export interface TabDef {
   id: string;
   label: string;
+  /** 저장하지 않은 변경 건수 — 탭에 점 + 이름(목업 mypage.html refreshBar) */
+  dirty?: number;
 }
 
 /** 주소 해시 → 탭(글자로 비교, 별칭 표 → 탭). 맞는 탭이 없으면 첫 탭 */
@@ -57,11 +59,14 @@ export function TabList({ scope, label, tabs, current, onSelect, end }: { scope:
             aria-selected={on}
             aria-controls={paneId(scope, t.id)}
             tabIndex={on ? 0 : -1}
-            className={on ? 'on' : undefined}
+            className={[on && 'on', t.dirty && 'dirty'].filter(Boolean).join(' ') || undefined}
+            title={t.dirty ? `저장하지 않은 변경 ${t.dirty}건` : undefined}
+            aria-label={t.dirty ? `${t.label} — 저장하지 않은 변경 ${t.dirty}건` : undefined}
             onClick={() => onSelect(t.id)}
             onKeyDown={(e) => onKey(e, i)}
           >
             {t.label}
+            {!!t.dirty && <span className="tabdot" aria-hidden="true" />}
           </button>
         );
       })}

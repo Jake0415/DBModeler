@@ -39,7 +39,7 @@ describe('상자 · 기본 상자 · 주소', () => {
   it('[BH-approvals-001][BH-approvals-003][SC-20] DA — 대기함이 기본, 버튼마다 건수, 대기함은 첫 문서(오래 머문 순)를 연다', async () => {
     await open('/approvals', 'tda', daDocs());
     await waitRows(2);
-    await waitFor(() => expect(boxBtns()).toEqual([['queue', '대기함 2', 'true'], ['mine', '내 신청 1', 'false'], ['cc', '참조함 1', 'false']]));
+    await waitFor(() => expect(boxBtns()).toEqual([['queue', '대기함 2', 'true'], ['mine', '내 신청 1', 'false'], ['cc', '참조함 1', 'false'], ['stats', '집계', 'false']]));
     expect(rowIds()).toEqual(['REQ-2026-0016', 'REQ-2026-0011']);
     await waitFor(() => expect(loc()).toBe('/approvals?sel=REQ-2026-0016'));
     await waitFor(() => expect(panelText()).toContain('고객 단어 신청'));
@@ -756,11 +756,11 @@ describe('9계정 표 — 상자 · 결재 버튼(서버 actions) · 끝난 문�
     { who: 'tmod', boxes: ['mine', 'cc'], def: 'mine', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
     // 목업 hasQueue(204줄)는 appr.biz도 대기함으로 센다 — 업무 담당자는 대기함이 있다(사전 문서 업무 검토는 605라 서버가 비워 준다)
     { who: 'tbiz', boxes: ['queue', 'mine', 'cc'], def: 'queue', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
-    { who: 'tda', boxes: ['queue', 'mine', 'cc'], def: 'queue', acts: true, foot: null },
-    { who: 'tmulti', boxes: ['queue', 'mine', 'cc'], def: 'queue', acts: true, foot: null },
-    { who: 'town', boxes: ['queue', 'mine', 'cc'], def: 'queue', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
+    { who: 'tda', boxes: ['queue', 'mine', 'cc', 'stats'], def: 'queue', acts: true, foot: null },
+    { who: 'tmulti', boxes: ['queue', 'mine', 'cc', 'stats'], def: 'queue', acts: true, foot: null },
+    { who: 'town', boxes: ['queue', 'mine', 'cc', 'stats'], def: 'queue', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
     { who: 'taud', boxes: ['mine', 'cc'], def: 'mine', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
-    { who: 'tadm', boxes: ['mine', 'cc'], def: 'mine', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
+    { who: 'tadm', boxes: ['mine', 'cc', 'stats'], def: 'mine', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
     { who: 'tview', boxes: ['mine', 'cc'], def: 'mine', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
     { who: 'tmodin', boxes: ['mine', 'cc'], def: 'mine', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
   ];

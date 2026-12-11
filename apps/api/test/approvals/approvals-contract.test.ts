@@ -10,6 +10,12 @@ type Json = Record<string, unknown>;
 const read = (rel: string) => JSON.parse(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')) as Json;
 const fragment = read('../../../../packages/api-client/contract/fragments/approvals.openapi.json');
 const exported = read('../../openapi/openapi.json');
+// 후보 조각이 신청 본문에 더한 선택 칸(x-adds-to — candLinks, T-P3-202a)은 앱 문서에만 옮겨져 있다
+{
+  const add = (read('../../../../packages/api-client/contract/fragments/candidates.openapi.json').components as { schemas: Record<string, Json> }).schemas.ApprovalCreateCandFields!.properties as Json;
+  const create = (fragment.components as { schemas: Record<string, Json> }).schemas.ApprovalCreate!;
+  create.properties = { ...(create.properties as Json), ...add };
+}
 
 const paths = (d: Json) => d.paths as Record<string, Record<string, Json>>;
 const comps = (d: Json) => d.components as { schemas: Record<string, Json>; parameters?: Record<string, Json> };

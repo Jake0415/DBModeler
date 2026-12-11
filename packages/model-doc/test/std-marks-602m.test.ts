@@ -221,12 +221,14 @@ describe('[TP2602s-04] toDdlExtra — 엔터티 간 같은 속성 id는 표시�
     setAttrStd(doc, 'e2', 'x1', { s: 'ok', term: 't-ord-no' });
     expect(toDdlExtra(toSnapshot(doc)).attrs?.x1).toBeUndefined();
   });
-  it('[TP2602s-R1-03] 같은 속성 id여도 기본값(def ← defaultValue)은 그대로 — 표준 표시만 뺀다(DDL DEFAULT 보존)', () => {
+  it('[TP2602s-R1-03] 같은 속성 id의 기본값(def)도 넣지 않는다 — 다른 엔터티 컬럼에 나가지 않게(DDL은 속성의 defaultValue를 읽는다)', () => {
     const doc = new Y.Doc();
     addEntity(doc, { id: 'e1', name: '고객', phys: 'TB_CUST', attrs: [{ id: 'x1', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10, defaultValue: '0' }] });
     addEntity(doc, { id: 'e2', name: '주문', phys: 'TB_ORD', attrs: [{ id: 'x1', name: '주문번호', phys: 'ORD_NO', type: 'V', len: 10 }] });
     setAttrStd(doc, 'e1', 'x1', { s: 'ex', exReason: '외부 칸' });
-    expect(toDdlExtra(toSnapshot(doc))).toEqual({ attrs: { x1: { def: '0' } } });
+    const snap = toSnapshot(doc);
+    expect(toDdlExtra(snap)).toEqual({});
+    expect(snap.entities.map((e) => e.attrs[0]!.defaultValue)).toEqual(['0', undefined]);
   });
 });
 

@@ -104,7 +104,6 @@ export const bulkKind: BatchKindHandler = {
   checkpointKind: 'before_bulk',
   batchKind: 'bulk',
   recordRequestKey: true,
-  touchWork: true,
 
   /** 같은 requestKey의 첫 묶음(change_batches.request_key) + 그 묶음 감사 after의 { applied, review } */
   async replay(q, req) {

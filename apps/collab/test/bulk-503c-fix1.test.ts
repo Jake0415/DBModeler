@@ -107,7 +107,7 @@ describe('[ARCH-13.1] TP2503c-02 사전 세대 불일치로 끝내기 전에 같
   function deps(kind: BatchKindHandler): BatchDeps {
     const store = {
       async readTarget() { return { systemCode: 'HR', state: 'edit' as const }; },
-      db: { transaction: async <T,>(fn: (tx: unknown) => Promise<T>) => fn({}) },
+      db: { transaction: async <T,>(fn: (tx: unknown) => Promise<T>) => fn({ execute: async () => ({ rows: [] }) }) },
     } as unknown as Store;
     return { store, cfg: cfg(), ctls: new Map(), kinds: new Map([[kind.kind, kind]]), log: () => undefined, isShuttingDown: () => false, openDoc: async () => ({ disconnect: async () => undefined }) };
   }

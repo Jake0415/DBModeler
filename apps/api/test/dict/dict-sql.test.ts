@@ -4,7 +4,11 @@ import { encodeSearchCursor, SEARCH_SPACE_CLASS } from '@neodb/rules';
 import { dictCursorKey, encodeDictCursor, parseSearchQuery } from '../../src/dict/dict.query.js';
 import { buildSearchSql, rankSql } from '../../src/dict/dict.sql.js';
 
-const build = (raw: Record<string, string>) => buildSearchSql(parseSearchQuery(raw));
+/** 빈 검색에만 붙는 삭제 보관 빼기(T-P3-202b) — 구조를 보는 시험에서는 걷어 낸다(조건 자체는 아래 [MD-24] 시험) */
+const ARCH = "not \\(\\w+\\.status = 'retired' and exists \\(select 1 from appr\\.doc_items dx where [^()]*\\)\\)";
+const bare = (text: string) => text.replace(new RegExp(` where ${ARCH} and `, 'g'), ' where ').replace(new RegExp(` (?:where|and) ${ARCH}`, 'g'), '');
+const raw0 = (raw: Record<string, string>) => buildSearchSql(parseSearchQuery(raw));
+const build = (raw: Record<string, string>) => { const r = raw0(raw); return { ...r, text: bare(r.text) }; };
 const rank = (q: string) => {
   const values: unknown[] = [];
   // 같은 값은 같은 번호(buildSearchSql의 binder와 같음)
@@ -158,10 +162,19 @@ describe('[T-P3-008] 사전 검색 필터 팝오버 조건 · 최근 변경 순 
   const env = { me: 'u-me', now: new Date('2026-12-10T03:00:00Z'), used: ['term|id:T-1', 'term|name:고객번호'] };
   const b = (raw: Record<string, string>) => buildSearchSql(parseSearchQuery(raw), env);
 
+  it('[MD-24] 삭제 보관(폐기 + 반영된 삭제 항목)은 빈 검색에서 빼고, 검색어가 있으면 빼지 않는다', () => {
+    const n = (t: string) => (t.match(new RegExp(ARCH, 'g')) ?? []).length;
+    expect(n(raw0({}).text)).toBe(10); // 건수 5 + 한 쪽 5
+    expect(n(raw0({ kind: 'word', st: 'retired', disc: '1' }).text)).toBe(2);
+    expect(n(raw0({ kind: 'word', sort: 'recent' }).text)).toBe(1);
+    for (const q of [{ q: '고객번호' }, { q: '고객', sort: 'recent' }] as Array<Record<string, string>>) expect(n(raw0(q).text)).toBe(0);
+    expect(raw0({ kind: 'word' }).text).toContain("dx.kind = 'word' and dx.item_id = words.id and dx.op = 'delete' and dx.status = 'applied'");
+  });
+
   it('[F-305] 원본 폐기 — 기본은 공통 retired를 뺀다(표마다) · disc=1이면 조건 없음', () => {
     const d = b({});
     expect(d.text.match(/not \(\w+\.src = 'common' and \w+\.status = 'retired'\)/g)!.length).toBe(10); // 건수 5 + 한 쪽 5
-    expect(b({ disc: '1' }).text).not.toContain("status = 'retired'");
+    expect(bare(b({ disc: '1' }).text)).not.toContain("status = 'retired'");
   });
 
   it('[F-305] 도메인 그룹 · 길이 — 도메인은 제 칸, 용어 · 코드는 그 도메인, 단어 · 엔터티 용어는 표를 고르지 않는다', () => {

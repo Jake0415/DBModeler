@@ -1087,7 +1087,7 @@ describe('마이페이지 › 복구 사본', () => {
 
   it('[BH-mypage-065][BH-mypage-066][Q-S2][BH-model-507] 내 사본만 · 만료 정리 안내 · [모델에서 열기] = ?recover=1&rkey=', async () => {
     const { store } = await openMy({ old: true });
-    await waitFor(() => expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['프로필', '보안', '복구 사본 1']));
+    await waitFor(() => expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['프로필', '보안', '복구 사본 1', '알림 설정']));
     const row = $$('#rc-body tr')[0]!;
     expect(row.textContent).toContain('인사관리');
     expect(row.textContent).toContain('v3');
@@ -1112,7 +1112,7 @@ describe('마이페이지 › 복구 사본', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '지우기' }));
     await waitFor(() => expect(toasts()).toContain('복구 사본을 지웠습니다'));
     await waitFor(() => expect($('#rc-body')!.textContent).toBe('이 브라우저에 보관된 복구 사본이 없습니다 — 서버에 저장되지 않은 편집이 생기면 여기에 보관됩니다'));
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['프로필', '보안', '복구 사본']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['프로필', '보안', '복구 사본', '알림 설정']);
   });
 });
 

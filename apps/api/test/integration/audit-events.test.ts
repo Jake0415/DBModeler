@@ -54,7 +54,7 @@ const ROWS: Record<string, Row> = {
   r08b: { at: '2026-03-05T10:00:00.123456Z', act: '로그인', actor: ['p2', '박이'] },
   r08c: { at: '2026-03-05T10:00:00.123456Z', act: '로그인', actor: ['p3', '박삼'] },
   r09: { at: '2026-03-05T10:00:00.123457Z', act: '로그인', actor: ['p4', '박사'] },
-  r10: { at: '2026-03-06T00:00:00Z', act: '영구 삭제', actor: ['admin', '관리자'], target: 'old', kind: 'admin' }, // 목록에서 늘 빠짐
+  r10: { at: '2026-03-06T00:00:00Z', act: '영구 삭제', actor: ['admin', '관리자'], target: 'old', kind: 'admin' }, // ‘영구 삭제’ 종류(purge)
   r11: { at: '2026-03-10T11:59:00Z', act: '로그인', actor: ['kim', '김민수'] },
   r13: { at: '2026-03-10T12:10:00Z', act: '로그인', actor: ['fut', '미래'] }, // 서버 시각 10분 뒤 — 상한이 없으므로 보인다(TP106-02)
   r14: { at: '2026-02-08T11:59:59Z', act: '로그인', actor: ['kim', '김민수'] }, // 경계일 20:59:59 KST — 옛 계산(서버 시각 − 30일)이면 빠지던 행
@@ -85,13 +85,13 @@ const ROWS: Record<string, Row> = {
   r17: { at: '2025-01-15T00:00:00Z', act: '로그인', actor: ['kim', '김민수'] },
 };
 
-/** 30일 안(영구 삭제 빼고) */
-const IN_30 = ['r01', 'r02', 'r03', 'r04', 'r05', 'r06', 'r07', 'r08a', 'r08b', 'r08c', 'r09', 'r11', 'r13', 'r14',
+/** 30일 안 */
+const IN_30 = ['r01', 'r02', 'r03', 'r04', 'r05', 'r06', 'r07', 'r08a', 'r08b', 'r08c', 'r09', 'r10', 'r11', 'r13', 'r14',
   'k1', 'k2', 'k4', 'f1', 'f4', 'g1', 'g2', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'n7', 'n8'];
 /** 30일 안의 역할·권한(로그인 · 비밀번호) */
 const ROLE_30 = ['r01', 'r02', 'r03', 'r08a', 'r08b', 'r08c', 'r09', 'r11', 'r13', 'r14'];
-/** 30일보다 오래된 기록(영구 삭제 r16 빼고) — k3 · r15 · r17 */
-const OLDER_30 = 3;
+/** 30일보다 오래된 기록 — k3 · r15 · r16 · r17 */
+const OLDER_30 = 4;
 
 const actor = (roles: Role[], extra: Partial<Actor> = {}): Actor => ({ id: 'u', name: 'u', roles, systems: ['ERP'], status: 'active', ...extra });
 const ADMIN = actor(['admin']);
@@ -185,12 +185,12 @@ describe('[T-P1-06] 감사 조회 API — 실제 파티션 표 · 앱 계정(neo
     expect(page.items.length).toBeGreaterThan(0);
   });
 
-  it('[R-15] 기본(30일): 두 달(2월 · 3월) 기록이 최근 순, 영구 삭제는 빠지고 counts 세 가지가 맞다', async () => {
+  it('[R-15] 기본(30일): 두 달(2월 · 3월) 기록이 최근 순, 영구 삭제도 한 번 나오고 counts 세 가지가 맞다', async () => {
     const page = await list(svc, ADMIN);
     expect(idsOf(page)).toEqual(ordered(IN_30));
-    expect(page.items.map((i) => i.act)).not.toContain('영구 삭제');
+    expect(page.items.filter((i) => i.act === '영구 삭제').map((i) => [i.id, i.kind])).toEqual([[ids.get('r10'), 'purge']]);
     expect(page.counts).toEqual({ inPeriod: IN_30.length, matched: IN_30.length, older: OLDER_30 });
-    expect(page.counts).toEqual({ inPeriod: 29, matched: 29, older: 3 });
+    expect(page.counts).toEqual({ inPeriod: 30, matched: 30, older: 4 });
     expect(page.nextCursor).toBeNull();
   });
 
@@ -223,11 +223,11 @@ describe('[T-P1-06] 감사 조회 API — 실제 파티션 표 · 앱 계정(neo
 
   it('기간 1년 · 전체 — 기간 안 수 · 더 오래된 수가 기간을 따라 바뀐다(전체는 더 오래된 0)', async () => {
     const y = await list(svc, ADMIN, { period: '365' });
-    expect(idsOf(y)).toEqual(ordered([...IN_30, 'k3', 'r15']));
-    expect(y.counts).toEqual({ inPeriod: IN_30.length + 2, matched: IN_30.length + 2, older: 1 });
+    expect(idsOf(y)).toEqual(ordered([...IN_30, 'k3', 'r15', 'r16']));
+    expect(y.counts).toEqual({ inPeriod: IN_30.length + 3, matched: IN_30.length + 3, older: 1 });
     const all = await list(svc, ADMIN, { period: 'all' });
-    expect(idsOf(all)).toEqual(ordered([...IN_30, 'k3', 'r15', 'r17']));
-    expect(all.counts).toEqual({ inPeriod: IN_30.length + 3, matched: IN_30.length + 3, older: 0 });
+    expect(idsOf(all)).toEqual(ordered([...IN_30, 'k3', 'r15', 'r16', 'r17']));
+    expect(all.counts).toEqual({ inPeriod: IN_30.length + 4, matched: IN_30.length + 4, older: 0 });
   });
 
   it('항목 모양 — id는 문자열 · at은 마이크로초까지 UTC · 종류 · 구분 · 바뀐 칸 이름만(전후 값 없음)', async () => {
@@ -257,12 +257,26 @@ describe('[T-P1-06] 감사 조회 API — 실제 파티션 표 · 앱 계정(neo
     expect(p2.counts).toEqual({ inPeriod: IN_30.length, matched: 2, older: OLDER_30 });
   });
 
-  it('종류 — 역할·권한(role)은 계정 · 인증 기록만, 대응 act 없는 종류(set · purge)는 0건, matched만 줄고 inPeriod는 그대로', async () => {
+  it('[MD-24] 영구 삭제(purge) — 종류 · 검색 · 쪽에 한 번만 나오고, 감리에게는 안 보인다', async () => {
+    const p = await list(svc, ADMIN, { kind: 'purge', period: 'all' });
+    expect(idsOf(p)).toEqual(ordered(['r10', 'r16']));
+    expect(p.items.map((i) => i.kind)).toEqual(['purge', 'purge']);
+    expect(p.counts).toMatchObject({ matched: 2, older: 0 });
+    expect(idsOf(await list(svc, ADMIN, { q: '영구 삭제', period: 'all' }))).toEqual(ordered(['r10', 'r16']));
+    const p1 = await list(svc, ADMIN, { kind: 'purge', period: 'all', limit: '1' });
+    const p2 = await list(svc, ADMIN, { kind: 'purge', period: 'all', limit: '1', cursor: p1.nextCursor! });
+    expect([...idsOf(p1), ...idsOf(p2)]).toEqual(ordered(['r10', 'r16']));
+    expect(p2.nextCursor).toBeNull();
+    expect((await list(svc, AUDITOR, { period: 'all' })).items.map((i) => i.act)).not.toContain('영구 삭제');
+    expect((await list(svc, AUDITOR, { kind: 'purge', period: 'all' })).items).toEqual([]);
+  });
+
+  it('종류 — 역할·권한(role)은 계정 · 인증 기록만, 대응 act 없는 종류(set 등)는 0건, matched만 줄고 inPeriod는 그대로', async () => {
     const role = await list(svc, ADMIN, { kind: 'role' });
     expect(idsOf(role)).toEqual(ordered(ROLE_30));
     expect(role.items.every((i) => i.kind === 'role')).toBe(true);
     expect(role.counts).toEqual({ inPeriod: IN_30.length, matched: ROLE_30.length, older: OLDER_30 });
-    for (const k of ['set', 'purge', 'appr', 'dict', 'model', 'self']) {
+    for (const k of ['set', 'appr', 'dict', 'model', 'self']) {
       const p = await list(svc, ADMIN, { kind: k });
       expect(p.items, k).toEqual([]);
       expect(p.counts, k).toEqual({ inPeriod: IN_30.length, matched: 0, older: OLDER_30 });
@@ -320,7 +334,7 @@ describe('[T-P1-06] 감사 조회 API — 실제 파티션 표 · 앱 계정(neo
 
   it('커서 이어 붙이기 — limit 1 · 2 · 5로 끝까지 받아도 중복 0 · 누락 0(같은 시각 행은 id로), counts는 페이지마다 같다', async () => {
     for (const period of ['30', 'all']) {
-      const want = period === '30' ? ordered(IN_30) : ordered([...IN_30, 'k3', 'r15', 'r17']);
+      const want = period === '30' ? ordered(IN_30) : ordered([...IN_30, 'k3', 'r15', 'r16', 'r17']);
       for (const limit of [1, 2, 5]) {
         const got: string[] = [];
         let cursor: string | null = null;

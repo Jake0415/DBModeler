@@ -2,7 +2,7 @@
  * 상단 바 — 목업 buildShell(app.js 3523~3543줄): [N] NeoDB │ 주 메뉴(표준 사전▾ · 모델 · 결재함 · 관리▾ 또는 감사 로그) │ 검색 · 바구니 · 알림 · 사용자.
  * 메뉴 표 · 권한 id는 nav/menu.ts, 판정은 accessFor(canUser). 숨김은 그리지 않고, 흐리게는 aria-disabled + 이유.
  * 결재함 = 내 차례 건수 · 기한 넘김 점(BH-_shell-008 ~ 010 — 결재함 목록 대기함으로 센다, 결재 처리 뒤 ['approvals', 'list'] 무효화로 다시 셈).
- * 전체 검색 단추 = 검색 창(ShellDialogs, BH-_shell-019). 알림 종 · 패널은 T-P3-703.
+ * 전체 검색 단추 = 검색 창(ShellDialogs, BH-_shell-019). 알림 종 · 패널 = notify/NotifyBell(T-P3-703).
  */
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -13,7 +13,8 @@ import { BASKET_PERM, resolveTopMenu, type ResolvedEntry, type ResolvedTop } fro
 import type { Family } from '../screens';
 import { accessFor } from '../session/access';
 import { DropMenu } from './DropMenu';
-import { BellIcon, Icon, Mark, SearchIcon } from './icons';
+import { NotifyBell } from '../notify/NotifyBell';
+import { Icon, Mark, SearchIcon } from './icons';
 import { DimLink } from './Reason';
 import { UserMenu } from './UserMenu';
 import { ORG_NAME } from '../lib/buildInfo';
@@ -151,9 +152,7 @@ export function TopBar({ family, pathname }: { family: Family | undefined; pathn
           <Icon name="basket" />
         </DimLink>
       )}
-      <button className="iconbtn" id="btn-bell" type="button" aria-label="알림" aria-haspopup="true" aria-expanded="false">
-        <BellIcon />
-      </button>
+      <NotifyBell />
       <UserMenu />
     </header>
   );

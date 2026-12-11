@@ -36,6 +36,17 @@ function reachable(d: Json, root: unknown, out = new Set<string>()): Set<string>
 const ok200 = (op: Json) => ((op.responses as Record<string, Json>)['200']!.content as Record<string, Json>)['application/json']!.schema;
 const reqBody = (op: Json) => ((op.requestBody as Json | undefined)?.content as Record<string, Json> | undefined)?.['application/json']?.schema;
 
+// T-P3-201 조각 dict-publish가 이 조각의 스키마에 더하는 칸(x-adds-to — 앱 문서에는 들어 있고 조각 원본에는 아직 없다, T-P3-202b)
+const added = read('../../../../packages/api-client/contract/fragments/dict-publish.openapi.json');
+const addedTo = (file: string, name: string): Json => Object.assign({}, ...Object.values(comps(added).schemas)
+  .filter((s) => (s['x-adds-to'] as string[] | undefined)?.includes(`${file}#/components/schemas/${name}`)).map((s) => s.properties)) as Json;
+const withAdded = (file: string, name: string, s: Json): Json => {
+  const more = addedTo(file, name);
+  return Object.keys(more).length ? { ...s, properties: { ...(s.properties as Json), ...more } } : s;
+};
+/** 공표 차수로 열기(BH-dict-history-021 — 조각 DictChangePageExtraFields.focus 설명) */
+const PUB_PARAM = { name: 'pub', in: 'query', required: false, schema: { type: 'integer', minimum: 1 } };
+
 const OPS = Object.entries(paths(fragment)).flatMap(([path, item]) => Object.entries(item).map(([method, op]) => ({ path, method, op })));
 /** 문서가 조각보다 더 가질 수 있는 오류 — 가드 공통(FORBIDDEN: dict.view 거부 · 서비스 재검사, SESSION_ORIGIN_MISMATCH: 변경 요청의 출처 검사) */
 const EXTRA_OK = ['FORBIDDEN', 'SESSION_ORIGIN_MISMATCH'];
@@ -54,7 +65,7 @@ describe('[T-P2-202b] 사전 신청 검사 · 변경 내역 계약 조각 ↔ �
   it('매개변수 · 요청 본문 스키마가 같다', () => {
     for (const { path, method, op } of OPS) {
       const got = paths(exported)[path]![method]!;
-      expect(params(exported, got), path).toEqual(params(fragment, op));
+      expect(params(exported, got), path).toEqual([...params(fragment, op), ...(op.operationId === 'dictionaryListChanges' ? [PUB_PARAM] : [])].sort((a, b) => String(a.name).localeCompare(String(b.name))));
       expect(reqBody(got), path).toEqual(reqBody(op));
     }
   });
@@ -67,7 +78,7 @@ describe('[T-P2-202b] 사전 신청 검사 · 변경 내역 계약 조각 ↔ �
       expect(names.size).toBeGreaterThan(0);
       for (const n of names) {
         if (n === 'DictKind') expect(comps(exported).schemas[n]!.enum).toEqual(comps(fragment).schemas[n]!.enum);
-        else expect(comps(exported).schemas[n], n).toEqual(comps(fragment).schemas[n]);
+        else expect(comps(exported).schemas[n], n).toEqual(withAdded('dict-changes.openapi.json', n, comps(fragment).schemas[n]!));
       }
     }
   });

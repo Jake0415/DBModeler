@@ -79,16 +79,22 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/areas/{areaId}/versions/{ver}/std-align stdAlignList',
       'GET /api/v1/audit/events auditLogListEvents',
       'GET /api/v1/auth/me authGetMe',
+      'GET /api/v1/candidates candidatesList',
+      'GET /api/v1/candidates/{id} candidatesGet',
       'GET /api/v1/dict-batches dictBatchesList',
       'GET /api/v1/dict-batches/{id} dictBatchesGet',
       'GET /api/v1/dict-batches/{id}/files/{variant} dictBatchesDownload',
       'GET /api/v1/dict-batches/{id}/plan dictBatchesGetPlan',
       'GET /api/v1/dict-batches/{id}/rows dictBatchesListRows',
       'GET /api/v1/dictionary/changes dictionaryListChanges',
+      'GET /api/v1/dictionary/changes/export dictionaryExportChanges',
       'GET /api/v1/dictionary/check-context dictionaryGetCheckContext',
       'GET /api/v1/dictionary/common-editions dictionaryListCommonEditions',
+      'GET /api/v1/dictionary/purge-log dictionaryListPurged',
       'GET /api/v1/dictionary/search dictionarySearchItems',
       'GET /api/v1/dictionary/{kind}/{id} dictionaryGetItem',
+      'GET /api/v1/dictionary/{kind}/{id}/purge dictionaryCheckPurge',
+      'GET /api/v1/dictionary/{kind}/{id}/related dictionaryGetRelated',
       'GET /api/v1/events eventsSubscribe',
       'GET /api/v1/exports/{id} exportsGet',
       'GET /api/v1/exports/{id}/file exportsDownloadFile',
@@ -98,6 +104,9 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/model-imports/{id}/plan modelImportsGetPlan',
       'GET /api/v1/notifications notifyList',
       'GET /api/v1/notify-prefs notifyGetPrefs',
+      'GET /api/v1/publication-state publicationsGetState',
+      'GET /api/v1/publications publicationsList',
+      'GET /api/v1/publications/{round} publicationsGet',
       'GET /api/v1/search searchGlobal',
       'GET /api/v1/systems catalogListSystems',
       'GET /api/v1/systems/{code} catalogGetSystem',
@@ -130,6 +139,11 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/auth/login authLogin',
       'POST /api/v1/auth/logout authLogout',
       'POST /api/v1/auth/password authChangePassword',
+      'POST /api/v1/candidates candidatesRegister',
+      'POST /api/v1/candidates/{id}/guide candidatesGuide',
+      'POST /api/v1/candidates/{id}/link candidatesLink',
+      'POST /api/v1/candidates/{id}/reject candidatesReject',
+      'POST /api/v1/candidates/{id}/reopen candidatesReopen',
       'POST /api/v1/dict-batches dictBatchesUpload',
       'POST /api/v1/dict-batches/{id}/basket dictBatchesMarkBasket',
       'POST /api/v1/dict-batches/{id}/discard dictBatchesDiscard',
@@ -138,11 +152,14 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/dict-batches/{id}/submit dictBatchesSubmit',
       'POST /api/v1/dict-exports dictExportsCreate',
       'POST /api/v1/dictionary/check dictionaryCheckItems',
+      'POST /api/v1/dictionary/{kind}/{id}/purge dictionaryPurge',
+      'POST /api/v1/dictionary/{kind}/{id}/rediagnose dictionaryRediagnose',
       'POST /api/v1/judge-projection/rebuild judgeProjectionRebuild',
       'POST /api/v1/model-imports/{id}/commit modelImportsCommit',
       'POST /api/v1/model-imports/{id}/discard modelImportsDiscard',
       'POST /api/v1/model-imports/{id}/undo modelImportsUndo',
       'POST /api/v1/notifications/read notifyMarkRead',
+      'POST /api/v1/publications publicationsCreate',
       'POST /api/v1/systems catalogCreateSystem',
       'POST /api/v1/systems/{code}/areas areasCreate',
       'POST /api/v1/systems/{code}/model-imports modelImportsUpload',
@@ -248,7 +265,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(103);
+    expect(routes.filter((r) => !r.excluded).length).toBe(120);
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -267,6 +284,24 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'POST /api/v1/dictionary/check': 'dict.request',
       'GET /api/v1/dictionary/check-context': 'dict.request',
       'GET /api/v1/dictionary/{kind}/{id}': 'dict.view',
+      'GET /api/v1/candidates': 'dict.view',
+      'POST /api/v1/candidates': 'dict.request',
+      'GET /api/v1/candidates/{id}': 'dict.view',
+      'POST /api/v1/candidates/{id}/link': 'cand.decide',
+      'POST /api/v1/candidates/{id}/reject': 'cand.decide',
+      'POST /api/v1/candidates/{id}/guide': 'cand.decide',
+      'POST /api/v1/candidates/{id}/reopen': 'cand.decide',
+      // T-P3-202b 공표 · 영구 삭제 · 연관 재진단
+      'GET /api/v1/dictionary/changes/export': 'dict.view',
+      'GET /api/v1/dictionary/purge-log': ['dict.purge', 'audit.view'],
+      'GET /api/v1/dictionary/{kind}/{id}/purge': 'dict.purge',
+      'GET /api/v1/dictionary/{kind}/{id}/related': 'dict.view',
+      'POST /api/v1/dictionary/{kind}/{id}/purge': 'dict.purge',
+      'POST /api/v1/dictionary/{kind}/{id}/rediagnose': 'dict.view',
+      'GET /api/v1/publication-state': 'dict.view',
+      'GET /api/v1/publications': 'dict.view',
+      'GET /api/v1/publications/{round}': 'dict.view',
+      'POST /api/v1/publications': 'dict.publish',
       'GET /api/v1/systems': 'model.view',
       'POST /api/v1/systems': 'settings',
       'GET /api/v1/systems/{code}': 'model.view',
@@ -452,7 +487,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(103);
+      expect(await writeOpenApiDocument(file)).toBe(120);
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

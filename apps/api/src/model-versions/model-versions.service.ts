@@ -16,7 +16,7 @@ import { loadDoc, loadHist, loadRulesCtx, nextApprDocId, toApprovalDoc } from '.
 import { areaFor, type AreaInfo, type SystemInfo } from '../outputs/basis.js';
 import { appliedTypeRulesVer } from '../outputs/outputs.service.js';
 import { COLLAB_RPC, CollabRpcError, type CollabRpc } from './collab-rpc.client.js';
-import { blockedDetailOf, checkModelOf, runModelCheck, submitMetaOf, type ModelCheckRun } from './model-check.ctx.js';
+import { blockedDetailOf, checkModelOf, physModelFor, runModelCheck, submitMetaOf, type ModelCheckRun } from './model-check.ctx.js';
 import { badFormat, encodeItemsCursor, parseItemsQuery, parseSnapshotQuery, parseSubmit, parseVer } from './model-versions-input.js';
 import {
   baseBody, docAtSeq, docsOfSnapshots, metaOf, notifyVersion, openModelDocId, snapRow, snapRowsByHash, snapRowsByIds, versionRow, versionRows, type SnapRow, type VersionRow,
@@ -338,7 +338,7 @@ export class ModelVersionsService {
       record: (p, f) => this.recordFreeze(p, f),
       build: (p, f) => this.buildAt(p, f),
       check: async (p, _f, b) => {
-        const run = await runModelCheck(this.db, b.model, defaultCheckPolicy(), p.system.dbms);
+        const run = await runModelCheck(this.db, b.model, defaultCheckPolicy(), p.system.dbms, { phys: await physModelFor(this.db, p.area.id, b.body) });
         return { detail: blockedDetailOf(run.result), stdJudged: run.result.stdJudged, run };
       },
       commit: (p, f, b, c) => this.commitSubmit(p, f, b, c),

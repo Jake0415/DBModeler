@@ -7,7 +7,7 @@ import { sql } from 'drizzle-orm';
 import * as Y from 'yjs';
 import {
   MIN_SCHEMA_VER, SCHEMA_VER, allPick, checkpointApply, checkpointDiff, checkpointPick, entitiesMap, isSupportedSchemaVer, memosMap, relationsMap, rowItemKeys, toSnapshot, viewsMap,
-  type BatchRequest, type BatchReviewItem, type CheckpointRestorePayload, type CheckpointRow, type LiveItems, type Snapshot,
+  type BatchRequest, type BatchReviewItem, type CheckpointListedKind, type CheckpointRestorePayload, type CheckpointRow, type LiveItems, type Snapshot,
 } from '@neodb/model-doc';
 import type { Db, DbTx } from '@neodb/db';
 import { docFromBase } from '../../doc-ctl.js';
@@ -17,7 +17,12 @@ import { replyOf, rowsOf } from './shared.js';
 const payloadOf = (req: BatchRequest): CheckpointRestorePayload => req.payload as CheckpointRestorePayload;
 
 /** prepare 결과 — 되돌릴 시점의 살아 있는 항목 */
-export interface CheckpointPrepared { cp: LiveItems }
+export interface CheckpointPrepared { cp: LiveItems; label?: string }
+
+/** 이름 없는 시점의 이름 — api checkpoints-core CHECKPOINT_KIND_LABEL과 같은 글자(api는 가져오지 않는다) */
+const KIND_LABEL: Record<CheckpointListedKind, string> = {
+  before_import: '가져오기 직전', before_bulk: '일괄 적용 직전', before_restore: '되돌리기 직전', daily_first: '하루 첫 저장', manual: '이름 붙인 시점',
+};
 
 /** 시점 상태(Yjs 갱신) → 스냅샷. 시점의 schema_ver가 읽을 수 있는 범위 밖이면 rejected(지금 SCHEMA_VER = 1 · 판 올림 함수 없음 — MIN_SCHEMA_VER 미만 · SCHEMA_VER 초과만 거부) */
 export function checkpointSnapshot(state: Uint8Array, schemaVer: number): Snapshot {
@@ -121,18 +126,18 @@ export const checkpointRestoreKind: BatchKindHandler = {
   async prepare(q, req, ctx): Promise<CheckpointPrepared> {
     const src = payloadOf(req).source;
     if (src.kind === 'checkpoint') {
-      const [r] = rowsOf<{ state: Buffer; schema_ver: number }>(await q.execute(sql`select state, schema_ver from model.ydoc_checkpoints
+      const [r] = rowsOf<{ state: Buffer; schema_ver: number; label: string | null }>(await q.execute(sql`select state, schema_ver, label from model.ydoc_checkpoints
         where area_id = ${ctx.areaId} and ver = ${ctx.ver} and seq = ${src.seq} and kind = ${src.cpKind}`));
       if (!r) throw new BatchError('not_found', {}, '되돌릴 시점이 없습니다');
-      return { cp: checkpointSnapshot(new Uint8Array(r.state), Number(r.schema_ver)) };
+      return { cp: checkpointSnapshot(new Uint8Array(r.state), Number(r.schema_ver)), label: r.label ?? KIND_LABEL[src.cpKind] };
     }
     const body = await confirmedBody(q, ctx.areaId, ctx.ver, src);
-    return { cp: confirmedSnapshot(body, { systemCode: '', area: ctx.areaId, ver: src.baseVer }) };
+    return { cp: confirmedSnapshot(body, { systemCode: '', area: ctx.areaId, ver: src.baseVer }), label: `v${src.baseVer} 확정본` };
   },
 
   build(doc, req, ctx, prepared) {
     const p = payloadOf(req);
-    const { cp } = prepared as CheckpointPrepared;
+    const { cp, label } = prepared as CheckpointPrepared;
     const rows = checkpointDiff(cp, doc);
     let keys: string[];
     if (p.mode === 'all') {
@@ -163,6 +168,7 @@ export const checkpointRestoreKind: BatchKindHandler = {
       applied: res.done.length,
       auditAfter: { mode: p.mode, source: p.source, applied: res.done.length, picked: keys.length },
       notice: { mode: p.mode },
+      ...(p.mode === 'all' ? { restoreAll: { label: label ?? p.label } } : {}),
     };
   },
 

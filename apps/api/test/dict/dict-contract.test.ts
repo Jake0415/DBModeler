@@ -37,6 +37,15 @@ function reachable(d: Json, root: unknown, out = new Set<string>()): Set<string>
 }
 const ok200 = (op: Json) => ((op.responses as Record<string, Json>)['200']!.content as Record<string, Json>)['application/json']!.schema;
 
+// T-P3-201 조각 dict-publish가 이 조각의 스키마에 더하는 칸(x-adds-to — 앱 문서에는 들어 있고 조각 원본에는 아직 없다, T-P3-202b)
+const added = read('../../../../packages/api-client/contract/fragments/dict-publish.openapi.json');
+const addedTo = (file: string, name: string): Json => Object.assign({}, ...Object.values(comps(added).schemas)
+  .filter((s) => (s['x-adds-to'] as string[] | undefined)?.includes(`${file}#/components/schemas/${name}`)).map((s) => s.properties)) as Json;
+const withAdded = (file: string, name: string, s: Json): Json => {
+  const more = addedTo(file, name);
+  return Object.keys(more).length ? { ...s, properties: { ...(s.properties as Json), ...more } } : s;
+};
+
 const OPS = Object.entries(paths(fragment)).map(([path, item]) => ({ path, op: item.get! }));
 
 describe('[T-P2-102] 사전 계약 조각 ↔ 내보낸 OpenAPI 문서', () => {
@@ -60,7 +69,7 @@ describe('[T-P2-102] 사전 계약 조각 ↔ 내보낸 OpenAPI 문서', () => {
       expect(ok200(paths(exported)[path]!.get!), path).toEqual(ok200(op));
       const names = reachable(fragment, ok200(op));
       expect(names.size).toBeGreaterThan(0);
-      for (const n of names) expect(comps(exported).schemas[n], n).toEqual(comps(fragment).schemas[n]);
+      for (const n of names) expect(comps(exported).schemas[n], n).toEqual(withAdded('dict.openapi.json', n, comps(fragment).schemas[n]!));
     }
   });
 

@@ -1,6 +1,6 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, Post, Query, Req, Res } from '@nestjs/common';
 import { ApiBody, ApiHeader, ApiOkResponse, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
-import type { FastifyReply } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Actor } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
 import { Errors } from '../common/error-meta.js';
@@ -9,6 +9,10 @@ import { DictService } from './dict.service.js';
 import { DictCheckService } from './dict-check.service.js';
 import { DICT_CHANGES_OPS as COPS } from './dict-changes-contract.js';
 import { DICT_CHECK_CONTEXT_OPS as XOPS } from './dict-check-context-contract.js';
+import { DICT_PUBLISH_OPS as POPS } from './dict-publish-contract.js';
+import { DictHistoryService } from './dict-history.service.js';
+import { DictPurgeService } from './dict-purge.service.js';
+import { DictRelatedService } from './dict-related.service.js';
 import { parseItemParams, parseSearchQuery } from './dict.query.js';
 import { DICT_OPS } from './dict-ops.js';
 
@@ -18,7 +22,10 @@ import { DICT_OPS } from './dict-ops.js';
  */
 @Controller('dictionary')
 export class DictionaryController {
-  constructor(private readonly dict: DictService, private readonly checks: DictCheckService) {}
+  constructor(
+    private readonly dict: DictService, private readonly checks: DictCheckService,
+    private readonly history: DictHistoryService, private readonly purges: DictPurgeService, private readonly rel: DictRelatedService,
+  ) {}
 
   // 신청 미리 검사(T-P2-202b, D-036) — 계약 조각 dict-changes.openapi.json. 읽기만(감사 · 멱등 없음), 200
   @Can('dict.request')
@@ -58,12 +65,40 @@ export class DictionaryController {
   @ApiQuery(COPS.dictionaryListChanges.params.q)
   @ApiQuery(COPS.dictionaryListChanges.params.act)
   @ApiQuery(COPS.dictionaryListChanges.params.per)
+  @ApiQuery(COPS.dictionaryListChanges.params.pub)
   @ApiQuery(COPS.dictionaryListChanges.params.page)
   @ApiQuery(COPS.dictionaryListChanges.params.limit)
   @ApiOkResponse({ description: '변경 내역 한 쪽', schema: ref('DictChangePage') })
   @Get('changes')
   listChanges(@CurrentActor() me: Actor, @Query() query: Record<string, unknown>) {
-    return this.checks.listChanges(me, query ?? {});
+    return this.history.list(me, query ?? {});
+  }
+
+  // 변경 내역 내려받기(T-P3-202b) — 감사를 남긴 뒤에만 파일을 준다
+  @Can('dict.view')
+  @Errors('VALIDATION_FORMAT', 'SERVER_AUDIT_FAILED', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['dictionary'], summary: POPS.dictionaryExportChanges.summary, description: POPS.dictionaryExportChanges.description })
+  @ApiQuery(POPS.dictionaryExportChanges.params.q)
+  @ApiQuery(POPS.dictionaryExportChanges.params.act)
+  @ApiQuery(POPS.dictionaryExportChanges.params.per)
+  @ApiOkResponse({ description: POPS.dictionaryExportChanges.ok.description, headers: POPS.dictionaryExportChanges.ok.headers as never, content: POPS.dictionaryExportChanges.ok.content as never })
+  @Get('changes/export')
+  async exportChanges(@CurrentActor() me: Actor, @Query() query: Record<string, unknown>, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    const f = await this.history.exportCsv(me, query ?? {}, req.ip ?? null);
+    void reply.header('Content-Type', 'text/csv; charset=utf-8').header('Content-Disposition', f.disposition).header('Cache-Control', 'no-store');
+    return f.body;
+  }
+
+  // 영구 삭제 로그(T-P3-202b)
+  @Can('dict.purge', 'audit.view')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'VALIDATION_FORMAT', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['dictionary'], summary: POPS.dictionaryListPurged.summary, description: POPS.dictionaryListPurged.description })
+  @ApiQuery(POPS.dictionaryListPurged.params.cursor)
+  @ApiQuery(POPS.dictionaryListPurged.params.limit)
+  @ApiOkResponse({ description: POPS.dictionaryListPurged.ok.description, schema: ref('PurgeLogPage') })
+  @Get('purge-log')
+  listPurged(@CurrentActor() me: Actor, @Query() query: Record<string, unknown>) {
+    return this.purges.log(me, query ?? {});
   }
 
   @Can('dict.view')
@@ -109,5 +144,65 @@ export class DictionaryController {
   getItem(@CurrentActor() me: Actor, @Param('kind') kind: string, @Param('id') id: string) {
     const p = parseItemParams(kind, id);
     return this.dict.getItem(me, p.kind, p.id);
+  }
+
+  // 영구 삭제 · 연관 재진단(T-P3-202b) — 계약 조각 dict-publish.openapi.json
+  @Can('dict.purge')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'NOT_FOUND', 'VALIDATION_FORMAT', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['dictionary'], summary: POPS.dictionaryCheckPurge.summary, description: POPS.dictionaryCheckPurge.description })
+  @ApiParam(POPS.dictionaryCheckPurge.params.kind as never)
+  @ApiParam(POPS.dictionaryCheckPurge.params.id)
+  @ApiOkResponse({ description: POPS.dictionaryCheckPurge.ok.description, headers: POPS.dictionaryCheckPurge.ok.headers as never, schema: ref('PurgeCheck') })
+  @Get(':kind/:id/purge')
+  async checkPurge(@CurrentActor() me: Actor, @Param('kind') kind: string, @Param('id') id: string, @Res({ passthrough: true }) reply: FastifyReply) {
+    const p = parseItemParams(kind, id);
+    const r = await this.purges.check(me, p.kind, p.id);
+    void reply.header('ETag', String(r.ver));
+    return r;
+  }
+
+  @Can('dict.purge')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'SERVER_AUDIT_FAILED', 'VALIDATION_REQUIRED_INPUT', 'NOT_FOUND', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['dictionary'], summary: POPS.dictionaryPurge.summary, description: POPS.dictionaryPurge.description })
+  @ApiParam(POPS.dictionaryPurge.params.kind as never)
+  @ApiParam(POPS.dictionaryPurge.params.id)
+  @ApiHeader(POPS.dictionaryPurge.params['If-Match'])
+  @ApiBody({ required: true, schema: ref('PurgeRequest') })
+  @ApiOkResponse({ description: POPS.dictionaryPurge.ok.description, schema: ref('PurgeLogEntry') })
+  @ApiResponse({ status: 409, description: '충돌', schema: ref('PurgeConflict') })
+  @HttpCode(200)
+  @Post(':kind/:id/purge')
+  purge(
+    @CurrentActor() me: Actor, @Param('kind') kind: string, @Param('id') id: string, @Headers('if-match') ifMatch: string | undefined, @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const p = parseItemParams(kind, id);
+    return this.purges.purge(me, p.kind, p.id, ifMatch, body, { ip: req.ip ?? null, rev: req.session?.rev ?? null });
+  }
+
+  @Can('dict.view')
+  @Errors('NOT_FOUND', 'VALIDATION_FORMAT', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['dictionary'], summary: POPS.dictionaryGetRelated.summary, description: POPS.dictionaryGetRelated.description })
+  @ApiParam(POPS.dictionaryGetRelated.params.kind as never)
+  @ApiParam(POPS.dictionaryGetRelated.params.id)
+  @ApiOkResponse({ description: POPS.dictionaryGetRelated.ok.description, schema: ref('DictRelated') })
+  @Get(':kind/:id/related')
+  getRelated(@CurrentActor() me: Actor, @Param('kind') kind: string, @Param('id') id: string) {
+    const p = parseItemParams(kind, id);
+    return this.rel.get(me, p.kind, p.id);
+  }
+
+  @Can('dict.view')
+  @Errors('NOT_FOUND', 'VALIDATION_FORMAT', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['dictionary'], summary: POPS.dictionaryRediagnose.summary, description: POPS.dictionaryRediagnose.description })
+  @ApiParam(POPS.dictionaryRediagnose.params.kind as never)
+  @ApiParam(POPS.dictionaryRediagnose.params.id)
+  @ApiOkResponse({ description: POPS.dictionaryRediagnose.ok.description, schema: ref('DictRelated') })
+  @ApiResponse({ status: 409, description: '충돌', schema: ref('ActorConflict') })
+  @HttpCode(200)
+  @Post(':kind/:id/rediagnose')
+  rediagnose(@CurrentActor() me: Actor, @Param('kind') kind: string, @Param('id') id: string) {
+    const p = parseItemParams(kind, id);
+    return this.rel.rediagnose(me, p.kind, p.id);
   }
 }

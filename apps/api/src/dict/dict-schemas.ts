@@ -68,6 +68,10 @@ export const DICT_SCHEMAS = {
       "ver"
     ],
     "properties": {
+      "life": {
+        "$ref": "#/components/schemas/DictLife",
+        "description": "생애 — archived(삭제 보관)는 검색어가 있을 때만 목록에 나온다(BH-dictionary-033)"
+      },
       "id": {
         "type": "string"
       },
@@ -608,6 +612,38 @@ export const DICT_SCHEMAS = {
       "pending"
     ],
     "properties": {
+      "life": {
+        "$ref": "#/components/schemas/DictLife"
+      },
+      "relatedTotal": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "연관 탭 건수"
+      },
+      "deleteDoc": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "visible"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "visible": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "삭제 보관이면 삭제가 반영된 문서"
+      },
       "id": {
         "type": "string"
       },

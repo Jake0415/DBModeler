@@ -157,13 +157,15 @@ export class ModelEditService {
     });
   }
 
-  /** RPC 호출 — 전송 실패(시간 초과 · 연결 실패 · 200 아님 · 모양 틀림)는 503(바꾸지 않았거나 결과를 모름 — 같은 요청을 다시 보내면 안전) */
+  /** RPC 호출 — 감사 실패(500 audit_failed)는 SERVER_AUDIT_FAILED, 그 밖의 전송 실패(시간 초과 · 연결 실패 · 200 아님 · 모양 틀림)는 503(바꾸지 않았거나 결과를 모름 — 같은 요청을 다시 보내면 안전) */
   private async call<T>(fn: () => Promise<T>, r: Ready, op: string): Promise<T> {
     try {
       return await fn();
     } catch (e) {
       if (!(e instanceof CollabRpcError)) throw e;
       this.log.warn(`${op} 실패 — ${r.area.id} v${r.ver}: ${e.message}`);
+      // 감사를 남기지 못해 collab이 전부 되돌렸다 — 결과를 모르는 전송 실패와 다르다
+      if (e.outcome.kind === 'http' && e.outcome.status === 500 && e.code === 'audit_failed') throw fail('SERVER_AUDIT_FAILED', { verb: '바꾸' });
       throw fail('SERVER_UNAVAILABLE');
     }
   }

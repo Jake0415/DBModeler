@@ -37,7 +37,7 @@ export interface BatchDeps {
 }
 
 /** 재응답한 묶음이 열린 문서에 없다(문서 순번이 그 묶음보다 뒤처짐) — 메모리가 DB보다 뒤라 무효화한다(TP2403b-01) */
-function dropIfBehind(deps: BatchDeps, name: string, reply: BatchReply, tag: string): void {
+export function dropIfBehind(deps: Pick<BatchDeps, 'ctls' | 'log'>, name: string, reply: Pick<BatchReply, 'seqTo'>, tag: string): void {
   const ctl = deps.ctls.get(name);
   if (!ctl || ctl.dead || ctl.lastSeq >= reply.seqTo) return;
   deps.log(`${tag} — 재응답한 묶음(순번 ${reply.seqTo})이 열린 문서(순번 ${ctl.lastSeq})에 없음 — 문서 무효화`);
@@ -45,7 +45,7 @@ function dropIfBehind(deps: BatchDeps, name: string, reply: BatchReply, tag: str
 }
 
 /** 그 문서에 진행 중인 묶음이 있으면 쓰기 문이 열릴 때까지(기한 · 종료 취소까지) 기다린다 — 열렸거나 없으면 true */
-async function gateOpened(deps: BatchDeps, name: string, deadline: number): Promise<boolean> {
+export async function gateOpened(deps: Pick<BatchDeps, 'ctls' | 'now' | 'signal'>, name: string, deadline: number): Promise<boolean> {
   const now = deps.now ?? Date.now;
   for (;;) {
     const gate = deps.ctls.get(name)?.writeGate;
@@ -133,21 +133,26 @@ export async function runBatch(deps: BatchDeps, areaId: string, ver: number, bod
     const target = await deps.store.readTarget(areaId, ver);
     if (!target) return fail('not_found');
     // 빠른 멱등 재응답 · 업무 상태 확인(종결 상태는 바뀌지 않는다 — 묶음 트랜잭션 안에서 잠근 뒤 다시 본다). 묶음 행 rev가 다르면 문서를 보기 전에 409 stale
-    const replay = await deps.store.db.transaction(async (tx) => {
-      const r = await h.replay(tx, req);
-      if (r) return r;
-      try {
-        await h.check(tx, req, { areaId, ver, changeBatchId: '', at: '' });
-      } catch (e) {
-        // TP2503c-02: 같은 키의 첫 묶음이 위 조회 뒤 커밋되고 그 뒤 업무 상태(예: 판정 세대)가 바뀌었을 수 있다 — stale로 끝내기 전에 첫 결과를 다시 본다(문장마다 새 스냅샷)
-        if (e instanceof BatchError && e.code === 'stale') {
-          const again = await h.replay(tx, req);
-          if (again) return again;
+    // F-602: 이 조회도 묶음 기한 · 종료 신호 안에서(replayWithin) — 잠긴 표를 기다리느라 api 호출 기한을 넘기지 않게
+    const fast: BatchKindHandler = {
+      ...h,
+      async replay(tx, r0) {
+        const r = await h.replay(tx, r0);
+        if (r) return r;
+        try {
+          await h.check(tx, r0, { areaId, ver, changeBatchId: '', at: '' });
+        } catch (e) {
+          // TP2503c-02: 같은 키의 첫 묶음이 위 조회 뒤 커밋되고 그 뒤 업무 상태(예: 판정 세대)가 바뀌었을 수 있다 — stale로 끝내기 전에 첫 결과를 다시 본다(문장마다 새 스냅샷)
+          if (e instanceof BatchError && e.code === 'stale') {
+            const again = await h.replay(tx, r0);
+            if (again) return again;
+          }
+          throw e;
         }
-        throw e;
-      }
-      return null;
-    });
+        return null;
+      },
+    };
+    const replay = await replayWithin(deps.store.db, fast, req, now() + deps.cfg.batchTimeoutMs, now, deps.signal);
     const name = docName(areaId, ver);
     // 문서 밖 자료 미리 읽기(T-P2-406kc — 예: 되돌릴 시점 상태). 재응답이면 읽지 않는다
     const prepared = !replay && h.prepare ? await h.prepare(deps.store.db, req, { areaId, ver }) : undefined;
@@ -233,7 +238,7 @@ async function apply(
     };
     let res;
     try {
-      res = await (deps.runTx ?? runBatchTx)({ db: deps.store.db, areaId, ver, req, handler: h, ctx, built, update, keys: [...keys], seq, cpSeq, cpState: before, cpStats, deadline, now, signal: deps.signal });
+      res = await (deps.runTx ?? runBatchTx)({ db: deps.store.db, areaId, ver, req, handler: h, ctx, built, update, keys: [...keys], seq, cpSeq, cpState: before, cpStats, editors: () => ctl.userIds(), deadline, now, signal: deps.signal });
     } catch (e) {
       if (e instanceof CommitUnknownError) {
         // 커밋 결과 불명 — 쓰기 문을 닫은 채(end 전) 저장 행을 확인한다. 커밋됐으면 문서에 반영하고 성공, 확인할 수 없거나 없으면 문서를 무효화(DB에서 다시 적재)하고 503

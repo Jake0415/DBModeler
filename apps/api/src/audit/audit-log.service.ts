@@ -1,12 +1,12 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { and, desc, gte, inArray, like, lt, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, gte, inArray, like, lt, or, sql, type SQL } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { ROLE_NAME, apiError, type Actor } from '@neodb/domain';
 import { permOf } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError } from '../common/errors.js';
-import { AUDITOR_ACT_RULES, PURGE_ACT, actsOfKind, kindOfAct, type AuditListKind } from './kinds.js';
+import { AUDITOR_ACT_RULES, actsOfKind, kindOfAct, type AuditListKind } from './kinds.js';
 import { auditFilterFingerprint, encodeAuditCursor, escapeLike, periodStart, type AuditListQuery } from './query.js';
 import { searchNorm } from './search-norm.js';
 import { auditViewScope, type AuditViewScope } from './scope.js';
@@ -56,12 +56,11 @@ export interface AuditListPage {
   };
 }
 
-/** 보는 사람 범위 — 영구 삭제는 늘 빼고, 감리는 내려받기 · 공표 · 사전 반영만 */
-function scopeCond(scope: Exclude<AuditViewScope, 'none'>): SQL {
-  const base = ne(t.act, PURGE_ACT);
-  if (scope === 'all') return base;
+/** 보는 사람 범위 — 전체는 조건 없음, 감리는 내려받기 · 공표 · 사전 반영만 */
+function scopeCond(scope: Exclude<AuditViewScope, 'none'>): SQL | undefined {
+  if (scope === 'all') return undefined;
   const rules = AUDITOR_ACT_RULES.map((r) => like(t.act, r.prefix !== undefined ? `${escapeLike(r.prefix)}%` : `%${escapeLike(r.contains!)}%`));
-  return and(base, or(...rules))!;
+  return or(...rules);
 }
 
 /** 한 단어가 한 칸 안에서 맞는다 — 칸은 공백을 지운 정규화 값이라 띄어쓰기 차이를 흡수한다(목업 listMatch) */
@@ -102,8 +101,9 @@ export class AuditLogService {
     // 기간은 at 하한 조건으로만 — 월 파티션 가지치기(하한보다 오래된 파티션을 읽지 않는다).
     // 상한 없음 — 서버 시각 뒤 기록도 숨기지 않는다(그래서 미리 만든 다음 달 같은 서버 시각 뒤 파티션은 읽는다 — 빈 파티션은 비용이 거의 없다)
     const inScope = scopeCond(scope);
-    const inPeriod = and(inScope, from ? gte(t.at, from) : undefined)!;
-    const matched = and(inPeriod, kindCond(q.kind), searchCond(q.words))!;
+    // 조건이 하나도 없을 수 있다(전체 범위 · 전체 기간)
+    const inPeriod = and(inScope, from ? gte(t.at, from) : undefined);
+    const matched = and(inPeriod, kindCond(q.kind), searchCond(q.words));
     const page = q.cursor ? and(matched, sql`(${t.at}, ${t.id}) < (${q.cursor.at}::timestamptz, ${q.cursor.id}::bigint)`)! : matched;
 
     // 목록과 수를 한 시점에서 — 읽기 전용 · 반복 읽기 트랜잭션
@@ -118,11 +118,11 @@ export class AuditLogService {
           .where(page)
           .orderBy(desc(t.at), desc(t.id))
           .limit(q.limit + 1);
-        const count = async (w: SQL) => (await tx.select({ n: sql<number>`count(*)::int` }).from(t).where(w))[0]!.n;
+        const count = async (w: SQL | undefined) => (await tx.select({ n: sql<number>`count(*)::int` }).from(t).where(w))[0]!.n;
         const counts = {
           inPeriod: await count(inPeriod),
           matched: await count(matched),
-          older: from ? await count(and(inScope, lt(t.at, from))!) : 0,
+          older: from ? await count(and(inScope, lt(t.at, from))) : 0,
         };
         const more = rows.length > q.limit;
         const items = rows.slice(0, q.limit).map<AuditListItem>((r) => ({
