@@ -111,7 +111,14 @@ export function writeBasket(storage: Storage, uid: string, b: Basket, now: Date)
   return out;
 }
 
-export const newRowKey = () => `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+/**
+ * 이 탭(화면을 읽은 한 번)의 표시 — 무작위 64비트. 다른 탭 · 새로고침 앞뒤의 키와 겹치지 않게 한다.
+ * randomUUID는 보안 문맥(https · localhost)에서만 있어 getRandomValues를 쓴다.
+ */
+const TAB = [...crypto.getRandomValues(new Uint8Array(8))].map((x) => x.toString(16).padStart(2, '0')).join('');
+let rowSeq = 0;
+/** 바구니 행 키 — 시각 + 탭 표시 + 탭 안의 증가 번호. 같은 ms에 많은 행을 담아도 겹치지 않는다(겹치면 orderRows가 한 행을 잃는다 — F-761) */
+export const newRowKey = () => `b${Date.now().toString(36)}${TAB}${(rowSeq++).toString(36)}`;
 
 /** 같은 항목 — 같은 id(도메인분류와 사전 항목은 id 체계가 따로다), 신규끼리는 같은 종류 + 이름(목업 addToBasket) */
 const sameRow = (a: BasketRow, b: BasketRow) => (a.kind === 'class') === (b.kind === 'class') && (a.id ? a.id === b.id : !b.id && a.kind === b.kind && a.name === b.name);
