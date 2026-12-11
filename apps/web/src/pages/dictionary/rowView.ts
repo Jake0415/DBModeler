@@ -7,7 +7,7 @@
 import type { DictItemDetail, DictSearchItem, DictUsage } from '@neodb/api-client';
 import { DICT_KIND_NAME } from '@neodb/domain';
 
-export const pickable = (it: DictSearchItem): boolean => it.src === 'org' && !it.pending;
+export const pickable = (it: DictSearchItem): boolean => it.src === 'org' && !it.pending && it.life !== 'archived';
 
 export function pickWhy(it: DictSearchItem): string {
   if (it.src === 'common') return '공통 표준은 신청할 수 없습니다';

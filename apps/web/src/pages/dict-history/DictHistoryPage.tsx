@@ -4,19 +4,25 @@
  * - 행은 서버가 거르고 매긴 그대로(화면에서 다시 거르지 않음) · 값은 JSX 글자로만(BH-022)
  * - 주소 q · a(한글) · per · unpub(L-3) · 검색 150ms(L-2) · 건수 알림 500ms(L-5) · 빈 결과 · 오류(L-6)
  * - 질의 키에 화면을 열 때마다 새 번호 — 떠났다 와도 이전 열림의 늦은 응답을 쓰지 않고, 떠날 때 진행 중 요청은 취소한다(감사 로그와 같은 방식)
- * [공표] · [영구 삭제 로그] · 제정 차수 배지 · [내려받기]는 P3(공표 기록 · 영구 삭제 · 내보내기) — 누구에게도 그리지 않는다(조정자 결정 2026-12-08).
+ * - 공표(T-P3-204): 제정 차수 배지 · [공표](사전 화면 공표 창으로) · 공표 행 · ?pub= 강조 · [영구 삭제 로그](PurgeLog) · [내려받기](CSV — 서버가 거르고 감사에 남김)
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useNavigate, useNavigationType } from 'react-router';
-import type { DictChangePage } from '@neodb/api-client';
+import type { DictChangePage, DictChangePublishRow } from '@neodb/api-client';
 import { ERRORS, formatMessage, type ApiError } from '@neodb/domain';
-import { useApi, useMeData } from '../../context';
+import { useApi, useMeData, useToday } from '../../context';
+import { canNow } from '../../session/access';
 import { rawCodeOf } from '../../session/authError';
 import { authRedirect } from '../../session/authRedirect';
 import { failureSentence } from '../../session/failure';
 import { safeReturnTo } from '../../session/returnTo';
+import { useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
+import { fmtAt } from '../audit/rows';
+import { saveBlob } from '../ddl/outputsPort';
+import { roundBadge, usePublication } from '../dictionary/publication';
+import { PurgeRows, usePurgeLog } from './PurgeLog';
 import { DICT_NEED } from '../dictionary/DictionaryPage';
 import {
   ACT_CHIPS,
@@ -29,7 +35,9 @@ import {
   fromListChange,
   isFiltered,
   listQuery,
+  mergeRows,
   nextPageOf,
+  pubOf,
   readHistory,
   searchChip,
   toRow,
@@ -107,17 +115,36 @@ export function DictHistoryPage() {
   const qc = useQueryClient();
   const [visit] = useState(() => ++opened);
   const me = useMeData();
+  const today = useToday();
+  const toast = useToast();
   const loc = useLocation();
   const nav = useNavigate();
   const navType = useNavigationType();
   // 여는 때 한 번만 읽는다(목업 45줄) — 그 뒤 주소는 화면 상태를 따라 쓴다
-  const [init] = useState(() => readHistory(loc.search));
+  // 공표 차수 링크(?pub= · #pub-)는 기간을 정하지 않았으면 전체 기간으로 연다
+  const hl = pubOf(loc.search, loc.hash);
+  const [init] = useState(() => {
+    const f = readHistory(loc.search);
+    const p = new URLSearchParams(loc.search);
+    return hl && !p.has('per') && !p.get('unpub') ? { ...f, per: 'all' as const } : f;
+  });
   const [text, setText] = useState(init.q);
   const [filters, setFilters] = useState<HistoryFilters>(init);
   const searchRef = useRef<HTMLInputElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   const focusAfter = useRef(false);
   const sentinel = useRef<HTMLTableRowElement>(null);
+  /** 영구 삭제 로그를 보는 중인가 — 조건을 바꾸면 변경 내역으로 돌아간다(목업 draw) */
+  const [log, setLog] = useState(false);
+  // 같은 화면에서 다른 공표 링크로 바뀌면 전체 기간으로 다시 본다
+  const hlSeen = useRef(hl);
+  useEffect(() => {
+    if (hlSeen.current === hl) return;
+    hlSeen.current = hl;
+    if (!hl) return;
+    setLog(false);
+    setFilters((f) => ({ ...f, per: 'all' }));
+  }, [hl]);
 
   // L-2: 입력 뒤 150ms에 서버로 — 키가 바뀌면 이전 요청은 다른 키라 새 결과를 덮지 않는다
   useEffect(() => {
@@ -134,14 +161,16 @@ export function DictHistoryPage() {
 
   const key = [filters.q.trim(), filters.a, filters.per].join('|');
   const list = useInfiniteQuery<DictChangePage, ListError>({
-    queryKey: ['dict', 'changes', me.id, key, visit],
-    initialPageParam: 1,
+    queryKey: ['dict', 'changes', me.id, key, visit, hl],
+    // 공표 링크면 첫 요청은 그 공표 행이 있는 쪽(서버가 page로 알려 준다) — 앞쪽은 [앞 변경 더 보기]로
+    initialPageParam: hl ? 'pub' : 1,
     queryFn: async ({ pageParam, signal }) => {
-      const r = await api.call('dictionaryListChanges', { query: listQuery(filters, pageParam as number), signal });
+      const r = await api.call('dictionaryListChanges', { query: pageParam === 'pub' ? { ...listQuery(filters, 1), pub: hl } : listQuery(filters, pageParam as number), signal });
       if (!r.ok) throw new ListError(r.status, r.error);
       return r.data;
     },
     getNextPageParam: (_last, all) => nextPageOf(all).next,
+    getPreviousPageParam: (p) => ((p.page ?? 1) > 1 ? p.page! - 1 : undefined),
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === me.id ? prev : undefined),
     retry: false,
     refetchOnReconnect: false,
@@ -154,7 +183,7 @@ export function DictHistoryPage() {
   const filtered = isFiltered(filters);
   const pages = list.data?.pages;
   const first = pages?.[0] ?? null;
-  const rows = useMemo(() => (pages ? pages.flatMap((p) => p.items).map((c) => toRow(fromListChange(c))) : []), [pages]);
+  const rows = useMemo(() => (pages ? pages.flatMap(mergeRows) : []), [pages]);
   const capped = pages ? nextPageOf(pages).capped : false;
   const refetching = list.isPlaceholderData || (list.isFetching && !list.isFetchingNextPage && !!pages);
   const live = useLiveCount(first && !refetching ? `${first.total}건` : null);
@@ -165,7 +194,7 @@ export function DictHistoryPage() {
   const top = useRef(0);
   const [restore] = useState(() => {
     const k = keptBy.get(qc);
-    return navType === 'POP' && k && k.uid === me.id && k.key === key ? k : null;
+    return navType === 'POP' && !hl && k && k.uid === me.id && k.key === key ? k : null;
   });
   const restoring = useRef(restore);
   const leave = useRef({ uid: me.id, key, pages: 0 });
@@ -195,16 +224,42 @@ export function DictHistoryPage() {
     top.current = want.top;
   }, [pages, key, list.isFetching, hasNextPage, isFetchNextPageError, fetchNextPage]);
 
+  // 공표 링크(BH-dict-history-021): 그 공표 행, 없으면 그 차수의 첫 변경 행을 가운데로 · 포커스 — 차수마다 한 번
+  const focus = (hl && pages?.find((p) => p.focus?.round === hl)?.focus) || null;
+  const hit = !!focus && rows.some((r) => r.pub?.round === hl);
+  const shown = useRef(0);
+  useEffect(() => {
+    if (!hl || shown.current === hl || !pages || list.isPlaceholderData) return;
+    shown.current = hl;
+    const tr = document.getElementById(`pub-${hl}`) ?? document.querySelector<HTMLElement>('#cb tr[data-hl]');
+    if (!tr) return;
+    tr.scrollIntoView?.({ block: 'center' });
+    tr.tabIndex = -1;
+    tr.focus({ preventScroll: true });
+  }, [hl, pages, list.isPlaceholderData]);
+  // 표시를 지우면 같은 차수를 다시 열 수 있게
+  useEffect(() => {
+    if (!hl) shown.current = 0;
+  }, [hl]);
+
+  // 머리: 공표 차수 · 영구 삭제 로그 · 내려받기
+  const publication = usePublication();
+  const unpub = publication.data?.pending.changes ?? 0;
+  const canPublish = canNow(me, 'dict.publish', today);
+  const canLog = canNow(me, 'dict.purge', today) || canNow(me, 'audit.view', today);
+  const purgeLog = usePurgeLog(log && canLog);
+  const downloading = useRef(false);
+
   // L-7: 표 끝 감시 행에 닿으면 다음 쪽 — 이어 받기 실패가 보이는 동안은 멈춘다([다시 시도]로만)
   useEffect(() => {
     const el = sentinel.current;
-    if (!el || !hasNextPage || isFetchNextPageError || typeof IntersectionObserver === 'undefined') return;
+    if (log || !el || !hasNextPage || isFetchNextPageError || typeof IntersectionObserver === 'undefined') return;
     const io = new IntersectionObserver((es) => {
       if (es.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage();
     });
     io.observe(el);
     return () => io.disconnect();
-  }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage, rows.length]);
+  }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage, rows.length, log]);
 
   // 지운 뒤 포커스 — 남은 칩, 없으면 검색 칸(목업 91줄).
   // F-634: 레이아웃 효과로 — 앞 렌더의 미뤄진 효과가 [지우기] 클릭 직후 옛 화면(지울 칩이 남은 DOM)에서 먼저 돌아 곧 사라질 칩에 포커스를 주던 경합을 막는다
@@ -221,8 +276,37 @@ export function DictHistoryPage() {
     if (r) return <Navigate to={r.to} replace state={r.state} />;
   }
 
-  const setAct = (a: Act) => setFilters((x) => ({ ...x, a }));
-  const setPer = (per: Per) => setFilters((x) => ({ ...x, per }));
+  const setAct = (a: Act) => {
+    setLog(false);
+    setFilters((x) => ({ ...x, a }));
+  };
+  const setPer = (per: Per) => {
+    setLog(false);
+    setFilters((x) => ({ ...x, per }));
+  };
+  const total = first?.total ?? 0;
+  /** [내려받기] — 지금 조건 그대로 서버가 만든 CSV(감사도 서버) */
+  const download = async () => {
+    if (downloading.current) return;
+    downloading.current = true;
+    try {
+      const { page: _p, limit: _l, ...query } = listQuery(filters, 1);
+      const r = await api.request<Blob>('GET', '/api/v1/dictionary/changes/export', { query, responseType: 'blob' });
+      if (!r.ok) {
+        const to = r.status === 401 ? authRedirect(r.status, r.error, safeReturnTo(loc.pathname + loc.search)) : null;
+        if (to) return void nav(to.to, { replace: true, state: to.state });
+        return toast(r.status === 403 ? r.error.message : failureSentence('내려받지 못했습니다', r.status >= 500 || r.status === 0 ? undefined : r.error), 'danger');
+      }
+      const name = r.fileName || `표준사전_변경내역_${PN[filters.per].replace(/[: ]/g, '')}_${total}건.csv`;
+      saveBlob(r.data, name);
+      const n = /_(\d+)건\.csv$/.exec(name)?.[1] ?? total;
+      const q = filters.q.trim();
+      const flt = [PN[filters.per], filters.a && `종류 ${filters.a}`, q && `검색 ‘${q}’`].filter(Boolean).join(' · ');
+      toast(`${name}을(를) 내려받았습니다 — ${n}건 · 필터: ${flt}(파일 첫 줄) · 감사 로그에 기록`, 'success');
+    } finally {
+      downloading.current = false;
+    }
+  };
   const clear = (k: 'q' | 'a' | 'all') => {
     if (k === 'q' || k === 'all') setText('');
     setFilters((x) => (k === 'all' ? DEFAULT_HISTORY : k === 'q' ? { ...x, q: '' } : { ...x, a: '' }));
@@ -242,51 +326,72 @@ export function DictHistoryPage() {
   const headCount = first && !refetching ? countText(first, filtered) : list.isFetching ? '불러오는 중' : null;
 
   let body;
-  if (list.isError && !list.isFetchNextPageError) body = <FailRow error={list.error} onRetry={() => void list.refetch()} />;
+  if (log) body = <PurgeRows q={purgeLog} />;
+  else if (list.isError && !list.isFetchNextPageError && !list.isFetchPreviousPageError) body = <FailRow error={list.error} onRetry={() => void list.refetch()} />;
   else if (!pages || !first) body = <Skeleton />;
   else if (rows.length === 0) body = <EmptyRow kind={emptyKind(first, filters)} per={filters.per} onClear={() => clear('all')} onAll={() => setPer('all')} />;
   else
     body = (
       <>
-        {rows.map((r, i) => (
-          <tr key={`${r.doc.text}-${i}`}>
-            <td className="mono">{r.at}</td>
-            <td>
-              <b>{r.item}</b>
-              {r.itemId ? <div className="caption faint mono">{r.itemId}</div> : null}
-            </td>
-            <td>{r.kind}</td>
-            <td>
-              <span className={r.badge.cls}>{r.badge.text}</span>
-            </td>
-            <td className="caption">{r.origin}</td>
-            <td className="mono">{r.ver}</td>
-            <td className="caption wrap">
-              {r.fields.length
-                ? r.fields.map((f, j) => (
-                    <span key={j}>
-                      {j ? <br /> : null}
-                      {f.label}: <span className="old-v">{f.before}</span>
-                      {f.after}
-                    </span>
-                  ))
-                : r.empty}
-            </td>
-            <td>
-              {r.doc.href ? (
-                <Link className="mono" to={r.doc.href}>
-                  {r.doc.text}
-                </Link>
-              ) : (
-                r.doc.text
-              )}
-            </td>
-            <td className="caption">{r.by}</td>
-            <td>
-              <span className="caption muted">{r.pub}</span>
+        {list.hasPreviousPage ? (
+          <tr>
+            <td colSpan={COLS} className="caption muted u-tc">
+              {list.isFetchPreviousPageError ? `${failText(list.error)} ` : null}
+              <button className="btn sm ghost" type="button" disabled={list.isFetchingPreviousPage} onClick={() => void list.fetchPreviousPage()}>
+                앞 변경 더 보기
+              </button>
             </td>
           </tr>
-        ))}
+        ) : null}
+        {rows.map((row, i) => {
+          if (row.pub) return <PublishTr key={`pub-${row.pub.round}`} p={row.pub} on={row.pub.round === hl} />;
+          const r = toRow(fromListChange(row.change));
+          const mark = !!focus && !hit && row.change.pub === hl;
+          return (
+            <tr key={`${r.doc.text}-${i}`} {...(mark ? { className: 'sel', 'data-hl': '1' } : {})}>
+              <td className="mono">{r.at}</td>
+              <td>
+                <b>{r.item}</b>
+                {r.itemId ? (
+                  <div className="caption faint mono">
+                    {r.itemId}
+                    {row.change.use ? ` · 사용처 ${row.change.use}` : ''}
+                  </div>
+                ) : null}
+              </td>
+              <td>{r.kind}</td>
+              <td>
+                <span className={r.badge.cls}>{r.badge.text}</span>
+              </td>
+              <td className="caption">{r.origin}</td>
+              <td className="mono">{r.ver}</td>
+              <td className="caption wrap">
+                {r.fields.length
+                  ? r.fields.map((f, j) => (
+                      <span key={j}>
+                        {j ? <br /> : null}
+                        {f.label}: <span className="old-v">{f.before}</span>
+                        {f.after}
+                      </span>
+                    ))
+                  : r.empty}
+              </td>
+              <td>
+                {r.doc.href ? (
+                  <Link className="mono" to={r.doc.href}>
+                    {r.doc.text}
+                  </Link>
+                ) : (
+                  r.doc.text
+                )}
+              </td>
+              <td className="caption">{r.by}</td>
+              <td>
+                <span className={row.change.pub ? 'num muted' : 'caption muted'}>{r.pub}</span>
+              </td>
+            </tr>
+          );
+        })}
         {list.isFetchNextPageError ? <FailRow error={list.error} onRetry={() => void list.fetchNextPage()} /> : null}
         {list.hasNextPage ? (
           <tr ref={sentinel} aria-hidden="true">
@@ -309,6 +414,36 @@ export function DictHistoryPage() {
     <>
       <div className="page-header">
         <h1>표준 사전 변경 내역</h1>
+        {publication.data ? (
+          <span className="badge" id="pubtag">
+            {roundBadge(publication.data)}
+          </span>
+        ) : null}
+        <div className="actions">
+          {canLog ? (
+            <button className="btn" type="button" id="b-purge" onClick={() => setLog(true)}>
+              영구 삭제 로그
+            </button>
+          ) : null}
+          <button className="btn" type="button" id="b-xls" disabled={!total} title={total ? '지금 필터 결과를 CSV(엑셀에서 열림)로 내려받습니다' : '내려받을 변경이 없습니다'} onClick={() => void download()}>
+            {first ? `내려받기 (${total}건)` : '내려받기'}
+          </button>
+          {canPublish && publication.data ? (
+            <Link
+              className={unpub ? 'btn primary' : 'btn primary disabled'}
+              id="b-pub"
+              to="/dictionary#publish"
+              aria-disabled={unpub ? undefined : true}
+              onClick={(e) => {
+                if (unpub) return;
+                e.preventDefault();
+                toast('직전 공표 이후 승인된 변경이 없습니다', 'info');
+              }}
+            >
+              {`공표 (미공표 ${unpub}건)`}
+            </Link>
+          ) : null}
+        </div>
       </div>
       {/* 사전 화면 탭 줄 + 화면 안내(BH-_shell-053 · 056) */}
       <DictTabs />
@@ -326,7 +461,10 @@ export function DictHistoryPage() {
             aria-label="항목, 항목 ID, 신청번호, 처리자 찾기"
             maxLength={100}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setLog(false);
+              setText(e.target.value);
+            }}
             onKeyDown={onSearchKey}
           />
         </div>
@@ -347,31 +485,67 @@ export function DictHistoryPage() {
         </select>
       </div>
       <div className="listhead" id="lh" ref={headRef}>
-        {headCount !== null ? (
+        {log ? (
           <>
-            <b className="u-fg">{headCount}</b> ·{' '}
+            <b className="u-fg">영구 삭제 로그{purgeLog.data ? ` ${purgeLog.data.pages[0]!.total}건` : ''}</b> · 수행자·사유·근거 결재 — 항목과 개별 이력은 지워지고 이 기록과 결재 기록만 남습니다{' '}
+            <button
+              className="btn ghost sm"
+              type="button"
+              id="back-list"
+              onClick={() => {
+                setLog(false);
+                document.getElementById('b-purge')?.focus();
+              }}
+            >
+              변경 내역으로
+            </button>
           </>
-        ) : null}
-        {PN[filters.per]} · 최근 순
-        {fchips.length ? (
+        ) : (
           <>
-            {' '}
-            <span className="fchips">
-              {fchips.map(([k, l]) => (
-                <button key={k} type="button" className="fchip" data-hclr={k} aria-label={`${l} 필터 지우기`} onClick={() => clear(k)}>
-                  {l}
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                    <path d="M18 6 6 18M6 6l12 12" />
-                  </svg>
-                </button>
-              ))}
-              <button type="button" className="btn ghost sm" data-hclr="all" onClick={() => clear('all')}>
-                모두 지우기
-              </button>
-            </span>
+            {headCount !== null ? (
+              <>
+                <b className="u-fg">{headCount}</b> ·{' '}
+              </>
+            ) : null}
+            {PN[filters.per]} · 최근 순
+            {fchips.length ? (
+              <>
+                {' '}
+                <span className="fchips">
+                  {fchips.map(([k, l]) => (
+                    <button key={k} type="button" className="fchip" data-hclr={k} aria-label={`${l} 필터 지우기`} onClick={() => clear(k)}>
+                      {l}
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                        <path d="M18 6 6 18M6 6l12 12" />
+                      </svg>
+                    </button>
+                  ))}
+                  <button type="button" className="btn ghost sm" data-hclr="all" onClick={() => clear('all')}>
+                    모두 지우기
+                  </button>
+                </span>
+              </>
+            ) : null}{' '}
+            · <span className="caption muted">이력은 추가만 되고 지워지지 않습니다</span>
+            {hl && first && !refetching ? (
+              <>
+                {' '}
+                · <b className="u-fg">제정 {hl}차</b>
+                {focus ? ` (${fmtAt(focus.at)} · ${focus.by.name ?? focus.by.id})` : ''}{' '}
+                {hit ? `공표 행을 표시했습니다 · 이 차수에 실린 변경 ${focus!.changes}건` : focus?.changes ? `이 차수에 실린 변경 ${focus.changes}건을 표시했습니다` : '이 차수의 기록이 지금 목록에 없습니다(필터 또는 이전 기록)'}{' '}
+                <Link
+                  to="/dict-history"
+                  onClick={() => {
+                    setText('');
+                    setFilters(DEFAULT_HISTORY);
+                  }}
+                >
+                  표시 지우기
+                </Link>
+              </>
+            ) : null}
           </>
-        ) : null}{' '}
-        · <span className="caption muted">이력은 추가만 되고 지워지지 않습니다</span>
+        )}
       </div>
       <div className="sr-only" role="status">
         {live}
@@ -396,6 +570,30 @@ export function DictHistoryPage() {
         </table>
       </div>
     </>
+  );
+}
+
+/** 공표 행(목업 77줄) — 보라 배지 · id pub-<차수>, on = 링크로 온 차수 */
+function PublishTr({ p, on }: { p: DictChangePublishRow; on: boolean }) {
+  return (
+    <tr id={`pub-${p.round}`} {...(on ? { className: 'sel', 'data-hl': '1', 'aria-current': 'true' as const } : {})}>
+      <td className="mono">{fmtAt(p.at)}</td>
+      <td>
+        <b>제정 {p.round}차 공표</b>
+      </td>
+      <td>사전</td>
+      <td>
+        <span className="badge b-violet">공표</span>
+      </td>
+      <td className="caption">공표</td>
+      <td className="mono">—</td>
+      <td className="caption wrap">{p.why}</td>
+      <td>—</td>
+      <td className="caption">{p.by.name ?? p.by.id}</td>
+      <td>
+        <span className="num muted">{p.round}차</span>
+      </td>
+    </tr>
   );
 }
 
