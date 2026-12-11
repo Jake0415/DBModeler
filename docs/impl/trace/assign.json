@@ -1815,6 +1815,7 @@
                  "BH-_shell-077":  { "phase":  "P4", "tasks":  [ "P4:마이페이지" ], "note":  "D-114 — 표 밀도를 고르는 화면(BH-mypage-052)이 P4" },
                  "BH-_shell-061":  { "phase":  "P4", "tasks":  [ "P4:SSO · 메일 · 기한 만료" ], "note":  "D-114 — 만료 5분 전 알림은 서버 칸 필요" },
                  "BH-_shell-110":  { "verify": "exempt", "decision": "D-114", "exemptReason": "구조 차이 — 캔버스 760 + 트리 240이 안 들어가는 폭은 제품 최소 폭보다 좁음" },
+                 "BH-dict-grid-058":  { "verify":  "exempt", "decision":  "D-114", "exemptReason":  "구조 차이 — 목업도 제품도 코드 탭에 빈 행을 늘 채워, 코드 행이 하나도 없는 작성 표를 화면으로 만들 수 없음(T-P3-904 확인)" },
                  "S-21":  {
                               "phase":  "P5",
                               "tasks":  [

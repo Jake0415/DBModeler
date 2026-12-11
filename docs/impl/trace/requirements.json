@@ -1,6 +1,6 @@
 {
  "note": "자동 생성 — node scripts/trace-extract.mjs. 직접 고치지 말고 출처 문서 · assign.json · behaviors/*.json 을 고친다.",
- "inputsHash": "07d99fcce8c7a53e73f0afb97d0f2e9367b22f23fb488ad0c8508165f18553ce",
+ "inputsHash": "16819a8735395a896d16f1a920ddee9702f429107df4ee9d792749c34398b6f0",
  "rows": [
   {
    "id": "DG-R01",
@@ -15432,14 +15432,14 @@
    "states": [
     "dict-grid.html?tab=code"
    ],
-   "verify": "e2e",
+   "verify": "exempt",
+   "exemptReason": "구조 차이 — 목업도 제품도 코드 탭에 빈 행을 늘 채워, 코드 행이 하나도 없는 작성 표를 화면으로 만들 수 없음(T-P3-904 확인)",
    "source": "docs/impl/trace/behaviors/dict-grid.json",
-   "phase": "P3",
+   "phase": "P2",
    "tasks": [
-    "T-P2-204",
-    "T-P3-901"
+    "T-P2-204"
    ],
-   "note": "단계를 MD-33(P3)에 맞춤"
+   "decision": "D-114"
   },
   {
    "id": "BH-dict-grid-059",
@@ -19951,7 +19951,7 @@
   {
    "id": "BH-dictionary-169",
    "kind": "BH",
-   "title": "코드 · 코드값 폼 · 코드값 길이가 도메인 길이와 다를 때 → ‘도메인 {도메인}(길이 {n}자)와 다른 값: {값들}’ 막힘",
+   "title": "코드 · 코드값 폼 · 코드값 길이가 도메인 길이와 다를 때 → ‘도메인 {도메인} 길이 {n}자와 다른 값: {값들}’ 막힘(문구는 rules 검사 한 곳 — 조정자 판정, 목업 화면끼리 다름)",
    "screen": "dictionary.html",
    "roles": "dict.request 가진 모델러 · DA",
    "refs": [
@@ -19973,7 +19973,7 @@
   {
    "id": "BH-dictionary-170",
    "kind": "BH",
-   "title": "코드 · 코드값 폼 · 이름 없는 코드값이 있을 때 → ‘이름이 없는 코드값이 있습니다’ 막힘",
+   "title": "코드 · 코드값 폼 · 이름 없는 코드값이 있을 때 → ‘이름이 빈 코드값: {값들}’ 막힘(문구는 rules 검사 한 곳 — 조정자 판정, 목업 화면끼리 다름)",
    "screen": "dictionary.html",
    "roles": "dict.request 가진 모델러 · DA",
    "refs": [

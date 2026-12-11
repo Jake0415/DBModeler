@@ -2458,7 +2458,7 @@
       "id": "BH-dictionary-169",
       "where": "코드 · 코드값 폼",
       "trigger": "코드값 길이가 도메인 길이와 다를 때",
-      "expected": "‘도메인 {도메인}(길이 {n}자)와 다른 값: {값들}’ 막힘",
+      "expected": "‘도메인 {도메인} 길이 {n}자와 다른 값: {값들}’ 막힘(문구는 rules 검사 한 곳 — 조정자 판정, 목업 화면끼리 다름)",
       "roles": "dict.request 가진 모델러 · DA",
       "refs": [
         "MD-31"
@@ -2472,7 +2472,7 @@
       "id": "BH-dictionary-170",
       "where": "코드 · 코드값 폼",
       "trigger": "이름 없는 코드값이 있을 때",
-      "expected": "‘이름이 없는 코드값이 있습니다’ 막힘",
+      "expected": "‘이름이 빈 코드값: {값들}’ 막힘(문구는 rules 검사 한 곳 — 조정자 판정, 목업 화면끼리 다름)",
       "roles": "dict.request 가진 모델러 · DA",
       "refs": [
         "MD-31"
