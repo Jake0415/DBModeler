@@ -1083,8 +1083,7 @@ test.describe('시점 비교 · 전체 되돌리기', () => {
     await expect(node(peer, `e-rb-${RUN}`), '되돌리기 전 동료 화면에 e-rb 없음').toHaveCount(0);
     await restoreAll(target);
     // 두 화면을 각각 선택한 시점 값과 대조 — 엔터티 집합 · 이름 · 속성 이름, 남이 더한 e-rb2는 없음
-    // 빠진 단언(D-091 덧붙임 18 · F-811 — P3 알림 묶음에서 되살림): 동료에게 알림 ‘<모델> v1 — 작업본 전체 되돌리기’(목업 model.html 2582 pushNotif).
-    //   서버 알림 통로가 아직 없다.
+    // 동료에게 알림 ‘<모델> v1 — 작업본 전체 되돌리기’(목업 model.html 2582 pushNotif)는 아래에서 — F-811 되살림(T-P3-707)
     for (const [p, who] of [[mod, '내 화면'], [peer, '동료 화면']] as const) {
       await expect(node(p, `e-rb2-${RUN}`), `${who} — 남이 바꾼 항목까지 되돌림`).toHaveCount(0, { timeout: 20_000 });
       await expect(p.locator('#cv [id^="n-"]'), `${who} — 엔터티 수 = 시점`).toHaveCount(want.length, { timeout: 20_000 });
@@ -1098,10 +1097,18 @@ test.describe('시점 비교 · 전체 되돌리기', () => {
       }
     }
     await expect.poll(async () => (await auditRows(mod, '작업본 전체 되돌리기')).filter((x) => x.act === '작업본 전체 되돌리기').length).toBeGreaterThanOrEqual(2);
+    // 알림 — 그때 접속해 있던 공동 편집자(동료)에게 하나. 첫 되돌리기(준비) 때는 동료가 이 모델을 열지 않았다. 되돌린 본인에게는 없음
+    const title = `G6B07 전체되돌리기 ${RUN} v${ver} — 작업본 전체 되돌리기`;
+    await peer.locator('#btn-bell').click();
+    const got = peer.getByRole('dialog', { name: '알림', exact: true }).locator('.ni').filter({ hasText: title });
+    await expect(got, '동료의 알림').toHaveCount(1, { timeout: 20_000 });
+    await expect(got).toHaveClass(/unread/);
+    await expect(got.locator('.m')).toContainText('시험 모델러(외주) · ‘');
+    await expect(got.locator('.m')).toContainText('시점으로');
+    const mine = await mod.request.get('/api/v1/notifications?limit=50');
+    expect(mine.status()).toBe(200);
+    expect(((await mine.json()) as { items: Array<{ title: string }> }).items.filter((x) => x.title === title), '되돌린 본인에게는 없음').toEqual([]);
   });
-
-  // 위 시험에서 뗀 알림 단언 — collab이 outbox model.restore_all을 아직 쓰지 않는다(T-P3-704). 들어오면 되살린다: 동료의 알림 패널에 그 글
-  test.fixme('[BH-model-522] 전체 되돌리기 — 공동 편집자에게 알림 ‘<모델> v<n> — 작업본 전체 되돌리기’', async () => {});
 });
 
 /* ═════════════ 10. 사전에서 삭제된 용어 (536 · 537) ═════════════ */
