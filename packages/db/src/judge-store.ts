@@ -258,6 +258,49 @@ const reEsc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, (c) => `\\${c}`);
  */
 const NON_DECOMPOSE_CODES = ['OK', 'T-DONE', 'T-GONE', 'X-EX', 'X-NA'] as const;
 
+/** 단어를 정규식 하나로 이을 수 있는 수 — 넘으면(큰 사전 신청) 이름의 부분 글자를 단어 표에서 찾는다. 1,000개면 수 초, 5,000개면 PostgreSQL이 거부한다(T-P3-114) */
+const WORD_REGEX_MAX = 200;
+/** 대소문자를 접은 글자(대문자 → 소문자) */
+const fold = (s: string) => s.toUpperCase().toLowerCase();
+
+/**
+ * 단어 하나라도 품은 이름(T-P3-114) — 이름 ~* 단어(대소문자 무시 부분 문자열)와 같은 판정.
+ * 이름마다 부분 글자를 단어 표(Set)에서 찾는다(이름 수 × 이름 길이² — 단어 수와 무관). 글자 그대로 품었으면 확정,
+ * 대소문자를 접어야 같은 것은 PostgreSQL의 ~*에 다시 물어 확정한다(접는 규칙이 DB 로캘을 따르게). 2,000개마다 이벤트 루프에 양보한다.
+ */
+async function namesWithWord(db: JudgeDb, names: ReadonlySet<string>, words: readonly string[]): Promise<Set<string>> {
+  const exact = new Set(words);
+  const folded = new Map<string, string[]>();
+  for (const w of words) {
+    const f = fold(w);
+    const l = folded.get(f);
+    if (l) l.push(w);
+    else folded.set(f, [w]);
+  }
+  const lens = (keys: Iterable<string>) => [...new Set(Array.from(keys, (k) => k.length))];
+  const exactLens = lens(exact), foldedLens = lens(folded.keys());
+  /** s의 부분 글자 중 표에 있는 것 */
+  function* parts(s: string, sizes: readonly number[], has: (x: string) => boolean): Generator<string> {
+    for (const n of sizes) for (let i = 0; i + n <= s.length; i++) {
+      const x = s.slice(i, i + n);
+      if (has(x)) yield x;
+    }
+  }
+  const out = new Set<string>();
+  const askName: string[] = [], askRe: string[] = [];
+  let seen = 0;
+  for (const name of names) {
+    if (++seen % 2000 === 0) await new Promise((ok) => setImmediate(ok));
+    if (!parts(name, exactLens, (x) => exact.has(x)).next().done) { out.add(name); continue; }
+    for (const x of new Set(parts(fold(name), foldedLens, (p) => folded.has(p)))) for (const w of folded.get(x)!) { askName.push(name); askRe.push(reEsc(w)); }
+  }
+  if (askName.length) {
+    const r = await db.execute<{ n: string }>(sql`select distinct n from unnest(${sql.param(askName)}::text[], ${sql.param(askRe)}::text[]) u(n, re) where n ~* re`);
+    for (const x of r.rows) out.add(x.n);
+  }
+  return out;
+}
+
 /**
  * 바뀐 참조 → 영향 항목(역참조 색인).
  * - word · term · domain · entity_term · code (id: · name: 키) = judge_refs의 (ref_kind, ref_key) 색인.
@@ -277,11 +320,19 @@ export async function affectedItems(db: JudgeDb, refs: readonly { refKind: strin
   const put = (r: { areaId: string; ver: number; itemId: string }) => out.set(`${r.areaId}|${r.ver}|${r.itemId}`, r);
   const sel = { areaId: judgeRefs.areaId, ver: judgeRefs.ver, itemId: judgeRefs.itemId };
   if (item.length) {
-    const cond = or(...item.map((r) => and(eq(judgeRefs.refKind, r.refKind as JudgeRefInput['refKind']), eq(judgeRefs.refKey, r.refKey))));
+    // 배열 매개변수 두 개로(T-P3-114) — OR로 이으면 이름 3만 개에서 스택 깊이 · 매개변수 한도를 넘는다
+    const cond = sql`(${judgeRefs.refKind}, ${judgeRefs.refKey}) in (select k, v from unnest(${sql.param(item.map((r) => r.refKind))}::text[], ${sql.param(item.map((r) => r.refKey))}::text[]) u(k, v))`;
     (await db.selectDistinct(sel).from(judgeRefs).where(cond)).forEach(put);
   }
   if (allKinds.length) (await db.selectDistinct(sel).from(judgeRefs).where(inArray(judgeRefs.refKind, allKinds))).forEach(put);
-  if (wordNames.length) {
+  if (wordNames.length > WORD_REGEX_MAX) {
+    for (const t of ['attr_idx', 'entity_idx'] as const) {
+      const rows = (await db.execute<{ area_id: string; ver: number; item_id: string; name: string }>(sql`
+        select area_id, ver, item_id, name from ${sql.raw(`model.${t}`)} where code is not null and code <> all(${sql.param([...NON_DECOMPOSE_CODES])}::text[])`)).rows;
+      const hit = await namesWithWord(db, new Set(rows.map((r) => r.name)), wordNames);
+      for (const r of rows) if (hit.has(r.name)) put({ areaId: r.area_id, ver: Number(r.ver), itemId: r.item_id });
+    }
+  } else if (wordNames.length) {
     // 단어 여럿을 정규식 하나(대소문자 무시 ~*)로 — 행마다 한 번만 견준다(200개 ILIKE OR보다 빠름)
     const re = `(${wordNames.map(reEsc).join('|')})`;
     const fixed = sql.join(NON_DECOMPOSE_CODES.map((x) => sql`${x}`), sql`, `);
