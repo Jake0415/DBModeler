@@ -17,11 +17,14 @@ const termChg: BasketRow = { key: 't', kind: 'term', op: 'change', id: 'T-1', ve
 type Kind = 'word' | 'term' | 'entity-term' | 'domain' | 'code';
 let pickAfter: (kind: Kind, after: Record<string, unknown>) => { fields: Record<string, unknown>; problems: string[] };
 let serverCheckItem: (r: { key: string; kind: Kind; op: string; itemId?: string; name: string; abbr?: string; dom?: string; after?: Record<string, unknown> }) => Record<string, unknown>;
+let parseCheckRequest: (body: unknown) => { items: Array<{ key?: string }> };
 beforeAll(async () => {
+  const input = '../../api/src/dict/dict-check.input';
   const sql = '../../api/src/approvals/apply.sql';
   const ctx = '../../api/src/dict/dict-check.ctx';
   ({ pickAfter } = (await import(/* @vite-ignore */ sql)) as { pickAfter: typeof pickAfter });
   ({ toCheckItem: serverCheckItem } = (await import(/* @vite-ignore */ ctx)) as { toCheckItem: typeof serverCheckItem });
+  ({ parseCheckRequest } = (await import(/* @vite-ignore */ input)) as { parseCheckRequest: typeof parseCheckRequest });
 });
 const ROWS = [wordAdd, wordChg, domAdd, domChg, termChg];
 const afterOfKey = (k: string) => requestBody(ROWS, '사유', '', 'bk').items.find((x) => x.key === k)!.after as Record<string, unknown>;
@@ -52,7 +55,8 @@ describe('신청 값(after) 모양 — 서버 반영 칸 이름 · 형식(D-039)
   });
   it('[TP2204-03] 미리 검사(dictionaryCheckItems)와 신청(approvalsCreate)이 같은 값에서 만들어진다 — 서버 toCheckItem(신청 본문) = 화면 toCheckItem(바구니 행)', () => {
     const items = requestBody(ROWS, '사유', '', 'bk').items;
-    const pre = checkBody(ROWS).items;
+    // 실제 서버 해석(parseCheckRequest — 형식 검사 · 도메인 규격을 spec으로, T-P3-902)을 거친 값으로 견준다
+    const pre = parseCheckRequest(checkBody(ROWS)).items;
     for (const r of ROWS) {
       const it = items.find((x) => x.key === r.key)!;
       const fromSubmit = serverCheckItem({ ...it, after: it.after as Record<string, unknown> });
@@ -60,9 +64,7 @@ describe('신청 값(after) 모양 — 서버 반영 칸 이름 · 형식(D-039)
       const pick = (o: object) => {
         // dg = 화면 규칙 전용(서버 칸 없음) · chg(바뀐 칸 목록) · scopeRaw(범위 칸 원문) = 서버 판정 조립 전용(T-P2-203b 수정 1 · 2) — 검사 값 칸은 그대로 같아야 함
         // 보안 값(T-P3-803): 서버 신청 쪽은 sec에 원문을 두었다가 securityOf로 같은 두 칸을 만든다 — 그 두 칸으로 펴서 견준다
-        const { dg: _dg, chg: _chg, scopeRaw: _scopeRaw, sec, spec, ...rest } = o as Record<string, unknown> & { sec?: Record<string, unknown>; spec?: Record<string, unknown> };
-        // 도메인 규격(T-P3-902): 서버는 타입 · 길이 · 허용값을 spec에 담는다
-        if (spec) Object.assign(rest, spec);
+        const { dg: _dg, chg: _chg, scopeRaw: _scopeRaw, sec, ...rest } = o as Record<string, unknown> & { sec?: Record<string, unknown> };
         if (sec) Object.assign(rest, { privacyKind: sec.privacyKind, encrypted: sec.encrypted });
         // 코드가 아닌 항목의 codeScope · sys는 화면 규칙 전용 — 서버 toCheckItem은 코드에서만 읽는다(신규 공통 명시 TP3009-09 뒤 비코드 행에도 생김)
         if (r.kind !== 'code') {
