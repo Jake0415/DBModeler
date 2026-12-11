@@ -236,10 +236,10 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     expect(meCalls(view.calls), '경로에 들어올 때마다 요청 1건').toBe(base + 2);
     await act(async () => ctl.held[0]!(ok(f)));
     await flush();
-    expect(document.querySelector('[data-screen="datatypes.html"]'), 'B 확인의 늦은 성공으로 C가 열리면 안 된다').toBeNull();
+    expect(document.querySelector('#content .dt'), 'B 확인의 늦은 성공으로 C가 열리면 안 된다').toBeNull();
     expect(document.querySelector('[data-screen="db-catalog.html"]')).toBeNull();
     await act(async () => ctl.held[1]!(ok(f)));
-    await waitFor(() => expect(document.querySelector('[data-screen="datatypes.html"]')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('#content .dt')).not.toBeNull());
     expect(meCalls(view.calls)).toBe(base + 2);
   });
 
@@ -291,7 +291,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     ctl.hold = true;
     const seen: string[] = [];
     const mo = new MutationObserver(() => {
-      if (document.querySelector('[data-screen="datatypes.html"]')) seen.push('datatypes');
+      if (document.querySelector('#content .dt')) seen.push('datatypes');
     });
     mo.observe(document.body, { childList: true, subtree: true });
     await view.go('/db-catalog');
@@ -373,9 +373,9 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     expect(ov.querySelectorAll('.skel-r').length).toBe(6);
     expect(ov.closest('[aria-busy="true"]')).not.toBeNull();
     expect(screen.getByRole('navigation')).toBeTruthy();
-    expect(document.querySelector('[data-screen="datatypes.html"]')).toBeNull();
+    expect(document.querySelector('#content .dt')).toBeNull();
     await act(async () => ctl.held[0]!(ok(f)));
-    await waitFor(() => expect(document.querySelector('[data-screen="datatypes.html"]')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('#content .dt')).not.toBeNull());
     expect(document.querySelector('#content .skel-ov')).toBeNull();
   });
 });
