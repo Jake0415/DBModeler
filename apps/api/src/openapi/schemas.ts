@@ -18,6 +18,7 @@ import { STD_ALIGN_SCHEMAS } from '../std-align/std-align-contract.js';
 import { MODEL_CHECKPOINTS_SCHEMAS } from '../model-checkpoints/model-checkpoints-contract.js';
 import { CLIENT_AUDIT_SCHEMAS } from '../audit/client-audit-contract.js';
 import { NOTIFY_SCHEMAS } from '../notify/notify-contract.js';
+import { TYPES_SCHEMAS } from '../types/types-contract.js';
 
 /**
  * OpenAPI components/schemas — 요청 · 응답 본문 모양(05 §1: PascalCase 이름 · camelCase 속성 · 없을 수 있는 값은 null 형식).
@@ -248,6 +249,8 @@ export const SCHEMAS = {
   ...SEARCH_SCHEMAS,
   // ---- 후보 큐(T-P3-202a) — 계약 조각 candidates.openapi.json 그대로(candLinks는 ApprovalCreate 사본에)
   ...CANDIDATES_SCHEMAS,
+  // ---- 데이터 타입 · 타입 요청(T-P3-402) — 계약 조각 datatypes.openapi.json 그대로(Dbms · TypeRule은 catalog 것과 같다)
+  ...TYPES_SCHEMAS,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMAS;

@@ -16,7 +16,7 @@ import type { Browser } from 'playwright-core';
 import {
   ERD_RENDER_DEFAULTS, ERD_RENDER_NONCE_BYTES, EXPORT_FORMATS, exportKindSpec, type ErdRenderMeta, type ErdRenderOptions, type ExportFormat, type LogicalType,
 } from '@neodb/domain';
-import { physType } from '@neodb/rules';
+import { logicalTypeOf, physType } from '@neodb/rules';
 import {
   changeLogSheets, complianceSheets, modelReviewSheets, pickModel, piiSheets, sheetsHtml, termUsageSheets, writeSheetsXlsx, type GenCtx, type GenModel, type OutSheet,
 } from './generators.js';
@@ -70,7 +70,7 @@ export function tableDefSheets(model: TableDefModel, c: TableDefCtx): TableSheet
   return ents.map((e) => ({
     name: sheetName(e.phys, e.name, taken), entityId: e.id, phys: e.phys, logical: e.name, desc: e.desc ?? '',
     rows: (e.attrs ?? []).filter((a) => !a.del).map((a) => {
-      const lt = a.type ? c.types.find((t) => t.ab === a.type) : undefined;
+      const lt = a.type ? logicalTypeOf(c.types, a.type) : undefined; // 옮긴 축약명이면 새 타입(D-110)
       const ty = lt ? physType(lt, a.len, a.scale, c.dbms, sys).type : null;
       return [
         a.phys || '—', a.name, ty ?? (a.type ? `${a.type}${a.len != null ? `(${a.len}${a.scale != null ? `,${a.scale}` : ''})` : ''}` : '—'),
@@ -126,7 +126,7 @@ const poolOf = (d: TableDefDeps): pg.Pool => {
 async function logicalTypes(db: Db): Promise<LogicalType[]> {
   return (await db.select().from(LT).orderBy(asc(LT.ab))).map((r) => ({
     ab: r.ab, name: r.name, arg: r.arg, kind: r.kind, scope: r.scope, status: r.status, ...(r.dbms ? { dbms: r.dbms } : {}),
-    ...(r.phys ? { phys: r.phys as LogicalType['phys'] } : {}), description: r.description,
+    ...(r.phys ? { phys: r.phys as LogicalType['phys'] } : {}), description: r.description, ...(r.movedTo ? { movedTo: r.movedTo } : {}),
   })) as LogicalType[];
 }
 

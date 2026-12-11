@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { and, eq, sql } from 'drizzle-orm';
 import type { PoolClient } from 'pg';
 import * as Y from 'yjs';
-import { schema } from '@neodb/db';
+import { appendTypeLog, readTypeRuleVer, schema } from '@neodb/db';
 import {
   COLLAB_RPC_PATHS, COLLAB_RPC_SECRET_HEADER, decodeModelVersionStateNotice, defaultCheckPolicy,
   type ModelUnfreezeReason, type ModelVersionStateNotice, type Role,
@@ -1043,17 +1043,20 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       }
     });
 
-    it('[TP2602-06] 시스템 사용자 지정 타입 매핑(rev 4)으로 신청 → 사본 type_rules_ver = 4', async () => {
+    it('[TP2602-06] 시스템 사용자 지정 타입 매핑(rev 4)이어도 사본 type_rules_ver = 기관의 타입 규칙 판(T-P3-402 · D-110)', async () => {
       const TM = schema.typeMaps;
       const [prev] = await pg.owner.db.select().from(TM).where(eq(TM.systemCode, 'ERP'));
       await pg.owner.db.insert(TM).values({ systemCode: 'ERP', rules: {}, rev: 4 }).onConflictDoUpdate({ target: TM.systemCode, set: { rev: 4 } });
       try {
+        const now = await readTypeRuleVer(pg.db);
+        const want = await pg.owner.db.transaction((tx) => appendTypeLog(tx, { act: 'map', abs: ['V'], systemCode: 'ERP', target: 'ERP · V', why: '전 → 후', who: 'tda', whoName: '시험' }));
+        expect(want).toBe(now + 1);
         const a = await mkArea('수정1-타입');
         await edit(a, 1, goodModel(a, 1));
         const r = await submit('tmod', a, 1, await body(a));
         expect(r.status, JSON.stringify(r.body)).toBe(201);
         const [s] = await pg.db.select({ typeRulesVer: SNAP.typeRulesVer }).from(SNAP).where(eq(SNAP.id, r.body.snapshotId as string));
-        expect(s!.typeRulesVer).toBe(4);
+        expect(s!.typeRulesVer).toBe(want);
       } finally {
         if (prev) await pg.owner.db.update(TM).set({ rev: prev.rev, rules: prev.rules }).where(eq(TM.systemCode, 'ERP'));
         else await pg.owner.db.delete(TM).where(eq(TM.systemCode, 'ERP'));

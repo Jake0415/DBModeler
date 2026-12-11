@@ -327,7 +327,7 @@ describe('통합: catalog API(T-P2-404)', () => {
       expect(ok.status, JSON.stringify(ok.body)).toBe(200);
       expect(ok.body).toMatchObject({ rev: 2 });
       expect((ok.body.rules as Record<string, unknown>)[ab]).toEqual(rules[ab]);
-      expect((await auditsOf(`ERP · ${ab}`)).at(-1)).toMatchObject({ act: '데이터 타입 — 시스템 매핑 변경', why: '긴 글 CLOB', actorId: 'tda', sysCode: 'ERP' });
+      expect((await auditsOf(`ERP · ${ab}`)).at(-1)).toMatchObject({ act: '데이터 타입 — 시스템 매핑 저장', why: '긴 글 CLOB', actorId: 'tda', sysCode: 'ERP' });
       expect((await req('PUT', '/systems/ERP/type-map', { who: 'tda', ifMatch: 1, body: { rules, reason: 'r' } })).body).toMatchObject({ code: 'CONFLICT_STALE_REVISION' });
     });
 
@@ -499,7 +499,7 @@ describe('통합: catalog API(T-P2-404)', () => {
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       const [row] = await pg.db.select({ rev: TM.rev }).from(TM).where(eq(TM.systemCode, 'TMX'));
       expect(row).toEqual({ rev: 2 });
-      expect((await auditsOf('TMX · ')).map((a) => a.act)).toEqual(['데이터 타입 — 시스템 매핑 변경']);
+      expect((await auditsOf('TMX · ')).map((a) => a.act)).toEqual(['데이터 타입 — 시스템 매핑 저장']);
     });
 
     /** limit을 바꿔 가며 끝까지 넘긴 결과가 한 번에 받은 목록과 같아야 한다(빠짐 · 겹침 없음) */
