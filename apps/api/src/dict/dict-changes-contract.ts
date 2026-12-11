@@ -319,6 +319,11 @@ export const DICT_CHANGES_SCHEMAS = {
       "pub"
     ],
     "properties": {
+      "use": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "모델 사용처 수 — 호출자가 볼 수 있는 시스템만(DictSearchItem.use와 같은 규칙)"
+      },
       "at": {
         "type": "string",
         "format": "date-time",
@@ -417,6 +422,58 @@ export const DICT_CHANGES_SCHEMAS = {
       "since"
     ],
     "properties": {
+      "publishRows": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/DictChangePublishRow"
+        },
+        "description": "이 쪽의 공표 행 — items(변경)와 합쳐 시각 순으로 그린다. total · base · 쪽 나누기는 공표 행도 한 줄로 센다(@neodb/db listDictChanges). act=publish면 items는 비고 이것만 온다"
+      },
+      "page": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "이 응답의 쪽 — 쿼리 pub을 주면 그 공표 행이 있는 쪽(@neodb/db dictChangePublishOffset)"
+      },
+      "focus": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "round",
+              "at",
+              "by",
+              "changes",
+              "inList"
+            ],
+            "properties": {
+              "round": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "by": {
+                "$ref": "#/components/schemas/Person"
+              },
+              "changes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "inList": {
+                "type": "boolean",
+                "description": "공표 행이 지금 조건의 목록에 있는가"
+              }
+            }
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "쿼리 pub(정수 1 이상 — 새 매개변수, BH-dict-history-021)의 차수. 그런 차수가 없거나 pub이 없으면 null"
+      },
       "items": {
         "type": "array",
         "items": {
@@ -505,7 +562,7 @@ export const DICT_CHANGES_OPS = {
   },
   "dictionaryListChanges": {
     "summary": "표준 사전 변경 내역(SC-16) — 반영된 추가 · 변경 · 사용 중지 · 삭제, 최근 순",
-    "description": "원천 = appr.doc_items(status applied · before/after) + appr.documents(type dict · step done · done_at · req · id) — 새 표 없음(dict.changes는 P3). 한 줄 = 반영된 항목 하나. 정렬은 목업과 같이 최근 순 고정(반영 시각 · 신청번호 · 항목 순서 내림차순) — 정렬 매개변수 없음. 처리자(by) = 그 문서의 마지막 승인자(직접 반영이면 수행자). 반영 구분(origin): approved = 사용자 변경 승인(결재를 거친 신청 — 직접 등록 표 · 바구니 · 엑셀 모두), direct = 데이터 보완(결재 없이 바로 반영한 변경 — key가 dict-direct:로 시작하는 자기 결재 즉시 끝낸 문서, @neodb/domain DICT_DIRECT_KEY_PREFIX 설명의 기록 방식). 칸별 전후(fields)는 before/after에서 @neodb/rules dictChangeFields로(추가는 빈 목록). 공표(act=publish · per=pub · pub 칸)는 공표 기록(P3) 전까지: publish = 늘 빈 목록, pub = 전체 기간과 같음, pub 칸 = null(미공표). 쪽 넘김은 05-api-contract §1 커서 규칙의 예외(TP2201b-02 · 조정자 판정): 목업 dict-history.html이 쪽 번호 방식이라 page · limit — 최대 page × limit 10,000건, 넘으면 400 VALIDATION_FORMAT(field page — 기간 · 검색으로 좁히라는 안내, @neodb/rules parseDictChangeQuery). 커서 방식은 P6. total = 필터(검색어 · 종류)까지 적용한 건수, base = 기간만 적용한 건수(목업 ‘base건 중 R건’). 신청번호를 눌러 여는 결재 문서 상세는 approvalsGet 열람 판정(canUserSeeDoc)을 따로 따른다. 내려받기(CSV · 감사 기록) · 영구 삭제 로그는 이 operation 밖(P3). 권한 dict.view(PERMS 역할 * · 범위 org — 로그인한 모든 계정, 조회만 계정 포함) — 403은 임시 비밀번호 변경 전용 세션뿐(dict 조각과 같음).",
+    "description": "원천 = appr.doc_items(status applied · before/after) + appr.documents(type dict · step done · done_at · req · id) — 새 표 없음(dict.changes는 P3). 한 줄 = 반영된 항목 하나. 정렬은 목업과 같이 최근 순 고정(반영 시각 · 신청번호 · 항목 순서 내림차순) — 정렬 매개변수 없음. 처리자(by) = 그 문서의 마지막 승인자(직접 반영이면 수행자). 반영 구분(origin): approved = 사용자 변경 승인(결재를 거친 신청 — 직접 등록 표 · 바구니 · 엑셀 모두), direct = 데이터 보완(결재 없이 바로 반영한 변경 — key가 dict-direct:로 시작하는 자기 결재 즉시 끝낸 문서, @neodb/domain DICT_DIRECT_KEY_PREFIX 설명의 기록 방식). 칸별 전후(fields)는 before/after에서 @neodb/rules dictChangeFields로(추가는 빈 목록). 공표(T-P3-201): pub 칸 = 실린 차수(null = 미공표), per=pub = 아직 공표하지 않은 변경만, 공표 행은 publishRows(items와 합쳐 시각 순 — pos), act=publish면 publishRows만. 쿼리 pub=<차수>면 그 공표 행이 있는 쪽을 준다(page · focus). 쪽 넘김은 05-api-contract §1 커서 규칙의 예외(TP2201b-02 · 조정자 판정): 목업 dict-history.html이 쪽 번호 방식이라 page · limit — 최대 page × limit 10,000건, 넘으면 400 VALIDATION_FORMAT(field page — 기간 · 검색으로 좁히라는 안내, @neodb/rules parseDictChangeQuery). 커서 방식은 P6. total = 필터(검색어 · 종류)까지 적용한 건수, base = 기간만 적용한 건수(목업 ‘base건 중 R건’). 신청번호를 눌러 여는 결재 문서 상세는 approvalsGet 열람 판정(canUserSeeDoc)을 따로 따른다. 내려받기(CSV · 감사 기록) · 영구 삭제 로그는 이 operation 밖(P3). 권한 dict.view(PERMS 역할 * · 범위 org — 로그인한 모든 계정, 조회만 계정 포함) — 403은 임시 비밀번호 변경 전용 세션뿐(dict 조각과 같음).",
     "params": {
       "q": {
         "name": "q",
@@ -549,6 +606,16 @@ export const DICT_CHANGES_OPS = {
           "default": "30"
         },
         "description": "기간 — 최근 7일 · 최근 30일(기본) · 직전 공표 이후 · 전체 기간. N일 = 한국 날짜로 N일 전 0시부터(@neodb/rules dictChangeSince)"
+      },
+      "pub": {
+        "name": "pub",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "description": "공표 차수 — 그 공표 행이 있는 쪽을 준다(page 대신). 응답 focus에 그 차수의 정보"
       },
       "page": {
         "name": "page",
