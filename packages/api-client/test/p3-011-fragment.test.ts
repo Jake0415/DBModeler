@@ -109,7 +109,7 @@ describe('T-P3-011 계약 조각', () => {
   });
 
   it('[BH-system-014] 이미 있는 응답에 더할 칸(x-adds-to)은 실제 조각의 스키마를 가리키고, 더한 칸은 같은 형 · 필수로 있으며 아직 안 더한 칸은 없는 이름이다', () => {
-    const ADDED = ['SystemEditorFields']; // 014a. StdAlign 둘은 014b
+    const ADDED = ['SystemEditorFields', 'StdAlignRowExtraFields', 'StdAlignHeadExtraFields']; // 014a · 014b
     const adds = Object.entries(DOCS['model-p3'].components.schemas).filter(([, s]) => Array.isArray(s['x-adds-to']));
     expect(adds.map(([n]) => n)).toEqual(['StdAlignRowExtraFields', 'StdAlignHeadExtraFields', 'SystemEditorFields']);
     for (const [n, s] of adds) for (const t of s['x-adds-to'] as string[]) {

@@ -2,8 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { and, desc, eq, inArray, lt } from 'drizzle-orm';
 import * as Y from 'yjs';
 import { readJudgeDictRows, readJudgeGens, readPhysBasis, schema, type DbTx } from '@neodb/db';
-import { isSnapshotHash, type Actor, type PhysBasisInfo } from '@neodb/domain';
-import { entitiesMap, isPhysBasis, memosMap, relationsMap, toSnapshot, viewsMap, type DelMark } from '@neodb/model-doc';
+import type { Actor, PhysBasisInfo } from '@neodb/domain';
+import { entitiesMap, memosMap, relationsMap, toSnapshot, viewsMap, type DelMark } from '@neodb/model-doc';
 import { goneTermNames, judgeDictNames, judgeDictOf, type RulesCtx } from '@neodb/rules';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { fail } from '../common/errors.js';
@@ -11,7 +11,7 @@ import { loadRulesCtx } from '../approvals/approvals.sql.js';
 import { loadDoc } from '../model-imports/plan-context.js';
 import { deny } from '../model-imports/access.js';
 import { areaFor } from '../outputs/basis.js';
-import { checkModelOf } from './model-check.ctx.js';
+import { basisOfBody, checkModelOf } from './model-check.ctx.js';
 import { parseVer } from './model-versions-input.js';
 import { docsOfSnapshots, snapRow, versionRow, type VersionRow } from './model-versions.sql.js';
 import { snapshotDocAccess } from './visible-doc.js';
@@ -41,12 +41,6 @@ export function deletersOf(doc: Y.Doc): Set<string> {
   });
   for (const m of [relationsMap(doc), viewsMap(doc), memosMap(doc)]) m.forEach(add);
   return out;
-}
-
-/** 스냅샷 본문의 물리 반영 기준(pm) → 계약 PhysBasis. 없거나 모양이 계약과 다르면 null */
-export function basisOfBody(body: Body): PhysBasisInfo | null {
-  const pm = body.pm;
-  return isPhysBasis(pm) && isSnapshotHash(pm.hash) ? { n: pm.n, hash: pm.hash, at: pm.at, by: pm.by } : null;
 }
 
 /**

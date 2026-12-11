@@ -8,7 +8,7 @@ import { readJudgeGens, schema, type DbTx } from '@neodb/db';
 import { APPR_REVIEW_STEPS, JUDGE_RULES_VER, type Actor, type JudgeBasis, type StdAlignPick } from '@neodb/domain';
 import { toSnapshot } from '@neodb/model-doc';
 import { DOC_COLS, loadHist, loadRulesCtx, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
-import { alignItemNow, canUserSeeDoc, type CheckCtxInput, type ModelCheckModel, type StdAlignDict, type StdAlignTerm, type StdJudgeDict, type StdJudgeDoc } from '@neodb/rules';
+import { alignItemNow, canUserSeeDoc, type CheckCtxInput, type ModelCheckModel, type JudgeDictInput, type StdAlignDict, type StdAlignTerm } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { loadDoc, systemTypeMap } from '../model-imports/plan-context.js';
 import { loadStdJudgeInput } from '../model-versions/model-check.ctx.js';
@@ -32,11 +32,12 @@ export async function systemDbms(db: Q, code: string): Promise<string> {
 }
 
 /** 작업본 최신(체크포인트 + 뒤 갱신) → 판정 입력 모델 · 순번. 문서가 아직 없으면 빈 모델 · 순번 0 */
-export async function loadWorkModel(db: Q, areaId: string, ver: number): Promise<{ model: ModelCheckModel; seq: number }> {
+export async function loadWorkModel(db: Q, areaId: string, ver: number): Promise<{ model: ModelCheckModel; seq: number; /** 물리 반영 기준 표시(스냅샷 pm — 반영한 적 없으면 없음) */ pm?: unknown }> {
   const d = await loadDoc(db, areaId, ver);
   if (!d) return { model: { entities: [], relations: [] } as unknown as ModelCheckModel, seq: 0 };
   try {
-    return { model: modelOfSnapshot(toSnapshot(d.doc)), seq: d.seq };
+    const snap = toSnapshot(d.doc);
+    return { model: modelOfSnapshot(snap), seq: d.seq, pm: snap.pm };
   } finally {
     d.doc.destroy();
   }
@@ -92,9 +93,8 @@ export async function basisNow(db: Q, srcSeq: number | null): Promise<JudgeBasis
   return { srcSeq, dictGen: g.dict, typeGen: g.type, policyGen: g.policy, rulesVer: JUDGE_RULES_VER };
 }
 
-export interface JudgeInput { dict: StdJudgeDict; docs: Record<string, StdJudgeDoc> }
-export const judgeInput = (db: Q, model: ModelCheckModel): Promise<JudgeInput> => loadStdJudgeInput(db, model);
-export const ctxOf = (j: JudgeInput): CheckCtxInput => ({ dict: j.dict.entries, open: j.dict.open ?? [] });
+export const judgeInput = (db: Q, model: ModelCheckModel): Promise<JudgeDictInput> => loadStdJudgeInput(db, model);
+export const ctxOf = (j: JudgeDictInput): CheckCtxInput => ({ dict: j.dict.entries, open: j.dict.open ?? [] });
 
 /**
  * 신청 중 용어로 맞춤(wait_term)의 docId 확인(TP2503b-04 · D-055 ⑧) — 진행 중(APPR_REVIEW_STEPS) 사전 신청 문서이고, 대상 종류(속성 = term · 엔터티 = entity-term)의
@@ -119,20 +119,21 @@ export async function checkWaitDocs<P extends StdAlignPick>(db: Q, model: ModelC
   });
 }
 
-/** 열린 용어 신청 찾기 키 — 종류(term · entity-term) + 이름 */
-export const openDocKey = (kind: 'term' | 'entity-term', name: string): string => JSON.stringify([kind, name]);
+/** 열린 신청 찾기 키 — 종류(term · entity-term · 승인 대기 단어 word) + 이름 */
+export type OpenDocKind = 'term' | 'entity-term' | 'word';
+export const openDocKey = (kind: OpenDocKind, name: string): string => JSON.stringify([kind, name]);
 
 /**
  * 진행 중 용어 신청 문서(F-610 — 목록 wait_term 행의 doc). checkWaitDocs와 같은 기준 — 진행 중(APPR_REVIEW_STEPS) 사전 신청 · 추가(op add) · 반려 안 된 항목 ·
  * 같은 종류 · 같은 이름. 호출자가 볼 수 있는 문서만(TPCB1-01 · 설계 §13.2 — 결재 상세 approvals.service get과 같은 canUserSeeDoc) 그중 먼저 올린 것
  * (created_at, id 순 — loadStdJudgeInput 열린 신청 순서와 같음). 볼 수 있는 문서가 없으면 그 키는 비운다(존재 숨김). 키 = openDocKey
  */
-export async function openTermDocs(db: Q, actor: Actor, keys: ReadonlyArray<{ kind: 'term' | 'entity-term'; name: string }>): Promise<Map<string, string>> {
+export async function openTermDocs(db: Q, actor: Actor, keys: ReadonlyArray<{ kind: OpenDocKind; name: string }>): Promise<Map<string, string>> {
   const names = [...new Set(keys.map((k) => k.name).filter(Boolean))];
   if (!names.length) return new Map();
   const D = schema.documents, I = schema.docItems;
   const rows = (await db.select({ ...DOC_COLS, itemKind: I.kind, itemName: I.name }).from(I).innerJoin(D, eq(D.id, I.docId))
-    .where(and(eq(D.type, 'dict'), inArray(D.step, [...APPR_REVIEW_STEPS]), eq(I.op, 'add'), ne(I.status, 'rejected'), inArray(I.kind, ['term', 'entity-term']), inArray(I.name, names)))
+    .where(and(eq(D.type, 'dict'), inArray(D.step, [...APPR_REVIEW_STEPS]), eq(I.op, 'add'), ne(I.status, 'rejected'), inArray(I.kind, ['term', 'entity-term', 'word']), inArray(I.name, names)))
     .orderBy(D.createdAt, D.id)) as Array<DocRow & { itemKind: string; itemName: string }>;
   if (!rows.length) return new Map();
   const { ctx, users } = await loadRulesCtx(db);
@@ -147,7 +148,7 @@ export async function openTermDocs(db: Q, actor: Actor, keys: ReadonlyArray<{ ki
   };
   const out = new Map<string, string>();
   for (const r of rows) {
-    const k = openDocKey(r.itemKind as 'term' | 'entity-term', r.itemName);
+    const k = openDocKey(r.itemKind as OpenDocKind, r.itemName);
     if (!out.has(k) && visible(r)) out.set(k, r.id);
   }
   return out;
@@ -155,13 +156,13 @@ export async function openTermDocs(db: Q, actor: Actor, keys: ReadonlyArray<{ ki
 
 /**
  * 진행 중(APPR_REVIEW_STEPS) 사전 신청 문서 중 호출자가 볼 수 있는 id(F-740 — 신청에 연결된 행의 doc). 판정은 openTermDocs와 같다(지금 DB의 계정 · canUserSeeDoc).
- * 끝난 문서(완료 · 반려 · 회수)는 빠진다 — 목업 T-ENDED 행은 wait 없음.
+ * 끝난 문서(완료 · 반려 · 회수)는 빠진다 — 목업 T-ENDED 행은 wait 없음. ended = 끝난 문서도(목록 행 docId — T-ENDED · T-DONE, F-948).
  */
-export async function liveVisibleDocs(db: Q, actor: Actor, ids: readonly string[]): Promise<Set<string>> {
+export async function liveVisibleDocs(db: Q, actor: Actor, ids: readonly string[], o: { ended?: boolean } = {}): Promise<Set<string>> {
   const want = [...new Set(ids.filter(Boolean))];
   if (!want.length) return new Set();
   const D = schema.documents;
-  const rows = (await db.select(DOC_COLS).from(D).where(and(inArray(D.id, want), eq(D.type, 'dict'), inArray(D.step, [...APPR_REVIEW_STEPS])))) as DocRow[];
+  const rows = (await db.select(DOC_COLS).from(D).where(and(inArray(D.id, want), eq(D.type, 'dict'), o.ended ? undefined : inArray(D.step, [...APPR_REVIEW_STEPS])))) as DocRow[];
   if (!rows.length) return new Set();
   const { ctx, users } = await loadRulesCtx(db);
   const me = users.get(actor.id);

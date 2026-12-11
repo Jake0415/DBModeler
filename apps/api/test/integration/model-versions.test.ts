@@ -12,7 +12,7 @@ import {
   COLLAB_RPC_PATHS, COLLAB_RPC_SECRET_HEADER, decodeModelVersionStateNotice, defaultCheckPolicy,
   type ModelUnfreezeReason, type ModelVersionStateNotice, type Role,
 } from '@neodb/domain';
-import { addEntity, entitiesMap, initDoc, setAttrStd, toSnapshot } from '@neodb/model-doc';
+import { addEntity, entitiesMap, initDoc, setAttrStd, toSnapshot, attrsOf, physSnapshotOf, reflectToPhys } from '@neodb/model-doc';
 import { snapshotHash } from '@neodb/rules';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { NEXT_VERSION_ACT, freezeKeyOf, freezeOwnerOf } from '../../src/model-versions/model-versions.service.js';
@@ -498,6 +498,29 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect(await verRow(ePay)).toMatchObject({ state: 'edit', frozenSeq: null, freezeKey: null });
       expect([await snapCount(ePay), await docCount(ePay)]).toEqual([0, 0]);
       expect((await pg.db.select({ why: AE.why }).from(AE).where(eq(AE.act, '확정 신청 실패 — 고정 해제'))).some((a) => a.why.includes('VALIDATION_MODEL_CHECK'))).toBe(true);
+    });
+
+    it('[F-481][F-689] 마지막 [물리에 반영] 뒤 바꾼 논리 변경이 있으면 422(sync 막음 · syncBasis phys), 다시 반영하면 201 · 조회 재검사도 같은 기준', async () => {
+      const a = await mkArea('물리반영');
+      await edit(a, 1, goodModel(a, 1));
+      const reflect = () => edit(a, 1, () => undefined).then(async () => {
+        const doc = await replay(a, 1);
+        const snap = physSnapshotOf(doc), hash = snapshotHash(snap);
+        await pg.owner.db.insert(schema.physBases).values({ areaId: a, ver: 1, hash, body: JSON.parse(JSON.stringify(snap)) as Record<string, unknown>, by: 'tmod' }).onConflictDoNothing();
+        await edit(a, 1, (d) => { reflectToPhys(d, { hash, by: 'tmod' }); });
+      });
+      await reflect();
+      await edit(a, 1, (d) => { attrsOf(d, 'e1')!.get('a2')!.set('phys', 'CHG_DT'); attrsOf(d, 'e1')!.get('a2')!.set('name', '수정일시'); });
+      const bad = await submit('tmod', a, 1, await body(a));
+      expect(bad.status, JSON.stringify(bad.body)).toBe(422);
+      const detail = bad.body.detail as { syncBasis: string; items: Array<{ grp: string; code: string; lvl: string; msg: string }> };
+      expect(detail.syncBasis).toBe('phys');
+      expect(detail.items.filter((i) => i.grp === 'sync')).toEqual([expect.objectContaining({ code: 'syncPend', lvl: 'block', msg: '컬럼명 MDFCN_DT → CHG_DT — 물리에 반영 대기' })]);
+      await reflect();
+      const ok = await submit('tmod', a, 1, await body(a));
+      expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+      const d = await req('GET', `/approvals/${ok.body.docId as string}`, { who: 'tda' });
+      expect((d.body.recheck as { model?: { syncBasis: string } } | undefined)?.model?.syncBasis).toBe('phys');
     });
 
     it('[D-040] 다른 키 고정 중 → 409 FROZEN(RPC 안 부름) · expectedRev 다름 → 409 STALE · 고정 순번 > expectedSeq → 409 STALE(detail.frozenSeq) + 고정 풀림', async () => {

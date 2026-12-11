@@ -711,6 +711,49 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     expect(await tomb()).toEqual([{ item_id: 't2', dict_gen: String(g0 + 2) }]);
   });
 
+  it('[BH-standardize-068][F-809][ARCH-13.3] 삭제가 승인된 용어를 쓰는 표준 속성 — 투영 T-GONE(연결 끊김), 사용 중지만 된 용어 · 다시 쓰이게 된 용어는 아님', async () => {
+    const term = (id: string, name: string, status: string) => app.pool.query("insert into dict.terms (id, src, name, abbr, chosung, domain_id, status) values ($1, 'org', $2, $1, 'ㄱ', 'D-A1', $3)", [id, name, status]);
+    await term('T14B_DEL', '삭제된용어', 'retired'); await term('T14B_STOP', '중지된용어', 'retired'); await term('T14B_BACK', '되살린용어', 'active');
+    await app.pool.query("insert into appr.documents (id, type, step, line, req, key, title, why, done_at) values ('D-14B', 'dict', 'done', '{da}', 'tmod', 'dict:14b', '삭제', '사유', now())");
+    let seq = 0;
+    for (const [id, name] of [['T14B_DEL', '삭제된용어'], ['T14B_BACK', '되살린용어'], ['T14B_GONE', '영구삭제용어']]) {
+      seq += 1;
+      await app.pool.query("insert into appr.doc_items (doc_id, key, seq, kind, op, item_id, item_ver, name, status) values ('D-14B', $1, $2, 'term', 'delete', $3, 1, $4, 'applied')", [`k${seq}`, seq, id, name]);
+    }
+    const a = await ensureArea(app.pool, { system: 'JG' });
+    const w = new Work(a, 'JG').entity('e1', '끊김표', 'TB_GONE', [at('g1', '삭제된용어', 'X1'), at('g2', '중지된용어', 'X2'), at('g3', '되살린용어', 'X3'), at('g4', '영구삭제용어', 'X4')]);
+    for (const [id, t] of [['g1', 'T14B_DEL'], ['g2', 'T14B_STOP'], ['g3', 'T14B_BACK'], ['g4', 'T14B_GONE']] as const) setAttrStd(w.doc, 'e1', id, { s: 'ok', term: t });
+    await w.save();
+    await scan();
+    const gone = Object.fromEntries((await q<{ item_id: string; code: string; st: string; gone: boolean }>("select item_id, code, st, gone from model.attr_idx where area_id = $1", [a])).map((r) => [r.item_id, [r.code, r.gone, r.st]]));
+    expect(gone.g1).toEqual(['T-GONE', true, 'comb']);
+    expect(gone.g4).toEqual(['T-GONE', true, 'comb']);
+    expect(gone.g3).toEqual(['OK', false, 'ok']);
+    expect(gone.g2![0]).not.toBe('T-GONE');
+  });
+
+  it('[F-775][ARCH-13.3] 규칙 판을 올린 뒤 첫 재구축이 실패하면 옛 판 머리에도 failed가 남는다(기준 · 투영 그대로) · 되면 새 판 fresh', async () => {
+    const a = await ensureArea(app.pool, { system: 'JW' });
+    await new Work(a, 'JW').entity('e1', '실패표', 'TB_FAIL', [at('w1', '실패칸')]).save();
+    await scan();
+    const before = (await head(a))!, rows0 = await attrRows(a);
+    await owner.pool.query('revoke select on dict.words from neodb_app');
+    try {
+      await scan({ rulesVer: JUDGE_RULES_VER + 1 });
+    } finally {
+      await owner.pool.query('grant select on dict.words to neodb_app');
+    }
+    const h = (await head(a))!;
+    expect([h.state, h.error_code, h.rules_ver, h.src_seq, h.dict_gen]).toEqual(['failed', JUDGE_ERRORS.input, JUDGE_RULES_VER, before.src_seq, before.dict_gen]);
+    expect(await attrRows(a)).toEqual(rows0);
+    await scan({ rulesVer: JUDGE_RULES_VER + 1 });
+    const h2 = (await head(a))!;
+    expect([h2.state, h2.rules_ver]).toEqual(['fresh', JUDGE_RULES_VER + 1]);
+    // 다른 사례에 섞이지 않게 — 이 시험이 올린 판을 되돌린다
+    await owner.pool.query('update model.judge_heads set rules_ver = $1 where rules_ver > $1', [JUDGE_RULES_VER]);
+    await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
+  });
+
   it('[ARCH-13.3] 규칙 판이 낮은 머리 → 훑기 full → rules_ver 오름(TP2502-02 ② — 규칙 판 2를 주입)', async () => {
     const a = await ensureArea(app.pool, { system: 'JU' });
     await new Work(a, 'JU').entity('e1', '규칙표', 'TB_RV', [at('u1', '규칙칸')]).save();
@@ -725,7 +768,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
   });
 
   it('[TP2602s-05][ARCH-13.3] JUDGE_RULES_VER = 2(문서 표시 확인 규칙) — 이전 판(1) fresh 투영을 기본 훑기가 새 판정으로 다시 짓는다', async () => {
-    expect(JUDGE_RULES_VER).toBe(5); // 3 = F-636 W-UNREG cand(T-P2-CB1) · 4 = 엔터티 역참조 · 엔터티 사유 건수(TPG6F11-R1-03) · 5 = 판정 입력 지문 sig(T-P2-G6F26) — 판 2 규칙(문서 표시 확인)은 그대로 포함
+    expect(JUDGE_RULES_VER).toBe(6); // 3 = F-636 W-UNREG cand(T-P2-CB1) · 4 = 엔터티 역참조 · 엔터티 사유 건수(TPG6F11-R1-03) · 5 = 판정 입력 지문 sig(T-P2-G6F26) — 판 2 규칙(문서 표시 확인)은 그대로 포함
     const a = await ensureArea(app.pool, { system: 'JV' });
     const w = new Work(a, 'JV').entity('e1', '판올림', 'TB_RV2', [at('v1', '판올림칸'), at('v2', '판올림예외')]);
     setAttrStd(w.doc, 'e1', 'v1', { s: 'ok' }); // 같은 이름 용어 없음 → 판 2에서는 표준 아님
@@ -793,7 +836,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     await owner.pool.query('update model.judge_heads set rules_ver = 4 where area_id = $1', [a]);
     expect(await scan().then((s) => s.of(a))).toMatchObject({ asked: 'full', out: { mode: 'full', headMoved: true } });
     expect((await sigs()).a).toEqual(want().byEnt.e1);
-    expect(JUDGE_RULES_VER).toBe(5);
+    expect(JUDGE_RULES_VER).toBe(6);
     await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
   });
 

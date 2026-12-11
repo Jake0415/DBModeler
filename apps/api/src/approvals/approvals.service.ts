@@ -29,7 +29,7 @@ import { loadStatDocs, parseStatsQuery } from './appr-stats.sql.js';
 import { putOutbox } from '../common/outbox.js';
 import { markDictDocHeadsStale } from './judge-stale.js';
 import { lockBuckets, RESERVE_LOCK_CLASS } from './lock-buckets.js';
-import { checkModelOf, runModelCheck } from '../model-versions/model-check.ctx.js';
+import { checkModelOf, physModelFor, runModelCheck } from '../model-versions/model-check.ctx.js';
 import { loadBatchRefs, type ApprovalBatchRefDto } from '../dict-batch/dict-batch.refs.js';
 
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(세션이 없으면 null) */
@@ -353,9 +353,9 @@ export class ApprovalsService {
    * 모델 문서 조회 재검사(조각 ApprovalRecheckModelDoc) — 제출 사본(지금 작업본 아님)을 **오늘** 검수 기준으로 rules modelCheck에 넣은 결과.
    * 승인 재검사(model-effects recheckBeforeConfirm — 사본의 판)와 같은 변환 · 같은 함수(checkModelOf · runModelCheck)를 쓴다. 문제 줄은 RECHECK_ROWS_MAX까지.
    */
-  private async modelRecheck(q: Db | DbTx, snap: { body: Record<string, unknown>; dbms: string | null }): Promise<ApprovalRecheckDto> {
+  private async modelRecheck(q: Db | DbTx, snap: { areaId: string; body: Record<string, unknown>; dbms: string | null }): Promise<ApprovalRecheckDto> {
     const policy = defaultCheckPolicy();
-    const run = await runModelCheck(q, checkModelOf(snap.body), policy, (snap.dbms ?? undefined) as Dbms | undefined, 'rollback' in q ? { savepoint: true } : {});
+    const run = await runModelCheck(q, checkModelOf(snap.body), policy, (snap.dbms ?? undefined) as Dbms | undefined, { ...('rollback' in q ? { savepoint: true } : {}), phys: await physModelFor(q, snap.areaId, snap.body) });
     const r = run.result;
     const groups = Object.fromEntries(MODEL_CHECK_GROUPS.map((g) => [g, { block: 0, warn: 0 }])) as Record<ModelCheckGroup, { block: number; warn: number }>;
     for (const i of r.items) groups[i.grp][i.lvl] += 1;

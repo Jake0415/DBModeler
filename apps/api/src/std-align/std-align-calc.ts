@@ -4,14 +4,14 @@
  */
 import { createHash } from 'node:crypto';
 import {
-  STD_ALIGN_MODEL_ACTIONS, STD_JUDGE_STATES,
-  type AlignBasisPart, type CheckDictEntry, type JudgeBasis, type JudgeGens, type JudgeHeadState, type StdAlignAction, type StdAlignChange, type StdAlignField, type StdAlignItemKind,
+  STD_ALIGN_MODEL_ACTIONS, STD_JUDGE_STATES, STD_REASON_LABEL,
+  type AlignBasisPart, type CheckPolicy, type Dbms, type JudgeBasis, type JudgeGens, type JudgeHeadState, type StdAlignAction, type StdAlignChange, type StdAlignField, type StdAlignItemKind,
   type StdAlignPick, type StdAlignReviewItem, type StdAlignSummary, type StdAlignValue, type StdAlignValues, type StdJudgeCode, type StdJudgeCounts, type StdJudgeState, type StdReason,
   type StdStatus,
 } from '@neodb/domain';
 import { toDdlExtra, type BatchFailure, type BatchRequest, type BatchReviewItem, type EntitySnap, type RelationSnap } from '@neodb/model-doc';
 import {
-  alignActions, decomposeName, judgeCounts, type CheckCtxInput, type ModelCheckModel, type StdAlignTerm, type StdAlignType, type StdJudgeRow,
+  alignActions, attrRuleProblems, decomposeName, firstBlock, stdJudge, stdNaMatch, type CheckCtxInput, type JudgeDictInput, type ModelCheckModel, type StdAlignTerm, type StdAlignType, type StdJudgeRow,
 } from '@neodb/rules';
 import type { AppError } from '../common/errors.js';
 import { fail } from '../common/errors.js';
@@ -287,29 +287,26 @@ export function alignFailureError(status: number, f: BatchFailure | null): AppEr
 /* ---------- 목록(투영) ---------- */
 
 /**
- * 지금 판정의 상태별 수(미리보기 left · 적용 counts) — rules judgeCounts(판정 행) + **테이블명이 있는 엔터티의 판정**(MD-54, TPG6F11-05).
- * 목록 · 머리 건수는 worker 투영(apps/worker judge/rows.ts entityReasonOf · countsWithEntities)이 만든다 — 여기는 같은 규칙을 원본(모델 · 사전)에서 다시 계산한다
- * (두 앱이 같은 답인지는 test/std-align/entity-counts.test.ts가 worker 함수와 견준다. 규칙을 rules로 올리는 일은 계약 작업 몫):
- *   살아 있는(지움 · 참조 아님) 엔터티 · 테이블명 있음 · 판정 행 없음 → 엔터티 용어(연결 id, 없으면 같은 이름의 살아 있는 것) 없음 = comb ·
- *   용어 물리명과 다름 = rule(줄기 · 접미 어느 쪽이든) · 같음(대소문자 무시) = 세지 않음.
+ * 지금 판정 행(미리보기 · 적용 · 건수) — 목록 · 머리 건수를 만드는 worker 투영과 같은 입력(사전 · 연결 문서 · 엔터티 용어)으로 rules stdJudge를 부른다:
+ * 테이블명이 있는 엔터티 행(MD-54)도 여기서 나온다(F-711). 상태별 수는 rules judgeCounts(rows) — 두 앱이 같은 답인지는 test/std-align/entity-rows.test.ts.
  */
-export function judgeCountsNow(rows: readonly StdJudgeRow[], model: ModelCheckModel, entries: readonly CheckDictEntry[]): StdJudgeCounts {
-  const out = { ...judgeCounts(rows) } as Record<string, number>;
-  const judged = new Set(rows.filter((r) => r.entRow).map((r) => r.e));
-  const live = (x: CheckDictEntry) => x.kind === 'entity-term' && x.ver > 0 && x.status === 'active';
-  const up = (v: string) => v.trim().toUpperCase();
-  for (const e of model.entities) {
-    if (e.del != null || e.ref || judged.has(e.id) || !(e.phys ?? '').trim()) continue;
-    const tid = model.extra?.entities?.[e.id]?.term;
-    const t = entries.find((x) => live(x) && (tid !== undefined ? x.id === tid : x.name === e.name));
-    if (t && up(e.phys ?? '') === up(t.abbr ?? '')) continue;
-    const st = t ? 'rule' : 'comb';
-    out[st] = (out[st] ?? 0) + 1;
-    out.total = (out.total ?? 0) + 1;
-    out.todo = (out.todo ?? 0) + 1;
-    out.left = (out.left ?? 0) + 1;
+export function judgeRowsNow(model: ModelCheckModel, j: JudgeDictInput, o: { policy: CheckPolicy; dbms?: Dbms }): StdJudgeRow[] {
+  return stdJudge(model, j.dict, { policy: o.policy, ...(o.dbms ? { dbms: o.dbms } : {}), docs: j.docs, entityTerms: j.terms });
+}
+
+/**
+ * 목록 행의 어긴 규칙(F-637 ④) — P-RULE: 속성 = 판정이 본 첫 막음 규칙(rules attrRuleProblems), 엔터티 = 테이블명 사유(STD_REASON_LABEL).
+ * X-NA-RULE: 맞은 비대상 규칙 이름(문구 없음). 그 밖은 null.
+ */
+export function ruleOf(r: Pick<ProjRow, 'kind' | 'code' | 'name' | 'phys' | 'reason'>, policy: CheckPolicy, dbms: Dbms): { name: string; msg: string } | null {
+  if (r.code === 'X-NA-RULE') {
+    const name = stdNaMatch(r);
+    return name ? { name, msg: '' } : null;
   }
-  return out as unknown as StdJudgeCounts;
+  if (r.code !== 'P-RULE') return null;
+  if (r.kind === 'entity') return r.reason ? { name: STD_REASON_LABEL[r.reason], msg: STD_REASON_LABEL[r.reason] } : null;
+  const p = firstBlock(attrRuleProblems(r, policy, dbms));
+  return p ? { name: p.rule ?? '', msg: p.msg } : null;
 }
 
 export const zeroCounts = (): StdJudgeCounts => ({ ...Object.fromEntries(STD_JUDGE_STATES.map((s) => [s, 0])), total: 0, done: 0, todo: 0, left: 0 }) as StdJudgeCounts;
@@ -361,12 +358,13 @@ export function judgeRowOf(r: ProjRow, extra?: ModelCheckModel['extra']): { row:
   return { row, model };
 }
 
-export function listRowOf(r: ProjRow, proposal: ReturnType<typeof proposalOf>, extra?: ModelCheckModel['extra']) {
+/** x — 응답에만 있는 칸(F-637): docId 신청 문서(열람할 수 있는 것만) · rule 어긴 규칙. candSt(W-CAND 후보 상태)는 판정 입력에 후보가 들어온 뒤(T-P3-202a) 채운다 */
+export function listRowOf(r: ProjRow, proposal: ReturnType<typeof proposalOf>, extra?: ModelCheckModel['extra'], x: { docId?: string | null; rule?: { name: string; msg: string } | null } = {}) {
   const { row, model } = judgeRowOf(r, extra);
   return {
     itemId: r.itemId, kind: r.kind, entityId: r.entityId, entityName: r.entityName, name: r.name, phys: r.phys, t: r.t, len: r.len, scale: r.scale,
     domainId: r.domainId, termId: r.termId, st: r.st, code: r.code, reason: r.reason, cand: r.cand, s: row.s, gone: row.gone === true, xt: r.xt,
-    actions: alignActions(row, model), proposal,
+    actions: alignActions(row, model), proposal, docId: x.docId ?? null, candSt: null as string | null, rule: x.rule ?? null,
     // 판정 입력 지문 — 투영이 판정과 같은 입력에서 저장한 값. 새 형식(해시 앞 32자 16진수)만 내보내고 그 밖(없음 · be12fd58 JSON 원문 —
     // 열람 불가 신청 문서 ID가 든 값)은 칸을 뺀다(TPG6F26-R1-01). 칸이 없는 행은 화면이 ‘지문 모름’(수정 3 규칙)으로 다룬다.
     ...(isJudgeSig(r.sig) ? { sig: r.sig } : {}),

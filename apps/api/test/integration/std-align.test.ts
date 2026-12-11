@@ -944,6 +944,54 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     }
   });
 
+  it('[F-711][MD-54] 테이블명이 있는 엔터티 행 — 미리보기 · 적용이 예외로 표시를 처리한다(건너뛰지 않음)', async () => {
+    const pick = { itemId: 'e2', kind: 'entity', action: 'keep_ex', why: '외부 연계 테이블' };
+    const p = await preview('tmod', eHr, [pick]);
+    expect(p.status, p.raw).toBe(200);
+    const c = (p.body.changes as Array<Record<string, unknown>>)[0]!;
+    expect(c.skip, p.raw).toBeUndefined();
+    expect(c.fields).toMatchObject({ s: { before: null, after: 'ex' }, why: { after: '외부 연계 테이블' } });
+    const none = await preview('tmod', eHr, [{ itemId: 'a2', kind: 'attr', action: 'request_term', proposal: { name: '번호고객', phys: 'NO_CUST' } }]);
+    expect((p.body.summary as { left: number }).left).toBe((none.body.summary as { left: number }).left - 1);
+    const n = calls.length;
+    const r = await apply('tmod', eHr, applyBody(p, [pick]));
+    expect(r.status, r.raw).toBe(200);
+    expect(r.body.applied).toBe(1);
+    expect(calls.slice(n).map((x) => x.payload.items.map((i) => [i.kind, i.itemId, i.set]))).toEqual([[['entity', 'e2', { s: 'ex', why: '외부 연계 테이블' }]]]);
+  });
+
+  it('[F-948][F-951] 목록 행의 신청 문서 번호(볼 수 있는 문서만) · 머리의 모델 검증 막음 · 경고 수', async () => {
+    const a = await stdArea();
+    const set = (code: string, st: string, cand: string | null = null) => pg.owner.pool.query("update model.attr_idx set code = $2, st = $3, cand = $4 where area_id = $1 and item_id = 'm5'", [a, code, st, cand]);
+    await pg.owner.db.transaction(async (tx) => {
+      await tx.insert(schema.documents).values({ id: 'DOC-LINKED', type: 'dict', step: 'withdrawn', line: ['da'], req: 'tmod', key: 'DOC-LINKED', why: '용어 신청', doneAt: new Date() } as never);
+      await tx.insert(schema.docItems).values({ docId: 'DOC-LINKED', key: 'DOC-LINKED-1', seq: 1, kind: 'term', op: 'add', name: '배송고객', abbr: 'X' } as never);
+      await tx.insert(schema.documents).values({ id: 'DOC-WORD', type: 'dict', step: 'da', line: ['da'], req: 'tmod', key: 'DOC-WORD', why: '단어 신청' } as never);
+      await tx.insert(schema.docItems).values({ docId: 'DOC-WORD', key: 'DOC-WORD-1', seq: 1, kind: 'word', op: 'add', name: '배송', abbr: 'DLV' } as never);
+    });
+    const m5 = async (who: string) => { const r = await list(who, a); expect(r.status, r.raw).toBe(200); return rows(r).find((x) => x.itemId === 'm5')!; };
+    try {
+      await set('T-ENDED', 'comb');
+      expect(await m5('tmod')).toMatchObject({ docId: 'DOC-LINKED', candSt: null, rule: null });
+      expect((await m5('tmod'))).not.toHaveProperty('doc');
+      expect((await m5('tview')).docId).toBeNull(); // 문서를 볼 수 없는 계정
+      await set('W-PEND', 'unreg', '배송');
+      expect((await m5('tmod')).docId).toBe('DOC-WORD');
+      expect((await m5('tview')).docId).toBeNull();
+      await set('T-COMB', 'comb');
+      expect((await m5('tmod')).docId).toBeNull();
+      const head = (await list('tmod', a)).body.head as { check: { block: number; warn: number } };
+      expect(head.check).toEqual({ block: expect.any(Number), warn: expect.any(Number) });
+      expect(head.check.block).toBeGreaterThan(0); // PK 없음 · 표준 아님
+    } finally {
+      await set('T-WAIT', 'req');
+      for (const id of ['DOC-LINKED', 'DOC-WORD']) {
+        await pg.owner.db.delete(schema.docItems).where(eq(schema.docItems.docId, id));
+        await pg.owner.db.delete(schema.documents).where(eq(schema.documents.id, id));
+      }
+    }
+  });
+
   it('[TPCB1-R1-01][F-610] 인증 뒤 사용자 행이 사라진 actor(삭제)는 요청 시작 때 값으로 판정하지 않는다 — 신청 문서 id 없음(결재 상세와 같음)', async () => {
     await stdArea();
     // 사라지기 전 요청 시작 시점의 actor — 그 문서의 신청자라 옛 값으로는 볼 수 있다

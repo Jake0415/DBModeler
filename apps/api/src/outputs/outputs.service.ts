@@ -1,22 +1,23 @@
 import { Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
-import { schema, type DbTx } from '@neodb/db';
+import { readPhysBasis, schema, type DbTx } from '@neodb/db';
 import {
   DDL_BASIS_KINDS, DDL_DOWNLOADABLE_BASIS, DDL_PRESETS, DDL_RENDERER_VER, DDL_SCOPES, DEFAULT_NAMING_TEMPLATE, SNAP_HASH_LABEL_RE, ddlFileName, defaultCheckPolicy,
   type Actor, type DdlBasisKind, type DdlPreset, type DdlScope, type NamingTemplate,
 } from '@neodb/domain';
 import { modelInvariants, toDdlExtra, type LiveItems } from '@neodb/model-doc';
-import { complianceJudgeOf, complianceOf, ddl, defaultCompliancePolicy, lookupDenyCode, type ComplianceJudge, type CompliancePolicy, type DdlExtra, type DdlResult } from '@neodb/rules';
-import { mergeExtra } from '../model-versions/model-check.ctx.js';
+import { complianceJudgeByEnt, complianceOf, ddl, defaultCompliancePolicy, goneTermNames, lookupDenyCode, syncDiff, type ComplianceEntityTerms, type ComplianceJudge, type CompliancePolicy, type DdlExtra, type DdlResult, type ModelCheckModel } from '@neodb/rules';
+import { basisOfBody, checkModelOf, loadStdJudgeInput, mergeExtra } from '../model-versions/model-check.ctx.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { fail } from '../common/errors.js';
 import { deny, recheckActor } from '../model-imports/access.js';
 import { systemTypeMap } from '../model-imports/plan-context.js';
-import { areaFor, baseModel, basisCtx, logicalTypes, namingOf, resolveBasis, type AreaInfo, type Basis, type BasisCtx, type BasisModel, type BasisQuery, type SystemInfo } from './basis.js';
+import { areaFor, baseModel, basisCtx, logicalTypes, modelOfBody, namingOf, resolveBasis, type AreaInfo, type Basis, type BasisCtx, type BasisModel, type BasisQuery, type SystemInfo } from './basis.js';
 import {
   contentDisposition, exportAct, exportWhy, insertExport, personalDomains, physLineCount, physLineEntities, piiColumns, safeFilePart, scopedEntities, writeAudit,
 } from './outputs.sql.js';
+import { pendingDdl, physicalModel, type PhysicalModel } from './phys-pending.js';
 
 type Q = Db | DbTx;
 
@@ -139,7 +140,11 @@ async function takenNames(db: Q, area: AreaInfo): Promise<string[]> {
   return (rows.rows ?? (rows as unknown as Array<{ phys: string | null }>)).map((r) => r.phys).filter((p): p is string => !!p);
 }
 
-export interface BuiltDdl { result: DdlResult; sql: string; lineCount: number; lineEntity: (string | null)[]; namingTemplate: { id: string; ver: number }; namingFallback: boolean; typeRulesVer: number }
+export interface BuiltDdl { result: DdlResult; sql: string; lineCount: number; lineEntity: (string | null)[]; namingTemplate: { id: string; ver: number }; namingFallback: boolean; typeRulesVer: number;
+  /** 실제로 그린 모델 — 작업본은 마지막 [물리에 반영] 물리 모델(BH-ddl-042) */
+  model: BasisModel;
+  /** 물리에 반영하지 않은 논리 변경 수 — 작업본이고 반영한 적이 있을 때만 */
+  pending?: number }
 
 /**
  * 실제 적용한 타입 규칙 판(TP2702-06) — 타입 규칙 판 이력(P3)이 없어 사본의 판(type_rules_ver)으로 다시 계산할 수 없다.
@@ -166,9 +171,11 @@ export async function buildDdl(db: Q, area: AreaInfo, system: SystemInfo, b: Bas
     ref = { id: system.namingTemplateId, ver: system.namingTemplateVer };
     naming = (await namingOf(db, ref)) ?? DEFAULT_NAMING_TEMPLATE;
   }
-  const live = { entities: b.model.entities, relations: b.model.relations, views: [], memos: [] } as unknown as LiveItems;
-  const result = ddl({
-    model: b.model, base, dbms: system.dbms, schema: b.schemaName, types, typeMap: { code: system.code, rules: tm.map }, naming,
+  const pend = await physOf(db, area, b);
+  const model = pend ? pend.phys.model : b.model;
+  const live = { entities: model.entities, relations: model.relations, views: [], memos: [] } as unknown as LiveItems;
+  const drawn = ddl({
+    model, base, dbms: system.dbms, schema: b.schemaName, types, typeMap: { code: system.code, rules: tm.map }, naming,
     opts: { preset: opts.preset, scope: opts.scope, tables: opts.tables, comments: opts.comments, fk: opts.fk },
     header: {
       system: system.name, area: area.name, badge: badgeOf(b),
@@ -179,10 +186,11 @@ export async function buildDdl(db: Q, area: AreaInfo, system: SystemInfo, b: Bas
     policy: { ver: defaultCheckPolicy().ver },
     takenNames: taken,
   });
+  const result = pend ? pendingDdl(drawn, pend.phys, { pending: pend.pending, schema: b.schemaName }) : drawn;
   const lineEntity = physLineEntities(result.lines);
   const lineCount = physLineCount(result.text);
   if (lineEntity.length !== lineCount) throw new Error(`물리 줄 수가 맞지 않습니다(${lineEntity.length} ≠ ${lineCount})`);
-  return { result, sql: result.text, lineCount, lineEntity, namingTemplate: ref, namingFallback, typeRulesVer: appliedTypeRulesVer(tm.rev) };
+  return { result, sql: result.text, lineCount, lineEntity, namingTemplate: ref, namingFallback, typeRulesVer: appliedTypeRulesVer(tm.rev), model, ...(pend ? { pending: pend.pending } : {}) };
 }
 
 const byPhysThenName = (a: { phys: string; name: string; id: string }, b: { phys: string; name: string; id: string }) => {
@@ -202,28 +210,52 @@ export function judgedModel(model: BasisModel): BasisModel {
   return { entities: model.entities, relations: model.relations, ...(extra ? { extra } : {}) };
 }
 
-/** 준수율 판정 출처 — 판정 모델(judgedModel)의 extra.attrs[].s(없으면 빈 판정 = rules 규칙대로 미준수) */
-export function judgeOf(model: BasisModel): Record<string, ComplianceJudge> {
-  return complianceJudgeOf(judgedModel(model).extra);
-}
-
 /** 준수율 정책 — rules defaultCompliancePolicy(모델 화면과 같은 값) */
 export function compliancePolicy(system: SystemInfo): CompliancePolicy {
   return defaultCompliancePolicy(system.dbms);
 }
 
+/** 준수율 입력 — complianceOf(model, {}, 정책, entityTerms, { byEnt })에 그대로 */
+export interface ComplianceInput { model: BasisModel; byEnt: Record<string, Record<string, ComplianceJudge>>; entityTerms?: ComplianceEntityTerms }
+
+/**
+ * 준수율 입력 만들기 — 판정은 엔터티별(byEnt — 같은 속성 id가 두 엔터티에 있으면 어느 쪽에도 쓰지 않음, F-599).
+ * dict(지금 사전)는 **작업본만** 준다: 삭제된 용어를 쓰는 표준 속성 = 연결 끊김(미준수 — F-809) · 엔터티 용어가 없어졌거나 물리명이 테이블명과 다름(F-788).
+ * 확정본 · 제출 사본은 당시 표준이라 주지 않는다(BH-model-537).
+ */
+export function complianceInput(raw: BasisModel, dict?: { gone: ReadonlySet<string>; entityTerms: ComplianceEntityTerms }): ComplianceInput {
+  const model = judgedModel(raw);
+  return { model, byEnt: complianceJudgeByEnt(model, dict?.gone), ...(dict ? { entityTerms: dict.entityTerms } : {}) };
+}
+
 /** 엔터티별 준수(F-439 · ST-R08) — 같은 complianceOf를 그 엔터티 속성에만. 엔터티 자신의 몫은 빼고 속성 수만 센다 */
-export function complianceEntities(model: BasisModel, judge: Record<string, ComplianceJudge>, policy: CompliancePolicy) {
+export function complianceEntities(i: ComplianceInput, policy: CompliancePolicy) {
+  const { model, byEnt } = i;
   const extra = model.extra;
   const ents = model.entities.filter((e) => !e.ref && !e.del);
   const of = (e: BasisModel['entities'][number], attrs: BasisModel['entities'][number]['attrs']) =>
-    complianceOf({ entities: [{ ...e, attrs: [...attrs] }], relations: [], ...(extra ? { extra } : {}) }, judge, policy);
+    complianceOf({ entities: [{ ...e, attrs: [...attrs] }], relations: [], ...(extra ? { extra } : {}) }, {}, policy, i.entityTerms, { byEnt });
   return ents.map((e) => {
     const none = of(e, []);
     const all = of(e, e.attrs);
     const violations = e.attrs.filter((a) => !a.del).filter((a) => of(e, [a]).bad > none.bad).map((a) => ({ entityId: e.id, attrId: a.id }));
     return { entityId: e.id, name: e.name, phys: e.phys || null, tot: all.tot - none.tot, bad: all.bad - none.bad, violations };
   }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.entityId < b.entityId ? -1 : 1));
+}
+
+/** 지금 사전의 연결 상태 — 삭제된 용어 이름 · 엔터티 용어 id → 물리명(삭제된 것은 빠진다 — dict-links 응답과 같은 규칙) */
+async function dictLinksOf(db: Q, model: BasisModel): Promise<{ gone: ReadonlySet<string>; entityTerms: ComplianceEntityTerms }> {
+  const j = await loadStdJudgeInput(db, judgedModel(model) as unknown as ModelCheckModel);
+  return { gone: goneTermNames(j.dict), entityTerms: Object.fromEntries(j.terms.filter((t) => t.kind === 'entity-term' && t.status !== 'archived').map((t) => [t.id, { phys: t.abbr }])) };
+}
+
+/** 작업본의 물리 기준(BH-ddl-042) — 마지막 [물리에 반영] 물리 모델 · 반영하지 않은 논리 변경 수. 작업본이 아니거나 반영한 적이 없으면 null */
+async function physOf(db: Q, area: AreaInfo, b: Basis): Promise<{ phys: PhysicalModel; pending: number } | null> {
+  if (b.kind !== 'work') return null;
+  const ref = basisOfBody(b.model as unknown as Record<string, unknown>);
+  const snap = ref ? await readPhysBasis(db, area.id, ref.hash) : null;
+  if (!snap) return null;
+  return { phys: physicalModel(b.model, modelOfBody(snap)), pending: syncDiff(checkModelOf(b.model as unknown as Record<string, unknown>), checkModelOf(snap)).length };
 }
 
 /** 범위 · out.export 판정(대상 영역) — 모델러는 담당 시스템만 */
@@ -258,15 +290,15 @@ export class OutputsService {
     return this.read(async (tx) => {
     const { area, system, basis } = await this.view(tx, me, areaId, bq, 'DDL을 조회');
     const built = await buildDdl(tx, area, system, basis, opts);
-    const scoped = scopedEntities(basis.model, opts.scope, opts.tables);
+    const scoped = scopedEntities(built.model, opts.scope, opts.tables);
     const pii = piiColumns(scoped, await personalDomains(tx));
-    const tables = basis.model.entities.filter((e) => !e.ref && !e.del).map((e) => ({ id: e.id, phys: e.phys, name: e.name })).sort(byPhysThenName)
+    const tables = built.model.entities.filter((e) => !e.ref && !e.del).map((e) => ({ id: e.id, phys: e.phys, name: e.name })).sort(byPhysThenName)
       .map((e) => ({ id: e.id, phys: e.phys || null, name: e.name }));
     return {
       basis: basisDto(basis), sql: built.sql, lineCount: built.lineCount, gate: built.result.gate,
       provenance: { snapshotHash: basis.snapshotHash, typeRulesVer: built.typeRulesVer, namingTemplate: built.namingTemplate, rendererVer: DDL_RENDERER_VER },
       fileName: ddlName(basis, area, basis.ver, basis.kind, opts.preset),
-      tables, lineEntity: built.lineEntity, piiCount: pii.length,
+      tables, lineEntity: built.lineEntity, piiCount: pii.length, ...(built.pending !== undefined ? { syncPending: built.pending } : {}),
     };
     });
   }
@@ -284,11 +316,11 @@ export class OutputsService {
     const bq = parseBasisQuery(q);
     return this.read(async (tx) => {
     const { system, basis } = await this.view(tx, me, areaId, bq, '준수율을 조회');
-    const model = judgedModel(basis.model);
-    const judge = judgeOf(model);
+    // 지금 사전은 편집 중 작업본에만 견준다 — 결재 중이면 작업본도 제출 사본과 같은 내용이라 당시 표준 그대로(BH-model-537)
+    const input = complianceInput(basis.model, basis.kind === 'work' && basis.versionState === 'edit' ? await dictLinksOf(tx, basis.model) : undefined);
     const policy = compliancePolicy(system);
-    const c = complianceOf(model, judge, policy);
-    return { basis: basisDto(basis), ...c, entities: complianceEntities(model, judge, policy) };
+    const c = complianceOf(input.model, {}, policy, input.entityTerms, { byEnt: input.byEnt });
+    return { basis: basisDto(basis), ...c, entities: complianceEntities(input, policy) };
     });
   }
 

@@ -9,7 +9,7 @@ import * as Y from 'yjs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createDb, schema } from '@neodb/db';
 import { defaultCheckPolicy, SNAP_HASH_LABEL_RE, type Role } from '@neodb/domain';
-import { addEntity, createDoc, SCHEMA_VER } from '@neodb/model-doc';
+import { addEntity, attrsOf, createDoc, physSnapshotOf, reflectToPhys, SCHEMA_VER, setAttrStd } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { runTableDefQueue, TABLE_DEF_LEASE_CLASS, withJobConnection } from '../../../worker/src/outputs/table-def.js';
 import { startExportWake } from '../../../worker/src/outputs/table-def-wake.js';
@@ -288,6 +288,51 @@ describe('통합: outputs BE(T-P2-702)', () => {
       const k = await req('GET', `/areas/${A.a}/compliance?snap=RQ-A2`, { who });
       expect([k.status, k.body.code], who).toEqual([d.status, d.body.code]);
     }
+  });
+
+  it('[F-809][F-788][BH-ddl-042] 작업본 — 삭제된 용어는 준수율에서 연결 끊김 미준수(확정본은 그대로) · DDL은 마지막 [물리에 반영] 기준 + syncPending', async () => {
+    const a = await area('ERP', '물리미반영');
+    const d = createDoc({ systemCode: 'ERP', area: a, ver: 1 });
+    addEntity(d, { id: 'e1', name: '작업표', phys: 'WORK_T', attrs: [{ id: 'a1', name: '번호', phys: 'NO', type: 'N', len: 4, pk: true, nn: true }, { id: 'a2', name: '삭제용어', phys: 'GONE_C', type: 'V', len: 4 }] });
+    setAttrStd(d, 'e1', 'a2', { s: 'ok', term: 'T14B' });
+    const put = () => pg.owner.db.insert(CP).values({ areaId: a, ver: 1, seq: 0, kind: 'manual', state: Buffer.from(Y.encodeStateAsUpdate(d)), schemaVer: SCHEMA_VER })
+      .onConflictDoNothing().then(() => pg.owner.db.update(CP).set({ state: Buffer.from(Y.encodeStateAsUpdate(d)) }).where(eq(CP.areaId, a)));
+    await version(a, 1, 'edit', null);
+    await put();
+    const get = (p: string) => req('GET', `/areas/${a}/${p}basis=work`, { who: 'tmod' });
+    expect((await get('compliance?')).body).toMatchObject({ tot: 3, bad: 2, gone: 0 });
+    // 반영한 적이 없으면 건수 칸이 없다(띠 숨김)
+    expect((await get('ddl?')).body).not.toHaveProperty('syncPending');
+    const snap = physSnapshotOf(d), hash = createHash('sha256').update(JSON.stringify(snap)).digest('hex');
+    await pg.owner.db.insert(schema.physBases).values({ areaId: a, ver: 1, hash, body: JSON.parse(JSON.stringify(snap)) as Record<string, unknown>, by: 'tmod' });
+    reflectToPhys(d, { hash, by: 'tmod' });
+    await put();
+    expect((await get('ddl?')).body.syncPending).toBe(0);
+    attrsOf(d, 'e1')!.get('a1')!.set('phys', 'NEW_NO');
+    addEntity(d, { id: 'e2', name: '새표', phys: 'NEW_T', attrs: [{ id: 'n1', name: '번호', phys: 'NO', type: 'N', len: 4, pk: true, nn: true }] });
+    await put();
+    const v = await get('ddl?');
+    expect(v.status, JSON.stringify(v.body)).toBe(200);
+    expect(v.body.syncPending).toBe(3); // 컬럼명 1 + 새 엔터티 1 + 새 속성 1
+    const text = v.body.sql as string;
+    expect(text).toContain('-- 논리 변경 3건이 물리에 반영되지 않았습니다 — 이 DDL에는 빠져 있습니다(마지막 [물리에 반영] 기준)');
+    expect(text).not.toContain('NEW_T');
+    expect(text).not.toContain('NEW_NO');
+    expect(v.body.lineCount).toBe(text.split('\n').length);
+    expect((v.body.lineEntity as unknown[]).length).toBe(v.body.lineCount);
+    expect((v.body.tables as Array<{ phys: string }>).map((t) => t.phys)).toEqual(['WORK_T']);
+    expect((await get('ddl/gate?')).body.gate).toEqual(v.body.gate);
+    // 삭제 승인(사전에는 폐기로 남음) → 작업본 준수율은 연결 끊김
+    await pg.owner.db.insert(schema.terms).values({ id: 'T14B', src: 'org', name: '삭제용어', abbr: 'GONE_C', chosung: '', domainId: 'DOM_PII', status: 'retired' } as never);
+    await pg.owner.db.insert(D).values({ id: 'REQ-14B', type: 'dict', step: 'done', line: ['da'], req: 'tmod', key: 'dict:14b', why: '삭제', doneAt: new Date() });
+    await pg.owner.db.insert(schema.docItems).values({ docId: 'REQ-14B', key: 'k', seq: 1, kind: 'term', op: 'delete', itemId: 'T14B', itemVer: 1, name: '삭제용어', status: 'applied' } as never);
+    const work = (await get('compliance?')).body;
+    expect(work).toMatchObject({ gone: 1 });
+    expect((work.entities as Array<{ entityId: string; violations: unknown[] }>).find((e) => e.entityId === 'e1')!.violations).toContainEqual({ entityId: 'e1', attrId: 'a2' });
+    const b = JSON.parse(JSON.stringify(snap)) as Record<string, unknown>;
+    const conf = await area('ERP', '끊김확정');
+    await version(conf, 1, 'confirmed', b);
+    expect((await req('GET', `/areas/${conf}/compliance`, { who: 'tmod' })).body).toMatchObject({ tot: 3, bad: 2, gone: 0 });
   });
 
   it('[OUT-R04][R-14] ⑧ 테이블 정의서 만들기 202 → worker → done → 파일 받기 200 + 감사 · queued 받기 409 · 같은 키 재시도 같은 행', async () => {
