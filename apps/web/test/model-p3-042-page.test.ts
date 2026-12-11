@@ -60,7 +60,10 @@ describe('최근 연 엔터티 — 지금 보기에 없는 것', () => {
     await openModel('/model?area=a1&view=v9', viewSeed());
     await waitFor(() => expect(viewNow()).toBe('v9'));
     const row = (k: string) => $(`#tr-obj [data-k="${k}"]`)!;
-    fireEvent.click(within(await waitFor(() => row('e:e-cust'))).getByRole('button', { name: '속성 펼치기' }));
+    // 펼침 삼각형은 화면 낭독기에 숨긴다(목업 app.js 3256 — 펼침 상태는 행의 aria-expanded)
+    await waitFor(() => expect(row('e:e-cust')?.getAttribute('aria-expanded')).toBe('false'));
+    fireEvent.click(row('e:e-cust').querySelector('button.ttw[aria-label="속성 펼치기"]')!);
+    expect(row('e:e-cust').getAttribute('aria-expanded')).toBe('true');
     fireEvent.doubleClick(row('a:a-cnm'));
     await waitFor(() => expect(toasts().at(-1)).toMatch(/^‘고객’은 지금 보기\(주문만\)에 없습니다/));
     expect(viewNow()).toBe('v9');
@@ -108,7 +111,12 @@ describe('참조 갱신 — 화면', () => {
   });
   it('[BH-model-407] 트리 메뉴 ‘갱신 · 원본 v2 확정본으로’ = 같은 갱신', async () => {
     const o = await openModel('/model?area=a1', seed(), server);
-    const row = await waitFor(() => $('#tr-obj [data-k="e:e-cust"]')!);
+    // 참조 엔터티는 ‘다른 영역에서 참조’ 묶음 안 — 처음엔 접힘(목업 app.js 3113)
+    await waitFor(() => expect($('#tr-obj [data-k="fgrp"]')?.getAttribute('aria-expanded')).toBe('false'));
+    expect($('#tr-obj [data-k="e:e-cust"]')).toBeNull();
+    fireEvent.click($('#tr-obj [data-k="fgrp"] .ttw')!);
+    const row = $('#tr-obj [data-k="e:e-cust"]')!;
+    expect(row).toBeTruthy();
     await waitFor(() => {
       fireEvent.contextMenu(row);
       expect($('#tr-ctx [data-cmd="refresh"]')!.textContent).toContain('갱신 · 원본 v2 확정본으로');
