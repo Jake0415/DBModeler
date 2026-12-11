@@ -8,7 +8,11 @@
  *
  * 10만 행: 파일 안 겹침(항목 ID · 이름 · 코드값)은 Map으로 한 번에 보고, checkItem에는 같이 작성 중 행(batch)을 넘기지 않는다(행마다 전체 행을 훑지 않게 — 첫 행이 이긴다).
  */
-import type { CheckDictEntry, CheckOpenItem, CheckPolicy, CheckProblem, DictItemOp } from '@neodb/domain';
+import {
+  DICT_BATCH_VERIFY_ROWS_MAX, DICT_ROW_LABELS,
+  type CheckDictEntry, type CheckOpenItem, type CheckPolicy, type CheckProblem, type DictBatchVerify, type DictBatchVerifyDiff, type DictBatchVerifyField, type DictItemOp,
+} from '@neodb/domain';
+import { codeSpecOf, codeValueFits, codeValueProblems, type CodeSpec } from './dict-code.js';
 import { checkItem, decomposeName, scaleSepOf, type CheckCtxInput, type CheckItemP } from './dict-check.js';
 
 /* ---------- domain 사본(시험이 비교) ---------- */
@@ -211,6 +215,11 @@ export interface DictCodeMeta {
   /** 코드 도메인 길이(끝 숫자) · 도메인 이름 */
   len: number | null;
   dom?: string;
+  /** 도메인의 타입 · 허용값 원문, 도메인이 없으면 코드의 자체 규격 — 신청 검사와 같은 규격을 만든다(없으면 길이만 꼭 맞게 본다) */
+  dataType?: string;
+  allowed?: string;
+  ownType?: string | null;
+  ownLength?: number | null;
   vals: ReadonlyArray<{ v: string; nm: string; ord: number }>;
 }
 export interface DictBatchCtx extends CheckCtxInput {
@@ -281,14 +290,32 @@ function storedVals(meta: DictCodeMeta): Map<string, { v: string; nm: string; or
   return m;
 }
 
+/** 사전 코드의 규격 — 10만 행이 같은 코드여도 한 번만 만든다 */
+const SPECS = new WeakMap<DictCodeMeta, { spec: CodeSpec | null }>();
+function metaSpec(m: DictCodeMeta): CodeSpec | null {
+  let hit = SPECS.get(m);
+  if (!hit) {
+    const spec = m.dom || m.ownType
+      ? codeSpecOf({ dom: m.dom, domain: { dataType: m.dataType, length: m.len, allowed: m.allowed }, ownType: m.ownType, ownLength: m.ownLength })
+      : m.len ? ({ label: '도메인', length: m.len, fit: 'exact', allowed: null } satisfies CodeSpec) : null;
+    SPECS.set(m, (hit = { spec }));
+  }
+  return hit.spec;
+}
+
 function judgeCode(input: DictRowInput, ctx: DictBatchCtx, dupOf: { r: number | null; nm: string } | null, out: DictRowJudgement): DictRowJudgement {
   const v = (input.values.v ?? '').trim();
   const nm = input.values.nm ?? '';
   const meta = ctx.codes?.[(input.values.grp ?? '').trim()];
   // 엑셀에는 영문 코드명 열이 없어 새 코드 그룹은 신청할 수 없다 — 신청에서 막히기 전에 검증에서 알린다(T-P3-111)
   if (!meta?.id) return err(out, 'X-CHECK', 'grp', '사전에 없는 코드입니다 — 새 코드는 [표준 신청]에서 먼저 신청하세요');
-  if (meta.len && v.length !== meta.len)
-    return err(out, 'CV-LEN', 'v', `코드값 '${v}'는 ${v.length}자리 — ${meta.dom ? `도메인 ${meta.dom}은` : '도메인 길이는'} ${meta.len}자리`);
+  // 신청 검사(checkItem)와 같은 규격 · 같은 함수(T-P3-901). 꼭 맞는 길이의 문구만 목업 글을 쓴다
+  const spec = metaSpec(meta);
+  const bad = codeValueProblems([{ v, nm }], spec)[0];
+  if (bad && v && spec && !codeValueFits(v, spec))
+    return err(out, 'CV-LEN', 'v', spec.fit === 'exact' ? `코드값 '${v}'는 ${v.length}자리 — ${meta.dom ? `도메인 ${meta.dom}은` : '도메인 길이는'} ${spec.length}자리` : bad);
+  // 이름을 채워도 남는 문제면 값 칸, 아니면 이름 칸
+  if (bad) return err(out, 'X-CHECK', bad === codeValueProblems([{ v, nm: '-' }], spec)[0] ? 'v' : 'nm', bad);
   if (dupOf) return err(out, 'CV-DUP', 'v', `코드값 '${v}'가 ${dupOf.r ?? '—'}행(${dupOf.nm})에도 있음 — 한 코드 안에서 한 번만`);
   const stored = storedVals(meta).get(v);
   if (stored && String(stored.nm) !== nm) return { ...out, st: 'chg', old: { nm: stored.nm }, why: '코드값명 변경' };
@@ -547,7 +574,7 @@ export function dictBatchItems(kind: DictBatchKindR, p: DictBatchPlan, codeIds: 
       let it = groups.get(g);
       if (!it) {
         const id = codeIds[g];
-        it = { key: `code:${g}`, kind, op: id ? 'change' : 'add', name: g, vals: [], rows: [] };
+        it = { key: itemKeyOf(kind, x), kind, op: id ? 'change' : 'add', name: g, vals: [], rows: [] };
         if (id) Object.assign(it, { id: id.id, ver: id.ver });
         groups.set(g, it);
       }
@@ -558,7 +585,7 @@ export function dictBatchItems(kind: DictBatchKindR, p: DictBatchPlan, codeIds: 
   }
   const one = (x: DictPlanRow, op: DictItemOp): DictBatchItem => {
     const v = x.values;
-    const it: DictBatchItem = { key: `r${x.r ?? `n${x.n}`}`, kind, op, name: (v.name ?? '').trim(), rows: x.r == null ? [] : [x.r] };
+    const it: DictBatchItem = { key: itemKeyOf(kind, x), kind, op, name: (v.name ?? '').trim(), rows: x.r == null ? [] : [x.r] };
     if (op !== 'add' && x.itemId) Object.assign(it, { id: x.itemId, ver: x.curVer ?? undefined });
     if (v.abbr) it.abbr = v.abbr;
     if (kind === 'word' && v.eng) it.eng = v.eng;
@@ -569,4 +596,66 @@ export function dictBatchItems(kind: DictBatchKindR, p: DictBatchPlan, codeIds: 
   };
   const changed = (x: DictPlanRow) => !!x.itemId && (x.st === 'chg' || x.st === 'conflict');
   return [...p.sub.map((x) => one(x, changed(x) ? 'change' : 'add')), ...p.unuse.map((x) => ({ ...one(x, 'retire'), why: x.unuseWhy ?? '' }))];
+}
+
+/* ---------- 왕복 확인(T-P3-117 · 목업 verifyId) ---------- */
+
+/** 실제로 신청해 반영된 제출 행 하나 */
+export interface DictVerifySent {
+  n: number;
+  r: number | null;
+  /** 결재 항목 키(dictBatchItems와 같다) — 신규 행의 사전 id는 이 키의 doc_items에서 찾는다 */
+  key: string;
+  itemId: string | null;
+  /** 사용 중지를 신청한 행 */
+  retire: boolean;
+  /** 올린 값(보정 · 병합 뒤) */
+  values: DictRowValuesR;
+  /** 이 행이 낸 칸 — 이 칸만 견준다(사용 중지 행은 없음) */
+  fields: readonly DictRowFieldR[];
+}
+/** current = 지금 사전 — null이면 사전에 없음(삭제 보관 포함). 코드값 행은 그 값 한 줄(코드 · 값이 없거나 사용 중지면 null) */
+export type DictVerifyRow = Omit<DictVerifySent, 'key'> & { current: { itemId: string; retired: boolean; values: DictRowValuesR } | null };
+
+const itemKeyOf = (kind: DictBatchKindR, x: DictPlanRow): string => (kind === 'code' ? `code:${(x.values.grp ?? '').trim()}` : `r${x.r ?? `n${x.n}`}`);
+
+/**
+ * 왕복 확인이 볼 행 — 묶음의 행에서 신청한 것(dictBatchPlan의 sub · unuse) 중 결재 항목이 반영된(applied = 마지막 문서의 status applied 항목 키) 것만.
+ * 낸 칸: 변경은 바뀐 칸(행의 old), 신규는 채운 칸, 코드값은 거기에 함께 신청한 순서. 문서의 after(반영 뒤 행 · 병합한 코드값 목록)는 올리지 않은 값까지 담겨 있어 쓰지 않는다.
+ */
+export function dictVerifySent(kind: DictBatchKindR, rows: ReadonlyArray<DictPlanRow & { old: DictRowValuesR | null }>, applied: ReadonlySet<string>): DictVerifySent[] {
+  const p = dictBatchPlan(rows);
+  const all: readonly DictRowFieldR[] = [...DICT_BATCH_CMP_R[kind], ...(kind === 'term' || kind === 'word' ? (['abbr'] as const) : [])];
+  const sentOf = (x: (typeof rows)[number]): DictRowFieldR[] => {
+    const fs = x.old ? (Object.keys(x.old) as DictRowFieldR[]) : [...new Set(all)].filter((f) => (x.values[f] ?? '').trim());
+    // 코드값의 순서는 이름만 바꾼 행도 함께 신청된다 — 0이 아닌 숫자일 때만(dictBatchItems ord)
+    return kind === 'code' ? [...fs.filter((f) => f !== 'ord'), ...(Number(x.values.ord) ? (['ord'] as const) : [])] : fs;
+  };
+  const one = (x: (typeof rows)[number], retire: boolean): DictVerifySent => ({
+    n: x.n, r: x.r, key: itemKeyOf(kind, x), itemId: x.itemId, retire, values: x.values, fields: retire ? [] : sentOf(x),
+  });
+  return [...p.sub.map((x) => one(x, false)), ...p.unuse.map((x) => one(x, true))].filter((x) => applied.has(x.key));
+}
+
+/** 반영본 확인 — 반영된 행(dictVerifySent)이 낸 칸을 지금 사전과 견준다. 나중 신청이 바꾼 값도 다름이다. diff 0이면 왕복 완료 */
+export function dictBatchVerify(kind: DictBatchKindR, rows: readonly DictVerifyRow[]): DictBatchVerify {
+  const diffs = rows.flatMap((x): DictBatchVerifyDiff[] => {
+    const v = x.values, c = x.current;
+    const fields: DictBatchVerifyField[] = [];
+    const why: string[] = [];
+    if (!c) why.push('사전에 없음');
+    else if (x.retire !== c.retired) why.push(`사용상태: 반영본 ${x.retire ? '사용 중지' : '사용'} · 현재 ${c.retired ? '사용 중지' : '사용'}`);
+    if (c && !x.retire)
+      for (const field of x.fields) {
+        const file = (v[field] ?? '').trim(), cur = (c.values[field] ?? '').trim();
+        if (file === cur || (field === 'ord' && cur && Number(file) === Number(cur))) continue;
+        const label = DICT_ROW_LABELS[kind][field] ?? field;
+        fields.push({ field, label, file, cur });
+        why.push(`${label}: 반영본 ${file || '(빈 값)'} · 현재 ${cur || '(빈 값)'}`);
+      }
+    if (!why.length) return [];
+    const name = (kind === 'code' ? `${v.grp ?? ''} ${v.v ?? ''}` : (v.name ?? '')).trim();
+    return [{ n: x.n, r: x.r, itemId: c?.itemId ?? x.itemId, name, fields, why: `반영본과 다름 — ${why.join(' / ')}` }];
+  });
+  return { total: rows.length, diff: diffs.length, rows: diffs.slice(0, DICT_BATCH_VERIFY_ROWS_MAX) };
 }

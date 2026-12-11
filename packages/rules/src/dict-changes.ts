@@ -12,6 +12,7 @@ import {
   type DictChangeField,
   type DictChangePeriod,
 } from '@neodb/domain';
+import { codeValueText } from './dict-code.js';
 import { normalizeSearchQuery, type RuleFail } from './dict-search.js';
 
 /**
@@ -125,6 +126,9 @@ export const DICT_FIELD_LABEL: Readonly<Record<string, string>> = {
   structure: '구조',
   codeType: '코드 타입',
   orgName: '관리 기관',
+  ownType: '자체 규격 타입',
+  ownLength: '자체 규격 길이',
+  values: '코드값',
 };
 /** 칸 전후 비교에서 빼는 칸 — 식별 · 버전 · 앱이 계산하는 칸 */
 const META = new Set(['id', 'ver', 'src', 'editionVer', 'chosung', 'searchExtra', 'createdAt', 'updatedAt']);
@@ -133,6 +137,7 @@ const text = (field: string, v: unknown): string => {
   if (v == null) return '';
   if (field === 'status' && typeof v === 'string') return STATUS_TEXT[v] ?? v;
   if (field === 'privacyKind' && isPrivacyKind(v)) return PRIVACY_KIND_NAME[v];
+  if (field === 'values' && Array.isArray(v)) return inOrder(v as CodeValueSnap[]).map((x) => `${codeValueText(x)}${x.parentValue ? ` (상위 ${x.parentValue})` : ''}`).join(', ');
   if (Array.isArray(v)) return v.map(String).join(', ');
   if (typeof v === 'object') return JSON.stringify(v);
   return String(v);
@@ -156,6 +161,18 @@ export function dictChangeFields(before: Record<string, unknown> | null | undefi
   const [b, x] = [before, a];
   const keys = [...new Set([...Object.keys(x), ...Object.keys(b)])].filter((k) => !META.has(k));
   return keys
-    .map((field) => ({ field, label: DICT_FIELD_LABEL[field] ?? field, before: text(field, b[field]), after: text(field, x[field]) }))
+    .map((field) => (field === 'values' ? valuesOrder(b[field], x[field]) : null) ?? { field, label: DICT_FIELD_LABEL[field] ?? field, before: text(field, b[field]), after: text(field, x[field]) })
     .filter((f) => f.before !== f.after);
+}
+
+type CodeValueSnap = Parameters<typeof codeValueText>[0] & { parentValue?: string | null; sort?: number };
+const inOrder = (v: readonly CodeValueSnap[]): CodeValueSnap[] => [...v].sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0));
+/** 코드값의 순서만 바뀌었으면 ‘코드값 순서’ 한 줄로(값이 바뀐 것으로 보이지 않게). 값이 달라졌으면 null */
+function valuesOrder(b: unknown, x: unknown): DictChangeField | null {
+  if (!Array.isArray(b) || !Array.isArray(x)) return null;
+  const [p, q] = [inOrder(b as CodeValueSnap[]), inOrder(x as CodeValueSnap[])];
+  const all = (vs: readonly CodeValueSnap[]) => text('values', vs.map((v) => ({ ...v, sort: 0 })).sort((m, n) => (m.value < n.value ? -1 : 1)));
+  if (all(p) !== all(q)) return null;
+  const list = (vs: readonly CodeValueSnap[]) => vs.map((v) => v.value).join(', ');
+  return { field: 'values', label: '코드값 순서', before: list(p), after: list(q) };
 }

@@ -60,7 +60,10 @@ export interface CheckItem {
   fw?: string;
   group?: string;
   /** 코드: 코드값 · 적용 범위(system이면 sys 필수) */
-  vals?: Array<{ v: string; nm: string }>;
+  vals?: Array<{ v: string; nm: string; /** 상위 코드값(계층 — T-P3-901) */ parent?: string | null }>;
+  /** 코드: 도메인이 없을 때의 자체 규격(domain CODE_OWN_TYPES) · 길이 — 변경은 바뀐 뒤 값(T-P3-901) */
+  ownType?: string | null;
+  ownLength?: number | null;
   /** 도메인: 개인정보 구분(domain PrivacyKind) · 암호화 여부 — 변경은 바뀐 뒤 값(T-P3-801). 구분이 없으면 검사하지 않는다 */
   privacyKind?: string;
   encrypted?: boolean;
@@ -87,6 +90,10 @@ export interface CheckDictEntry {
   /** 단어: 형식단어 · 도메인분류 이름 */
   isFormat?: boolean;
   cls?: string;
+  /** 도메인: 데이터 타입 · 길이 · 허용값 원문 — 코드값 검사(T-P3-901)가 쓴다. 없으면 이름 끝 숫자를 길이로만 본다 */
+  dataType?: string;
+  length?: number | null;
+  allowed?: string;
 }
 
 /** 검사 ctx의 도메인분류 · 그룹 · 데이터 타입(축약명) */
@@ -190,6 +197,8 @@ export interface ModelInputRules {
   minLen: number;
   /** 고유식별 · 민감정보인데 암호화 없음(T-P3-801 · D-111) — 없으면 경고(privacyEncLevel). 선택 칸이라 판 3의 본문 · 지문이 그대로다 */
   privacyEnc?: RuleLevel;
+  /** 컬럼의 용어와 코드 그룹의 도메인이 다름(T-P3-901 · MD-32) — 없으면 경고(codeGroupLevel). 같은 이유로 선택 칸 */
+  codeGroup?: RuleLevel;
 }
 /** 기본값 — 목업 MODEL_INPUT_RULES0 · POLICY_DEFAULT(검수 기준 v3)에 이미 있는 값 */
 export const MODEL_INPUT_RULES_DEFAULT: Readonly<ModelInputRules> = Object.freeze({ defEmpty: 'block', defShort: 'warn', minLen: 5 });
