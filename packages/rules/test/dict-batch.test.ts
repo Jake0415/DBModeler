@@ -57,6 +57,14 @@ describe('헤더 매핑 공용(T-P2-301 mapHeaders 재사용)', () => {
     expect(domainLen('18', '2')).toBe('18,2');
     expect(domainLen('8', '')).toBe('8');
     expect(domainNameOf({ dg: '금액', type: 'N', len: '18', scale: '2' })).toBe('금액N18,2');
+    const base = defaultCheckPolicy(), under = { ...base, naming: { ...base.naming, scaleSep: '_' as const } };
+    expect([domainNameOf({ dg: '금액', type: 'N', len: '18', scale: '2' }, base), domainNameOf({ dg: '금액', type: 'N', len: '18', scale: '2' }, under), domainNameOf({ dg: '금액', type: 'N', len: '18' }, under)]).toEqual(['금액N18,2', '금액N18_2', '금액N18']);
+    // 판정 — 새 행은 정책의 기호로, 쉼표로 만든 있는 항목은 이름을 바꾸지 않는다
+    const values = { dg: '금액', type: 'N', len: '18', scale: '2' };
+    const row: DictRowInput = { n: 1, r: 2, kind: 'domain', values };
+    const cur = { id: 'D-9', ver: 1, values: { ...values, name: '금액N18,2' } };
+    const nameOf = (x: DictRowInput, policy?: typeof under) => classifyDictRow(x, { dict: [], ...(policy ? { policy } : {}) }).values.name;
+    expect([nameOf(row), nameOf(row, under), nameOf({ ...row, itemId: 'D-9', cur }, under)]).toEqual(['금액N18,2', '금액N18_2', '금액N18,2']);
   });
 });
 

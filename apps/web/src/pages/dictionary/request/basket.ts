@@ -5,6 +5,7 @@
 import type { DictBasketItem, DictItemOp, DictKind } from '@neodb/domain';
 import { DICT_KINDS, DICT_ITEM_OPS } from '@neodb/domain';
 import { basketOrder } from '@neodb/rules';
+import type { CandMark } from './candLink';
 
 /** 바뀐 칸 — 목업 chg[칸 이름] = [지금, 바꿀 값] */
 export type FieldChange = readonly [string, string];
@@ -45,6 +46,8 @@ export interface BasketRow {
   auto?: string;
   /** 자동 행: 그 용어가 다른 신청에서 진행 중이면 그 신청번호(볼 수 없으면 ‘다른 신청’) — 상태 ‘{번호} 진행 중’(목업 504줄) */
   pend?: string;
+  /** 후보 큐에서 전환해 담은 행의 후보(BH-dictionary-200) */
+  cand?: CandMark;
   /** ?redo · 반려 항목 돌려받기로 담긴 행의 원래 문서 번호(목업 back의 문서) */
   backDoc?: string;
 }

@@ -213,20 +213,35 @@ test.describe('처음 표준화 진행 띠', () => {
     await expect(rowOf('부서고객금액').locator('select.sd-proc')).toHaveValue('request_term');
     await expect(apply).not.toHaveClass(/\bprimary\b/);
     await expect(wiz).toHaveClass(/\bprimary\b/);
-    // 예외만 남기기 — 용어 신청 행을 빼고 미등록 행(처리 = 예외로 유지)
+    // 후보 등록(미등록 단어 — 처리 기본값) — 보조 버튼(F-644)
     await rowOf('부서고객금액').locator('input[type=checkbox]').uncheck();
     await rowOf('빙글코드').locator('input[type=checkbox]').check();
-    // BH-060 후보 등록 경로: 미등록 행의 [후보 등록]은 흐리게 + 이유(후보 큐 API = P3 — D-055 ③). 고를 수 없어 후보 등록 선택 시 보조화는
-    // 단위 시험(band.test.ts applyPrimary cand)으로 덮는다
     const cand = rowOf('빙글코드').locator('select.sd-proc option[value="cand_register"]');
-    await expect(cand).toBeDisabled();
-    await expect(cand).toHaveAttribute('title', '후보 등록은 준비 중입니다');
-    await expect(cand).toHaveText('후보 등록 — 후보 등록은 준비 중입니다');
-    await expect(rowOf('빙글코드').locator('select.sd-proc')).toHaveValue('keep_ex');
+    await expect(cand).toBeEnabled();
+    await expect(cand).toHaveText('후보 등록');
+    await expect(rowOf('빙글코드').locator('select.sd-proc')).toHaveValue('cand_register');
+    await expect(page.locator('#sd-prev')).toContainText('1후보 등록');
+    await expect(apply).not.toHaveClass(/\bprimary\b/);
+    await expect(wiz).toHaveClass(/\bprimary\b/);
+    // 예외만 남기기
     await rowOf('빙글코드').locator('select.sd-proc').selectOption('keep_ex');
     await expect(page.locator('#sd-n')).toHaveText('1건 선택');
     await expect(apply).toHaveClass(/\bprimary\b/);
     await expect(wiz).not.toHaveClass(/\bprimary\b/);
+  });
+
+  test('[BH-standardize-060] 후보 등록만 골라 [선택 적용] — 실제로 후보가 등록되고(발생 위치 포함) 결과 알림에 보인다', async ({ page, accountAuth }) => {
+    await open(page, accountAuth, 'tmod', `/standardize?area=${bandArea}`);
+    await page.locator('#rows tr', { hasText: '빙글코드' }).locator('input[type=checkbox]').check();
+    await page.locator('#sd-apply').click();
+    const dlg = page.locator('#mo-apply');
+    await expect(dlg).toContainText('후보 등록 1건');
+    await dlg.locator('#ap-go').click();
+    await expect(page.locator('#toasts')).toContainText('후보 발생 위치 1건 등록');
+    const mod = await apiAs('tmod');
+    const l = (await (await mod.get(`/api/v1/candidates?area=${bandArea}`)).json()) as { items: Array<{ kind: string; here: Array<{ ver: number; attrName: string }> }> };
+    expect(l.items).toMatchObject([{ kind: 'word', here: [{ ver: 1, attrName: '빙글코드' }] }]);
+    await mod.dispose();
   });
 
   test('[BH-standardize-054] [닫기] — 초점은 켜진 상태 칩, 다시 열어도 그 영역에서는 안 보임', async ({ page, accountAuth }) => {

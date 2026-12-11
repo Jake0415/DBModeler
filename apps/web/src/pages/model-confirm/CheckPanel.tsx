@@ -11,6 +11,7 @@ import { Link } from 'react-router';
 import { MODEL_CHECK_GROUPS, type ModelCheckGroup, type ModelCheckItem } from '@neodb/domain';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
+import { BulkBar } from './BulkBar';
 import { checkFileName, checkSheet, codeBlocks, GROUP_NAME, isDefItem, LEVEL_NAME, remainingStd, rowAct, stdHref, stdOfDoc, type Flt } from './checkView';
 import { recordException, saveDesc } from './checkWrites';
 import { checkGoView } from './confirmRules';
@@ -28,10 +29,14 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
   const [defEdit, setDefEdit] = useState<DefEdit | null>(null);
   const [defVal, setDefVal] = useState('');
   const [exOf, setExOf] = useState<ExceptionTarget | null>(null);
+  /** [관계 한 번에 만들기]가 처리하지 못한 후보의 이유(BH-model-483) */
+  const [miss, setMiss] = useState<string[]>([]);
   const bodyRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLHeadingElement>(null);
   const h = ctl.host;
   const edit = h.edit ?? null;
+  const undoSeq = edit?.undoSeq ?? 0;
+  useEffect(() => setMiss([]), [undoSeq]);
   const items = ctl.items;
   const c = items ? checkCounts(items) : null;
   const sOf = stdOfDoc(h.items);
@@ -55,6 +60,7 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
   };
   const rerun = () => {
     setDefEdit(null);
+    setMiss([]);
     const r = ctl.recheck();
     if (!r) return toast('검증 규칙 준비 중 — 확정 신청 때 서버가 다시 검사합니다', 'info');
     const k = checkCounts(r);
@@ -197,6 +203,7 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
             </span>
           )}
         </summary>
+        <BulkBar ctl={ctl} grp={g} items={all} miss={miss} onMiss={setMiss} focus={() => headRef.current?.focus()} />
         {g === 'std' && !ctl.judged && <div className="caption muted">표준 판정 준비 중 — 확정 신청 때 서버가 다시 검사합니다</div>}
         {g === 'std' && (ctl.judgeState === 'pending' || ctl.judgeState === 'failed') && (
           <div className="caption muted" id="ck-judge-wait">

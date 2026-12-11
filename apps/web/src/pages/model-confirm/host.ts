@@ -102,6 +102,8 @@ export interface HostInput {
   sync?: ConfirmSyncHost | null;
   /** 사전에서 삭제된 용어 이름(작업 버전만 — BH-model-536) */
   gone?: ReadonlySet<string>;
+  /** [시점 비교 열기] → 기준 확정본 상세 비교(F-817) */
+  onCompareBase?: () => void;
 }
 
 export function confirmHostOf(i: HostInput): ModelConfirmHost {
@@ -126,5 +128,6 @@ export function confirmHostOf(i: HostInput): ModelConfirmHost {
     demo: i.demo,
     edit: i.edit ?? null,
     ...(i.onOpenRelation ? { onOpenRelation: i.onOpenRelation } : {}),
+    ...(i.onCompareBase ? { onCompareBase: i.onCompareBase } : {}),
   };
 }

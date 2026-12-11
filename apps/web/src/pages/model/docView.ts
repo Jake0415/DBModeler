@@ -1,10 +1,10 @@
 /**
  * Y.Doc → 화면 값(LiveItems) — 갱신마다 바뀐 항목만 다시 읽는다(300 엔터티 문서에서 편집 한 건에 전체를 다시 만들지 않게).
  * 결과는 model-doc liveItems(doc)와 같아야 한다(시험이 대조). 바뀌지 않은 엔터티는 같은 객체를 그대로 넘겨 노드가 다시 그려지지 않는다.
- * 관계 · 보기는 그 맵이나 엔터티가 바뀐 갱신에서(FK 짝 · 위치가 살아 있는 엔터티 · 속성에 따라 보이므로), 메모는 메모 맵이 바뀐 갱신에서만 다시 읽는다.
+ * 관계 · 보기는 그 맵이나 엔터티가 바뀐 갱신에서(FK 짝 · 위치가 살아 있는 엔터티 · 속성에 따라 보이므로 — 보기는 숨긴 관계선 때문에 관계가 바뀐 갱신에서도), 메모는 메모 맵이 바뀐 갱신에서만 다시 읽는다.
  */
 import * as Y from 'yjs';
-import { REL_KINDS, entitiesMap, memosMap, readEntity, relationsMap, viewsMap, type EntitySnap, type LiveItems, type MemoSnap, type RelKind, type RelationSnap, type ViewSnap, type YMap } from '@neodb/model-doc';
+import { REL_KINDS, byOrder, entitiesMap, entityOrder, hiddenRelationsOf, isOrderNum, memosMap, readEntity, relationsMap, sortEntities, viewOrder, viewsMap, type EntitySnap, type LiveItems, type MemoSnap, type RelKind, type RelationSnap, type ViewSnap, type YMap } from '@neodb/model-doc';
 
 const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : d);
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
@@ -49,8 +49,9 @@ function readRelations(doc: Y.Doc, ents: ReadonlyMap<string, EntitySnap>): Relat
     })
     .sort(byId);
 }
+/** 보기 — 숨긴 관계선(hide)은 살아 있는 관계만(관계가 바뀌어도 다시 읽는다), 순서는 ord(없으면 앞에 id 순 — F-694) */
 function readViews(doc: Y.Doc, ents: ReadonlyMap<string, EntitySnap>): ViewSnap[] {
-  return liveOf(viewsMap(doc))
+  const list = liveOf(viewsMap(doc))
     .map((v) => {
       const pos: ViewSnap['pos'] = [];
       const pm = v.get('pos');
@@ -59,9 +60,13 @@ function readViews(doc: Y.Doc, ents: ReadonlyMap<string, EntitySnap>): ViewSnap[
           if (ents.has(entity) && p && typeof p === 'object') pos.push({ entity, x: num((p as { x: unknown }).x), y: num((p as { y: unknown }).y) });
         });
       pos.sort((x, y) => (x.entity < y.entity ? -1 : x.entity > y.entity ? 1 : 0));
-      return { id: str(v.get('id')), name: str(v.get('name')), imp: strOrNull(v.get('imp')), pos };
+      const id = str(v.get('id')), ord = v.get('ord'), hide = hiddenRelationsOf(doc, id);
+      const s: ViewSnap = { id, name: str(v.get('name')), imp: strOrNull(v.get('imp')), pos, ...(hide.length ? { hide } : {}), ...(isOrderNum(ord) ? { ord } : {}) };
+      return { id, s, o: viewOrder(v) };
     })
-    .sort(byId);
+    .sort(byOrder((x) => x.o));
+  const out = list.some((x) => x.s.ord !== undefined);
+  return list.map(({ s, o }) => (out && s.ord === undefined && o !== null ? { ...s, ord: o } : s));
 }
 function readMemos(doc: Y.Doc): MemoSnap[] {
   return liveOf(memosMap(doc))
@@ -88,7 +93,16 @@ export function createDocView(doc: Y.Doc): DocView {
     });
   };
   fill();
-  const sorted = () => [...cache.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  // 그린 순서(생성 순번 seq — 없으면 앞에 id 순, F-821). 순번 칸이 하나라도 있으면 자동 순번도 채운다(liveItems와 같은 규칙)
+  const sorted = () => {
+    if ([...cache.values()].some((x) => x.seq !== undefined))
+      for (const [id, x] of cache) {
+        const e = entitiesMap(doc).get(id);
+        const seq = x.seq === undefined && e ? entityOrder(e) : null;
+        if (seq !== null) cache.set(id, { ...x, seq });
+      }
+    return sortEntities(doc, [...cache.values()]);
+  };
   let items: LiveItems = { entities: sorted(), relations: readRelations(doc, cache), views: readViews(doc, cache), memos: readMemos(doc) };
   const subs = new Set<(i: LiveItems) => void>();
   const ents = entitiesMap(doc);
@@ -125,7 +139,7 @@ export function createDocView(doc: Y.Doc): DocView {
     items = {
       entities: entsChanged ? sorted() : items.entities,
       relations: relCh || entsChanged ? readRelations(doc, cache) : items.relations,
-      views: viewCh || entsChanged ? readViews(doc, cache) : items.views,
+      views: viewCh || relCh || entsChanged ? readViews(doc, cache) : items.views,
       memos: memoCh ? readMemos(doc) : items.memos,
     };
     subs.forEach((f) => f(items));

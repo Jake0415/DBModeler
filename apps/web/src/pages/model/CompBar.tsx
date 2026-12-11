@@ -90,7 +90,7 @@ export function hasBadAttr(e: EntitySnap, items: Pick<LiveItems, 'entities'>, db
 
 export const NA_TITLE = '엔터티 · 속성이 없어 준수율을 계산하지 않았습니다';
 
-export function CompBar({ comp, areaId, onJump }: { comp: Comp; areaId: string; onJump(): void }) {
+export function CompBar({ comp, areaId, cand, onJump }: { comp: Comp; areaId: string; /** 이 영역의 대기 후보 수(못 읽었으면 null) */ cand?: number | null; onJump(): void }) {
   const a = encodeURIComponent(areaId);
   return (
     <>
@@ -123,6 +123,10 @@ export function CompBar({ comp, areaId, onJump }: { comp: Comp; areaId: string; 
       <Link className="stat" to={`/standardize?f=na&area=${a}`}>
         <span className="dot-i s-na" />
         비대상 <b id="c-na">{comp.na}</b>
+      </Link>
+      <Link className="stat" to="/candidates">
+        <span className="dot-i" style={{ background: 'var(--violet)', opacity: 0.5 }} />
+        후보 대기 <b id="c-cand">{cand ?? '—'}</b>
       </Link>
     </>
   );

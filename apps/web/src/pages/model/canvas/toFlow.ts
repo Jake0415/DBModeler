@@ -201,7 +201,7 @@ export interface FlowOptions {
   selected: string | null;
   /** 다른 사람이 편집 중인 엔터티 → 그 사람 */
   editing: ReadonlyMap<string, Participant>;
-  /** 이 보기에서 숨긴 관계선 */
+  /** 숨길 관계선 — 없으면 그 보기에서 숨긴 것(hiddenIn) */
   hiddenRels?: ReadonlySet<string>;
   /** 끌고 있는 엔터티의 임시 위치(문서에 쓰기 전) */
   drag?: ReadonlyMap<string, { x: number; y: number }>;
@@ -220,6 +220,11 @@ export interface FlowOptions {
 }
 export const GHOST = 'ghost:';
 export const PENDING = '__new';
+
+/** 보기에서 숨긴 관계선(BH-model-190 · 408) — 물리 배치(phys)는 배치만 따로라 전체 보기와 같다 */
+export function hiddenIn(items: Pick<LiveItems, 'views'>, viewId: string): ReadonlySet<string> {
+  return new Set(items.views.find((v) => v.id === (viewId === 'phys' ? 'all' : viewId))?.hide ?? []);
+}
 
 export function memosIn(items: LiveItems, viewId: string): MemoSnap[] {
   return items.memos.filter((m) => m.view === viewId || (viewId === 'all' && m.view === null));
@@ -252,7 +257,8 @@ export function toFlow(items: LiveItems, o: FlowOptions): { nodes: Node[]; edges
     nodes.push({ id: `memo:${m.id}`, type: 'memo', position: o.drag?.get(`memo:${m.id}`) ?? spreadPos({ x: m.x, y: m.y }, o.layout, sp), data, draggable: false, selectable: false, focusable: false });
   }
   const live = new Set(items.entities.map((e) => e.id));
-  const drawn = items.relations.filter((r) => live.has(r.from) && live.has(r.to) && !o.hiddenRels?.has(r.id));
+  const hidden = o.hiddenRels ?? hiddenIn(items, o.viewId);
+  const drawn = items.relations.filter((r) => live.has(r.from) && live.has(r.to) && !hidden.has(r.id));
   const mates = xorMates(drawn);
   const edges: Edge[] = drawn
     .map((r) => {

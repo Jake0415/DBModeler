@@ -233,6 +233,7 @@ describe('트리 명령 실행기(treeCmd)', () => {
       deleteView: rec('deleteView'),
       placeIn: rec('placeIn'),
       unplace: rec('unplace'),
+      refreshRef: rec('refreshRef'),
       ...o,
     };
   };
@@ -275,7 +276,7 @@ describe('트리 명령 실행기(treeCmd)', () => {
     runTreeCmd({ cmd: 'delrel', area: 'a1', rkey: { f: 'e-cust', t: 'e-ord' } }, d);
     runTreeCmd({ cmd: 'mkfk', area: 'a1', rkey: { f: 'e-cust', t: 'e-ord' } }, d);
     runTreeCmd({ cmd: 'trashopen', area: 'a1', kind: 'trash' }, d);
-    expect(d.calls).toEqual(['closeGrid', 'newRel', 'closeGrid', 'relOp:r-co:ident', 'closeGrid', 'relOp:r-co:delrel', 'toast:이 명령은 이 화면에서 실행할 수 없습니다:info', 'openTrash']);
+    expect(d.calls).toEqual(['closeGrid', 'newRel', 'closeGrid', 'relOp:r-co:ident', 'closeGrid', 'relOp:r-co:delrel', 'closeGrid', 'relOp:r-co:mkfk', 'openTrash']);
     const g = deps({ guard: () => false });
     runTreeCmd({ cmd: 'newrel', area: 'a1' }, g);
     runTreeCmd({ cmd: 'delrel', area: 'a1', rid: 'r-co' }, g);
@@ -312,10 +313,16 @@ describe('트리 명령 실행기(treeCmd)', () => {
     runTreeCmd({ cmd: 'rename', area: 'a1', id: 'e-cust', akey: { n: '없는속성', p: 'X' } }, d, { arrived: true });
     expect(d.calls).toEqual(['toast:작업본에서 ‘없는속성’ 속성을 찾지 못해 실행하지 않았습니다:danger']);
   });
-  it('[BH-model-418] 처리하지 않는 명령 · 관계 쪽 명령(406c 몫)', () => {
+  it('[BH-model-407] 참조 갱신 명령 — 편집할 수 있을 때만', () => {
+    const d = deps();
+    runTreeCmd({ cmd: 'refresh', area: 'a1', id: 'e-cust' }, d);
+    runTreeCmd({ cmd: 'refresh', area: 'a1', id: 'e-cust' }, { ...d, guard: () => false });
+    expect(d.calls).toEqual(['refreshRef:e-cust']);
+  });
+  it('[BH-model-418] 처리하지 않는 명령(영역 옮기기 · M:N 해소)', () => {
     const d = deps();
     runTreeCmd({ cmd: 'moveto', area: 'a1', id: 'e-cust' }, d);
-    runTreeCmd({ cmd: 'hideline', area: 'a1', rkey: { f: 'e-cust', t: 'e-ord' } }, d);
+    runTreeCmd({ cmd: 'mn', area: 'a1', rkey: { f: 'e-cust', t: 'e-ord' } }, d);
     expect(d.calls).toEqual(['toast:이 명령은 이 화면에서 실행할 수 없습니다:info', 'toast:이 명령은 이 화면에서 실행할 수 없습니다:info']);
   });
   it('[BH-model-405][BH-model-406][BH-model-412][BH-model-413][BH-model-414] 보기 명령 · 배치 · 빼기 · 표 보기', () => {

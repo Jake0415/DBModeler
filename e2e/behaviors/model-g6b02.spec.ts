@@ -1008,8 +1008,8 @@ test.describe('캔버스 — 선택 · 이동 · 끌기 · 확대(tmod)', () => 
     await expect.poll(() => viewport(p), { message: '138 빈 곳 끌기 → 화면 이동' }).not.toBe(v0);
   });
 
-  // 최근 본 엔터티 기록(목업 app.js 3001 ~ 3003 noteRecent · 3227 #tr-rec · model.html 815)은 아직 없다 — 모델 트리(셸) 작업 T-P3-706에서 구현 뒤 fixme를 푼다(T-P3-024 조정자 결정)
-  test.fixme('[BH-model-137] 엔터티 클릭 → 모델 트리 ‘최근 연 엔터티’에 기록(미구현 — #tr-rec · T-P3-706)', async () => {
+  // 최근 본 엔터티 기록(목업 app.js 3007 ~ 3009 noteRecent · 3232 #tr-rec · model.html 819)
+  test('[BH-model-137] 엔터티 클릭 → 모델 트리 ‘최근 연 엔터티’에 기록', async () => {
     await openModel(p, area);
     await clickAt(node(p, '부서').first().locator('.nh'));
     await expect(p.getByRole('navigation', { name: '모델 트리' }).locator('#tr-rec'), '137 최근 본 엔터티로 기록').toContainText('부서');

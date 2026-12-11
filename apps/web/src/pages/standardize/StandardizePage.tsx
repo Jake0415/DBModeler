@@ -28,6 +28,8 @@ import { CATALOG_KEY, CatalogError, useAreas, useSystems } from '../system/useCa
 import { bridgeState, leaveTree, publishTree, setTreeHandler, type TreeEvent } from '../../shell/treeCmdBus';
 import type { EntitySnap } from '@neodb/model-doc';
 import { applyStd, createTermRequest, domainName, listStdAll, previewStd, searchTerms, type StdAlignList, type StdAlignPick, type StdAlignPreview, type StdAlignRow } from './port';
+import { candItems } from './candReg';
+import { CAND_KEY, candRegistration, registerFailText } from '../candidates/candPort';
 import { CHIPS, HOLD_TEXT, analyzedText, applyFlash, barSummary, chipCount, chipCountsWith, keepAudit, lockText, verTopic, defaultChecked, emptyText, excludedAll, firstAction, isRequest, parseStdSearch, rowMatches, stateFailure, termRequestItems, urlF, type ChipKey, type Sel } from './rules';
 import { StdTable, type Recorded } from './StdTable';
 import { ApplyDialog, ExDialog, NaDialog, type ApplyPickView } from './StdDialogs';
@@ -791,6 +793,27 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
       entering.current = false;
     }
   };
+  /** 후보 등록 — 등록한 발생 위치 수. 일부만 성공하면 그만큼 바로 반영하고 나머지는 이유와 [다시 시도](실패한 묶음만) */
+  const registerCands = async (list: readonly StdAlignRow[]): Promise<number> => {
+    const reg = candRegistration(api, candItems(list, areaId, ver));
+    const run = async (): Promise<number> => {
+      const r = await reg.run();
+      if (r.done) void qc.invalidateQueries({ queryKey: CAND_KEY });
+      if (!r.failed || actorRefused(r.failed)) return r.done;
+      const retry = async () => {
+        const n = await run();
+        if (n) toast(`후보 발생 위치 ${n}건을 등록했습니다`, 'success');
+      };
+      toast(registerFailText(r), 'danger', [{ label: '다시 시도', fn: () => void retry() }]);
+      return r.done;
+    };
+    setBusy(true);
+    try {
+      return await run();
+    } finally {
+      setBusy(false);
+    }
+  };
   const applyOnce = async (direct?: DirectRun) => {
     const set = direct?.set ?? applySet;
     const preview = direct?.preview ?? previewNow;
@@ -829,6 +852,10 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     const acc = docs ? ` · 용어 신청 ${st.requested}건은 접수됨(${docs})` : '';
     switch (out.kind) {
       case 'done': {
+        // 후보 등록으로 고른 행 중 빠지지 않은 것을 실제로 등록한다(BH-060 · 목업 464줄). 실패해도 모델 적용은 끝났으므로 따로 알린다
+        const drop = new Set(out.excluded.map((x) => x.itemId));
+        const candRows = picks.filter((p) => p.action === 'cand_register' && !drop.has(p.itemId)).flatMap((p) => set.rows.get(p.itemId) ?? []);
+        const candN = candRows.length ? await registerCands(candRows) : 0;
         void qc.invalidateQueries({ queryKey: STD_KEY });
         const c = out.result.counts;
         // TP2504-03: 완료로 넘어가도 빠진 행과 까닭이 결과 알림에 보인다
@@ -836,7 +863,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
           const r = set.rows.get(x.itemId) ?? rowsById.get(x.itemId);
           return { label: r ? rowLabel(r) : x.itemId, why: x.why };
         });
-        const text = applyFlash({ applied: out.result.applied, kept: out.kept, confirmed: out.confirmed, requested: out.requested, docId: out.docId, excluded });
+        const text = applyFlash({ applied: out.result.applied, kept: out.kept, confirmed: out.confirmed, requested: out.requested, docId: out.docId, cand: candN, excluded });
         // 3건을 넘으면 알림 안 [외 n건 보기]로 전부와 까닭(저절로 닫지 않는 토스트)
         const more = excluded.length > 3 ? { label: `외 ${excluded.length - 3}건 보기`, text: excludedAll(excluded) } : undefined;
         // F-608: 묶음 적용 직전 시점이 있으면 결과 알림에 [실행 취소](그 시점으로 전체 되돌리기 — 406r 경로). 단추 동작은 이동 상태에 실을 수 없어 셸 토스트로 띄운다

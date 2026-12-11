@@ -48,6 +48,9 @@ export interface WorkPanelProps {
   cps: CheckpointPort | null;
   /** 서버 묶음 사건(가져오기 · 가져오기 취소 · 작업본 되돌리기 checkpoint_restore)마다 오르는 번호 — 바뀌면 시점 목록을 다시 읽는다(406kc) */
   reload?: number;
+  /** 기준 확정본과의 비교를 바로 연다(‘v<기준> 확정본과 비교’ 토스트 [시점 비교 열기] — F-817). 열면 onBaseOpened로 알린다 */
+  openBase?: boolean;
+  onBaseOpened?(): void;
   toast(text: string, type: ToastType, acts?: ToastAction[]): void;
   /** 방금 한 편집의 [실행 취소](되살리기 토스트 — 목업 model.html 2477 undoAction). 없으면 단추 없이 */
   undoAct?(): ToastAction;
@@ -191,6 +194,14 @@ export function WorkPanel(p: WorkPanelProps) {
     refetchedFor.current = p.appliedSeq;
     void openCp(cmp.cp, cmp.note, { sigs: cmp.h.sigs, keys: picked.current.keys, lone: picked.current.lone });
   }, [cmp, p.appliedSeq]);
+  // [시점 비교 열기](F-817) — 시점 목록을 읽은 뒤 그 안의 확정본으로 연다
+  useEffect(() => {
+    if (!p.openBase || !cpList) return;
+    p.onBaseOpened?.();
+    const c = cpList.find((x) => x.kind === 'confirmed');
+    if (c) void openCp(c);
+    else p.toast('그 시점을 찾지 못했습니다 — 보관 기간이 지났거나 지워졌습니다', 'info');
+  }, [p.openBase, cpList]);
   /** 비교 창의 되돌리기를 막는 이유 — 결재 중 · 확정본(why)이 먼저, 그다음 동기화 중(비교를 묶지 못함 · 지금 세션 순번 null — TP2406r3-03) */
   const syncing = (c: typeof cmp, now: number | null) => !!c && (c.baseSeq === null || now === null);
   const rwhy = p.why ?? (syncing(cmp, p.appliedSeq) ? RESTORE_SYNCING : null);

@@ -123,3 +123,5 @@ export * from './area-modelers.js';
 export * from './idempotency.js';
 export * from './candidates.js';
 export * from './dict-publish.js';
+export * from './policy.js';
+export * from './domain-group.js';

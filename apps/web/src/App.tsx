@@ -14,6 +14,7 @@ import { MyPage } from './pages/mypage/MyPage';
 import { ScreenPlaceholder } from './pages/Placeholders';
 import { AuditPage } from './pages/audit/AuditPage';
 import { DictHistoryPage, HISTORY_WHAT } from './pages/dict-history/DictHistoryPage';
+import { CAND_WHAT, CandidatesPage } from './pages/candidates/CandidatesPage';
 import { UPLOADS_WHAT, UploadsPage } from './pages/uploads/UploadsPage';
 import { ApprovalsPage } from './pages/approvals/ApprovalsPage';
 import { DICT_NEED, DICT_WHAT, DictionaryPage } from './pages/dictionary/DictionaryPage';
@@ -97,6 +98,13 @@ function screenElement(s: Screen): ReactNode {
     return (
       <RequirePerm perm="dict.view" need={DICT_NEED} what={HISTORY_WHAT}>
         <DictHistoryPage />
+      </RequirePerm>
+    );
+  // 후보 큐(SC-14) — 메뉴 · 경로 dict.view(역할 전원), 처리는 화면이 cand.decide로
+  if (s.path === '/candidates')
+    return (
+      <RequirePerm perm="dict.view" need={DICT_NEED} what={CAND_WHAT}>
+        <CandidatesPage />
       </RequirePerm>
     );
   // 업로드 이력(SC-15) — 메뉴 · 경로 dict.view(역할 전원), 남의 묶음은 화면이 excel.viewall로 묻는다

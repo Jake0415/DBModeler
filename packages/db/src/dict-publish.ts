@@ -14,7 +14,7 @@ type DictKindDb = 'word' | 'domain' | 'term' | 'entity-term' | 'code';
 /** @neodb/rules PublishTarget과 같은 모양 */
 export interface PublishTargetRow { docId: string; itemKey: string; kind: DictKindDb; itemId: string | null; name: string; act: 'add' | 'change' | 'retire' | 'delete' }
 
-/** 아직 공표되지 않은 변경(최근 순) — 끝난 사전 문서의 반영된 항목. 영구 삭제한 항목의 변경도 남는다(결재 기록 보존) */
+/** 아직 공표되지 않은 변경(최근 순) — 끝난 사전 문서의 반영된 항목. 영구 삭제한 항목의 변경도 남는다(결재 기록 보존). 도메인 분류(class)는 제정차수가 없어 공표하지 않는다 */
 export async function readUnpublished(db: Q): Promise<PublishTargetRow[]> {
   return db
     .select({
@@ -24,7 +24,7 @@ export async function readUnpublished(db: Q): Promise<PublishTargetRow[]> {
     .from(docItems)
     .innerJoin(documents, eq(documents.id, docItems.docId))
     .leftJoin(publicationItems, and(eq(publicationItems.docId, docItems.docId), eq(publicationItems.itemKey, docItems.key)))
-    .where(and(eq(documents.type, 'dict'), eq(documents.step, 'done'), eq(docItems.status, 'applied'), isNull(publicationItems.docId)))
+    .where(and(eq(documents.type, 'dict'), eq(documents.step, 'done'), eq(docItems.status, 'applied'), isNull(publicationItems.docId), sql`${docItems.kind} <> 'class'`))
     .orderBy(desc(documents.doneAt), desc(docItems.docId), desc(docItems.seq));
 }
 

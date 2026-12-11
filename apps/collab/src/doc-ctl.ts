@@ -11,13 +11,14 @@ import * as Y from 'yjs';
 import type { Actor, ModelCheckpointKind } from '@neodb/domain';
 import {
   SCHEMA_VER, checkpointStats, createDoc, entitiesMap, fromSnapshot, isLive, isSupportedSchemaVer, itemKeysOfTransaction, newIssuesSince, relationsMap, structureBaseline, toSnapshot,
-  type CheckpointStatsValue, type DelMark, type DenyReason, type DocState, type Issue, type RejectReason, type ServerNotice, type Snapshot, type StructureBaseline,
+  type CheckpointStatsValue, type DelMark, type DenyReason, type DocState, type Issue, type RefSource, type RejectReason, type ServerNotice, type Snapshot, type StructureBaseline,
 } from '@neodb/model-doc';
 import { snapshotHash } from '@neodb/rules';
 import { canEdit } from './access.js';
 import type { CollabConfig } from './config.js';
 import { hasPending, incomplete } from './complete.js';
 import { RateGate } from './rate.js';
+import { refWants, type RefWant } from './ref-source.js';
 import { WriteSection, type SectionStats } from './section.js';
 import { asContent } from './send-gate.js';
 import type { Store, UpdateRow } from './store.js';
@@ -106,7 +107,8 @@ export function connId(c: object): string {
 
 export type TrialResult =
   | { ok: true; changed: boolean; keys: string[]; fix: string[] }
-  | { ok: false; reason: RejectReason; issues?: Issue[] };
+  /** wants = 막는 문제가 모두 참조 사본의 원본 새 판 갱신이다 — 이 원본을 읽어 다시 판정하면 받을 수도 있다(T-P3-041) */
+  | { ok: false; reason: RejectReason; issues?: Issue[]; wants?: RefWant[] };
 
 export class DocCtl implements VersionGate {
   state: DocState;
@@ -446,8 +448,9 @@ export class DocCtl implements VersionGate {
    * 검증: 사본에서 새로 생긴 손상만 본다. 관계 끝 손상(dangling-relation · dangling-fk) 가운데 **그 관계를 이 갱신이 건드리지 않은 것**은
    * 각각 유효한 갱신이 합쳐져 생긴 손상이다(엔터티 지움 ‖ 그 엔터티에 관계 이음) — 거부하지 않고 적용 직후 보정한다(§13.1 ‘거부’ 3).
    * 받지 않으면 사본을 실제 문서에서 다시 만든다(실제 문서에는 손대지 않음).
+   * refSources = 서버가 원본 확정본에서 읽은 원본(T-P3-041) — 이것과 같은 참조 사본 갱신만 통과. 없으면 거부하면서 읽을 원본(wants)을 알려 준다.
    */
-  trial(update: Uint8Array): TrialResult {
+  trial(update: Uint8Array, refSources?: readonly RefSource[]): TrialResult {
     if (incomplete(this.document, update) !== null) return { ok: false, reason: 'incomplete' };
     const base = (this.baseline ??= structureBaseline(this.shadow));
     let changed = false;
@@ -467,7 +470,7 @@ export class DocCtl implements VersionGate {
     }
     if (hasPending(this.shadow)) { this.rebuildShadow(); return { ok: false, reason: 'incomplete' }; }
     if (!changed) return { ok: true, changed, keys, fix: [] };
-    const issues = newIssuesSince(base, this.shadow);
+    const issues = newIssuesSince(base, this.shadow, { refSources });
     const fix = new Set<string>();
     const blocking: Issue[] = [];
     for (const i of issues) {
@@ -475,7 +478,11 @@ export class DocCtl implements VersionGate {
       if ((i.code === 'dangling-relation' || i.code === 'dangling-fk') && rel !== undefined && !keys.includes(rel)) fix.add(rel);
       else blocking.push(i);
     }
-    if (blocking.length) { this.rebuildShadow(); return { ok: false, reason: blocking[0]!.code, issues: blocking }; }
+    if (blocking.length) {
+      const wants = refSources ? [] : refWants(base, this.shadow, blocking); // 사본을 다시 만들기 전에
+      this.rebuildShadow();
+      return { ok: false, reason: blocking[0]!.code, issues: blocking, ...(wants.length ? { wants } : {}) };
+    }
     this.baseline = null;
     return { ok: true, changed, keys, fix: [...fix].sort() };
   }

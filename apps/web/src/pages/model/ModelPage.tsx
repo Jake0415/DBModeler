@@ -40,6 +40,8 @@ import * as ed from './edits';
 import { registerModelExtensions } from './ext';
 import { useErdExport } from './export/useErdExport';
 import { DEMO_RO, ModelHead, demoOf, type WorkHead } from './ModelHead';
+import { useModelCands, type ModelCands } from './cand/useModelCands';
+import { attrRegisteredText, dictPlace, registeredText } from './cand/waiting';
 import { CompBar, compOf, jumpBad } from './CompBar';
 import { STEP_NAME } from '../approvals/apprRules';
 import { BannerBox } from './BannerBox';
@@ -345,6 +347,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   const accessOf = (st: typeof state) => editAccessOf({ me, today, system, area, sysNames, readOnly: snapRO ?? (demo ? DEMO_RO : null) ?? st.readOnly ?? (st.lock ? LOCK_RO : null), lock: st.lock });
   const access = accessOf(state);
   const canEdit = access.state === 'show';
+  /** 되돌리기 · 다시 실행한 횟수(검증 패널의 일괄 처리 결과 목록이 따라 비워진다) */
+  const [undoSeq, setUndoSeq] = useState(0);
 
   const [tool, setToolRaw] = useState<Tool>('select');
   const [selected, setSelected] = useState<string | null>(null);
@@ -572,6 +576,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     }
     if (kind === 'undo') um.undo();
     else um.redo();
+    setUndoSeq((n) => n + 1);
     return true;
   };
   /** 실행 취소 단추가 붙은 편집 토스트 — 그 편집이 아직 마지막일 때만 되돌린다(BH-model-120) */
@@ -904,6 +909,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
       flush();
     };
   }, [open, attrQ, toast]);
+  // 단어 후보 등록(useModelCands — 아래) — 노드 동작 · 사전 패널이 ref로 부른다
+  const candReg = useRef<ModelCands['register'] | null>(null);
   const nodeActions = useMemo<NodeActions>(() => {
     const L = () => live$.current;
     const entityOf = (id: string) => L().items.entities.find((e) => e.id === id);
@@ -1020,6 +1027,18 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
         const t = activeTerm(o.term);
         if (aid === null && !name) return;
         const a = aid === null ? null : entityOf(eid)?.attrs.find((x) => x.id === aid);
+        /** 속성 하나를 발생 위치로 단어 후보 등록(BH-model-170) */
+        const regCand = (id: string) => {
+          const entName = entityOf(eid)?.name ?? liveItems(doc).entities.find((x) => x.id === eid)?.name ?? '';
+          if (!o.cand || !entName) return;
+          const word = o.cand;
+          candReg.current?.(word, [{ areaId: area.id, ver: area.version.ver, entId: eid, entName, attrId: id, attrName: name }], () => attrRegisteredText(word, entName, name));
+        };
+        // 이름은 그대로 두고 ‘단어 후보 등록’만 고른 미등록 속성 — 후보만 등록한다
+        if (a && o.cand && name === a.name && (!a.s || a.s === 'unreg') && L().guard()) {
+          ed.setAttr(doc, eid, a.id, { cand: true });
+          return regCand(a.id);
+        }
         if (aid !== null && (!a || !name || (name === a.name && !t))) return;
         if (!o.shift && aid === null) setAttrEdit({ eid, aid: null });
         const pk = !!ae?.pk;
@@ -1042,12 +1061,13 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
           // 최신 문서 기준(TPG6F08-04) — 화면 값(L().items)은 그 사이 원격 편집을 아직 못 받았을 수 있다
           const cur = liveItems(doc);
           const isFk = aid !== null && cur.relations.some((r) => r.to === eid && r.fk.some((f) => f.child === aid));
-          const mark: ed.AttrPatch = t ? { s: 'ok', term: t.id } : { s: 'unreg' };
+          const mark: ed.AttrPatch = t ? { s: 'ok', term: t.id } : { s: 'unreg', ...(o.cand ? { cand: true as const } : {}) };
           const typed: ed.AttrPatch = t ? { phys: t.abbr, ...(isFk ? {} : { dom: t.domainName ?? undefined, ...dtv }) } : {};
           const old = aid === null ? null : (cur.entities.find((x) => x.id === eid)?.attrs.find((x) => x.id === aid) ?? null);
           let kids = 0, kidPhys = '';
           let changed = true;
-          if (aid === null) ed.addAttribute(doc, eid, { name, phys: '', dom: null, ...typed, ...mark, pk, nn: pk } as Parameters<typeof ed.addAttribute>[2]);
+          let added: string | null = null;
+          if (aid === null) added = ed.addAttribute(doc, eid, { name, phys: '', dom: null, ...typed, ...mark, pk, nn: pk } as Parameters<typeof ed.addAttribute>[2]);
           else {
             const p: ed.AttrPatch = { name, ...typed, ...(t || name !== old?.name ? mark : {}) };
             // PK면 상속 칸(물리명 · 타입 · 길이 · 소수점 · 도메인) 전체를 비교해 자식 FK도 — 부모와 한 setAttrs(실행 취소 한 단위 — TPG6F08-01 · 02)
@@ -1061,9 +1081,10 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
               kidPhys = next!.phys;
             }
           }
+          if (o.cand && !t) regCand((aid ?? added)!);
           if (quiet) return changed ? 'written' : 'same';
           if (t) toast(`‘${t.name}’ 용어를 적용했습니다 · ${t.abbr}${isFk ? ' · FK라 타입·도메인은 부모를 따릅니다' : d?.type ? ` · ${d.type}${d.len !== null ? `(${d.len}${d.scale !== null ? `,${d.scale}` : ''})` : ''}` : ''}`, 'success');
-          else if (aid === null) toast('용어 없이 입력했습니다 — 미준수로 집계됩니다', 'info');
+          else if (aid === null && !o.cand) toast('용어 없이 입력했습니다 — 미준수로 집계됩니다', 'info');
           if (kids) setTimeout(() => toast(`자식 FK ${kids}개도 ${kidPhys}(으)로 맞췄습니다`, 'info'), 50);
           return 'written';
         };
@@ -1130,7 +1151,6 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
       // BH-model-163(G6F08 · G6F24): 정확 일치 = 용어명에 입력 포함 30 · 비슷한 용어 = 두 글자 조각 포함 20(목업 1659 ~ 1663) — dictPort.searchTermsForAttr
       search: (q, similar, signal) => searchTermsForAttr(api, q, similar, signal),
       searchEntity: (q) => searchDict(api, q, 'entity-term', 20),
-      candidate: (word) => toast(`‘${word}’${jr(word, '은/는')} 사전 화면에서 단어 후보로 등록합니다`, 'info', [{ label: '후보 등록 열기', fn: () => void nav(`/dictionary?q=${encodeURIComponent(word)}`) }]),
     };
     // 문맥은 한 번만 — 바뀌는 값은 live$로 읽는다
   }, [doc]);
@@ -1294,6 +1314,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     toast: (t, type) => toast(t, type),
     toastActs: (t, type, acts) => toast(t, type, acts.filter((a): a is ToastAction => !!a)),
     editedActs: (t, acts) => edited(t, acts.filter((a): a is ToastAction => !!a)),
+    undoAct,
     setHint,
     openPanel: () => setPanel((p) => ({ ...p, open: true })),
     undo,
@@ -1312,7 +1333,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   const closeConfirm = useRef<() => void>(() => {});
   const G = useModelG({
     // 물리 배치(phys)는 모든 엔터티를 그리므로 보기 기능(트리 표시 · 빈 보기 · 배치/빼기)에는 전체 보기로 보인다
-    me, today, area, api, doc, items, layout, spread, save: gridSave, access, selected, selAttr, viewId: physView ? ed.ALL_VIEW : chosenView, setViewId, canvas, guard, edited, select,
+    me, today, area, api, doc, items, layout, spread, save: gridSave, access, selected, selAttr, viewId: physView ? ed.ALL_VIEW : chosenView, setViewId, canvas, guard, edited, undoAct, select,
     toast: (t, type, acts) => toast(t, type, acts),
     selectAttr: setSelAttr,
     // 트리 명령이 쓰는 우측 패널 — 그 자리를 가리는 작업 패널(지운 항목 · 체크포인트)은 닫는다(목업 showRP · TPG6F09-04)
@@ -1323,6 +1344,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     renameAttr: (eid, aid) => nodeActions.attrStart(eid, aid),
     askDelete,
     openTrash: () => setWork('trash'),
+    onCand: (w) => candReg.current?.(w, dictPlace(area.id, area.version.ver, items.entities.find((e) => e.id === selected)), (n) => registeredText(w, n)),
   });
   /* ----- 복구 · 되돌리기(T-P2-406r — 복구 띠 · 가져오기 취소 · 작업본 기록 · 이동 가로채기) ----- */
   const q = useMemo(() => new URLSearchParams(here.search), [here.search]);
@@ -1341,6 +1363,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   const editable = access.state === 'show' && !state.lock;
   // BH-model-016: 열 때 연결된 용어 신청 결과 알림(편집 가능한 작업 버전만 — 목업 2770 ~ 2778)
   useStdSettleToast({ api, areaId: area.id, ver: area.version.ver, on: editable && !perf && !demo && area.version.state === 'edit', me: me.id, toast });
+  const cands = useModelCands({ api, uid: me.id, areaId: area.id, ver: area.version.ver, doc, items, on: !perf && !demo, editable: editable && !perf && !demo && snapRO === null && area.version.state === 'edit', writable: () => !writeBlock() && !holdNow(), guard, edited, toast });
+  candReg.current = cands.register;
   // 523 — 결재 중 · 확정본은 그 문구, 그 밖의 막힘은 406 이유 그대로
   const workWhy =
     access.state === 'dim'
@@ -1395,7 +1419,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     [narrow, selected],
   );
   // G6F02: 검증 패널 쓰기 손잡이(예외 · 정의 · PK 필수) · 항목 → 보기에 없으면 전체 보기로 · 가운데로(343) · [관계 열기](465)
-  const confirmEdit = hasRole && snapRO === null ? { doc, guard, writable: () => !writeBlock() && !holdNow(), edited } : null;
+  const canEditArea = hasRole && !(access.state === 'dim' && (access.cause === 'scope' || access.cause === 'off')) && state.lock?.reason !== 'revoked';
+  const confirmEdit = hasRole && snapRO === null ? { doc, guard, writable: () => !writeBlock() && !holdNow(), edited, canEditArea, undoSeq } : null;
   const confirmFocus = (eid: string, aid?: string) => {
     if (!shown.entities.some((e) => e.id === eid)) setViewId(ed.ALL_VIEW);
     select(eid);
@@ -1404,7 +1429,10 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   };
   // TPG6F02-09: 작업 패널(지운 항목 · 체크포인트)이 열려 있었으면 닫는다 — 그 자리에 관계 패널이 보이게(목업 1474줄 showRP)
   const confirmRel = (rid: string) => (setWork(null), setSelected(rid), setSelAttr(null), setPanel((p) => ({ ...p, open: true })));
-  const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, doc, search: loc.search, demo: perf || !!demo, onFocus: confirmFocus, onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary, edit: confirmEdit, onOpenRelation: confirmRel, sync: { base: sync.base, seq: sync.seq, n: sync.list.length, why: sync.why, apply: sync.apply }, gone: gone.locked ? undefined : gone.terms }));
+  // F-817: ‘v<기준> 확정본과 비교’ 토스트 [시점 비교 열기] → 작업본 기록의 시점 탭에서 확정본 비교를 연다
+  const [openBase, setOpenBase] = useState(false);
+  const onCompareBase = () => (closeConfirm.current(), setWork('cps'), setOpenBase(true));
+  const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, doc, search: loc.search, demo: perf || !!demo, onFocus: confirmFocus, onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary, edit: confirmEdit, onOpenRelation: confirmRel, sync: { base: sync.base, seq: sync.seq, n: sync.list.length, why: sync.why, apply: sync.apply }, gone: gone.locked ? undefined : gone.terms, ...(cps && !perf && !demo ? { onCompareBase } : {}) }));
   const snapVer = confirm.view.kind === 'snap' ? confirm.view.ver : confirm.view.kind === 'reviewHidden' ? confirm.view.base : null;
   useEffect(() => setCopyVer(snapVer), [snapVer]);
   closeConfirm.current = () => {
@@ -1477,7 +1505,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   const ctx: ModelCtx ={ me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions, g: G.g, confirm, attrEdit, sync, gone };
   const regBanners = bannerItems.map((b) => ({ id: b.id, el: b.render(ctx) })).filter((b) => b.el);
   // 목업 BAN 순서(off · rec · lock · view · … · gate · imp · big — F-600) — 복구 띠 · 가져오기 띠도 같은 순번으로
-  const banners = arrangeBanners([...regBanners, ...[{ id: 'rec', el: rec.band }, { id: 'imp', el: impBand }].filter((b) => b.el)]);
+  const banners = arrangeBanners([...regBanners, ...[{ id: 'rec', el: rec.band }, { id: 'left', el: cands.band }, { id: 'imp', el: impBand }].filter((b) => b.el)]);
   const selEnt = items.entities.find((e) => e.id === selected);
   const delEnt = delAsk ? items.entities.find((e) => e.id === delAsk) : undefined;
   const others = state.others.filter((o) => o.mode === 'edit');
@@ -1490,6 +1518,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
         <CompBar
           comp={comp}
           areaId={area.id}
+          cand={cands.open}
           onJump={() =>
             // 보기 밖 대상 = 전체 보기로 바꾼 뒤 가운데에(목업 focusEnt 1651 · TP3017-02)
             jumpBad({
@@ -1649,11 +1678,14 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
             toast={toast}
             undoAct={undoAct}
             purge={perf || demo ? undefined : purge}
+            openBase={openBase}
+            onBaseOpened={() => setOpenBase(false)}
           />
         ) : panel.open && <RightPanel ctx={ctx} wide={panel.wide} onWide={() => setPanel((p) => ({ ...p, wide: !p.wide }))} onClose={() => setPanel((p) => ({ ...p, open: false, pinned: false }))} />}
       </div>
       {G.portal}
       {rec.dialog}
+      {cands.dialog}
       {undoOf && <ImportUndoDialog areaId={area.id} batch={undoOf} canRun={guard} onClose={() => setUndoOf(null)} imported={items.entities.filter((e) => e.imp === undoOf.id)} />}
       {!perf && <LeaveGuard session={session} keeper={open.keeper ?? null} place={`${area.name} · v${area.version.ver}`} areaName={(id) => (id === area.id ? area.name : undefined)} beforeLeave={() => [...open.beforeClose].forEach((fn) => fn())} pendingInput={() => attrQ.pending() > 0} onDiscard={(x) => void postDiscardLeave(api, { areaId: area.id, ver: area.version.ver, ...x })} />}
       {delEnt && (
