@@ -1413,9 +1413,9 @@ test.fixme('[BH-model-450] 모델 검증 패널 아래 기준 안내 — 정책 
 test('[BH-model-449] 모델 검증 패널 정의 항목 [입력] — 입력 칸 · 빈 값 문구 · 저장 토스트 + [실행 취소] · 항목 갱신', async () => {
   const p = page!;
   const panel = await openCheck(p);
-  const inBtn = panel.getByRole('button', { name: '입력' }).first();
+  const inBtn = panel.getByRole('button', { name: '입력', exact: true }).first();
   await expect(inBtn).toBeVisible();
-  const before = await panel.getByRole('button', { name: '입력' }).count();
+  const before = await panel.getByRole('button', { name: '입력', exact: true }).count();
   await inBtn.click();
   const box = panel.locator('input[type="text"]').first();
   await expect(box).toBeVisible();
@@ -1428,7 +1428,7 @@ test('[BH-model-449] 모델 검증 패널 정의 항목 [입력] — 입력 칸 
   const t = toastWith(p, /‘.+’ (정의를|설명을) 저장했습니다/);
   await expect(t).toBeVisible();
   await expect(t.getByRole('button', { name: '실행 취소' })).toBeVisible();
-  await expect(panel.getByRole('button', { name: '입력' })).toHaveCount(before - 1);
+  await expect(panel.getByRole('button', { name: '입력', exact: true })).toHaveCount(before - 1);
 });
 
 /* ================= 실행 시점 확인 — 결재 · 권한 상태를 바꾸는 시험(맨 끝) ================= */

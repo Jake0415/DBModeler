@@ -108,6 +108,12 @@ function seedEntities(d: Y.Doc, ents: EntityInput[]): void {
   for (const e of ents) addEntity(d, e);
   placeAll(d, ents.map((e) => e.id!));
 }
+/** 접혀 있는 왼쪽 열(모델 트리)을 펼친다 */
+async function openTree(p: Page): Promise<void> {
+  const exp = p.locator('#tr-exp');
+  if (await exp.isVisible()) await exp.click();
+  await expect(p.locator('#tr-obj')).toBeVisible();
+}
 async function openModel(p: Page, area: string, q = ''): Promise<void> {
   await p.goto(`/model?area=${area}${q}`);
   await expect(p.locator('#ver')).toBeVisible({ timeout: 30_000 });
@@ -431,10 +437,10 @@ test.describe('캔버스 — 미니맵 · 한 글자 단축키 · 숨긴 관계�
   });
 
   test('[BH-model-237] 캔버스 폭이 900px보다 좁으면(넓은 작업 패널) 미니맵이 저절로 접히고 [미니맵] 툴팁 ‘캔버스가 좁아 미니맵을 접었습니다 — 눌러서 펼치기’', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: 미니맵 저절로 접기 기준이 아직 760px(canvas/Canvas.tsx narrow = width < 760 — 행은 900px, 03-erd-editor 변경 기록 2026-12-10 F-797)이고 모델 트리 넓히기가 없어, 1600px 화면에서 넓은 작업 패널(#rp-wide)을 열어도 캔버스가 1064px(2026-12-10 실행) — 900px 미만을 만들 수 없음');
-    // 넓은 작업 패널 + 넓힌 트리(행 문장) — 캔버스 900px 미만
+    // 넓은 작업 패널 + 펼친 트리 — 캔버스 900px 미만
     const p = await newPage(browser, 'tmod');
     await openModel(p, area);
+    await openTree(p);
     if (!(await p.locator('#cv-mini .react-flow__minimap').isVisible())) await p.getByRole('button', { name: /미니맵/ }).first().click();
     await selectEntity(p, ids.c);
     await p.locator('#rp-wide').click();
@@ -462,6 +468,7 @@ test.describe('캔버스 — 미니맵 · 한 글자 단축키 · 숨긴 관계�
   test('[BH-model-190] 보기에서 숨긴 관계선 — 그 보기에서는 선이 그려지지 않음(관계와 FK는 그대로)', async ({ browser }) => {
     const p = await newPage(browser, 'tmod');
     await openModel(p, area);
+    await openTree(p);
     await expect(p.locator('#cv g[data-rel]')).toHaveCount(1);
     const tree = p.getByRole('navigation', { name: '모델 트리' });
     await tree.getByRole('treeitem').filter({ hasText: '주문하다' }).first().click({ button: 'right' });
@@ -854,8 +861,11 @@ test.describe('검증 패널 한 번에 처리 · 정의 한 번에 입력', () 
     await seedDoc(p, area, (d) => {
       ids = custOrd(d, 'BK');
       // FK 후보 — 주문에 고객번호(부모 키 물리명 그대로 · 타입 다름), 부모를 못 찾는 컬럼(없는 테이블)
-      addEntity(d, { id: `e-bkx-${RUN}`, name: 'BK배송', phys: 'BK_DLVR', desc: 'BK 배송을 관리한다', attrs: [A('a-bkx1', 'BK배송번호', 'BK_DLVR_NO', 'V', 10, { pk: true, nn: true }), A('a-bkx2', 'BK고객번호', 'BK_CUST_NO', 'N', 5), A('a-bkx3', '없는부모번호', 'BK_NONE_NO', 'V', 10)] });
-      placeAll(d, [`e-bkx-${RUN}`]);
+      addEntity(d, { id: `e-bkx-${RUN}`, name: 'BK배송', phys: 'BK_DLVR', desc: 'BK 배송을 관리한다', attrs: [A('a-bkx1', 'BK배송번호', 'BK_DLVR_NO', 'V', 10, { pk: true, nn: true, desc: '' }), A('a-bkx2', 'BK고객번호', 'BK_CUST_NO', 'N', 5, { desc: '', fkCand: { table: 'BK_CUST', column: 'BK_CUST_NO' } }), A('a-bkx3', '없는부모번호', 'BK_NONE_NO', 'V', 10, { desc: '', fkCand: { table: 'BK_NONE', column: null } })] });
+      // 이미 이어진 관계의 자식 컬럼 타입이 부모 키(V10)와 다름(484) · 엑셀 불일치 표시(489)
+      addEntity(d, { id: `e-bky-${RUN}`, name: 'BK반품', phys: 'BK_RTN', desc: 'BK 반품을 관리한다', xDiff: { n: ['BK회수'], d: [] }, attrs: [A('a-bky1', 'BK반품번호', 'BK_RTN_NO', 'V', 10, { pk: true, nn: true }), A('a-bky2', 'BK고객번호', 'BK_CUST_NO', 'N', 5)] });
+      addRelation(d, { id: `r-bky-${RUN}`, from: ids.c, to: `e-bky-${RUN}`, kind: 'nonid', name: '반품하다', card: '0n', opt: 'may', fk: [{ child: 'a-bky2', parent: 'a-BKc1' }] });
+      placeAll(d, [`e-bkx-${RUN}`, `e-bky-${RUN}`]);
     });
   });
   async function openCheck(p: Page): Promise<Locator> {
@@ -866,7 +876,6 @@ test.describe('검증 패널 한 번에 처리 · 정의 한 번에 입력', () 
   }
 
   test('[BH-model-483] [관계 한 번에 만들기] — 처리하지 못한 후보는 만들지 않고 구조 묶음에 후보마다 이유 한 줄(‘… 부모 테이블 ‘<테이블>’(물리명)을 이 영역에서 찾지 못했습니다’)', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: 모델 검증 패널에 [관계 한 번에 만들기](목업 1326 · 1332)가 없음');
     const p = await newPage(browser, 'tmod');
     const pn = await openCheck(p);
     await pn.getByRole('button', { name: '관계 한 번에 만들기' }).click();
@@ -874,7 +883,6 @@ test.describe('검증 패널 한 번에 처리 · 정의 한 번에 입력', () 
   });
 
   test('[BH-model-484] [부모 키 타입으로 맞추기] — FK 컬럼 타입 · 길이 · 도메인을 부모 키와 같게 · 토스트 ‘FK <n>개의 타입 · 길이 · 도메인을 부모 키에 맞췄습니다’ + [실행 취소]', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: 모델 검증 패널에 [부모 키 타입으로 맞추기](목업 1332)가 없음');
     const p = await newPage(browser, 'tmod');
     const pn = await openCheck(p);
     await pn.getByRole('button', { name: '부모 키 타입으로 맞추기' }).click();
@@ -892,7 +900,6 @@ test.describe('검증 패널 한 번에 처리 · 정의 한 번에 입력', () 
   }
 
   test('[BH-model-486] 정의 · 설명 한 번에 입력 — 여러 줄 붙여 넣기(엑셀 규칙) · 한 열이면 아래로 채움 · 안내 ‘붙여 넣은 <n>줄 중 <n>칸을 채웠습니다’', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: ‘정의 · 설명 한 번에 입력’ 창(목업 1417)이 없음');
     const p = await newPage(browser, 'tmod');
     const dlg = await openDefBulk(p);
     const first = dlg.getByRole('textbox').first();
@@ -906,17 +913,16 @@ test.describe('검증 패널 한 번에 처리 · 정의 한 번에 입력', () 
   });
 
   test('[BH-model-487] [정의 채울 엑셀 받기] — 모든 엔터티 · 속성을 ‘엔터티명 · 속성명 · 정의’ 양식으로 내려받음 · 안내 ‘<파일> — <n>행을 받았습니다 …’', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: ‘정의 · 설명 한 번에 입력’ 창의 [정의 채울 엑셀 받기](목업 1417)가 없음');
     const p = await newPage(browser, 'tmod');
     const dlg = await openDefBulk(p);
     const dl = p.waitForEvent('download');
     await dlg.getByRole('button', { name: '정의 채울 엑셀 받기' }).click();
-    expect((await dl).suggestedFilename()).toMatch(/\.xlsx$/);
+    // 양식 파일은 CSV(목업 model.html 1432 — ‘…_정의입력_v<버전>.csv’)
+    expect((await dl).suggestedFilename()).toMatch(/_정의입력_v.+\.csv$/);
     await expect(dlg).toContainText(/— \d+행을 받았습니다/);
   });
 
   test('[BH-model-488] [채운 엑셀 올리기] — 정의 칸만 이름으로 짝지어 채움 · ‘올린 파일에서 정의 <n>건을 읽었습니다 … — [저장]하면 반영됩니다’', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: ‘정의 · 설명 한 번에 입력’ 창의 [채운 엑셀 올리기](목업 1417)가 없음');
     const p = await newPage(browser, 'tmod');
     const dlg = await openDefBulk(p);
     const fc = p.waitForEvent('filechooser');
@@ -926,7 +932,6 @@ test.describe('검증 패널 한 번에 처리 · 정의 한 번에 입력', () 
   });
 
   test('[BH-model-489] 엑셀 불일치 [값 고르기] → 행마다 고르고 [고른 값으로 정리] — 불일치 표시 지움 · 토스트 ‘엑셀 불일치 <n>건을 고른 값으로 정리했습니다 …’ + [실행 취소]', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: 모델 검증 패널의 엑셀 불일치 [값 고르기] 창(목업 1332 · 1458)이 없음');
     const p = await newPage(browser, 'tmod');
     const pn = await openCheck(p);
     await pn.getByRole('button', { name: '값 고르기' }).click();
