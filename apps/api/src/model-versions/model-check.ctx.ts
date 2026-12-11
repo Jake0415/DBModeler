@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import type { DbTx } from '@neodb/db';
+import { readCandWords, type DbTx } from '@neodb/db';
 import {
   APPR_REVIEW_STEPS, APPROVAL_SUBMIT_META_VER, MODEL_CHECK_GROUPS, defaultCheckPolicy,
   type ApprovalExItem, type ApprovalModelCheckAt, type ApprovalLinkedReqAt, type ApprovalModelSubmitMeta, type CheckDictEntry, type CheckKind, type CheckOpenItem, type CheckPolicy, type Dbms, type DictItemOp,
@@ -17,7 +17,7 @@ import { toDdlExtra } from '@neodb/model-doc';
  * 모델 검증 재검사 입력(T-P2-602 — 설계 §13.1 ② 신청 재검사 · §13.3 승인 재검사 ‘원본(스냅샷 · 사전)에서 다시 계산’). 판정은 @neodb/rules modelCheck · stdJudge 하나.
  * 여기서는 DB에서 판정 입력을 채운다:
  *  - 사전(stdJudge dict): 단어 전부 · 모델 속성 이름과 같은 용어 · 엔터티 이름과 같은 엔터티 용어(rules StdJudgeDict 주석 범위 — 이 범위만 읽어도 결과가 같다, 202b dict-check.ctx와 같은 꼴).
- *    삭제 보관 · 영구 삭제 로그 · 후보 대기열은 표가 없어(P3) 비어 있다 — 사라진 용어(gone) · W-CAND 판정은 생기지 않는다(보고).
+ *    삭제 보관 · 영구 삭제 로그는 비어 있다 — 사라진 용어(gone) 판정은 생기지 않는다(보고). 후보 대기열 단어(대기 · 신청 전환)는 db readCandWords(T-P3-202a — worker 판정과 같은 W-CAND).
  *  - 열린 신청: 결재 중 사전 문서의 반려되지 않은 추가 항목(단어 · 용어 · 엔터티 용어) — 판정 입력이라 문서 번호는 싣지 않는다(doc null).
  *  - 연결 신청 문서(extra.attrs[id].reqDoc · extra.entities[id].reqDoc): 사전 신청 문서만 — 단계 + 용어 · 엔터티 용어 추가 항목(종류 · 이름) + 항목별 반려된 이름.
  *  - 연결 용어(extra term): 이름이 같은 용어와 함께 id로도 읽는다(worker loadJudgeInput과 같은 규칙 — 표시 ok 확인은 rules stdJudge, TP2602s-03).
@@ -111,7 +111,7 @@ export async function loadStdJudgeInput(db: Q, model: ModelCheckModel): Promise<
       from appr.documents d where d.id = any(${tarr(n.docs)}) and d.type = 'dict'`));
     for (const d of ds) docs[d.id] = { step: d.step, items: d.items.map((r) => ({ kind: r.kind, name: toCheckItem({ key: r.key, kind: r.kind, op: r.op, itemId: r.item_id, name: r.name, abbr: r.abbr ?? '', after: r.after }).name, ...(r.status === 'rejected' ? { rejected: true } : {}) })) };
   }
-  return { dict: { entries, open }, docs };
+  return { dict: { entries, open, cands: await readCandWords(db) }, docs };
 }
 
 export interface ModelCheckRun { result: ModelCheckResult; rows: StdJudgeRow[]; policy: CheckPolicy }

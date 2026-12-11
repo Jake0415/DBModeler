@@ -824,6 +824,36 @@ export const APPROVALS_SCHEMAS = {
         "type": "string",
         "format": "uuid",
         "description": "선택 칸(T-P2-G6F18 · F-729 · BH-approvals-163) — 표준 맞추기(standardize.html)에서 낸 용어 신청의 업무 영역. 저장하면 문서 area가 되고 완료 뒤 신청자 띠 [표준 맞추기에서 반영](standardize.html?area=)이 이 값을 쓴다. 없으면(사전 화면 · 엑셀 일괄) 영역 없는 사전 신청 — 지금과 같다. 서버는 신청자가 그 영역을 볼 수 있는지(model.view + 열람 범위 §13.2) 다시 판정한다: 없는 영역 · 범위 밖 영역 · 사용 중지 영역은 같은 400 VALIDATION_FORMAT(field area) — 영역 존재를 드러내지 않고 새 오류 코드를 만들지 않는다. 사전 문서의 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)은 area와 상관없다(사전 = 기관 전체, areas 절은 모델 문서만)"
+      },
+      "candLinks": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "candId",
+            "itemKey"
+          ],
+          "properties": {
+            "candId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "itemKey": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        },
+        "maxItems": 100,
+        "description": "이 신청으로 전환하는 후보(/dictionary?cand= — BH-dictionary-200). 신청과 같은 트랜잭션에서 후보를 항목에 잇는다. 후보 전환은 후보 처리라 비어 있지 않으면 서버가 approvalsCreate의 dict.request에 더해 cand.decide를 다시 검사한다(rules candLinksAllowed — 임시 비밀번호 막음 포함, D-109 1). 아니면 403 FORBIDDEN이고 신청도 만들지 않는다. cand.decide가 없는 사람(모델러)이 ?cand=로 열면 폼만 채워지고, 화면은 candLinks를 빼고 연결 없이 보통 신청을 낸다. 후보가 대기가 아니면 409 CONFLICT_STATE(detail { reason: cand, candId }), 항목이 같은 종류 · 같은 이름의 추가가 아니면(rules candLinkable) 400 VALIDATION_FORMAT(field candLinks) — 화면은 이름을 바꾼 항목의 링크를 빼고 보낸다",
+        "x-perm": "cand.decide",
+        "x-errors": [
+          "FORBIDDEN",
+          "CONFLICT_STATE",
+          "VALIDATION_FORMAT"
+        ]
       }
     }
   },

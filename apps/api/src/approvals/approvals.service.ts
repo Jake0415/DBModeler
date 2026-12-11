@@ -30,6 +30,7 @@ import { putOutbox } from '../common/outbox.js';
 import { markDictDocHeadsStale } from './judge-stale.js';
 import { lockBuckets, RESERVE_LOCK_CLASS } from './lock-buckets.js';
 import { checkModelOf, runModelCheck } from '../model-versions/model-check.ctx.js';
+import { assertCandLinksAllowed, checkCandLinks, convertCands, lockLinkedCands } from '../candidates/candidate-links.js';
 import { loadBatchRefs, type ApprovalBatchRefDto } from '../dict-batch/dict-batch.refs.js';
 
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(세션이 없으면 null) */
@@ -384,8 +385,10 @@ export class ApprovalsService {
     if (!me || !canUser(baseCtx(), me, 'dict.request')) throw fail('FORBIDDEN_STALE_PERMISSION');
     // 신청 영역(F-735 · TPG6F19-01) — 재생 전에도 트랜잭션 안과 같은 검사. 열람 범위를 잃었거나 영역이 지워지거나 사용 중지면 저장된 201 대신 400(field area).
     // 본문이 형식에 맞지 않으면 여기서는 넘긴다(재생은 처음과 같은 본문만 — 처리기의 파서가 400)
-    let area: string | null = null;
-    try { area = parseApprovalCreate(raw).area; } catch { return; }
+    let input: ApprovalCreateInput;
+    try { input = parseApprovalCreate(raw); } catch { return; }
+    const { area } = input;
+    assertCandLinksAllowed(ctx, me, input.candLinks); // 후보 전환은 cand.decide(D-109 1) — 권한을 잃었으면 저장된 201도 다시 주지 않는다
     if (area) await this.assertRequestArea(this.db, ctx, me, area);
   }
 
@@ -424,8 +427,13 @@ export class ApprovalsService {
         // ① 업무 잠금 — 예약 키 · 바구니(버킷 번호 순서 — 교착 없음) → 신청번호. 실행자 행을 잡기 전에(고유 색인 대기 중 IAM 회수를 막지 않게 — 404 수정 2)
         await this.lockReservations(tx, keys.map(({ k }) => k), docKey);
         await this.lockText(tx, 'appr:doc-id');
-        // ② 실행자 재검사
+        // ①-1 전환할 후보 행(T-P3-202a) — 사전 행(⑤)보다 먼저 잡는다(후보 처리는 후보 → 문서 · 사전 행 순)
+        const links = input.candLinks ?? [];
+        await lockLinkedCands(tx, links);
+        // ② 실행자 재검사 — 후보 전환(candLinks)이면 cand.decide도(D-109 1 — 아니면 403이고 신청도 만들지 않는다)
         const { ctx, me, policy, names } = await this.recheckActor(tx, actor, origin, ['dict.request']);
+        assertCandLinksAllowed(ctx, me, links);
+        const linked = await checkCandLinks(tx, links, input.items);
         // ②-1 업무 영역(F-729 · D-082) — 신청자가 그 영역을 볼 수 있어야 한다(model.view + 열람 범위). 없음 · 지움 · 사용 중지 · 범위 밖은 같은 400(존재를 드러내지 않음)
         if (input.area) await this.assertRequestArea(tx, ctx, me, input.area);
         // ③ 결재선 스냅샷 · 공백(R-06 — 자기 승인 정책 · 최종 독립성까지 lineGaps가 함께 본다)
@@ -492,6 +500,7 @@ export class ApprovalsService {
           act: '신청', target: `${input.title}(${id})`, why: input.why,
           after: { type: 'dict', basket: input.basket, items: ordered.length, line: line.join(' → '), policyVer: policy.ver },
         }, '신청');
+        await convertCands(tx, ctx, me, origin, id, input.why, linked);
         await putOutbox(tx, { bizKey: `appr:${id}:1:notify`, topic: 'appr.notify', payload: { docId: id, act: 'submit', from: null, to: 'da', rev: 1, req: me.id } });
         const d = (await loadDoc(tx, id))!;
         return this.detail(tx, ctx, me, d, names);

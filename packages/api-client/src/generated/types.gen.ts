@@ -130,6 +130,13 @@ export type ApprovalCreate = {
      * 바구니 · 직접 등록 · 엑셀 묶음 ID — 문서 key(dict:<basket>), 같은 바구니 진행 중 두 번째 신청은 409
      */
     basket: string;
+    /**
+     * 이 신청으로 전환하는 후보(/dictionary?cand= — BH-dictionary-200). 신청과 같은 트랜잭션에서 후보를 항목에 잇는다. 후보 전환은 후보 처리라 비어 있지 않으면 서버가 approvalsCreate의 dict.request에 더해 cand.decide를 다시 검사한다(rules candLinksAllowed — 임시 비밀번호 막음 포함, D-109 1). 아니면 403 FORBIDDEN이고 신청도 만들지 않는다. cand.decide가 없는 사람(모델러)이 ?cand=로 열면 폼만 채워지고, 화면은 candLinks를 빼고 연결 없이 보통 신청을 낸다. 후보가 대기가 아니면 409 CONFLICT_STATE(detail { reason: cand, candId }), 항목이 같은 종류 · 같은 이름의 추가가 아니면(rules candLinkable) 400 VALIDATION_FORMAT(field candLinks) — 화면은 이름을 바꾼 항목의 링크를 빼고 보낸다
+     */
+    candLinks?: Array<{
+        candId: string;
+        itemKey: string;
+    }>;
     cc?: Array<string>;
     items: Array<DictRequestItem>;
     title: string;
@@ -798,6 +805,275 @@ export type AuditListItem = {
      * 사유
      */
     why: string;
+};
+
+export type CandConflict = CandStateConflict | CandStaleConflict | SessionActorMismatchError;
+
+export type CandGuideRequest = {
+    itemId: string;
+    why: string;
+};
+
+/**
+ * 단어 · 용어
+ */
+export type CandKind = 'word' | 'term';
+
+export type CandLinkRequest = {
+    docId: string;
+    itemKey: string;
+};
+
+/**
+ * areaId가 null이면 열 수 없는 위치(조회 범위 밖 · 지워진 영역) — 그때 areaName · systemName · ver · entId · attrId도 null이고 이름(entName · attrName)만 온다(D-109 3 · rules candPlaceView)
+ */
+export type CandPlace = {
+    areaId: string | null;
+    areaName: string | null;
+    at: string;
+    attrId: string | null;
+    attrName: string | null;
+    by: Person;
+    entId: string | null;
+    entName: string;
+    systemName: string | null;
+    ver: number | null;
+};
+
+export type CandPlaceHere = {
+    attrId: string | null;
+    attrName: string | null;
+    entId: string;
+    entName: string;
+    ver: number;
+};
+
+/**
+ * 속성 없이 엔터티만이면 attrId · attrName 둘 다 null
+ */
+export type CandPlaceInput = {
+    areaId: string;
+    attrId?: string | null;
+    attrName?: string | null;
+    entId: string;
+    entName: string;
+    ver: number;
+};
+
+export type CandRegisterConflict = IdempotencyKeyConflict | SessionActorMismatchError;
+
+export type CandRegisterItem = {
+    abbr?: string;
+    kind: CandKind;
+    name: string;
+    places?: Array<CandPlaceInput>;
+    why?: string;
+};
+
+export type CandRegisterRequest = {
+    items: Array<CandRegisterItem>;
+};
+
+export type CandRegistered = {
+    /**
+     * 요청 순서
+     */
+    items: Array<{
+        /**
+         * 새로 더한 발생 위치 수
+         */
+        added: number;
+        candidate: Candidate;
+        /**
+         * 새 후보인가
+         */
+        created: boolean;
+        /**
+         * 닫힌 후보를 다시 열었나
+         */
+        reopened: boolean;
+    }>;
+};
+
+export type CandRejectRequest = {
+    why: string;
+};
+
+/**
+ * 지금 rev
+ */
+export type CandStaleConflict = {
+    code: 'CONFLICT_STALE_REVISION';
+    detail: {
+        rev: number;
+    };
+    field?: string;
+    message: string;
+    requestId?: string;
+};
+
+export type CandStandard = {
+    abbr: string;
+    id: string;
+    kind: 'word' | 'term' | 'entity-term';
+    name: string;
+    src: 'common' | 'org';
+};
+
+/**
+ * 대기 · 신청 전환 · 등록 완료 · 반려 · 기존 표준어 안내
+ */
+export type CandState = 'open' | 'converting' | 'done' | 'rejected' | 'guided';
+
+/**
+ * state = 그사이 처리됨 · doc = 이을 수 없는 신청 · standard = 안내할 표준이 사용 중이 아님
+ */
+export type CandStateConflict = {
+    code: 'CONFLICT_STATE';
+    detail: {
+        reason: 'state' | 'doc' | 'standard';
+        state: CandState;
+    };
+    field?: string;
+    message: string;
+    requestId?: string;
+};
+
+export type Candidate = {
+    /**
+     * 제안 약어(없으면 빈 문자열)
+     */
+    abbr: string;
+    createdAt: string;
+    /**
+     * 최초 요청자
+     */
+    createdBy: Person;
+    /**
+     * 전환 · 연결한 신청(없으면 null). 반려 · 회수된 신청이면 state는 다시 open이고 번호는 남는다
+     */
+    doc: {
+        /**
+         * 신청번호 — 볼 수 없는 문서면 null(진행 중 문서의 번호를 드러내지 않는다 — 설계 §13.2)
+         */
+        id: string | null;
+        /**
+         * 열람할 수 있는가(false면 링크하지 않는다)
+         */
+        visible: boolean;
+    } | null;
+    /**
+     * (area를 준 목록에만) 그 업무 영역의 발생 위치 — 모델 화면의 단어 승인 대기 띠 · 후보 승인 알림(BH-model-017 · 125 · 126)
+     */
+    here?: Array<CandPlaceHere>;
+    id: string;
+    kind: CandKind;
+    name: string;
+    /**
+     * 발생 위치 수(전체)
+     */
+    placeCount: number;
+    /**
+     * 낙관적 잠금 — 처리 요청의 If-Match
+     */
+    rev: number;
+    /**
+     * 유사 표준어 하나(@neodb/rules similarStandard)
+     */
+    similar: CandStandard | null;
+    state: CandState;
+};
+
+export type CandidateDecided = {
+    candidate: CandidateDetail;
+    /**
+     * 알림을 받을 요청자 수(토스트 ‘요청자 n명에게 알림’)
+     */
+    notified: number;
+};
+
+export type CandidateDetail = {
+    /**
+     * 제안 약어(없으면 빈 문자열)
+     */
+    abbr: string;
+    /**
+     * DA가 닫은 처리
+     */
+    closed: {
+        at: string;
+        by: Person;
+        standard: CandStandard | null;
+        state: 'rejected' | 'guided';
+        why: string;
+    } | null;
+    createdAt: string;
+    /**
+     * 최초 요청자
+     */
+    createdBy: Person;
+    /**
+     * 전환 · 연결한 신청(없으면 null). 반려 · 회수된 신청이면 state는 다시 open이고 번호는 남는다
+     */
+    doc: {
+        /**
+         * 신청번호 — 볼 수 없는 문서면 null(진행 중 문서의 번호를 드러내지 않는다 — 설계 §13.2)
+         */
+        id: string | null;
+        /**
+         * 열람할 수 있는가(false면 링크하지 않는다)
+         */
+        visible: boolean;
+    } | null;
+    id: string;
+    kind: CandKind;
+    name: string;
+    /**
+     * 같은 이름을 추가하는 다른 진행 중 신청 — 배너 · [연결]. 없거나 호출자가 볼 수 없는 신청이면 null(docId · itemKey를 싣지 않는다)
+     */
+    openRequest: {
+        docId: string;
+        itemKey: string;
+    } | null;
+    /**
+     * 발생 위치 수(전체)
+     */
+    placeCount: number;
+    places: Array<CandPlace>;
+    /**
+     * 최초 요청자 먼저 — 처리 알림을 받는 사람
+     */
+    requesters: Array<Person>;
+    /**
+     * 낙관적 잠금 — 처리 요청의 If-Match
+     */
+    rev: number;
+    /**
+     * 유사 표준어 하나(@neodb/rules similarStandard)
+     */
+    similar: CandStandard | null;
+    state: CandState;
+    /**
+     * 등록 사유
+     */
+    why: string;
+};
+
+export type CandidatePage = {
+    counts: {
+        all: number;
+        converting: number;
+        done: number;
+        guided: number;
+        open: number;
+        rejected: number;
+    };
+    items: Array<Candidate>;
+    nextCursor: string | null;
+    /**
+     * state 조건까지 적용한 수
+     */
+    total: number;
 };
 
 /**
@@ -4008,6 +4284,14 @@ export type NullableCheckpointStats = CheckpointStats | null;
 
 export type Ok = {
     ok: true;
+};
+
+/**
+ * 사람 — 계정이 지워졌으면 name null
+ */
+export type Person = {
+    id: string;
+    name: string | null;
 };
 
 export type PhysBasis = {
@@ -7902,6 +8186,431 @@ export type AuthChangePasswordResponses = {
 };
 
 export type AuthChangePasswordResponse = AuthChangePasswordResponses[keyof AuthChangePasswordResponses];
+
+export type CandidatesListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        limit?: number;
+        /**
+         * 앞 응답의 nextCursor. 첫 쪽은 비운다
+         */
+        cursor?: string;
+        /**
+         * 발생 위치가 이 업무 영역인 후보만
+         */
+        area?: string;
+        state?: 'all' | 'open' | 'converting' | 'done' | 'rejected' | 'guided';
+    };
+    url: '/api/v1/candidates';
+};
+
+export type CandidatesListErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type CandidatesListError = CandidatesListErrors[keyof CandidatesListErrors];
+
+export type CandidatesListResponses = {
+    /**
+     * 성공
+     */
+    200: CandidatePage;
+};
+
+export type CandidatesListResponse = CandidatesListResponses[keyof CandidatesListResponses];
+
+export type CandidatesRegisterData = {
+    body: CandRegisterRequest;
+    headers: {
+        /**
+         * 같은 요청 재시도를 한 번만 처리하는 키(@neodb/domain isIdempotencyKey)
+         */
+        'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/candidates';
+};
+
+export type CandidatesRegisterErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE
+     */
+    409: CandRegisterConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type CandidatesRegisterError = CandidatesRegisterErrors[keyof CandidatesRegisterErrors];
+
+export type CandidatesRegisterResponses = {
+    /**
+     * 성공
+     */
+    200: CandRegistered;
+};
+
+export type CandidatesRegisterResponse = CandidatesRegisterResponses[keyof CandidatesRegisterResponses];
+
+export type CandidatesGetData = {
+    body?: never;
+    path: {
+        /**
+         * 후보 id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/candidates/{id}';
+};
+
+export type CandidatesGetErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type CandidatesGetError = CandidatesGetErrors[keyof CandidatesGetErrors];
+
+export type CandidatesGetResponses = {
+    /**
+     * 성공
+     */
+    200: CandidateDetail;
+};
+
+export type CandidatesGetResponse = CandidatesGetResponses[keyof CandidatesGetResponses];
+
+export type CandidatesGuideData = {
+    body: CandGuideRequest;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag. 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 후보 id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/candidates/{id}/guide';
+};
+
+export type CandidatesGuideErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: CandConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type CandidatesGuideError = CandidatesGuideErrors[keyof CandidatesGuideErrors];
+
+export type CandidatesGuideResponses = {
+    /**
+     * 성공
+     */
+    200: CandidateDecided;
+};
+
+export type CandidatesGuideResponse = CandidatesGuideResponses[keyof CandidatesGuideResponses];
+
+export type CandidatesLinkData = {
+    body: CandLinkRequest;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag. 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 후보 id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/candidates/{id}/link';
+};
+
+export type CandidatesLinkErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: CandConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type CandidatesLinkError = CandidatesLinkErrors[keyof CandidatesLinkErrors];
+
+export type CandidatesLinkResponses = {
+    /**
+     * 성공
+     */
+    200: CandidateDecided;
+};
+
+export type CandidatesLinkResponse = CandidatesLinkResponses[keyof CandidatesLinkResponses];
+
+export type CandidatesRejectData = {
+    body: CandRejectRequest;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag. 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 후보 id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/candidates/{id}/reject';
+};
+
+export type CandidatesRejectErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: CandConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type CandidatesRejectError = CandidatesRejectErrors[keyof CandidatesRejectErrors];
+
+export type CandidatesRejectResponses = {
+    /**
+     * 성공
+     */
+    200: CandidateDecided;
+};
+
+export type CandidatesRejectResponse = CandidatesRejectResponses[keyof CandidatesRejectResponses];
+
+export type CandidatesReopenData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag. 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 후보 id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/candidates/{id}/reopen';
+};
+
+export type CandidatesReopenErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: CandConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type CandidatesReopenError = CandidatesReopenErrors[keyof CandidatesReopenErrors];
+
+export type CandidatesReopenResponses = {
+    /**
+     * 성공
+     */
+    200: CandidateDecided;
+};
+
+export type CandidatesReopenResponse = CandidatesReopenResponses[keyof CandidatesReopenResponses];
 
 export type DictBatchesListData = {
     body?: never;

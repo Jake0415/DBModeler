@@ -2,7 +2,7 @@
 // @neodb/rules stdJudge 입력으로 만든다. 사전 읽기 규칙은 602 apps/api model-check.ctx.ts loadStdJudgeInput과 같다(앱끼리 가져올 수 없음 — 공용화는 F-558).
 import { sql } from 'drizzle-orm';
 import { APPR_REVIEW_STEPS, defaultCheckPolicy, type CheckDictEntry, type CheckItem, type CheckKind, type CheckOpenItem, type Dbms, type DictItemOp } from '@neodb/domain';
-import type { Db, DbTx } from '@neodb/db';
+import { readCandWords, type Db, type DbTx } from '@neodb/db';
 import { toDdlExtra, toSnapshot, type Snapshot } from '@neodb/model-doc';
 import { mergeDdlExtra, type DdlExtra, type ModelCheckModel, type StdAlignTerm, type StdJudgeDict, type StdJudgeDoc, type StdJudgeOptions } from '@neodb/rules';
 import { loadDoc } from '../intake/plan-context.js';
@@ -109,7 +109,7 @@ export interface JudgeInput {
 
 /**
  * 사전 · 정책 읽기 — 602 loadStdJudgeInput과 같은 규칙(대응표는 완료 보고):
- * - 단어 전부 · 모델 속성 이름과 같은 용어(+ extra 연결 용어 id) · 엔터티 이름과 같은 엔터티 용어. 삭제 보관 · 영구 삭제 로그 · 후보 대기열은 표가 없어(P3) 빈 목록.
+ * - 단어 전부 · 모델 속성 이름과 같은 용어(+ extra 연결 용어 id) · 엔터티 이름과 같은 엔터티 용어. 삭제 보관 · 영구 삭제 로그는 빈 목록. 후보 대기열 단어(대기 · 신청 전환)는 db readCandWords(T-P3-202a).
  * - 열린 신청: 결재 중(APPR_REVIEW_STEPS) 사전 문서의 반려되지 않은 추가(op add) 항목(단어 · 용어 · 엔터티 용어) — 문서 번호는 싣지 않는다(doc null).
  * - 연결 신청 문서(extra reqDoc): 사전 신청 문서만 — 단계 + 용어 · 엔터티 용어 추가 항목(종류 · 이름) + 항목별 반려된 이름.
  * - 검수 기준: defaultCheckPolicy(602 policyForCheckVer와 같음 — appr.org_policies는 결재 정책(finalDict · selfAppr)만이라 검수 기준 칸이 없다). dbms = 시스템 DBMS.
@@ -150,7 +150,7 @@ export async function loadJudgeInput(db: Q, model: ModelCheckModel, systemCode: 
   }
   const policy = defaultCheckPolicy();
   return {
-    dict: { entries, open, purged: [], cands: [] },
+    dict: { entries, open, purged: [], cands: await readCandWords(db) },
     opts: { policy, ...(sys ? { dbms: sys.dbms } : {}), docs },
     terms: [
       ...terms.map((t) => ({ id: t.id, kind: 'term' as const, name: t.name, abbr: t.abbr, domainId: t.domain_id, codeId: t.code_id, ver: Number(t.ver), status: t.status })),
