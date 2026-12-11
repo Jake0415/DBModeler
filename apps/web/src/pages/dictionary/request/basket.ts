@@ -6,6 +6,7 @@ import type { DictBasketItem, DictItemOp, DictKind } from '@neodb/domain';
 import { DICT_KIND_NAME, DICT_KINDS, DICT_ITEM_OPS } from '@neodb/domain';
 import { basketOrder } from '@neodb/rules';
 import type { CandMark } from './candLink';
+import { SEC_LABEL, secDelta } from './change';
 
 /** 바뀐 칸 — 목업 chg[칸 이름] = [지금, 바꿀 값] */
 export type FieldChange = readonly [string, string];
@@ -31,6 +32,8 @@ export interface BasketRow {
   vals?: Record<string, string>;
   /** 변경: 바꾼 칸만 */
   chg?: Record<string, FieldChange>;
+  /** 다시 신청(redo)한 도메인의 원래 신청 보안 칸 — 칸 글로는 못 담는 값(암호화 방법 등)을 그대로 지킨다(TP3803-R1-03) */
+  sec?: Record<string, unknown>;
   /** 코드 그룹(kind code)의 코드값 · 순번 — 신청 값 after.values(apps/api apply.sql.ts pickAfter)로 그대로 간다(엑셀 일괄 TP3106-04) */
   codeVals?: Array<{ value: string; meaning: string; sort: number }>;
   /** 사용 중지 · 삭제 사유 */
@@ -130,7 +133,10 @@ function setGid(row: BasketRow, gid: string | undefined): BasketRow {
 
 /** 기존 변경 행을 폼으로 다시 고침 — 바뀐 칸은 폼 값 전체(next.chg)로 바꾸고 그룹 id도 next 것으로(그룹 변경이 빠졌으면 이전 id도 뺀다 — R1-02). 행 key · 자동 표시 등은 그대로 */
 export function replaceChg(row: BasketRow, next: BasketRow): BasketRow {
-  const chg = next.chg ?? {};
+  // 암호화 방법만 바꾼 행은 폼에 보이지 않으므로(구분 · 방향이 같음) 폼 값에 없어도 지킨다(TP3803-R1-03)
+  const sec = row.sec ? row.chg?.[SEC_LABEL] : undefined;
+  const keep = sec && !next.chg?.[SEC_LABEL] && !Object.keys(secDelta(sec)).length;
+  const chg: Record<string, FieldChange> = { ...(keep ? { [SEC_LABEL]: sec } : {}), ...next.chg };
   return setGid({ ...row, chg }, chg['도메인그룹'] ? next.vals?.gid : undefined);
 }
 
@@ -158,7 +164,7 @@ export function addRows(b: Basket, rows: readonly BasketRow[]): { basket: Basket
     if (same && r.id && same.op === 'change' && r.op === 'change') {
       // 코드 그룹의 코드값 · 순번은 바뀐 칸(코드값)과 한 몸 — 뒤 변경이 코드값을 가지면 함께 이긴다(DX-16 · TP3106-R1-01)
       const codeVals = r.codeVals ?? same.codeVals;
-      items[items.indexOf(same)] = withGid({ ...same, chg: mergeChg(same.chg, r.chg), ...(codeVals ? { codeVals: codeVals.map((v) => ({ ...v })) } : {}) }, r);
+      items[items.indexOf(same)] = withGid({ ...same, chg: mergeChg(same.chg, r.chg), ...(r.sec ? { sec: r.sec } : {}), ...(codeVals ? { codeVals: codeVals.map((v) => ({ ...v })) } : {}) }, r);
       merged++;
     } else if (same) skipped++;
     else {

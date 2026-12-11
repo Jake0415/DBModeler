@@ -45,7 +45,7 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
     const first = bodyRef.current?.querySelector<HTMLElement>('[data-ckgo]');
     (first ?? headRef.current)?.focus();
   }, []);
-  const go = checkGoView({ access: ctl.access, block: ctl.block, hold: ctl.hold, state: ctl.cur?.state ?? null, demo: !!h.demo, lock: ctl.lock, judge: ctl.judgeState });
+  const go = checkGoView({ access: ctl.access, block: ctl.block, hold: ctl.hold, state: ctl.cur?.state ?? null, demo: !!h.demo, lock: ctl.lock, judge: ctl.judgeState, privacy: ctl.privacyWait?.state ?? null });
   // R1-02 ②: 패널이 닫히면 [다시 조회]의 다시 읽기 · 캐시 쓰기를 멈춘다
   const mounted = useRef(true);
   useEffect(() => {
@@ -63,6 +63,10 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
     setMiss([]);
     const r = ctl.recheck();
     if (!r) return toast('검증 규칙 준비 중 — 확정 신청 때 서버가 다시 검사합니다', 'info');
+    if (ctl.host.privacyWait) {
+      if (ctl.host.privacyWait.state === 'failed') ctl.host.privacyWait.retry();
+      return toast('개인정보 검사를 아직 마치지 못했습니다 — 도메인의 보안 속성을 읽고 있습니다', 'info');
+    }
     const k = checkCounts(r);
     toast(`모델 검증을 다시 실행했습니다 — 막음 ${k.block} · 경고 ${k.warn}`, 'info');
   };
@@ -271,8 +275,8 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
           <h2 id="ck-t" ref={headRef} tabIndex={-1}>
             모델 검증
           </h2>
-          <span className={`badge ${c ? (c.block ? 'b-danger' : 'b-success') : ''}`} id="ck-n">
-            막음 {c ? c.block : '—'}
+          <span className={`badge ${c ? (c.block ? 'b-danger' : ctl.privacyWait ? '' : 'b-success') : ''}`} id="ck-n">
+            막음 {c && (c.block || !ctl.privacyWait) ? c.block : '—'}
           </span>
           <span className={`badge${c?.warn ? ' b-warning' : ''}`} id="ck-w">
             경고 {c ? c.warn : '—'}
@@ -311,7 +315,22 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
           </div>
         ) : (
           <>
-            {!c!.block && (
+            {ctl.privacyWait && (
+              <div className="banner info u-mt-8" id="ck-privacy-wait" role="status">
+                <Icon name="info" />
+                <div className="grow">
+                  {ctl.privacyWait.state === 'failed'
+                    ? '도메인의 보안 속성을 읽지 못해 개인정보 검사를 마치지 못했습니다. 검사를 마치기 전에는 확정 신청하지 않습니다.'
+                    : '개인정보 검사 중 — 도메인의 보안 속성을 읽고 있습니다. 검사를 마치기 전에는 확정 신청하지 않습니다.'}
+                </div>
+                {ctl.privacyWait.state === 'failed' && (
+                  <button type="button" className="btn sm" id="ck-reprivacy" onClick={ctl.privacyWait.retry}>
+                    다시 조회
+                  </button>
+                )}
+              </div>
+            )}
+            {!c!.block && !ctl.privacyWait && (
               <div className="banner success u-mt-8">
                 <Icon name="check" />
                 <div>

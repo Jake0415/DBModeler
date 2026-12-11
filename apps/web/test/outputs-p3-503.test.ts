@@ -277,7 +277,7 @@ describe('범위 ‘선택한 테이블’(F-808)', () => {
       sendTree({ type: 'select', area: 'a1', kind: 'entity', id: 'e1' });
     });
     await waitFor(() => expect($('#o-prev tbody').textContent).toContain('EMP_NM'));
-    expect([...document.querySelectorAll('#o-prev thead th')].map((t) => t.textContent)).toEqual(['컬럼명', '논리명', '타입', 'PK', '필수', '기본값', '도메인', '정의']);
+    expect([...document.querySelectorAll('#o-prev thead th')].map((t) => t.textContent)).toEqual(['컬럼명', '논리명', '타입', 'PK', '필수', '기본값', '도메인', '정의', '개인정보 구분', '암호화', '출처']);
     act(() => {
       sendTree({ type: 'select', area: 'a1', kind: 'entity', id: 'e2' });
     });
@@ -287,7 +287,7 @@ describe('범위 ‘선택한 테이블’(F-808)', () => {
     expect(body).not.toContain('EMP_NO');
     expect(body).not.toContain('사원명');
     const row = [...document.querySelectorAll('#o-prev tbody tr')].map((r) => [...r.querySelectorAll('td')].map((d) => d.textContent));
-    expect(row).toEqual([['DEPT_NO', '부서번호', 'N(4)', 'Y', 'Y', '', '—', '']]);
+    expect(row).toEqual([['DEPT_NO', '부서번호', 'N(4)', 'Y', 'Y', '', '—', '', '없음', '없음', '—']]);
     // 확정본 v3 사본 조회 — 해시로 같은 사본(새 API 없음)
     const snaps = f.sent.filter((s) => new URL(s.url, 'http://x').pathname === '/api/v1/areas/a1/versions/3/snapshot');
     expect(snaps.length).toBeGreaterThanOrEqual(1);

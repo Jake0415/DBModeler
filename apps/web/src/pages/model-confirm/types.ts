@@ -10,6 +10,7 @@
  */
 import type * as Y from 'yjs';
 import type { EntitySnap, RelationSnap } from '@neodb/model-doc';
+import type { DomainSecurityLookup } from '@neodb/rules';
 import type { CheckDbms, ModelCheckItems } from './modelCheckPort';
 
 /** 저장 상태 — 제출 직전 검사 · 보류 이유(목업 submitHold 2212줄) */
@@ -78,6 +79,10 @@ export interface ModelConfirmHost {
   sync?: ConfirmSyncHost | null;
   /** 사전에서 삭제된 용어 이름(작업 버전만 — BH-model-536) */
   gone?: ReadonlySet<string>;
+  /** 도메인 보안 값(T-P3-803 — 화면 모델 검증의 privEnc · privDirect). 아직 모르면 null */
+  privacy?: DomainSecurityLookup | null;
+  /** 도메인 보안 값을 아직 다 읽지 못함(TP3803-01) — 통과 표시 · 신청을 보류한다. 없으면(null) 다 읽음 */
+  privacyWait?: { state: 'pending' | 'failed'; retry(): void } | null;
   areaId: string;
   systemCode: string;
   systemName: string;

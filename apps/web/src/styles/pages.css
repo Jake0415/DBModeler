@@ -227,6 +227,8 @@ button.ocard { font:inherit; color:inherit; text-align:left; width:100%; }
 button.ocard .caption, button.ocard b { display:block; }
 .prev { border:1px solid var(--ds-gray-400); border-radius:var(--r-lg); overflow:auto; font-size:14px; }
 .prev .ph { background:var(--surface); padding:10px 16px; font-weight:600; border-bottom:1px solid var(--ds-gray-400); }
+/* 잠긴 입력(지금만 못 고침 — aria-disabled + 이유, 디자인 기준 ‘비활성’) */
+.input[aria-disabled="true"] { background:var(--ds-gray-100); color:var(--ds-gray-700); cursor:not-allowed; }
 /* DDL · 산출물의 흐린 버튼(지금만 못 함 — aria-disabled + 이유) */
 #pn-gateb .btn[aria-disabled="true"], #pn-out .btn[aria-disabled="true"], #recent .btn[aria-disabled="true"] { opacity:.5; cursor:not-allowed; }
 .prev table { width:100%; border-collapse:collapse; }

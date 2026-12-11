@@ -39,6 +39,9 @@ export const T = {
   judgeMoved: '판정하는 사이 작업본이 바뀌어 확정 신청하지 않았습니다 — 다시 신청하세요',
   /** [확정 신청 계속] — 최신 표준 판정이 없을 때(이전 판정의 막음 건수를 말하지 않는다) */
   judgeNone: '표준 판정을 아직 받지 못했습니다 — 최신 판정을 받은 뒤 신청할 수 있습니다',
+  /** 도메인 보안 값을 다 읽지 못함(TP3803-01) */
+  privacyNone: '개인정보 검사를 마치지 못했습니다 — 도메인의 보안 속성을 읽은 뒤 신청할 수 있습니다',
+  privacyWait: '개인정보 검사를 마치지 못해 확정 신청하지 않았습니다 — 잠시 뒤 다시 신청하세요',
   policyFail: '검수 기준을 읽지 못해 확정 신청하지 않았습니다 — 잠시 뒤 다시 신청하세요',
   judgeWait: '표준 판정을 아직 받지 못해 확정 신청하지 않았습니다 — 잠시 뒤 다시 신청하세요',
   /** 같은 신청이 서버에서 처리 중(F-318 — 같은 키 유지) */
@@ -265,12 +268,16 @@ export interface CheckGoInput {
   lock?: string | null;
   /** 표준 판정 상태 — pending · failed면 화면의 막음 건수는 이전 판정(참고)이라 가부 · 건수에 쓰지 않는다(TPG6F02-R1-02). 없으면 ready로 본다 */
   judge?: 'ready' | 'pending' | 'failed' | 'off';
+  /** 도메인 보안 값을 아직 다 읽지 못함(TP3803-01) — 막음이 이미 있으면 그 건수가 먼저 */
+  privacy?: 'pending' | 'failed' | null;
 }
 export function checkGoView(i: CheckGoInput): { hidden: boolean; label: string; why: string } {
   if (i.judge === 'pending' || i.judge === 'failed') return { hidden: i.access.state === 'hidden', label: '확정 신청 계속', why: T.judgeNone };
   const n = i.block ?? 0;
   const why = n
     ? `막음 ${n}건이 남아 있습니다 — 모두 풀면 신청할 수 있습니다`
+    : i.privacy
+      ? T.privacyNone
     : i.lock
       ? i.lock
       : i.hold

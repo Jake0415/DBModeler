@@ -46,6 +46,7 @@ export const FIELD_KEY: Readonly<Record<string, string>> = {
   '허용 값': 'allowed',
   도메인그룹: 'group',
   '보안 속성': 'security',
+  '법정 근거': 'privacyBasis',
 };
 
 /**

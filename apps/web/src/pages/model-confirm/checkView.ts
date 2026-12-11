@@ -15,6 +15,8 @@ export const CHECK_CODES: Readonly<Record<string, string>> = {
   attrStd: '표준이 아닌 속성',
   attrRule: '속성 이름 규칙',
   xtype: '표준 외 타입',
+  privDirect: '개인정보 직접 지정 확인',
+  privEnc: '개인정보 암호화 없음',
   entDef: '엔터티 정의 없음',
   entDefShort: '엔터티 정의 부족',
   attrDef: '속성 설명 없음',

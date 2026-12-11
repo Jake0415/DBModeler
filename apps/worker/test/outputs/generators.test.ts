@@ -128,6 +128,18 @@ describe('[OUT-R04] T-P3-502 산출물 생성기 — 목업 카드 열 순서', 
     expect(changeLogSheets(base, base, 4)[0]!.rows).toEqual([]);
   });
 
+  it('[OUT-R04] T-P3-803 — 변경 이력: 개인정보 직접 지정 · 코드 그룹이 바뀌면 이름과 전후 값으로', () => {
+    const one = (o: object): GenModel => ({ entities: [{ id: 'e1', name: '사원', phys: 'EMP', desc: '', ref: null, attrs: [{ ...attr('a2', '상태', 'ST_CD'), ...o }] }], relations: [] });
+    const sec = { kind: 'unique', enc: 'two', basis: null, why: '주민번호를 담음' };
+    expect(changeLogSheets(one({}), one({ sec, codeId: 'C-0001' }), 4)[0]!.rows).toEqual([
+      ['변경', '사원.상태', '개인정보 직접 지정 — → 고유식별정보 · 양방향 · 사유: 주민번호를 담음'],
+      ['변경', '사원.상태', '코드 그룹 — → C-0001'],
+    ]);
+    expect(changeLogSheets(one({ sec }), one({ sec: { ...sec, basis: '개인정보 보호법 제24조' } }), 4)[0]!.rows).toEqual([
+      ['변경', '사원.상태', '개인정보 직접 지정 고유식별정보 · 양방향 · 사유: 주민번호를 담음 → 고유식별정보 · 양방향 · 근거: 개인정보 보호법 제24조 · 사유: 주민번호를 담음'],
+    ]);
+  });
+
   it('[OUT-R04] 모델 검토 결과 — modelCheck 항목(관계 M:N · 물리 정보 등)을 [구분, 위치, 내용]으로', () => {
     const rows = modelReviewSheets(MODEL, ctx)[0]!.rows;
     expect(rows.length).toBeGreaterThan(0);
