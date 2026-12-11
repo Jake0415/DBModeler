@@ -10,7 +10,14 @@ import { Icon } from '../../shell/icons';
 import { altList, partLook, regSum, STATE, statesOf, typeLabel, whyOf, type ApplyRow, type ItemType, type RegItem, type Stale, type WizForm, type modelSum } from './rules';
 
 /** 초점 — 그린 뒤에 */
-export const focusSoon = (sel: string) => setTimeout(() => document.querySelector<HTMLElement>(sel)?.focus(), 0);
+/** 그려진 뒤 초점 — 비동기 처리 뒤에는 화면이 늦게 그려질 수 있어 잠깐(약 0.5초) 기다린다 */
+export function focusSoon(sel: string, tries = 30): void {
+  setTimeout(() => {
+    const el = document.querySelector<HTMLElement>(sel);
+    if (el) el.focus();
+    else if (tries > 0) focusSoon(sel, tries - 1);
+  }, tries === 30 ? 0 : 16);
+}
 const attrSel = (attr: string, v: string | number) => `[${attr}="${CSS.escape(String(v))}"]`;
 
 export function Heading({ n, children, cls = '' }: { n: number; children: ReactNode; cls?: string }) {

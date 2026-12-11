@@ -1,29 +1,13 @@
 /**
- * 용어 자동분석 API(계약 조각 term-analysis.openapi.json — T-P3-601). 생성물(termAnalysis* · termDraft*)이 들어오기 전이라 같은 주소를 api-client request로 부른다.
+ * 용어 자동분석 API(termAnalysisRun · termDraft*). 행 · 저장본의 안쪽(판정 코드 · 단계)은 생성 타입이 더 넓어 @neodb/domain 것으로 좁힌다.
  * ⑤ 반영은 표준 맞추기 미리보기 · 적용에 source wizard를 싣는다.
  */
-import type { ApiClient, ApiResult } from '@neodb/api-client';
+import type { ApiClient, ApiResult, TermAnalysis as TermAnalysisRes, TermAnalysisRequest, TermDraftSaved as TermDraftSavedRes } from '@neodb/api-client';
 import type { JudgeBasis, StdAlignItemKind, StdAlignResult, StdAlignReviewItem, StdAlignValues, StdAlignWizardChange, StdAlignWizardPick, TermDraft, TermOptions, TermRow } from '@neodb/domain';
 
-export interface TermAnalysis {
-  ver: number;
-  srcSeq: number | null;
-  locked: 'review' | 'confirmed' | null;
-  rows: TermRow[];
-  domains: Record<string, { name: string; type: string | null; length: number | null; scale: number | null }>;
-  /** 미등록 조각 → 후보 큐에 적힌 약어 */
-  suggest: Record<string, string>;
-}
-export interface TermAnalysisBody {
-  options: TermOptions;
-  entities?: string[];
-  chosen?: Record<string, string[]>;
-}
-export interface TermDraftSaved {
-  rev: number;
-  savedAt: string;
-  draft: TermDraft;
-}
+export type TermAnalysis = Omit<TermAnalysisRes, 'rows'> & { rows: TermRow[] };
+export type TermAnalysisBody = Omit<TermAnalysisRequest, 'options'> & { options: TermOptions };
+export type TermDraftSaved = Omit<TermDraftSavedRes, 'draft'> & { draft: TermDraft };
 export interface WizardPreview {
   basis: JudgeBasis;
   changes: StdAlignWizardChange[];

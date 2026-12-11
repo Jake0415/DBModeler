@@ -89,6 +89,10 @@ describe('나눠 계산', () => {
     const r = await analyzeInChunks([t('제출', { st: 'na', code: 'X-NA' }), t('등록일시', { st: 'na', code: 'X-NA-RULE' })], opt({ range: 'todo' }), lex, {});
     expect(r.map((x) => x.name)).toEqual(['등록일시']);
   });
+  it('미준수만이어도 신청 중인 항목은 남는다 — ④에서 신청한 것을 ⑤에서 ‘신청 중’으로 반영한다(목업 term-wizard.html 491줄)', async () => {
+    const r = await analyzeInChunks([t('제출', { st: 'req', code: 'T-WAIT' }), t('바나제출', { st: 'ok', code: 'OK' })], opt({ range: 'todo' }), lex, {});
+    expect(r.map((x) => [x.name, x.state, x.actionable])).toEqual([['제출', 'req', true]]);
+  });
   it('아주 긴 이름 · 별표가 많은 규칙에서 멈추지 않는다', async () => {
     const long = '가'.repeat(100_000);
     const at = performance.now();

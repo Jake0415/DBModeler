@@ -56,17 +56,24 @@ export function TermWizardPage() {
   const { area: id } = useMemo(() => parseWizSearch(loc.search), [loc.search]);
   const { area, system, error, retry } = useAreaSystem(id);
   const epoch = useIdentityEpoch();
-  // 주소의 영역이 없거나 잘못되면 기본 영역(BH-term-wizard-001) — 범위 밖(403)은 오류 화면
-  const wrong = error instanceof CatalogError && (error.status === 404 || error.status === 400);
-  if (!id || wrong) return <DefaultArea />;
+  // 주소의 영역이 없거나 잘못되면 기본 영역(BH-term-wizard-001) — 없는 것과 범위 밖(403)을 구분해 보이지 않는다(D-070 3)
+  const wrong = error instanceof CatalogError && (error.status === 404 || error.status === 400 || (error.status === 403 && error.error.code === 'FORBIDDEN_SCOPE'));
+  if (!id || wrong) return <DefaultArea moved={!!id} />;
   if (error) return <AreaFail error={error} onRetry={retry} what="용어 자동분석" />;
   if (!area || !system) return <div className="caption muted u-tc u-p-24">불러오는 중…</div>;
   // 영역 · 작업 버전 · 계정이 바뀌면 새로 시작한다(저장한 분석은 이어서 하기로)
   return <Wizard key={`${area.id}:${area.version.ver}:${epoch}`} area={area} system={system} />;
 }
 
+function MovedNote() {
+  const toast = useToast();
+  useEffect(() => {
+    toast('그 업무 영역을 열 수 없어 첫 업무 영역을 열었습니다', 'info');
+  }, []);
+  return null;
+}
 /** 지금 보는 시스템의 첫 영역 — 편집할 수 있는 영역 먼저(목업 defArea) */
-function DefaultArea() {
+function DefaultArea({ moved }: { moved: boolean }) {
   const me = useMeData();
   const today = useToday();
   const loc = useLocation();
@@ -83,7 +90,12 @@ function DefaultArea() {
   if (!to) return <Navigate to="/error?code=404" replace />;
   const q = new URLSearchParams(loc.search);
   q.set('area', to.id);
-  return <Navigate to={`/term-wizard?${q.toString()}`} replace />;
+  return (
+    <>
+      {moved && <MovedNote />}
+      <Navigate to={`/term-wizard?${q.toString()}`} replace />
+    </>
+  );
 }
 
 /** 분석 한 번의 결과 */
@@ -113,6 +125,8 @@ interface Done {
   kept: number;
   conf: number;
 }
+/** 목록의 타입이 그 작업본 순번의 값인가 — 사전 · 기준이 바뀌어 다시 판정할 차례(stale)여도 모델 값은 같다 */
+const sameModel = (l: StdAlignList | undefined, seq: number | null): boolean => (l?.head.state === 'fresh' || l?.head.state === 'stale') && l.head.basis?.srcSeq === seq;
 type Flags = Record<string, boolean>;
 const omit = <T,>(o: Record<string, T>, k: string): Record<string, T> => Object.fromEntries(Object.entries(o).filter(([x]) => x !== k));
 const hash = (s: string) => [...s].reduce((h, c) => (Math.imul(h, 31) + c.codePointAt(0)!) >>> 0, 7).toString(36);
@@ -263,6 +277,8 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
   const okEdit = useRef<Edit>(edit);
   /** 분석 때 본 값(WC-02) */
   const base = useRef<Map<string, Base>>(new Map());
+  /** base를 읽은 작업본 순번 */
+  const baseSeq = useRef<number | null>(null);
 
   const refresh = () => void Promise.all([qc.invalidateQueries({ queryKey: CATALOG_KEY }), qc.invalidateQueries({ queryKey: ME_QUERY_KEY })]);
   /** write = ⑤ 반영 길 — 잠김 · 권한 바뀜을 ‘지금은 반영할 수 없습니다’로 알린다 */
@@ -333,8 +349,8 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
     }
     const L = l.data;
     const types = new Map((L?.items ?? []).map((x) => [x.itemId, { t: x.t, len: x.len, scale: x.scale }]));
-    const same = L?.head.state === 'fresh' && !L.head.stale && L.head.basis?.srcSeq === r.data.srcSeq;
-    base.current = baseOf(r.data.rows, same ? types : null);
+    baseSeq.current = r.data.srcSeq;
+    base.current = baseOf(r.data.rows, sameModel(L, r.data.srcSeq) ? types : null);
     okEdit.current = e;
     lastData.current = r.data;
     setEdit(e);
@@ -740,13 +756,23 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
     const n = ++pvSeq.current;
     const s0 = seq.current;
     setPvBusy(true);
-    const r = picks.length ? await previewWizard(api, areaId, ver, picks.map((p) => p.pick)) : null;
+    // 분석할 때 목록이 아직 만드는 중이어서 타입을 모르면 한 번 더 읽는다
+    const blind = picks.some((p) => base.current.get(p.key)?.typed === false);
+    const [r, l] = await Promise.all([picks.length ? previewWizard(api, areaId, ver, picks.map((p) => p.pick)) : null, blind ? listQ.refetch() : null]);
     if (n !== pvSeq.current) return null;
     setPvBusy(false);
     if (s0 !== seq.current) return null; // 그사이 다시 분석함 — 끝나면 새 결과로
     if (r && !r.ok) {
       failed(r.status, r.error, '모델 반영 미리보기', true);
       return null;
+    }
+    if (l && sameModel(l.data, baseSeq.current)) {
+      const types = new Map(l.data!.items.map((x) => [x.itemId, x]));
+      for (const row of rows) {
+        const b = base.current.get(row.key);
+        const x = types.get(row.itemId);
+        if (b && !b.typed && x) base.current.set(row.key, { ...b, typed: true, values: { ...b.values, t: x.t, len: x.len, scale: x.scale } });
+      }
     }
     const changes = new Map((r?.ok ? r.data.changes : []).map((c) => [itemKey(c), c]));
     const ap = { ...now.current.apply };
@@ -911,7 +937,7 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
   const c = counts.current;
 
   return (
-    <div className="page" id="content">
+    <div className="page tw-page" id="content">
       <div className="page-header">
         <nav className="crumbs" aria-label="경로">
           <Link id="crumb-sys" to={link(`/system?system=${enc(system.code)}`)}>

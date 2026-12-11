@@ -1,7 +1,12 @@
 // T-P3-603 — 용어 자동분석 마법사(SC-35 · MD-56). 기대 = 목업 docs/ux/mockups/term-wizard.html + docs/impl/trace/behaviors/term-wizard.json.
 // 실제 API · 실제 DB(파일 시작에 worktree DB를 시드로 되돌린다). 시험 자료는 API로만: 단어 3 · 용어 1 신청 → 승인 → 반영, 엑셀 정의서 가져오기로 영역 2개.
-import type { ChildProcess } from 'node:child_process';
+// ⑤ 반영은 collab 내부 RPC로 저장한다(Playwright webServer에는 collab이 없다) — model-history.spec.ts와 같은 꼴로 이 파일이 띄운다.
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { Page } from '@playwright/test';
+import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
 import { test } from '../fixtures/account-auth';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { acct, apiLogin, expect, gotoIdle, importModel, makeSystem, ok, requestDict, search, toastWith, type Item } from '../fixtures/p3cov-data';
@@ -10,12 +15,57 @@ import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 test.describe.configure({ mode: 'serial' });
 
+const ROOT = resolve(__dirname, '../..');
 let worker: ChildProcess | null = null;
-test.afterAll('가져오기 워커 끄기', () => {
+let collab: CollabHandle | null = null;
+// DB 복원(resetScenarioBeforeAll의 afterAll)보다 먼저 끈다
+test.afterAll('가져오기 워커 · collab 끄기', async () => {
   stopImportWorker(worker);
   worker = null;
+  const h = collab;
+  collab = null;
+  await stopCollab(h);
 });
 resetScenarioBeforeAll();
+
+/** API가 시작 때 받은 고정 포트 · 비밀 파일(playwright.config.ts applyCollabEnv)로 collab을 띄운다 */
+async function startFixedCollab(): Promise<CollabHandle> {
+  const rpc = process.env.COLLAB_RPC_URL, file = process.env.COLLAB_RPC_SECRET_FILE, port = Number(process.env.COLLAB_PORT);
+  if (!rpc || !file || !port) throw new Error('환경: collab RPC 미설정 — COLLAB_PORT · COLLAB_RPC_URL · COLLAB_RPC_SECRET_FILE');
+  const win = process.platform === 'win32';
+  execFileSync(win ? 'npx.cmd' : 'npx', ['tsc', '-b', 'apps/collab'], { cwd: ROOT, stdio: 'ignore', shell: win });
+  const secretFile = resolve(file);
+  mkdirSync(resolve(secretFile, '..'), { recursive: true });
+  writeFileSync(secretFile, `${randomBytes(24).toString('hex')}\n`, { mode: 0o600 });
+  const proc = spawn(process.execPath, ['--env-file-if-exists=.env', 'apps/collab/dist/main.js'], {
+    cwd: ROOT,
+    env: { ...process.env, COLLAB_HOST: '127.0.0.1', COLLAB_RPC_PORT: new URL(rpc).port, COLLAB_RPC_SECRET_FILE: secretFile },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const h: CollabHandle = { proc, port, url: `ws://127.0.0.1:${port}`, secretFile };
+  let err = '';
+  proc.stderr.on('data', (b: Buffer) => (err = (err + b.toString()).slice(-2000)));
+  try {
+    await new Promise<void>((done, bad) => {
+      const t = setTimeout(() => bad(new Error(`collab이 90초 안에 듣기 시작하지 않았습니다 — ${err.slice(-300)}`)), 90_000);
+      let out = '';
+      proc.stdout.on('data', (b: Buffer) => {
+        out += b.toString();
+        if (!/COLLAB_LISTENING \d+/.test(out)) return;
+        clearTimeout(t);
+        done();
+      });
+      proc.on('exit', (code) => {
+        clearTimeout(t);
+        bad(new Error(`collab이 끝났습니다(종료 코드 ${code}) — ${err.slice(-300)}`));
+      });
+    });
+  } catch (e) {
+    await stopCollab(h);
+    throw e;
+  }
+  return h;
+}
 
 const SYS = 'ERP';
 const A = { name: '육공삼가', abbr: 'YGSA' };
@@ -41,11 +91,12 @@ test.beforeAll(async () => {
   const word = (key: string, w: typeof A): Item => ({ key, kind: 'word', op: 'add', name: w.name, abbr: w.abbr });
   await requestDict(base, 'P3603 단어', [word('a', A), word('b', B), word('c', C)]);
   await requestDict(base, 'P3603 용어', [{ key: 't', kind: 'term', op: 'add', name: T.name, abbr: T.abbr, dom, parts: [A.name, B.name] }]);
+  collab = await startFixedCollab();
   worker = await startImportWorker();
   await makeSystem(base, SYS, '통합ERP');
   const col = (c: string, n: string) => ({ table_name: 'YGS_TB', table_logical_name: ENT, column_name: c, column_logical_name: n, data_type: 'VARCHAR2(20)' });
   area1 = await importModel(base, SYS, AREA1, [col('YGS_OLD', T.name), col('YGS_COMB', COMB.name), col('YGS_ND', NODOM.name), col('YGS_UNK', `${A.name}${UNKNOWN}`), col('YGS_UNK2', `${C.name}${UNKNOWN}`), col('YGS_TMP', `${B.name}임시`)]);
-  area2 = await importModel(base, SYS, AREA2, [col('YGS_OLD', T.name)]);
+  area2 = await importModel(base, SYS, AREA2, [{ ...col('YGS_OLD', T.name), table_name: 'YGS_TB2', table_logical_name: '육공삼둘째표' }]); // 한 시스템에 같은 테이블은 막힌다
 });
 
 type Login = { login: (a: ReturnType<typeof acct>) => Promise<unknown> };
@@ -90,6 +141,9 @@ test('[MS-term-wizard-1][BH-term-wizard-001][BH-term-wizard-008][BH-term-wizard-
   await expect(page.locator('#foot-note')).toHaveText('테이블 0개 선택 · [분석]을 누르면 결과를 계산합니다');
   await page.locator('#ents-all').click();
   await expect(page.locator('#ents-n')).toHaveText('1/1');
+  // 내용이 짧아도 [이전] · [분석] 줄은 화면 바닥(목업)
+  const foot = (await page.locator('.rp-foot').boundingBox())!;
+  expect(Math.abs(foot.y + foot.height - 1080)).toBeLessThan(2);
   await open(page, accountAuth, 'tmod', 'area=nope');
   await expect(page).toHaveURL((u) => [area1, area2].includes(u.searchParams.get('area') ?? ''));
 });
@@ -140,9 +194,11 @@ test('[BH-term-wizard-003][BH-term-wizard-028][BH-term-wizard-029][BH-term-wizar
   await resRow(page, COMB.name).getByRole('checkbox').uncheck();
   await expect(foot).toContainText(`포함 ${n - 1}건`);
   await page.locator('#r-chips [data-f="unknown"]').click();
-  await expect(page.locator('#r-rows tr')).toHaveCount(2);
+  // 미등록 조각이 있는 속성 둘 + 테이블명(육공삼표)
+  await expect(page.locator('#r-rows tr')).toHaveCount(3);
+  for (const x of [`${A.name}${UNKNOWN}`, `${C.name}${UNKNOWN}`, ENT]) await expect(resRow(page, x)).toContainText('미등록 단어 포함');
   await page.locator('#r-all').uncheck();
-  await expect(foot).toContainText(`포함 ${n - 3}건`);
+  await expect(foot).toContainText(`포함 ${n - 4}건`);
 });
 
 test('[BH-term-wizard-031][BH-term-wizard-032][BH-term-wizard-033][BH-term-wizard-034][BH-term-wizard-035][BH-term-wizard-036] ② 키보드 → ③ 목록 · 상세', async ({ page, accountAuth }) => {
@@ -262,8 +318,8 @@ test('[BH-standardize-005][BH-standardize-055][BH-term-wizard-002][BH-term-wizar
 test('[BH-term-wizard-048][BH-term-wizard-049][BH-term-wizard-051][BH-term-wizard-053][BH-term-wizard-054][BH-term-wizard-061] ④ 목록 · 바구니 · 후보 큐', async ({ page, accountAuth }) => {
   await analyzed(page, accountAuth);
   await to(page, 4);
-  const item = (n: string) => page.locator('#g-rows tr').filter({ hasText: n });
-  const box = (n: string) => page.getByRole('checkbox', { name: `${n} 선택` });
+  const box = (n: string) => page.getByRole('checkbox', { name: `${n} 선택`, exact: true });
+  const item = (n: string) => page.locator('#g-rows tr').filter({ has: box(n) });
   await expect(item(COMB.name)).toContainText('등록 전');
   await page.locator('#g-all').uncheck();
   await expect(page.locator('#g-n')).toHaveText('처리할 항목을 고르세요');
@@ -289,8 +345,11 @@ test('[BH-term-wizard-055][BH-term-wizard-056][BH-term-wizard-058][BH-term-wizar
   await to(page, 4);
   const only = async (n: string) => {
     const all = page.locator('#g-all');
-    if (!(await all.isChecked())) await all.check();
-    await all.uncheck();
+    // 앞 시험이 후보 큐에 보낸 조각이 있어, 후보 목록이 도착하면 기본 체크가 한 번 바뀐다
+    await expect(async () => {
+      await all.check({ timeout: 1_000 });
+      await all.uncheck({ timeout: 1_000 });
+    }).toPass({ timeout: 10_000 });
     await page.getByRole('checkbox', { name: `${n} 선택` }).check();
   };
   await only(NODOM.name);
@@ -306,7 +365,7 @@ test('[BH-term-wizard-055][BH-term-wizard-056][BH-term-wizard-058][BH-term-wizar
   await page.locator('#rq-why').fill('새 테이블에 쓰는 용어');
   await page.locator('#rq-go').click();
   await expect(toastWith(page, /결재 문서를 만들었습니다 — REQ-.+ \(1건\)/)).toBeVisible();
-  const row = page.locator('#g-rows tr').filter({ hasText: COMB.name });
+  const row = page.locator('#g-rows tr').filter({ has: page.getByRole('checkbox', { name: `${COMB.name} 선택`, exact: true }) });
   await expect(row).toContainText(/신청 중 · REQ-/);
   await expect(row.getByRole('checkbox')).toBeDisabled();
 });

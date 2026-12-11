@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { defaultTermOptions, type TermDraft } from '@neodb/domain';
+import { focusSoon } from '../../src/pages/term-wizard/panes';
 import { renderApp } from '../render';
 import { meOf } from '../fixtures';
 import { area } from '../catalogServer';
@@ -55,6 +56,15 @@ async function to(n: number) {
   }
 }
 
+it('초점 옮기기 — 아직 그려지지 않은 자리도 그려지면 간다', async () => {
+  const b = Object.assign(document.createElement('button'), { id: 'late' });
+  focusSoon('#late');
+  await new Promise((r) => setTimeout(r, 40));
+  document.body.append(b);
+  await waitFor(() => expect(document.activeElement).toBe(b));
+  b.remove();
+});
+
 describe('머리 · 띠', () => {
   it('[BH-term-wizard-001] 경로 · 영역 이름 · 범위 배지 · 잘못된 영역이면 기본 영역', async () => {
     await open();
@@ -68,6 +78,14 @@ describe('머리 · 띠', () => {
     cleanup();
     await open('');
     await waitFor(() => expect(loc()).toContain('area=a1'));
+  });
+  it('[BH-term-wizard-001] 범위 밖(403)도 없는 영역과 같이 기본 영역으로 + 안내(D-070 3)', async () => {
+    await open('?area=x9', 'tmodin', (f) => {
+      const inner = f.responder;
+      f.responder = (url, init) => (/\/areas\/x9(\?|$)/.test(url) ? Promise.resolve({ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: '범위 밖' } }) : inner(url, init));
+    });
+    await waitFor(() => expect(loc()).toContain('/term-wizard?area=a1'));
+    await has('그 업무 영역을 열 수 없어 첫 업무 영역을 열었습니다');
   });
   it('[BH-term-wizard-002] 머리 버튼 — 표준 맞추기에서 왔으면 ‘돌아가기’, 아니면 ‘열기’', async () => {
     await open('?area=a1&from=standardize');
@@ -841,6 +859,23 @@ describe('다시 분석하는 동안 · 실패한 뒤', () => {
 });
 
 describe('반영 기준', () => {
+  it('판정 목록이 다시 계산 전이어도(사전만 바뀜) 작업본 순번이 같으면 바뀐 것으로 보지 않는다', async () => {
+    const { f } = await analyzed('?area=a1', 'tmodin', (x) => { x.state = 'stale'; });
+    await to(5);
+    await waitFor(() => expect(sent(f, 'wiz-preview')).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(document.body.textContent).not.toContain('재검토 ·');
+    expect(boxOf('attr:E1:a1').checked).toBe(true);
+  });
+  it('분석할 때 판정 목록을 만드는 중이었으면 ⑤에서 다시 읽어 견준다', async () => {
+    const { f } = await analyzed('?area=a1', 'tmodin', (x) => { x.state = 'building'; });
+    f.state = 'fresh';
+    await to(5);
+    await waitFor(() => expect(sent(f, 'wiz-preview')).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(document.body.textContent).not.toContain('재검토 ·');
+    expect(boxOf('attr:E1:a1').checked).toBe(true);
+  });
   it('판정 목록 순번이 분석과 다르면 타입 기준이 없으니 재검토로 보낸다', async () => {
     const { f } = await analyzed('?area=a1', 'tmodin', (x) => { x.srcSeq = 129; });
     await to(5);
