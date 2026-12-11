@@ -77,6 +77,8 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
     if (simCount) rows.push({ k: 'similar', n: simCount });
     rows.push({ k: 'cand' }, { k: 'raw' });
   }
+  // 후보로 올릴 단어 — 서버 판정이 알려 준 모르는 단어(F-636), 없으면 입력 그대로(목업 unk[0])
+  const candWord = (judged?.name === q && judged.st === 'unreg' && judged.cand) || q;
   const pick = (r: Row | undefined, shift: boolean) => {
     if (done.current) return;
     if (r?.k === 'similar') {
@@ -96,9 +98,8 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
       return;
     }
     done.current = true;
-    if (r?.k === 'cand') act.candidate(q);
     const term = r?.k === 'term' ? r.t : r === undefined ? (terms.find((t) => t.name === q) ?? null) : null;
-    act.attrCommit(eid, aid, term ? term.name : v, { term, shift });
+    act.attrCommit(eid, aid, term ? term.name : v, { term, shift, ...(r?.k === 'cand' ? { cand: candWord } : {}) });
   };
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     e.stopPropagation();
@@ -168,7 +169,7 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
               ) : r.k === 'back' ? (
                 <span>← ‘{q}’ 포함 용어로 돌아가기</span>
               ) : r.k === 'cand' ? (
-                <span>단어 후보 등록 — ‘{q}’</span>
+                <span>단어 후보 등록 — ‘{candWord}’</span>
               ) : (
                 <span>＋ ‘{q}’ 그대로 입력(미준수로 집계)</span>
               )}

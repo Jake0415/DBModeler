@@ -56,13 +56,15 @@ describe('칩 · 할 일 · 선택', () => {
   });
   it('[BH-standardize-015] 처리 기본값 = 서버 actions 중 흐리지 않은 첫 것', () => {
     expect(firstAction(ROWS[1]!, true)).toBe('apply_term');
-    expect(firstAction(ROWS[3]!, true)).toBe('keep_ex');
+    expect(firstAction(ROWS[3]!, true)).toBe('cand_register');
+    expect(firstAction(ROWS[3]!, false)).toBe('keep_ex');
     expect(firstAction(ROWS[0]!, false)).toBe('keep_ex');
     expect(firstAction(row({ itemId: 'x', actions: [] }), true)).toBeNull();
   });
-  it('[SC-34] 후보 등록 · 선행 승인 대기는 흐리게 + 이유, dict.request 없으면 용어 신청 흐리게', () => {
-    expect(actionDim('cand_register', true)).toBe('후보 등록은 준비 중입니다');
-    expect(actionDim('wait_prior', true)).toBe('후보 등록은 준비 중입니다');
+  it('[SC-34] dict.request 없으면 후보 등록 · 용어 신청 흐리게 + 이유', () => {
+    expect(actionDim('cand_register', true)).toBeNull();
+    expect(actionDim('wait_prior', true)).toBeNull();
+    expect(actionDim('cand_register', false)).toBe('후보 등록 권한이 없습니다');
     expect(actionDim('request_term', false)).toBe('용어 신청 권한이 없습니다');
     expect(actionDim('decompose_request', false)).toBe('용어 신청 권한이 없습니다');
     expect(actionDim('request_term', true)).toBeNull();

@@ -118,6 +118,8 @@ export interface GDeps {
   askDelete(id: string): void;
   /** 지운 항목 패널(트리 ‘지운 항목’ — 512 ~ 514) */
   openTrash(): void;
+  /** 사전 패널 [후보 등록] */
+  onCand(word: string): void;
 }
 
 /** 트리 표준 판정 다시 읽기 — 판정 worker가 따라올 때까지(표 보기 JUDGE_POLL_MS · F-769와 같은 간격 · 횟수) */
@@ -618,6 +620,7 @@ export function useModelG(d: GDeps) {
         request={br.dictQ}
         toast={(t, ty, a) => L.current.toast(t, ty, a)}
         guard={() => L.current.guard()}
+        onCand={(w) => L.current.onCand(w)}
         onDrag={(on) => setDrop(on ? 'dict' : false)}
         onPick={(t) => {
           const x = L.current;

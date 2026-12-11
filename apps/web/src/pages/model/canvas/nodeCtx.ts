@@ -9,6 +9,8 @@ export interface AttrCommitOpts {
   term: DictSearchItem | null;
   /** Shift+Enter면 다음 행을 이어 열지 않음 */
   shift: boolean;
+  /** 단어 후보로 등록할 단어(‘단어 후보 등록’을 고름 — BH-model-170) */
+  cand?: string;
 }
 export interface NodeActions {
   canEdit(): boolean;
@@ -26,7 +28,6 @@ export interface NodeActions {
   memoCommit(id: string, text: string): void;
   memoDelete(id: string): void;
   search(q: string, similar: boolean, signal?: AbortSignal): Promise<DictSearchItem[]>;
-  candidate(word: string): void;
   /** 엔터티 용어 검색(이름 입력 칸 제안 — BH-model-149) */
   searchEntity(q: string): Promise<DictSearchItem[]>;
 }

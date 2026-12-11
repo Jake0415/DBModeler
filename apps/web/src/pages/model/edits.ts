@@ -122,6 +122,7 @@ export function removeEntity(doc: Y.Doc, id: string, by: string, childFk: 'keep'
 export type AttrPatch = Partial<Pick<Required<AttrInput>, 'name' | 'phys' | 'type' | 'len' | 'scale' | 'pk' | 'nn' | 'dom' | 'desc'>> & {
   s?: NonNullable<AttrInput['s']>;
   term?: string;
+  cand?: true;
   naReason?: string;
   defaultValue?: string;
 };
