@@ -156,3 +156,6 @@ export * from './schema-publications.js';
 
 // 검수 기준 판 · 영향 · 제안 · 도메인 그룹 기록(T-P3-301)
 export * from './schema-policy.js';
+
+// 타입 규칙 변경 기록(판) · 타입 추가 요청(T-P3-401)
+export * from './schema-types.js';

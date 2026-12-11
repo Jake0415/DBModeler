@@ -121,17 +121,18 @@ describe('반려 표시 재검사 서버 API(F-828)', () => {
 
 describe('클라이언트 사건 감사(F-642 · BH-model-504)', () => {
   const o = opOf(C, 'auditClientEvent');
-  it('[F-642] POST /audit/client-events — 사건 권한(model.edit · out.export) · 204 · 허용 사건만 · 횟수 제한 409', () => {
+  it('[F-642] POST /audit/client-events — 사건 권한(model.edit · out.export · model.view) · 204 · 허용 사건만 · 횟수 제한 409', () => {
     expect(`${o.method} ${o.path}`).toBe('POST /api/v1/audit/client-events');
     expect(o['x-perm']).toEqual(Object.values(CLIENT_AUDIT_EVENTS).map((e) => e.perm));
     expect(Object.keys(o.responses)).toContain('204');
     const S = C.components.schemas;
-    expect(S.ClientAuditEvent).toMatchObject({ oneOf: [{ $ref: '#/components/schemas/ClientAuditDiscardLeave' }, { $ref: '#/components/schemas/ClientAuditErdExport' }] });
-    const ev = S.ClientAuditDiscardLeave!, erd = S.ClientAuditErdExport!;
-    expect([ev, erd].map((x) => x.additionalProperties)).toEqual([false, false]);
-    expect([ev, erd].flatMap((x) => (x.properties!.event as { enum: string[] }).enum)).toEqual(Object.keys(CLIENT_AUDIT_EVENTS));
+    expect(S.ClientAuditEvent).toMatchObject({ oneOf: [{ $ref: '#/components/schemas/ClientAuditDiscardLeave' }, { $ref: '#/components/schemas/ClientAuditErdExport' }, { $ref: '#/components/schemas/ClientAuditTemplateDownload' }] });
+    const ev = S.ClientAuditDiscardLeave!, erd = S.ClientAuditErdExport!, tpl = S.ClientAuditTemplateDownload!;
+    expect([ev, erd, tpl].map((x) => x.additionalProperties)).toEqual([false, false, false]);
+    expect([ev, erd, tpl].flatMap((x) => (x.properties!.event as { enum: string[] }).enum)).toEqual(Object.keys(CLIENT_AUDIT_EVENTS));
     expect(ev.required).toEqual(['event', 'areaId', 'ver', 'unsaved']);
     expect(erd.required).toEqual(['event', 'areaId', 'ver', 'scope', 'format', 'mode']);
+    expect(tpl.required).toEqual(['event', 'system']);
     expect(['scope', 'format', 'mode'].map((k) => (erd.properties![k] as { enum: string[] }).enum)).toEqual([ERD_IMAGE_SCOPES, ERD_IMAGE_FORMATS, ERD_IMAGE_MODES]);
     expect(ev.properties!.keepWhy).toMatchObject({ maxLength: CLIENT_AUDIT_EVENT_MAX });
     expect(o.description).toMatch(/clientAuditRow/);

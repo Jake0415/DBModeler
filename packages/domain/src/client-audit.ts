@@ -13,8 +13,14 @@
 export const CLIENT_AUDIT_EVENTS = {
   'model.discard_leave': { perm: 'model.edit', act: '저장 안 된 편집 버리고 이동' },
   'model.erd_export': { perm: 'out.export', act: '내려받기 — ERD' },
+  // 가져오기 양식(F-1135) — 조회 전용도 내려받는다(목업 import-excel.html 131줄), 대상은 업무 영역이 아니라 시스템
+  'import.template_download': { perm: 'model.view', act: '내려받기 — 가져오기 양식' },
 } as const;
-export type ClientAuditEventName = keyof typeof CLIENT_AUDIT_EVENTS;
+export type ClientAuditAnyEventName = keyof typeof CLIENT_AUDIT_EVENTS;
+/** 대상이 시스템인 사건(본문에 areaId · ver 없이 system) */
+export type ClientAuditSystemEventName = 'import.template_download';
+/** 대상이 업무 영역 · 버전인 사건 */
+export type ClientAuditEventName = Exclude<ClientAuditAnyEventName, ClientAuditSystemEventName>;
 
 /** 보관 못 한 이유(keepWhy) 최대 길이 */
 export const CLIENT_AUDIT_EVENT_MAX = 200;
@@ -57,10 +63,19 @@ export interface ClientAuditErdExport {
   mode: ErdImageMode;
 }
 
+/** import.template_download 입력 — system = 시스템 코드, sys = 서버가 DB에서 읽은 시스템 이름 */
+export interface ClientAuditTemplate {
+  system: string;
+  sys: string;
+}
+/** 양식 파일 이름(목업 import-excel.html 231줄) — 화면 저장 · 감사 target이 같이 쓴다 */
+export const importTemplateFileName = (system: string): string => `테이블설계_양식_${system.replace(/[\\/]/g, '_')}.xlsx`;
+
 /** 사건별 감사 글 입력 */
 export interface ClientAuditInputs {
   'model.discard_leave': ClientAuditDiscardLeave;
   'model.erd_export': ClientAuditErdExport;
+  'import.template_download': ClientAuditTemplate;
 }
 export interface ClientAuditRow {
   act: string;
@@ -68,15 +83,16 @@ export interface ClientAuditRow {
   why: string;
 }
 
-const ROWS: { [K in ClientAuditEventName]: (x: ClientAuditInputs[K]) => Omit<ClientAuditRow, 'act'> } = {
+const ROWS: { [K in ClientAuditAnyEventName]: (x: ClientAuditInputs[K]) => Omit<ClientAuditRow, 'act'> } = {
   'model.discard_leave': (x) => ({
     target: `${x.sys} · ${x.model} v${x.ver}`,
     why: `편집 ${Math.max(Math.trunc(x.unsaved) || 0, 1)}건 · ${x.keepWhy.trim().slice(0, CLIENT_AUDIT_EVENT_MAX) || '서버 미저장'}`,
   }),
   'model.erd_export': (x) => ({ target: erdImageFileName(x), why: `${x.sys} · ${ERD_IMAGE_SCOPE_NAME[x.scope]}` }),
+  'import.template_download': (x) => ({ target: importTemplateFileName(x.system), why: x.sys }),
 };
 
 /** 감사 행 칸(AuditWriteInput의 act · target · why) — 목업 model.html 2267줄(버리고 이동) · 2701줄(ERD 내보내기)과 같은 글 */
-export function clientAuditRow<K extends ClientAuditEventName>(ev: K, x: ClientAuditInputs[K]): ClientAuditRow {
+export function clientAuditRow<K extends ClientAuditAnyEventName>(ev: K, x: ClientAuditInputs[K]): ClientAuditRow {
   return { act: CLIENT_AUDIT_EVENTS[ev].act, ...ROWS[ev](x) };
 }
