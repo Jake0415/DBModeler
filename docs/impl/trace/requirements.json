@@ -1,6 +1,6 @@
 {
  "note": "자동 생성 — node scripts/trace-extract.mjs. 직접 고치지 말고 출처 문서 · assign.json · behaviors/*.json 을 고친다.",
- "inputsHash": "4b447977b02d78c70c8e8821ed8fc3b79a8002be2783bb8f7233bc8d08d7413a",
+ "inputsHash": "ac5f0a28049cf97ff471f0825e287b8d5bb30c25158fd52f9b86c7f0e9ff4499",
  "rows": [
   {
    "id": "DG-R01",
@@ -2644,6 +2644,45 @@
    "verify": "test"
   },
   {
+   "id": "S-26",
+   "kind": "SCN",
+   "title": "데이터 타입 요청: 모델러가 모델에서 타입 요청 → 담당 DA가 알림을 보고 등록 · 거절 → 모델러가 그 타입을 모델에서 사용 → DDL에 반영 / 거부: 요청 권한 없는 계정, 등록 · 거절은 담당 DA만",
+   "accounts": "tmod · tda · tview",
+   "phaseHint": "P3",
+   "source": "docs/impl/01-task-list.md",
+   "phase": "P3",
+   "tasks": [
+    "T-P3-405"
+   ],
+   "verify": "test"
+  },
+  {
+   "id": "S-27",
+   "kind": "SCN",
+   "title": "공통표준 새 판: 올리기 → 비교 · 충돌 검토 → 신청 → 결재 → 반영 → 용어 자동분석으로 모델에 사용 / 거부: 조회만 · 모델러는 올리기 · 신청 불가, 진행 중 다른 새 판 불가",
+   "accounts": "tda · town · tmod · tview",
+   "phaseHint": "P3",
+   "source": "docs/impl/01-task-list.md",
+   "phase": "P3",
+   "tasks": [
+    "T-P3-605"
+   ],
+   "verify": "test"
+  },
+  {
+   "id": "S-28",
+   "kind": "SCN",
+   "title": "알림: 신청 → 결재선 알림 → 승인 → 다음 단계 · 신청자 알림 → 최종 승인 → 집계 / 거부: 결재선 밖 계정에는 알림 없음",
+   "accounts": "tmod · tda · town · tview",
+   "phaseHint": "P3",
+   "source": "docs/impl/01-task-list.md",
+   "phase": "P3",
+   "tasks": [
+    "T-P3-707"
+   ],
+   "verify": "test"
+  },
+  {
    "id": "MS-approvals-1",
    "kind": "MS",
    "title": "결재함 · 문서 상세 · 자기 승인 · 반려 — 대기함(김모델)",
@@ -4973,11 +5012,11 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/_shell.json",
-   "phase": "P3",
+   "phase": "P4",
    "tasks": [
-    "T-P1-07",
-    "T-P3-703"
-   ]
+    "P4:SSO · 메일 · 기한 만료"
+   ],
+   "note": "D-114 — 만료 5분 전 알림은 서버 칸 필요"
   },
   {
    "id": "BH-_shell-062",
@@ -5263,11 +5302,11 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/_shell.json",
-   "phase": "P3",
+   "phase": "P4",
    "tasks": [
-    "T-P1-07",
-    "T-P3-703"
-   ]
+    "P4:마이페이지"
+   ],
+   "note": "D-114 — 표 밀도를 고르는 화면(BH-mypage-052)이 P4"
   },
   {
    "id": "BH-_shell-078",
@@ -5894,11 +5933,11 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/_shell.json",
-   "phase": "P3",
+   "phase": "P6",
    "tasks": [
-    "T-P1-07",
-    "T-P3-703"
-   ]
+    "P6:제외 행 정리"
+   ],
+   "note": "D-114 — 제품 최소 폭에서 만들 수 없음"
   },
   {
    "id": "BH-_shell-111",

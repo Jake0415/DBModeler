@@ -1809,6 +1809,12 @@
                                             "T-P3-205"
                                         ]
                           },
+                 "S-26":  { "phase":  "P3", "tasks":  [ "T-P3-405" ] },
+                 "S-27":  { "phase":  "P3", "tasks":  [ "T-P3-605" ] },
+                 "S-28":  { "phase":  "P3", "tasks":  [ "T-P3-707" ] },
+                 "BH-_shell-077":  { "phase":  "P4", "tasks":  [ "P4:마이페이지" ], "note":  "D-114 — 표 밀도를 고르는 화면(BH-mypage-052)이 P4" },
+                 "BH-_shell-061":  { "phase":  "P4", "tasks":  [ "P4:SSO · 메일 · 기한 만료" ], "note":  "D-114 — 만료 5분 전 알림은 서버 칸 필요" },
+                 "BH-_shell-110":  { "phase":  "P6", "tasks":  [ "P6:제외 행 정리" ], "note":  "D-114 — 제품 최소 폭에서 만들 수 없음" },
                  "S-21":  {
                               "phase":  "P5",
                               "tasks":  [

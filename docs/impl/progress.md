@@ -124,6 +124,8 @@
 | [D-110](decisions/D-110-p3-401-types.md) | 데이터 타입: 옮기기는 모델 문서를 고치지 않고 이어 읽음 · 공통표준 타입은 옮길 수 없음 · 매핑 저장도 판을 올림 · 요청 처리는 담당 DA만 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 | [D-111](decisions/D-111-p3-801-privacy.md) | 개인정보 보호조치(R5): 구분 넷(일반 · 고유식별 · 민감) · 도메인에서 속성으로 상속 · 속성에서는 더 강하게만 · 암호화 없으면 기본 경고 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 | [D-112](decisions/D-112-p3-f696-defer.md) | 연결 기준 변경 정확한 판정(F-696)을 P6로 미룸 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
+| [D-113](decisions/D-113-p3-approve-gone-term.md) | 결재 중 사전에서 삭제된 용어는 승인을 막지 않음(F4-03) | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
+| [D-114](decisions/D-114-p3-excluded-rows.md) | P3 동작 행 3개를 P4 · P6로 미루고 3개를 제외(시험할 수 없는 행) | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 
 ## 이어서 할 일 (2026-12-02 세션 정리)
 > 새 세션은 이 절부터 읽는다. 기준 커밋은 git log 맨 위.
@@ -454,7 +456,9 @@
 | T-P3-049 | P3 관문 전 — 남은 E2E ① + 반려 항목 되돌려받기 중복 · F-841 | P3 | FE · BE | L2 | E2E 4파일 통과 · 병합됨(6cb82998) | 803 | claude-opus-5-5 · medium | [지시서](specs/T-P3-049.md) |
 | T-P3-050 | 내 정보(/me) DB 왕복 두 번(045가 만든 회귀 — main 점검 실패) | P3 | BE | L1 | 병합됨(d3f2c48b) | 045 | claude-opus-5-5 · medium | [지시서](specs/T-P3-050.md) |
 | T-P3-048 | P3 관문 전 — 사전 화면 남은 것(F-1043 · F-1216 · fixme) | P3 | FE | L2 | 진행 중 | 903 · 049 | claude-opus-5-5 · medium | [지시서](specs/T-P3-048.md) |
-| T-P3-051 | P3 관문 전 — 결재 · 표준 맞추기 남은 fixme | P3 | FE | L2 | 진행 중 | 603 | claude-opus-5-5 · medium | [지시서](specs/T-P3-051.md) |
+| T-P3-051 | P3 관문 전 — 결재 · 표준 맞추기 남은 fixme | P3 | FE | L2 | 리뷰 1 높음 1 → 수정 1 진행 | 603 | claude-opus-5-5 · medium | [지시서](specs/T-P3-051.md) · [수정 1](specs/T-P3-051-fix1.md) · [리뷰](reviews/T-P3-051-review.md) |
+| T-P3-052 | P3 관문 전 — 남은 계약 조각(기준본 · 영역 미준수 수 · F-1218 · F-1223 · F-1226) | P3 | 계약 | L2 | 진행 중 | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-052.md) |
+| T-P3-053 | P3 관문 전 — 서버 남은 것(F-1222 · 기한 지난 세션 · F-1220 · F-776) | P3 | BE | L2 | 진행 중 | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-053.md) |
 | T-P3-046 | P3 관문 전 — 반려 뒤 물리명 정리(F-943) · 자식 FK(F-052) | P3 | BE · 공동 편집 | L3 | 재리뷰 2 · 병합됨(5bf41160) | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-046.md) · [수정 1](specs/T-P3-046-fix1.md) · [수정 2](specs/T-P3-046-fix2.md) · [리뷰](reviews/T-P3-046-review.md) |
 | T-P3-047 | main 점검에서 깨진 모델 화면 시험 2건 | P3 | FE | L1 | 병합됨(4eed0026) | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-047.md) |
 | T-P3-041 | P3 ⓪ 참조 사본 갱신을 공동 편집 서버가 거절하는 결함(015b에서 나옴) | P3 | 공동 편집 | L2 | 재리뷰 1(06 하향) · 병합됨(9acbf153) | 013 | claude-opus-5-5 · medium | [지시서](specs/T-P3-041.md) · [수정 1](specs/T-P3-041-fix1.md) · [리뷰](reviews/T-P3-041-review.md) |
