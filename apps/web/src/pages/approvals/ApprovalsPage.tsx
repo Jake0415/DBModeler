@@ -33,6 +33,8 @@ import {
   approveSummary,
   boxesFor,
   canOfferUndo,
+  commonBusy,
+  commonOf,
   takeVerified,
   docChangedText,
   undoFailure,
@@ -468,7 +470,7 @@ export function ApprovalsPage() {
         set({ sel: next ? next.id : null });
         focusAfter.current = next ? next.id : '';
         // 목업 953줄 — 멈춤(danger) 알림이면 대기함 꼬리를 붙여도 danger. [실행 취소]가 맨 앞(D-097: 최종 승인 반영은 빼고)
-        const undo = canOfferUndo(kind, st.box, r.data) ? [{ label: '실행 취소', fn: () => void undoDecision(r.data.id, r.data.rev, retDiff) }] : [];
+        const undo = canOfferUndo(kind, st.box, r.data) && !commonBusy(r.data) ? [{ label: '실행 취소', fn: () => void undoDecision(r.data.id, r.data.rev, retDiff) }] : [];
         toast(`${result.text.replace(/[.。]$/, '')} · ${tail}`, result.type === 'danger' ? 'danger' : 'info', [...undo, ...acts]);
       } else {
         focusAfter.current = d.id;
@@ -902,7 +904,8 @@ const ALL_REJ = '모든 항목이 반려돼 승인할 수 없습니다. 문서 �
 
 /** 신청자 바구니로 돌려보낼 행 — keys = 항목 반려한 key, null = 문서 반려(전부). 사전 문서만(목업 returnRejected 849줄) */
 export function returnRows(d: Pick<ApprovalDetail, 'id' | 'type' | 'items'>, keys: readonly string[] | null): BasketRow[] {
-  if (d.type !== 'dict') return [];
+  // 공통표준 신청의 항목은 바구니(기관 신청)로 다시 올릴 수 없다(T-P3-604)
+  if (d.type !== 'dict' || commonOf(d)) return [];
   return redoRows(keys ? d.items.filter((it) => keys.includes(it.key)) : d.items, '', d.id);
 }
 
@@ -953,6 +956,7 @@ export function resultActions(kind: 'approve' | 'self' | 'reject' | 'withdraw', 
 
 /** 처리 결과 알림(목업 act() 906 ~ 948줄) — 알린 사람 수는 상세 응답 stepApprovers. 바구니로 돌려보낸 수 = 반려한 항목 수, ‘진행 중’을 푼 수 = 기존 사전 항목(대상 ID가 있는 항목) 수 */
 export function resultText(kind: 'approve' | 'self' | 'reject' | 'withdraw', before: ApprovalDetail, after: ApprovalDetail, back: number, returned = 0): { text: string; type: 'success' | 'info' | 'danger' } {
+  if (commonBusy(after)) return { text: '승인했습니다. 공통표준 반영을 시작했습니다 — 반영하는 동안은 이 문서를 처리할 수 없습니다', type: 'info' };
   const dict = before.type === 'dict';
   const rel = dict ? before.items.filter((it) => it.itemId && it.status !== 'rejected').length : 0;
   const relTxt = rel ? ` · 사전 항목 ${rel}건의 ‘진행 중’을 풀었습니다` : '';

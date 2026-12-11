@@ -704,14 +704,14 @@ describe('SC-18 공통표준 보기', () => {
     await waitFor(() => expect(document.querySelector('#pn-code')?.textContent).toContain('성별코드'));
     expect(document.querySelector('#pn-code')!.textContent).not.toContain('조회 전용');
   });
-  it('[BH-std-common-003][BH-std-common-050][BH-std-common-053] 탭 — ?tab=hist면 적재 이력(초기 적재 · 보관 판), 탭 건수, 새 판 반영은 자리만(조회만은 읽기 안내)', async () => {
+  it('[BH-std-common-003][BH-std-common-050][BH-std-common-053] 탭 — ?tab=hist면 적재 이력(초기 적재 · 보관 판), 탭 건수, 새 판 반영은 조회만에게 읽기 안내', async () => {
     const auth = fakeAuth(meOf('tview'));
     const s = fakeDict(auth, ITEMS, DETAILS, [commonEdition({ ver: '2026.05', round: 9, current: true, loadedAt: '2026-05-20T00:00:00Z' }), commonEdition({ current: false })]);
     renderApp('/std-common?tab=hist', s.responder);
     await waitFor(() => expect(screen.getByRole('tab', { name: '적재 이력 2' }).getAttribute('aria-selected')).toBe('true'));
     expect([...document.querySelectorAll('#h-rows tr')].map((tr) => tr.textContent)).toEqual([
-      '9차(2026.05)새 판 반영—현재 판2026-05-20—단어 3,284 · 용어 13,176 · 도메인 129',
-      '8차(2025.11)초기 적재—이전 판2025-11-30시스템단어 3,284 · 용어 13,176 · 도메인 129 · 행정표준코드 59',
+      '9차(2026.05)새 판 반영—현재 판2026-05-20—단어 3,284 · 용어 13,176 · 도메인 129 항목 보기',
+      '8차(2025.11)초기 적재—이전 판2025-11-30시스템단어 3,284 · 용어 13,176 · 도메인 129 · 행정표준코드 59 항목 보기',
     ]);
     expect(document.querySelector('#ed-card')!.textContent).toContain('이전 판 8차(2025.11)(적재 이력에 보관)');
     fireEvent.click(screen.getByRole('tab', { name: '새 판 반영' }));

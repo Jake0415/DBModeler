@@ -1,7 +1,7 @@
 /**
  * 행정표준코드 코드값 보완(BH-std-common-014 · F-350 — 목업 std-common.html 146 ~ 160 · 289 ~ 331줄).
- * 공통 항목은 일반 바구니로 바꿀 수 없어 이 화면의 ‘새 판 반영’(공통표준 신청)에 담는다. 그 신청 서버는 T-P3-601 뒤라 지금은 화면에 담아 두기까지 —
- * 제출할 수 없다는 것을 담은 자리마다 알리고, 화면을 떠나면 비워진다(BH-std-common-027).
+ * 공통 항목은 일반 바구니로 바꿀 수 없어 이 화면의 ‘새 판 반영’(공통표준 신청)에 담는다. 원본 비교가 만들어지기 전까지 화면이 들고 있다가
+ * 비교가 끝나면 그 묶음에 보낸다(useNewEdition — T-P3-604). 화면을 떠나면 비워진다(BH-std-common-027).
  * 검사는 rules codeSupplementProblems. 고치기 전 목록을 넘겨 줄에 없는 상위 값 · 유효기간을 지킨다.
  */
 import { useState } from 'react';
@@ -20,8 +20,6 @@ export interface Supplement {
   name: string;
   values: DictCodeValueIn[];
 }
-export const SUPP_LATER = '공통표준 신청 기능이 준비 중이라 아직 신청을 올릴 수 없습니다';
-
 /** 도메인의 사전 값 — 이름만으로는 타입 · 허용 목록을 알 수 없다 */
 export type DomSpec = { dataType: string; length: number | null; allowed: string };
 export function suppCheck(c: DictItemDetail, text: string, domain: DomSpec | null): { values: DictCodeValueIn[]; problems: string[]; preview: string } {
@@ -72,7 +70,7 @@ export function SupplementDialog({ code, saved, onClose, onSave }: { code: DictI
       }
     >
       <div className="caption muted u-mb-12">
-        공통 항목은 일반 바구니(기관 신청)로 바꿀 수 없습니다. 보완한 코드값은 이 화면의 <b>새 판 반영</b> 품의(공통표준 신청)에 함께 담겨 DA · 최종 승인 뒤 반영됩니다. <b>{SUPP_LATER}</b> — 지금은 담아 두기까지 할 수 있습니다.
+        공통 항목은 일반 바구니(기관 신청)로 바꿀 수 없습니다. 보완한 코드값은 이 화면의 <b>새 판 반영</b> 품의(공통표준 신청)에 함께 담겨 DA · 최종 승인 뒤 반영됩니다.
       </div>
       <div className="field">
         <label htmlFor="sv-text">

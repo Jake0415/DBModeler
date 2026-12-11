@@ -47,6 +47,7 @@ import { useApi } from '../../context';
 import { canNow, meToActor, rulesCtxFor } from '../../session/access';
 import { modelRecheckFails, useDictCheck, type DictCheckView } from './checkPort';
 import { ImpactTab, OP_CLS, OP_NAME, hasImpact } from './impact';
+import { CommonBand } from './common';
 import { DiffDialog } from './model/DiffDialog';
 import { ModelChecksTab, ModelDoneLinks, ModelItemsTab, ModelLinkRow } from './model/ModelDocParts';
 import { SnapItemsTab } from './model/SnapItemsTab';
@@ -924,6 +925,7 @@ export function DocPanel(p: DocPanelProps) {
             </Link>
           </div>
         )}
+        <CommonBand d={d} />
         <Line d={d} />
         <div className="section-t">신청 사유</div>
         <div>{d.why}</div>

@@ -10,7 +10,7 @@ import type { ApprovalDetail, ApprovalRecheckDict, DictCheckResult } from '@neod
 import { useApi, useMeData, useToday } from '../../context';
 import { canNow } from '../../session/access';
 import { blocking, problemsByKey, warnings } from '../dictionary/request/check';
-import { isLive, type Marks } from './apprRules';
+import { commonOf, isLive, type Marks } from './apprRules';
 
 export interface ItemCheck {
   /** 막는 문제(있으면 실패) */
@@ -60,7 +60,8 @@ export function useDictCheck(d: ApprovalDetail | null | undefined, marks: Marks)
   const api = useApi();
   const me = useMeData();
   const today = useToday();
-  const on = !!d && d.type === 'dict' && isLive(d.step) && d.items.length > 0;
+  // 공통표준 문서는 서버가 실은 재검사만 본다 — 화면이 부르는 일반 검사는 기관 규칙이고, 잘린 1,000건으로는 틀린 결과가 난다(T-P3-604)
+  const on = !!d && d.type === 'dict' && isLive(d.step) && d.items.length > 0 && !(commonOf(d) && !d.recheck);
   const exclude = on ? excludeKeys(d, marks) : [];
   const rejected = new Set(exclude);
   // 반려 표시(아직 서버에 반려되지 않은 항목) — 서버 조회 재검사는 그 항목을 묶음에 넣고 돌린 값이라, 표시가 있으면 쓸 수 없다(목업 415 · 471 · 644 withMarks)

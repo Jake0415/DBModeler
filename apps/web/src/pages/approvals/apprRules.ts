@@ -13,6 +13,7 @@ import { isPwChangeOnly } from '../../session/authError';
 import { actorRefused } from '../../session/actor';
 import { failureSentence } from '../../session/failure';
 import { BASIS_LABEL, SEC_LABEL, secBeforeText, secShowText, secSides } from '../dictionary/request/change';
+import type { CommonApply } from '../std-common/port';
 
 /* ---------- 엑셀 일괄 문서(T-P3-101 · 107) ---------- */
 /** 계약 ApprovalBatchRef(approvals.openapi.json) — 엑셀 일괄 문서의 묶음 · 행 숫자. 바구니 문서는 null(칸 없음).
@@ -26,8 +27,22 @@ export interface ApprBatchRef {
   sub: { new: number; chg: number; pick: number; conflict: number; unuse: number; hold: number; ex: number };
 }
 export const batchOf = (d: object | null | undefined): ApprBatchRef | null => (d ? ((d as { batch?: ApprBatchRef | null }).batch ?? null) : null);
-/** 보완해서 다시 신청 — 엑셀 일괄 문서는 그 묶음 [이어서 작업](목업 715 · 949줄), 바구니 문서는 사전 redo */
+/* ---------- 공통표준 신청 문서(T-P3-604) ---------- */
+/** 계약 ApprovalCommon(common-editions.openapi.json) — 공통표준 신청 문서의 판 · 반영 상태. 다른 문서는 null. 생성 타입에는 T-P3-602a가 들어온 뒤 실린다 */
+export interface ApprCommonRef {
+  batchId: string;
+  no: string;
+  ver: string;
+  round: number;
+  apply: CommonApply;
+}
+export const commonOf = (d: object | null | undefined): ApprCommonRef | null => (d ? ((d as { common?: ApprCommonRef | null }).common ?? null) : null);
+/** 승인한 공통표준을 반영하는 중 — 그동안 서버는 이 문서의 처리를 모두 막는다 */
+export const commonBusy = (d: object | null | undefined): boolean => ['queued', 'running'].includes(commonOf(d)?.apply.state ?? '');
+
+/** 보완해서 다시 신청 — 엑셀 일괄 문서는 그 묶음 [이어서 작업](목업 715 · 949줄), 공통표준 문서는 새 판 반영, 바구니 문서는 사전 redo */
 export const dictRedoHref = (d: Pick<ApprovalDetail, 'id'> & object): string => {
+  if (commonOf(d)) return '/std-common?tab=new';
   const b = batchOf(d);
   return b ? `/excel-import?resume=${encodeURIComponent(b.id)}` : `/dictionary?redo=${encodeURIComponent(d.id)}`;
 };
@@ -179,6 +194,8 @@ export function stepTag(d: Pick<ApprovalSummary, 'step' | 'myTurn'>): { cls: str
   if (d.step === 'rejected') return { cls: 'b-danger', label: STEP_NAME.rejected };
   if (d.step === 'withdrawn') return { cls: 'b-end', label: STEP_NAME.withdrawn };
   if (d.step === 'done') return { cls: 'b-success', label: '완료' };
+  if (commonBusy(d)) return { cls: 'b-info', label: '반영 중' };
+  if (commonOf(d)?.apply.state === 'failed') return { cls: 'b-danger', label: '반영 실패' };
   return d.myTurn ? { cls: 'b-info', label: `${STEP_NAME[d.step]} · 내 차례` } : { cls: '', label: STEP_NAME[d.step] };
 }
 
@@ -322,7 +339,9 @@ export function footView(d: ApprovalDetail, me: Me, today: string, m: Marks, kee
   const okN = d.items.length - rejTotal(d, m);
   let right: FootRight;
   const lv = liveLinked(d);
-  if (decide && a.approve && lv.n && confirmsModel(d, mine)) {
+  if (commonBusy(d)) {
+    right = { kind: 'text', text: '승인한 공통표준을 반영 중입니다 — 끝날 때까지 처리할 수 없습니다' };
+  } else if (decide && a.approve && lv.n && confirmsModel(d, mine)) {
     // 모델을 확정하는 단계(최종, 최종 없으면 그 앞 단계) — 연결 용어 신청이 모두 끝나야 한다(BH-approvals-095)
     right = { kind: 'blocked', text: `${lv.ids.join(', ')} 완료 전에는 확정할 수 없습니다`, reject: a.reject ? '반려' : null, approve: mine ? '자기 승인' : '승인', tip: LINK_TIP };
   } else if (decide && allRejected(d, m) && a.reject) {
