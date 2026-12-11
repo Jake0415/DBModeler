@@ -2193,7 +2193,7 @@ export const APPROVALS_SCHEMAS = {
 export const APPROVALS_OPS = {
   "approvalsCreate": {
     "summary": "사전 신청(type=dict) — 항목 · 사유 1 ~ 1,000자 · 서버 재검사 · 항목 예약 · 결재선 스냅샷",
-    "description": "서버가 rules 신청 검사를 다시 하고(MD-01 ~ 05 — 204), 항목을 의존 순서로 정렬(basketOrder — MD-14)해 dict.item_reservations에 예약한다(reservationKeys — 수정 = 항목 ID + 기대 버전, 신규 = 종류 · 정규화 이름 · 약어). 다른 진행 중 신청이 같은 항목을 예약했으면 409 CONFLICT_DUPLICATE(detail.items = 충돌 항목 키), 수정 항목의 버전이 기대와 다르면 409 CONFLICT_STALE_REVISION(detail.items). 같은 바구니(basket)가 진행 중이면 409 CONFLICT_DUPLICATE(field basket — documents_key_open_uq). 결재선은 lineFor로 계산해 문서에 스냅샷(단계 · 정책 판), 처리할 사람이 없는 단계가 있으면(lineGaps) 409 CONFLICT_STATE(detail.gaps). 문서 · 항목 · 예약 · 신청 이력 · 감사 · 알림 outbox를 한 트랜잭션. 모델 확정 신청은 modeling(T-P2-601)이 이 표에 type=model 문서를 만든다 — 이 operation은 사전만.",
+    "description": "서버가 rules 신청 검사를 다시 하고(MD-01 ~ 05 — 204), 항목을 의존 순서로 정렬(basketOrder — MD-14)해 dict.item_reservations에 예약한다(reservationKeys — 수정 = 항목 ID + 기대 버전, 신규 = 종류 · 정규화 이름 · 약어). 다른 진행 중 신청이 같은 항목을 예약했으면 409 CONFLICT_DUPLICATE(detail.items = 충돌 항목 키), 수정 항목의 버전이 기대와 다르면 409 CONFLICT_STALE_REVISION(detail.items). 같은 바구니(basket)가 진행 중이면 409 CONFLICT_DUPLICATE(field basket — documents_key_open_uq). 결재선은 lineFor로 계산해 문서에 스냅샷(단계 · 정책 판), 처리할 사람이 없는 단계가 있으면(lineGaps) 409 CONFLICT_STATE(detail.gaps). 문서 · 항목 · 예약 · 신청 이력 · 감사 · 알림 outbox를 한 트랜잭션. 모델 확정 신청은 modeling(T-P2-601)이 이 표에 type=model 문서를 만든다 — 이 operation은 사전만. 원본 열람(T-P3-055 · R-28): 변경 · 사용 중지 · 삭제가 ID로 가리킨 코드를 신청자가 볼 수 없으면(시스템 전용이고 그 시스템을 볼 수 없음) 사전 상세와 같은 404 NOT_FOUND — 예약 겹침 · 버전 검사보다 먼저, 이름 · 존재를 드러내지 않는다.",
     "params": {
       "Idempotency-Key": {
         "name": "Idempotency-Key",

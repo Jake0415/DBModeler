@@ -156,7 +156,8 @@ export class DictBatchService {
   async updateMapping(actor: Actor, id: string, ifMatch: string | undefined, raw: unknown, origin: WriteOrigin): Promise<DictBatchDto> {
     return this.db.transaction(async (tx) => {
       const { me } = await freshWriter(tx, actor, origin, ['dict.view']);
-      const b = await batchFor(tx, me, id, 'view', true);
+      // 자기 묶음만 — excel.viewall은 보기뿐이라 남의 묶음은 다른 쓰기처럼 404(A-2 · T-P3-055)
+      const b = await batchFor(tx, me, id, 'own', true);
       const overrides = parseMapping(raw, b.kind);
       assertStatus(b, ['ready', 'failed']);
       // 이어 간 묶음(보류 행 다시 검증)은 파일을 읽지 않는다 — 열 매핑을 바꾸면 복사해 온 행이 지워져 되살릴 수 없으므로 막는다(T-P3-111)

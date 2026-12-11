@@ -23,6 +23,18 @@ export async function hiddenCodeSystems(q: Q, ctx: RulesCtx, me: Actor | undefin
   return all.filter((s) => !seen.has(s));
 }
 
+/**
+ * 이 코드들 가운데 이 사람이 볼 수 없는 것이 있나 — 사전 상세(dict.service detail)의 404와 같은 판정(시스템 전용이고 그 시스템을 볼 수 없음).
+ * 신청이 ID로 원본을 읽기 전에 본다(A-1 · T-P3-055): 볼 수 없는 코드는 없는 코드와 같게 404.
+ */
+export async function hidesCode(q: Q, ctx: RulesCtx, me: Actor | undefined, ids: readonly string[]): Promise<boolean> {
+  if (!ids.length) return false;
+  const hide = await hiddenCodeSystems(q, ctx, me);
+  if (!hide.length) return false;
+  const [r] = rowsOf<{ n: number }>(await q.execute(sql`select count(*)::int as n from dict.codes where scope = 'system' and target_system = any(${arr(hide)}) and id = any(${arr(ids)})`));
+  return Number(r?.n ?? 0) > 0;
+}
+
 /* ---------- 후보 ---------- */
 
 export interface CodeGroupDto {

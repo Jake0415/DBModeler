@@ -13,6 +13,7 @@ import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { KIND_TABLE } from '../dict/dict.sql.js';
+import { hidesCode } from '../dict/code-groups.js';
 import { APPR_APPLY, type ApplyProblem, type ApprApplyPort } from './apply.port.js';
 import { AFTER_BATCH_SUB_KEY, AFTER_SERVER_KEYS, AFTER_WARN_KEY, beforeFields } from './apply.sql.js';
 import {
@@ -86,9 +87,12 @@ export interface ApprovalPolicyDto { ver: number; finalDict: boolean; selfAppr: 
 const ACT_NAME: Record<ActKind, string> = { approve: '승인', reject: '반려', reject_items: '항목 반려', withdraw: '회수' };
 /** 행위 → 가드가 본 권한 id(05 §1-1 OR) — 실행 직전 재검사도 같은 묶음 */
 const ACT_PERMS: Record<ActKind, PermId[]> = {
-  approve: ['appr.da', 'appr.biz', 'appr.final'], reject: ['appr.da', 'appr.biz', 'appr.final'], reject_items: ['appr.da', 'appr.final'], withdraw: ['dict.request', 'model.submit'],
+  approve: ['appr.da', 'appr.biz', 'appr.final'], reject: ['appr.da', 'appr.biz', 'appr.final'], reject_items: ['appr.da', 'appr.final'], withdraw: ['dict.request', 'model.submit', 'dict.common'],
 };
 const DONE = new Set<Step>(APPR_DONE_STEPS);
+/** 신청 항목이 ID로 가리키는 코드 — 원본 열람 판정(A-1)에 */
+const codeIdsOf = (items: ReadonlyArray<{ kind: string; op: string; itemId?: string }>): string[] =>
+  [...new Set(items.flatMap((x) => (x.kind === 'code' && x.op !== 'add' && x.itemId ? [x.itemId] : [])))];
 const STEP_NAME: Record<string, string> = { da: 'DA 승인', biz: '업무 검토', final: '최종 승인' };
 /** 자기 승인인데 신청자가 아닌 최종 승인자가 없을 때 — 조각 approve 설명 · 목업 approvals.html 902 ~ 903줄 */
 export const SELF_NO_FINAL_MSG = '자기 승인은 신청자가 아닌 최종 승인자가 있을 때만 할 수 있습니다 — 다른 DA가 승인하거나 기관 담당자를 지정하세요';
@@ -429,6 +433,8 @@ export class ApprovalsService {
     let input: ApprovalCreateInput;
     try { input = parseApprovalCreate(raw); } catch { return; }
     const { area } = input;
+    // 볼 수 없게 된 코드를 고친 신청은 저장된 201도 다시 주지 않는다(A-1)
+    if (await hidesCode(this.db, ctx, me, codeIdsOf(input.items))) throw fail('NOT_FOUND');
     assertCandLinksAllowed(ctx, me, input.candLinks); // 후보 전환은 cand.decide(D-109 1) — 권한을 잃었으면 저장된 201도 다시 주지 않는다
     if (area) await this.assertRequestArea(this.db, ctx, me, area);
   }
@@ -502,6 +508,8 @@ export class ApprovalsService {
         await lockLinkedCands(tx, links);
         // ② 실행자 재검사 — 후보 전환(candLinks)이면 cand.decide도(D-109 1 — 아니면 403이고 신청도 만들지 않는다)
         const { ctx, me, policy, names } = await this.recheckActor(tx, actor, origin, [o.common ? 'dict.common' : 'dict.request']);
+        // ②-0 원본 열람(A-1 · R-28) — 볼 수 없는 시스템 전용 코드를 ID로 고르면 사전 상세와 같은 404(이름 · 존재 · 예약 겹침을 드러내기 전에)
+        if (await hidesCode(tx, ctx, me, codeIdsOf(input.items))) throw fail('NOT_FOUND');
         assertCandLinksAllowed(ctx, me, links);
         const linked = await checkCandLinks(tx, links, input.items.filter(isDictItem));
         // ②-1 업무 영역(F-729 · D-082) — 신청자가 그 영역을 볼 수 있어야 한다(model.view + 열람 범위). 없음 · 지움 · 사용 중지 · 범위 밖은 같은 400(존재를 드러내지 않음)

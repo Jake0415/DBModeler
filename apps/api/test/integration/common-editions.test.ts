@@ -310,6 +310,27 @@ describe('통합: 공통표준 새 판(T-P3-602a)', () => {
     await req('POST', `/common-batches/${d.id}/discard`, 'tda2', { rev: dRev });
   }, 240_000);
 
+  it('[F-1215 · T-P3-055] Admin은 자기 공통표준 신청을 회수한다 — 남의 신청 회수는 지금처럼 거절', async () => {
+    const sub = async (who: string, tag: string) => {
+      const b = await ready(who, '2026.05', tag);
+      const rev = await pickOnly(who, b, [(await rows(b.id, who)).find((r) => r.name === `새${tag}어`)!.key]);
+      const s = await req('POST', `/common-batches/${b.id}/submit`, who, { rev, idem: randomUUID(), body: { round: 9, why: '회수 시험' } });
+      expect(s.status, s.raw).toBe(201);
+      return { batch: b, docId: s.body.docId as string };
+    };
+    const other = await sub('tda', '카');
+    const no = await act(other.docId, 'withdraw', 'tadm', { why: '남의 것' });
+    // 가드를 지나도 전이표가 막는다 — Admin은 결재 중인 남의 문서를 볼 수 없어 없는 문서와 같은 404(APPR_HIDDEN_ERROR), 볼 수 있는 DA(tda2)는 신청자가 아니라 403
+    const seen = await act(other.docId, 'withdraw', 'tda2', { why: '남의 것' });
+    await act(other.docId, 'withdraw', 'tda', { why: '시험 끝' }).then((r) => expect(r.status, r.raw).toBe(200));
+    expect([no.status, no.body.code], no.raw).toEqual([404, 'NOT_FOUND']);
+    expect([seen.status, seen.body.code], seen.raw).toEqual([403, 'FORBIDDEN']);
+    const mine = await sub('tadm', '타');
+    const w = await act(mine.docId, 'withdraw', 'tadm', { why: '다시 낸다' });
+    expect(w.status, w.raw).toBe(200);
+    expect(w.body).toMatchObject({ step: 'withdrawn' });
+  }, 240_000);
+
   it('[R-27] 공통 잠금 — 일반 신청으로 공통 항목을 바꾸거나 지울 수 없고, 공통 신청으로 기관 항목을 바꾸거나 공통 항목을 지울 수 없다', async () => {
     const post = (items: unknown[]) => req('POST', '/approvals', 'tmod', { idem: randomUUID(), body: { type: 'dict', basket: `b-${randomUUID()}`, title: '시험', why: '시험', items } });
     for (const op of ['change', 'retire', 'delete']) {

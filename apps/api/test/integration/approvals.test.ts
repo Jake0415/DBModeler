@@ -214,6 +214,27 @@ describe('통합: 결재 API(T-P2-202)', () => {
       expect(re.body.id).not.toBe(first.body.id);
     });
 
+    it('[A-1 · T-P3-055][R-28] 볼 수 없는 시스템 전용 코드는 ID로 변경 · 사용 중지 · 삭제 신청해도 상세와 같은 404 — 이름이 새지 않고 예약도 없다', async () => {
+      await pg.owner.pool.query(`insert into dict.codes (id, src, name, abbr, chosung, description, own_type, own_length, scope, target_system) values
+        ('C-HID1', 'org', '숨은코드이름', 'HID_CD', '', '숨은설명', 'CHAR', 1, 'system', 'RQMS'), ('C-OPN1', 'org', '공개코드', 'OPN_CD', '', '', 'CHAR', 1, 'common', null) on conflict do nothing`);
+      await pg.owner.pool.query("insert into dict.code_values (code_id, value, meaning, sort) values ('C-HID1', 'A', '숨은값', 1), ('C-OPN1', 'A', '공개값', 1) on conflict do nothing");
+      expect((await req('GET', '/dictionary/code/C-HID1', { who: 'tmod' })).body).toMatchObject({ code: 'NOT_FOUND' });
+      const ask = (op: string, id = 'C-HID1', who = 'tmod') => req('POST', '/approvals', { who, body: newBody([{ key: 'k', kind: 'code', op, itemId: id, itemVer: 1, name: '짐작', abbr: 'GUESS_CD', ...(op === 'change' ? { after: { values: [{ value: 'B', meaning: '우회' }] } } : {}) }]) });
+      for (const op of ['change', 'retire', 'delete']) {
+        const r = await ask(op);
+        expect([op, r.status, r.body.code], r.raw).toEqual([op, 404, 'NOT_FOUND']);
+        expect(r.raw).not.toMatch(/숨은코드이름|숨은설명|HID_CD/);
+      }
+      expect(await pg.db.select().from(R).where(eq(R.itemId, 'C-HID1'))).toHaveLength(0);
+      // 볼 수 있는 사람(RQMS 담당 DA)은 그대로 신청한다 · 공개 코드는 누구나
+      const ok = await ask('retire', 'C-HID1', 'tda2');
+      expect(ok.status, ok.raw).toBe(201);
+      expect((await act('tda2', String(ok.body.id), 'withdraw', 1, { why: '시험 끝' })).status).toBe(200);
+      const pub = await ask('retire', 'C-OPN1');
+      expect(pub.status, pub.raw).toBe(201);
+      expect((await act('tmod', String(pub.body.id), 'withdraw', 1, { why: '시험 끝' })).status).toBe(200);
+    });
+
     it('수정 항목 — 기대 버전이 지금과 다르면 409 CONFLICT_STALE_REVISION(detail.items) · 맞으면 before 값 · 예약(edit)', async () => {
       await insertWord('W-STALE', '버전단어', 3, 'WSTALE');
       await pg.owner.db.update(schema.words).set({ description: '옛 설명', eng: 'Version Word' } as never).where(eq(schema.words.id, 'W-STALE'));

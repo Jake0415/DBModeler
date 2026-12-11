@@ -7600,6 +7600,10 @@ export type ApprovalsCreateErrors = {
      */
     403: ApiError;
     /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
      * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE
      */
     409: ApiError;

@@ -168,6 +168,11 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect((await req('GET', `/dict-batches/${id}`, { who: 'tmod2' })).body).toMatchObject({ code: 'NOT_FOUND' });
     expect((await req('GET', `/dict-batches/${id}/rows`, { who: 'tmod2' })).status).toBe(404);
     expect((await req('GET', `/dict-batches/${id}`, { who: 'tda' })).status).toBe(200);
+    // [A-2 · T-P3-055] 보기(excel.viewall)로는 남의 묶음 열 매핑을 저장할 수 없다 — 다른 쓰기처럼 404, 묶음은 그대로
+    const seen = (await req('GET', `/dict-batches/${id}`, { who: 'tda' })).body.batch as J;
+    const mpOther = await req('PUT', `/dict-batches/${id}/mapping`, { who: 'tda', ifMatch: seen.rev as number, body: { overrides: {} } });
+    expect([mpOther.status, mpOther.body.code]).toEqual([404, 'NOT_FOUND']);
+    expect((await req('GET', `/dict-batches/${id}`, { who: 'tmod' })).body.batch).toMatchObject({ rev: seen.rev, status: seen.status });
     expect((await req('GET', '/dict-batches?who=all', { who: 'tmod' })).body).toMatchObject({ code: 'FORBIDDEN' });
     const all = await req('GET', '/dict-batches?who=all&limit=200', { who: 'tda' });
     expect((all.body.items as J[]).some((b) => b.id === id)).toBe(true);
