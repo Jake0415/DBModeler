@@ -82,6 +82,10 @@ describe('후보 상태', () => {
     const hidden = { areaId: null, areaName: null, systemName: null, ver: null, entId: null, entName: '교재배부', attrId: null, attrName: '수령자명' };
     expect(candPlaceView(ctx, actor({ kind: 'out' }), p)).toEqual(hidden);
     expect(candPlaceView(ctx, actor(), { ...p, areaId: null, systemCode: null, systemName: null })).toEqual(hidden);
+    // 덧붙은 칸(내부 id · 후보 id)은 보든 못 보든 내보내지 않는다(R1-01)
+    const extra = { ...p, id: 7, candId: 'C', by: 'kim' };
+    expect(candPlaceView(ctx, actor(), extra)).toEqual(candPlaceView(ctx, actor(), p));
+    expect(candPlaceView(ctx, actor({ kind: 'out' }), extra)).toEqual(hidden);
   });
 
   it('[MD-43] 알림 — 등록은 살아 있는 DA(등록한 사람 제외), 처리는 요청자', () => {

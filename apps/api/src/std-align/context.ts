@@ -4,7 +4,7 @@
  * 사전(stdJudge dict)은 602 loadStdJudgeInput을 그대로 쓴다(D-055 ③). 처리 계산 사전(rules StdAlignDict)은 여기서: 이름 · id로 고른 용어 · 엔터티 용어 + 도메인 → 모델 타입.
  */
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
-import { readJudgeGens, schema, type DbTx } from '@neodb/db';
+import { readCandWords, readJudgeGens, schema, type DbTx } from '@neodb/db';
 import { APPR_REVIEW_STEPS, JUDGE_RULES_VER, type Actor, type JudgeBasis, type StdAlignPick } from '@neodb/domain';
 import { toSnapshot } from '@neodb/model-doc';
 import { DOC_COLS, loadHist, loadRulesCtx, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
@@ -93,7 +93,11 @@ export async function basisNow(db: Q, srcSeq: number | null): Promise<JudgeBasis
 }
 
 export interface JudgeInput { dict: StdJudgeDict; docs: Record<string, StdJudgeDoc> }
-export const judgeInput = (db: Q, model: ModelCheckModel): Promise<JudgeInput> => loadStdJudgeInput(db, model);
+/** 602 입력 + 후보 대기열 단어(T-P3-202a — 대기 · 신청 전환, W-CAND) */
+export async function judgeInput(db: Q, model: ModelCheckModel): Promise<JudgeInput> {
+  const j = await loadStdJudgeInput(db, model);
+  return { ...j, dict: { ...j.dict, cands: await readCandWords(db) } };
+}
 export const ctxOf = (j: JudgeInput): CheckCtxInput => ({ dict: j.dict.entries, open: j.dict.open ?? [] });
 
 /**

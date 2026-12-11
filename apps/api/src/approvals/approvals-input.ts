@@ -1,5 +1,6 @@
 import { APPR_BOXES, APPR_COMMENT_MAX, APPR_DOC_TYPES, APPR_REASON_MAX, ERRORS, apprCommentText, APPR_STEPS, DICT_ITEM_OPS, DICT_KINDS, type ApprAct, type ApprBox, type DictItemOp, type DictKind, type DocType, type LineStep, type Step } from '@neodb/domain';
 import { AppError, fail } from '../common/errors.js';
+import type { CandLink } from '../candidates/candidate-links.js';
 import { pickAfter } from './apply.sql.js';
 
 /**
@@ -9,7 +10,7 @@ import { pickAfter } from './apply.sql.js';
  * 사유는 앞뒤 공백을 뺀 1 ~ 1,000자(공백만 = 빈 사유 400 VALIDATION_REQUIRED_INPUT · field why). 결재 행위의 사유 필수 여부는 전이표(apprTransition)가 정한다.
  */
 const LABEL: Record<string, string> = {
-  type: '문서 종류', basket: '바구니', title: '제목', why: '사유', cc: '참조자', items: '항목', step: '단계', finalDict: '사전 신청 최종 승인', selfAppr: '자기 승인',
+  type: '문서 종류', basket: '바구니', title: '제목', why: '사유', cc: '참조자', items: '항목', candLinks: '후보 연결', step: '단계', finalDict: '사전 신청 최종 승인', selfAppr: '자기 승인',
   key: '항목 키', kind: '항목 종류', op: '신청 동작', itemId: '항목 ID', itemVer: '항목 버전', name: '이름', abbr: '영문약어', dom: '도메인', parts: '구성 단어',
   dupReason: '중복 허용 사유', after: '신청 값', exclude: '제외 항목', 'If-Match': 'If-Match', 'Idempotency-Key': 'Idempotency-Key', box: '결재함', cursor: '커서', limit: '건수',
 };
@@ -68,7 +69,7 @@ export interface DictRequestItemInput {
   key: string; kind: DictKind; op: DictItemOp; itemId?: string; itemVer?: number; name: string; abbr: string;
   dom?: string; parts?: string[]; dupReason?: string; after?: Record<string, unknown>;
 }
-export interface ApprovalCreateInput { type: 'dict'; basket: string; title: string; why: string; cc: string[]; items: DictRequestItemInput[]; area: string | null }
+export interface ApprovalCreateInput { type: 'dict'; basket: string; title: string; why: string; cc: string[]; items: DictRequestItemInput[]; area: string | null; /** 신청으로 전환하는 후보(T-P3-202a · D-109) — 없으면 빈 목록과 같다 */ candLinks?: CandLink[] }
 
 const AREA_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -106,7 +107,7 @@ function parseItem(v: unknown, i: number): DictRequestItemInput {
 }
 
 export function parseApprovalCreate(v: unknown): ApprovalCreateInput {
-  const o = body(v, ['type', 'basket', 'title', 'why', 'cc', 'items', 'area']);
+  const o = body(v, ['type', 'basket', 'title', 'why', 'cc', 'items', 'area', 'candLinks']);
   if (o.type === undefined || o.type === '') throw requiredSelect('type');
   // 이 operation은 사전만(모델 확정 문서는 modeling — T-P2-601)
   if (o.type !== 'dict') throw badFormat('type', '사전 신청(dict)만 받습니다');
@@ -132,7 +133,21 @@ export function parseApprovalCreate(v: unknown): ApprovalCreateInput {
   // 업무 영역(F-729 · BH-approvals-163) — 선택 칸. 형식이 틀리면 범위 밖 · 없는 영역과 같은 400 VALIDATION_FORMAT(field area)
   if (o.area !== undefined && (typeof o.area !== 'string' || !AREA_UUID_RE.test(o.area))) throw badFormat('area');
   const area = typeof o.area === 'string' ? o.area.toLowerCase() : null;
-  return { type: 'dict', basket, title, why, cc, items, area };
+  return { type: 'dict', basket, title, why, cc, items, area, candLinks: parseCandLinks(o.candLinks, seen) };
+}
+
+/** 후보 연결(조각 candidates ApprovalCreateCandFields) — 100건까지 · 후보마다 한 번 · 이 신청의 항목 키만. 틀리면 400 VALIDATION_FORMAT(field candLinks) */
+function parseCandLinks(v: unknown, itemKeys: ReadonlySet<string>): CandLink[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || v.length > 100) throw badFormat('candLinks');
+  const links = v.map((x): CandLink => {
+    if (!isObj(x) || Object.keys(x).some((k) => k !== 'candId' && k !== 'itemKey') || typeof x.candId !== 'string' || !AREA_UUID_RE.test(x.candId) || typeof x.itemKey !== 'string') throw badFormat('candLinks');
+    const itemKey = x.itemKey.trim();
+    if (!itemKeys.has(itemKey)) throw badFormat('candLinks');
+    return { candId: x.candId.toLowerCase(), itemKey };
+  });
+  if (new Set(links.map((l) => l.candId)).size !== links.length) throw badFormat('candLinks');
+  return links;
 }
 
 /* ---------- 결재 행위 ---------- */

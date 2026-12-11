@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ApprovalsModule } from './approvals/approvals.module.js';
 import { AuditLogModule } from './audit/audit-log.module.js';
+import { CandidatesModule } from './candidates/candidates.module.js';
 import { CatalogModule } from './catalog/catalog.module.js';
 import { DictModule } from './dict/dict.module.js';
 import { ModelImportsModule } from './model-imports/model-imports.module.js';
@@ -29,7 +30,7 @@ import { EventsController, NotifyController } from './notify/notify.controller.j
 import { NotifyService } from './notify/notify.service.js';
 
 @Module({
-  imports: [DbModule, AuditLogModule, DictModule, CatalogModule, ApprovalsModule, DictBatchModule, ModelImportsModule, OutputsModule, ModelVersionsModule, StdAlignModule, ModelCheckpointsModule, SearchModule],
+  imports: [DbModule, AuditLogModule, DictModule, CatalogModule, ApprovalsModule, DictBatchModule, ModelImportsModule, OutputsModule, ModelVersionsModule, StdAlignModule, ModelCheckpointsModule, SearchModule, CandidatesModule],
   // 설정 › 사용자(iam/ — T-P1-05)는 회수(SessionService) · 같은 트랜잭션 감사(AuditService)를 같은 인스턴스로 써야 해서 여기에 함께 둔다
   // 알림 · SSE(notify/ — T-P3-702)도 세션 확인(SessionService) · 회수 수신(SessRevListener)을 같은 인스턴스로 쓴다
   controllers: [HealthController, AuthController, IamController, NotifyController, EventsController],
