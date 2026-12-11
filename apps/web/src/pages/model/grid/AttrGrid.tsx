@@ -7,9 +7,9 @@
  * - 일괄 편집의 ‘표준’(대상 · 비대상 + 사유 — 목업 1575 · 1613 · 1618)은 문서 표시 s · naReason에 쓴다. 보안 칸은 아직 문서에 없어 ‘—’.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { UndoManager, type Transaction } from 'yjs';
+import type { Transaction } from 'yjs';
 import type * as Y from 'yjs';
-import { LOCAL } from '../collabPort';
+import { isMine } from '../collabPort';
 import { snapshotExtraOf, type LiveItems } from '@neodb/model-doc';
 import type { ApiClient, DictSearchItem } from '@neodb/api-client';
 import type { Layout } from '../canvas/toFlow';
@@ -76,7 +76,7 @@ export function AttrGrid(p: AttrGridProps) {
   const localNo = useRef(0);
   useEffect(() => {
     const on = (tr: Transaction) => {
-      if (tr.origin === LOCAL || tr.origin instanceof UndoManager) localNo.current += 1;
+      if (isMine(tr.origin)) localNo.current += 1;
     };
     p.doc.on('afterTransaction', on);
     return () => p.doc.off('afterTransaction', on);

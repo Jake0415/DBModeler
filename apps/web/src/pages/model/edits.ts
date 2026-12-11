@@ -29,7 +29,7 @@ import {
   type IndexSnap,
   type YMap,
 } from '@neodb/model-doc';
-import { LOCAL } from './collabPort';
+import { LOCAL, REF_REFRESH } from './collabPort';
 
 /** 속성의 지금 값 지문 — 비동기 적용 전 · 후를 비교해 그 사이 다른 편집(원격 포함)이 있었는지 본다(TP2406R1-02). 없거나 지웠으면 null */
 export function attrStamp(doc: Y.Doc, eid: string, aid: string): string | null {
@@ -235,9 +235,9 @@ export function createUndo(doc: Y.Doc): Y.UndoManager {
 }
 
 /* ---------- 되돌리기 안전 확인(TP2406-03) ---------- */
-export type UndoCheck = 'ok' | 'none' | 'remote';
+export type UndoCheck = 'ok' | 'none' | 'remote' | 'refresh';
 export interface RemoteGuard {
-  /** 맨 위 되돌리기(다시 실행) 항목을 지금 되돌려도 되나 — 그 항목이 닿은 엔터티 · 관계 · 메모 · 보기를 그 뒤 다른 사람이 고쳤으면 remote */
+  /** 맨 위 되돌리기(다시 실행) 항목을 지금 되돌려도 되나 — 그 항목이 닿은 엔터티 · 관계 · 메모 · 보기를 그 뒤 다른 사람이 고쳤으면 remote · 내가 참조를 갱신했으면 refresh(F-1144) */
   check(kind: 'undo' | 'redo'): UndoCheck;
   destroy(): void;
 }
@@ -281,6 +281,7 @@ function touchedKeys(doc: Y.Doc, changed: Map<Y.AbstractType<unknown>, unknown>)
 export function remoteGuard(doc: Y.Doc, um: Y.UndoManager): RemoteGuard {
   let seq = 0;
   const remoteAt = new Map<string, number>();
+  const refreshAt = new Map<string, number>();
   const onAdded = (e: { stackItem: { meta: Map<string, unknown> }; changedParentTypes: Map<Y.AbstractType<unknown>, Y.YEvent<never>[]> }) => {
     const prev = e.stackItem.meta.get('keys') as Set<string> | undefined;
     const keys = touchedKeys(doc, e.changedParentTypes as unknown as Map<Y.AbstractType<unknown>, unknown>);
@@ -291,6 +292,24 @@ export function remoteGuard(doc: Y.Doc, um: Y.UndoManager): RemoteGuard {
   const onTx = (tx: Y.Transaction) => {
     seq += 1;
     if (tx.origin === LOCAL || tx.origin === um) return;
+    if (tx.origin === REF_REFRESH) {
+      for (const k of touchedKeys(doc, tx.changed as unknown as Map<Y.AbstractType<unknown>, unknown>)) {
+        refreshAt.set(k, seq);
+        if (!k.startsWith('e:')) continue;
+        // 갱신이 지운 속성을 FK로 가리키는 (지운) 관계 — 되살리면 끊어진 FK라 서버가 거절한다
+        const eid = k.slice(2);
+        const attrs = attrsOf(doc, eid);
+        relationsMap(doc).forEach((r, rid) => {
+          const fk = r.get('fk');
+          if (!(fk instanceof Y.Map)) return;
+          fk.forEach((parent, child) => {
+            const gone = (id: string) => !!(attrs?.get(id) as YMap | undefined)?.get('del');
+            if ((r.get('from') === eid && gone(String(parent))) || (r.get('to') === eid && gone(child))) refreshAt.set(`r:${rid}`, seq);
+          });
+        });
+      }
+      return;
+    }
     for (const k of touchedKeys(doc, tx.changed as unknown as Map<Y.AbstractType<unknown>, unknown>)) {
       remoteAt.set(k, seq);
       // 다른 사람이 건 관계는 양 끝 엔터티에도 닿은 것 — 그 엔터티를 만든 내 되돌리기가 관계를 매달린 채로 남기지 않게(F-474 — 서버 dangling-relation 거부)
@@ -310,6 +329,7 @@ export function remoteGuard(doc: Y.Doc, um: Y.UndoManager): RemoteGuard {
       const keys = (top.meta.get('keys') as Set<string> | undefined) ?? new Set<string>();
       const at = (top.meta.get('seq') as number | undefined) ?? 0;
       for (const k of keys) if ((remoteAt.get(k) ?? -1) > at) return 'remote';
+      for (const k of keys) if ((refreshAt.get(k) ?? -1) > at) return 'refresh';
       return 'ok';
     },
     destroy() {
