@@ -250,7 +250,9 @@ export function ClassPanel(p: ClassPanelProps) {
   /** 폼을 연 때의 분류 — 바뀐 칸은 이것과 비교한다. from = 열린 사이 판이 바뀌어 다시 확인받을 때의 앞 판 */
   const [held, setHeld] = useState<{ base: DomainClass; from: DomainClass | null }>({ base: c, from: null });
   const [why, setWhy] = useState('');
-  const body =useRef<HTMLDivElement>(null);
+  /** 폼을 열 때마다 하나 오르는 번호 — 앞에 연 폼의 늦은 담기 응답을 가린다 */
+  const opened = useRef(0);
+  const body = useRef<HTMLDivElement>(null);
   const back = useRef(false);
 
   const blocked = (mode === 'chg' && !!S.chg) || (mode === 'retire' && !!S.unuse);
@@ -263,16 +265,18 @@ export function ClassPanel(p: ClassPanelProps) {
     back.current = false;
   }, [mode]);
   const open = (m: 'chg' | 'retire') => {
+    opened.current += 1;
     setVals(R.valuesOf(c, bk));
     setHeld({ base: c, from: null });
     setWhy('');
     p.onMode(m);
   };
-  /** 담기 — 그사이 판이 바뀌었으면 새 값 위에 내가 바꾼 칸만 남기고 다시 확인받는다 */
+  /** 담기 — 그사이 판이 바뀌었으면 새 값 위에 내가 바꾼 칸만 남기고 다시 확인받는다. 기다리는 동안 폼을 다시 열었으면 그 응답은 버린다 */
   const go = async (run: Promise<DomainClass | null>) => {
     const { base } = held;
+    const at = opened.current;
     const now = await run;
-    if (!now) return;
+    if (!now || at !== opened.current) return;
     setVals((cur) => R.rebase(base, cur, now));
     setHeld({ base: now, from: base });
   };

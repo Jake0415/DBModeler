@@ -462,6 +462,37 @@ describe('분류 상세 · 변경 · 사용 중지', () => {
     await waitFor(() => expect(txt('#pn-detail h2')).toBe('유무'));
     expect([...document.querySelectorAll('#cf .field.chg label')].map((l) => l.textContent)).toEqual(['설명바뀜']);
   });
+  it('담기를 기다리는 동안 취소하고 다시 연 폼은 앞 담기의 늦은 응답이 덮지 않는다', async () => {
+    const s = dgServer(meOf('tda'));
+    let hold: Promise<void> | null = null;
+    let free = () => {};
+    const { queryClient } = renderApp('/domain-groups?sel=K09', async (u, i) => {
+      if (hold && u.includes('/auth/me')) await hold;
+      return s.responder(u, i);
+    });
+    await waitFor(() => expect($('#c-chg')).toBeTruthy());
+    click('#c-chg');
+    type('#cf-desc', '앞 설명');
+    hold = new Promise<void>((r) => (free = r));
+    click('#cf-go');
+    // 기다리는 동안 남이 이름을 바꿨고, 취소한 뒤 새 판으로 다시 열어 쓴다
+    bump(s, { name: '유무' });
+    await act(async () => queryClient.invalidateQueries({ queryKey: ['domain-groups'] }));
+    await waitFor(() => expect(txt('#pn-detail h2')).toBe('유무'));
+    click('#cf-x');
+    await waitFor(() => expect($('#c-chg')).toBeTruthy());
+    click('#c-chg');
+    type('#cf-name', '여부');
+    type('#cf-desc', '새 설명');
+    hold = null;
+    await act(async () => free());
+    await said('그사이 이 분류가 바뀌었습니다');
+    await waitFor(() => expect($<HTMLButtonElement>('#cf-go').disabled).toBe(false));
+    expect($<HTMLInputElement>('#cf-name').value).toBe('여부');
+    expect($<HTMLInputElement>('#cf-desc').value).toBe('새 설명');
+    expect($('#cf-moved')).toBeNull();
+    expect(bk()).toEqual([]);
+  });
   it('사용 중지도 판이 달라졌으면 한 번 더 확인받는다', async () => {
     const s = await open('?sel=K09');
     await waitFor(() => expect($('#c-unuse')).toBeTruthy());
