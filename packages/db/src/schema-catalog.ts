@@ -159,7 +159,7 @@ export const modelVersions = model.table(
   ],
 );
 
-/** 논리 타입(최소 — 타입 요청 · 규칙 판 이력 · 타입 화면은 P3) */
+/** 논리 타입 — 지우지 않고 사용 중지만 한다. 변경 기록(판) · 타입 요청은 schema-types.ts(0031) */
 export const logicalTypes = types.table(
   'logical_types',
   {
@@ -176,8 +176,17 @@ export const logicalTypes = types.table(
     description: text('description').notNull().default(''),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     createdBy: text('created_by'),
+    /** 0031: 낙관적 잠금(If-Match) · 등록 사유 · 옮긴 새 축약명(이 타입은 사용 중지) */
+    rev: bigint('rev', { mode: 'number' }).notNull().default(1),
+    why: text('why').notNull().default(''),
+    movedTo: text('moved_to'),
   },
   (t) => [
+    check('logical_types_rev_ck', sql`${t.rev} >= 1`),
+    check('logical_types_moved_ck', sql`${t.movedTo} is null or (${t.status} = '중지' and ${t.movedTo} <> ${t.ab})`),
+    foreignKey({ name: 'logical_types_moved_fk', columns: [t.movedTo], foreignColumns: [t.ab] }).onUpdate('cascade'),
+    /** 쓰는 중인 타입끼리 이름이 다르다(BH-datatypes-035) — 사용 중지한 이름은 다시 쓸 수 있다 */
+    uniqueIndex('logical_types_live_name_uq').on(t.name).where(sql`${t.status} = '사용'`),
     check('logical_types_ab_ck', sql`${t.ab} ~ '^[A-Z]{1,3}$'`),
     check('logical_types_arg_ck', sql`${t.arg} in ('n', 'p,s', 'f', '')`),
     check('logical_types_kind_ck', sql`${t.kind} in ('std', 'add', 'dbms')`),

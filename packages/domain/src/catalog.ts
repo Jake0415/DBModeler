@@ -127,6 +127,8 @@ export interface LogicalType {
   /** DBMS 전용 · 추가 타입의 DBMS별 물리 타입(기본 규칙에 없을 때 쓴다) */
   phys?: Partial<Record<Dbms, string>>;
   description?: string;
+  /** 새 축약명으로 옮겼다(0031) — 그 축약명. 옮긴 타입은 사용 중지이고 다시 쓰지 않는다. 읽을 때는 @neodb/rules logicalTypeOf가 새 타입으로 잇는다 */
+  movedTo?: string | undefined;
 }
 
 /** 물리 타입 규칙 한 줄 — 길이 범위 [lo, hi](hi null = 끝없음, 길이 없는 타입은 둘 다 null) → 물리 타입 틀(예 VARCHAR2(n)) */

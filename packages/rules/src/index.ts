@@ -4,6 +4,7 @@ export * from './matrix.js';
 export * from './dict-search.js';
 export * from './model-version.js';
 export * from './type-map.js';
+export * from './datatype.js';
 export * from './naming.js';
 export * from './deny.js';
 export * from './approval-flow.js';
