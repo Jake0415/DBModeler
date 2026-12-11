@@ -436,7 +436,7 @@ describe('④ 용어 등록', () => {
     expect(items.map((x) => [x.kind, x.name, x.places.map((p) => p.attrId)])).toEqual([['term', '배송일자', [null]], ['term', '고객명', ['a2']], ['word', '수령자', ['a3', 'a4']]]);
     await waitFor(() => expect(trOf('unknown:attr:E1:a3:1').textContent).toContain('후보 대기'));
   });
-  it('[BH-term-wizard-055][BH-term-wizard-056][BH-term-wizard-060][BH-term-wizard-080] 바로 신청 — 창 · 사유 · 결재 문서 · 다시 판정', async () => {
+  it('[BH-term-wizard-055][BH-term-wizard-056][BH-term-wizard-060] 바로 신청 — 창 · 사유 · 결재 문서 · 다시 판정', async () => {
     const { f } = await REG();
     click('#g-req');
     expect($('#rq-t').textContent).toBe('바로 신청 (2건)');
@@ -451,6 +451,19 @@ describe('④ 용어 등록', () => {
     expect(body(f, 'request')).toMatchObject({ type: 'dict', area: 'a1', title: '용어 자동분석 신청 2건 (인사관리)', why: '새 테이블', items: [{ kind: 'entity-term', name: '배송일자', op: 'add' }, { kind: 'term', name: '고객명', abbr: 'CUST_NM', dom: '명V100', op: 'add' }] });
     await waitFor(() => expect(trOf('term:attr:E1:a2').textContent).toContain('신청 중 · REQ-2026-0101'));
     expect(boxOf('term:attr:E1:a2').disabled).toBe(true);
+  });
+  it('[BH-term-wizard-080] ‘처음 표준화’ 띠 아래 한 줄 — 신청 뒤 · 반영 뒤', async () => {
+    await analyzed('?area=a3', 'tmodin', undefined, { areas: [area({ id: 'a3', name: '새영역', systemCode: 'ERP' })] });
+    await to(4);
+    click('#g-req');
+    fireEvent.change($('#rq-why'), { target: { value: '사유' } });
+    click('#rq-go');
+    await waitFor(() => expect($('#flow-slot .banner.success').textContent).toContain('용어 신청 REQ-2026-0101(2건)을 만들었습니다 — ⑤에서 모델에 반영하면 ‘남은 용어’가 끝납니다'));
+    expect($('#flow-slot .banner.success a').getAttribute('href')).toBe('/model?area=a3');
+    await to(5);
+    await waitFor(() => expect($$('#m-rows tr[data-key]').length).toBeGreaterThan(0));
+    click('#m-go');
+    await waitFor(() => expect($('#flow-slot .banner.success').textContent).toMatch(/모델에 반영했습니다 — \d+건 · 신청 REQ-2026-0101\. 띠는 반영 뒤 기준입니다/));
   });
   it('[BH-term-wizard-058] 신청 검사에 걸리면 창을 닫고 알린다', async () => {
     const { f } = await REG((x) => { x.termQueue.check = [{ status: 200, body: { policyVer: 3, blocking: true, results: [{ key: 'w1', problems: [] }, { key: 'w2', problems: [{ f: 'abbr', lvl: 'block', msg: '약어가 이미 있습니다' }] }] } }]; });
