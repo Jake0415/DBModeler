@@ -21,7 +21,8 @@ import { useSystems } from '../system/useCatalog';
 import { useDomainGroups } from '../domain-groups/useDomainGroups';
 import { addRows as addToBasket, orderRows, type BasketRow } from '../dictionary/request/basket';
 import { basketSnapshot, useBasket } from '../dictionary/request/basketStore';
-import { chgKeysOf, rulesCheckPort, toCheckItem } from '../dictionary/request/check';
+import { chgKeysOf, rulesCheckPort, toCheckItem, withBasketDomains } from '../dictionary/request/check';
+import { useDictCtx } from '../dictionary/request/ctx';
 import { useCheckPolicy } from '../rules/policyPort';
 import {
   GRID_KINDS,
@@ -422,6 +423,9 @@ function DictGridInner() {
       return { ...x, it, over: overLimit(it) };
     });
   }, [D, lk, isBk, basket.items]);
+  // 코드 탭 — 코드값이 지킬 도메인 규격(타입 · 길이 · 허용값): 사전 값 위에 이 표 · 바구니의 도메인(T-P3-902)
+  const dctx = useDictCtx(!isCode || RO);
+  const specDict = useMemo(() => withBasketDomains(dctx?.dict ?? [], checkList.map((x) => x.row)), [dctx, checkList]);
   const sigOf = (it: unknown) => JSON.stringify(it);
   /** 지금 표의 검사 목록 서명 — 판정을 기다린 뒤 표가 그대로인지 가린다(R1-06) */
   const ckSig = useRef('');
@@ -482,15 +486,15 @@ function DictGridInner() {
         const it = items.get(r.rid)!.row;
         if (k === 'term' || k === 'entity-term') ps = fixTerm(k, it, ps, cctx);
         if (k === 'word') ps = fixFmt(ps);
-        if (k === 'code') ps = codeProbs(r, ps);
+        if (k === 'code') ps = codeProbs(r, ps, specDict);
         if (k === 'term' && r.dsug) ps.push({ f: 'dom', lvl: 'warn', msg: `추천 도메인 ${r.dsug}(끝 단어의 분류) — 도메인 칸에서 Tab · Enter로 확정하거나 다른 값을 쓰세요` });
         P.set(r.rid, withSel(cols, r, false, ps, focus));
       }
     }
-    for (const r of D.edit) P.set(r.rid, withSel(editColsOf(r.k, cctx), r, true, editProbs(r, base(r.rid)), focus));
+    for (const r of D.edit) P.set(r.rid, withSel(editColsOf(r.k, cctx), r, true, editProbs(r, base(r.rid), specDict), focus));
     return P;
   };
-  const PROBS = useMemo(() => buildProbs(srv), [checkList, srv, D, focus, lk]);
+  const PROBS = useMemo(() => buildProbs(srv), [checkList, srv, D, focus, lk, specDict]);
   /**
    * 담기 · 반영에 쓸 판정(TPG6F04-06 — 목업은 실행할 때 다시 검사한다): 지금 입력에 대한 서버 판정이 이미 와 있으면 그것, 아니면 지금 받아 온다.
    * 검사하지 못했거나 기다리는 사이 입력이 바뀌었으면 null(실행하지 않음).
@@ -1917,6 +1921,7 @@ function DictGridInner() {
               vals={codeRow ? (codeRow.vals ?? []) : null}
               name={codeRow ? (isEdit ? (codeRow as EditRow).cur['코드명'] : (codeRow as GridRow).v.name) ?? '' : ''}
               dom={codeRow ? t(isEdit ? (codeRow as EditRow).spec : (codeRow as GridRow).v.dom) : ''}
+              dict={specDict}
               lock={codeLock}
               edited={isEdit && !!codeRow && changed(codeRow as EditRow).includes('코드값')}
               onChange={setVals}

@@ -200,8 +200,8 @@ export function staleBanner(s: { what: 'policy' | 'dict'; msg: string }): string
 
 /** new = 새 업로드 · demo = ?step= 예시 · missing = 없는 · 볼 수 없는 · 빈 ID · resume = ?resume= · verify = ?verify= */
 export type Entry = { kind: 'new' } | { kind: 'demo' } | { kind: 'missing'; id: string } | { kind: 'resume'; b: DictBatch; mine: boolean } | { kind: 'verify'; b: DictBatch; v?: VerifyState };
-/** 반영본 확인 상태 — 서버가 견준 결과(ok) · 견주는 중 · 비교할 행 없음(409) · 실패. 없으면 확인을 요청하지 않음(올린 사람이 아님 · 신청 권한 없음) */
-export type VerifyState = { st: 'wait' } | { st: 'ok'; r: DictBatchVerifyResult } | { st: 'none' } | { st: 'fail'; text: string };
+/** 반영본 확인 상태 — 서버가 견준 결과(ok) · 견주는 중 · 비교할 행 없음(409 noRows) · 반영 완료가 아님(409) · 실패. 없으면 확인을 요청하지 않음(올린 사람이 아님 · 신청 권한 없음) */
+export type VerifyState = { st: 'wait' } | { st: 'ok'; r: DictBatchVerifyResult } | { st: 'none' } | { st: 'notDone' } | { st: 'fail'; text: string };
 /** 배너에 적는 다른 행 수 */
 const VERIFY_ROWS = 10;
 
@@ -245,6 +245,8 @@ export function entryBanner(e: Entry, modelEdit: boolean): EntryBanner | null {
     if (!done) return { tone: 'danger', html: `<b>${b.no}</b>는 아직 반영 완료된 묶음이 아닙니다(${d ? STEP_NAME[d.step] : '신청 없음'}) — 반영본 확인은 최종 승인 뒤에 할 수 있습니다.`, links: [], model };
     // 견준 결과는 서버 것(dictBatchVerify — T-P3-903)만 — 화면이 비교를 지어내지 않는다
     const v = e.v;
+    // 묶음을 읽은 뒤 상태가 바뀌었다(서버 409) — 화면이 읽어 둔 단계를 적지 않는다
+    if (v?.st === 'notDone') return { tone: 'danger', html: `<b>${b.no}</b>는 아직 반영 완료된 묶음이 아닙니다 — 반영본 확인은 최종 승인 뒤에 할 수 있습니다. 화면을 다시 열어 상태를 확인하세요.`, links: [], model: null };
     const head = (n: number) => `<b>반영본 재업로드 확인</b> — ${b.no}의 반영본(${d.id} 반영 ${n}행)을 현재 사전과 칸 단위로 비교했습니다.`;
     if (v?.st === 'ok') {
       const { total, diff, rows } = v.r;

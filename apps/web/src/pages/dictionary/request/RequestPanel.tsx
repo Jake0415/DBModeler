@@ -30,7 +30,7 @@ import { C0, codeChange, codeDomains, codeFormOf, codeFormOfItem, codeRow, VALS_
 import { BASIS_LABEL, chgFields, chgOf, delWarn, noPrivacy, opRow, SCOPE_COMMON, SEC_LABEL, scopeOptions, secTextOf, sysOptions, valuesOfRow, withGroupId, withSortOnly } from './change';
 import { BasisInput, EncSelect, KindSelect } from './SecFields';
 import { josa, ruleCharsText } from '@neodb/rules';
-import { addBlockText, autoAbbr, renameAbbr, blocking, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
+import { addBlockText, autoAbbr, renameAbbr, blocking, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, problemsByKey, readCheckResult, rulesCheckPort, warnings, withBasketDomains, type Analysis, type CheckProblem, type DictCheckPort } from './check';
 import { cascadeOf, chgNote, manualText, type CascadeRow, type TermRef } from './cascade';
 import { abbrOwner, ensureDictCtx, invalidateDictCtx, lineView, similarWord, srcName, useDictCtx } from './ctx';
 import { addDraft, draftBasket, nowStr, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
@@ -506,7 +506,7 @@ function PanelBody(props: PanelProps) {
       return;
     }
     // 코드 — 규격 · 코드값을 담기 전에 본다(rules). 고치기 전 목록을 넘겨 줄에 없는 상위 값 · 유효기간을 지킨다(T-P3-903)
-    const code = d0.kind === 'code' ? codeChange(d0, Object.fromEntries(Object.entries(changed).map(([l, x]) => [l, x[1]])), dctx?.dict, b.items.find((x) => x.id === d0.id)?.codeVals) : null;
+    const code = d0.kind === 'code' ? codeChange(d0, Object.fromEntries(Object.entries(changed).map(([l, x]) => [l, x[1]])), withBasketDomains(dctx?.dict ?? [], b.items), b.items.find((x) => x.id === d0.id)?.codeVals) : null;
     const codeBad = code && ((changed['도메인'] && codeDomWhy(changed['도메인'][1])) || code.problems[0]);
     if (codeBad) {
       toast(codeBad, 'danger');
@@ -890,6 +890,8 @@ function PanelBody(props: PanelProps) {
   const dmName = domainName({ ...dm, len: dmLen, scale: dmSc }, pol, dty.all);
   // 코드 폼 — 고를 수 있는 도메인 · 처음 값(T-P3-903)
   const cdDoms = useMemo(() => codeDomains(dctx?.dict ?? [], b.items), [dctx, b.items]);
+  /** 코드값이 지킬 도메인 규격 — 사전 값 위에 바구니의 도메인(T-P3-902) */
+  const cdDict = useMemo(() => withBasketDomains(dctx?.dict ?? [], b.items), [dctx, b.items]);
   const cdv = codeFormDefaults(cd, cdDoms, systems);
   const onForm = () => setDirty(true);
   // 배너의 항목 이름 링크(목업 rq-warn data-goq 683줄) — 그 바구니 줄로 스크롤 · 1.8초 강조 · [고치기](없으면 사유 칸)에 포커스
@@ -1152,7 +1154,7 @@ function PanelBody(props: PanelProps) {
           </div>
         ) : null}
         <div className="rq-form" data-rq="code" hidden={!showForm('code')} onInput={onForm}>
-          <CodeFormFields v={cdv} set={setCd} doms={cdDoms} systems={systems} dict={dctx?.dict} inv={inv} onAdd={() => void add(codeRow(cdv, systems, dctx?.dict), () => setCd(C0))} />
+          <CodeFormFields v={cdv} set={setCd} doms={cdDoms} systems={systems} dict={cdDict} inv={inv} onAdd={() => void add(codeRow(cdv, systems, cdDict), () => setCd(C0))} />
         </div>
         <div className="rq-form" data-rq="entity" hidden={!showForm('entity-term')} onInput={onForm}>
           <div className="field">

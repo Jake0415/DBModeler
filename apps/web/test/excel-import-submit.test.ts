@@ -983,12 +983,29 @@ describe('다시 검증 · 반영본 확인 · 예시 · 조회 전용', () => {
     expect(calls[0]).toBeTruthy();
   });
   it('[BH-excel-import-131] ?verify= — 비교할 행이 없으면(409) · 서버 오류면 왕복 완료라고 하지 않는다', async () => {
-    setup('tmod', '/excel-import?verify=b-7', withVerify(409, { code: 'CONFLICT_STATE', message: '확인하지 않았습니다' }));
+    setup('tmod', '/excel-import?verify=b-7', withVerify(409, { code: 'CONFLICT_STATE', message: '확인하지 않았습니다', detail: { status: 'submitted', reason: 'noRows' } }));
     await waitFor(() => expect(banner()).toContain('제출 행 상세가 없어 행 단위로 비교할 수 없습니다'));
     cleanup();
     setup('tmod', '/excel-import?verify=b-7', withVerify(500, { code: 'SERVER_INTERNAL', message: '요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요' }, [], { roundTripAt: '2026-11-20T00:00:00Z' }));
     await waitFor(() => expect(banner()).toContain('반영본을 확인하지 못했습니다'));
     expect(banner()).not.toContain('왕복 완료.');
+  });
+  it('[BH-excel-import-131] ?verify= — 못 보는 행을 빼고 모두 같으면(roundTripAt null) 왕복 완료라고 하지 않는다(T-P3-902)', async () => {
+    const r = verified(12, 0);
+    setup('tmod', '/excel-import?verify=b-7', withVerify(200, { ...r, batch: { ...r.batch, roundTripAt: null } }));
+    await waitFor(() => expect(banner()).toContain('왕복 완료로 기록하지 않았습니다'));
+    expect($('#resume-banner .banner')!.className).toContain('warning');
+    expect(banner()).not.toContain('→ 왕복 완료');
+  });
+  it('[BH-excel-import-131] ?verify= 409 — 견줄 행이 없음(noRows)과 반영 완료가 아님을 나눠 알린다(T-P3-902)', async () => {
+    const no = (detail: object) => withVerify(409, { code: 'CONFLICT_STATE', message: '확인하지 않았습니다', detail });
+    setup('tmod', '/excel-import?verify=b-7', no({ status: 'submitted', reason: 'noRows' }));
+    await waitFor(() => expect(banner()).toContain('제출 행 상세가 없어 행 단위로 비교할 수 없습니다'));
+    cleanup();
+    setup('tmod', '/excel-import?verify=b-7', no({ status: 'ready' }));
+    await waitFor(() => expect(banner()).toContain('아직 반영 완료된 묶음이 아닙니다'));
+    expect(banner()).not.toContain('제출 행 상세가 없어');
+    expect(banner()).not.toContain('최종 승인 완료');
   });
   it('[BH-excel-import-131] 남의 묶음(전체 보기) — 확인을 요청하지 않는다', async () => {
     const calls: Array<string | null> = [];

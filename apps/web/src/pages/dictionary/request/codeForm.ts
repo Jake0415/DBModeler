@@ -157,9 +157,9 @@ export function codeFormOf(r: BasketRow): CodeForm {
   };
 }
 
-/** 상세의 자체 규격 — 계약(T-P3-901) 칸이 아직 생성 타입에 없어 있을 때만 읽는다 */
+/** 상세의 자체 규격(타입 · 길이) — 없으면 null */
 export const ownOf = (d: DictItemDetail) => {
-  const c = d.code as { ownType?: string | null; ownLength?: number | null } | null | undefined;
+  const c = d.code;
   return c?.ownType && c.ownLength ? { type: c.ownType, len: c.ownLength } : null;
 };
 /** 상세의 도메인 칸 글 — 도메인 이름 또는 ‘자체 규격 …’ */

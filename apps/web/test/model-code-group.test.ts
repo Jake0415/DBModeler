@@ -106,6 +106,21 @@ describe('화면 검증 — opts.codes(서버 판정과 같게)', () => {
     await loadCodeLookup(api, codeRefsOf(docWith({ codeId: 'C-1', dom: '가'.repeat(100) })));
     expect(asked.filter((x) => x.startsWith('dictionarySearchItems'))).toHaveLength(1);
   });
+  it('다른 시스템 전용 코드 · 용어 · 도메인은 볼 수 있어도 이 모델에서는 없는 것이다 — 서버 검증과 같게(T-P3-902)', async () => {
+    const sysOf = (o: object) => ({ scope: 'system', targetSystem: 'HRM', ...o });
+    const api = {
+      call: async (op: string, x: { path?: { id: string } }) =>
+        op === 'dictionarySearchItems'
+          ? { ok: true, status: 200, data: { items: [sysOf({ id: 'D-9', kind: 'domain', name: '코드C9' })] } }
+          : { ok: true, status: 200, data: sysOf({ id: x.path!.id, name: '전용', status: 'active', relations: { domain: { id: 'D-9', name: '코드C9' } } }) },
+    } as unknown as ApiClient;
+    const at = async (sys: string) => (await loadCodeLookup(api, { codes: ['C-9'], terms: ['T-9'], doms: ['코드C9'], sys }))!;
+    const other = await at('ERP');
+    expect([other.code('C-9'), other.term('T-9'), other.domain('코드C9')]).toEqual([null, null, null]);
+    const own = await at('HRM');
+    expect([own.code('C-9')?.name, own.term('T-9')?.id, own.domain('코드C9')?.id]).toEqual(['전용', 'D-9', 'D-9']);
+    expect(codeRefsOf(docWith({ codeId: 'C-9' }), 'ERP')!.sys).toBe('ERP');
+  });
   it('서버가 형식 오류(400)로 답하면 다시 시도할 실패가 아니다 — 없는 것으로 본다', async () => {
     const at = (op400: string) =>
       ({ call: async (op: string, x: { path?: { kind: string } }) => ((op === 'dictionarySearchItems' ? 'search' : x.path!.kind) === op400 ? { ok: false, status: 400, error: { code: 'VALIDATION_FORMAT', message: 'x' } } : (apiOf().call as (...a: unknown[]) => unknown)(op, x)) }) as unknown as ApiClient;
@@ -255,6 +270,16 @@ describe('속성 상세 — 코드 그룹', () => {
     fireEvent.change(document.querySelector('#ag-code-q')!, { target: { value: '여부' } });
     await waitFor(() => expect(seen.groups.some((p) => p.get('q') === '여부')).toBe(true));
     await waitFor(() => expect(opts(document.querySelector('#ag-code')!).join()).toContain('여부코드'));
+  });
+  it('긴 · 제어 문자가 든 도메인 글 · 찾기 글도 400이 나지 않게 잘라 묻는다(T-P3-902)', async () => {
+    const { seen } = await open('tmod', { attr: { dom: `코드\u0000${'가'.repeat(200)}` } });
+    await waitFor(() => expect(seen.groups.some((p) => p.get('domain') === `코드${'가'.repeat(126)}`)).toBe(true));
+    const q = document.querySelector<HTMLInputElement>('#ag-code-q')!;
+    expect(q.maxLength).toBe(100);
+    fireEvent.change(q, { target: { value: '나'.repeat(150) } });
+    await waitFor(() => expect(seen.groups.some((p) => p.get('q') === '나'.repeat(100))).toBe(true));
+    expect(seen.groups.every((p) => [...(p.get('domain') ?? '')].length <= 128 && [...(p.get('q') ?? '')].length <= 100)).toBe(true);
+    expect(document.querySelector('#ag-code-fail')).toBeNull();
   });
   it('후보를 못 읽으면 그렇게 알린다(빈 목록처럼 보이지 않게)', async () => {
     await open('tmod', { groups: 500 });

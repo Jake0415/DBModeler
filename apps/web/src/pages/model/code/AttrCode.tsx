@@ -1,12 +1,10 @@
 /**
  * 속성 상세의 ‘코드 그룹’(T-P3-903 · MD-32) — 컬럼에 표준코드를 연결한다(model-doc 속성 칸 codeId, 끊으면 칸을 지운다).
- * 후보 = GET /dictionary/code-groups(T-P3-901 계약 — 용어가 있으면 그 용어의 지금 도메인, 없으면 속성의 도메인과 같은 코드 먼저).
- * 조각이 아직 생성 타입에 없어(T-P3-902 병합 전) operationId 대신 공용 클라이언트 request를 쓴다.
+ * 후보 = dictionaryListCodeGroups(용어가 있으면 그 용어의 지금 도메인, 없으면 속성의 도메인과 같은 코드 먼저).
  * 도메인이 다르면 · 사라졌으면 rules attrCodeProblem의 글로 경고한다(모델 검증과 같은 판정).
  */
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { ApiClient, ApiResult } from '@neodb/api-client';
 import { setAttr, type AttrSnap, type EntitySnap } from '@neodb/model-doc';
 import { attrCodeProblem, type CodeGroupMatch } from '@neodb/rules';
 import { useApi } from '../../../context';
@@ -15,22 +13,14 @@ import { LOCAL } from '../collabPort';
 import type { ModelCtx } from '../registry';
 import { useCodeLookup } from './codeLookup';
 
-export interface CodeGroup {
-  id: string;
-  name: string;
-  abbr: string;
-  domain: { id: string; name: string } | null;
-  valueCount: number;
-  match: CodeGroupMatch;
-}
-export interface CodeGroupQuery {
-  system: string;
-  domain?: string;
-  term?: string;
-  q?: string;
-}
-export const listCodeGroups = (api: ApiClient, query: CodeGroupQuery, signal?: AbortSignal): Promise<ApiResult<{ items: CodeGroup[] }>> =>
-  api.request<{ items: CodeGroup[] }>('GET', '/api/v1/dictionary/code-groups', { query: { ...query }, ...(signal ? { signal } : {}) });
+/** 질의 칸의 길이 상한(계약) — 도메인 · 용어 / 찾기 글 */
+const ARG_MAX = 128;
+const Q_MAX = 100;
+/**
+ * 질의에 실을 수 있는 글로 — NUL을 빼고 상한에서 자른다. 모델 문서의 도메인 글은 길이 제한이 없어 그대로 보내면 400이다.
+ * 사전 이름은 100자까지라 잘린 글이 다른 항목과 맞는 일은 없다(맞는 코드가 없는 것이 된다).
+ */
+const clip = (s: string, n: number) => [...s.split(String.fromCharCode(0)).join('').trim()].slice(0, n).join('').trim();
 
 const GROUP_LABEL: Readonly<Record<CodeGroupMatch, string>> = { domain: '도메인이 같은 코드', term: '용어에 연결된 코드', other: '그 밖의 코드' };
 const MATCHES: readonly CodeGroupMatch[] = ['domain', 'term', 'other'];
@@ -42,18 +32,19 @@ export function AttrCode({ ctx, e, a, ro }: { ctx: ModelCtx; e: EntitySnap; a: A
   const [text, setText] = useState('');
   const [q, setQ] = useState('');
   useEffect(() => {
-    const t = setTimeout(() => setQ(text.trim()), Q_MS);
+    const t = setTimeout(() => setQ(clip(text, Q_MAX)), Q_MS);
     return () => clearTimeout(t);
   }, [text]);
-  const { look } = useCodeLookup(api, ctx.items, !!a.codeId);
-  const query: CodeGroupQuery = { system: ctx.system.code, ...(a.term ? { term: a.term } : a.dom ? { domain: a.dom } : {}), ...(q ? { q } : {}) };
+  const { look } = useCodeLookup(api, ctx.items, ctx.system.code, !!a.codeId);
+  const term = clip(a.term ?? '', ARG_MAX), domain = clip(a.dom ?? '', ARG_MAX);
+  const query = { system: ctx.system.code, ...(term ? { term } : domain ? { domain } : {}), ...(q ? { q } : {}) };
   const list = useQuery({
     queryKey: ['dict', 'code-groups', query],
     enabled: !ro,
     staleTime: 60_000,
     retry: false,
     queryFn: async ({ signal }) => {
-      const r = await listCodeGroups(api, query, signal);
+      const r = await api.call('dictionaryListCodeGroups', { query, signal });
       if (!r.ok) throw new Error(r.error.message);
       return r.data.items;
     },
@@ -103,7 +94,7 @@ export function AttrCode({ ctx, e, a, ro }: { ctx: ModelCtx; e: EntitySnap; a: A
             ) : null;
           })}
         </select>
-        <input className="input" id="ag-code-q" type="search" placeholder="코드명 찾기" aria-label="코드 그룹 찾기 — 코드명 · 영문 코드명" value={text} onChange={(ev) => setText(ev.target.value)} />
+        <input className="input" id="ag-code-q" type="search" maxLength={Q_MAX}placeholder="코드명 찾기" aria-label="코드 그룹 찾기 — 코드명 · 영문 코드명" value={text} onChange={(ev) => setText(ev.target.value)} />
       </div>
       {list.isError ? (
         <div className="caption u-danger" id="ag-code-fail">

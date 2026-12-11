@@ -19,7 +19,7 @@ import {
 } from '../src/pages/dictionary/request/codeForm';
 import { addRows, basketBlock, EMPTY_BASKET, replaceChg, type BasketRow } from '../src/pages/dictionary/request/basket';
 import { afterOf } from '../src/pages/dictionary/request/values';
-import { rulesCheckPort, toCheckItem } from '../src/pages/dictionary/request/check';
+import { rulesCheckPort, toCheckItem, withBasketDomains } from '../src/pages/dictionary/request/check';
 import { redoRows } from '../src/pages/dictionary/request/redo';
 import { chgFields } from '../src/pages/dictionary/request/change';
 
@@ -153,6 +153,27 @@ describe('코드 변경 — 고치기 전 목록을 지킨다', () => {
     expect(afterOf(row)).toEqual({ dom: '', ownType: 'CHAR', ownLength: 2 });
     expect(toCheckItem(row).dom).toBeUndefined();
     expect(afterOf({ ...row, chg: { 도메인: ['자체 규격 CHAR(2)', '코드C2'] } })).toEqual({ dom: '코드C2', ownType: null, ownLength: null });
+  });
+  it('사전 검사 입력 — 도메인의 타입 · 길이 · 허용값을 싣는다(변경은 바뀐 칸만, 형식 상한을 넘는 값은 뺀다 — T-P3-902)', () => {
+    const add: BasketRow = { key: 'd', kind: 'domain', op: 'add', name: '코드V5', abbr: '', vals: { dataType: 'V', len: '5', allow: '1:가, 2:나' } };
+    expect(toCheckItem(add)).toMatchObject({ dataType: 'VARCHAR', length: 5, allowed: '1:가, 2:나' });
+    const chg: BasketRow = { key: 'd', kind: 'domain', op: 'change', id: 'D', name: '코드C2', abbr: '', chg: { '허용 값': ['', '01:가'] } };
+    const it = toCheckItem(chg);
+    expect(it).toMatchObject({ allowed: '01:가' });
+    expect(it).not.toHaveProperty('length');
+    expect(toCheckItem({ ...chg, chg: { '허용 값': ['', '가'.repeat(4001)] } })).not.toHaveProperty('allowed');
+  });
+  it('같은 바구니의 도메인이 코드값의 규격이다 — 새 도메인 · 허용값 변경(T-P3-902)', () => {
+    const ctx = { dict: [{ id: 'D', kind: 'domain' as const, name: '코드C2', abbr: '', ver: 1, status: 'active' as const, dataType: 'CHAR', length: 2, allowed: '' }] };
+    const code = (dom: string, v: string): BasketRow => ({ key: 'c', kind: 'code', op: 'add', name: '시험코드', abbr: 'ZQCD', dom, codeVals: [{ value: v, meaning: '가', sort: 1 }] });
+    const probs = (r: BasketRow, b: BasketRow[]) => rulesCheckPort(ctx).check(r, [...b, r]).filter((p) => p.f === 'vals').map((p) => p.msg);
+    const chg: BasketRow = { key: 'd', kind: 'domain', op: 'change', id: 'D', name: '코드C2', abbr: '', chg: { '허용 값': ['', '01:가, 02:나'] } };
+    expect(probs(code('코드C2', '03'), [])).toEqual([]);
+    expect(probs(code('코드C2', '03'), [chg])).toEqual(['도메인 코드C2 허용값에 없는 값: 03']);
+    expect(probs(code('코드C2', '01'), [chg])).toEqual([]);
+    const add: BasketRow = { key: 'n', kind: 'domain', op: 'add', name: '코드V5', abbr: '', vals: { dataType: 'V', len: '5' } };
+    expect(probs(code('코드V5', '1'), [add])).toEqual([]);
+    expect(withBasketDomains(ctx.dict, [chg, add]).filter((x) => x.kind === 'domain').map((x) => [x.name, x.dataType, x.length, x.allowed])).toEqual([['코드C2', 'CHAR', 2, '01:가, 02:나'], ['코드V5', 'VARCHAR', 5, undefined]]);
   });
   it('전후 비교 — 더함 · 고침 · 사용 중지', () => {
     expect(codeDiffLines('01 문서\n02 코드\n03 표', '01 문서\n02 프로그램\n99 기타')).toEqual([

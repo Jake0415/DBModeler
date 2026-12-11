@@ -3,6 +3,7 @@
  * 값은 부르는 쪽(DictGridPage)의 행이 들고 있다 — 여기서는 새 목록을 onChange로 준다.
  */
 import { useLayoutEffect, useRef, type ClipboardEvent, type KeyboardEvent } from 'react';
+import type { CheckDictEntry } from '@neodb/domain';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
 import { VAL_COLS, filledCount, pasteVals, specOfDom, vFilled, valProbs, vblank, type ValField, type ValRow } from './codeValues';
@@ -13,6 +14,8 @@ export interface CodeValueTableProps {
   name: string;
   /** 도메인 이름 또는 ‘자체 규격 …’ */
   dom: string;
+  /** 사전 항목 — 도메인의 타입 · 길이 · 허용값(없으면 도메인 이름으로 본다) */
+  dict?: readonly CheckDictEntry[];
   /** 담김 · 조회 전용 · 판정 대기 — 칸을 잠근다 */
   lock: boolean;
   /** 고치기 행에서 값이 바뀌었다 */
@@ -20,7 +23,7 @@ export interface CodeValueTableProps {
   onChange: (vals: ValRow[]) => void;
 }
 
-export function CodeValueTable({ vals, name, dom, lock, edited, onChange }: CodeValueTableProps) {
+export function CodeValueTable({ vals, name, dom, dict, lock, edited, onChange }: CodeValueTableProps) {
   const toast = useToast();
   const vb = useRef<HTMLTableSectionElement>(null);
   const anchor = useRef<{ r: number; c: number } | null>(null);
@@ -102,9 +105,9 @@ export function CodeValueTable({ vals, name, dom, lock, edited, onChange }: Code
     toast(`코드값 ${p.n}행을 붙여 넣었습니다 — 길이 · 중복을 바로 검사했습니다`, 'info');
   };
 
-  const probs = valProbs(L, dom);
+  const probs = valProbs(L, dom, dict);
   const n = filledCount(L);
-  const len = dom ? (specOfDom(dom)?.length ?? null) : null;
+  const len = dom ? (specOfDom(dom, dict)?.length ?? null) : null;
   const title = vals ? `코드값 — ${name.trim() || '(코드명 없음)'} · ${dom ? `${/^자체 규격/.test(dom) ? '' : '도메인 '}${dom}${len ? ` (길이 ${len})` : ''}` : '도메인 미지정'}` : '코드값';
 
   return (

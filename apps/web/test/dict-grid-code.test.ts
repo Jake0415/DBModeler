@@ -87,6 +87,13 @@ describe('코드 탭 — 순수', () => {
     expect(valProbs([val('1', '가')], '').size).toBe(0);
     expect([...valProbs([val('1', '가')], '자체 규격 CHAR(2)').values()][0]![0]!.msg).toBe('자체 규격 CHAR(2) 길이 2자와 다름(1자)');
   });
+  it('[SC-11][BH-dict-grid-059] 도메인의 사전 값을 알면 이름 대신 그것으로 — 타입 · 허용값(T-P3-902)', () => {
+    const dict = [{ id: 'D', kind: 'domain' as const, name: '코드C2', abbr: '', ver: 1, status: 'active' as const, dataType: 'VARCHAR', length: 2, allowed: '1:가, 2:나' }];
+    expect([...valProbs([val('1', '가')], '코드C2', dict).values()]).toEqual([]);
+    expect([...valProbs([val('3', '다')], '코드C2', dict).values()][0]!.map((p) => `${p.f}|${p.lvl}|${p.msg}`)).toEqual(['v|block|도메인 코드C2 허용값에 없음']);
+    expect(codeProbs(row({ dom: '코드C2' }, [val('1', '가')]), [], dict)).toEqual([]);
+    expect(codeProbs(row({ dom: '코드C2' }, [val('3', '다')]), [], dict).map((p) => p.msg)).toEqual(['도메인 코드C2 허용값에 없는 값: 3']);
+  });
   it('[SC-11][BH-dict-grid-062] 붙여넣기 — 그 칸부터 채우고 줄을 더한다 · 앞자리 0 · 미사용 글', () => {
     const r = pasteVals([val('99', '옛값')], 0, 0, '01\t문서\t1\tY\n02\t코드\t2\t미사용\n003\t기타\t\t아니오\n');
     expect(r.n).toBe(3);

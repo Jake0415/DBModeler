@@ -15,6 +15,8 @@ export interface CodeRefs {
   codes: string[];
   terms: string[];
   doms: string[];
+  /** 모델의 시스템 — 다른 시스템 전용 항목은 볼 수 있어도 이 모델에서는 없는 것이다(서버 검증 loadCodeLookup과 같게) */
+  sys?: string;
 }
 
 /** 조회 키 머리 */
@@ -22,10 +24,10 @@ export const CODE_LOOKUP_KEY = 'model-code-lookup';
 const uniq = (L: Array<string | null | undefined>): string[] => [...new Set(L.filter((x): x is string => !!x))].sort();
 
 /** 문서가 가리키는 코드 · 용어 · 도메인(코드를 연결한 속성만) — 연결이 하나도 없으면 null */
-export function codeRefsOf(items: { entities: readonly EntitySnap[] } | null | undefined): CodeRefs | null {
+export function codeRefsOf(items: { entities: readonly EntitySnap[] } | null | undefined, sys?: string): CodeRefs | null {
   const L = (items?.entities ?? []).flatMap((e) => (e.ref ? [] : e.attrs.filter((a) => a.codeId)));
   if (!L.length) return null;
-  return { codes: uniq(L.map((a) => a.codeId)), terms: uniq(L.map((a) => a.term)), doms: uniq(L.filter((a) => !a.term).map((a) => a.dom)) };
+  return { codes: uniq(L.map((a) => a.codeId)), terms: uniq(L.map((a) => a.term)), doms: uniq(L.filter((a) => !a.term).map((a) => a.dom)), ...(sys ? { sys } : {}) };
 }
 
 const FAILED = '코드 그룹을 읽지 못했습니다';
@@ -36,19 +38,20 @@ export async function loadCodeLookup(api: ApiClient, refs: CodeRefs | null, sign
   if (!refs) return null;
   const opt = signal ? { signal } : {};
   const item = (kind: 'code' | 'term', id: string) => api.call('dictionaryGetItem', { path: { kind, id }, ...opt }).catch(() => null);
+  const here = (x: { scope?: string; targetSystem?: string | null }) => !refs.sys || x.scope !== 'system' || x.targetSystem === refs.sys;
   const codes = new Map<string, Code | null>();
   const terms = new Map<string, Dom | null>();
   const doms = new Map<string, Dom | null>();
   await Promise.all([
     ...refs.codes.map(async (id) => {
       const r = await item('code', id);
-      if (r?.ok) codes.set(id, { id, name: r.data.name, status: r.data.status === 'active' ? 'active' : 'retired', domainId: r.data.relations.domain?.id ?? null, domainName: r.data.relations.domain?.name ?? null });
+      if (r?.ok) codes.set(id, !here(r.data) ? null : { id, name: r.data.name, status: r.data.status === 'active' ? 'active' : 'retired', domainId: r.data.relations.domain?.id ?? null, domainName: r.data.relations.domain?.name ?? null });
       else if (absent(r?.status)) codes.set(id, null);
       else throw new Error(FAILED);
     }),
     ...refs.terms.map(async (id) => {
       const r = await item('term', id);
-      if (r?.ok) terms.set(id, r.data.relations.domain ? { id: r.data.relations.domain.id, name: r.data.relations.domain.name } : null);
+      if (r?.ok) terms.set(id, here(r.data) && r.data.relations.domain ? { id: r.data.relations.domain.id, name: r.data.relations.domain.name } : null);
       else if (!absent(r?.status)) throw new Error(FAILED);
     }),
     ...refs.doms.map(async (name) => {
@@ -57,7 +60,7 @@ export async function loadCodeLookup(api: ApiClient, refs: CodeRefs | null, sign
       const r = await api.call('dictionarySearchItems', { query: { q: name, kind: 'domain', limit: 50 }, ...opt }).catch(() => null);
       if (absent(r?.status)) return;
       if (!r?.ok) throw new Error(FAILED);
-      const d = r.data.items.find((x) => x.kind === 'domain' && (x.name === name || x.id === name));
+      const d = r.data.items.find((x) => x.kind === 'domain' && here(x) && (x.name === name || x.id === name));
       if (d) doms.set(name, { id: d.id, name: d.name });
     }),
   ]);
@@ -78,8 +81,8 @@ export interface CodeLookupResult {
   retry: () => void;
 }
 /** 문서의 코드 그룹 찾기 */
-export function useCodeLookup(api: ApiClient, items: { entities: readonly EntitySnap[] } | null | undefined, on: boolean): CodeLookupResult {
-  const refs = useMemo(() => (on ? codeRefsOf(items) : null), [items, on]);
+export function useCodeLookup(api: ApiClient, items: { entities: readonly EntitySnap[] } | null | undefined, sys: string, on: boolean): CodeLookupResult {
+  const refs = useMemo(() => (on ? codeRefsOf(items, sys) : null), [items, sys, on]);
   const key = refs ? JSON.stringify(refs) : '';
   const q = useQuery({
     queryKey: [CODE_LOOKUP_KEY, key],

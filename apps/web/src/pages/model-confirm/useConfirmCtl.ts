@@ -99,7 +99,7 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   const today = useToday();
   const qc = useQueryClient();
   // 컬럼 코드 그룹(T-P3-903 · MD-32) — 사전에서 읽은 코드 · 용어 도메인을 검증에 넘겨 서버와 같은 판정(codeDom · codeGone)을 낸다
-  const { look: codes, state: codeState, retry: codeRetry } = useCodeLookup(api, host.items, !host.demo && host.snap === null);
+  const { look: codes, state: codeState, retry: codeRetry } = useCodeLookup(api, host.items, host.systemCode, !host.demo && host.snap === null);
   const base = o.check ?? modelCheck;
   const check = useMemo<ModelCheckPort>(() => (codes ? (i) => base({ ...i, codes }) : base), [base, codes]);
   const vq = useQuery({
@@ -268,11 +268,11 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
         if (stop) return stop;
       }
       // 컬럼 코드 그룹도 지금 문서로 다시 읽고 기다린다 — 읽지 못하면 판정하지 않는다(T-P3-903 수정 1)
-      const refs = codeRefsOf(now.current.host.items);
+      const refs = codeRefsOf(now.current.host.items, now.current.host.systemCode);
       const look = await loadCodeLookup(api, refs).catch(() => undefined);
       if (!alive()) return { state: 'stopped', items: null, target };
       // 읽는 사이 연결이 바뀌었으면(저장 순번이 오르기 전 편집 포함) 그 결과로 판정하지 않는다
-      if (!same() || JSON.stringify(codeRefsOf(now.current.host.items)) !== JSON.stringify(refs)) return { state: 'moved', items: null, target };
+      if (!same() || JSON.stringify(codeRefsOf(now.current.host.items, now.current.host.systemCode)) !== JSON.stringify(refs)) return { state: 'moved', items: null, target };
       if (look === undefined && state === 'ready') return { state: 'codes', items: null, target };
       const h = now.current.host;
       // 코드 그룹을 읽는 사이 도메인이 바뀌어 보안 값을 다시 읽기 시작했으면 개인정보 검사가 빠진다 — 판정하지 않는다
