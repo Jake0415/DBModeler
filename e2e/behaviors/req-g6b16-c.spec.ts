@@ -683,12 +683,28 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
     await m.context().close();
   });
 
-  // D-074(F-698 ⑤): R-19(DA 설정 진입 = 검수 기준 탭)는 P3 화면(P3:도메인 그룹 · 검수 기준)으로 재배정 — 그 작업 때 fixme를 푼다.
-  test.fixme('[R-19] P3: DA가 설정을 열면 검수 기준 · 권한표 탭만 보인다(rules.edit)', async ({ browser }) => {
+  // 최종 결정(resolution-rbac-r2 80줄)은 ‘검수 기준을 표준 사전 › 검수 기준 화면으로 옮긴다, 설정은 Admin 화면’이다. 목업도 같다 —
+  // settings.html 161(검수 기준을 설정에서 삭제) · 203(settings 권한 없으면 403), rules.html 12(DA · Admin 수정, 모두 조회), app.js 83(DA의 영역 만들기)
+  test('[R-19] DA는 담당 시스템에 업무 영역을 만들고 표준 사전 › 검수 기준을 고칠 수 있다 — 조회만은 읽기 전용, 설정은 DA에게 403', async ({ browser }) => {
     const p = await openAs(browser, BASE, 'tda');
+    await p.goto('/rules');
+    await expect(p.getByRole('heading', { level: 1, name: '검수 기준' })).toBeVisible();
+    await expect(p.locator('#r-who')).toBeVisible();
+    await expect(p.locator('#r-ro'), 'DA는 조회 전용이 아니다').toHaveCount(0);
     await p.goto('/settings');
-    await expect(p.getByRole('tablist', { name: '설정' }).getByRole('tab')).toHaveText([/검수 기준/, /권한표/]);
+    await expect(p).toHaveURL(/\/error\?code=403/);
+    await p.goto('/system?system=ERP');
+    await p.locator('#add-area').click();
+    await expect(p.getByRole('dialog', { name: '새 업무 영역' })).toBeVisible();
+    const nm = `R19 영역 ${Date.now() % 100000}`;
+    await p.locator('#ma-name').fill(nm);
+    const [made] = await Promise.all([p.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/v1/systems/ERP/areas'), p.locator('#ma-go').click()]);
+    expect(made.status(), await made.text()).toBe(201);
     await p.context().close();
+    const v = await openAs(browser, BASE, 'tview');
+    await v.goto('/rules');
+    await expect(v.locator('#r-ro')).toContainText('DA · Admin만 수정할 수 있습니다');
+    await v.context().close();
   });
 
   test('[R-18] 첫 화면은 내 담당 시스템 — 주소에 시스템 · 영역 없이 표준 맞추기 · 엑셀로 가져오기를 열면 두 곳 모두 담당 시스템 · 편집할 수 있는 첫 영역으로 열린다(tmod → 통합ERP, tda2 → 요구사항관리)', async ({ browser }) => {

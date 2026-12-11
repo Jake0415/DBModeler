@@ -500,7 +500,22 @@ function Items(p: ItemsProps) {
           </div>
         )}
       </div>
+      <ItemCount text={`${rows.length}건`} />
     </>
+  );
+}
+
+/** 거른 항목 건수를 화면 낭독기에(BH-_shell-073 — 목업 408줄 liveCount) — 숨은 status 칸, 바뀐 뒤 500ms에 한 번 */
+function ItemCount({ text }: { text: string }) {
+  const [said, setSaid] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setSaid(text), 500);
+    return () => clearTimeout(t);
+  }, [text]);
+  return (
+    <div className="sr-only" id="itf-live" role="status">
+      {said}
+    </div>
   );
 }
 
@@ -670,11 +685,12 @@ function HistTable({ rows }: { rows: ApprovalDetail['history'] }) {
 /**
  * 문서의 업무 영역을 지금 편집할 수 있나(목업 679줄 can('model.edit', { area })) — 영역의 시스템을 읽어 canUser로 판정한다.
  * 영역을 읽지 못하면(범위 밖 403 · 없음 · 통신) false — 띠의 동작을 보이지 않는다(TPG6F05-10).
+ * anyStep = 끝나지 않은 문서도(새 신청 띠의 다음 단계 — BH-approvals-162). 기본은 완료 문서만
  */
 export const AREA_FRESH_MS = 5 * 60_000;
-function useAreaEdit(d: ApprovalDetail | null | undefined, me: Me, today: string): boolean {
+export function useAreaEdit(d: ApprovalDetail | null | undefined, me: Me, today: string, anyStep = false): boolean {
   const api = useApi();
-  const areaId = d && d.type === 'dict' && d.step === 'done' && d.area && d.req === me.id && canNow(me, 'model.edit', today) ? d.area : null;
+  const areaId = d && d.type === 'dict' && (anyStep || d.step === 'done') && d.area && d.req === me.id && canNow(me, 'model.edit', today) ? d.area : null;
   const q = useQuery({
     queryKey: ['approvals', 'area', me.id, areaId ?? ''],
     enabled: !!areaId,

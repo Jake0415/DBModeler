@@ -106,19 +106,25 @@ export function UploadsPage() {
 
   // L-3: 이 화면 키만 replace로 맞춘다(b=는 sel로 옮김).
   // 주소가 밖에서 바뀌면(상세의 원 묶음 · 후속 묶음 링크 — BH-uploads-031, 뒤로 가기) 덮어쓰지 않고 그 주소를 상태로 받는다
-  const synced = useRef(loc.search);
+  // 이 화면이 보냈지만 아직 주소에 나타나지 않은 값(wrote)은 밖에서 바뀐 것이 아니다 — 글자를 잇달아 넣으면 이동이 입력보다 늦게 끝난다(T-P3-044)
+  const seen = useRef(loc.search);
+  const wrote = useRef<string[]>([]);
   useEffect(() => {
-    if (loc.search !== synced.current) {
-      synced.current = loc.search;
-      const a = readAddr(loc.search);
-      setText(a.q);
-      setF(a.f);
-      setSel(a.sel);
-      return;
+    if (loc.search !== seen.current) {
+      seen.current = loc.search;
+      const mine = wrote.current.indexOf(loc.search);
+      wrote.current = mine < 0 ? [] : wrote.current.slice(mine + 1);
+      if (mine < 0) {
+        const a = readAddr(loc.search);
+        setText(a.q);
+        setF(a.f);
+        setSel(a.sel);
+        return;
+      }
     }
     const next = writeAddr(loc.search, { q: text, f, sel });
-    if (next === loc.search) return;
-    synced.current = next;
+    if (next === (wrote.current.at(-1) ?? loc.search)) return;
+    wrote.current.push(next);
     void nav({ pathname: loc.pathname, search: next, hash: loc.hash }, { replace: true });
   }, [text, f, sel, loc.pathname, loc.search, loc.hash, nav]);
 

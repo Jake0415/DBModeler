@@ -83,7 +83,7 @@ test('[BH-uploads-002][BH-uploads-003][BH-uploads-009][BH-uploads-017] 내 묶�
 });
 
 test('[BH-uploads-018] 볼 권한 없는 남의 묶음 ID — ‘다른 사람이 올린 업로드입니다’ 안내', async ({ page, accountAuth }) => {
-  test.fixme(true, '제품 결함: 남의 묶음 ID로 열면 ‘… 업로드를 찾을 수 없습니다’로 나온다 — 사양은 ‘다른 사람이 올린 업로드입니다 — 올린 사람과 DA만 볼 수 있습니다.’(서버 404가 있음을 숨기는 판단이면 동작 목록 정정 필요, UploadsPage.tsx Panel)');
+  test.fixme(true, '서버 · 계약 필요(F-1112): GET /dict-batches/{id}가 볼 수 없는 묶음에 없는 ID와 같은 404 NOT_FOUND를 준다(계약 조각의 판단 — 있는지 알리지 않음). 화면은 둘을 가를 수 없다. 필요한 것 = 남의 묶음이면 403(또는 404 detail.reason), 아니면 동작 목록 정정(UX)');
   await login(page, accountAuth, 'tmodin');
   await page.goto(`/uploads?b=${others.id}`);
   await expect(pn(page)).toContainText('다른 사람이 올린 업로드입니다 — 올린 사람과 DA만 볼 수 있습니다.');
@@ -168,7 +168,7 @@ test('[BH-uploads-010][BH-uploads-012][BH-uploads-022][BH-uploads-026][BH-upload
 });
 
 test('[BH-uploads-028] [보류 행 다시 검증] — 모두 아직 대기면 새 묶음을 만들지 않는다', async ({ page, accountAuth, baseURL }) => {
-  test.fixme(true, '제품 결함(T-P3-111에서 고치는 중): 앞선 신청이 진행 중이어도 서버가 새 묶음을 만든다(apps/api/src/dict-batch/dict-batch.service.ts revalidate — 남은 보류가 있으면 무조건 새 묶음)');
+  test.fixme(true, '서버 필요: POST /dict-batches/{id}/revalidate {holds:true}가 기다리는 문서가 모두 결재 중이어도 새 묶음을 만든다(apps/api dict-batch.service.ts 411 ~ 414). 화면은 409 CONFLICT_STATE detail { holds, ready: 0 }을 받으면 이 문구를 낸다(UploadsPage.tsx 272) — 서버가 그 409를 주면 푼다');
   const a = await apiLogin(baseURL!, 'tmodin');
   const b = await readyBatch(a, 'word', '모두대기.xlsx', await withHold('대기', 'WJE'));
   await submitApi(a, b.id, '모두 대기');
@@ -181,7 +181,6 @@ test('[BH-uploads-028] [보류 행 다시 검증] — 모두 아직 대기면 �
 });
 
 test('[BH-uploads-027] [보류 행 다시 검증] 새 묶음에는 보류 행만 들어간다', async ({ baseURL }) => {
-  test.fixme(true, '제품 결함(T-P3-111에서 고치는 중): 새 묶음의 worker 읽기가 원본 파일 전체를 다시 읽어 보류 1행이 아니라 파일 3행이 모두 들어간다 — 이미 신청한 행도 다시 들어가고, 순번이 어긋난 고친 값이 다른 행에 씌워진다(apps/api dict-batch.service.ts revalidate holds 갈래 + apps/worker/src/jobs/dict-batch.ts 2차 읽기)');
   const a = await apiLogin(baseURL!, 'tmodin');
   const b = await readyBatch(a, 'word', '보류만.xlsx', await withHold('보만', 'WJF'));
   await submitApi(a, b.id, '보류만');
@@ -195,7 +194,7 @@ test('[BH-uploads-027] [보류 행 다시 검증] 새 묶음에는 보류 행만
 });
 
 test('[BH-uploads-027][BH-uploads-031] 앞선 신청이 끝난 뒤 [보류 행 다시 검증]으로 새 묶음을 이어 받는다', async ({ page, accountAuth, baseURL }) => {
-  test.fixme(true, '제품 결함(T-P3-111에서 고치는 중): 앞선 신청이 끝나면 worker가 보류를 스스로 풀어(dict_batch_holds.released_at) 보류 수가 0이 되고 [보류 행 다시 검증]이 사라진다 — 신청된 묶음은 조회 전용이라 그 행을 이어서 신청할 길이 없다(apps/worker/src/jobs/dict-batch-holds.ts releaseBatch · apps/web uploadsRules.holdRows)');
+  test.fixme(true, '서버 · 계약 필요: 토스트의 ‘신청 가능 a · 아직 대기 b’ 건수가 revalidate 응답에 없다(화면은 ‘보류 n행 다시 검증 — 새 묶음 …’만 낸다). 또 T-P3-111 뒤로 신청된 묶음의 보류는 이력으로 남아 waitDiff가 0이 되지 않으므로(apps/worker dict-batch-holds.ts busy) 아래 poll(0)도 그때 함께 고친다');
   const a = await apiLogin(baseURL!, 'tmodin');
   const b = await readyBatch(a, 'word', '이어받기.xlsx', await withHold('이어', 'WJL'));
   expect(b.counts?.waitDiff).toBe(1);
@@ -286,18 +285,18 @@ test('[BH-uploads-011][BH-uploads-024] 검증 뒤 사전이 바뀐 임시 저장
 });
 
 test('[BH-approvals-162] 신청 직후 결재함 — 다음 단계 ‘사전이 준비되면(승인 뒤) 모델을 가져오세요.’', async ({ page, accountAuth, baseURL }) => {
-  test.fixme(true, '제품 미구현: 신청 완료 띠(?new=1) 아래 다음 단계 안내가 결재함에 없다(apps/web/src/pages/approvals — 완료 뒤 띠 #batch-next만 있음)');
   const a = await apiLogin(baseURL!, 'tmodin');
   const b = await readyBatch(a, 'word', '다음단계.xlsx', await one('다음단계', 'WJKA'));
   const doc = await submitApi(a, b.id, '다음 단계');
   await a.dispose();
   await login(page, accountAuth, 'tmodin');
   await page.goto(`/approvals?new=1&doc=${doc}`);
-  await expect(page.getByText('사전이 준비되면(승인 뒤) 모델을 가져오세요.')).toBeVisible();
+  await expect(page.locator('#new-banner').getByText('사전이 준비되면(승인 뒤) 모델을 가져오세요.')).toBeVisible();
+  await page.locator('#new-banner').getByRole('link', { name: '모델 엑셀 가져오기' }).click();
+  await expect(page).toHaveURL(/\/import-excel/);
 });
 
 test('검색창에 연달아 빠르게 쳐도 글자가 남는다(결함 재현 — 추적 태그 없음)', async ({ page, accountAuth }) => {
-  test.fixme(true, '제품 결함: 글자를 잇달아 넣으면(지연 0 — 붙여 치기 · 자동 입력) 주소 동기화가 앞 주소를 ‘밖에서 바뀐 주소’로 잘못 읽어 검색어를 지운다(apps/web/src/pages/uploads/UploadsPage.tsx synced 효과). 80ms 간격은 정상');
   await login(page, accountAuth, 'tmodin');
   await gotoIdle(page, '/uploads');
   const q = page.locator('#uq');
