@@ -182,7 +182,28 @@ describe('항목 · 검사 결과 탭', () => {
     expect(document.querySelector('#pn-doc [data-pane-model="check"] tbody tr:nth-child(2) td:nth-child(3) .badge')?.className).toContain('b-success');
     expect(document.querySelector('#pn-doc [data-pane-model="check"] tbody tr:first-child td:nth-child(3) .badge')?.className).toContain('b-danger');
   });
-  it('[BH-approvals-047] 조회 재검사 막음 3 — 요약 줄 [검사 실패 3건] → 검사 탭', async () => {
+  it('[BH-approvals-047][BH-approvals-086] 표준 판정을 못 했으면(stdJudged false) 막음 0건이어도 ‘통과’가 아니라 ‘표준 판정 불가’', async () => {
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: { ...LIVE, recheck: { rulesVer: 4, model: { block: 0, warn: 0, groups, stdJudged: false } } } as never, boxes: ['mine'] }]);
+    await waitFor(() => expect($('.sumline')?.textContent).toContain('표준 판정 불가'));
+    expect($('.sumline')!.textContent).not.toContain('검사 통과');
+    fireEvent.click([...document.querySelectorAll<HTMLButtonElement>('.sumline button')].find((e) => e.textContent === '표준 판정 불가')!);
+    const now = (label: string) => [...document.querySelectorAll('#pn-doc [data-pane-model="check"] tbody tr')].find((r) => r.firstElementChild?.textContent === label)?.children[2];
+    expect(now('모델 검증 막음')?.textContent).toBe('표준 판정 불가');
+    expect(now('모델 검증 막음')?.querySelector('.badge')?.className).toContain('b-danger');
+    expect(now('· 표준 막음')?.textContent).toBe('표준 판정 불가');
+    // 다른 묶음의 검사는 했으므로 그대로
+    expect(now('· 구조 막음')?.textContent).toBe('통과');
+  });
+  it('[BH-approvals-047] 표준 판정을 못 했고 다른 막음이 있으면 건수를 그대로 보이고 표준 줄만 ‘표준 판정 불가’', async () => {
+    const now = { ...groups, struct: { block: 2, warn: 0 } };
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: { ...LIVE, recheck: { rulesVer: 4, model: { block: 2, warn: 0, groups: now, stdJudged: false } } } as never, boxes: ['mine'] }]);
+    await waitFor(() => expect($('.sumline')?.textContent).toContain('검사 실패 2건'));
+    fireEvent.click(tab('check')!);
+    const cells = [...document.querySelectorAll('#pn-doc [data-pane-model="check"] tbody tr')].map((r) => [r.children[0]?.textContent, r.children[2]?.textContent]);
+    expect(cells).toContainEqual(['모델 검증 막음', '2건']);
+    expect(cells).toContainEqual(['· 표준 막음', '표준 판정 불가']);
+  });
+  it('[BH-approvals-047] 조회 재검사 막음 3 —요약 줄 [검사 실패 3건] → 검사 탭', async () => {
     await openDoc('tmod', 'AP-2026-0031', [{ doc: { ...LIVE, recheck: { rulesVer: 4, model: { block: 3, warn: 0, groups } } } as never, boxes: ['mine'] }]);
     const b = await waitFor(() => {
       const x = [...document.querySelectorAll<HTMLButtonElement>('.sumline button')].find((e) => e.textContent === '검사 실패 3건');
@@ -191,6 +212,36 @@ describe('항목 · 검사 결과 탭', () => {
     });
     fireEvent.click(b);
     expect(document.querySelector('#pn-doc [data-pane-model="check"]')).not.toBeNull();
+  });
+});
+
+describe('[BH-approvals-173] 신청 뒤 삭제된 표준 경고(FB-4)', () => {
+  const G0 = { block: 0, warn: 0 };
+  const gone = (a: string, o: Record<string, unknown> = {}) => ({ grp: 'std', code: 'attrGone', lvl: 'block', e: 'e1', en: '사원', ai: `i-${a}`, a, msg: '표준 연결 끊김', ...o });
+  const recheck = (rows: unknown[]) => ({ rulesVer: 4, model: { block: rows.length, warn: 0, groups: { name: G0, std: { block: rows.length, warn: 0 }, struct: G0, sync: G0 }, rows } });
+  const band = () => $('#pn-doc [data-gone-std]');
+  const show = async (o: Record<string, unknown>) => {
+    const d = modelDoc({ id: 'AP-2026-0031', step: 'da', req: 'tmod', ...o } as never);
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: d, boxes: ['mine'] }]);
+    await waitFor(() => expect($('#pn-doc .mline')?.textContent).toContain('준수율(신청 시점)'));
+  };
+
+  it('[BH-approvals-173] 항목 탭 맨 위 · 검사 결과 탭 맨 위 — 건수 · 엔터티.속성 5개까지 · 그 밖은 ‘외 n건’', async () => {
+    await show({ recheck: recheck([...['가', '나', '다', '라', '마', '바', '사'].map((x) => gone(x)), gone('규칙', { code: 'attrRule' })]) });
+    const text = '신청 뒤 삭제된 표준 7건 — 사원.가, 사원.나, 사원.다, 사원.라, 사원.마 외 2건. 지금 기준으로 표준 연결 끊김(미준수)입니다 — 반려해 다시 맞추게 하거나, 승인하면 확정본에 그대로 남습니다.';
+    expect(band()?.textContent).toBe(text);
+    // 준수율 줄보다 위
+    expect(band()!.compareDocumentPosition($('#pn-doc .mline')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(tab('check')!);
+    expect($('#pn-doc [data-pane-model="check"]')!.firstElementChild!.textContent).toBe(text);
+  });
+
+  it('[BH-approvals-173] 끊긴 속성이 없거나 재검사가 없으면(끝난 문서) 경고도 없다', async () => {
+    await show({ recheck: recheck([gone('규칙', { code: 'attrRule' })]) });
+    expect(band()).toBeNull();
+    cleanup();
+    await show({});
+    expect(band()).toBeNull();
   });
 });
 

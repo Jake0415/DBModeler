@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { DbTx } from '@neodb/db';
-import { MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice, type Dbms, type ModelVersionState, type ModelVersionStateEvent } from '@neodb/domain';
+import { MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice, type Dbms, type ModelCheckItem, type ModelVersionState, type ModelVersionStateEvent } from '@neodb/domain';
 import { versionTransition } from '@neodb/rules';
 import { checkModelOf, physModelFor, runModelCheck } from '../model-versions/model-check.ctx.js';
 import { loadCheckPolicy } from '../rules-policy/policy-read.js';
@@ -58,6 +58,12 @@ export interface ModelEffectsPort {
 
 const conflict = (reason: string, detail: Record<string, unknown> = {}) => fail('CONFLICT_STATE', { action: '처리' }, { detail: { reason, ...detail } });
 
+/**
+ * 승인을 막는 항목 — 막음에서 ‘표준 연결 끊김’(attrGone)을 뺀다(FB-4 F4-03 · BH-approvals-173): 결재 중에 사전에서 삭제된 용어는 경고만 하고, 승인하면 확정본에 그대로 남는다.
+ * 확정 신청은 여전히 막는다(model-versions 신청 검사 — 미준수 0건).
+ */
+export const confirmBlocks = (items: readonly ModelCheckItem[]): ModelCheckItem[] => items.filter((i) => i.lvl === 'block' && i.code !== 'attrGone');
+
 @Injectable()
 export class ModelEffectsService implements ModelEffectsPort {
   /**
@@ -78,11 +84,12 @@ export class ModelEffectsService implements ModelEffectsPort {
     // 사전 조회 SQL은 세이브포인트 안에서(TP2602-04) — 실패해도 트랜잭션이 살아 있어 부르는 쪽이 recheck_fail 이력 · 감사를 쓰고 409를 낸다
     const run = await runModelCheck(tx, checkModelOf(s.body), policy, s.dbms ?? undefined, { areaId: s.area_id, savepoint: true, phys: await physModelFor(tx, s.area_id, s.body) });
     if (!run.result.stdJudged) return { ok: false, problems: [{ key: 'std', message: '사전을 읽지 못해 표준 판정을 하지 못했습니다' }] };
-    if (run.result.block === 0) return { ok: true, rulesVer: policy.ver };
+    const blocks = confirmBlocks(run.result.items);
+    if (!blocks.length) return { ok: true, rulesVer: policy.ver };
     return {
       ok: false,
       rulesVer: policy.ver,
-      problems: run.result.items.filter((i) => i.lvl === 'block').map((i) => ({ key: [i.en, i.a].filter(Boolean).join('.') || i.grp, message: i.msg })),
+      problems: blocks.map((i) => ({ key: [i.en, i.a].filter(Boolean).join('.') || i.grp, message: i.msg })),
     };
   }
 

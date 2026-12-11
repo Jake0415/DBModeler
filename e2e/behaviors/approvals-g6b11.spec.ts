@@ -729,9 +729,7 @@ test('[BH-approvals-132] 실행 취소 거부 · 이후에 다른 결재를 처�
   expect((await getDoc(da, b)).doc!.step, '뒤 결정 그대로').toBe('final');
 });
 
-// 계약(packages/rules) 필요: 다른 사람이 같은 문서를 이어서 처리하면 apprUndo가 UNDO_NOT_DECIDER(‘이 결정을 처리한 사람만 …’)를 UNDO_CHANGED보다 먼저 낸다
-// (appr-undo.ts 117 ↔ 125). 목업 approvals.html 834줄은 ‘그사이 다른 화면에서 바뀐 내용이 있어 되돌리지 않았습니다’ — If-Match가 지금 rev와 다르면 UNDO_CHANGED를 먼저 주어야 푼다
-test.fixme('[BH-approvals-132] 실행 취소 거부 · 그사이 다른 화면에서 같은 데이터가 바뀜 — ‘그사이 다른 화면에서 바뀐 내용이 있어 되돌리지 않았습니다’ · 최신 상태 그대로', async ({ browser, baseURL }) => {
+test('[BH-approvals-132] 실행 취소 거부 · 그사이 다른 화면에서 같은 데이터가 바뀜 — ‘그사이 다른 화면에서 바뀐 내용이 있어 되돌리지 않았습니다’ · 최신 상태 그대로', async ({ browser, baseURL }) => {
   const P = await as(browser, baseURL, ['tadm', 'tmod', 'tda', 'town']);
   await policy(P.tadm, { finalDict: true });
   const a = await request(P.tmod, [W('그사이')], '실행 취소 그사이');

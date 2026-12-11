@@ -88,6 +88,66 @@ describe('[MS-approvals-2] 엑셀 일괄 문서 — 상세 · 승인 · 보완 �
   });
 });
 
+describe('[BH-approvals-049] 머리 업로드 링크', () => {
+  const D = (req: string) => xdoc({ id: 'REQ-2026-0016', req });
+  for (const who of ['tmodin', 'tda']) {
+    it(`[BH-approvals-049] 올린 사람 · 다른 사람 묶음을 보는 DA에게는 링크 — ${who}`, async () => {
+      await open('/approvals?sel=REQ-2026-0016&box=all', who, [{ doc: D('tmodin'), boxes: ['mine'] }]);
+      const a = await screen.findByRole('link', { name: '업로드 UP-2026-0007' });
+      expect(a.getAttribute('href')).toBe(`/uploads?sel=${BATCH.id}`);
+    });
+  }
+  it('[BH-approvals-049] 그 밖의 사람에게는 안내 글만', async () => {
+    await open('/approvals?sel=REQ-2026-0016&box=all', 'town', [{ doc: D('tmodin'), boxes: ['queue'] }]);
+    await waitFor(() => expect($('#pn-doc .rp-head')?.textContent).toContain('업로드 UP-2026-0007: 원본 파일은 올린 사람과 DA만 볼 수 있습니다'));
+    expect(screen.queryByRole('link', { name: '업로드 UP-2026-0007' })).toBeNull();
+  });
+  it('[BH-approvals-049] 그 밖의 사람에게는 항목 탭에도 번호만 — 링크 · 파일 이름 없음', async () => {
+    await open('/approvals?sel=REQ-2026-0016&box=all', 'town', [{ doc: D('tmodin'), boxes: ['queue'] }]);
+    await waitFor(() => expect($('#batch-sum')).not.toBeNull());
+    const last = [...$('#batch-sum')!.querySelectorAll('.mline')].at(-1)!;
+    expect([...last.children].map((c) => c.textContent)).toEqual(['2보류', '8제외', '업로드 UP-2026-0007']);
+    expect($('#pn-doc')!.querySelectorAll('a[href*="/uploads"]')).toHaveLength(0);
+  });
+});
+
+describe('[BH-approvals-122] 반영 알림의 [반영본 내려받기]', () => {
+  const files: string[] = [];
+  const approve = async (who: string, req: string) => {
+    files.length = 0;
+    const D = xdoc({ id: 'REQ-2026-0016', req, step: 'final', line: { policyVer: 1, steps: ['da', 'final'], systemCode: null }, myTurn: true, actions: { ...DECIDE } });
+    const f = fakeAppr(meOf(who), [{ doc: D, boxes: ['queue'] }]);
+    renderApp(
+      '/approvals?sel=REQ-2026-0016&box=queue',
+      (url, init) => {
+        const path = new URL(url, 'http://x').pathname;
+        if (path.startsWith('/api/v1/dict-batches/')) {
+          files.push(path);
+          return { status: 200, body: 'x' };
+        }
+        return path === '/api/v1/systems' ? { status: 200, body: { items: [], nextCursor: null } } : f.responder(url, init);
+      },
+      '2026-12-07',
+    );
+    await waitFor(() => expect($('#btn-apr')).not.toBeNull());
+    fireEvent.click($('#btn-apr')!);
+    fireEvent.click(await waitFor(() => within($('#mo-apr')!).getByRole('button', { name: '승인', exact: true } as never)));
+    await waitFor(() => expect($('#toasts')?.textContent).toContain('최종 승인. 사전에'));
+  };
+  const btn = () => screen.queryByRole('button', { name: '반영본 내려받기' });
+
+  it('[BH-approvals-122] 묶음을 볼 수 있는 결재자(DA) — 누르면 반영본을 받고 ‘반영본_UP-….xlsx. 새 버전·ID가 들어간 편집용 엑셀’', async () => {
+    await approve('tmulti', 'tmodin');
+    fireEvent.click(btn()!);
+    await waitFor(() => expect($('#toasts')?.textContent).toContain('반영본_UP-2026-0007.xlsx. 새 버전·ID가 들어간 편집용 엑셀'));
+    expect(files).toEqual([`/api/v1/dict-batches/${BATCH.id}/files/applied`]);
+  });
+  it('[BH-approvals-122] 묶음을 볼 수 없는 결재자(기관 담당자)에게는 단추를 주지 않는다(서버가 404)', async () => {
+    await approve('town', 'tmodin');
+    expect(btn()).toBeNull();
+  });
+});
+
 describe('[MS-approvals-2] 규칙', () => {
   it('[MS-approvals-2] batchOf — 칸이 없거나 null이면 바구니 문서', () => {
     expect(batchOf({})).toBeNull();

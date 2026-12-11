@@ -8,6 +8,8 @@ import { ensureArea } from '../../../../packages/db/test/integration/snapshot-fi
 import type { ApprApplyPort } from '../../src/approvals/apply.port.js';
 import { ApprovalsService } from '../../src/approvals/approvals.service.js';
 import { ModelEffectsService } from '../../src/approvals/model-effects.js';
+import { checkModelOf, runModelCheck } from '../../src/model-versions/model-check.ctx.js';
+import { loadCheckPolicy } from '../../src/rules-policy/policy-read.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -265,6 +267,21 @@ describe('통합: 검수 기준 API(T-P3-302)', () => {
     expect(await run()).toContain('정의가 비어 있음'); // 기본 판 3 = 막음
     await save((x) => { x.modelInput.defEmpty = 'warn'; });
     expect(await run()).not.toContain('정의가 비어 있음');
+  });
+
+  it('[BH-approvals-173] 모델 확정 — 신청 뒤 사전에서 삭제된 용어(연결 끊김)는 조회 재검사에는 막음으로 세지만 승인은 막지 않는다(FB-4 F4-03)', async () => {
+    const area = await ensureArea(pg.owner.pool, { system: 'RPG' });
+    const attr = { id: 'g1', name: '없앤용어', phys: 'GONE_TERM', type: 'V', len: 10, pk: true, nn: true, desc: '삭제될 용어를 쓰는 속성', s: 'ok' };
+    const body = { schemaVer: 1, entities: [{ id: 'e1', name: '고객정보', phys: 'TB_GONE', desc: '고객의 기본 정보를 관리한다', attrs: [attr] }], relations: [], views: [], memos: [] };
+    const [s] = await q<{ id: string }>(`insert into model.snapshots (area_id, ver, hash, body, seq, by, check_ver) values ($1, 1, $2, $3, 1, 'rmod', 3) returning id`, [area, 'd'.repeat(64), JSON.stringify(body)]);
+    await q("insert into appr.documents (id, type, step, line, req, key, why, done_at) values ('DOC-G51', 'dict', 'done', '{da}', 'rmod', 'DOC-G51', '삭제', now())");
+    await q("insert into appr.doc_items (doc_id, key, seq, kind, op, item_id, item_ver, name, abbr, status) values ('DOC-G51', 'g', 1, 'term', 'delete', 'T-GONE-51', 1, '없앤용어', 'GONE_TERM', 'applied')");
+    const run = await runModelCheck(pg.db, checkModelOf(body), await loadCheckPolicy(pg.db), 'Oracle', { areaId: area });
+    const gone = run.result.items.filter((i) => i.code === 'attrGone');
+    expect(gone.map((i) => [i.lvl, i.en, i.a])).toEqual([['block', '고객정보', '없앤용어']]);
+    const r = await pg.db.transaction((tx) => new ModelEffectsService().recheckBeforeConfirm(tx, { id: 'REQ-G', area, modelVer: 1, snapshotId: s!.id, snapshotHash: 'd'.repeat(64) }));
+    const others = run.result.items.filter((i) => i.lvl === 'block' && i.code !== 'attrGone').map((i) => i.msg);
+    expect(r.ok ? [] : r.problems.map((p) => p.message)).toEqual(others);
   });
 
   it('변경 제안 — 누구나 보내고 자기 것만 본다, DA는 모두 보고 처리한다(한 번만) · 규칙은 바뀌지 않는다', async () => {

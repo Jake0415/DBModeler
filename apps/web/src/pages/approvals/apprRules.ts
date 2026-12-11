@@ -26,6 +26,8 @@ export interface ApprBatchRef {
   sub: { new: number; chg: number; pick: number; conflict: number; unuse: number; hold: number; ex: number };
 }
 export const batchOf = (d: object | null | undefined): ApprBatchRef | null => (d ? ((d as { batch?: ApprBatchRef | null }).batch ?? null) : null);
+/** 업로드 묶음(원본 · 반영본)을 볼 수 있나 — 올린 사람(= 신청자) 또는 excel.viewall(DA). 서버 dict-batch.sql과 같은 조건(BH-approvals-049) */
+export const canSeeBatch = (d: Pick<ApprovalDetail, 'req'>, me: Me, today: string): boolean => d.req === me.id || canNow(me, 'excel.viewall', today);
 /* ---------- 공통표준 신청 문서(T-P3-604) ---------- */
 /** 공통표준 신청 문서의 판 · 반영 상태(계약 ApprovalCommon). 다른 문서는 null */
 export const commonOf = (d: object | null | undefined): ApprovalCommon | null => (d as Pick<ApprovalSummary, 'common'> | null | undefined)?.common ?? null;

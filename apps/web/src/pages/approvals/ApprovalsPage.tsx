@@ -21,6 +21,8 @@ import { safeReturnTo } from '../../session/returnTo';
 import { Icon } from '../../shell/icons';
 import { usePageGuide } from '../../shell/PageGuide';
 import { useToast } from '../../shell/Toast';
+import { saveBlob } from '../ddl/outputsPort';
+import { dictBatchPort } from '../excel-import/dictBatchPort';
 import { useCurSystemEdit } from '../system/curSystem';
 import { useDocTitle } from '../useDocTitle';
 import {
@@ -70,6 +72,7 @@ import {
   type Marks,
   type NewBanner,
   batchOf,
+  canSeeBatch,
   dictRedoHref,
 } from './apprRules';
 import { ApproveDialog, RejectDialog, SelfDialog, WithdrawDialog } from './ApprDialogs';
@@ -372,6 +375,17 @@ export function ApprovalsPage() {
   const dlgRef = useRef(dlg);
   dlgRef.current = dlg;
   const running = useRef(false);
+  /** 반영본(새 버전 · ID가 들어간 편집용 엑셀) — 업로드 이력의 [반영본]과 같은 파일 */
+  const downloadApplied = async (b: { id: string; no: string }) => {
+    const r = await dictBatchPort(api).file(b.id, 'applied');
+    if (!r.ok) {
+      if (r.status === 401 || isPwChangeOnly(r.status, r.error)) return sessionNav(r);
+      return toast(failureSentence('반영본을 내려받지 못했습니다', r.error), 'danger');
+    }
+    const name = `반영본_${b.no}.xlsx`;
+    saveBlob(r.data, name);
+    toast(`${name}. 새 버전·ID가 들어간 편집용 엑셀`, 'info');
+  };
   const openLinked = (id: string) => void onFindRef.current(id);
   const run = async (kind: 'approve' | 'self' | 'reject' | 'withdraw', why: string, acked = false) => {
     if (!doc || busy || running.current || !dlg) return;
@@ -461,6 +475,9 @@ export function ApprovalsPage() {
       await qc.invalidateQueries({ queryKey: ['approvals', 'list'] });
       const result = resultText(kind, d, r.data, back, returned);
       const acts = resultActions(kind, d, r.data, st.box === 'queue' && kind !== 'withdraw').map((x) => ({ label: x.label, fn: () => void nav(x.to) }));
+      // 엑셀 일괄 문서 반영 — [반영본 내려받기](목업 935줄 · BH-approvals-122). 묶음을 볼 수 없는 결재자에게는 주지 않는다(서버 404)
+      const bt = (kind === 'approve' || kind === 'self') && r.data.step === 'done' && canSeeBatch(d, me, today) ? batchOf(d) : null;
+      if (bt) acts.push({ label: '반영본 내려받기', fn: () => void downloadApplied(bt) });
       if (st.box === 'queue' && kind !== 'withdraw') {
         const fresh = qc.getQueryData<BoxList>(apprKeys.box(me.id, 'queue'));
         const L = sortDocs(filterDocs((fresh?.items ?? []).filter((x) => x.id !== d.id), st), today);

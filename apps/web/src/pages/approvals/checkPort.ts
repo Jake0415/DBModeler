@@ -101,3 +101,9 @@ export function recheckResult(r: ApprovalRecheckDict): DictCheckResult {
 export function modelRecheckFails(d: Pick<ApprovalDetail, 'type' | 'recheck'>): number | null {
   return d.type === 'model' && d.recheck && 'model' in d.recheck ? d.recheck.model.block : null;
 }
+
+/** 표준 판정을 못 한 재검사(사전을 읽지 못함 — stdJudged false). 막음이 0건이어도 통과가 아니다: 승인하면 서버가 거부한다(model-effects recheckBeforeConfirm) */
+export function modelStdUnjudged(d: Pick<ApprovalDetail, 'type' | 'recheck'>): boolean {
+  return d.type === 'model' && !!d.recheck && 'model' in d.recheck && d.recheck.model.stdJudged === false;
+}
+export const STD_UNJUDGED = '표준 판정 불가';
