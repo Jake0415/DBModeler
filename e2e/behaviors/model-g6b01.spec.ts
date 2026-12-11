@@ -625,8 +625,7 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
   test('[BH-model-065] ‘미준수 <n>’ 클릭 — 미준수 속성이 있는 첫 엔터티로 이동(캔버스 가운데) · 선택 · 토스트', async ({ browser }) => {
     test.setTimeout(240_000);
     // 미준수 엔터티 둘 — ‘첫 엔터티’ = 모델 순서의 첫째(목업 model.html 2186줄 E.find(bad) → focusEnt).
-    // 제품의 모델 순서 = model-doc liveItems의 엔터티 id 순(snapshot.ts 107 sort(byId)) — id는 무작위라 그린 순서와 다를 수 있다(G6F35 수정 1: 그린 순서를 가정해 반반 확률로 실패하던 원인).
-    // 그래서 그린 뒤 id 순으로 첫째 · 나머지를 정하고, 나머지를 고른 상태에서 시작해 첫째로 ‘옮겨 가는지’ 본다.
+    // 모델 순서 = 만든 순서(목업의 E 배열 · F-821 — model-doc sortEntities의 생성 순번). 둘째로 그린 것을 고른 상태에서 시작해 첫째로 ‘옮겨 가는지’ 본다.
     const F = await mkArea('ERP', 'G6B01 미준수 이동 영역');
     const p = await openCtx(browser, 'tmod');
     await openModel(p, `area=${F}`);
@@ -634,11 +633,10 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
     await addAttr(p, ga, '비고가');
     const na = await drawEntityAt(p, 'G6B나엔터티', 0.85, 0.8);
     await addAttr(p, na, '비고나');
-    const [a, b] = [ga, na].sort();
-    const aName = a === ga ? 'G6B가엔터티' : 'G6B나엔터티';
+    const a = ga, b = na, aName = 'G6B가엔터티';
     await openModel(p, `area=${F}&focus=${b}`);
     await expect(node(p, b)).toHaveClass(/\bsel\b/);
-    await expect(nodes(p).first(), '캔버스 노드 순서 = 모델 순서(id 순)').toHaveAttribute('id', `n-${a}`);
+    await expect(nodes(p).first(), '캔버스 노드 순서 = 모델 순서(만든 순)').toHaveAttribute('id', `n-${a}`);
     // 준수율 막대의 ‘미준수 <n>’(목업 #jump-bad 2186) — 글자로만 찾으면 늦게 그려지는 다른 ‘미준수 n’(진행 띠 등)을 먼저 잡을 때가 있다(G6F35 전체 실행)
     await expect(p.locator('#jump-bad')).toHaveText(/^미준수 \d+$/, { timeout: 10_000 });
     await p.locator('#jump-bad').click();
@@ -705,7 +703,8 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
     const items = mod.locator('#dict .dict-item');
     await q.fill('번호');
     await expect(items).toHaveCount(80, { timeout: 15_000 });
-    await expect(mod.locator('#dict')).toContainText(/\d+건 중 80건 — 이름이나 약어를 더 입력하세요/);
+    // 서버는 1,000건까지만 센다 — 그보다 많은 ‘번호’는 ‘1,000건 이상 중 80건’(목업 model.html 219 · F-765 · F-878 · F-953)
+    await expect(mod.locator('#dict')).toContainText('1,000건 이상 중 80건 — 이름이나 약어를 더 입력하세요');
     for (const t of await items.locator('.l1 b').allTextContents()) expect(t, '용어명에 ‘번호’').toContain('번호');
     // 약어(소문자로 입력해도 대문자로 비교)
     const abbr = ((await items.first().locator('.l2').textContent()) ?? '').split(' · ')[0]!.trim();
