@@ -1,13 +1,13 @@
 /**
  * 컬럼에 연결한 코드 그룹의 사전 조회(T-P3-903 · MD-32) — 화면 모델 검증(rules modelCheck의 opts.codes)과 속성 상세의 경고가 같이 쓴다.
  * 문서가 가리키는 것만 묻는다: 코드 상세(이름 · 상태 · 도메인), 용어 상세(그 용어의 지금 도메인), 속성의 도메인 이름 → id.
- * 사라짐(codeGone)은 서버가 404로 답한 때만. 하나라도 읽지 못하면 실패다 — 사라졌다고도 통과라고도 하지 않고, 부르는 쪽이 실패를 알린다.
+ * 사라짐(codeGone)은 서버가 404 · 400으로 답한 때만. 그 밖에 하나라도 읽지 못하면 실패다 — 사라졌다고도 통과라고도 하지 않고, 부르는 쪽이 실패를 알린다.
  */
 import { useCallback, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { ApiClient } from '@neodb/api-client';
 import type { EntitySnap } from '@neodb/model-doc';
-import type { CodeGroupLookup } from '@neodb/rules';
+import { normalizeSearchQuery, type CodeGroupLookup } from '@neodb/rules';
 
 type Code = NonNullable<ReturnType<CodeGroupLookup['code']>>;
 type Dom = { id: string; name: string };
@@ -29,7 +29,9 @@ export function codeRefsOf(items: { entities: readonly EntitySnap[] } | null | u
 }
 
 const FAILED = '코드 그룹을 읽지 못했습니다';
-/** 사전에서 읽는다. 값 = 있음 · null = 사전에 없음(404). 하나라도 읽지 못하면 던진다 */
+/** 사전에 없다는 답 — 404, 그리고 형식 오류 400(사전에 있을 수 없는 값이라 다시 물어도 같다) */
+const absent = (status: number | undefined) => status === 404 || status === 400;
+/** 사전에서 읽는다. 값 = 있음 · null = 사전에 없음(absent). 하나라도 읽지 못하면 던진다 */
 export async function loadCodeLookup(api: ApiClient, refs: CodeRefs | null, signal?: AbortSignal): Promise<CodeGroupLookup | null> {
   if (!refs) return null;
   const opt = signal ? { signal } : {};
@@ -41,16 +43,19 @@ export async function loadCodeLookup(api: ApiClient, refs: CodeRefs | null, sign
     ...refs.codes.map(async (id) => {
       const r = await item('code', id);
       if (r?.ok) codes.set(id, { id, name: r.data.name, status: r.data.status === 'active' ? 'active' : 'retired', domainId: r.data.relations.domain?.id ?? null, domainName: r.data.relations.domain?.name ?? null });
-      else if (r?.status === 404) codes.set(id, null);
+      else if (absent(r?.status)) codes.set(id, null);
       else throw new Error(FAILED);
     }),
     ...refs.terms.map(async (id) => {
       const r = await item('term', id);
       if (r?.ok) terms.set(id, r.data.relations.domain ? { id: r.data.relations.domain.id, name: r.data.relations.domain.name } : null);
-      else if (r?.status !== 404) throw new Error(FAILED);
+      else if (!absent(r?.status)) throw new Error(FAILED);
     }),
     ...refs.doms.map(async (name) => {
+      // 모델 문서의 도메인 글은 길이 제한이 없다 — 사전 검색에 넣을 수 없는 글은 사전에 없는 도메인이다(묻지 않는다)
+      if (!normalizeSearchQuery(name).ok) return;
       const r = await api.call('dictionarySearchItems', { query: { q: name, kind: 'domain', limit: 50 }, ...opt }).catch(() => null);
+      if (absent(r?.status)) return;
       if (!r?.ok) throw new Error(FAILED);
       const d = r.data.items.find((x) => x.kind === 'domain' && (x.name === name || x.id === name));
       if (d) doms.set(name, { id: d.id, name: d.name });

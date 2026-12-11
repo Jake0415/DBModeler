@@ -93,6 +93,27 @@ describe('화면 검증 — opts.codes(서버 판정과 같게)', () => {
     await expect(codeItems({ codeId: 'C-1', dom: '여부C1' }, new Set(['C-1']))).rejects.toThrow();
     await expect(codeItems({ codeId: 'C-1', dom: '여부C1', term: 'T-1' }, new Set(['T-1']))).rejects.toThrow();
   });
+  it('사전 검색에 넣을 수 없는 도메인 글(100자 초과 · 제어 문자)은 묻지 않고 사전에 없는 도메인으로 본다(재리뷰 1)', async () => {
+    const asked: string[] = [];
+    const base = apiOf();
+    const api = { call: (op: string, x: { query?: { q?: string } }) => (asked.push(`${op}:${x.query?.q ?? ''}`), (base.call as (...a: unknown[]) => unknown)(op, x)) } as unknown as ApiClient;
+    for (const dom of ['가'.repeat(101), '코드\u0001C2']) {
+      const look = await loadCodeLookup(api, codeRefsOf(docWith({ codeId: 'C-1', dom })));
+      expect(look!.domain(dom)).toBeNull();
+      expect(look!.code('C-1')!.name).toBe('산출물유형');
+    }
+    expect(asked.filter((x) => x.startsWith('dictionarySearchItems'))).toEqual([]);
+    await loadCodeLookup(api, codeRefsOf(docWith({ codeId: 'C-1', dom: '가'.repeat(100) })));
+    expect(asked.filter((x) => x.startsWith('dictionarySearchItems'))).toHaveLength(1);
+  });
+  it('서버가 형식 오류(400)로 답하면 다시 시도할 실패가 아니다 — 없는 것으로 본다', async () => {
+    const at = (op400: string) =>
+      ({ call: async (op: string, x: { path?: { kind: string } }) => ((op === 'dictionarySearchItems' ? 'search' : x.path!.kind) === op400 ? { ok: false, status: 400, error: { code: 'VALIDATION_FORMAT', message: 'x' } } : (apiOf().call as (...a: unknown[]) => unknown)(op, x)) }) as unknown as ApiClient;
+    const refs = { codes: ['C-1'], terms: ['T-1'], doms: ['여부C1'] };
+    expect((await loadCodeLookup(at('search'), refs))!.domain('여부C1')).toBeNull();
+    expect((await loadCodeLookup(at('term'), refs))!.term('T-1')).toBeNull();
+    expect((await loadCodeLookup(at('code'), refs))!.code('C-1')).toBeNull();
+  });
   it('연결한 코드 그룹이 없으면 사전을 묻지 않는다 — 검사하지 않음', async () => {
     const items = docWith({ dom: '여부C1' });
     expect(codeRefsOf(items)).toBeNull();
@@ -102,23 +123,25 @@ describe('화면 검증 — opts.codes(서버 판정과 같게)', () => {
 
 /* ---------- 모델 검증 패널 · 확정 신청(수정 1 · 04) ---------- */
 describe('코드 그룹 조회가 늦거나 실패하면 통과로 보이지 않는다', () => {
-  const doc = () => {
+  const doc = (dom = '여부C1') => {
     const d = new Y.Doc();
-    transactAtomic(d, (w) => addEntity(w, { id: 'e1', name: '고객', phys: 'TB_CUST', desc: '서비스를 쓰는 고객 정보', attrs: [{ id: 'a1', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10, pk: true, nn: true, desc: '고객을 구별하는 번호', dom: '여부C1', codeId: 'C-1' } as never] }));
+    transactAtomic(d, (w) => addEntity(w, { id: 'e1', name: '고객', phys: 'TB_CUST', desc: '서비스를 쓰는 고객 정보', attrs: [{ id: 'a1', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10, pk: true, nn: true, desc: '고객을 구별하는 번호', dom, codeId: 'C-1' } as never] }));
     return liveItems(d);
   };
-  const setup = async (text: string) => {
+  const setup = async (text: string, dom?: string) => {
     const st = { fail: true, hold: null as Promise<void> | null };
     const f = fakeVersions(meOf('tmod'), {}, async (url) => {
       const p = new URL(url, 'http://x').pathname;
       if (p.endsWith('/cc-candidates')) return { status: 200, body: { items: [], defaultIds: [] } };
       if (p.endsWith('/std-align')) return { status: 200, body: { head: { state: 'fresh', basis: { srcSeq: 1_000_000_000 }, stale: false }, items: [], nextCursor: null } };
       if (p.startsWith('/api/v1/dictionary/')) await st.hold;
+      // 서버와 같이 100자를 넘는 검색어는 형식 오류
+      if ((new URL(url, 'http://x').searchParams.get('q') ?? '').length > 100) return { status: 400, body: { code: 'VALIDATION_FORMAT', message: 'x', field: 'q' } };
       return dict(url, st.fail ? new Set(['C-1']) : new Set()) ?? { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
     });
     f.docs.push({ doc: modelDoc({ id: 'AP-2026-0031' }), visible: true });
     return { st, f, go: async () => {
-      renderConfirm(meOf('tmod', '2026-12-08'), f.responder, { host: { items: doc() } });
+      renderConfirm(meOf('tmod', '2026-12-08'), f.responder, { host: { items: doc(dom) } });
       await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
       fireEvent.click(screen.getByText(text));
     } };
@@ -150,6 +173,15 @@ describe('코드 그룹 조회가 늦거나 실패하면 통과로 보이지 않
     expect(posts(x.f)).toBe(0);
     x.st.fail = false;
     fireEvent.click(again);
+    await waitFor(() => expect(posts(x.f)).toBe(1));
+  });
+  it('확정 신청 — 도메인 글이 100자를 넘는 컬럼이 있어도 막히지 않는다(재리뷰 1)', async () => {
+    const x = await setup('확정 신청 패널 열기', '가'.repeat(101));
+    x.st.fail = false;
+    await x.go();
+    await waitFor(() => expect(document.querySelector('#cf-why')).toBeTruthy());
+    fireEvent.change(document.querySelector('#cf-why')!, { target: { value: '사유' } });
+    fireEvent.click(document.querySelector('#cf-go')!);
     await waitFor(() => expect(posts(x.f)).toBe(1));
   });
   it('확정 신청 — 조회가 끝날 때까지 기다린다', async () => {
