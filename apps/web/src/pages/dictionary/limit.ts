@@ -7,20 +7,29 @@ export function makeLimit(max: number) {
   let active = 0;
   const queue: Array<() => void> = [];
   const next = () => {
-    if (active >= max) return;
-    const run = queue.shift();
-    if (run) run();
+    // 취소된 일은 자리를 쓰지 않으므로 이어서 다음 일을 꺼낸다 — 되부르면 대기열 길이만큼 호출 스택이 깊어진다(T-P3-115)
+    while (active < max) {
+      const run = queue.shift();
+      if (!run) return;
+      run();
+    }
   };
   return function limit<T>(job: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       const start = () => {
         if (signal?.aborted) {
           reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
-          next();
           return;
         }
         active++;
-        job()
+        // 동기로 던진 일도 거절된 일로 다뤄 자리(active)를 돌려준다
+        let running: Promise<T>;
+        try {
+          running = job();
+        } catch (e) {
+          running = Promise.reject(e);
+        }
+        running
           .then(resolve, reject)
           .finally(() => {
             active--;
