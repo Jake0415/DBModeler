@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { APIRequestContext, Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
-import { readyBatch, submitApi } from '../fixtures/dict-batch-data';
+import { approveAll, readyBatch, submitApi } from '../fixtures/dict-batch-data';
 import { WORD_HEAD, smallXlsx } from '../fixtures/dict-batch-xlsx';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { acct, apiLogin, expect, gotoIdle, importModel, makeSystem, ok, pageAs, requestDict, search, toastWith, waitUsage, type Found, type Item } from '../fixtures/p3cov-data';
@@ -310,14 +310,19 @@ test.describe('결재함', () => {
     await expect(check.getByRole('row').filter({ hasText: '모델 검증 막음' }).getByRole('cell')).toHaveText(['모델 검증 막음', '0건', '1건']);
     await expect(check.getByRole('row').filter({ hasText: '· 표준 막음' }).getByRole('cell').last()).toHaveText('1건');
     await expect(check).toContainText(/신청 뒤 삭제된 표준 1건/);
-    // 승인은 막지 않는다 — 확정본에 그대로 남는다(FB-4 F4-03)
-    const da = await apiLogin(base(), 'tda');
+    // 승인은 막지 않는다 — 결재선 끝까지 승인하면 확정되고 확정본에 그 속성이 그대로 남는다(FB-4 F4-03)
+    await approveAll(base(), docId);
+    const m2 = await apiLogin(base(), 'tmod');
     try {
-      const cur = await ok<{ rev: number }>(await da.get(`/api/v1/approvals/${docId}`), '문서');
-      const r = await da.post(`/api/v1/approvals/${docId}/approve`, { headers: { 'If-Match': String(cur.rev) }, data: {} });
-      expect(r.status(), await r.text()).toBe(200);
+      expect((await ok<{ step: string }>(await m2.get(`/api/v1/approvals/${docId}`), '문서')).step).toBe('done');
+      const v1 = (await versionsOf(m2, area2)).find((v) => v.ver === 1);
+      expect(v1?.state, '확정본 v1').toBe('confirmed');
+      type Snap = { body: { entities: Array<{ name: string; attrs: Array<{ name: string; phys: string; s?: string }> }> } };
+      const snap = await ok<Snap>(await m2.get(`/api/v1/areas/${area2}/versions/1/snapshot`), '확정 사본');
+      const attr = snap.body.entities.find((e) => e.name === '삼공비확정')?.attrs.find((a) => a.name === TU2.name);
+      expect(attr, '확정 사본의 속성 — 이름 · 물리명 · 표준 표시 그대로').toMatchObject({ name: TU2.name, phys: TU2.abbr, s: 'ok' });
     } finally {
-      await da.dispose();
+      await m2.dispose();
     }
   });
 });

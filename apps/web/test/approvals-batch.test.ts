@@ -102,6 +102,13 @@ describe('[BH-approvals-049] 머리 업로드 링크', () => {
     await waitFor(() => expect($('#pn-doc .rp-head')?.textContent).toContain('업로드 UP-2026-0007: 원본 파일은 올린 사람과 DA만 볼 수 있습니다'));
     expect(screen.queryByRole('link', { name: '업로드 UP-2026-0007' })).toBeNull();
   });
+  it('[BH-approvals-049] 그 밖의 사람에게는 항목 탭에도 번호만 — 링크 · 파일 이름 없음', async () => {
+    await open('/approvals?sel=REQ-2026-0016&box=all', 'town', [{ doc: D('tmodin'), boxes: ['queue'] }]);
+    await waitFor(() => expect($('#batch-sum')).not.toBeNull());
+    const last = [...$('#batch-sum')!.querySelectorAll('.mline')].at(-1)!;
+    expect([...last.children].map((c) => c.textContent)).toEqual(['2보류', '8제외', '업로드 UP-2026-0007']);
+    expect($('#pn-doc')!.querySelectorAll('a[href*="/uploads"]')).toHaveLength(0);
+  });
 });
 
 describe('[BH-approvals-122] 반영 알림의 [반영본 내려받기]', () => {

@@ -9,6 +9,7 @@ import { useApi } from '../../../context';
 import { Icon } from '../../../shell/icons';
 import { getSnapshot } from '../../model-confirm/modelVersionsPort';
 import { STEP_NAME, fmtAt, isLive, liveLinked } from '../apprRules';
+import { STD_UNJUDGED, modelStdUnjudged } from '../checkPort';
 import { diffLabel, doneLinks, exCount, modelHref, modelLinks } from './modelDocRules';
 import type { ModelDocInfo } from './useModelDocInfo';
 
@@ -211,6 +212,7 @@ function useSnapExCount(d: ApprovalDetail, info: ModelDocInfo | null): number | 
 export function ModelChecksTab({ d, info = null }: { d: ApprovalDetail; info?: ModelDocInfo | null }) {
   const ck = d.check;
   const re = d.recheck && 'model' in d.recheck ? d.recheck : null;
+  const unjudged = modelStdUnjudged(d);
   const atV = ck?.rulesVer ?? null;
   const curV = re?.rulesVer ?? null;
   // 신청 시점 막음 — 문서 check, 없으면 기존 미준수 집계(목업 466 atB = ck.block ?? snap.bad)
@@ -244,7 +246,7 @@ export function ModelChecksTab({ d, info = null }: { d: ApprovalDetail; info?: M
             <td>모델 검증 막음</td>
             <td>{atB != null ? `${atB}건` : '—'}</td>
             {re ? (
-              <td>{re.model.block ? <Tag k="err" t={`${re.model.block}건`} /> : <Tag k="ok" t="통과" />}</td>
+              <td>{re.model.block ? <Tag k="err" t={`${re.model.block}건`} /> : unjudged ? <Tag k="err" t={STD_UNJUDGED} /> : <Tag k="ok" t="통과" />}</td>
             ) : (
               <td rowSpan={2} className="caption muted">
                 검증 규칙 준비 중 — 승인 때 서버가 제출 사본을 다시 검사합니다
@@ -264,7 +266,7 @@ export function ModelChecksTab({ d, info = null }: { d: ApprovalDetail; info?: M
                 <tr key={g} className="ck-grp" data-grp={g}>
                   <td>· {lb} 막음</td>
                   <td>{at != null ? `${at}건` : g === 'sync' ? <span className="caption muted">신청 시점 동기화 기록 없음</span> : '—'}</td>
-                  <td>{now ? <Tag k="err" t={`${now}건`} /> : <Tag k="ok" t="통과" />}</td>
+                  <td>{now ? <Tag k="err" t={`${now}건`} /> : g === 'std' && unjudged ? <Tag k="err" t={STD_UNJUDGED} /> : <Tag k="ok" t="통과" />}</td>
                 </tr>
               );
             })}

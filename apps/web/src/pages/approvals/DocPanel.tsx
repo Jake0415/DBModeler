@@ -46,7 +46,7 @@ import { apprKeys } from './useAppr';
 import { canUser } from '@neodb/rules';
 import { useApi } from '../../context';
 import { canNow, meToActor, rulesCtxFor } from '../../session/access';
-import { modelRecheckFails, useDictCheck, type DictCheckView } from './checkPort';
+import { STD_UNJUDGED, modelRecheckFails, modelStdUnjudged, useDictCheck, type DictCheckView } from './checkPort';
 import { ImpactTab, OP_CLS, OP_NAME, hasImpact } from './impact';
 import { DiffDialog } from './model/DiffDialog';
 import { ModelChecksTab, ModelDoneLinks, ModelItemsTab, ModelLinkRow } from './model/ModelDocParts';
@@ -345,10 +345,12 @@ function BatchLink({ d, me, today }: { d: ApprovalDetail; me: Me; today: string 
 }
 
 /** 엑셀 일괄 문서 항목 탭 머리 두 줄(목업 512 ~ 513줄) — 신청 때 얼린 행 숫자 · 업로드 묶음 연결. 바구니 문서는 그리지 않는다 */
-function BatchSum({ d }: { d: ApprovalDetail }) {
+function BatchSum({ d, me, today }: { d: ApprovalDetail; me: Me; today: string }) {
   const b = batchOf(d);
   if (!b) return null;
   const L = batchLines(b);
+  // 머리(BatchLink)와 같은 조건 — 묶음을 볼 수 없는 사람에게는 번호만(링크 · 파일 이름 없음)
+  const see = canSeeBatch(d, me, today);
   return (
     <div id="batch-sum">
       <div className="mline">
@@ -366,10 +368,8 @@ function BatchSum({ d }: { d: ApprovalDetail }) {
             {l}
           </span>
         ))}
-        <span>
-          업로드 <Link to={`/uploads?sel=${encodeURIComponent(b.id)}`}>{b.no}</Link>
-        </span>
-        <span className="caption muted">{b.fileName}</span>
+        <span>업로드 {see ? <Link to={`/uploads?sel=${encodeURIComponent(b.id)}`}>{b.no}</Link> : b.no}</span>
+        {see && <span className="caption muted">{b.fileName}</span>}
       </div>
     </div>
   );
@@ -890,6 +890,10 @@ export function DocPanel(p: DocPanelProps) {
                   <button type="button" className="sumlink err" onClick={() => setTab('check')}>
                     검사 실패 {mFail}건
                   </button>
+                ) : modelStdUnjudged(d) ? (
+                  <button type="button" className="sumlink err" onClick={() => setTab('check')}>
+                    {STD_UNJUDGED}
+                  </button>
                 ) : (
                   <span>검사 통과</span>
                 )}
@@ -957,7 +961,7 @@ export function DocPanel(p: DocPanelProps) {
         <div className="pane on" role="tabpanel" id={`dp-${tab}`} aria-labelledby={`dt-${tab}`}>
           {tab === 'items' && info && <ModelItemsTab d={d} info={info} />}
           {tab === 'snapitems' && info && <SnapItemsTab d={d} info={info} />}
-          {tab === 'items' && !info && <BatchSum d={d} />}
+          {tab === 'items' && !info && <BatchSum d={d} me={p.me} today={p.today} />}
           {tab === 'items' && !info && (
             <Items
               d={d}
