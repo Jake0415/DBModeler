@@ -5,7 +5,7 @@
  * 상세를 아직 못 읽은 행은 넣지 않는다(서버가 신청 때 다시 막는다).
  */
 import { useQueries } from '@tanstack/react-query';
-import type { DictItemDetail } from '@neodb/api-client';
+import type { DictItemDetail, DictKind } from '@neodb/api-client';
 import { useApi } from '../../../context';
 import { ListError } from '../fail';
 import { detailLimit } from '../limit';
@@ -32,7 +32,8 @@ export function delStateOf(d: Pick<DictItemDetail, 'kind' | 'relations' | 'usage
 /** 행 key → 상태 */
 export function useDelStates(rows: readonly BasketRow[]): ReadonlyMap<string, DelState> {
   const api = useApi();
-  const dels = rows.filter((r) => r.op === 'delete' && r.id);
+  // 도메인분류는 삭제 신청이 없다(추가 · 변경 · 사용 중지만)
+  const dels = rows.filter((r): r is BasketRow & { kind: DictKind } => r.op === 'delete' && !!r.id && r.kind !== 'class');
   // 같은 항목이 두 행이면 질의는 하나 — useQueries는 같은 열쇠가 겹치면 경고한다
   const items = [...new Map(dels.map((r) => [`${r.kind}/${r.id}`, r])).entries()];
   const qs = useQueries({

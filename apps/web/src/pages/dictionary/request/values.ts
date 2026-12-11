@@ -106,8 +106,23 @@ function addAfter(kind: DictKind, vals: Readonly<Record<string, string>>): After
   return o;
 }
 
+/** 도메인분류 행 → 신청 값(계약 ClassFields) — 추가는 네 칸 모두, 변경은 바뀐 칸만, 사용 중지는 없음(사유는 항목 칸) */
+function classAfter(r: BasketRow): AfterValues | undefined {
+  const v = r.vals ?? {};
+  if (r.op === 'add') return { name: r.name, fw: v.fw ?? '', groupId: v.gid ?? '', description: v.desc ?? '' };
+  if (r.op !== 'change') return undefined;
+  const c = r.chg ?? {};
+  const o: AfterValues = {};
+  if (c['분류명']) o.name = c['분류명'][1];
+  if (c['연결 형식단어']) o.fw = c['연결 형식단어'][1];
+  if (c['도메인그룹'] && v.gid) o.groupId = v.gid;
+  if (c['설명']) o.description = c['설명'][1];
+  return o;
+}
+
 /** 행 → 신청 값. 변경은 바뀐 칸만(빈 값으로 바꾼 칸도 — 지우기), 신규는 빈 값 제외, 사용 중지 · 삭제는 사유(why — 서버는 모르는 칸이라 반영하지 않고 신청 기록에 남는다) */
 export function afterOf(r: BasketRow): AfterValues | undefined {
+  if (r.kind === 'class') return classAfter(r);
   let o: AfterValues = {};
   if (r.op === 'change') {
     for (const [l, [, v]] of Object.entries(r.chg ?? {})) o = { ...o, ...fieldAfter(l, v) };
