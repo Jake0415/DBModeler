@@ -229,7 +229,7 @@ describe('통합: 사전 신청 · 결재 규칙(T-P2-G6F11)', () => {
   it('[BH-approvals-114] 모델 문서 DA 승인도 제출 사본을 재검사 — 실패면 승인하지 않고 409 · 이력 recheck_fail(단계 da 그대로), 통과면 최종 단계로', async () => {
     const svc = api.app.get(ApprovalsService) as unknown as { model: ModelEffectsPort };
     const real = svc.model;
-    let next: ModelRecheckResult = { ok: false, problems: [{ key: '부서.부서유형', message: '연결한 용어 신청이 반려됨' }] };
+    let next: ModelRecheckResult = { ok: false, problems: [{ key: '부서.부서유형', message: '연결한 용어 신청이 반려됨' }, { key: 'sync', message: '물리에 반영 대기' }] };
     const calls: string[] = [];
     svc.model = { ...real, recheckBeforeConfirm: async (_tx, doc) => { calls.push(doc.id); return next; }, confirm: real.confirm.bind(real), backToEdit: real.backToEdit.bind(real) };
     try {
@@ -245,7 +245,10 @@ describe('통합: 사전 신청 · 결재 규칙(T-P2-G6F11)', () => {
       await pg.owner.db.insert(H).values({ docId: id, step: 'da', act: 'submit', who: 'tmod', why: '재검사 시험' });
       const r = await act('tda', id, 'approve');
       expect(r.status, r.raw).toBe(409);
-      expect(r.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { recheck: [{ key: '부서.부서유형', message: '연결한 용어 신청이 반려됨' }] } });
+      expect(r.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { recheck: [{ key: '부서.부서유형', message: '연결한 용어 신청이 반려됨' }, { key: 'sync' }] } });
+      // F-841 — 이력 사유 = 목업 approvals.html 895줄(알림과 같은 나눔). 무엇이 막았는지는 감사에 남긴다
+      expect((await getDoc('tda', id)).history as Array<{ act: string; why: string }>).toContainEqual(expect.objectContaining({ act: 'recheck_fail', why: '제출 모델 미준수 1건 · 논리 · 물리 미동기화 1건' }));
+      expect((await pg.owner.pool.query<{ why: string }>("select why from audit.events where act = '재검사 실패' and target like $1", ['%(' + id + ')'])).rows[0]!.why).toContain('연결한 용어 신청이 반려됨');
       expect(calls).toEqual([id]);
       expect((await getDoc('tda', id)).step).toBe('da');
       expect((await histOf(id)).map((h) => [h.act, h.step])).toEqual([['submit', 'da'], ['recheck_fail', 'da']]);

@@ -95,6 +95,12 @@ export function submitClash(names: readonly string[], keys: readonly string[]): 
   return new AppError(ERRORS.CONFLICT_DUPLICATE.status, 'CONFLICT_DUPLICATE', `다른 신청이 먼저 들어왔습니다 — ${names.join(', ')}. 그 항목을 바구니에서 빼고 다시 신청하세요`, 'items', { items: [...keys] });
 }
 const versText = (v: { submit: number; now: number }) => `신청 v${v.submit} · 판정 v${v.now}`;
+/** 모델 문서 재검사 실패 이력 사유(F-841 — 목업 approvals.html 895 ~ 896줄). 미동기화 나눔은 화면 알림(apps/web apprRules transitionFailure)과 같은 key 규칙 */
+export function modelRecheckWhy(problems: readonly ApplyProblem[]): string {
+  const sync = problems.filter((p) => /sync/i.test(p.key)).length;
+  const rest = problems.length - sync;
+  return `제출 모델 ${[rest ? `미준수 ${rest}건` : '', sync ? `논리 · 물리 미동기화 ${sync}건` : ''].filter(Boolean).join(' · ')}`;
+}
 /**
  * 분류 항목은 요청에 key가 없다(계약 ApprovalClassItem) — 항목 오류의 detail.items에서 그 항목만 key 대신 요청 items의 순번(0부터)을 싣는다.
  * 400 = { index, problems }(사전 항목은 { key, problems } 그대로), 409 = 순번 숫자(사전 항목은 key 글자 그대로).
@@ -895,9 +901,12 @@ export class ApprovalsService {
       /** 재검사 실패 — 반영 · 전이 없이 이력(recheck_fail) · 감사만 남긴다(단계 · rev 그대로, 목업 ‘재검사 실패. 승인 취소’) */
       const recheckFail = async (problems: ApplyProblem[], rulesVer: number | undefined) => {
         const vers = await this.rulesVers(tx, d, rulesVer);
-        const why = `${vers ? `${versText(vers)} — ` : ''}${problems.map((p) => `${p.key}: ${p.message}`).join(' · ') || '재검사 실패'}`.slice(0, 1000);
+        const head = vers ? `${versText(vers)} — ` : '';
+        const detail = `${head}${problems.map((p) => `${p.key}: ${p.message}`).join(' · ') || '재검사 실패'}`.slice(0, 1000);
+        // 모델 문서 이력은 화면 알림과 같은 요약(F-841 — 목업 approvals.html 895줄). 무엇이 막았는지는 감사에 그대로 남긴다
+        const why = d.type === 'model' && problems.length ? `${head}${modelRecheckWhy(problems)}` : detail;
         await tx.insert(H).values({ docId: d.id, step: d.step, act: 'recheck_fail', who: me.id, forId: r.forId, self: r.self, why });
-        await this.audit(tx, me, origin, { act: '재검사 실패', target: `${d.title}(${d.id})`, why, forId: r.forId }, '재검사 기록');
+        await this.audit(tx, me, origin, { act: '재검사 실패', target: `${d.title}(${d.id})`, why: detail, forId: r.forId }, '재검사 기록');
         return { recheck: problems, ...(vers ? { rulesVerAtSubmit: vers.submit, rulesVer: vers.now } : {}) };
       };
       const applyInput = () => ({
