@@ -1462,6 +1462,40 @@ export type CreateUserRequest = {
     viewWhy?: string | null;
 };
 
+export type DataType = {
+    ab: string;
+    arg: TypeArg;
+    at: string;
+    /**
+     * 등록자 이름
+     */
+    by: string;
+    dbms: Dbms | null;
+    description: string;
+    kind: TypeKind;
+    /**
+     * 새 축약명으로 옮겼으면 그 축약명
+     */
+    movedTo: string | null;
+    name: string;
+    phys: TypePhys;
+    rev: number;
+    /**
+     * '공통' 또는 시스템 코드
+     */
+    scope: string;
+    /**
+     * 시스템 전용이면 그 시스템 이름, 기관 공통이면 null
+     */
+    scopeName: string | null;
+    status: '사용' | '중지';
+    usage: TypeUseCount;
+    /**
+     * 등록 사유
+     */
+    why: string;
+};
+
 /**
  * 등록 뒤 변경 불가(‘MySQL / MariaDB’는 MySQL)
  */
@@ -6064,9 +6098,248 @@ export type TrashStaleConflict = {
     requestId?: string;
 };
 
+/**
+ * 길이 인자 — n 길이 · p,s 정밀도 · 소수점 · f 초 아래 자릿수 · '' 없음
+ */
+export type TypeArg = 'n' | 'p,s' | 'f' | '';
+
+export type TypeCreateConflict = IdempotencyKeyConflict | TypeStaleConflict | TypeDuplicateConflict | TypeStateConflict | SessionActorMismatchError;
+
+export type TypeCreateRequest = {
+    ab: string;
+    arg: TypeArg;
+    /**
+     * 대상 DBMS — DBMS 전용일 때만
+     */
+    dbms?: Dbms | null;
+    description: string;
+    kind: TypeKind;
+    name: string;
+    phys: TypePhys;
+    /**
+     * 이 등록으로 닫을 타입 추가 요청
+     */
+    requestId?: string | null;
+    /**
+     * 화면이 본 그 요청의 rev — requestId가 있으면 필수
+     */
+    requestRev?: number | null;
+    /**
+     * '공통' 또는 시스템 코드
+     */
+    scope: string;
+    why: string;
+};
+
+export type TypeDetail = {
+    /**
+     * 직접 고른 속성 ‘영역 · 엔터티.속성’
+     */
+    direct: Array<string>;
+    directCount: number;
+    /**
+     * 쓰는 도메인 이름 전부
+     */
+    domains: Array<string>;
+    log: Array<TypeLogEntry>;
+    partial: boolean;
+    systems: Array<TypeSystemState>;
+    /**
+     * 그 도메인을 쓰는 용어 수
+     */
+    terms: number;
+    type: DataType;
+};
+
+/**
+ * 축약명(ab · to) · 이름(name)이 이미 있다 — message = rules typeAbbrError · typeCreateProblems의 글
+ */
+export type TypeDuplicateConflict = {
+    code: 'CONFLICT_DUPLICATE';
+    field: 'ab' | 'name' | 'to';
+    message: string;
+    requestId?: string;
+};
+
+export type TypeEditConflict = TypeStaleConflict | TypeDuplicateConflict | TypeStateConflict | SessionActorMismatchError;
+
+export type TypeIdempotencyConflict = IdempotencyKeyConflict | SessionActorMismatchError;
+
+export type TypeImpact = {
+    attrs: number;
+    /**
+     * 새 이름이 이미 있는 도메인
+     */
+    conflicts: Array<string>;
+    direct: number;
+    domains: Array<string>;
+    nextVer: number;
+    partial: boolean;
+    renames: Array<TypeRename>;
+    systems: Array<{
+        blank: boolean;
+        code: string;
+        name: string;
+    }>;
+    terms: number;
+    ver: number;
+};
+
+export type TypeImpactRequest = {
+    act: 'add';
+    /**
+     * 대상 DBMS — DBMS 전용일 때만
+     */
+    dbms?: Dbms | null;
+    kind: TypeKind;
+    phys: TypePhys;
+    /**
+     * '공통' 또는 시스템 코드
+     */
+    scope: string;
+} | {
+    ab: string;
+    act: 'edit';
+    phys: TypePhys;
+} | {
+    ab: string;
+    act: 'move';
+    to: string;
+} | {
+    ab: string;
+    act: 'promote';
+    to: string;
+} | {
+    ab: string;
+    act: 'stop';
+};
+
+/**
+ * std 표준(1자) · add 추가 · dbms DBMS 전용(2 ~ 3자)
+ */
+export type TypeKind = 'std' | 'add' | 'dbms';
+
+export type TypeList = {
+    items: Array<DataType>;
+    /**
+     * 조회 범위 안만 셌다
+     */
+    partial: boolean;
+    /**
+     * 타입 규칙 판
+     */
+    ver: number;
+};
+
+export type TypeLogEntry = {
+    abs: Array<string>;
+    act: 'add' | 'edit' | 'move' | 'promote' | 'stop' | 'reuse' | 'map' | 'rename' | 'reject';
+    at: string;
+    by: {
+        id: string;
+        name: string | null;
+    };
+    id: number;
+    target: string;
+    ver: number;
+    why: string;
+};
+
+export type TypeLogPage = {
+    items: Array<TypeLogEntry>;
+    nextCursor: string | null;
+    ver: number;
+};
+
 export type TypeMapUpdate = {
     reason: string;
     rules: TypeRules;
+};
+
+export type TypeMoveRequest = {
+    to: string;
+    why: string;
+};
+
+export type TypeMoved = {
+    counts: {
+        /**
+         * 따라 바뀐 속성 — 볼 수 있는 것만
+         */
+        attrs: number;
+        domains: number;
+        terms: number;
+    };
+    from: string;
+    renames: Array<TypeRename>;
+    type: DataType;
+    ver: number;
+};
+
+/**
+ * DBMS → 물리 타입 틀(예 VARCHAR2(n)). 빈 칸은 싣지 않는다 — 그 DBMS는 ‘매핑 없음’
+ */
+export type TypePhys = {
+    MySQL?: string;
+    Oracle?: string;
+    PostgreSQL?: string;
+    Tibero?: string;
+};
+
+export type TypeRejectRequest = {
+    why: string;
+};
+
+export type TypeRename = {
+    from: string;
+    to: string;
+};
+
+export type TypeRequest = {
+    /**
+     * 등록된 축약명
+     */
+    ab: string | null;
+    at: string;
+    by: {
+        id: string;
+        name: string | null;
+    };
+    canHandle: boolean;
+    doneAt: string | null;
+    doneBy: {
+        id: string;
+        name: string | null;
+    } | null;
+    id: string;
+    phys: string;
+    rejectWhy: string | null;
+    rev: number;
+    /**
+     * open 대기 · registered 등록 · rejected 거절 · withdrawn 회수
+     */
+    state: 'open' | 'registered' | 'rejected' | 'withdrawn';
+    system: {
+        code: string;
+        name: string;
+    };
+    where: string;
+    why: string;
+};
+
+export type TypeRequestConflict = TypeStaleConflict | TypeStateConflict | SessionActorMismatchError;
+
+export type TypeRequestCreate = {
+    phys: string;
+    system: string;
+    where: string;
+    why: string;
+};
+
+export type TypeRequestList = {
+    items: Array<TypeRequest>;
+    open: number;
+    total: number;
 };
 
 export type TypeRule = {
@@ -6080,6 +6353,86 @@ export type TypeRule = {
  */
 export type TypeRules = {
     [key: string]: Array<TypeRule>;
+};
+
+export type TypeSaved = {
+    /**
+     * 매핑 없음으로 남은 시스템 코드(볼 수 있는 것)
+     */
+    noMap: Array<string>;
+    /**
+     * 첫 규칙을 새 물리 타입으로 바꾼 시스템 코드(볼 수 있는 것)
+     */
+    remapped: Array<string>;
+    /**
+     * 이 등록으로 닫은 요청
+     */
+    request: TypeRequest | null;
+    type: DataType;
+    /**
+     * 저장한 뒤의 판
+     */
+    ver: number;
+};
+
+/**
+ * 그사이 다른 사람이 바꿨다 — 지금 rev. 화면은 고치던 값을 남기고 다시 읽는다
+ */
+export type TypeStaleConflict = {
+    code: 'CONFLICT_STALE_REVISION';
+    detail: {
+        rev: number;
+    };
+    field?: string;
+    message: string;
+    requestId?: string;
+};
+
+/**
+ * @neodb/domain TYPE_CONFLICTS — message = TYPE_CONFLICT_MSG
+ */
+export type TypeStateConflict = {
+    code: 'CONFLICT_STATE';
+    detail: {
+        reason: 'in_use' | 'in_use_ab' | 'in_use_arg' | 'unused' | 'retired' | 'status' | 'moved' | 'dbms_promote' | 'std_promote' | 'domain_exists' | 'domain_reserved' | 'domain_common' | 'request_closed' | 'request_system';
+    };
+    field?: string;
+    message: string;
+    requestId?: string;
+};
+
+export type TypeStatusRequest = {
+    status: '사용' | '중지';
+    why: string;
+};
+
+export type TypeSystemState = {
+    code: string;
+    dbms: Dbms;
+    dbmsVersion: string;
+    name: string;
+    rules: Array<TypeRule>;
+    /**
+     * ok 규칙 있음 · no_map 매핑 없음 · not_target 대상 아님(rules typeStateOf)
+     */
+    state: 'ok' | 'no_map' | 'not_target';
+};
+
+export type TypeUpdateRequest = {
+    ab: string;
+    arg: TypeArg;
+    description: string;
+    name: string;
+    phys: TypePhys;
+    why: string;
+};
+
+/**
+ * 쓰는 곳 — 볼 수 있는 시스템만(R-28)
+ */
+export type TypeUseCount = {
+    attrs: number;
+    domains: number;
 };
 
 /**
@@ -13416,6 +13769,746 @@ export type TypesUpdateSystemMapResponses = {
 };
 
 export type TypesUpdateSystemMapResponse = TypesUpdateSystemMapResponses[keyof TypesUpdateSystemMapResponses];
+
+export type TypesPreviewImpactData = {
+    body: TypeImpactRequest;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/type-impacts';
+};
+
+export type TypesPreviewImpactErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH
+     */
+    409: SessionActorMismatchError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type TypesPreviewImpactError = TypesPreviewImpactErrors[keyof TypesPreviewImpactErrors];
+
+export type TypesPreviewImpactResponses = {
+    /**
+     * 성공
+     */
+    200: TypeImpact;
+};
+
+export type TypesPreviewImpactResponse = TypesPreviewImpactResponses[keyof TypesPreviewImpactResponses];
+
+export type TypesListLogData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * 앞 응답의 nextCursor. 첫 쪽은 비운다
+         */
+        cursor?: string;
+        limit?: number;
+    };
+    url: '/api/v1/type-log';
+};
+
+export type TypesListLogErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type TypesListLogError = TypesListLogErrors[keyof TypesListLogErrors];
+
+export type TypesListLogResponses = {
+    /**
+     * 성공
+     */
+    200: TypeLogPage;
+};
+
+export type TypesListLogResponse = TypesListLogResponses[keyof TypesListLogResponses];
+
+export type TypeRequestsListData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/type-requests';
+};
+
+export type TypeRequestsListErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type TypeRequestsListError = TypeRequestsListErrors[keyof TypeRequestsListErrors];
+
+export type TypeRequestsListResponses = {
+    /**
+     * 성공
+     */
+    200: TypeRequestList;
+};
+
+export type TypeRequestsListResponse = TypeRequestsListResponses[keyof TypeRequestsListResponses];
+
+export type TypeRequestsCreateData = {
+    body: TypeRequestCreate;
+    headers: {
+        /**
+         * 같은 요청 재시도를 한 번만 처리하는 키(@neodb/domain isIdempotencyKey)
+         */
+        'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/type-requests';
+};
+
+export type TypeRequestsCreateErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE
+     */
+    409: TypeIdempotencyConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type TypeRequestsCreateError = TypeRequestsCreateErrors[keyof TypeRequestsCreateErrors];
+
+export type TypeRequestsCreateResponses = {
+    /**
+     * 성공
+     */
+    201: TypeRequest;
+};
+
+export type TypeRequestsCreateResponse = TypeRequestsCreateResponses[keyof TypeRequestsCreateResponses];
+
+export type TypeRequestsRejectData = {
+    body: TypeRejectRequest;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag. 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 요청 번호
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/type-requests/{id}/reject';
+};
+
+export type TypeRequestsRejectErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: TypeRequestConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type TypeRequestsRejectError = TypeRequestsRejectErrors[keyof TypeRequestsRejectErrors];
+
+export type TypeRequestsRejectResponses = {
+    /**
+     * 성공
+     */
+    200: TypeRequest;
+};
+
+export type TypeRequestsRejectResponse = TypeRequestsRejectResponses[keyof TypeRequestsRejectResponses];
+
+export type TypeRequestsWithdrawData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag. 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 요청 번호
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/type-requests/{id}/withdraw';
+};
+
+export type TypeRequestsWithdrawErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: TypeRequestConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type TypeRequestsWithdrawError = TypeRequestsWithdrawErrors[keyof TypeRequestsWithdrawErrors];
+
+export type TypeRequestsWithdrawResponses = {
+    /**
+     * 성공
+     */
+    200: TypeRequest;
+};
+
+export type TypeRequestsWithdrawResponse = TypeRequestsWithdrawResponses[keyof TypeRequestsWithdrawResponses];
+
+export type TypesListData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/types';
+};
+
+export type TypesListErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type TypesListError = TypesListErrors[keyof TypesListErrors];
+
+export type TypesListResponses = {
+    /**
+     * 성공
+     */
+    200: TypeList;
+};
+
+export type TypesListResponse = TypesListResponses[keyof TypesListResponses];
+
+export type TypesCreateData = {
+    body: TypeCreateRequest;
+    headers: {
+        /**
+         * 같은 요청 재시도를 한 번만 처리하는 키(@neodb/domain isIdempotencyKey)
+         */
+        'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/types';
+};
+
+export type TypesCreateErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE
+     */
+    409: TypeCreateConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type TypesCreateError = TypesCreateErrors[keyof TypesCreateErrors];
+
+export type TypesCreateResponses = {
+    /**
+     * 성공
+     */
+    201: TypeSaved;
+};
+
+export type TypesCreateResponse = TypesCreateResponses[keyof TypesCreateResponses];
+
+export type TypesGetData = {
+    body?: never;
+    path: {
+        /**
+         * 축약명
+         */
+        ab: string;
+    };
+    query?: never;
+    url: '/api/v1/types/{ab}';
+};
+
+export type TypesGetErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type TypesGetError = TypesGetErrors[keyof TypesGetErrors];
+
+export type TypesGetResponses = {
+    /**
+     * 성공
+     */
+    200: TypeDetail;
+};
+
+export type TypesGetResponse = TypesGetResponses[keyof TypesGetResponses];
+
+export type TypesUpdateData = {
+    body: TypeUpdateRequest;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag. 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 축약명
+         */
+        ab: string;
+    };
+    query?: never;
+    url: '/api/v1/types/{ab}';
+};
+
+export type TypesUpdateErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE
+     */
+    409: TypeEditConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type TypesUpdateError = TypesUpdateErrors[keyof TypesUpdateErrors];
+
+export type TypesUpdateResponses = {
+    /**
+     * 성공
+     */
+    200: TypeSaved;
+};
+
+export type TypesUpdateResponse = TypesUpdateResponses[keyof TypesUpdateResponses];
+
+export type TypesMoveData = {
+    body: TypeMoveRequest;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag. 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 축약명
+         */
+        ab: string;
+    };
+    query?: never;
+    url: '/api/v1/types/{ab}/move';
+};
+
+export type TypesMoveErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE
+     */
+    409: TypeEditConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type TypesMoveError = TypesMoveErrors[keyof TypesMoveErrors];
+
+export type TypesMoveResponses = {
+    /**
+     * 성공
+     */
+    200: TypeMoved;
+};
+
+export type TypesMoveResponse = TypesMoveResponses[keyof TypesMoveResponses];
+
+export type TypesPromoteData = {
+    body: TypeMoveRequest;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag. 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 축약명
+         */
+        ab: string;
+    };
+    query?: never;
+    url: '/api/v1/types/{ab}/promote';
+};
+
+export type TypesPromoteErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE
+     */
+    409: TypeEditConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type TypesPromoteError = TypesPromoteErrors[keyof TypesPromoteErrors];
+
+export type TypesPromoteResponses = {
+    /**
+     * 성공
+     */
+    200: TypeMoved;
+};
+
+export type TypesPromoteResponse = TypesPromoteResponses[keyof TypesPromoteResponses];
+
+export type TypesSetStatusData = {
+    body: TypeStatusRequest;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag. 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 축약명
+         */
+        ab: string;
+    };
+    query?: never;
+    url: '/api/v1/types/{ab}/status';
+};
+
+export type TypesSetStatusErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE
+     */
+    409: TypeEditConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type TypesSetStatusError = TypesSetStatusErrors[keyof TypesSetStatusErrors];
+
+export type TypesSetStatusResponses = {
+    /**
+     * 성공
+     */
+    200: TypeSaved;
+};
+
+export type TypesSetStatusResponse = TypesSetStatusResponses[keyof TypesSetStatusResponses];
 
 export type IamListUsersData = {
     body?: never;

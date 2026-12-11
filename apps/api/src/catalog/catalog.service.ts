@@ -1,13 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm';
-import { insertAudit, schema, workOfRow, type DbTx, type WorkRow } from '@neodb/db';
-import { ROLE_NAME, type Actor, type ModelerCandidateList, type AuditValues, type Dbms, type LogicalType, type ModelVersionState, type NamingTemplate, type Role, type TypeMap, type WorkReviewStep, type WorkState } from '@neodb/domain';
-import { canUser, defaultTypeMap, defaultTypeRules, denyCodeOf, lookupDenyCode, namingPreview, permOf, systemEditorCount, typeFits, typeRulesError, visibleSystems, type NamingSample, type PermId, type RulesCtx } from '@neodb/rules';
+import { appendTypeLog, insertAudit, schema, workOfRow, type DbTx, type WorkRow } from '@neodb/db';
+import { ROLE_NAME, typeAuditAct, type Actor, type ModelerCandidateList, type AuditValues, type Dbms, type LogicalType, type ModelVersionState, type NamingTemplate, type Role, type TypeMap, type WorkReviewStep, type WorkState } from '@neodb/domain';
+import { canUser, defaultTypeMap, defaultTypeRules, denyCodeOf, lookupDenyCode, namingPreview, permOf, systemEditorCount, typeFits, typeRulesError, typeRulesText, visibleSystems, type NamingSample, type PermId, type RulesCtx } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { loadRulesCtx } from '../approvals/approvals.sql.js';
 import { areaWorkFields } from '../model-versions/area-work.sql.js';
+import { loadLogicalTypes } from '../types/type-rows.js';
+import { lockTypeRules } from '../types/types.sql.js';
 import { isModelerCandidate, modelerCandidatesOf } from './modeler-candidates.js';
 import {
   areaIdOrNull, badFormat, encodeCursor, parseAreaCreate, parseAreaUpdate, parseIfMatch, parseListQuery, parseNamingPreview, parseSystemCreate,
@@ -17,7 +19,7 @@ import {
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(세션이 없으면 null) */
 export interface WriteOrigin { ip: string | null; rev: number | null }
 
-const SYS = schema.systems, AREA = schema.areas, MV = schema.modelVersions, NT = schema.namingTemplates, LT = schema.logicalTypes, TM = schema.typeMaps;
+const SYS = schema.systems, AREA = schema.areas, MV = schema.modelVersions, NT = schema.namingTemplates, TM = schema.typeMaps;
 const U = schema.users, UR = schema.userRoles, US = schema.userSystems;
 
 /** 응답 모양(계약 조각 System · Area · ModelVersion · SystemTypeMap) */
@@ -246,11 +248,12 @@ export class CatalogService {
     const s = parseSystemCreate(body);
     return this.write(actor, origin, 'settings', async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('catalog.systems'))`);
+      await lockTypeRules(tx); // 기본 매핑을 만드는 동안 타입이 바뀌지 않게(T-P3-402)
       return { system: null, locked: null };
     }, async (tx) => {
       await this.assertSystemUnique(tx, { code: s.code, name: s.name });
       await tx.insert(SYS).values({ code: s.code, name: s.name, description: s.description, dbms: s.dbms, dbmsVersion: s.dbmsVersion, schemaName: s.schema, finalModel: s.finalModel, createdBy: actor.id });
-      const types = await this.logicalTypes(tx);
+      const types = await loadLogicalTypes(tx);
       await tx.insert(TM).values({ systemCode: s.code, rules: defaultTypeMap(s.dbms, types), updatedBy: actor.id });
       const db = `${s.dbms} ${s.dbmsVersion}`.trim();
       await this.audit(tx, actor, origin, {
@@ -484,19 +487,11 @@ export class CatalogService {
 
   // ---- 타입 매핑
 
-  private async logicalTypes(db: Db | DbTx): Promise<LogicalType[]> {
-    const rows = await db.select().from(LT).orderBy(asc(LT.ab));
-    return rows.map((r) => ({
-      ab: r.ab, name: r.name, arg: r.arg, kind: r.kind, scope: r.scope, status: r.status, ...(r.dbms ? { dbms: r.dbms } : {}),
-      ...(r.phys ? { phys: r.phys as LogicalType['phys'] } : {}), description: r.description,
-    }));
-  }
-
   private async typeMapOf(db: Db | DbTx, code: string): Promise<TypeMapDto> {
     const [s] = await db.select({ dbms: SYS.dbms }).from(SYS).where(eq(SYS.code, code));
     if (!s) throw notFound();
     const [m] = await db.select({ rules: TM.rules, rev: TM.rev }).from(TM).where(eq(TM.systemCode, code));
-    const fit = (await this.logicalTypes(db)).filter((t) => typeFits(t, code, s.dbms));
+    const fit = (await loadLogicalTypes(db)).filter((t) => typeFits(t, code, s.dbms));
     const stored = (m?.rules ?? {}) as TypeMap;
     const rules: TypeMap = {};
     for (const t of fit) rules[t.ab] = stored[t.ab] ?? defaultTypeRules(s.dbms, t);
@@ -513,7 +508,7 @@ export class CatalogService {
 
   /**
    * 시스템 타입 매핑 수정(type.map — DA · 담당 시스템) — 사유 필수 · If-Match rev. 키는 이 시스템에 쓰는 논리 타입만(아니면 400 field = 축약명),
-   * 규칙 검사 rules.typeRulesError(실패 400 VALIDATION_FORMAT field = 축약명, detail.reason). 보낸 칸만 바꾸고 나머지는 저장된 값 그대로. 감사 ‘데이터 타입 — 시스템 매핑 변경’.
+   * 규칙 검사 rules.typeRulesError(실패 400 VALIDATION_FORMAT field = 축약명, detail.reason). 보낸 칸만 바꾸고 나머지는 저장된 값 그대로. 변경 기록(판 +1) · 감사 ‘데이터 타입 — 시스템 매핑 저장’.
    */
   async updateTypeMap(actor: Actor, rawCode: string, ifMatch: string | undefined, body: unknown, origin: WriteOrigin): Promise<TypeMapDto> {
     const code = await this.systemGate(actor, 'type.map', systemCodeOrNull(rawCode), '타입 매핑 수정');
@@ -521,13 +516,15 @@ export class CatalogService {
     const p = parseTypeMapUpdate(body);
     return this.write(actor, origin, 'type.map', async (tx) => {
       // 업무 잠금(TP2404-R1-02) — 시스템 행 잠금으로 매핑 행이 없는 경우까지 직렬화. 행 만들기(ON CONFLICT)는 실행자 재검사 뒤 fn에서
+      // 타입 규칙 잠금이 먼저(T-P3-402) — 타입 저장(잠금 → 매핑 행)과 같은 순서라야 교착하지 않는다
+      await lockTypeRules(tx);
       const s = await this.lockSystem(tx, code, false);
       const [row] = await tx.select({ rules: TM.rules, rev: TM.rev }).from(TM).where(eq(TM.systemCode, code)).for('update');
       return { system: code, locked: { rules: row?.rules ?? {}, rev: row?.rev ?? 1, missing: !row, dbms: s.dbms } };
     }, async (tx, locked) => {
       const s = { dbms: locked.dbms };
       if (locked.rev !== rev) throw stale();
-      const fit = new Map((await this.logicalTypes(tx)).filter((t) => typeFits(t, code, s.dbms)).map((t) => [t.ab, t]));
+      const fit = new Map((await loadLogicalTypes(tx)).filter((t) => typeFits(t, code, s.dbms)).map((t) => [t.ab, t]));
       for (const [ab, list] of Object.entries(p.rules)) {
         const t = fit.get(ab);
         if (!t) throw badFormat(ab, '이 시스템에 쓰지 않는 논리 타입입니다');
@@ -539,8 +536,14 @@ export class CatalogService {
       if (!changed.length) return this.typeMapOf(tx, code);
       if (locked.missing) await tx.insert(TM).values({ systemCode: code, rules: {} }).onConflictDoNothing();
       await tx.update(TM).set({ rules: { ...before, ...p.rules }, rev: locked.rev + 1, updatedAt: new Date(), updatedBy: actor.id }).where(eq(TM.systemCode, code));
+      // 변경 기록(T-P3-402 · D-110 3) — 매핑 저장도 타입 규칙 판을 올린다. 사유 칸은 ‘전 → 후’
+      const text = (ab: string, rules: TypeMap[string] | undefined) => typeRulesText(fit.get(ab)!, rules ?? defaultTypeRules(s.dbms, fit.get(ab)!));
+      await appendTypeLog(tx, {
+        act: 'map', abs: changed, systemCode: code, target: `${code} · ${changed.join(', ')}`, why: changed.map((ab) => `${ab} ${text(ab, before[ab])} → ${text(ab, p.rules[ab])}`).join(' · '),
+        detail: { reason: p.reason }, who: actor.id, whoName: actor.name,
+      });
       await this.audit(tx, actor, origin, {
-        act: '데이터 타입 — 시스템 매핑 변경', target: `${code} · ${changed.join(', ')}`, why: p.reason, sysCode: code,
+        act: typeAuditAct('map'), target: `${code} · ${changed.join(', ')}`, why: p.reason, sysCode: code,
         before: Object.fromEntries(changed.map((ab) => [ab, (before[ab] ?? null) as unknown as AuditValues[string]])),
         after: Object.fromEntries(changed.map((ab) => [ab, p.rules[ab] as unknown as AuditValues[string]])),
       }, '저장하');
