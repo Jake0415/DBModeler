@@ -669,6 +669,7 @@ function SystemHome({ system }: { system: System }) {
                     </td>
                     <td>
                       <span className={`badge${b.cls ? ` ${b.cls}` : ''}`}>{b.t}</span>
+                      {b.ws === 'review' && a.reviewDocId && <div className="caption faint mono">{a.reviewDocId}</div>}
                       {b.sub && <div className="caption faint">{b.sub}</div>}
                     </td>
                     <td className="mono">

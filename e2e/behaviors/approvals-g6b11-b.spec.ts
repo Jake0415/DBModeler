@@ -123,13 +123,16 @@ async function submitDoc(page: Page, why: string): Promise<string> {
   /** 다시 눌러야 하는 상태 — 빈 중복 사유 칸이 떴거나 버튼이 ‘경고 확인 …’으로 바뀜 */
   const needsClick = async (before: string) => {
     if (res) return false;
-    if ((await dup.isVisible().catch(() => false)) && !(await dup.inputValue().catch(() => 'x'))) return true;
-    const t = (await go.textContent().catch(() => '')) ?? '';
-    return t !== before && /경고 확인/.test(t) && (await go.isEnabled().catch(() => false));
+    if ((await dup.isVisible().catch(() => false)) && !(await dup.inputValue({ timeout: 1_000 }).catch(() => 'x'))) return true;
+    const t = (await go.textContent({ timeout: 1_000 }).catch(() => '')) ?? '';
+    return t !== before && /경고 확인/.test(t) && (await go.isEnabled({ timeout: 1_000 }).catch(() => false));
   };
   for (let i = 0; i < 3 && !res; i++) {
-    if ((await dup.isVisible()) && !(await dup.inputValue())) await dup.fill('시험용 새 단어');
-    await expect(go).toBeEnabled({ timeout: 15_000 });
+    // 서버 미리 검사가 늦게 와서 중복 사유 칸이 나중에 뜰 수 있다 — 누를 수 있을 때까지 빈 칸이면 채운다
+    await expect(async () => {
+      if ((await dup.isVisible()) && !(await dup.inputValue())) await dup.fill('시험용 새 단어', { timeout: 2_000 });
+      await expect(go).toBeEnabled({ timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
     const before = (await go.textContent()) ?? '';
     await go.click();
     // 응답이 오거나 · 다시 눌러야 하는 상태가 될 때까지
@@ -150,6 +153,12 @@ async function submitDoc(page: Page, why: string): Promise<string> {
 }
 /** 용어 신청(사전 화면 · 용어 폼 — 이름을 넣으면 단어 분해로 약어가 채워짐) */
 async function requestTerm(p: Page, name: string, abbr: string, dom: string, why: string): Promise<string> {
+  // 앞에서 반려한 같은 이름(C의 t3 부서구분코드)이 바구니로 돌아와(basketRestore) 새로 담는 행과 합쳐지지 않게, 지금까지의 내 신청을 ‘돌려받음’으로 표시한다(신청자 = tmod)
+  const mine = await p.request.get('/api/v1/approvals?box=mine&type=dict&limit=200');
+  expect(mine.status(), '내 신청 목록').toBe(200);
+  const list = ((await mine.json()) as { items: Array<{ id: string; rev: number }> }).items;
+  const mark = JSON.stringify(Object.fromEntries(list.map((d) => [d.id, { rev: d.rev, keys: [] }])));
+  await p.addInitScript(([k, v]) => localStorage.setItem(k!, v!), ['neodb-basket-restored:tmod', mark]);
   await p.goto('/dictionary');
   const panel = p.getByRole('complementary', { name: '바구니 · 신청하기' });
   if (!(await panel.isVisible())) await p.locator('#b-req').click();
