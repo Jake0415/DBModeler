@@ -7,6 +7,7 @@ import { renderApp } from './render';
 import { fakeAuth } from './authServer';
 import { meOf } from './fixtures';
 import { detailOf, fakeDict, searchItem } from './dictServer';
+import { delStateOf } from '../src/pages/dictionary/request/delState';
 import { pickWhy, pickable } from '../src/pages/dictionary/rowView';
 
 configure({ asyncUtilTimeout: 4000 });
@@ -216,6 +217,64 @@ describe('공표 창', () => {
     fireEvent.click(await screen.findByRole('button', { name: '공표' }));
     expect((await screen.findByRole('alert')).textContent).toContain('불러오지 못했습니다');
     expect(screen.queryByRole('dialog', { name: /차 공표$/ })).toBeNull();
+  });
+});
+
+describe('다른 탭에서 사용자가 바뀜', () => {
+  it('[BH-dictionary-012] 공표 · 영구 삭제 — 보내지 않고 알림 + [새로고침]', async () => {
+    const text = /^다른 탭에서 사용자가 바뀌었습니다\(지금 .+\) — 새로고침한 뒤 다시 처리하세요$/;
+    for (const which of ['공표', '영구 삭제']) {
+      let other = false;
+      const s = server('tda', { publish: () => ok({}), purge: () => ok({}) });
+      renderApp('/dictionary?all=1&sel=word%2FW-9', (url, init) => (other && url.endsWith('/api/v1/auth/me') ? ok(meOf('tmulti')) : s.responder(url, init)));
+      if (which === '공표') {
+        const d = await openPub();
+        why(d, '정기');
+        other = true;
+        fireEvent.click(go(d));
+      } else {
+        fireEvent.click(await screen.findByRole('button', { name: '영구 삭제' }));
+        fireEvent.change(await screen.findByLabelText(/^확인하려면 이름/), { target: { value: '결과물품' } });
+        fireEvent.change(screen.getByLabelText('사유 *'), { target: { value: '정리' } });
+        other = true;
+        fireEvent.click(document.querySelector('#pg-go')!);
+      }
+      expect(await screen.findByText(text), which).toBeTruthy();
+      expect(screen.getByRole('button', { name: '새로고침' })).toBeTruthy();
+      expect(s.sent, which).toEqual([]);
+      cleanup();
+    }
+  });
+});
+
+describe('바구니 삭제 행', () => {
+  it('[BH-dictionary-178] 참조가 남은 단어 · 도메인 · 코드는 block, 모델에서 쓰는 용어는 연결 끊김 경고(작업본 · 결재 중 · 확정본)', () => {
+    const rel0 = { items: [], total: 0 };
+    expect(delStateOf(detailOf('word', { relations: { words: rel0, terms: { items: [], total: 2 }, domain: null, codes: rel0 } })).block).toContain('용어 2개');
+    expect(delStateOf(detailOf('word'))).toEqual({});
+    expect(delStateOf(detailOf('code', { usageTotal: 3 })).block).toContain('모델 3곳');
+    expect(delStateOf(detailOf('code'))).toEqual({});
+    expect(delStateOf(detailOf('term', { usageSplit: { work: 2, review: 1, confirmed: 0 } }))).toEqual({ warn: '연결 끊김 경고 · 작업본 2곳 · 결재 중 1건 · 확정본 0버전' });
+    expect(delStateOf(detailOf('term'))).toEqual({});
+  });
+  it('[BH-dictionary-178][BH-dictionary-189] 담은 뒤 참조가 생긴 단어 — ‘삭제 불가’(빨강 + 이유) · [신청하기] 흐림 + 이유', async () => {
+    const rel0 = { items: [], total: 0 };
+    const used = detailOf('word', { id: 'W-1', name: '고객', relations: { words: rel0, terms: { items: [], total: 0 }, domain: null, codes: rel0 } });
+    const s = server('tmod', {}, [used]);
+    renderApp('/dictionary?all=1&sel=word%2FW-1', s.responder);
+    fireEvent.click(await screen.findByRole('button', { name: '삭제 담기' }));
+    const input = await screen.findByLabelText('고객 삭제 사유');
+    expect(document.querySelector('#rq-go')?.getAttribute('title')).toBe('사용 중지 · 삭제 사유를 입력하세요');
+    cleanup();
+    used.relations.terms.total = 2;
+    renderApp('/dictionary?basket=1', s.responder);
+    const b = await screen.findByText('삭제 불가');
+    expect(b.className).toBe('badge b-danger');
+    expect(b.getAttribute('title')).toContain('용어 2개');
+    fireEvent.change(await screen.findByLabelText('고객 삭제 사유'), { target: { value: '안 씀' } });
+    await waitFor(() => expect(document.querySelector('#rq-go')?.getAttribute('title')).toBe('참조가 남은 단어 · 도메인 · 코드는 삭제할 수 없습니다 — 사용 중지로 바꾸세요'));
+    expect((document.querySelector('#rq-go') as HTMLButtonElement).disabled).toBe(true);
+    expect(input).toBeTruthy();
   });
 });
 

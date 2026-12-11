@@ -179,6 +179,15 @@ describe('공표 행 · ?pub=', () => {
     await waitFor(() => expect(head()).toContain('최근 30일'));
     expect(head()).not.toContain('제정 3차');
   });
+  it('[BH-dict-history-021] #pub-으로 열었어도 [표시 지우기]면 해시까지 지워지고 기본 조건으로', async () => {
+    const focus = { round: 3, at: '2026-12-02T01:00:00.000Z', by: { id: 'tda', name: 'DA' }, changes: 1, inList: true };
+    renderApp('/dict-history#pub-3', server('tda', { list: (q) => ({ status: 200, body: page({ publishRows: [pubRow()], focus: q.get('pub') ? focus : null }) }) }).responder);
+    fireEvent.click(await screen.findByRole('link', { name: '표시 지우기' }));
+    await waitFor(() => expect(head()).not.toContain('제정 3차'));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(location()).toBe('/dict-history');
+    expect(head()).toContain('최근 30일');
+  });
   it('[BH-dict-history-021] 공표 행이 목록에 없으면 그 차수의 변경 행을, 둘 다 없으면 안내만', async () => {
     const focus = { round: 3, at: '2026-12-02T01:00:00.000Z', by: { id: 'tda', name: 'DA' }, changes: 1, inList: false };
     renderApp('/dict-history#pub-3', server('tda', { list: () => ({ status: 200, body: page({ items: [change({ pub: 3 }), change({ item: '다른 것' })], focus }) }) }).responder);

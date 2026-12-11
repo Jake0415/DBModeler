@@ -17,7 +17,7 @@ import { useToast } from '../../shell/Toast';
 import { reasonError } from '../approvals/apprRules';
 import { fmtAt } from '../audit/rows';
 import { ListError, failText } from './fail';
-import { publicationKey, useAuthExit } from './publication';
+import { publicationKey, useAuthExit, useSameActor } from './publication';
 
 const EMPTY = '직전 공표 이후 승인된 변경이 없어 공표할 수 없습니다';
 
@@ -78,6 +78,7 @@ function PublishDialog({ state, setState, reread, onClose }: { state: Publicatio
   const qc = useQueryClient();
   const toast = useToast();
   const exit = useAuthExit();
+  const sameActor = useSameActor();
   const idem = useIdempotency();
   const id = useId();
   const [why, setWhy] = useState('');
@@ -90,6 +91,7 @@ function PublishDialog({ state, setState, reread, onClose }: { state: Publicatio
     if (dim) return;
     setBusy(true);
     try {
+      if (!(await sameActor())) return;
       const body = { why: why.trim(), targetHash: p.targetHash };
       const key = idem.key(JSON.stringify([state.round, body]));
       const r = await api.call('publicationsCreate', { body, headers: { 'If-Match': String(state.round), 'Idempotency-Key': key } });

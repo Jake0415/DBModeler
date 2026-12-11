@@ -7,6 +7,8 @@ import { useLocation, useNavigate } from 'react-router';
 import type { PublicationState } from '@neodb/api-client';
 import type { ApiError } from '@neodb/domain';
 import { useApi, useMeData } from '../../context';
+import { pageReload } from '../../shell/reload';
+import { useToast } from '../../shell/Toast';
 import { isPwChangeOnly } from '../../session/authError';
 import { authRedirect } from '../../session/authRedirect';
 import { safeReturnTo } from '../../session/returnTo';
@@ -48,5 +50,21 @@ export function useAuthExit(): (r: { status: number; error: ApiError }) => boole
     const to = authRedirect(r.status, r.error, safeReturnTo(loc.pathname + loc.search));
     if (to) void nav(to.to, { replace: true, state: to.state });
     return true;
+  };
+}
+
+/**
+ * 되돌릴 수 없는 쓰기(공표 · 영구 삭제) 직전 — 다른 탭에서 사용자가 바뀌었으면(같은 세션 쿠키) 알리고 false(BH-dictionary-012).
+ * 확인에 실패하면 막지 않는다 — 서버가 행위자 헤더로 다시 본다.
+ */
+export function useSameActor(): () => Promise<boolean> {
+  const api = useApi();
+  const me = useMeData();
+  const toast = useToast();
+  return async () => {
+    const who = await api.call('authGetMe', {});
+    if (!who.ok || who.data.id === me.id) return true;
+    toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger', [{ label: '새로고침', fn: () => pageReload.run() }]);
+    return false;
   };
 }

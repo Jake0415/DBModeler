@@ -138,10 +138,18 @@ export function DictHistoryPage() {
   const [log, setLog] = useState(false);
   // 같은 화면에서 다른 공표 링크로 바뀌면 전체 기간으로 다시 본다
   const hlSeen = useRef(hl);
+  // [표시 지우기] — 조건은 주소가 바뀐 뒤에 되돌린다(먼저 바꾸면 주소 맞추기가 옛 주소의 ?pub · #pub-을 되살린다)
+  const clearing = useRef(false);
   useEffect(() => {
     if (hlSeen.current === hl) return;
     hlSeen.current = hl;
-    if (!hl) return;
+    if (!hl) {
+      if (!clearing.current) return;
+      clearing.current = false;
+      setText('');
+      setFilters(DEFAULT_HISTORY);
+      return;
+    }
     setLog(false);
     setFilters((f) => ({ ...f, per: 'all' }));
   }, [hl]);
@@ -536,8 +544,7 @@ export function DictHistoryPage() {
                 <Link
                   to="/dict-history"
                   onClick={() => {
-                    setText('');
-                    setFilters(DEFAULT_HISTORY);
+                    clearing.current = true;
                   }}
                 >
                   표시 지우기

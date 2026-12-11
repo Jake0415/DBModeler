@@ -12,7 +12,7 @@ import { actorRefused } from '../../session/actor';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
 import { ListError, failText } from './fail';
-import { useAuthExit } from './publication';
+import { useAuthExit, useSameActor } from './publication';
 
 const STALE = '그사이 항목 상태가 바뀌어 영구 삭제하지 않았습니다 — 새로고침하세요';
 const DENIED = '영구 삭제 권한이 없거나 바뀌었습니다 — 새로고침하세요';
@@ -33,6 +33,7 @@ export function usePurge(sel: string, onPurged: () => void) {
   const qc = useQueryClient();
   const toast = useToast();
   const exit = useAuthExit();
+  const sameActor = useSameActor();
   const [box, setBox] = useState<Opened | null>(null);
   const cur = useRef(sel);
   const busy = useRef(false);
@@ -63,6 +64,7 @@ export function usePurge(sel: string, onPurged: () => void) {
     busy.current = true;
     const key = `${d.kind}/${d.id}`;
     try {
+      if (!(await sameActor())) return;
       const r = await api.call('dictionaryCheckPurge', { path: { kind: d.kind, id: d.id } });
       if (cur.current !== key) return;
       if (!r.ok) return void failed(r, key);
@@ -85,6 +87,7 @@ export function usePurge(sel: string, onPurged: () => void) {
     const i = o.sel.indexOf('/');
     const path = { kind: o.sel.slice(0, i) as DictItemDetail['kind'], id: o.sel.slice(i + 1) };
     try {
+      if (!(await sameActor())) return;
       const r = await api.call('dictionaryPurge', { path, body: { confirmName: o.check.name, why }, headers: { 'If-Match': o.ifMatch } });
       if (r.ok) {
         toast(`${named(o.check.name, '을/를')} 영구 삭제했습니다 — 삭제 로그와 감사 로그에 기록`, 'success');
