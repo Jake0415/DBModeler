@@ -21,6 +21,8 @@ export interface SessionInfo {
   pwChangeOnly: boolean;
   /** 이 세션을 만든 때의 users.sess_rev */
   rev: number;
+  /** 세션 계정의 소속 · 메일 — GET /auth/me만 싣는다. 응답 · 감사로 넘어가는 actor에는 넣지 않는다 */
+  profile: { org: string; mail: string };
 }
 /** 트랜잭션 핸들 — 업무 변경과 세션 변경을 한 트랜잭션으로 묶을 때 넘긴다(설계 §13.5) */
 export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -157,7 +159,7 @@ export class SessionService {
       await this.db.update(schema.sessions).set({ lastSeen }).where(eq(schema.sessions.id, id));
     }
     this.remember(id, u.id, { ...s, lastSeen });
-    return { session: { actor: toActor(u, row.roles, row.systems), sessionId: id, pwChangeOnly: s.pwChangeOnly, rev: s.rev } };
+    return { session: { actor: toActor(u, row.roles, row.systems), sessionId: id, pwChangeOnly: s.pwChangeOnly, rev: s.rev, profile: { org: u.org, mail: u.mail } } };
   }
 
   /**
