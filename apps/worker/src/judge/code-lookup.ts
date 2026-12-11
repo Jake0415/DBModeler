@@ -9,14 +9,29 @@ type Q = Db | DbTx;
 type Dom = { id: string; name: string };
 const rowsOf = <T>(r: unknown) => (r as { rows: T[] }).rows;
 
-/** 그 시스템에서 볼 수 있는 코드 · 도메인 · 용어 전부 — 작업 하나에 한 번 */
-export async function loadCodeLookup(q: Q, systemCode: string): Promise<CodeGroupLookup> {
+const textOf = (o: object | undefined, k: string): string[] => {
+  const v = o && Object.hasOwn(o, k) ? (o as Record<string, unknown>)[k] : null;
+  return typeof v === 'string' && v ? [v] : [];
+};
+/** 살아 있는 엔터티(참조 제외)의 살아 있는 속성 중 코드 그룹을 연결한 것 */
+const linkedAttrs = (model: ModelCheckModel) => model.entities.filter((e) => e.del == null && !e.ref).flatMap((e) => e.attrs.filter((a) => a.del == null && attrCodeIdOf(a)));
+
+/** 이 모델이 연결한 코드 · 도메인 · 용어 중 그 시스템에서 볼 수 있는 것 — 연결이 하나도 없으면 읽지 않는다(수정 1 · 06) */
+export async function loadCodeLookup(q: Q, systemCode: string, model: ModelCheckModel): Promise<CodeGroupLookup> {
+  const linked = linkedAttrs(model);
+  if (!linked.length) return { code: () => null, domain: () => null, term: () => null };
+  const arr = (xs: readonly string[]) => sql`${sql.param([...new Set(xs)])}::text[]`;
+  const codeIds = linked.map((a) => attrCodeIdOf(a)!), domKeys = linked.flatMap((a) => textOf(a, 'dom'));
+  const termIds = linked.flatMap((a) => [...textOf(a, 'term'), ...textOf(model.extra?.attrs?.[a.id], 'term')]);
   const seen = (t: string) => sql`(${sql.raw(t)}.scope = 'common' or ${sql.raw(t)}.target_system = ${systemCode})`;
   const codes = new Map(rowsOf<NonNullable<ReturnType<CodeGroupLookup['code']>>>(await q.execute(sql`select c.id, c.name, c.status, c.domain_id as "domainId", m.name as "domainName"
-    from dict.codes c left join dict.domains m on m.id = c.domain_id and ${seen('m')} where ${seen('c')}`)).map((c) => [c.id, c]));
-  const doms = rowsOf<Dom>(await q.execute(sql`select d.id, d.name from dict.domains d where ${seen('d')} order by d.status desc, d.id desc`));
+    from dict.codes c left join dict.domains m on m.id = c.domain_id and ${seen('m')} where c.id = any(${arr(codeIds)}) and ${seen('c')}`)).map((c) => [c.id, c]));
+  const doms = domKeys.length
+    ? rowsOf<Dom>(await q.execute(sql`select d.id, d.name from dict.domains d where (d.id = any(${arr(domKeys)}) or d.name = any(${arr(domKeys)})) and ${seen('d')} order by d.status desc, d.id desc`)) : [];
   const byId = new Map(doms.map((d) => [d.id, d])), byName = new Map(doms.map((d) => [d.name, d]));
-  const terms = new Map(rowsOf<{ t: string; d: string | null }>(await q.execute(sql`select t.id as t, t.domain_id as d from dict.terms t where ${seen('t')}`)).map((x) => [x.t, x.d ? byId.get(x.d) ?? null : null]));
+  const terms = new Map((termIds.length
+    ? rowsOf<{ t: string; id: string | null; name: string | null }>(await q.execute(sql`select t.id as t, d.id, d.name from dict.terms t left join dict.domains d on d.id = t.domain_id and ${seen('d')} where t.id = any(${arr(termIds)}) and ${seen('t')}`)) : [])
+    .map((x) => [x.t, x.id ? { id: x.id, name: x.name ?? x.id } : null]));
   return { code: (id) => codes.get(id) ?? null, domain: (x) => byId.get(x) ?? byName.get(x) ?? null, term: (id) => terms.get(id) ?? null };
 }
 

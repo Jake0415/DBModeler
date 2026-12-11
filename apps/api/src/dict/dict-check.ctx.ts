@@ -72,6 +72,8 @@ export function toCheckItem(r: { key: string; kind: CheckKind; op: DictItemOp; i
     if (g || c) out.refIds = { ...(g ? { groupId: g } : {}), ...(c ? { classId: c } : {}) };
     const sec = Object.fromEntries(SEC_KEYS.filter((k) => k in a).map((k) => [k, a[k]]));
     if (Object.keys(sec).length) out.sec = sec;
+    const spec = domainSpecOf(a);
+    if (spec) out.spec = spec;
   }
   if (r.kind === 'code') {
     // 저장(apply.sql pickAfter)과 같은 읽기 · 같은 정규화 값(TP2203b-04 · T-P3-902). 모양이 틀린 목록은 형식 막음(신청 입력 · 반영 재검사)이 따로 잡는다
@@ -129,7 +131,20 @@ export type CheckInput = CheckItem & {
   refIds?: { groupId?: string; classId?: string };
   /** 도메인 보안 칸(T-P3-804 — 신청이 실은 값 그대로, 원본이면 지금 보호등급). 바뀐 뒤 값은 securityOf가 만든다 */
   sec?: SecIn;
+  /** 도메인 규격(신청이 실은 칸만, 원본이면 지금 값) — 같은 묶음의 코드값 검사가 최종 규격을 본다(T-P3-902 수정 1) */
+  spec?: DomainSpec;
 };
+
+type DomainSpec = Pick<CheckDictEntry, 'dataType' | 'length' | 'allowed'>;
+/** 실린 규격 칸만 — 없으면 undefined. 형식이 틀린 칸은 형식 막음(dictAfterProblems)이 따로 잡는다 */
+export function domainSpecOf(a: Readonly<Record<string, unknown>>): DomainSpec | undefined {
+  const out: DomainSpec = {
+    ...(typeof a.dataType === 'string' ? { dataType: a.dataType.trim() } : {}),
+    ...(typeof a.length === 'number' || a.length === null ? { length: a.length } : {}),
+    ...(typeof a.allowed === 'string' ? { allowed: a.allowed.trim() } : {}),
+  };
+  return Object.keys(out).length ? out : undefined;
+}
 
 const SEC_KEYS = ['personal', 'protectLevel', 'encrypted', 'privacyKind'] as const;
 type SecIn = Partial<Record<(typeof SEC_KEYS)[number], unknown>>;
@@ -158,11 +173,11 @@ const nz = (v: string | null | undefined): string | undefined => (typeof v === '
 export async function loadOriginals(db: Q, items: readonly CheckItem[]): Promise<Map<string, CheckItem>> {
   const out = new Map<string, CheckItem>();
   const ids = (k: CheckKind) => [...new Set(items.filter((it) => it.kind === k && opOf(it) === 'change' && it.id).map((it) => it.id!))];
-  type Row = { id: string; name: string; abbr: string; eng: string; description: string; synonyms?: string[]; forbidden?: string[]; is_format?: boolean; cls?: string | null; dg?: string | null; dom?: string | null; scope?: string; target_system?: string | null; grp?: string | null; fw?: string | null; privacy_kind?: string; encrypted?: boolean; protect_level?: string | null; own_type?: string | null; own_length?: number | null };
+  type Row = { id: string; name: string; abbr: string; eng: string; description: string; synonyms?: string[]; forbidden?: string[]; is_format?: boolean; cls?: string | null; dg?: string | null; dom?: string | null; scope?: string; target_system?: string | null; grp?: string | null; fw?: string | null; privacy_kind?: string; encrypted?: boolean; protect_level?: string | null; own_type?: string | null; own_length?: number | null; data_type?: string; length?: number | null; allowed?: string };
   const put = (kind: CheckKind, r: Row) => {
     const it: CheckInput = { kind, id: r.id, op: 'change', name: r.name, abbr: r.abbr, eng: r.eng, desc: r.description };
     if (kind === 'word') Object.assign(it, { syn: r.synonyms ?? [], forbid: r.forbidden ?? [], isFormat: !!r.is_format, ...(r.cls ? { cls: r.cls } : {}) });
-    if (kind === 'domain') Object.assign(it, { privacyKind: r.privacy_kind, encrypted: r.encrypted, sec: { protectLevel: r.protect_level } });
+    if (kind === 'domain') Object.assign(it, { privacyKind: r.privacy_kind, encrypted: r.encrypted, sec: { protectLevel: r.protect_level }, spec: { dataType: r.data_type, length: r.length, allowed: r.allowed } });
     if (kind === 'code') Object.assign(it, { ownType: r.own_type, ownLength: r.own_length });
     if (r.dg) it.dg = r.dg;
     if (r.dom) it.dom = r.dom;
@@ -180,7 +195,7 @@ export async function loadOriginals(db: Q, items: readonly CheckItem[]): Promise
     if (xs.length) for (const r of (await db.execute(text(tarr(xs)))).rows as Row[]) put(kind, r);
   };
   await q('word', (a) => sql`select w.id, w.name, w.abbr, w.eng, w.description, w.synonyms, w.forbidden, w.is_format, c.name as cls, w.scope, w.target_system from dict.words w left join dict.domain_classes c on c.id = w.domain_class_id where w.id = any(${a})`);
-  await q('domain', (a) => sql`select d.id, d.name, d.abbr, d.eng, d.description, g.name as dg, d.scope, d.target_system, d.privacy_kind, d.encrypted, d.protect_level from dict.domains d left join dict.domain_groups g on g.id = d.group_id where d.id = any(${a})`);
+  await q('domain', (a) => sql`select d.id, d.name, d.abbr, d.eng, d.description, g.name as dg, d.scope, d.target_system, d.privacy_kind, d.encrypted, d.protect_level, d.data_type, d.length, d.allowed from dict.domains d left join dict.domain_groups g on g.id = d.group_id where d.id = any(${a})`);
   await q('term', (a) => sql`select t.id, t.name, t.abbr, t.eng, t.description, m.name as dom, t.scope, t.target_system from dict.terms t left join dict.domains m on m.id = t.domain_id where t.id = any(${a})`);
   await q('entity-term', (a) => sql`select id, name, abbr, eng, description, scope, target_system from dict.entity_terms where id = any(${a})`);
   // 분류(F-409) — 그룹 id · 연결 형식단어(검사 문맥 classes와 같은 고르기)
@@ -460,6 +475,24 @@ export function checkDecomps(items: readonly CheckInput[], env: CheckEnv): Array
   return eff.map((it) => decompSummary(it, { ...env.ctx, open: openFor(env.ctx.open ?? [], it), batch: eff }));
 }
 
+/**
+ * 같은 묶음에서 더하거나 바꾸는 도메인의 최종 모습(T-P3-902 수정 1) — 이름 → 사전 줄. 코드값 검사가 지금 사전 값 대신 이것을 본다
+ * (도메인 변경은 코드 신규보다 나중에 반영되므로 저장된 값으로 보면 반영 뒤 어긋난다). 이름을 바꾸는 도메인은 옛 이름으로 적은 코드도 같은 규격.
+ */
+function batchDomains(items: readonly CheckInput[], eff: readonly CheckItem[], env: CheckEnv): Map<string, CheckDictEntry> {
+  const out = new Map<string, CheckDictEntry>();
+  items.forEach((it, i) => {
+    const op = opOf(it);
+    if (it.kind !== 'domain' || (op !== 'add' && op !== 'change')) return;
+    const orig = op === 'change' && it.id ? (env.orig?.get(`domain:${it.id}`) as CheckInput | undefined) : undefined;
+    const name = (eff[i]!.name || '').trim();
+    const e: CheckDictEntry = { id: it.id ?? `new:${it.key ?? i}`, kind: 'domain', name, abbr: '', ver: 1, status: 'active', ...orig?.spec, ...it.spec };
+    if (orig && orig.name !== name) out.set(orig.name, { ...e, name: orig.name });
+    out.set(name, e);
+  });
+  return out;
+}
+
 export function runChecks(items: readonly CheckInput[], env: CheckEnv): Array<{ key: string; problems: CheckProblem[] }> {
   const open = env.ctx.open ?? [];
   const origOf = origOfIn(env);
@@ -467,6 +500,11 @@ export function runChecks(items: readonly CheckInput[], env: CheckEnv): Array<{ 
   const eff = finalItems(items, env);
   // 항목마다 사전 · 결재 중 · 묶음 전체를 훑지 않게 그 항목이 볼 줄만 추린다(T-P3-112 — 10만 항목, 판정은 같은 checkItem)
   const narrow = checkCtxNarrower({ dict: env.ctx.dict, open, batch: eff });
+  const doms = batchDomains(items, eff, env);
+  const dictFor = (it: CheckItem, dict: CheckDictEntry[]): CheckDictEntry[] => {
+    const d = it.kind === 'code' ? doms.get((it.dom ?? '').trim()) : undefined;
+    return d ? [d, ...dict.filter((x) => x.kind !== 'domain' || x.name !== d.name)] : dict;
+  };
   return items.map((it, i) => {
     const op = opOf(it);
     const lock: CheckProblem[] = op !== 'add' && it.id && env.common.has(`${it.kind}:${it.id}`)
@@ -479,7 +517,7 @@ export function runChecks(items: readonly CheckInput[], env: CheckEnv): Array<{ 
     // 변경 + 원본: 원본 적용 범위를 ctx.orig로(rules finalDictScope — 반영과 같은 판정, TP3007-01)
     const scopeOrig = orig && it.kind !== 'class' ? { orig: { ...(orig.codeScope ? { scope: orig.codeScope } : {}), targetSystem: orig.sys ?? null } } : {};
     const nc = narrow(cur);
-    const problems = codeSpecProblems(checkItem(cur, { ...env.ctx, dict: nc.dict, open: openFor(nc.open, cur), batch: nc.batch, self, ...scopeOrig }), it, cur);
+    const problems = codeSpecProblems(checkItem(cur, { ...env.ctx, dict: dictFor(cur, nc.dict), open: openFor(nc.open, cur), batch: nc.batch, self, ...scopeOrig }), it, cur);
     // 서버 막음은 신청 값 자체의 문제라 원본 비교 없이 늘 싣는다
     const server = serverProblems(it, env);
     if (!orig) return { key: it.key ?? '', problems: [...lock, ...problems, ...server] };

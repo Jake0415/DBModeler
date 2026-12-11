@@ -14,7 +14,7 @@ import {
   APPR_REVIEW_STEPS, apprActLabel, isApprPartAct, type Actor, type ApprovalDoc, type CheckClass, type CheckDictEntry, type CheckGroup, type CheckOpenItem,
   type CheckType, type DictItemOp, type LineStep, type Role, type Step,
 } from '@neodb/domain';
-import { canUserSeeDoc, openForKind, orgPolicyOf, parseDomName, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowValuesR, type RulesCtx } from '@neodb/rules';
+import { canUserSeeDoc, openForKind, orgPolicyOf, parseDomName, visibleSystems, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowValuesR, type RulesCtx } from '@neodb/rules';
 import { loadCheckPolicy } from '../judge/policy.js';
 import { DictIndex } from './dict-batch-judge.js';
 
@@ -132,10 +132,15 @@ export async function loadDictBatchEnv(db: Q, b: LoadEnvInput): Promise<DictBatc
   }
   let codes: Record<string, DictCodeMeta> | undefined;
   if (b.kind === 'code') {
+    // 올린 사람이 지금 볼 수 없는 시스템 전용 코드는 읽지 않는다 — 없는 코드와 같다(R-28, API dict/code-groups hiddenCodeSystems와 같은 기준)
+    const all = rowsOf<{ s: string }>(await db.execute(sql`select distinct target_system as s from dict.codes where scope = 'system'`)).map((x) => x.s);
+    const { ctx: rctx, users } = await loadRulesCtx(db);
+    const seen = new Set(visibleSystems(rctx, users.get(b.by), 'model.view', all));
+    const mine = sql`not (c.scope = 'system' and c.target_system = any(${sql.param(all.filter((x) => !seen.has(x)))}::text[]))`;
     const cs = rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; dom: string | null; len: number | null; data_type: string | null; allowed: string | null; own_type: string | null; own_length: number | null }>(
-      await db.execute(sql`select c.id, c.name, c.abbr, c.ver, c.status, c.own_type, c.own_length, d.name as dom, d.length as len, d.data_type, d.allowed from dict.codes c left join dict.domains d on d.id = c.domain_id order by c.id`));
+      await db.execute(sql`select c.id, c.name, c.abbr, c.ver, c.status, c.own_type, c.own_length, d.name as dom, d.length as len, d.data_type, d.allowed from dict.codes c left join dict.domains d on d.id = c.domain_id where ${mine} order by c.id`));
     const vals = rowsOf<{ code_id: string; value: string; meaning: string; sort: number }>(
-      await db.execute(sql`select code_id, value, meaning, sort from dict.code_values where status = 'active' order by code_id, sort, value`));
+      await db.execute(sql`select v.code_id, v.value, v.meaning, v.sort from dict.code_values v join dict.codes c on c.id = v.code_id where v.status = 'active' and ${mine} order by v.code_id, v.sort, v.value`));
     const byCode = new Map<string, Array<{ v: string; nm: string; ord: number }>>();
     for (const v of vals) { const a = byCode.get(v.code_id) ?? []; a.push({ v: v.value, nm: v.meaning, ord: v.sort }); byCode.set(v.code_id, a); }
     codes = {};
@@ -171,7 +176,8 @@ export async function loadDictBatchEnv(db: Q, b: LoadEnvInput): Promise<DictBatc
   if (b.baselineId) {
     const bl = rowsOf<{ item_id: string; ver: number }>(await db.execute(sql`select item_id, ver from intake.dict_baseline_items where baseline_id = ${b.baselineId} order by item_id`));
     const before = await baseValues(db, b.kind, b.baselineId, base.types);
-    baseline = bl.map((x) => {
+    // 볼 수 없는 코드는 ‘파일에서 빠짐’ 행으로도 내지 않는다
+    baseline = bl.filter((x) => b.kind !== 'code' || cur.has(x.item_id)).map((x) => {
       const c = cur.get(x.item_id);
       return { itemId: x.item_id, ver: x.ver, curVer: c?.ver ?? x.ver, values: before.get(`${x.item_id}:${x.ver}`) ?? c?.values ?? {} };
     });

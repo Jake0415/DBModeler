@@ -447,7 +447,16 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     await q(`insert into dict.codes (id, src, name, abbr, chosung, domain_id, scope, target_system, status) values ('C-CL1', 'org', '찾기코드', 'CL1', '', 'D-CL1', 'common', null, 'retired'),
       ('C-CL2', 'org', '남의코드', 'CL2', '', 'D-CL2', 'system', 'CLX', 'active'), ('C-CL3', 'org', '도메인남의것', 'CL3', '', 'D-CL2', 'common', null, 'active')`);
     await q("insert into dict.terms (id, src, name, abbr, chosung, domain_id) values ('T-CL1', 'org', '찾기용어', 'CLT', '', 'D-CL1')");
-    const mine = await loadCodeLookup(app.db, 'JC'), theirs = await loadCodeLookup(app.db, 'CLX');
+    const linked = (attrs: object[]) => ({ relations: [], entities: [{ id: 'e', name: 'e', attrs: attrs.map((x, i) => ({ id: `a${i}`, name: 'a', phys: 'A', ...x })) }], extra: { attrs: { a1: { term: 'T-CL1' } } } }) as unknown as ModelCheckModel;
+    const M = linked([{ codeId: 'C-CL1', dom: '찾기도메인' }, { codeId: 'C-CL2', dom: '남의찾기' }, { codeId: 'C-CL3', dom: 'D-CL2', term: 'T-없음' }]);
+    // 연결이 없으면 읽지 않고, 있으면 그 id만 읽는다(수정 1 · 06)
+    let reads = 0;
+    const counted = { execute: (x: never) => { reads += 1; return app.db.execute(x); } } as never;
+    const none = await loadCodeLookup(counted, 'JC', linked([{}, { codeId: 'C-CL1', del: { at: 'x' } }]));
+    expect([reads, none.code('C-CL1'), none.domain('찾기도메인'), none.term('T-CL1')]).toEqual([0, null, null, null]);
+    const one = await loadCodeLookup(counted, 'CLX', linked([{ codeId: 'C-CL1' }]));
+    expect([reads, one.code('C-CL1')?.id, one.code('C-CL2')]).toEqual([1, 'C-CL1', null]);
+    const mine = await loadCodeLookup(app.db, 'JC', M), theirs = await loadCodeLookup(app.db, 'CLX', M);
     expect(mine.code('C-CL1')).toEqual({ id: 'C-CL1', name: '찾기코드', status: 'retired', domainId: 'D-CL1', domainName: '찾기도메인' });
     expect([mine.code('C-CL2'), mine.domain('남의찾기'), mine.domain('D-CL2'), mine.code('C-CL3')?.domainName]).toEqual([null, null, null, null]);
     expect([theirs.code('C-CL2')?.name, theirs.domain('남의찾기')?.id]).toEqual(['남의코드', 'D-CL2']);

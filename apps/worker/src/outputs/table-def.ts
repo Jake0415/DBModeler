@@ -18,7 +18,7 @@ import {
 } from '@neodb/domain';
 import { attrPrivacy, domainSecurityLookup, logicalTypeOf, physType, privacyCells, type DomainSecurityLookup } from '@neodb/rules';
 import {
-  changeLogSheets, complianceSheets, modelReviewSheets, pickModel, piiSheets, sheetsHtml, termUsageSheets, writeSheetsXlsx, type GenCtx, type GenModel, type OutSheet,
+  changeLogSheets, complianceSheets, modelReviewSheets, pickModel, piiSheets, reviewModelOf, sheetsHtml, termUsageSheets, writeSheetsXlsx, type GenCtx, type GenModel, type OutSheet,
 } from './generators.js';
 import { erdPrintUrl, htmlToPdf, issueErdRenderToken, launchChromium, renderErd, workerErdSecret } from './erd-render.js';
 import { defineJob, type JobDefinition } from '../jobs/registry.js';
@@ -279,14 +279,14 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
     // 규칙을 읽은 뒤에 본다 — 판은 오르기만 하므로 지금도 같으면 읽은 규칙이 그 판의 것이다
     const applied = await readTypeRuleVer(d.db);
     if (spec.inputs.includes('dbms') && applied !== row.typeRulesVer) throw new Error(`타입 규칙 판이 바뀌었습니다(행 ${row.typeRulesVer} · 지금 ${applied}) — 다시 만드세요`);
+    const full = genModelOf(s.body as Record<string, unknown>);
     const domName = new Map(doms.flatMap((x) => [[x.id, x.name] as const, [x.name, x.name] as const]));
     const ctx: GenCtx = { dbms: row.dbms, domainName: (x) => domName.get(x) ?? null,
       // R-28 — 남의 시스템 전용 도메인의 보안 값은 싣지 않는다(API dict/domain-security loadDomainSecurity와 같은 범위)
       privacy: domainSecurityLookup(doms.filter((x) => (x.personal || x.encrypted) && (x.scope === 'common' || x.targetSystem === row.systemCode))),
       policy: await checkPolicyAt(d.db, s?.checkVer),
-      ...(row.kind === 'model_review' ? { codes: await loadCodeLookup(d.db, row.systemCode) } : {}) };
+      ...(row.kind === 'model_review' ? { codes: await loadCodeLookup(d.db, row.systemCode, reviewModelOf(full)) } : {}) };
     const ids = row.entityIds.length ? row.entityIds : null;
-    const full = genModelOf(s.body as Record<string, unknown>);
     const model = pickModel(full, ids);
     const title = exportTitle(row, sys?.name);
     await fs.mkdir(path.dirname(file), { recursive: true });

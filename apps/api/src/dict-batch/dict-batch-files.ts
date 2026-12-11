@@ -29,7 +29,7 @@ import { AppError, fail } from '../common/errors.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
 import { filesDir, keyPath } from '../model-imports/access.js';
 import { hiddenCodeSystems } from '../dict/code-groups.js';
-import { currentBasis } from './dict-batch-ctx.js';
+import { currentBasis, maskCodeRows } from './dict-batch-ctx.js';
 import { badFormat, malformed, parseExport, required, DOWNLOAD_VARIANTS, type DownloadVariant, type ExportInput } from './dict-batch-input.js';
 import { nextBatchNo, queueRead } from './dict-batch.service.js';
 import { BL, BLI, BT, allRows, auditBatch, batchDto, batchFor, freshMe, freshWriter, loadDocs, rowValues, type DictBatchDto, type WriteOrigin } from './dict-batch.sql.js';
@@ -237,7 +237,7 @@ export class DictBatchFilesService {
   async download(actor: Actor, id: string, variantRaw: string): Promise<FileOut> {
     if (!(DOWNLOAD_VARIANTS as readonly string[]).includes(variantRaw)) throw malformed('variant');
     const variant = variantRaw as DownloadVariant;
-    const { me } = await freshMe(this.db, actor, ['dict.view']);
+    const { me, rctx } = await freshMe(this.db, actor, ['dict.view']);
     const b = await batchFor(this.db, me, id, 'view');
     if (variant === 'original') {
       const p = keyPath(filesDir(), b.fileKey);
@@ -247,7 +247,7 @@ export class DictBatchFilesService {
       return { body: fs.createReadStream(p), contentType: type, disposition: attachment(b.fileName), bytes: st.size };
     }
     if (b.status === 'reading') throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { status: b.status } });
-    const rows = await allRows(this.db, b.id);
+    const rows = await maskCodeRows(this.db, rctx, me, b.kind, await allRows(this.db, b.id));
     if (variant === 'guide') {
       const body = writeXlsx([guideSheet(b.kind, rows)]);
       return { body, contentType: XLSX_TYPE, disposition: attachment(`${stem(b.fileName)}_오류가이드.xlsx`), bytes: body.length };

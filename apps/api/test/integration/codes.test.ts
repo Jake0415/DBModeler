@@ -133,6 +133,36 @@ describe('통합: 표준코드 · 코드값 · 코드 그룹(T-P3-902)', () => {
     expect(await owner(`select 1 from dict.code_values where value in ('A') and meaning = '가'`)).toEqual([]);
   });
 
+  it('[MD-31] 같은 문서의 도메인(수정 1 · 04) — 더하거나 바꾸는 도메인의 최종 길이 · 허용값으로 코드값을 검사한다(미리 검사 · 신청 · 승인)', async () => {
+    await owner(`insert into dict.domain_groups (id, src, name) values ('G-1', 'org', '시험그룹')`);
+    await owner(`insert into dict.domain_classes (id, src, group_id, name) values ('DC-1', 'org', 'G-1', '동행')`);
+    await owner(`insert into dict.domains (id, src, name, chosung, data_type, length, allowed, class_id, group_id) values ('D-4', 'org', '동행C2', '', 'CHAR', 2, '01:하나', 'DC-1', 'G-1')`);
+    const dAdd = { key: 'd2', kind: 'domain', op: 'add', name: '동행C3', abbr: '', after: { dataType: 'CHAR', length: 3, allowed: '001:가, 002:나', classId: 'DC-1', groupId: 'G-1' } };
+    const dChg = { key: 'd', kind: 'domain', op: 'change', itemId: 'D-4', itemVer: 1, name: '동행C2', abbr: '', after: { length: 4, allowed: '' } };
+    const code = (abbr: string, dom: string, vals: string[]) => add(`동행코드${abbr}`, abbr, { values: vals.map((value) => ({ value, meaning: `뜻${value}` })) }, { dom });
+    const preview = async (d: J, dom: string, vals: string[]) => {
+      const r = await req('POST', '/dictionary/check', { who: 'tmod', body: { items: [d, { key: 'c', kind: 'code', op: 'add', name: '동행미리', abbr: 'PRE_CD', dom, vals: vals.map((v) => ({ v, nm: v })) }] } });
+      expect(r.status, r.raw).toBe(200);
+      return (r.body.results as Array<{ problems: J[] }>)[1]!.problems.filter((p) => p.lvl === 'block').map((p) => p.msg);
+    };
+    const pAdd = { key: 'd', kind: 'domain', op: 'add', name: '동행C3', abbr: '', dataType: 'CHAR', length: 3, allowed: '001:가, 002:나' };
+    const pChg = { key: 'd', kind: 'domain', op: 'change', id: 'D-4', name: '동행C2', abbr: '', length: 4, allowed: '' };
+    expect(await preview(pAdd, '동행C3', ['001'])).toEqual([]);
+    expect(await preview(pAdd, '동행C3', ['009'])).toEqual(['도메인 동행C3 허용값에 없는 값: 009']);
+    expect(await preview(pChg, '동행C2', ['0001'])).toEqual([]);
+    expect(await preview(pChg, '동행C2', ['01'])).toEqual(['도메인 동행C2 길이 4자와 다른 값: 01']);
+    const bad1 = await request([dAdd, code('B1', '동행C3', ['009'])]);
+    expect([bad1.status, bad1.raw.includes('도메인 동행C3 허용값에 없는 값: 009')], bad1.raw).toEqual([400, true]);
+    const bad2 = await request([dChg, code('B2', '동행C2', ['01'])]);
+    expect([bad2.status, bad2.raw.includes('도메인 동행C2 길이 4자와 다른 값: 01')], bad2.raw).toEqual([400, true]);
+    // 도메인 변경은 코드 신규보다 나중에 반영된다 — 승인 재검사도 최종 규격으로 본다
+    const f = await flow([dChg, code('G1', '동행C2', ['0001']), dAdd, code('G2', '동행C3', ['001'])]);
+    expect(f.status, f.raw).toBe(200);
+    expect((await owner(`select c.name, d.name as dom, d.length from dict.codes c join dict.domains d on d.id = c.domain_id where c.name like '동행코드%' order by c.name`))).toEqual([
+      { name: '동행코드G1', dom: '동행C2', length: 4 }, { name: '동행코드G2', dom: '동행C3', length: 3 },
+    ]);
+  });
+
   it('[MD-31] 신청 검사 = 미리 검사 — VARCHAR 도메인은 길이까지, 중복 · 허용값은 막음', async () => {
     const ask = async (vals: J[], dom = '상태V3') => ((await req('POST', '/dictionary/check', { who: 'tmod', body: { items: [{ key: 'x', kind: 'code', op: 'add', name: '견줄코드', abbr: 'CMP_CD', dom, vals }] } })).body.results as Array<{ problems: J[] }>)[0]!.problems.filter((p) => p.lvl === 'block').map((p) => p.msg);
     expect(await ask([{ v: '1', nm: '하나' }, { v: '123', nm: '셋' }])).toEqual([]);

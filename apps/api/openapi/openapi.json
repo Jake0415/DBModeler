@@ -6742,6 +6742,11 @@
             "maxLength": 200,
             "type": "string"
           },
+          "allowed": {
+            "description": "도메인: 허용값(dataType과 같은 쓰임)",
+            "maxLength": 4000,
+            "type": "string"
+          },
           "chg": {
             "description": "바뀐 칸(F-409 — 변경 항목만, 신청 값 키: name · abbr · eng · description · synonyms · forbidden · dom · parts · scope · targetSystem · isFormat · group · fw 등). 주면 원본 대비 새 위반만 막음으로 본다(신청 검사와 같은 기준 — 분류(class) 변경도). 비우면 전체 검사. 선택 칸(T-P3-007)",
             "items": {
@@ -6762,6 +6767,11 @@
               "common",
               "system"
             ],
+            "type": "string"
+          },
+          "dataType": {
+            "description": "도메인: 데이터 타입 — 변경은 바뀐 뒤 값(생략하면 지금 값). 같이 낸 코드의 코드값을 이 규격으로 검사한다",
+            "maxLength": 30,
             "type": "string"
           },
           "desc": {
@@ -6821,6 +6831,14 @@
           },
           "kind": {
             "$ref": "#/components/schemas/DictCheckKind"
+          },
+          "length": {
+            "description": "도메인: 길이(dataType과 같은 쓰임)",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "name": {
             "description": "비어 있으면 결과에 ‘이름이 비어 있음’(막음) — 400이 아니다",

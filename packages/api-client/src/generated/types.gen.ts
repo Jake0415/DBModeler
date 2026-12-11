@@ -2542,6 +2542,10 @@ export type DictCheckHiddenWord = {
 export type DictCheckItem = {
     abbr?: string;
     /**
+     * 도메인: 허용값(dataType과 같은 쓰임)
+     */
+    allowed?: string;
+    /**
      * 바뀐 칸(F-409 — 변경 항목만, 신청 값 키: name · abbr · eng · description · synonyms · forbidden · dom · parts · scope · targetSystem · isFormat · group · fw 등). 주면 원본 대비 새 위반만 막음으로 본다(신청 검사와 같은 기준 — 분류(class) 변경도). 비우면 전체 검사. 선택 칸(T-P3-007)
      */
     chg?: Array<string>;
@@ -2553,6 +2557,10 @@ export type DictCheckItem = {
      * 적용 범위 — 다섯 종류 모두(단어 · 도메인 · 용어 · 엔터티 용어 · 코드, F-693 · F-801). 신규는 비우면 기관 공통. 판정 = @neodb/rules finalDictScope → dictScopeProblems(신청 · 반영 같은 함수): 공통인데 sys가 있거나(F-414) 시스템인데 sys가 없으면 막음
      */
     codeScope?: 'common' | 'system';
+    /**
+     * 도메인: 데이터 타입 — 변경은 바뀐 뒤 값(생략하면 지금 값). 같이 낸 코드의 코드값을 이 규격으로 검사한다
+     */
+    dataType?: string;
     desc?: string;
     /**
      * 도메인: 도메인 그룹 이름
@@ -2589,6 +2597,10 @@ export type DictCheckItem = {
      */
     key: string;
     kind: DictCheckKind;
+    /**
+     * 도메인: 길이(dataType과 같은 쓰임)
+     */
+    length?: number | null;
     /**
      * 비어 있으면 결과에 ‘이름이 비어 있음’(막음) — 400이 아니다
      */

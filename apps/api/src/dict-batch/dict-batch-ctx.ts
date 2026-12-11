@@ -12,7 +12,9 @@ import { canUserSeeDoc, checkCtxNarrower, classifyDictRow, domainNameOf, pairDic
 import { POLICY_BASE_VER, type Actor, type CheckDictEntry, type CheckItem, type CheckPolicy, type CheckType } from '@neodb/domain';
 import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
+import { hiddenCodeSystems } from '../dict/code-groups.js';
 import { loadCheckEnv } from '../dict/dict-check.ctx.js';
+import type { RowRow } from './dict-batch.sql.js';
 import { loadCheckPolicy } from '../rules-policy/policy-read.js';
 import { schema } from '@neodb/db';
 import { inArray } from 'drizzle-orm';
@@ -101,14 +103,15 @@ export async function loadCurrent(q: Q, kind: DictBatchKindR, ids: readonly stri
  * 코드 이름 → 사전 코드(코드값 파일 판정 — 길이 · 도메인 · 저장 값). id · ver는 결재 항목(코드 변경)에 쓴다.
  * 저장 값은 사용 중인 값만(worker와 같은 갈래 — 미사용 값은 판정 · 신청 목록에 넣지 않는다, TP3103-02). parents = 저장 값의 상위 코드값(신청 목록 병합 때 보존).
  */
-async function loadCodes(q: Q, grps: readonly string[]): Promise<{ codes: Record<string, DictCodeMeta>; ids: Record<string, { id: string; ver: number }>; parents: Record<string, Record<string, string | null>>; retired: RetiredVals }> {
+async function loadCodes(q: Q, grps: readonly string[], hide: readonly string[]): Promise<{ codes: Record<string, DictCodeMeta>; ids: Record<string, { id: string; ver: number }>; parents: Record<string, Record<string, string | null>>; kept: KeptParents; retired: RetiredVals }> {
   const codes: Record<string, DictCodeMeta> = {};
   const ids: Record<string, { id: string; ver: number }> = {};
   const parents: Record<string, Record<string, string | null>> = {};
+  const kept: Record<string, KeptParent[]> = {};
   const retired = new Map<string, Map<string, string>>();
-  if (!grps.length) return { codes, ids, parents, retired };
+  if (!grps.length) return { codes, ids, parents, kept, retired };
   const cs = rowsOf<{ id: string; ver: number; name: string; dom: string | null; len: number | null; data_type: string | null; allowed: string | null; own_type: string | null; own_length: number | null }>(await q.execute(
-    sql`select c.id, c.ver, c.name, c.own_type, c.own_length, m.name as dom, m.length as len, m.data_type, m.allowed from dict.codes c left join dict.domains m on m.id = c.domain_id where c.name = any(${tarr(grps)}) and c.status = 'active' order by c.id`));
+    sql`select c.id, c.ver, c.name, c.own_type, c.own_length, m.name as dom, m.length as len, m.data_type, m.allowed from dict.codes c left join dict.domains m on m.id = c.domain_id where c.name = any(${tarr(grps)}) and c.status = 'active' and not (c.scope = 'system' and c.target_system = any(${tarr(hide)})) order by c.id`));
   // 미사용 값도 읽는다(TP3103-R1-02) — 판정 저장 값(vals)에는 사용 중인 값만, 미사용 값은 retired로 따로(judgeBatchRows가 신규로 두지 않는다)
   const vals = cs.length
     ? rowsOf<{ code_id: string; value: string; meaning: string; sort: number; parent_value: string | null; status: string }>(await q.execute(
@@ -125,8 +128,23 @@ async function loadCodes(q: Q, grps: readonly string[]): Promise<{ codes: Record
     parents[c.name] = Object.fromEntries(vs.map((v) => [v.value, v.parent_value ?? null]));
     const off = all.filter((v) => v.status !== 'active');
     if (off.length) retired.set(c.name, new Map(off.map((v) => [v.value, v.meaning])));
+    kept[c.name] = keptParents(vs, off);
   }
-  return { codes, ids, parents, retired };
+  return { codes, ids, parents, kept, retired };
+}
+
+/** 사용 중 값의 상위(그 위까지) 중 미사용 값 — 신청 목록에 미사용 그대로 남긴다(빠지면 ‘상위 값이 목록에 없음’으로 막힌다, T-P3-902 수정 1) */
+export interface KeptParent { value: string; meaning: string; sort: number; parentValue: string | null }
+export type KeptParents = Readonly<Record<string, readonly KeptParent[]>>;
+function keptParents(live: ReadonlyArray<{ parent_value: string | null }>, off: ReadonlyArray<{ value: string; meaning: string; sort: number; parent_value: string | null }>): KeptParent[] {
+  const byValue = new Map(off.map((v) => [v.value, v]));
+  const out = new Map<string, KeptParent>();
+  for (const x of live) {
+    for (let v = byValue.get(x.parent_value ?? ''); v && !out.has(v.value); v = byValue.get(v.parent_value ?? '')) {
+      out.set(v.value, { value: v.value, meaning: v.meaning, sort: Number(v.sort), parentValue: v.parent_value ?? null });
+    }
+  }
+  return [...out.values()];
 }
 
 /** 코드 이름 → 미사용 코드값(값 → 코드값명) */
@@ -319,8 +337,9 @@ const pairNames = (kind: DictBatchKindR, v: DictRowValuesR, pol?: CheckPolicy): 
  */
 export async function loadBatchJudge(
   q: Q, me: Actor, rctx: RulesCtx, kind: DictBatchKindR, rows: readonly StoredRow[],
-  o: { excludeDocId?: string; changed?: ReadonlyMap<number, ReadonlySet<string>>; extraIds?: readonly string[]; baselineId?: string | null } = {},
-): Promise<{ ctx: DictBatchCtx; inputs: DictRowInput[]; codeIds: Record<string, { id: string; ver: number }>; codeParents: Record<string, Record<string, string | null>>; retired: RetiredVals; cur: Map<string, DictRowCurrent> }> {
+  /** by = 묶음 주인(없으면 me) — 코드는 주인과 보는 사람이 지금 둘 다 볼 수 있는 것만 읽는다(R-28: 못 보는 전용 코드는 없는 코드와 같다) */
+  o: { by?: string; excludeDocId?: string; changed?: ReadonlyMap<number, ReadonlySet<string>>; extraIds?: readonly string[]; baselineId?: string | null } = {},
+): Promise<{ ctx: DictBatchCtx; inputs: DictRowInput[]; codeIds: Record<string, { id: string; ver: number }>; codeParents: Record<string, Record<string, string | null>>; codeKept: KeptParents; retired: RetiredVals; cur: Map<string, DictRowCurrent> }> {
   const pol = await loadCheckPolicy(q);
   const checks: CheckItem[] = rows.flatMap((r) => pairNames(kind, r.values, pol).map((name): CheckItem => ({ kind, name, abbr: (r.values.abbr ?? '').trim() })));
   const env = await loadCheckEnv(q, me, rctx, checks, undefined, pol);
@@ -329,9 +348,11 @@ export async function loadBatchJudge(
   const curRows = kind === 'code' ? [] : await loadCurrent(q, kind, ids, names, env.ctx.types ?? []);
   const entries: CheckDictEntry[] = curRows.map((c) => ({ id: c.id, kind, name: c.name, abbr: c.abbr, ver: c.ver, status: c.status as 'active' | 'retired' }));
   const curById = new Map(curRows.map((c) => [c.id, { id: c.id, ver: c.ver, values: c.values } satisfies DictRowCurrent]));
-  const { codes, ids: codeIds, parents: codeParents, retired } = kind === 'code'
-    ? await loadCodes(q, [...new Set(rows.map((r) => (r.values.grp ?? '').trim()).filter(Boolean))])
-    : { codes: {}, ids: {}, parents: {}, retired: new Map() as RetiredVals };
+  const owner = o.by && o.by !== me.id ? rctx.users.find((u) => u.id === o.by) : me;
+  const hide = kind === 'code' ? [...new Set([...(await hiddenCodeSystems(q, rctx, me)), ...(owner === me ? [] : await hiddenCodeSystems(q, rctx, owner))])] : [];
+  const { codes, ids: codeIds, parents: codeParents, kept: codeKept, retired } = kind === 'code'
+    ? await loadCodes(q, [...new Set(rows.map((r) => (r.values.grp ?? '').trim()).filter(Boolean))], hide)
+    : { codes: {}, ids: {}, parents: {}, kept: {}, retired: new Map() as RetiredVals };
   const edits = await loadEdits(q, me, rctx, kind, [...curById.keys()], o.excludeDocId);
   const paired = kind === 'code' ? rows.map(() => null) : pairRows(kind, rows, entries, pol);
   const bases = await loadBases(q, kind, rows.flatMap((r, i) => {
@@ -350,5 +371,24 @@ export async function loadBatchJudge(
   });
   const known = new Set(env.ctx.dict.map((d) => `${d.kind}:${d.id}`));
   const ctx: DictBatchCtx = { ...env.ctx, dict: [...env.ctx.dict, ...entries.filter((e) => !known.has(`${e.kind}:${e.id}`))], codes, edits };
-  return { ctx, inputs, codeIds, codeParents, retired, cur: curById };
+  return { ctx, inputs, codeIds, codeParents, codeKept, retired, cur: curById };
+}
+
+/** 사전에 없는 코드 행의 문구 — rules judgeCode와 같은 글(시험이 견준다) */
+export const NO_CODE_WHY = '사전에 없는 코드입니다 — 새 코드는 [표준 신청]에서 먼저 신청하세요';
+/**
+ * 저장된 코드값 행을 보여 주기 전에(R-28 · T-P3-902 수정 1) — 판정한 뒤 보는 사람이 볼 수 없게 된 전용 코드의 행은 없는 코드와 같은 모양으로(사전에서 온 값 · 문구 · 항목 ID를 뺀다).
+ * 파일에 적힌 값은 올린 사람 것이라 그대로 둔다.
+ */
+export async function maskCodeRows<T extends Pick<RowRow, 'grp' | 'itemId'>>(q: Q, rctx: RulesCtx, me: Actor, kind: DictBatchKindR, rows: readonly T[]): Promise<T[]> {
+  const hide = kind === 'code' ? await hiddenCodeSystems(q, rctx, me) : [];
+  if (!hide.length) return [...rows];
+  const off = sql`c.scope = 'system' and c.target_system = any(${tarr(hide)})`;
+  const names = [...new Set(rows.map((r) => (r.grp ?? '').trim()))], ids = [...new Set(rows.flatMap((r) => (r.itemId ? [r.itemId] : [])))];
+  const got = rowsOf<{ id: string; name: string; hid: boolean }>(await q.execute(sql`select c.id, c.name, (${off}) as hid from dict.codes c
+    where c.id = any(${tarr(ids)}) or c.name = any(${tarr(names)})`));
+  const hidIds = new Set(got.filter((c) => c.hid).map((c) => c.id)), open = new Set(got.filter((c) => !c.hid).map((c) => c.name));
+  const hidNames = new Set(got.filter((c) => c.hid && !open.has(c.name)).map((c) => c.name));
+  return rows.map((r) => (hidNames.has((r.grp ?? '').trim()) || (r.itemId && hidIds.has(r.itemId))
+    ? { ...r, itemId: null, itemVer: null, st: 'err', rule: 'X-CHECK', bad: 'grp', why: NO_CODE_WHY, probs: null, old: null, three: null, cands: null, doc: null, warn: null, word: null } : r));
 }

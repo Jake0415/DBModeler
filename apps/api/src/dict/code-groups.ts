@@ -87,8 +87,8 @@ export async function loadCodeLookup(q: Q, areaId: string, model: ModelCheckMode
   return codeLookupOf({
     codes: rowsOf(await q.execute(sql`select c.id, c.name, c.status, c.domain_id as "domainId", m.name as "domainName"
       from dict.codes c left join dict.domains m on m.id = c.domain_id and ${seenBy('m', sys)} where c.id = any(${arr(ids)}) and ${seenBy('c', sys)}`)),
-    domains: rowsOf(await q.execute(sql`select d.id, d.name from dict.domains d where (d.id = any(${arr(doms)}) or d.name = any(${arr(doms)})) and ${seenBy('d', sys)} order by d.status, d.id`)),
-    terms: rowsOf(await q.execute(sql`select t.id, d.id as "domainId", d.name as "domainName"
+    domains: !doms.length ? [] : rowsOf(await q.execute(sql`select d.id, d.name from dict.domains d where (d.id = any(${arr(doms)}) or d.name = any(${arr(doms)})) and ${seenBy('d', sys)} order by d.status, d.id`)),
+    terms: !terms.length ? [] : rowsOf(await q.execute(sql`select t.id, d.id as "domainId", d.name as "domainName"
       from dict.terms t left join dict.domains d on d.id = t.domain_id and ${seenBy('d', sys)} where t.id = any(${arr(terms)}) and ${seenBy('t', sys)}`)),
   });
 }

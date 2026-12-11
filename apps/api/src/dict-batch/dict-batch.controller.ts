@@ -4,7 +4,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Actor } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
 import { Errors } from '../common/error-meta.js';
-import { IdempotencyScope } from '../common/idempotency.interceptor.js';
+import { IdempotencyReplay, IdempotencyScope } from '../common/idempotency.interceptor.js';
 import { CODES_OPS as COPS } from '../dict/codes-contract.js';
 import { DICT_BATCH_OPS as OPS } from './dict-batch-contract.js';
 import { DictBatchFilesService, DictUploadReceiver, dictUploadOf, type FileOut } from './dict-batch-files.js';
@@ -162,6 +162,7 @@ export class DictBatchesController {
   @Can('dict.request')
   @Errors(...WRITE_ERR, 'CONFLICT_STATE', 'CONFLICT_DUPLICATE')
   @IdempotencyScope(async ({ actor, moduleRef }) => { await moduleRef.get(DictBatchFilesService, { strict: false }).assertScope(actor, ['dict.request']); })
+  @IdempotencyReplay(({ actor, moduleRef, body }) => moduleRef.get(DictBatchService, { strict: false }).replayVerify(actor, body))
   @op(COPS.dictBatchesVerify)
   @ApiParam(COPS.dictBatchesVerify.params.id)
   @ApiHeader(COPS.dictBatchesVerify.params['Idempotency-Key'])

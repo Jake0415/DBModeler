@@ -15,14 +15,16 @@ import {
   type DictRowValues,
 } from '@neodb/domain';
 import {
-  canUser, classifyDictRow, dictBatchDocSub, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, unpackThree, type DictBatchItem, type DictPlanRow, type DictRowJudgement, type RulesCtx,
+  canUser, classifyDictRow, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, unpackThree, type DictBatchItem,
+  type DictCodeMeta, type DictPlanRow, type DictRowJudgement, type RulesCtx,
 } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { ApprovalsService } from '../approvals/approvals.service.js';
 import type { DictRequestItemInput } from '../approvals/approvals-input.js';
-import { changedSince, currentBasis, judgeBatchRows, judgeBatchRowsYielding, loadBatchJudge, rowName, type StoredRow } from './dict-batch-ctx.js';
+import { hiddenCodeSystems } from '../dict/code-groups.js';
+import { changedSince, currentBasis, judgeBatchRows, judgeBatchRowsYielding, loadBatchJudge, maskCodeRows, rowName, type KeptParents, type StoredRow } from './dict-batch-ctx.js';
 import {
   encodeListCursor, parseBasket, parseFixes, parseListQuery, parseMapping, parseRevalidate, parseRowsQuery, parseSubmit, type FixEdit,
 } from './dict-batch-input.js';
@@ -75,6 +77,8 @@ type PlanRow = DictPlanRow & { warn: string | null; waitDoc: string | null; word
 const reopenable = (b: BatchRow, docs: ReadonlyArray<{ step: string }>) =>
   b.status === 'ready' || (b.status === 'submitted' && ['rejected', 'withdrawn'].includes(docs[docs.length - 1]?.step ?? ''));
 
+const notVerified = (b: BatchRow, reason?: string) => fail('CONFLICT_STATE', { action: '확인' }, { detail: { status: b.status, ...(reason ? { reason } : {}) } });
+
 @Injectable()
 export class DictBatchService {
   constructor(@InjectDb() private readonly db: Db, private readonly approvals: ApprovalsService) {}
@@ -113,7 +117,7 @@ export class DictBatchService {
 
   async listRows(actor: Actor, id: string, raw: Record<string, unknown>): Promise<{ items: DictBatchRowDto[]; nextCursor: string | null; total: number }> {
     const q = parseRowsQuery(raw);
-    const { me } = await freshMe(this.db, actor, ['dict.view']);
+    const { me, rctx } = await freshMe(this.db, actor, ['dict.view']);
     const b = await batchFor(this.db, me, id, 'view');
     const where: SQL[] = [eq(RW.batchId, b.id)];
     if (q.st.length) where.push(inArray(RW.st, q.st));
@@ -124,7 +128,7 @@ export class DictBatchService {
     const [{ total }] = (await this.db.select({ total: sql<number>`count(*)::int` }).from(RW).where(and(...where))) as [{ total: number }];
     const rows = await this.db.select().from(RW).where(and(...where, gt(RW.n, q.after))).orderBy(RW.n).limit(q.limit + 1);
     const page = rows.slice(0, q.limit);
-    return { items: page.map(toRowDto), nextCursor: rows.length > q.limit ? String(page[page.length - 1]!.n) : null, total: Number(total) };
+    return { items: (await maskCodeRows(this.db, rctx, me, b.kind, page)).map(toRowDto), nextCursor: rows.length > q.limit ? String(page[page.length - 1]!.n) : null, total: Number(total) };
   }
 
   /* ---------- 열 매핑 ---------- */
@@ -258,7 +262,7 @@ export class DictBatchService {
     const live = rows.filter((r) => r.st !== 'missing');
     const missing = rows.filter((r) => r.st === 'missing');
     const stored = live.map(toStored);
-    const { ctx, inputs, codeIds, codeParents, retired, cur } = await loadBatchJudge(q, me, rctx, b.kind, stored, { baselineId: b.baselineId, excludeDocId, extraIds: missing.map((r) => r.itemId!).filter(Boolean) });
+    const { ctx, inputs, codeIds, codeParents, codeKept, retired, cur } = await loadBatchJudge(q, me, rctx, b.kind, stored, { by: b.by, baselineId: b.baselineId, excludeDocId, extraIds: missing.map((r) => r.itemId!).filter(Boolean) });
     const js = (await judgeBatchRowsYielding(inputs, ctx, retired)).map((j, i) => keepPick(j, stored[i]!.pick, live[i]!.cands));
     const plan: PlanRow[] = js.map((j, i) => ({
       n: j.n, r: j.r, st: j.st, itemId: j.itemId, itemVer: j.itemVer, curVer: j.curVer, parts: j.parts, values: j.values,
@@ -280,7 +284,7 @@ export class DictBatchService {
       if (id) itemOf.set(r.n, id);
     });
     for (const r of missing) if (r.itemId) itemOf.set(r.n, r.itemId);
-    return { plan, js, codeIds, codeParents, ctx, changedRows, itemOf };
+    return { plan, js, codeIds, codeParents, codeKept, ctx, changedRows, itemOf };
   }
 
   /**
@@ -309,13 +313,16 @@ export class DictBatchService {
     }
     const stale = dictBatchStale({ checkVer: b.checkVer, dictRev: Number(b.dictRev) }, basis);
     if (stale) blocks.push(stale.msg);
-    const { plan: rows, codeIds, changedRows } = b.status === 'reading' ? { plan: [] as PlanRow[], codeIds: {}, changedRows: [] as number[] } : await this.judgeAll(this.db, me, rctx, b);
+    const judged = b.status === 'reading' ? null : await this.judgeAll(this.db, me, rctx, b);
+    const { plan: rows, codeIds, changedRows } = judged ?? { plan: [] as PlanRow[], codeIds: {}, changedRows: [] as number[] };
     // 검증한 뒤 판정이 바뀐 행(TP3103-04 — 신청하면 409 DICT_BATCH_CHANGED) — 세대가 바뀐 경우는 위 stale 문구가 이미 막는다
     if (!stale && changedRows.length) blocks.push(`검증한 뒤 판정이 바뀐 행 ${changedRows.length}건 — [다시 검증]한 뒤 신청하세요`);
     const plan = dictBatchPlan(rows);
     if (plan.unuseNoWhy) blocks.push(`사용 중지 사유 없음 ${plan.unuseNoWhy}건 — 사유를 입력하세요`);
     if (!plan.sub.length && !plan.unuse.length) blocks.push('신청할 행이 없습니다');
     const items = dictBatchItems(b.kind, plan, codeIds);
+    // 코드값은 신청과 같은 병합 목록을 여기서도 본다(T-P3-902 수정 1 · 05) — 저장 값 때문에 막힐 신청을 누르기 전에 알린다
+    if (judged && b.kind === 'code') blocks.push(...codeListBlocks(toRequestItems('code', items, [], judged.ctx.codes ?? {}, judged.codeParents, judged.codeKept), judged.ctx.codes ?? {}));
     return { sub: dictBatchDocSub(plan), items, blocks, token: batchToken(b, basis) };
   }
 
@@ -364,7 +371,7 @@ export class DictBatchService {
       };
       const detail = await this.approvals.createDict(actor, {
         type: 'dict', basket: b.no, title: dictBatchDocTitle(b.kind, n, b.fileName, items.length), why: input.why, cc: input.cc, area: null,
-        items: toRequestItems(b.kind, items, plan.sub.concat(plan.unuse) as PlanRow[], judged.ctx.codes ?? {}, judged.codeParents),
+        items: toRequestItems(b.kind, items, plan.sub.concat(plan.unuse) as PlanRow[], judged.ctx.codes ?? {}, judged.codeParents, judged.codeKept),
       }, origin, { docKey: apprDocKey({ type: 'dict', batch: b.no, part: 0 }), dupLabel: '엑셀 일괄 신청', dupField: 'batch', batch: { id: b.id, part: 0, sub: { ...dictBatchDocSub(plan) } }, tx, afterRowLock });
       // ④ 보류 행 — 앞선 문서가 끝나면 worker가 wait_doc으로 찾는다(볼 수 없는 문서도 문서 ID). 1,000행씩(TP3103-R1-05 — 매개변수 한도 65,535)
       const holds = (plan.hold as PlanRow[]).filter((h) => (h.st === 'waitDiff' ? !!h.waitDoc : !!h.word))
@@ -396,20 +403,37 @@ export class DictBatchService {
   /** 반영본 확인 — 마지막 문서가 끝난 묶음의 반영된 행을 지금 사전과 견준다. 다름 0이면 roundTripAt(처음 한 번). rev · 다른 칸은 그대로라 If-Match가 없다 */
   async verify(actor: Actor, id: string, origin: WriteOrigin) {
     return this.db.transaction(async (tx) => {
-      const { me } = await freshWriter(tx, actor, origin, ['dict.request']);
+      const { me, rctx } = await freshWriter(tx, actor, origin, ['dict.request']);
       const b = await batchFor(tx, me, id, 'own', true);
-      const doc = ((await loadDocs(tx, [b.id])).get(b.id) ?? []).at(-1);
-      const no = (reason?: string) => fail('CONFLICT_STATE', { action: '확인' }, { detail: { status: b.status, ...(reason ? { reason } : {}) } });
-      if (b.status !== 'submitted' || doc?.step !== 'done') throw no();
-      const r = await verifyBatch(tx, b, doc.id);
-      if (!r) throw no('noRows');
+      const { result: r, hidden } = await this.verified(tx, me, rctx, b);
+      if (!r) throw notVerified(b, 'noRows');
       let nb = b;
-      if (r.diff === 0 && !b.roundTripAt) {
+      // 볼 수 없어 뺀 행이 있으면 모두 같은지 알 수 없다 — 왕복 완료로 적지 않는다
+      if (r.diff === 0 && !hidden && !b.roundTripAt) {
         nb = (await tx.update(BT).set({ roundTripAt: new Date() }).where(eq(BT.id, b.id)).returning())[0]!;
         await auditBatch(tx, me, origin, { act: '엑셀 일괄 왕복 확인', target: `${b.no}(${b.fileName})`, why: `${r.total}행 모두 동일 → 왕복 완료` });
       }
       return { ...r, batch: await batchDto(tx, nb) };
     });
+  }
+
+  /** 지금 볼 수 있는 행만 견준다(R-28) — 코드값은 볼 수 없게 된 전용 코드의 행을 빼고, 뺀 행 수를 함께 */
+  private async verified(q: Db | DbTx, me: Actor, rctx: RulesCtx, b: BatchRow) {
+    const doc = ((await loadDocs(q, [b.id])).get(b.id) ?? []).at(-1);
+    if (b.status !== 'submitted' || doc?.step !== 'done') throw notVerified(b);
+    return verifyBatch(q, b, doc.id, b.kind === 'code' ? await hiddenCodeSystems(q, rctx, me) : []);
+  }
+
+  /** 같은 멱등 키로 다시 받는 왕복 확인 응답 — 볼 수 없게 된 행이 있으면 저장한 응답을 주지 않고 지금 볼 수 있는 행으로 다시 견준다(쓰기 없음) */
+  async replayVerify(actor: Actor, body: unknown) {
+    const id = (body as { batch?: { id?: string } } | null)?.batch?.id ?? '';
+    const { me, rctx } = await freshMe(this.db, actor, ['dict.request']);
+    const b = await batchFor(this.db, me, id, 'own');
+    if (b.kind !== 'code') return body;
+    const { result, hidden } = await this.verified(this.db, me, rctx, b);
+    if (!hidden) return body;
+    if (!result) throw notVerified(b, 'noRows');
+    return { ...result, batch: await batchDto(this.db, b) };
   }
 
   /* ---------- 다시 검증 · 바구니 · 버리기 ---------- */
@@ -527,10 +551,11 @@ async function otherKeys(tx: DbTx, batchId: string, kind: DictBatchKind, except:
  * 단어 eng · description, 도메인 dataType · length · scale · description, 용어 description(+ dom · parts 항목 칸), 코드값 values(저장 값 + 파일 행 병합 — 반영은 목록을 통째로 바꾼다).
  * 코드값 병합(TP3103-02): 저장 값은 사용 중인 값만(미사용 값은 목록에 넣지 않아 그대로 미사용), 저장 값의 상위 코드값(parentValue)은 그대로 —
  * 반영(apply codeValues)이 목록에 없는 값은 사용 중지하고 parent_value를 목록 값으로 덮어쓰므로, 고친 값 몇 개만 바뀌고 나머지는 그대로 남는다.
+ * 사용 중 값의 상위가 미사용이면 그 상위 값도 미사용(status retired) 그대로 싣는다(kept — 빠지면 ‘상위 값이 목록에 없음’으로 막힌다, T-P3-902 수정 1).
  * 미사용은 after.retireWhy에 사유(신청 기록 — 반영은 사용 중지만).
  */
 export function toRequestItems(kind: DictBatchKind, items: readonly DictBatchItem[], rows: readonly PlanRow[], codes: Readonly<Record<string, { vals: ReadonlyArray<{ v: string; nm: string; ord: number }> }>>,
-  parents: Readonly<Record<string, Readonly<Record<string, string | null>>>> = {},
+  parents: Readonly<Record<string, Readonly<Record<string, string | null>>>> = {}, kept: KeptParents = {},
 ): DictRequestItemInput[] {
   const byKey = new Map(rows.map((x) => [`r${x.r ?? `n${x.n}`}`, x]));
   return items.map((it) => {
@@ -546,7 +571,8 @@ export function toRequestItems(kind: DictBatchKind, items: readonly DictBatchIte
         const was = merged.get(v.v);
         merged.set(v.v, { value: v.v, meaning: v.nm, sort: v.ord || (was?.sort ?? merged.size + 1), parentValue: was?.parentValue ?? null });
       }
-      return { ...base, after: { values: [...merged.values()] } };
+      const off = (kept[it.name] ?? []).filter((x) => !merged.has(x.value)).map((x) => ({ ...x, status: 'retired' }));
+      return { ...base, after: { values: [...merged.values(), ...off] } };
     }
     const row = byKey.get(it.key);
     const v = row?.values ?? {};
@@ -566,6 +592,17 @@ export function toRequestItems(kind: DictBatchKind, items: readonly DictBatchIte
   });
 }
 
+
+/** 신청할 코드값 목록(toRequestItems)의 막는 문제 — 신청 검사 checkItem과 같은 규격 · 같은 함수 */
+function codeListBlocks(items: readonly DictRequestItemInput[], codes: Readonly<Record<string, DictCodeMeta>>): string[] {
+  return items.flatMap((it) => {
+    const m = codes[it.name];
+    const vals = codeValuesFrom(it.after?.values);
+    if (!m || !vals.ok) return [];
+    const spec = codeSpecOf({ dom: m.dom, domain: { dataType: m.dataType, length: m.len, allowed: m.allowed }, ownType: m.ownType, ownLength: m.ownLength });
+    return codeValueProblems(vals.values.map((v) => ({ v: v.value, nm: v.meaning, parent: v.parentValue })), spec).map((msg) => `코드 '${it.name}' — ${msg}`);
+  });
+}
 
 /** 신청 내용에 들어가는 칸(rules DICT_BATCH_CMP_R + 용어 약어 — 계산 값) */
 const SUB_FIELDS: Readonly<Record<DictBatchKind, ReadonlyArray<keyof DictRowValues>>> = {
