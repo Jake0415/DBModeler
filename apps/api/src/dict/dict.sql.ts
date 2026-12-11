@@ -183,16 +183,17 @@ export function condSql(kind: DictKind, q: DictSearchQuery, env: SearchEnv, ph: 
 
 /**
  * 내 신청 중(st mine)의 새 이름(F-1043 · BH-dictionary-039) — 사전 표와 같은 칸의 행. 검색어 · 출처(기관) · 적용 범위 · 변경일(신청 시각) 조건을 건다.
- * 도메인 그룹 · 길이 · 도메인 연결 · 제정 차수는 승인 전이라 값이 정해지지 않았다 — 그 조건이면 넣지 않는다.
+ * 도메인 연결(fdom)은 신청 값의 도메인이 사용 중인 사전 도메인인지로 본다. 도메인 그룹 · 길이 · 제정 차수 조건이면 넣지 않는다.
  */
 function addsOf(kind: DictKind, q: DictSearchQuery, env: SearchEnv, where: string[], ph: Ph, rankCols = false, updated = false): string | null {
   const c = q.cond;
-  if (c.st !== 'mine' || q.src === 'common' || c.dg || c.flen || c.fdom || c.fcha !== null) return null;
+  if (c.st !== 'mine' || q.src === 'common' || c.dg || c.flen || c.fcha !== null) return null;
   const L = (env.adds ?? []).filter((x) => x.kind === kind);
   if (!L.length) return null;
   const w = [...where];
   if (c.fscope) w.push(c.fscope === 'only-sys' ? `scope = 'system'` : `(scope = 'common' or target_system = ${ph(c.fscope)})`);
   if (c.since) w.push(`updated_at >= ${ph(dictChangeSince(String(c.since) as '7' | '30', env.now)!.toISOString(), 'timestamptz')}::timestamptz`);
+  if (c.fdom) w.push(`${c.fdom === 'y' ? '' : 'not '}exists (select 1 from dict.domains dd where dd.id = a.domain_id and dd.status = 'active')`);
   const extra = (rankCols ? ', eng, synonyms, search_extra' : '') + (updated ? ', updated_at' : '');
   return `select '${kind}'::text as kind, id, 'org'::text as src, 'active'::text as status, name, abbr, chosung, forbidden${extra}, domain_id, description, 0 as ver from (
     select j.*, dict.search_extra_of(j.eng, j.description, j.synonyms, j.forbidden) as search_extra from jsonb_to_recordset(${ph(JSON.stringify(L), 'jsonb')}::jsonb)

@@ -2,7 +2,7 @@
 // 직접 등록 — 코드 · 코드값 탭(T-P3-903 · MD-30 ~ 33, 목업 dict-grid.html 322 ~ 330 · 392 ~ 396 · 753 ~ 819) —
 // 코드 표의 열 · 판정 · 담기(코드 하나 = 바구니 1건), 아래 코드값 표(줄 검사 · 키보드 · 붙여넣기 · 잠금), 코드 고치기(원래 목록의 상위 값 · 유효기간 보존)
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, configure, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, screen, waitFor } from '@testing-library/react';
 import type { DictItemDetail, DictSearchItem } from '@neodb/api-client';
 import { defaultCheckPolicy } from '@neodb/domain';
 import { renderApp, type Responder } from './render';
@@ -11,6 +11,7 @@ import { meOf } from './fixtures';
 import { detailOf, fakeDict, searchItem } from './dictServer';
 import { fakeRequest } from './dictRequestServer';
 import { EMPTY_BASKET, readBasket, writeBasket, type BasketRow } from '../src/pages/dictionary/request/basket';
+import { updateBasketNow } from '../src/pages/dictionary/request/basketStore';
 import { afterOf } from '../src/pages/dictionary/request/values';
 import { bkSetOf, changeRowOf, codeProbs, colsOf, editColsOf, editProbs, editRowOf, editable, emptyRows, isEmpty, itemOf, overLimit, rowFromItem, rowSig, tabOfParam, whyNot, type ColCtx, type GridRow } from '../src/pages/dict-grid/grid';
 import { normVals, pasteVals, valProbs, valRows, vblank, type ValRow } from '../src/pages/dict-grid/codeValues';
@@ -185,10 +186,10 @@ const ITEMS: DictSearchItem[] = [
   searchItem({ id: 'D-2', kind: 'domain', name: '여부C1', abbr: '' }),
   searchItem({ id: 'C-O1', kind: 'code', src: 'org', name: '산출물유형', abbr: 'DLVRBL_TY', ver: 2 }),
 ];
-function open(path = '/dict-grid?tab=code', id = 'tmod') {
+function open(path = '/dict-grid?tab=code', id = 'tmod', codeCheck: (items: ReadonlyArray<{ kind: string }>) => object[] = () => []) {
   const d = fakeDict(fakeAuth(meOf(id)), ITEMS, [CODE]);
   const r = fakeRequest(d.responder);
-  r.check = (b) => ({ status: 200, body: { results: b.items.map((it) => ({ key: it.key, problems: [] })) } });
+  r.check = (b) => ({ status: 200, body: { results: b.items.map((it) => ({ key: it.key, problems: it.kind === 'code' ? codeCheck(b.items) : [] })) } });
   const responder: Responder = (url, init) =>
     new URL(url, 'http://x').pathname === '/api/v1/systems' && (init.method ?? 'GET') === 'GET' ? { status: 200, body: { items: [{ code: 'RQMS', name: '요구사항관리' }], nextCursor: null } } : r.responder(url, init);
   renderApp(path, responder);
@@ -334,6 +335,24 @@ describe('코드 탭 — 화면', () => {
     fireEvent.click($('#b-send')!);
     await waitFor(() => expect(bk()).toHaveLength(1));
     expect(bk()[0]).toMatchObject({ kind: 'code', op: 'change', id: 'C-O1', chg: { 코드값: ['01 문서\n02 코드', '01 문서류\n02 코드'] }, codeVals: [{ value: '01', meaning: '문서류' }, { value: '02', parentValue: '01' }] });
+  });
+  it('[TP3048-02] 바구니의 도메인 변경을 빼면 그 도메인의 코드는 옛 판정으로 담기지 않는다 — 다시 검사한다', async () => {
+    const dom = { key: 'd', kind: 'domain', op: 'change', id: 'D-1', ver: 1, name: '코드C2', chg: { '물리 타입': ['CHAR(2)', 'CHAR(3)'] } } as unknown as BasketRow;
+    writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [dom] }, new Date());
+    // 도메인 변경이 함께 오면 통과, 없으면 길이가 달라 막음
+    await open('/dict-grid?tab=code', 'tmod', (items) => (items.some((x) => x.kind === 'domain') ? [] : [{ f: 'vals', lvl: 'block', msg: '길이 2자와 다름' }]));
+    type('코드명(한글)', '산출물유형코드');
+    type('영문 코드명', 'zqcd');
+    type('도메인', '코드C2');
+    await waitFor(() => expect(vtrs()).toHaveLength(3));
+    paste(cell('코드값 값'), '001\t문서');
+    await act(() => new Promise((r) => setTimeout(r, 500))); // 화면 짐작이 아니라 서버 판정이 온 뒤의 ‘정상’
+    expect(st()).toBe('정상');
+    act(() => updateBasketNow('tmod', (b) => ({ ...b, items: [] })));
+    fireEvent.click($('#b-send')!); // 다시 검사하기 전(200ms)에 누른다
+    await waitFor(() => expect(toasts()).toMatch(/담을 행이 없습니다|바구니에 담았습니다/));
+    expect(toasts()).toContain('담을 행이 없습니다');
+    expect(bk()).toEqual([]);
   });
   it('바구니 표 — 담긴 코드의 값을 고쳐 반영한다', async () => {
     const item: BasketRow = { key: 'k', kind: 'code', op: 'add', name: '시험코드', abbr: 'ZQCD', dom: '코드C2', vals: { ctype: '자체' }, codeVals: [{ value: '01', meaning: '문서', sort: 1 }] };

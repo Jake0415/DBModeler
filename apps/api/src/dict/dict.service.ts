@@ -144,7 +144,7 @@ export class DictService {
       `select i.doc_id, i.key, i.kind, i.name, i.abbr, i.after, d.created_at,
         (select m.id from dict.domains m where m.name = i.after->>'dom' order by m.status, m.id limit 1) as domain_id
        from appr.doc_items i join appr.documents d on d.id = i.doc_id
-       where d.req = $1 and d.step = any($2::text[]) and i.op = 'add' and i.kind = any($3::text[]) order by i.doc_id, i.seq`, [actor.id, [...APPR_REVIEW_STEPS], [...DICT_KINDS]]);
+       where d.req = $1 and d.step = any($2::text[]) and i.op = 'add' and i.status = 'pending' and i.kind = any($3::text[]) order by i.doc_id, i.seq`, [actor.id, [...APPR_REVIEW_STEPS], [...DICT_KINDS]]);
     const str = (v: unknown) => (typeof v === 'string' ? v : '');
     const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
     return rows.map((r) => {

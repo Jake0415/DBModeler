@@ -175,6 +175,21 @@ describe('통합: 사전 검색 필터 · 최근 변경 순(T-P3-008)', () => {
     // 새 이름은 다른 조건에는 나오지 않는다(남에게 이름이 새지 않게)
     expect((await search({ st: 'pending', q: '새싹' }, 'tmod2')).items).toEqual([]);
     expect((await search({ q: '새싹' })).items).toEqual([]);
+    // 도메인 연결 있음 · 없음(TP3048-04) — 신청 값의 도메인이 사용 중인 사전 도메인이면 있음
+    await owner(`insert into appr.doc_items (doc_id, key, seq, kind, op, name, abbr, after) values
+      ($1, 't1', 11, 'term', 'add', '새싹번호', 'SPRT_NO', '{"dom":"번호V10"}'), ($1, 't2', 12, 'term', 'add', '새벽번호', 'DAWN_NO', '{"dom":"없는도메인"}')`, [docId]);
+    expect(await names({ kind: 'term', fdom: 'y' })).toEqual(['새싹번호']);
+    expect(await names({ kind: 'term', fdom: 'n' })).toEqual(['새벽번호']);
+    // 항목 하나만 반려되고 결재가 이어지면 그 이름은 빠진다 — 목록 · 전체 수(TP3048-01)
+    const before = await search({ st: 'mine', kind: 'word' });
+    expect(before.items.map((x) => x.name)).toEqual(expect.arrayContaining(['새싹', '새벽']));
+    await owner(`update appr.doc_items set status = 'rejected', reject_why = '설명 보완' where doc_id = $1 and key = 'a'`, [docId]);
+    const rest = await search({ st: 'mine', kind: 'word' });
+    expect(rest.items.map((x) => x.name)).not.toContain('새싹');
+    expect(rest.items.map((x) => x.name)).toContain('새벽');
+    expect(rest.total).toBe(before.total - 1);
+    await owner(`update appr.doc_items set status = 'pending', reject_why = null where doc_id = $1 and key = 'a'`, [docId]);
+    expect(await names({ q: '새싹' })).toEqual(['새싹']);
     await owner(`update appr.documents set step = 'withdrawn', done_at = now() where id = $1`, [docId]);
     expect(await names({ q: '새싹' })).toEqual([]);
   });

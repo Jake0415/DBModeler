@@ -12,7 +12,7 @@ import { chgNote } from '../src/pages/dictionary/request/cascade';
 import { defaultCheckPolicy } from '@neodb/domain';
 import { bkSetOf, codeProbs, colsOf, editProbs, emptyRows, freshState, GRID_KINDS, groupOfRow, itemOf, optsOf, rowFromItem, sugDom, tabOfParam, withSel, type ColCtx, type EditRow, type GridRow } from '../src/pages/dict-grid/grid';
 import { vblank, valProbs } from '../src/pages/dict-grid/codeValues';
-import { batchExtras } from '../src/pages/dict-grid/batch';
+import { batchExtras, checkChunks, checkSigs } from '../src/pages/dict-grid/batch';
 import { loadCodeLookup } from '../src/pages/model/code/codeLookup';
 import { candidateArgs, linkedName } from '../src/pages/model/code/attrCodeRules';
 import type { BasketRow } from '../src/pages/dictionary/request/basket';
@@ -98,6 +98,44 @@ describe('표로 등록 — 코드값(F-1216)', () => {
     // 바구니 표 — 표에 올라온 행은 빼고, 표에 올리지 못한 변경은 넣는다
     expect(batchExtras(items, true, ['D-1']).map((x) => x.key)).toEqual([]);
     expect(batchExtras(items, true, []).map((x) => x.key)).toEqual(['chg']);
+  });
+
+  type E = { row: BasketRow; it: { key: string; name: string; dom?: string; length?: number } };
+  const ent = (key: string, kind: 'code' | 'domain' | 'word', o: { name?: string; was?: string; dom?: string; length?: number } = {}): E => ({
+    row: { key, kind, op: kind === 'domain' ? 'change' : 'add', name: o.was ?? o.name ?? key } as BasketRow,
+    it: { key, name: o.name ?? key, ...(o.dom ? { dom: o.dom } : {}), ...(o.length ? { length: o.length } : {}) },
+  });
+  it('[TP3048-02] 검사 서명 — 코드는 그 도메인의 변경(빼기 · 바꾸기)에 따라 달라지고, 다른 행은 그대로', () => {
+    const code = ent('c', 'code', { dom: '코드C2' });
+    const word = ent('w', 'word');
+    const sig = (L: E[]) => checkSigs(L);
+    const [c0, w0] = sig([code, word]);
+    const [c1, w1] = sig([code, word, ent('d', 'domain', { name: '코드C2', length: 3 })]);
+    expect(c1).not.toBe(c0);
+    expect(w1).toBe(w0);
+    expect(sig([code, word, ent('d', 'domain', { name: '코드C2', length: 4 })])[0]).not.toBe(c1);
+    // 이름을 바꾸는 변경은 옛 이름 · 새 이름 모두, 관계없는 도메인은 아니다
+    expect(sig([code, word, ent('d', 'domain', { name: '코드C9', was: '코드C2' })])[0]).not.toBe(c0);
+    expect(sig([code, word, ent('d', 'domain', { name: '여부C1' })])[0]).toBe(c0);
+  });
+  it('[TP3048-03] 500건 경계 — 나눠도 코드와 그 도메인 변경이 같은 요청에 들어가고, 빠지는 행 · 넘치는 요청이 없다', () => {
+    const dom = ent('d', 'domain', { name: '코드C2', length: 3 });
+    const words = (n: number) => Array.from({ length: n }, (_, i) => ent(`w${i}`, 'word'));
+    const keys = (L: E[][]) => L.map((c) => c.map((x) => x.it.key));
+    // 상한까지는 한 요청 · 순서 그대로
+    const exact = [...words(498), ent('c', 'code', { dom: '코드C2' }), dom];
+    expect(checkChunks(exact, 500)).toEqual([exact]);
+    for (const L of [
+      [...words(499), ent('c', 'code', { dom: '코드C2' }), dom], // 501 — 코드가 500번째, 도메인이 501번째
+      [...words(498), ent('c', 'code', { dom: '코드C2' }), ent('c2', 'code', { dom: '코드C2' }), dom],
+      [dom, ...words(600), ent('c', 'code', { dom: '코드C2' })],
+      [...Array.from({ length: 1200 }, (_, i) => ent(`c${i}`, 'code', { dom: '코드C2' })), dom],
+    ]) {
+      const out = keys(checkChunks(L, 500));
+      expect(out.every((c) => c.length <= 500 && new Set(c).size === c.length)).toBe(true);
+      expect(new Set(out.flat())).toEqual(new Set(L.map((x) => x.it.key)));
+      for (const c of out) if (c.some((k) => k.startsWith('c'))) expect(c).toContain('d');
+    }
   });
 });
 

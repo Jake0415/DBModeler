@@ -40,7 +40,6 @@ import {
   countOf,
   datalistOf,
   autoAbbr,
-  chunks,
   CHECK_MAX,
   decomp,
   domClass,
@@ -96,7 +95,7 @@ import {
   type RowState,
 } from './grid';
 import { CodeValueTable } from './CodeValueTable';
-import { batchExtras } from './batch';
+import { batchExtras, checkChunks, checkSigs } from './batch';
 import { vblank, type ValRow } from './codeValues';
 import './dict-grid.css';
 import { DictTabs } from '../../shell/PageGuide';
@@ -421,17 +420,21 @@ function DictGridInner() {
     // 바구니에 담은 새 분류 · 새 도메인 · 도메인 변경은 도메인 · 용어 검사에서 있는 것으로(목업 ctxB) — 결과는 쓰지 않는다
     // 바구니 표에서는 도메인이 표에 있고, 새 분류는 표에 없다
     batchExtras(basket.items, isBk, D.edit.filter((r) => changed(r).length).map((r) => r.id)).forEach((x) => L.push({ rid: `bk:${x.key}`, row: x }));
-    return L.map((x) => {
+    const items = L.map((x) => {
       // 고치기 행은 바뀐 칸(chg — F-409)도 보낸다: 서버가 원본 대비 새 위반만 막음으로 본다
       const chg = chgKeysOf(x.row);
       const it = { ...toCheckItem(x.row), key: x.rid, ...(chg ? { chg } : {}) };
       // 형식 상한을 넘는 항목은 보내지 않는다 — 서버가 묶음 전체를 거부한다(R1-09)
       return { ...x, it, over: overLimit(it) };
     });
+    // 보내지 않는 항목은 다른 행의 판정에 쓰이지 않는다 — 서명은 보내는 것끼리만
+    const sent = items.filter((x) => !x.over.length);
+    const sigs = checkSigs(sent);
+    const sigBy = new Map(sent.map((x, i) => [x, sigs[i]!]));
+    return items.map((x) => ({ ...x, sig: sigBy.get(x) ?? '' }));
   }, [D, lk, isBk, basket.items]);
   // 코드 탭 — 코드값이 지킬 도메인 규격(타입 · 길이 · 허용값): 사전 값 위에 이 표 · 바구니의 도메인(T-P3-902)
   const specDict = useMemo(() => withBasketDomains(dctx?.dict ?? [], checkList.map((x) => x.row)), [dctx, checkList]);
-  const sigOf = (it: unknown) => JSON.stringify(it);
   /** 지금 표의 검사 목록 서명 — 판정을 기다린 뒤 표가 그대로인지 가린다(R1-06) */
   const ckSig = useRef('');
   ckSig.current = JSON.stringify(checkList.map((x) => x.it));
@@ -439,13 +442,17 @@ function DictGridInner() {
   const runCheck = async (list: typeof checkList): Promise<Map<string, SrvRes> | null> => {
     const m = new Map<string, SrvRes>();
     const send = list.filter((x) => !x.over.length);
-    const res = await Promise.all(chunks(send, CHECK_MAX).map((c) => api.call('dictionaryCheckItems', { body: { items: c.map((x) => x.it) as never } })));
+    const res = await Promise.all(checkChunks(send, CHECK_MAX).map((c) => api.call('dictionaryCheckItems', { body: { items: c.map((x) => x.it) as never } })));
     const byKey = new Map<string, Prob[]>();
     for (const r of res) {
       if (!r.ok) return null;
-      for (const x of r.data.results) byKey.set(x.key, x.problems as Prob[]);
+      for (const x of r.data.results) {
+        // 도메인 행은 여러 요청에 실릴 수 있다 — 요청마다 나온 문제를 합친다(같은 문제는 한 번)
+        const had = byKey.get(x.key) ?? [];
+        byKey.set(x.key, [...had, ...(x.problems as Prob[]).filter((p) => !had.some((q) => q.f === p.f && q.msg === p.msg))]);
+      }
     }
-    for (const x of send) m.set(x.rid, { sig: sigOf(x.it), ps: byKey.get(x.rid) ?? [] });
+    for (const x of send) m.set(x.rid, { sig: x.sig, ps: byKey.get(x.rid) ?? [] });
     return m;
   };
   useEffect(() => {
@@ -466,7 +473,7 @@ function DictGridInner() {
 
   /* ---- 행 판정(목업 compute) ---- */
   /** 지금 입력에 대한 서버 판정이 와 있는 행 */
-  const judgedIn = (sv: ReadonlyMap<string, SrvRes>): ReadonlySet<string> => new Set(checkList.filter((x) => sv.get(x.rid)?.sig === sigOf(x.it)).map((x) => x.rid));
+  const judgedIn = (sv: ReadonlyMap<string, SrvRes>): ReadonlySet<string> => new Set(checkList.filter((x) => sv.get(x.rid)?.sig === x.sig).map((x) => x.rid));
   const buildProbs = (sv: ReadonlyMap<string, SrvRes>) => {
     const P = new Map<string, Prob[]>();
     const judged = judgedIn(sv);
@@ -477,7 +484,7 @@ function DictGridInner() {
       if (!x) return [];
       if (x.over.length) return x.over;
       const s = sv.get(rid);
-      if (s && s.sig === sigOf(x.it)) return s.ps.map((p) => ({ f: p.f, lvl: p.lvl, msg: p.msg, ...(p.rule ? { rule: p.rule } : {}) }));
+      if (s && s.sig === x.sig) return s.ps.map((p) => ({ f: p.f, lvl: p.lvl, msg: p.msg, ...(p.rule ? { rule: p.rule } : {}) }));
       // 서버 결과 전 — 정책 칸 규칙 + 같은 표 이름 겹침
       const ps: Prob[] = rules.check(x.row, []).map((p) => ({ f: p.f, lvl: p.lvl, msg: p.msg }));
       if (x.row.op === 'add' && checkList.some((o) => o.rid !== rid && !o.rid.startsWith('bk:') && o.row.op === 'add' && o.row.kind === x.row.kind && o.row.name && o.row.name === x.row.name)) ps.push({ f: 'name', lvl: 'block', msg: '같이 작성 중인 행과 이름이 겹침' });
@@ -508,7 +515,7 @@ function DictGridInner() {
    * 검사하지 못했거나 기다리는 사이 입력이 바뀌었으면 null(실행하지 않음).
    */
   const verdict = async (): Promise<ReadonlyMap<string, Prob[]> | null> => {
-    if (checkList.every((x) => x.over.length || srv.get(x.rid)?.sig === sigOf(x.it))) return PROBS;
+    if (checkList.every((x) => x.over.length || srv.get(x.rid)?.sig === x.sig)) return PROBS;
     const before = ckSig.current;
     const m = await runCheck(checkList).catch(() => null);
     if (!alive.current) return null;
