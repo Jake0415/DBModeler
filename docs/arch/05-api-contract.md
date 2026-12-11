@@ -250,6 +250,20 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - **판 3은 그대로다**: `privacyEnc`는 기본 본문에 넣지 않았다(§4-6 — 지문 고정). 시드도 하지 않는다.
 - **옛 서버와 섞여도 된다**: `personal` · `protect_level`만 쓰면 DB 트리거(0032 `domains_privacy_sync`)가 구분을 맞춘다. 보호등급은 뜻하는 구분이 실제로 바뀔 때만 따라간다. 개인정보를 켠 채 다시 저장해도 고유식별 · 민감은 남는다.
 
+### 4-9. 표준코드 · 컬럼 코드 그룹 · 왕복 확인 — 조각 `codes.openapi.json`(T-P3-901)
+
+목록 · 상세 · 신청은 새로 만들지 않는다 — 목록 `dictionarySearchItems?kind=code`, 상세 · 코드값 · 연결 용어 · 쓰는 모델 컬럼 `dictionaryGetItem`(`code.values` · `relations.terms` · `usages`), 신청 `approvalsCreate`(kind code). 조각에는 새 operation 둘과 더할 칸(`x-adds-to` — 902가 앱 문서로 옮긴다)만 있다.
+
+| operation | 권한 | 하는 일 |
+|---|---|---|
+| `dictionaryListCodeGroups` GET `/dictionary/code-groups` | dict.view | 컬럼에 연결할 코드 그룹 후보 — 같은 도메인 먼저(rules `codeGroupCandidates`) |
+| `dictBatchesVerify` POST `/dict-batches/{id}/verify` | dict.request(자기 묶음) | 반영본 확인 — `{ total, diff, rows, batch }`, 다름 0이면 `roundTripAt`(rules `dictBatchVerify`). 사전 · rev를 바꾸지 않아 If-Match 없음 |
+
+- **코드 규격(MD-30 · 0033)**: 도메인 또는 자체 규격(`ownType` · `ownLength`). 둘 다 있거나 반쪽이면 막음, 신규인데 둘 다 없으면 경고(`code.spec`). 변경에서 도메인을 고르면 두 칸을 null로 함께 보낸다(DB 제약 `codes_own_ck`).
+- **코드값(MD-31)**: 목록 전체를 보낸다. 검사는 rules `codeValueProblems` 한 곳(중복 · 길이 · 허용값 · 빈 값 · 이름 · 상위 값 · 순환) — 화면 · 신청 · 반영 재검사의 `checkItem`이 부른다. 읽기 `codeValuesFrom`(미사용 = `status: retired`), 줄 입력 `parseCodeLines` · `formatCodeLines`, 전후 `codeValuesDiff`.
+- **공통표준 코드값 보완(BH-std-common-014)**: 항목의 모양은 지금 신청과 같다 — `{ kind: code, op: change, itemId, itemVer, after: { values } }`. 화면 검사는 `codeSupplementProblems`(‘값 : 이름’ 줄은 `parseCodeLines(글, ':')`). 공통 항목을 담는 **공통표준 신청 문서**는 601이 정한다 — 그때까지 `approvalsCreate`는 공통 항목을 막는다(지금 그대로).
+- **컬럼 코드 그룹(MD-32)**: model-doc 속성의 선택 칸 `codeId`(글자 하나 = 코드 id). 칸이 없으면 연결 없음, 지울 때는 칸을 지운다(domain `attrCodeIdOf`). 모델 검증은 호출자가 `opts.codes`를 넘길 때만 본다 — `codeDom`(도메인 다름) · `codeGone`(없음 · 사용 중지), 등급은 검수 기준 `modelInput.codeGroup`(없으면 경고). 자체 규격 코드 · 도메인 없는 컬럼은 견주지 않는다.
+
 ## 5. 생성기 선택 — `@hey-api/openapi-ts` **0.99.0**(정확한 판, 루트 devDependencies)
 
 | 기준 | openapi-typescript 7.13.0 | **@hey-api/openapi-ts 0.99.0** | orval 8.51.0 |
@@ -279,3 +293,4 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - 2026-12-11 T-P3-301: 검수 기준 · 도메인 그룹 조각(§4-6). 공개 · 세션 허용 목록과 PERMS는 그대로.
 - 2026-12-11 T-P3-401: 데이터 타입 · 타입 추가 요청 조각(§4-7) · 화면 사건 감사에 양식 내려받기(`import.template_download` — x-perm에 model.view 추가). 공개 · 세션 허용 목록과 PERMS는 그대로.
 - 2026-12-11 T-P3-801: 개인정보 보호조치 조각(§4-8 — 이미 있는 조각에 더할 선택 칸). 새 operation · 허용 목록 · PERMS 변경 없음.
+- 2026-12-11 T-P3-901: 표준코드 · 컬럼 코드 그룹 · 왕복 확인 조각(§4-9). 허용 목록 · PERMS 변경 없음.

@@ -58,15 +58,19 @@ function merge(base: Raw, over: unknown): void {
   }
 }
 
+/** 모델 입력의 선택 칸(등급) — 기본 본문에 넣지 않아 판 3의 지문이 그대로다 */
+const INPUT_OPTIONAL = ['privacyEnc', 'codeGroup'] as const;
+
 /** 저장된 값 → 본문(목업 policyFrom) — 없음 = 기본값, v2 = 빠진 칸만 기본값, 옛 모양({ wordAbbr }) = 기본값 + 단어 약어 상한 */
 export function policyBodyFrom(raw: unknown): PolicyBody {
   const body = defaultPolicyBody();
   const o = obj(raw);
   if (!o) return body;
-  const lvl = obj(o.modelInput)?.privacyEnc; // 선택 칸 — 기본 본문에 없으므로 따로 옮긴다
+  const mi = obj(o.modelInput);
   if (o.schemaVersion === POLICY_SCHEMA_VERSION) {
     merge(body as unknown as Raw, o);
-    if (oneOf(POLICY_LEVELS, lvl)) body.modelInput.privacyEnc = lvl as RuleLevel;
+    // 선택 칸 — 기본 본문에 없으므로 따로 옮긴다
+    for (const k of INPUT_OPTIONAL) if (oneOf(POLICY_LEVELS, mi?.[k])) body.modelInput[k] = mi![k] as RuleLevel;
   } else {
     if (o.wordAbbr) body.fields.word.abbr.max = Number(o.wordAbbr);
     if (obj(o.modelInput)) merge(body.modelInput as unknown as Raw, o.modelInput);
@@ -161,12 +165,12 @@ function bodyBad(v: unknown): Find {
   if (!oneOf(POLICY_SCALE_SEPS, n.o.scaleSep)) return 'naming.scaleSep';
   for (const k of lvls) if (!oneOf(POLICY_LEVELS, n.o[k])) return `naming.${k}`;
 
-  const hasEnc = !!obj(o.modelInput) && Object.hasOwn(o.modelInput as Raw, 'privacyEnc');
-  const mi = keysOf(o.modelInput, 'modelInput', ['defEmpty', 'defShort', 'minLen', ...(hasEnc ? ['privacyEnc'] : [])]);
+  const optional = INPUT_OPTIONAL.filter((k) => !!obj(o.modelInput) && Object.hasOwn(o.modelInput as Raw, k));
+  const mi = keysOf(o.modelInput, 'modelInput', ['defEmpty', 'defShort', 'minLen', ...optional]);
   if ('bad' in mi) return mi.bad;
   if (!oneOf(['block', 'warn'], mi.o.defEmpty)) return 'modelInput.defEmpty';
   if (!oneOf(POLICY_LEVELS, mi.o.defShort)) return 'modelInput.defShort';
-  if (hasEnc && !oneOf(POLICY_LEVELS, mi.o.privacyEnc)) return 'modelInput.privacyEnc';
+  for (const k of optional) if (!oneOf(POLICY_LEVELS, mi.o[k])) return `modelInput.${k}`;
   return isInt(mi.o.minLen, 1, L.minLen) ? null : 'modelInput.minLen';
 }
 

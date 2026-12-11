@@ -12,6 +12,7 @@ import {
   type DictChangeField,
   type DictChangePeriod,
 } from '@neodb/domain';
+import { codeValueText } from './dict-code.js';
 import { normalizeSearchQuery, type RuleFail } from './dict-search.js';
 
 /**
@@ -125,6 +126,9 @@ export const DICT_FIELD_LABEL: Readonly<Record<string, string>> = {
   structure: '구조',
   codeType: '코드 타입',
   orgName: '관리 기관',
+  ownType: '자체 규격 타입',
+  ownLength: '자체 규격 길이',
+  values: '코드값',
 };
 /** 칸 전후 비교에서 빼는 칸 — 식별 · 버전 · 앱이 계산하는 칸 */
 const META = new Set(['id', 'ver', 'src', 'editionVer', 'chosung', 'searchExtra', 'createdAt', 'updatedAt']);
@@ -133,6 +137,7 @@ const text = (field: string, v: unknown): string => {
   if (v == null) return '';
   if (field === 'status' && typeof v === 'string') return STATUS_TEXT[v] ?? v;
   if (field === 'privacyKind' && isPrivacyKind(v)) return PRIVACY_KIND_NAME[v];
+  if (field === 'values' && Array.isArray(v)) return (v as Array<Parameters<typeof codeValueText>[0] & { parentValue?: string | null }>).map((x) => `${codeValueText(x)}${x.parentValue ? ` (상위 ${x.parentValue})` : ''}`).join(', ');
   if (Array.isArray(v)) return v.map(String).join(', ');
   if (typeof v === 'object') return JSON.stringify(v);
   return String(v);

@@ -8,7 +8,10 @@
  *
  * 10만 행: 파일 안 겹침(항목 ID · 이름 · 코드값)은 Map으로 한 번에 보고, checkItem에는 같이 작성 중 행(batch)을 넘기지 않는다(행마다 전체 행을 훑지 않게 — 첫 행이 이긴다).
  */
-import type { CheckDictEntry, CheckOpenItem, CheckPolicy, CheckProblem, DictItemOp } from '@neodb/domain';
+import {
+  DICT_BATCH_VERIFY_ROWS_MAX, DICT_ROW_LABELS,
+  type CheckDictEntry, type CheckOpenItem, type CheckPolicy, type CheckProblem, type DictBatchVerify, type DictBatchVerifyDiff, type DictBatchVerifyField, type DictItemOp,
+} from '@neodb/domain';
 import { checkItem, decomposeName, scaleSepOf, type CheckCtxInput, type CheckItemP } from './dict-check.js';
 
 /* ---------- domain 사본(시험이 비교) ---------- */
@@ -569,4 +572,44 @@ export function dictBatchItems(kind: DictBatchKindR, p: DictBatchPlan, codeIds: 
   };
   const changed = (x: DictPlanRow) => !!x.itemId && (x.st === 'chg' || x.st === 'conflict');
   return [...p.sub.map((x) => one(x, changed(x) ? 'change' : 'add')), ...p.unuse.map((x) => ({ ...one(x, 'retire'), why: x.unuseWhy ?? '' }))];
+}
+
+/* ---------- 왕복 확인(T-P3-117 · 목업 verifyId) ---------- */
+
+/** 반영된 행 하나와 지금 사전 — current null = 사전에 없음(삭제 보관 포함). 코드값 행은 코드와 그 값의 지금 값(없거나 사용 중지한 값이면 null) */
+export interface DictVerifyRow {
+  n: number;
+  r: number | null;
+  itemId: string | null;
+  /** 사용 중지를 신청한 행 */
+  retire: boolean;
+  /** 올린 값(보정 · 병합 뒤 — 신청한 값) */
+  values: DictRowValuesR;
+  current: { itemId: string; retired: boolean; values: DictRowValuesR } | null;
+}
+
+/**
+ * 반영본 확인 — 반영된 행을 지금 사전과 칸 단위로 견준다. 올린 값이 빈 칸은 견주지 않는다(목업). 넘기는 행은 결재에서 반영된 것만
+ * (반려된 항목 · 동일 · 보류 · 제외 행은 넘기지 않는다). diff 0이면 왕복 완료다.
+ */
+export function dictBatchVerify(kind: DictBatchKindR, rows: readonly DictVerifyRow[]): DictBatchVerify {
+  const diffs = rows.flatMap((x): DictBatchVerifyDiff[] => {
+    const v = x.values, c = x.current;
+    const fields: DictBatchVerifyField[] = [];
+    const why: string[] = [];
+    if (!c) why.push('사전에 없음');
+    else if (x.retire !== c.retired) why.push(`사용상태: 반영본 ${x.retire ? '사용 중지' : '사용'} · 현재 ${c.retired ? '사용 중지' : '사용'}`);
+    if (c && !x.retire)
+      for (const field of new Set<DictRowFieldR>([...DICT_BATCH_CMP_R[kind], ...(kind === 'code' ? [] : (['abbr'] as const))])) {
+        const file = (v[field] ?? '').trim(), cur = (c.values[field] ?? '').trim();
+        if (!file || file === cur) continue;
+        const label = DICT_ROW_LABELS[kind][field] ?? field;
+        fields.push({ field, label, file, cur });
+        why.push(`${label}: 반영본 ${file} · 현재 ${cur || '(빈 값)'}`);
+      }
+    if (!why.length) return [];
+    const name = (kind === 'code' ? `${v.grp ?? ''} ${v.v ?? ''}` : (v.name ?? '')).trim();
+    return [{ n: x.n, r: x.r, itemId: c?.itemId ?? x.itemId, name, fields, why: `반영본과 다름 — ${why.join(' / ')}` }];
+  });
+  return { total: rows.length, diff: diffs.length, rows: diffs.slice(0, DICT_BATCH_VERIFY_ROWS_MAX) };
 }

@@ -170,7 +170,8 @@ describe('checkItem — 목업 원본과 같은 판정 · 같은 문구(사례 �
 
   it.each(CASES)('[MD-01] $name', ({ item, ctx }) => {
     const c: CheckCtxInput = { ...BASE, ...ctx };
-    expect(checkItem(item, c)).toEqual(mockupCheck(item, c));
+    // 목업에 없는 판정(자체 규격 선언 — MD-30 · T-P3-901)은 빼고 견준다
+    expect(checkItem(item, c).filter((p) => p.rule !== 'code.spec')).toEqual(mockupCheck(item, c));
   });
 
   it('사례 표가 막음 · 경고 · 문제 없음을 모두 낸다(사례 수와 등급 분포)', () => {
