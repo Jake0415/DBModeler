@@ -179,10 +179,10 @@ describe('셸 — 후보 큐 대기 건수 · 제품 정보 제정 차수', () =
 /* ───────────── 결재함 ───────────── */
 describe('결재함 — 화면 안내 · 빈 필수 칸 · 건수 알림 · 다음 단계', () => {
   const BATCH = { id: 'b1', no: 'UP-2026-0007', part: 0, kind: 'term', fileName: 'a.xlsx', sub: { new: 1, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, excl: 0 } } as unknown as ApprBatchRef;
-  const open = async (path: string, who: string, docs: FakeDoc[], setup?: (f: ReturnType<typeof fakeAppr>) => void) => {
+  const open = async (path: string, who: string, docs: FakeDoc[], setup?: (f: ReturnType<typeof fakeAppr>) => void, codes = ['ERP', 'RQMS']) => {
     const f = fakeAppr(meOf(who), docs);
     setup?.(f);
-    const systems = [sys({ code: 'ERP', name: '통합ERP' }), sys({ code: 'RQMS', name: '요구사항관리' })];
+    const systems = codes.map((code) => sys({ code }));
     renderApp(path, (url, init) => (new URL(url, 'http://x').pathname === '/api/v1/systems' ? { status: 200, body: { items: systems } } : f.responder(url, init)), '2026-12-07');
     await waitFor(() => expect($('#boxes')?.children.length).toBeGreaterThan(0));
     return f;
@@ -232,6 +232,22 @@ describe('결재함 — 화면 안내 · 빈 필수 칸 · 건수 알림 · 다�
     await waitFor(() => expect($('#new-banner')?.textContent).toContain('신청됨'));
     await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
     expect($('#new-banner a')).toBeNull();
+  });
+  // 목업 app.js 253 curSys — 마지막 시스템이 중지돼 목록에 없으면 담당하는 사용 중 시스템으로 판정한다(목록 맨 앞이 담당이 아니어도)
+  it.each([
+    ['새 신청 띠', '/approvals?new=1&doc=REQ-2026-0030', {}, '#new-banner a'],
+    ['완료 문서 띠', '/approvals?sel=REQ-2026-0030&box=mine', { step: 'done' as const }, '#batch-next a'],
+  ])('[BH-approvals-162][BH-approvals-163] %s — 마지막으로 본 시스템이 중지됐으면 담당 시스템으로 판정해 [모델 엑셀 가져오기]를 보인다', async (_n, p, o, link) => {
+    localStorage.setItem(`neodb-tree3-${meOf('tmod').id}`, JSON.stringify({ sys: 'GONE' }));
+    await open(p, 'tmod', [{ doc: NEW(o, BATCH), boxes: ['mine'] }], undefined, ['RQMS', 'ERP']);
+    await waitFor(() => expect($(link)?.textContent).toBe('모델 엑셀 가져오기'));
+  });
+  it('[BH-approvals-163] 완료 문서 띠 — 지금 보는 시스템이 담당이 아니면 보이지 않는다', async () => {
+    localStorage.setItem(`neodb-tree3-${meOf('tmod').id}`, JSON.stringify({ sys: 'RQMS' }));
+    await open('/approvals?sel=REQ-2026-0030&box=mine', 'tmod', [{ doc: NEW({ step: 'done' }, BATCH), boxes: ['mine'] }]);
+    await waitFor(() => expect($('#pn-doc')?.textContent).toContain('REQ-2026-0030'));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+    expect($('#batch-next')).toBeNull();
   });
   it('[BH-approvals-162] 업무 영역에서 낸 용어 신청 — ‘승인되면 표준 맞추기에서 모델에 반영합니다.’ + [표준 맞추기에서 반영]', async () => {
     await open(path, 'tmod', [{ doc: NEW({ area: 'a1' }), boxes: ['mine'] }], (f) => {

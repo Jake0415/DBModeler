@@ -13,6 +13,7 @@ import type { ApprovalDetail, ApprovalItem, Me } from '@neodb/api-client';
 import { apprActLabel } from '@neodb/domain';
 import { BASKET_KIND_NAME, type BasketKind } from '../dictionary/request/basket';
 import { useGroupName } from '../domain-groups/useDomainGroups';
+import { useCurSystemEdit } from '../system/curSystem';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
 import {
@@ -758,6 +759,8 @@ export function DocPanel(p: DocPanelProps) {
   const live = useRef(p);
   live.current = p;
   const areaEdit = useAreaEdit(p.doc, p.me, p.today);
+  const batchDone = p.doc?.type === 'dict' && p.doc.step === 'done' && p.doc.req === p.me.id && !!batchOf(p.doc);
+  const sysEdit = useCurSystemEdit(p.me, p.today, batchDone);
   const d = p.doc;
   if (d === null) return <DeadEnd id={p.id} hq={p.hq} onClose={p.onClose} onFind={p.onFind} onBox={p.onBox} />;
   if (!d) {
@@ -911,8 +914,8 @@ export function DocPanel(p: DocPanelProps) {
             </Link>
           </div>
         )}
-        {d.type === 'dict' && d.step === 'done' && d.req === p.me.id && batchOf(d) && canNow(p.me, 'model.edit', p.today) && (
-          // 엑셀 일괄 문서가 끝남 — 모델을 고칠 수 있는 신청자에게 다음 할 일(목업 nextStepHtml 678 ~ 680줄 · 724줄)
+        {batchDone && sysEdit && (
+          // 엑셀 일괄 문서가 끝남 — 지금 보는 시스템의 모델을 고칠 수 있는 신청자에게 다음 할 일(목업 nextStepHtml 678 ~ 680줄 · 724줄)
           <div className="banner success u-mb-12" id="batch-next">
             <Icon name="check" />
             <div className="grow">사전이 준비됐습니다 — 이제 모델을 가져오세요.</div>

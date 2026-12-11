@@ -731,8 +731,10 @@ test.describe('영역 정보 수정 창 · 창 공통', () => {
   });
 });
 
-// 실행 시점 권한 — 열어 둔 화면에서 Admin이 그 사람의 사용 기한을 어제로 바꾼다. 장부 결정 (가): 권한을 빼는 변경은 그 사람의 세션을 끝내므로
-// 열린 화면에서 실행하면 로그인 화면(‘계정 상태나 비밀번호가 바뀌어 로그아웃됐습니다’)으로 가고, 만들기 · 저장은 서버에 반영되지 않는다. 파일 끝 DB 복원이 되돌린다.
+// 실행 시점 권한 — 열어 둔 화면에서 Admin이 그 사람의 담당 시스템을 뺀다(목업 settings.html 702줄 revokeSessions → app.js 77줄 revoked=1.
+// 사용 기한 지남은 app.js 126줄 expired=1이라 다른 길이다). 장부 결정 (가): 권한을 빼는 변경은 그 사람의 세션을 끝내므로
+// 열린 화면에서 실행하면 로그인 화면(‘계정 상태나 비밀번호가 바뀌어 로그아웃됐습니다’)으로 가고, 만들기 · 저장은 서버에 반영되지 않는다.
+// 실시간 알림이 누르기 전에 먼저 로그아웃시켜도 결과 화면은 같다. 파일 끝 DB 복원이 되돌린다.
 test.describe('실행 시점 권한 다시 판정', () => {
   test('[BH-system-013][BH-system-032] 열어 둔 창에서 권한이 회수된 뒤 [만들기] · [저장] — 로그인 화면(로그아웃 안내) · 만들기 · 저장 반영 안 됨', async ({ browser, baseURL }) => {
     const ctx = await browser.newContext({ baseURL });
@@ -740,30 +742,33 @@ test.describe('실행 시점 권한 다시 판정', () => {
       const a = await ctx.newPage();
       expect((await loginWith(a, 'tmod', testPassword())).status()).toBe(200);
       await home(a, ERP.code);
-      const nm = `기한만료${S}`;
+      const nm = `회수뒤${S}`;
       await addBtn(a).click();
       await newDlg(a).getByLabel('이름').fill(nm);
       const b = await ctx.newPage();
       await home(b, ERP.code);
       await (await openMenu(b, id.hr)).getByRole('menuitem', { name: '영역 정보 수정' }).click();
-      await editDlg(b).getByLabel('설명').fill(`기한 뒤 ${S}`);
-      // 사용 기한을 어제로(외주 tmod)
-      const y = new Date(Date.now() - 86_400_000 + 9 * 3_600_000).toISOString().slice(0, 10);
-      const cur = await adm.get('/api/v1/users/tmod');
-      const rev = ((await cur.json()) as { rev?: number }).rev;
-      const up = await adm.patch('/api/v1/users/tmod', { headers: rev ? { 'If-Match': String(rev) } : {}, data: { until: y } });
-      expect(up.status(), `사용 기한 바꾸기 — ${await up.text()}`).toBe(200);
+      await editDlg(b).getByLabel('설명').fill(`회수 뒤 ${S}`);
+      // 담당 시스템 빼기(통합ERP → 요구사항관리만) — 열린 세션이 끝난다
+      const up = await adm.patch('/api/v1/users/tmod', { headers: { 'idempotency-key': randomUUID() }, data: { systems: [RQ.code] } });
+      expect(up.status(), `담당 시스템 빼기 — ${await up.text()}`).toBe(200);
       await a.bringToFront();
+      /** 열린 창의 단추를 누른다 — 실시간 알림이 먼저 로그인 화면으로 보냈으면 누를 단추가 없다(결과 화면은 loggedOut이 똑같이 확인) */
+      const press = async (pg: Page, btn: Locator) => {
+        await btn.click({ timeout: 10_000 }).catch((e: unknown) => {
+          if (new URL(pg.url()).pathname !== '/login') throw e;
+        });
+      };
       const loggedOut = async (pg: Page, what: string) => {
-        await expect(pg, `${what} — 로그인 화면`).toHaveURL((u) => u.pathname === '/login');
+        await expect(pg, `${what} — 로그인 화면(회수)`).toHaveURL((u) => u.pathname === '/login' && u.searchParams.get('revoked') === '1');
         await expect(pg.getByRole('heading', { level: 1, name: '로그인' })).toBeVisible();
         await expect(pg.getByText('계정 상태나 비밀번호가 바뀌어 로그아웃됐습니다', { exact: false })).toBeVisible();
       };
-      await newDlg(a).getByRole('button', { name: '만들기', exact: true }).click();
+      await press(a, newDlg(a).getByRole('button', { name: '만들기', exact: true }));
       await loggedOut(a, '013 [만들기]');
       expect((await areasOf(ERP.code)).some((x) => x.name === nm), '013 영역을 만들지 않음').toBe(false);
       await b.bringToFront();
-      await editDlg(b).getByRole('button', { name: '저장', exact: true }).click();
+      await press(b, editDlg(b).getByRole('button', { name: '저장', exact: true }));
       await loggedOut(b, '032 [저장]');
       expect((await areasOf(ERP.code)).find((x) => x.id === id.hr)?.description, '032 저장하지 않음').toBe(HR_DESC);
     } finally {
