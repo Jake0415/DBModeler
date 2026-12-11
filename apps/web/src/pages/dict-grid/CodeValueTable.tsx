@@ -16,6 +16,8 @@ export interface CodeValueTableProps {
   dom: string;
   /** 사전 항목 — 도메인의 타입 · 길이 · 허용값(없으면 도메인 이름으로 본다) */
   dict?: readonly CheckDictEntry[];
+  /** 서버가 지금 값을 통과시켰다 — 규격(길이 · 허용값)을 화면에서 다시 막지 않는다 */
+  passed?: boolean;
   /** 담김 · 조회 전용 · 판정 대기 — 칸을 잠근다 */
   lock: boolean;
   /** 고치기 행에서 값이 바뀌었다 */
@@ -23,7 +25,7 @@ export interface CodeValueTableProps {
   onChange: (vals: ValRow[]) => void;
 }
 
-export function CodeValueTable({ vals, name, dom, dict, lock, edited, onChange }: CodeValueTableProps) {
+export function CodeValueTable({ vals, name, dom, dict, passed, lock, edited, onChange }: CodeValueTableProps) {
   const toast = useToast();
   const vb = useRef<HTMLTableSectionElement>(null);
   const anchor = useRef<{ r: number; c: number } | null>(null);
@@ -105,7 +107,7 @@ export function CodeValueTable({ vals, name, dom, dict, lock, edited, onChange }
     toast(`코드값 ${p.n}행을 붙여 넣었습니다 — 길이 · 중복을 바로 검사했습니다`, 'info');
   };
 
-  const probs = valProbs(L, dom, dict);
+  const probs = valProbs(L, dom, dict, passed);
   const n = filledCount(L);
   const len = dom ? (specOfDom(dom, dict)?.length ?? null) : null;
   const title = vals ? `코드값 — ${name.trim() || '(코드명 없음)'} · ${dom ? `${/^자체 규격/.test(dom) ? '' : '도메인 '}${dom}${len ? ` (길이 ${len})` : ''}` : '도메인 미지정'}` : '코드값';

@@ -271,14 +271,16 @@ describe('속성 상세 — 코드 그룹', () => {
     await waitFor(() => expect(seen.groups.some((p) => p.get('q') === '여부')).toBe(true));
     await waitFor(() => expect(opts(document.querySelector('#ag-code')!).join()).toContain('여부코드'));
   });
-  it('긴 · 제어 문자가 든 도메인 글 · 찾기 글도 400이 나지 않게 잘라 묻는다(T-P3-902)', async () => {
+  it('긴 · 제어 문자가 든 도메인 글은 잘라 묻지 않고(다른 도메인이 될 수 있다 — F-1216), 찾기 글은 상한에서 자른다(T-P3-902)', async () => {
     const { seen } = await open('tmod', { attr: { dom: `코드\u0000${'가'.repeat(200)}` } });
-    await waitFor(() => expect(seen.groups.some((p) => p.get('domain') === `코드${'가'.repeat(126)}`)).toBe(true));
+    await waitFor(() => expect(document.body.textContent).toContain('도메인이 같은 코드가 없습니다'));
+    // 처음 한 번은 바꾸기 전 도메인으로 묻는다 — 긴 글로 바꾼 뒤에는 잘라 묻지 않는다
+    expect(seen.groups.some((p) => p.get('domain')?.startsWith('코드'))).toBe(false);
     const q = document.querySelector<HTMLInputElement>('#ag-code-q')!;
     expect(q.maxLength).toBe(100);
     fireEvent.change(q, { target: { value: '나'.repeat(150) } });
     await waitFor(() => expect(seen.groups.some((p) => p.get('q') === '나'.repeat(100))).toBe(true));
-    expect(seen.groups.every((p) => [...(p.get('domain') ?? '')].length <= 128 && [...(p.get('q') ?? '')].length <= 100)).toBe(true);
+    expect(seen.groups.every((p) => !p.get('domain')?.startsWith('코드') && [...(p.get('q') ?? '')].length <= 100)).toBe(true);
     expect(document.querySelector('#ag-code-fail')).toBeNull();
   });
   it('후보를 못 읽으면 그렇게 알린다(빈 목록처럼 보이지 않게)', async () => {

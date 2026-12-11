@@ -37,7 +37,7 @@ const absent = (status: number | undefined) => status === 404 || status === 400;
 export async function loadCodeLookup(api: ApiClient, refs: CodeRefs | null, signal?: AbortSignal): Promise<CodeGroupLookup | null> {
   if (!refs) return null;
   const opt = signal ? { signal } : {};
-  const item = (kind: 'code' | 'term', id: string) => api.call('dictionaryGetItem', { path: { kind, id }, ...opt }).catch(() => null);
+  const item = (kind: 'code' | 'term' | 'domain', id: string) => api.call('dictionaryGetItem', { path: { kind, id }, ...opt }).catch(() => null);
   const here = (x: { scope?: string; targetSystem?: string | null }) => !refs.sys || x.scope !== 'system' || x.targetSystem === refs.sys;
   const codes = new Map<string, Code | null>();
   const terms = new Map<string, Dom | null>();
@@ -61,7 +61,13 @@ export async function loadCodeLookup(api: ApiClient, refs: CodeRefs | null, sign
       if (absent(r?.status)) return;
       if (!r?.ok) throw new Error(FAILED);
       const d = r.data.items.find((x) => x.kind === 'domain' && here(x) && (x.name === name || x.id === name));
-      if (d) doms.set(name, { id: d.id, name: d.name });
+      if (d) return void doms.set(name, { id: d.id, name: d.name });
+      // 속성의 도메인 칸은 도메인 ID일 수도 있다(서버 검증은 ID · 이름을 함께 본다 — F-1217). 이름 검색은 ID를 찾지 못하므로 ID 꼴이면 상세로
+      if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(name)) return;
+      const byId = await item('domain', name);
+      if (byId?.ok) {
+        if (here(byId.data)) doms.set(name, { id: byId.data.id, name: byId.data.name });
+      } else if (!absent(byId?.status)) throw new Error(FAILED);
     }),
   ]);
   return {

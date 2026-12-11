@@ -11,17 +11,11 @@ import { useApi } from '../../../context';
 import { josa } from '../../system/areaRules';
 import { LOCAL } from '../collabPort';
 import type { ModelCtx } from '../registry';
+import { candidateArgs, clip, linkedName } from './attrCodeRules';
 import { useCodeLookup } from './codeLookup';
 
-/** 질의 칸의 길이 상한(계약) — 도메인 · 용어 / 찾기 글 */
-const ARG_MAX = 128;
+/** 찾기 글의 길이 상한(계약) */
 const Q_MAX = 100;
-/**
- * 질의에 실을 수 있는 글로 — NUL을 빼고 상한에서 자른다. 모델 문서의 도메인 글은 길이 제한이 없어 그대로 보내면 400이다.
- * 사전 이름은 100자까지라 잘린 글이 다른 항목과 맞는 일은 없다(맞는 코드가 없는 것이 된다).
- */
-const clip = (s: string, n: number) => [...s.split(String.fromCharCode(0)).join('').trim()].slice(0, n).join('').trim();
-
 const GROUP_LABEL: Readonly<Record<CodeGroupMatch, string>> = { domain: '도메인이 같은 코드', term: '용어에 연결된 코드', other: '그 밖의 코드' };
 const MATCHES: readonly CodeGroupMatch[] = ['domain', 'term', 'other'];
 /** 찾기 입력이 멈춘 뒤 묻는 시간(ms) */
@@ -36,11 +30,12 @@ export function AttrCode({ ctx, e, a, ro }: { ctx: ModelCtx; e: EntitySnap; a: A
     return () => clearTimeout(t);
   }, [text]);
   const { look } = useCodeLookup(api, ctx.items, ctx.system.code, !!a.codeId);
-  const term = clip(a.term ?? '', ARG_MAX), domain = clip(a.dom ?? '', ARG_MAX);
-  const query = { system: ctx.system.code, ...(term ? { term } : domain ? { domain } : {}), ...(q ? { q } : {}) };
+  const { args, unknown } = candidateArgs(a);
+  const query = { system: ctx.system.code, ...args, ...(q ? { q } : {}) };
   const list = useQuery({
     queryKey: ['dict', 'code-groups', query],
-    enabled: !ro,
+    // 사전에 있을 수 없는 도메인 글이면 맞는 코드가 없다 — 이름으로 찾을 때만 묻는다
+    enabled: !ro && (!unknown || !!q),
     staleTime: 60_000,
     retry: false,
     queryFn: async ({ signal }) => {
@@ -49,9 +44,10 @@ export function AttrCode({ ctx, e, a, ro }: { ctx: ModelCtx; e: EntitySnap; a: A
       return r.data.items;
     },
   });
-  const items = list.data ?? [];
-  const linked = a.codeId ? (look?.code(a.codeId) ?? null) : null;
-  const name = linked?.name ?? items.find((x) => x.id === a.codeId)?.name ?? a.codeId ?? '';
+  // 확인해 보니 없는(못 보는) 코드는 후보 캐시에 남아 있어도 이름을 보이지 않는다(F-1217)
+  const gone = !!a.codeId && !!look && !look.code(a.codeId);
+  const items = (unknown && !q ? [] : (list.data ?? [])).filter((x) => !(gone && x.id === a.codeId));
+  const name = a.codeId ? linkedName(a.codeId, look, items) : '';
   const bad = look ? attrCodeProblem(a, look) : null;
 
   if (ro)
@@ -103,7 +99,7 @@ export function AttrCode({ ctx, e, a, ro }: { ctx: ModelCtx; e: EntitySnap; a: A
             다시 시도
           </button>
         </div>
-      ) : list.isSuccess && !items.length ? (
+      ) : (list.isSuccess || (unknown && !q)) && !items.length ? (
         <div className="caption muted">{q ? '맞는 코드가 없습니다' : '도메인이 같은 코드가 없습니다 — 이름으로 찾아보세요'}</div>
       ) : null}
       {bad ? (

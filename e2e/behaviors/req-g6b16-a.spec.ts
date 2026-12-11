@@ -307,8 +307,8 @@ test.describe('사전 신청 패널 · 바구니(PN-12 · MD-01 ~ 07 · MD-13 ·
     await expect(page.locator('#tm-cands .cand.on .mono')).toHaveText('CUST_FLR');
   });
 
-  // D-074(F-698 ⑤): MD-07 복합어 규칙은 목업 · 설계에 근거 줄이 없어 P3(P3:용어 자동분석 · 공통표준 새 판)로 재배정 — 그 작업 때 fixme를 풀고 근거에 맞춰 다시 본다.
-  test.fixme('[MD-07] P3: tmod — 복합어 중복 경고: 새 단어가 기존 단어 조합(고객+번호)으로 분해되면 경고 + 기존 표기 제시', async ({ page }) => {
+  // MD-07(T-P3-601 — rules compoundOf): 경고만(막지 않음)
+  test('[MD-07] tmod — 복합어 중복 경고: 새 단어가 기존 단어 조합(고객+번호)으로 분해되면 경고 + 기존 표기 제시', async ({ page }) => {
     await signIn(page, 'tmod');
     const f = await chip(page, 'word');
     await f.locator('#wd-name').fill('고객번호');

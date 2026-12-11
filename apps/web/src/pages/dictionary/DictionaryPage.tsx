@@ -20,6 +20,7 @@ import { authRedirect } from '../../session/authRedirect';
 import { safeReturnTo } from '../../session/returnTo';
 import { Icon } from '../../shell/icons';
 import { DownloadMenu } from './DownloadMenu';
+import { MoreMenu } from './MoreMenu';
 import { PublishButton } from './Publish';
 import { orgRoundText, usePublication } from './publication';
 import { usePurge } from './Purge';
@@ -69,9 +70,11 @@ const CHIPS: ReadonlyArray<['' | DictKind, string]> = [
 ];
 const COLS = 10;
 /** 상태 이름 — 저장 값 사용 · 미사용을 화면에서 유효 · 사용 중지로(BH-dictionary-214) */
-const ST = { active: { t: '유효', c: 'badge b-success' }, retired: { t: '사용 중지', c: 'badge' }, archived: { t: 'V0 삭제 보관', c: 'badge b-danger' } } as const;
+const ST = { active: { t: '유효', c: 'badge b-success' }, retired: { t: '사용 중지', c: 'badge' }, archived: { t: 'V0 삭제 보관', c: 'badge b-danger' }, pending: { t: '신청 중', c: 'badge b-warning' } } as const;
+/** 승인 전 새 이름(내 신청 중의 추가 신청 — F-1043) — 사전 항목이 아니라 상세 · 담기가 없다 */
+const isNew = (it: Pick<DictSearchItem, 'id'>) => it.id.startsWith('add:');
 /** 생애 — 삭제 보관(life)이 먼저, 없으면 저장 상태 */
-const lifeOf = (it: Pick<DictSearchItem, 'life' | 'status'>) => (it.life === 'archived' ? ST.archived : ST[it.status]);
+const lifeOf = (it: Pick<DictSearchItem, 'id' | 'life' | 'status'>) => (isNew(it) ? ST.pending : it.life === 'archived' ? ST.archived : ST[it.status]);
 
 let opened = 0;
 const formKind = (k: DictKind): FormKind => k;
@@ -556,7 +559,11 @@ export function DictionaryPage() {
     }
     change({ src: s === 'common' ? 'org' : 'common' });
   };
-  const open = (it: { kind: DictKind; id: string }) => setSel(selOf(it));
+  const open = (it: { kind: DictKind; id: string; pendingDoc?: string | null }) => {
+    // 승인 전 새 이름은 상세가 없다 — 그 결재 문서로
+    if (isNew(it)) return void (it.pendingDoc && nav(`/approvals?doc=${encodeURIComponent(it.pendingDoc)}`));
+    setSel(selOf(it));
+  };
 
   // 바구니 · 신청(PN-12 · MD-13 · MD-16)
   const cols = COLS + (canRequest ? 1 : 0);
@@ -888,7 +895,7 @@ export function DictionaryPage() {
                   </>
                 ) : null}
                 <span className={lifeOf(it).c}>{lifeOf(it).t}</span>
-                {it.pending ? (
+                {it.pending && !isNew(it) ? (
                   <>
                     {' '}
                     <span className="caption muted">신청 중</span>
@@ -922,7 +929,7 @@ export function DictionaryPage() {
               <td className="mono">
                 <Marked text={it.abbr} q={q} />
               </td>
-              <td className="mono">{it.domainName ?? ''}</td>
+              <td className="mono">{(it as DictSearchItem & { domainFormat?: string }).domainFormat ?? it.domainName ?? ''}</td>
               {/* 영문명·설명 열(목업 318줄 it.eng · F-814 · BH-dictionary-213) — 영문명만, 없으면 빈 칸 */}
               <td>{it.eng}</td>
               <td className="mono">V{it.ver}</td>
@@ -955,6 +962,7 @@ export function DictionaryPage() {
           <PublishButton />
           {/* [내려받기 ▾] 편집용 엑셀 · 빈 양식 — dict.view(역할 전원, T-P3-107 · 07 E1) */}
           <DownloadMenu cond={cond} />
+          <MoreMenu />
           {canRequest ? (
             <button className="btn primary" type="button" id="b-req" aria-expanded={!!rq} onClick={() => openReq('term', true)}>
               <Icon name="basket" />

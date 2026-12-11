@@ -5,7 +5,7 @@
  * - 단어 분석 · 약어 채움: 표 · 바구니 단어 + 사전 단어 검색(dictionarySearchItems kind=word)으로 화면에서 분해, 추천 도메인 = 끝 단어 domainClass의 도메인 첫 건
  * - dict.request가 없으면 조회 전용 안내 · 칸 흐림 · 단추 흐림(aria-disabled + 누르면 이유), [사전 바구니]는 숨김(B-02)
  * - 작성 중인 표는 사용자별 자동 저장(이 브라우저)
- * - 코드 · 코드값 탭(T-P3-903): 고른 코드 행의 값을 아래 코드값 표(CodeValueTable)에서 쓴다. 도메인분류 탭(계약 없음)은 만들지 않는다
+ * - 코드 · 코드값 탭(T-P3-903): 고른 코드 행의 값을 아래 코드값 표(CodeValueTable)에서 쓴다. 도메인분류 탭(T-P3-048)은 새 분류만 쓴다(고치기는 도메인 그룹 · 분류 화면)
  */
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
@@ -40,7 +40,6 @@ import {
   countOf,
   datalistOf,
   autoAbbr,
-  chunks,
   CHECK_MAX,
   decomp,
   domClass,
@@ -96,6 +95,7 @@ import {
   type RowState,
 } from './grid';
 import { CodeValueTable } from './CodeValueTable';
+import { batchExtras, checkChunks, checkSigs } from './batch';
 import { vblank, type ValRow } from './codeValues';
 import './dict-grid.css';
 import { DictTabs } from '../../shell/PageGuide';
@@ -297,6 +297,11 @@ function DictGridInner() {
 
   // 코드 탭을 열 때: 도메인 고르기 목록에 코드 · 여부 · 구분 도메인을 더한다(위 목록은 앞 200건). 사전에 있는지는 서버 검사가 판정한다
   const isCode = S.tab === 'code';
+  // 검사 문맥 — 코드 탭(코드값이 지킬 도메인 규격) · 도메인분류 탭(사전 형식단어)
+  const dctx = useDictCtx(!(isCode || S.tab === 'class') || RO);
+  /** 사전 형식단어 — 검사 문맥의 형식단어 + 사용 중 분류가 잇는 단어. 문맥을 못 읽었으면 없음 */
+  const formatWords = useMemo(() => dctx && [...dctx.dict.filter((x) => x.kind === 'word' && x.isFormat && x.status === 'active').map((x) => x.name), ...(dctx.classes ?? []).filter((c) => c.active && c.fw).map((c) => c.fw)], [dctx]);
+  const dgroups = useMemo(() => dgItems?.filter((g) => g.status === 'active').map((g) => ({ id: g.id, name: g.name })), [dgItems]);
   const codeDomAsked = useRef(false);
   useEffect(() => {
     if (!isCode || codeDomAsked.current) return;
@@ -312,8 +317,8 @@ function DictGridInner() {
   const D: { rows: Record<GridKind, GridRow[]>; edit: EditRow[] } = isBk ? S.bk! : S;
   const isEdit = S.mode === 'edit' || (isBk && S.bk!.view === 'edit');
   const lk: Lookup = useMemo(
-    () => ({ pol: POL, words, wordCls, fmtWords, domains, domUse, ...(classes ? { classes } : {}), basket: isBk ? basket.items.filter((x) => x.kind === 'class') : basket.items, scopes: [['공통', '기관 공통'] as const, ...(systems.data ?? []).map((s) => [s.code, s.name] as const)] }),
-    [POL, words, wordCls, fmtWords, domains, domUse, classes, isBk, basket.items, systems.data],
+    () => ({ pol: POL, words, wordCls, fmtWords, domains, domUse, ...(classes ? { classes } : {}), ...(dgroups ? { groups: dgroups } : {}), ...(formatWords ? { formatWords } : {}), basket: isBk ? [] : basket.items, scopes: [['공통', '기관 공통'] as const, ...(systems.data ?? []).map((s) => [s.code, s.name] as const)] }),
+    [POL, words, wordCls, fmtWords, domains, domUse, classes, dgroups, formatWords, isBk, basket.items, systems.data],
   );
   const cctx: ColCtx = { lk, rows: D.rows };
 
@@ -412,21 +417,24 @@ function DictGridInner() {
     const L: Array<{ rid: string; row: BasketRow }> = [];
     for (const k of KINDS) D.rows[k].forEach((r) => !isEmpty(k, r) && L.push({ rid: r.rid, row: itemOf(k, r, cctx) }));
     for (const r of D.edit) if (changed(r).length) L.push({ rid: r.rid, row: changeRowOf(r) });
-    // 바구니에 담은 새 분류 · 새 도메인은 도메인 · 용어 검사에서 있는 것으로(목업 ctxB) — 결과는 쓰지 않는다
+    // 바구니에 담은 새 분류 · 새 도메인 · 도메인 변경은 도메인 · 용어 검사에서 있는 것으로(목업 ctxB) — 결과는 쓰지 않는다
     // 바구니 표에서는 도메인이 표에 있고, 새 분류는 표에 없다
-    basket.items.filter((x) => (x.kind === 'class' || (!isBk && x.kind === 'domain')) && x.op === 'add').forEach((x) => L.push({ rid: `bk:${x.key}`, row: x }));
-    return L.map((x) => {
+    batchExtras(basket.items, isBk, D.edit.filter((r) => changed(r).length).map((r) => r.id)).forEach((x) => L.push({ rid: `bk:${x.key}`, row: x }));
+    const items = L.map((x) => {
       // 고치기 행은 바뀐 칸(chg — F-409)도 보낸다: 서버가 원본 대비 새 위반만 막음으로 본다
       const chg = chgKeysOf(x.row);
       const it = { ...toCheckItem(x.row), key: x.rid, ...(chg ? { chg } : {}) };
       // 형식 상한을 넘는 항목은 보내지 않는다 — 서버가 묶음 전체를 거부한다(R1-09)
       return { ...x, it, over: overLimit(it) };
     });
+    // 보내지 않는 항목은 다른 행의 판정에 쓰이지 않는다 — 서명은 보내는 것끼리만
+    const sent = items.filter((x) => !x.over.length);
+    const sigs = checkSigs(sent);
+    const sigBy = new Map(sent.map((x, i) => [x, sigs[i]!]));
+    return items.map((x) => ({ ...x, sig: sigBy.get(x) ?? '' }));
   }, [D, lk, isBk, basket.items]);
   // 코드 탭 — 코드값이 지킬 도메인 규격(타입 · 길이 · 허용값): 사전 값 위에 이 표 · 바구니의 도메인(T-P3-902)
-  const dctx = useDictCtx(!isCode || RO);
   const specDict = useMemo(() => withBasketDomains(dctx?.dict ?? [], checkList.map((x) => x.row)), [dctx, checkList]);
-  const sigOf = (it: unknown) => JSON.stringify(it);
   /** 지금 표의 검사 목록 서명 — 판정을 기다린 뒤 표가 그대로인지 가린다(R1-06) */
   const ckSig = useRef('');
   ckSig.current = JSON.stringify(checkList.map((x) => x.it));
@@ -434,13 +442,17 @@ function DictGridInner() {
   const runCheck = async (list: typeof checkList): Promise<Map<string, SrvRes> | null> => {
     const m = new Map<string, SrvRes>();
     const send = list.filter((x) => !x.over.length);
-    const res = await Promise.all(chunks(send, CHECK_MAX).map((c) => api.call('dictionaryCheckItems', { body: { items: c.map((x) => x.it) as never } })));
+    const res = await Promise.all(checkChunks(send, CHECK_MAX).map((c) => api.call('dictionaryCheckItems', { body: { items: c.map((x) => x.it) as never } })));
     const byKey = new Map<string, Prob[]>();
     for (const r of res) {
       if (!r.ok) return null;
-      for (const x of r.data.results) byKey.set(x.key, x.problems as Prob[]);
+      for (const x of r.data.results) {
+        // 도메인 행은 여러 요청에 실릴 수 있다 — 요청마다 나온 문제를 합친다(같은 문제는 한 번)
+        const had = byKey.get(x.key) ?? [];
+        byKey.set(x.key, [...had, ...(x.problems as Prob[]).filter((p) => !had.some((q) => q.f === p.f && q.msg === p.msg))]);
+      }
     }
-    for (const x of send) m.set(x.rid, { sig: sigOf(x.it), ps: byKey.get(x.rid) ?? [] });
+    for (const x of send) m.set(x.rid, { sig: x.sig, ps: byKey.get(x.rid) ?? [] });
     return m;
   };
   useEffect(() => {
@@ -460,8 +472,11 @@ function DictGridInner() {
   }, [checkList]);
 
   /* ---- 행 판정(목업 compute) ---- */
+  /** 지금 입력에 대한 서버 판정이 와 있는 행 */
+  const judgedIn = (sv: ReadonlyMap<string, SrvRes>): ReadonlySet<string> => new Set(checkList.filter((x) => sv.get(x.rid)?.sig === x.sig).map((x) => x.rid));
   const buildProbs = (sv: ReadonlyMap<string, SrvRes>) => {
     const P = new Map<string, Prob[]>();
+    const judged = judgedIn(sv);
     const rules = rulesCheckPort(null, POL);
     const items = new Map(checkList.map((x) => [x.rid, x]));
     const base = (rid: string): Prob[] => {
@@ -469,7 +484,7 @@ function DictGridInner() {
       if (!x) return [];
       if (x.over.length) return x.over;
       const s = sv.get(rid);
-      if (s && s.sig === sigOf(x.it)) return s.ps.map((p) => ({ f: p.f, lvl: p.lvl, msg: p.msg, ...(p.rule ? { rule: p.rule } : {}) }));
+      if (s && s.sig === x.sig) return s.ps.map((p) => ({ f: p.f, lvl: p.lvl, msg: p.msg, ...(p.rule ? { rule: p.rule } : {}) }));
       // 서버 결과 전 — 정책 칸 규칙 + 같은 표 이름 겹침
       const ps: Prob[] = rules.check(x.row, []).map((p) => ({ f: p.f, lvl: p.lvl, msg: p.msg }));
       if (x.row.op === 'add' && checkList.some((o) => o.rid !== rid && !o.rid.startsWith('bk:') && o.row.op === 'add' && o.row.kind === x.row.kind && o.row.name && o.row.name === x.row.name)) ps.push({ f: 'name', lvl: 'block', msg: '같이 작성 중인 행과 이름이 겹침' });
@@ -486,12 +501,12 @@ function DictGridInner() {
         const it = items.get(r.rid)!.row;
         if (k === 'term' || k === 'entity-term') ps = fixTerm(k, it, ps, cctx);
         if (k === 'word') ps = fixFmt(ps);
-        if (k === 'code') ps = codeProbs(r, ps, specDict);
+        if (k === 'code') ps = codeProbs(r, ps, specDict, judged.has(r.rid));
         if (k === 'term' && r.dsug) ps.push({ f: 'dom', lvl: 'warn', msg: `추천 도메인 ${r.dsug}(끝 단어의 분류) — 도메인 칸에서 Tab · Enter로 확정하거나 다른 값을 쓰세요` });
         P.set(r.rid, withSel(cols, r, false, ps, focus));
       }
     }
-    for (const r of D.edit) P.set(r.rid, withSel(editColsOf(r.k, cctx), r, true, editProbs(r, base(r.rid), specDict), focus));
+    for (const r of D.edit) P.set(r.rid, withSel(editColsOf(r.k, cctx), r, true, editProbs(r, base(r.rid), specDict, judged.has(r.rid)), focus));
     return P;
   };
   const PROBS = useMemo(() => buildProbs(srv), [checkList, srv, D, focus, lk, specDict]);
@@ -500,7 +515,7 @@ function DictGridInner() {
    * 검사하지 못했거나 기다리는 사이 입력이 바뀌었으면 null(실행하지 않음).
    */
   const verdict = async (): Promise<ReadonlyMap<string, Prob[]> | null> => {
-    if (checkList.every((x) => x.over.length || srv.get(x.rid)?.sig === sigOf(x.it))) return PROBS;
+    if (checkList.every((x) => x.over.length || srv.get(x.rid)?.sig === x.sig)) return PROBS;
     const before = ckSig.current;
     const m = await runCheck(checkList).catch(() => null);
     if (!alive.current) return null;
@@ -1251,10 +1266,13 @@ function DictGridInner() {
     if (m === cur.mode && !(m === 'basket' && !cur.bk)) return;
     hidePaste();
     if (m === 'basket') return enterBasket(false);
+    // 도메인분류는 이 화면에서 고치지 않는다 — 고치기로 가면 단어 탭부터(목업 922)
+    const tab = m === 'edit' && cur.tab === 'class' ? 'word' : cur.tab;
     mutate((s) => { // 사용자 동작: 작성 방식 버튼
       s.mode = m;
+      s.tab = tab;
     });
-    if (m === 'edit') setQk(cur.tab === 'entity-term' ? 'entity' : cur.tab);
+    if (m === 'edit') setQk(tab === 'entity-term' ? 'entity' : tab);
   };
   const switchTab = (kk: GridKind) => {
     if (kk === S.tab) return;
@@ -1262,12 +1280,14 @@ function DictGridInner() {
     sysMutate((s) => {
       s.tab = kk;
     });
-    if (isEdit) setQk(kk === 'entity-term' ? 'entity' : kk);
+    if (isEdit && kk !== 'class') setQk(kk === 'entity-term' ? 'entity' : kk);
   };
   const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
     e.preventDefault();
-    const i = KINDS.indexOf(S.tab);
+    // 포커스가 있는 탭에서 옮긴다(보고 있는 탭과 다를 수 있다)
+    const at = (e.target as HTMLElement).closest<HTMLElement>('[data-k]')?.dataset.k;
+    const i = KINDS.indexOf((at ?? S.tab) as GridKind);
     const j = (i + (e.key === 'ArrowRight' ? 1 : KINDS.length - 1)) % KINDS.length;
     const kk = KINDS[j]!;
     switchTab(kk);
@@ -1583,6 +1603,7 @@ function DictGridInner() {
                         v !== B.view &&
                         mutate((s) => { // 사용자 동작: 바구니 보기(추가 · 변경) 전환
                           s.bk!.view = v;
+                          if (v === 'edit' && s.tab === 'class') s.tab = 'word';
                         })
                       }
                     >
@@ -1883,7 +1904,13 @@ function DictGridInner() {
                 </tr>
               </thead>
               <tbody id="gb" ref={gbRef} onKeyDown={onKey} onFocus={onFocusIn} onBlur={onFocusOut} onPaste={onPaste} onClick={onClickGb} onMouseDown={() => (tabAnchor.current = null)}>
-                {isEdit && !rows.length ? (
+                {isEdit && k === 'class' ? (
+                  <tr className="er">
+                    <td colSpan={ncol}>
+                      도메인분류는 이 화면에서 고치지 않습니다 — <Link to="/domain-groups">도메인 그룹 · 분류</Link> 화면에서 고치세요.
+                    </td>
+                  </tr>
+                ) : isEdit && !rows.length ? (
                   <tr className="er">
                     <td colSpan={ncol}>
                       위에서 검색해 고칠 {josa(KN, '을/를')} 고르고 [고칠 항목 추가]를 누르세요. 사전 화면의 여러 항목 선택에서도 넘어옵니다.
@@ -1922,6 +1949,7 @@ function DictGridInner() {
               name={codeRow ? (isEdit ? (codeRow as EditRow).cur['코드명'] : (codeRow as GridRow).v.name) ?? '' : ''}
               dom={codeRow ? t(isEdit ? (codeRow as EditRow).spec : (codeRow as GridRow).v.dom) : ''}
               dict={specDict}
+              passed={!!codeRow && judgedIn(srv).has(codeRow.rid) && !probsOf(codeRow.rid).some((p) => p.f === 'vals' && p.lvl === 'block')}
               lock={codeLock}
               edited={isEdit && !!codeRow && changed(codeRow as EditRow).includes('코드값')}
               onChange={setVals}

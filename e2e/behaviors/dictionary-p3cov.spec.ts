@@ -214,7 +214,6 @@ async function cellOf(p: Page, name: string, head: string) {
 // ─────────────────────────── 내려받기 · 더 보기 ───────────────────────────
 test.describe('내려받기 · 더 보기', () => {
   test('[BH-dictionary-013] [내려받기] — 메뉴가 열리고 흐리지 않은 첫 항목에 포커스 · 다시 누르기 · 바깥 클릭 · Esc(→ [내려받기] 포커스)로 닫힘 · 참고 시트 안내', async ({ page, accountAuth }) => {
-    P3('사전 엑셀 내려받기 메뉴 — g6b-ledger G6B08 · SC-13 사전 엑셀 일괄 P3(DictionaryPage 머리 주석 ‘내려받기는 다른 작업 몫’)');
     await open(page, accountAuth, 'tmod', `/dictionary?q=${encodeURIComponent(M)}`);
     await dlBtn(page).click();
     await expect(dlMenu(page)).toBeVisible();
@@ -233,7 +232,6 @@ test.describe('내려받기 · 더 보기', () => {
   });
 
   test('[BH-dictionary-014] 내려받기 메뉴 — ‘편집용 엑셀 — 현재 검색 결과’ 아래 ‘기관 {n}건(공통 {m}건은 참고 시트) · 숨김 열(항목 ID·버전·기준본)’', async ({ page, accountAuth }) => {
-    P3('사전 엑셀 내려받기 메뉴 — g6b-ledger G6B08 · SC-13 P3');
     await open(page, accountAuth, 'tmod', `/dictionary?q=${encodeURIComponent(M)}`);
     const org = (await search(base(), M, '&src=org')).length;
     const all = (await search(base(), M)).length;
@@ -243,7 +241,6 @@ test.describe('내려받기 · 더 보기', () => {
   });
 
   test('[BH-dictionary-015] 현재 결과에 기관 항목이 없을 때(출처 = 공통) — ‘편집용 엑셀 — 현재 검색 결과’ 흐림 + ‘이 검색 결과에는 편집할 기관 항목이 없습니다 — 공통표준은 기관에서 편집할 수 없습니다’', async ({ page, accountAuth }) => {
-    P3('사전 엑셀 내려받기 메뉴 — g6b-ledger G6B08 · SC-13 P3');
     await open(page, accountAuth, 'tmod', '/dictionary?src=common');
     await dlBtn(page).click();
     const it = dlMenu(page).getByRole('menuitem', { name: /편집용 엑셀 — 현재 검색 결과/ });
@@ -252,14 +249,12 @@ test.describe('내려받기 · 더 보기', () => {
   });
 
   test('[BH-dictionary-019] /dictionary#download로 열면 내려받기 메뉴가 자동으로 열리고 #download는 지워진다', async ({ page, accountAuth }) => {
-    P3('사전 엑셀 내려받기 메뉴 — g6b-ledger G6B08 · SC-13 P3');
     await open(page, accountAuth, 'tmod', '/dictionary#download');
     await expect(dlMenu(page)).toBeVisible();
     await expect.poll(() => new URL(page.url()).hash).toBe('');
   });
 
   test('[BH-dictionary-020] [⋯ 더 보기] — ‘사전 엑셀 일괄’(/excel-import) · ‘변경 내역’(/dict-history) · ‘업로드 이력’(/uploads) 링크, 바깥 클릭 · Esc로 닫힘', async ({ page, accountAuth }) => {
-    P3('머리 더 보기 메뉴 — g6b-ledger G6B08(사전 엑셀 일괄 SC-13 · 업로드 이력 SC-15 P3)');
     await open(page, accountAuth, 'tmod', '/dictionary');
     const more = main(page).locator('.page-header').getByRole('button', { name: '더 보기' });
     const menu = page.getByRole('menu').filter({ has: page.getByRole('menuitem', { name: '변경 내역' }).or(page.getByRole('link', { name: '변경 내역' })) });
@@ -305,7 +300,6 @@ test.describe('결과 줄 · 필터 팝오버', () => {
   });
 
   test('[BH-dictionary-039] 상태 칩 — 하나만 고르고 다시 누르면 해제 · 신청 중(진행 중 걸린 항목) · 내 신청 중(새 이름 포함) · 안 씀(모델에서)', async ({ page, accountAuth }) => {
-    DEFECT('‘내 신청 중’(st=mine)에 내가 올린 진행 중 추가 신청의 새 이름이 안 나옴 — API는 기존 항목의 편집 예약만 본다(apps/api/src/dict/dict.sql.ts 157 ~ 161 pend · item_reservations), 목업 · BH-039는 새 이름 포함(T-P3-038 재현: tmod 진행 중 추가 신청 삼공일라 → 필터 내 신청 중 → 행 0)');
     await open(page, accountAuth, 'tmod', `/dictionary?q=${encodeURIComponent(M)}`);
     await openFilter(page);
     const chip = (name: string) => filterPop(page).getByRole('button', { name, exact: true });
@@ -322,7 +316,8 @@ test.describe('결과 줄 · 필터 팝오버', () => {
     await expect(rowOf(page, TERM.name)).toHaveCount(1);
     await expect(rowOf(page, TU.name)).toHaveCount(0); // 작업 모델에서 쓰는 용어(FB-5)
     await chip('안 씀(모델에서)').click();
-    await expect(filterPop(page).locator('[aria-pressed="true"]')).toHaveCount(0);
+    // 상태 칩이 모두 꺼진다(팝오버의 출처 칩은 상태와 별개로 켜져 있다)
+    for (const n of ['신청 중', '내 신청 중', '보완 필요', '사용 중지', '안 씀(모델에서)']) await expect(chip(n), n).toHaveAttribute('aria-pressed', 'false');
     await expect(rowOf(page, TU.name)).toHaveCount(1);
   });
 
@@ -419,7 +414,6 @@ test.describe('결과 줄 · 필터 팝오버', () => {
   });
 
   test('[BH-dictionary-043] 길이(10 이하 · 11~100 · 101 이상) — 도메인 / 형식의 숫자(길이)가 그 구간인 항목만', async ({ page, accountAuth }) => {
-    DEFECT('목록 ‘도메인 / 형식’ 칸이 도메인 행에서 빈다 — 목업은 도메인 행에 ‘{그룹} · 타입(길이)’(app.js 1050 dom · dictionary.html 281 lenOf), 검색 결과 domainName은 연결 도메인 이름뿐(apps/api/src/dict/dict.sql.ts 213 · apps/web DictionaryPage.tsx 904) — 길이 구간을 화면 값으로 확인할 수 없다(T-P3-038 재현: /dictionary?kind=domain → 필터 길이 10 이하 → 칸 33개 모두 빈 값)');
     await open(page, accountAuth, 'tmod', '/dictionary?kind=domain');
     await openFilter(page);
     const ranges: Array<[string, (n: number) => boolean]> = [
@@ -429,10 +423,12 @@ test.describe('결과 줄 · 필터 팝오버', () => {
     ];
     for (const [label, inRange] of ranges) {
       await filterPop(page).getByLabel('길이').selectOption({ label });
-      await page.waitForLoadState('networkidle');
-      const vals = await columnValues(page, '도메인 / 형식');
-      const lens = vals.map((v) => Number(/\((\d+)/.exec(v)?.[1] ?? NaN));
-      expect(lens.filter((n) => !inRange(n)), `${label} 밖의 길이`).toEqual([]);
+      // 고른 뒤 다시 받는다 — 앞 구간의 행이 바뀔 때까지 기다린다. 행이 하나는 있어야 하고 모두 그 구간이어야 한다
+      const outOfRange = async () => {
+        const lens = (await columnValues(page, '도메인 / 형식')).map((v) => Number(/\((\d+)/.exec(v)?.[1] ?? NaN));
+        return lens.length ? lens.filter((n) => !inRange(n)) : ['행 없음'];
+      };
+      await expect.poll(outOfRange, { message: `${label} 밖의 길이` }).toEqual([]);
     }
   });
 
@@ -590,7 +586,6 @@ test.describe('모델에서 쓰는 용어', () => {
   });
 
   test('[BH-dictionary-109] 변경 폼 — 사용처가 있는 용어의 도메인을 바꾸면 ‘사용처 {n}곳의 타입이 바뀝니다 — 승인 뒤 모델에서 재검토’', async ({ page, accountAuth }) => {
-    DEFECT('변경 폼에 도메인 · 물리 타입 변경의 사용처 경고가 없음(apps/web dictionary 변경 폼)');
     await open(page, accountAuth, 'tmod', sel(find(TU.name)));
     await detailOf(page).getByRole('button', { name: '변경 담기' }).click();
     await expect(page.locator('#chg-body')).toBeVisible();
@@ -622,9 +617,8 @@ test('[BH-dictionary-155] 도메인 폼 — 시스템 전용 타입인데 적용
 // ─────────────────────────── 사전 표(dict-grid) 도메인분류 탭 ───────────────────────────
 test.describe('사전 표 — 도메인분류 탭(MD-02 · MD-03)', () => {
   test('[BH-dict-grid-013] 도메인분류 탭 — 열: 분류명 · 도메인그룹 · 연결 형식단어 · 설명', async ({ page, accountAuth }) => {
-    DEFECT('dict-grid 도메인분류 탭이 없음(DictGridPage 머리 주석 ‘도메인분류 탭(계약 없음)은 만들지 않는다’)');
     await open(page, accountAuth, 'tmod', '/dict-grid');
-    await page.getByRole('tab', { name: /^도메인분류/ }).click();
+    await page.getByRole('tab', { name: /도메인분류/ }).click();
     const th = (await main(page).locator('table thead th').allInnerTexts()).map((x) => x.trim()).filter(Boolean);
     for (const h of ['분류명', '도메인그룹', '연결 형식단어', '설명']) expect(th, `열 ${h}`).toContain(h);
     expect(th.indexOf('분류명')).toBeLessThan(th.indexOf('도메인그룹'));
@@ -633,13 +627,16 @@ test.describe('사전 표 — 도메인분류 탭(MD-02 · MD-03)', () => {
   });
 
   test('[BH-dict-grid-014] 도메인분류 — 같은 이름 분류 · 빈 형식단어 · 형식단어가 아닌 단어 · 그룹 없음 오류', async ({ page, accountAuth }) => {
-    DEFECT('dict-grid 도메인분류 탭이 없음(계약 없음) — 오류 검사도 화면에 없음');
     await open(page, accountAuth, 'tmod', '/dict-grid');
-    await page.getByRole('tab', { name: /^도메인분류/ }).click();
-    const grid = main(page).locator('table').first();
-    const firstName = (await grid.locator('tbody tr').first().locator('td').nth(1).innerText()).trim();
-    await main(page).getByRole('button', { name: /행 추가/ }).click();
-    const row = grid.locator('tbody tr').last();
+    await page.getByRole('tab', { name: /도메인분류/ }).click();
+    const grid = main(page).locator('#grid');
+    // 같은 이름 = 지금 쓰는 분류 하나(도메인 그룹 · 분류의 목록)
+    const tda = await apiLogin(base(), 'tda');
+    const cls = (await ok<{ items: Array<{ classes: Array<{ name: string; status: string }> }> }>(await tda.get('/api/v1/domain-groups'), '분류 목록').finally(() => tda.dispose())).items.flatMap((g) => g.classes);
+    const firstName = cls.find((x) => x.status === 'active')?.name ?? '';
+    expect(firstName, '준비: 사용 중 분류').not.toBe('');
+    await main(page).getByRole('button', { name: '행 추가', exact: true }).click();
+    const row = grid.locator('tbody tr.gr').last(); // 뒤의 문제 줄(mrow)이 아니라 입력 행
     await row.getByLabel(/분류명/).fill(firstName);
     await expect(main(page)).toContainText('같은 이름의 분류가 있음');
     await expect(main(page)).toContainText('연결 형식단어가 비어 있음');

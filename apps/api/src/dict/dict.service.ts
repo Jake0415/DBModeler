@@ -1,6 +1,6 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
-import { apiError, type Actor, type DictKind, type DictLife, type DictSearchItem } from '@neodb/domain';
-import { canUser, capTotal, dictRelated, dictUsageSplit } from '@neodb/rules';
+import { apiError, APPR_REVIEW_STEPS, DICT_KINDS, type Actor, type DictKind, type DictLife, type DictSearchItem } from '@neodb/domain';
+import { canUser, capTotal, chosungOf, dictRelated, dictUsageSplit } from '@neodb/rules';
 import type { Pool } from 'pg';
 import { baseCtx } from '../auth/guards.js';
 import { DB, POOL, type Db } from '../common/db.provider.js';
@@ -9,7 +9,7 @@ import { appliedHistory } from '../approvals/apply.sql.js';
 import { AppError, fail } from '../common/errors.js';
 import { hiddenCodeSystems, loadCodeGroups } from './code-groups.js';
 import { encodeDictCursor, parseCodeGroupsQuery, type DictSearchQuery } from './dict.query.js';
-import { buildSearchSql, KIND_TABLE, type SearchEnv } from './dict.sql.js';
+import { buildSearchSql, KIND_TABLE, type PendingAdd, type SearchEnv } from './dict.sql.js';
 import { deleteDocOf, loadLives } from './dict-life.js';
 import { readRelated } from './dict-related.sql.js';
 import { loadUsageRows, loadUseCounts, loadUsedRefKeys, USAGE_MAX } from './dict-usage.js';
@@ -31,8 +31,10 @@ export interface DictSearchExtra {
   eng?: string; enactRound?: string;
   /** 생애(T-P3-202b) — 삭제 보관은 검색어가 있을 때만 목록에 나온다 */
   life?: DictLife;
+  /** 도메인 행의 형식 — ‘{그룹} · 타입(길이)’(BH-dictionary-043) */
+  domainFormat?: string;
 }
-type BaseRow = { id: string; updated_at: Date | string; name: string; abbr: string; eng: string | null; description: string | null; synonyms: string[] | null; forbidden: string[] | null; enact_round: string | null; scope?: string | null; target_system?: string | null };
+type BaseRow = { id: string; updated_at: Date | string; name: string; abbr: string; eng: string | null; description: string | null; synonyms: string[] | null; forbidden: string[] | null; enact_round: string | null; scope?: string | null; target_system?: string | null; group_name?: string | null; data_type?: string; length?: number | null; scale?: number | null };
 /** 금칙어 비교(목업 has · dict.sql forbiddenSql과 같은 비교) — 대소문자 무시 · 공백을 지운 값 */
 const norm = (v: string | null | undefined) => String(v ?? '').replace(/\s+/g, '').toLowerCase();
 /**
@@ -48,6 +50,12 @@ export function forbidHitOf(q: string, r: Pick<BaseRow, 'name' | 'abbr' | 'eng' 
     return hit;
   }
   return null;
+}
+/** 도메인 행의 ‘도메인 / 형식’ 글(목업 app.js dom · dictionary.html 281 lenOf) — ‘{그룹} · 타입(길이[,소수점])’, 그룹이 없으면 형식만 */
+export function domainFormatOf(r: { group_name?: string | null; data_type?: string; length?: number | null; scale?: number | null }): string {
+  const ty = r.data_type ?? '';
+  const fmt = r.length == null ? ty : `${ty}(${r.length}${r.scale == null ? '' : `,${r.scale}`})`;
+  return [r.group_name ?? '', fmt].filter(Boolean).join(' · ');
 }
 export interface Ref { id: string; kind: DictKind; name: string; abbr: string }
 export interface RefList { items: Ref[]; total: number }
@@ -78,7 +86,7 @@ export class DictService {
     this.recheck(actor);
     // 필터 문맥(T-P3-008) — 내 신청(st mine · needFix) · 변경일 기준 시각 · 안 씀(st unused)이면 볼 수 있는 사용 키
     const hideCodes = q.kind === 'all' || q.kind === 'code' ? await this.hiddenSystems(actor) : [];
-    const env: SearchEnv = { me: actor.id, now: new Date(), used: q.cond.st === 'unused' ? await this.usedKeys(actor) : [], hideCodes };
+    const env: SearchEnv = { me: actor.id, now: new Date(), used: q.cond.st === 'unused' ? await this.usedKeys(actor) : [], hideCodes, ...(q.cond.st === 'mine' ? { adds: await this.pendingAdds(actor) } : {}) };
     const { text, values } = buildSearchSql(q, env);
     const byIndex = q.plan.mode === 'all' && q.cond.sort === 'rank';
     const row = byIndex ? await this.sortedByIndex(text, values) : (await this.pool.query<SearchRow>(text, values)).rows[0]!;
@@ -93,7 +101,7 @@ export class DictService {
         nextCursor = encodeDictCursor({ name: last.name, kind: last.kind, id: last.id });
       }
     }
-    return { items: await this.withExtras(actor, items, q.plan.mode === 'all' ? '' : q.plan.q), total, totalCapped, nextCursor, mode: q.plan.mode };
+    return { items: await this.withExtras(actor, items, q.plan.mode === 'all' ? '' : q.plan.q, env.adds), total, totalCapped, nextCursor, mode: q.plan.mode };
   }
 
   /**
@@ -101,27 +109,51 @@ export class DictService {
    * 쪽의 항목만 종류별 한 문장씩 + 사용 수 한 문장 + 진행 중 신청 한 묶음(항목마다 되풀이하지 않는다).
    * 사용 수는 호출자가 볼 수 있는 영역만(상세 usageTotal과 같은 규칙), 신청번호는 열람 판정을 통과한 문서만(여부는 늘 싣는다 — §13.2).
    */
-  private async withExtras(actor: Actor, items: DictSearchItem[], q: string): Promise<Array<DictSearchItem & DictSearchExtra>> {
-    if (!items.length) return [];
+  private async withExtras(actor: Actor, page: DictSearchItem[], q: string, adds: readonly PendingAdd[] = []): Promise<Array<DictSearchItem & DictSearchExtra>> {
+    const addOf = new Map(adds.map((x) => [`${x.kind}:${x.id}`, x]));
+    // 승인 전 새 이름은 사전 표에 없다 — 사전 칸은 나머지 행만 읽는다
+    const items = page.filter((x) => !addOf.has(`${x.kind}:${x.id}`));
+    if (!page.length) return [];
     const { ctx, users } = await loadRulesCtx(this.db);
     const me = users.get(actor.id) ?? actor;
     const base = new Map<string, BaseRow>();
     for (const kind of [...new Set(items.map((x) => x.kind))]) {
       const ids = items.filter((x) => x.kind === kind).map((x) => x.id);
       const { rows } = await this.pool.query<BaseRow>(
-        `select id, updated_at, name, abbr, eng, description, synonyms, forbidden, enact_round, scope, target_system from dict.${KIND_TABLE[kind].table} where id = any($1::text[])`, [ids]);
+        `select id, updated_at, name, abbr, eng, description, synonyms, forbidden, enact_round, scope, target_system${kind === 'domain' ? ', data_type, length, scale, (select g.name from dict.domain_groups g where g.id = group_id) as group_name' : ''} from dict.${KIND_TABLE[kind].table} where id = any($1::text[])`, [ids]);
       for (const r of rows) base.set(`${kind}:${r.id}`, r);
     }
     const [use, pend, lives] = await Promise.all([loadUseCounts(this.db, ctx, me, items), pendingForItems(this.db, ctx, me, items), loadLives(this.db, items)]);
-    return items.map((it) => {
+    return page.map((it) => {
       const k = `${it.kind}:${it.id}`;
+      const a = addOf.get(k);
+      if (a) return { ...it, updatedAt: iso(a.updated_at), use: 0, pending: true, pendingDoc: a.doc, pendingMine: true, forbidHit: q ? forbidHitOf(q, a) : null, scope: a.scope, targetSystem: a.target_system, eng: a.eng, enactRound: '' };
       const b = base.get(k);
       const p = pend.get(k) ?? { pending: false, pendingDoc: null, pendingMine: false };
       // 적용 범위 — 다섯 종류 모두(0022 · F-693), 영문명 · 제정차수 원문(F-814 · F-819)
       const scope = b?.scope === 'common' || b?.scope === 'system' ? { scope: b.scope as 'common' | 'system', targetSystem: b.scope === 'system' ? b.target_system ?? null : null } : {};
       const life = lives.get(k);
-      const more = { ...(b ? { eng: b.eng ?? '', enactRound: b.enact_round ?? '' } : {}), ...(life ? { life } : {}) };
+      const more = { ...(b ? { eng: b.eng ?? '', enactRound: b.enact_round ?? '' } : {}), ...(life ? { life } : {}), ...(it.kind === 'domain' && b ? { domainFormat: domainFormatOf(b) } : {}) };
       return { ...it, updatedAt: iso(b?.updated_at ?? new Date(0)), use: use.get(k) ?? 0, ...p, forbidHit: q && b ? forbidHitOf(q, b) : null, ...scope, ...more };
+    });
+  }
+
+  /** 내가 올린 진행 중 추가 신청의 항목(st mine — F-1043). 신청자 본인 것만이라 열람 판정이 필요 없다 */
+  private async pendingAdds(actor: Actor): Promise<PendingAdd[]> {
+    const { rows } = await this.pool.query<{ doc_id: string; key: string; kind: DictKind; name: string; abbr: string; after: Record<string, unknown> | null; created_at: Date; domain_id: string | null }>(
+      `select i.doc_id, i.key, i.kind, i.name, i.abbr, i.after, d.created_at,
+        (select m.id from dict.domains m where m.name = i.after->>'dom' order by m.status, m.id limit 1) as domain_id
+       from appr.doc_items i join appr.documents d on d.id = i.doc_id
+       where d.req = $1 and d.step = any($2::text[]) and i.op = 'add' and i.status = 'pending' and i.kind = any($3::text[]) order by i.doc_id, i.seq`, [actor.id, [...APPR_REVIEW_STEPS], [...DICT_KINDS]]);
+    const str = (v: unknown) => (typeof v === 'string' ? v : '');
+    const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+    return rows.map((r) => {
+      const a = r.after ?? {};
+      const sys = a.scope === 'system' ? str(a.targetSystem) || null : null;
+      return {
+        id: `add:${r.doc_id}:${r.key}`, kind: r.kind, doc: r.doc_id, name: r.name, abbr: r.abbr, chosung: chosungOf(r.name), eng: str(a.eng), description: str(a.description),
+        synonyms: list(a.synonyms), forbidden: list(a.forbidden), domain_id: r.domain_id, scope: sys ? 'system' : 'common', target_system: sys, updated_at: iso(r.created_at),
+      };
     });
   }
 
