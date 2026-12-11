@@ -100,12 +100,14 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
 
   // 처음 기준(목업 2764) — 이 화면에서 한 번. 실패해도 알리지 않는다(다음에 열 때 다시)
   const started = useRef(false);
-  const ready = p.on && canStartBasis({ editable: p.editable, work: p.work, hash, ents: p.items.entities.filter((e) => !e.ref).length, online, waiting });
+  // 판정은 문서를 받은 직후 한 번뿐 — 빈 영역에 그리는 도중 첫 저장을 기준으로 삼으면 그 뒤에 그린 것이 곧바로 ‘대기’가 된다
+  const opened = p.on && p.editable && online && !waiting;
   useEffect(() => {
-    if (!ready || started.current) return;
+    if (!opened || started.current) return;
     started.current = true;
-    void run(null);
-  }, [ready]);
+    const { p: x, hash: h } = live.current;
+    if (canStartBasis({ editable: x.editable, work: x.work, hash: h, ents: x.items.entities.filter((e) => !e.ref).length, online: true, waiting: false })) void run(null);
+  }, [opened]);
 
   // 물리 · 통합에서 한 내 편집 — 기준도 함께(목업 686)
   const [take, setTake] = useState<Take>(autoTake.start);

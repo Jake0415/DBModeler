@@ -3,7 +3,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import * as Y from 'yjs';
-import { attrsOf, deleteEntity, metaMap, toSnapshot, type Snapshot } from '@neodb/model-doc';
+import { attrsOf, deleteEntity, fromSnapshot, metaMap, toSnapshot, type Snapshot } from '@neodb/model-doc';
 import { renderApp } from './render';
 import { area, fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
@@ -129,10 +129,12 @@ describe('[물리에 반영](BH-model-500 · 501 · 508 · F-904)', () => {
     act(() => control.remote((d) => {
       (attrsOf(d, 'e-cust')!.get('a-amt') as Y.Map<unknown>).set('del', { at: '2026-12-01T00:00:00Z', by: 'u', grp: 'g' });
       deleteEntity(d, 'e-prod', { by: 'u', grp: 'g2' });
+      deleteEntity(d, 'e-ord', { by: 'u', grp: 'g3' });
     }));
     await toPhys();
     await waitFor(() => expect(row('a-amt')?.textContent).toContain('삭제 대기'));
     expect($('#g-e-prod')!.textContent).toContain('삭제 대기');
+    expect($('#g-e-ord')!.textContent).toContain('ORD_NO');
     expect($('#n-e-prod')).toBeNull();
   });
   it('[변경 보기] → 모델 검증 · 동기화 묶음 제목에 초점 · 묶음 머리의 [물리에 반영]도 같은 일', async () => {
@@ -186,6 +188,17 @@ describe('처음 기준(목업 2764)', () => {
       }
       cleanup();
     }
+  });
+});
+
+describe('처음 기준 — 여는 순간만', () => {
+  it('빈 영역을 열어 그리는 도중에는 기준을 잡지 않는다(게이트 A 띠가 접히던 회귀)', async () => {
+    const full = sampleSnapshot();
+    const r = await open({ work: 'doing', path: '/model?area=a1', port: { seed: sampleSnapshot({ entities: [], relations: [], views: [] }) }, answer: (s) => (s.path === 'phys-basis' ? { status: 200, body: { seq: 1, basis: null, same: true } } : undefined) });
+    act(() => r.control.remote((d) => void Y.applyUpdate(d, Y.encodeStateAsUpdate(fromSnapshot(full)))));
+    await waitFor(() => expect($('#n-e-cust')).toBeTruthy());
+    await new Promise((f) => setTimeout(f, 150));
+    expect(r.of('POST', 'phys-basis')).toEqual([]);
   });
 });
 

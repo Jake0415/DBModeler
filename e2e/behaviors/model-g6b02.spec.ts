@@ -627,6 +627,8 @@ test.describe('게이트 A · 다음 미매핑 · 물리 메모(tmod)', () => {
     // 논리 보기에서는 띠가 없다(drawSync — mode === 'L'이면 빈 목록)
     await expect(p.locator('#ban-sync'), '논리 보기 — 띠 없음').toBeHidden();
     await p.locator('#lp button[data-v="P"]').click();
+    // 화면을 다시 열었으므로 게이트 A(미매핑 경고)를 한 번 지난다
+    await p.locator('#gate-go').click();
     await expect(p.locator('#lp button[data-v="P"]')).toHaveAttribute('aria-pressed', 'true');
     const band = p.locator('#ban-sync');
     await expect(band, '물리 — 논리 변경 대기 띠').toBeVisible();

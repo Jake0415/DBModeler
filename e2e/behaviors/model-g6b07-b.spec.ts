@@ -456,7 +456,10 @@ test.describe('엔터티 삭제 · 지운 항목', () => {
     // 모델 검증에서 사라짐
     await openModel(mod, area, '&check=1');
     await expect(mod.locator('#pn-check')).toBeVisible();
-    await expect(mod.locator('#pn-check [data-ckgo="' + E.p + '"]')).toHaveCount(0);
+    // 표준 · 이름 · 구조 묶음에는 없고, 동기화 묶음에는 ‘삭제 — 물리에 반영 대기’로만 남는다(BH-model-501 · 목업 1293 · app.js 2117)
+    await expect(mod.locator('#pn-check details:not([data-g="sync"]) [data-ckgo="' + E.p + '"]')).toHaveCount(0);
+    const left = mod.locator('#pn-check details[data-g="sync"] tr', { has: mod.locator('[data-ckgo="' + E.p + '"]') });
+    for (const t of await left.allInnerTexts()) expect(t, '동기화 묶음 — 삭제 대기').toMatch(/삭제 — 물리에 반영 대기/);
     // 트리에 ‘지운 항목 1’ 노드 · 더 보기 › 지운 항목 1묶음
     await expandTree(mod);
     await expect(mod.getByRole('treeitem', { name: /지운 항목\s*1/ }), '트리 ‘지운 항목 n’ 노드').toBeVisible();
