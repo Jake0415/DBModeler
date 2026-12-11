@@ -6,7 +6,7 @@ import {
 } from '@neodb/domain';
 import { candDecideNotices, candLinkable, candNameKey, candNewPlaces, candRegisterNotices, candRequesters, candTransition, canUser, canUserSeeDoc, type CandAct, type PermId, type RulesCtx } from '@neodb/rules';
 import { decodeCursor, encodeCursor, parseIfMatch } from '../approvals/approvals-input.js';
-import { loadDoc, loadHist, loadRulesCtx, toApprovalDoc } from '../approvals/approvals.sql.js';
+import { docsVisibleTo, loadDoc, loadHist, loadRulesCtx, toApprovalDoc } from '../approvals/approvals.sql.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import {
@@ -125,6 +125,14 @@ export class CandidatesService {
     let items: CandRegisterItem[];
     try { items = parseRegister(raw); } catch { return; } // 형식 오류는 처리기가 400으로
     await this.assertAreas(this.db, ctx, me, areasOf(items), 'model.edit', '후보를 등록');
+  }
+
+  /** 멱등 재생 본문 — 저장된 신청 번호(doc)를 지금 열람 권한으로 다시 가린다(TP3202a-01). 그 밖의 칸은 열람 범위와 상관없는 기관 공통 값이다 */
+  async replayRegistered(actor: Actor, body: unknown): Promise<CandRegisteredDto> {
+    const r = body as CandRegisteredDto;
+    const visible = await docsVisibleTo(this.db, actor.id, r.items.map((x) => x.candidate.doc?.id));
+    const mask = (c: CandidateDto): CandidateDto => (c.doc?.id && !visible.get(c.doc.id) ? { ...c, doc: { id: null, visible: false } } : c);
+    return { items: r.items.map((x) => ({ ...x, candidate: mask(x.candidate) })) };
   }
 
   async register(actor: Actor, raw: unknown, origin: WriteOrigin): Promise<CandRegisteredDto> {

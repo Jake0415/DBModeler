@@ -3,8 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { readJudgeGens, schema } from '@neodb/db';
-import type { Role } from '@neodb/domain';
+import { defaultCheckPolicy, type Role } from '@neodb/domain';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
+import { runModelCheck } from '../../src/model-versions/model-check.ctx.js';
 import { judgeInput } from '../../src/std-align/context.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
@@ -21,6 +22,7 @@ const ACCOUNTS: Record<string, U> = {
   cmod2: { roles: ['modeler'], systems: ['ERP'] },
   cout: { roles: ['modeler'], systems: ['HR'], kind: 'out' },
   cview: { roles: [], systems: [] },
+  cboth: { roles: ['modeler', 'da'], systems: ['ERP'] },
   cown: { roles: ['owner'], systems: ['ERP', 'HR'] },
 };
 type Cand = { id: string; rev: number; kind: string; name: string; state: string; placeCount: number; doc: { id: string | null; visible: boolean } | null; similar: { id: string; name: string } | null; here?: unknown[] };
@@ -104,7 +106,7 @@ describe('통합: 후보 큐 API(T-P3-202a)', () => {
       const x = await reg('cmod', '수령자', [P('a1'), P('a2')], { abbr: 'RCPNT', why: '모델에 필요' });
       expect(x).toMatchObject({ created: true, reopened: false, added: 2, candidate: { name: '수령자', kind: 'word', abbr: 'RCPNT', state: 'open', placeCount: 2, rev: 1, doc: null, similar: { id: 'W-S1', name: '수신자' }, createdBy: { id: 'cmod' } } });
       const id = x.candidate.id;
-      expect((await notices(id)).map((n) => [n.user_id, n.event_key]).sort()).toEqual([['cda', `cand:${id}:1#cand`], ['cda2', `cand:${id}:1#cand`]]);
+      expect((await notices(id)).map((n) => [n.user_id, n.event_key]).sort()).toEqual(['cboth', 'cda', 'cda2'].map((u) => [u, `cand:${id}:1#cand`]));
       expect(await audits('수령자')).toEqual(['후보 등록']);
     });
 
@@ -114,7 +116,7 @@ describe('통합: 후보 큐 API(T-P3-202a)', () => {
       expect(b).toMatchObject({ created: false, added: 1, candidate: { id: a.candidate.id, placeCount: 2, rev: 2 } });
       const c = await reg('cmod2', '겹침어', [P('a2')]);
       expect(c).toMatchObject({ created: false, added: 0, candidate: { rev: 2 } });
-      expect(await notices(a.candidate.id)).toHaveLength(4);
+      expect(await notices(a.candidate.id)).toHaveLength(6);
       expect(await audits('겹침어')).toEqual(['후보 등록', '후보 등록']);
       const t = await reg('cmod', '겹침어', [], { kind: 'term' });
       expect(t).toMatchObject({ created: true, candidate: { placeCount: 0 } });
@@ -162,6 +164,23 @@ describe('통합: 후보 큐 API(T-P3-202a)', () => {
       } finally {
         await q("insert into iam.user_systems (user_id, system_code) values ('cmod', 'ERP')");
       }
+    });
+
+    it('[TP3202a-01] 멱등 재생 — 그사이 열람 권한을 잃은 신청의 번호는 다시 주지 않는다', async () => {
+      const { candidate: c } = await reg('cmod', '재생가림');
+      const docId = (await submit('cmod2', [W('재생가림')])).body.id as string;
+      expect((await act('cda', c.id, 'link', 1, { docId, itemKey: 'w-재생가림' })).status).toBe(200);
+      const key = `k-${randomUUID()}`, items = [item('재생가림', [P('z1')]), item('재생옆', [P('z1')])];
+      const doc = async () => ((await post('cboth', items, key)).body as unknown as Registered).items.map((x) => x.candidate.doc);
+      expect(await doc()).toEqual([{ id: docId, visible: true }, null]);
+      await q("delete from iam.user_roles where user_id = 'cboth' and role = 'da'");
+      try {
+        expect(await doc()).toEqual([{ id: null, visible: false }, null]);
+        expect((await post('cboth', items, key)).raw).not.toContain(docId);
+      } finally {
+        await q("insert into iam.user_roles (user_id, role) values ('cboth', 'da')");
+      }
+      expect(await doc()).toEqual([{ id: docId, visible: true }, null]); // 저장된 응답은 그대로
     });
 
     it('형식 — 본문 · 멱등 키 · NUL · 정규화하면 빈 이름은 400', async () => {
@@ -431,9 +450,30 @@ describe('통합: 후보 큐 API(T-P3-202a)', () => {
         const x = await submit('cda', [W('산후보'), W('딴이름')], links);
         expect([x.status, x.body.code, x.body.field], JSON.stringify(links).slice(0, 80)).toEqual([400, 'VALIDATION_FORMAT', 'candLinks']);
       }
-      const renamed = await submit('cda', [W('산후보', { after: { name: '바꾼이름', description: 'x' } })], [L]);
+      const renamed = await submit('cda', [W('산후보', { name: '바꾼이름' })], [L]);
       expect(renamed.body.field).toBe('candLinks');
       expect(await docCount()).toBe(n);
+    });
+
+    it('[TP3202a-02] 항목 이름과 신청 값 after.name이 다르면 결재가 반영하는 이름(항목 이름)으로 잇는다 — candLinks · 진행 중 신청 · 연결 모두', async () => {
+      const real = (await reg('cmod', '반영이름')).candidate, shown = (await reg('cmod', '딴값이름')).candidate;
+      const x = W('반영이름', { after: { name: '딴값이름', eng: 'x', description: 'x' } });
+      const wrong = await submit('cda', [x], [{ candId: shown.id, itemKey: 'w-반영이름' }]);
+      expect([wrong.status, wrong.body.field], wrong.raw).toEqual([400, 'candLinks']);
+      const other = await submit('cmod', [x]);
+      expect(other.status, other.raw).toBe(201);
+      const first = other.body.id as string;
+      expect((await get('cda', real.id)).openRequest).toEqual({ docId: first, itemKey: 'w-반영이름' });
+      expect((await get('cda', shown.id)).openRequest).toBeNull();
+      expect((await act('cda', shown.id, 'link', 1, { docId: first, itemKey: 'w-반영이름' })).body.detail).toEqual({ reason: 'doc', state: 'open' });
+      expect((await act('cda', real.id, 'link', 1, { docId: first, itemKey: 'w-반영이름' })).status).toBe(200);
+      await docAct('cmod', first, 'withdraw', { why: '회수' });
+      const r = await submit('cda', [x], [{ candId: real.id, itemKey: 'w-반영이름' }]);
+      expect(r.status, r.raw).toBe(201);
+      await docAct('cda2', r.body.id as string, 'approve');
+      await docAct('cown', r.body.id as string, 'approve');
+      expect(await q("select name from dict.words where name in ('반영이름', '딴값이름')")).toEqual([{ name: '반영이름' }]);
+      expect((await get('cda', real.id)).state).toBe('done');
     });
 
     it('한 후보를 두 신청이 동시에 이으면 하나만', async () => {
@@ -449,6 +489,10 @@ describe('통합: 후보 큐 API(T-P3-202a)', () => {
     const { candidate: c } = await reg('cmod', '판정어');
     const model = { entities: [], relations: [] } as never;
     expect((await judgeInput(pg.db as never, model)).dict.cands).toContain('판정어');
+    // 모델 확정 신청 검사도 worker 판정과 같은 W-CAND
+    const one = { entities: [{ id: 'e1', name: '표', phys: 'TB', desc: '', attrs: [{ id: 'a1', name: '판정어', phys: 'X', type: 'V', len: 1, pk: false, nn: false, desc: '' }] }], relations: [] } as never;
+    const codes = async () => (await runModelCheck(pg.db as never, one, defaultCheckPolicy())).rows.filter((r) => r.ai === 'a1').map((r) => [r.code, r.cand]);
+    expect(await codes()).toEqual([['W-CAND', '판정어']]);
     expect((await act('cda', c.id, 'reject', 1, { why: 'x' })).status).toBe(200);
     expect((await judgeInput(pg.db as never, model)).dict.cands).not.toContain('판정어');
     expect((await readJudgeGens(pg.owner.db)).dict).toBe(gen);

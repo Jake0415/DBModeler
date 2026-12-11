@@ -1,7 +1,8 @@
 import { and, asc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { insertAudit, schema, writeNotifications, type DbTx } from '@neodb/db';
-import { APPR_REVIEW_STEPS, CAND_AUDIT_ACTS, type Actor, type AuditValues, type CandKind, type CandState, type DictKind, type NotifyPrefs } from '@neodb/domain';
+import { APPR_REVIEW_STEPS, CAND_AUDIT_ACTS, type Actor, type AuditValues, type CandKind, type CandState, type DictItemOp, type DictKind, type NotifyPrefs } from '@neodb/domain';
 import { candLinkable, candNameKey, candPlaceView, candRequesters, candState, finishNotices, similarStandard, type CandSimilarEntry, type NotifyDraft, type RulesCtx } from '@neodb/rules';
+import { finalNameAbbr } from '../approvals/apply-recheck.js';
 import { docsVisibleTo } from '../approvals/approvals.sql.js';
 import type { Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
@@ -113,14 +114,14 @@ export async function candDtos(db: Q, ctx: RulesCtx, me: Actor, rows: readonly C
   });
 }
 
-/** 신청 항목의 이름 — 신청 값(after.name)이 있으면 그것(반영되는 이름) */
-export const requestItemName = (x: { name: string; after?: Record<string, unknown> | null }): string => (typeof x.after?.name === 'string' && x.after.name.trim()) || x.name;
+/** 추가 항목이 사전에 반영될 이름 — 결재 반영과 같은 함수(추가는 항목 이름. 신청 값 after.name은 반영하지 않는다). 후보와 견주는 곳은 모두 이것을 쓴다(TP3202a-02) */
+export const requestItemName = (x: { op: DictItemOp; name: string; after?: Record<string, unknown> | null }): string => finalNameAbbr({ op: x.op, name: x.name, abbr: '', after: x.after ?? null })?.name ?? x.name;
 
 /** 같은 이름을 추가하는 진행 중 신청 중 호출자가 볼 수 있는 첫 것(먼저 올린 것부터). 볼 수 없는 것만 있으면 null */
 async function openRequestOf(db: Q, me: Actor, c: CandRow): Promise<{ docId: string; itemKey: string } | null> {
   const kinds: DictKind[] = c.kind === 'word' ? ['word'] : ['term', 'entity-term'];
   const rows = (await db.select({ docId: D.id, step: D.step, key: I.key, kind: I.kind, op: I.op, name: I.name, after: I.after, status: I.status }).from(I).innerJoin(D, eq(D.id, I.docId))
-    .where(and(eq(D.type, 'dict'), inArray(D.step, [...APPR_REVIEW_STEPS]), inArray(I.kind, kinds), eq(I.op, 'add'), eq(I.status, 'pending'), sql`${norm(sql`coalesce(${I.after}->>'name', ${I.name})`)} = ${c.nameKey}`))
+    .where(and(eq(D.type, 'dict'), inArray(D.step, [...APPR_REVIEW_STEPS]), inArray(I.kind, kinds), eq(I.op, 'add'), eq(I.status, 'pending'), sql`${norm(sql`${I.name}`)} = ${c.nameKey}`))
     .orderBy(D.createdAt, D.id, I.seq)).filter((x) => x.docId !== c.docId && candLinkable(c, x.step, { kind: x.kind, op: x.op, name: requestItemName(x), status: x.status }));
   if (!rows.length) return null;
   const visible = await docsVisibleTo(db, me.id, rows.map((x) => x.docId));

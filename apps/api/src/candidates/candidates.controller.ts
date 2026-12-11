@@ -4,7 +4,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Actor } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
 import { Errors } from '../common/error-meta.js';
-import { IdempotencyScope } from '../common/idempotency.interceptor.js';
+import { IdempotencyReplay, IdempotencyScope } from '../common/idempotency.interceptor.js';
 import { ref } from '../openapi/schemas.js';
 import { CANDIDATES_OPS as OPS } from './candidates-contract.js';
 import { CandidatesService } from './candidates.service.js';
@@ -50,6 +50,8 @@ export class CandidatesController {
   @op(OPS.candidatesRegister)
   @ApiHeader(OPS.candidatesRegister.params['Idempotency-Key'])
   @IdempotencyScope(({ moduleRef, req, actor }) => moduleRef.get(CandidatesService, { strict: false }).assertRegisterScope(actor, req.body))
+  // 재생 본문의 신청 번호는 지금 열람 권한으로 다시 가린다(TP3202a-01)
+  @IdempotencyReplay(({ moduleRef, actor, body }) => moduleRef.get(CandidatesService, { strict: false }).replayRegistered(actor, body))
   @ApiBody({ required: true, schema: ref('CandRegisterRequest') })
   @conflict(OPS.candidatesRegister)
   @ok(OPS.candidatesRegister)
