@@ -12,6 +12,7 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import type { CommonEditionList, DictItemDetail, DictSearchItem, DictSearchPage } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
 import { canNow } from '../../session/access';
+import { useIdentityEpoch } from '../../session/sessionIdentity';
 import { authRedirect } from '../../session/authRedirect';
 import { safeReturnTo } from '../../session/returnTo';
 import { Icon } from '../../shell/icons';
@@ -57,12 +58,13 @@ export function StdCommonPage() {
   const [sentinel, setSentinel] = useState<HTMLTableRowElement | null>(null);
   const canCommon = canNow(me, 'dict.common', today);
   const toast = useToast();
-  // 담아 둔 코드값 보완 — 화면을 떠나면 비워진다(BH-std-common-027). 계정이 바뀌면 앞 계정의 것을 보이지 않는다
-  const [suppBy, setSuppBy] = useState<{ uid: string; list: Supplement[] }>({ uid: me.id, list: [] });
-  const supps = useMemo(() => (canCommon && suppBy.uid === me.id ? suppBy.list : []), [canCommon, suppBy, me.id]);
+  // 담아 둔 코드값 보완 — 화면을 떠나면 비워진다(BH-std-common-027). 계정이나 그 역할 · 범위가 바뀌면(정체 epoch) 앞의 것을 버린다
+  const who = `${me.id}:${useIdentityEpoch()}`;
+  const [suppBy, setSuppBy] = useState<{ who: string; list: Supplement[] }>({ who, list: [] });
+  const supps = useMemo(() => (canCommon && suppBy.who === who ? suppBy.list : []), [canCommon, suppBy, who]);
   const [viewEd, setViewEd] = useState<Ed | null>(null);
   const saveSupp = (s: Supplement) => {
-    setSuppBy({ uid: me.id, list: [...supps.filter((x) => x.id !== s.id), s] });
+    setSuppBy({ who, list: [...supps.filter((x) => x.id !== s.id), s] });
     toast(`‘${s.name}’ 코드값 ${s.values.length}개를 새 판 반영에 담았습니다 — 일반 바구니가 아니라 공통표준 신청으로 올라갑니다`, 'success', [{ label: '새 판 반영 보기', fn: () => setTab('new') }]);
   };
 

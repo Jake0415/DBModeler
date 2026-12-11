@@ -176,6 +176,14 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; seesEnded: boolea
     chain.current = p.catch(() => undefined);
     return p;
   };
+  /** 쓰기가 실패한 뒤 다시 읽는다. 실패는 다 읽은 다음에 센다 — 읽는 동안 누른 신청도 걸리게 */
+  const afterFail = async (bid: string) => {
+    try {
+      await reload(bid);
+    } finally {
+      failed.current += 1;
+    }
+  };
   const revOf = (bid: string) => qc.getQueryData<CommonBatch>(batchKey(bid))?.rev ?? batch?.rev ?? 0;
   const take = (b: CommonBatch) => {
     // 늦게 온 조회 응답이 새 rev를 덮지 않게 끊는다
@@ -200,14 +208,10 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; seesEnded: boolea
         take(r.data);
         await qc.invalidateQueries({ queryKey: rowsKey(bid) });
       } else {
-        failed.current += 1;
-        if (r.error.code === 'CONFLICT_STALE_REVISION' || r.error.code === 'CONFLICT_STATE') {
-          await reload(bid);
-          toast(STALE_REV_TEXT, 'danger');
-        } else {
-          await reload(bid);
-          fail('고르지 못했습니다', r);
-        }
+        await afterFail(bid);
+        if (!same()) return;
+        if (r.error.code === 'CONFLICT_STALE_REVISION' || r.error.code === 'CONFLICT_STATE') toast(STALE_REV_TEXT, 'danger');
+        else fail('고르지 못했습니다', r);
       }
     }).finally(() => {
       waiting.current -= 1;
@@ -236,6 +240,7 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; seesEnded: boolea
         if (!d || !same()) return;
         if (!d.ok) {
           await reload(batch.id);
+          if (!same()) return;
           return d.error.code === 'CONFLICT_STALE_REVISION' ? toast(STALE_REV_TEXT, 'danger') : fail('앞에 올린 원본을 취소하지 못했습니다', d);
         }
       }
@@ -288,7 +293,6 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; seesEnded: boolea
     void inOrder(async () => {
       const r = await port.supplement(bid, revOf(bid), s.id, s.values);
       if (!same()) return;
-      if (!r.ok) failed.current += 1;
       if (r.ok) {
         take(r.data);
         setSuppFail((xs) => xs.filter((x) => x.id !== s.id));
@@ -296,7 +300,8 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; seesEnded: boolea
         return;
       }
       setSuppFail((xs) => [...xs.filter((x) => x.id !== s.id), { id: s.id, name: s.name }]);
-      await reload(bid);
+      await afterFail(bid);
+      if (!same()) return;
       if (r.error.code === 'CONFLICT_STALE_REVISION') toast(STALE_REV_TEXT, 'danger');
       else fail(`‘${s.name}’ 코드값 보완을 담지 못했습니다`, r);
     });

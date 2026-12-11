@@ -434,6 +434,64 @@ describe('수정 1 — 계정 바뀜 · 앞선 쓰기 실패 · 진행 중 신�
     fireEvent.click(screen.getByRole('button', { name: '신청하기' }));
     await waitFor(() => expect(sentTo(c, 'POST', '/submit')).toHaveLength(1));
   });
+  it('[TP3604-R1-01] 같은 사람의 역할 · 범위만 바뀌어도 담아 둔 보완을 비우고 새 세션에서 보내지 않는다', async () => {
+    const { c, queryClient } = open('tda', '/std-common?sel=C-S001');
+    fireEvent.click(await screen.findByRole('button', { name: /코드값 보완 담기/ }));
+    const d = within(await screen.findByRole('dialog'));
+    fireEvent.change(d.getByRole('textbox'), { target: { value: '01 : 본인\n03 : 자녀' } });
+    await d.findByText('검사 통과 — 새 판 반영에 담을 수 있습니다');
+    fireEvent.click(d.getByRole('button', { name: '새 판 반영에 담기' }));
+    await screen.findByText('보완 담음');
+    act(() => switchIdentity(queryClient));
+    await waitFor(() => expect(screen.queryByText('보완 담음')).toBeNull());
+    fireEvent.click(await screen.findByRole('tab', { name: /새 판 반영/ }));
+    await firstOpen();
+    pickFile();
+    await ready();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(c.sent.some((s) => s.path.includes('/supplements/'))).toBe(false);
+  });
+  const STALE_PICK = { status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: '저장하지 않았습니다. 그사이 바뀌었습니다. 다시 불러오세요' } };
+  /** 고르기가 실패한 뒤의 다시 읽기(행 목록)를 붙잡는다 */
+  const failThenHold = (x: FakeCommon) => {
+    x.pick = STALE_PICK;
+    const inner = x.responder;
+    let gate: Promise<void> | null = null;
+    let release = () => {};
+    x.responder = async (url, init) => {
+      const p = new URL(url, 'http://x').pathname;
+      const r = await inner(url, init);
+      if (p.endsWith('/picks')) gate = new Promise<void>((ok) => (release = ok));
+      else if (gate && p.endsWith('/rows')) await gate;
+      return r;
+    };
+    return () => release();
+  };
+  it('[TP3604-R1-01] 실패 뒤 다시 읽는 사이 정체가 바뀌면 앞 세션의 안내를 띄우지 않는다', async () => {
+    const { c, release, queryClient } = boot([{}], failThenHold);
+    await ready();
+    fireEvent.click(ckOf(0));
+    await waitFor(() => expect(sentTo(c, 'PUT', '/picks')).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 50));
+    act(() => switchIdentity(queryClient));
+    release();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(screen.queryByText(/최신 내용을 다시 불러왔습니다/)).toBeNull();
+  });
+  it('[TP3604-R1-02] 고르기가 실패해 다시 읽는 동안 누른 신청은 보내지 않는다', async () => {
+    const { c, release } = boot([{}], failThenHold);
+    await ready();
+    fireEvent.change($('#nv-reason')!, { target: { value: '개정' } });
+    const rowsBefore = sentTo(c, 'GET', '/rows').length;
+    fireEvent.click(ckOf(0));
+    // 실패 응답을 받아 다시 읽기가 시작된 뒤
+    await waitFor(() => expect(sentTo(c, 'GET', '/rows').length).toBeGreaterThan(rowsBefore));
+    fireEvent.click(screen.getByRole('button', { name: '신청하기' }));
+    await new Promise((r) => setTimeout(r, 50));
+    release();
+    expect(await screen.findByText(/앞선 변경을 저장하지 못해 신청하지 않았습니다/)).toBeTruthy();
+    expect(sentTo(c, 'POST', '/submit')).toHaveLength(0);
+  });
   it('[TP3604-04] 열어 둔 동안 승인 → 반영 시작 · 완료를 알아채고, 끝나면 다시 읽지 않는다', async () => {
     const { c } = open('tda', NEW, [{ status: 'submitted', round: 9, doc: DOC }]);
     await waitFor(() => expect($('#nv-block')?.textContent).toContain('REQ-2026-0031'));
