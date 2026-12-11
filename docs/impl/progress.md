@@ -449,10 +449,10 @@
 | T-P3-015b | P3 ⓪ 모델 화면 ② 트리 · 관계 · 검증 묶음 · 뷰 | P3 | FE | L3 | 수정 2(7dd1f521) · 조정자 확인 · 병합됨(44ac3c22) | 013 · 014a | claude-opus-5-5 · medium | [지시서](specs/T-P3-015b.md) · [수정 1](specs/T-P3-015b-fix1.md) · [수정 2](specs/T-P3-015b-fix2.md) · [리뷰](reviews/T-P3-015b-review.md) |
 | T-P3-042 | P3 ⓪ 모델 화면 후속(참조 사본 갱신 · 최근 엔터티 · 내 신청 · p3cov fixme) | P3 | FE | L2 | 수정 2(4d1528dc) · 병합됨(e5ef04db) | 015a · 041 | claude-opus-5-5 · medium | [지시서](specs/T-P3-042.md) · [리뷰](reviews/T-P3-042-review.md) |
 | T-P3-043 | P3 ⓪ 동시 편집 저장 갱신 누락 조사(F-1180) | P3 | 공동 편집 | L2 | 병합됨(시험만) | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-043.md) |
-| T-P3-044 | P3 관문 전 — 건너뛴 시험 풀기 ① 셸 · 결재함 · 업로드 · 엑셀 + F-857 · F-1194 | P3 | FE | L2 | 진행 중 | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-044.md) |
+| T-P3-044 | P3 관문 전 — 건너뛴 시험 풀기 ① 셸 · 결재함 · 업로드 · 엑셀 + F-857 · F-1194 | P3 | FE | L2 | 리뷰 1 높음 3(1건 하향) → 수정 1 진행 | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-044.md) · [수정 1](specs/T-P3-044-fix1.md) · [리뷰](reviews/T-P3-044-review.md) |
 | T-P3-045 | P3 관문 전 — 응답에 빠진 칸(F-856 · F-1025 · F-1186 · 내 정보) | P3 | 계약 · BE · FE | L2 | 진행 중 | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-045.md) |
-| T-P3-046 | P3 관문 전 — 반려 뒤 물리명 정리(F-943) · 자식 FK(F-052) | P3 | BE · 공동 편집 | L3 | 구현 완료(03edad17) · 리뷰 1 중 | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-046.md) |
-| T-P3-047 | main 점검에서 깨진 모델 화면 시험 2건 | P3 | FE | L1 | 진행 중 | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-047.md) |
+| T-P3-046 | P3 관문 전 — 반려 뒤 물리명 정리(F-943) · 자식 FK(F-052) | P3 | BE · 공동 편집 | L3 | 리뷰 1 치명 1 · 높음 4 → 수정 1 진행 | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-046.md) · [수정 1](specs/T-P3-046-fix1.md) |
+| T-P3-047 | main 점검에서 깨진 모델 화면 시험 2건 | P3 | FE | L1 | 병합됨(4eed0026) | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-047.md) |
 | T-P3-041 | P3 ⓪ 참조 사본 갱신을 공동 편집 서버가 거절하는 결함(015b에서 나옴) | P3 | 공동 편집 | L2 | 재리뷰 1(06 하향) · 병합됨(9acbf153) | 013 | claude-opus-5-5 · medium | [지시서](specs/T-P3-041.md) · [수정 1](specs/T-P3-041-fix1.md) · [리뷰](reviews/T-P3-041-review.md) |
 | T-P3-115 | P3 ② 사전 상세 동시 요청 상한 스택 넘침(main 점검에서 나옴) | P3 | FE | L1 | 병합됨(2f372bf7) | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-115.md) |
 | T-P3-301 | P3 ③ 도메인 그룹 · 검수 기준(정책 판) 계약 — `rules.edit`는 이미 PERMS에 있어 권한표 변경 없음 | P3 | 계약 | L3 | 재리뷰 1 통과(06 하향 F-1140) · 병합됨(da37b9f4) | 201 | claude-opus-5-5 · medium | [지시서](specs/T-P3-301.md) · [수정 1](specs/T-P3-301-fix1.md) · [리뷰](reviews/T-P3-301-review.md) |
@@ -464,12 +464,12 @@
 | T-P3-402 | 데이터 타입 API · 타입 요청 처리 · 참조 영향 | P3 | BE | L2 | 재리뷰 1 통과 · 병합됨(c571d85d) | 401 | claude-opus-5-5 · medium | [지시서](specs/T-P3-402.md) |
 | T-P3-403 | SC-19 데이터 타입 화면 전체 | P3 | FE | L2 | 병합됨(57c76a9a) — datatypes E2E 21 통과 | 401 | claude-opus-5-5 · medium | [지시서](specs/T-P3-403.md) · [리뷰](reviews/T-P3-403-review.md) |
 | T-P3-404 · 405 | 묶음 ④ 끝 — 데이터 타입 E2E · 시나리오 S-26(조정자 채택) | P3 | QA | L2 | 병합됨(8bbe4311) — S-26 7 통과, 제품 결함 3 → 803 | 402 · 403 | claude-opus-5-5 · medium | [지시서](specs/T-P3-404.md) |
-| T-P3-601 | P3 ⑥ 용어 자동분석 · 공통표준 새 판 · 복합어 경고 계약(0034) | P3 | 계약 | L3 | 리뷰 1 높음 10(1건 기각) → 수정 1 진행 | 901 | claude-opus-5-5 · medium | [지시서](specs/T-P3-601.md) · [수정 1](specs/T-P3-601-fix1.md) · [리뷰](reviews/T-P3-601-review.md) |
+| T-P3-601 | P3 ⑥ 용어 자동분석 · 공통표준 새 판 · 복합어 경고 계약(0034) | P3 | 계약 | L3 | 재리뷰 1 남은 높음 3 → 수정 2 진행 | 901 | claude-opus-5-5 · medium | [지시서](specs/T-P3-601.md) · [수정 1](specs/T-P3-601-fix1.md) · [리뷰](reviews/T-P3-601-review.md) · [수정 2](specs/T-P3-601-fix2.md) |
 | T-P3-706 | P3 ⑦ 공용 모델 트리(찾기 · 거르기 · 접기 · 최근 엔터티 · 끌기) | P3 | FE | L2 | 병합됨(70545005) — 재리뷰 2의 새 높음 1은 F-1194 | 015b | claude-opus-5-5 · medium | [지시서](specs/T-P3-706.md) · [리뷰](reviews/T-P3-706-review.md) · [수정 2](specs/T-P3-706-fix2.md) |
 | T-P3-801 | P3 ⑧ 개인정보 보호조치(R5) 계약(0032) | P3 | 계약 | L3 | 수정 1(d4a65725) · 병합됨(c1766f51) | D-111 | claude-opus-5-5 · medium | [지시서](specs/T-P3-801.md) · [리뷰](reviews/T-P3-801-review.md) |
 | T-P3-802 | P3 ⑧ model-doc 속성 칸(sec · codeId) | P3 | 공동 편집 | L3 | 병합됨(549dab3a) | 801 · 901 | claude-opus-5-5 · medium | [지시서](specs/T-P3-802.md) · [리뷰](reviews/T-P3-802-review.md) |
 | T-P3-804 | P3 ⑧ 개인정보 보호조치(R5) 서버 | P3 | BE | L2 | 수정 1(56f80177) · 병합됨(a9634232) | 801 | claude-opus-5-5 · medium | [지시서](specs/T-P3-804.md) · [리뷰](reviews/T-P3-804-review.md) · [수정 1](specs/T-P3-804-fix1.md) |
-| T-P3-803 | P3 ⑧ 개인정보 보호조치 화면 + 속성 타입 칸 결함 3건 | P3 | FE | L2 | 구현 완료(2e1e0435) · 리뷰 1 중 | 801 · 802 · 804 | claude-opus-5-5 · medium | [지시서](specs/T-P3-803.md) |
+| T-P3-803 | P3 ⑧ 개인정보 보호조치 화면 + 속성 타입 칸 결함 3건 | P3 | FE | L2 | 리뷰 1 높음 3 → 수정 1 진행 | 801 · 802 · 804 | claude-opus-5-5 · medium | [지시서](specs/T-P3-803.md) · [수정 1](specs/T-P3-803-fix1.md) |
 | T-P3-901 | P3 ⑨ 표준코드 · 코드값 계약(0033) | P3 | 계약 | L2 | 수정 2(b74bf638) · 병합됨(dec6e4cc) | 401 · 801 | claude-opus-5-5 · medium | [지시서](specs/T-P3-901.md) · [리뷰](reviews/T-P3-901-review.md) |
 | T-P3-902 | P3 ⑨ 코드 · 코드값 서버 + 엑셀 왕복 확인 | P3 | BE | L2 | 리뷰 1 치명 2 · 높음 3 → 수정 1 진행 | 901 | claude-opus-5-5 · medium | [지시서](specs/T-P3-902.md) · [수정 1](specs/T-P3-902-fix1.md) · [리뷰](reviews/T-P3-902-review.md) |
 | T-P3-903 | P3 ⑨ 코드 · 코드값 화면 + 컬럼 코드 그룹 | P3 | FE | L2 | 진행 중 | 901 · 902 | claude-opus-5-5 · medium | [지시서](specs/T-P3-903.md) |
