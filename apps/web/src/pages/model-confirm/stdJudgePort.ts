@@ -53,7 +53,7 @@ export function judgeMapOf(rows: readonly JudgeRow[]): StdJudgeMap {
 }
 
 /** 문서 표시를 판정 위에 덮는다 — 예외(사유 있음) · 비대상만 바로. 용어 신청 연결(req)은 투영 판정 그대로(TPG6F02-01) */
-export function overlayDoc(map: StdJudgeMap, items: ModelCheckItems): StdJudgeMap {
+export function overlayDoc(map: StdJudgeMap, items: ModelCheckItems, gone?: ReadonlySet<string>): StdJudgeMap {
   const byEnt = own<Record<string, StdAttrJudge>>();
   const attrs = own<StdAttrJudge>();
   const entities = own<{ req: boolean }>();
@@ -66,7 +66,8 @@ export function overlayDoc(map: StdJudgeMap, items: ModelCheckItems): StdJudgeMa
     for (const a of e.attrs) {
       const base = src?.[a.id] ?? map.attrs[a.id];
       const mark: StdAttrJudge['s'] | null = a.s === 'ex' && a.exReason?.trim() ? 'ex' : a.s === 'na' ? 'na' : null;
-      const j: StdAttrJudge | undefined = mark ? { s: mark } : base;
+      // gone = 사전에서 삭제된 용어(dict-links — BH-model-536): 표준으로 연결된 속성이면 투영이 따라오기 전에도 연결 끊김
+      const j: StdAttrJudge | undefined = mark ? { s: mark } : a.s === 'ok' && gone?.has(a.name) ? { ...base, s: 'ok', gone: true } : base;
       if (!j) continue;
       out[a.id] = j;
       attrs[a.id] = j;

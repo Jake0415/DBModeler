@@ -447,7 +447,8 @@ describe('지운 항목', () => {
     await waitFor(() => expect($('#n-e-cust')).toBeTruthy());
     // 끝이 지워진 관계는 그 묶음에 남는다(되살리지 못한 것)
     expect($$('#wk-trash .wk-row').map((r) => r.querySelector('b')!.textContent)).toEqual(['엔터티 삭제 · 주문', '관계 삭제 · 주문하다', '엔터티 삭제 · 상품']);
-    expect($('#wk-trash')!.textContent).not.toContain('완전히 지우기');
+    // T-P3-015a(BH-model-514): 편집 역할이면 묶음마다 [완전히 지우기…]
+    expect($$('#wk-trash .wk-row').every((r) => r.querySelector('[data-wtp]')?.textContent === '완전히 지우기…')).toBe(true);
   });
 
   it('[BH-model-514] 없으면 ‘지운 항목이 없습니다’ · ?trash로 바로 열림', async () => {

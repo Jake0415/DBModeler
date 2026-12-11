@@ -124,19 +124,43 @@ export function EntityBody({ d, measure = false }: { d: EntityNodeData; measure?
   const e = d.entity;
   const fk = new Set(d.fk ? d.fk.split(',') : []);
   const fresh = new Set(d.fresh ? d.fresh.split(',') : []);
+  const ids = (s?: string) => new Set(s ? s.split(',') : []);
+  const pend = ids(d.pend), ghost = ids(d.ghost), gone = ids(d.gone);
   const P = d.layout === 'P', A = d.layout === 'A';
   const isNew = !!d.attrEdit?.startsWith('+');
   const row = (a: AttrSnap) => {
     const isFk = fk.has(a.id);
-    const cls = `ar${a.pk ? ' pkr' : ''}${isFk ? ' fk' : ''}${fresh.has(a.id) ? ' new' : ''}`;
+    const cls = `ar${pend.has(a.id) ? ' pend' : ''}${a.pk ? ' pkr' : ''}${isFk ? ' fk' : ''}${fresh.has(a.id) ? ' new' : ''}`;
     if (d.attrEdit === a.id)
       return (
         <div className="ar" key={a.id}>
           <NameAssist eid={e.id} aid={a.id} initial={a.name} />
         </div>
       );
-    const dot = a.s ? <span className={`dot-i s-${a.s}`} title={ST_NAME[a.s]} /> : null;
-    const stw = a.s && ST_WORD[a.s] ? <span className={`stw ${a.s}`}>{ST_WORD[a.s]}</span> : null;
+    // 논리에서 지운 컬럼(삭제 대기 — 목업 599줄)
+    if (ghost.has(a.id)) {
+      const g = physOf(a, e);
+      return (
+        <div className={`ar ghost${a.pk ? ' pkr' : ''}`} key={a.id} data-a={a.id} title="논리 모델에서 삭제됨 — [물리에 반영]하면 물리에서도 빠집니다">
+          <span className="dot-i s-na" />
+          <span className="kc">{a.pk ? 'PK' : ''}</span>
+          <span className="n">{g.name}</span>
+          <span className="c3">{g.type}</span>
+          <span className="c4">{g.len}</span>
+          <span className="c5">{g.scale}</span>
+          <span className="c6">
+            <span className="ln">{a.name}</span> · 삭제 대기
+          </span>
+        </div>
+      );
+    }
+    const dot = a.s ?<span className={`dot-i s-${a.s}`} title={ST_NAME[a.s]} /> : null;
+    // 사전에서 삭제된 용어(BH-model-536 · 537 — 목업 607 ~ 608줄)
+    const stw = gone.has(a.id) ? (
+      <span className="stw comb" title={d.goneLocked ? '확정 · 제출 당시의 표준 용어 — 지금 사전에서는 삭제됨' : '표준 연결 끊김(재검토) — 사전에서 삭제된 용어'}>
+        {d.goneLocked ? '당시 표준 · 지금 삭제됨' : '연결 끊김'}
+      </span>
+    ) : a.s && ST_WORD[a.s] ? <span className={`stw ${a.s}`}>{ST_WORD[a.s]}</span> : null;
     const kc = (
       <>
         {dot}
@@ -190,7 +214,7 @@ export function EntityBody({ d, measure = false }: { d: EntityNodeData; measure?
   const pk = e.attrs.filter((a) => a.pk), rest = e.attrs.filter((a) => !a.pk);
   // 통합 머리 배지(BH-model-178) — 물리명 또는 타입이 없는 컬럼 수(타입 표시는 hooks.physOf 값)
   const unmapped = A ? e.attrs.filter((a) => !a.phys || physOf(a, e).type.startsWith('—')).length + (e.phys ? 0 : 1) : 0;
-  const bad = badCount(e);
+  const bad = badCount(e) + (d.goneLocked ? 0 : gone.size);
   const label = `${e.name || '새 엔터티'}, 속성 ${e.attrs.length}개, 미준수 ${bad}${d.sel ? ', 선택됨' : ''}`;
   return (
     <div
@@ -269,7 +293,7 @@ function EntityNodeView({ data }: NodeProps) {
 const same = (a: NodeProps, b: NodeProps) => {
   const x = a.data as EntityNodeData, y = b.data as EntityNodeData;
   return (
-    x.entity === y.entity && x.layout === y.layout && x.fk === y.fk && x.sel === y.sel && x.remote === y.remote && x.rename === y.rename && x.attrEdit === y.attrEdit && x.attrPk === y.attrPk && x.tab === y.tab && x.fresh === y.fresh
+    x.entity === y.entity && x.layout === y.layout && x.fk === y.fk && x.sel === y.sel && x.remote === y.remote && x.rename === y.rename && x.attrEdit === y.attrEdit && x.attrPk === y.attrPk && x.tab === y.tab && x.fresh === y.fresh && x.pend === y.pend && x.ghost === y.ghost && x.gone === y.gone && x.goneLocked === y.goneLocked
   );
 };
 export const EntityNode = memo(EntityNodeView, same);

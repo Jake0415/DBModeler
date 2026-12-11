@@ -101,6 +101,8 @@ export function editAccessOf(i: AccessInput): EditAccess {
 export const toolTip = (title: string, a: EditAccess): string => (a.state === 'dim' ? `${title} — ${a.reason}` : title);
 
 /** 편집을 시작할 때마다 다시 보는 실행 시점 확인 — 막으면 토스트 이유, 되면 null(BH-model-426 ~ 433) */
+/** 편집 역할은 남은 채 역할 · 담당이 바뀜(BH-model-427) */
+const ROLE_CHANGED = '다른 탭에서 계정 · 역할이 바뀌었습니다';
 export function runtimeBlock(a: EditAccess, lock: AccessInput['lock']): string | null {
   if (lock) {
     switch (lock.reason) {
@@ -108,6 +110,8 @@ export function runtimeBlock(a: EditAccess, lock: AccessInput['lock']): string |
         return '다른 탭에서 이 버전을 먼저 저장했습니다 — 덮어쓰지 않도록 편집을 막았습니다. 새로고침하세요';
       case 'revoked':
         return '편집 권한이 바뀌었습니다(다른 탭에서 역할 · 담당 시스템이 회수됨) — 새로고침하면 조회 전용으로 열립니다';
+      case 'role-changed':
+        return `${ROLE_CHANGED} — 새로고침한 뒤 다시 하세요`; // 목업 app.js 2501 liveRoleChanged
       case 'area-gone':
         return '이 업무 영역이 다른 곳에서 삭제되거나 사용 중지되었습니다 — 최신 상태로 다시 여세요';
       case 'review':
@@ -148,6 +152,8 @@ export function lockToast(lock: { reason: LockReason; ver?: number }, ver: numbe
       return `v${ver}은 다른 탭에서 확정되고 v${lock.ver ?? ver + 1} 작업이 시작됐습니다 — 이 탭의 편집은 저장하지 않았습니다`;
     case 'revoked':
       return `편집 권한이 회수되어 이 탭의 편집은 서버에 저장하지 않았습니다 — ${keep}`;
+    case 'role-changed':
+      return `${ROLE_CHANGED} — 이 탭의 편집은 서버에 저장하지 않았습니다. ${keep} — 새로고침한 뒤 다시 하세요`;
     case 'area-gone':
       return kept ? '이 업무 영역이 다른 곳에서 삭제되거나 사용 중지되어 서버에 저장하지 않았습니다 — 편집은 이 브라우저에 보관했습니다' : `이 업무 영역이 다른 곳에서 삭제되거나 사용 중지되어 서버에 저장하지 않았습니다 — ${keep}`;
   }

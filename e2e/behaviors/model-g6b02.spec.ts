@@ -619,7 +619,6 @@ test.describe('게이트 A · 다음 미매핑 · 물리 메모(tmod)', () => {
   // PH-R02 ‘논리 → 물리 변경 로그’ — 목업 model.html 109(#ban-sync · [변경 보기] · [물리에 반영]) · 2631 ~ 2640(drawSync · syncApply).
   // 제품에 논리 변경 대기 띠가 없다 — 20-priority.md 58(PH-R02) · g6b-ledger.md 233(G6B16 PH-R02 → P3 ‘논리 변경 대기 띠’, D-071 4) 보류.
   test('[PH-R02] 논리 → 물리 변경 로그 — 물리를 연 뒤 논리에서 바꾸면 ‘논리 변경 n건 대기’ 띠 · [물리에 반영] → 토스트 · 띠 사라짐', async () => {
-    test.fixme(true, 'F-904 제품 결함: 논리 변경 대기 띠(#ban-sync · 물리에 반영)가 없음 — 20-priority.md 58 · g6b-ledger.md 233 P3 보류(D-094 5)');
     await openModel(p, area);
     // 앞 시험에서 게이트 A를 지나 물리를 한 번 열었다(물리 기준 = 그때 모델). 논리에서 엔터티 하나를 더 그린다.
     await p.locator('#lp button[data-v="L"]').click();

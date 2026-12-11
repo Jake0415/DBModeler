@@ -234,9 +234,12 @@ export function buttonView(i: ButtonInput): ButtonView {
   if (i.access.state === 'dim') return dimBtn('확정 신청', i.access.reason, `확정 신청 (불가: ${i.access.reason})`);
   if (i.cur.freeze?.state === 'frozen') return dimBtn('확정 신청', T.frozen, `확정 신청 (불가: ${T.frozen})`);
   if (i.entityCount === 0) return dimBtn('확정 신청', T.empty, `확정 신청 (불가: ${T.empty})`);
-  const hold = holdReason(i.save);
+  // BH-model-525: 물리 반영 대기는 보류가 아니라 ‘신청 전 풀 것’에 더한다 — 눌러서 모델 검증(동기화 묶음)으로. 신청 자체는 preSubmit · 서버가 막는다
+  const sync = i.save.syncPending ?? 0;
+  const hold = holdReason({ ...i.save, syncPending: null });
   if (hold) return dimBtn('확정 신청', hold, `확정 신청 (지금은 보류: ${hold})`, hold);
-  const n = i.block ?? 0;
+  const n = (i.block ?? 0) + sync;
+  const syncTxt = sync ? `(물리 반영 대기 ${sync}건 포함)` : '';
   if (n > 0)
     return {
       kind: 'button',
@@ -244,8 +247,8 @@ export function buttonView(i: ButtonInput): ButtonView {
       badge: n,
       primary,
       dim: null,
-      ariaLabel: `확정 신청 — 신청 전 풀 것 ${n}건, 모델 검증 열기`,
-      title: `신청 전에 풀 것 ${n}건 — 눌러서 모델 검증을 엽니다 · 편집과 저장은 막지 않습니다`,
+      ariaLabel: `확정 신청 — 신청 전 풀 것 ${n}건${syncTxt}, 모델 검증 열기`,
+      title: `신청 전에 풀 것 ${n}건${syncTxt} — 눌러서 모델 검증을 엽니다 · 편집과 저장은 막지 않습니다`,
       action: 'check',
     };
   return { kind: 'button', label: '확정 신청', badge: null, primary, dim: null, ariaLabel: '확정 신청', title: '', action: 'confirm' };

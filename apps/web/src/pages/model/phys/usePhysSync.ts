@@ -1,0 +1,157 @@
+/**
+ * 물리 기준 상태(T-P3-015a) — 문서 pm 해시를 따라가며 본문을 읽고, 논리 변경 대기 목록 · [물리에 반영] · 실행 취소를 준다.
+ * 편집할 수 있는 사람이 기준 없는 작업 버전을 열면 지금 저장본을 기준으로 삼고(canStartBasis), 물리 · 통합에서 한 내 편집은 저장 뒤 기준을 함께 옮긴다(autoTake).
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import type * as Y from 'yjs';
+import type { ApiClient } from '@neodb/api-client';
+import { entitiesMap, metaMap, physBasisOf, relationsMap, type LiveItems } from '@neodb/model-doc';
+import type { SyncDiffItem } from '@neodb/rules';
+import type { ToastAction, ToastType } from '../../../shell/Toast';
+import { identityEpochNow } from '../../../session/sessionIdentity';
+import { isMine, type SessionState } from '../collabPort';
+import type { Layout } from '../canvas/toFlow';
+import { autoTake, canStartBasis, loadPhysBasis, reflectPhys, syncListOf, type PhysBase, type Take } from './physSync';
+
+export interface PhysSync {
+  base: PhysBase | null;
+  list: readonly SyncDiffItem[];
+  /** 지금 반영할 수 없는 이유 — 없으면 null */
+  why: string | null;
+  /** 내 물리 편집을 기준에 옮기는 중 — 그동안 물리 보기는 지금 값 그대로 */
+  taking: boolean;
+  /** 이 화면이 부른 반영의 저장 순번(앞 저장 바로 다음일 때만) — 없으면 0 */
+  seq: number;
+  apply(): void;
+}
+export const SYNC_CANT = '지금은 이 영역을 편집할 수 없습니다';
+export const SYNC_WAIT = '서버에 저장되지 않은 편집이 있습니다 — 저장이 확인된 뒤 반영하세요';
+const NONE: readonly SyncDiffItem[] = [];
+/** 물리 편집이 이어질 때 기다리는 시간 */
+const TAKE_MS = 600;
+
+export interface PhysSyncInput {
+  api: ApiClient;
+  doc: Y.Doc;
+  items: LiveItems;
+  state: SessionState;
+  areaId: string;
+  ver: number;
+  layout: Layout;
+  /** 공동 편집 작업본을 그리는 화면인가(사본 · 속도 측정 · 예시는 아님) */
+  on: boolean;
+  editable: boolean;
+  /** 이 버전의 작성 상태 — 기록 없음 null */
+  work: string | null;
+  guard(): boolean;
+  closed(): boolean;
+  toast(text: string, type: ToastType, acts?: ToastAction[]): void;
+  /** 반영한 뒤(초점 옮기기 등) */
+  onApplied?(): void;
+}
+
+export function usePhysSync(p: PhysSyncInput): PhysSync {
+  const { doc } = p;
+  const sub = useCallback(
+    (fn: () => void) => {
+      const m = metaMap(doc);
+      m.observe(fn);
+      return () => m.unobserve(fn);
+    },
+    [doc],
+  );
+  const get = () => physBasisOf(doc)?.hash ?? null;
+  const hash = useSyncExternalStore(sub, get, get);
+  const q = useQuery({
+    queryKey: ['model-phys-basis', p.areaId, p.ver, hash],
+    queryFn: ({ signal }) => loadPhysBasis(p.api, p.areaId, p.ver, hash!, signal),
+    enabled: p.on && !!hash,
+    staleTime: Infinity,
+    retry: 2,
+    retryDelay: 500,
+  });
+  const base = p.on && hash ? (q.data ?? null) : null;
+  const list = useMemo(() => (base ? syncListOf(p.items, base) : NONE), [p.items, base]);
+  const waiting = p.state.unsaved > 0 || (p.state.pending ?? 0) > 0 || p.state.save.kind === 'run';
+  const online = p.state.conn === 'online';
+
+  const live = useRef({ p, hash, list, waiting });
+  live.current = { p, hash, list, waiting };
+  const [seq, setSeq] = useState(0);
+  const seqNow = useRef(0);
+  const busy = useRef(false);
+  /** 반영 호출 하나 — 화면이 닫혔거나 계정이 바뀌었으면 결과를 쓰지 않는다 */
+  const run = async (expect: string | null, undoTo?: string | null) => {
+    if (busy.current) return null;
+    busy.current = true;
+    const ep = identityEpochNow();
+    const { p: x } = live.current;
+    try {
+      const r = await reflectPhys(x.api, x.areaId, x.ver, expect, undoTo).catch(() => ({ ok: false as const, text: null }));
+      if (identityEpochNow() !== ep || x.closed()) return null;
+      // 내 쓰기이므로 확인된 순번으로 삼는다(확정 신청 expectedSeq) — 사이에 남의 저장이 끼었으면 그대로 두어 신청이 ‘그사이 바뀜’으로 막힌다
+      if (r.ok && r.seq === Math.max(live.current.p.state.ackSeq ?? 0, seqNow.current) + 1) setSeq((seqNow.current = r.seq));
+      return r;
+    } finally {
+      busy.current = false;
+    }
+  };
+
+  // 처음 기준(목업 2764) — 이 화면에서 한 번. 실패해도 알리지 않는다(다음에 열 때 다시)
+  const started = useRef(false);
+  const ready = p.on && canStartBasis({ editable: p.editable, work: p.work, hash, ents: p.items.entities.filter((e) => !e.ref).length, online, waiting });
+  useEffect(() => {
+    if (!ready || started.current) return;
+    started.current = true;
+    void run(null);
+  }, [ready]);
+
+  // 물리 · 통합에서 한 내 편집 — 기준도 함께(목업 686)
+  const [take, setTake] = useState<Take>(autoTake.start);
+  useEffect(() => {
+    const f = (tx: Y.Transaction) => {
+      const ch = tx.changedParentTypes as Map<unknown, unknown>;
+      if (!ch.has(entitiesMap(doc)) && !ch.has(relationsMap(doc))) return;
+      const l = live.current;
+      if (!l.p.on || !l.p.editable || !l.hash) return;
+      setTake((t) => {
+        const n = autoTake.edit(t, { local: isMine(tx.origin), layout: l.p.layout, pending: l.list.length });
+        return n.take === t.take ? t : n;
+      });
+    };
+    doc.on('afterTransaction', f);
+    return () => doc.off('afterTransaction', f);
+  }, [doc]);
+  useEffect(() => {
+    if (!take.take || waiting || !online) return;
+    const t = setTimeout(() => {
+      const l = live.current;
+      if (l.waiting) return; // 저장이 끝나면 다시
+      if (!l.list.length || !l.hash || !l.p.editable) return setTake(autoTake.start());
+      void run(l.hash).finally(() => setTake(autoTake.start()));
+    }, TAKE_MS);
+    return () => clearTimeout(t);
+  }, [take, waiting, online, list]);
+
+  const apply = async () => {
+    const l = live.current;
+    const n = l.list.length;
+    if (!n) return l.p.toast('물리에 반영할 논리 변경이 없습니다', 'info');
+    if (!l.p.guard()) return;
+    if (l.waiting) return l.p.toast(SYNC_WAIT, 'info');
+    const prev = l.hash;
+    const r = await run(prev);
+    if (!r) return;
+    if (!r.ok) return void (r.text && l.p.toast(r.text, 'danger'));
+    const now = r.hash;
+    const undo = async () => {
+      if (!live.current.p.guard()) return;
+      const u = await run(now, prev);
+      if (u && !u.ok && u.text) live.current.p.toast(u.text, 'danger');
+    };
+    l.p.toast(`논리 변경 ${n}건을 물리에 반영했습니다 — 물리 보기 · DDL이 지금 논리 모델과 같습니다`, 'success', [{ label: '실행 취소', fn: () => void undo() }]);
+    l.p.onApplied?.();
+  };
+  return { base, list, why: p.editable ? null : SYNC_CANT, taking: take.take, seq, apply: () => void apply() };
+}

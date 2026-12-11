@@ -1541,7 +1541,7 @@ test('[BH-model-430] 확정본 — 편집 시도 토스트 ‘확정본은 고�
 });
 
 // P3로 미룸(D-091 덧붙임 13 · F-804): 역할 변경 시 서버가 세션을 통째로 회수해 웹이 427(편집 역할 남음)과 428(회수)을 가를 수 없다 — 계약 DenyReason role-changed + collab 필요.
-test.fixme('[BH-model-427] 다른 탭에서 역할이 바뀜(편집 역할은 남음) → 편집 시도 역할 변경 안내 토스트(새로고침 요청)', async ({ browser }) => {
+test('[BH-model-427] 다른 탭에서 역할이 바뀜(편집 역할은 남음) → 편집 시도 역할 변경 안내 토스트(새로고침 요청)', async ({ browser }) => {
   // 큰 영역(작업 중)에서. 역할 · 담당을 늘리는 계정 수정은 기관 담당자 확인이 필요해(409 needs_owner_confirm) 줄이는 쪽만 쓴다(파일 끝 DB 복원).
   const patch = async (id: string, data: Record<string, unknown>) => {
     const r = await adm!.patch(`/api/v1/users/${id}`, { headers: { 'idempotency-key': randomUUID() }, data });

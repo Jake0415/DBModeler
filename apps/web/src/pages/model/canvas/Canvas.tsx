@@ -9,13 +9,14 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, u
 import { MiniMap, ReactFlow, useReactFlow, type Edge, type Node, type NodeTypes, type OnNodesChange, type EdgeTypes, type Viewport as RfViewport } from '@xyflow/react';
 import { EntityBody, EntityNode } from './EntityNode';
 import { MemoNode } from './MemoNode';
+import { GhostNode } from './GhostNode';
 import { RelationEdge } from './RelationEdge';
 import { useRel } from '../relations/relStore';
 import { IeMarkers } from './markers';
 import { LOD_DELAY_MS, LOD_LABEL, SYS_HINT_BELOW, ZOOM_MAX, ZOOM_MIN, boundsOf, clampZoom, fitViewport, initialViewport, lodFor, zoomLabel, zoomStep, type Box, type LodSel } from './lod';
 import { PENDING, dropSpreads, getSpread, keepCenter, measuredSpread, setSpread, spreadKey, type EntityNodeData, type Layout, type Spread } from './toFlow';
 
-const nodeTypes: NodeTypes = { entity: EntityNode, memo: MemoNode };
+const nodeTypes: NodeTypes = { entity: EntityNode, memo: MemoNode, ghost: GhostNode };
 const edgeTypes: EdgeTypes = { rel: RelationEdge };
 /** 이보다 엔터티가 많으면 보이는 것만 그린다 */
 export const VISIBLE_ONLY_OVER = 60;
@@ -25,7 +26,7 @@ const TOP = 41;
 const noop = (): void => undefined;
 
 /** 미준수 엔터티(목업 bad 308줄) — 조합 가능 · 미등록 단어 속성이 하나라도 있음 */
-export const isBad = (d: EntityNodeData): boolean => d.entity.attrs.some((a) => a.s === 'comb' || a.s === 'unreg');
+export const isBad = (d: EntityNodeData): boolean => d.entity.attrs.some((a) => a.s === 'comb' || a.s === 'unreg') || (!d.goneLocked && !!d.gone);
 /** 미니맵 읽기 이름 · 툴팁(목업 mini 768줄 — BH-model-235) */
 export function miniLabel(n: number, bad: number, editing: string | null): string {
   return `미니맵 — 엔터티 ${n}개 중 미준수 있음 ${bad}개(호박색)${editing ? ` · ${editing} 함께 편집 중` : ''} · 테두리 = 지금 보이는 범위`;

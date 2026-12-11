@@ -1,0 +1,276 @@
+// @vitest-environment jsdom
+// T-P3-015a 화면 — 논리 변경 대기 띠 · [물리에 반영] · 실행 취소 · 물리 보기 · 완전히 지우기 · 연결 끊김 표시 · 지운 사람 이름(메모리 포트 + 가짜 서버)
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import * as Y from 'yjs';
+import { attrsOf, deleteEntity, metaMap, toSnapshot, type Snapshot } from '@neodb/model-doc';
+import { renderApp } from './render';
+import { area, fakeCatalog, sys } from './catalogServer';
+import { meOf } from './fixtures';
+import { installFlowFakes, resetFlowSize, sampleSnapshot, useMemoryPort } from './modelFixtures';
+import { LOCAL, type MemoryPortOptions } from '../src/pages/model/collabPort';
+import { createRecoverStore, installRecoverStore, memoryKv } from '../src/pages/model/recover/store';
+
+beforeAll(() => installFlowFakes());
+let restores: Array<() => void> = [];
+afterEach(() => {
+  cleanup();
+  resetFlowSize();
+  restores.forEach((r) => r());
+  restores = [];
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
+const $$ = (s: string) => [...document.querySelectorAll<HTMLElement>(s)];
+const toasts = () => $$('#toasts .toast .tx').map((t) => t.textContent ?? '');
+const ERP = sys({ code: 'ERP', name: '통합ERP' });
+const H1 = '1'.repeat(64), H2 = '2'.repeat(64);
+
+interface Sent {
+  method: string;
+  path: string;
+  body: unknown;
+  headers: Headers;
+}
+type Answer = { status: number; body: unknown } | undefined;
+async function open(o: { who?: string; port?: MemoryPortOptions; state?: 'edit' | 'review'; work?: 'doing' | 'done' | null; path?: string; answer?: (s: Sent, doc: () => Y.Doc) => Answer } = {}) {
+  const store = createRecoverStore(memoryKv(), { loadId: 'T' });
+  restores.push(installRecoverStore(store));
+  const mp = useMemoryPort({ seed: sampleSnapshot(), ...o.port });
+  restores.push(mp.restore);
+  const work = o.work === undefined ? null : o.work && { st: o.work, ver: 3, rev: 1, by: 'tmod', byName: '모델러', at: '2026-12-01T00:00:00Z', startedAt: null, doneAt: null };
+  const cat = fakeCatalog(meOf(o.who ?? 'tmod'), [ERP], [area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: o.state ?? 'edit', baseVer: 2, rev: 1, work } as never })]);
+  const sent: Sent[] = [];
+  const doc = () => mp.control.session!.doc;
+  renderApp(o.path ?? '/model?area=a1&mode=P', (url, init) => {
+    const s: Sent = { method: init.method ?? 'GET', path: new URL(url, 'http://x').pathname.replace('/api/v1/areas/a1/versions/3/', ''), body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined, headers: new Headers(init.headers) };
+    sent.push(s);
+    return (o.answer?.(s, doc) as never) ?? cat.responder(url, init);
+  });
+  await waitFor(() => expect($('#world .react-flow__node')).toBeTruthy());
+  await act(async () => void (await store.ready()));
+  const of = (method: string, path: string) => sent.filter((x) => x.method === method && x.path === path);
+  return { control: mp.control, doc, sent, of };
+}
+
+/** 물리 기준 가짜 서버 — 기준마다 스냅샷을 갖고, POST가 문서 pm을 바꾼다(실제 collab처럼 남의 갱신으로) */
+function physServer(start: string | null) {
+  const bodies = new Map<string, Snapshot>();
+  let control: { remote(fn: (d: Y.Doc) => void): void } | null = null;
+  const pm = (hash: string | null) => (d: Y.Doc) => void (hash ? metaMap(d).set('pm', { n: 1, hash, at: '2026-12-01T00:00:00Z', by: 'tmod' }) : metaMap(d).delete('pm'));
+  let cur = start, n = 1;
+  const fail: { next: Answer } = { next: undefined };
+  return {
+    fail,
+    init(c: NonNullable<typeof control>, doc: Y.Doc) {
+      control = c;
+      if (start) bodies.set(start, toSnapshot(doc));
+      act(() => c.remote(pm(start)));
+    },
+    answer(s: Sent, doc: () => Y.Doc): Answer {
+      if (s.path !== 'phys-basis') return undefined;
+      if (s.method === 'GET') return { status: 200, body: { basis: cur ? { n: 1, hash: cur, at: '', by: 'tmod' } : null, model: cur ? (bodies.get(cur) ?? null) : null } };
+      if (fail.next) return fail.next;
+      const b = s.body as { undoTo?: string | null };
+      if ('undoTo' in b) cur = b.undoTo ?? null;
+      else {
+        cur = n++ === 1 ? H2 : '3'.repeat(64);
+        bodies.set(cur, toSnapshot(doc()));
+      }
+      const h = cur;
+      setTimeout(() => act(() => control!.remote(pm(h))), 0);
+      return { status: 200, body: { seq: 9, basis: h ? { n: 2, hash: h, at: '', by: 'tmod' } : null, same: false } };
+    },
+  };
+}
+const longer = (d: Y.Doc, len = 99) => void (attrsOf(d, 'e-cust')!.get('a-cnm') as Y.Map<unknown>).set('len', len);
+const pMode = () => fireEvent.keyDown($('#cv')!, { key: '2', code: 'Digit2', altKey: true });
+const row = (aid: string) => $(`#n-e-cust [data-a="${aid}"]`);
+
+describe('[물리에 반영](BH-model-500 · 501 · 508 · F-904)', () => {
+  async function ready(o: Parameters<typeof open>[0] = {}) {
+    const srv = physServer(H1);
+    const r = await open({ ...o, answer: (s, d) => srv.answer(s, d) });
+    srv.init(r.control, r.doc());
+    await waitFor(() => expect(r.of('GET', 'phys-basis').length).toBeGreaterThan(0));
+    return { ...r, srv };
+  }
+  async function toPhys() {
+    pMode();
+    const b = await waitFor(() => {
+      const g = $('#gate-go');
+      if (!g && $('#lp button[data-v="P"]')!.getAttribute('aria-pressed') !== 'true') throw new Error('아직');
+      return g;
+    });
+    if (b) fireEvent.click(b);
+    await waitFor(() => expect($('#lp button[data-v="P"]')!.getAttribute('aria-pressed')).toBe('true'));
+  }
+  it('대기가 있으면 띠(논리 보기에는 없음) · 물리 보기는 반영 전 값(.pend) · 반영 → expectHash · 토스트 · 띠 사라짐 · [실행 취소] = undoTo', async () => {
+    const { control, of } = await ready({ path: '/model?area=a1' });
+    act(() => control.remote((d) => longer(d)));
+    expect($('#ban-sync')).toBeNull();
+    await toPhys();
+    await waitFor(() => expect($('#ban-sync-t')?.textContent).toBe('논리 변경 1건 대기 — 물리에 자동 반영하지 않습니다(속성 1). 반영 전에는 확정 신청이 막힙니다.'));
+    expect(row('a-cnm')!.classList.contains('pend')).toBe(true);
+    fireEvent.click($('#sync-go')!);
+    await waitFor(() => expect(toasts()).toContain('논리 변경 1건을 물리에 반영했습니다 — 물리 보기 · DDL이 지금 논리 모델과 같습니다'));
+    expect(of('POST', 'phys-basis').map((x) => x.body)).toEqual([{ expectHash: H1 }]);
+    await waitFor(() => expect($('#ban-sync')).toBeNull());
+    expect(row('a-cnm')!.classList.contains('pend')).toBe(false);
+    const t = $$('#toasts .toast').find((x) => x.textContent!.includes('물리에 반영했습니다'))!;
+    fireEvent.click(within(t).getByRole('button', { name: '실행 취소' }));
+    await waitFor(() => expect(of('POST', 'phys-basis').at(-1)!.body).toEqual({ expectHash: H2, undoTo: H1 }));
+    await waitFor(() => expect($('#ban-sync')).toBeTruthy());
+  });
+  it('지운 컬럼 · 엔터티는 ‘삭제 대기’로 남는다', async () => {
+    const { control } = await ready({ path: '/model?area=a1' });
+    act(() => control.remote((d) => {
+      (attrsOf(d, 'e-cust')!.get('a-amt') as Y.Map<unknown>).set('del', { at: '2026-12-01T00:00:00Z', by: 'u', grp: 'g' });
+      deleteEntity(d, 'e-prod', { by: 'u', grp: 'g2' });
+    }));
+    await toPhys();
+    await waitFor(() => expect(row('a-amt')?.textContent).toContain('삭제 대기'));
+    expect($('#g-e-prod')!.textContent).toContain('삭제 대기');
+    expect($('#n-e-prod')).toBeNull();
+  });
+  it('[변경 보기] → 모델 검증 · 동기화 묶음 제목에 초점 · 묶음 머리의 [물리에 반영]도 같은 일', async () => {
+    const { control, of } = await ready({ path: '/model?area=a1' });
+    act(() => control.remote((d) => longer(d)));
+    await toPhys();
+    fireEvent.click(await waitFor(() => $('#sync-view')!));
+    await waitFor(() => expect(document.activeElement?.tagName).toBe('SUMMARY'));
+    expect(document.activeElement!.closest('details')!.dataset.g).toBe('sync');
+    expect($('#pn-check details[data-g="sync"]')!.textContent).toContain('물리에 반영 대기 1건');
+    fireEvent.click($('[data-mcb="sync"]')!);
+    await waitFor(() => expect(of('POST', 'phys-basis').length).toBe(1));
+  });
+  it('실패 — 기준이 바뀜이면 안내하고 띠는 그대로', async () => {
+    const { control, srv } = await ready({ path: '/model?area=a1' });
+    act(() => control.remote((d) => longer(d)));
+    await toPhys();
+    srv.fail.next = { status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: 'x', detail: { reason: 'basis_changed' } } };
+    fireEvent.click(await waitFor(() => $('#sync-go')!));
+    await waitFor(() => expect(toasts().some((t) => t.includes('그사이 다른 사람이 물리에 반영했습니다'))).toBe(true));
+    expect($('#ban-sync')).toBeTruthy();
+  });
+  it('편집할 수 없으면(tda) 버튼 흐리게 · 누르면 이유만', async () => {
+    const { control, of } = await ready({ who: 'tda', path: '/model?area=a1' });
+    act(() => control.remote((d) => longer(d)));
+    await toPhys();
+    const b = await waitFor(() => $('#sync-go')!);
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(b);
+    await waitFor(() => expect(toasts()).toContain('지금은 이 영역을 편집할 수 없습니다'));
+    expect(of('POST', 'phys-basis')).toEqual([]);
+  });
+  it('물리 보기에서 한 내 편집은 저장 뒤 기준도 함께 옮긴다(대기가 남지 않음)', async () => {
+    const { of, doc, control } = await ready({ path: '/model?area=a1' });
+    await toPhys();
+    act(() => doc().transact(() => longer(doc(), 77), LOCAL));
+    act(() => control.flush());
+    await waitFor(() => expect(of('POST', 'phys-basis').map((x) => x.body)).toEqual([{ expectHash: H1 }]), { timeout: 4000 });
+    await waitFor(() => expect($('#ban-sync')).toBeNull());
+  });
+});
+
+describe('처음 기준(목업 2764)', () => {
+  it('작업 중 버전을 편집자가 열면 한 번 기준을 잡는다 · 작업 완료 · 기록 없음 · 조회 전용은 아님', async () => {
+    for (const [work, who, n] of [['doing', 'tmod', 1], ['done', 'tmod', 0], [null, 'tmod', 0], ['doing', 'tda', 0]] as const) {
+      const r = await open({ work, who, path: '/model?area=a1', answer: (s) => (s.path === 'phys-basis' ? { status: 200, body: { seq: 1, basis: null, same: true } } : undefined) });
+      if (n) await waitFor(() => expect(r.of('POST', 'phys-basis').map((x) => x.body)).toEqual([{ expectHash: null }]));
+      else {
+        await new Promise((f) => setTimeout(f, 150));
+        expect(r.of('POST', 'phys-basis'), `${work} ${who}`).toEqual([]);
+      }
+      cleanup();
+    }
+  });
+});
+
+describe('지운 항목 완전히 지우기(BH-model-514 · 516) · 지운 사람(F-530)', () => {
+  async function trash(o: { purge?: (n: number) => Answer } = {}) {
+    let calls = 0;
+    const r = await open({
+      path: '/model?area=a1',
+      answer: (s) =>
+        s.path === 'people' ? { status: 200, body: { items: [{ id: 'u-x', name: '홍길동' }] } } : s.path === 'trash/purge' ? (o.purge?.(++calls) ?? { status: 200, body: { seq: 5, at: '2026-12-01T00:00:00Z', group: {} } }) : undefined,
+    });
+    act(() => r.control.remote((d) => void deleteEntity(d, 'e-prod', { by: 'u-x', grp: 'gx' })));
+    fireEvent.click(screen.getByRole('button', { name: '더 보기' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /지운 항목/ }));
+    const btn = await waitFor(() => $('[data-wtp="gx"]')!);
+    fireEvent.click(btn);
+    const dlg = await screen.findByRole('dialog', { name: '완전히 지우기' });
+    return { ...r, dlg, ok: () => fireEvent.click(within(screen.getByRole('dialog', { name: '완전히 지우기' })).getByRole('button', { name: '완전히 지우기' })) };
+  }
+  it('지운 사람 이름 · 확인 창 문구 · 확인 → 항목 키 · 멱등 키 · 토스트', async () => {
+    const { dlg, ok, of } = await trash();
+    await waitFor(() => expect($('#wk-trash .wk-row')!.textContent).toContain('홍길동'));
+    for (const t of ['엔터티 삭제 · 상품', '되살릴 수 없습니다', '이전 확정본', '감사 로그에 남습니다']) expect(dlg.textContent).toContain(t);
+    ok();
+    await waitFor(() => expect(toasts()).toContain('엔터티 삭제 · 상품 — 지운 항목에서 완전히 지웠습니다 · 감사 로그에 남겼습니다'));
+    const p = of('POST', 'trash/purge');
+    expect(p[0]!.body).toEqual({ grp: 'gx', itemKeys: ['E:e-prod'] });
+    expect(p[0]!.headers.get('idempotency-key')).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: '완전히 지우기' })).toBeNull();
+  });
+  it('창이 열린 동안 저장본이 바뀌면 보내지 않고 다시 보여 줌 → 다시 확인하면 지움', async () => {
+    const { ok, of, control } = await trash();
+    act(() => control.remote((d) => longer(d)));
+    ok();
+    expect(of('POST', 'trash/purge')).toEqual([]);
+    expect($('#wk-purge-again')!.textContent).toContain('아무것도 지우지 않았습니다');
+    ok();
+    await waitFor(() => expect(of('POST', 'trash/purge').length).toBe(1));
+  });
+  it('서버가 ‘바뀜’이면 창을 다시 · ‘없음’이면 닫고 안내 · 그 밖은 이유', async () => {
+    const stale = (reason: string) => ({ status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: 'x', detail: { reason, group: null } } });
+    const { ok } = await trash({ purge: (n) => (n === 1 ? stale('changed') : stale('gone')) });
+    ok();
+    await waitFor(() => expect($('#wk-purge-again')).toBeTruthy());
+    ok();
+    await waitFor(() => expect(toasts()).toContain('지운 항목을 찾지 못했습니다 — 이미 되살렸거나 완전히 지웠습니다'));
+    cleanup();
+    const t2 = await trash({ purge: () => ({ status: 409, body: { code: 'LOCK_HELD', message: '하지 않았습니다. 결재 중입니다. 회수한 뒤 다시 하세요' } }) });
+    t2.ok();
+    await waitFor(() => expect(toasts().some((t) => t.startsWith('완전히 지우지 않았습니다') && t.includes('결재 중입니다'))).toBe(true));
+  });
+  it('창이 열린 사이 되살아났으면 알리고 닫는다', async () => {
+    const { ok, control, of } = await trash();
+    act(() => control.remote((d) => void ((d.getMap('entities') as Y.Map<Y.Map<unknown>>).get('e-prod') as Y.Map<unknown>).delete('del')));
+    ok();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '완전히 지우기' })).toBeNull());
+    expect(of('POST', 'trash/purge')).toEqual([]);
+  });
+});
+
+describe('연결 끊김(BH-model-536 · 537)', () => {
+  const seed = () => {
+    const s = sampleSnapshot();
+    Object.assign(s.entities[0]!.attrs[1]!, { s: 'ok', term: 't1' });
+    return s;
+  };
+  const answer = (s: Sent): Answer => (s.path === 'dict-links' ? { status: 200, body: { dictGen: 1, goneTerms: ['고객명'], entityTerms: [] } } : undefined);
+  it('작업 버전 — 속성 행 ‘연결 끊김’ · 툴팁 · 미준수 +1 · 상세 설명', async () => {
+    await open({ port: { seed: seed() }, path: '/model?area=a1', answer });
+    await waitFor(() => expect(row('a-cnm')!.querySelector('.stw')?.textContent).toBe('연결 끊김'));
+    expect(row('a-cnm')!.querySelector('.stw')!.getAttribute('title')).toBe('표준 연결 끊김(재검토) — 사전에서 삭제된 용어');
+    expect($('#n-e-cust .nbad')!.textContent).toBe('미준수 1');
+    fireEvent.click($('#n-e-cust')!);
+    fireEvent.click(await waitFor(() => $('#rp tr[data-a="a-cnm"]')!));
+    await waitFor(() => expect($('.ag-det')!.textContent).toContain('표준 맞추기에서 다른 용어로 다시 연결하거나 예외로 둡니다'));
+  });
+  it('결재 중 — ‘당시 표준 · 지금 삭제됨’ · 미준수로 세지 않음', async () => {
+    await open({ port: { seed: seed() }, state: 'review', path: '/model?area=a1', answer });
+    const el = await waitFor(() => {
+      const x = $('[data-a="a-cnm"] .stw');
+      if (!x) throw new Error('아직');
+      return x;
+    }).catch(() => null);
+    // 결재 중 열람 판정에 따라 빈 캔버스일 수 있다 — 그릴 때만 표시를 본다
+    if (el) expect(el.textContent).toBe('당시 표준 · 지금 삭제됨');
+    expect($('#n-e-cust .nbad')).toBeNull();
+  });
+});

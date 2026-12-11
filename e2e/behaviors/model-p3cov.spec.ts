@@ -389,7 +389,6 @@ test.describe('참조 엔터티(다른 영역 원본)', () => {
   });
 
   test('[BH-model-435] 참조 엔터티 고치기 시도(이름 · 속성 · 삭제 외 편집 — 제약·인덱스 탭 [+ 인덱스]) → 토스트 ‘‘공통코드’은(는) 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다’ · 인덱스 안 생김', async () => {
-    test.fixme(true, 'F-837 제품 결함: 참조 엔터티의 제약·인덱스 탭에서 [+ 인덱스](#ix-add)가 숨겨져(ConstraintTab ro = entity.ref) 누를 수 없어 차단 토스트가 나오지 않음 — 목업 model.html 1265는 버튼을 두고 누르면 refGuard 토스트(550). 제품의 다른 ‘이름 · 속성 · 삭제 외’ 편집 경로에도 참조 차단 토스트가 없음(2026-12-10 실행 확인)');
     await openModel(p, area, '&mode=P');
     await selectEntity(p, REF);
     await p.locator('#rp').getByRole('tab', { name: '제약·인덱스' }).click();

@@ -3,19 +3,20 @@
  * 탭 셋: 지운 항목(묶음 · [되살리기]) · 가져오기(취소할 수 있는 묶음 · [가져오기 취소…]) · 작업본 시점(포트가 있을 때만 — 계약 대기, D-051).
  * - 편집 역할이 없으면 하는 버튼을 그리지 않는다(F-025) — 목록 · 비교는 볼 수 있다.
  * - 지금 막혀 있으면(결재 중 · 확정본 · 담당 밖 · 사용 중지) 흐리게 + aria-disabled + #wk-whybox 이유(523), 누르면 이유 토스트.
- * - [완전히 지우기…](516)는 계약이 없어 그리지 않는다(F-529).
+ * - [완전히 지우기…](516 — T-P3-015a)는 확인 창 뒤 서버가 지운다. 창이 열린 동안 저장본이 바뀌었으면 다시 보여 주고 멈춘다.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type * as Y from 'yjs';
 import type { ModelImportHistoryEntry } from '@neodb/api-client';
 import type { ToastAction, ToastType } from '../../../shell/Toast';
 import { ConfirmDialog } from '../../../shell/ConfirmDialog';
-import { LOCAL } from '../collabPort';
+import { LOCAL, isMine } from '../collabPort';
 import { CompareDialog } from '../recover/CompareDialog';
 import { CheckpointError, PLAN_CHANGED_LAGGING, RESTORE_SYNCING, carryPick, historyCompare, type Checkpoint, type CheckpointMeta, type CheckpointPort, type HistoryCompare } from '../history/checkpointPort';
 import { fmtAt } from '../recover/RecoverBand';
 import { impName } from '../imports/ImportUndo';
 import { countText, delGroups, restoreTrash } from '../trash/groups';
+import { PURGE_CHANGED, PURGE_GONE, purgeKeys, type PurgeResult } from '../trash/purge';
 
 export type WorkTab = 'trash' | 'imp' | 'cps';
 const KN: Record<string, string> = { E: '엔터티', A: '속성', R: '관계', M: '메모', V: '보기' };
@@ -49,6 +50,8 @@ export interface WorkPanelProps {
   toast(text: string, type: ToastType, acts?: ToastAction[]): void;
   /** 방금 한 편집의 [실행 취소](되살리기 토스트 — 목업 model.html 2477 undoAction). 없으면 단추 없이 */
   undoAct?(): ToastAction;
+  /** [완전히 지우기…] 실행 — 없으면 버튼을 그리지 않는다 */
+  purge?(grp: string, itemKeys: string[]): Promise<PurgeResult>;
 }
 
 export function WorkPanel(p: WorkPanelProps) {
@@ -99,6 +102,44 @@ export function WorkPanel(p: WorkPanelProps) {
     const r = restoreTrash(p.doc, grp, LOCAL);
     if (!r.restored.length) return p.toast(`되살리지 못했습니다 — ${r.kept.length ? '끝 엔터티가 지워진 관계입니다' : '대상이 없습니다'}`, 'danger');
     p.toast(`${label} — ${r.restored.length}개 항목을 같은 id로 되살렸습니다${r.kept.length ? ` · ${r.kept.length}개는 되살리지 못했습니다(끝 엔터티가 지워진 관계)` : ''}`, r.kept.length ? 'info' : 'success', p.undoAct ? [p.undoAct()] : undefined);
+  };
+  /* ----- 완전히 지우기(516 — 목업 trashPurge 2507) ----- */
+  /** 확인 창 — keys = 보여 준 묶음의 항목 키 · again = 그사이 바뀌어 다시 보여 주는 중 */
+  const [ask, setAsk] = useState<{ grp: string; label: string; n: string; keys: string[]; again: boolean } | null>(null);
+  /** 창을 연 뒤 다른 사람 · 다른 탭의 저장이 들어왔나 */
+  const moved = useRef(false);
+  const sending = useRef(false);
+  useEffect(() => {
+    if (!ask) return;
+    moved.current = false;
+    const f = (_u: Uint8Array, origin: unknown) => {
+      if (!isMine(origin)) moved.current = true;
+    };
+    p.doc.on('update', f);
+    return () => p.doc.off('update', f);
+  }, [ask, p.doc]);
+  /** 지금 문서의 묶음으로 창을 (다시) 연다 — 없으면 알리고 닫는다 */
+  const showPurge = (grp: string, again: boolean) => {
+    const g = delGroups(p.doc, { me: p.me, names: p.names }).find((x) => x.grp === grp);
+    if (!g) {
+      setAsk(null);
+      return p.toast(PURGE_GONE, 'info');
+    }
+    if (again) p.toast(PURGE_CHANGED, 'info');
+    setAsk({ grp, label: g.label, n: countText(g.n), keys: purgeKeys(g), again });
+  };
+  const doPurge = async () => {
+    const a = ask;
+    if (!a || sending.current) return;
+    if (blocked()) return setAsk(null);
+    if (moved.current) return showPurge(a.grp, true);
+    sending.current = true;
+    const r = await p.purge!(a.grp, a.keys).finally(() => (sending.current = false));
+    if (r.kind === 'changed') return showPurge(a.grp, true);
+    setAsk(null);
+    if (r.kind === 'done') p.toast(`${a.label} — 지운 항목에서 완전히 지웠습니다 · 감사 로그에 남겼습니다`, 'info');
+    else if (r.kind === 'gone') p.toast(PURGE_GONE, 'info');
+    else if (r.kind === 'fail') p.toast(r.text, 'danger');
   };
   /** 시점 읽기 — 없으면(404) 목업 문구 토스트 · 그 밖의 실패는 포트 문구 */
   const loadCp = async (id: string): Promise<Checkpoint | null> => {
@@ -212,6 +253,11 @@ export function WorkPanel(p: WorkPanelProps) {
                   <button type="button" className={`btn sm${dim ? ' disabled' : ''}`} data-wtr={g.grp} {...dis} onClick={() => restore(g.grp, g.label)}>
                     되살리기
                   </button>
+                  {p.purge && (
+                    <button type="button" className={`btn sm ghost${dim ? ' disabled' : ''}`} data-wtp={g.grp} {...dis} onClick={() => !blocked() && showPurge(g.grp, false)}>
+                      완전히 지우기…
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -358,6 +404,26 @@ export function WorkPanel(p: WorkPanelProps) {
                 전체 되돌리기…
               </button>
             ) : null
+          }
+        />
+      )}
+      {ask && (
+        <ConfirmDialog
+          title="완전히 지우기"
+          ok="완전히 지우기"
+          onCancel={() => setAsk(null)}
+          onOk={() => void doPurge()}
+          body={
+            <>
+              {ask.again && (
+                <div className="banner u-mb-8" id="wk-purge-again" role="status">
+                  <div>{PURGE_CHANGED}</div>
+                </div>
+              )}
+              <p>
+                <b>{ask.label}</b> — {ask.n}을(를) 지운 항목에서 완전히 지웁니다. 저장한 뒤에는 <b>되살릴 수 없습니다</b>. 확정본에 있던 항목은 이전 확정본에서 다시 가져올 수 있습니다. 감사 로그에 남습니다.
+              </p>
+            </>
           }
         />
       )}

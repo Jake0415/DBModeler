@@ -7,7 +7,7 @@
 import { Link } from 'react-router';
 import type { Dbms } from '@neodb/domain';
 import { toDdlExtra, type AttrSnap, type EntitySnap, type LiveItems } from '@neodb/model-doc';
-import { complianceAttrOf, complianceJudgeOf, complianceOf, defaultCompliancePolicy, mergeDdlExtra, type DdlExtra, type DdlModel } from '@neodb/rules';
+import { complianceAttrOf, complianceJudgeByEnt, complianceJudgeOf, complianceOf, defaultCompliancePolicy, mergeDdlExtra, type DdlExtra, type DdlModel } from '@neodb/rules';
 
 export interface Comp {
   /** null = 미산정(엔터티 · 속성 없음) */
@@ -30,9 +30,12 @@ export const attrBad = (a: AttrSnap): boolean => !a.s || a.s === 'unreg' || a.s 
 const judgedExtra = (items: Pick<LiveItems, 'entities'>, base?: object) =>
   mergeDdlExtra(base as DdlExtra | undefined, toDdlExtra({ entities: items.entities, relations: [] }) as DdlExtra) as DdlModel['extra'];
 
-export function compOf(items: Pick<LiveItems, 'entities' | 'relations'>, dbms: Dbms, base?: object): Comp {
+export function compOf(items: Pick<LiveItems, 'entities' | 'relations'>, dbms: Dbms, base?: object, gone?: ReadonlySet<string>): Comp {
   const extra = judgedExtra(items, base);
-  const r = complianceOf({ entities: items.entities as unknown as DdlModel['entities'], relations: [], extra }, complianceJudgeOf(extra), defaultCompliancePolicy(dbms));
+  const model = { entities: items.entities as unknown as DdlModel['entities'], relations: [], extra };
+  // gone = 사전에서 삭제된 용어(BH-model-536 — 작업 버전만): 그 이름의 표준 속성은 연결 끊김 = 미준수
+  const byEnt = gone?.size ? { byEnt: complianceJudgeByEnt(model, gone) } : undefined;
+  const r = complianceOf(model, complianceJudgeOf(extra), defaultCompliancePolicy(dbms), undefined, byEnt);
   return { rate: r.rate, bad: r.bad, ex: r.ex, na: r.na, req: r.req };
 }
 

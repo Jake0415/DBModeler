@@ -13,7 +13,7 @@ export const nextIxName = (e: EntitySnap): string => `${e.phys}_IX${String(90 + 
 export function ConstraintTab({ ctx, entity }: { ctx: ModelCtx; entity: EntitySnap }) {
   const pc = usePhysCtx(ctx);
   const c = consOf(ctx.items, entity, pc);
-  const ro = ctx.access.state !== 'show' || !!entity.ref;
+  const ro = ctx.access.state !== 'show';
   if (c.warn)
     return (
       <div className="banner warning" id="cons-warn">
@@ -26,6 +26,8 @@ export function ConstraintTab({ ctx, entity }: { ctx: ModelCtx; entity: EntitySn
   };
   const addIx = () => {
     if (ro || !ctx.actions.guard()) return;
+    // 참조 엔터티는 버튼을 두고 누르면 막는다(BH-model-435 — 목업 554 refGuard)
+    if (entity.ref) return ctx.actions.toast(`‘${entity.name}’은(는) 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다`, 'info');
     const col = entity.attrs[1] ?? entity.attrs[0];
     if (!col) return ctx.actions.toast('인덱스를 걸 컬럼이 없습니다 — 컬럼을 먼저 추가하세요', 'info');
     ed.setEntityIx(ctx.doc, entity.id, [...(entity.ix ?? []), { n: nextIxName(entity), c: [col.id] }]);
