@@ -161,7 +161,7 @@ export const APPROVALS_SCHEMAS = {
         "description": "의존 순서(basketOrder)"
       },
       "kind": {
-        "$ref": "#/components/schemas/DictKind"
+        "$ref": "#/components/schemas/ApprovalItemKind"
       },
       "op": {
         "$ref": "#/components/schemas/DictItemOp"
@@ -304,6 +304,10 @@ export const APPROVALS_SCHEMAS = {
           }
         ],
         "description": "엑셀 일괄 문서면 묶음(선택 칸 — 없거나 null이면 바구니 문서)"
+      },
+      "common": {
+        "oneOf": [{ "$ref": "#/components/schemas/ApprovalCommon" }, { "type": "null" }],
+        "description": "공통표준 신청 문서면 묶음 · 판 · 반영 상태(T-P3-601). 다른 문서는 없거나 null"
       }
     }
   },
@@ -570,6 +574,10 @@ export const APPROVALS_SCHEMAS = {
           }
         ],
         "description": "엑셀 일괄 문서면 묶음(선택 칸 — 없거나 null이면 바구니 문서)"
+      },
+      "common": {
+        "oneOf": [{ "$ref": "#/components/schemas/ApprovalCommon" }, { "type": "null" }],
+        "description": "공통표준 신청 문서면 묶음 · 판 · 반영 상태(T-P3-601). 다른 문서는 없거나 null"
       }
     }
   },
@@ -1574,6 +1582,23 @@ export const APPROVALS_SCHEMAS = {
         "type": "integer",
         "minimum": 0
       }
+    }
+  },
+  "ApprovalItemKind": {
+    "type": "string",
+    "enum": ["word", "domain", "term", "entity-term", "code", "class"],
+    "description": "결재 · 변경 내역 항목의 종류(domain APPR_ITEM_KINDS) — 사전 다섯 종류 + 도메인 분류. 사전 검색 · 상세의 DictKind는 그대로 다섯"
+  },
+  "ApprovalCommon": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["batchId", "no", "ver", "round", "apply"],
+    "properties": {
+      "batchId": { "type": "string", "format": "uuid" },
+      "no": { "type": "string" },
+      "ver": { "type": "string" },
+      "round": { "type": "integer" },
+      "apply": { "$ref": "#/components/schemas/CommonApply" }
     }
   },
   "ApprovalBatchRef": {

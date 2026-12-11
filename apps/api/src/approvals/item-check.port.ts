@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { DbTx } from '@neodb/db';
 import type { Actor, CheckPolicy, CheckProblem } from '@neodb/domain';
 import { hasBlocking, type RulesCtx } from '@neodb/rules';
-import { fillCodeValues, loadCheckEnv, runChecks, toCheckItem } from '../dict/dict-check.ctx.js';
+import { fillCodeValues, loadCheckEnv, runChecks, runChecksYielding, toCheckItem, type CheckInput } from '../dict/dict-check.ctx.js';
 import { fail } from '../common/errors.js';
 import type { DictRequestItemInput } from './approvals-input.js';
 import { checkClassItems } from './class-items.js';
@@ -25,23 +25,31 @@ export interface ItemCheckPort {
   /**
    * 막는 문제가 있는 항목만(없으면 빈 배열). 경고(📝 사유로 허용)만 있는 항목은 넣지 않는다.
    * me = 열람 판정할 실행자(재검사로 읽은 지금 DB 값) · ctx = 판정 입력 · excludeDocId = 다시 검사하는 문서 자신(반영 재검사) · policy = 검수 기준(없으면 지금 판)
+   * common = 공통표준 신청(T-P3-602a) — 공통 항목만 바꿀 수 있고 기관의 형식 · 명명 규칙은 보지 않는다
    */
-  check(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string, policy?: CheckPolicy): Promise<ItemCheckResult[]>;
+  check(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string, policy?: CheckPolicy, common?: boolean): Promise<ItemCheckResult[]>;
   /** 모든 항목의 문제 전부(막음 · 경고) — 신청이 경고를 문서에 남길 때 쓴다(T-P2-G6F11, 목업 dictionary.html 700줄 warnAtSubmit) */
-  checkAll(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string, policy?: CheckPolicy): Promise<ItemCheckResult[]>;
+  checkAll(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string, policy?: CheckPolicy, common?: boolean): Promise<ItemCheckResult[]>;
 }
+
+const same = (c: CheckInput): CheckInput => c;
+/** 공통표준 도메인은 분류 · 그룹을 이름으로 싣는다(원본 칸) */
+const withCommonRefs = (c: CheckInput, after?: Record<string, unknown> | null): CheckInput =>
+  c.kind !== 'domain' ? c : { ...c, ...(after?.domainClass ? { cls: String(after.domainClass) } : {}), ...(after?.group ? { dg: String(after.group) } : {}) };
 
 /** rules checkItem 구현 — 신청 · 반영 재검사 */
 @Injectable()
 export class RulesItemCheck implements ItemCheckPort {
-  async check(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string, policy?: CheckPolicy): Promise<ItemCheckResult[]> {
-    return (await this.checkAll(tx, me, ctx, items, excludeDocId, policy)).filter((r) => hasBlocking(r.problems));
+  async check(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string, policy?: CheckPolicy, common?: boolean): Promise<ItemCheckResult[]> {
+    return (await this.checkAll(tx, me, ctx, items, excludeDocId, policy, common)).filter((r) => hasBlocking(r.problems));
   }
-  async checkAll(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string, policy?: CheckPolicy): Promise<ItemCheckResult[]> {
-    const checks = items.map((it) => toCheckItem({ ...it, itemId: it.itemId ?? null }));
+  async checkAll(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string, policy?: CheckPolicy, common = false): Promise<ItemCheckResult[]> {
+    const checks = items.map((it) => (common ? withCommonRefs : same)(toCheckItem({ ...it, itemId: it.itemId ?? null }), it.after));
     await fillCodeValues(tx, checks);
     const env = await loadCheckEnv(tx, me, ctx, checks, excludeDocId, policy);
-    const out = runChecks(checks, env);
+    if (common) env.ctx.common = true;
+    // 공통표준은 한 번에 수만 건이라 응답을 막지 않게 나눠 돈다
+    const out = common ? await runChecksYielding(checks, env) : runChecks(checks, env);
     if (!items.some((it) => it.kind === 'class')) return out;
     // 분류는 rules classProblems로(변경 · 사용 중지 · 그룹이 다른 같은 이름까지) — 묶음(새 분류를 쓰는 새 도메인 등)은 위에서 함께 봤다
     const cls = await checkClassItems(tx, items, env, excludeDocId);

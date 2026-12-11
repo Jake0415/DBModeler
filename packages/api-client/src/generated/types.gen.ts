@@ -168,6 +168,14 @@ export type ApprovalCommentBody = {
     text: string;
 };
 
+export type ApprovalCommon = {
+    apply: CommonApply;
+    batchId: string;
+    no: string;
+    round: number;
+    ver: string;
+};
+
 export type ApprovalCreate = {
     /**
      * 선택 칸(T-P2-G6F18 · F-729 · BH-approvals-163) — 표준 맞추기(standardize.html)에서 낸 용어 신청의 업무 영역. 저장하면 문서 area가 되고 완료 뒤 신청자 띠 [표준 맞추기에서 반영](standardize.html?area=)이 이 값을 쓴다. 없으면(사전 화면 · 엑셀 일괄) 영역 없는 사전 신청 — 지금과 같다. 서버는 신청자가 그 영역을 볼 수 있는지(model.view + 열람 범위 §13.2) 다시 판정한다: 없는 영역 · 범위 밖 영역 · 사용 중지 영역은 같은 400 VALIDATION_FORMAT(field area) — 영역 존재를 드러내지 않고 새 오류 코드를 만들지 않는다. 사전 문서의 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)은 area와 상관없다(사전 = 기관 전체, areas 절은 모델 문서만)
@@ -217,6 +225,10 @@ export type ApprovalDetail = {
      * 모델 문서: 신청 시점 모델 검증 — 기록 없으면 null(화면 ‘신청 시점 기록 없음’)
      */
     check?: ApprovalModelCheckAt | null;
+    /**
+     * 공통표준 신청 문서면 묶음 · 판 · 반영 상태(T-P3-601). 다른 문서는 없거나 null
+     */
+    common?: ApprovalCommon | null;
     createdAt: string;
     /**
      * 모델 문서: vN-1 확정본 대비 변경 수(BH-approvals-076 ‘vN-1 대비 변경’) — 첫 버전 · 기록 없으면 null
@@ -384,7 +396,7 @@ export type ApprovalItem = {
     itemId: string | null;
     itemVer: number | null;
     key: string;
-    kind: DictKind;
+    kind: ApprovalItemKind;
     name: string;
     op: DictItemOp;
     rejectWhy: string | null;
@@ -398,6 +410,11 @@ export type ApprovalItem = {
      */
     why?: string;
 };
+
+/**
+ * 결재 · 변경 내역 항목의 종류(domain APPR_ITEM_KINDS) — 사전 다섯 종류 + 도메인 분류. 사전 검색 · 상세의 DictKind는 그대로 다섯
+ */
+export type ApprovalItemKind = 'word' | 'domain' | 'term' | 'entity-term' | 'code' | 'class';
 
 /**
  * 결재선 스냅샷 — 신청 당시(실제 자격은 실행 때 다시 평가)
@@ -690,6 +707,10 @@ export type ApprovalSummary = {
      * 엑셀 일괄 문서면 묶음(선택 칸 — 없거나 null이면 바구니 문서)
      */
     batch?: ApprovalBatchRef | null;
+    /**
+     * 공통표준 신청 문서면 묶음 · 판 · 반영 상태(T-P3-601). 다른 문서는 없거나 null
+     */
+    common?: ApprovalCommon | null;
     createdAt: string;
     doneAt: string | null;
     /**
@@ -1364,6 +1385,102 @@ export type CodeGroupList = {
     items: Array<CodeGroup>;
 };
 
+/**
+ * 반영 작업(domain COMMON_APPLY_STATES)
+ */
+export type CommonApply = {
+    at: string | null;
+    /**
+     * 반영한 행 수(진행률)
+     */
+    done: number;
+    error: string | null;
+    state: 'none' | 'queued' | 'running' | 'failed' | 'done';
+};
+
+export type CommonBatch = {
+    apply: CommonApply;
+    baseRound: number | null;
+    baseVer: string | null;
+    by: string;
+    byName: string;
+    /**
+     * warn은 저장한 집계 + 보는 사람의 범위에서 쓰이는 폐기 행(rules commonCountsSeen)
+     */
+    counts: CommonCounts | null;
+    createdAt: string;
+    doc: CommonDocRef | null;
+    errorCode: string | null;
+    errorMsg: string | null;
+    expiresAt: string | null;
+    fileName: string;
+    id: string;
+    mine: boolean;
+    no: string;
+    picked: number;
+    rev: number;
+    /**
+     * 신청한 제정차수
+     */
+    round: number | null;
+    rowsDone: number;
+    rowsTotal: number;
+    /**
+     * 비교한 뒤 사전이나 판이 바뀜 — 다시 올려야 신청할 수 있다
+     */
+    stale: boolean;
+    status: 'reading' | 'ready' | 'failed' | 'submitted' | 'discarded';
+    submittedAt: string | null;
+    ver: string;
+};
+
+export type CommonBatchPage = {
+    items: Array<CommonBatch>;
+    nextCursor: string | null;
+};
+
+export type CommonBatchUpload = {
+    /**
+     * .xlsx, 20971520바이트 이하
+     */
+    file: Blob | File;
+    ver: EditionVer;
+};
+
+/**
+ * 신규 · 변경(다시 사용 포함) · 폐기(사용 중지)
+ */
+export type CommonChange = 'add' | 'change' | 'retire';
+
+/**
+ * domain CommonCounts
+ */
+export type CommonCounts = {
+    add: number;
+    block: number;
+    change: number;
+    code: number;
+    domain: number;
+    newDomain: number;
+    newTerm: number;
+    newWord: number;
+    retire: number;
+    /**
+     * 값까지 같은 기관 항목이 있어 뺀 신규
+     */
+    satisfied: number;
+    term: number;
+    warn: number;
+    word: number;
+};
+
+export type CommonDocRef = {
+    id: string;
+    n: number;
+    step: 'da' | 'biz' | 'final' | 'done' | 'rejected' | 'withdrawn';
+    title: string;
+};
+
 export type CommonEdition = {
     baseDate: string;
     codes: number;
@@ -1371,6 +1488,10 @@ export type CommonEdition = {
      * 지금 쓰는 판
      */
     current: boolean;
+    /**
+     * 이 판을 반영한 결재 문서(T-P3-601) — 처음 적재한 판 · 볼 수 없는 문서는 null
+     */
+    docId?: string | null;
     domains: number;
     entityTerms: number;
     loadedAt: string;
@@ -1392,6 +1513,108 @@ export type CommonEdition = {
 
 export type CommonEditionList = {
     items: Array<CommonEdition>;
+};
+
+/**
+ * 바뀐 칸의 전후
+ */
+export type CommonFields = {
+    [key: string]: {
+        after: unknown;
+        before: unknown;
+    };
+};
+
+export type CommonIssue = {
+    /**
+     * domain COMMON_ISSUES(① ~ ⑤)
+     */
+    code: 'same_name' | 'same_abbr' | 'same_words' | 'retired_used' | 'domain_used';
+    items: Array<{
+        abbr: string;
+        domain: string | null;
+        id: string;
+        name: string;
+    }>;
+    level: 'block' | 'warn';
+    n: number;
+    /**
+     * 모델 사용 수 — 보는 사람의 범위로 다시 센 값
+     */
+    uses?: number;
+};
+
+export type CommonKind = 'word' | 'domain' | 'term' | 'code';
+
+export type CommonPickRequest = unknown & {
+    /**
+     * 보이는 행 모두 — 구분 · 종류 칩
+     */
+    all?: {
+        change?: CommonChange;
+        kind?: CommonKind;
+    };
+    keys?: Array<string>;
+    picked: boolean;
+};
+
+export type CommonRow = {
+    abbr: string;
+    change: CommonChange;
+    fields: CommonFields;
+    issues: Array<CommonIssue>;
+    itemId: string | null;
+    itemVer: number | null;
+    key: string;
+    kind: CommonKind;
+    /**
+     * 폐기 표시 없이 원본에서 빠진 항목 — 처음에 고르지 않는다
+     */
+    missing: boolean;
+    n: number;
+    name: string;
+    picked: boolean;
+    supplement: boolean;
+    /**
+     * 모델에서 쓰는 곳
+     */
+    uses: number;
+    usesPartial: boolean;
+    /**
+     * 새 판의 값(domain COMMON_VALUE_KEYS). 코드는 values = 코드값 목록
+     */
+    values: {
+        [key: string]: unknown;
+    };
+};
+
+export type CommonRowPage = {
+    items: Array<CommonRow>;
+    nextCursor: string | null;
+};
+
+export type CommonSubmitRequest = {
+    /**
+     * 제정 차수 — 지금 차수보다 커야 한다(rules commonRoundProblem)
+     */
+    round: number;
+    why: string;
+};
+
+export type CommonSubmitted = {
+    docId: string;
+    n: number;
+    title: string;
+};
+
+export type CommonSupplementRequest = {
+    values: Array<{
+        meaning: string;
+        parentValue?: string | null;
+        sort?: number;
+        status?: 'active' | 'retired';
+        value: string;
+    }>;
 };
 
 export type Compliance = {
@@ -2270,7 +2493,7 @@ export type DictChange = {
      * 항목 ID(추가는 반영 때 정해진 ID — after.id)
      */
     itemId: string | null;
-    kind: DictKind;
+    kind: ApprovalItemKind;
     /**
      * 반영 구분 — 사용자 변경 승인 · 데이터 보완
      */
@@ -3738,6 +3961,43 @@ export type DraftTable = {
     logicalAlts: Array<DraftAlt>;
     phys: string;
 };
+
+export type EditionCompare = {
+    counts: {
+        add: number;
+        change: number;
+        retire: number;
+    };
+    items: Array<{
+        change: CommonChange;
+        fields: CommonFields;
+        id: string;
+        kind: CommonKind;
+        name: string;
+    }>;
+    nextCursor: string | null;
+};
+
+export type EditionItem = {
+    abbr: string;
+    id: string;
+    kind: CommonKind;
+    name: string;
+    retired: boolean;
+    values: {
+        [key: string]: unknown;
+    };
+};
+
+export type EditionItemPage = {
+    items: Array<EditionItem>;
+    nextCursor: string | null;
+};
+
+/**
+ * 판 표기(domain COMMON_VER_RE)
+ */
+export type EditionVer = string;
 
 /**
  * 공식 ERD 렌더 입력(@neodb/domain ErdRenderInput) — web 인쇄 전용 화면(/print/erd/:exportId)이 그린다. 인쇄 화면은 세션이 없어 사본 API를 부를 수 없으므로 그 사본 본문(model)을 함께 싣는다(D-096)
@@ -10586,6 +10846,623 @@ export type CandidatesReopenResponses = {
 };
 
 export type CandidatesReopenResponse = CandidatesReopenResponses[keyof CandidatesReopenResponses];
+
+export type CommonBatchesListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        limit?: number;
+        /**
+         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         */
+        cursor?: string;
+    };
+    url: '/api/v1/common-batches';
+};
+
+export type CommonBatchesListErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type CommonBatchesListError = CommonBatchesListErrors[keyof CommonBatchesListErrors];
+
+export type CommonBatchesListResponses = {
+    /**
+     * 묶음
+     */
+    200: CommonBatchPage;
+};
+
+export type CommonBatchesListResponse = CommonBatchesListResponses[keyof CommonBatchesListResponses];
+
+export type CommonBatchesUploadData = {
+    body: CommonBatchUpload;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키(0006)
+         */
+        'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/common-batches';
+};
+
+export type CommonBatchesUploadErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_FILE_TYPE · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_FILE_TOO_LARGE · VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type CommonBatchesUploadError = CommonBatchesUploadErrors[keyof CommonBatchesUploadErrors];
+
+export type CommonBatchesUploadResponses = {
+    /**
+     * 읽는 중
+     */
+    202: CommonBatch;
+};
+
+export type CommonBatchesUploadResponse = CommonBatchesUploadResponses[keyof CommonBatchesUploadResponses];
+
+export type CommonBatchesGetData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/common-batches/{id}';
+};
+
+export type CommonBatchesGetErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type CommonBatchesGetError = CommonBatchesGetErrors[keyof CommonBatchesGetErrors];
+
+export type CommonBatchesGetResponses = {
+    /**
+     * 묶음
+     */
+    200: CommonBatch;
+};
+
+export type CommonBatchesGetResponse = CommonBatchesGetResponses[keyof CommonBatchesGetResponses];
+
+export type CommonBatchesExportConflictsData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/common-batches/{id}/conflicts';
+};
+
+export type CommonBatchesExportConflictsErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type CommonBatchesExportConflictsError = CommonBatchesExportConflictsErrors[keyof CommonBatchesExportConflictsErrors];
+
+export type CommonBatchesExportConflictsResponses = {
+    /**
+     * CSV
+     */
+    200: string;
+};
+
+export type CommonBatchesExportConflictsResponse = CommonBatchesExportConflictsResponses[keyof CommonBatchesExportConflictsResponses];
+
+export type CommonBatchesDiscardData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/common-batches/{id}/discard';
+};
+
+export type CommonBatchesDiscardErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type CommonBatchesDiscardError = CommonBatchesDiscardErrors[keyof CommonBatchesDiscardErrors];
+
+export type CommonBatchesDiscardResponses = {
+    /**
+     * 취소한 묶음
+     */
+    200: CommonBatch;
+};
+
+export type CommonBatchesDiscardResponse = CommonBatchesDiscardResponses[keyof CommonBatchesDiscardResponses];
+
+export type CommonBatchesPickData = {
+    body: CommonPickRequest;
+    headers: {
+        /**
+         * 읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/common-batches/{id}/picks';
+};
+
+export type CommonBatchesPickErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type CommonBatchesPickError = CommonBatchesPickErrors[keyof CommonBatchesPickErrors];
+
+export type CommonBatchesPickResponses = {
+    /**
+     * 바뀐 묶음(picked · rev)
+     */
+    200: CommonBatch;
+};
+
+export type CommonBatchesPickResponse = CommonBatchesPickResponses[keyof CommonBatchesPickResponses];
+
+export type CommonBatchesListRowsData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        limit?: number;
+        /**
+         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         */
+        cursor?: string;
+        q?: string;
+        picked?: boolean;
+        /**
+         * block = DA 처리 목록 · warn = 충돌 검토 경고
+         */
+        level?: 'block' | 'warn';
+        kind?: CommonKind;
+        change?: CommonChange;
+    };
+    url: '/api/v1/common-batches/{id}/rows';
+};
+
+export type CommonBatchesListRowsErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type CommonBatchesListRowsError = CommonBatchesListRowsErrors[keyof CommonBatchesListRowsErrors];
+
+export type CommonBatchesListRowsResponses = {
+    /**
+     * 행
+     */
+    200: CommonRowPage;
+};
+
+export type CommonBatchesListRowsResponse = CommonBatchesListRowsResponses[keyof CommonBatchesListRowsResponses];
+
+export type CommonBatchesSubmitData = {
+    body: CommonSubmitRequest;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키(0006)
+         */
+        'Idempotency-Key': string;
+        /**
+         * 읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/common-batches/{id}/submit';
+};
+
+export type CommonBatchesSubmitErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · DICT_BATCH_CHANGED
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type CommonBatchesSubmitError = CommonBatchesSubmitErrors[keyof CommonBatchesSubmitErrors];
+
+export type CommonBatchesSubmitResponses = {
+    /**
+     * 만든 결재 문서
+     */
+    201: CommonSubmitted;
+};
+
+export type CommonBatchesSubmitResponse = CommonBatchesSubmitResponses[keyof CommonBatchesSubmitResponses];
+
+export type CommonBatchesSetSupplementData = {
+    body: CommonSupplementRequest;
+    headers: {
+        /**
+         * 읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        id: string;
+        codeId: string;
+    };
+    query?: never;
+    url: '/api/v1/common-batches/{id}/supplements/{codeId}';
+};
+
+export type CommonBatchesSetSupplementErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type CommonBatchesSetSupplementError = CommonBatchesSetSupplementErrors[keyof CommonBatchesSetSupplementErrors];
+
+export type CommonBatchesSetSupplementResponses = {
+    /**
+     * 바뀐 묶음
+     */
+    200: CommonBatch;
+};
+
+export type CommonBatchesSetSupplementResponse = CommonBatchesSetSupplementResponses[keyof CommonBatchesSetSupplementResponses];
+
+export type CommonEditionsCompareData = {
+    body?: never;
+    path?: never;
+    query: {
+        limit?: number;
+        /**
+         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         */
+        cursor?: string;
+        change?: CommonChange;
+        kind?: CommonKind;
+        to: EditionVer;
+        from: EditionVer;
+    };
+    url: '/api/v1/common-editions/compare';
+};
+
+export type CommonEditionsCompareErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type CommonEditionsCompareError = CommonEditionsCompareErrors[keyof CommonEditionsCompareErrors];
+
+export type CommonEditionsCompareResponses = {
+    /**
+     * 차이
+     */
+    200: EditionCompare;
+};
+
+export type CommonEditionsCompareResponse = CommonEditionsCompareResponses[keyof CommonEditionsCompareResponses];
+
+export type CommonEditionsListItemsData = {
+    body?: never;
+    path: {
+        ver: EditionVer;
+    };
+    query: {
+        limit?: number;
+        /**
+         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         */
+        cursor?: string;
+        /**
+         * 폐기 항목도(기본 빼고)
+         */
+        retired?: boolean;
+        enacted?: boolean;
+        q?: string;
+        kind: CommonKind;
+    };
+    url: '/api/v1/common-editions/{ver}/items';
+};
+
+export type CommonEditionsListItemsErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type CommonEditionsListItemsError = CommonEditionsListItemsErrors[keyof CommonEditionsListItemsErrors];
+
+export type CommonEditionsListItemsResponses = {
+    /**
+     * 항목
+     */
+    200: EditionItemPage;
+};
+
+export type CommonEditionsListItemsResponse = CommonEditionsListItemsResponses[keyof CommonEditionsListItemsResponses];
 
 export type DictBatchesListData = {
     body?: never;

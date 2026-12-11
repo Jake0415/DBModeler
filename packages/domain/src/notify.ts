@@ -150,7 +150,7 @@ export interface RestoreAllPayload {
   /** 되돌리기를 커밋할 때 그 문서에 접속 중이던 사람 id(collab이 채운다 — 조회만 하는 연결이 들어도 된다, 편집 권한은 받는 쪽이 거른다). 없으면 빈 배열 */
   editors: string[];
 }
-export const NOTIFY_JOBS = ['dict_batch', 'model_def', 'export'] as const;
+export const NOTIFY_JOBS = ['dict_batch', 'common_batch', 'model_def', 'export'] as const;
 export type NotifyJob = (typeof NOTIFY_JOBS)[number];
 /** job.done — 긴 작업이 끝남(실패 포함). run = 같은 작업의 몇 번째 실행인가(다시 검증하면 +1) */
 export interface JobDonePayload {
@@ -276,10 +276,10 @@ export const workDoneText = (o: { areaId: string; areaName: string; ver: number;
 export const restoreAllText = (o: { areaId: string; areaName: string; ver: number; byName: string; label: string; applied: number }): NotifyText =>
   text(`${o.areaName} v${o.ver} — 작업본 전체 되돌리기`, `${o.byName} · ‘${o.label}’ 시점으로 ${o.applied}개 항목을 되돌렸습니다. 내 편집이 바뀌었는지 확인하세요(되돌리기 직전 상태는 작업본 기록에 있습니다)`, areaHref(o.areaId));
 
-const JOB_NAME: Record<NotifyJob, string> = { dict_batch: '엑셀 검증', model_def: '엑셀 정의서 읽기', export: '산출물 만들기' };
+const JOB_NAME: Record<NotifyJob, string> = { dict_batch: '엑셀 검증', common_batch: '공통표준 새 판 비교', model_def: '엑셀 정의서 읽기', export: '산출물 만들기' };
 /** 일괄 처리 완료 — 목업 app.js NOTIFS0 n2 */
 export function jobDoneText(o: Omit<JobDonePayload, 'run'>): NotifyText {
-  const href = o.job === 'dict_batch' ? `/uploads?b=${encodeURIComponent(o.id)}` : o.job === 'model_def' ? '/import-excel' : '/outputs';
+  const href = o.job === 'dict_batch' ? `/uploads?b=${encodeURIComponent(o.id)}` : o.job === 'common_batch' ? '/std-common' : o.job === 'model_def' ? '/import-excel' : '/outputs';
   const counts = (Object.keys(DICT_ROW_STATE_META) as DictRowState[]).map((s) => (o.counts?.[s] ? `${DICT_ROW_STATE_META[s].label} ${o.counts[s]}` : ''));
   return text(`${JOB_NAME[o.job]} ${o.ok ? '완료' : '실패'} — ${o.name}`, o.ok ? dots(...counts) : o.error ?? '', href);
 }

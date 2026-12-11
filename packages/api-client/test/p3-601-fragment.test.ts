@@ -73,7 +73,7 @@ describe('T-P3-601 계약 조각', () => {
     expect([C.CommonKind!.enum, C.CommonChange!.enum, p(C, 'CommonBatch').status!.enum, p(C, 'CommonApply').state!.enum, p(C, 'CommonIssue').code!.enum]).toEqual([COMMON_KINDS, COMMON_CHANGES, COMMON_BATCH_STATUSES, COMMON_APPLY_STATES, Object.keys(COMMON_ISSUES)]);
     expect(Object.keys(p(C, 'CommonCounts')).sort()).toEqual(Object.keys(emptyCommonCounts()).sort());
     expect([p(C, 'CommonPickRequest').keys!.maxItems, p(C, 'CommonSupplementRequest').values!.maxItems, p(C, 'CommonIssue').items!.maxItems]).toEqual([COMMON_LIMITS.pickKeys, COMMON_LIMITS.supplementValues, COMMON_LIMITS.issueItems]);
-    expect([...C.ApprovalItemKind!.enum!].sort()).toEqual([...DICT_KINDS, 'class'].sort());
+    for (const f of ['approvals', 'dict-changes']) expect([...load(f).components.schemas.ApprovalItemKind!.enum!].sort(), f).toEqual([...DICT_KINDS, 'class'].sort()); // T-P3-602a가 조각으로 옮김
     expect([p(T, 'TermRow').state!.enum, p(T, 'TermOptions').max!.enum, [...(p(T, 'TermRow').st!.enum as string[])].sort()]).toEqual([TERM_STATES, TERM_MAX_CHOICES, [...STD_JUDGE_STATES].sort()]);
     expect(Object.keys(p(T, 'TermOptions'))).toEqual(Object.keys(defaultTermOptions()));
     expect([p(T, 'TermAnalysisRequest').entities!.maxItems, p(T, 'TermAnalysis').rows!.maxItems, p(T, 'TermDraft').entities!.maxItems, p(T, 'TermDraft').docIds!.maxItems]).toEqual([TERM_LIMITS.entities, TERM_LIMITS.rows, TERM_DRAFT_LIMITS.rows, TERM_DRAFT_LIMITS.docs]);
@@ -120,7 +120,7 @@ describe('T-P3-601 계약 조각', () => {
   });
   it('더하는 칸은 실제 조각의 자리를 가리킨다 — 결재 종류에 분류 세 곳', () => {
     const adds = Object.values(docs).flatMap((d) => Object.entries(d.components.schemas)).filter(([, s]) => Array.isArray(s['x-adds-to']));
-    expect(adds.map(([n]) => n)).toEqual(['CommonEditionDocFields', 'ApprovalCommonRef', 'ApprovalItemKind', 'ApprovalCreateClassItem']);
+    expect(adds.map(([n]) => n)).toEqual(['ApprovalCreateClassItem']);
     for (const [n, s] of adds) for (const t of s['x-adds-to'] as string[]) {
       const [f, p] = t.split('.openapi.json#/components/schemas/') as [string, string];
       expect(p.split('/').reduce<Json | undefined>((o, k) => o?.[k] as Json | undefined, load(f).components.schemas), `${n} → ${t}`).toBeDefined();

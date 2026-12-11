@@ -398,6 +398,11 @@
           "code"
         ]
       },
+      "ApprovalItemKind": {
+        "type": "string",
+        "enum": ["word", "domain", "term", "entity-term", "code", "class"],
+        "description": "결재 · 변경 내역 항목의 종류(domain APPR_ITEM_KINDS) — 사전 다섯 종류 + 도메인 분류. 사전 검색 · 상세의 DictKind는 그대로 다섯"
+      },
       "DictCheckKind": {
         "type": "string",
         "enum": [
@@ -846,7 +851,7 @@
             "description": "항목 ID(추가는 반영 때 정해진 ID — after.id)"
           },
           "kind": {
-            "$ref": "#/components/schemas/DictKind"
+            "$ref": "#/components/schemas/ApprovalItemKind"
           },
           "act": {
             "type": "string",

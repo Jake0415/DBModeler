@@ -16,6 +16,7 @@ import { SearchModule } from './search/search.module.js';
 import { TypesModule } from './types/types.module.js';
 import { RulesPolicyModule } from './rules-policy/rules-policy.module.js';
 import { TermWizardModule } from './term-wizard/term-wizard.module.js';
+import { CommonEditionsModule } from './common-editions/common-editions.module.js';
 import { AuthController } from './auth/auth.controller.js';
 import { AppGuard } from './auth/guards.js';
 import { SessionService } from './auth/session.service.js';
@@ -34,7 +35,7 @@ import { EventsController, NotifyController } from './notify/notify.controller.j
 import { NotifyService } from './notify/notify.service.js';
 
 @Module({
-  imports: [DbModule, AuditLogModule, DictModule, CatalogModule, ApprovalsModule, DictBatchModule, ModelImportsModule, OutputsModule, ModelVersionsModule, StdAlignModule, ModelCheckpointsModule, SearchModule, CandidatesModule, PublicationsModule, RulesPolicyModule, TypesModule, TermWizardModule],
+  imports: [DbModule, AuditLogModule, DictModule, CatalogModule, ApprovalsModule, DictBatchModule, ModelImportsModule, OutputsModule, ModelVersionsModule, StdAlignModule, ModelCheckpointsModule, SearchModule, CandidatesModule, PublicationsModule, RulesPolicyModule, TypesModule, TermWizardModule, CommonEditionsModule],
   // 설정 › 사용자(iam/ — T-P1-05)는 회수(SessionService) · 같은 트랜잭션 감사(AuditService)를 같은 인스턴스로 써야 해서 여기에 함께 둔다
   // 알림 · SSE(notify/ — T-P3-702)도 세션 확인(SessionService) · 회수 수신(SessRevListener)을 같은 인스턴스로 쓴다
   controllers: [HealthController, AuthController, IamController, NotifyController, EventsController],
