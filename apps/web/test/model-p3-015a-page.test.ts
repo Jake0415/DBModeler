@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // T-P3-015a 화면 — 논리 변경 대기 띠 · [물리에 반영] · 실행 취소 · 물리 보기 · 완전히 지우기 · 연결 끊김 표시 · 지운 사람 이름(메모리 포트 + 가짜 서버)
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import * as Y from 'yjs';
 import { attrsOf, deleteEntity, fromSnapshot, metaMap, toSnapshot, type Snapshot } from '@neodb/model-doc';
@@ -175,6 +175,28 @@ describe('[물리에 반영](BH-model-500 · 501 · 508 · F-904)', () => {
     await waitFor(() => expect(of('POST', 'phys-basis').map((x) => x.body)).toEqual([{ expectHash: H1 }]), { timeout: 4000 });
     await waitFor(() => expect($('#ban-sync')).toBeNull());
   });
+  it('[TP315A-01] 서버 저장 순번이 내가 확인한 순번보다 앞서면(동료 저장) 자동 반영하지 않고 대기로 남긴다', async () => {
+    const { of, doc, control } = await ready({ path: '/model?area=a1', port: { appliedSeq: 3 } });
+    await toPhys();
+    act(() => doc().transact(() => longer(doc(), 77), LOCAL));
+    act(() => control.flush());
+    await waitFor(() => expect($('#ban-sync-t')?.textContent).toContain('논리 변경 1건 대기'), { timeout: 4000 });
+    await new Promise((f) => setTimeout(f, 900));
+    expect(of('POST', 'phys-basis')).toEqual([]);
+  });
+  it('[TP315A-01] 기준을 아직 읽지 못했을 때 한 편집은 자동 반영하지 않는다(그 앞의 동료 변경이 함께 반영되지 않게)', async () => {
+    let fails = 1;
+    const srv = physServer(H1);
+    const r = await open({ path: '/model?area=a1', answer: (s, d) => (s.method === 'GET' && s.path === 'phys-basis' && fails-- > 0 ? { status: 503, body: { code: 'SERVER_UNAVAILABLE', message: 'x' } } : srv.answer(s, d)) });
+    await toPhys();
+    srv.init(r.control, r.doc());
+    act(() => r.control.remote((d) => longer(d)));
+    act(() => r.doc().transact(() => void (attrsOf(r.doc(), 'e-cust')!.get('a-amt') as Y.Map<unknown>).set('nn', true), LOCAL));
+    act(() => r.control.flush());
+    await waitFor(() => expect($('#ban-sync-t')?.textContent).toContain('논리 변경 2건 대기'), { timeout: 4000 });
+    await new Promise((f) => setTimeout(f, 900));
+    expect(r.of('POST', 'phys-basis')).toEqual([]);
+  });
 });
 
 describe('처음 기준(목업 2764)', () => {
@@ -240,15 +262,46 @@ describe('지운 항목 완전히 지우기(BH-model-514 · 516) · 지운 사�
   });
   it('서버가 ‘바뀜’이면 창을 다시 · ‘없음’이면 닫고 안내 · 그 밖은 이유', async () => {
     const stale = (reason: string) => ({ status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: 'x', detail: { reason, group: null } } });
-    const { ok } = await trash({ purge: (n) => (n === 1 ? stale('changed') : stale('gone')) });
-    ok();
-    await waitFor(() => expect($('#wk-purge-again')).toBeTruthy());
+    const { ok } = await trash({ purge: () => stale('gone') });
     ok();
     await waitFor(() => expect(toasts()).toContain('지운 항목을 찾지 못했습니다 — 이미 되살렸거나 완전히 지웠습니다'));
     cleanup();
     const t2 = await trash({ purge: () => ({ status: 409, body: { code: 'LOCK_HELD', message: '하지 않았습니다. 결재 중입니다. 회수한 뒤 다시 하세요' } }) });
     t2.ok();
     await waitFor(() => expect(toasts().some((t) => t.startsWith('완전히 지우지 않았습니다') && t.includes('결재 중입니다'))).toBe(true));
+  });
+  const CHANGED = (itemKeys: string[], E: number) => ({
+    status: 409,
+    body: { code: 'CONFLICT_STALE_REVISION', message: 'x', detail: { reason: 'changed', group: { grp: 'gx', label: '엔터티 삭제 · 상품 외 1', at: '2026-12-01T00:00:00Z', by: 'u-x', itemKeys, n: { E, A: itemKeys.length - E, R: 0, M: 0, V: 0 } } } },
+  });
+  it('[TP315A-03] ‘바뀜’이면 응답의 최신 묶음을 보이고, 문서가 따라올 때까지 확인을 막는다 → 따라오면 그 묶음으로 지움', async () => {
+    const { ok, of, control } = await trash({ purge: (n) => (n === 1 ? CHANGED(['E:e-prod', 'A:e-cust:a-amt'], 1) : undefined) });
+    const dlg = () => screen.getByRole('dialog', { name: '완전히 지우기' });
+    const okBtn = () => within(dlg()).getByRole('button', { name: '완전히 지우기' });
+    ok();
+    await waitFor(() => expect($('#wk-purge-again')).toBeTruthy());
+    expect(dlg().textContent).toContain('엔터티 삭제 · 상품 외 1');
+    expect(dlg().textContent).toContain('엔터티 1 · 속성 1');
+    expect(okBtn().getAttribute('aria-disabled')).toBe('true');
+    ok();
+    expect(of('POST', 'trash/purge').length).toBe(1);
+    // 묶음과 상관없는 동료 저장이 와도 아직 옛 묶음이면 막힌 채
+    act(() => control.remote((d) => longer(d)));
+    expect(okBtn().getAttribute('aria-disabled')).toBe('true');
+    act(() => control.remote((d) => void (attrsOf(d, 'e-cust')!.get('a-amt') as Y.Map<unknown>).set('del', { at: '2026-12-01T00:00:00Z', by: 'u-x', grp: 'gx' })));
+    await waitFor(() => expect(okBtn().getAttribute('aria-disabled')).toBeNull());
+    ok();
+    await waitFor(() => expect(of('POST', 'trash/purge').length).toBe(2));
+    expect((of('POST', 'trash/purge')[1]!.body as { itemKeys: string[] }).itemKeys.slice().sort()).toEqual(['A:e-cust:a-amt', 'E:e-prod']);
+  });
+  it('[TP315A-03] 응답보다 더 새 문서를 이미 받았으면 지금 문서의 묶음으로 다시 보여 준다 · 묶음이 사라졌으면 닫는다', async () => {
+    const t = await trash({ purge: (n) => (n === 1 ? CHANGED(['E:e-prod', 'E:e-cust'], 2) : undefined) });
+    t.ok();
+    await waitFor(() => expect($('#wk-purge-again')).toBeTruthy());
+    act(() => t.control.remote((d) => void ((d.getMap('entities') as Y.Map<Y.Map<unknown>>).get('e-prod') as Y.Map<unknown>).delete('del')));
+    t.ok();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '완전히 지우기' })).toBeNull());
+    expect(t.of('POST', 'trash/purge').length).toBe(1);
   });
   it('창이 열린 사이 되살아났으면 알리고 닫는다', async () => {
     const { ok, control, of } = await trash();
@@ -274,6 +327,49 @@ describe('연결 끊김(BH-model-536 · 537)', () => {
     fireEvent.click($('#n-e-cust')!);
     fireEvent.click(await waitFor(() => $('#rp tr[data-a="a-cnm"]')!));
     await waitFor(() => expect($('.ag-det')!.textContent).toContain('표준 맞추기에서 다른 용어로 다시 연결하거나 예외로 둡니다'));
+  });
+  it('[TP315A-04] 표준 이름이 바뀌어 저장되면 · 다른 탭에서 저장하면(사전 포함) 연결 판정을 다시 읽는다', async () => {
+    let gone = ['없는용어'];
+    const { of, doc, control } = await open({ port: { seed: seed() }, path: '/model?area=a1', answer: (s) => (s.path === 'dict-links' ? { status: 200, body: { dictGen: 1, goneTerms: gone, entityTerms: [] } } : undefined) });
+    await waitFor(() => expect(of('GET', 'dict-links').length).toBe(1));
+    expect(row('a-cnm')!.querySelector('.stw')).toBeNull();
+    // 표준이 아닌 변경은 다시 읽지 않는다
+    act(() => doc().transact(() => longer(doc(), 55), LOCAL));
+    act(() => control.flush());
+    await new Promise((f) => setTimeout(f, 100));
+    expect(of('GET', 'dict-links').length).toBe(1);
+    // 표준 이름 변경 — 저장된 뒤
+    gone = ['새용어'];
+    act(() => doc().transact(() => void (attrsOf(doc(), 'e-cust')!.get('a-cnm') as Y.Map<unknown>).set('name', '새용어'), LOCAL));
+    act(() => control.flush());
+    await waitFor(() => expect(row('a-cnm')!.querySelector('.stw')?.textContent).toBe('연결 끊김'));
+    // 다른 탭의 저장 알림(사전 변경 포함)
+    const n = of('GET', 'dict-links').length;
+    gone = [];
+    const other = new BroadcastChannel('neodb-cross-tab');
+    restores.push(() => other.close());
+    other.postMessage({ kind: 'state' });
+    await waitFor(() => expect(of('GET', 'dict-links').length).toBeGreaterThan(n));
+    await waitFor(() => expect(row('a-cnm')!.querySelector('.stw')).toBeNull());
+  });
+  it('[TP315A-04] 서버 알림(SSE — 결재 처리로 사전이 바뀜)이 오면 연결 판정을 다시 읽는다', async () => {
+    const on = new Map<string, (e: { data: string }) => void>();
+    class ES {
+      readyState = 1;
+      onerror = null;
+      addEventListener(n: string, f: (e: { data: string }) => void) {
+        on.set(n, f);
+      }
+      close() {}
+    }
+    vi.stubGlobal('EventSource', ES);
+    restores.push(() => vi.unstubAllGlobals());
+    let gone: string[] = [];
+    const { of } = await open({ port: { seed: seed() }, path: '/model?area=a1', answer: (s) => (s.path === 'dict-links' ? { status: 200, body: { dictGen: 1, goneTerms: gone, entityTerms: [] } } : undefined) });
+    await waitFor(() => expect(of('GET', 'dict-links').length).toBe(1));
+    gone = ['고객명'];
+    act(() => on.get('changed')!({ data: JSON.stringify({ what: 'approvals', id: 'REQ-1' }) }));
+    await waitFor(() => expect(row('a-cnm')!.querySelector('.stw')?.textContent).toBe('연결 끊김'));
   });
   it('결재 중 — ‘당시 표준 · 지금 삭제됨’ · 미준수로 세지 않음', async () => {
     await open({ port: { seed: seed() }, state: 'review', path: '/model?area=a1', answer });

@@ -12,7 +12,7 @@ import type { ToastAction, ToastType } from '../../../shell/Toast';
 import { identityEpochNow } from '../../../session/sessionIdentity';
 import { isMine, type SessionState } from '../collabPort';
 import type { Layout } from '../canvas/toFlow';
-import { autoTake, canStartBasis, loadPhysBasis, reflectPhys, syncListOf, type PhysBase, type Take } from './physSync';
+import { adoptSeq, autoTake, canStartBasis, loadPhysBasis, reflectPhys, syncListOf, type PhysBase, type Take } from './physSync';
 
 export interface PhysSync {
   base: PhysBase | null;
@@ -76,10 +76,12 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
   const waiting = p.state.unsaved > 0 || (p.state.pending ?? 0) > 0 || p.state.save.kind === 'run';
   const online = p.state.conn === 'online';
 
-  const live = useRef({ p, hash, list, waiting });
-  live.current = { p, hash, list, waiting };
+  const live = useRef({ p, hash, base, list, waiting });
+  live.current = { p, hash, base, list, waiting };
   const [seq, setSeq] = useState(0);
   const seqNow = useRef(0);
+  /** 내가 확인한 저장 순번 — 저장 ACK · 내 반영 응답 가운데 큰 것 */
+  const known = () => Math.max(live.current.p.state.ackSeq ?? 0, seqNow.current);
   const busy = useRef(false);
   /** 반영 호출 하나 — 화면이 닫혔거나 계정이 바뀌었으면 결과를 쓰지 않는다 */
   const run = async (expect: string | null, undoTo?: string | null) => {
@@ -90,8 +92,8 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
     try {
       const r = await reflectPhys(x.api, x.areaId, x.ver, expect, undoTo).catch(() => ({ ok: false as const, text: null }));
       if (identityEpochNow() !== ep || x.closed()) return null;
-      // 내 쓰기이므로 확인된 순번으로 삼는다(확정 신청 expectedSeq) — 사이에 남의 저장이 끼었으면 그대로 두어 신청이 ‘그사이 바뀜’으로 막힌다
-      if (r.ok && r.seq === Math.max(live.current.p.state.ackSeq ?? 0, seqNow.current) + 1) setSeq((seqNow.current = r.seq));
+      const mine = adoptSeq(r, known());
+      if (mine !== null) setSeq((seqNow.current = mine));
       return r;
     } finally {
       busy.current = false;
@@ -117,8 +119,10 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
       if (!ch.has(entitiesMap(doc)) && !ch.has(relationsMap(doc))) return;
       const l = live.current;
       if (!l.p.on || !l.p.editable || !l.hash) return;
+      // 기준을 아직 못 읽었으면 대기가 있는지 모른다 — 있는 것으로 본다(TP315A-01)
+      const pending = l.base ? l.list.length : 1;
       setTake((t) => {
-        const n = autoTake.edit(t, { local: isMine(tx.origin), layout: l.p.layout, pending: l.list.length });
+        const n = autoTake.edit(t, { local: isMine(tx.origin), layout: l.p.layout, pending });
         return n.take === t.take ? t : n;
       });
     };
@@ -130,11 +134,14 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
     const t = setTimeout(() => {
       const l = live.current;
       if (l.waiting) return; // 저장이 끝나면 다시
-      if (!l.list.length || !l.hash || !l.p.editable) return setTake(autoTake.start());
+      const server = l.p.state.appliedSeq ?? null;
+      if (server === null || server < known()) return; // 내 저장의 순번 알림을 기다린다
+      // 서버 순번이 앞서면 동료의 저장이 섞였다 — 함께 반영하지 않고 대기로 남긴다(TP315A-01)
+      if (!l.base || !l.list.length || !l.p.editable || server !== known()) return setTake(autoTake.start());
       void run(l.hash).finally(() => setTake(autoTake.start()));
     }, TAKE_MS);
     return () => clearTimeout(t);
-  }, [take, waiting, online, list]);
+  }, [take, waiting, online, list, p.state.appliedSeq]);
 
   const apply = async () => {
     const l = live.current;

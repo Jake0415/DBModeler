@@ -1182,7 +1182,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   });
   /** 사본(?snap= · 결재 중 숨김)을 그릴 때 그 사본의 버전 — 아래 확정 신청 부품이 채움 */
   const [copyVer, setCopyVer] = useState<number | null>(null);
-  const goneTerms = useGoneTerms(api, area.id, liveDoc ? area.version.ver : copyVer, items, !perf && !demo);
+  const goneTerms = useGoneTerms(api, area.id, liveDoc ? area.version.ver : copyVer, items, !perf && !demo, { seq: Math.max(state.ackSeq ?? 0, state.appliedSeq ?? 0), waiting: liveDoc && (state.unsaved > 0 || (state.pending ?? 0) > 0) });
   const goneLocked = !liveDoc || area.version.state !== 'edit' || state.lock?.reason === 'review' || state.lock?.reason === 'confirmed';
   const gone = useMemo(() => ({ terms: goneTerms, locked: goneLocked }), [goneTerms, goneLocked]);
 

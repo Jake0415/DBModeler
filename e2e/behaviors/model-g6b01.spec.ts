@@ -668,13 +668,13 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
     const badge = mod.locator('#confirm-btn .cb-n');
     await expect(badge).toHaveText(/^\d+$/, { timeout: 30_000 });
     // 목업 model.html 54 · 476 ~ 481줄(W-9 · UX WC-10): 편집 중 머리 글은 ‘모델 검증 신청 전 풀 것 <막음 + 물리 반영 대기> · 경고 <n>’,
-    // 막는 항목 수는 aria-label ‘… 신청 전 풀 것 n건(막는 항목 <막음> · 물리 반영 대기 n) …’ — 그 막음 수가 [확정 신청] 배지와 같다
+    // aria-label ‘… 신청 전 풀 것 n건(막는 항목 <막음> · 물리 반영 대기 n) …’ — 그 n(막음 + 물리 반영 대기)이 [확정 신청] 배지와 같다(목업 515 todo · BH-model-525)
     const item = mod.locator('#b-review');
     await expect(item, '‘모델 검증 신청 전 풀 것 <n> · 경고 <n>’').toHaveText(/^모델 검증 신청 전 풀 것 \d+ · 경고 \d+$/, { timeout: 10_000 });
     const aria = (await item.getAttribute('aria-label')) ?? '';
     const m = /신청 전 풀 것 (\d+)건\(막는 항목 (\d+) · 물리 반영 대기 (\d+)\)/.exec(aria);
     expect(m, `aria-label 형식 — ${aria}`).not.toBeNull();
-    expect(Number(m![2]), '막음 수 = [확정 신청] 배지').toBe(Number(await badge.textContent()));
+    expect(Number(m![1]), '신청 전 풀 것 = [확정 신청] 배지').toBe(Number(await badge.textContent()));
     expect(Number(m![1]), '신청 전 풀 것 = 막음 + 물리 반영 대기').toBe(Number(m![2]) + Number(m![3]));
     await item.click();
     await expect(mod.locator('#pn-check')).toBeVisible();

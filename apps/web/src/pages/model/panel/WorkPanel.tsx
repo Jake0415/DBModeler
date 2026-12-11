@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type * as Y from 'yjs';
 import type { ModelImportHistoryEntry } from '@neodb/api-client';
+import { trashGroupSame } from '@neodb/domain';
 import type { ToastAction, ToastType } from '../../../shell/Toast';
 import { ConfirmDialog } from '../../../shell/ConfirmDialog';
 import { LOCAL, isMine } from '../collabPort';
@@ -16,7 +17,7 @@ import { CheckpointError, PLAN_CHANGED_LAGGING, RESTORE_SYNCING, carryPick, hist
 import { fmtAt } from '../recover/RecoverBand';
 import { impName } from '../imports/ImportUndo';
 import { countText, delGroups, restoreTrash } from '../trash/groups';
-import { PURGE_CHANGED, PURGE_GONE, purgeKeys, type PurgeResult } from '../trash/purge';
+import { PURGE_CHANGED, PURGE_GONE, PURGE_WAIT, purgeKeys, type PurgeResult } from '../trash/purge';
 
 export type WorkTab = 'trash' | 'imp' | 'cps';
 const KN: Record<string, string> = { E: '엔터티', A: '속성', R: '관계', M: '메모', V: '보기' };
@@ -104,8 +105,15 @@ export function WorkPanel(p: WorkPanelProps) {
     p.toast(`${label} — ${r.restored.length}개 항목을 같은 id로 되살렸습니다${r.kept.length ? ` · ${r.kept.length}개는 되살리지 못했습니다(끝 엔터티가 지워진 관계)` : ''}`, r.kept.length ? 'info' : 'success', p.undoAct ? [p.undoAct()] : undefined);
   };
   /* ----- 완전히 지우기(516 — 목업 trashPurge 2507) ----- */
-  /** 확인 창 — keys = 보여 준 묶음의 항목 키 · again = 그사이 바뀌어 다시 보여 주는 중 */
-  const [ask, setAsk] = useState<{ grp: string; label: string; n: string; keys: string[]; again: boolean } | null>(null);
+  /** 확인 창 — keys = 보여 준 묶음의 항목 키 · again = 그사이 바뀌어 다시 보여 주는 중 · sent = 서버가 ‘바뀜’이라 한 옛 키(이제 보여 주는 것은 응답의 최신 묶음) */
+  const [ask, setAsk] = useState<{ grp: string; label: string; n: string; keys: string[]; again: boolean; sent?: string[] } | null>(null);
+  const groupNow = (grp: string) => delGroups(p.doc, { me: p.me, names: p.names }).find((x) => x.grp === grp);
+  /** 문서가 아직 옛 묶음 그대로인가(서버의 최신 저장본이 오지 않음) — 그동안 확인을 막는다(TP315A-03) */
+  const lagging = (a: typeof ask) => {
+    const g = a?.sent ? groupNow(a.grp) : undefined;
+    return !!g && trashGroupSame(purgeKeys(g), a!.sent!);
+  };
+  const [, redraw] = useState(0);
   /** 창을 연 뒤 다른 사람 · 다른 탭의 저장이 들어왔나 */
   const moved = useRef(false);
   const sending = useRef(false);
@@ -114,13 +122,14 @@ export function WorkPanel(p: WorkPanelProps) {
     moved.current = false;
     const f = (_u: Uint8Array, origin: unknown) => {
       if (!isMine(origin)) moved.current = true;
+      if (ask.sent) redraw((n) => n + 1);
     };
     p.doc.on('update', f);
     return () => p.doc.off('update', f);
   }, [ask, p.doc]);
   /** 지금 문서의 묶음으로 창을 (다시) 연다 — 없으면 알리고 닫는다 */
   const showPurge = (grp: string, again: boolean) => {
-    const g = delGroups(p.doc, { me: p.me, names: p.names }).find((x) => x.grp === grp);
+    const g = groupNow(grp);
     if (!g) {
       setAsk(null);
       return p.toast(PURGE_GONE, 'info');
@@ -132,10 +141,17 @@ export function WorkPanel(p: WorkPanelProps) {
     const a = ask;
     if (!a || sending.current) return;
     if (blocked()) return setAsk(null);
-    if (moved.current) return showPurge(a.grp, true);
+    if (lagging(a)) return p.toast(PURGE_WAIT, 'info');
+    // 응답의 최신 묶음을 보여 준 뒤라면, 따라온 문서의 묶음이 보여 준 것과 같을 때 그대로 지운다 — 또 다르면 다시 보여 준다
+    const g = a.sent ? groupNow(a.grp) : undefined;
+    if (a.sent ? !g || !trashGroupSame(purgeKeys(g), a.keys) : moved.current) return showPurge(a.grp, true);
     sending.current = true;
     const r = await p.purge!(a.grp, a.keys).finally(() => (sending.current = false));
-    if (r.kind === 'changed') return showPurge(a.grp, true);
+    if (r.kind === 'changed') {
+      if (!r.group) return showPurge(a.grp, true);
+      p.toast(PURGE_CHANGED, 'info');
+      return setAsk({ grp: a.grp, label: r.group.label, n: countText(r.group.n), keys: r.group.itemKeys, again: true, sent: a.keys });
+    }
     setAsk(null);
     if (r.kind === 'done') p.toast(`${a.label} — 지운 항목에서 완전히 지웠습니다 · 감사 로그에 남겼습니다`, 'info');
     else if (r.kind === 'gone') p.toast(PURGE_GONE, 'info');
@@ -411,6 +427,7 @@ export function WorkPanel(p: WorkPanelProps) {
         <ConfirmDialog
           title="완전히 지우기"
           ok="완전히 지우기"
+          okWhy={lagging(ask) ? PURGE_WAIT : null}
           onCancel={() => setAsk(null)}
           onOk={() => void doPurge()}
           body={

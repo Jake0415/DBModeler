@@ -15,7 +15,7 @@ import { overlayDoc } from '../src/pages/model-confirm/stdJudgePort';
 import { toFlow, type EntityNodeData, type RelEdgeData } from '../src/pages/model/canvas/toFlow';
 import { purgeResultOf, purgeTrash, purgeKeys } from '../src/pages/model/trash/purge';
 import { delGroups } from '../src/pages/model/trash/groups';
-import { autoTake, canStartBasis, ghostPlace, loadPhysBasis, pendingText, physItems, reflectPhys, syncListOf } from '../src/pages/model/phys/physSync';
+import { adoptSeq, autoTake, canStartBasis, ghostPlace, loadPhysBasis, pendingText, physItems, reflectPhys, syncListOf } from '../src/pages/model/phys/physSync';
 import { sampleSnapshot } from './modelFixtures';
 
 const attr = (id: string, name: string, p: Partial<AttrSnap> = {}): AttrSnap => ({ id, name, phys: name.toUpperCase(), type: 'V', len: 10, scale: null, pk: false, nn: false, dom: null, desc: '', imp: null, ...p });
@@ -108,10 +108,17 @@ describe('물리 기준(BH-model-500 · 501 · 508)', () => {
   const api = (fn: (id: string, o: unknown) => unknown) => ({ call: vi.fn(async (id: string, o: unknown) => fn(id, o)) }) as unknown as ApiClient & { call: ReturnType<typeof vi.fn> };
   it('[물리에 반영] 호출 — expectHash · undoTo는 실행 취소 때만(null 포함)', async () => {
     const a = api(() => ({ ok: true, status: 200, data: { seq: 4, basis: { n: 1, hash: 'h1', at: '', by: 'u' }, same: false } }));
-    expect(await reflectPhys(a, 'a1', 2, null)).toEqual({ ok: true, hash: 'h1', seq: 4 });
+    expect(await reflectPhys(a, 'a1', 2, null)).toEqual({ ok: true, hash: 'h1', seq: 4, same: false });
     expect(a.call).toHaveBeenLastCalledWith('modelVersionsReflectPhys', { path: { areaId: 'a1', ver: 2 }, body: { expectHash: null } });
     await reflectPhys(a, 'a1', 2, 'h1', null);
     expect(a.call).toHaveBeenLastCalledWith('modelVersionsReflectPhys', { path: { areaId: 'a1', ver: 2 }, body: { expectHash: 'h1', undoTo: null } });
+  });
+  it('[TP315A-02] 반영 순번 채택 — 내가 쓴 바로 다음 순번만. 쓰기가 없던 응답(same)의 순번은 남의 저장이므로 쓰지 않는다', () => {
+    const ok = (seq: number, same: boolean) => ({ ok: true as const, hash: 'h', seq, same });
+    expect(adoptSeq(ok(4, false), 3)).toBe(4);
+    expect(adoptSeq(ok(4, true), 3)).toBeNull();
+    expect(adoptSeq(ok(5, false), 3)).toBeNull();
+    expect(adoptSeq({ ok: false, text: null }, 3)).toBeNull();
   });
   it('[물리에 반영] 실패 — 기준이 바뀜 · 그 밖 · 행위자 거절(조용히)', async () => {
     const fail = (status: number, code: string, detail?: unknown, message = '하지 않았습니다. 결재 중입니다. 회수한 뒤 다시 하세요') => api(() => ({ ok: false, status, error: { code, message, detail } }));
@@ -155,7 +162,7 @@ describe('완전히 지우기(BH-model-516)', () => {
   it('결과 갈래 — 지움 · 바뀜 · 없어짐 · 잠김 · 결과 모름 · 행위자 거절', async () => {
     const r = (status: number, code: string, detail?: unknown) => purgeResultOf({ ok: false, status, error: { code, message: '물리에 반영하지 않았습니다. 결재 중입니다. 회수한 뒤 다시 하세요', detail } } as never);
     expect(purgeResultOf({ ok: true, status: 200, data: {} } as never)).toEqual({ kind: 'done' });
-    expect(r(409, 'CONFLICT_STALE_REVISION', { reason: 'changed', group: {} })).toEqual({ kind: 'changed' });
+    expect(r(409, 'CONFLICT_STALE_REVISION', { reason: 'changed', group: { grp: 'g' } })).toEqual({ kind: 'changed', group: { grp: 'g' } });
     expect(r(409, 'CONFLICT_STALE_REVISION', { reason: 'gone', group: null })).toEqual({ kind: 'gone' });
     expect(r(409, 'LOCK_HELD')).toMatchObject({ kind: 'fail', text: expect.stringContaining('결재 중입니다') });
     expect(r(503, 'SERVER_UNAVAILABLE')).toMatchObject({ kind: 'fail' });

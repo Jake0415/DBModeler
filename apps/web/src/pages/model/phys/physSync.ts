@@ -114,13 +114,18 @@ export async function loadPhysBasis(api: ApiClient, areaId: string, ver: number,
 }
 
 /** text null = 화면이 알리지 않음(행위자 거절 — 셸이 안내) */
-export type ReflectResult = { ok: true; hash: string | null; seq: number } | { ok: false; text: string | null };
+export type ReflectResult = { ok: true; hash: string | null; seq: number; same: boolean } | { ok: false; text: string | null };
+/**
+ * 반영 응답의 순번을 ‘내가 확인한 순번’으로 삼을 수 있나 — 내 쓰기가 known 바로 다음일 때만.
+ * 사이에 남의 저장이 끼었거나, 쓰기가 없던 응답(same — 그 순번은 남의 저장)이면 null: 확정 신청이 ‘그사이 바뀜’으로 막혀야 한다(TP315A-02).
+ */
+export const adoptSeq = (r: ReflectResult, known: number): number | null => (r.ok && !r.same && r.seq === known + 1 ? r.seq : null);
 export const BASIS_CHANGED = '그사이 다른 사람이 물리에 반영했습니다 — 최신 상태를 확인한 뒤 다시 하세요';
 
 /** [물리에 반영] · 실행 취소(undoTo — null = 반영 전) */
 export async function reflectPhys(api: ApiClient, areaId: string, ver: number, expectHash: string | null, undoTo?: string | null): Promise<ReflectResult> {
   const r = await api.call('modelVersionsReflectPhys', { path: { areaId, ver }, body: { expectHash, ...(undoTo !== undefined ? { undoTo } : {}) } });
-  if (r.ok) return { ok: true, hash: r.data.basis?.hash ?? null, seq: r.data.seq };
+  if (r.ok) return { ok: true, hash: r.data.basis?.hash ?? null, seq: r.data.seq, same: r.data.same };
   if (actorRefused(r)) return { ok: false, text: null };
   if (r.error.code === 'CONFLICT_STALE_REVISION') return { ok: false, text: BASIS_CHANGED };
   return { ok: false, text: failureSentence('물리에 반영하지 않았습니다', r.status > 0 && r.status < 500 ? r.error : undefined) };

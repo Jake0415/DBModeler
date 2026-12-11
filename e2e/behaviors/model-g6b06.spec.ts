@@ -1555,11 +1555,13 @@ test('[BH-model-428] 다른 탭에서 담당 시스템이 회수됨 → 편집 �
   const m = await other(browser, 'tmulti');
   await ready(m);
   await patch('tmulti', { roles: ['da'] });
-  await m.waitForTimeout(3_000);
+  // 회수 순간 알림 + 편집 시도 때 같은 문구 — 마지막(편집 시도) 것을 본다(427과 같이 바로 편집 — 곧 로그인 화면으로 보내짐, T-P3-703)
+  const told = toastWith(m, '편집 권한이 바뀌었습니다(다른 탭에서 역할 · 담당 시스템이 회수됨) — 새로고침하면 조회 전용으로 열립니다');
+  await expect(told.first(), '회수 순간 알림').toBeVisible({ timeout: 15_000 });
+  const n = await told.count();
   await tryEdit(m, '지점');
-  // 회수 순간 알림 + 편집 시도 때 같은 문구 — 마지막(편집 시도) 것을 본다
-  const t = toastWith(m, '편집 권한이 바뀌었습니다(다른 탭에서 역할 · 담당 시스템이 회수됨) — 새로고침하면 조회 전용으로 열립니다').last();
-  await expect(t).toBeVisible({ timeout: 15_000 });
+  await expect(told, '편집 시도로 새로 뜬 안내').toHaveCount(n + 1);
+  const t = told.last();
   await expect(t.getByRole('button', { name: '새로고침' })).toBeVisible();
   // 알림과 함께 편집하지 않는다 — F2 이름 입력 칸이 열리지 않음
   await expect(node(m, '지점').locator('input')).toHaveCount(0);
@@ -1583,10 +1585,13 @@ test('[BH-model-427] 다른 탭에서 역할이 바뀜(편집 역할은 남음) 
   const mu = await other(browser, 'tmulti');
   await ready(mu);
   await patch('tmulti', { roles: ['modeler'] });
-  await mu.waitForTimeout(3_000);
+  // 바뀐 순간의 알림과 별개로, 편집 시도(F2)가 안내를 하나 더 띄운다.
+  // 기다리지 않고 바로 편집한다 — 역할이 바뀌면 세션이 회수되어 알림 연결(SSE bye, T-P3-703)이 곧 로그인 화면으로 보낸다
+  const told = toastWith(mu, /역할이 바뀌었습니다 — 새로고침/);
+  await expect(told.first(), '바뀐 순간 알림').toBeVisible({ timeout: 15_000 });
+  const n = await told.count();
   await tryEdit(mu, '지점');
-  // 바뀐 순간 알림 + 편집 시도 때 같은 문구(428과 같음) — 마지막(편집 시도) 것을 본다
-  await expect(toastWith(mu, /역할이 바뀌었습니다 — 새로고침/).last()).toBeVisible({ timeout: 15_000 });
+  await expect(told, 'F2 편집 시도로 새로 뜬 안내').toHaveCount(n + 1);
   // 알림과 함께 편집하지 않는다 — F2 이름 입력 칸이 열리지 않음
   await expect(node(mu, '지점').locator('input')).toHaveCount(0);
 });

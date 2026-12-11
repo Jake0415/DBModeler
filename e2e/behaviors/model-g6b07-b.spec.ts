@@ -10,12 +10,13 @@ import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Browser, type Locator, type Page } from '@playwright/test';
 import type * as Y from 'yjs';
-import { addAttr, addEntity, addRelation, addView, attrsOf, entitiesMap, liveItems, relationsMap, transactAtomic, viewsMap, type AttrInput, type EntityInput } from '../../packages/model-doc/src/index';
+import { addAttr, addEntity, addRelation, addView, attrsOf, entitiesMap, liveItems, physBasisOf, relationsMap, transactAtomic, viewsMap, type AttrInput, type EntityInput } from '../../packages/model-doc/src/index';
 import { workStateOf } from '../../packages/rules/src/work-state';
 import type { WorkState } from '../../packages/domain/src/work-state';
 import { apiAs } from '../fixtures/dict-changes-data';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { XLSX_MIME, defXlsx, type DefRow } from '../fixtures/model-def-data';
+import { reflectPhysFor } from '../fixtures/phys-basis';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
 import { collabEnvProblem, getDoc, startFixedCollab, testPassword } from '../scenarios/support';
@@ -114,6 +115,10 @@ async function readDoc<T>(p: Page, area: string, pick: (d: Y.Doc) => T, ver?: nu
     ws.destroy();
   }
 }
+/** 편집자가 작업본을 열어 물리 기준이 잡힐 때까지(목업 2764 — 첫 기준은 여는 순간 한 번) — 그 뒤의 논리 변경이 ‘물리에 반영 대기’가 된다 */
+async function waitBasis(p: Page, area: string): Promise<void> {
+  await expect.poll(() => readDoc(p, area, (d) => !!physBasisOf(d)), { timeout: 20_000, message: '물리 기준 잡힘' }).toBe(true);
+}
 function placeAll(d: Y.Doc, ids: string[]): void {
   const pos = ids.map((entity, i) => ({ entity, x: 60 + (i % 4) * 320, y: 60 + Math.floor(i / 4) * 280 }));
   const v = viewsMap(d).get('all');
@@ -178,6 +183,7 @@ async function submitApi(req: APIRequestContext, area: string, why: string): Pro
     const v = (await versions(req, area)).find((x) => x.state === 'edit')!;
     return req.post(`/api/v1/areas/${area}/versions/${v.ver}/submit`, { headers: { 'idempotency-key': randomUUID() }, data: { expectedRev: v.rev, expectedSeq: seq, title: why, why } });
   };
+  await reflectPhysFor(req, area, (await versions(req, area)).find((x) => x.state === 'edit')!.ver);
   let r = await post(0);
   if (r.status() === 409) {
     const b = (await r.json()) as { code?: string; detail?: { frozenSeq?: number } };
@@ -424,6 +430,7 @@ test.describe('엔터티 삭제 · 지운 항목', () => {
 
   test('[BH-model-512][BH-model-513] 삭제 확인 창 — 되돌리기 범위 안내 · 자식 FK(자식 PK 포함) 라디오 기본 ‘일반 속성으로 남기기’ → 삭제하면 제자리 지움 표시(같은 묶음) · 캔버스 · 모델 검증에서 사라짐 · 트리 ‘지운 항목 n’', async () => {
     await openModel(mod, area);
+    await waitBasis(mod, area);
     await selectEntity(mod, E.p);
     await mod.locator('#cv').focus();
     await node(mod, E.p).focus();
@@ -459,7 +466,9 @@ test.describe('엔터티 삭제 · 지운 항목', () => {
     // 표준 · 이름 · 구조 묶음에는 없고, 동기화 묶음에는 ‘삭제 — 물리에 반영 대기’로만 남는다(BH-model-501 · 목업 1293 · app.js 2117)
     await expect(mod.locator('#pn-check details:not([data-g="sync"]) [data-ckgo="' + E.p + '"]')).toHaveCount(0);
     const left = mod.locator('#pn-check details[data-g="sync"] tr', { has: mod.locator('[data-ckgo="' + E.p + '"]') });
-    for (const t of await left.allInnerTexts()) expect(t, '동기화 묶음 — 삭제 대기').toMatch(/삭제 — 물리에 반영 대기/);
+    await expect(left.filter({ hasText: '엔터티 삭제 — 물리에 반영 대기' }), '동기화 묶음 — 지운 엔터티 한 행').toHaveCount(1);
+    for (const t of await left.allInnerTexts()) expect(t, '동기화 묶음 — 그 엔터티의 행은 모두 삭제 대기').toMatch(/삭제 — 물리에 반영 대기/);
+    await expect(mod.locator('#pn-check details[data-g="sync"] tr', { hasText: '관계 산출물 → 산출물이력 삭제 — 물리에 반영 대기' }), '함께 지운 관계도 대기').toHaveCount(1);
     // 트리에 ‘지운 항목 1’ 노드 · 더 보기 › 지운 항목 1묶음
     await expandTree(mod);
     await expect(mod.getByRole('treeitem', { name: /지운 항목\s*1/ }), '트리 ‘지운 항목 n’ 노드').toBeVisible();
@@ -785,14 +794,14 @@ test.describe('확정 신청 문서', () => {
     expect(JSON.stringify(await (await mod.request.get(`/api/v1/areas/${area}/versions/1/snapshot`)).json()), '사본의 물리 모델 pm').toMatch(/"pm"/);
   });
 
-  // P3로 미룸(D-091 덧붙임 6 · F-454 · F-498): 물리 반영 대기(동기화 묶음)는 물리 기준 pm이 계약에 없어 늘 0건이다.
-  test.fixme('[BH-model-502] 물리 반영 대기가 있는 작업본 — 신청 기준 검사에서 동기화는 막음(편집 중 경고) · 신청하지 않음', async ({ browser }) => {
+  test('[BH-model-502] 물리 반영 대기가 있는 작업본 — 신청 기준 검사에서 동기화는 막음(편집 중 경고) · 신청하지 않음', async ({ browser }) => {
     const a2 = await mkArea('G6B07 동기화신청');
     const p = await newPage(browser, 'tmod');
     let ids3 = { p: '', c: '' };
     await seedDoc(p, a2, (d) => (ids3 = cleanModel(d, 'SY')));
     await openModel(p, a2);
     await waitSaved(p);
+    await waitBasis(p, a2);
     // 연 뒤의 논리 변경(타입 길이) — 물리에 반영하지 않음 → 편집 중 경고, 신청에서는 막음
     await seedDoc(p, a2, (d) => attrsOf(d, ids3.c)!.get('a-SYc1')!.set('len', 20));
     await openModel(p, a2, '&check=1');
@@ -906,7 +915,7 @@ test.describe('논리 변경 대기 · 물리에 반영', () => {
     await expect(colRow(p, 'CTRT_AMT')).not.toContainText('20');
     await expect(colRow(p, 'CTRT_MEMO'), '지운 컬럼은 ‘삭제 대기’').toContainText('삭제 대기');
     await expect(colRow(p, 'CTRT_DT'), '추가한 컬럼은 아직 없음').toHaveCount(0);
-    // 작업본 DDL(반영 전 값)은 아래 fixme 시험으로 뗌(서버 몫 — T-P3-014b)
+    // 작업본 DDL(반영 전 값)은 아래 ‘작업본 DDL’ 시험에서 본다
     // 501 — [변경 보기]
     await ban(p).getByRole('button', { name: '변경 보기' }).click();
     const pn = p.locator('#pn-check');
@@ -935,15 +944,14 @@ test.describe('논리 변경 대기 · 물리에 반영', () => {
     expect(sql).toMatch(/CTRT_AMT\s+NUMBER\(20\)/);
     expect(sql).not.toContain('CTRT_MEMO');
     expect(sql).toContain('CTRT_DT');
-    // 실행 취소 — 반영 전으로 · 다시 대기(작업본 DDL은 아래 fixme 시험)
+    // 실행 취소 — 반영 전으로 · 다시 대기(작업본 DDL은 아래 시험)
     await t.getByRole('button', { name: '실행 취소' }).click();
     await expect(ban(p), '되돌리면 다시 대기').toBeVisible();
     await expect(colRow(p, 'CTRT_AMT')).toContainText('15');
     await expect(colRow(p, 'CTRT_DT')).toHaveCount(0);
   });
 
-  // 서버 몫(T-P3-014b): 작업본 DDL이 아직 지금 논리 모델로 만들어진다(outputs가 물리 기준 pm을 쓰지 않음) — 위 두 시험에서 뗀 단언 그대로.
-  test.fixme('[BH-model-508][BH-model-500] 작업본 DDL = 마지막 반영 모델 — 반영 전 값 · [실행 취소] 뒤에도 반영 전 값', async ({ browser }) => {
+  test('[BH-model-508][BH-model-500] 작업본 DDL = 마지막 반영 모델 — 반영 전 값 · [실행 취소] 뒤에도 반영 전 값', async ({ browser }) => {
     const { area, p } = await prepare(browser, 'G6B07 물리DDL');
     await expect(ban(p)).toBeVisible({ timeout: 20_000 });
     let sql = await workSql(p, area);
@@ -1191,7 +1199,7 @@ test.describe('사전에서 삭제된 용어', () => {
     await selectEntity(mod, 'e-GWc-' + RUN);
     await mod.locator('#rp tr[data-a="a-term-w"]').click();
     await expect.soft(mod.locator('.ag-det'), '상세 설명').toContainText('표준 맞추기에서 다른 용어로 다시 연결하거나 예외로 둡니다');
-    // 서버 준수율 미준수 +1 · 확정 신청 422는 아래 fixme 시험으로 뗌(서버 몫 — T-P3-014b)
+    // 서버 준수율 미준수 +1 · 확정 신청 422는 아래 시험(앞 시험에 이어서)
     gone536 = { mod, area: aWork, bad: c0.bad };
     // 모델 검증 막음 + 확정 신청 막힘
     await openModel(mod, aWork, '&check=1');
@@ -1211,8 +1219,7 @@ test.describe('사전에서 삭제된 용어', () => {
     await expect(mod.locator('.ag-det'), '상세도 같은 설명').toContainText('당시 표준 · 지금 삭제됨');
   });
   let gone536: { mod: Page; area: string; bad: number } | null = null;
-  // 서버 몫(T-P3-014b · F-809): 작업본 준수율(basis=work)과 확정 신청 재검사가 삭제된 용어를 아직 세지 않는다 — 위 시험에서 뗀 단언 그대로(앞 시험에 이어서)
-  test.fixme('[BH-model-536] 삭제된 용어 — 서버 준수율 미준수 +1 · 확정 신청 422(attrGone)', async () => {
+  test('[BH-model-536] 삭제된 용어 — 서버 준수율 미준수 +1 · 확정 신청 422(attrGone)', async () => {
     expect(gone536, '앞 시험의 용어 삭제').toBeTruthy();
     const { mod, area, bad } = gone536!;
     await expect.poll(async () => ((await (await mod.request.get(`/api/v1/areas/${area}/compliance?basis=work`)).json()) as { bad: number }).bad, { timeout: 30_000, message: '미준수 +1' }).toBe(bad + 1);
