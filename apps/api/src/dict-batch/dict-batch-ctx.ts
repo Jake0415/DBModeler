@@ -173,9 +173,11 @@ function* judgeRowsNarrow(inputs: readonly DictRowInput[], ctx: DictBatchCtx): G
   const merge = <T>(lists: readonly T[][], pos: ReadonlyMap<T, number>): T[] => [...new Set(lists.flat())].sort((a, b) => pos.get(a)! - pos.get(b)!);
   const rowCtx = (x: DictRowInput): DictBatchCtx => {
     if (x.kind === 'code') return ctx;
-    // 3방향 병합은 칸마다 파일 · 지금 · 기준본 값 중 하나를 고르므로 세 값의 후보를 합친다
+    // 3방향 병합은 칸마다 파일 · 지금 · 기준본 값 중 하나를 고르므로 세 값의 후보를 합친다.
+    // 도메인은 계산 이름과 저장된 이름이 다를 수 있어(금액N15,2 ↔ 금액N15_2) 둘 다 본다 — 병합하면 저장된 이름이 검사 이름이 된다(TP3114-02)
+    const namesOf = (v: DictRowValuesR) => (x.kind === 'domain' ? [...new Set([domainNameOf(v), v.name ?? ''])] : [v.name ?? '']);
     const ns = [x.values, ...(x.cur ? [x.cur.values] : []), ...(x.base ? [x.base] : [])]
-      .map((v) => narrow({ kind: x.kind, name: (x.kind === 'domain' ? domainNameOf(v) : v.name) ?? '', abbr: v.abbr, dom: v.dom }));
+      .flatMap((v) => namesOf(v).map((name) => narrow({ kind: x.kind, name, abbr: v.abbr, dom: v.dom })));
     return ns.length === 1 ? { ...ctx, dict: ns[0]!.dict, open: ns[0]!.open } : { ...ctx, dict: merge(ns.map((n) => n.dict), at), open: merge(ns.map((n) => n.open), openAt) };
   };
   const twins = new Map<string, { first: DictRowInput; second: DictRowInput | null }>();

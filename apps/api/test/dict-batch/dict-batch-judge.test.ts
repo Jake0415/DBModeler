@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultCheckPolicy, type CheckDictEntry } from '@neodb/domain';
-import { classifyDictRows, type DictBatchCtx, type DictBatchKindR, type DictRowCurrent, type DictRowInput, type DictRowValuesR } from '@neodb/rules';
+import { classifyDictRows, domainNameOf, resumeMerged, type DictBatchCtx, type DictBatchKindR, type DictRowCurrent, type DictRowInput, type DictRowValuesR } from '@neodb/rules';
 import { judgeBatchRows, judgeBatchRowsYielding, pairRows } from '../../src/dict-batch/dict-batch-ctx.js';
 import { pairDictRow } from '@neodb/rules';
 
@@ -14,7 +14,7 @@ function rng(seed: number) {
 }
 const SYL = ['고객', '번호', '고', '객', '금액', '명', '계좌', '고객번', 'Ab', '기본'];
 const ABBR = ['CUST', 'CUS', 'CUSTX', 'CU', '', 'NO', 'cust', 'AMT', 'AMTX'];
-const DOMS = ['번호V20', '금액N15', '코드C2', '없음V1'];
+const DOMS = ['번호V20', '금액N15', '금액N15,2', '금액N15_2', '코드C2', '없음V1'];
 const TYPES = [{ ab: 'V', n: '문자', arg: 'n' as const, active: true, scope: '공통' }, { ab: 'N', n: '숫자', arg: 'p,s' as const, active: true, scope: '공통' }];
 const CLASSES = [{ name: '번호', fw: '번호', group: 'g1', active: true }, { name: '금액', fw: '금액', group: 'g1', active: true }];
 
@@ -24,18 +24,26 @@ function world(seed: number, kind: DictBatchKindR): { inputs: DictRowInput[]; ct
   const yes = (p: number) => r() < p;
   const nm = () => Array.from({ length: 1 + Math.floor(r() * 3) }, () => of(SYL)).join('');
   const vals = (): DictRowValuesR => kind === 'code' ? { grp: of(['등급', '상태']), v: of(['1', '2', '03']), nm: of(['가', '나']) }
-    : kind === 'domain' ? { dg: of(['번호', '금액', '없음']), type: of(['V', 'N', 'Z']), len: of(['10', '20', '']), scale: of(['', '2']), desc: of(['', '설명']) }
+    : kind === 'domain' ? { dg: of(['번호', '금액', '없음']), type: of(['V', 'N', 'Z']), len: of(['10', '15', '20', '']), scale: of(['', '2']), desc: of(['', '설명']) }
       : kind === 'term' ? { name: yes(0.1) ? ` ${nm()}` : nm(), dom: of(DOMS), desc: of(['', '설명']) } : { name: yes(0.05) ? '' : nm(), abbr: of(ABBR), eng: of(['e', 'f']), desc: '' };
+  // 사전에 저장된 도메인 이름 — 쉼표 · 밑줄이 섞여 계산 이름(domainNameOf)과 다를 수 있다(TP3114-02)
+  const stored = (): DictRowValuesR => { const v = vals(); return kind === 'domain' ? { ...v, name: yes(0.5) ? of(DOMS) : domainNameOf(v).replace(',', of([',', '_'])) } : v; };
   const dict: CheckDictEntry[] = Array.from({ length: 30 }, (_, i) => {
     const k = yes(0.6) ? 'word' as const : of(['domain', 'term', 'code'] as const);
-    return { id: `X-${i}`, kind: k, name: k === 'word' ? of(SYL) : k === 'domain' ? of(DOMS) : nm(), abbr: of(ABBR), ver: 1, status: of(['active', 'active', 'retired'] as const), ...(yes(0.2) ? { forbid: [of(SYL)], syn: [of(SYL)] } : {}), ...(yes(0.3) ? { isFormat: true, cls: '번호' } : {}) };
+    return { id: `X-${i}`, kind: k, name: k === 'word' ? of(SYL) : k === 'domain' ? of(DOMS) : nm(), abbr: of(ABBR), ver: 1, status: of(['active', 'active', 'retired'] as const), ...(yes(0.2) ? { forbid: [of(yes(0.5) ? SYL : DOMS)], syn: [of(SYL)] } : {}), ...(yes(0.3) ? { isFormat: true, cls: '번호' } : {}) };
   });
   const inputs = Array.from({ length: 30 }, (_, i): DictRowInput => {
-    const cur: DictRowCurrent | null = yes(0.4) && kind !== 'code' ? { id: `X-${Math.floor(r() * 30)}`, ver: 2, values: vals() } : null;
-    return {
-      kind, n: i + 1, r: i + 2, values: vals(), itemId: cur && yes(0.7) ? cur.id : null, itemVer: cur ? of([1, 2]) : null, cur, base: cur && yes(0.5) ? vals() : null,
+    const cur: DictRowCurrent | null = yes(0.4) && kind !== 'code' ? { id: `X-${Math.floor(r() * 30)}`, ver: 2, values: stored() } : null;
+    const file = kind === 'domain' && cur && yes(0.5) ? { ...cur.values, desc: of(['', '설명']) } : vals();
+    // 기준본 칸마다 파일 값 또는 지금 값 — 한쪽만 바꾼 칸은 자동 병합(three가 아니라 merged)
+    const calc: DictRowValuesR = kind === 'domain' ? { ...file, name: domainNameOf(file) } : file;
+    const mixed = (): DictRowValuesR => Object.fromEntries([...new Set([...Object.keys(calc), ...Object.keys(cur!.values)])].map((f) => [f, (yes(0.6) ? calc : cur!.values)[f as 'name'] ?? '']));
+    // 앞 판정의 자동 병합 기록(행 three 칸)
+    const col = yes(0.2) ? Object.entries(file).filter(() => yes(0.4)).map(([field, v]) => ({ field, base: '', cur: v ?? '', file: of(['', ...DOMS, ...SYL]), auto: '1' })) : null;
+    return resumeMerged({
+      kind, n: i + 1, r: i + 2, values: file, itemId: cur && yes(0.7) ? cur.id : null, itemVer: cur ? of([1, 2]) : null, cur, base: cur && yes(0.6) ? (yes(0.8) ? mixed() : stored()) : null,
       choice: yes(0.2) ? 'file' : null, pick: yes(0.2) ? 0 : null, fileRule: yes(0.05) ? { rule: 'X-ZERO', bad: 'name', why: '앞 0' } : null,
-    };
+    }, col);
   });
   const open = Array.from({ length: 12 }, (_, i) => ({ doc: yes(0.4) ? null : `REQ-${i}`, docId: `REQ-${i}`, item: { kind: of(['word', 'word', 'domain', 'term'] as const), op: 'add' as const, name: yes(0.5) ? of(SYL) : yes(0.5) ? of(DOMS) : nm(), abbr: of(ABBR) } }));
   return {
@@ -55,10 +63,28 @@ describe('[T-P3-114] 큰 묶음 재판정', () => {
       const full = classifyDictRows(inputs, ctx);
       expect(judgeBatchRows(inputs, ctx), `${kind} ${s}`).toEqual(full);
       if (s % 10 === 0) expect(await judgeBatchRowsYielding(inputs, ctx)).toEqual(full);
-      for (const j of full) seen.add(j.st).add(j.rule ?? '');
+      for (const j of full) { seen.add(j.st).add(j.rule ?? ''); if (j.merged?.length) seen.add(`auto:${kind}`); if (j.three) seen.add(`three:${kind}`); }
     }
-    for (const x of ['new', 'chg', 'same', 'waitSame', 'waitDiff', 'conflict', 'pick', 'pre', 'err', 'X-NAMEDUP', 'X-DUPID', 'X-ZERO', 'T-UNKWORD', 'CV-DUP', 'CV-LEN']) expect([...seen], x).toContain(x);
+    for (const x of ['new', 'chg', 'same', 'waitSame', 'waitDiff', 'conflict', 'pick', 'pre', 'err', 'X-NAMEDUP', 'X-DUPID', 'X-ZERO', 'T-UNKWORD', 'CV-DUP', 'CV-LEN', 'auto:word', 'auto:domain', 'auto:term', 'three:word', 'three:domain', 'three:term']) expect([...seen], x).toContain(x);
   }, 60_000);
+
+  it('[T-P3-114][TP3114-02] 사전에 저장된 도메인 이름이 계산 이름과 다를 때(금액N15,2 ↔ 금액N15_2) — 자동 병합이 저장된 이름으로 검사해도 전체 판정과 같다', () => {
+    const file = { dg: '금액', type: 'N', len: '15', scale: '2', desc: '고친 설명' };
+    const at = (name: string, desc: string) => ({ ...file, name, desc });
+    const inputs: DictRowInput[] = [{ kind: 'domain', n: 1, r: 2, values: file, itemId: 'D-1', itemVer: 1, cur: { id: 'D-1', ver: 2, values: at('금액N15_2', '설명') }, base: at('금액N15,2', '설명') }];
+    const ctx: DictBatchCtx = {
+      dict: [
+        { id: 'D-1', kind: 'domain', name: '금액N15_2', abbr: '', ver: 2, status: 'active' },
+        { id: 'D-2', kind: 'domain', name: '금액N15_2', abbr: '', ver: 1, status: 'active' },
+        { id: 'W-1', kind: 'word', name: '금액', abbr: 'AMT', ver: 1, status: 'active', forbid: ['금액N15_2'] },
+      ],
+      policy: defaultCheckPolicy(), types: TYPES, classes: CLASSES, groups: [{ id: 'g1', name: '식별', active: true }],
+    };
+    const full = classifyDictRows(inputs, ctx);
+    expect(full[0]!.merged).toEqual([expect.objectContaining({ field: 'name', cur: '금액N15_2' })]);
+    expect(full[0]!.probs?.join(' ')).toContain('같은 이름이 사전에 있음(D-2)');
+    expect(judgeBatchRows(inputs, ctx)).toEqual(full);
+  });
 
   it('[T-P3-114] 행 수 × (사전 + 결재 중) 전체를 훑지 않는다 — 읽는 횟수가 자료 크기에 비례', () => {
     const N = 600;
