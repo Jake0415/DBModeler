@@ -4,8 +4,9 @@
 import * as Y from 'yjs';
 import { addAttr, addEntity, addMemo, addView, attrsOf, entitiesMap, lastOrd, memosMap, viewsMap, type YMap } from './doc.js';
 import { transactAtomic } from './atomic.js';
-import { strValue } from './mark-values.js';
-import { entityOrder, isLive } from './snapshot.js';
+import type { AttrSecurity } from '@neodb/domain';
+import { codeIdValue, isAttrSec, secValue, strValue } from './mark-values.js';
+import { canonicalize, entityOrder, isLive } from './snapshot.js';
 import { newId, type AttrInput, type DelMark } from './schema.js';
 
 /** ‘전체’ 보기의 예약 id · 이름(목업 2712줄 `{ id: 'all', n: '전체' }`) — 물리 배치(406c)는 `phys` */
@@ -103,7 +104,35 @@ export type AttrPatch = Partial<Pick<Required<AttrInput>, 'name' | 'phys' | 'typ
   term?: string;
   naReason?: string;
   defaultValue?: string;
+  /** T-P3-802 개인정보 직접 지정 · 코드 그룹 연결 — null(codeId는 빈 글도)이면 키를 지운다 */
+  sec?: AttrSecurity | null;
+  codeId?: string | null;
 };
+
+/** sec · codeId를 쓸 값으로(형식이 틀리면 던짐 — 문서는 그대로). 객체 값은 내용이 같으면 쓰지 않도록 따로 본다 */
+interface AttrFields { plain: Record<string, unknown>; own: ReadonlyArray<readonly ['sec' | 'codeId', AttrSecurity | string | undefined]> }
+function attrFieldsOf(p: AttrPatch): AttrFields {
+  const { sec, codeId, ...plain } = p;
+  const own: Array<readonly ['sec' | 'codeId', AttrSecurity | string | undefined]> = [];
+  if (sec !== undefined) own.push(['sec', secValue(sec)]);
+  if (codeId !== undefined) own.push(['codeId', codeIdValue(codeId)]);
+  return { plain, own };
+}
+function sameOwn(a: YMap, k: string, v: unknown): boolean {
+  if (v === undefined) return !a.has(k);
+  const cur = a.get(k);
+  return cur === v || (isAttrSec(cur) && canonicalize(cur) === canonicalize(v));
+}
+/** 속성 칸 쓰기 — 바뀐 칸이 있었나 */
+function patchAttr(a: YMap, f: AttrFields): boolean {
+  let changed = patch(a, f.plain);
+  for (const [k, v] of f.own) {
+    if (sameOwn(a, k, v)) continue;
+    if (v === undefined) a.delete(k); else a.set(k, v);
+    changed = true;
+  }
+  return changed;
+}
 
 /** 속성 추가 — 끝 순번(lastOrd + 1), 없는 칸은 ATTR_DEFAULTS */
 export function addAttribute(doc: Y.Doc, eid: string, input: AttrInput, origin?: unknown): string {
@@ -116,9 +145,10 @@ export function addAttribute(doc: Y.Doc, eid: string, input: AttrInput, origin?:
 /** 속성 칸 쓰기 — 바뀐 칸이 없으면 갱신 없이 false(F-478 집계 근거) */
 export function setAttr(doc: Y.Doc, eid: string, aid: string, p: AttrPatch, origin?: unknown): boolean {
   // 바뀔 칸이 없으면 사본도 만들지 않는다
+  const f = attrFieldsOf(p);
   const cur = attrsOf(doc, eid)?.get(aid);
-  if (isLive(cur) && isLive(entitiesMap(doc).get(eid)) && Object.entries(p).every(([k, v]) => v === undefined || cur.get(k) === v)) return false;
-  return transactAtomic(doc, (w) => patch(attrOf(w, eid, aid), p as Record<string, unknown>), origin);
+  if (isLive(cur) && isLive(entitiesMap(doc).get(eid)) && Object.entries(f.plain).every(([k, v]) => v === undefined || cur.get(k) === v) && f.own.every(([k, v]) => sameOwn(cur, k, v))) return false;
+  return transactAtomic(doc, (w) => patchAttr(attrOf(w, eid, aid), f), origin);
 }
 
 /** 여러 속성 칸 쓰기 — 한 갱신(한 되돌리기 단위). 없거나 지운 속성은 건너뛴다. 돌려준 값 = 바뀐 속성 수 */
@@ -129,7 +159,7 @@ export function setAttrs(doc: Y.Doc, list: ReadonlyArray<{ eid: string; aid: str
     for (const x of list) {
       const a = attrsOf(w, x.eid)?.get(x.aid);
       if (!isLive(a) || !isLive(entitiesMap(w).get(x.eid))) continue;
-      if (patch(a, x.patch as Record<string, unknown>)) n += 1;
+      if (patchAttr(a, attrFieldsOf(x.patch))) n += 1;
     }
     return n;
   }, origin);
