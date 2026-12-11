@@ -455,6 +455,15 @@ describe('수정 1 — 계정 바뀜 · 앞선 쓰기 실패 · 진행 중 신�
     await waitFor(() => expect(screen.getByRole('button', { name: /코드값 보완 담기/ }).getAttribute('aria-disabled')).toBe('true'));
     expect(screen.queryByRole('link', { name: '신청 보기' })).toBeNull();
   });
+  it('[TP3604-05] 미리 알 수 없는 사람(tmod)은 올릴 때 서버 409 open으로 — 안내에 번호 · 링크가 없다', async () => {
+    const { c } = open('tmod', NEW, [{ status: 'submitted', round: 9, doc: null }], { set: (x) => { x.onUpload = { status: 409, body: { code: 'CONFLICT_STATE', message: '업로드하지 않았습니다. 진행 중인 신청이 있습니다. 확인하세요', detail: { reason: 'open', docId: 'REQ-2026-0031' } } }; } });
+    await firstOpen();
+    await waitFor(() => expect(sentTo(c, 'GET', '/common-batches').length).toBeGreaterThan(0));
+    pickFile();
+    expect(await screen.findByText('진행 중인 공통표준 신청이 있어 올릴 수 없습니다')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('REQ-2026-0031');
+    expect(document.querySelector('a[href^="/approvals?doc="]')).toBeNull();
+  });
   it('[TP3604-05] 판정 — 끝난 문서를 볼 수 있는 사람의 doc null은 결재 중, 반영 중이면 누구나, 뒤에 새 신청이 있으면 끝난 것', () => {
     const old = batch({ id: 'o', status: 'submitted', submittedAt: '2026-12-01T00:00:00.000Z' });
     expect(openRef([old], true)).toEqual({ doc: null, batch: old });
