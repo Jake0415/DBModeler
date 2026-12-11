@@ -28,6 +28,8 @@ export function delBlock(d: DictItemDetail): string | null {
   if (d.kind !== 'word' && d.kind !== 'domain') return null;
   const parts = [
     [d.relations.terms.total, '용어'],
+    // 형식단어를 쓰는 도메인(목업 app.js 682 dictDeps) — 옛 응답에는 칸이 없다
+    [d.relations.domains?.total ?? 0, '도메인'],
     [d.relations.codes.total, '코드'],
   ]
     .filter(([n]) => (n as number) > 0)

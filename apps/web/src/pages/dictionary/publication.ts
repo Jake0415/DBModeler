@@ -2,18 +2,21 @@
  * 공표 상태(publicationsGetState) — 사전 머리 배지 · 공표 창 · 변경 내역 머리가 함께 쓴다(T-P3-204).
  * 질의 키가 ['dict', …]라 사전이 바뀌면(공표 · 영구 삭제) 함께 다시 읽는다.
  */
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router';
 import type { PublicationState } from '@neodb/api-client';
-import type { ApiError } from '@neodb/domain';
-import { useApi, useMeData } from '../../context';
+import { formatMessage, type ApiError } from '@neodb/domain';
+import type { PermId } from '@neodb/rules';
+import { useApi, useMeData, useToday } from '../../context';
+import { canNow } from '../../session/access';
+import { ME_QUERY_KEY, applyIdentity, identityEpochNow } from '../../session/sessionIdentity';
 import { pageReload } from '../../shell/reload';
 import { useToast } from '../../shell/Toast';
 import { isPwChangeOnly } from '../../session/authError';
 import { authRedirect } from '../../session/authRedirect';
 import { safeReturnTo } from '../../session/returnTo';
 import { fmtAt } from '../audit/rows';
-import { ListError } from './fail';
+import { ListError, failText } from './fail';
 
 export const publicationKey = (uid: string) => ['dict', 'publication', uid] as const;
 
@@ -53,18 +56,41 @@ export function useAuthExit(): (r: { status: number; error: ApiError }) => boole
   };
 }
 
+/** 창을 연 사람 — 계정 id와 그때의 정체 epoch(D-056) */
+export interface Opener {
+  uid: string;
+  epoch: number;
+}
+export const openerOf = (me: { id: string }): Opener => ({ uid: me.id, epoch: identityEpochNow() });
+/** ok = 보내도 됨 · gone = 연 사람이 아니거나 권한이 없음(창을 닫고 입력을 버린다) · unknown = 확인하지 못함(입력은 둔다) */
+export type ActorCheck = 'ok' | 'gone' | 'unknown';
+
 /**
- * 되돌릴 수 없는 쓰기(공표 · 영구 삭제) 직전 — 다른 탭에서 사용자가 바뀌었으면(같은 세션 쿠키) 알리고 false(BH-dictionary-012).
- * 확인에 실패하면 막지 않는다 — 서버가 행위자 헤더로 다시 본다.
+ * 되돌릴 수 없는 쓰기(공표 · 영구 삭제) 직전 — 서버의 지금 나가 창을 연 계정이고 그 권한이 있는지 다시 본다(D-056 · D-077 · BH-dictionary-012).
+ * 아니면 이유를 알리고 보내지 않는다. 같은 사람의 역할 · 범위가 바뀌었으면 나 캐시도 맞춘다(다른 사람이면 맞추지 않는다 — ShellWatch TP3705-R1-01).
  */
-export function useSameActor(): () => Promise<boolean> {
+export function useActorCheck(perm: PermId, head: string): (by: Opener) => Promise<ActorCheck> {
   const api = useApi();
-  const me = useMeData();
+  const qc = useQueryClient();
+  const today = useToday();
   const toast = useToast();
-  return async () => {
+  const exit = useAuthExit();
+  return async (by) => {
     const who = await api.call('authGetMe', {});
-    if (!who.ok || who.data.id === me.id) return true;
-    toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger', [{ label: '새로고침', fn: () => pageReload.run() }]);
-    return false;
+    if (by.epoch !== identityEpochNow()) return 'gone';
+    if (!who.ok) {
+      if (!exit(who)) toast(failText(new ListError(who.status, who.error), head), 'danger');
+      return 'unknown';
+    }
+    const reload = [{ label: '새로고침', fn: () => pageReload.run() }];
+    if (who.data.id !== by.uid) {
+      toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger', reload);
+      return 'gone';
+    }
+    const moved = applyIdentity(qc, who.data);
+    if (!moved && canNow(who.data, perm, today)) return 'ok';
+    qc.setQueryData(ME_QUERY_KEY, who.data);
+    toast(formatMessage('error.permission.changed'), 'danger', reload);
+    return 'gone';
   };
 }

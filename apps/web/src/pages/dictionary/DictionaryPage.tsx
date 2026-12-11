@@ -1412,7 +1412,7 @@ function DetailPanel(props: {
   const { data: d } = props.q;
   useEffect(() => setTab('hist'), [props.sel]);
   const rel = useRelated(props.known ? parseSel(props.sel) : null, tab === 'rel');
-  const purge = usePurge(props.sel, props.onClose);
+  const purge = usePurge(props.sel, props.canPurge, props.onClose);
   // 용어 [삭제 담기] — 모델에서 쓰면 영향 확인 창 먼저(목업 397줄 · FB-4 · F-802)
   const [imp, setImp] = useState<TermImpact | null>(null);
   useEffect(() => setImp(null), [props.sel]);

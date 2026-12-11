@@ -179,7 +179,7 @@ describe('공표 창', () => {
         return replies[i++]!;
       },
     });
-    for (const want of ['직전 공표 이후 승인된 변경이 없어 공표할 수 없습니다', '공표하지 않았습니다. 공통 가드 문구입니다. 요청하세요', /^공표하지 않았습니다\. /]) {
+    for (const want of ['직전 공표 이후 승인된 변경이 없어 공표할 수 없습니다', '공표하지 않았습니다. 공통 가드 문구입니다. 요청하세요', /^공표 결과를 확인하지 못했습니다\. /]) {
       empty = false;
       renderApp('/dictionary?all=1', s.responder);
       const d = await openPub();
@@ -378,7 +378,7 @@ describe('영구 삭제', () => {
       [ok(check({ block: { reason: 'pending', refs: null, text: '' } })), /진행 중 신청이 있어 영구 삭제할 수 없습니다/],
       [ok(check({ block: { reason: 'not_archived', refs: null, text: '' } })), '그사이 항목 상태가 바뀌어 영구 삭제하지 않았습니다 — 새로고침하세요'],
       [err(403, 'FORBIDDEN'), '영구 삭제 권한이 없거나 바뀌었습니다 — 새로고침하세요'],
-      [err(404, 'NOT_FOUND'), '그사이 항목 상태가 바뀌어 영구 삭제하지 않았습니다 — 새로고침하세요'],
+      [err(404, 'NOT_FOUND'), '‘결과물품’은 이미 영구 삭제되었습니다'],
       [err(500, 'SERVER_INTERNAL'), /^영구 삭제하지 않았습니다\. /],
     ] as const) {
       await start({ check: () => o });

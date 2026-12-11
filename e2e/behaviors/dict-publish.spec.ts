@@ -464,21 +464,29 @@ test.describe('삭제 보관 · 영구 삭제', () => {
     await expect(page.locator('#pg-box')).toHaveCount(0);
   });
 
-  test('[BH-dictionary-218] 확인한 뒤 참조가 생김 — 실행을 서버가 막고 지우지 않는다', async ({ page, accountAuth }) => {
-    await open(page, accountAuth, 'tda', sel(d));
-    // 상자를 연 때는 참조가 없었던 것으로 — 확인(GET) 응답만 바꾸고 실행(POST)은 실제 서버가 지금 참조로 판정한다
-    await page.route(`**/api/v1/dictionary/word/${d.id}/purge`, async (r) => {
-      if (r.request().method() !== 'GET') return r.continue();
-      const real = await r.fetch();
-      return r.fulfill({ response: real, json: { ...((await real.json()) as object), block: null } });
-    });
+  test('[BH-dictionary-218] 확인 상자를 연 뒤 모델에 그 단어가 쓰임 — 실행을 서버가 409로 막고 항목은 남는다', async ({ page, accountAuth }) => {
+    test.setTimeout(240_000);
+    const H = { name: `${M}아`, abbr: 'QZVH' };
+    await requestDict(base(), '204 참조 시험 단어', [word('h', H)]);
+    await act(H.name, 'delete');
+    const h = await find(H.name);
+    worker ??= await startImportWorker();
+    await makeSystem(base(), 'ERP', '통합ERP');
+    await open(page, accountAuth, 'tda', sel(h));
+    // 확인(GET)은 실제 서버 — 이때는 참조가 없어 상자가 열린다
     await foot(page).getByRole('button', { name: '영구 삭제' }).click();
-    await page.getByLabel(/^확인하려면 이름/).fill(W.D.name);
+    await page.getByLabel(/^확인하려면 이름/).fill(H.name);
     await page.getByLabel('사유 *', { exact: true }).fill('정리');
+    // 상자를 연 뒤 모델 속성 이름에 그 단어를 쓴다(엑셀 정의서 가져오기)
+    await importModel(base(), 'ERP', '이공사참조', [{ table_name: 'QZV_REF', table_logical_name: '이공사참조', column_name: H.abbr, column_logical_name: H.name, data_type: 'VARCHAR2(20)' }]);
+    const res = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/v1/dictionary/word/${h.id}/purge` && r.request().method() === 'POST');
     await page.locator('#pg-go').click();
-    await expect(toastWith(page, `‘${W.D.name}’는 그사이 참조가 생겨 영구 삭제하지 않았습니다 — 참조를 먼저 정리하세요`)).toBeVisible();
+    const r = await res;
+    expect(r.status()).toBe(409);
+    expect(await r.json()).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'referenced', refs: { models: 1 } } });
+    await expect(toastWith(page, `‘${H.name}’는 그사이 참조가 생겨 영구 삭제하지 않았습니다 — 참조를 먼저 정리하세요`)).toBeVisible();
     await expect(page.locator('#pg-box')).toHaveCount(0);
-    expect((await find(W.D.name)).id).toBe(d.id);
+    expect((await find(H.name)).id).toBe(h.id);
   });
 
   test('[BH-dictionary-012] 다른 탭에서 사용자가 바뀐 뒤 [영구 삭제] — 보내지 않고 알림', async ({ page, accountAuth }) => {
@@ -546,8 +554,7 @@ test.describe('삭제 보관 · 영구 삭제', () => {
 
   test('[BH-dictionary-217][BH-dictionary-178] 모델에서 쓰는 용어 — 바구니 경고(작업본 1곳) · 삭제 보관 뒤 [영구 삭제]를 막지 않고 경고 문구, 지워짐', async ({ page, accountAuth }) => {
     test.setTimeout(240_000);
-    worker = await startImportWorker();
-    await makeSystem(base(), 'ERP', '통합ERP');
+    // 워커 · 시스템(ERP)은 BH-dictionary-218이 만들었다(serial)
     await importModel(base(), 'ERP', '이공사사용처', [{ table_name: 'QZV_USE', table_logical_name: '이공사사용', column_name: T3.abbr, column_logical_name: T3.name, data_type: 'VARCHAR2(20)' }]);
     const t = await find(T3.name);
     await waitUsage(base(), t);
