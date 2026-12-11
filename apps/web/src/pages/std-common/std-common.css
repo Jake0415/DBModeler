@@ -4,6 +4,11 @@
 .std18 > .pane.sc > .wrap { padding:16px 20px 32px; display:flex; flex-direction:column; gap:16px; max-width:1240px; }
 .std18 > #sc18-pane-codes { display:flex; flex:1; min-height:0; }
 .std18 .tbl td.wrapc, .nv .tbl td.wrapc { white-space:normal; }
+.ed-card { display:flex; flex-wrap:wrap; align-items:center; gap:8px 20px; }
+.ed-card .ed-t { font-size:16px; font-weight:600; }
+.ed-card .ed-n { font-size:14px; color:var(--fg-2); }
+.ed-card .ed-n b { font-weight:500; color:var(--fg); font-variant-numeric:tabular-nums; }
+.ed-card .ed-sub { flex-basis:100%; font-size:12px; color:var(--fg-3); }
 .nv .card h3 { font-size:14px; font-weight:600; margin:0 0 4px; display:flex; align-items:center; gap:8px; }
 .nv .card h3 .sn { width:20px; height:20px; border-radius:50%; display:inline-grid; place-items:center; font:500 12px/1 var(--font-sans); background:var(--ds-gray-200); color:var(--fg); }
 .nv .card.dim { opacity:.6; }

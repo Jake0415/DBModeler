@@ -175,8 +175,8 @@ export function StdCommonPage() {
   const applied = new Set(submitted.filter((b) => b.apply.state === 'done').map((b) => b.ver));
   const editionRows = histRows(eds).map((h, i) => ({ ...h, e: eds[i]! })).filter((h) => !(h.e.current && h.kind === '새 판 반영' && applied.has(h.e.ver)));
   const viewBtn = (e: Ed) => (
-    <button type="button" className="btn sm ghost" aria-label={`${editionLabel(e)} 항목 보기`} onClick={() => setViewEd({ ver: e.ver, round: e.round })}>
-      항목 보기
+    <button type="button" className="iconbtn u-w-28 u-h-28" aria-label={`${editionLabel(e)} 항목 보기`} title="이 판의 항목 보기" onClick={() => setViewEd({ ver: e.ver, round: e.round })}>
+      <Icon name="list" size={14} />
     </button>
   );
   const first = list.data?.pages[0];

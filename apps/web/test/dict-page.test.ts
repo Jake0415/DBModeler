@@ -710,8 +710,8 @@ describe('SC-18 공통표준 보기', () => {
     renderApp('/std-common?tab=hist', s.responder);
     await waitFor(() => expect(screen.getByRole('tab', { name: '적재 이력 2' }).getAttribute('aria-selected')).toBe('true'));
     expect([...document.querySelectorAll('#h-rows tr')].map((tr) => tr.textContent)).toEqual([
-      '9차(2026.05)새 판 반영—현재 판2026-05-20—단어 3,284 · 용어 13,176 · 도메인 129 항목 보기',
-      '8차(2025.11)초기 적재—이전 판2025-11-30시스템단어 3,284 · 용어 13,176 · 도메인 129 · 행정표준코드 59 항목 보기',
+      '9차(2026.05)새 판 반영—현재 판2026-05-20—단어 3,284 · 용어 13,176 · 도메인 129 ',
+      '8차(2025.11)초기 적재—이전 판2025-11-30시스템단어 3,284 · 용어 13,176 · 도메인 129 · 행정표준코드 59 ',
     ]);
     expect(document.querySelector('#ed-card')!.textContent).toContain('이전 판 8차(2025.11)(적재 이력에 보관)');
     fireEvent.click(screen.getByRole('tab', { name: '새 판 반영' }));
