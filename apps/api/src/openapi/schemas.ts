@@ -18,6 +18,9 @@ import { STD_ALIGN_SCHEMAS } from '../std-align/std-align-contract.js';
 import { MODEL_CHECKPOINTS_SCHEMAS } from '../model-checkpoints/model-checkpoints-contract.js';
 import { CLIENT_AUDIT_SCHEMAS } from '../audit/client-audit-contract.js';
 import { NOTIFY_SCHEMAS } from '../notify/notify-contract.js';
+import { TYPES_SCHEMAS } from '../types/types-contract.js';
+import { RULES_SCHEMAS } from '../rules-policy/rules-contract.js';
+import { DOMAIN_GROUPS_SCHEMAS } from '../dict/domain-groups-contract.js';
 
 /**
  * OpenAPI components/schemas — 요청 · 응답 본문 모양(05 §1: PascalCase 이름 · camelCase 속성 · 없을 수 있는 값은 null 형식).
@@ -248,6 +251,11 @@ export const SCHEMAS = {
   ...SEARCH_SCHEMAS,
   // ---- 후보 큐(T-P3-202a) — 계약 조각 candidates.openapi.json 그대로(candLinks는 ApprovalCreate 사본에)
   ...CANDIDATES_SCHEMAS,
+  // ---- 데이터 타입 · 타입 요청(T-P3-402) — 계약 조각 datatypes.openapi.json 그대로(Dbms · TypeRule은 catalog 것과 같다)
+  ...TYPES_SCHEMAS,
+  // ---- 검수 기준 · 도메인 그룹(T-P3-302) — 계약 조각 rules · domain-groups.openapi.json 그대로(Person은 candidates 것, x-adds-to 칸은 가리킨 조각 사본에 옮김)
+  ...RULES_SCHEMAS,
+  ...DOMAIN_GROUPS_SCHEMAS,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMAS;

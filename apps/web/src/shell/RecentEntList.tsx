@@ -31,7 +31,7 @@ export function RecentEnts() {
   });
   const open = (ev: MouseEvent, r: RecentEnt) => {
     if (ev.ctrlKey || ev.metaKey || ev.shiftKey || here?.area !== r.area) return;
-    if (sendTree({ type: 'select', area: r.area, kind: 'entity', id: r.id, fit: true })) ev.preventDefault();
+    if (sendTree({ type: 'select', area: r.area, kind: 'entity', id: r.id, fit: true, jump: true })) ev.preventDefault();
   };
   return (
     <div id="tr-rec">

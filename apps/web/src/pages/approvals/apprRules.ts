@@ -436,6 +436,12 @@ export type ActKind = 'approve' | 'reject' | 'rejectItems' | 'withdraw';
 /** actor = 행위자 거절(409 SESSION_ACTOR_MISMATCH) — 셸이 계정을 다시 확인하고 안내한다. 화면은 아무것도 보이지 않는다(TP3003-02) */
 export type ActFailure = { kind: 'session' } | { kind: 'actor' } | { kind: 'toast'; text: string; refetch: boolean };
 const ACT_HEAD: Readonly<Record<ActKind, string>> = { approve: '승인하지 않았습니다', reject: '반려하지 않았습니다', rejectItems: '항목을 반려하지 않았습니다', withdraw: '회수하지 않았습니다' };
+/** 승인 재검사에 쓴 검수 기준 — ‘(검수 기준 신청 시점 v3 · 현재 v5)’. 현재 판을 모르면 빈 글 */
+function recheckVers(at: unknown, now: unknown): string {
+  if (typeof now !== 'number') return '';
+  if (at === now) return `(검수 기준 v${now})`;
+  return `(검수 기준 ${typeof at === 'number' ? `신청 시점 v${at} · ` : ''}현재 v${now})`;
+}
 /** 실패 → 문구. nowStep = 실패 뒤 다시 받은 상세의 단계(없으면 null = 없거나 볼 수 없음) */
 export function transitionFailure(r: { status: number; error: ApiError } | undefined, c: { kind: ActKind; self?: boolean; doc: ApprovalDetail; me: Me; nowStep: ApprovalStep | null }): ActFailure {
   if (!r) return { kind: 'toast', text: failureSentence(ACT_HEAD[c.kind]), refetch: false };
@@ -446,14 +452,17 @@ export function transitionFailure(r: { status: number; error: ApiError } | undef
   const stale = `${c.doc.id}의 상태가 바뀌어 처리하지 않았습니다(지금 ${c.nowStep ? STEP_NAME[c.nowStep] : '없음'}). 최신 상태를 다시 확인하세요`;
   if (status === 404) return { kind: 'toast', text: stale, refetch: true };
   if (status === 409) {
-    const re = (e.detail as { recheck?: unknown } | undefined)?.recheck;
+    const det = e.detail as { recheck?: unknown; rulesVerAtSubmit?: unknown; rulesVer?: unknown } | undefined;
+    const re = det?.recheck;
+    // 승인은 낸 때가 아니라 최신 검수 기준으로 다시 판정한다(31-inspection-policy-v2 §5) — 두 판을 함께 보인다
+    const vers = recheckVers(det?.rulesVerAtSubmit, det?.rulesVer);
     if (c.kind === 'approve' && Array.isArray(re) && c.doc.type === 'model') {
       // 모델 확정 — 제출 사본 재검사 실패(목업 895줄). 논리 · 물리 미동기화는 미준수와 나눠 말한다
       const sync = re.filter((x) => /sync/i.test(String((x as { key?: unknown } | null)?.key ?? ''))).length;
       const why = [re.length - sync ? `미준수 ${re.length - sync}건` : '', sync ? `논리 · 물리 미동기화 ${sync}건` : ''].filter(Boolean).join(' · ');
-      return { kind: 'toast', text: `재검사 실패. 제출된 모델에 ${why}이 있어 승인하지 않았습니다. 이력에 남겼습니다`, refetch: true };
+      return { kind: 'toast', text: `재검사 실패${vers}. 제출된 모델에 ${why}이 있어 승인하지 않았습니다. 이력에 남겼습니다`, refetch: true };
     }
-    if (c.kind === 'approve' && Array.isArray(re)) return { kind: 'toast', text: `재검사 실패 ${re.length}건. 사전에 반영하지 않았습니다. [검사 결과] 탭과 이력을 확인하고 반려하세요`, refetch: true };
+    if (c.kind === 'approve' && Array.isArray(re)) return { kind: 'toast', text: `재검사 실패 ${re.length}건${vers}. 사전에 반영하지 않았습니다. [검사 결과] 탭과 이력을 확인하고 반려하세요`, refetch: true };
     // 모델 확정 — 연결 용어 신청 진행 중 · 제출 사본 재검사 실패는 서버 문구 그대로(BH-approvals-113 · 114, T-P2-603)
     if (c.kind === 'approve' && c.doc.type === 'model' && e.code !== 'CONFLICT_STALE_REVISION' && e.message.split(/\.\s+/).length >= 3) return { kind: 'toast', text: e.message, refetch: true };
     return { kind: 'toast', text: stale, refetch: true };

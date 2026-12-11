@@ -4717,6 +4717,113 @@
         "x-adds-to": [
           "dict-check-context.openapi.json#/components/schemas/DictCheckPolicy/properties/naming"
         ]
+      },
+      "PrivacyKind": {
+        "type": "string",
+        "enum": [
+          "none",
+          "general",
+          "unique",
+          "sensitive"
+        ],
+        "description": "개인정보 구분(T-P3-801 · D-111, @neodb/domain PRIVACY_KINDS) — 없음 · 일반 개인정보 · 고유식별정보 · 민감정보. 아래 Privacy 칸은 804가 x-adds-to의 조각과 앱 문서에 함께 옮긴다(모두 선택 칸, 옛 칸은 그대로)"
+      },
+      "DictSecurityPrivacyFields": {
+        "type": "object",
+        "description": "도메인 보안 값 읽기(@neodb/domain domainSecurityOf) — 칸이 없으면 옛 칸으로 읽는다",
+        "properties": {
+          "privacyKind": {
+            "$ref": "#/components/schemas/PrivacyKind"
+          },
+          "privacyBasis": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "법정 근거 메모"
+          }
+        },
+        "x-adds-to": [
+          "dict.openapi.json#/components/schemas/DictSecurity"
+        ]
+      },
+      "DictAfterDomainPrivacyFields": {
+        "type": "object",
+        "description": "도메인 신청 값 — 신청 · 표 등록. @neodb/rules securityAfter가 옛 칸과 같이 만든다. personal과 뜻이 어긋나면 400(dictAfterProblems)",
+        "properties": {
+          "privacyKind": {
+            "$ref": "#/components/schemas/PrivacyKind"
+          },
+          "privacyBasis": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "description": "법정 근거 메모 — 구분이 없음이면 저장하지 않는다"
+          }
+        },
+        "x-adds-to": [
+          "approvals.openapi.json#/components/schemas/DictAfterDomain"
+        ]
+      },
+      "DictCheckItemPrivacyFields": {
+        "type": "object",
+        "description": "도메인 신청 검사 — 변경은 바뀐 뒤 값. 고유식별 · 민감인데 encrypted가 참이 아니면 검수 기준의 등급으로 알린다(f = security, rule = privacy.enc). 구분이 없으면 검사하지 않는다",
+        "properties": {
+          "privacyKind": {
+            "$ref": "#/components/schemas/PrivacyKind"
+          },
+          "encrypted": {
+            "type": "boolean",
+            "description": "암호화 여부"
+          }
+        },
+        "x-adds-to": [
+          "dict-changes.openapi.json#/components/schemas/DictCheckItem"
+        ]
+      },
+      "ModelInputPrivacyFields": {
+        "type": "object",
+        "description": "검수 기준 모델 입력 — 선택 칸이라 판 3의 본문 · 지문이 바뀌지 않는다",
+        "properties": {
+          "privacyEnc": {
+            "type": "string",
+            "enum": [
+              "block",
+              "warn",
+              "off"
+            ],
+            "description": "고유식별 · 민감정보인데 암호화 없음 — 막음 · 경고 · 끔, 없으면 경고"
+          }
+        },
+        "x-adds-to": [
+          "rules.openapi.json#/components/schemas/PolicyBody/properties/modelInput",
+          "dict-check-context.openapi.json#/components/schemas/DictCheckPolicy/properties/modelInput"
+        ]
+      },
+      "ModelCheckPrivacyCode": {
+        "type": "string",
+        "enum": [
+          "privEnc",
+          "privDirect"
+        ],
+        "description": "모델 검증의 새 code(묶음 std, 속성 항목) — privEnc 고유식별 · 민감인데 암호화 없음(등급 = modelInput.privacyEnc) · privDirect 속성 직접 지정의 사유 없음 또는 고유식별 ↔ 민감(막음 — 예전 꼴의 지정에 사유가 없으면 경고). 서버가 도메인 보안 값을 modelCheck의 opts.privacy로 넘길 때만 나온다",
+        "x-adds-to": [
+          "model-versions.openapi.json#/components/schemas/ModelCheckItem/properties/code"
+        ]
+      },
+      "ExportPrivacyColumn": {
+        "type": "string",
+        "enum": [
+          "개인정보 구분",
+          "암호화",
+          "출처"
+        ],
+        "description": "산출물 열(@neodb/domain EXPORT_PRIVACY_HEADERS · 값 @neodb/rules privacyCells) — pii_cols는 ‘테이블.컬럼’ 뒤에 이 열, table_def는 컬럼마다 이 열을 더한다. 출처 = 도메인 상속(도메인명) · 직접 지정 · 직접 지정 · 사유 있음 · —",
+        "x-adds-to": [
+          "outputs.openapi.json#/components/schemas/ExportKind"
+        ]
       }
     }
   }

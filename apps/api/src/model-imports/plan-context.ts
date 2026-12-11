@@ -6,10 +6,11 @@ import * as Y from 'yjs';
 import { latestCheckpoint, schema, updatesAfter, type Db, type DbTx } from '@neodb/db';
 import type { Actor, Dbms, ImportBasis, LogicalType, Role, TypeMap } from '@neodb/domain';
 import { entitiesMap, liveItems, type YMap } from '@neodb/model-doc';
-import { canUser, defaultTypeRules, draftDiff, physType, planModelDef, systemTypeNames, typeFits, type ModelDefPlanInput, type ModelDefPlanResult, type PlanArea, type PlanAttr, type PlanDeletedEntity, type PlanEntity, type RulesCtx } from '@neodb/rules';
+import { canUser, defaultTypeRules, draftDiff, logicalTypeOf, physType, planModelDef, systemTypeNames, typeFits, type ModelDefPlanInput, type ModelDefPlanResult, type PlanArea, type PlanAttr, type PlanDeletedEntity, type PlanEntity, type RulesCtx } from '@neodb/rules';
+import { loadLogicalTypes } from '../types/type-rows.js';
 
 type Q = Db | DbTx;
-const SYS = schema.systems, AREA = schema.areas, MV = schema.modelVersions, TM = schema.typeMaps, LT = schema.logicalTypes;
+const SYS = schema.systems, AREA = schema.areas, MV = schema.modelVersions, TM = schema.typeMaps;
 const U = schema.users, UR = schema.userRoles, US = schema.userSystems;
 
 export interface DocState { doc: Y.Doc; seq: number }
@@ -74,9 +75,8 @@ export function docEntities(doc: Y.Doc): { entities: PlanEntity[]; deleted: Plan
  * 관계 판정에만 쓴다(TPG6F21-01 · 02) — 파일과 다른 점(fileDiff · 목업 import-excel 296)과 적용 · 참조 복사(582)는 원본 속성 그대로.
  */
 export function physAttrConv(types: readonly LogicalType[], sys: { code: string; map: TypeMap }, dbms: string): (a: PlanAttr) => PlanAttr {
-  const by = new Map(types.map((t) => [t.ab, t]));
   return (a) => {
-    const lt = a.type ? by.get(a.type) : undefined;
+    const lt = a.type ? logicalTypeOf(types, a.type) : undefined; // 옮긴 축약명이면 새 타입(D-110)
     if (!lt) return a;
     const p = physType(lt, a.len, a.scale, dbms, { code: sys.code, rules: sys.map });
     return p.type ? { ...a, type: p.type.split('(')[0]!.trim() } : a;
@@ -143,15 +143,12 @@ export interface PlanContext {
 /** 시스템 타입 매핑(저장된 규칙 + 기본) — catalog.service typeMapOf와 같은 계산 */
 export async function systemTypeMap(db: Q, code: string, dbms: string): Promise<{ map: TypeMap; rev: number | null; types: LogicalType[] }> {
   const [m] = await db.select({ rules: TM.rules, rev: TM.rev }).from(TM).where(eq(TM.systemCode, code));
-  const types = (await db.select().from(LT).orderBy(asc(LT.ab))).map((r) => ({
-    ab: r.ab, name: r.name, arg: r.arg, kind: r.kind, scope: r.scope, status: r.status, ...(r.dbms ? { dbms: r.dbms } : {}),
-    ...(r.phys ? { phys: r.phys as LogicalType['phys'] } : {}), description: r.description,
-  })) as LogicalType[];
+  const types = await loadLogicalTypes(db);
   const stored = (m?.rules ?? {}) as TypeMap;
   const map: TypeMap = {};
   const fit = types.filter((x) => typeFits(x, code, dbms));
   for (const t of fit) map[t.ab] = stored[t.ab] ?? defaultTypeRules(dbms, t);
-  return { map, rev: m ? m.rev : null, types: fit };
+  return { map, rev: m ? m.rev : null, types }; // 타입은 사용 중지까지 전부 — 옮긴 축약명을 잇는다
 }
 
 /**

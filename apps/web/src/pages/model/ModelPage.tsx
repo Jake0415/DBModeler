@@ -30,7 +30,7 @@ import { CANCELLED, layoutEngine, runLayout, type LayoutEngine } from './canvas/
 import { NodeActionsContext, type NodeActions } from './canvas/nodeCtx';
 import { PENDING, positionsOf, snap, spreadPos, spreadScope, tellSpreadMove, toFlow, unspreadPos, useSpread, type Layout } from './canvas/toFlow';
 import { readCvDensity, type LodSel } from './canvas/lod';
-import { LOCAL, collabPort, memoryPort, sessionName, type ModelSession, type Participant } from './collabPort';
+import { LOCAL, REF_REFRESH, collabPort, memoryPort, sessionName, type ModelSession, type Participant } from './collabPort';
 import { DeleteEntityDialog } from './DeleteEntityDialog';
 import { createAttrQueue, type AttrJob } from './attrQueue';
 import { activeTerm, domainOfTerm, pendingEntityTerm, searchDict, searchTermsForAttr, type DomainType } from './dictPort';
@@ -574,6 +574,10 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
       toast(`다른 사람이 그 뒤에 같은 항목을 고쳐 이 편집은 ${kind === 'undo' ? '되돌리지' : '다시 실행하지'} 않았습니다 — 그 항목을 직접 고치세요`, 'info');
       return null;
     }
+    if (c === 'refresh') {
+      toast(`그 뒤에 참조를 새 확정본으로 갱신해 이 편집은 ${kind === 'undo' ? '되돌리지' : '다시 실행하지'} 않았습니다 — 그 항목을 직접 고치세요`, 'info');
+      return null;
+    }
     if (kind === 'undo') um.undo();
     else um.redo();
     setUndoSeq((n) => n + 1);
@@ -738,7 +742,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   useEffect(() => {
     const prev = prevItems.current;
     prevItems.current = items;
-    if (prev === items || lastOrigin.current === LOCAL) return;
+    if (prev === items || lastOrigin.current === LOCAL || lastOrigin.current === REF_REFRESH) return;
     const before = new Map(prev.entities.map((e) => [e.id, new Set(e.attrs.map((a) => a.id))]));
     const add = new Map<string, string>();
     for (const e of items.entities) {
@@ -847,6 +851,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     const e = items.entities.find((x) => x.id === focus);
     if (!e) return;
     focused.current = true;
+    // 기억한 보기에 없는 엔터티면 전체 보기로(목업 focusEnt 1651 — F-1138)
+    if (!shown.entities.some((x) => x.id === e.id)) setViewId(ed.ALL_VIEW);
     setSelected(e.id);
     setPanel((p) => ({ ...p, open: true }));
     if (focusAttr) setSelAttr(e.attrs[focusAttr - 1]?.id ?? null);
@@ -1460,7 +1466,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   const own = items.entities.filter((e) => !e.ref);
   // 준수율 막대 · 영역 메뉴 ‘표준 맞추기’ 배지(목업 updateComp 459 · areaNavBad 1818)
   // TPG6F29-02: 사본 화면은 본문 extra(snapshotExtraOf)를 산출물과 같은 우선순위로 병합
-  const comp = useMemo(() => compOf(items, system.dbms, snapshotExtraOf(doc), gone.locked ? undefined : gone.terms), [items, system.dbms, doc, gone]);
+  const comp = useMemo(() => compOf(items, system.dbms, snapshotExtraOf(doc), gone.locked ? undefined : gone.terms, confirm.policy), [items, system.dbms, doc, gone, confirm.policy]);
   // TP705f-01: 판정(std-align)에 쓰이는 문서 값 — 바뀌면 띠가 판정 머리를 다시 읽는다
   const bandSig = useMemo(
     () => JSON.stringify(items.entities.filter((e) => !e.ref).map((e) => [e.id, e.name, e.phys, e.attrs.map((a) => [a.id, a.name, a.phys, a.dom, a.type, a.len, a.scale])])),
@@ -1525,6 +1531,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
               items,
               dbms: system.dbms,
               base: snapshotExtraOf(doc),
+              policy: confirm.policy,
               inView: (id) => shown.entities.some((e) => e.id === id),
               showAll: () => G.g.setView(ed.ALL_VIEW),
               select,

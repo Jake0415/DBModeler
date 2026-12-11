@@ -132,8 +132,8 @@ describe('도메인 폼 — 논리 타입', () => {
     const types = [{ ab: 'JS', name: 'JSON', arg: '', kind: 'add', scope: 'ERP', status: '사용' }] as const;
     expect(typeLabel(types[0], () => '통합ERP')).toBe('JSON · JS (추가 · 통합ERP 전용)');
     expect(typeSpec('JS', types, () => '통합ERP')).toMatchObject({ lenOn: false, help: '통합ERP 전용 타입 — 이 도메인도 그 시스템 전용' });
-    expect(domainName({ cls: '코드', type: 'JS', len: '', scale: '' }, types)).toBe('코드JS');
+    expect(domainName({ cls: '코드', type: 'JS', len: '', scale: '' }, undefined, types)).toBe('코드JS');
     // 모르는 타입은 길이 탓으로 돌리지 않는다
-    expect(domainRow({ group: '코드', cls: '코드', type: 'QQ', len: '', scale: '', allow: '', sec: '', desc: '' }, types)).toEqual({ error: '논리 타입을 고르세요', field: 'dm-type' });
+    expect(domainRow({ group: '코드', cls: '코드', type: 'QQ', len: '', scale: '', allow: '', sec: '', desc: '' }, undefined, types)).toEqual({ error: '논리 타입을 고르세요', field: 'dm-type' });
   });
 });

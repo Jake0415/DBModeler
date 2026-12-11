@@ -2,17 +2,22 @@
  * 참조 엔터티(DG-R01 참조 몫 · T-P2-406c · G6F08) — 노드 태그 ‘<원본 영역> v<n> · 참조’(180) · 선택하면 안내 띠 + [원본 열기](248).
  * - 원본 판 = 문서 EntityRef.ver(602m). 원본 영역의 마지막 확정본(modelVersionsList.latestConfirmed — 601)이 더 새것이면
  *   태그 ‘· 원본 v<m> 확정 — 갱신’ · 패널 띠 경고 + [원본 v<m>로 갱신](편집할 수 있을 때만 — 목업 panel 1225 · refreshRef 3215).
- * - 갱신: collab 쓰기 검증이 참조 사본 고침을 막는다(collab doc-ctl trial이 newIssuesSince에 refSources를 넘기지 않아 ‘ref-modified’ — 보내면 탭이 읽기 전용이 됨). 서버가 근거를 넘길 때까지
- *   [원본 v<m>로 갱신]은 이유 토스트만 띄운다(G6F08 보고 — 계약 공백). 이미 같은 판이면 목업 문구 ‘이미 원본 v<m> 확정본과 같습니다’.
+ * - 갱신(T-P3-042): 원본의 마지막 확정본 사본을 읽어 model-doc refreshRefCopy로 통째 바꾼다(서버가 같은 확정본과 견줘 받는다 — T-P3-041).
+ *   되돌리기 대상이 아니다(F-1144 — 출처 REF_REFRESH, 토스트에 [실행 취소] 없음).
  * - 참조 해제(217)는 406 엔터티 지움 창이 ‘참조 해제’로 나온다.
  */
 import { Link } from 'react-router';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import type { ApiClient, Area } from '@neodb/api-client';
-import type { AttrInput, EntityRef, EntitySnap } from '@neodb/model-doc';
+import type * as Y from 'yjs';
+import { liveItems, refreshRefCopy, type EntityRef, type EntitySnap, type RefSourceAttr } from '@neodb/model-doc';
 import { useApi } from '../../../context';
+import { failureText } from '../../../session/failure';
+import { getSnapshot } from '../../model-confirm/modelVersionsPort';
 import type { ModelCtx } from '../registry';
 import { useAreas } from '../../system/useCatalog';
+import { REF_REFRESH } from '../collabPort';
+import { physFkMissing } from '../phys/physView';
 import { live } from '../relations/relStore';
 
 export const selectedRef = (ctx: ModelCtx): EntitySnap | null => {
@@ -61,26 +66,63 @@ export function RefTag({ e }: { e: EntitySnap }) {
 const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : d);
 const numOrNull = (v: unknown): number | null => (typeof v === 'number' ? v : null);
 
-/** 원본 확정본 사본에서 그 엔터티(속성 포함) — 없으면 null */
-export function refSource(body: Record<string, unknown>, id: string): { name: string; phys: string; attrs: Array<AttrInput & { id: string }> } | null {
+/** 원본 확정본 사본에서 그 엔터티(속성 포함) — 없거나 원본도 참조 사본이면 null. 서버(collab sourceEntity)가 읽는 칸과 같아야 한다 */
+export function refSource(body: Record<string, unknown>, id: string): { name: string; phys: string; desc: string; attrs: Array<RefSourceAttr & { id: string }> } | null {
   const ents = Array.isArray(body.entities) ? (body.entities as Array<Record<string, unknown>>) : [];
   const e = ents.find((x) => x.id === id);
-  if (!e) return null;
+  if (!e || e.ref) return null;
   const attrs = (Array.isArray(e.attrs) ? (e.attrs as Array<Record<string, unknown>>) : []).map((a) => ({
     id: str(a.id), name: str(a.name), phys: str(a.phys), type: typeof a.type === 'string' ? a.type : null, len: numOrNull(a.len), scale: numOrNull(a.scale),
     pk: a.pk === true, nn: a.nn === true, dom: typeof a.dom === 'string' ? a.dom : null, desc: str(a.desc),
+    ...(typeof a.defaultValue === 'string' ? { defaultValue: a.defaultValue } : {}),
   }));
-  return { name: str(e.name), phys: str(e.phys), attrs };
+  return { name: str(e.name), phys: str(e.phys), desc: str(e.desc), attrs };
 }
 
-/** 패널 안 참조 띠(248 · 249 — 목업 panel 1225 ~ 1227) */
-export const REF_UP_BLOCKED = '참조 사본은 이 영역에서 바꿀 수 없어 갱신하지 않았습니다 — 원본 열기로 새 확정본을 확인하세요';
-/** [원본 v<m>로 갱신] · 트리 ‘갱신’ 한 동작(BH-model-249 · 407) — 편집 판정은 부르는 쪽이 먼저 */
-export function refreshRef(ref: EntityRef, latest: number | null, toast: (text: string, type: 'info') => void): void {
-  if (latest === null || (ref.ver ?? 0) >= latest) return toast(`이미 원본 v${latest ?? ref.ver ?? '?'} 확정본과 같습니다`, 'info');
-  toast(REF_UP_BLOCKED, 'info');
+const IF_GONE = ' — 원본에서 지워졌다면 [참조 해제]를 검토하세요';
+/**
+ * [원본 v<m>로 갱신] · 트리 ‘갱신’ 한 동작(BH-model-249 · 407 — 목업 refreshRef 3238 ~ 3248). 편집 판정은 부르는 쪽이 먼저 하고,
+ * 원본을 읽는 사이 막힐 수 있으므로 쓰기 직전에 guard로 다시 본다. src = 원본 영역 이름.
+ */
+export async function refreshRef(o: {
+  api: ApiClient;
+  doc: Y.Doc;
+  eid: string;
+  me: string;
+  src: string;
+  toast: (text: string, type: 'success' | 'info' | 'danger') => void;
+  guard: () => boolean;
+}): Promise<void> {
+  const find = () => liveItems(o.doc).entities.find((e) => e.id === o.eid);
+  const ref = find()?.ref;
+  if (!ref) return;
+  const vs = await o.api.call('modelVersionsList', { path: { areaId: ref.area } }).catch(() => undefined);
+  if (!vs?.ok) return o.toast(failureText('참조를 갱신', vs?.error), 'danger');
+  const ver = vs.data.latestConfirmed;
+  if (ver === null) return o.toast(`${o.src}에는 아직 확정본이 없어 참조할 수 없습니다 — 원본이 확정된 뒤 참조합니다${IF_GONE}`, 'danger');
+  if ((ref.ver ?? 0) >= ver) return o.toast(`이미 원본 v${ver} 확정본과 같습니다`, 'info');
+  const snap = await getSnapshot(o.api, ref.area, ver).catch(() => undefined);
+  if (!snap?.ok) return o.toast(failureText('참조를 갱신', snap?.error), 'danger');
+  const entity = refSource(snap.data.body, ref.id);
+  if (!entity) return o.toast(`${o.src} v${ver} 확정본에 이 엔터티가 없습니다 — 작업 중에 새로 만든 엔터티는 확정된 뒤 참조할 수 있습니다${IF_GONE}`, 'danger');
+  const before = find();
+  if (!before?.ref || !o.guard()) return;
+  const r = refreshRefCopy(o.doc, o.eid, { area: ref.area, id: ref.id, ver, entity }, { by: o.me }, REF_REFRESH);
+  if (!r.ok) {
+    if (r.reason === 'not-newer') o.toast(`이미 원본 v${before.ref.ver ?? ver} 확정본과 같습니다`, 'info');
+    return;
+  }
+  const items = liveItems(o.doc);
+  const after = items.entities.find((e) => e.id === o.eid)!;
+  const pkOf = (e: EntitySnap) => e.attrs.filter((a) => a.pk).map((a) => a.phys).join(',');
+  const pkChg = pkOf(before) !== pkOf(after);
+  const miss = pkChg ? items.relations.filter((x) => x.from === o.eid && x.kind !== 'mn' && !x.noFk && physFkMissing(items, x) !== null).length : 0;
+  const pkText = pkChg ? ` · 원본 PK가 바뀌었습니다${miss ? ` — 자식 FK ${miss}건이 누락이 됐으니 [FK 만들기]로 맞추세요` : ''}` : '';
+  o.toast(`‘${after.name}’ 참조를 v${before.ref.ver ?? '?'} → v${ver} 확정본으로 갱신했습니다${pkText}`, miss ? 'danger' : 'success');
 }
+/** 패널 안 참조 띠(248 · 249 — 목업 panel 1225 ~ 1227) */
 export function RefPanelBanner({ ctx, e }: { ctx: ModelCtx; e: EntitySnap }) {
+  const api = useApi();
   const areas = useAreas(ctx.system.code).data;
   const latest = useLatestConfirmed(e.ref?.area ?? null);
   if (!e.ref) return null;
@@ -90,7 +132,7 @@ export function RefPanelBanner({ ctx, e }: { ctx: ModelCtx; e: EntitySnap }) {
   const canEdit = ctx.access.state === 'show';
   const refresh = () => {
     if (!ctx.actions.guard()) return;
-    refreshRef(ref, latest, ctx.actions.toast);
+    void refreshRef({ api, doc: ctx.doc, eid: e.id, me: ctx.me.id, src, toast: ctx.actions.toast, guard: ctx.actions.guard });
   };
   return (
     <div className={`banner${st ? ' warning' : ''} u-mb-12`} id="rp-ref">

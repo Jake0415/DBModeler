@@ -155,6 +155,9 @@ export const words = dict.table(
   (t) => [...itemExtras('words', t), scopeCheck('words', t)],
 );
 
+/** 개인정보 구분 — @neodb/domain PRIVACY_KINDS와 같다(시험이 확인) */
+export const PRIVACY_KINDS_DB = ['none', 'general', 'unique', 'sensitive'] as const;
+
 export const domains = dict.table(
   'domains',
   {
@@ -175,12 +178,17 @@ export const domains = dict.table(
     protectLevel: text('protect_level'),
     encrypted: boolean('encrypted').notNull().default(false),
     encryptMethod: text('encrypt_method'),
+    /** 개인정보 구분(T-P3-801 · 0032) · 법정 근거 — personal은 구분에서 정해진다(트리거 domains_privacy_sync가 맞추고 domains_privacy_ck가 지킨다). 값 = @neodb/domain PRIVACY_KINDS */
+    privacyKind: text('privacy_kind', { enum: PRIVACY_KINDS_DB }).notNull().default('none'),
+    privacyBasis: text('privacy_basis'),
   },
   (t) => [
     ...itemExtras('domains', t),
     scopeCheck('domains', t),
     check('domains_len_ck', sql`(${t.length} is null or ${t.length} > 0) and (${t.scale} is null or ${t.scale} >= 0)`),
     check('domains_encrypt_ck', sql`${t.encrypted} or ${t.encryptMethod} is null`),
+    check('domains_privacy_ck', sql`${t.privacyKind} in ('none', 'general', 'unique', 'sensitive') and ${t.personal} = (${t.privacyKind} <> 'none')`),
+    check('domains_privacy_basis_ck', sql`char_length(${t.privacyBasis}) between 1 and 500`),
   ],
 );
 

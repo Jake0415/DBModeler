@@ -11,12 +11,12 @@ import ExcelJS from 'exceljs';
 import { and, asc, eq } from 'drizzle-orm';
 import type pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { schema, type Db } from '@neodb/db';
+import { readTypeRuleVer, schema, type Db } from '@neodb/db';
 import type { Browser } from 'playwright-core';
 import {
   ERD_RENDER_DEFAULTS, ERD_RENDER_NONCE_BYTES, EXPORT_FORMATS, exportKindSpec, type ErdRenderMeta, type ErdRenderOptions, type ExportFormat, type LogicalType,
 } from '@neodb/domain';
-import { physType } from '@neodb/rules';
+import { logicalTypeOf, physType } from '@neodb/rules';
 import {
   changeLogSheets, complianceSheets, modelReviewSheets, pickModel, piiSheets, sheetsHtml, termUsageSheets, writeSheetsXlsx, type GenCtx, type GenModel, type OutSheet,
 } from './generators.js';
@@ -25,6 +25,7 @@ import { defineJob, type JobDefinition } from '../jobs/registry.js';
 import { putJobDone } from '../notify/job-done.js';
 import { keyPath } from '../intake/read-model-def.js';
 import { systemTypeMap } from '../intake/plan-context.js';
+import { checkPolicyAt } from '../judge/policy.js';
 
 export const TABLE_DEF_JOB = 'outputs.table_def';
 /** 안전망 — 알림을 놓쳐도 1분 안에 */
@@ -70,7 +71,7 @@ export function tableDefSheets(model: TableDefModel, c: TableDefCtx): TableSheet
   return ents.map((e) => ({
     name: sheetName(e.phys, e.name, taken), entityId: e.id, phys: e.phys, logical: e.name, desc: e.desc ?? '',
     rows: (e.attrs ?? []).filter((a) => !a.del).map((a) => {
-      const lt = a.type ? c.types.find((t) => t.ab === a.type) : undefined;
+      const lt = a.type ? logicalTypeOf(c.types, a.type) : undefined; // 옮긴 축약명이면 새 타입(D-110)
       const ty = lt ? physType(lt, a.len, a.scale, c.dbms, sys).type : null;
       return [
         a.phys || '—', a.name, ty ?? (a.type ? `${a.type}${a.len != null ? `(${a.len}${a.scale != null ? `,${a.scale}` : ''})` : ''}` : '—'),
@@ -126,7 +127,7 @@ const poolOf = (d: TableDefDeps): pg.Pool => {
 async function logicalTypes(db: Db): Promise<LogicalType[]> {
   return (await db.select().from(LT).orderBy(asc(LT.ab))).map((r) => ({
     ab: r.ab, name: r.name, arg: r.arg, kind: r.kind, scope: r.scope, status: r.status, ...(r.dbms ? { dbms: r.dbms } : {}),
-    ...(r.phys ? { phys: r.phys as LogicalType['phys'] } : {}), description: r.description,
+    ...(r.phys ? { phys: r.phys as LogicalType['phys'] } : {}), description: r.description, ...(r.movedTo ? { movedTo: r.movedTo } : {}),
   })) as LogicalType[];
 }
 
@@ -262,20 +263,22 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
   const file = keyPath(d.filesDir, key);
   const tmp = `${file}.part`;
   try {
-    const [s] = await d.db.select({ body: SNAP.body, hash: SNAP.hash }).from(SNAP).where(eq(SNAP.id, row.snapshotId));
+    const [s] = await d.db.select({ body: SNAP.body, hash: SNAP.hash, checkVer: SNAP.checkVer }).from(SNAP).where(eq(SNAP.id, row.snapshotId));
     if (!s || s.hash !== row.snapshotHash) throw new Error('산출물의 스냅샷을 읽을 수 없습니다');
     const [sys] = await d.db.select({ name: SYS.name }).from(SYS).where(eq(SYS.code, row.systemCode));
     const [types, tm, doms] = await Promise.all([
       logicalTypes(d.db), systemTypeMap(d.db, row.systemCode, row.dbms),
       d.db.select({ id: DOM.id, name: DOM.name, personal: DOM.personal, encrypted: DOM.encrypted, encryptMethod: DOM.encryptMethod }).from(DOM),
     ]);
-    // TP2702-06 — 타입이 들어가는 산출물(입력 dbms): 행에 적힌 판 = 지금 타입 매핑 판이어야 그 판으로 만든 것이다. 그사이 바뀌었으면 failed(다시 만들기)
-    const applied = tm.rev ?? 0;
+    // TP2702-06 — 타입이 들어가는 산출물(입력 dbms): 행에 적힌 판 = 지금 기관의 타입 규칙 판(D-110 3)이어야 그 판으로 만든 것이다. 그사이 바뀌었으면 failed(다시 만들기)
+    // 규칙을 읽은 뒤에 본다 — 판은 오르기만 하므로 지금도 같으면 읽은 규칙이 그 판의 것이다
+    const applied = await readTypeRuleVer(d.db);
     if (spec.inputs.includes('dbms') && applied !== row.typeRulesVer) throw new Error(`타입 규칙 판이 바뀌었습니다(행 ${row.typeRulesVer} · 지금 ${applied}) — 다시 만드세요`);
     const domName = new Map(doms.flatMap((x) => [[x.id, x.name] as const, [x.name, x.name] as const]));
     const both = (f: (x: (typeof doms)[number]) => boolean) => new Set(doms.filter(f).flatMap((x) => [x.id, x.name]));
     const ctx: GenCtx = { dbms: row.dbms, domainName: (x) => domName.get(x) ?? null, personal: both((x) => x.personal),
-      encrypted: new Map(doms.filter((x) => x.encrypted).flatMap((x) => [[x.id, x.encryptMethod] as const, [x.name, x.encryptMethod] as const])) };
+      encrypted: new Map(doms.filter((x) => x.encrypted).flatMap((x) => [[x.id, x.encryptMethod] as const, [x.name, x.encryptMethod] as const])),
+      policy: await checkPolicyAt(d.db, s?.checkVer) };
     const ids = row.entityIds.length ? row.entityIds : null;
     const full = genModelOf(s.body as Record<string, unknown>);
     const model = pickModel(full, ids);

@@ -150,8 +150,10 @@ export function sessionName(areaId: string, ver: number): string {
 
 /** 이 탭의 편집 표시(Y 트랜잭션 origin) — 되돌리기는 이것만 따라간다(사용자별 되돌리기) */
 export const LOCAL: { readonly tab: string } = { tab: 'local' };
+/** 이 탭의 참조 사본 갱신(T-P3-042 · F-1144) — 내 편집이지만 되돌리기는 따라가지 않는다(옛 판으로 되돌리면 서버가 ref-modified로 거절해 탭이 읽기 전용이 된다) */
+export const REF_REFRESH: { readonly tab: string } = { tab: 'ref-refresh' };
 /** 이 탭의 편집(되돌리기 포함)인가 — transactAtomic이 갱신을 적용해 쓰므로 tx.local로는 알 수 없다 */
-export const isMine = (origin: unknown): boolean => origin === LOCAL || origin instanceof Y.UndoManager;
+export const isMine = (origin: unknown): boolean => origin === LOCAL || origin === REF_REFRESH || origin instanceof Y.UndoManager;
 /** 다른 접속자의 편집(시험 · 흉내) */
 export const REMOTE: { readonly tab: string } = { tab: 'remote' };
 

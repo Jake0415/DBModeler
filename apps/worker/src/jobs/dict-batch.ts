@@ -1,4 +1,4 @@
-// 사전 엑셀 일괄 검증 작업(T-P3-102) — outbox `intake.read`(payload { dictBatchId }) → pg-boss `intake.dict_batch`(singletonKey = 묶음 id) →
+// 사전 엑셀 일괄 검증 작업(T-P3-102) — outbox `intake.read`(payload { dictBatchId }) → pg-boss `intake.dict_batch`(singletonKey = 묶음 id + 회차) →
 //   ① 1차 읽기(스트리밍): 머리글 매핑(rules mapHeaders · domain DICT_BATCH_HEADER_SPECS, 사용자 선택 overrides) · 데이터 행 수(상한 — F-418 데이터 행 기준) ·
 //      서명이 맞는 숨김 항목 ID의 처음 두 행(X-DUPID 색인). 행 배열을 들고 있지 않는다.
 //   ② 기준본 = 업로드 값, 비었거나 다르면 서명이 맞는 _bl(서버 기록 확인). 판정 문맥 한 번 · 한 스냅샷(dict-batch-ctx REPEATABLE READ) — 사전 색인 · 결재 중 · 수정 예약 · 코드 · 기준본.
@@ -140,11 +140,12 @@ async function pickBaseline(db: Db, kind: DictBatchKindR, upload: string | null,
 
 /**
  * 묶음 하나 검증. reading이 아니면 skipped. 파일 오류 = failed. lastTry = 재시도를 다 쓴 시도(예상 밖 오류도 failed로 닫는다).
+ * rev = 작업이 맡은 회차 — 묶음이 다른 회차면 skipped(앞 회차의 재시도가 새 회차를 돌리거나 실패로 닫지 않게).
  */
-export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { signal?: AbortSignal; lastTry?: boolean } = {}): Promise<DictBatchOutcome> {
+export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { signal?: AbortSignal; lastTry?: boolean; rev?: number } = {}): Promise<DictBatchOutcome> {
   const { db } = deps;
   const [b] = await db.select().from(B).where(sql`${B.id} = ${batchId}`);
-  if (!b || b.status !== 'reading') return 'skipped';
+  if (!b || b.status !== 'reading' || (o.rev !== undefined && Number(b.rev) !== o.rev)) return 'skipped';
   const limits = deps.limits ?? DICT_BATCH_LIMITS;
   const now = deps.now ?? Date.now;
   const every = deps.progressEvery ?? { ms: 1000, pct: 5 };
@@ -152,6 +153,12 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
   const kind = b.kind as DictBatchKindR;
   const spec = DICT_BATCH_HEADER_SPECS[kind];
   const t0 = now();
+  /** 검증 중 취소 확인(T-P3-117) — 묶음이 더는 reading이 아니면 멈춘다. 판정 트랜잭션 안이면 넣은 행이 모두 되돌려진다 */
+  const stillReading = async (q: Db | DbTx): Promise<void> => {
+    const [x] = (await q.execute(sql`select status from intake.dict_batches where id = ${batchId}`)).rows as Array<{ status: string }>;
+    if (x?.status !== 'reading') throw new NotReading();
+  };
+  let checkedAt = t0;
   try {
     const carried = b.parentId != null;
     const file = keyPath(deps.filesDir, b.fileKey);
@@ -166,7 +173,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
     if (carried) {
       const ids = (await db.execute(sql`select n, r, item_id from intake.dict_batch_rows where batch_id = ${batchId} and st <> 'missing' order by n`)).rows as Array<{ n: number; r: number | null; item_id: string | null }>;
       total = ids.length;
-      for (const x of ids) if (x.item_id) dup.add(x.item_id, x.n, x.r);
+      if (kind !== 'code') for (const x of ids) if (x.item_id) dup.add(x.item_id, x.n, x.r);
       const [m] = (await db.execute(sql`select count(*)::int as c from intake.dict_batch_rows where batch_id = ${batchId} and st = 'missing'`)).rows as Array<{ c: number }>;
       keptMissing = m?.c ?? 0;
     } else {
@@ -187,7 +194,11 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
         total += 1;
         const picked = pickRow(r.cells, map);
         const h = trustedHidden(picked, deps.sigKey);
-        if (h.itemId) { dup.add(h.itemId, total, r.n); fileBls.add((picked._bl ?? '').trim()); }
+        // 코드값 행의 항목 ID는 코드 그룹 ID — 한 그룹의 행이 모두 같으므로 겹침(X-DUPID)으로 모으지 않는다(T-P3-117). 같은 값은 CV-DUP가 잡는다
+        if (h.itemId) { if (kind !== 'code') dup.add(h.itemId, total, r.n); fileBls.add((picked._bl ?? '').trim()); }
+        if (now() - checkedAt < 1000) return;
+        checkedAt = now();
+        return stillReading(db);
       });
       if (!map) throw new BatchFail('HEADER_MISSING', fill(IMPORT_ISSUE_CODES.HEADER_MISSING.msg, { label: (spec.labels as Record<string, string>)[spec.required[0]!] ?? '' }));
       hm = map as HeaderMap;
@@ -195,6 +206,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
         throw new BatchFail('FILE_TOO_MANY_ROWS', fill(IMPORT_ISSUE_CODES.FILE_TOO_MANY_ROWS.msg, { rows: total.toLocaleString('en-US'), size: `${(Number(b.fileBytes) / MB).toFixed(1)}MB` }));
       }
     }
+    await stillReading(db);
     const readMs = now() - t0;
 
     // ② 기준본(TP3102-02) · 문맥(한 스냅샷 — TP3102-04) · 이어 받을 사용자 입력
@@ -239,6 +251,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
         const out = buf;
         buf = [];
         await insertRows(tx, out);
+        await stillReading(tx);
         const pct = total ? Math.floor((n / total) * 100) : 100;
         if (force || (pct - lastPct >= every.pct && now() - lastAt >= every.ms)) {
           lastPct = pct; lastAt = now(); writes += 1;
@@ -322,6 +335,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
     deps.log?.info('사전 엑셀 일괄 검증', { batchId, kind, rows: total, missing: counts.missing, holds: holds.length, readMs, totalMs: now() - t0, progressWrites: writes });
     return done ? 'ready' : 'skipped';
   } catch (e) {
+    if (e instanceof NotReading) return 'skipped';
     if (e instanceof BatchFail) {
       deps.log?.warn('사전 엑셀 일괄 — 파일 오류', { batchId, code: e.code });
       return (await markFailed(db, batchId, e)) ? 'failed' : 'skipped';
@@ -346,25 +360,29 @@ export function createDictBatchDbs(url: string, concurrency: number): { db: Db; 
   return { db: run.db, progressDb: progress.db, end: async () => { await Promise.all([run.pool.end(), progress.pool.end()]); } };
 }
 
-export interface DictBatchJobData { batchId: string }
+/** rev = 이 검증 회차(묶음을 reading으로 바꾼 rev — reading인 동안 바뀌지 않는다) */
+export interface DictBatchJobData { batchId: string; rev: number }
 
-/** 작업 정의 — 시간 제한 = 읽기 두 번(readMs × 2) + 여유 60초, 재시도 1, 업무 키 = 묶음 id */
+/**
+ * 작업 정의 — 시간 제한 = 읽기 두 번(readMs × 2) + 여유 60초, 재시도 1, 업무 키 = 묶음 id + 회차.
+ * 회차를 넣는 이유(T-P3-302 수정 2 · 04): 마감 직후 보류 해제가 다시 검증을 요청하면 앞 회차 작업이 아직 실행 중이라, 묶음 id만으로는 다음 회차가 억제되고 묶음이 reading에 남는다.
+ */
 export function createDictBatchJob(getDeps: () => DictBatchDeps, limits: DictBatchLimits = DICT_BATCH_LIMITS): JobDefinition<DictBatchJobData> {
   return defineJob<DictBatchJobData>({
     name: DICT_BATCH_JOB,
     timeoutSec: Math.ceil((limits.readMs * 2) / 1000) + 60,
     retry: { limit: 1, delaySec: 10, backoff: false },
-    dedupeKey: (d) => d.batchId,
+    dedupeKey: (d) => `${d.batchId}:${d.rev}`,
     handler: async (data, ctx) => {
-      await runDictBatch(getDeps(), data.batchId, { signal: ctx.signal, lastTry: ctx.retryCount >= 1 });
+      await runDictBatch(getDeps(), data.batchId, { signal: ctx.signal, lastTry: ctx.retryCount >= 1, rev: data.rev });
     },
   });
 }
 
-/** outbox `intake.read`의 사전 일괄 갈래 — 묶음이 reading일 때만 작업을 넣는다(singletonKey = 묶음 id, 멱등) */
+/** outbox `intake.read`의 사전 일괄 갈래 — 묶음이 reading일 때만 지금 회차의 작업을 넣는다(singletonKey = 묶음 id + 회차, 멱등) */
 export async function enqueueDictBatch(db: Db, sender: JobSender, job: JobDefinition<DictBatchJobData>, batchId: string): Promise<boolean> {
-  const [b] = (await db.execute(sql`select status from intake.dict_batches where id = ${batchId}`)).rows as Array<{ status: string }>;
+  const [b] = (await db.execute(sql`select status, rev from intake.dict_batches where id = ${batchId}`)).rows as Array<{ status: string; rev: string }>;
   if (!b || b.status !== 'reading') return false;
-  await sendJob(sender, job, { batchId });
+  await sendJob(sender, job, { batchId, rev: Number(b.rev) });
   return true;
 }

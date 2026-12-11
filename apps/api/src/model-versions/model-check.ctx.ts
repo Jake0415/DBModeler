@@ -1,6 +1,6 @@
 import { readCandWords, readJudgeDictRows, readPhysBasis, type DbTx } from '@neodb/db';
 import {
-  APPROVAL_SUBMIT_META_VER, MODEL_CHECK_GROUPS, defaultCheckPolicy, isSnapshotHash,
+  APPROVAL_SUBMIT_META_VER, MODEL_CHECK_GROUPS, isSnapshotHash,
   type ApprovalExItem, type ApprovalModelCheckAt, type ApprovalLinkedReqAt, type ApprovalModelSubmitMeta, type CheckPolicy, type Dbms, type PhysBasisInfo,
 } from '@neodb/domain';
 import {
@@ -19,7 +19,7 @@ import { isPhysBasis, toDdlExtra } from '@neodb/model-doc';
  *  - 열린 신청: 결재 중 사전 문서의 반려되지 않은 추가 항목(단어 · 용어 · 엔터티 용어) — 판정 입력이라 문서 번호는 싣지 않는다(doc null).
  *  - 연결 신청 문서(extra.attrs[id].reqDoc · extra.entities[id].reqDoc): 사전 신청 문서만 — 단계 + 용어 · 엔터티 용어 추가 항목(종류 · 이름) + 항목별 반려된 이름.
  *  - 연결 용어(extra term): 이름이 같은 용어와 함께 id로도 읽는다(worker loadJudgeInput과 같은 규칙 — 표시 ok 확인은 rules stdJudge, TP2602s-03).
- *  - 검수 기준: 사본의 check_ver 판(지금 판은 defaultCheckPolicy v3 하나 — 다른 판이면 기본값으로 계산하고 exact false).
+ *  - 검수 기준: 부르는 쪽이 넘긴다(rules-policy/policy-read) — 신청 검증은 지금 판, 승인 재검사는 사본의 check_ver 판.
  *  - 물리 기준(phys): 본문 pm이 가리키는 마지막 [물리에 반영] 저장본(physModelFor — F-481 · F-689). 반영한 적이 없으면 null(sync 0건 · syncBasis none).
  */
 type Q = Db | DbTx;
@@ -50,11 +50,6 @@ export function mergeExtra(base: DdlExtra | undefined, doc: DdlExtra): DdlExtra 
     if (Object.keys(sec).length) out[k] = sec;
   }
   return Object.keys(out).length ? (out as DdlExtra) : undefined;
-}
-/** 검수 기준 판 → 정책. 저장된 판은 지금 하나(v3) — 다른 판이면 기본값 + exact false(보고용) */
-export function policyForCheckVer(ver: number | null | undefined): { policy: CheckPolicy; exact: boolean } {
-  const p = defaultCheckPolicy();
-  return { policy: p, exact: ver == null || ver === p.ver };
 }
 
 /** 판정 입력 — worker(judge/context loadJudgeInput)와 같은 공용 함수(F-558). terms = 용어 · 엔터티 용어(stdJudge entityTerms) */

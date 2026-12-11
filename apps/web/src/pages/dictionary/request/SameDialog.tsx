@@ -6,7 +6,8 @@ import { FormDialog } from '../../system/FormDialog';
 import { sameCurOf, sameFieldsOf } from './change';
 import { SAME_MODES, samePreview, type SameMode } from './same';
 import { DimButton } from './RequestPanel';
-import { DEFAULT_CHECK, blocking, rulesCheckPort, type DictCheckPort } from './check';
+import { useCheckPolicy } from '../../rules/policyPort';
+import { blocking, rulesCheckPort, type DictCheckPort } from './check';
 import { useDictCtx } from './ctx';
 import { FIELD_KEY } from './submit';
 
@@ -27,7 +28,8 @@ export function SameDialog(props: { items: Array<{ it: DictSearchItem; d: DictIt
   const [v, setV] = useState('');
   // TPG6F34-04: 바뀐 값은 사전 문맥(동명 · 약어 겹침 — 자기 자신 제외)으로도 대조한다(목업 samePrev 749 ~ 755 checkItem(…, { self })). 문맥을 못 읽으면 칸 규칙만
   const dctx = useDictCtx();
-  const port = useMemo(() => (dctx ? rulesCheckPort(dctx) : DEFAULT_CHECK), [dctx]);
+  const saved = useCheckPolicy();
+  const port = useMemo(() => rulesCheckPort(dctx, saved), [dctx, saved]);
   const dByKey = useMemo(() => new Map(props.items.map(({ it, d }) => [it.id, d])), [props.items]);
   const all = useMemo(() => samePreview(props.items.map(({ it, d }) => ({ id: it.id, name: it.name, cur: sameCurOf(d, f), it })), m, find, v).map((x) => ({ ...x, bad: sameProblems(port, x.it, dByKey.get(x.it.id)!, f, x.cur, x.next) })), [props.items, port, dByKey, f, m, find, v]);
   const prev = all.filter((x) => !x.bad.length);

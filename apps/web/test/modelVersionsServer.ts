@@ -4,7 +4,7 @@
 // 사본 · 항목의 열람은 계약(modelVersionsGetSnapshot 설명)대로 연결 문서를 따른다 — 확정본은 조회 범위 안 누구나(문서 링크가 없어도), 그 밖은 연결 문서를 볼 수 있을 때만.
 // 그 밖의 경로는 fallback(예: fakeAppr 결재 서버)으로 넘긴다.
 import type { ApprovalDetail, Me } from '@neodb/api-client';
-import type { ModelSnapshotMeta } from '@neodb/domain';
+import { defaultPolicyBody, type ModelSnapshotMeta } from '@neodb/domain';
 import type { ModelSnapshot, ModelVersionSummary, SnapshotItemRow } from '../src/pages/model-confirm/modelVersionsPort';
 import type { Responder } from './render';
 
@@ -147,6 +147,8 @@ export function fakeVersions(me: Me | null, o: Partial<Pick<FakeVersions, 'versi
       const record = () => f.sent.push({ url, method, body: b, headers });
       /** 계약: 확정본 = 조회 범위 안 누구나, 결재 중 · 반려 · 회수 사본 = 연결 문서를 볼 수 있는 사람만(문서가 이 서버에 없으면 결재 서버가 보여 주는 문서) */
       const seeSnap = (sn: ModelSnapshot) => sn.kind === 'confirmed' || (f.docs.find((d) => d.doc.id === sn.docId)?.visible ?? true);
+      // 저장된 검수 기준(신청 직전에도 읽는다 — T-P3-304)
+      if (path === '/api/v1/rule-policy') return take('policy') ?? { status: 200, body: { ver: 3, at: null, by: null, body: defaultPolicyBody() } };
       if (path === '/api/v1/auth/me') return f.me ? { status: 200, body: f.me } : err(401, 'AUTH_REQUIRED', 'x');
       if (path === `/api/v1/systems/${f.system.code}` && method === 'GET') {
         record();

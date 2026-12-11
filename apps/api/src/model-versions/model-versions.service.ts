@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { and, eq, sql } from 'drizzle-orm';
-import { insertAudit, isOpenDocKeyConflict, schema, workColsOf, workOfRow, type DbTx } from '@neodb/db';
+import { insertAudit, isOpenDocKeyConflict, readTypeRuleVer, schema, workColsOf, workOfRow, type DbTx } from '@neodb/db';
 import {
-  ERRORS, apprDocKey, checkWorkSetBody, defaultCheckPolicy, freezeExpiresAt, freezeStateOf, modelFreezeTtlSec, notifyOutbox, snapHashLabel, workAuditAct,
+  ERRORS, apprDocKey, checkWorkSetBody, freezeExpiresAt, freezeStateOf, modelFreezeTtlSec, notifyOutbox, snapHashLabel, workAuditAct,
   type Actor, type AuditValues, type CcCandidateList, type ModelFreezeResult, type ModelNextVersionResult, type ModelSnapshotKind, type ModelSnapshotMeta,
   type ModelSubmitResult, type ModelUnfreezeReason, type ModelVersionState, type WorkState,
 } from '@neodb/domain';
@@ -14,9 +14,9 @@ import { AppError, fail } from '../common/errors.js';
 import { putOutbox } from '../common/outbox.js';
 import { loadDoc, loadHist, loadRulesCtx, nextApprDocId, toApprovalDoc } from '../approvals/approvals.sql.js';
 import { areaFor, type AreaInfo, type SystemInfo } from '../outputs/basis.js';
-import { appliedTypeRulesVer } from '../outputs/outputs.service.js';
 import { COLLAB_RPC, CollabRpcError, type CollabRpc } from './collab-rpc.client.js';
 import { blockedDetailOf, checkModelOf, physModelFor, runModelCheck, submitMetaOf, type ModelCheckRun } from './model-check.ctx.js';
+import { loadCheckPolicy } from '../rules-policy/policy-read.js';
 import { badFormat, encodeItemsCursor, parseItemsQuery, parseSnapshotQuery, parseSubmit, parseVer } from './model-versions-input.js';
 import {
   baseBody, docAtSeq, docsOfSnapshots, metaOf, notifyVersion, openModelDocId, snapRow, snapRowsByHash, snapRowsByIds, versionRow, versionRows, type SnapRow, type VersionRow,
@@ -29,7 +29,7 @@ import { WORK_ACTION, WORK_AUDIT_WHY, workSetOutcome } from './work-state.js';
 /** 쓰기 요청 출처 — 감사 IP · 세션 rev · 요청 id(collab RPC X-Request-Id) */
 export interface WriteOrigin { ip: string | null; rev: number | null; requestId: string }
 
-const MV = schema.modelVersions, SNAP = schema.snapshots, D = schema.documents, H = schema.docHistory, U = schema.users, TM = schema.typeMaps, AREA = schema.areas, SYS = schema.systems;
+const MV = schema.modelVersions, SNAP = schema.snapshots, D = schema.documents, H = schema.docHistory, U = schema.users, AREA = schema.areas, SYS = schema.systems;
 
 /**
  * 내부 고정 키(TP2602-02) — collab 고정 · DB freeze_key의 소유자 = 사용자 + 신청 시도. HTTP Idempotency-Key는 사용자별 범위라 원문을 그대로 쓰면
@@ -338,7 +338,7 @@ export class ModelVersionsService {
       record: (p, f) => this.recordFreeze(p, f),
       build: (p, f) => this.buildAt(p, f),
       check: async (p, _f, b) => {
-        const run = await runModelCheck(this.db, b.model, defaultCheckPolicy(), p.system.dbms, { phys: await physModelFor(this.db, p.area.id, b.body) });
+        const run = await runModelCheck(this.db, b.model, await loadCheckPolicy(this.db), p.system.dbms, { phys: await physModelFor(this.db, p.area.id, b.body) });
         return { detail: blockedDetailOf(run.result), stdJudged: run.result.stdJudged, run };
       },
       commit: (p, f, b, c) => this.commitSubmit(p, f, b, c),
@@ -488,10 +488,9 @@ export class ModelVersionsService {
         // 비교 기준 = 직전 확정본(작업 버전의 base_ver) 사본 해시
         const baseV = v.baseVer !== null ? await versionRow(tx, p.area.id, v.baseVer) : null;
         const baseS = baseV?.state === 'confirmed' && baseV.snapshotId ? await snapRow(tx, baseV.snapshotId) : null;
-        // 적용한 타입 규칙 판(TP2602-06) = 지금 시스템 타입 매핑 rev(저장한 매핑이 없으면 기본 규칙 0) — outputs appliedTypeRulesVer와 같은 규칙
-        const [tm] = await tx.select({ rev: TM.rev }).from(TM).where(eq(TM.systemCode, p.area.systemCode));
+        // 타입 규칙 판(T-P3-402 · D-110) = 지금 기관의 판(types.type_log) — 타입 · 매핑을 저장할 때마다 하나씩 오른다
         const [snap] = await tx.insert(SNAP).values({
-          areaId: p.area.id, ver: v.ver, hash: b.hash, body: b.body, seq: f.seq, typeRulesVer: appliedTypeRulesVer(tm ? Number(tm.rev) : null),
+          areaId: p.area.id, ver: v.ver, hash: b.hash, body: b.body, seq: f.seq, typeRulesVer: await readTypeRuleVer(tx),
           namingTemplateId: p.system.namingTemplateId, namingTemplateVer: p.system.namingTemplateVer, schemaName: sysNow?.schemaName ?? p.system.schemaName,
           baseVer: baseS ? baseS.ver : null, baseHash: baseS ? baseS.hash : null, origin: 'submit', checkVer: c.run.policy.ver, by: me.id,
         }).returning({ id: SNAP.id });

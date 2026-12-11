@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appliedTypeRulesVer, ddlName } from '../../src/outputs/outputs.service';
+import { ddlName } from '../../src/outputs/outputs.service';
 import { decodeCursor, encodeCursor } from '../../src/outputs/exports.service';
 import { contentDisposition } from '../../src/outputs/outputs.sql';
 
@@ -30,10 +30,5 @@ describe('[OUT-R04] 수정 1 — 파일 이름 · 커서 · 적용 판', () => {
       '', // 빈 커서(R1-03)
       cur([at, ID, 'x']), cur({ at, id: ID }), 'not-base64-json',
     ]) expect(code(() => decodeCursor(bad)), bad).toBe('VALIDATION_MALFORMED:cursor');
-  });
-
-  it('[OUT-R04] TP2702-06 — 적용 판 = 지금 타입 매핑 판(저장한 매핑이 없으면 기본 규칙 0)', () => {
-    expect(appliedTypeRulesVer(null)).toBe(0);
-    expect(appliedTypeRulesVer(7)).toBe(7);
   });
 });

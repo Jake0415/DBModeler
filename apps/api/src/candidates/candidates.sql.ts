@@ -122,7 +122,7 @@ async function openRequestOf(db: Q, me: Actor, c: CandRow): Promise<{ docId: str
   const kinds: DictKind[] = c.kind === 'word' ? ['word'] : ['term', 'entity-term'];
   const rows = (await db.select({ docId: D.id, step: D.step, key: I.key, kind: I.kind, op: I.op, name: I.name, after: I.after, status: I.status }).from(I).innerJoin(D, eq(D.id, I.docId))
     .where(and(eq(D.type, 'dict'), inArray(D.step, [...APPR_REVIEW_STEPS]), inArray(I.kind, kinds), eq(I.op, 'add'), eq(I.status, 'pending'), sql`${norm(sql`${I.name}`)} = ${c.nameKey}`))
-    .orderBy(D.createdAt, D.id, I.seq)).filter((x) => x.docId !== c.docId && candLinkable(c, x.step, { kind: x.kind, op: x.op, name: requestItemName(x), status: x.status }));
+    .orderBy(D.createdAt, D.id, I.seq)).filter((x) => x.docId !== c.docId && x.kind !== 'class' && candLinkable(c, x.step, { kind: x.kind, op: x.op, name: requestItemName(x), status: x.status }));
   if (!rows.length) return null;
   const visible = await docsVisibleTo(db, me.id, rows.map((x) => x.docId));
   const hit = rows.find((x) => visible.get(x.docId));

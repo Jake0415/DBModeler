@@ -2,8 +2,8 @@
  * 신청 폼 입력 형식(PN-12 — 목업 dictionary.html add 581줄의 필수 · 길이 부분만) — 단어 · 도메인 · 용어 · 엔터티 용어.
  * 같은 이름 · 금칙어 · 약어 겹침 · 분해 미등록 단어 같은 규칙 검사는 rules checkItem(T-P2-201b) 몫 — 포트 check.ts(D-036)로 받는다.
  */
-import { DEFAULT_LOGICAL_TYPES, TYPE_SCOPE_COMMON, type LogicalType } from '@neodb/domain';
-import { physType } from '@neodb/rules';
+import { DEFAULT_LOGICAL_TYPES, TYPE_SCOPE_COMMON, type CheckPolicy, type LogicalType } from '@neodb/domain';
+import { physType, scaleSepOf } from '@neodb/rules';
 import { newRowKey, type BasketRow } from './basket';
 
 export type FormResult = { row: BasketRow } | { error: string; field: string };
@@ -108,8 +108,8 @@ export function domainPhys(vals: Readonly<Record<string, string>> | undefined): 
   return physType(ty, vals?.len ?? '', vals?.scale ?? '', 'PostgreSQL').type || '(매핑 없음)';
 }
 
-/** 도메인 이름 — 도메인분류 + 타입 축약 + 길이(,소수)(목업 dm-name). 길이가 틀리면 ‘—’ */
-export function domainName(f: { cls: string; type: string; len: string; scale: string }, types: readonly LogicalType[] = DOMAIN_TYPES): string {
+/** 도메인 이름 — 도메인분류 + 타입 축약 + 길이(,소수 — 기호는 검수 기준 pol의 소수점 기호)(목업 dm-name). 길이가 틀리면 ‘—’ */
+export function domainName(f: { cls: string; type: string; len: string; scale: string }, pol?: Pick<CheckPolicy, 'naming'>, types: readonly LogicalType[] = DOMAIN_TYPES): string {
   const ty = types.find((x) => x.ab === f.type);
   if (!ty) return '—';
   const len = t(f.len);
@@ -117,7 +117,7 @@ export function domainName(f: { cls: string; type: string; len: string; scale: s
   if (ty.arg === '') return `${t(f.cls)}${ty.ab}`;
   if (ty.arg === 'f') return isInt(len, 0) ? `${t(f.cls)}${ty.ab}${len}` : '—';
   if (!isInt(len, 1)) return '—';
-  if (ty.arg === 'p,s' && sc) return isInt(sc, 0) ? `${t(f.cls)}${ty.ab}${len},${sc}` : '—';
+  if (ty.arg === 'p,s' && sc) return isInt(sc, 0) ? `${t(f.cls)}${ty.ab}${len}${scaleSepOf(pol)}${sc}` : '—';
   return `${t(f.cls)}${ty.ab}${len}`;
 }
 
@@ -141,12 +141,12 @@ function typeError(ab: string, types: readonly LogicalType[], fits: readonly Log
   return fits.some((x) => x.ab === ab) ? null : `${ty.ab} ${ty.name}: 지금 시스템에서 쓸 수 없는 타입입니다 — 논리 타입을 다시 고르세요`;
 }
 /** types · sysName = 이름 · 규격을 풀 타입 목록 — 시스템 전용 타입이면 도메인도 그 시스템 전용이 된다(목업 799줄) */
-export function domainRow(f: DomainForm, types: readonly LogicalType[] = DOMAIN_TYPES, sysName: SysName = noName, fits: readonly LogicalType[] = types): FormResult {
+export function domainRow(f: DomainForm, pol?: Pick<CheckPolicy, 'naming'>, types: readonly LogicalType[] = DOMAIN_TYPES, sysName: SysName = noName, fits: readonly LogicalType[] = types): FormResult {
   if (!t(f.group)) return { error: '도메인 그룹을 입력하세요', field: 'dm-grp' };
   if (!t(f.cls)) return { error: '도메인분류를 입력하세요', field: 'dm-fw' };
   const bad = typeError(f.type, types, fits);
   if (bad) return { error: bad, field: 'dm-type' };
-  const name = domainName(f, types);
+  const name = domainName(f, pol, types);
   if (name === '—') return { error: '도메인 규격이 올바르지 않습니다 — 길이는 1 이상 정수', field: 'dm-len' };
   const sys = onlySystem(types.find((x) => x.ab === f.type));
   return {

@@ -63,8 +63,11 @@ export function policyBodyFrom(raw: unknown): PolicyBody {
   const body = defaultPolicyBody();
   const o = obj(raw);
   if (!o) return body;
-  if (o.schemaVersion === POLICY_SCHEMA_VERSION) merge(body as unknown as Raw, o);
-  else {
+  const lvl = obj(o.modelInput)?.privacyEnc; // 선택 칸 — 기본 본문에 없으므로 따로 옮긴다
+  if (o.schemaVersion === POLICY_SCHEMA_VERSION) {
+    merge(body as unknown as Raw, o);
+    if (oneOf(POLICY_LEVELS, lvl)) body.modelInput.privacyEnc = lvl as RuleLevel;
+  } else {
     if (o.wordAbbr) body.fields.word.abbr.max = Number(o.wordAbbr);
     if (obj(o.modelInput)) merge(body.modelInput as unknown as Raw, o.modelInput);
   }
@@ -158,10 +161,12 @@ function bodyBad(v: unknown): Find {
   if (!oneOf(POLICY_SCALE_SEPS, n.o.scaleSep)) return 'naming.scaleSep';
   for (const k of lvls) if (!oneOf(POLICY_LEVELS, n.o[k])) return `naming.${k}`;
 
-  const mi = keysOf(o.modelInput, 'modelInput', ['defEmpty', 'defShort', 'minLen']);
+  const hasEnc = !!obj(o.modelInput) && Object.hasOwn(o.modelInput as Raw, 'privacyEnc');
+  const mi = keysOf(o.modelInput, 'modelInput', ['defEmpty', 'defShort', 'minLen', ...(hasEnc ? ['privacyEnc'] : [])]);
   if ('bad' in mi) return mi.bad;
   if (!oneOf(['block', 'warn'], mi.o.defEmpty)) return 'modelInput.defEmpty';
   if (!oneOf(POLICY_LEVELS, mi.o.defShort)) return 'modelInput.defShort';
+  if (hasEnc && !oneOf(POLICY_LEVELS, mi.o.privacyEnc)) return 'modelInput.privacyEnc';
   return isInt(mi.o.minLen, 1, L.minLen) ? null : 'modelInput.minLen';
 }
 

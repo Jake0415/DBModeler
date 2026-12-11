@@ -1,6 +1,5 @@
 /**
- * 데이터 타입 · 축약명(SC-19) 서버 부르기 — 계약 조각 datatypes.openapi.json. 생성 클라이언트(operations.gen)에 아직 없는 operation을 이 파일에 모은다:
- * 생성물이 들어오면 여기의 request(메서드 · 경로)만 call(operationId)로 바꾼다. 시스템 매핑(typesGetSystemMap · typesUpdateSystemMap)은 이미 있어 call을 쓴다.
+ * 데이터 타입 · 축약명(SC-19) 서버 부르기 — 계약 조각 datatypes.openapi.json의 생성 operation을 부른다.
  */
 import { useContext } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
@@ -130,19 +129,21 @@ export function logicalOf(t: DataType): LogicalType {
 /* ---------- 쓰기 ---------- */
 
 const one = (ab: string) => ({ ab });
+const sig = (signal?: AbortSignal) => (signal ? { signal } : {});
+const match = (rev: number) => ({ 'If-Match': String(rev) });
 export const typesPort = {
-  list: (api: ApiClient, signal?: AbortSignal) => api.request<TypeList>('GET', '/api/v1/types', signal ? { signal } : {}),
-  detail: (api: ApiClient, ab: string, signal?: AbortSignal) => api.request<TypeDetail>('GET', '/api/v1/types/{ab}', { path: one(ab), ...(signal ? { signal } : {}) }),
-  log: (api: ApiClient, cursor: string | null, signal?: AbortSignal) => api.request<TypeLogPage>('GET', '/api/v1/type-log', { query: cursor ? { cursor } : {}, ...(signal ? { signal } : {}) }),
-  requests: (api: ApiClient, signal?: AbortSignal) => api.request<TypeRequestList>('GET', '/api/v1/type-requests', signal ? { signal } : {}),
-  impact: (api: ApiClient, body: TypeImpactBody, signal?: AbortSignal) => api.request<TypeImpact>('POST', '/api/v1/type-impacts', { body, ...(signal ? { signal } : {}) }),
-  create: (api: ApiClient, body: TypeCreateBody, idempotencyKey: string): Promise<ApiResult<TypeSaved>> => api.request('POST', '/api/v1/types', { body, idempotencyKey }),
-  update: (api: ApiClient, ab: string, body: TypeUpdateBody, ifMatch: number): Promise<ApiResult<TypeSaved>> => api.request('PUT', '/api/v1/types/{ab}', { path: one(ab), body, ifMatch }),
-  move: (api: ApiClient, ab: string, act: 'move' | 'promote', body: TypeMoveBody, ifMatch: number): Promise<ApiResult<TypeMoved>> => api.request('POST', `/api/v1/types/{ab}/${act}`, { path: one(ab), body, ifMatch }),
-  status: (api: ApiClient, ab: string, body: TypeStatusBody, ifMatch: number): Promise<ApiResult<TypeSaved>> => api.request('POST', '/api/v1/types/{ab}/status', { path: one(ab), body, ifMatch }),
-  request: (api: ApiClient, body: TypeRequestBody, idempotencyKey: string): Promise<ApiResult<TypeRequest>> => api.request('POST', '/api/v1/type-requests', { body, idempotencyKey }),
-  reject: (api: ApiClient, id: string, body: { why: string }, ifMatch: number): Promise<ApiResult<TypeRequest>> => api.request('POST', '/api/v1/type-requests/{id}/reject', { path: { id }, body, ifMatch }),
-  saveMap: (api: ApiClient, code: string, body: { rules: TypeMap; reason: string }, ifMatch: number) => api.call('typesUpdateSystemMap', { path: { code }, body, headers: { 'If-Match': String(ifMatch) } }),
+  list: (api: ApiClient, signal?: AbortSignal): Promise<ApiResult<TypeList>> => api.call('typesList', sig(signal)),
+  detail: (api: ApiClient, ab: string, signal?: AbortSignal): Promise<ApiResult<TypeDetail>> => api.call('typesGet', { path: one(ab), ...sig(signal) }),
+  log: (api: ApiClient, cursor: string | null, signal?: AbortSignal): Promise<ApiResult<TypeLogPage>> => api.call('typesListLog', { query: cursor ? { cursor } : {}, ...sig(signal) }),
+  requests: (api: ApiClient, signal?: AbortSignal): Promise<ApiResult<TypeRequestList>> => api.call('typeRequestsList', sig(signal)),
+  impact: (api: ApiClient, body: TypeImpactBody, signal?: AbortSignal): Promise<ApiResult<TypeImpact>> => api.call('typesPreviewImpact', { body, ...sig(signal) }),
+  create: (api: ApiClient, body: TypeCreateBody, key: string): Promise<ApiResult<TypeSaved>> => api.call('typesCreate', { body, headers: { 'Idempotency-Key': key } }),
+  update: (api: ApiClient, ab: string, body: TypeUpdateBody, rev: number): Promise<ApiResult<TypeSaved>> => api.call('typesUpdate', { path: one(ab), body, headers: match(rev) }),
+  move: (api: ApiClient, ab: string, act: 'move' | 'promote', body: TypeMoveBody, rev: number): Promise<ApiResult<TypeMoved>> => api.call(act === 'move' ? 'typesMove' : 'typesPromote', { path: one(ab), body, headers: match(rev) }),
+  status: (api: ApiClient, ab: string, body: TypeStatusBody, rev: number): Promise<ApiResult<TypeSaved>> => api.call('typesSetStatus', { path: one(ab), body, headers: match(rev) }),
+  request: (api: ApiClient, body: TypeRequestBody, key: string): Promise<ApiResult<TypeRequest>> => api.call('typeRequestsCreate', { body, headers: { 'Idempotency-Key': key } }),
+  reject: (api: ApiClient, id: string, body: { why: string }, rev: number): Promise<ApiResult<TypeRequest>> => api.call('typeRequestsReject', { path: { id }, body, headers: match(rev) }),
+  saveMap: (api: ApiClient, code: string, body: { rules: TypeMap; reason: string }, rev: number) => api.call('typesUpdateSystemMap', { path: { code }, body, headers: match(rev) }),
 };
 
 /* ---------- 읽기 ---------- */

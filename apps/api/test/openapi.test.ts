@@ -95,6 +95,9 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/dictionary/{kind}/{id} dictionaryGetItem',
       'GET /api/v1/dictionary/{kind}/{id}/purge dictionaryCheckPurge',
       'GET /api/v1/dictionary/{kind}/{id}/related dictionaryGetRelated',
+      'GET /api/v1/domain-classes/{id} domainClassesGet',
+      'GET /api/v1/domain-groups domainGroupsList',
+      'GET /api/v1/domain-groups/{id} domainGroupsGet',
       'GET /api/v1/events eventsSubscribe',
       'GET /api/v1/exports/{id} exportsGet',
       'GET /api/v1/exports/{id}/file exportsDownloadFile',
@@ -107,14 +110,24 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/publication-state publicationsGetState',
       'GET /api/v1/publications publicationsList',
       'GET /api/v1/publications/{round} publicationsGet',
+      'GET /api/v1/rule-policy rulePolicyGet',
+      'GET /api/v1/rule-policy/impacts/{id} rulePolicyGetImpact',
+      'GET /api/v1/rule-policy/proposals rulePolicyListProposals',
+      'GET /api/v1/rule-policy/versions rulePolicyListVersions',
+      'GET /api/v1/rule-policy/versions/{ver} rulePolicyGetVersion',
       'GET /api/v1/search searchGlobal',
       'GET /api/v1/systems catalogListSystems',
       'GET /api/v1/systems/{code} catalogGetSystem',
       'GET /api/v1/systems/{code}/areas areasList',
       'GET /api/v1/systems/{code}/type-map typesGetSystemMap',
+      'GET /api/v1/type-log typesListLog',
+      'GET /api/v1/type-requests typeRequestsList',
+      'GET /api/v1/types typesList',
+      'GET /api/v1/types/{ab} typesGet',
       'GET /api/v1/users iamListUsers',
       'GET /api/v1/users/{id} iamGetUser',
       'PATCH /api/v1/areas/{areaId} areasUpdateInfo',
+      'PATCH /api/v1/domain-groups/{id} domainGroupsUpdate',
       'PATCH /api/v1/systems/{code} catalogUpdateSystem',
       'PATCH /api/v1/users/{id} iamUpdateUser',
       'POST /api/v1/approvals approvalsCreate',
@@ -154,16 +167,29 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/dictionary/check dictionaryCheckItems',
       'POST /api/v1/dictionary/{kind}/{id}/purge dictionaryPurge',
       'POST /api/v1/dictionary/{kind}/{id}/rediagnose dictionaryRediagnose',
+      'POST /api/v1/domain-groups domainGroupsCreate',
+      'POST /api/v1/domain-groups/{id}/status domainGroupsSetStatus',
       'POST /api/v1/judge-projection/rebuild judgeProjectionRebuild',
       'POST /api/v1/model-imports/{id}/commit modelImportsCommit',
       'POST /api/v1/model-imports/{id}/discard modelImportsDiscard',
       'POST /api/v1/model-imports/{id}/undo modelImportsUndo',
       'POST /api/v1/notifications/read notifyMarkRead',
       'POST /api/v1/publications publicationsCreate',
+      'POST /api/v1/rule-policy/impacts rulePolicyStartImpact',
+      'POST /api/v1/rule-policy/proposals rulePolicyPropose',
+      'POST /api/v1/rule-policy/proposals/{id}/decide rulePolicyDecideProposal',
       'POST /api/v1/systems catalogCreateSystem',
       'POST /api/v1/systems/{code}/areas areasCreate',
       'POST /api/v1/systems/{code}/model-imports modelImportsUpload',
       'POST /api/v1/systems/{code}/naming-preview catalogPreviewNaming',
+      'POST /api/v1/type-impacts typesPreviewImpact',
+      'POST /api/v1/type-requests typeRequestsCreate',
+      'POST /api/v1/type-requests/{id}/reject typeRequestsReject',
+      'POST /api/v1/type-requests/{id}/withdraw typeRequestsWithdraw',
+      'POST /api/v1/types typesCreate',
+      'POST /api/v1/types/{ab}/move typesMove',
+      'POST /api/v1/types/{ab}/promote typesPromote',
+      'POST /api/v1/types/{ab}/status typesSetStatus',
       'POST /api/v1/users iamCreateUser',
       'POST /api/v1/users/{id}/password-reset iamResetUserPassword',
       'POST /api/v1/users/{id}/resume iamResumeUser',
@@ -174,7 +200,9 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'PUT /api/v1/dict-batches/{id}/mapping dictBatchesUpdateMapping',
       'PUT /api/v1/model-imports/{id}/choices modelImportsUpdateChoices',
       'PUT /api/v1/notify-prefs notifySetPrefs',
+      'PUT /api/v1/rule-policy rulePolicySave',
       'PUT /api/v1/systems/{code}/type-map typesUpdateSystemMap',
+      'PUT /api/v1/types/{ab} typesUpdate',
     ]);
   });
 
@@ -265,7 +293,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(120);
+    expect(routes.filter((r) => !r.excluded).length).toBe(148);
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -298,6 +326,22 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'GET /api/v1/dictionary/{kind}/{id}/related': 'dict.view',
       'POST /api/v1/dictionary/{kind}/{id}/purge': 'dict.purge',
       'POST /api/v1/dictionary/{kind}/{id}/rediagnose': 'dict.view',
+      // T-P3-302 — 도메인 그룹 · 검수 기준
+      'GET /api/v1/domain-groups': 'dict.view',
+      'POST /api/v1/domain-groups': 'dict.group',
+      'GET /api/v1/domain-groups/{id}': 'dict.view',
+      'PATCH /api/v1/domain-groups/{id}': 'dict.group',
+      'POST /api/v1/domain-groups/{id}/status': 'dict.group',
+      'GET /api/v1/domain-classes/{id}': 'dict.view',
+      'GET /api/v1/rule-policy': 'dict.view',
+      'PUT /api/v1/rule-policy': 'rules.edit',
+      'GET /api/v1/rule-policy/versions': 'dict.view',
+      'GET /api/v1/rule-policy/versions/{ver}': 'dict.view',
+      'POST /api/v1/rule-policy/impacts': 'rules.edit',
+      'GET /api/v1/rule-policy/impacts/{id}': 'rules.edit',
+      'GET /api/v1/rule-policy/proposals': 'dict.view',
+      'POST /api/v1/rule-policy/proposals': 'dict.view',
+      'POST /api/v1/rule-policy/proposals/{id}/decide': 'rules.edit',
       'GET /api/v1/publication-state': 'dict.view',
       'GET /api/v1/publications': 'dict.view',
       'GET /api/v1/publications/{round}': 'dict.view',
@@ -332,6 +376,19 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'GET /api/v1/areas/{areaId}/modeler-candidates': 'area.info',
       'GET /api/v1/systems/{code}/type-map': 'model.view',
       'PUT /api/v1/systems/{code}/type-map': 'type.map',
+      'GET /api/v1/types': 'dict.view',
+      'POST /api/v1/types': ['type.std', 'type.add'],
+      'GET /api/v1/types/{ab}': 'dict.view',
+      'PUT /api/v1/types/{ab}': ['type.std', 'type.add'],
+      'POST /api/v1/types/{ab}/move': ['type.std', 'type.add'],
+      'POST /api/v1/types/{ab}/promote': 'type.std',
+      'POST /api/v1/types/{ab}/status': ['type.std', 'type.add'],
+      'POST /api/v1/type-impacts': ['type.std', 'type.add'],
+      'GET /api/v1/type-log': 'dict.view',
+      'GET /api/v1/type-requests': ['type.request', 'type.add'],
+      'POST /api/v1/type-requests': 'type.request',
+      'POST /api/v1/type-requests/{id}/reject': 'type.add',
+      'POST /api/v1/type-requests/{id}/withdraw': 'type.request',
       // T-P2-302 엑셀 정의서 가져오기 — 쓰기 model.edit(새 영역이면 서비스가 area.create까지), 조회 model.view
       'POST /api/v1/systems/{code}/model-imports': 'model.edit',
       // 사전 엑셀 일괄(T-P3-103)
@@ -487,7 +544,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(120);
+      expect(await writeOpenApiDocument(file)).toBe(148);
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

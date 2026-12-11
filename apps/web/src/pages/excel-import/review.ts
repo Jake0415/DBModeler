@@ -4,7 +4,7 @@
  * 행 판정(재판정)은 서버가 한다(POST /dict-batches/{id}/fixes — 결재 재검사와 같은 rules classifyDictRow).
  * 여기는 거르기 · 문구 · 칸 형식 검사(서버로 보내기 전) · 되돌리기 본문 · 찾아 바꾸기 대상 고르기만.
  */
-import { DICT_BATCH_CALC, DICT_BATCH_CMP, DICT_BATCH_RULES, DICT_ROW_LABELS, DICT_ROW_STATE_META, type DictBatchCounts, type DictBatchKind, type DictRowField, type DictRowState, type DictRowValues } from '@neodb/domain';
+import { DICT_BATCH_CALC, DICT_BATCH_CMP, DICT_BATCH_RULES, DICT_ROW_LABELS, DICT_ROW_STATE_META, type CheckPolicy, type DictBatchCounts, type DictBatchKind, type DictRowField, type DictRowState, type DictRowValues } from '@neodb/domain';
 import { domainNameOf, josa } from '@neodb/rules';
 import type { DictBatchEdit, DictBatchRow } from './types';
 
@@ -141,7 +141,7 @@ const TYPES = ['N', 'C', 'V', 'D', 'T'];
  * 서버로 보내기 전에 막는 형식(결재 재검사가 모르는 것 · 도메인 구성). ''이면 통과.
  * 단어 · 용어 이름 · 단어 약어의 검수 기준(차단) 문구는 서버 미리보기(preview)가 같은 규칙으로 돌려준다(BH-066 · 071).
  */
-export function preOk(kind: DictBatchKind, r: DictBatchRow, f: string, v: string): string {
+export function preOk(kind: DictBatchKind, r: DictBatchRow, f: string, v: string, pol?: Pick<CheckPolicy, 'naming'>): string {
   if (!v.trim()) return '빈 값은 쓸 수 없습니다';
   if (f === 'name' && (kind === 'domain' || kind === 'code') && /\s/.test(v)) return '이름에 공백이 있습니다';
   if (r.st === 'err' && r.rule === 'X-ZERO' && f === 'desc' && !/^0\d+/.test(v)) return '앞자리 0이 없습니다 — 0012처럼 0을 살려 입력하세요';
@@ -149,7 +149,7 @@ export function preOk(kind: DictBatchKind, r: DictBatchRow, f: string, v: string
     if (f === 'type' && !TYPES.includes(v)) return '데이터 타입은 N·C·V·D·T 중 하나';
     if (f === 'len' && !/^\d+(,\d+)?$/.test(v)) return '길이는 숫자 또는 숫자,숫자(예: 18,2)';
     if (f === 'name') {
-      const calc = `${val(r, 'dg')}${val(r, 'type')}${val(r, 'len')}`;
+      const calc = domainNameOf(r.values, pol);
       if (v !== calc) return `도메인명은 분류+타입+길이(${calc})로 계산합니다`;
     }
   }
@@ -160,9 +160,10 @@ export function preOk(kind: DictBatchKind, r: DictBatchRow, f: string, v: string
 
 /**
  * 오류 행의 수정 제안 — 화면이 규칙만 보고 만들 수 있는 것. 판정(‘검사’)은 서버 미리보기로.
- * auto = 자동 수정 미리보기의 대상(목업 r.auto). 제안이 없으면 null.
+ * auto = 자동 수정 미리보기의 대상(목업 r.auto). 제안이 없으면 null. values = 보일 값, send = 실제로 보낼 값(없으면 values) —
+ * 도메인명은 계산 칸이라 서버가 받지 않는다(‘계산 칸은 고치지 않습니다’). 구성 칸(분류 …)을 지금 값 그대로 보내면 다시 판정하며 이름을 계산해 저장한다. pol = 저장된 검수 기준(도메인 소수점 기호 — 없으면 쉼표).
  */
-export function suggestFix(kind: DictBatchKind, r: DictBatchRow): { values: DictRowValues; auto: boolean } | null {
+export function suggestFix(kind: DictBatchKind, r: DictBatchRow, pol?: Pick<CheckPolicy, 'naming'>): { values: DictRowValues; send?: DictRowValues; auto: boolean } | null {
   if (r.st !== 'err' || !r.rule) return null;
   const name = val(r, 'name');
   if (r.rule === 'T-SPACE' && /\s/.test(name)) {
@@ -170,8 +171,11 @@ export function suggestFix(kind: DictBatchKind, r: DictBatchRow): { values: Dict
     return to ? { values: { name: to }, auto: true } : null;
   }
   if (r.rule === 'D-NAMERULE' && kind === 'domain') {
-    const to = domainNameOf(r.values);
-    return to && to !== name ? { values: { name: to }, auto: true } : null;
+    // 이미 있는 항목이 쉼표로 만든 이름은 그대로 둔다(서버 판정과 같음)
+    if (r.itemId && name === domainNameOf(r.values)) return null;
+    const to = domainNameOf(r.values, pol);
+    const from = (['dg', 'type', 'len'] as const).find((k) => val(r, k));
+    return from && to !== name ? { values: { name: to }, send: { [from]: val(r, from) }, auto: true } : null;
   }
   if (r.rule === 'W-ABBRFMT') {
     const ab = val(r, 'abbr');

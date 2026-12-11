@@ -89,7 +89,7 @@ export async function visibleVersions(q: Db | DbTx, ctx: RulesCtx, actor: Actor)
  * 같은 버전을 다시 제출하면 사본 id · 해시가 바뀌는데 투영은 비동기로 다시 지어진다 — 그 사이 남은 옛 사본(또는 작업본)의 투영은 **건수에서 뺀다**
  * (다른 버전으로 대신 세거나 옛 수를 내지 않는다 — 다시 지으면 다시 센다). judge-store validSource와 같은 짝.
  */
-const SRC_OK = sql`exists (
+export const SRC_OK = sql`exists (
   select 1 from model.judge_heads jh left join model.snapshots js on js.id = mv.snapshot_id
   where jh.area_id = mv.area_id and jh.ver = mv.ver
     and case when mv.state = 'edit' then jh.src_kind = 'work' else jh.src_kind = 'snap' and js.hash is not null and jh.snap_hash = js.hash end)`;

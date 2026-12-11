@@ -173,6 +173,11 @@ function ConfirmPanelBody({ ctl }: { ctl: ConfirmCtl }) {
         // 359 · TPG6F02-02 · R1-02: 지금 순번의 끝까지 읽은 표준 판정으로만 — 없거나 읽는 사이 대상이 바뀌었으면 신청하지 않는다
         const j = await ctl.judgeNow(ticket.current);
         if (!ticket.current()) return;
+        if (j.state === 'policy') {
+          toast(T.policyFail, 'danger');
+          setProblem({ text: T.policyFail, action: 'check' });
+          return;
+        }
         if (j.state !== 'ready' && j.state !== 'off') {
           const text = j.state === 'moved' ? T.judgeMoved : T.judgeWait;
           toast(text, 'danger', [{ label: '모델 검증 열기', fn: () => live.current.ctl.open('check') }]);

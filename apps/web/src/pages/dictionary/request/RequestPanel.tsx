@@ -9,10 +9,11 @@ import { Fragment, useEffect, useId, useMemo, useRef, useState, type FocusEvent,
 import { useNavigate, useLocation } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DictItemDetail } from '@neodb/api-client';
-import { DICT_KIND_NAME, defaultCheckPolicy } from '@neodb/domain';
+import { DICT_KIND_NAME, defaultCheckPolicy, type CheckPolicy } from '@neodb/domain';
 import { lateGuard } from './late';
 import { useApi } from '../../../context';
 import { CAND_KEY } from '../../candidates/candPort';
+import { useCheckPolicy } from '../../rules/policyPort';
 import { CAND_REFUSED, candBannerHead, candBannerRest, candLinkBlock, candReason, candRefused, dropCand, markCand, withCandLinks, type CandOpen } from './candLink';
 import { useIdempotency } from '../../../lib/idempotency';
 import { authRedirect } from '../../../session/authRedirect';
@@ -26,7 +27,7 @@ import { addRows, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, rem
 import { basketSnapshot, updateBasketNow, useBasket } from './basketStore';
 import { chgFields, chgOf, delWarn, opRow, SCOPE_COMMON, scopeOptions, SEC_OPTIONS, sysOptions, valuesOfRow, withGroupId } from './change';
 import { josa, ruleCharsText } from '@neodb/rules';
-import { addBlockText, autoAbbr, renameAbbr, blocking, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, DEFAULT_CHECK, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
+import { addBlockText, autoAbbr, renameAbbr, blocking, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
 import { cascadeOf, chgNote, manualText, type CascadeRow, type TermRef } from './cascade';
 import { abbrOwner, ensureDictCtx, invalidateDictCtx, lineView, similarWord, srcName, useDictCtx } from './ctx';
 import { addDraft, draftBasket, nowStr, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
@@ -117,9 +118,12 @@ function PanelBody(props: PanelProps) {
   const toast = useToast();
   const nav = useNavigate();
   const loc = useLocation();
-  // 사전 문맥(ctx.ts — 202b)이 오면 rules 전체 판정 · 분해, 오기 전 · 못 읽으면 정책 칸 규칙만(DEFAULT_CHECK)
+  // 사전 문맥(ctx.ts — 202b)이 오면 rules 전체 판정 · 분해, 오기 전 · 못 읽으면 정책 칸 규칙만
   const qc = useQueryClient();
   const dctx = useDictCtx();
+  // 검수 기준 — 저장된 지금 판, 읽기 전이면 문맥에 실려 온 판, 둘 다 없으면 기본값
+  const saved = useCheckPolicy();
+  const pol = saved ?? (dctx?.policy as CheckPolicy | undefined) ?? defaultCheckPolicy();
   // 결재선 미리보기(check-context linePreview — DA · 최종 승인 처리 가능 인원, 최종 승인 사용)
   const lv = lineView(dctx?.linePreview);
   /**
@@ -134,7 +138,7 @@ function PanelBody(props: PanelProps) {
       alive.current = false;
     };
   }, []);
-  const check = useMemo(() => props.check ?? (dctx ? rulesCheckPort(dctx) : DEFAULT_CHECK), [props.check, dctx]);
+  const check = useMemo(() => props.check ?? rulesCheckPort(dctx, saved), [props.check, dctx, saved]);
   const [b, , update] = useBasket(props.uid);
   // 변경 폼은 종류 폼을 바꾸지 않는다 — 닫으면 이전에 보던 종류 폼(처음 = 용어 · 목업 lastKind)
   const [kind, setKind] = useState<FormKind>(props.open.chg ? 'term' : props.open.kind);
@@ -313,7 +317,7 @@ function PanelBody(props: PanelProps) {
     // 문맥을 아직 읽는 중이면 기다린다 — 읽기 전에 누른 담기도 같은 판정 · 같은 문구(못 읽으면 서버 검사가 막는다)
     const cx = props.check ? null : (dctx ?? (await ensureDictCtx(qc, api)));
     if (!fresh()) return;
-    const ck = props.check ?? (cx ? rulesCheckPort(cx) : check);
+    const ck = props.check ?? (cx ? rulesCheckPort(cx, saved) : check);
     /** 완전한 문맥(또는 넣어 준 검사 포트)으로 판정했나 — 아니면 서버 검사가 답해야 담는다(TPG6F03-03) */
     const judged = !!props.check || !!cx;
     // 다른 단어가 쓰는 약어(목업 add — 사전 단어)
@@ -462,7 +466,7 @@ function PanelBody(props: PanelProps) {
   const fields = chg ? chgFields(chg) : [];
   const changed = chg ? chgOf(fields, cv) : {};
   const nChanged = Object.keys(changed).length;
-  const cascOpts = { sep: defaultCheckPolicy().naming.sep, ...(check.ready ? { analyze: (n: string, k: 'term' | 'entity-term') => check.analyze(n, k, []) } : {}) };
+  const cascOpts = { sep: pol.naming.sep, ...(check.ready ? { analyze: (n: string, k: 'term' | 'entity-term') => check.analyze(n, k, []) } : {}) };
   const chgBusy = useRef(false);
   // 지금 열린 변경 폼의 대상 · 입력값 — 반영 응답을 적용하기 전에 요청 때와 같은지 본다(TPG6F03-R1-10)
   const chgSig = useRef('');
@@ -505,9 +509,9 @@ function PanelBody(props: PanelProps) {
     if (d0.kind === 'word' && d0.relations.terms.items.length && (changed['단어명'] || changed['영문약어명'])) {
       const cx = props.check ? null : (dctx ?? (await ensureDictCtx(qc, api)));
       if (!fresh()) return;
-      const port = props.check ?? (cx ? rulesCheckPort(cx) : check);
+      const port = props.check ?? (cx ? rulesCheckPort(cx, saved) : check);
       const cr = cascadeOf(d0, d0.relations.terms.items, changed['단어명']?.[1] ?? d0.name, changed['영문약어명']?.[1] ?? d0.abbr, {
-        sep: defaultCheckPolicy().naming.sep,
+        sep: pol.naming.sep,
         ...(port.ready ? { analyze: (n: string, k: 'term' | 'entity-term') => port.analyze(n, k, []) } : {}),
       });
       casc = cr.rows;
@@ -851,7 +855,7 @@ function PanelBody(props: PanelProps) {
   const dmOff = dty.types.some((x) => x.ab === dm.type) ? null : (dty.all.find((x) => x.ab === dm.type) ?? { ab: dm.type });
   const dmLen = tspec.lenOn ? dm.len : '';
   const dmSc = tspec.scOn ? dm.scale : '';
-  const dmName = domainName({ ...dm, len: dmLen, scale: dmSc }, dty.all);
+  const dmName = domainName({ ...dm, len: dmLen, scale: dmSc }, pol, dty.all);
   const onForm = () => setDirty(true);
   // 배너의 항목 이름 링크(목업 rq-warn data-goq 683줄) — 그 바구니 줄로 스크롤 · 1.8초 강조 · [고치기](없으면 사유 칸)에 포커스
   const [flash, setFlash] = useState('');
@@ -1268,7 +1272,7 @@ function PanelBody(props: PanelProps) {
           </div>
           <div className="flex">
             <span className="grow" />
-            <button className="btn" type="button" id="add-domain" onClick={() => void add(domainRow({ ...dm, gid: gc.groups.find((g) => g.name === dm.group)?.id ?? '', len: dmLen, scale: dmSc }, dty.all, dty.sysName, dty.types), () => setDm(D0))}>
+            <button className="btn" type="button" id="add-domain" onClick={() => void add(domainRow({ ...dm, gid: gc.groups.find((g) => g.name === dm.group)?.id ?? '', len: dmLen, scale: dmSc }, pol, dty.all, dty.sysName, dty.types), () => setDm(D0))}>
               바구니에 담기
             </button>
           </div>
@@ -1281,7 +1285,7 @@ function PanelBody(props: PanelProps) {
             </div>
             <div className="field">
               <label htmlFor="wd-abbr">
-                영문약어명 * <span className="faint" id="wd-lim">{wordAbbrLimit()}</span>
+                영문약어명 * <span className="faint" id="wd-lim">{wordAbbrLimit(pol)}</span>
               </label>
               <input className="input mono" id="wd-abbr" aria-invalid={inv('wd-abbr')} value={w.abbr} onFocus={selAll} onChange={(e) => setWf('abbr', e.target.value)} />
             </div>
@@ -1870,7 +1874,7 @@ function EntityRes({ a }: { a: Analysis }) {
 }
 
 /** 단어 약어 칸 제한 안내(목업 wd-lim 837줄 — 검수 기준 칸 규칙) */
-function wordAbbrLimit(): string {
-  const r = defaultCheckPolicy().fields.word.abbr;
+function wordAbbrLimit(pol: CheckPolicy): string {
+  const r = pol.fields.word.abbr;
   return `${r.max ? `${r.max}자 이내` : '길이 제한 없음'} · ${ruleCharsText(r)}`;
 }

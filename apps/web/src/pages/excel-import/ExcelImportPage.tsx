@@ -7,7 +7,7 @@
  */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router';
-import { DICT_BATCH_HEADER_SPECS, DICT_BATCH_NO_RE, DICT_BATCH_POLL_MS, type DictBatchKind, type DictBatchMode, type DictRowValues } from '@neodb/domain';
+import { checkPolicyOf, DICT_BATCH_HEADER_SPECS, DICT_BATCH_NO_RE, DICT_BATCH_POLL_MS, type DictBatchKind, type DictBatchMode, type DictRowValues } from '@neodb/domain';
 import { mapHeaders, type HeaderSpec } from '@neodb/rules';
 import type { Me } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
@@ -20,6 +20,7 @@ import { useIdempotency } from '../../lib/idempotency';
 import { useDocTitle } from '../useDocTitle';
 import { DICT_NEED } from '../dictionary/DictionaryPage';
 import { saveBlob } from '../ddl/outputsPort';
+import { useRulePolicy } from '../rules/policyPort';
 import { dictBatchPort } from './dictBatchPort';
 import {
   CANCELLED,
@@ -70,14 +71,17 @@ import { ReviewStep } from './ReviewStep';
 import { Rich, SubmitView, useSubmitData } from './SubmitStep';
 import {
   BASKET_EMPTY,
+  REREADING,
   REVALIDATED,
   SAVED_ACTOR,
+  SAVED_POLICY,
   SAVED_TAB,
   actorChangedToast,
   basketRows,
   basketToast,
   changedToast,
   entryBanner,
+  policyMovedToast,
   roReasonOf,
   staleBanner,
   submitBlock,
@@ -124,6 +128,8 @@ export function ExcelImportPage() {
   const toast = useToast();
   const loc = useLocation();
   const uploadIdem = useIdempotency();
+  const { data: rulePolicy } = useRulePolicy();
+  const checkPolicy = useMemo(() => (rulePolicy ? checkPolicyOf(rulePolicy) : undefined), [rulePolicy]);
   const sp = new URLSearchParams(loc.search);
 
   const navigate = useNavigate();
@@ -448,21 +454,44 @@ export function ExcelImportPage() {
     toast(failureSentence('올리지 못했습니다', r.error), 'danger');
     return null;
   };
-  /** 묶음 조회 폴링 — 끝(until)이 맞거나 실패 · 화면 이동이면 멈춘다 */
+  /**
+   * 묶음 조회 폴링 — 끝(until)이 맞거나 실패 · 화면 이동이면 멈춘다.
+   * retries = 잇따른 일시 오류(네트워크 · 5xx)를 다시 물을 횟수(기본 0), signal = 진행 중인 요청까지 끊는다
+   */
   const poll = useCallback(
-    async (id: string, until: (b: DictBatch, h: HeaderMapLite | null) => boolean, onTick: (b: DictBatch, h: HeaderMapLite | null) => void): Promise<{ b: DictBatch; h: HeaderMapLite | null } | null> => {
+    async (
+      id: string,
+      until: (b: DictBatch, h: HeaderMapLite | null) => boolean,
+      onTick: (b: DictBatch, h: HeaderMapLite | null) => void,
+      o: { retries?: number; signal?: AbortSignal } = {},
+    ): Promise<{ b: DictBatch; h: HeaderMapLite | null } | null> => {
       const gen = ++pollGen.current;
+      const stop = () => !!o.signal?.aborted || gen !== pollGen.current || !live();
+      let fails = 0;
       for (;;) {
-        const r = await port.get(id);
-        if (gen !== pollGen.current || !live()) return null;
+        let r: Awaited<ReturnType<typeof port.get>>;
+        try {
+          r = await port.get(id, o.signal);
+        } catch (e) {
+          if (o.signal?.aborted && (e as { name?: unknown } | null)?.name === 'AbortError') return null;
+          throw e;
+        }
+        if (stop()) return null;
+        if (!r.ok && (r.status === 0 || r.status >= 500) && fails < (o.retries ?? 0)) {
+          fails++;
+          await sleep(DICT_BATCH_POLL_MS);
+          if (stop()) return null;
+          continue;
+        }
         if (!r.ok) {
           if (!handleAuthRef.current(r.status, r.error)) toast(failureSentence('검증 상태를 받지 못했습니다', r.error), 'danger');
           return null;
         }
+        fails = 0;
         onTick(r.data.batch, r.data.headerMap);
         if (r.data.batch.status === 'failed' || until(r.data.batch, r.data.headerMap)) return { b: r.data.batch, h: r.data.headerMap };
         await sleep(DICT_BATCH_POLL_MS);
-        if (gen !== pollGen.current || !live()) return null;
+        if (stop()) return null;
       }
     },
     [port, toast],
@@ -491,6 +520,34 @@ export function ExcelImportPage() {
     );
     if (res?.b.status === 'failed') failed(res.b, res.h);
   };
+  /**
+   * ③ 머리글을 받은 뒤에도 읽기가 끝날 때까지 지켜본다(T-P3-117) — 행 수 상한 · 파일 오류는 머리글 저장 뒤에 드러나므로 [검증 시작]을 누르지 않아도 바로 알린다.
+   * 일시 오류는 3번까지 다시 묻고 그래도 안 되면 알린다. 단계를 옮기면 진행 중인 요청을 끊고, 다른 폴링이 시작되면 그쪽이 이어받는다(pollGen).
+   */
+  const watching = cur === 3 && !busy && !!hm && batch?.status === 'reading' ? batch.id : null;
+  useEffect(() => {
+    if (!watching) return;
+    const ac = new AbortController();
+    // 머리글 조회가 방금 끝났으니 다음 조회는 한 간격 뒤에
+    const t = setTimeout(() => {
+      void poll(
+        watching,
+        (x) => x.status !== 'reading',
+        (x, h) => {
+          if (curRef.current !== 3) return;
+          setBatch(x);
+          if (h) setHm(h);
+        },
+        { retries: 3, signal: ac.signal },
+      ).then((res) => {
+        if (res?.b.status === 'failed' && curRef.current === 3) failed(res.b, res.h);
+      });
+    }, DICT_BATCH_POLL_MS);
+    return () => {
+      clearTimeout(t);
+      ac.abort();
+    };
+  }, [watching]);
   /** ④ 검증이 끝날 때까지 → ⑤. 서버가 확정한 머리글 매핑(고른 열 포함)도 받아 둔다 — 3단계로 돌아와도 그대로(TP3104-R1-01) */
   const validate = async (b: DictBatch) => {
     const res = await poll(
@@ -590,12 +647,28 @@ export function ExcelImportPage() {
         return;
       }
       setBatch(r.data);
-      const res = await poll(r.data.id, (x) => x.status !== 'reading', (x) => setBatch(x));
-      if (!res || res.b.status !== 'ready') return;
-      setStale(null);
-      setStaleHit(false);
-      setReload((n) => n + 1);
-      toast(REVALIDATED, 'success');
+      await untilRead(r.data.id);
+    } finally {
+      if (mounted.current) setRevalidating(false);
+    }
+  };
+  /** 다시 읽기가 끝날 때까지 기다려 새 결과(5단계 행 · 6단계 계획)를 보인다 */
+  const untilRead = async (id: string) => {
+    const res = await poll(id, (x) => x.status !== 'reading', (x) => setBatch(x));
+    if (!res || res.b.status !== 'ready') return;
+    setStale(null);
+    setStaleHit(false);
+    setSavedNote(null);
+    setReload((n) => n + 1);
+    toast(REVALIDATED, 'success');
+  };
+  /** 보류가 풀리며 서버가 묶음을 스스로 다시 읽는 중(T-P3-302 — worker dict-batch-holds) */
+  const followReading = async (id: string) => {
+    if (revalidating) return;
+    setRevalidating(true);
+    toast(REREADING, 'info');
+    try {
+      await untilRead(id);
     } finally {
       if (mounted.current) setRevalidating(false);
     }
@@ -720,7 +793,7 @@ export function ExcelImportPage() {
     setSavedNote(part ? savedPart(part.n, '다른 탭 변경') : SAVED_TAB);
   };
   /** 5단계 저장 충돌(행 저장 · 사용 중지 사유) — 사용자 바뀜 · 다른 탭 변경 안내와 하단 저장 표시(BH-125 · 126, TP3106-05) */
-  const saveConflict = (r: { status: number; error: { code: string; message: string } }, part?: { n: number; head: string }): boolean => {
+  const saveConflict = (r: { status: number; error: { code: string; message: string; detail?: unknown } }, part?: { n: number; head: string }): boolean => {
     if (actorRefused(r)) {
       // 사용자 바뀜 안내 · [새로고침]은 셸이 계정을 다시 확인한 뒤 이 화면이 낸다(holdActorChange). 여기서는 저장된 행만 알린다
       actorPart.current = part?.n ?? 0;
@@ -729,6 +802,20 @@ export function ExcelImportPage() {
       return true;
     }
     const code = String(r.error.code);
+    const det = (r.error.detail ?? {}) as { reason?: string; status?: string; from?: number; to?: number };
+    if (r.status === 409 && saved && code === 'CONFLICT_STATE' && det.reason === 'policy') {
+      // 검증한 뒤 검수 기준이 바뀜 — 몇 행만 고칠 수 없다. [다시 검증] 배너로(다른 탭 탓이 아니다)
+      const msg = policyMovedToast(det);
+      setStale({ what: 'policy', msg });
+      toast(part ? `${part.head}. ${msg}` : msg, 'danger');
+      setSavedNote(part ? savedPart(part.n, '검수 기준 바뀜') : SAVED_POLICY);
+      return true;
+    }
+    if (r.status === 409 && saved && code === 'CONFLICT_STATE' && det.status === 'reading') {
+      if (part) toast(part.head, 'danger');
+      void followReading(saved.id);
+      return true;
+    }
     if (r.status === 409 && saved && (code === 'CONFLICT_STALE_REVISION' || code === 'CONFLICT_STATE' || code === 'DICT_BATCH_CHANGED')) {
       void tabChanged(saved, part);
       return true;
@@ -1522,6 +1609,7 @@ export function ExcelImportPage() {
                 port={port}
                 canWrite={canWrite}
                 roReason={roWhy || RO_REASON}
+                policy={checkPolicy}
                 onBatch={takeReviewBatch}
                 onHint={setHint5}
                 handleAuth={handleAuth}

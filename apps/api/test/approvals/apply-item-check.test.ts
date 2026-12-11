@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Actor } from '@neodb/domain';
+import { defaultCheckPolicy, type Actor } from '@neodb/domain';
 import type { RulesCtx } from '@neodb/rules';
 import { applyLockKeys, computeFinals, factKey, itemCheckInputs, mergeCheckProblems, type ApplyFacts, type RecheckItem } from '../../src/approvals/apply-recheck.js';
 import { changeSet } from '../../src/approvals/apply.sql.js';
@@ -21,6 +21,9 @@ vi.mock('../../src/approvals/apply.sql.js', async (orig) => {
     allocOrgIds: vi.fn(async () => { throw new Error('WRITE'); }),
   };
 });
+
+// 정책 읽기는 통합 시험(rules-policy)이 본다 — 여기는 DB 없이 기본 판
+vi.mock('../../src/rules-policy/policy-read.js', async (orig) => ({ ...(await orig<object>()), loadCheckPolicy: vi.fn(async () => defaultCheckPolicy()) }));
 
 let seq = 0;
 const it0 = (o: Partial<RecheckItem> & Pick<RecheckItem, 'kind' | 'op' | 'name'>): RecheckItem => ({
@@ -95,7 +98,7 @@ describe('[F-378][D-036] ApplyService — 반영 직전 신청 검사 포트 호
   it('[F-378] 포트가 막음 1건 → recheck_fail(포트 문구) · 아무것도 쓰지 않음 · 입력 = 실행자 · 지금 ctx · 최종값 · excludeDocId = 반영 문서', async () => {
     const { s, calls } = await svc([{ key: 'w', problems: [blockP("금칙어 — '고객'을(를) 쓰세요")] }]);
     const r = await s.applyFinal(tx as never, input([addItem]));
-    expect(r).toEqual({ ok: false, reason: 'recheck_fail', problems: [{ key: 'w', message: "금칙어 — '고객'을(를) 쓰세요" }] });
+    expect(r).toEqual({ ok: false, reason: 'recheck_fail', rulesVer: 3, problems: [{ key: 'w', message: "금칙어 — '고객'을(를) 쓰세요" }] });
     expect(writes).toEqual([]);
     expect(calls).toHaveLength(1);
     const [, me, c, items, ex] = calls[0]!;

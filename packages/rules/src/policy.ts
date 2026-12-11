@@ -1,4 +1,4 @@
-import { POLICY_BASE_VER, POLICY_RULE_FIELDS, defaultPolicyBody, type CheckProblem, type FieldRule, type ModelInputRules, type PolicyBody, type PolicyRuleKind, type RuleLevel } from '@neodb/domain';
+import { POLICY_BASE_VER, POLICY_RULE_FIELDS, defaultPolicyBody, privacyEncLevel, type CheckProblem, type FieldRule, type ModelInputRules, type PolicyBody, type PolicyRuleKind, type RuleLevel } from '@neodb/domain';
 import { ruleCharsText } from './dict-check.js';
 import { descJudge } from './model-rules.js';
 import { canonicalJson, sha256Hex } from './snapshot-hash.js';
@@ -133,6 +133,7 @@ export function policyChanges(a: PolicyBody, b: PolicyBody): PolicyChange[] {
   put('input', 'defEmpty', '모델 입력 · 정의 비어 있음', POL_INPUT_LVL_NAME[A.defEmpty], POL_INPUT_LVL_NAME[B.defEmpty]);
   put('input', 'defShort', '모델 입력 · 이름과 같음 · 짧음', POL_INPUT_LVL_NAME[A.defShort], POL_INPUT_LVL_NAME[B.defShort]);
   put('input', 'minLen', '모델 입력 · 최소 글자 수', `${A.minLen}자`, `${B.minLen}자`);
+  put('input', 'privacyEnc', '모델 입력 · 고유식별 · 민감정보 암호화 없음', POL_INPUT_LVL_NAME[privacyEncLevel(a)], POL_INPUT_LVL_NAME[privacyEncLevel(b)]);
   return out;
 }
 
