@@ -348,8 +348,8 @@ export function decodeRowsCursor(s: string): number | null {
 
 /* ---------- 엑셀 일괄 결재 문서 ---------- */
 
-/** 사전 문서의 출처 — 바구니(직접 등록) · 엑셀 일괄(appr.documents.batch_id가 있음) */
-export const APPR_DICT_SOURCES = ['basket', 'excel'] as const;
+/** 사전 문서의 출처 — 바구니(직접 등록) · 엑셀 일괄(appr.documents.batch_id가 있음) · 공통표준 새 판(common_batch_id가 있음 — T-P3-601) */
+export const APPR_DICT_SOURCES = ['basket', 'excel', 'common'] as const;
 export type ApprDictSource = (typeof APPR_DICT_SOURCES)[number];
 
 /** 엑셀 일괄 문서의 행 숫자 — 결과 화면 · 결재 문서 · 알림이 같은 묶음 데이터를 읽는다(07 E4 · 목업 REQ-2026-0016 sub) */

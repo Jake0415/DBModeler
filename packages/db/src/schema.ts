@@ -159,3 +159,6 @@ export * from './schema-policy.js';
 
 // 타입 규칙 변경 기록(판) · 타입 추가 요청(T-P3-401)
 export * from './schema-types.js';
+
+// 공통표준 새 판 묶음 · 판 보관 · 저장한 용어 분석(T-P3-601)
+export * from './schema-common.js';
