@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { ROLE_NAME, apiError, isErrorCode } from '@neodb/domain';
 import { AppModule } from '../../src/app.module.js';
+import { todayStr } from '../../src/auth/session.service.js';
 import { registeredRoutes } from '../../src/openapi/routes.js';
 import { PW, PW2, addUser, appUrl, sessionCount, sid, startApi, userRow, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
@@ -77,7 +78,7 @@ describe('통합: 오류 응답은 domain 코드 · 문구 — { code, message, 
       expect(r.body).toEqual(apiError('SESSION_EXPIRED'));
     });
 
-    it('회수 · 중지 · 기한 지남은 401 SESSION_REVOKED — 이 프로세스가 본 세션이면 행이 지워진 뒤에도 SESSION_REVOKED', async () => {
+    it('회수 · 중지는 401 SESSION_REVOKED — 이 프로세스가 본 세션이면 행이 지워진 뒤에도 SESSION_REVOKED', async () => {
       const id = await addUser(pg.db, { id: 'e-rev' });
       const c = (await api.login(id, PW)).cookie!;
       expect((await api.me(c)).status).toBe(200);
@@ -91,11 +92,55 @@ describe('통합: 오류 응답은 domain 코드 · 문구 — { code, message, 
       const cs = (await api.login(s, PW)).cookie!;
       await pg.db.update(schema.users).set({ status: 'stopped' }).where(eq(schema.users.id, s));
       expect((await api.me(cs)).body).toEqual(apiError('SESSION_REVOKED'));
+    });
 
-      const u = await addUser(pg.db, { id: 'e-until' });
-      const cu = (await api.login(u, PW)).cookie!;
+    it('[BH-_shell-060] 사용 기한이 지난 계정은 401 SESSION_EXPIRED — 세션은 모두 회수되고, 회수 뒤 다시 온 요청 · 다른 세션 · 주기 훑기 뒤에도 같은 이유', async () => {
+      const u = await addUser(pg.db, { id: 'e-until', until: todayStr() });
+      const c1 = (await api.login(u, PW)).cookie!, c2 = (await api.login(u, PW)).cookie!;
+      for (const c of [c1, c2]) expect((await api.me(c)).status).toBe(200); // 이 프로세스가 두 세션을 기억한다
       await pg.db.update(schema.users).set({ until: '2020-01-31' }).where(eq(schema.users.id, u));
-      expect((await api.me(cu)).body).toEqual(apiError('SESSION_REVOKED'));
+      const r = await api.me(c1);
+      expect(r.status).toBe(401);
+      expect(r.body).toEqual(apiError('SESSION_EXPIRED'));
+      expect([await sessionCount(pg.db, u), (await userRow(pg.db, u)).sessRev]).toEqual([0, 1]); // 회수는 그대로 — 모든 세션 · rev
+      await api.heard(u, 1); // 회수 알림을 들은 뒤(빠른 거부 경로)
+      for (const c of [c1, c2]) expect((await api.me(c)).body).toEqual(apiError('SESSION_EXPIRED'));
+
+      // 요청 없이 주기 훑기가 먼저 회수한 경우
+      const w = await addUser(pg.db, { id: 'e-until-sw', until: todayStr() });
+      const cw = (await api.login(w, PW)).cookie!;
+      expect((await api.me(cw)).status).toBe(200);
+      await pg.db.update(schema.users).set({ until: '2020-01-31' }).where(eq(schema.users.id, w));
+      expect(await api.sessions.revokeExpired()).toContain(w);
+      await api.heard(w, 1);
+      expect((await api.me(cw)).body).toEqual(apiError('SESSION_EXPIRED'));
+    });
+
+    it('[BH-_shell-060] 다른 인스턴스가 회수해도 기한 지남은 SESSION_EXPIRED · 기한도 지나고 중지된 계정은 SESSION_REVOKED', async () => {
+      const b = await startApi(appUrl(pg));
+      try {
+        vi.useFakeTimers({ toFake: ['Date'], now: new Date('2030-03-01T12:00:00') });
+        const id = await addUser(pg.db, { id: 'e-until-b', until: '2030-03-01' });
+        const c = (await api.login(id, PW)).cookie!;
+        vi.setSystemTime(new Date('2030-03-01T23:50:00'));
+        // last_seen은 DB 시계(실제 지금)로 생긴다 — 앞당긴 시계에 맞춘다
+        await pg.db.update(schema.sessions).set({ lastSeen: new Date(), expiresAt: new Date('2030-03-02T09:00:00') }).where(eq(schema.sessions.userId, id));
+        expect((await api.me(c)).status).toBe(200); // 자정 직전까지 쓴다
+        vi.setSystemTime(new Date('2030-03-02T00:01:00'));
+        const heard = api.heard(id, 1);
+        expect(await b.sessions.revokeExpired()).toContain(id); // 다른 인스턴스의 주기 훑기가 회수
+        await heard;
+        expect((await api.me(c)).body).toEqual(apiError('SESSION_EXPIRED'));
+      } finally {
+        vi.useRealTimers();
+        await b.close();
+      }
+      const s = await addUser(pg.db, { id: 'e-until-stop' });
+      const cs = (await api.login(s, PW)).cookie!;
+      await pg.db.update(schema.users).set({ status: 'stopped', until: '2020-01-31' }).where(eq(schema.users.id, s));
+      expect((await api.me(cs)).body).toEqual(apiError('SESSION_REVOKED'));
+      await api.heard(s, 1);
+      expect((await api.me(cs)).body).toEqual(apiError('SESSION_REVOKED'));
     });
   });
 

@@ -1349,7 +1349,7 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
         expect(r.ok).toBe(true);
       });
       const no = await approve(ids['C-901']!);
-      expect([no?.status, (no?.body.detail as { recheck: Array<{ key: string; message: string }> }).recheck]).toEqual([409, [{ key: '사원정보.수정일시', message: expect.stringContaining('도메인이 다름') }]]);
+      expect([no?.status, (no?.body.detail as { recheck: Array<{ key: string; message: string }> }).recheck]).toEqual([409, [{ key: '사원정보.수정일시', message: expect.stringContaining('도메인이 다름'), grp: 'std' }]]);
       expect(await approve(ids['C-902']!)).toBeNull();
       await setEnc('warn'); // 기준을 기본 등급(codeGroup 경고)으로 되돌린다
       expect(await approve(ids['C-901']!)).toBeNull();

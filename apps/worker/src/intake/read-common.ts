@@ -3,11 +3,13 @@
 // 원본에 없는 칸은 싣지 않는다(null이 아니라 생략 — 비교하지 않음, 05 §4-10). 코드값의 상위 값 · 유효기간도 원본에 열이 없어 생략한다.
 import { COMMON_HEADER_SPECS, COMMON_LIMITS, COMMON_SHEETS, IMPORT_ISSUE_CODES, type CommonCodeValueIn, type CommonFileItem, type CommonSheet, type CommonValue, type HeaderSpec } from '@neodb/domain';
 import { mapHeaders, parseCodeLines, pickRow, type HeaderMap } from '@neodb/rules';
-import { streamXlsxRows, type ReadLimits } from './xlsx-reader.js';
+import { countXlsxRows, streamXlsxRows, type ReadLimits } from './xlsx-reader.js';
 
 const SHEET_NAME: Readonly<Record<CommonSheet, string>> = { word: '단어', domain: '도메인', term: '용어' };
 /** 머리글을 찾는 범위 — 표 위에 제목 줄이 있을 수 있다 */
 const HEAD_ROWS = 10;
+/** 진행 건수를 알리는 간격(행) */
+const PROGRESS_ROWS = 1000;
 
 export class CommonFileError extends Error {
   constructor(readonly code: 'HEADER_MISSING' | 'FILE_TOO_MANY_ROWS', msg: string) { super(msg); }
@@ -77,16 +79,20 @@ function codesOf(terms: readonly Row[]): CommonFileItem[] {
 
 export interface CommonFile { items: CommonFileItem[]; /** 데이터 행 수(세 시트) */ rows: number }
 
-export async function readCommonFile(file: string, o: { limits: ReadLimits; signal?: AbortSignal; maxRows?: number; onRows?: (n: number) => void | Promise<void> }): Promise<CommonFile> {
+export async function readCommonFile(file: string, o: { limits: ReadLimits; signal?: AbortSignal; maxRows?: number; /** 진행 — (읽은 데이터 행, 세 시트의 행 수 — 머리글 · 빈 행 포함). 처음에 0으로 한 번 */ onRows?: (n: number, total: number) => void | Promise<void> }): Promise<CommonFile> {
   const items: CommonFileItem[] = [];
   const seen = new Set<string>();
   const terms: Row[] = [];
   const maxRows = o.maxRows ?? COMMON_LIMITS.rows;
+  const sheetAt = (names: string[], sheet: CommonSheet) => names.findIndex((n) => n.includes(SHEET_NAME[sheet]));
+  const base = { limits: o.limits, ...(o.signal ? { signal: o.signal } : {}) };
+  const all = o.onRows ? await countXlsxRows(file, { ...base, sheets: (names) => COMMON_SHEETS.map((x) => sheetAt(names, x)) }) : 0;
+  await o.onRows?.(0, all);
   let total = 0;
   for (const sheet of COMMON_SHEETS) {
     const spec = commonHeaderSpec(sheet);
     let map: HeaderMap | null = null, best: HeaderMap | null = null, tried = 0;
-    await streamXlsxRows(file, { limits: o.limits, ...(o.signal ? { signal: o.signal } : {}), sheet: (names) => names.findIndex((n) => n.includes(SHEET_NAME[sheet])) }, (r) => {
+    await streamXlsxRows(file, { ...base, sheet: (names) => sheetAt(names, sheet) }, (r) => {
       if (!map) {
         if (tried >= HEAD_ROWS) return undefined;
         tried += 1;
@@ -108,7 +114,7 @@ export async function readCommonFile(file: string, o: { limits: ReadLimits; sign
         seen.add(key);
         items.push({ kind: sheet, name, abbr, retired, values: valuesOf(sheet, row) });
       }
-      return total % 5000 === 0 ? o.onRows?.(total) : undefined;
+      return total % PROGRESS_ROWS === 0 ? o.onRows?.(total, all) : undefined;
     });
     if (!map) throw missing(best ? spec.labels[(best as HeaderMap).missing[0]!] ?? SHEET_NAME[sheet] : `${SHEET_NAME[sheet]} 시트`);
   }

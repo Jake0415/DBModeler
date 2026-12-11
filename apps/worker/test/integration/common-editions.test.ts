@@ -4,13 +4,14 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { createDb, type Db } from '@neodb/db';
 import { splitWords } from '@neodb/rules';
 import type { Pool } from 'pg';
 import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
 import { loadCommonEdition } from '../../../../packages/db/src/dict-seed.js';
-import { runCommonApply, createCommonWatchJob, createCommonApplyJob } from '../../src/jobs/common-apply.js';
+import { runCommonApply, createCommonWatchJob, createCommonApplyJob, writeCodeValues } from '../../src/jobs/common-apply.js';
 import { runCommonRead } from '../../src/jobs/common-read.js';
 import { bookRows, seedEdition, writeCommonBook, type BookRows } from '../common-book.js';
 import { tmpDir } from '../xlsx-helpers.js';
@@ -312,6 +313,55 @@ describe('공통표준 새 판 worker', () => {
     expect(await q("select v.value, v.status from dict.code_values v join dict.codes c on c.id = v.code_id where c.name = '새코드말' order by 1")).toEqual([{ value: '01', status: 'retired' }, { value: '02', status: 'active' }]);
     const term = await one<{ word_ids: string[]; code_id: string }>("select word_ids, code_id from dict.terms where name = '새코드말코드'");
     expect([term.word_ids.length, typeof term.code_id]).toEqual([2, 'string']);
+  }, 120_000);
+
+  it('읽는 동안 진행 건수가 오른다 — 0에서 시작해 전체 행 수 안에서, 끝나면 읽은 행 수(F-1220)', async () => {
+    const id = await newBatch(await writeCommonBook(t.file(), bookRows(seed)), '2026.11');
+    await q('create table public.prog_log (n serial, batch uuid, status text, done int, total int)');
+    await q(`create function public.prog_log_fn() returns trigger language plpgsql security definer set search_path = '' as $f$ begin
+      insert into public.prog_log (batch, status, done, total) values (new.id, new.status, new.rows_done, new.rows_total); return new; end $f$`);
+    await q('create trigger prog_log_tr after update on intake.common_batches for each row execute function public.prog_log_fn()');
+    try {
+      await read(id);
+      const log = await q<{ status: string; done: number; total: number }>('select status, done, total from public.prog_log where batch = $1 order by n', [id]);
+      const during = log.filter((x) => x.status === 'reading');
+      expect(during.length).toBeGreaterThan(2);
+      expect(during[0]!.done).toBe(0);
+      expect(during.map((x) => x.done)).toEqual([...during.map((x) => x.done)].sort((a, b) => a - b));
+      expect(during.at(-1)!.done).toBeGreaterThan(10_000);
+      for (const x of during) expect(x.total).toBeGreaterThanOrEqual(x.done);
+      const end = await batch(id);
+      expect(Number(end.rows_done)).toBe(Number(end.rows_total));
+    } finally {
+      await q('drop trigger prog_log_tr on intake.common_batches');
+      await q('drop function public.prog_log_fn()');
+      await q('drop table public.prog_log');
+    }
+  }, 120_000);
+
+  it('코드값 쓰기 — 목록에 없는 값은 사용 중지(값이 하나도 없는 코드 포함), 다른 코드는 그대로 · 코드 수와 상관없이 문장 수가 늘지 않는다(F-1220)', async () => {
+    const back = new Error('rollback');
+    await expect(app.db.transaction(async (tx) => {
+      const made = async (n: number) => {
+        await tx.execute(sql`insert into dict.codes (id, name, abbr, src, scope, structure, code_type, edition_ver, chosung) select 'CT' || i, '시험코드' || i, 'CT' || i, 'common', 'common', 'flat', '행정표준', '2025.11', '' from generate_series(1, ${n}::int) i`);
+        await tx.execute(sql`insert into dict.code_values (code_id, value, meaning, sort, status) select 'CT' || i, v, '뜻' || v, 1, 'active' from generate_series(1, ${n}::int) i, unnest(array['1', '2', '3']) v`);
+      };
+      await made(10_000); // 코드값 3만 행
+      let stmts = 0;
+      const counted = new Proxy(tx, { get: (o, k) => (k === 'execute' ? (s: Parameters<typeof tx.execute>[0]) => { stmts++; return o.execute(s); } : Reflect.get(o, k)) });
+      const v = (value: string, status: 'active' | 'retired' = 'active') => ({ value, meaning: `새뜻${value}`, sort: 1, parentValue: null, status });
+      // 짝수 = 1 · 4(새 값), 홀수 = 값 없음, 마지막 코드는 목록에 넣지 않는다
+      const t0 = Date.now();
+      await writeCodeValues(counted, Array.from({ length: 9999 }, (_, i) => ({ id: `CT${i + 1}`, values: (i + 1) % 2 ? [] : [v('1'), v('4', 'retired')] })));
+      console.info(`코드 1만 개(코드값 3만 행) 쓰기: ${stmts}문장 · ${Date.now() - t0}ms`);
+      const st = async (id: string) => (await tx.execute<{ s: string }>(sql`select string_agg(value || ':' || status || ':' || meaning, ' ' order by value) s from dict.code_values where code_id = ${id}`)).rows[0]!.s;
+      expect(await st('CT2')).toBe('1:active:새뜻1 2:retired:뜻2 3:retired:뜻3 4:retired:새뜻4');
+      expect(await st('CT1')).toBe('1:retired:뜻1 2:retired:뜻2 3:retired:뜻3');
+      expect(await st('CT10000')).toBe('1:active:뜻1 2:active:뜻2 3:active:뜻3');
+      expect((await tx.execute<{ n: number }>(sql`select count(*)::int n from dict.code_values where code_id like 'CT%' and status = 'retired'`)).rows[0]!.n).toBe(9999 * 3);
+      expect(stmts).toBeLessThanOrEqual(30);
+      throw back;
+    })).rejects.toBe(back);
   }, 120_000);
 
   it('[ARCH-13.6] 3만 행 — 읽기 · 비교 · 반영 시간', async () => {

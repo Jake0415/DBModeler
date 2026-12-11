@@ -661,8 +661,33 @@ test.describe('셸 표시 · 세션 · 다른 탭 · 토스트', () => {
     await closePages(p);
   });
 
-  test('[BH-_shell-060] 계정 사용 기한이 지났으면 login?expired=1로, 모든 권한 거부', async () => {
-    test.fixme(true, '서버 판정 필요 — 기한 지난 계정의 세션을 서버가 SESSION_REVOKED(→ login?revoked=1)로 돌려준다(apps/api auth/session.service.ts 114 · 144 · 171). 목업 app.js 126줄은 기한 지남 = expired=1, 77줄은 중지 · 권한 회수 = revoked=1로 나눈다(조정자 결정 — 목업대로). 서버가 기한 지남을 회수와 나누어 답하면 푼다');
+  test('[BH-_shell-060] 계정 사용 기한이 지났으면 login?expired=1로, 모든 권한 거부', async ({ browser, baseURL }) => {
+    const adm = await apiAs(baseURL!, 'tadm');
+    const p = await pageAs(browser, baseURL, 'taud');
+    const api = await apiAs(baseURL!, 'taud'); // 같은 계정의 다른 세션
+    const cur = ((await (await adm.get('/api/v1/users?q=taud')).json()) as { items: Array<{ id: string; until: string }> }).items.find((u) => u.id === 'taud')!;
+    const setUntil = async (until: string) => {
+      const r = await adm.patch('/api/v1/users/taud', { data: { until } });
+      expect(r.status(), await r.text()).toBe(200);
+    };
+    try {
+      await open(p, '/');
+      await setUntil('2020-01-31');
+      await p.goto('/dictionary');
+      await expect(p).toHaveURL(/\/login\?(?=.*expired=1)(?!.*revoked)/);
+      // 모든 권한 거부 — 같은 계정의 다른 세션도 · 다시 물어도 · 새 로그인도
+      for (const path of ['/api/v1/auth/me', '/api/v1/approvals', '/api/v1/auth/me']) {
+        const r = await api.get(path);
+        expect([r.status(), ((await r.json()) as { code: string }).code], path).toEqual([401, 'SESSION_EXPIRED']);
+      }
+      const again = await p.request.post('/api/v1/auth/login', { data: { id: 'taud', password: testPassword() } });
+      expect([again.status(), ((await again.json()) as { code: string }).code]).toEqual([401, 'AUTH_ACCOUNT_EXPIRED']);
+    } finally {
+      await setUntil(cur.until);
+      await api.dispose();
+      await adm.dispose();
+      await closePages(p);
+    }
   });
 
   test('[BH-_shell-061] 30분 입력 없음 → 세션 만료 뒤 error?code=expired, 5분 전 알림', async () => {

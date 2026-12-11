@@ -100,9 +100,9 @@ export function submitClash(names: readonly string[], keys: readonly string[]): 
   return new AppError(ERRORS.CONFLICT_DUPLICATE.status, 'CONFLICT_DUPLICATE', `다른 신청이 먼저 들어왔습니다 — ${names.join(', ')}. 그 항목을 바구니에서 빼고 다시 신청하세요`, 'items', { items: [...keys] });
 }
 const versText = (v: { submit: number; now: number }) => `신청 v${v.submit} · 판정 v${v.now}`;
-/** 모델 문서 재검사 실패 이력 사유(F-841 — 목업 approvals.html 895 ~ 896줄). 미동기화 나눔은 화면 알림(apps/web apprRules transitionFailure)과 같은 key 규칙 */
+/** 모델 문서 재검사 실패 이력 사유(F-841 — 목업 approvals.html 895 ~ 896줄). 미동기화 나눔은 화면 알림(apps/web apprRules transitionFailure)과 같은 규칙 — 검증 묶음 grp(F-1222) */
 export function modelRecheckWhy(problems: readonly ApplyProblem[]): string {
-  const sync = problems.filter((p) => /sync/i.test(p.key)).length;
+  const sync = problems.filter((p) => p.grp === 'sync').length;
   const rest = problems.length - sync;
   return `제출 모델 ${[rest ? `미준수 ${rest}건` : '', sync ? `논리 · 물리 미동기화 ${sync}건` : ''].filter(Boolean).join(' · ')}`;
 }

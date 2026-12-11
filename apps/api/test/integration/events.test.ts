@@ -216,6 +216,17 @@ describe('통합: SSE(T-P3-702)', () => {
       expect(s.events.at(-1)!.data).toMatchObject({ code: 'SESSION_EXPIRED' });
     });
 
+    it('[ARCH-13.6][BH-_shell-060] 사용 기한이 지난 계정의 연결은 세션 확인에서 SESSION_EXPIRED로 끊는다', async () => {
+      const set = (until: string | null) => pg.owner.pool.query('update iam.users set until = $1 where id = $2', [until, 'tmod']);
+      try {
+        const s = await ready(await login('tmod'));
+        await set('2020-01-31');
+        await hub().checkSessions();
+        await until(() => s.ended, '끊김');
+        expect(s.events.at(-1)!.data).toEqual({ code: 'SESSION_EXPIRED', reconnect: false });
+      } finally { await set(null); }
+    });
+
     it('[ARCH-13.6] 붙기 · 하트비트 · 세션 확인 · 알림 보내기가 세션 유휴 시각을 늘리지 않는다', async () => {
       const c = await login('tmod');
       await pg.owner.pool.query("update iam.sessions set last_seen = now() - interval '10 minutes' where id = $1", [sid(c)]);

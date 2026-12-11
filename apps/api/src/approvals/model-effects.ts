@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { DbTx } from '@neodb/db';
-import { MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice, type Dbms, type ModelVersionState, type ModelVersionStateEvent } from '@neodb/domain';
+import { MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice, type Dbms, type ModelCheckItem,type ModelVersionState, type ModelVersionStateEvent } from '@neodb/domain';
 import { versionTransition } from '@neodb/rules';
 import { checkModelOf, physModelFor, runModelCheck } from '../model-versions/model-check.ctx.js';
 import { loadCheckPolicy } from '../rules-policy/policy-read.js';
@@ -58,6 +58,10 @@ export interface ModelEffectsPort {
 
 const conflict = (reason: string, detail: Record<string, unknown> = {}) => fail('CONFLICT_STATE', { action: '처리' }, { detail: { reason, ...detail } });
 
+/** 검증 결과 → 재검사 실패 문제(막음만). grp = 검증 묶음 — 미동기화 나눔이 이것을 본다(F-1222) */
+export const recheckProblemsOf = (items: readonly ModelCheckItem[]): ApplyProblem[] =>
+  items.filter((i) => i.lvl === 'block').map((i) => ({ key: [i.en, i.a].filter(Boolean).join('.') || i.grp, message: i.msg, grp: i.grp }));
+
 @Injectable()
 export class ModelEffectsService implements ModelEffectsPort {
   /**
@@ -82,7 +86,7 @@ export class ModelEffectsService implements ModelEffectsPort {
     return {
       ok: false,
       rulesVer: policy.ver,
-      problems: run.result.items.filter((i) => i.lvl === 'block').map((i) => ({ key: [i.en, i.a].filter(Boolean).join('.') || i.grp, message: i.msg })),
+      problems: recheckProblemsOf(run.result.items),
     };
   }
 
