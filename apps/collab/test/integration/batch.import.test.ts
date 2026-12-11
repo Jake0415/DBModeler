@@ -4,14 +4,15 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHash, randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import * as Y from 'yjs';
 import { COLLAB_RPC_PREFIX } from '@neodb/domain';
 import {
   addEntity, addRelation, batchPath, batchRequestKey, canonicalize, createDoc, deleteEntity, docName, entitiesMap, liveItems, relationsMap, SCHEMA_VER, type BatchRequest,
 } from '@neodb/model-doc';
 import { startCollab, type CollabServer } from '../../src/server.js';
+import { replayUpdate } from '../../src/doc-ctl.js';
 import type { BatchKindHandler } from '../../src/batch/types.js';
 import { TestClient, waitFor } from './client.js';
 import { startWorld, type World } from './setup.js';
@@ -186,11 +187,33 @@ describe('통합: 서버 묶음 적용 끝점(T-P2-403b)', () => {
     }
   });
 
-  it('[F-422][ARCH-13.1] 묶음 중 동시 편집 — 3명 × 100 갱신 + 묶음 1건 → 세 문서 같음 · 순번 빈틈없음 · 손실 0', async () => {
-    const areaId = await existingArea('동시 편집');
+  it.each([['보통 서버', false], ['느린 서버(F-1180)', true]] as const)('[F-422][ARCH-13.1] 묶음 중 동시 편집(%s) — 3명 × 100 갱신 + 묶음 1건 → 세 문서 같음 · 순번 빈틈없음 · ACK된 쓰기 손실 0', async (_name, slow) => {
+    const areaId = await existingArea(`동시 편집 ${slow ? '느림' : '보통'}`);
+    // F-1180: 느린 서버 흉내 — 셋째 연결은 세션 조회가 늦어 첫 동기화 ACK가 접속 뒤에 오고 편집도 맨 뒤로 밀리며, 마지막 갱신의 저장도 늦다
+    const sid3 = createHash('sha256').update(w.tok.mod3!).digest('hex');
+    const { liveSessions, saveBatch } = srv.store;
+    const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    let letFirst!: () => void;
+    let first: Promise<void> | null = new Promise<void>((r) => { letFirst = r; });
+    if (slow) {
+      srv.store.liveSessions = async (ids) => {
+        if (ids.includes(sid3)) await (first ?? nap(10));
+        return liveSessions.call(srv.store, ids);
+      };
+      srv.store.saveBatch = async (a, v, rows, cp) => {
+        if (rows.at(-1)!.seq === 301) await nap(300);
+        return saveBatch.call(srv.store, a, v, rows, cp);
+      };
+    }
+    onTestFinished(() => { letFirst(); Object.assign(srv.store, { liveSessions, saveBatch }); });
     const cs = [await open('mod', areaId), await open('mod2', areaId), await open('mod3', areaId)];
-    const acked0 = cs.map((c) => c.acked); // 첫 동기화 응답의 ACK는 빼고 센다
-    const ib = await importBatch(areaId, ['CONC_M']);
+    if (slow) expect(cs[2]!.acked).toBe(0); // 접속은 끝났지만 첫 동기화 ACK는 아직 — 이때의 ACK 수를 기준으로 세면 편집 99건에서 멈춘다
+    letFirst();
+    first = null;
+    // 첫 동기화 응답의 ACK(연결마다 1)까지 받은 뒤에 편집한다 — 늦게 온 첫 ACK를 편집의 ACK로 세지 않게
+    await Promise.all(cs.map((c) => waitFor(() => c.acked === 1, 10_000, '첫 동기화 ACK')));
+    const table = slow ? 'CONC_SLOW_M' : 'CONC_M'; // 같은 시스템의 다른 영역과 이름이 겹치지 않게
+    const ib = await importBatch(areaId, [table]);
     const req = await importReq(areaId, ib);
     const edits = cs.map(async (c, i) => {
       for (let k = 0; k < 100; k++) {
@@ -200,8 +223,13 @@ describe('통합: 서버 묶음 적용 끝점(T-P2-403b)', () => {
     });
     const [r] = await Promise.all([post(areaId, req), ...edits]);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    await Promise.all(cs.map((c, i) => waitFor(() => c.acked >= acked0[i]! + 100, 30_000, '편집 100건 ACK')));
-    for (const c of cs) expect(c.of('reject')).toEqual([]);
+    await Promise.all(cs.map((c) => waitFor(() => c.acked >= 1 + 100, 30_000, '편집 100건 ACK')));
+    // 모두 ACK를 받은 바로 그때 저장소에 있는 것(열린 문서를 거치지 않고) — 아래에서 세 사람의 문서와 견준다
+    const saved = await srv.store.load(areaId, 1);
+    for (const c of cs) {
+      expect(c.of('reject')).toEqual([]);
+      expect(c.acked).toBe(1 + 100); // 갱신 하나 = ACK 하나
+    }
     const n = 300 + 1;
     await Promise.all(cs.map((c) => waitFor(() => liveItems(c.doc).entities.length === 1 + 300 + 1, 30_000, '세 문서 수렴')));
     const docs = cs.map((c) => canonicalize(liveItems(c.doc)));
@@ -209,9 +237,13 @@ describe('통합: 서버 묶음 적용 끝점(T-P2-403b)', () => {
     const seqs = (await w.sql<{ seq: string }>(`select seq from model.ydoc_updates where area_id = $1 order by seq`, [areaId])).map((x) => Number(x.seq));
     expect(seqs.length).toBe(n); // 사용자 갱신 300 + 서버 묶음 1 — 행 하나 = 반영 하나(손실 · 중복 없음)
     expect(seqs).toEqual(seqs.map((_x, i) => i + 1));
-    const names = new Set(liveItems(cs[0]!.doc).entities.map((e) => e.phys));
+    // ACK된 쓰기가 저장소에서 다시 읽은 문서에 모두 있다(자료 손실 0)
+    const reread = new Y.Doc();
+    Y.applyUpdate(reread, replayUpdate(saved.cp?.state ?? null, saved.ups.map((u) => u.update))!);
+    expect(canonicalize(liveItems(reread))).toBe(docs[0]);
+    const names = new Set(liveItems(reread).entities.map((e) => e.phys));
     for (let i = 0; i < 3; i++) for (let k = 0; k < 100; k++) expect(names.has(`E${i}_${k}`)).toBe(true);
-    expect(names.has('CONC_M')).toBe(true);
+    expect(names.has(table)).toBe(true);
     console.info(`[T-P2-403b] 동시 편집 — 클라이언트 3 · 갱신 300 · 묶음 1 · 순번 1..${seqs.length} 빈틈 0 · 손실 0`);
   });
 

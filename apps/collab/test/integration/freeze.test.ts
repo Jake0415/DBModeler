@@ -117,7 +117,8 @@ describe('통합: 확정 신청 고정 · 상태 반응(T-P2-602c)', () => {
   it('[ARCH-13.1] 3명이 쓰는 중 고정 — 응답 순번 = DB 최대 순번 · 응답 뒤 쓰기는 모두 frozen 거부(DB 행 0) · ACK 받은 편집은 모두 해시에 포함 · 해시 = DB 재구성', async () => {
     const area = await w.newArea('HR', '고정-동시');
     const cs = await Promise.all(['mod', 'mod2', 'mod3'].map((u) => open(u, area)));
-    await new Promise((r) => setTimeout(r, 200));
+    // 첫 동기화 응답의 ACK(연결마다 1)를 받은 뒤에 기준을 잡는다 — 늦게 온 첫 ACK를 쓰기의 ACK로 세지 않게(F-1180)
+    await Promise.all(cs.map((c) => waitFor(() => c.acked === 1, 10_000, '첫 동기화 ACK')));
     const base = cs.map((c) => c.acked);
     const sent = [0, 0, 0];
     let stop = false;
