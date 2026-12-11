@@ -5641,7 +5641,7 @@ export type StdAlignApplyConflict = AlignBasisChangedError | IdempotencyKeyConfl
  * StdAlignPick + was 필수 — 미리보기 응답 change.was 그대로(§13.1 316줄 ‘미리보기 당시 값’). was는 항목 종류 · 처리 방법별 비교 필드(@neodb/domain alignWatch) **전체**를 담아야 한다(값 null 허용 · 키 누락 = 400 VALIDATION_REQUIRED_INPUT, field picks[i].was — domain alignWasMissing). 빈 객체 · 일부 필드만이면 동료 편집을 견줄 수 없다(TP2501-07). 엔터티 apply_term은 doc(신청 연결)도 비교 필드다 — 승인 완료(T-DONE) 행 반영이 신청 연결을 지우므로(D-082 덧붙임 2 · 목업 model.html 2750)
  */
 export type StdAlignApplyPick = unknown & {
-    action: StdAlignAction;
+    action: StdAlignWizardAction;
     docId?: string;
     itemId: string;
     kind: StdAlignItemKind;
@@ -5654,13 +5654,17 @@ export type StdAlignApplyPick = unknown & {
 export type StdAlignApplyRequest = {
     basis: JudgeBasis;
     picks: Array<StdAlignApplyPick>;
+    /**
+     * 요청이 온 화면 — 없으면 align. wizard(용어 자동분석 ⑤)면 rules alignChanges 대신 wizardChanges로 계산하고, 되돌릴 시점 · 감사에 ‘용어 자동분석 반영’으로 남긴다. 동료 편집 보호 · 잠금 · 멱등 · 한 묶음 저장은 그대로
+     */
+    source?: 'align' | 'wizard';
 };
 
 /**
  * @neodb/rules alignChanges 한 항목 — fields = 실제로 바뀌는 필드 전후(빈 객체 = 모델 변경 없음), was = 비교 필드의 지금 값(적용 요청에 그대로), skip = 계산하지 못한 까닭(적용 안 함)
  */
 export type StdAlignChange = {
-    action: StdAlignAction;
+    action: StdAlignWizardAction;
     entityId: string;
     fields: StdAlignFieldChanges;
     itemId: string;
@@ -5765,7 +5769,7 @@ export type StdAlignList = {
  * 고른 행(@neodb/domain StdAlignPick) — 대상은 안정 id로만 찾는다(이름으로 찾지 않음). termId = 용어 적용 · 다른 용어로 연결(relink 필수), docId = 신청 중 용어로 맞춤(필수 — approvalsCreate 결과 · 진행 중 문서), why = 예외로 유지 · 비대상 지정(필수)
  */
 export type StdAlignPick = {
-    action: StdAlignAction;
+    action: StdAlignWizardAction;
     docId?: string;
     itemId: string;
     kind: StdAlignItemKind;
@@ -5795,6 +5799,10 @@ export type StdAlignPreviewConflict = StdAlignStateConflict | SessionActorMismat
 
 export type StdAlignPreviewRequest = {
     picks: Array<StdAlignPick>;
+    /**
+     * 요청이 온 화면 — 없으면 align. wizard(용어 자동분석 ⑤)면 rules alignChanges 대신 wizardChanges로 계산하고, 되돌릴 시점 · 감사에 ‘용어 자동분석 반영’으로 남긴다. 동료 편집 보호 · 잠금 · 멱등 · 한 묶음 저장은 그대로
+     */
+    source?: 'align' | 'wizard';
 };
 
 /**
@@ -5937,6 +5945,11 @@ export type StdAlignValues = {
 };
 
 /**
+ * 고른 처리 — name_only(‘이름만 맞춤’ — 이름 · 물리명 · 타입만 proposal대로, 도메인 연결은 그대로 · 다른 도메인이 이어져 있으면 타입도 그대로)는 source wizard에서만 받는다(아니면 400 VALIDATION_FORMAT). 속성의 was 열쇠 = name · phys · t · len · scale · domain · s, 엔터티 = name · phys(domain alignWatch). 목록 · 판정 응답의 StdAlignAction은 그대로다
+ */
+export type StdAlignWizardAction = 'apply_term' | 'wait_term' | 'relink' | 'keep_ex' | 'mark_na' | 'request_term' | 'decompose_request' | 'cand_register' | 'wait_prior' | 'name_only';
+
+/**
  * @neodb/domain STD_JUDGE_CODES(목업 code)
  */
 export type StdJudgeCode = 'OK' | 'T-HAVE' | 'T-WAIT' | 'T-DONE' | 'T-ENDED' | 'T-GONE' | 'T-COMB' | 'T-SUS' | 'E-NAME' | 'W-PEND' | 'W-CAND' | 'W-UNREG' | 'P-RULE' | 'X-EX' | 'X-NA' | 'X-NA-RULE';
@@ -6042,6 +6055,183 @@ export type TempPasswordResult = {
      */
     tempPassword: string;
     user: UserItem;
+};
+
+export type TermAlt = {
+    domainBy: 'term' | 'model' | 'area' | 'dict' | null;
+    domainId: string | null;
+    edited: boolean;
+    fix: [
+        string,
+        string
+    ] | null;
+    openDoc: string | null;
+    openHidden: boolean;
+    parts: Array<TermPart>;
+    phys: string;
+    score: number;
+    sus: Array<string>;
+    term: string;
+    termId: string | null;
+    unknown: Array<string>;
+    why: string;
+};
+
+export type TermAnalysis = {
+    /**
+     * rows가 쓰는 도메인 id → 이름 · 모델 타입
+     */
+    domains: {
+        [key: string]: {
+            length: number | null;
+            name: string;
+            scale: number | null;
+            type: string | null;
+        };
+    };
+    /**
+     * ④ · ⑤를 막는 이유
+     */
+    locked: 'review' | 'confirmed' | null;
+    rows: Array<TermRow>;
+    /**
+     * 분석한 작업본 순번
+     */
+    srcSeq: number | null;
+    /**
+     * 미등록 조각 → 후보 큐에 적힌 약어(BH-term-wizard-042)
+     */
+    suggest: {
+        [key: string]: string;
+    };
+    ver: number;
+};
+
+export type TermAnalysisRequest = {
+    /**
+     * 행 열쇠 → 고른 분해(조각)
+     */
+    chosen?: {
+        [key: string]: Array<string>;
+    };
+    /**
+     * 분석할 엔터티 id(비우면 모두)
+     */
+    entities?: Array<string>;
+    options: TermOptions;
+    /**
+     * 이 행만(표준 맞추기에서 넘긴 행 · 다시 계산할 행)
+     */
+    rowKeys?: Array<string>;
+};
+
+/**
+ * 저장할 분석(domain TermDraft) — 항목은 id로만, 이름을 싣지 않는다
+ */
+export type TermDraft = {
+    /**
+     * ③에서 연 행
+     */
+    current: string | null;
+    docIds: Array<string>;
+    entities: Array<string>;
+    /**
+     * ③ 상태 필터(null = 전체)
+     */
+    filter: 'std' | 'req' | 'comb' | 'unknown' | 'suspect' | 'na' | 'ex' | null;
+    /**
+     * ③ 목록을 펼쳐 모두 보기
+     */
+    listAll: boolean;
+    /**
+     * 지금까지 간 가장 뒤 단계 — step보다 작으면 400 VALIDATION_FORMAT(field maxStep)
+     */
+    maxStep: number;
+    options: TermOptions;
+    /**
+     * ④ 체크 — rules termRequests가 준 key → 고름(이름 없이 처음 나온 자리로)
+     */
+    requests: {
+        [key: string]: boolean;
+    };
+    /**
+     * 행 열쇠 → inc 포함 · words 고른 분해 · apply ⑤ 체크
+     */
+    rows: {
+        [key: string]: {
+            apply?: boolean;
+            inc?: boolean;
+            words?: Array<string>;
+        };
+    };
+    step: number;
+    v: 2;
+    ver: number;
+};
+
+export type TermDraftSaved = {
+    draft: TermDraft;
+    rev: number;
+    savedAt: string;
+};
+
+/**
+ * 분석 조건(domain TermOptions · parseTermOptions) — 없는 칸은 기본값. sep 기본 = 검수 기준의 단어 사이 기호
+ */
+export type TermOptions = {
+    basis?: 'logical' | 'physical';
+    entityRows?: boolean;
+    max?: 3 | 5 | 10;
+    /**
+     * null = 공용 비대상 규칙
+     */
+    naRules?: Array<string> | null;
+    /**
+     * 새 단어로 지정한 조각 → 약어
+     */
+    newWords?: {
+        [key: string]: string;
+    };
+    prio?: 'long' | 'common' | 'org';
+    range?: 'todo' | 'all';
+    sep?: string;
+    strip?: Array<string>;
+    suffix?: {
+        [key: string]: string;
+    };
+};
+
+export type TermPart = {
+    abbr: string;
+    doc: string | null;
+    kind: 'word' | 'pending' | 'bad' | 'new' | 'unknown';
+    src: 'common' | 'org' | null;
+    w: string;
+};
+
+export type TermRow = {
+    actionable: boolean;
+    altTotal: number;
+    alts: Array<TermAlt>;
+    auto: boolean;
+    code: string;
+    domainId: string | null;
+    entityId: string;
+    entityName: string;
+    itemId: string;
+    key: string;
+    kind: 'entity' | 'attr';
+    name: string;
+    phys: string;
+    rule: string | null;
+    /**
+     * 표준 판정(std-align StdJudgeState)
+     */
+    st: 'ok' | 'okapply' | 'comb' | 'req' | 'unreg' | 'rule' | 'ex' | 'na';
+    /**
+     * domain TERM_STATES
+     */
+    state: 'std' | 'req' | 'comb' | 'unknown' | 'suspect' | 'na' | 'ex';
 };
 
 /**
@@ -8148,6 +8338,171 @@ export type AreasListModelerCandidatesResponses = {
 
 export type AreasListModelerCandidatesResponse = AreasListModelerCandidatesResponses[keyof AreasListModelerCandidatesResponses];
 
+export type TermDraftDeleteData = {
+    body?: never;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        areaId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/term-draft';
+};
+
+export type TermDraftDeleteErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type TermDraftDeleteError = TermDraftDeleteErrors[keyof TermDraftDeleteErrors];
+
+export type TermDraftDeleteResponses = {
+    /**
+     * 지움
+     */
+    204: void;
+};
+
+export type TermDraftDeleteResponse = TermDraftDeleteResponses[keyof TermDraftDeleteResponses];
+
+export type TermDraftGetData = {
+    body?: never;
+    path: {
+        areaId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/term-draft';
+};
+
+export type TermDraftGetErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type TermDraftGetError = TermDraftGetErrors[keyof TermDraftGetErrors];
+
+export type TermDraftGetResponses = {
+    /**
+     * 저장한 분석
+     */
+    200: TermDraftSaved;
+};
+
+export type TermDraftGetResponse = TermDraftGetResponses[keyof TermDraftGetResponses];
+
+export type TermDraftSaveData = {
+    body: TermDraft;
+    headers: {
+        /**
+         * 읽은 rev. 저장한 것이 없으면 "0"
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        areaId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/term-draft';
+};
+
+export type TermDraftSaveErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type TermDraftSaveError = TermDraftSaveErrors[keyof TermDraftSaveErrors];
+
+export type TermDraftSaveResponses = {
+    /**
+     * 저장함
+     */
+    200: TermDraftSaved;
+};
+
+export type TermDraftSaveResponse = TermDraftSaveResponses[keyof TermDraftSaveResponses];
+
 export type ModelVersionsListData = {
     body?: never;
     path: {
@@ -9116,6 +9471,72 @@ export type ModelVersionsSubmitResponses = {
 };
 
 export type ModelVersionsSubmitResponse = ModelVersionsSubmitResponses[keyof ModelVersionsSubmitResponses];
+
+export type TermAnalysisRunData = {
+    body: TermAnalysisRequest;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        areaId: string;
+        ver: number;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/versions/{ver}/term-analysis';
+};
+
+export type TermAnalysisRunErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+    /**
+     * 오류 — SERVER_UNAVAILABLE
+     */
+    503: ApiError;
+};
+
+export type TermAnalysisRunError = TermAnalysisRunErrors[keyof TermAnalysisRunErrors];
+
+export type TermAnalysisRunResponses = {
+    /**
+     * 분석 결과
+     */
+    200: TermAnalysis;
+};
+
+export type TermAnalysisRunResponse = TermAnalysisRunResponses[keyof TermAnalysisRunResponses];
 
 export type ModelVersionsPurgeTrashData = {
     body: TrashPurgeRequest;
