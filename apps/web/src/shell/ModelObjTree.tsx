@@ -131,13 +131,16 @@ export function ModelObjTree(p: ObjTreeProps) {
     };
     const keep = () => closeMenu(!!ctxEl.current?.contains(document.activeElement));
     const full = document.getElementById('tr-full');
+    // 메뉴를 열기 직전의 스크롤(가려진 행을 오른쪽 클릭)은 다음 프레임에 늦게 알려 온다 — 연 뒤에 실제로 움직였을 때만 닫는다
+    const top = full?.scrollTop;
+    const onScroll = () => full?.scrollTop !== top && keep();
     document.addEventListener('mousedown', out);
     window.addEventListener('resize', keep);
-    full?.addEventListener('scroll', keep, { passive: true });
+    full?.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       document.removeEventListener('mousedown', out);
       window.removeEventListener('resize', keep);
-      full?.removeEventListener('scroll', keep);
+      full?.removeEventListener('scroll', onScroll);
     };
   }, [menu]);
 

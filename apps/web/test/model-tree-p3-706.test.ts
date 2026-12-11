@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 // T-P3-706 — 공용 모델 트리: 여러 영역 · 찾기 · 거르기 · 펼침 기억 · 메뉴 · 폭(순수 함수). 기대 근거: 목업 app.js drawTree 3018 ~ 3548.
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
+import { useTreeMin } from '../src/shell/treeMin';
+import { useTreeWidth } from '../src/shell/useTreeWidth';
 import { area } from './catalogServer';
 import { meOf } from './fixtures';
 import type { EntitySnap } from '@neodb/model-doc';
@@ -112,5 +115,46 @@ describe('트리 저장 · 폭(treeStore)', () => {
   it('[BH-_shell-110] 캔버스 760 + 트리 240이 들어가지 않으면 null(트리를 접는다) — 모델 계열만', () => {
     expect(fitTree({ w: 380, app: 1600, panels: 620, model: true })).toBeNull();
     expect(fitTree({ w: 380, app: 900, panels: 0, model: false })).toBe(380);
+  });
+  it('[BH-_shell-110][BH-_shell-111][BH-_shell-112] useTreeWidth — 자리가 없으면 onNoRoom(저장 안 함), 키로 ±16 저장 · reset = 기본 폭', () => {
+    document.body.innerHTML = '<div id="app"><div id="content"></div></div>';
+    const app = document.getElementById('app')!;
+    let cw = 1920;
+    Object.defineProperty(app, 'clientWidth', { get: () => cw });
+    const onNoRoom = vi.fn();
+    const { result, unmount } = renderHook(() => useTreeWidth({ uid: 'u1', min: false, model: true, onNoRoom }));
+    const nav = () => app.style.getPropertyValue('--nav');
+    const base = `${treeBaseW(window.innerWidth)}px`;
+    expect(nav()).toBe(base);
+    const key = (k: string) => act(() => result.current.onKeyDown({ key: k, preventDefault() {}, stopPropagation() {} } as never));
+    key('ArrowRight');
+    key('ArrowRight');
+    key('ArrowLeft');
+    expect(nav()).toBe(`${treeBaseW(window.innerWidth) + 16}px`);
+    expect(readTree('u1')).toMatchObject({ manual: true, w: treeBaseW(window.innerWidth) + 16 });
+    act(() => void result.current.reset());
+    expect(nav()).toBe(base);
+    // 끌기
+    const el = document.createElement('div');
+    act(() => result.current.onPointerDown({ button: 0, clientX: 300, pointerId: 1, currentTarget: el, preventDefault() {} } as never));
+    act(() => void el.dispatchEvent(new MouseEvent('pointermove', { clientX: 5000 })));
+    act(() => void el.dispatchEvent(new MouseEvent('pointerup', { clientX: 5000 })));
+    expect(nav(), '캔버스 760을 남김').toBe('1160px');
+    expect(onNoRoom).not.toHaveBeenCalled();
+    cw = 990;
+    key('ArrowLeft');
+    expect(onNoRoom).toHaveBeenCalled();
+    expect(Object.keys(localStorage).filter((k) => k.startsWith('neodb-tree-min'))).toEqual([]);
+    unmount();
+    expect(nav()).toBe('');
+  });
+  it('[BH-_shell-110] useTreeMin — 저절로 접힘은 저장된 펼침보다 앞서고 저장하지 않는다, 사용자가 펼치면 알림', () => {
+    localStorage.setItem('neodb-tree-min-u1', '0');
+    const onUser = vi.fn();
+    const { result } = renderHook(() => useTreeMin('u1', true, false, true, onUser));
+    expect(result.current[0]).toBe(true);
+    expect(localStorage.getItem('neodb-tree-min-u1')).toBe('0');
+    act(() => result.current[1](false));
+    expect(onUser).toHaveBeenCalled();
   });
 });

@@ -15,6 +15,8 @@ export function useTreeWidth(o: { uid: string; min: boolean; model: boolean; onN
   noRoom.current = o.onNoRoom;
   /** 지금 폭(화면에 쓴 값) */
   const cur = useRef(0);
+  /** 손잡이를 끄는 중 — 저장된 폭으로 되돌리지 않는다 */
+  const dragging = useRef(false);
   const [aria, setAria] = useState({ now: 0, max: 400 });
   const put = useCallback(
     (want: number) => {
@@ -43,14 +45,18 @@ export function useTreeWidth(o: { uid: string; min: boolean; model: boolean; onN
     }
     fit();
     let raf = 0;
+    let panels = panelsW();
     const later = () => {
       cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(fit);
+      raf = requestAnimationFrame(() => {
+        panels = panelsW();
+        if (!dragging.current) fit();
+      });
     };
     window.addEventListener('resize', later);
-    // 오른쪽 패널이 열리고 닫히면(모델 계열) 남는 폭이 달라진다
+    // 오른쪽 패널이 열리고 닫히면(모델 계열) 남는 폭이 달라진다 — 패널 폭이 실제로 바뀐 때만(캔버스가 다시 그려질 때마다가 아니라)
     const main = model ? document.getElementById('content') : null;
-    const mo = main ? new MutationObserver((ms) => ms.some((m) => m.type === 'childList' || (m.target as Element).classList?.contains('rpanel')) && later()) : null;
+    const mo = main ? new MutationObserver((ms) => ms.some((m) => m.type === 'childList' || (m.target as Element).classList?.contains('rpanel')) && panelsW() !== panels && later()) : null;
     mo?.observe(main!, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
     return () => {
       cancelAnimationFrame(raf);
@@ -76,6 +82,7 @@ export function useTreeWidth(o: { uid: string; min: boolean; model: boolean; onN
       const x0 = e.clientX,
         w0 = cur.current;
       let moved = false;
+      dragging.current = true;
       const mv = (ev: globalThis.PointerEvent) => {
         moved = moved || ev.clientX !== x0;
         if (moved) put(w0 + ev.clientX - x0);
@@ -84,6 +91,7 @@ export function useTreeWidth(o: { uid: string; min: boolean; model: boolean; onN
         el.removeEventListener('pointermove', mv);
         el.removeEventListener('pointerup', up);
         el.removeEventListener('pointercancel', up);
+        dragging.current = false;
         if (moved) keep();
       };
       el.addEventListener('pointermove', mv);

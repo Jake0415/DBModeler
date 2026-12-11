@@ -288,12 +288,15 @@ test('[BH-_shell-086] 행 간격 — 촘촘 24 · 기본 28 · 넓게 32, 다시
 test('[BH-_shell-087] ‘+ 새 업무 영역’ — area.create가 있는 사람(모델러 · Admin)만, 누르면 시스템 홈 #new', async ({ browser }) => {
   const p = await home(browser, 'taud');
   await expect(tree(p).getByRole('link', { name: '새 업무 영역' })).toHaveCount(0);
-  const a = await home(browser, 'tadm');
+  // Admin은 모든 시스템을 본다 — 첫 시스템이 ERP가 아닐 수 있어 시스템을 열어 본다
+  const a = await home(browser, 'tadm', HR, '사원', '/system?system=ERP');
   await expect(tree(a).getByRole('link', { name: '새 업무 영역' })).toBeVisible();
   const m = await home(browser);
   await tree(m).getByRole('link', { name: '새 업무 영역' }).click();
   await expect(m.getByRole('heading', { level: 1, name: '통합ERP' })).toBeVisible();
-  expect(url(m).pathname + url(m).hash).toBe('/system#new');
+  // 시스템 홈이 #new를 받아 새 업무 영역 창을 열고 주소에서 지운다
+  expect(url(m).pathname).toBe('/system');
+  await expect(m.getByRole('dialog', { name: '새 업무 영역' })).toBeVisible();
 });
 test('[BH-_shell-088] 트리 보는 법 — 아이콘 12가지 뜻과 준수 상태 색', async ({ browser }) => {
   const p = await home(browser);
@@ -494,7 +497,7 @@ test('[BH-_shell-096] 편집 못 할 때 — 자물쇠 + 이유 툴팁, 누르�
     await expect(it).toHaveAttribute('aria-disabled', 'true');
     await expect(it).toHaveAttribute('title', why);
     await expect(it.locator('svg')).toBeVisible();
-    await it.click();
+    await it.click({ force: true }); // aria-disabled — Playwright는 사용 불가로 보고 기다린다
     await expect(toast(p, why).first()).toBeVisible();
     await p.keyboard.press('Escape');
   };
@@ -518,7 +521,7 @@ test('[BH-_shell-097] settings 권한 없이 — 옮기기 · 복제 · 사용 �
     await expect(mi(p, l)).toHaveAttribute('aria-disabled', 'true');
     await expect(mi(p, l)).toHaveAttribute('title', 'Admin만 할 수 있습니다');
   }
-  await mi(p, '다른 시스템으로 옮기기').click();
+  await mi(p, '다른 시스템으로 옮기기').click({ force: true });
   await expect(toast(p, 'Admin만 할 수 있습니다')).toBeVisible();
   await expect(ctx(p), '메뉴는 그대로').toBeVisible();
 });
@@ -547,7 +550,7 @@ test('[BH-_shell-098] 이동 항목 — 각 화면 주소로', async ({ browser 
   await go(() => ent(p, '계정참조'), '원본 열기', `/model?area=${fin}&focus=f1`);
   await menuOn(p, A());
   await mi(p, '영역 정보 수정…').click();
-  await expect(p.getByRole('dialog')).toContainText(HR);
+  await expect(p.getByRole('dialog').getByRole('textbox').first()).toHaveValue(HR);
   expect(url(p).pathname).toBe('/system');
   // 모델 화면에서는 그 사전 탭에서 검색
   const m = await model(browser);
@@ -599,7 +602,7 @@ test('[BH-_shell-103] 엔터티 행을 캔버스로 끌기 — 같은 영역은 
   await p.mouse.move(a.x + 60, a.y + a.height / 2);
   await p.mouse.down();
   await p.mouse.move(c.x + c.width / 2, c.y + c.height / 2, { steps: 12 });
-  await expect(p.locator('#cv')).toHaveClass(/dropping/);
+  await expect(p.locator('#cv')).toHaveClass(/placing/);
   await p.mouse.move(c.x + c.width / 2 + 5, c.y + c.height / 2 + 5, { steps: 3 });
   await p.mouse.up();
   await expect(p.locator('#cv [id="n-e7"]')).toBeVisible();
@@ -691,7 +694,9 @@ test('[BH-_shell-109] 고른 적 없이 모델 화면을 1920 미만으로 열�
   const w = await model(browser);
   await expect(appCls(w)).not.toHaveClass(/treemin/);
 });
-test('[BH-_shell-110] 캔버스 760 + 트리 240이 안 들어가면 트리가 먼저 접힘(기억하지 않음)', async ({ browser }) => {
+// 제품 최소 폭 1600(neodb.css :root.frame-fit #app) · 넓은 패널 480이라 남는 폭이 늘 360 이상 — 지금 화면에서는 이 상태를 만들 수 없다(D-091의 BH-model-237 760과 같은 사정).
+// 판정 · 접힘은 단위 시험 apps/web/test/model-tree-p3-706.test.ts ‘[BH-_shell-110]’이 덮는다.
+test.fixme('[BH-_shell-110] 캔버스 760 + 트리 240이 안 들어가면 트리가 먼저 접힘(기억하지 않음) — 제품 최소 폭에서 만들 수 없음', async ({ browser }) => {
   const p = await model(browser, '&tree=1', 'tmod', 1600);
   await expect(appCls(p)).not.toHaveClass(/treemin/);
   // 오른쪽 작업 패널이 넓어져 남는 폭이 1000보다 좁다 — 제품 최소 폭이 1600이라 패널로 만든다

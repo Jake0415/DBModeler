@@ -125,7 +125,18 @@ export function useTreeModel(o: { curSys: string | null; min: boolean; q: string
   const nodes = buildTree(list, { cur, q: o.q, flt: o.flt, isOpen, onPage: br.onPage });
   const found = o.q.trim() ? findCount(list, o.q, o.flt) : 0;
   const toggle = (n: TreeNode, v?: boolean) => n.open !== null && setOpen([{ area: n.area, nid: n.nid, open: v ?? !n.open }]);
-  const fold = (n: TreeNode, open: boolean) => setOpen(foldKeys(n).map((nid) => ({ area: n.area, nid, open })));
+  // 아직 읽지 않은 영역의 ‘모두 펼치기’ — 먼저 영역을 펼치고(그래서 읽고) 자료가 오면 나머지를 펼친다
+  const [pendFold, setPendFold] = useState<string | null>(null);
+  const fold = (n: TreeNode, open: boolean) => {
+    if (open && !n.data) setPendFold(n.area.id);
+    setOpen(foldKeys(n).map((nid) => ({ area: n.area, nid, open })));
+  };
+  const pendNode = pendFold ? nodes.find((n) => n.nid === 'area' && n.area.id === pendFold && n.data) : undefined;
+  useEffect(() => {
+    if (!pendNode) return;
+    setPendFold(null);
+    setOpen(foldKeys(pendNode).map((nid) => ({ area: pendNode.area, nid, open: true })));
+  }, [!!pendNode]);
   const openAll = (ns: TreeNode[]) => setOpen(ns.map((n) => ({ area: n.area, nid: n.nid, open: true })));
   return { system, sysCode, areas, cur, famArea, live, onPage: br.onPage, nodes, found, loading, failed, toggle, fold, openAll, urlArea: qs.get('area'), sysErd: loc.pathname === '/model' && qs.has('sys') };
 }

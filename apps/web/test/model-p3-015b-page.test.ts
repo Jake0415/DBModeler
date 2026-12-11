@@ -119,6 +119,18 @@ describe('트리 관계 명령', () => {
     fireEvent.contextMenu(row('r:r-co'));
     expect($('#tr-ctx [data-cmd="mkfk"]')).toBeNull();
   });
+  it('[BH-_shell-095] 메뉴를 열기 전의 스크롤이 늦게 알려 와도 메뉴는 열린 채 — 연 뒤 스크롤하면 닫힌다', async () => {
+    await open('/model?area=a1');
+    await waitFor(() => expect(row('r:r-co')).toBeTruthy());
+    const full = $('#tr-full')!;
+    full.scrollTop = 40;
+    fireEvent.contextMenu(row('r:r-co'));
+    fireEvent.scroll(full);
+    expect($('#tr-ctx')).toBeTruthy();
+    full.scrollTop = 80;
+    fireEvent.scroll(full);
+    expect($('#tr-ctx')).toBeNull();
+  });
 });
 
 describe('보기 삭제 · 최근 연 엔터티', () => {
