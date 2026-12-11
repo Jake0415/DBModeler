@@ -40,6 +40,12 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       const other = await api.me(cb);
       expect(other.body).toMatchObject({ id: b, org: '', mail: 'me-b@example.test' });
       expect(JSON.stringify(other.body)).not.toContain('me-a@example.test');
+      // 다른 요청의 응답 · 로그 · 감사로 넘어가는 actor에는 소속 · 메일이 없다 — 세션의 profile에만 있다
+      const r = await api.sessions.resolve(await api.sessions.create(a, 0));
+      if (!('session' in r)) throw new Error(r.reason);
+      expect(r.session.profile).toEqual({ org: '데이터정책팀', mail: 'me-a@example.test' });
+      expect(r.session.actor).not.toHaveProperty('mail');
+      expect(r.session.actor).not.toHaveProperty('org');
     });
   });
 

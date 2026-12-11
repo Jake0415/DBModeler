@@ -178,12 +178,12 @@ export class AuthController implements OnModuleInit {
   @SessionOnly()
   @ApiOkResponse({ description: '나 — 역할 · 담당 · 할 수 있는 일', schema: ref('Me') })
   @Get('me')
-  async getMe(@CurrentActor() me: Actor) {
+  getMe(@CurrentActor() me: Actor, @Req() req: FastifyRequest) {
     const c = baseCtx();
-    // 소속 · 메일은 세션 계정 자기 것만(입력으로 다른 계정을 고를 수 없다) — 사용자 메뉴 머리(app.js 3721)
-    const [u] = await this.db.select({ org: schema.users.org, mail: schema.users.mail }).from(schema.users).where(eq(schema.users.id, me.id));
+    // 소속 · 메일은 세션 계정 자기 것만(입력으로 다른 계정을 고를 수 없다) — 사용자 메뉴 머리(app.js 3721). 세션 판정이 읽은 값이라 DB를 더 다녀오지 않는다
+    const { org, mail } = req.session!.profile;
     return {
-      ...(u ? { org: u.org, mail: u.mail } : {}),
+      org, mail,
       id: me.id, name: me.name, roles: me.roles, roleNames: me.roles.map((r) => ROLE_NAME[r]), systems: me.systems,
       kind: me.kind, until: me.until ?? null, pwChangeRequired: !!me.pwTemp,
       can: PERMS.filter((p) => canUser(c, me, p.id)).map((p) => p.id),
