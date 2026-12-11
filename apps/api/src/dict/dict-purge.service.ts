@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm';
 import { insertAudit, schema, type DbTx } from '@neodb/db';
-import { APPR_REVIEW_STEPS, checkDictPurgeBody, DICT_REDIAG_MAX, dictPurgeAudit, dictRediagOutbox, type Actor, type DictKind, type DictPurgeBlock } from '@neodb/domain';
+import { APPR_REVIEW_STEPS, checkDictPurgeBody, dictPurgeAudit, type Actor, type DictKind, type DictPurgeBlock } from '@neodb/domain';
 import { canUser, dictRefText, dictLifeOf, purgeBlock, rediagTargets, type DictRefCounts } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { DB, type Db } from '../common/db.provider.js';
@@ -13,6 +13,7 @@ import { freshMe, freshWriter, type WriteOrigin } from '../dict-batch/dict-batch
 import { deleteDocOf } from './dict-life.js';
 import { countRefs, termImpact } from './dict-refs.sql.js';
 import { readLinked } from './dict-related.sql.js';
+import { rediagOutboxes } from './rediag-events.js';
 import { badInput, encodePos, parseIfMatchInt, parsePage } from './page-input.js';
 
 const PL = schema.purgeLog, R = schema.itemReservations, D = schema.documents, DG = schema.itemDiags;
@@ -57,8 +58,8 @@ export class DictPurgeService {
       const { block } = await this.blockOf(tx, kind, id, row, doc);
       if (block) throw fail('CONFLICT_STATE', { action: '항목을 영구 삭제' }, { detail: block });
       if (confirmName !== row.name) throw badInput('confirmName', '이름 확인');
-      // 지운 뒤에는 이어진 항목을 찾을 수 없으므로 먼저 읽는다
-      const rediag = rediagTargets([{ kind, id }], await readLinked(tx, { kind, id })).slice(0, DICT_REDIAG_MAX);
+      // 지운 뒤에는 이어진 항목을 찾을 수 없으므로 먼저 모두 읽는다(outbox에는 나눠 넣는다)
+      const rediag = rediagTargets([{ kind, id }], await readLinked(tx, { kind, id }));
       await tx.delete(DG).where(and(eq(DG.kind, kind), eq(DG.itemId, id)));
       await tx.delete(t).where(eq(t.id, id));
       const [log] = await tx.insert(PL).values({ kind, itemId: id, name: row.name, ver: row.ver, who: me.id, whoName: me.name, why, docId: doc }).returning();
@@ -67,7 +68,7 @@ export class DictPurgeService {
       } catch {
         throw fail('SERVER_AUDIT_FAILED', { verb: '영구 삭제' });
       }
-      await putOutbox(tx, dictRediagOutbox(`dict.purged:${kind}:${id}`, rediag));
+      for (const e of rediagOutboxes(`dict.purged:${kind}:${id}`, rediag)) await putOutbox(tx, e);
       return log!;
     });
     return this.entryDto(entry, await docsVisibleTo(this.db, actor.id, [entry.docId]));

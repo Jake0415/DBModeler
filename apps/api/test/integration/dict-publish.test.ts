@@ -5,6 +5,7 @@ import { readItemDiag, readJudgeGens, schema, writeJudgeRows } from '@neodb/db';
 import { DICT_REDIAG_MAX, JUDGE_RULES_VER, judgeIdKey, parseDictRediagPayload, type Role } from '@neodb/domain';
 import { addEntity, initDoc, toSnapshot } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
+import { domainIdsByName } from '../../src/std-align/context.js';
 import { countRefs, termImpact } from '../../src/dict/dict-refs.sql.js';
 import { rediagEvents } from '../../src/approvals/apply.service.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
@@ -385,6 +386,48 @@ describe('통합: 공표 · 영구 삭제 · 재진단(T-P3-202b)', () => {
       expect(await n(), '지운 영역').toBe(0);
       await owner('update catalog.areas set deleted_at = null, deleted_by = null where id = $1', [area]);
       await owner(`update model.model_versions set state = 'edit', snapshot_id = null where area_id = $1`, [area]);
+    });
+
+    it('[MD-24] 사전 행을 잠근 뒤 참조를 다시 센다 — 확인한 뒤 · 잠금을 기다리는 동안 생긴 참조가 보이면 지우지 않는다', async () => {
+      await orgWord('W-X0303', '틈단어', 'GAPW');
+      await apply([del('word', 'W-X0303', '틈단어', 'GAPW')]);
+      await saveModel(['상관없음']);
+      expect((await req('GET', '/dictionary/word/W-X0303/purge', 'tda')).body.block).toBeNull();
+      const c = await pg.owner.pool.connect();
+      try {
+        await c.query('begin');
+        await c.query(`select 1 from dict.words where id = 'W-X0303' for update`);
+        const p = purge('word', 'W-X0303', '틈단어', 2);
+        for (let i = 0; (await owner(`select 1 from pg_locks where not granted`)).rows.length === 0; i++) {
+          if (i > 200) throw new Error('영구 삭제가 사전 행에서 기다리지 않았습니다');
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        await saveModel(['틈단어']);
+        await c.query('commit');
+        const r = await p;
+        expect([r.status, (r.body.detail as J).reason, (r.body.detail as J).text]).toEqual([409, 'referenced', '모델 1곳']);
+      } finally {
+        await c.query('rollback').catch(() => {});
+        c.release();
+      }
+      expect((await owner(`select 1 from dict.words where id = 'W-X0303'`)).rows).toHaveLength(1);
+    });
+
+    it('[MD-24] 자동 연결 후보는 삭제 보관 항목을 빼므로 표준 맞추기의 도메인 추정이 보관 항목을 가리키지 않는다', async () => {
+      await owner(`insert into dict.domains (id, src, name, abbr, chosung, data_type) values ('D-X310', 'org', '보관V10', '', '', 'VARCHAR'), ('D-X311', 'org', '유효V10', '', '', 'VARCHAR')`);
+      await apply([del('domain', 'D-X310', '보관V10', '')]);
+      expect([...(await domainIdsByName(pg.owner.db, ['보관V10', '유효V10'])).values()]).toEqual(['D-X311']);
+    });
+
+    it('[MD-35] 이어진 항목이 500개를 넘어도 모두 다시 진단한다 — 같은 트랜잭션에서 나눠 넣는다', async () => {
+      const ids = Array.from({ length: DICT_REDIAG_MAX + 1 }, (_, i) => `W-L${String(i).padStart(4, '0')}`);
+      await owner(`insert into dict.entity_terms (id, src, name, abbr, chosung, word_ids) values ('E-X00900', 'org', '긴용어', 'LONGT', '', $1::text[])`, [ids]);
+      await apply([del('entity-term', 'E-X00900', '긴용어', 'LONGT')]);
+      const p = await purge('entity-term', 'E-X00900', '긴용어', 2);
+      expect(p.status, p.raw).toBe(200);
+      const { rows } = await owner(`select biz_key, payload from outbox.events where biz_key like 'dict.purged:entity-term:E-X00900%' order by biz_key`);
+      expect((rows as J[]).map((r) => [r.biz_key, parseDictRediagPayload(r.payload)!.length])).toEqual([['dict.purged:entity-term:E-X00900', DICT_REDIAG_MAX], ['dict.purged:entity-term:E-X00900:2', 2]]);
+      expect(new Set((rows as J[]).flatMap((r) => parseDictRediagPayload(r.payload)!.map((x) => x.id)))).toEqual(new Set(['E-X00900', ...ids]));
     });
 
     it('[MD-24] 진행 중 신청이 있으면 pending으로 막는다', async () => {
