@@ -99,6 +99,8 @@ describe('문구(목업 글자 그대로)', () => {
 
   it('일괄 처리 완료 — 엑셀 검증 · 정의서 읽기 · 산출물, 실패는 실패로', () => {
     expect(jobDoneText({ job: 'dict_batch', id: CB, by: 'tmod', ok: true, name: '용어_1차.xlsx', counts: { new: 112, chg: 4, conflict: 0, err: 4 } })).toEqual({ title: '엑셀 검증 완료 — 용어_1차.xlsx', body: '신규 112 · 변경 4 · 오류 4', href: `/uploads?b=${CB}` });
+    expect(jobDoneText({ job: 'common_batch', id: CB, by: 'tda', ok: true, name: '공통표준.xlsx' })).toEqual({ title: '공통표준 새 판 비교 완료 — 공통표준.xlsx', body: '', href: '/std-common' });
+    expect(parseNotifyPayload('job.done', { job: 'common_batch', id: CB, by: 'tda', ok: true, name: '공통표준.xlsx', run: 1 })).not.toBeNull();
     expect(jobDoneText({ job: 'model_def', id: CB, by: 'tmod', ok: true, name: '정의서.xlsx' })).toMatchObject({ title: '엑셀 정의서 읽기 완료 — 정의서.xlsx', href: `/import-excel` });
     expect(jobDoneText({ job: 'export', id: CB, by: 'tmod', ok: false, name: 'ERD.pdf', error: '시간 초과' })).toEqual({ title: '산출물 만들기 실패 — ERD.pdf', body: '시간 초과', href: '/outputs' });
   });
