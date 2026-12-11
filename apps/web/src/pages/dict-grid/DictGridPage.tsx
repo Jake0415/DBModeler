@@ -18,6 +18,7 @@ import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
 import { useSystems } from '../system/useCatalog';
+import { useDomainGroups } from '../domain-groups/useDomainGroups';
 import { addRows as addToBasket, orderRows, type BasketRow } from '../dictionary/request/basket';
 import { basketSnapshot, useBasket } from '../dictionary/request/basketStore';
 import { chgKeysOf, rulesCheckPort, toCheckItem } from '../dictionary/request/check';
@@ -184,6 +185,9 @@ function DictGridInner() {
   const roWhy = `조회 전용 — 사전 신청 권한(${permName})이 없습니다`;
   const [basket, , updateBasket] = useBasket(me.id);
   const systems = useSystems();
+  // 사용 중 도메인분류 · 그룹 이름(도메인분류 고르기 · 도메인그룹 칸) — 못 읽으면 아는 도메인 이름에서
+  const dgItems = useDomainGroups();
+  const classes = useMemo(() => dgItems?.flatMap((g) => g.classes.filter((c) => c.status === 'active').map((c) => ({ name: c.name, group: g.name, gid: g.id }))), [dgItems]);
   /** 저장된 검수 기준 — 읽기 전 · 못 읽으면 기본값(담기 · 신청은 서버가 저장된 기준으로 다시 판정한다) */
   const POL = useCheckPolicy() ?? DEF_POL;
 
@@ -291,8 +295,8 @@ function DictGridInner() {
   const D: { rows: Record<GridKind, GridRow[]>; edit: EditRow[] } = isBk ? S.bk! : S;
   const isEdit = S.mode === 'edit' || (isBk && S.bk!.view === 'edit');
   const lk: Lookup = useMemo(
-    () => ({ pol: POL, words, wordCls, fmtWords, domains, domUse, basket: isBk ? [] : basket.items, scopes: [['공통', '기관 공통'] as const, ...(systems.data ?? []).map((s) => [s.code, s.name] as const)] }),
-    [POL, words, wordCls, fmtWords, domains, domUse, isBk, basket.items, systems.data],
+    () => ({ pol: POL, words, wordCls, fmtWords, domains, domUse, ...(classes ? { classes } : {}), basket: isBk ? basket.items.filter((x) => x.kind === 'class') : basket.items, scopes: [['공통', '기관 공통'] as const, ...(systems.data ?? []).map((s) => [s.code, s.name] as const)] }),
+    [POL, words, wordCls, fmtWords, domains, domUse, classes, isBk, basket.items, systems.data],
   );
   const cctx: ColCtx = { lk, rows: D.rows };
 
@@ -391,8 +395,9 @@ function DictGridInner() {
     const L: Array<{ rid: string; row: BasketRow }> = [];
     for (const k of KINDS) D.rows[k].forEach((r) => !isEmpty(k, r) && L.push({ rid: r.rid, row: itemOf(k, r, cctx) }));
     for (const r of D.edit) if (changed(r).length) L.push({ rid: r.rid, row: changeRowOf(r) });
-    // 바구니에 담은 새 도메인은 용어 검사에서 있는 것으로(목업 ctxB) — 결과는 쓰지 않는다
-    if (!isBk) basket.items.filter((x) => x.kind === 'domain' && x.op === 'add').forEach((x) => L.push({ rid: `bk:${x.key}`, row: x }));
+    // 바구니에 담은 새 분류 · 새 도메인은 도메인 · 용어 검사에서 있는 것으로(목업 ctxB) — 결과는 쓰지 않는다
+    // 바구니 표에서는 도메인이 표에 있고, 새 분류는 표에 없다
+    basket.items.filter((x) => (x.kind === 'class' || (!isBk && x.kind === 'domain')) && x.op === 'add').forEach((x) => L.push({ rid: `bk:${x.key}`, row: x }));
     return L.map((x) => {
       // 고치기 행은 바뀐 칸(chg — F-409)도 보낸다: 서버가 원본 대비 새 위반만 막음으로 본다
       const chg = chgKeysOf(x.row);
@@ -549,7 +554,7 @@ function DictGridInner() {
   const loadBk = async (view?: 'new' | 'edit'): Promise<BkSet> => {
     const b = basketSnapshot(me.id);
     const need = b.items.filter((x) => x.op === 'change' && x.id && !details.current.has(x.id));
-    for (const x of need) await detailOf(x.id!, x.kind);
+    for (const x of need) if (x.kind !== 'class') await detailOf(x.id!, x.kind);
     return bkSetOf(b.items, b.at, view, details.current);
   };
   const enterBasket = (force: boolean, then?: () => void) => {
@@ -980,7 +985,7 @@ function DictGridInner() {
     const g = r as GridRow;
     if (act === 'dup') {
       // 약어 잠금 상태도 같이 옮긴다 — 잠금(abbrT) · 미정(ld). 미정을 빼면 복제한 행의 불러온 약어가 판별 없이 자동값으로 덮인다
-      editRows((L) => L.splice(i + 1, 0, { rid: blankRow(k).rid, v: { ...g.v }, ...(g.an ? { an: g.an } : {}), ...(g.abbrT ? { abbrT: g.abbrT } : {}), ...(g.ld ? { ld: { ...g.ld } } : {}) }));
+      editRows((L) => L.splice(i + 1, 0, { rid: blankRow(k).rid, v: { ...g.v }, ...(g.an ? { an: g.an } : {}), ...(g.abbrT ? { abbrT: g.abbrT } : {}), ...(g.ld ? { ld: { ...g.ld } } : {}), ...(g.dg ? { dg: g.dg } : {}) }));
       focusCell(i + 1, firstEd());
     }
     if (act === 'del') {

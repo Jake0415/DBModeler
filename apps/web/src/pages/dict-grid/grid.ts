@@ -46,6 +46,8 @@ export interface GridRow {
   dsug?: string;
   /** 용어: 바구니에서 불러올 때의 이름 · 약어 — 있으면 잠금 ‘미정’. 그 이름의 단어 조회가 끝나면 약어가 단어 조합이었는지 가리고 지운다(ldStep) */
   ld?: { name: string; abbr: string };
+  /** 도메인: 바구니에서 불러올 때의 분류와 그 그룹 — 분류 목록을 못 읽어도 담겨 있던 그룹을 잃지 않게 */
+  dg?: { cls: string; group: string; gid: string };
 }
 
 /** 고칠 행(행 = 항목, 목업 editRowOf) — orig · cur = 칸 이름(EDIT_FIELDS) → 값 */
@@ -127,7 +129,9 @@ export interface Lookup {
   domains: readonly string[];
   /** 도메인 → 그 도메인을 쓰는 용어 수(도메인 상세 relations.terms.total — 찾아 둔 것) */
   domUse: ReadonlyMap<string, number>;
-  /** 내 바구니(바구니 표를 열었을 때는 빈 목록 — 목업 bkAdds) */
+  /** 사용 중 도메인분류 — 이름 · 그룹 이름(도메인 그룹 · 분류 목록). 못 읽었으면 없음(아는 도메인 이름에서 짐작) */
+  classes?: ReadonlyArray<{ name: string; group: string; gid: string }>;
+  /** 내 바구니(바구니 표를 열었을 때는 표에 없는 새 분류만 — 목업 bkAdds) */
   basket: readonly BasketRow[];
   /** 적용 범위 고르기(목업 SCOPES — 기관 공통 + 시스템) */
   scopes: ReadonlyArray<readonly [string, string]>;
@@ -136,9 +140,19 @@ const TYPES = DEFAULT_LOGICAL_TYPES.filter((x) => x.status === '사용').map((x)
 const parseDom = (n: string) => parseDomName(n, TYPES);
 /** 도메인 이름 → 도메인분류 */
 export const domClass = (n: string): string | null => parseDom(n)?.cls ?? null;
-/** 사전 도메인분류 — 아는 도메인 이름에서(분류 목록 계약 없음 — 도메인 그룹 · 분류 화면 P3) */
-export const liveClasses = (lk: Lookup): string[] => [...new Set(lk.domains.map((d) => parseDom(d)?.cls).filter((x): x is string => !!x))].sort();
-const bkAdds = (lk: Lookup, k: GridKind) => lk.basket.filter((x) => x.kind === k && x.op === 'add' && t(x.name));
+/** 사전 도메인분류 — 분류 목록에서, 못 읽었으면 아는 도메인 이름에서 */
+export const liveClasses = (lk: Lookup): string[] => lk.classes?.map((c) => c.name) ?? [...new Set(lk.domains.map((d) => parseDom(d)?.cls).filter((x): x is string => !!x))].sort();
+/** 행의 도메인분류가 속한 그룹(이름 · id) — 분류 목록 → 바구니의 새 분류 → 바구니에서 불러온 그룹(분류가 그대로일 때). 모르면 빈 객체(목업 dgOf) */
+export const groupOfRow = (lk: Lookup, r: GridRow): { group?: string; gid?: string } => {
+  const n = t(r.v.cls);
+  if (!n) return {};
+  const live = lk.classes?.find((c) => c.name === n);
+  if (live) return { group: live.group, gid: live.gid };
+  const nw = bkAdds(lk, 'class').find((x) => x.name === n)?.vals;
+  if (nw) return { group: nw.group, gid: nw.gid };
+  return r.dg?.cls === n ? { group: r.dg.group, gid: r.dg.gid } : {};
+};
+const bkAdds = (lk: Lookup, k: GridKind | 'class') => lk.basket.filter((x) => x.kind === k && x.op === 'add' && t(x.name));
 
 /* ---------- 단어 분해(목업 decomp — 표에 쓴 단어도 안다, 약어 없이 쓴 단어도 조각으로) ---------- */
 
@@ -327,9 +341,7 @@ const scopeCol = (c: ColCtx): GridCol => ({ f: 'scope', l: '적용 범위', cb: 
 /** 도메인분류 고르기 — 사전 분류 + 바구니에 담은 새 분류(목업 cls opts) */
 function clsOpts(c: ColCtx): Opt[] {
   const live = liveClasses(c.lk);
-  const bk = bkAdds(c.lk, 'domain')
-    .map((x) => parseDom(x.name)?.cls ?? x.vals?.cls ?? '')
-    .filter((n) => n && !live.includes(n));
+  const bk = [...bkAdds(c.lk, 'class').map((x) => x.name), ...bkAdds(c.lk, 'domain').map((x) => parseDom(x.name)?.cls ?? x.vals?.cls ?? '')].filter((n) => n && !live.includes(n));
   return [['', '선택'], ...live.map((n) => [n, n] as const), ...[...new Set(bk)].map((n) => [n, `${n} (바구니)`] as const)];
 }
 export function colsOf(k: GridKind, c: ColCtx): GridCol[] {
@@ -353,7 +365,7 @@ export function colsOf(k: GridKind, c: ColCtx): GridCol[] {
       { f: 'sc', l: '소수점', w: 'xs', mono: true, dis: (r) => r.v.ty !== 'N' },
       { f: 'name', l: '도메인명', calc: (r) => domName(r.v, c.lk.pol), w: 's', mono: true },
       { f: 'phys', l: '물리 타입', calc: (r) => physOf(r.v), w: 's', mono: true },
-      { f: 'dg', l: '도메인그룹', calc: () => '', w: 's' },
+      { f: 'dg', l: '도메인그룹', calc: (r) => groupOfRow(c.lk, r).group ?? '', w: 's' },
       { f: 'allow', l: '허용 값', w: 'm', mono: true },
       { f: 'sec', l: '보안 속성', sel: true, w: 's', opts: () => SEC_NEW },
       scopeCol(c),
@@ -474,7 +486,7 @@ export function itemOf(k: GridKind, r: GridRow, c: ColCtx): BasketRow {
     return row;
   }
   if (k === 'entity-term') return { key, kind: 'entity-term', op: 'add', name: t(v.name), abbr: entAbbr(v.name ?? '', batchWords(c.rows.word), c.lk), dom: '엔터티 용어', vals: valsOf({ desc: t(v.desc), scope }), from: '직접 등록' };
-  return { key, kind: 'domain', op: 'add', name: domName(v, c.lk.pol), abbr: '', dom: physOf(v), vals: valsOf({ cls: t(v.cls), dataType: v.ty, len: t(v.len), scale: t(v.sc), allow: t(v.allow), sec: v.sec, desc: t(v.desc), scope }), from: '직접 등록' };
+  return { key, kind: 'domain', op: 'add', name: domName(v, c.lk.pol), abbr: '', dom: physOf(v), vals: valsOf({ ...groupOfRow(c.lk, r), cls: t(v.cls), dataType: v.ty, len: t(v.len), scale: t(v.sc), allow: t(v.allow), sec: v.sec, desc: t(v.desc), scope }), from: '직접 등록' };
 }
 
 /* ---------- 화면 보정(목업 fixTerm · fixFmt · withSel) ---------- */
@@ -690,6 +702,7 @@ export function rowFromItem(x: BasketRow): GridRow | null {
     delete v.name;
   }
   const r: GridRow = { rid: newRid(), bkey: x.key, v };
+  if (k === 'domain' && vv.gid && v.cls) r.dg = { cls: v.cls, group: vv.group ?? '', gid: vv.gid };
   if (k === 'term' || k === 'entity-term') r.an = v.name;
   // 바구니에 적힌 용어 약어: 미정으로 시작한다 — 불러온 이름의 단어 조회가 끝나면 따라갈지 잠글지 값으로 판별한다(ldStep — R1-10 · R2-10 · R3-01). 손대지 않으면 값은 그대로(TPG6F04-03)
   return k === 'term' ? relock(r) : r;

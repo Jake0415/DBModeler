@@ -4,7 +4,7 @@
  */
 import type { ApprovalDetail, ApprovalItem } from '@neodb/api-client';
 import type { DictKind } from '@neodb/domain';
-import { newRowKey, type BasketRow, type FieldChange } from './basket';
+import { newRowKey, type BasketKind, type BasketRow, type FieldChange } from './basket';
 import { DATA_TYPE_OF } from './values';
 import { SCOPE_COMMON, SCOPE_LABEL, SYS_LABEL } from './change';
 import { textsDiffer } from './drafts';
@@ -89,6 +89,21 @@ function valsOf(after: Record<string, unknown>): Record<string, string> {
   return o;
 }
 
+/**
+ * 도메인분류 항목 → 행 칸(values.ts classAfter의 역). 그룹은 id 그대로 — 바구니가 이름으로 바꿔 보인다.
+ * 사용 중지 사유는 신청 값이 아니라 항목의 why 칸이다
+ */
+const CLASS_LABEL = { name: '분류명', fw: '연결 형식단어', groupId: '도메인그룹', description: '설명' } as const;
+function classPart(it: ApprovalItem): Pick<BasketRow, 'vals' | 'chg' | 'why'> {
+  const a = (it.after ?? {}) as Record<string, unknown>;
+  const b = (it.before ?? {}) as Record<string, unknown>;
+  if (it.op === 'add') return { vals: { fw: s(a.fw), gid: s(a.groupId), desc: s(a.description) } };
+  if (it.op !== 'change') return { why: s(it.why) };
+  const chg: Record<string, FieldChange> = {};
+  for (const [k, l] of Object.entries(CLASS_LABEL)) if (k in a) chg[l] = [s(b[k]), s(a[k])];
+  return { chg, ...(a.groupId ? { vals: { gid: s(a.groupId) } } : {}) };
+}
+
 /** 문서 항목 → 바구니 행(새 행 키 — 신청하면 새 문서) */
 /** rejWhy = 반려된 문서의 반려 의견(회수 문서는 빈 값) — 항목에 따로 반려 사유가 없으면 모든 항목 줄의 ‘반려되어 돌아옴 · {사유}’(BH-dictionary-175)에 쓴다. 문서 전체 반려는 항목 상태가 바뀌지 않는다 */
 /** docId = 돌려받은 문서 — 행에 남겨 ?redo 때 ‘그 문서 항목뿐인 바구니’를 가린다(목업 back에 문서 번호가 든 것과 같은 몫) */
@@ -103,7 +118,8 @@ export function redoRows(items: readonly ApprovalItem[], rejWhy = '', docId?: st
         if (it.itemId) r.id = it.itemId;
         if (it.itemVer != null) r.ver = it.itemVer;
       }
-      if (it.op === 'add') {
+      if ((it.kind as BasketKind) === 'class') Object.assign(r, classPart(it));
+      else if (it.op === 'add') {
         if (typeof after.dom === 'string' && after.dom) r.dom = after.dom;
         if (Array.isArray(after.parts) && after.parts.length) r.parts = after.parts.map(String);
         const v = valsOf(after);
