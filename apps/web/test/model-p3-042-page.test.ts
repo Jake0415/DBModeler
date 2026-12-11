@@ -70,6 +70,17 @@ describe('최근 연 엔터티 — 지금 보기에 없는 것', () => {
     fireEvent.click(await waitFor(() => $('#tr-ctx [data-cmd="fit"]')!));
     expect(viewNow()).toBe('v9');
   });
+  it('[BH-model-244] 우측 패널 ‘미준수 엔터티’ — 지금 보기에 없으면 전체 보기로 바꿔 그 엔터티로 이동한다(목업 model.html 1244)', async () => {
+    const s = viewSeed();
+    s.entities[0]!.attrs[1]!.s = 'unreg';
+    await openModel('/model?area=a1&view=v9', s);
+    await waitFor(() => expect(viewNow()).toBe('v9'));
+    if (!$('[data-goto="e-cust"]')) fireEvent.click($('#rp-tab')!);
+    fireEvent.click(await screen.findByRole('button', { name: /^고객\s*1$/ }));
+    await waitFor(() => expect(viewNow()).toBe('all'));
+    expect($('#sel-info')!.textContent).toBe('선택: 고객');
+    expect(toasts().some((t) => t?.includes('지금 보기'))).toBe(false);
+  });
   it('[F-1138][BH-model-009] 다른 화면에서 ?focus=로 와도 기억한 보기에 없으면 전체 보기로 바꿔 연다', async () => {
     await openModel('/model?area=a1&view=v9&focus=e-cust', viewSeed());
     await waitFor(() => expect($('#sel-info')!.textContent).toBe('선택: 고객'));
