@@ -61,6 +61,9 @@ export interface CheckItem {
   group?: string;
   /** 코드: 코드값 · 적용 범위(system이면 sys 필수) */
   vals?: Array<{ v: string; nm: string }>;
+  /** 도메인: 개인정보 구분(domain PrivacyKind) · 암호화 여부 — 변경은 바뀐 뒤 값(T-P3-801). 구분이 없으면 검사하지 않는다 */
+  privacyKind?: string;
+  encrypted?: boolean;
   codeScope?: 'common' | 'system';
   sys?: string;
   /**
@@ -185,9 +188,17 @@ export interface ModelInputRules {
   defEmpty: 'block' | 'warn';
   defShort: 'block' | 'warn' | 'off';
   minLen: number;
+  /** 고유식별 · 민감정보인데 암호화 없음(T-P3-801 · D-111) — 없으면 경고(privacyEncLevel). 선택 칸이라 판 3의 본문 · 지문이 그대로다 */
+  privacyEnc?: RuleLevel;
 }
 /** 기본값 — 목업 MODEL_INPUT_RULES0 · POLICY_DEFAULT(검수 기준 v3)에 이미 있는 값 */
 export const MODEL_INPUT_RULES_DEFAULT: Readonly<ModelInputRules> = Object.freeze({ defEmpty: 'block', defShort: 'warn', minLen: 5 });
+
+/** 고유식별 · 민감정보 암호화 없음의 등급 — 정책에 칸이 없거나 모르는 값이면 경고 */
+export function privacyEncLevel(policy: { modelInput?: Partial<ModelInputRules> | null } | null | undefined): RuleLevel {
+  const v = policy?.modelInput?.privacyEnc;
+  return v === 'block' || v === 'off' ? v : 'warn';
+}
 
 /** 정책의 modelInput 정규화(목업 mirNorm) — 모르는 등급 · 양의 정수가 아닌 minLen은 기본값. 정책 · 칸이 없으면 기본값 */
 export function modelInputRulesOf(policy: { modelInput?: Partial<ModelInputRules> | null } | null | undefined): ModelInputRules {
