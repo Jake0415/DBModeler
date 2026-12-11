@@ -358,7 +358,7 @@ export function judgeRowOf(r: ProjRow, extra?: ModelCheckModel['extra']): { row:
   return { row, model };
 }
 
-/** x — 응답에만 있는 칸(F-637): docId 신청 문서(열람할 수 있는 것만) · rule 어긴 규칙. candSt(W-CAND 후보 상태)는 판정 입력에 후보가 들어온 뒤(T-P3-202a) 채운다 */
+/** x — 응답에만 있는 칸(F-637): docId 신청 문서(열람할 수 있는 것만) · rule 어긴 규칙. candSt(W-CAND 후보 상태)는 부르는 쪽이 채운다 */
 export function listRowOf(r: ProjRow, proposal: ReturnType<typeof proposalOf>, extra?: ModelCheckModel['extra'], x: { docId?: string | null; rule?: { name: string; msg: string } | null } = {}) {
   const { row, model } = judgeRowOf(r, extra);
   return {

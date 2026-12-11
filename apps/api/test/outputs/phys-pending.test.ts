@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_NAMING_TEMPLATE } from '@neodb/domain';
-import { ddl, complianceOf, type DdlResult } from '@neodb/rules';
+import { DEFAULT_NAMING_TEMPLATE, defaultCheckPolicy } from '@neodb/domain';
+import { ddl, complianceOf, type DdlResult, type ModelCheckModel, type StdAlignTerm } from '@neodb/rules';
 import { modelOfBody, type BasisModel } from '../../src/outputs/basis.js';
 import { pendingDdl, physicalModel } from '../../src/outputs/phys-pending.js';
-import { complianceEntities, complianceInput, compliancePolicy } from '../../src/outputs/outputs.service.js';
+import { complianceEntities, complianceInput, compliancePolicy, judgedModel } from '../../src/outputs/outputs.service.js';
+import { judgeRowsNow } from '../../src/std-align/std-align-calc.js';
 
 /* T-P3-014b — 작업본 DDL = 마지막 [물리에 반영] 물리 모델(목업 app.js physicalModel 2006줄 · ddl.html 119 ~ 125 · 225 · 268 · 296줄), 준수율 입력(F-599 · F-788 · F-809) */
 const at = (id: string, name: string, phys: string, o: Record<string, unknown> = {}) => ({ id, name, phys, type: 'V', len: 10, scale: null, pk: false, nn: false, dom: null, desc: '', ...o });
@@ -70,6 +71,8 @@ describe('작업본 DDL — 마지막 [물리에 반영] 기준', () => {
   });
 });
 
+const T = (id: string, abbr: string, status: StdAlignTerm['status'] = 'active'): StdAlignTerm => ({ id, kind: 'entity-term', name: id, abbr, domainId: null, ver: 1, status });
+
 describe('[F-809][F-599][F-788] 준수율 입력', () => {
   const pol = compliancePolicy({ code: 'ERP', name: 'ERP', dbms: 'Oracle', dbmsVersion: '', schemaName: 'ERP', namingTemplateId: 'default', namingTemplateVer: 1 });
   it('[F-599] 두 엔터티에 같은 속성 id가 있으면 표시를 어느 쪽에도 쓰지 않는다 · 엔터티별 합도 같은 판정', () => {
@@ -81,10 +84,25 @@ describe('[F-809][F-599][F-788] 준수율 입력', () => {
 
   it('[F-809][F-788] 작업본 — 삭제된 용어의 표준 속성 · 없어진 엔터티 용어 · 테이블명 ≠ 엔터티 용어 물리명은 미준수, 사전을 주지 않으면(확정본) 그대로', () => {
     const m = modelOfBody({ entities: [ent('e1', '고객', 'CUST', [at('a', '고객번호', 'CUST_NO', { s: 'ok', term: 't1' })], { term: 'et1' }), ent('e2', '주문', 'ORD', [], { term: 'et2' })], relations: [] });
-    const work = complianceInput(m, { gone: new Set(['고객번호']), entityTerms: { et1: { phys: 'CUSTOMER' } } });
+    const work = complianceInput(m, { gone: new Set(['고객번호']), terms: [T('et1', 'CUSTOMER')] });
     expect(complianceOf(work.model, {}, pol, work.entityTerms, { byEnt: work.byEnt })).toMatchObject({ tot: 3, bad: 3, gone: 2, rate: 0 });
     expect(complianceEntities(work, pol).find((e) => e.entityId === 'e1')!.violations).toEqual([{ entityId: 'e1', attrId: 'a' }]);
     const conf = complianceInput(m);
     expect(complianceOf(conf.model, {}, pol, conf.entityTerms, { byEnt: conf.byEnt })).toMatchObject({ tot: 3, bad: 0, rate: 100 });
+  });
+
+  it('[F-788] 연결 엔터티 용어의 준수는 표준 맞추기(worker 투영과 같은 stdJudge)와 같은 답 — 사용 중지 · 삭제 보관 · 없음 = 끊김, 물리명은 대소문자 무시, 같은 용어를 여럿이 써도 따로', () => {
+    const E = [['e1', 'CUST_M', 'act'], ['e2', 'cust_m', 'act'], ['e3', 'CUST_D', 'act'], ['e4', 'OLD_M', 'ret'], ['e5', 'DEL_M', 'arc'], ['e6', 'NO_M', 'none']] as const;
+    const m = modelOfBody({ entities: E.map(([id, phys, term]) => ent(id, `표${id}`, phys, [], { term })), relations: [] });
+    const terms = [T('act', 'CUST_M'), T('ret', 'OLD_M', 'retired'), T('arc', 'DEL_M', 'archived')];
+    const rows = judgeRowsNow(judgedModel(m) as unknown as ModelCheckModel, { dict: { entries: [] }, docs: {}, terms }, { policy: defaultCheckPolicy() });
+    const i = complianceInput(m, { gone: new Set(), terms });
+    for (const [id] of E) {
+      const one = complianceOf({ ...i.model, entities: i.model.entities.filter((e) => e.id === id) }, {}, undefined, i.entityTerms, { byEnt: i.byEnt }); // 이름 규칙(정책)을 빼고 용어만 견준다
+      expect(one.bad === 0, id).toBe(!rows.some((r) => r.entRow && r.e === id));
+    }
+    expect(complianceOf(i.model, {}, pol, i.entityTerms, { byEnt: i.byEnt })).toMatchObject({ tot: 6, bad: 5, gone: 3, rule: 1 });
+    // 사전을 주지 않으면(확정본) 연결 표시만 본다
+    expect(complianceOf(complianceInput(m).model, {})).toMatchObject({ tot: 6, bad: 0 });
   });
 });

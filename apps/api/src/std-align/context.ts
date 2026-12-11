@@ -32,12 +32,12 @@ export async function systemDbms(db: Q, code: string): Promise<string> {
 }
 
 /** 작업본 최신(체크포인트 + 뒤 갱신) → 판정 입력 모델 · 순번. 문서가 아직 없으면 빈 모델 · 순번 0 */
-export async function loadWorkModel(db: Q, areaId: string, ver: number): Promise<{ model: ModelCheckModel; seq: number; /** 물리 반영 기준 표시(스냅샷 pm — 반영한 적 없으면 없음) */ pm?: unknown }> {
+export async function loadWorkModel(db: Q, areaId: string, ver: number): Promise<{ model: ModelCheckModel; seq: number; /** 스냅샷 본문 그대로(문서가 없으면 빈 본문) — 확정 신청과 같은 검사에 쓴다 */ body: Record<string, unknown> }> {
   const d = await loadDoc(db, areaId, ver);
-  if (!d) return { model: { entities: [], relations: [] } as unknown as ModelCheckModel, seq: 0 };
+  if (!d) return { model: { entities: [], relations: [] } as unknown as ModelCheckModel, seq: 0, body: {} };
   try {
     const snap = toSnapshot(d.doc);
-    return { model: modelOfSnapshot(snap), seq: d.seq, pm: snap.pm };
+    return { model: modelOfSnapshot(snap), seq: d.seq, body: snap as unknown as Record<string, unknown> };
   } finally {
     d.doc.destroy();
   }

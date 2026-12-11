@@ -7,7 +7,7 @@ import {
   type Actor, type DdlBasisKind, type DdlPreset, type DdlScope, type NamingTemplate,
 } from '@neodb/domain';
 import { modelInvariants, toDdlExtra, type LiveItems } from '@neodb/model-doc';
-import { complianceJudgeByEnt, complianceOf, ddl, defaultCompliancePolicy, goneTermNames, lookupDenyCode, syncDiff, type ComplianceEntityTerms, type ComplianceJudge, type CompliancePolicy, type DdlExtra, type DdlResult, type ModelCheckModel } from '@neodb/rules';
+import { complianceJudgeByEnt, complianceOf, ddl, defaultCompliancePolicy, goneTermNames, lookupDenyCode, stdJudge, syncDiff, type ComplianceEntityTerms, type ComplianceJudge, type CompliancePolicy, type DdlExtra, type DdlResult, type ModelCheckModel, type StdAlignTerm } from '@neodb/rules';
 import { basisOfBody, checkModelOf, loadStdJudgeInput, mergeExtra } from '../model-versions/model-check.ctx.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { fail } from '../common/errors.js';
@@ -172,10 +172,11 @@ export async function buildDdl(db: Q, area: AreaInfo, system: SystemInfo, b: Bas
     naming = (await namingOf(db, ref)) ?? DEFAULT_NAMING_TEMPLATE;
   }
   const pend = await physOf(db, area, b);
-  const model = pend ? pend.phys.model : b.model;
+  // 문서의 기본값 · UK · 예외 · FK 제외(toDdlExtra)를 실어야 DEFAULT · UNIQUE 절이 나온다 — 확정본 · 제출 사본 · 작업본 · 비교 기준 모두 같은 변환
+  const model = pend ? pend.phys.model : judgedModel(b.model);
   const live = { entities: model.entities, relations: model.relations, views: [], memos: [] } as unknown as LiveItems;
   const drawn = ddl({
-    model, base, dbms: system.dbms, schema: b.schemaName, types, typeMap: { code: system.code, rules: tm.map }, naming,
+    model, base: base && judgedModel(base), dbms: system.dbms, schema: b.schemaName, types, typeMap: { code: system.code, rules: tm.map }, naming,
     opts: { preset: opts.preset, scope: opts.scope, tables: opts.tables, comments: opts.comments, fk: opts.fk },
     header: {
       system: system.name, area: area.name, badge: badgeOf(b),
@@ -220,12 +221,35 @@ export interface ComplianceInput { model: BasisModel; byEnt: Record<string, Reco
 
 /**
  * 준수율 입력 만들기 — 판정은 엔터티별(byEnt — 같은 속성 id가 두 엔터티에 있으면 어느 쪽에도 쓰지 않음, F-599).
- * dict(지금 사전)는 **작업본만** 준다: 삭제된 용어를 쓰는 표준 속성 = 연결 끊김(미준수 — F-809) · 엔터티 용어가 없어졌거나 물리명이 테이블명과 다름(F-788).
+ * dict(지금 사전 — terms는 판정 입력의 용어 목록 그대로)는 **작업본만** 준다: 삭제된 용어를 쓰는 표준 속성 = 연결 끊김(미준수 — F-809) ·
+ * 엔터티 용어가 없어졌거나(사용 중지 · 삭제) 물리명이 테이블명과 다름(F-788 — linkedEntityTerms).
  * 확정본 · 제출 사본은 당시 표준이라 주지 않는다(BH-model-537).
  */
-export function complianceInput(raw: BasisModel, dict?: { gone: ReadonlySet<string>; entityTerms: ComplianceEntityTerms }): ComplianceInput {
+export function complianceInput(raw: BasisModel, dict?: { gone: ReadonlySet<string>; terms: readonly StdAlignTerm[] }): ComplianceInput {
   const model = judgedModel(raw);
-  return { model, byEnt: complianceJudgeByEnt(model, dict?.gone), ...(dict ? { entityTerms: dict.entityTerms } : {}) };
+  return { byEnt: complianceJudgeByEnt(model, dict?.gone), ...(dict ? linkedEntityTerms(model, dict.terms) : { model }) };
+}
+
+/**
+ * 연결한 엔터티 용어의 준수 — 판정은 worker 투영 · 표준 맞추기와 같은 rules stdJudge(entityTerms)가 한다: 사용 중인 용어만, 물리명은 대소문자 무시.
+ * complianceOf는 용어 id로 찾아 물리명을 글자 그대로 견주므로, 엔터티마다 자기 id를 열쇠로 바꾸고 판정 결과를 물리명으로 옮겨 넘긴다
+ * (행 없음 = 지금 테이블명 · 용어 없음 = 열쇠 없음(끊김) · 물리명 다름 = 다른 이름).
+ */
+function linkedEntityTerms(model: BasisModel, terms: readonly StdAlignTerm[]): { model: BasisModel; entityTerms: ComplianceEntityTerms } {
+  const marks = model.extra?.entities ?? {};
+  const linked = model.entities.filter((e) => !e.ref && !e.del && Object.hasOwn(marks, e.id) && marks[e.id]?.term);
+  const out = Object.create(null) as Record<string, { phys: string }>;
+  const ents = Object.assign(Object.create(null), marks) as Record<string, NonNullable<(typeof marks)[string]>>;
+  const only = Object.create(null) as Record<string, { term: string }>;
+  for (const e of linked) only[e.id] = { term: marks[e.id]!.term! };
+  const sub = { entities: linked.map((e) => ({ ...e, attrs: [] })), relations: [], extra: { entities: only } } as unknown as ModelCheckModel;
+  const rows = new Map(stdJudge(sub, { entries: [] }, { policy: defaultCheckPolicy(), entityTerms: terms }).map((r) => [r.e, r]));
+  for (const e of linked) {
+    const r = rows.get(e.id);
+    ents[e.id] = { ...marks[e.id], term: e.id };
+    if (r?.reason !== 'entity_term_unset') out[e.id] = { phys: r ? `≠ ${e.phys}` : e.phys };
+  }
+  return { model: { ...model, extra: { ...model.extra, entities: ents } }, entityTerms: out };
 }
 
 /** 엔터티별 준수(F-439 · ST-R08) — 같은 complianceOf를 그 엔터티 속성에만. 엔터티 자신의 몫은 빼고 속성 수만 센다 */
@@ -243,10 +267,10 @@ export function complianceEntities(i: ComplianceInput, policy: CompliancePolicy)
   }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.entityId < b.entityId ? -1 : 1));
 }
 
-/** 지금 사전의 연결 상태 — 삭제된 용어 이름 · 엔터티 용어 id → 물리명(삭제된 것은 빠진다 — dict-links 응답과 같은 규칙) */
-async function dictLinksOf(db: Q, model: BasisModel): Promise<{ gone: ReadonlySet<string>; entityTerms: ComplianceEntityTerms }> {
+/** 지금 사전의 연결 상태 — 삭제된 용어 이름 · 용어 목록 */
+async function dictLinksOf(db: Q, model: BasisModel): Promise<{ gone: ReadonlySet<string>; terms: readonly StdAlignTerm[] }> {
   const j = await loadStdJudgeInput(db, judgedModel(model) as unknown as ModelCheckModel);
-  return { gone: goneTermNames(j.dict), entityTerms: Object.fromEntries(j.terms.filter((t) => t.kind === 'entity-term' && t.status !== 'archived').map((t) => [t.id, { phys: t.abbr }])) };
+  return { gone: goneTermNames(j.dict), terms: j.terms };
 }
 
 /** 작업본의 물리 기준(BH-ddl-042) — 마지막 [물리에 반영] 물리 모델 · 반영하지 않은 논리 변경 수. 작업본이 아니거나 반영한 적이 없으면 null */
@@ -255,7 +279,8 @@ async function physOf(db: Q, area: AreaInfo, b: Basis): Promise<{ phys: Physical
   const ref = basisOfBody(b.model as unknown as Record<string, unknown>);
   const snap = ref ? await readPhysBasis(db, area.id, ref.hash) : null;
   if (!snap) return null;
-  return { phys: physicalModel(b.model, modelOfBody(snap)), pending: syncDiff(checkModelOf(b.model as unknown as Record<string, unknown>), checkModelOf(snap)).length };
+  const phys = physicalModel(b.model, modelOfBody(snap));
+  return { phys: { ...phys, model: judgedModel(phys.model) }, pending: syncDiff(checkModelOf(b.model as unknown as Record<string, unknown>), checkModelOf(snap)).length };
 }
 
 /** 범위 · out.export 판정(대상 영역) — 모델러는 담당 시스템만 */

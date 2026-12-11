@@ -6,7 +6,7 @@
  * 권한: 가드(@Can) + 서비스 재검사(대상 영역 범위 · 트랜잭션 안 실행자 다시 읽기 — model-imports access 공용).
  */
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { insertAudit, markJudgeHead, schema, type DbTx } from '@neodb/db';
 import {
   JUDGE_RULES_VER, STD_JUDGE_TODO, alignBasisChanged, checkpointIdOf, freezeStateOf, stdReasonOf,
@@ -23,7 +23,8 @@ import { fail, type AppError } from '../common/errors.js';
 import { MODEL_APPLY_PORT, type ModelApplyPort } from '../model-imports/apply.js';
 import { areaGate, deny, notFound, recheckActor, type WriteOrigin } from '../model-imports/access.js';
 import { loadActorRow, rulesCtx } from '../model-imports/plan-context.js';
-import { physModelFor, policyForCheckVer, runModelCheck } from '../model-versions/model-check.ctx.js';
+import { C, loadCands } from '../candidates/candidates.sql.js';
+import { checkModelOf, physModelFor, policyForCheckVer, runModelCheck } from '../model-versions/model-check.ctx.js';
 import type { BulkReply } from './bulk-payload.js';
 import { loadRulesCtx } from '../approvals/approvals.sql.js';
 import { docsOfSnapshots } from '../model-versions/model-versions.sql.js';
@@ -111,7 +112,7 @@ export class StdAlignService {
     const imp = q.importId ? await this.importSummary(area.id, ver, q.importId) : null;
     if (!h) return { head: { ...head, check: null }, items: [], nextCursor: null, import: imp };
     // 원본 스냅샷 — 속성 순서(ord · TP2503b-05) · 신청 연결 표시(TP2503b-03) · 도메인 영역 관례(TP2503b-06)의 근거
-    const { model, pm } = await loadWorkModel(this.db, area.id, ver);
+    const { model, body } = await loadWorkModel(this.db, area.id, ver);
     const dbms = dbmsKey(await systemDbms(this.db, area.systemCode));
     const rows = await this.projection(area.id, ver, q, model.entities.flatMap((e) => e.attrs.map((a) => a.id)));
     const more = rows.length > q.limit;
@@ -149,13 +150,16 @@ export class StdAlignService {
     // F-948 — 행의 신청 문서 번호(볼 수 있는 것만): 신청 중 = 위 doc · 승인 대기 단어 = 그 단어의 진행 중 신청 · 반려/회수 · 승인 완료 = 연결 문서(끝난 문서 포함)
     const endedOf = (i: (typeof items)[number]) => (i.code === 'T-ENDED' || i.code === 'T-DONE' ? reqDocOf(i) : null);
     const ended = await liveVisibleDocs(this.db, actor, items.map(endedOf).filter((x): x is string => !!x), { ended: true });
+    // 후보 상태(W-CAND) — 후보 큐 조회와 같은 권한(dict.view)일 때만. 상태 이름뿐이고 발생 위치 · 신청 번호는 싣지 않는다
+    const words = [...new Set(items.filter((i) => i.code === 'W-CAND' && i.cand).map((i) => i.cand!))];
+    const candSt = new Map(words.length && canUser(rulesCtx(), actor, 'dict.view') ? (await loadCands(this.db, and(eq(C.kind, 'word'), inArray(C.name, words))!)).map((c) => [c.name, c.state]) : []);
     const out = withDoc.map((i) => {
       const e = endedOf(i);
       const docId = i.code === 'T-WAIT' ? (('doc' in i ? i.doc : undefined) ?? null) : i.code === 'W-PEND' && i.cand ? (docs.get(openDocKey('word', i.cand)) ?? null) : e && ended.has(e) ? e : null;
-      return { ...i, docId };
+      return { ...i, docId, candSt: i.code === 'W-CAND' && i.cand ? (candSt.get(i.cand) ?? null) : null };
     });
-    // F-637 ⑤ 진행 띠 — 이 작업본의 모델 검증 막음 · 경고 수(확정 신청과 같은 검사). 사전을 읽지 못하면 null
-    const run = await runModelCheck(this.db, model, this.policy(), dbms, { phys: await physModelFor(this.db, area.id, { pm }) });
+    // F-637 ⑤ 진행 띠 — 이 작업본의 모델 검증 막음 · 경고 수(확정 신청과 같은 변환 checkModelOf · 같은 검사 — 목록용 모델에는 관계의 개수 · 필수가 없다). 사전을 읽지 못하면 null
+    const run = await runModelCheck(this.db, checkModelOf(body), this.policy(), dbms, { phys: await physModelFor(this.db, area.id, body) });
     const check = run.result.stdJudged ? { block: run.result.block, warn: run.result.warn } : null;
     return { head: { ...head, check }, items: out, nextCursor: more ? encodeCursor(q.offset + q.limit) : null, import: imp };
   }
