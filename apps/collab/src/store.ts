@@ -5,6 +5,7 @@ import { sql } from 'drizzle-orm';
 import { appendYdocUpdates, insertAudit, latestCheckpoint, schema, updatesAfter, type Db, type DbTx, type YdocCheckpoint, type YdocUpdate } from '@neodb/db';
 import { MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice, type CheckpointStats, type ModelCheckpointKind } from '@neodb/domain';
 import type { DocTarget } from './access.js';
+import { loadSessionById, type SessionRow, type UserRow } from './auth/session.js';
 import { sourceEntity, type FoundSource, type RefWant } from './ref-source.js';
 import { isDoing, touchWork } from './work.js';
 
@@ -80,25 +81,46 @@ export class Store {
 
   /**
    * 참조 사본 갱신의 근거(T-P3-041) — 원본 확정본의 그 엔터티 + 원본 영역의 시스템. 지운 영역 · 없는 판 · 확정본 아님 · 그 판에 없는 엔터티는 빠진다.
-   * 본문 전체가 아니라 그 엔터티만 읽는다. 열람 판정은 부르는 쪽(적용 직전).
+   * 한 스냅샷에서 세션 ⨝ 사용자의 **지금** 권한 → 영역의 시스템 → 볼 수 있는(canSee) 영역만 본문 순으로 읽는다(TP3041-01 · 04).
+   * 볼 수 없는 영역은 없는 영역과 같은 문장만 보낸다 — 본문을 읽지 않는다. 세션 행이 없으면 session = null.
    */
-  async refSources(wants: readonly RefWant[]): Promise<FoundSource[]> {
-    if (wants.length === 0) return [];
-    const r = await this.pool.query(
-      `select q.area, q.id, q.ver, a.system_code, x.e from unnest($1::uuid[], $2::text[], $3::int[]) as q(area, id, ver)
-         join catalog.areas a on a.id = q.area and a.deleted_at is null
-         join model.model_versions v on v.area_id = q.area and v.ver = q.ver and v.state = 'confirmed'
-         join model.snapshots s on s.id = v.snapshot_id
-         cross join lateral jsonb_path_query(s.body, '$.entities[*]') as x(e)
-        where x.e->>'id' = q.id`,
-      [wants.map((w) => w.area), wants.map((w) => w.id), wants.map((w) => w.ver)],
-    );
-    return r.rows.flatMap((x: { id: string; ver: number; system_code: string; area: string; e: unknown }) => {
-      const entity = sourceEntity(x.e);
-      // 영역 id는 문서에 적힌 글자 그대로(uuid 칸은 소문자로 돌아온다)
-      const area = wants.find((w) => w.id === x.id && w.ver === x.ver && w.area.toLowerCase() === x.area)?.area;
-      return entity && area ? [{ systemCode: x.system_code, source: { area, id: x.id, ver: x.ver, entity } }] : [];
-    });
+  async refSources(wants: readonly RefWant[], sessionId: string, canSee: (user: UserRow, systemCode: string) => boolean): Promise<{ session: SessionRow | null; found: FoundSource[] }> {
+    const c = await this.pool.connect();
+    let failed: Error | undefined;
+    try {
+      await c.query('begin isolation level repeatable read read only');
+      const session = await loadSessionById(c, sessionId);
+      const sys = new Map<string, string>();
+      if (session) {
+        const areas = await c.query(`select id, system_code from catalog.areas where id = any($1::uuid[]) and deleted_at is null`, [wants.map((w) => w.area)]);
+        for (const a of areas.rows as { id: string; system_code: string }[]) if (canSee(session.user, a.system_code)) sys.set(a.id, a.system_code);
+      }
+      const see = wants.filter((w) => sys.has(w.area.toLowerCase())); // uuid 칸은 소문자로 돌아온다
+      const found: FoundSource[] = [];
+      if (see.length > 0) {
+        const r = await c.query(
+          `select q.area, q.id, q.ver, x.e from unnest($1::uuid[], $2::text[], $3::int[]) as q(area, id, ver)
+             join model.model_versions v on v.area_id = q.area and v.ver = q.ver and v.state = 'confirmed'
+             join model.snapshots s on s.id = v.snapshot_id
+             cross join lateral jsonb_path_query(s.body, '$.entities[*]') as x(e)
+            where x.e->>'id' = q.id`,
+          [see.map((w) => w.area), see.map((w) => w.id), see.map((w) => w.ver)],
+        );
+        for (const x of r.rows as { area: string; id: string; ver: number; e: unknown }[]) {
+          const entity = sourceEntity(x.e);
+          // 영역 id는 문서에 적힌 글자 그대로 돌려준다(검증이 글자로 견준다)
+          const want = see.find((w) => w.id === x.id && w.ver === x.ver && w.area.toLowerCase() === x.area);
+          if (entity && want) found.push({ systemCode: sys.get(x.area)!, source: { ...want, entity } });
+        }
+      }
+      await c.query('commit');
+      return { session, found };
+    } catch (e) {
+      failed = e as Error;
+      throw e;
+    } finally {
+      c.release(failed); // 실패하면 열린 트랜잭션째로 버린다
+    }
   }
 
   /** 만료된 고정(state edit · freeze_expires_at < now()) — 정리 후보 */

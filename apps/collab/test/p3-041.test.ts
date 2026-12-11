@@ -87,8 +87,48 @@ describe('원본 읽기(T-P3-041)', () => {
     for (const bad of [null, 'x', { id: 'e', ref: { area: SRC, id: 'z' } }, { id: 'e', name: 1, attrs: [] }, { id: 'e', name: '가' }]) expect(sourceEntity(bad)).toBeNull();
   });
 
-  it('[F-757] 읽을 것이 없으면 DB를 부르지 않는다', async () => {
-    const store = new Store({} as never, { query: () => { throw new Error('조회함'); } } as never);
-    expect(await store.refSources([])).toEqual([]);
+  /** 정해 둔 답을 돌려주는 DB — 보낸 문장을 모은다 */
+  function fakeDb(areas: { id: string; system_code: string }[], fail = false) {
+    const sent: string[] = [];
+    const released: unknown[] = [];
+    const user = { id: 'mod', name: '모', sess_rev: 1, status: 'active', kind: 'out', until: null, view_scope: null, pw_temp: false, roles: ['modeler'], systems: ['HR'] };
+    const client = {
+      query: async (text: string) => {
+        sent.push(text.trim().replace(/\s+/g, ' '));
+        if (text.includes('from iam.sessions')) return { rows: [{ session_id: 's', user_id: 'mod', rev: 1, pw_change_only: false, last_seen: new Date(), expires_at: new Date(), ...user }] };
+        if (text.includes('model.snapshots')) {
+          if (fail) throw new Error('DB 오류');
+          return { rows: [{ area: SRC, id: 'e-src', ver: 2, e: { id: 'e-src', name: '코드', attrs: [] } }] };
+        }
+        return { rows: text.includes('catalog.areas') ? areas : [] };
+      },
+      release: (e?: unknown) => { released.push(e); },
+    };
+    return { sent, released, store: new Store({} as never, { connect: async () => client } as never) };
+  }
+  const canSee = (u: { systems: string[] }, sys: string) => u.systems.includes(sys);
+  const want = [{ area: SRC, id: 'e-src', ver: 2 }];
+
+  it('[F-757] TP3041-04 열람 범위 밖이면 확정본 본문을 읽지 않고, 없는 영역과 같은 문장만 보낸다', async () => {
+    const out = fakeDb([{ id: SRC, system_code: 'FIN' }]);
+    const none = fakeDb([]);
+    expect((await out.store.refSources(want, 's', canSee)).found).toEqual([]);
+    expect((await none.store.refSources(want, 's', canSee)).found).toEqual([]);
+    expect(out.sent).toEqual(none.sent);
+    expect(out.sent.some((q) => q.includes('model.snapshots'))).toBe(false);
+  });
+
+  it('[F-757] TP3041-01 볼 수 있으면 같은 스냅샷(한 트랜잭션)에서 세션 · 영역 · 본문을 읽는다', async () => {
+    const db = fakeDb([{ id: SRC, system_code: 'HR' }]);
+    const r = await db.store.refSources(want, 's', canSee);
+    expect(r.session?.userId).toBe('mod');
+    expect(r.found).toEqual([{ systemCode: 'HR', source: { area: SRC, id: 'e-src', ver: 2, entity: { name: '코드', phys: '', desc: '', attrs: [] } } }]);
+    expect([db.sent[0], db.sent.at(-1), db.released]).toEqual(['begin isolation level repeatable read read only', 'commit', [undefined]]);
+  });
+
+  it('[F-757] 조회가 실패하면 던지고 그 연결을 풀에서 버린다', async () => {
+    const db = fakeDb([{ id: SRC, system_code: 'HR' }], true);
+    await expect(db.store.refSources(want, 's', canSee)).rejects.toThrow('DB 오류');
+    expect(db.released[0]).toBeInstanceOf(Error);
   });
 });

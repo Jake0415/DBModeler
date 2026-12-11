@@ -479,15 +479,18 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       // 참조 사본을 원본 새 판으로 바꾸는 갱신(T-P3-041)만 두 번 돈다 — 첫 판정이 알려 준 원본을 쓰기 구간 **밖에서** 읽고 처음부터 다시 판정한다.
       // 그동안 다른 연결의 쓰기는 지나가고, 이 연결의 뒤 메시지는 Hocuspocus가 이 메시지를 끝낼 때까지 기다린다(한 사람의 편집 차례는 그대로).
       let found: FoundSource[] | null = null;
+      // 서버 묶음 중이면 끝날 때까지 기다린다(T-P2-403b — 묶음 기한 안에 열린다). 기다린 뒤 문서가 내려갔으면 닫는다
+      // 기다렸으면 세션 행을 다시 본다(알림 없는 로그아웃 — TP3013-02). 그 조회 동안 다음 묶음이 문을 닫았으면 다시 기다린다
+      const waitGate = async (): Promise<void> => {
+        while (ctl.writeGate !== null) {
+          await ctl.writeGate;
+          if (ctl.dead) throw deny('owner-conflict', 4409);
+          if (await sessionGone()) throw goneDeny();
+        }
+      };
       try {
         for (;;) {
-          // 서버 묶음 중이면 끝날 때까지 기다린다(T-P2-403b — 묶음 기한 안에 열린다). 기다린 뒤 문서가 내려갔으면 닫는다
-          // 기다렸으면 세션 행을 다시 본다(알림 없는 로그아웃 — TP3013-02). 그 조회 동안 다음 묶음이 문을 닫았으면 다시 기다린다
-          while (ctl.writeGate !== null) {
-            await ctl.writeGate;
-            if (ctl.dead) throw deny('owner-conflict', 4409);
-            if (await sessionGone()) throw goneDeny();
-          }
+          await waitGate();
           if (ctl.dead) throw deny('owner-conflict', 4409);
           const entering = ctl.enter(c);
           const hold = entering instanceof Promise ? await entering : entering;
@@ -533,13 +536,23 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
           if (found === null) document.addDirectConnection(); // 읽는 동안 문서를 붙든다(편집자가 나가도 내리지 않게)
           found = [];
           ctl.leave(hold);
-          try {
-            found = await store.refSources(wants);
-          } catch {
-            ctl.countReject('load-failed');
-            throw deny('load-failed', 4500);
-          }
-          if (await sessionGone()) throw goneDeny();
+          // 원본과 이 사람의 **지금** 권한을 한 스냅샷에서 읽는다(TP3041-01). 읽는 동안 서버 묶음이 문을 닫았으면 기다린 뒤 다시 읽는다 — 옛 권한으로 적용하지 않게
+          do {
+            await waitGate();
+            let r: Awaited<ReturnType<Store['refSources']>>;
+            try {
+              r = await store.refSources(wants, ctx.sessionId, (u, sys) => canView(toActor(u), sys, todayStr()));
+            } catch {
+              ctl.countReject('load-failed');
+              throw deny('load-failed', 4500);
+            }
+            if (r.session === null || r.session.userId !== ctx.userId) {
+              await sessionGone(); // 사용자를 다시 읽어 닫는 이유를 맞추고 그 세션의 연결을 닫는다(F-804)
+              throw goneDeny();
+            }
+            onUserChanged({ userId: ctx.userId, user: r.session.user }); // 알림보다 먼저 본 권한 — 아래 assertLive · blockReason이 이것으로 판정한다
+            found = r.found;
+          } while (ctl.writeGate !== null);
         }
       } finally {
         if (found !== null) {

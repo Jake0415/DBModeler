@@ -105,6 +105,40 @@ describe('통합: 참조 사본을 원본 새 판으로 갱신(T-P3-041)', () =>
     await waitFor(() => inn.c.lastAckSeq >= 2, 10_000, '저장');
   });
 
+  /** 외주 mod3 — 담당 HR · FIN으로 접속해 FIN 원본의 참조 사본을 만든다 */
+  async function outsider() {
+    const s = await source('FIN', 2);
+    await w.sql(`update iam.users set kind = 'out', until = '2099-12-31' where id = 'mod3'`);
+    await w.sql(`insert into iam.user_systems (user_id, system_code) values ('mod3', 'FIN') on conflict do nothing`);
+    return { s, ...(await withRef(s, 'mod3', await w.newSession('mod3'))) };
+  }
+  const dropFin = () => w.sql(`delete from iam.user_systems where user_id = 'mod3' and system_code = 'FIN'`);
+
+  it('[F-757][BH-model-249] TP3041-01 세션은 살아 있는데 담당 시스템만 줄었으면(알림 · rev 바뀜 없음) — 원본을 볼 수 없으니 거절', async () => {
+    const { s, c, area } = await outsider();
+    await dropFin();
+    refresh(c, sourceOf(s, 2));
+    await rejected(c, area, 1);
+    expect(c.closeReasons.filter((r) => r !== '')).toEqual([]);
+  });
+
+  it('[F-757][BH-model-249] TP3041-01 원본을 읽은 뒤 서버 묶음을 기다렸으면 권한을 다시 읽는다', async () => {
+    const { s, c, area, ctl } = await outsider();
+    const real = srv.store.refSources.bind(srv.store);
+    const ends: (() => void)[] = [];
+    const spy = vi.spyOn(srv.store, 'refSources').mockImplementation(async (...q) => {
+      const r = await real(...q);
+      if (ends.length === 0) ends.push(await ctl.batchBegin(Date.now() + 30_000)); // 첫 조회가 끝나자마자 묶음이 쓰기 문을 닫는다
+      return r;
+    });
+    refresh(c, sourceOf(s, 2));
+    await waitFor(() => ends.length > 0, 10_000, '묶음 시작');
+    await dropFin();
+    ends[0]!();
+    await rejected(c, area, 1);
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
   it('[F-757][BH-model-249] 원본 영역이 지워졌거나 그 판이 없거나 확정본이 아니면 거절', async () => {
     const gone = await source('HR', 2);
     const a = await withRef(gone);
@@ -126,7 +160,7 @@ describe('통합: 참조 사본을 원본 새 판으로 갱신(T-P3-041)', () =>
     const real = srv.store.refSources.bind(srv.store);
     let free!: () => void;
     const gate = new Promise<void>((r) => { free = r; });
-    const spy = vi.spyOn(srv.store, 'refSources').mockImplementation(async (q) => { await gate; return real(q); });
+    const spy = vi.spyOn(srv.store, 'refSources').mockImplementation(async (...q) => { await gate; return real(...q); });
     return { spy, free };
   }
 
