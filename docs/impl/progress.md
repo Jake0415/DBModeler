@@ -451,8 +451,10 @@
 | T-P3-043 | P3 ⓪ 동시 편집 저장 갱신 누락 조사(F-1180) | P3 | 공동 편집 | L2 | 병합됨(시험만) | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-043.md) |
 | T-P3-044 | P3 관문 전 — 건너뛴 시험 풀기 ① 셸 · 결재함 · 업로드 · 엑셀 + F-857 · F-1194 | P3 | FE | L2 | 병합 뒤 E2E 141 통과 · 병합됨(5e4a0e32) | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-044.md) · [수정 1](specs/T-P3-044-fix1.md) · [리뷰](reviews/T-P3-044-review.md) · [수정 2](specs/T-P3-044-fix2.md) |
 | T-P3-045 | P3 관문 전 — 응답에 빠진 칸(F-856 · F-1025 · F-1186 · 내 정보) | P3 | 계약 · BE · FE | L2 | 수정 1 · 병합됨(96a37627) | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-045.md) · [수정 1](specs/T-P3-045-fix1.md) · [리뷰](reviews/T-P3-045-review.md) |
-| T-P3-049 | P3 관문 전 — 남은 E2E ① + 반려 항목 되돌려받기 중복 · F-841 | P3 | FE · BE | L2 | 진행 중 | 803 | claude-opus-5-5 · medium | [지시서](specs/T-P3-049.md) |
+| T-P3-049 | P3 관문 전 — 남은 E2E ① + 반려 항목 되돌려받기 중복 · F-841 | P3 | FE · BE | L2 | E2E 4파일 통과 · 병합됨(6cb82998) | 803 | claude-opus-5-5 · medium | [지시서](specs/T-P3-049.md) |
 | T-P3-050 | 내 정보(/me) DB 왕복 두 번(045가 만든 회귀 — main 점검 실패) | P3 | BE | L1 | 병합됨(d3f2c48b) | 045 | claude-opus-5-5 · medium | [지시서](specs/T-P3-050.md) |
+| T-P3-048 | P3 관문 전 — 사전 화면 남은 것(F-1043 · F-1216 · fixme) | P3 | FE | L2 | 진행 중 | 903 · 049 | claude-opus-5-5 · medium | [지시서](specs/T-P3-048.md) |
+| T-P3-051 | P3 관문 전 — 결재 · 표준 맞추기 남은 fixme | P3 | FE | L2 | 진행 중 | 603 | claude-opus-5-5 · medium | [지시서](specs/T-P3-051.md) |
 | T-P3-046 | P3 관문 전 — 반려 뒤 물리명 정리(F-943) · 자식 FK(F-052) | P3 | BE · 공동 편집 | L3 | 재리뷰 2 · 병합됨(5bf41160) | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-046.md) · [수정 1](specs/T-P3-046-fix1.md) · [수정 2](specs/T-P3-046-fix2.md) · [리뷰](reviews/T-P3-046-review.md) |
 | T-P3-047 | main 점검에서 깨진 모델 화면 시험 2건 | P3 | FE | L1 | 병합됨(4eed0026) | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-047.md) |
 | T-P3-041 | P3 ⓪ 참조 사본 갱신을 공동 편집 서버가 거절하는 결함(015b에서 나옴) | P3 | 공동 편집 | L2 | 재리뷰 1(06 하향) · 병합됨(9acbf153) | 013 | claude-opus-5-5 · medium | [지시서](specs/T-P3-041.md) · [수정 1](specs/T-P3-041-fix1.md) · [리뷰](reviews/T-P3-041-review.md) |
@@ -467,10 +469,10 @@
 | T-P3-403 | SC-19 데이터 타입 화면 전체 | P3 | FE | L2 | 병합됨(57c76a9a) — datatypes E2E 21 통과 | 401 | claude-opus-5-5 · medium | [지시서](specs/T-P3-403.md) · [리뷰](reviews/T-P3-403-review.md) |
 | T-P3-404 · 405 | 묶음 ④ 끝 — 데이터 타입 E2E · 시나리오 S-26(조정자 채택) | P3 | QA | L2 | 병합됨(8bbe4311) — S-26 7 통과, 제품 결함 3 → 803 | 402 · 403 | claude-opus-5-5 · medium | [지시서](specs/T-P3-404.md) |
 | T-P3-601 | P3 ⑥ 용어 자동분석 · 공통표준 새 판 · 복합어 경고 계약(0034) | P3 | 계약 | L3 | 수정 2 · 병합됨(d20cdf4d) | 901 | claude-opus-5-5 · medium | [지시서](specs/T-P3-601.md) · [수정 1](specs/T-P3-601-fix1.md) · [리뷰](reviews/T-P3-601-review.md) · [수정 2](specs/T-P3-601-fix2.md) |
-| T-P3-602a | P3 ⑥ 공통표준 새 판 서버 | P3 | BE | L3 | 리뷰 1 치명 1 · 높음 3 → 수정 1 진행([지시서](specs/T-P3-602a-fix1.md)) | 601 | claude-opus-5-5 · medium | [지시서](specs/T-P3-602a.md) |
+| T-P3-602a | P3 ⑥ 공통표준 새 판 서버 | P3 | BE | L3 | 수정 2(b4219760) · 병합됨(5874e6bb) | 601 | claude-opus-5-5 · medium | [지시서](specs/T-P3-602a.md) |
 | T-P3-602b | P3 ⑥ 용어 자동분석 서버 | P3 | BE | L3 | 수정 2 · 병합됨 | 601 | claude-opus-5-5 · medium | [지시서](specs/T-P3-602b.md) |
 | T-P3-603 | P3 ⑥ 용어 자동분석 화면(SC-35) | P3 | FE | L3 | 수정 2(55da8327) · 병합됨 · E2E 남음 | 601 · 602b | claude-opus-5-5 · medium | [지시서](specs/T-P3-603.md) |
-| T-P3-604 | P3 ⑥ 공통표준 새 판 화면 | P3 | FE | L2 | 진행 중 | 602a | claude-opus-5-5 · medium | [지시서](specs/T-P3-604.md) |
+| T-P3-604 | P3 ⑥ 공통표준 새 판 화면 | P3 | FE | L2 | 리뷰 1 치명 1 · 높음 4 → 수정 1 진행 | 602a | claude-opus-5-5 · medium | [지시서](specs/T-P3-604.md) |
 | T-P3-706 | P3 ⑦ 공용 모델 트리(찾기 · 거르기 · 접기 · 최근 엔터티 · 끌기) | P3 | FE | L2 | 병합됨(70545005) — 재리뷰 2의 새 높음 1은 F-1194 | 015b | claude-opus-5-5 · medium | [지시서](specs/T-P3-706.md) · [리뷰](reviews/T-P3-706-review.md) · [수정 2](specs/T-P3-706-fix2.md) |
 | T-P3-801 | P3 ⑧ 개인정보 보호조치(R5) 계약(0032) | P3 | 계약 | L3 | 수정 1(d4a65725) · 병합됨(c1766f51) | D-111 | claude-opus-5-5 · medium | [지시서](specs/T-P3-801.md) · [리뷰](reviews/T-P3-801-review.md) |
 | T-P3-802 | P3 ⑧ model-doc 속성 칸(sec · codeId) | P3 | 공동 편집 | L3 | 병합됨(549dab3a) | 801 · 901 | claude-opus-5-5 · medium | [지시서](specs/T-P3-802.md) · [리뷰](reviews/T-P3-802-review.md) |
