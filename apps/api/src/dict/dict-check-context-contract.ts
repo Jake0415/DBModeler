@@ -128,6 +128,25 @@ export const DICT_CHECK_CONTEXT_SCHEMAS = {
       "cls": {
         "type": "string",
         "description": "단어: 연결 도메인분류 이름"
+      },
+      "privacyKind": {
+        "type": "string",
+        "enum": [
+          "none",
+          "general",
+          "unique",
+          "sensitive"
+        ],
+        "description": "도메인: 개인정보 구분(T-P3-804 · D-111) — 화면 모델 검증(@neodb/rules modelCheck opts.privacy)의 입력. 기관 공통 + system 전용 도메인 중 구분이나 암호화가 있는 것만 싣는다 — 남의 시스템 전용은 서버 검증이 보지 않으므로(R-28) 칸이 없다"
+      },
+      "enc": {
+        "type": "string",
+        "enum": [
+          "none",
+          "two",
+          "one"
+        ],
+        "description": "도메인: 암호화(@neodb/domain ENCRYPT_KINDS) — 없음 · 양방향 · 단방향. privacyKind와 함께 싣는다"
       }
     }
   },

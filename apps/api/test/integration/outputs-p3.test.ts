@@ -11,6 +11,7 @@ import { schema } from '@neodb/db';
 import { defaultCheckPolicy, erdRenderSigningInput, formatErdRenderToken, type Role } from '@neodb/domain';
 import { SCHEMA_VER } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
+import { loadDomainSecurity } from '../../src/dict/domain-security.js';
 import { runTableDefQueue } from '../../../worker/src/outputs/table-def.js';
 import { PW, addUser, appUrl, startApi, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
@@ -84,6 +85,15 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
     const f = await req('GET', `/exports/${c.body.id as string}/file`, { who });
     expect(f.status, JSON.stringify(f.body)).toBe(200);
     return { id: c.body.id as string, dto: g.body, file: f };
+  }
+  /** ERP 영역 + 확정본 v1 */
+  async function confirmedArea(name: string, b: unknown): Promise<string> {
+    const id = (await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name }, idem: `a-${randomUUID()}` })).body.id as string;
+    const hash = createHash('sha256').update(randomUUID()).digest('hex');
+    const [x] = await pg.owner.db.insert(SNAP).values({ areaId: id, ver: 1, hash, body: b as Record<string, unknown>, seq: 0, namingTemplateId: 'default', namingTemplateVer: 1, checkVer: CHECK_VER, by: 'tmod', baseVer: null, baseHash: null }).returning();
+    await pg.owner.db.insert(MV).values({ areaId: id, ver: 1, state: 'edit' }).onConflictDoNothing();
+    await pg.owner.db.update(MV).set({ state: 'confirmed', snapshotId: x!.id }).where(and(eq(MV.areaId, id), eq(MV.ver, 1)));
+    return id;
   }
   const sheets = async (raw: Buffer) => { const wb = new ExcelJS.Workbook(); await wb.xlsx.load(raw); return wb; };
   const rowsOf = (wb: ExcelJS.Workbook, name: string) => {
@@ -271,6 +281,39 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
     expect(t.map((r) => [r[0], ...r.slice(8)])).toEqual([
       ['T_NO', '없음', '없음', '—'], ['BY_ID', '없음', '없음', '—'], ['BY_NAME', '없음', '없음', '—'], ['OURS', '민감정보', '단방향', '도메인 상속(우리전용)'],
     ]);
+  }, 120_000);
+
+  it('[R-14] T-P3-804 — 접수 뒤 도메인이 개인정보로 바뀌면 사유 없는 산출물(정의서 · 물리 ERD)은 파일을 내지 않고 실패 + 안내, 사유를 적으면 만든다', async () => {
+    const dom = { id: 'D-804R', src: 'org' as const, name: '나중개인', chosung: '', dataType: 'VARCHAR' };
+    await pg.owner.db.insert(schema.domains).values(dom as never);
+    const a = await confirmedArea('나중개인정보', body([ent('y1', 'T804R', [attr('y0', 'T_NO', { type: 'N', pk: true }), attr('y2', 'LATE', { dom: 'D-804R' })])]));
+    const ids: string[] = [];
+    for (const b of [{ kind: 'table_def' }, { kind: 'erd', format: 'svg', erd: { notation: 'physical' } }]) {
+      const c = await create('tmod', a, b);
+      expect([c.status, c.body.piiCols], JSON.stringify(c.body)).toEqual([202, 0]);
+      ids.push(c.body.id as string);
+    }
+    await pg.owner.db.update(schema.domains).set({ privacyKind: 'unique' }).where(eq(schema.domains.id, 'D-804R'));
+    expect(await run()).toMatchObject({ done: 0, failed: 2 });
+    for (const id of ids) {
+      expect((await req('GET', `/exports/${id}`, { who: 'tmod' })).body.status).toBe('failed');
+      expect(fs.readdirSync(path.join(files, 'exports')).some((f) => f.startsWith(id))).toBe(false);
+      const notes = (await pg.owner.db.select().from(schema.outboxEvents)).filter((x) => (x.payload as { id?: string }).id === id);
+      expect(notes.map((x) => (x.payload as { error?: string }).error).join()).toContain('사유를 적어');
+    }
+    const ok = await made('tmod', a, { kind: 'table_def', reason: '감리 제출' });
+    expect(rowsOf(await sheets(ok.file.raw), 'T804R T804R표').map((r) => r[8])).toEqual(['없음', '고유식별정보']);
+  }, 120_000);
+
+  it('[R-14] T-P3-804 — 같은 이름 · 같은 순위 도메인이 여럿이면 API와 worker가 같은 것(id 순 앞)을 고른다', async () => {
+    const dom = (id: string, m: string) => pg.owner.db.insert(schema.domains).values({ id, src: 'org', name: '동률도메인', chosung: '', dataType: 'VARCHAR', privacyKind: 'unique', encrypted: true, encryptMethod: m } as never);
+    await dom('D-804Z', '단방향');
+    await dom('D-804a', '양방향(소문자)');
+    await dom('D-804A1', '양방향(앞)');
+    const a = await confirmedArea('동률', body([ent('w1', 'T804T', [attr('w0', 'T_NO', { type: 'N', pk: true }), attr('w2', 'TIE', { dom: '동률도메인' })])]));
+    expect((await loadDomainSecurity(pg.db as never, a))('동률도메인')?.id).toBe('D-804A1');
+    const ok = await made('tda', a, { kind: 'pii_cols', reason: '감리 제출' });
+    expect(rowsOf(await sheets(ok.file.raw), '개인정보 컬럼').map((r) => r[2])).toEqual(['양방향(앞)']);
   }, 120_000);
 
   it('[R-14] 렌더 입력 API — 토큰 없음 · 위조(행 조회 전) · 경로 id 다름 401, 없는 산출물 404', async () => {

@@ -2339,6 +2339,10 @@ export type DictCheckDictEntry = {
      */
     cls?: string;
     /**
+     * 도메인: 암호화(@neodb/domain ENCRYPT_KINDS) — 없음 · 양방향 · 단방향. privacyKind와 함께 싣는다
+     */
+    enc?: 'none' | 'two' | 'one';
+    /**
      * 단어: 금칙어
      */
     forbid?: Array<string>;
@@ -2349,6 +2353,10 @@ export type DictCheckDictEntry = {
     isFormat?: boolean;
     kind: DictKind;
     name: string;
+    /**
+     * 도메인: 개인정보 구분(T-P3-804 · D-111) — 화면 모델 검증(@neodb/rules modelCheck opts.privacy)의 입력. 기관 공통 + system 전용 도메인 중 구분이나 암호화가 있는 것만 싣는다 — 남의 시스템 전용은 서버 검증이 보지 않으므로(R-28) 칸이 없다
+     */
+    privacyKind?: 'none' | 'general' | 'unique' | 'sensitive';
     /**
      * archived = 삭제 보관(같은 이름 · 약어 판정에서 빠진다)
      */

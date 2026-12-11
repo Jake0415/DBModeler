@@ -11,6 +11,7 @@ import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/app
 import { classFwSql } from '../approvals/class-items.js';
 import { loadCheckPolicy } from '../rules-policy/policy-read.js';
 import { KIND_TABLE } from './dict.sql.js';
+import { loadDomainSecurityOfSystem } from './domain-security.js';
 
 /**
  * 사전 신청 검사 ctx 조립 · 판정(T-P2-202b, D-036) — 미리 검사(dictionaryCheckItems) · 신청 재검사(approvalsCreate) · 반영 직전 재검사(203)가 같이 쓴다.
@@ -240,7 +241,7 @@ async function loadCheckBase(db: Q) {
     await db.execute(sql`select w.id, w.name, w.abbr, w.ver, w.status, w.synonyms as syn, w.forbidden as forbid, w.is_format, c.name as cls
       from dict.words w left join dict.domain_classes c on c.id = w.domain_class_id order by w.id`));
   const domains = rows<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired' }>(
-    await db.execute(sql`select id, name, abbr, ver, status from dict.domains order by id`));
+    await db.execute(sql`select id, name, abbr, ver, status from dict.domains order by id collate "C"`));
   const dict: CheckDictEntry[] = [
     ...words.map((w) => ({ id: w.id, kind: 'word' as const, name: w.name, abbr: w.abbr, ver: w.ver, status: w.status, syn: w.syn, forbid: w.forbid, isFormat: w.is_format, ...(w.cls ? { cls: w.cls } : {}) })),
     ...domains.map((d) => ({ id: d.id, kind: 'domain' as const, name: d.name, abbr: d.abbr, ver: d.ver, status: d.status })),
@@ -315,8 +316,14 @@ export function hiddenCtxItem(it: CheckInput): { kind: CheckKind; name: string; 
 export async function loadCheckContext(db: Q, me: Actor, rctx: RulesCtx, system?: string): Promise<CheckContext> {
   const base = await loadCheckBase(db);
   const open = (await loadOpenItems(db, me, rctx)).map((x): CheckContextOpen => (x.seen ? { doc: x.docId, item: visibleCtxItem(x.item) } : { doc: null, item: hiddenCtxItem(x.item) }));
+  // 화면 모델 검증 입력(T-P3-804) — 서버 검증과 같은 범위의 도메인 보안 값
+  const look = await loadDomainSecurityOfSystem(db, system);
+  const dict = base.dict.map((e) => {
+    const d = e.kind === 'domain' ? look(e.id) : null;
+    return d?.id === e.id ? { ...e, privacyKind: d.kind, enc: d.enc } : e;
+  });
   return {
-    dict: base.dict, open, policy: await loadCheckPolicy(db), classes: base.classes, groups: base.groups,
+    dict, open, policy: await loadCheckPolicy(db), classes: base.classes, groups: base.groups,
     types: base.types.filter((t) => t.scope === '공통' || (!!system && t.scope === system)),
     sysName: system && base.sysName[system] !== undefined ? { [system]: base.sysName[system]! } : {},
     linePreview: linePreviewOf(rctx),

@@ -35,7 +35,7 @@ export const GEN_HEADERS = {
 } as const;
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-const liveEnts = (m: GenModel) => m.entities.filter((e) => !e.ref && !e.del).map((e) => ({ ...e, attrs: (e.attrs ?? []).filter((a) => !a.del) }));
+export const liveEnts =(m: GenModel) => m.entities.filter((e) => !e.ref && !e.del).map((e) => ({ ...e, attrs: (e.attrs ?? []).filter((a) => !a.del) }));
 const tbl = (e: GenEntity) => e.phys || e.name;
 
 /** 선택한 테이블로 거르기 — null이면 그대로. 관계는 양 끝을 모두 고른 것만 */

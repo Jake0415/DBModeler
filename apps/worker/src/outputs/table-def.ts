@@ -8,17 +8,17 @@ import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import ExcelJS from 'exceljs';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import type pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { readTypeRuleVer, schema, type Db } from '@neodb/db';
 import type { Browser } from 'playwright-core';
 import {
-  ERD_RENDER_DEFAULTS, ERD_RENDER_NONCE_BYTES, EXPORT_FORMATS, EXPORT_PRIVACY_HEADERS, exportKindSpec, type ErdRenderMeta, type ErdRenderOptions, type ExportFormat, type LogicalType,
+  ERD_RENDER_DEFAULTS, ERD_RENDER_NONCE_BYTES, EXPORT_FORMATS, EXPORT_PRIVACY_HEADERS, exportKindSpec, exportNeedsReason, type ErdRenderMeta, type ErdRenderOptions, type ExportFormat, type LogicalType,
 } from '@neodb/domain';
-import { attrPrivacy, domainSecurityLookup, logicalTypeOf, physType, privacyCells, type DomainSecurityLookup } from '@neodb/rules';
+import { attrPrivacy, domainSecurityLookup, logicalTypeOf, physType, privacyCells, privacyColumns, type DomainSecurityLookup } from '@neodb/rules';
 import {
-  changeLogSheets, complianceSheets, modelReviewSheets, pickModel, piiSheets, sheetsHtml, termUsageSheets, writeSheetsXlsx, type GenCtx, type GenModel, type OutSheet,
+  changeLogSheets, complianceSheets, liveEnts, modelReviewSheets, pickModel, piiSheets, sheetsHtml, termUsageSheets, writeSheetsXlsx, type GenCtx, type GenModel, type OutSheet,
 } from './generators.js';
 import { erdPrintUrl, htmlToPdf, issueErdRenderToken, launchChromium, renderErd, workerErdSecret } from './erd-render.js';
 import { defineJob, type JobDefinition } from '../jobs/registry.js';
@@ -194,11 +194,15 @@ async function claimOn(c: pg.PoolClient, db: Db): Promise<typeof X.$inferSelect 
 
 /** 회수에 성공한 행의 파일 — 쓰던 .part와 이름을 바꾼 .xlsx 둘 다(TP2702R1-04: 이름을 바꾼 뒤 done 전에 죽은 경우) */
 const EXPORT_FAILED_TEXT = '산출물을 만들지 못했습니다. 산출물 화면에서 다시 만드세요';
+/** 접수 뒤 개인정보 컬럼이 생겼는데 사유가 없음(R-14) */
+const EXPORT_REASON_TEXT = '산출물을 만들지 않았습니다. 요청한 뒤 개인정보 컬럼이 생겼습니다. 산출물 화면에서 사유를 적어 다시 요청하세요';
+/** 알림에 글을 그대로 보여 줄 실패(그 밖의 오류는 EXPORT_FAILED_TEXT) */
+class ExportUserError extends Error {}
 
 /** running → failed + 끝남 알림 outbox — 한 트랜잭션(T-P3-702). 이미 running이 아니면 false(알림도 없음) */
-const markExportFailed = (db: Db, id: string): Promise<boolean> => db.transaction(async (tx) => {
+const markExportFailed = (db: Db, id: string, text = EXPORT_FAILED_TEXT): Promise<boolean> => db.transaction(async (tx) => {
   const [r] = await tx.update(X).set({ status: 'failed', renderNonce: null }).where(and(eq(X.id, id), eq(X.status, 'running'))).returning({ by: X.by, name: X.fileName });
-  if (r) await putJobDone(tx, { job: 'export', id, by: r.by, ok: false, name: r.name, run: 1, error: EXPORT_FAILED_TEXT });
+  if (r) await putJobDone(tx, { job: 'export', id, by: r.by, ok: false, name: r.name, run: 1, error: text });
   return !!r;
 });
 
@@ -272,7 +276,7 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
       d.db.select({
         id: DOM.id, name: DOM.name, scope: DOM.scope, targetSystem: DOM.targetSystem, personal: DOM.personal, protectLevel: DOM.protectLevel,
         encrypted: DOM.encrypted, encryptMethod: DOM.encryptMethod, privacyKind: DOM.privacyKind, privacyBasis: DOM.privacyBasis,
-      }).from(DOM),
+      }).from(DOM).orderBy(sql`${DOM.id} collate "C"`), // 같은 이름 동률 — API loadDomainSecurity와 같은 순서
     ]);
     // TP2702-06 — 타입이 들어가는 산출물(입력 dbms): 행에 적힌 판 = 지금 기관의 타입 규칙 판(D-110 3)이어야 그 판으로 만든 것이다. 그사이 바뀌었으면 failed(다시 만들기)
     // 규칙을 읽은 뒤에 본다 — 판은 오르기만 하므로 지금도 같으면 읽은 규칙이 그 판의 것이다
@@ -287,6 +291,9 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
     const full = genModelOf(s.body as Record<string, unknown>);
     const model = pickModel(full, ids);
     const title = exportTitle(row, sys?.name);
+    const erdOpts = { ...ERD_RENDER_DEFAULTS, ...((row.options as { erd?: Partial<ErdRenderOptions> }).erd ?? {}) };
+    // R-14 — 접수 뒤 도메인이 개인정보로 바뀌었으면 사유 없이 내지 않는다(접수 때와 같은 판정 exportNeedsReason · privacyColumns)
+    if (!row.reason?.trim() && exportNeedsReason(row.kind, privacyColumns(liveEnts(model), ctx.privacy).length, erdOpts)) throw new ExportUserError(EXPORT_REASON_TEXT);
     await fs.mkdir(path.dirname(file), { recursive: true });
     let meta: ErdRenderMeta | null = null;
     let count = 0;
@@ -327,8 +334,7 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
         if (!secret) throw new Error('ERD_RENDER_SECRET이 없습니다 — 공식 ERD를 그릴 수 없습니다');
         const rt = issueErdRenderToken(row.id, row.renderNonce, secret);
         const url = d.erdUrl ? d.erdUrl(row.id, rt) : erdPrintUrl(d.env ?? process.env, row.id, rt);
-        const opts = { ...ERD_RENDER_DEFAULTS, ...((row.options as { erd?: Partial<ErdRenderOptions> }).erd ?? {}) };
-        const r = await renderErd(await browserOf(d), { url, format: format as 'pdf' | 'png' | 'svg', options: opts });
+        const r = await renderErd(await browserOf(d), { url, format: format as 'pdf' | 'png' | 'svg', options: erdOpts });
         await fs.writeFile(tmp, r.bytes);
         meta = r.meta;
         count = r.meta.pages;
@@ -352,7 +358,7 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
   } catch (e) {
     await fs.rm(tmp, { force: true }).catch(() => {});
     await fs.rm(file, { force: true }).catch(() => {});
-    await markExportFailed(d.db, row.id).catch(() => {});
+    await markExportFailed(d.db, row.id, e instanceof ExportUserError ? e.message : undefined).catch(() => {});
     d.log?.warn(`${spec.title}을(를) 만들지 못했습니다`, { exportId: row.id, err: e instanceof Error ? e.message : String(e) });
     return 'failed';
   }

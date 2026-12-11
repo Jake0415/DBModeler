@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultCheckPolicy, type CheckItem, type RuleLevel } from '@neodb/domain';
-import { normalizeSecurityAfter, pickAfter } from '../../src/approvals/apply.sql.js';
+import { addValues, changeSet, normalizeSecurityAfter } from '../../src/approvals/apply.sql.js';
 import { parseApprovalCreate } from '../../src/approvals/approvals-input.js';
 import { runChecks, toCheckItem, type CheckEnv } from '../../src/dict/dict-check.ctx.js';
 import { parseCheckRequest } from '../../src/dict/dict-check.input.js';
@@ -29,7 +29,18 @@ describe('[T-P3-804] 도메인 신청 값 — 새 칸 · 옛 칸 맞추기', () 
   });
   it('신청 입력에 반영되고, 반영(pickAfter)도 같은 값을 쓴다', () => {
     expect(create({ privacyKind: 'unique', encrypted: true }).items[0]!.after).toMatchObject({ personal: true, encryptMethod: '양방향' });
-    expect(pickAfter('domain', { privacyKind: 'unique' })).toEqual({ fields: { privacyKind: 'unique', personal: true }, problems: [] });
+    const fin = { nameAbbr: null } as never, refs = { domainId: null, wordIds: [] };
+    expect(addValues('domain', { privacyKind: 'unique', encrypted: true }, fin, 'D-1', refs)).toMatchObject({ privacyKind: 'unique', personal: true, encryptMethod: '양방향' });
+    expect(changeSet('domain', { privacyKind: 'unique', encrypted: true }, fin, refs)).toEqual({ privacyKind: 'unique', personal: true, encrypted: true });
+  });
+  it('변경에서 암호화 방법을 생략하면(비어 있어도) 지금 방법을 지킨다 — 기본 방법은 신규에만', () => {
+    for (const m of [{}, { encryptMethod: null }, { encryptMethod: ' ' }]) {
+      expect(normalizeSecurityAfter('domain', { privacyKind: 'unique', encrypted: true, ...m }, 'change')).toEqual({ privacyKind: 'unique', personal: true, encrypted: true });
+    }
+    expect(normalizeSecurityAfter('domain', { privacyKind: 'unique', encrypted: true, encryptMethod: '단방향' }, 'change')).toMatchObject({ encryptMethod: '단방향' });
+    expect(normalizeSecurityAfter('domain', { privacyKind: 'unique', encrypted: false }, 'change')).toMatchObject({ encrypted: false, encryptMethod: null });
+    const chg = parseApprovalCreate({ type: 'dict', basket: 'b', title: 't', why: '사유 시험', items: [{ key: 'd', kind: 'domain', op: 'change', itemId: 'D-1', itemVer: 1, name: '번호V13', abbr: '', after: { privacyKind: 'unique', encrypted: true } }] });
+    expect(chg.items[0]!.after).toEqual({ privacyKind: 'unique', personal: true, encrypted: true });
   });
   it('모르는 구분 · 500자 넘는 근거 · personal과 어긋나는 구분은 400', () => {
     const field = (after: Record<string, unknown>) => { try { create(after); return null; } catch (e) { return (e as { getResponse(): { field?: string } }).getResponse().field; } };

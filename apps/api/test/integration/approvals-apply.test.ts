@@ -642,6 +642,11 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
     expect(await sec('시험C81')).toMatchObject({ privacy_kind: 'sensitive', encrypted: false, encrypt_method: null });
     expect((await chg(3, { privacyKind: 'none', privacyBasis: '' })).f.status).toBe(200);
     expect(await sec('시험C81')).toMatchObject({ personal: false, privacy_kind: 'none', privacy_basis: null });
+    // 변경에서 방법을 생략하면 지금 방법 그대로(기본 방법으로 덮지 않는다)
+    const id2 = (await owner(`select id from dict.domains where name = '시험C82'`)).rows[0]!.id as string;
+    const keep = await flow([{ key: 'k', kind: 'domain', op: 'change', itemId: id2, itemVer: 1, name: '시험C82', abbr: '', after: { privacyKind: 'unique', encrypted: true } }]);
+    expect(keep.f.status, JSON.stringify(keep.f.body)).toBe(200);
+    expect(await sec('시험C82')).toMatchObject({ privacy_kind: 'unique', encrypted: true, encrypt_method: '단방향' });
     // 신청 시점 경고 — 고유식별 · 민감인데 암호화 없음(기준 없으면 경고 — 신청은 된다)
     const warned = (await itemsOf(old.id))[0]!.after as J;
     expect(JSON.stringify(warned.warnAtSubmit)).toContain('민감정보인데 암호화가 없음');
