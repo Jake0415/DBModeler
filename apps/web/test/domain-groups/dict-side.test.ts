@@ -85,4 +85,13 @@ describe('직접 등록', () => {
     put('비율');
     await waitFor(() => expect(row.cells[at]!.textContent).toBe('빈그룹'));
   });
+  it('바구니 표(바구니 열기)에서도 바구니의 새 분류를 안다', async () => {
+    open('/dict-grid?mode=basket', 'tmod', [add, { key: 'd1', kind: 'domain', op: 'add', name: '비율N5', abbr: '', vals: { cls: '비율', dataType: 'N', len: '5' } }]);
+    await waitFor(() => expect($('#ktabs [data-k="domain"]')).toBeTruthy());
+    fireEvent.click($('#ktabs [data-k="domain"]'));
+    const cell = await screen.findByLabelText<HTMLInputElement>('도메인분류 1행');
+    await waitFor(() => expect(cell.value).toBe('비율'));
+    const at = [...document.querySelectorAll('#gh th')].findIndex((h) => h.textContent?.includes('도메인그룹'));
+    await waitFor(() => expect(cell.closest('tr')!.cells[at]!.textContent).toBe('빈그룹'));
+  });
 });

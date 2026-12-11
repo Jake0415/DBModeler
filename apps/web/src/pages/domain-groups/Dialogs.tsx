@@ -4,7 +4,7 @@
  */
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { DOMAIN_GROUP_LIMITS, type CheckProblem } from '@neodb/domain';
+import { DOMAIN_GROUP_LIMITS, type CheckProblem, type DomainGroupStatus } from '@neodb/domain';
 import { Dialog } from '../../shell/Dialog';
 import { Icon } from '../../shell/icons';
 import type { CheckCtx } from '../dictionary/request/check';
@@ -82,9 +82,10 @@ export function GroupDialog({ g, v, busy, onClose, onGo }: { g: DomainGroup | nu
   );
 }
 
-export function StatusDialog({ g, busy, onClose, onGo }: { g: DomainGroup; busy: boolean; onClose(): void; onGo(why: string): void }) {
+/** to = 창을 열 때 정한 목표 상태 — 열린 사이 그룹 상태가 바뀌어도 창의 뜻은 그대로 */
+export function StatusDialog({ g, to, busy, onClose, onGo }: { g: DomainGroup; to: DomainGroupStatus; busy: boolean; onClose(): void; onGo(why: string): void }) {
   const [why, setWhy] = useState('');
-  const off = g.status === 'active';
+  const off = to === 'retired';
   return (
     <Dialog
       labelledBy="ms-t"

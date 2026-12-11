@@ -4,7 +4,7 @@ import { checkApprovalClassItem } from '@neodb/domain';
 import { addRows, basketBlock, EMPTY_BASKET, orderRows, readBasket, type BasketRow } from '../../src/pages/dictionary/request/basket';
 import { checkBody, checkSig, rulesCheckPort, toCheckItem } from '../../src/pages/dictionary/request/check';
 import { requestBody, requestTitle } from '../../src/pages/dictionary/request/submit';
-import { colsOf, emptyRows, type Lookup } from '../../src/pages/dict-grid/grid';
+import { colsOf, emptyRows, itemOf, rowFromItem, type Lookup } from '../../src/pages/dict-grid/grid';
 import { defaultCheckPolicy } from '@neodb/domain';
 
 const add: BasketRow = { key: 'c1', kind: 'class', op: 'add', name: '비율', vals: { fw: '율', gid: 'G4', group: '코드', desc: '비' } };
@@ -56,7 +56,24 @@ describe('직접 등록 표의 도메인그룹 칸', () => {
   const lk = (o: Partial<Lookup> = {}): Lookup => ({ pol: defaultCheckPolicy(), words: new Map(), wordCls: new Map(), fmtWords: new Set(), domains: ['번호C8'], domUse: new Map(), basket: [], scopes: [], ...o });
   const col = (l: Lookup, f: string) => colsOf('domain', { lk: l, rows: emptyRows() }).find((c) => c.f === f)!;
   const row = (c: string) => ({ rid: 'r', v: { cls: c } }) as never;
-  const classes = [{ name: '코드', group: '코드그룹' }, { name: '여부', group: '코드그룹' }];
+  const classes = [{ name: '코드', group: '코드그룹', gid: 'GC' }, { name: '여부', group: '코드그룹', gid: 'GC' }];
+  it('담는 도메인 행에 그룹 이름 · id가 실려 신청 본문 after.groupId까지 간다', () => {
+    const v = { cls: '여부', ty: 'C', len: '1', scope: '공통' };
+    const put = (l: Lookup, o: object = {}) => itemOf('domain', { rid: 'r', v: { ...v, ...o } } as never, { lk: l, rows: emptyRows() });
+    const r = put(lk({ classes }));
+    expect(r.vals).toMatchObject({ group: '코드그룹', gid: 'GC' });
+    expect(requestBody([r], '사유', '', 'bk').items[0]!.after).toMatchObject({ groupId: 'GC' });
+    // 바구니의 새 분류는 그 행의 그룹
+    expect(put(lk({ classes, basket: [add] }), { cls: '비율' }).vals).toMatchObject({ group: '코드', gid: 'G4' });
+    // 모르는 분류면 싣지 않는다
+    expect(put(lk({ classes }), { cls: '모름' }).vals).not.toHaveProperty('gid');
+  });
+  it('바구니 표에서 다시 담을 때 분류 목록을 못 읽었어도 담겨 있던 그룹을 잃지 않는다(분류를 바꾸면 버린다)', () => {
+    const r = rowFromItem({ key: 'd', kind: 'domain', op: 'add', name: '여부C1', abbr: '', vals: { cls: '여부', dataType: 'C', len: '1', group: '코드그룹', gid: 'GC' } })!;
+    const c = { lk: lk(), rows: emptyRows() };
+    expect(itemOf('domain', r, c).vals).toMatchObject({ group: '코드그룹', gid: 'GC' });
+    expect(itemOf('domain', { ...r, v: { ...r.v, cls: '다른' } }, c).vals).not.toHaveProperty('gid');
+  });
   it('분류의 그룹 이름을 보인다 — 바구니의 새 분류는 그 그룹, 모르면 빈 칸', () => {
     const dg = col(lk({ classes, basket: [add] }), 'dg').calc!;
     expect([dg(row('여부')), dg(row('비율')), dg(row('없음')), dg(row(''))]).toEqual(['코드그룹', '코드', '', '']);

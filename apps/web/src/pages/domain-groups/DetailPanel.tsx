@@ -233,8 +233,9 @@ export interface ClassPanelProps {
   busy: boolean;
   onMode(m: Mode): void;
   onClose(): void;
-  onChange(v: R.ClassValues, doms: string[]): void;
-  onRetire(why: string, doms: string[]): void;
+  /** base = 폼을 연 때의 분류. 그사이 판이 바뀌어 담지 않았으면 지금 분류를 돌려준다 */
+  onChange(v: R.ClassValues, doms: string[], base: DomainClass): Promise<DomainClass | null>;
+  onRetire(why: string, doms: string[], base: DomainClass): Promise<DomainClass | null>;
 }
 export function ClassPanel(p: ClassPanelProps) {
   const { c, g, mode } = p;
@@ -246,8 +247,10 @@ export function ClassPanel(p: ClassPanelProps) {
   const S = R.classState(c, v, doms);
   const x: R.FormCtx = { ...p.x, doms };
   const [vals, setVals] = useState<R.ClassValues>(() => R.valuesOf(c, bk));
+  /** 폼을 연 때의 분류 — 바뀐 칸은 이것과 비교한다. from = 열린 사이 판이 바뀌어 다시 확인받을 때의 앞 판 */
+  const [held, setHeld] = useState<{ base: DomainClass; from: DomainClass | null }>({ base: c, from: null });
   const [why, setWhy] = useState('');
-  const body = useRef<HTMLDivElement>(null);
+  const body =useRef<HTMLDivElement>(null);
   const back = useRef(false);
 
   const blocked = (mode === 'chg' && !!S.chg) || (mode === 'retire' && !!S.unuse);
@@ -261,8 +264,17 @@ export function ClassPanel(p: ClassPanelProps) {
   }, [mode]);
   const open = (m: 'chg' | 'retire') => {
     setVals(R.valuesOf(c, bk));
+    setHeld({ base: c, from: null });
     setWhy('');
     p.onMode(m);
+  };
+  /** 담기 — 그사이 판이 바뀌었으면 새 값 위에 내가 바꾼 칸만 남기고 다시 확인받는다 */
+  const go = async (run: Promise<DomainClass | null>) => {
+    const { base } = held;
+    const now = await run;
+    if (!now) return;
+    setVals((cur) => R.rebase(base, cur, now));
+    setHeld({ base: now, from: base });
   };
   const cancel = () => {
     back.current = true;
@@ -270,8 +282,17 @@ export function ClassPanel(p: ClassPanelProps) {
   };
 
   const gName = (id: string) => v.items.find((y) => y.id === id)?.name ?? id;
-  const fs = new Set(R.changedFields(c, vals));
-  const probs = mode === 'chg' ? R.changeProblems(c, vals, x, bk?.op === 'change') : mode === 'retire' ? R.retireProblems(c, x) : [];
+  const fs = new Set(R.changedFields(held.base, vals));
+  const movedNote = held.from ? (
+    <div className="banner warning u-mb-12" id="cf-moved">
+      <Icon name="warn" />
+      <div>
+        <b>그사이 이 분류가 바뀌었습니다</b> — 새 값을 확인한 뒤 다시 담으세요.
+        <Diff rows={R.movedRows(held.from, held.base, gName)} />
+      </div>
+    </div>
+  ) : null;
+  const probs = mode === 'chg' ? R.changeProblems(c, R.rebase(held.base, vals, c), x, bk?.op === 'change') : mode === 'retire' ? R.retireProblems(c, x) : [];
   const need = R.firstBlock(probs) || (mode === 'retire' && !why.trim() ? '사용 중지 사유를 입력해야 담을 수 있습니다' : '');
   const set = (o: Partial<R.ClassValues>) => setVals((cur) => ({ ...cur, ...o }));
   const fld = (f: R.Field) => (fs.has(f) ? 'field chg' : 'field');
@@ -298,6 +319,7 @@ export function ClassPanel(p: ClassPanelProps) {
       <div className="cform u-mt-16" id="cf">
         <div className="section-t">분류 변경 — 바구니에 담기</div>
         <div className="caption muted u-mb-12">바뀐 칸만 담깁니다(초록 칸). 도메인 신청과 같은 결재(DA → 최종 승인)로 반영됩니다.</div>
+        {movedNote}
         <div className={fld('name')}>
           <label htmlFor="cf-name">분류명 *{mark('name')}</label>
           <input className="input" id="cf-name" maxLength={DOMAIN_GROUP_LIMITS.className} disabled={!!S.nameLock} value={vals.name} onChange={(e) => set({ name: e.target.value })} />
@@ -347,7 +369,7 @@ export function ClassPanel(p: ClassPanelProps) {
         {needMsg}
         <span className="grow" />
         {cancelBtn}
-        <button type="button" className="btn sm primary" id="cf-go" disabled={!!need || p.busy} title={need || undefined} onClick={() => p.onChange(vals, doms)}>
+        <button type="button" className="btn sm primary" id="cf-go" disabled={!!need || p.busy} title={need || undefined} onClick={() => void go(p.onChange(vals, doms, held.base))}>
           <Icon name="basket" size={12} />
           바구니에 담기
         </button>
@@ -363,6 +385,7 @@ export function ClassPanel(p: ClassPanelProps) {
             반영되면 이 분류로 새 도메인을 만들 수 없고, 형식단어 <b>{c.fw || '—'}</b>는 연결 안 된 상태가 됩니다. 결재(DA → 최종 승인)를 거쳐 반영됩니다.
           </div>
         </div>
+        {movedNote}
         <div className="field">
           <label htmlFor="cu-why">사용 중지 사유 *</label>
           <textarea className="input" id="cu-why" rows={2} maxLength={DOMAIN_GROUP_LIMITS.why} placeholder="예: 쓰지 않는 분류 정리 — 도메인 없음 확인" value={why} onChange={(e) => setWhy(e.target.value)} />
@@ -375,7 +398,7 @@ export function ClassPanel(p: ClassPanelProps) {
         {needMsg}
         <span className="grow" />
         {cancelBtn}
-        <button type="button" className="btn sm danger" id="cu-go" disabled={!!need || p.busy} title={need || undefined} onClick={() => p.onRetire(why.trim(), doms)}>
+        <button type="button" className="btn sm danger" id="cu-go" disabled={!!need || p.busy} title={need || undefined} onClick={() => void go(p.onRetire(why.trim(), doms, held.base))}>
           <Icon name="basket" size={12} />
           사용 중지 담기
         </button>

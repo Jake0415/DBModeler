@@ -202,6 +202,17 @@ export function changedFields(c: DomainClass, v: ClassValues): Field[] {
   return (Object.keys(LABEL) as Field[]).filter((f) => v[f].trim() !== o[f].trim());
 }
 export const changedLabels = (c: DomainClass, v: ClassValues): string[] => changedFields(c, v).map((f) => LABEL[f]);
+/** 폼을 연 때의 분류(base)에서 내가 바꾼 칸만 지금 분류(c) 위에 얹은 값 */
+export function rebase(base: DomainClass, v: ClassValues, c: DomainClass): ClassValues {
+  const out = valuesOf(c);
+  for (const f of changedFields(base, v)) out[f] = v[f];
+  return out;
+}
+/** 두 판의 분류 — 달라진 칸 [이름, 앞, 뒤] */
+export const movedRows = (a: DomainClass, b: DomainClass, gName: (id: string) => string): Array<readonly [string, string, string]> => {
+  const [x, y] = [valuesOf(a), valuesOf(b)];
+  return changedFields(a, y).map((f) => (f === 'groupId' ? ([LABEL[f], gName(x[f]), gName(y[f])] as const) : ([LABEL[f], x[f], y[f]] as const)));
+};
 /** 변경 행 — 바뀐 칸만. 그룹은 이름으로 보이고 id는 vals.gid(사전 도메인 행과 같은 방식) */
 export function changeRow(c: DomainClass, v: ClassValues, view: DgView): BasketRow {
   const nameOf = (id: string) => view.items.find((g) => g.id === id)?.name ?? id;

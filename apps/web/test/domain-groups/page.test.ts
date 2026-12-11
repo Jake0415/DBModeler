@@ -142,14 +142,37 @@ describe('권한', () => {
       type('#g-why', '사유');
       click('#g-go');
     };
-    s.auth.state.me = { ...meOf('tda'), id: 'other', name: '딴사람' };
-    go();
-    await said('다른 탭에서 사용자가 바뀌었습니다(지금 딴사람) — 새로고침한 뒤 다시 처리하세요');
     s.auth.state.me = { ...meOf('tda'), roles: ['modeler'] };
-    await waitFor(() => expect($<HTMLButtonElement>('#g-go').disabled).toBe(false));
-    click('#g-go');
+    go();
     await said('도메인 그룹 직접 관리 권한(DA)이 필요합니다');
     expect(s.st.posts).toEqual([]);
+  });
+  it('계정이 바뀐 것을 알면 앞 사람의 그룹 폼을 바로 버린다(D-056)', async () => {
+    const s = await open('?sel=G7');
+    click('#b-gadd');
+    type('#g-name', '앞사람그룹');
+    type('#g-desc', '설명');
+    type('#g-why', '사유');
+    s.auth.state.me = { ...meOf('tda'), id: 'other', name: '딴사람' };
+    click('#g-go');
+    await said('다른 탭에서 사용자가 바뀌었습니다(지금 딴사람) — 새로고침한 뒤 다시 처리하세요');
+    await waitFor(() => expect($('#mg-t')).toBeNull());
+    // 새 계정의 화면으로 다시 만들어진다
+    await waitFor(() => expect(row('G7')).toBeTruthy());
+    click('#b-gadd');
+    expect($<HTMLInputElement>('#g-name').value).toBe('');
+    expect(s.st.posts).toEqual([]);
+  });
+  it('계정이 바뀌면 분류 폼도 버리고 어느 바구니에도 담지 않는다', async () => {
+    const s = await open('?sel=K09');
+    await waitFor(() => expect($('#c-chg')).toBeTruthy());
+    click('#c-chg');
+    type('#cf-name', '유무');
+    s.auth.state.me = { ...meOf('tda'), id: 'other', name: '딴사람' };
+    click('#cf-go');
+    await said('다른 탭에서 사용자가 바뀌었습니다(지금 딴사람)');
+    await waitFor(() => expect($('#cf')).toBeNull());
+    expect([bk('tda'), bk('other')]).toEqual([[], []]);
   });
 });
 
@@ -206,6 +229,22 @@ describe('그룹 상세 · 저장', () => {
     await waitFor(() => expect(txt('#g-log')).toMatch(/^그룹 추가 · 새그룹초기 구성2026-12-1\d \d\d:02 · /));
     await waitFor(() => expect(loc()).toBe('/domain-groups?sel=G9'));
   });
+  it('추가 — 서버가 앞 요청을 처리 중인 409면 같은 멱등 키로 다시 보낸다', async () => {
+    const s = await open();
+    click('#b-gadd');
+    type('#g-name', '새그룹');
+    type('#g-desc', '설명');
+    type('#g-why', '사유');
+    s.st.fail.push({ status: 409, body: { code: 'CONFLICT_DUPLICATE', message: '앞 요청을 처리 중입니다', detail: { reason: 'idempotency_in_progress' } } });
+    click('#g-go');
+    await said('앞 요청을 처리 중입니다');
+    await waitFor(() => expect($<HTMLButtonElement>('#g-go').disabled).toBe(false));
+    click('#g-go');
+    await said('도메인 그룹 ‘새그룹’을 추가했습니다');
+    const keys = s.st.posts.map((p) => p.headers.get('idempotency-key'));
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+  });
   it('수정 — 그사이 바뀌었으면(409) 다시 읽고 입력을 남긴 채 새 판으로 다시 저장', async () => {
     const s = await open('?sel=G7');
     await waitFor(() => expect($('#g-edit')).toBeTruthy());
@@ -252,6 +291,34 @@ describe('그룹 상세 · 저장', () => {
     type('#s-why', '다시');
     click('#s-go');
     await said('도메인 그룹 ‘옛그룹’ → 유효');
+  });
+  it('사용 중지 창을 연 사이 남이 먼저 중지했으면 — 거꾸로 다시 사용하지 않고 닫고 안내한다', async () => {
+    const s = await open('?sel=G7', 'tda', only());
+    await waitFor(() => expect($('#g-unuse')).toBeTruthy());
+    click('#g-unuse');
+    type('#s-why', '안 씀');
+    s.st.list = { ...s.st.list, items: s.st.list.items.map((g) => (g.id === 'G7' ? { ...g, rev: 2, status: 'retired' as const } : g)) };
+    s.st.fail.push({ status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: '낡음', detail: { rev: 2 } } });
+    click('#s-go');
+    await said('도메인 그룹 ‘빈그룹’은 이미 사용 중지 상태입니다');
+    expect($('#ms-t')).toBeNull();
+    expect(toasts()).not.toContain('다시 저장하세요');
+    expect(s.st.posts.map((p) => p.body.status)).toEqual(['retired']);
+  });
+  it('409 뒤에도 아직 목표와 다르면 창의 목표는 그대로다', async () => {
+    const s = await open('?sel=G7', 'tda', only());
+    await waitFor(() => expect($('#g-unuse')).toBeTruthy());
+    click('#g-unuse');
+    type('#s-why', '안 씀');
+    s.st.list = { ...s.st.list, items: s.st.list.items.map((g) => (g.id === 'G7' ? { ...g, rev: 2 } : g)) };
+    s.st.fail.push({ status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: '낡음', detail: { rev: 2 } } });
+    click('#s-go');
+    await said('그사이 다른 사람이 이 그룹을 바꿨습니다');
+    expect(txt('#ms-t')).toBe('그룹 사용 중지 — 빈그룹');
+    await waitFor(() => expect($<HTMLButtonElement>('#s-go').disabled).toBe(false));
+    click('#s-go');
+    await said('도메인 그룹 ‘빈그룹’ → 사용 중지');
+    expect(s.st.posts.map((p) => [p.body.status, p.headers.get('if-match')])).toEqual([['retired', '1'], ['retired', '2']]);
   });
   it('사용 중지 창이 열린 사이 막히게 됐으면 이유를 알리고 닫는다(바구니 · 서버)', async () => {
     const s = await open('?sel=G7', 'tda', only());
@@ -362,6 +429,53 @@ describe('분류 상세 · 변경 · 사용 중지', () => {
     await said('REQ-2026-0099에서 이 분류를 신청 중(사용 중지)');
     expect($('#cf')).toBeNull();
     expect(bk()).toEqual([]);
+  });
+  const bump = (s: Awaited<ReturnType<typeof open>>, o: Partial<ReturnType<typeof cls>>) => {
+    s.st.list = { ...s.st.list, items: s.st.list.items.map((g) => ({ ...g, classes: g.classes.map((c) => (c.id === 'K09' ? { ...c, ver: 2, ...o } : c)) })) };
+  };
+  it('담기 직전 판(ver)이 달라졌으면 담지 않고 새 값을 보여 준 뒤 다시 확인받는다 — 내가 바꾼 칸만 담긴다', async () => {
+    const s = await openChg();
+    type('#cf-desc', '내 설명');
+    bump(s, { name: '유무' });
+    click('#cf-go');
+    await said('그사이 이 분류가 바뀌었습니다');
+    expect(bk()).toEqual([]);
+    expect(txt('#cf-moved')).toContain('분류명: 여부 → 유무');
+    // 남이 바꾼 이름은 새 값으로 보이고(내가 바꾼 칸이 아님), 내가 쓴 설명은 남는다
+    expect($<HTMLInputElement>('#cf-name').value).toBe('유무');
+    expect($('#cf-name').closest('.field')!.className).toBe('field');
+    expect($<HTMLInputElement>('#cf-desc').value).toBe('내 설명');
+    await waitFor(() => expect($<HTMLButtonElement>('#cf-go').disabled).toBe(false));
+    click('#cf-go');
+    await said('분류 ‘유무’의 변경(설명)을 바구니에 담았습니다');
+    expect(bk()).toMatchObject([{ id: 'K09', ver: 2, chg: { 설명: ['', '내 설명'] } }]);
+    expect(Object.keys(bk()[0]!.chg!)).toEqual(['설명']);
+  });
+  it('폼을 연 뒤 목록이 새로 읽혀도 손대지 않은 칸을 바뀐 칸으로 보지 않는다', async () => {
+    const s = dgServer(meOf('tda'));
+    const { queryClient } = renderApp('/domain-groups?sel=K09', s.responder);
+    await waitFor(() => expect($('#c-chg')).toBeTruthy());
+    click('#c-chg');
+    type('#cf-desc', '내 설명');
+    s.st.list = { ...s.st.list, items: s.st.list.items.map((g) => ({ ...g, classes: g.classes.map((c) => (c.id === 'K09' ? { ...c, ver: 2, name: '유무' } : c)) })) };
+    await act(async () => queryClient.invalidateQueries({ queryKey: ['domain-groups'] }));
+    await waitFor(() => expect(txt('#pn-detail h2')).toBe('유무'));
+    expect([...document.querySelectorAll('#cf .field.chg label')].map((l) => l.textContent)).toEqual(['설명바뀜']);
+  });
+  it('사용 중지도 판이 달라졌으면 한 번 더 확인받는다', async () => {
+    const s = await open('?sel=K09');
+    await waitFor(() => expect($('#c-unuse')).toBeTruthy());
+    click('#c-unuse');
+    type('#cu-why', '안 씀');
+    bump(s, { fw: '율' });
+    click('#cu-go');
+    await said('그사이 이 분류가 바뀌었습니다');
+    expect(bk()).toEqual([]);
+    expect(txt('#cf-moved')).toContain('연결 형식단어: 여부 → 율');
+    expect($<HTMLInputElement>('#cu-why').value).toBe('안 씀');
+    await waitFor(() => expect($<HTMLButtonElement>('#cu-go').disabled).toBe(false));
+    click('#cu-go');
+    await waitFor(() => expect(bk()).toMatchObject([{ op: 'retire', ver: 2 }]));
   });
   it('실행 때 목록을 못 읽으면 담지 않는다', async () => {
     const s = await openChg();

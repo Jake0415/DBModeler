@@ -17,7 +17,7 @@ import { actorRefused } from '../../session/actor';
 import { authRedirect } from '../../session/authRedirect';
 import { failureSentence, failureText } from '../../session/failure';
 import { safeReturnTo } from '../../session/returnTo';
-import { ME_QUERY_KEY } from '../../session/sessionIdentity';
+import { applyIdentity, ME_QUERY_KEY } from '../../session/sessionIdentity';
 import { Icon } from '../../shell/icons';
 import { DictTabs } from '../../shell/PageGuide';
 import { useToast } from '../../shell/Toast';
@@ -39,7 +39,7 @@ const COLS = 8;
 const q_ = (w: string, pair: string) => `‘${w}’${josa(w, pair).slice(w.length)}`;
 
 type Sel = { t: 'g' | 'c' | 'p' | '?'; id: string } | null;
-type Dlg = { k: 'group'; id: string | null } | { k: 'status'; id: string } | { k: 'class' } | null;
+type Dlg = { k: 'group'; id: string | null } | { k: 'status'; id: string; /** 열 때 정한 목표 상태 */ to: DomainGroupStatus } | { k: 'class' } | null;
 
 class ListError extends Error {
   constructor(
@@ -165,7 +165,7 @@ function PageBody() {
     if (to) void nav(to.to, { replace: true, state: to.state });
     return !!to;
   };
-  /** 하기 직전 확인 — 다른 탭에서 계정이 바뀌었거나 권한이 없어졌으면 알리고 false */
+  /** 하기 직전 확인 — 다른 탭에서 계정이 바뀌었거나 권한이 없어졌으면 알리고 false. 계정이 바뀌었으면 나 · 캐시를 새 계정으로 바꿔 앞 사람의 폼을 버린다(D-056 — 화면 key=me.id) */
   const allowed = async (perm: PermId, deny: string): Promise<boolean> => {
     const who = await api.call('authGetMe', {});
     if (!who.ok) {
@@ -174,6 +174,8 @@ function PageBody() {
     }
     if (who.data.id !== me.id) {
       toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
+      applyIdentity(qc, who.data);
+      qc.setQueryData(ME_QUERY_KEY, who.data);
       return false;
     }
     if (accessFor(who.data, perm, today).state === 'show') return true;
@@ -192,14 +194,18 @@ function PageBody() {
       setBusy(false);
     }
   };
-  const saveGroup = (send: () => Promise<ApiResult<DomainGroup>>, done: (g: DomainGroup) => void) =>
+  /** reached = 실패해 다시 읽은 목록이 이미 목표대로면 알리고 true */
+  const saveGroup = (send: () => Promise<ApiResult<DomainGroup>>, done: (g: DomainGroup) => void, reached?: (now: DomainGroupList | undefined) => boolean) =>
     once(async () => {
       if (!(await allowed('dict.group', R.NOT_DA))) return;
       const r = await send();
       if (!r.ok) {
         if (actorRefused(r) || (r.status === 401 && login(r.status, r.error))) return;
         const f = R.groupFailure(r.status, r.error);
-        if (f.reload) await qc.invalidateQueries({ queryKey: DG_KEY });
+        if (f.reload) {
+          await qc.invalidateQueries({ queryKey: DG_KEY });
+          if (reached?.(qc.getQueryData<DomainGroupList>(dgListKey(me.id)))) return;
+        }
         if (f.close) setDlg(null);
         toast(f.text, 'danger');
         return;
@@ -228,8 +234,15 @@ function PageBody() {
       },
     );
   };
-  const putStatus = (g: DomainGroup, why: string) => {
-    const status: DomainGroupStatus = g.status === 'active' ? 'retired' : 'active';
+  /** status = 창을 열 때의 목표 — 지금 상태에서 뒤집지 않는다(남이 먼저 바꿨으면 거꾸로 저장된다) */
+  const putStatus = (g: DomainGroup, status: DomainGroupStatus, why: string) => {
+    const reached = (now: DomainGroup | undefined): boolean => {
+      if (now?.status !== status) return false;
+      setDlg(null);
+      toast(`도메인 그룹 ${q_(now.name, '은/는')} 이미 ${R.ST_LABEL[status]} 상태입니다`, 'info');
+      return true;
+    };
+    if (reached(g)) return;
     // 실행 때 다시 본다 — 그사이 바구니에 담은 분류 등
     const why2 = R.groupBlocks(R.viewOf(list.data!, basketSnapshot(me.id).items), g).status;
     if (why2) {
@@ -240,6 +253,7 @@ function PageBody() {
     void saveGroup(
       () => dgSetStatus(api, g, { status, why }),
       () => toast(`도메인 그룹 ‘${g.name}’ → ${R.ST_LABEL[status]}`),
+      (now) => reached(now?.items.find((y) => y.id === g.id)),
     );
   };
 
@@ -281,11 +295,20 @@ function PageBody() {
     setMode(null);
     return null;
   };
-  const changeClass = (id: string, vals: R.ClassValues, doms: string[]) =>
-    once(async () => {
+  /** 폼을 연 뒤 판이 바뀌었으면 알리고 지금 분류를 돌려준다 — 담지 않는다 */
+  const movedOf = (c: DomainClass, base: DomainClass): DomainClass | null => {
+    if (c.ver === base.ver) return null;
+    toast('그사이 이 분류가 바뀌었습니다 — 새 값을 확인한 뒤 다시 담으세요', 'danger');
+    return c;
+  };
+  const changeClass = async (id: string, vals: R.ClassValues, doms: string[], base: DomainClass): Promise<DomainClass | null> => {
+    let moved: DomainClass | null = null;
+    await once(async () => {
       const ok = await recheck(id, 'chg', doms);
       if (!ok) return;
       const { c, view } = ok;
+      moved = movedOf(c, base);
+      if (moved) return;
       const cur = basketSnapshot(me.id);
       const same = cur.items.find((r) => r.kind === 'class' && r.id === id);
       if (R.firstBlock(R.changeProblems(c, vals, { view, fws, basket: cur.items, doms }, same?.op === 'change'))) return;
@@ -298,14 +321,21 @@ function PageBody() {
       } else if (put(row)) toast(`분류 ‘${c.name}’의 변경(${labels})을 바구니에 담았습니다`, 'success', [openBasket]);
       else toast(`분류 ${q_(c.name, '은/는')} 이미 바구니에 다른 작업으로 담겨 있습니다`, 'info');
     });
-  const retireClass = (id: string, why: string, doms: string[]) =>
-    once(async () => {
+    return moved;
+  };
+  const retireClass = async (id: string, why: string, doms: string[], base: DomainClass): Promise<DomainClass | null> => {
+    let moved: DomainClass | null = null;
+    await once(async () => {
       const ok = await recheck(id, 'unuse', doms);
       if (!ok) return;
+      moved = movedOf(ok.c, base);
+      if (moved) return;
       setMode(null);
       if (put(R.retireRow(ok.c, why))) toast(`분류 ‘${ok.c.name}’의 사용 중지를 바구니에 담았습니다 — 결재가 끝나면 반영됩니다`, 'success', [openBasket]);
       else toast(`분류 ${q_(ok.c.name, '은/는')} 이미 바구니에 담겨 있습니다`, 'info');
     });
+    return moved;
+  };
 
   /* ---- 고르기 · 펼치기 ---- */
   const pick = (s: Sel) => {
@@ -498,7 +528,7 @@ function PageBody() {
           </div>
         </div>
         <aside className={shown ? 'rpanel open' : 'rpanel'} id="pn-detail" aria-label="그룹 · 분류 상세">
-          {v && selG ? <GroupPanel key={selG.id} g={selG} v={v} canGroup={group.state === 'show'} onClose={close} onEdit={() => setDlg({ k: 'group', id: selG.id })} onStatus={() => setDlg({ k: 'status', id: selG.id })} /> : null}
+          {v && selG ? <GroupPanel key={selG.id} g={selG} v={v} canGroup={group.state === 'show'} onClose={close} onEdit={() => setDlg({ k: 'group', id: selG.id })} onStatus={() => setDlg({ k: 'status', id: selG.id, to: selG.status === 'active' ? 'retired' : 'active' })} /> : null}
           {v && x && selC ? (
             <ClassPanel
               key={selC.id}
@@ -510,15 +540,15 @@ function PageBody() {
               busy={busy}
               onMode={setMode}
               onClose={close}
-              onChange={(vals, doms) => void changeClass(selC.id, vals, doms)}
-              onRetire={(why, doms) => void retireClass(selC.id, why, doms)}
+              onChange={(vals, doms, base) => changeClass(selC.id, vals, doms, base)}
+              onRetire={(why, doms, base) => retireClass(selC.id, why, doms, base)}
             />
           ) : null}
           {v && selP ? <PendPanel p={selP} v={v} onClose={close} /> : null}
         </aside>
       </div>
       {v && dlg?.k === 'group' && (!dlg.id || dlgG) ? <GroupDialog g={dlgG ?? null} v={v} busy={busy} onClose={() => setDlg(null)} onGo={(b) => void putGroup(dlgG ?? null, b)} /> : null}
-      {dlg?.k === 'status' && dlgG ? <StatusDialog g={dlgG} busy={busy} onClose={() => setDlg(null)} onGo={(why) => putStatus(dlgG, why)} /> : null}
+      {dlg?.k === 'status' && dlgG ? <StatusDialog g={dlgG} to={dlg.to} busy={busy} onClose={() => setDlg(null)} onGo={(why) => putStatus(dlgG, dlg.to, why)} /> : null}
       {x && dlg?.k === 'class' ? <ClassDialog x={x} dict={dictCtx} groupId={selG?.id ?? selC?.groupId ?? null} busy={busy} onClose={() => setDlg(null)} onGo={(vals) => void addClass(vals)} /> : null}
     </>
   );
