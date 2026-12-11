@@ -516,7 +516,8 @@ test.describe('작성 · 결재 상태 배지 · 칩', () => {
   });
 
   test('[BH-system-076] 상태 열 — 작성 · 결재 상태를 한 배지로(작업 전 · 작업 중 · 검토 중(단계) · 확정 v1), 검토 중이면 문서 번호, 아래에 완료 {월-일}', async ({ browser, baseURL }) => {
-    const p = await as(browser, baseURL, 'tadm');
+    // 문서 번호는 그 결재 문서를 볼 수 있는 사람에게만 온다(계약 reviewDocId — rules canUserSeeDoc: 결재 중 = 신청자 · 결재선) — 신청자 tmod로 본다
+    const p = await as(browser, baseURL, 'tmod');
     await home(p, ERP.code);
     const cell = (a: string) => row(p, a).locator('td').nth(1);
     await expect.soft(cell(id.hr).locator('.badge'), '빈 영역 = 작업 전').toHaveText('작업 전');
@@ -533,6 +534,12 @@ test.describe('작성 · 결재 상태 배지 · 칩', () => {
     await expect.soft(cell(W.confirmed), '확정 — 완료일').toContainText(`완료 ${mmdd()}`);
     await expect.soft(cell(W.confirmed), '확정에는 검토 문서 번호 없음').not.toContainText(reviewDoc);
     await expect.soft(cell(id.hr), '작업 전 — 시작 · 완료일 없음').not.toContainText(/시작|완료/);
+    // 결재선 밖(관리자) — 배지는 같고 번호는 없다
+    const other = await as(browser, baseURL, 'tadm');
+    await home(other, ERP.code);
+    const oc = row(other, W.review).locator('td').nth(1);
+    await expect.soft(oc.locator('.badge'), '결재선 밖 — 배지는 보임').toHaveText(`검토 중(${STEP_NAME[reviewStep] ?? reviewStep})`);
+    await expect.soft(oc, '결재선 밖 — 문서 번호 없음').not.toContainText('REQ-');
   });
 
   test('[BH-system-077] 작성 상태 칩 · ?ws= — 그 상태의 영역만 보이고 칩 옆 ‘{n}개’, ?ws=로 열면 그 칩이 켜진 채', async ({ browser, baseURL }) => {

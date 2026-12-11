@@ -29,6 +29,15 @@ async function as(browser: Browser, baseURL: string | undefined, ids: Id[]): Pro
     const ctx = await browser.newContext({ baseURL, viewport: { width: 1600, height: 1000 } });
     const r = await ctx.request.post('/api/v1/auth/login', { data: { id, password: testPassword() } });
     expect(r.status(), `${id} 로그인`).toBe(200);
+    // 앞 시험에서 반려된 항목이 새 브라우저의 바구니로 돌아와(basketRestore — 표지가 브라우저 저장소에만 있음) 이 시험의 신청에 섞이지 않게,
+    // 이미 있던 내 신청은 ‘돌려받음’으로 표시해 둔다. 이 시험 안에서 반려되는 문서는 그대로 돌아온다.
+    const mine = await ctx.request.get('/api/v1/approvals?box=mine&type=dict&limit=200');
+    expect(mine.status(), `${id} 내 신청 목록`).toBe(200);
+    const list = ((await mine.json()) as { items: Array<{ id: string; rev: number }> }).items;
+    const mark = JSON.stringify(Object.fromEntries(list.map((d) => [d.id, { rev: d.rev, keys: [] }])));
+    await ctx.addInitScript(([k, v]) => {
+      if (localStorage.getItem(k!) === null) localStorage.setItem(k!, v!);
+    }, [`neodb-basket-restored:${id}`, mark]);
     const p = await ctx.newPage();
     opened.push(p);
     out[id] = p;
@@ -79,13 +88,17 @@ async function submitDoc(page: Page, why: string): Promise<string> {
   /** 다시 눌러야 하는 상태 — 빈 중복 사유 칸이 떴거나 버튼이 ‘경고 확인 …’으로 바뀜 */
   const needsClick = async (before: string) => {
     if (res) return false;
-    if ((await dup.isVisible().catch(() => false)) && !(await dup.inputValue().catch(() => 'x'))) return true;
-    const t = (await go.textContent().catch(() => '')) ?? '';
-    return t !== before && /경고 확인/.test(t) && (await go.isEnabled().catch(() => false));
+    // 그 사이 신청이 끝나 결재함으로 넘어가면 칸 · 버튼이 사라진다 — 오래 기다리지 않고 다음 확인에서 주소로 판정한다
+    if ((await dup.isVisible().catch(() => false)) && !(await dup.inputValue({ timeout: 1_000 }).catch(() => 'x'))) return true;
+    const t = (await go.textContent({ timeout: 1_000 }).catch(() => '')) ?? '';
+    return t !== before && /경고 확인/.test(t) && (await go.isEnabled({ timeout: 1_000 }).catch(() => false));
   };
   for (let i = 0; i < 3 && !res; i++) {
-    if ((await dup.isVisible()) && !(await dup.inputValue())) await dup.fill('시험용 새 단어');
-    await expect(go).toBeEnabled({ timeout: 15_000 });
+    // 서버 미리 검사가 늦게 와서 중복 사유 칸이 나중에 뜰 수 있다 — 누를 수 있을 때까지 빈 칸이면 채운다
+    await expect(async () => {
+      if ((await dup.isVisible()) && !(await dup.inputValue())) await dup.fill('시험용 새 단어', { timeout: 2_000 });
+      await expect(go).toBeEnabled({ timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
     const before = (await go.textContent()) ?? '';
     await go.click();
     // 응답이 오거나 · 다시 눌러야 하는 상태가 될 때까지

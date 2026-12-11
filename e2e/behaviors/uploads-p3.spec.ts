@@ -8,7 +8,7 @@ import { test } from '../fixtures/account-auth';
 import { M, W, approveAll, changeWord, getBatch, getRows, readyBatch, seedWords, settled, submitApi, type Batch, type Seed } from '../fixtures/dict-batch-data';
 import { WORD_HEAD, readXlsx, smallXlsx } from '../fixtures/dict-batch-xlsx';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
-import { acct, apiLogin, gotoIdle, ok, toastWith } from '../fixtures/p3cov-data';
+import { acct, apiLogin, gotoIdle, makeSystem, ok, toastWith } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
@@ -25,6 +25,8 @@ test.beforeAll('worker · 기관 단어', async ({ baseURL }) => {
   test.setTimeout(240_000);
   worker = await startImportWorker();
   seed = await seedWords(baseURL!);
+  // [모델 엑셀 가져오기]는 지금 보는 시스템의 model.edit로 판정한다(목업 approvals.html 678줄 curSys) — 시드에는 시스템이 없으므로 신청자의 담당 시스템을 만든다
+  await makeSystem(baseURL!, 'ERP', '통합ERP');
 });
 test.beforeEach(() => test.setTimeout(150_000));
 

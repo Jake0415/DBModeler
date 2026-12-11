@@ -14,7 +14,7 @@ const ERP = sys({ code: 'ERP', name: '통합ERP', schema: 'ERP' });
 const RQMS = sys({ code: 'RQMS', name: '요구사항관리', schema: 'RQMS' });
 const AREAS = [
   area({ id: 'a1', name: '인사관리', description: '인사 · 급여', owner: 'tmod', ownerName: '시험 모델러(외주)', tables: 4, version: { ver: 2, state: 'edit', baseVer: 1, rev: 1, work: null } }),
-  area({ id: 'a2', name: '회계', reviewStep: 'da', submittedAt: '2026-12-05T02:00:00.000Z', version: { ver: 1, state: 'review', baseVer: null, rev: 1, work: null } }),
+  area({ id: 'a2', name: '회계', reviewStep: 'da', reviewDocId: 'REQ-2026-0007', submittedAt: '2026-12-05T02:00:00.000Z', version: { ver: 1, state: 'review', baseVer: null, rev: 1, work: null } }),
   area({ id: 'a3', name: '구매', version: { ver: 3, state: 'confirmed', baseVer: 2, rev: 1, work: null } }),
   area({ id: 'r1', systemCode: 'RQMS', name: '요구사항' }),
 ];
@@ -56,7 +56,9 @@ describe('머리 · 요약 · 표', () => {
     expect(r1.getAttribute('data-ws')).toBe('doing');
     const r2 = document.querySelector('#area-a2')!;
     expect(r2.querySelector('.badge')!.textContent).toBe('검토 중(DA 승인)');
-    expect(r2.children[1]!.textContent).toContain('완료 12-05');
+    // 배지 아래 문서 번호(검토 중만 · 볼 수 없는 문서면 서버가 칸을 뺀다) → 시작 · 완료일(목업 system.html 146)
+    expect([...r2.children[1]!.children].map((x) => x.textContent)).toEqual(['검토 중(DA 승인)', 'REQ-2026-0007', '완료 12-05']);
+    expect(document.querySelector('#area-a3')!.children[1]!.textContent, '확정에는 번호 없음').not.toContain('REQ-');
     expect(r2.children[8]!.textContent).toBe('2026-12-05');
     expect(document.querySelector('#area-a2')!.textContent).toContain('(확정본 없음)');
     expect(document.querySelector('#area-a3')!.textContent).toContain('확정 v3');
